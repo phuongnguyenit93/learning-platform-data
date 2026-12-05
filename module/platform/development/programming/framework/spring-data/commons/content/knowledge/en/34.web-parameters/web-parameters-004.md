@@ -1,48 +1,48 @@
-# @PageableDefault, @SortDefault và giá trị dự phòng
+# @PageableDefault, @SortDefault, and Fallback Values
 
-## 1. Mặc định của tham số web nằm ở đâu?
+## 1. Where Do Web Parameter Defaults Live?
 
-Trong chương **Tham số web** của module **SPRING_DATA_COMMONS**, hai annotation `@PageableDefault` và `@SortDefault` giúp một endpoint có hành vi xác định khi client không gửi đủ thông tin phân trang hoặc sắp xếp.
+In the **Web Parameters** chapter of the **SPRING_DATA_COMMONS** module, the two annotations `@PageableDefault` and `@SortDefault` help an endpoint behave deterministically when a client does not send complete pagination or sorting information.
 
-Ví dụ, API danh sách đơn hàng cần trả trang đầu, mỗi trang 25 phần tử, ưu tiên đơn mới nhất. Client vẫn có thể yêu cầu trang khác hoặc cách sắp xếp khác theo hợp đồng API.
+For example, an order list API needs to return the first page, 25 items per page, ordered newest-first. Clients can still request a different page or different sort order according to the API contract.
 
-Luồng xử lý cần phân biệt:
+The processing flow to distinguish:
 
 ~~~text
-Query string của HTTP request
-    → argument resolver của Spring Data Web
-    → Pageable hoặc Sort
+HTTP request query string
+    → Spring Data Web argument resolver
+    → Pageable or Sort
     → controller/service
-    → repository và khả năng truy vấn của store
+    → repository and store query capabilities
 ~~~
 
-Các annotation này cấu hình **đầu vào của controller**. Chúng không tự giới hạn mọi lời gọi repository, không quyết định cơ chế auditing và không bảo đảm mọi kho dữ liệu đều thực thi được mọi cách sort.
+These annotations configure **controller input**. They do not automatically limit all repository calls, determine auditing mechanisms, or guarantee that every data store can execute every sort option.
 
-Bài viết dùng Spring MVC với Spring Data Web đã được đăng ký. Trong ứng dụng cấu hình thủ công, có thể bật hỗ trợ bằng `@EnableSpringDataWebSupport`; với Spring Boot, cần xác nhận cấu hình tự động tương ứng đang hoạt động. Các trường hợp biên về parsing bên dưới được minh họa theo resolver chuẩn của Spring Data Commons **3.5.1**, không giả định phiên bản của dự án đang dùng. [Spring Data Web support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
+This article uses Spring MVC with Spring Data Web registered. In manually configured applications, support can be enabled via `@EnableSpringDataWebSupport`; in Spring Boot, confirm that the corresponding auto-configuration is active. The parsing edge cases below are illustrated according to the standard resolver of Spring Data Commons **3.5.1**, without assuming your project's version. [Spring Data Web support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
 
-## 2. Phân biệt ba loại giá trị mặc định
+## 2. Distinguishing Three Types of Default Values
 
-| Cơ chế | Phạm vi | Ý nghĩa |
+| Mechanism | Scope | Meaning |
 | --- | --- | --- |
-| `@PageableDefault` | Một tham số `Pageable` | Khai báo page, size và có thể khai báo sort mặc định |
-| `@SortDefault` | Một tham số `Sort`, hoặc phần sort của `Pageable` | Khai báo property, direction và tùy chọn sort mặc định |
-| Fallback trên resolver | Các tham số do resolver đó xử lý | Cung cấp giá trị khi không có khai báo cục bộ tương ứng |
+| `@PageableDefault` | One `Pageable` parameter | Declares default page, size, and optionally default sort |
+| `@SortDefault` | One `Sort` parameter, or the sort part of `Pageable` | Declares default property, direction, and sort options |
+| Fallback on the resolver | Parameters handled by that resolver | Provides values when there is no corresponding local declaration |
 
-Mặc định của annotation không đồng nhất với mặc định của resolver:
+Annotation defaults are not identical to resolver defaults:
 
-- `@PageableDefault` không ghi thuộc tính nào có `page = 0`, `size = 10`, không khai báo property sort.
-- Resolver chuẩn không có annotation hoặc tùy biến dùng fallback tương đương `PageRequest.of(0, 20)`.
+- `@PageableDefault` with no attributes specified has `page = 0`, `size = 10`, and no sort properties declared.
+- The standard resolver without annotations or customization uses a fallback equivalent to `PageRequest.of(0, 20)`.
 
-Vì vậy, thêm `@PageableDefault` trống có thể đổi kích thước trang từ 20 thành 10. Khi muốn hợp đồng API rõ ràng, nên viết `size` tường minh. [API PageableDefault](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/web/PageableDefault.html), [mặc định của web resolver](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
+Therefore, adding an empty `@PageableDefault` can change the page size from 20 to 10. When you want a clear API contract, specify `size` explicitly. [PageableDefault API](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/web/PageableDefault.html), [web resolver defaults](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
 
-## 3. Dùng @PageableDefault cho một endpoint
+## 3. Using @PageableDefault for an Endpoint
 
 ~~~java
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 
-// Phần chữ ký của một controller method.
+// Signature of a controller method.
 public void list(
         @PageableDefault(
                 page = 0,
@@ -51,28 +51,28 @@ public void list(
                 direction = Sort.Direction.DESC)
         Pageable pageable) {
 
-    // Chuyển pageable vào service truy vấn phù hợp.
+    // Pass pageable into the appropriate query service.
 }
 ~~~
 
-Các giá trị được ghi trên annotation trở thành mặc định tại tham số đó:
+The values written on the annotation become the defaults for that parameter:
 
-| Thuộc tính | Cách đọc |
+| Attribute | How to read it |
 | --- | --- |
-| `page = 0` | Trang đầu trong mô hình đánh số nội bộ từ 0 |
-| `size = 25` | Dùng 25 phần tử khi request thiếu size |
-| `sort = {"createdAt", "id"}` | Ưu tiên createdAt, sau đó id |
-| `direction = DESC` | Cùng áp dụng DESC cho cả hai property |
+| `page = 0` | First page in the 0-based internal numbering model |
+| `size = 25` | Uses 25 items when the request omits size |
+| `sort = {"createdAt", "id"}` | Prioritizes `createdAt`, then `id` |
+| `direction = DESC` | Applies DESC to both properties |
 
-`value` là alias của `size`, nên `@PageableDefault(25)` có thể dùng được; cách viết `size = 25` dễ đọc hơn khi có nhiều thuộc tính. Không đặt hai alias với giá trị mâu thuẫn. [Khai báo PageableDefault](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PageableDefault.html)
+`value` is an alias for `size`, so `@PageableDefault(25)` can be used; writing `size = 25` is easier to read when multiple attributes are present. Do not set conflicting values on both aliases. [PageableDefault declaration](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PageableDefault.html)
 
-Cần chú ý `size = 25` là mặc định, không phải kích thước tối đa. Nếu hợp đồng cho phép, request `?size=60` vẫn có thể nhận page size bằng 60.
+Note that `size = 25` is a default, not a maximum size. If the contract permits, a request `?size=60` can still receive a page size of 60.
 
-Về nghiệp vụ, một mặc định hữu ích nên trả được dữ liệu có ý nghĩa khi người dùng mở màn hình lần đầu. Đối với danh sách đơn hàng, trang đầu theo thời gian giảm dần thường dễ hiểu hơn một trang mặc định ở giữa tập kết quả.
+From a business perspective, a useful default should return meaningful data when users first open a screen. For an order list, the first page in descending chronological order is usually easier to understand than a default page in the middle of the result set.
 
-## 4. Dùng @SortDefault khi mỗi property có direction riêng
+## 4. Using @SortDefault When Each Property Has Its Own Direction
 
-Một `direction` trong `@PageableDefault` áp dụng chung cho danh sách property. Nếu cần `createdAt DESC` nhưng `id ASC`, tách khai báo sort:
+A single `direction` in `@PageableDefault` applies uniformly to the list of properties. If you need `createdAt DESC` but `id ASC`, separate the sort declaration:
 
 ~~~java
 import org.springframework.data.domain.Pageable;
@@ -92,65 +92,65 @@ public void list(
         })
         Pageable pageable) {
 
-    // Mặc định: createdAt DESC, rồi id ASC.
+    // Default: createdAt DESC, then id ASC.
 }
 ~~~
 
-Ở phiên bản hỗ trợ annotation lặp, có thể viết liên tiếp hai `@SortDefault` thay cho container `SortDefaults`. Chọn một cách trình bày nhất quán. `value` của `@SortDefault` là alias cho `sort`; direction mặc định là ASC. `caseSensitive = false` tạo yêu cầu sort không phân biệt hoa thường, nhưng hiệu lực thực tế còn cần được kiểm chứng ở store. [API SortDefault](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/SortDefault.html)
+In versions supporting repeatable annotations, two consecutive `@SortDefault` annotations can be written instead of the `SortDefaults` container. Pick one consistent style. `value` of `@SortDefault` is an alias for `sort`; the default direction is ASC. `caseSensitive = false` creates a case-insensitive sort request, though actual effectiveness still needs verification at the store. [SortDefault API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/SortDefault.html)
 
-Một tham số chỉ nhận `Sort` cũng dùng được annotation:
+A parameter accepting only `Sort` can also use the annotation:
 
 ~~~java
 public void listForExport(
         @SortDefault(sort = "id", direction = Sort.Direction.ASC)
         Sort sort) {
 
-    // Sort chỉ mô tả thứ tự; không cung cấp giới hạn số phần tử.
+    // Sort only describes ordering; it does not provide an item count limit.
 }
 ~~~
 
-Đối với export, phải thiết kế riêng giới hạn dữ liệu, streaming hoặc chia lô. Khai báo một sort mặc định không làm thao tác đọc toàn bộ dữ liệu trở nên có giới hạn.
+For exports, you must separately design data limits, streaming, or batching. Declaring a default sort does not make a full-data read bounded.
 
-## 5. Thứ tự ưu tiên: page/size và sort có hai nhánh xử lý
+## 5. Precedence Order: page/size and sort Have Two Processing Branches
 
-### 5.1. Page và size
+### 5.1. Page and size
 
-Với request có giá trị hợp lệ:
+For requests with valid values:
 
-1. Giá trị page hoặc size được gửi sẽ được dùng cho thành phần tương ứng.
-2. Thành phần bị thiếu lấy từ `@PageableDefault`, nếu tham số có annotation.
-3. Nếu không có annotation, thành phần thiếu lấy từ fallback của pageable resolver.
+1. Sent page or size values are used for their corresponding component.
+2. A missing component comes from `@PageableDefault`, if the parameter has the annotation.
+3. If there is no annotation, the missing component comes from the pageable resolver's fallback.
 
-Không nên hiểu `@PageableDefault` là một tập thuộc tính thưa để trộn từng thuộc tính với cấu hình chung. Chỉ cần annotation xuất hiện, các giá trị mặc định của chính annotation cũng tham gia.
+Do not think of `@PageableDefault` as a sparse property set merged field-by-field with global config. As soon as the annotation is present, the annotation's own defaults participate as well.
 
-Ví dụ ứng dụng đặt fallback chung `PageRequest.of(0, 50)):
+For example, if the application sets a global fallback of `PageRequest.of(0, 50)`:
 
 ~~~java
-// Request thiếu size vẫn dùng size = 10 của annotation.
+// A request missing size still uses the annotation's size = 10.
 public void list(
         @PageableDefault(sort = "id")
         Pageable pageable) {
 }
 ~~~
 
-Nếu endpoint cần size 50, hãy ghi `@PageableDefault(size = 50, sort = "id")`. Các request không hợp lệ còn đi qua bước chuẩn hóa riêng, được minh họa ở mục 8. [Nhánh chọn annotation hoặc fallback, bản 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PageableHandlerMethodArgumentResolverSupport.java)
+If the endpoint needs size 50, write `@PageableDefault(size = 50, sort = "id")`. Invalid requests also go through a separate normalization step, illustrated in Section 8. [Annotation or fallback selection branch, version 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PageableHandlerMethodArgumentResolverSupport.java)
 
 ### 5.2. Sort
 
-Trong resolver MVC chuẩn, sort được xử lý riêng rồi ghép vào pageable:
+In the standard MVC resolver, sort is resolved separately and then combined into the pageable:
 
-- Khi request gửi được các order hợp lệ về mặt cú pháp, chúng thay thế danh sách sort mặc định.
-- Khi không gửi sort, sort resolver xét `@SortDefault` hoặc fallback sort của nó.
-- Nếu sort resolver trả kết quả có order, pageable nhận kết quả đó.
-- Nếu sort resolver trả `Sort.unsorted()`, pageable giữ sort đã có từ `@PageableDefault` hoặc fallback pageable.
+- When the request sends syntactically valid orders, they replace the default sort list.
+- When no sort is sent, the sort resolver checks `@SortDefault` or its own sort fallback.
+- If the sort resolver returns a result with orders, the pageable uses that result.
+- If the sort resolver returns `Sort.unsorted()`, the pageable keeps the sort already present from `@PageableDefault` or the fallback pageable.
 
-Do đó, khi `@SortDefault` có property và `@PageableDefault.sort` cùng xuất hiện, sort có order từ nhánh `@SortDefault` được dùng. Hai danh sách không tự nối với nhau.
+Therefore, when `@SortDefault` with properties and `@PageableDefault.sort` both appear, the sort with orders from the `@SortDefault` branch is used. The two lists do not concatenate automatically.
 
-Tương tự, một fallback sort chung có order cũng có thể thay sort trong `@PageableDefault`. Để khai báo dễ theo dõi, nên dùng `@PageableDefault` cho page/size và `@SortDefault` cho các order khi endpoint cần nhiều direction. Không dùng annotation sort rỗng như một cơ chế chắc chắn để xóa mọi sort khác. [Cách ghép sort vào pageable](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PageableHandlerMethodArgumentResolver.java), [cách xây dựng sort mặc định](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/SortHandlerMethodArgumentResolverSupport.java)
+Similarly, a global fallback sort with orders can replace the sort in `@PageableDefault`. To keep declarations easy to follow, use `@PageableDefault` for page/size and `@SortDefault` for orders when an endpoint needs multiple directions. Do not use an empty sort annotation as a guaranteed way to clear all other sorts. [How sort is combined into pageable](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PageableHandlerMethodArgumentResolver.java), [how default sort is constructed](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/SortHandlerMethodArgumentResolverSupport.java)
 
-## 6. Đọc kết quả qua các request cụ thể
+## 6. Reading Results Across Specific Requests
 
-Giả sử endpoint dùng:
+Suppose an endpoint uses:
 
 ~~~java
 @PageableDefault(page = 0, size = 25)
@@ -161,26 +161,26 @@ Giả sử endpoint dùng:
 Pageable pageable
 ~~~
 
-Resolver dùng tên tham số chuẩn, đánh số từ 0 và chưa chạm giới hạn size:
+The resolver uses standard parameter names, 0-based numbering, and has not hit any size limit:
 
-| Query string | Page nội bộ | Size | Sort nhận được |
+| Query string | Internal page | Size | Resolved sort |
 | --- | ---: | ---: | --- |
-| Không có query | 0 | 25 | createdAt DESC, id ASC |
+| No query | 0 | 25 | createdAt DESC, id ASC |
 | `?page=2` | 2 | 25 | createdAt DESC, id ASC |
 | `?size=8` | 0 | 8 | createdAt DESC, id ASC |
 | `?page=1&size=8` | 1 | 8 | createdAt DESC, id ASC |
 | `?sort=total,asc` | 0 | 25 | total ASC |
 | `?sort=total,desc&sort=id,asc` | 0 | 25 | total DESC, id ASC |
 
-Dòng `?sort=total,asc` là tình huống dễ hiểu sai: `id ASC` trong mặc định **không tự được giữ lại**.
+The `?sort=total,asc` row is an easily misunderstood case: `id ASC` from the default **is not automatically retained**.
 
-Nếu API yêu cầu một khóa phụ để phân biệt các giá trị total bằng nhau, ứng dụng phải bổ sung khóa đó theo chính sách riêng. Annotation chỉ cung cấp lựa chọn ban đầu khi client không chọn sort.
+If the API requires a secondary key to distinguish equal `total` values, the application must append that key via its own policy. Annotations only supply the initial choice when the client does not select a sort.
 
-Tên `createdAt`, `total`, `id` trong ví dụ là property mà đường truy vấn dự định hỗ trợ. Không suy rằng chúng phải được thay bằng tên column như `created_at` ở mọi repository.
+The names `createdAt`, `total`, and `id` in the example are properties the query path intends to support. Do not assume they must be replaced with column names like `created_at` across all repositories.
 
-## 7. Cấu hình fallback chung và giới hạn size
+## 7. Configuring Global Fallback and Size Limits
 
-Trong cấu hình Spring Data Web có hỗ trợ customizer, có thể khai báo:
+In a Spring Data Web configuration that supports customizers, you can declare:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -203,29 +203,29 @@ class PagingWebConfiguration {
 }
 ~~~
 
-Ở cấu hình này, endpoint không có annotation nhận fallback size 50; endpoint khai báo `@PageableDefault(size = 25)` vẫn có mặc định size 25. Giới hạn size 100 là một thiết lập riêng.
+In this configuration, an endpoint without annotations receives fallback size 50; an endpoint declaring `@PageableDefault(size = 25)` still has default size 25. The size limit of 100 is a separate setting.
 
-Hãy chọn một nơi quản lý chính sách chung để tránh các cấu hình trùng lặp khó truy vết. Khi dùng cơ chế cấu hình của Spring Boot, cần xem xét tương tác với cấu hình web thủ công, thay vì mặc định mọi thiết lập đều được áp dụng đồng thời. [Điểm mở rộng cho web resolver](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
+Choose a single place to manage global policy to avoid duplicate configurations that are hard to trace. When using Spring Boot's configuration mechanism, consider interactions with manual web configuration rather than assuming all settings apply simultaneously. [Extension points for web resolvers](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
 
-Một giới hạn page size phù hợp giúp kiểm soát lượng dữ liệu mỗi lần đọc. Nó không tự khống chế chi phí của:
+An appropriate page size limit helps control the amount of data per read. It does not automatically bound the cost of:
 
-- Truy vấn count để tạo tổng số phần tử của Page.
-- Một sort thiếu index phù hợp.
-- Offset rất lớn ở các trang sâu.
-- Chuyển đổi entity sang DTO có truy vấn bổ sung.
-- Một query truy cập nhiều dữ liệu trước khi áp dụng giới hạn.
+- The count query used to produce `Page` total elements.
+- A sort lacking a suitable index.
+- Very large offsets on deep pages.
+- Entity-to-DTO conversion that triggers additional queries.
+- A query accessing large amounts of data before applying the limit.
 
-Đối với API cần hiệu năng ổn định, phải đánh giá cả query thực tế và khả năng của module dữ liệu. Chọn Page, Slice hoặc chiến lược khác theo nhu cầu metadata của API.
+For APIs requiring stable performance, evaluate both the actual query and the data module's capabilities. Choose `Page`, `Slice`, or another strategy based on the API's metadata needs.
 
-## 8. Thiếu, rỗng và sai định dạng không hoàn toàn giống nhau
+## 8. Missing, Empty, and Malformed Inputs Are Not Entirely Identical
 
-Không nên công bố quy tắc “tham số sai sẽ luôn trả 400” nếu chỉ đang dùng resolver chuẩn.
+Do not publish a rule stating "invalid parameters will always return 400" if you are only using the standard resolver.
 
-Ví dụ riêng cho mục này dùng `@PageableDefault(page = 3, size = 25)`, đánh số từ 0 và max size 100. Những kết quả sau thuộc hành vi parsing của bản 3.5.1:
+This section's example uses `@PageableDefault(page = 3, size = 25)`, 0-based numbering, and max size 100. The following results reflect parsing behavior in version 3.5.1:
 
 | Request | Page | Size |
 | --- | ---: | ---: |
-| Không có query | 3 | 25 |
+| No query | 3 | 25 |
 | `?page=` | 3 | 25 |
 | `?page=abc` | 0 | 25 |
 | `?page=-2` | 0 | 25 |
@@ -233,32 +233,32 @@ Ví dụ riêng cho mục này dùng `@PageableDefault(page = 3, size = 25)`, đ
 | `?size=0` | 3 | 25 |
 | `?size=500` | 3 | 100 |
 
-Một chuỗi page không parse được thành số có thể được chuẩn hóa thành 0, thay vì quay lại page mặc định 3. Với size không hợp lệ hoặc không dương, resolver sử dụng size dự phòng thích hợp. Đây là lý do cần kiểm tra đầu vào theo hợp đồng của ứng dụng, thay vì coi mọi trường hợp không dùng được là cùng một nhánh fallback. [Parsing và áp dụng giới hạn, bản 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PageableHandlerMethodArgumentResolverSupport.java)
+A page string that cannot be parsed as a number may be normalized to 0 instead of falling back to the default page 3. For an invalid or non-positive size, the resolver uses the appropriate fallback size. This is why inputs must be validated per the application's contract rather than treating all unusable inputs as the same fallback branch. [Parsing and limit enforcement, version 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PageableHandlerMethodArgumentResolverSupport.java)
 
-Đối với sort, request không có tham số hoặc chỉ có một `sort=` rỗng đi vào nhánh mặc định của sort resolver chuẩn trong phiên bản minh họa. Không dùng `sort=` như một quy ước ngầm để yêu cầu bỏ sort. Nếu API cần chế độ đó, hãy thiết kế một lựa chọn rõ ràng. [Xử lý sort thiếu và rỗng](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/SortHandlerMethodArgumentResolver.java)
+For sort, a request with no parameter or only an empty `sort=` enters the default branch of the standard sort resolver in the illustrated version. Do not use `sort=` as an implicit convention to request unsorted results. If the API needs that mode, design an explicit option. [Handling missing and empty sort](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/SortHandlerMethodArgumentResolver.java)
 
-Nếu hợp đồng yêu cầu từ chối `page=abc`, phải kiểm tra giá trị thô hoặc dùng resolver tùy biến trước khi thông tin bị chuẩn hóa. Đến lúc controller chỉ nhận `Pageable`, nó có thể không còn phân biệt được page 0 do client gửi với page 0 do parsing lỗi.
+If the contract requires rejecting `page=abc`, validate raw values or use a custom resolver before information is normalized. By the time the controller only receives `Pageable`, it may no longer be able to distinguish page 0 sent by the client from page 0 caused by a parsing error.
 
-Các giá trị đặt sai trong annotation lại là lỗi cấu hình của lập trình viên. Ví dụ `@PageableDefault(size = 0)` không phải cách yêu cầu “không phân trang”.
+Invalid values placed in annotations are programmer configuration errors. For example, `@PageableDefault(size = 0)` is not a way to request "unpaged".
 
-## 9. Giá trị mặc định không thay thế kiểm tra property sort
+## 9. Defaults Do Not Replace Sort Property Validation
 
-Xét request:
+Consider the request:
 
 ~~~http
 GET /orders?sort=internalRiskScore,desc
 ~~~
 
-Ngay cả khi endpoint mặc định sort theo createdAt, client đã yêu cầu property khác. Việc resolver dựng được một `Sort` không chứng minh property đó tồn tại, được phép công khai hoặc truy vấn hiệu quả.
+Even when the endpoint defaults to sorting by `createdAt`, the client requested a different property. The fact that the resolver can build a `Sort` does not prove that the property exists, is allowed to be exposed, or is efficient to query.
 
-Một chính sách ví dụ:
+An example policy:
 
-- Chỉ chấp nhận `createdAt`, `total` và `id`.
-- Luôn có `id` làm khóa phân biệt khi các khóa trước bằng nhau.
-- Từ chối các property ngoài hợp đồng bằng phản hồi lỗi rõ ràng.
-- Đặt chính sách riêng cho những tùy chọn sort mà backend chưa hỗ trợ.
+- Accept only `createdAt`, `total`, and `id`.
+- Always include `id` as a tie-breaker key when earlier keys are equal.
+- Reject out-of-contract properties with a clear error response.
+- Set explicit policies for sort options not yet supported by the backend.
 
-Có thể chuẩn hóa sau khi resolve:
+You can normalize after resolution:
 
 ~~~java
 import java.util.Set;
@@ -281,7 +281,7 @@ final class OrderPagingPolicy {
         if (incoming.isUnpaged()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Endpoint yêu cầu phân trang");
+                    "Endpoint requires pagination");
         }
 
         Sort sort = incoming.getSort();
@@ -290,7 +290,7 @@ final class OrderPagingPolicy {
             if (!ALLOWED.contains(order.getProperty())) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        "Thuộc tính sắp xếp không được hỗ trợ");
+                        "Unsupported sort property");
             }
         }
 
@@ -306,15 +306,15 @@ final class OrderPagingPolicy {
 }
 ~~~
 
-Đây là chính sách minh họa do ứng dụng chọn, không phải hành vi do `@SortDefault` tự tạo. Nó cần được gọi trước khi chuyển pageable vào service hoặc repository.
+This is an illustrative policy chosen by the application, not behavior generated automatically by `@SortDefault`. It needs to be called before passing `pageable` to a service or repository.
 
-Hàm giữ các order đã được chấp nhận rồi bổ sung id nếu thiếu. Với request `sort=total,desc`, kết quả có `total DESC, id ASC`. Với request đã có id, hàm không tự đổi direction của id.
+The function preserves accepted orders and appends `id` if missing. With request `sort=total,desc`, the result has `total DESC, id ASC`. When the request already includes `id`, the function does not change `id`'s direction.
 
-Khóa phụ duy nhất giúp xác định thứ tự giữa các giá trị bằng nhau tại thời điểm query. Nó không bảo đảm dữ liệu không dịch chuyển giữa hai lần đọc khi có insert, update hoặc delete đồng thời. Cách phân trang và mức nhất quán cần được chọn theo yêu cầu thực tế.
+A unique secondary key makes ordering deterministic among equal values at query time. It does not guarantee data will not shift between two reads when concurrent inserts, updates, or deletes occur. Pagination strategy and consistency level must be chosen according to actual requirements.
 
-## 10. Ví dụ controller để quan sát kết quả binding
+## 10. Controller Example to Observe Binding Results
 
-Controller dưới đây chỉ trả metadata đã resolve, thuận tiện để thử annotation mà chưa cần truy cập database. Ví dụ dùng Java 17 trở lên:
+The controller below only returns resolved metadata, convenient for testing annotations without needing database access. The example uses Java 17 or later:
 
 ~~~java
 import java.util.ArrayList;
@@ -364,7 +364,7 @@ class PagingProbeController {
 }
 ~~~
 
-Ví dụ kết quả khi không có query string:
+Example output when there is no query string:
 
 ~~~json
 {
@@ -377,13 +377,13 @@ Ví dụ kết quả khi không có query string:
 }
 ~~~
 
-Khi nối vào nghiệp vụ, controller nên chuyển pageable qua chính sách của endpoint rồi gọi service. Repository cần cung cấp đường truy vấn hỗ trợ phân trang/sort tương ứng. Projection thay đổi kiểu dữ liệu trả về cũng không tự làm mọi property có thể sort được; cần đánh giá query cụ thể.
+When connecting to business logic, the controller should pass `pageable` through the endpoint's policy and then invoke the service. The repository must provide a query path supporting the corresponding pagination and sorting. Projections that change the returned data type also do not automatically make every property sortable; evaluate the specific query.
 
-Ví dụ probe chứng minh cách đọc kết quả binding, chưa chứng minh khả năng thực thi một query của JPA, MongoDB, JDBC hay một module khác.
+The probe example demonstrates how to inspect binding results; it does not prove execution capability for a query in JPA, MongoDB, JDBC, or another module.
 
-## 11. Kiểm thử hợp đồng của annotation
+## 11. Testing Annotation Contracts
 
-Có thể kiểm thử resolver bằng MockMvc standalone, không cần khởi động database:
+You can test the resolver with standalone MockMvc without starting a database:
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -455,45 +455,45 @@ class PagingProbeControllerTest {
 }
 ~~~
 
-Các đoạn code là ví dụ thiết kế kiểm thử, không phải xác nhận đã chạy thành công trong một môi trường cụ thể. Test cần các thư viện JUnit 5, Spring Test và JSON tương ứng trong dự án sử dụng.
+The code snippets are test design examples, not confirmation of having run successfully in a specific environment. Tests require JUnit 5, Spring Test, and corresponding JSON libraries in the project using them.
 
-Ngoài ba tình huống trên, ma trận của ứng dụng nên xét:
+Besides the three scenarios above, an application's test matrix should consider:
 
-| Nhóm | Bằng chứng cần có |
+| Group | Evidence needed |
 | --- | --- |
-| Tham số thiếu | Mặc định của endpoint được sử dụng |
-| Chỉ gửi page hoặc size | Thành phần còn lại có giá trị đúng |
-| Sort nhiều direction | Thứ tự các order được giữ đúng |
-| Sort rỗng | Hành vi đúng với hợp đồng đã chọn |
-| Page/size sai định dạng | Chuẩn hóa hoặc từ chối theo chính sách thực tế |
-| Property không cho phép | Không đi đến query ngoài phạm vi API |
-| Cấu hình chung | Customizer được đăng ký và áp dụng thật |
-| Query tích hợp | Store thực thi được sort, phân trang và kiểu kết quả dự định |
+| Missing parameters | Endpoint defaults are used |
+| Only page or only size sent | The remaining component has the correct value |
+| Multi-direction sort | Order sequence is preserved properly |
+| Empty sort | Behavior matches the chosen contract |
+| Malformed page/size | Normalized or rejected per actual policy |
+| Disallowed property | Does not reach queries outside the API scope |
+| Global configuration | Customizer is registered and actually applied |
+| Integration query | Store executes sort, pagination, and expected result type |
 
-MockMvc standalone trong ví dụ chủ động đăng ký resolver. Nó không chứng minh Spring Boot đã nạp customizer trong application context. Muốn kiểm tra phần cấu hình đó, cần một test dùng context phù hợp của ứng dụng.
+Standalone MockMvc in the example manually registers the resolver. It does not prove Spring Boot loaded the customizer in the application context. To test that configuration part, you need a test using the application's appropriate context.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Cách làm | Hệ quả | Điều chỉnh |
+| Practice | Consequence | Adjustment |
 | --- | --- | --- |
-| Dùng `@PageableDefault(size = 25)` như giới hạn cứng | Client vẫn có thể yêu cầu size lớn hơn | Cấu hình max size hoặc chính sách endpoint |
-| Chỉ thêm `@PageableDefault(sort = "id")` và mong giữ size chung | Size có thể trở thành 10 | Ghi rõ size theo hợp đồng |
-| Mong sort từ request tự nối với mặc định | Khóa phụ có thể biến mất | Chuẩn hóa các order được phép và thêm khóa phụ cần thiết |
-| Xem parsing thành công là property hợp lệ | Lỗi có thể xuất hiện ở query hoặc lộ lựa chọn ngoài hợp đồng | Kiểm tra danh sách property được hỗ trợ |
-| Bắt lỗi query rồi trả danh sách rỗng | Client hiểu nhầm không có dữ liệu | Giữ phản hồi lỗi đúng nghĩa |
-| Đặt annotation trên service rồi mong tự bind request | Không có bước argument resolution tại service | Đặt tại tham số handler hoặc tự tạo Pageable |
-| Dùng sort mặc định để bảo đảm mọi trang bất biến | Dữ liệu đồng thời vẫn có thể dịch chuyển | Thiết kế chiến lược đọc và nhất quán phù hợp |
-| Thử bằng gọi Java method trực tiếp | Không đi qua web resolver | Dùng kiểm thử có bước binding HTTP |
+| Using `@PageableDefault(size = 25)` as a hard limit | Clients can still request a larger size | Configure max size or an endpoint policy |
+| Adding only `@PageableDefault(sort = "id")` expecting global size | Size may become 10 | Specify size explicitly per contract |
+| Expecting request sort to append to default sort | Tie-breaker key may disappear | Normalize allowed orders and add required tie-breaker key |
+| Treating successful parsing as valid property | Errors may appear in query or expose out-of-contract choices | Validate against supported property list |
+| Catching query errors and returning an empty list | Clients misinterpret it as no data | Keep meaningful error responses |
+| Placing annotation on a service expecting auto-binding | No argument resolution step happens at service layer | Place on handler parameter or construct `Pageable` manually |
+| Using default sort to guarantee immutable pages | Concurrent data can still shift | Design an appropriate reading and consistency strategy |
+| Testing by calling the Java method directly | Bypasses the web resolver | Use tests that include the HTTP binding step |
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Vì sao `Pageable pageable` không có annotation có thể dùng size 20, còn thêm `@PageableDefault` trống lại dùng size 10?
-2. Endpoint cần `createdAt DESC, id ASC` nên khai báo annotation thế nào?
-3. Với mặc định trên, request `?sort=total,asc` còn order id hay không?
-4. Cần làm gì nếu id phải xuất hiện ngay cả khi client gửi sort riêng?
-5. Vì sao `size = 25` không thay thế `setMaxPageSize(100)`?
-6. Sau khi nhận Pageable đã được chuẩn hóa, controller có luôn biết client từng gửi `page=abc` không?
-7. Vì sao kiểm thử binding không đủ để kết luận store thực thi được query?
-8. Một test standalone đăng ký resolver khác gì test cấu hình web thật của ứng dụng?
+1. Why might `Pageable pageable` without annotations use size 20, while adding an empty `@PageableDefault` uses size 10?
+2. How should annotations be declared if an endpoint needs `createdAt DESC, id ASC`?
+3. With the defaults above, does the request `?sort=total,asc` still include the `id` order?
+4. What should be done if `id` must appear even when the client sends its own sort?
+5. Why does `size = 25` not replace `setMaxPageSize(100)`?
+6. After receiving a normalized `Pageable`, can a controller always tell whether the client sent `page=abc`?
+7. Why is testing binding not sufficient to conclude the store can execute the query?
+8. How does a standalone test that registers resolvers differ from a test of the application's real web configuration?
 
-Một endpoint rõ ràng cần xác định riêng mặc định khi client bỏ trống, quyền ghi đè của client và những giới hạn bắt buộc. `@PageableDefault` cùng `@SortDefault` diễn đạt phần mặc định; resolver, chính sách của ứng dụng và module dữ liệu cùng quyết định hành vi cuối cùng.
+A clear endpoint must separately define defaults when clients omit values, client override permissions, and mandatory limits. `@PageableDefault` together with `@SortDefault` express the defaults; the resolver, application policy, and data module together determine the final behavior.

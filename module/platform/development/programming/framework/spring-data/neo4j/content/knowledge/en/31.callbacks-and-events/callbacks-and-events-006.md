@@ -1,42 +1,42 @@
-# Thứ tự callback tùy chỉnh với callback auditing
+# Ordering Custom Callbacks with Auditing Callbacks
 
-Spring Data Neo4j (SDN) cho phép đăng ký nhiều entity callback để chuẩn hóa, bổ sung hoặc kiểm tra entity ngay trước khi ghi xuống Neo4j. Khi bật auditing, SDN cũng đăng ký một callback nội bộ để điền các trường như người tạo, ngày tạo, người sửa và ngày sửa. Nếu ứng dụng có callback riêng, thứ tự chạy giữa callback tùy chỉnh và callback auditing quyết định callback nào nhìn thấy dữ liệu đã được xử lý ở bước trước.
+Spring Data Neo4j (SDN) lets you register multiple entity callbacks to normalize, populate, or validate an entity right before it is written to Neo4j. When auditing is enabled, SDN also registers an internal callback to populate fields such as creator, creation date, modifier, and modification date. If the application has custom callbacks, the execution order between custom callbacks and the auditing callback determines which callback sees data processed by the previous step.
 
-SDN cung cấp thứ tự mặc định cho callback auditing. Callback auditing imperative có `NEO4J_AUDITING_ORDER = 100`; callback auditing reactive có `NEO4J_REACTIVE_AUDITING_ORDER = 100`. Callback có order nhỏ hơn chạy trước callback auditing; callback có order lớn hơn chạy sau. Có thể khai báo thứ tự bằng `@Order` hoặc triển khai `Ordered`.
+SDN provides default order constants for auditing callbacks. The imperative auditing callback has `NEO4J_AUDITING_ORDER = 100`; the reactive auditing callback has `NEO4J_REACTIVE_AUDITING_ORDER = 100`. Callbacks with a smaller order value run before the auditing callback; callbacks with a larger order value run after. You can declare order using `@Order` or by implementing `Ordered`.
 
-## 1. Callback auditing nằm ở đâu trong vòng đời lưu entity?
+## 1. Where does the auditing callback sit in the entity save lifecycle?
 
-Trong SDN, `BeforeBindCallback<T>` được gọi ngay trước khi entity được chuyển thành map record để bind vào câu lệnh ghi. Callback nhận entity và trả về entity sẽ tiếp tục được dùng để tạo dữ liệu lưu trữ. Callback có thể trả lại cùng object đã sửa hoặc một instance mới.
+In SDN, `BeforeBindCallback<T>` is invoked right before an entity is converted into a map record to bind to a write statement. The callback receives the entity and returns the entity that will continue to be used to create persistence data. A callback can return the same modified object or a new instance.
 
-Auditing cũng tham gia tại điểm này. Khi bật auditing, SDN dùng `AuditingBeforeBindCallback` để điền metadata auditing trước khi entity được bind. Callback tùy chỉnh có thể chạy trước hoặc sau bước đó, tùy theo order.
+Auditing also participates at this point. When auditing is enabled, SDN uses `AuditingBeforeBindCallback` to populate auditing metadata before the entity is bound. Custom callbacks can run before or after that step depending on their order.
 
 ```mermaid
 flowchart TD
     A[Repository save entity] --> B[BeforeBindCallback order 90]
     B --> C[AuditingBeforeBindCallback order 100]
     C --> D[BeforeBindCallback order 110]
-    D --> E[Entity được chuyển thành Map]
-    E --> F[Bind parameters và ghi vào Neo4j]
+    D --> E[Entity converted to Map]
+    E --> F[Bind parameters and write to Neo4j]
 ```
 
-Ví dụ trong sơ đồ:
+In the diagram example:
 
-- Callback order `90` chuẩn hóa dữ liệu nghiệp vụ trước khi auditing chạy.
-- Callback auditing order `100` điền `createdBy`, `createdDate`, `lastModifiedBy` và `lastModifiedDate` theo trạng thái entity.
-- Callback order `110` có thể đọc metadata vừa được auditing điền để tạo thêm trường dẫn xuất.
+- Callback at order `90` normalizes business data before auditing runs.
+- Auditing callback at order `100` populates `createdBy`, `createdDate`, `lastModifiedBy`, and `lastModifiedDate` based on entity state.
+- Callback at order `110` can read metadata just populated by auditing to generate additional derived fields.
 
-`BeforeBindCallback` không phải callback duy nhất của SDN. `AfterConvertCallback` chạy sau khi dữ liệu đã được đọc và ánh xạ thành entity. Thứ tự `@Order` không biến một callback ở giai đoạn đọc thành callback trước khi lưu; hãy chọn đúng lifecycle interface trước khi điều chỉnh order.
+`BeforeBindCallback` is not the only callback in SDN. `AfterConvertCallback` runs after data has been read and mapped into an entity. `@Order` does not turn a read-phase callback into a pre-save callback; choose the right lifecycle interface before adjusting order.
 
-## 2. Bật auditing cho entity
+## 2. Enabling auditing for entities
 
-SDN hỗ trợ các annotation auditing của Spring Data Commons:
+SDN supports Spring Data Commons auditing annotations:
 
-- `@CreatedBy`: người tạo entity.
-- `@CreatedDate`: thời điểm tạo entity.
-- `@LastModifiedBy`: người sửa gần nhất.
-- `@LastModifiedDate`: thời điểm sửa gần nhất.
+- `@CreatedBy`: the creator of the entity.
+- `@CreatedDate`: the creation timestamp.
+- `@LastModifiedBy`: the most recent modifier.
+- `@LastModifiedDate`: the most recent modification timestamp.
 
-Ví dụ entity `Product`:
+Example `Product` entity:
 
 ```java
 import java.time.Instant;
@@ -87,7 +87,7 @@ public class Product {
 }
 ```
 
-Kích hoạt auditing bằng `@EnableNeo4jAuditing` và cung cấp `AuditorAware`:
+Enable auditing with `@EnableNeo4jAuditing` and provide an `AuditorAware`:
 
 ```java
 import java.util.Optional;
@@ -111,46 +111,46 @@ public class Neo4jAuditingConfiguration {
 }
 ```
 
-Trong ví dụ, `catalog-service` là auditor cố định để minh họa. Ứng dụng thực tế thường lấy tên người dùng hoặc service account từ security context. `modifyOnCreate = true` yêu cầu các trường sửa đổi cũng được điền khi entity được tạo mới; nếu không cần hành vi đó, có thể dùng `false`.
+In the example, `catalog-service` is a fixed auditor for illustration. Real applications usually obtain the username or service account from the security context. `modifyOnCreate = true` specifies that modification fields are also populated when a new entity is created; if that behavior is not desired, you can use `false`.
 
-Auditing callback được SDN đăng ký khi auditing được bật. Không cần tự tạo thêm một `AuditingBeforeBindCallback` khác.
+The auditing callback is registered by SDN when auditing is enabled. There is no need to create another `AuditingBeforeBindCallback` manually.
 
-## 3. Quy tắc sắp xếp callback
+## 3. Callback ordering rules
 
-Entity callback của Spring Data có thể nhận thứ tự qua annotation `@Order` hoặc interface `Ordered`. Số càng nhỏ thì callback càng được gọi sớm:
+Spring Data entity callbacks can receive an order via the `@Order` annotation or the `Ordered` interface. Smaller numbers mean the callback is invoked earlier:
 
-| Callback | Order | Thời điểm |
+| Callback | Order | Timing |
 | --- | ---: | --- |
-| Custom callback chạy trước auditing | `90` | Trước callback auditing |
-| `AuditingBeforeBindCallback` của SDN | `100` | Điền metadata auditing |
-| Custom callback chạy sau auditing | `110` | Sau khi metadata auditing được điền |
+| Custom callback running before auditing | `90` | Before auditing callback |
+| SDN's `AuditingBeforeBindCallback` | `100` | Populates auditing metadata |
+| Custom callback running after auditing | `110` | After auditing metadata has been populated |
 
-SDN công khai hai hằng số để tham chiếu thứ tự auditing:
+SDN exposes two constants for referencing the auditing order:
 
 ```java
 AuditingBeforeBindCallback.NEO4J_AUDITING_ORDER
 ReactiveAuditingBeforeBindCallback.NEO4J_REACTIVE_AUDITING_ORDER
 ```
 
-Cả hai có giá trị `100` trong tài liệu API SDN 8.1.x. Dùng hằng số giúp callback thể hiện rõ quan hệ với auditing callback thay vì lặp lại số `100` trong code.
+Both have the value `100` in the SDN 8.1.x API documentation. Using the constants clearly expresses the callback's relationship to the auditing callback instead of repeating the literal number `100` in code.
 
-Ví dụ, nếu callback chuẩn hóa dữ liệu phải chạy trước auditing, dùng:
+For example, if a normalization callback must run before auditing, use:
 
 ```java
 @Order(AuditingBeforeBindCallback.NEO4J_AUDITING_ORDER - 10)
 ```
 
-Nếu callback cần đọc `createdBy` hoặc `lastModifiedAt` do auditing vừa điền, dùng:
+If a callback needs to read `createdBy` or `lastModifiedAt` just populated by auditing, use:
 
 ```java
 @Order(AuditingBeforeBindCallback.NEO4J_AUDITING_ORDER + 10)
 ```
 
-Không đặt cùng order với auditing callback nếu logic phụ thuộc vào callback nào chạy trước. Khi hai callback có cùng order, ứng dụng không nên dựa vào thứ tự tương đối giữa chúng.
+Do not assign the same order as the auditing callback if logic depends on which runs first. When two callbacks share the same order, the application must not rely on relative ordering between them.
 
-## 4. Callback tùy chỉnh chạy trước auditing
+## 4. Custom callback running before auditing
 
-Một callback trước auditing phù hợp với công việc chuẩn hóa dữ liệu nghiệp vụ: trim chuỗi, chuẩn hóa mã, tính khóa tìm kiếm hoặc áp dụng giá trị mặc định. Các trường này sẽ có sẵn khi auditing và mapping chạy.
+A pre-auditing callback is suitable for normalizing business data: trimming strings, normalizing codes, computing search keys, or applying default values. These fields will then be ready when auditing and mapping run.
 
 ```java
 import java.util.Locale;
@@ -174,17 +174,17 @@ public class NormalizeProductCallback implements BeforeBindCallback<Product> {
 }
 ```
 
-Với order `90`, callback chuẩn hóa chạy trước auditing callback order `100`. Auditing sẽ xử lý cùng instance `Product` sau khi tên đã được chuẩn hóa. Entity cuối cùng được chuyển thành map sau khi tất cả callback hoàn tất.
+With order `90`, the normalization callback runs before the auditing callback at order `100`. Auditing processes the same `Product` instance after the name has been normalized. The final entity is converted into a map after all callbacks finish.
 
-### Vì sao nên chuẩn hóa trước auditing?
+### Why normalize before auditing?
 
-Auditing tập trung vào metadata tạo/sửa. Callback nghiệp vụ nên chuẩn hóa dữ liệu domain trước khi metadata được ghi. Ví dụ, nếu ứng dụng lưu cả `name` và `normalizedName`, việc tính `normalizedName` trước bước auditing giúp tất cả callback phía sau và mapping cùng nhìn thấy giá trị nhất quán.
+Auditing focuses on creation/modification metadata. Business callbacks should normalize domain data before metadata is recorded. For example, if the application stores both `name` and `normalizedName`, computing `normalizedName` before the auditing step ensures all subsequent callbacks and mapping see consistent values.
 
-Không dùng callback trước auditing để tự ghi đè `createdBy`, `createdAt`, `lastModifiedBy` hoặc `lastModifiedAt` nếu các trường đó do auditing quản lý. Hãy để `AuditorAware` và `DateTimeProvider` cung cấp giá trị chính thức.
+Do not use a pre-auditing callback to manually overwrite `createdBy`, `createdAt`, `lastModifiedBy`, or `lastModifiedAt` if those fields are managed by auditing. Let `AuditorAware` and `DateTimeProvider` supply the authoritative values.
 
-## 5. Callback tùy chỉnh chạy sau auditing
+## 5. Custom callback running after auditing
 
-Một callback sau auditing có thể đọc metadata đã được điền để tạo dữ liệu dẫn xuất. Ví dụ, ứng dụng tạo một chuỗi `auditSummary` dùng trong màn hình quản trị:
+A post-auditing callback can read already-populated metadata to generate derived data. For example, an application builds an `auditSummary` string for an admin view:
 
 ```java
 import java.time.Instant;
@@ -217,13 +217,13 @@ public class ProductAuditSummaryCallback implements BeforeBindCallback<Product> 
 }
 ```
 
-Callback có order `110`, nên `createdBy`, `createdAt`, `lastModifiedBy` và `lastModifiedAt` đã được auditing callback xử lý trước khi `ProductAuditSummaryCallback` chạy. Nếu auditing không cung cấp auditor hoặc date, callback cần xử lý trường hợp null như ví dụ.
+The callback has order `110`, so `createdBy`, `createdAt`, `lastModifiedBy`, and `lastModifiedAt` have already been processed by the auditing callback before `ProductAuditSummaryCallback` runs. If auditing does not supply an auditor or date, the callback needs to handle null cases as shown.
 
-Đây là dữ liệu dẫn xuất. Không dùng `auditSummary` thay thế cho các trường auditing có cấu trúc vì sẽ khó truy vấn theo người tạo hoặc thời gian sửa. Nếu summary chỉ phục vụ giao diện, cân nhắc tính ở tầng đọc thay vì lưu trùng dữ liệu.
+This is derived data. Do not use `auditSummary` as a replacement for structured auditing fields, because it becomes hard to query by creator or modification timestamp. If the summary is only for UI presentation, consider computing it at the read layer rather than storing duplicate data.
 
-## 6. Đăng ký callback bằng `@Component` hoặc `@Bean`
+## 6. Registering callbacks with `@Component` or `@Bean`
 
-SDN phát hiện callback bean từ Spring `ApplicationContext`. Có thể dùng `@Component` trên lớp callback như ví dụ trên, hoặc khai báo bean trong cấu hình:
+SDN discovers callback beans from the Spring `ApplicationContext`. You can place `@Component` on the callback class as shown above, or declare a bean in a configuration class:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -246,11 +246,11 @@ public class ProductCallbackConfiguration {
 }
 ```
 
-Không cần đăng ký callback thủ công vào `Neo4jTemplate`. Chỉ cần callback là bean trong application context mà SDN sử dụng. Hãy tránh đăng ký cùng một callback hai lần bằng cả `@Component` và `@Bean`, vì khi đó nó có thể chạy lặp.
+You do not need to register callbacks manually with `Neo4jTemplate`. The callback simply needs to be a bean in the application context used by SDN. Avoid registering the same callback twice using both `@Component` and `@Bean`, because it could then execute twice.
 
-### Dùng `Ordered` thay cho `@Order`
+### Using `Ordered` instead of `@Order`
 
-Có thể khai báo thứ tự ngay trong class:
+You can declare the order directly on the class:
 
 ```java
 import org.springframework.core.Ordered;
@@ -272,33 +272,33 @@ public class NormalizeProductCallback implements BeforeBindCallback<Product>, Or
 }
 ```
 
-Chọn một cách để xác định order. `@Order` tiện khi thứ tự là cấu hình bean; `Ordered` phù hợp khi class tự sở hữu quy tắc thứ tự. Tránh định nghĩa cả hai với giá trị khác nhau trong cùng callback vì gây khó hiểu khi bảo trì.
+Pick one approach to define order. `@Order` is convenient when ordering is part of bean configuration; `Ordered` fits when the class owns its ordering rule. Avoid defining both with different values on the same callback, as that creates confusion during maintenance.
 
-## 7. Chuỗi callback khi lưu một entity
+## 7. Callback chain when saving an entity
 
-Khi cả hai callback tùy chỉnh được đăng ký, chuỗi xử lý có thể được hình dung như sau:
+When both custom callbacks are registered, the processing chain can be pictured as follows:
 
-| Thứ tự | Thành phần | Thay đổi trên `Product` |
+| Order | Component | Change on `Product` |
 | ---: | --- | --- |
-| 90 | `NormalizeProductCallback` | Chuẩn hóa `name`, tạo `normalizedName` |
-| 100 | `AuditingBeforeBindCallback` | Điền thông tin người tạo/người sửa và timestamp |
-| 110 | `ProductAuditSummaryCallback` | Tạo `auditSummary` từ metadata auditing |
-| Sau cùng | SDN mapping | Chuyển entity đã hoàn thiện thành map và ghi xuống Neo4j |
+| 90 | `NormalizeProductCallback` | Normalizes `name`, generates `normalizedName` |
+| 100 | `AuditingBeforeBindCallback` | Populates creator/modifier info and timestamps |
+| 110 | `ProductAuditSummaryCallback` | Generates `auditSummary` from auditing metadata |
+| Last | SDN mapping | Converts the finalized entity into a map and writes to Neo4j |
 
-Điều quan trọng là callback trả về entity sẽ được chuyển tiếp cho callback tiếp theo. Nếu callback tạo instance mới nhưng quên sao chép một số field, các field đó có thể biến mất khỏi object được ghi. Với entity bất biến, hãy tạo instance mới đầy đủ các field cần giữ.
+Critically, the callback returns the entity that gets forwarded to the next callback. If a callback creates a new instance but forgets to copy certain fields, those fields may disappear from the persisted object. With immutable entities, construct a new instance containing all fields that must be preserved.
 
-## 8. Callback imperative và reactive là hai loại riêng
+## 8. Imperative and reactive callbacks are separate types
 
-SDN tách callback đồng bộ và callback reactive. Repository imperative gọi `BeforeBindCallback<T>`. Repository reactive gọi `ReactiveBeforeBindCallback<T>`, trong đó method trả về `Publisher<T>`.
+SDN separates synchronous and reactive callbacks. Imperative repositories invoke `BeforeBindCallback<T>`. Reactive repositories invoke `ReactiveBeforeBindCallback<T>`, whose method returns `Publisher<T>`.
 
-| API sử dụng | Callback tùy chỉnh | Callback auditing nội bộ | Auditor provider |
+| API used | Custom callback | Internal auditing callback | Auditor provider |
 | --- | --- | --- | --- |
 | `Neo4jRepository` / `Neo4jTemplate` | `BeforeBindCallback<T>` | `AuditingBeforeBindCallback` | `AuditorAware<T>` |
 | `ReactiveNeo4jRepository` / `ReactiveNeo4jTemplate` | `ReactiveBeforeBindCallback<T>` | `ReactiveAuditingBeforeBindCallback` | `ReactiveAuditorAware<T>` |
 
-Callback imperative không được dùng thay cho callback reactive. Khi lưu bằng reactive repository, hãy cung cấp callback reactive nếu cần thực hiện cùng logic. Thứ tự auditing reactive dùng `ReactiveAuditingBeforeBindCallback.NEO4J_REACTIVE_AUDITING_ORDER`, cũng có giá trị `100` trong SDN 8.1.x.
+An imperative callback is not used in place of a reactive callback. When saving with a reactive repository, provide a reactive callback if the same logic is needed. Reactive auditing order uses `ReactiveAuditingBeforeBindCallback.NEO4J_REACTIVE_AUDITING_ORDER`, which also has the value `100` in SDN 8.1.x.
 
-### Ví dụ reactive callback chạy trước auditing
+### Example reactive callback running before auditing
 
 ```java
 import java.util.Locale;
@@ -327,9 +327,9 @@ public class ReactiveNormalizeProductCallback
 }
 ```
 
-Reactive auditing được bật bằng `@EnableReactiveNeo4jAuditing` và `ReactiveAuditorAware`. Không dùng `@EnableNeo4jAuditing` cùng `AuditorAware` cho reactive repository rồi kỳ vọng SDN tự chuyển chúng thành reactive implementation.
+Reactive auditing is enabled with `@EnableReactiveNeo4jAuditing` and `ReactiveAuditorAware`. Do not use `@EnableNeo4jAuditing` together with `AuditorAware` for a reactive repository and expect SDN to convert them into reactive implementations automatically.
 
-Ví dụ cấu hình reactive auditing:
+Reactive auditing configuration example:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -353,50 +353,50 @@ public class ReactiveAuditingConfiguration {
 }
 ```
 
-## 9. Auditing và callback khác nhau thế nào?
+## 9. How do auditing and callbacks differ?
 
-Auditing là một chức năng dựng sẵn để điền metadata về ai tạo/sửa và thời điểm tạo/sửa. Custom callback là extension point cho logic riêng của ứng dụng. Callback auditing cũng được triển khai như một entity callback, vì vậy có thể sắp xếp chung với callback `BeforeBindCallback` tương ứng.
+Auditing is a built-in feature for populating metadata about who created/modified an entity and when. Custom callbacks are extension points for application-specific logic. The auditing callback is itself implemented as an entity callback, so it can be ordered alongside the corresponding `BeforeBindCallback`.
 
-| Tiêu chí | Auditing | Custom `BeforeBindCallback` |
+| Criterion | Auditing | Custom `BeforeBindCallback` |
 | --- | --- | --- |
-| Mục đích | Điền `@CreatedBy`, `@CreatedDate`, `@LastModifiedBy`, `@LastModifiedDate` | Chuẩn hóa hoặc bổ sung dữ liệu theo quy tắc nghiệp vụ |
-| Bật/cấu hình | `@EnableNeo4jAuditing` hoặc `@EnableReactiveNeo4jAuditing` | Đăng ký callback bean |
-| Nguồn dữ liệu | `AuditorAware`/`ReactiveAuditorAware`, `DateTimeProvider` | Logic trong callback hoặc bean được inject |
-| Thứ tự SDN | `100` | Do `@Order` hoặc `Ordered` quyết định |
-| Kiểu callback | `AuditingBeforeBindCallback` hoặc reactive counterpart | `BeforeBindCallback<T>` hoặc `ReactiveBeforeBindCallback<T>` |
+| Purpose | Populates `@CreatedBy`, `@CreatedDate`, `@LastModifiedBy`, `@LastModifiedDate` | Normalizes or populates data according to business rules |
+| Enable/configure | `@EnableNeo4jAuditing` or `@EnableReactiveNeo4jAuditing` | Register a callback bean |
+| Data source | `AuditorAware`/`ReactiveAuditorAware`, `DateTimeProvider` | Logic inside the callback or injected beans |
+| SDN order | `100` | Determined by `@Order` or `Ordered` |
+| Callback type | `AuditingBeforeBindCallback` or reactive counterpart | `BeforeBindCallback<T>` or `ReactiveBeforeBindCallback<T>` |
 
-Không nên tự viết callback để làm lại chức năng auditing nếu các annotation có sẵn đáp ứng yêu cầu. Dùng auditing giúp thống nhất cách xử lý entity mới/cũ và tránh nhiều callback cùng ghi đè timestamp hoặc auditor.
+Do not write custom callbacks to reimplement auditing if the built-in annotations satisfy your requirements. Using auditing keeps new/existing entity handling consistent and avoids multiple callbacks overwriting timestamps or auditors.
 
-## 10. Phân biệt EntityCallback với ApplicationEvent
+## 10. Distinguishing EntityCallback from ApplicationEvent
 
-Spring Data có cả store-specific application events và entity callbacks. Với nhu cầu thay đổi entity tại một checkpoint của quá trình persistence, entity callback thường phù hợp hơn:
+Spring Data has both store-specific application events and entity callbacks. When you need to modify an entity at a checkpoint in the persistence process, an entity callback is usually more appropriate:
 
-- Entity callback có generic domain type và trả về entity đã sửa để pipeline tiếp tục sử dụng.
-- Callback được thực thi theo thứ tự đã xác định bằng `Ordered` hoặc `@Order`.
-- Reactive callback trả publisher để thay đổi entity nằm trong reactive flow.
-- Application event là cơ chế thông báo; nếu event multicaster chạy bất đồng bộ, thứ tự xử lý có thể không còn đồng bộ với bước ghi entity.
+- Entity callbacks have a generic domain type and return the modified entity for the pipeline to continue using.
+- Callbacks execute in the order defined by `Ordered` or `@Order`.
+- Reactive callbacks return a publisher so entity changes remain inside the reactive flow.
+- Application events are a notification mechanism; if the event multicaster runs asynchronously, processing order is no longer synchronized with the entity write step.
 
-Không dùng `@Order` trên event listener để thay thế order của `BeforeBindCallback`. Thứ tự của hai cơ chế thuộc hai pipeline khác nhau. Nếu mục tiêu là chạy trước hoặc sau `AuditingBeforeBindCallback`, hãy triển khai đúng interface callback và đặt order tương ứng.
+Do not use `@Order` on an event listener as a substitute for `BeforeBindCallback` ordering. The ordering of those two mechanisms belongs to two separate pipelines. If the goal is to run before or after `AuditingBeforeBindCallback`, implement the appropriate callback interface and set its order accordingly.
 
-## 11. Các lưu ý khi thiết kế thứ tự
+## 11. Design considerations for ordering
 
-**Chạy trước auditing khi cần chuẩn hóa dữ liệu.** Ví dụ, trim tên, chuẩn hóa email, tạo slug hoặc áp dụng giá trị mặc định trước khi entity được bind.
+**Run before auditing when normalizing data.** For example, trim names, normalize emails, generate slugs, or apply default values before the entity is bound.
 
-**Chạy sau auditing khi cần đọc metadata audit.** Ví dụ, tạo một trường hiển thị dẫn xuất từ `lastModifiedBy` và `lastModifiedAt`. Chỉ làm vậy khi thực sự cần lưu trường dẫn xuất.
+**Run after auditing when reading audit metadata.** For example, generate a display field derived from `lastModifiedBy` and `lastModifiedAt`. Do this only when storing the derived field is genuinely required.
 
-**Không ghi đè trường auditing.** Nếu callback chạy sau auditing tự thay đổi `createdBy` hoặc `lastModifiedAt`, dữ liệu audit sẽ không còn phản ánh auditor/date provider đã cấu hình.
+**Do not overwrite auditing fields.** If a post-auditing callback manually changes `createdBy` or `lastModifiedAt`, audit data will no longer reflect the configured auditor/date provider.
 
-**Không dựa vào thứ tự khi order bằng nhau.** Hãy chọn các giá trị khác nhau và dùng hằng số SDN để xác định quan hệ trước/sau auditing.
+**Do not rely on order when order values are equal.** Choose distinct values and use SDN's constants to express before/after relationships relative to auditing.
 
-**Dùng callback có kiểu cụ thể.** Callback class như `BeforeBindCallback<Product>` giúp Spring Data lọc theo domain type. Lambda callback không cung cấp thông tin generic ở runtime đầy đủ như class/enum; callback lambda không có order thường được xử lý cuối cùng và có thể ảnh hưởng throughput khi có nhiều loại entity.
+**Use concretely typed callbacks.** A callback class like `BeforeBindCallback<Product>` helps Spring Data filter by domain type. Lambda callbacks do not expose full runtime generic info the way classes/enums do; unordered lambda callbacks are typically processed last and may impact throughput when many entity types exist.
 
-**Giữ callback ngắn và không có side effect bên ngoài.** Callback chạy trong quá trình persistence. Tránh gọi HTTP, gửi email hoặc phát message trực tiếp; nếu thao tác ghi thất bại hoặc retry, side effect bên ngoài có thể không đồng bộ với database.
+**Keep callbacks short and free of external side effects.** Callbacks run during persistence. Avoid making HTTP calls, sending emails, or publishing messages directly; if the write operation fails or retries, external side effects can fall out of sync with the database.
 
-**Với entity bất biến, trả về instance mới.** Không bỏ qua giá trị trả về của callback. Instance trả về mới là dữ liệu SDN tiếp tục dùng để bind.
+**With immutable entities, return the new instance.** Never ignore a callback's return value. The newly returned instance is the data SDN continues using for binding.
 
-## 12. Kiểm thử thứ tự callback
+## 12. Testing callback ordering
 
-Có thể kiểm thử riêng thứ tự bằng một danh sách trace trong test, hoặc kiểm thử kết quả cuối cùng sau khi gọi repository. Ví dụ đơn giản dùng một collector trong test:
+You can test ordering explicitly using a trace list in tests, or test the final result after calling the repository. A simple example using a collector in tests:
 
 ```java
 import java.util.ArrayList;
@@ -415,7 +415,7 @@ public class CallbackTrace {
 }
 ```
 
-Đăng ký collector trong test context:
+Register the collector in the test context:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -431,7 +431,7 @@ class CallbackTestConfiguration {
 }
 ```
 
-Trong integration test, inject trace vào hai callback tùy chỉnh:
+In the integration test, inject the trace into the two custom callbacks:
 
 ```java
 @Component
@@ -471,42 +471,42 @@ class TraceAfterAudit implements BeforeBindCallback<Product> {
 }
 ```
 
-Sau khi gọi `productRepository.save(product)` trong integration test, xác minh trace có `before-audit` trước `after-audit`, đồng thời kiểm tra các trường `createdBy`, `createdAt`, `lastModifiedBy` và `lastModifiedAt` đã được điền. Callback auditing là callback nội bộ của SDN nên không cần tự thêm nó vào trace; kiểm tra kết quả entity hoặc dữ liệu đọc lại để xác nhận auditing đã chạy.
+After calling `productRepository.save(product)` in the integration test, verify that the trace contains `before-audit` before `after-audit`, and verify that `createdBy`, `createdAt`, `lastModifiedBy`, and `lastModifiedAt` are populated. Since the auditing callback is internal to SDN, you do not need to add it to the trace manually; inspect the resulting entity or re-read data to confirm auditing ran.
 
-Trong test song song, không dùng một mutable trace singleton dùng chung giữa các test. Dùng test fixture riêng hoặc collector an toàn luồng để tránh kết quả bị xen kẽ.
+In parallel tests, do not share a single mutable trace singleton across tests. Use separate test fixtures or thread-safe collectors to avoid interleaved results.
 
-## 13. Lỗi thường gặp
+## 13. Common errors
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Custom callback chạy trước khi có `createdBy` | Order nhỏ hơn `100` | Tăng order lên lớn hơn auditing nếu cần đọc metadata |
-| Callback sau auditing không thấy timestamp | `modifyOnCreate` đang tắt khi entity mới, hoặc DateTimeProvider không trả giá trị | Cấu hình `modifyOnCreate` phù hợp và kiểm tra date provider |
-| Auditing field bị ghi đè | Callback custom chạy sau auditing và tự gán field audit | Để auditing quản lý các field đó; dùng field riêng cho dữ liệu dẫn xuất |
-| Thứ tự không ổn định | Nhiều callback dùng cùng order | Chọn order khác nhau |
-| Callback không được gọi | Bean chưa nằm trong ApplicationContext hoặc sai domain type | Đăng ký `@Component`/`@Bean` và dùng generic type đúng |
-| Reactive save không gọi callback imperative | SDN tách callback theo API imperative/reactive | Triển khai `ReactiveBeforeBindCallback<T>` |
-| Callback chạy hai lần | Cùng implementation được đăng ký bằng nhiều bean | Chỉ đăng ký một bean cho mỗi callback |
-| Entity mất field sau callback | Callback tạo object mới nhưng không sao chép đầy đủ field | Trả về instance mới có đủ dữ liệu cần giữ |
-| Event listener không chạy đúng trước auditing | Dùng application event để điều khiển callback order | Dùng `BeforeBindCallback` và `@Order` |
+| Custom callback runs before `createdBy` is set | Order is smaller than `100` | Increase order above auditing if metadata needs to be read |
+| Post-auditing callback does not see timestamps | `modifyOnCreate` is disabled for new entities, or `DateTimeProvider` returns no value | Configure `modifyOnCreate` appropriately and check the date provider |
+| Auditing field is overwritten | Custom callback runs after auditing and sets audit fields manually | Let auditing manage those fields; use separate fields for derived data |
+| Unstable ordering | Multiple callbacks share the same order | Choose distinct order values |
+| Callback is not invoked | Bean is not in `ApplicationContext` or wrong domain type | Register with `@Component`/`@Bean` and use the right generic type |
+| Reactive save does not invoke imperative callback | SDN separates callbacks by imperative/reactive API | Implement `ReactiveBeforeBindCallback<T>` |
+| Callback runs twice | Same implementation is registered via multiple beans | Register only one bean per callback |
+| Entity loses fields after callback | Callback creates a new object without copying all fields | Return a new instance containing all data that must be kept |
+| Event listener does not run right before auditing | Using application events to control callback order | Use `BeforeBindCallback` and `@Order` |
 
-## 14. Checklist triển khai
+## 14. Implementation checklist
 
-1. Entity có các annotation auditing phù hợp với yêu cầu nghiệp vụ.
-2. Bật `@EnableNeo4jAuditing` hoặc `@EnableReactiveNeo4jAuditing` đúng loại API.
-3. Cấu hình `AuditorAware` hoặc `ReactiveAuditorAware` để xác định actor.
-4. Chọn đúng callback lifecycle: `BeforeBindCallback` hoặc `ReactiveBeforeBindCallback`.
-5. Đăng ký callback thành Spring bean.
-6. Dùng `@Order` hoặc `Ordered` với order nhỏ hơn `100` nếu callback phải chạy trước auditing.
-7. Dùng order lớn hơn `100` nếu callback cần đọc metadata auditing đã được điền.
-8. Không dựa vào thứ tự giữa hai callback có cùng order.
-9. Không ghi đè các field audit trong callback tùy chỉnh.
-10. Integration test thứ tự và giá trị cuối cùng được lưu trong Neo4j.
+1. Entity has auditing annotations matching business requirements.
+2. Enable `@EnableNeo4jAuditing` or `@EnableReactiveNeo4jAuditing` matching the API type.
+3. Configure `AuditorAware` or `ReactiveAuditorAware` to resolve the actor.
+4. Choose the right lifecycle callback: `BeforeBindCallback` or `ReactiveBeforeBindCallback`.
+5. Register the callback as a Spring bean.
+6. Use `@Order` or `Ordered` with an order smaller than `100` if the callback must run before auditing.
+7. Use an order larger than `100` if the callback needs to read auditing metadata already populated.
+8. Do not rely on execution order between two callbacks sharing the same order.
+9. Do not overwrite audit fields inside custom callbacks.
+10. Integration-test ordering and final values persisted in Neo4j.
 
-## Kết luận
+## Conclusion
 
-Trong SDN, callback auditing là một `BeforeBindCallback` nội bộ có order `100`; callback tùy chỉnh có thể chạy trước hoặc sau bằng `@Order` hoặc `Ordered`. Chọn order nhỏ hơn `NEO4J_AUDITING_ORDER` để chuẩn hóa dữ liệu trước auditing; chọn order lớn hơn nếu cần đọc metadata auditing vừa được điền. Với reactive repositories, dùng `ReactiveBeforeBindCallback` và hằng số `NEO4J_REACTIVE_AUDITING_ORDER` riêng. Đăng ký callback như Spring bean, trả về entity đã sửa, tránh ghi đè field audit và kiểm thử thứ tự trên repository thực tế.
+In SDN, the auditing callback is an internal `BeforeBindCallback` with order `100`; custom callbacks can run before or after it using `@Order` or `Ordered`. Choose an order smaller than `NEO4J_AUDITING_ORDER` to normalize data before auditing; choose a larger order if you need to read auditing metadata just populated. For reactive repositories, use `ReactiveBeforeBindCallback` and the dedicated `NEO4J_REACTIVE_AUDITING_ORDER` constant. Register callbacks as Spring beans, return the modified entity, avoid overwriting audit fields, and test ordering against a real repository.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1.2 — FAQ: Auditing and custom callbacks](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j 8.1.2 API — `BeforeBindCallback`](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/mapping/callback/BeforeBindCallback.html)

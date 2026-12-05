@@ -1,12 +1,12 @@
-# Rename entry bằng RDN mới trong Spring LDAP
+# Renaming an Entry with a New RDN in Spring LDAP
 
-Trong LDAP, tên của một entry được xác định bằng **Distinguished Name (DN)**. Khi cần đổi tên một nhóm từ `backend-readers` thành `api-readers`, ứng dụng không thể chỉ cập nhật trường hiển thị rồi giả định entry đã đổi tên: phần tên trong DN cũng phải thay đổi. Với **Spring LDAP**, `LdapTemplate.rename(...)` thực hiện thao tác đổi DN của entry qua dịch vụ thư mục.
+In LDAP, an entry's name is defined by its **Distinguished Name (DN)**. When renaming a group from `backend-readers` to `api-readers`, an application cannot simply update a display field and assume the entry has been renamed: the naming part of the DN must change as well. With **Spring LDAP**, `LdapTemplate.rename(...)` performs the DN rename operation through the directory service.
 
-Bài này tập trung vào trường hợp **rename bằng RDN mới nhưng giữ nguyên nhánh cha**. Từ đó, bạn sẽ biết cách nhận diện RDN, tạo DN đúng bằng `LdapNameBuilder`, gọi `LdapTemplate.rename`, kiểm tra kết quả và xử lý những tình huống thường gặp trước khi tìm hiểu thao tác *move* giữa các nhánh.
+This lesson focuses on **renaming with a new RDN while keeping the same parent branch**. From there, you will learn how to identify the RDN, construct valid DNs using `LdapNameBuilder`, invoke `LdapTemplate.rename`, verify the result, and handle common issues before exploring *move* operations across branches.
 
-## 1. DN, RDN và tên của một entry
+## 1. DN, RDN, and an Entry's Name
 
-Xét nhóm LDAP:
+Consider the following LDAP group:
 
 ```ldif
 dn: cn=backend-readers,ou=groups,dc=example,dc=org
@@ -16,56 +16,56 @@ cn: backend-readers
 member: uid=lan,ou=people,dc=example,dc=org
 ```
 
-DN có hai phần cần phân biệt:
+There are two parts of a DN to distinguish:
 
-| Thành phần | Giá trị trong ví dụ | Vai trò |
+| Component | Value in example | Role |
 | --- | --- | --- |
-| **RDN (Relative Distinguished Name)** | `cn=backend-readers` | Xác định entry trong phạm vi nhánh cha trực tiếp. |
-| **DN của nhánh cha** | `ou=groups,dc=example,dc=org` | Nơi chứa entry. |
-| **DN đầy đủ** | `cn=backend-readers,ou=groups,dc=example,dc=org` | Địa chỉ của entry trong cây LDAP. |
+| **RDN (Relative Distinguished Name)** | `cn=backend-readers` | Identifies the entry within its immediate parent branch. |
+| **Parent DN** | `ou=groups,dc=example,dc=org` | The container holding the entry. |
+| **Full DN** | `cn=backend-readers,ou=groups,dc=example,dc=org` | The entry's address in the LDAP tree. |
 
-Khi đổi RDN từ `cn=backend-readers` thành `cn=api-readers` mà vẫn giữ nguyên `ou=groups`, entry sẽ có DN mới:
+When changing the RDN from `cn=backend-readers` to `cn=api-readers` while keeping `ou=groups`, the entry gets a new DN:
 
 ```text
-Trước: cn=backend-readers,ou=groups,dc=example,dc=org
-Sau:   cn=api-readers,ou=groups,dc=example,dc=org
+Before: cn=backend-readers,ou=groups,dc=example,dc=org
+After:  cn=api-readers,ou=groups,dc=example,dc=org
 ```
 
-Đây là **rename trong cùng parent**. Entry không được tạo mới ở một vị trí khác rồi xóa bản cũ; máy chủ xử lý yêu cầu đổi tên theo thao tác LDAP **Modify DN** (còn được gọi là *Modify RDN* trong một số tài liệu). Khả năng thực hiện còn phụ thuộc quyền và chính sách của directory server.
+This is a **rename within the same parent**. The entry is not recreated in a different location and then deleted from the old one; the server processes the rename request via the LDAP **Modify DN** operation (also called *Modify RDN* in some documentation). Whether it succeeds also depends on permissions and directory server policies.
 
-### Đổi RDN khác gì sửa thuộc tính?
+### How Does Changing an RDN Differ from Modifying Attributes?
 
-- **Sửa thuộc tính**: `LdapTemplate.modifyAttributes(...)` dùng khi bạn muốn thay đổi dữ liệu của một entry, ví dụ `description`, nhưng giữ nguyên DN.
-- **Đổi RDN**: `LdapTemplate.rename(oldDn, newDn)` dùng khi phần định danh của entry trong cây LDAP thay đổi.
-- **Move**: cũng có thể dùng thao tác đổi DN, nhưng `newDn` nằm dưới parent khác. Việc di chuyển giữa các nhánh có thể bị hạn chế riêng bởi máy chủ, ACL hoặc cấu trúc directory.
+- **Modifying attributes**: `LdapTemplate.modifyAttributes(...)` is used when you want to change an entry's data, such as `description`, while keeping the same DN.
+- **Changing the RDN**: `LdapTemplate.rename(oldDn, newDn)` is used when the entry's identifier within the LDAP tree changes.
+- **Moving**: also uses the Modify DN operation, but `newDn` resides under a different parent. Moving entries across branches may be separately restricted by the server, ACLs, or directory structure.
 
-Ví dụ, thay `description` thành `"Đội vận hành API"` không đổi `cn=backend-readers` trong DN. Ngược lại, đổi RDN thành `cn=api-readers` làm địa chỉ tra cứu của entry thay đổi.
+For example, changing `description` to `"API Operations Team"` does not change `cn=backend-readers` in the DN. Conversely, changing the RDN to `cn=api-readers` changes the lookup address of the entry.
 
-## 2. Bản chất LDAP Modify DN
+## 2. How LDAP Modify DN Works
 
-Theo mô hình LDAP, yêu cầu Modify DN xác định **DN hiện tại** và **RDN mới**; khi cần chuyển vị trí, yêu cầu còn có thể chỉ ra parent mới. Thao tác cũng có cờ `deleteOldRDN` quyết định có xóa giá trị thuộc tính từng dùng trong RDN cũ hay giữ lại nếu schema và chính sách cho phép.
+In the LDAP model, a Modify DN request specifies the **current DN** and the **new RDN**; when relocation is needed, the request can also specify a new parent. The operation also includes a `deleteOldRDN` flag that determines whether the attribute value previously used in the old RDN is deleted or retained if the schema and policy allow it.
 
-Ví dụ:
+For example:
 
 ```text
 old DN : cn=backend-readers,ou=groups,dc=example,dc=org
 new RDN: cn=api-readers
-parent : ou=groups,dc=example,dc=org  (không thay đổi)
+parent : ou=groups,dc=example,dc=org  (unchanged)
 ```
 
-Sau khi đổi tên, **RDN trong DN chắc chắn là tên mới nếu thao tác thành công**. Về các giá trị thuộc tính của entry:
+After renaming, **the RDN in the DN is guaranteed to be the new name if the operation succeeds**. Regarding the entry's attribute values:
 
-- Máy chủ sẽ bảo đảm giá trị tương ứng với RDN mới được xử lý theo quy tắc Modify DN.
-- Giá trị RDN cũ có thể bị xóa hoặc được giữ lại tùy cờ `deleteOldRDN`, cấu hình API và quy định schema.
-- Các thuộc tính không tham gia RDN, ví dụ `description`, không tự đổi chỉ vì DN thay đổi.
+- The server ensures that the value corresponding to the new RDN is handled according to Modify DN rules.
+- The old RDN value may be removed or retained depending on the `deleteOldRDN` flag, API configuration, and schema rules.
+- Attributes not participating in the RDN, such as `description`, do not automatically change just because the DN changed.
 
-Vì vậy, khi nghiệp vụ yêu cầu `cn` chỉ còn một giá trị, hãy **đọc lại thuộc tính `cn` sau rename** để xác nhận hành vi thực tế của hệ thống LDAP. Không giả định mọi directory server có cùng cách giữ giá trị cũ.
+Therefore, when business logic requires `cn` to hold only a single value, **re-read the `cn` attribute after renaming** to confirm the actual behavior of your LDAP system. Do not assume every directory server handles retaining old values in the same way.
 
-> **Phạm vi:** Một RDN có thể chứa nhiều thành phần, ví dụ `cn=Lan+uid=lan`. Bài này sử dụng RDN đơn `cn=...` để làm rõ quy trình cơ bản.
+> **Scope:** An RDN can contain multiple components, such as `cn=Lan+uid=lan`. This lesson uses a single-valued RDN `cn=...` to illustrate the basic workflow.
 
-## 3. Rename bằng `LdapTemplate.rename`
+## 3. Renaming with `LdapTemplate.rename`
 
-Giả sử đã cấu hình `ContextSource` với base DN `dc=example,dc=org`, đã khởi tạo bean `LdapTemplate` và tài khoản bind có quyền đổi tên entry nhóm. Hai DN truyền cho `LdapTemplate` dưới đây là **DN tương đối với base DN đã cấu hình**.
+Assume `ContextSource` is configured with the base DN `dc=example,dc=org`, an `LdapTemplate` bean is initialized, and the bind account has permission to rename group entries. The two DNs passed to `LdapTemplate` below are **DNs relative to the configured base DN**.
 
 ```java
 import javax.naming.Name;
@@ -82,7 +82,7 @@ public class GroupRenameService {
     public void renameGroup(String oldCn, String newCn) {
         if (oldCn == null || oldCn.isBlank()
                 || newCn == null || newCn.isBlank()) {
-            throw new IllegalArgumentException("Tên nhóm không được rỗng");
+            throw new IllegalArgumentException("Group name must not be blank");
         }
 
         Name oldDn = LdapNameBuilder.newInstance()
@@ -100,39 +100,39 @@ public class GroupRenameService {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 GroupRenameService service = new GroupRenameService(ldapTemplate);
 service.renameGroup("backend-readers", "api-readers");
 ```
 
-Nếu entry tồn tại và máy chủ chấp nhận thao tác, DN đổi từ:
+If the entry exists and the server accepts the operation, the DN changes from:
 
 ```text
 cn=backend-readers,ou=groups,dc=example,dc=org
 ```
 
-sang:
+to:
 
 ```text
 cn=api-readers,ou=groups,dc=example,dc=org
 ```
 
-**Điểm đáng chú ý trong mã:**
+**Notable points in the code:**
 
-1. `LdapNameBuilder` ghép các thành phần DN đúng cú pháp LDAP và xử lý ký tự đặc biệt trong giá trị `cn` (ví dụ dấu phẩy, dấu cộng). Hạn chế tự nối chuỗi DN từ dữ liệu người dùng.
-2. `oldDn` và `newDn` đều giữ `ou=groups`; vì vậy đây là đổi RDN, không phải chuyển nhóm sang tổ chức khác.
-3. `rename` không trả về entry vừa đổi tên. Nếu máy chủ từ chối, Spring LDAP chuyển lỗi JNDI/LDAP thành ngoại lệ thuộc `DataAccessException` phù hợp; ứng dụng cần xử lý theo nghiệp vụ.
-4. Ví dụ dùng `String.isBlank()` từ Java 11. Nếu dự án dùng Java cũ hơn, thay bằng kiểm tra `trim().isEmpty()` sau khi đã loại trừ `null`.
+1. `LdapNameBuilder` assembles DN components with valid LDAP syntax and escapes special characters in the `cn` value (such as commas or plus signs). Avoid manually concatenating DN strings from user input.
+2. Both `oldDn` and `newDn` keep `ou=groups`; therefore, this is an RDN rename, not moving the group to another organizational unit.
+3. `rename` does not return the renamed entry. If the server rejects the request, Spring LDAP translates the JNDI/LDAP error into an appropriate `DataAccessException`; the application should handle it according to business requirements.
+4. The example uses `String.isBlank()` from Java 11. If the project targets an older Java version, replace it with a `trim().isEmpty()` check after ruling out `null`.
 
-Không đưa `dc=example,dc=org` vào `oldDn` hoặc `newDn` lần nữa nếu `ContextSource` đã cấu hình base đó. Nếu ứng dụng không cấu hình base DN, cần xây DN đầy đủ theo cách thiết lập `ContextSource` thực tế.
+Do not include `dc=example,dc=org` in `oldDn` or `newDn` again if `ContextSource` already configures that base DN. If the application does not configure a base DN, build the full DN according to your actual `ContextSource` setup.
 
-## 4. Kiểm tra entry sau khi đổi RDN
+## 4. Verifying the Entry After Changing the RDN
 
-Một lệnh `rename` chạy thành công cho thấy máy chủ đã chấp nhận yêu cầu. Nếu ứng dụng còn cần dùng entry dưới tên mới, nên kiểm tra DN mới và các thuộc tính liên quan.
+A successful `rename` call indicates that the server accepted the request. If the application still needs to use the entry under its new name, you should inspect the new DN and its related attributes.
 
-Bạn có thể thêm phương thức sau vào `GroupRenameService`:
+You can add the following method to `GroupRenameService`:
 
 ```java
 import java.util.Arrays;
@@ -149,69 +149,69 @@ public void printRenamedGroup(String newCn) {
     String[] cnValues = entry.getStringAttributes("cn");
     String[] members = entry.getStringAttributes("member");
 
-    System.out.println("DN mới: " + newDn);
+    System.out.println("New DN: " + newDn);
     System.out.println("CN: " + Arrays.toString(cnValues));
-    System.out.println("Số member được trả về: "
+    System.out.println("Number of returned members: "
             + (members == null ? 0 : members.length));
 }
 ```
 
-Hãy đối chiếu với dữ liệu ban đầu:
+Compare against the initial data:
 
-| Điều cần xác minh | Kết quả mong đợi |
+| What to verify | Expected result |
 | --- | --- |
-| Tra cứu `cn=api-readers,ou=groups,...` | Tìm thấy entry dưới DN mới. |
-| Tra cứu `cn=backend-readers,ou=groups,...` | Thông thường không còn tìm thấy entry tại DN cũ, trừ khi máy chủ có alias hoặc cơ chế ánh xạ riêng. |
-| Thuộc tính `cn` | Có giá trị phù hợp RDN mới; có thể còn giá trị cũ tùy hành vi `deleteOldRDN` và schema. |
-| Thuộc tính `member` | Vẫn chứa thành viên của nhóm nếu thao tác chỉ đổi RDN và máy chủ không áp dụng quy tắc phụ khác. |
+| Look up `cn=api-readers,ou=groups,...` | Entry is found under the new DN. |
+| Look up `cn=backend-readers,ou=groups,...` | Typically the entry is no longer found at the old DN, unless the server uses aliases or custom mapping mechanisms. |
+| `cn` attribute | Contains the value matching the new RDN; may still retain the old value depending on `deleteOldRDN` behavior and schema. |
+| `member` attribute | Still contains the group members if the operation only changed the RDN and the server applies no additional rules. |
 
-Nếu chỉ muốn xác minh tồn tại, hãy tra cứu DN mới hoặc dùng phép kiểm tra tồn tại tương ứng của `LdapTemplate`. Không bắt ngoại lệ từ việc tra cứu DN cũ rồi xem đó là bằng chứng duy nhất của thành công: ứng dụng có thể đang gặp sự cố quyền truy cập hoặc kết nối.
+If you only want to verify existence, look up the new DN or use the corresponding existence check on `LdapTemplate`. Do not catch an exception from looking up the old DN and treat that as sole proof of success: the application could be experiencing access permission or connectivity issues.
 
-## 5. Những lỗi và ràng buộc cần dự liệu
+## 5. Errors and Constraints to Plan For
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What to check |
 | --- | --- |
-| **DN cũ không tồn tại** | Base DN, OU cha, chuỗi RDN và tên entry thực tế; thường phát sinh lỗi không tìm thấy đối tượng. |
-| **DN mới đã tồn tại** | LDAP không thể có hai entry với cùng DN; cần chọn tên khác hoặc thông báo trùng tên cho người dùng. |
-| **Không đủ quyền** | Tài khoản bind có thể đọc nhóm nhưng không được rename; kiểm tra ACL cho thao tác Modify DN, không tự nâng quyền. |
-| **RDN mới không hợp lệ theo schema** | Kiểm tra attribute type dùng trong RDN, giá trị cho phép và các ràng buộc của object class. |
-| **Không thể rename entry có con** | Một số máy chủ giới hạn thao tác với subtree; phải kiểm tra chính sách server và mối liên hệ DN của các entry con. |
-| **Ứng dụng vẫn dùng DN cũ** | Cập nhật cấu hình, cache, mapping hoặc tham chiếu bên ngoài đang lưu DN; nếu máy chủ có cơ chế referential integrity, cần xác nhận phạm vi cập nhật. |
-| **Xử lý lại yêu cầu sau timeout** | Kiểm tra trạng thái của cả DN cũ lẫn mới trước khi thử lại; phản hồi lỗi mạng không chứng minh server chưa thực hiện. |
+| **Old DN does not exist** | Base DN, parent OU, RDN string, and actual entry name; typically throws an object-not-found error. |
+| **New DN already exists** | LDAP cannot have two entries with the same DN; choose another name or notify the user of a duplicate name. |
+| **Insufficient permissions** | The bind account may be able to read groups but not rename them; check ACLs for Modify DN operations rather than escalating privileges. |
+| **New RDN violates schema** | Check the attribute type used in the RDN, allowed values, and object class constraints. |
+| **Cannot rename an entry with children** | Some servers restrict operations on subtrees; check server policies and DN relationships of child entries. |
+| **Applications still use the old DN** | Update configurations, caches, mappings, or external references storing the DN; if the server supports referential integrity, confirm its update scope. |
+| **Retrying requests after a timeout** | Check the state of both the old and new DNs before retrying; a network error response does not prove the server failed to execute the operation. |
 
-Đổi RDN **không có nghĩa** là mọi nơi tham chiếu tới DN đó sẽ tự được chỉnh sửa. Chẳng hạn một ACL, cấu hình tích hợp hoặc thuộc tính thành viên của nhóm khác có thể đang lưu DN cũ. Việc tự cập nhật tham chiếu có phụ thuộc cơ chế riêng của server, và có thể phải là một bước nghiệp vụ tách biệt.
+Changing an RDN **does not mean** every place referencing that DN will be automatically updated. For instance, an ACL, integration configuration, or another group's `member` attribute might still store the old DN. Automatic reference updates depend on server-specific mechanisms and may need to be a separate business step.
 
-### Nguyên tắc xử lý lỗi trong ứng dụng
+### Error-Handling Principles in Applications
 
-Ở tầng giao diện hoặc API, nên phản hồi theo nguyên nhân cụ thể: không tìm thấy nhóm, tên mới đã được dùng, người gọi không có quyền, hoặc lỗi hệ thống. Log đủ thông tin để chẩn đoán nhưng tránh ghi mật khẩu bind và dữ liệu LDAP nhạy cảm. Kết nối tới directory nên được bảo vệ bằng LDAPS hoặc StartTLS theo cấu hình triển khai.
+At the UI or API layer, respond according to the specific cause: group not found, new name already in use, caller lacks permission, or system error. Log enough information for diagnostics while avoiding logging bind passwords and sensitive LDAP data. Connections to the directory should be protected with LDAPS or StartTLS per deployment configuration.
 
-Nếu quy trình đổi tên còn cập nhật một cơ sở dữ liệu khác hoặc nhiều entry LDAP, đừng mặc định `ldapTemplate.rename` tạo thành một transaction chung cho các hệ thống đó. Cần thiết kế cơ chế khôi phục hoặc đồng bộ riêng khi bước tiếp theo thất bại.
+If the rename workflow also updates another database or multiple LDAP entries, do not assume `ldapTemplate.rename` forms a shared transaction across those systems. Design an explicit recovery or synchronization mechanism when subsequent steps fail.
 
-## 6. Bài thực hành
+## 6. Practice Exercise
 
-**Bối cảnh:** Directory có nhóm `cn=backend-readers,ou=groups,dc=example,dc=org` và một thành viên `uid=lan,ou=people,dc=example,dc=org`. Tài khoản kết nối có quyền rename nhóm.
+**Context:** The directory has a group `cn=backend-readers,ou=groups,dc=example,dc=org` with one member `uid=lan,ou=people,dc=example,dc=org`. The connection account has permission to rename groups.
 
-1. Tra cứu nhóm bằng DN cũ và ghi nhận giá trị `cn` cùng `member` trước khi thay đổi.
-2. Gọi `renameGroup("backend-readers", "api-readers")`.
-3. Tra cứu DN mới; kiểm tra `cn` và so sánh tập DN trong `member` với trước khi rename.
-4. Thử đổi sang một `cn` đã được một entry khác sử dụng; quan sát cách API báo lỗi và bảo đảm nhóm ban đầu vẫn truy cập được.
-5. Với môi trường thử nghiệm phù hợp, đổi lại `api-readers` thành `backend-readers` để khôi phục trạng thái ban đầu.
+1. Look up the group by its old DN and record the `cn` and `member` values before making changes.
+2. Call `renameGroup("backend-readers", "api-readers")`.
+3. Look up the new DN; inspect `cn` and compare the set of DNs in `member` with the values before renaming.
+4. Try renaming to a `cn` already used by another entry; observe how the API reports the error and ensure the original group remains accessible.
+5. In a suitable test environment, rename `api-readers` back to `backend-readers` to restore the initial state.
 
-**Câu hỏi suy ngẫm:**
+**Reflection Questions:**
 
-- Vì sao gọi `modifyAttributes` để đổi `cn` chưa đủ để kết luận DN cũng đã đổi?
-- Với `ContextSource` đặt base `dc=example,dc=org`, DN nào phải truyền cho `rename`?
-- Vì sao cần kiểm tra các hệ thống đang lưu DN cũ sau khi rename?
-- Nếu sau rename có hai giá trị `cn`, cơ chế `deleteOldRDN` có thể liên quan như thế nào?
+- Why is calling `modifyAttributes` to change `cn` insufficient to conclude that the DN has also changed?
+- With `ContextSource` configured with base `dc=example,dc=org`, which DNs must be passed to `rename`?
+- Why is it necessary to check systems storing the old DN after renaming?
+- If there are two `cn` values after renaming, how might the `deleteOldRDN` mechanism be involved?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Rename RDN** đổi thành phần định danh của entry trong cùng nhánh cha; về bản chất là LDAP Modify DN.
-- Trong Spring LDAP, dùng **`ldapTemplate.rename(oldDn, newDn)`** với hai DN được xây dựng và xác định tương đối với base DN phù hợp.
-- Kiểm tra entry dưới **DN mới**, các giá trị thuộc tính RDN và tham chiếu DN mà hệ thống khác đang sử dụng.
-- Đổi tên là một thao tác ghi có thể bị từ chối bởi ACL, schema, xung đột DN hoặc chính sách của directory; xử lý lỗi và thao tác thử lại theo trạng thái thực tế.
+- **RDN rename** changes an entry's identifying component within the same parent branch; fundamentally, it is an LDAP Modify DN operation.
+- In Spring LDAP, use **`ldapTemplate.rename(oldDn, newDn)`** with both DNs constructed and specified relative to the appropriate base DN.
+- Verify the entry under the **new DN**, the RDN attribute values, and any DN references used by other systems.
+- Renaming is a write operation that can be rejected by ACLs, schema rules, DN conflicts, or directory policies; handle errors and retries based on actual state.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring LDAP Reference — Basic Usage of LdapTemplate](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html)
 - [Spring LDAP Javadoc — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)

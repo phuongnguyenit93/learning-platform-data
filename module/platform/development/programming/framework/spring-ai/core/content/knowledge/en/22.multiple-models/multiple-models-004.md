@@ -1,83 +1,83 @@
-# Chọn mô hình theo tác vụ, khả năng và ngân sách
+# Selecting Models by Task, Capability, and Budget
 
-Một ứng dụng Spring AI có thể dùng nhiều model cùng lúc. Tác vụ phân loại ngắn thường cần phản hồi nhanh và chi phí thấp; phân tích tài liệu dài cần context window lớn hơn; hỏi đáp dựa trên ảnh cần model có khả năng vision; sinh embedding và sinh ảnh lại cần các abstraction chuyên biệt. Dùng một model cho tất cả tác vụ có thể làm tăng chi phí, độ trễ hoặc khiến một số tính năng không được hỗ trợ.
+A Spring AI application can use multiple models simultaneously. Short classification tasks often need fast responses and low cost; long document analysis requires a larger context window; image-based Q&A needs a vision-capable model; generating embeddings and generating images require dedicated abstractions. Using one model for every task can increase cost and latency or leave certain features unsupported.
 
-Chiến lược nhiều model bắt đầu bằng việc mô tả yêu cầu của từng tác vụ, sau đó chọn model đáp ứng capability, chất lượng, giới hạn context, độ trễ, ngân sách và chính sách dữ liệu. Spring AI cung cấp các abstraction như `ChatModel`, `EmbeddingModel`, `ImageModel` và `ModerationModel`; ứng dụng có thể cấu hình nhiều bean/provider rồi định tuyến tới model phù hợp qua service hoặc policy riêng.
+A multi-model strategy starts by describing each task's requirements, then selecting models that meet capability, quality, context limit, latency, budget, and data policy requirements. Spring AI provides abstractions such as `ChatModel`, `EmbeddingModel`, `ImageModel`, and `ModerationModel`; the application can configure multiple beans/providers and route to the appropriate model via a dedicated service or policy.
 
-Bài học này trình bày cách lập capability matrix, thiết kế routing policy, cấu hình nhiều model trong Spring Boot, xử lý fallback và giới hạn chi phí, cùng cách đánh giá lựa chọn model dựa trên dữ liệu thực tế.
+This lesson explains how to build a capability matrix, design a routing policy, configure multiple models in Spring Boot, handle fallback and cost limits, and evaluate model choices using real data.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao ứng dụng có thể cần nhiều model hoặc nhiều provider.
-- Phân biệt loại model và capability của từng model.
-- Xây dựng capability matrix theo tác vụ.
-- Cân bằng chất lượng, latency, context window, độ ổn định và chi phí.
-- Cấu hình nhiều model/`ChatClient` bằng Spring Boot và `@Qualifier`.
-- Định tuyến request theo tác vụ và constraint đã được backend xác thực.
-- Thiết kế fallback, retry, circuit breaker và quota có giới hạn.
-- Theo dõi usage và đánh giá chất lượng theo từng tuyến model.
+- Explain why an application may need multiple models or multiple providers.
+- Distinguish model types and individual model capabilities.
+- Build a per-task capability matrix.
+- Balance quality, latency, context window, reliability, and cost.
+- Configure multiple models/`ChatClient` beans using Spring Boot and `@Qualifier`.
+- Route requests by task and backend-validated constraints.
+- Design bounded fallback, retries, circuit breakers, and quotas.
+- Track usage and evaluate quality per model route.
 
-## 1. Vì sao cần nhiều model?
+## 1. Why Multiple Models Are Needed
 
-Các tác vụ trong cùng một ứng dụng có yêu cầu khác nhau. Ví dụ trong hệ thống hỗ trợ khách hàng:
+Tasks within the same application have different requirements. For example, in a customer support system:
 
-- Phân loại ticket chỉ cần một nhãn và có thể dùng model nhanh, rẻ.
-- Tóm tắt lịch sử trao đổi cần context đủ dài và đầu ra ngắn gọn.
-- Trả lời câu hỏi có ảnh đính kèm cần model hỗ trợ vision input.
-- Tạo câu trả lời có cấu trúc cần model/provider hỗ trợ định dạng đầu ra phù hợp.
-- Tìm kiếm ngữ nghĩa cần `EmbeddingModel`, không phải chat model.
-- Tạo hình minh họa cần `ImageModel`.
-- Kiểm tra nội dung cần `ModerationModel` nếu provider có tích hợp phù hợp.
+- Ticket classification only needs a single label and can use a fast, inexpensive model.
+- Conversation history summarization needs a sufficiently large context and concise output.
+- Answering questions with attached images requires a model supporting vision input.
+- Producing structured responses requires a model/provider supporting the appropriate output format.
+- Semantic search requires an `EmbeddingModel`, not a chat model.
+- Generating illustrations requires an `ImageModel`.
+- Content screening requires a `ModerationModel` when an appropriate provider integration exists.
 
-Nếu mọi request đều đi qua model mạnh nhất, các tác vụ đơn giản có thể tốn chi phí và latency không cần thiết. Nếu mọi request đều đi qua model nhỏ nhất, tác vụ phức tạp có thể giảm chất lượng hoặc không đáp ứng capability.
+If every request goes through the strongest model, simple tasks incur unnecessary cost and latency. If every request goes through the smallest model, complex tasks may suffer in quality or lack required capabilities.
 
-### Các lý do phổ biến để cấu hình nhiều model
+### Common Reasons to Configure Multiple Models
 
-1. **Phân công theo tác vụ**: chọn model nhỏ cho phân loại, model mạnh cho suy luận phức tạp.
-2. **Khác biệt capability**: một model hỗ trợ vision hoặc tool calling, model khác chỉ hỗ trợ văn bản.
-3. **Ngân sách**: dùng model phù hợp với mức chi phí cho phép của từng tính năng.
-4. **Latency**: chọn model nhanh cho tương tác thời gian thực.
-5. **Độ sẵn sàng**: có provider dự phòng khi tuyến chính gặp sự cố.
-6. **Chính sách dữ liệu**: định tuyến dữ liệu tới provider/region được phép xử lý.
-7. **Kiểm soát chất lượng**: so sánh nhiều model trên cùng bộ dữ liệu đánh giá.
+1. **Task specialization**: pick a small model for classification and a strong model for complex reasoning.
+2. **Capability differences**: one model supports vision or tool calling while another supports text only.
+3. **Budget**: match each feature to a model within its allowed cost envelope.
+4. **Latency**: choose a fast model for real-time interactions.
+5. **Availability**: maintain a backup provider when the primary route fails.
+6. **Data policy**: route data only to approved providers/regions.
+7. **Quality control**: compare multiple models against the same evaluation dataset.
 
-Không nên thêm model chỉ để tăng số lượng provider. Mỗi tuyến mới làm tăng cấu hình, credential, kiểm thử, giám sát và chi phí vận hành.
+Do not add models merely to increase provider count. Each additional route increases configuration, credentials, testing, monitoring, and operational overhead.
 
-## 2. Phân biệt model type và capability
+## 2. Distinguishing Model Types and Capabilities
 
-Trong Spring AI, các abstraction mô tả loại tác vụ chính:
+In Spring AI, the core abstractions represent the main task categories:
 
-| Abstraction | Tác vụ | Ví dụ ứng dụng |
+| Abstraction | Task | Application Examples |
 |---|---|---|
-| `ChatModel` | Sinh nội dung hội thoại/văn bản | Hỏi đáp, phân loại, tóm tắt, trích xuất |
-| `EmbeddingModel` | Chuyển văn bản thành vector | Semantic search, RAG |
-| `ImageModel` | Sinh ảnh | Tạo ảnh sản phẩm hoặc minh họa |
-| `ModerationModel` | Đánh giá nội dung theo moderation policy | Kiểm tra input/output |
+| `ChatModel` | Generate conversational/text content | Q&A, classification, summarization, extraction |
+| `EmbeddingModel` | Convert text into vectors | Semantic search, RAG |
+| `ImageModel` | Generate images | Product visuals or illustrations |
+| `ModerationModel` | Evaluate content against moderation policies | Input/output screening |
 
-Một model chat có thể hỗ trợ nhiều capability nhưng không nên suy ra từ tên model. Ví dụ, không phải mọi `ChatModel` đều hỗ trợ ảnh, tool calling, JSON/structured output hoặc streaming. Cần xác minh capability của model, endpoint và adapter đang dùng.
+A chat model may support several capabilities, but capabilities should not be inferred from the model name. For example, not every `ChatModel` supports images, tool calling, JSON/structured output, or streaming. Verify the capabilities of the specific model, endpoint, and adapter in use.
 
-### Capability matrix
+### Capability Matrix
 
-Trước khi định tuyến, lập bảng năng lực cho từng candidate. Ví dụ minh họa:
+Before routing, build a capability table for each candidate. Illustrative example:
 
-| Capability | Model nhanh | Model phân tích | Model đa phương thức |
+| Capability | Fast Model | Reasoning Model | Multimodal Model |
 |---|---:|---:|---:|
-| Text chat | Có | Có | Có |
-| Context dài | Hạn chế | Tốt | Trung bình |
-| Vision input | Không | Không | Có |
-| Tool calling | Theo cấu hình | Có | Theo cấu hình |
-| Structured output | Cần xác minh | Có | Cần xác minh |
-| Streaming | Có | Có | Theo adapter |
-| Latency mục tiêu | Thấp | Cao hơn | Trung bình |
-| Chi phí tương đối | Thấp | Cao | Tùy media và model |
+| Text chat | Yes | Yes | Yes |
+| Long context | Limited | Strong | Moderate |
+| Vision input | No | No | Yes |
+| Tool calling | By configuration | Yes | By configuration |
+| Structured output | Needs verification | Yes | Needs verification |
+| Streaming | Yes | Yes | Depends on adapter |
+| Target latency | Low | Higher | Moderate |
+| Relative cost | Low | High | Depends on media and model |
 
-Các ô trong bảng là ví dụ cách ghi nhận, không phải thông số của một model cụ thể. Capability có thể thay đổi theo phiên bản model, API endpoint, region, adapter và options.
+Table cells illustrate how to document capabilities, not specifications for any particular model. Capabilities can change by model version, API endpoint, region, adapter, and options.
 
-### Mô tả capability bằng dữ liệu có thể kiểm tra
+### Representing Capabilities as Checkable Data
 
-Có thể biểu diễn capability thành enum trong ứng dụng:
+You can model capabilities as an enum in your application:
 
 ```java
 public enum ModelCapability {
@@ -90,82 +90,82 @@ public enum ModelCapability {
 }
 ```
 
-Với các loại model khác nhau, nên dùng capability hoặc profile riêng thay vì cố gắng ép mọi model vào cùng một kiểu `ChatModel`. Ví dụ `ImageModel` và `EmbeddingModel` không phải candidate thay thế cho một tác vụ chat.
+For different model families, use dedicated capability sets or profiles rather than trying to force every model into the `ChatModel` type. For example, `ImageModel` and `EmbeddingModel` are not interchangeable candidates for a chat task.
 
-## 3. Xác định yêu cầu trước khi chọn model
+## 3. Defining Requirements Before Choosing a Model
 
-Mỗi tác vụ nên có một mô tả yêu cầu độc lập với tên provider. Có thể bắt đầu bằng các trường:
+Each task should have a requirement specification independent of provider names. You can start with these fields:
 
-| Yêu cầu | Câu hỏi cần trả lời |
+| Requirement | Questions to Answer |
 |---|---|
-| Task type | Đây là phân loại, tóm tắt, hỏi đáp, suy luận hay tác vụ media? |
-| Input modality | Văn bản, ảnh, audio hay kết hợp? |
-| Output contract | Văn bản, JSON/record, danh sách hay stream? |
-| Context | Tổng input dự kiến bao nhiêu token? |
-| Quality | Sai sót nào có thể chấp nhận? Có cần evaluator hoặc review không? |
-| Latency | Thời gian phản hồi mục tiêu là bao lâu? |
-| Budget | Chi phí tối đa cho một request hoặc tenant là bao nhiêu? |
-| Data policy | Provider, region và retention nào được phép? |
-| Availability | Có cần fallback hay chế độ degraded không? |
+| Task type | Is this classification, summarization, Q&A, reasoning, or a media task? |
+| Input modality | Text, images, audio, or a combination? |
+| Output contract | Plain text, JSON/record, list, or stream? |
+| Context | How many total input tokens are expected? |
+| Quality | Which errors are acceptable? Is an evaluator or human review needed? |
+| Latency | What is the target response time? |
+| Budget | What is the maximum cost per request or tenant? |
+| Data policy | Which providers, regions, and retention policies are permitted? |
+| Availability | Is fallback or a degraded mode required? |
 
-Ví dụ:
+Example:
 
-| Tác vụ | Capability bắt buộc | Ưu tiên |
+| Task | Required Capabilities | Priorities |
 |---|---|---|
-| Phân loại ticket | Text chat, output có cấu trúc | Latency thấp, chi phí thấp, độ chính xác đủ ngưỡng |
-| Tóm tắt tài liệu dài | Text chat, context dài | Chất lượng tóm tắt, context và chi phí |
-| Hỏi đáp ảnh sản phẩm | Vision input | Độ chính xác quan sát ảnh, latency |
-| Trợ lý gọi công cụ | Tool calling | Kiểm soát tool, độ tin cậy, latency |
-| Trả lời RAG | Text chat, context phù hợp | Groundedness, context, citation |
-| Sinh embedding | Embedding | Chất lượng retrieval, throughput, giá embedding |
+| Ticket classification | Text chat, structured output | Low latency, low cost, threshold accuracy |
+| Long document summarization | Text chat, long context | Summary quality, context capacity, cost |
+| Product image Q&A | Vision input | Visual inspection accuracy, latency |
+| Tool-calling assistant | Tool calling | Tool control, reliability, latency |
+| RAG answering | Text chat, adequate context | Groundedness, context, citations |
+| Embedding generation | Embedding | Retrieval quality, throughput, embedding price |
 
-Không chọn model bằng một tiêu chí duy nhất. Model rẻ nhất có thể làm tăng chi phí tổng nếu phải retry nhiều, trả lời sai hoặc cần nhân viên sửa kết quả.
+Do not pick a model by a single criterion. The cheapest model can increase total cost if it requires frequent retries, produces wrong answers, or needs manual correction by staff.
 
-## 4. Đánh đổi giữa chất lượng, latency và chi phí
+## 4. Trade-offs Between Quality, Latency, and Cost
 
-### Chất lượng
+### Quality
 
-Chất lượng phải được đo theo tác vụ. Model tốt ở viết nội dung sáng tạo chưa chắc tốt ở trích xuất số liệu hoặc phân loại nhãn nội bộ. Hãy tạo tập đánh giá đại diện và tiêu chí rõ ràng như accuracy, recall, groundedness, citation correctness hoặc tỷ lệ cần người sửa.
+Quality must be measured per task. A model that excels at creative writing may perform poorly on numeric extraction or internal label classification. Build a representative evaluation set with clear criteria such as accuracy, recall, groundedness, citation correctness, or human edit rate.
 
 ### Latency
 
-Latency không chỉ là thời gian model sinh token. Nó có thể gồm:
+Latency is more than model token generation time. It can include:
 
-- Thời gian kết nối và xác thực provider.
-- Thời gian xử lý input/prefill.
-- Thời gian tới token đầu tiên.
-- Tốc độ sinh output.
-- Thời gian tool calling, retrieval hoặc moderation trước/sau generation.
-- Thời gian retry hoặc chuyển fallback.
+- Provider connection and authentication time.
+- Input processing/prefill time.
+- Time to first token.
+- Output generation speed.
+- Pre/post-generation tool calling, retrieval, or moderation time.
+- Retry or fallback switching time.
 
-Với giao diện tương tác, time-to-first-token và streaming có thể quan trọng. Với batch summarization, throughput và chi phí mỗi tài liệu có thể quan trọng hơn latency của một request.
+For interactive UIs, time-to-first-token and streaming may matter most. For batch summarization, throughput and cost per document may matter more than single-request latency.
 
-### Chi phí
+### Cost
 
-Với model chat tính phí theo token, ước lượng cơ bản:
+For token-billed chat models, a basic estimate is:
 
 \[
 Cost = \frac{T_{in}}{1{,}000{,}000}P_{in} +
        \frac{T_{out}}{1{,}000{,}000}P_{out}
 \]
 
-Trong đó `T_in`, `T_out` là số token được tính phí và `P_in`, `P_out` là giá tương ứng cho một triệu token theo bảng giá hiện hành. Provider có thể tính thêm cached input, reasoning, media, tool hoặc request fee; cần dùng đúng định nghĩa của provider.
+Where `T_in` and `T_out` are billable token counts and `P_in` and `P_out` are the respective prices per million tokens under current pricing. Providers may additionally charge for cached input, reasoning, media, tools, or per-request fees; follow the provider's exact billing definitions.
 
-Đối với embedding, image generation và moderation, cách tính phí có thể khác chat token. Không dùng công thức chat để ước lượng chi phí cho mọi abstraction.
+For embeddings, image generation, and moderation, pricing models can differ from chat tokens. Do not apply the chat formula to estimate costs across all abstractions.
 
-### Tổng chi phí sở hữu
+### Total Cost of Ownership
 
-Khi so sánh hai model, tính cả chi phí gián tiếp:
+When comparing two models, account for indirect costs as well:
 
-- Số lần retry và fallback.
-- Chi phí embedding, retrieval, moderation hoặc tool calls liên quan.
-- Chi phí lưu trữ và truyền dữ liệu media.
-- Chi phí review thủ công khi chất lượng thấp.
-- Công sức tích hợp, bảo trì và kiểm thử nhiều provider.
+- Retry and fallback volume.
+- Associated embedding, retrieval, moderation, or tool call costs.
+- Media storage and transfer costs.
+- Manual review cost when quality is low.
+- Engineering effort to integrate, maintain, and test multiple providers.
 
-## 5. Cấu hình nhiều `ChatModel` trong Spring Boot
+## 5. Configuring Multiple `ChatModel` Beans in Spring Boot
 
-Khi cần nhiều model chat, có thể khai báo bean rõ ràng và dùng `@Qualifier` để chọn đúng bean. Ví dụ dưới đây giả định ứng dụng đã cấu hình hai provider/model riêng:
+When multiple chat models are needed, declare explicit beans and use `@Qualifier` to select the right bean. The example below assumes the application has already configured two separate providers/models:
 
 ```java
 @Configuration
@@ -175,7 +175,7 @@ public class ChatModelConfiguration {
     ChatClient fastChatClient(
             @Qualifier("fastChatModel") ChatModel model) {
         return ChatClient.builder(model)
-            .defaultSystem("Trả lời ngắn gọn và trực tiếp.")
+            .defaultSystem("Answer concisely and directly.")
             .build();
     }
 
@@ -183,15 +183,15 @@ public class ChatModelConfiguration {
     ChatClient reasoningChatClient(
             @Qualifier("reasoningChatModel") ChatModel model) {
         return ChatClient.builder(model)
-            .defaultSystem("Phân tích cẩn thận, nêu giả định và giới hạn.")
+            .defaultSystem("Analyze carefully, stating assumptions and limitations.")
             .build();
     }
 }
 ```
 
-Tên bean `fastChatModel` và `reasoningChatModel` là ví dụ. Chúng phải tồn tại từ auto-configuration hoặc cấu hình provider riêng của ứng dụng. Không tạo qualifier nếu chỉ có một bean tương ứng.
+The bean names `fastChatModel` and `reasoningChatModel` are illustrative. They must exist from auto-configuration or the application's own provider configuration. Do not add qualifiers when only a single matching bean exists.
 
-Service inject hai client:
+Service injecting the client:
 
 ```java
 @Service
@@ -212,17 +212,17 @@ public class TicketService {
 }
 ```
 
-Bean `ChatClient` được build từ model đã cấu hình và có thể tái sử dụng. Prompt, dữ liệu người dùng và request spec phải được tạo riêng cho từng lời gọi; không lưu trạng thái request mutable trong field singleton.
+A `ChatClient` bean is built from a configured model and is reusable. Prompts, user data, and request specs must be created fresh per call; never store mutable request state in singleton fields.
 
-### Cấu hình provider và secret
+### Provider and Secret Configuration
 
-Mỗi provider có thể có namespace property, endpoint, model ID, API key và timeout riêng. Dùng biến môi trường hoặc secret manager để cấp credential. Không đưa API key vào source code, log hoặc request do client điều khiển.
+Each provider may have its own property namespace, endpoint, model ID, API key, and timeout. Use environment variables or a secret manager to supply credentials. Never put API keys in source code, logs, or client-controlled requests.
 
-Nếu cùng một provider có nhiều deployment/model, cấu hình bean riêng với model ID và options tương ứng. Hãy đặt tên bean theo mục đích trong ứng dụng, không dùng tên khó hiểu như `model1` hoặc `model2`.
+If the same provider has multiple deployments/models, configure separate beans with their corresponding model IDs and options. Name beans by their role in the application rather than opaque names like `model1` or `model2`.
 
-## 6. Định tuyến theo tác vụ
+## 6. Routing by Task
 
-Không nên để controller tự chọn provider bằng các nhánh `if` rải rác. Tạo một router hoặc policy service để ánh xạ loại tác vụ đã được backend xác định sang client phù hợp.
+Avoid scattering `if` branches in controllers to pick providers. Create a router or policy service that maps a backend-determined task type to the appropriate client.
 
 ```java
 public enum AiTask {
@@ -232,7 +232,7 @@ public enum AiTask {
 }
 ```
 
-Ví dụ router tĩnh:
+Static router example:
 
 ```java
 @Service
@@ -256,11 +256,11 @@ public class ChatClientRouter {
 }
 ```
 
-Đây là routing tĩnh dễ kiểm thử. Khi số model tăng, có thể chuyển mapping sang configuration properties hoặc registry có kiểm tra lúc khởi động. Dù dùng cách nào, tập model được phép phải được định nghĩa ở backend.
+This is a static routing setup that is easy to test. As the number of models grows, you can move mappings into configuration properties or a startup-validated registry. Either way, the allowed model set must be defined on the backend.
 
-### Định tuyến theo capability và constraint
+### Routing by Capability and Constraints
 
-Với hệ thống lớn hơn, có thể mô tả profile:
+For larger systems, you can model profiles:
 
 ```java
 public record ModelProfile(
@@ -273,95 +273,95 @@ public record ModelProfile(
 ) {}
 ```
 
-Router có thể lọc candidate theo:
+The router can filter candidates by checking:
 
-1. Model đang enabled và có health phù hợp.
-2. Có đủ capability bắt buộc của tác vụ.
-3. Context limit đủ cho input dự kiến và output budget.
-4. Data policy cho phép gửi dữ liệu tới provider/region đó.
-5. Giá ước lượng nằm trong ngân sách request/tenant.
-6. Latency mục tiêu phù hợp với yêu cầu sản phẩm.
+1. The model is enabled and healthy.
+2. It has all capabilities required by the task.
+3. Its context limit covers expected input plus the output budget.
+4. Data policies permit sending data to that provider/region.
+5. Estimated cost fits within the request/tenant budget.
+6. Target latency matches product requirements.
 
-Sau khi lọc, policy xếp hạng theo ưu tiên chất lượng, latency hoặc chi phí. Không dùng một điểm tổng duy nhất nếu các constraint bắt buộc chưa được đáp ứng. Ví dụ, model rẻ không thể được chọn nếu nó không hỗ trợ ảnh đầu vào.
+After filtering, the policy ranks candidates by quality, latency, or cost priority. Do not rely on a single weighted score if hard constraints are not satisfied first. For example, an inexpensive model cannot be chosen if it does not support image input.
 
-## 7. Routing theo độ phức tạp của tác vụ
+## 7. Routing by Task Complexity
 
-Một chiến lược phổ biến là phân tầng model:
+A common strategy is model tiering:
 
-| Tier | Loại tác vụ | Cách chọn |
+| Tier | Task Types | Selection Approach |
 |---|---|---|
-| Fast/low-cost | Phân loại, chuẩn hóa, câu hỏi ngắn | Model nhanh, context vừa đủ, output ngắn |
-| General | Hỏi đáp, tóm tắt thông thường | Cân bằng chất lượng, latency và chi phí |
-| Advanced | Suy luận nhiều bước, tài liệu phức tạp | Model có chất lượng/context phù hợp |
-| Specialized | Vision, embedding, image generation, moderation | Dùng đúng abstraction và capability chuyên biệt |
+| Fast/low-cost | Classification, normalization, short questions | Fast model, moderate context, short output |
+| General | Standard Q&A, routine summarization | Balanced quality, latency, and cost |
+| Advanced | Multi-step reasoning, complex documents | Model with sufficient quality and context |
+| Specialized | Vision, embeddings, image generation, moderation | Use dedicated abstractions and specialized capabilities |
 
-Có thể bắt đầu bằng routing dựa trên task type đã biết. Nếu muốn phân loại độ phức tạp bằng một model khác, hãy tính thêm latency và chi phí của bước phân loại đó. Không nên gọi model lớn chỉ để quyết định có cần gọi model lớn hay không nếu bước quyết định làm mất lợi ích.
+You can start by routing on known task types. If you want to classify complexity using another model, include the latency and cost of that classification step. Do not call a large model just to decide whether a large model is needed if the decision step erases the savings.
 
-### Escalation có kiểm soát
+### Controlled Escalation
 
-Một luồng có thể thử model nhanh trước rồi chuyển sang model mạnh hơn khi:
+A flow can try a fast model first and escalate to a stronger model when:
 
-- Kết quả không đạt schema hoặc validation.
-- Confidence/evaluator signal thấp theo cách đã được hiệu chuẩn.
-- Retrieval không tìm thấy đủ tài liệu.
-- Tác vụ có độ phức tạp vượt tiêu chí đã xác định.
+- The result fails schema or business validation.
+- A calibrated confidence/evaluator signal is low.
+- Retrieval fails to find enough supporting documents.
+- Task complexity exceeds defined thresholds.
 
-Không dùng việc model tự tuyên bố “tôi không chắc” làm tín hiệu duy nhất. Có thể kết hợp schema validation, rule-based checks, retrieval score và evaluator. Giới hạn số lần escalation để tránh vòng lặp tốn kém.
+Do not rely solely on a model self-reporting "I'm not sure". Combine schema validation, rule-based checks, retrieval scores, and evaluators. Bound escalation counts to prevent expensive loops.
 
-## 8. Định tuyến theo ngân sách
+## 8. Budget-Based Routing
 
-Ngân sách có thể được đặt ở nhiều cấp:
+Budgets can be enforced at multiple levels:
 
-- **Per request**: chi phí tối đa cho một lần gọi hoặc một tác vụ.
-- **Per user/tenant**: quota theo gói dịch vụ hoặc khách hàng.
-- **Per feature**: giới hạn cho tính năng sinh ảnh, phân tích hoặc hỏi đáp.
-- **Global**: ngân sách vận hành toàn hệ thống.
+- **Per request**: maximum cost for a single call or task.
+- **Per user/tenant**: quota by subscription tier or customer.
+- **Per feature**: caps for image generation, analysis, or Q&A features.
+- **Global**: system-wide operational budget.
 
-Trước khi gọi model, ứng dụng có thể ước lượng input tokens, output budget và chi phí dự kiến. Nếu request vượt ngân sách, có thể rút gọn context, giảm output limit, chọn candidate rẻ hơn nhưng vẫn đủ capability hoặc từ chối có giải thích.
+Before calling a model, the application can estimate input tokens, output budget, and expected cost. If a request exceeds budget, it can trim context, reduce the output limit, choose a cheaper eligible candidate, or reject with a clear explanation.
 
-Sau response, ghi usage thực tế và cập nhật quota. Nếu provider không trả usage, lưu rõ trạng thái unavailable và dùng estimator riêng có nhãn ước lượng; không ghi số ước lượng như số liệu provider báo.
+After receiving the response, record actual usage and update quotas. If the provider does not return usage, record an unavailable status explicitly and use a separate estimator labeled as an estimate; never record estimates as provider-reported usage.
 
-### Không hạ model chỉ vì giá thấp
+### Do Not Downgrade Models Purely for Low Price
 
-Khi ngân sách không đủ, lựa chọn phải vẫn đáp ứng capability và mức chất lượng tối thiểu. Với tác vụ nhạy cảm hoặc có tác động nghiệp vụ, có thể cần dừng và yêu cầu xác nhận/quota thay vì âm thầm dùng model yếu hơn.
+When budget is tight, the chosen model must still meet required capabilities and minimum quality thresholds. For sensitive or high-impact tasks, it may be necessary to stop and request confirmation/quota rather than silently falling back to a weaker model.
 
-## 9. Fallback, retry và circuit breaker
+## 9. Fallback, Retries, and Circuit Breakers
 
-Nhiều model có thể giúp tăng khả năng sẵn sàng, nhưng fallback cần có policy rõ ràng.
+Multiple models can improve availability, but fallback requires an explicit policy.
 
-### Lỗi nào có thể fallback?
+### Which Errors Are Eligible for Fallback?
 
-| Loại lỗi | Hành động thường phù hợp |
+| Error Type | Typical Appropriate Action |
 |---|---|
-| Lỗi mạng tạm thời hoặc provider 5xx | Retry có giới hạn hoặc chuyển candidate dự phòng |
-| Rate limit | Backoff; chuyển tuyến khác nếu quota và policy cho phép |
-| Timeout | Hủy request cũ, cân nhắc fallback nếu còn ngân sách và thời gian |
-| API key sai/thiếu quyền | Báo lỗi cấu hình; không retry liên tục |
-| Model không tồn tại | Sửa cấu hình; không fallback âm thầm nếu capability khác |
-| Input không hợp lệ | Sửa hoặc từ chối request; fallback không giải quyết nguyên nhân |
-| Không hỗ trợ vision/tool/structured output | Chọn model khác có capability, không gửi request sai tuyến |
+| Transient network error or provider 5xx | Bounded retry or switch to backup candidate |
+| Rate limit | Backoff; switch routes if quota and policy allow |
+| Timeout | Cancel stale request; consider fallback if budget and deadline remain |
+| Invalid API key / missing permissions | Report configuration error; do not retry repeatedly |
+| Model does not exist | Fix configuration; do not silently fall back if capabilities differ |
+| Invalid input | Fix or reject request; fallback will not resolve the root cause |
+| Unsupported vision/tool/structured output | Choose a capable model; do not send to an incompatible route |
 
-### Fallback phải giữ hợp đồng
+### Fallback Must Preserve the Contract
 
-Model dự phòng cần đáp ứng capability và output contract tương đương. Nếu tuyến chính trả JSON theo schema nhưng tuyến dự phòng chỉ hỗ trợ text tự do, ứng dụng phải có cách validate/convert an toàn trước khi dùng. Không coi mọi model là thay thế tương đương.
+The backup model must offer equivalent capabilities and output contracts. If the primary route returns schema-constrained JSON while the backup only supports free-form text, the application must safely validate/convert outputs before use. Never treat all models as drop-in replacements.
 
-Fallback cũng phải tuân thủ data residency, retention, privacy, moderation và các điều kiện hợp đồng. Không gửi dữ liệu nhạy cảm sang provider dự phòng chỉ vì provider chính đang lỗi.
+Fallback must also comply with data residency, retention, privacy, moderation, and contractual terms. Never send sensitive data to an unapproved backup provider just because the primary provider is failing.
 
-### Giới hạn retry và fallback
+### Bounding Retries and Fallback
 
-- Chỉ retry lỗi tạm thời.
-- Dùng exponential backoff và jitter.
-- Đặt tổng deadline cho toàn bộ request, bao gồm retry.
-- Giới hạn số candidate được thử.
-- Tránh retry đồng thời ở nhiều tầng.
-- Dùng circuit breaker để tạm ngừng gọi provider đang lỗi liên tục.
-- Dùng bulkhead/concurrency limit để một provider chậm không chiếm hết tài nguyên.
+- Only retry transient errors.
+- Use exponential backoff and jitter.
+- Set an overall deadline covering the entire request, including retries.
+- Cap the number of candidates tried.
+- Avoid stacked retries across multiple layers simultaneously.
+- Use circuit breakers to pause calls to consistently failing providers.
+- Use bulkheads/concurrency limits so one slow provider cannot exhaust shared resources.
 
-Mỗi lần gọi model có thể phát sinh chi phí, kể cả khi ứng dụng cuối cùng dùng kết quả từ model khác. Ghi lại attempt và usage theo request ID để tính đúng.
+Every model call can incur cost, even if the application ultimately uses the result from a different model. Log attempts and usage per request ID for accurate accounting.
 
-## 10. Ví dụ policy chọn model
+## 10. Example Model Selection Policy
 
-Một policy có thể nhận task, capability bắt buộc, token estimate và ngân sách:
+A policy can take the task, required capabilities, token estimates, and budget:
 
 ```java
 public record ModelRequestConstraints(
@@ -373,7 +373,7 @@ public record ModelRequestConstraints(
 ) {}
 ```
 
-Ví dụ logic chọn candidate ở mức khái quát:
+High-level candidate selection logic example:
 
 ```java
 public ModelProfile selectCandidate(
@@ -397,123 +397,123 @@ public ModelProfile selectCandidate(
 }
 ```
 
-`isAllowedByDataPolicy(...)` và `estimateCost(...)` là các hàm ứng dụng cần triển khai dựa trên provider profile và bảng giá được cập nhật. Ví dụ chọn candidate rẻ nhất trong nhóm đủ điều kiện; một sản phẩm có thể xếp hạng latency hoặc chất lượng trước chi phí. Không dùng giá hard-code trong business logic nếu có thể quản lý qua cấu hình/version hóa.
+`isAllowedByDataPolicy(...)` and `estimateCost(...)` are application functions backed by provider profiles and up-to-date pricing tables. This example picks the cheapest eligible candidate; a product might rank latency or quality ahead of cost. Avoid hard-coding prices in business logic when they can be managed through versioned configuration.
 
-`sensitiveData` cần được đánh giá bằng policy thật, ví dụ provider allowlist, region, retention và loại dữ liệu. Không chỉ dựa vào boolean do client gửi.
+`sensitiveData` should be evaluated via real policies such as provider allowlists, regions, retention, and data classification—not trusted solely from a client-supplied boolean.
 
-## 11. Quản lý nhiều loại model abstraction
+## 11. Managing Multiple Model Abstractions
 
-Định tuyến nhiều model không chỉ là chọn giữa các chat model. Một luồng AI có thể kết hợp nhiều abstraction:
+Multi-model routing is not just choosing among chat models. One AI workflow can combine several abstractions:
 
 ```mermaid
 flowchart TD
-    A[Use case] --> B{Loại tác vụ}
-    B -->|Hỏi đáp văn bản| C[ChatModel]
+    A[Use case] --> B{Task type}
+    B -->|Text Q&A| C[ChatModel]
     B -->|RAG| D[EmbeddingModel]
     D --> E[VectorStore retrieval]
     E --> C
-    B -->|Hỏi đáp ảnh| F[ChatModel có vision]
-    B -->|Sinh ảnh| G[ImageModel]
-    B -->|Kiểm duyệt| H[ModerationModel]
-    C --> I[Kiểm tra output/policy]
+    B -->|Image Q&A| F[ChatModel with vision]
+    B -->|Image generation| G[ImageModel]
+    B -->|Moderation| H[ModerationModel]
+    C --> I[Output/policy check]
     F --> I
     G --> I
     H --> I
 ```
 
-Ví dụ RAG cần `EmbeddingModel` để index/query và `ChatModel` để sinh câu trả lời. Chọn chat model tốt không bù được embedding model kém hoặc metadata filter sai. Tương tự, image generation và moderation cần API/capability riêng.
+For example, RAG needs an `EmbeddingModel` for indexing/querying and a `ChatModel` for generating answers. Picking a strong chat model cannot compensate for a weak embedding model or broken metadata filters. Likewise, image generation and moderation require separate APIs and capabilities.
 
-### Tách router theo abstraction
+### Separate Routers per Abstraction
 
-Không nên tạo một `UniversalModelRouter` trả về `Object` cho mọi loại model. Có thể dùng các router có kiểu rõ ràng như `ChatModelRouter`, `EmbeddingModelSelector` hoặc `ImageGenerationService`. Điều này giúp compiler và dependency injection thể hiện đúng loại tác vụ.
+Do not build a single `UniversalModelRouter` returning `Object` for every model type. Use strongly typed routers such as `ChatModelRouter`, `EmbeddingModelSelector`, or `ImageGenerationService`. This lets the compiler and dependency injection accurately represent each task type.
 
-## 12. Bảo mật và quản trị lựa chọn model
+## 12. Security and Governance for Model Selection
 
-Routing policy là một ranh giới bảo mật và chi phí. Một số nguyên tắc:
+The routing policy is both a security boundary and a cost boundary. Key principles:
 
-- Chỉ backend chọn model/provider từ allowlist.
-- Không cho người dùng truyền model ID, endpoint hoặc API key tùy ý.
-- Kiểm tra data residency và retention trước khi gửi dữ liệu.
-- Phân quyền model theo tenant/gói dịch vụ nếu cần.
-- Không chuyển dữ liệu sang fallback provider chưa được phê duyệt.
-- Giới hạn token, ảnh, concurrency và số lần gọi.
-- Ghi nhận model/profile version cho mỗi request.
-- Không log prompt hoặc dữ liệu nhạy cảm mặc định.
+- Only the backend selects models/providers from an allowlist.
+- Never allow users to pass arbitrary model IDs, endpoints, or API keys.
+- Verify data residency and retention before transmitting data.
+- Enforce per-tenant/plan model entitlements when needed.
+- Never route data to an unapproved fallback provider.
+- Bound tokens, images, concurrency, and call counts.
+- Record the model/profile version for each request.
+- Do not log prompts or sensitive data by default.
 
-Nếu model được chọn có tool calling, quyền gọi tool vẫn phải được kiểm tra ở backend. Capability `TOOL_CALLING` chỉ cho biết model có thể đề xuất tool call; nó không cấp quyền thực thi tool.
+If the chosen model supports tool calling, tool permissions must still be enforced on the backend. The `TOOL_CALLING` capability only indicates the model can propose tool calls; it does not grant permission to execute tools.
 
-## 13. Quan sát model routing
+## 13. Observing Model Routing
 
-Để biết routing có hiệu quả, cần ghi nhận theo từng task và model:
+To verify whether routing is effective, record per task and model:
 
-- Model/provider/profile đã chọn.
-- Lý do chọn hoặc lý do loại candidate.
-- Input/output usage nếu provider trả về.
-- Chi phí ước tính và chi phí thực tế nếu có.
-- Latency, time-to-first-token và throughput.
-- Tỷ lệ thành công, lỗi, retry, fallback và timeout.
-- Chất lượng theo evaluator hoặc kết quả nghiệp vụ.
-- Tỷ lệ output validation thất bại và tỷ lệ cần review.
+- Selected model/provider/profile.
+- Reason for selection or candidate exclusion.
+- Input/output usage when returned by the provider.
+- Estimated cost and actual cost where available.
+- Latency, time-to-first-token, and throughput.
+- Success, error, retry, fallback, and timeout rates.
+- Quality according to evaluators or business outcomes.
+- Output validation failure rates and human review rates.
 
-Dùng request ID/trace ID để liên kết các attempt của cùng một tác vụ. Tránh dùng user ID, prompt text hoặc request ID làm nhãn metric có cardinality cao. Có thể lưu định danh trong log/trace có kiểm soát.
+Use request IDs/trace IDs to correlate attempts belonging to the same task. Avoid using user IDs, prompt text, or request IDs as high-cardinality metric labels; store identifiers in controlled logs/traces instead.
 
-### Theo dõi quyết định routing
+### Tracking Routing Decisions
 
-Ghi lại profile version và policy version giúp giải thích vì sao một request được chuyển tới model cụ thể. Khi thay giá, capability hoặc model version, có thể so sánh kết quả trước/sau và rollback policy nếu chất lượng hoặc chi phí xấu đi.
+Recording profile version and policy version explains why a request went to a specific model. When updating pricing, capabilities, or model versions, you can compare before/after outcomes and roll back the policy if quality or cost regresses.
 
-## 14. Đánh giá và tối ưu chiến lược chọn model
+## 14. Evaluating and Optimizing Model Selection
 
-Không nên chọn model chỉ dựa trên benchmark tổng quát hoặc bảng giá. Tạo bộ đánh giá theo từng tác vụ trong sản phẩm:
+Do not select models based solely on public benchmarks or pricing sheets. Build a per-task evaluation suite for your product:
 
-1. Thu thập input đại diện và dữ liệu đã được phép dùng để đánh giá.
-2. Xác định output mong đợi, rubric và lỗi nghiêm trọng.
-3. Chạy cùng input trên các candidate có capability tương đương.
-4. Đo chất lượng, latency, token usage, chi phí và tỷ lệ lỗi.
-5. Đánh giá biến thiên giữa nhiều lần chạy khi output không tất định.
-6. Chọn ngưỡng chấp nhận và policy fallback/escalation.
-7. Triển khai theo tỷ lệ nhỏ hoặc shadow mode nếu phù hợp.
-8. Theo dõi production metrics và đánh giá lại khi model/provider thay đổi.
+1. Gather representative inputs and approved evaluation data.
+2. Define expected outputs, rubrics, and critical failure modes.
+3. Run identical inputs across candidates with equivalent capabilities.
+4. Measure quality, latency, token usage, cost, and error rates.
+5. Measure variance across multiple runs when outputs are non-deterministic.
+6. Set acceptance thresholds and fallback/escalation policies.
+7. Roll out gradually or in shadow mode where appropriate.
+8. Monitor production metrics and re-evaluate whenever models/providers change.
 
-Với tác vụ có structured output, đo tỷ lệ parse/validation thành công. Với RAG, đo retrieval và groundedness. Với vision, đo khả năng nhận diện theo tập ảnh đại diện. Với tool calling, đo tính đúng của tool selection và arguments, đồng thời xác minh backend authorization.
+For structured output tasks, measure parse/validation success rates. For RAG, measure retrieval quality and groundedness. For vision, measure recognition accuracy on a representative image set. For tool calling, measure accuracy of tool selection and arguments while verifying backend authorization.
 
-### Shadow evaluation và canary
+### Shadow Evaluation and Canary Rollouts
 
-Trong shadow mode, có thể gửi một bản sao request đã được phép tới candidate khác để so sánh mà không dùng kết quả đó cho người dùng. Cần cân nhắc chi phí tăng thêm và không nhân đôi dữ liệu nhạy cảm sang provider chưa được duyệt.
+In shadow mode, an approved copy of a request is sent to another candidate for comparison without returning its result to the user. Account for the extra cost and never duplicate sensitive data to an unapproved provider.
 
-Canary routing chuyển một tỷ lệ request nhỏ sang model mới, theo dõi chất lượng/latency/cost rồi tăng dần nếu đạt tiêu chí. Phải có cách quay lại profile trước đó.
+Canary routing sends a small percentage of traffic to a new model, monitors quality/latency/cost, and ramps up if criteria are met. Always keep a fast path to revert to the previous profile.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Dùng model mạnh nhất cho mọi tác vụ | Chi phí và latency cao | Phân loại task và chọn tier phù hợp |
-| Chọn model chỉ theo giá | Chất lượng hoặc capability không đạt | Lọc capability và quality threshold trước |
-| Tin model name thể hiện đủ capability | Request có thể không hỗ trợ vision/tool/JSON | Dùng capability matrix đã xác minh |
-| Để client truyền model ID tùy ý | Rủi ro chi phí, dữ liệu và quyền truy cập | Backend allowlist và routing policy |
-| Fallback sang model không tương đương | Output sai schema hoặc vi phạm data policy | Kiểm tra capability, contract và provider policy |
-| Retry mọi lỗi | Tăng tải, latency và chi phí | Retry có điều kiện và deadline tổng |
-| Không đo usage theo attempt | Báo cáo thiếu chi phí fallback/retry | Gắn request ID và ghi từng attempt |
-| Chọn model theo benchmark chung | Không phản ánh workload thật | Đánh giá bằng tập dữ liệu theo task |
-| Gộp Chat/Embedding/Image/Moderation vào một router không kiểu | Khó kiểm soát dependency và capability | Router riêng theo abstraction |
+| Using the strongest model for every task | High cost and latency | Classify tasks and select appropriate tiers |
+| Choosing models solely by price | Inadequate quality or missing capabilities | Filter by capabilities and quality thresholds first |
+| Assuming model names imply all capabilities | Requests may fail on vision/tools/JSON | Use a verified capability matrix |
+| Allowing clients to pass arbitrary model IDs | Cost, data exposure, and access risks | Backend allowlist and routing policy |
+| Falling back to a non-equivalent model | Schema mismatches or data policy violations | Check capabilities, contracts, and provider policies |
+| Retrying all errors | Higher load, latency, and cost | Conditional retries with an overall deadline |
+| Not tracking usage per attempt | Underreported fallback/retry costs | Correlate by request ID and log every attempt |
+| Selecting models from general benchmarks | Does not reflect real workload | Evaluate with task-specific datasets |
+| Combining Chat/Embedding/Image/Moderation in an untyped router | Hard to manage dependencies and capabilities | Separate typed routers per abstraction |
 
-## 16. Quy trình triển khai nhiều model
+## 16. Multi-Model Implementation Workflow
 
-Khi thêm chiến lược nhiều model vào Spring AI, có thể thực hiện theo thứ tự:
+When introducing a multi-model strategy into Spring AI, follow these steps in order:
 
-1. Liệt kê task type và output contract của từng tính năng.
-2. Xác định capability bắt buộc: text, vision, tool calling, structured output, streaming hoặc model type chuyên biệt.
-3. Đặt giới hạn context, latency, chất lượng và ngân sách.
-4. Đánh giá candidate trên tập dữ liệu đại diện.
-5. Cấu hình từng provider/model thành bean riêng và đặt tên rõ ràng.
-6. Dùng `@Qualifier` để inject đúng model/client.
-7. Tạo router/policy service chọn candidate từ allowlist backend.
-8. Thiết kế retry/fallback với capability, privacy và deadline tương đương.
-9. Áp dụng quota, rate limit, circuit breaker và concurrency control.
-10. Ghi usage, latency, outcome, model/profile version và lý do routing.
-11. Đánh giá định kỳ và triển khai model mới bằng canary/shadow khi phù hợp.
+1. List the task types and output contracts for each feature.
+2. Identify required capabilities: text, vision, tool calling, structured output, streaming, or specialized model types.
+3. Set limits for context, latency, quality, and budget.
+4. Evaluate candidates against a representative dataset.
+5. Configure each provider/model as a separate bean with clear naming.
+6. Use `@Qualifier` to inject the right model/client.
+7. Build a router/policy service that picks candidates from a backend allowlist.
+8. Design retries/fallback with matching capabilities, privacy rules, and deadlines.
+9. Enforce quotas, rate limits, circuit breakers, and concurrency controls.
+10. Record usage, latency, outcomes, model/profile versions, and routing reasons.
+11. Re-evaluate periodically and roll out new models via canary/shadow testing when appropriate.
 
-## Kết luận
+## Conclusion
 
-Chọn model theo tác vụ, khả năng và ngân sách là một quyết định kiến trúc của ứng dụng Spring AI. Hãy mô tả yêu cầu của từng tác vụ, xác minh capability của model/provider, rồi lọc candidate theo context, chất lượng, latency, chi phí và chính sách dữ liệu. Spring Boot có thể cấu hình nhiều bean `ChatModel`/`ChatClient` cùng các abstraction chuyên biệt; `@Qualifier` và router service giúp chọn đúng tuyến.
+Selecting models by task, capability, and budget is a core architectural decision in a Spring AI application. Describe each task's requirements, verify model/provider capabilities, and filter candidates by context, quality, latency, cost, and data policies. Spring Boot can configure multiple `ChatModel`/`ChatClient` beans alongside specialized abstractions; `@Qualifier` and a router service select the right route.
 
-Fallback chỉ hữu ích khi model dự phòng vẫn đáp ứng hợp đồng, capability và data policy. Hãy giới hạn retry, quota và concurrency, theo dõi từng attempt, đồng thời đánh giá model trên workload thực tế. Một chiến lược nhiều model tốt giúp phân bổ đúng năng lực cho từng tác vụ và kiểm soát chi phí mà vẫn giữ chất lượng đầu ra theo yêu cầu sản phẩm.
+Fallback is only beneficial when the backup model still satisfies the contract, capabilities, and data policy. Bound retries, quotas, and concurrency, track every attempt, and evaluate models on real workloads. A well-designed multi-model strategy matches the right capability to each task and controls cost while maintaining product-level output quality.

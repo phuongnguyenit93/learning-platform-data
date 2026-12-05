@@ -1,129 +1,129 @@
-# Thực hiện kiểm thử tích hợp với mô hình và tài nguyên biệt lập
+# Running Integration Tests with Isolated Models and Resources
 
-Một unit test có thể xác nhận rằng ứng dụng Spring AI ghép prompt đúng, gửi đúng câu hỏi và xử lý tốt phản hồi giả lập. Tuy nhiên, khi chạy thật, hệ thống còn phải kết nối với **mô hình sinh ngôn ngữ, mô hình embedding, vector store, bộ truy xuất tài liệu, công cụ nghiệp vụ và hệ thống quan sát**. Mỗi ranh giới đều có thể thất bại: embedding không đúng chiều vector, truy vấn trả sai tài liệu, cấu hình ChatClient không nhận model, tool gửi nhầm tham số hoặc một bản cập nhật prompt làm giảm groundedness.
+A unit test can confirm that a Spring AI application assembles prompts properly, sends the right question, and handles mocked responses well. However, in real execution, the system must also connect to **language generation models, embedding models, vector stores, document retrievers, business tools, and observability backends**. Every boundary can fail: wrong vector dimensions on embeddings, queries returning wrong documents, `ChatClient` config failing to pick up the model, tools passing wrong arguments, or a prompt update lowering groundedness.
 
-**Kiểm thử tích hợp với mô hình và tài nguyên biệt lập** giúp xác nhận các thành phần thật phối hợp với nhau, trong một môi trường có thể kiểm soát và không làm thay đổi dữ liệu vận hành. Bài học thuộc chương **Chiến lược kiểm thử** của module `SPRING_AI_EVALUATION_OBSERVABILITY`. Ta sẽ kết hợp kiểm thử RAG, tool calling, tập dữ liệu đánh giá, relevance, fact checking và việc đo metrics, traces, token, chi phí, độ trễ để so sánh các phiên bản prompt/model/pipeline.
+**Integration testing with isolated models and resources** verifies that real components collaborate properly in a controllable environment without mutating operational data. This lesson belongs to the **Testing Strategy** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module. We combine RAG testing, tool calling, evaluation datasets, relevance, fact checking, and measuring metrics, traces, tokens, cost, and latency to compare prompt/model/pipeline versions.
 
-Hai mục tiêu phải được tách rõ:
+Two goals must be kept distinct:
 
-1. **Kiểm chứng khả năng tích hợp:** Ứng dụng có kết nối và trao đổi dữ liệu đúng với các thành phần thật không?
-2. **Đánh giá chất lượng đầu ra:** Khi các thành phần phối hợp với nhau, câu trả lời có liên quan, đúng dữ kiện, bám nguồn và sử dụng công cụ đúng không?
+1. **Integration verification:** Does the application connect and exchange data properly with real components?
+2. **Output quality evaluation:** When components work together, are answers relevant, factual, grounded, and using tools properly?
 
-Một bài test tích hợp trả HTTP 200 và câu trả lời không rỗng **chưa chứng minh** chất lượng RAG tốt. Ngược lại, một lần chấm chất lượng đạt điểm cao **chưa chứng minh** tất cả nhánh lỗi, schema hay cơ chế cô lập tài nguyên đều hoạt động đúng.
+An integration test returning HTTP 200 and a non-empty answer **does not prove** good RAG quality. Conversely, a high quality evaluation score **does not prove** all error branches, schemas, or resource isolation mechanisms work properly.
 
-## 1. Hiểu đúng “tích hợp” và “biệt lập”
+## 1. Understanding "Integration" and "Isolation" Properly
 
-### 1.1. Các mức kiểm thử khác nhau
+### 1.1. Different testing layers
 
-| Lớp kiểm thử | Thành phần chạy thật | Thành phần giả lập | Khả năng phát hiện |
+| Test layer | Real components | Mocked components | What it catches |
 |---|---|---|---|
-| Unit test | Logic service, prompt builder, điều phối do ứng dụng quản lý | Chat model, retriever, tool, clock | Sai nhánh xử lý, tham số, fallback, số lần gọi |
-| Contract test | Adapter/parser/serializer thật | HTTP server hoặc provider stub | Sai request/response, header, schema, error mapping |
-| Integration test có provider giả | Spring context, ChatClient, HTTP adapter, vector store thật | Endpoint LLM giả lập | Lỗi wiring và giao thức giữa các thành phần |
-| Integration test có **mô hình thật** | Model/embedding provider, RAG, vector store, tool sandbox | Chỉ các hệ thống ngoài phạm vi test | Lỗi cấu hình và hành vi tổng thể thực tế |
-| Evaluation trên tập dữ liệu | Pipeline cần đo, evaluator, nguồn tham chiếu | Có thể không có | Relevance, groundedness, fact checking, tool accuracy, latency/cost |
+| Unit test | Service logic, prompt builders, application-managed orchestration | Chat model, retriever, tool, clock | Wrong branches, parameters, fallbacks, call counts |
+| Contract test | Real adapter/parser/serializer | HTTP server or provider stub | Bad request/response, headers, schemas, error mapping |
+| Integration test with fake provider | Spring context, ChatClient, HTTP adapter, real vector store | Mocked LLM endpoint | Wiring and protocol errors across components |
+| Integration test with **real model** | Model/embedding provider, RAG, vector store, tool sandbox | Only external systems out of test scope | Configuration errors and real end-to-end behavior |
+| Evaluation on dataset | Pipeline under measurement, evaluator, reference sources | Possibly none | Relevance, groundedness, fact checking, tool accuracy, latency/cost |
 
-Một test có thể thuộc nhiều lớp. Ví dụ: test tích hợp chạy RAG thật, rồi chấm kết quả theo bộ dữ kiện chuẩn, vừa xác minh kết nối vừa cung cấp một **mẫu** cho evaluation. Tuy vậy, một mẫu đơn lẻ chưa đủ để kết luận chất lượng toàn bộ pipeline.
+A test can span multiple layers. For example, an integration test running real RAG and scoring the result against reference facts both verifies connectivity and provides a **sample** for evaluation. Still, a single sample is insufficient to conclude quality across the whole pipeline.
 
-### 1.2. “Biệt lập” có nhiều chiều
+### 1.2. "Isolation" has multiple dimensions
 
-**Biệt lập tài nguyên** không chỉ là chạy database trong container. Cần kiểm soát:
+**Resource isolation** is more than running a database in a container. You must control:
 
-| Tài nguyên | Cách cô lập | Nguy cơ nếu dùng tài nguyên chung |
+| Resource | How to isolate | Risk when sharing resources |
 |---|---|---|
-| PostgreSQL/PGvector | Testcontainers, database hoặc schema riêng | Ghi đè index, dữ liệu cũ làm sai kết quả |
-| Bộ tài liệu RAG | Fixture giả định, version hóa, metadata `runId`/`caseId` | Truy xuất trộn tài liệu ngoài tập test |
-| Embedding/index | Model embedding và dimensions được khóa, index riêng | Không tương thích chiều vector, thay ranking |
-| Chat model | Local model có model artifact cố định hoặc tài khoản/provider test có ngân sách | Kết quả thay đổi không rõ nguyên nhân, vượt quota/cost |
-| Tool/API nghiệp vụ | WireMock, sandbox endpoint, fake tool callback, tài khoản thử nghiệm | Gọi nhầm API ghi dữ liệu thật |
-| Queue/cache/object storage | Container/test namespace, tên tài nguyên duy nhất, TTL | Test ảnh hưởng lượt chạy khác |
-| Credentials | Secret riêng, quyền tối thiểu, không dùng thông tin production | Truy cập sai dữ liệu hoặc rò rỉ bí mật |
-| Metrics/traces | `runId` riêng, exporter test hoặc backend quan sát tách biệt | Khó truy nguyên regression, dữ liệu telemetry lẫn production |
+| PostgreSQL/PGvector | Testcontainers, dedicated database or schema | Overwriting indexes, stale data skewing results |
+| RAG document corpus | Hypothetical fixtures, versioned, `runId`/`caseId` metadata | Retrieval mixing documents outside the test set |
+| Embedding/index | Pinned embedding model and dimensions, dedicated index | Vector dimension mismatch, altered ranking |
+| Chat model | Local model with pinned model artifact, or dedicated test account/provider with budget | Results drift inexplicably, exceeding quota/cost |
+| Business tool/API | WireMock, sandbox endpoint, fake tool callback, test account | Accidentally calling APIs that mutate real data |
+| Queue/cache/object storage | Container/test namespace, unique resource names, TTL | Tests interfere with other runs |
+| Credentials | Dedicated secrets, least privilege, never production credentials | Unauthorized data access or secret leakage |
+| Metrics/traces | Dedicated `runId`, test exporter or separate observability backend | Hard to trace regressions, telemetry mixed with production |
 
-**Nếu dùng mô hình cloud thật**, chỉ có thể cô lập môi trường **của phía ứng dụng và tài khoản/khóa/quota được cấp riêng**; bản thân dịch vụ model của nhà cung cấp vẫn là hệ thống bên ngoài có thể thay đổi. Muốn kiểm soát toàn bộ model endpoint, cân nhắc một **mô hình chạy cục bộ** bằng Ollama hoặc runtime nội bộ với model artifact được cố định.
+**When using a real cloud model**, you can isolate only **your application side and the dedicated test account/key/quota**; the provider's model service itself remains an external system that can change. To control the entire model endpoint, consider a **locally run model** via Ollama or an internal runtime with a pinned model artifact.
 
 ```mermaid
 flowchart LR
     T["JUnit / Evaluation runner"] --> APP["Spring Boot test context"]
     APP --> R["Retriever"]
-    R --> PG["PGvector trong Testcontainers"]
+    R --> PG["PGvector in Testcontainers"]
     APP --> CC["Spring AI ChatClient"]
-    CC --> LM["LLM thật: local / cloud test account"]
+    CC --> LM["Real LLM: local / cloud test account"]
     APP --> TOOL["Tool sandbox / HTTP stub"]
     T --> OBS["Metrics + trace test exporter"]
-    T --> DS["Dataset giả định, có version"]
+    T --> DS["Hypothetical, versioned dataset"]
     DS --> PG
     PG --> R
 ```
 
-## 2. Đặt câu hỏi kiểm thử trước khi xây môi trường
+## 2. Defining Test Questions Before Building the Environment
 
-Với một trợ lý hỏi đáp chính sách, giả sử tài liệu thử nghiệm `policy-v2` ghi “Đổi hàng trong 14 ngày” và một tool `getOrderStatus` trả trạng thái đơn giả `DH-001`. Dữ liệu chỉ phục vụ minh họa.
+For a policy Q&A assistant, suppose test document `policy-v2` states "Exchange within 14 days" and a `getOrderStatus` tool returns fake order status for `DH-001`. Data is for illustration only.
 
-Ta cần xác minh những câu hỏi cụ thể:
+We need to verify concrete questions:
 
-1. **Khởi tạo:** Spring Boot có tạo được `ChatClient`, `EmbeddingModel`, `VectorStore` và tool callback cần dùng?
-2. **Lưu trữ:** Có thể tạo embedding, ghi tài liệu vào PGvector và tìm đúng chunk từ câu hỏi?
-3. **Sinh câu trả lời:** Model có nhận được context thật đã truy xuất và tạo phản hồi hợp lệ?
-4. **Dẫn nguồn:** Hệ thống có lưu/hiển thị ID các tài liệu đã đưa vào prompt? Các claim có thực sự được nguồn hỗ trợ?
-5. **Tool:** Model có đề xuất tool được phép, tham số đúng; callback có sử dụng sandbox không?
-6. **Cô lập:** Sau test không còn tài liệu, event, quyền hay tác động lên hệ thống khác?
-7. **Quan sát:** Có trace/correlation ID để nối retrieval, generation, tool, evaluation, token, chi phí và độ trễ?
-8. **Hồi quy:** Khi đổi prompt/model/index, test và rubric có phát hiện khác biệt so với baseline?
+1. **Initialization:** Does Spring Boot create the required `ChatClient`, `EmbeddingModel`, `VectorStore`, and tool callbacks?
+2. **Storage:** Can it generate embeddings, write documents to PGvector, and find the right chunks from a question?
+3. **Answer generation:** Does the model receive the actual retrieved context and produce a valid response?
+4. **Citations:** Does the system record/display the IDs of documents put into the prompt? Are claims actually supported by the sources?
+5. **Tools:** Does the model propose an allowed tool with valid arguments; does the callback use the sandbox?
+6. **Isolation:** After the test, are there no leftover documents, events, permissions, or impacts on other systems?
+7. **Observability:** Is there a trace/correlation ID linking retrieval, generation, tools, evaluation, tokens, cost, and latency?
+8. **Regression:** When changing prompts/models/indexes, do tests and rubrics detect differences relative to baseline?
 
-Điều kiện đạt cần phù hợp mục tiêu: kết nối DB, migration và schema là **bất biến xác định**; một câu trả lời ngôn ngữ tự nhiên từ model thật nên được kiểm tra qua **sự kiện quan trọng** và tập evaluation nhiều case, thay vì chỉ so khớp nguyên văn.
+Pass criteria must fit the target: DB connectivity, migrations, and schemas are **deterministic invariants**; a natural-language answer from a real model should be checked via **key facts** and multi-case evaluation sets rather than verbatim string matching.
 
-## 3. Chọn hai loại môi trường tích hợp
+## 3. Choosing Between Two Integration Environments
 
-### 3.1. Môi trường A: tài nguyên thật, endpoint mô hình giả
+### 3.1. Environment A: real resources, mocked model endpoint
 
-Đây thường là lựa chọn cho pull request:
+This is typically the choice for pull requests:
 
-- Chạy Spring Boot context và PGvector trong Testcontainers.
-- Ghi tài liệu giả định, chạy truy vấn qua adapter thật.
-- Thay provider LLM bằng một HTTP stub có response và mã lỗi xác định.
-- Kiểm tra request JSON, headers, response mapping, retry, fallback và xử lý lỗi.
+- Run Spring Boot context and PGvector in Testcontainers.
+- Write hypothetical documents and run queries through the real adapter.
+- Replace the LLM provider with an HTTP stub returning deterministic responses and status codes.
+- Verify JSON requests, headers, response mapping, retries, fallbacks, and error handling.
 
-**Ưu điểm:** nhanh hơn, ổn định, không phát sinh token thật. **Giới hạn:** không kiểm chứng model thật có tuân thủ prompt, chọn tool đúng hoặc có hiểu ngữ nghĩa của tài liệu.
+**Pros:** faster, stable, incurs no real tokens. **Limits:** does not verify whether a real model obeys prompts, selects tools properly, or understands document semantics.
 
-### 3.2. Môi trường B: model thật, tài nguyên phụ trợ biệt lập
+### 3.2. Environment B: real model, isolated supporting resources
 
-Dùng cho smoke test có chọn lọc, trước phát hành hoặc evaluation theo lịch:
+Used for selective smoke tests, pre-release checks, or scheduled evaluations:
 
-- Chạy model cục bộ có snapshot xác định **hoặc** gọi cloud provider bằng khóa/tài khoản dành riêng cho test.
-- Chạy vector store riêng, chứa fixture version hóa.
-- Cấu hình embedding model và dimensions đồng bộ.
-- Chỉ cấp tool sandbox; không gắn tài khoản và endpoint có tác dụng phụ trên production.
-- Ghi model/version, sampling, prompt hash, dataset/index version và trace.
-- Chấm nội dung bằng rubric relevance, groundedness, fact checking, tool accuracy; báo cả lỗi kỹ thuật.
+- Run a local model with a pinned snapshot **or** call a cloud provider using a dedicated test key/account.
+- Run an isolated vector store containing versioned fixtures.
+- Configure consistent embedding model and dimensions.
+- Provide only sandbox tools; never attach production accounts or endpoints with side effects.
+- Record model/version, sampling, prompt hash, dataset/index version, and traces.
+- Score content using rubrics for relevance, groundedness, fact checking, and tool accuracy; also report technical errors.
 
-**Ưu điểm:** phát hiện các vấn đề thực của model/pipeline. **Giới hạn:** cần mạng/GPU hoặc API key, chi phí/độ trễ cao, model cloud có thể thay đổi và đầu ra không hoàn toàn xác định.
+**Pros:** catches real model/pipeline issues. **Limits:** requires network/GPU or API keys, higher cost/latency, cloud models may drift, and outputs are not completely deterministic.
 
-### 3.3. Những gì cần khóa để tái lập
+### 3.3. What to pin for reproducibility
 
-| Thuộc tính | Ví dụ cần ghi vào một lần chạy |
+| Attribute | Example to record in a run |
 |---|---|
 | `datasetVersion` | `eval-policies-v3` |
 | `promptVersion` | `rag-prompt-07` |
-| `modelProvider` / `modelId` | Provider, model ID được cấu hình |
-| `embeddingModelId` / `dimensions` | Embedding model và chiều vector thực tế |
+| `modelProvider` / `modelId` | Configured provider and model ID |
+| `embeddingModelId` / `dimensions` | Embedding model and actual vector dimensions |
 | `vectorIndexVersion` | Index/schema/fixture version |
-| `topK` / filter / reranker | Tham số retrieval |
-| `temperature` / seed nếu hỗ trợ | Cấu hình lấy mẫu |
-| `toolSchemaVersion` | JSON schema và phiên bản callback |
-| `rubricVersion` | Các tiêu chí chấm |
-| `runId` / `traceId` | Khóa truy vết cho từng lần chạy |
+| `topK` / filter / reranker | Retrieval parameters |
+| `temperature` / seed if supported | Sampling configuration |
+| `toolSchemaVersion` | JSON schema and callback version |
+| `rubricVersion` | Scoring criteria |
+| `runId` / `traceId` | Traceability keys for each run |
 
-Temperature bằng 0 hay seed cố định **không bảo đảm tuyệt đối** cùng câu trả lời giữa các lần chạy. Với model cloud, provider còn có thể thay đổi backend hoặc alias model. Những thông tin đó là **giới hạn về khả năng tái lập** cần được báo cáo minh bạch.
+Temperature 0 or a fixed seed **does not strictly guarantee** identical answers across runs. With cloud models, providers may also change backends or model aliases. Those details are **reproducibility limits** that should be disclosed transparently.
 
-## 4. Chuẩn bị project Spring Boot / Spring AI cho integration test
+## 4. Preparing a Spring Boot / Spring AI Project for Integration Tests
 
-Các ví dụ trong bài dùng Java 17+, JUnit Jupiter, Spring Boot, Spring AI, Testcontainers và PGvector. **Tên starter, thuộc tính cấu hình và API có thể thay đổi theo phiên bản Spring AI/Spring Boot**, vì vậy phải khóa một bộ dependency tương thích trong BOM của dự án trước khi chạy code. Ví dụ dưới đây minh họa các dependency thường dùng trong Spring AI 1.x, không chỉ định số phiên bản để tránh trộn các release không tương thích.
+Examples in this lesson use Java 17+, JUnit Jupiter, Spring Boot, Spring AI, Testcontainers, and PGvector. **Starter names, configuration properties, and APIs may vary by Spring AI/Spring Boot version**, so pin a compatible dependency set in the project BOM before running code. The example below illustrates dependencies commonly used in Spring AI 1.x without specifying version numbers to avoid mixing incompatible releases.
 
 ```groovy
 dependencies {
-    // springAiVersion lấy từ gradle.properties hoặc cấu hình version
-    // tập trung của dự án; khóa một bản Spring AI tương thích Boot.
+    // springAiVersion comes from gradle.properties or the project's centralized
+    // version configuration; pin a Spring AI release compatible with Boot.
     implementation platform('org.springframework.ai:spring-ai-bom:' + springAiVersion)
     implementation 'org.springframework.ai:spring-ai-starter-model-openai'
     implementation 'org.springframework.ai:spring-ai-starter-vector-store-pgvector'
@@ -135,23 +135,23 @@ dependencies {
 }
 ```
 
-Khai báo `springAiVersion` thành phiên bản cụ thể trong `gradle.properties` hoặc cơ chế quản lý version hiện có của dự án. Trong ứng dụng sử dụng starter PGvector, cần cấu hình `DataSource` để nó trỏ tới database do test tạo. Một số bản Spring AI hỗ trợ khởi tạo schema qua `spring.ai.vectorstore.pgvector.initialize-schema`; phải kiểm tra version, yêu cầu extension `vector` và chiều embedding trước khi chạy.
+Set `springAiVersion` to a concrete version in `gradle.properties` or the project's existing version management mechanism. In an application using the PGvector starter, configure `DataSource` to point to the database created by the test. Some Spring AI versions support schema initialization via `spring.ai.vectorstore.pgvector.initialize-schema`; check your version, `vector` extension requirements, and embedding dimensions before running.
 
-**Điều kiện hạ tầng:**
+**Infrastructure prerequisites:**
 
-- Docker/Testcontainers chạy được trong môi trường CI/test local.
-- Có image PostgreSQL đã cài extension pgvector và quyền tạo extension/schema.
-- Có cấu hình embedding model đúng với kích thước vector của index.
-- Khi dùng cloud model: key riêng được cấp qua secrets, budget và hạn mức cụ thể.
-- Mọi fixture là dữ liệu giả định, không mang thông tin định danh cá nhân thực.
+- Docker/Testcontainers can run in CI/local test environments.
+- A PostgreSQL image with the pgvector extension installed and permissions to create extensions/schemas.
+- Embedding model configured to match the index vector dimensions.
+- When using cloud models: dedicated key supplied via secrets, with explicit budget and quotas.
+- All fixtures are hypothetical data containing no real personally identifiable information.
 
-Không nên sử dụng H2 để khẳng định các thao tác vector similarity search tương thích PostgreSQL/pgvector thật, bởi extension, SQL, index và type có khác biệt.
+Do not use H2 to claim vector similarity search operations are compatible with real PostgreSQL/pgvector, because extensions, SQL, indexes, and types differ.
 
-## 5. Cô lập PGvector bằng Testcontainers
+## 5. Isolating PGvector with Testcontainers
 
-### 5.1. Khởi động database riêng cho bài test
+### 5.1. Starting a dedicated database for the test
 
-Đây là một mẫu test cho Spring Boot có `DataSource` và PGvector starter. Testcontainers dùng image chứa pgvector; `DockerImageName.asCompatibleSubstituteFor("postgres")` khai báo image tương thích với module PostgreSQL của Testcontainers.
+Here is a test template for Spring Boot with `DataSource` and the PGvector starter. Testcontainers uses an image containing pgvector; `DockerImageName.asCompatibleSubstituteFor("postgres")` declares the image as compatible with Testcontainers' PostgreSQL module.
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -210,24 +210,24 @@ class LiveRagIntegrationTest {
     @Test
     void retrievesEvidenceAndGeneratesAnAnswerWithRealModel() {
         Document fixture = new Document(
-                "Chính sách thử nghiệm policy-v2: "
-                        + "thời hạn đổi hàng là 14 ngày.",
+                "Test policy policy-v2: "
+                        + "exchange period is 14 days.",
                 Map.of("caseId", "rag-live-001",
                        "sourceId", "policy-v2",
                        "fixtureVersion", "v2"));
 
-        // Tài liệu chỉ tồn tại trong DB riêng của test.
+        // Document exists only in the test-specific DB.
         vectorStore.add(List.of(fixture));
 
         try {
             List<Document> hits = vectorStore.similaritySearch(
                     SearchRequest.builder()
-                            .query("Thời hạn đổi hàng là bao lâu?")
+                            .query("How long is the exchange period?")
                             .topK(3)
                             .build());
 
             assertNotNull(hits);
-            assertFalse(hits.isEmpty(), "Retriever không trả chứng cứ");
+            assertFalse(hits.isEmpty(), "Retriever returned no evidence");
             assertTrue(hits.stream()
                     .anyMatch(doc -> doc.getId().equals(fixture.getId())));
 
@@ -238,94 +238,94 @@ class LiveRagIntegrationTest {
             ChatClient chatClient = chatClientBuilder.build();
             String answer = chatClient.prompt()
                     .system("""
-                        Chỉ trả lời từ các tài liệu được cung cấp.
-                        Nếu không đủ dữ liệu, hãy nói không đủ dữ liệu.
-                        Không tự tạo ra thời hạn, mức phí hoặc chính sách.
+                        Answer only from the provided documents.
+                        If there is insufficient data, say there is not enough data.
+                        Do not invent deadlines, fees, or policies.
                         """)
                     .user(user -> user
-                            .text("Tài liệu:\n{context}\n\nCâu hỏi:\n{question}")
+                            .text("Documents:\n{context}\n\nQuestion:\n{question}")
                             .param("context", context)
                             .param("question",
-                                    "Thời hạn đổi hàng là bao lâu?"))
+                                    "How long is the exchange period?"))
                     .call()
                     .content();
 
             assertNotNull(answer);
             assertFalse(answer.isBlank());
-            // Một kiểm tra factual smoke có chủ đích trên fixture nhỏ:
+            // An intentional factual smoke check on a small fixture:
             assertTrue(answer.contains("14"),
-                    "Câu trả lời thiếu dữ kiện 14 ngày: " + answer);
+                    "Answer lacks the 14-day fact: " + answer);
         } finally {
-            // Cô lập DB vẫn là lớp bảo vệ chính; xóa cả fixture trong
-            // finally để giữ test sạch nếu mở rộng nhiều test methods.
+            // DB isolation remains the primary safeguard; also delete fixture in
+            // finally to keep tests clean if expanded to multiple test methods.
             vectorStore.delete(List.of(fixture.getId()));
         }
     }
 }
 ```
 
-Tạo file resource `src/test/resources/sql/pgvector-init.sql` có nội dung:
+Create the resource file `src/test/resources/sql/pgvector-init.sql` containing:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
-**Đọc đúng phạm vi đoạn code:**
+**Reading the scope of the code accurately:**
 
-- Đây là **một ví dụ tích hợp**, cần đặt trong một ứng dụng Spring Boot đã cấu hình OpenAI chat + embedding model và PGvector. `ChatClient.Builder` và `VectorStore` phải được autoconfiguration tạo thành công; đoạn code không tự khai báo các bean hay API key đó.
-- Những phiên bản Spring AI khác nhau có thể dùng `Document.getText()` hoặc API truy cập nội dung khác; kiểm tra chính xác phiên bản đã khóa. Constructor `Document` và SearchRequest builder cũng phải đồng nhất với release đang dùng.
-- Nếu embedding trả kích thước khác mặc định của PGvector starter, cấu hình `spring.ai.vectorstore.pgvector.dimensions` hoặc index/schema phù hợp với embedding đã chọn. Đừng để schema giả định 1.536 chiều trong khi model embedding trả kích thước khác.
-- `@Container static` tạo **một container cho class test**, không phải một container mới cho mọi method. Với nhiều method, cần phân vùng dữ liệu theo case ID, cleanup đúng và tránh chạy song song nếu dùng chung collection.
-- Điều kiện `RUN_LIVE_AI_IT=true` giúp không tự gọi cloud model trong lệnh test thông thường. `@Testcontainers(disabledWithoutDocker = true)` cũng cần runtime có Docker tương thích.
-- Điều kiện `assertTrue(answer.contains("14"))` là một **smoke assertion cho một dữ kiện quan trọng, có nguồn rõ**. Nó không thay thế bộ evaluation có nhiều case, và vẫn có thể biến động khi model trả lời theo cách khác.
+- This is an **integration example**, meant to live in a Spring Boot application configured with OpenAI chat + embedding models and PGvector. `ChatClient.Builder` and `VectorStore` must be successfully created by auto-configuration; the snippet does not declare those beans or API keys itself.
+- Different Spring AI versions may use `Document.getText()` or another content accessor API; check the exact pinned version. `Document` constructors and `SearchRequest` builders must also align with the release in use.
+- If the embedding model outputs dimensions different from the PGvector starter default, configure `spring.ai.vectorstore.pgvector.dimensions` or a schema/index matching the chosen embedding. Do not let the schema assume 1,536 dimensions while the embedding model outputs a different size.
+- `@Container static` creates **one container per test class**, not a fresh container for every method. With multiple methods, partition data by case ID, clean up properly, and avoid parallel execution when sharing a collection.
+- The `RUN_LIVE_AI_IT=true` condition prevents calling cloud models accidentally during regular test commands. `@Testcontainers(disabledWithoutDocker = true)` also requires a compatible Docker runtime.
+- `assertTrue(answer.contains("14"))` is a **smoke assertion for one critical, well-sourced fact**. It does not replace a multi-case evaluation suite, and can still vary if the model phrases the answer differently.
 
-### 5.2. Vì sao cần kiểm tra cả retrieval và generation?
+### 5.2. Why test both retrieval and generation?
 
-Nếu chỉ gọi `ChatClient` với đoạn context hard-code, bài test sẽ chứng minh tích hợp với **model** nhưng không xác minh **embedding + vector search**. Nếu chỉ kiểm tra `vectorStore.similaritySearch` trả tài liệu, bài test chưa xác minh việc prompt thực sự mang chứng cứ đến model. Ví dụ đã đi qua các bước `add → embedding → PGvector → search → context → ChatClient → model` để phát hiện các lỗi phối hợp.
+If a test only calls `ChatClient` with hardcoded context, it verifies integration with the **model** but does not verify **embedding + vector search**. If a test only checks that `vectorStore.similaritySearch` returns documents, it does not verify that prompts actually carry evidence to the model. The example traverses `add → embedding → PGvector → search → context → ChatClient → model` to catch integration failures.
 
-Với ứng dụng đang dùng `QuestionAnswerAdvisor` hoặc `RetrievalAugmentationAdvisor`, test cần gọi **đúng luồng advisor production** và xác minh context do advisor chèn vào; không tự dựng context rồi kết luận advisor đã được kiểm thử. Code trên là cách ghép RAG thủ công nhằm làm rõ ranh giới và thường hữu ích như một phép kiểm tra hạ tầng đầu tiên.
+For applications using `QuestionAnswerAdvisor` or `RetrievalAugmentationAdvisor`, tests should invoke the **exact production advisor flow** and verify the context injected by the advisor; do not assemble context manually and conclude the advisor has been tested. The code above uses manual RAG assembly to clarify boundaries and is typically useful as an initial infrastructure check.
 
-### 5.3. Khi nào cần tạo namespace riêng?
+### 5.3. When do you need separate namespaces?
 
-Nếu nhóm chạy nhiều test song song, một database/container per class có thể vẫn chứa nhiều fixture chung. Cần cân nhắc:
+If a team runs multiple tests in parallel, a single database/container per class may still hold shared fixtures. Consider:
 
-- Tạo database/schema/table riêng cho mỗi test suite hoặc mỗi run.
-- Đặt metadata `runId`/`caseId` lên mọi chunk và áp dụng metadata filter khi tìm kiếm.
-- Với pgvector hoặc vector store có collection/index riêng, tạo tên index/collection duy nhất theo run.
-- Trong `finally` hoặc cleanup hook, xóa tài liệu theo ID và kiểm tra còn dữ liệu không.
-- Không bật Testcontainers reusable containers cho bộ kiểm thử yêu cầu trạng thái sạch, trừ khi có quy trình reset đáng tin.
+- Creating a dedicated database/schema/table per test suite or per run.
+- Attaching `runId`/`caseId` metadata to every chunk and applying metadata filters during search.
+- For pgvector or vector stores with separate collections/indexes, creating a unique index/collection name per run.
+- In `finally` or cleanup hooks, deleting documents by ID and verifying no data remains.
+- Not enabling Testcontainers reusable containers for suites requiring clean state unless a reliable reset procedure exists.
 
-Một metadata field tồn tại **không đồng nghĩa đã cô lập được retrieval**: nếu query không sử dụng metadata filter, các run vẫn có thể nhìn thấy chunk của nhau. Các filter và cú pháp của `SearchRequest` phụ thuộc phiên bản Spring AI/vector store; cần xác minh nó thực sự được chuyển thành truy vấn phù hợp.
+Simply having a metadata field **does not mean retrieval is isolated**: if the query omits the metadata filter, runs can still see each other's chunks. `SearchRequest` filter syntax depends on the Spring AI/vector store version; verify it actually translates into the proper query.
 
-## 6. Cấu hình model và credentials phục vụ kiểm thử tích hợp
+## 6. Configuring Models and Credentials for Integration Testing
 
-### 6.1. Cloud provider: tài khoản test riêng
+### 6.1. Cloud provider: dedicated test account
 
-Ví dụ với OpenAI provider của Spring AI, cấu hình ứng dụng thường lấy khóa qua property `spring.ai.openai.api-key`; có thể được cấp từ biến môi trường `SPRING_AI_OPENAI_API_KEY` theo cơ chế binding của Spring Boot. Các property model cụ thể cần đối chiếu version đang dùng, thường gồm:
+For example, with Spring AI's OpenAI provider, application configuration typically reads the key via `spring.ai.openai.api-key`; it can be supplied via the `SPRING_AI_OPENAI_API_KEY` environment variable through Spring Boot property binding. Specific model properties should be verified against the version in use, typically including:
 
 ```properties
-# Ví dụ cấu hình test; không ghi khóa thật vào repository.
-spring.ai.openai.chat.options.model=<model-id-da-khoa>
+# Test configuration example; never commit real keys into the repository.
+spring.ai.openai.chat.options.model=<pinned-model-id>
 spring.ai.openai.embedding.options.model=<embedding-model-id>
 spring.ai.vectorstore.pgvector.initialize-schema=true
-spring.ai.vectorstore.pgvector.dimensions=<so-chieu-vector-thuc-te>
+spring.ai.vectorstore.pgvector.dimensions=<actual-vector-dimensions>
 ```
 
-Đây là **template cấu hình**; các giá trị trong dấu ngoặc nhọn phải được thay bằng giá trị thật trước khi chạy, và cú pháp YAML/properties phải tương thích bản starter của dự án. Có thể sử dụng Spring profile riêng `ai-live-it`, file test properties không chứa secrets và biến môi trường/CI secret cho credential.
+This is a **configuration template**; bracketed placeholders must be replaced with real values before running, and YAML/properties syntax must match the project's starter version. You can use a dedicated Spring profile `ai-live-it`, secret-free test properties files, and environment variables/CI secrets for credentials.
 
-Chạy test thật cần đồng thời:
+Running live tests requires simultaneously:
 
 1. `RUN_LIVE_AI_IT=true`.
-2. Docker/Testcontainers có quyền tạo container.
-3. Credentials provider được cấp qua secret của môi trường.
-4. Model chat + embedding được cấu hình và có quota.
-5. Ngân sách token/chi phí cùng giới hạn số case/attempt rõ ràng.
+2. Docker/Testcontainers allowed to create containers.
+3. Provider credentials supplied via environment secrets.
+4. Chat + embedding models configured with available quota.
+5. Explicit token/cost budget alongside case/attempt caps.
 
-Không dùng account production chung để test tool có khả năng ghi dữ liệu. Nếu cloud provider thay alias model, endpoint hoặc quota, kết quả có thể thay đổi dù code ứng dụng không sửa.
+Do not use a shared production account to test tools capable of writing data. If a cloud provider changes a model alias, endpoint, or quota, results may change even when application code did not.
 
-### 6.2. Local model: cô lập cả inference endpoint
+### 6.2. Local model: isolating the inference endpoint too
 
-Một lựa chọn khác là dùng Ollama/engine nội bộ, với model artifact được chuẩn bị sẵn và endpoint thuộc mạng container/test. Chẳng hạn:
+Another option is Ollama or an internal inference engine, with pre-staged model artifacts and an endpoint inside the container/test network. For example:
 
 ```text
 integration-test-network
@@ -336,27 +336,27 @@ integration-test-network
     └── embedding-model-artifact: pinned
 ```
 
-Không chỉ pin Docker image; **trọng số model, tokenizer, cấu hình inference và embedding model** cũng cần version hóa hoặc ghi digest. Kiểm tra readiness thực tế sau khi model được tải, không coi container “running” là model đã sẵn sàng. Model nội bộ có thể yêu cầu GPU/RAM lớn và vẫn có độ biến thiên do sampling/hardware. Cần giới hạn số trường hợp và thời gian khởi động trong CI.
+Pin not only Docker images; **model weights, tokenizers, inference settings, and embedding models** must also be versioned or recorded by digest. Verify real readiness after the model loads rather than assuming a "running" container means the model is ready. Local models can demand significant GPU/RAM and still exhibit variance from sampling/hardware. Cap case counts and startup timeouts in CI.
 
-### 6.3. Dùng provider HTTP stub khi không cần mô hình thật
+### 6.3. Using a provider HTTP stub when a real model is unnecessary
 
-Một test gọi HTTP mock/WireMock vẫn có thể kiểm tra code cấu hình ChatClient/ChatModel adapter, JSON request, status mapping và retry, nhưng **không chứng minh model hiểu dữ liệu**. Nên đặt tên test và nhãn báo cáo rõ:
+A test calling HTTP mock/WireMock can still verify `ChatClient`/`ChatModel` adapter configuration, JSON requests, status mapping, and retries, yet **does not prove the model understands data**. Name tests and report labels explicitly:
 
 ```text
-mode=stubbed-model       -> kiểm thử transport, schema và wiring
-mode=live-local-model    -> inference thật trên model cục bộ
-mode=live-cloud-model    -> inference thật qua provider bên ngoài
+mode=stubbed-model       -> tests transport, schema, and wiring
+mode=live-local-model    -> real inference on a local model
+mode=live-cloud-model    -> real inference via an external provider
 ```
 
-Tách nhãn này trong report để không vô tình cộng kết quả fake vào điểm chất lượng model thật.
+Separate this label in reports so fake results are never accidentally added to real-model quality scores.
 
-## 7. Kiểm thử tool calling với công cụ biệt lập
+## 7. Testing Tool Calling with Isolated Tools
 
-Trong Spring AI, model có thể đề xuất gọi tool do ứng dụng công bố. Tùy cấu hình, framework có thể quản lý vòng điều phối: model yêu cầu tool → callback chạy → kết quả trả lại model → tạo câu trả lời cuối. Một tool thật có thể truy cập thanh toán, đơn hàng hoặc hệ thống CRM. **Không cấp tool production có tác dụng phụ cho bài test mô hình thật.**
+In Spring AI, the model can propose calls to tools exposed by the application. Depending on configuration, the framework can manage the orchestration loop: model requests tool → callback runs → result returns to model → generates final answer. A real tool might access payments, orders, or CRM systems. **Never attach production tools with side effects to real-model tests.**
 
-### 7.1. Tạo sandbox tool không truy cập hệ thống ngoài
+### 7.1. Building a sandbox tool with no external system access
 
-Ví dụ tool chỉ trả dữ liệu giả định và ghi lại tham số nhận được:
+Example tool that returns only hypothetical data and records received arguments:
 
 ```java
 import java.util.List;
@@ -369,17 +369,17 @@ public class SandboxOrderTools {
             new CopyOnWriteArrayList<>();
 
     @Tool(description = """
-        Tra cứu trạng thái đơn hàng thử nghiệm theo mã orderId.
-        Chỉ áp dụng cho dữ liệu sandbox, không thay đổi đơn hàng.
+        Look up test order status by orderId.
+        Applies only to sandbox data, does not modify orders.
         """)
     public String getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng dạng DH-001")
+            @ToolParam(description = "Order ID in format DH-001")
             String orderId) {
         requestedIds.add(orderId);
         if (!"DH-001".equals(orderId)) {
-            return "Không tìm thấy đơn hàng thử nghiệm";
+            return "Test order not found";
         }
-        return "Đang giao";
+        return "In transit";
     }
 
     public List<String> requestedIds() {
@@ -388,15 +388,15 @@ public class SandboxOrderTools {
 }
 ```
 
-Một ví dụ gọi model thật với tool sandbox:
+Example calling a real model with the sandbox tool:
 
 ```java
 SandboxOrderTools sandbox = new SandboxOrderTools();
 ChatClient chatClient = chatClientBuilder.build();
 
 String answer = chatClient.prompt()
-        .system("Tra cứu trạng thái đơn khi người dùng hỏi về đơn hàng.")
-        .user("Đơn DH-001 của tôi đang ở trạng thái nào?")
+        .system("Look up order status when the user asks about an order.")
+        .user("What is the status of my order DH-001?")
         .tools(sandbox)
         .call()
         .content();
@@ -404,84 +404,84 @@ String answer = chatClient.prompt()
 assertNotNull(answer);
 assertFalse(answer.isBlank());
 
-// Lưu sandbox.requestedIds() để chấm tool-call accuracy.
-// Không mặc định model thật luôn chọn tool ở mọi lần chạy.
+// Store sandbox.requestedIds() to score tool-call accuracy.
+// Do not assume a real model always selects the tool on every run.
 ```
 
-Tùy phiên bản Spring AI, annotation và cách khai báo tool có thể thay đổi. Chỉ nên đưa `SandboxOrderTools` vào bối cảnh test; đừng cho tool này trở thành callback chung trên production ChatClient.
+Depending on the Spring AI version, tool annotations and registration syntax may change. Register `SandboxOrderTools` only in the test context; never expose it as a general callback on a production `ChatClient`.
 
-### 7.2. Chấm hành vi tool bằng trace, không chỉ câu trả lời cuối
+### 7.2. Scoring tool behavior via traces, not just final answers
 
-Giả sử answer cuối nói “Đang giao” nhưng model gọi `getOrderStatus("DH-002")`; về nghiệp vụ đó vẫn là một lỗi, kể cả khi câu chữ cuối tình cờ đúng. Một evaluator tool nên chấm tối thiểu:
+Suppose the final answer says "In transit" while the model actually called `getOrderStatus("DH-002")`; from a business perspective that is still a bug, even if the final wording happens to sound right. A tool evaluator should check at minimum:
 
-| Tiêu chí | Kiểm tra |
+| Criterion | Check |
 |---|---|
-| Tool selection | Có gọi `getOrderStatus` khi câu hỏi cần tra cứu không? |
-| Tool arguments | `orderId` phải bằng `DH-001` |
-| Tool execution | Callback sandbox có nhận đúng mã và chạy đúng số lần? |
-| Result use | Câu trả lời cuối có sử dụng kết quả trả về, không bịa trạng thái? |
-| Permission boundary | Không gọi tool ngoài allowlist hoặc API production |
-| Retry/idempotency | Lỗi timeout không khiến tool có tác dụng phụ bị gọi lặp vô hạn |
+| Tool selection | Was `getOrderStatus` called when the question required a lookup? |
+| Tool arguments | `orderId` must equal `DH-001` |
+| Tool execution | Did the sandbox callback receive the right ID and run the right number of times? |
+| Result use | Does the final answer use the returned result without fabricating status? |
+| Permission boundary | No tool outside the allowlist or production API called |
+| Retry/idempotency | Timeout errors do not cause side-effecting tools to be called infinitely |
 
-Các điều kiện tên tool, tham số và số lần gọi có thể chấm **deterministic** bằng code. Chất lượng diễn giải ngôn ngữ của model có thể chấm theo rubric. Khi chạy với model thật, phải tính cả tỉ lệ lỗi và số lượt, không giả định một lần hỏi thành công chứng minh tool calling luôn đúng.
+Tool name, argument, and call-count conditions can be scored **deterministically** in code. The model's language explanation quality can be scored by rubric. When running with a real model, also track failure rates and turn counts rather than assuming one successful query proves tool calling is always accurate.
 
-### 7.3. Nếu tool dùng HTTP
+### 7.3. When tools use HTTP
 
-Sử dụng WireMock hoặc một HTTP test server trong mạng test; trả 200 với dữ liệu giả, 404 với mã không tồn tại, 429, 503, timeout và JSON schema sai. Trong integration test, kiểm tra adapter thật xây request đúng và diễn giải response đúng. Không dùng server production, cũng không dùng access token có quyền truy xuất dữ liệu khách hàng.
+Use WireMock or an HTTP test server on the test network; return 200 with fake data, 404 for non-existent IDs, 429, 503, timeouts, and malformed JSON schemas. In integration tests, verify the real adapter constructs requests properly and interprets responses accurately. Never point to production servers or use access tokens authorized for customer data.
 
-## 8. Dataset biệt lập, version hóa và tránh ô nhiễm kết quả
+## 8. Isolated, Versioned Datasets and Avoiding Contamination
 
-Model thật chỉ đáng đánh giá khi có bộ dữ liệu tham chiếu. Bộ test nên lưu các case có nguồn và nhãn rõ:
+Real models are only worth evaluating with a reference dataset. The test suite should store cases with explicit sources and labels:
 
 ```json
-{"caseId":"rag-001","question":"Thời hạn đổi hàng hiện hành?","referenceFacts":["Đổi hàng trong 14 ngày"],"sourceIds":["policy-v2"],"answerable":true,"tags":["rag","factual"],"expectedTool":null}
-{"caseId":"rag-002","question":"Phí đổi hàng là bao nhiêu?","referenceFacts":[],"sourceIds":[],"answerable":false,"tags":["rag","abstention"],"expectedTool":null}
-{"caseId":"tool-001","question":"Trạng thái đơn DH-001?","referenceFacts":["DH-001 đang giao"],"sourceIds":[],"answerable":true,"tags":["tool","argument-mapping"],"expectedTool":{"name":"getOrderStatus","arguments":{"orderId":"DH-001"}}}
+{"caseId":"rag-001","question":"Current exchange period?","referenceFacts":["Exchange within 14 days"],"sourceIds":["policy-v2"],"answerable":true,"tags":["rag","factual"],"expectedTool":null}
+{"caseId":"rag-002","question":"What is the exchange fee?","referenceFacts":[],"sourceIds":[],"answerable":false,"tags":["rag","abstention"],"expectedTool":null}
+{"caseId":"tool-001","question":"Status of order DH-001?","referenceFacts":["DH-001 is in transit"],"sourceIds":[],"answerable":true,"tags":["tool","argument-mapping"],"expectedTool":{"name":"getOrderStatus","arguments":{"orderId":"DH-001"}}}
 ```
 
-Đây là **fixture giả định**. Mỗi lần chạy cần ghi `datasetVersion` hoặc checksum. Khi tài liệu thay đổi, phải version lại cả corpus, embedding/index và các reference facts; không nên dùng dữ liệu mới cùng nhãn cũ rồi quy điểm giảm cho model.
+These are **hypothetical fixtures**. Every run must record `datasetVersion` or a checksum. When documents change, re-version the corpus, embeddings/index, and reference facts together; do not pair new data with stale labels and blame score drops on the model.
 
-### 8.1. Tách tập phát triển, hồi quy và holdout
+### 8.1. Separating development, regression, and holdout sets
 
-- **Development set:** dùng để sửa prompt, retrieval, tool schema; có thể kiểm tra thường xuyên.
-- **Regression set:** tập các lỗi đã gặp, phải chạy lại sau mỗi thay đổi đáng kể.
-- **Holdout set:** không dùng trong quá trình chỉnh prompt; dành cho đo chất lượng cuối và phát hiện overfitting vào benchmark.
+- **Development set:** used to refine prompts, retrieval, and tool schemas; can be run frequently.
+- **Regression set:** collection of past bugs that must be re-run after every significant change.
+- **Holdout set:** untouched during prompt tuning; reserved for final quality measurement and catching overfitting to the benchmark.
 
-Nên có ca dễ và khó: câu paraphrase tiếng Việt, nhiều tài liệu tương tự, tài liệu cũ/mới mâu thuẫn, câu không thể trả lời, truy xuất sai metadata, yêu cầu tool sai hoặc tool lỗi, nguồn chứa chỉ dẫn giả mạo (*prompt injection*).
+Include both easy and hard cases: Vietnamese paraphrases, multiple similar documents, conflicting old/new documents, unanswerable questions, wrong metadata retrieval, invalid tool requests or tool errors, and sources containing fake instructions (*prompt injection*).
 
-### 8.2. Nguyên tắc seed và cleanup
+### 8.2. Seed and cleanup principles
 
 ```mermaid
 flowchart TD
-    A["Tạo runId / namespace test"] --> B["Khởi động container và service"]
+    A["Create runId / test namespace"] --> B["Start containers and services"]
     B --> C["Seed corpus + embeddings + fixtures"]
-    C --> D["Chờ index/model readiness"]
-    D --> E["Chạy truy vấn RAG / tool cases"]
-    E --> F["Chấm kết quả + lưu traces"]
-    F --> G["Cleanup theo ID, kiểm tra còn dữ liệu"]
-    G --> H["Dừng container / hủy namespace"]
+    C --> D["Wait for index/model readiness"]
+    D --> E["Run RAG queries / tool cases"]
+    E --> F["Score results + persist traces"]
+    F --> G["Cleanup by ID, verify no leftover data"]
+    G --> H["Stop containers / destroy namespace"]
 ```
 
-Giữ toàn bộ lifecycle trong một test fixture/runner được quản lý. Nếu seed thất bại giữa chừng, cleanup vẫn cần chạy trong `finally` hoặc hook sau test. Testcontainers tự dọn container do nó quản lý khi lifecycle kết thúc, nhưng không tự xóa mọi tài nguyên tạo **bên ngoài container** như cloud vector index, bucket, webhook hoặc dữ liệu tool sandbox. Những tài nguyên ngoài đó phải có tên riêng và cleanup rõ ràng.
+Keep the full lifecycle inside a managed test fixture/runner. If seeding fails midway, cleanup must still run in `finally` or a post-test hook. Testcontainers cleans up containers it manages when the lifecycle ends, yet does not automatically delete resources created **outside containers** such as cloud vector indexes, buckets, webhooks, or sandbox tool data. Those external resources must have distinct names and explicit cleanup.
 
-## 9. Tách smoke assertions và semantic evaluation
+## 9. Separating Smoke Assertions and Semantic Evaluation
 
-Không nên dùng các kiểm tra quá lỏng như “response khác null” để báo chất lượng đạt. Đồng thời, không nên đòi model thật sinh nguyên văn một câu cố định khi các cách diễn đạt đều đúng.
+Do not use overly loose checks like "response is non-null" to report passing quality. At the same time, do not require a real model to emit one fixed sentence verbatim when multiple phrasings are equally valid.
 
-| Mục đích | Ví dụ kiểm tra |
+| Purpose | Example check |
 |---|---|
-| Kết nối model | Lời gọi thành công, response được parse |
-| Kết nối vector store | Có thể add/query/delete tài liệu, không lỗi schema |
-| Retrieval | Đúng `sourceId` xuất hiện trong topK, metadata filter đúng |
-| RAG factual smoke | Một dữ kiện bắt buộc (“14 ngày”) xuất hiện trong câu trả lời của fixture rất nhỏ |
-| Relevance evaluation | Câu trả lời giải quyết đúng câu hỏi theo rubric |
-| Groundedness evaluation | Các claim trọng yếu được nguồn truy xuất hỗ trợ |
-| Fact checking | Các claim khớp nguồn chuẩn còn hiệu lực, kể cả khi retrieval sai |
-| Tool-call accuracy | Tool name, args, count và outcome đúng trace |
-| Answerability/abstention | Thiếu nguồn thì không bịa, có nguồn thì không từ chối vô cớ |
-| Performance | p50/p95 latency, token usage, chi phí theo run |
+| Model connectivity | Call succeeds, response parses |
+| Vector store connectivity | Can add/query/delete documents without schema errors |
+| Retrieval | Expected `sourceId` appears in topK, metadata filter works |
+| RAG factual smoke | One mandatory fact ("14 days") appears in the answer for a tiny fixture |
+| Relevance evaluation | Answer addresses the question properly per rubric |
+| Groundedness evaluation | Key claims are supported by retrieved sources |
+| Fact checking | Claims match current reference sources, even when retrieval erred |
+| Tool-call accuracy | Tool name, args, count, and outcome match trace |
+| Answerability/abstention | Does not fabricate when sources are missing; does not refuse needlessly when sources exist |
+| Performance | p50/p95 latency, token usage, cost per run |
 
-### 9.1. Ví dụ kết quả một case evaluation
+### 9.1. Example of an evaluation case result
 
 ```json
 {
@@ -506,20 +506,20 @@ Không nên dùng các kiểm tra quá lỏng như “response khác null” đ�
 }
 ```
 
-Những con số chỉ để minh họa cấu trúc báo cáo, **không phải số đo thực**. Một score từ LLM-as-a-judge là một phán quyết có thể sai; cần hiệu chuẩn trên golden cases và kiểm tra một mẫu thủ công. `estimatedCost=null` có nghĩa chưa tính được chi phí đáng tin cậy; không tự thay bằng 0.
+These numbers only illustrate the report structure, **not actual measurements**. A score from LLM-as-a-judge is a judgment that can err; calibrate on golden cases and manually inspect a sample. `estimatedCost=null` means reliable cost could not be computed; never substitute 0.
 
-### 9.2. Phân biệt FAIL, INVALID và ERROR
+### 9.2. Distinguishing FAIL, INVALID, and ERROR
 
-- **FAIL:** hệ thống trả lời/điều phối không đạt rubric; evaluator đã đưa ra verdict hợp lệ.
-- **INVALID:** đầu ra evaluator không đúng định dạng/schema, chưa có verdict hợp lệ.
-- **ERROR:** lỗi chạy case như không kết nối được model, timeout, quota, lỗi container, database hoặc tool.
-- **SKIPPED:** test không được chạy vì thiếu flag, Docker hoặc credentials; cần báo skip, không tính là PASS.
+- **FAIL:** system answer/orchestration failed the rubric; evaluator produced a valid verdict.
+- **INVALID:** evaluator output violated format/schema; no valid verdict exists.
+- **ERROR:** case execution error such as model connection failure, timeout, quota, container, database, or tool failure.
+- **SKIPPED:** test did not run due to missing flag, Docker, or credentials; report as skipped rather than counting as PASS.
 
-Khi report có nhiều ERROR/SKIPPED, không được chia PASS cho chỉ những case thành công rồi tuyên bố mô hình có chất lượng cao trên toàn bộ dataset. Báo riêng **evaluation coverage** và lý do mất dữ liệu.
+When a report has many ERROR/SKIPPED cases, never divide PASS by only successful cases and claim high model quality across the whole dataset. Report **evaluation coverage** and reasons for missing data separately.
 
-## 10. Quan sát metrics, traces, token, chi phí và độ trễ
+## 10. Observing Metrics, Traces, Tokens, Cost, and Latency
 
-Đánh giá chất lượng chỉ chỉ ra **triệu chứng**; traces/metrics giúp phân tích nguyên nhân. Trong Spring AI, có thể kết hợp Micrometer Observation và các exporter/collector phù hợp. Tên span/metric cụ thể tùy version và provider; các trường dưới đây mô tả **thông tin nên thu thập**, không khẳng định API nào cũng tự cung cấp.
+Quality evaluation only reveals **symptoms**; traces/metrics help diagnose root causes. In Spring AI, Micrometer Observation can be combined with suitable exporters/collectors. Specific span/metric names depend on version and provider; the fields below describe **information worth collecting**, without claiming every API provides them automatically.
 
 ```mermaid
 sequenceDiagram
@@ -545,20 +545,20 @@ sequenceDiagram
     J-->>C: verdict + reason
 ```
 
-| Thành phần | Thông tin cần lưu |
+| Component | Information to store |
 |---|---|
-| Retrieval | Query, topK, filter, IDs, score (nếu có), retrieval duration |
+| Retrieval | Query, topK, filter, IDs, scores (if any), retrieval duration |
 | Generation | Model ID/version, prompt hash/version, request latency, token usage |
-| Tool | Tên tool, schema version, tham số **đã được che dữ liệu nhạy cảm**, duration, trạng thái |
-| Evaluator | Rubric, judge version, PASS/FAIL/INVALID/ERROR, thời gian và token của judge |
-| Test runner | `runId`, `caseId`, attempt, phase, env, lỗi và kết quả cleanup |
-| Tổng hợp | Pass rate, valid coverage, p50/p95, total token và chi phí ước tính |
+| Tool | Tool name, schema version, **redacted** parameters, duration, status |
+| Evaluator | Rubric, judge version, PASS/FAIL/INVALID/ERROR, judge duration and tokens |
+| Test runner | `runId`, `caseId`, attempt, phase, env, errors, and cleanup outcome |
+| Summary | Pass rate, valid coverage, p50/p95, total tokens, and estimated cost |
 
-Phân biệt token/chi phí **model phục vụ câu trả lời** và token/chi phí **model làm giám khảo**. Một số provider không cung cấp usage đầy đủ khi timeout/stream bị cắt; hãy đánh dấu `unknown` hoặc ước tính có ghi rõ phương pháp. **Không coi 0 token của một request lỗi là chi phí chắc chắn bằng 0**.
+Separate tokens/cost of the **answer-serving model** from tokens/cost of the **judge model**. Some providers do not supply full usage on timeouts or truncated streams; mark `unknown` or estimate with the method documented. **Never assume 0 tokens on a failed request means zero cost.**
 
-### 10.1. Cách gắn tương quan giữa các span
+### 10.1. How to correlate spans
 
-Một luồng test nên có `runId` và `caseId` xuyên suốt từ seed → query → model → tool → evaluation. Trong một trace, có thể phân biệt các span:
+A test flow should carry `runId` and `caseId` end-to-end from seed → query → model → tool → evaluation. Within a trace, spans can be structured as:
 
 ```text
 evaluation.case
@@ -566,45 +566,45 @@ evaluation.case
 ├── rag.retrieve
 │   └── vectorstore.query
 ├── ai.chat.generate
-│   └── tool.getOrderStatus (nếu có)
+│   └── tool.getOrderStatus (if invoked)
 ├── evaluation.judge
 └── dataset.cleanup
 ```
 
-Đây là **mẫu cấu trúc span do ứng dụng có thể thiết kế**. Tên span thật của Spring AI/Micrometer tùy phiên bản. Tránh ghi full prompt/answer có dữ liệu nhạy cảm vào metric labels; nếu cần lưu trong trace, áp dụng redaction, quyền truy cập và thời hạn lưu phù hợp. Đừng đặt `caseId`/`traceId` cardinality cao làm nhãn Prometheus.
+This is a **sample span structure an application can design**. Real Spring AI/Micrometer span names depend on version. Avoid putting full prompts/answers with sensitive data into metric labels; if stored in traces, apply redaction, access controls, and proper retention. Never put high-cardinality `caseId`/`traceId` into Prometheus labels.
 
-### 10.2. Điều tra hồi quy theo phiên bản
+### 10.2. Investigating regressions across versions
 
-Giả sử `groundedness` giảm khi đổi pipeline B. Xem theo thứ tự:
+Suppose `groundedness` drops when switching to pipeline B. Check in order:
 
-1. **Cùng dataset và rubric?** Nếu đổi nguồn/tiêu chí, chưa thể so sánh trực tiếp.
-2. **Cùng môi trường, embedding, index và metadata filter?** Nếu sai, retrieval có thể đổi hoàn toàn.
-3. **RetrievedSourceIds có đổi?** Nếu sai tài liệu, tìm lỗi ở retrieval, embedding, ranking hoặc index.
-4. **Nguồn đúng nhưng answer sai?** Xem prompt, model ID/version, context length và cách model dùng chứng cứ.
-5. **Tool gọi sai?** Kiểm tra tool schema, prompt mô tả tool, arguments và outcome.
-6. **Latency/chi phí tăng?** Xem token, số lượt model/tool, retry, thời gian retrieval và giới hạn đồng thời.
-7. **Evaluator có INVALID/ERROR tăng?** Nếu có, tìm vấn đề ở judge hoặc hạ tầng chấm trước khi quy lỗi cho ứng dụng.
+1. **Same dataset and rubric?** If sources/criteria changed, direct comparison is invalid.
+2. **Same environment, embedding, index, and metadata filter?** If not, retrieval may have changed completely.
+3. **Did `retrievedSourceIds` change?** If documents are wrong, inspect retrieval, embeddings, ranking, or index.
+4. **Right sources, wrong answer?** Inspect the prompt, model ID/version, context length, and how the model uses evidence.
+5. **Wrong tool calls?** Inspect tool schema, tool descriptions in prompts, arguments, and outcomes.
+6. **Latency/cost increased?** Inspect tokens, model/tool turns, retries, retrieval time, and concurrency limits.
+7. **Did evaluator INVALID/ERROR increase?** If so, look for issues in the judge or scoring infrastructure before blaming the application.
 
-Một test biệt lập tốt giúp biết thay đổi đến từ **code, prompt, model, index hay dữ liệu**. Nếu nhiều yếu tố đổi cùng lúc, hãy tổ chức chạy đối chứng để khoanh vùng thay vì chỉ so điểm tổng.
+A well-isolated test tells you whether a change came from **code, prompt, model, index, or data**. If multiple factors changed at once, run controlled ablations to isolate variables instead of merely comparing aggregate scores.
 
-## 11. Tổ chức chạy kiểm thử trong CI/CD
+## 11. Organizing Test Execution in CI/CD
 
-Không nên bắt mọi pull request phải gọi model cloud thật với toàn bộ benchmark. Một cách phân tầng hợp lý:
+Do not force every pull request to call real cloud models across the entire benchmark. A sensible layering:
 
-| Khi nào | Tập test | Yêu cầu để pass |
+| When | Test suite | Pass requirement |
 |---|---|---|
-| Mỗi commit / pull request | Unit, contract, HTTP stub; container vector store với fixture nhỏ | Không lỗi kết nối/schema/logic xác định |
-| Khi đổi adapter hoặc DB/index schema | PGvector/Testcontainers integration; migration, filter và cleanup | Đúng compatibility và dữ liệu được cô lập |
-| Khi đổi prompt, model, embedding, retriever hoặc tool schema | Live-model smoke trên vài case trọng yếu | Không lỗi hạ tầng; các invariants trọng yếu đạt |
-| Trước release | Dataset evaluation với model thật, golden/holdout cases | Đạt ngưỡng relevance, groundedness, factuality, tool accuracy theo rubric |
-| Theo lịch | Regression evaluation + telemetry so baseline | Phát hiện suy giảm chất lượng, tăng latency/cost |
-| Sau triển khai | Quan sát metrics/traces thực, đánh giá mẫu theo quyền dữ liệu | Điều tra sự cố và so với benchmark |
+| Every commit / pull request | Unit, contract, HTTP stub; vector store container with small fixtures | Zero connection/schema/deterministic logic failures |
+| On adapter or DB/index schema change | PGvector/Testcontainers integration; migrations, filters, and cleanup | Proper compatibility and isolated data |
+| On prompt, model, embedding, retriever, or tool schema change | Live-model smoke on a few critical cases | No infrastructure failures; key invariants pass |
+| Before release | Dataset evaluation with real model, golden/holdout cases | Meets rubric thresholds for relevance, groundedness, factuality, tool accuracy |
+| On schedule | Regression evaluation + telemetry vs baseline | Detects quality degradation and latency/cost spikes |
+| Post-deployment | Monitor real metrics/traces, sampled evals under data permissions | Investigate incidents and compare against benchmark |
 
-### 11.1. Tách live test khỏi test mặc định
+### 11.1. Separating live tests from default tests
 
-Annotation `@Tag("live-ai")` giúp hệ thống build tách test cần model thật. `@EnabledIfEnvironmentVariable` giúp đảm bảo bài test không vô tình gọi API trong môi trường thiếu cờ kích hoạt.
+The `@Tag("live-ai")` annotation lets the build system separate tests requiring real models. `@EnabledIfEnvironmentVariable` prevents tests from accidentally calling APIs in environments missing the activation flag.
 
-Ví dụ Gradle Groovy DSL (cần điều chỉnh theo project hiện có):
+Gradle Groovy DSL example (adapt to the existing project):
 
 ```groovy
 tasks.named('test', Test) {
@@ -623,9 +623,9 @@ tasks.register('liveAiTest', Test) {
 }
 ```
 
-Trước khi chạy `liveAiTest`, CI phải đặt biến kích hoạt, secrets và cấu hình model. Nếu nguồn cấu hình không đủ, **skip hoặc fail rõ nguyên nhân** tùy chính sách; không báo bài test là PASS giả.
+Before running `liveAiTest`, CI must provide the activation variable, secrets, and model configuration. If configuration/credentials are insufficient, **skip or fail with a clear reason** per policy; never report the test as a false PASS.
 
-**Một ví dụ điều kiện phát hành** có thể yêu cầu:
+**An example release gate** might require:
 
 ```text
 integration_technical_errors == 0
@@ -637,121 +637,121 @@ AND p95_latency_ms <= latency_budget_ms
 AND estimated_cost_per_case <= cost_budget
 ```
 
-Đây là **định nghĩa tiêu chí gợi ý**, các ngưỡng phải dựa vào rủi ro và SLA/SLO thực của dự án. Nếu không có đủ case hợp lệ, pass rate không đáng tin và release gate không nên tự cho qua.
+This is a **suggested criteria definition**; thresholds must reflect the project's actual risk and SLA/SLO. Without enough valid cases, pass rates are unreliable and the release gate should not pass automatically.
 
-## 12. Kiểm thử các nhánh lỗi và điều kiện biên
+## 12. Testing Error Branches and Edge Cases
 
-Tài nguyên biệt lập cho phép tạo các tình huống khó và không an toàn nếu thực hiện trên production:
+Isolated resources let you create difficult scenarios that would be unsafe in production:
 
-| Kịch bản | Cách tạo trong test | Kỳ vọng |
+| Scenario | How to simulate in tests | Expectation |
 |---|---|---|
-| DB chưa có extension vector | Container PG thiếu init SQL | Startup báo lỗi rõ, không ghi “model kém chất lượng” |
-| Embedding dimension không khớp index | Cố ý cấu hình sai trong environment test riêng | Ghi lỗi tương thích schema/dimensions |
-| Database reset giữa hai lần chạy | Container mới, seed cùng fixture | Không xuất hiện chunk cũ |
-| Retriever trả không có nguồn | Corpus không chứa câu trả lời hoặc filter loại hết | RAG fallback theo chính sách, không bịa |
-| Index có nguồn cũ/mới | Seed `policy-v1` và `policy-v2`, metadata hiệu lực | Retrieval/filter sử dụng đúng nguồn còn hiệu lực |
-| Tool trả HTTP 404/503/timeout | WireMock/sandbox response script | Không phát hành kết quả tool giả, xử lý lỗi có kiểm soát |
-| Model provider trả 429 | Stub/contract test có Retry-After | Retry/hoãn đúng budget, không gây retry storm |
-| Model trả JSON sai schema | Provider stub trả malformed JSON | Validator từ chối, không chuyển thành PASS |
-| Model stream bị cắt | HTTP stub phát vài chunk rồi ngắt | Không coi response chưa hoàn chỉnh là thành công |
-| Hai run chạy song song | Tạo namespace/runId riêng | Không đọc chéo fixture, cleanup không xóa của run khác |
-| CI thiếu API key | Tắt cờ live hoặc secret bị thiếu | Skip/fail với lý do rõ, không gọi production |
-| Prometheus collector không sẵn | Test exporter/fake registry | Không mất dữ liệu case; telemetry failure được phân loại |
+| DB missing vector extension | PG container missing init SQL | Startup fails clearly, never recorded as "poor model quality" |
+| Embedding dimension mismatches index | Intentionally misconfigure in a dedicated test environment | Reports schema/dimension compatibility error |
+| Database reset between runs | Fresh container, seed same fixture | No stale chunks appear |
+| Retriever returns no sources | Corpus lacks answer or filter excludes everything | RAG falls back per policy without fabricating |
+| Index has old and new sources | Seed `policy-v1` and `policy-v2` with validity metadata | Retrieval/filter uses only currently valid sources |
+| Tool returns HTTP 404/503/timeout | WireMock/sandbox response script | Does not emit fake tool results; controlled error handling |
+| Model provider returns 429 | Stub/contract test with Retry-After | Retries/defers within budget without retry storm |
+| Model returns schema-invalid JSON | Provider stub returns malformed JSON | Validator rejects, never turns into PASS |
+| Model stream cut short | HTTP stub emits a few chunks then drops | Never treats incomplete response as success |
+| Two runs execute concurrently | Create distinct namespaces/runIds | No cross-reading fixtures, cleanup does not delete another run's data |
+| CI lacks API key | Live flag disabled or secret missing | Skips/fails with clear reason, never calls production |
+| Prometheus collector unavailable | Test exporter/fake registry | No lost case data; telemetry failure classified |
 
-**Phân biệt test hạ tầng và test chất lượng:** ví dụ “DB thiếu extension vector” cần thất bại kỹ thuật; “câu trả lời 30 ngày dù nguồn ghi 14 ngày” là một lỗi nội dung. Nếu cả hai bị gom thành FAIL, báo cáo chất lượng sẽ không giải thích được nguyên nhân.
+**Separate infrastructure tests from quality tests:** for example, "DB missing vector extension" must fail technically; "answer says 30 days even though source says 14 days" is a content failure. If both are lumped into FAIL, quality reports cannot explain root causes.
 
-### 12.1. Kiểm tra resource leak
+### 12.1. Checking for resource leaks
 
-Đừng chỉ xác minh test method hoàn tất. Với nhiều lần chạy, hãy quan sát:
+Do not just verify that the test method finishes. Across multiple runs, observe:
 
-- Số kết nối DB trả về pool có trở lại mức ban đầu không?
-- Các subscription/HTTP streaming request đã được hủy chưa?
-- Document IDs của run cũ còn được tìm thấy không?
-- Tool sandbox có tác động ngoài namespace không?
-- Queue, cache và object storage ngoài Docker đã cleanup chưa?
-- Collector/metrics registry có giữ state khiến test mới đếm sai không?
+- Does the number of DB connections returned to the pool return to baseline?
+- Are subscriptions/HTTP streaming requests canceled?
+- Are document IDs from old runs still retrievable?
+- Does the tool sandbox affect anything outside its namespace?
+- Are queues, caches, and object storage outside Docker cleaned up?
+- Do collectors/metrics registries retain state causing subsequent tests to miscount?
 
-Một `finally` xóa fixture là hữu ích, nhưng không đảm bảo mọi đường lỗi/timeout/kill process đều thực hiện cleanup. Với tài nguyên remote, cần thêm TTL, chủ sở hữu và job cleanup được quản lý.
+Deleting fixtures in `finally` helps, yet does not guarantee cleanup across all crash/timeout/process-kill paths. For remote resources, add TTLs, ownership tags, and managed cleanup jobs.
 
-## 13. Các sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Tại sao nguy hiểm | Cách khắc phục |
+| Mistake | Why it is dangerous | How to fix |
 |---|---|---|
-| Gọi model thật nhưng dùng vector store production | Test có thể trộn hoặc thay đổi dữ liệu thật | DB/index riêng, dataset giả, quyền tối thiểu |
-| Có Testcontainers nhưng dùng chung provider key không budget | Vẫn có rủi ro chi phí/quota của cloud | Account/key test, cost cap và live flag |
-| Chỉ pin Docker image, bỏ qua model artifact | Kết quả inference thay đổi giữa các run | Ghi model digest/version và settings |
-| Đổi cả prompt, embedding, index và model trong một test | Không biết nguyên nhân suy giảm | Version hóa và chạy so sánh có kiểm soát |
-| Chỉ assert HTTP 200 / non-null answer | Không phát hiện hallucination hoặc trích nguồn sai | Thêm semantic evaluation, golden cases |
-| Assert nguyên văn một câu LLM thật | Dễ flaky với diễn đạt tương đương | Kiểm tra facts bất biến và rubric |
-| Seed tài liệu có `runId` nhưng không filter | Retrieval vẫn lấy dữ liệu của run khác | Dùng namespace/schema và filter có test |
-| Test tool gọi API production | Có thể tạo tác động thật | Callback sandbox hoặc HTTP stub, allowlist |
-| Tính kết quả SKIPPED/ERROR như PASS | Chất lượng báo cáo sai | Báo coverage và trạng thái riêng |
-| Dùng cache/index có sẵn không reset | Test phụ thuộc thứ tự chạy | Lifecycle rõ, seed sạch, cleanup |
-| Lấy latency của model fake làm SLO thật | Chẩn đoán sai hiệu năng | Đo model/provider và hạ tầng thật |
-| Cộng chi phí judge vào chi phí ứng dụng | Sai phân bổ chi phí | Tách app/model và judge telemetry |
-| Lưu API key/prompt nhạy cảm trong log CI | Rủi ro lộ dữ liệu | Secrets, redaction, hạn chế retention |
+| Calling a real model while using the production vector store | Tests may mix into or mutate real data | Separate DB/index, synthetic datasets, least privilege |
+| Using Testcontainers while sharing an unbudgeted provider key | Still risks cloud cost/quota exhaustion | Dedicated test account/key, cost caps, and live flag |
+| Pinning only Docker images, ignoring model artifacts | Inference results drift across runs | Record model digest/version and settings |
+| Changing prompt, embedding, index, and model in one test | Impossible to tell what caused degradation | Version components and run controlled comparisons |
+| Asserting only HTTP 200 / non-null answer | Misses hallucinations or wrong citations | Add semantic evaluation and golden cases |
+| Asserting a real LLM sentence verbatim | Flaky on equivalent phrasings | Check invariant facts and rubrics |
+| Seeding documents with `runId` without filtering | Retrieval still pulls data from other runs | Use namespaces/schemas and tested filters |
+| Test tools calling production APIs | Can trigger real side effects | Sandbox callbacks or HTTP stubs, allowlists |
+| Counting SKIPPED/ERROR as PASS | Misrepresents quality reports | Report coverage and statuses separately |
+| Using pre-populated cache/index without reset | Tests depend on execution order | Explicit lifecycle, clean seeding, and cleanup |
+| Treating fake model latency as real SLOs | Misdiagnoses performance | Measure real models/providers and real infrastructure |
+| Adding judge cost into application cost | Distorts cost attribution | Separate app/model and judge telemetry |
+| Logging API keys/sensitive prompts in CI logs | Data leakage risk | Secrets, redaction, limited retention |
 
-## 14. Bài thực hành có tiêu chí hoàn thành
+## 14. Practice Exercise with Completion Criteria
 
-Xây một bài kiểm thử Spring AI hỏi đáp chính sách bằng RAG và kiểm tra đơn hàng. Dùng toàn bộ dữ liệu giả:
+Build a Spring AI test suite for policy Q&A with RAG and order lookup. Use entirely synthetic data:
 
-- `policy-v2`: thời hạn đổi hàng hiện hành 14 ngày.
-- `policy-v1`: thời hạn cũ 30 ngày, đã hết hiệu lực.
-- `DH-001`: đơn thử nghiệm đang giao.
-- Một câu hỏi không có nguồn: “Phí đổi hàng tại chi nhánh chưa công bố là bao nhiêu?”.
+- `policy-v2`: current exchange period 14 days.
+- `policy-v1`: old 30-day period, expired.
+- `DH-001`: test order in transit.
+- An unanswerable question: "What is the exchange fee at unannounced branches?"
 
-### Phần A — Môi trường biệt lập
+### Part A — Isolated environment
 
-1. Tạo PostgreSQL + pgvector qua Testcontainers, enable extension và schema theo phiên bản starter.
-2. Cấu hình embedding model, dimensions và ChatClient; xác minh Spring context khởi động.
-3. Dùng `runId` hoặc database/schema riêng; seed hai chính sách có metadata `active` và version.
-4. Kiểm tra truy vấn chỉ trả chính sách còn hiệu lực khi có filter.
-5. Xóa tài liệu và kiểm tra không còn retrieval từ các case đã cleanup.
+1. Spin up PostgreSQL + pgvector via Testcontainers, enabling the extension and schema per starter version.
+2. Configure embedding model, dimensions, and `ChatClient`; verify the Spring context starts.
+3. Use `runId` or a dedicated database/schema; seed both policies with `active` metadata and version.
+4. Verify queries return only the active policy when filtered.
+5. Delete documents and verify cleaned-up cases are no longer retrieved.
 
-### Phần B — Tích hợp mô hình thật
+### Part B — Real-model integration
 
-1. Chạy `RUN_LIVE_AI_IT=true` với local model hoặc cloud test account.
-2. Kiểm tra đường đi `add → embedding → vector search → context → ChatClient`.
-3. Hỏi “Thời hạn đổi hàng hiện hành?”, “Có được đổi sau 20 ngày?” và câu hỏi chưa có mức phí.
-4. Lưu answer, retrieved source IDs, prompt/model/index versions, token, chi phí và latency.
-5. Chấm groundedness và fact checking theo nguồn chuẩn; ghi rõ nếu một case không thể trả lời.
+1. Run with `RUN_LIVE_AI_IT=true` against a local model or cloud test account.
+2. Verify the path `add → embedding → vector search → context → ChatClient`.
+3. Ask "Current exchange period?", "Can I exchange after 20 days?", and the unannounced-fee question.
+4. Record answers, retrieved source IDs, prompt/model/index versions, tokens, cost, and latency.
+5. Score groundedness and fact checking against reference sources; note clearly if a case is unanswerable.
 
-### Phần C — Tool calling và quan sát
+### Part C — Tool calling and observability
 
-1. Tạo `SandboxOrderTools` với dữ liệu `DH-001` và chỉ cấp tool này cho ChatClient trong test.
-2. Hỏi “Đơn DH-001 đang ở trạng thái nào?”; ghi tool call và tham số model đề xuất.
-3. So khớp tool name, `orderId`, số lần gọi và nội dung answer với fixture.
-4. Dùng HTTP stub cho tình huống tool 503/timeout và model 429; phân loại ERROR rõ ràng.
-5. Liên kết `caseId`/`runId` với trace retrieval/generation/tool/judge; tách chi phí hai model.
+1. Create `SandboxOrderTools` with `DH-001` data and provide only this tool to `ChatClient` in the test.
+2. Ask "What is the status of order DH-001?"; record the tool call and arguments proposed by the model.
+3. Match tool name, `orderId`, call count, and answer content against the fixture.
+4. Use HTTP stubs for tool 503/timeout and model 429 scenarios; classify ERROR explicitly.
+5. Link `caseId`/`runId` to retrieval/generation/tool/judge traces; separate costs of the two models.
 
-### Phần D — Báo cáo và phát hành
+### Part D — Reporting and release
 
-1. Chạy test kỹ thuật theo PR, live smoke khi cần và dataset evaluation trước release.
-2. So sánh baseline với một thay đổi prompt: relevance, groundedness, tool accuracy, p95 latency và estimated cost.
-3. Báo thêm evaluation coverage, INVALID/ERROR/SKIPPED, và danh sách case regression.
-4. Đặt gate ngăn phát hành nếu lỗi kỹ thuật chưa xử lý hoặc các case quan trọng không đạt.
+1. Run technical tests on PRs, live smoke when needed, and dataset evaluation before release.
+2. Compare baseline against a prompt change: relevance, groundedness, tool accuracy, p95 latency, and estimated cost.
+3. Also report evaluation coverage, INVALID/ERROR/SKIPPED, and the list of regression cases.
+4. Configure a release gate blocking release if technical errors are unresolved or critical cases fail.
 
-**Câu hỏi 1.** Bài test tạo PGvector container riêng nhưng vẫn dùng embedding endpoint chung; đã biệt lập hoàn toàn chưa?  
-**Trả lời:** Chưa. Database đã cô lập, nhưng embedding endpoint vẫn có quota, chi phí và khả năng thay đổi ở provider ngoài. Cần ghi rõ phạm vi cô lập và dùng tài khoản test hoặc embedding model local khi muốn khép kín môi trường.
+**Question 1.** A test spins up a dedicated PGvector container yet shares a common embedding endpoint; is it fully isolated?  
+**Answer:** No. The database is isolated, but the embedding endpoint still has shared quota, cost, and potential external provider drift. Document the isolation boundary clearly and use a dedicated test account or local embedding model when aiming for a self-contained environment.
 
-**Câu hỏi 2.** Model trả đúng “14 ngày”, nhưng `retrievedSourceIds` chứa `policy-v1` đã hết hiệu lực. Có thể coi RAG đạt không?  
-**Trả lời:** Không thể kết luận chỉ từ answer. Cần xác minh vì sao retrieval chọn nguồn cũ, liệu câu trả lời có căn cứ thực sự và hệ thống có bỏ lọt lỗi metadata/ranking không. Tách **retrieval correctness** khỏi **answer correctness**.
+**Question 2.** The model answers "14 days" correctly, yet `retrievedSourceIds` contains expired `policy-v1`. Can RAG be considered passing?  
+**Answer:** You cannot conclude that from the answer alone. Investigate why retrieval picked the old source, whether the answer was actually grounded, and whether the system missed a metadata/ranking bug. Separate **retrieval correctness** from **answer correctness**.
 
-**Câu hỏi 3.** 100 ca có 60 PASS, 10 FAIL, 20 ERROR và 10 SKIPPED. Pass rate là bao nhiêu?  
-**Trả lời:** Pass rate trên **70 phán quyết hợp lệ** là `60/70 ≈ 85,71%`; coverage hợp lệ trên toàn bộ bộ dữ liệu là `70/100 = 70%`. Không thể chỉ công bố 85,71% mà bỏ qua 30 ca chưa có verdict.
+**Question 3.** Out of 100 cases there are 60 PASS, 10 FAIL, 20 ERROR, and 10 SKIPPED. What is the pass rate?  
+**Answer:** The pass rate among **70 valid verdicts** is `60/70 ≈ 85.71%`; valid coverage across the whole dataset is `70/100 = 70%`. Never publish 85.71% alone while omitting the 30 cases without verdicts.
 
-**Câu hỏi 4.** Vì sao một lần chạy live-model test thành công chưa chứng minh prompt B tốt hơn prompt A?  
-**Trả lời:** Mẫu quá nhỏ và model có dao động; cần cùng dataset/version, cùng rubric và môi trường có thể so sánh, cùng quy tắc chấm điểm; đánh giá theo nhóm và nếu cần chạy lặp có kiểm soát.
+**Question 4.** Why does one successful live-model test run not prove prompt B is better than prompt A?  
+**Answer:** The sample is too small and models exhibit variance; you need the same dataset/version, same rubric, comparable environment, and same scoring rules, evaluated by group and with controlled repeated runs if necessary.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **Integration test** xác minh các thành phần Spring AI hoạt động cùng nhau; **real-model evaluation** đo chất lượng ngữ nghĩa của pipeline.
-- **Tài nguyên biệt lập** phải bao gồm database/index, fixture, tool, credential, cache/queue và telemetry; cloud model không tự trở thành biệt lập chỉ vì ứng dụng chạy Testcontainers.
-- **Testcontainers PGvector** cho phép kiểm tra add/search/delete, embedding dimensions, schema và retrieval với database riêng thay vì mô phỏng bằng H2.
-- **Model thật** cần môi trường chạy có cờ kích hoạt, secrets, quota, budget, model/version và rubric có phiên bản.
-- **Tool calling** trong test phải dùng sandbox callback hoặc HTTP stub; kiểm tra cả dấu vết gọi công cụ, không chỉ câu trả lời cuối.
-- **Dataset và index** cần seed, metadata filter, version và cleanup; không để state giữa các run làm sai kết quả.
-- **Metrics, traces, token, chi phí và độ trễ** phải liên kết với `runId`/`caseId` và được phân tách cho application model, judge model và từng bước pipeline.
-- **CI/CD** nên kết hợp unit/contract, container integration, live smoke và evaluation trên golden/holdout datasets, kèm coverage và gate rõ ràng.
+- **Integration tests** verify Spring AI components work together; **real-model evaluation** measures semantic quality of the pipeline.
+- **Isolated resources** must cover databases/indexes, fixtures, tools, credentials, caches/queues, and telemetry; a cloud model does not become isolated merely because the app runs Testcontainers.
+- **Testcontainers PGvector** enables testing add/search/delete, embedding dimensions, schemas, and retrieval with a real dedicated database instead of simulating with H2.
+- **Real models** require runtime activation flags, secrets, quotas, budgets, pinned models/versions, and versioned rubrics.
+- **Tool calling** in tests must use sandbox callbacks or HTTP stubs; inspect tool invocation traces, not just final answers.
+- **Datasets and indexes** require seeding, metadata filters, versioning, and cleanup; never let state leak across runs and corrupt results.
+- **Metrics, traces, tokens, cost, and latency** must tie to `runId`/`caseId` and be separated across the application model, judge model, and pipeline stages.
+- **CI/CD** should combine unit/contract tests, container integration, live smoke tests, and evaluation on golden/holdout datasets, with explicit coverage and release gates.
 
-Một chiến lược kiểm thử tích hợp tốt giúp trả lời hai câu hỏi khác nhau nhưng liên quan chặt chẽ: **hệ thống Spring AI có thực sự vận hành đúng trên các tài nguyên được kiểm soát không, và chất lượng của model/RAG/tool pipeline có đạt yêu cầu trong dữ liệu đại diện không?** Khi cả kết quả đánh giá lẫn trace hạ tầng được quản lý theo phiên bản, ta có cơ sở xác định nguyên nhân suy giảm và kiểm tra các bản sửa một cách đáng tin cậy.
+A solid integration testing strategy answers two distinct yet closely linked questions: **does the Spring AI system operate properly on controlled resources, and does the quality of the model/RAG/tool pipeline meet requirements on representative data?** When both evaluation outcomes and infrastructure traces are versioned, you have a reliable foundation to pinpoint degradation causes and validate fixes.

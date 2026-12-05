@@ -1,12 +1,12 @@
-# Path variable reactive
+# Reactive path variables
 
-Trong Spring WebFlux, `@PathVariable` lấy một giá trị từ path của request và đưa vào tham số phương thức controller. Ví dụ route `/orders/{id}` nhận mã đơn hàng từ URL. Khi kết hợp Spring HATEOAS, giá trị path variable đó cũng được dùng để tạo link tới endpoint tương ứng.
+In Spring WebFlux, `@PathVariable` extracts a value from the request path and passes it into a controller method parameter. For example, the route `/orders/{id}` receives an order ID from the URL. When combined with Spring HATEOAS, that path variable value is also used to create links to the corresponding endpoint.
 
-Điểm khác biệt khi làm việc với WebFlux là quá trình dựng link có tính reactive. `WebFluxLinkBuilder` tạo link thông qua `Mono<Link>`, vì nó cần ngữ cảnh `ServerWebExchange` để xác định URI gốc của request. Do đó, hãy ghép việc tạo link vào pipeline Reactor bằng `flatMap`, `map` hoặc `Mono.zip`; không chặn pipeline bằng `block()`.
+The difference when working with WebFlux is that building links is reactive. `WebFluxLinkBuilder` creates links through `Mono<Link>`, because it needs the `ServerWebExchange` context to determine the base URI of the request. Therefore, compose link creation into the Reactor pipeline using `flatMap`, `map`, or `Mono.zip`; do not block the pipeline with `block()`.
 
-## Path variable trong WebFlux controller
+## Path variables in WebFlux controllers
 
-Path variable là một phần của path, thường dùng để xác định một tài nguyên cụ thể:
+A path variable is part of the path, commonly used to identify a specific resource:
 
 ```java
 import java.util.UUID;
@@ -28,35 +28,35 @@ class OrderController {
 }
 ```
 
-Với request `GET /orders/8f2c...`, Spring WebFlux lấy đoạn path tương ứng với `{id}`, chuyển đổi sang `UUID` và truyền vào tham số `id`. Tên trong `@PathVariable("id")` phải khớp tên biến trong mapping. Có thể bỏ tên tường minh nếu tên tham số Java được giữ trong metadata biên dịch, nhưng chỉ định rõ tên giúp hợp đồng dễ đọc và ít phụ thuộc cấu hình build.
+With a `GET /orders/8f2c...` request, Spring WebFlux extracts the path segment corresponding to `{id}`, converts it to `UUID`, and passes it to the `id` parameter. The name in `@PathVariable("id")` must match the variable name in the mapping. You can omit the explicit name if Java parameter names are preserved in compilation metadata, but specifying the name explicitly makes the contract easier to read and less dependent on build configuration.
 
-`@PathVariable` nhận giá trị đã được resolve trong quá trình xử lý request. Trong controller reactive, tham số này thường là kiểu Java thông thường như `UUID`, `Long` hoặc `String`; phần xử lý I/O và truy vấn dữ liệu mới trả về `Mono<T>` hoặc `Flux<T>`. Không cần bọc path variable vào `Mono` chỉ vì endpoint đang dùng WebFlux.
+`@PathVariable` receives a value already resolved during request handling. In a reactive controller, this parameter is typically a plain Java type such as `UUID`, `Long`, or `String`; it is the I/O processing and data querying that return `Mono<T>` or `Flux<T>`. There is no need to wrap a path variable in `Mono` just because the endpoint uses WebFlux.
 
-Path variable khác query parameter:
+Path variables differ from query parameters:
 
-| Loại | Ví dụ | Công dụng |
+| Type | Example | Purpose |
 | --- | --- | --- |
-| Path variable | `/orders/42` | Xác định tài nguyên đơn hàng `42` |
-| Query parameter | `/orders?status=PENDING` | Lọc hoặc điều chỉnh tập kết quả |
+| Path variable | `/orders/42` | Identifies order resource `42` |
+| Query parameter | `/orders?status=PENDING` | Filters or adjusts the result set |
 
-Một URI có thể kết hợp cả hai, ví dụ `/customers/7/orders?status=PENDING`: `7` xác định khách hàng, còn `status` lọc collection đơn hàng của khách hàng đó.
+A URI can combine both, for example `/customers/7/orders?status=PENDING`: `7` identifies the customer, while `status` filters that customer's order collection.
 
-## Tạo link reactive với WebFluxLinkBuilder
+## Creating reactive links with WebFluxLinkBuilder
 
-Spring HATEOAS cung cấp `WebFluxLinkBuilder` trong package `org.springframework.hateoas.server.reactive`. Đây là builder dành cho Spring WebFlux. Nó đọc mapping của controller và các giá trị tham số để tạo link; `methodOn(...)` tạo một lời gọi mô phỏng nhằm ghi nhận phương thức và đối số, chứ không thực thi logic controller.
+Spring HATEOAS provides `WebFluxLinkBuilder` in the `org.springframework.hateoas.server.reactive` package. This is the builder for Spring WebFlux. It reads the controller mapping and parameter values to create links; `methodOn(...)` creates a mock invocation to record the method and arguments rather than executing controller logic.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `methodOn(Controller.class).method(args...)` | Mô tả phương thức controller và các đối số cần đưa vào URI |
-| `linkTo(invocation)` | Tạo builder từ lời gọi mô phỏng |
-| `withSelfRel()` | Gắn relation `self` |
-| `withRel(...)` | Gắn relation khác |
-| `andAffordance(invocation)` | Gắn mô tả tương tác từ một phương thức controller khác |
-| `toMono()` | Chuyển kết quả link thành `Mono<Link>` để ghép vào pipeline |
+| `methodOn(Controller.class).method(args...)` | Describes the controller method and arguments to include in the URI |
+| `linkTo(invocation)` | Creates a builder from the mock invocation |
+| `withSelfRel()` | Attaches the `self` relation |
+| `withRel(...)` | Attaches another relation |
+| `andAffordance(invocation)` | Attaches an interaction description from another controller method |
+| `toMono()` | Converts the link result to `Mono<Link>` to compose into the pipeline |
 
-Ví dụ tạo self link cho một đơn hàng:
+Example creating a self link for an order:
 
 ```java
 import static org.springframework.hateoas.server.reactive.WebFluxLinkBuilder.linkTo;
@@ -72,13 +72,13 @@ Mono<Link> selfLink = linkTo(methodOn(OrderController.class).one(orderId))
     .toMono();
 ```
 
-`orderId` được dùng làm giá trị cho path variable trong mapping `/{id}`. `toMono()` trả về `Mono<Link>` thay vì một `Link` đồng bộ. Khi có request WebFlux đang được xử lý, builder lấy `ServerWebExchange` từ Reactor Context để dựng URI đầy đủ theo request hiện tại.
+`orderId` is used as the value for the path variable in the `/{id}` mapping. `toMono()` returns `Mono<Link>` instead of a synchronous `Link`. When a WebFlux request is being processed, the builder obtains `ServerWebExchange` from the Reactor Context to build a complete URI for the current request.
 
-Nếu gọi builder ngoài reactive request context, builder có thể chỉ tạo URI tương đối. Trong trường hợp đã có `ServerWebExchange`, có thể truyền exchange tường minh vào overload `linkTo(invocation, exchange)` để xác định URI gốc.
+If the builder is called outside a reactive request context, it may only create a relative URI. When a `ServerWebExchange` is already available, you can pass the exchange explicitly to the `linkTo(invocation, exchange)` overload to determine the base URI.
 
-## Kết hợp path variable với dữ liệu reactive
+## Combining path variables with reactive data
 
-Giả sử repository trả `Mono<Order>` và controller cần trả `EntityModel<OrderRepresentation>` có self link. Có thể kết hợp việc tìm đơn hàng và dựng link trong cùng pipeline:
+Suppose a repository returns `Mono<Order>` and the controller needs to return `EntityModel<OrderRepresentation>` with a self link. You can combine finding the order and building the link in the same pipeline:
 
 ```java
 import java.util.UUID;
@@ -105,13 +105,13 @@ Mono<EntityModel<OrderRepresentation>> one(@PathVariable("id") UUID id) {
 }
 ```
 
-Ví dụ giả định `orderRepository.findById(id)` trả về `Mono<Order>`, `toRepresentation(order)` chuyển domain object thành DTO, và `OrderController.one(UUID)` là mapping của tài nguyên. Nếu không tìm thấy đơn hàng, `switchIfEmpty` phát ra lỗi 404. Nếu tìm thấy, `flatMap` tiếp tục bằng thao tác dựng link reactive; sau khi link sẵn sàng, `map` tạo `EntityModel`.
+This example assumes `orderRepository.findById(id)` returns `Mono<Order>`, `toRepresentation(order)` converts the domain object to a DTO, and `OrderController.one(UUID)` is the resource's mapping. If the order is not found, `switchIfEmpty` emits a 404 error. If found, `flatMap` continues with the reactive link-building operation; once the link is ready, `map` builds the `EntityModel`.
 
-Không gọi `.block()` để lấy `Link` bên trong controller. `block()` có thể chặn thread xử lý request và làm mất lợi ích của mô hình non-blocking. Hãy giữ link dưới dạng `Mono<Link>` và kết hợp nó với dữ liệu bằng toán tử Reactor.
+Do not call `.block()` to obtain a `Link` inside a controller. `block()` can block the request-handling thread and defeat the non-blocking model. Keep the link as `Mono<Link>` and combine it with data using Reactor operators.
 
-## Tạo nhiều link và affordance
+## Creating multiple links and affordances
 
-Một representation có thể chứa nhiều link, ví dụ `self`, `orders` và `cancel`. Có thể dựng chúng đồng thời rồi ghép vào `EntityModel`:
+A representation can contain multiple links, such as `self`, `orders`, and `cancel`. You can build them concurrently and merge them into `EntityModel`:
 
 ```java
 import static org.springframework.hateoas.server.reactive.WebFluxLinkBuilder.linkTo;
@@ -137,9 +137,9 @@ Mono<EntityModel<OrderRepresentation>> toModel(Order order) {
 }
 ```
 
-`Mono.zip` chờ cả hai link hoàn tất rồi phát một cặp kết quả. `getT1()` là self link, `getT2()` là link collection. Có thể dùng `EntityModel.of(content, links)` với danh sách link khi số link được tạo động.
+`Mono.zip` waits for both links to complete and emits a pair of results. `getT1()` is the self link, and `getT2()` is the collection link. You can use `EntityModel.of(content, links)` with a list of links when the number of links is generated dynamically.
 
-Nếu muốn công bố affordance cho thao tác hủy, có thể gắn một lời gọi mô phỏng khác vào link:
+If you want to advertise an affordance for a cancel action, you can attach another mock invocation to the link:
 
 ```java
 Mono<Link> selfWithCancel = linkTo(
@@ -149,11 +149,11 @@ Mono<Link> selfWithCancel = linkTo(
     .toMono();
 ```
 
-`cancel(id)` cần là một mapping controller thực tế, ví dụ `@PostMapping("/{id}/cancel")`. Affordance cung cấp metadata về tương tác; việc nó được biểu diễn ra sao phụ thuộc media type hypermedia. Link và affordance không thay thế kiểm tra quyền hoặc trạng thái nghiệp vụ ở endpoint.
+`cancel(id)` must be an actual controller mapping, such as `@PostMapping("/{id}/cancel")`. Affordances provide metadata about interactions; how they are represented depends on the hypermedia media type. Links and affordances do not replace permission or business state checks at the endpoint.
 
-## Path variable lồng nhau
+## Nested path variables
 
-API có thể dùng nhiều path variable để biểu diễn quan hệ tài nguyên. Ví dụ `/customers/{customerId}/orders/{orderId}` xác định một đơn hàng thuộc một khách hàng:
+An API can use multiple path variables to express resource relationships. For example, `/customers/{customerId}/orders/{orderId}` identifies an order belonging to a customer:
 
 ```java
 @RestController
@@ -175,21 +175,21 @@ class CustomerOrderController {
 }
 ```
 
-Khi gọi `methodOn(...).one(customerId, orderId)`, các đối số tương ứng với hai path variable được đưa vào URI theo mapping của controller. Cần kiểm tra quan hệ giữa chúng trong truy vấn: không được chỉ tìm `orderId` rồi trả về một đơn hàng thuộc khách hàng khác khi URL chứa `customerId` không khớp.
+When calling `methodOn(...).one(customerId, orderId)`, the arguments corresponding to both path variables are placed into the URI according to the controller mapping. You must verify the relationship between them in the query: never look up by `orderId` alone and return an order belonging to a different customer when the URL contains a mismatched `customerId`.
 
-Nếu endpoint cần tạo link tới tài nguyên khách hàng hoặc collection đơn hàng của khách hàng, hãy dùng đúng mapping và relation cho từng đích. Tránh tạo URL bằng cách nối `customerId` và `orderId` thành chuỗi thủ công.
+If the endpoint needs to create links to the customer resource or the customer's orders collection, use the right mapping and relation for each target. Avoid building URLs by manually concatenating `customerId` and `orderId` into strings.
 
-## Chuyển đổi và mã hóa path variable
+## Path variable conversion and encoding
 
-Spring WebFlux chuyển giá trị path segment sang kiểu tham số thông qua cơ chế conversion. Nếu client gửi UUID sai định dạng cho endpoint nhận `UUID`, request thường bị từ chối với lỗi chuyển đổi trước khi logic truy vấn được thực hiện. Có thể dùng `String` nếu định dạng định danh do ứng dụng quản lý riêng, nhưng cần validate rõ ràng.
+Spring WebFlux converts path segment values to parameter types via its conversion mechanism. If a client sends a malformed UUID to an endpoint expecting `UUID`, the request is typically rejected with a conversion error before query logic runs. You can use `String` if the identifier format is managed separately by the application, though explicit validation is needed.
 
-Giá trị path variable cũng phải được mã hóa đúng khi tạo URI. Dùng `WebFluxLinkBuilder` với đối số cho `methodOn(...)` giúp builder xử lý URI theo mapping và các quy tắc URI của Spring. Không tự nối một chuỗi chứa dấu `/`, `?`, `#` hoặc ký tự dành riêng vào path segment. Nếu một định danh có thể chứa dấu gạch chéo, hãy thiết kế định dạng ID phù hợp hoặc mã hóa nó thành một segment an toàn trước khi dùng làm path variable.
+Path variable values must also be properly encoded when creating URIs. Using `WebFluxLinkBuilder` with arguments to `methodOn(...)` lets the builder handle URIs according to the mapping and Spring's URI rules. Do not manually concatenate strings containing `/`, `?`, `#`, or reserved characters into path segments. If an identifier may contain slashes, design a suitable ID format or encode it into a safe segment before using it as a path variable.
 
-Không nhầm path variable với URI template variable. `@PathVariable("id")` khai báo biến trên route server; `methodOn(...).one(id)` cung cấp giá trị cụ thể để tạo link. Còn một link template như `/orders{/id}` công bố một biến chưa được điền để client mở rộng sau này.
+Do not confuse path variables with URI template variables. `@PathVariable("id")` declares a variable on the server route; `methodOn(...).one(id)` supplies a concrete value to build a link. By contrast, a link template like `/orders{/id}` advertises an unfilled variable for the client to expand later.
 
-## Tạo link khi cần ServerWebExchange tường minh
+## Creating links when an explicit ServerWebExchange is needed
 
-Thông thường, `WebFluxLinkBuilder` lấy `ServerWebExchange` từ Reactor Context. Nếu một thành phần có sẵn exchange và muốn truyền rõ ràng, có thể dùng overload tương ứng:
+Normally, `WebFluxLinkBuilder` reads `ServerWebExchange` from the Reactor Context. If a component already has the exchange and wants to pass it explicitly, you can use the corresponding overload:
 
 ```java
 import static org.springframework.hateoas.server.reactive.WebFluxLinkBuilder.linkTo;
@@ -208,24 +208,24 @@ Mono<Link> selfLink(UUID id, ServerWebExchange exchange) {
 }
 ```
 
-Đây là cách hữu ích khi logic dựng representation được gọi từ một thành phần không còn giữ ngữ cảnh Reactor ban đầu nhưng vẫn nhận được exchange. Không lưu `ServerWebExchange` vào biến dùng chung hoặc giữ nó sau vòng đời request; exchange thuộc về request đang xử lý.
+This is useful when representation-building logic is called from a component that no longer holds the original Reactor context but still receives the exchange. Do not store `ServerWebExchange` in shared fields or retain it past the request lifecycle; the exchange belongs to the active request.
 
-## WebFlux và WebMvc dùng builder khác nhau
+## WebFlux and WebMvc use different builders
 
-Spring HATEOAS có builder riêng cho hai mô hình web:
+Spring HATEOAS has separate builders for the two web models:
 
-| Mô hình | Builder | Kết quả tạo link |
+| Model | Builder | Link Creation Result |
 | --- | --- | --- |
-| Spring MVC | `WebMvcLinkBuilder` | `Link` đồng bộ |
-| Spring WebFlux | `WebFluxLinkBuilder` | `Mono<Link>` reactive |
+| Spring MVC | `WebMvcLinkBuilder` | Synchronous `Link` |
+| Spring WebFlux | `WebFluxLinkBuilder` | Reactive `Mono<Link>` |
 
-Không dùng `WebMvcLinkBuilder` trong controller WebFlux chỉ vì cú pháp `linkTo(methodOn(...))` trông tương tự. `WebFluxLinkBuilder` có thể lấy request context từ Reactor Context và cần được ghép vào pipeline. Nếu dùng sai builder, link có thể thiếu base URI hoặc không phản ánh đúng request hiện tại.
+Do not use `WebMvcLinkBuilder` in a WebFlux controller just because the `linkTo(methodOn(...))` syntax looks similar. `WebFluxLinkBuilder` can read request context from the Reactor Context and needs to be composed into the pipeline. Using the wrong builder can produce links missing a base URI or failing to reflect the current request.
 
-Trong Spring Boot, bảo đảm ứng dụng có Spring WebFlux và Spring HATEOAS tương thích với phiên bản Spring Boot đang dùng. Controller WebFlux có thể trả trực tiếp kiểu dựa trên `RepresentationModel`, hoặc bọc trong `Mono`/`Flux`; Spring HATEOAS tích hợp với WebFlux để serialize hypermedia representation. Với HAL JSON, client thường gửi `Accept: application/hal+json`.
+In Spring Boot, ensure the application includes Spring WebFlux and Spring HATEOAS compatible with the Spring Boot version in use. WebFlux controllers can return types based on `RepresentationModel` directly or wrapped in `Mono`/`Flux`; Spring HATEOAS integrates with WebFlux to serialize hypermedia representations. For HAL JSON, clients typically send `Accept: application/hal+json`.
 
-## Kiểm thử path variable và self link
+## Testing path variables and self links
 
-Nên kiểm thử response HTTP thực tế để xác nhận path variable được bind đúng và link trỏ tới đúng tài nguyên. Với `WebTestClient`:
+You should test actual HTTP responses to verify path variables bind properly and links point to the right resources. With `WebTestClient`:
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -243,29 +243,29 @@ webTestClient.get()
     .jsonPath("$._links.self.href").value(endsWith("/orders/" + orderId));
 ```
 
-Test nên bao gồm các trường hợp:
+Tests should cover these scenarios:
 
-- ID hợp lệ và tài nguyên tồn tại: response có dữ liệu và self link chứa đúng ID.
-- ID hợp lệ nhưng không có tài nguyên: response trả 404 theo chính sách endpoint.
-- ID sai định dạng: request bị từ chối khi chuyển đổi path variable.
-- Tài nguyên lồng nhau: `customerId` và `orderId` phải cùng thuộc một quan hệ hợp lệ.
-- URI chạy sau reverse proxy hoặc có context path: self link phải dùng base URI công khai đã cấu hình.
+- Valid ID and existing resource: response contains data and the self link contains the right ID.
+- Valid ID but missing resource: response returns 404 according to endpoint policy.
+- Malformed ID: request is rejected during path variable conversion.
+- Nested resources: `customerId` and `orderId` must belong together in a valid relationship.
+- URI behind a reverse proxy or with a context path: the self link must use the configured public base URI.
 
-Nếu endpoint trả collection bằng `Flux`, kiểm tra từng phần tử có self link đúng và link collection cũng trỏ tới endpoint tương ứng. Không chỉ kiểm tra số lượng phần tử; cần kiểm tra relation và `href` trong representation HAL.
+If an endpoint returns a collection via `Flux`, verify each element has the right self link and the collection link also points to the corresponding endpoint. Do not check only element count; verify relations and `href` values in the HAL representation.
 
-## Lỗi thường gặp
+## Common mistakes
 
-- **Dùng sai builder:** dùng `WebMvcLinkBuilder` trong WebFlux và nhận link không có request context đúng.
-- **Quên `toMono()`:** không đưa kết quả `WebFluxLink` về `Mono<Link>` để ghép vào pipeline.
-- **Gọi `block()`:** chặn luồng reactive chỉ để lấy link đồng bộ.
-- **Sai tên path variable:** mapping khai báo `{orderId}` nhưng annotation hoặc tham số dùng tên khác.
-- **Truy vấn không kiểm tra quan hệ lồng nhau:** bỏ qua `customerId` có thể làm lộ tài nguyên thuộc khách hàng khác.
-- **Tự nối URL:** dễ tạo URI sai khi có context path, reverse proxy hoặc ký tự đặc biệt.
-- **Coi link là quyền truy cập:** endpoint vẫn phải xác thực và phân quyền khi nhận request.
+- **Using the wrong builder:** using `WebMvcLinkBuilder` in WebFlux and getting links without the proper request context.
+- **Forgetting `toMono()`:** failing to turn the `WebFluxLink` result into `Mono<Link>` to compose into the pipeline.
+- **Calling `block()`:** blocking the reactive stream just to obtain a link synchronously.
+- **Mismatched path variable name:** mapping declares `{orderId}` while the annotation or parameter uses a different name.
+- **Querying without checking nested relationships:** ignoring `customerId` can expose resources belonging to another customer.
+- **Manual URL concatenation:** prone to producing invalid URIs when a context path, reverse proxy, or special characters are involved.
+- **Treating links as access control:** endpoints must still authenticate and authorize incoming requests.
 
-`@PathVariable` trong WebFlux giúp controller nhận định danh từ path; `WebFluxLinkBuilder` dùng chính giá trị đó để tạo link một cách reactive. Khi giữ `Mono`/`Flux` xuyên suốt pipeline, dùng `methodOn(...)` theo mapping thật và kiểm thử HAL response qua `WebTestClient`, API có thể công bố self link chính xác mà không chặn luồng xử lý bất đồng bộ.
+`@PathVariable` in WebFlux lets controllers receive identifiers from the path; `WebFluxLinkBuilder` uses those exact values to build links reactively. By keeping `Mono`/`Flux` throughout the pipeline, using `methodOn(...)` against real mappings, and testing HAL responses via `WebTestClient`, an API can advertise accurate self links without blocking asynchronous processing.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS API – WebFluxLinkBuilder](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/reactive/WebFluxLinkBuilder.html)
 - [Spring HATEOAS – WebFlux support and reactive link building](https://spring.io/blog/2019/03/05/spring-hateoas-1-0-m1-released/)

@@ -1,24 +1,24 @@
-# Xác thực cấu hình bắt buộc và phát hiện sai cấu hình sớm
+# Validating Required Configuration and Failing Fast on Misconfiguration
 
-Một ứng dụng Spring Boot có thể khởi động thành công nhưng vẫn thất bại ở lần gọi AI đầu tiên vì thiếu API key, sai model ID, endpoint không hợp lệ hoặc chọn nhầm provider. Nếu các giá trị cấu hình nằm rải rác trong `@Value` và chỉ được kiểm tra khi chạy đến một nhánh code, lỗi thường xuất hiện muộn và khó truy nguyên.
+A Spring Boot application can start up successfully yet fail on the very first AI call due to a missing API key, wrong model ID, invalid endpoint, or wrong provider selection. When configuration values are scattered across `@Value` fields and only checked when execution reaches a specific branch, errors surface late and are hard to trace.
 
-Với `SPRING_AI_CORE`, nên gom cấu hình thuộc ứng dụng vào một đối tượng có kiểu, khai báo rõ giá trị bắt buộc và xác thực chúng ngay khi Spring tạo application context. Sau đó, dùng một smoke test có kiểm soát để kiểm tra kết nối thật khi môi trường cần xác minh cả credential, endpoint và model. Hai bước này kiểm tra hai loại vấn đề khác nhau: cấu hình có hợp lệ về mặt cấu trúc hay không, và dịch vụ AI có thực sự sẵn sàng hay không.
+With `SPRING_AI_CORE`, group application-owned configuration into a typed object, explicitly declare required values, and validate them as soon as Spring creates the application context. Then use a controlled smoke test to check real connectivity when an environment needs to verify credentials, endpoints, and models together. These two steps check two distinct kinds of issues: whether the configuration is structurally valid, and whether the AI service is actually ready.
 
-## 1. Phân biệt kiểm tra cấu hình và kiểm tra kết nối
+## 1. Distinguishing Configuration Validation from Connectivity Checks
 
-Các lỗi cấu hình thường chia thành ba nhóm:
+Configuration errors typically fall into three groups:
 
-| Nhóm | Ví dụ | Thời điểm phát hiện phù hợp |
+| Group | Examples | Best Time to Detect |
 |---|---|---|
-| Thiếu hoặc sai giá trị | API key rỗng, model ID trống, provider không hợp lệ | Khi bind và validate cấu hình lúc khởi động |
-| Không nhất quán giữa các giá trị | Chọn OpenAI nhưng thiếu API key; chọn Ollama nhưng URL không hợp lệ | Khi validate toàn bộ nhóm cấu hình |
-| Phụ thuộc bên ngoài không sẵn sàng | DNS lỗi, key bị thu hồi, hết quota, model không tồn tại | Khi chạy kiểm tra kết nối hoặc lời gọi thật |
+| Missing or invalid values | Blank API key, empty model ID, invalid provider | During startup configuration binding and validation |
+| Inconsistency across values | OpenAI selected without an API key; Ollama selected with an invalid URL | When validating the configuration group as a whole |
+| External dependency unavailable | DNS failure, revoked key, quota exhausted, model does not exist | When running a connectivity check or real call |
 
-`@ConfigurationProperties` kết hợp Bean Validation xử lý hai nhóm đầu. Nó không thể xác minh một API key có được provider chấp nhận hay model ID có quyền truy cập hay không nếu chưa gửi request. Vì vậy, không nên coi việc Spring context khởi động thành công là bằng chứng đầy đủ cho kết nối AI.
+`@ConfigurationProperties` combined with Bean Validation handles the first two groups. It cannot verify whether an API key is accepted by the provider or whether the account has access to a model ID without sending a request. Therefore, do not treat a successful Spring context startup as complete proof of AI connectivity.
 
-## 2. Khai báo cấu hình có kiểu bằng ConfigurationProperties
+## 2. Declaring Typed Configuration with ConfigurationProperties
 
-Trước tiên, thêm starter validation vào ứng dụng cùng với starter model của provider đang dùng. Ví dụ Maven:
+First, add the validation starter to the application alongside the model starter for your provider. Maven example:
 
 ```xml
 <dependency>
@@ -32,9 +32,9 @@ Trước tiên, thêm starter validation vào ứng dụng cùng với starter m
 </dependency>
 ```
 
-Phiên bản các module Spring AI cần được quản lý bằng BOM tương thích với Spring Boot của dự án. Nếu triển khai bằng Ollama, dùng starter Ollama thay cho starter OpenAI trong cấu hình đơn provider của ví dụ. Tên artifact có thể khác ở các dòng Spring AI cũ.
+Spring AI module versions should be managed via a BOM compatible with your project's Spring Boot version. If deploying with Ollama, use the Ollama starter instead of the OpenAI starter in the single-provider setup shown here. Artifact names may differ on older Spring AI releases.
 
-Tạo một record để gom các thuộc tính AI của ứng dụng:
+Create a record to group the application's AI properties:
 
 ```java
 package com.example.ai.config;
@@ -91,19 +91,19 @@ public record AiProperties(
 }
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `@ConfigurationProperties(prefix = "app.ai")` gom các giá trị có tiền tố `app.ai` thành một đối tượng Java.
-- `@Validated` yêu cầu Spring thực hiện Bean Validation sau khi bind cấu hình.
-- `@NotNull` yêu cầu phải chọn provider; `@NotBlank` yêu cầu model ID có nội dung.
-- Hai phương thức `@AssertTrue` kiểm tra điều kiện phụ thuộc vào provider đã chọn. Khi chọn OpenAI, API key phải có nội dung; khi chọn Ollama, base URL phải là URI HTTP hoặc HTTPS hợp lệ.
-- Các record lồng nhau gom thuộc tính theo provider. Phần không được chọn có thể vắng mặt mà không làm validation thất bại.
+- `@ConfigurationProperties(prefix = "app.ai")` binds properties prefixed with `app.ai` into a Java object.
+- `@Validated` instructs Spring to run Bean Validation after binding configuration.
+- `@NotNull` requires selecting a provider; `@NotBlank` requires a non-blank model ID.
+- The two `@AssertTrue` methods check cross-field rules depending on the selected provider. When OpenAI is chosen, the API key must have text; when Ollama is chosen, the base URL must be a valid HTTP or HTTPS URI.
+- Nested records group properties per provider. The unselected provider's block can be omitted without failing validation.
 
-Đây là kiểm tra cấu hình ứng dụng. API key có nội dung không đồng nghĩa key đúng; URI hợp lệ không đồng nghĩa endpoint đang hoạt động. Các bước kiểm tra bên ngoài sẽ được thực hiện riêng.
+This validates application configuration. Having a non-blank API key does not mean the key is valid; having a valid URI does not mean the endpoint is running. External checks must be performed separately.
 
-## 3. Bật quét ConfigurationProperties
+## 3. Enabling ConfigurationProperties Scanning
 
-Đăng ký việc quét các lớp có `@ConfigurationProperties` trên package của ứng dụng:
+Register scanning for `@ConfigurationProperties` classes on the application package:
 
 ```java
 package com.example;
@@ -122,15 +122,15 @@ public class Application {
 }
 ```
 
-`@ConfigurationPropertiesScan` tìm các lớp cấu hình trong package của lớp ứng dụng và các package con. Nếu dự án đã dùng `@EnableConfigurationProperties(AiProperties.class)` ở một lớp cấu hình, có thể dùng cách đó thay thế; không cần đăng ký cùng một properties bean theo hai cách.
+`@ConfigurationPropertiesScan` scans for configuration properties classes in the application class's package and subpackages. If the project already uses `@EnableConfigurationProperties(AiProperties.class)` on a configuration class, use that instead; do not register the same properties bean twice via both mechanisms.
 
-Khi bind hoặc validation thất bại, Spring Boot dừng quá trình tạo application context và báo thuộc tính không hợp lệ. Điều này giúp lỗi cấu hình xuất hiện ngay lúc khởi động thay vì chờ đến request đầu tiên.
+When binding or validation fails, Spring Boot halts application context creation and reports the invalid property. This surfaces configuration errors right at startup instead of waiting until the first request.
 
-## 4. Tách cấu hình theo provider bằng profile
+## 4. Separating Provider Configurations with Profiles
 
-Các môi trường có thể dùng provider khác nhau. Profile giúp tách cấu hình riêng theo môi trường và tránh đặt các giá trị không dùng chung trong một file.
+Different environments may use different providers. Profiles keep environment-specific configurations separate and avoid mixing non-shared values in one file.
 
-Trong `application.yml`, chỉ đặt các tùy chọn dùng chung:
+In `application.yml`, place only shared options:
 
 ```yaml
 app:
@@ -139,7 +139,7 @@ app:
       enabled: false
 ```
 
-Ví dụ `application-remote.yml` cho OpenAI:
+Example `application-remote.yml` for OpenAI:
 
 ```yaml
 app:
@@ -158,7 +158,7 @@ spring:
           model: ${app.ai.model}
 ```
 
-Ví dụ `application-local.yml` cho Ollama:
+Example `application-local.yml` for Ollama:
 
 ```yaml
 app:
@@ -177,25 +177,25 @@ spring:
           model: ${app.ai.model}
 ```
 
-Chọn profile bằng biến môi trường:
+Select a profile via an environment variable:
 
 ```bash
 SPRING_PROFILES_ACTIVE=remote
 ```
 
-Hoặc với runtime cục bộ:
+Or for a local runtime:
 
 ```bash
 SPRING_PROFILES_ACTIVE=local
 ```
 
-Trong ví dụ remote, giá trị thiếu của `OPENAI_CHAT_MODEL` hoặc `OPENAI_API_KEY` trở thành chuỗi rỗng để Bean Validation có thể báo lỗi rõ ràng. Trong ví dụ local, model và endpoint có giá trị mặc định phù hợp cho môi trường phát triển; môi trường khác nên cung cấp giá trị qua biến môi trường.
+In the remote example, missing `OPENAI_CHAT_MODEL` or `OPENAI_API_KEY` values resolve to empty strings so Bean Validation can report a clear error. In the local example, the model and endpoint have defaults suited for development; other environments should provide values via environment variables.
 
-Chỉ bật một profile provider cho cấu hình đơn giản này. Nếu ứng dụng có cả hai starter trên classpath để chuyển provider linh hoạt, cần kiểm soát rõ bean `ChatModel` được tạo và bean được inject, chẳng hạn bằng cấu hình có điều kiện, `@Profile`, `@Qualifier` hoặc `@Primary`. Chỉ đổi profile YAML không đảm bảo một auto-configuration khác trên classpath tự biến mất.
+Activate only one provider profile for this simple setup. If the application keeps both starters on the classpath to switch providers dynamically, explicitly control which `ChatModel` bean is created and injected—for example via conditional configuration, `@Profile`, `@Qualifier`, or `@Primary`. Switching YAML profiles alone does not remove another starter's auto-configuration from the classpath.
 
-## 5. Dùng AiProperties trong ứng dụng
+## 5. Using AiProperties in the Application
 
-Sau khi cấu hình đã được bind và xác thực, có thể inject `AiProperties` vào thành phần cần biết model hoặc provider đã chọn:
+Once configuration is bound and validated, you can inject `AiProperties` into components that need to know the selected model or provider:
 
 ```java
 package com.example.ai;
@@ -222,21 +222,21 @@ public class AiConfigurationSummary {
 }
 ```
 
-Không nên tạo một endpoint công khai trả toàn bộ `AiProperties`, vì cấu hình có thể chứa secret. Nếu cần chẩn đoán, chỉ hiển thị provider, model, trạng thái cấu hình và thông tin đã được cho phép; không trả API key hoặc header xác thực.
+Do not expose a public endpoint returning the entire `AiProperties` object, because configuration may contain secrets. When diagnostics are needed, display only the provider, model, configuration status, and approved metadata; never return API keys or authentication headers.
 
-## 6. Phân biệt fail-fast cấu hình với kiểm tra kết nối thật
+## 6. Distinguishing Fail-Fast Configuration from Real Connectivity Checks
 
-Khi `AiProperties` được xác thực thành công, ứng dụng đã biết các trường bắt buộc có mặt và nhất quán. Nhưng những tình huống sau vẫn chỉ phát hiện được khi gọi provider:
+Once `AiProperties` passes validation, the application knows required fields are present and consistent. However, the following issues can still only be detected when calling the provider:
 
-- API key đã hết hạn, bị thu hồi hoặc không có quyền sử dụng model.
-- Model ID không tồn tại hoặc chưa được cấp quyền.
-- Endpoint sai, DNS không phân giải được, firewall chặn kết nối hoặc TLS thất bại.
-- Provider đang quá tải, hết quota hoặc tạm thời không sẵn sàng.
-- Runtime cục bộ chưa chạy hoặc model chưa được tải.
+- The API key is expired, revoked, or lacks permission for the model.
+- The model ID does not exist or has not been granted access.
+- The endpoint is wrong, DNS fails to resolve, a firewall blocks connections, or TLS fails.
+- The provider is overloaded, out of quota, or temporarily unavailable.
+- The local runtime is not running or the model has not been pulled yet.
 
-Vì vậy, có thể thêm một startup probe tùy chọn cho môi trường cần xác nhận kết nối trước khi nhận traffic. Không nên mặc định gọi model trong mọi lần khởi động: probe tạo request thật, có thể tiêu thụ token, quota và làm chậm thời gian startup.
+Therefore, you can add an optional startup probe for environments that need to verify connectivity before accepting traffic. Do not call the model on every startup by default: a probe sends a real request, consuming tokens and quota while slowing down startup time.
 
-Ví dụ bật probe bằng property:
+Example enabling the probe via a property:
 
 ```yaml
 app:
@@ -245,7 +245,7 @@ app:
       enabled: true
 ```
 
-Khai báo runner chỉ được tạo khi property bật:
+Declare a runner created only when the property is enabled:
 
 ```java
 package com.example.ai.config;
@@ -269,7 +269,7 @@ public class AiStartupCheckConfiguration {
 
         return args -> {
             String content = chatClient.prompt()
-                    .user("Trả lời đúng một từ: OK")
+                    .user("Reply with exactly one word: OK")
                     .call()
                     .content();
 
@@ -282,13 +282,13 @@ public class AiStartupCheckConfiguration {
 }
 ```
 
-Nếu lời gọi thất bại hoặc response rỗng, runner ném exception và ứng dụng không hoàn tất startup. Dùng probe này trong môi trường staging hoặc một quy trình triển khai có chủ đích. Trong production, cân nhắc kiểm tra kết nối bằng một job riêng hoặc readiness probe có tần suất giới hạn, timeout rõ ràng và không tạo tải không cần thiết.
+If the call fails or returns an empty response, the runner throws an exception and the application aborts startup. Use this probe in staging or in a deliberate deployment check. In production, consider checking connectivity via a dedicated job or bounded readiness probe with explicit timeouts so you do not generate unnecessary load.
 
-Lời gọi đồng bộ `.call()` ở ví dụ phải được giới hạn thời gian bằng cấu hình HTTP client/provider phù hợp với phiên bản Spring AI đang dùng. Không giả định property `app.ai.startup-check.enabled` tự thiết lập timeout cho HTTP request; nó chỉ bật hoặc tắt probe.
+The synchronous `.call()` in this example must be bounded by HTTP client/provider timeouts suited to your Spring AI version. Do not assume `app.ai.startup-check.enabled` sets HTTP request timeouts automatically; it only toggles the probe.
 
-## 7. Kiểm thử validation cấu hình
+## 7. Testing Configuration Validation
 
-Có thể kiểm tra cấu hình hợp lệ và không hợp lệ bằng test context. Ví dụ dùng `ApplicationContextRunner` để xác nhận cấu hình OpenAI thiếu key sẽ không tạo được context:
+You can verify both valid and invalid configurations using context tests. Example using `ApplicationContextRunner` to confirm an OpenAI configuration missing a key fails context startup:
 
 ```java
 package com.example.ai.config;
@@ -337,32 +337,32 @@ class AiPropertiesValidationTest {
 }
 ```
 
-`ApplicationContextRunner` cần có `spring-boot-starter-test` trong test scope. Test đầu tiên chứng minh validation chặn cấu hình thiếu API key; test thứ hai xác nhận URI và model hợp lệ có thể bind vào properties. Đây là test cấu hình, không gửi request tới OpenAI hoặc Ollama.
+`ApplicationContextRunner` requires `spring-boot-starter-test` in test scope. The first test proves validation rejects configuration missing an API key; the second confirms a valid URI and model bind into properties. These are configuration tests and do not send requests to OpenAI or Ollama.
 
-Nên bổ sung trường hợp provider bị thiếu, model rỗng, URI sai scheme và cấu hình provider không khớp profile. Với các test cần gọi provider thật, dùng tag integration riêng, credential từ secret store và ngân sách request được kiểm soát.
+Add test cases for missing providers, blank models, invalid URI schemes, and provider configurations mismatched with the active profile. For tests that call real providers, use a dedicated integration tag, credentials from a secret store, and bounded request budgets.
 
-## 8. Đọc lỗi cấu hình và xử lý sớm
+## 8. Reading Configuration Errors and Handling Them Early
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `NotBlank` trên `app.ai.model` thất bại | Biến model chưa được inject hoặc profile thiếu model | Kiểm tra profile đang bật và tên biến môi trường |
-| `isOpenAiConfigured` thất bại | Provider là OPENAI nhưng API key rỗng | Kiểm tra `OPENAI_API_KEY` trong đúng tiến trình |
-| `isOllamaConfigured` thất bại | Provider là OLLAMA nhưng base URL không phải HTTP(S) URI hợp lệ | Kiểm tra `OLLAMA_BASE_URL` và cú pháp URL |
-| Không tìm thấy `AiProperties` bean | Thiếu `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties` | Kiểm tra package scan và cấu hình đăng ký bean |
-| Nhiều bean `ChatModel` không thể inject | Nhiều provider auto-config cùng tạo model | Chỉ bật một provider hoặc chỉ định bean bằng profile/qualifier/primary |
-| Validation qua nhưng request bị `401`/`403` | Secret có nội dung nhưng sai hoặc không có quyền | Kiểm tra credential và quyền tại provider, không log key |
-| Validation qua nhưng request timeout | Endpoint hoặc mạng không sẵn sàng | Kiểm tra DNS, proxy, firewall, TLS và runtime |
+| `NotBlank` on `app.ai.model` fails | Model variable not injected or profile lacks model | Check active profile and environment variable name |
+| `isOpenAiConfigured` fails | Provider is OPENAI but API key is blank | Check `OPENAI_API_KEY` in the exact process |
+| `isOllamaConfigured` fails | Provider is OLLAMA but base URL is not a valid HTTP(S) URI | Check `OLLAMA_BASE_URL` and URL syntax |
+| `AiProperties` bean not found | Missing `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties` | Check package scanning and bean registration config |
+| Multiple `ChatModel` beans cannot be injected | Multiple provider auto-configs create models simultaneously | Enable only one provider or disambiguate beans via profile/qualifier/primary |
+| Validation passes but requests fail with `401`/`403` | Secret is non-blank but invalid or lacks permissions | Check credentials and permissions at the provider without logging keys |
+| Validation passes but requests time out | Endpoint or network is unreachable | Check DNS, proxy, firewall, TLS, and runtime status |
 
-Khi điều tra, ghi nhận tên property, profile đang bật và loại lỗi. Tránh ghi giá trị secret đã resolve vào log hoặc thông báo lỗi. Có thể bật log chẩn đoán binding ở mức phù hợp trong môi trường phát triển, nhưng không bật chế độ in toàn bộ cấu hình nhạy cảm ở production.
+When investigating, record property names, active profiles, and error types. Avoid writing resolved secret values to logs or error messages. You may enable appropriate binding diagnostic logs in development, but never enable dumping full sensitive configuration in production.
 
-## 9. Nguyên tắc quản lý cấu hình AI
+## 9. Principles for Managing AI Configuration
 
-- Dùng `@ConfigurationProperties` để nhóm các thuộc tính liên quan và tạo một hợp đồng có kiểu cho cấu hình.
-- Dùng Bean Validation cho trường bắt buộc, giới hạn và điều kiện phụ thuộc giữa các trường.
-- Đặt giá trị mặc định chỉ khi giá trị đó an toàn và có ý nghĩa trong môi trường tương ứng. Với secret hoặc model bắt buộc, để giá trị rỗng và báo lỗi sớm thường rõ ràng hơn tự chọn một giá trị ngầm định.
-- Tách profile theo môi trường hoặc provider, đồng thời xác định rõ bean model khi nhiều starter cùng hiện diện.
-- Lấy secret từ biến môi trường hoặc secret manager; không commit, in log hay trả secret qua API chẩn đoán.
-- Phân biệt validation cấu hình với kiểm tra kết nối. Chỉ gửi startup probe khi lợi ích xác nhận kết nối lớn hơn chi phí và độ trễ của request.
-- Kiểm thử cả cấu hình hợp lệ lẫn cấu hình lỗi để đảm bảo ứng dụng dừng với thông báo có ích trước khi nhận traffic.
+- Use `@ConfigurationProperties` to group related properties and create a typed contract for configuration.
+- Use Bean Validation for required fields, bounds, and cross-field dependencies.
+- Set default values only when they are safe and meaningful in the target environment. For secrets or required models, leaving values empty and failing fast is usually clearer than picking an implicit fallback.
+- Separate profiles by environment or provider while explicitly controlling model beans when multiple starters are present.
+- Obtain secrets from environment variables or a secret manager; never commit, log, or expose secrets via diagnostic APIs.
+- Distinguish configuration validation from connectivity checks. Run startup probes only when the value of verifying connectivity outweighs request cost and startup latency.
+- Test both valid and invalid configurations to ensure the application halts with a helpful message before serving traffic.
 
-Khi các nguyên tắc này được áp dụng, ứng dụng Spring Boot có thể phát hiện sớm cấu hình AI thiếu hoặc mâu thuẫn, đồng thời có một bước xác nhận riêng cho kết nối thực tế. Điều đó giúp lỗi provider được khoanh vùng rõ hơn và giảm khả năng một ứng dụng trông như đã sẵn sàng nhưng chỉ thất bại khi người dùng gửi yêu cầu đầu tiên.
+When these principles are applied, a Spring Boot application catches missing or conflicting AI configuration early while maintaining a separate verification step for real connectivity. That isolates provider errors more clearly and reduces the risk of an application appearing ready only to fail when the first user sends a request.

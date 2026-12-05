@@ -1,26 +1,26 @@
-# Phát hiện dependency xuyên qua implementation detail trong Spring Modulith
+# Detecting Dependencies Through Implementation Details in Spring Modulith
 
-## 1. Vấn đề: một module biết quá nhiều về cách module khác triển khai
+## 1. The Problem: One Module Knows Too Much About How Another Is Implemented
 
-Khi chia ứng dụng thành các **application module**, mỗi module nên cho các module khác biết **nó cung cấp khả năng gì**, còn cách nó thực hiện khả năng đó là trách nhiệm nội bộ. Ví dụ, `inventory` có thể công bố thao tác kiểm tra tồn kho, nhưng việc lưu dữ liệu bằng Spring Data JPA, entity nào được dùng, truy vấn nào được thực hiện phải do `inventory` quyết định.
+When splitting an application into **application modules**, each module should tell other modules **what capability it provides**, while how it implements that capability is an internal responsibility. For example, `inventory` may expose an operation to check stock availability, while deciding on its own whether to store data with Spring Data JPA, which entities are used, and which queries are executed.
 
-Xét tình huống module `ordering` trực tiếp tiêm `inventory.internal.StockJpaRepository` để kiểm tra tồn kho. Java vẫn có thể biên dịch nếu repository là `public` và bean có sẵn; thậm chí integration test có thể chạy đúng. Tuy nhiên, `ordering` đang phụ thuộc vào **implementation detail** của `inventory`. Nếu `inventory` thay JPA bằng một dịch vụ bên ngoài, thay schema hoặc tái cấu trúc repository, `ordering` cũng phải sửa theo.
+Consider a scenario where the `ordering` module directly injects `inventory.internal.StockJpaRepository` to check stock. Java can still compile if the repository is `public` and the bean is available; even integration tests might pass. However, `ordering` is depending on an **implementation detail** of `inventory`. If `inventory` replaces JPA with an external service, changes its schema, or refactors the repository, `ordering` would have to be modified too.
 
-**`ApplicationModules.verify()` giúp phát hiện kiểu phụ thuộc vượt ranh giới này** bằng cách kiểm tra các tham chiếu tĩnh giữa application module và xác định kiểu đích có thuộc API được module đích xuất bản hay không.
+**`ApplicationModules.verify()` helps detect this boundary-crossing dependency** by analyzing static references between application modules and checking whether the target type belongs to an API published by the target module.
 
-Bài học thuộc mục tiêu `SPRING_MODULITH_VERIFICATION_TESTING`: rèn kỹ năng kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, đồng thời hiểu vì sao vẫn cần `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate trong CI để ngăn lỗi hồi quy.
+This lesson supports the `SPRING_MODULITH_VERIFICATION_TESTING` goal: building skills in verifying architectural boundaries with `ApplicationModules`, while understanding why `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates are still needed to prevent regressions.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận ra những kiểu thường là **implementation detail**: repository, entity persistence, adapter, helper, cấu hình nội bộ.
-- Phân biệt truy cập **API công khai** và tham chiếu **package nội bộ** qua biên giới module.
-- Viết test `ApplicationModules.verify()` để phát hiện quan hệ sai.
-- Sửa sai bằng **hợp đồng công khai**, giữ implementation trong module sở hữu.
-- Hiểu trường hợp kiểm tra kiến trúc tĩnh phát hiện được và những kiểu rò rỉ cần thêm review/test.
+- Recognize types that are typically **implementation details**: repositories, persistence entities, adapters, helpers, and internal configuration.
+- Distinguish accessing a **public API** from referencing an **internal package** across module boundaries.
+- Write an `ApplicationModules.verify()` test to detect invalid relationships.
+- Fix violations using a **public contract**, keeping the implementation inside the owning module.
+- Understand what static architecture checking detects and which kinds of leaks require additional review/testing.
 
-## 2. Ranh giới module và cách xác định implementation detail
+## 2. Module Boundaries and How Implementation Details Are Identified
 
-Giả sử Spring Boot đặt lớp ứng dụng tại `com.acme.store.StoreApplication`. Với chiến lược nhận diện mặc định, các package con trực tiếp dưới `com.acme.store` sẽ được nhận diện là application module:
+Suppose Spring Boot places the application class at `com.acme.store.StoreApplication`. With the default detection strategy, direct subpackages under `com.acme.store` are recognized as application modules:
 
 ```text
 com.acme.store
@@ -41,25 +41,25 @@ com.acme.store
         └── PaymentEntity.java
 ```
 
-Ba application module trong ví dụ là `inventory`, `ordering` và `payment`.
+The three application modules in this example are `inventory`, `ordering`, and `payment`.
 
-Theo quy ước mặc định của Spring Modulith:
+Under Spring Modulith's default conventions:
 
-| Vị trí của kiểu | Ý nghĩa đối với module khác |
+| Type location | Meaning for other modules |
 | --- | --- |
-| `inventory.StockAvailability` ở package gốc của `inventory` | Thuộc **API mặc định** mà module khác có thể sử dụng, nếu luật phụ thuộc cho phép. |
-| `inventory.internal.StockJpaRepository` | **Chi tiết nội bộ** của `inventory`; module khác không được tự ý phụ thuộc. |
-| `inventory.internal.StockRecord` | **Chi tiết lưu trữ**; không mặc nhiên là hợp đồng liên module. |
-| `inventory.internal.JpaStockAvailability` | **Triển khai** của API công khai; không nên là kiểu mà `ordering` trực tiếp biết đến. |
-| `ordering.internal.OrderJpaRepository` | Nội bộ của `ordering`; dùng từ chính `ordering` không tạo cạnh phụ thuộc liên module. |
+| `inventory.StockAvailability` in the root package of `inventory` | Belongs to the **default API** that other modules may use, if dependency rules permit. |
+| `inventory.internal.StockJpaRepository` | **Internal detail** of `inventory`; other modules must not depend on it arbitrarily. |
+| `inventory.internal.StockRecord` | **Storage detail**; not an inter-module contract by default. |
+| `inventory.internal.JpaStockAvailability` | **Implementation** of the public API; should not be a type that `ordering` directly knows about. |
+| `ordering.internal.OrderJpaRepository` | Internal to `ordering`; using it from `ordering` itself does not create an inter-module dependency edge. |
 
-Điểm mấu chốt: từ khóa Java `public` chỉ nói về **khả năng truy cập ở mức ngôn ngữ Java**. Nó không tự động biến một kiểu trong package con của module thành **API application module**.
+The key point: Java's `public` keyword only governs **accessibility at the Java language level**. It does not automatically turn a type inside a module's subpackage into an **application module API**.
 
-> Tên package `internal` trong ví dụ giúp người đọc nhận diện ý đồ. Quy tắc cốt lõi dựa trên **ranh giới package và API được công bố**, không phụ thuộc duy nhất vào việc package có chứa chữ “internal” hay không. Cấu hình nhận diện module và named interface có thể thay đổi tập API thực tế.
+> The `internal` package name in the example helps readers recognize the intent. The core rule is based on **package boundaries and published APIs**, not solely on whether the package contains the word "internal". Module detection configuration and named interfaces can change the effective API set.
 
-## 3. Ví dụ sai: truy cập trực tiếp repository của module khác
+## 3. Invalid Example: Directly Accessing Another Module's Repository
 
-Trong `inventory`, repository là công cụ persistence nội bộ:
+In `inventory`, the repository is an internal persistence tool:
 
 ```java
 // com/acme/store/inventory/internal/StockJpaRepository.java
@@ -73,9 +73,9 @@ public interface StockJpaRepository
 }
 ```
 
-Dù interface này là `public` để thỏa các yêu cầu sử dụng Java/Spring Data trong dự án, nó vẫn nằm trong package con của `inventory`.
+Even though this interface is `public` to satisfy Java/Spring Data usage requirements in the project, it still resides in a subpackage of `inventory`.
 
-Giả sử `ordering` sử dụng trực tiếp:
+Suppose `ordering` uses it directly:
 
 ```java
 // com/acme/store/ordering/CheckoutService.java
@@ -98,66 +98,66 @@ public class CheckoutService {
 }
 ```
 
-Có hai lớp phụ thuộc cần phân biệt:
+There are two layers of coupling to distinguish:
 
-1. **Phụ thuộc kiểu trực tiếp:** `CheckoutService` của `ordering` khai báo field và constructor parameter kiểu `StockJpaRepository` của `inventory.internal`.
-2. **Phụ thuộc thiết kế:** `ordering` đã biết rằng `inventory` dùng Spring Data repository và tự chọn một thao tác persistence làm nghiệp vụ.
+1. **Direct type dependency:** `ordering`'s `CheckoutService` declares a field and constructor parameter of type `StockJpaRepository` from `inventory.internal`.
+2. **Design dependency:** `ordering` has become aware that `inventory` uses a Spring Data repository and picks a persistence operation as business logic.
 
-Ở cấp đồ thị module, phát sinh cạnh `ordering → inventory`. Cạnh tới đúng module **chưa đủ** để hợp lệ: kiểu được dùng còn phải nằm trong **API đã xuất bản** của `inventory`.
+At the module graph level, an edge `ordering → inventory` is created. Pointing to an allowed target module is **not enough** to be valid: the used type must also belong to `inventory`'s **published API**.
 
 ```mermaid
 flowchart LR
-    O["ordering.CheckoutService"] -.->|"Phụ thuộc sai: truy cập trực tiếp"| R["inventory.internal.StockJpaRepository"]
-    R --> DB[("Cơ sở dữ liệu inventory")]
+    O["ordering.CheckoutService"] -.->|"Invalid dependency: direct access"| R["inventory.internal.StockJpaRepository"]
+    R --> DB[("inventory database")]
 ```
 
-Trong sơ đồ, mũi tên nét đứt là sự phụ thuộc xuyên qua implementation detail cần sửa. Việc `StockJpaRepository` là bean có thể inject thành công không làm thay đổi quy tắc kiến trúc.
+In the diagram, the dashed arrow represents the dependency through an implementation detail that needs fixing. The fact that `StockJpaRepository` is a bean that can be injected successfully does not change the architectural rule.
 
-## 4. `ApplicationModules.verify()` phát hiện vi phạm bằng cách nào?
+## 4. How Does `ApplicationModules.verify()` Detect Violations?
 
-Spring Modulith xây dựng mô hình các application module từ cấu trúc ứng dụng và phân tích các quan hệ phụ thuộc tĩnh giữa các kiểu Java (sử dụng cơ chế phân tích kiến trúc như ArchUnit). Khi một kiểu thuộc module này tham chiếu một kiểu thuộc module khác, công cụ có thể đánh giá quan hệ theo ranh giới API đã khai báo.
+Spring Modulith builds an application module model from the application's structure and analyzes static dependency relationships between Java types (using an architecture analysis engine such as ArchUnit). When a type in one module references a type in another module, the tool can evaluate that relationship against declared API boundaries.
 
-Đối với ví dụ trên, cách suy luận có thể mô tả như sau:
+For the example above, the reasoning can be described as follows:
 
-1. **Tìm kiểu nguồn:** `com.acme.store.ordering.CheckoutService`.
-2. **Tìm kiểu đích:** `com.acme.store.inventory.internal.StockJpaRepository`.
-3. **Xác định module sở hữu:** `CheckoutService` thuộc `ordering`, repository thuộc `inventory`.
-4. **Đánh giá API đích:** repository nằm trong package con `inventory.internal` và không thuộc một named interface được xuất bản.
-5. **Đánh giá luật kiến trúc:** tham chiếu từ `ordering` vào phần nội bộ của `inventory` vi phạm nguyên tắc đóng gói module; `verify()` báo vi phạm.
+1. **Find the source type:** `com.acme.store.ordering.CheckoutService`.
+2. **Find the target type:** `com.acme.store.inventory.internal.StockJpaRepository`.
+3. **Determine owning modules:** `CheckoutService` belongs to `ordering`, and the repository belongs to `inventory`.
+4. **Evaluate the target API:** the repository lies in the `inventory.internal` subpackage and does not belong to a published named interface.
+5. **Evaluate architectural rules:** a reference from `ordering` into the internal part of `inventory` violates module encapsulation; `verify()` reports a violation.
 
 ```mermaid
 flowchart TD
-    S["Tham chiếu kiểu từ ordering"] --> T["Xác định kiểu đích và package"]
-    T --> M{"Kiểu đích thuộc module khác?"}
-    M -->|Không| A["Không phải phụ thuộc liên module"]
-    M -->|Có| P{"Kiểu đích thuộc API được xuất bản?"}
-    P -->|Không| F["Vi phạm ranh giới module"]
-    P -->|Có| D["Tiếp tục kiểm tra allowedDependencies và vòng phụ thuộc"]
-    D --> R{"Đáp ứng các luật còn lại?"}
-    R -->|Có| OK["Quan hệ hợp lệ theo kiểm tra kiến trúc"]
-    R -->|Không| F
+    S["Type reference from ordering"] --> T["Identify target type and package"]
+    T --> M{"Target type in another module?"}
+    M -->|No| A["Not an inter-module dependency"]
+    M -->|Yes| P{"Target type in published API?"}
+    P -->|No| F["Module boundary violation"]
+    P -->|Yes| D["Continue checking allowedDependencies and cycles"]
+    D --> R{"Satisfies remaining rules?"}
+    R -->|Yes| OK["Relationship valid under architecture check"]
+    R -->|No| F
 ```
 
-Sơ đồ là **mô hình tư duy** giúp truy vết lỗi, không nhằm khẳng định thứ tự thuật toán nội bộ của Spring Modulith.
+The diagram is a **mental model** to help trace errors, not a claim about Spring Modulith's internal algorithmic order.
 
-### Những vị trí tham chiếu cần rà soát
+### Reference Locations to Inspect
 
-Không chỉ lệnh gọi method của một repository mới tạo dependency. Khi phân tích mã đã biên dịch, những tham chiếu kiểu tĩnh sau có thể bộc lộ việc vượt ranh giới:
+Calling a method on a repository is not the only thing that creates a dependency. When analyzing compiled code, the following static type references can reveal boundary crossings:
 
-| Dạng tham chiếu từ `ordering` | Ví dụ | Vì sao đáng kiểm tra |
+| Reference form from `ordering` | Example | Why it matters |
 | --- | --- | --- |
-| Field hoặc constructor parameter | `private final StockJpaRepository stock;` | Module nguồn phụ thuộc trực tiếp vào kiểu repository. |
-| Tham số của method | `void checkout(StockRecord stock)` | Hợp đồng method chứa kiểu persistence của module khác. |
-| Kiểu trả về của method | `StockRecord load(UUID id)` | Module nguồn phải biết một kiểu nội bộ. |
-| Khởi tạo hoặc gọi API trên kiểu | `new InternalInventoryHelper()` | Mã nguồn dùng triển khai cụ thể của module đích. |
-| `extends` / `implements` | `implements InternalStockPort` | Quan hệ kế thừa gắn hai module qua một kiểu nội bộ. |
-| Annotation / chữ ký generic khi được phân tích | `List<StockRecord>` | Kiểu nội bộ có thể xuất hiện trong chữ ký được phân tích. |
+| Field or constructor parameter | `private final StockJpaRepository stock;` | The source module directly depends on the repository type. |
+| Method parameter | `void checkout(StockRecord stock)` | The method contract contains a persistence type from another module. |
+| Method return type | `StockRecord load(UUID id)` | The source module must know an internal type. |
+| Instantiating or calling APIs on a type | `new InternalInventoryHelper()` | The code uses a concrete implementation of the target module. |
+| `extends` / `implements` | `implements InternalStockPort` | Inheritance couples two modules via an internal type. |
+| Annotations / generic signatures when analyzed | `List<StockRecord>` | An internal type can appear in an analyzed signature. |
 
-**Không suy luận dependency chỉ từ một `import` thừa.** `import` chỉ hỗ trợ viết tên Java ở mã nguồn. Cần có tham chiếu kiểu thực sự mà bộ phân tích nhận diện. Ngược lại, sử dụng tên kiểu đầy đủ thay cho `import` không giúp tránh kiểm tra.
+**Do not infer a dependency solely from an unused `import`.** An `import` only assists with writing Java names in source code. There must be an actual type reference recognized by the analyzer. Conversely, using a fully qualified type name instead of an `import` does not bypass verification.
 
-## 5. Viết test kiểm chứng ranh giới module
+## 5. Writing a Module Boundary Verification Test
 
-Thêm bài kiểm thử JUnit vào `src/test/java/com/acme/store/ModuleArchitectureTests.java`:
+Add a JUnit test in `src/test/java/com/acme/store/ModuleArchitectureTests.java`:
 
 ```java
 package com.acme.store;
@@ -177,19 +177,19 @@ class ModuleArchitectureTests {
 }
 ```
 
-Trong đó:
+In this test:
 
-- `ApplicationModules.of(StoreApplication.class)` xác định mô hình module của ứng dụng.
-- `verify()` kiểm tra các luật kiến trúc, bao gồm không có vòng phụ thuộc giữa application module, không truy cập API nội bộ của module khác và tuân thủ giới hạn `allowedDependencies` nếu có.
-- Khi phát hiện quan hệ như `CheckoutService → StockJpaRepository`, test thất bại và JUnit báo lỗi để người phát triển truy vết.
+- `ApplicationModules.of(StoreApplication.class)` determines the module model of the application.
+- `verify()` checks architectural rules, including no dependency cycles between application modules, no access to internal APIs of other modules, and compliance with `allowedDependencies` if specified.
+- When a relationship like `CheckoutService → StockJpaRepository` is detected, the test fails and JUnit reports the error for developers to trace.
 
-Phép kiểm tra kiến trúc này **thường không cần khởi động Spring application context hay kết nối cơ sở dữ liệu**, bởi mục tiêu là quan hệ tĩnh giữa các kiểu và module. Nếu bộ test có những bài `@ApplicationModuleTest` hay integration test khác, chúng có thể yêu cầu context hoặc hạ tầng runtime riêng.
+This architecture check **typically does not require starting the Spring application context or connecting to a database**, because the target is static relationships between types and modules. If the test suite includes other `@ApplicationModuleTest` or integration tests, those may require their own context or runtime infrastructure.
 
-> Nội dung thông báo lỗi, các đường dẫn và cách trình bày dependency cụ thể phụ thuộc vào phiên bản/thư viện. Hãy đọc thông tin về kiểu nguồn, kiểu đích và luật bị vi phạm thay vì phụ thuộc vào một mẫu thông báo cố định.
+> Specific error message wording, paths, and dependency formatting depend on the library version. Read the information about the source type, target type, and violated rule rather than relying on a fixed message template.
 
-## 6. Cách sửa đúng: xuất bản hợp đồng, giấu implementation
+## 6. The Proper Fix: Publish a Contract, Hide the Implementation
 
-Để `ordering` kiểm tra tồn kho mà không biết repository, `inventory` định nghĩa một interface công khai ở package gốc:
+So that `ordering` can check stock without knowing the repository, `inventory` defines a public interface in its root package:
 
 ```java
 // com/acme/store/inventory/StockAvailability.java
@@ -202,7 +202,7 @@ public interface StockAvailability {
 }
 ```
 
-Đưa trách nhiệm truy vấn repository về implementation bên trong `inventory`:
+Move the repository query responsibility into the implementation inside `inventory`:
 
 ```java
 // com/acme/store/inventory/internal/JpaStockAvailability.java
@@ -230,9 +230,9 @@ class JpaStockAvailability implements StockAvailability {
 }
 ```
 
-Ở đây giả định `StockRecord` là entity nội bộ có phương thức `getAvailableUnits()`. Đoạn code tập trung vào hướng phụ thuộc; các ràng buộc tồn kho và xử lý đồng thời phải được kiểm thử riêng theo nghiệp vụ.
+Here, `StockRecord` is assumed to be an internal entity with a `getAvailableUnits()` method. This snippet focuses on dependency direction; stock constraints and concurrency handling must be tested separately according to business rules.
 
-Bây giờ `ordering` chỉ dùng hợp đồng:
+Now `ordering` uses only the contract:
 
 ```java
 // com/acme/store/ordering/CheckoutService.java
@@ -257,22 +257,22 @@ public class CheckoutService {
 
 ```mermaid
 flowchart LR
-    O["ordering.CheckoutService"] -->|"API công khai"| A["inventory.StockAvailability"]
-    A -->|"Triển khai nội bộ"| J["inventory.internal.JpaStockAvailability"]
+    O["ordering.CheckoutService"] -->|"Public API"| A["inventory.StockAvailability"]
+    A -->|"Internal implementation"| J["inventory.internal.JpaStockAvailability"]
     J --> R["inventory.internal.StockJpaRepository"]
     R --> DB[("Database")]
 ```
 
-Giờ đây `ordering` vẫn có phụ thuộc trực tiếp đến `inventory`, nhưng chỉ phụ thuộc vào **hợp đồng của module**. `inventory` có thể thay `JpaStockAvailability` bằng một adapter khác mà không buộc `ordering` biết chi tiết thay đổi.
+Now `ordering` still has a direct dependency on `inventory`, but only depends on the **module's contract**. `inventory` can replace `JpaStockAvailability` with a different adapter without forcing `ordering` to know about the change.
 
-**Không nên sửa vi phạm bằng cách đưa toàn bộ repository hoặc entity lên package gốc** chỉ để đạt `verify()`. Điều đó có thể khiến check chuyển xanh, nhưng làm rộng API công khai và làm yếu ranh giới module.
+**Do not fix violations by moving all repositories or entities to the root package** just to make `verify()` pass. Doing so may turn the check green, but it widens the public API and weakens module boundaries.
 
-## 7. Rò rỉ implementation detail qua chữ ký API
+## 7. Leaking Implementation Details Through API Signatures
 
-Có một dạng coupling tinh vi hơn: module sở hữu định nghĩa interface công khai nhưng **trả về kiểu persistence nội bộ**:
+There is a subtler form of coupling: the owning module defines a public interface yet **returns an internal persistence type**:
 
 ```java
-// Ví dụ thiết kế API kém: com/acme/store/inventory/InventoryQueries.java
+// Poor API design example: com/acme/store/inventory/InventoryQueries.java
 package com.acme.store.inventory;
 
 import com.acme.store.inventory.internal.StockRecord;
@@ -283,11 +283,11 @@ public interface InventoryQueries {
 }
 ```
 
-Ngay cả khi `InventoryQueries` nằm trong package gốc `inventory`, chữ ký của nó phơi bày `StockRecord`. Nếu `ordering` trực tiếp khai báo biến, gọi thành viên hoặc dùng kiểu `StockRecord`, nó có thể tạo tham chiếu tĩnh tới phần nội bộ và bị `verify()` phát hiện.
+Even though `InventoryQueries` is in the `inventory` root package, its signature exposes `StockRecord`. If `ordering` directly declares a variable, calls members, or uses the `StockRecord` type, it can create a static reference to an internal part and be flagged by `verify()`.
 
-**Một điểm cần phân biệt:** chỉ việc code *bên trong chính* `inventory` đề cập `StockRecord` trong chữ ký chưa tự nó cấu thành vi phạm liên module. Việc check có phát hiện phụ thuộc sai còn tùy cách **module khác thật sự tham chiếu** kiểu đó và những quan hệ được công cụ phân tích thu thập. Nhưng bản thân chữ ký như vậy đã là dấu hiệu API thiếu ổn định và cần review.
+**A distinction to note:** code *inside* `inventory` itself mentioning `StockRecord` in a signature does not by itself constitute an inter-module violation. Whether the check detects an invalid dependency also depends on how **another module actually references** that type and which relationships the analyzer collects. Still, such a signature is already a sign of an unstable API that needs review.
 
-Nên công khai dữ liệu nghiệp vụ tối thiểu, ví dụ một value object hoặc DTO thuộc API của module:
+Expose minimal business data instead, such as a value object or DTO belonging to the module's API:
 
 ```java
 // com/acme/store/inventory/StockSnapshot.java
@@ -310,24 +310,24 @@ public interface InventoryQueries {
 }
 ```
 
-API mới không buộc caller biết entity hoặc schema persistence; `inventory` tự map dữ liệu từ `StockRecord` sang `StockSnapshot`. Cần kiểm tra rằng DTO này không âm thầm mang theo những kiểu nội bộ khác trong thuộc tính hoặc chữ ký của nó.
+The new API does not force callers to know persistence entities or schemas; `inventory` maps data from `StockRecord` to `StockSnapshot` itself. Verify that this DTO does not silently carry other internal types in its fields or signatures.
 
-### Implementation detail không chỉ là persistence
+### Implementation Details Are Not Only Persistence
 
-Một module cũng có thể vô tình làm lộ:
+A module can also inadvertently expose:
 
-- Adapter gọi bên thứ ba, như `inventory.internal.SupplierApiClient`.
-- Thành phần xử lý nội bộ, như `inventory.internal.StockCalculationEngine`.
-- Cấu hình hoặc factory kỹ thuật, như `inventory.internal.JpaInventoryConfiguration`.
-- Model liên quan công nghệ cụ thể, như entity JPA, document MongoDB hoặc DTO của HTTP client.
+- Third-party client adapters, such as `inventory.internal.SupplierApiClient`.
+- Internal processing components, such as `inventory.internal.StockCalculationEngine`.
+- Technical configurations or factories, such as `inventory.internal.JpaInventoryConfiguration`.
+- Technology-specific models, such as JPA entities, MongoDB documents, or HTTP client DTOs.
 
-Khi API công khai phụ thuộc sâu vào các kiểu này, sự thay đổi công nghệ dễ lan sang module tiêu thụ. `verify()` giúp phát hiện **tham chiếu chéo tới package chưa xuất bản**; nó không tự quyết định một kiểu ở package công khai có thật sự là hợp đồng nghiệp vụ tốt hay không. Chất lượng thiết kế API vẫn cần review.
+When the public API depends deeply on these types, technology changes easily spill over into consuming modules. `verify()` helps detect **cross-references to unpublished packages**; it does not automatically judge whether a type in a public package is truly a good business contract. API design quality still requires review.
 
-## 8. Named interface: công khai có chọn lọc thay vì mở cả module
+## 8. Named Interfaces: Selective Exposure Instead of Opening the Whole Module
 
-Không phải mọi kiểu trong package con đều là implementation detail. Một số nhóm hợp đồng có chủ đích được đặt trong package con và công khai qua `@NamedInterface`.
+Not every type in a subpackage is an implementation detail. Some intentional groups of contracts are placed in a subpackage and published via `@NamedInterface`.
 
-Giả sử `inventory` có package `inventory.api` chứa các hợp đồng liên module. Trong `inventory/api/package-info.java`:
+Suppose `inventory` has an `inventory.api` package containing inter-module contracts. In `inventory/api/package-info.java`:
 
 ```java
 @NamedInterface("api")
@@ -336,7 +336,7 @@ package com.acme.store.inventory.api;
 import org.springframework.modulith.NamedInterface;
 ```
 
-Các kiểu trong vùng API được đánh dấu có thể được module khác sử dụng theo quy tắc công bố interface của Spring Modulith. Nếu `ordering` cần phụ thuộc riêng phần này, có thể giới hạn trong `ordering/package-info.java`:
+Types in the marked API region can be used by other modules according to Spring Modulith's interface publication rules. If `ordering` needs to depend specifically on this part, it can restrict itself in `ordering/package-info.java`:
 
 ```java
 @ApplicationModule(allowedDependencies = "inventory::api")
@@ -345,18 +345,18 @@ package com.acme.store.ordering;
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Ý nghĩa của `inventory::api` là **named interface `api` của application module `inventory`**. Dấu `::` phân tách tên module và tên interface; đó không phải cú pháp package Java.
+The meaning of `inventory::api` is the **named interface `api` of the `inventory` application module**. The `::` delimiter separates module name and interface name; it is not Java package syntax.
 
-Cần tránh hai nhầm lẫn:
+Avoid two misconceptions:
 
-1. `@NamedInterface` xuất bản **hợp đồng có chủ đích** trong một package; nó không có nghĩa mọi package con như `inventory.internal` đều được phép truy cập.
-2. `allowedDependencies` giới hạn **module/named interface được sử dụng**; nó không biến một repository nội bộ thành API hợp lệ chỉ vì module đích có tên trong danh sách.
+1. `@NamedInterface` publishes an **intentional contract** in a package; it does not mean all subpackages such as `inventory.internal` become accessible.
+2. `allowedDependencies` restricts **which modules/named interfaces may be used**; it does not turn an internal repository into a valid API just because the target module is named in the list.
 
-Nếu một hợp đồng thật sự cần công khai, nên đặt tên, phạm vi và trách nhiệm rõ ràng. Không nên gắn `@NamedInterface` lên cả package repository/entity chỉ để bỏ qua một lỗi kiến trúc.
+If a contract genuinely needs to be public, give it a clear name, scope, and responsibility. Do not attach `@NamedInterface` to an entire repository/entity package just to bypass an architectural error.
 
-## 9. Kiểm tra vi phạm bằng tình huống thực hành
+## 9. Checking Violations with Practical Scenarios
 
-Giả sử `ordering` có:
+Suppose `ordering` has:
 
 ```java
 @ApplicationModule(allowedDependencies = "inventory")
@@ -365,105 +365,105 @@ package com.acme.store.ordering;
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Module `inventory` có API mặc định `StockAvailability`, trong khi `StockJpaRepository` và `StockRecord` nằm trong `inventory.internal`. Xét từng thay đổi trong `ordering`:
+The `inventory` module has default API `StockAvailability`, while `StockJpaRepository` and `StockRecord` live in `inventory.internal`. Evaluate each change in `ordering`:
 
-| Thay đổi | Phân loại | Phán đoán với `verify()` |
+| Change | Classification | Assessment with `verify()` |
 | --- | --- | --- |
-| Tiêm `inventory.StockAvailability` | Dùng API công khai của module được phép | Hợp lệ theo ranh giới và danh sách phụ thuộc, nếu không có vi phạm khác. |
-| Tiêm `inventory.internal.StockJpaRepository` | Dùng trực tiếp repository nội bộ | Vi phạm đóng gói module. |
-| Khai báo tham số `inventory.internal.StockRecord` | Đưa entity nội bộ vào chữ ký | Vi phạm vì module khác tham chiếu kiểu không được xuất bản. |
-| Tiêm `payment.PaymentService` | Dùng API công khai nhưng sai module được phép | Vi phạm `allowedDependencies` của `ordering`. |
-| Chỉ thêm `import` thừa tới `StockJpaRepository` nhưng không sử dụng | Chưa có tham chiếu kiểu thực sự từ dòng `import` | Không kết luận có dependency chỉ dựa vào `import` thừa. |
-| `inventory.internal.JpaStockAvailability` gọi `inventory.internal.StockJpaRepository` | Phụ thuộc nội bộ trong cùng module | Không phải lỗi xuyên ranh giới **giữa** `ordering` và `inventory`. |
+| Inject `inventory.StockAvailability` | Uses public API of an allowed module | Valid under boundaries and dependency list, if no other violation occurs. |
+| Inject `inventory.internal.StockJpaRepository` | Direct use of internal repository | Violates module encapsulation. |
+| Declare parameter `inventory.internal.StockRecord` | Puts internal entity into signature | Violation because another module references an unpublished type. |
+| Inject `payment.PaymentService` | Uses public API, but disallowed module | Violates `ordering`'s `allowedDependencies`. |
+| Only add an unused `import` for `StockJpaRepository` without using it | No actual type reference from the `import` line | Do not conclude a dependency solely from an unused `import`. |
+| `inventory.internal.JpaStockAvailability` calls `inventory.internal.StockJpaRepository` | Internal dependency within the same module | Not a boundary-crossing error **between** `ordering` and `inventory`. |
 
-Các tình huống cho thấy có **ba phép hỏi riêng**:
+These scenarios show there are **three separate questions**:
 
-1. Lớp nguồn và lớp đích có thuộc hai application module khác nhau không?
-2. Nếu khác module, kiểu đích đã được xuất bản qua API mặc định hoặc named interface chưa?
-3. Quan hệ này có tuân thủ `allowedDependencies` và không góp phần tạo vòng phụ thuộc giữa module không?
+1. Do the source class and target class belong to two different application modules?
+2. If in different modules, has the target type been published via the default API or a named interface?
+3. Does this relationship comply with `allowedDependencies` and avoid contributing to a dependency cycle between modules?
 
-Không nên chỉ nhìn phần “module đích được phép” rồi bỏ qua phần “kiểu đích có là implementation detail hay không”.
+Do not look solely at "target module is allowed" and overlook "whether the target type is an implementation detail".
 
-## 10. Khi `verify()` thất bại, xử lý từ nguyên nhân gốc
+## 10. When `verify()` Fails, Fix from the Root Cause
 
-Một quy trình xử lý có thể áp dụng trong review hoặc khi CI đỏ:
+A workflow you can apply during code review or when CI turns red:
 
-1. **Đọc báo lỗi để tìm quan hệ:** xác định kiểu nguồn, kiểu đích và ranh giới package bị vượt.
-2. **Tìm vị trí tham chiếu tĩnh:** field, constructor, method signature, generic, annotation, kế thừa hoặc lệnh gọi cụ thể.
-3. **Kiểm tra chủ sở hữu nghiệp vụ:** kiểu đó là hợp đồng mà module tiêu thụ thật sự cần hay chỉ là một adapter/repository/entity?
-4. **Thiết kế lại điểm giao tiếp:** đưa một interface/DTO nghiệp vụ vào API đã xuất bản; giữ triển khai công nghệ trong module sở hữu.
-5. **Chạy lại `verify()`** để xác nhận ranh giới kiến trúc.
-6. **Chạy thêm kiểm thử hành vi phù hợp** để chắc chắn việc chuyển sang API mới không làm sai dữ liệu hoặc giao dịch.
+1. **Read the error report to find the relationship:** identify the source type, target type, and crossed package boundary.
+2. **Locate the static reference:** field, constructor, method signature, generic, annotation, inheritance, or specific call.
+3. **Check business ownership:** is that type a contract the consuming module genuinely needs, or just an adapter/repository/entity?
+4. **Redesign the interaction point:** place a business interface/DTO into the published API; keep the technical implementation in the owning module.
+5. **Re-run `verify()`** to confirm architectural boundaries.
+6. **Run appropriate behavioral tests** to ensure switching to the new API did not break data or transactions.
 
-Ví dụ, đổi constructor của `CheckoutService` từ `StockJpaRepository` sang `StockAvailability` chỉ xử lý **phụ thuộc kiến trúc**. Phải có test xác nhận `StockAvailability` thực sự trả về kết quả tồn kho đúng và nghiệp vụ checkout xử lý trường hợp hết hàng đúng cách.
+For example, changing `CheckoutService`'s constructor from `StockJpaRepository` to `StockAvailability` only fixes the **architectural dependency**. There must be tests confirming that `StockAvailability` actually returns the right stock result and that checkout logic handles out-of-stock cases properly.
 
-Tránh sửa lỗi bằng cách thêm bừa `allowedDependencies`, chuyển implementation lên package gốc hoặc công bố toàn bộ package nội bộ. Những cách này có thể làm mất hiệu lực bảo vệ của các ranh giới.
+Avoid fixing errors by carelessly adding `allowedDependencies`, moving implementations to the root package, or publishing an entire internal package. These workarounds can neutralize the protection of boundaries.
 
-## 11. Kết hợp kiểm tra kiến trúc với test module, event và dữ liệu
+## 11. Combining Architecture Verification with Module, Event, and Data Tests
 
-`ApplicationModules.verify()` phát hiện các phụ thuộc tĩnh mà hệ thống phân tích được. Nó không trực tiếp kiểm chứng nghiệp vụ chạy đúng trong mọi môi trường.
+`ApplicationModules.verify()` detects static dependencies that the system can analyze. It does not directly verify that business logic works correctly in every environment.
 
-| Lớp kiểm thử | Kiểm tra câu hỏi nào? | Công cụ/cách tiếp cận |
+| Testing layer | Which question does it check? | Tools / approach |
 | --- | --- | --- |
-| Kiến trúc module | Module khác có truy cập implementation detail, tạo vòng hoặc vượt luật phụ thuộc không? | `ApplicationModules.of(...).verify()` |
-| Hành vi module | Các bean, điều kiện nghiệp vụ và tương tác trong phạm vi module có đúng không? | `@ApplicationModuleTest` và unit test |
-| Sự kiện | Có phát và xử lý đúng event trong kịch bản nghiệp vụ không? | Kiểm thử sự kiện/kịch bản Spring Modulith |
-| Cơ sở dữ liệu | Mapping JPA, repository, transaction, ràng buộc dữ liệu có đúng không? | Integration test với database phù hợp |
-| Tích hợp | HTTP client, broker và các service ngoài có phối hợp đúng không? | Contract/integration test; Testcontainers khi phù hợp |
+| Module architecture | Does another module access implementation details, create cycles, or exceed dependency rules? | `ApplicationModules.of(...).verify()` |
+| Module behavior | Do beans, business conditions, and interactions within module scope work properly? | `@ApplicationModuleTest` and unit tests |
+| Events | Are events published and handled properly in business scenarios? | Spring Modulith event/scenario testing |
+| Database | Are JPA mappings, repositories, transactions, and data constraints correct? | Integration tests with an appropriate database |
+| Integration | Do HTTP clients, brokers, and external services coordinate properly? | Contract/integration tests; Testcontainers when appropriate |
 
-Một số dạng coupling không nhất thiết hiện thành quan hệ kiểu Java từ module nguồn sang module đích:
+Some forms of coupling do not necessarily appear as Java type relationships from a source module to a target module:
 
-- Gọi bằng URL HTTP hoặc tên topic nằm trong chuỗi cấu hình.
-- Reflection để tải class bằng tên chuỗi.
-- Hai module cùng truy vấn hoặc cập nhật trực tiếp một bảng dữ liệu.
-- Giao tiếp bất đồng bộ qua broker mà chỉ chia sẻ định dạng message ngoài mã Java.
+- Calling via HTTP URLs or topic names stored in configuration strings.
+- Reflection to load classes by string name.
+- Two modules directly querying or updating the same database table.
+- Asynchronous communication via a broker sharing only a message format outside Java code.
 
-Đối với các dạng này, cần **quy ước sở hữu tài nguyên, review thiết kế và kiểm thử tích hợp**, ngoài `verify()`.
+For these forms, **resource ownership conventions, design reviews, and integration tests** are needed in addition to `verify()`.
 
-## 12. Dùng `verify()` làm quality gate trong CI
+## 12. Using `verify()` as a Quality Gate in CI
 
-Đặt `ModuleArchitectureTests` trong test source và chạy qua build tool thông thường:
+Place `ModuleArchitectureTests` in test sources and run it through the standard build tool:
 
 ```bash
-# Dự án Maven có wrapper
+# Maven project with wrapper
 ./mvnw test
 
-# Hoặc dự án Gradle có wrapper
+# Or Gradle project with wrapper
 ./gradlew test
 ```
 
-Trên CI, bảo đảm job test này chạy khi có pull request và được thiết lập thành **required check** trước khi hợp nhất vào nhánh được bảo vệ:
+On CI, ensure this test job runs on pull requests and is configured as a **required check** before merging into a protected branch:
 
 ```mermaid
 flowchart LR
-    PR["Pull request"] --> CI["CI chạy test"]
+    PR["Pull request"] --> CI["CI runs tests"]
     CI --> V["ModuleArchitectureTests: verify()"]
-    V -->|"Fail: phụ thuộc vào nội bộ"| BLOCK["Chặn merge"]
+    V -->|"Fail: depends on internal"| BLOCK["Block merge"]
     V -->|"Pass"| TESTS["Module / event / DB / integration tests"]
-    TESTS -->|"Pass"| READY["Đủ điều kiện merge"]
+    TESTS -->|"Pass"| READY["Eligible to merge"]
     TESTS -->|"Fail"| BLOCK
 ```
 
-Một thay đổi mới tiêm `StockJpaRepository` từ `ordering` sẽ khiến phép kiểm tra kiến trúc thất bại. Nhờ đó, lỗi ghép chặt vào implementation detail được phát hiện ngay ở pull request, trước khi lan vào nhánh chính.
+A new change injecting `StockJpaRepository` from `ordering` will make the architecture check fail. As a result, tight coupling to implementation details is caught right on the pull request, before spreading into the main branch.
 
-Việc không cần khởi động toàn bộ database để kiểm tra cấu trúc giúp `verify()` phù hợp với vòng phản hồi nhanh. Tuy nhiên, CI chỉ chặn hồi quy **hành vi** khi các bài test hành vi/tích hợp tương ứng cũng được chạy và bắt buộc đạt.
+Not needing to boot a full database to check structure makes `verify()` well-suited for fast feedback loops. However, CI only blocks **behavioral** regressions when corresponding behavioral/integration tests are also executed and required to pass.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** Vì sao một `public interface StockJpaRepository` vẫn có thể là implementation detail?
+**Question 1.** Why can a `public interface StockJpaRepository` still be an implementation detail?
 
-Vì `public` là quyền truy cập Java; `StockJpaRepository` thuộc package con chưa được xuất bản của application module `inventory`. Spring Modulith có quy tắc đóng gói module độc lập với Java visibility.
+Because `public` is Java access visibility; `StockJpaRepository` belongs to an unpublished subpackage of the `inventory` application module. Spring Modulith enforces module encapsulation independently of Java visibility.
 
-**Câu 2.** Nếu `ordering` có `allowedDependencies = "inventory"`, nó có được tiêm `inventory.internal.StockJpaRepository` không?
+**Question 2.** If `ordering` has `allowedDependencies = "inventory"`, may it inject `inventory.internal.StockJpaRepository`?
 
-Không. Danh sách được phép phụ thuộc kiểm soát **module đích**; kiểu ở package nội bộ chưa được công khai vẫn bị chặn.
+No. The allowed dependencies list controls **target modules**; types in unpublished internal packages remain blocked.
 
-**Câu 3.** Nếu interface `InventoryQueries` tại package gốc trả về `inventory.internal.StockRecord`, `verify()` sẽ luôn thất bại ngay khi interface được tạo chứ?
+**Question 3.** If the `InventoryQueries` interface in the root package returns `inventory.internal.StockRecord`, will `verify()` always fail as soon as the interface is created?
 
-Không thể khẳng định như vậy. Tham chiếu nội bộ *bên trong cùng module* chưa tự tạo vi phạm liên module. Khi module khác thực sự dùng kiểu nội bộ và hình thành phụ thuộc tĩnh được nhận diện, vi phạm có thể bị phát hiện. Dù chưa có lỗi, việc lộ entity trong hợp đồng công khai vẫn là dấu hiệu thiết kế cần sửa.
+That cannot be assumed outright. An internal reference *within the same module* does not by itself constitute an inter-module violation. When another module actually uses the internal type and forms a detected static dependency, a violation may be flagged. Even before an error occurs, exposing an entity in a public contract is a design smell that should be fixed.
 
-**Câu 4.** Thay constructor từ `StockJpaRepository` sang `StockAvailability` đã đủ để khẳng định checkout đúng trong mọi trường hợp?
+**Question 4.** Is changing the constructor from `StockJpaRepository` to `StockAvailability` enough to prove checkout is correct in all cases?
 
-Chưa. `verify()` chỉ xác nhận ranh giới kiến trúc; cần unit/module test và kiểm thử dữ liệu/tích hợp cho logic tồn kho, transaction và các luồng nghiệp vụ liên quan.
+Not yet. `verify()` only confirms architectural boundaries; unit/module tests and data/integration tests are still needed for inventory logic, transactions, and related business flows.
 
-**Ghi nhớ:** Để phát hiện dependency xuyên qua implementation detail, hãy truy từ **kiểu nguồn → kiểu đích → package/module sở hữu → API được xuất bản**. `ApplicationModules.verify()` phát hiện những tham chiếu trái ranh giới này, còn `@ApplicationModuleTest`, test sự kiện, cơ sở dữ liệu và tích hợp giúp kiểm chứng hành vi sau khi sửa. Đưa cả hai nhóm kiểm tra vào CI để bảo vệ thiết kế và ngăn hồi quy.
+**Takeaway:** To detect dependencies through implementation details, trace from **source type → target type → owning package/module → published API**. `ApplicationModules.verify()` catches these boundary-violating references, while `@ApplicationModuleTest`, event testing, database testing, and integration testing verify behavior after the fix. Put both layers of verification into CI to protect the design and prevent regressions.

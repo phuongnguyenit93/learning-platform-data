@@ -1,42 +1,42 @@
-# Phân biệt không có kết quả với lỗi kết nối kho vector
+# Distinguishing No Results from Vector Store Connection Errors
 
-## Vì sao phải phân biệt hai trạng thái?
+## Why Must These Two States Be Distinguished?
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), bước truy xuất vector có thể trả về một danh sách tài liệu rỗng hoặc không thể hoàn thành vì kho vector gặp sự cố. Hai tình huống này có ý nghĩa vận hành khác nhau và cần được xử lý khác nhau.
+In a Retrieval-Augmented Generation (RAG) application, the vector retrieval step can either return an empty document list or fail to complete because the vector store is experiencing an outage. These two situations have different operational meanings and require different handling.
 
-- **Không có kết quả** nghĩa là truy vấn đã được thực hiện thành công, nhưng không có tài liệu nào thỏa điều kiện tìm kiếm.
-- **Lỗi kết nối kho vector** nghĩa là ứng dụng không xác nhận được kết quả truy vấn vì không thể liên lạc với kho dữ liệu hoặc dịch vụ không hoàn thành thao tác.
+- **No results** means the query executed successfully, yet no documents matched the search criteria.
+- **Vector store connection error** means the application could not verify query results because it could not reach the data store or the service failed to complete the operation.
 
-Nếu coi lỗi kết nối như một kết quả rỗng, ứng dụng có thể trả lời người dùng rằng “không tìm thấy tài liệu” trong khi thực tế hệ thống chưa tìm kiếm được. Điều này che giấu sự cố, làm sai số liệu chất lượng retrieval và khiến người vận hành khó phát hiện dữ liệu đang không được phục vụ.
+If a connection error is treated as an empty result, the application may tell the user “no documents found” when in reality the system never searched. That hides outages, skews retrieval quality metrics, and makes it hard for operators to detect that data is unserviced.
 
-Ngược lại, nếu coi một kết quả rỗng hợp lệ là lỗi hạ tầng, ứng dụng có thể trả mã lỗi không cần thiết, kích hoạt retry và làm tăng tải. RAG cần giữ sự khác biệt này từ tầng truy xuất đến response API, logging, metrics và giao diện.
+Conversely, if a valid empty result is treated as an infrastructure failure, the application may return unnecessary error codes, trigger retries, and amplify load. RAG must preserve this distinction from the retrieval layer through the API response, logging, metrics, and UI.
 
-Trong module **SPRING_AI_RAG**, Spring AI cung cấp abstraction `VectorStore` để tìm kiếm tài liệu, nhưng ứng dụng vẫn cần định nghĩa cách diễn giải kết quả và phân loại lỗi phù hợp với backend đang dùng.
+In the **SPRING_AI_RAG** module, Spring AI provides the `VectorStore` abstraction for searching documents, yet applications still need to define how results are interpreted and how errors are classified for the backend in use.
 
-## Hai trạng thái ở tầng truy xuất
+## Two States at the Retrieval Layer
 
-Một truy vấn có thể đi qua các bước:
+A query passes through these steps:
 
-1. Tạo `SearchRequest` với câu hỏi, số kết quả tối đa, ngưỡng tương đồng và bộ lọc metadata nếu cần.
-2. Gửi truy vấn đến `VectorStore`.
-3. Kho vector thực hiện tìm kiếm và trả về các `Document` phù hợp.
-4. Ứng dụng quyết định có bằng chứng đủ dùng hay không, sau đó chuyển kết quả cho pipeline RAG.
+1. Construct a `SearchRequest` with the question, maximum result count, similarity threshold, and metadata filters if needed.
+2. Send the query to `VectorStore`.
+3. The vector store runs the search and returns matching `Document` items.
+4. The application decides whether sufficient evidence exists, then passes the results into the RAG pipeline.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận câu hỏi] --> B[Tạo SearchRequest]
-    B --> C[Gọi VectorStore]
-    C --> D{Truy vấn hoàn tất?}
-    D -->|Có| E{Có Document phù hợp?}
-    D -->|Không| F[Phân loại lỗi hạ tầng]
-    E -->|Có| G[Trả kết quả truy xuất]
-    E -->|Không| H[No results]
-    F --> I[Unavailable hoặc lỗi khác]
+    A[Receive question] --> B[Create SearchRequest]
+    B --> C[Call VectorStore]
+    C --> D{Query completed?}
+    D -->|Yes| E{Matching Documents found?}
+    D -->|No| F[Classify infrastructure error]
+    E -->|Yes| G[Return retrieval results]
+    E -->|No| H[No results]
+    F --> I[Unavailable or other error]
 ~~~
 
-Điểm phân nhánh quan trọng nằm ở việc thao tác truy xuất có hoàn tất hay không. Danh sách rỗng sau một truy vấn thành công là dữ liệu nghiệp vụ. Exception hoặc timeout cho biết thao tác không hoàn tất và cần xử lý theo loại lỗi.
+The critical branch point is whether the retrieval operation completed. An empty list after a successful query is business data. An exception or timeout indicates the operation did not finish and must be handled according to error type.
 
-Với Spring AI, cách gọi phổ biến là:
+With Spring AI, the standard invocation is:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -48,44 +48,44 @@ SearchRequest request = SearchRequest.builder()
 List<Document> documents = vectorStore.similaritySearch(request);
 ~~~
 
-Nếu lời gọi hoàn tất và trả về danh sách rỗng, ứng dụng có thể kết luận truy vấn hiện tại không tìm được tài liệu phù hợp. Nếu lời gọi ném exception, ứng dụng cần xác định đó là lỗi kết nối, timeout, xác thực, cấu hình, truy vấn không hợp lệ hay lỗi khác. Tên exception và cách ném lỗi phụ thuộc adapter của từng vector store; không nên giả định mọi backend dùng chung một loại exception.
+If the call completes and returns an empty list, the application can conclude the current query found no matching documents. If the call throws an exception, the application needs to determine whether it is a connection error, timeout, authentication failure, misconfiguration, invalid query, or other fault. Exception names and throwing behavior depend on each vector store adapter; never assume every backend throws the same exception type.
 
-## Vì sao truy vấn thành công vẫn có thể không có kết quả?
+## Why Can a Successful Query Still Return No Results?
 
-Danh sách rỗng không nhất thiết có nghĩa kho dữ liệu chưa được nạp tài liệu. Có nhiều nguyên nhân hợp lệ:
+An empty list does not necessarily mean the store has no documents ingested. Several legitimate causes exist:
 
-- **Kho chưa có dữ liệu:** chưa ingest tài liệu, index mới được tạo hoặc dữ liệu đã bị xóa.
-- **Không có nội dung liên quan:** câu hỏi nằm ngoài phạm vi tài liệu được lập chỉ mục.
-- **Ngưỡng tương đồng quá cao:** có kết quả gần về ngữ nghĩa nhưng tất cả đều bị loại vì điểm tương đồng thấp hơn ngưỡng.
-- **Bộ lọc metadata quá hẹp:** điều kiện tenant, phiên bản, loại tài liệu hoặc trạng thái khiến không còn tài liệu nào phù hợp.
-- **Câu hỏi chưa rõ:** truy vấn thiếu thuật ngữ hoặc ngữ cảnh, khiến hệ thống không tìm thấy đoạn phù hợp.
-- **Chunking hoặc embedding chưa tốt:** nội dung có trong kho nhưng cách chia đoạn hay biểu diễn vector không giúp truy vấn tìm thấy.
+- **Empty store:** documents have not been ingested yet, a new index was just created, or data was deleted.
+- **No relevant content:** the question lies outside the scope of indexed documents.
+- **Similarity threshold too high:** semantically close candidates existed, but all were dropped because their similarity fell below the threshold.
+- **Metadata filter too narrow:** tenant, version, document type, or status constraints left zero matching documents.
+- **Unclear question:** the query lacks key terms or context, preventing the system from matching relevant passages.
+- **Suboptimal chunking or embeddings:** content exists in the store, yet chunk boundaries or vector representations fail to match the query.
 
-Vì vậy, “không có kết quả” chỉ mô tả kết quả của truy vấn với cấu hình hiện tại. Nó không tự chứng minh dữ liệu không tồn tại trong toàn bộ hệ thống.
+Thus, “no results” merely describes the outcome of a query under the current configuration. It does not prove data is absent across the entire system.
 
-Ví dụ, kho tri thức có tài liệu “Quản lý vòng đời API key”, nhưng người dùng hỏi “Làm thế nào thu hồi quyền truy cập của nhân viên đã nghỉ việc?”. Nếu embedding hoặc cách diễn đạt không kết nối được hai khái niệm, truy vấn có thể không trả kết quả. Đây là vấn đề chất lượng retrieval cần đo và cải thiện, không phải lỗi kết nối.
+For example, the knowledge base contains “API Key Lifecycle Management,” while a user asks “How do I revoke access for an offboarded employee?”. If the embeddings or phrasing fail to bridge those concepts, the query may return no results. That is a retrieval quality issue to measure and improve, not a connection failure.
 
-## Nhận diện lỗi kết nối và lỗi hạ tầng
+## Identifying Connection and Infrastructure Errors
 
-Một truy vấn không hoàn tất có thể do nhiều nhóm nguyên nhân. Cần phân loại đủ chi tiết để chọn cách xử lý phù hợp.
+An incomplete query can stem from several categories of causes. Classify them in enough detail to choose the right response.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling Direction |
 |---|---|---|
-| Mất kết nối | DNS không phân giải, connection refused, socket reset | Kiểm tra mạng, DNS, endpoint và trạng thái dịch vụ |
-| Timeout | Kết nối hoặc truy vấn vượt thời gian cho phép | Kiểm tra tải, timeout, truy vấn và năng lực backend |
-| Xác thực | Credential hết hạn, sai API key hoặc mật khẩu | Kiểm tra secret, quyền và vòng đời credential |
-| Phân quyền | Tài khoản không có quyền đọc collection/schema | Sửa quyền tối thiểu cho service account |
-| Cấu hình | Sai tên index, dimension hoặc metric | Đối chiếu cấu hình ứng dụng và schema kho vector |
-| Truy vấn không hợp lệ | Filter expression sai cú pháp hoặc kiểu metadata không hỗ trợ | Kiểm tra request và khả năng của adapter |
-| Tài nguyên | Hết connection pool, quá tải hoặc giới hạn quota | Điều chỉnh pool, tải, quota và cơ chế backpressure |
+| Connection lost | Unresolved DNS, connection refused, socket reset | Check network, DNS, endpoint, and service health |
+| Timeout | Connection or query exceeded allowed time | Check load, timeouts, query complexity, and backend capacity |
+| Authentication | Expired credentials, wrong API key, or password | Check secrets, permissions, and credential rotation |
+| Authorization | Account lacks read access to collection/schema | Fix least-privilege permissions for service account |
+| Configuration | Wrong index name, dimension, or metric | Cross-check app config against vector store schema |
+| Invalid query | Malformed filter expression or unsupported metadata type | Validate request and adapter capabilities |
+| Resource exhaustion | Exhausted connection pool, overload, or quota limit | Tune pool, load, quotas, and backpressure controls |
 
-Không phải mọi exception đều có thể được khắc phục bằng retry. Ví dụ, credential sai hoặc dimension không khớp sẽ tiếp tục thất bại nếu gửi lại cùng request. Chỉ retry các lỗi được xác định là tạm thời, chẳng hạn một số timeout hoặc lỗi mạng, và phải giới hạn số lần thử cùng tổng thời gian chờ.
+Not every exception can be resolved by retrying. For instance, invalid credentials or dimension mismatches will keep failing if the same request is resent. Retry only errors known to be transient, such as certain timeouts or network glitches, and bound both attempt count and total wait time.
 
-## Chuẩn hóa lỗi ở ranh giới adapter
+## Normalizing Errors at the Adapter Boundary
 
-Các vector store có thể dùng giao thức và thư viện client khác nhau. Một adapter có thể ném exception của JDBC, HTTP client hoặc SDK riêng. Tầng nghiệp vụ không nên phải biết mọi loại exception của từng nhà cung cấp.
+Vector stores use different protocols and client libraries. An adapter might throw exceptions from JDBC, an HTTP client, or a vendor SDK. Business logic should not have to know every provider's exception types.
 
-Có thể chuẩn hóa các lỗi kết nối đã nhận diện thành exception riêng của ứng dụng, ví dụ `VectorStoreUnavailableException`. Adapter chỉ chuyển đổi các lỗi hạ tầng đã xác định; lỗi lập trình, dữ liệu sai hoặc truy vấn không hợp lệ vẫn cần được xử lý theo loại riêng.
+You can normalize recognized connection errors into an application-specific exception, such as `VectorStoreUnavailableException`. The adapter translates only identified infrastructure faults; programming bugs, bad data, or invalid queries should still propagate as their own categories.
 
 ~~~java
 public class VectorStoreUnavailableException extends RuntimeException {
@@ -96,28 +96,28 @@ public class VectorStoreUnavailableException extends RuntimeException {
 }
 ~~~
 
-Ở adapter, ý tưởng xử lý là:
+Inside the adapter, the handling pattern is:
 
 ~~~java
 try {
     return vectorStoreClient.search(query);
 } catch (KnownConnectionException | KnownTimeoutException ex) {
     throw new VectorStoreUnavailableException(
-            "Không thể truy cập kho vector",
+            "Unable to reach vector store",
             ex
     );
 }
 ~~~
 
-`KnownConnectionException` và `KnownTimeoutException` là tên minh họa cho exception của client cụ thể, không phải lớp chung của Spring AI. Hãy thay bằng loại exception thực tế của backend và chỉ chuyển đổi các lỗi thực sự biểu thị dịch vụ không sẵn sàng.
+`KnownConnectionException` and `KnownTimeoutException` are illustrative placeholders for specific client exceptions, not standard Spring AI classes. Replace them with your backend's actual exception types and translate only faults that genuinely indicate service unavailability.
 
-Không nên bắt mọi exception rồi chuyển thành `VectorStoreUnavailableException`. Ví dụ, lỗi filter expression hoặc lỗi mapping metadata có thể là lỗi request hay cấu hình; che chúng thành lỗi kết nối sẽ làm chẩn đoán sai nguyên nhân.
+Never catch every exception and wrap it into `VectorStoreUnavailableException`. For example, a filter expression syntax error or metadata mapping error may indicate a bad request or configuration; masking it as a connection error misleads root-cause diagnosis.
 
-## Biểu diễn kết quả truy xuất rõ ràng
+## Representing Retrieval Outcomes Explicitly
 
-Tầng ứng dụng có thể biểu diễn ba kết quả chính: tìm thấy tài liệu, truy vấn thành công nhưng không có tài liệu, và kho vector không sẵn sàng.
+The application layer can represent three primary outcomes: documents found, query succeeded with no matches, and vector store unavailable.
 
-Ví dụ dưới đây dùng sealed interface và record của Java 17 trở lên:
+The example below uses a Java 17+ sealed interface and records:
 
 ~~~java
 import java.util.List;
@@ -140,9 +140,9 @@ public record StoreUnavailable(String incidentId)
 }
 ~~~
 
-Các khai báo `public` này có thể được đặt trong những file Java riêng cùng package. Các đoạn mã dưới đây minh họa phần service sử dụng những kiểu kết quả đó.
+These `public` declarations can live in separate Java files within the same package. The snippets below show a service using those outcome types.
 
-Service thực hiện truy xuất:
+Retrieval service:
 
 ~~~java
 import java.util.List;
@@ -175,7 +175,7 @@ public class RetrievalService {
             return new Retrieved(List.copyOf(documents));
         } catch (VectorStoreUnavailableException ex) {
             String incidentId = createIncidentId();
-            // Ghi log incidentId và exception ở nơi có kiểm soát.
+            // Log incidentId and exception in a controlled location.
             return new StoreUnavailable(incidentId);
         }
     }
@@ -186,125 +186,125 @@ public class RetrievalService {
 }
 ~~~
 
-Ví dụ này giả định adapter đã chuyển các lỗi kết nối và timeout đã nhận diện thành `VectorStoreUnavailableException`. Các lỗi khác được phép truyền lên tầng xử lý lỗi chung để không bị hiểu nhầm là kho vector mất kết nối. Trong mã production, nên dùng logger và cơ chế incident ID thống nhất của ứng dụng thay cho việc chỉ tạo UUID tại chỗ.
+This example assumes the adapter has already translated recognized connection and timeout errors into `VectorStoreUnavailableException`. Other exceptions propagate to global error handling so they are not mistaken for a vector store outage. In production code, use your application's standard logger and incident ID generator rather than merely generating an inline UUID.
 
-Nếu API của adapter đảm bảo trả về danh sách không null, chỉ cần kiểm tra `isEmpty()`. Nếu một adapter tùy chỉnh vi phạm hợp đồng và trả null, đó là lỗi triển khai cần được phát hiện, không nên âm thầm coi là “không có kết quả”.
+If the adapter contract guarantees a non-null list, checking `isEmpty()` suffices. If a custom adapter violates that contract and returns null, that is an implementation bug to catch, not something to silently treat as “no results.”
 
-## Trả response API đúng với trạng thái
+## Returning API Responses Matching the State
 
-API cần cho client biết truy vấn đã hoàn tất hay chưa. Một hợp đồng response đơn giản có thể như sau:
+The API must inform clients whether the query completed. A simple response contract might look like:
 
-| Tình huống | HTTP status gợi ý | Ý nghĩa |
+| Situation | Suggested HTTP Status | Meaning |
 |---|---:|---|
-| Có tài liệu | 200 | Truy vấn thành công, có kết quả |
-| Không có tài liệu phù hợp | 200 | Truy vấn thành công, danh sách kết quả rỗng |
-| Kho vector tạm thời không sẵn sàng | 503 | Server không thể hoàn thành truy vấn do dependency không khả dụng |
-| Request sai hoặc filter không hợp lệ | 400 | Client cần sửa dữ liệu đầu vào |
-| Lỗi ngoài dự kiến | 500 | Lỗi server cần điều tra |
+| Documents found | 200 | Query succeeded with results |
+| No matching documents | 200 | Query succeeded with an empty result list |
+| Vector store temporarily unavailable | 503 | Server could not complete query due to unavailable dependency |
+| Bad request or invalid filter | 400 | Client must fix input parameters |
+| Unexpected error | 500 | Server bug requiring investigation |
 
-Một response không có kết quả có thể có cấu trúc:
+A no-results response can have this structure:
 
 ~~~json
 {
   "status": "NO_RESULTS",
   "results": [],
-  "message": "Không tìm thấy tài liệu phù hợp với truy vấn."
+  "message": "No documents matching the query were found."
 }
 ~~~
 
-Khi kho vector không sẵn sàng, response có thể là:
+When the vector store is unavailable, the response can be:
 
 ~~~json
 {
   "status": "RETRIEVAL_UNAVAILABLE",
-  "message": "Dịch vụ truy xuất hiện chưa khả dụng.",
+  "message": "The retrieval service is currently unavailable.",
   "incidentId": "a8f7d2c1-..."
 }
 ~~~
 
-Đây là hợp đồng API minh họa do ứng dụng định nghĩa. Với lỗi tạm thời, HTTP 503 có thể đi kèm header `Retry-After` nếu hệ thống biết thời điểm có thể thử lại. Không trả chi tiết exception, hostname nội bộ, credential hoặc câu lệnh truy vấn của backend cho người dùng cuối.
+This is an illustrative application-defined API contract. For transient outages, HTTP 503 can include a `Retry-After` header if the system knows when to retry. Never return raw exception details, internal hostnames, credentials, or backend query statements to end users.
 
-Với một API chat RAG, trạng thái không có kết quả có thể được xử lý bằng câu trả lời rõ ràng rằng kho tri thức hiện không có bằng chứng phù hợp. Khi vector store mất kết nối, ứng dụng cần thông báo dịch vụ truy xuất đang gặp sự cố hoặc áp dụng chế độ suy giảm đã được thiết kế. Không nên trả lời như thể đã tìm kiếm thành công.
+In a RAG chat API, a no-results state can be handled with a clear answer stating the knowledge base currently lacks suitable evidence. When the vector store disconnects, the application must inform the user that retrieval is degraded or apply a designed degraded mode. Never answer as though retrieval succeeded.
 
-## Xử lý ở tầng hội thoại RAG
+## Handling at the RAG Conversation Layer
 
-Khi truy xuất trả về `NoMatches`, ứng dụng có thể:
+When retrieval returns `NoMatches`, the application can:
 
-- Hỏi người dùng làm rõ câu hỏi hoặc thuật ngữ.
-- Thông báo chưa tìm thấy tài liệu phù hợp trong phạm vi kho tri thức.
-- Gợi ý nguồn hoặc phạm vi tài liệu được hỗ trợ.
-- Thử một chiến lược truy vấn khác nếu có cơ sở, ví dụ query rewriting hoặc hybrid search.
-- Cho phép mô hình trả lời phần kiến thức nền chỉ khi chính sách sản phẩm cho phép và phải nói rõ không có bằng chứng từ kho dữ liệu.
+- Ask the user to clarify the question or terminology.
+- Inform the user that no matching documents were found within the knowledge base scope.
+- Suggest supported document sources or scopes.
+- Try another query strategy if justified, such as query rewriting or hybrid search.
+- Let the model answer from general knowledge only if product policy allows and explicitly disclose the absence of repository evidence.
 
-Khi truy xuất trả về `StoreUnavailable`, không nên gọi mô hình với ngữ cảnh rỗng rồi để nó tự suy đoán như thể RAG đã hoạt động. Có thể trả lỗi tạm thời, chuyển sang một nguồn dự phòng đã được phê duyệt hoặc cho phép chế độ trả lời không dùng RAG với nhãn rõ ràng. Quyết định này phụ thuộc mức độ quan trọng của dữ liệu và rủi ro của câu trả lời.
+When retrieval returns `StoreUnavailable`, never call the model with empty context and let it guess as if RAG were active. You can return a transient error, fall back to an approved backup source, or allow a clearly labeled non-RAG answer mode. This decision depends on data criticality and answer risk.
 
-Với thông tin quan trọng như chính sách nội bộ, quy trình bảo mật hoặc dữ liệu vận hành, chế độ dự phòng không có bằng chứng có thể không được phép. Hệ thống cần fail closed đối với các câu trả lời bắt buộc phải dựa trên tài liệu được truy xuất.
+For sensitive information like internal policies, security procedures, or operational data, an ungrounded fallback mode may be disallowed. The system must fail closed for answers that strictly require retrieved documents.
 
-## Retry, timeout và circuit breaker
+## Retries, Timeouts, and Circuit Breakers
 
-Một số lỗi kết nối có tính tạm thời. Retry có thể giúp vượt qua gián đoạn ngắn, nhưng retry không đúng cách sẽ nhân tải lên dịch vụ đang quá tải.
+Some connection errors are transient. Retries can ride out brief blips, yet poorly configured retries multiply load on an overloaded service.
 
-Một chính sách retry cần xác định:
+A retry policy should define:
 
-- Chỉ retry nhóm lỗi tạm thời đã nhận diện.
-- Giới hạn số lần thử và tổng thời gian chờ.
-- Dùng exponential backoff và jitter để tránh nhiều request thử lại cùng lúc.
-- Đặt timeout cho kết nối và truy vấn; tổng thời gian retry phải nằm trong ngân sách độ trễ của request.
-- Không retry kết quả rỗng vì đó là kết quả nghiệp vụ hợp lệ.
-- Không retry lỗi xác thực, phân quyền hoặc cấu hình cho đến khi nguyên nhân được sửa.
+- Retry only identified transient error categories.
+- Cap attempt count and total wait time.
+- Use exponential backoff and jitter to avoid synchronized retry storms.
+- Set timeouts on both connections and queries; total retry duration must fit inside the request latency budget.
+- Never retry empty results, as they are valid business outcomes.
+- Never retry authentication, authorization, or configuration errors until the root cause is fixed.
 
-Circuit breaker có thể tạm ngừng gửi request đến dependency liên tục thất bại, cho phép hệ thống phục hồi và tránh tiêu thụ tài nguyên cho các request chắc chắn thất bại. Khi circuit mở, ứng dụng phải phân loại kết quả là dependency unavailable, không phải no results. Khi chuyển sang trạng thái half-open, chỉ một lượng request giới hạn được dùng để kiểm tra khả năng phục hồi.
+A circuit breaker can pause requests to a persistently failing dependency, letting the system recover and avoiding wasting resources on requests doomed to fail. When the circuit is open, the application must classify outcomes as dependency unavailable, not no results. In half-open state, use only a limited probe volume to test recovery.
 
-## Health check và readiness
+## Health Checks and Readiness
 
-Health check giúp quan sát tình trạng dịch vụ nhưng cần chọn đúng mục tiêu:
+Health checks provide visibility into service status, provided the right targets are chosen:
 
-- **Liveness:** kiểm tra tiến trình ứng dụng còn hoạt động. Không nên để một lỗi kết nối vector store ngắn hạn khiến orchestrator liên tục khởi động lại ứng dụng nếu bản thân tiến trình vẫn khỏe.
-- **Readiness:** xác định instance có thể nhận loại traffic mà nó cam kết phục vụ hay không. Nếu mọi request cần vector store, dependency không sẵn sàng có thể khiến instance không ready. Nếu hệ thống có chế độ suy giảm được chấp thuận, chính sách readiness có thể khác.
-- **Dependency health:** theo dõi kết nối và trạng thái vector store riêng để phát hiện sự cố mà không đồng nhất nó với trạng thái của toàn bộ ứng dụng.
+- **Liveness:** verifies the application process is running. Do not let a brief vector store connection blip cause the orchestrator to repeatedly restart an otherwise healthy process.
+- **Readiness:** determines whether an instance can accept the traffic it promises to serve. If every request requires the vector store, an unavailable dependency may mark the instance unready. If the system has an approved degraded mode, readiness policy may differ.
+- **Dependency health:** monitor vector store connectivity and health separately to detect incidents without conflating them with whole-app status.
 
-Không nên gọi một truy vấn embedding hoặc chat tốn phí trong mỗi lần health check nếu có cách kiểm tra nhẹ hơn. Kiểm tra kết nối cần có timeout, tần suất hợp lý và tránh tạo tải đáng kể lên kho vector. Health check thành công cũng không chứng minh truy vấn nghiệp vụ luôn có kết quả; nó chỉ cho biết một phép kiểm tra cụ thể đã hoàn tất.
+Avoid running costly embedding or chat queries on every health check if a lighter probe exists. Connection checks need tight timeouts, sensible frequency, and negligible load on the vector store. A passing health check also does not prove business queries will find results; it only confirms a specific probe succeeded.
 
-## Metrics và log để chẩn đoán
+## Metrics and Logs for Diagnostics
 
-Cần đo riêng kết quả nghiệp vụ và lỗi hạ tầng. Các metric hữu ích gồm:
+Measure business outcomes and infrastructure faults separately. Useful metrics include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `retrieval_requests_total` | Tổng số truy vấn retrieval |
-| `retrieval_completed_total` | Số truy vấn hoàn tất, gồm cả truy vấn có kết quả và không có kết quả |
-| `retrieval_no_results_total` | Số truy vấn hoàn tất nhưng không có kết quả |
-| `retrieval_errors_total` | Số truy vấn thất bại, phân loại theo nhóm lỗi |
-| `vector_store_latency` | Độ trễ của thao tác truy xuất |
-| `vector_store_timeouts_total` | Số lần timeout |
-| `vector_store_connection_failures_total` | Số lỗi kết nối |
-| `retrieval_result_count` | Phân bố số Document trả về |
-| `retrieval_retry_total` | Số lần retry |
+| `retrieval_requests_total` | Total retrieval requests |
+| `retrieval_completed_total` | Queries that completed, including both matched and unmatched |
+| `retrieval_no_results_total` | Queries that completed with zero results |
+| `retrieval_errors_total` | Failed queries, categorized by error class |
+| `vector_store_latency` | Latency of retrieval operations |
+| `vector_store_timeouts_total` | Timeout count |
+| `vector_store_connection_failures_total` | Connection failure count |
+| `retrieval_result_count` | Distribution of returned Document counts |
+| `retrieval_retry_total` | Retry count |
 
-Có thể theo dõi tỷ lệ không kết quả:
+You can track the no-results rate:
 
 `No-results rate = retrieval_no_results_total / retrieval_completed_total`
 
-Mẫu số chỉ gồm những truy vấn đã hoàn tất, vì vậy lỗi kết nối và timeout không bị tính nhầm thành truy vấn không có kết quả. Tỷ lệ này cần được xem cùng tỷ lệ lỗi. Nếu no-results rate tăng trong khi lỗi kết nối thấp, có thể dữ liệu, truy vấn, filter hoặc ngưỡng tương đồng đang thay đổi. Nếu error rate và timeout tăng cùng lúc, cần điều tra dependency hoặc mạng.
+The denominator includes only completed queries, so connection errors and timeouts are never miscounted as empty-result queries. View this rate alongside the error rate. If the no-results rate rises while connection errors stay low, data, queries, filters, or similarity thresholds may be shifting. If error rates and timeouts climb together, investigate the dependency or network.
 
-Log nên có request ID hoặc trace ID, thời gian xử lý, loại kết quả, backend, index/collection logic và mã lỗi đã chuẩn hóa. Không ghi API key, token, toàn bộ nội dung tài liệu hoặc câu hỏi nhạy cảm nếu không có lý do và chính sách bảo vệ rõ ràng. Tránh dùng câu hỏi hoặc tenant ID có độ phân biệt cao làm label metric vì sẽ tạo cardinality lớn và có thể làm lộ dữ liệu.
+Logs should include request ID or trace ID, duration, outcome type, backend, logical index/collection, and normalized error code. Do not log API keys, tokens, full document contents, or sensitive questions without clear justification and data protection rules. Avoid putting high-cardinality questions or tenant IDs in metric labels, as that explodes cardinality and risks leaking data.
 
-## Những tình huống dễ chẩn đoán nhầm
+## Commonly Misdiagnosed Situations
 
-**Danh sách rỗng bị coi là lỗi kết nối.** Ứng dụng retry liên tục và tăng tải dù truy vấn đã hoàn tất. Hãy biểu diễn no results thành trạng thái riêng.
+**Empty list treated as a connection error.** The application retries endlessly and adds load even though the query succeeded. Model no-results as its own explicit state.
 
-**Timeout bị coi là không tìm thấy dữ liệu.** Người dùng nhận thông báo sai và dashboard ghi nhận chất lượng retrieval thấp giả tạo. Hãy giữ trạng thái unavailable hoặc timeout.
+**Timeout treated as no data found.** Users receive misleading messages and dashboards show artificially poor retrieval quality. Preserve the unavailable or timeout state.
 
-**Lỗi xác thực bị retry vô hạn.** Credential sai không tự sửa sau mỗi lần gọi. Hãy phát hiện lỗi cấu hình hoặc quyền và cảnh báo.
+**Authentication error retried infinitely.** Bad credentials will not heal themselves on retry. Detect configuration or permission faults and alert immediately.
 
-**Ngưỡng similarity quá cao.** Hệ thống hoạt động bình thường nhưng liên tục trả danh sách rỗng. Đánh giá phân bố điểm trên tập câu hỏi có nhãn trước khi thay ngưỡng.
+**Similarity threshold too high.** The system operates normally yet keeps returning empty lists. Inspect score distributions on labeled questions before adjusting thresholds.
 
-**Bộ lọc metadata loại hết kết quả.** Kiểm tra filter được tạo từ security context, kiểu dữ liệu và quyền của tenant. Không bỏ filter quyền chỉ để làm xuất hiện kết quả.
+**Metadata filter excludes all results.** Check the filter generated from the security context, data types, and tenant permissions. Never drop permission filters just to force results to appear.
 
-**Circuit breaker mở nhưng giao diện nói không có tài liệu.** Trạng thái circuit open là dependency unavailable. Cần trả thông báo dịch vụ truy xuất tạm thời không khả dụng.
+**Circuit breaker open, yet UI says no documents found.** An open circuit means dependency unavailable. Return a message indicating the retrieval service is temporarily unavailable.
 
-**Dùng mô hình chat để che lỗi retrieval.** Khi kho vector không truy cập được, mô hình vẫn có thể tạo câu trả lời trôi chảy từ kiến thức trong trọng số. Cần gắn nhãn chế độ trả lời hoặc từ chối khi nghiệp vụ yêu cầu bằng chứng.
+**Using the chat model to mask retrieval failures.** When the vector store is unreachable, the model can still generate fluent answers from parametric weights. Label the answer mode clearly or refuse when business rules require evidence.
 
-## Ghi nhớ
+## Key Takeaways
 
-Một danh sách Document rỗng sau khi truy vấn hoàn tất là kết quả hợp lệ: hệ thống không tìm thấy tài liệu phù hợp theo câu hỏi và điều kiện hiện tại. Exception, timeout hoặc lỗi kết nối cho biết thao tác truy xuất chưa hoàn thành và cần được phân loại riêng. Hãy chuẩn hóa lỗi của từng adapter, biểu diễn rõ `NoMatches` và `StoreUnavailable`, trả response API phù hợp, retry có giới hạn cho lỗi tạm thời và theo dõi riêng no-results rate với error rate. Điều này giúp RAG không nhầm sự thiếu bằng chứng với sự cố hạ tầng và tránh tạo câu trả lời như thể dữ liệu đã được truy xuất thành công.
+An empty Document list after a completed query is a valid result: the system found no documents matching the current question and constraints. Exceptions, timeouts, or connection errors indicate the retrieval operation did not finish and must be classified separately. Normalize per-adapter errors, model `NoMatches` and `StoreUnavailable` explicitly, return accurate API responses, retry only bounded transient faults, and track no-results rate separately from error rate. Doing so prevents RAG from confusing missing evidence with infrastructure outages and avoids answering as though data were successfully retrieved.

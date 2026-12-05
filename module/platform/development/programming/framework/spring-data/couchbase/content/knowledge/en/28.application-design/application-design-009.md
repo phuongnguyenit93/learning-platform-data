@@ -1,31 +1,31 @@
-# Phối hợp cập nhật dữ liệu với sự kiện bên ngoài một cách tin cậy
+# Reliably Coordinating Data Updates with External Events
 
-Trong ứng dụng **Spring Data Couchbase**, cập nhật một document thường kéo theo hành động ở hệ thống khác: gửi message vào Kafka, gọi API thanh toán, phát webhook, tạo hóa đơn, cập nhật kho hoặc gửi email. Vấn đề khó là **cập nhật dữ liệu và gửi sự kiện không nằm trong một transaction chung**. Nếu document đã commit nhưng message chưa đến nơi, các hệ thống lệch trạng thái; nếu message được phát rồi database rollback, consumer có thể hành động dựa trên một thay đổi chưa hề tồn tại.
+In a **Spring Data Couchbase** application, updating a document often triggers actions in external systems: sending messages to Kafka, calling payment APIs, firing webhooks, issuing invoices, updating inventory, or sending emails. The hard problem is that **updating the database and sending the event do not share a single transaction**. If the document commits while the message never arrives, systems drift out of sync; if the message is sent first and the database rolls back, consumers act on a change that never existed.
 
-Bài thuộc chương **Thiết kế ứng dụng** của module **SPRING_DATA_COUCHBASE**: phát triển tầng truy cập Couchbase bằng document mapping, Repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để bảo đảm hiệu năng, tính nhất quán và vận hành. Trọng tâm là **transactional outbox**, **idempotent inbox**, **at-least-once delivery**, **reconciliation** và những giới hạn thực tế khi phối hợp Couchbase với dịch vụ bên ngoài.
+This lesson belongs to the **Application Design** chapter of **SPRING_DATA_COUCHBASE**: building the Couchbase access layer with document mapping, Repositories, `CouchbaseTemplate`, and SQL++; designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs for performance, consistency, and operability. Here we focus on **transactional outbox**, **idempotent inbox**, **at-least-once delivery**, **reconciliation**, and practical limits when coordinating Couchbase with external services.
 
-> **Nguyên tắc:** Commit thay đổi nghiệp vụ và **ý định phát sự kiện** trong cùng một transaction Couchbase; giao việc gửi cho relay riêng, chấp nhận phát lặp và yêu cầu consumer xử lý idempotent. Không hứa exactly-once end-to-end chỉ từ retry, `@Transactional` hay broker acknowledgement.
+> **Core rule:** Commit business changes and the **intent to emit an event** inside the same Couchbase transaction; delegate delivery to a separate relay, accept duplicate deliveries, and require idempotent consumers. Never promise end-to-end exactly-once semantics from retries, `@Transactional`, or broker acknowledgements alone.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chỉ ra dual-write failure khi gọi `repository.save(...)` và `publisher.send(...)` nối tiếp.
-2. Phân biệt CAS, durability, transaction, at-most-once, at-least-once và exactly-once.
-3. Thiết kế outbox event document cùng commit với domain document.
-4. Dùng SDK `cluster.transactions().run(ctx -> ...)` với `ctx.get`, `ctx.replace` và `ctx.insert`; tránh external side effects trong transaction lambda.
-5. Giải thích vì sao Spring `@Transactional`/`@TransactionalEventListener(AFTER_COMMIT)` không tự bảo đảm durable broker publish.
-6. Xây relay polling hoặc DCP/CDC, biết giới hạn source connector phát phiên bản mới nhất.
-7. Dùng CAS và lease khi nhiều workers claim outbox; biết tại sao vẫn có duplicate.
-8. Dùng event ID ổn định và transactional inbox để chống double-apply.
-9. Thiết kế xử lý webhook/consumer với duplicate, out-of-order, poison message và retry.
-10. Hiểu ordering theo aggregate/partition, versioning và schema evolution.
-11. Xử lý timeout ambiguous, crash window, retention/TTL, bảo mật đa tenant, observability và reconciliation.
-12. Viết integration tests có fault injection, không chỉ kiểm thử happy path.
+1. Point out the dual-write failure when calling `repository.save(...)` and `publisher.send(...)` sequentially.
+2. Distinguish CAS, durability, transactions, at-most-once, at-least-once, and exactly-once semantics.
+3. Design an outbox event document committed together with a domain document.
+4. Use SDK `cluster.transactions().run(ctx -> ...)` with `ctx.get`, `ctx.replace`, and `ctx.insert`, avoiding external side effects inside transaction lambdas.
+5. Explain why Spring `@Transactional`/`@TransactionalEventListener(AFTER_COMMIT)` does not automatically guarantee durable broker publishing.
+6. Build a polling relay or DCP/CDC pipeline while understanding source-connector latest-version delivery limits.
+7. Use CAS and leases when multiple workers claim outbox entries, knowing why duplicates can still occur.
+8. Use stable event IDs and a transactional inbox to prevent double application.
+9. Design webhook/consumer handlers for duplicates, out-of-order events, poison messages, and retries.
+10. Understand per-aggregate/partition ordering, versioning, and schema evolution.
+11. Handle ambiguous timeouts, crash windows, retention/TTL, multi-tenant security, observability, and reconciliation.
+12. Write integration tests with fault injection rather than testing only the happy path.
 
-## 2. Tình huống xuyên suốt: Order chuyển PAID
+## 2. Running Scenario: Order Transitions to PAID
 
-Dữ liệu vận hành:
+Operational layout:
 
 ~~~text
 Bucket shop
@@ -39,7 +39,7 @@ Outbox key: outbox::tenant-01::evt-9b2c
 Inbox key: inbox::invoice::tenant-01::evt-9b2c
 ~~~
 
-Document Order:
+Order document:
 
 ~~~json
 {
@@ -52,20 +52,20 @@ Document Order:
 }
 ~~~
 
-Khi thanh toán được **xác minh**, hệ thống cần:
+When payment is **verified**, the system must:
 
-- Đổi `status` từ `PENDING` sang `PAID` và nâng `businessVersion`.
-- Phát `OrderPaid` cho dịch vụ hóa đơn, kho, thông báo.
-- Chặn việc phát sai khi domain transaction rollback.
-- Không làm mất ý định phát event sau crash.
-- Cho phép payment callback và broker message được nhận lặp mà không tạo hai hóa đơn/đôi tác động.
-- Đảm bảo dữ liệu tenant khác không lọt vào events hoặc consumers.
+- Transition `status` from `PENDING` to `PAID` and increment `businessVersion`.
+- Emit `OrderPaid` to invoicing, inventory, and notification services.
+- Prevent false emission when the domain transaction rolls back.
+- Never lose event emission intent after a crash.
+- Tolerate duplicate payment callbacks and broker redeliveries without creating two invoices or double side effects.
+- Ensure other tenants' data never leaks into events or consumers.
 
-Bắt đầu từ **business invariants** trước khi chọn Kafka, Eventing hay SDK API.
+Start from **business invariants** before choosing Kafka, Eventing, or SDK APIs.
 
-## 3. Dual-write problem: cả hai thứ tự đều có lỗ hổng
+## 3. The Dual-Write Problem: Both Orders Have Failure Windows
 
-**Ghi Couchbase trước, publish sau:**
+**Write Couchbase first, publish second:**
 
 ~~~java
 orderRepository.save(paidOrder);
@@ -73,13 +73,13 @@ brokerPublisher.send(orderPaidEvent);
 ~~~
 
 ~~~text
-T0  Order=PAID commit thành công
-T1  Process chết / broker không khả dụng
-T2  Send chưa xảy ra
-=> Database đã đổi; hệ thống ngoài không biết
+T0  Order=PAID commits successfully
+T1  Process crashes / broker unavailable
+T2  Send never runs
+=> Database changed; external systems remain unaware
 ~~~
 
-**Publish trước, ghi Couchbase sau:**
+**Publish first, write Couchbase second:**
 
 ~~~java
 brokerPublisher.send(orderPaidEvent);
@@ -87,30 +87,30 @@ orderRepository.save(paidOrder);
 ~~~
 
 ~~~text
-T0  Broker đã nhận OrderPaid
-T1  Consumer gửi hóa đơn
-T2  Database save thất bại/CAS conflict
-=> Consumer xử lý event không phản ánh trạng thái committed
+T0  Broker receives OrderPaid
+T1  Consumer issues invoice
+T2  Database save fails / CAS conflict
+=> Consumer acted on an event that never committed
 ~~~
 
-Thêm `try/catch`, retry hay đổi thứ tự không tạo atomic commit xuyên Couchbase và broker/HTTP.
+Adding `try/catch`, retries, or flipping order does not create an atomic commit spanning Couchbase and a broker or HTTP API.
 
-## 4. Những bảo đảm không được đánh đồng
+## 4. Guarantees You Must Not Equate
 
-| Cơ chế | Bảo vệ | Không tự bảo vệ |
+| Mechanism | Protects | Does not automatically protect |
 | --- | --- | --- |
-| `@Version`/KV CAS | Conditional update theo version một document | Gửi event ra ngoài |
-| Couchbase transaction | Atomicity của những Couchbase operations hỗ trợ trong cùng context | Kafka/HTTP/email bất kỳ |
-| Sync durability | Mức xác nhận mutation trên replica/disk theo policy | Consumer xử lý business |
-| SDK retry | Lặp operation khi SDK xác định phù hợp | Exactly-once cho mọi side effect |
-| Broker at-least-once | Message có thể được phát/nhận nhiều lần trong phạm vi bảo đảm | Chống áp dụng business hai lần |
-| Outbox | Ghi bền ý định phát cùng domain change | Consumer chỉ xử lý một lần |
-| Inbox | Dedup/ghi nhận xử lý theo event ID | Thứ tự toàn cục |
-| Saga | Workflow nhiều bước và compensation | ACID rollback đa hệ thống |
+| `@Version` / KV CAS | Version-conditional update on one document | External event emission |
+| Couchbase transaction | Atomicity of enlisted supported Couchbase operations | Arbitrary Kafka/HTTP/email calls |
+| Sync durability | Mutation replication/persistence acknowledgement per policy | Consumer business processing |
+| SDK retry | Re-attempting operations when SDK deems safe | Exactly-once for all side effects |
+| Broker at-least-once | Messages may be delivered/received multiple times per guarantee | Preventing double business application |
+| Outbox | Durably records emission intent alongside domain changes | Consumer processing strictly once |
+| Inbox | Deduplicates/records processing by event ID | Global ordering |
+| Saga | Multi-step workflows and compensation | Multi-system ACID rollback |
 
-Một hệ thống đáng tin cần **phối hợp** các cơ chế này và ghi rõ phạm vi bảo đảm.
+A reliable system **combines** these mechanisms and states its exact guarantee boundaries.
 
-## 5. Kiến trúc transactional outbox
+## 5. Transactional Outbox Architecture
 
 ~~~text
 Client / Payment provider
@@ -130,16 +130,16 @@ Verify + validate business command
                   |
           Kafka/Queue/HTTP
                   |
-           Consumer
+            Consumer
                   |
         Inbox + domain update
 ~~~
 
-Điều bảo đảm trong Couchbase transaction: nếu commit thành công, Order change và outbox record cùng tồn tại; nếu rollback, cả hai không commit. **Gửi broker xảy ra sau**, có thể bị lặp và cần idempotency. Nếu transaction outcome ambiguous, cần tra cứu trạng thái/đối soát chứ không coi chắc chắn rollback.
+What a Couchbase transaction guarantees: if it commits, the Order change and outbox record exist together; if it rolls back, neither commits. **Broker publishing happens afterward**, can repeat, and requires idempotency. If the transaction outcome is ambiguous, look up state and reconcile rather than assuming rollback.
 
-## 6. Schema outbox event
+## 6. Outbox Event Schema
 
-Document `outbox_events` minh họa:
+Illustrative `outbox_events` document:
 
 ~~~json
 {
@@ -163,20 +163,20 @@ Document `outbox_events` minh họa:
 }
 ~~~
 
-Quy tắc thiết kế:
+Design rules:
 
-- `eventId` là identity ổn định cho một **logical event**.
-- `aggregateId` định danh entity nguồn; `aggregateVersion` hỗ trợ ordering.
-- `schemaVersion` áp dụng cho **event contract**, không phải CAS.
-- `occurredAt` là thời điểm nghiệp vụ, không dùng làm unique global sequence.
-- `nextAttemptAt` phục vụ relay; tránh trường thiếu/missing khó lập index.
-- `status` và `attempts` là metadata publisher, không thuộc payload public.
-- `payload` tối giản, không chứa mật khẩu/token/PII không cần thiết.
-- Document được **insert cùng transaction** với cập nhật Order.
+- `eventId` is the stable identity of one **logical event**.
+- `aggregateId` identifies the source entity; `aggregateVersion` supports ordering.
+- `schemaVersion` applies to the **event contract**, not CAS.
+- `occurredAt` is the business timestamp, never used as a unique global sequence.
+- `nextAttemptAt` drives the relay; avoid missing fields that complicate indexing.
+- `status` and `attempts` are publisher metadata, excluded from public payloads.
+- `payload` stays minimal, omitting unnecessary passwords, tokens, or PII.
+- The document is **inserted in the same transaction** as the Order update.
 
-## 7. SDK transaction: domain state và outbox cùng commit
+## 7. SDK Transactions: Committing Domain State and Outbox Together
 
-Java SDK 3.x có `cluster.transactions().run(...)` và transactional KV API như `ctx.get`, `ctx.replace`, `ctx.insert`.
+Java SDK 3.x offers `cluster.transactions().run(...)` and transactional KV APIs like `ctx.get`, `ctx.replace`, and `ctx.insert`.
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -233,20 +233,20 @@ public void confirmPaid(
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-1. `orders` và `outbox` là các `Collection` handles đúng keyspace, có quyền cần thiết.
-2. Hai mutations **đều dùng `ctx`** trong cùng transaction; không gọi `orders.upsert(...)` bên ngoài `ctx`.
-3. Xác định `eventId`/`eventKey` **trước** transaction callback; không tạo event ID mới trong mỗi retry.
-4. Transaction framework có thể chạy lại lambda sau conflict/transient failures. **Không gửi Kafka, gọi HTTP, email hay side effect ngoài Couchbase trong callback**.
-5. Đoạn này là **khung SDK**: production phải kiểm tra paymentId/amount/currency, schema, auditing, type discriminator và logic chống duplicate payment.
-6. SDK raw JSON không tự chạy Spring Data `@Field`/`@Version`/converter/callback. Nếu cùng ghi entity qua Repository, cần document contract và integration test.
-7. `nextAttemptAt` phải được lấy từ clock/application policy tại điểm phù hợp; chuỗi literal chỉ để minh họa hình dạng dữ liệu.
-8. Không tự suy rằng broker đã nhận event chỉ vì transaction database thành công.
+1. `orders` and `outbox` are `Collection` handles for the right keyspace with required privileges.
+2. Both mutations **use `ctx`** inside the same transaction; never call `orders.upsert(...)` outside `ctx`.
+3. Determine `eventId`/`eventKey` **before** the transaction callback; never mint a fresh event ID on each retry.
+4. The transaction framework may re-run the lambda after conflicts or transient errors. **Never send to Kafka, make HTTP calls, send emails, or trigger external side effects inside the callback.**
+5. This is an **SDK skeleton**: production code must verify `paymentId`/amount/currency, schemas, auditing, type discriminators, and duplicate-payment guards.
+6. Raw SDK JSON bypasses Spring Data `@Field`/`@Version`/converters/callbacks. If entities are also written via Repositories, align document contracts and integration tests.
+7. `nextAttemptAt` must come from your clock/application policy at the proper point; literal strings here illustrate data shape only.
+8. Never assume the broker received the event simply because the database transaction succeeded.
 
-## 8. Tại sao không gửi message trong transaction callback?
+## 8. Why Never Send Messages Inside a Transaction Callback?
 
-Sai:
+Wrong:
 
 ~~~java
 cluster.transactions().run(ctx -> {
@@ -256,11 +256,11 @@ cluster.transactions().run(ctx -> {
 });
 ~~~
 
-Một retry có thể **chạy lại callback**. Message có thể được gửi nhiều lần, ngay cả khi transaction attempt ban đầu rollback. Nếu broker chậm, transaction giữ resources lâu, tăng conflict/timeout.
+A retry can **re-run the callback**. Messages could be sent multiple times even if the original transaction attempt rolled back. When the broker is slow, the transaction holds resources longer, increasing conflicts and timeouts.
 
-Transaction callback nên chỉ chứa **Couchbase transactional operations** và computation thuần, không gửi mail/HTTP/mutation qua SDK raw bên ngoài context.
+Transaction callbacks must contain only **Couchbase transactional operations** and pure computation—never emails, HTTP calls, or raw non-transactional SDK mutations.
 
-## 9. Spring `@Transactional` không bao trùm broker mặc định
+## 9. Spring `@Transactional` Does Not Automatically Enlist Brokers
 
 ~~~java
 @Transactional
@@ -270,11 +270,11 @@ public void onPayment() {
 }
 ~~~
 
-Không có gì trong đoạn trên tự chứng minh Couchbase write và Kafka send được commit chung. Transaction management của Spring Data Couchbase và broker integration cần kiểm chứng **theo version, cấu hình và API**; raw `Collection.upsert(...)` cũng không tự enlist vào Spring transaction chỉ vì dùng cùng `Cluster`.
+Nothing here proves the Couchbase write and Kafka send commit atomically. Spring Data Couchbase transaction management and broker integrations must be verified **against your version, configuration, and APIs**; raw `Collection.upsert(...)` also does not automatically join a Spring transaction just by sharing a `Cluster`.
 
-Nếu dùng Spring transaction integration, phải test thật rằng cả **Order** và **Outbox** cùng commit/rollback, không chỉ unit-test annotation tồn tại.
+When using Spring transaction integration, run real tests proving both **Order** and **Outbox** commit and roll back together rather than unit-testing that annotations exist.
 
-## 10. `AFTER_COMMIT` callback không thay outbox
+## 10. `AFTER_COMMIT` Listeners Do Not Replace an Outbox
 
 ~~~java
 @TransactionalEventListener(
@@ -284,11 +284,11 @@ void afterPaid(OrderPaid event) {
 }
 ~~~
 
-Nếu JVM chết **sau DB commit nhưng trước callback**, event có thể mất. AFTER_COMMIT phù hợp đánh thức relay như một **optimization** khi đã có durable outbox. Nếu tín hiệu đánh thức mất, relay polling/CDC vẫn phải có cách tìm record `PENDING`.
+If the JVM crashes **after DB commit yet before the listener runs**, the event is lost. `AFTER_COMMIT` works well as an **optimization** to wake a relay immediately when a durable outbox already exists. If the wakeup signal is lost, polling or CDC relays still recover `PENDING` records.
 
-## 11. Keyspace, index và expiry cho outbox
+## 11. Keyspace, Indexes, and Expiry for the Outbox
 
-Ví dụ bố trí:
+Example layout:
 
 ~~~text
 shop.sales.orders
@@ -296,22 +296,22 @@ shop.sales.outbox_events
 shop.sales.inbox_events
 ~~~
 
-Cần xác định:
+Define clearly:
 
-- Event keys ổn định, unique và không trùng giữa tenants.
-- Broker routing được cấu hình/allowlist, không lấy endpoint từ user input thô.
-- Một index riêng cho `status`/`nextAttemptAt` nếu dùng polling.
-- RBAC phân vai publisher/relay/consumer; không cho mọi worker sửa mọi Order.
-- Backup/restore, retention và capacity plan.
-- **Không bật TTL ngắn cho outbox PENDING/LEASED/DEAD**, nếu việc hết hạn sẽ xóa ý định phát chưa hoàn tất.
-- Nếu bucket/collection có `maxExpiry`, phải kiểm tra tác động đến outbox/inbox.
-- Cơ chế làm sạch SENT chỉ khi đã đủ retention/audit/replay policy.
+- Stable, unique event keys isolated across tenants.
+- Configured/allowlisted broker routing, never raw user-supplied endpoints.
+- A dedicated index on `status`/`nextAttemptAt` when polling.
+- RBAC separating publisher, relay, and consumer roles; never let every worker edit every Order.
+- Backups/restores, retention, and capacity planning.
+- **Never set short TTLs on `PENDING`/`LEASED`/`DEAD` outbox records** if expiry would erase unfinished publishing intent.
+- If the bucket/collection sets `maxExpiry`, verify its impact on outbox/inbox documents.
+- Purge `SENT` records only after retention, audit, and replay windows are satisfied.
 
-## 12. Relay: polling hoặc CDC/DCP
+## 12. Relay: Polling or CDC/DCP
 
-Hai kiến trúc:
+Two architectures:
 
-**Polling application-managed**
+**Application-managed polling**
 
 ~~~text
 Query eligible PENDING events
@@ -330,38 +330,38 @@ Couchbase documents
     -> Consumers
 ~~~
 
-Polling cho phép tự quản lý attempts/retries/lease, nhưng phải lập index và bảo vệ concurrency. DCP giảm scanning nhưng có **ordering và document-history limitations**. Cả hai cần idempotent consumer.
+Polling gives direct control over attempts, retries, and leases, at the cost of indexes and concurrency coordination. DCP avoids polling scans yet introduces **ordering and document-history limitations**. Both require idempotent consumers.
 
-## 13. DCP/Kafka Connector không cam kết mọi document version
+## 13. DCP/Kafka Connector Does Not Guarantee Every Document Version
 
-Couchbase Kafka Source Connector dùng **Database Change Protocol (DCP)**; tài liệu bảo đảm **at-least-once delivery của phiên bản mới nhất của từng document**.
+The Couchbase Kafka Source Connector uses **Database Change Protocol (DCP)**; its documentation guarantees **at-least-once delivery of the latest version of each document**.
 
-Ví dụ một Order thay đổi nhanh:
+Suppose an Order changes rapidly:
 
 ~~~text
 Order document: V1(PENDING) -> V2(PAID) -> V3(REFUNDED)
-Connector offline hoặc xử lý trễ -> có thể chỉ thấy V3
+Connector offline or lagging -> may observe only V3
 ~~~
 
-Không dùng CDC của **mutable Order document** làm source duy nhất nếu downstream bắt buộc nhận đủ **OrderPaid rồi OrderRefunded**. Các hướng:
+Do not rely on CDC of a **mutable Order document** as your sole source if downstream must receive both **OrderPaid and OrderRefunded**. Options:
 
-- Ghi **immutable event document** riêng cho mỗi logical transition (mỗi eventId một key).
-- Hoặc cấu hình **change history** nếu deployment/retention/connector hỗ trợ, với giới hạn thời gian lịch sử.
-- Giữ checkpoint/replay và kiểm tra rằng events không bị TTL xóa trước khi connector bắt kịp.
+- Write a separate **immutable event document** per logical transition (one key per `eventId`).
+- Or configure **change history** where deployment/retention/connector support it, subject to history retention limits.
+- Maintain checkpoints/replays and ensure events are not purged by TTL before the connector catches up.
 
-Connector có thể replay sau restart, order trong cùng vBucket được bảo toàn theo phạm vi documented (ngoại trừ rewind), **không bảo đảm global ordering giữa các vBuckets**. Expiry event có thể được publish sau khi document bị purge, không chính xác ngay tại TTL deadline.
+Connectors can replay on restart; per-vBucket ordering holds within documented bounds (barring rewinds), with **no global ordering across vBuckets**. Expiry events may be published when documents are purged rather than at the exact TTL deadline.
 
-**Cực kỳ quan trọng:** nếu outbox record mutable chuyển nhanh từ `PENDING` sang `SENT`, source connector có thể chỉ phát **latest state SENT**, không phát trạng thái PENDING. Với CDC event log, ưu tiên immutable event docs và giữ dispatch state riêng hoặc dùng cách extraction khác được test kỹ.
+**Crucial:** if a mutable outbox record flips quickly from `PENDING` to `SENT`, the source connector may emit only **the latest `SENT` state** and miss `PENDING`. For CDC event logs, prefer immutable event documents and track dispatch state separately, or use another thoroughly tested extraction design.
 
-## 14. Eventing Service không tự tạo exactly-once HTTP side effect
+## 14. Eventing Service Does Not Automatically Create Exactly-Once HTTP Side Effects
 
-Couchbase Eventing Service có thể chạy functions khi document mutate hoặc timer fire. Nó hữu ích cho near-real-time processing, nhưng handlers có thể coalesce những thay đổi liên tiếp trên cùng document, và HTTP call từ handler không trở thành participant của Couchbase transaction.
+Couchbase Eventing Service runs handlers when documents mutate or timers fire. It suits near-real-time processing, yet handlers can coalesce rapid mutations on the same document, and HTTP calls inside handlers never join a Couchbase transaction.
 
-Không dùng Eventing làm bằng chứng “mọi domain transition chắc chắn được phát đúng một lần” nếu chưa thiết kế event identity, retry, dedup và replay. Với yêu cầu mỗi business event bắt buộc xuất hiện, ưu tiên durable immutable event documents/transactional outbox phù hợp.
+Never treat Eventing as a guarantee that "every domain transition fires strictly once" without designing event identity, retries, deduplication, and replay. When every business event must be emitted reliably, prefer durable immutable event documents or a transactional outbox.
 
-## 15. Polling relay: truy vấn events đủ điều kiện
+## 15. Polling Relay: Querying Eligible Events
 
-Nếu dùng application-managed relay, một query có thể chọn:
+With an application-managed relay, a query might select:
 
 ~~~sql
 SELECT META(e).id AS id,
@@ -378,19 +378,19 @@ ORDER BY e.nextAttemptAt ASC, META(e).id ASC
 LIMIT $batchSize;
 ~~~
 
-Tất cả timestamps phải tuân một định dạng UTC chuẩn để so sánh chuỗi không bị lệch. Nếu `nextAttemptAt` có thể thiếu/NULL, điều kiện query phải chủ động xử lý (hoặc chuẩn hóa schema từ lúc insert).
+All timestamps must follow one normalized UTC format so string comparisons remain accurate. If `nextAttemptAt` could be missing/`NULL`, handle it explicitly in predicates (or normalize the schema at insert time).
 
-Điểm cần lưu ý:
+Points to note:
 
-- `LIMIT 100` chỉ giới hạn **result rows**, không buộc Query Service chỉ scan 100 index entries.
-- GSI có thể lag sau mutation; relay **phải poll lặp lại**, không chỉ chạy một lần sau commit.
-- `QueryScanConsistency.REQUEST_PLUS` có thể cải thiện freshness trong một query, nhưng không thay CAS claim.
-- Index và throughput của Query Service phải được benchmark với tỷ lệ event tạo mới và purge.
-- Job cần có lịch restart/recovery; một lần query không thấy PENDING không chứng minh mọi event đã phát.
+- `LIMIT 100` caps **result rows**, not necessarily forcing the Query Service to scan only 100 index entries.
+- GSIs can lag behind mutations; relays **must poll periodically**, not run once after commit.
+- `QueryScanConsistency.REQUEST_PLUS` improves single-query freshness yet does not replace CAS claiming.
+- Benchmark index and Query Service load against event creation and purge rates.
+- Jobs need restart/recovery schedules; one query finding zero `PENDING` rows does not prove all events published.
 
-## 16. Index phục vụ polling có chủ đích
+## 16. Purpose-Built Polling Indexes
 
-Một partial GSI minh họa:
+An illustrative partial GSI:
 
 ~~~sql
 CREATE INDEX idx_outbox_due
@@ -400,38 +400,38 @@ ON `shop`.`sales`.`outbox_events`(
 WHERE type = "outbox_event";
 ~~~
 
-Đây là ví dụ DDL để thảo luận, không phải index tối ưu mặc định cho mọi workload. Khi triển khai, kiểm tra:
+This DDL is for discussion, not a universal optimal index for every workload. When deploying, check:
 
-1. Predicate trong SQL++ có phù hợp partial index không?
-2. Có đọc cả `LEASED` đã hết hạn không? Nếu có, query/index phục hồi lease cần thiết kế riêng.
-3. Số record `SENT` được lưu bao lâu?
-4. `EXPLAIN` có dùng index dự kiến không?
-5. Query lặp mỗi giây có cạnh tranh Query Service với OLTP không?
-6. Có thể tách relay work queue theo tenant/partition không?
-7. Khi nhiều workers đều query cùng record, **CAS** mới xác định ai claim thành công.
+1. Does the SQL++ predicate match the partial index?
+2. Does the relay also scan expired `LEASED` items? If so, design lease-recovery queries/indexes explicitly.
+3. How long are `SENT` records retained?
+4. Does `EXPLAIN` use the intended index?
+5. Will polling every second contend with OLTP traffic on the Query Service?
+6. Can relay work queues be partitioned by tenant or partition?
+7. When multiple workers query the same record, **CAS** arbitrates who wins the claim.
 
-Index phục vụ tìm candidates, **không đóng vai trò lock hay distributed queue lease**.
+Indexes discover candidates; **they never act as locks or distributed queue leases**.
 
-## 17. CAS claim và lease khi nhiều workers
+## 17. CAS Claims and Leases Across Multiple Workers
 
 Timeline:
 
 ~~~text
 Worker A: GET outbox::evt-1, CAS=A, status=PENDING
 Worker B: GET outbox::evt-1, CAS=A, status=PENDING
-Worker A: CAS replace status=LEASED -> thành công, CAS=B
-Worker B: CAS replace với CAS=A -> CasMismatchException
-=> Tại thời điểm claim đó A thắng
+Worker A: CAS replace status=LEASED -> succeeds, CAS=B
+Worker B: CAS replace with CAS=A -> CasMismatchException
+=> At that claim moment, A wins
 ~~~
 
-Code minh họa một bước claim:
+Code illustrating a single claim step:
 
 ~~~java
 GetResult current = outbox.get(eventKey);
 JsonObject event = current.contentAsObject();
 
 if (!"PENDING".equals(event.getString("status"))) {
-    return; // Skip; logic thực tế còn xử lý lease hết hạn
+    return; // Skip; real logic also handles expired leases
 }
 
 event.put("status", "LEASED");
@@ -446,19 +446,19 @@ outbox.replace(
                 .preserveExpiry(true));
 ~~~
 
-Trong production:
+In production:
 
-- Lease có deadline và recovery cho worker crash.
-- Nếu lease hết hạn, worker khác có thể claim lại; **hai lần publish vẫn có thể xảy ra**.
-- Worker đang giữ lease cần check owner/fencing token và CAS khi mark SENT.
-- Đồng hồ giữa pods có thể lệch; quy ước clock/deadline/tolerance rõ.
-- Nếu số workers lớn, dùng backoff/jitter và giới hạn claim concurrency.
-- Cập nhật TTL không được vô tình xóa events trước khi relay hoàn thành.
-- Nếu event status được CDC gửi làm payload, mutations PENDING→LEASED→SENT phải được lọc tách khỏi **immutable domain event**.
+- Leases have deadlines and recovery for crashed workers.
+- Once a lease expires, another worker can reclaim it; **double publishing can still happen**.
+- The lease-holding worker checks owner/fencing tokens and CAS when marking `SENT`.
+- Clocks across pods can skew; define clock, deadline, and tolerance policies explicitly.
+- With many workers, apply backoff/jitter and claim concurrency caps.
+- TTL updates must never accidentally purge events before relay completion.
+- If CDC reads the collection, filter `PENDING→LEASED→SENT` dispatch mutations apart from **immutable domain events**.
 
-CAS chỉ xác định ai được cập nhật **một version của outbox document**; không khóa bên broker hay HTTP provider.
+CAS arbitrates who updates **one version of an outbox document**; it never locks the broker or HTTP provider.
 
-## 18. State machine relay và những trạng thái cần lưu
+## 18. Relay State Machine and Persisted States
 
 ~~~text
 PENDING  --CAS claim--> LEASED
@@ -469,7 +469,7 @@ PENDING/LEASED --permanent failure--> DEAD
 SENT     --retention elapsed--> archived/deleted
 ~~~
 
-Một record relay có thể có:
+A relay record might hold:
 
 ~~~json
 {
@@ -482,40 +482,40 @@ Một record relay có thể có:
 }
 ~~~
 
-Quy tắc:
+Rules:
 
-1. Chỉ mark `SENT` khi đã nhận acknowledgement theo **broker/provider contract**.
-2. `SENT` chưa chắc consumer đã tạo hóa đơn; nó thường chỉ có nghĩa **đã phát tới broker**.
-3. Sau timeout có thể ghi `UNKNOWN` hoặc để lease hồi phục; phải bảo đảm retry an toàn theo eventId.
-4. Không để record `DEAD` biến mất âm thầm; cần DLQ/manual triage.
-5. Có finite retry budget, backoff và jitter; đừng retry liên tục trên hot loop.
-6. Mỗi transition có CAS/owner check để worker cũ không ghi đè worker mới.
-7. Khi job restart, scan cả `PENDING` lẫn `LEASED` đã hết lease theo chính sách.
+1. Mark `SENT` only after receiving acknowledgement per the **broker/provider contract**.
+2. `SENT` does not prove the consumer created the invoice; it usually means only **delivered to the broker**.
+3. On timeout, mark `UNKNOWN` or let the lease recover, ensuring safe retries by `eventId`.
+4. Never let `DEAD` records vanish silently; provide DLQs and manual triage.
+5. Enforce finite retry budgets, backoff, and jitter; never tight-loop retries.
+6. Guard every state transition with CAS/owner checks so stale workers cannot overwrite newer ones.
+7. On job restarts, scan both `PENDING` and expired `LEASED` records per policy.
 
-## 19. Cửa sổ lỗi: đã publish nhưng chưa mark SENT
+## 19. Failure Window: Published Yet Not Marked `SENT`
 
 ~~~text
 T0  Event PENDING
-T1  Worker claim
-T2  Broker nhận event, trả ACK
-T3  JVM chết trước khi cập nhật status=SENT
-T4  Lease hết, worker khác publish cùng eventId
-=> Consumer nhận duplicate
+T1  Worker claims
+T2  Broker receives event and returns ACK
+T3  JVM crashes before updating status=SENT
+T4  Lease expires; another worker publishes the same eventId
+=> Consumer receives a duplicate
 ~~~
 
-Không thể “sửa” bằng cách mark SENT **trước** publish:
+You cannot "fix" this by marking `SENT` **before** publishing:
 
 ~~~text
-T0  Đánh dấu SENT
-T1  JVM chết trước khi gửi broker
-=> Event mất vĩnh viễn dù trạng thái ghi đã gửi
+T0  Mark SENT
+T1  JVM crashes before sending to broker
+=> Event permanently lost even though status says sent
 ~~~
 
-Vì vậy transactional outbox thông thường chấp nhận **at-least-once publish**, không hứa exactly-once qua Couchbase+broker độc lập.
+Therefore, transactional outbox designs accept **at-least-once publishing** instead of promising exactly-once across Couchbase and independent brokers.
 
-## 20. Event envelope: idempotency và version ổn định
+## 20. Event Envelopes: Idempotency and Stable Versioning
 
-Message bên ngoài nên có hợp đồng tường minh:
+External messages should carry an explicit contract:
 
 ~~~json
 {
@@ -534,17 +534,17 @@ Message bên ngoài nên có hợp đồng tường minh:
 }
 ~~~
 
-- Giữ **cùng eventId** qua mọi publish attempts của cùng logical event.
-- `aggregateVersion` giúp chống áp dụng các events cũ lên state mới.
-- `schemaVersion` giúp readers phân biệt V1/V2, không dùng CAS thay thế.
-- `tenantId` phải được xác minh khi nhận; không tin một string không có authentication/routing.
-- Payload tối thiểu; dùng business IDs và projection cần thiết, không phát full Spring entity chứa PII.
-- Đặt message key theo `aggregateId` nếu broker hỗ trợ partitioning theo key và cần thứ tự cục bộ.
-- Không tạo UUID khác trên mỗi retry hoặc khi callback thanh toán bị lặp.
+- Keep the **same `eventId`** across all publish attempts of the same logical event.
+- `aggregateVersion` prevents stale events from overwriting newer state.
+- `schemaVersion` lets readers distinguish V1/V2; never substitute CAS.
+- `tenantId` must be verified on receipt; never trust an unauthenticated/unrouted string.
+- Keep payloads minimal using business IDs and needed projections rather than emitting full Spring entities with PII.
+- Use `aggregateId` as the message key when brokers partition by key and local ordering matters.
+- Never mint a fresh UUID on retries or repeated payment callbacks.
 
-## 21. Consumer at-least-once có thể nhận trùng dù relay đúng
+## 21. At-Least-Once Consumers Can Receive Duplicates Even When Relays Behave
 
-Một consumer:
+A naive consumer:
 
 ~~~java
 void consume(OrderPaid event) {
@@ -553,26 +553,26 @@ void consume(OrderPaid event) {
 }
 ~~~
 
-Lỗi:
+Failure:
 
 ~~~text
-T0  Consumer tạo invoice thành công
-T1  JVM chết trước khi broker ack/commit offset
-T2  Broker giao lại cùng event
-T3  Consumer tạo invoice thứ hai
+T0  Consumer creates invoice successfully
+T1  JVM crashes before broker ack / offset commit
+T2  Broker redelivers the same event
+T3  Consumer creates a second invoice
 ~~~
 
-Không có logic inbox/idempotency, **ít nhất một lần delivery** biến thành **nhiều lần business side effect**.
+Without inbox/idempotency logic, **at-least-once delivery** turns into **multiple business side effects**.
 
-Một consumer phải xác định cái gì là *cùng logical event* và cái gì là *event mới hợp lệ*; không chỉ `if (orderId exists) return` nếu một Order có thể phát nhiều sự kiện khác nhau.
+A consumer must define what constitutes *the same logical event* versus *a valid new event*; never write `if (orderId exists) return` if one Order can emit multiple distinct events.
 
-## 22. Transactional inbox: ghi receipt cùng cập nhật domain
+## 22. Transactional Inbox: Writing Receipts Together with Domain Updates
 
-Nếu consumer ghi dữ liệu vào Couchbase, có thể dùng transaction để atomically:
+When the consumer writes to Couchbase, use a transaction to atomically:
 
-1. Ghi một **inbox receipt** với unique key theo eventId/consumer/tenant.
-2. Áp thay đổi nghiệp vụ ở consumer (ví dụ tạo Invoice document).
-3. Commit cả hai.
+1. Insert an **inbox receipt** with a unique key scoped by `eventId`/consumer/tenant.
+2. Apply the consumer's business update (e.g., creating an Invoice document).
+3. Commit both together.
 
 ~~~text
 Message OrderPaid(eventId=evt-9b2c)
@@ -589,17 +589,17 @@ Couchbase transaction
 Acknowledge broker delivery
 ~~~
 
-Nếu message bị giao lại:
+If the message is redelivered:
 
-- Receipt key đã tồn tại → nhận ra **event đã xử lý** và không tạo Invoice lần nữa.
-- Nếu transaction rollback, receipt và Invoice cùng không commit, có thể retry message.
-- Nếu commit đã thành công nhưng ack broker thất bại, lần giao lại tìm thấy receipt và có thể ack an toàn.
+- Receipt key already exists → recognize **event already processed** and avoid creating another Invoice.
+- If the transaction rolled back, neither receipt nor Invoice committed, so retrying is safe.
+- If commit succeeded while broker ack failed, redelivery finds the receipt and can safely acknowledge.
 
-**Lưu ý:** Trong transaction, lỗi duplicate receipt/invoice có thể được SDK bọc vào exception của transaction; cần phân loại và kiểm tra receipt hiện hành, không giả định luôn bắt trực tiếp `DocumentExistsException`. Nếu có receipt cùng ID nhưng payload fingerprint khác, đó là **identity collision/tampering**, không được bỏ qua.
+**Note:** Inside transactions, duplicate receipt/invoice errors may be wrapped by SDK transaction exceptions; inspect and classify the existing receipt rather than assuming `DocumentExistsException` always surfaces directly. If a receipt shares the ID yet has a differing payload fingerprint, treat it as **identity collision/tampering**, never ignoring it.
 
-## 23. Code khung của inbox handler bằng SDK transaction
+## 23. Inbox Handler Skeleton Using an SDK Transaction
 
-Ví dụ đơn giản với **hai insert** đồng thời atomically trong Couchbase:
+Simple example executing **two atomic inserts** in Couchbase:
 
 ~~~java
 public void applyOrderPaid(
@@ -633,72 +633,72 @@ public void applyOrderPaid(
 }
 ~~~
 
-`OrderPaidMessage` và `canonicalHash()` là **kiểu/hàm ứng dụng minh họa**, không phải SDK types. Production code cần validate signature, event schema, tenant authorization và status transition trước transaction.
+`OrderPaidMessage` and `canonicalHash()` are **illustrative application types/methods**, not SDK APIs. Production code must validate signatures, event schemas, tenant authorization, and status transitions prior to starting the transaction.
 
-Nếu receipt đã tồn tại:
+If the receipt already exists:
 
-- Ngoài transaction, phân loại lỗi theo transaction API thực tế.
-- Kiểm tra receipt đã commit, `eventId` và fingerprint phù hợp.
-- Nếu match → coi là duplicate đã xử lý và ack.
-- Nếu mismatch → fail closed/quarantine, không tự “skip success”.
-- Nếu receipt chưa tồn tại nhưng Invoice key đã có → có thể là business conflict/legacy data, **không ghi nhận như duplicate thành công**.
+- Outside the transaction, classify errors per your transaction API.
+- Inspect the committed receipt, `eventId`, and fingerprint.
+- If they match → treat as an already-processed duplicate and ack.
+- If they mismatch → fail closed / quarantine; never silently "skip as success."
+- If no receipt exists yet the Invoice key already exists → treat as a business conflict or legacy state, **never recording it as a duplicate success**.
 
-Không gọi external email/payment API bên trong transaction callback; nếu side effect consumer cũng là external, dùng **một outbox tiếp theo** hoặc provider idempotency có kiểm chứng.
+Never call external email or payment APIs inside the transaction callback; if consumer side effects are also external, use a **subsequent outbox** or verified provider idempotency.
 
-## 24. Inbox receipt cần retention đủ dài
+## 24. Inbox Receipts Need Sufficient Retention
 
-Nếu consumer dedup trong 7 ngày nhưng broker có thể replay một message sau 30 ngày, receipt đã hết TTL sẽ không còn ngăn duplicate.
+If a consumer deduplicates for 7 days while the broker can replay a message after 30 days, expired receipts no longer block duplicates.
 
-Chọn thời hạn theo:
+Choose retention based on:
 
-- Broker retention và reprocessing horizon.
-- SLA khôi phục từ backup.
-- Manual replay/DLQ retention.
-- Downstream event/ledger lifespan.
-- Khả năng event IDs bị tái sử dụng.
-- Bắt buộc pháp lý về lưu/xóa dữ liệu.
-- Chi phí storage/index.
+- Broker retention and reprocessing horizons.
+- Backup recovery SLAs.
+- Manual replay / DLQ retention.
+- Downstream event/ledger lifespans.
+- Risk of event ID reuse.
+- Legal data-retention or erasure mandates.
+- Storage and index costs.
 
-Có thể giữ receipt gọn `{eventId,consumer,tenant,hash,processedAt}` và archive lâu hơn, thay vì xóa ngay sau ack. **Không để bucket `maxExpiry` vô tình xóa receipt sớm hơn replay window**.
+Keep compact receipts `{eventId, consumer, tenant, hash, processedAt}` and retain/archive longer rather than deleting right after ack. **Never let bucket `maxExpiry` silently purge receipts earlier than the replay window.**
 
-Ngay cả khi lưu receipt vô hạn, phải kiểm soát quy mô và quyền truy cập. Retention có tính chất business/security chứ không chỉ cleanup.
+Even with long-lived receipts, govern capacity and access control. Retention is a business and security decision, not mere housekeeping.
 
-## 25. Event đến sai thứ tự: CAS không tự sắp messages
+## 25. Out-of-Order Events: CAS Does Not Order Messages
 
-Ví dụ cùng một Order có:
+Suppose one Order emits:
 
 ~~~text
 Version 8:  OrderPaid
 Version 9:  OrderRefunded
 ~~~
 
-Consumer nhận `OrderRefunded` trước `OrderPaid` vì retries, partitions hoặc các subscriptions khác nhau.
+A consumer might receive `OrderRefunded` before `OrderPaid` due to retries, partitions, or parallel subscriptions.
 
-Nếu consumer chỉ làm:
+If the consumer simply runs:
 
 ~~~java
 invoice.status = event.newStatus();
 repository.save(invoice);
 ~~~
 
-thì event cũ có thể ghi đè trạng thái mới.
+the stale event can overwrite the newer state.
 
-Các chiến lược:
+Strategies:
 
-1. Gắn `aggregateId` làm partition key để giảm reorder trong một topic.
-2. Ghi `aggregateVersion`/sequence monotonic.
-3. Áp dụng state machine: chỉ cho phép transition hợp lệ.
-4. Với event cũ (`version <= lastAppliedVersion`), xác minh và bỏ qua.
-5. Với gap (`version > lastAppliedVersion+1`), defer/retry/reconcile nếu nghiệp vụ yêu cầu từng bước.
-6. Dùng CAS/transaction khi ghi version mới vào consumer state.
-7. Không giả định global ordering giữa partitions/vBuckets/topics hoặc consumers.
-8. Không dùng `occurredAt` wall-clock làm total order khi clock skew có thể xảy ra.
+1. Use `aggregateId` as partition key to minimize reordering within a topic.
+2. Persist monotonic `aggregateVersion` / sequence numbers.
+3. Enforce a state machine permitting only valid transitions.
+4. For stale events (`version <= lastAppliedVersion`), verify and skip.
+5. For gaps (`version > lastAppliedVersion + 1`), defer, retry, or reconcile if step-by-step order is required.
+6. Use CAS/transactions when persisting the new applied version.
+7. Never assume global ordering across partitions, vBuckets, topics, or consumers.
+8. Never use wall-clock `occurredAt` for total ordering when clock skew is possible.
 
-**Thứ tự delivery và tính đúng business là hai tầng độc lập.**
+**Delivery order and business correctness are two independent layers.**
 
-## 26. Đặt partition key và thứ tự theo aggregate
+## 26. Partition Keys and Per-Aggregate Ordering
 
-Ví dụ Kafka:
+Kafka example:
 
 ~~~text
 Topic orders.events
@@ -706,76 +706,76 @@ Key: order::tenant-01::1001
 Value: OrderPaid(... aggregateVersion=8 ...)
 ~~~
 
-Nếu key ổn định và partitioner cấu hình phù hợp, các messages của cùng aggregate thường vào cùng partition, giúp duy trì thứ tự **trong partition** khi không có replay/reordering từ producer/relay.
+With a stable key and consistent partitioner, messages for the same aggregate generally land in the same partition, preserving **in-partition order** barring producer/relay replays or reordering.
 
-Nhưng:
+However:
 
-- Không có thứ tự toàn cục giữa các aggregates.
-- Hai producer/relay cùng phát các versions khác nhau có thể đảo thứ tự.
-- Rebalance/replay và multiple topics có thể phá giả định đơn giản.
-- EventId dedup và aggregateVersion guard vẫn cần thiết.
-- Một aggregate có thể bị phân phối sai nếu key thay đổi sau migration.
-- Cần một owner/sequence generator cho aggregate, không tự lấy CAS làm sequence business.
+- There is no global ordering across different aggregates.
+- Two producers or relays emitting different versions concurrently can reorder them.
+- Rebalances, replays, and multi-topic flows break naive assumptions.
+- `eventId` deduplication and `aggregateVersion` guards remain mandatory.
+- An aggregate can split across partitions if its key format changes mid-migration.
+- Use an owner/sequence generator per aggregate rather than abusing CAS as a business sequence.
 
-Nếu cần workflow strictly ordered, thiết kế keyed serializer/scheduler hoặc consumer state machine, không dựa vào “Kafka có thứ tự” như một câu tuyệt đối.
+When strict ordering is required, build keyed serializers/schedulers or consumer state machines rather than treating "Kafka preserves order" as absolute.
 
-## 27. Webhook từ hệ thống ngoài: inbox bắt đầu từ cửa vào
+## 27. Webhooks from External Systems: Inbox Starts at the Door
 
-Payment provider có thể gửi cùng webhook nhiều lần và **không bảo đảm đúng thứ tự**. Một handler nên:
+Payment providers may deliver the same webhook repeatedly and **out of order**. A handler should:
 
-1. Nhận **raw request body** và headers cần thiết.
-2. Xác minh chữ ký/HMAC theo tài liệu provider, timestamp tolerance/replay protection.
-3. Parse event schema, xác định `providerEventId`, account/tenant và event type.
-4. Kiểm tra event có thuộc merchant/account được ủy quyền không.
-5. Ghi durable inbound receipt/inbox hoặc xử lý domain+receipt trong transaction.
-6. Trả 2xx/202 **sau khi đã chấp nhận bền** theo contract.
-7. Nếu sẽ xử lý async, phải có worker/job recovery đọc inbox PENDING.
-8. Nếu processing lỗi tạm thời, trả mã phù hợp cho provider retry hoặc xử lý nội bộ có chứng minh không mất.
-9. Không đánh đồng nhận webhook với thanh toán đã chắc chắn hoàn tất; cần xác minh event/status/amount/currency theo contract.
+1. Read the **raw request body** and required headers.
+2. Verify signature/HMAC per provider docs alongside timestamp tolerance and anti-replay checks.
+3. Parse the schema and extract `providerEventId`, account/tenant, and event type.
+4. Verify the event belongs to an authorized merchant/account.
+5. Persist a durable inbound receipt/inbox or process domain + receipt inside a transaction.
+6. Return 2xx/202 **after durable acceptance** per contract.
+7. If processed asynchronously, run a worker/recovery job draining `PENDING` inbox entries.
+8. On transient processing errors, return an appropriate status for provider retry or handle internally with zero loss.
+9. Never equate webhook delivery with verified payment completion; validate event/status/amount/currency per contract.
 
-Không log signature secrets/PCI/PII và không tin `tenantId` từ body khi chưa gắn với webhook endpoint/account credential xác thực.
+Never log signature secrets, PCI data, or PII, and never trust `tenantId` from the payload unless bound to an authenticated webhook endpoint/merchant credential.
 
-## 28. Xử lý duplicate payment callback mà không phát lại event mới
+## 28. Handling Duplicate Payment Callbacks Without Re-Emitting Events
 
-Một business rule có thể là:
+A business rule might state:
 
 ~~~text
 PENDING + verified PaymentSucceeded(paymentId=X)
     -> PAID, emit OrderPaid(eventId derived from X)
 
 PAID + same PaymentSucceeded(paymentId=X)
-    -> idempotent success; không emit OrderPaid mới
+    -> idempotent success; never emit a new OrderPaid
 
 PAID + different paymentId
-    -> review/reconcile; không tự tạo second charge
+    -> review/reconcile; never trigger a second charge automatically
 
 REFUNDED + old PaymentSucceeded
-    -> không đổi state về PAID
+    -> never revert state to PAID
 ~~~
 
-Cách thực hiện:
+How to implement:
 
-- Lưu `paymentId` đã xử lý trong domain document hoặc receipt bền vững.
-- Dùng key/event ID ổn định theo provider transaction identity.
-- Kiểm tra status transition và tổng tiền/currency.
-- Transactionally insert receipt + update Order + outbox event.
-- Nếu transaction commit ambiguous, đọc lại Order/receipt/outbox để đối soát.
-- Với callback mới là sự kiện kinh doanh khác, không dedup theo mỗi `orderId`.
+- Store processed `paymentId`s in the domain document or durable receipts.
+- Derive stable keys/event IDs from provider transaction identities.
+- Validate status transitions, totals, and currency.
+- Transactionally insert receipt + update Order + insert outbox event.
+- If the transaction hits commit ambiguity, inspect Order/receipt/outbox to reconcile.
+- When a new callback represents a distinct business event, never deduplicate solely by `orderId`.
 
-Ở đây, **exactly-once business effect** là một thuộc tính được thiết kế/kiểm thử dựa trên idempotency và invariants, không phải bảo đảm transport đúng một lần.
+Here, **exactly-once business effect** is a property engineered and tested through idempotency and invariants, not a transport-level once-only guarantee.
 
-## 29. Gọi external payment API là một saga, không phải một DB transaction
+## 29. Calling External Payment APIs Is a Saga, Not a DB Transaction
 
-Không nên:
+Avoid:
 
 ~~~java
 cluster.transactions().run(ctx -> {
     ctx.replace(orderDoc, paidBody);
-    paymentProvider.capture(card); // side effect ngoài Couchbase
+    paymentProvider.capture(card); // side effect outside Couchbase
 });
 ~~~
 
-Một workflow hợp lý:
+A sensible workflow:
 
 ~~~text
 Create Order(status=PENDING_CAPTURE)
@@ -796,30 +796,29 @@ Create Order(status=PENDING_CAPTURE)
   Outbox -> OrderPaid
 ~~~
 
-Nếu cần compensation (refund/release inventory), thiết kế **saga** với state transitions, idempotency, timeout và audit. Compensation **không phải rollback ACID**: một refund có thể thất bại, cần tiếp tục theo dõi trạng thái chưa giải quyết.
+When compensation is needed (refunds, releasing stock), design a **saga** with explicit states, idempotency, timeouts, and audits. Compensation **is not ACID rollback**: a refund itself can fail, requiring persistent tracking of unresolved states.
 
-## 30. Retry, backoff, DLQ và poison events
+## 30. Retries, Backoff, DLQs, and Poison Events
 
-Phân loại trước khi retry:
+Classify errors before retrying:
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error class | Examples | Handling |
 | --- | --- | --- |
-| Transient | Broker timeout, network flap, 503 | Retry bounded, exponential backoff + jitter |
-| Rate limit | HTTP 429 | Tôn trọng retry-after/quota, không storm |
-| Authorization | API key hết quyền, sai tenant | Dừng/fail closed, alert |
-| Schema/validation | Unknown event type, missing required field | Quarantine/DEAD, sửa schema/migration |
-| Business conflict | Invoice đã thuộc event khác | Reconcile, không lặp mù |
-| Ambiguous outcome | HTTP timeout sau khi provider có thể đã xử lý | Lookup bằng idempotency key/provider reference |
-| Lease conflict | CAS mismatch | Worker khác thắng, không publish từ claim cũ |
+| Transient | Broker timeout, network flap, 503 | Bounded retries, exponential backoff + jitter |
+| Rate limit | HTTP 429 | Honor `Retry-After` / quotas; avoid retry storms |
+| Authorization | Expired API key, wrong tenant | Halt / fail closed and alert |
+| Schema / validation | Unknown event type, missing required field | Quarantine / `DEAD`; fix schema/migration |
+| Business conflict | Invoice already belongs to another event | Reconcile; never blind-retry |
+| Ambiguous outcome | HTTP timeout after provider may have processed | Look up via idempotency key / provider reference |
+| Lease conflict | CAS mismatch | Another worker won; never publish from stale claim |
 
-`DEAD`/DLQ là **điểm bắt đầu vận hành**, không phải chỗ xóa event để thống kê đẹp. Cần ghi original event ID, retry history, error category, owner, policy replay và trạng thái xử lý.
+`DEAD`/DLQ is an **operational starting point**, not a bin for deleting events to keep dashboards green. Record original event ID, retry history, error category, owner, replay policy, and resolution status.
 
-Một poison event không nên chặn vô hạn mọi events của tenant/partition; tuy nhiên bỏ qua nó có thể phá ordering của aggregate. Chọn chiến lược theo invariant.
+A poison event must not block all events for a tenant or partition indefinitely; yet skipping it can violate aggregate ordering. Pick a strategy aligned with your invariants.
 
+## 31. Couchbase Durability Does Not Guarantee External Delivery
 
-## 31. Durability của Couchbase không bảo đảm bên ngoài đã nhận message
-
-Couchbase cho phép yêu cầu durability như `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE` hoặc `PERSIST_TO_MAJORITY` ở những deployment hỗ trợ. Durability nói về **xác nhận mutation tại Data Service**, không nói broker/HTTP receiver đã xử lý event.
+Couchbase supports durability levels such as `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, and `PERSIST_TO_MAJORITY` on supported deployments. Durability governs **Data Service mutation persistence**, not whether a broker or HTTP receiver processed the event.
 
 ~~~java
 import com.couchbase.client.java.durability.DurabilityLevel;
@@ -831,34 +830,34 @@ collection.insert(
         insertOptions().durability(DurabilityLevel.MAJORITY));
 ~~~
 
-Đây là một **KV write độc lập**. Với transaction, cấu hình durability trong **transaction API**; không dùng `collection.insert` trực tiếp bên trong callback thay vì `ctx.insert`.
+This is a **standalone KV write**. Inside transactions, configure durability via **transaction options**; never call `collection.insert` directly inside a callback instead of `ctx.insert`.
 
-| Mốc xác nhận | Điều nó chứng minh | Không chứng minh |
+| Acknowledgement point | What it proves | What it does not prove |
 | --- | --- | --- |
-| Couchbase transaction commit | Domain+outbox đã commit cùng nhau | Broker nhận event |
-| Sync durability | DB mutation đạt mức xác nhận được chọn | Consumer thực thi |
-| Broker ACK | Broker nhận message theo policy | Invoice/payment thành công |
-| Consumer inbox commit | Receipt + effect trong DB đã commit | External HTTP effect hoàn tất |
-| HTTP 200 của provider | Provider trả kết quả theo contract | Exactly-once nếu provider không hỗ trợ |
+| Couchbase transaction commit | Domain + outbox committed together | Broker received event |
+| Sync durability | DB mutation met chosen persistence guarantee | Consumer executed |
+| Broker ACK | Broker accepted message per policy | Invoice/payment succeeded |
+| Consumer inbox commit | Receipt + DB effect committed | External HTTP side effect finished |
+| Provider HTTP 200 | Provider returned response per contract | Exactly-once if provider lacks support |
 
-Không lấy một cấp xác nhận để tuyên bố toàn bộ workflow đã hoàn tất.
+Never treat one layer's acknowledgement as proof that the entire workflow succeeded.
 
-## 32. Commit ambiguous và retry transaction
+## 32. Commit Ambiguity and Transaction Retries
 
-Một transaction có thể commit trên Server nhưng client không nhận được response. **Commit ambiguous** không đồng nghĩa rollback. Quy trình đúng:
+A transaction may commit on the Server while the client receives no response. **Commit ambiguity** does not mean rollback. Proper procedure:
 
-1. Dùng business `commandId`/`paymentId` ổn định.
-2. Giữ `eventId`/outbox key cố định xuyên mọi attempts.
-3. Tra cứu Order state, receipt và outbox record sau khi cluster khả dụng.
-4. Nếu Order PAID và outbox đúng command đã tồn tại, không phát một event logic mới.
-5. Nếu dữ liệu không khớp, đưa vào reconciliation với dấu vết và audit.
-6. Không tự sửa bằng hai raw writes **ngoài transaction**.
-7. Khi chưa kết luận được, trả processing/unknown thay vì tuyên bố chắc failed.
-8. Không gọi external side effects trong transaction lambda, vì lambda có thể được retry.
+1. Use stable business `commandId`/`paymentId`.
+2. Keep `eventId`/outbox keys constant across all attempts.
+3. Inspect Order state, receipts, and outbox records once the cluster is reachable.
+4. If Order is `PAID` and the matching outbox entry exists, never emit a second logical event.
+5. If records disagree, route to reconciliation with full audit trails.
+6. Never patch manually with two separate raw writes **outside a transaction**.
+7. While unresolved, return processing/unknown rather than declaring definite failure.
+8. Never execute external side effects inside transaction lambdas, because lambdas can retry.
 
-## 33. Kafka transactions không tự enlist Couchbase
+## 33. Kafka Transactions Do Not Automatically Enlist Couchbase
 
-Kafka transactional producer/stream processing có thể cung cấp exactly-once semantics **trong phạm vi Kafka được cấu hình**, nhưng:
+Kafka transactional producers and stream processing provide exactly-once semantics **within configured Kafka boundaries**, yet:
 
 ~~~text
 Couchbase transaction commit
@@ -866,24 +865,24 @@ Couchbase transaction commit
 Kafka producer transaction commit
 ~~~
 
-vẫn là **hai resource boundaries**. Không có atomic commit xuyên cả hai chỉ vì dùng Kafka transaction.
+remain **two separate resource boundaries**. Using Kafka transactions does not create an atomic commit across both systems.
 
-Khi gọi “exactly once”, hãy nêu rõ là **một message Kafka**, **một consumer invocation**, **một Invoice document**, hay **một external payment capture**. Chỉ định và kiểm chứng bảo đảm theo **business effect**, không theo tên tính năng transport.
+When claiming "exactly once," state explicitly whether you mean **one Kafka message**, **one consumer invocation**, **one Invoice document**, or **one external payment capture**. Specify and verify guarantees in terms of **business effects**, not transport feature names.
 
-## 34. Duplicate vẫn có chi phí và rủi ro
+## 34. Duplicates Still Carry Cost and Risk
 
-Ngay cả với inbox:
+Even with an inbox:
 
-- Duplicate events tốn network, CPU, transaction reads.
-- Receipt TTL ngắn khiến replay cũ có thể bị xử lý lần nữa.
-- Cùng eventId nhưng payload khác có thể che tampering.
-- Retry storm tạo hot partition/timeout.
-- Provider có thể chỉ lưu idempotency key trong một cửa sổ hữu hạn.
-- External HTTP side effect thực hiện trước receipt vẫn có thể bị lặp.
+- Duplicate events consume network, CPU, and transaction reads.
+- Short receipt TTLs allow old replays to re-apply.
+- Same `eventId` with differing payloads may mask tampering.
+- Retry storms create hot partitions and timeouts.
+- Providers may retain idempotency keys only for a finite window.
+- External HTTP side effects triggered before writing receipts can still repeat.
 
-Vì vậy cần bounded retry, rate limiting, payload fingerprint, durable receipt, DLQ và đối soát provider. **Idempotency không chỉ là một `Set<String>` trong RAM**.
+Therefore, enforce bounded retries, rate limits, payload fingerprints, durable receipts, DLQs, and provider reconciliation. **Idempotency is never just an in-memory `Set<String>`.**
 
-## 35. Event schema evolution có version rõ
+## 35. Explicit Event Schema Evolution
 
 ~~~json
 {
@@ -901,85 +900,84 @@ Vì vậy cần bounded retry, rate limiting, payload fingerprint, durable recei
 }
 ~~~
 
-- `schemaVersion` của event độc lập với Spring `_class`/document schema.
-- Ưu tiên thêm optional fields có defaults rõ.
-- Hỗ trợ V1/V2 trong migration và replay window.
-- Unknown event type/version phải có policy; financial side effect nên quarantine nếu không hiểu.
-- Contract tests kiểm tra producer/consumer trước deploy.
-- Đừng serialize full Spring entity rồi coi đó là event API.
-- Replay sau nhiều năm có thể gặp event format cũ.
+- Keep event `schemaVersion` independent of Spring `_class` or document schema versions.
+- Prefer additive optional fields with clear defaults.
+- Support both V1 and V2 across migration and replay windows.
+- Define policies for unknown event types/versions; quarantine financial effects rather than guessing.
+- Run producer/consumer contract tests before deploying.
+- Never serialize full Spring entities as an event API.
+- Replays years later can still encounter legacy event formats.
 
-Một JSON parse được chưa chắc là một message **tương thích nghiệp vụ**.
+Valid JSON parsing does not guarantee **business-compatible** message semantics.
 
-## 36. Reactive relay cần bounded concurrency và per-event outcomes
+## 36. Reactive Relays Need Bounded Concurrency and Per-Event Outcomes
 
-Ví dụ orchestration:
+Example orchestration:
 
 ~~~java
 Flux.fromIterable(candidateIds)
         .flatMap(id -> claimPublishAndMark(id), 8);
 ~~~
 
-`claimPublishAndMark` là helper ứng dụng trả `Mono<PublishOutcome>`, không phải SDK API. Nó thực hiện CAS claim, async broker send, chờ ACK và chuyển trạng thái/đặt retry.
+`claimPublishAndMark` is an application helper returning `Mono<PublishOutcome>`, not an SDK API. It handles CAS claiming, async broker sending, awaiting ACK, and updating status or scheduling retries.
 
-Cần tránh:
+Avoid:
 
-- `Mono.just(blockingSend())` trên WebFlux event loop.
-- `subscribe()` rời lifecycle rồi trả success.
-- `onErrorResume(e -> Mono.empty())` che mất failures.
-- `retry(3)` trên toàn batch khiến replay cả events đã gửi.
-- Nhầm `flatMap(...,8)` là concurrency cap toàn bộ pods.
-- Coi cancellation/timeout là bằng chứng broker chưa nhận event.
+- `Mono.just(blockingSend())` on the WebFlux event loop.
+- Fire-and-forget `subscribe()` returning success immediately.
+- `onErrorResume(e -> Mono.empty())` swallowing failures.
+- Batch-wide `retry(3)` replaying already-sent events.
+- Mistaking `flatMap(..., 8)` for a cluster-wide concurrency cap across pods.
+- Treating cancellation or timeout as proof the broker never received the event.
 
-Có global bulkhead, rate limiting, retry budget và metrics theo pending age/duplicate/timeout.
+Use global bulkheads, rate limiting, retry budgets, and metrics for pending age, duplicates, and timeouts.
 
-## 37. TTL và retention cho outbox, inbox
+## 37. TTL and Retention for Outbox and Inbox
 
-| Dữ liệu | Chính sách | Nguy cơ TTL quá ngắn |
+| Data | Policy | Risk of too-short TTL |
 | --- | --- | --- |
-| Domain Order | Business/legal retention | Không đối soát được |
-| Outbox PENDING/LEASED/DEAD | Giữ tới khi được xử lý/reconcile | Mất event chưa phát |
-| Outbox SENT | Audit/replay, rồi archive | Mất bằng chứng phát |
-| Inbox receipt | Trùm broker/DLQ/backup replay horizon | Duplicate cũ áp lại |
-| Immutable CDC events | Đủ cho connector ingestion/recovery | DCP lag bỏ lỡ event |
-| Saga state | Cho tới khi workflow resolved | Không resume được |
+| Domain Order | Business/legal retention | Cannot reconcile |
+| Outbox `PENDING`/`LEASED`/`DEAD` | Keep until processed or reconciled | Unsent events vanish |
+| Outbox `SENT` | Audit/replay window, then archive | Proof of dispatch lost |
+| Inbox receipt | Cover broker/DLQ/backup replay horizon | Old duplicates re-apply |
+| Immutable CDC events | Long enough for connector ingestion/recovery | DCP lag misses events |
+| Saga state | Until workflow resolves | Cannot resume |
 
-Cần kiểm tra `maxExpiry` ở bucket/collection và cách SDK/Spring `@Expiry` áp dụng. Không mặc định một outbox PENDING có thể tự hết hạn sau vài giờ. TTL không phải đồng hồ chính xác cho thanh toán/refund; Eventing/expiry purge có thể đến trễ.
+Inspect bucket/collection `maxExpiry` and how SDK or Spring expiry annotations apply. Never let a `PENDING` outbox item expire after a few hours. TTL is not an exact payment/refund timer; Eventing and expiry purges can lag.
 
-## 38. Bảo mật đa tenant và payload tối thiểu
+## 38. Multi-Tenant Security and Minimal Payloads
 
-1. Tenant lấy từ authenticated context/payment merchant mapping.
-2. Webhook phải kiểm chứng signature, timestamp và chống replay.
-3. Outbox `eventId`/`aggregateId` không chứa secret/token.
-4. Consumer xác thực event source, tenant và target resources.
-5. Không cho message payload chọn bucket/scope/collection hay callback URL bất kỳ.
-6. Topic/endpoint/routing lấy từ allowlist, dùng RBAC tối thiểu.
-7. Không gửi raw entity chứa PII khi downstream không cần.
-8. Bảo vệ broker, DLQ, backup, logs và retention.
-9. Không log card data, JWT, signatures, encryption keys hay customer PII.
-10. Các yêu cầu xóa dữ liệu phải tính cả events được nhân bản và audit constraints.
+1. Derive tenant from authenticated context or verified payment merchant mapping.
+2. Verify webhook signatures, timestamps, and anti-replay protection.
+3. Never embed secrets or tokens in outbox `eventId`/`aggregateId`.
+4. Consumers verify event source, tenant, and target resources.
+5. Never let message payloads choose arbitrary buckets, scopes, collections, or callback URLs.
+6. Resolve topics/endpoints/routing from allowlists with least-privilege RBAC.
+7. Omit PII when downstream services do not need raw entity fields.
+8. Secure brokers, DLQs, backups, logs, and retention stores.
+9. Never log card details, JWTs, signatures, encryption keys, or customer PII.
+10. Data-erasure requests must account for replicated events and audit constraints.
 
-**At-least-once nhưng rò dữ liệu tenant vẫn không phải hệ thống đáng tin.**
+**At-least-once delivery that leaks tenant data is still an untrustworthy system.**
 
+## 39. Observability Must Trace From Outbox to Business Effect
 
-## 39. Observability phải theo dõi từ outbox đến business effect
-
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 | --- | --- |
-| `outbox_pending_count` | Còn bao nhiêu events chưa phát? |
-| `outbox_oldest_pending_age_seconds` | Event lâu nhất đã chờ bao lâu? |
-| `outbox_lease_expired_count` | Có worker crash/stuck không? |
-| `outbox_publish_attempts_total` | Có retry storm không? |
-| `outbox_ack_latency_p95` | Broker/provider nhận event có chậm không? |
-| `outbox_dead_count` | Bao nhiêu poison events cần sửa? |
-| `inbox_duplicates_total` | Consumer nhận trùng nhiều không? |
-| `consumer_apply_latency_p95` | Business effect có bị chậm không? |
-| `aggregate_version_gap_count` | Consumer bị out-of-order/gap không? |
-| `webhook_signature_failures` | Có tấn công hoặc sai config? |
-| `saga_unresolved_age_seconds` | Workflow nào bị kẹt? |
-| `reconciliation_mismatch_count` | Domain/event/receipt có lệch không? |
+| `outbox_pending_count` | How many events remain unpublished? |
+| `outbox_oldest_pending_age_seconds` | How long has the oldest event waited? |
+| `outbox_lease_expired_count` | Are workers crashing or stuck? |
+| `outbox_publish_attempts_total` | Is a retry storm occurring? |
+| `outbox_ack_latency_p95` | Are broker/provider acknowledgements slowing down? |
+| `outbox_dead_count` | How many poison events need intervention? |
+| `inbox_duplicates_total` | Are consumers seeing elevated duplicate rates? |
+| `consumer_apply_latency_p95` | Are business effects lagging? |
+| `aggregate_version_gap_count` | Are consumers hitting out-of-order or missing versions? |
+| `webhook_signature_failures` | Attack or misconfiguration? |
+| `saga_unresolved_age_seconds` | Which workflows are stalled? |
+| `reconciliation_mismatch_count` | Are domain, events, and receipts diverging? |
 
-Structured trace có thể nối:
+Structured traces can link:
 
 ~~~text
 HTTP traceId
@@ -991,22 +989,22 @@ HTTP traceId
     -> invoice ID / external provider reference
 ~~~
 
-Không gắn eventId, email, document ID hoặc tenant secret vào Prometheus labels có cardinality cao; dùng logs/traces được phân quyền và redaction. Broker send success chỉ là một **mốc**, không thay monitor consumer/business.
+Never place `eventId`, emails, document IDs, or tenant secrets into high-cardinality Prometheus labels; use access-controlled, redacted logs and traces. Broker send success is only one **milestone**, never a substitute for monitoring consumer/business outcomes.
 
-## 40. Reconciliation job là lớp bảo vệ sau sự cố
+## 40. Reconciliation Jobs Are the Safety Net After Incidents
 
-Không phải sai lệch nào cũng có thể sửa bằng retry. Có thể mất connector checkpoint, restore từ backup cũ hoặc provider trả ambiguous outcome. Một job đối soát định kỳ nên tìm:
+Not every divergence is fixed by retries alone. Connector checkpoints can be lost, old backups restored, or providers may return ambiguous outcomes. Scheduled reconciliation jobs should detect:
 
-1. Order PAID nhưng không có outbox `OrderPaid` đúng command/version.
-2. Outbox PENDING/LEASED quá lâu, lease hết hạn.
-3. Outbox SENT nhưng downstream invoice chưa có hoặc chưa ACK theo contract.
-4. Hai invoices cùng business identity.
-5. Provider payment CAPTURED nhưng Order PENDING.
-6. Saga step/compensation stuck UNKNOWN.
-7. DLQ/DEAD records vượt SLA.
-8. Receipt eventId trùng nhưng hash khác.
+1. `PAID` Orders missing a matching `OrderPaid` outbox entry for that command/version.
+2. `PENDING`/`LEASED` outbox entries stuck past lease expiration.
+3. `SENT` outbox entries without a downstream invoice or ACK within SLA.
+4. Two invoices sharing the same business identity.
+5. Provider payments marked `CAPTURED` while Order stays `PENDING`.
+6. Saga steps/compensations stuck in `UNKNOWN`.
+7. `DLQ`/`DEAD` records exceeding SLA.
+8. Receipts with matching `eventId` yet mismatched hashes.
 
-Báo cáo minh họa:
+Illustrative report:
 
 ~~~json
 {
@@ -1019,92 +1017,92 @@ Báo cáo minh họa:
 }
 ~~~
 
-`suggestedAction` là **đề xuất**, không tự thực thi nếu side effect có thể không idempotent. Reconciliation phải ghi audit và xác minh business constraints.
+`suggestedAction` is a **recommendation**, never auto-executed if the side effect might not be idempotent. Reconciliation must log audits and validate business constraints.
 
-## 41. Restore/backup không undo external side effects
+## 41. Backups and Restores Do Not Undo External Side Effects
 
 Timeline:
 
 ~~~text
-T0  Order+outbox commit
-T1  Broker gửi OrderPaid, consumer tạo hóa đơn
-T2  Couchbase backup snapshot trước T1
-T3  Restore; outbox có thể trở lại PENDING
-T4  Relay phát lại eventId cũ
+T0  Order + outbox commit
+T1  Broker delivers OrderPaid; consumer creates invoice
+T2  Couchbase backup snapshot taken before T1
+T3  Restore; outbox may revert to PENDING
+T4  Relay replays the old eventId
 ~~~
 
-Nếu inbox database cũng restore từ một thời điểm khác, cả receipt và trạng thái business có thể không phản ánh history thực tế.
+If the inbox database also restores to a different point in time, both receipts and business state can diverge from real-world history.
 
-Do đó:
+Therefore:
 
-- Xác định RPO/RTO cho domain, outbox, inbox và broker.
-- Có archive/audit evidence khi cần.
-- Sau restore, so với broker offsets/provider/invoice ledger trước khi mass replay.
-- Không tạo eventId mới để “bù”; giữ identity cũ nếu là cùng logical event.
-- Đảm bảo consumer/version guard ngăn record cũ ghi đè state mới.
-- Có runbook, quyền phê duyệt và rate limit cho mass recovery.
-- Nếu connector rewind, hiểu có thể phát lại records.
-- Không mặc định backup Couchbase đã khôi phục lại trạng thái của external payment.
+- Define RPO/RTO across domain, outbox, inbox, and broker.
+- Retain archive/audit evidence where required.
+- After restores, compare against broker offsets, payment providers, and invoice ledgers before bulk replays.
+- Never mint a new `eventId` "to compensate"; preserve the original identity for the same logical event.
+- Ensure consumer/version guards stop stale records from overwriting newer states.
+- Enforce runbooks, approval gates, and rate limits for bulk recovery.
+- Expect connector rewinds to redeliver historical records.
+- Never assume restoring Couchbase rolls back external payment captures.
 
-**Khôi phục dữ liệu không đảo ngược một email đã gửi hoặc khoản tiền đã capture.**
+**Restoring data never un-sends an email or reverses a captured card charge.**
 
-## 42. Integration test domain + outbox transaction
+## 42. Integration Testing Domain + Outbox Transactions
 
-Chạy trên **Couchbase deployment có transaction hỗ trợ**, không chỉ mock bean.
+Run against a **Couchbase deployment supporting transactions**, not mocked beans alone.
 
 **A — Commit:**
 
 ~~~text
-Given Order=PENDING, không có outbox event
-When  update PAID + insert outbox trong cùng transaction
-Then  Order=PAID, version tăng
-And   outbox event đúng key, tenant, schema, payload
+Given Order=PENDING, no outbox event
+When  update PAID + insert outbox in same transaction
+Then  Order=PAID, version incremented
+And   outbox event has exact key, tenant, schema, and payload
 ~~~
 
 **B — Rollback:**
 
 ~~~text
 Given Order=PENDING
-When  transaction lỗi giữa hai mutations staged
-Then  Order vẫn PENDING
-And   outbox event không commit
+When  transaction fails between the two staged mutations
+Then  Order stays PENDING
+And   outbox event does not commit
 ~~~
 
 **C — Duplicate confirmation:**
 
 ~~~text
-Given cùng verified paymentId đến 2 lần concurrent
-When  2 transaction attempts tranh cùng Order
-Then  chỉ một logical OrderPaid/command được ghi
-And   request khác nhận idempotent answer hoặc conflict rõ
+Given the same verified paymentId arrives twice concurrently
+When  two transaction attempts race on the same Order
+Then  only one logical OrderPaid/command is recorded
+And   the other request gets an idempotent answer or clear conflict
 ~~~
 
-Test phải kiểm chứng **committed DB state**, không chỉ callback chạy hoặc in-memory object. Khóa `eventId` ổn định để phát hiện duplicate commands.
+Tests must assert **committed DB state**, not merely callback execution or in-memory objects. Stabilize `eventId` to catch duplicate commands.
 
-## 43. Fault injection đúng các cửa sổ lỗi
+## 43. Fault Injection Across Every Failure Window
 
-| Điểm cắt sự cố | Kết quả mong đợi |
+| Fault injection point | Expected outcome |
 | --- | --- |
-| Trước transaction commit | Không có Order PAID/outbox committed |
-| Sau commit, trước relay | Outbox PENDING còn để recover |
-| Trước broker send | Retry được |
-| Sau broker ACK, trước SENT | Có thể duplicate, consumer idempotent |
-| Worker crash khi lease còn | Lease expiry/recovery đúng |
-| Worker A mark sau khi B chiếm lease | CAS/owner check từ chối A |
-| Consumer commit trước ack offset | Redelivery không tạo Invoice thứ hai |
-| Receipt insert thành công trong attempt nhưng invoice insert fail | Transaction rollback cả hai |
-| Provider HTTP timeout sau capture | Lookup/reconcile; không charge lại mù |
-| Version 9 đến trước 8 | State machine/version check |
-| Outbox TTL quá ngắn | Test bắt event bị mất, sửa policy |
-| 100 worker retry cùng lúc | Global rate limiting/bulkhead |
-| Restore backup cũ | Reconciliation không tạo double charge |
-| Webhook signature sai | Không update domain, audit |
+| Before transaction commit | No Order `PAID` or outbox committed |
+| After commit, before relay | `PENDING` outbox remains recoverable |
+| Before broker send | Retries succeed |
+| After broker ACK, before `SENT` | Possible duplicate; consumer stays idempotent |
+| Worker crashes mid-lease | Lease expires and recovers cleanly |
+| Worker A marks after B claims lease | CAS/owner check rejects A |
+| Consumer commits before offset ack | Redelivery creates no second Invoice |
+| Receipt inserts inside attempt while invoice insert fails | Transaction rolls back both |
+| Provider HTTP timeout after capture | Lookup/reconcile; never blind double-charge |
+| Version 9 arrives before 8 | Caught by state machine / version check |
+| Outbox TTL too short | Test exposes lost event; fix policy |
+| 100 workers retry simultaneously | Global rate limiting / bulkhead holds |
+| Restore old backup | Reconciliation prevents double charges |
+| Invalid webhook signature | Domain untouched; audited |
 
-Fault injection chỉ ở test/staging cô lập. Không cắt network production để “kiểm thử độ bền” mà không có kế hoạch rủi ro và quyền phê duyệt.
+Run fault injection strictly in isolated test/staging environments. Never cut production networks "to test resilience" without formal risk plans and approvals.
 
-## 44. Benchmark và capacity planning
+## 44. Benchmarking and Capacity Planning
 
-Một benchmark nên có các chiều:
+A benchmark should vary these dimensions:
 
 ~~~text
 Event rate:       10, 100, 1000/s
@@ -1115,163 +1113,161 @@ Consumer latency: 5ms, 100ms, 2s
 Failure rates:    0%, 1%, 10%
 ~~~
 
-Theo dõi:
+Measure:
 
-- Couchbase transaction p95/p99, CAS conflict và durability latency.
-- Outbox data/index growth, write amplification và purge cost.
-- Polling SQL++ CPU/`EXPLAIN`/GSI scan cost.
-- Pending age, backlog drain time sau broker outage.
-- Producer retries/timeout/partial ACK.
-- Duplicates và inbox contention.
-- Kafka partition imbalance theo aggregateId.
-- Consumer lag, heap/GC và DLQ volume.
-- Tải thêm lên Repository/Template/OLTP cùng cluster.
+- Couchbase transaction p95/p99, CAS conflicts, and durability latency.
+- Outbox data/index growth, write amplification, and purge overhead.
+- Polling SQL++ CPU, `EXPLAIN` plans, and GSI scan cost.
+- Pending age and backlog drain time after broker outages.
+- Producer retries, timeouts, and partial ACKs.
+- Duplicate rates and inbox contention.
+- Kafka partition skew by `aggregateId`.
+- Consumer lag, heap/GC pressure, and DLQ volume.
+- Added load on Repositories, Templates, and OLTP traffic sharing the cluster.
 
-Đừng chọn nhiều relay workers chỉ vì throughput cao trong một benchmark ngắn. Tìm mức giữ **tail latency, error rate, database load và recovery SLO** ở ngưỡng chấp nhận được.
+Do not scale relay workers solely for peak throughput in a short benchmark. Tune for acceptable **tail latency, error rates, database load, and recovery SLOs**.
 
-## 45. Ma trận lựa chọn kiến trúc
+## 45. Architectural Selection Matrix
 
-| Use case | Hướng bắt đầu | Giới hạn/điều kiện |
+| Use case | Starting direction | Limits / conditions |
 | --- | --- | --- |
-| Email marketing không quan trọng | Best-effort after commit có thể đủ | Chấp nhận event mất |
-| Order state bắt buộc có event | Transactional outbox | Domain + outbox cùng commit |
-| Đồng bộ cache trạng thái mới nhất | CDC mutable document | Có thể bỏ versions trung gian |
-| Mỗi transition phải được phát | Immutable event documents | Identity/retention đủ |
-| Kafka delivery từ Couchbase | Polling relay/DCP connector | At-least-once + consumer idempotency |
-| Multiple relay workers | CAS lease claim | Duplicate vẫn có thể phát |
-| Consumer ghi invoice vào Couchbase | Transactional inbox + invoice | Ack broker sau commit |
-| Consumer gọi payment API | Provider idempotency + saga | Reconcile ambiguous outcomes |
-| Payment webhook | Signature + durable inbox | Dedupe và ordering |
-| Multi-service workflow có compensation | Saga | Không phải ACID rollback |
-| Strict global event ordering | Thiết kế đặc biệt, cost cao | Không suy từ vBucket/Kafka |
-| Phục hồi sau disaster | Reconciliation/job replay | Independent evidence |
+| Non-critical marketing email | Best-effort after commit may suffice | Accepts occasional event loss |
+| Order state must emit events | Transactional outbox | Domain + outbox commit together |
+| Syncing cache to latest state | CDC on mutable document | May skip intermediate versions |
+| Every transition must be emitted | Immutable event documents | Sufficient identity/retention |
+| Kafka delivery from Couchbase | Polling relay or DCP connector | At-least-once + idempotent consumers |
+| Multiple relay workers | CAS lease claims | Duplicates can still occur |
+| Consumer writes invoice to Couchbase | Transactional inbox + invoice | Ack broker after commit |
+| Consumer calls payment API | Provider idempotency + saga | Reconcile ambiguous outcomes |
+| Payment webhooks | Signature verification + durable inbox | Deduplication and ordering |
+| Multi-service workflow with compensation | Saga | Not ACID rollback |
+| Strict global event ordering | Specialized architecture, high cost | Never assume from vBuckets/Kafka |
+| Disaster recovery | Reconciliation / replay jobs | Independent evidence checks |
 
-Bảo đảm theo **giá trị side effect**: một lần gửi email có thể khác hẳn một lần capture tiền.
+Match guarantees to **the cost of side effects**: a promotional email differs vastly from capturing money.
 
-## 46. Checklist code review
+## 46. Code Review Checklist
 
-### Domain, transaction, event
+### Domain, transactions, and events
 
-- [ ] Domain transition và outbox insert cùng Couchbase transaction.
-- [ ] Không broker/HTTP/side effects trong transaction lambda.
-- [ ] EventId/commandId ổn định qua retries.
-- [ ] AggregateVersion/eventType/schemaVersion/payload có contract.
-- [ ] Transaction commit ambiguous có reconciliation.
-- [ ] Spring `@Transactional` không được coi là broker transaction.
-- [ ] AFTER_COMMIT listener không thay durable outbox.
-- [ ] CAS/`@Version`, mapping, TTL/expiry, tenant nhất quán giữa SDK/Spring.
+- [ ] Domain transition and outbox insert share one Couchbase transaction.
+- [ ] Zero broker/HTTP/side effects inside transaction lambdas.
+- [ ] `eventId`/`commandId` stay constant across retries.
+- [ ] `aggregateVersion`, `eventType`, `schemaVersion`, and `payload` follow explicit contracts.
+- [ ] Ambiguous transaction commits have reconciliation paths.
+- [ ] Spring `@Transactional` is not treated as a broker transaction.
+- [ ] `AFTER_COMMIT` listeners do not replace a durable outbox.
+- [ ] CAS/`@Version`, mapping, TTL/expiry, and tenants stay consistent across SDK and Spring.
 
-### Relay/consumer
+### Relay and consumers
 
-- [ ] Polling query có index và lặp định kỳ.
-- [ ] CAS claim + lease + owner/fencing check.
-- [ ] ACK broker trước mark SENT.
-- [ ] Backoff + jitter + max attempts + DEAD/DLQ.
-- [ ] Hiểu DCP source latest-version delivery.
-- [ ] Immutable event docs nếu mọi logical event đều cần được phát.
-- [ ] Inbox receipt và domain effect atomically commit khi cùng Couchbase.
-- [ ] Broker offset/ack sau business commit.
-- [ ] Duplicate eventId + payload fingerprint được xác minh.
-- [ ] Aggregate ordering và version gap được xử lý.
-- [ ] External provider dùng idempotency/reconciliation.
+- [ ] Polling queries are indexed and run periodically.
+- [ ] CAS claim + lease + owner/fencing checks are enforced.
+- [ ] Broker ACK precedes marking `SENT`.
+- [ ] Backoff, jitter, max attempts, and `DEAD`/DLQ handling are in place.
+- [ ] DCP source latest-version delivery semantics are understood.
+- [ ] Immutable event docs used whenever every logical transition must be emitted.
+- [ ] Inbox receipt and domain effect commit atomically when both use Couchbase.
+- [ ] Broker offset/ack occurs after business commit.
+- [ ] Duplicate `eventId` + payload fingerprints are verified.
+- [ ] Aggregate ordering and version gaps are handled.
+- [ ] External providers use idempotency and reconciliation.
 
-### Bảo mật và vận hành
+### Security and operations
 
-- [ ] Webhook signature/timestamp/anti-replay.
-- [ ] Payload ít PII nhất có thể, routing allowlist.
-- [ ] Outbox/inbox retention phủ outage/replay/restore window.
-- [ ] Có oldest-pending-age, DEADS, duplicates, lag, retries.
-- [ ] Có runbook recovery/reconciliation.
-- [ ] Không dùng high-cardinality IDs làm metric labels.
-- [ ] Có fault-injection tests theo mọi crash window.
-- [ ] Đã xác minh Server/SDK/Spring/Kafka Connector versions.
+- [ ] Webhook signatures, timestamps, and anti-replay checks enforced.
+- [ ] Payloads minimize PII; routing uses allowlists.
+- [ ] Outbox/inbox retention covers outage, replay, and restore windows.
+- [ ] Metrics exist for oldest-pending age, `DEAD` counts, duplicates, lag, and retries.
+- [ ] Recovery and reconciliation runbooks exist.
+- [ ] High-cardinality IDs excluded from metric labels.
+- [ ] Fault-injection tests cover every crash window.
+- [ ] Server, SDK, Spring, and Kafka Connector versions verified.
 
-## 47. Bài tập thực hành
+## 47. Practice Exercises
 
 **A — Domain + outbox**
 
-1. Tạo `shop.sales.orders` và `shop.sales.outbox_events`.
-2. Seed Order PENDING có `businessVersion=7`.
-3. Dùng `ctx.get/replace/insert` để commit PAID+OrderPaid.
-4. EventId ổn định theo paymentId xác minh.
-5. Thử rollback giữa hai mutations, kiểm tra cả hai.
-6. Test hai callbacks cùng paymentId concurrent.
-7. Kiểm tra không broker call trong lambda.
+1. Create `shop.sales.orders` and `shop.sales.outbox_events`.
+2. Seed a `PENDING` Order with `businessVersion=7`.
+3. Use `ctx.get/replace/insert` to commit `PAID` + `OrderPaid`.
+4. Derive a stable `eventId` from a verified `paymentId`.
+5. Force a rollback between both mutations and verify neither persisted.
+6. Test two concurrent callbacks with the same `paymentId`.
+7. Verify zero broker calls inside the lambda.
 
 **B — Relay**
 
-1. Tạo GSI/SQL++ chọn events PENDING.
-2. Dùng CAS claim và lease owner.
-3. Publish vào fake broker hỗ trợ ACK/timeout.
-4. Mark SENT sau ACK; retry/UNKNOWN khi lỗi.
-5. Crash sau ACK trước SENT để kiểm tra duplicate.
-6. Test lease expiry và stale worker.
-7. Tạo DLQ, bounded retries và manual replay.
+1. Create a GSI/SQL++ query selecting `PENDING` events.
+2. Implement CAS claims and lease ownership.
+3. Publish to a fake broker supporting ACKs and timeouts.
+4. Mark `SENT` after ACK; retry or mark `UNKNOWN` on failure.
+5. Crash after ACK before `SENT` to test duplicate handling.
+6. Test lease expiration and stale workers.
+7. Build DLQ, bounded retries, and manual replay.
 
-**C — Inbox/consumer**
+**C — Inbox / consumer**
 
-1. Receipt key theo consumer+tenant+eventId.
-2. Insert receipt + Invoice cùng transaction.
-3. Phát message trùng, xác minh chỉ một Invoice.
-4. Crash sau consumer commit nhưng trước broker ack.
-5. Thử eventId trùng với payload khác → quarantine.
-6. Gửi aggregateVersion=9 trước version=8.
-7. Kiểm tra retention của inbox dài hơn replay window.
+1. Scope receipt keys by consumer + tenant + `eventId`.
+2. Insert receipt + Invoice inside one transaction.
+3. Deliver duplicate messages and verify only one Invoice exists.
+4. Crash after consumer commit before broker ack.
+5. Send duplicate `eventId` with a different payload → quarantine.
+6. Deliver `aggregateVersion=9` before version 8.
+7. Verify inbox retention outlasts the replay window.
 
-**D — Webhook/CDC/vận hành**
+**D — Webhooks / CDC / operations**
 
-1. Verify webhook signature trước cập nhật dữ liệu.
-2. Gửi cùng payment event nhiều lần, kiểm tra logical idempotency.
-3. So CDC mutable Order với immutable event document.
-4. Diễn giải tại sao Kafka Source Connector có thể bỏ V2 trong V1→V2→V3.
-5. Simulate payment provider timeout sau capture; lookup/reconcile.
-6. Viết runbook xử lý outbox backlog và restore backup.
+1. Verify webhook signatures before touching data.
+2. Send identical payment events multiple times and verify logical idempotency.
+3. Compare CDC on mutable Orders vs. immutable event documents.
+4. Explain why Kafka Source Connector can skip `V2` in `V1→V2→V3`.
+5. Simulate a payment-provider timeout after capture; implement lookup/reconciliation.
+6. Write runbooks for outbox backlogs and backup restores.
 
-## 48. Câu hỏi tự kiểm tra
+## 48. Self-Check Questions
 
-1. Vì sao đổi thứ tự save và publish không giải quyết dual-write?
-2. Couchbase transaction bảo đảm phần nào, không bảo đảm phần nào?
-3. Vì sao side effects trong transaction callback nguy hiểm?
-4. AFTER_COMMIT listener có che cửa sổ JVM crash không?
-5. Vì sao eventId phải ổn định trước transaction retry?
-6. Outbox event cần identity/version/tenant/payload gì?
-7. DCP source có bảo đảm mọi version của mutable doc không?
-8. Vì sao immutable event docs hữu ích hơn mutable state cho event log?
-9. CAS claim có ngăn mọi duplicate publish sau lease expiry không?
-10. Vì sao mark SENT sau ACK nhưng vẫn có duplicate?
-11. Inbox receipt và business effect phải cùng transaction vì sao?
-12. Broker ack sau consumer DB commit giúp gì?
-13. Một Order có nhiều event; vì sao không dedup theo orderId?
-14. AggregateVersion khác KV CAS ở đâu?
-15. Kafka partition order có phải global order không?
-16. Webhook signature/timestamp chống lỗi/tấn công nào?
-17. Payment HTTP timeout có nghĩa provider chưa capture không?
-18. Saga compensation khác rollback ACID thế nào?
-19. TTL của outbox/inbox có thể phá recovery thế nào?
-20. Durability có bảo đảm consumer thực thi không?
-21. Kafka producer transaction có tự enlist Couchbase không?
-22. Reconciliation cần đối chiếu nguồn nào?
-23. Test nào chứng minh cửa sổ ACK→SENT an toàn?
-24. Một retry storm ảnh hưởng OLTP như thế nào?
+1. Why does swapping `save` and `publish` order fail to solve dual-write?
+2. What does a Couchbase transaction guarantee, and what does it not guarantee?
+3. Why are side effects inside transaction callbacks dangerous?
+4. Does an `AFTER_COMMIT` listener close the JVM crash window?
+5. Why must `eventId` remain stable prior to transaction retries?
+6. What identity, version, tenant, and payload fields does an outbox event need?
+7. Does DCP guarantee delivering every intermediate version of a mutable document?
+8. Why are immutable event documents safer than mutable state for event logs?
+9. Does CAS claiming stop all duplicate publishes after lease expiration?
+10. Why can duplicates still occur when `SENT` is marked after ACK?
+11. Why must inbox receipts and business effects share one transaction?
+12. What does acknowledging the broker after DB commit prevent?
+13. One Order has multiple events; why not deduplicate solely by `orderId`?
+14. How does `aggregateVersion` differ from KV CAS?
+15. Is Kafka partition ordering the same as global ordering?
+16. Which failures/attacks do webhook signatures and timestamps prevent?
+17. Does a payment HTTP timeout mean the provider did not capture funds?
+18. How does saga compensation differ from ACID rollback?
+19. How can outbox/inbox TTLs break recovery?
+20. Does Couchbase durability guarantee consumer execution?
+21. Do Kafka producer transactions automatically enlist Couchbase?
+22. Which sources must reconciliation compare?
+23. What test proves the `ACK→SENT` crash window is handled safely?
+24. How can a retry storm impact OLTP workloads?
 
-## 49. Tài liệu chính thức và đối chiếu phiên bản
+## 49. Official Documentation and Version Alignment
 
-- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `cluster.transactions().run`, `ctx.get/insert/replace`, retry lambda và errors.
-- [Couchbase Java SDK — Error Handling](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): ambiguous/unambiguous timeout, idempotency, retry.
-- [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): durability levels, failover và ambiguous writes.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): Query Service, GSI freshness và `REQUEST_PLUS`.
-- [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): index phục vụ outbox polling.
-- [Couchbase Kafka Connector — Introduction](https://docs.couchbase.com/kafka-connector/current/index.html): DCP source/sink.
-- [Couchbase Kafka Connector — Delivery Guarantees](https://docs.couchbase.com/kafka-connector/current/delivery-guarantees.html): at-least-once latest-version, rewinds, order theo vBucket và TTL deletion.
-- [Couchbase Server — Eventing Service](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/eventing-service.html): mutation-driven handlers và timers.
-- [Couchbase Server — Eventing Terminology](https://docs.couchbase.com/server/current/eventing/eventing-Terminologies.html): `OnUpdate`/`OnDelete` và coalescing.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, expiry và mutations.
-- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entity, converter, optimistic locking.
-- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): thấp tầng Spring mapping.
+- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `cluster.transactions().run`, `ctx.get/insert/replace`, lambda retries, and errors.
+- [Couchbase Java SDK — Error Handling](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): ambiguous vs. unambiguous timeouts, idempotency, retries.
+- [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): durability levels, failovers, and ambiguous writes.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): Query Service, GSI freshness, and `REQUEST_PLUS`.
+- [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): indexes for outbox polling.
+- [Couchbase Kafka Connector — Introduction](https://docs.couchbase.com/kafka-connector/current/index.html): DCP source and sink.
+- [Couchbase Kafka Connector — Delivery Guarantees](https://docs.couchbase.com/kafka-connector/current/delivery-guarantees.html): at-least-once latest-version, rewinds, vBucket ordering, and TTL deletions.
+- [Couchbase Server — Eventing Service](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/eventing-service.html): mutation-driven handlers and timers.
+- [Couchbase Server — Eventing Terminology](https://docs.couchbase.com/server/current/eventing/eventing-Terminologies.html): `OnUpdate`/`OnDelete` and coalescing.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, expiry, and mutations.
+- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entities, converters, optimistic locking.
+- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): lower-level Spring mapping.
 - [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener`.
 
-**Lưu ý phiên bản:** Bài minh họa Couchbase Java SDK **3.x** và Spring Data Couchbase tương thích, cùng một Kafka Connector được cấu hình phù hợp. Transaction API, Spring integration, Eventing/CDC, GSI, durability và delivery semantics phụ thuộc Server/SDK/Connector versions và edition. Cần compile, kiểm thử trên cluster/broker thật, xác nhận fault behavior và security contract trước production. Bài viết STEP 4 **chưa thay Content QA ở STEP 6**.
+**Version note:** This lesson illustrates Couchbase Java SDK **3.x**, compatible Spring Data Couchbase, and a properly configured Kafka Connector. Transaction APIs, Spring integration, Eventing/CDC, GSIs, durability, and delivery semantics depend on Server, SDK, and Connector versions and editions. Compile and test against real clusters and brokers to verify fault behavior and security contracts before production. This STEP 4 draft **does not replace STEP 6 Content QA**.
 
-> **Ghi nhớ:** Phối hợp database và external events là **bài toán hai ranh giới giao dịch**. Dùng **domain + outbox cùng Couchbase transaction**, phát **at-least-once** có retry/lease, xử lý consumer bằng **transactional inbox/idempotency**, kiểm soát aggregate ordering và đối soát sau crash/restore. CAS, durability, broker ACK hay `@Transactional` đều **không tự tạo exactly-once end-to-end**.
-
-
+> **Key takeaway:** Coordinating databases and external events is a **two-transaction-boundary problem**. Commit **domain + outbox in one Couchbase transaction**, relay **at-least-once** with retries and leases, process consumers with **transactional inbox/idempotency**, enforce aggregate ordering, and reconcile after crashes or restores. Neither CAS, durability, broker ACKs, nor `@Transactional` creates end-to-end exactly-once semantics on its own.

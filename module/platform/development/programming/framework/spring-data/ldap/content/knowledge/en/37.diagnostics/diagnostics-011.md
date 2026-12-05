@@ -1,16 +1,16 @@
-# Cạn pool, context không được đóng hoặc thời gian chờ tăng
+# Pool Exhaustion, Unclosed Contexts, or Increasing Wait Times
 
-Khi ứng dụng Spring Data LDAP bắt đầu chậm, request có thể phải chờ lâu trước khi truy vấn directory được thực hiện. Một nguyên nhân thường gặp là connection pool không còn context khả dụng. Tình trạng này có thể xuất phát từ việc code mượn `DirContext` nhưng không đóng, truy vấn LDAP kéo dài, pool quá nhỏ so với tải hoặc máy chủ LDAP phản hồi chậm.
+When a Spring Data LDAP application starts slowing down, requests may wait a long time before any directory query even executes. A common cause is a connection pool running out of available contexts. This condition can stem from application code borrowing a `DirContext` without closing it, long-running LDAP queries, an undersized pool for the workload, or a slow-responding LDAP server.
 
-Các nguyên nhân trên tạo ra biểu hiện gần giống nhau: số context đang được mượn tăng, số context rảnh giảm và request chờ lâu hơn. Cách xử lý đúng bắt đầu từ việc xác định context đang bị giữ ở đâu và trong bao lâu. Tăng giới hạn pool khi chưa hiểu nguyên nhân có thể chỉ chuyển áp lực sang LDAP server hoặc che giấu lỗi vòng đời tài nguyên.
+All of these causes produce nearly identical symptoms: active borrowed contexts climb, idle contexts drop, and request wait times rise. The right fix starts by identifying where contexts are being held and for how long. Raising pool limits before understanding the root cause often just shifts pressure onto the LDAP server or masks a resource lifecycle leak.
 
-## ContextSource, DirContext và pool
+## `ContextSource`, `DirContext`, and Pools
 
-Trong Spring LDAP, `ContextSource` là factory cung cấp LDAP context. Ứng dụng thường khai báo một bean `ContextSource` dùng chung; bean này không phải một kết nối đang được giữ. Mỗi lần gọi `getReadOnlyContext()` hoặc `getReadWriteContext()`, ứng dụng nhận một `DirContext` để thực hiện thao tác LDAP. Khi dùng pooling, context được mượn từ pool và `close()` trên context wrapper sẽ trả nó về pool.
+In Spring LDAP, `ContextSource` is the factory supplying LDAP contexts. Applications typically declare one shared `ContextSource` bean; that bean is not a single held connection. Each call to `getReadOnlyContext()` or `getReadWriteContext()` hands the application a `DirContext` for performing LDAP operations. With pooling enabled, the context is borrowed from a pool and calling `close()` on the context wrapper returns it to the pool.
 
-`DirContext` là tài nguyên có vòng đời. Mọi context được lấy trực tiếp từ `ContextSource` phải được đóng trong mọi nhánh thực thi, kể cả khi truy vấn ném exception hoặc code dừng duyệt kết quả sớm. Không lưu context vào field singleton, không chia sẻ một context đang được mượn giữa nhiều thread và không giả định garbage collector sẽ trả context về pool đúng lúc.
+`DirContext` is a lifecycle-managed resource. Every context obtained directly from `ContextSource` must be closed on every execution path, including when a query throws an exception or code stops iterating results early. Never store a context in a singleton field, never share a borrowed context across threads, and never rely on the garbage collector to return contexts to the pool in time.
 
-`LdapTemplate` quản lý việc lấy và giải phóng context cho các thao tác thông thường của nó. Khi dùng API tìm kiếm trả về danh sách hoặc mapper, template xử lý enumeration trong phạm vi thao tác. Rủi ro tăng lên khi ứng dụng tự lấy `DirContext`, tự gọi JNDI, hoặc giữ tài nguyên trong callback quá lâu. Không lấy context trực tiếp nếu thao tác tương đương đã được `LdapTemplate` hỗ trợ.
+`LdapTemplate` handles acquiring and releasing contexts for its standard operations. When using search APIs returning lists or mappers, the template closes the enumeration within the operation's scope. Risk increases when application code acquires `DirContext` directly, calls JNDI manually, or holds resources inside callbacks for too long. Do not acquire a context directly when an equivalent operation is already supported by `LdapTemplate`.
 
 ```mermaid
 flowchart TD
@@ -25,47 +25,47 @@ flowchart TD
     H --> I
 ```
 
-Pool thường quản lý các context theo nhóm truy cập hoặc thông tin xác thực. Một số cấu hình có pool riêng cho thao tác đọc và ghi. Vì vậy, hãy đo và chẩn đoán từng pool riêng; pool đọc còn chỗ không có nghĩa pool ghi cũng còn chỗ.
+Pools typically manage contexts grouped by access type or authentication credentials. Some setups maintain separate pools for read and write operations. Therefore, measure and diagnose each pool separately; headroom in the read pool does not mean the write pool has capacity.
 
-## Nhận diện dấu hiệu cạn pool
+## Recognizing Signs of Pool Exhaustion
 
-Các triệu chứng thường thấy gồm:
+Common symptoms include:
 
-- Request LDAP tăng latency hoặc timeout trong khi các request không dùng LDAP vẫn bình thường.
-- Số context đang mượn (`active`) tiến sát giới hạn tối đa (`maxTotal` hoặc giới hạn tương đương).
-- Số context rảnh (`idle`) về 0 và số thread đang chờ mượn context (`waiters`) tăng.
-- Thời gian chờ mượn context tăng trước khi thời gian thực hiện truy vấn LDAP bắt đầu.
-- Khi tải giảm, pool không trở lại trạng thái nền nếu context bị giữ hoặc bị rò rỉ.
+- LDAP-backed requests show rising latency or timeouts while non-LDAP requests stay normal.
+- Active borrowed contexts (`active`) approach the maximum limit (`maxTotal` or equivalent).
+- Idle contexts (`idle`) drop to 0 and waiting threads (`waiters`) climb.
+- Time spent waiting to borrow a context increases before the LDAP query itself begins.
+- When load drops, the pool never returns to baseline if contexts are held or leaked.
 
-Tên metric và API đọc số liệu phụ thuộc phiên bản Spring LDAP và thư viện pool nền. Hãy bọc pool bằng metric adapter hoặc dùng JMX/Micrometer mà phiên bản hiện tại hỗ trợ; đừng giả định mọi bản đều có cùng tên getter. Tối thiểu cần thu thập:
+Metric names and getter APIs depend on the Spring LDAP version and underlying pooling library. Wrap the pool with a metric adapter or use the JMX/Micrometer instrumentation supported by your current version; never assume every version exposes identical getters. At minimum, collect:
 
-| Nhóm | Số liệu | Ý nghĩa |
+| Group | Metrics | Meaning |
 |---|---|---|
-| Pool | Active, idle, max, waiters | Cho biết pool có đang chạm giới hạn hay không. |
-| Mượn/trả | Borrow count, return count, borrow wait duration | Phân biệt thời gian chờ lấy context với thời gian thao tác. |
-| Vòng đời | Create/destroy count, validation failure | Phát hiện connection churn hoặc context không còn hợp lệ. |
-| LDAP operation | Latency theo loại thao tác, timeout, result code | Cho biết truy vấn hoặc server đang chậm ở đâu. |
-| Ứng dụng | Request concurrency, thread pool, queue depth | Đối chiếu lượng công việc đang tạo nhu cầu context. |
+| Pool | Active, idle, max, waiters | Shows whether the pool is hitting its cap. |
+| Borrow/return | Borrow count, return count, borrow wait duration | Separates wait time to acquire a context from operation execution time. |
+| Lifecycle | Create/destroy count, validation failures | Detects connection churn or invalid contexts. |
+| LDAP operation | Latency by operation type, timeouts, result codes | Reveals where queries or the server are slow. |
+| Application | Request concurrency, thread pool, queue depth | Correlates incoming workload driving context demand. |
 
-Không gắn DN, username, email hoặc filter LDAP vào metric label. Những nhãn có cardinality cao vừa làm hệ thống metric phình to vừa có thể tiết lộ dữ liệu cá nhân.
+Never attach DNs, usernames, emails, or LDAP filters as metric labels. High-cardinality labels bloat metric systems and risk exposing personal data.
 
-## Phân biệt context leak, pool nhỏ và LDAP chậm
+## Distinguishing Context Leaks, Undersized Pools, and Slow LDAP
 
-Không thể kết luận có rò rỉ chỉ từ một ảnh chụp `active = max`. Cần xem diễn biến theo thời gian, thời gian giữ context và stack trace của thread.
+You cannot diagnose a leak from a single snapshot showing `active = max`. Examine trends over time, context hold durations, and thread stack traces.
 
-| Dấu hiệu | Context leak | Pool quá nhỏ | LDAP hoặc mạng chậm |
+| Signal | Context Leak | Undersized Pool | Slow LDAP or Network |
 |---|---|---|---|
-| Active context | Tăng dần và không giảm về mức nền sau khi tải dừng | Chạm trần trong giờ cao điểm, sau đó giảm khi request hoàn tất | Cao trong lúc thao tác bị giữ lâu; thường giảm khi server hồi phục |
-| Idle context | Thường giảm về 0 và duy trì thấp | Giảm về 0 trong đợt tải, tăng lại sau đợt tải | Có thể giảm khi nhiều truy vấn cùng chờ server |
-| Waiters | Tăng dần, có thể kéo dài ngay cả sau khi tải giảm | Tăng theo đỉnh concurrency | Tăng đồng thời với latency LDAP hoặc timeout |
-| Thời gian giữ context | Có context tồn tại lâu bất thường hoặc không có đường trả về | Từng thao tác ngắn nhưng tổng concurrency vượt dung lượng | Thời gian operation cao, có thể kèm socket read/connect wait |
-| Bằng chứng chính | Đường code mượn không đóng; active không trở về baseline | Tải đo được vượt mức pool đã cấu hình | Thread chờ I/O, server metric hoặc network latency tăng |
+| Active contexts | Climbs steadily and fails to drop back to baseline after load stops | Hits ceiling during peaks, then drops once requests finish | High while operations stall; usually drops when server recovers |
+| Idle contexts | Usually drops to 0 and stays low | Drops to 0 during spikes, recovers afterward | May drop as concurrent queries wait on server |
+| Waiters | Grows steadily, often persisting even after load drops | Tracks concurrency peaks | Grows alongside LDAP latency or timeouts |
+| Context hold duration | Some contexts stay open abnormally long or have no return path | Individual ops are fast, yet total concurrency exceeds capacity | High operation time, often with socket read/connect waits |
+| Primary evidence | Borrow path without close; active never returns to baseline | Measured load exceeds configured pool size | Threads waiting on I/O, server metrics, or rising network latency |
 
-Một phép kiểm tra hữu ích là quan sát pool sau khi ngừng tạo request mới. Nếu active vẫn cao trong thời gian dài và không có thao tác LDAP đang chạy tương ứng, hãy ưu tiên tìm context bị giữ. Nếu active trở về baseline, xem xét pool sizing hoặc thời gian truy vấn. Nếu active chỉ giảm sau khi LDAP server phục hồi, điều tra latency phía server và mạng.
+A useful check is watching the pool after stopping new incoming requests. If `active` stays elevated for a long time with no corresponding running LDAP operations, hunt for unclosed contexts first. If `active` drops back to baseline, review pool sizing or query duration. If `active` drops only after the LDAP server recovers, investigate server-side latency and networking.
 
-## Kiểm tra vòng đời trong code
+## Checking Resource Lifecycles in Code
 
-Với các thao tác chuẩn, ưu tiên `LdapTemplate` và để template quản lý context:
+For standard operations, prefer `LdapTemplate` and let the template manage contexts:
 
 ```java
 List<Person> people = ldapTemplate.search(
@@ -75,9 +75,9 @@ List<Person> people = ldapTemplate.search(
                 (String) attributes.get("cn").get()));
 ```
 
-Ví dụ minh họa việc dùng search API để nhận kết quả đã ánh xạ. Tên import và kiểu query builder cần khớp phiên bản Spring LDAP trong dự án. Không giữ một `DirContext` chỉ để thực hiện một thao tác mà `LdapTemplate` đã hỗ trợ.
+This illustrates using the search API to obtain mapped results. Imports and query builder usage must match your project's Spring LDAP version. Do not hold a `DirContext` manually just to run an operation already supported by `LdapTemplate`.
 
-Nếu cần gọi JNDI trực tiếp, đóng cả `NamingEnumeration` và `DirContext`. Đóng enumeration quan trọng vì nó có thể giữ tài nguyên tìm kiếm cho tới khi duyệt xong hoặc đóng rõ ràng:
+When calling JNDI directly is necessary, close both `NamingEnumeration` and `DirContext`. Closing the enumeration matters because it can hold search resources until iteration finishes or it is explicitly closed:
 
 ```java
 DirContext context = contextSource.getReadOnlyContext();
@@ -99,138 +99,138 @@ try {
 }
 ```
 
-Đoạn code cho thấy thứ tự đóng tài nguyên. Trong code production, cần giữ nguyên exception chính và gắn lỗi khi đóng enumeration/context dưới dạng suppressed exception hoặc ghi nhận theo chính sách lỗi tài nguyên; không để lỗi cleanup vô tình che mất nguyên nhân truy vấn thất bại. Nếu vòng lặp dừng sớm, `finally` vẫn phải đóng enumeration và context.
+This snippet shows resource closing order. In production code, preserve the primary exception and attach cleanup failures on enumeration/context close as suppressed exceptions or handle them per your resource-error policy; never let a cleanup error mask the query failure root cause. If the loop exits early, `finally` must still close both enumeration and context.
 
-Các lỗi vòng đời thường gặp:
+Common lifecycle bugs:
 
-- Gọi `ContextSource.getReadOnlyContext()` nhưng chỉ đóng context khi thành công.
-- Không đóng `NamingEnumeration` khi chỉ đọc một phần kết quả hoặc khi mapper ném exception.
-- Tạo `DirContext` trong field để tái sử dụng giữa nhiều request.
-- Truyền context ra ngoài callback rồi sử dụng sau khi callback kết thúc.
-- Mở context thứ hai bên trong khi vẫn giữ context thứ nhất, khiến pool nhỏ bị cạn do mượn lồng nhau.
-- Bắt `NamingException` rồi bỏ qua mà không đóng tài nguyên.
-- Đóng `ContextSource` hoặc pool dùng chung sau từng request thay vì để Spring quản lý lifecycle của bean.
+- Calling `ContextSource.getReadOnlyContext()` and closing the context only on the happy path.
+- Failing to close `NamingEnumeration` when reading partial results or when a mapper throws.
+- Storing a `DirContext` in a field to reuse across requests.
+- Passing a context outside a callback and using it after the callback returns.
+- Borrowing a second context while holding a first context, exhausting small pools through nested borrows.
+- Catching and ignoring `NamingException` without closing resources.
+- Closing the shared `ContextSource` or pool after each request instead of letting Spring manage bean lifecycle.
 
-## Phân tích thread dump và thời gian chờ
+## Analyzing Thread Dumps and Wait Times
 
-Khi pool cạn, lấy nhiều thread dump cách nhau vài giây trong cùng khoảng sự cố. Một thread dump đơn lẻ chỉ là ảnh chụp và có thể bỏ lỡ vị trí đang chờ.
+When a pool runs dry, capture multiple thread dumps a few seconds apart during the incident. A single dump is only a snapshot and can miss where threads are stalling.
 
-- Thread nằm trong đường gọi mượn object từ pool thường đang chờ một context được trả về hoặc chờ tới `maxWait`.
-- Thread đang ở socket read hoặc LDAP client I/O có thể đang giữ context trong khi server phản hồi chậm.
-- Thread giữ một context rồi chờ mượn context thứ hai có thể tạo starvation hoặc deadlock khi pool quá nhỏ.
-- Thread bị chặn bởi application lock hoặc xử lý nghiệp vụ dài trong lúc giữ context cho thấy phạm vi mượn context rộng hơn cần thiết.
+- Threads blocked inside pool-borrow calls are waiting for a context to be returned or until `maxWait` expires.
+- Threads blocked in socket reads or LDAP client I/O are likely holding a context while the server responds slowly.
+- Threads holding one context while waiting to borrow a second context can cause starvation or deadlocks on small pools.
+- Threads blocked on application locks or long business logic while holding a context indicate the borrow scope is wider than necessary.
 
-Đối chiếu stack trace với metric active/idle/waiters và operation latency. Nếu có thể, instrument thời điểm borrow và return cùng một operation ID ngẫu nhiên, tên pool và thời lượng lease. Không log DN hoặc credential trong thông tin lease. Các lease vượt ngưỡng có thể được cảnh báo và điều tra theo thread name hoặc trace ID.
+Correlate stack traces with active/idle/waiters metrics and operation latency. Where possible, instrument borrow and return timestamps with a random operation ID, pool name, and lease duration. Never log DNs or credentials in lease telemetry. Leases exceeding thresholds can trigger alerts for inspection by thread name or trace ID.
 
-## Phân biệt các loại timeout
+## Distinguishing Timeout Types
 
-Không phải mọi timeout đều có cùng nguyên nhân. Một request có thể chờ ở nhiều tầng:
+Not all timeouts share the same cause. A request can stall at several layers:
 
-| Timeout | Thời điểm xảy ra | Câu hỏi chẩn đoán |
+| Timeout | When It Happens | Diagnostic Question |
 |---|---|---|
-| Pool borrow wait | Trước khi có context | Pool đã hết context hay context chưa được trả? |
-| Connect timeout | Khi mở kết nối tới LDAP server | DNS, route, TLS handshake hoặc server accept có chậm không? |
-| Read/socket timeout | Trong lúc chờ LDAP server trả dữ liệu | Server có đang xử lý truy vấn lâu hoặc mạng bị gián đoạn? |
-| Search time limit | Server giới hạn thời gian xử lý search | Filter có chọn lọc, index và scope có phù hợp không? |
-| Application deadline | Request tổng thể vượt thời gian cho phép | Tổng thời gian pool wait, kết nối, LDAP và xử lý ứng dụng là bao nhiêu? |
+| Pool borrow wait | Before obtaining a context | Is the pool out of contexts or are contexts unclosed? |
+| Connect timeout | While opening a connection to the LDAP server | Is DNS, routing, TLS handshake, or server accept slow? |
+| Read/socket timeout | While waiting for LDAP server response data | Is the server executing a slow query or is the network dropping packets? |
+| Search time limit | Server caps search execution time | Are filter selectivity, indexes, and scope appropriate? |
+| Application deadline | Overall request exceeds allowed budget | What is the sum of pool wait, connect, LDAP, and app processing time? |
 
-Đặt timeout hữu hạn và nhất quán. Pool wait không nên dài hơn deadline còn lại của request. Connect/read/search timeout cần được lựa chọn theo SLA và đặc tính truy vấn. Khi một request retry, tổng thời gian của các lần retry phải nằm trong deadline; retry dồn dập khi pool đã cạn sẽ làm tăng thêm contention.
+Set finite, consistent timeouts. Pool borrow wait should never exceed the remaining request deadline. Connect/read/search timeouts should align with SLAs and query characteristics. When a request retries, total time across retries must fit inside the deadline; aggressive retries against an exhausted pool only worsen contention.
 
-## Định cỡ pool theo tải thực tế
+## Sizing the Pool for Real Load
 
-Pool cần đủ cho concurrency thực tế nhưng vẫn nằm trong giới hạn mà LDAP server chịu được. Một ước lượng ban đầu có thể dùng định luật Little: số context đang được giữ trung bình xấp xỉ throughput thao tác mỗi giây nhân với thời gian giữ context trung bình tính bằng giây.
+The pool needs enough capacity for actual concurrency while staying within limits the LDAP server can sustain. A rough initial estimate uses Little's Law: average held contexts roughly equals throughput (operations per second) multiplied by average context hold time (in seconds).
 
-Ví dụ, nếu một directory xử lý trung bình 40 thao tác mỗi giây và mỗi thao tác giữ context khoảng 0,1 giây, nhu cầu trung bình khoảng 4 context. Đỉnh tải, phân bố latency, thao tác dài và headroom cần được đo bằng load test trước khi chọn giới hạn tối đa. Giá trị trung bình không đủ để quyết định max pool.
+For example, if a directory handles an average of 40 operations per second and each operation holds a context for roughly 0.1 seconds, average demand is about 4 contexts. Peak spikes, tail latency, long-running operations, and headroom must be measured via load testing before picking the maximum limit. Averages alone are not enough to set max pool size.
 
-Khi điều chỉnh, hãy cân nhắc:
+When tuning, consider:
 
-- Giới hạn kết nối và tài nguyên của LDAP server, proxy hoặc load balancer.
-- Số instance ứng dụng nhân với kích thước pool trên mỗi instance; tổng kết nối mới là áp lực thực lên directory.
-- Pool đọc và ghi riêng nếu cấu hình sử dụng hai loại context.
-- Tài khoản bind và chính sách quyền; không dùng context đã xác thực cho một principal khác.
-- Thời gian giữ context, số request đồng thời, burst traffic và các thao tác search dài.
-- Số kết nối dự phòng cho health check, quản trị và dịch vụ khác.
+- Connection and resource limits of the LDAP server, proxy, or load balancer.
+- Number of application instances multiplied by per-instance pool size; total connections represent the real load on the directory.
+- Separate read and write pools when configuration uses both context types.
+- Bind accounts and permission policies; never reuse a context authenticated for a different principal.
+- Context hold duration, concurrent requests, burst traffic, and long searches.
+- Spare connection capacity for health checks, administration, and other services.
 
-Không tăng `maxTotal` chỉ vì `waiters` tăng. Nếu context bị rò rỉ, giới hạn lớn hơn chỉ trì hoãn thời điểm cạn pool. Nếu server đã đạt giới hạn connection hoặc CPU, pool lớn hơn có thể làm latency và lỗi nặng hơn.
+Never raise `maxTotal` merely because `waiters` climbed. If contexts are leaking, a higher cap only delays pool exhaustion. If the server is already saturated on connections or CPU, a larger pool can worsen latency and failure rates.
 
-## Validation và connection churn
+## Validation and Connection Churn
 
-Pool có thể kiểm tra context trước hoặc sau khi mượn để phát hiện kết nối đã chết. Validation quá thường xuyên làm tăng round trip tới LDAP server; validation quá lỏng có thể khiến request nhận context đã mất kết nối. Cần theo dõi validation failure, số context tạo/hủy, idle eviction và lỗi bind.
+Pools can validate contexts before or after borrowing to detect dead connections. Overly frequent validation adds round-trips to the LDAP server; overly lax validation lets requests receive broken connections. Monitor validation failures, context creation/destruction rates, idle evictions, and bind errors.
 
-Nếu số context tạo/hủy tăng mạnh trong khi active không ổn định, kiểm tra:
+If context creation/destruction spikes while active counts look erratic, check:
 
-- LDAP server hoặc load balancer đóng connection sau idle timeout.
-- Idle eviction và validation interval không phù hợp với timeout của hạ tầng.
-- Test-on-borrow hoặc test-while-idle tạo thêm tải đáng kể.
-- Context bị hủy sau lỗi mạng nhưng pool liên tục tạo context mới.
-- Thông tin xác thực thay đổi hoặc bind thất bại khiến pool không thể duy trì context.
+- Whether the LDAP server or load balancer closes connections after an idle timeout.
+- Whether idle eviction and validation intervals misalign with infrastructure timeouts.
+- Whether test-on-borrow or test-while-idle adds heavy load.
+- Whether contexts are destroyed after network errors while the pool continuously recreates replacements.
+- Whether credential changes or bind failures prevent the pool from keeping contexts alive.
 
-Điều chỉnh validator và eviction theo phiên bản pool thực tế. Đừng sao chép cấu hình property từ một thế hệ Apache Commons Pool sang thế hệ khác mà không kiểm tra API đang dùng.
+Tune validators and eviction for your exact pooling library version. Never copy configuration properties from one Apache Commons Pool generation to another without checking the active API.
 
-## Quy trình chẩn đoán khi request bắt đầu chậm
+## Step-by-Step Diagnostic Workflow When Requests Slow Down
 
-Thực hiện theo thứ tự để khoanh vùng nguyên nhân:
+Proceed in order to isolate the root cause:
 
-1. Ghi lại thời điểm, correlation ID đã làm sạch, tên directory logic và loại thao tác gặp chậm.
-2. Chụp active, idle, max, waiters và borrow wait duration cho từng pool.
-3. Tách thời gian chờ mượn context khỏi thời gian connect, search và xử lý kết quả.
-4. Lấy nhiều thread dump; phân loại thread đang chờ pool, chờ socket, xử lý kết quả hay giữ lock ứng dụng.
-5. Tìm đường code gọi trực tiếp `ContextSource`, JNDI hoặc callback có thời gian sống dài; xác minh mọi enumeration và context được đóng ở `finally`.
-6. Kiểm tra LDAP server: connection count, bind/search latency, CPU, giới hạn kết nối, index và lỗi backend.
-7. Giảm hoặc dừng tải thử nghiệm rồi quan sát active có trở về baseline hay không.
-8. Chỉ sau khi xác nhận không có leak mới thử điều chỉnh pool size, validation hoặc timeout bằng load test có kiểm soát.
+1. Record timestamps, sanitized correlation ID, logical directory name, and the slow operation type.
+2. Snapshot active, idle, max, waiters, and borrow wait durations for each pool.
+3. Separate context borrow wait time from connect, search, and result-processing time.
+4. Capture multiple thread dumps; group threads waiting on the pool, waiting on sockets, processing results, or holding application locks.
+5. Audit code calling `ContextSource` directly, raw JNDI, or long-lived callbacks; verify every enumeration and context closes in `finally`.
+6. Inspect the LDAP server: connection counts, bind/search latency, CPU, connection limits, indexes, and backend errors.
+7. Reduce or stop test load and watch whether `active` returns to baseline.
+8. Only after confirming no leaks exist should you tune pool size, validation, or timeouts via controlled load tests.
 
 ```mermaid
 flowchart TD
-    A[Request LDAP chậm] --> B{Borrow wait cao?}
-    B -->|Không| C[Đo connect và operation latency]
-    C --> D{LDAP hoặc mạng chậm?}
-    D -->|Có| E[Điều tra server, filter, index, network]
-    D -->|Không| F[Điều tra xử lý ứng dụng và thread]
-    B -->|Có| G[Đọc active, idle, waiters và thread dump]
-    G --> H{Active không trở về baseline?}
-    H -->|Có| I[Kiểm tra context/enumeration leak]
-    H -->|Không| J[Đo concurrency và sizing pool]
-    I --> K[Sửa lifecycle rồi chạy soak test]
-    J --> L[Điều chỉnh giới hạn theo server capacity]
+    A[LDAP request slow] --> B{High borrow wait?}
+    B -->|No| C[Measure connect and operation latency]
+    C --> D{LDAP or network slow?}
+    D -->|Yes| E[Investigate server, filter, index, network]
+    D -->|No| F[Investigate app processing and threads]
+    B -->|Yes| G[Check active, idle, waiters, and thread dumps]
+    G --> H{Active fails to return to baseline?}
+    H -->|Yes| I[Hunt for context/enumeration leaks]
+    H -->|No| J[Measure concurrency and pool sizing]
+    I --> K[Fix lifecycle and run soak test]
+    J --> L[Tune limits within server capacity]
 ```
 
-## Kiểm thử và xác nhận bản sửa
+## Testing and Verifying the Fix
 
-Kiểm thử cần bao phủ cả việc giải phóng context và hành vi pool dưới tải:
+Tests should cover both context release and pool behavior under load:
 
-| Kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test | How to Run | Expected Outcome |
 |---|---|---|
-| Đóng context khi thành công | Thực hiện thao tác LDAP bình thường | Active giảm sau khi thao tác hoàn tất. |
-| Đóng context khi lỗi | Cho mapper hoặc callback ném exception | Context và enumeration vẫn được đóng. |
-| Dừng search sớm | Chỉ đọc một phần kết quả rồi thoát | Enumeration được đóng và context được trả về. |
-| Pool exhaustion có kiểm soát | Giữ context tới giới hạn rồi tạo request khác | Request chờ không vượt max wait; metric waiters tăng và trở lại bình thường sau khi trả context. |
-| Soak test | Chạy tải ổn định đủ lâu và theo dõi active/idle | Không có xu hướng active tăng dần; pool trở về baseline sau khi tải dừng. |
-| LDAP server restart | Ngắt rồi khôi phục server trong môi trường test | Validator phát hiện context lỗi và pool phục hồi theo cấu hình. |
-| Tải đọc/ghi hỗn hợp | Tạo concurrency trên cả hai loại thao tác | Không có một pool bị đói tài nguyên mà không được phát hiện. |
+| Context closed on success | Execute normal LDAP operation | Active drops once operation completes. |
+| Context closed on error | Have mapper or callback throw an exception | Context and enumeration are still closed. |
+| Early search exit | Read partial results and break out | Enumeration closes and context returns to pool. |
+| Controlled pool exhaustion | Hold contexts up to cap, then issue extra request | Wait stays bounded by max wait; waiters metric rises and returns to normal once contexts release. |
+| Soak test | Sustain steady load long enough while tracking active/idle | No upward trend in active; pool returns to baseline when load stops. |
+| LDAP server restart | Stop and restart server in test environment | Validator detects broken contexts and pool recovers per config. |
+| Mixed read/write load | Drive concurrency across both operation types | Neither pool starves silently without detection. |
 
-Một bài test leak không nên chỉ kiểm tra request trả về thành công. Hãy đo active trước và sau, lặp đủ nhiều lần để phát hiện xu hướng tăng, đồng thời xác minh pool có thể tiếp tục phục vụ request mới. Với test dùng context giả lập, đặt expectation rằng `close()` được gọi đúng một lần trong cả nhánh thành công và lỗi.
+A leak test must not merely assert that requests succeed. Measure `active` before and after, repeat enough iterations to reveal upward drift, and verify the pool continues serving new requests. For tests using mocked contexts, assert `close()` is called exactly once on both success and failure paths.
 
-## Vận hành an toàn
+## Safe Operations
 
-- Cảnh báo khi active gần max trong một khoảng thời gian, waiters tăng hoặc borrow wait vượt ngưỡng SLA.
-- Cảnh báo riêng cho pool đọc và ghi; hiển thị tên directory logic thay vì DN hoặc bind DN.
-- Theo dõi lease duration và operation duration bằng histogram, không dùng giá trị cá nhân làm nhãn.
-- Giới hạn timeout và retry để request không giữ thread chờ vô hạn.
-- Có runbook thu thập metric, thread dump và server health trước khi tăng pool.
-- Không log mật khẩu, access token, raw DN, filter hoặc toàn bộ exception message trong quá trình chẩn đoán.
-- Khi cần restart pool hoặc ứng dụng, thực hiện theo quy trình vận hành có kiểm soát; restart chỉ giải phóng tình trạng tạm thời và không sửa được code đang rò rỉ context.
+- Alert when `active` stays near max over a window, `waiters` grows, or borrow wait breaches SLA thresholds.
+- Alert separately on read and write pools; expose logical directory names rather than DNs or bind DNs.
+- Track lease durations and operation durations with histograms, never using personal values as labels.
+- Bound timeouts and retries so requests never hold threads waiting indefinitely.
+- Maintain a runbook to gather metrics, thread dumps, and server health before increasing pool size.
+- Never log passwords, access tokens, raw DNs, filters, or full exception messages during diagnostics.
+- When restarting a pool or application is necessary, follow controlled operational procedures; a restart only clears transient symptoms and does not fix leaking code.
 
-## Checklist kết thúc điều tra
+## Investigation Completion Checklist
 
-- [ ] Đã đo active, idle, max, waiters và thời gian borrow cho từng pool.
-- [ ] Đã tách borrow wait khỏi connect, read và search latency.
-- [ ] Đã lấy thread dump trong lúc sự cố và xác định nhóm thread đang chờ.
-- [ ] Đã kiểm tra mọi `DirContext` và `NamingEnumeration` được tạo trực tiếp.
-- [ ] Đã xác minh đường lỗi, dừng sớm và timeout vẫn đóng tài nguyên.
-- [ ] Đã đối chiếu pool metrics với connection/latency phía LDAP server.
-- [ ] Đã load test sau khi sửa lifecycle hoặc sizing.
-- [ ] Active trở về baseline sau khi dừng tải và không có xu hướng tăng qua soak test.
-- [ ] Log và metric không chứa DN, username, email hoặc credential.
+- [ ] Measured active, idle, max, waiters, and borrow wait times per pool.
+- [ ] Separated borrow wait from connect, read, and search latency.
+- [ ] Captured thread dumps during the incident and classified waiting threads.
+- [ ] Audited every directly acquired `DirContext` and `NamingEnumeration`.
+- [ ] Verified error paths, early breaks, and timeouts still close resources.
+- [ ] Correlated pool metrics with LDAP server connection/latency telemetry.
+- [ ] Load tested after lifecycle or sizing fixes.
+- [ ] Confirmed `active` returns to baseline after load stops with zero drift during soak tests.
+- [ ] Confirmed logs and metrics contain no DNs, usernames, emails, or credentials.
 
-Cạn pool là triệu chứng. Bằng chứng về thời gian borrow, thời gian giữ context, thread dump và sức khỏe LDAP server mới chỉ ra nguyên nhân. Khi vòng đời context được quản lý đúng và pool được định cỡ theo tải đo được, hệ thống sẽ tránh được cả rò rỉ tài nguyên lẫn việc mở quá nhiều kết nối gây áp lực lên directory.
+Pool exhaustion is a symptom. Evidence from borrow wait times, context hold durations, thread dumps, and LDAP server health reveals the true root cause. When context lifecycles are managed cleanly and pools are sized to measured workloads, the system avoids both resource leaks and opening excessive connections that overload the directory.

@@ -1,12 +1,12 @@
-# Mô tả hành động khả dụng
+# Describing Available Actions
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể giải thích affordance trong REST hypermedia, phân biệt affordance với link thông thường, mô tả HTTP method và dữ liệu đầu vào của hành động bằng Spring HATEOAS, công bố template qua HAL-FORMS và kiểm thử các hành động được API cung cấp theo trạng thái tài nguyên.
+After this lesson, you will be able to explain affordances in REST hypermedia, distinguish an affordance from a regular link, describe an action's HTTP method and input data using Spring HATEOAS, advertise templates via HAL-FORMS, and test the actions provided by an API according to resource state.
 
-## 1. Affordance giúp client hiểu cách tương tác
+## 1. Affordances Help Clients Understand How to Interact
 
-Một response REST có thể trả dữ liệu đơn hàng cùng các liên kết:
+A REST response can return order data along with links:
 
 ```json
 {
@@ -23,48 +23,48 @@ Một response REST có thể trả dữ liệu đơn hàng cùng các liên k�
 }
 ```
 
-Các link cho client biết tài nguyên hiện tại ở đâu và có tài nguyên liên quan nào. Nhưng response này chưa mô tả đầy đủ cách thực hiện hành động cập nhật hoặc hủy đơn hàng. Client không thể chỉ nhìn vào `href` để biết chắc phải dùng HTTP method nào, cần gửi payload gì hoặc dữ liệu đầu vào có những trường nào.
+Links tell the client where the current resource is and what related resources exist. However, this response does not yet fully describe how to perform an update or cancel action on the order. A client cannot look at `href` alone to know for certain which HTTP method to use, what payload to send, or what fields the input data contains.
 
-**Affordance** là mô tả về một tương tác khả dụng gắn với một link. Tùy định dạng hypermedia, mô tả này có thể cung cấp:
+An **affordance** is a description of an available interaction attached to a link. Depending on the hypermedia format, this description can provide:
 
-- Tên hành động hoặc template.
-- HTTP method như `PUT`, `POST` hoặc `DELETE`.
-- Kiểu nội dung request, ví dụ `application/json`.
-- Các trường đầu vào, kiểu dữ liệu và thông tin bắt buộc nếu có.
-- Kiểu representation đầu ra hoặc thông tin về kết quả, khi cần khai báo tường minh.
+- Action or template name.
+- HTTP method such as `PUT`, `POST`, or `DELETE`.
+- Request content type, for example `application/json`.
+- Input fields, data types, and whether they are required if applicable.
+- Output representation type or result information, when it needs to be explicitly declared.
 
-Client có thể đọc metadata này để tạo biểu mẫu, chọn phương thức gửi request và xây dựng payload phù hợp. Server công bố những hành động có ý nghĩa ở trạng thái hiện tại của tài nguyên.
+Clients can read this metadata to build forms, choose the request method, and construct an appropriate payload. The server advertises actions that are meaningful in the resource's current state.
 
-## 2. Phân biệt link, relation và affordance
+## 2. Distinguishing Link, Relation, and Affordance
 
-Ba khái niệm có liên quan nhưng trả lời những câu hỏi khác nhau:
+These three concepts are related but answer different questions:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| Link | Đích liên kết ở đâu? | `href: /orders/42` |
-| Relation | Liên kết có ý nghĩa gì? | `self`, `customer`, `payment` |
-| Affordance | Có thể tương tác với đích như thế nào? | Hành động `update`, method `PUT`, input `OrderUpdate` |
+| Link | Where is the link target? | `href: /orders/42` |
+| Relation | What is the meaning of the link? | `self`, `customer`, `payment` |
+| Affordance | How can the target be interacted with? | Action `update`, method `PUT`, input `OrderUpdate` |
 
-Một link HAL thông thường có relation và href. Affordance bổ sung metadata tương tác cho link. Relation `self` cho biết link trỏ đến chính tài nguyên; tên affordance `update` có thể mô tả một template thao tác trên tài nguyên đó.
+A regular HAL link has a relation and an href. An affordance adds interaction metadata to the link. The `self` relation indicates the link points to the resource itself; the affordance name `update` can describe an operation template on that resource.
 
-Affordance không phải lời gọi hàm và cũng không thực hiện hành động. Nó là metadata để client hiểu cách gửi một HTTP request. Server vẫn phải xác thực, phân quyền, kiểm tra trạng thái nghiệp vụ và validate payload khi request thực sự đến.
+An affordance is neither a function call nor does it execute an action. It is metadata for the client to understand how to send an HTTP request. The server must still authenticate, authorize, check business state, and validate the payload when the actual request arrives.
 
-## 3. Affordance trong Spring HATEOAS
+## 3. Affordances in Spring HATEOAS
 
-Spring HATEOAS cung cấp API `Affordances` để gắn mô tả hành động vào một `Link`. Thông tin affordance có thể được suy ra từ mapping controller được tham chiếu qua `methodOn(...)`, sau đó được bổ sung bằng kiểu đầu vào hoặc đầu ra.
+Spring HATEOAS provides the `Affordances` API to attach action descriptions to a `Link`. Affordance information can be inferred from a controller mapping referenced via `methodOn(...)`, and then enriched with input or output types.
 
-Các thành phần thường dùng:
+Commonly used components:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `Affordances.of(link)` | Bắt đầu xây dựng affordance trên một link hiện có |
-| `afford(methodOn(...))` | Tham chiếu phương thức controller đại diện cho hành động |
-| `withInput(Type.class)` | Khai báo kiểu dữ liệu request |
-| `withOutput(Type.class)` | Khai báo kiểu dữ liệu response khi cần chỉ rõ |
-| `withName("...")` | Đặt tên affordance/template |
-| `toLink()` | Tạo link mang metadata affordance |
+| `Affordances.of(link)` | Start building affordances on an existing link |
+| `afford(methodOn(...))` | Reference the controller method representing the action |
+| `withInput(Type.class)` | Declare the request data type |
+| `withOutput(Type.class)` | Declare the response data type when it needs to be specified explicitly |
+| `withName("...")` | Set the affordance/template name |
+| `toLink()` | Create a link carrying the affordance metadata |
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class)
@@ -79,11 +79,11 @@ Link update = Affordances.of(self)
         .toLink();
 ```
 
-`methodOn(...)` giúp Spring HATEOAS xác định mapping và chữ ký phương thức. Đối số `null` là giá trị giữ chỗ cho request body khi tạo tham chiếu; nó không gửi request và không chạy phương thức cập nhật. `withInput(OrderUpdate.class)` cung cấp kiểu dữ liệu đầu vào mà client cần gửi.
+`methodOn(...)` helps Spring HATEOAS identify the mapping and method signature. The `null` argument is a placeholder for the request body when creating the reference; it does not send a request or execute the update method. `withInput(OrderUpdate.class)` provides the input data type the client needs to send.
 
-## 4. Khai báo controller và DTO cho hành động
+## 4. Declaring Controllers and DTOs for Actions
 
-Giả sử API đơn hàng hỗ trợ đọc, cập nhật và hủy. Mỗi thao tác có mapping HTTP rõ ràng:
+Suppose an order API supports reading, updating, and canceling. Each operation has an explicit HTTP mapping:
 
 ```java
 @RestController
@@ -124,7 +124,7 @@ public class OrderController {
 }
 ```
 
-Các DTO thể hiện rõ dữ liệu mà client được phép gửi:
+The DTOs clearly express the data that the client is allowed to send:
 
 ```java
 public record OrderUpdate(
@@ -146,13 +146,13 @@ public record OrderView(
 }
 ```
 
-DTO đầu vào nên chỉ chứa các trường mà client được phép thay đổi. Tránh nhận trực tiếp entity persistence, vì entity có thể chứa trường nội bộ hoặc trạng thái mà client không được phép ghi.
+Input DTOs should only contain fields that the client is permitted to change. Avoid accepting a persistence entity directly, because an entity may contain internal fields or state that the client must not write to.
 
-Trong ứng dụng thực tế, hãy bổ sung validation như `@NotBlank`, `@Size` hoặc constraint phù hợp trên DTO. Metadata template có thể phản ánh một phần thông tin thuộc tính và ràng buộc mà framework nhận diện, nhưng validation phía server vẫn là nguồn quyết định cuối cùng.
+In a real application, add validation such as `@NotBlank`, `@Size`, or appropriate constraints on DTOs. Template metadata can reflect some of the property information and constraints recognized by the framework, but server-side validation remains the final authority.
 
-## 5. Gắn nhiều affordance vào link của tài nguyên
+## 5. Attaching Multiple Affordances to a Resource Link
 
-Assembler tạo representation đơn hàng và link `self`. Trên link đó, ta mô tả các hành động cập nhật và hủy:
+The assembler builds the order representation and the `self` link. On that link, we describe the update and cancel actions:
 
 ```java
 @Component
@@ -185,7 +185,7 @@ public class OrderModelAssembler {
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.hateoas.Affordances;
@@ -196,28 +196,28 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `self` xác định URI của đơn hàng hiện tại.
-2. `afford(...updateOrder...)` mô tả thao tác cập nhật.
-3. `withInput(OrderUpdate.class)` khai báo DTO request của thao tác cập nhật.
-4. `withName("update")` đặt tên template là `update`.
-5. `andAfford(...cancelOrder...)` thêm một thao tác khác trên cùng link.
-6. `withInput(CancellationRequest.class)` khai báo payload cho hành động hủy.
-7. `withName("cancel")` đặt tên template hủy.
-8. `toLink()` tạo link chứa các affordance đã khai báo.
+1. `self` identifies the URI of the current order.
+2. `afford(...updateOrder...)` describes the update operation.
+3. `withInput(OrderUpdate.class)` declares the request DTO for the update operation.
+4. `withName("update")` names the template `update`.
+5. `andAfford(...cancelOrder...)` adds another operation on the same link.
+6. `withInput(CancellationRequest.class)` declares the payload for the cancel action.
+7. `withName("cancel")` sets the cancel template name.
+8. `toLink()` builds the link containing the declared affordances.
 
-Cách này giúp client khám phá các hành động gắn với tài nguyên mà không cần tự ghi nhớ mọi endpoint và cấu trúc payload. Nếu một thao tác không có body, không cần khai báo input DTO cho thao tác đó. Khi kiểu response không thể suy ra rõ từ chữ ký controller, có thể dùng `withOutput(...)` để cung cấp kiểu đầu ra tường minh.
+This approach helps clients discover actions attached to a resource without having to memorize every endpoint and payload structure. If an operation has no body, there is no need to declare an input DTO for that operation. When the response type cannot be clearly inferred from the controller signature, `withOutput(...)` can be used to provide an explicit output type.
 
-## 6. HAL-FORMS biểu diễn affordance như thế nào?
+## 6. How Does HAL-FORMS Represent Affordances?
 
-HAL biểu diễn link trong `_links`. Để mô tả template thao tác cùng method và các trường đầu vào, Spring HATEOAS hỗ trợ HAL-FORMS với media type:
+HAL represents links in `_links`. To describe operation templates along with methods and input fields, Spring HATEOAS supports HAL-FORMS with the media type:
 
 ```text
 application/prs.hal-forms+json
 ```
 
-Khi client yêu cầu HAL-FORMS, metadata affordance có thể được tuần tự hóa trong phần `_templates`. Ví dụ minh họa:
+When a client requests HAL-FORMS, affordance metadata can be serialized in the `_templates` section. Illustrative example:
 
 ```json
 {
@@ -258,29 +258,29 @@ Khi client yêu cầu HAL-FORMS, metadata affordance có thể được tuần t
 }
 ```
 
-Đây là hình dạng minh họa để giải thích ý nghĩa. JSON thực tế phụ thuộc chữ ký controller, DTO, metadata validation và cấu hình serialization. Tên template được lấy từ `withName(...)`; method được suy ra từ mapping HTTP được tham chiếu.
+This is an illustrative shape to explain the meaning. The actual JSON depends on controller signatures, DTOs, validation metadata, and serialization configuration. Template names are taken from `withName(...)`; methods are inferred from the referenced HTTP mappings.
 
-Client yêu cầu HAL-FORMS bằng header:
+The client requests HAL-FORMS using the header:
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: application/prs.hal-forms+json
 ```
 
-Controller có thể khai báo media type ở `produces` như ví dụ trước. Ứng dụng cũng cần dependency và message converter Spring HATEOAS tương ứng. Nếu client chỉ yêu cầu HAL (`application/hal+json`), response HAL thông thường không cung cấp đầy đủ template tương tác của HAL-FORMS.
+The controller can declare the media type in `produces` as in the earlier example. The application also needs the corresponding Spring HATEOAS dependency and message converter. If the client only requests HAL (`application/hal+json`), a regular HAL response does not provide the full interactive templates of HAL-FORMS.
 
-## 7. Khi nào công bố affordance?
+## 7. When Should Affordances Be Advertised?
 
-Affordance nên phản ánh hành động có thể thực hiện trong ngữ cảnh hiện tại. Ví dụ với đơn hàng:
+Affordances should reflect actions that can be performed in the current context. For example, with an order:
 
-| Trạng thái | Affordance có thể công bố |
+| State | Affordances That Can Be Advertised |
 |---|---|
-| `PENDING` | `update`, `cancel`, có thể `pay` |
-| `PAID` | Có thể `shipment`, không còn `cancel` nếu nghiệp vụ không cho phép |
-| `SHIPPED` | `tracking`, có thể `return` |
-| `CANCELLED` | Chỉ các thao tác đọc hoặc xem lịch sử |
+| `PENDING` | `update`, `cancel`, possibly `pay` |
+| `PAID` | Possibly `shipment`, no longer `cancel` if business rules disallow it |
+| `SHIPPED` | `tracking`, possibly `return` |
+| `CANCELLED` | Only read or history-viewing operations |
 
-Bảng chỉ minh họa; quy tắc thực tế phụ thuộc domain. Assembler có thể tạo affordance có điều kiện:
+The table is illustrative only; actual rules depend on the domain. An assembler can build affordances conditionally:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class)
@@ -325,32 +325,32 @@ if (order.canBeCancelled()) {
 return EntityModel.of(view, self);
 ```
 
-Đoạn minh họa xử lý bốn trường hợp: có cả hai hành động, chỉ cập nhật, chỉ hủy hoặc không có hành động nào. Khi có cả hai, `andAfford(...)` thêm affordance thứ hai vào cùng link. Khi chỉ có một hành động, builder chỉ tạo affordance tương ứng; khi không có hành động, representation giữ link `self`.
+This snippet handles four cases: both actions available, update only, cancel only, or no actions. When both are available, `andAfford(...)` adds the second affordance to the same link. When only one action is available, the builder creates only the corresponding affordance; when no action is available, the representation keeps the `self` link.
 
-Nếu hành động phụ thuộc quyền truy cập, hãy dùng policy hoặc service authorization để xác định khả năng hiện tại. Không nên chỉ dựa vào trạng thái entity. Khi người dùng không có quyền hủy, response có thể không công bố affordance `cancel`.
+If an action depends on access permissions, use a policy or authorization service to determine current capability. Do not rely solely on entity state. When a user does not have permission to cancel, the response can omit the `cancel` affordance.
 
-Việc ẩn affordance không phải cơ chế bảo mật. Client có thể gửi request thủ công hoặc sử dụng template đã lưu từ response cũ. Endpoint phải kiểm tra lại quyền, trạng thái và dữ liệu đầu vào mỗi lần nhận request.
+Hiding an affordance is not a security mechanism. A client can send a request manually or use a template saved from an older response. The endpoint must re-check permissions, state, and input data every time a request is received.
 
-## 8. Affordance và tiến hóa hợp đồng API
+## 8. Affordances and API Contract Evolution
 
-Affordance giúp giảm phụ thuộc vào chi tiết endpoint được hard-code trong client. Client có thể đọc link, relation và template để biết cách tiếp tục tương tác. Server có thể thay đổi đường dẫn hoặc cấu trúc nội bộ mà vẫn giữ khả năng khám phá nếu hợp đồng hypermedia được duy trì.
+Affordances reduce coupling to hardcoded endpoint details in clients. Clients can read links, relations, and templates to know how to continue interacting. The server can change internal paths or structures while preserving discoverability as long as the hypermedia contract is maintained.
 
-Tuy vậy, affordance vẫn là một phần của hợp đồng công khai. Các yếu tố cần quản lý ổn định:
+Even so, affordances remain part of the public contract. Elements that need to be managed stably include:
 
-- Relation của link và tên template.
-- HTTP method được công bố.
-- Tên, kiểu và semantics của các trường input.
-- Content type của request.
-- Ý nghĩa của hành động trong từng trạng thái.
-- Kiểu output hoặc semantics của response sau thao tác.
+- Link relations and template names.
+- Advertised HTTP methods.
+- Names, types, and semantics of input fields.
+- Request content type.
+- Meaning of the action in each state.
+- Output type or semantics of the response after the operation.
 
-Đổi tên template `update` thành `modify` có thể làm client không tìm thấy hành động. Đổi tên trường `shippingAddress` hoặc thay đổi ý nghĩa của nó cũng có thể phá vỡ payload client tạo ra. Hãy xem các thay đổi này như thay đổi hợp đồng API, có versioning hoặc chiến lược tương thích khi cần.
+Renaming the `update` template to `modify` can prevent clients from finding the action. Renaming the `shippingAddress` field or changing its meaning can also break client-generated payloads. Treat these changes as API contract changes, with versioning or compatibility strategies when needed.
 
-Không nên công bố template cho endpoint chưa tồn tại hoặc không hỗ trợ method tương ứng. Affordance phải được tạo từ mapping thật và được kiểm thử để tránh metadata lệch với endpoint.
+Do not advertise templates for endpoints that do not yet exist or do not support the corresponding method. Affordances must be created from real mappings and tested to prevent metadata from drifting out of sync with endpoints.
 
-## 9. Kiểm thử affordance bằng MockMvc
+## 9. Testing Affordances with MockMvc
 
-Kiểm thử cần xác nhận cả media type HAL-FORMS và metadata template được công bố. Ví dụ:
+Tests should verify both the HAL-FORMS media type and the advertised template metadata. For example:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -365,7 +365,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
             .value("shippingAddress"));
 ```
 
-Nếu đơn hàng đã giao và không thể hủy, template `cancel` không nên xuất hiện:
+If the order has already been shipped and cannot be canceled, the `cancel` template should not appear:
 
 ```java
 mockMvc.perform(get("/orders/{id}", shippedOrderId)
@@ -374,48 +374,47 @@ mockMvc.perform(get("/orders/{id}", shippedOrderId)
     .andExpect(jsonPath("$._templates.cancel").doesNotExist());
 ```
 
-Test trên tập trung xác nhận template `cancel` vắng mặt khi đơn đã giao. Nếu policy cũng cấm cập nhật trong trạng thái này, có thể bổ sung assertion cho template `update`; hãy điều chỉnh theo quy tắc nghiệp vụ thật.
+The test above focuses on verifying that the `cancel` template is absent when the order is shipped. If policy also prohibits updates in this state, you can add an assertion for the `update` template; adjust according to real business rules.
 
-Ngoài response, cần kiểm thử endpoint thực thi:
+Beyond the response, test actual endpoint execution:
 
-- Gửi request `PUT` theo template update với payload hợp lệ và xác nhận tài nguyên được cập nhật.
-- Gửi request `POST` theo template cancel và xác nhận trạng thái thay đổi.
-- Gửi payload thiếu hoặc sai định dạng và xác nhận validation hoạt động.
-- Gửi request bởi người dùng không có quyền hoặc với trạng thái không hợp lệ và xác nhận server từ chối.
+- Send a `PUT` request following the update template with a valid payload and verify the resource is updated.
+- Send a `POST` request following the cancel template and verify the state changes.
+- Send a missing or malformed payload and verify validation works.
+- Send a request by an unauthorized user or in an invalid state and verify the server rejects it.
 
-Kiểm thử template chỉ xác nhận server công bố mô tả đúng; kiểm thử endpoint xác nhận server thực thi đúng hành động.
+Testing templates only verifies that the server advertises the right description; testing endpoints verifies that the server executes the action properly.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-**Nhầm affordance với link thông thường.** Link chỉ cung cấp đích và relation. Nếu client cần method và payload, hãy mô tả affordance và dùng media type hỗ trợ metadata tương tác.
+**Confusing affordances with regular links.** A link only provides the target and relation. If the client needs the method and payload, describe an affordance and use a media type that supports interaction metadata.
 
-**Chỉ đặt tên template mà không khai báo input.** Client có thể biết hành động tên gì nhưng không biết cần gửi dữ liệu nào. Dùng `withInput(...)` khi endpoint nhận request body.
+**Naming a template without declaring its input.** Clients may know the action's name but not what data to send. Use `withInput(...)` when the endpoint accepts a request body.
 
-**DTO input chứa quá nhiều trường.** Chỉ đưa các trường client được phép thay đổi vào DTO. Không dùng entity persistence làm payload cập nhật tổng quát.
+**Input DTOs containing too many fields.** Include only fields the client is allowed to modify in the DTO. Do not use a persistence entity as a general update payload.
 
-**Mapping và affordance không khớp.** Method hoặc chữ ký endpoint thay đổi nhưng template vẫn được tạo từ mapping khác. Dùng `methodOn(...)` trỏ đến phương thức thật và kiểm thử method được tuần tự hóa.
+**Mismatched mappings and affordances.** The endpoint method or signature changes while the template is still created from another mapping. Use `methodOn(...)` pointing to the real method and test the serialized method.
 
-**Công bố hành động theo trạng thái nhưng bỏ qua quyền.** Hãy xét cả trạng thái lẫn quyền hiện tại khi tạo template.
+**Advertising actions based on state while ignoring permissions.** Consider both state and current permissions when building templates.
 
-**Tin rằng ẩn affordance bảo vệ endpoint.** Server vẫn phải kiểm tra authorization và nghiệp vụ ở request thực tế.
+**Believing hiding an affordance protects the endpoint.** The server must still enforce authorization and business checks on actual requests.
 
-**Yêu cầu HAL nhưng kiểm tra template HAL-FORMS.** Chọn đúng media type trong header `Accept` và assertion tương ứng.
+**Requesting HAL while asserting HAL-FORMS templates.** Choose the right media type in the `Accept` header and write matching assertions.
 
-**Không kiểm tra thay đổi hợp đồng.** Tên template, field input và method là những chi tiết client có thể phụ thuộc. Quản lý chúng như một phần API contract.
+**Not checking for contract changes.** Template names, input fields, and methods are details clients may depend on. Manage them as part of the API contract.
 
-## 11. Nguyên tắc thiết kế
+## 11. Design Principles
 
-- Gắn affordance vào link của tài nguyên mà hành động thao tác.
-- Dùng `methodOn(...)` để tham chiếu mapping controller thực tế.
-- Khai báo `withInput(...)` cho request body và `withOutput(...)` khi cần kiểu đầu ra tường minh.
-- Đặt tên template ngắn, ổn định và có ý nghĩa nghiệp vụ.
-- Công bố affordance theo trạng thái và quyền truy cập hiện tại.
-- Dùng HAL-FORMS khi client cần template có method và các trường đầu vào.
-- Giữ DTO request nhỏ, rõ ràng và có validation.
-- Kiểm thử cả metadata template lẫn endpoint thực thi.
-- Xem tên template, relation, method và schema input là một phần hợp đồng API.
+- Attach affordances to the link of the resource that the action operates on.
+- Use `methodOn(...)` to reference actual controller mappings.
+- Declare `withInput(...)` for request bodies and `withOutput(...)` when an explicit output type is needed.
+- Choose short, stable, and business-meaningful template names.
+- Advertise affordances according to current state and access permissions.
+- Use HAL-FORMS when clients need templates with methods and input fields.
+- Keep request DTOs small, clear, and validated.
+- Test both template metadata and actual endpoint execution.
+- Treat template names, relations, methods, and input schemas as part of the API contract.
 
-## Kết luận
+## Conclusion
 
-Affordance mở rộng link hypermedia bằng cách mô tả cách client có thể tương tác với tài nguyên. Spring HATEOAS dùng `Affordances.of(link)`, `afford(methodOn(...))`, `withInput(...)` và tên template để mô tả hành động từ mapping controller. Khi được tuần tự hóa thành HAL-FORMS, metadata trở thành template mà client có thể khám phá và sử dụng. Hãy công bố hành động theo trạng thái và quyền, giữ schema ổn định, đồng thời kiểm thử cả template lẫn endpoint để bảo vệ hợp đồng API.
-
+Affordances extend hypermedia links by describing how clients can interact with a resource. Spring HATEOAS uses `Affordances.of(link)`, `afford(methodOn(...))`, `withInput(...)`, and template names to describe actions from controller mappings. When serialized into HAL-FORMS, metadata becomes templates that clients can discover and use. Advertise actions based on state and permissions, keep schemas stable, and test both templates and endpoints to protect the API contract.

@@ -1,27 +1,27 @@
-# Giữ mô hình module đồng bộ với tổ chức package
+# Keeping the Module Model Synchronized with Package Organization
 
-Khi nhóm phát triển đổi tên package, chuyển một service sang module khác hoặc thêm một package kỹ thuật dưới gốc ứng dụng, cấu trúc mã nguồn đã thay đổi. **Mô hình application module của Spring Modulith cũng có thể thay đổi theo**, dù không ai chủ động sửa sơ đồ kiến trúc. Nếu chỉ kiểm tra ứng dụng biên dịch và chạy được, một số thay đổi đó dễ đi qua code review mà không được nhận diện.
+When a development team renames a package, moves a service to another module, or adds a technical package under the application root, the source code structure changes. **Spring Modulith's application module model can change along with it**, even if nobody intentionally edited an architecture diagram. If you only check that the application compiles and runs, several of those changes can slip past code review unnoticed.
 
-Spring Modulith dùng `ApplicationModules` để **suy ra mô hình module từ code, cấu trúc Java package và cấu hình phát hiện**. Để giữ mô hình luôn phản ánh đúng ý định thiết kế, cần có một vòng kiểm soát: xác định module nào phải tồn tại, kiểu nào thuộc module nào, API nào được công khai, những phụ thuộc nào được phép; sau đó kiểm tra tự động mỗi khi package thay đổi.
+Spring Modulith uses `ApplicationModules` to **infer the module model from code, Java package structure, and detection configuration**. To keep the model aligned with design intent, you need a control loop: define which modules must exist, which types belong to which module, which APIs are exposed, and which dependencies are allowed; then verify automatically whenever packages change.
 
-Bài học thuộc chương **Mô hình module** của **SPRING_MODULITH_VERIFICATION_TESTING**. Nội dung tập trung vào đồng bộ cấu trúc package với `ApplicationModules` và dùng `ApplicationModules.verify()` làm quality gate; những kiểm thử `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu và tích hợp bổ sung để ngăn hồi quy hành vi sau refactor.
+This lesson belongs to the **Module Model** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. It focuses on synchronizing package organization with `ApplicationModules` and using `ApplicationModules.verify()` as a quality gate; `@ApplicationModuleTest`, event, database, and integration tests complement this to prevent behavioral regressions after refactoring.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích quan hệ giữa **application root package**, **module base package**, các **package con** và mô hình `ApplicationModules`.
-2. Dự đoán tác động của việc **thêm, đổi tên, chuyển hoặc tách package** tới tập module, API và đồ thị phụ thuộc.
-3. Phân biệt **thay đổi cấu trúc có chủ đích** với **architecture drift** do refactor vô tình.
-4. Viết JUnit test kiểm tra **tập module mong đợi**, base package và module sở hữu những kiểu quan trọng.
-5. Áp dụng `@NamedInterface` và `allowedDependencies` để giữ public API và chiều phụ thuộc ổn định.
-6. Sử dụng `verify()` để phát hiện phụ thuộc vòng, truy cập kiểu nội bộ và phụ thuộc ngoài danh sách được phép.
-7. Tổ chức quy trình refactor package, review thay đổi kiến trúc và quality gate CI.
-8. Biết trường hợp nào bắt buộc kiểm thử database/event/integration vì `verify()` không thể kiểm tra hành vi runtime.
+1. Explain the relationship between the **application root package**, **module base packages**, **sub-packages**, and the `ApplicationModules` model.
+2. Predict the impact of **adding, renaming, moving, or splitting packages** on the module set, APIs, and dependency graph.
+3. Distinguish **intentional structural changes** from **architecture drift** caused by accidental refactors.
+4. Write JUnit tests verifying the **expected module set**, base packages, and modules owning key types.
+5. Apply `@NamedInterface` and `allowedDependencies` to keep public APIs and dependency directions stable.
+6. Use `verify()` to detect cyclic dependencies, internal type access, and unlisted dependencies.
+7. Organize a package refactoring workflow, architectural change reviews, and CI quality gates.
+8. Know when database/event/integration testing is mandatory because `verify()` cannot check runtime behavior.
 
-## 2. Mô hình module được suy ra từ những gì?
+## 2. What Is the Module Model Inferred From?
 
-Giả sử lớp khởi động Spring Boot nằm ở `com.acme.market`:
+Suppose the Spring Boot startup class resides in `com.acme.market`:
 
 ```java
 package com.acme.market;
@@ -33,7 +33,7 @@ public class MarketApplication {
 }
 ```
 
-Để dựng mô hình, có thể dùng một lớp khảo sát độc lập:
+To build the model, an independent inspection class can be used:
 
 ```java
 package com.acme.market;
@@ -52,40 +52,40 @@ public class ModuleModelInspect {
 }
 ```
 
-Theo **chiến lược phát hiện mặc định**, Spring Modulith tìm các package con trực tiếp của package chứa `MarketApplication` để nhận diện các application module. Kết quả dựa trên mã Java đã được đưa vào classpath phân tích, **không** dựa trực tiếp vào tên project Maven/Gradle hay danh sách Spring bean được quét.
+Under the **default detection strategy**, Spring Modulith scans direct sub-packages of the package containing `MarketApplication` to recognize application modules. Results are based on Java code placed on the analysis classpath, **not** directly on Maven/Gradle project names or scanned Spring bean lists.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Application root package | `com.acme.market` | Điểm bắt đầu phát hiện module |
-| Module base package | `com.acme.market.orders` | Đánh dấu vùng mã thuộc module `orders` |
-| Package con | `com.acme.market.orders.internal` | Thông thường vẫn thuộc `orders` và là nội bộ |
-| Module identifier | `orders` | Tên logic để truy vấn module và khai báo phụ thuộc |
-| Named interface | `orders :: events` | Một phần API được công khai từ package con |
-| Module dependency | `orders → inventory` | Một kiểu của `orders` tham chiếu kiểu do `inventory` sở hữu |
+| Application root package | `com.acme.market` | Starting point for module discovery |
+| Module base package | `com.acme.market.orders` | Marks the code region belonging to the `orders` module |
+| Sub-package | `com.acme.market.orders.internal` | Normally still belongs to `orders` and is internal |
+| Module identifier | `orders` | Logical name for querying the module and declaring dependencies |
+| Named interface | `orders :: events` | An exposed API portion from a sub-package |
+| Module dependency | `orders → inventory` | A type in `orders` references a type owned by `inventory` |
 
 ```mermaid
 flowchart TD
-    R["Lớp ứng dụng + application root"]
-    J["Các Java package và kiểu trên classpath"]
+    R["Application class + application root"]
+    J["Java packages and types on classpath"]
     D["Module detection strategy"]
-    M["ApplicationModules<br/>module, API, phụ thuộc"]
-    V["verify() và kiểm thử mô hình"]
+    M["ApplicationModules<br/>modules, APIs, dependencies"]
+    V["verify() and model tests"]
     R --> D
     J --> D
     D --> M --> V
 ```
 
-**Mô hình là kết quả của cấu trúc thực tế, không phải một sơ đồ được Spring Modulith tự suy ra theo ý định nghiệp vụ.** Nếu tên package hoặc cấu hình discovery đổi, mô hình mới có thể khác mô hình đã được nhóm chấp thuận trước đó.
+**The model is a result of actual structure, not a diagram inferred by Spring Modulith from business intent.** If package names or discovery config change, the new model can differ from what the team previously approved.
 
-## 3. Ví dụ xuyên suốt: ba module cần được bảo vệ
+## 3. Running Example: Three Modules to Protect
 
-Nhóm phát triển thống nhất kiến trúc cho hệ thống bán hàng:
+The development team agreed on an architecture for a retail system:
 
-- `inventory` sở hữu thông tin tồn kho và cung cấp API `InventoryAvailability`.
-- `orders` sở hữu đơn hàng và sử dụng API tồn kho khi tạo đơn.
-- `notifications` lắng nghe sự kiện công khai do `orders` phát, không truy cập repository của `orders`.
+- `inventory` owns stock information and provides the `InventoryAvailability` API.
+- `orders` owns orders and uses the stock API when placing orders.
+- `notifications` listens to public events emitted by `orders`, without accessing `orders`'s repository.
 
-Cấu trúc package mong muốn:
+Intended package structure:
 
 ```text
 src/main/java/
@@ -113,7 +113,7 @@ src/main/java/
             └── OrderPlacedListener.java
 ```
 
-Đồ thị phụ thuộc mã mong muốn:
+Intended code dependency graph:
 
 ```mermaid
 flowchart LR
@@ -121,21 +121,21 @@ flowchart LR
     O -->|"InventoryAvailability"| I["inventory"]
 ```
 
-Chiều phụ thuộc được đọc từ **module chứa kiểu đang tham chiếu** sang **module sở hữu kiểu được tham chiếu**. Luồng sự kiện ở runtime có thể chạy từ `orders` sang `notifications`, nhưng listener ở `notifications` import kiểu `OrderPlaced` của `orders` nên đồ thị phụ thuộc mã có cạnh `notifications → orders`.
+Dependency direction reads from **the module containing the referencing type** to **the module owning the referenced type**. Event flow at runtime may run from `orders` to `notifications`, yet the listener in `notifications` imports `orders`'s `OrderPlaced` type, so the code dependency graph has the edge `notifications → orders`.
 
-### Bảng hợp đồng kiến trúc
+### Architectural Contract Table
 
-| Module | Base package | API được dùng xuyên module | Phần nội bộ không được tham chiếu từ module khác | Phụ thuộc được phép |
+| Module | Base Package | APIs Used Cross-Module | Internals Forbidden from Other Modules | Allowed Dependencies |
 | --- | --- | --- | --- | --- |
-| `inventory` | `com.acme.market.inventory` | `InventoryAvailability` | `internal`, `internal.persistence` | Không cần module nghiệp vụ khác theo ví dụ |
-| `orders` | `com.acme.market.orders` | `OrderOperations`, `OrderId` và `orders :: events` | `internal`, `internal.persistence` | `inventory` |
+| `inventory` | `com.acme.market.inventory` | `InventoryAvailability` | `internal`, `internal.persistence` | Needs no other business modules in this example |
+| `orders` | `com.acme.market.orders` | `OrderOperations`, `OrderId`, and `orders :: events` | `internal`, `internal.persistence` | `inventory` |
 | `notifications` | `com.acme.market.notifications` | `NotificationOperations` | `internal` | `orders :: events` |
 
-Đây là **mô hình mong muốn (to-be)**. Để giữ nó đồng bộ với mô hình thực tế (as-is), những thông tin trong bảng cần được thể hiện bằng package, annotation và kiểm thử; để bảng trong tài liệu thôi chưa đủ.
+This is the **intended (to-be) model**. To keep it synchronized with the actual (as-is) model, the details in the table must be encoded in packages, annotations, and tests; leaving the table in documentation alone is not enough.
 
-## 4. Tham chiếu Java quyết định quan hệ giữa module
+## 4. Java References Determine Inter-Module Relationships
 
-Trong base package `inventory`, cung cấp interface công khai:
+In the `inventory` base package, expose a public interface:
 
 ```java
 // com/acme/market/inventory/InventoryAvailability.java
@@ -146,7 +146,7 @@ public interface InventoryAvailability {
 }
 ```
 
-Trong base package `orders`, khai báo hợp đồng:
+In the `orders` base package, declare contracts:
 
 ```java
 // com/acme/market/orders/OrderId.java
@@ -167,7 +167,7 @@ public interface OrderOperations {
 }
 ```
 
-Phần cài đặt của `orders` sử dụng interface `InventoryAvailability`:
+`orders`'s implementation uses `InventoryAvailability`:
 
 ```java
 // com/acme/market/orders/internal/DefaultOrderOperations.java
@@ -192,24 +192,24 @@ class DefaultOrderOperations implements OrderOperations {
     @Override
     public OrderId place(String sku, int quantity) {
         if (!inventory.available(sku, quantity)) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
 
-        // Rút gọn: chưa lưu database hoặc publish sự kiện.
+        // Abbreviated: database persistence or event publishing omitted.
         return new OrderId(UUID.randomUUID());
     }
 }
 ```
 
-Phép phân tích kiến trúc nhận diện `DefaultOrderOperations` thuộc module `orders` và `InventoryAvailability` thuộc `inventory`. Cạnh phát sinh là **`orders → inventory`**. Nó không phụ thuộc vào cách tên phương thức hay tên thư mục project build được đặt.
+Architectural analysis identifies `DefaultOrderOperations` as belonging to `orders` and `InventoryAvailability` to `inventory`. The resulting edge is **`orders → inventory`**. It does not depend on how method names or build project folders are named.
 
-Điều gì xảy ra nếu `InventoryAvailability` bị chuyển từ `com.acme.market.inventory` sang `com.acme.market.orders.internal`? Khi đó kiểu này **đổi module sở hữu**, và quan hệ trước đây có thể trở thành một tham chiếu nội bộ của `orders`. Không chỉ tên package thay đổi: **trách nhiệm và đồ thị phụ thuộc kiến trúc cũng thay đổi**.
+What happens if `InventoryAvailability` is moved from `com.acme.market.inventory` into `com.acme.market.orders.internal`? Then that type **changes its owning module**, and the former relationship can become an internal reference within `orders`. More than just a package name changed: **responsibilities and the architectural dependency graph changed too**.
 
-## 5. Những thay đổi package nào gây architecture drift?
+## 5. Which Package Changes Cause Architecture Drift?
 
-### Tình huống A — Đổi tên base package làm đổi tên module
+### Scenario A — Renaming a Base Package Renames the Module
 
-Giả sử đội phát triển đổi:
+Suppose the team renames:
 
 ```text
 com.acme.market.orders
@@ -217,99 +217,99 @@ com.acme.market.orders
 com.acme.market.checkout
 ```
 
-Với chiến lược mặc định, `orders` không còn là module hiện diện, thay vào đó có thể xuất hiện `checkout`. Những thay đổi cần kiểm tra:
+Under the default strategy, `orders` is no longer present as a module; `checkout` may appear instead. Impacts to check:
 
-1. `getModuleByName("orders")` không còn kết quả mong đợi.
-2. `allowedDependencies = "orders :: events"` ở module `notifications` trở thành một tham chiếu tên module không còn đúng.
-3. Các package import trong listener, DTO và hợp đồng phải được cập nhật.
-4. Tên module trong tài liệu, dashboard hoặc kiểm thử kiến trúc cần được review.
-5. Bản thân nghiệp vụ có thể không đổi, nhưng **identity của module** đã thay đổi.
+1. `getModuleByName("orders")` no longer returns the expected result.
+2. `allowedDependencies = "orders :: events"` in `notifications` becomes a stale reference to a nonexistent module name.
+3. Package imports in listeners, DTOs, and contracts must be updated.
+4. Module names in documentation, dashboards, or architectural tests must be reviewed.
+5. The business logic itself may not have changed, yet **the module's identity** changed.
 
-**Không nên** chỉ thay `import` cho project biên dịch rồi bỏ qua danh sách phụ thuộc và bài kiểm thử mô hình. Nếu đổi tên là chủ đích, hãy thay đồng bộ mọi khai báo phụ thuộc và baseline đã được duyệt.
+**Do not** merely fix `import`s so the project compiles while ignoring dependency lists and model tests. If the rename is intentional, update all dependency declarations and approved baselines in sync.
 
-### Tình huống B — Chuyển package con lên base package làm lộ public API
+### Scenario B — Moving a Sub-package Up to Base Package Exposes Public API
 
-Ban đầu:
+Initially:
 
 ```text
 com.acme.market.orders.internal.persistence.OrderRepository
 ```
 
-Sau refactor:
+After refactoring:
 
 ```text
 com.acme.market.orders.OrderRepository
 ```
 
-Nếu `OrderRepository` là kiểu `public`, việc chuyển nó lên base package làm nó trở thành **API công khai mặc định** của module `orders`. Module sở hữu vẫn là `orders`, số lượng module không đổi và đồ thị phụ thuộc hiện tại có thể chưa có cạnh sai.
+If `OrderRepository` is `public`, moving it to the base package turns it into **the default public API** of the `orders` module. The owning module stays `orders`, the module count is unchanged, and the current dependency graph may not yet have an invalid edge.
 
-**Hệ quả:** `ApplicationModules.verify()` có thể vẫn đạt, mặc dù tổ chức package đã làm rộng bề mặt API ngoài mong muốn. Đây là lý do cần **review vị trí của các kiểu nhạy cảm** (repository, entity, adapter) và các assertion bổ sung nếu chính sách package phải được đóng băng.
+**Consequence:** `ApplicationModules.verify()` may still pass, even though the package reorganization unintentionally widened the API surface. This is why you need **reviews of sensitive type placements** (repositories, entities, adapters) and additional assertions if package policy must be locked down.
 
-### Tình huống C — Chuyển API từ base package xuống package con
+### Scenario C — Moving an API from Base Package Down to a Sub-package
 
-Ban đầu:
+Initially:
 
 ```text
 com.acme.market.inventory.InventoryAvailability
 ```
 
-Sau refactor:
+After refactoring:
 
 ```text
 com.acme.market.inventory.api.InventoryAvailability
 ```
 
-Theo module đóng mặc định, `inventory.api` là **package con nội bộ**, dù tên chứa chữ `api` và interface vẫn được khai báo `public`. Nếu `orders` tiếp tục import interface sau khi di chuyển, `verify()` có thể báo truy cập vào nội bộ.
+Under default closed modules, `inventory.api` is **an internal sub-package**, even though its name contains `api` and the interface remains `public`. If `orders` keeps importing the interface after the move, `verify()` can report internal access.
 
-Hai hướng sửa hợp lý:
+Two sensible fixes:
 
-- Giữ hợp đồng dùng xuyên module tại base package `inventory`.
-- Hoặc công khai `inventory.api` thành **named interface** rồi cho phép đúng nhóm API này tại module tiêu thụ.
+- Keep cross-module contracts in the `inventory` base package.
+- Or expose `inventory.api` as a **named interface** and allow that specific API group in consuming modules.
 
-**Đổi tên package thành `api` không tự tạo public API cho Spring Modulith.**
+**Renaming a package to `api` does not automatically create a Spring Modulith public API.**
 
-### Tình huống D — Thêm một package ngang hàng vô tình thành module
+### Scenario D — Adding a Sibling Package Accidentally Creates a Module
 
-Giả sử thêm:
+Suppose someone adds:
 
 ```text
 com.acme.market.common.Strings
 com.acme.market.common.ClockProvider
 ```
 
-Vì `common` là package con trực tiếp dưới `com.acme.market`, chiến lược mặc định có thể phát hiện **module `common` thứ tư**. Không nhất thiết `verify()` báo lỗi nếu nó không gây chu trình hay truy cập sai.
+Because `common` is a direct sub-package under `com.acme.market`, the default strategy can detect a **fourth `common` module**. `verify()` will not necessarily fail if it causes no cycles or invalid accesses.
 
-Nhóm cần quyết định `common` có trách nhiệm kiến trúc độc lập hay chỉ là chi tiết kỹ thuật. Nếu không phải module dự kiến, hãy tổ chức package hoặc chọn chiến lược phát hiện thích hợp, thay vì ngầm chấp nhận thêm node mới.
+The team must decide whether `common` carries an independent architectural responsibility or is just a technical detail. If it is not an intended module, reorganize packages or pick an appropriate detection strategy instead of silently accepting a new node.
 
-### Tình huống E — Di chuyển lớp khởi động làm thay đổi application root
+### Scenario E — Moving the Startup Class Shifts the Application Root
 
-Ban đầu:
+Initially:
 
 ```text
 com.acme.market.MarketApplication
 ```
 
-Sau refactor:
+After refactoring:
 
 ```text
 com.acme.market.bootstrap.MarketApplication
 ```
 
-Nếu vẫn gọi `ApplicationModules.of(MarketApplication.class)`, gốc mặc định bây giờ là `com.acme.market.bootstrap`. Các package `com.acme.market.orders`, `inventory` và `notifications` nằm **ngang hàng**, không còn dưới gốc được phân tích.
+If you still call `ApplicationModules.of(MarketApplication.class)`, the default root is now `com.acme.market.bootstrap`. Packages `com.acme.market.orders`, `inventory`, and `notifications` sit as **siblings**, no longer under the analyzed root.
 
-Hệ quả nguy hiểm: mô hình có thể thiếu các module quan trọng nhưng `verify()` không phát hiện vi phạm vì không còn đủ node để kiểm tra. Phải có **kiểm thử xác nhận tập module mong đợi** để ngăn tình huống này.
+Dangerous consequence: the model can miss key modules yet `verify()` finds no violations because there are no longer enough nodes to check. You must have **tests confirming the expected module set** to prevent this scenario.
 
-### Tình huống F — Đổi chiến lược phát hiện mà thiếu annotation
+### Scenario F — Switching Detection Strategy Without Annotations
 
-Giả sử dự án chuyển sang:
+Suppose a project switches to:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Các package không được khai báo tường minh bằng `@ApplicationModule` hoặc annotation phù hợp có thể không còn được phát hiện. Nếu nhóm chưa thêm metadata tại đúng các base package, mô hình mới sẽ **thiếu module**, dù source Java vẫn nằm nguyên vị trí.
+Packages not explicitly declared with `@ApplicationModule` or a matching annotation may no longer be detected. If the team has not added metadata on the right base packages, the new model will be **missing modules**, even though Java sources stay in place.
 
-Ví dụ metadata tại package gốc:
+Example metadata on a base package:
 
 ```java
 // com/acme/market/orders/package-info.java
@@ -317,11 +317,11 @@ Ví dụ metadata tại package gốc:
 package com.acme.market.orders;
 ```
 
-Khi đổi chiến lược, hãy kiểm tra tập node **trước và sau**, không chỉ gọi `verify()` trên kết quả mới.
+When changing strategies, check the node set **before and after**, rather than only running `verify()` on the new output.
 
-## 6. Có một thay đổi không tạo module mới: di chuyển bên trong package con
+## 6. One Change That Does Not Create a New Module: Moving Inside Sub-packages
 
-Không phải mọi refactor package đều đổi ranh giới application module:
+Not every package refactor alters application module boundaries:
 
 ```text
 com.acme.market.orders.internal.OrderRepository
@@ -329,25 +329,25 @@ com.acme.market.orders.internal.OrderRepository
 com.acme.market.orders.internal.persistence.OrderRepository
 ```
 
-Với cấu hình module đóng mặc định, cả hai đường dẫn đều thuộc **module `orders`** và đều nằm trong phần nội bộ. Nếu chỉ thay đổi vị trí chi tiết persistence của module `orders`:
+With default closed modules, both paths belong to **the `orders` module** and remain in the internal part. When only changing the placement of `orders`'s persistence details:
 
-- Tập application module có thể không đổi.
-- API công khai mặc định của `orders` không đổi.
-- Những tham chiếu giữa các lớp **cùng module** vẫn là nội bộ.
-- Mã Java trong những package liên quan vẫn cần cập nhật `import`.
-- Các kiểm thử repository, database, transaction và mapping vẫn cần chạy.
+- The application module set does not change.
+- `orders`'s default public API does not change.
+- References between classes **within the same module** stay internal.
+- Java code in affected packages still needs updated `import`s.
+- Repository, database, transaction, and mapping tests still need to run.
 
-**Tuy nhiên**, nếu dự án dùng nested module hoặc chiến lược phát hiện tùy biến, kết quả có thể khác. Hãy truy vấn mô hình thật, không luôn mặc định mọi package con ở mọi độ sâu chỉ thuộc module ngoài cùng.
+**However**, if the project uses nested modules or a custom detection strategy, results can differ. Query the real model rather than always assuming sub-packages at every depth belong solely to the outermost module.
 
-## 7. Giữ public API đồng bộ với package structure
+## 7. Keeping Public APIs Synchronized with Package Structure
 
-Trong Spring Modulith với application module đóng:
+In Spring Modulith with closed application modules:
 
-1. Kiểu `public` thuộc **base package** là phần API công khai mặc định.
-2. Kiểu ở **package con** được coi là nội bộ theo mặc định, ngay cả khi Java cho phép import.
-3. Nếu muốn xuất bản một nhóm API trong package con, dùng `@NamedInterface` hoặc cấu hình named interface tương ứng.
+1. `public` types in the **base package** are the default exposed API.
+2. Types in **sub-packages** are treated as internal by default, even when Java permits imports.
+3. To publish an API group in a sub-package, use `@NamedInterface` or corresponding named interface configuration.
 
-Ví dụ `orders` công khai sự kiện:
+For example, `orders` exposes an event:
 
 ```java
 // com/acme/market/orders/events/OrderPlaced.java
@@ -359,7 +359,7 @@ public record OrderPlaced(OrderId orderId, String customerId) {
 }
 ```
 
-Khai báo named interface ở chính package sự kiện:
+Declare the named interface on the event package itself:
 
 ```java
 // com/acme/market/orders/events/package-info.java
@@ -367,7 +367,7 @@ Khai báo named interface ở chính package sự kiện:
 package com.acme.market.orders.events;
 ```
 
-Và giới hạn module `notifications`:
+And constrain the `notifications` module:
 
 ```java
 // com/acme/market/notifications/package-info.java
@@ -377,7 +377,7 @@ Và giới hạn module `notifications`:
 package com.acme.market.notifications;
 ```
 
-Đây là một **hợp đồng phụ thuộc theo tên module và tên interface**. Nếu refactor:
+This is a **dependency contract keyed by module name and interface name**. If refactored:
 
 ```text
 com.acme.market.orders.events
@@ -385,17 +385,17 @@ com.acme.market.orders.events
 com.acme.market.orders.integration.events
 ```
 
-cần kiểm tra lại `package-info.java` trong package mới, annotation `@NamedInterface("events")`, sự kiện được export, import của các consumer và chuỗi `orders :: events`. Việc di chuyển file `package-info.java` nhưng giữ dòng `package` cũ là lỗi package declaration, không chỉ lỗi kiến trúc.
+you must re-check `package-info.java` in the new package, the `@NamedInterface("events")` annotation, exported events, consumer imports, and the `orders :: events` string. Moving `package-info.java` while leaving the old `package` line is a package declaration bug, not just an architectural error.
 
-**Named interface không tạo application module mới.** `orders.integration.events` vẫn thuộc `orders` khi không có phát hiện nested module đặc biệt.
+**Named interfaces do not create new application modules.** `orders.integration.events` still belongs to `orders` when no special nested module detection is active.
 
-### Không mở toàn bộ module để tránh cập nhật API
+### Do Not Open an Entire Module to Avoid Updating APIs
 
-Spring Modulith hỗ trợ *open module*, nhưng việc chuyển sang mở chỉ vì một refactor đã làm sai internal access có thể làm suy yếu ranh giới. Ưu tiên chuyển đúng kiểu cần public về base package hoặc định nghĩa named interface cho **nhóm hợp đồng cần chia sẻ**, giữ entity, repository và implementation ở nội bộ.
+Spring Modulith supports *open modules*, yet switching to open merely because a refactor broke internal access weakens boundaries. Prefer moving types that ought to be public to the base package or defining a named interface for **the contract group needing sharing**, keeping entities, repositories, and implementations internal.
 
-## 8. Giữ allowedDependencies đồng bộ với tên và hướng module
+## 8. Keeping allowedDependencies Synchronized with Module Names and Directions
 
-Module `orders` trong ví dụ chỉ được phép gọi API mặc định của `inventory`:
+The `orders` module in our example is only permitted to call `inventory`'s default API:
 
 ```java
 // com/acme/market/orders/package-info.java
@@ -405,37 +405,37 @@ Module `orders` trong ví dụ chỉ được phép gọi API mặc định củ
 package com.acme.market.orders;
 ```
 
-Với module `notifications`, `allowedDependencies = "orders :: events"` chỉ cho phép nhóm API sự kiện đã đặt tên. Hai ràng buộc cùng với `verify()` giúp phát hiện:
+For `notifications`, `allowedDependencies = "orders :: events"` permits only the named event API group. Both constraints together with `verify()` help catch:
 
-| Tham chiếu | Dự kiến | Nếu mã bị refactor sai |
+| Reference | Expected | If Code Is Refactored Wrong |
 | --- | --- | --- |
-| `orders → inventory.InventoryAvailability` | Hợp lệ | Nếu kiểu chuyển xuống `inventory.internal` thì thành truy cập nội bộ |
-| `notifications → orders.events.OrderPlaced` | Hợp lệ | Nếu thiếu `@NamedInterface("events")` thì thành truy cập nội bộ |
-| `orders → notifications.NotificationOperations` | Không thuộc thiết kế | `allowedDependencies` của `orders` không cho phép |
-| `notifications → orders.internal.OrderRepository` | Không thuộc thiết kế | Kiểu đích nội bộ dù `orders` là module được nhắc trong cấu hình |
-| `inventory → orders.OrderOperations` | Không cần trong thiết kế | Có nguy cơ tạo chu trình với `orders → inventory` |
+| `orders → inventory.InventoryAvailability` | Valid | If moved down to `inventory.internal`, it becomes internal access |
+| `notifications → orders.events.OrderPlaced` | Valid | If `@NamedInterface("events")` is missing, it becomes internal access |
+| `orders → notifications.NotificationOperations` | Not in design | `orders`'s `allowedDependencies` forbids it |
+| `notifications → orders.internal.OrderRepository` | Not in design | Target type is internal even though `orders` is mentioned in config |
+| `inventory → orders.OrderOperations` | Unneeded in design | Risks creating a cycle with `orders → inventory` |
 
-**`allowedDependencies` đặt trên module nguồn** và giới hạn những **phụ thuộc đi ra** của module đó. Nó không chuyển kiểu Java sang module khác, không tạo quan hệ phụ thuộc mới và không tự mở quyền truy cập phần nội bộ của module đích.
+**`allowedDependencies` is placed on the source module** and restricts **outgoing dependencies** of that module. It does not move Java types to another module, create new dependencies, or open access to the target module's internals.
 
-### Cạnh dependency khác với đường dữ liệu runtime
+### Dependency Edges Differ from Runtime Data Paths
 
-Sự kiện có thể được phát từ `orders` sang `notifications`, nhưng listener ở `notifications` khai báo tham số `OrderPlaced` thuộc `orders`. Do đó cạnh **phụ thuộc mã** là `notifications → orders`. Đừng đổi `allowedDependencies` theo chiều dữ liệu chạy ở runtime mà quên xem module nào import kiểu nào.
+An event may be emitted from `orders` to `notifications`, yet the listener in `notifications` declares a parameter `OrderPlaced` belonging to `orders`. Thus, the **code dependency edge** is `notifications → orders`. Do not change `allowedDependencies` along runtime data flow without checking which module imports which type.
 
-## 9. Ba loại kiểm thử cần kết hợp
+## 9. Three Test Categories to Combine
 
-`ApplicationModules.verify()` kiểm tra cấu trúc theo các quy tắc framework biết. Để giữ **mô hình đồng bộ với package như mong muốn**, cần kết hợp nó với kiểm thử hợp đồng mô hình và kiểm thử runtime.
+`ApplicationModules.verify()` checks structure against rules the framework knows. To keep **the model synchronized with intended packages**, combine it with model contract tests and runtime tests.
 
-| Nhóm kiểm thử | Câu hỏi chính | Ví dụ |
+| Test Group | Primary Question | Example |
 | --- | --- | --- |
-| **Discovery/ownership test** | “Đúng module nào được phát hiện và class quan trọng thuộc module nào?” | `orders`, `inventory`, `notifications` tồn tại và đúng base package |
-| **Architectural verification** | “Không có internal access, dependency ngoài danh sách hoặc chu trình?” | `ApplicationModules.verify()` |
-| **Runtime behavior test** | “Service, event listener, database và transaction chạy đúng sau refactor?” | `@ApplicationModuleTest` và integration tests |
+| **Discovery/ownership test** | "Which exact modules are discovered and which module owns key classes?" | `orders`, `inventory`, `notifications` exist with expected base packages |
+| **Architectural verification** | "Are there any internal accesses, unlisted dependencies, or cycles?" | `ApplicationModules.verify()` |
+| **Runtime behavior test** | "Do services, event listeners, database, and transactions run properly after refactoring?" | `@ApplicationModuleTest` and integration tests |
 
-Một hệ thống có thể **PASS `verify()` nhưng FAIL discovery contract** nếu một module bị bỏ khỏi phạm vi phân tích. Ngược lại, mô hình có thể chứa đúng ba module nhưng **FAIL `verify()`** do một import sai. Cả hai bài kiểm tra đều cần thiết.
+A system can **PASS `verify()` yet FAIL discovery contracts** if a module dropped out of the analysis scope. Conversely, the model may contain the exact three modules yet **FAIL `verify()`** due to a bad import. Both test groups are essential.
 
-## 10. JUnit: xác nhận tập module mong muốn
+## 10. JUnit: Confirming the Expected Module Set
 
-Giữ một bài kiểm thử kiến trúc trong package chứa lớp ứng dụng:
+Keep an architectural test in the package containing the application class:
 
 ```java
 // src/test/java/com/acme/market/ModuleModelContractTest.java
@@ -504,20 +504,20 @@ class ModuleModelContractTest {
 }
 ```
 
-### Vì sao kiểm thử này hữu ích?
+### Why Is This Test Helpful?
 
-1. `discoversExactlyExpectedModules()` báo lỗi nếu xuất hiện `common` ngoài kế hoạch hoặc `orders` biến mất sau khi đổi tên gốc.
-2. `keepsCriticalTypesInTheirOwningModules()` báo lỗi nếu một interface quan trọng bị chuyển sang một module khác.
-3. `mapsNestedPackagesToTheIntendedOwner()` xác nhận cách mô hình ánh xạ tên package con về module sở hữu.
-4. `verifiesModuleBoundaries()` bảo vệ các quy tắc về quan hệ phụ thuộc.
+1. `discoversExactlyExpectedModules()` fails if an unplanned `common` appears or `orders` vanishes after renaming the root.
+2. `keepsCriticalTypesInTheirOwningModules()` fails if an important interface is moved into another module.
+3. `mapsNestedPackagesToTheIntendedOwner()` confirms how the model maps sub-package names back to owning modules.
+4. `verifiesModuleBoundaries()` enforces dependency relationship rules.
 
-**Giới hạn quan trọng:** `getModuleForPackage("...")` trả lời package đó sẽ được ánh xạ vào module nào theo mô hình; nó **không nhất thiết chứng minh có class thực sự nằm trong package được nêu**. Muốn kiểm tra một kiểu cụ thể vẫn tồn tại và nằm đúng chỗ, dùng `getModuleByType(SomeClass.class)` hoặc kiểm tra package của một kiểu đã biết.
+**Important limitation:** `getModuleForPackage("...")` answers which module that package maps to according to the model; it **does not necessarily prove a class actually exists inside the stated package**. To confirm a specific type still exists and sits in the right place, use `getModuleByType(SomeClass.class)` or inspect the package of a known type.
 
-Nếu tập module có plugin động, assertion so sánh **bằng nhau tuyệt đối** có thể quá nghiêm ngặt. Khi đó nên kiểm tra tập module bắt buộc và quy tắc đối với module do plugin cung cấp, nhưng **không** tạo danh sách mong đợi tự động từ chính kết quả `ApplicationModules` trong cùng lần chạy.
+If the module set includes dynamic plugins, an assertion checking **strict equality** can be too rigid. In that case, assert the mandatory module set and rules for plugin-provided modules, but **never** auto-generate the expected list from the `ApplicationModules` output of the same run.
 
-## 11. JUnit: bảo vệ một quy tắc package không nằm trong verify()
+## 11. JUnit: Protecting a Package Rule Not Covered by verify()
 
-Phép `verify()` không tự cấm một kiểu `public` bị chuyển từ package nội bộ ra base package nếu không có phụ thuộc vi phạm. Nếu tổ chức package quy định **repository phải nằm trong vùng persistence nội bộ**, có thể thêm kiểm tra riêng:
+`verify()` does not automatically forbid moving a `public` type from an internal package up to the base package if no violating dependency exists yet. If package organization mandates that **repositories must stay inside internal persistence regions**, add a dedicated check:
 
 ```java
 package com.acme.market;
@@ -530,7 +530,7 @@ class PackagePolicyTest {
 
     @Test
     void orderRepositoryStaysInternal() throws ClassNotFoundException {
-        // Dùng tên đầy đủ vì repository có thể là kiểu package-private.
+        // Use the fully qualified name because the repository may be package-private.
         Class<?> repository = Class.forName(
                 "com.acme.market.orders.internal.persistence.OrderRepository");
 
@@ -540,76 +540,76 @@ class PackagePolicyTest {
 }
 ```
 
-Ví dụ giả định có kiểu `OrderRepository` thực sự trong project như cấu trúc đã trình bày. Nếu kiểu bị chuyển sang package khác, `Class.forName(...)` không còn tìm thấy tên cũ và test thất bại. Đây là một *package policy guard*, không phải quy tắc tích hợp sẵn của Spring Modulith. Với dự án có nhiều entity/repository, có thể tạo quy tắc ArchUnit riêng để không phải liệt kê từng kiểu.
+The example assumes `OrderRepository` actually exists in the project as structured above. If the type is moved to another package, `Class.forName(...)` no longer finds the old name and the test fails. This is a *package policy guard*, not a built-in Spring Modulith rule. For projects with many entities/repositories, you can write a custom ArchUnit rule instead of listing every type individually.
 
-**Không nên viết test dựa vào một class không tồn tại hoặc một tên package chỉ được phỏng đoán.** Nếu package `persistence` không có class nào, việc so sánh `getModuleForPackage(...)` không thay thế cho kiểm tra hiện diện của kiểu.
+**Do not write tests based on nonexistent classes or guessed package names.** If a `persistence` package contains no classes, comparing `getModuleForPackage(...)` does not substitute for checking a type's presence.
 
-## 12. Quy trình refactor package an toàn
+## 12. Safe Package Refactoring Workflow
 
-Mỗi khi đổi tên, di chuyển hoặc tách package ảnh hưởng đến application module, áp dụng quy trình có thứ tự:
+Whenever renaming, moving, or splitting packages affecting application modules, follow an ordered workflow:
 
-1. **Ghi rõ mục đích:** chỉ dọn cấu trúc nội bộ, hay đổi ranh giới nghiệp vụ?
-2. **Chụp mô hình hiện tại:** ghi nhận tên module, base package, named interface, chiều phụ thuộc và các lỗi tồn tại nếu có.
-3. **Phác thảo cấu trúc mới:** module nào giữ nguyên identity, module nào được đổi/tách/gộp?
-4. **Di chuyển code và package declaration:** cập nhật `package ...;`, import, annotation và bean configuration liên quan.
-5. **Đồng bộ metadata:** rà lại `package-info.java`, `@ApplicationModule`, `@NamedInterface` và `allowedDependencies`.
-6. **Đồng bộ phạm vi phát hiện:** kiểm tra vị trí application root, `additionalPackages`, `ApplicationModuleDetectionStrategy` và classpath.
-7. **Chạy discovery/ownership tests:** kiểm tra tập module và module sở hữu kiểu trước khi chỉ xét dependency.
-8. **Chạy `verify()`:** xử lý internal access, chu trình và dependency ngoài danh sách.
-9. **Chạy test runtime:** `@ApplicationModuleTest`, event, repository, transaction, integration hoặc end-to-end tùy phạm vi.
-10. **Review kiến trúc:** cập nhật sơ đồ/baseline chỉ khi thay đổi đó là quyết định được chấp thuận.
+1. **State the intent clearly:** just tidying internal structure, or changing business boundaries?
+2. **Capture the current model:** note module names, base packages, named interfaces, dependency directions, and any existing errors.
+3. **Sketch the new structure:** which modules keep their identity, and which are renamed/split/merged?
+4. **Move code and package declarations:** update `package ...;`, imports, annotations, and related bean configuration.
+5. **Synchronize metadata:** review `package-info.java`, `@ApplicationModule`, `@NamedInterface`, and `allowedDependencies`.
+6. **Synchronize discovery scope:** check application root placement, `additionalPackages`, `ApplicationModuleDetectionStrategy`, and classpath.
+7. **Run discovery/ownership tests:** verify the module set and type ownership before checking dependencies alone.
+8. **Run `verify()`:** resolve internal access, cycles, and unlisted dependencies.
+9. **Run runtime tests:** `@ApplicationModuleTest`, event, repository, transaction, integration, or end-to-end tests per scope.
+10. **Review architecture:** update diagrams/baselines only when the change is an approved decision.
 
 ```mermaid
 flowchart TD
-    A["Xác định refactor và hợp đồng mong muốn"]
-    B["Sửa cấu trúc package + metadata"]
-    C{"Tập module, ownership đúng?"}
-    D{"verify() đạt?"}
-    E{"Module / event / DB tests đạt?"}
-    F["Review thay đổi kiến trúc"]
-    X["Sửa sai khác"]
-    G["Cho phép merge"]
+    A["Define refactor and intended contracts"]
+    B["Update package structure + metadata"]
+    C{"Right module set and ownership?"}
+    D{"verify() passes?"}
+    E{"Module / event / DB tests pass?"}
+    F["Review architectural changes"]
+    X["Fix discrepancies"]
+    G["Allow merge"]
     A --> B --> C
-    C -->|"Không"| X --> B
-    C -->|"Có"| D
-    D -->|"Không"| X
-    D -->|"Có"| E
-    E -->|"Không"| X
-    E -->|"Có"| F --> G
+    C -->|"No"| X --> B
+    C -->|"Yes"| D
+    D -->|"No"| X
+    D -->|"Yes"| E
+    E -->|"No"| X
+    E -->|"Yes"| F --> G
 ```
 
-### Cách quyết định có phải cập nhật test mong đợi không
+### How to Decide Whether Expected Tests Must Be Updated
 
-| Thay đổi | Nên giữ invariant cũ? | Khi nào cập nhật baseline? |
+| Change | Keep Old Invariants? | When to Update Baseline? |
 | --- | --- | --- |
-| Chuyển repository từ `internal` sang `internal.persistence` | Có, vì vẫn thuộc module và vẫn nội bộ | Chỉ khi có policy cụ thể cho đường dẫn persistence |
-| Đổi module `orders` thành `checkout` | Không nếu rename được duyệt | Khi tên và trách nhiệm mới được chấp thuận |
-| Thêm `common` ngang hàng | Nên cảnh báo trước | Khi `common` thực sự được thiết kế là module |
-| Công khai `orders.events` bằng named interface | Cần review API mới | Khi có consumer/hợp đồng rõ ràng |
-| Đổi `allowedDependencies` để cho thêm một module đích | Không cập nhật mù quáng | Chỉ sau khi kiểm tra chiều phụ thuộc và rủi ro vòng |
-| Di chuyển `MarketApplication` xuống `bootstrap` | Thường giữ yêu cầu phát hiện ba module | Chỉ đổi cấu hình root sau khi xác nhận phạm vi |
+| Moving repository from `internal` to `internal.persistence` | Yes, since it remains in the module and internal | Only if there is a specific policy on persistence paths |
+| Renaming `orders` module to `checkout` | No if rename is approved | Once the new name and responsibility are approved |
+| Adding sibling `common` | Should warn first | When `common` is genuinely designed as a module |
+| Exposing `orders.events` via named interface | Requires reviewing the new API | Once there are clear consumers/contracts |
+| Updating `allowedDependencies` to allow an extra target module | Do not update blindly | Only after checking dependency direction and cycle risk |
+| Moving `MarketApplication` down to `bootstrap` | Usually keep requiring discovery of the three modules | Only change root config after confirming scope |
 
-**Không lấy mô hình đang được suy ra làm “expected” ngay trong bài test.** Nếu expected và actual đều xây dựng từ cùng code, mọi thay đổi sẽ tự động được chấp thuận và test không còn phát hiện drift.
+**Never use the currently inferred model as "expected" inside the test itself.** If both expected and actual are constructed from the same code, every change is automatically approved and the test stops catching drift.
 
-## 13. Package và Spring component scanning là hai chuyện khác nhau
+## 13. Packages and Spring Component Scanning Are Two Separate Matters
 
-Khi di chuyển package, một bài test kiến trúc thành công không bảo đảm Spring vẫn nạp đủ bean:
+When moving packages, a passing architectural test does not guarantee Spring still loads all beans:
 
-| Cơ chế | Kiểm tra gì? | Refactor package có thể ảnh hưởng ra sao? |
+| Mechanism | What Does It Check? | How Can Package Refactoring Affect It? |
 | --- | --- | --- |
-| `ApplicationModules.of(...)` | Vùng package, module và quan hệ kiểu | Module bị mất/thêm hoặc thay đổi owner |
-| `@SpringBootApplication` / component scan | Những Spring bean được phát hiện | Service/handler nằm ngoài vùng quét |
-| Spring Data repository scanning | Những repository được đăng ký | Repository đổi package, không còn được scan |
-| JPA entity scanning | Những entity được quản lý | Entity chuyển package, thiếu metadata JPA |
-| `@ApplicationModuleTest` | Context tích hợp giới hạn theo module | Bean hoặc dependency không còn trong phạm vi bootstrap |
+| `ApplicationModules.of(...)` | Package regions, modules, and type relationships | Modules go missing/added or change owner |
+| `@SpringBootApplication` / component scan | Discovered Spring beans | Services/handlers fall outside the scan region |
+| Spring Data repository scanning | Registered repositories | Repository changes package and stops being scanned |
+| JPA entity scanning | Managed entities | Entity changes package and lacks JPA metadata |
+| `@ApplicationModuleTest` | Scoped integration context per module | Beans or dependencies fall outside bootstrap scope |
 
-Ví dụ, sau khi chuyển `orders.internal.persistence.OrderRepository` sang package khác, `verify()` vẫn có thể đạt vì repository vẫn thuộc module `orders`. Nhưng Spring Data/JPA có thể cần cấu hình quét tương ứng, các query, schema và transaction vẫn có thể hồi quy.
+For example, after moving `orders.internal.persistence.OrderRepository` to another package, `verify()` may still pass because the repository still belongs to `orders`. Yet Spring Data/JPA may need matching scan config, and queries, schemas, and transactions can still regress.
 
-**Phát hiện application module không đồng nghĩa Spring tự đăng ký mọi bean của module đó.** Ngược lại, một bean được Spring scan thành công không chứng minh code của nó tuân thủ ranh giới Spring Modulith.
+**Application module discovery does not mean Spring automatically registers every bean of that module.** Conversely, a bean successfully scanned by Spring does not prove its code obeys Spring Modulith boundaries.
 
-## 14. @ApplicationModuleTest và sự kiện sau khi refactor package
+## 14. @ApplicationModuleTest and Events After Package Refactoring
 
-Một bài kiểm thử module đặt trong package `orders`:
+A module test placed in the `orders` package:
 
 ```java
 // src/test/java/com/acme/market/orders/OrdersModuleTest.java
@@ -623,16 +623,16 @@ class OrdersModuleTest {
 
     @Test
     void moduleContextStarts() {
-        // Thêm assertion nghiệp vụ khi đã cấu hình bean và test fixture.
+        // Add business assertions once beans and test fixtures are configured.
     }
 }
 ```
 
-Khi refactor `orders` thành `checkout`, nếu test vẫn nằm trong package `orders` cũ, nó có thể không còn xác định đúng module cần kiểm thử. Vì vậy **di chuyển test package** và cập nhật fixture là một phần bắt buộc của refactor có thay đổi identity module.
+When refactoring `orders` to `checkout`, if the test stays in the old `orders` package, it may no longer identify the right module under test. Therefore, **moving test packages** and updating fixtures is a mandatory part of refactors that alter module identity.
 
-### Liên hệ kiểm thử sự kiện
+### Connection to Event Testing
 
-Module `notifications` có listener:
+The `notifications` module has a listener:
 
 ```java
 // com/acme/market/notifications/internal/OrderPlacedListener.java
@@ -647,35 +647,35 @@ class OrderPlacedListener {
 
     @EventListener
     void handle(OrderPlaced event) {
-        // Minh họa phản ứng với sự kiện.
+        // Illustrates reacting to the event.
     }
 }
 ```
 
-Sau khi di chuyển `OrderPlaced`, phải kiểm tra cả **tham chiếu kiểu** (kiến trúc), **bean listener** (component scan), **thời điểm phát sự kiện**, **transaction**, và **kết quả nghiệp vụ**. `verify()` có thể phát hiện truy cập vào package con không còn công khai, nhưng nó không chứng minh listener thật sự được gọi.
+After moving `OrderPlaced`, you must verify **type references** (architecture), **listener beans** (component scan), **event publishing timing**, **transactions**, and **business outcomes**. `verify()` can detect access into a no-longer-exposed sub-package, yet it does not prove the listener is actually invoked.
 
-### Liên hệ kiểm thử database
+### Connection to Database Testing
 
-Sau khi di chuyển repository/entity giữa các package con, cần kiểm tra:
+After moving repositories/entities between sub-packages, check:
 
-- Repository và entity vẫn được Spring Data/JPA nhận diện.
-- Transaction vẫn bao phủ các thay đổi dữ liệu cần thiết.
-- Repository không bị module khác import trực tiếp sau refactor.
-- Test fixture và migration/schema tương ứng vẫn hoạt động.
+- Repositories and entities are still recognized by Spring Data/JPA.
+- Transactions still cover required data changes.
+- Repositories are not directly imported by other modules after refactoring.
+- Test fixtures and corresponding migrations/schemas still work.
 
-Một **package refactor** có thể không thay đổi thuật toán nghiệp vụ nhưng vẫn làm **mapping, wiring, event delivery hoặc test bootstrap** sai. Vì thế không thể thay module/integration tests bằng riêng `verify()`.
+A **package refactor** may leave business algorithms untouched yet still break **mapping, wiring, event delivery, or test bootstrap**. Hence, `verify()` alone cannot replace module/integration tests.
 
-## 15. CI quality gate: phát hiện cả lỗi cấu trúc lẫn phạm vi
+## 15. CI Quality Gate: Catching Both Structural and Scope Errors
 
-Đề xuất ít nhất ba nhóm check trong pipeline:
+At least three check groups are recommended in the pipeline:
 
-| Quality gate | Ví dụ bài test | Ngăn vấn đề |
+| Quality Gate | Example Test | Prevents Issue |
 | --- | --- | --- |
-| **Module model contract** | `ModuleModelContractTest` | Module bị mất/thừa, class đổi chủ sở hữu ngoài kế hoạch |
-| **Architecture verification** | `ApplicationModules.of(...).verify()` | Truy cập nội bộ, dependency sai hoặc vòng |
-| **Runtime behavior** | `@ApplicationModuleTest` + database/event integration | Spring context, transaction, repository, listener bị hỏng |
+| **Module model contract** | `ModuleModelContractTest` | Missing/extra modules, classes unexpectedly changing owner |
+| **Architecture verification** | `ApplicationModules.of(...).verify()` | Internal access, wrong dependencies, or cycles |
+| **Runtime behavior** | `@ApplicationModuleTest` + database/event integration | Broken Spring context, transactions, repositories, listeners |
 
-Ví dụ CI với Gradle, khi các bài test thuộc task `test`:
+Example CI with Gradle, when tests belong to the `test` task:
 
 ```yaml
 name: module-boundaries
@@ -696,42 +696,42 @@ jobs:
         run: ./gradlew test
 ```
 
-Đoạn CI chỉ là **mẫu minh họa**: cần phù hợp với phiên bản Java, Gradle/Maven, network/secret và chính sách CI của dự án. Nếu integration tests sử dụng database container hoặc chạy trong task riêng, pipeline phải bao gồm những task đó. Tính năng `verify()` phải nằm trong nhóm **bắt buộc trước khi merge**, không chỉ chạy khi một người chủ động nhớ thực thi.
+The CI snippet is an **illustrative template**: adapt it to the project's Java version, Gradle/Maven tool, network/secrets, and CI policies. If integration tests use database containers or run in a separate task, the pipeline must include those tasks. `verify()` must be in the **mandatory pre-merge** group, not run only when someone remembers to invoke it manually.
 
-### Cần kiểm tra thêm khi dùng nhiều Maven/Gradle project
+### Extra Checks When Using Multiple Maven/Gradle Projects
 
-Spring Modulith phân tích các class trên **classpath** của bài kiểm tra. Nếu một subproject chứa package nghiệp vụ nhưng không có mặt trên classpath test, những module ở đó có thể bị bỏ sót. Bài kiểm thử tập module mong đợi sẽ báo lỗi, nhưng nên kiểm tra nguyên nhân ở **build dependency** trước khi thay đổi annotation.
+Spring Modulith analyzes classes on the test **classpath**. If a subproject contains business packages yet is absent from the test classpath, modules inside it can be skipped. Tests for the expected module set will catch this, yet check **build dependencies** first before editing annotations.
 
-Với package ngoài gốc ứng dụng, cân nhắc `@Modulithic(additionalPackages = ...)` hoặc `ApplicationModuleSourceFactory` nếu thực sự muốn đưa chúng thành application module. Không chỉ thêm `@ComponentScan` rồi giả định nguồn phân tích kiến trúc đã đổi theo.
+For packages outside the application root, consider `@Modulithic(additionalPackages = ...)` or `ApplicationModuleSourceFactory` if you genuinely want them modeled as application modules. Do not just add `@ComponentScan` and assume architecture analysis sources changed along with it.
 
-## 16. Chẩn đoán nhanh khi mô hình không đồng bộ
+## 16. Quick Diagnostics When the Model Goes Out of Sync
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước xử lý |
+| Symptom | Common Cause | Resolution Step |
 | --- | --- | --- |
-| `getModuleByName("orders")` không trả module | Đã đổi tên base package, đổi root hoặc strategy | In mô hình, kiểm tra package của lớp ứng dụng và tên module thực tế |
-| Xuất hiện module `common` ngoài mong đợi | Package con trực tiếp mới được thêm | Review trách nhiệm, cấu trúc hoặc chiến lược phát hiện |
-| `verify()` báo internal access sau khi chuyển API vào `api` | Package con mặc định không public API | Dùng base package hoặc `@NamedInterface` đúng chủ đích |
-| `verify()` báo dependency tới tên module cũ | Đã rename module nhưng `allowedDependencies` chưa cập nhật | Chỉnh tên, review lại chiều và interface được phép |
-| `verify()` đạt dù repository đã chuyển lên base package | API bị mở rộng nhưng chưa có cạnh sai | Review package policy hoặc thêm kiểm thử riêng |
-| `@ApplicationModuleTest` khởi động sai module | Package của test hoặc base package đã đổi | Cập nhật package test và phạm vi bootstrap |
-| Spring context thiếu bean sau refactor | Component/repository/entity scan không bao trùm | Kiểm tra Spring configuration, scan và test fixture |
-| Event listener không còn nhận event | Kiểu sự kiện, package, wiring hoặc thời điểm publish thay đổi | Kiểm thử event và transaction |
-| CI xanh dù module biến mất | Chỉ có `verify()`, không assert module discovery | Thêm tập module/owner contract test |
+| `getModuleByName("orders")` returns no module | Base package renamed, root shifted, or strategy changed | Print the model; inspect the application class package and actual module names |
+| Unexpected `common` module appears | New direct sub-package added | Review responsibility, structure, or detection strategy |
+| `verify()` reports internal access after moving API into `api` | Sub-package is not public API by default | Use base package or intentional `@NamedInterface` |
+| `verify()` reports dependency on old module name | Module renamed yet `allowedDependencies` not updated | Fix name; re-review direction and allowed interfaces |
+| `verify()` passes even though repository moved up to base package | API widened without an invalid edge yet | Review package policy or add dedicated checks |
+| `@ApplicationModuleTest` boots the wrong module | Test package or base package changed | Update test package and bootstrap scope |
+| Spring context lacks beans after refactor | Component/repository/entity scan does not cover them | Check Spring configuration, scans, and test fixtures |
+| Event listener stops receiving events | Event type, package, wiring, or publishing timing changed | Run event and transaction tests |
+| CI stays green despite a module vanishing | Only `verify()` runs without asserting module discovery | Add module-set/ownership contract tests |
 
-### Quy trình điều tra lỗi
+### Error Investigation Workflow
 
-1. Đọc **package declaration** thực tế của class được di chuyển.
-2. Xác định **application root** và cách phát hiện module đang cấu hình.
-3. Dựng `ApplicationModules` rồi kiểm tra module identifier và base package.
-4. Tra module sở hữu những kiểu quan trọng bằng `getModuleByType(...)`.
-5. Kiểm tra các `package-info.java`, named interface và `allowedDependencies`.
-6. Chạy `verify()`, đọc kiểu nguồn/đích gây vi phạm nếu có.
-7. Chạy kiểm thử bootstrap, sự kiện, database, transaction hoặc tích hợp liên quan.
-8. Chỉ cập nhật mô hình mong muốn/baseline sau khi thay đổi kiến trúc đã được review.
+1. Read the actual **package declaration** of the moved class.
+2. Identify the **application root** and configured module detection mode.
+3. Build `ApplicationModules` and inspect module identifiers and base packages.
+4. Look up the owning module of key types via `getModuleByType(...)`.
+5. Inspect `package-info.java`, named interfaces, and `allowedDependencies`.
+6. Run `verify()`, reading source/target types causing any violation.
+7. Run relevant bootstrap, event, database, transaction, or integration tests.
+8. Only update the intended model/baseline after the architectural change has been reviewed.
 
-## 17. Bài thực hành: một refactor, nhiều dạng sai lệch
+## 17. Practice Exercise: One Refactor, Multiple Drift Forms
 
-Giả sử hệ thống đặt vé có cấu trúc:
+Suppose a ticketing system has the structure:
 
 ```text
 com.example.ticket
@@ -752,69 +752,69 @@ com.example.ticket
     └── internal/BookingConfirmedListener.java
 ```
 
-Thiết kế mong muốn:
+Intended design:
 
-- Ba module `booking`, `payment`, `notification`.
-- `booking` phụ thuộc API mặc định của `payment`.
-- `notification` chỉ phụ thuộc `booking :: events`.
-- `BookingRepository` và `PaymentAdapter` là nội bộ.
+- Three modules: `booking`, `payment`, `notification`.
+- `booking` depends on `payment`'s default API.
+- `notification` depends only on `booking :: events`.
+- `BookingRepository` and `PaymentAdapter` are internal.
 
-### Các thay đổi được đề xuất
+### Proposed Changes
 
-**Thay đổi 1:** chuyển `booking.internal.persistence.BookingRepository` thành `booking.BookingRepository`.
+**Change 1:** move `booking.internal.persistence.BookingRepository` to `booking.BookingRepository`.
 
-**Thay đổi 2:** chuyển `booking.events.BookingConfirmed` sang `booking.integration.events.BookingConfirmed` nhưng bỏ sót `package-info.java`.
+**Change 2:** move `booking.events.BookingConfirmed` to `booking.integration.events.BookingConfirmed` but forget `package-info.java`.
 
-**Thay đổi 3:** đổi tên `com.example.ticket.booking` thành `com.example.ticket.reservations` và chỉ sửa Java import.
+**Change 3:** rename `com.example.ticket.booking` to `com.example.ticket.reservations` and only update Java imports.
 
-**Thay đổi 4:** thêm `com.example.ticket.common` để chứa class tiện ích dùng chung.
+**Change 4:** add `com.example.ticket.common` for shared utility classes.
 
-**Thay đổi 5:** chuyển `TicketApplication` vào `com.example.ticket.bootstrap` mà không cấu hình lại module discovery.
+**Change 5:** move `TicketApplication` into `com.example.ticket.bootstrap` without reconfiguring module discovery.
 
-**Thay đổi 6:** chuyển `payment.internal.PaymentAdapter` thành `payment.internal.adapters.StripePaymentAdapter`, vẫn thuộc `payment`.
+**Change 6:** move `payment.internal.PaymentAdapter` to `payment.internal.adapters.StripePaymentAdapter`, still inside `payment`.
 
-### Câu hỏi
+### Questions
 
-1. Trong thay đổi 1, liệu `verify()` bắt buộc báo lỗi không? Rủi ro thật sự là gì?
-2. Với thay đổi 2, listener ở `notification` gặp rủi ro kiến trúc nào?
-3. Thay đổi 3 ảnh hưởng ra sao tới module identifier và `allowedDependencies`?
-4. Thay đổi 4 có thể thêm bao nhiêu module vào mô hình mặc định?
-5. Vì sao thay đổi 5 đặc biệt nguy hiểm nếu pipeline chỉ chạy `verify()`?
-6. Thay đổi 6 có làm xuất hiện module mới không? Cần chạy loại kiểm thử nào?
-7. Đề xuất ba bài test CI để ngăn các thay đổi làm mô hình và hành vi lệch ngoài kế hoạch.
+1. In Change 1, is `verify()` guaranteed to report an error? What is the real risk?
+2. With Change 2, what architectural risk does `notification`'s listener face?
+3. How does Change 3 affect module identifiers and `allowedDependencies`?
+4. How many modules can Change 4 add to the default model?
+5. Why is Change 5 especially dangerous if the pipeline only runs `verify()`?
+6. Does Change 6 introduce a new module? Which types of tests need to run?
+7. Propose three CI tests to prevent changes from drifting the model and behavior off-plan.
 
-### Đáp án và giải thích
+### Answers and Explanations
 
-1. **Không bắt buộc.** `BookingRepository` ở base package và là `public` có thể trở thành API mặc định, dù chưa có ai phụ thuộc vào nó. Cần review public API/package policy ngoài `verify()`.
-2. Kiểu sự kiện chuyển xuống package con sâu hơn nhưng không được khai báo named interface hợp lệ. Consumer có thể vi phạm quyền truy cập nội bộ của module `booking`.
-3. Module `booking` có thể biến mất và `reservations` xuất hiện; chuỗi `booking :: events` trong `allowedDependencies` của `notification` cần được review và đổi tên phù hợp.
-4. **Một module `common` mới**, nếu package con trực tiếp có các class để phân tích và không có chiến lược đặc biệt.
-5. Vì gốc phát hiện mặc định chuyển thành `com.example.ticket.bootstrap`, ba module nghiệp vụ có nguy cơ bị bỏ sót; `verify()` không thay thế kiểm tra tập module mong đợi.
-6. **Không**, với phát hiện mặc định vì class vẫn nằm dưới base package `payment`. Vẫn cần kiểm tra wiring, adapter, transaction và database/integration test thích hợp.
-7. **Discovery/owner contract test**, **`ApplicationModules.verify()`**, và **`@ApplicationModuleTest` + kiểm thử sự kiện/DB liên quan**. Nếu chính sách cấm repository ở base package là bất biến quan trọng, bổ sung package policy test.
+1. **Not guaranteed.** `BookingRepository` in the base package as `public` can become default API even if nothing depends on it yet. Public API/package policy review beyond `verify()` is required.
+2. The event type moved into a deeper sub-package without a valid named interface declaration. Consumers risk violating the `booking` module's internal access rules.
+3. The `booking` module may vanish and `reservations` appear; `booking :: events` in `notification`'s `allowedDependencies` must be reviewed and renamed appropriately.
+4. **One new `common` module**, if the direct sub-package contains analyzable classes and no special strategy excludes it.
+5. Because the default detection root becomes `com.example.ticket.bootstrap`, the three business modules risk being omitted; `verify()` does not replace checking the expected module set.
+6. **No**, under default detection, because the class stays under the `payment` base package. You still need to verify wiring, adapters, transactions, and appropriate database/integration tests.
+7. **Discovery/owner contract test**, **`ApplicationModules.verify()`**, and **`@ApplicationModuleTest` + relevant event/DB tests**. If forbidding repositories in base packages is an important invariant, add a package policy test.
 
-### Bài mở rộng
+### Extension Exercise
 
-Bạn nhận một pull request chuyển `notification` thành `notifications` và thêm module mới `audit`. Hãy mô tả một kế hoạch review ngắn: tập identifier kỳ vọng thay đổi thế nào, package của test phải cập nhật ra sao, `allowedDependencies` nào phải sửa, và những sự kiện/transaction nào cần kiểm thử lại.
+You receive a pull request renaming `notification` to `notifications` and adding a new `audit` module. Outline a short review plan: how the expected identifier set changes, how test packages must be updated, which `allowedDependencies` must be edited, and which events/transactions need re-testing.
 
-## 18. Checklist giữ mô hình và package nhất quán
+## 18. Checklist for Keeping Model and Packages Consistent
 
-- [ ] Vị trí `@SpringBootApplication` cho ra application root mong muốn.
-- [ ] Các module base package được phát hiện đúng theo chiến lược đang sử dụng.
-- [ ] Module không bị thêm/thất lạc ngoài kế hoạch khi thêm, di chuyển hoặc đổi tên package.
-- [ ] Các lớp nghiệp vụ và kiểu API quan trọng thuộc đúng module sở hữu.
-- [ ] Các package con giữ đúng mức nội bộ; entity/repository/adapter không vô tình thành public API.
-- [ ] Named interface được khai báo đúng ở package con cần công khai.
-- [ ] `allowedDependencies` khớp module identifier và các hợp đồng cần dùng sau refactor.
-- [ ] Dependency graph không có import vào internal hoặc chu trình ngoài thiết kế.
-- [ ] Có bài test kiểm tra **tập module**, **ownership**, **verify()** và package policy quan trọng nếu cần.
-- [ ] `@ApplicationModuleTest` cùng test event/database/integration được cập nhật và chạy sau refactor.
-- [ ] Các kiểm tra nằm trong quality gate bắt buộc của CI.
-- [ ] Sơ đồ kiến trúc hoặc baseline chỉ được cập nhật khi thay đổi được review có chủ đích.
+- [ ] `@SpringBootApplication` placement produces the intended application root.
+- [ ] Module base packages are discovered accurately under the active strategy.
+- [ ] No modules are unexpectedly added or lost when adding, moving, or renaming packages.
+- [ ] Key business classes and API types belong to their proper owning modules.
+- [ ] Sub-packages maintain internal visibility; entities/repositories/adapters do not accidentally become public API.
+- [ ] Named interfaces are declared in the exact sub-packages meant to be exposed.
+- [ ] `allowedDependencies` matches module identifiers and required contracts after refactoring.
+- [ ] The dependency graph has no internal imports or unintended cycles.
+- [ ] Tests exist for **module set**, **ownership**, **`verify()`**, and critical package policies if needed.
+- [ ] `@ApplicationModuleTest` and event/database/integration tests are updated and run after refactoring.
+- [ ] Checks reside in the mandatory CI quality gate.
+- [ ] Architecture diagrams or baselines are updated only when changes undergo intentional review.
 
-**Ghi nhớ:** **Tổ chức package là một phần của hợp đồng kiến trúc Spring Modulith.** Đổi package có thể đổi module sở hữu kiểu, mở hoặc đóng API, làm đổi tên module và chiều phụ thuộc. Để giữ mô hình luôn đồng bộ, hãy kiểm tra **đúng tập module và đúng ownership** trước, dùng `verify()` bảo vệ các quy tắc cấu trúc, rồi chạy kiểm thử runtime để xác nhận ứng dụng vẫn hoạt động đúng.
+**Remember:** **Package organization is part of Spring Modulith's architectural contract.** Changing packages can change which module owns a type, open or close APIs, rename modules, and alter dependency directions. To keep the model synchronized, verify **the right module set and right ownership** first, use `verify()` to protect structural rules, and run runtime tests to confirm the application still works properly.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

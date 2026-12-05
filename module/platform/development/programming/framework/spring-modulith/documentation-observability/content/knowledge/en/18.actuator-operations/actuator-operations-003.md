@@ -1,31 +1,31 @@
-# Phân quyền endpoint modulith
+# Securing the `modulith` Endpoint
 
-## 1. Vì sao endpoint Modulith cần được phân quyền?
+## 1. Why Does the Modulith Endpoint Need Authorization?
 
-Spring Modulith có thể công bố cấu trúc application module qua Spring Boot Actuator tại endpoint `/actuator/modulith`. Dữ liệu trả về giúp đội phát triển xem module nào được phát hiện, package gốc và các dependency giữa module. Đây là thông tin hữu ích khi kiểm tra kiến trúc, nhưng cũng tiết lộ cách tổ chức nội bộ của ứng dụng.
+Spring Modulith can publish the application module structure through Spring Boot Actuator at the `/actuator/modulith` endpoint. The returned data helps development teams see which modules are detected, their base packages, and dependencies between modules. This is valuable when inspecting architecture, yet it also reveals the application's internal organization.
 
-Giả sử ứng dụng `shop-service` có các module `order`, `payment` và `inventory`. Người phát triển cần đọc module graph để điều tra một dependency bất thường; nhóm vận hành cần kiểm tra health; người dùng API nghiệp vụ không cần biết package và cấu trúc phụ thuộc bên trong. Nếu expose tất cả Actuator endpoint cho mọi người, thông tin kiến trúc có thể bị lộ ngoài phạm vi cần thiết.
+Suppose the `shop-service` application has `order`, `payment`, and `inventory` modules. Developers need to read the module graph to investigate an unexpected dependency; operations needs to check health; business API consumers do not need to know internal packages and dependency structures. Exposing every Actuator endpoint to everyone can leak architectural information beyond what is necessary.
 
-Bài thuộc chương **Actuator và vận hành** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này hướng dẫn dùng Spring Modulith sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation.
+This lesson belongs to the **Actuator and Operations** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. This module guides you through using Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application via module graphs, Actuator, event metrics, tracing, and context propagation.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt endpoint được kích hoạt, được expose và được Spring Security cho phép truy cập.
-2. Chỉ expose endpoint `modulith` qua HTTP theo nhu cầu.
-3. Giới hạn endpoint ở chế độ chỉ đọc bằng cấu hình Actuator khi phiên bản Spring Boot hỗ trợ.
-4. Cấp quyền đọc module graph cho một role riêng bằng `EndpointRequest`.
-5. Giữ nguyên chính sách bảo mật cho API nghiệp vụ khi tự khai báo `SecurityFilterChain`.
-6. Kiểm thử các trường hợp `200`, `401`, `403` và `404` để xác định đúng lớp gây từ chối.
+1. Distinguish between an endpoint being enabled, exposed, and permitted by Spring Security.
+2. Expose only the `modulith` endpoint over HTTP as needed.
+3. Restrict the endpoint to read-only mode via Actuator configuration when supported by the Spring Boot version.
+4. Grant read permission for the module graph to a dedicated role using `EndpointRequest`.
+5. Preserve security policies for business APIs when declaring a custom `SecurityFilterChain`.
+6. Test `200`, `401`, `403`, and `404` scenarios to pinpoint which layer rejected a request.
 
-## 2. Endpoint modulith cung cấp dữ liệu gì?
+## 2. What Data Does the `modulith` Endpoint Provide?
 
-Spring Modulith cung cấp Actuator endpoint có ID `modulith`. Khi endpoint được kích hoạt và expose qua HTTP, đường dẫn mặc định là:
+Spring Modulith provides an Actuator endpoint with ID `modulith`. When the endpoint is enabled and exposed over HTTP, the default path is:
 
 ```http
 GET /actuator/modulith
 ```
 
-Endpoint mô tả application module được phát hiện và dependency giữa chúng. Ví dụ phản hồi rút gọn:
+The endpoint describes detected application modules and dependencies between them. Condensed example response:
 
 ```json
 {
@@ -47,50 +47,50 @@ Endpoint mô tả application module được phát hiện và dependency giữa
 }
 ```
 
-Thông tin này có thể tiết lộ:
+This information can reveal:
 
-- Tên kỹ thuật và tên hiển thị của application module.
-- Package gốc và cách tổ chức mã nguồn.
-- Module nào phụ thuộc module nào.
-- Loại dependency, ví dụ `USES_COMPONENT` hoặc `EVENT_LISTENER`.
-- Những module lồng nhau nếu ứng dụng có nested modules.
+- Technical names and display names of application modules.
+- Base packages and source code organization.
+- Which modules depend on which modules.
+- Dependency types, such as `USES_COMPONENT` or `EVENT_LISTENER`.
+- Child modules if the application uses nested modules.
 
-Đây không phải endpoint quản trị có thao tác thay đổi dữ liệu, nhưng vẫn là **thông tin kiến trúc nội bộ**. Không nên coi dữ liệu chỉ đọc là dữ liệu công khai. Quyền xem module graph nên được cấp cho người và hệ thống thực sự cần dùng nó.
+This is not an administrative endpoint with data-mutating operations, yet it remains **internal architectural information**. Do not treat read-only data as public data. Permission to view the module graph should be granted only to people and systems that genuinely need it.
 
-## 3. Ba lớp kiểm soát cần phân biệt
+## 3. Three Control Layers to Distinguish
 
-Một endpoint Actuator chỉ truy cập được khi endpoint tồn tại/được cho phép, được expose qua giao thức đang gọi và request vượt qua lớp bảo mật HTTP.
+An Actuator endpoint is accessible only when the endpoint exists/is permitted, is exposed over the invoked protocol, and the request passes the HTTP security layer.
 
-| Lớp | Cấu hình hoặc cơ chế | Câu hỏi |
+| Layer | Configuration or Mechanism | Question |
 | --- | --- | --- |
-| **Endpoint access** | `management.endpoint.<id>.access` và `management.endpoints.access.*` | Endpoint có được phép hoạt động và cho phép loại thao tác nào? |
-| **Exposure** | `management.endpoints.web.exposure.include/exclude` | Endpoint có được công bố qua HTTP không? |
-| **Authentication/authorization** | Spring Security, `SecurityFilterChain`, role/authority | Ai đang gọi và người đó có quyền truy cập không? |
+| **Endpoint access** | `management.endpoint.<id>.access` and `management.endpoints.access.*` | Is the endpoint permitted to operate and which operation types are allowed? |
+| **Exposure** | `management.endpoints.web.exposure.include/exclude` | Is the endpoint published over HTTP? |
+| **Authentication/authorization** | Spring Security, `SecurityFilterChain`, role/authority | Who is calling and are they authorized to access it? |
 
 ```mermaid
 flowchart TD
-    A["Request GET /actuator/modulith"] --> B{"Endpoint có sẵn và read access được phép?"}
-    B -- "Không" --> X["Endpoint không khả dụng"]
-    B -- "Có" --> C{"Được expose qua HTTP?"}
-    C -- "Không" --> Y["Không có HTTP mapping"]
-    C -- "Có" --> D{"Đã xác thực?"}
-    D -- "Không" --> U["401 Unauthorized"]
-    D -- "Có" --> E{"Có role được cấp?"}
-    E -- "Không" --> F["403 Forbidden"]
-    E -- "Có" --> G["200 OK + module graph"]
+    A["Request GET /actuator/modulith"] --> B{"Endpoint available and read access permitted?"}
+    B -- "No" --> X["Endpoint unavailable"]
+    B -- "Yes" --> C{"Exposed over HTTP?"}
+    C -- "No" --> Y["No HTTP mapping"]
+    C -- "Yes" --> D{"Authenticated?"}
+    D -- "No" --> U["401 Unauthorized"]
+    D -- "Yes" --> E{"Has granted role?"}
+    E -- "No" --> F["403 Forbidden"]
+    E -- "Yes" --> G["200 OK + module graph"]
 ```
 
-Ba lớp này độc lập:
+These three layers are independent:
 
-- Thêm `modulith` vào `exposure.include` không tự cấp quyền cho người dùng.
-- Có role trong Spring Security không thể làm endpoint xuất hiện nếu endpoint chưa được expose.
-- `access: read-only` giới hạn thao tác của endpoint; nó **không xác thực người gọi** và không thay thế role authorization.
+- Adding `modulith` to `exposure.include` does not automatically grant access to users.
+- Having a role in Spring Security cannot make the endpoint appear if it has not been exposed.
+- `access: read-only` restricts endpoint operations; it **does not authenticate callers** and does not replace role authorization.
 
-## 4. Chuẩn bị dependency cho Modulith Actuator
+## 4. Preparing Dependencies for Modulith Actuator
 
-Có hai cách phổ biến để đưa endpoint Modulith vào ứng dụng:
+There are two common ways to bring the Modulith endpoint into an application:
 
-**Cách 1 — chỉ cần endpoint module graph:**
+**Option 1 — module graph endpoint only:**
 
 ```groovy
 dependencies {
@@ -99,7 +99,7 @@ dependencies {
 }
 ```
 
-**Cách 2 — cần cả module Actuator và observability:**
+**Option 2 — both module Actuator and observability:**
 
 ```groovy
 dependencies {
@@ -107,9 +107,9 @@ dependencies {
 }
 ```
 
-Insight starter bao gồm hỗ trợ Actuator và observability của Spring Modulith. Nếu chỉ dùng endpoint module graph, bộ dependency Actuator cùng `spring-modulith-actuator` là đủ. Phiên bản Spring Modulith cần tương thích với Spring Boot; nên dùng BOM của dự án thay vì ghim từng dependency khác dòng.
+The Insight starter includes Spring Modulith's Actuator and observability support. If you only use the module graph endpoint, Actuator combined with `spring-modulith-actuator` is sufficient. The Spring Modulith version must match Spring Boot; use your project's BOM rather than pinning artifacts from different lines.
 
-Spring Security cho cấu hình phân quyền HTTP:
+Spring Security for HTTP authorization configuration:
 
 ```groovy
 dependencies {
@@ -117,11 +117,11 @@ dependencies {
 }
 ```
 
-Ví dụ bên dưới dùng Spring Boot 3.5+/4.x và Spring Security hiện đại. Với Boot 4, package của một số API Actuator Security đã chuyển; xem ghi chú phiên bản ở phần cấu hình Java.
+The examples below target Spring Boot 3.5+/4.x and modern Spring Security. On Boot 4, packages for some Actuator Security APIs moved; see the version notes in the Java configuration section.
 
-## 5. Chỉ expose endpoint modulith qua HTTP
+## 5. Exposing Only the `modulith` Endpoint over HTTP
 
-Trong `application.yml`:
+In `application.yml`:
 
 ```yaml
 management:
@@ -131,13 +131,13 @@ management:
         include: "health,modulith"
 ```
 
-Kết quả:
+Result:
 
-- `/actuator/health` được expose để kiểm tra tình trạng ứng dụng.
-- `/actuator/modulith` được expose để đọc module graph.
-- Các endpoint khác như `beans`, `env`, `configprops`, `heapdump` không được expose qua HTTP bởi cấu hình này.
+- `/actuator/health` is exposed for checking application health.
+- `/actuator/modulith` is exposed for reading the module graph.
+- Other endpoints such as `beans`, `env`, `configprops`, and `heapdump` are not exposed over HTTP by this configuration.
 
-Đây là allowlist, dễ review hơn việc mở toàn bộ bằng:
+This is an allowlist, which is easier to review than opening everything with:
 
 ```yaml
 management:
@@ -147,11 +147,11 @@ management:
         include: "*"
 ```
 
-Không dùng `include: "*"` trong môi trường production nếu không có yêu cầu cụ thể và chính sách bảo vệ tương ứng. Một số endpoint có thể tiết lộ environment, bean registry, cấu hình hoặc thông tin runtime nhạy cảm.
+Do not use `include: "*"` in production without a specific requirement and matching safeguards. Several endpoints can reveal environment variables, the bean registry, configuration, or sensitive runtime details.
 
-### 5.1. Exposure qua HTTP khác với exposure qua JMX
+### 5.1. HTTP Exposure Differs from JMX Exposure
 
-`management.endpoints.web.exposure.*` chỉ kiểm soát HTTP. Nếu ứng dụng cũng dùng JMX, cần xem riêng:
+`management.endpoints.web.exposure.*` controls HTTP only. If the application also uses JMX, review it separately:
 
 ```yaml
 management:
@@ -161,11 +161,11 @@ management:
         include: "health"
 ```
 
-Không giả định endpoint không có trên HTTP thì cũng không có trên JMX. Hãy cấu hình allowlist riêng cho từng giao thức mà hệ thống thực sự sử dụng.
+Do not assume an endpoint absent from HTTP is also absent from JMX. Configure a separate allowlist for each protocol the system actually uses.
 
-## 6. Giới hạn endpoint ở chế độ chỉ đọc
+## 6. Restricting the Endpoint to Read-Only Mode
 
-Với các dòng Spring Boot hỗ trợ endpoint access properties (ví dụ Spring Boot 3.5 và 4.x), có thể giới hạn endpoint Modulith:
+On Spring Boot lines that support endpoint access properties (such as Spring Boot 3.5 and 4.x), you can restrict the Modulith endpoint:
 
 ```yaml
 management:
@@ -182,40 +182,40 @@ management:
       access: read-only
 ```
 
-Giải thích:
+Explanation:
 
-- `management.endpoints.access.default: none` đặt chính sách mặc định là không cho endpoint access.
-- `management.endpoint.health.access: read-only` bật thao tác đọc health.
-- `management.endpoint.modulith.access: read-only` bật thao tác đọc module graph.
-- `exposure.include` vẫn cần liệt kê endpoint muốn công bố qua HTTP.
+- `management.endpoints.access.default: none` sets the default policy to deny endpoint access.
+- `management.endpoint.health.access: read-only` enables read operations for `health`.
+- `management.endpoint.modulith.access: read-only` enables read operations for the module graph.
+- `exposure.include` is still required to list endpoints published over HTTP.
 
-Khi endpoint không được phép access, Spring Boot có thể loại endpoint đó khỏi application context. Điều này khác với chỉ ẩn URL khỏi HTTP: endpoint không khả dụng cho các giao thức liên quan.
+When an endpoint has no permitted access, Spring Boot can exclude that endpoint from the application context. This differs from merely hiding the URL from HTTP: the endpoint is unavailable across relevant protocols.
 
-**Endpoint Modulith chủ yếu cung cấp thao tác đọc.** Đặt `read-only` thể hiện rõ ý định cấu hình và giúp chính sách tổng thể an toàn hơn nếu endpoint được mở rộng trong tương lai.
+**The Modulith endpoint primarily provides read operations.** Setting `read-only` expresses configuration intent clearly and keeps the overall policy safer if the endpoint expands in the future.
 
-### 6.1. Phiên bản Spring Boot cũ hơn
+### 6.1. Older Spring Boot Versions
 
-Các thuộc tính `management.endpoints.access.default` và `management.endpoint.<id>.access` không có ở mọi dòng Spring Boot cũ. Nếu dự án dùng phiên bản chưa hỗ trợ chúng:
+The `management.endpoints.access.default` and `management.endpoint.<id>.access` properties do not exist in all older Spring Boot lines. If your project uses a version that does not support them:
 
-- Vẫn dùng `management.endpoints.web.exposure.include` để allowlist endpoint.
-- Dùng Spring Security để xác thực và phân quyền request.
-- Không copy thuộc tính access mới vào cấu hình cũ rồi nghĩ rằng nó đã có hiệu lực; kiểm tra tài liệu đúng phiên bản.
+- Still use `management.endpoints.web.exposure.include` to allowlist endpoints.
+- Use Spring Security to authenticate and authorize requests.
+- Do not copy newer access properties into an older config assuming they take effect; check the documentation for your exact version.
 
-Spring Security vẫn là lớp cần thiết để giới hạn người dùng. Endpoint access properties không thay thế authentication/authorization.
+Spring Security remains essential for restricting users. Endpoint access properties do not replace authentication/authorization.
 
-## 7. Cấp role riêng cho endpoint modulith bằng Spring Security
+## 7. Granting a Dedicated Role for the `modulith` Endpoint with Spring Security
 
-Giả sử tổ chức có role:
+Suppose an organization has these roles:
 
-- `ARCHITECTURE_VIEWER`: được đọc module graph.
-- `ACTUATOR_ADMIN`: được truy cập các endpoint quản trị khác theo chính sách.
-- Người dùng nghiệp vụ thông thường: không có quyền đọc module graph.
+- `ARCHITECTURE_VIEWER`: allowed to read the module graph.
+- `ACTUATOR_ADMIN`: allowed to access other management endpoints per policy.
+- Ordinary business users: no permission to read the module graph.
 
-Ta có thể dùng `EndpointRequest.to("modulith")` để match endpoint theo ID thay vì hard-code đường dẫn `/actuator/modulith`. Matcher này cũng xử lý các subpath của endpoint nếu có.
+You can use `EndpointRequest.to("modulith")` to match the endpoint by ID rather than hard-coding `/actuator/modulith`. This matcher also handles endpoint subpaths if any exist.
 
-### 7.1. SecurityFilterChain cho Actuator
+### 7.1. SecurityFilterChain for Actuator
 
-Ví dụ cho **Spring Boot 3.x**:
+Example for **Spring Boot 3.x**:
 
 ```java
 package com.example.shop.config;
@@ -249,29 +249,29 @@ class ActuatorSecurityConfiguration {
 }
 ```
 
-Với Spring Boot 4.x, import matcher Actuator Security được chuyển sang package:
+With Spring Boot 4.x, the Actuator Security matcher import moved to:
 
 ```java
 import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 ```
 
-Các rule authorization giữ nguyên ý tưởng. Luôn dùng import đúng với dòng Boot đang chạy.
+Authorization rules follow the same pattern. Always use the import matching your running Boot line.
 
-Giải thích:
+Explanation:
 
-1. `securityMatcher(EndpointRequest.toAnyEndpoint())` giới hạn chain đầu tiên cho request Actuator.
-2. `health` được phép đọc công khai nếu chính sách health check cho phép.
-3. Chỉ người có role `ARCHITECTURE_VIEWER` mới đọc được endpoint `modulith`.
-4. Các Actuator endpoint khác yêu cầu role `ACTUATOR_ADMIN`.
-5. HTTP Basic ở ví dụ là cách đơn giản để minh họa. Production nên dùng cơ chế identity/SSO/token phù hợp của tổ chức.
+1. `securityMatcher(EndpointRequest.toAnyEndpoint())` scopes the first chain to Actuator requests.
+2. `health` is permitted publicly if health-check policy allows.
+3. Only callers with the `ARCHITECTURE_VIEWER` role can read the `modulith` endpoint.
+4. Other Actuator endpoints require the `ACTUATOR_ADMIN` role.
+5. HTTP Basic in this example is a simple way to illustrate the setup. Production should use your organization's identity/SSO/token mechanism.
 
-`hasRole("ARCHITECTURE_VIEWER")` mặc định kiểm tra authority `ROLE_ARCHITECTURE_VIEWER`. Nếu hệ thống cấp authority không có prefix `ROLE_`, dùng `hasAuthority(...)` với đúng chuỗi authority.
+`hasRole("ARCHITECTURE_VIEWER")` checks for the `ROLE_ARCHITECTURE_VIEWER` authority by default. If your system issues authorities without the `ROLE_` prefix, use `hasAuthority(...)` with the exact authority string.
 
-### 7.2. Bảo vệ cả request nghiệp vụ
+### 7.2. Protecting Business Requests Too
 
-Một điểm rất quan trọng: khi ứng dụng khai báo một bean `SecurityFilterChain` tùy chỉnh, Spring Boot Security auto-configuration **nhường quyền kiểm soát cấu hình bảo mật HTTP**. Nếu chỉ khai báo chain dành cho Actuator, hãy bảo đảm request API nghiệp vụ cũng có chain bảo vệ riêng.
+A critical point: when an application declares a custom `SecurityFilterChain` bean, Spring Boot Security auto-configuration **yields control of HTTP security configuration**. If you only declare the Actuator chain, make sure business API requests also have their own security chain.
 
-Ví dụ chain thứ hai:
+Example second chain:
 
 ```java
 package com.example.shop.config;
@@ -300,90 +300,90 @@ class ApplicationSecurityConfiguration {
 }
 ```
 
-Đây là ví dụ tối thiểu để thể hiện nguyên tắc. Nếu ứng dụng dùng OAuth2 Resource Server, form login, CSRF, CORS hoặc nhiều nhóm URL, hãy giữ đầy đủ chính sách hiện có và sắp xếp chain theo matcher/priority phù hợp. Không thay thế cấu hình bảo mật nghiệp vụ của dự án bằng hai đoạn code mẫu này mà chưa review.
+This is a minimal example to demonstrate the principle. If the application uses OAuth2 Resource Server, form login, CSRF, CORS, or multiple URL groups, preserve all existing policies and order chains with appropriate matchers and priorities. Do not replace your project's business security configuration with these two snippets without review.
 
-### 7.3. Nguồn cấp role
+### 7.3. Role Sources
 
-Đoạn cấu hình trên giả định ứng dụng đã có authentication provider, user store hoặc identity provider trả về role/authority phù hợp. Ví dụ trong môi trường test có thể tạo user với role `ARCHITECTURE_VIEWER`, nhưng không nhúng mật khẩu production vào source code.
+The configuration above assumes the application already has an authentication provider, user store, or identity provider returning the appropriate roles/authorities. For instance, in a test environment you can create a user with the `ARCHITECTURE_VIEWER` role, but never embed production passwords in source code.
 
-Có thể cấp quyền qua:
+Roles can be granted via:
 
-- Identity provider/SSO ánh xạ nhóm kiến trúc thành role `ARCHITECTURE_VIEWER`.
-- LDAP/AD hoặc user store tập trung.
-- OAuth2/JWT converter ánh xạ claim thành Spring Security authority.
-- UserDetailsService trong integration test.
+- An identity provider/SSO mapping an architecture group to the `ARCHITECTURE_VIEWER` role.
+- LDAP/AD or a centralized user store.
+- An OAuth2/JWT converter mapping claims to Spring Security authorities.
+- `UserDetailsService` in integration tests.
 
-Không chỉ dựa vào tên user hoặc header tự gửi từ client để cấp role. Role phải đến từ nguồn xác thực tin cậy.
+Never grant roles solely from a username or a client-supplied header. Roles must come from a trusted authentication source.
 
-## 8. Phân biệt 401, 403 và 404
+## 8. Distinguishing 401, 403, and 404
 
-Khi kiểm tra endpoint, status code giúp xác định request dừng ở lớp nào:
+When testing the endpoint, the status code identifies which layer stopped the request:
 
-| HTTP status | Ý nghĩa thường gặp | Ví dụ |
+| HTTP status | Common Meaning | Example |
 | --- | --- | --- |
-| `200 OK` | Endpoint khả dụng và caller được phép đọc | User có role `ARCHITECTURE_VIEWER` |
-| `401 Unauthorized` | Chưa xác thực hoặc thông tin xác thực không hợp lệ | Request thiếu Basic/Bearer token |
-| `403 Forbidden` | Đã xác thực nhưng không đủ quyền | User chỉ có role `USER` |
-| `404 Not Found` | Endpoint/path không khả dụng hoặc không được expose | Thiếu dependency, sai base path hoặc endpoint bị loại khỏi context |
+| `200 OK` | Endpoint available and caller authorized to read | User has role `ARCHITECTURE_VIEWER` |
+| `401 Unauthorized` | Unauthenticated or invalid credentials | Request missing Basic/Bearer token |
+| `403 Forbidden` | Authenticated but insufficient permissions | User only has role `USER` |
+| `404 Not Found` | Endpoint/path unavailable or not exposed | Missing dependency, wrong base path, or endpoint excluded from context |
 
-Không kết luận mọi `404` đều là thiếu dependency. Kiểm tra theo thứ tự:
+Do not assume every `404` means a missing dependency. Check in order:
 
-1. `spring-modulith-actuator` hoặc Insight starter đã có trên runtime classpath chưa?
-2. Endpoint có được phép access trong cấu hình không?
-3. Endpoint có nằm trong `management.endpoints.web.exposure.include` không?
-4. Base path có còn là `/actuator` không, hay đã đổi bằng `management.endpoints.web.base-path`?
-5. Management server có dùng port riêng không?
-6. Request có đi tới đúng instance/environment không?
+1. Is `spring-modulith-actuator` or the Insight starter on the runtime classpath?
+2. Is endpoint access permitted in configuration?
+3. Is the endpoint listed in `management.endpoints.web.exposure.include`?
+4. Is the base path still `/actuator`, or was it changed via `management.endpoints.web.base-path`?
+5. Is the management server running on a separate port?
+6. Did the request reach the right instance/environment?
 
-Tương tự, `403` có thể đến từ Spring Security role, CSRF, gateway hoặc policy mạng; xem response/log trước khi sửa cấu hình endpoint.
+Similarly, `403` can come from Spring Security roles, CSRF, a gateway, or a network policy; check response bodies and logs before changing endpoint configuration.
 
-## 9. Kiểm thử phân quyền
+## 9. Testing Authorization
 
-Giả sử ứng dụng chạy tại `localhost:8080` và dùng HTTP Basic trong môi trường test. Thực hiện các trường hợp:
+Suppose the application runs at `localhost:8080` and uses HTTP Basic in a test environment. Exercise these cases:
 
-### 9.1. Không gửi thông tin xác thực
+### 9.1. Sending No Credentials
 
 ```powershell
 curl.exe -i http://localhost:8080/actuator/modulith
 ```
 
-Kết quả mong đợi: `401 Unauthorized` nếu Actuator security chain yêu cầu authentication.
+Expected result: `401 Unauthorized` if the Actuator security chain requires authentication.
 
-### 9.2. User có role kiến trúc
+### 9.2. User with the Architecture Role
 
 ```powershell
 curl.exe -i -u architecture-viewer:TEST_PASSWORD http://localhost:8080/actuator/modulith
 ```
 
-Kết quả mong đợi: `200 OK` và JSON module graph. `TEST_PASSWORD` là placeholder của user test; không dùng mật khẩu thật trong shell history hoặc tài liệu chia sẻ.
+Expected result: `200 OK` and the module graph JSON. `TEST_PASSWORD` is a placeholder for a test user; do not use real passwords in shell history or shared documentation.
 
-### 9.3. User đã xác thực nhưng thiếu role
+### 9.3. Authenticated User Missing the Role
 
 ```powershell
 curl.exe -i -u ordinary-user:TEST_PASSWORD http://localhost:8080/actuator/modulith
 ```
 
-Kết quả mong đợi: `403 Forbidden` nếu user không có role `ARCHITECTURE_VIEWER`.
+Expected result: `403 Forbidden` if the user lacks the `ARCHITECTURE_VIEWER` role.
 
-### 9.4. Health vẫn truy cập được theo chính sách
+### 9.4. Health Remains Accessible per Policy
 
 ```powershell
 curl.exe -i http://localhost:8080/actuator/health
 ```
 
-Kết quả mong đợi: `200 OK` nếu health được expose và cho phép truy cập công khai.
+Expected result: `200 OK` if `health` is exposed and allowed for public access.
 
-### 9.5. Endpoint khác không bị mở ngoài ý muốn
+### 9.5. Other Endpoints Are Not Unintentionally Opened
 
 ```powershell
 curl.exe -i -u architecture-viewer:TEST_PASSWORD http://localhost:8080/actuator/beans
 ```
 
-Nếu `beans` không nằm trong exposure allowlist, request không thể đọc bean registry dù user có role xem Modulith. Đây là hành vi mong muốn khi chính sách chỉ công bố `health` và `modulith`.
+If `beans` is not in the exposure allowlist, the request cannot read the bean registry even if the user holds the Modulith viewer role. This is the desired behavior when policy publishes only `health` and `modulith`.
 
-## 10. Tách management port và giới hạn mạng
+## 10. Separating the Management Port and Restricting the Network
 
-Ngoài Spring Security, có thể đặt Actuator trên cổng quản trị riêng:
+In addition to Spring Security, you can place Actuator on a separate management port:
 
 ```yaml
 server:
@@ -398,15 +398,15 @@ management:
         include: "health,modulith"
 ```
 
-Khi đó endpoint mặc định là:
+Then the default endpoint URL is:
 
 ```text
 http://localhost:9091/actuator/modulith
 ```
 
-Port riêng giúp cấu hình firewall, network policy hoặc ingress riêng cho lưu lượng quản trị. Nhưng **port riêng không tự tạo authentication** và không bảo đảm chỉ người nội bộ truy cập được. Cần giới hạn đường mạng, security group, Kubernetes NetworkPolicy hoặc reverse proxy theo kiến trúc triển khai.
+A separate port helps configure firewalls, network policies, or dedicated ingress for management traffic. However, **a separate port does not create authentication** and does not guarantee internal-only access. You must restrict network paths, security groups, Kubernetes NetworkPolicy, or reverse proxies according to your deployment architecture.
 
-Nếu ứng dụng chạy trên cùng host và management endpoint chỉ cần truy cập cục bộ, có thể cân nhắc bind management server vào loopback:
+If the application runs on a single host and management endpoints only need local access, consider binding the management server to loopback:
 
 ```yaml
 management:
@@ -415,56 +415,56 @@ management:
     port: 9091
 ```
 
-Chỉ dùng địa chỉ loopback khi probe/monitoring thực sự chạy cùng network namespace/host phù hợp. Nếu Prometheus hoặc hệ thống giám sát ở pod/host khác, binding loopback có thể khiến chúng không scrape được.
+Use a loopback address only when probes/monitoring actually run in the same network namespace/host. If Prometheus or a monitoring system runs in another pod or host, binding to loopback can prevent scraping.
 
-## 11. Những lỗi cấu hình thường gặp
+## 11. Common Configuration Mistakes
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| `/actuator/modulith` trả 404 | Thiếu actuator/module dependency, chưa expose, sai base path hoặc endpoint bị access=none | Kiểm tra runtime dependency, access và exposure |
-| Có dependency nhưng `/actuator` không quảng bá modulith | Endpoint chưa available hoặc không expose trên HTTP | Kiểm tra `/actuator`, allowlist và access property |
-| User architecture viewer nhận 403 | Role không đúng authority hoặc matcher/chain khác đang áp dụng | Kiểm tra `ROLE_ARCHITECTURE_VIEWER`, chain order và request matcher |
-| User không đăng nhập nhận 403 thay vì 401 | Gateway/security entry point tùy chỉnh hoặc CSRF/policy khác | Kiểm tra lớp phát response và log bảo mật |
-| Sau khi thêm SecurityFilterChain, API nghiệp vụ bị mở | Boot security auto-configuration đã back off, chưa có application chain | Thêm/khôi phục chain bảo vệ API |
-| Health check bị yêu cầu đăng nhập | Matcher health không được permit hoặc endpoint chain không khớp | Kiểm tra `EndpointRequest.to("health")` |
-| Endpoint chỉ hoạt động trên cổng ứng dụng, không có cổng quản trị | Chưa cấu hình `management.server.port` hoặc môi trường không bind được | Kiểm tra port, address, firewall và context |
-| Role viewer đọc được `/actuator/beans` | Exposure hoặc matcher quá rộng, rule fallback chưa đúng | Thu hẹp allowlist và phân quyền endpoint theo ID |
-| JMX vẫn thấy endpoint dù HTTP đã ẩn | Chỉ cấu hình web exposure | Cấu hình riêng JMX exposure |
+| `/actuator/modulith` returns 404 | Missing actuator/module dependency, not exposed, wrong base path, or endpoint has `access=none` | Check runtime dependencies, access, and exposure |
+| Dependency present but `/actuator` does not advertise `modulith` | Endpoint unavailable or not exposed over HTTP | Check `/actuator`, allowlist, and access properties |
+| Architecture viewer user gets 403 | Wrong authority or another matcher/chain applies | Check `ROLE_ARCHITECTURE_VIEWER`, chain order, and request matchers |
+| Unauthenticated user gets 403 instead of 401 | Gateway/custom security entry point or CSRF/other policy | Check which layer emitted the response and security logs |
+| After adding `SecurityFilterChain`, business APIs become open | Boot security auto-configuration backed off, missing application chain | Add/restore the API-protecting chain |
+| Health check prompts for login | `health` matcher not permitted or endpoint chain mismatch | Check `EndpointRequest.to("health")` |
+| Endpoint only works on application port, not management port | `management.server.port` not configured or environment failed to bind | Check port, address, firewall, and context |
+| Viewer role can read `/actuator/beans` | Exposure or matcher too broad, incorrect fallback rule | Narrow allowlist and authorize endpoints by ID |
+| JMX still shows endpoint even though HTTP hides it | Only web exposure was configured | Configure JMX exposure separately |
 
-### Quy trình điều tra
+### Troubleshooting Flow
 
 ```mermaid
 flowchart TD
-    A["Không truy cập được /actuator/modulith"] --> B{"Endpoint có trong runtime?"}
-    B -- "Không" --> C["Thêm spring-modulith-actuator hoặc Insight"]
-    B -- "Có" --> D{"HTTP exposure có cho phép?"}
-    D -- "Không" --> E["Sửa web exposure allowlist"]
-    D -- "Có" --> F{"Endpoint access có cho phép read?"}
-    F -- "Không" --> G["Đặt access read-only theo phiên bản"]
-    F -- "Có" --> H{"Spring Security cho phép role?"}
-    H -- "Không" --> I["Sửa Authentication/Authorization"]
-    H -- "Có" --> J["Kiểm tra base path, port, gateway và network"]
+    A["Cannot access /actuator/modulith"] --> B{"Endpoint present at runtime?"}
+    B -- "No" --> C["Add spring-modulith-actuator or Insight"]
+    B -- "Yes" --> D{"Allowed by HTTP exposure?"}
+    D -- "No" --> E["Fix web exposure allowlist"]
+    D -- "Yes" --> F{"Endpoint access permits read?"}
+    F -- "No" --> G["Set access read-only per version"]
+    F -- "Yes" --> H{"Spring Security permits role?"}
+    H -- "No" --> I["Fix Authentication/Authorization"]
+    H -- "Yes" --> J["Check base path, port, gateway, and network"]
 ```
 
-## 12. Checklist vận hành
+## 12. Operations Checklist
 
-- [ ] Xác nhận endpoint Modulith có dependency runtime phù hợp.
-- [ ] Chỉ expose `health` và `modulith` qua HTTP nếu đó là nhu cầu thực tế.
-- [ ] Dùng `management.endpoint.modulith.access: read-only` khi phiên bản hỗ trợ.
-- [ ] Hiểu endpoint access, exposure và Spring Security là ba lớp riêng.
-- [ ] Dùng role chuyên biệt như `ARCHITECTURE_VIEWER` để đọc module graph.
-- [ ] Dùng `EndpointRequest.to("modulith")` thay vì hard-code URL nếu cấu hình Spring Security hỗ trợ.
-- [ ] Giữ một chain bảo vệ API nghiệp vụ khi tự khai báo Actuator SecurityFilterChain.
-- [ ] Kiểm thử user không xác thực, viewer, user thường và health probe.
-- [ ] Kiểm tra endpoint không mong muốn như `beans`/`env` không bị expose.
-- [ ] Giới hạn cổng quản trị bằng network policy/firewall; không coi port riêng là authentication.
-- [ ] Cấu hình JMX exposure riêng nếu ứng dụng sử dụng JMX.
-- [ ] Theo dõi log bảo mật và rà soát role/permission theo thay đổi nhân sự.
+- [ ] Confirmed the Modulith endpoint has the appropriate runtime dependency.
+- [ ] Exposed only `health` and `modulith` over HTTP if that matches actual needs.
+- [ ] Used `management.endpoint.modulith.access: read-only` when supported by the version.
+- [ ] Understood that endpoint access, exposure, and Spring Security are three separate layers.
+- [ ] Used a dedicated role such as `ARCHITECTURE_VIEWER` for reading the module graph.
+- [ ] Used `EndpointRequest.to("modulith")` instead of hard-coding URLs when supported by Spring Security config.
+- [ ] Kept a filter chain protecting business APIs when declaring a custom Actuator `SecurityFilterChain`.
+- [ ] Tested unauthenticated users, viewers, ordinary users, and health probes.
+- [ ] Verified unintended endpoints such as `beans`/`env` are not exposed.
+- [ ] Restricted the management port via network policy/firewall; did not treat a separate port as authentication.
+- [ ] Configured JMX exposure separately if the application uses JMX.
+- [ ] Monitored security logs and reviewed roles/permissions as team membership changes.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): dependency Insight/Actuator và cấu trúc JSON của endpoint `modulith`.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint access, exposure, security và `EndpointRequest`.
-- [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html): endpoint access properties và security configuration trong Boot 3.5.
-- [Spring Security — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): phân quyền HTTP request bằng role/authority và request matcher.
-- [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `management.endpoints.*` và `management.endpoint.*`.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight/Actuator dependencies and JSON structure of the `modulith` endpoint.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint access, exposure, security, and `EndpointRequest`.
+- [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html): endpoint access properties and security configuration in Boot 3.5.
+- [Spring Security — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): authorizing HTTP requests with roles/authorities and request matchers.
+- [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `management.endpoints.*` and `management.endpoint.*`.

@@ -1,100 +1,100 @@
-# Số chiều giống nhau chưa đủ để bảo đảm cùng không gian biểu diễn
+# Same Dimensions Are Not Enough to Guarantee the Same Representation Space
 
-Hai mô hình embedding có thể cùng tạo vector 768 chiều nhưng các vector của chúng vẫn không thể thay thế cho nhau trong cùng một phép tìm kiếm. Số chiều chỉ cho biết độ dài của vector. Nó không nói lên mỗi tọa độ biểu diễn điều gì, quan hệ hình học giữa các vector được học ra sao hoặc mô hình đã được huấn luyện để so sánh loại văn bản nào.
+Two embedding models can both produce 768-dimensional vectors, yet their vectors still cannot be interchanged within the same search operation. Dimension count only tells you the length of a vector. It says nothing about what each coordinate represents, how geometric relationships between vectors were learned, or what kinds of text the model was trained to compare.
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG) bằng Spring AI, điều này ảnh hưởng trực tiếp đến việc nạp tài liệu và truy vấn. Nếu chunk tài liệu được mã hóa bằng một mô hình nhưng câu hỏi được mã hóa bằng một mô hình khác, `VectorStore` vẫn có thể nhận hai vector cùng kích thước và thực hiện phép tính cosine hoặc distance. Kết quả số học đó không có ý nghĩa ngữ nghĩa đáng tin cậy nếu hai mô hình không chia sẻ một không gian biểu diễn tương thích.
+In a Retrieval-Augmented Generation (RAG) application with Spring AI, this directly affects document ingestion and querying. If document chunks are encoded with one model while questions are encoded with another, `VectorStore` may still accept two vectors of the same size and compute cosine or distance metrics. Those numeric results carry no reliable semantic meaning if the two models do not share a compatible representation space.
 
-Vì vậy, khi thiết kế pipeline, cần quản lý **hợp đồng embedding** gồm danh tính mô hình, phiên bản, cách tiền xử lý, chế độ mã hóa cho tài liệu và truy vấn, số chiều cùng cấu hình vector. Chỉ kiểm tra kích thước vector là chưa đủ.
+Therefore, when designing a pipeline, you must manage an **embedding contract** covering model identity, version, preprocessing, encoding modes for documents and queries, dimensions, and vector configuration. Checking vector size alone is not enough.
 
-## Số chiều cho biết điều gì?
+## What Does Dimension Tell You?
 
-Embedding biểu diễn một đoạn văn bản bằng một vector số thực. Nếu mô hình tạo vector có 768 phần tử, ta nói embedding có số chiều 768. Vector đó là một điểm trong không gian toán học \(\mathbb{R}^{768}\).
+An embedding represents a text passage as a vector of real numbers. If a model produces a vector with 768 elements, we say the embedding has 768 dimensions. That vector is a point in the mathematical space \(\mathbb{R}^{768}\).
 
-Số chiều xác định cấu trúc của vector:
+Dimensions determine the structural shape of a vector:
 
-- Hai vector 768 chiều có thể được lưu trong cùng một cột vector có kích thước 768.
-- Các phép tính như dot product, cosine similarity hoặc Euclidean distance có thể được thực hiện về mặt toán học.
-- Vector database có thể kiểm tra rằng dữ liệu đầu vào có đúng số phần tử theo schema.
+- Two 768-dimensional vectors can be stored in the same vector column of size 768.
+- Calculations such as dot product, cosine similarity, or Euclidean distance can be carried out mathematically.
+- A vector database can validate that input data has the exact number of elements expected by the schema.
 
-Những điều trên chỉ chứng minh vector có hình dạng phù hợp với phép tính. Chúng không chứng minh hai vector được tạo từ hai mô hình khác nhau có thể so sánh về ý nghĩa.
+These checks only prove that a vector has a valid shape for computation. They do not prove that two vectors generated from different models can be compared meaningfully.
 
-Ví dụ, mô hình A và mô hình B đều tạo vector 768 chiều. Mô hình A có thể học cách đặt các câu hỏi hỗ trợ khách hàng gần với các đoạn trả lời tương ứng. Mô hình B có thể học không gian khác để phân biệt chủ đề của bài báo. Cùng một tọa độ thứ 120 trong hai mô hình không có nghĩa là cùng một đặc trưng. Hướng và khoảng cách được học trong từng không gian cũng có thể khác nhau.
+For instance, model A and model B both produce 768-dimensional vectors. Model A might have learned to place customer support questions close to corresponding answer passages. Model B might have learned a different space to distinguish news article topics. The 120th coordinate in both models does not mean the same feature. Directions and distances learned in each space can also differ.
 
-Có thể hình dung hai bản đồ cùng dùng lưới 768 tọa độ nhưng được vẽ theo hai hệ quy chiếu độc lập. Việc một địa điểm có tọa độ (x, y) trong bản đồ thứ nhất không có nghĩa tọa độ tương tự trong bản đồ thứ hai chỉ cùng địa điểm. Embedding cũng vậy: cùng số chiều không tạo ra một hệ quy chiếu ngữ nghĩa chung.
+Imagine two maps that both use a 768-coordinate grid but are drawn in two independent reference systems. A location having coordinates (x, y) on the first map does not mean similar coordinates on the second map point to the same place. The same applies to embeddings: equal dimensionality does not create a shared semantic coordinate system.
 
-## Không gian biểu diễn được hình thành như thế nào?
+## How Is a Representation Space Formed?
 
-Mô hình embedding học cách ánh xạ văn bản thành vector thông qua kiến trúc, dữ liệu và mục tiêu huấn luyện. Các yếu tố này cùng quyết định hình học của không gian:
+An embedding model learns to map text into vectors through its architecture, data, and training objective. Together, these factors determine the geometry of the space:
 
-| Yếu tố | Ảnh hưởng đến embedding |
+| Factor | Impact on Embedding |
 |---|---|
-| Kiến trúc và trọng số mô hình | Quyết định cách biến token thành biểu diễn và cách tổng hợp thành vector cuối |
-| Dữ liệu huấn luyện | Tạo ra những quan hệ ngữ nghĩa mà mô hình học được |
-| Mục tiêu huấn luyện | Quy định những cặp văn bản nào cần gần nhau hoặc xa nhau |
-| Tokenizer | Quyết định văn bản được chia thành token như thế nào |
-| Pooling và xử lý đầu ra | Quyết định cách lấy biểu diễn token thành một vector đại diện |
-| Chuẩn hóa vector | Có thể thay đổi độ dài vector và ảnh hưởng cách tính similarity |
-| Chỉ dẫn hoặc task mode | Có thể khiến cùng văn bản được mã hóa theo vai trò truy vấn hoặc tài liệu |
-| Phiên bản và cấu hình triển khai | Có thể làm thay đổi vector dù tên dịch vụ hoặc số chiều vẫn giữ nguyên |
+| Model architecture and weights | Determines how tokens become representations and how they are aggregated into a final vector |
+| Training data | Shapes the semantic relationships the model learns |
+| Training objective | Dictates which pairs of texts should be close together or far apart |
+| Tokenizer | Determines how text is split into tokens |
+| Pooling and output processing | Determines how token representations are combined into a single representative vector |
+| Vector normalization | Can change vector length and affect how similarity is computed |
+| Instructions or task mode | Can cause the same text to be encoded in a query or document role |
+| Deployment version and configuration | Can alter vectors even when service name and dimensions remain unchanged |
 
-Hai mô hình có cùng số chiều nhưng được huấn luyện độc lập thường tạo ra hai hệ tọa độ khác nhau. Ngay cả khi chúng được huấn luyện trên cùng loại dữ liệu, điều đó cũng không tự động bảo đảm các vector tương thích. Chúng cần được huấn luyện hoặc căn chỉnh có chủ đích để chia sẻ một không gian biểu diễn.
+Two models with the same dimensionality that were trained independently usually produce two different coordinate systems. Even if they were trained on the same type of data, that does not automatically guarantee vector compatibility. They must be intentionally trained or aligned to share a single representation space.
 
-### Mô hình đối xứng và mô hình bất đối xứng
+### Symmetric Models and Asymmetric Models
 
-Một số mô hình dùng cùng cách mã hóa cho văn bản truy vấn và văn bản tài liệu. Một số mô hình khác được huấn luyện theo hai vai trò khác nhau: query encoder cho câu hỏi và document/passage encoder cho nội dung cần tìm. Hai encoder có thể có cấu hình đầu vào khác nhau nhưng được huấn luyện để vector của truy vấn và tài liệu nằm trong cùng không gian tương thích.
+Some models use the same encoding method for query text and document text. Other models are trained for two distinct roles: a query encoder for questions and a document/passage encoder for searchable content. The two encoders may have different input configurations while being trained so that query and document vectors live in the same compatible space.
 
-Với mô hình bất đối xứng, không nên tự ý dùng document encoder cho câu hỏi hoặc query encoder cho tài liệu. Cần tuân theo chỉ dẫn của model card hoặc nhà cung cấp, bao gồm prefix, instruction, task type và cách gọi tương ứng. Hai chế độ có thể tạo vector cùng số chiều nhưng không có cùng ý nghĩa nếu dùng sai vai trò.
+With an asymmetric model, do not arbitrarily use the document encoder for questions or the query encoder for documents. Follow the model card or provider guidance, including prefixes, instructions, task types, and corresponding invocation patterns. Both modes may produce vectors of the same dimensionality yet carry incompatible meanings if used in the wrong role.
 
-Điều này không có nghĩa mọi trường hợp bắt buộc phải gọi cùng một endpoint theo cùng một cách. Một cặp query/document encoder được huấn luyện chung là hợp lệ. Điều cần bảo đảm là chúng thuộc cùng một thiết kế embedding đã được xác nhận tương thích.
+This does not mean every case requires calling the exact same endpoint in the exact same way. A jointly trained query/document encoder pair is valid. What must be ensured is that they belong to the same embedding design verified to be compatible.
 
-## Vì sao trộn embedding cùng số chiều gây lỗi?
+## Why Does Mixing Same-Dimension Embeddings Cause Failures?
 
-Giả sử tài liệu được mã hóa bằng mô hình A, sau đó lưu vector vào `VectorStore`. Khi người dùng hỏi, ứng dụng dùng mô hình B để mã hóa câu hỏi. Cả hai vector đều có 768 phần tử nên vector database không báo lỗi kích thước. Tuy nhiên, phép tính khoảng cách đang so sánh hai điểm thuộc hai hệ quy chiếu khác nhau.
+Suppose documents are encoded with model A and the vectors are saved in `VectorStore`. When a user asks a question, the application uses model B to encode the question. Both vectors have 768 elements, so the vector database reports no size error. However, the distance calculation is comparing two points belonging to two different coordinate systems.
 
 ```mermaid
 flowchart TD
-    D["Chunk tài liệu"] --> A["Embedding model A"]
-    A --> VA["Vector 768 chiều trong không gian A"]
+    D["Document chunk"] --> A["Embedding model A"]
+    A --> VA["768-dim vector in space A"]
     VA --> DB["VectorStore"]
-    Q["Câu hỏi"] --> B["Embedding model B"]
-    B --> VB["Vector 768 chiều trong không gian B"]
-    VB --> S["Tính similarity với vector đã lưu"]
+    Q["Question"] --> B["Embedding model B"]
+    B --> VB["768-dim vector in space B"]
+    VB --> S["Compute similarity against stored vectors"]
     DB --> S
-    S --> R["Thứ hạng có thể sai dù kích thước hợp lệ"]
+    S --> R["Rankings may be wrong despite valid dimensions"]
 ```
 
-Hậu quả có thể khó nhận ra:
+The consequences can be subtle:
 
-- Không có lỗi dimension mismatch vì số phần tử giống nhau.
-- Truy vấn vẫn trả về kết quả và score, khiến pipeline trông như hoạt động bình thường.
-- Các chunk đúng có thể bị xếp hạng thấp, trong khi chunk không liên quan xuất hiện ở đầu.
-- Ngưỡng similarity đã hiệu chỉnh cho mô hình A có thể không còn phù hợp với kết quả từ mô hình B.
-- Chất lượng câu trả lời giảm dù `ChatModel` và prompt không thay đổi.
+- There is no dimension mismatch error because element counts match.
+- Queries still return results and scores, making the pipeline look healthy.
+- Relevant chunks may rank low while unrelated chunks surface at the top.
+- Similarity thresholds calibrated for model A may no longer fit scores from model B.
+- Answer quality drops even though `ChatModel` and the prompt did not change.
 
-Đây là lỗi tương thích ngữ nghĩa, không phải lỗi cấu trúc vector. Tăng `topK`, thay prompt hoặc đổi mô hình chat có thể che khuất triệu chứng nhưng không khôi phục được quan hệ đúng giữa vector truy vấn và vector tài liệu.
+This is a semantic compatibility failure, not a vector structure error. Increasing `topK`, tweaking prompts, or swapping the chat model may mask symptoms without restoring the true relationship between query vectors and document vectors.
 
-## Những trường hợp cần kiểm tra ngoài tên model và số chiều
+## What to Check Beyond Model Name and Dimensions
 
-Không nên chỉ lưu một chuỗi như `embedding-768` rồi xem đó là định danh đầy đủ. Các cấu hình sau cũng có thể làm thay đổi không gian hoặc phân phối vector:
+Do not store just a string like `embedding-768` and treat it as a complete identifier. The following settings can also alter the vector space or distribution:
 
-| Trường hợp | Vì sao cần chú ý | Cách quản lý |
+| Scenario | Why It Matters | How to Manage |
 |---|---|---|
-| Hai model khác nhau cùng 768 chiều | Trọng số và mục tiêu huấn luyện khác nhau | Không trộn vector nếu chưa có bằng chứng tương thích |
-| Cùng họ model nhưng khác phiên bản | Phiên bản mới có thể thay trọng số hoặc cách xử lý | Ghi model revision và kiểm thử trước khi chuyển |
-| Cùng model nhưng khác tokenizer hoặc preprocessing | Đầu vào token hóa và nội dung thực tế khác nhau | Version hóa pipeline chuẩn hóa và tokenizer nếu có thể cấu hình |
-| Dùng sai query/document mode | Hai vai trò được huấn luyện theo chỉ dẫn khác nhau | Dùng đúng encoder, prefix hoặc task type theo tài liệu model |
-| Khác pooling hoặc normalization | Vector cuối có thể có hình học và phân phối khác | Cố định và ghi lại cấu hình đầu ra |
-| Thay đổi dimension bằng truncation | Vector có cùng kích thước sau cắt nhưng thông tin giữ lại khác | Coi đây là một cấu hình embedding mới và đánh giá lại |
-| Đổi metric tìm kiếm | Cùng vector nhưng thứ hạng có thể thay đổi | Chọn metric phù hợp với cách model được khuyến nghị sử dụng |
-| Model provider âm thầm cập nhật deployment | Tên endpoint có thể giữ nguyên trong khi model phía sau đổi | Theo dõi revision hoặc ngày triển khai và chạy kiểm tra tương thích |
+| Two different models with 768 dimensions | Different weights and training objectives | Do not mix vectors without verified compatibility |
+| Same model family but different version | A newer version may alter weights or processing | Record model revision and test before migrating |
+| Same model but different tokenizer or preprocessing | Tokenized input and actual text differ | Version the normalization pipeline and tokenizer if configurable |
+| Wrong query/document mode used | Both roles are trained under different instructions | Use exact encoder, prefix, or task type per model docs |
+| Different pooling or normalization | Final vectors can have different geometry and distributions | Pin and record output configuration |
+| Dimension reduction via truncation | Truncated vectors share the same size but retain different information | Treat as a new embedding configuration and re-evaluate |
+| Changed search metric | Same vectors yield different rankings | Pick the metric recommended for how the model should be used |
+| Model provider silently updates deployment | Endpoint name may stay the same while underlying model changes | Track revision or deployment date and run compatibility checks |
 
-Một số mô hình có hỗ trợ giảm số chiều đầu ra. Đây là tính năng được thiết kế riêng trong quá trình huấn luyện hoặc triển khai, nhưng không nên tự ý cắt vector để làm cho hai mô hình có cùng kích thước. Truncation chỉ có ý nghĩa khi mô hình và nhà cung cấp xác nhận cách sử dụng đó; nó không biến hai không gian độc lập thành một.
+Some models support reducing output dimensions. This is a feature specifically designed into training or deployment, but you should not arbitrarily truncate vectors to make two models match in size. Truncation is only meaningful when the model and provider confirm that usage; it does not turn two independent spaces into one.
 
-## Hợp đồng embedding cho ứng dụng Spring AI
+## Embedding Contract for Spring AI Applications
 
-Trong Spring AI, `EmbeddingModel` cung cấp abstraction để ứng dụng tạo vector mà không cần gắn logic nghiệp vụ với một SDK riêng. `VectorStore` thường phối hợp với embedding model được cấu hình để mã hóa nội dung khi thêm tài liệu và mã hóa truy vấn khi tìm kiếm. Cấu hình cụ thể tùy loại vector store và cách tích hợp.
+In Spring AI, `EmbeddingModel` provides an abstraction so applications generate vectors without coupling business logic to a specific SDK. `VectorStore` typically works with a configured embedding model to encode content when adding documents and encode queries when searching. Exact configuration depends on the vector store and integration setup.
 
-Ứng dụng nên định nghĩa một mô tả phiên bản embedding cho mỗi index. Ví dụ:
+Applications should define an embedding version descriptor for each index. For example:
 
 ```java
 public record EmbeddingSpaceDescriptor(
@@ -110,7 +110,7 @@ public record EmbeddingSpaceDescriptor(
 ) {}
 ```
 
-Một descriptor mẫu có thể ghi nhận:
+A sample descriptor might record:
 
 ```java
 EmbeddingSpaceDescriptor descriptor = new EmbeddingSpaceDescriptor(
@@ -126,52 +126,52 @@ EmbeddingSpaceDescriptor descriptor = new EmbeddingSpaceDescriptor(
 );
 ```
 
-Đây là cấu trúc quản lý cấu hình do ứng dụng định nghĩa, không phải lớp bắt buộc của Spring AI. Giá trị cụ thể cần lấy từ cấu hình triển khai và tài liệu của model. Có thể lưu descriptor trong cấu hình index hoặc registry nội bộ; metadata của `Document` cũng có thể mang `embeddingSpaceId` để truy nguyên khi cần. Không nên chỉ dựa vào metadata từng chunk để quyết định model đang hoạt động, vì một index có thể chứa nhiều lô dữ liệu được nạp ở những thời điểm khác nhau.
+This is an application-defined configuration management structure, not a mandatory Spring AI class. Specific values should come from deployment configuration and model documentation. You can store the descriptor in index configuration or an internal registry; `Document` metadata can also carry `embeddingSpaceId` for traceability when needed. Do not rely solely on per-chunk metadata to determine the active model, since an index may hold multiple batches ingested at different times.
 
-### Dùng cùng một không gian cho nạp và truy vấn
+### Using the Same Space for Ingestion and Querying
 
-Với một mô hình embedding đối xứng, luồng đơn giản có thể dùng cùng một bean `EmbeddingModel` cho cả tài liệu và câu hỏi:
+With a symmetric embedding model, a straightforward flow can use the same `EmbeddingModel` bean for both documents and questions:
 
 ```java
 float[] documentVector = embeddingModel.embed(
-        "Tài khoản quản trị phải bật xác thực đa yếu tố."
+        "Admin accounts must enable multi-factor authentication."
 );
 
 float[] queryVector = embeddingModel.embed(
-        "Tài khoản nào phải bật MFA?"
+        "Which accounts must enable MFA?"
 );
 ```
 
-Hai vector trên được tạo bởi cùng một model và cấu hình. Trong ứng dụng sử dụng `VectorStore` tích hợp `EmbeddingModel`, thường không cần tự tạo vector rồi gọi trực tiếp như ví dụ; vector store sẽ thực hiện embedding theo cấu hình của nó.
+Both vectors above are generated by the same model and configuration. In applications using a `VectorStore` integrated with an `EmbeddingModel`, you normally do not manually generate vectors and call them directly like in this example; the vector store handles embedding according to its configuration.
 
-Với mô hình bất đối xứng, cần dùng đúng hai vai trò được huấn luyện chung. Cấu trúc minh họa:
+With an asymmetric model, you must use the exact pair of jointly trained roles. Illustrative structure:
 
 ```java
 float[] documentVector = documentEmbeddingModel.embed(documentText);
 float[] queryVector = queryEmbeddingModel.embed(question);
 ```
 
-Tên hai bean chỉ mô tả vai trò. Chúng phải là cặp encoder được nhà cung cấp hoặc model card xác nhận tương thích trong cùng một không gian. Nếu `documentEmbeddingModel` và `queryEmbeddingModel` là hai model độc lập chỉ tình cờ có cùng số chiều, cách gọi này vẫn sai.
+The two bean names only describe their roles. They must be an encoder pair confirmed by the provider or model card to be compatible within the same space. If `documentEmbeddingModel` and `queryEmbeddingModel` are two independent models that merely happen to share the same dimension count, this call pattern is still wrong.
 
-Đối với pipeline do `VectorStore` tự thực hiện embedding, hãy kiểm tra cách triển khai cho phép chỉ định encoder truy vấn và encoder tài liệu. Nếu abstraction hoặc adapter đang dùng chỉ hỗ trợ một `EmbeddingModel`, cần xác nhận model có hỗ trợ cùng một cách mã hóa cho cả hai loại đầu vào hay không. Không giả định rằng có thể thay một model bất kỳ vào bean mà không cần lập chỉ mục lại.
+For pipelines where `VectorStore` performs embeddings automatically, verify how the implementation lets you specify the query encoder and document encoder. If the abstraction or adapter being used supports only a single `EmbeddingModel`, confirm whether the model supports the same encoding for both input types. Never assume you can swap any arbitrary model into the bean without re-indexing.
 
-## Lưu trữ vector và kiểm soát tương thích
+## Vector Storage and Compatibility Control
 
-Vector database thường kiểm tra số chiều vì đó là điều kiện cấu trúc để lưu và tính khoảng cách. Một số hệ thống còn lưu metric, tên index hoặc schema. Nhưng vector database không nhất thiết biết model nào đã tạo ra vector, model revision nào được dùng, hay query encoder có tương thích với document encoder không.
+Vector databases usually validate dimensions because that is a structural requirement for storing and computing distances. Some systems also store the metric, index name, or schema. However, a vector database does not necessarily know which model created a vector, which model revision was used, or whether a query encoder is compatible with a document encoder.
 
-Do đó, ứng dụng cần quản lý thông tin ngoài schema vector:
+Consequently, the application must manage metadata outside the vector schema:
 
-- Một ID không gian embedding duy nhất, ví dụ `support-search-v4`.
-- Nhà cung cấp, model và revision hoặc deployment đã xác định.
-- Số chiều và metric.
-- Cách tiền xử lý, tokenizer hoặc phiên bản pipeline chuẩn hóa.
-- Vai trò document/query và prefix hoặc task instruction.
-- Quy tắc normalization và các tham số đầu ra.
-- Phiên bản index cùng thời điểm tạo dữ liệu.
+- A unique embedding space ID, such as `support-search-v4`.
+- Explicit provider, model, and revision or deployment.
+- Dimensions and metric.
+- Preprocessing method, tokenizer, or normalization pipeline version.
+- Document/query role and prefix or task instruction.
+- Normalization rules and output parameters.
+- Index version along with data creation timestamp.
 
-Trước khi ghi vector mới vào index, hãy xác nhận descriptor của batch nạp tương thích với descriptor của index. Trước khi truy vấn, hãy xác nhận cấu hình query encoder thuộc cùng hợp đồng. Nếu không khớp, từ chối truy vấn hoặc định tuyến sang index phù hợp thay vì âm thầm trộn vector.
+Before writing new vectors to an index, confirm that the ingestion batch descriptor is compatible with the index descriptor. Before querying, confirm that the query encoder configuration belongs to the same contract. If mismatched, reject the query or route to the matching index instead of silently mixing vectors.
 
-Một kiểm tra dimension vẫn hữu ích:
+A dimension check is still useful:
 
 ```java
 if (documentVector.length != expectedDimensions) {
@@ -181,107 +181,107 @@ if (documentVector.length != expectedDimensions) {
 }
 ```
 
-Kiểm tra này bắt được lỗi kích thước nhưng không phát hiện được hai model cùng tạo 768 chiều. Vì vậy, nó phải đi cùng kiểm tra descriptor và quy trình quản lý phiên bản.
+This check catches size errors, but it will not catch two models that both produce 768 dimensions. Therefore, it must go hand in hand with descriptor validation and version management procedures.
 
-## Khi nào có thể dùng vector từ hai mô hình khác nhau?
+## When Can Vectors from Two Different Models Be Used Together?
 
-Không gian embedding khác nhau không phải lúc nào cũng không thể kết hợp. Có những thiết kế được huấn luyện để các encoder khác nhau ánh xạ sang cùng không gian chung, chẳng hạn mô hình dual-encoder dùng một query encoder và một passage encoder được huấn luyện cùng nhau. Một số hệ thống cũng dùng phép biến đổi hoặc mô hình căn chỉnh để chuyển vector giữa hai không gian.
+Different embedding spaces are not always impossible to combine. There are architectures trained so different encoders map into a shared space, such as dual-encoder models using a query encoder and a passage encoder trained together. Some systems also use transformations or alignment models to project vectors between two spaces.
 
-Tuy nhiên, việc này cần bằng chứng kỹ thuật rõ ràng:
+However, doing so requires clear technical evidence:
 
-1. Tài liệu mô hình hoặc quy trình huấn luyện xác nhận các encoder chia sẻ không gian hoặc có phép ánh xạ đã được học.
-2. Vector được tạo đúng vai trò và đúng chỉ dẫn.
-3. Phép đo similarity được thiết kế cho cặp encoder đó.
-4. Bộ đánh giá thực tế xác nhận chất lượng retrieval đáp ứng mục tiêu.
+1. Model documentation or the training procedure confirms that the encoders share a space or have a learned mapping.
+2. Vectors are generated with the proper role and exact instructions.
+3. The similarity metric is designed for that encoder pair.
+4. Real evaluation sets confirm retrieval quality meets targets.
 
-Không thể suy ra khả năng tương thích chỉ từ việc hai model có cùng số chiều, cùng nhà cung cấp, cùng tên họ hoặc cùng được huấn luyện trên dữ liệu tiếng Việt. Cũng không nên tự xoay, chuẩn hóa hoặc biến đổi vector theo một phép toán tùy ý để làm chúng “trông giống nhau”; phép biến đổi chỉ hợp lệ nếu được xác định và kiểm chứng cho mục tiêu căn chỉnh cụ thể.
+Compatibility cannot be inferred merely from two models having the same dimensions, same provider, same model family name, or both being trained on Vietnamese data. Nor should you arbitrarily rotate, normalize, or transform vectors with an ad-hoc operation to make them “look similar”; transformations are only valid if defined and verified for that specific alignment objective.
 
-## Thay đổi embedding model: cần tái lập chỉ mục như thế nào?
+## Changing Embedding Models: How Should You Re-Index?
 
-Khi đổi model, đổi revision hoặc thay đổi cấu hình làm thay đổi không gian biểu diễn, cần coi đây là một phiên bản index mới. Không nên ghi đè vector mới lên một phần dữ liệu cũ trong cùng index rồi tiếp tục truy vấn như thể tất cả vector tương thích.
+When changing models, revisions, or configurations that alter the representation space, treat it as a new index version. Do not overwrite a portion of old data with new vectors in the same index and continue querying as if all vectors were compatible.
 
-Một quy trình di trú có kiểm soát gồm các bước:
+A controlled migration process includes these steps:
 
-1. **Chốt hợp đồng mới.** Ghi model, revision, dimension, task mode, preprocessing, normalization và metric dự kiến.
-2. **Tạo index mới.** Đặt tên hoặc version riêng để vector mới không trộn với vector cũ.
-3. **Tái xử lý tài liệu.** Đọc nguồn, chuẩn hóa, chia chunk theo chính sách đã chọn và tạo lại embedding bằng cấu hình mới.
-4. **Kiểm tra tính toàn vẹn.** Đối chiếu số tài liệu/chunk, ID, metadata, số chiều và lỗi nạp.
-5. **Đánh giá retrieval.** Chạy bộ truy vấn chuẩn, đo Recall@K, MRR hoặc nDCG và kiểm tra các truy vấn quan trọng bằng tay.
-6. **Đánh giá câu trả lời RAG.** Kiểm tra độ đúng, mức bám sát nguồn, citation, tỷ lệ không trả lời khi thiếu bằng chứng, độ trễ và chi phí.
-7. **Chuyển hướng có kiểm soát.** Chạy shadow hoặc so sánh song song, sau đó chuyển traffic khi đạt tiêu chí đã đặt.
-8. **Giữ phương án quay lại.** Giữ index cũ trong thời gian quan sát để có thể rollback nếu chất lượng hoặc vận hành suy giảm.
+1. **Lock the new contract.** Record the planned model, revision, dimensions, task mode, preprocessing, normalization, and metric.
+2. **Create a new index.** Give it a distinct name or version so new vectors do not mix with old vectors.
+3. **Reprocess documents.** Read sources, normalize, chunk per the chosen policy, and re-generate embeddings with the new configuration.
+4. **Verify integrity.** Cross-check document/chunk counts, IDs, metadata, dimensions, and ingestion errors.
+5. **Evaluate retrieval.** Run the benchmark query set, measure Recall@K, MRR, or nDCG, and manually inspect critical queries.
+6. **Evaluate RAG answers.** Check accuracy, grounding, citations, abstention rate when evidence is missing, latency, and cost.
+7. **Controlled cutover.** Run shadow traffic or parallel comparison, then shift traffic once predefined criteria are met.
+8. **Keep a fallback option.** Retain the old index during an observation window so you can roll back if quality or operations degrade.
 
 ```mermaid
 flowchart TD
-    A["Index hiện tại: không gian A"] --> B["Tạo index mới: không gian B"]
-    S["Nguồn tài liệu chuẩn"] --> C["Parse và chunk"]
-    C --> D["Embedding bằng model B"]
+    A["Current index: space A"] --> B["Create new index: space B"]
+    S["Authoritative document source"] --> C["Parse and chunk"]
+    C --> D["Embed with model B"]
     D --> B
-    Q["Bộ truy vấn đánh giá"] --> E["Truy vấn index A và index B"]
+    Q["Evaluation query set"] --> E["Query index A and index B"]
     A --> E
     B --> E
-    E --> F["So sánh retrieval, citation, answer quality"]
-    F --> G{"Đạt tiêu chí?"}
-    G -- "Không" --> H["Điều chỉnh hoặc giữ index A"]
-    G -- "Có" --> I["Chuyển traffic sang index B"]
-    I --> J["Theo dõi và giữ phương án rollback"]
+    E --> F["Compare retrieval, citation, answer quality"]
+    F --> G{"Meets criteria?"}
+    G -- "No" --> H["Adjust or keep index A"]
+    G -- "Yes" --> I["Shift traffic to index B"]
+    I --> J["Monitor and keep rollback path"]
 ```
 
-Nếu nguồn tài liệu lớn, có thể nạp theo batch và theo dõi tiến độ. Trong giai đoạn chuyển đổi, mỗi request cần được định tuyến đến đúng index và đúng query encoder. Không gửi query vector của không gian B vào index A chỉ vì cả hai có cùng số chiều.
+If the document corpus is large, you can ingest in batches and track progress. During the transition phase, every request must be routed to the matching index and matching query encoder. Never send space B query vectors into index A just because both share the same dimensions.
 
-## Đánh giá tính tương thích bằng dữ liệu
+## Evaluating Compatibility with Data
 
-Tính tương thích phải được kiểm tra ở hai tầng: vector có tuân theo hợp đồng kỹ thuật và retrieval có đáp ứng mục tiêu nghiệp vụ.
+Compatibility must be verified at two layers: whether vectors comply with the technical contract and whether retrieval meets business goals.
 
-### Kiểm tra kỹ thuật
+### Technical Checks
 
-- Model và revision thực tế có khớp descriptor đã khai báo không?
-- Document encoder và query encoder có thuộc cùng thiết kế đã được xác nhận không?
-- Số chiều, kiểu dữ liệu, normalization và metric có đúng cấu hình index không?
-- Preprocessing, tokenizer, prefix và task instruction có nhất quán không?
-- Batch nạp có trộn vector từ nhiều không gian không?
-- Có tài liệu hoặc chunk nào thiếu thông tin phiên bản embedding không?
+- Do the actual model and revision match the declared descriptor?
+- Do the document encoder and query encoder belong to the same verified design?
+- Do dimensions, data type, normalization, and metric match the index configuration?
+- Are preprocessing, tokenizer, prefixes, and task instructions consistent?
+- Does the ingestion batch mix vectors from multiple spaces?
+- Are any documents or chunks missing embedding version metadata?
 
-### Kiểm tra chất lượng
+### Quality Checks
 
-Tạo bộ truy vấn đại diện có nhãn, trong đó mỗi câu hỏi gắn với một hoặc nhiều tài liệu/chunk liên quan. So sánh các phiên bản embedding trên cùng dữ liệu và cùng tiêu chí:
+Build a labeled, representative query set where each question maps to one or more relevant documents/chunks. Compare embedding versions on the same data and under the same criteria:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Recall@K | Tỷ lệ bằng chứng liên quan xuất hiện trong K kết quả |
-| Precision@K | Tỷ lệ kết quả trong K thực sự liên quan |
-| MRR | Vị trí của kết quả liên quan đầu tiên |
-| nDCG | Chất lượng thứ hạng có xét mức độ liên quan |
-| Grounded answer rate | Tỷ lệ câu trả lời được hỗ trợ bởi bằng chứng truy xuất |
-| Citation accuracy | Tỷ lệ nguồn dẫn thực sự hỗ trợ nhận định |
-| Latency và cost | Tác động của cấu hình embedding và retrieval đến vận hành |
+| Recall@K | Proportion of relevant evidence appearing in top-K results |
+| Precision@K | Proportion of results within K that are actually relevant |
+| MRR | Position of the first relevant result |
+| nDCG | Ranking quality accounting for relevance grades |
+| Grounded answer rate | Proportion of answers supported by retrieved evidence |
+| Citation accuracy | Proportion of cited sources that actually support claims |
+| Latency and cost | Impact of embedding and retrieval configuration on operations |
 
-Không nên chọn model chỉ vì số chiều thấp hơn hoặc điểm similarity có vẻ cao hơn. Các score giữa hai model khác nhau không nhất thiết cùng thang đo. So sánh bằng tập nhãn và kết quả nghiệp vụ mới cho biết model nào phù hợp với tập dữ liệu và loại câu hỏi của hệ thống.
+Do not choose a model merely because it has fewer dimensions or seemingly higher similarity scores. Scores across two different models are not necessarily on the same scale. Comparing with labeled sets and business outcomes reveals which model fits your dataset and query types.
 
-Tập đánh giá cần có câu hỏi diễn đạt khác với tài liệu, từ viết tắt, tên riêng, mã định danh, câu hỏi đa ngôn ngữ, truy vấn cần kết hợp nhiều chunk và câu hỏi không có bằng chứng trong kho. Nếu hệ thống phục vụ nhiều tenant hoặc nhiều cấp quyền, cần kiểm tra cả việc filter không làm lộ dữ liệu ngoài phạm vi.
+The evaluation set should include questions phrased differently from documents, abbreviations, proper names, identifiers, multilingual queries, queries requiring synthesis across multiple chunks, and questions with no evidence in the store. If the system serves multiple tenants or permission levels, also verify that filters do not leak out-of-scope data.
 
-## Những hiểu lầm thường gặp
+## Common Misconceptions
 
-| Nhận định | Thực tế |
+| Claim | Reality |
 |---|---|
-| Cùng 768 chiều thì vector có thể so sánh | Cùng số chiều chỉ bảo đảm hình dạng; cần cùng không gian hoặc cặp encoder đã được căn chỉnh |
-| Cùng nhà cung cấp thì embedding tương thích | Một nhà cung cấp có thể phát hành nhiều model và không gian khác nhau |
-| Tên model không đổi nghĩa là vector không đổi | Deployment có thể được cập nhật revision hoặc cấu hình phía sau |
-| Vector database đã kiểm tra dimension nên dữ liệu an toàn | Kiểm tra dimension không phát hiện sai lệch ngữ nghĩa |
-| Có thể dùng model A cho tài liệu và model B cho query nếu dimension bằng nhau | Chỉ hợp lệ khi hai encoder được thiết kế/huấn luyện để dùng chung không gian |
-| Chỉ cần đổi `EmbeddingModel` bean là xong | Index cũ vẫn chứa vector theo không gian trước; thường cần tái embedding và tạo index mới |
-| Score cao chứng minh model tương thích | Score vẫn được tính khi không gian không tương thích và có thể tạo cảm giác tin cậy giả |
+| Same 768 dimensions means vectors are comparable | Equal dimensions only guarantee shape; the same space or an aligned encoder pair is required |
+| Same provider means embeddings are compatible | A single provider may release multiple distinct models and vector spaces |
+| Same model name means vectors never change | Deployments may receive updated revisions or backend configuration changes |
+| Vector database checked dimensions so data is safe | Dimension checks do not detect semantic space mismatches |
+| Can use model A for documents and model B for queries if dimensions match | Only valid when the two encoders were designed/trained to share a space |
+| Just swapping the `EmbeddingModel` bean is enough | The old index still holds vectors from the prior space; re-embedding and a new index are usually required |
+| High scores prove models are compatible | Scores are still computed across incompatible spaces and can create false confidence |
 
-## Checklist trước khi đưa embedding vào vận hành
+## Pre-Production Checklist for Embeddings
 
-- Xác định model, revision hoặc deployment cụ thể, không chỉ ghi số chiều.
-- Xác định rõ encoder và instruction dùng cho tài liệu cũng như câu hỏi.
-- Ghi phiên bản preprocessing, tokenizer nếu cấu hình được, pooling và normalization.
-- Gắn descriptor với index và theo dõi các batch đã được nạp.
-- Kiểm tra dimension để phát hiện lỗi cấu trúc, đồng thời kiểm tra hợp đồng để phát hiện lỗi tương thích.
-- Không trộn vector của các không gian chưa được xác nhận trong cùng index.
-- Đánh giá retrieval và câu trả lời trên bộ truy vấn có nhãn trước khi chuyển phiên bản.
-- Tái lập chỉ mục có kiểm soát khi thay model hoặc cấu hình làm thay đổi không gian.
-- Theo dõi chất lượng, citation, độ trễ và chi phí sau khi chuyển đổi.
+- Specify the exact model, revision, or deployment—do not record dimensions alone.
+- Clearly define encoders and instructions used for both documents and questions.
+- Record preprocessing version, tokenizer if configurable, pooling, and normalization.
+- Attach the descriptor to the index and track ingested batches.
+- Validate dimensions to catch structural errors, and validate contracts to catch compatibility errors.
+- Do not mix vectors from unverified spaces in the same index.
+- Evaluate retrieval and answers on a labeled query set before switching versions.
+- Re-index in a controlled manner when changing models or configurations that alter the space.
+- Monitor quality, citations, latency, and cost after cutover.
 
-Trong Spring AI RAG, số chiều là một thuộc tính kỹ thuật cần thiết của vector, còn không gian biểu diễn là hợp đồng ngữ nghĩa quyết định liệu phép so sánh có ý nghĩa hay không. Khi quản lý rõ model, phiên bản, vai trò encoder và cấu hình tiền xử lý, nhóm phát triển tránh được lỗi âm thầm do trộn vector không tương thích và có thể thay đổi embedding model mà vẫn kiểm soát được chất lượng truy xuất.
+In Spring AI RAG, dimensionality is a necessary technical property of vectors, whereas the representation space is the semantic contract that determines whether comparisons are meaningful. By clearly managing the model, version, encoder roles, and preprocessing configuration, development teams avoid silent errors caused by mixing incompatible vectors and can change embedding models while keeping retrieval quality under control.

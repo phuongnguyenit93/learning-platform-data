@@ -1,48 +1,48 @@
-# Lỗi cấu hình
+# Configuration Errors
 
-Luồng application events có thể thất bại dù logic publisher và listener đều đúng nếu cấu hình Spring, transaction, persistence, serializer hoặc message broker không khớp nhau. Những lỗi này thường xuất hiện khi ứng dụng khởi động, khi publish event đầu tiên, khi listener nhận payload hoặc chỉ khi chạy ở một môi trường cụ thể.
+An application event flow can fail even when publisher and listener logic are both correct if the Spring, transaction, persistence, serializer, or message broker configurations do not align. These errors often appear at application startup, when publishing the first event, when a listener receives a payload, or only when running in a specific environment.
 
-Lỗi cấu hình cần được phát hiện sớm và phân biệt với lỗi tạm thời của hạ tầng hay lỗi dữ liệu của một event cụ thể. Nếu cấu hình sai nhưng hệ thống liên tục retry từng event, backlog sẽ tăng mà nguyên nhân gốc vẫn không được sửa. Với Spring Modulith, cần kiểm tra cả ranh giới module và Event Publication Registry; nếu event đi qua broker, cần kiểm tra thêm topology, converter, quyền truy cập và acknowledgement.
+Configuration errors must be detected early and distinguished from transient infrastructure errors or data errors on a specific event. If configuration is wrong and the system keeps retrying individual events, the backlog grows while the root cause remains unfixed. With Spring Modulith, check both module boundaries and the Event Publication Registry; if events pass through a broker, also check topology, converters, access permissions, and acknowledgements.
 
-Bài này hệ thống hóa các nhóm lỗi cấu hình thường gặp, cách thiết kế cấu hình có kiểm tra, cách chẩn đoán theo từng ranh giới và cách kiểm thử để phát hiện sai lệch trước khi triển khai.
+This lesson systematizes common configuration error categories, how to design validated configuration, how to diagnose by boundary, and how to test to catch mismatches before deployment.
 
-## 1. Nhận diện lỗi cấu hình trong event flow
+## 1. Identifying Configuration Errors in Event Flows
 
-Lỗi cấu hình là trạng thái ứng dụng hoặc một thành phần tích hợp được khai báo sai, thiếu hoặc không tương thích với môi trường thực thi. Ví dụ:
+A configuration error is a state where the application or an integration component is declared incorrectly, missing, or incompatible with the runtime environment. For example:
 
-- Listener không được đăng ký vì bean không nằm trong component scan hoặc profile hiện tại.
-- Listener yêu cầu AFTER_COMMIT nhưng publisher chạy ngoài transaction.
-- Event Publication Registry không có persistence implementation hoặc schema chưa được tạo.
-- Message converter không đọc được payload do content type hoặc type mapping không khớp.
-- Producer publish tới exchange sai tên hoặc routing key không có binding.
-- Consumer không có quyền đọc queue hoặc credential trỏ nhầm virtual host.
-- Retry policy vô tình requeue message lỗi vô hạn.
+- A listener is not registered because its bean is outside component scan or the active profile.
+- A listener requires `AFTER_COMMIT`, but the publisher runs outside a transaction.
+- The Event Publication Registry lacks a persistence implementation or the schema has not been created.
+- The message converter cannot read the payload due to a content type or type mapping mismatch.
+- The producer publishes to the wrong exchange name or a routing key with no binding.
+- The consumer lacks permission to read the queue or credentials point to the wrong virtual host.
+- The retry policy inadvertently requeues failed messages infinitely.
 
-Không phải mọi exception đều là lỗi cấu hình. Hãy phân biệt theo dấu hiệu:
+Not every exception is a configuration error. Distinguish them by their symptoms:
 
-| Nhóm lỗi | Ví dụ | Cách xử lý chính |
+| Error Category | Examples | Primary Handling |
 |---|---|---|
-| Cấu hình | Sai exchange, thiếu bean, sai transaction manager | Sửa cấu hình, xác thực lại và triển khai |
-| Hạ tầng tạm thời | Broker mất kết nối, database timeout | Retry có backoff và theo dõi phục hồi |
-| Dữ liệu/contract | Payload không hợp lệ, schema version không hỗ trợ | Quarantine hoặc dead-letter, xử lý hợp đồng/dữ liệu |
-| Lỗi nghiệp vụ | Không đủ tồn kho, đơn hàng đã hủy | Xử lý theo quy tắc nghiệp vụ hoặc compensation |
-| Lỗi triển khai | Null pointer, bug trong listener | Sửa code, kiểm thử và triển khai bản mới |
+| Configuration | Wrong exchange, missing bean, wrong transaction manager | Fix configuration, re-validate, and deploy |
+| Transient infrastructure | Broker connection lost, database timeout | Retry with backoff and monitor recovery |
+| Data/contract | Invalid payload, unsupported schema version | Quarantine or dead-letter, fix contract/data |
+| Business error | Insufficient stock, order already cancelled | Handle per business rules or compensation |
+| Implementation bug | Null pointer, bug in listener | Fix code, test, and deploy a new build |
 
-Một lỗi cấu hình cố định thường làm mọi message của cùng luồng thất bại theo cùng một cách. Lỗi tạm thời thường có thể tự hết khi dependency phục hồi. Tuy nhiên, không chỉ dựa vào số lần retry để phân loại; cần xem exception, trạng thái broker/database và cấu hình đang chạy.
+A fixed configuration error usually causes every message in the same flow to fail in the exact same way. Transient errors typically resolve once the dependency recovers. However, do not classify solely by retry count; inspect the exception, broker/database state, and active configuration.
 
-## 2. Cấu hình Spring và đăng ký listener
+## 2. Spring Configuration and Listener Registration
 
-### 2.1. Bean listener không được tạo
+### 2.1. Listener Bean Not Created
 
-Một listener chỉ nhận event khi bean được đăng ký trong ApplicationContext và phương thức listener được phát hiện đúng. Các nguyên nhân phổ biến:
+A listener receives events only when its bean is registered in the `ApplicationContext` and the listener method is properly detected. Common causes:
 
-- Class thiếu @Component hoặc annotation stereotype tương ứng.
-- Package nằm ngoài phạm vi component scan.
-- Bean bị loại bởi @Profile hoặc @ConditionalOnProperty.
-- Cấu hình test không nạp module chứa listener.
-- Có nhiều bean cùng loại và dependency injection không xác định được bean phù hợp.
+- Class is missing `@Component` or an equivalent stereotype annotation.
+- Package lies outside the component scan scope.
+- Bean is excluded by `@Profile` or `@ConditionalOnProperty`.
+- Test configuration does not load the module containing the listener.
+- Multiple beans of the same type exist and dependency injection cannot resolve the right one.
 
-Ví dụ listener:
+Example listener:
 
 ~~~java
 @Component
@@ -50,49 +50,49 @@ class ReserveInventoryOnOrderPlaced {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Gọi application service của module Inventory
+        // Call the Inventory module's application service
     }
 }
 ~~~
 
-Nếu class không được tạo, event publisher vẫn có thể hoạt động bình thường nhưng listener không được gọi. Với ứng dụng Spring Modulith, hãy kiểm tra cấu trúc module và vị trí package của listener, sau đó xác minh bean thực sự tồn tại trong ApplicationContext.
+If the class is not instantiated, the event publisher may still succeed normally while the listener is never invoked. In a Spring Modulith application, verify the module structure and the listener's package location, then confirm the bean actually exists in the `ApplicationContext`.
 
-Không nên thêm component scan toàn bộ root package chỉ để làm listener xuất hiện nếu việc đó phá vỡ ranh giới module. Đặt bean trong package được quản lý đúng và khai báo dependency module có chủ đích.
+Do not widen component scan to the entire root package just to make a listener appear if doing so breaks module boundaries. Place the bean in a properly managed package and declare module dependencies intentionally.
 
-### 2.2. Event type không khớp listener
+### 2.2. Event Type Mismatch with Listener
 
-Listener chỉ nhận event phù hợp với kiểu tham số và cơ chế dispatch của Spring. Những lỗi thường gặp:
+Listeners only receive events matching their parameter type and Spring's dispatch mechanism. Common mistakes:
 
-- Publisher phát một DTO mới nhưng listener vẫn lắng nghe class cũ.
-- Có wrapper/envelope nhưng listener đăng ký kiểu payload bên trong.
-- Generic event bị xóa kiểu hoặc không được resolve như mong đợi.
-- Event được serialize rồi deserialize thành kiểu khác với listener dự kiến.
+- Publisher emits a new DTO, while the listener still listens for the old class.
+- A wrapper/envelope is used, but the listener subscribes to the inner payload type.
+- Generic events undergo type erasure or do not resolve as expected.
+- An event is serialized and deserialized into a different type than the listener expects.
 
-Khi thay đổi event contract, cần cập nhật publisher, listener và test contract cùng nhau. Tránh dùng Object làm tham số listener rồi tự đoán kiểu trong runtime nếu có thể khai báo event type cụ thể.
+When changing an event contract, update the publisher, listener, and contract tests together. Avoid taking `Object` as a listener parameter and guessing types at runtime when a concrete event type can be declared.
 
-### 2.3. Profile và conditional configuration
+### 2.3. Profiles and Conditional Configuration
 
-Một cấu hình chạy được ở local có thể không tồn tại ở staging hoặc production do profile khác nhau. Ví dụ:
+A configuration that works locally may be absent in staging or production due to different active profiles. For example:
 
 ~~~java
 @Configuration
 @Profile("rabbit")
 class RabbitEventConfiguration {
-    // Khai báo publisher, listener container và topology
+    // Declare publisher, listener container, and topology
 }
 ~~~
 
-Nếu môi trường production kích hoạt profile amqp nhưng cấu hình lại yêu cầu rabbit, bean sẽ không được tạo. Hãy quản lý tên profile tập trung, kiểm tra profile đang active lúc startup và có test khởi động cho từng tổ hợp profile được hỗ trợ.
+If production activates the `amqp` profile while the configuration requires `rabbit`, the bean will not be created. Manage profile names centrally, log/verify active profiles at startup, and maintain startup tests for every supported profile combination.
 
-Với @ConditionalOnProperty, đặt matchIfMissing một cách có chủ ý. Một property bị thiếu không nên âm thầm chuyển ứng dụng sang chế độ best-effort nếu nghiệp vụ yêu cầu giao event bền vững.
+With `@ConditionalOnProperty`, set `matchIfMissing` deliberately. A missing property must not silently switch the application into best-effort mode if the business requires durable event delivery.
 
-## 3. Transaction và pha xử lý event
+## 3. Transactions and Event Processing Phases
 
-### 3.1. Listener AFTER_COMMIT không được kích hoạt
+### 3.1. `AFTER_COMMIT` Listener Not Triggered
 
-@TransactionalEventListener mặc định gắn với transaction đang hoạt động. Nếu publisher chạy ngoài transaction, listener có thể không được gọi khi không bật fallbackExecution.
+`@TransactionalEventListener` binds by default to an active transaction. If the publisher runs outside a transaction, the listener will not be invoked unless `fallbackExecution` is enabled.
 
-Ví dụ nguồn event cần được gọi qua transaction proxy:
+Example of an event source that must be invoked through a transaction proxy:
 
 ~~~java
 @Service
@@ -113,94 +113,94 @@ class PlaceOrderService {
 }
 ~~~
 
-Một lỗi phổ biến là gọi phương thức @Transactional từ một phương thức khác trong cùng bean (self-invocation). Lời gọi nội bộ có thể bỏ qua proxy transaction của Spring, khiến transaction không được mở như mong đợi.
+A common mistake is calling a `@Transactional` method from another method inside the same bean (self-invocation). The internal call can bypass Spring's transaction proxy, so no transaction is started as expected.
 
-Hãy kiểm tra đường gọi thực tế và xác minh transaction đang hoạt động tại thời điểm publish. Không bật fallbackExecution chỉ để che lỗi publisher chạy ngoài transaction nếu event bắt buộc phải gắn với commit nghiệp vụ.
+Trace the actual call path and verify an active transaction exists at publish time. Do not enable `fallbackExecution` merely to mask a publisher running outside a transaction if the event must strictly be tied to a business commit.
 
-### 3.2. Sai transaction manager
+### 3.2. Wrong Transaction Manager
 
-Ứng dụng có thể có nhiều datasource hoặc nhiều transaction manager. Nếu dữ liệu nghiệp vụ dùng transaction manager A nhưng Event Publication Registry hoặc outbox dùng transaction manager B, hai bản ghi không còn được commit/rollback nguyên tử.
+An application may have multiple datasources or multiple transaction managers. If business data uses transaction manager A while the Event Publication Registry or outbox uses transaction manager B, the two writes are no longer committed or rolled back atomically.
 
-Kiểm tra:
+Check:
 
-- Transaction manager được chọn cho service nghiệp vụ.
-- Transaction manager được sử dụng bởi repository publication/outbox.
-- Datasource và connection thực tế của từng repository.
-- Cấu hình @Transactional(transactionManager = "...") nếu ứng dụng có nhiều manager.
+- Which transaction manager is selected for the business service.
+- Which transaction manager is used by the publication/outbox repository.
+- The actual datasource and connection of each repository.
+- `@Transactional(transactionManager = "...")` settings if the application has multiple managers.
 
-Yêu cầu nguyên tử chỉ đúng khi các thao tác cùng tham gia một transaction resource phù hợp. Không giả định hai repository cùng dùng một database server là đã tự động nằm trong cùng transaction.
+Atomicity holds only when operations participate in an appropriate shared transaction resource. Do not assume two repositories targeting the same database server automatically share the same transaction.
 
-### 3.3. Async executor không phù hợp
+### 3.3. Inappropriate Async Executor
 
-Listener bất đồng bộ phụ thuộc executor và cấu hình thread pool. Executor thiếu, queue quá nhỏ hoặc rejection policy không phù hợp có thể làm event không được xử lý như mong muốn.
+Asynchronous listeners depend on executor and thread pool settings. A missing executor, an undersized queue, or an unsuitable rejection policy can prevent events from being processed as intended.
 
-Cần kiểm tra:
+Verify:
 
-- Executor nào được dùng cho listener.
-- Core/max pool size và queue capacity.
-- Rejection policy khi queue đầy.
-- Thread naming để truy vết log.
-- Shutdown behavior khi ứng dụng dừng.
-- Exception handling cho tác vụ bất đồng bộ.
+- Which executor is assigned to listeners.
+- Core/max pool sizes and queue capacity.
+- Rejection policy when the queue is full.
+- Thread naming for log tracing.
+- Shutdown behavior when the application stops.
+- Exception handling for asynchronous tasks.
 
-Không dùng executor dùng chung với tác vụ nền không liên quan nếu một nhóm tác vụ có thể chiếm hết thread và làm listener bị starvation. Với listener quan trọng, cần metric active threads, queue depth và task rejection.
+Do not share an executor with unrelated background tasks if one group of tasks can starve listeners of threads. For critical listeners, track metrics for active threads, queue depth, and task rejections.
 
-## 4. Event Publication Registry và persistence
+## 4. Event Publication Registry and Persistence
 
-Spring Modulith Event Publication Registry theo dõi publication tới từng listener. Để phục hồi sau restart, registry cần persistence implementation bền vững được cấu hình đúng.
+The Spring Modulith Event Publication Registry tracks publications to each listener. To recover after a restart, the registry needs a properly configured persistent implementation.
 
-### 4.1. Thiếu persistence module hoặc schema
+### 4.1. Missing Persistence Module or Schema
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Chưa thêm dependency persistence tương ứng với JDBC, JPA hoặc MongoDB.
-- Chưa tạo schema/bảng collection theo hướng dẫn của phiên bản đang dùng.
-- Migration chưa chạy ở môi trường triển khai.
-- Ứng dụng kết nối nhầm database hoặc schema.
-- User database thiếu quyền insert/update/select.
-- Tên bảng hoặc cấu trúc schema không tương thích với phiên bản thư viện.
+- Missing the corresponding persistence dependency for JDBC, JPA, or MongoDB.
+- Schema/tables/collections not created per the documentation for the version in use.
+- Migrations not executed in the target deployment environment.
+- Application connecting to the wrong database or schema.
+- Database user lacking `insert`/`update`/`select` privileges.
+- Table names or schema structure incompatible with the library version.
 
-Khi registry không ghi được publication, event có thể lỗi ngay lúc publish hoặc mất khả năng phục hồi tùy implementation và cấu hình. Hãy kiểm tra log startup, migration history và quyền database. Không tự tạo bảng theo phỏng đoán; dùng schema/migration đúng phiên bản Spring Modulith.
+When the registry cannot persist publications, events may fail immediately upon publish or lose recoverability depending on the implementation and configuration. Inspect startup logs, migration history, and database permissions. Do not hand-craft tables by guesswork; use the schema/migrations matching your Spring Modulith version.
 
-### 4.2. Publication được ghi nhưng không được hoàn tất
+### 4.2. Publication Recorded but Not Completed
 
-Nếu listener ném exception, publication có thể ở trạng thái chưa hoàn tất. Đây có thể là lỗi nghiệp vụ hoặc lỗi cấu hình phụ thuộc, ví dụ listener không kết nối được database đích.
+If a listener throws an exception, the publication can remain incomplete. This may be a business error or a dependency configuration error, such as the listener failing to connect to its target database.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Event type và listener được đăng ký đúng chưa?
-2. Listener có được gọi không?
-3. Exception đầu tiên là gì?
-4. Transaction của listener có commit không?
-5. Registry có cập nhật trạng thái hoàn tất không?
-6. Có lỗi quyền ghi hoặc timeout khi cập nhật registry không?
+1. Are the event type and listener properly registered?
+2. Was the listener invoked?
+3. What was the first exception?
+4. Did the listener's transaction commit?
+5. Did the registry update the completion status?
+6. Were there write permission errors or timeouts when updating the registry?
 
-Không xóa publication chưa hoàn tất để làm sạch backlog. Trước khi resubmit, xác định lỗi gốc và bảo đảm listener idempotent.
+Do not delete incomplete publications just to clear the backlog. Before resubmitting, identify the root cause and ensure the listener is idempotent.
 
-### 4.3. Kiểm tra persistence khi startup
+### 4.3. Startup Persistence Verification
 
-Với luồng yêu cầu độ tin cậy cao, nên fail fast khi cấu hình persistence bắt buộc bị thiếu. Có thể dùng migration tool để kiểm soát schema và một startup check đọc metadata cần thiết.
+For flows requiring high reliability, fail fast when mandatory persistence configuration is missing. You can use a migration tool to govern the schema and a startup check that reads required metadata.
 
-Startup check không nên tự chạy một event nghiệp vụ thật. Chỉ xác minh kết nối, schema version, quyền truy cập tối thiểu và cấu hình bean.
+A startup check should not execute a real business event. Only verify connectivity, schema version, minimum required privileges, and bean configuration.
 
-## 5. Cấu hình event contract và serialization
+## 5. Event Contract and Serialization Configuration
 
-Khi event đi qua broker, producer và consumer phải thống nhất format, content type, encoding và schema version.
+When events traverse a broker, producer and consumer must agree on format, content type, encoding, and schema version.
 
-### 5.1. Content type và converter không khớp
+### 5.1. Mismatched Content Type and Converter
 
-Ví dụ producer gửi JSON nhưng header content type lại là application/octet-stream, hoặc consumer đang dùng converter kỳ vọng JSON. Consumer có thể không deserialize được message.
+For example, the producer sends JSON while the content-type header says `application/octet-stream`, or the consumer uses a converter expecting JSON. The consumer may fail to deserialize the message.
 
-Cần xác minh:
+Verify:
 
-- Content-Type và content encoding.
-- Serializer phía producer.
-- MessageConverter phía consumer.
-- Envelope và payload structure.
-- Type mapping và schema version.
-- Quy tắc xử lý trường mới, trường thiếu và enum mới.
+- `Content-Type` and content encoding.
+- Producer-side serializer.
+- Consumer-side `MessageConverter`.
+- Envelope and payload structure.
+- Type mapping and schema version.
+- Rules for handling new fields, missing fields, and new enum values.
 
-Ví dụ cấu hình Jackson converter trong Spring AMQP:
+Example Jackson converter configuration in Spring AMQP:
 
 ~~~java
 @Configuration
@@ -213,102 +213,102 @@ class AmqpMessageConfiguration {
 }
 ~~~
 
-Producer và consumer phải dùng cùng quy ước. Không yêu cầu consumer tải class Java nội bộ từ producer. Hợp đồng nên là DTO độc lập hoặc schema được version hóa.
+Producers and consumers must follow the same convention. Do not require consumers to load internal Java classes from the producer. Contracts should be independent DTOs or versioned schemas.
 
-### 5.2. Trusted packages và type mapping
+### 5.2. Trusted Packages and Type Mapping
 
-Một số converter có kiểm tra package được phép deserialize để tránh nhận object tùy ý. Nếu trusted package thiếu, consumer có thể từ chối payload hợp lệ; nếu mở quá rộng, bề mặt rủi ro tăng lên.
+Some converters restrict which packages may be deserialized to prevent arbitrary object instantiation. If a trusted package is missing, the consumer may reject valid payloads; if opened too wide, the attack surface grows.
 
-Ưu tiên type mapping rõ ràng từ event type/schema version sang DTO phía consumer. Chỉ cho phép các kiểu cần thiết. Không dùng cấu hình tin cậy toàn bộ package để né lỗi mapping.
+Prefer explicit type mapping from event type/schema version to consumer-side DTOs. Allow only the required types. Do not trust all packages just to work around mapping errors.
 
-### 5.3. Schema version
+### 5.3. Schema Version
 
-Khi producer thêm trường bắt buộc hoặc đổi kiểu dữ liệu, consumer cũ có thể thất bại. Mọi event integration nên có schema version hoặc một chiến lược tương thích được định nghĩa rõ.
+When a producer adds required fields or changes data types, older consumers may fail. Every integration event should have a schema version or a clearly defined compatibility strategy.
 
-Các quy tắc thực hành:
+Practical rules:
 
-- Thêm trường tùy chọn với default tương thích khi có thể.
-- Không đổi ý nghĩa trường hiện tại mà không version hóa.
-- Không tái sử dụng tên event cho payload có semantics khác.
-- Kiểm thử fixture của các version cũ.
-- Có adapter/upcaster khi cần chuyển đổi dữ liệu lịch sử.
+- Add optional fields with compatible defaults whenever possible.
+- Do not change the meaning of existing fields without versioning.
+- Do not reuse an event name for a payload with different semantics.
+- Test fixtures of older versions.
+- Provide adapters/upcasters when historical data needs transformation.
 
-Lỗi schema thường không tự hết khi retry. Hãy dead-letter hoặc quarantine message, ghi version và nguyên nhân, rồi sửa contract hoặc converter.
+Schema errors typically do not resolve on retry. Dead-letter or quarantine the message, record the version and reason, and then fix the contract or converter.
 
-## 6. Cấu hình RabbitMQ và AMQP
+## 6. RabbitMQ and AMQP Configuration
 
-Khi dùng Spring AMQP, cấu hình sai có thể làm message không được route, producer không nhận confirm hoặc consumer không đọc được queue.
+When using Spring AMQP, misconfiguration can prevent messages from being routed, prevent producers from receiving confirms, or prevent consumers from reading queues.
 
-### 6.1. Exchange, queue và binding
+### 6.1. Exchange, Queue, and Binding
 
-Kiểm tra các giá trị:
+Check these settings:
 
-- Exchange name và exchange type.
-- Queue name và durability.
-- Binding key hoặc routing key.
+- Exchange name and exchange type.
+- Queue name and durability.
+- Binding key or routing key.
 - Virtual host.
-- Queue arguments, dead-letter exchange và TTL.
-- Topology đã tồn tại có cùng thuộc tính với khai báo ứng dụng hay không.
+- Queue arguments, dead-letter exchange, and TTL.
+- Whether existing topology matches the application's declarations.
 
-Một producer publish thành công tới exchange không có nghĩa message đã vào queue. Với routing bắt buộc, bật mandatory publish và xử lý publisher returns để phát hiện message không được route.
+A producer successfully publishing to an exchange does not guarantee the message entered a queue. When routing is mandatory, enable mandatory publishing and handle publisher returns to detect unrouted messages.
 
-### 6.2. Publisher confirms và returns
+### 6.2. Publisher Confirms and Returns
 
-Publisher confirm ACK xác nhận broker đã xử lý publish theo semantics của broker; nó không chứng minh consumer đã xử lý. Confirm NACK hoặc timeout cần được quan sát và xử lý.
+A publisher confirm ACK verifies the broker processed the publish according to broker semantics; it does not prove a consumer processed it. Confirm NACKs or timeouts must be observed and handled.
 
-Nếu bật mandatory publish, message không được route có thể được trả về producer. Cần kiểm tra cả confirm và returned message trước khi relay đánh dấu outbox SENT.
+If mandatory publishing is enabled, an unroutable message may be returned to the producer. Inspect both confirms and returned messages before the relay marks an outbox entry `SENT`.
 
-Tên property và callback API của Spring AMQP thay đổi theo phiên bản. Hãy đối chiếu dependency đang dùng và kiểm thử integration với broker thực tế, tránh sao chép cấu hình từ phiên bản khác.
+Spring AMQP property names and callback APIs vary across versions. Check the exact dependency version in use and run integration tests against a real broker rather than copying configuration from another version.
 
-### 6.3. Consumer acknowledgement và retry
+### 6.3. Consumer Acknowledgement and Retry
 
-Listener container có thể dùng AUTO, MANUAL hoặc chế độ acknowledgement phù hợp khác. Cấu hình sai thời điểm ack có thể làm mất message hoặc tạo redelivery.
+Listener containers can use `AUTO`, `MANUAL`, or another appropriate acknowledgement mode. Misconfiguring ack timing can lose messages or cause redeliveries.
 
-Với side effect database, consumer cần commit transaction nghiệp vụ trước khi ack. Nếu consumer ack rồi mới commit và process dừng, message đã bị xác nhận dù dữ liệu chưa lưu.
+With database side effects, the consumer must commit the business transaction before acking. If the consumer acks before committing and the process crashes, the message is acknowledged even though the data was not saved.
 
-Retry policy cần phân loại lỗi tạm thời và lỗi không thể phục hồi. Requeue ngay lập tức không giới hạn có thể tạo vòng lặp nóng. Dead-letter exchange/queue cần được cấu hình và giám sát.
+Retry policies must distinguish transient errors from unrecoverable errors. Immediate unlimited requeues can create hot loops. Dead-letter exchanges/queues must be configured and monitored.
 
-## 7. Cấu hình broker, credential và quyền truy cập
+## 7. Broker, Credentials, and Access Permissions
 
-Một cấu hình connection sai có thể khiến ứng dụng không kết nối được hoặc kết nối nhầm môi trường.
+A wrong connection configuration can prevent the application from connecting or connect it to the wrong environment.
 
-Các giá trị cần kiểm tra:
+Settings to check:
 
-- Host, port và virtual host.
-- Username, password hoặc cơ chế xác thực.
-- TLS, trust store và hostname verification.
-- Connection timeout, heartbeat và channel cache.
-- Quyền configure, write và read trên exchange/queue.
-- Network policy, firewall và DNS.
+- Host, port, and virtual host.
+- Username, password, or authentication mechanism.
+- TLS, trust store, and hostname verification.
+- Connection timeout, heartbeat, and channel cache.
+- Configure, write, and read permissions on exchanges/queues.
+- Network policies, firewalls, and DNS.
 
-Không lưu secret trong source code, file cấu hình được commit hoặc log. Dùng secret manager hoặc biến môi trường được quản lý. Khi credential được rotate, cần bảo đảm connection pool được tạo lại hoặc refresh theo cơ chế ứng dụng hỗ trợ.
+Do not store secrets in source code, committed configuration files, or logs. Use a secret manager or managed environment variables. When credentials rotate, ensure connection pools are recreated or refreshed using mechanisms supported by the application.
 
-Phân quyền tối thiểu: publisher chỉ cần quyền write tới exchange cần thiết; consumer chỉ cần read queue được cấp. Không dùng tài khoản administrator cho mọi service.
+Apply least privilege: producers only need write permissions on required exchanges; consumers only need read access on assigned queues. Do not use an administrator account for every service.
 
-## 8. Cấu hình retry và dead-letter
+## 8. Retry and Dead-Letter Configuration
 
-Retry policy là một phần của cấu hình vận hành. Một policy sai có thể làm message thất lạc, bị xử lý lặp hoặc gây tải lớn.
+Retry policy is part of operational configuration. A bad policy can drop messages, duplicate processing, or create heavy load.
 
-Cần xác định:
+Define:
 
-- Số lần retry tối đa.
-- Initial delay, multiplier, max delay và jitter.
-- Loại exception được retry.
-- Loại exception phải dead-letter ngay.
+- Maximum retry attempts.
+- Initial delay, multiplier, max delay, and jitter.
+- Exception types eligible for retry.
+- Exception types that must go straight to dead-letter.
 - Requeue behavior.
 - Dead-letter destination.
-- Retention và quy trình replay.
-- Cảnh báo khi backlog hoặc DLQ tăng.
+- Retention and replay procedures.
+- Alerts when backlog or DLQ grows.
 
-Lỗi cấu hình cố định như exchange không tồn tại hoặc credential sai thường không nên retry từng event trong thời gian dài. Nên phát hiện ở startup hoặc health check, dừng luồng gửi và cảnh báo rõ. Lỗi broker tạm thời có thể retry theo backoff.
+Fixed configuration errors such as a nonexistent exchange or invalid credentials should generally not be retried per event for long periods. Detect them at startup or health checks, halt the affected dispatch stream, and raise clear alerts. Transient broker errors can be retried with backoff.
 
-Không dùng một retry policy chung cho mọi listener nếu các dependency có SLA và semantics khác nhau. Một lỗi schema không cần retry giống lỗi timeout database.
+Do not apply one shared retry policy to every listener if dependencies have different SLAs and semantics. A schema error should not be retried like a database timeout.
 
-## 9. Quản lý cấu hình theo môi trường
+## 9. Environment-Specific Configuration Management
 
-Cấu hình local, test, staging và production cần cùng một cấu trúc nhưng giá trị khác nhau. Tránh tạo những khác biệt ẩn khiến lỗi chỉ xuất hiện khi triển khai.
+Local, test, staging, and production configurations should share the same structure while varying only in values. Avoid hidden differences that cause errors to surface only at deployment.
 
-Ví dụ dùng @ConfigurationProperties:
+Example using `@ConfigurationProperties`:
 
 ~~~java
 @ConfigurationProperties(prefix = "app.events")
@@ -322,7 +322,7 @@ public record EventProperties(
 ) {}
 ~~~
 
-File application.yml có thể khai báo giá trị theo profile:
+`application.yml` can declare values per profile:
 
 ~~~yaml
 app:
@@ -334,148 +334,148 @@ app:
     initial-backoff: 2s
 ~~~
 
-Giá trị trên chỉ là ví dụ. Production nên lấy endpoint và secret từ nguồn cấu hình bảo mật. Hãy bật validation khi khởi động để thiếu exchange, queue hoặc retry limit làm ứng dụng báo lỗi rõ ràng thay vì âm thầm chạy sai.
+The values above are examples only. Production should pull endpoints and secrets from secure configuration sources. Enable startup validation so missing exchanges, queues, or retry limits fail loudly instead of running silently with wrong behavior.
 
-Không để default value nguy hiểm. Ví dụ, nếu publisher-confirms bị thiếu, ứng dụng không nên tự chuyển sang chế độ không đợi confirm khi event có yêu cầu không được mất.
+Avoid dangerous defaults. For example, if `publisher-confirms` is omitted, the application must not fall back to fire-and-forget mode when events must not be lost.
 
-## 10. Fail fast và kiểm tra cấu hình
+## 10. Fail Fast and Configuration Validation
 
-Fail fast nghĩa là ứng dụng phát hiện cấu hình bắt buộc sai ngay lúc khởi động hoặc trước khi nhận traffic. Một số kiểm tra có thể thực hiện:
+Fail fast means the application detects invalid mandatory configuration at startup or before accepting traffic. Checks you can run include:
 
-- Property bắt buộc có giá trị hợp lệ.
-- Bean publisher/listener cần thiết đã được tạo.
-- Transaction manager và persistence implementation được chọn đúng.
-- Database schema/migration phù hợp.
-- Broker connection và quyền tối thiểu hoạt động.
-- Exchange, queue và binding cần thiết tồn tại hoặc được khai báo thành công.
-- Serializer/deserializer có thể đọc fixture schema được hỗ trợ.
-- Retry, DLQ và acknowledgement mode phù hợp với luồng.
+- Required properties have valid values.
+- Required publisher/listener beans have been created.
+- The right transaction manager and persistence implementation are selected.
+- Database schema/migrations are consistent.
+- Broker connection and minimum permissions work.
+- Required exchanges, queues, and bindings exist or declare cleanly.
+- Serializer/deserializer can read supported schema fixtures.
+- Retry, DLQ, and acknowledgement modes match the flow.
 
-Có thể dùng ApplicationRunner hoặc health indicator để kiểm tra dependency, nhưng cần giới hạn timeout và phân biệt trạng thái startup với trạng thái dependency tạm thời. Không gửi message nghiệp vụ giả chỉ để xác minh broker.
+You can use an `ApplicationRunner` or health indicator to verify dependencies, but bound timeouts and distinguish startup checks from transient dependency outages. Do not send fake business messages just to probe the broker.
 
-Health check nên có hai mức:
+Health checks should have two levels:
 
-- Liveness: process còn hoạt động và không bị deadlock.
-- Readiness: dependency bắt buộc và cấu hình cần thiết đã sẵn sàng nhận traffic.
+- Liveness: the process is alive and not deadlocked.
+- Readiness: mandatory dependencies and required configuration are ready to serve traffic.
 
-Không làm liveness fail chỉ vì broker tạm thời mất kết nối nếu ứng dụng có thể tiếp tục phục vụ phần nội bộ và có outbox bền vững; readiness và metric sẽ phản ánh khả năng gửi ra ngoài.
+Do not fail liveness merely because the broker temporarily disconnects if the application can continue serving internal work backed by a durable outbox; readiness and metrics should reflect outbound delivery capability.
 
-## 11. Chẩn đoán lỗi theo ranh giới
+## 11. Boundary-by-Boundary Diagnostics
 
-Khi event không tới nơi nhận, hãy lần theo từng ranh giới thay vì sửa ngẫu nhiên nhiều property.
+When events fail to reach their destination, trace boundary by boundary instead of randomly tweaking properties.
 
-| Dấu hiệu | Kiểm tra đầu tiên | Bằng chứng cần thu thập |
+| Symptom | First Check | Evidence to Gather |
 |---|---|---|
-| Listener không được gọi | Bean registration, event type, transaction phase | ApplicationContext, listener log, publication record |
-| Event bị bỏ qua khi không có transaction | Đường gọi @Transactional, proxy, fallback setting | Transaction active state tại publish |
-| Publication không được lưu | Persistence bean, schema, transaction manager | SQL/DB log, migration version |
-| Publication chưa hoàn tất liên tục | Exception listener, transaction listener, registry update | Event ID, listener ID, stack trace |
-| Producer không kết nối broker | Host, port, vhost, credential, TLS | Connection exception, broker log |
-| Message không vào queue | Exchange, routing key, binding, mandatory return | Returned message, broker topology |
-| Consumer deserialize thất bại | Content type, converter, type mapping, schema | Message headers, payload version |
-| Message redeliver liên tục | Ack mode, exception handler, retry/DLX | Redelivery count, consumer log |
-| Outbox backlog tăng | Relay health, confirms, permissions, lease | Outbox age, send result, broker metrics |
+| Listener not invoked | Bean registration, event type, transaction phase | `ApplicationContext`, listener logs, publication record |
+| Event skipped without transaction | `@Transactional` call path, proxy, fallback setting | Active transaction state at publish time |
+| Publication not persisted | Persistence bean, schema, transaction manager | SQL/DB logs, migration version |
+| Publication stuck incomplete | Listener exceptions, listener transaction, registry update | Event ID, listener ID, stack trace |
+| Producer cannot connect to broker | Host, port, vhost, credentials, TLS | Connection exception, broker logs |
+| Message never reaches queue | Exchange, routing key, binding, mandatory return | Returned message, broker topology |
+| Consumer deserialization fails | Content type, converter, type mapping, schema | Message headers, payload version |
+| Message continuously redelivered | Ack mode, exception handler, retry/DLX | Redelivery count, consumer logs |
+| Outbox backlog growing | Relay health, confirms, permissions, lease | Outbox age, send result, broker metrics |
 
-Nên có eventId, correlationId và aggregateId xuyên suốt log để ghép nối các bước. Không log secret hoặc payload nhạy cảm.
+Include `eventId`, `correlationId`, and `aggregateId` across logs to stitch steps together. Do not log secrets or sensitive payloads.
 
-Khi điều tra, ghi nhận cấu hình đã áp dụng tại runtime (đã loại secret), profile active, phiên bản thư viện và thời điểm triển khai. Đây là dữ liệu quan trọng để tìm lỗi chỉ xảy ra ở một môi trường.
+During investigation, capture the effective runtime configuration (with secrets redacted), active profiles, library versions, and deployment timestamp. This is essential for isolating environment-specific bugs.
 
-## 12. Kiểm thử cấu hình
+## 12. Testing Configuration
 
-Cấu hình phải được kiểm thử như một phần của ứng dụng, không chỉ được xem là file YAML hợp lệ.
+Configuration must be tested as part of the application, not merely treated as valid YAML syntax.
 
-### 12.1. Configuration binding test
+### 12.1. Configuration Binding Tests
 
-Xác minh property được bind đúng kiểu và validation từ chối giá trị thiếu hoặc không hợp lệ. Test cả profile mặc định và profile được hỗ trợ.
+Verify properties bind to the right types and validation rejects missing or invalid values. Test both default and supported profiles.
 
-### 12.2. Application context test
+### 12.2. Application Context Tests
 
-Khởi động context với cấu hình tương ứng để phát hiện:
+Boot the context with corresponding configurations to catch:
 
-- Bean bị thiếu hoặc tạo trùng.
-- Conditional configuration không khớp.
-- Qualifier/transaction manager sai.
-- Listener không được đăng ký.
-- Message converter không tương thích.
+- Missing or duplicate beans.
+- Mismatched conditional configuration.
+- Wrong qualifiers/transaction managers.
+- Unregistered listeners.
+- Incompatible message converters.
 
-Không cần khởi động toàn bộ hệ thống cho mọi unit test; chỉ context test các cấu hình quan trọng và một số profile đại diện.
+You do not need to boot the full system for every unit test; run context tests for critical configurations and representative profiles.
 
-### 12.3. Module event test
+### 12.3. Module Event Tests
 
-Dùng Spring Modulith test support để xác minh event được phát tới listener module mong muốn và cấu trúc module không vi phạm dependency rule. Kiểm tra cả trường hợp publisher transaction rollback và listener thất bại.
+Use Spring Modulith test support to verify events are delivered to expected module listeners and module structure complies with dependency rules. Also test publisher transaction rollbacks and listener failures.
 
-Test module không thay thế integration test broker. Nó xác minh giao tiếp nội bộ và ranh giới module.
+Module tests do not replace broker integration tests. They verify internal communication and module boundaries.
 
-### 12.4. Broker integration test
+### 12.4. Broker Integration Tests
 
-Với RabbitMQ hoặc broker tương ứng, kiểm thử:
+With RabbitMQ or the corresponding broker, test:
 
-- Exchange/queue/binding được khai báo đúng.
-- Routing key đưa message tới queue mong muốn.
-- Publisher confirm và returned message được xử lý.
-- Consumer ack sau transaction.
-- Retry và dead-letter hoạt động theo policy.
-- Payload cũ/mới deserialize đúng hoặc bị từ chối có kiểm soát.
-- Credential và permission tối thiểu đủ cho thao tác cần thiết.
+- Exchanges/queues/bindings are declared accurately.
+- Routing keys deliver messages to the intended queues.
+- Publisher confirms and returned messages are handled.
+- Consumer acks happen after transaction commit.
+- Retries and dead-lettering behave per policy.
+- Old/new payloads deserialize properly or are rejected in a controlled manner.
+- Least-privilege credentials and permissions suffice for required operations.
 
-Dùng container broker hoặc môi trường test tương thích để xác minh semantics thật. Mock RabbitTemplate chỉ kiểm tra lời gọi code, không chứng minh topology và acknowledgement.
+Use a broker container or compatible test environment to verify real semantics. Mocking `RabbitTemplate` only checks method calls; it does not prove topology or acknowledgements.
 
-### 12.5. Kiểm tra cấu hình đã triển khai
+### 12.5. Deployed Configuration Checks
 
-CI có thể validate file cấu hình, nhưng vẫn cần kiểm tra deployment manifest, environment variable và secret reference sau khi render. Tránh in giá trị secret trong log CI. Có thể kiểm tra sự hiện diện và định dạng của biến mà không tiết lộ nội dung.
+CI can validate config files, yet rendered deployment manifests, environment variables, and secret references must still be verified. Avoid printing secret values in CI logs. Check variable presence and format without exposing contents.
 
-## 13. Thay đổi cấu hình an toàn
+## 13. Safe Configuration Changes
 
-Một thay đổi cấu hình có thể ảnh hưởng mọi message đang chờ. Cần có kế hoạch rollout:
+A configuration change can affect every message currently in flight. Have a rollout plan:
 
-1. Xác định property hoặc topology sẽ thay đổi và các consumer bị ảnh hưởng.
-2. Kiểm tra tương thích giữa producer và consumer trong giai đoạn rolling deployment.
-3. Nếu đổi exchange, queue hoặc schema, tạo binding/consumer mới trước khi chuyển producer khi cần.
-4. Giữ khả năng rollback và không xóa queue có message chưa xử lý.
-5. Triển khai theo từng môi trường, quan sát confirm, backlog và DLQ.
-6. Chỉ dọn topology cũ khi đã xác minh không còn producer/consumer sử dụng.
+1. Identify which properties or topology elements will change and which consumers are affected.
+2. Check producer/consumer compatibility during rolling deployments.
+3. When changing exchanges, queues, or schemas, create new bindings/consumers before switching producers if needed.
+4. Keep rollback capability and never delete queues holding unprocessed messages.
+5. Roll out environment by environment, monitoring confirms, backlog, and DLQ.
+6. Clean up old topology only after verifying no producers or consumers still use it.
 
-Với thay đổi credential, có thể tạo credential mới, cấp quyền, triển khai ứng dụng dùng credential mới, xác minh kết nối rồi mới thu hồi credential cũ. Với schema, ưu tiên triển khai consumer tương thích trước producer phát version mới.
+For credential rotation, create new credentials, grant permissions, deploy applications using the new credentials, verify connectivity, and only then revoke the old credentials. For schemas, deploy compatible consumers before producers emit the new version.
 
-Không thay đổi nhiều nhóm cấu hình cùng lúc nếu chưa có cách xác định nguyên nhân khi rollout thất bại.
+Do not change multiple unrelated configuration groups simultaneously unless you can isolate the cause if a rollout fails.
 
-## 14. Các lỗi cấu hình thường gặp
+## 14. Common Configuration Pitfalls
 
-**Listener không nằm trong component scan.** Bean không được tạo nên event không có consumer. Kiểm tra package, stereotype và profile.
+**Listener outside component scan.** Bean is not created, so events have no consumer. Check package, stereotype, and profile.
 
-**Sai event type.** Publisher phát DTO mới nhưng listener vẫn đăng ký kiểu cũ. Kiểm tra contract và converter.
+**Wrong event type.** Producer emits a new DTO while listener subscribes to the old type. Check contract and converter.
 
-**Publisher chạy ngoài transaction.** AFTER_COMMIT listener không được kích hoạt theo kỳ vọng. Kiểm tra proxy và transaction boundary.
+**Publisher running outside a transaction.** `AFTER_COMMIT` listener is not triggered as expected. Check proxies and transaction boundaries.
 
-**Sai transaction manager.** Dữ liệu nghiệp vụ và publication/outbox không commit cùng nhau. Kiểm tra datasource và transaction manager thực tế.
+**Wrong transaction manager.** Business data and publication/outbox do not commit together. Verify actual datasources and transaction managers.
 
-**Thiếu persistence schema cho registry.** Publication không được lưu bền vững hoặc listener lỗi khi ghi trạng thái. Dùng migration đúng phiên bản.
+**Missing registry persistence schema.** Publications are not durably saved or listeners fail updating state. Run migrations matching your version.
 
-**Sai exchange hoặc binding.** Producer gửi nhưng không có queue nhận. Kiểm tra mandatory returns và topology.
+**Wrong exchange or binding.** Producer sends, but no queue receives. Check mandatory returns and topology.
 
-**Sai content type hoặc schema.** Consumer không deserialize được. Kiểm tra converter, headers và schema version.
+**Wrong content type or schema.** Consumer cannot deserialize. Check converters, headers, and schema version.
 
-**Credential thiếu quyền.** Kết nối thành công nhưng publish/consume bị từ chối. Cấp quyền tối thiểu đúng vhost và resource.
+**Insufficient credential permissions.** Connection succeeds, but publish/consume is denied. Grant least-privilege permissions on the right vhost and resources.
 
-**Retry vô hạn cho lỗi cấu hình.** Backlog tăng mà nguyên nhân không đổi. Fail fast hoặc dừng luồng liên quan, sửa cấu hình rồi phục hồi có kiểm soát.
+**Infinite retries on configuration errors.** Backlog grows while the root cause never changes. Fail fast or pause the affected flow, fix configuration, then recover cleanly.
 
-**Default value che lỗi.** Ứng dụng chạy ở chế độ yếu hơn yêu cầu. Validate property bắt buộc và fail startup khi thiếu.
+**Defaults masking errors.** Application runs in a weaker mode than required. Validate mandatory properties and fail startup if missing.
 
-## 15. Quy trình xử lý một lỗi cấu hình event
+## 15. Procedure for Resolving an Event Configuration Error
 
-Khi phát hiện luồng event không hoạt động, có thể làm theo trình tự:
+When an event flow stops working, follow this sequence:
 
-1. Xác định eventId, publisher, listener/consumer và môi trường xảy ra lỗi.
-2. Phân loại lỗi là cấu hình, hạ tầng tạm thời, dữ liệu hay nghiệp vụ.
-3. Kiểm tra bean registration, event type và transaction phase.
-4. Kiểm tra Event Publication Registry/outbox persistence nếu có.
-5. Nếu qua broker, kiểm tra connection, vhost, permission, exchange, queue và binding.
-6. Kiểm tra content type, serializer, schema version và retry/ack policy.
-7. Sửa một nhóm cấu hình có phạm vi rõ, validate và triển khai.
-8. Kiểm thử một event đại diện qua đúng luồng.
-9. Phục hồi publication/outbox/DLQ bị ảnh hưởng bằng retry hoặc replay có kiểm soát.
-10. Theo dõi backlog, lỗi mới và metric sau khi phục hồi.
+1. Identify the `eventId`, publisher, listener/consumer, and environment where the error occurs.
+2. Classify the error as configuration, transient infrastructure, data, or business.
+3. Check bean registration, event type, and transaction phase.
+4. Check Event Publication Registry/outbox persistence if applicable.
+5. If traversing a broker, check connection, vhost, permissions, exchange, queue, and binding.
+6. Check content type, serializer, schema version, and retry/ack policy.
+7. Fix a single well-scoped configuration group, validate, and deploy.
+8. Test a representative event through the exact flow.
+9. Recover affected publications/outbox/DLQ via controlled retry or replay.
+10. Monitor backlog, new errors, and metrics after recovery.
 
-Không xóa publication, outbox record hoặc message trong DLQ trước khi biết trạng thái side effect. Nếu không chắc consumer đã xử lý hay chưa, kiểm tra idempotency record hoặc trạng thái nghiệp vụ trước khi replay.
+Do not delete publications, outbox records, or DLQ messages before knowing the state of side effects. If unsure whether a consumer already processed an event, check idempotency records or business state before replaying.
 
-Cấu hình event tốt phải có validation, quan sát được và được kiểm thử ở đúng ranh giới. Spring Modulith giúp tổ chức publisher, listener và publication registry trong ứng dụng; adapter và broker bổ sung các cấu hình vận chuyển riêng. Khi bean, transaction, persistence, schema, topology, permission và retry policy được kiểm tra rõ ràng, lỗi cấu hình có thể được phát hiện trước khi tạo backlog và phục hồi mà không làm mất hoặc nhân đôi side effect.
+Good event configuration must be validated, observable, and tested at the right boundaries. Spring Modulith organizes publishers, listeners, and the publication registry inside the application; adapters and brokers add their own transport configurations. When beans, transactions, persistence, schemas, topology, permissions, and retry policies are verified systematically, configuration errors can be caught before building up a backlog and recovered without losing or duplicating side effects.

@@ -1,37 +1,37 @@
-# Bộ nhớ đệm danh mục và phản hồi có điều kiện bằng ETag theo phiên bản hỗ trợ
+# Catalog caching and conditional responses with ETag by supported version
 
-## Vì sao cần cache catalog?
+## Why cache the catalog?
 
-Trong Open Service Broker API (OSB API), nền tảng gọi `GET /v2/catalog` để lấy danh sách service offering và service plan mà broker cung cấp. Nền tảng có thể truy vấn catalog định kỳ để cập nhật marketplace hoặc giao diện quản lý dịch vụ. Khi catalog lớn, được tạo từ cơ sở dữ liệu hay hệ thống cấu hình từ xa, việc dựng và truyền toàn bộ JSON ở mỗi lần gọi có thể tốn CPU, I/O và băng thông.
+In the Open Service Broker API (OSB API), the platform calls `GET /v2/catalog` to retrieve the list of service offerings and service plans provided by the broker. The platform may query the catalog periodically to refresh the marketplace or service management UI. When the catalog is large or built from a database or remote configuration system, constructing and transmitting the full JSON on every request can consume significant CPU, I/O, and bandwidth.
 
-**Bộ nhớ đệm catalog** giúp broker tái sử dụng một snapshot đã được tính toán, còn **ETag** cho phép nền tảng hỏi liệu snapshot có thay đổi kể từ lần nhận trước hay chưa. Nếu nội dung vẫn giống nhau, broker có thể trả `304 Not Modified` và bỏ phần JSON response body. Nếu catalog đã thay đổi, broker trả `200 OK`, ETag mới và catalog hiện tại.
+**Catalog caching** lets the broker reuse a precomputed snapshot, while **ETag** allows the platform to ask whether the snapshot has changed since the last fetch. If the content remains identical, the broker can return `304 Not Modified` and omit the JSON response body. If the catalog has changed, the broker returns `200 OK`, a new ETag, and the current catalog.
 
-Module `SPRING_CLOUD_SERVICE_BROKER` sử dụng Spring Cloud Open Service Broker để xây dựng broker tuân theo OSB API. Với một broker phục vụ nhiều service, plan hoặc nhiều nền tảng, thiết kế cache cần bảo đảm catalog luôn nhất quán với dữ liệu cấu hình, đồng thời tôn trọng phiên bản API và khả năng thực tế của client.
+The `SPRING_CLOUD_SERVICE_BROKER` module uses Spring Cloud Open Service Broker to build an OSB API-compliant broker. For a broker serving multiple services, plans, or platforms, cache design must ensure the catalog stays consistent with configuration data while respecting the API version and actual client capabilities.
 
-## Phân biệt cache nội bộ và cache HTTP
+## Distinguishing internal caching from HTTP caching
 
-Có hai lớp cache liên quan nhưng giải quyết hai vấn đề khác nhau:
+There are two related caching layers that solve two different problems:
 
-| Lớp | Nơi hoạt động | Mục tiêu | Ví dụ |
+| Layer | Where it operates | Goal | Example |
 |---|---|---|---|
-| Cache nội bộ broker | Trong ứng dụng Spring hoặc kho cache dùng chung. | Tránh truy vấn và dựng catalog lặp lại từ database, cấu hình hoặc API bên ngoài. | Giữ một `CatalogSnapshot` đã được dựng sẵn trong bộ nhớ. |
-| Cache HTTP có xác thực lại | Giữa nền tảng, proxy được phép cache và broker. | Tránh truyền lại body khi representation không đổi. | Nền tảng gửi `If-None-Match`; broker trả `304 Not Modified`. |
+| Broker internal cache | Inside the Spring application or a shared cache store. | Avoid repeatedly querying and building the catalog from databases, configs, or external APIs. | Keeping a prebuilt `CatalogSnapshot` in memory. |
+| Revalidated HTTP cache | Between the platform, cache-capable proxies, and the broker. | Avoid retransmitting the body when the representation has not changed. | Platform sends `If-None-Match`; broker returns `304 Not Modified`. |
 
-Hai lớp có thể dùng cùng một phiên bản catalog, nhưng không thay thế nhau. Cache nội bộ giúp broker trả lời nhanh hơn; ETag giúp hai phía xác nhận dữ liệu có thay đổi hay không. Ngay cả khi broker có cache nội bộ, nó vẫn có thể trả `200` cho mọi request. Ngược lại, broker có thể tính ETag từ nguồn dữ liệu mà không giữ một cache dài hạn.
+The two layers can use the same catalog version, yet they do not replace each other. Internal caching helps the broker respond faster; ETag lets both sides confirm whether data has changed. Even when a broker has an internal cache, it can still return `200` for every request. Conversely, a broker can compute an ETag from the data source without maintaining a long-lived cache.
 
-## ETag và phản hồi có điều kiện hoạt động như thế nào?
+## How do ETags and conditional responses work?
 
-`ETag` (entity tag) là một validator do máy chủ tạo ra để đại diện cho một phiên bản của HTTP representation. Với catalog, broker trả ETag trong response `200 OK`. Nền tảng lưu lại giá trị này và gửi nó trong header `If-None-Match` ở lần `GET /v2/catalog` kế tiếp.
+`ETag` (entity tag) is a server-generated validator representing a specific version of an HTTP representation. For the catalog, the broker returns the ETag in a `200 OK` response. The platform stores this value and sends it in the `If-None-Match` header on the next `GET /v2/catalog` call.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Nền tảng gọi catalog lần đầu, chưa có validator.
-2. Broker lấy snapshot catalog hiện tại, tạo ETag và trả `200 OK`, header `ETag` cùng JSON body.
-3. Nền tảng lưu ETag.
-4. Khi cần kiểm tra catalog, nền tảng gửi `If-None-Match` với ETag đã nhận.
-5. Broker so sánh validator của request với representation hiện tại. Nếu khớp, broker trả `304 Not Modified` không có body. Nếu không khớp, broker trả `200 OK`, body mới và ETag mới.
+1. The platform requests the catalog for the first time with no validator.
+2. The broker retrieves the current catalog snapshot, computes an ETag, and returns `200 OK`, the `ETag` header, and the JSON body.
+3. The platform stores the ETag.
+4. When checking the catalog again, the platform sends `If-None-Match` with the received ETag.
+5. The broker compares the request validator against the current representation. If they match, the broker returns `304 Not Modified` with no body. If they do not match, the broker returns `200 OK`, the new body, and the new ETag.
 
-Ví dụ lần truy vấn đầu tiên:
+Example first query:
 
 ```http
 GET /v2/catalog HTTP/1.1
@@ -50,13 +50,13 @@ Cache-Control: private, max-age=60
     {
       "id": "service-postgresql",
       "name": "postgresql",
-      "description": "Dịch vụ PostgreSQL được quản lý",
+      "description": "Managed PostgreSQL service",
       "bindable": true,
       "plans": [
         {
           "id": "plan-standard",
           "name": "standard",
-          "description": "Gói tiêu chuẩn"
+          "description": "Standard plan"
         }
       ]
     }
@@ -64,7 +64,7 @@ Cache-Control: private, max-age=60
 }
 ```
 
-Ví dụ lần truy vấn tiếp theo khi catalog chưa đổi:
+Example subsequent query when the catalog has not changed:
 
 ```http
 GET /v2/catalog HTTP/1.1
@@ -78,42 +78,42 @@ ETag: "catalog-a91c7d"
 Cache-Control: private, max-age=60
 ```
 
-`304` chỉ cho biết representation đã được cache vẫn còn phù hợp; response không gửi lại JSON catalog. Client tiếp tục dùng body mà nó đã lưu từ lần `200` trước. Khi catalog thay đổi, ví dụ plan được thêm hoặc metadata được sửa, ETag phải thay đổi để nền tảng nhận được body mới.
+`304` merely indicates that the cached representation is still valid; the response does not resend the catalog JSON. The client continues using the body saved from the earlier `200` response. When the catalog changes, such as adding a plan or editing metadata, the ETag must change so the platform receives the new body.
 
-## Khả năng hỗ trợ và tương thích phiên bản
+## Supportability and version compatibility
 
-Đây là điểm cần kiểm tra trước khi triển khai: OSB API mô tả `ETag` và `If-Modified-Since` là các HTTP header mà **Service Broker và Platform có thể hỗ trợ** (`MAY`) để cache catalog. Điều đó có nghĩa tính năng là tùy chọn; không thể giả định mọi nền tảng, broker hoặc phiên bản thư viện đều tự động bật nó.
+This must be verified before implementation: the OSB API describes `ETag` and `If-Modified-Since` as HTTP headers that **Service Brokers and Platforms may support** (`MAY`) for catalog caching. That means the feature is optional; you cannot assume every platform, broker, or library version enables it automatically.
 
-Header `X-Broker-API-Version` cho biết phiên bản OSB API mà nền tảng sử dụng. Broker cần xác minh phiên bản đó theo cấu hình và ma trận tương thích của mình. Tuy nhiên, chỉ nhìn thấy một giá trị phiên bản trong header không đủ để kết luận client đang gửi `If-None-Match` hoặc có xử lý `304`. Cần kiểm tra tài liệu phiên bản OSB API, tài liệu nền tảng và hành vi client thực tế.
+The `X-Broker-API-Version` header indicates the OSB API version used by the platform. The broker must verify that version against its configuration and compatibility matrix. However, merely seeing a version value in the header is not enough to conclude the client sends `If-None-Match` or handles `304`. Verify the OSB API version documentation, platform documentation, and actual client behavior.
 
-Với Spring Cloud Open Service Broker, tài liệu tham chiếu phiên bản 4.4.1 cung cấp `CatalogService.getResponseEntityCatalog(HttpHeaders)` để broker tự xử lý cache và ETag cho endpoint catalog. Tài liệu của phiên bản này minh họa cách đọc `If-None-Match` từ request header và trả `304` hoặc `200` bằng `ResponseEntity`. Khi dùng phiên bản framework khác, hãy kiểm tra Javadoc/reference đúng phiên bản đang khai báo trong dự án để xác nhận phương thức và chữ ký tương ứng; không sao chép API của bản mới hơn vào một bản cũ mà chưa kiểm tra.
+For Spring Cloud Open Service Broker, the version 4.4.1 reference documentation provides `CatalogService.getResponseEntityCatalog(HttpHeaders)` so the broker can handle caching and ETags for the catalog endpoint. That version's documentation illustrates reading `If-None-Match` from request headers and returning `304` or `200` using `ResponseEntity`. When using a different framework version, check the Javadoc/reference for the exact version declared in your project to confirm the corresponding methods and signatures; never copy an API from a newer release into an older version without checking.
 
-Có thể áp dụng ma trận quyết định sau:
+You can apply the following decision matrix:
 
-| Broker | Platform | Cách xử lý |
+| Broker | Platform | Handling |
 |---|---|---|
-| Không hỗ trợ validator | Không gửi conditional header | Trả `200 OK` và catalog đầy đủ. |
-| Hỗ trợ ETag | Không gửi `If-None-Match` | Trả `200 OK` cùng ETag; client vẫn nhận đầy đủ body. |
-| Hỗ trợ ETag | Gửi `If-None-Match` | So sánh validator; trả `304` khi khớp, `200` khi khác. |
-| Hỗ trợ `If-Modified-Since` | Gửi header tương ứng | So sánh thời điểm sửa đổi theo HTTP semantics; trả `304` nếu chưa thay đổi. |
-| Một bên không hỗ trợ conditional request | Bên kia có hỗ trợ | Giao thức vẫn hoạt động bằng phản hồi `200` thông thường; không ép client phải dùng cache. |
+| Does not support validators | Does not send conditional headers | Returns `200 OK` and the full catalog. |
+| Supports ETag | Does not send `If-None-Match` | Returns `200 OK` with ETag; client still receives the full body. |
+| Supports ETag | Sends `If-None-Match` | Compares validators; returns `304` on match, `200` on mismatch. |
+| Supports `If-Modified-Since` | Sends matching header | Compares modification time per HTTP semantics; returns `304` if unchanged. |
+| One side lacks conditional request support | Other side supports it | Protocol still operates with normal `200` responses; never force the client to use caching. |
 
-Nếu triển khai cần dựa vào ETag, phải kiểm tra đồng thời ba phần: phiên bản OSB API được cấu hình, phiên bản Spring Cloud Open Service Broker được dùng và nền tảng sẽ gọi broker. Hãy thử nghiệm request thực tế với và không có conditional header trước khi bật hành vi này trong production.
+If the implementation must rely on ETag, check all three parts together: the configured OSB API version, the Spring Cloud Open Service Broker version in use, and the platform calling the broker. Test real requests with and without conditional headers before enabling this behavior in production.
 
-## Tạo ETag ổn định cho catalog
+## Generating a stable ETag for the catalog
 
-ETag cần thay đổi khi representation catalog thay đổi và giữ nguyên khi representation không thay đổi. Có hai cách thường dùng:
+An ETag must change whenever the catalog representation changes and remain unchanged when the representation does not change. Two approaches are commonly used:
 
-| Cách tạo | Ý tưởng | Ưu điểm | Điểm cần lưu ý |
+| Generation method | Idea | Advantages | Key considerations |
 |---|---|---|---|
-| Hash nội dung | Tuần tự hóa catalog theo cách ổn định rồi tính SHA-256 hoặc hash phù hợp trên bytes. | Validator gắn trực tiếp với nội dung được trả. | Cần serialization ổn định; thay đổi thứ tự field hoặc định dạng có thể làm hash đổi dù dữ liệu logic giống nhau. |
-| Phiên bản catalog | Tăng revision khi có thay đổi làm thay đổi response. | Tính nhanh, thuận tiện khi catalog được quản lý bằng cấu hình hoặc database. | Mọi đường cập nhật catalog phải tăng revision; bỏ sót một trường sẽ làm ETag cũ được dùng sai. |
+| Content hash | Deterministically serialize the catalog, then compute SHA-256 or a suitable hash over the bytes. | Validator is tied directly to the returned content. | Requires deterministic serialization; changing field order or formatting can alter the hash even when logical data is identical. |
+| Catalog version | Increment a revision whenever a change alters the response. | Fast to compute, convenient when the catalog is managed via config or database. | Every catalog update path must increment the revision; missing one field causes an old ETag to be reused erroneously. |
 
-Ví dụ một ETag dựa trên hash có thể có dạng `"sha256-<digest>"`. Đây là chuỗi minh họa; broker phải tự tạo digest từ representation thực tế. ETag là giá trị opaque đối với client: nền tảng chỉ lưu và gửi lại, không phân tích cấu trúc hoặc tự dựng ETag.
+For example, a hash-based ETag might take the form `"sha256-<digest>"`. This is an illustrative string; the broker must compute the digest from the actual representation. The ETag is an opaque value to the client: the platform only stores and returns it, without parsing its structure or constructing ETags itself.
 
-Không nên tạo ETag dựa trên thời gian hiện tại của mỗi request. Nếu giá trị thay đổi mỗi lần gọi, client sẽ luôn nhận `200` dù catalog không đổi. Cũng không nên dùng riêng một biến đếm trong bộ nhớ của từng replica nếu các replica có thể có revision khác nhau cho cùng một catalog.
+Avoid generating an ETag from the current timestamp on each request. If the value changes on every call, the client will always receive `200` even when the catalog has not changed. Also avoid using an independent in-memory counter per replica if replicas might end up with different revisions for the same catalog.
 
-Một `CatalogSnapshot` có thể gom dữ liệu và validator thành một đơn vị bất biến:
+A `CatalogSnapshot` can bundle the data and validator into one immutable unit:
 
 ```java
 public record CatalogSnapshot(
@@ -124,58 +124,58 @@ public record CatalogSnapshot(
 }
 ```
 
-Đây là mô hình minh họa. `Catalog` là model của Spring Cloud Open Service Broker; `etag`, `generatedAt` và `revision` là metadata nội bộ của ứng dụng. Khi tạo snapshot, broker cần tính ETag từ chính catalog được giữ trong snapshot để tránh trường hợp header đại diện cho phiên bản A nhưng body lại được đọc từ phiên bản B.
+This is an illustrative model. `Catalog` is the Spring Cloud Open Service Broker model; `etag`, `generatedAt`, and `revision` are internal application metadata. When creating a snapshot, the broker must compute the ETag from the exact catalog held inside that snapshot to avoid a header representing version A while the body is read from version B.
 
-## Những thay đổi nào phải làm ETag đổi?
+## Which changes must change the ETag?
 
-ETag phải đại diện cho toàn bộ representation được trả ở `/v2/catalog`. Vì vậy, cần thay đổi validator khi bất kỳ dữ liệu nào trong response thay đổi, chẳng hạn:
+The ETag must represent the entire representation returned at `/v2/catalog`. Therefore, change the validator whenever any data in the response changes, such as:
 
-- Thêm hoặc gỡ service offering.
-- Thêm, gỡ hoặc sửa service plan.
-- Sửa `name`, `description`, `tags`, `requires` hoặc `metadata`.
-- Thay đổi khả năng `bindable`, `instances_retrievable`, `bindings_retrievable` hoặc `plan_updateable`.
-- Thay đổi schema tham số, thông tin bảo trì hoặc extension metadata được công bố.
-- Thay đổi representation do cấu hình theo nền tảng hoặc tenant.
+- Adding or removing a service offering.
+- Adding, removing, or modifying a service plan.
+- Modifying `name`, `description`, `tags`, `requires`, or `metadata`.
+- Changing `bindable`, `instances_retrievable`, `bindings_retrievable`, or `plan_updateable` capabilities.
+- Changing parameter schemas, maintenance info, or published extension metadata.
+- Changing the representation due to platform- or tenant-specific configuration.
 
-Đặc biệt, ID của service offering và plan phải ổn định qua các lần đọc catalog. OSB API dùng ID để nền tảng nhận diện cùng một tài nguyên giữa những lần truy vấn. Sửa mô tả hoặc metadata có thể làm ETag thay đổi, nhưng không được đổi ID của một tài nguyên chỉ để biểu thị phiên bản mới. Khi ngừng cung cấp service/plan, cần có chiến lược deprecation vì nền tảng có thể vẫn đang quản lý instance đã tạo trước đó.
+In particular, service offering and plan IDs must remain stable across catalog reads. The OSB API uses IDs so the platform recognizes the same resource across queries. Editing descriptions or metadata may change the ETag, but you must never change a resource's ID merely to denote a new version. When retiring a service/plan, establish a deprecation strategy because the platform may still manage previously created instances.
 
-## Lưu trữ và làm mới cache nội bộ
+## Storing and refreshing the internal cache
 
-Với catalog tĩnh, broker có thể dựng snapshot khi ứng dụng khởi động rồi tái sử dụng cho các request. Với catalog lấy từ database, file cấu hình hoặc dịch vụ quản trị, nên có cơ chế làm mới có kiểm soát.
+For a static catalog, the broker can build the snapshot at application startup and reuse it across requests. For a catalog loaded from a database, configuration file, or management service, establish a controlled refresh mechanism.
 
-Một luồng làm mới điển hình:
+A typical refresh flow:
 
-1. Đọc cấu hình catalog mới từ nguồn dữ liệu.
-2. Kiểm tra cấu trúc, tính duy nhất của ID và quan hệ giữa service với plan.
-3. Tạo object catalog hoàn chỉnh và tuần tự hóa theo quy tắc ổn định.
-4. Tính ETag hoặc lấy revision mới.
-5. Công bố snapshot mới một cách nguyên tử để request chỉ thấy snapshot cũ hoàn chỉnh hoặc snapshot mới hoàn chỉnh.
-6. Giữ snapshot cũ nếu lần làm mới thất bại, đồng thời ghi log và phát cảnh báo để người vận hành xử lý.
+1. Read the new catalog configuration from the data source.
+2. Validate structure, ID uniqueness, and relationships between services and plans.
+3. Build the complete catalog object and serialize it deterministically.
+4. Compute the ETag or obtain the new revision.
+5. Atomically publish the new snapshot so requests see either the complete old snapshot or the complete new snapshot.
+6. Retain the old snapshot if refresh fails, while logging and alerting operators to investigate.
 
-Ví dụ sơ đồ:
+Example diagram:
 
 ```mermaid
 flowchart TD
-    SRC["Nguồn cấu hình / database"] --> REFRESH["Catalog refresh service"]
-    REFRESH --> VALIDATE["Kiểm tra service, plan và ID"]
-    VALIDATE --> BUILD["Dựng catalog representation"]
-    BUILD --> HASH["Tính ETag / revision"]
-    HASH --> SNAP["Công bố CatalogSnapshot bất biến"]
+    SRC["Configuration source / database"] --> REFRESH["Catalog refresh service"]
+    REFRESH --> VALIDATE["Validate service, plan, and IDs"]
+    VALIDATE --> BUILD["Build catalog representation"]
+    BUILD --> HASH["Compute ETag / revision"]
+    HASH --> SNAP["Publish immutable CatalogSnapshot"]
     SNAP --> API["GET /v2/catalog"]
-    API --> COMPARE["So sánh If-None-Match"]
-    COMPARE -->|"Khớp"| NOTMOD["304 Not Modified"]
-    COMPARE -->|"Không khớp hoặc không có"| BODY["200 OK + ETag + catalog"]
+    API --> COMPARE["Compare If-None-Match"]
+    COMPARE -->|"Matches"| NOTMOD["304 Not Modified"]
+    COMPARE -->|"Mismatch or absent"| BODY["200 OK + ETag + catalog"]
 ```
 
-Với broker chạy nhiều replica, các replica phải nhìn thấy cùng một revision cho cùng một catalog representation. Có thể dùng một nguồn cấu hình/version dùng chung, cache phân tán hoặc sự kiện invalidation để đồng bộ. Nếu mỗi replica tự tăng bộ đếm độc lập, cùng một catalog có thể sinh ETag khác nhau, khiến request chuyển replica liên tục nhận `200` không cần thiết.
+For multi-replica brokers, all replicas must observe the same revision for the same catalog representation. You can use a shared configuration/version source, a distributed cache, or invalidation events to synchronize. If each replica increments its own independent counter, the same catalog can produce different ETags, causing requests routed across replicas to repeatedly receive unnecessary `200` responses.
 
-TTL là một cách giới hạn thời gian giữ cache, nhưng TTL không thay thế invalidation. Khi người quản trị cập nhật plan, broker có thể cần làm mới ngay thay vì đợi hết TTL. Ngược lại, với nguồn cấu hình ổn định, TTL dài hơn có thể giảm chi phí đọc. Lựa chọn cần cân bằng độ mới dữ liệu và tải lên nguồn cấu hình.
+TTL limits how long a cache is retained, but TTL does not replace invalidation. When an administrator updates a plan, the broker may need to refresh immediately instead of waiting for TTL expiration. Conversely, with a stable configuration source, a longer TTL reduces read overhead. The choice must balance data freshness against load on the configuration source.
 
-## Triển khai ETag với Spring Cloud Open Service Broker
+## Implementing ETag with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cho phép cung cấp catalog thông qua một `Catalog` bean hoặc triển khai `CatalogService`. Khi cần kiểm soát response header và mã trạng thái của endpoint catalog, phiên bản framework có hỗ trợ có thể override `getResponseEntityCatalog(HttpHeaders)`.
+Spring Cloud Open Service Broker lets you supply the catalog through a `Catalog` bean or a `CatalogService` implementation. When you need control over response headers and status codes on the catalog endpoint, supporting framework versions allow overriding `getResponseEntityCatalog(HttpHeaders)`.
 
-Ví dụ sau minh họa cách nối snapshot nội bộ với conditional request. Hàm `etagMatches` là helper của ứng dụng, phải xử lý đúng danh sách ETag, wildcard `*` và quy tắc so sánh validator HTTP; phần đó được lược khỏi ví dụ để tập trung vào luồng response.
+The following example illustrates wiring an internal snapshot to conditional requests. The `etagMatches` method is an application helper that must properly handle ETag lists, the `*` wildcard, and HTTP validator comparison rules; that detail is omitted from the example to focus on the response flow.
 
 ```java
 @Service
@@ -224,27 +224,27 @@ public class CachedCatalogService implements CatalogService {
     }
 
     private boolean etagMatches(List<String> candidates, String currentEtag) {
-        // Implement theo quy tắc If-None-Match của HTTP.
-        // Không chỉ so sánh chuỗi đơn giản nếu header có nhiều validator.
+        // Implement according to HTTP If-None-Match rules.
+        // Do not rely on simple string equality if the header contains multiple validators.
         throw new UnsupportedOperationException("Implement HTTP ETag matching");
     }
 }
 ```
 
-Đoạn mã minh họa cấu trúc tích hợp; `CatalogSnapshotProvider`, `CatalogSnapshot`, `catalogLookup` và hàm so sánh ETag là thành phần do ứng dụng xây dựng. Hãy bảo đảm `catalogLookup` đọc từ đúng snapshot đã được chọn cho request. Tùy phiên bản thư viện, chữ ký API model có thể khác; hãy đối chiếu Javadoc của dependency đang dùng trước khi chuyển ví dụ thành mã chạy thực tế. Không giữ `UnsupportedOperationException` trong triển khai production.
+This snippet illustrates the integration structure; `CatalogSnapshotProvider`, `CatalogSnapshot`, `catalogLookup`, and the ETag matching function are application-built components. Ensure `catalogLookup` reads from the exact snapshot selected for the request. Depending on the library version, model API signatures may differ; check the Javadoc of your dependency before turning the example into runnable code. Never leave `UnsupportedOperationException` in production implementations.
 
-Nếu broker chỉ cần catalog tĩnh và không cần điều khiển HTTP response, cung cấp `Catalog` bean hoặc `getCatalog()` có thể là đủ. Chỉ triển khai hook response khi có nhu cầu xử lý validator/cache header và phiên bản framework đang dùng hỗ trợ hook đó.
+If the broker only needs a static catalog without HTTP response control, providing a `Catalog` bean or `getCatalog()` may suffice. Implement the response hook only when you need to handle validators/cache headers and the framework version in use supports that hook.
 
-## `If-Modified-Since` và `Last-Modified`
+## `If-Modified-Since` and `Last-Modified`
 
-OSB API cũng cho phép broker và nền tảng hỗ trợ `If-Modified-Since`. Cơ chế này dựa trên thời điểm representation được sửa đổi:
+The OSB API also allows brokers and platforms to support `If-Modified-Since`. This mechanism relies on the timestamp when the representation was modified:
 
-- Broker trả `Last-Modified` cùng response catalog.
-- Nền tảng lưu thời điểm đó và gửi `If-Modified-Since` ở request sau.
-- Nếu catalog chưa thay đổi kể từ thời điểm được chỉ ra, broker có thể trả `304 Not Modified`.
-- Nếu đã thay đổi, broker trả `200 OK` với catalog mới.
+- The broker returns `Last-Modified` with the catalog response.
+- The platform stores that timestamp and sends `If-Modified-Since` in subsequent requests.
+- If the catalog has not changed since the indicated time, the broker can return `304 Not Modified`.
+- If it has changed, the broker returns `200 OK` with the new catalog.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v2/catalog HTTP/1.1
@@ -252,52 +252,52 @@ X-Broker-API-Version: 2.17
 If-Modified-Since: Tue, 24 Nov 2026 10:00:00 GMT
 ```
 
-ETag thường chính xác hơn cho việc xác thực representation vì không phụ thuộc độ phân giải thời gian của header ngày. `Last-Modified` có thể hữu ích với hệ thống đã có timestamp tin cậy hoặc client chỉ hỗ trợ cơ chế này. Nếu request gửi cả `If-None-Match` và `If-Modified-Since`, broker cần tuân theo thứ tự ưu tiên của conditional request HTTP; không tự xử lý hai header như hai điều kiện độc lập theo phép OR.
+ETag is generally more accurate for validating representations because it does not depend on the time resolution of date headers. `Last-Modified` can be helpful for systems that already have trusted timestamps or clients that only support this mechanism. If a request sends both `If-None-Match` and `If-Modified-Since`, the broker must follow HTTP conditional request precedence rules; do not evaluate the two headers as independent OR conditions.
 
-## Cache-Control, quyền truy cập và biến thể catalog
+## Cache-Control, access rights, and catalog variants
 
-ETag trả lời câu hỏi “representation có đổi không?”, còn `Cache-Control` quy định cache được giữ trong bao lâu và ai được phép lưu. Hai header có vai trò khác nhau.
+ETag answers the question "has the representation changed?", whereas `Cache-Control` governs how long caches may retain the response and who is allowed to store it. The two headers serve different roles.
 
-| Chính sách | Ý nghĩa thực tế | Khi cân nhắc |
+| Policy | Practical meaning | When to consider |
 |---|---|---|
-| `Cache-Control: private, max-age=60` | Cache riêng của client được giữ tươi trong tối đa 60 giây; cache dùng chung không được lưu response này. | Catalog không nhạy cảm nhưng cần giới hạn cache ở client cụ thể. |
-| `Cache-Control: private, no-cache` | Client có thể lưu bản sao riêng nhưng phải xác thực lại trước khi dùng. | Cần kiểm tra ETag thường xuyên để giảm truyền body. |
-| `Cache-Control: no-store` | Cache không được lưu representation. | Catalog chứa dữ liệu không được phép lưu hoặc chính sách bảo mật yêu cầu không cache. Khi dùng chính sách này, lợi ích cache HTTP giảm đáng kể. |
+| `Cache-Control: private, max-age=60` | Client private cache stays fresh for up to 60 seconds; shared caches must not store this response. | Non-sensitive catalog where caching should be restricted to a specific client. |
+| `Cache-Control: private, no-cache` | Client may store a private copy but must revalidate before using it. | Frequent ETag checks needed to reduce body transfers. |
+| `Cache-Control: no-store` | Caches must not store the representation. | Catalog contains data not permitted to be stored or security policy forbids caching. With this policy, HTTP caching benefits drop significantly. |
 
-Không nên mặc định dùng `public` cho catalog nếu response có thể thay đổi theo nền tảng, tenant, quyền truy cập hoặc cấu hình đăng ký broker. Nếu hai client được phép thấy các catalog khác nhau, ETag cũng phải được tính riêng cho từng representation. Có thể cần phân vùng cache theo `platformInstanceId`/tenant và dùng `Vary` khi response thực sự phụ thuộc header tương ứng. Tránh dùng cache dùng chung nếu chưa chứng minh được representation có thể chia sẻ an toàn.
+Avoid defaulting to `public` for the catalog if responses can vary by platform, tenant, access rights, or broker registration configuration. If two clients are allowed to see different catalogs, ETags must also be computed separately per representation. You may need to partition caches by `platformInstanceId`/tenant and use `Vary` when the response actually depends on corresponding headers. Avoid shared caches unless you have proven the representation can be shared safely.
 
-Catalog chỉ nên chứa metadata công bố cho nền tảng. Không đưa password, token hoặc credential của service instance vào catalog. Những bí mật này thuộc luồng binding và cần được bảo vệ theo chính sách bảo mật riêng.
+The catalog should contain only metadata published for the platform. Never include service instance passwords, tokens, or credentials in the catalog. Those secrets belong to the binding flow and must be protected under separate security policies.
 
-## Các lỗi thường gặp và cách kiểm tra
+## Common mistakes and how to test
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Tạo ETag mới ở mỗi request | Luôn trả `200`, cache không có tác dụng. | Tạo validator từ snapshot hoặc revision ổn định. |
-| Nội dung thay đổi nhưng ETag giữ nguyên | Nền tảng nhận `304` và tiếp tục dùng catalog cũ. | Bao phủ mọi field của response trong hash/revision và invalidation. |
-| ETag được tính từ snapshot A nhưng body lấy từ snapshot B | Header và body không cùng một phiên bản. | Đọc một snapshot bất biến duy nhất trong mỗi request. |
-| So sánh `If-None-Match` như một chuỗi đơn | Bỏ sót danh sách tag, wildcard hoặc weak validator. | Dùng parser và semantics HTTP phù hợp. |
-| Replica tạo revision riêng | Cùng một catalog có ETag khác nhau giữa các replica. | Dùng revision dùng chung hoặc hash representation ổn định. |
-| Cache catalog theo tenant nhưng không phân vùng | Có thể trả metadata của tenant khác. | Phân vùng cache và validator theo representation, kiểm soát quyền truy cập. |
-| Dùng `max-age` quá dài | Nền tảng tiếp tục dùng catalog cũ trong thời gian dài. | Chọn TTL theo yêu cầu cập nhật và kết hợp invalidation. |
-| Nghĩ rằng OSB client luôn hỗ trợ ETag | Broker trông đợi `304` nhưng client vẫn tải toàn bộ catalog. | Kiểm tra nền tảng và phiên bản thực tế; luôn giữ đường xử lý `200`. |
+| Generating a new ETag on every request | Always returns `200`, rendering caching useless. | Derive validators from a stable snapshot or revision. |
+| Content changes while ETag stays the same | Platform receives `304` and keeps using the stale catalog. | Cover every response field in hash/revision calculation and invalidation. |
+| ETag computed from snapshot A while body comes from snapshot B | Header and body represent different versions. | Read one single immutable snapshot per request. |
+| Comparing `If-None-Match` as a single string | Misses tag lists, wildcards, or weak validators. | Use an HTTP-compliant parser and semantics. |
+| Replicas generate independent revisions | Same catalog yields different ETags across replicas. | Use a shared revision or deterministic representation hash. |
+| Caching per-tenant catalogs without partitioning | Risk of returning another tenant's metadata. | Partition caches and validators per representation, and enforce access control. |
+| Using an overly long `max-age` | Platform continues using a stale catalog for too long. | Pick a TTL matching update requirements and combine with invalidation. |
+| Assuming OSB clients always support ETag | Broker expects `304`, yet client still fetches full catalog. | Verify actual platform and version; always keep the `200` path working. |
 
-Các phép kiểm tra tối thiểu cho endpoint catalog:
+Minimum checks for the catalog endpoint:
 
-1. Request không có conditional header trả `200`, JSON body hợp lệ và ETag.
-2. Request gửi đúng ETag hiện tại trả `304` và không có body.
-3. Request gửi ETag cũ sau khi thay đổi một plan trả `200`, body mới và ETag khác.
-4. Thay đổi metadata hoặc capability trong catalog cũng làm validator đổi.
-5. Header chứa nhiều ETag hoặc `*` được xử lý đúng theo HTTP semantics.
-6. Hai replica cùng phục vụ một snapshot tạo ra cùng ETag.
-7. Request cho hai platform/tenant có catalog khác nhau không dùng chung validator hoặc cache sai phạm vi.
-8. Client không gửi conditional header vẫn nhận được catalog đầy đủ.
+1. Requests without conditional headers return `200`, valid JSON body, and an ETag.
+2. Requests sending the exact current ETag return `304` with no body.
+3. Requests sending an old ETag after changing a plan return `200`, the new body, and a different ETag.
+4. Changes to metadata or capabilities in the catalog also change the validator.
+5. Headers containing multiple ETags or `*` are handled properly per HTTP semantics.
+6. Two replicas serving the same snapshot produce the exact same ETag.
+7. Requests for two platforms/tenants with different catalogs do not share validators or wrongly scoped caches.
+8. Clients not sending conditional headers still receive the full catalog.
 
-## Kết luận
+## Conclusion
 
-Cache nội bộ giúp broker giảm chi phí tạo catalog; ETag giúp client tránh tải lại representation không thay đổi. Để hai cơ chế phối hợp đúng, broker cần tạo snapshot nhất quán, validator ổn định, invalidation đầy đủ và chính sách cache phù hợp với phạm vi dữ liệu. Trước khi bật conditional response, cần xác nhận khả năng hỗ trợ của phiên bản OSB API, nền tảng và Spring Cloud Open Service Broker đang sử dụng.
+Internal caching helps the broker reduce the cost of constructing the catalog; ETags help clients avoid re-downloading unchanged representations. For both mechanisms to work together cleanly, the broker needs consistent snapshots, stable validators, thorough invalidation, and cache policies aligned with data scope. Before enabling conditional responses, verify support across the OSB API version, platform, and Spring Cloud Open Service Broker version in use.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API Specification – Catalog Management](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#catalog-management): quy định endpoint catalog, tính ổn định của ID và khả năng tùy chọn hỗ trợ `ETag`/`If-Modified-Since`.
-- [Spring Cloud Open Service Broker 4.4.1 – Implementing a Catalog Service](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/#implementing-a-catalog-service): hướng dẫn `CatalogService` và hook `getResponseEntityCatalog(HttpHeaders)` cho ETag/cache.
-- [RFC 7232 – HTTP Conditional Requests](https://www.rfc-editor.org/rfc/rfc7232): ngữ nghĩa validator và conditional request được tài liệu OSB tham chiếu.
+- [Open Service Broker API Specification – Catalog Management](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#catalog-management): specifies the catalog endpoint, ID stability, and optional `ETag`/`If-Modified-Since` support.
+- [Spring Cloud Open Service Broker 4.4.1 – Implementing a Catalog Service](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/#implementing-a-catalog-service): guides `CatalogService` and the `getResponseEntityCatalog(HttpHeaders)` hook for ETag/caching.
+- [RFC 7232 – HTTP Conditional Requests](https://www.rfc-editor.org/rfc/rfc7232): validator and conditional request semantics referenced by the OSB documentation.

@@ -1,119 +1,119 @@
-# Khi nào dùng parallel Steps trong Spring Batch?
+# When to Use Parallel Steps in Spring Batch?
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta lựa chọn cách mở rộng Spring Batch theo workload thực tế: multi-threaded step, parallel steps, partitioning hoặc mô hình phân tán; đồng thời đo nút thắt, bảo đảm thread safety, retry/restart và vận hành an toàn. Bài thuộc chương **Ma trận lựa chọn** này giải quyết một quyết định kiến trúc cụ thể: **khi nào nên chạy nhiều step song song thay vì chạy tuần tự hoặc chia một step thành nhiều worker?**
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, we select how to scale Spring Batch for real-world workloads: multi-threaded steps, parallel steps, partitioning, or distributed models; while measuring bottlenecks and ensuring thread safety, retry/restart, and safe operations. This lesson in the **Scaling Decision Matrix** chapter addresses a specific architectural decision: **when should you run multiple steps in parallel instead of running them sequentially or splitting one step across multiple workers?**
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các step có thể chạy đồng thời dựa trên quan hệ phụ thuộc dữ liệu, transaction và tài nguyên.
-- Sử dụng `Flow`, `split(TaskExecutor)` và điểm hội tụ để triển khai parallel steps trong Spring Batch.
-- Phân biệt parallel steps với multi-threaded step, local/remote partitioning và remote chunking.
-- Ước lượng hiệu quả từ thời gian đường găng (critical path), overhead và mức bão hòa tài nguyên.
-- Thiết kế restart, idempotency, thread safety, giám sát và kiểm thử trước khi dùng trong production.
+- Identify steps that can run concurrently based on data dependencies, transactions, and resources.
+- Use `Flow`, `split(TaskExecutor)`, and convergence points to implement parallel steps in Spring Batch.
+- Distinguish parallel steps from multi-threaded steps, local/remote partitioning, and remote chunking.
+- Estimate gains from critical path duration, overhead, and resource saturation levels.
+- Design restart, idempotency, thread safety, monitoring, and testing before going to production.
 
-> **Nguyên tắc quyết định:** Chọn **parallel steps** khi **nhiều công đoạn nghiệp vụ khác nhau, có thể thực thi độc lập**, và chạy chúng đồng thời giúp giảm thời gian hoàn thành job mà tài nguyên vẫn đủ. Nếu chỉ có **một công đoạn phải chia nhiều phần dữ liệu**, lựa chọn cần xem xét là multi-threaded step hoặc partitioning. Nếu một bước cần kết quả từ bước khác, hai bước đó phải giữ thứ tự phụ thuộc hoặc thiết kế lại điểm đồng bộ.
+> **Decision principle:** Choose **parallel steps** when **multiple distinct business stages can execute independently**, and running them concurrently shortens overall job completion time while resources remain sufficient. If only **a single stage must split a large dataset**, the options to evaluate are multi-threaded step or partitioning. If one step requires results from another step, those two steps must preserve dependency ordering or redesign the synchronization point.
 
-## 1. Parallel steps là gì?
+## 1. What Are Parallel Steps?
 
-Một Spring Batch `Job` thường chứa các `Step` theo thứ tự:
+A Spring Batch `Job` commonly runs `Step`s sequentially:
 
 ```text
 extract -> normalize -> reconcile -> publish
 ```
 
-Nhưng có những công đoạn không cần chờ nhau. Ví dụ job chốt sổ cuối ngày phải chuẩn bị **bảng tổng hợp hóa đơn** và **bảng tổng hợp thanh toán** từ cùng mốc dữ liệu. Hai công đoạn có thể chạy đồng thời; chỉ khi cả hai thành công mới bắt đầu đối soát.
+However, some stages do not need to wait for one another. For instance, an end-of-day closing job must prepare an **invoice summary table** and a **payment summary table** from the same data snapshot. Both stages can run concurrently; reconciliation starts only after both succeed.
 
 ```mermaid
 flowchart LR
-    A["Khởi tạo snapshot / businessDate"] --> B{"Split flows"}
-    B --> C["Flow A: tổng hợp hóa đơn"]
-    B --> D["Flow B: tổng hợp thanh toán"]
-    C --> E["Join: chờ hai flow"]
+    A["Initialize snapshot / businessDate"] --> B{"Split flows"}
+    B --> C["Flow A: invoice summary"]
+    B --> D["Flow B: payment summary"]
+    C --> E["Join: wait for both flows"]
     D --> E
-    E --> F["Đối soát"]
-    F --> G["Publish kết quả"]
+    E --> F["Reconcile"]
+    F --> G["Publish results"]
 ```
 
-Với Spring Batch, **parallel steps** thường được cấu hình bằng các `Flow` độc lập kết nối bằng `split(TaskExecutor)`. Mỗi nhánh chứa một hoặc nhiều `Step`; các nhánh được lên lịch thực thi đồng thời theo khả năng của `TaskExecutor`. Trong một nhánh, các step vẫn có thể chạy tuần tự.
+In Spring Batch, **parallel steps** are typically configured using independent `Flow`s connected via `split(TaskExecutor)`. Each branch contains one or more `Step`s; branches are scheduled for concurrent execution according to the `TaskExecutor`'s capacity. Within a single branch, steps can still run sequentially.
 
-Cần phân biệt rõ:
+Keep these distinctions clear:
 
-- `split` tạo **song song giữa các flow chứa step** trong cùng job; nó không tự chia một step thành nhiều phân vùng.
-- Mỗi step có một `StepExecution` và metadata, commit, skip/retry, exit status riêng.
-- Cơ chế split phối hợp các flow và chờ chúng kết thúc để xác định bước tiếp theo; thời gian bắt đầu/hoàn thành từng nhánh **không được bảo đảm theo tên flow**.
-- Song song là mục tiêu cấu hình; mức chạy đồng thời thực tế phụ thuộc số thread của executor, CPU, I/O, DB connection pool và các giới hạn khác.
+- `split` introduces **parallelism across flows containing steps** within the same job; it does not automatically split one step into multiple partitions.
+- Each step has its own `StepExecution` along with its own metadata, commits, skip/retry counts, and exit status.
+- The split mechanism coordinates flows and waits for them to finish before determining the next step; start and completion times of individual branches **are not guaranteed by flow name order**.
+- Parallelism is a configuration intent; actual concurrent execution depends on executor threads, CPU, I/O, DB connection pool, and other limits.
 
-### Ví dụ hai nhánh độc lập
+### Example of Two Independent Branches
 
-Giả sử xử lý ngày nghiệp vụ `2026-11-25`:
+Suppose we process business date `2026-11-25`:
 
-| Nhánh | Công việc | Đọc | Ghi | Phụ thuộc |
+| Branch | Work | Reads | Writes | Dependency |
 | --- | --- | --- | --- | --- |
-| A | Tổng hợp hóa đơn theo cửa hàng | Snapshot `invoice` | `invoice_summary_stage` | Snapshot đầu vào |
-| B | Tổng hợp thanh toán theo cửa hàng | Snapshot `payment` | `payment_summary_stage` | Snapshot đầu vào |
-| C | Đối soát chênh lệch | Hai bảng staging từ A và B | `reconciliation_stage` | **Cần A và B thành công** |
-| D | Công bố báo cáo | `reconciliation_stage` | Báo cáo cuối | **Cần C thành công** |
+| A | Summarize invoices by store | `invoice` snapshot | `invoice_summary_stage` | Input snapshot |
+| B | Summarize payments by store | `payment` snapshot | `payment_summary_stage` | Input snapshot |
+| C | Reconcile discrepancies | Both staging tables from A and B | `reconciliation_stage` | **Requires A and B to succeed** |
+| D | Publish report | `reconciliation_stage` | Final report | **Requires C to succeed** |
 
-A và B là ứng viên parallel steps tốt vì không cần kết quả của nhau và ghi ra hai nơi độc lập. C, D nằm sau điểm hội tụ.
+A and B are strong parallel-step candidates because they do not depend on each other's output and write to two independent destinations. C and D sit after the join point.
 
-## 2. Bộ câu hỏi chọn parallel Steps
+## 2. Checklist of Questions for Choosing Parallel Steps
 
-Trước khi thay `start(stepA).next(stepB)` thành luồng song song, trả lời lần lượt:
+Before replacing `start(stepA).next(stepB)` with parallel flows, answer these in order:
 
-| Câu hỏi | Tín hiệu **phù hợp** | Tín hiệu cần đổi cách làm |
+| Question | Signal of **good fit** | Signal to change approach |
 | --- | --- | --- |
-| **1. Hai công đoạn có độc lập dữ liệu không?** | Cùng đọc snapshot bất biến, hoặc dùng các đầu vào riêng | B cần đầu ra chưa hoàn chỉnh của A |
-| **2. Có xung đột ghi không?** | Ghi bảng, file, partition hoặc business key riêng | Cùng cập nhật một tập row, một file append hay một external account |
-| **3. Có phụ thuộc thứ tự nghiệp vụ không?** | Thứ tự hoàn thành A/B không ảnh hưởng kết quả | B phải xảy ra sau A để giữ sequence hay trạng thái |
-| **4. Mỗi step có thời gian đủ đáng kể không?** | Các nhánh chạy nhiều phút/giờ, overhead nhỏ | Step vài mili giây, thêm thread không có lợi |
-| **5. Tài nguyên có dư địa không?** | CPU, I/O, DB pool hoặc hệ thống ngoài chưa bão hòa | Đã đầy connection pool, đợi DB lock hoặc quota API |
-| **6. Có thể retry/restart độc lập không?** | Output theo run key, writer idempotent, có checkpoint | Một nhánh tạo side effect không thể lặp lại |
-| **7. Có thể quan sát riêng từng nhánh không?** | Có metric, log và cảnh báo theo `StepExecution` | Không thể biết nhánh nào chậm hoặc lỗi |
-| **8. Có điểm hội tụ rõ không?** | Có step downstream chỉ chạy khi dữ liệu hai nhánh hợp lệ | Publish trong một nhánh khi nhánh kia còn dang dở |
+| **1. Are the two stages data-independent?** | Both read an immutable snapshot, or use separate inputs | B needs incomplete output from A |
+| **2. Are there write conflicts?** | Write to separate tables, files, partitions, or business keys | Both update the same row set, append the same file, or mutate one external account |
+| **3. Are there business ordering dependencies?** | Completion order of A/B does not affect the outcome | B must occur after A to preserve sequences or state |
+| **4. Is each step long enough to matter?** | Branches run for minutes or hours, overhead is small | Steps take a few milliseconds; adding threads yields no benefit |
+| **5. Is there resource headroom?** | CPU, I/O, DB pool, or external systems are not saturated | Connection pool is full, waiting on DB locks, or hitting API quotas |
+| **6. Can they retry/restart independently?** | Output keyed by run key, idempotent writers, proper checkpoints | One branch produces non-repeatable side effects |
+| **7. Can each branch be observed separately?** | Metrics, logs, and alerts per `StepExecution` | Cannot tell which branch is slow or failing |
+| **8. Is there a clear convergence point?** | Downstream step runs only when both branches' data is valid | One branch publishes while the other is still incomplete |
 
-Nếu các câu 1–3 không đạt, **không nên song song hóa trực tiếp**. Hãy tách pha tính toán độc lập khỏi pha commit hoặc chọn xử lý tuần tự. Nếu câu 4–5 không đạt, phân tích nút thắt trước: thêm concurrency có thể làm chậm toàn job.
+If questions 1–3 fail, **do not parallelize directly**. Separate independent computation from the commit phase or keep sequential execution. If questions 4–5 fail, analyze the bottleneck first: adding concurrency can slow down the entire job.
 
-### Các dấu hiệu chọn rất tốt
+### Strong Fit Signals
 
-- Báo cáo có nhiều nhóm chỉ số độc lập, sau đó gộp thành một bản tổng hợp.
-- Cùng một snapshot đầu vào được dùng bởi các phép tính độc lập, mỗi phép tính có output riêng.
-- Nạp dữ liệu từ các hệ thống nguồn khác nhau vào những staging table tách biệt.
-- Có những luồng con gồm nhiều step tuần tự nội bộ nhưng độc lập với các luồng con khác.
+- A report has multiple independent metric groups, later merged into one summary.
+- The same input snapshot feeds independent calculations, each with its own output.
+- Data is ingested from different source systems into separate staging tables.
+- Sub-flows consist of multiple internal sequential steps that are independent of other sub-flows.
 
-### Các dấu hiệu không phù hợp
+### Poor Fit Signals
 
-- Step B sử dụng dữ liệu do A ghi dở và yêu cầu kết quả chính xác từng giao dịch.
-- Một bảng nóng chịu nhiều lock; hai nhánh cùng UPDATE những hàng giống nhau.
-- API downstream có rate limit nghiêm ngặt đã sử dụng hết.
-- Toàn bộ thời gian job nằm trong **một** step nặng; tăng số nhánh không giúp chia workload của step đó.
-- Yêu cầu commit toàn cục theo thứ tự giữa A và B, nhưng kiến trúc không có cơ chế điều phối.
+- Step B reads data partially written by A and requires transaction-exact results.
+- A hot table suffers heavy locking; both branches UPDATE the same rows.
+- A downstream API has a strict rate limit that is already maxed out.
+- Almost the entire job runtime sits inside **one** heavy step; adding branches will not split that step's workload.
+- Global ordered commits are required between A and B, yet the architecture has no coordination mechanism.
 
-## 3. Ma trận chọn mô hình scaling
+## 3. Scaling Model Selection Matrix
 
-| Mô hình | Đơn vị công việc chạy đồng thời | Khi nên chọn | Rủi ro chính |
+| Model | Concurrent unit of work | When to choose | Primary risks |
 | --- | --- | --- | --- |
-| **Sequential steps** | Một step theo luồng phụ thuộc | Quy trình có thứ tự nghiệp vụ chặt, khối lượng nhỏ | Thời gian chờ tích lũy |
-| **Parallel steps** | **Các flow/step nghiệp vụ khác nhau** | A và B độc lập, có thể làm đồng thời rồi join | Ghi đè dữ liệu, tài nguyên chung, thất bại một nhánh |
-| **Multi-threaded step** | Nhiều chunk/đơn vị xử lý trong **cùng một step** | Một step gồm item độc lập, reader/writer phù hợp concurrency | Thread safety, ordering, checkpoint |
-| **Local partitioning** | Nhiều `StepExecution` con của **cùng một worker step** trên một JVM | Một dataset chia được thành các vùng độc lập | Phân vùng lệch tải, tranh chấp DB, restart |
-| **Remote partitioning** | Nhiều worker step trên nhiều process/máy | Dataset chia vùng rõ và cần mở rộng qua nhiều host | Messaging, metadata dùng chung, idempotency |
-| **Remote chunking** | Chunks gửi từ manager để worker xử lý | Manager chịu trách nhiệm đọc, cần phân tán xử lý chunk | Throughput tại manager, thứ tự/retry message |
+| **Sequential steps** | One step following dependency order | Tight business ordering requirements, small volume | Accumulated wait time |
+| **Parallel steps** | **Different business flows/steps** | A and B are independent, can run concurrently then join | Data overwrites, shared resources, single-branch failure |
+| **Multi-threaded step** | Multiple chunks/processing units within **the same step** | One step with independent items, concurrency-safe reader/writer | Thread safety, ordering, checkpoints |
+| **Local partitioning** | Multiple child `StepExecution`s of **the same worker step** on one JVM | One dataset splittable into independent ranges | Skewed partitions, DB contention, restart |
+| **Remote partitioning** | Multiple worker steps across multiple processes/hosts | Clearly partitionable dataset needing multi-host scale | Messaging, shared metadata, idempotency |
+| **Remote chunking** | Chunks sent from manager to workers for processing | Manager handles reading; chunk processing needs distribution | Manager read throughput, message ordering/retries |
 
-**Quy tắc nhận diện nhanh:**
+**Quick identification rules:**
 
-- “Tôi có **hai công đoạn độc lập**, mỗi công đoạn có logic khác nhau.” → Cân nhắc **parallel steps**.
-- “Tôi có **một công đoạn ETL rất lớn** và muốn nhiều worker xử lý cùng logic trên các phần dữ liệu.” → Cân nhắc **partitioning**.
-- “Tôi có **một step** đã thread-safe và muốn tận dụng thread trong một JVM.” → Cân nhắc **multi-threaded step**.
-- “Tôi cần **công đoạn Y sau khi X hoàn thành**.” → Duy trì phụ thuộc hoặc dựng flow split/join chỉ ở các phần độc lập.
+- "I have **two independent stages**, each with different logic." → Consider **parallel steps**.
+- "I have **one very large ETL stage** and want multiple workers running the same logic across data slices." → Consider **partitioning**.
+- "I have **one step** that is already thread-safe and want to utilize threads in one JVM." → Consider **multi-threaded step**.
+- "I need **stage Y after X finishes**." → Preserve the dependency or build split/join flows only around the independent parts.
 
-Các mô hình không loại trừ nhau. Có thể có hai flow chạy song song, và mỗi flow bên trong dùng partitioning. Tuy nhiên phải **tính tổng concurrency**, tổng pool kết nối, memory và số worker qua mọi lớp; lồng concurrency không có kế hoạch dễ gây oversubscription.
+These models are not mutually exclusive. You can run two flows in parallel while each flow uses partitioning internally. However, you must **calculate total concurrency**, total connection pools, memory, and worker counts across all layers; unplanned nested concurrency easily leads to oversubscription.
 
-## 4. Cấu hình parallel Steps bằng split flows
+## 4. Configuring Parallel Steps with Split Flows
 
-Ví dụ Java dưới đây nhắm tới **Spring Batch 5.2.x** (Spring Framework 6.x); ứng dụng cần khai báo các bean `Step` nghiệp vụ, `JobRepository` và hạ tầng transaction phù hợp.
+The Java example below targets **Spring Batch 5.2.x** (Spring Framework 6.x); the application must declare the domain `Step` beans, `JobRepository`, and appropriate transaction infrastructure.
 
-### 4.1. Tạo hai flow độc lập
+### 4.1. Creating Two Independent Flows
 
 ```java
 @Configuration
@@ -137,14 +137,14 @@ class DailyClosingJobConfig {
                 .build();
     }
 
-    // Các bean Step ở trên có thể được xây dựng bằng StepBuilder
-    // với chunk-oriented processing hoặc tasklet riêng.
+    // The Step beans above can be built using StepBuilder
+    // with chunk-oriented processing or a custom tasklet.
 }
 ```
 
-Hai flow có tên riêng và chứa step độc lập. Có thể nối thêm `.next(anotherStep)` trong từng flow nếu nội bộ nhánh cần nhiều bước tuần tự. Tên step phải duy nhất theo ý nghĩa trong job để metadata và restart rõ ràng.
+Both flows have distinct names and contain independent steps. You can chain `.next(anotherStep)` inside each flow if a branch needs multiple sequential steps. Step names should be meaningful and unique within the job so metadata and restarts remain clear.
 
-### 4.2. Cấu hình executor có giới hạn
+### 4.2. Configuring a Bounded Executor
 
 ```java
 @Bean
@@ -159,9 +159,9 @@ TaskExecutor closingFlowExecutor() {
 }
 ```
 
-Hai nhánh cần tối thiểu hai thread thực thi để có thể chạy đồng thời. `ThreadPoolTaskExecutor` giới hạn số flow đang thực thi và tránh tạo thread vô hạn. Nếu mỗi nhánh bên trong còn phân vùng nhiều worker, cần ngân sách tài nguyên riêng cho toàn bộ cấu trúc.
+Two branches need at least two execution threads to run concurrently. `ThreadPoolTaskExecutor` caps the number of executing flows and avoids unbounded thread creation. If each branch internally partitions across multiple workers, budget resources separately for the entire structure.
 
-### 4.3. Split, join và công đoạn phía sau
+### 4.3. Split, Join, and Downstream Stages
 
 ```java
 @Bean
@@ -192,15 +192,15 @@ Job dailyClosingJob(
 }
 ```
 
-`reconcileStep` được đặt **sau** kết quả split; đây là điểm hội tụ về logic, nơi chỉ nên xử lý khi các nhánh cung cấp kết quả hợp lệ. Luồng tuyến tính bình thường sẽ không đi tiếp trên lỗi step, nhưng nếu cấu hình transition như `on("*")`, `end()`, `fail()` hoặc `stop()` theo cách riêng thì phải kiểm tra lại exit status; đừng giả định mọi biến thể flow đều tự chặn publish.
+`reconcileStep` is placed **after** the split result; this is the logical convergence point, which should only proceed once all branches supply valid results. A standard linear transition will not advance on step failure, but if you configure custom transitions like `on("*")`, `end()`, `fail()`, or `stop()`, you must verify every exit status; never assume all flow variants automatically block publishing.
 
-> **Ranh giới ví dụ:** Đây là code mô tả orchestration, cần import Spring Batch/Spring Integration phù hợp nếu dùng, và các bean `invoiceSummaryStep`, `paymentSummaryStep`, `reconcileStep`, `publishStep` do ứng dụng triển khai. Không thể chạy nguyên đoạn khi chưa có datasource, transaction manager, JobRepository và logic xử lý dữ liệu.
+> **Example boundary:** This code illustrates orchestration, requires the appropriate Spring Batch/Spring Integration imports if used, and assumes the `invoiceSummaryStep`, `paymentSummaryStep`, `reconcileStep`, and `publishStep` beans are implemented by the application. It cannot run standalone without a datasource, transaction manager, `JobRepository`, and data processing logic.
 
-### 4.4. Cùng một input snapshot, output tách biệt
+### 4.4. Same Input Snapshot, Separate Outputs
 
-Để hai nhánh đọc cùng ngày kinh doanh mà không thấy dữ liệu biến động khác nhau, đưa `businessDate`, `snapshotId` hoặc watermark vào **identifying JobParameters** (theo chính sách job), và cung cấp cho các step khi cần.
+So that both branches read the same business date without observing shifting data, pass `businessDate`, `snapshotId`, or a watermark as **identifying JobParameters** (per your job policy) and inject them into steps as needed.
 
-Ví dụ minh họa cách nhận tham số trên một bean scope của step:
+Illustrative example of receiving a parameter on a step-scoped bean:
 
 ```java
 @Bean
@@ -216,106 +216,106 @@ Tasklet invoiceSummaryTasklet(
 }
 ```
 
-`InvoiceSummaryService` là service nghiệp vụ giả định. Nếu một tasklet thực hiện nhiều giờ và viết từng phần ngoài transaction của tasklet, cần chia thành chunk, checkpoint hoặc cơ chế idempotent. Không coi một lời gọi service là có retry/restart hoàn hảo chỉ vì nằm trong `Tasklet`.
+`InvoiceSummaryService` is a hypothetical business service. If a tasklet runs for hours and writes incrementally outside the tasklet transaction, split it into chunks, add checkpoints, or make it idempotent. Do not assume an arbitrary service call gains perfect retry/restart semantics just because it runs inside a `Tasklet`.
 
-Hai flow phải có quy ước riêng cho output, ví dụ:
+Both flows must follow separate output conventions, for example:
 
 - `invoice_summary_stage(run_key, shop_id, amount, ...)`.
 - `payment_summary_stage(run_key, shop_id, amount, ...)`.
 
-Cột `run_key` xác định lần xử lý logic (ổn định trên restart); khóa duy nhất tương ứng giúp UPSERT an toàn. `reconcileStep` chỉ đọc dữ liệu của cùng `run_key` và xác minh số lượng, tổng tiền, nguồn dữ liệu và độ đầy đủ trước khi publish.
+The `run_key` column identifies the logical processing run (stable across restarts); a corresponding unique constraint enables safe UPSERTs. `reconcileStep` reads only rows for the same `run_key` and validates row counts, totals, data sources, and completeness before publishing.
 
-## 5. Kiểm tra độc lập dữ liệu và vấn đề transaction
+## 5. Checking Data Independence and Transaction Issues
 
-Độc lập nghĩa là **nhánh A có thể chạy trước, sau hoặc cùng lúc với B mà kết quả được chấp nhận vẫn như nhau**, dưới cùng tập dữ liệu đầu vào.
+Independence means **branch A can run before, after, or concurrently with B while producing the same acceptable result** on the same input dataset.
 
-### 5.1. Đọc chung thường dễ hơn ghi chung
+### 5.1. Shared Reads Are Usually Easier Than Shared Writes
 
-Nếu A và B chỉ đọc cùng snapshot bất biến, concurrency thường an toàn về ngữ nghĩa. Tuy nhiên hai truy vấn nặng vẫn có thể cạnh tranh CPU, buffer cache, disk và connection pool. Nếu input đang thay đổi, mỗi nhánh có thể thấy trạng thái khác nhau dù xử lý “độc lập” trên giấy.
+If A and B only read the same immutable snapshot, concurrency is usually semantically safe. However, two heavy queries can still compete for CPU, buffer cache, disk, and connection pool slots. If the input is mutating, each branch may observe a different state even though they look "independent" on paper.
 
-Cần chọn một trong các chính sách nhất quán phù hợp:
+Pick an appropriate consistency policy:
 
-1. Dùng dữ liệu đã chốt hoặc bảng snapshot bất biến theo `snapshotId`.
-2. Dùng watermark như `event_id <= maxIdAtStart`, đồng thời xác định cách xử lý update/delete và dữ liệu đến muộn.
-3. Nếu đòi snapshot giao dịch xuyên nhánh, thiết kế đúng khả năng isolation/temporal snapshot của datastore; **hai connection/transaction riêng không mặc nhiên cùng một database snapshot**.
+1. Use finalized data or an immutable snapshot table keyed by `snapshotId`.
+2. Use a watermark such as `event_id <= maxIdAtStart`, while defining how updates, deletes, and late-arriving data are handled.
+3. If cross-branch transactional snapshots are required, design explicitly around your datastore's isolation or temporal snapshot capabilities; **two separate connections/transactions do not automatically share the same database snapshot**.
 
-### 5.2. Ghi chung là điểm dễ lỗi
+### 5.2. Shared Writes Are Error-Prone
 
-| Tình huống | Rủi ro | Phương án |
+| Scenario | Risk | Mitigation |
 | --- | --- | --- |
-| A và B cùng UPDATE row `customer_summary` | Lock contention, deadlock, lost update nếu thiết kế sai | Tách staging hoặc dùng optimistic locking/transaction đúng |
-| A và B cùng append file `report.csv` | Record xen kẽ, thứ tự không ổn định, khó rollback | Mỗi nhánh ghi file riêng, bước merge/publish sau join |
-| A và B cùng gọi API có side effect | Rate limit, tác động trùng hoặc thứ tự đảo | Idempotency key, điều phối/giới hạn concurrency |
-| A tạo dữ liệu, B muốn đọc ngay | B có thể đọc trước khi A commit | Giữ B ở downstream sau join hoặc dependency phù hợp |
-| Hai nhánh ghi cùng bảng nhưng key không giao nhau | Có thể an toàn logic, vẫn cần kiểm tra index/DB load | Ràng buộc khóa và kiểm thử concurrent writes |
+| A and B update the same `customer_summary` rows | Lock contention, deadlocks, lost updates if misdesigned | Separate staging tables or proper optimistic locking/transactions |
+| A and B append to the same `report.csv` file | Interleaved records, unstable order, hard rollback | Each branch writes its own file; merge/publish step after join |
+| A and B call a side-effecting API | Rate limits, duplicate effects, or inverted order | Idempotency keys, coordination/concurrency limits |
+| A produces data that B wants to read immediately | B may read before A commits | Keep B downstream after join or enforce an explicit dependency |
+| Both branches write to the same table with disjoint keys | May be logically safe, still need to check index/DB load | Key constraints and concurrent write testing |
 
-**Không có transaction toàn cục tự động bao trùm tất cả parallel steps.** Mỗi step/chunk thường commit transaction của mình. Nếu A đã commit, B thất bại, transaction A **không được tự rollback**. Vì thế nên thiết kế **staging → validate → publish** hoặc có quy trình bù trừ (compensation) rõ ràng. Cách này cũng giúp restart rẻ hơn khi một nhánh hoàn thành rồi.
+**There is no automatic global transaction spanning all parallel steps.** Each step/chunk typically commits its own transaction. If A has committed and B fails, A's transaction **is not automatically rolled back**. Therefore, design a **staging → validate → publish** pipeline or an explicit compensation process. This also makes restarts cheaper when one branch has already finished.
 
-### 5.3. Thread safety và scope
+### 5.3. Thread Safety and Scope
 
-Mỗi `StepExecution` có metadata riêng, nhưng singleton bean mà hai nhánh cùng dùng vẫn có thể chứa trạng thái mutable dùng chung:
+Each `StepExecution` has its own metadata, but a singleton bean shared by two branches can still hold shared mutable state:
 
 ```java
-// Minh họa anti-pattern: không an toàn nếu hai step gọi đồng thời.
+// Anti-pattern illustration: unsafe if two steps call concurrently.
 @Component
 class BadCounterService {
     private long processed = 0;
 
     void increment() {
-        processed++; // Read-modify-write, có thể mất cập nhật.
+        processed++; // Read-modify-write, updates can be lost.
     }
 }
 ```
 
-Ưu tiên service không giữ mutable per-run state; lưu thông tin theo `JobParameters`/`ExecutionContext`, tạo state phù hợp scope hoặc dùng cấu trúc đồng bộ khi thực sự cần. **`@StepScope`** giúp cấp đối tượng cho từng `StepExecution` khi dùng đúng ngữ cảnh. Với job-scoped beans trong kịch bản có thread do executor quản lý, cần kiểm tra phạm vi hỗ trợ và khả năng truyền context của phiên bản cụ thể; tránh thiết kế dựa vào thread-local không được bind.
+Prefer services without mutable per-run state; store state in `JobParameters`/`ExecutionContext`, create appropriately scoped state, or use synchronized structures when genuinely needed. **`@StepScope`** provides a distinct instance per `StepExecution` when used in the proper context. For job-scoped beans in scenarios using executor-managed threads, verify scope support and context propagation for your specific framework version; avoid relying on unbound thread-locals.
 
-Đặc biệt, khi hai flow cùng gọi external client, connection pool hoặc rate limiter, cần thread safety và giới hạn tải tại **client dùng chung**, không chỉ tại Step.
+In particular, when two flows share an external client, connection pool, or rate limiter, enforce thread safety and load limits at the **shared client**, not only at the Step level.
 
-## 6. Lợi ích hiệu năng: phải đo critical path
+## 6. Performance Gains: You Must Measure the Critical Path
 
-Nếu có hai nhánh độc lập A và B, ước tính lý tưởng:
+With two independent branches A and B, the ideal estimate is:
 
-- Thực thi tuần tự: `T_sequential ≈ T_A + T_B + T_other`.
-- Thực thi song song: `T_parallel ≈ max(T_A, T_B) + T_other + T_overhead`.
+- Sequential execution: `T_sequential ≈ T_A + T_B + T_other`.
+- Parallel execution: `T_parallel ≈ max(T_A, T_B) + T_other + T_overhead`.
 
-`T_other` gồm công đoạn chung trước split và sau join. `T_overhead` gồm tạo/lên lịch thread, tải DB tăng, đồng bộ, metadata và cạnh tranh tài nguyên. Đây là mô hình **ước lượng**, không phải SLA đảm bảo.
+`T_other` includes shared stages before the split and after the join. `T_overhead` includes thread creation/scheduling, increased DB load, synchronization, metadata writes, and resource contention. This is an **estimation model**, not an SLA guarantee.
 
-### Ví dụ số liệu
+### Numerical Example
 
-Job chốt sổ có:
+A closing job has:
 
-- Chuẩn bị snapshot: 3 phút.
-- Flow A tổng hợp hóa đơn: 14 phút.
-- Flow B tổng hợp thanh toán: 10 phút.
-- Đối soát và publish: 2 phút.
+- Snapshot preparation: 3 minutes.
+- Flow A invoice summary: 14 minutes.
+- Flow B payment summary: 10 minutes.
+- Reconciliation and publish: 2 minutes.
 
-| Trường hợp | Công thức | Thời gian ước tính |
+| Case | Formula | Estimated duration |
 | --- | --- | --- |
-| Chạy tuần tự | `3 + 14 + 10 + 2` | **29 phút** |
-| Parallel, overhead 0,3 phút | `3 + max(14, 10) + 2 + 0,3` | **19,3 phút** |
-| Parallel nhưng tranh chấp DB làm A=18, B=16 phút | `3 + max(18, 16) + 2 + 0,3` | **23,3 phút** |
+| Sequential run | `3 + 14 + 10 + 2` | **29 minutes** |
+| Parallel, 0.3 min overhead | `3 + max(14, 10) + 2 + 0.3` | **19.3 minutes** |
+| Parallel, but DB contention slows A=18, B=16 min | `3 + max(18, 16) + 2 + 0.3` | **23.3 minutes** |
 
-Ở điều kiện thứ hai, tốc độ cải thiện khoảng `29 / 19,3 ≈ 1,50` lần; trường hợp DB bão hòa, cải thiện chỉ `29 / 23,3 ≈ 1,24` lần. Nếu cạnh tranh tài nguyên khiến mỗi nhánh chậm hơn nữa, song song có thể **tệ hơn tuần tự**.
+In the second case, speedup is roughly `29 / 19.3 ≈ 1.50x`; when the DB saturates, speedup drops to `29 / 23.3 ≈ 1.24x`. If resource contention slows each branch further, parallel execution can be **slower than sequential**.
 
-### Đường găng và giới hạn Amdahl
+### Critical Path and Amdahl's Bound
 
-Parallel steps chỉ rút ngắn phần công việc **có thể chạy đồng thời**. Nếu job có 50 phút dùng cho bước tuần tự bắt buộc và chỉ 10 phút là hai nhánh có thể parallel, tối ưu nhánh đó không thể tạo tăng tốc lớn. Xác định đường găng trên sơ đồ phụ thuộc trước khi thêm concurrency.
+Parallel steps only shorten the work that **can execute concurrently**. If a job spends 50 minutes on mandatory sequential steps and only 10 minutes on two parallelizable branches, optimizing those branches cannot yield a major speedup. Identify the critical path on the dependency graph before adding concurrency.
 
 ```mermaid
 flowchart LR
-    S["Snapshot 3 phút"] --> K{"Split"}
-    K --> A["A: 14 phút"]
-    K --> B["B: 10 phút"]
+    S["Snapshot 3 min"] --> K{"Split"}
+    K --> A["A: 14 min"]
+    K --> B["B: 10 min"]
     A --> J["Join"]
     B --> J
-    J --> P["Publish 2 phút"]
+    J --> P["Publish 2 min"]
 ```
 
-Đường găng ở đây là `Snapshot → A → Join → Publish`. Làm B nhanh từ 10 xuống 5 phút gần như không rút ngắn job, vì A vẫn mất 14 phút. Nếu cần cải thiện thêm, tối ưu A hoặc chia nhỏ A bằng partitioning nếu dữ liệu cho phép.
+The critical path here is `Snapshot → A → Join → Publish`. Speeding up B from 10 to 5 minutes barely shortens the job because A still takes 14 minutes. To improve further, optimize A or split A with partitioning if the data allows.
 
-### Ước lượng ngân sách tài nguyên
+### Resource Budget Estimation
 
-Không suy luận “2 flow = cần 2 DB connections” cho mọi trường hợp; một step có thể dùng connection cho reader, writer, metadata hoặc các thành phần ngoài. Hãy đo mức tiêu thụ đỉnh của từng flow rồi xét cả số job cùng chạy:
+Do not assume "2 flows = 2 DB connections needed" in every case; a single step may consume connections for its reader, writer, metadata, and external helpers. Measure peak consumption of each flow and account for concurrent jobs:
 
 ```text
 PeakConnectionsNeeded ≳
@@ -324,144 +324,144 @@ PeakConnectionsNeeded ≳
     + SafetyMargin
 ```
 
-Ví dụ hai flow cùng peak 6 connection khi chạy riêng, chạy hai job đồng thời có thể cần khoảng **24 connection cho phần nghiệp vụ**, chưa tính metadata và dự phòng. Pool limit 16 sẽ khiến flow chờ nhau dù còn CPU. Công thức là **ước lượng để lập budget**, cần xác minh bằng active/pending connection thực tế.
+For example, if two flows each peak at 6 connections on their own, running two jobs concurrently can require around **24 connections for business work alone**, excluding metadata and safety headroom. A pool limit of 16 will force flows to wait on each other even when CPU is idle. This formula is a **budgeting estimate** that must be verified via actual active/pending connection metrics.
 
-## 7. Failure semantics, restart và idempotency
+## 7. Failure Semantics, Restart, and Idempotency
 
-Một split flow thường chờ các nhánh kết thúc và tổng hợp `FlowExecutionStatus` trước khi đi tiếp theo quy tắc transition. Khi A thất bại, B **có thể đã commit hoặc vẫn chạy đến khi hoàn tất**; không có cơ chế rollback đồng loạt mọi nhánh.
+A split flow normally waits for all branches to complete and aggregates `FlowExecutionStatus` before evaluating the next transition rule. When A fails, B **may have already committed or may continue running until completion**; there is no built-in cross-branch rollback.
 
-### Các trường hợp cần xử lý
+### Cases to Handle
 
-| Trường hợp | Điều xảy ra thường gặp | Thiết kế an toàn |
+| Case | Typical outcome | Safe design |
 | --- | --- | --- |
-| A thành công, B thất bại | Job có thể FAILED, dữ liệu A đã ghi | Giữ staging A, restart B theo metadata và logic idempotent |
-| Worker A chết giữa chunk | Transaction chunk chưa commit rollback; checkpoint tùy reader/writer | ItemStream, transaction rõ ràng và restart test |
-| A gọi API thành công nhưng chết trước khi lưu metadata | Restart có thể gọi lại API | Idempotency key hoặc outbox |
-| Dữ liệu vào đổi giữa hai lần chạy | A và B có thể xử lý hai snapshot khác nhau | Chốt input bằng `JobParameters`/snapshot |
-| B hoàn thành trước A | Join vẫn phải đợi A để đi tiếp | Không publish trực tiếp trong B |
-| Hai job cùng ngày chạy đồng thời | Đụng khóa dữ liệu, trộn staging/output | Unique key theo run, khóa điều phối và quy tắc launch |
-| Flow có transition tùy biến | Có thể kết thúc với status không như người đọc DSL kỳ vọng | Kiểm thử mọi exit status và đường `on(...)` |
+| A succeeds, B fails | Job may become FAILED, A's data is already written | Keep A's staging, restart B via metadata and idempotent logic |
+| Worker A crashes mid-chunk | Uncommitted chunk transaction rolls back; checkpoint depends on reader/writer | `ItemStream`, clear transactions, and restart tests |
+| A calls API successfully but crashes before saving metadata | Restart may re-invoke the API | Idempotency key or outbox |
+| Input data changes between runs | A and B may process different snapshots | Pin input via `JobParameters`/snapshot |
+| B finishes before A | Join still waits for A before advancing | Never publish directly inside B |
+| Two jobs for the same business date run concurrently | Lock collisions, mixed staging/output | Per-run unique keys, coordination locks, and launch guards |
+| Flow uses custom transitions | May terminate with an unexpected status | Test all exit statuses and `on(...)` paths |
 
-**Restart đúng danh tính:** Với Spring Batch, job instance được nhận diện qua tên job và **identifying JobParameters**. Muốn restart instance lỗi, dùng cùng identifying parameters theo cơ chế launch/restart của phiên bản; đặt một tham số identifying mới tùy tiện có thể tạo job instance khác. Các step đã hoàn tất thường được bỏ qua trong restart mặc định, trừ khi thiết lập như `allowStartIfComplete(true)`. Không dựa vào hành vi này để thay thế idempotency tại hệ thống ngoài.
+**Identity-preserving restart:** In Spring Batch, a job instance is identified by job name and **identifying JobParameters**. To restart a failed instance, use the same identifying parameters according to your version's launch/restart mechanism; arbitrarily adding a new identifying parameter creates a different job instance. Completed steps are normally skipped on a default restart unless configured otherwise (such as `allowStartIfComplete(true)`). Do not rely on this behavior as a substitute for idempotency in external systems.
 
-**Dữ liệu công bố:** Tách việc tính toán và publish nếu có khả năng một nhánh thất bại. Publish file qua tên tạm rồi đổi tên/pointer sau khi kiểm tra đầy đủ; thao tác “atomic” cụ thể phụ thuộc filesystem/object store. Với dữ liệu DB, dùng staging + trạng thái `ready` hoặc batch manifest để consumer không đọc kết quả dở dang.
+**Publishing data:** Separate computation from publishing whenever one branch can fail independently. Publish files using a temporary name and swap the name or pointer after full validation; exact "atomic" semantics depend on the filesystem or object store. For database outputs, use staging plus a `ready` flag or batch manifest so consumers never read partial results.
 
-### Sơ đồ phục hồi
+### Recovery Flow
 
 ```mermaid
 flowchart TD
     J["Start split flows"] --> A["A: COMPLETED"]
     J --> B["B: FAILED"]
-    A --> S["Giữ staging của A"]
-    B --> R["Sửa lỗi và restart cùng JobInstance"]
-    R --> B2["B chạy lại theo metadata"]
-    S --> G["Kiểm tra cả A và B"]
+    A --> S["Keep A's staging"]
+    B --> R["Fix issue and restart same JobInstance"]
+    R --> B2["B reruns via metadata"]
+    S --> G["Verify both A and B"]
     B2 --> G
-    G --> Q{"Kết quả đầy đủ?"}
-    Q -->|Có| P["Reconcile rồi publish"]
-    Q -->|Không| F["FAIL / báo vận hành"]
+    G --> Q{"Results complete?"}
+    Q -->|Yes| P["Reconcile then publish"]
+    Q -->|No| F["FAIL / alert operations"]
 ```
 
-Sơ đồ mang tính định hướng; thực tế việc một step được chạy lại hay bỏ qua còn phụ thuộc `StepExecution`, `JobRepository`, `allowStartIfComplete` và các transition đã cấu hình.
+This diagram is directional; whether a step reruns or is skipped in practice also depends on `StepExecution`, `JobRepository`, `allowStartIfComplete`, and configured transitions.
 
-## 8. Khi nào nên *không* dùng parallel Steps?
+## 8. When Should You *Not* Use Parallel Steps?
 
-### Trường hợp 1: Một step duy nhất mới là nút thắt
+### Case 1: A Single Step Is the Bottleneck
 
-Job chỉ có `importCustomerStep` mất 90 phút và `publishStep` mất 1 phút. Không có hai công đoạn độc lập đủ lớn để split. Cần profile reader/processor/writer, kiểm tra DB/API, sau đó cân nhắc multi-threaded step hoặc partitioning.
+A job has only `importCustomerStep` taking 90 minutes and `publishStep` taking 1 minute. There are no two sizable independent stages to split. Profile the reader/processor/writer, inspect DB/API behavior, and then consider a multi-threaded step or partitioning.
 
-### Trường hợp 2: Nguồn dữ liệu đã bão hòa
+### Case 2: The Data Source Is Already Saturated
 
-A mất 15 phút, B mất 15 phút khi chạy riêng nhưng cả hai đều quét full table lớn trên một DB đã sát I/O limit. Chạy song song có thể khiến A và B cùng mất 28 phút, lock wait tăng và job chỉ tiết kiệm 2 phút hoặc thậm chí chậm hơn. Tối ưu query/index, pre-aggregation hoặc thay đổi lịch chạy trước khi tăng concurrency.
+A takes 15 minutes and B takes 15 minutes in isolation, yet both full-scan huge tables on a DB already near its I/O ceiling. Running them concurrently might stretch both A and B to 28 minutes, raise lock waits, and save only 2 minutes—or even make the job slower. Optimize queries/indexes, pre-aggregate, or stagger schedules before adding concurrency.
 
-### Trường hợp 3: Side effect có thứ tự toàn cục
+### Case 3: Side Effects Require Global Ordering
 
-A cập nhật số dư, B áp phí dựa trên số dư mới; B phải thấy kết quả A commit. Hai flow này có phụ thuộc nên phải chạy theo quan hệ `A → B` hoặc tách phần tính toán trước rồi thực hiện commit theo thứ tự.
+A updates account balances and B applies fees based on the new balance; B must observe A's committed results. These two flows are dependent and must keep `A → B` ordering, or separate computation first and execute commits sequentially.
 
-### Trường hợp 4: Shared output khó rollback
+### Case 4: Shared Output Cannot Roll Back Cleanly
 
-A và B cùng append trực tiếp vào một CSV hay đối tượng lưu trữ duy nhất. Nếu một nhánh lỗi, file có thể dở dang hoặc các hàng xen kẽ. Thiết kế file riêng + merge/publish thường hợp lý hơn.
+A and B both append directly to the same CSV file or single storage object. If one branch fails, the file may be left incomplete or contain interleaved rows. Writing separate files followed by a merge/publish step is usually much cleaner.
 
-### Trường hợp 5: Overhead vượt lợi ích
+### Case 5: Overhead Exceeds Benefit
 
-Một flow mất 200 ms, flow kia 300 ms nhưng init resource, spawn thread, lock và theo dõi tốn thời gian gần tương đương. Giữ tuần tự thường đơn giản và không thiệt về throughput có ý nghĩa.
+One flow takes 200 ms and the other takes 300 ms, while resource initialization, thread spawning, locking, and tracking cost nearly as much. Keeping them sequential is simpler with no meaningful throughput loss.
 
-## 9. Chọn phương án qua một ví dụ thực tế
+## 9. Choosing an Approach via a Realistic Example
 
-Bài toán: mỗi đêm ngân hàng phải tạo báo cáo giao dịch của ngày, tổng hợp phí và gửi bảng đối soát. Tốc độ hiện tại 70 phút, SLA 45 phút.
+Problem: Every night a bank must generate the daily transaction report, summarize fees, and send a reconciliation table. Current runtime is 70 minutes; SLA is 45 minutes.
 
-Các công đoạn đo được:
+Measured stages:
 
-| Công đoạn | Thời gian hiện tại | Phụ thuộc |
+| Stage | Current duration | Dependency |
 | --- | --- | --- |
-| Chốt snapshot dữ liệu | 5 phút | Bắt đầu job |
-| Tổng hợp giao dịch | 28 phút | Snapshot |
-| Tổng hợp phí | 25 phút | Snapshot |
-| Đối soát | 8 phút | Cần cả hai tổng hợp |
-| Publish báo cáo | 4 phút | Cần đối soát |
+| Freeze data snapshot | 5 min | Job start |
+| Summarize transactions | 28 min | Snapshot |
+| Summarize fees | 25 min | Snapshot |
+| Reconcile | 8 min | Requires both summaries |
+| Publish report | 4 min | Requires reconciliation |
 
-Tổng tuần tự là `5 + 28 + 25 + 8 + 4 = 70` phút. Nếu A và B độc lập, song song lý tưởng còn `5 + max(28,25) + 8 + 4 = 45` phút, **vừa đúng SLA nhưng không có dự phòng**. Chỉ cần overhead hoặc contention 1–2 phút là vượt SLA.
+Sequential total is `5 + 28 + 25 + 8 + 4 = 70` minutes. If A and B are independent, ideal parallel runtime becomes `5 + max(28,25) + 8 + 4 = 45` minutes—**right on the SLA with zero buffer**. Just 1–2 minutes of overhead or contention will breach the SLA.
 
-Đề xuất triển khai:
+Implementation proposal:
 
-1. **Đo trước** connection pool, DB I/O, CPU, read/commit latency ở A và B, xác nhận dữ liệu hai nhánh không xung đột.
-2. **Tạo split** cho hai flow tổng hợp; cả hai ghi staging riêng, cùng `snapshotId` và `run_key`.
-3. **Đặt reconcile ở sau join**, kiểm tra đủ đầu vào, đối soát tổng tiền/count và chỉ publish khi pass.
-4. **Benchmark** với mức concurrency 2; theo dõi có khiến mỗi nhánh chậm đáng kể hay không.
-5. **Tối ưu nhánh đường găng** tổng hợp giao dịch (28 phút), ví dụ cải tiến index hoặc partition nếu đo cho thấy dataset có thể chia vùng và DB còn tải.
-6. **Đặt mục tiêu vận hành có biên**, chẳng hạn dưới 40 phút ở p95 để có headroom so với SLA 45 phút; chạy thử với phân bố dữ liệu thực tế và thời điểm cao tải.
+1. **Measure upfront** connection pools, DB I/O, CPU, and read/commit latencies for A and B, confirming no data conflicts between branches.
+2. **Split** the two summary flows; both write to separate staging tables sharing `snapshotId` and `run_key`.
+3. **Place reconciliation after the join**, verifying all inputs, totals, and counts, publishing only on pass.
+4. **Benchmark** at concurrency 2; watch whether running both slows each branch noticeably.
+5. **Optimize the critical-path branch**, transaction summary (28 minutes)—for instance via indexing or partitioning if measurements show the dataset is partitionable and the DB has headroom.
+6. **Set an operational target with margin**, such as under 40 minutes at p95 to preserve headroom under the 45-minute SLA; test with realistic data distributions and peak load windows.
 
-Ví dụ cho thấy parallel steps có thể là quyết định đúng nhưng **không đủ** nếu SLA quá sát thời gian đường găng. Không hứa rằng cứ tăng flow hoặc thread sẽ có tốc độ tuyến tính.
+This example shows that parallel steps can be the right decision yet **insufficient on their own** when the SLA sits right on the critical path. Never promise linear speedups just by adding flows or threads.
 
-## 10. Checklist kiểm thử và vận hành
+## 10. Testing and Operations Checklist
 
-### Kiểm thử tính đúng
+### Correctness Testing
 
-- [ ] Chạy tuần tự và song song trên cùng snapshot; so sánh checksum, record count, tổng tiền và tập khóa nghiệp vụ.
-- [ ] Cố tình cho B xong trước A; xác minh reconcile/publish không bắt đầu quá sớm.
-- [ ] Gây lỗi giữa chunk của A hoặc B; restart với cùng identifying JobParameters, xác minh không trùng side effect.
-- [ ] Thử hai job đồng thời với `run_key` khác nhau; xác minh tách biệt staging/output.
-- [ ] Mô phỏng deadlock, timeout và API rate limit; kiểm tra retry có giới hạn, backoff và trạng thái job.
-- [ ] Kiểm tra các custom exit status, transition và nhánh STOPPED/FAILED để không vô tình publish dữ liệu dở dang.
+- [ ] Run sequential and parallel modes on the same snapshot; compare checksums, record counts, monetary totals, and business key sets.
+- [ ] Force B to finish before A; verify reconcile/publish does not start prematurely.
+- [ ] Inject mid-chunk failures in A or B; restart with the same identifying `JobParameters` and verify zero duplicate side effects.
+- [ ] Run two concurrent jobs with different `run_key`s; verify complete staging/output isolation.
+- [ ] Simulate deadlocks, timeouts, and API rate limits; verify bounded retries, backoff, and job status.
+- [ ] Test custom exit statuses, transitions, and STOPPED/FAILED branches so incomplete data is never published accidentally.
 
-### Kiểm thử hiệu năng
+### Performance Testing
 
-- [ ] Thu baseline thời gian từng step và toàn job ở chế độ tuần tự.
-- [ ] So sánh 1, 2 và nhiều hơn 2 flow *chỉ khi có thêm công đoạn độc lập*; quan sát CPU, memory, GC, DB pool active/pending, DB lock wait.
-- [ ] Đo p50/p95/p99 tổng thời gian job, không chỉ latency của một worker.
-- [ ] Kiểm tra tải khi nhiều job cùng lịch chạy, số connection tối đa và quota của service ngoài.
-- [ ] Kiểm tra thời gian publish/reconcile sau join: đây có thể là nút thắt mới khi hai nhánh được tăng tốc.
-- [ ] Xác nhận metrics theo `jobName`, `stepName`, `JobExecutionId`, `StepExecutionId`, `run_key`; không gắn ID có độ phân biệt quá cao vào mọi time series metric nếu gây bùng nổ cardinality.
+- [ ] Capture sequential baseline durations for every step and the full job.
+- [ ] Compare 1, 2, and more than 2 flows *only when additional independent stages exist*; monitor CPU, memory, GC, active/pending DB pool slots, and DB lock waits.
+- [ ] Measure p50/p95/p99 total job duration, not just single-worker latency.
+- [ ] Test load when multiple scheduled jobs overlap, checking max connections and external service quotas.
+- [ ] Check post-join reconcile/publish duration: this can become the new bottleneck once the two branches speed up.
+- [ ] Verify metrics tagged by `jobName`, `stepName`, `JobExecutionId`, `StepExecutionId`, and `run_key`; avoid high-cardinality IDs on every time-series metric if it causes cardinality explosion.
 
-### Chỉ báo vận hành
+### Operational Indicators
 
-| Chỉ báo | Khi tăng bất thường cần kiểm tra |
+| Indicator | What to inspect on anomalous spikes |
 | --- | --- |
-| Một flow lâu hơn p95 lịch sử | Skew dữ liệu, plan SQL, mạng/API, DB contention |
-| Thời gian join/barrier kéo dài | Nhánh chậm nhất, step treo, timeout, retry |
-| Active DB connection sát giới hạn | Tổng concurrency, pool sizing, query giữ connection lâu |
-| DB deadlock/lock wait tăng | Ghi chung dữ liệu, transaction quá rộng |
-| Lỗi restart/duplicate | Checkpoint, business idempotency, job instance/run key |
-| Đầu ra có partial data | Publish quá sớm, thiếu bước validate, thiếu unique constraint |
+| One flow runs longer than historical p95 | Data skew, SQL execution plan, network/API latency, DB contention |
+| Join/barrier duration stretches | Slowest branch, hung step, timeouts, retries |
+| Active DB connections near cap | Total concurrency, pool sizing, long-running queries holding connections |
+| Rising DB deadlocks/lock waits | Shared-table writes, overly broad transactions |
+| Restart/duplicate errors | Checkpoints, business idempotency, job instance/run key |
+| Output contains partial data | Premature publish, missing validation step, missing unique constraints |
 
-## 11. Ma trận quyết định cuối cùng
+## 11. Final Decision Matrix
 
-| Điều kiện quan sát được | Có nên dùng parallel Steps? | Bước tiếp theo |
+| Observed condition | Should you use parallel Steps? | Next step |
 | --- | --- | --- |
-| Hai hoặc nhiều công đoạn khác nhau, độc lập, cùng đọc snapshot ổn định và ghi output riêng | **Có, ưu tiên thử nghiệm** | Dùng `split(TaskExecutor)`, join và benchmark |
-| Hai công đoạn độc lập nhưng cùng dùng DB đã bão hòa | **Chưa chắc** | Profile/giảm I/O trước; benchmark dưới tải thật |
-| Step B cần kết quả đã commit của A | **Không chạy A và B cùng lúc** | Giữ dependency `A → B` |
-| Chỉ một step ETL nặng cần chia dataset | **Không phải lựa chọn đầu tiên** | Multi-threaded step hoặc partitioning |
-| Các flow độc lập nhưng phải gộp một output có thứ tự | **Có, kèm bước merge** | Ghi riêng/staging và merge sau join |
-| Các công đoạn gọi API bên ngoài không idempotent | **Chưa nên đưa production** | Bổ sung idempotency/compensation rồi đánh giá lại |
-| Nhiều công đoạn độc lập nhưng mỗi step cực ngắn | **Thường không cần** | Giữ tuần tự và tránh overhead |
-| Mỗi flow dùng partitioning nhiều worker | **Có thể, nếu đo đủ tài nguyên** | Tính tổng concurrency và giới hạn mọi pool |
+| Two or more distinct, independent stages reading a stable snapshot and writing separate outputs | **Yes, prioritize testing** | Use `split(TaskExecutor)`, join, and benchmark |
+| Two independent stages sharing an already saturated DB | **Uncertain** | Profile/reduce I/O first; benchmark under realistic load |
+| Step B needs committed results from A | **Do not run A and B concurrently** | Keep dependency `A → B` |
+| One heavy ETL step needing dataset splitting | **Not the first choice** | Multi-threaded step or partitioning |
+| Independent flows that must merge into one ordered output | **Yes, with a merge step** | Write separately/staging and merge after join |
+| Stages call non-idempotent external APIs | **Not ready for production** | Add idempotency/compensation, then re-evaluate |
+| Multiple independent stages but each step is tiny | **Usually unnecessary** | Keep sequential and avoid overhead |
+| Each flow uses multi-worker partitioning | **Possible if resources are verified** | Sum total concurrency and bound all pools |
 
-**Kết luận thực hành:** Khi chọn kiến trúc scaling, hãy bắt đầu từ **đồ thị phụ thuộc công việc** và **số đo nút thắt**. Parallel steps phù hợp nếu nhiều flow độc lập thật sự có thể tiến triển đồng thời. Thiết kế hoàn chỉnh phải gồm điểm join, staging/publish an toàn, quản lý retry/restart, ngân sách tài nguyên và quan sát production. `split` là công cụ điều phối song song; nó không tự giải quyết dữ liệu phụ thuộc, transaction phân tán hay lỗi kinh doanh.
+**Practical takeaway:** When choosing a scaling architecture, start from the **work dependency graph** and **bottleneck measurements**. Parallel steps fit when multiple independent flows can genuinely make progress concurrently. A complete design must include join points, safe staging/publishing, retry/restart management, resource budgeting, and production observability. `split` is a parallel orchestration tool; it does not by itself resolve data dependencies, distributed transactions, or business errors.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): parallel steps và split flows, multi-threaded steps, partitioning.
-- [Spring Batch Reference — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): step, chunk và transaction.
-- [Spring Batch Reference — Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): conditional flow, split và luồng điều khiển.
-- [Spring Batch 5.2 API — FlowBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/job/builder/FlowBuilder.html): `split`, `add` và `build`.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): parallel steps and split flows, multi-threaded steps, partitioning.
+- [Spring Batch Reference — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): steps, chunks, and transactions.
+- [Spring Batch Reference — Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): conditional flows, splits, and flow control.
+- [Spring Batch 5.2 API — FlowBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/job/builder/FlowBuilder.html): `split`, `add`, and `build`.

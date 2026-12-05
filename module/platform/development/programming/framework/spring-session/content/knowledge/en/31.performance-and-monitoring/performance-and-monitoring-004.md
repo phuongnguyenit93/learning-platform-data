@@ -1,19 +1,19 @@
-# Số lần truy cập kho do một yêu cầu đọc hoặc sửa phiên
+# Number of Store Accesses Caused by a Session Read or Write Request
 
-Mỗi HTTP request có thể làm phát sinh một hoặc nhiều thao tác đến kho session, nhưng số lần truy cập không phải lúc nào cũng bằng số lần controller gọi getAttribute() hoặc setAttribute(). Spring Session tải session qua SessionRepositoryFilter, giữ session trong request hiện tại, cập nhật metadata và lưu thay đổi khi response được commit. Flush mode, save mode, repository Redis/JDBC và các thành phần như Spring Security đều ảnh hưởng đến số thao tác thực tế.
+Each HTTP request can trigger one or more operations against the session store, though the access count does not always equal the number of times a controller calls getAttribute() or setAttribute(). Spring Session loads the session via SessionRepositoryFilter, retains the session within the current request, updates metadata, and saves changes when the response is committed. Flush mode, save mode, the Redis/JDBC repository, and components like Spring Security all influence the actual operation count.
 
-Để tối ưu hiệu năng, cần đo riêng hai lớp:
+To optimize performance, measure two layers separately:
 
-- **Repository call:** số lần ứng dụng gọi createSession(), findById(), save() hoặc deleteById().
-- **Backend operation:** số Redis command, pipeline/script hoặc SQL statement mà một repository call tạo ra.
+- **Repository call:** the number of times the application calls createSession(), findById(), save(), or deleteById().
+- **Backend operation:** the number of Redis commands, pipelines/scripts, or SQL statements that a single repository call produces.
 
-Một lần findById() có thể cần nhiều thao tác ở backend để đọc metadata, attributes hoặc index. Một lần save() có thể ghi nhiều field, cập nhật TTL và index. Vì vậy, không thể suy ra số Redis command hoặc SQL statement chỉ từ số lần gọi SessionRepository.
+A single findById() call may require multiple backend operations to read metadata, attributes, or indexes. A single save() call may write multiple fields, update TTL, and update indexes. Therefore, you cannot deduce the Redis command or SQL statement count solely from SessionRepository call counts.
 
-## 1. Vòng đời session trong một HTTP request
+## 1. Session lifecycle within an HTTP request
 
-Với ứng dụng Servlet, SessionRepositoryFilter bọc request/response và cung cấp HttpSession dựa trên repository. Khi một thành phần trong ứng dụng cần session, filter dùng HttpSessionIdResolver để lấy session ID từ cookie hoặc header rồi tải session từ kho.
+For Servlet applications, SessionRepositoryFilter wraps the request/response and supplies a repository-backed HttpSession. When a component in the application needs the session, the filter uses HttpSessionIdResolver to extract the session ID from a cookie or header and loads the session from the store.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -24,71 +24,71 @@ sequenceDiagram
     participant S as Redis/JDBC
 
     C->>F: HTTP request + session ID
-    F->>F: Resolve ID; tạo request wrapper
+    F->>F: Resolve ID; create request wrapper
     A->>F: getSession()
     F->>R: findById(id)
-    R->>S: Đọc dữ liệu session
+    R->>S: Read session data
     S-->>R: Session record
     R-->>F: Session object
     F-->>A: HttpSession wrapper
     A->>F: getAttribute / setAttribute
-    Note over F,A: Thao tác thuộc tính chủ yếu trên object trong request
-    F->>R: save(session) nếu mới hoặc thay đổi
-    R->>S: Ghi dữ liệu và expiration
+    Note over F,A: Attribute operations mostly act on the in-request object
+    F->>R: save(session) if new or modified
+    R->>S: Write data and expiration
     F-->>C: HTTP response
 ~~~
 
-Các bước chính:
+Key steps:
 
-1. Resolver đọc định danh từ request. Bản thân việc đọc cookie/header chưa nhất thiết truy cập Redis/JDBC.
-2. Session thường được tải khi một thành phần thực sự yêu cầu HttpSession.
-3. Filter giữ session object trong request wrapper để các lần truy cập sau dùng lại.
-4. Controller và security code đọc hoặc thay đổi attributes trên session object.
-5. Khi response được commit, filter lưu session mới hoặc session đã thay đổi theo lifecycle của repository.
-6. Nếu session bị invalidate, filter/repository xử lý xóa session và resolver xóa định danh ở response.
+1. The resolver reads the identifier from the request. Reading the cookie/header itself does not necessarily hit Redis/JDBC.
+2. The session is typically loaded when a component actually requests the HttpSession.
+3. The filter caches the session object on the request wrapper so subsequent accesses reuse it.
+4. Controller and security code read or modify attributes on the session object.
+5. When the response commits, the filter saves a new or modified session according to the repository lifecycle.
+6. If the session is invalidated, the filter/repository deletes the session and the resolver clears the identifier on the response.
 
-Điều này giải thích vì sao số lần gọi repository không tăng tuyến tính theo số lần gọi getAttribute() trong cùng một request.
+This explains why repository call counts do not grow linearly with the number of getAttribute() calls within the same request.
 
-## 2. Phân biệt số lần gọi repository và số lần truy cập backend
+## 2. Distinguishing repository calls from backend accesses
 
-Giả sử controller gọi getAttribute() năm lần. Nếu session đã được tải một lần ở đầu request, năm lần đọc đó thường chỉ thao tác trên session object trong bộ nhớ của request. Chúng không nhất thiết tạo năm lần findById().
+Suppose a controller calls getAttribute() five times. If the session was already loaded once earlier in the request, those five reads typically operate only on the in-memory session object for that request. They do not necessarily produce five findById() calls.
 
-Ngược lại, một lần save(session) có thể dẫn đến nhiều thao tác backend:
+Conversely, a single save(session) can result in multiple backend operations:
 
-- Redis: ghi hash/field, cập nhật TTL, cập nhật key expiration hoặc index tùy repository và cấu hình.
-- JDBC: cập nhật hàng metadata, ghi/xóa các hàng attributes và thực hiện transaction hoặc batch statement.
+- Redis: writing hashes/fields, updating TTL, updating expiration keys, or updating indexes depending on the repository and configuration.
+- JDBC: updating the metadata row, inserting/updating/deleting attribute rows, and executing transaction or batch statements.
 
-| Lớp đo | Ví dụ | Dùng để trả lời |
+| Measurement layer | Example | Answers |
 | --- | --- | --- |
-| HTTP request | Một request GET hoặc POST | Một thao tác nghiệp vụ tạo ra tải session thế nào? |
-| Repository API | findById, save, deleteById | Spring Session gọi abstraction bao nhiêu lần? |
-| Backend operation | Redis command, SQL statement | Một repository call tiêu tốn bao nhiêu thao tác dữ liệu? |
-| Network round trip | Request/response giữa app và kho | Độ trễ mạng đóng góp bao nhiêu? |
-| Resource usage | CPU, connection pool, Redis memory | Chi phí tổng thể của session store là gì? |
+| HTTP request | A GET or POST request | How much session load does one business operation generate? |
+| Repository API | findById, save, deleteById | How many times does Spring Session invoke the abstraction? |
+| Backend operation | Redis command, SQL statement | How many data operations does one repository call cost? |
+| Network round trip | Request/response between app and store | How much does network latency contribute? |
+| Resource usage | CPU, connection pool, Redis memory | What is the overall cost on the session store? |
 
-Khi báo cáo hiệu năng, ghi rõ đang đếm lớp nào. Một chỉ số mang tên session store calls không nên trộn repository method với Redis command hoặc SQL statement.
+When reporting performance, state clearly which layer is being counted. A metric named session store calls should not mix repository methods with Redis commands or SQL statements.
 
-## 3. Request không sử dụng session
+## 3. Requests that do not use the session
 
-Một request công khai không truy cập HttpSession thường không cần tải session từ repository. Nếu không có controller, security filter hoặc framework component nào gọi getSession(), repository có thể không nhận findById() hay save() cho request đó.
+A public request that never accesses HttpSession typically does not need to load a session from the repository. If no controller, security filter, or framework component calls getSession(), the repository may receive neither findById() nor save() for that request.
 
-Tuy nhiên, đừng chỉ nhìn controller để kết luận request không dùng session. Các thành phần sau có thể truy cập session:
+However, do not look only at the controller to conclude a request does not use the session. The following components may access the session:
 
-- Spring Security lưu hoặc tải SecurityContext theo chiến lược session.
-- CSRF token repository có thể dùng HttpSession.
-- Saved request hoặc authentication flow có thể tạo session.
-- Flash attributes, MVC flow hoặc thư viện ứng dụng có thể dùng session.
-- Custom filter/interceptor có thể gọi getSession() để ghi metadata.
+- Spring Security saving or loading SecurityContext depending on the session strategy.
+- A CSRF token repository may use HttpSession.
+- Saved requests or authentication flows may create a session.
+- Flash attributes, MVC flows, or application libraries may use the session.
+- Custom filters/interceptors may call getSession() to record metadata.
 
-Do đó, một endpoint tưởng như stateless vẫn có thể tạo repository traffic nếu filter chain hoặc middleware chạm vào session.
+Thus, an endpoint that appears stateless can still generate repository traffic if the filter chain or middleware touches the session.
 
-Để kiểm chứng, gửi request qua toàn bộ filter chain thật và đo repository call. Unit test gọi trực tiếp controller không thể phát hiện truy cập session ẩn ở tầng Servlet filter.
+To verify, send requests through the full real filter chain and measure repository calls. Unit tests invoking the controller directly cannot detect hidden session accesses in the Servlet filter layer.
 
-## 4. Tải session một lần trong request
+## 4. Loading the session once per request
 
-Khi request có session ID hợp lệ và một thành phần yêu cầu session, filter thường gọi findById() để tải session. Session object sau đó được giữ trong request wrapper.
+When a request carries a valid session ID and a component requests the session, the filter typically calls findById() to load it. The session object is then held on the request wrapper.
 
-Ví dụ:
+Example:
 
 ~~~java
 @GetMapping("/profile")
@@ -109,32 +109,32 @@ ProfileView profile(HttpServletRequest request) {
 }
 ~~~
 
-Trong request này, ba lần getAttribute() thường đọc từ cùng session object đã tải. Không cần gọi findById() riêng cho từng attribute. Nếu code gọi getSession(false) nhiều lần, request wrapper thường trả lại session hiện có thay vì tải lại.
+In this request, the three getAttribute() calls normally read from the same already-loaded session object. There is no separate findById() per attribute. If code calls getSession(false) multiple times, the request wrapper usually returns the existing session instead of reloading it.
 
-Hành vi này phụ thuộc việc dùng đúng HttpServletRequest wrapper do SessionRepositoryFilter cung cấp. Nếu code tự tạo repository lookup ngoài filter, gọi trực tiếp SessionRepository nhiều lần hoặc chạy tác vụ ngoài request, số lần truy cập có thể tăng.
+This behavior depends on using the HttpServletRequest wrapper provided by SessionRepositoryFilter. If code performs manual repository lookups outside the filter, calls SessionRepository directly multiple times, or runs tasks outside the request, access counts can increase.
 
-## 5. Request chỉ đọc session
+## 5. Read-only session requests
 
-Một request chỉ đọc attributes thường có ít nhất một lần tải session nếu session chưa được tải trước đó. Nhưng số lần save ở cuối request phụ thuộc việc session có được xem là thay đổi hay không.
+A request that only reads attributes usually performs at least one session load if the session was not previously loaded. However, whether a save occurs at request end depends on whether the session is considered modified.
 
-Spring Session cập nhật lastAccessedTime khi session được sử dụng theo request lifecycle. Việc cập nhật metadata này có thể làm session cần được lưu lại dù controller không gọi setAttribute(). Vì vậy, không mặc định một request đọc session chỉ có một repository call.
+Spring Session updates lastAccessedTime when a session is used in the request lifecycle. This metadata update can require saving the session even when the controller never calls setAttribute(). Therefore, do not assume a session-reading request incurs only one repository call.
 
-Một mô hình phổ biến:
+A common pattern:
 
-| Bước | Repository call có thể phát sinh | Lý do |
+| Step | Possible repository call | Reason |
 | --- | --- | --- |
-| Lấy session hiện có | 1 findById | Tải session theo ID |
-| Đọc nhiều attributes | Thường 0 call bổ sung | Đọc từ session object trong request |
-| Cập nhật lastAccessedTime | Không nhất thiết là call ngay | Metadata thay đổi trong session object |
-| Commit response | Có thể 1 save | Persist lastAccessedTime hoặc thay đổi được theo dõi |
+| Retrieve existing session | 1 findById | Load session by ID |
+| Read multiple attributes | Usually 0 extra calls | Read from the in-request session object |
+| Update lastAccessedTime | Not necessarily an immediate call | Metadata mutates in the session object |
+| Commit response | Possibly 1 save | Persist lastAccessedTime or tracked changes |
 
-Với repository và cấu hình tối ưu không ghi khi không có thay đổi cần lưu, request chỉ đọc có thể chỉ cần một lần findById. Với implementation lưu lastAccessedTime ở cuối request, nó có thể cần thêm một lần save. Đo trên phiên bản và cấu hình thực tế để biết chính xác.
+With a repository and configuration optimized to skip writes when no tracked changes require saving, a read-only request may need only one findById. With an implementation that persists lastAccessedTime at request end, it may require an extra save. Measure on your actual version and configuration to know for sure.
 
-## 6. Request sửa một hoặc nhiều attributes
+## 6. Requests modifying one or more attributes
 
-Khi request tải session rồi gọi setAttribute(), thay đổi thường được giữ trên session object cho đến khi filter commit response. Với flush mode lưu cuối request, nhiều lần sửa trong cùng request có thể được gom vào một lần save ở cuối.
+When a request loads a session and calls setAttribute(), changes are typically kept on the session object until the filter commits the response. With a flush mode that saves at request end, multiple modifications in the same request can be coalesced into a single save at the end.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping("/preferences")
@@ -152,48 +152,48 @@ void updatePreferences(
 }
 ~~~
 
-Nếu session đã tồn tại, một mô hình điển hình là một findById() khi tải và một save() khi commit. Ba lần setAttribute() không đồng nghĩa ba lần save() khi các thay đổi được buffer đến cuối request.
+If the session already exists, a typical pattern is one findById() on load and one save() on commit. Three setAttribute() calls do not mean three save() calls when changes are buffered until request end.
 
-Nếu flush mode là IMMEDIATE, repository có thể ghi ngay khi thay đổi được thực hiện. Khi đó, nhiều lần cập nhật có thể tạo nhiều lần save hoặc backend write. Một số implementation có thể gộp hoặc tối ưu một phần thao tác; không giả định một setAttribute luôn bằng đúng một Redis command.
+If the flush mode is IMMEDIATE, the repository may write as soon as changes occur. In that case, multiple updates can trigger multiple saves or backend writes. Some implementations may batch or partially optimize operations; never assume one setAttribute always equals exactly one Redis command.
 
-## 7. Request tạo session mới
+## 7. Requests creating a new session
 
-Khi request gọi getSession(true) và không có session hợp lệ, Spring Session tạo session object mới. createSession() thường tạo object và ID ở tầng repository; thao tác lưu bền vững thường xảy ra khi session được commit.
+When a request calls getSession(true) and no valid session exists, Spring Session creates a new session object. createSession() typically allocates the object and ID at the repository layer; durable persistence normally happens when the session is committed.
 
-Mô hình phổ biến:
+Common pattern:
 
-| Bước | Repository call | Ý nghĩa |
+| Step | Repository call | Meaning |
 | --- | --- | --- |
-| Tạo session object | 1 createSession | Cấp ID và metadata ban đầu |
-| Đặt nhiều attributes | Không nhất thiết gọi repository ngay | Cập nhật object mới trong request |
-| Commit response | 1 save | Lưu session mới vào kho |
-| Phát định danh | Không phải repository call | Resolver ghi cookie/header vào response |
+| Create session object | 1 createSession | Assign initial ID and metadata |
+| Set multiple attributes | Not necessarily an immediate repository call | Mutate the new in-request object |
+| Commit response | 1 save | Persist the new session to the store |
+| Issue identifier | Not a repository call | Resolver writes cookie/header to response |
 
-Nếu request có cookie chứa ID cũ nhưng session không tồn tại hoặc đã hết hạn, filter có thể cần lookup trước khi tạo session mới. Vì vậy, một request tạo mới không có cookie và một request mang cookie stale có thể có số repository call khác nhau.
+If the request carries a cookie with an old ID whose session does not exist or has expired, the filter may need a lookup before creating a new session. Thus, a new-session request with no cookie and a request carrying a stale cookie can have different repository call counts.
 
-## 8. Request invalidate hoặc logout
+## 8. Invalidate or logout requests
 
-Khi ứng dụng gọi HttpSession.invalidate() hoặc Spring Security logout handler kết thúc session, repository cần xóa session tương ứng. Nếu session chưa được tải trước đó, thao tác logout có thể cần lookup để xác định phiên; nếu đã tải, filter có thể đã có ID và session object trong request.
+When the application calls HttpSession.invalidate() or a Spring Security logout handler terminates the session, the repository must delete the corresponding session. If the session was not already loaded, logout may need a lookup to identify the session; if already loaded, the filter may already hold the ID and session object in the request.
 
-Một luồng logout có thể bao gồm:
+A logout flow can include:
 
-- Tải session hiện tại nếu cần.
-- Xóa SecurityContext và các thuộc tính theo logout handlers.
-- Gọi deleteById() hoặc thao tác tương đương để xóa session.
-- Resolver phát Set-Cookie hết hạn hoặc header định danh rỗng.
+- Loading the current session if needed.
+- Clearing SecurityContext and attributes per logout handlers.
+- Calling deleteById() or an equivalent operation to delete the session.
+- The resolver emitting an expired Set-Cookie or empty identifier header.
 
-Việc xóa cookie/header là thao tác response, không phải repository call. Một request logout có thể có một lần findById và một lần deleteById, nhưng số lần thực tế phụ thuộc session đã được tải trước đó và cách logout filter tích hợp với Spring Session.
+Clearing the cookie/header is a response operation, not a repository call. A logout request may perform one findById and one deleteById, though actual counts depend on whether the session was loaded earlier and how the logout filter integrates with Spring Session.
 
-Không dùng endpoint logout tự viết chỉ gọi removeAttribute() để thay thế invalidate nếu mục tiêu là kết thúc toàn bộ phiên.
+Do not build a custom logout endpoint that only calls removeAttribute() as a substitute for invalidate when the goal is to terminate the entire session.
 
-## 9. FlushMode và thời điểm ghi
+## 9. FlushMode and write timing
 
-Với Spring Session Redis, flush mode quyết định khi nào thay đổi session được ghi xuống Redis:
+For Spring Session Redis, flush mode determines when session changes are written to Redis:
 
-- ON_SAVE: ghi thay đổi khi repository save được gọi, thường ở cuối request khi filter commit session.
-- IMMEDIATE: ghi thay đổi sớm nhất có thể khi session được thay đổi.
+- ON_SAVE: writes changes when repository save is invoked, typically at the end of the request when the filter commits the session.
+- IMMEDIATE: writes changes as early as possible when the session is modified.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -202,21 +202,21 @@ spring:
       flush-mode: on-save
 ~~~
 
-ON_SAVE thường giúp gom nhiều thay đổi trong một request và giảm số lần ghi. Đổi lại, dữ liệu chỉ được lưu khi request hoàn tất/commit theo lifecycle. Nếu tiến trình dừng giữa request, thay đổi chưa commit có thể không được ghi.
+ON_SAVE generally helps batch multiple changes within a request and reduce write count. In return, data is only persisted when the request completes/commits per the lifecycle. If the process stops mid-request, uncommitted changes may not be persisted.
 
-IMMEDIATE phù hợp với một số nhu cầu cần ghi sớm, nhưng có thể tăng write traffic khi một request sửa nhiều attributes. Đo số lần save và backend command trước khi chọn.
+IMMEDIATE suits certain needs requiring early writes, though it can increase write traffic when a request modifies multiple attributes. Measure save counts and backend commands before choosing.
 
-Property và hành vi cụ thể cần được xác nhận theo phiên bản Spring Session đang dùng. Không áp dụng kết luận từ Redis repository cho JDBC hoặc custom repository nếu implementation có semantics khác.
+Specific properties and behavior must be verified against the Spring Session version in use. Do not apply conclusions from the Redis repository to JDBC or custom repositories if implementations have different semantics.
 
-## 10. SaveMode và phạm vi attributes được ghi
+## 10. SaveMode and the scope of attributes written
 
-Save mode của Redis repository quyết định attribute nào được đưa vào thao tác lưu:
+The Redis repository's save mode determines which attributes are included in a save operation:
 
-- ON_SET_ATTRIBUTE: lưu attributes được set trong request.
-- ON_GET_ATTRIBUTE: lưu attributes được set hoặc được truy cập, theo semantics của implementation.
-- ALWAYS: lưu toàn bộ attributes của session.
+- ON_SET_ATTRIBUTE: saves attributes set during the request.
+- ON_GET_ATTRIBUTE: saves attributes set or accessed, depending on implementation semantics.
+- ALWAYS: saves all session attributes.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -225,71 +225,71 @@ spring:
       save-mode: on-set-attribute
 ~~~
 
-SaveMode không phải bộ đếm số lần gọi repository. Nó ảnh hưởng phạm vi dữ liệu được ghi trong save. Một repository save() vẫn có thể chỉ là một lần gọi API nhưng serialize/ghi số lượng attributes khác nhau.
+SaveMode is not a repository call counter. It affects the scope of data written during a save. A repository save() may still be a single API call while serializing/writing different numbers of attributes.
 
-Nếu ứng dụng lưu nhiều attributes lớn, ALWAYS có thể làm tăng serialization và dữ liệu truyền. ON_SET_ATTRIBUTE có thể giảm lượng ghi nhưng yêu cầu code cập nhật attributes theo cách implementation nhận biết được thay đổi. Kiểm thử cả mutable object và thao tác removeAttribute().
+If the application stores many large attributes, ALWAYS can increase serialization and transferred data. ON_SET_ATTRIBUTE can reduce write volume, but requires code to update attributes in a way the implementation detects as changed. Test both mutable objects and removeAttribute() calls.
 
-## 11. Redis: một repository call có thể thành nhiều command
+## 11. Redis: one repository call can become multiple commands
 
-Redis repository có thể lưu session thành hash và quản lý expiration/index bằng các key phụ trợ. Tùy implementation, một lần findById() hoặc save() có thể cần nhiều lệnh Redis.
+A Redis repository may store a session as a hash and manage expiration/indexes via auxiliary keys. Depending on the implementation, a single findById() or save() may require multiple Redis commands.
 
-Ví dụ các thao tác backend có thể bao gồm:
+Examples of backend operations can include:
 
-- Đọc hash chứa session metadata và attributes.
-- Cập nhật lastAccessedTime.
-- Ghi field attributes thay đổi.
-- Đặt hoặc gia hạn TTL.
-- Tạo/xóa key expiration.
-- Cập nhật principal index nếu dùng indexed repository.
-- Xóa session và các key phụ trợ khi logout/expiration.
+- Reading the hash containing session metadata and attributes.
+- Updating lastAccessedTime.
+- Writing modified attribute fields.
+- Setting or extending TTL.
+- Creating/deleting expiration keys.
+- Updating the principal index if using an indexed repository.
+- Deleting the session and auxiliary keys on logout/expiration.
 
-Pipeline, script hoặc client implementation có thể thay đổi số round trip. Redis Cluster cũng có thể ảnh hưởng phân phối key và độ trễ. Vì vậy, đo bằng Redis command stats, client metrics hoặc tracing ở tầng Redis khi cần phân tích chi tiết.
+Pipelining, scripting, or client implementations can alter round-trip counts. Redis Cluster can also affect key distribution and latency. Therefore, measure using Redis command stats, client metrics, or tracing at the Redis layer when detailed analysis is needed.
 
-Không suy ra một save() luôn bằng một lệnh HSET hoặc một findById() luôn bằng một lệnh HGETALL. Đó là chi tiết implementation và có thể đổi giữa phiên bản.
+Do not assume one save() always equals one HSET command or one findById() always equals one HGETALL command. Those are implementation details and can change between versions.
 
-## 12. JDBC: một repository call có thể thành nhiều SQL statement
+## 12. JDBC: one repository call can become multiple SQL statements
 
-Spring Session JDBC thường lưu metadata trong bảng session và attributes trong bảng phụ. Một lần findById() có thể đọc hàng session và attributes; một lần save() có thể insert/update metadata và thay đổi rows attributes.
+Spring Session JDBC typically stores metadata in a session table and attributes in a secondary table. A single findById() may read the session row and attribute rows; a single save() may insert/update metadata and mutate attribute rows.
 
-Các yếu tố ảnh hưởng:
+Contributing factors:
 
-- Số lượng attributes.
-- Attribute nào thay đổi hoặc bị xóa.
-- Batch update và transaction.
-- Index và query plan.
-- Connection pool và database latency.
-- Cơ chế cleanup session hết hạn.
+- Number of attributes.
+- Which attributes changed or were removed.
+- Batch updates and transactions.
+- Indexes and query plans.
+- Connection pool and database latency.
+- Expired session cleanup mechanism.
 
-Đếm repository.save() không cho biết chính xác số SQL statement. Dùng datasource proxy, JDBC metrics hoặc database statement statistics để đo số SELECT/INSERT/UPDATE/DELETE và thời gian của chúng.
+Counting repository.save() does not reveal the exact SQL statement count. Use a datasource proxy, JDBC metrics, or database statement statistics to measure SELECT/INSERT/UPDATE/DELETE counts and durations.
 
-Không bật SQL bind parameter logging chứa session attributes nhạy cảm ở production chỉ để đếm query. Dùng metrics an toàn hoặc môi trường kiểm thử với dữ liệu giả.
+Do not enable SQL bind parameter logging containing sensitive session attributes in production solely to count queries. Use safe metrics or a test environment with synthetic data.
 
-## 13. Các yếu tố làm tăng số lần truy cập kho
+## 13. Factors that increase store access counts
 
-Một request có thể tạo thêm repository calls do:
+A request can generate extra repository calls due to:
 
-- Nhiều filter/interceptor cùng truy cập session nhưng wrapper cache có thể vẫn tránh lookup lặp.
-- Code gọi trực tiếp repository thay vì dùng HttpSession hiện tại.
-- Principal/session index lookup để tìm các phiên của người dùng.
-- Session fixation protection đổi ID sau authentication.
-- Logout hoặc thu hồi session.
-- Session mới được tạo trong request vốn ban đầu không cần session.
-- FlushMode IMMEDIATE khiến nhiều lần cập nhật được ghi sớm.
-- Retry khi backend lỗi hoặc transaction cần chạy lại.
-- Event listener hoặc tác vụ phụ trợ thực hiện lookup riêng.
+- Multiple filters/interceptors accessing the session, though the wrapper cache may still avoid repeated lookups.
+- Code calling the repository directly instead of using the current HttpSession.
+- Principal/session index lookups to find a user's sessions.
+- Session fixation protection rotating the ID after authentication.
+- Logout or session revocation.
+- A new session created in a request that originally did not need one.
+- FlushMode IMMEDIATE causing multiple updates to be written early.
+- Retries when the backend fails or transactions re-run.
+- Event listeners or background tasks performing separate lookups.
 
-Ngược lại, một số thao tác không tạo repository call:
+Conversely, certain operations do not create repository calls:
 
-- Đọc nhiều attributes từ session object đã tải trong request.
-- Gọi getSession() lần thứ hai trong cùng request khi wrapper đã có session.
-- Đọc cookie/header để lấy ID trước khi repository thực sự được yêu cầu.
-- Ghi response cookie sau khi ID đã được xác định.
+- Reading multiple attributes from a session object already loaded in the request.
+- Calling getSession() a second time in the same request when the wrapper already holds the session.
+- Reading cookies/headers to extract the ID before the repository is actually requested.
+- Writing the response cookie once the ID has been determined.
 
-Hãy phân tích call graph thực tế thay vì đếm số lần xuất hiện của getAttribute() trong source code.
+Analyze the actual call graph rather than counting occurrences of getAttribute() in source code.
 
-## 14. Đo repository calls bằng decorator
+## 14. Measuring repository calls with a decorator
 
-Có thể bọc SessionRepository để đếm số lần gọi từng phương thức ở abstraction level. Ví dụ dưới đây minh họa một decorator dùng Micrometer:
+You can wrap SessionRepository to count calls to each method at the abstraction level. The example below illustrates a decorator using Micrometer:
 
 ~~~java
 import org.springframework.session.Session;
@@ -342,115 +342,115 @@ class MeteredSessionRepository<S extends Session>
 }
 ~~~
 
-Đây là mẫu minh họa; cần đăng ký decorator sao cho nó bọc đúng repository mà SessionRepositoryFilter sử dụng. Tránh tạo vòng phụ thuộc khi bean decorator inject chính bean đã bị thay thế. Có thể dùng bean delegate có qualifier hoặc BeanPostProcessor/FactoryBean phù hợp với cấu hình ứng dụng.
+This is an illustrative pattern; register the decorator so it wraps the exact repository used by SessionRepositoryFilter. Avoid dependency cycles where the decorator bean injects the very bean it replaces. You can use a qualified delegate bean or a BeanPostProcessor/FactoryBean suited to your application configuration.
 
-Không gắn session ID, username, tenant ID hoặc cookie vào metric tag vì sẽ tạo high cardinality và có thể làm lộ dữ liệu nhạy cảm. Dùng tag có tập giá trị nhỏ như operation, backend và result.
+Do not attach session ID, username, tenant ID, or cookie as metric tags, as that creates high cardinality and can leak sensitive data. Use tags with small value sets such as operation, backend, and result.
 
-Decorator trên đếm số lần gọi method, không đếm Redis command hay SQL statement. Để đo backend, bổ sung instrumentation ở Redis client hoặc DataSource.
+The decorator above counts method calls, not Redis commands or SQL statements. To measure the backend, add instrumentation at the Redis client or DataSource layer.
 
-## 15. Đo latency và lỗi theo từng thao tác
+## 15. Measuring latency and errors per operation
 
-Ngoài số lần gọi, cần đo thời gian và tỷ lệ lỗi:
+Beyond call counts, measure durations and error rates:
 
-- findById latency và lỗi.
-- save latency và lỗi.
-- deleteById latency và lỗi.
+- findById latency and errors.
+- save latency and errors.
+- deleteById latency and errors.
 - createSession rate.
-- Repository call count trên mỗi HTTP request.
-- Backend connection pool wait và network round trip.
+- Repository call count per HTTP request.
+- Backend connection pool wait and network round trips.
 
-Micrometer Timer có thể ghi thời gian của từng thao tác. Khi triển khai, dùng try/finally để timer luôn được dừng kể cả khi delegate ném exception. Tách kết quả success/error bằng tag có số lượng giá trị nhỏ.
+Micrometer Timer can record the duration of each operation. When implementing, use try/finally so the timer is always stopped even if the delegate throws an exception. Separate success/error outcomes with a low-cardinality tag.
 
-Đo p50, p95 và p99 thay vì chỉ xem trung bình. Một tỷ lệ nhỏ request có save chậm hoặc Redis timeout có thể ảnh hưởng lớn đến p99 và trải nghiệm đăng nhập.
+Measure p50, p95, and p99 instead of looking only at averages. A small fraction of requests with slow saves or Redis timeouts can heavily impact p99 and login experience.
 
-## 16. Kiểm thử số lần gọi repository cho một request
+## 16. Testing repository call counts for a request
 
-Có thể dùng repository decorator đếm calls trong integration test. Đặt counter về 0 trước request, gửi request qua HTTP filter chain, rồi đọc số lần find/save/delete.
+You can use the call-counting repository decorator in integration tests. Reset counters to 0 before the request, send the request through the HTTP filter chain, and read the find/save/delete counts.
 
-Ma trận ví dụ:
+Example matrix:
 
 | Scenario | findById | createSession | save | deleteById |
 | --- | ---: | ---: | ---: | ---: |
-| Request không dùng session | Thường 0 | 0 | 0 | 0 |
-| Tạo session mới không có ID cũ | 0 | Thường 1 | Thường 1 | 0 |
-| Đọc session hiện có | Thường 1 | 0 | Có thể 0 hoặc 1 | 0 |
-| Sửa session hiện có với ON_SAVE | Thường 1 | 0 | Thường 1 | 0 |
-| Sửa session với IMMEDIATE | Thường 1 | 0 | Có thể nhiều hơn 1 | 0 |
-| Invalidate session hiện có | Có thể 1 | 0 | Thường 0 | Thường 1 |
+| Request not using session | Usually 0 | 0 | 0 | 0 |
+| Create new session with no old ID | 0 | Usually 1 | Usually 1 | 0 |
+| Read existing session | Usually 1 | 0 | May be 0 or 1 | 0 |
+| Modify existing session with ON_SAVE | Usually 1 | 0 | Usually 1 | 0 |
+| Modify session with IMMEDIATE | Usually 1 | 0 | May be more than 1 | 0 |
+| Invalidate existing session | May be 1 | 0 | Usually 0 | Usually 1 |
 
-Bảng là mô hình thường gặp, không phải cam kết số lượng bất biến cho mọi phiên bản/repository. Việc đọc session có thể kích hoạt save để lưu lastAccessedTime. Request có cookie stale có thể cần lookup trước khi tạo mới. Security filter cũng có thể làm thay đổi số calls.
+This table shows typical patterns, not an invariant guarantee across all versions/repositories. Reading a session can trigger a save to persist lastAccessedTime. A request carrying a stale cookie may need a lookup before creating a new session. Security filters can also alter call counts.
 
-Test nên cố định:
+Tests should pin:
 
-- Spring Session version và backend.
+- Spring Session version and backend.
 - FlushMode/SaveMode.
-- Filter chain và controller.
+- Filter chain and controller.
 - Cookie/header resolver.
-- Session state ban đầu.
-- Có hay không Spring Security.
+- Initial session state.
+- Presence or absence of Spring Security.
 
-Sau đó, đặt assertion theo hợp đồng của ứng dụng. Nếu nâng phiên bản làm số call thay đổi, xem xét lý do trước khi điều chỉnh test; đừng tự động nới assertion để che một regression.
+Then assert against your application's contract. If a version upgrade changes call counts, investigate why before adjusting tests; do not automatically loosen assertions to hide a regression.
 
-## 17. Kiểm thử backend operation count
+## 17. Testing backend operation counts
 
-Để đếm Redis command:
+To count Redis commands:
 
-- Dùng Redis client metrics hoặc instrumentation phù hợp.
-- Dùng command statistics trong môi trường kiểm thử cô lập.
-- Phân biệt lệnh do Spring Session với lệnh của cache hoặc ứng dụng khác.
-- Gắn correlation ID ở tracing, không gắn session ID.
+- Use Redis client metrics or appropriate instrumentation.
+- Use command statistics in an isolated test environment.
+- Separate commands issued by Spring Session from commands from caches or other applications.
+- Attach correlation IDs in tracing, not session IDs.
 
-Để đếm SQL:
+To count SQL:
 
-- Dùng datasource-proxy hoặc JDBC instrumentation.
-- Lọc statement theo schema/table session.
-- Phân biệt statement thực thi, batch statement và round trip.
-- Tắt bind parameter capture nếu payload có dữ liệu nhạy cảm.
+- Use datasource-proxy or JDBC instrumentation.
+- Filter statements by the session schema/tables.
+- Distinguish executed statements, batched statements, and round trips.
+- Disable bind parameter capture if payloads contain sensitive data.
 
-Không dùng Redis MONITOR hoặc SQL debug logging rộng trong production để theo dõi liên tục; các công cụ này có thể tạo overhead lớn hoặc lộ dữ liệu. Dùng chúng ngắn hạn trong môi trường được kiểm soát nếu thực sự cần.
+Do not run Redis MONITOR or broad SQL debug logging continuously in production; these tools can introduce heavy overhead or expose data. Use them briefly in a controlled environment only if truly necessary.
 
-## 18. Tối ưu khi số lần truy cập quá cao
+## 18. Optimizing when access counts are too high
 
-Nếu mỗi request tạo nhiều repository calls hơn dự kiến:
+If each request generates more repository calls than expected:
 
-1. Xác định thành phần nào đầu tiên gọi getSession().
-2. Kiểm tra có code gọi repository trực tiếp nhiều lần ngoài request wrapper không.
-3. Kiểm tra FlushMode và SaveMode.
-4. Kiểm tra có nhiều filter/interceptor cùng sửa attributes không.
-5. Kiểm tra Session ID rotation, principal index và logout flow.
-6. Đo backend command/SQL để tìm save nặng hay lookup chậm.
-7. Giảm kích thước và số lượng attributes trong session.
-8. Đưa dữ liệu nghiệp vụ lớn hoặc thường xuyên thay đổi ra cache/database chuyên biệt.
+1. Identify which component calls getSession() first.
+2. Check whether code calls the repository directly multiple times outside the request wrapper.
+3. Check FlushMode and SaveMode.
+4. Check whether multiple filters/interceptors mutate attributes.
+5. Check Session ID rotation, principal indexes, and logout flows.
+6. Measure backend commands/SQL to spot heavy saves or slow lookups.
+7. Reduce the size and count of session attributes.
+8. Move large or frequently mutated business data to a dedicated cache/database.
 
-Không loại bỏ cập nhật lastAccessedTime chỉ để giảm một lần ghi nếu việc đó làm thay đổi semantics timeout. Cần hiểu tác động bảo mật và thời hạn session trước khi tùy chỉnh.
+Do not disable lastAccessedTime updates just to save one write if doing so alters timeout semantics. Understand security and session lifetime impacts before customizing.
 
-Nếu một request chỉ cần một giá trị nhỏ nhưng đang tải session rất lớn, xem xét giảm dữ liệu lưu trong session. Session nên giữ trạng thái xác thực và dữ liệu tạm cần thiết, không phải một bản sao của toàn bộ hồ sơ hoặc giỏ hàng lớn.
+If a request only needs a small value yet loads a huge session, consider shrinking the data stored in the session. Sessions should hold authentication state and essential transient data, not a copy of a full user profile or a massive cart.
 
-## 19. Các lỗi đo lường thường gặp
+## 19. Common measurement mistakes
 
-| Nhận định sai | Vì sao sai | Cách đo đúng |
+| Misconception | Why it is wrong | How to measure properly |
 | --- | --- | --- |
-| Năm lần getAttribute là năm lần Redis read | Attributes thường được đọc từ session object đã tải | Đếm findById ở repository và command ở Redis |
-| Một save tương đương một SQL UPDATE | JDBC có thể cập nhật metadata và nhiều rows attributes | Dùng JDBC statement instrumentation |
-| Request đọc session không bao giờ ghi | lastAccessedTime có thể được cập nhật và lưu | Đo save ở cuối request với cấu hình thật |
-| Cookie có mặt nghĩa là đã đọc Redis | Resolver có thể chỉ đọc header; repository load thường lazy | Đo khi session thực sự được truy cập |
-| Tất cả request POST đều tạo session | Chỉ request có thành phần yêu cầu session mới tạo | Kiểm tra filter chain và session creation |
-| FlushMode IMMEDIATE chỉ nhanh hơn | Nó có thể tăng số lần ghi và round trip | So sánh throughput, write count và p99 |
-| Số repository call bằng số network round trip | Một method có thể dùng pipeline hoặc nhiều command | Đo ở client/backend layer |
+| Five getAttribute calls mean five Redis reads | Attributes are usually read from the already-loaded session object | Count findById at the repository and commands at Redis |
+| One save equals one SQL UPDATE | JDBC may update metadata and multiple attribute rows | Use JDBC statement instrumentation |
+| Session-reading requests never write | lastAccessedTime may be updated and saved | Measure save at request end with real config |
+| Cookie presence means Redis was read | Resolver may only read the header; repository load is often lazy | Measure when the session is actually accessed |
+| Every POST request creates a session | Only requests with a component demanding a session create one | Inspect filter chain and session creation |
+| FlushMode IMMEDIATE is strictly faster | It can increase write count and round trips | Compare throughput, write count, and p99 |
+| Repository call count equals network round trips | One method may use pipelining or multiple commands | Measure at the client/backend layer |
 
-## 20. Checklist giám sát và kiểm thử
+## 20. Monitoring and testing checklist
 
-- [ ] Đo riêng createSession, findById, save và deleteById.
-- [ ] Đếm repository calls theo request và theo loại endpoint.
-- [ ] Đo Redis command hoặc SQL statement ở tầng backend riêng.
-- [ ] Ghi latency p50/p95/p99 và tỷ lệ lỗi cho từng thao tác.
-- [ ] Kiểm tra request không dùng session có thực sự không truy cập repository.
-- [ ] Kiểm tra request đọc có cập nhật lastAccessedTime và có save hay không.
-- [ ] So sánh ON_SAVE với IMMEDIATE bằng workload thực tế.
-- [ ] So sánh SaveMode theo kích thước attributes và số lần ghi.
-- [ ] Đo tác động của Spring Security, CSRF, saved request và logout.
-- [ ] Không dùng session ID, cookie hoặc username làm metric tag.
-- [ ] Không bật Redis MONITOR hoặc SQL bind logging liên tục trong production.
-- [ ] Giữ assertion call count gắn với phiên bản, backend và cấu hình đã cố định.
+- [ ] Measure createSession, findById, save, and deleteById separately.
+- [ ] Count repository calls per request and by endpoint category.
+- [ ] Measure Redis commands or SQL statements separately at the backend layer.
+- [ ] Record p50/p95/p99 latency and error rates for each operation.
+- [ ] Verify that requests not using the session truly do not hit the repository.
+- [ ] Verify whether read requests update lastAccessedTime and trigger save.
+- [ ] Compare ON_SAVE against IMMEDIATE with a realistic workload.
+- [ ] Compare SaveModes by attribute size and write frequency.
+- [ ] Measure the impact of Spring Security, CSRF, saved requests, and logout.
+- [ ] Never use session IDs, cookies, or usernames as metric tags.
+- [ ] Never enable Redis MONITOR or SQL bind logging continuously in production.
+- [ ] Keep call count assertions tied to a pinned version, backend, and configuration.
 
-Số lần truy cập kho của một request phụ thuộc vào việc session có được yêu cầu hay không, session có tồn tại hay phải tạo mới, metadata có thay đổi, request có sửa attributes, session có bị invalidate và repository đang dùng flush/save mode nào. Trong một request, nhiều lần đọc attributes thường dùng cùng session object đã tải; số repository calls vì vậy không tăng theo từng getAttribute(). Để tối ưu đúng, hãy đo riêng repository API và backend operations, sau đó đối chiếu kết quả với vòng đời SessionRepositoryFilter và cấu hình Redis/JDBC thực tế.
+The number of store accesses per request depends on whether a session is requested, whether the session exists or must be created, whether metadata changed, whether the request modifies attributes, whether the session is invalidated, and which flush/save mode the repository uses. Within a single request, multiple attribute reads typically reuse the already-loaded session object; repository call counts therefore do not scale with each getAttribute(). To optimize accurately, measure the repository API and backend operations separately, then cross-reference the results with the SessionRepositoryFilter lifecycle and actual Redis/JDBC configuration.

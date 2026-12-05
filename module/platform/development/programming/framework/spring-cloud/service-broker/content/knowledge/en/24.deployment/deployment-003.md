@@ -1,16 +1,16 @@
-# Triển khai trên Cloud Foundry, máy chủ ứng dụng hoặc Kubernetes
+# Deploying on Cloud Foundry, Application Servers, or Kubernetes
 
-Một service broker xây dựng bằng Spring Boot có thể được triển khai trên nhiều môi trường: Cloud Foundry, máy chủ ứng dụng Java hoặc Kubernetes. Môi trường triển khai quyết định cách đóng gói ứng dụng, cấp cấu hình, công bố endpoint, quản lý tiến trình, mở rộng và theo dõi sức khỏe. Dù chạy ở đâu, broker vẫn phải thực hiện cùng một hợp đồng Open Service Broker API (OSB API), duy trì trạng thái service instance và binding, xử lý operation bất đồng bộ, bảo vệ credentials và kết nối an toàn với provider.
+A service broker built with Spring Boot can be deployed across multiple environments: Cloud Foundry, a Java application server, or Kubernetes. The deployment environment determines how the application is packaged, configured, exposed as an endpoint, managed as a process, scaled, and monitored for health. Regardless of where it runs, the broker must still fulfill the same Open Service Broker API (OSB API) contract, maintain service instance and binding state, handle asynchronous operations, protect credentials, and connect securely to providers.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, cần nhìn deployment theo hai lớp. Lớp runtime chịu trách nhiệm chạy ứng dụng Spring Boot và cung cấp network, configuration, secret, health check cùng khả năng phục hồi. Lớp broker chịu trách nhiệm catalog, provision, update, bind, unbind, deprovision và các quy tắc idempotency. Một deployment tốt bảo đảm platform truy cập được endpoint ổn định, các replica dùng chung trạng thái bền vững và một lần restart không làm mất operation đang xử lý.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, deployment should be viewed across two layers. The runtime layer is responsible for running the Spring Boot application and providing networking, configuration, secrets, health checks, and recovery capabilities. The broker layer is responsible for the catalog, provision, update, bind, unbind, deprovision, and idempotency rules. A sound deployment ensures the platform can reach a stable endpoint, replicas share durable state, and a restart does not lose in-flight operations.
 
-Bài học này so sánh ba lựa chọn triển khai, hướng dẫn quy trình thực tế cho từng môi trường, giải thích cách đăng ký broker với platform tiêu thụ OSB, và đưa ra các tiêu chí vận hành production. Điểm cần phân biệt là **deploy ứng dụng broker** và **đăng ký broker với Cloud Foundry hoặc platform khác** là hai bước riêng biệt.
+This lesson compares the three deployment options, walks through the practical workflow for each environment, explains how to register the broker with an OSB-consuming platform, and lays out production operational criteria. A key distinction is that **deploying the broker application** and **registering the broker with Cloud Foundry or another platform** are two separate steps.
 
-## 1. Kiến trúc tổng thể và trách nhiệm của từng lớp
+## 1. Overall Architecture and Responsibilities of Each Layer
 
-Service broker là một HTTP service thực thi OSB API. Platform như Cloud Foundry gọi broker để đọc catalog và yêu cầu thao tác trên service instance hoặc binding. Broker sau đó giao tiếp với provider, lưu trạng thái và trả kết quả theo hợp đồng.
+A service broker is an HTTP service implementing the OSB API. A platform such as Cloud Foundry calls the broker to read the catalog and request operations on service instances or bindings. The broker then communicates with providers, persists state, and returns results according to the contract.
 
-Runtime có thể là Cloud Foundry, một máy chủ Linux chạy executable JAR, một servlet container chạy WAR hoặc Kubernetes. Những môi trường này không thay đổi các endpoint OSB mà broker phải cung cấp.
+The runtime may be Cloud Foundry, a Linux server running an executable JAR, a servlet container running a WAR, or Kubernetes. These environments do not change the OSB endpoints the broker must expose.
 
 ~~~mermaid
 flowchart TB
@@ -25,53 +25,53 @@ flowchart TB
     Worker --> Secret
 ~~~
 
-Các thành phần có trách nhiệm:
+Component responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Platform consumer | Đăng ký broker, đọc catalog, gửi request và theo dõi operation |
-| Runtime | Khởi chạy process, cấp network, cấu hình và giám sát ứng dụng |
-| Broker application | Triển khai OSB API, kiểm tra request, điều phối lifecycle |
-| State database | Lưu instance, binding, operation, idempotency và outbox |
-| Secret manager | Lưu credentials và secret reference |
-| Provider adapter | Gọi API hoặc SDK của hệ thống cung cấp tài nguyên |
-| Worker | Tiếp tục operation dài, retry và reconciliation |
+| Platform consumer | Registers the broker, reads the catalog, sends requests, and tracks operations |
+| Runtime | Launches processes, provides networking, configuration, and monitors the application |
+| Broker application | Implements the OSB API, validates requests, orchestrates lifecycles |
+| State database | Stores instances, bindings, operations, idempotency, and outbox records |
+| Secret manager | Stores credentials and secret references |
+| Provider adapter | Calls the API or SDK of the resource-provisioning system |
+| Worker | Continues long-running operations, retries, and reconciliation |
 
-Một broker chạy trong Cloud Foundry không tự động được đăng ký làm service broker trên foundation đó. Tương tự, một broker chạy trong Kubernetes không tự động được Kubernetes core tiêu thụ qua OSB API. Runtime host và platform consumer là hai vai trò độc lập.
+A broker running inside Cloud Foundry is not automatically registered as a service broker on that foundation. Likewise, a broker running on Kubernetes is not automatically consumed by Kubernetes core via the OSB API. The runtime host and the platform consumer are two independent roles.
 
-## 2. So sánh ba lựa chọn triển khai
+## 2. Comparing the Three Deployment Options
 
-| Tiêu chí | Cloud Foundry | Máy chủ ứng dụng / máy chủ Java | Kubernetes |
+| Criterion | Cloud Foundry | Application Server / Java Server | Kubernetes |
 |---|---|---|---|
-| Đóng gói phổ biến | Executable JAR hoặc buildpack artifact | Executable JAR; WAR nếu là ứng dụng Servlet chạy trong servlet container | Container image |
-| Quản lý process | Cloud Foundry runtime | systemd/service manager hoặc application server | Deployment/Pod controller |
-| Công bố endpoint | Route và platform router | Reverse proxy/load balancer/DNS | Service, Ingress hoặc Gateway |
-| Cấu hình | Environment variables, service bindings | Environment, file cấu hình, secret manager | ConfigMap, Secret, external secret manager |
-| Health check | App health check của Cloud Foundry | systemd, load balancer, Actuator/monitoring | Startup, liveness, readiness probes |
-| Scaling | Số app instances | Nhiều process/node và load balancer | Deployment replicas, HPA |
-| Rolling update | Deployment strategy của Cloud Foundry | Blue-green hoặc rolling qua load balancer | Deployment rollout |
-| Phù hợp | Tổ chức đã vận hành Cloud Foundry | Hệ thống có máy chủ Java hoặc quy trình ứng dụng hiện hữu | Hệ thống container và platform orchestration |
+| Common packaging | Executable JAR or buildpack artifact | Executable JAR; WAR if a Servlet app running in a servlet container | Container image |
+| Process management | Cloud Foundry runtime | systemd/service manager or application server | Deployment/Pod controller |
+| Endpoint exposure | Route and platform router | Reverse proxy/load balancer/DNS | Service, Ingress, or Gateway |
+| Configuration | Environment variables, service bindings | Environment, config files, secret manager | ConfigMap, Secret, external secret manager |
+| Health check | Cloud Foundry app health check | systemd, load balancer, Actuator/monitoring | Startup, liveness, readiness probes |
+| Scaling | Number of app instances | Multiple processes/nodes and load balancer | Deployment replicas, HPA |
+| Rolling update | Cloud Foundry deployment strategy | Blue-green or rolling via load balancer | Deployment rollout |
+| Best suited for | Organizations already operating Cloud Foundry | Systems with existing Java servers or application ops workflows | Containerized systems and platform orchestration |
 
-Không có lựa chọn tốt nhất cho mọi tổ chức. Hãy chọn theo năng lực vận hành, yêu cầu mạng, tiêu chuẩn bảo mật, cách quản lý database và secret, cũng như platform sẽ gọi broker.
+There is no single best option for every organization. Choose based on operational capabilities, networking requirements, security standards, how databases and secrets are managed, and which platform will call the broker.
 
-Một nguyên tắc chung cho cả ba môi trường: broker API nên stateless giữa các process/replica; dữ liệu nghiệp vụ phải nằm trong kho bền vững dùng chung. Không dùng heap hoặc local filesystem của một instance làm nguồn dữ liệu duy nhất.
+One universal rule across all three environments: the broker API should be stateless across processes/replicas; business data must reside in a shared durable store. Never use an instance's heap or local filesystem as the sole source of truth.
 
-## 3. Chuẩn bị ứng dụng Spring Boot trước khi triển khai
+## 3. Preparing the Spring Boot Application Before Deployment
 
-Spring Cloud Open Service Broker cung cấp framework để xây dựng Spring Boot application triển khai OSB API. Starter hỗ trợ ứng dụng Spring MVC và Spring WebFlux. Trước khi triển khai, xác định rõ phiên bản Java, Spring Boot, Spring Cloud Open Service Broker và web stack tương thích.
+Spring Cloud Open Service Broker provides a framework for building a Spring Boot application that implements the OSB API. The starter supports both Spring MVC and Spring WebFlux applications. Before deploying, clearly identify compatible versions of Java, Spring Boot, Spring Cloud Open Service Broker, and the web stack.
 
-Một ứng dụng broker thường cần:
+A broker application typically needs:
 
-- Endpoint OSB API và authentication cho platform-to-broker.
-- Catalog service và service/plan definitions.
-- ServiceInstanceService và ServiceInstanceBindingService.
-- Provider adapter cho hệ thống đích.
-- Repository hoặc state store bền vững.
-- Cơ chế quản lý operation bất đồng bộ nếu có thao tác dài.
-- Cấu hình TLS, secret, timeout và connection pool.
-- Health endpoint và logging có redaction.
+- OSB API endpoints and platform-to-broker authentication.
+- Catalog service and service/plan definitions.
+- ServiceInstanceService and ServiceInstanceBindingService.
+- Provider adapters for target systems.
+- A repository or durable state store.
+- Asynchronous operation management for long-running tasks.
+- TLS, secret, timeout, and connection pool configurations.
+- Health endpoints and logging with redaction.
 
-Ví dụ cấu hình port cho Spring Boot:
+Example port configuration for Spring Boot:
 
 ~~~yaml
 server:
@@ -83,52 +83,52 @@ spring:
     timeout-per-shutdown-phase: 25s
 ~~~
 
-Giá trị PORT có thể được cấp bởi runtime như Cloud Foundry hoặc container environment. Khi chạy trên máy chủ độc lập, nếu không có PORT thì ứng dụng dùng cổng 8080. Trong môi trường thật, điều chỉnh timeout shutdown theo thời gian request/operation cần hoàn tất và giới hạn dừng process.
+The PORT value can be injected by a runtime such as Cloud Foundry or a container environment. When running on a standalone server, if PORT is unset, the application uses port 8080. In real environments, tune the shutdown timeout to match the time in-flight requests/operations need to finish and the process termination limit.
 
-Không đưa password, token hoặc private key vào application.yml được commit lên repository. Dùng environment injection hoặc secret manager.
+Do not place passwords, tokens, or private keys in application.yml files committed to a repository. Use environment injection or a secret manager.
 
-## 4. Đóng gói executable JAR
+## 4. Packaging an Executable JAR
 
-Executable JAR là cách triển khai đơn giản cho ứng dụng Spring Boot có embedded web server. Có thể chạy cùng một artifact trên máy phát triển, máy chủ Java, Cloud Foundry hoặc trong container.
+An executable JAR is a straightforward deployment format for a Spring Boot application with an embedded web server. The same artifact can run on a developer machine, a Java server, Cloud Foundry, or inside a container.
 
-Ví dụ build với Maven:
+Example build with Maven:
 
 ~~~bash
 ./mvnw clean package
 ~~~
 
-Chạy thử:
+Test run:
 
 ~~~bash
 java -jar target/service-broker.jar
 ~~~
 
-Tên JAR tùy theo artifactId và version của dự án. Kiểm tra log startup, port, database connectivity và health endpoint trước khi triển khai.
+The JAR filename depends on the project's artifactId and version. Check startup logs, port binding, database connectivity, and the health endpoint before deploying.
 
-Một số lưu ý:
+Key considerations:
 
-- Dùng JRE phù hợp với Java version lúc build.
-- Đóng gói đúng driver và dependency runtime.
-- Tắt debug endpoint không cần thiết.
-- Cấu hình JVM memory phù hợp với giới hạn của runtime.
-- Không ghi dữ liệu instance hoặc operation vào thư mục tạm.
-- Dùng graceful shutdown để ngừng nhận request mới và kết thúc request đang chạy trong giới hạn thời gian.
-- Lưu artifact với version bất biến để có thể rollback.
+- Use a JRE matching the Java version used at build time.
+- Package the required drivers and runtime dependencies.
+- Disable unnecessary debug endpoints.
+- Configure JVM memory to fit the runtime's limits.
+- Do not write instance or operation data to temporary directories.
+- Use graceful shutdown to stop accepting new requests and finish active ones within the time budget.
+- Retain artifacts with immutable versions so rollbacks remain possible.
 
-Executable JAR thường là lựa chọn phù hợp cho Spring Boot MVC hoặc WebFlux khi runtime cho phép process tự quản lý embedded server.
+An executable JAR is usually the right choice for Spring Boot MVC or WebFlux when the runtime allows the process to manage its own embedded server.
 
-## 5. Triển khai broker trên Cloud Foundry
+## 5. Deploying the Broker on Cloud Foundry
 
-Cloud Foundry có thể vừa là nơi chạy ứng dụng broker, vừa là platform tiêu thụ OSB API. Hai vai trò này cần được cấu hình riêng:
+Cloud Foundry can serve both as the runtime hosting the broker application and as the platform consuming the OSB API. These two roles must be configured separately:
 
-1. Deploy Spring Boot broker như một Cloud Foundry application.
-2. Đăng ký endpoint ứng dụng đó làm service broker để Cloud Controller có thể gọi catalog và các operation OSB.
+1. Deploy the Spring Boot broker as a Cloud Foundry application.
+2. Register that application's endpoint as a service broker so Cloud Controller can call the catalog and OSB operations.
 
-Cloud Foundry quản lý app process, route, memory, instances, environment và health check. Broker vẫn phải tự quản lý provider, state, idempotency và response OSB.
+Cloud Foundry manages app processes, routes, memory, instances, environment, and health checks. The broker must still manage providers, state, idempotency, and OSB responses itself.
 
-### 5.1. Chuẩn bị organization và space
+### 5.1. Preparing the Organization and Space
 
-Đăng nhập và target đúng nơi triển khai:
+Log in and target the right deployment location:
 
 ~~~bash
 cf api https://api.example.com
@@ -136,17 +136,17 @@ cf login
 cf target -o platform-services -s production
 ~~~
 
-Xác nhận context:
+Confirm the context:
 
 ~~~bash
 cf target
 ~~~
 
-Dùng space riêng cho broker production nếu chính sách tổ chức yêu cầu tách workload nền tảng. Cấp quyền deploy cho nhóm vận hành phù hợp; không dùng tài khoản cá nhân làm credential lâu dài của pipeline.
+Use a dedicated space for the production broker if organizational policy requires separating platform workloads. Grant deployment permissions to the appropriate operations team; do not use personal accounts as long-lived pipeline credentials.
 
-### 5.2. Tạo manifest cho ứng dụng broker
+### 5.2. Creating a Manifest for the Broker Application
 
-Ví dụ manifest.yml:
+Example manifest.yml:
 
 ~~~yaml
 applications:
@@ -166,22 +166,22 @@ applications:
       SERVER_SHUTDOWN: graceful
 ~~~
 
-Manifest trên minh họa các thuộc tính thường dùng; buildpack, route, health check và giới hạn tài nguyên cần điều chỉnh theo foundation. Một số foundation có thể tự phát hiện Java buildpack hoặc sử dụng buildpack khác. Không cố định tên buildpack nếu platform đã quản lý buildpack mặc định.
+The manifest above illustrates common attributes; buildpacks, routes, health checks, and resource limits must be adjusted for your foundation. Some foundations auto-detect the Java buildpack or use a different buildpack. Avoid hardcoding a buildpack name if the platform already manages default buildpacks.
 
-Cloud Foundry cung cấp PORT cho app instance. Ứng dụng phải lắng nghe trên cổng được runtime cấp. Có thể cấu hình Spring Boot bằng server.port=${PORT:8080} để chạy đúng trong cả Cloud Foundry và môi trường local.
+Cloud Foundry provides PORT to the app instance. The application must listen on the port supplied by the runtime. You can configure Spring Boot with server.port=${PORT:8080} so it runs properly in both Cloud Foundry and local environments.
 
-Không đưa broker password hoặc provider token vào manifest được commit. Cấp secret qua service binding, secret management hoặc pipeline variable có kiểm soát. Nếu ứng dụng đọc credentials từ VCAP_SERVICES, cần triển khai phần tích hợp cấu hình tương ứng.
+Do not put broker passwords or provider tokens into a committed manifest. Supply secrets via service bindings, secret management, or controlled pipeline variables. If the application reads credentials from VCAP_SERVICES, implement the corresponding configuration integration.
 
-### 5.3. Push ứng dụng
+### 5.3. Pushing the Application
 
-Build artifact rồi push:
+Build the artifact and push:
 
 ~~~bash
 ./mvnw clean package
 cf push -f manifest.yml
 ~~~
 
-Kiểm tra trạng thái:
+Check status:
 
 ~~~bash
 cf app spring-cloud-service-broker
@@ -189,67 +189,67 @@ cf logs spring-cloud-service-broker --recent
 cf routes
 ~~~
 
-Xác nhận đủ số instance, route hoạt động, health check pass và ứng dụng truy cập được database cùng provider API.
+Verify that the expected number of instances are running, the route works, health checks pass, and the application can reach the database and provider APIs.
 
-Cloud Foundry hỗ trợ manifest để lưu cấu hình deploy nhất quán. Tham số truyền trực tiếp vào cf push có thể override một số giá trị manifest; cần quản lý manifest như một phần của release configuration.
+Cloud Foundry supports manifests to keep deployment configuration consistent. Flags passed directly to cf push can override certain manifest values; manage the manifest as part of the release configuration.
 
-### 5.4. Đăng ký ứng dụng làm service broker
+### 5.4. Registering the Application as a Service Broker
 
-Sau khi route HTTPS hoạt động và authentication được cấu hình, admin Cloud Foundry có thể đăng ký broker:
+Once the HTTPS route is active and authentication is configured, a Cloud Foundry admin can register the broker:
 
 ~~~bash
 cf create-service-broker BROKER-NAME BROKER-USERNAME BROKER-PASSWORD https://broker.example.com
 ~~~
 
-Đây là ví dụ cú pháp với placeholder, không phải thông tin xác thực thật. Tránh ghi password trực tiếp vào script hoặc command history. Dùng cơ chế credential injection được tổ chức phê duyệt và hạn chế quyền đọc.
+This is a syntax example with placeholders, not real credentials. Avoid recording plaintext passwords in scripts or command history. Use an organization-approved credential injection mechanism and restrict read permissions.
 
-Kiểm tra broker:
+Inspect the broker:
 
 ~~~bash
 cf service-brokers
 cf marketplace
 ~~~
 
-Service plans có thể được quản lý quyền truy cập theo organization hoặc phạm vi platform. Admin cần enable service access cho các plan phù hợp trước khi developer có thể tạo instance.
+Service plan access can be managed per organization or platform-wide. An admin must enable service access for the relevant plans before developers can create instances.
 
-Ví dụ, sau khi plan được công bố và cấp quyền:
+For example, once a plan is published and access is granted:
 
 ~~~bash
 cf create-service SERVICE-NAME PLAN-NAME INSTANCE-NAME
 ~~~
 
-Lệnh này là thao tác tiêu thụ service của platform; nó khác với cf create-service-broker, vốn đăng ký endpoint broker với Cloud Foundry.
+This command is a platform service consumption action; it is distinct from cf create-service-broker, which registers the broker endpoint with Cloud Foundry.
 
-### 5.5. Cập nhật broker sau release mới
+### 5.5. Updating the Broker After a New Release
 
-Khi thay artifact hoặc cấu hình:
+When updating the artifact or configuration:
 
 ~~~bash
 cf push -f manifest.yml
 ~~~
 
-Dùng rolling deployment hoặc blue-green theo khả năng foundation nếu cần giảm downtime. Nếu thay đổi schema database, bảo đảm phiên bản cũ và mới tương thích trong giai đoạn chuyển tiếp. Không chạy migration phá vỡ schema trong khi instance cũ còn nhận request hoặc worker đang xử lý operation.
+Use a rolling or blue-green deployment as supported by the foundation to minimize downtime. If database schemas change, ensure old and new versions are compatible during the transition. Never run breaking schema migrations while old instances are still serving requests or workers are processing operations.
 
-Sau khi deploy, kiểm tra catalog, authentication và một luồng provision/bind thử nghiệm. Nếu route hoặc broker credentials thay đổi, cập nhật thông tin đăng ký theo quy trình quản trị của foundation.
+After deployment, verify the catalog, authentication, and a test provision/bind flow. If the route or broker credentials change, update the broker registration according to the foundation's governance process.
 
-## 6. Triển khai trên máy chủ Java độc lập
+## 6. Deploying on a Standalone Java Server
 
-Một broker có thể chạy trên Linux VM hoặc máy chủ vật lý bằng executable JAR. Mô hình này phù hợp khi tổ chức đã có reverse proxy, load balancer, hệ thống quản lý process và secret management riêng.
+A broker can run on a Linux VM or physical server using an executable JAR. This model fits when the organization already has its own reverse proxy, load balancer, process manager, and secret management system.
 
-Kiến trúc thường gồm:
+The architecture typically includes:
 
-- Java runtime cài trên máy chủ.
-- Executable JAR được triển khai vào thư mục release versioned.
-- systemd hoặc service manager giữ process.
-- Reverse proxy/load balancer công bố HTTPS.
-- Database và secret manager nằm ngoài process.
-- Monitoring thu thập health, logs và metrics.
+- A Java runtime installed on the server.
+- An executable JAR deployed into a versioned release directory.
+- systemd or a service manager supervising the process.
+- A reverse proxy/load balancer exposing HTTPS.
+- A database and secret manager external to the process.
+- Monitoring collecting health, logs, and metrics.
 
-Không nên chạy broker bằng terminal session của người quản trị. Khi SSH session kết thúc, process có thể dừng hoặc khó kiểm soát. Dùng service manager để khởi động cùng hệ thống, restart khi lỗi và quản lý quyền process.
+Do not run the broker inside an administrator's terminal session. When the SSH session ends, the process may stop or become difficult to manage. Use a service manager to start on boot, restart on failure, and manage process permissions.
 
-### 6.1. Tạo user và thư mục triển khai
+### 6.1. Creating the User and Deployment Directory
 
-Ví dụ trên Linux:
+Example on Linux:
 
 ~~~bash
 sudo useradd --system --home /opt/service-broker --shell /usr/sbin/nologin service-broker
@@ -257,11 +257,11 @@ sudo mkdir -p /opt/service-broker/releases
 sudo chown -R service-broker:service-broker /opt/service-broker
 ~~~
 
-Tách thư mục release, log và cấu hình. JAR nên được đặt trong thư mục versioned để rollback không cần ghi đè artifact đang chạy.
+Separate release, log, and configuration directories. Place the JAR in a versioned directory so rollbacks do not require overwriting the running artifact.
 
-### 6.2. Cấu hình systemd
+### 6.2. Configuring systemd
 
-Ví dụ unit file /etc/systemd/system/service-broker.service:
+Example unit file /etc/systemd/system/service-broker.service:
 
 ~~~ini
 [Unit]
@@ -287,9 +287,9 @@ PrivateTmp=true
 WantedBy=multi-user.target
 ~~~
 
-File environment có thể chứa profile, database URL và các tham số không nhạy cảm. Nếu chứa credentials, giới hạn quyền file, ví dụ chỉ root và service-broker đọc được; tốt hơn là dùng secret manager hoặc credential provider chuyên dụng.
+The environment file can hold profiles, database URLs, and non-sensitive parameters. If it contains credentials, restrict file permissions so only root and service-broker can read it; even better, use a secret manager or dedicated credential provider.
 
-Ví dụ lệnh quản lý:
+Example management commands:
 
 ~~~bash
 sudo systemctl daemon-reload
@@ -298,19 +298,19 @@ sudo systemctl start service-broker
 sudo systemctl status service-broker
 ~~~
 
-Đọc log qua journal:
+Read logs via the journal:
 
 ~~~bash
 sudo journalctl -u service-broker -n 100 --no-pager
 ~~~
 
-Không ghi credentials hoặc request payload nhạy cảm vào journal. Thiết lập log rotation, retention và quyền đọc log phù hợp.
+Do not log credentials or sensitive request payloads to the journal. Configure appropriate log rotation, retention, and read permissions.
 
-### 6.3. Công bố HTTPS qua reverse proxy
+### 6.3. Exposing HTTPS via a Reverse Proxy
 
-Có thể dùng Nginx, HAProxy hoặc load balancer của tổ chức để terminate TLS và chuyển request tới Spring Boot process chạy ở loopback/private interface.
+You can use Nginx, HAProxy, or an organizational load balancer to terminate TLS and forward requests to the Spring Boot process listening on loopback or a private interface.
 
-Ví dụ cấu hình Nginx rút gọn:
+Abbreviated Nginx configuration example:
 
 ~~~nginx
 server {
@@ -331,17 +331,17 @@ server {
 }
 ~~~
 
-Đây là cấu hình minh họa. Cần bổ sung TLS policy, certificate rotation, request size limits, rate limiting và trusted proxy settings theo hạ tầng. Chỉ tin forwarded headers từ proxy đã được kiểm soát. Không expose cổng 8080 trực tiếp ra mạng công cộng nếu reverse proxy là lớp bảo vệ dự kiến.
+This is an illustrative configuration. Add TLS policies, certificate rotation, request size limits, rate limiting, and trusted proxy settings for your infrastructure. Trust forwarded headers only from controlled proxies. Do not expose port 8080 directly to public networks if the reverse proxy is the intended protection layer.
 
-OSB endpoint có thể thực hiện operation dài. Timeout ở proxy, load balancer, platform và broker phải được thiết kế đồng bộ. Với asynchronous operation, response tiếp nhận phải được trả nhanh theo OSB contract; worker tiếp tục thực hiện tác vụ sau đó.
+OSB endpoints may perform long-running operations. Timeouts across the proxy, load balancer, platform, and broker must be aligned. For asynchronous operations, the acceptance response must be returned quickly per the OSB contract; the worker then performs the task in the background.
 
-## 7. Triển khai WAR trên servlet container
+## 7. Deploying a WAR on a Servlet Container
 
-Nếu tổ chức yêu cầu deploy artifact vào một application server như Apache Tomcat, ứng dụng Spring Boot theo Servlet stack có thể được đóng gói thành WAR.
+If the organization requires deploying artifacts into an application server such as Apache Tomcat, a Spring Boot application on the Servlet stack can be packaged as a WAR.
 
-Cần lưu ý: tài liệu Spring Boot hiện hành nêu rõ WebFlux mặc định dùng embedded Reactor Netty và không hỗ trợ WAR deployment theo cách traditional servlet container. Vì vậy, mô hình WAR này áp dụng cho ứng dụng Servlet/MVC phù hợp; không áp dụng máy móc cho broker WebFlux.
+Note: current Spring Boot documentation explicitly states that WebFlux uses embedded Reactor Netty by default and does not support traditional servlet-container WAR deployment. Therefore, this WAR model applies to compatible Servlet/MVC applications; do not apply it blindly to a WebFlux broker.
 
-### 7.1. Cấu hình SpringBootServletInitializer
+### 7.1. Configuring SpringBootServletInitializer
 
 Main application class:
 
@@ -362,17 +362,17 @@ public class ServiceBrokerApplication
 }
 ~~~
 
-Class này cho phép servlet container khởi tạo Spring Boot application thông qua Servlet initializer. Giữ main method nếu muốn WAR vẫn có thể chạy theo cách executable khi build tool hỗ trợ.
+This class allows the servlet container to initialize the Spring Boot application through the Servlet initializer. Keep the main method if you still want the WAR to remain executable when supported by the build tool.
 
-### 7.2. Cấu hình Maven WAR
+### 7.2. Maven WAR Configuration
 
-Trong Maven, đổi packaging:
+In Maven, change the packaging:
 
 ~~~xml
 <packaging>war</packaging>
 ~~~
 
-Đánh dấu embedded servlet container dependency là provided để container ngoài cung cấp servlet runtime:
+Mark the embedded servlet container dependency as provided so the external container supplies the servlet runtime:
 
 ~~~xml
 <dependency>
@@ -382,7 +382,7 @@ Trong Maven, đổi packaging:
 </dependency>
 ~~~
 
-Nếu dùng Gradle, áp dụng WAR plugin và đưa runtime container dependency vào providedRuntime theo hướng dẫn Spring Boot. Không dùng compileOnly thay thế một cách tùy tiện vì có thể làm thiếu dependency trên test runtime.
+If using Gradle, apply the war plugin and put the runtime container dependency in providedRuntime per Spring Boot's documentation. Do not arbitrarily substitute compileOnly, as it can leave dependencies missing on the test runtime classpath.
 
 Build:
 
@@ -390,30 +390,30 @@ Build:
 ./mvnw clean package
 ~~~
 
-Kết quả là WAR trong target/. Deploy vào Tomcat hoặc servlet container tương thích với Servlet/Jakarta API mà phiên bản Spring Boot yêu cầu.
+The resulting WAR is in target/. Deploy it to Tomcat or a servlet container compatible with the Servlet/Jakarta API version required by your Spring Boot version.
 
-### 7.3. Vận hành trên application server
+### 7.3. Operating on an Application Server
 
-Khi deploy WAR, cần kiểm tra:
+When deploying a WAR, verify:
 
-- Phiên bản Tomcat/servlet container tương thích với Spring Boot.
-- Servlet API namespace và phiên bản Jakarta tương ứng.
-- Context path của ứng dụng và URL broker đã đăng ký.
-- Cấu hình datasource và connection pool.
-- TLS termination và reverse proxy.
-- Logging, thread pool và graceful shutdown.
-- Cách rolling deployment hoặc restart container.
-- Không để nhiều phiên bản ứng dụng cùng ghi schema không tương thích.
+- The Tomcat/servlet container version is compatible with Spring Boot.
+- The Servlet API namespace and Jakarta version match.
+- The application context path aligns with the registered broker URL.
+- Datasource and connection pool configuration.
+- TLS termination and reverse proxy setup.
+- Logging, thread pools, and graceful shutdown.
+- How rolling deployments or container restarts are performed.
+- Multiple application versions do not concurrently write to incompatible schemas.
 
-Nếu platform đã đăng ký URL có context path, thay đổi context path cần cập nhật broker registration hoặc route. Kiểm tra endpoint catalog sau khi deploy thay vì giả định ứng dụng luôn nằm ở root path.
+If the platform registered a URL with a context path, changing the context path requires updating the broker registration or route. Test the catalog endpoint after deployment rather than assuming the application always sits at the root path.
 
-## 8. Triển khai trên Kubernetes
+## 8. Deploying on Kubernetes
 
-Kubernetes phù hợp khi tổ chức vận hành container platform và cần rolling rollout, autoscaling, network policy hoặc quản lý workload theo declarative manifest.
+Kubernetes is suitable when an organization runs a container platform and needs rolling rollouts, autoscaling, network policies, or declarative workload management.
 
-Đóng gói broker thành image, sau đó dùng Deployment, Service và Ingress/Gateway. Database và secret nên nằm ngoài vòng đời Pod.
+Package the broker as a container image, then use a Deployment, Service, and Ingress/Gateway. The database and secrets should live outside the Pod lifecycle.
 
-Một manifest Deployment rút gọn:
+An abbreviated Deployment manifest:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -483,9 +483,9 @@ spec:
             failureThreshold: 3
 ~~~
 
-Đây là mẫu để minh họa, cần thêm securityContext, imagePullSecrets, topology spread, PDB, network policy và cấu hình TLS theo cluster. Tên Secret và key phải tồn tại trước khi Pod khởi chạy.
+This is an illustrative template; add securityContext, imagePullSecrets, topology spread, PDB, network policies, and TLS settings for your cluster. The Secret name and keys must exist before the Pod starts.
 
-Service nội bộ:
+Internal Service:
 
 ~~~yaml
 apiVersion: v1
@@ -502,23 +502,23 @@ spec:
       targetPort: http
 ~~~
 
-Ingress hoặc Gateway công bố HTTPS endpoint cho platform. Chỉ expose OSB API và các endpoint thực sự cần thiết; không expose Actuator management endpoint ra Internet.
+Ingress or Gateway exposes an HTTPS endpoint for the platform. Expose only the OSB API and strictly necessary endpoints; never expose Actuator management endpoints to the Internet.
 
-### 8.1. Health probes và readiness
+### 8.1. Health Probes and Readiness
 
-- Startup probe cho phép ứng dụng có đủ thời gian khởi động.
-- Liveness probe kiểm tra process còn hoạt động để tiếp tục chạy.
-- Readiness probe xác định Pod có thể nhận request mới hay chưa.
+- Startup probe gives the application enough time to boot.
+- Liveness probe checks whether the process is still alive to keep running.
+- Readiness probe determines whether the Pod can accept new requests.
 
-Không đưa provider API chậm vào liveness probe. Provider tạm thời unavailable không nên khiến Kubernetes restart toàn bộ broker Pod. Readiness có thể phụ thuộc database nếu broker không thể xử lý request an toàn khi mất state store; hãy tránh kiểm tra dependency quá rộng gây flapping.
+Do not include slow external provider APIs in the liveness probe. A transient provider outage should not cause Kubernetes to restart every broker Pod. Readiness may depend on the database if the broker cannot safely handle requests when the state store is unavailable; avoid overly broad dependency checks that cause flapping.
 
-### 8.2. Scaling và rollout
+### 8.2. Scaling and Rollouts
 
-Khi tăng replicas, tất cả Pod phải dùng cùng database, idempotency store và operation records. Worker cần claim operation bằng lease hoặc cơ chế atomic khác để tránh xử lý trùng.
+When increasing replicas, all Pods must share the same database, idempotency store, and operation records. Workers must claim operations using a lease or another atomic mechanism to avoid duplicate processing.
 
-HPA có thể scale theo CPU hoặc custom metric. Tuy nhiên, giới hạn maxReplicas theo connection pool và rate limit provider. Rolling update cần tương thích schema database giữa phiên bản cũ và mới.
+HPA can scale on CPU or custom metrics. However, cap maxReplicas according to connection pools and provider rate limits. Rolling updates require database schema compatibility between old and new versions.
 
-Triển khai và kiểm tra:
+Deploy and verify:
 
 ~~~bash
 kubectl apply -f service-broker.yaml
@@ -527,226 +527,226 @@ kubectl get pods,service,ingress -n service-broker
 kubectl logs deployment/service-broker -n service-broker --since=15m
 ~~~
 
-Kubernetes quản lý container và traffic, không tự động trở thành OSB consumer. Nếu một platform khác gọi broker, nó cần truy cập được endpoint HTTPS. Nếu Kubernetes cluster muốn tiêu thụ broker theo OSB, cần controller/client tích hợp OSB.
+Kubernetes manages containers and traffic; it does not automatically become an OSB consumer. If another platform calls the broker, it must be able to reach the HTTPS endpoint. If a Kubernetes cluster wants to consume a broker via OSB, it needs an OSB-integrating controller/client.
 
-## 9. Cấu hình theo môi trường và quản lý secrets
+## 9. Environment-Specific Configuration and Secret Management
 
-Cùng một artifact nên có thể triển khai ở nhiều môi trường mà không phải build lại chỉ để đổi URL database hoặc provider token.
+The same artifact should be deployable across multiple environments without rebuilding just to change a database URL or provider token.
 
-Có thể phân loại cấu hình:
+Configuration can be categorized as follows:
 
-| Dữ liệu | Ví dụ | Cách quản lý |
+| Data | Examples | How to Manage |
 |---|---|---|
-| Runtime | Port, profile, timeout, log level | Environment variable hoặc ConfigMap |
-| Platform endpoint | Public broker URL, trusted proxy | Configuration theo môi trường |
-| Database | JDBC/R2DBC URL, pool size | Environment và secret reference |
-| Broker authentication | Username/password hoặc credential material | Secret manager |
+| Runtime | Port, profile, timeouts, log levels | Environment variables or ConfigMap |
+| Platform endpoint | Public broker URL, trusted proxies | Environment-specific configuration |
+| Database | JDBC/R2DBC URL, pool size | Environment and secret references |
+| Broker authentication | Username/password or credential material | Secret manager |
 | Provider credentials | Cloud token, API key, client certificate | Secret manager, rotation |
 | TLS | Certificate, private key, truststore | Certificate manager/secret volume |
-| Business state | Instance, binding, operation | Durable database |
+| Business state | Instances, bindings, operations | Durable database |
 
-Không commit secret vào manifest, Dockerfile, application.yml hoặc shell script. Kubernetes Secret có thể được mount hoặc inject nhưng cần encryption at rest và RBAC phù hợp. Trên Cloud Foundry, dùng service binding hoặc cơ chế secret của foundation; trên máy chủ, dùng secret manager hoặc file có quyền truy cập hạn chế.
+Do not commit secrets into manifests, Dockerfiles, application.yml, or shell scripts. Kubernetes Secrets can be mounted or injected, but require encryption at rest and appropriate RBAC. On Cloud Foundry, use service bindings or the foundation's secret mechanism; on standalone servers, use a secret manager or files with restricted access permissions.
 
-Không ghi toàn bộ environment, VCAP_SERVICES hoặc object credentials vào log. Khi rotate provider token hoặc broker authentication, cần có quy trình cập nhật secret và rollout an toàn để tránh downtime.
+Do not log the entire environment, VCAP_SERVICES, or credential objects. When rotating provider tokens or broker authentication credentials, follow a safe secret update and rollout procedure to avoid downtime.
 
-## 10. Authentication và TLS giữa platform với broker
+## 10. Authentication and TLS Between Platform and Broker
 
-OSB API thường được platform gọi qua HTTPS và broker authentication theo cấu hình tích hợp. Cần thống nhất:
+The OSB API is typically called by the platform over HTTPS with broker authentication configured per the integration. Align on:
 
 - Broker base URL.
-- API version được hỗ trợ.
-- Cơ chế xác thực platform-to-broker.
-- TLS certificate và trust chain.
-- Network allowlist hoặc private connectivity nếu áp dụng.
-- Timeout và request size limit.
-- Cách rotate broker credentials.
+- Supported API versions.
+- Platform-to-broker authentication mechanism.
+- TLS certificates and trust chain.
+- Network allowlists or private connectivity if applicable.
+- Timeouts and request size limits.
+- How broker credentials are rotated.
 
-Cloud Foundry có thể lưu username/password khi admin đăng ký broker. Platform gửi thông tin xác thực khi gọi broker theo cơ chế mà integration hỗ trợ. Ứng dụng Spring cần cấu hình authentication filter/security phù hợp; không giả định chỉ vì app đã có HTTPS thì endpoint đã được bảo vệ.
+Cloud Foundry can store a username/password when an admin registers the broker. The platform sends credentials when calling the broker using the mechanism supported by the integration. The Spring application must configure the corresponding authentication filter/security; never assume HTTPS alone protects the endpoint.
 
-Nếu dùng reverse proxy, xác định rõ TLS kết thúc ở proxy hay tại Spring Boot. Chỉ tin X-Forwarded-* từ proxy tin cậy. Không expose endpoint quản trị hoặc actuator nhạy cảm qua cùng route public.
+If using a reverse proxy, make clear whether TLS terminates at the proxy or at Spring Boot. Trust X-Forwarded-* headers only from trusted proxies. Do not expose sensitive admin or actuator endpoints over the same public route.
 
-## 11. Database, operation và idempotency trong mọi runtime
+## 11. Databases, Operations, and Idempotency Across All Runtimes
 
-Deployment có thể thay thế process bất kỳ lúc nào. Cloud Foundry có thể restart app instance; systemd có thể restart service sau lỗi; Kubernetes có thể reschedule Pod. Do đó, broker không được phụ thuộc vào bộ nhớ tiến trình để giữ trạng thái cần thiết cho retry.
+Deployments can replace processes at any time. Cloud Foundry can restart an app instance; systemd can restart a service after a failure; Kubernetes can reschedule a Pod. Therefore, the broker must not depend on process memory to hold state needed for retries.
 
-Các dữ liệu cần lưu bền vững:
+Data that must be stored durably:
 
-- Service instance ID và provider resource ID.
-- Service binding ID và provider principal ID.
-- Operation ID, operation type, state và last operation result.
-- Request fingerprint và idempotency key.
-- Outbox event, retry schedule và worker lease.
-- Secret reference thay vì secret plaintext.
-- Audit metadata và correlation ID.
+- Service instance ID and provider resource ID.
+- Service binding ID and provider principal ID.
+- Operation ID, operation type, state, and last operation result.
+- Request fingerprint and idempotency key.
+- Outbox events, retry schedules, and worker leases.
+- Secret references rather than plaintext secrets.
+- Audit metadata and correlation IDs.
 
-Khi platform retry provision vào replica khác, broker phải nhận diện request cũ và trả trạng thái/kết quả phù hợp. Khi worker restart giữa deprovision, operation phải được tiếp tục từ checkpoint. Nếu provider timeout sau side effect, cần reconciliation trước khi tạo hoặc xóa lại tài nguyên.
+When a platform retries provisioning on a different replica, the broker must recognize the prior request and return the appropriate status/result. When a worker restarts mid-deprovision, the operation must resume from a checkpoint. If a provider times out after causing side effects, reconciliation is required before creating or deleting resources again.
 
-Không sử dụng sticky session như cách thay thế persistence. Sticky session không bảo đảm khi instance bị thay thế và không giúp worker khác đọc được operation.
+Do not use sticky sessions as a substitute for persistence. Sticky sessions provide no guarantee when an instance is replaced and do not allow other workers to read the operation.
 
-## 12. Tách API process và background worker
+## 12. Separating the API Process and Background Worker
 
-Broker có thể xử lý operation dài theo hai mô hình:
+A broker can process long-running operations in two models:
 
-**Một process**: API và worker chạy trong cùng ứng dụng. Dễ triển khai nhưng cần giới hạn worker concurrency, graceful shutdown và tránh mỗi replica xử lý cùng một job.
+**Single process**: the API and worker run in the same application. Simple to deploy, but requires bounding worker concurrency, graceful shutdown, and preventing multiple replicas from processing the same job.
 
-**Hai process/Deployment**: API nhận request và ghi operation/outbox; worker đọc queue/database và gọi provider. Có thể scale độc lập và kiểm soát tài nguyên riêng.
+**Two processes/Deployments**: the API receives requests and writes operation/outbox records; the worker reads from the queue/database and calls the provider. Each can scale independently with separate resource controls.
 
-Trong cả hai mô hình:
+In both models:
 
-1. Ghi operation và outbox bền vững trước khi trả response async.
-2. Worker claim operation bằng lease hoặc atomic update.
-3. Gọi provider bằng idempotency key ổn định.
-4. Lưu provider operation/resource reference.
-5. Retry theo policy có giới hạn.
-6. Reconcile kết quả chưa xác định.
-7. Cập nhật trạng thái để last_operation phản ánh đúng kết quả.
+1. Persist the operation and outbox durably before returning an async response.
+2. Workers claim operations using a lease or atomic update.
+3. Call the provider with a stable idempotency key.
+4. Persist the provider operation/resource reference.
+5. Retry according to a bounded policy.
+6. Reconcile indeterminate outcomes.
+7. Update state so last_operation reflects the true outcome.
 
-Không tạo background task chỉ bằng thread trong HTTP handler rồi trả async response. Process restart có thể làm mất task. Dùng database/outbox hoặc queue bền vững.
+Do not spawn a background task purely on a thread inside an HTTP handler and return an async response. A process restart can lose the task. Use a durable database/outbox or queue.
 
-## 13. Health check, graceful shutdown và timeout
+## 13. Health Checks, Graceful Shutdown, and Timeouts
 
-Mỗi runtime có cơ chế health check khác nhau, nhưng broker cần phân biệt ba khái niệm:
+Each runtime has its own health check mechanism, but the broker must distinguish three concepts:
 
-- **Process health**: JVM còn hoạt động và không bị kẹt.
-- **Readiness**: broker có thể nhận request mới với các dependency bắt buộc.
-- **Business operation health**: các operation đang chạy có tiến triển hay bị treo.
+- **Process health**: the JVM is alive and not deadlocked.
+- **Readiness**: the broker can accept new requests with required dependencies available.
+- **Business operation health**: running operations are making progress rather than stuck.
 
-Không nên đưa tất cả provider dependency vào liveness. Một provider outage không đồng nghĩa JVM bị hỏng. Readiness có thể kiểm tra database state store, nhưng cần cân nhắc tác động nếu database tạm thời chậm.
+Avoid putting all provider dependencies into liveness. A provider outage does not mean the JVM is broken. Readiness may check the state-store database, though consider the impact if the database is briefly slow.
 
-Graceful shutdown nên:
+Graceful shutdown should:
 
-1. Ngừng nhận request mới.
-2. Chờ request đang xử lý trong thời hạn cho phép.
-3. Worker ngừng claim operation mới.
-4. Worker hoàn tất hoặc nhả lease cho operation đang chạy.
-5. Đóng connection pool và client.
-6. Thoát process trước khi runtime buộc dừng.
+1. Stop accepting new requests.
+2. Wait for in-flight requests within the allowed deadline.
+3. Stop workers from claiming new operations.
+4. Let workers finish or release leases on running operations.
+5. Close connection pools and clients.
+6. Exit the process before the runtime force-kills it.
 
-Timeout giữa platform, proxy, runtime và provider phải thống nhất. Nếu operation cần nhiều phút, dùng asynchronous flow của OSB thay vì giữ HTTP connection mở quá lâu.
+Timeouts across the platform, proxy, runtime, and provider must be consistent. If an operation takes several minutes, use the OSB asynchronous flow rather than holding an HTTP connection open too long.
 
-## 14. Mở rộng và high availability
+## 14. Scaling and High Availability
 
-Mở rộng broker không chỉ là tăng số process. Cần tính cả database, provider quota, connection pool và worker concurrency.
+Scaling a broker is not just adding more processes. You must account for the database, provider quotas, connection pools, and worker concurrency.
 
-| Thành phần | Cách mở rộng | Giới hạn cần tính |
+| Component | How to Scale | Limits to Account For |
 |---|---|---|
-| API | Nhiều app instances, server processes hoặc Pod replicas | CPU, memory, request concurrency |
-| Worker | Nhiều worker consumer | Lease, provider rate limit, queue depth |
-| Database | Connection pool, HA/replica, partition/index | Số connection, transaction contention, storage |
-| Secret manager | Client pool/cache có kiểm soát | Rate limit, secret rotation, access policy |
-| Provider | Adapter concurrency và backoff | Quota, API rate limit, operation duration |
+| API | Multiple app instances, server processes, or Pod replicas | CPU, memory, request concurrency |
+| Worker | Multiple worker consumers | Leases, provider rate limits, queue depth |
+| Database | Connection pools, HA/replicas, partitioning/indexing | Connection count, transaction contention, storage |
+| Secret manager | Controlled client pooling/caching | Rate limits, secret rotation, access policies |
+| Provider | Adapter concurrency and backoff | Quotas, API rate limits, operation duration |
 
-Các runtime có cách thực hiện khác nhau:
-- Cloud Foundry scale app instances bằng cấu hình hoặc CLI.
-- Máy chủ độc lập scale bằng nhiều node/process sau load balancer.
-- Kubernetes scale Deployment replicas hoặc HPA.
+Different runtimes implement scaling differently:
+- Cloud Foundry scales app instances via configuration or the CLI.
+- Standalone servers scale via multiple nodes/processes behind a load balancer.
+- Kubernetes scales Deployment replicas or uses HPA.
 
-Không tăng API replicas vượt khả năng database. Một broker có thể nhận nhiều request hơn nhưng lại làm nghẽn provider hoặc state store. Đặt concurrency limit theo từng provider và từng tenant nếu cần.
+Do not scale API replicas beyond database capacity. A broker that accepts more requests may bottleneck the provider or state store. Apply per-provider and per-tenant concurrency limits where needed.
 
-## 15. Logging, metrics và audit khi triển khai
+## 15. Logging, Metrics, and Auditing in Deployment
 
-Mỗi môi trường cần thu thập log tập trung và metric đủ để chẩn đoán operation.
+Every environment needs centralized log collection and sufficient metrics to diagnose operations.
 
-Các field hữu ích:
-- operation ID và correlation ID dạng opaque.
-- instance/binding reference đã được kiểm soát.
-- operation type và state transition.
-- provider adapter và provider request ID an toàn.
-- duration, retry count và error category.
-- runtime instance ID hoặc Pod name để xác định process.
+Useful fields:
+- Opaque operation IDs and correlation IDs.
+- Controlled instance/binding references.
+- Operation types and state transitions.
+- Provider adapter name and safe provider request IDs.
+- Duration, retry count, and error category.
+- Runtime instance ID or Pod name to identify the process.
 
-Không ghi password, token, connection string, request body hoặc credentials object. Không dùng instance ID, tenant name hoặc email làm metric label có cardinality cao. Trace và exception message cũng cần được kiểm soát.
+Do not log passwords, tokens, connection strings, request bodies, or credentials objects. Do not use high-cardinality values like instance IDs, tenant names, or email addresses as metric labels. Traces and exception messages must also be sanitized.
 
-Audit nên ghi actor, thời điểm, operation và kết quả. Log access cần giới hạn theo vai trò và retention policy.
+Audit logs should record the actor, timestamp, operation, and outcome. Access to logs must be restricted by role and governed by retention policies.
 
-## 16. Quy trình release và rollback
+## 16. Release and Rollback Workflow
 
-Một release broker cần kiểm tra cả ứng dụng lẫn dữ liệu. Quy trình tổng quát:
+A broker release must validate both application code and data compatibility. General workflow:
 
-1. Build artifact hoặc container image từ source revision xác định.
-2. Chạy test và kiểm tra dependency/image.
-3. Đưa cấu hình môi trường và secret vào hệ thống quản lý.
-4. Kiểm tra migration schema theo hướng tương thích.
-5. Deploy vào staging.
-6. Kiểm tra health, catalog và authentication.
-7. Chạy thử provision, bind, unbind, update và deprovision.
-8. Kiểm tra async operation, retry và provider reconciliation.
-9. Promote cùng artifact sang production.
-10. Theo dõi lỗi, latency, operation backlog và provider failures.
+1. Build an artifact or container image from an identified source revision.
+2. Run tests and dependency/image checks.
+3. Provision environment configuration and secrets in the management system.
+4. Verify schema migrations are backward-compatible.
+5. Deploy to staging.
+6. Verify health, catalog, and authentication.
+7. Run end-to-end tests for provision, bind, unbind, update, and deprovision.
+8. Verify async operations, retries, and provider reconciliation.
+9. Promote the exact same artifact to production.
+10. Monitor errors, latency, operation backlogs, and provider failures.
 
-Rollback ứng dụng không tự rollback database schema hoặc side effect ở provider. Dùng migration theo hướng expand/contract: thêm cấu trúc tương thích trước, deploy code mới, backfill, rồi mới loại bỏ cấu trúc cũ sau khi không còn phiên bản cũ sử dụng.
+Rolling back application code does not automatically roll back database schemas or provider side effects. Use expand/contract migrations: add compatible structures first, deploy new code, backfill, and only remove old structures once no older version uses them.
 
-Với Cloud Foundry, dùng chiến lược rolling/blue-green phù hợp. Với máy chủ, deploy release directory mới rồi chuyển symlink/service configuration sau khi kiểm tra. Với Kubernetes, dùng Deployment rollout và giữ image version cũ để rollback.
+On Cloud Foundry, use an appropriate rolling/blue-green strategy. On standalone servers, deploy a new release directory and switch symlinks/service configuration after verification. On Kubernetes, use Deployment rollouts and retain previous image versions for rollback.
 
-Không rollback khi worker cũ và mới có cách diễn giải operation state không tương thích. Cần bảo đảm operation record và schema vẫn đọc được bởi phiên bản sẽ được khôi phục.
+Do not roll back if old and new workers interpret operation state incompatibly. Ensure operation records and schemas remain readable by the version being restored.
 
-## 17. Kiểm tra deployment end-to-end
+## 17. End-to-End Deployment Verification
 
-Một deployment chỉ được xem là sẵn sàng khi platform có thể gọi broker và broker thực hiện được lifecycle với provider.
+A deployment is only considered ready when the platform can call the broker and the broker can execute the lifecycle with the provider.
 
-Checklist kiểm thử:
+Verification checklist:
 
-| Bài kiểm tra | Kết quả mong đợi |
+| Test | Expected Outcome |
 |---|---|
-| DNS/route/Ingress | Platform truy cập được broker base URL |
-| TLS | Certificate hợp lệ và hostname khớp |
-| Authentication | Caller hợp lệ được phép; caller sai bị từ chối |
-| Catalog | JSON đúng OSB API version và plan/capability |
-| Provision | Instance được tạo và state được lưu bền vững |
-| Async operation | Platform đọc last_operation cho đến kết quả cuối |
-| Binding | Credentials được tạo và trả đúng consumer |
-| Unbind | Đúng principal/credential bị thu hồi |
-| Update | State và provider configuration được cập nhật |
-| Deprovision | Tài nguyên được thu hồi và operation hoàn tất |
-| Retry | Request lặp không tạo tài nguyên trùng |
-| Restart | Operation tiếp tục sau khi process/Pod restart |
-| Multi-replica | Request tới replica khác vẫn thấy cùng state |
-| Secret rotation | Broker tiếp tục hoạt động sau khi credential được đổi |
-| Rollback | Phiên bản cũ đọc được schema/operation tương thích |
+| DNS/route/Ingress | Platform can reach the broker base URL |
+| TLS | Certificate is valid and hostname matches |
+| Authentication | Valid callers are permitted; invalid callers are rejected |
+| Catalog | JSON matches the OSB API version and plans/capabilities |
+| Provision | Instance is created and state is durably persisted |
+| Async operation | Platform polls last_operation until the final result |
+| Binding | Credentials are created and returned properly to the consumer |
+| Unbind | The exact principal/credentials are revoked |
+| Update | State and provider configuration are updated |
+| Deprovision | Resources are reclaimed and the operation completes |
+| Retry | Repeated requests do not create duplicate resources |
+| Restart | Operations resume after a process/Pod restart |
+| Multi-replica | Requests hitting another replica see the same state |
+| Secret rotation | Broker keeps working after credentials change |
+| Rollback | Previous version can read compatible schemas/operations |
 
-Ngoài health endpoint, cần test từ chính mạng của platform consumer. Một request catalog thành công từ máy phát triển không chứng minh Cloud Controller hoặc platform production truy cập được route.
+Beyond health endpoints, test from the platform consumer's actual network. A successful catalog request from a developer workstation does not prove Cloud Controller or a production platform can reach the route.
 
-## 18. Lỗi triển khai thường gặp
+## 18. Common Deployment Pitfalls
 
-**Chỉ deploy ứng dụng mà quên đăng ký broker.** Cloud Foundry có thể chạy app broker nhưng Cloud Controller chưa biết endpoint. Hoàn thành cả bước deploy app và create-service-broker.
+**Deploying the application but forgetting to register the broker.** Cloud Foundry may run the broker app while Cloud Controller still does not know the endpoint. Complete both app deployment and create-service-broker.
 
-**Để port cố định không phù hợp runtime.** Cloud Foundry cấp PORT động; cấu hình Spring Boot đọc biến môi trường đó.
+**Hardcoding a port incompatible with the runtime.** Cloud Foundry injects PORT dynamically; configure Spring Boot to read that environment variable.
 
-**Dùng WAR cho WebFlux.** Spring Boot hiện hành không hỗ trợ traditional WAR deployment cho WebFlux. Dùng executable JAR hoặc container runtime phù hợp; chỉ dùng WAR cho Servlet stack tương thích.
+**Using WAR for WebFlux.** Current Spring Boot versions do not support traditional WAR deployment for WebFlux. Use an executable JAR or an appropriate container runtime; use WAR only for compatible Servlet stacks.
 
-**Lưu state trong local filesystem hoặc heap.** Restart hoặc scale làm mất dữ liệu. Dùng database/secret store bền vững.
+**Storing state on the local filesystem or heap.** Restarts or scaling lose data. Use a durable database/secret store.
 
-**Đặt credentials trong manifest hoặc image.** Secret có thể lộ qua Git, image layer hoặc log. Dùng secret manager và quyền truy cập tối thiểu.
+**Putting credentials in manifests or images.** Secrets can leak via Git, image layers, or logs. Use a secret manager and least-privilege access.
 
-**Không cấu hình health check đúng endpoint.** Runtime có thể restart app đang khởi động hoặc route traffic vào app chưa sẵn sàng. Phân biệt liveness và readiness.
+**Configuring health checks on the wrong endpoint.** The runtime may restart a booting app or route traffic to an unready app. Distinguish liveness from readiness.
 
-**Giữ HTTP request mở cho operation dài.** Proxy hoặc platform timeout. Dùng asynchronous operation theo OSB khi phù hợp.
+**Holding HTTP requests open for long operations.** Proxies or platforms time out. Use OSB asynchronous operations when appropriate.
 
-**Scale worker không có lease/idempotency.** Nhiều process có thể cùng gọi provider. Dùng claim atomic, key ổn định và reconciliation.
+**Scaling workers without leases/idempotency.** Multiple processes may call the provider concurrently. Use atomic claims, stable keys, and reconciliation.
 
-**Rollback code nhưng bỏ qua migration.** Phiên bản cũ có thể không đọc được schema mới. Dùng migration tương thích và có kế hoạch rollback dữ liệu.
+**Rolling back code while ignoring migrations.** Older versions may not be able to read the new schema. Use compatible migrations and have a data rollback plan.
 
-**Chỉ kiểm tra runtime health.** Process healthy không có nghĩa catalog hoặc provider adapter hoạt động. Test lifecycle OSB end-to-end.
+**Checking only runtime health.** A healthy process does not mean the catalog or provider adapter works. Test the OSB lifecycle end-to-end.
 
-## 19. Chọn môi trường theo nhu cầu vận hành
+## 19. Choosing an Environment by Operational Needs
 
-**Cloud Foundry** phù hợp khi tổ chức đã có foundation và muốn runtime quản lý route, app instances, staging, environment và log. Đây cũng là môi trường có thể đóng vai trò OSB consumer, nhưng việc deploy broker và đăng ký broker vẫn là hai thao tác riêng.
+**Cloud Foundry** fits when the organization already runs a foundation and wants the runtime to manage routes, app instances, staging, environments, and logs. It can also act as the OSB consumer, though deploying the broker and registering it remain two separate actions.
 
-**Máy chủ ứng dụng** phù hợp khi hệ thống có Java application server hoặc quy trình vận hành VM hiện hữu. Executable JAR thường đơn giản cho Spring Boot; WAR dành cho ứng dụng Servlet cần triển khai vào servlet container. Với WebFlux, dùng executable JAR hoặc container thay cho WAR deployment truyền thống.
+**Application servers** fit when systems rely on Java application servers or existing VM operations workflows. An executable JAR is usually simplest for Spring Boot; WAR is for Servlet apps that must deploy into a servlet container. For WebFlux, use an executable JAR or container instead of traditional WAR deployment.
 
-**Kubernetes** phù hợp khi tổ chức vận hành container orchestration và cần declarative deployment, autoscaling, network policy và rollout. Dùng Deployment cho broker API stateless, Service/Ingress/Gateway cho network, ConfigMap/Secret cho cấu hình và database bền vững cho state. Kubernetes chỉ là runtime trừ khi có controller/client được tích hợp để tiêu thụ OSB API.
+**Kubernetes** fits when the organization runs container orchestration and needs declarative deployments, autoscaling, network policies, and rollouts. Use a Deployment for the stateless broker API, Service/Ingress/Gateway for networking, ConfigMap/Secret for configuration, and a durable database for state. Kubernetes is only a runtime unless a controller/client is integrated to consume the OSB API.
 
-Dù chọn môi trường nào, hãy bảo đảm broker có endpoint HTTPS ổn định, authentication rõ ràng, state store bền vững, operation có thể phục hồi và quy trình release/rollback đã kiểm thử.
+Whichever environment you choose, ensure the broker has a stable HTTPS endpoint, explicit authentication, a durable state store, recoverable operations, and tested release/rollback procedures.
 
-## 20. Nguyên tắc triển khai trong Spring Cloud Service Broker
+## 20. Deployment Principles in Spring Cloud Service Broker
 
-Triển khai broker như một Spring Boot application thực thi OSB API. Chọn executable JAR cho runtime quản lý process hoặc container; chọn WAR chỉ khi ứng dụng Servlet cần chạy trên servlet container tương thích. Trên Cloud Foundry, push ứng dụng bằng manifest rồi đăng ký route đó với Cloud Controller như một service broker. Trên máy chủ độc lập, dùng systemd/service manager và reverse proxy HTTPS. Trên Kubernetes, dùng Deployment, Service, Ingress/Gateway, probes và secret management.
+Deploy the broker as a Spring Boot application implementing the OSB API. Choose an executable JAR for process-managed or container runtimes; choose a WAR only when a Servlet application must run in a compatible servlet container. On Cloud Foundry, push the application with a manifest and then register that route with Cloud Controller as a service broker. On standalone servers, use systemd/a service manager and an HTTPS reverse proxy. On Kubernetes, use a Deployment, Service, Ingress/Gateway, probes, and secret management.
 
-Không phụ thuộc vào bộ nhớ của process để lưu instance, binding hoặc operation. Tất cả runtime cần dùng chung state database, idempotency records và outbox/queue bền vững. Tách API và worker khi cần scale riêng; cấu hình graceful shutdown, timeout và retry theo đặc tính provider.
+Never rely on process memory to store instances, bindings, or operations. Every runtime must share a state database, idempotency records, and a durable outbox/queue. Separate the API and worker when independent scaling is needed; configure graceful shutdown, timeouts, and retries according to provider characteristics.
 
-Trước khi công bố broker, kiểm tra catalog, authentication, provision, binding, unbinding, update, deprovision, last_operation, retry và restart recovery từ mạng của platform consumer. Deployment hoàn chỉnh khi runtime ổn định, platform truy cập được endpoint và broker duy trì đúng lifecycle của tài nguyên qua restart, rollout và lỗi provider.
+Before announcing the broker, verify the catalog, authentication, provision, binding, unbinding, update, deprovision, last_operation, retries, and restart recovery from the platform consumer's network. A deployment is complete when the runtime is stable, the platform can reach the endpoint, and the broker preserves accurate resource lifecycles across restarts, rollouts, and provider failures.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Open Service Broker](https://spring.io/projects/spring-cloud-open-service-broker/)
 - [Spring Boot – Traditional Deployment](https://docs.spring.io/spring-boot/how-to/deployment/traditional-deployment.html)
@@ -761,4 +761,3 @@ Trước khi công bố broker, kiểm tra catalog, authentication, provision, b
 - [Kubernetes – Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
 - [Kubernetes – Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
 - [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md)
-

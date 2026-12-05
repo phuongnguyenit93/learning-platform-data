@@ -1,46 +1,46 @@
-# Đọc tiếp các trang kết quả bất đồng bộ
+# Fetching Subsequent Result Pages Asynchronously
 
-Khi truy vấn một bảng lớn trong **Apache Cassandra**, client thường không nhận toàn bộ kết quả trong một lần phản hồi. Server và **Apache Cassandra Java Driver** có cơ chế **paging** để lấy lần lượt các phần kết quả. Với đường truy cập **bất đồng bộ**, thao tác lấy trang kế tiếp được thể hiện bằng một lời gọi không chặn luồng, thay vì một vòng lặp đồng bộ tự lấy tiếp dữ liệu.
+When querying a large table in **Apache Cassandra**, the client rarely receives the entire result in a single response. The server and the **Apache Cassandra Java Driver** provide a **paging** mechanism to retrieve chunks of results sequentially. On the **asynchronous** access path, fetching the next page is expressed as a non-blocking call rather than a synchronous loop that automatically pulls more data.
 
-Trong Java Driver 4.x, các API trọng tâm là:
+In Java Driver 4.x, the core APIs are:
 
-- `CqlSession.executeAsync(statement)` trả về `CompletionStage<AsyncResultSet>`.
-- `AsyncResultSet.currentPage()` cho phép duyệt các hàng **đã nằm trong trang hiện tại**.
-- `AsyncResultSet.hasMorePages()` thông báo còn trang có thể fetch tiếp.
-- `AsyncResultSet.fetchNextPage()` trả về `CompletionStage<AsyncResultSet>` cho **trang tiếp theo**, không chặn để đợi mạng.
+- `CqlSession.executeAsync(statement)` returning `CompletionStage<AsyncResultSet>`.
+- `AsyncResultSet.currentPage()` allowing iteration over rows **already present in the current page**.
+- `AsyncResultSet.hasMorePages()` indicating whether another page is available to fetch.
+- `AsyncResultSet.fetchNextPage()` returning a `CompletionStage<AsyncResultSet>` for **the next page**, without blocking on the network.
 
-Đây là kiến thức nền cho việc xây API “Xem thêm”, đọc dữ liệu hàng loạt có kiểm soát, hoặc kết hợp với Reactor `Flux`. Tuy nhiên, một chương trình gọi `executeAsync` **chưa tự động trở thành** hệ thống non-blocking hiệu quả nếu sau đó dùng `join()`, `get()` hoặc gom hàng triệu hàng vào bộ nhớ. Cách nối các `CompletionStage`, kiểm soát số trang đang xử lý, xử lý cursor và áp dụng backpressure là những phần thiết yếu.
+This is foundational for building “Load more” APIs, controlled bulk reads, or integrating with Reactor `Flux`. However, a program calling `executeAsync` **does not automatically become** an efficient non-blocking system if it subsequently calls `join()`, `get()`, or buffers millions of rows in memory. How `CompletionStage`s are chained, how in-flight pages are bounded, how cursors are handled, and how backpressure is applied are essential.
 
-Bài thuộc chương **Truy cập bất đồng bộ** của module **SPRING_DATA_CASSANDRA**, gắn với entity mapping, repository, `CassandraTemplate`, truy vấn CQL, partition key, consistency, paging và hiệu năng trong môi trường dữ liệu phân tán. Nội dung tập trung đúng chủ đề **“Đọc tiếp các trang kết quả bất đồng bộ”**, từ đọc từng page đến HTTP cursor, Reactive Streams và kiểm thử.
+This lesson belongs to the **Asynchronous Access** chapter of the **SPRING_DATA_CASSANDRA** module, connected to entity mapping, repositories, `CassandraTemplate`, CQL queries, partition keys, consistency, paging, and performance in distributed data environments. The content focuses directly on **“Fetching Subsequent Result Pages Asynchronously”**, from single-page reads to HTTP cursors, Reactive Streams, and testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **kết quả bất đồng bộ** với **tự động nạp toàn bộ các trang**.
-2. Dùng `executeAsync`, `currentPage`, `hasMorePages`, `fetchNextPage` theo đúng trình tự.
-3. Giải thích vì sao `fetchNextPage()` trả một **kết quả trang mới** và cần được xử lý bất đồng bộ.
-4. Viết DAO trả về đúng **một page** mà không vô tình tải hết truy vấn.
-5. Viết hàm nối nhiều page bằng `CompletionStage.thenCompose` với giới hạn bộ nhớ và số lượng dữ liệu.
-6. Chuyển chuỗi trang thành Reactor `Flux` theo cách không chặn và không fetch trước vô hạn.
-7. Phân biệt **paging bên trong cùng một request** và **paging state cho request HTTP tiếp theo**.
-8. Xây cursor chứa đủ query identity, partition key, điều kiện lọc và thông tin phiên bản, có xác thực.
-9. Hiểu khác biệt giữa **page size**, `LIMIT`, `Slice` và số bản ghi thực tế trong một page.
-10. Xử lý page rỗng, tombstone, timeout, cancellation, retry và thay đổi dữ liệu giữa các page.
-11. Kiểm chứng bằng integration test trên Cassandra thật, không chỉ mock `CompletionStage`.
-12. Biết khi nào chọn Java Driver async, reactive repository hay đường đọc đồng bộ.
+1. Distinguish **asynchronous results** from **automatically loading all pages**.
+2. Use `executeAsync`, `currentPage`, `hasMorePages`, and `fetchNextPage` in the proper sequence.
+3. Explain why `fetchNextPage()` returns a **new page result** and must be handled asynchronously.
+4. Write a DAO that returns exactly **one page** without accidentally draining the entire query.
+5. Write a multi-page chaining function using `CompletionStage.thenCompose` with memory and row limits.
+6. Adapt a page chain into Reactor `Flux` in a non-blocking way without unbounded prefetching.
+7. Distinguish **paging within a single request** from **paging state for a subsequent HTTP request**.
+8. Build cursors carrying complete query identity, partition key, filter conditions, and version metadata, with verification.
+9. Understand differences between **page size**, `LIMIT`, `Slice`, and actual row counts within a page.
+10. Handle empty pages, tombstones, timeouts, cancellation, retries, and data mutations between pages.
+11. Verify behavior with integration tests against real Cassandra, not just mocked `CompletionStage`s.
+12. Know when to choose Java Driver async, reactive repositories, or synchronous read paths.
 
-## 2. Tình huống: đọc đăng ký khóa học của một học viên
+## 2. Scenario: Reading a Student's Course Enrollments
 
-Một ứng dụng học tập cần API:
+A learning platform needs an API:
 
 ```http
 GET /tenants/{tenantId}/students/{studentId}/enrollments?from=2026-11-01T00:00:00Z&until=2026-12-01T00:00:00Z&pageSize=20
 ```
 
-Màn hình muốn hiển thị các đăng ký khóa học gần đây của **một học viên thuộc một tenant**, theo thời gian mới nhất trước. API có thể trả 20 bản ghi đầu và một token để người dùng lấy thêm.
+The screen wants to show recent course enrollments for **one student belonging to one tenant**, ordered newest first. The API can return the first 20 records along with a token for fetching more.
 
-Giả sử keyspace `learning` đã được tạo:
+Assume keyspace `learning` already exists:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
@@ -54,16 +54,16 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, enrollment_id ASC);
 ```
 
-| Cột | Vai trò | Tác động đến paging |
+| Column | Role | Impact on Paging |
 | --- | --- | --- |
-| `tenant_id` | Thành phần partition key thứ nhất | Xác định tenant của query/cursor |
-| `student_id` | Thành phần partition key thứ hai | Không dùng token của học viên A cho B |
-| `enrolled_at` | Clustering column thứ nhất | Thứ tự gần đây → trước đây |
-| `enrollment_id` | Clustering column thứ hai | Phân biệt hàng cùng timestamp |
-| `course_id` | Regular column | Dữ liệu trả về |
-| `enrollment_status` | Regular column | Không tự lọc toàn bộ cluster nếu chưa có access path |
+| `tenant_id` | First partition key component | Scopes query/cursor to tenant |
+| `student_id` | Second partition key component | Prevents reusing Student A's token for B |
+| `enrolled_at` | First clustering column | Orders newest → oldest |
+| `enrollment_id` | Second clustering column | Disambiguates rows sharing a timestamp |
+| `course_id` | Regular column | Returned payload |
+| `enrollment_status` | Regular column | Cannot filter across the cluster without a matching access path |
 
-Truy vấn nền tảng:
+Core query:
 
 ```sql
 SELECT course_id, enrolled_at, enrollment_id, enrollment_status
@@ -74,15 +74,15 @@ WHERE tenant_id = ?
   AND enrolled_at < ?;
 ```
 
-Câu CQL cung cấp **đầy đủ partition key** và giới hạn khoảng trên clustering column đầu tiên. Đây là điều kiện cần để Cassandra đọc một đường truy vấn được thiết kế trước.
+This CQL supplies the **full partition key** and a range bound on the first clustering column. That is a prerequisite for Cassandra to read along a designed access path.
 
-**Async paging không bù đắp một thiết kế bảng sai.** Nếu đổi câu query thành `WHERE enrollment_status = 'ACTIVE'` mà bảng không có access path tương ứng, gọi `executeAsync` vẫn có thể bị từ chối hoặc trở nên tốn kém; nó không biến truy vấn thiếu khóa thành hiệu quả.
+**Async paging cannot compensate for a broken table design.** Changing the query to `WHERE enrollment_status = 'ACTIVE'` when the table lacks a matching access path will still be rejected or expensive even with `executeAsync`; it does not make a key-less query efficient.
 
-## 3. Đồng bộ và bất đồng bộ: khác nhau ở đâu?
+## 3. Synchronous vs. Asynchronous: Where Do They Differ?
 
-### 3.1. ResultSet đồng bộ
+### 3.1. Synchronous ResultSet
 
-Một lời gọi đồng bộ:
+A synchronous call:
 
 ```java
 ResultSet result = session.execute(statement);
@@ -92,20 +92,20 @@ for (Row row : result) {
 }
 ```
 
-Có thể chặn thread trong lúc chờ request. Ngoài ra, trong Java Driver đồng bộ, việc duyệt `ResultSet` có thể **tự động fetch thêm page** khi iterator cần nhiều hàng hơn. Nếu lập trình viên dùng vòng lặp để dựng `List`, mã có thể tải hết một tập dữ liệu lớn mà không nhận ra.
+This can block the thread while waiting on the request. Furthermore, in the synchronous Java Driver, iterating a `ResultSet` can **automatically fetch additional pages** as the iterator requests more rows. If a developer builds a `List` via a loop, the code can load a massive dataset without realizing it.
 
 ### 3.2. AsyncResultSet
 
-Lời gọi bất đồng bộ:
+An asynchronous call:
 
 ```java
 CompletionStage<AsyncResultSet> stage =
     session.executeAsync(statement);
 ```
 
-`stage` là đại diện cho kết quả sẽ có sau khi driver/server hoàn thành một lần thực thi cần thiết để cung cấp trang đầu. Thread gọi không cần chờ mạng theo cách blocking.
+`stage` represents the result that arrives after the driver/server finishes the single execution needed to supply the first page. The calling thread does not block waiting on the network.
 
-Sau khi stage hoàn thành:
+Once the stage completes:
 
 ```java
 stage.thenAccept(page -> {
@@ -115,34 +115,34 @@ stage.thenAccept(page -> {
 });
 ```
 
-Đoạn này chỉ duyệt **trang hiện tại**. Việc dùng `currentPage()` **không tự gửi request để lấy các trang còn lại**.
+This snippet iterates **only the current page**. Using `currentPage()` **does not automatically send requests for remaining pages**.
 
-Muốn đọc trang sau phải gọi rõ ràng:
+To read the next page, you must call explicitly:
 
 ```java
 CompletionStage<AsyncResultSet> next =
     page.fetchNextPage();
 ```
 
-Và sử dụng **AsyncResultSet mới** mà stage đó trả lại.
+And consume the **new AsyncResultSet** returned by that stage.
 
-### 3.3. Bảng đối chiếu
+### 3.3. Comparison Table
 
-| Nhu cầu | ResultSet đồng bộ | AsyncResultSet bất đồng bộ |
+| Need | Synchronous ResultSet | Asynchronous AsyncResultSet |
 | --- | --- | --- |
-| Gửi request đầu | `execute` | `executeAsync` |
-| Kiểu trả về | `ResultSet` | `CompletionStage<AsyncResultSet>` |
-| Truy cập hàng hiện có | `one()`, iterator và các API sync | `currentPage()` |
-| Fetch trang tiếp | Iterator có thể tự fetch và chặn | **Gọi `fetchNextPage()` tường minh** |
-| Kiểm tra còn trang | Thông tin paging sync theo API | `hasMorePages()` |
-| Dữ liệu của page mới | Có thể nạp vào result sync | **AsyncResultSet mới** |
-| Thread chờ network | Có thể bị chặn | Có thể tránh blocking nếu không gọi `get/join` |
-| Backpressure | Do ứng dụng tự quản lý | Do ứng dụng tự quản lý hoặc tích hợp Reactive Streams |
-| API HTTP cursor | Phải đóng gói paging state | Cũng phải đóng gói paging state |
+| Send initial request | `execute` | `executeAsync` |
+| Return type | `ResultSet` | `CompletionStage<AsyncResultSet>` |
+| Access current rows | `one()`, iterator, and sync APIs | `currentPage()` |
+| Fetch next page | Iterator can auto-fetch and block | **Explicit `fetchNextPage()` call** |
+| Check for more pages | Sync paging info per API | `hasMorePages()` |
+| Data of the new page | Folded into sync result | **New `AsyncResultSet`** |
+| Thread waiting on network | Can block | Can avoid blocking if `get/join` are avoided |
+| Backpressure | Managed by application | Managed by application or Reactive Streams integration |
+| HTTP cursor API | Must serialize paging state | Also must serialize paging state |
 
-**Bất đồng bộ không tự đảm bảo throughput cao hơn**. Hiệu quả phụ thuộc query model, số request đồng thời, network, page size, CPU xử lý rows, heap và áp lực lên Cassandra.
+**Asynchronous execution does not automatically guarantee higher throughput**. Efficiency depends on query modeling, concurrency, network, page size, row-processing CPU, heap, and pressure on Cassandra.
 
-## 4. Vòng đời của một chuỗi trang bất đồng bộ
+## 4. Lifecycle of an Asynchronous Page Sequence
 
 ```mermaid
 sequenceDiagram
@@ -153,24 +153,24 @@ sequenceDiagram
     App->>Driver: executeAsync(boundStatement)
     Driver->>Server: Execute CQL + bound values + page size
     Server-->>Driver: Rows(page 1) + continuation
-    Driver-->>App: CompletionStage hoàn thành với AsyncResultSet #1
-    App->>App: Duyệt currentPage() của #1
-    App->>App: Kiểm tra hasMorePages()
-    App->>Driver: fetchNextPage() trên #1
-    Driver->>Server: Fetch next page cùng query
+    Driver-->>App: CompletionStage completes with AsyncResultSet #1
+    App->>App: Iterate #1's currentPage()
+    App->>App: Check hasMorePages()
+    App->>Driver: Call fetchNextPage() on #1
+    Driver->>Server: Fetch next page for same query
     Server-->>Driver: Rows(page 2) + continuation
-    Driver-->>App: CompletionStage hoàn thành với AsyncResultSet #2
-    App->>App: Duyệt currentPage() của #2
-    App->>App: Tiếp tục hoặc dừng khi hết trang
+    Driver-->>App: CompletionStage completes with AsyncResultSet #2
+    App->>App: Iterate #2's currentPage()
+    App->>App: Continue or stop when pages end
 ```
 
-Ba quy tắc:
+Three rules:
 
-1. **Một lần `executeAsync` không đồng nghĩa toàn bộ query đã được materialize.** Nó cung cấp một `AsyncResultSet` để đọc trang hiện tại.
-2. **`currentPage()` chỉ biểu diễn page hiện tại**, không phải tập rows của mọi page.
-3. **`fetchNextPage()` là một thao tác async riêng**, cần được nối đúng với kết quả trước đó; không lấy trang thứ ba bằng cách đọc lại object trang thứ nhất.
+1. **A single `executeAsync` does not mean the entire query is materialized.** It provides an `AsyncResultSet` to read the current page.
+2. **`currentPage()` represents only the current page**, not rows from all pages.
+3. **`fetchNextPage()` is a separate async operation** that must be chained from the previous result; never read page three by re-reading the page-one object.
 
-### 4.1. Mô hình trạng thái
+### 4.1. State Model
 
 ```text
 START
@@ -194,62 +194,62 @@ AsyncResultSet page
        AsyncResultSet nextPage
             |
             +--> consume nextPage.currentPage()
-            +--> ... lặp với nextPage ...
+            +--> ... repeat with nextPage ...
 ```
 
-Nếu không gọi `fetchNextPage` khi còn dữ liệu, bạn chỉ lấy trang đầu. Nếu gọi nó nhiều lần đồng thời trên cùng object mà không có contract rõ, mã dễ tạo request thừa, khó kiểm soát thứ tự kết quả và tiêu thụ tài nguyên không cần thiết. **Cách mặc định nên là fetch tuần tự mỗi chuỗi query**.
+If you skip calling `fetchNextPage` when more data exists, you retrieve only the first page. If you call it concurrently multiple times on the same object without a clear contract, code can trigger duplicate requests, scramble ordering, and waste resources. **The default approach should be sequential fetching per query chain**.
 
-## 5. Page size không phải LIMIT hay số trang
+## 5. Page Size Is Neither LIMIT Nor Page Number
 
-Cassandra hỗ trợ hai lớp giới hạn khác nhau:
+Cassandra supports two distinct boundary mechanisms:
 
-- **`LIMIT N`:** giới hạn số hàng tối đa của **toàn bộ truy vấn**.
-- **Page size:** số hàng mục tiêu của một lần fetch, có thể cấu hình trên statement.
-- **Paging state:** trạng thái tiếp tục query từ vị trí chưa đọc.
-- **HTTP page token:** giá trị do API ứng dụng phát hành để client yêu cầu lần tiếp theo; có thể chứa/bọc paging state.
+- **`LIMIT N`:** caps the maximum rows returned by the **entire query**.
+- **Page size:** target number of rows per single fetch, configurable on the statement.
+- **Paging state:** continuation state to resume a query from the unread position.
+- **HTTP page token:** application-issued value enabling a client to request the next chunk; may wrap/embed paging state.
 
-| CQL và cấu hình | Ý nghĩa |
+| CQL and Config | Meaning |
 | --- | --- |
-| `SELECT ...` với `setPageSize(20)` | Driver có thể fetch lần lượt nhiều page ~20 hàng cho cả query |
-| `SELECT ... LIMIT 20` với `setPageSize(20)` | Tổng query tối đa 20 hàng, thường không cần nhiều page |
-| `SELECT ... LIMIT 100` với `setPageSize(20)` | Tổng tối đa 100 hàng, có thể được chia nhiều page |
-| `setPageSize(100)` rồi chỉ lấy 20 hàng ở Java | Không tương đương pageSize 20; dễ phát sinh xử lý cursor sai |
-| Client hỏi “page 57” | Không có offset pagination tổng quát giá rẻ tương ứng |
+| `SELECT ...` with `setPageSize(20)` | Driver may sequentially fetch multiple pages of ~20 rows for the full query |
+| `SELECT ... LIMIT 20` with `setPageSize(20)` | Query returns at most 20 rows total, typically in one page |
+| `SELECT ... LIMIT 100` with `setPageSize(20)` | Query returns at most 100 rows total, potentially split across multiple pages |
+| `setPageSize(100)` then taking only 20 rows in Java | Not equivalent to pageSize 20; easily causes broken cursor handling |
+| Client asking for “page 57” | No cheap general-purpose offset pagination exists |
 
-Page size là **mục tiêu fetch**, không phải cam kết chính xác luôn có N hàng. Server có thể trả ít hàng hơn do giới hạn kích thước phản hồi, điều kiện dữ liệu hoặc khi gần kết thúc truy vấn.
+Page size is a **fetch target**, not a strict guarantee of always receiving N rows. The server may return fewer rows due to response size limits, data conditions, or near the end of the query.
 
-### 5.1. Không suy ra hasMorePages từ số hàng
+### 5.1. Do Not Infer hasMorePages from Row Count
 
-Sai:
+Wrong:
 
 ```java
 boolean hasNext = items.size() == pageSize;
 ```
 
-Đúng về mặt API:
+Correct per API:
 
 ```java
 boolean hasNext = page.hasMorePages();
 ```
 
-Một page có đúng 20 hàng vẫn có thể là page cuối. Một page có ít hàng hơn page size vẫn có thể còn continuation trong một số tình huống đọc. **Tin vào thông tin driver trả về, không đoán từ list length.**
+A page with exactly 20 rows can still be the last page. A page with fewer rows than page size can still have a continuation under certain read conditions. **Trust the flag returned by the driver, never guess from list length.**
 
-### 5.2. Trang rỗng chưa chắc là hết dữ liệu
+### 5.2. An Empty Page Does Not Necessarily Mean End of Data
 
-Khi Cassandra phải đọc qua tombstones, TTL expiry hoặc các trạng thái storage phức tạp, có những tình huống page hiện tại có ít hoặc không có live rows nhưng query vẫn có thể còn dữ liệu ở phía sau.
+When Cassandra scans past tombstones, expired TTLs, or complex storage states, a current page may contain few or zero live rows while the query still has remaining data further along.
 
-Bộ điều khiển paging **không được** kết luận “empty currentPage = end”. Chỉ dừng khi:
+The paging controller **must not** conclude “empty currentPage = end”. Stop only when:
 
-- `hasMorePages()` trả `false` đối với luồng đọc trong cùng request; hoặc
-- cursor/continuation được xác nhận là không còn theo API trả trang.
+- `hasMorePages()` returns `false` for in-request traversal; or
+- the cursor/continuation is confirmed exhausted per the paginated API.
 
-Nếu endpoint muốn trả đúng 20 **live items** thay vì một Cassandra fetch, cần một chính sách fetch bổ sung có **giới hạn**, không vòng lặp vô hạn qua các page rỗng.
+If an endpoint needs to return exactly 20 **live items** rather than one Cassandra fetch, build a **bounded** supplementary-fetch policy rather than an infinite loop over empty pages.
 
-## 6. DAO không chặn: lấy đúng một Cassandra page
+## 6. Non-Blocking DAO: Fetching Exactly One Cassandra Page
 
-Đây là ví dụ trọng tâm. Service nhận tenant/student, khoảng thời gian và page size, sau đó trả **một trang hiện tại cùng paging state cho lần đọc sau**.
+This is the core example. The service accepts tenant/student, time range, and page size, then returns **the current page plus paging state for the next read**.
 
-### 6.1. DTO
+### 6.1. DTOs
 
 ```java
 import java.time.Instant;
@@ -269,11 +269,11 @@ public record EnrollmentPage(
 }
 ```
 
-Trong dự án Java, đặt mỗi `public record` vào source file riêng hoặc điều chỉnh visibility thích hợp.
+In a Java project, place each `public record` in its own source file or adjust visibility accordingly.
 
-`nextDriverPagingState` là **raw driver paging state** dành cho code nội bộ. Không trực tiếp coi nó là token HTTP an toàn cho ứng dụng multi-tenant.
+`nextDriverPagingState` is **raw driver paging state** for internal code. Do not directly treat it as a safe HTTP token for multi-tenant applications.
 
-### 6.2. Chuẩn bị query một lần và đọc async
+### 6.2. Preparing Once and Reading Asynchronously
 
 ```java
 import java.time.Instant;
@@ -374,48 +374,48 @@ public class AsyncEnrollmentDao {
 }
 ```
 
-Phân tích từng phần:
+Line-by-line breakdown:
 
-1. `session.prepareAsync(...)` trả về một stage được **tái sử dụng**, tránh chuẩn bị CQL mỗi request.
-2. `prepared.thenCompose(...)` chỉ bắt đầu execute sau khi prepare thành công, **không dùng `get()` hoặc `join()`**.
-3. Các `BoundStatement` được dựng **riêng cho mỗi request**, giữ đúng kiểu và thứ tự bind values.
-4. `setPageSize(pageSize)` trả statement tương ứng; trong Java Driver 4.x cần dùng kết quả setter, không bỏ qua đối tượng trả về.
-5. `PagingState.fromString(...)` chỉ khôi phục token driver; việc xác thực cursor HTTP phải làm trước ở tầng API.
-6. `session.executeAsync(bound)` chỉ thực hiện đường đọc bất đồng bộ đến một trang `AsyncResultSet`.
-7. `currentPage()` duyệt đúng những hàng của trang hiện tại. **Không có `fetchNextPage()` trong method này**.
-8. `hasMorePages()` quyết định có continuation; `getExecutionInfo().getPagingState()` cung cấp trạng thái dùng cho query tiếp theo nếu được driver hỗ trợ/trả về.
-9. `thenApply(...)` ánh xạ một page thành DTO, không giữ toàn bộ dữ liệu của cả query trong heap.
+1. `session.prepareAsync(...)` returns a **reusable** stage, avoiding CQL preparation per request.
+2. `prepared.thenCompose(...)` starts execution only once preparation succeeds, **without calling `get()` or `join()`**.
+3. `BoundStatement`s are built **per request**, preserving bind-value types and positions.
+4. `setPageSize(pageSize)` returns the updated statement; in Java Driver 4.x you must capture the returned object rather than discarding it.
+5. `PagingState.fromString(...)` only restores the driver token; HTTP cursor verification must already happen at the API layer.
+6. `session.executeAsync(bound)` executes an asynchronous read for a single `AsyncResultSet` page.
+7. `currentPage()` iterates strictly over rows of the current page. **There is no `fetchNextPage()` in this method**.
+8. `hasMorePages()` determines continuation; `getExecutionInfo().getPagingState()` supplies state for the next query when supported/returned by the driver.
+9. `thenApply(...)` maps one page to a DTO without holding the entire query's dataset in heap.
 
-**Lưu ý phiên bản:** Tên class/API ở đây theo Java Driver 4.x thông dụng. Hãy biên dịch và integration test trên BOM Spring Boot, Spring Data Cassandra và Java Driver thực tế. Với ứng dụng có nhiều phiên bản Driver khác nhau, không tự giả định mọi paging state string tương thích dài hạn.
+**Version note:** Class/API names here follow standard Java Driver 4.x. Compile and integration-test against your actual Spring Boot, Spring Data Cassandra, and Java Driver BOM. In applications spanning multiple Driver versions, do not assume every paging state string remains compatible long-term.
 
-### 6.3. Vì sao không nên fetch trước trong mapOnePage?
+### 6.3. Why Avoid Prefetching Inside mapOnePage?
 
-Mục tiêu của method là **trả một page cho một HTTP request**. Nếu gọi `fetchNextPage()` bên trong `mapOnePage`, bạn vô tình:
+The method's goal is **returning one page per HTTP request**. Calling `fetchNextPage()` inside `mapOnePage` would inadvertently:
 
-- Tăng số lần gọi Cassandra dù người dùng chưa nhấn “Xem thêm”.
-- Có thể thực hiện công việc đọc thừa trên partition lớn.
-- Phải xử lý thêm lỗi từ page 2 trước khi trả page 1.
-- Khó định nghĩa continuation nếu request bị hủy giữa chừng.
+- Increase Cassandra calls even if the user never clicks “Load more”.
+- Perform redundant read work on large partitions.
+- Force handling page-2 errors before returning page 1.
+- Complicate continuation semantics if the request cancels mid-flight.
 
-Trường hợp sản phẩm cần một response đúng 20 bản ghi mặc dù mỗi Cassandra page có ít live rows, hãy tạo một lớp orchestration **có giới hạn số page/row** riêng, thay vì thay đổi ngầm hành vi của DAO.
+If a product requirement demands exactly 20 live items even when Cassandra pages contain fewer live rows, build a separate orchestration layer **bounded by max pages/rows**, rather than silently changing DAO behavior.
 
-### 6.4. Không lặp lại String CQL theo tham số
+### 6.4. Never Concatenate Parameters into CQL Strings
 
-Không nên viết:
+Do not write:
 
 ```java
-// Không dùng cách nối giá trị vào CQL.
+// Never concatenate values into CQL.
 String cql = "SELECT * FROM learning.enrollments_by_student "
            + "WHERE student_id = " + studentId;
 ```
 
-Ngoài rủi ro injection/kiểu dữ liệu, query đó còn thiếu đầy đủ partition key của bảng ví dụ. Dùng prepared statement vừa đảm bảo binding vừa làm **query identity ổn định** cho continuation.
+Aside from injection/type risks, that query also omits the full partition key of the example table. Using prepared statements guarantees safe binding while keeping a **stable query identity** for continuation.
 
-## 7. Đọc tiếp trong cùng một request bằng fetchNextPage
+## 7. Continuing Within the Same Request via fetchNextPage
 
-Không phải mọi hệ thống đều muốn một HTTP request tương ứng một Cassandra page. Batch job hoặc nội bộ service có thể cần xử lý nhiều page liên tục mà không chặn thread.
+Not every system maps one HTTP request to one Cassandra page. Batch jobs or internal services may need to process multiple pages continuously without blocking threads.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 CompletionStage<AsyncResultSet> first =
@@ -435,14 +435,14 @@ CompletionStage<AsyncResultSet> second = first.thenCompose(page -> {
 });
 ```
 
-Code trên **xử lý trang đầu**, rồi fetch trang thứ hai nếu còn. Nó **không xử lý rows của trang thứ hai**, trừ khi bạn nối thêm một stage vào `second`. Đây là chỗ dễ nhầm giữa “đã fetch page” và “đã xử lý dữ liệu trong page”.
+This code **processes the first page**, then fetches the second page if more exist. It **does not process rows of the second page**, unless you attach another stage onto `second`. This is a common spot for confusing “fetched the page” with “processed the data in the page”.
 
-Để đọc hết, cần lặp với chính đối tượng `AsyncResultSet` được trả về từ `fetchNextPage()`.
+To read everything, recurse on the `AsyncResultSet` returned by `fetchNextPage()`.
 
-### 7.1. Sử dụng thenCompose, không chờ blocking
+### 7.1. Use thenCompose, Never Blocking Waits
 
 ```java
-// Đúng hướng:
+// Right direction:
 return page.fetchNextPage()
            .thenCompose(next -> processNext(next));
 
@@ -451,15 +451,15 @@ AsyncResultSet next =
     page.fetchNextPage().toCompletableFuture().join();
 ```
 
-`thenCompose` **flatten** các stages, phù hợp khi callback lại tạo một request async. Nếu dùng `thenApply(page -> page.fetchNextPage())`, kiểu kết quả trở thành stage lồng nhau và mã điều phối khó hiểu hơn.
+`thenCompose` **flattens** stages, fitting callbacks that return another async request. Using `thenApply(page -> page.fetchNextPage())` produces nested stages and complicates orchestration code.
 
-Việc dùng `join()` có thể chặn thread. Nếu callback chạy trên driver I/O/completion thread, cách làm đó có thể tạo nghẽn nghiêm trọng.
+Calling `join()` can block the thread. If the callback runs on a driver I/O/completion thread, doing so can cause severe bottlenecks.
 
-## 8. Thu thập nhiều trang có giới hạn
+## 8. Bounded Multi-Page Collection
 
-Đôi khi cần thu một danh sách có kích thước biết trước ở tầng job/service. Ví dụ export tối đa 1.000 enrollment cho một người dùng. Khi đó có thể nối tiếp từng `fetchNextPage()` và **giới hạn tổng số hàng**.
+Sometimes a job/service layer needs a bounded list—for example, exporting at most 1,000 enrollments for a user. You can chain `fetchNextPage()` calls while **capping total rows**.
 
-Đoạn sau là helper đặt trong một class có method `toItem(Row)`:
+The snippet below is a helper inside a class defining `toItem(Row)`:
 
 ```java
 import java.util.ArrayList;
@@ -509,18 +509,18 @@ private CompletionStage<List<EnrollmentItem>> appendPages(
 }
 ```
 
-Ở đây `maxRows` là **hạn mức bảo vệ**, không phải cursor để tiếp tục từ giữa một page. Nếu dữ liệu thực sự vượt giới hạn, method **fail** thay vì âm thầm cắt ở hàng thứ 1.000 rồi phát paging state của page kế tiếp (vì như vậy có thể bỏ sót các hàng chưa được tiêu thụ trong current page).
+Here `maxRows` is a **protective ceiling**, not a mid-page resumption cursor. If the dataset actually exceeds the cap, the method **fails** rather than silently truncating at row 1,000 and emitting the next page's paging state (which would drop unconsumed rows in the current page).
 
-Một số lưu ý:
+Notes:
 
-- `buffer` là biến **riêng của một lời gọi**; không share với các request khác.
-- Chỉ một chuỗi fetch tiếp theo được tạo tại mỗi bước.
-- Không dùng `collectBounded` cho exports không giới hạn.
-- Với số lượng hàng rất lớn, nên **xử lý từng page và flush ra sink có backpressure**, thay vì giữ trong `ArrayList`.
-- Đệ quy theo `CompletionStage` phù hợp ví dụ có giới hạn; với quá nhiều page, cân nhắc state machine/stream processor để tránh chuỗi completion sâu và cải thiện quản lý lifecycle.
-- Nếu một page rất lớn đã vượt maxRows, method phát hiện và fail; nên đặt page size phù hợp ngay từ đầu để giới hạn chi phí.
+- `buffer` is **local to a single invocation**; never share it across requests.
+- Only one next-page fetch chain is created at each step.
+- Do not use `collectBounded` for unbounded exports.
+- For very large row counts, **process page-by-page and flush to a backpressure-aware sink** instead of buffering in an `ArrayList`.
+- Recursive `CompletionStage` chaining works for bounded examples; for very many pages, consider a state machine or stream processor to avoid deep completion chains and improve lifecycle management.
+- If a single huge page already exceeds `maxRows`, the method detects it and fails; set an appropriate page size upfront to bound cost.
 
-### 8.1. Hàm map một Row
+### 8.1. Mapping a Row
 
 ```java
 private EnrollmentItem toItem(Row row) {
@@ -532,13 +532,13 @@ private EnrollmentItem toItem(Row row) {
 }
 ```
 
-Mapper nên đơn giản và không blocking. Không gọi HTTP, đọc file, ngủ thread hoặc truy vấn database khác ngay trong một callback chạy trên driver event loop.
+Mappers should be simple and non-blocking. Never make HTTP calls, read files, sleep threads, or query another database inside a callback running on the driver event loop.
 
-### 8.2. Nếu muốn xử lý mỗi page mà không giữ toàn bộ rows?
+### 8.2. How to Process Each Page Without Retaining All Rows?
 
-Có thể viết một interface `PageConsumer` nhận từng page và trả `CompletionStage<Void>`, cho phép chờ async sink hoàn tất rồi mới fetch trang sau.
+You can define a `PageConsumer` interface accepting each page and returning `CompletionStage<Void>`, awaiting async sink completion before fetching the next page.
 
-Ý tưởng:
+Concept:
 
 ```text
 fetch page 1
@@ -548,19 +548,19 @@ fetch page 1
   -> ...
 ```
 
-**“Await” ở đây là liên kết CompletionStage, không phải chặn thread.** Nếu sink chậm hơn Cassandra, quy trình tuần tự này giảm việc đẩy nhanh quá nhiều kết quả vào bộ nhớ.
+**“Await” here means chaining `CompletionStage`s, not blocking threads.** If the sink is slower than Cassandra, this sequential flow prevents pushing excessive results into memory too quickly.
 
-## 9. HTTP cursor: đọc một trang trong mỗi request
+## 9. HTTP Cursor: Reading One Page per Request
 
-Với API có nút “Xem thêm”, không nhất thiết dùng `fetchNextPage()` trong cùng request. Có thể trả dữ liệu trang đầu và **paging state** cho request kế tiếp.
+For APIs with a “Load more” button, you do not need `fetchNextPage()` inside the same request. Return page one's data plus **paging state** for the subsequent request.
 
-### 9.1. Lượt đầu
+### 9.1. First Request
 
 ```http
 GET /tenants/T1/students/S1/enrollments?from=2026-11-01T00:00:00Z&until=2026-12-01T00:00:00Z&pageSize=20
 ```
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```json
 {
@@ -576,47 +576,47 @@ Phản hồi minh họa:
 }
 ```
 
-Token ở trên là **placeholder minh họa**, không phải một `PagingState` hợp lệ có thể truyền trực tiếp vào Java Driver.
+The token above is an **illustrative placeholder**, not a valid `PagingState` that can be passed directly into the Java Driver.
 
-### 9.2. Lượt tiếp theo
+### 9.2. Subsequent Request
 
 ```http
 GET /tenants/T1/students/S1/enrollments?from=2026-11-01T00:00:00Z&until=2026-12-01T00:00:00Z&pageSize=20&cursor=opaque-signed-application-cursor
 ```
 
-Service thực hiện:
+The service performs:
 
-1. Xác thực người gọi và quyền truy cập `tenantId`/`studentId`.
-2. Xác minh chữ ký/mã hóa của cursor ứng dụng và hạn dùng.
-3. Kiểm tra cursor thuộc **cùng query identity** với request.
-4. Lấy raw `driverPagingState` từ payload đã được xác thực.
-5. Bind **cùng câu CQL và cùng tham số**.
-6. Gắn `setPagingState(...)` trên statement mới.
-7. Gọi `executeAsync` để lấy **một page tiếp theo**.
-8. Trả items và cursor mới nếu còn tiếp.
+1. Authenticate the caller and authorize access to `tenantId`/`studentId`.
+2. Verify the signature/encryption and expiration of the application cursor.
+3. Confirm the cursor belongs to the **same query identity** as the request.
+4. Extract raw `driverPagingState` from the verified payload.
+5. Bind the **exact same CQL statement and parameters**.
+6. Attach `setPagingState(...)` onto the new statement.
+7. Call `executeAsync` to fetch **the next single page**.
+8. Return items and a new cursor if more remain.
 
-Đây là một lượt `executeAsync` **mới** cho request HTTP mới; khác với việc gọi `fetchNextPage()` liên tục trên cùng object `AsyncResultSet` bên trong một request.
+This is a **brand-new** `executeAsync` call for a new HTTP request, unlike repeatedly calling `fetchNextPage()` on the same `AsyncResultSet` object within one request.
 
-### 9.3. Khi nào dùng cách nào?
+### 9.3. When to Use Which Approach?
 
-| Tiêu chí | `fetchNextPage()` trong một request | `setPagingState(...)` qua nhiều HTTP requests |
+| Criterion | `fetchNextPage()` within One Request | `setPagingState(...)` across Multiple HTTP Requests |
 | --- | --- | --- |
-| Vòng đời | Một luồng async còn tồn tại trong service | Mỗi request có một statement/async execution mới |
-| Trạng thái | `AsyncResultSet` hiện tại | Opaque paging state do API lưu/trả |
-| Trải nghiệm | Batch job, streaming, internal pipeline | Nút “Xem thêm”, infinite scroll |
-| Thời gian sống | Thường giới hạn một tác vụ | Có thể kéo dài nhiều request/giây/phút |
-| Trách nhiệm bảo mật token | Không nhất thiết expose state ra ngoài | **Bắt buộc** bảo vệ cursor HTTP |
-| Điều kiện truy vấn | Cùng query tự nhiên | Phải kiểm tra cùng CQL, bind values, filter, tenant |
-| Hủy giữa chừng | Dừng xử lý/fetch mới | Request sau có thể không bao giờ đến |
-| Khả năng resume qua deploy | Không dựa vào object cũ | Cần query version/TTL/token policy |
+| Lifecycle | A single async flow stays alive in the service | Each request has a fresh statement/async execution |
+| State | Current `AsyncResultSet` | Opaque paging state stored/returned by the API |
+| Experience | Batch jobs, streaming, internal pipelines | “Load more” buttons, infinite scroll |
+| Lifetime | Usually bounded to one task | Can span multiple requests over seconds/minutes |
+| Token security responsibility | No need to expose state externally | **Mandatory** HTTP cursor protection |
+| Query conditions | Naturally the same query | Must verify identical CQL, bind values, filters, tenant |
+| Mid-flight cancellation | Stop processing / stop fetching more | Follow-up request may never arrive |
+| Resume across deployments | Cannot rely on old object | Needs query versioning/TTL/token policy |
 
-Không trộn hai cơ chế theo cách phát paging state **sau khi đã fetch/truy cập một phần trang kế tiếp** mà không quản lý chính xác các hàng đã tiêu thụ.
+Never mix the two mechanisms by issuing paging state **after partially fetching/consuming the next page** without accurately tracking already-consumed rows.
 
-## 10. Paging state phải gắn với CQL và tham số
+## 10. Paging State Must Be Bound to CQL and Parameters
 
-Một paging state không phải “page number” hoặc một UUID có thể dùng với mọi truy vấn. Nó đại diện cho continuation trong phạm vi **cùng statement và các bind values**.
+A paging state is not a “page number” or a generic UUID usable across arbitrary queries. It represents a continuation scoped to the **same statement and bound values**.
 
-Ví dụ:
+Example:
 
 ```text
 Page 1:
@@ -630,30 +630,30 @@ Page 1:
     from = 2026-11-01T00:00:00Z
     until = 2026-12-01T00:00:00Z
 
-Page 2 đúng:
-  cùng CQL + cùng T1/S1/from/until + paging state P1
+Valid Page 2:
+  same CQL + same T1/S1/from/until + paging state P1
 
-Page 2 sai:
-  cùng CQL nhưng student = S2 + paging state P1
+Invalid Page 2:
+  same CQL but student = S2 + paging state P1
 ```
 
-### 10.1. Những thay đổi phải reset cursor
+### 10.1. Changes That Must Reset the Cursor
 
-- Đổi tenant hoặc student.
-- Đổi `from`/`until`.
-- Đổi `WHERE` hoặc điều kiện lọc.
-- Đổi `SELECT`/projection.
-- Đổi bảng, keyspace hoặc schema truy vấn.
-- Đổi hướng sắp xếp/clustering route.
-- Đổi query implementation sau deployment nếu nó thay đổi ý nghĩa continuation.
-- Đổi page size khi contract API yêu cầu giữ nguyên.
-- Dùng token của một repository method cho method khác.
+- Changing tenant or student.
+- Changing `from`/`until`.
+- Changing `WHERE` or filter conditions.
+- Changing `SELECT`/projection.
+- Changing table, keyspace, or queried schema.
+- Changing clustering sort direction/route.
+- Changing query implementation across deployments if continuation semantics shift.
+- Changing page size when the API contract requires keeping it fixed.
+- Reusing one repository method's token on a different method.
 
-Java Driver có thể xác minh paging state có phù hợp với statement; nhưng **validation của driver không thay authorization và query contract ở tầng API**.
+The Java Driver may validate whether paging state matches a statement; however, **driver validation does not replace API-layer authorization and query contracts**.
 
-### 10.2. Cursor wrapper có version
+### 10.2. Versioned Cursor Wrapper
 
-Payload logic minh họa:
+Conceptual payload:
 
 ```json
 {
@@ -669,27 +669,27 @@ Payload logic minh họa:
 }
 ```
 
-**Không gửi JSON trần rồi tin rằng client sẽ không sửa nó.** Cần dùng HMAC/signature hoặc AEAD để kiểm tra tính toàn vẹn, và mã hóa nếu cần ẩn thông tin nội bộ. Một lựa chọn khác là server-side cursor store với token ID ngẫu nhiên, TTL và access control.
+**Never send raw JSON and trust clients not to tamper with it.** Use HMAC/signatures or AEAD for integrity verification, and encrypt if internal metadata should remain hidden. An alternative is a server-side cursor store with random token IDs, TTLs, and access control.
 
-Chữ ký bảo vệ **tính toàn vẹn**, không tự che nội dung. Hãy giới hạn kích thước token, chống parser abuse, hỗ trợ key rotation và không log nguyên raw state.
+Signatures protect **integrity**, not confidentiality by themselves. Cap token size, guard against parser abuse, support key rotation, and never log raw state.
 
-### 10.3. Token hỏng/hết hạn thì sao?
+### 10.3. What About Corrupted or Expired Tokens?
 
-Một API nên trả lỗi rõ ràng, ví dụ HTTP 400/409 theo contract, thay vì:
+An API should return an explicit error, such as HTTP 400/409 per contract, rather than:
 
-- Âm thầm trả lại page đầu.
-- Trả 500 với stack trace của driver.
-- Thử một query khác khi token không khớp.
-- Bỏ tenant check vì paging state đã được ký.
-- Tự “sửa” hoặc suy ngược offset từ bytes của token.
+- Silently returning page one again.
+- Returning 500 with a driver stack trace.
+- Attempting a different query when the token mismatches.
+- Skipping tenant checks just because paging state is signed.
+- Trying to “fix” or reverse-engineer offsets from token bytes.
 
-Nếu query version cũ đã ngừng hỗ trợ, cho phép client **bắt đầu lại từ trang đầu** bằng request không có cursor, thay vì cố dịch state tùy ý.
+If an older query version is retired, let clients **restart from page one** via a cursor-less request rather than trying to translate state arbitrarily.
 
-## 11. Reactor Flux: biến các page thành stream không chặn
+## 11. Reactor Flux: Turning Pages into a Non-Blocking Stream
 
-Spring Data Cassandra có **Reactive Cassandra** dựa trên Reactive Streams/Reactor. Với một DAO Java Driver async, bạn cũng có thể chuyển các trang thành `Flux` và để downstream tiêu thụ rows.
+Spring Data Cassandra includes **Reactive Cassandra** built on Reactive Streams/Reactor. With an async Java Driver DAO, you can also adapt pages into a `Flux` and let downstream consume rows.
 
-### 11.1. Adapter tối giản có lazy subscription
+### 11.1. Minimal Adapter with Lazy Subscription
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -724,38 +724,38 @@ public class AsyncPageFluxAdapter {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `Flux.defer(...)` tạo một lần thực thi `executeAsync` **khi có subscriber**, thay vì gọi Cassandra ngay lúc xây publisher.
-2. `Mono.fromCompletionStage(...)` chuyển completion/exception của driver thành tín hiệu của Reactor.
-3. `Flux.fromIterable(page.currentPage())` phát từng row thuộc **page đang có**.
-4. `concatWith(...)` duy trì thứ tự page.
-5. `Flux.defer(...)` ở nhánh tiếp theo chỉ gọi `fetchNextPage()` khi luồng đi đến phần continuation.
-6. `hasMorePages() == false` kết thúc stream.
-7. Nhánh lỗi từ `executeAsync`/`fetchNextPage` đi vào `onError` của Flux.
+1. `Flux.defer(...)` triggers `executeAsync` **only upon subscription**, rather than querying Cassandra when constructing the publisher.
+2. `Mono.fromCompletionStage(...)` adapts driver completion/exceptions into Reactor signals.
+3. `Flux.fromIterable(page.currentPage())` emits each row in the **current page**.
+4. `concatWith(...)` preserves page ordering.
+5. `Flux.defer(...)` on the next branch calls `fetchNextPage()` only once downstream reaches the continuation.
+6. `hasMorePages() == false` terminates the stream.
+7. Errors from `executeAsync`/`fetchNextPage` propagate to Flux `onError`.
 
-Đây là một cách tích hợp **minh họa**. Với production cần kiểm tra backpressure/cancellation và phạm vi request theo đúng phiên bản Reactor + Java Driver đang dùng.
+This is an **illustrative integration pattern**. For production, test backpressure/cancellation and request scoping on your exact Reactor + Java Driver versions.
 
-### 11.2. Backpressure không có nghĩa server trả mỗi lần đúng một row
+### 11.2. Backpressure Does Not Mean One Row per Server Trip
 
-Reactive Streams có cơ chế demand. Tuy vậy, Cassandra paging fetch **theo page**, không phải một round-trip cho từng `Row`.
+Reactive Streams has demand signaling. Nonetheless, Cassandra paging fetches **by page**, not one network round-trip per `Row`.
 
-Ví dụ downstream yêu cầu chỉ một item, driver vẫn có thể đã nhận một page với nhiều hàng. Backpressure giúp ứng dụng **không phải request toàn bộ các page ngay lập tức**, nhưng không bảo đảm số bytes đọc từ Cassandra bằng đúng số items downstream yêu cầu.
+For instance, if downstream requests a single item, the driver may already have received a page containing many rows. Backpressure prevents the application from **immediately requesting all remaining pages**, but does not guarantee bytes read from Cassandra equal exact downstream item demand.
 
-### 11.3. Hủy subscription không đảo ngược query đã gửi
+### 11.3. Cancelling a Subscription Does Not Undo Sent Queries
 
-Khi client HTTP ngắt kết nối hoặc downstream `cancel()`:
+When an HTTP client disconnects or downstream invokes `cancel()`:
 
-- Việc ngừng subscribe/tiêu thụ có thể hạn chế các `fetchNextPage()` **chưa được gọi**.
-- Một CQL request **đã gửi** đến Cassandra có thể vẫn đang chạy/đã hoàn thành.
-- Cancellation của `Mono` không phải lệnh rollback các reads đã xảy ra.
-- Không hứa rằng `cancel()` sẽ lập tức thu hồi mọi network/server resource trong mọi phiên bản.
+- Stopping subscription/consumption prevents **unissued** `fetchNextPage()` calls.
+- A CQL request **already sent** to Cassandra may still be executing or already finished.
+- `Mono` cancellation is not a rollback command for reads already occurred.
+- Do not promise `cancel()` immediately frees all network/server resources across every version.
 
-Do đó vẫn cần statement request timeout, API deadline, giới hạn page count và tải đồng thời.
+Therefore, still enforce statement request timeouts, API deadlines, page-count limits, and concurrency caps.
 
-### 11.4. Không gọi block() trong reactive pipeline
+### 11.4. Never Call block() Inside a Reactive Pipeline
 
-Sai:
+Wrong:
 
 ```java
 Flux<Row> rows = adapter.stream(statement);
@@ -763,9 +763,9 @@ Flux<Row> rows = adapter.stream(statement);
 List<Row> allRows = rows.collectList().block();
 ```
 
-Dùng `block()` trong WebFlux event loop làm mất lợi ích non-blocking. `collectList()` trên một stream không giới hạn còn có rủi ro giữ toàn bộ kết quả trong memory.
+Calling `block()` on a WebFlux event loop defeats non-blocking benefits. `collectList()` on an unbounded stream also risks retaining the entire result set in memory.
 
-Tốt hơn:
+Better:
 
 ```java
 return adapter.stream(statement)
@@ -773,13 +773,13 @@ return adapter.stream(statement)
     .doOnError(this::recordFailure);
 ```
 
-Đoạn này là thân method reactive đã có `toItem` và `recordFailure`; không có blocking terminal operation. Nếu thật sự cần tổng hợp, đặt **giới hạn business rõ** và chọn operator phù hợp.
+This is a reactive method body assuming `toItem` and `recordFailure` exist, with no blocking terminal operator. If aggregation is genuinely needed, enforce **explicit business bounds** and pick suitable operators.
 
-## 12. ReactiveCassandraRepository khác adapter driver async
+## 12. ReactiveCassandraRepository vs. Async Driver Adapter
 
-Spring Data Cassandra cung cấp reactive repository và `ReactiveCassandraTemplate` trong phạm vi phiên bản tương ứng. Chúng giúp truy cập dữ liệu đã được entity mapping mà không phải tự viết toàn bộ `Row` mapper.
+Spring Data Cassandra offers reactive repositories and `ReactiveCassandraTemplate` in supported versions. They provide entity-mapped access without writing every `Row` mapper manually.
 
-Ví dụ entity `EnrollmentByStudent` với primary key `StudentEnrollmentKey` đã được mapping phù hợp:
+Example using an appropriately mapped entity `EnrollmentByStudent` with primary key `StudentEnrollmentKey`:
 
 ```java
 import java.util.UUID;
@@ -804,28 +804,28 @@ public interface ReactiveEnrollmentRepository
 }
 ```
 
-Đây là ví dụ phương thức reactive query có đầy đủ partition key. Spring Data có thể điều phối việc đọc qua các page ở tầng abstraction; tuy nhiên **người dùng API Flux không trực tiếp nhận được đối tượng `AsyncResultSet` hoặc raw paging state từ method này**.
+This shows a reactive query method with the full partition key. Spring Data orchestrates multi-page reading beneath the abstraction; however, **callers of the `Flux` API do not directly receive `AsyncResultSet` or raw paging state from this method**.
 
-### 12.1. Khi nào chọn reactive repository?
+### 12.1. When to Choose a Reactive Repository?
 
-Chọn khi:
+Choose when:
 
-- Ứng dụng đã dùng WebFlux/Reactor.
-- Query tương đối đơn giản và entity mapping rõ.
-- Cần pipeline `Flux`/`Mono` mà không cần thao tác trực tiếp với paging state.
-- Muốn tận dụng Spring Data converters, repositories và exception translation.
+- The application already runs on WebFlux/Reactor.
+- Queries are relatively straightforward and entity mapping is clear.
+- You want `Flux`/`Mono` pipelines without directly manipulating paging state.
+- You want Spring Data converters, repositories, and exception translation.
 
-Chọn driver async trực tiếp khi:
+Choose direct driver async when:
 
-- API phải phát hành **cursor HTTP** do ứng dụng kiểm soát.
-- Cần đọc chính xác một page và theo dõi `ExecutionInfo` của nó.
-- Cần phối hợp page fetch với một async sink đặc thù.
-- Cần kiểm soát rõ CQL, request options, paging state và telemetry.
-- Reactive repository version đang dùng không expose cấu trúc continuation theo contract sản phẩm.
+- The API must issue **application-controlled HTTP cursors**.
+- You need to read exactly one page and inspect its `ExecutionInfo`.
+- You need to coordinate page fetches with a custom async sink.
+- You need fine-grained control over CQL, request options, paging state, and telemetry.
+- Your reactive repository version does not expose continuation structures required by your product contract.
 
-### 12.2. Không coi Flux là đối tượng giữ toàn bộ kết quả
+### 12.2. Do Not Treat Flux as Holding All Results
 
-`Flux<T>` mô tả một nguồn phát có thể được subscribe. Nó **không đồng nghĩa List<T> trong memory**. Nhưng:
+`Flux<T>` describes a subscribable emission source. It is **not synonymous with an in-memory `List<T>`**. Yet:
 
 ```java
 Mono<List<EnrollmentByStudent>> all =
@@ -833,21 +833,21 @@ Mono<List<EnrollmentByStudent>> all =
               .collectList();
 ```
 
-nếu toàn bộ query có hàng triệu rows, việc subscribe `all` vẫn có thể cần một danh sách khổng lồ. **Toán tử `collectList()` mới là điểm gom dữ liệu**, bất kể query ban đầu có non-blocking hay không.
+if the query spans millions of rows, subscribing to `all` still tries to build a massive list. **`collectList()` is the accumulation point**, regardless of whether the underlying query is non-blocking.
 
-### 12.3. Không trộn paging state giữa API khác nhau
+### 12.3. Never Mix Paging State Across Different APIs
 
-Nếu một `ReactiveCassandraRepository` method sinh CQL khác DAO tự viết, paging state của DAO **không mặc nhiên tương thích** với method repository. Cả query template, projections và các bind values phải được giữ nguyên. Nếu cần một cursor ổn định, nên gói toàn bộ paging flow trong một abstraction có query identity cố định.
+If a `ReactiveCassandraRepository` method generates different CQL from a hand-written DAO, the DAO's paging state is **not automatically compatible** with the repository method. Query template, projections, and bind values must remain identical. For stable cursors, encapsulate the whole paging flow in one abstraction with a fixed query identity.
 
-## 13. Nối CompletionStage và luồng thực thi
+## 13. Chaining CompletionStages and Execution Flow
 
-### 13.1. thenApply so với thenCompose
+### 13.1. thenApply vs. thenCompose
 
 ```java
 CompletionStage<AsyncResultSet> first =
     session.executeAsync(statement);
 
-// map một page -> giá trị không async.
+// Map a page -> non-async value.
 CompletionStage<Integer> size =
     first.thenApply(page -> {
         int count = 0;
@@ -857,7 +857,7 @@ CompletionStage<Integer> size =
         return count;
     });
 
-// Tạo một request async mới -> thenCompose.
+// Issue a new async request -> thenCompose.
 CompletionStage<AsyncResultSet> next =
     first.thenCompose(page ->
         page.hasMorePages()
@@ -867,22 +867,22 @@ CompletionStage<AsyncResultSet> next =
     );
 ```
 
-`thenApply` phù hợp transformation đồng bộ, nhẹ. `thenCompose` phù hợp callback trả lại `CompletionStage<...>`.
+`thenApply` suits synchronous, lightweight transformations. `thenCompose` suits callbacks returning another `CompletionStage<...>`.
 
-### 13.2. Callback có thể chạy trên thread nhạy cảm
+### 13.2. Callbacks Can Run on Sensitive Threads
 
-Java Driver có các thread xử lý I/O/completions. Không nên giả định mọi callback của `CompletionStage` chạy trên một worker pool riêng đủ rộng cho công việc nặng.
+The Java Driver uses dedicated threads for I/O/completions. Never assume every `CompletionStage` callback runs on a spacious worker pool suited for heavy work.
 
-Không làm trong callback:
+Avoid inside callbacks:
 
 - `Thread.sleep`.
-- Blocking HTTP call.
-- Đọc/ghi file lớn.
-- Gọi `join()` để đợi một request Cassandra khác.
-- Deserialize JSON khổng lồ hoặc CPU-heavy transformation không giới hạn.
-- Chạy business rule chậm trên hàng triệu rows.
+- Blocking HTTP calls.
+- Large file reads/writes.
+- Calling `join()` to wait on another Cassandra request.
+- Deserializing huge JSON payloads or unbounded CPU-heavy transforms.
+- Running slow business logic over millions of rows.
 
-Nếu cần xử lý nặng, dùng executor/scheduler **được cấu hình và giới hạn**, chuyển workload khỏi driver I/O threads. Ví dụ Java:
+When heavy processing is required, use a **configured, bounded** executor/scheduler to move work off driver I/O threads. Java example:
 
 ```java
 CompletionStage<Report> report = session.executeAsync(statement)
@@ -892,59 +892,59 @@ CompletionStage<Report> report = session.executeAsync(statement)
     );
 ```
 
-`reportExecutor` là `Executor` được ứng dụng quản lý, có giới hạn queue và lifecycle phù hợp. Đừng tạo executor vô hạn trên từng request chỉ để đẩy vấn đề sang thread pool khác.
+`reportExecutor` is an application-managed `Executor` with bounded queues and proper lifecycle. Never create unbounded executors per request just to push the problem into another thread pool.
 
-### 13.3. Một query sequence nên fetch tuần tự
+### 13.3. A Single Query Sequence Should Fetch Sequentially
 
-Bởi `AsyncResultSet` là continuation của một query, thông thường nên:
+Because `AsyncResultSet` is the continuation of one query, you should normally run:
 
 ```text
 page 1 -> consume/ack process -> fetch page 2
        -> consume/ack process -> fetch page 3
 ```
 
-Nếu cần đồng thời hóa, hãy phân biệt **đồng thời nhiều query độc lập** với **parallel hóa các trang của một query**. Việc tự gọi fetch nhiều lần trên cùng page không phải một cơ chế “parallel paging” đơn giản.
+If concurrency is needed, distinguish **running multiple independent queries concurrently** from **parallelizing pages of a single query**. Calling fetch multiple times on the same page is not a simple “parallel paging” mechanism.
 
-Khi xử lý song song nhiều partition, cần concurrency limit và tôn trọng hot partitions để không đẩy quá nhiều request vào cùng nhóm replica.
+When processing multiple partitions in parallel, enforce concurrency limits and respect hot partitions so you do not overwhelm the same replica set.
 
-## 14. Backpressure thực tế: producer nhanh hơn consumer
+## 14. Practical Backpressure: When Producer Outpaces Consumer
 
-Một chuỗi async có thể đọc nhanh hơn downstream xử lý:
+An async chain can read faster than downstream processes:
 
 ```text
 Cassandra page 1: 50 rows
-Kafka sink: xử lý 10 rows/s
-Cassandra page 2: có thể fetch sau khi sink đã chấp nhận page 1
+Kafka sink: processes 10 rows/s
+Cassandra page 2: fetchable after sink accepts page 1
 ```
 
-Nếu lập trình viên làm:
+If a developer writes:
 
 ```java
-// Sai về kiểm soát tài nguyên nếu producer không giới hạn.
+// Broken resource control if producer is unbounded.
 pages.forEach(page ->
     asyncSink.sendAll(page.currentPage()));
 ```
 
-mà không chờ các stages của sink, hàng nghìn tasks có thể được tạo rất nhanh, khiến queue/heap tăng dù driver async.
+without awaiting sink stages, thousands of tasks can queue up rapidly, inflating queues/heap even though the driver is async.
 
-Chiến lược tốt hơn:
+Better strategy:
 
-1. Chọn page size hợp lý.
-2. Chờ sink hoàn thành page hiện tại bằng `CompletionStage.thenCompose`.
-3. Chỉ sau đó gọi `fetchNextPage`.
-4. Giới hạn số page/rows/deadline tối đa của một job.
-5. Áp dụng retry/idempotency riêng cho sink; đừng coi “read lại page” tự động đúng với mọi side effect.
-6. Đo throughput và backlog của cả Cassandra lẫn sink.
+1. Pick an appropriate page size.
+2. Await sink completion for the current page via `CompletionStage.thenCompose`.
+3. Only then invoke `fetchNextPage`.
+4. Cap maximum pages, rows, and deadline per job.
+5. Apply separate retry/idempotency for the sink; never assume “re-reading a page” is safe for every side effect.
+6. Measure throughput and backlogs on both Cassandra and the sink.
 
-### 14.1. Buffering và prefetch
+### 14.1. Buffering and Prefetch
 
-Một số reactive operators hỗ trợ `prefetch` hoặc `buffer`. Chúng có thể làm tăng memory và số requests in-flight, tùy implementation.
+Some reactive operators support `prefetch` or `buffer`. Depending on implementation, these can raise memory usage and in-flight request counts.
 
-Không mặc định rằng cấu hình `prefetch=256` nghĩa Cassandra chỉ gửi 256 bytes hoặc chỉ 256 rows. Đơn vị demand, kích thước row, page size và số request đang bay là các đại lượng khác nhau.
+Do not assume `prefetch=256` means Cassandra sends only 256 bytes or 256 rows. Demand units, row size, page size, and in-flight requests are distinct quantities.
 
-### 14.2. Giới hạn theo page và deadline
+### 14.2. Page and Deadline Bounds
 
-Một production job nên có hợp đồng:
+A production job should have an explicit contract:
 
 ```text
 maxPages:    200
@@ -954,78 +954,78 @@ deadline:    30 seconds
 concurrency: 1 per query sequence
 ```
 
-Các số chỉ **minh họa**, phải được chọn theo workload và SLA. Nếu vượt giới hạn, service nên trả lỗi/quyết định chuyển sang batch job khác thay vì tiếp tục đọc vô hạn.
+These numbers are **illustrative** and must match workload and SLAs. Upon exceeding bounds, the service should fail or hand off to another batch job instead of reading indefinitely.
 
-## 15. Lỗi, timeout và retry của trang kế tiếp
+## 15. Errors, Timeouts, and Retries on the Next Page
 
-`fetchNextPage()` có thể thất bại dù page đầu đã thành công. Khi đó, ứng dụng phải phân biệt:
+`fetchNextPage()` can fail even when page one succeeded. The application must distinguish:
 
-- **Lỗi của trang đầu:** chưa có dữ liệu nào được consumer nhận.
-- **Lỗi của trang N:** những trang trước có thể đã được xử lý hoặc thậm chí ghi ra sink.
-- **Timeout không xác định:** request có thể đã xử lý ở server nhưng response bị mất.
-- **Token không phù hợp:** client thay CQL/bind values hoặc deploy đổi query version.
-- **Data error:** schema/mapper thay đổi, row có kiểu không tương thích.
+- **First-page failure:** no data was delivered to the consumer yet.
+- **Page-N failure:** earlier pages may already have been processed or written to a sink.
+- **Unknown timeout:** the server may have processed the request while the response was lost.
+- **Mismatched token:** client altered CQL/bind values or deployment changed query version.
+- **Data error:** schema/mapper mismatch or incompatible column types.
 
-### 15.1. Không nuốt lỗi rồi coi query đã hết
+### 15.1. Never Swallow Errors as End-of-Data
 
-Sai:
+Wrong:
 
 ```java
 return page.fetchNextPage()
     .exceptionally(error -> null);
 ```
 
-Việc trả `null` khi fetch lỗi khiến caller dễ nhầm đó là hết dữ liệu. Nếu đang xuất báo cáo, có thể silently truncate dataset.
+Returning `null` on fetch failure misleads callers into thinking data ended. In report exports, this silently truncates datasets.
 
-Tốt hơn, để stage hoàn thành **exceptionally**, log/metric có kiểm soát và chuyển lỗi thành trạng thái API rõ ràng. Nếu muốn tiếp tục từ cursor, cần lưu **cursor của trang đã xử lý thành công gần nhất**, và đảm bảo downstream có idempotency khi retry.
+Instead, let the stage complete **exceptionally**, log/record metrics cleanly, and surface an explicit API error state. To resume from a cursor, persist **the cursor of the last successfully processed page** and ensure downstream idempotency on retry.
 
-### 15.2. Retry việc đọc khác retry side effects
+### 15.2. Retrying Reads Differs from Retrying Side Effects
 
-Đọc CQL thường không làm thay đổi dữ liệu, nhưng consumer có thể:
+CQL reads do not mutate Cassandra data, yet consumers might:
 
-- Gửi notification.
-- Ghi CSV/upload.
-- Cập nhật index.
+- Send notifications.
+- Write CSVs/uploads.
+- Update indexes.
 - Publish Kafka events.
-- Chạy job reconciliation.
+- Trigger reconciliation jobs.
 
-Nếu lỗi sau page 3 và job đọc lại từ page 2, các side effects của page 2 có thể lặp. **Cassandra paging state không tạo exactly-once cho các thao tác downstream**.
+If a failure after page 3 causes a job to replay from page 2, page 2's side effects can repeat. **Cassandra paging state does not provide exactly-once semantics for downstream actions**.
 
-Thiết kế checkpoint theo đơn vị page/bucket và event IDs, với sink idempotent/dedup nếu cần.
+Design checkpoints per page/bucket with event IDs and idempotent/deduplicating sinks where needed.
 
-### 15.3. Timeout và cancellation
+### 15.3. Timeouts and Cancellation
 
-Driver có request timeout; phía API còn có HTTP deadline. Dùng `CompletableFuture.orTimeout(...)` hoặc Reactor `timeout(...)` có thể giúp giới hạn thời gian *chờ ở tầng ứng dụng*, nhưng không mặc định mọi thao tác CQL đã gửi sẽ bị hủy ở server.
+The driver has request timeouts; the API also has HTTP deadlines. Using `CompletableFuture.orTimeout(...)` or Reactor `timeout(...)` bounds *application waiting time*, but does not guarantee in-flight CQL operations abort on the server.
 
-Hãy chọn thời gian phù hợp để tránh server tiếp tục nhận workload mà API đã không còn cần, đồng thời theo dõi requests đang bay và xử lý resource cleanup theo version driver.
+Choose timeouts carefully to avoid wasting server work on responses the API no longer needs, while monitoring in-flight requests and handling resource cleanup per driver version.
 
-### 15.4. Exception handling ví dụ
+### 15.4. Exception Handling Example
 
 ```java
 return dao.fetchOnePage(
         tenantId, studentId, from, until, pageSize, rawState)
     .exceptionally(error -> {
-        // Ghi log an toàn, gồm queryId và loại exception.
+        // Log safely, including queryId and exception type.
         recordReadFailure("enrollment-page-v1", error);
 
-        // Không phát dữ liệu page rỗng giả.
+        // Do not emit fake empty page data.
         throw new java.util.concurrent.CompletionException(error);
     });
 ```
 
-Đây là trích đoạn trong service có `recordReadFailure` và các biến đã được khai báo. Ứng dụng có thể dùng `handle`/`whenComplete` để phân biệt quan sát lỗi với chuyển đổi exception, tránh bọc `CompletionException` lồng nhiều lần. **Điểm chính: failure không phải end-of-pagination.**
+This excerpt lives in a service defining `recordReadFailure` and the variables above. Applications can use `handle`/`whenComplete` to separate error observation from exception translation, avoiding nested `CompletionException` wrapping. **Key point: failure is not end-of-pagination.**
 
-## 16. Warnings, tracing và observability theo từng trang
+## 16. Warnings, Tracing, and Per-Page Observability
 
-Mỗi lần fetch có thể có `ExecutionInfo` tương ứng với page đó. Với Java Driver 4.x, có thể đọc server warnings từ execution info:
+Each fetch provides an `ExecutionInfo` for that page. With Java Driver 4.x, you can read server warnings from execution info:
 
 ```java
 page.getExecutionInfo().getWarnings();
 ```
 
-Nếu một truy vấn đi qua nhiều tombstones, server có thể phát cảnh báo ở page N, không nhất thiết page đầu.
+If a query traverses many tombstones, the server may emit warnings on page N rather than page one.
 
-### 16.1. Quan sát từng page
+### 16.1. Observing Each Page
 
 ```java
 private void recordPageMetrics(AsyncResultSet page, int pageNumber) {
@@ -1043,85 +1043,85 @@ private void recordPageMetrics(AsyncResultSet page, int pageNumber) {
 }
 ```
 
-Đây là snippet minh họa, với `observe` do hệ thống metrics định nghĩa. **Không log nguyên nội dung CQL đã chứa PII/UUID nhạy cảm hoặc raw paging state** vào nơi không được bảo vệ.
+This is an illustrative snippet where `observe` is provided by your metrics layer. **Never log raw CQL containing sensitive PII/UUIDs or raw paging state** into unprotected destinations.
 
-### 16.2. Tracing không mặc định bật mọi request
+### 16.2. Do Not Enable Tracing on Every Request by Default
 
-CQL tracing hữu ích khi chẩn đoán query chậm, fan-out hoặc tombstone scanning. Nhưng tracing tạo thêm lưu trữ và công việc cho cluster.
+CQL tracing helps diagnose slow queries, fan-out, or tombstone scans. However, tracing adds storage and coordination overhead to the cluster.
 
-Với production:
+For production:
 
-- Dùng sampling có kiểm soát.
-- Tập trung vào query fingerprint, page number, latency.
-- So sánh các percentiles p95/p99.
-- Theo dõi read timeouts, server warnings, heap/CPU và SSTables per read.
-- Không mở tracing cho mọi HTTP request khi cluster đang chịu tải.
+- Use controlled sampling.
+- Focus on query fingerprint, page number, and latency.
+- Compare p95/p99 percentiles.
+- Track read timeouts, server warnings, heap/CPU, and SSTables per read.
+- Never enable tracing on every HTTP request under cluster load.
 
-### 16.3. Các metric quan trọng
+### 16.3. Key Metrics
 
-| Metric | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| Page fetch latency | Page nào chậm? |
-| Pages per logical query | Một request/job thường phải lấy bao nhiêu page? |
-| Rows per page | Page size có phù hợp dữ liệu thực? |
-| Bytes per page | Row payload có quá lớn không? |
-| Pending async requests | Có tích lũy in-flight requests không? |
-| Driver I/O thread utilization | Callback có đang block event loop? |
-| Tombstone warnings | Có đang quét nhiều dấu xóa để tìm live rows? |
-| Retry/timeout count | Mạng/cluster có quá tải không? |
-| Cancellation rate | Nhiều client bỏ ngang trong lúc query? |
-| Heap/buffer growth | Có đang materialize hết data ngoài ý muốn? |
-| Cursor mismatch/expiry | Client dùng state sai hoặc deploy đổi query? |
+| Page fetch latency | Which pages are slow? |
+| Pages per logical query | How many pages does a request/job usually fetch? |
+| Rows per page | Does page size fit actual data? |
+| Bytes per page | Are row payloads too large? |
+| Pending async requests | Are in-flight requests piling up? |
+| Driver I/O thread utilization | Are callbacks blocking the event loop? |
+| Tombstone warnings | Are queries scanning many tombstones to find live rows? |
+| Retry/timeout count | Is the network/cluster overloaded? |
+| Cancellation rate | Are many clients aborting mid-query? |
+| Heap/buffer growth | Is data accidentally being materialized all at once? |
+| Cursor mismatch/expiry | Are clients sending invalid state or did deploys shift queries? |
 
-## 17. Consistency và dữ liệu thay đổi giữa các page
+## 17. Consistency and Data Mutating Between Pages
 
-Async paging **không tạo snapshot transaction**. Giữa page 1 và page 2, dữ liệu có thể được thêm, sửa, xóa hoặc hết TTL.
+Async paging **does not create a transactional snapshot**. Between page 1 and page 2, rows can be inserted, updated, deleted, or expire via TTL.
 
-Ví dụ:
+Example:
 
 ```text
-T0: Page 1 trả enrollment A, B, C.
-T1: Enrollment D được thêm với enrolled_at mới hơn A.
-T2: Page 2 được fetch.
+T0: Page 1 returns enrollments A, B, C.
+T1: Enrollment D is inserted with a newer enrolled_at than A.
+T2: Page 2 is fetched.
 ```
 
-Dù cùng query/paging state, danh sách quan sát được không mặc định là ảnh chụp bất biến của dữ liệu tại T0.
+Even with the same query/paging state, the observed list is not guaranteed to be an immutable snapshot of data as of T0.
 
-Các trường hợp cần xem xét:
+Cases to consider:
 
-- Insert mới xuất hiện trước vị trí đã đọc.
-- Delete/TTL khiến hàng không còn live.
-- Update regular columns thay đổi status hiển thị.
-- Replica/consistency khác nhau có thể thấy thời điểm áp dụng mutation khác nhau.
-- Ghi với clustering key mới về mặt vật lý là hàng khác, có thể thay thứ tự dữ liệu.
+- New inserts arriving ahead of the read cursor.
+- Deletes/TTLs removing live rows.
+- Updates to regular columns changing displayed status.
+- Different replicas/consistency levels observing mutations at different times.
+- Writes with a new clustering key physically create a different row, potentially altering data order.
 
-### 17.1. LOCAL_QUORUM không tạo snapshot kéo dài
+### 17.1. LOCAL_QUORUM Does Not Create a Multi-Minute Snapshot
 
-Mức `LOCAL_QUORUM` hoặc `LOCAL_ONE` ảnh hưởng số replica cần xác nhận theo topology/replication factor. Chúng **không biến nhiều page thành một transaction snapshot** kéo dài vài phút qua các request HTTP.
+`LOCAL_QUORUM` or `LOCAL_ONE` governs how many replicas must acknowledge per topology/replication factor. They **do not turn multiple pages into a transactional snapshot** spanning minutes across HTTP requests.
 
-Nếu yêu cầu kiểm toán cần danh sách bất biến, có thể phải tạo **materialized snapshot nghiệp vụ hoặc danh sách IDs phiên bản hóa**, không chỉ giữ raw driver paging state.
+If auditing requires an immutable list, you may need an **explicit business materialized snapshot or versioned ID list**, not merely raw driver paging state.
 
-### 17.2. Time anchor là một kỹ thuật hạn chế, không phải snapshot
+### 17.2. Time Anchors Limit Scope, Not Isolation
 
-Có thể gắn một `anchorTime` khi page đầu bắt đầu và yêu cầu mọi page chỉ đọc sự kiện có `enrolled_at < anchorTime`. Nó giúp tránh một số hàng mới xuất hiện ở đầu danh sách làm thay đổi trải nghiệm.
+You can capture an `anchorTime` when page one begins and require every page to read events with `enrolled_at < anchorTime`. This prevents newly arriving rows at the top of the list from shifting results.
 
-Nhưng nó không bảo vệ khỏi update/delete hàng cũ, timestamp nghiệp vụ được backfill hoặc sự khác biệt do replica. Do đó **anchor chỉ giới hạn phạm vi, không thay isolation**.
+However, it does not protect against updates/deletes of older rows, backfilled business timestamps, or replica divergence. Thus **anchors bound scope rather than providing isolation**.
 
-## 18. Tombstone và page rỗng: trường hợp phải kiểm tra kỹ
+## 18. Tombstones and Empty Pages: Cases to Inspect Carefully
 
-Cassandra có thể phải quét nhiều tombstones/expired cells để tìm các hàng sống phù hợp. Điều này làm một page tốn nhiều thời gian dù có rất ít dữ liệu trả về.
+Cassandra may scan numerous tombstones or expired cells while searching for matching live rows. This makes a page slow even when returning very little data.
 
-Ví dụ logic:
+Logical example:
 
 ```text
 Page 1:
   Live rows: 15
-  Tombstones scanned: nhiều
+  Tombstones scanned: many
   hasMorePages = true
 
 Page 2:
   Live rows: 0
-  Tombstones scanned: nhiều
+  Tombstones scanned: many
   hasMorePages = true
 
 Page 3:
@@ -1129,11 +1129,11 @@ Page 3:
   hasMorePages = false
 ```
 
-Đây chỉ là **mô phỏng hành vi có thể gặp**; số rows và cảnh báo thực tế phụ thuộc server/driver/schema.
+This is a **simulated behavioral example**; exact row counts and warnings depend on server/driver/schema.
 
-### 18.1. Không dừng vì currentPage rỗng
+### 18.1. Do Not Stop Because currentPage Is Empty
 
-Sai:
+Wrong:
 
 ```java
 if (!page.currentPage().iterator().hasNext()) {
@@ -1141,64 +1141,64 @@ if (!page.currentPage().iterator().hasNext()) {
 }
 ```
 
-Nếu `hasMorePages() == true`, vẫn có thể còn live rows phía sau. Phải xử lý đúng continuation hoặc chấp nhận trả **page rỗng có nextPageToken** theo contract API.
+If `hasMorePages() == true`, live rows may still lie ahead. Handle continuation properly or allow returning an **empty page with a `nextPageToken`** per API contract.
 
-### 18.2. Khi HTTP API muốn luôn có 20 items
+### 18.2. When an HTTP API Always Wants 20 Items
 
-Một số UI không chấp nhận page rỗng dù có token. Service có thể gọi thêm `fetchNextPage` đến khi:
+Some UIs reject empty pages even with a token. The service can invoke additional `fetchNextPage` calls until:
 
-- tích lũy đủ 20 live items;
-- driver báo không còn page;
-- đạt `maxAdditionalPages`;
-- đạt deadline/cost budget.
+- 20 live items are accumulated;
+- the driver reports no more pages;
+- `maxAdditionalPages` is reached;
+- a deadline/cost budget is hit.
 
-Nhưng phải giải quyết **cursor nằm giữa page**. Nếu đã đọc một phần `currentPage` và phát raw paging state của **page kế tiếp**, những rows chưa được dùng trong page hiện tại có thể bị bỏ qua.
+However, you must solve **mid-page cursors**. If you consume only part of `currentPage` and emit raw paging state for the **next page**, remaining unconsumed rows in the current page can be skipped.
 
-Hai lựa chọn rõ ràng:
+Two clear choices:
 
-1. Trả **toàn bộ page hiện tại** (có thể khác 20), không cắt giữa page.
-2. Xây cursor ứng dụng có **buffer các hàng chưa dùng** hoặc một keyset continuation đã được thiết kế đúng, nếu contract bắt buộc trang HTTP đúng 20.
+1. Return the **entire current page** (which may differ from 20), never slicing mid-page.
+2. Build an application cursor that **buffers unconsumed rows** or uses a properly designed keyset continuation if the contract mandates exactly 20 items per HTTP page.
 
-Không tự cắt `List` và tưởng `ExecutionInfo.getPagingState()` là token cho “hàng kế tiếp chính xác” khi đã bỏ một phần hàng ở giữa page.
+Never slice a `List` and assume `ExecutionInfo.getPagingState()` points to the “exact next row” after discarding part of a page.
 
-## 19. Hiệu năng: page size và đồng thời hóa
+## 19. Performance: Page Size and Concurrency
 
-### 19.1. Page size quá nhỏ
+### 19.1. Page Size Too Small
 
-Khi page size = 1 mà có hàng chục nghìn rows, cần nhiều lượt request để đọc hết query. Điều này có thể tăng network overhead, tail latency và chi phí orchestration.
+With page size = 1 across tens of thousands of rows, reading the full query requires tens of thousands of round-trips. This increases network overhead, tail latency, and orchestration cost.
 
-### 19.2. Page size quá lớn
+### 19.2. Page Size Too Large
 
-Khi page size = 10.000, mỗi response có thể lớn, tăng memory và thời gian ánh xạ. Nó còn làm việc hủy subscription kém hiệu quả hơn vì nhiều dữ liệu đã được fetch sẵn.
+With page size = 10,000, every response can be huge, inflating memory and mapping time. It also makes subscription cancellation less effective since huge chunks are prefetched.
 
-### 19.3. Dữ liệu và topology quyết định mức tối ưu
+### 19.3. Data and Topology Dictate the Optimum
 
-Không có page size “20 là nhanh nhất” cho mọi bảng. Hãy đánh giá:
+There is no universal “page size 20 is fastest” for every table. Evaluate:
 
-- Kích thước mỗi row/column.
-- Kích thước partition và clustering order.
-- Độ chọn lọc và access path.
-- Tombstones/TTL.
-- Replication factor và consistency level.
-- Network latency giữa app và datacenter.
-- Tốc độ sink/consumer.
-- Số query sequences đồng thời.
-- Memory và request timeout budget.
+- Row/column payload size.
+- Partition size and clustering order.
+- Selectivity and access path.
+- Tombstones/TTLs.
+- Replication factor and consistency level.
+- Network latency between app and datacenter.
+- Sink/consumer throughput.
+- Concurrent query sequences.
+- Memory and request timeout budgets.
 
-### 19.4. Đừng dùng async để làm fan-out vô hạn
+### 19.4. Never Use Async for Unbounded Fan-Out
 
-Ví dụ không nên:
+Example to avoid:
 
 ```java
-// Anti-pattern: tạo hàng nghìn query in-flight không giới hạn.
+// Anti-pattern: launching thousands of unbounded in-flight queries.
 for (UUID studentId : millionsOfStudents) {
     session.executeAsync(buildQuery(studentId));
 }
 ```
 
-Async giúp thread không bị block, nhưng **Cassandra vẫn phải xử lý toàn bộ CQL**. Dùng semaphore/queue/reactive `flatMap(..., concurrency)` có giới hạn và theo dõi pending requests để tránh quá tải replica/coordinator.
+Async keeps threads unblocked, yet **Cassandra still has to execute every CQL request**. Use bounded semaphores/queues/reactive `flatMap(..., concurrency)` and monitor pending requests to avoid overloading replicas/coordinators.
 
-Ví dụ Reactor khái niệm:
+Conceptual Reactor example:
 
 ```java
 Flux.fromIterable(studentIds)
@@ -1207,51 +1207,51 @@ Flux.fromIterable(studentIds)
     ), 8);
 ```
 
-`8` là giới hạn concurrency **minh họa**, không phải giá trị khuyến nghị. Để query chỉ bắt đầu khi có demand/subscription, bọc hàm gọi async trong `Mono.defer`. Không dùng hàng triệu `CompletionStage` eager ngay khi dựng pipeline.
+`8` is an **illustrative concurrency limit**, not a universal recommendation. To ensure queries start only on demand/subscription, wrap the async call in `Mono.defer`. Never instantiate millions of eager `CompletionStage`s while building a pipeline.
 
-## 20. Trường hợp nào không cần tự quản lý fetchNextPage?
+## 20. When Do You Not Need Manual fetchNextPage Management?
 
-Nếu ứng dụng chỉ cần:
+If the application only needs to:
 
-- Tìm một entity theo primary key.
-- Đọc danh sách rất nhỏ có giới hạn query rõ.
-- Dùng reactive repository `Flux` và không cần HTTP cursor riêng.
-- Gọi một API nội bộ vốn đã có abstraction paging đáng tin cậy.
+- Look up a single entity by primary key.
+- Read a tiny list with a strict query limit.
+- Use a reactive repository `Flux` without needing custom HTTP cursors.
+- Call an internal API that already provides a trusted paging abstraction.
 
-thì không nhất thiết tự viết recursion qua `fetchNextPage`.
+then manually writing `fetchNextPage` recursion is unnecessary.
 
-Ngược lại, khi cần:
+Conversely, when you need:
 
-- Stream dài có xử lý page-by-page.
-- Điều khiển mức độ fetch và backpressure.
-- Xuất dữ liệu lớn có checkpoint.
-- Truyền continuation qua nhiều HTTP requests.
-- Đo warnings/tracing ở từng page.
+- Long streams with page-by-page processing.
+- Explicit control over fetch cadence and backpressure.
+- Large exports with checkpoints.
+- Passing continuations across multiple HTTP requests.
+- Inspecting warnings/tracing per page.
 
-Java Driver async cung cấp sự kiểm soát cụ thể hơn. **Sự kiểm soát đó đi kèm trách nhiệm** về cursor, memory, thread use và error handling.
+Java Driver async gives you finer control. **That control comes with responsibility** for cursors, memory, threading, and error handling.
 
-## 21. Integration test với Cassandra thật
+## 21. Integration Testing with Real Cassandra
 
-Một test dùng `CompletableFuture.completedFuture(mockPage)` chỉ xác nhận logic điều phối Java. Nó **không chứng minh** CQL, page size, token hay driver tiếp tục đúng trên Apache Cassandra.
+A test using `CompletableFuture.completedFuture(mockPage)` only tests Java orchestration logic. It **does not prove** CQL, page sizes, tokens, or driver continuation behave properly against Apache Cassandra.
 
-Cần test integration bằng **Testcontainers Cassandra** hoặc cluster test cô lập, sử dụng đúng Java Driver/Spring Data versions.
+Write integration tests using **Testcontainers Cassandra** or an isolated test cluster running your exact Java Driver and Spring Data versions.
 
-### 21.1. Chuẩn bị fixture nhiều trang
+### 21.1. Preparing a Multi-Page Fixture
 
-1. Tạo keyspace `learning` và bảng `enrollments_by_student`.
-2. Insert 50–100 enrollment cùng `(tenantId, studentId)`, timestamp/ID duy nhất.
-3. Insert các enrollment của student khác trong cùng tenant.
-4. Insert dữ liệu ở tenant khác.
-5. Chọn `pageSize = 5` hoặc `10` để tạo nhiều page.
-6. Chạy `executeAsync`, duyệt `currentPage`, rồi lặp `fetchNextPage`.
-7. Xác minh đủ IDs mong đợi, không duplicate/missing trong **dataset tĩnh**.
-8. Kiểm tra thứ tự `enrolled_at DESC` và timestamp trùng được phân biệt bằng `enrollment_id`.
-9. Thử HTTP paging state với cùng query/bind values.
-10. Thử đổi tenant/student/from/until; API wrapper phải từ chối token.
+1. Create keyspace `learning` and table `enrollments_by_student`.
+2. Insert 50–100 enrollments for the same `(tenantId, studentId)` with unique timestamps/IDs.
+3. Insert enrollments for another student in the same tenant.
+4. Insert data in another tenant.
+5. Set `pageSize = 5` or `10` to span multiple pages.
+6. Run `executeAsync`, iterate `currentPage`, then recurse `fetchNextPage`.
+7. Verify all expected IDs appear with zero duplicates or gaps on a **static dataset**.
+8. Verify `enrolled_at DESC` ordering and tie-breaking by `enrollment_id` on identical timestamps.
+9. Test HTTP paging state with identical query/bind values.
+10. Change tenant/student/from/until; the API wrapper must reject the token.
 
-### 21.2. Test một page với DAO
+### 21.2. Testing One Page with the DAO
 
-Ví dụ đoạn thân test:
+Example test body:
 
 ```java
 import java.time.Instant;
@@ -1268,8 +1268,8 @@ CompletionStage<EnrollmentPage> result = dao.fetchOnePage(
     null
 );
 
-// Ở test đồng bộ, có thể chờ có timeout.
-// Không áp dụng .join()/get() trong production event loop.
+// In a synchronous test, waiting with a timeout is acceptable.
+// Never use .join()/get() inside production event loops.
 EnrollmentPage first = result.toCompletableFuture()
     .get(10, java.util.concurrent.TimeUnit.SECONDS);
 
@@ -1277,94 +1277,94 @@ assertThat(first.items()).isNotEmpty();
 assertThat(first.items().size()).isLessThanOrEqualTo(5);
 ```
 
-Dùng blocking `get` trong **test thread** có timeout là một cách kiểm chứng chấp nhận được; điều đó khác việc blocking trong WebFlux/driver callback trên production. Nếu server có điều kiện trả page ít hơn size, test không nên yêu cầu `items.size() == 5` trong mọi hoàn cảnh.
+Using a blocking `get` with a timeout on a **test thread** is acceptable for verification; that differs from blocking inside a WebFlux/driver callback in production. Because the server may return fewer rows than page size, tests should not unconditionally require `items.size() == 5`.
 
-### 21.3. Test đọc tiếp đến hết bằng CompletionStage
+### 21.3. Testing Full Traversal with CompletionStage
 
-Một integration test có thể gọi helper `collectBounded` với `maxRows` lớn hơn số fixture. Sau khi hoàn tất, so sánh danh sách `enrollmentId` với tập đã seed.
+An integration test can invoke `collectBounded` with `maxRows` larger than the fixture size. Upon completion, compare the collected `enrollmentId` list against the seeded set.
 
-Nếu không muốn dùng blocking trong test, có thể dùng `StepVerifier` khi chuyển completion stage thành Reactor publisher; nhưng test vẫn phải có timeout để tránh treo.
+If you want to avoid blocking in tests, use `StepVerifier` after converting completion stages to Reactor publishers; still enforce test timeouts to prevent hangs.
 
-### 21.4. Test token của page tiếp theo
+### 21.4. Testing Next-Page Tokens
 
-Kịch bản:
+Scenario:
 
-1. Page 1 không có incoming state.
-2. Nếu `nextDriverPagingState != null`, gọi lại `fetchOnePage` với **cùng** query values và token đó.
-3. Kiểm tra page 2 chứa phần tiếp theo của dữ liệu.
-4. Lặp đến khi không còn next token.
-5. Xác minh không lặp ID và tổng count đúng với fixture tĩnh.
+1. Page 1 starts with no incoming state.
+2. While `nextDriverPagingState != null`, call `fetchOnePage` again with the **same** query values and that token.
+3. Verify page 2 contains the next slice of data.
+4. Loop until no next token remains.
+5. Verify zero duplicate IDs and total count matching the static fixture.
 
-Không được dùng token của student A cho student B; kiểm tra **API wrapper tự từ chối**, thay vì chỉ hy vọng Java Driver báo lỗi.
+Never reuse Student A's token for Student B; test that the **API wrapper explicitly rejects it**, rather than merely hoping the Java Driver errors out.
 
-### 21.5. Kiểm tra page cuối và page rỗng
+### 21.5. Testing Last Pages and Empty Pages
 
 Test:
 
-- Không có row.
-- Ít hơn một page.
-- Đúng bằng page size.
-- Nhiều hơn page size một hàng.
-- Có timestamp trùng.
-- Có TTL hết hạn/tombstones.
-- Có hàng xóa giữa hai page.
-- Có token hỏng/hết hạn.
+- Zero rows.
+- Fewer than one page.
+- Exactly page size.
+- One row more than page size.
+- Duplicate timestamps.
+- Expired TTLs/tombstones.
+- Rows deleted between pages.
+- Corrupted/expired tokens.
 
-Nếu test tombstone cảnh báo, đừng đòi warning xuất hiện với chỉ vài rows; thresholds phụ thuộc Cassandra server version và test config.
+When testing tombstone warnings, do not expect warnings with just a handful of rows; thresholds depend on Cassandra server version and test config.
 
-### 21.6. Test backpressure/cancellation
+### 21.6. Testing Backpressure and Cancellation
 
-Với Flux adapter, dùng StepVerifier hoặc subscriber test để xác nhận:
+For the Flux adapter, use `StepVerifier` or a test subscriber to verify:
 
-- Có thể lấy lần lượt nhiều rows.
-- Luồng kết thúc khi hết pages.
-- Lỗi fetch trang N phát `onError`.
-- Cancel trước khi cần trang sau không tự phát sinh vô hạn requests.
-- Mapper không chạy blocking trên I/O threads.
-- Không dùng `collectList` cho dataset lớn không giới hạn.
+- Multiple rows can be requested incrementally.
+- The stream completes when pages run out.
+- An error fetching page N emits `onError`.
+- Cancelling before needing the next page stops unbounded requests.
+- Mappers do not block I/O threads.
+- `collectList` is never used for unbounded large datasets.
 
-Một test đơn node xác minh cú pháp và logic paging, **không tái hiện đầy đủ** tail latency, replica failure hoặc consistency của cluster nhiều node. Khi mục tiêu là throughput/backpressure dưới tải, cần benchmark topology đại diện.
+Single-node tests verify syntax and paging logic, **not fully reproducing** tail latency, replica failures, or multi-node cluster consistency. When targeting throughput/backpressure under load, benchmark on a representative topology.
 
-## 22. Các lỗi thường gặp
+## 22. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Root Cause | Resolution |
 | --- | --- | --- |
-| Chỉ đọc được page đầu | Chỉ duyệt `currentPage()`, không gọi `fetchNextPage()` | Nối stage khi `hasMorePages()` |
-| Gọi fetch nhưng không thấy rows tiếp | Không xử lý object `AsyncResultSet` trả về | Duyệt `next.currentPage()` |
-| Callback chặn và throughput giảm | `join()/get()/block()` trên driver/WebFlux thread | Dùng `thenCompose`/Reactor operators |
-| RAM tăng theo số hàng | `collectList()` hoặc gom mọi page không giới hạn | Xử lý stream/page có cap và backpressure |
-| HTTP page 2 trả dữ liệu sai | Reuse state với CQL/bind/filter khác | Ràng buộc query identity/cursor |
-| Có page rỗng rồi mất hàng | Dừng khi `currentPage()` rỗng | Chỉ dừng khi hết continuation |
-| Dùng `rows.size() == pageSize` làm hasNext | Suy đoán sai | Dùng `hasMorePages()`/paging state |
-| Duyệt Flux `take(20)` rồi mất continuation | Cắt giữa current page mà chỉ giữ next-page token | Thiết kế cursor buffer hoặc trả whole page |
-| Một lần subscribe lại gửi query | `Flux.defer` tạo cold publisher | Làm rõ semantics, cache khi thực sự cần |
-| Query được gửi trước khi subscribe | Tạo `CompletionStage` eager ngoài `defer` | Bọc lời gọi trong `Mono.defer` |
-| Map callback làm nghẽn I/O | CPU/I/O blocking trong `thenApply` | Offload có executor giới hạn |
-| Page N thất bại nhưng API coi là end | Nuốt exception thành list rỗng | Propagate error, checkpoint/retry rõ |
-| Hủy subscription nhưng DB vẫn tốn tải | Request in-flight không bị rollback | Deadline, request timeout, metrics |
-| p99 chậm dù async | Partition lớn, tombstone, coordinator load | Sửa query/schema, đo Cassandra read path |
-| Paging state không chạy sau deploy | Query/driver version thay đổi | Version hóa cursor, trả expired |
-| Dữ liệu trùng/thiếu giữa nhiều pages | Mutation đồng thời, không có snapshot | Định nghĩa consistency/snapshot contract |
-| Reactive repository khác DAO | CQL/projection khác, không share token được | Mỗi query có cursor riêng |
-| Async fan-out làm cluster timeout | Quá nhiều requests in-flight | Concurrency limit/backpressure |
-| Page size rất lớn | Response nặng, memory pressure | Benchmark và chọn kích thước hợp lý |
+| Only the first page is read | Iterated `currentPage()` without calling `fetchNextPage()` | Chain stage when `hasMorePages()` |
+| Fetch called but subsequent rows missing | Did not read the returned `AsyncResultSet` object | Iterate `next.currentPage()` |
+| Callbacks block and throughput drops | `join()/get()/block()` on driver/WebFlux threads | Use `thenCompose`/Reactor operators |
+| RAM grows with row count | `collectList()` or unbounded page accumulation | Stream/page with caps and backpressure |
+| HTTP page 2 returns wrong data | Reused state with different CQL/bindings/filters | Bind cursor to query identity |
+| Empty page causes lost trailing rows | Stopped when `currentPage()` was empty | Stop only when continuation ends |
+| Using `rows.size() == pageSize` as `hasNext` | Faulty assumption | Rely on `hasMorePages()`/paging state |
+| Flux `take(20)` loses continuation | Sliced mid-page while only keeping next-page token | Build a cursor buffer or return whole page |
+| Repeated subscriptions re-run query | `Flux.defer` creates a cold publisher | Clarify semantics; cache only when truly needed |
+| Query fires before subscription | Created eager `CompletionStage` outside `defer` | Wrap call in `Mono.defer` |
+| Map callback stalls I/O | Blocking CPU/I/O inside `thenApply` | Offload to a bounded executor |
+| Page N fails yet API treats as end | Swallowed exception into empty list | Propagate error, checkpoint/retry cleanly |
+| Cancelled subscription still loads DB | In-flight requests are not rolled back | Enforce deadlines, timeouts, metrics |
+| High p99 despite async | Large partitions, tombstones, coordinator load | Fix query/schema, measure Cassandra read path |
+| Paging state breaks after deploy | Query/driver version changed | Version cursors, return expired |
+| Duplicate/missing rows across pages | Concurrent mutations, no snapshot | Define consistency/snapshot contract |
+| Reactive repository differs from DAO | Different CQL/projection; tokens incompatible | Scope cursors per query |
+| Async fan-out triggers cluster timeouts | Too many in-flight requests | Concurrency limits/backpressure |
+| Huge page size | Heavy responses, memory pressure | Benchmark and tune size |
 
-### 22.1. Trình tự debug
+### 22.1. Debugging Sequence
 
-1. Kiểm tra CQL thực tế có đầy đủ partition key không.
-2. Kiểm tra `pageSize`, `LIMIT` và liệu có nhiều rows hay không.
-3. Xác minh chương trình xử lý từng `AsyncResultSet.currentPage()`.
-4. Kiểm tra `hasMorePages()` và `fetchNextPage()` được nối đúng bằng `thenCompose`.
-5. Xác nhận không dùng `join/get/block` trên production event loop.
-6. Đối chiếu query identity và token nếu request tiếp theo dùng raw paging state.
-7. Kiểm tra warnings, timeouts, driver request metrics và p95/p99 latency.
-8. Xác định có TTL/tombstones, hot partition hoặc concurrent writes không.
-9. Tái hiện trên Cassandra test với dữ liệu nhiều page.
-10. Chỉ sau đó điều chỉnh page size/concurrency/implementation.
+1. Verify the actual CQL supplies the full partition key.
+2. Check `pageSize`, `LIMIT`, and whether many rows exist.
+3. Confirm the program processes each `AsyncResultSet.currentPage()`.
+4. Confirm `hasMorePages()` and `fetchNextPage()` are chained properly via `thenCompose`.
+5. Verify no `join/get/block` exists on production event loops.
+6. Compare query identity and tokens if follow-up requests use raw paging state.
+7. Inspect warnings, timeouts, driver request metrics, and p95/p99 latency.
+8. Check for TTLs/tombstones, hot partitions, or concurrent writes.
+9. Reproduce against test Cassandra with multi-page data.
+10. Only then tune page size, concurrency, or implementation.
 
-## 23. Bài tập thực hành
+## 23. Hands-On Exercises
 
-Bảng:
+Table:
 
 ```sql
 CREATE TABLE learning.messages_by_conversation (
@@ -1378,86 +1378,86 @@ CREATE TABLE learning.messages_by_conversation (
 ) WITH CLUSTERING ORDER BY (sent_at DESC, message_id ASC);
 ```
 
-Yêu cầu:
+Requirement:
 
 ```text
 GET /tenants/{tenantId}/conversations/{conversationId}/messages?pageSize=25&cursor=...
 ```
 
-Hãy trả lời:
+Answer the following:
 
-1. Partition key của bảng là gì? Vì sao phải bind cả tenant và conversation?
-2. `pageSize=25` khác `LIMIT 25` như thế nào?
-3. `executeAsync(statement)` trả về loại dữ liệu Java gì?
-4. `AsyncResultSet.currentPage()` có tự fetch tất cả page còn lại không?
-5. Dùng method nào để kiểm tra còn trang?
-6. Dùng method nào để fetch trang tiếp theo mà không block?
-7. Tại sao dùng `thenCompose` khi callback trả một `CompletionStage` mới?
-8. Một callback gọi `fetchNextPage().toCompletableFuture().join()` có nguy cơ gì?
-9. Khi fetch page 2 thành công, phải đọc rows từ object nào?
-10. Nếu page hiện tại không có live rows nhưng `hasMorePages() == true`, có được kết thúc không?
-11. Vì sao `items.size() == 25` không xác nhận chắc còn page tiếp?
-12. Khi client chuyển từ conversation A sang B, token của A có được dùng tiếp không?
-13. Vì sao paging state phải đi kèm query version, tenant và filter trong HTTP cursor?
-14. Ký HMAC khác mã hóa token thế nào?
-15. Trong một Flux từ driver, vì sao cần `Flux.defer` để query không chạy trước lúc subscribe?
-16. `Flux.fromIterable(currentPage())` có tự làm Cassandra đọc đúng một row mỗi request không?
-17. Vì sao `collectList()` nguy hiểm khi lịch sử tin nhắn có hàng triệu rows?
-18. Nếu consumer chậm, khi nào nên gọi `fetchNextPage`?
-19. `cancel()` có chắc hủy toàn bộ CQL đang thực thi trên server không?
-20. Nếu page 3 timeout sau khi page 1–2 được gửi tới Kafka, cần chính sách retry như thế nào?
-21. Nếu có tin nhắn mới chen vào đầu danh sách, paging state có tạo snapshot không?
-22. Vì sao `LOCAL_QUORUM` không tạo transaction snapshot nhiều page?
-23. Khi TTL của tin nhắn hết hạn, page size nhỏ có tự tránh tombstone-heavy reads không?
-24. Nếu HTTP response muốn luôn đúng 25 messages nhưng Cassandra page trả 30, vì sao cắt còn 25 rồi giữ next paging state có thể bỏ sót 5 rows?
-25. Khi nào `ReactiveCassandraRepository` đủ phù hợp mà không cần tự quản lý driver state?
-26. Những metric nào cho thấy paging đang gây quá tải?
-27. Integration test cần seed bao nhiêu loại partition và những trường hợp cursor nào?
-28. Thử nghiệm nào giúp chứng minh cancellation không gây fetch vô hạn?
-29. Vì sao concurrency limit quan trọng dù mọi truy vấn đều dùng `executeAsync`?
-30. Khi nào nên ưu tiên một export job có checkpoint thay vì HTTP trả quá nhiều pages?
+1. What is the table's partition key? Why must both tenant and conversation be bound?
+2. How does `pageSize=25` differ from `LIMIT 25`?
+3. What Java type does `executeAsync(statement)` return?
+4. Does `AsyncResultSet.currentPage()` automatically fetch all remaining pages?
+5. Which method checks whether more pages remain?
+6. Which method fetches the next page without blocking?
+7. Why use `thenCompose` when a callback returns a new `CompletionStage`?
+8. What risk arises if a callback calls `fetchNextPage().toCompletableFuture().join()`?
+9. When page 2 finishes fetching, which object's rows must you iterate?
+10. If the current page has no live rows yet `hasMorePages() == true`, may you terminate?
+11. Why does `items.size() == 25` not prove with certainty that another page exists?
+12. When a client switches from conversation A to B, can A's token be reused?
+13. Why must paging state accompany query version, tenant, and filters in an HTTP cursor?
+14. How does HMAC signing differ from encrypting a token?
+15. In a driver-backed `Flux`, why is `Flux.defer` needed so the query does not start before subscription?
+16. Does `Flux.fromIterable(currentPage())` make Cassandra read strictly one row per request?
+17. Why is `collectList()` dangerous when message history has millions of rows?
+18. If the consumer is slow, when should `fetchNextPage` be invoked?
+19. Does `cancel()` guarantee cancelling all executing CQL on the server?
+20. If page 3 times out after pages 1–2 were published to Kafka, what retry policy is required?
+21. If a new message arrives at the top of the list, does paging state preserve a snapshot?
+22. Why does `LOCAL_QUORUM` not create a multi-page transactional snapshot?
+23. When message TTLs expire, does a small page size automatically avoid tombstone-heavy reads?
+24. If an HTTP response always wants 25 messages while a Cassandra page returns 30, why can truncating to 25 and keeping the next paging state drop 5 rows?
+25. When is `ReactiveCassandraRepository` sufficient without manually managing driver state?
+26. Which metrics indicate paging is causing overload?
+27. How many partition shapes and cursor edge cases should integration tests seed?
+28. What test proves cancellation does not trigger unbounded fetches?
+29. Why are concurrency limits vital even when every query uses `executeAsync`?
+30. When should you prefer a checkpointed export job over returning too many pages via HTTP?
 
-**Hướng giải:** Query luôn theo `(tenant_id, conversation_id)`. Với Java Driver 4.x, `executeAsync` trả `CompletionStage<AsyncResultSet>`; duyệt `currentPage` rồi kiểm tra `hasMorePages` và nối `fetchNextPage`. Không dùng blocking `join` trong callback/event loop. HTTP cursor cần gắn với query, bind values, tenant, filter và version. Reactor `Flux` hỗ trợ non-blocking nhưng không tự tạo snapshot/exactly-once, và không thay partition-key design.
+**Solution Guidance:** Always query by `(tenant_id, conversation_id)`. In Java Driver 4.x, `executeAsync` returns `CompletionStage<AsyncResultSet>`; iterate `currentPage`, check `hasMorePages`, and chain `fetchNextPage`. Never block with `join` on callbacks/event loops. HTTP cursors must bind to query, bind values, tenant, filters, and version. Reactor `Flux` enables non-blocking streams but does not automatically provide snapshots, exactly-once delivery, or replace partition-key design.
 
-## 24. Checklist code review và production
+## 24. Code Review and Production Checklist
 
-- [ ] Đã kiểm tra CQL phù hợp partition key/clustering.
-- [ ] Đã phân biệt page size, LIMIT và paging state.
-- [ ] `executeAsync` được sử dụng không kèm blocking `get/join` trong production event loop.
-- [ ] Chỉ đọc `currentPage` khi muốn đúng một page.
-- [ ] Có `hasMorePages` trước khi gọi `fetchNextPage`.
-- [ ] Trang mới được xử lý từ **AsyncResultSet mới**.
-- [ ] `thenCompose` được dùng cho các thao tác phát sinh stages bất đồng bộ.
-- [ ] Không gọi nhiều fetch song song không có lý do trên cùng continuation.
-- [ ] Không dừng vì page rỗng nếu vẫn còn state.
-- [ ] Không suy ra hasNext chỉ từ row count.
-- [ ] Không cắt giữa page rồi phát next-page state làm mất hàng.
-- [ ] API cursor được xác thực, gắn query identity/tenant/user/filter.
-- [ ] Cursor có hạn dùng, query version và giới hạn kích thước.
-- [ ] Không log raw paging state hoặc PII.
-- [ ] Không dùng raw cursor khác query/DAO/repository.
-- [ ] Callback không làm I/O blocking/CPU-heavy trên driver threads.
-- [ ] Reactor stream có backpressure, concurrency cap và cancellation policy.
-- [ ] Không `collectList` một query không giới hạn.
-- [ ] Có row/page/deadline budgets theo business.
-- [ ] Error trang N được truyền đúng, không coi là end-of-stream.
-- [ ] Retry side effects có checkpoint/idempotency.
-- [ ] Đã xác định semantics khi dữ liệu thay đổi giữa pages.
-- [ ] Consistency level được chọn phù hợp RF/DC, không giả định snapshot.
-- [ ] Đã kiểm tra tombstone warnings/hot partition.
-- [ ] Có metrics page latency, in-flight, heap và p95/p99.
-- [ ] Có integration test Cassandra thật cho nhiều pages và token.
-- [ ] Có test cancellation/backpressure và driver version compatibility.
+- [ ] Verified CQL matches partition key/clustering columns.
+- [ ] Distinguished page size, LIMIT, and paging state.
+- [ ] `executeAsync` used without blocking `get/join` on production event loops.
+- [ ] Only `currentPage` read when a single page is desired.
+- [ ] `hasMorePages` checked before calling `fetchNextPage`.
+- [ ] Subsequent pages read from the **new `AsyncResultSet`**.
+- [ ] `thenCompose` used for callbacks returning asynchronous stages.
+- [ ] No unjustified parallel fetches on the same continuation.
+- [ ] Does not stop on empty pages while continuation remains.
+- [ ] Does not infer `hasNext` solely from row counts.
+- [ ] Does not slice mid-page and emit next-page state that drops rows.
+- [ ] API cursor authenticated and bound to query identity/tenant/user/filters.
+- [ ] Cursor has expiration, query version, and size bounds.
+- [ ] Raw paging state and PII never logged.
+- [ ] Raw cursors never shared across different queries/DAOs/repositories.
+- [ ] Callbacks perform no blocking I/O or heavy CPU on driver threads.
+- [ ] Reactor streams enforce backpressure, concurrency caps, and cancellation policies.
+- [ ] Never calls `collectList` on unbounded queries.
+- [ ] Business budgets enforced for rows, pages, and deadlines.
+- [ ] Page-N errors propagated properly, never treated as end-of-stream.
+- [ ] Downstream side-effect retries use checkpoints/idempotency.
+- [ ] Semantics defined for data mutating between pages.
+- [ ] Consistency level matches RF/DC, with no snapshot assumptions.
+- [ ] Tombstone warnings/hot partitions inspected.
+- [ ] Metrics recorded for page latency, in-flight counts, heap, and p95/p99.
+- [ ] Real Cassandra integration tests cover multi-page reads and tokens.
+- [ ] Cancellation/backpressure and driver version compatibility tested.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**Đọc trang bất đồng bộ trong Cassandra là một chuỗi thao tác tường minh**: `executeAsync` → xử lý `currentPage` → kiểm tra `hasMorePages` → `fetchNextPage` → xử lý `AsyncResultSet` mới. Cần dùng `CompletionStage.thenCompose` hoặc các operator Reactor để nối các bước mà **không block thread**.
+**Asynchronous paging in Cassandra is an explicit sequence of steps**: `executeAsync` → process `currentPage` → check `hasMorePages` → `fetchNextPage` → process the new `AsyncResultSet`. Use `CompletionStage.thenCompose` or Reactor operators to chain steps **without blocking threads**.
 
-**Có hai cách continuation khác nhau:** `fetchNextPage` giữ dòng đọc trong cùng tác vụ, còn `PagingState` có thể cho phép API khôi phục query ở request HTTP tiếp theo. Trong cả hai trường hợp, cursor vẫn gắn với **cùng CQL, cùng bind values, cùng filter và cùng quyền truy cập**. Page size không phải LIMIT; page rỗng không nhất thiết có nghĩa là hết kết quả.
+**Two distinct continuation patterns exist:** `fetchNextPage` keeps reading within a single task, while `PagingState` allows APIs to resume a query on the next HTTP request. In both cases, cursors remain bound to the **same CQL, bind values, filters, and access permissions**. Page size is not LIMIT; an empty page does not necessarily mean results are exhausted.
 
-**Non-blocking không đồng nghĩa miễn phí.** Cassandra vẫn phải làm công việc đọc, hòa giải replica và đi qua tombstones nếu có. Luồng xử lý cần giới hạn concurrency, memory, pages, deadlines, biết xử lý cancellation/failure và đo hiệu năng thật. Spring Data Cassandra giúp mapping/repository, nhưng **thiết kế bảng theo truy vấn, partition key, consistency và paging contract** vẫn quyết định tính đúng đắn và khả năng mở rộng.
+**Non-blocking does not mean free.** Cassandra still performs reads, replica reconciliation, and tombstone scans if present. Processing pipelines need concurrency, memory, page, and deadline limits, proper cancellation/failure handling, and real performance measurement. Spring Data Cassandra aids mapping and repositories, yet **query-driven table design, partition keys, consistency, and paging contracts** continue to determine correctness and scalability.
 
-### Tài liệu tham khảo
+### References
 
 - [Apache Cassandra Java Driver 4 — Paging](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/paging/)
 - [Apache Cassandra Java Driver 4 — Asynchronous Programming](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/async/)

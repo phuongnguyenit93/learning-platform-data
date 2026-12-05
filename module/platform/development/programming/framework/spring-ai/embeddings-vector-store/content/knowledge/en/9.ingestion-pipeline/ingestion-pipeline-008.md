@@ -1,36 +1,36 @@
-# Thiết kế luồng nhập liệu độc lập với đường xử lý truy vấn
+# Designing the Ingestion Flow Independent of the Query Path
 
-Trong hệ thống tìm kiếm ngữ nghĩa, **ingestion pipeline** và **query pipeline** có mục tiêu, nhịp xử lý và yêu cầu tài nguyên khác nhau. Ingestion tiếp nhận tài liệu, trích xuất nội dung, chuẩn hóa, chia chunk, tạo embedding và cập nhật vector store. Query pipeline tiếp nhận câu hỏi, tạo embedding cho truy vấn, tìm các chunk liên quan và trả kết quả trong thời gian ngắn.
+In a semantic search system, the **ingestion pipeline** and **query pipeline** have different goals, processing cadences, and resource requirements. Ingestion receives documents, extracts content, normalizes text, splits into chunks, generates embeddings, and updates the vector store. The query pipeline receives user questions, generates query embeddings, finds relevant chunks, and returns results within a short latency window.
 
-Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, nên thiết kế hai luồng thành các thành phần độc lập, kết nối với nhau qua hợp đồng dữ liệu và vector store. Cách tổ chức này giúp ingestion xử lý công việc nặng và có thể chạy lại khi lỗi; query pipeline giữ được độ trễ ổn định và không phải chờ trích xuất tài liệu hoặc tạo lại embedding cho dữ liệu nguồn.
+For the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, these two flows should be designed as independent components connected via data contracts and the vector store. This organization lets ingestion handle heavy workloads and re-run on failures, while keeping query pipeline latency steady without waiting on document extraction or re-embedding source data.
 
-## 1. Hai luồng giải quyết hai bài toán khác nhau
+## 1. Two Flows Solving Two Different Problems
 
-Ingestion thường được kích hoạt khi tài liệu mới xuất hiện, nội dung thay đổi, quyền truy cập được cập nhật hoặc cần tái lập chỉ mục. Một tài liệu có thể cần nhiều bước CPU, I/O, gọi embedding provider và ghi database. Công việc có thể kéo dài từ vài giây đến vài phút và có thể xử lý bất đồng bộ.
+Ingestion is typically triggered when new documents arrive, content changes, access permissions are updated, or re-indexing is required. A single document may require multiple CPU, I/O, embedding provider, and database write steps. The work can take anywhere from a few seconds to several minutes and can run asynchronously.
 
-Query pipeline được kích hoạt khi người dùng tìm kiếm. Nó thường cần xác thực người dùng, áp dụng filter, tạo embedding cho câu hỏi, truy vấn vector store và kiểm tra quyền của nguồn. Đường xử lý này nhạy cảm với latency và cần phục vụ ổn định ngay cả khi ingestion đang chạy một đợt tải lớn.
+The query pipeline is triggered when users search. It typically authenticates the user, applies filters, generates a query embedding, queries the vector store, and verifies source permissions. This path is latency-sensitive and must serve steadily even when ingestion is running a heavy load.
 
-| Khía cạnh | Ingestion pipeline | Query pipeline |
+| Aspect | Ingestion Pipeline | Query Pipeline |
 |---|---|---|
-| Trigger | Tài liệu mới, cập nhật, xóa, đổi quyền, reindex. | Người dùng gửi câu hỏi hoặc truy vấn. |
-| Công việc chính | Trích xuất, chuẩn hóa, chunking, embedding, upsert/delete index. | Embed query, similarity search, filter, kiểm tra nguồn và trả kết quả. |
-| Tần suất | Theo sự kiện, batch hoặc lịch chạy. | Theo lưu lượng tương tác của người dùng. |
-| Đặc tính tải | Có thể tăng đột biến khi import/rebuild nhiều tài liệu. | Thường cần latency thấp và ổn định. |
-| Tài nguyên | CPU, bộ nhớ, I/O tệp, embedding throughput và ghi database. | CPU/GPU embedding query, kết nối database và độ trễ tìm kiếm. |
-| Xử lý lỗi | Retry, checkpoint, dead-letter, resume và reconciliation. | Timeout, fallback, giới hạn thời gian và phản hồi lỗi phù hợp. |
-| Kết quả | Search projection gồm chunk, embedding và metadata. | Danh sách chunk/tài liệu liên quan cùng thông tin nguồn. |
-| Nhịp triển khai | Có thể chạy worker riêng và scale theo queue. | Có thể chạy API/service riêng và scale theo request. |
+| Trigger | New documents, updates, deletions, permission changes, reindexing. | User submits a question or query. |
+| Core work | Extraction, normalization, chunking, embedding, index upsert/delete. | Embed query, similarity search, filtering, source verification, and response. |
+| Cadence | Event-driven, batched, or scheduled. | Driven by user interaction traffic. |
+| Load profile | Can spike heavily during bulk imports/rebuilds. | Typically requires low, predictable latency. |
+| Resources | CPU, memory, file I/O, embedding throughput, and DB writes. | Query embedding CPU/GPU, DB connections, and search latency. |
+| Error handling | Retries, checkpoints, dead-lettering, resumption, and reconciliation. | Timeouts, fallbacks, time budgets, and graceful error responses. |
+| Output | Search projection consisting of chunks, embeddings, and metadata. | List of relevant chunks/documents with source info. |
+| Deployment rhythm | Can run dedicated workers and scale by queue depth. | Can run dedicated APIs/services and scale by request rate. |
 
-Tách hai luồng không có nghĩa chúng không chia sẻ dữ liệu. Chúng dùng chung hợp đồng metadata, model embedding tương thích và vector store. Sự độc lập nằm ở trách nhiệm, vòng đời xử lý, khả năng scale và cách chịu lỗi.
+Separating the two flows does not mean they share no data. They share metadata contracts, compatible embedding models, and the vector store. Independence lies in responsibilities, processing lifecycles, scaling capabilities, and fault tolerance.
 
-## 2. Kiến trúc tổng thể
+## 2. Overall Architecture
 
-Một kiến trúc tham khảo gồm hệ thống sở hữu tài liệu, hàng đợi sự kiện, các ingestion worker và query service. Vector store là nơi hai luồng gặp nhau: ingestion ghi search projection, query đọc projection đó.
+A reference architecture comprises the document-owning system, an event queue, ingestion workers, and a query service. The vector store is where the two flows meet: ingestion writes the search projection, and query reads that projection.
 
 ```mermaid
 flowchart LR
-    subgraph SOURCE["Nguồn nghiệp vụ"]
-        A["API quản lý tài liệu"] --> B["CSDL nguồn chuẩn"]
+    subgraph SOURCE["Business Source"]
+        A["Document management API"] --> B["Canonical source DB"]
         B --> C["Transactional outbox"]
     end
 
@@ -55,59 +55,59 @@ flowchart LR
     VS --> T
 ```
 
-Trong sơ đồ, worker và query service có thể là hai deployment độc lập. Chúng có thể dùng chung một `EmbeddingModel` implementation hoặc cùng một model/version được triển khai ở hai process. Nếu embedding chạy qua API từ xa, hai luồng có thể dùng chung provider nhưng vẫn cần quota và concurrency budget riêng. Nếu embedding chạy cục bộ, mỗi deployment cần tính tài nguyên model và runtime tương ứng.
+In the diagram, workers and the query service can be two independent deployments. They may share the same `EmbeddingModel` implementation or run the same model/version across two processes. If embeddings run via a remote API, both flows can share a provider while maintaining separate quota and concurrency budgets. If embeddings run locally, each deployment must provision its corresponding model and runtime resources.
 
-## 3. Trách nhiệm của ingestion pipeline
+## 3. Responsibilities of the Ingestion Pipeline
 
-Ingestion worker chịu trách nhiệm biến dữ liệu nguồn thành search projection có thể truy xuất. Một luồng xử lý điển hình gồm:
+Ingestion workers are responsible for turning source data into a retrievable search projection. A typical flow includes:
 
-1. Nhận event chứa `sourceId`, revision và loại thay đổi.
-2. Đọc snapshot nguồn chuẩn hoặc artifact tài liệu theo revision cần xử lý.
-3. Kiểm tra trạng thái, phạm vi tenant và chính sách cho phép lập chỉ mục.
-4. Trích xuất nội dung từ PDF, HTML, Office, Markdown hoặc định dạng được hỗ trợ.
-5. Chuẩn hóa văn bản, loại bỏ nội dung lặp và sửa lỗi trích xuất có thể xác định.
-6. Chia nội dung thành chunk theo cấu trúc và token budget.
-7. Tạo `Document` với ID ổn định và metadata nguồn.
-8. Gọi `VectorStore.add` để tạo embedding và ghi các chunk, hoặc dùng luồng embedding riêng nếu cần kiểm soát sâu hơn.
-9. Xác nhận revision đã được lập chỉ mục, ghi trạng thái job và phát metric.
+1. Receive an event containing `sourceId`, revision, and change type.
+2. Read the canonical source snapshot or document artifact for the target revision.
+3. Check status, tenant scope, and indexing eligibility policy.
+4. Extract content from PDF, HTML, Office, Markdown, or other supported formats.
+5. Normalize text, strip boilerplate, and fix deterministic extraction errors.
+6. Split content into chunks according to structure and token budgets.
+7. Build `Document` instances with stable IDs and source metadata.
+8. Call `VectorStore.add` to generate embeddings and write chunks, or use a dedicated embedding flow if finer control is needed.
+9. Confirm the revision is indexed, record job state, and emit metrics.
 
-Ingestion không cần phục vụ request tìm kiếm của người dùng. Worker có thể xử lý chậm hơn, retry và tiếp tục từ checkpoint. Tuy nhiên, nó phải bảo đảm không ghi đè revision mới bằng event cũ và không để chunk cũ tồn tại vô thời hạn.
+Ingestion does not need to serve user search requests. Workers can process more slowly, retry, and resume from checkpoints. However, they must ensure stale events never overwrite newer revisions and old chunks do not linger indefinitely.
 
-### 3.1. Mô hình trạng thái ingestion
+### 3.1. Ingestion State Model
 
-Nên theo dõi trạng thái lập chỉ mục riêng với trạng thái nghiệp vụ của tài liệu. Ví dụ:
+Track indexing state separately from the document's business state. For example:
 
-| Trạng thái indexing | Ý nghĩa |
+| Indexing State | Meaning |
 |---|---|
-| `PENDING` | Đã nhận yêu cầu lập chỉ mục, đang chờ worker. |
-| `PROCESSING` | Worker đang trích xuất, chia chunk hoặc tạo embedding. |
-| `INDEXED` | Revision tương ứng đã được ghi thành công vào vector store. |
-| `FAILED_RETRYABLE` | Lỗi tạm thời, có thể retry. |
-| `FAILED_FINAL` | Lỗi dữ liệu hoặc cấu hình cần can thiệp. |
-| `DELETE_PENDING` | Nguồn đã bị xóa/thu hồi và projection đang được dọn. |
-| `DELETED` | Các chunk thuộc projection mục tiêu đã được xóa hoặc vô hiệu hóa. |
+| `PENDING` | Indexing request received, waiting for a worker. |
+| `PROCESSING` | Worker is extracting, chunking, or generating embeddings. |
+| `INDEXED` | Corresponding revision was successfully written to the vector store. |
+| `FAILED_RETRYABLE` | Transient error; eligible for retry. |
+| `FAILED_FINAL` | Data or configuration error requiring intervention. |
+| `DELETE_PENDING` | Source was deleted/revoked and projection cleanup is underway. |
+| `DELETED` | Chunks belonging to the target projection have been removed or invalidated. |
 
-Trạng thái indexing không thay thế `PUBLISHED`, `ARCHIVED` hoặc trạng thái nghiệp vụ khác. Một tài liệu có thể đang `PUBLISHED` nhưng indexing vẫn `PROCESSING`; query pipeline cần biết cách xử lý khoảng thời gian này theo yêu cầu sản phẩm.
+Indexing state does not replace `PUBLISHED`, `ARCHIVED`, or other business states. A document can be `PUBLISHED` while indexing is still `PROCESSING`; the query pipeline must know how to handle this window per product requirements.
 
-## 4. Trách nhiệm của query pipeline
+## 4. Responsibilities of the Query Pipeline
 
-Query service cần làm đủ ít bước để phản hồi nhanh và kiểm soát quyền:
+The query service should perform just enough steps to respond rapidly while enforcing authorization:
 
-1. Xác thực người dùng và lấy tenant/role từ danh tính đáng tin cậy.
-2. Chuẩn hóa câu hỏi theo quy tắc tương thích với ingestion.
-3. Tạo embedding truy vấn bằng model và phiên bản tương thích với vector đã lưu.
-4. Tạo `SearchRequest` với Top K và filter được server xác định.
-5. Gọi `VectorStore.similaritySearch` để lấy chunk ứng viên.
-6. Đọc lại nguồn chuẩn hoặc xác minh trạng thái/quyền hiện tại trước khi sử dụng kết quả.
-7. Giữ score, thứ tự và metadata cần thiết; sau đó trả chunk, nhóm theo tài liệu hoặc đưa vào bước reranking/RAG.
+1. Authenticate the user and obtain tenant/roles from a trusted identity.
+2. Normalize the query using rules compatible with ingestion.
+3. Generate the query embedding using a model and version compatible with stored vectors.
+4. Construct a `SearchRequest` with Top K and server-determined filters.
+5. Call `VectorStore.similaritySearch` to retrieve candidate chunks.
+6. Re-read the canonical source or verify current status/permissions before using results.
+7. Preserve scores, ordering, and required metadata; then return chunks, group by document, or pass into reranking/RAG.
 
-Query pipeline không nên trích xuất lại file nguồn, chạy chunker hoặc embed toàn bộ tài liệu trong lúc người dùng đang chờ. Những bước này thuộc ingestion và phải hoàn thành trước khi nội dung sẵn sàng cho tìm kiếm.
+The query pipeline should never re-extract source files, run chunkers, or embed whole documents while the user waits. Those steps belong to ingestion and must finish before content becomes searchable.
 
-## 5. Kết nối hai luồng qua event và search projection
+## 5. Connecting the Two Flows via Events and Search Projections
 
-Không nên để API cập nhật tài liệu phải chờ toàn bộ quá trình embedding hoàn tất. API nghiệp vụ có thể commit thay đổi và ghi event outbox trong cùng transaction. Dispatcher chuyển event sang queue; worker nhận event và xử lý bất đồng bộ.
+Do not force a document update API to wait for the entire embedding process to finish. The business API can commit changes and write an outbox event in the same transaction. A dispatcher forwards events to a queue; workers consume events and process asynchronously.
 
-Event nên mang định danh và thông tin cần để xác định phiên bản, ví dụ:
+Events should carry identifiers and version info, for example:
 
 ```json
 {
@@ -120,33 +120,33 @@ Event nên mang định danh và thông tin cần để xác định phiên bả
 }
 ```
 
-Không nhất thiết đưa toàn bộ nội dung tài liệu vào message. Thường nên gửi `sourceId` và revision rồi để worker đọc nguồn chuẩn hoặc artifact đã lưu. Cách này giữ message nhỏ và tránh tạo thêm một bản nội dung không rõ vòng đời. Nếu nguồn có thể thay đổi trước khi worker đọc, worker phải đọc đúng revision được yêu cầu hoặc kiểm tra revision hiện tại và bỏ qua event đã lỗi thời.
+It is unnecessary to put full document content into the message. Typically, send `sourceId` and revision and let workers read the canonical source or stored artifact. This keeps messages small and avoids creating another content copy with an unclear lifecycle. If the source can change before the worker reads it, the worker must read the exact requested revision or check the current revision and skip stale events.
 
-Transactional outbox giúp thay đổi nguồn và event được commit cùng transaction. Queue thường giao event ít nhất một lần, do đó worker cần idempotent. Event đến trễ hoặc retry không được phép làm projection quay về revision cũ.
+A transactional outbox ensures source changes and events commit in the same transaction. Queues usually deliver events at least once, so workers must be idempotent. Late arrivals or retries must never revert the projection back to an older revision.
 
-## 6. Thiết kế metadata chung cho ingestion và query
+## 6. Designing Shared Metadata for Ingestion and Query
 
-Hai luồng cần thống nhất schema metadata. Ingestion tạo metadata; query sử dụng các field đó để lọc, truy vết và kiểm tra tính mới.
+Both flows must agree on a metadata schema. Ingestion populates metadata; query uses those fields for filtering, traceability, and freshness checks.
 
-Một schema tham khảo:
+A reference schema:
 
-| Field | Ingestion ghi | Query sử dụng |
+| Field | Written by Ingestion | Used by Query |
 |---|---|---|
-| `sourceId` | Định danh tài liệu nguồn. | Đọc lại bản ghi chuẩn và nhóm chunk theo tài liệu. |
-| `sourceRevision` | Revision nguồn tại lúc lập chỉ mục. | Phát hiện kết quả thuộc revision cũ. |
-| `tenantId` | Tenant được xác định từ nguồn chuẩn. | Filter theo tenant từ danh tính đã xác thực. |
-| `visibility` / `accessScope` | Phạm vi truy cập được phép lập chỉ mục. | Giảm phạm vi ứng viên và kiểm tra quyền. |
-| `chunkId` | ID ổn định cho từng chunk. | Deduplicate, trace và quản lý xóa. |
-| `chunkIndex` | Vị trí chunk trong revision. | Sắp xếp lại hoặc hiển thị vị trí nguồn. |
-| `headingPath` / `page` | Cấu trúc và vị trí trong tài liệu. | Hiển thị nguồn và chọn context. |
-| `embeddingModelVersion` | Model/version dùng để tạo vector. | Bảo đảm query vector dùng model tương thích. |
-| `chunkerVersion` | Quy tắc chunking. | Phân biệt các projection được tạo bằng chiến lược khác nhau. |
+| `sourceId` | Source document identifier. | Re-read canonical record and group chunks by document. |
+| `sourceRevision` | Source revision at indexing time. | Detect results belonging to stale revisions. |
+| `tenantId` | Tenant resolved from canonical source. | Filter by tenant from authenticated identity. |
+| `visibility` / `accessScope` | Access scope allowed for indexing. | Narrow candidates and enforce permissions. |
+| `chunkId` | Stable ID per chunk. | Deduplicate, trace, and manage deletions. |
+| `chunkIndex` | Chunk position within the revision. | Reorder or display source location. |
+| `headingPath` / `page` | Document structure and location. | Display source citations and select context. |
+| `embeddingModelVersion` | Model/version used to generate vectors. | Ensure query vectors use a compatible model. |
+| `chunkerVersion` | Chunking ruleset. | Distinguish projections produced by different strategies. |
 
-Metadata filter không thay thế authorization. Query service phải lấy tenant và quyền từ server-side identity, không tin giá trị client gửi trong filter. Trước khi trả nội dung hoặc đưa chunk vào LLM, cần xác minh nguồn chuẩn theo trạng thái hiện tại.
+Metadata filters do not replace authorization. The query service must obtain tenant and permissions from server-side identity, never trusting filter values submitted by clients. Before returning content or sending chunks to an LLM, verify current status on the canonical source.
 
-## 7. Ví dụ Spring AI: ingestion worker ghi vector
+## 7. Spring AI Example: Ingestion Worker Writing Vectors
 
-Ví dụ dưới đây mô tả một service được gọi bởi queue consumer hoặc worker scheduler. `DocumentChunker` và `SourceDocumentRepository` là abstraction nghiệp vụ của ứng dụng.
+The example below illustrates a service invoked by a queue consumer or worker scheduler. `DocumentChunker` and `SourceDocumentRepository` are application business abstractions.
 
 ```java
 import java.util.List;
@@ -207,11 +207,11 @@ public class DocumentIndexingWorker {
 }
 ```
 
-Đây là ví dụ khái quát. Trong production, cần xử lý trường hợp tài liệu không còn tồn tại, revision đã cũ, chunk list rỗng, xóa projection cũ và retry khi `vectorStore.add` lỗi. Nếu thay thế theo revision, nên ghi revision mới thành công rồi chuyển active revision hoặc dọn revision cũ theo quy trình có thể phục hồi. Không xem thao tác thêm nhiều document là một transaction nguyên tử nếu backend chưa bảo đảm điều đó.
+This is a high-level example. In production, handle missing documents, outdated revisions, empty chunk lists, deleting old projections, and retries when `vectorStore.add` fails. When replacing by revision, write the new revision first, then switch the active revision or clean up the old revision via a recoverable workflow. Do not treat adding multiple documents as an atomic transaction unless the backend explicitly guarantees it.
 
-## 8. Ví dụ Spring AI: query service chỉ truy xuất
+## 8. Spring AI Example: Read-Only Query Service
 
-Query service sử dụng cùng abstraction `VectorStore`, nhưng thực hiện luồng ngắn phục vụ request:
+The query service uses the same `VectorStore` abstraction, yet executes a short request-serving flow:
 
 ```java
 import java.util.List;
@@ -251,133 +251,133 @@ public class DocumentQueryService {
 }
 ```
 
-`UserContext`, `QueryFilterFactory` và `DocumentAccessPolicy` là thành phần minh họa. `QueryFilterFactory` tạo filter từ tenant và access scope đã xác thực, đồng thời serialize/escape giá trị theo cú pháp mà vector store hỗ trợ. `DocumentAccessPolicy` kiểm tra quyền hiện tại trên nguồn chuẩn sau khi truy xuất. Nếu có nhiều tenant, không được truy vấn không giới hạn rồi chỉ dựa vào bước lọc trong bộ nhớ.
+`UserContext`, `QueryFilterFactory`, and `DocumentAccessPolicy` are illustrative components. `QueryFilterFactory` builds filters from authenticated tenant and access scope while serializing/escaping values according to the syntax supported by the vector store. `DocumentAccessPolicy` checks current permissions against the canonical source after retrieval. In multi-tenant systems, never run an unrestricted query and rely solely on in-memory post-filtering.
 
-Hai service có thể dùng cùng `VectorStore` abstraction nhưng chạy ở process hoặc deployment khác nhau. Việc dùng chung interface không bắt buộc dùng chung thread pool, queue, autoscaling rule hoặc ngân sách tài nguyên.
+The two services can share the same `VectorStore` abstraction while running in separate processes or deployments. Sharing an interface does not require sharing thread pools, queues, autoscaling rules, or resource budgets.
 
-## 9. Độc lập triển khai và mở rộng tài nguyên
+## 9. Independent Deployment and Resource Scaling
 
-Ingestion và query có profile tải khác nhau, vì vậy nên có khả năng scale riêng.
+Ingestion and query have distinct load profiles, so they should scale independently.
 
-### 9.1. Scale ingestion theo queue
+### 9.1. Scaling Ingestion by Queue Depth
 
-Khi có đợt import lớn, queue depth và thời gian chờ indexing tăng. Có thể tăng số ingestion worker hoặc concurrency trong giới hạn embedding provider, CPU/GPU và database. Khi queue giảm, scale worker xuống để tiết kiệm tài nguyên.
+During large imports, queue depth and indexing wait times rise. You can scale up ingestion workers or concurrency within embedding provider, CPU/GPU, and database limits. When the queue drains, scale workers down to save resources.
 
-Các giới hạn cần theo dõi:
+Limits to monitor:
 
-- Số tài liệu và chunk đang chờ.
-- Số batch embedding đang chạy.
-- Rate limit và quota của provider.
-- CPU, RAM/native memory và dung lượng cache nếu chạy model cục bộ.
-- Connection pool và write throughput của PostgreSQL/PGvector.
-- Thời gian xử lý trung bình của một tài liệu và một chunk.
+- Pending documents and chunks.
+- In-flight embedding batches.
+- Provider rate limits and quotas.
+- CPU, RAM/native memory, and cache capacity if running local models.
+- PostgreSQL/PGvector connection pools and write throughput.
+- Average processing time per document and per chunk.
 
-### 9.2. Scale query theo request và latency
+### 9.2. Scaling Query by Request Rate and Latency
 
-Query service thường scale theo request rate, latency p95, số truy vấn đồng thời và giới hạn connection pool. Nó cần được bảo vệ khỏi đợt ingestion ghi dữ liệu lớn gây cạnh tranh tài nguyên database.
+The query service typically scales by request rate, p95 latency, concurrent queries, and connection pool limits. It must be shielded from heavy ingestion write bursts competing for database resources.
 
-Có thể áp dụng:
+Measures you can apply:
 
-- Pool kết nối hoặc workload budget riêng nếu hạ tầng hỗ trợ.
-- Giới hạn Top K, timeout và concurrency truy vấn.
-- Cache có thời hạn cho truy vấn phổ biến nếu dữ liệu và quyền cho phép.
-- Tách read replica hoặc hạ tầng tìm kiếm riêng khi backend và yêu cầu nhất quán hỗ trợ.
-- Ưu tiên request tương tác khi có tranh chấp tài nguyên, dựa trên SLO đã xác định.
+- Separate connection pools or workload budgets where infrastructure supports them.
+- Caps on Top K, timeouts, and query concurrency.
+- Time-bounded caching for popular queries when data and permissions permit.
+- Dedicated read replicas or separate search infrastructure when backend and consistency requirements support them.
+- Prioritizing interactive requests during resource contention based on defined SLOs.
 
-Không tăng ingestion concurrency chỉ dựa vào số worker. Nếu provider hoặc database đã bão hòa, tăng worker có thể làm queue lag, retry và latency query cùng tăng.
+Do not scale ingestion concurrency solely by adding workers. If the provider or database is already saturated, adding workers increases queue lag, retries, and query latency together.
 
-## 10. Nhất quán dữ liệu và trạng thái sẵn sàng tìm kiếm
+## 10. Data Consistency and Search Readiness
 
-Vì ingestion chạy bất đồng bộ, query pipeline có thể thấy dữ liệu cũ trong một khoảng thời gian. Hãy xác định rõ sản phẩm cần mức freshness nào.
+Because ingestion runs asynchronously, the query pipeline may briefly observe stale data. Explicitly define what level of freshness the product requires.
 
-| Tình huống | Cách xử lý gợi ý |
+| Scenario | Suggested Handling |
 |---|---|
-| Tài liệu vừa được tạo | Trả trạng thái indexing; chỉ thông báo searchable khi projection đã sẵn sàng. |
-| Tài liệu vừa cập nhật | So sánh `sourceRevision` với revision hiện tại; bỏ qua hoặc xác minh kết quả cũ. |
-| Tài liệu bị xóa | Phát tombstone/delete event; kiểm tra nguồn chuẩn để chặn kết quả ngay cả khi index chưa xóa xong. |
-| Quyền vừa bị thu hồi | Kiểm tra authorization tại query time; không dựa vào metadata cũ. |
-| Worker đang retry | Giữ trạng thái indexing và theo dõi thời gian trễ; không đánh dấu `INDEXED` trước khi xác nhận ghi thành công. |
-| Reindex model mới | Dùng projection version riêng và chỉ chuyển query sang phiên bản đã kiểm tra. |
+| Newly created document | Return indexing status; only announce searchable once projection is ready. |
+| Recently updated document | Compare `sourceRevision` with current revision; drop or verify stale results. |
+| Deleted document | Emit tombstone/delete event; verify canonical source to block results even before index deletion finishes. |
+| Permissions recently revoked | Enforce authorization at query time; never rely solely on cached metadata. |
+| Worker retrying | Keep indexing status and monitor lag; never mark `INDEXED` before confirming write success. |
+| Reindexing new model | Use a separate projection version and switch queries only to the verified version. |
 
-Có thể lưu trạng thái theo `sourceId`, `sourceRevision`, `embeddingModelVersion` và `chunkerVersion`. Query service có thể dùng trạng thái này để quyết định có bỏ kết quả cũ, trả thông báo dữ liệu đang cập nhật hay tiếp tục dùng revision active.
+Track state by `sourceId`, `sourceRevision`, `embeddingModelVersion`, and `chunkerVersion`. The query service can use this state to decide whether to drop stale results, show an updating notice, or continue using the active revision.
 
-## 11. Thay model và tái lập chỉ mục mà không làm gián đoạn query
+## 11. Changing Models and Re-Indexing Without Disrupting Queries
 
-Khi đổi embedding model, số chiều hoặc cách chunking, không nên cập nhật từng vector tại chỗ nếu điều đó khiến index chứa vector từ hai không gian không tương thích. Hãy xây dựng projection mới song song.
+When changing embedding models, vector dimensions, or chunking logic, never update vectors in place if doing so mixes vectors from two incompatible spaces in the same index. Build a new projection in parallel instead.
 
-Quy trình blue-green tham khảo:
+Reference blue-green workflow:
 
-1. Giữ query service đọc projection hiện tại (blue).
-2. Tạo projection mới (green) với model, dimension, metric và chunker version được định danh rõ.
-3. Chạy ingestion rebuild từ snapshot nguồn chuẩn vào green.
-4. Tiếp tục phát event thay đổi mới vào cả green hoặc replay các event phát sinh trong thời gian rebuild.
-5. Đối soát số nguồn, số chunk, revision, lỗi và quyền truy cập.
-6. Chạy benchmark retrieval và kiểm tra latency trên green.
-7. Chuyển query service sang green bằng cấu hình/alias hoặc cơ chế routing phù hợp.
-8. Theo dõi sau chuyển đổi, giữ blue trong thời gian rollback rồi mới dọn.
+1. Keep the query service reading the current projection (blue).
+2. Create a new projection (green) with explicitly identified model, dimension, metric, and chunker version.
+3. Run an ingestion rebuild from a canonical source snapshot into green.
+4. Continue routing new change events to green as well, or replay events emitted during the rebuild.
+5. Reconcile source counts, chunk counts, revisions, errors, and access permissions.
+6. Run retrieval benchmarks and check latency on green.
+7. Switch the query service to green via configuration/alias or an appropriate routing mechanism.
+8. Monitor post-cutover, retain blue during the rollback window, and only then clean up.
 
-Trong suốt quá trình, cần bảo đảm dữ liệu mới sau snapshot không bị mất. Có thể dùng outbox offset, CDC position hoặc event sequence để replay các thay đổi phát sinh trong lúc rebuild.
+Throughout the process, ensure new changes arriving after the snapshot are not lost. Use outbox offsets, CDC positions, or event sequences to replay changes that occurred during the rebuild.
 
-## 12. Bảo mật giữa hai luồng
+## 12. Security Between the Two Flows
 
-Ingestion có quyền đọc nguồn tài liệu và ghi search projection; query service có quyền tìm kiếm và đọc những nguồn người dùng được phép. Hai quyền này nên được cấp riêng theo nguyên tắc tối thiểu.
+Ingestion holds permission to read source documents and write search projections; the query service holds permission to search and read sources authorized for the user. Grant these two permission sets separately under the principle of least privilege.
 
-- Ingestion worker chỉ đọc các nguồn và trường được phép lập chỉ mục.
-- Query service không được quyền thay đổi nội dung nguồn hoặc ghi tùy ý vào index nếu không có nhu cầu.
-- Metadata tenant, visibility và access scope phải do server lấy từ nguồn tin cậy.
-- Query filter phải được xây dựng từ danh tính đã xác thực, không nhận nguyên biểu thức tùy ý từ client.
-- Trước khi gửi chunk vào LLM hoặc trả nội dung cho người dùng, xác minh quyền hiện tại trên nguồn chuẩn.
-- Xóa hoặc thu hồi quyền phải phát sự kiện để dọn search projection và các bản sao liên quan.
-- Log không nên ghi toàn bộ nội dung tài liệu hoặc chunk nhạy cảm nếu không cần thiết.
+- Ingestion workers read only sources and fields authorized for indexing.
+- The query service has no permission to mutate source content or arbitrarily write to the index unless required.
+- Tenant, visibility, and access scope metadata must be populated server-side from trusted sources.
+- Query filters must be constructed from authenticated identities rather than accepting arbitrary client filter expressions verbatim.
+- Before passing chunks to an LLM or returning content to users, verify current permissions against the canonical source.
+- Deletions or permission revocations must emit events to purge search projections and related copies.
+- Logs should avoid recording full sensitive document contents or chunks unnecessarily.
 
-Tách deployment cũng giúp đặt network policy, secret và service account riêng. Ingestion có thể cần quyền truy cập kho file và queue; query service có thể chỉ cần queue/status read (nếu cần) và quyền truy vấn vector store.
+Separating deployments also enables distinct network policies, secrets, and service accounts. Ingestion may need file store and queue access; the query service may need only queue/status read (if needed) and vector store query access.
 
-## 13. Quan sát hai luồng bằng SLI/SLO riêng
+## 13. Observing Both Flows with Separate SLIs/SLOs
 
-Nếu chỉ theo dõi trạng thái ứng dụng chung, rất khó xác định sự cố nằm ở indexing hay retrieval. Hãy đặt chỉ số riêng cho từng luồng và theo dõi điểm giao nhau.
+Monitoring only overall application health makes it hard to tell whether an incident lies in indexing or retrieval. Define separate metrics for each flow and monitor their intersection.
 
-| Nhóm | Chỉ số | Câu hỏi vận hành |
+| Group | Metric | Operational Question |
 |---|---|---|
-| Ingestion | Queue depth và queue lag | Tài liệu chờ indexing bao lâu? |
-| Ingestion | Success/failure/retry rate | Worker có xử lý ổn định không? |
-| Ingestion | Documents/chunks per second | Throughput nạp dữ liệu đạt mục tiêu không? |
-| Ingestion | Embedding latency và provider quota | Provider/model có trở thành nút thắt không? |
-| Ingestion | Index write latency | PGvector có ghi kịp tốc độ ingestion không? |
-| Query | Request rate và error rate | Query service có phục vụ được lưu lượng không? |
-| Query | Latency p50/p95/p99 | Thời gian phản hồi có nằm trong SLO không? |
-| Query | Retrieval result count và empty-result rate | Truy vấn có thường xuyên không tìm thấy dữ liệu không? |
-| Query | Search latency và query embedding latency | Chậm ở embedding hay ở vector search? |
-| Giao điểm | Index freshness và revision mismatch | Query đang nhìn thấy dữ liệu mới đến đâu? |
-| Giao điểm | Authorization rejection sau retrieval | Có nhiều ứng viên đã hết quyền hoặc lỗi thời không? |
+| Ingestion | Queue depth and queue lag | How long do documents wait for indexing? |
+| Ingestion | Success/failure/retry rate | Are workers processing reliably? |
+| Ingestion | Documents/chunks per second | Is ingestion throughput meeting targets? |
+| Ingestion | Embedding latency and provider quota | Is the provider/model becoming a bottleneck? |
+| Ingestion | Index write latency | Is PGvector keeping pace with ingestion writes? |
+| Query | Request rate and error rate | Is the query service handling traffic cleanly? |
+| Query | Latency p50/p95/p99 | Is response latency within SLO? |
+| Query | Retrieval result count and empty-result rate | Are queries frequently returning no matches? |
+| Query | Search latency and query embedding latency | Is slowness in embedding or vector search? |
+| Intersection | Index freshness and revision mismatch | How fresh is the data seen by queries? |
+| Intersection | Post-retrieval authorization rejections | Are many candidates stale or no longer authorized? |
 
-Nên gắn `traceId`, `eventId`, `sourceId` và revision vào log/tracing ở mức phù hợp để nối một thay đổi nguồn với trạng thái indexing. Với query, ghi nhận phiên bản index/model và số kết quả nhưng tránh log nội dung nhạy cảm.
+Attach `traceId`, `eventId`, `sourceId`, and revision to logs/traces at an appropriate level to link a source change to its indexing status. For queries, log the index/model version and result count while avoiding sensitive content.
 
-## 14. Các lỗi kiến trúc thường gặp
+## 14. Common Architectural Mistakes
 
-- **Để query request tự trích xuất và index tài liệu:** thời gian phản hồi phụ thuộc vào file parsing và embedding. Chuyển công việc đó sang ingestion worker.
-- **Dùng chung một luồng xử lý và thread pool không giới hạn:** import lớn có thể chiếm tài nguyên phục vụ tìm kiếm. Tách worker pool, concurrency và ngân sách tài nguyên.
-- **API cập nhật phải chờ embedding xong:** người dùng phải đợi tác vụ nặng. Dùng outbox/queue và trạng thái indexing bất đồng bộ.
-- **Không có trạng thái searchable:** query trả kết quả khó dự đoán trong lúc tài liệu chưa được index. Theo dõi revision và trạng thái projection.
-- **Event cũ ghi đè index mới:** retry hoặc xử lý song song làm sai thứ tự. So sánh revision và làm worker idempotent.
-- **Hai luồng dùng model không tương thích:** query vector không cùng không gian với vector đã lưu. Quản lý model/version và reindex khi thay đổi.
-- **Query tin metadata filter là authorization:** quyền có thể đã thay đổi sau lần indexing. Kiểm tra quyền hiện tại trên nguồn chuẩn.
-- **Reindex tại chỗ khi đổi dimension:** index có thể trộn vector không tương thích hoặc gây downtime. Dùng projection version mới và chuyển đổi có kiểm soát.
-- **Không giới hạn ingestion:** queue và database bị quá tải, làm query latency tăng. Áp dụng backpressure và giới hạn worker.
-- **Chỉ đo trạng thái worker mà không đo freshness:** worker có thể chạy nhưng projection vẫn cũ. Theo dõi source-to-index lag và revision mismatch.
+- **Making query requests extract and index documents:** response latency becomes tied to file parsing and embedding. Move that work to ingestion workers.
+- **Sharing a single processing flow and unbounded thread pool:** bulk imports starve search resources. Separate worker pools, concurrency, and resource budgets.
+- **Blocking update APIs until embedding completes:** users wait on heavy background work. Use an outbox/queue and asynchronous indexing states.
+- **Lacking searchable status:** queries return unpredictable results while documents are half-indexed. Track revisions and projection states.
+- **Old events overwriting newer index state:** retries or parallel workers process out of order. Compare revisions and make workers idempotent.
+- **Using incompatible models across the two flows:** query vectors live in a different space from stored vectors. Version models and reindex on changes.
+- **Treating query metadata filters as authorization:** permissions may change after indexing. Re-verify current permissions on the canonical source.
+- **Re-indexing in place when changing dimensions:** mixes incompatible vectors or causes downtime. Build a new projection version and perform a controlled cutover.
+- **Leaving ingestion uncapped:** overloaded queues and databases drive up query latency. Apply backpressure and worker limits.
+- **Measuring only worker health without measuring freshness:** workers appear healthy while projections lag behind. Track source-to-index lag and revision mismatches.
 
-## 15. Checklist thiết kế
+## 15. Design Checklist
 
-- [ ] Xác định rõ trách nhiệm và ranh giới giữa ingestion pipeline và query pipeline.
-- [ ] Xử lý ingestion bất đồng bộ qua outbox/queue hoặc cơ chế tương đương.
-- [ ] Giữ query path ngắn, không parse tài liệu hoặc index trong request tìm kiếm.
-- [ ] Định nghĩa trạng thái indexing riêng với trạng thái nghiệp vụ.
-- [ ] Thống nhất metadata schema và version của embedding/chunker giữa hai luồng.
-- [ ] Dùng ID chunk ổn định, revision và idempotency để chống event trùng hoặc cũ.
-- [ ] Thiết kế cập nhật, xóa và thu hồi quyền cho projection.
-- [ ] Kiểm tra quyền hiện tại sau retrieval trước khi trả hoặc gửi chunk vào LLM.
-- [ ] Scale worker theo queue và query service theo request/latency với giới hạn riêng.
-- [ ] Đo queue lag, indexing throughput, query p95 và index freshness.
-- [ ] Có quy trình blue-green reindex và rollback khi đổi model hoặc chunking.
-- [ ] Kiểm thử tình huống worker dừng, provider rate limit, queue tăng và database chậm trong khi query vẫn có tải.
+- [ ] Clearly defined responsibilities and boundaries between ingestion and query pipelines.
+- [ ] Process ingestion asynchronously via an outbox/queue or equivalent mechanism.
+- [ ] Keep the query path short; never parse documents or index inside search requests.
+- [ ] Define indexing status separately from business status.
+- [ ] Align metadata schema and embedding/chunker versions across both flows.
+- [ ] Use stable chunk IDs, revisions, and idempotency to guard against duplicate or stale events.
+- [ ] Design projection updates, deletions, and permission revocations.
+- [ ] Verify current permissions post-retrieval before returning or sending chunks to an LLM.
+- [ ] Scale workers by queue depth and query services by requests/latency under separate limits.
+- [ ] Measure queue lag, indexing throughput, query p95, and index freshness.
+- [ ] Maintain a blue-green reindexing and rollback procedure for model or chunking changes.
+- [ ] Test worker crashes, provider rate limits, queue spikes, and slow databases while queries remain under load.
 
-Thiết kế hai luồng độc lập giúp hệ thống tiếp nhận và cập nhật tài liệu theo nhịp của ingestion, đồng thời phục vụ tìm kiếm theo SLO riêng. Hợp đồng metadata, revision và trạng thái index là phần kết nối quan trọng để query pipeline biết dữ liệu nào đã sẵn sàng và còn hợp lệ.
+Designing the two flows independently enables the system to ingest and update documents at ingestion's pace while serving searches under its own SLOs. Shared metadata contracts, revisions, and index status provide the essential bridge so the query pipeline knows which data is ready and still valid.

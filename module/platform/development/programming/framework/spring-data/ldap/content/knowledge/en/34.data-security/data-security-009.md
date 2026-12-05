@@ -1,34 +1,34 @@
-# Giới hạn truy vấn rộng, dữ liệu trả về và tần suất yêu cầu
+# Limiting Broad Queries, Returned Data, and Request Frequency
 
-> **Chương:** Bảo mật dữ liệu  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP bằng repository và ánh xạ entry phân cấp sang đối tượng Java. Người học hiểu DN, objectClass, schema, truy vấn repository/LdapTemplate, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Data Security  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directory services via Spring Data LDAP using repositories and mapping hierarchical entries to Java objects. Learners understand DNs, objectClass, schemas, repository/LdapTemplate queries, CRUD, safe filters, connection security, and directory testing.
 
-LDAP Search có thể trả về hàng nghìn entry và rất nhiều attribute values. Một endpoint tìm nhân viên tưởng như vô hại có thể vô tình cho phép người dùng duyệt toàn bộ directory, tải ảnh/chứng thư không cần thiết hoặc gửi hàng trăm truy vấn mỗi giây. Filter hợp lệ về cú pháp vẫn có thể quá rộng, tốn CPU hoặc làm lộ dữ liệu.
+LDAP Search can return thousands of entries and vast numbers of attribute values. A seemingly harmless employee lookup endpoint can accidentally allow users to enumerate the entire directory, download unnecessary photos/certificates, or fire hundreds of queries per second. A syntactically valid filter can still be overly broad, CPU-intensive, or leak data.
 
-Bảo vệ truy vấn LDAP cần giới hạn đồng thời **phạm vi tìm kiếm, số entry, thời gian xử lý, attribute được trả về, kích thước phản hồi, số trang và tần suất request**. Các giới hạn ở ứng dụng phải phối hợp với ACL và administrative limits của directory server. Chỉ giới hạn kết quả ở giao diện không ngăn server phải quét một subtree lớn để tìm kết quả.
+Protecting LDAP searches requires simultaneously constraining **search scope, entry counts, processing time, returned attributes, response size, page counts, and request frequency**. Application-level limits must align with directory server ACLs and administrative limits. Capping results only in the UI does not stop the server from scanning a massive subtree to find them.
 
-Bài này hướng dẫn xây API search có allowlist, đặt giới hạn bằng JNDI SearchControls và Spring LDAP, phân trang có giới hạn, giảm dữ liệu trả về, điều tiết request, xử lý lỗi giới hạn và kiểm thử các tình huống enumeration/denial of service.
+This lesson guides you through building allowlisted search APIs, setting limits with JNDI `SearchControls` and Spring LDAP, implementing bounded pagination, minimizing returned data, throttling requests, handling limit errors, and testing enumeration/denial-of-service scenarios.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện truy vấn quá rộng và filter có chi phí cao.
-2. Giới hạn base DN, search scope và loại entry được phép tìm.
-3. Xây filter bằng API an toàn thay vì nối chuỗi từ input.
-4. Đặt count limit và time limit ở mỗi SearchRequest.
-5. Hiểu giá trị 0 của JNDI SearchControls là không giới hạn.
-6. Chỉ trả về attribute cần thiết và ánh xạ sang DTO tối thiểu.
-7. Phân trang bằng LDAP Paged Results Control nhưng vẫn giới hạn tổng số trang/kết quả.
-8. Phân biệt giới hạn client, giới hạn server và timeout mạng.
-9. Giới hạn tần suất và concurrency theo người gọi, tenant và endpoint.
-10. Xử lý sizeLimitExceeded, timeLimitExceeded, adminLimitExceeded và lỗi server bận.
-11. Thiết kế retry, cache và backpressure không làm tăng tải khi directory đang suy giảm.
-12. Kiểm thử enumeration, response lớn, filter đắt và lạm dụng pagination.
+1. Identify overly broad queries and expensive filters.
+2. Restrict base DNs, search scopes, and allowed entry types.
+3. Construct filters via safe APIs rather than concatenating input strings.
+4. Set count limits and time limits on every SearchRequest.
+5. Understand that `0` in JNDI `SearchControls` means unlimited.
+6. Return only required attributes and map them to minimal DTOs.
+7. Paginate using the LDAP Paged Results Control while still bounding total pages/results.
+8. Distinguish client limits, server limits, and network timeouts.
+9. Enforce rate and concurrency limits by caller, tenant, and endpoint.
+10. Handle `sizeLimitExceeded`, `timeLimitExceeded`, `adminLimitExceeded`, and server-busy errors.
+11. Design retries, caches, and backpressure that do not amplify load while the directory is degraded.
+12. Test enumeration, oversized responses, expensive filters, and pagination abuse.
 
-## 2. Vì sao truy vấn LDAP rộng là rủi ro bảo mật?
+## 2. Why Are Broad LDAP Queries a Security Risk?
 
-Một SearchRequest có thể yêu cầu server duyệt một vùng lớn trong DIT, đánh giá filter trên nhiều entry và trả về nhiều attribute values. Chi phí không chỉ là số entry cuối cùng.
+A `SearchRequest` can ask the server to traverse a large region of the DIT, evaluate filters across many entries, and return many attribute values. The cost is not merely the final entry count.
 
 ~~~text
 Client request
@@ -55,51 +55,51 @@ DTO mapping / serialization
 HTTP response
 ~~~
 
-Một truy vấn rộng có thể gây:
+A broad query can cause:
 
-- **Enumeration:** người gọi lần lượt dò tìm toàn bộ user, group hoặc email.
-- **Resource exhaustion:** filter không có index buộc server quét nhiều entry.
-- **Memory pressure:** ứng dụng gom tất cả kết quả vào List rồi serialize thành JSON lớn.
-- **Network saturation:** trả ảnh, certificate, group membership hoặc attribute dài không cần thiết.
-- **Accountability gap:** log không cho biết actor nào thực hiện search rộng hoặc vượt quota.
-- **Availability impact:** nhiều truy vấn lớn chạy đồng thời làm chậm login, authorization và provisioning.
-- **Data exposure:** người dùng có thể đọc attribute ngoài mục đích nghiệp vụ nếu bind identity hoặc ACL quá rộng.
+- **Enumeration:** callers systematically probe all users, groups, or email addresses.
+- **Resource exhaustion:** unindexed filters force the server to scan huge numbers of entries.
+- **Memory pressure:** the application collects all results into a `List` and serializes a huge JSON payload.
+- **Network saturation:** returning photos, certificates, group memberships, or long attributes needlessly.
+- **Accountability gap:** logs fail to show which actor ran broad searches or exceeded quotas.
+- **Availability impact:** many concurrent heavy queries slow down logins, authorization, and provisioning.
+- **Data exposure:** users can read attributes beyond business intent if the bind identity or ACLs are too broad.
 
-Một endpoint chỉ trả 20 kết quả vẫn có thể tốn kém nếu server phải quét hàng triệu entry để tìm 20 kết quả đó. Vì vậy, giới hạn kết quả cần đi cùng base/scope, index, timeout và quota.
+An endpoint returning only 20 results can still be expensive if the server must scan millions of entries to find those 20. Therefore, result caps must work alongside base/scope, indexing, timeouts, and quotas.
 
-## 3. Xác định phạm vi tìm kiếm bằng base DN
+## 3. Scoping Searches via the Base DN
 
-Base DN xác định điểm bắt đầu của SearchRequest. Ứng dụng nên chọn base theo use case, không nhận tùy ý từ client.
+The Base DN defines the starting point of a `SearchRequest`. The application should choose the base per use case rather than accepting it arbitrarily from clients.
 
-Ví dụ:
+Examples:
 
-| Use case | Base DN gợi ý |
+| Use case | Suggested Base DN |
 |---|---|
-| Tìm người dùng | ou=people,dc=example,dc=org |
-| Tìm group | ou=groups,dc=example,dc=org |
-| Tìm thiết bị | ou=devices,dc=example,dc=org |
-| Đọc một entry đã biết | DN cụ thể của entry |
-| Đồng bộ toàn bộ directory | Quy trình quản trị riêng, không phải endpoint search công khai |
+| Find users | `ou=people,dc=example,dc=org` |
+| Find groups | `ou=groups,dc=example,dc=org` |
+| Find devices | `ou=devices,dc=example,dc=org` |
+| Read a known entry | Specific DN of the entry |
+| Full directory sync | Dedicated administrative process, not a public search endpoint |
 
-Không để API nhận tham số baseDN rồi truyền trực tiếp vào LdapTemplate. Người dùng có thể đổi base để tìm ở OU nhạy cảm hoặc mở rộng phạm vi sang naming context khác.
+Never let an API accept a `baseDN` parameter and pass it straight to `LdapTemplate`. Users could switch the base to search sensitive OUs or widen scope to another naming context.
 
-Hãy ánh xạ một use case/tenant sang base DN đã được cấu hình phía server. Nếu tenant có subtree riêng, server-side ACL vẫn phải bảo đảm bind identity không thể đọc dữ liệu của tenant khác.
+Map each use case/tenant to a server-configured base DN. Even when tenants have separate subtrees, server-side ACLs must still ensure a bind identity cannot read another tenant's data.
 
-## 4. Chọn search scope nhỏ nhất
+## 4. Choosing the Narrowest Search Scope
 
-LDAP hỗ trợ ba search scope cơ bản:
+LDAP supports three fundamental search scopes:
 
-| Scope | Phạm vi | Khi dùng |
+| Scope | Coverage | When to use |
 |---|---|---|
-| OBJECT | Chỉ entry tại base DN | Đọc đúng một entry |
-| ONELEVEL | Các entry con trực tiếp của base | Danh sách user trong một OU |
-| SUBTREE | Base và toàn bộ hậu duệ | Tìm kiếm phân cấp khi thật sự cần |
+| `OBJECT` | Only the entry at the base DN | Reading a single exact entry |
+| `ONELEVEL` | Direct child entries of the base | Listing users inside one OU |
+| `SUBTREE` | Base and all descendants | Hierarchical search only when genuinely needed |
 
-Ví dụ, nếu tất cả user nằm trực tiếp dưới ou=people, ONELEVEL tránh quét các OU con không liên quan. Nếu cần tìm user trong các OU con, SUBTREE có thể cần thiết nhưng phải giới hạn base, filter, thời gian và kết quả.
+For example, if all users sit directly under `ou=people`, `ONELEVEL` avoids scanning unrelated child OUs. When searching users across sub-OUs is necessary, `SUBTREE` may be required, yet base, filters, time, and results must still be bounded.
 
-Đừng mặc định SUBTREE cho mọi endpoint. Cũng không nên đổi sang OBJECT nếu use case thực sự cần nhiều entry; chọn scope theo cấu trúc DIT và contract API.
+Do not default to `SUBTREE` for every endpoint. Nor should you switch to `OBJECT` when a use case genuinely needs multiple entries; match scope to DIT structure and the API contract.
 
-Với Spring LDAP query builder, scope có thể được đặt rõ ràng:
+With Spring LDAP's query builder, scope can be set explicitly:
 
 ~~~java
 LdapQuery query = query()
@@ -108,28 +108,28 @@ LdapQuery query = query()
         .where("objectClass").is("inetOrgPerson");
 ~~~
 
-Base ở ví dụ là tương đối với base DN của ContextSource. Hãy kiểm tra cấu hình ContextSource và không ghép base DN từ input thô.
+The base in this example is relative to the `ContextSource` base DN. Verify `ContextSource` configuration and never concatenate base DNs from raw input.
 
-## 5. Nhận diện filter quá rộng hoặc tốn kém
+## 5. Identifying Overly Broad or Expensive Filters
 
-Các filter dưới đây khác nhau về phạm vi và chi phí:
+The filters below differ in scope and cost:
 
-| Filter | Rủi ro | Cách dùng an toàn hơn |
+| Filter | Risk | Safer alternative |
 |---|---|---|
-| (objectClass=*) | Thường khớp gần như mọi entry có objectClass | Thêm objectClass cụ thể và base/scope hẹp |
-| (uid=*) | Presence filter có thể trả rất nhiều user | Yêu cầu prefix/identifier hợp lệ hoặc giới hạn use case |
-| (cn=*lan*) | Substring search có thể tốn kém nếu không có index phù hợp | Dùng equality/prefix theo yêu cầu nghiệp vụ |
-| (mail=*) | Có thể enumerate mọi entry có email | Chỉ dùng trong job quản trị có quyền |
-| (&(objectClass=person)(uid=lan)) | Thu hẹp theo objectClass và UID | Phù hợp tra cứu một identity nếu base/scope đúng |
-| (|(uid=a)(uid=b)... rất nhiều giá trị) | Filter lớn, nhiều nhánh OR | Chia batch nhỏ và giới hạn số phần tử |
+| `(objectClass=*)` | Typically matches nearly every entry with an `objectClass` | Add specific `objectClass` and narrow base/scope |
+| `(uid=*)` | Presence filter can return huge numbers of users | Require valid prefix/identifier or restrict use case |
+| `(cn=*lan*)` | Substring search can be expensive without suitable indexes | Use equality/prefix per business requirement |
+| `(mail=*)` | Can enumerate every entry with an email | Restrict to authorized administrative jobs |
+| `(&(objectClass=person)(uid=lan))` | Narrows by `objectClass` and UID | Suits single-identity lookup with proper base/scope |
+| `(\|(uid=a)(uid=b)... very many values)` | Large filter with many OR branches | Split into small batches and cap element count |
 
-Không có quy tắc rằng mọi substring filter đều chậm; hiệu năng phụ thuộc directory server, index và matching rule. Tuy nhiên, endpoint công khai không nên cho phép người dùng tùy ý tạo wildcard/presence filter.
+There is no rule that every substring filter is slow; performance depends on the directory server, indexes, and matching rules. Nevertheless, public endpoints should not allow users to construct arbitrary wildcard or presence filters.
 
-Cần kiểm tra index ở server cho attribute được dùng trong equality/prefix search. Cấu hình index là tính năng server-specific; annotation Spring Data LDAP không tự tạo index.
+Check server-side indexes for attributes used in equality/prefix searches. Index configuration is server-specific; Spring Data LDAP annotations do not create indexes automatically.
 
-## 6. Không nhận raw LDAP filter từ client
+## 6. Never Accept Raw LDAP Filters from Clients
 
-Một API như sau rất nguy hiểm:
+An API like this is very dangerous:
 
 ~~~java
 public List<Person> search(String filterFromRequest) {
@@ -140,18 +140,18 @@ public List<Person> search(String filterFromRequest) {
 }
 ~~~
 
-Người gọi có thể gửi filter rộng, lồng nhiều OR, wildcard hoặc filter nhắm tới attribute ngoài ý định. Nếu filter được nối chuỗi, còn có nguy cơ LDAP filter injection.
+Callers can submit broad filters, deeply nested ORs, wildcards, or filters targeting unintended attributes. If filters are concatenated from strings, LDAP filter injection also arises.
 
-Thay vào đó:
+Instead:
 
-1. API nhận các tham số nghiệp vụ đã định nghĩa, ví dụ uid hoặc email.
-2. Validate độ dài, charset, format và quyền truy cập.
-3. Chọn objectClass, base và scope từ cấu hình phía server.
-4. Dùng EqualsFilter/LdapQueryBuilder để encode assertion value.
-5. Đặt count/time limits và attribute projection.
-6. Kiểm tra authorization trước khi gửi SearchRequest.
+1. The API accepts defined business parameters, such as `uid` or `email`.
+2. Validate length, charset, format, and access permissions.
+3. Choose `objectClass`, base, and scope from server-side configuration.
+4. Use `EqualsFilter`/`LdapQueryBuilder` to encode assertion values.
+5. Set count/time limits and attribute projections.
+6. Verify authorization before sending the `SearchRequest`.
 
-Ví dụ xây filter có cấu trúc:
+Example building a structured filter:
 
 ~~~java
 AndFilter filter = new AndFilter();
@@ -161,13 +161,13 @@ filter.and(new EqualsFilter("uid", validatedUid));
 String encodedFilter = filter.encode();
 ~~~
 
-EqualsFilter mã hóa assertion value theo cú pháp LDAP filter. Không nối trực tiếp validatedUid vào chuỗi "(uid=...)" dù input đã qua kiểm tra định dạng.
+`EqualsFilter` encodes assertion values per LDAP filter syntax. Never concatenate `validatedUid` directly into `"(uid=...)"`, even after format validation.
 
-**DN escaping và filter escaping là hai việc khác nhau.** Dùng LdapNameBuilder/LdapEncoder cho DN theo đúng ngữ cảnh; dùng Filter API cho assertion value trong search filter.
+**DN escaping and filter escaping are two different things.** Use `LdapNameBuilder`/`LdapEncoder` for DNs in context; use the Filter API for assertion values inside search filters.
 
-## 7. Validate input và allowlist attribute
+## 7. Input Validation and Attribute Allowlisting
 
-Validate input cần giới hạn kích thước trước khi tạo filter:
+Input validation must enforce size bounds before constructing filters:
 
 ~~~java
 public String validateUid(String uid) {
@@ -187,21 +187,21 @@ public String validateUid(String uid) {
 }
 ~~~
 
-Regex trên chỉ là ví dụ cho quy ước UID của ứng dụng. Không áp dụng nó cho DN, email, tên hiển thị hoặc attribute có Unicode nếu schema/contract cho phép các ký tự đó.
+The regex above is only an example for an app's UID convention. Do not apply it to DNs, emails, display names, or attributes containing Unicode if the schema/contract permits those characters.
 
-Attribute trả về cũng cần allowlist. Không để client truyền tên attribute tùy ý như:
+Returned attributes also need an allowlist. Never let clients supply arbitrary attribute names like:
 
 ~~~text
 ?attributes=uid,cn,mail,userPassword,member,*
 ~~~
 
-Thay vào đó, API chọn projection cố định theo use case. Nếu cần nhiều loại view, định nghĩa các DTO/projection khác nhau và quyền tương ứng.
+Instead, the API selects a fixed projection per use case. When multiple views are needed, define distinct DTOs/projections and matching permissions.
 
-Allowlist giảm nguy cơ lộ dữ liệu, nhưng không thay thế ACL của directory server. Nếu bind identity có quyền đọc mọi attribute, một lỗi code vẫn có thể làm lộ dữ liệu.
+Allowlists reduce data exposure risk, yet do not replace directory server ACLs. If the bind identity can read every attribute, a coding bug can still expose data.
 
-## 8. Đặt giới hạn bằng JNDI SearchControls
+## 8. Setting Limits with JNDI `SearchControls`
 
-JNDI SearchControls cho phép cấu hình phạm vi, số entry tối đa, thời gian server xử lý và attribute được trả về.
+JNDI `SearchControls` configures scope, maximum entry count, server processing time, and returned attributes.
 
 ~~~java
 SearchControls controls = new SearchControls();
@@ -215,22 +215,22 @@ controls.setReturningObjFlag(false);
 controls.setDerefLinkFlag(false);
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- setSearchScope: chọn OBJECT, ONELEVEL hoặc SUBTREE.
-- setCountLimit: giới hạn số entry được trả về cho search.
-- setTimeLimit: giới hạn thời gian xử lý SearchRequest, tính bằng milliseconds.
-- setReturningAttributes: chỉ yêu cầu các attribute được liệt kê.
-- setReturningObjFlag(false): không yêu cầu JNDI dựng Java object từ entry.
-- setDerefLinkFlag(false): không yêu cầu dereference alias theo mặc định.
+- `setSearchScope`: selects `OBJECT`, `ONELEVEL`, or `SUBTREE`.
+- `setCountLimit`: caps the number of entries returned for the search.
+- `setTimeLimit`: caps `SearchRequest` processing time in milliseconds.
+- `setReturningAttributes`: requests only the listed attributes.
+- `setReturningObjFlag(false)`: prevents JNDI from reconstructing Java objects from entries.
+- `setDerefLinkFlag(false)`: avoids dereferencing aliases by default.
 
-**Cảnh báo quan trọng:** với JNDI SearchControls, countLimit = 0 có nghĩa không giới hạn số entry; timeLimit = 0 có nghĩa không giới hạn thời gian. Không dùng giá trị 0 khi mục tiêu là bảo vệ tài nguyên.
+**Critical warning:** in JNDI `SearchControls`, `countLimit = 0` means no entry limit, and `timeLimit = 0` means no time limit. Never use `0` when your goal is resource protection.
 
-Client-side SearchControls không thay thế administrative limits ở server. Server có thể áp giới hạn thấp hơn, trả lỗi hoặc cắt kết quả theo policy. Cũng cần đặt timeout ở connection/network layer; SearchControls timeLimit không bao trùm mọi giai đoạn connect, bind và đọc response.
+Client-side `SearchControls` do not replace server-side administrative limits. The server may enforce lower limits, return errors, or truncate results per policy. Also configure timeouts at the connection/network layer; `SearchControls` `timeLimit` does not cover connect, bind, and response-reading phases.
 
-## 9. Ví dụ search có giới hạn bằng LdapTemplate
+## 9. Bounded Search Example with `LdapTemplate`
 
-Ví dụ sau chỉ tìm một UID trong OU people, giới hạn 100 entry, 2 giây và ba attribute:
+The example below searches only a single UID under `ou=people`, capped at 100 entries, 2 seconds, and three attributes:
 
 ~~~java
 public List<PersonSummary> findPeopleByUid(String rawUid) {
@@ -262,11 +262,11 @@ public List<PersonSummary> findPeopleByUid(String rawUid) {
 }
 ~~~
 
-Ví dụ minh họa một use case tra cứu UID; trong thực tế có thể trả tối đa một kết quả nếu uid được bảo đảm unique trong base đó. Giới hạn 100 vẫn là safety cap để tránh dữ liệu duplicate hoặc lỗi schema làm trả nhiều entry.
+This example illustrates a UID lookup use case; in practice, at most one result may be returned if `uid` is guaranteed unique under that base. The cap of 100 still acts as a safety ceiling against duplicate data or schema errors returning many entries.
 
-Trong ví dụ này, mail được ánh xạ thành danh sách vì schema có thể cho phép nhiều giá trị. Hàm readStringValues phải duyệt và đóng NamingEnumeration; không âm thầm lấy phần tử đầu tiên nếu contract cho phép nhiều email.
+Here `mail` is mapped to a list because the schema can allow multiple values. `readStringValues` must iterate and close `NamingEnumeration`; never silently pick the first element when the contract allows multiple emails.
 
-Một helper tối thiểu có thể viết như sau:
+A minimal helper can be written as:
 
 ~~~java
 private List<String> readStringValues(
@@ -296,31 +296,31 @@ private List<String> readStringValues(
 }
 ~~~
 
-Nếu UID là khóa duy nhất, khi kết quả có nhiều hơn một entry cần ghi nhận conflict identity thay vì chọn kết quả đầu tiên.
+If UID is a unique key, receiving more than one entry should signal an identity conflict rather than picking the first match.
 
-Không nên trả toàn bộ Attributes hoặc DirContextAdapter trực tiếp ra REST response. Map sang DTO chỉ chứa field cần thiết.
+Never return raw `Attributes` or `DirContextAdapter` directly in a REST response. Map to a DTO containing only required fields.
 
-## 10. Count limit không phải giới hạn số entry server phải quét
+## 10. Count Limit Does Not Cap How Many Entries the Server Scans
 
-Count limit chủ yếu giới hạn số entry được trả về cho client. Nó không đảm bảo server chỉ đánh giá filter trên đúng số entry đó.
+`countLimit` primarily caps how many entries are returned to the client. It does not guarantee the server evaluates the filter across only that many entries.
 
-Ví dụ, search trong subtree có một triệu entry, filter trên attribute không có index và chỉ trả về 20 kết quả. Server vẫn có thể phải duyệt/đánh giá một phần lớn subtree để tìm các kết quả phù hợp.
+For example, searching a subtree with one million entries using a filter on an unindexed attribute and returning 20 matches can still force the server to scan/evaluate a huge portion of the subtree to locate those matches.
 
-Do đó, phải kết hợp:
+Therefore, combine:
 
-- Base DN hẹp.
-- Scope nhỏ nhất.
-- Equality/prefix filter có index phù hợp.
+- Narrow Base DN.
+- Smallest scope.
+- Equality/prefix filters with matching indexes.
 - Server administrative limits.
-- Search time limit.
-- Count limit.
-- Giới hạn concurrency và request rate.
+- Search time limits.
+- Count limits.
+- Concurrency and request-rate limits.
 
-Không tăng count limit chỉ vì người dùng báo “thiếu kết quả”. Trước tiên kiểm tra scope, filter, server limit và yêu cầu nghiệp vụ. Nếu use case cần export nhiều dữ liệu, chuyển sang job quản trị có kiểm soát.
+Never raise `countLimit` merely because a user reports "missing results." First inspect scope, filter, server limits, and business requirements. If a use case genuinely needs bulk data export, move it to a controlled administrative job.
 
-## 11. Giới hạn ở LdapQueryBuilder
+## 11. Limits in `LdapQueryBuilder`
 
-Spring LDAP query builder cho phép gắn giới hạn trực tiếp vào query:
+Spring LDAP's query builder allows attaching limits directly to the query:
 
 ~~~java
 LdapQuery ldapQuery = query()
@@ -336,62 +336,62 @@ List<PersonSummary> people =
         ldapTemplate.search(ldapQuery, personSummaryMapper);
 ~~~
 
-Cách này giúp query giữ base, scope, filter, giới hạn và projection cùng một chỗ. Đối chiếu API/Javadoc của phiên bản Spring LDAP đang dùng trước khi sao chép vì overload và kiểu tham số có thể thay đổi giữa các dòng.
+This keeps base, scope, filter, limits, and projection together in one place. Check the API/Javadoc of your exact Spring LDAP version before copying, as overloads and parameter types can vary across releases.
 
-Dù dùng SearchControls hay LdapQueryBuilder, hãy đặt giới hạn ở phía server request và vẫn có giới hạn ở tầng ứng dụng. Không dựa vào việc controller chỉ lấy 10 phần tử đầu từ một List đã được load toàn bộ.
+Whether using `SearchControls` or `LdapQueryBuilder`, enforce limits on the server request and keep application-layer bounds. Never rely on a controller taking just the first 10 elements from an already fully loaded `List`.
 
-## 12. Projection: chỉ trả attribute cần thiết
+## 12. Projection: Return Only Required Attributes
 
-LDAP entry có thể chứa rất nhiều attribute: ảnh, certificate, group membership, thông tin vận hành, dữ liệu audit và thuộc tính xác thực. Nếu use case chỉ hiển thị tên, email và UID, hãy yêu cầu đúng ba attribute đó.
+An LDAP entry can hold many attributes: photos, certificates, group memberships, operational info, audit data, and authentication attributes. If a use case only displays name, email, and UID, request only those three attributes.
 
-Ví dụ projection:
+Example projection:
 
 ~~~java
 controls.setReturningAttributes(
         new String[] {"uid", "cn", "mail"});
 ~~~
 
-Không yêu cầu các attribute sau trong search thông thường nếu không có use case và quyền rõ ràng:
+Do not request the following in routine searches without a clear use case and authorization:
 
-- userPassword hoặc attribute credential tương đương.
-- jpegPhoto, userCertificate và binary blob.
-- member/uniqueMember khi chỉ hiển thị group metadata.
-- operational attributes không cần cho nghiệp vụ.
-- attribute chứa PII nhạy cảm.
-- wildcard "*" hoặc "+" để lấy toàn bộ user/operational attributes.
+- `userPassword` or equivalent credential attributes.
+- `jpegPhoto`, `userCertificate`, and binary blobs.
+- `member`/`uniqueMember` when only displaying group metadata.
+- Operational attributes unnecessary for business logic.
+- Attributes containing sensitive PII.
+- Wildcards `*` or `+` to pull all user/operational attributes.
 
-Một số LDAP server xử lý attribute operational riêng; dấu "*" và "+" có semantics khác nhau. API công khai nên dùng allowlist tên attribute cụ thể thay vì nhận wildcard từ client.
+Some LDAP servers handle operational attributes separately; `*` and `+` have distinct semantics. Public APIs should use an allowlist of explicit attribute names instead of accepting wildcards from clients.
 
-Projection giúp giảm response bytes và bộ nhớ, nhưng server vẫn phải xử lý filter. Cần kết hợp index, scope và time limit.
+Projection reduces response bytes and memory, yet the server must still process the filter. Combine it with indexes, scopes, and time limits.
 
-## 13. Giới hạn kích thước dữ liệu trả về
+## 13. Limiting Returned Data Size
 
-Giới hạn số entry chưa đủ. Một entry có thể chứa attribute đa trị hàng nghìn giá trị hoặc một giá trị binary rất lớn.
+Capping entry counts alone is not enough. A single entry can hold a multi-valued attribute with thousands of values or a huge binary value.
 
-Thiết kế response budget theo nhiều chiều:
+Design a multi-dimensional response budget:
 
-| Giới hạn | Ví dụ policy | Mục đích |
+| Limit | Policy example | Purpose |
 |---|---|---|
-| Entry count | Tối đa 100 entry/page | Giảm số object |
-| Page count | Tối đa 10 page/request workflow | Ngăn enumerate vô hạn |
-| Attribute allowlist | uid, cn, mail | Giảm data exposure |
-| Attribute value count | Giới hạn số member hiển thị | Tránh list quá lớn |
-| Attribute value length | Giới hạn chuỗi theo schema/use case | Chặn payload bất thường |
-| Binary attributes | Không trả trong search list | Tránh response nặng |
-| HTTP response size | Giới hạn bytes ở API/gateway | Bảo vệ heap và network |
-| Processing time | Deadline tổng cho workflow | Không giữ worker vô hạn |
+| Entry count | Max 100 entries/page | Bounds object count |
+| Page count | Max 10 pages/request workflow | Prevents unbounded enumeration |
+| Attribute allowlist | `uid`, `cn`, `mail` | Reduces data exposure |
+| Attribute value count | Cap displayed `member` values | Avoids huge lists |
+| Attribute value length | Cap strings per schema/use case | Blocks abnormal payloads |
+| Binary attributes | Omit in search lists | Avoids heavy responses |
+| HTTP response size | Byte limit at API/gateway | Protects heap and network |
+| Processing time | Overall workflow deadline | Prevents holding workers indefinitely |
 
-Các con số trong bảng chỉ minh họa; phải xác định theo tải thực tế, schema và server policy. Không có một giới hạn attribute-value count phổ quát áp dụng cho mọi LDAP server.
+The numbers above are illustrative; determine them based on real load, schemas, and server policies. There is no universal attribute-value count limit applicable to every LDAP server.
 
-Nếu cần tải binary, tạo endpoint riêng có authorization, quota, streaming và audit. Không gộp binary vào endpoint tìm kiếm danh sách.
+When binary downloads are needed, create a separate endpoint with authorization, quotas, streaming, and auditing. Never bundle binaries into list-search endpoints.
 
-## 14. Phân trang bằng LDAP Paged Results Control
+## 14. Pagination with LDAP Paged Results Control
 
-RFC 2696 định nghĩa Paged Results Control để chia SearchResult thành các trang. Spring LDAP cung cấp PagedResultsDirContextProcessor để làm việc với control này.
+RFC 2696 defines the Paged Results Control to split `SearchResult` sets into pages. Spring LDAP provides `PagedResultsDirContextProcessor` to work with this control.
 
-Phân trang giúp giới hạn lượng dữ liệu xử lý mỗi lần, nhưng **không phải giới hạn tổng số kết quả**. Một client có thể tiếp tục gửi cookie để lấy hết directory nếu ứng dụng không đặt page cap.
+Pagination bounds how much data is processed per batch, yet **does not cap total results**. A client can keep sending cookies to drain the entire directory unless the application enforces a page cap.
 
-Ví dụ khung xử lý:
+Illustrative skeleton:
 
 ~~~java
 private static final int PAGE_SIZE = 100;
@@ -465,77 +465,77 @@ public record ExportResult(
 }
 ~~~
 
-Đây là khung minh họa; kiểm tra API của phiên bản Spring LDAP và cách processor cập nhật cookie/response control. Ví dụ giả định có MAX_ENTRIES được khai báo cùng PAGE_SIZE và MAX_PAGES, cùng imports cho Arrays, Duration và DTO/mapper. Deadline tổng 20 giây được đo bằng nanoTime; timeLimit của mỗi SearchRequest vẫn được đặt riêng. Production code cần trả trạng thái **incomplete/limit reached** nếu dừng ở bất kỳ quota nào, không báo export hoàn tất.
+This is an illustrative skeleton; verify your Spring LDAP version's API and how the processor updates cookies/response controls. The snippet assumes `MAX_ENTRIES` is declared alongside `PAGE_SIZE` and `MAX_PAGES`, with imports for `Arrays`, `Duration`, and DTOs/mappers. The 20-second overall deadline is measured via `nanoTime`; per-`SearchRequest` `timeLimit` is still set separately. Production code must return an **incomplete/limit reached** status if stopped at any quota, never reporting the export as complete.
 
-Một page size nhỏ hơn không tự giảm tổng số dữ liệu nếu client tiếp tục lấy trang. Luôn đặt giới hạn tổng pages, tổng entries, deadline và quyền export.
+A smaller page size alone does not reduce total data if clients keep fetching pages. Always cap total pages, total entries, deadlines, and export permissions.
 
-## 15. Cookie phân trang là trạng thái điều khiển, không phải quyền truy cập
+## 15. Paging Cookies Are Control State, Not Access Rights
 
-Paged Results cookie là dữ liệu opaque do server cấp để tiếp tục search. Ứng dụng không nên:
+A Paged Results cookie is opaque server-issued state to resume a search. The application must never:
 
-- Cho client tự tạo hoặc sửa cookie.
-- Chấp nhận cookie từ user khác hoặc tenant khác.
-- Dùng cookie với base DN/filter khác.
-- Log cookie nguyên văn.
-- Lưu cookie vô thời hạn.
-- Cho phép client lặp vô hạn chỉ bằng cách gửi lại cookie.
+- Let clients craft or modify cookies.
+- Accept cookies from another user or another tenant.
+- Reuse a cookie with a different base DN or filter.
+- Log raw cookies verbatim.
+- Store cookies indefinitely.
+- Let clients loop endlessly merely by replaying cookies.
 
-Nếu cần expose cursor cho REST API, tạo cursor token do ứng dụng ký/mã hóa và gắn với user/tenant, query fingerprint, page state, expiry và quota. Cookie LDAP gốc nên được giữ phía server hoặc được bảo vệ trong token có xác thực toàn vẹn.
+If exposing a cursor in a REST API, generate an application-signed/encrypted cursor token bound to user/tenant, query fingerprint, page state, expiration, and quota. The raw LDAP cookie should stay server-side or be integrity-protected inside the token.
 
-Khi client gửi cursor, kiểm tra người gọi vẫn có quyền với cùng query scope. Không coi việc có cookie là bằng chứng authorization.
+When a client submits a cursor, verify the caller still holds permission for the same query scope. Never treat possession of a cookie as proof of authorization.
 
-## 16. Server-side administrative limits
+## 16. Server-Side Administrative Limits
 
-Client controls là một lớp bảo vệ. LDAP server cần policy riêng để hạn chế search từ các bind identity.
+Client controls are one defense layer. The LDAP server needs its own policy to restrict searches from bind identities.
 
-Ví dụ:
+Examples:
 
-- OpenLDAP có cơ chế limits theo database/identity và các cấu hình như olcLimits.
-- Active Directory áp dụng LDAP query policies như giới hạn số entry trả về, thời gian truy vấn và một số tài nguyên search.
-- Các sản phẩm directory khác có cấu hình admin limit, maximum page size, query duration hoặc giới hạn operation riêng.
+- OpenLDAP provides per-database/per-identity limits and configurations such as `olcLimits`.
+- Active Directory enforces LDAP query policies such as max returned entries, query duration, and search resource caps.
+- Other directory products offer their own admin limits, maximum page sizes, query durations, or operation caps.
 
-Tên tham số, default và phạm vi áp dụng phụ thuộc sản phẩm/version. Không sao chép cấu hình OpenLDAP sang Active Directory hoặc ngược lại.
+Parameter names, defaults, and applicability depend on product/version. Never copy OpenLDAP config into Active Directory or vice versa.
 
-Hãy cấu hình server limits để bảo vệ directory ngay cả khi một ứng dụng bị lỗi hoặc bị chiếm quyền. App-side countLimit không đủ vì client có thể bỏ qua code đó và gửi LDAP request trực tiếp nếu credential bị lộ.
+Configure server limits to protect the directory even when an application has bugs or is compromised. App-side `countLimit` is not enough because an attacker with a leaked credential can bypass app code and send LDAP requests directly.
 
-## 17. Bind identity và ACL giới hạn dữ liệu đọc
+## 17. Bind Identity and ACLs Restrict Readable Data
 
-Dùng service account có quyền đọc tối thiểu:
+Use least-privilege reader service accounts:
 
-- Search account chỉ đọc các OU và attribute phục vụ use case.
-- Provisioning account có quyền ghi trên OU cần thiết.
-- Account quản trị directory tách biệt khỏi ứng dụng runtime.
-- Không dùng Directory Manager/domain admin cho search thông thường.
-- ACL phải giới hạn cả entry lẫn attribute.
+- Search accounts read only the OUs and attributes serving their use cases.
+- Provisioning accounts hold write rights only on required OUs.
+- Directory admin accounts stay separate from runtime applications.
+- Never use Directory Manager/domain admin for routine searches.
+- ACLs must constrain both entries and attributes.
 
-Một ứng dụng có thể projection chỉ trả uid, cn, mail nhưng bind identity vẫn có quyền đọc mọi attribute. Nếu một endpoint khác bị lỗi, dữ liệu nhạy cảm vẫn có thể bị lộ. ACL server-side là lớp bảo vệ độc lập với DTO.
+An application projection might return only `uid`, `cn`, and `mail`, yet its bind identity can still hold read permission on every attribute. If another endpoint has a flaw, sensitive data can still leak. Server-side ACLs are a defense layer independent of DTOs.
 
-Nếu cần nhiều quyền search khác nhau, cân nhắc tách service account hoặc ContextSource theo use case. Không truyền bind credential từ client.
+If distinct search privileges are needed, consider separate service accounts or `ContextSource` beans per use case. Never accept bind credentials from clients.
 
-## 18. Giới hạn tần suất request
+## 18. Request Rate Limiting
 
-Rate limit ngăn một người gọi gửi quá nhiều SearchRequest trong một khoảng thời gian.
+Rate limiting prevents a caller from sending too many `SearchRequest`s within a time window.
 
-Các chiều quota có thể gồm:
+Quota dimensions can include:
 
-| Dimension | Ví dụ |
+| Dimension | Example |
 |---|---|
-| User/service principal | Số search mỗi phút |
-| Tenant/business unit | Tổng request và entry trả về |
-| Endpoint/use case | Search UID khác với bulk export |
-| Source IP/API client | Phát hiện client bị lỗi hoặc lạm dụng |
-| Query cost class | Presence/subtree search có quota thấp hơn exact lookup |
-| Export job | Số job đồng thời và tổng page budget |
+| User/service principal | Searches per minute |
+| Tenant/business unit | Total requests and returned entries |
+| Endpoint/use case | UID lookup differs from bulk export |
+| Source IP/API client | Detect misbehaving or abusive clients |
+| Query cost class | Presence/subtree searches get tighter quotas than exact lookups |
+| Export jobs | Concurrent jobs and total page budget |
 
-Không dùng một quota chung cho mọi query. Một exact lookup theo UID trong ONELEVEL scope rẻ hơn một subtree search với substring filter trên attribute không index.
+Never apply one flat quota across all query types. An exact UID lookup in `ONELEVEL` scope is far cheaper than a subtree search with a substring filter on an unindexed attribute.
 
-Rate limit cần được thực thi ở API gateway và/hoặc application service. Nếu có nhiều instance ứng dụng, quota toàn hệ thống cần dùng bộ đếm phân tán hoặc gateway chung; limiter trong bộ nhớ từng instance chỉ giới hạn cục bộ.
+Enforce rate limits at the API gateway and/or application service. Across multiple app instances, system-wide quotas need distributed counters or a shared gateway; per-instance in-memory limiters enforce only locally.
 
-## 19. Giới hạn concurrency và backpressure
+## 19. Concurrency Limits and Backpressure
 
-Rate limit kiểm soát số request trong thời gian; concurrency limit kiểm soát số request đang chạy đồng thời.
+Rate limits control requests over time; concurrency limits control requests running simultaneously.
 
-Ví dụ:
+Example:
 
 ~~~text
 Incoming search requests
@@ -547,158 +547,158 @@ Incoming search requests
    Global concurrency cap
           |
           v
-   LDAP connection pool
+    LDAP connection pool
           |
           v
       LDAP server
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Đặt giới hạn số search đồng thời cho endpoint.
-- Giới hạn số bulk export worker.
-- Dùng queue/backpressure khi công việc vượt năng lực.
-- Không để request chờ vô hạn connection pool.
-- Tách workload interactive (login/lookup) khỏi bulk reconciliation/export nếu có thể.
-- Có deadline tổng và cancellation khi client disconnect.
-- Khi quá tải, trả 429/503 theo contract thay vì xếp hàng vô hạn.
+- Cap concurrent searches per endpoint.
+- Cap concurrent bulk export workers.
+- Apply bounded queues/backpressure when load exceeds capacity.
+- Never let requests wait indefinitely on a connection pool.
+- Separate interactive workloads (login/lookup) from bulk reconciliation/export whenever possible.
+- Enforce an overall deadline and cancel work when clients disconnect.
+- Under overload, return 429/503 per contract instead of queuing endlessly.
 
-Connection pool chỉ tái sử dụng connection và giới hạn số connection; nó không tự giới hạn request rate hay chi phí filter. Một connection có thể thực hiện nhiều operation theo thời gian.
+A connection pool only reuses connections and caps connection count; it does not automatically limit request rate or filter cost. One connection can execute many operations over time.
 
-## 20. Timeout ở nhiều lớp
+## 20. Multi-Layer Timeouts
 
-Một search có thể chờ ở nhiều giai đoạn:
+A search can block at multiple stages:
 
-1. Chờ connection pool cấp context.
-2. Kết nối TCP/TLS.
+1. Waiting for a connection pool to yield a context.
+2. TCP/TLS handshake.
 3. Bind/authentication.
-4. Server đánh giá filter.
-5. Server trả entry và controls.
-6. Client đọc hết NamingEnumeration.
-7. Ứng dụng map DTO và serialize response.
+4. Server-side filter evaluation.
+5. Server returning entries and controls.
+6. Client draining the `NamingEnumeration`.
+7. Application mapping DTOs and serializing the response.
 
-SearchControls timeLimit chủ yếu đặt giới hạn thời gian search tại server. Nó không thay thế connection timeout, read/socket timeout, pool acquisition timeout hay deadline HTTP.
+`SearchControls` `timeLimit` primarily caps server-side search time. It does not replace connection timeouts, read/socket timeouts, pool acquisition timeouts, or HTTP deadlines.
 
-Hãy đặt timeout theo thứ tự phù hợp: thời gian chờ pool và connect phải nằm trong request budget; server search limit ngắn hơn deadline tổng; ứng dụng còn thời gian xử lý response và trả lỗi có kiểm soát.
+Order timeouts consistently: pool wait and connect time must fit inside the request budget; server search limits must be shorter than the overall deadline; the application still needs time to process the response and return controlled errors.
 
-Không đặt client timeout quá ngắn đến mức client thường xuyên bỏ cuộc trong khi server vẫn xử lý query. Khi timeout, connection/context có thể cần được đóng hoặc loại khỏi pool theo hành vi provider.
+Do not set client timeouts so short that clients routinely abort while the server keeps grinding through queries. Upon timeout, connections/contexts may need to be closed or evicted from the pool depending on provider behavior.
 
-## 21. Xử lý sizeLimitExceeded và timeLimitExceeded
+## 21. Handling `sizeLimitExceeded` and `timeLimitExceeded`
 
-LDAP có result code phổ biến:
+LDAP defines standard result codes:
 
-| Result code | Tên | Ý nghĩa xử lý |
+| Result code | Name | Handling meaning |
 |---:|---|---|
-| 3 | timeLimitExceeded | Server dừng search do vượt time limit |
-| 4 | sizeLimitExceeded | Search vượt giới hạn số entry |
-| 11 | adminLimitExceeded | Vượt administrative limit của server |
-| 12 | unavailableCriticalExtension | Server không hỗ trợ critical control/extension |
-| 50 | insufficientAccessRights | Bind identity không đủ quyền |
-| 51 | busy | Server tạm thời bận |
-| 52 | unavailable | Directory không khả dụng |
+| 3 | `timeLimitExceeded` | Server stopped the search due to exceeding time limit |
+| 4 | `sizeLimitExceeded` | Search exceeded entry count limit |
+| 11 | `adminLimitExceeded` | Exceeded server administrative limit |
+| 12 | `unavailableCriticalExtension` | Server does not support critical control/extension |
+| 50 | `insufficientAccessRights` | Bind identity lacks sufficient permissions |
+| 51 | `busy` | Server temporarily busy |
+| 52 | `unavailable` | Directory unavailable |
 
-Tùy JNDI provider và Spring LDAP version, lỗi có thể được chuyển thành các exception trong hệ thống NamingException/DataAccessException. Hãy log result code gốc nếu có thể và phân biệt lỗi limit với lỗi kết nối.
+Depending on the JNDI provider and Spring LDAP version, errors are translated into exceptions in the `NamingException`/`DataAccessException` hierarchy. Log the underlying result code where possible and distinguish limit errors from connectivity errors.
 
-Nếu search bị giới hạn:
+When a search hits a limit:
 
-- Không coi tập kết quả nhận được là đầy đủ.
-- Không đánh dấu batch đồng bộ đã hoàn tất.
-- Không tự tăng limit rồi retry vô hạn.
-- Ghi lại query fingerprint, base/scope, page, thời gian và limit đã chạm.
-- Thu hẹp filter/base hoặc chuyển sang pagination/job quản trị có quota.
-- Nếu cần dữ liệu đầy đủ, tiếp tục theo cursor/checkpoint có kiểm soát hoặc báo rõ incomplete.
+- Never treat the returned subset as complete.
+- Never mark a sync batch as finished.
+- Never raise the limit automatically and retry endlessly.
+- Record the query fingerprint, base/scope, page, duration, and limit hit.
+- Narrow the filter/base or move to quota-controlled pagination/admin jobs.
+- If full data is required, resume from a controlled cursor/checkpoint or explicitly report incomplete.
 
-## 22. Retry khi LDAP bận hoặc quá tải
+## 22. Retries When LDAP Is Busy or Overloaded
 
-Retry có thể làm tình hình xấu hơn nếu không giới hạn.
+Retries can worsen an outage if unbounded.
 
-| Lỗi | Retry? | Hướng xử lý |
+| Error | Retry? | Direction |
 |---|---|---|
-| Invalid filter / invalid DN | Không | Sửa input/code |
-| Insufficient access rights | Không retry tự động | Sửa ACL/bind identity |
-| Size/time/admin limit | Không retry cùng query vô hạn | Thu hẹp query hoặc thay đổi job policy |
-| Busy / unavailable tạm thời | Có giới hạn | Exponential backoff + jitter |
-| Connection reset | Có điều kiện | Reconnect, giới hạn attempts, quan sát unknown outcome |
-| Client cancelled | Không | Dừng xử lý và giải phóng tài nguyên |
-| Unavailable critical extension | Không lặp cùng request | Kiểm tra server capability hoặc bỏ tính năng theo policy |
+| Invalid filter / invalid DN | No | Fix input/code |
+| Insufficient access rights | No automatic retry | Fix ACLs/bind identity |
+| Size/time/admin limit | No endless retries of same query | Narrow query or adjust job policy |
+| Temporary busy / unavailable | Bounded | Exponential backoff + jitter |
+| Connection reset | Conditional | Reconnect, cap attempts, monitor unknown outcomes |
+| Client cancelled | No | Stop processing and release resources |
+| Unavailable critical extension | Do not repeat identical request | Check server capabilities or drop feature per policy |
 
-Với SearchRequest thuần đọc, retry thường không làm thay đổi dữ liệu nhưng vẫn tạo tải lặp. Dùng số lần retry nhỏ, backoff có jitter, circuit breaker và global concurrency cap.
+Even for read-only `SearchRequest`s, retries create repeated load. Use small retry counts, jittered backoff, circuit breakers, and global concurrency caps.
 
-Không retry từng page đồng thời trên nhiều worker nếu server đang trả busy. Tạm giảm tốc độ và resume từ trạng thái cookie/checkpoint hợp lệ.
+Never retry individual pages concurrently across many workers while the server returns `busy`. Slow down temporarily and resume from a valid cookie/checkpoint state.
 
-## 23. Cache và dữ liệu nhạy cảm
+## 23. Caching and Sensitive Data
 
-Cache có thể giảm số search lặp lại, nhưng cần đánh đổi freshness và quyền truy cập.
+Caching reduces repeated searches, at the trade-off of freshness and access control.
 
-- Cache metadata ít thay đổi như danh mục OU hoặc thông tin hiển thị công khai trong ứng dụng.
-- Cache theo identity/tenant và quyền truy cập; không dùng cache key chỉ dựa trên uid nếu kết quả phụ thuộc caller.
-- TTL ngắn hơn cho membership/authorization.
-- Invalidate khi dữ liệu nguồn thay đổi nếu có event đáng tin cậy.
-- Không cache userPassword, credential, token hoặc dữ liệu nhạy cảm không cần thiết.
-- Không dùng stale cache để cấp quyền nhạy cảm nếu policy yêu cầu kiểm tra hiện thời.
-- Giới hạn kích thước cache và chống cache stampede.
+- Cache low-churn metadata such as OU lists or public application display info.
+- Cache by identity/tenant and access permissions; never key solely by `uid` when results depend on the caller.
+- Use shorter TTLs for membership/authorization data.
+- Invalidate when source data changes if reliable events exist.
+- Never cache `userPassword`, credentials, tokens, or unnecessary sensitive fields.
+- Never use stale caches for sensitive authorization decisions when policy mandates live checks.
+- Bound cache size and guard against cache stampedes.
 
-Cache không thay thế ACL và không nên trở thành bản sao dữ liệu LDAP không kiểm soát. Log cache hit/miss bằng metric tổng hợp, không ghi PII vào label.
+Caches do not replace ACLs and should not become an uncontrolled mirror of LDAP data. Track cache hits/misses via aggregate metrics without putting PII in labels.
 
-## 24. Logging và observability an toàn
+## 24. Safe Logging and Observability
 
-Theo dõi chất lượng và mức độ sử dụng query mà không ghi dữ liệu nhạy cảm.
+Monitor query health and usage without logging sensitive data.
 
-Metric gợi ý:
+Suggested metrics:
 
-- ldap_search_requests_total{use_case,result}
-- ldap_search_duration_seconds{use_case}
-- ldap_search_entries_returned{use_case}
-- ldap_search_limit_reached_total{limit_type}
-- ldap_search_response_bytes
-- ldap_search_pages_total{use_case}
-- ldap_search_rate_limited_total{use_case}
-- ldap_search_in_flight
-- ldap_connection_pool_wait_seconds
-- ldap_search_retry_total{reason}
+- `ldap_search_requests_total{use_case,result}`
+- `ldap_search_duration_seconds{use_case}`
+- `ldap_search_entries_returned{use_case}`
+- `ldap_search_limit_reached_total{limit_type}`
+- `ldap_search_response_bytes`
+- `ldap_search_pages_total{use_case}`
+- `ldap_search_rate_limited_total{use_case}`
+- `ldap_search_in_flight`
+- `ldap_connection_pool_wait_seconds`
+- `ldap_search_retry_total{reason}`
 
-Không dùng DN, uid, email, filter đầy đủ, raw cookie hoặc attribute value làm metric label. Những giá trị này tạo cardinality cao và có thể chứa PII.
+Never use DNs, UIDs, emails, full filters, raw cookies, or attribute values as metric labels. They create high cardinality and can contain PII.
 
-Log có thể ghi:
+Logs may record:
 
 - Correlation/request ID.
-- Use case và endpoint.
-- Base alias đã cấu hình, scope và query class.
-- Filter template đã redact.
-- Count/time limit, page size và số kết quả.
-- Result code và thời gian.
-- Caller/service principal ở dạng đã bảo vệ.
+- Use case and endpoint.
+- Configured base alias, scope, and query class.
+- Redacted filter template.
+- Count/time limits, page size, and result count.
+- Result code and duration.
+- Protected caller/service principal identifiers.
 
-Không log bind password, userPassword, certificate bytes, toàn bộ member list hoặc raw filter có dữ liệu người dùng.
+Never log bind passwords, `userPassword`, certificate bytes, full member lists, or raw filters with user data.
 
-## 25. Kiểm thử chống enumeration và query abuse
+## 25. Testing Against Enumeration and Query Abuse
 
-Một bộ test nên xác minh cả giới hạn ứng dụng lẫn hành vi server.
+A test suite should verify both application limits and server behavior.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Base DN bị client thay đổi | Bị từ chối hoặc bỏ qua, dùng base allowlist |
-| Client gửi raw filter | API không chấp nhận |
-| UID quá dài | Validation từ chối trước LDAP call |
-| UID chứa ký tự filter đặc biệt | Được encode an toàn hoặc validation từ chối |
-| Scope SUBTREE không được phép | Không thể bật qua request |
-| Count limit bằng 0 | Không được cấu hình cho endpoint công khai |
-| Query trả hơn count limit | Báo incomplete/limit reached |
-| Server time limit exceeded | Không coi partial result là đầy đủ |
-| Client lặp cookie | Page cap/rate limit chặn |
-| Cookie của tenant khác | Bị từ chối |
-| Request vượt quota | Trả 429/503 theo policy |
-| Nhiều request đồng thời | Concurrency cap/backpressure có hiệu lực |
-| Attribute binary không trong allowlist | Không được trả |
-| Bind identity thiếu ACL | Server từ chối đọc attribute |
-| LDAP busy/unavailable | Retry bounded, không tạo retry storm |
-| Filter unindexed trong test | Timeout/alert/cost policy phát hiện |
+| Client alters Base DN | Rejected or ignored; allowlisted base used |
+| Client sends raw filter | API rejects it |
+| Overlong UID | Validation rejects before LDAP call |
+| UID contains filter special chars | Safely encoded or rejected by validation |
+| Disallowed `SUBTREE` scope | Cannot be enabled via request |
+| `countLimit` equal to 0 | Never configured on public endpoints |
+| Query exceeds `countLimit` | Reports incomplete/limit reached |
+| Server `timeLimitExceeded` | Never treats partial results as complete |
+| Client replays cookie | Blocked by page cap/rate limit |
+| Another tenant's cookie | Rejected |
+| Request exceeds quota | Returns 429/503 per policy |
+| High concurrency requests | Concurrency cap/backpressure engages |
+| Non-allowlisted binary attribute | Not returned |
+| Bind identity lacks ACL | Server denies reading attribute |
+| LDAP busy/unavailable | Bounded retries; no retry storm |
+| Unindexed filter in test | Caught by timeout/alert/cost policy |
 
-Dùng directory test có dữ liệu đủ lớn và index giống production. Mock LdapTemplate chỉ kiểm tra code tạo query; nó không chứng minh server áp dụng size/time/admin limits.
+Use a test directory with realistic data volume and production-like indexes. Mocking `LdapTemplate` only tests query-building code; it does not prove the server enforces size/time/admin limits.
 
-## 26. Ví dụ kiểm thử giới hạn SearchControls
+## 26. Example Testing `SearchControls` Limits
 
-Một unit test có thể xác minh ứng dụng đặt giới hạn trước khi gọi LDAP. Với Spring LDAP, dùng mock/spy LdapTemplate hoặc tách hàm tạo SearchControls để test:
+A unit test can verify the application sets limits before calling LDAP. With Spring LDAP, mock/spy `LdapTemplate` or extract the `SearchControls` builder for testing:
 
 ~~~java
 SearchControls controls = buildPersonSearchControls();
@@ -717,7 +717,7 @@ assertArrayEquals(
 assertFalse(controls.getReturningObjFlag());
 ~~~
 
-Hàm cấu hình nên có policy constants tập trung:
+The configuration helper should centralize policy constants:
 
 ~~~java
 static SearchControls buildPersonSearchControls() {
@@ -733,77 +733,77 @@ static SearchControls buildPersonSearchControls() {
 }
 ~~~
 
-Unit test chứng minh ứng dụng không quên đặt giới hạn. Integration test vẫn cần xác minh LDAP server thực thi controls và trả result code như dự kiến.
+Unit tests prove the application remembers to set limits. Integration tests are still required to confirm the LDAP server enforces controls and returns the expected result codes.
 
-## 27. Runbook khi truy vấn vượt giới hạn
+## 27. Runbook When Queries Hit Limits
 
-Khi metric cho thấy query thường xuyên chạm limit:
+When metrics show queries frequently hitting limits:
 
-1. Xác định use case và caller, không bắt đầu bằng cách tăng limit.
-2. Kiểm tra base DN và scope có rộng hơn cần thiết không.
-3. Kiểm tra filter có presence/substring/OR quá lớn không.
-4. Kiểm tra attribute có index phù hợp không.
-5. Kiểm tra projection có đang lấy binary/multi-valued data không.
-6. Đối chiếu count/time limit phía ứng dụng và administrative limit phía server.
-7. Xem số request đồng thời, pool wait và retry.
-8. Chạy lại với dataset đại diện trong môi trường test.
-9. Thay query hoặc chuyển sang export job có quota/checkpoint.
-10. Chỉ điều chỉnh server limit sau khi có đánh giá tải và phê duyệt vận hành.
+1. Identify the use case and caller—do not start by raising limits.
+2. Check whether the base DN and scope are wider than necessary.
+3. Check whether filters use overly broad presence/substring/OR clauses.
+4. Check whether queried attributes have appropriate indexes.
+5. Check whether projections pull binary or large multi-valued data.
+6. Compare app-side count/time limits with server-side administrative limits.
+7. Inspect concurrency, pool wait times, and retries.
+8. Reproduce against a representative dataset in a test environment.
+9. Refactor the query or move to a quota/checkpointed export job.
+10. Adjust server limits only after load evaluation and operational approval.
 
-Nếu query phục vụ login hoặc authorization, không để một bulk export cạnh tranh cùng quota/connection pool mà không có phân tách workload. Cần ưu tiên luồng tương tác quan trọng và giới hạn job nền.
+If queries serve login or authorization, never let bulk exports compete for the same quota/connection pool without workload isolation. Prioritize critical interactive flows and throttle background jobs.
 
-## 28. Bài tập thực hành
+## 28. Practice Exercise
 
-**Bối cảnh:** API tìm kiếm nhân viên đang cho phép client gửi UID, base DN, scope và raw LDAP filter. API trả toàn bộ attributes thành JSON. Một client nội bộ có thể gửi request liên tục.
+**Scenario:** An employee search API currently lets clients send UID, base DN, scope, and a raw LDAP filter. The API serializes all attributes to JSON. An internal client can send requests continuously.
 
-Thực hiện trên LDAP test:
+Implement against a test LDAP server:
 
-1. Thiết kế lại API chỉ nhận các tham số nghiệp vụ được allowlist.
-2. Cố định base DN theo use case và chọn ONELEVEL hoặc OBJECT scope phù hợp.
-3. Dùng AndFilter/EqualsFilter để tạo filter; không nối chuỗi từ input.
-4. Validate độ dài/format UID và giới hạn số phần tử trong filter OR.
-5. Đặt SearchControls countLimit, timeLimit, returningAttributes và returningObjFlag.
-6. Viết DTO chỉ chứa uid, cn, mail.
-7. Thêm LDAP Paged Results với page size cố định và MAX_PAGES.
-8. Khi đạt MAX_PAGES, trả trạng thái incomplete thay vì giả vờ đã lấy hết.
-9. Tạo cursor API gắn với caller, tenant, query fingerprint và expiry.
-10. Thêm rate limit theo principal/tenant và concurrency cap.
-11. Mô phỏng sizeLimitExceeded, timeLimitExceeded, adminLimitExceeded và busy.
-12. Viết retry bounded với backoff/jitter cho lỗi tạm thời.
-13. Xác minh bind identity chỉ đọc được OU/attribute được phép.
-14. Kiểm tra không trả userPassword, binary photo hoặc group membership ngoài nhu cầu.
-15. Đo response bytes, query duration, entries/page, pages/request và limit-reached count.
-16. Mô phỏng client lặp cookie và gửi nhiều request đồng thời; xác minh quota/backpressure.
-17. Viết runbook xử lý query chạm limit mà không tăng limit mù quáng.
+1. Redesign the API to accept only allowlisted business parameters.
+2. Fix the base DN per use case and select `ONELEVEL` or `OBJECT` scope appropriately.
+3. Use `AndFilter`/`EqualsFilter` to build filters; never concatenate strings from input.
+4. Validate UID length/format and cap elements in OR filters.
+5. Set `SearchControls` `countLimit`, `timeLimit`, `returningAttributes`, and `returningObjFlag`.
+6. Write a DTO containing only `uid`, `cn`, and `mail`.
+7. Add LDAP Paged Results with a fixed page size and `MAX_PAGES`.
+8. When `MAX_PAGES` is reached, return an incomplete status instead of pretending all entries were fetched.
+9. Create an API cursor bound to caller, tenant, query fingerprint, and expiration.
+10. Add per-principal/per-tenant rate limits and a concurrency cap.
+11. Simulate `sizeLimitExceeded`, `timeLimitExceeded`, `adminLimitExceeded`, and `busy`.
+12. Implement bounded retries with backoff/jitter for transient errors.
+13. Verify the bind identity can read only permitted OUs/attributes.
+14. Confirm `userPassword`, binary photos, and unneeded group memberships are never returned.
+15. Measure response bytes, query duration, entries/page, pages/request, and limit-reached counts.
+16. Simulate a client replaying cookies and firing concurrent requests; verify quotas/backpressure.
+17. Write a runbook for handling limit-hitting queries without blindly raising limits.
 
-**Tiêu chí hoàn thành:** API không nhận raw filter/base/scope tùy ý, mọi search có giới hạn thời gian/số entry/projection, pagination có tổng quota, tần suất/concurrency được kiểm soát, server ACL/administrative limits được xác minh và partial results không bị coi là hoàn tất.
+**Completion criteria:** The API rejects arbitrary raw filters/bases/scopes, every search has time/entry/projection limits, pagination has total quotas, request rate and concurrency are bounded, server ACLs/administrative limits are verified, and partial results are never treated as complete.
 
-## 29. Tổng kết và tài liệu tham khảo
+## 29. Summary and References
 
-Bảo vệ LDAP Search đòi hỏi giới hạn ở nhiều lớp. Base DN và scope xác định vùng dữ liệu; filter và index ảnh hưởng chi phí server; count/time limit hạn chế một request; projection và response budget giảm dữ liệu; page cap, rate limit và concurrency cap ngăn enumeration và quá tải.
+Securing LDAP Search requires multi-layer limits. Base DN and scope define the search region; filters and indexes govern server cost; count/time limits bound a single request; projections and response budgets minimize payloads; page caps, rate limits, and concurrency caps prevent enumeration and overload.
 
-Các nguyên tắc cần nhớ:
+Principles to remember:
 
-- Không nhận raw LDAP filter, base DN hoặc scope tùy ý từ client.
-- Dùng allowlist và Filter API để encode assertion values.
-- Chọn base/scope nhỏ nhất đáp ứng use case.
-- Đặt countLimit và timeLimit; tránh giá trị 0 của SearchControls vì đó là không giới hạn.
-- Chỉ trả attribute cần thiết và map sang DTO.
-- Pagination không thay thế giới hạn tổng số trang/kết quả.
-- Cookie là trạng thái điều khiển, không phải authorization token.
-- Kết hợp client controls với server administrative limits và ACL.
-- Rate limit, concurrency cap, backpressure và retry bounded phải hoạt động cùng nhau.
-- Không coi partial result do limit là dữ liệu hoàn chỉnh.
-- Log query metadata đã redact, không log PII hoặc credential.
-- Kiểm thử với directory server thật và dữ liệu đại diện.
+- Never accept arbitrary raw LDAP filters, base DNs, or scopes from clients.
+- Use allowlists and the Filter API to encode assertion values.
+- Choose the narrowest base/scope that satisfies the use case.
+- Set `countLimit` and `timeLimit`; avoid `0` in `SearchControls` because it means unlimited.
+- Return only necessary attributes and map to DTOs.
+- Pagination does not replace caps on total pages or results.
+- Cookies are control state, not authorization tokens.
+- Combine client controls with server administrative limits and ACLs.
+- Rate limits, concurrency caps, backpressure, and bounded retries must work together.
+- Never treat partial results caused by limits as complete data.
+- Log redacted query metadata, never PII or credentials.
+- Test against a real directory server with representative data.
 
-Tài liệu tham khảo:
+References:
 
-- [RFC 4511 — Lightweight Directory Access Protocol: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, SearchResult, limits và LDAP controls.
-- [RFC 4515 — LDAP String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp và escaping assertion value trong filter.
-- [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696): Paged Results Control và cookie.
-- [Java SE — SearchControls](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/SearchControls.html): search scope, count limit, time limit và returning attributes.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): LdapTemplate, query builder, filter API và paged results processor.
-- [OpenLDAP Administrator's Guide — Limits](https://www.openldap.org/doc/admin26/limits.html): giới hạn search theo identity/database trong OpenLDAP.
-- [Microsoft Learn — LDAP policies](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/view-set-ldap-policy-using-ntdsutil): LDAP query policies và administrative limits trong Active Directory.
-- [OWASP — LDAP Injection](https://owasp.org/www-community/attacks/LDAP_Injection): rủi ro filter injection và cách phòng tránh.
+- [RFC 4511 — Lightweight Directory Access Protocol: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): `SearchRequest`, `SearchResult`, limits, and LDAP controls.
+- [RFC 4515 — LDAP String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter syntax and escaping assertion values.
+- [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696): Paged Results Control and cookies.
+- [Java SE — SearchControls](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/SearchControls.html): search scope, count limit, time limit, and returning attributes.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, query builder, filter API, and paged results processor.
+- [OpenLDAP Administrator's Guide — Limits](https://www.openldap.org/doc/admin26/limits.html): per-identity/per-database search limits in OpenLDAP.
+- [Microsoft Learn — LDAP policies](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/view-set-ldap-policy-using-ntdsutil): LDAP query policies and administrative limits in Active Directory.
+- [OWASP — LDAP Injection](https://owasp.org/www-community/attacks/LDAP_Injection): filter injection risks and mitigations.

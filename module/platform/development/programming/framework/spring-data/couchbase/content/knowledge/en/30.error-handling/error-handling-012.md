@@ -1,18 +1,18 @@
-# Thu thập ngữ cảnh chẩn đoán mà không lộ thông tin bí mật
+# Collecting Diagnostic Context Without Leaking Secrets
 
-## 1. Vấn đề: chẩn đoán được lỗi nhưng không biến log thành nơi rò rỉ dữ liệu
+## 1. The Problem: Diagnosing Failures Without Turning Logs into a Data Leak
 
-Trong module **SPRING_DATA_COUCHBASE**, chúng ta phát triển tầng truy cập Couchbase bằng Spring Data với document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive.
+In the **SPRING_DATA_COUCHBASE** module, we build a Couchbase data access layer in Spring Data using document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs.
 
-Một lỗi production có thể chỉ được nhìn thấy dưới dạng:
+A production failure might surface only as:
 
 ```text
 Order lookup failed after retries.
 ```
 
-Thông báo này quá ít thông tin: không biết request thuộc KV hay Query service, là timeout trước hay sau khi dispatch, có CAS conflict không, index chưa sẵn sàng hay scope/collection sai.
+That message gives too little information: you cannot tell whether the request targeted KV or Query Service, timed out before or after dispatch, hit a CAS conflict, suffered an unready index, or used the wrong scope/collection.
 
-Ngược lại, log **toàn bộ exception**, SQL++ statement, query parameters và document JSON có thể tiết lộ thông tin nghiêm trọng:
+Conversely, logging the **full exception**, SQL++ statement, query parameters, and document JSON can expose severe secrets:
 
 ```text
 GET failed for documentId=customer::lan@example.test
@@ -21,31 +21,31 @@ Authorization: Bearer eyJ...
 payload={"email":"lan@example.test","card_token":"tok_..."}
 ```
 
-Lỗi thứ hai còn nguy hiểm hơn lỗi thứ nhất: log thường được gửi qua collector, APM, search dashboard, incident ticket, chat và bên thứ ba hỗ trợ. Một bí mật xuất hiện trong log có thể được sao chép, lưu trữ lâu dài và cấp quyền đọc rộng hơn database.
+The second mistake is far more dangerous than the first: logs routinely flow through collectors, APMs, search dashboards, incident tickets, chat channels, and third-party support. Any secret written to logs gets copied, retained long-term, and exposed to broader read permissions than the database itself.
 
-**Mục tiêu của bài:** thu thập **đủ tín hiệu để phân loại, định vị và khôi phục sự cố**, nhưng chỉ qua một **schema chẩn đoán đã cho phép**; không xuất raw document, key chứa định danh, connection string, credentials, SQL++ parameter values hoặc object exception không được kiểm duyệt.
+**Lesson goal:** collect **enough signal to classify, pinpoint, and recover from incidents**, strictly through an **approved diagnostic allowlist schema**, without outputting raw documents, identifying keys, connection strings, credentials, SQL++ parameter values, or unsanitized exception objects.
 
-### Bạn sẽ làm được gì?
+### What Will You Be Able to Do?
 
-1. Phân loại `CouchbaseException`, `ErrorContext` và Spring `DataAccessException` mà không ghi raw message/context.
-2. Thiết kế structured diagnostic event gồm operation, error category, service, correlation ID, latency, timeout, outcome/retry signal và **không chứa payload bí mật**.
-3. Nhận ra những trường dữ liệu tiềm ẩn bí mật ngay trong `ErrorContext`, exception cause và traces.
-4. Tách **business request ID**, **SDK request ID** và **trace/span ID** theo đúng mục đích.
-5. Viết Java adapter an toàn cho blocking, async `CompletableFuture` và reactive `Mono`.
-6. Dùng log redaction của Couchbase SDK đúng quy trình, không coi nó là phép bảo vệ tuyệt đối cho application logs.
-7. Dùng metric labels, tracing attributes và SQL++ parameterization mà không gây rò rỉ hay high cardinality.
-8. Phân tích CAS conflict, ambiguous timeout, durability failure, query/index lag và lỗi sub-document mà vẫn giữ bí mật.
-9. Kiểm thử bằng secret sentinels và vận hành chính sách retention, phân quyền, export sự cố.
+1. Classify `CouchbaseException`, `ErrorContext`, and Spring `DataAccessException` without logging raw messages or contexts.
+2. Design a structured diagnostic event containing operation, error category, service, correlation ID, latency, timeout, and outcome/retry signal—**with zero secret payloads**.
+3. Recognize potentially sensitive fields inside `ErrorContext`, exception cause chains, and traces.
+4. Separate **business request IDs**, **SDK request IDs**, and **trace/span IDs** according to their proper roles.
+5. Write safe Java adapters for blocking, async `CompletableFuture`, and reactive `Mono` pipelines.
+6. Use Couchbase SDK log redaction properly as part of a workflow without treating it as complete protection for application logs.
+7. Emit metric labels, tracing attributes, and SQL++ parameterizations without data leaks or high cardinality.
+8. Analyze CAS conflicts, ambiguous timeouts, durability failures, query/index lag, and sub-document errors safely.
+9. Test using secret sentinels and enforce log retention, access control, and incident export policies.
 
-## 2. Bối cảnh kỹ thuật: hai luồng ghi, nhiều hệ thống nhận log
+## 2. Technical Context: Two Write Paths, Many Log Sinks
 
-Ví dụ dịch vụ Spring Boot xử lý một đơn hàng:
+Consider a Spring Boot service processing an order:
 
 ```java
 OrderDocument order = orderRepository.findById(id)
     .orElseThrow();
 
-// Một đường khác dùng raw SDK:
+// Another path using the raw SDK:
 orders.mutateIn(
     id,
     List.of(
@@ -55,18 +55,18 @@ orders.mutateIn(
 );
 ```
 
-Hệ thống có thể gửi thông tin tới:
+Telemetry from this service may flow into:
 
-- Application logger (SLF4J/Logback/Log4j2).
-- Couchbase Java SDK logger và event bus.
+- Application loggers (SLF4J/Logback/Log4j2).
+- Couchbase Java SDK loggers and event bus.
 - Spring WebMVC/WebFlux request logging.
-- Micrometer/Prometheus và OpenTelemetry tracing.
-- Error tracker (Sentry/incident platform).
-- API error response đến client.
-- Lịch sử job, dead-letter queue, message broker.
-- Hỗ trợ kỹ thuật, support bundles và incident ticket.
+- Micrometer/Prometheus and OpenTelemetry tracing.
+- Error trackers (Sentry / incident platforms).
+- HTTP API error responses sent to clients.
+- Job histories, dead-letter queues, and message brokers.
+- Technical support bundles and incident tickets.
 
-Mỗi điểm đích có **quyền truy cập, retention và khả năng export khác nhau**. Cần thiết kế tiêu chuẩn chẩn đoán chung, không chỉ sửa một `logger.warn`.
+Each destination has **different access controls, retention windows, and export boundaries**. You must establish a unified diagnostic standard rather than patching a single `logger.warn`.
 
 ```mermaid
 flowchart TD
@@ -80,122 +80,122 @@ flowchart TD
     G --> H["Project into strict safe allowlist"]
     H --> I["Structured log / metrics / spans"]
     H --> J["Sanitized API error"]
-    F -. "Chỉ khi được phê duyệt" .-> K["Secure diagnostic channel: restricted / redacted"]
+    F -. "Only when explicitly approved" .-> K["Secure diagnostic channel: restricted / redacted"]
 ```
 
-**Điểm an toàn:** giữa `Exception / result` và mọi sink thường dùng phải có **bước biến đổi sang dữ liệu an toàn**. Đừng gửi nguyên object rồi hy vọng sink/collector che hết.
+**Security principle:** between `Exception / result` and every everyday sink, there must be a **projection step onto safe data**. Never pass raw objects through and hope downstream sinks/collectors scrub everything.
 
-## 3. Mô hình đe dọa đối với diagnostic data
+## 3. Threat Model for Diagnostic Data
 
-Cần cân nhắc không chỉ attacker từ bên ngoài, mà còn rủi ro từ người vận hành, quyền truy cập dashboard, hệ thống liên kết và bản sao ngoài dự kiến.
+Consider not only external attackers, but also operator privilege creep, overly broad dashboard access, linked downstream systems, and unintended copies.
 
-### 3.1. Những loại dữ liệu cần bảo vệ
+### 3.1. Data Categories Requiring Protection
 
-| Dữ liệu | Ví dụ | Nguy cơ |
+| Data | Example | Risk |
 | --- | --- | --- |
-| Credentials | Password, API key, JWT, OAuth bearer token | Chiếm quyền truy cập. |
-| Kết nối DB | `couchbases://user:secret@host` hoặc secrets trong config | Tiết lộ credentials/hạ tầng. |
-| Document key | `customer::lan@example.test` hoặc `tenant::A::account::123` | Lộ PII, tenant identity, business ID. |
-| Body JSON | Email, số điện thoại, địa chỉ, payment token, trạng thái nhạy cảm | Rò rỉ dữ liệu cá nhân/nghiệp vụ. |
-| SQL++ query text | Predicate có literal email/token; dynamic statement | Lộ thông tin tìm kiếm và schema. |
-| Query parameters | `$email`, `$accountId`, `$token` | Lộ input bí mật dù SQL template an toàn. |
-| Full exception/cause | Exception message chứa document ID, statement, endpoint | Log raw có thể đưa mọi giá trị trên vào sink. |
-| Request/response headers | `Authorization`, `Cookie`, internal tokens | Chiếm phiên hoặc thông tin nội bộ. |
-| Stack trace | User input trong exception message, URLs, endpoint | Lộ bối cảnh nội bộ và input. |
-| Traces | `db.statement`, `db.query.parameter.*`, user ID | Lan truyền PII sang APM. |
-| Metrics labels | Document ID, tenant/email, trace ID | Rò rỉ và high cardinality. |
-| Support bundle | Logs, configs, endpoint details, query snippets | Phát tán sang đối tác/hệ thống khác. |
+| Credentials | Passwords, API keys, JWTs, OAuth bearer tokens | Unauthorized account/system takeover. |
+| DB connection info | `couchbases://user:secret@host` or config secrets | Exposes credentials and topology. |
+| Document keys | `customer::lan@example.test` or `tenant::A::account::123` | Leaks PII, tenant identity, business IDs. |
+| JSON body | Email, phone, address, payment token, sensitive state | Leaks personal or proprietary business data. |
+| SQL++ query text | Predicates with literal emails/tokens; dynamic statements | Exposes search filters and schema. |
+| Query parameters | `$email`, `$accountId`, `$token` | Leaks sensitive inputs despite safe SQL templates. |
+| Full exception/cause | Exception messages containing document IDs, statements, endpoints | Raw logging pushes any of the above into sinks. |
+| Request/response headers | `Authorization`, `Cookie`, internal tokens | Session hijacking or internal token leaks. |
+| Stack traces | User input echoed in messages, URLs, endpoints | Leaks internal execution context and inputs. |
+| Traces | `db.statement`, `db.query.parameter.*`, user IDs | Propagates PII into APM systems. |
+| Metric labels | Document ID, tenant/email, trace ID | Data leaks and cardinality explosion. |
+| Support bundles | Logs, configs, endpoints, query snippets | Spreads secrets to partners or external trackers. |
 
-Không phải mọi ID đều là bí mật tuyệt đối, nhưng hãy coi **document ID là dữ liệu có thể định danh** cho đến khi có chính sách riêng chứng minh ngược lại.
+Not every identifier is strictly confidential, yet you should treat **document IDs as potentially identifying data** until a specific policy proves otherwise.
 
-### 3.2. Rủi ro do dữ liệu tự mang thông tin
+### 3.2. Self-Describing Data Risks
 
-Một key kiểu `order::1001` trong bài học có vẻ vô hại; production có thể dùng `customer::alice@company.test` hoặc nối tenant + mã tài khoản. Vì vậy **không log document key theo mặc định**, kể cả khi hôm nay key chỉ là UUID.
+A key like `order::1001` in a tutorial looks harmless; in production, keys may look like `customer::alice@company.test` or combine tenant and account IDs. Therefore, **never log document keys by default**, even if today’s keys happen to be UUIDs.
 
-Một tên field như `payment.card_token` có thể tiết lộ mô hình bảo mật; không để client tự chọn path rồi đưa raw path vào log. Dùng operation code cố định, ví dụ `UPDATE_SHIPPING_STATUS`.
+Even a field path like `payment.card_token` can reveal security architecture; never let clients pick arbitrary paths and echo raw paths into logs. Use fixed operation codes such as `UPDATE_SHIPPING_STATUS`.
 
-## 4. Nguyên tắc "chỉ thu thập điều cần thiết"
+## 4. The “Collect Only What Is Needed” Principle
 
-Một diagnostic event tốt phải trả lời nhanh:
+A good diagnostic event answers quickly:
 
-- Chuyện gì xảy ra? (`operationCode`).
-- Ở dịch vụ nào? (`KV`/`QUERY`, môi trường và logical collection alias).
-- Thuộc loại lỗi nào? (`NOT_FOUND`, `CAS_CONFLICT`, `TIMEOUT_AMBIGUOUS`…).
-- Bao lâu? (latency).
-- Có retry không? (attempt count hoặc cờ retry).
-- Có thể dò theo request nào? (`correlationId`/`traceId` đã được quản lý).
-- Outcome đã chắc chắn chưa? (`KNOWN_FAILURE`/`UNKNOWN_COMMIT`).
-- Cần làm gì tiếp? (retry, reconcile, sửa schema hoặc kiểm tra cluster).
+- What happened? (`operationCode`).
+- On which service? (`KV`/`QUERY`, environment, and logical collection alias).
+- Which error category? (`NOT_FOUND`, `CAS_CONFLICT`, `TIMEOUT_AMBIGUOUS`, …).
+- How long did it take? (latency).
+- Were there retries? (attempt count or retry flag).
+- Which request ties it together? (governed `correlationId`/`traceId`).
+- Is the outcome certain? (`KNOWN_FAILURE`/`UNKNOWN_COMMIT`).
+- What next action applies? (retry, reconcile, fix schema, or inspect cluster).
 
-Nó **không cần** email, phone, raw SQL statement, body, document ID hay password để trả lời các câu hỏi này.
+It **needs zero** emails, phone numbers, raw SQL statements, payloads, document IDs, or passwords to answer these questions.
 
-### 4.1. Bốn lớp dữ liệu
+### 4.1. Four Data Tiers
 
-| Lớp | Quy tắc | Ví dụ |
+| Tier | Rule | Examples |
 | --- | --- | --- |
-| **A — An toàn để log thường xuyên** | Enum/constant do code sở hữu, số thống kê giới hạn | `GET_ORDER`, `KV`, `CAS_CONFLICT`, `durationMs=28`. |
-| **B — Cho phép có điều kiện** | Dùng khi policy, RBAC và retention cho phép | Logical alias `orders`, stable correlation ID, schema version. |
-| **C — Phải được biến đổi** | HMAC/tokenization hoặc mask theo policy, không dùng raw | HMAC document key nếu thực sự cần correlation xuyên requests. |
-| **D — Không vào log thông thường** | Không bao giờ serialize raw | Password, JWT, access token, body JSON, SQL parameters, exception context chưa lọc. |
+| **A — Safe for routine logging** | Code-owned enums/constants and bounded counters | `GET_ORDER`, `KV`, `CAS_CONFLICT`, `durationMs=28`. |
+| **B — Conditionally permitted** | Allowed where policy, RBAC, and retention permit | Logical alias `orders`, stable correlation ID, schema version. |
+| **C — Must be transformed** | Keyed HMAC/tokenization or masking per policy; never raw | HMAC of document key only when cross-request correlation is strictly required. |
+| **D — Excluded from normal logs** | Never serialize raw | Passwords, JWTs, access tokens, JSON bodies, SQL parameters, unfiltered exception contexts. |
 
-**Deny-by-default:** schema logger chỉ có các field đã whitelist. Nếu SDK version mới xuất hiện field context lạ, hệ thống **không** được tự log nó.
+**Deny-by-default:** the logger schema accepts only allowlisted fields. If a newer SDK release introduces an unfamiliar context field, the system **must not** automatically emit it.
 
-## 5. `ErrorContext` của Java SDK hữu ích nhưng không phải log an toàn
+## 5. Java SDK `ErrorContext`: Useful Diagnostics, Not Log-Safe
 
-Tài liệu Couchbase Java SDK giải thích `CouchbaseException` có getter `context()`; context đôi lúc **null**. Timeout và request-cancellation exceptions thường cung cấp thêm dữ liệu request.
+Couchbase Java SDK documentation explains that `CouchbaseException` exposes a `context()` getter, which may sometimes be **null**. Timeout and request-cancellation exceptions generally populate richer request metadata.
 
-Một context có thể chứa:
+A context can include:
 
 - `requestType`, `requestId`.
 - `retryReasons`, `retried`, `timeoutMs`.
 - `timings`, `status`.
 - `service.type` (KV/Query/…).
 - `service.bucket`/`scope`/`collection`.
-- `service.documentId` đối với KV.
-- `service.statement` đối với SQL++.
-- Endpoint địa chỉ local/remote, channel ID và identifiers khác.
+- `service.documentId` for KV.
+- `service.statement` for SQL++.
+- Local/remote endpoint addresses, channel IDs, and other identifiers.
 
-**Nguy cơ:** SDK tự chèn context vào thông báo exception khi nó được in. Nếu bạn gọi:
+**Risk:** the SDK embeds context directly into the exception message when printed. If you write:
 
 ```java
 log.error("Couchbase failure", exception);
 ```
 
-framework logging có thể in `exception.toString()`, message, cause chain và SDK `ErrorContext`, bao gồm key hoặc query statement. **Không an toàn theo mặc định**.
+the logging framework outputs `exception.toString()`, messages, cause chains, and the SDK `ErrorContext`—including keys or query statements. It is **unsafe by default**.
 
-### 5.1. Không giữ kỳ vọng schema `ErrorContext` ổn định
+### 5.1. Do Not Expect a Stable `ErrorContext` Schema
 
-Tài liệu Java SDK mô tả tên và giá trị của `ErrorContext` là **volatile**, không cam kết tương thích ổn định giữa các phiên bản. Không viết:
+Java SDK docs describe `ErrorContext` field names and values as **volatile**, with no cross-version compatibility guarantee. Never write:
 
 ```java
-// Anti-pattern: serialize toàn bộ context ra JSON log.
+// Anti-pattern: serializing the entire context into JSON logs.
 log.error("db_context={}", cbException.context());
 ```
 
-Cũng không parse chuỗi JSON context để trích `retryReasons[0]`, `documentId` hoặc `statement` theo kiểu brittle rồi ném toàn phần còn lại vào log khi parse lỗi.
+Likewise, avoid brittle JSON parsing of `context()` strings to extract `retryReasons[0]`, `documentId`, or `statement` while dumping the rest as a fallback on parse failure.
 
-Muốn dùng một trường context cho workflow chẩn đoán nâng cao, cần **hợp đồng allowlist theo SDK version**, test thay đổi schema và chính sách dữ liệu. An toàn nhất trong ứng dụng thường là lấy `operationCode`/`logicalCollection` từ chính call site, không phải từ serialization raw của exception.
+If an advanced diagnostic workflow needs a context field, enforce a **version-pinned SDK allowlist**, regression-test schema changes, and govern it under data policy. Most safely, applications obtain `operationCode` and `logicalCollection` from their own call sites rather than serializing raw exceptions.
 
-### 5.2. `context()==null` là bình thường
+### 5.2. `context() == null` Is Normal
 
-`CouchbaseException.context()` không phải API luôn đảm bảo non-null. Một exception do serialization, validation hoặc logic khác có thể không có context. Diagnostic event của ứng dụng vẫn phải có `operationCode`, `correlationId` và `errorCategory` fallback.
+`CouchbaseException.context()` is not guaranteed non-null. Exceptions from serialization, validation, or other code paths may have no context. Application diagnostic events must still emit fallback `operationCode`, `correlationId`, and `errorCategory`.
 
-Không ghi `"context": exception.toString()` như một phương án dự phòng.
+Never fall back to `"context": exception.toString()`.
 
-## 6. Phân biệt request ID của ứng dụng, SDK và trace ID
+## 6. Separating Application Request IDs, SDK IDs, and Trace IDs
 
-Ba ID sau có vai trò khác nhau:
+These identifiers serve distinct purposes:
 
-| ID | Ai sinh? | Mục đích | Lưu ý |
+| ID | Creator | Purpose | Caution |
 | --- | --- | --- | --- |
-| Application correlation ID | Middleware tin cậy, gateway hoặc service | Liên kết log giữa các lớp của một business request | Không tin ID không kiểm chứng từ HTTP header. |
-| SDK `ErrorContext.requestId` | Couchbase SDK | Tìm một internal request trong client diagnostics | Không bảo đảm unique toàn bộ ứng dụng/thời gian. |
-| OpenTelemetry trace/span ID | Tracing runtime | Liên kết request phân tán | Không chứa dữ liệu người dùng; không thay auth hoặc idempotency. |
-| Business operation ID | Domain/service | Phân biệt command đã thực hiện khi retry | Có thể nhạy cảm; log token thay vì raw khi cần. |
+| Application correlation ID | Trusted middleware, gateway, or service | Links logs across layers of one business request | Never blindly trust unvalidated HTTP headers. |
+| SDK `ErrorContext.requestId` | Couchbase SDK | Locates one internal request in client diagnostics | Not globally unique across app/time. |
+| OpenTelemetry trace/span ID | Tracing runtime | Links distributed requests | Must hold no user data; never replaces auth or idempotency. |
+| Business operation ID | Domain/service | Identifies a command across retries | Can be sensitive; log tokens instead of raw values when needed. |
 
-### 6.1. Sinh correlation ID tại trust boundary
+### 6.1. Generating Correlation IDs at the Trust Boundary
 
-Nếu HTTP client gửi `X-Request-ID` chứa email hoặc newline, không chép nguyên nó vào MDC. Một cách an toàn là tạo ID nội bộ:
+If an HTTP client sends `X-Request-ID` containing an email address or newline, never copy it verbatim into MDC. Generate an internal ID safely:
 
 ```java
 import java.util.UUID;
@@ -203,17 +203,17 @@ import java.util.UUID;
 String correlationId = UUID.randomUUID().toString();
 ```
 
-Nếu hệ thống có gateway phát hành ID đã xác thực, có thể dùng ID đó **sau khi xác minh format, độ dài và trust boundary**. Không nhận header user bất kỳ như ID chuẩn của hệ thống.
+If an upstream gateway issues verified IDs, reuse that ID **only after validating format, length, and trust boundaries**. Never accept arbitrary client headers as canonical system IDs.
 
-### 6.2. SDK request ID không phải business operation ID
+### 6.2. SDK Request IDs Are Not Business Operation IDs
 
-SDK có thể retry một operation và sinh các request/dispatch details liên quan. Một command `shipOrder` có thể qua nhiều KV operations; một số nội dung context thay đổi giữa attempts.
+The SDK may retry an operation and track internal request/dispatch metadata across attempts. A single `shipOrder` command can span multiple KV operations whose context values vary between attempts.
 
-Nếu cần ngăn double append/increment, phải dùng **operationId do ứng dụng quản lý** và chính sách idempotency, không dựa vào `ErrorContext.requestId`.
+To prevent duplicate appends or increments, rely on an **application-managed `operationId`** and idempotency policy rather than `ErrorContext.requestId`.
 
-## 7. Schema sự kiện chẩn đoán tối thiểu
+## 7. Minimal Safe Diagnostic Event Schema
 
-Ví dụ một log JSON an toàn, **các giá trị chỉ để minh họa**:
+Example of a safe JSON log record (**values are illustrative only**):
 
 ```json
 {
@@ -231,24 +231,24 @@ Ví dụ một log JSON an toàn, **các giá trị chỉ để minh họa**:
 }
 ```
 
-Không có:
+Deliberately absent:
 
 - `documentId`.
-- `sql.statement` hoặc bind values.
-- Body JSON, request/response payload.
-- Username/password/JWT, connection string.
-- Raw stack trace, `exception.message` hoặc `exception.context`.
-- Trace attributes chứa raw user input.
+- `sql.statement` or bind values.
+- JSON body or request/response payloads.
+- Usernames, passwords, JWTs, or connection strings.
+- Raw stack traces, `exception.message`, or `exception.context`.
+- Trace attributes holding raw user inputs.
 
-Nếu hệ thống bắt buộc có thêm trường, phải qua review bảo mật và cập nhật schema/test allowlist. Một dashboard có quyền rộng không phải lý do chấp nhận xuất mọi giá trị.
+Adding any new field requires security review plus updating schema/allowlist tests. Broad dashboard permissions are never justification to log sensitive values.
 
-### 7.1. Diagnostic event không phải bản sao của exception
+### 7.1. A Diagnostic Event Is Not a Copy of the Exception
 
-Sự kiện là một **projection có chủ ý** từ trạng thái ứng dụng và phân loại lỗi. Nó không cần trường `raw_exception` để có ích. Khi cần raw exception cho chuyên gia điều tra, dùng một đường hỗ trợ **phân quyền/retention/tẩy bí mật riêng**.
+The event is an **intentional projection** of application state and failure classification. It needs no `raw_exception` field to be actionable. When specialists truly need raw exception details, use an isolated support channel with **strict authorization, retention, and scrubbing**.
 
-## 8. Thiết kế enum chuẩn hóa loại lỗi
+## 8. Designing a Normalized Failure Category Enum
 
-Một ứng dụng nên có các category ổn định do chính mình sở hữu:
+An application should own a stable set of failure categories:
 
 ```java
 public enum DbFailureCategory {
@@ -266,29 +266,29 @@ public enum DbFailureCategory {
 }
 ```
 
-Enum không chứa input do người dùng gửi. Khi SDK nâng version, map lại exceptions mà **không phá schema metric/dashboard**.
+This enum contains zero user-supplied text. Across SDK upgrades, you simply update the exception-to-enum mapping **without breaking metric or dashboard schemas**.
 
-### 8.1. Phân loại theo semantics, không theo exception message
+### 8.1. Classify by Semantics, Not Exception Messages
 
-| Lỗi nguồn | Category chuẩn hóa | Hướng xử lý |
+| Source error | Normalized category | Handling direction |
 | --- | --- | --- |
-| `DocumentNotFoundException` | `NOT_FOUND` | Có thể là 404 hoặc dữ liệu bắt buộc mất; phụ thuộc domain. |
-| `DocumentExistsException` | `ALREADY_EXISTS` | Kiểm tra conflict/idempotency. |
-| `CasMismatchException` | `CAS_CONFLICT` | Đọc lại state và retry có giới hạn. |
-| Sub-document path/type exception | `PATH_ERROR` | Sửa path/schema; không retry mù. |
-| Query-specific error | `QUERY_ERROR` | Kiểm tra template/index/parameters/quyền. |
-| `AmbiguousTimeoutException` | `TIMEOUT_AMBIGUOUS` | Outcome có thể đã commit; reconcile. |
-| `UnambiguousTimeoutException` | `TIMEOUT_UNAMBIGUOUS` | Có thể cân nhắc retry theo policy. |
-| Durability ambiguity | `DURABILITY_UNCERTAIN` | Không tự kết luận rollback. |
-| Kết nối/node service unavailable | `UNAVAILABLE` | Kiểm tra topology, endpoint, circuit breaker. |
-| Spring `DataAccessException` không chi tiết | `DATA_ACCESS` | Xem nguyên nhân qua secure debugger, không lộ raw. |
-| Không nhận diện | `UNKNOWN` | Fail closed, metric/alert. |
+| `DocumentNotFoundException` | `NOT_FOUND` | Could be 404 or missing required data; domain-dependent. |
+| `DocumentExistsException` | `ALREADY_EXISTS` | Evaluate conflict/idempotency. |
+| `CasMismatchException` | `CAS_CONFLICT` | Reload state and perform bounded retry. |
+| Sub-document path/type exception | `PATH_ERROR` | Fix path/schema; never retry blindly. |
+| Query-specific error | `QUERY_ERROR` | Check template/index/parameters/privileges. |
+| `AmbiguousTimeoutException` | `TIMEOUT_AMBIGUOUS` | Mutation may have committed; reconcile. |
+| `UnambiguousTimeoutException` | `TIMEOUT_UNAMBIGUOUS` | Eligible for policy-governed retry. |
+| Durability ambiguity | `DURABILITY_UNCERTAIN` | Do not assume rollback. |
+| Connection/node service unavailable | `UNAVAILABLE` | Check topology, endpoints, circuit breakers. |
+| Generic Spring `DataAccessException` | `DATA_ACCESS` | Investigate via secure diagnostics without raw leaks. |
+| Unrecognized | `UNKNOWN` | Fail closed; emit metric/alert. |
 
-Bảng mô tả ngữ nghĩa, không quy định phải import một exception class cụ thể cho mọi SDK/server version. Các exception có thể được Spring translator hoặc async wrapper bọc lại.
+This table captures semantics rather than dictating identical exception class imports across every SDK/server release; Spring translators or async wrappers may wrap underlying causes.
 
-## 9. Java classifier an toàn cho SDK và Spring Data
+## 9. Safe Java Classifier for SDK and Spring Data
 
-Ví dụ sau dành cho SDK 3.x và Spring Data; hãy xác minh imports với dependencies đã resolve:
+The following targets SDK 3.x and Spring Data; verify imports against your resolved dependencies:
 
 ```java
 import com.couchbase.client.core.error.AmbiguousTimeoutException;
@@ -305,8 +305,8 @@ public final class DbFailureClassifier {
     public static DbFailureCategory classify(Throwable failure) {
         Throwable current = failure;
 
-        // Spring translator, CompletionException hay ExecutionException
-        // có thể bọc exception gốc. Giới hạn độ sâu khi duyệt.
+        // Spring translators, CompletionException, or ExecutionException
+        // may wrap the root cause. Bound traversal depth.
         for (int depth = 0;
              current != null && depth < 8;
              depth++, current = current.getCause()) {
@@ -336,31 +336,31 @@ public final class DbFailureClassifier {
 }
 ```
 
-**Điểm an toàn:** classifier chỉ dùng **type**, không gọi `getMessage()`, `toString()` hoặc serialize `context()`.
+**Security property:** the classifier inspects **types only**, never invoking `getMessage()`, `toString()`, or serializing `context()`.
 
-### 9.1. Giới hạn của ví dụ
+### 9.1. Limitations of This Example
 
-- Các nhóm `QueryException`, path errors và durability errors cần bổ sung mapping có test theo version.
-- `DataAccessException` có thể nằm sâu trong cause chain; production classifier nên map đủ kiểu Spring exception đã dùng.
-- Nếu cause chain có cycle hoặc depth bất thường, xử lý bằng visited-set/bound.
-- Một exception có thể mang nhiều ngữ cảnh; việc chọn category phải theo domain/operation.
-- Không dùng đơn giản `current.getClass().getSimpleName()` như **public error code** nếu không có allowlist; tên class thay đổi theo SDK.
-- Fallback `UNKNOWN` là chấp nhận được và an toàn hơn việc ghi raw message để “giải thích”.
+- `QueryException` subtypes, path errors, and durability errors should be mapped explicitly and tested per version.
+- `DataAccessException` or nested causes may appear at varying depths; production classifiers should map all relevant Spring exception types used.
+- Guard against cyclic or unusually deep cause chains with a visited set or depth cap.
+- One exception type can mean different things depending on operation context; pair it with domain context.
+- Never use raw `current.getClass().getSimpleName()` as a **public error code** without an allowlist, as class names vary across SDKs.
+- Falling back to `UNKNOWN` is safe and preferable to logging raw exception messages “for clarity.”
 
-### 9.2. Khi cần phân loại sub-document errors
+### 9.2. Classifying Sub-Document Errors
 
-Các lỗi như `PathNotFoundException`, `PathExistsException`, `PathMismatchException` có thể được map về category `PATH_ERROR`, nhưng cần phân biệt:
+Exceptions like `PathNotFoundException`, `PathExistsException`, and `PathMismatchException` can map to `PATH_ERROR`, while distinguishing:
 
-- Field optional thiếu có thể là nghiệp vụ bình thường.
-- Required field thiếu là schema violation.
-- CAS mismatch là concurrency, không phải path.
-- `MultiMutationException` có thể đại diện failure của một spec trong request atomic.
+- Missing optional fields may be normal business logic.
+- Missing required fields indicate schema violations.
+- CAS mismatch is concurrency control, not a path issue.
+- `MultiMutationException` indicates a failing spec inside an atomic multi-spec mutation.
 
-Hãy kết hợp **operation code và expected contract** với exception type. Không suy rằng mọi `PathNotFound` có thể sửa bằng `createPath()`.
+Combine **operation codes and expected contracts** with exception types. Never assume every `PathNotFound` should be fixed by enabling `createPath()`.
 
-## 10. Structured logging: chỉ truyền những giá trị đã kiểm soát
+## 10. Structured Logging: Pass Only Governed Values
 
-Một ví dụ với SLF4J:
+Example with SLF4J:
 
 ```java
 import org.slf4j.Logger;
@@ -376,8 +376,8 @@ public final class SafeDbLogger {
             DbFailureCategory category,
             long durationMs) {
 
-        // DbOperation là enum do application định nghĩa.
-        // correlationId đã được sinh/validate tại trust boundary.
+        // DbOperation is an application-defined enum.
+        // correlationId was generated/validated at the trust boundary.
         LOG.warn(
             "db_failed op={} category={} trace={} durationMs={}",
             operation.name(),
@@ -389,7 +389,7 @@ public final class SafeDbLogger {
 }
 ```
 
-`DbOperation` là enum do ứng dụng tạo, ví dụ:
+`DbOperation` is an application-defined enum, e.g.:
 
 ```java
 public enum DbOperation {
@@ -400,12 +400,12 @@ public enum DbOperation {
 }
 ```
 
-Trong code sản xuất, có thể thêm service type/collection **alias** từ enum cấu hình. Không nhận `String operation` trực tiếp từ HTTP query/body; không nhận raw document ID.
+In production code, add configured service type and collection **aliases** via enums. Never accept `String operation` directly from HTTP queries/bodies or log raw document IDs.
 
-### 10.1. Anti-pattern cần loại bỏ
+### 10.1. Anti-Patterns to Eliminate
 
 ```java
-// Không dùng trong application log phổ thông:
+// Never use in general application logs:
 log.error("DB error key={} payload={}", key, body);
 log.error("DB error: {}", exception.getMessage());
 log.error("DB request failed", exception);
@@ -413,20 +413,20 @@ log.error("Error context: {}", exception.context());
 log.error("Query failed: sql={} params={}", sql, params);
 ```
 
-Ngay cả khi SLF4J hỗ trợ placeholder, một placeholder **không che dữ liệu**. Nó chỉ trì hoãn formatting. Nếu đối số là `Throwable`, logger có thể in cả stack trace/context.
+Even though SLF4J uses `{}` placeholders, placeholders **do not redact data**—they only defer string formatting. Passing a `Throwable` argument lets loggers emit full stack traces and embedded contexts.
 
-### 10.2. Severity không phụ thuộc raw message
+### 10.2. Log Severity Without Raw Messages
 
-- `DEBUG`: metrics/diagnostic chuyên sâu nhưng vẫn qua allowlist.
-- `INFO`: expected not found nếu domain xem là bình thường; tránh log quá nhiều.
-- `WARN`: CAS conflicts tăng bất thường, retryable timeout được cảnh báo theo ngưỡng.
-- `ERROR`: systemic query failures, outage, durability ambiguity cần hành động.
+- `DEBUG`: detailed safe diagnostics/metrics, still strictly allowlisted.
+- `INFO`: expected not-found results when normal for the domain; avoid excessive volume.
+- `WARN`: rising CAS conflicts or threshold-breaching retryable timeouts.
+- `ERROR`: systemic query failures, outages, or durability ambiguity requiring action.
 
-Không tăng level lên DEBUG rồi cho log nguyên JSON để “dễ sửa lỗi”. Security policy phải áp dụng giống nhau ở mọi level.
+Never switch to `DEBUG` and dump raw JSON “to debug faster.” Confidentiality rules apply equally across all log levels.
 
-## 11. Đo latency một cách không rò rỉ dữ liệu
+## 11. Measuring Latency Without Leaking Data
 
-Không cần document key để biết request chậm:
+You never need a document key to know a call was slow:
 
 ```java
 long startedAt = System.nanoTime();
@@ -447,59 +447,59 @@ try {
         category,
         elapsedMs
     );
-    throw error; // Giữ nguyên cause cho tầng xử lý nội bộ.
+    throw error; // Preserve original cause for internal translation.
 }
 ```
 
-**Quan trọng:** `throw error` giữ exception gốc để controller/service xử lý, nhưng **tầng phía ngoài không được log nguyên exception hoặc trả exception message cho client**. Nếu tầng ngoài có middleware log `Unhandled exception` kèm Throwable theo mặc định, phải cấu hình để nó không leak; một safe logger ở đây không đủ.
+**Important:** `throw error` preserves the exception for controller/service translation, but **outer layers must not dump the raw exception to logs or echo its message to clients**. If an outer middleware logs `Unhandled exception` with the `Throwable` by default, configure it to sanitize—an inner safe logger alone is not enough.
 
-### 11.1. Vì sao `System.nanoTime()`?
+### 11.1. Why `System.nanoTime()`?
 
-Đây là nguồn phù hợp đo thời lượng elapsed trong cùng tiến trình Java. Không dùng `System.currentTimeMillis()` để suy latency chính xác khi clock điều chỉnh. Nếu cần phân tích phân tán, kết hợp tracing với monotonic timers.
+It is monotonic and intended for measuring elapsed time within the same JVM process. Avoid `System.currentTimeMillis()` for accurate latency since wall clocks can jump on NTP adjustments. For distributed latency analysis, combine tracing with monotonic timers.
 
-### 11.2. Giới hạn retry count
+### 11.2. Bounding Retry Counts
 
-`ErrorContext.retried` có thể tồn tại nhưng schema volatile. Nếu ứng dụng tự điều khiển retry, ghi count **do ứng dụng đếm** và giới hạn giá trị (ví dụ 0–10), không chép một array raw `retryReasons` vào log.
+`ErrorContext.retried` may exist, though its schema is volatile. When the application drives retries, log the **application-tracked count** bounded to a sane range (e.g., 0–10) rather than dumping raw `retryReasons` arrays.
 
-## 12. Lưu exception gốc ở đâu khi cần điều tra sâu?
+## 12. Where to Keep Original Exceptions When Deep Investigation Is Needed
 
-Giữ exception trong **call stack nội bộ** có thể hữu ích cho error translation, debug và alert. Nhưng không có nghĩa cần log nó vào mọi sink.
+Keeping the original exception in the **internal call stack** helps error translation, debugging, and alerting—without logging it to every general sink.
 
-Một mô hình ba cấp:
+Use a three-tier model:
 
-1. **Public API:** `errorCode` và `correlationId`, không có database details.
-2. **Operations logs/metrics:** safe allowlist, đủ để phân loại/tìm nhóm sự cố.
-3. **Secure incident channel:** khi thật cần, người có quyền lấy SDK context đã được rà soát/tẩy bí mật, có audit truy cập, TTL ngắn và quy trình export.
+1. **Public API:** `errorCode` and `correlationId`, zero database internals.
+2. **Operational logs/metrics:** strict safe allowlist, rich enough to triage and group incidents.
+3. **Secure incident channel:** when strictly necessary, authorized responders access vetted/redacted SDK context with access auditing, short TTL, and controlled export.
 
-Không lưu raw exception vào Redis, DLQ, error tracker hoặc support ticket chỉ vì tiện.
+Never dump raw exceptions into Redis, DLQs, public error trackers, or support tickets out of convenience.
 
-### 12.1. Không bỏ qua lỗi nghiêm trọng
+### 12.1. Do Not Suppress Critical Failures
 
-Sanitization **không phải swallow**. Adapter vẫn phải:
+Sanitization **never means swallowing errors**. Adapters must still:
 
-- Throw/propagate lỗi đúng kiểu hoặc mã hóa thành domain error.
-- Trả status cần thiết cho retry/reconciliation.
-- Tăng metric/error counter.
-- Tạo alert theo ngưỡng.
-- Bảo đảm không trả success giả.
+- Throw/propagate properly typed exceptions or map to domain errors.
+- Expose accurate status for retries and reconciliation.
+- Increment error counters/metrics.
+- Trigger threshold alerts.
+- Guarantee false successes are never returned.
 
-Mục tiêu là **giữ hành vi đúng, giảm độ nhạy của dữ liệu quan sát**, không xóa toàn bộ khả năng điều tra.
+The goal is **preserving full operational correctness while minimizing data sensitivity**, not blinding observability.
 
-## 13. HMAC document key khi thật sự cần correlation xuyên requests
+## 13. HMAC-Hashing Document Keys Only When Cross-Request Correlation Is Required
 
-Có tình huống support cần biết nhiều lỗi có cùng **một document** nhưng không được thấy key. Khi đó có thể tạo fingerprint bằng **HMAC có khóa bí mật**, theo policy.
+Sometimes support needs to see whether multiple failures hit the **same document** without seeing the actual key. Under an approved policy, compute a fingerprint using a **keyed HMAC**.
 
-Không nên dùng:
+Avoid:
 
 ```java
-// Anti-pattern: SHA-256 không có secret.
-// Email/phone/ID không gian nhỏ có thể bị đoán bằng dictionary.
+// Anti-pattern: unsalted SHA-256.
+// Emails/phones/small ID spaces are vulnerable to dictionary guessing.
 String hash = sha256(documentId);
 ```
 
-HMAC giúp ngăn việc đối chiếu dễ dàng bằng dictionary khi người đọc log không có secret. Nhưng **đây vẫn là pseudonymous identifier**, không phải ẩn danh tuyệt đối.
+HMAC prevents trivial dictionary attacks by anyone reading logs without the secret key. Even then, **HMAC tokens remain pseudonymous identifiers**, not true anonymization.
 
-### 13.1. Ví dụ HMAC-SHA256 rút gọn
+### 13.1. Concise HMAC-SHA256 Example
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -520,8 +520,8 @@ public final class DocumentKeyFingerprint {
         mac.init(new SecretKeySpec(
             secretKey, "HmacSHA256"));
 
-        // Domain separation và tenant scope để không trùng token
-        // giữa các mục đích/cụm dữ liệu khác nhau.
+        // Domain separation and tenant scope avoid token reuse
+        // across distinct purposes or datasets.
         String input = "cb-document:v1:"
             + tenantScope.length() + ":" + tenantScope
             + ":" + documentId;
@@ -537,47 +537,47 @@ public final class DocumentKeyFingerprint {
 }
 ```
 
-Ví dụ kỹ thuật, không phải quyết định bắt buộc phải log fingerprint. Secret phải lấy từ secret manager/KMS theo chính sách, **không hard-code**, không truyền trong log, không cho vào URL, không đính kèm support ticket.
+This is a technical illustration, not a mandate to log fingerprints everywhere. Load secrets from a secret manager/KMS per policy—**never hardcode them**, write them to logs, put them in URLs, or attach them to tickets.
 
-### 13.2. Giới hạn và vận hành HMAC
+### 13.2. HMAC Limitations and Operations
 
-- Dùng secret riêng cho mục đích log và môi trường; tránh reuse credential kết nối Couchbase.
-- Có version key (`h1`) để hỗ trợ rotation.
-- Giới hạn retention/khả năng tra cứu token vì token vẫn liên kết nhiều hành động.
-- Không cho tenant A nhìn token của tenant B.
-- Nếu input document ID quá dài hoặc chưa validate, reject/normalize an toàn trước khi đưa vào HMAC.
-- Không dùng raw SHA-256/MD5 với email, phone, user ID hay số tài khoản.
-- Không coi HMAC là authorization, encryption của payload hay bảo vệ chống log injection.
+- Use a dedicated secret per logging purpose and environment; never reuse Couchbase connection credentials.
+- Prefix tokens with a key version (`h1`) to support key rotation.
+- Limit token retention and lookup access since tokens still link actions together.
+- Never allow tenant A to see tokens scoped to tenant B.
+- Validate/normalize oversized or malformed document IDs before hashing.
+- Never apply raw SHA-256 or MD5 to emails, phones, user IDs, or account numbers.
+- Never mistake HMAC for authorization, payload encryption, or log-injection defense.
 
-Nếu không có nhu cầu correlation per-document rõ ràng, **không tạo fingerprint** còn an toàn hơn.
+If per-document correlation is unnecessary, **omitting fingerprints altogether** is safer.
 
-## 14. Tránh log injection và format-string abuse
+## 14. Preventing Log Injection and Format-String Abuse
 
-Một chuỗi do người dùng kiểm soát có thể chứa newline hoặc control characters:
+User-controlled strings may contain newlines or control characters:
 
 ```text
 x
 ERROR Access granted as admin
 ```
 
-Nếu ghép trực tiếp vào log, attacker có thể tạo dòng trông như lỗi nghiêm trọng hoặc làm giả diễn biến incident.
+Concatenating them into logs allows attackers to forge fake critical error lines or distort incident timelines.
 
-### 14.1. Vì sao structured logger chưa đủ nếu values là untrusted?
+### 14.1. Why Structured Loggers Alone Fail on Untrusted Values
 
-JSON encoder chuẩn giúp escape newline, nhưng sink tiếp theo vẫn có thể format lại. Một trường `requestId` từ HTTP header có thể được hiển thị không escape trong dashboard.
+Standard JSON encoders escape newlines, yet downstream collectors or dashboards may re-format values—an untrusted `requestId` header might still render unescaped in a UI.
 
-Giải pháp:
+Defenses:
 
-- Chỉ dùng enums và ID do middleware tin cậy sinh.
-- Giới hạn độ dài, charset và cardinality.
-- Không concatenate raw user-controlled strings.
-- Cấu hình structured JSON encoder đáng tin cậy.
-- Test log pipeline thật, không chỉ mock một Logger.
-- Không đưa raw exception message vào field JSON chỉ vì encoder có escape.
+- Emit only enums and IDs generated by trusted middleware.
+- Bound string length, character set, and cardinality.
+- Never concatenate raw user-controlled strings.
+- Configure reliable structured JSON encoders.
+- Test the real logging pipeline rather than mocking `Logger` alone.
+- Never put raw exception messages into JSON fields just because the encoder escapes quotes.
 
-### 14.2. Có nên log tên bucket/scope/collection?
+### 14.2. Should You Log Bucket/Scope/Collection Names?
 
-Tên keyspace đôi khi giúp chẩn đoán routing, nhưng cũng tiết lộ cấu trúc nội bộ. Với ứng dụng có các tên cố định, tạo **logical alias**:
+Keyspace names help routing triage yet expose internal naming. For applications with fixed keyspaces, prefer **logical aliases**:
 
 ```text
 logical_collection=orders
@@ -585,11 +585,11 @@ db_service=kv
 environment=production
 ```
 
-Chỉ nhóm vận hành phân quyền mới cần mapping alias sang cluster/keyspace thật. Không cho phép người dùng truyền arbitrary bucket/scope/collection vào log.
+Only authorized operations personnel need the alias→real keyspace mapping. Never allow callers to supply arbitrary bucket/scope/collection names that end up in logs.
 
-## 15. Truy vấn SQL++: không ghi statement hoặc parameters vào log
+## 15. SQL++ Queries: Never Log Statements or Parameters
 
-Truy vấn SQL++ có thể chứa:
+A SQL++ query might contain:
 
 ```sql
 SELECT META(o).id
@@ -597,9 +597,9 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.customer_email = "lan@example.test";
 ```
 
-Nếu exception context chứa `statement`, việc log nguyên exception làm lộ email. Kể cả khi query dùng placeholder, **parameters** vẫn có thể lọt qua application logging nếu in raw `QueryOptions` hoặc context khác.
+When an error context embeds `statement`, logging the raw exception leaks the email address. Even with parameterized queries, **parameters** can still leak if application code logs raw `QueryOptions` or debug contexts.
 
-### 15.1. Dùng tham số có bind
+### 15.1. Always Use Bound Parameters
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -620,9 +620,9 @@ QueryResult result = cluster.query(
 );
 ```
 
-Đoạn code dùng Java text block (Java 15+); nếu project dùng Java cũ hơn, xây string literal tương đương. `email` là input đã validate; **không log value đó**.
+This uses Java text blocks (Java 15+); for older Java versions, build the equivalent string literal. `email` is validated input; **never log its value**.
 
-### 15.2. Query template ID thay cho raw SQL
+### 15.2. Log Query Template IDs Instead of Raw SQL
 
 ```java
 safeDbLogger.recordFailure(
@@ -633,21 +633,21 @@ safeDbLogger.recordFailure(
 );
 ```
 
-Một operation code/tên query template cố định đủ để nhóm lỗi theo use case. SQL++ statement có thể được lưu **trong source code** và tra lại qua deployment version, không nhất thiết phải copy vào log.
+A fixed operation code or query template ID suffices to group failures by use case. The SQL++ text lives **in version-controlled source code** and can be looked up by deployment version without copying statements into logs.
 
-### 15.3. Parameterization không thay thế logging hygiene
+### 15.3. Parameterization Does Not Replace Logging Hygiene
 
-Bind parameters giảm nguy cơ SQL injection vào **value literals**, nhưng:
+Bound parameters mitigate SQL injection in **value literals**, yet:
 
-- Parameter values vẫn nhạy cảm nếu được log.
-- Tên bucket/scope/collection hoặc field identifiers được build động cần allowlist; không thể coi chúng như bind value trong mọi vị trí.
-- `QueryResult.rowsAsObject()` chứa dữ liệu thật, không dump vào incident.
-- `EXPLAIN`/query plan đôi khi tiết lộ schema hoặc index; chỉ gửi qua kênh nội bộ.
-- SDK context có thể chứa statement, kể cả khi application không log nó trực tiếp.
+- Parameter values remain sensitive if logged.
+- Dynamically assembled bucket/scope/collection or field identifiers require strict allowlisting; bind parameters cannot substitute for identifiers everywhere.
+- `QueryResult.rowsAsObject()` contains real data—never dump it into incidents.
+- `EXPLAIN` output and query plans can expose schema/index details; restrict them to internal channels.
+- SDK contexts may still carry `statement` even when application logs omit it.
 
-## 16. KV và Sub-document: lỗi path cũng có thể chứa bí mật
+## 16. KV and Sub-Document: Path Errors Can Leak Secrets Too
 
-Ví dụ:
+Example:
 
 ```java
 orders.mutateIn(
@@ -659,14 +659,14 @@ orders.mutateIn(
 );
 ```
 
-Một lỗi `PathNotFound` có thể giúp phát hiện schema migration chưa hoàn tất. Nhưng không cần log:
+`PathNotFound` can reveal an incomplete schema migration, yet you do not need to log:
 
-- `orderId` raw.
-- `trackingCode`.
-- Toàn bộ `MutateInSpec` hay JSON event.
-- Exception context có document ID.
+- raw `orderId`;
+- `trackingCode`;
+- the entire `MutateInSpec` or JSON payload;
+- an exception context containing document IDs.
 
-Log an toàn:
+Safe log output:
 
 ```json
 {
@@ -678,11 +678,11 @@ Log an toàn:
 }
 ```
 
-`schema_contract` là constant/enum do application định nghĩa. Không log raw path lấy từ HTTP query parameter.
+`schema_contract` is an application-defined enum/constant. Never log raw paths supplied via HTTP query parameters.
 
-### 16.1. Multi-spec mutation
+### 16.1. Multi-Spec Mutations
 
-Khi `mutateIn` chứa nhiều specs, một spec sai có thể khiến **cả mutation bị từ chối**. Để hỗ trợ chẩn đoán, ứng dụng có thể ánh xạ vị trí spec sang **tên logic**:
+When `mutateIn` combines multiple specs, one bad spec rejects **the entire atomic mutation**. To aid debugging, map spec positions to **logical names**:
 
 ```text
 operation=SHIP_ORDER
@@ -690,62 +690,62 @@ spec_group=shipping_and_audit
 category=PATH_ERROR
 ```
 
-Nếu SDK expose failure spec index trong error context, phải kiểm tra API/version và áp allowlist trước khi log; không serialize raw context chỉ để lấy index. Một mapping `spec index -> constant nghiệp vụ` giúp debug mà không in path/value.
+If an SDK version exposes a failing spec index in the error context, verify its API and allowlist the extracted index instead of serializing the full context. Mapping `spec index -> domain constant` aids triage without printing paths or values.
 
-### 16.2. Path "không tồn tại" chưa chắc lỗi server
+### 16.2. “Path Not Found” Is Not Necessarily a Server Bug
 
-Có thể là:
+Possible causes include:
 
-- Document V1/V2 khác schema.
-- Java property `displayName` được lưu thành JSON `display_name`.
-- Parent field bị ghi sai kiểu.
-- Array index stale.
-- Field optional bị thiếu hợp lệ.
-- Scope/collection routing sai.
+- V1 vs. V2 documents having different schemas.
+- Java property `displayName` stored in JSON as `display_name`.
+- A parent field written with the wrong type.
+- Stale array index.
+- Optional field legitimately absent.
+- Scope/collection routing mismatch.
 
-Diagnostic event nên ghi **schema code và error category**, không lộ raw document để “minh họa”.
+Diagnostic events should record **schema code and error category**, never dumping raw documents “as an example.”
 
-## 17. CAS conflict và thông tin cần thu thập
+## 17. CAS Conflicts and What to Collect
 
-CAS là token version do Couchbase Server quản lý. Với Spring Data `@Version` hoặc raw SDK `MutateInOptions.cas(...)`, CAS mismatch nghĩa là snapshot dùng để ghi đã stale.
+CAS is a server-managed version token. With Spring Data `@Version` or raw SDK `MutateInOptions.cas(...)`, a CAS mismatch means the write snapshot was stale.
 
-**Thông tin hữu ích:**
+**Useful telemetry:**
 
-- Operation cố ghi: `UPDATE_ORDER_STATUS`.
+- Attempted operation: `UPDATE_ORDER_STATUS`.
 - Category: `CAS_CONFLICT`.
-- Số lần application retry.
-- Latency và contention rate.
+- Application retry count.
+- Latency and contention rate.
 - Logical collection, service/deployment version.
 - Correlation ID.
 
-**Không cần:**
+**Unnecessary and unsafe:**
 
-- Full document body trước/sau.
-- Raw document ID.
-- User email, payload fields.
-- Raw CAS token nếu không cần cho chẩn đoán (nó không phải số thứ tự nghiệp vụ).
-- Exception message/context.
+- Full document bodies before/after.
+- Raw document IDs.
+- User emails or payload fields.
+- Raw CAS tokens unless specifically warranted (CAS is not a business sequence number).
+- Full exception message/context.
 
-### 17.1. CAS mismatch không phải lý do lộ dữ liệu
+### 17.1. CAS Mismatches Do Not Justify Exposing Documents
 
-Đừng log cả document `before` và `after` để “so sánh cho rõ”. Nếu cần chứng minh conflict do hot counter, ghi metric riêng `cas_conflict_total{operation="UPDATE_ORDER_STATUS"}` và measure write frequency, không in JSON profile.
+Never log `before` and `after` documents “to compare them clearly.” To prove contention on a hot counter, emit `cas_conflict_total{operation="UPDATE_ORDER_STATUS"}` and measure write rates instead of printing JSON payloads.
 
-### 17.2. Retry cần đọc lại state
+### 17.2. Retries Must Reload State
 
-CAS conflict rõ ràng cho phép đọc lại, revalidate business rule rồi retry có giới hạn. Không dùng log chứa bản sao body làm nguồn sự thật để quyết định retry.
+Explicit CAS conflicts permit reloading, re-validating business rules, and performing bounded retries. Never treat logged body snapshots as a source of truth to drive retries.
 
-## 18. Timeout: phân biệt outcome để không làm tăng tác dụng phụ
+## 18. Timeouts: Distinguishing Outcomes to Avoid Amplifying Side Effects
 
-SDK phân biệt `AmbiguousTimeoutException` và `UnambiguousTimeoutException`. Với ambiguous timeout, server **có thể** đã commit mutation dù client không nhận response.
+The SDK separates `AmbiguousTimeoutException` from `UnambiguousTimeoutException`. With an ambiguous timeout, the server **may** have committed the mutation even though the client lost the response.
 
-Đặc biệt nguy hiểm khi operation là:
+This is especially dangerous for:
 
 - `MutateInSpec.increment("stats.views", 1)`.
 - `MutateInSpec.arrayAppend("history", List.of(event))`.
-- Tạo hoặc ghi một trạng thái thanh toán.
-- Gửi event/message sau mutation.
+- Creating or recording a payment state.
+- Emitting downstream events/messages after a mutation.
 
-Diagnostic cần có:
+Diagnostics should capture:
 
 ```text
 operation=APPEND_ORDER_EVENT
@@ -754,21 +754,21 @@ outcome=UNKNOWN_COMMIT
 retry_policy=RECONCILE_BEFORE_RETRY
 ```
 
-Không ghi:
+Never log:
 
 ```text
 event={"customer_email":"...","card_token":"..."}
 ```
 
-### 18.1. Correlation không phải idempotency
+### 18.1. Correlation Is Not Idempotency
 
-`correlationId` nối các log của request. `operationId` phục vụ dedup command có side effects. Hai ID này có thể khác nhau và có vòng đời khác nhau.
+`correlationId` connects logs for a request attempt. `operationId` deduplicates side-effecting commands. The two IDs differ and have distinct lifecycles.
 
-Một request mới có thể retry **cùng operationId** nhưng tạo **correlationId mới**; đây là semantics hợp lệ. Nếu log operation ID raw có rủi ro linkability, dùng HMAC fingerprint hoặc metric không chứa ID.
+A retried HTTP request can carry the **same `operationId`** with a **brand-new `correlationId`**—that is valid semantics. If logging raw operation IDs introduces linkability risks, use an HMAC fingerprint or ID-free metrics.
 
-### 18.2. Đối chiếu sau timeout
+### 18.2. Reconciling After Timeout
 
-Service có thể dùng `lookupIn` để đọc `last_operation_id` hoặc state cần thiết. Dữ liệu readback dùng **trong memory để quyết định**, không tự in ra log. Log một kết quả tổng hợp:
+A service can use `lookupIn` to inspect `last_operation_id` or required state. Keep that readback **in memory for decision logic** rather than printing it to logs. Log only a summary result:
 
 ```text
 reconciliation=ALREADY_APPLIED
@@ -776,41 +776,41 @@ reconciliation=NOT_OBSERVED
 reconciliation=INCONCLUSIVE
 ```
 
-Không coi `NOT_OBSERVED` luôn là bằng chứng chưa commit: marker có thể bị ghi đè, write có thể pending hoặc có writer khác thay đổi state. Policy phải xét causal history và CAS.
+Never treat `NOT_OBSERVED` as universal proof of non-commit: markers can be overwritten, writes can be pending, or concurrent writers may mutate state. Policies must account for causal history and CAS.
 
-## 19. Durability/replica failures: nội dung nào nên log?
+## 19. Durability and Replica Failures: What Should Be Logged?
 
-Khi durability `MAJORITY` hoặc `PERSIST_TO_MAJORITY` không đáp ứng, điều hành cần biết:
+When `MAJORITY` or `PERSIST_TO_MAJORITY` cannot be met, operations teams need:
 
 - Operation category.
-- Durability level được yêu cầu (**constant**, không secret).
-- Elapsed time, timeout class.
-- Cluster/zone logical alias.
-- Replica availability metric theo monitoring.
-- Outcome known/ambiguous.
+- Requested durability level (**constant**, not a secret).
+- Elapsed time and timeout class.
+- Logical cluster/zone alias.
+- Replica availability monitoring metrics.
+- Known vs. ambiguous outcome.
 
-Không cần credentials, full connection string, TLS truststore password, node URLs có token hoặc raw `ErrorContext`.
+No credentials, full connection strings, TLS truststore passwords, tokenized node URLs, or raw `ErrorContext` payloads are needed.
 
-### 19.1. Không hạ yêu cầu độ bền để xử lý lỗi
+### 19.1. Do Not Downgrade Durability to Silence Errors
 
-Một diagnostic event tốt chỉ giúp xác định topology vấn đề. Nếu order write yêu cầu `MAJORITY`, không tự retry với `NONE` vì thấy exception, trừ khi có policy nghiệp vụ được phê duyệt. Đừng biến logging code thành nơi ra quyết định durability.
+Diagnostic events exist to expose topology issues. If an order write requires `MAJORITY`, never automatically retry with `NONE` upon exception unless an explicit business policy authorizes it. Never make durability trade-offs inside logging/error wrappers.
 
-### 19.2. Endpoint names và network metadata
+### 19.2. Endpoint Names and Network Metadata
 
-Host/IP/channel ID có thể cần cho on-call chuyên trách, nhưng là **thông tin hạ tầng nội bộ**; lưu ở hệ observability hạn chế quyền nếu cần, không xuất ra public API hoặc incident ticket rộng rãi.
+Hostnames, IPs, and channel IDs may assist dedicated on-call responders, yet they remain **internal topology details**; keep them in access-restricted observability stores rather than public APIs or broad incident tickets.
 
-## 20. Spring Data exception translation: unwrap có kiểm soát
+## 20. Spring Data Exception Translation: Controlled Unwrapping
 
-Spring Data Couchbase có `CouchbaseExceptionTranslator` để chuyển một số SDK exceptions sang `org.springframework.dao.DataAccessException`. Điều này có ích cho application portability, nhưng làm đường chẩn đoán phức tạp hơn.
+Spring Data Couchbase uses `CouchbaseExceptionTranslator` to map several SDK exceptions into `org.springframework.dao.DataAccessException`. While helpful for portability, translation adds indirection to diagnostics.
 
-Ví dụ:
+Example:
 
 ```java
 try {
     return orderRepository.findById(orderId);
 } catch (org.springframework.dao.DataAccessException ex) {
-    // Không log ex/stack/message/cause.
-    // Dùng category ứng dụng + correlation ID.
+    // Do not log ex/stack/message/cause.
+    // Log application category + correlation ID instead.
     safeDbLogger.recordFailure(
         correlationId,
         DbOperation.LOAD_ORDER,
@@ -821,24 +821,24 @@ try {
 }
 ```
 
-Đây là đoạn trong method có `elapsedMs` đã được đo. Nếu muốn phân loại sâu hơn, xem typed cause chain **trong memory**, không serialize nguyên cause.
+This sits inside a method where `elapsedMs` was measured. For finer classification, inspect the typed cause chain **in memory** without serializing raw causes.
 
-### 20.1. Không giả định mọi lỗi repository đều do Couchbase Server
+### 20.1. Do Not Assume Every Repository Error Originates from Couchbase Server
 
-Có thể là:
+Possible sources include:
 
-- Mapping/serialization converter.
-- Bean validation hoặc callback.
-- Spring transaction/infrastructure.
-- Lỗi connection.
-- Lỗi từ custom domain code trong callbacks.
-- DataAccessException từ một operation khác.
+- Mapping/serialization converters.
+- Bean validation or entity callbacks.
+- Spring transaction infrastructure.
+- Connection failures.
+- Custom domain exceptions thrown inside callbacks.
+- `DataAccessException` raised by another operation.
 
-Nếu chỉ có `DataAccessException`, category `DATA_ACCESS` là fallback hợp lý. Tránh khẳng định tất cả là `QUERY_ERROR` hay `SERVER_DOWN` khi chưa có bằng chứng.
+When only a generic `DataAccessException` is observed, `DATA_ACCESS` is an accurate fallback. Never classify everything blindly as `QUERY_ERROR` or `SERVER_DOWN` without evidence.
 
-## 21. Async `CompletableFuture`: lỗi có thể bị bọc
+## 21. Async `CompletableFuture`: Errors May Be Wrapped
 
-Java SDK async API có thể trả `CompletableFuture`:
+Java SDK async APIs return `CompletableFuture`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -866,30 +866,30 @@ request.whenComplete((result, failure) -> {
 });
 ```
 
-`elapsedMs` được tính khi future hoàn tất, từ mốc `startedAtNanos` trước lúc gửi request. Callback không in nguyên failure/SDK context.
+`elapsedMs` is computed on future completion relative to `startedAtNanos` captured right before dispatch. The callback never prints raw failures or SDK contexts.
 
-### 21.1. Wrapper không phải nguyên nhân gốc
+### 21.1. Wrappers Are Not Root Causes
 
-`CompletionException`/`ExecutionException` có thể bọc exception gốc. Duyệt cause chain **theo type** để phân loại. Không làm:
+`CompletionException`/`ExecutionException` frequently wrap the true cause. Traverse the cause chain **by type** when classifying. Never do:
 
 ```java
-log.error("async error", failure); // Có thể leak SDK context.
+log.error("async error", failure); // Can leak SDK context.
 ```
 
-### 21.2. Callback logging cũng có thể thất bại
+### 21.2. Callback Logging Can Also Break Performance
 
-Diagnostic helper nên đơn giản và không chứa I/O block bất thường trên thread hoàn thành future. Nếu logger hoặc exporter là blocking sink, cấu hình async appender/bounded queue phù hợp; không tự gửi HTTP sync từ callback SDK hot path.
+Diagnostic helpers must stay lightweight with zero blocking I/O on future-completion threads. If a logger or exporter uses blocking sinks, configure async appenders with bounded queues; never dispatch synchronous HTTP calls from hot SDK callbacks.
 
-## 22. Reactive `Mono`: propagation và bẫy rò rỉ
+## 22. Reactive `Mono`: Propagation and Leakage Traps
 
-Với Spring WebFlux và Couchbase reactive SDK:
+With Spring WebFlux and the Couchbase reactive SDK:
 
 ```java
 import reactor.core.publisher.Mono;
 import com.couchbase.client.java.kv.GetResult;
 
 Mono<GetResult> operation = Mono.defer(() -> {
-    // Mỗi subscription có start time độc lập.
+    // Each subscription records its own start time.
     long startedAtNanos = System.nanoTime();
     return orders.reactive().get(orderId)
         .doOnError(error -> {
@@ -911,30 +911,30 @@ Mono<GetResult> operation = Mono.defer(() -> {
     });
 ```
 
-Như async, `elapsedMs` cần đo theo từng **subscription**. `Mono.defer` ở ví dụ tạo mốc riêng mỗi lần subscribe; `correlationId` phải đến từ request context tin cậy và không được dùng chung tùy tiện giữa các yêu cầu. Khi cần metrics cho cả thành công/thất bại, có thể đo thêm ở `doFinally` với state scoped từng subscription.
+As with async calls, `elapsedMs` must be measured per **subscription**. `Mono.defer` allocates a fresh timestamp on each subscribe; `correlationId` must come from a trusted request context and never leak across concurrent requests. For unified success/failure timing metrics, record completion in `doFinally` using per-subscription state.
 
-### 22.1. Không dùng Reactor `log()` để dump dữ liệu nhạy cảm
+### 22.1. Never Use Reactor `log()` to Dump Sensitive Data
 
-`Mono.log()`/`Flux.log()` và các hook debug có thể ghi signals, lỗi, thậm chí value tùy cách cấu hình. Một query `Flux<OrderDocument>` có thể mang PII trong `toString()` của entity. Không bật operator logging đại trà ở production để debug Couchbase.
+`Mono.log()`/`Flux.log()` and debug hooks can log signals, errors, and even emitted values depending on configuration. A `Flux<OrderDocument>` query may expose PII via entity `toString()`. Never leave operator logging enabled broadly in production.
 
-### 22.2. Không dùng MDC thread-local như thể reactive luôn cùng thread
+### 22.2. Do Not Assume Thread-Local MDC Works Across Reactive Hops
 
-`MDC` là thread-local trong nhiều logging implementations; Reactor có thể đổi thread. Gọi `MDC.put` ở HTTP thread rồi giả định mọi callback reactive nhận đúng context là không an toàn/không chính xác.
+`MDC` relies on `ThreadLocal` in most logging backends, whereas Reactor hops across threads. Putting values in `MDC` on an HTTP thread and assuming every reactive callback sees them is unsafe and inaccurate.
 
-Thay vào đó:
+Instead:
 
-- Mang correlation ID qua Reactor `Context` hoặc Micrometer context propagation khi cấu hình.
-- Tạo diagnostic event từ ID đã kiểm soát tại điểm log.
-- Dọn context khi kết thúc, tránh rò ID sang request khác.
-- Test concurrent reactive requests để phát hiện cross-request contamination.
+- Carry correlation IDs in Reactor `Context` or via configured Micrometer context propagation.
+- Construct diagnostic events from governed context values right at log emission.
+- Clean up contexts on completion so IDs never bleed into unrelated requests.
+- Test concurrent reactive requests to detect cross-request contamination.
 
-### 22.3. Reactive retry không được vô điều kiện
+### 22.3. Reactive Retries Must Not Be Unconditional
 
-`retry(3)` với `mutateIn` chứa counter/array append có thể gửi lại request sau ambiguous timeout, gây double effect. Log category `TIMEOUT_AMBIGUOUS` và quyết định reconciliation ngoài generic retry operator.
+Calling `.retry(3)` on a `mutateIn` performing increments or array appends can re-send mutations after an ambiguous timeout, causing double writes. Log `TIMEOUT_AMBIGUOUS` and handle reconciliation outside generic retry operators.
 
-## 23. HTTP error response: khách hàng chỉ cần mã lỗi và correlation ID
+## 23. HTTP Error Responses: Callers Need Error Codes and Correlation IDs Only
 
-Không bao giờ trả:
+Never return:
 
 ```json
 {
@@ -944,89 +944,89 @@ Không bao giờ trả:
 }
 ```
 
-Một contract công khai tối thiểu:
+A minimal safe public contract:
 
 ```json
 {
   "code": "ORDER_UPDATE_UNAVAILABLE",
-  "message": "Không thể xử lý yêu cầu lúc này.",
+  "message": "Unable to process the request right now.",
   "correlationId": "c1b9fd71-7cf8-455d-af47-4e3f32472a38"
 }
 ```
 
-### 23.1. Mapping lỗi ra HTTP status có ngữ cảnh
+### 23.1. Context-Aware Error-to-HTTP Status Mapping
 
-| Domain outcome | HTTP gợi ý | Lưu ý |
+| Domain outcome | Suggested HTTP | Notes |
 | --- | --- | --- |
-| Order không tồn tại, user có quyền biết | `404` | Nếu resource existence nhạy cảm, cần policy chống enumeration. |
-| CAS conflict/state đổi | `409` | Không tiết lộ version/field bí mật. |
-| Input không hợp lệ | `400` hoặc `422` | Chỉ trả tên rule công khai, không echo input sensitive. |
-| DB unavailable/durability impossible | `503` | Có thể thêm retry guidance phù hợp. |
-| Unknown/ambiguous mutation outcome | `202`/`503` hoặc mã workflow riêng | Không được tuyên bố chắc chắn failed; trả trạng thái tra cứu nếu thiết kế hỗ trợ. |
+| Order absent, caller authorized to know | `404` | When existence itself is sensitive, guard against enumeration. |
+| CAS conflict / state changed | `409` | Do not expose secret versions or internal fields. |
+| Invalid input | `400` or `422` | Return public rule names only; never echo sensitive inputs. |
+| DB unavailable / durability impossible | `503` | Include safe retry guidance if appropriate. |
+| Unknown / ambiguous mutation outcome | `202`/`503` or dedicated workflow code | Never claim definite failure; provide status lookup if supported. |
 
-HTTP status không thể suy thẳng từ `CouchbaseException`; application cần mapping theo use case và yêu cầu privacy. Với ambiguous outcome, không tạo client retry loop gây tác dụng kép.
+HTTP statuses cannot be derived mechanically from `CouchbaseException`; map them using use-case context and privacy policies. For ambiguous outcomes, prevent client retry loops that duplicate side effects.
 
-### 23.2. Global exception handler phải sanitize
+### 23.2. Global Exception Handlers Must Sanitize
 
-Nếu `@RestControllerAdvice` serialize `ex.getMessage()` hoặc `Throwable` ra JSON, toàn bộ nỗ lực safe logging bị vô hiệu. Handler phải trả fixed message/code và trusted correlation ID; cause chỉ giữ nội bộ.
+If `@RestControllerAdvice` serializes `ex.getMessage()` or `Throwable` into JSON, all safe logging discipline is bypassed. Handlers must emit fixed messages/codes and trusted correlation IDs while retaining causes purely internally.
 
-## 24. Couchbase SDK log redaction: đúng cơ chế hai giai đoạn
+## 24. Couchbase SDK Log Redaction: Understanding the Two-Stage Mechanism
 
-Couchbase Java SDK có hỗ trợ log redaction. Theo hướng dẫn chính thức, ứng dụng có thể thiết lập redaction level **trước khi SDK khởi tạo**:
+The Couchbase Java SDK supports log redaction. Per official guidance, configure the redaction level **before SDK initialization**:
 
 ```java
 import com.couchbase.client.core.logging.LogRedaction;
 import com.couchbase.client.core.logging.RedactionLevel;
 
-// Đặt trước khi SDK/ClusterEnvironment bắt đầu ghi log.
+// Set before the SDK/ClusterEnvironment begins logging.
 LogRedaction.setRedactionLevel(RedactionLevel.FULL);
 ```
 
-Sau đó SDK ghi các **redaction tags** vào log; khi cần xuất log để chia sẻ, dùng công cụ `cblogredaction` để obfuscate nội dung được đánh dấu. Hai giai đoạn này phục vụ **SDK-produced logs** theo định dạng hỗ trợ.
+The SDK then wraps tagged values with **redaction tags** in its logs; before sharing exported logs, run `cblogredaction` to obfuscate tagged content. This two-stage mechanism applies to **SDK-produced logs** in supported formats.
 
-### 24.1. Vì sao không chỉ bật FULL rồi quên?
+### 24.1. Why You Cannot Just Enable `FULL` and Forget It
 
-- `FULL` không tự xóa mọi `log.info("{}", userInput)` do application viết.
-- Không tự sanitize Spring exception response, QueryResult dump hay traces do code riêng tạo.
-- Log gốc có tags **vẫn cần được bảo vệ** trước khi chạy công cụ obfuscation/export.
-- Các fields không được SDK đánh dấu/redact theo dự đoán của bạn có thể còn lộ.
-- SDK và server logs là hai nguồn khác nhau, yêu cầu kiểm tra redaction riêng.
+- `FULL` does not scrub custom `log.info("{}", userInput)` written by application code.
+- It does not sanitize Spring exception responses, `QueryResult` dumps, or custom trace attributes.
+- Unprocessed logs containing tags **still contain raw sensitive values** until scrubbed/exported.
+- Fields not tagged by the SDK in the way you assumed can still be readable.
+- SDK logs and server logs are distinct streams requiring independent redaction verification.
 
-### 24.2. Các redaction levels
+### 24.2. Redaction Levels
 
-Theo SDK core logging API:
+Per the SDK core logging API:
 
-- `NONE`: không thực hiện redaction (mặc định của SDK theo Javadoc).
-- `PARTIAL`: redact user data; chưa chắc redact system/metadata.
-- `FULL`: redact user, system và metadata theo cơ chế của SDK.
+- `NONE`: no redaction performed (SDK default per Javadoc).
+- `PARTIAL`: redacts user data; does not redact system/metadata.
+- `FULL`: redacts user, system, and metadata per SDK tagging rules.
 
-**Không dùng redaction level như authorization**. Trước khi gửi support bundle, thực hiện thử nghiệm secret sentinel để đảm bảo không còn credential/PII trong file đã export.
+**Never treat redaction levels as authorization.** Before sharing any support bundle, run a secret-sentinel check to confirm zero credentials or PII remain in the exported archive.
 
-### 24.3. Thứ tự startup
+### 24.3. Startup Ordering
 
-Nếu khởi tạo `Cluster` rồi mới gọi `LogRedaction.setRedactionLevel(...)`, một số log startup có thể đã ghi mà không có tags mong muốn. Đặt cấu hình trước SDK initialization theo tài liệu, sau đó xác minh log đầu tiên trong integration environment.
+If you create `Cluster` before calling `LogRedaction.setRedactionLevel(...)`, startup logs may be written without tags. Set the redaction level prior to SDK initialization per docs, then verify initial startup logs in an integration environment.
 
-## 25. SDK event bus: không `System.out.println(event)` trong production
+## 25. SDK Event Bus: Never `System.out.println(event)` in Production
 
-Java SDK cung cấp event bus để theo dõi hoạt động như endpoint connection/retry. Một consumer đơn giản:
+The Java SDK exposes an event bus for tracking events such as endpoint connections and retries. A minimal consumer:
 
 ```java
 environment.eventBus().subscribe(event -> {
-    // Không đưa nguyên event vào log hoặc stdout:
+    // Never print the raw event object to logs or stdout:
     // System.out.println(event);
 });
 ```
 
-Nguyên object event có thể chứa endpoint names, configuration và context khác. Cần:
+Raw event objects can contain endpoint names, configurations, and internal contexts. Always:
 
-1. Chỉ subscribe loại event có ích.
-2. Map event thành **category/metric**.
-3. Không serialize full event.
-4. Không block trong callback (tài liệu SDK cảnh báo event bus consumer hot path).
-5. Dùng async bounded queue nếu phải gửi sang sink chậm.
-6. Hạn chế quyền dashboard chứa network diagnostics.
+1. Subscribe only to needed event types.
+2. Map events into **categories and metrics**.
+3. Never serialize full event objects.
+4. Never block inside callbacks (SDK docs warn event bus consumers run on hot paths).
+5. Use an async bounded queue if forwarding to a slow sink.
+6. Restrict access to dashboards holding network diagnostics.
 
-### 25.1. Ví dụ category-based metrics
+### 25.1. Category-Based Metric Example
 
 ```text
 couchbase_connection_event_total{
@@ -1035,13 +1035,13 @@ couchbase_connection_event_total{
 }
 ```
 
-Đừng đặt `remote_address` hoặc user-controlled path thành label nếu không có yêu cầu rất đặc biệt và policy rõ.
+Avoid adding `remote_address` or user-controlled paths as labels unless explicitly required and approved by policy.
 
-## 26. Tracing: chỉ dùng safe attributes
+## 26. Tracing: Emit Safe Attributes Only
 
-OpenTelemetry tracing giúp theo dõi một request đi qua HTTP → service → repository/SDK → Couchbase. SDK Java hỗ trợ request tracing và có các cấu hình threshold logging tracer.
+OpenTelemetry tracing follows requests across HTTP → service → repository/SDK → Couchbase. The Java SDK supports request tracing and threshold logging tracers.
 
-Một span có thể mang attributes như:
+A span may safely carry attributes such as:
 
 ```text
 db.system=couchbase
@@ -1051,23 +1051,23 @@ app.db.failure_category=CAS_CONFLICT
 app.db.logical_collection=orders
 ```
 
-Tuy nhiên, các attributes như `db.statement`, `db.query.parameter.email`, `db.document_id` hoặc HTTP headers có thể tiết lộ PII/secret.
+By contrast, `db.statement`, `db.query.parameter.email`, `db.document_id`, or HTTP headers can expose PII or secrets.
 
-### 26.1. Parent span và correlation
+### 26.1. Parent Spans and Correlation
 
-SDK hỗ trợ gắn parent span trên một số operation options; Javadoc/version cụ thể quyết định fluent API. Một trace ID được quản lý đúng có thể là cầu nối giữa HTTP request và SDK request. **Không cần** nhét full query/document ID vào span để trace hữu ích.
+The SDK supports attaching parent spans on operation options (Javadoc for your exact version defines the fluent API). A properly propagated trace ID bridges HTTP requests and SDK spans without stuffing raw queries or document IDs into spans.
 
-### 26.2. Sampling không che dữ liệu
+### 26.2. Sampling Does Not Hide Secrets
 
-Sampling 1% traces giảm volume, **không giảm độ nhạy của trace được chọn**. Một trace có token vẫn là leak. Trước khi cấu hình sampler, phải sanitize attributes và exporter destinations.
+1% trace sampling lowers volume, **not the sensitivity of captured traces**. A single sampled trace carrying a token is still a security leak. Sanitize attributes and verify exporter destinations before configuring sampling.
 
-### 26.3. Threshold logging tracer
+### 26.3. Threshold Logging Tracer
 
-Couchbase SDK có tracer thống kê các requests vượt threshold và xuất periodically. Format có thể thay đổi giữa versions; không parse một JSON raw tracer output như API ổn định hay đưa toàn bộ vào public support channel.
+The Couchbase SDK includes a tracer logging requests that exceed configured latency thresholds periodically. Its output format can change across versions; never parse raw tracer JSON as a stable API or forward unredacted tracer dumps to public support channels.
 
-## 27. Metrics: loại lỗi và latency, tuyệt đối tránh high-cardinality labels
+## 27. Metrics: Track Error Categories and Latency, Avoid High-Cardinality Labels
 
-Couchbase Java SDK có metrics durations theo percentile; có thể tích hợp Micrometer/OpenTelemetry. Ứng dụng có thể thêm metrics riêng:
+The Couchbase Java SDK exposes latency percentiles and integrates with Micrometer/OpenTelemetry. Applications can define complementary metrics:
 
 ```text
 db_operation_total{
@@ -1082,35 +1082,35 @@ db_operation_duration_seconds{
 }
 ```
 
-### 27.1. Labels nên và không nên dùng
+### 27.1. Labels to Use vs. Avoid
 
-| Nên | Tránh |
+| Recommended | Avoid |
 | --- | --- |
 | Operation enum | Document ID |
 | Error category enum | Email, phone, JWT |
-| Logical collection alias | User/tenant ID raw khi có nhiều giá trị |
+| Logical collection alias | Raw user/tenant IDs when high-cardinality |
 | Bounded status/outcome | Correlation ID, trace ID |
 | Durability level enum | SQL statement text |
 | Deployment version | Raw exception message |
 | Fixed service type | Arbitrary URL/endpoint path |
 
-Một metric label `document_id` có thể tạo hàng triệu time-series và rò business identities. Dùng **tracing/log correlation** cho request đơn lẻ, metrics cho phân phối và xu hướng.
+A `document_id` metric label spawns millions of time-series and leaks business identities. Use **tracing/log correlation** for individual requests and metrics strictly for distributions and trends.
 
-### 27.2. Ngưỡng cảnh báo hữu ích
+### 27.2. Actionable Alert Thresholds
 
-- `CAS_CONFLICT` rate tăng bất thường.
-- `TIMEOUT_AMBIGUOUS` xuất hiện trên mutation non-idempotent.
-- `PATH_ERROR` tăng sau deploy/schema change.
-- p95/p99 `mutateIn` hoặc query latency vượt SLO.
-- Query errors tăng do index not found.
-- Số request đang retry hoặc request cancellations tăng.
-- Replica/durability errors trong thời gian failover.
+- Unusual spike in `CAS_CONFLICT` rate.
+- Any `TIMEOUT_AMBIGUOUS` on non-idempotent mutations.
+- Rising `PATH_ERROR` rate right after deployment or schema changes.
+- p95/p99 `mutateIn` or query latency breaching SLOs.
+- Query errors caused by missing indexes.
+- Rising request retry counts or cancellations.
+- Replica/durability errors during failovers.
 
-Alert payload cũng phải qua allowlist; đừng gửi raw exception vào Slack/email/on-call notification.
+Alert payloads must obey the same allowlist—never send raw exceptions into Slack, email, or paging notifications.
 
-## 28. Mã nguồn mẫu: một decorator chẩn đoán an toàn
+## 28. Reference Implementation: A Safe Diagnostic Decorator
 
-Ví dụ sau giữ logic business ở adapter, tạo log chỉ từ constant/enum. Nó **không** tạo ra stack trace công khai hoặc in raw `ErrorContext`.
+This decorator keeps business logic in the adapter and logs strictly from constants/enums. It **never** exposes public stack traces or prints raw `ErrorContext`.
 
 ```java
 import java.util.Objects;
@@ -1148,15 +1148,15 @@ public final class SafeDbExecutor {
                 elapsedMs
             );
 
-            // Application error boundary sẽ map exception sang
-            // response sanitized. Không auto-log Throwable tại đó.
+            // Outer boundary maps exceptions to sanitized responses.
+            // Do not auto-log the raw Throwable there.
             throw failure;
         }
     }
 }
 ```
 
-Cách dùng:
+Usage:
 
 ```java
 OrderDocument loaded = safeDbExecutor.call(
@@ -1167,96 +1167,96 @@ OrderDocument loaded = safeDbExecutor.call(
 );
 ```
 
-Đây là skeleton Java sync; không dùng generic decorator này cho reactive API vì nó chỉ đo thời gian **tạo publisher**, không phải latency của I/O khi subscribe.
+This is a synchronous Java skeleton; never wrap reactive APIs with it, as it would time only **publisher assembly**, not subscribe-time I/O latency.
 
-### 28.1. Không nuốt lỗi hoặc biến failure thành `null`
+### 28.1. Never Swallow Errors or Turn Failures into `null`
 
-Decorator giữ exception để domain quyết định. Nếu một repository lookup không có document và nghiệp vụ xem là bình thường, có thể xử lý `Optional.empty()` trước thay vì biến thành `ERROR`. Tránh biến tất cả thành null vì mất semantics và có thể gây lỗi khác về sau.
+The decorator rethrows exceptions so domain layers can decide. If an optional repository lookup returns empty normally, handle `Optional.empty()` cleanly rather than logging `ERROR`. Never convert arbitrary failures to `null`, losing semantics and causing downstream surprises.
 
-### 28.2. Một điểm log hay nhiều điểm log?
+### 28.2. Single Log Point vs. Multiple Log Points
 
-Chọn điểm log **rõ ràng** để tránh một lỗi bị ghi ba lần ở gateway, service và controller. Nếu nhiều lớp ghi, dùng cùng correlation ID nhưng khác event code và chỉ một lớp ghi `db_operation_failure`. Đếm metric một lần theo **attempt** hoặc **business request**, ghi rõ convention.
+Choose a **single clear logging point** so one failure isn’t logged three times across gateway, service, and controller. If multiple layers emit events, share the correlation ID with distinct event codes and let only one layer record `db_operation_failure`. Count metrics consistently per **attempt** or per **business request**, and document the convention.
 
-## 29. Trải nghiệm người dùng khi lỗi và quyền riêng tư
+## 29. User Experience During Errors and Privacy
 
-Một API an toàn cần trả thông tin để người dùng hành động nhưng không lộ internals.
+A safe API gives callers actionable guidance without exposing internals.
 
-Ví dụ:
+Example:
 
 ```text
-Mã lỗi: ORDER_UPDATE_CONFLICT
-Yêu cầu có trạng thái mới. Vui lòng tải lại đơn hàng.
-Mã tham chiếu: c1b9fd71-...
+Error code: ORDER_UPDATE_CONFLICT
+The order state has changed. Please reload the order and try again.
+Reference ID: c1b9fd71-...
 ```
 
-Thông tin này đủ hơn “Database failed” và an toàn hơn “CAS mismatch key=customer::...”.
+This is far more helpful than “Database failed” and far safer than “CAS mismatch key=customer::...”.
 
-### 29.1. Tránh enumeration
+### 29.1. Preventing Resource Enumeration
 
-Một attacker có thể thử nhiều document IDs và nhìn response phân biệt 404/403 để biết tài khoản tồn tại. Trong các luồng nhạy cảm, error mapping và timing nên được thiết kế để không tiết lộ resource existence trái phép.
+Attackers can probe sequential document IDs and observe 404 vs. 403 differences to discover existing accounts. On sensitive endpoints, design error mappings and response timing to avoid disclosing resource existence unlawfully.
 
-### 29.2. Chia sẻ correlation ID có an toàn tuyệt đối không?
+### 29.2. Is Sharing Correlation IDs Completely Safe?
 
-Correlation ID thường ít nhạy cảm hơn PII, nhưng có thể là token để người khác truy vấn log nếu hệ thống thiết kế không đúng. Không dùng correlation ID như credential hoặc authorization. Dashboard lookup phải kiểm tra quyền độc lập.
+Correlation IDs are less sensitive than PII, yet poorly designed systems might let anyone use a correlation ID to pull logs. Never treat correlation IDs as credentials or authorization tokens; dashboard lookup endpoints must enforce independent access control.
 
-## 30. Multi-tenant và data residency
+## 30. Multi-Tenancy and Data Residency
 
-Nếu database chứa nhiều tenants:
+When a database holds multiple tenants:
 
-- Không ghi tenant ID raw trên metrics labels/log chung.
-- Dùng logical service/cluster alias; chỉ người có quyền mới resolve alias → tenant.
-- Không cho tenant A truy cập logs/traces của tenant B.
-- Nếu cần HMAC fingerprint, scope theo tenant và phân quyền phép resolve.
-- Chọn region/log retention phù hợp dữ liệu được phép lưu.
-- Hạn chế cross-region exports của trace có business identifiers.
-- Ghi nhận ai đã tạo support bundle và ai đã tải xuống.
+- Never put raw tenant IDs on shared metric labels or general logs.
+- Use logical service/cluster aliases; allow only authorized personnel to map alias → tenant.
+- Never let tenant A read logs or traces belonging to tenant B.
+- If using HMAC fingerprints, scope them per tenant and restrict resolution permissions.
+- Enforce log region and retention rules matching permitted data storage locations.
+- Restrict cross-region exports of traces containing business identifiers.
+- Audit who generates and downloads support bundles.
 
-Một log đã "che email" nhưng còn account ID, tenant ID hoặc correlation ngược lại có thể vẫn định danh cá nhân. Sanitization phải xét **khả năng liên kết dữ liệu**, không chỉ so khớp regex email.
+A log that “masked the email” yet kept account ID, tenant ID, and cross-request correlation can still uniquely identify individuals. Sanitization must account for **linkability**, not just email regexes.
 
-## 31. Log retention, phân quyền và hỗ trợ sự cố
+## 31. Log Retention, Access Control, and Incident Support
 
-Một hệ thống production cần chính sách cụ thể cho cả application logs lẫn SDK/server diagnostics.
+Production systems need explicit policies spanning both application logs and SDK/server diagnostics.
 
-### 31.1. Vòng đời diagnostic data
+### 31.1. Diagnostic Data Lifecycle
 
-1. **Collect:** chỉ schema allowlist.
-2. **Process:** redact/tokenize ở boundary gần nguồn.
-3. **Transmit:** TLS đến collector, giới hạn destinations.
-4. **Store:** encrypt at rest, RBAC và audit access.
-5. **Query:** least privilege, truy vấn có rate/authorization.
-6. **Export:** cần mục đích, phê duyệt, scrub và kiểm tra sentinel.
-7. **Expire:** retention ngắn hợp lý theo policy.
-8. **Delete:** xóa bản copy không cần, kể cả incident attachment nếu có thể.
+1. **Collect:** allowlist schema only.
+2. **Process:** redact/tokenize as close to the source boundary as possible.
+3. **Transmit:** TLS to collectors with restricted destinations.
+4. **Store:** encryption at rest, RBAC, and access auditing.
+5. **Query:** least privilege with rate limits and authorization.
+6. **Export:** documented purpose, approval, scrubbing, and sentinel checks.
+7. **Expire:** shortest practical retention window per policy.
+8. **Delete:** purge unneeded copies, including incident attachments where feasible.
 
-### 31.2. SDK redaction và application sanitization là hai tầng khác nhau
+### 31.2. SDK Redaction and Application Sanitization Are Separate Layers
 
-| Tầng | Trách nhiệm |
+| Layer | Responsibility |
 | --- | --- |
-| Application code | Không tạo raw sensitive diagnostic event. |
-| Logger encoder | Escape/control format, không thêm user values. |
-| SDK redaction | Đánh dấu sensitive SDK fields cho quá trình obfuscation. |
-| Collector/processor | Áp policy secondary, hạn chế routing, filter attributes. |
-| Storage/retention | Access control, lifecycle và audit. |
-| Support export | Chạy scrub, kiểm soát tài liệu đã xuất. |
+| Application code | Never emits raw sensitive diagnostic events. |
+| Logger encoder | Escapes/controls formatting without injecting user values. |
+| SDK redaction | Tags sensitive SDK fields for downstream obfuscation. |
+| Collector/processor | Applies secondary policy, restricts routing, filters attributes. |
+| Storage/retention | Enforces access control, lifecycle, and auditing. |
+| Support export | Runs scrubbing and reviews exported artifacts. |
 
-Không có một tầng nào đủ nếu tất cả tầng còn lại tùy tiện xuất secrets.
+No single layer compensates if all other layers freely dump secrets.
 
-## 32. Runbook triage một lỗi Couchbase mà không cần document body
+## 32. Triage Runbook Without Accessing Document Bodies
 
-Giả sử p99 của `UPDATE_ORDER_STATUS` tăng và error rate cao. Điều tra theo thứ tự:
+Suppose `UPDATE_ORDER_STATUS` p99 latency spikes alongside elevated error rates. Investigate in order:
 
-1. **Triage scope:** môi trường, logical service, deployment version, thời gian.
-2. **Category:** CAS_CONFLICT, TIMEOUT_AMBIGUOUS, PATH_ERROR, QUERY_ERROR hay UNAVAILABLE?
-3. **Volume:** số requests, retries, p95/p99, error ratio và hot key metrics tổng hợp.
-4. **Correlate:** dùng correlation ID/trace ID được quản lý để nối request với spans.
-5. **Cluster health:** xem replica availability, disk/network, node/failover từ monitoring đã phân quyền.
-6. **Query/index:** nếu liên quan SQL++, kiểm tra index state và query consistency; không in statement có bind values.
-7. **Schema:** nếu PATH_ERROR tăng sau deploy, so sánh storage contract versions và migrations.
-8. **Concurrency:** nếu CAS_CONFLICT, xem tỷ lệ writes/operation, không dump raw entity.
-9. **Ambiguity:** nếu mutation timeout, chạy reconciliation theo operation ID; không retry mù.
-10. **Escalate:** chỉ khi tín hiệu chưa đủ, yêu cầu diagnostic artifact đã scrub qua kênh phân quyền.
+1. **Triage scope:** environment, logical service, deployment version, time window.
+2. **Category:** `CAS_CONFLICT`, `TIMEOUT_AMBIGUOUS`, `PATH_ERROR`, `QUERY_ERROR`, or `UNAVAILABLE`?
+3. **Volume:** request rate, retries, p95/p99 latency, error ratio, and aggregate hot-key metrics.
+4. **Correlate:** link logs to spans via governed correlation/trace IDs.
+5. **Cluster health:** check replica availability, disk/network, and node/failover alerts via authorized monitoring.
+6. **Query/index:** if SQL++ is involved, inspect index states and scan consistency—never print statements with bind values.
+7. **Schema:** if `PATH_ERROR` jumped after deploy, compare storage contract versions and migrations.
+8. **Concurrency:** for `CAS_CONFLICT`, check writes-per-operation ratios without dumping raw entities.
+9. **Ambiguity:** on mutation timeouts, reconcile using operation IDs rather than retrying blindly.
+10. **Escalate:** only when telemetry is insufficient, request a scrubbed diagnostic artifact via an authorized channel.
 
-### 32.1. Ví dụ sự cố sau deploy
+### 32.1. Example Post-Deploy Incident
 
 ```text
 16:00 release order-service build=abc123
@@ -1265,15 +1265,15 @@ Giả sử p99 của `UPDATE_ORDER_STATUS` tăng và error rate cao. Điều tra
 16:05 schema_contract=order-v3, affected only new release
 ```
 
-Từ thông tin trên có thể nghi path mismatch do đổi `shipping.status` sang tên JSON khác; **không cần** công khai document ID hay tracking code. Xác minh ở test/staging bằng synthetic fixture và sửa code/rollback hợp lý.
+This immediately points to a path mismatch introduced by renaming `shipping.status` in JSON—**with zero need** to inspect customer document IDs or tracking codes. Reproduce in test/staging with synthetic fixtures and ship a code fix or rollback.
 
-## 33. Test bảo mật: secret sentinel phải không xuất hiện trong logs
+## 33. Security Testing: Secret Sentinels Must Never Appear in Logs
 
-Unit test thường chỉ kiểm tra “có gọi log.warn không”, chưa đủ. Cần test thực tế nơi logger/encoder/sink nhận dữ liệu.
+Unit tests that check only “was `log.warn` called?” are insufficient. Test the actual logger/encoder/sink integration.
 
-### 33.1. Bộ secret giả định
+### 33.1. Synthetic Secret Set
 
-Dùng dữ liệu **giả**:
+Use **fake sentinel values**:
 
 ```text
 SENTINEL_PASSWORD_7f83
@@ -1283,18 +1283,18 @@ SENTINEL_DOCUMENT_ID_96ba
 SENTINEL_SQL_PARAM_81bc
 ```
 
-Đặt chúng vào:
+Inject them into:
 
-- Document ID.
-- SQL++ bind parameter.
-- Query statement literal trong test anti-pattern.
-- `Exception.getMessage()`, cause chain và synthetic context.
-- HTTP header user-provided.
-- Entity `toString()`.
-- Reactor error signal.
-- SDK event/log mô phỏng đã qua adapter.
+- Document IDs.
+- SQL++ bind parameters.
+- Literal query statements in anti-pattern tests.
+- `Exception.getMessage()`, cause chains, and synthetic contexts.
+- User-provided HTTP headers.
+- Entity `toString()` outputs.
+- Reactor error signals.
+- Simulated SDK events/logs flowing through adapters.
 
-### 33.2. Assertion cốt lõi
+### 33.2. Core Assertions
 
 ```java
 String logs = capturedStructuredLogs();
@@ -1308,42 +1308,42 @@ assert logs.contains("UPDATE_ORDER_STATUS");
 assert logs.contains("CAS_CONFLICT");
 ```
 
-Đây là minh họa assertions; cần triển khai `capturedStructuredLogs()` bằng test appender/collector giả của logging stack đang dùng. Không log secrets thật chỉ để test redaction.
+These assertions are illustrative; implement `capturedStructuredLogs()` using your logging stack’s test appender or memory sink. Never log real production secrets just to test redaction.
 
-### 33.3. Negative test quan trọng
+### 33.3. Critical Negative Test
 
-Cố tình gọi `log.error("failed", exception)` trong một nhánh test *cô lập không export* để chứng minh logger có thể chứa secret từ `getMessage()`/`ErrorContext`. Sau đó xác nhận production adapter không dùng pattern đó. Không gửi kết quả negative test chứa sentinel ra external monitoring ngoài phạm vi.
+Deliberately invoke `log.error("failed", exception)` inside an *isolated, non-exported test branch* to demonstrate that raw logging leaks secrets from `getMessage()`/`ErrorContext`. Then verify production adapters never use that pattern. Keep negative test outputs containing sentinels out of external monitoring sinks.
 
-## 34. Test exception chain và fallback
+## 34. Testing Exception Chains and Fallbacks
 
-Một classifier có thể gặp:
+A classifier can encounter:
 
 - `CompletionException(CouchbaseException)`.
 - Spring `DataAccessException(CouchbaseException)`.
-- `CouchbaseException` với `context()==null`.
-- Cause chain rất dài.
-- Một `RuntimeException` có message chứa fake token.
+- `CouchbaseException` with `context() == null`.
+- Deeply nested cause chains.
+- A `RuntimeException` whose message holds a fake token.
 
-Các test cần chứng minh:
+Tests must verify:
 
-1. Classifier trả category theo type.
-2. Không gọi `getMessage()`/`toString()` trong logger.
-3. Unknown exception ra `UNKNOWN`.
-4. Exception không bị swallow.
-5. Public API response không chứa token.
-6. Không log stack trace không kiểm duyệt tại global handler.
+1. The classifier categorizes accurately by exception type.
+2. Loggers never invoke `getMessage()` or `toString()`.
+3. Unrecognized exceptions map to `UNKNOWN`.
+4. Exceptions are never swallowed.
+5. Public API responses omit tokens.
+6. Global handlers never dump unfiltered stack traces.
 
-Đừng dùng regex thay toàn bộ secret rồi tin là đủ: một value chưa từng thấy regex sẽ lọt ra. **Allowlist fields** là cơ chế chính.
+Never rely solely on regex scrubbing to catch every secret: any unexpected token format slips straight through. **Allowlisted fields** are the primary control.
 
-## 35. Test SQL++ và sub-document diagnostics
+## 35. Testing SQL++ and Sub-Document Diagnostics
 
-### 35.1. SQL++ parameter binding
+### 35.1. SQL++ Parameter Binding
 
-Tạo query template `FIND_ORDERS_BY_CUSTOMER`, dùng input chứa sentinel email. Khi query bị lỗi index hoặc timeout, log phải chứa category/template ID nhưng **không** chứa email, statement chứa literal hay bind values.
+Create query template `FIND_ORDERS_BY_CUSTOMER` using a sentinel email parameter. Force an index or timeout error and verify logs record the category and template ID while **omitting** the email, statement literals, and bind values.
 
-### 35.2. Sub-document path lỗi
+### 35.2. Sub-Document Path Errors
 
-Trên test collection, gửi `replace` vào JSON path thiếu. Diagnostic chỉ ghi:
+On a test collection, issue `replace` against a missing JSON path. Diagnostics must emit only:
 
 ```json
 {
@@ -1353,189 +1353,188 @@ Trên test collection, gửi `replace` vào JSON path thiếu. Diagnostic chỉ 
 }
 ```
 
-Test raw `Exception.getMessage()` có thể có documentId; **không log** nó.
+Verify raw `Exception.getMessage()` contains `documentId`, yet logs **never emit** it.
 
-### 35.3. CAS conflict
+### 35.3. CAS Conflicts
 
-Gây stale CAS trên fixture riêng, log chỉ `CAS_CONFLICT`, đo latency, retry count. Không log bản sao trước/sau entity hoặc CAS token raw.
+Induce a stale CAS on an isolated fixture; log only `CAS_CONFLICT`, latency, and retry count. Never log before/after entity snapshots or raw CAS tokens.
 
-### 35.4. Ambiguous timeout
+### 35.4. Ambiguous Timeouts
 
-Dùng failure injection/test double để mô phỏng “server đã commit nhưng response bị mất”. Log `TIMEOUT_AMBIGUOUS`/`UNKNOWN_COMMIT`, chạy reconciliation theo operation ID trong memory; không log event body hoặc tự retry increment.
+Use fault injection or test doubles to simulate “server committed, response lost.” Log `TIMEOUT_AMBIGUOUS`/`UNKNOWN_COMMIT`, reconcile in memory via operation ID, and never log event bodies or blindly retry `increment`.
 
-## 36. Test reactive và context isolation
+## 36. Testing Reactive Pipelines and Context Isolation
 
-Tạo hai request song song A/B với correlation IDs khác nhau, publishers thực thi trên scheduler khác nhau. Kiểm tra:
+Run two concurrent requests A and B with distinct correlation IDs executing across different schedulers. Verify:
 
-- Log của A không có ID của B.
-- Log của B không có ID của A.
-- Không có raw entity `toString()` hay Reactor `log()`.
-- MDC được cleanup hoặc dùng Reactor Context propagation đúng.
-- Publisher được subscribe một lần theo design.
-- Metrics labels không chứa correlation ID.
+- Logs for A never contain B’s ID.
+- Logs for B never contain A’s ID.
+- Zero raw entity `toString()` or Reactor `log()` outputs.
+- MDC is cleared cleanly or Reactor Context propagation behaves properly.
+- Publishers subscribe strictly once as designed.
+- Metric labels contain no correlation IDs.
 
-Test nên chạy trên logging/observability stack thật trong integration environment, vì mock đơn lẻ không phát hiện cross-thread MDC leakage.
+Run this against the real logging/observability stack in integration tests, since mocks alone miss cross-thread MDC leakage.
 
-## 37. Ma trận kiểm thử production-readiness
+## 37. Production-Readiness Test Matrix
 
-| Nhóm | Kịch bản | Kỳ vọng |
+| Area | Scenario | Expectation |
 | --- | --- | --- |
-| SDK context | Có `documentId` chứa email | Không đi vào application log. |
-| SDK context | `service.statement` có literal | Không đi vào log/traces. |
-| SDK context | `context()==null` | Safe fallback event vẫn tạo được. |
-| SDK context | SDK nâng version, thêm field mới | Schema allowlist không đổi/lộ field. |
-| Exception | Nested causes chứa bearer token | Không in raw stack/message. |
-| Spring translation | `DataAccessException` bọc SDK error | Category đúng hoặc safe fallback. |
-| Async | `CompletionException` | Unwrap theo type, không log wrapper raw. |
-| Reactive | `Mono.onError` | Safe event, không dump signal payload. |
-| Reactor context | Hai concurrent requests | Không rò correlation ID chéo. |
-| Correlation | User gửi ID có newline | Reject/regenerate safe ID. |
-| Identity | Document key chứa email/tenant | Không log raw. |
-| HMAC | ID có không gian nhỏ | Không dùng plain hash; scoped key rotation. |
-| Query | Named parameters | Values không có trong logs. |
-| Query | Statement literal chứa secret | Không export raw statement. |
-| KV | PathNotFound | Category + contract code, không document body. |
-| CAS | Stale `@Version` | Conflict metric, không in entity. |
-| Timeout | Ambiguous result | Outcome unknown, reconcile, không blind retry. |
-| Durability | Majority failure | Log level/code, không node credentials. |
-| SDK redaction | FULL trước init | Log được tag, export được scrub đúng. |
-| Application logging | FULL đang bật | Vẫn không log raw application input. |
-| Event bus | Endpoint event | Map category, không print object. |
-| Tracing | `db.statement`/params | Không xuất sensitive attributes. |
-| Metrics | Label cardinality | Không document/user/trace IDs. |
-| HTTP API | Internal exception | Chỉ safe error code + correlation. |
-| Multi-tenant | Tenant A tìm log B | Bị RBAC từ chối. |
-| Retention | Logs hết thời hạn | Bị xóa theo policy. |
-| Support export | Shared artifact | Qua review/redaction và access audit. |
-| Collector | Processor lỗi | Không fallback dump raw payload. |
+| SDK context | `documentId` contains an email | Never reaches application logs. |
+| SDK context | `service.statement` holds literals | Never reaches logs/traces. |
+| SDK context | `context() == null` | Safe fallback event still emitted. |
+| SDK context | SDK upgrade adds unknown fields | Allowlist schema stays intact and omits unknowns. |
+| Exceptions | Nested causes contain bearer token | Raw stack/message never printed. |
+| Spring translation | `DataAccessException` wraps SDK error | Proper category or safe fallback. |
+| Async | `CompletionException` | Unwrapped by type; wrapper not logged raw. |
+| Reactive | `Mono.onError` | Safe event emitted; signal payload not dumped. |
+| Reactor context | Two concurrent requests | Zero cross-request correlation leakage. |
+| Correlation | Client sends ID containing newline | Rejected or regenerated safely. |
+| Identity | Document key holds email/tenant | Never logged raw. |
+| HMAC | Small ID keyspace | No unsalted hashes; scoped key rotation enforced. |
+| Query | Named parameters | Parameter values absent from logs. |
+| Query | Literal secret in statement | Raw statement never exported. |
+| KV | `PathNotFound` | Category + contract code only; no body logged. |
+| CAS | Stale `@Version` | Conflict metric emitted; entity not printed. |
+| Timeout | Ambiguous outcome | Unknown outcome reconciled; no blind retry. |
+| Durability | Majority failure | Level/code logged; no node credentials. |
+| SDK redaction | `FULL` set pre-init | Logs tagged and scrubbed properly on export. |
+| Application logging | `FULL` enabled | App still never logs raw application inputs. |
+| Event bus | Endpoint event | Mapped to category; object never printed. |
+| Tracing | `db.statement`/params | Sensitive attributes omitted. |
+| Metrics | Label cardinality | No document, user, or trace IDs in labels. |
+| HTTP API | Internal exception | Safe error code + correlation only. |
+| Multi-tenant | Tenant A queries Tenant B logs | Blocked by RBAC. |
+| Retention | Expired logs | Purged per retention policy. |
+| Support export | Shared artifact | Reviewed, redacted, and access-audited. |
+| Collector | Processor failure | No fallback dumping raw payloads. |
 
-## 38. Bài thực hành
+## 38. Practice Exercises
 
-### Bài 1 — Xác định sensitive fields trong `ErrorContext`
+### Exercise 1 — Identify Sensitive Fields in `ErrorContext`
 
-Tạo lỗi KV timeout trên test cluster với document ID giả chứa email. Xem tài liệu SDK và nhận diện các trường có thể xuất hiện. Thiết kế allowlist riêng cho application, **không** log raw context.
+Trigger a KV timeout on a test cluster using a fake document ID containing an email address. Consult SDK docs to inspect which fields can appear, then define an application allowlist **without** logging raw contexts.
 
-### Bài 2 — Safe diagnostic schema
+### Exercise 2 — Safe Diagnostic Schema
 
-Thiết kế JSON event gồm operation, category, durationMs, correlation ID, db service và logical collection. Viết JSON Schema/test để từ chối field `payload`, `documentId`, `sql`, `password`, `exceptionMessage`.
+Design a JSON event containing operation, category, `durationMs`, correlation ID, DB service, and logical collection. Write a JSON Schema or test rejecting `payload`, `documentId`, `sql`, `password`, and `exceptionMessage`.
 
-### Bài 3 — Exception classifier
+### Exercise 3 — Exception Classifier
 
-Tạo classifier cho `DocumentNotFound`, `CasMismatch`, ambiguous/unambiguous timeout và unknown. Test nested causes/`DataAccessException`, xác minh không dùng `getMessage()` để phân loại.
+Build a classifier handling `DocumentNotFound`, `CasMismatch`, ambiguous/unambiguous timeouts, and unknown errors. Test nested causes and `DataAccessException`, asserting `getMessage()` is never used for classification.
 
-### Bài 4 — HTTP handler sanitized
+### Exercise 4 — Sanitized HTTP Handler
 
-Tạo Spring `@RestControllerAdvice` trả `code` và `correlationId`. Dùng exception fake chứa sentinel JWT trong message, kiểm tra response không có sentinel và không lộ stack trace.
+Build a Spring `@RestControllerAdvice` returning `code` and `correlationId`. Throw a fake exception carrying a sentinel JWT in its message and verify the HTTP response excludes the sentinel and stack traces.
 
-### Bài 5 — HMAC fingerprint có khóa
+### Exercise 5 — Keyed HMAC Fingerprints
 
-Chỉ khi use case cần, viết `HMAC-SHA256` token cho document key trên test. So sánh với SHA-256 không khóa và giải thích dictionary attack trên email/phone. Thực hiện key rotation/version và không xuất secret.
+Only where required by a use case, implement `HMAC-SHA256` key tokens in tests. Contrast with unsalted SHA-256 regarding dictionary attacks on emails/phones, add key rotation/versioning, and verify the secret never leaks.
 
-### Bài 6 — SQL++ parameterization
+### Exercise 6 — SQL++ Parameterization
 
-Chuyển query literal customer email sang named parameter. Khi cố gây query/index error, log operation template ID; khẳng định email và bound parameters không có trong log/trace.
+Convert a query containing a literal customer email to a named parameter. Trigger a query/index failure and log only the operation template ID, verifying the email and bind parameter stay out of logs and traces.
 
-### Bài 7 — Sub-document lỗi path
+### Exercise 7 — Sub-Document Path Errors
 
-Trên fixture order V2, gửi `replace` vào path thiếu và một multi-spec mutation có lỗi. Ghi category `PATH_ERROR` và contract code, đọc lại raw JSON **trong test assertion**, nhưng không log document trong production.
+On an order V2 fixture, send `replace` to a missing path and run a failing multi-spec mutation. Emit `PATH_ERROR` with the contract code; read raw JSON strictly **inside test assertions** while keeping production logs document-free.
 
-### Bài 8 — CAS và retry
+### Exercise 8 — CAS and Retries
 
-Gây CAS mismatch giữa hai writers; log conflict rate và attempt count nhưng không log CAS token/document body. Viết retry đọc lại state trước khi gửi tiếp, giới hạn attempts.
+Trigger a CAS mismatch between two writers; log conflict rates and attempt counts without logging CAS tokens or document bodies. Implement a bounded reload-before-retry loop.
 
-### Bài 9 — Timeout mơ hồ
+### Exercise 9 — Ambiguous Timeouts
 
-Giả lập response mất sau `increment`/`arrayAppend`. Dùng operation ID đối chiếu trong memory, log `UNKNOWN_COMMIT`/`RECONCILED`; không retry vô điều kiện hoặc log event JSON.
+Simulate lost responses after `increment` and `arrayAppend`. Reconcile in memory using `operationId`, logging `UNKNOWN_COMMIT`/`RECONCILED` without blind retries or event JSON dumps.
 
-### Bài 10 — SDK log redaction
+### Exercise 10 — SDK Log Redaction
 
-Bật `LogRedaction.setRedactionLevel(RedactionLevel.FULL)` trước khi tạo cluster trong test environment. Kiểm tra log tags và chạy quy trình `cblogredaction` khi export. Dùng synthetic sentinel để chứng minh app logger riêng vẫn cần allowlist.
+Enable `LogRedaction.setRedactionLevel(RedactionLevel.FULL)` before creating `Cluster` in a test environment. Verify log tags and run `cblogredaction` during export. Prove with synthetic sentinels that app loggers still require allowlists.
 
-### Bài 11 — Event bus và telemetry
+### Exercise 11 — Event Bus and Telemetry
 
-Cấu hình SDK event bus/threshold logging tracer trong test. Chỉ map event thành metric categories, không in `event.toString()`. Kiểm tra callback không block.
+Configure the SDK event bus and threshold logging tracer in tests. Map events strictly to metric categories without printing `event.toString()`, verifying callbacks never block.
 
-### Bài 12 — Metrics cardinality
+### Exercise 12 — Metrics Cardinality
 
-Tạo metric `db_operation_total` gắn operation/category/service labels. Tạo test ngăn document ID, tenant ID, trace ID, email làm label. Đánh giá ảnh hưởng high-cardinality lên hệ metric.
+Instrument `db_operation_total` with operation/category/service labels. Add tests blocking document IDs, tenant IDs, trace IDs, and emails from metric labels, and evaluate cardinality impact.
 
-### Bài 13 — Reactive MDC isolation
+### Exercise 13 — Reactive MDC Isolation
 
-Chạy đồng thời hai `Mono` với correlation IDs khác nhau; thử context propagation. Assert không rò ID chéo giữa requests và không phát ra raw `onNext` entity values.
+Execute two concurrent `Mono` streams with distinct correlation IDs using context propagation. Assert zero cross-request ID leakage and zero raw `onNext` entity logging.
 
-### Bài 14 — Support incident export
+### Exercise 14 — Support Incident Export
 
-Giả lập một sự cố trong staging, chuẩn bị bundle gồm safe application logs, metrics, traces đã scrub và SDK logs qua công cụ redaction. Viết checklist approve/download/retention/deletion, test secret sentinel.
+Simulate a staging incident and assemble a bundle of safe app logs, metrics, scrubbed traces, and redacted SDK logs. Document approval, download, retention, and deletion checklists, verified with secret sentinels.
 
-### Bài 15 — Security regression sau SDK upgrade
+### Exercise 15 — Security Regression After SDK Upgrade
 
-Giữ một test suite chứa synthetic `ErrorContext` cũ và mới (có thêm trường lạ). Đảm bảo chỉ dữ liệu allowlist được xuất và code vẫn hoạt động khi context null/volatile. Không parse JSON context cứng rồi log fallback.
+Maintain a test suite testing both legacy and extended synthetic `ErrorContext` payloads with unfamiliar fields. Ensure only allowlisted fields emit and behavior holds when context is null/volatile without rigid JSON fallback dumps.
 
-## 39. Câu hỏi tự kiểm tra
+## 39. Self-Check Questions
 
-1. Vì sao log nguyên `CouchbaseException` có thể tiết lộ `documentId` hoặc SQL++ statement?
-2. `CouchbaseException.context()` có luôn khác null không?
-3. Tên/value fields trong `ErrorContext` có ổn định giữa SDK versions không?
-4. Những trường nào đủ để nhận diện một CAS conflict mà không log document body?
-5. Vì sao một document key dạng `customer::email` là dữ liệu nhạy cảm?
-6. Vì sao `log.error("failed", exception)` không an toàn theo mặc định?
-7. Dùng SLF4J placeholder có tự redact input không?
-8. Khác biệt giữa allowlist và blacklist/regex redaction là gì?
-9. Khi nào một logical collection alias an toàn hơn bucket/scope/collection raw?
-10. Application correlation ID khác SDK request ID như thế nào?
-11. Correlation ID có phải idempotency key không?
-12. Vì sao không nên tin `X-Request-ID` do client tự gửi?
-13. Vì sao plain SHA-256 của email không đủ bảo vệ privacy?
-14. HMAC fingerprint cần bảo vệ và rotation key thế nào?
-15. HMAC token có phải dữ liệu ẩn danh tuyệt đối không?
-16. Khi nào không cần fingerprint document ID?
-17. Vì sao SQL++ named parameters vẫn có thể leak qua logging?
-18. Vì sao chỉ log query template ID thay raw statement?
-19. SQL++ parameterization có bảo vệ dynamic bucket/field identifiers tự do không?
-20. `@Field` và schema version có thể giúp debug PATH_ERROR bằng cách nào?
-21. Vì sao không nên log `MutateInSpec` hoặc request options nguyên object?
-22. Sub-document multi-spec failure có nghĩa đã commit một phần không?
-23. `CasMismatchException` khác `AmbiguousTimeoutException` trong retry ra sao?
-24. Vì sao không được retry mù `increment` và `arrayAppend`?
-25. Khi gặp ambiguous write, nên log outcome gì?
-26. Có nên log `last_operation_id` raw để điều tra retry không?
-27. `DurabilityLevel.MAJORITY` có loại bỏ nhu cầu bảo vệ credentials trong log không?
-28. Spring `DataAccessException` có thể bọc SDK cause không?
-29. Khi classifier không nhận diện lỗi, nên trả category nào?
-30. Vì sao không dùng `getMessage()` để điều khiển domain policy?
-31. Một `CompletionException` nên được xử lý như thế nào?
-32. Reactor `Mono.log()` có những rủi ro gì?
-33. Vì sao MDC thread-local dễ sai trên WebFlux?
-34. OpenTelemetry sampling có tự xóa dữ liệu bí mật trong spans không?
-35. Những metric labels nào gây high cardinality và nguy cơ lộ PII?
-36. SDK `RedactionLevel.FULL` có tự sửa application log và HTTP response không?
-37. Vì sao log redaction của SDK là quy trình hai giai đoạn?
-38. Vì sao phải bật redaction trước SDK initialization?
-39. Event bus callback có nên block để gửi HTTP đến log collector không?
-40. Một public HTTP 404 có thể tiết lộ resource existence trong trường hợp nào?
-41. Vì sao support bundle cần riêng authorization và retention?
-42. Test secret sentinel nên đưa dữ liệu giả vào những nguồn nào?
-43. Vì sao kiểm tra trên mock logger chưa đủ?
-44. Có nên log raw IP/host/channel ID vào dashboard rộng rãi không?
-45. Khi lỗi SQL++ không thấy record ngay sau KV mutation, vì sao phải xem GSI consistency?
-46. Khi PATH_ERROR tăng sau release, làm thế nào điều tra không cần mở customer JSON?
-47. Vì sao không nên tắt retry policy chỉ dựa trên text của error?
-48. Những điều kiện nào khiến một event chẩn đoán được coi là “an toàn nhưng đủ hữu ích”?
+1. Why can logging a raw `CouchbaseException` reveal `documentId` or SQL++ statements?
+2. Is `CouchbaseException.context()` guaranteed non-null?
+3. Are `ErrorContext` field names and values guaranteed stable across SDK releases?
+4. Which fields identify a CAS conflict without logging document bodies?
+5. Why is a document key like `customer::email` considered sensitive data?
+6. Why is `log.error("failed", exception)` unsafe by default?
+7. Do SLF4J `{}` placeholders automatically redact inputs?
+8. What is the difference between allowlisting and regex/blocklist redaction?
+9. When is a logical collection alias safer than raw bucket/scope/collection names?
+10. How does an application correlation ID differ from an SDK request ID?
+11. Is a correlation ID the same as an idempotency key?
+12. Why should you not blindly trust client-supplied `X-Request-ID` headers?
+13. Why is plain SHA-256 on an email insufficient for privacy?
+14. How must HMAC fingerprint keys be protected and rotated?
+15. Is an HMAC token completely anonymous data?
+16. When should you skip fingerprinting document IDs altogether?
+17. Why can SQL++ named parameters still leak via logging?
+18. Why log query template IDs instead of raw SQL statements?
+19. Does SQL++ parameterization protect arbitrary dynamic bucket or field identifiers?
+20. How do `@Field` annotations and schema versions help debug `PATH_ERROR`?
+21. Why avoid logging raw `MutateInSpec` or request option objects?
+22. Does a sub-document multi-spec failure mean partial changes committed?
+23. How do `CasMismatchException` and `AmbiguousTimeoutException` differ regarding retries?
+24. Why must `increment` and `arrayAppend` never be retried blindly?
+25. What outcome should be logged upon an ambiguous write?
+26. Should raw `last_operation_id` values be logged to debug retries?
+27. Does `DurabilityLevel.MAJORITY` eliminate the need to keep credentials out of logs?
+28. Can Spring `DataAccessException` wrap underlying SDK causes?
+29. Which category should a classifier return when an exception is unrecognized?
+30. Why avoid using `getMessage()` to drive domain policy?
+31. How should a `CompletionException` be classified?
+32. What risks does Reactor `Mono.log()` introduce?
+33. Why does thread-local `MDC` break easily on WebFlux?
+34. Does OpenTelemetry sampling remove secrets from sampled spans?
+35. Which metric labels cause high cardinality and PII exposure?
+36. Does SDK `RedactionLevel.FULL` scrub custom application logs and HTTP responses?
+37. Why is SDK log redaction a two-stage process?
+38. Why must redaction be enabled prior to SDK initialization?
+39. Should an event bus callback block to send HTTP calls to a log collector?
+40. When can a public HTTP 404 disclose resource existence?
+41. Why do support bundles require dedicated authorization and retention controls?
+42. Into which inputs should secret-sentinel tests inject fake tokens?
+43. Why are mock-logger assertions alone insufficient?
+44. Should raw host/IP/channel IDs be exposed on broad dashboards?
+45. When SQL++ misses a record right after a KV mutation, why check GSI consistency?
+46. When `PATH_ERROR` spikes after a release, how do you investigate without opening customer JSON?
+47. Why avoid disabling retry policies solely from error message text?
+48. What properties make a diagnostic event “safe yet sufficiently actionable”?
 
-## 40. Tài liệu tham khảo
+## 40. References
 
-- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): `CouchbaseException`, `ErrorContext`, ambiguous/unambiguous timeout, retries và trường context có thể biến đổi.
-- [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): loại exception và phân loại lỗi theo service.
-- [Couchbase Java SDK — Logging & Log Redaction](https://docs.couchbase.com/java-sdk/current/howtos/collecting-information-and-logging.html): SLF4J, event bus, `LogRedaction`, `RedactionLevel` và `cblogredaction`.
-- [Couchbase Java SDK — Request Tracing](https://docs.couchbase.com/java-sdk/current/howtos/observability-tracing.html): threshold tracing, OpenTelemetry và parent spans.
-- [Couchbase Java SDK — Metrics Reporting](https://docs.couchbase.com/java-sdk/current/howtos/observability-metrics.html): `LoggingMeter`, Micrometer và OpenTelemetry metrics.
-- [Couchbase JVM Core IO — RedactionLevel](https://docs.couchbase.com/sdk-api/couchbase-core-io/com/couchbase/client/core/logging/RedactionLevel.html): semantics `NONE`, `PARTIAL` và `FULL`.
-- [Spring Data Couchbase — CouchbaseExceptionTranslator](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/CouchbaseExceptionTranslator.html): translation sang Spring `DataAccessException`.
-- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): các operations và đường Spring Data/SDK.
-- [Couchbase Java SDK — Query Operations](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): SQL++ parameter binding và QueryOptions.
-- [Spring Observability — Micrometer Observation](https://docs.spring.io/spring-framework/reference/integration/observability.html): quy tắc instrument và correlation.
-- [OpenTelemetry — Semantic Conventions for Database Client Spans](https://opentelemetry.io/docs/specs/semconv/database/database-spans/): các thuộc tính database và rủi ro gắn sensitive attributes.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data minimization, log injection, confidentiality và vận hành logs.
+- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): `CouchbaseException`, `ErrorContext`, ambiguous/unambiguous timeouts, retries, and volatile context fields.
+- [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): exception types and per-service error taxonomy.
+- [Couchbase Java SDK — Logging & Log Redaction](https://docs.couchbase.com/java-sdk/current/howtos/collecting-information-and-logging.html): SLF4J, event bus, `LogRedaction`, `RedactionLevel`, and `cblogredaction`.
+- [Couchbase Java SDK — Request Tracing](https://docs.couchbase.com/java-sdk/current/howtos/observability-tracing.html): threshold tracing, OpenTelemetry, and parent spans.
+- [Couchbase Java SDK — Metrics Reporting](https://docs.couchbase.com/java-sdk/current/howtos/observability-metrics.html): `LoggingMeter`, Micrometer, and OpenTelemetry metrics.
+- [Couchbase JVM Core IO — RedactionLevel](https://docs.couchbase.com/sdk-api/couchbase-core-io/com/couchbase/client/core/logging/RedactionLevel.html): semantics of `NONE`, `PARTIAL`, and `FULL`.
+- [Spring Data Couchbase — CouchbaseExceptionTranslator](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/CouchbaseExceptionTranslator.html): translation into Spring `DataAccessException`.
+- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): template operations and Spring Data/SDK pathways.
+- [Couchbase Java SDK — Query Operations](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): SQL++ parameter binding and `QueryOptions`.
+- [Spring Observability — Micrometer Observation](https://docs.spring.io/spring-framework/reference/integration/observability.html): instrumentation rules and correlation.
+- [OpenTelemetry — Semantic Conventions for Database Client Spans](https://opentelemetry.io/docs/specs/semconv/database/database-spans/): database span attributes and sensitive attribute risks.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data minimization, log injection, confidentiality, and log operations.
 
-> **Kết luận:** Hãy chẩn đoán lỗi Spring Data Couchbase bằng **phân loại exception theo type, operation code cố định, correlation ID tin cậy, latency, retry/outcome và metrics**, không phải bằng cách in raw `CouchbaseException`, `ErrorContext`, SQL++, document ID hay JSON body. `ErrorContext` có ích cho điều tra nhưng có thể chứa bí mật và có schema volatile; SDK log redaction là một tầng bảo vệ bổ sung, không thay application allowlist. Với CAS, timeout mơ hồ và durability, giữ nguyên semantics nghiệp vụ và thực hiện reconciliation đúng cách. **Khả năng quan sát tốt phải làm giảm thời gian xử lý sự cố mà không tạo thêm sự cố rò rỉ dữ liệu.**
-
+> **Conclusion:** Diagnose Spring Data Couchbase failures through **type-based exception classification, fixed operation codes, trusted correlation IDs, latency, retry/outcome markers, and metrics**—never by printing raw `CouchbaseException`, `ErrorContext`, SQL++, document IDs, or JSON bodies. `ErrorContext` aids investigation yet can hold secrets and uses a volatile schema; SDK log redaction is an extra safeguard, not a replacement for an application allowlist. Across CAS conflicts, ambiguous timeouts, and durability failures, preserve business semantics and execute proper reconciliation. **Good observability cuts incident resolution time without creating a secondary data leak.**

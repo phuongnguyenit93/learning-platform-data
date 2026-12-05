@@ -1,12 +1,12 @@
-# Chạy test green nhưng không có assertion thực sự
+# Running Green Tests Without Any Real Assertions
 
-Trong module học **SPRING_MODULITH_VERIFICATION_TESTING**, mục tiêu không chỉ là khởi động được ứng dụng mà còn phải kiểm chứng hành vi, sự kiện và ranh giới giữa các module Spring Modulith. Một test hiện màu xanh (*green*) chỉ có nghĩa là JUnit không ghi nhận thất bại trong lượt chạy ấy; nếu test không thực thi phép kiểm chứng nào, kết quả xanh không chứng minh yêu cầu đã đúng.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, the goal is not merely getting the application to boot, but verifying behavior, events, and boundaries across Spring Modulith modules. A test showing *green* only means JUnit recorded no failure during that run; if the test performed no real verification, the green result does not prove the requirement holds.
 
-Bài này thuộc nhóm **Lỗi thường gặp** và tập trung vào việc nhận diện, sửa và thực nghiệm với những test “xanh giả”. Ví dụ dùng Java 17+, JUnit 5, AssertJ, Mockito và Spring Modulith. Giả định ứng dụng `ShopApplication` có module `ordering`: `OrderService.confirm(UUID)`, `OrderRepository.findById(UUID)`, `OrderStatus.CONFIRMED` và event công khai `OrderConfirmed(UUID orderId, String sku, int quantity)`. Module `inventory` nhận event để ghi `Reservation`; `ReservationRepository.findByOrderId(UUID)` trả `Optional<Reservation>`, entity có `getQuantity()`. Hàm fixture `givenDraftOrder()` tạo đơn nháp và trả ID. **Các API nghiệp vụ là giả định của ví dụ**, các đoạn code cần đặt vào lớp test tương ứng và bổ sung import; không mặc định chúng có sẵn trong Spring Modulith.
+This lesson belongs to the **Common Mistakes** group and focuses on spotting, fixing, and experimenting with “false green” tests. Examples use Java 17+, JUnit 5, AssertJ, Mockito, and Spring Modulith. Assume the `ShopApplication` app has an `ordering` module: `OrderService.confirm(UUID)`, `OrderRepository.findById(UUID)`, `OrderStatus.CONFIRMED`, and public event `OrderConfirmed(UUID orderId, String sku, int quantity)`. The `inventory` module consumes the event to record a `Reservation`; `ReservationRepository.findByOrderId(UUID)` returns `Optional<Reservation>`, and the entity exposes `getQuantity()`. The fixture helper `givenDraftOrder()` creates a draft order and returns its ID. **These business APIs are illustrative assumptions**—snippets must be placed in appropriate test classes with imports added; do not assume they are built into Spring Modulith.
 
-## 1. Test chỉ gọi method, không kiểm tra hậu điều kiện
+## 1. Test Calls a Method Without Checking Postconditions
 
-Test sau chạy qua toàn bộ `confirm`, nhưng vẫn có thể xanh nếu phương thức không thay đổi trạng thái:
+The test below runs through `confirm`, yet still passes even if the method makes no state change:
 
 ```java
 @Test
@@ -16,7 +16,7 @@ void confirmsOrder_butDoesNotAssertAnything() {
 }
 ```
 
-Chuyển yêu cầu nghiệp vụ thành phép kiểm chứng quan sát được:
+Turn the business requirement into an observable check:
 
 ```java
 @Test
@@ -30,32 +30,32 @@ void confirmsOrder() {
 }
 ```
 
-**Tự kiểm chứng:** thay tạm phần triển khai `confirm` thành no-op. Bản test đầu vẫn có thể xanh; bản thứ hai phải đỏ. Phải hoàn nguyên mã sản phẩm sau thí nghiệm.
+**Self-verification:** temporarily replace `confirm`'s implementation with a no-op. The first test can still stay green; the second must turn red. Revert production code after the experiment.
 
-## 2. Viết `assertThat(...)` nhưng quên gọi phép so sánh kết thúc
+## 2. Writing `assertThat(...)` and Forgetting the Terminal Comparison
 
-Đoạn sau tạo một đối tượng assertion nhưng không yêu cầu nó kiểm tra điều kiện nào:
+The snippet below constructs an assertion object without asking it to check any condition:
 
 ```java
-// Sai: hai câu lệnh dưới không xác định điều kiện pass/fail.
+// Wrong: the two statements below define no pass/fail condition.
 assertThat(saved.getStatus());
 assertThat(saved.getTotal());
 ```
 
-Phải nối với thao tác xác nhận như `isEqualTo`, `isPositive`, `contains` hoặc `satisfies`:
+Chain it with a verifying operation such as `isEqualTo`, `isPositive`, `contains`, or `satisfies`:
 
 ```java
 assertThat(saved.getStatus())
-        .as("Đơn hàng phải được xác nhận")
+        .as("Order must be confirmed")
         .isEqualTo(OrderStatus.CONFIRMED);
 assertThat(saved.getTotal()).isPositive();
 ```
 
-Đừng đếm số lần xuất hiện của từ `assertThat` để đo hiệu lực. Quan sát xem assertion thật sự so sánh gì, và làm phép đổi giá trị mong đợi để chắc chắn test thất bại đúng chỗ.
+Do not count occurrences of `assertThat` to measure effectiveness. Inspect what the assertion actually compares, and test changing expected values to ensure the test fails in the right place.
 
-## 3. Assertion nằm trong nhánh không được chạy
+## 3. Placing Assertions Inside an Unexecuted Branch
 
-Khi `findById` trả `Optional.empty()`, đoạn code sau bỏ qua luôn assertion:
+When `findById` returns `Optional.empty()`, the code below skips the assertion altogether:
 
 ```java
 @Test
@@ -65,19 +65,19 @@ void checksStatusOnlyIfOrderExists() {
 }
 ```
 
-Đây là **vacuous pass**: test xanh khi dữ liệu cần kiểm tra không tồn tại. Nếu sự tồn tại là một phần của hợp đồng, buộc test thất bại khi vắng dữ liệu:
+This is a **vacuous pass**: the test passes when the data under test does not even exist. When existence is part of the contract, force the test to fail if data is missing:
 
 ```java
 Order order = repository.findById(id)
-        .orElseThrow(() -> new AssertionError("Không tìm thấy đơn hàng " + id));
+        .orElseThrow(() -> new AssertionError("Order not found " + id));
 assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
 ```
 
-Tương tự, tránh viết `if (events.stream().findFirst().isPresent()) { assert... }` khi event phải tồn tại. Với tập dữ liệu, dùng `singleElement()`, `hasSize(1)` hay assertion trên nội dung thay vì lặng lẽ bỏ qua khi rỗng.
+Likewise, avoid writing `if (events.stream().findFirst().isPresent()) { assert... }` when the event must exist. For collections, use `singleElement()`, `hasSize(1)`, or content assertions instead of silently skipping when empty.
 
-## 4. `try/catch` nuốt lỗi hoặc không xác minh exception mong đợi
+## 4. Swallowing Errors in `try/catch` or Failing to Verify Expected Exceptions
 
-Một test cố bắt exception nhưng không thất bại nếu phương thức **không hề ném**:
+A test tries to catch an exception yet does not fail if the method **never throws**:
 
 ```java
 @Test
@@ -85,12 +85,12 @@ void shouldRejectMissingOrder_butCanPassWithoutException() {
     try {
         orders.confirm(UUID.randomUUID());
     } catch (OrderNotFoundException ignored) {
-        // Không có assertion; nhánh không ném lỗi cũng xanh.
+        // No assertion; the branch that throws nothing also passes.
     }
 }
 ```
 
-Kiểm tra đúng kiểu lỗi bằng JUnit:
+Verify the exact error type with JUnit:
 
 ```java
 @Test
@@ -102,18 +102,18 @@ void rejectsMissingOrder() {
 }
 ```
 
-Nếu hợp đồng còn quy định trạng thái database phải giữ nguyên, bổ sung assertion về số bản ghi hoặc trạng thái trước/sau khi gọi. `assertDoesNotThrow` cũng là phép kiểm chứng hợp lệ, nhưng chỉ phù hợp khi hợp đồng thật sự là “không ném exception”.
+If the contract also states database state must remain unchanged, add assertions on record counts or pre/post state. `assertDoesNotThrow` is also a valid check, though only appropriate when the contract literally specifies “must not throw.”
 
-## 5. Mockito đã được stub, nhưng chưa có tương tác nào được kiểm chứng
+## 5. Stubbing Mockito Without Verifying Any Interaction
 
-`when(...).thenReturn(...)` chỉ dựng dữ liệu trả về; việc stub không tự biến một test thành phép kiểm tra. Test dưới đây có thể xanh dù `orders.confirm` quên phát event:
+`when(...).thenReturn(...)` only sets up return data; stubbing alone does not turn a test into a check. The test below passes even if `orders.confirm` forgets to emit the event:
 
 ```java
 when(repository.findById(id)).thenReturn(Optional.of(draftOrder));
-orders.confirm(id); // Thiếu xác minh tương tác và kết quả.
+orders.confirm(id); // Missing interaction and outcome verification.
 ```
 
-Nếu hợp đồng yêu cầu phát **đúng một** `OrderConfirmed`, xác minh cả lời gọi lẫn payload:
+If the contract requires emitting **exactly one** `OrderConfirmed`, verify both the call and its payload:
 
 ```java
 ArgumentCaptor<Object> eventCaptor = ArgumentCaptor.forClass(Object.class);
@@ -129,9 +129,9 @@ assertThat(eventCaptor.getValue())
         });
 ```
 
-Ví dụ này giả định `draftOrder` chứa `sku="BOOK-01"`, `quantity=2` và publisher được inject vào service. `Mockito.verify(...)` **là một phép kiểm chứng thực sự**: nó làm test thất bại nếu tương tác mong đợi không xảy ra. Tuy nhiên, verify trên mock chưa chứng minh listener thật đã xử lý hoặc dữ liệu được lưu.
+This example assumes `draftOrder` contains `sku="BOOK-01"`, `quantity=2`, and `publisher` is injected into the service. `Mockito.verify(...)` **is a genuine check**: it fails the test if the expected interaction never happened. However, verifying a mock does not prove real listeners handled it or data persisted.
 
-## 6. Context `@ApplicationModuleTest` khởi động thành công nên tưởng nghiệp vụ đúng
+## 6. `@ApplicationModuleTest` Context Boots Successfully, Leading to Assuming Business Logic Works
 
 ```java
 @ApplicationModuleTest
@@ -141,7 +141,7 @@ class OrderingModuleTests {
 }
 ```
 
-Test này có ích như một *smoke test* khi mục tiêu là nạp context, nhưng không xác minh `confirm`, repository hay event. Hãy đặt bài kiểm tra hành vi cạnh smoke test:
+This test is useful as a *smoke test* when the goal is loading the context, yet it verifies neither `confirm`, nor the repository, nor events. Place behavioral tests alongside the smoke test:
 
 ```java
 @ApplicationModuleTest
@@ -160,7 +160,7 @@ class OrderingBehaviorTests {
 }
 ```
 
-Để xác minh **ranh giới kiến trúc**, JUnit cần có test chạy `ApplicationModules.verify()`:
+To verify **architectural boundaries**, JUnit needs a test running `ApplicationModules.verify()`:
 
 ```java
 @Test
@@ -169,21 +169,21 @@ void verifiesModuleBoundaries() {
 }
 ```
 
-`verify()` có thể ném exception khi phụ thuộc module vi phạm quy tắc; vì vậy test này **có oracle pass/fail dù không dùng `assertThat`**. Đừng tự động kết luận một test thiếu assertion chỉ vì không có lời gọi `Assertions.assert*`.
+`verify()` throws an exception when module dependencies violate rules; hence this test **has a pass/fail oracle even without calling `assertThat`**. Do not automatically conclude a test lacks assertions simply because there are no `Assertions.assert*` calls.
 
-## 7. Có `PublishedEvents`, nhưng chỉ lấy ra rồi bỏ đó
+## 7. Having `PublishedEvents`, Only to Query and Discard It
 
-Spring Modulith cho phép dùng `PublishedEvents` để quan sát event phát trong test:
+Spring Modulith provides `PublishedEvents` to observe events emitted during a test:
 
 ```java
 @Test
 void collectsEventsWithoutCheckingThem(PublishedEvents events) {
     orders.confirm(id);
-    events.ofType(OrderConfirmed.class); // Chỉ truy vấn; không assert.
+    events.ofType(OrderConfirmed.class); // Queries only; no assertion.
 }
 ```
 
-Phiên bản có assertion kiểm tra đúng số lượng và dữ liệu event:
+Version with assertions checking exact event count and payload:
 
 ```java
 @Test
@@ -202,22 +202,22 @@ void publishesExpectedConfirmation(PublishedEvents events) {
 }
 ```
 
-Fixture ở đây phải chuẩn bị đơn có SKU và số lượng khớp giá trị mong đợi. Test trên chứng minh publisher đã phát event; nó **không chứng minh** module `inventory` đã nhận và lưu reservation. Cần thêm test tích hợp consumer ở mục tiếp theo.
+Here the fixture must prepare an order whose SKU and quantity match the expected values. The test proves the publisher emitted the event; it **does not prove** the `inventory` module received and persisted the reservation. Add the consumer integration test in the next section.
 
-## 8. Listener bất đồng bộ có assertion, nhưng test kết thúc trước khi kiểm tra
+## 8. Asynchronous Listener Has Assertions, Yet the Test Finishes Before Checking
 
-Một assertion chạy trong công việc bất đồng bộ mà JUnit không chờ có thể thất bại sau khi test đã được báo xanh:
+An assertion running inside async work that JUnit does not wait for can fail after the test was already reported green:
 
 ```java
 @Test
 void assertionsRunAfterTestHasReturned() {
     CompletableFuture.runAsync(() ->
             assertThat(reservations.countByOrderId(id)).isEqualTo(1L));
-    // Không join/get; JUnit chỉ thấy test method kết thúc bình thường.
+    // No join/get; JUnit simply sees the test method return normally.
 }
 ```
 
-Với tác vụ do chính test tạo, phải đợi `future.get(timeout, unit)` hoặc `join()` để lỗi trong future được truyền về test. Với `@ApplicationModuleListener` xử lý event theo phase `AFTER_COMMIT`, nên quan sát **tác dụng phụ thật** bằng `Scenario`. Ví dụ đặt test trong package module `inventory` để bean listener và repository thuộc module này được nạp:
+For tasks spawned by the test itself, await `future.get(timeout, unit)` or `join()` so failures inside the future propagate back to the test. For `@ApplicationModuleListener` handling events at `AFTER_COMMIT`, observe **real side effects** using `Scenario`. Example placed in the `inventory` module package so that module's listener and repository beans load:
 
 ```java
 @ApplicationModuleTest
@@ -226,7 +226,7 @@ class InventoryEventTests {
     @Autowired PlatformTransactionManager txManager;
     @Autowired ReservationRepository reservations;
 
-    @Test // Không gắn @Transactional gây rollback tự động.
+    @Test // Do not add @Transactional which causes automatic rollback.
     void confirmedOrderEventuallyCreatesReservation(Scenario scenario) {
         UUID id = UUID.randomUUID();
         OrderConfirmed event = new OrderConfirmed(id, "BOOK-01", 2);
@@ -243,18 +243,18 @@ class InventoryEventTests {
 }
 ```
 
-Test cần listener thật đã đăng ký và database test độc lập. Transaction được commit khi `TransactionTemplate` hoàn tất để listener `AFTER_COMMIT` có cơ hội chạy. Nếu listener không tạo reservation, `Scenario` không thấy trạng thái mong đợi và test phải thất bại. `Scenario` có bước đợi **và bước xác minh**; chỉ tạo một publisher/lambda chưa đủ.
+The test requires the real registered listener and an isolated test database. The transaction commits when `TransactionTemplate` finishes so the `AFTER_COMMIT` listener gets a chance to run. If the listener fails to create the reservation, `Scenario` never sees the expected state and the test must fail. `Scenario` includes both waiting **and verification steps**; merely providing a publisher/lambda is not enough.
 
-## 9. Test bị `@Disabled`, bị bỏ qua hoặc không được CI tìm thấy
+## 9. Tests `@Disabled`, Skipped, or Undiscovered by CI
 
-Một job build có thể màu xanh ngay cả khi test mục tiêu không chạy. Những dấu hiệu cần rà soát:
+A build job can appear green even when target tests never ran. Signs to audit:
 
-- `@Disabled` hoặc `Assumptions.assumeTrue(false)` khiến test bị bỏ qua; kết quả có thể là **skipped/aborted**, không phải passed.
-- Tên lớp test và cấu hình JUnit 5/Surefire/Failsafe không khớp nên không discover test.
-- CI chạy `package -DskipTests`, `-Dmaven.test.skip=true` hoặc filter không chọn test tích hợp.
-- Test kiến trúc `ApplicationModules.of(ShopApplication.class).verify()` chỉ nằm trong file chưa được runner thực thi.
+- `@Disabled` or `Assumptions.assumeTrue(false)` skips the test; the result may be **skipped/aborted**, not passed.
+- Test class names mismatch JUnit 5/Surefire/Failsafe configuration, so tests are never discovered.
+- CI runs `package -DskipTests`, `-Dmaven.test.skip=true`, or filters that exclude integration tests.
+- The `ApplicationModules.of(ShopApplication.class).verify()` architecture test sits in a file not executed by any runner.
 
-Với Maven, có thể cấu hình Surefire để build thất bại khi không tìm thấy test của phase unit:
+With Maven, you can configure Surefire to fail the build if no unit-phase tests are found:
 
 ```xml
 <plugin>
@@ -267,30 +267,30 @@ Với Maven, có thể cấu hình Surefire để build thất bại khi không 
 </plugin>
 ```
 
-Chạy `./mvnw -B verify` trong CI, cấu hình Failsafe nếu test tích hợp theo pattern `*IT`, và đọc số **run / failures / errors / skipped** từ báo cáo test. `failIfNoTests` của Surefire không thay thế việc xác nhận tập test tích hợp và test kiến trúc đã được discover đúng. Một job xanh với 0 test không đáp ứng quality gate kiểm chứng.
+Run `./mvnw -B verify` in CI, configure Failsafe if integration tests follow `*IT`, and inspect **run / failures / errors / skipped** counts in test reports. Surefire's `failIfNoTests` does not replace confirming that integration and architecture suites were actually discovered. A green job with 0 tests does not satisfy a verification quality gate.
 
-## 10. Checklist chống “green giả” trước khi chấp nhận PR
+## 10. Anti-“False Green” Checklist Before Approving a PR
 
-Dùng checklist này khi review một test `@ApplicationModuleTest`, test repository, event hoặc CI:
+Use this checklist when reviewing an `@ApplicationModuleTest`, repository test, event test, or CI run:
 
-- [ ] Có một hành vi/hợp đồng được nêu rõ: đầu vào nào phải dẫn đến kết quả nào?
-- [ ] Test thực thi hành vi thật; mọi fixture và giả định đầu vào đều được chuẩn bị.
-- [ ] Có **oracle pass/fail**: `assertThat(...).isEqualTo(...)`, `assertThrows`, `verify(mock)`, `ApplicationModules.verify()` hoặc cơ chế tương đương ném lỗi khi sai.
-- [ ] Oracle không nằm sau `ifPresent`, `if`, `return` hay nhánh có thể bỏ qua im lặng.
-- [ ] Các assertion tạo trong lambda/future/event listener được test **đợi hoàn tất** và phản ánh thất bại về JUnit.
-- [ ] Test sự kiện đối chiếu loại, số lượng và payload; test subscriber khẳng định kết quả thực tại module nhận.
-- [ ] Với `@TransactionalEventListener`, event được phát trong transaction phù hợp và commit nếu hợp đồng yêu cầu `AFTER_COMMIT`.
-- [ ] Test DB đọc lại dữ liệu cần kiểm chứng và không dựa vào mock để khẳng định persistence.
-- [ ] CI thực sự discover và chạy các lớp test tương ứng; báo cáo không có tình trạng 0 test ngoài ý muốn.
-- [ ] Cố ý làm sai một đầu ra quan trọng thì ít nhất một test liên quan phải **đỏ**.
+- [ ] A clear behavior/contract is stated: which inputs must lead to which outputs?
+- [ ] The test exercises real behavior; all fixtures and input assumptions are prepared.
+- [ ] There is a **pass/fail oracle**: `assertThat(...).isEqualTo(...)`, `assertThrows`, `verify(mock)`, `ApplicationModules.verify()`, or an equivalent mechanism that throws on failure.
+- [ ] The oracle does not sit behind `ifPresent`, `if`, `return`, or a branch that can silently skip.
+- [ ] Assertions inside lambdas/futures/event listeners are **awaited until completion** and propagate failures back to JUnit.
+- [ ] Event tests verify type, count, and payload; subscriber tests affirm real outcomes in the receiving module.
+- [ ] With `@TransactionalEventListener`, events are emitted inside an appropriate transaction and committed when the contract requires `AFTER_COMMIT`.
+- [ ] DB tests re-read data to verify persistence instead of relying on mocks to claim persistence.
+- [ ] CI genuinely discovers and executes the matching test classes; reports show no unintended 0-test runs.
+- [ ] Intentionally corrupting a key output turns at least one relevant test **red**.
 
-**Bài tập 15–20 phút:** lấy ba test đang xanh trong dự án, lần lượt (1) bỏ cập nhật trạng thái trong `confirm`; (2) xóa lời gọi `publishEvent`; (3) vô hiệu hóa listener tạo reservation. Với mỗi thay đổi, ghi lại **test nào đỏ, assertion nào phát hiện lỗi**. Nếu không có test đỏ, bổ sung oracle: kiểm tra trạng thái đơn hàng, `PublishedEvents` với payload, hoặc `Scenario` và bản ghi reservation. Hoàn nguyên từng thay đổi trước khi chuyển sang bước tiếp theo.
+**15–20 minute exercise:** take three green tests in your project and one by one (1) skip updating status in `confirm`; (2) remove the `publishEvent` call; (3) disable the reservation-creating listener. For each change, record **which test turns red and which assertion catches the bug**. If no test turns red, add an oracle: check order status, `PublishedEvents` with payload, or `Scenario` and the reservation record. Revert each change before moving to the next step.
 
-| Lỗi cố ý | Test cần đỏ | Bằng chứng cần quan sát |
+| Intentional defect | Test expected to turn red | Evidence to observe |
 | --- | --- | --- |
-| `confirm` không cập nhật trạng thái | `confirmsOrder` | Trạng thái khác `CONFIRMED` |
-| Không phát `OrderConfirmed` | `publishesExpectedConfirmation` | Không có đúng một event với payload chuẩn |
-| Listener không ghi reservation | `confirmedOrderEventuallyCreatesReservation` | Không thấy reservation hợp lệ trong thời gian chờ |
-| Thêm phụ thuộc module sai quy tắc | `verifiesModuleBoundaries` | `verify()` báo vi phạm |
+| `confirm` does not update status | `confirmsOrder` | Status differs from `CONFIRMED` |
+| `OrderConfirmed` not emitted | `publishesExpectedConfirmation` | Not seeing exactly one event with expected payload |
+| Listener does not write reservation | `confirmedOrderEventuallyCreatesReservation` | No valid reservation observed within wait window |
+| Add rule-violating module dependency | `verifiesModuleBoundaries` | `verify()` reports violation |
 
-**Đầu ra đạt yêu cầu:** mỗi test xanh được giải thích bằng một kết quả đã kiểm chứng, lỗi được cài có chủ đích làm test thất bại, và báo cáo CI xác nhận các test thật sự chạy. Khi đó chữ “green” mới là bằng chứng có thể tin cậy để chặn hồi quy trong Spring Modulith.
+**Acceptable outcome:** every green test is explained by a verified outcome, intentionally injected defects fail the tests, and CI reports confirm tests actually ran. Only then is “green” trustworthy evidence for blocking regressions in Spring Modulith.

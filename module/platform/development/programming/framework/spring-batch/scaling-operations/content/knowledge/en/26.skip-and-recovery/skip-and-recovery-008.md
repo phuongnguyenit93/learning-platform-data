@@ -1,147 +1,147 @@
-# Đối soát item bị skip trong Spring Batch
+# Reconciling Skipped Items in Spring Batch
 
-> **Chương:** Skip và recovery
+> **Chapter:** Skip and Recovery
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán phù hợp; học đo nút thắt, bảo đảm thread safety, retry/restart và vận hành job theo tài nguyên thực tế.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and suitable distributed models; learning to measure bottlenecks, ensure thread safety, handle retry/restart, and operate jobs within real resource constraints.
 
-**Skip giúp batch tiếp tục khi gặp một bản ghi lỗi được phép bỏ qua, nhưng không tự chứng minh dữ liệu cuối cùng là đúng.** Một job `COMPLETED` có thể vẫn thiếu những bản ghi quan trọng, còn một worker `FAILED` có thể đã commit nhiều kết quả trước đó. **Đối soát item bị skip** là quy trình chứng minh mỗi item đầu vào có một trạng thái nghiệp vụ có thể giải thích, mọi item lỗi có thể truy vết và replay, và không có mất dữ liệu hoặc tác dụng phụ trùng sau retry/restart.
+**Skipping helps a batch continue when encountering a skippable faulty record, but it does not by itself prove the final data is correct.** A `COMPLETED` job can still be missing critical records, while a `FAILED` worker may have already committed many earlier results. **Reconciling skipped items** is the process of proving every input item has an explainable business outcome, every faulty item is traceable and replayable, and no data loss or duplicate side effects occurred after retries/restarts.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt các chỉ số `readSkipCount`, `processSkipCount`, `writeSkipCount`, `filterCount`, `readCount` và `writeCount` với số **business record duy nhất**.
-2. Xây dựng bất biến đối soát theo **snapshot nguồn + source key + trạng thái kết quả**, kể cả lỗi parse chưa tạo được object.
-3. Thiết kế quarantine/audit bền vững kết hợp `SkipListener` mà không tạo trùng khi rollback, retry, restart hoặc nhiều partition cùng xử lý.
-4. Đối soát bằng SQL giữa source manifest, business output và quarantine; nhận diện item thiếu, trạng thái mâu thuẫn, trùng nghiệp vụ và item chưa xử lý.
-5. Tổng hợp số liệu từ các worker `StepExecution` mà không cộng sai qua nhiều `JobExecution` hoặc nhầm kết quả `COMPLETED` với chất lượng dữ liệu đạt.
-6. Xây dựng tiêu chí publish gate, runbook khắc phục và kiểm thử fault injection cho workload local/remote.
+1. Distinguish `readSkipCount`, `processSkipCount`, `writeSkipCount`, `filterCount`, `readCount`, and `writeCount` from the number of **unique business records**.
+2. Build reconciliation invariants using **source snapshot + source key + outcome status**, including parse errors where an object was never constructed.
+3. Design durable quarantine/audit storage paired with `SkipListener` without producing duplicates on rollback, retry, restart, or concurrent multi-partition execution.
+4. Reconcile via SQL across source manifest, business output, and quarantine; detect missing items, conflicting states, business duplicates, and unprocessed items.
+5. Aggregate metrics from worker `StepExecution` records without overcounting across multiple `JobExecution` runs or confusing `COMPLETED` status with passing data quality.
+6. Establish publish gate criteria, remediation runbooks, and fault-injection tests for local/remote workloads.
 
-## 1. Câu hỏi thật sự cần trả lời
+## 1. The Real Questions to Answer
 
-Giả sử job nhập 10 triệu đơn hàng, chia thành 16 partition, trong đó mỗi worker có `skipLimit(20)`. Sau khi chạy:
+Suppose a job imports 10 million orders split into 16 partitions, where each worker has `skipLimit(20)`. After running:
 
-- Một số dòng CSV không parse được và bị skip khi đọc.
-- Một số đơn hàng bị `ItemProcessor` từ chối vì sai quy tắc.
-- Một số bản ghi đã xử lý không được writer ghi do lỗi riêng từng item.
-- Một số item bị processor **filter hợp lệ**, không phải lỗi.
-- Một worker lỗi và được restart; broker ở môi trường remote có thể giao lại request.
+- Some CSV lines fail to parse and are skipped on read.
+- Some orders are rejected by `ItemProcessor` for rule violations.
+- Some processed records fail individual item writes in the writer.
+- Some items are **validly filtered** by the processor—not errors.
+- One worker fails and restarts; in a remote environment, a broker may redeliver requests.
 
-Các câu hỏi nghiệp vụ **không** được trả lời chỉ bằng `BatchStatus.COMPLETED`:
+Business questions that **cannot** be answered solely by `BatchStatus.COMPLETED`:
 
-| Câu hỏi | Nguồn bằng chứng |
+| Question | Source of Evidence |
 | --- | --- |
-| Có bao nhiêu bản ghi trong snapshot đầu vào? | Source manifest/snapshot bất biến |
-| Bản ghi nào đã tạo kết quả hợp lệ? | Business output/ledger với source identity |
-| Bản ghi nào bị loại theo quy tắc hợp lệ? | Filter decision có thể truy vết |
-| Bản ghi nào bị skip ở read/process/write? | `SkipListener` + quarantine bền vững |
-| Bản ghi nào chưa được xử lý hoặc chưa xác nhận? | Outcome ledger/queue và đối soát thiếu |
-| Có item nào vừa được ghi vừa bị đánh dấu skip không? | Kiểm tra trạng thái mâu thuẫn |
-| Có bản ghi nào bị ghi hai lần sau replay? | Unique business key, reconciliation tại đích |
-| Có lỗi chất lượng vượt chính sách toàn job không? | Tổng item lỗi duy nhất và các ngưỡng nghiệp vụ |
+| How many records are in the input snapshot? | Immutable source manifest/snapshot |
+| Which records produced valid outcomes? | Business output/ledger with source identity |
+| Which records were excluded by valid rules? | Traceable filter decisions |
+| Which records were skipped in read/process/write? | `SkipListener` + durable quarantine |
+| Which records remain unprocessed or unconfirmed? | Outcome ledger/queue and missing-item reconciliation |
+| Was any item both written and marked skipped? | Conflicting-state checks |
+| Was any record written twice after replay? | Unique business key, target-side reconciliation |
+| Did quality errors exceed job-wide policy? | Total unique faulty items and business thresholds |
 
-**Nguyên tắc:** Đối soát phải dựa trên **identity của dữ liệu và kết quả bền vững**, còn bộ đếm Spring Batch là tín hiệu kỹ thuật hỗ trợ điều tra.
+**Principle:** Reconciliation must rest on **data identity and durable outcomes**, while Spring Batch counters serve as technical diagnostic signals.
 
-## 2. Skip, filter, retry và trạng thái xử lý không giống nhau
+## 2. Skip, Filter, Retry, and Processing States Are Not the Same
 
-Trong chunk step:
+In a chunk step:
 
-| Trường hợp | Tín hiệu Batch | Outcome nghiệp vụ cần có |
+| Case | Batch Signal | Required Business Outcome |
 | --- | --- | --- |
-| Reader trả item hợp lệ, writer commit thành công | `readCount` / `writeCount` tùy lifecycle | `APPLIED` hoặc kết quả tương ứng |
-| Reader gặp record parse lỗi được cho phép skip | `readSkipCount` | `QUARANTINED` với file/line hoặc source position |
-| Processor ném lỗi validation được phép skip | `processSkipCount` | `QUARANTINED` với source key |
-| Writer không ghi được item riêng lẻ và được skip | `writeSkipCount` | `QUARANTINED` với source key, phải kiểm tra side effect |
-| Processor trả `null` do quy tắc nghiệp vụ | `filterCount` | `FILTERED` nếu yêu cầu đối soát đủ từng item |
-| Retry do lỗi tạm thời rồi thành công | Có thể có retry/rollback; không nhất thiết có skip | `APPLIED`, không phải `QUARANTINED` |
-| Lỗi khiến step `FAILED` trước khi commit | `BatchStatus.FAILED` và checkpoint tương ứng | `PENDING`/chưa xử lý hoặc trạng thái cần xác minh |
-| Đã ghi external API nhưng phản hồi thất lạc | Batch có thể rollback/retry | `UNKNOWN` cho tới khi xác minh với đích |
+| Reader returns valid item, writer commits | `readCount` / `writeCount` per lifecycle | `APPLIED` or equivalent result |
+| Reader hits skippable parse error | `readSkipCount` | `QUARANTINED` with file/line or source position |
+| Processor throws skippable validation error | `processSkipCount` | `QUARANTINED` with source key |
+| Writer fails on single item and skips | `writeSkipCount` | `QUARANTINED` with source key; check side effects |
+| Processor returns `null` per business rule | `filterCount` | `FILTERED` if item-level reconciliation is required |
+| Retry on transient error succeeds | Possible retry/rollback; not necessarily a skip | `APPLIED`, not `QUARANTINED` |
+| Failure causes step `FAILED` before commit | `BatchStatus.FAILED` and checkpoint | `PENDING`/unprocessed or state needing verification |
+| External API written but response lost | Batch may rollback/retry | `UNKNOWN` until verified with target |
 
-### Skip count là gì?
+### What Is Skip Count?
 
-`StepExecution` có ba counter:
+`StepExecution` has three counters:
 
 ~~~text
 skipCount = readSkipCount + processSkipCount + writeSkipCount
 ~~~
 
-Trong một `StepExecution`, chúng giúp xác định **giai đoạn và số lượt skip được ghi nhận**. `skipLimit` của fault-tolerant step áp dụng cho tổng skip của execution đó, **không** là ngân sách riêng cho từng callback.
+Within one `StepExecution`, they help identify **the phase and number of recorded skips**. `skipLimit` on a fault-tolerant step applies to the execution's total skips, **not** as separate budgets per callback.
 
-Nhưng đừng suy:
+However, do not infer:
 
 ~~~text
-Tổng số item lỗi duy nhất toàn job
-    = SUM(skipCount của mọi StepExecution qua mọi lần restart)
+Total unique faulty items across job
+    = SUM(skipCount of all StepExecutions across all restarts)
 ~~~
 
-Phép cộng trên **có thể đếm trùng** cùng item ở hai attempts và không chỉ ra item nào đã được khắc phục. Một `StepExecution` khác có thể xử lý lại cùng source record sau restart; các metadata lịch sử vẫn tồn tại. Cần dedupe theo source identity và quy tắc phiên bản.
+That sum **can double-count** the same item across two attempts and fails to show which items were later fixed. Another `StepExecution` may reprocess the same source record after restart while historical metadata remains. Deduplicate by source identity and versioning rules.
 
-### Vì sao readCount không tự bằng tổng dòng nguồn?
+### Why Doesn't `readCount` Automatically Equal Total Source Lines?
 
-Ở nhiều reader, một record lỗi parse bị ném exception **trước khi tạo ra item trả về**, trong khi `readCount` theo dõi lượt đọc thành công theo semantics của framework. Dòng bị skip ngay tại reader không nhất thiết nằm trong số item đã đọc thành công. Với một số reader, một “item” có thể bao gồm nhiều dòng vật lý; một số pipeline lọc/ghép records. Vì thế:
+In many readers, a parse-error record throws an exception **before producing a returned item**, whereas `readCount` tracks successful reads per framework semantics. A line skipped right in the reader is not necessarily included in successfully read items. For some readers, one "item" spans multiple physical lines; some pipelines filter or merge records. Therefore:
 
-- Không lấy `readCount` làm số dòng vật lý trong file khi chưa hiểu reader.
-- Công thức `readCount + readSkipCount` **chỉ mang tính kiểm tra phụ** cho reader một-record-một-item đã xác minh semantics.
-- Cũng không lấy `writeCount` làm số row SQL được insert mới nếu writer có upsert/no-op, aggregate hoặc ghi một-nhiều.
+- Do not treat `readCount` as the physical line count in a file without understanding the reader.
+- `readCount + readSkipCount` is **only a secondary sanity check** for one-record-one-item readers with verified semantics.
+- Similarly, do not treat `writeCount` as newly inserted SQL rows if the writer performs upserts/no-ops, aggregations, or one-to-many writes.
 
-## 3. Định nghĩa bất biến đối soát trước khi triển khai
+## 3. Define Reconciliation Invariants Before Implementation
 
-Một ví dụ đơn giản: **một source record hợp lệ tương ứng tối đa một business output**, và mọi record trong snapshot phải có đúng một **trạng thái kết thúc**.
+A simple example: **one valid source record maps to at most one business output**, and every record in the snapshot must end in exactly one **terminal state**.
 
-Ký hiệu:
+Notation:
 
-- `S`: tập source keys của **snapshot cố định**.
-- `A`: tập keys đã `APPLIED` và xác nhận ở hệ thống đích.
-- `F`: tập keys được `FILTERED` theo quy tắc có chủ đích.
-- `Q`: tập keys `QUARANTINED` do skip/lỗi cần sửa.
-- `P`: tập keys `PENDING` hoặc `UNKNOWN` chưa có kết luận cuối.
-- `M`: tập keys thiếu outcome.
+- `S`: set of source keys in the **fixed snapshot**.
+- `A`: set of keys `APPLIED` and confirmed in the target system.
+- `F`: set of keys intentionally `FILTERED` per policy.
+- `Q`: set of keys `QUARANTINED` due to skips/errors needing fixes.
+- `P`: set of keys `PENDING` or `UNKNOWN` without a final conclusion.
+- `M`: set of keys missing an outcome.
 
-### Bất biến khi job đã kiểm toán hoàn tất
+### Invariants When Job Auditing Is Complete
 
 ~~~text
-S = A ∪ F ∪ Q     (khi không còn pending/unknown)
+S = A ∪ F ∪ Q     (when no pending/unknown remain)
 A ∩ F = ∅
 A ∩ Q = ∅
 F ∩ Q = ∅
 M = ∅
 ~~~
 
-Nếu job vẫn đang chạy hoặc vừa thất bại:
+If the job is still running or just failed:
 
 ~~~text
 S = A ∪ F ∪ Q ∪ P ∪ M
-M có thể chưa rỗng, cần giải thích bằng trạng thái execution.
+M may be non-empty and must be explained by execution state.
 ~~~
 
-Phép so sánh trên yêu cầu các tập đã được định nghĩa từ một **nguồn chân lý có identity ổn định**. Với pipeline có nhiều output cho một input, aggregate, CDC update/delete hoặc một input sinh nhiều bước nghiệp vụ, phải thay bằng **bất biến thích hợp** (ví dụ một outcome cho mỗi operation, quan hệ input→n output, tổng amount/checksum), không áp dụng công thức một-một máy móc.
+These set comparisons require sets defined from a **single source of truth with stable identity**. For pipelines with multiple outputs per input, aggregations, CDC updates/deletes, or one input triggering multiple business steps, substitute **appropriate invariants** (e.g., one outcome per operation, input→n output relations, amount sums/checksums) rather than mechanically applying a one-to-one formula.
 
-### Phân biệt trạng thái hiện hành và lịch sử
+### Distinguishing Current State from History
 
-Sau khi một record lỗi được sửa và replay:
+After a faulty record is fixed and replayed:
 
 ~~~text
-Lúc đầu: sourceKey=orders.csv:127  → QUARANTINED
-Sau sửa: cùng sourceKey          → APPLIED
+Initially:   sourceKey=orders.csv:127  → QUARANTINED
+After fix:   same sourceKey            → APPLIED
 ~~~
 
-Nếu chỉ có **một trạng thái hiện hành** thì phải chuyển sang `APPLIED` có điều kiện, đồng thời giữ **lịch sử sự cố** ở bảng audit riêng. Xóa dấu vết `QUARANTINED` cũ sẽ khiến việc điều tra “vì sao lượt chạy đầu thiếu dữ liệu?” khó khăn.
+If there is only **one current state**, transition it to `APPLIED` conditionally while preserving **incident history** in a separate audit table. Deleting the old `QUARANTINED` trace makes investigating "why did the first run lack data?" difficult.
 
-Ngược lại, nếu bản ghi nguồn được **sửa thành một phiên bản khác**, cần xác định liệu `sourceVersion` có đổi và việc replay tạo **operation nghiệp vụ mới** hay chỉ hoàn tất operation cũ. Đây là quyết định nghiệp vụ, không phải phép cộng counter.
+Conversely, if the source record was **edited into a new version**, clarify whether `sourceVersion` changed and whether replay creates a **new business operation** or completes the old one. That is a business decision, not counter arithmetic.
 
-## 4. Xây dựng source manifest có định danh bền vững
+## 4. Building a Source Manifest with Durable Identifiers
 
-Đối soát chỉ có ý nghĩa khi biết **đầu vào được kỳ vọng**. Nếu chỉ nhìn những item reader đọc thành công, dòng parse lỗi có thể biến mất khỏi phạm vi thống kê.
+Reconciliation is only meaningful when you know the **expected input**. Looking solely at items the reader successfully parsed lets parse-error lines vanish from statistics.
 
-### Với CSV hoặc file
+### For CSV or Files
 
-Một identity đáng dùng:
+A solid identity:
 
 ~~~text
 (pipelineId, sourceVersion, fileId, recordNumber)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 pipelineId    = "orders-import"
@@ -151,33 +151,33 @@ recordNumber  = 127
 sourceKey     = "orders-region-A.csv:127"
 ~~~
 
-`recordNumber` phải có semantics đã thỏa thuận: dòng vật lý, logical record (nhiều dòng CSV quoted) hay row index do parser định nghĩa. `FlatFileParseException.getLineNumber()` thường cho vị trí dòng trong reader, nhưng hãy kiểm tra với input nhiều dòng/định dạng custom. Không lấy `ThreadLocal currentLine` từ worker khác làm identity.
+`recordNumber` must have agreed-upon semantics: physical line, logical record (for quoted multiline CSV), or parser-defined row index. `FlatFileParseException.getLineNumber()` usually gives the reader line position, though verify with multiline/custom formats. Never use `ThreadLocal currentLine` from another worker as identity.
 
-### Với database
+### For Databases
 
-Có thể dùng:
+You can use:
 
 ~~~text
 (pipelineId, snapshotWatermark, tenantId, primaryKey)
 ~~~
 
-Snapshot/watermark cần cố định để cùng `sourceKey` trỏ **cùng bản ghi logic** qua restart. Nếu nguồn tiếp tục thêm/sửa/xóa dữ liệu, phải dùng snapshot isolation, manifest được materialize hoặc một quy tắc CDC/version rõ ràng.
+The snapshot/watermark must stay fixed so the same `sourceKey` points to the **same logical record** across restarts. If the source continues inserting/updating/deleting rows, use snapshot isolation, a materialized manifest, or an explicit CDC/versioning rule.
 
-### Với message broker
+### For Message Brokers
 
-Các lựa chọn thường là:
+Common options are:
 
-- Business event ID được producer cấp **trước lần publish đầu**;
-- Hoặc `topic + partition + offset` nếu danh tính thực sự là record trong log và retention/replay được kiểm soát;
-- Kèm tenant/source namespace khi cần.
+- Business event ID assigned by the producer **before initial publish**;
+- Or `topic + partition + offset` if identity is truly the log record and retention/replay is controlled;
+- With tenant/source namespace when needed.
 
-**Broker delivery tag**, `JobExecutionId` và `StepExecutionId` không phải source identity ổn định xuyên restart. Chúng hữu ích cho tracing/attempt, không thay thế business key.
+**Broker delivery tags**, `JobExecutionId`, and `StepExecutionId` are not stable source identities across restarts. They aid tracing/attempt tracking, not replacing business keys.
 
-## 5. Sơ đồ đối soát end-to-end
+## 5. End-to-End Reconciliation Diagram
 
 ~~~mermaid
 flowchart TB
-    M["Source manifest / snapshot"] --> V["Đối soát theo source key"]
+    M["Source manifest / snapshot"] --> V["Reconcile by source key"]
     R["Spring Batch<br/>reader → processor → writer"] --> O[("Business output")]
     R --> L["SkipListener"]
     R --> F["Filter decision"]
@@ -186,25 +186,25 @@ flowchart TB
     O --> V
     Q --> V
     U --> V
-    V --> C{"Mỗi key có outcome hợp lệ?"}
-    C -- "Có, quality gates đạt" --> P["Publish / accept"]
-    C -- "Không" --> I["Mismatch report<br/>quarantine / reconcile"]
-    I --> X["Sửa lỗi + replay có kiểm soát"]
+    V --> C{"Every key has a valid outcome?"}
+    C -- "Yes, quality gates pass" --> P["Publish / accept"]
+    C -- "No" --> I["Mismatch report<br/>quarantine / reconcile"]
+    I --> X["Fix error + controlled replay"]
     X --> V
 ~~~
 
-Luồng phản ánh **thiết kế nghiệp vụ**. `SkipListener` không tự tạo outcome ledger hoặc chạy đối soát; các bảng, listener, giao dịch và ranh giới publish cần được ứng dụng triển khai.
+This flow reflects **business design**. `SkipListener` does not automatically create an outcome ledger or run reconciliation; tables, listeners, transactions, and publish boundaries must be implemented by the application.
 
-## 6. Thiết kế bảng manifest và outcome ledger
+## 6. Designing Manifest and Outcome Ledger Tables
 
-Dưới đây là **một mô hình minh họa bằng PostgreSQL** cho pipeline một-source-record-một-outcome. Để tránh mất trạng thái lịch sử khi replay, chia thành:
+Below is an **illustrative PostgreSQL model** for a one-source-record-one-outcome pipeline. To avoid losing historical state on replay, split it into:
 
-1. `source_manifest`: tập input logic cố định của snapshot.
-2. `item_outcome_current`: outcome hiện hành theo source key.
-3. `item_issue_history`: lịch sử lỗi/skip theo execution hoặc attempt.
-4. Business output table: dữ liệu đích thực tế, có unique operation key riêng.
+1. `source_manifest`: fixed logical input set of the snapshot.
+2. `item_outcome_current`: current outcome per source key.
+3. `item_issue_history`: error/skip history per execution or attempt.
+4. Business output table: actual target data with its own unique operation key.
 
-### 6.1. Manifest nguồn
+### 6.1. Source Manifest
 
 ~~~sql
 CREATE TABLE source_manifest (
@@ -218,9 +218,9 @@ CREATE TABLE source_manifest (
 );
 ~~~
 
-Manifest phải được **chốt trước hoặc đồng thời với lúc xử lý** theo một quy tắc nhất quán. Nếu một source record chưa thể parse thành object, manifest vẫn phải có identity vật lý/logical của nó (ví dụ file + record position).
+The manifest must be **locked before or concurrently with processing** under a consistent rule. Even if a source record fails to parse into an object, the manifest must already hold its physical/logical identity (e.g., file + record position).
 
-### 6.2. Outcome hiện hành
+### 6.2. Current Outcome
 
 ~~~sql
 CREATE TABLE item_outcome_current (
@@ -242,9 +242,9 @@ CREATE TABLE item_outcome_current (
 );
 ~~~
 
-Một key chỉ có **một trạng thái hiện hành**. Nếu pipeline có nhiều output hoặc nhiều operation từ một input, phải thêm `operation_type` hoặc bảng quan hệ riêng để tránh **false duplicate**.
+Each key has **one current status**. If a pipeline produces multiple outputs or multiple operations from one input, add `operation_type` or a relational table to prevent **false duplicates**.
 
-### 6.3. Lịch sử sự cố
+### 6.3. Issue History
 
 ~~~sql
 CREATE TABLE item_issue_history (
@@ -265,15 +265,15 @@ ON item_issue_history (
     pipeline_id, source_version, source_key);
 ~~~
 
-Bảng lịch sử ở đây cố ý **không dùng source key làm unique**, vì cùng item có thể phát sinh nhiều sự kiện lỗi thực sự ở những lần chạy khác nhau. Nếu audit được gửi theo dạng at-least-once hoặc ghi ra hệ thống ngoài transaction, nên thêm một **event ID/idempotency key** và unique constraint để phân biệt **phát lại cùng sự kiện audit** với **một sự cố mới**.
+The history table intentionally **does not make source key unique**, because the same item can legitimately produce multiple error events across runs. If audits are delivered at-least-once or written outside the transaction, add an **event ID / idempotency key** and unique constraint to distinguish **redelivering the same audit event** from **a new failure**.
 
-### Không dùng transaction sai
+### Avoid Misusing Transactions
 
-Nếu business output và outcome nằm **trong cùng DB transaction phù hợp**, có thể commit atomically `APPLIED` cùng dữ liệu đích. Nhưng nếu output là HTTP/API/S3 ở bên ngoài, ghi `APPLIED` vào local DB **không** chứng minh đích đã commit. Khi chưa chắc chắn, giữ `UNKNOWN` và reconciliation từ hệ thống đích.
+If business output and outcome live **in the same matching DB transaction**, `APPLIED` can commit atomically with target data. However, if output is external HTTP/API/S3, writing `APPLIED` to a local DB **does not** prove the target committed. When uncertain, keep `UNKNOWN` and reconcile from the target system.
 
-## 7. Ghi nhận skip bằng SkipListener
+## 7. Recording Skips with `SkipListener`
 
-Spring Batch cung cấp ba callback:
+Spring Batch provides three callbacks:
 
 ~~~java
 public interface SkipListener<I, O> {
@@ -283,15 +283,15 @@ public interface SkipListener<I, O> {
 }
 ~~~
 
-| Callback | Có object item không? | Cách xác định source key |
+| Callback | Has Item Object? | How to Determine Source Key |
 | --- | --- | --- |
-| `onSkipInRead` | Không | File ID + line/record position từ exception hoặc reader |
-| `onSkipInProcess` | Có input item | Business/source ID của item |
-| `onSkipInWrite` | Có output item | Output phải giữ correlation về source ID |
+| `onSkipInRead` | No | File ID + line/record position from exception or reader |
+| `onSkipInProcess` | Has input item | Item's business/source ID |
+| `onSkipInWrite` | Has output item | Output must preserve correlation back to source ID |
 
-`SkipListener` được dùng để quan sát **item đã được quyết định skip**, không phải tất cả exception phát sinh trong các lần retry. Nếu processor trả `null` vì filter hợp lệ, đó là `filterCount` và **không gọi SkipListener**.
+`SkipListener` observes **items definitively decided to be skipped**, not every exception thrown during retries. If the processor returns `null` for a valid filter, that counts toward `filterCount` and **does not invoke `SkipListener`**.
 
-### Ví dụ listener bảo toàn identity
+### Example Listener Preserving Identity
 
 ~~~java
 import org.springframework.batch.core.SkipListener;
@@ -320,9 +320,9 @@ public final class ReconcilingSkipListener
     @Override
     public void onSkipInRead(Throwable error) {
         if (!(error instanceof FlatFileParseException parse)) {
-            // Không ghi nhiều lỗi đọc khác nhau vào một key UNKNOWN.
+            // Do not lump distinct read errors into one UNKNOWN key.
             throw new IllegalStateException(
-                    "Không xác định được read skip source key", error);
+                    "Cannot determine read skip source key", error);
         }
         String sourceKey = fileId + ":" + parse.getLineNumber();
         sink.record(sourceKey, "READ",
@@ -346,15 +346,15 @@ public final class ReconcilingSkipListener
 }
 ~~~
 
-Đây là **contract ví dụ**: các class/record `public` cần đặt trong các file Java phù hợp. `QuarantineSink` phải được triển khai với transaction/idempotency và metadata `pipelineId`, `sourceVersion`, `StepExecutionId` trong ứng dụng thật. Các reason code không thể hardcode một mã cho mọi exception nếu nghiệp vụ cần phân loại chi tiết.
+This is an **example contract**: `public` classes/records belong in appropriate Java files. `QuarantineSink` must be implemented with transactions/idempotency and `pipelineId`, `sourceVersion`, and `StepExecutionId` metadata in production. Reason codes cannot hardcode one value for every exception if the business needs granular classification.
 
-### Reader lỗi: đừng giả định có business object
+### Reader Failures: Do Not Assume a Business Object Exists
 
-Lỗi parse của CSV có thể không xây được `InputOrder`, vì vậy source key **không thể** phụ thuộc `item.getOrderId()`. Nếu một record nhiều dòng vật lý, hãy định nghĩa rõ file ID + logical record position và kiểm thử format. Để reprocess sau sửa, phải giữ tham chiếu tới **snapshot ban đầu** hoặc vùng quarantine bảo mật.
+A CSV parse failure may never build an `InputOrder`, so the source key **cannot** depend on `item.getOrderId()`. If a record spans multiple physical lines, explicitly define `fileId + logical record position` and test the format. To reprocess after fixing, retain a pointer to the **original snapshot** or secured quarantine store.
 
-### StepScope trong partitioning
+### `@StepScope` in Partitioning
 
-Nếu listener có `fileId`/`partitionName` theo worker, tạo listener `@StepScope` với late binding:
+If a listener holds per-worker `fileId`/`partitionName`, create a `@StepScope` listener with late binding:
 
 ~~~java
 @Bean
@@ -367,15 +367,15 @@ SkipListener<InputOrder, OutputOrder> skipListener(
 }
 ~~~
 
-Đoạn này cần `@Bean`, `@StepScope` và `@Value` import theo Spring. `@StepScope` tạo target listener theo **worker StepExecution**, giảm rủi ro dùng nhầm field mutable từ partition khác trong local partitioning. Nó **không** tự làm `QuarantineSink` an toàn trước nhiều worker đồng thời hoặc giải quyết ghi trùng vào database.
+This snippet needs Spring's `@Bean`, `@StepScope`, and `@Value` imports. `@StepScope` creates a target listener per **worker `StepExecution`**, reducing the risk of reading the wrong mutable field from another partition in local partitioning. It **does not** automatically make `QuarantineSink` thread-safe across concurrent workers or prevent duplicate DB inserts.
 
-Nếu listener hoàn toàn stateless và nhận identity rõ từ item/error, một singleton thread-safe cũng có thể dùng được. Điều cần tránh là một singleton giữ `currentFileId` thay đổi liên tục giữa workers.
+If the listener is completely stateless and receives identity cleanly from the item/error, a thread-safe singleton works too. What must be avoided is a singleton mutating `currentFileId` across workers.
 
-## 8. Transaction và idempotency của quarantine
+## 8. Transactions and Quarantine Idempotency
 
-`SkipListener` thường được framework gọi ở giai đoạn gần commit trong fault-tolerant chunk lifecycle, hỗ trợ ghi nhận skip cùng transaction khi hạ tầng cho phép. **Không** vì thế suy ra mọi audit gửi qua HTTP hoặc datasource khác đều nằm trong transaction ấy.
+`SkipListener` is typically invoked near commit time in the fault-tolerant chunk lifecycle, supporting recording skips in the same transaction when infrastructure allows. **Do not** infer from this that audits sent over HTTP or a separate datasource share that transaction.
 
-### Crash window minh họa
+### Illustrative Crash Window
 
 ~~~mermaid
 sequenceDiagram
@@ -384,61 +384,61 @@ sequenceDiagram
     participant Q as Quarantine DB
     participant B as Business DB
     W->>L: onSkipInProcess(item A)
-    L->>Q: Ghi event lỗi A
-    W->>B: Ghi các item hợp lệ
-    Note over Q,B: Commit cùng transaction chỉ khi được cấu hình chung
-    W--xW: Crash/rollback trước khi mọi trạng thái hoàn tất
-    Note over Q: Nếu Q ngoài transaction, event A có thể đã tồn tại
-    W->>L: Retry/restart: item A lại bị skip
-    L->>Q: Có thể gửi lại cùng sự kiện
+    L->>Q: Write error event A
+    W->>B: Write valid items
+    Note over Q,B: Same transaction only if configured together
+    W--xW: Crash/rollback before all states finish
+    Note over Q: If Q is off-transaction, event A may already exist
+    W->>L: Retry/restart: item A skipped again
+    L->>Q: May emit the same event again
 ~~~
 
-Yêu cầu tối thiểu:
+Minimum requirements:
 
-1. **Stable source key** theo snapshot, không sinh UUID mới cho mỗi callback rồi coi đó là identity của item.
-2. **Quarantine upsert/unique key** cho **trạng thái hiện hành**; tránh hai worker tạo hai dòng hiện hành cho cùng source key.
-3. **Audit event ID riêng** nếu cần đếm/khử duplicate delivery; không xóa lịch sử sự cố hợp lệ.
-4. **Rollback semantics rõ:** nếu sink chung transaction, audit và business write cần commit hoặc rollback phù hợp; nếu không, đối soát phải chịu được eventual consistency.
-5. **Fail-closed khi audit bắt buộc:** nếu không thể ghi quarantine đáng tin cậy, đừng âm thầm bỏ qua lỗi audit rồi coi skip là thành công.
+1. **Stable source key** per snapshot; never generate a new UUID on each callback as the item's identity.
+2. **Quarantine upsert/unique key** for **current status**; prevent two workers from inserting two current rows for the same source key.
+3. **Separate audit event ID** if deduplicating/counting redeliveries; never delete valid incident history.
+4. **Clear rollback semantics:** if the sink shares the transaction, audits and business writes commit or roll back together; if not, reconciliation must tolerate eventual consistency.
+5. **Fail-closed when auditing is mandatory:** if quarantine cannot be persisted reliably, never silently ignore audit errors and treat the skip as successful.
 
-### Vì sao `ON CONFLICT DO NOTHING` có thể gây sai?
+### Why Can `ON CONFLICT DO NOTHING` Be Wrong?
 
-Giả sử outcome hiện hành đã là `APPLIED` nhưng một worker khác retry và báo `QUARANTINED` cùng source key. Một upsert “last writer wins” có thể ghi đè `APPLIED`; một `DO NOTHING` mù cũng có thể che **xung đột trạng thái**. Phải định nghĩa state transition được phép và kiểm tra output thật:
+Suppose the current outcome is already `APPLIED`, yet another worker retries and reports `QUARANTINED` for the same source key. A "last writer wins" upsert could overwrite `APPLIED`, while a blind `DO NOTHING` could mask a **state conflict**. Define allowed state transitions and inspect actual output:
 
-| Outcome hiện hành | Sự kiện mới | Hành động cần thiết |
+| Current Outcome | New Event | Required Action |
 | --- | --- | --- |
-| Chưa có | `APPLIED` đã xác nhận | Insert `APPLIED` |
-| Chưa có | Skip được chấp nhận | Insert `QUARANTINED` |
-| `QUARANTINED` | Cùng skip event được giao lại | No-op có audit dedupe |
-| `QUARANTINED` | Replay đã sửa và ghi thành công | Chuyển sang `APPLIED` có điều kiện, giữ lịch sử lỗi |
-| `APPLIED` | Cùng operation và payload | No-op hợp lệ, không gửi side effect mới |
-| `APPLIED` | Skip/error cho cùng source key | Điều tra conflict, không ghi đè mù |
-| `UNKNOWN` | Provider xác minh đã commit | Chuyển `APPLIED` theo bằng chứng |
-| Bất kỳ | Source version/key khác nghĩa | Phải xác minh identity; không tự gộp |
+| None | Confirmed `APPLIED` | Insert `APPLIED` |
+| None | Accepted skip | Insert `QUARANTINED` |
+| `QUARANTINED` | Same skip event redelivered | No-op with audit dedupe |
+| `QUARANTINED` | Fixed replay succeeds | Conditionally transition to `APPLIED`, retain error history |
+| `APPLIED` | Same operation and payload | Valid no-op, emit no new side effect |
+| `APPLIED` | Skip/error for same source key | Investigate conflict, never blindly overwrite |
+| `UNKNOWN` | Provider confirms commit | Transition to `APPLIED` per evidence |
+| Any | Differing source version/key meaning | Verify identity; never auto-merge |
 
-Nếu xử lý độc lập ở nhiều database/service, cập nhật trạng thái cần cơ chế concurrency control như unique constraint, compare-and-set hoặc optimistic locking tùy thiết kế.
+When executing independently across multiple databases/services, state updates need concurrency controls such as unique constraints, compare-and-set, or optimistic locking depending on design.
 
-## 9. Filter hợp lệ cũng cần dấu vết nếu muốn đối soát đủ
+## 9. Valid Filters Also Need a Trail for Complete Reconciliation
 
-`ItemProcessor.process(item)` trả `null` được Spring Batch tính là **filter**, không phải skip. `SkipListener` **không** được gọi.
+`ItemProcessor.process(item)` returning `null` is counted by Spring Batch as a **filter**, not a skip. `SkipListener` is **not** invoked.
 
 ~~~java
 @Override
 public OutputOrder process(InputOrder item) {
     if (isCancelled(item)) {
-        return null; // Filter hợp lệ, không có skip callback.
+        return null; // Valid filter, no skip callback.
     }
     return transform(item);
 }
 ~~~
 
-Nếu nghiệp vụ cần đối soát **từng source key**, phải có cách ghi nhận filter:
+If the business requires reconciling **every source key**, you must record filter decisions:
 
-- Ghi filter decision vào ledger bằng một bước riêng sau xử lý;
-- Dùng `ItemProcessListener` để quan sát quyết định (nhưng cần giải quyết rollback/retry và durability);
-- Hoặc thay mô hình `null` bằng một **decision envelope** (`APPLY` / `FILTER`) cho writer ghi outcome bền vững, rồi writer chỉ áp dụng business effect khi `APPLY`.
+- Write filter decisions to the ledger in a post-processing step;
+- Use `ItemProcessListener` to observe decisions (while still addressing rollbacks/retries and durability);
+- Or replace `null` with a **decision envelope** (`APPLY` / `FILTER`) so the writer persists the outcome durably, applying business side effects only for `APPLY`.
 
-### Decision envelope minh họa
+### Illustrative Decision Envelope
 
 ~~~java
 public enum DecisionKind { APPLY, FILTER }
@@ -467,24 +467,24 @@ public final class OrderDecisionProcessor
 }
 ~~~
 
-`isCancelled` và `transform` là logic nghiệp vụ minh họa, cần triển khai trong dự án. Writer của `OrderDecision` ghi `FILTERED` hoặc ghi business output + `APPLIED` **trong transaction phù hợp**. Vì processor **không trả null**, framework sẽ **không tăng `filterCount`** cho decision `FILTER`; nên dùng metric/nghiệp vụ `filtered_outcome_count` riêng, tránh so sánh sai với `filterCount` mặc định.
+`isCancelled` and `transform` are illustrative business methods to implement in your project. The `OrderDecision` writer records `FILTERED` or writes business output + `APPLIED` **in the matching transaction**. Because the processor **does not return null**, the framework will **not increment `filterCount`** for `FILTER` decisions; track a dedicated business metric such as `filtered_outcome_count` rather than comparing incorrectly against default `filterCount`.
 
-**Lưu ý:** Nếu một record được filter rồi có một bước xử lý khác phát sinh output, mô hình trạng thái phải thể hiện rõ scope của kết quả (từng step/operation), tránh coi filter ở bước này là không có kết quả ở toàn pipeline.
+**Note:** If a record is filtered in one step and processed to output in another step, the state model must capture outcome scope (per step/operation) rather than treating a step-level filter as no pipeline outcome.
 
-## 10. SQL đối soát manifest, output và quarantine
+## 10. SQL for Reconciling Manifest, Output, and Quarantine
 
-Giả sử đã có `source_manifest` và `item_outcome_current` theo schema ở trên, cùng bảng business output `orders_output` với:
+Assuming `source_manifest` and `item_outcome_current` follow the schema above, alongside business output table `orders_output`:
 
 ~~~sql
--- Giả định để minh họa các truy vấn đối soát:
+-- Illustrative assumptions for reconciliation queries:
 -- orders_output (
 --     pipeline_id, source_version, source_key,
 --     tenant_id, order_id, amount_minor, ...)
 ~~~
 
-Các truy vấn cần cố định `pipeline_id`, `source_version` và, khi thích hợp, tenant/snapshot/partition. Đừng gộp nhiều lần chạy của những snapshot khác nhau vào một tổng.
+Queries must scope to a fixed `pipeline_id`, `source_version`, and where appropriate tenant/snapshot/partition. Never mix multiple runs across different snapshots into one total.
 
-### 10.1. Tìm source item chưa có outcome
+### 10.1. Find Source Items Missing an Outcome
 
 ~~~sql
 SELECT s.pipeline_id, s.source_version, s.source_key
@@ -499,9 +499,9 @@ WHERE s.pipeline_id = :pipelineId
 ORDER BY s.source_key;
 ~~~
 
-Nếu job đã hoàn tất mọi worker, kết quả nên rỗng đối với pipeline có một outcome bắt buộc cho mỗi input. Nếu job đang chạy, nhiều source keys còn chưa có outcome là bình thường; cần đối chiếu tiến độ/partition state để kết luận.
+Once all workers finish, this query should return zero rows for pipelines requiring one outcome per input. While the job is still running, unrecorded source keys are normal; cross-check progress/partition states before concluding.
 
-### 10.2. Đếm outcome hiện hành theo loại
+### 10.2. Count Current Outcomes by Status
 
 ~~~sql
 SELECT o.outcome_status, COUNT(*) AS item_count
@@ -512,9 +512,9 @@ GROUP BY o.outcome_status
 ORDER BY o.outcome_status;
 ~~~
 
-Đây là số **source keys duy nhất đang ở trạng thái hiện hành**, không phải số skip callbacks hay tổng lỗi trong lịch sử.
+This counts **unique source keys in their current state**, not skip callback invocations or historical error totals.
 
-### 10.3. Tìm outcome APPLIED nhưng thiếu business output
+### 10.3. Find `APPLIED` Outcomes Missing Business Output
 
 ~~~sql
 SELECT o.source_key
@@ -529,9 +529,9 @@ WHERE o.pipeline_id = :pipelineId
   AND b.source_key IS NULL;
 ~~~
 
-Đây là tín hiệu **nguy hiểm**: ledger nói applied nhưng business row chưa thấy. Có thể do transaction/outbox chưa đồng bộ, dữ liệu ở đích khác hoặc logic ghi outcome trước commit. Với hệ thống external, cần tra trạng thái tại **đích có thẩm quyền**, không tự sửa `APPLIED`/`UNKNOWN` theo cảm tính.
+This is a **critical** warning sign: the ledger claims applied yet the business row is absent. Possible causes include unsynchronized transactions/outboxes, data written elsewhere, or outcomes persisted prior to commit. For external systems, check status at the **authoritative target**, never flipping `APPLIED`/`UNKNOWN` by guesswork.
 
-### 10.4. Tìm business output không thuộc manifest
+### 10.4. Find Business Outputs Not in the Manifest
 
 ~~~sql
 SELECT b.source_key
@@ -545,9 +545,9 @@ WHERE b.pipeline_id = :pipelineId
   AND s.source_key IS NULL;
 ~~~
 
-Output “mồ côi” có thể do worker dùng sai snapshot, partition overlap, source ID trộn giữa tenant, hoặc output chưa được gắn identity đúng.
+"Orphan" outputs can stem from workers reading the wrong snapshot, partition overlaps, cross-tenant source ID collisions, or missing identity propagation.
 
-### 10.5. Tìm business output trùng theo operation key
+### 10.5. Find Duplicate Business Outputs by Operation Key
 
 ~~~sql
 SELECT tenant_id, order_id, COUNT(*) AS row_count
@@ -558,9 +558,9 @@ GROUP BY tenant_id, order_id
 HAVING COUNT(*) > 1;
 ~~~
 
-Truy vấn này chỉ hợp lý nếu **mỗi tenant/order ID được phép có tối đa một output row trong snapshot**. Nếu order có nhiều dòng chi tiết hoặc nhiều operation hợp lệ, phải đổi nhóm theo **business operation key** đúng. Nên có unique constraint ở đích để chặn duplicate trước khi phải phát hiện bằng báo cáo.
+This query only makes sense if **each tenant/order ID may have at most one output row in the snapshot**. If an order has multiple line items or valid operations, group by the true **business operation key**. Enforce a unique constraint at the destination to block duplicates before reports ever find them.
 
-### 10.6. Kiểm tra trạng thái không tương thích
+### 10.6. Check Incompatible States
 
 ~~~sql
 SELECT o.source_key, o.outcome_status
@@ -574,11 +574,11 @@ WHERE o.pipeline_id = :pipelineId
   AND o.outcome_status IN ('FILTERED','QUARANTINED');
 ~~~
 
-Nếu hợp đồng một-input-một-output không cho phép vừa filter/skip vừa applied thì kết quả phải rỗng. Với write skip đã có external effect một phần, dữ liệu có thể thực sự tồn tại dù outcome hiện hành đang `QUARANTINED` — đó là **incident phải reconcile**, không chỉ xóa row cho đẹp số liệu.
+If the one-input-one-output contract forbids being both filtered/skipped and applied, this result must be empty. For write skips with partial external effects, target data may genuinely exist even while current outcome says `QUARANTINED`—that is an **incident to reconcile**, not something to delete just to tidy up metrics.
 
-## 11. Đối soát bộ đếm trong JobRepository
+## 11. Reconciling Counters in `JobRepository`
 
-Trong schema Spring Batch mặc định, `BATCH_STEP_EXECUTION` lưu các counters của từng `StepExecution`, bao gồm manager và workers ở mô hình partitioning.
+In the default Spring Batch schema, `BATCH_STEP_EXECUTION` stores counters for each `StepExecution`, including both manager and workers in partitioning.
 
 ~~~sql
 SELECT
@@ -599,11 +599,11 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ~~~
 
-Chú ý table prefix có thể khác `BATCH_` và tùy phiên bản/schema repository. `JobExplorer` là API đọc metadata được Spring Batch cung cấp nếu không muốn phụ thuộc SQL.
+Note that table prefixes may differ from `BATCH_` depending on repository version/schema. `JobExplorer` is the Spring Batch API for reading metadata without relying on raw SQL.
 
-### Vì sao không cộng tất cả dòng StepExecution?
+### Why Not Sum Every `StepExecution` Row?
 
-Một job partitioned có thể có:
+A partitioned job might look like:
 
 ~~~text
 JobExecution #1
@@ -611,166 +611,166 @@ JobExecution #1
   workerStep:range-0000      COMPLETED, skip=2
   workerStep:range-0001      FAILED, skip=3
 
-JobExecution #2 (restart cùng JobInstance)
-  managerStep                (execution mới)
+JobExecution #2 (restart of same JobInstance)
+  managerStep                (new execution)
   workerStep:range-0001      COMPLETED, skip=1
 ~~~
 
-Nếu cộng `2 + 3 + 1 = 6` thì được **tổng số skip observations trong các executions** theo dữ liệu minh họa; không chứng minh có sáu **source keys lỗi duy nhất**. Có thể một item bị skip ở attempt đầu và gặp lại ở attempt sau, hoặc lỗi đã được sửa rồi applied.
+Summing `2 + 3 + 1 = 6` yields **total skip observations across executions** in this illustration; it does not prove six **unique faulty source keys**. One item may have been skipped on the first attempt and encountered again on the second, or fixed and applied.
 
-**Không** cộng counters của manager step và worker steps mà không hiểu handler tổng hợp thống kê thế nào. Manager có metadata riêng và một số counters có thể phản ánh thống kê tổng hợp; cộng mù dễ đếm hai lần. Khi cần thống kê execution, lọc **đúng worker step names** và **đúng lần chạy**, còn báo cáo chất lượng thì dựa vào outcome ledger đã dedupe.
+**Do not** add manager-step counters to worker-step counters without understanding how the handler aggregates statistics. The manager holds its own metadata and some counters may reflect aggregated worker totals; blind summing easily double-counts. When gathering execution stats, filter to **exact worker step names** and **the intended run**, while basing quality reporting on the deduplicated outcome ledger.
 
-### Một bảng tổng hợp khuyến nghị
+### Recommended Summary Table
 
-| Chỉ số | Đơn vị | Nguồn đáng tin |
+| Metric | Unit | Trusted Source |
 | --- | --- | --- |
-| Input item expected | Source keys duy nhất | Manifest |
-| Applied item | Source keys/operations duy nhất, có bằng chứng commit | Business store + outcome |
-| Filtered item | Source keys có quyết định filter cuối cùng | Outcome ledger |
-| Quarantined item | Source keys lỗi chưa khắc phục | Quarantine + outcome hiện hành |
-| Pending/unknown | Source keys chưa kết luận | Outcome/intent/queue |
-| Read/process/write skips | Skip events trong một execution | `StepExecution` counters |
-| Retry attempts | Số lần thử thao tác | Retry metrics/logs |
-| Outcome conflict | Source keys có trạng thái không nhất quán | Reconciliation queries |
+| Expected input items | Unique source keys | Manifest |
+| Applied items | Unique source keys/operations with commit evidence | Business store + outcome |
+| Filtered items | Source keys with final filter decision | Outcome ledger |
+| Quarantined items | Unresolved faulty source keys | Quarantine + current outcome |
+| Pending/unknown | Undecided source keys | Outcome/intent/queue |
+| Read/process/write skips | Skip events in one execution | `StepExecution` counters |
+| Retry attempts | Operation retry attempts | Retry metrics/logs |
+| Outcome conflicts | Source keys with inconsistent state | Reconciliation queries |
 
-Hai số `skipCount` và `quarantinedUniqueCount` **không buộc bằng nhau** qua mọi attempt: thứ nhất mô tả framework execution, thứ hai mô tả trạng thái dữ liệu đang cần xử lý.
+`skipCount` and `quarantinedUniqueCount` **do not have to match** across attempts: the former describes framework execution, while the latter describes current data status requiring action.
 
-## 12. Phân vùng dữ liệu: đối soát theo worker và toàn job
+## 12. Data Partitioning: Per-Worker and Job-Wide Reconciliation
 
-Trong partitioning, mỗi worker `StepExecution` có `ExecutionContext` riêng. Nếu manager chia 8 partition và mỗi worker cấu hình `skipLimit(10)`, **không có giới hạn 10 skip mặc định cho toàn job**: các worker có thể lần lượt dùng đến ngân sách của mình.
+In partitioning, each worker `StepExecution` has its own `ExecutionContext`. If the manager creates 8 partitions and each worker sets `skipLimit(10)`, **there is no default job-wide limit of 10 skips**: workers can each consume their own budgets.
 
-### Đối soát theo hai cấp
+### Two-Level Reconciliation
 
-**Cấp worker/partition** giúp tìm vấn đề cục bộ:
+**Worker/partition level** pinpoints local issues:
 
-- Input range, file/tenant và partition key được cấp;
-- Số source keys expected trong phạm vi đó;
-- Số applied/filtered/quarantined/pending;
+- Assigned input range, file/tenant, and partition key;
+- Expected source keys in that slice;
+- Counts of applied/filtered/quarantined/pending;
 - `readSkipCount`/`processSkipCount`/`writeSkipCount`;
-- Tỷ lệ lỗi theo **mẫu số nguồn đúng**, không chỉ `readCount`.
+- Error rate using the **true source denominator**, not just `readCount`.
 
-**Cấp job/snapshot** giúp áp chính sách chung:
+**Job/snapshot level** enforces global policy:
 
-- Tổng unique source keys và tổng outcome hiện hành;
-- Tổng lỗi nghiệp vụ/tenant/loại dữ liệu;
-- Số item thiếu hoặc trùng;
-- Số lỗi vượt giới hạn chất lượng toàn job;
-- Trạng thái mọi worker, bao gồm restart attempts;
-- Có được phép publish kết quả hay không.
+- Total unique source keys and total current outcomes;
+- Total errors by business/tenant/data category;
+- Missing or duplicate items;
+- Breaches of job-wide quality limits;
+- Status of all workers, including restart attempts;
+- Whether results may be published.
 
-### Partition overlap không phải lỗi SkipListener
+### Partition Overlap Is Not a `SkipListener` Bug
 
-Ví dụ cả `range-0000` và `range-0001` cùng đọc ID 500 do điều kiện SQL bị chồng. Mỗi worker có `@StepScope` riêng, skip counters đúng nhưng cùng business ID có thể xuất hiện hai lần ở output/audit.
+Suppose both `range-0000` and `range-0001` read ID 500 due to overlapping SQL predicates. Each worker has its own `@StepScope`, skip counters look fine, yet the same business ID appears twice in outputs/audits.
 
-Cần kiểm tra:
+Verify:
 
 ~~~text
 inputKeys(partitionA) ∩ inputKeys(partitionB) = ∅
 union(inputKeys(all partitions)) = expectedSnapshotKeys
 ~~~
 
-Đối với input có thể được nhiều partition xử lý **có chủ đích**, phải định nghĩa operation key thích hợp để tránh coi xử lý hợp lệ là overlap sai.
+For inputs that **intentionally** span multiple partitions, define an appropriate operation key so valid processing is not flagged as overlap.
 
-## 13. Retry, rollback, restart và remote messaging
+## 13. Retry, Rollback, Restart, and Remote Messaging
 
-### 13.1. Retry có thể làm tăng số lần gọi nhưng không tạo skip
+### 13.1. Retries Increase Call Counts Without Creating Skips
 
-Nếu processor gặp lỗi transient hai lần, rồi lần thứ ba thành công, item **không phải skipped item**. Ghi một quarantine row mỗi khi processor throw exception sẽ làm đối soát lỗi **bị thổi phồng**.
+If the processor hits a transient error twice and succeeds on the third try, the item is **not a skipped item**. Inserting a quarantine row every time the processor throws **inflates error counts**.
 
-Chỉ ghi trạng thái `QUARANTINED` khi item thực sự được quyết định skip theo policy, hoặc ghi attempts vào bảng riêng với semantics **lỗi tạm thời** và không coi đó là outcome cuối.
+Only write `QUARANTINED` when the item is genuinely skipped under policy, or log attempts in a separate table with **transient error** semantics without treating them as final outcomes.
 
-### 13.2. Rollback cần bảo toàn audit
+### 13.2. Rollback Must Preserve Audit Integrity
 
-Nếu cùng transaction bảo vệ business output và quarantine/outcome, khi chunk rollback phần chưa commit, kết quả/ledger tương ứng phải rollback cùng.
+When the same transaction guards both business output and quarantine/outcome, rolling back an uncommitted chunk rolls back the corresponding ledger/audit rows too.
 
-Nếu audit gửi ra broker hoặc database khác, audit có thể đã nhận event dù chunk rollback; cần **idempotent consumer**, transaction outbox hoặc reconciliation; không dựa vào việc listener được gọi một lần.
+If audits are sent to a broker or another database, the audit store may receive events despite a chunk rollback; use an **idempotent consumer**, transactional outbox, or reconciliation—never rely on the listener firing once.
 
-### 13.3. Restart không tự sửa item đã skip
+### 13.3. Restart Does Not Automatically Fix Skipped Items
 
-Partition `COMPLETED` sau khi skip 8 item có thể **không chạy lại** khi toàn job được restart vì một partition khác `FAILED`. Tám item đó vẫn cần **quarantine và replay workflow riêng** nếu muốn khắc phục.
+A partition that reaches `COMPLETED` after skipping 8 items typically **will not rerun** when the job restarts because another partition `FAILED`. Those eight items still require a **dedicated quarantine and replay workflow** to remediate.
 
-Khi restart một partition chưa hoàn tất, `JobExecution`/`StepExecutionId` có thể đổi; cần giữ **partition key → input snapshot/range** ổn định và dedupe audit theo source key.
+When restarting an incomplete partition, `JobExecution`/`StepExecutionId` may change; keep **partition key → input snapshot/range** stable and deduplicate audits by source key.
 
-### 13.4. Remote chunking
+### 13.4. Remote Chunking
 
-Trong remote chunking, manager gửi chunk requests và nhận replies. Nếu worker commit rồi mất reply, broker có thể giao lại request; writer/processor có thể xử lý lại những item cũ.
+In remote chunking, the manager sends chunk requests and awaits replies. If a worker commits and then loses its reply, the broker may redeliver the request; writers/processors may re-execute old items.
 
-- Dedupe chunk request ID giúp giảm work thừa, nhưng **không thay thế idempotency cấp item** nếu đã có partial side effect ngoài transaction.
-- Một reply lặp không đồng nghĩa một business effect đã xảy ra hai lần.
-- Dùng business key để đối soát output/quarantine; giữ correlation request/attempt để điều tra transport.
+- Deduplicating chunk request IDs reduces wasted work, yet **does not replace item-level idempotency** if partial non-transactional side effects occurred.
+- A duplicate reply does not mean a business effect occurred twice.
+- Use business keys to reconcile outputs/quarantine; keep request/attempt correlation for transport troubleshooting.
 
-### 13.5. Remote partitioning
+### 13.5. Remote Partitioning
 
-Trong remote partitioning, worker cũ có thể vẫn đang chạy khi manager coi nó timeout. Một worker mới có thể nhận cùng partition; cả hai có nguy cơ ghi outcome/audit cho cùng source key.
+In remote partitioning, an old worker may still be running when the manager deems it timed out. A new worker can pick up the same partition; both risk writing outcomes/audits for the same source key.
 
-Cần unique constraint tại hệ thống đích, claim/lease/fencing nếu có yêu cầu single active owner và quy tắc reconciliation. `StepExecutionId` mới không tạo ra **item mới**. Một biến `AtomicInteger` hoặc `ConcurrentHashMap` trong JVM không giải quyết đối soát toàn cụm.
+Enforce unique constraints in target systems, claims/leases/fencing when single active ownership is required, and reconciliation rules. A new `StepExecutionId` does not create a **new item**. An `AtomicInteger` or `ConcurrentHashMap` in one JVM does not solve cluster-wide reconciliation.
 
-## 14. Publish gate dựa trên chất lượng thực
+## 14. Quality-Driven Publish Gates
 
-Đối soát cần dẫn tới quyết định cụ thể. Với pipeline quan trọng, ghi đầu ra vào **staging** và chỉ publish sau khi thỏa mãn các kiểm tra được duyệt.
+Reconciliation should drive concrete decisions. For critical pipelines, write outputs to **staging** and publish only after approved checks pass.
 
-Ví dụ chính sách **minh họa**, không phải giá trị mặc định:
+**Illustrative** policy example, not default values:
 
-| Điều kiện | Ngưỡng ví dụ | Nếu vi phạm |
+| Condition | Example Threshold | If Violated |
 | --- | --- | --- |
-| Item nguồn thiếu outcome | `0` | Chặn publish, điều tra input/processing |
-| Item trùng business operation | `0` | Chặn publish, reconcile |
-| Outcome `APPLIED` không có output | `0` | Chặn publish, kiểm tra transaction |
-| Item `UNKNOWN` ở hệ thống đích | `0` với bước tài chính bắt buộc | Chặn publish, xác minh provider |
-| Item `QUARANTINED` lỗi dữ liệu thường | ≤ 0,05% snapshot và ≤ 100 item | Chặn nếu vượt chính sách |
-| Lỗi thuộc dữ liệu tối quan trọng | `0` | Không chấp nhận skip |
-| Tất cả worker `COMPLETED` | Bắt buộc cho publish đầy đủ | Không publish khi còn worker lỗi/dừng |
+| Source items missing outcome | `0` | Block publish, investigate input/processing |
+| Duplicate business operations | `0` | Block publish, reconcile |
+| `APPLIED` outcome without output | `0` | Block publish, inspect transactions |
+| `UNKNOWN` items in target system | `0` for mandatory financial steps | Block publish, verify with provider |
+| Routine data-error `QUARANTINED` items | ≤ 0.05% of snapshot and ≤ 100 items | Block if policy exceeded |
+| Errors in critical data category | `0` | Zero skips accepted |
+| All workers `COMPLETED` | Required for full publish | Block publish if any worker failed/stopped |
 
-### Vì sao hậu kiểm không thể thu hồi mọi side effect?
+### Why Can't Post-Run Checks Undo All Side Effects?
 
-Nếu worker đã gọi thanh toán hoặc phát message trực tiếp cho downstream, publish gate ở cuối **không** thể tự thu hồi giao dịch. Khi yêu cầu phải kiểm toán trước công bố, thiết kế staged output/outbox và ranh giới publish rõ ràng ngay từ đầu.
+If workers already executed payments or emitted messages directly downstream, a final publish gate **cannot** recall those transactions. When pre-publication auditing is mandatory, design staged outputs/outboxes and explicit publish boundaries from the start.
 
-### Ràng buộc theo tenant/partition
+### Per-Tenant / Per-Partition Constraints
 
-Tỷ lệ lỗi toàn job có thể rất thấp nhưng 100% input của một tenant nhỏ lại bị skip. Nên đặt thêm guardrails theo tenant, file, nguồn và phân đoạn quan trọng. Không chỉ dùng `skipLimit` tuyệt đối mỗi worker vì số bản ghi giữa partitions có thể chênh lệch lớn.
+The job-wide error rate may look tiny while 100% of one small tenant's input was skipped. Add guardrails per tenant, file, source, and critical segment. Never rely solely on an absolute per-worker `skipLimit`, as record counts across partitions can skew heavily.
 
-## 15. Kiểm thử đối soát bằng dữ liệu có đáp án
+## 15. Testing Reconciliation with Known-Answer Data
 
-### 15.1. Fixture tối thiểu
+### 15.1. Minimal Fixture
 
-Giả sử snapshot có 8 source records:
+Suppose a snapshot has 8 source records:
 
-| Source key | Tình huống | Outcome kỳ vọng |
+| Source Key | Scenario | Expected Outcome |
 | --- | --- | --- |
-| `file-A:1` | Hợp lệ, ghi thành công | `APPLIED` |
-| `file-A:2` | Dòng CSV lỗi parse | `QUARANTINED / READ` |
-| `file-A:3` | Hợp lệ nhưng trạng thái CANCELLED | `FILTERED` |
-| `file-A:4` | Thiếu mã đơn bắt buộc | `QUARANTINED / PROCESS` |
-| `file-A:5` | Hợp lệ, ghi thành công | `APPLIED` |
-| `file-A:6` | Writer từ chối item riêng lẻ | `QUARANTINED / WRITE` |
-| `file-A:7` | Retry timeout rồi thành công | `APPLIED` |
-| `file-A:8` | Hợp lệ, ghi thành công | `APPLIED` |
+| `file-A:1` | Valid, written successfully | `APPLIED` |
+| `file-A:2` | CSV parse error line | `QUARANTINED / READ` |
+| `file-A:3` | Valid but status `CANCELLED` | `FILTERED` |
+| `file-A:4` | Missing mandatory order code | `QUARANTINED / PROCESS` |
+| `file-A:5` | Valid, written successfully | `APPLIED` |
+| `file-A:6` | Writer rejects individual item | `QUARANTINED / WRITE` |
+| `file-A:7` | Retries timeout then succeeds | `APPLIED` |
+| `file-A:8` | Valid, written successfully | `APPLIED` |
 
-Kỳ vọng cuối cùng:
+Final expectations:
 
 ~~~text
-Số source keys = 8
-APPLIED        = 4
-FILTERED       = 1
-QUARANTINED    = 3
-PENDING        = 0
-UNKNOWN        = 0
-MISSING        = 0
+Source keys = 8
+APPLIED     = 4
+FILTERED    = 1
+QUARANTINED = 3
+PENDING     = 0
+UNKNOWN     = 0
+MISSING     = 0
 
 4 + 1 + 3 = 8
 ~~~
 
-Đó là số **business outcomes** cho fixture. Các bộ đếm Spring Batch có thể dùng kiểm tra phụ, nhưng không thay thế identity-based assertions.
+These are **business outcome** counts for the fixture. Spring Batch counters can serve as secondary checks, never replacing identity-based assertions.
 
-### 15.2. Kiểm tra outcome theo source key
+### 15.2. Checking Outcomes by Source Key
 
-Một integration test có thể đọc trực tiếp outcome ledger sau khi job kết thúc:
+An integration test can query the outcome ledger directly after the job completes:
 
 ~~~java
 @Test
-void doiSoatDuTamLoaiKetQua() {
-    // Giả định test fixture file-A:1..8 đã được tạo,
-    // pipelineId/sourceVersion được biết và job đã chạy.
+void reconcilesAllEightOutcomeCases() {
+    // Assumes test fixture file-A:1..8 was seeded,
+    // pipelineId/sourceVersion are known, and the job has run.
 
     Map<String, String> outcomes = jdbc.query(
             """
@@ -786,7 +786,7 @@ void doiSoatDuTamLoaiKetQua() {
                             rs.getString("outcome_status"));
                     if (prior != null) {
                         throw new IllegalStateException(
-                                "Trùng source key trong outcome query");
+                                "Duplicate source key in outcome query");
                     }
                 }
                 return values;
@@ -802,111 +802,111 @@ void doiSoatDuTamLoaiKetQua() {
 }
 ~~~
 
-Đây là **đoạn test tích hợp minh họa**, cần `JdbcTemplate`, `HashMap`, `Map`, JUnit 5, test database, schema và job/configuration thật. Test bổ sung cần kiểm tra:
+This is an **illustrative integration test snippet**, requiring `JdbcTemplate`, `HashMap`, `Map`, JUnit 5, a test database, schema, and real job/configuration. Additional tests should verify:
 
-- Manifest có đúng 8 keys và set key manifest **bằng** set key outcomes.
-- APPLIED keys có output đúng amount/tenant/business ID.
-- QUARANTINED keys có đúng phase/reason.
-- Không có key mang hai outcomes hoặc duplicate business operation.
-- Skip/read/write counters theo từng worker phù hợp kỳ vọng khi dùng đúng reader/processor/writer.
+- Manifest has exactly 8 keys and the manifest key set **equals** the outcome key set.
+- `APPLIED` keys have accurate output amounts/tenants/business IDs.
+- `QUARANTINED` keys have accurate phases/reasons.
+- No key holds two outcomes or duplicate business operations.
+- Per-worker skip/read/write counters match expectations with real reader/processor/writer.
 
-Nếu muốn xác minh **một bản ghi được phân loại READ skip** khi file parse lỗi, hãy bảo đảm test fixture và manifest vẫn có `file-A:2` dù reader không tạo `InputOrder`.
+To verify a **record classified as a `READ` skip** on parse failure, ensure the test fixture and manifest still include `file-A:2` even though the reader never constructed an `InputOrder`.
 
-### 15.3. Ma trận lỗi bắt buộc
+### 15.3. Required Failure Matrix
 
-| Test | Điều cần chứng minh |
+| Test | What to Prove |
 | --- | --- |
-| `skipLimit(3)` với đúng ba item lỗi | Ba item được quarantine, không thất bại chỉ vì chạm giới hạn |
-| Item lỗi thứ tư | Worker `FAILED`; không coi item thứ tư là skip đã được chấp nhận |
-| Lỗi không skippable | Fail theo policy; không tạo outcome `QUARANTINED` sai |
-| Processor trả `null` | Item filter được ghi nhận qua cơ chế riêng nếu yêu cầu đối soát |
-| Retry rồi thành công | Không còn item ở quarantine hiện hành; output hợp lệ |
-| Chunk rollback sau skip event | Audit không bị nhân đôi sai; outcome cuối nhất quán |
-| Restart cùng `JobInstance` | Source identity/manifest giữ nguyên; không cộng trùng attempts |
-| Partition `COMPLETED` đã skip item | Item cũ còn trong quarantine cho đến khi replay riêng |
-| Hai worker cùng key | Unique constraint/state transition chống ghi đè |
-| Source version thay đổi | Không dùng checkpoint/source key cũ cho dữ liệu đã đổi nghĩa |
-| Remote chunk reply mất | Redelivery không làm double business effect |
-| External writer timeout sau commit | Outcome `UNKNOWN` được reconcile, không tự tuyên bố `APPLIED` |
-| Sink audit/quarantine bị lỗi | Theo policy bắt buộc: fail-closed hoặc cơ chế bù đáng tin |
-| Output thiếu dù metadata `COMPLETED` | Publish gate phát hiện mismatch |
-| Quarantine đã sửa rồi replay | Outcome thành `APPLIED`, lịch sử lỗi vẫn còn |
+| `skipLimit(3)` with exactly 3 faulty items | Three items quarantined; does not fail merely by hitting the limit |
+| Fourth faulty item | Worker `FAILED`; fourth item not treated as an accepted skip |
+| Non-skippable error | Fails per policy; does not create a bogus `QUARANTINED` outcome |
+| Processor returns `null` | Filtered item recorded via dedicated mechanism if reconciliation requires it |
+| Retry then succeeds | Item not in active quarantine; valid output exists |
+| Chunk rollback after skip event | Audit not wrongly duplicated; final outcome consistent |
+| Restart same `JobInstance` | Source identity/manifest unchanged; attempts not double-counted |
+| `COMPLETED` partition that skipped items | Old items stay quarantined until separate replay |
+| Two workers with same key | Unique constraint/state transition prevents overwrite |
+| Source version changes | Old checkpoint/source key not reused on altered data |
+| Remote chunk reply lost | Redelivery creates no double business effect |
+| External writer times out after commit | `UNKNOWN` outcome reconciled, never auto-marked `APPLIED` |
+| Audit/quarantine sink fails | Follows mandatory policy: fail-closed or reliable compensation |
+| Missing output despite `COMPLETED` metadata | Publish gate catches mismatch |
+| Fixed quarantine replayed | Outcome becomes `APPLIED`, error history preserved |
 
-### Test có concurrency thật
+### Testing with Real Concurrency
 
-Khi so sánh các partition, hãy chạy executor nhiều worker trên database thật hoặc Testcontainers nếu phù hợp. Hai worker cùng source key phải bị DB unique constraint/state machine phân xử; không dùng chỉ một `synchronized` service JVM để kết luận an toàn remote.
+When testing partitions, run multi-worker executors against a real database or Testcontainers where appropriate. Two workers handling the same source key must be arbitrated by DB unique constraints/state machines; never rely solely on a JVM-local `synchronized` service to prove remote safety.
 
-## 16. Hiệu năng khi đối soát hàng triệu records
+## 16. Performance When Reconciling Millions of Records
 
-Đối soát từng source key có thể tốn chi phí lưu trữ và query. Nhưng bỏ identity để “chỉ đếm tổng” sẽ đánh mất khả năng chứng minh không thiếu/trùng. Thiết kế nên cân bằng đúng đắn với chi phí:
+Per-source-key reconciliation incurs storage and query costs. Yet dropping identity to "just compare totals" loses the ability to prove zero gaps or duplicates. Balance accuracy against cost:
 
-| Kỹ thuật | Lợi ích | Điều kiện |
+| Technique | Benefit | Condition |
 | --- | --- | --- |
-| Index `(pipeline_id, source_version, source_key)` | Join manifest/outcome nhanh | Key có cùng semantics ở các bảng |
-| Partition bảng theo source version/time | Giảm kích thước working set | Đừng xóa history trước cửa sổ restart/replay |
-| Đối soát theo partition rồi toàn snapshot | Dễ phát hiện lỗi cục bộ, tối ưu truy vấn | Union partitions phải khớp snapshot |
-| Tổng hợp counts/materialized views | Dashboard nhanh hơn | Không thay thế query mismatch theo key |
-| Unique constraint business operation | Chặn double effect sớm | Phải xử lý conflict payload đúng |
-| Staging/quarantine bền vững | Có thể sửa và publish sau validation | Retention và quyền truy cập rõ |
-| Batching/upsert cẩn thận | Tăng throughput | Không đánh mất audit/transaction/idempotency |
+| Index `(pipeline_id, source_version, source_key)` | Fast manifest/outcome joins | Keys share identical semantics across tables |
+| Partition tables by source version/time | Shrinks working set size | Never drop history before restart/replay windows close |
+| Reconcile per partition then snapshot-wide | Pinpoints local issues, optimizes queries | Union of partitions must match snapshot |
+| Aggregated counts / materialized views | Faster dashboards | Never replaces key-level mismatch queries |
+| Unique constraints on business operations | Blocks double effects early | Must handle payload conflicts properly |
+| Durable staging/quarantine | Enables fixes and post-validation publish | Clear retention and access controls |
+| Careful batching/upserts | Boosts throughput | Must preserve audits, transactions, and idempotency |
 
-Nếu nhiều worker ghi vào một outcome table, đo lock waits, connection pool, I/O, latency của `JobRepository` và tốc độ insert ledger. Tăng `gridSize` khi DB đang nghẽn có thể giảm throughput. Tập trung tối ưu theo **bottleneck quan sát được**, không bỏ unique key hoặc ACK sớm để tăng tốc.
+If multiple workers write to one outcome table, measure lock waits, connection pools, I/O, `JobRepository` latency, and ledger insert speed. Increasing `gridSize` while the DB is saturated can reduce throughput. Optimize based on **observed bottlenecks**, never by dropping unique keys or ACKing early for speed.
 
-### Metric nên theo dõi
+### Metrics to Monitor
 
 - `expected_source_items`, `applied_unique_items`, `filtered_unique_items`, `quarantined_unique_items`, `pending_items`, `unknown_items`.
 - `missing_outcome_items`, `output_without_source_items`, `outcome_conflict_items`.
-- `readSkipCount`, `processSkipCount`, `writeSkipCount` theo worker/attempt.
-- Retry/rollback count, thời gian commit, quarantine write latency, reconcile duration.
-- Số item đang chờ replay, tuổi của item lâu nhất, số item đã sửa thành công.
-- Số file/tenant/partition vượt ngưỡng chất lượng.
+- `readSkipCount`, `processSkipCount`, `writeSkipCount` per worker/attempt.
+- Retry/rollback counts, commit time, quarantine write latency, reconcile duration.
+- Items awaiting replay, oldest item age, successfully fixed items.
+- Files/tenants/partitions breaching quality thresholds.
 
-Không đặt `sourceKey` hoặc `StepExecutionId` làm nhãn Prometheus cho mỗi bản ghi: cardinality quá cao. Dùng bảng audit và log/tracing để tra cứu identity chi tiết; metric tổng hợp theo pipeline, error category và nhóm partition.
+Never put per-record `sourceKey` or `StepExecutionId` into Prometheus labels: cardinality will explode. Use audit tables and logs/tracing for detailed identities, aggregating metrics by pipeline, error category, and partition group.
 
-## 17. Runbook khi phát hiện số liệu không khớp
+## 17. Runbook When Mismatches Are Detected
 
-1. **Đóng băng nguồn tham chiếu:** Ghi rõ `pipelineId`, source version/snapshot, manifest, input file hashes và window.
-2. **Xác định JobInstance:** Đọc identifying `JobParameters`, các `JobExecution` và `StepExecution` đã chạy/restart.
-3. **Khoanh vùng mismatch:** Thiếu outcome, `APPLIED` thiếu output, output không thuộc source, duplicate operation, hay filter/skip bị nhầm?
-4. **Tra skip events:** Đọc `readSkipCount`/`processSkipCount`/`writeSkipCount` và quarantine theo source key, phase, reason, partition.
-5. **Kiểm tra giao dịch:** Audit/ledger và business output có commit cùng transaction không? Có HTTP/broker side effect ngoài transaction không?
-6. **Kiểm tra input plan:** Partition key/range/file/snapshot có thay đổi giữa lần chạy và restart không? Có overlap hoặc thiếu range không?
-7. **Kiểm tra concurrency:** Có singleton mutable, `ThreadLocal` không cleanup, worker cũ còn chạy hoặc broker redelivery không?
-8. **Chặn publish nếu nghiêm trọng:** Không phát dữ liệu thiếu/trùng, nhất là tác dụng tài chính hoặc dữ liệu nhạy cảm.
-9. **Sửa lỗi và replay có kiểm soát:** Dùng quarantine source keys và business operation IDs ổn định; không tự xóa metadata JobRepository hay dedupe keys.
-10. **Đối soát lại:** Xác minh trạng thái hiện hành, lịch sử sự cố và output thực; chỉ publish khi mọi điều kiện bắt buộc đạt.
+1. **Freeze reference source:** Record `pipelineId`, source version/snapshot, manifest, input file hashes, and window.
+2. **Identify `JobInstance`:** Inspect identifying `JobParameters`, plus executed/restarted `JobExecution` and `StepExecution` records.
+3. **Isolate mismatch type:** Missing outcome, `APPLIED` lacking output, orphan output, duplicate operation, or filter/skip confusion?
+4. **Trace skip events:** Inspect `readSkipCount`/`processSkipCount`/`writeSkipCount` and quarantine by source key, phase, reason, and partition.
+5. **Inspect transactions:** Did audit/ledger and business output commit in the same transaction? Are there external HTTP/broker side effects?
+6. **Verify input plan:** Did partition keys/ranges/files/snapshots shift between the initial run and restart? Any overlapping or missing ranges?
+7. **Check concurrency:** Any mutable singletons, uncleaned `ThreadLocal` values, lingering old workers, or broker redeliveries?
+8. **Block publish if severe:** Never release incomplete/duplicate data, especially for financial or sensitive workloads.
+9. **Controlled remediation and replay:** Use stable quarantine source keys and business operation IDs; never delete `JobRepository` metadata or dedupe keys manually.
+10. **Re-reconcile:** Verify current states, incident history, and actual outputs; publish only when all mandatory checks pass.
 
-### Không “sửa cho khớp số” bằng cách sửa metadata
+### Never "Make Numbers Match" by Editing Metadata
 
-Tránh `UPDATE BATCH_STEP_EXECUTION SET WRITE_COUNT = ...` hoặc xóa `ExecutionContext` để ép restart. Metadata Batch phản ánh lịch sử thực thi và checkpoint; chỉnh tay có thể phá recovery, chưa chắc tác động đến output nghiệp vụ. Xử lý sai lệch qua code/policy/ledger và cơ chế restart/replay được hỗ trợ.
+Avoid `UPDATE BATCH_STEP_EXECUTION SET WRITE_COUNT = ...` or deleting `ExecutionContext` to force restarts. Batch metadata reflects execution history and checkpoints; manual edits can break recovery without fixing business outputs. Resolve discrepancies through code, policy, ledgers, and supported restart/replay mechanisms.
 
-## 18. Bài tập tình huống
+## 18. Case Study Exercise
 
-Một job nhập 8 triệu khách hàng từ 32 file CSV, chia thành 16 partition. Mỗi worker có `skipLimit(10)`. Sau lượt chạy thứ nhất, ba worker hoàn tất sau khi skip tổng cộng 18 record lỗi parse; một worker thất bại vì lỗi kết nối DB. Khi restart, worker lỗi được xử lý lại thành công. Dashboard cộng các `readSkipCount` ở mọi `StepExecution` và báo 23 skip, trong khi bảng quarantine có 18 source keys unique. Đồng thời output đích có thêm hai bản ghi mà manifest không chứa.
+A job imports 8 million customers from 32 CSV files split across 16 partitions. Each worker has `skipLimit(10)`. After the first run, three workers complete after skipping 18 parse-error records total; one worker fails due to a DB connection error. On restart, the failed worker reprocesses and succeeds. The dashboard sums `readSkipCount` across all `StepExecution` records and reports 23 skips, while the quarantine table holds 18 unique source keys. Meanwhile, the target output contains two extra records absent from the manifest.
 
-Nhóm vận hành đề xuất xóa năm bản quarantine để khớp tổng skip, đổi `status` Batch của các worker thành `COMPLETED` và publish ngay.
+The ops team suggests deleting five quarantine entries to match the skip sum, updating the Batch worker `status` values to `COMPLETED`, and publishing immediately.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao 23 skip observations không bắt buộc tương đương 23 source records lỗi duy nhất?
-2. Làm sao xác định 18 record lỗi parse khi reader chưa tạo business object?
-3. Vì sao hai output không có trong manifest phải được điều tra độc lập với tổng skip?
-4. Nếu các item đã skip ở partition `COMPLETED` được sửa, restart job có tự xử lý lại không?
-5. Cần làm gì để biết liệu worker retry có tạo external side effect kép?
-6. Những điều kiện nào cần đạt trước khi được publish?
+1. Why do 23 skip observations not necessarily equate to 23 unique faulty source records?
+2. How do you identify the 18 parse-error records when the reader never built a business object?
+3. Why must the two outputs absent from the manifest be investigated independently of skip totals?
+4. If skipped items in `COMPLETED` partitions are corrected, will restarting the job automatically reprocess them?
+5. How can you determine whether a worker retry caused duplicate external side effects?
+6. What conditions must pass before publication is allowed?
 
-**Định hướng trả lời:** Cần phân biệt counters theo `StepExecution` và source keys unique xuyên attempts; dùng `sourceVersion + fileId + logical record position` cho lỗi parse. Hai output mồ côi có thể do SQL overlap, mapping sai tenant/snapshot hoặc writer ghi trùng, cần tra business operation ledger. Item bị skip trong partition hoàn tất cần workflow replay riêng; không được sửa JobRepository metadata bằng tay. Đối soát đủ input/output/filter/quarantine/pending, xác minh idempotency và external effects, giữ audit lịch sử, sau đó mới mở publish gate.
+**Answer Guidance:** Distinguish per-`StepExecution` counters from unique source keys across attempts; use `sourceVersion + fileId + logical record position` for parse errors. The two orphan outputs could come from SQL overlap, wrong tenant/snapshot mapping, or duplicate writer writes, requiring inspection of the business operation ledger. Items skipped in completed partitions require a dedicated replay workflow; never manually alter `JobRepository` metadata. Reconcile input/output/filter/quarantine/pending completely, verify idempotency and external effects, preserve audit history, and only then open the publish gate.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): skip, `skipLimit` và classification.
-- [Spring Batch Reference — Intercepting Step Execution](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/intercepting-execution.html): `SkipListener` và các listener trong chunk.
+- [Spring Batch Reference — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): `skip`, `skipLimit`, and classification.
+- [Spring Batch Reference — Intercepting Step Execution](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/intercepting-execution.html): `SkipListener` and chunk listeners.
 - [Spring Batch API — SkipListener](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/SkipListener.html): `onSkipInRead`, `onSkipInProcess`, `onSkipInWrite`.
-- [Spring Batch Reference — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retry và lỗi transient.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint và replay.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning và concurrency.
+- [Spring Batch Reference — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retries and transient errors.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints and replay.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning and concurrency.
 - [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking/partitioning.
-- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `BATCH_STEP_EXECUTION` và `ExecutionContext`.
-- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction và ranh giới commit.
+- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `BATCH_STEP_EXECUTION` and `ExecutionContext`.
+- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transactions and commit boundaries.
 
-> **Ghi nhớ:** Đối soát item bị skip không chỉ là `SUM(skipCount)`. Nó là phép chứng minh **mọi source key thuộc snapshot đều có outcome hợp lệ**, những skip được ghi nhận bằng identity bền vững và nguyên nhân cụ thể, không có item thiếu/trùng hoặc tác dụng ngoài transaction chưa xác nhận. Khi job scale qua nhiều partition và nhiều lần restart, hãy giữ manifest, audit, idempotency và publish gate làm **nguồn bằng chứng nghiệp vụ**, còn counters Spring Batch dùng cho chẩn đoán kỹ thuật.
+> **Key Takeaway:** Reconciling skipped items is not just `SUM(skipCount)`. It is proving that **every source key in the snapshot has a valid outcome**, skips are recorded with durable identities and specific reasons, and there are zero missing/duplicate items or unconfirmed off-transaction effects. As jobs scale across partitions and restarts, rely on manifests, audits, idempotency, and publish gates as the **business source of truth**, while using Spring Batch counters for technical diagnostics.

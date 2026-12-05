@@ -1,31 +1,31 @@
-# Truy vấn count, exists và delete theo điều kiện
+# Conditional Count, Exists, and Delete Queries
 
-Trong **SPRING_DATA_COUCHBASE**, repository thường được dùng để lấy document, nhưng nhiều nghiệp vụ chỉ cần biết **có document thỏa điều kiện hay không**, **có bao nhiêu document**, hoặc cần **xóa một tập document theo điều kiện rõ ràng**. Đây là ba thao tác liên quan nhưng khác nhau về mục tiêu, kết quả trả về, chi phí và rủi ro. Việc dùng `findBy...` rồi tải toàn bộ entity để đếm, hoặc xóa hàng loạt chỉ dựa trên một tên phương thức dài, có thể khiến tầng truy cập dữ liệu vừa chậm vừa khó kiểm soát.
+In **SPRING_DATA_COUCHBASE**, repositories are commonly used to retrieve documents, yet many business flows only need to know **whether any document matches a condition**, **how many documents match**, or need to **delete a set of documents under explicit conditions**. These are three related operations that differ in purpose, return type, cost, and risk. Using `findBy...` to load full entities just to count them, or deleting in bulk based solely on a long method name, can make the data access layer both slow and hard to control.
 
-Bài thuộc chương **Truy vấn dẫn xuất** và tập trung vào các nhóm phương thức **`countBy...`**, **`existsBy...`** và **`deleteBy...`/`removeBy...`** trong ngữ pháp Spring Data. Với Spring Data Couchbase, cần đặc biệt phân biệt **cú pháp suy diễn được từ tên phương thức** với **khả năng thực thi mà phiên bản Couchbase repository thực sự hỗ trợ**: không thể mặc định mọi dạng xóa dẫn xuất đều hoạt động giống Spring Data JPA. Khi xóa nhiều document, việc xác định namespace, điều kiện SQL++, chính sách kiểm soát đồng thời và phương thức ghi thực tế quan trọng hơn sự ngắn gọn của tên method.
+This lesson belongs to the **Derived Queries** chapter and focuses on the **`countBy...`**, **`existsBy...`**, and **`deleteBy...`/`removeBy...`** method groups in Spring Data grammar. With Spring Data Couchbase, it is especially important to distinguish **syntax inferred from a method name** from **execution capabilities actually supported by your Couchbase repository version**: never assume every derived delete form works identically to Spring Data JPA. When deleting multiple documents, verifying the namespace, SQL++ predicates, concurrency control policy, and actual write mechanism matters far more than method-name brevity.
 
-Nội dung kết nối document mapping, repository và `CouchbaseTemplate` với SQL++ trên bucket/scope/collection; đồng thời xem xét index, TTL, CAS, giao dịch, consistency và API reactive để xây dựng tầng truy cập an toàn, hiệu quả và dễ vận hành.
+The lesson connects document mapping, repositories, and `CouchbaseTemplate` with SQL++ over a bucket/scope/collection, while examining indexes, TTL, CAS, transactions, consistency, and reactive APIs to build a safe, efficient, and maintainable data access layer.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết các phương thức `countBy...` và `existsBy...` để hỏi về số lượng hoặc sự tồn tại theo điều kiện.
-2. Giải thích khác biệt giữa kết quả `long`, `boolean`, `Optional<T>` và `List<T>`.
-3. Hiểu ngữ nghĩa dự kiến của `deleteBy...`, biết cách **kiểm tra hỗ trợ theo phiên bản Spring Data Couchbase** trước khi dùng.
-4. Phân biệt **xóa theo ID bằng key-value** với **xóa theo bộ lọc nội dung bằng SQL++** hoặc quy trình tìm rồi xóa.
-5. Thiết kế điều kiện xóa có tenant, trạng thái, ngưỡng thời gian và cờ bảo vệ; tránh xóa nhầm.
-6. Không đồng nhất số đếm **trước khi xóa** với số document **thực sự xóa thành công**.
-7. Hiểu rủi ro của chuỗi `exists → insert` hoặc `count → delete` dưới cạnh tranh và độ trễ index.
-8. Chọn index và kiểm tra `EXPLAIN` cho truy vấn `COUNT`/`EXISTS`/`DELETE`.
-9. Biết khi nào nên dùng `@Query`, `CouchbaseTemplate`, SDK Query API, key-value API hoặc transaction.
-10. Thiết kế bài kiểm thử cho điều kiện xóa, `NULL`/`MISSING`, TTL, reactive và sự kiện lỗi một phần.
+1. Write `countBy...` and `existsBy...` methods to query counts or existence by condition.
+2. Explain the differences between `long`, `boolean`, `Optional<T>`, and `List<T>` results.
+3. Understand the intended semantics of `deleteBy...` and know how to **verify support in your Spring Data Couchbase version** before using it.
+4. Distinguish **ID-based deletion via key-value** from **content-filter deletion via SQL++** or query-then-delete workflows.
+5. Design delete predicates with tenant, status, time cutoff, and safeguard flags to prevent accidental deletions.
+6. Avoid equating a **pre-delete count** with the number of documents **actually deleted**.
+7. Understand the risks of `exists → insert` or `count → delete` sequences under concurrency and index lag.
+8. Choose indexes and inspect `EXPLAIN` for `COUNT`/`EXISTS`/`DELETE` queries.
+9. Know when to use `@Query`, `CouchbaseTemplate`, the SDK Query API, the key-value API, or transactions.
+10. Design tests covering delete conditions, `NULL`/`MISSING`, TTL, reactive flows, and partial failure scenarios.
 
-## 2. Bối cảnh ví dụ: dọn tài khoản lưu trữ
+## 2. Example Context: Cleaning Up Archived Accounts
 
-Giả sử ứng dụng có bucket `app`, scope `crm`, collection `customers`. Hệ thống đa tenant lưu khách hàng, trong đó một số document đã chuyển sang trạng thái `ARCHIVED` và có thể xóa sau một thời gian lưu trữ.
+Suppose an application uses bucket `app`, scope `crm`, and collection `customers`. A multi-tenant system stores customers, some of whom have moved to status `ARCHIVED` and may be deleted after a retention period.
 
-Một document mẫu:
+A sample document:
 
 ```json
 {
@@ -38,9 +38,9 @@ Một document mẫu:
 }
 ```
 
-Document có ID riêng trong Couchbase, ví dụ `customer::tenant-a::C001`. Trong ví dụ, `retention_hold = true` có nghĩa document **không được xóa** dù đã vượt thời gian lưu trữ; nếu field này `NULL` hoặc `MISSING`, chính sách an toàn là **không tự coi là false**.
+The document has its own Couchbase ID, such as `customer::tenant-a::C001`. In this example, `retention_hold = true` means the document **must not be deleted** even after passing the retention window; if this field is `NULL` or `MISSING`, the safe policy is **not to assume it means false**.
 
-Entity Java:
+Java entity:
 
 ```java
 package example.crm;
@@ -79,18 +79,18 @@ public class Customer {
     private String displayName;
 
     protected Customer() {
-        // Dành cho document mapping.
+        // For document mapping.
     }
 
-    // Constructor nghiệp vụ và getters/setters lược bỏ.
+    // Business constructors and getters/setters omitted.
 }
 ```
 
-Bài giả định kết nối Couchbase và bucket đã được cấu hình. Mapping `@Scope`/`@Collection` chỉ định namespace logic, còn `@Field` ánh xạ property Java sang khóa JSON. Cách lưu `Instant` phải được kiểm tra trong ứng dụng thực tế; ví dụ minh họa chuỗi ISO 8601 chuẩn UTC nhưng converter có thể lưu khác.
+This lesson assumes Couchbase connectivity and the bucket are already configured. `@Scope`/`@Collection` mapping designates the logical namespace, while `@Field` maps Java properties to JSON keys. Verify how `Instant` is actually persisted in your application; the example shows UTC ISO 8601 strings, though converters may store timestamps differently.
 
-## 3. Phương thức `countBy...`: đếm đúng đối tượng cần biết
+## 3. `countBy...` Methods: Counting Only What You Need
 
-Một repository có thể mô tả phép đếm với điều kiện ngay trong tên method:
+A repository can declare conditional counts directly in the method name:
 
 ```java
 package example.crm;
@@ -116,43 +116,43 @@ public interface CustomerRepository
 }
 ```
 
-Cách đọc `countByTenantIdAndStatus("tenant-a", "ARCHIVED")` là: trả **số document** có property Java `tenantId` bằng `tenant-a` **và** `status` bằng `ARCHIVED`.
+`countByTenantIdAndStatus("tenant-a", "ARCHIVED")` reads as: return the **number of documents** whose Java property `tenantId` equals `tenant-a` **and** `status` equals `ARCHIVED`.
 
-SQL++ biểu diễn mục tiêu đếm:
+SQL++ expressing the counting goal:
 
 ```sql
--- SQL++ minh họa, không phải query nguyên văn framework sinh ra.
+-- Illustrative SQL++, not the verbatim query generated by the framework.
 SELECT COUNT(1) AS total
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`tenant_id` = $tenantId
   AND c.`status` = $status;
 ```
 
-Trong thực tế, Spring Data Couchbase có thể thêm type discriminator, metadata hoặc dùng projection/query shape khác. Quan trọng là **điều kiện đếm** và **tập document nguồn** phải giống yêu cầu nghiệp vụ; đừng suy ra truy vấn thực tế chỉ từ hình thức tên method.
+In practice, Spring Data Couchbase may add a type discriminator, metadata, or a different projection/query shape. What matters is that the **count predicate** and **source document set** match business rules; never infer the actual query solely from the shape of the method name.
 
-### 3.1. `countBy...` không phải `findBy...().size()`
+### 3.1. `countBy...` Is Not `findBy...().size()`
 
-Cách không nên dùng với tập lớn:
+Pattern to avoid on large datasets:
 
 ```java
-// Không nên làm thế khi mục tiêu chỉ là đếm.
+// Do not do this when the goal is only to count.
 int total = repository.findByStatus("ARCHIVED").size();
 ```
 
-Nó có thể phải lấy và mapping toàn bộ entity trước khi tính kích thước danh sách ở Java. Trái lại, `countByStatus` biểu đạt nhu cầu **đếm ở phía dữ liệu**, không tải từng document về ứng dụng chỉ để gọi `size()`.
+This can fetch and map every matching entity before computing the list size in Java. By contrast, `countByStatus` expresses **server-side counting**, avoiding transferring documents to the application just to call `size()`.
 
-| Cách làm | Đầu ra | Hệ quả |
+| Approach | Output | Consequence |
 | --- | --- | --- |
-| `findByStatus(...).size()` | Số lượng bằng kích thước `List` | Có thể tải toàn bộ entity, tốn mạng/bộ nhớ. |
-| `countByStatus(...)` | Một số nguyên | Diễn đạt mục tiêu đếm và giảm dữ liệu trả về. |
-| `Page.getTotalElements()` | Tổng số cho giao diện phân trang | Có thể dựa vào truy vấn đếm bổ sung. |
-| `count()` kế thừa repository | Tổng document của phạm vi repository | Không có bộ lọc tùy biến như `countByStatus`. |
+| `findByStatus(...).size()` | Count equal to `List` size | May load all entities, wasting network/memory. |
+| `countByStatus(...)` | A single integer | Expresses counting intent and minimizes returned data. |
+| `Page.getTotalElements()` | Total count for pagination UI | May rely on an additional count query. |
+| Inherited `count()` | Total documents in repository scope | Lacks custom filters like `countByStatus`. |
 
-### 3.2. Đếm document, không phải đếm giá trị field
+### 3.2. Count Documents, Not Field Values
 
-Trong SQL++, `COUNT(1)` đếm các dòng của tập kết quả thỏa `WHERE`. `COUNT(field)` có thể khác do xử lý giá trị `NULL`/`MISSING`. Với bài toán “có bao nhiêu khách hàng”, cần đếm **document**, không vô tình đếm chỉ những document đã có email hoặc phone.
+In SQL++, `COUNT(1)` counts rows in the result set matching `WHERE`. `COUNT(field)` can behave differently due to `NULL`/`MISSING` handling. For "how many customers," count **documents** rather than accidentally counting only documents that happen to have an email or phone.
 
-Truy vấn đếm theo từng trạng thái cũng khác với một `countByStatus` đơn lẻ:
+Counting per status is also different from a single `countByStatus` call:
 
 ```sql
 SELECT c.`status` AS status, COUNT(1) AS total
@@ -160,15 +160,15 @@ FROM `app`.`crm`.`customers` AS c
 GROUP BY c.`status`;
 ```
 
-Đây là **aggregate theo nhóm**, không nên cố biểu diễn bằng `countBy...` rồi gọi nhiều lần cho mọi trạng thái khi có nhiều giá trị. Nếu cần `GROUP BY`, hãy chọn SQL++ tường minh qua query API thích hợp.
+This is a **grouped aggregation**; do not try to express it with `countBy...` and call it repeatedly for every status when there are many values. When `GROUP BY` is needed, use explicit SQL++ via an appropriate query API.
 
-### 3.3. Đếm khi dữ liệu vừa ghi
+### 3.3. Counting Right After Writes
 
-`countBy...` thường truy vấn qua SQL++/Query Service và index, vì vậy kết quả có thể chưa phản ánh tất cả thao tác key-value mới nhất dưới mức scan consistency mặc định. Nếu báo cáo đòi hỏi mức nhất quán cụ thể, cần cấu hình query options được phiên bản Spring Data Couchbase hỗ trợ; không mặc định `countBy...` luôn là số lượng tức thời tuyệt đối.
+`countBy...` typically queries through SQL++/Query Service and indexes, so results may not reflect the latest key-value writes under the default scan consistency level. If a report requires a specific consistency guarantee, configure query options supported by your Spring Data Couchbase version; do not assume `countBy...` is always an instantaneous exact count.
 
-## 4. Phương thức `existsBy...`: hỏi có hay không
+## 4. `existsBy...` Methods: Asking Yes or No
 
-Khi ứng dụng chỉ cần biết ít nhất một document thỏa điều kiện, `existsBy...` diễn đạt đúng mục đích hơn `findBy...`.
+When the application only needs to know whether at least one document matches a condition, `existsBy...` expresses that intent better than `findBy...`.
 
 ```java
 public interface CustomerRepository
@@ -186,7 +186,7 @@ public interface CustomerRepository
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 boolean emailAlreadyUsed = repository.existsByTenantIdAndEmail(
@@ -195,9 +195,9 @@ boolean emailAlreadyUsed = repository.existsByTenantIdAndEmail(
 );
 ```
 
-Ý nghĩa là kiểm tra **có ít nhất một** customer thuộc tenant này có email trùng, không phải trả danh sách email hoặc đếm mọi document cho giao diện.
+This checks whether **at least one** customer in this tenant already has that email, rather than returning a list of emails or counting all documents for the UI.
 
-SQL++ minh họa để kiểm tra sự tồn tại có thể tìm một bản ghi:
+Illustrative SQL++ for an existence check might look for a single record:
 
 ```sql
 SELECT META(c).id AS id
@@ -207,21 +207,21 @@ WHERE c.`tenant_id` = $tenantId
 LIMIT 1;
 ```
 
-**Không khẳng định Spring Data Couchbase sinh chính xác truy vấn `LIMIT 1` ở trên.** Tùy phiên bản, `existsBy...` có thể được triển khai bằng query count hoặc một dạng truy vấn khác. Đánh giá hiệu năng dựa trên SQL++ thực tế và `EXPLAIN`, không chỉ dựa vào tên method.
+**Do not claim Spring Data Couchbase generates the exact `LIMIT 1` query above.** Depending on the version, `existsBy...` may be implemented via a count query or another query shape. Evaluate performance using the actual SQL++ and `EXPLAIN`, not just the method name.
 
-### 4.1. `existsBy...` khác `Optional<T> findBy...`
+### 4.1. `existsBy...` Differs from `Optional<T> findBy...`
 
-| Mục đích | Phương thức | Kết quả |
+| Purpose | Method | Result |
 | --- | --- | --- |
-| Chỉ cần biết có email chưa | `existsByTenantIdAndEmail(...)` | `boolean` |
-| Muốn đọc thông tin khách hàng | `findByTenantIdAndEmail(...)` | `Optional<Customer>` nếu nghiệp vụ bảo đảm duy nhất |
-| Muốn biết có bao nhiêu bản ghi trùng | `countByTenantIdAndEmail(...)` | `long` |
+| Only need to know if email exists | `existsByTenantIdAndEmail(...)` | `boolean` |
+| Want to read customer details | `findByTenantIdAndEmail(...)` | `Optional<Customer>` if business rules ensure uniqueness |
+| Want to know how many duplicates exist | `countByTenantIdAndEmail(...)` | `long` |
 
-`existsBy...` không chứng minh có **đúng một** document; nó chỉ chứng minh có ít nhất một document phù hợp. Một secondary index trên email cũng **không tự đặt ràng buộc uniqueness** cho toàn collection.
+`existsBy...` does not prove **exactly one** document exists; it only proves at least one matching document exists. A secondary index on email likewise **does not enforce uniqueness** across the collection.
 
-### 4.2. Bẫy `exists → insert` dưới cạnh tranh
+### 4.2. The `exists → insert` Trap Under Concurrency
 
-Mã giả:
+Pseudocode:
 
 ```java
 if (!repository.existsByTenantIdAndEmail(tenantId, email)) {
@@ -229,41 +229,41 @@ if (!repository.existsByTenantIdAndEmail(tenantId, email)) {
 }
 ```
 
-không bảo đảm tính duy nhất:
+does not guarantee uniqueness:
 
 ```text
 Request A: exists(email) -> false
 Request B: exists(email) -> false
-Request A: save(customer-A) -> thành công
-Request B: save(customer-B) -> thành công
+Request A: save(customer-A) -> succeeds
+Request B: save(customer-B) -> succeeds
 ```
 
-Cả hai request đều có thể quan sát chưa tồn tại trước khi ghi, và query index còn có thể cập nhật trễ. Đây là **race condition**; `existsBy...` thích hợp để trả thông báo gợi ý cho UI, nhưng **không thể thay thế thao tác ghi có điều kiện**.
+Both requests can observe non-existence before writing, and the query index may also lag behind writes. This is a **race condition**; `existsBy...` is suitable for UI hints, but **cannot replace a conditional write operation**.
 
-Nếu cần uniqueness ở quy mô tenant + email, có thể cân nhắc thiết kế khóa document quyết định, document “reservation” riêng và thao tác **insert-if-absent** key-value, hoặc giao dịch và quy tắc đồng bộ phù hợp. Cần thiết kế chuẩn hóa email và xử lý xung đột khi ghi; không chỉ dựa vào query check.
+If uniqueness at tenant + email scope is required, consider deterministic document keys, a dedicated "reservation" document with a key-value **insert-if-absent** operation, or appropriate transactions and synchronization rules. Normalize emails and handle write conflicts; do not rely solely on a query check.
 
-## 5. Xóa theo document ID khác xóa theo bộ lọc
+## 5. Deleting by Document ID vs. Deleting by Filter
 
-Trước khi bàn về `deleteBy...`, cần tách hai thao tác:
+Before discussing `deleteBy...`, separate these operations:
 
-| Tác vụ | Đường truy cập | Đặc điểm |
+| Task | Access path | Characteristics |
 | --- | --- | --- |
-| `deleteById(id)` kế thừa repository | Chủ yếu key-value theo document ID | Nhắm đến một document đã biết khóa. |
-| Xóa document theo `status = ARCHIVED` | Tìm bằng điều kiện trên trường JSON rồi xóa | Có thể ảnh hưởng nhiều document, liên quan Query Service/index hoặc nhiều thao tác key-value. |
-| Xóa từng document với CAS | Key-value theo ID và CAS tương ứng | Giúp phát hiện thay đổi đồng thời trên từng document. |
-| SQL++ `DELETE FROM ... WHERE ...` | DML theo điều kiện ở Query Service | Cần index, kiểm soát namespace, predicate và kết quả mutation. |
+| Inherited `deleteById(id)` | Primarily key-value by document ID | Targets a single document with a known key. |
+| Delete documents where `status = ARCHIVED` | Match by JSON field condition then delete | May affect many documents; involves Query Service/indexes or multiple key-value operations. |
+| Delete individual document with CAS | Key-value by ID and matching CAS | Detects concurrent modifications per document. |
+| SQL++ `DELETE FROM ... WHERE ...` | Conditional DML on Query Service | Requires indexes, namespace control, predicates, and mutation result checks. |
 
-Biết ID và đã có quyết định xóa một document cụ thể thì `deleteById` có thể là phương án trực tiếp. Nếu ứng dụng đa tenant, **không được chỉ dựa vào ID do client gửi** mà bỏ qua kiểm tra quyền sở hữu document hoặc chính sách phân quyền.
+When the ID is known and the decision to delete a specific document is made, `deleteById` can be direct. In multi-tenant applications, **never rely solely on a client-supplied ID** while skipping ownership checks or authorization policies.
 
-Xóa theo điều kiện là thao tác có nguy cơ cao hơn truy vấn count/exists: một predicate thiếu tenant, sai dấu so sánh hoặc sai collection có thể xóa nhiều dữ liệu hơn dự kiến.
+Conditional deletion carries higher risk than count/exists queries: a predicate missing the tenant check, with an inverted comparison sign, or targeting the wrong collection can delete far more data than intended.
 
-## 6. `deleteBy...` và `removeBy...`: tên method có nói đủ không?
+## 6. `deleteBy...` and `removeBy...`: Does the Method Name Say Enough?
 
-Trong ngữ pháp Spring Data nói chung, `deleteBy...` và `removeBy...` biểu đạt ý định **xóa những entity thỏa điều kiện**. Có thể thấy chữ ký minh họa:
+In general Spring Data grammar, `deleteBy...` and `removeBy...` express the intent to **delete entities matching conditions**. You might see an illustrative signature like:
 
 ```java
-// CHỈ LÀ VÍ DỤ Ý ĐỊNH.
-// Phải xác minh hỗ trợ và ngữ nghĩa của phiên bản Spring Data Couchbase.
+// INTENT EXAMPLE ONLY.
+// Verify support and semantics in your Spring Data Couchbase version.
 long deleteByTenantIdAndStatusAndArchivedAtBefore(
     String tenantId,
     String status,
@@ -271,36 +271,36 @@ long deleteByTenantIdAndStatusAndArchivedAtBefore(
 );
 ```
 
-Nó được đọc là: xóa các customer có `tenantId`, `status` và `archivedAt < cutoff`. Tuy nhiên, **không nên đưa nguyên chữ ký này vào production mà chưa xác nhận Spring Data Couchbase hỗ trợ derived delete**; không phải mọi hình thức query derivation của Spring Data Commons đều có cùng implementation ở mọi data store.
+This reads as: delete customers matching `tenantId`, `status`, and `archivedAt < cutoff`. However, **do not put this signature into production without confirming Spring Data Couchbase supports derived deletes**; not every query-derivation form in Spring Data Commons has the same implementation across all data stores.
 
-Cần làm rõ bốn câu hỏi trên đúng phiên bản thư viện:
+Clarify four questions on your exact library version:
 
-1. Parser có nhận diện `deleteBy...`/`removeBy...` là một truy vấn xóa hay không?
-2. Thư viện thực thi **một SQL++ DELETE** hay **truy vấn tìm rồi xóa từng document**?
-3. Kiểu trả về nào được phép: `void`, `long` số lượng, hoặc dạng khác? Có thật sự là **số document đã xóa** không?
-4. Có áp dụng mapping, type discriminator, version/CAS, callback, auditing, transaction và query consistency giống đường xóa từng entity không?
+1. Does the parser recognize `deleteBy...`/`removeBy...` as a delete query?
+2. Does the library execute **a single SQL++ DELETE** or **query then delete each document individually**?
+3. Which return types are permitted: `void`, `long` count, or another type? Is it genuinely the **count of deleted documents**?
+4. Does it apply mapping, type discriminators, version/CAS, callbacks, auditing, transactions, and query consistency the same way single-entity deletion does?
 
-Không được suy luận từ một tên method rằng SQL++ `DELETE`, callback hoặc optimistic locking sẽ diễn ra theo cách mong đợi. Nếu câu trả lời chưa rõ, hãy dùng API xóa tường minh đã được xác nhận, viết integration test và kiểm tra cả document trước/sau khi xóa.
+Never infer from a method name that SQL++ `DELETE`, callbacks, or optimistic locking will behave as hoped. If the answers are unclear, use a confirmed explicit delete API, write integration tests, and inspect documents before and after deletion.
 
-### 6.1. Không đặt tên `deleteBy...` như lệnh xóa tự động an toàn
+### 6.1. Do Not Name `deleteBy...` Like a Safe Auto-Delete Command
 
-Phương thức:
+A method:
 
 ```java
 deleteByStatus("ARCHIVED");
 ```
 
-thiếu tenant và ngưỡng thời gian; trên collection dùng chung cho nhiều tenant, có thể nhắm đến tất cả document ARCHIVED. Một API an toàn hơn phải mang các điều kiện bảo vệ, nhưng **thêm điều kiện vào tên method vẫn chưa đủ** nếu thiếu kiểm soát quyền, kiểm tra dữ liệu hoặc chấp thuận nghiệp vụ.
+omits tenant and age thresholds; in a shared multi-tenant collection, it could target every ARCHIVED document. A safer API must carry protective conditions, yet **adding predicates to the method name is still not enough** without access control, data checks, or business approval.
 
-Với ví dụ này, không xóa khách hàng đang có `retention_hold = true`, cũng không tự xóa những document thiếu flag. Truy vấn xóa cần đưa chính sách vào predicate hoặc dùng quy trình thao tác an toàn tương đương.
+In this scenario, do not delete customers with `retention_hold = true`, nor automatically delete documents missing the flag. Delete queries must encode the policy in their predicates or use an equivalently safe operational workflow.
 
-## 7. SQL++ `DELETE` theo điều kiện: minh bạch và có kiểm soát
+## 7. Conditional SQL++ `DELETE`: Transparent and Controlled
 
-Khi cần dọn dữ liệu lưu trữ theo chính sách rõ ràng, có thể mô tả truy vấn SQL++ như sau:
+When cleaning up archived data under an explicit policy, the SQL++ statement can be written as:
 
 ```sql
--- MINH HỌA. Không chạy trên dữ liệu thật khi chưa có phê duyệt
--- và chưa xác minh namespace, predicates, quyền ghi, backup.
+-- ILLUSTRATIVE. Do not run on live data without approval
+-- and verification of namespace, predicates, write permissions, and backups.
 DELETE FROM `app`.`crm`.`customers` AS c
 WHERE c.`tenant_id` = $tenantId
   AND c.`status` = "ARCHIVED"
@@ -308,20 +308,20 @@ WHERE c.`tenant_id` = $tenantId
   AND c.`retention_hold` = false;
 ```
 
-Điều kiện gồm:
+The conditions include:
 
-- **Tenant:** chỉ xóa document của tenant được xác thực từ context server, không lấy tùy ý từ client.
-- **Trạng thái:** chỉ cho phép trạng thái `ARCHIVED`.
-- **Thời gian:** document phải lưu trữ trước mốc cutoff. Với `<`, document đúng bằng cutoff **không bị chọn**.
-- **Cờ bảo vệ:** chỉ xóa khi field `retention_hold` hiện hữu và đúng Boolean `false`. Nếu `NULL` hoặc `MISSING`, điều kiện không được coi là true.
+- **Tenant:** delete only documents belonging to a server-verified tenant context, never arbitrary client input.
+- **Status:** permit only status `ARCHIVED`.
+- **Timestamp:** documents must have been archived before the cutoff. With `<`, a document equal to the cutoff is **not selected**.
+- **Safeguard flag:** delete only when `retention_hold` is present and explicitly Boolean `false`. If `NULL` or `MISSING`, the condition does not evaluate to true.
 
-Nếu Spring Data Couchbase không hỗ trợ derived delete hoặc không kiểm soát đầy đủ ngữ nghĩa, có thể thực thi DML tường minh qua Query API của Couchbase SDK, `@Query` (khi phiên bản hỗ trợ câu lệnh DML và xử lý mutation đúng), hoặc API `CouchbaseTemplate` thích hợp. Tên API cụ thể và cách lấy mutation metrics cần đối chiếu tài liệu phiên bản đang dùng.
+If Spring Data Couchbase does not support derived deletes or lacks full semantic control, you can execute explicit DML via the Couchbase SDK Query API, `@Query` (when your version supports DML statements and handles mutations properly), or an appropriate `CouchbaseTemplate` API. Check your version's documentation for exact API names and how to read mutation metrics.
 
-**Không giả định** một câu `DELETE` có cùng callback, mapping, CAS hoặc transaction với việc gọi `repository.delete(entity)` từng document. Đây là hai đường thao tác có thể có đặc tính khác nhau.
+**Do not assume** a `DELETE` statement runs the same callbacks, mapping, CAS, or transactions as calling `repository.delete(entity)` per document. These are two operational paths with potentially different semantics.
 
-### 7.1. Đếm trước khi xóa bằng đúng predicate
+### 7.1. Count Before Deleting Using the Exact Same Predicate
 
-Trước thao tác có tác động lớn, chạy một `SELECT COUNT` dùng **cùng điều kiện**:
+Before a high-impact operation, run a `SELECT COUNT` using **the exact same conditions**:
 
 ```sql
 SELECT COUNT(1) AS candidates
@@ -332,7 +332,7 @@ WHERE c.`tenant_id` = $tenantId
   AND c.`retention_hold` = false;
 ```
 
-Sau đó có thể kiểm tra mẫu document, ví dụ chỉ lấy ID và các trường quyết định xóa:
+You can then inspect a sample of documents, selecting only IDs and the fields governing deletion:
 
 ```sql
 SELECT META(c).id AS documentId,
@@ -348,59 +348,59 @@ ORDER BY c.`archived_at` ASC
 LIMIT 20;
 ```
 
-Việc đọc mẫu và đếm là bước **kiểm tra trước**, không tạo bảo đảm rằng số document xóa sẽ chính xác bằng số đếm. Trong thời gian giữa hai truy vấn, document có thể bị cập nhật hoặc hết hạn.
+Sampling and counting are a **pre-flight check**; they do not guarantee the deleted count will match the counted number exactly. Between the two queries, documents may be updated or expire.
 
-### 7.2. Muốn biết đã xóa bao nhiêu?
+### 7.2. Want to Know How Many Were Deleted?
 
-Phân biệt:
+Distinguish:
 
-- **Candidates:** số document khớp tại thời điểm truy vấn đếm.
-- **Requested:** số ID hoặc tập điều kiện ứng dụng định xử lý.
-- **Mutated/removed:** số document backend báo đã xóa thành công qua kết quả DML/SDK, nếu API cung cấp.
-- **Visible afterward:** số document còn thấy qua query sau xóa, phụ thuộc consistency và việc dữ liệu tiếp tục thay đổi.
+- **Candidates:** number of documents matching at the time of the count query.
+- **Requested:** number of IDs or filter scope the application intended to process.
+- **Mutated/removed:** number of documents reported deleted by the backend via DML/SDK results, if the API provides it.
+- **Visible afterward:** number of documents still visible to a post-delete query, depending on consistency and ongoing writes.
 
-Không lấy `countBefore - countAfter` làm chỉ số duy nhất của số document đã xóa: document mới có thể xuất hiện, document khác có thể bị TTL xóa, và query index có thể đang cập nhật. Với DML, xem mutation metrics/`RETURNING` theo phiên bản; với key-value remove, ghi nhận kết quả từng thao tác.
+Do not use `countBefore - countAfter` as the sole indicator of deleted documents: new documents may arrive, others may expire via TTL, and query indexes may still be updating. For DML, inspect mutation metrics/`RETURNING` per your version; for key-value removes, record the outcome of each operation.
 
-### 7.3. Xóa theo lô thay vì quét toàn collection một lần
+### 7.3. Delete in Batches Rather Than Sweeping the Whole Collection at Once
 
-Khi số candidate lớn, nên cân nhắc:
+When candidate volume is large, consider:
 
-1. Chọn một lô ID theo điều kiện và thứ tự xác định.
-2. Giới hạn kích thước lô phù hợp năng lực hệ thống.
-3. Kiểm tra lại điều kiện bảo vệ trước khi xóa nếu dữ liệu có thể thay đổi.
-4. Xóa với chính sách cạnh tranh, retry và giám sát rõ ràng.
-5. Ghi checkpoint để có thể tiếp tục mà không phải bắt đầu lại.
+1. Selecting a batch of IDs under deterministic conditions and ordering.
+2. Bounding batch size to match system capacity.
+3. Re-checking safeguard conditions before deleting if data may change.
+4. Deleting with clear concurrency, retry, and monitoring policies.
+5. Recording checkpoints so execution can resume without starting over.
 
-Nếu dùng SQL++ `DELETE ... LIMIT`, phải kiểm tra hỗ trợ trên phiên bản Couchbase và tránh giả định thứ tự chọn lô khi không có cơ chế xác định tương ứng. Một cách khác là phân trang theo khóa ID hoặc cutoff rồi xóa các document qua KV API với CAS, có kiểm tra từng bản ghi. Phương án tối ưu phụ thuộc yêu cầu độ chính xác, tải và mức nhất quán.
+If using SQL++ `DELETE ... LIMIT`, verify support on your Couchbase version and avoid assuming deterministic batch selection without an ordering mechanism. Another approach is paginating by ID or cutoff and deleting documents via the KV API with CAS, verifying each record. The optimal strategy depends on accuracy requirements, load, and consistency needs.
 
-## 8. CAS, cập nhật đồng thời và lỗi `count → delete`
+## 8. CAS, Concurrent Updates, and the `count → delete` Flaw
 
-Xét tình huống quản trị viên đặt cờ `retention_hold = true` trong lúc tác vụ dọn dữ liệu chạy:
+Consider a scenario where an administrator sets `retention_hold = true` while a cleanup job is running:
 
 ```text
-T0: Job đếm thấy 100 document đủ điều kiện.
-T1: Admin chuyển một document sang retention_hold=true.
-T2: Job xóa theo danh sách ID đã lấy trước đó.
+T0: Job counts 100 eligible documents.
+T1: Admin updates one document to retention_hold=true.
+T2: Job deletes using the previously fetched ID list.
 ```
 
-Nếu job chỉ lấy ID rồi xóa mà không kiểm tra trạng thái/cờ mới, nó có thể xóa document vừa được bảo vệ.
+If the job simply fetches IDs and deletes without re-checking current status/flags, it can delete a document that was just placed on hold.
 
-Có hai hướng cần phân biệt:
+Distinguish two approaches:
 
-- **Xóa theo predicate được đánh giá lúc thực thi:** DML SQL++ có thể xem điều kiện hiện tại theo semantics của Query Service/transaction tương ứng; cần hiểu guarantees thực tế, đặc biệt với ghi đồng thời và index consistency.
-- **Đọc rồi xóa theo ID:** nên cân nhắc CAS hoặc cơ chế atomic conditional operation để phát hiện document thay đổi kể từ lúc đọc.
+- **Delete by predicate evaluated at execution time:** SQL++ DML evaluates current conditions per Query Service/transaction semantics; understand actual guarantees, especially under concurrent writes and index consistency.
+- **Read then delete by ID:** use CAS or an atomic conditional operation to detect documents modified since they were read.
 
-CAS là cơ chế kiểm tra version của **một document**. Nó không tự biến xóa hàng nghìn document thành thao tác nguyên tử. Nếu cần nhất quán nhiều document hoặc bảo đảm chính sách nghiêm ngặt, phải thiết kế transaction/quy trình phối hợp phù hợp với phạm vi hỗ trợ của Couchbase.
+CAS is a version check for **a single document**. It does not turn deleting thousands of documents into an atomic operation. If multi-document atomicity or strict policy guarantees are required, design transactions/coordination workflows within Couchbase's supported scope.
 
-### 8.1. Không dùng `existsBy...` làm khóa
+### 8.1. Do Not Use `existsBy...` as a Lock
 
-Ví dụ `existsById(id)` trả true ngay trước khi xóa không bảo đảm `deleteById(id)` chắc chắn thành công: document có thể được xóa hoặc sửa trong khoảng thời gian giữa hai lời gọi. Trạng thái “đã tồn tại” chỉ là một quan sát tại thời điểm đọc.
+For instance, `existsById(id)` returning true right before deletion does not guarantee `deleteById(id)` will succeed: the document can be deleted or modified between the two calls. "Existed" is merely an observation at read time.
 
-Khi xử lý xóa idempotent, cần xác định cách ứng xử với document đã không còn tồn tại, xung đột CAS hoặc lỗi tạm thời. Không biến lỗi hệ thống thành “đã xóa” khi không có bằng chứng thao tác hoàn tất.
+When implementing idempotent deletion, define how to handle already-missing documents, CAS conflicts, and transient errors. Never turn a system error into "deleted" without evidence the operation completed.
 
-## 9. `NULL`, `MISSING` và kiểm tra kiểu trong điều kiện xóa
+## 9. `NULL`, `MISSING`, and Type Checks in Delete Predicates
 
-Couchbase cho phép document có cấu trúc không đồng nhất:
+Couchbase allows heterogeneous document structures:
 
 ```json
 {"retention_hold": false}
@@ -418,50 +418,50 @@ Couchbase cho phép document có cấu trúc không đồng nhất:
 {}
 ```
 
-Nếu chính sách là “chỉ xóa khi cờ bảo vệ được lưu rõ `false`”, điều kiện `c.retention_hold = false` có ưu điểm **không mặc định coi null/missing là false**.
+If the policy is "delete only when the safeguard flag is explicitly stored as `false`," the predicate `c.retention_hold = false` has the advantage of **not treating null or missing as false**.
 
-Tuy nhiên, nếu legacy data có `retention_hold = "false"` (chuỗi), nó cũng không nên được coi như Boolean false khi quyết định xóa. Hãy chuẩn hóa dữ liệu hoặc xác định quy tắc migration trước khi vận hành.
+However, if legacy data has `"retention_hold": "false"` (a string), it should also not be treated as Boolean false when deciding to delete. Normalize data or define migration rules before running cleanup jobs.
 
-Mốc thời gian `archived_at` cũng có thể `NULL`, `MISSING` hoặc sai kiểu. Điều kiện so sánh ngày trên trường sai kiểu có thể không phản ánh tuổi lưu trữ. Đặc biệt, một số document được ghi bằng converter khác có thể lưu timestamp thành số thay vì chuỗi; không được trộn kiểu rồi dựa vào `< cutoff` để xóa an toàn.
+`archived_at` can also be `NULL`, `MISSING`, or mistyped. Date comparisons on a mistyped field may not reflect retention age. In particular, documents written by another converter might store timestamps as numbers instead of strings; never mix types and rely on `< cutoff` for safe deletion.
 
-**Không dùng điều kiện quá rộng** như `status != "ACTIVE"` để suy ra “được phép xóa”: nó có thể chọn nhiều trạng thái không mong muốn và có ngữ nghĩa đặc biệt với null/missing. Luôn dùng **danh sách trạng thái cho phép được xóa** và điều kiện bảo vệ rõ ràng.
+**Avoid overly broad conditions** such as `status != "ACTIVE"` to infer "eligible for deletion": it can match unintended statuses and has special semantics with null/missing. Always use an **allowlist of deletable statuses** and explicit safeguard conditions.
 
-## 10. Bộ dữ liệu kiểm thử count, exists và delete
+## 10. Test Dataset for Count, Exists, and Delete
 
-Giả sử cutoff là **2026-09-01T00:00:00Z** và chính sách cho phép dọn document `ARCHIVED` cũ của tenant-a với `retention_hold = false`.
+Suppose the cutoff is **2026-09-01T00:00:00Z** and policy permits purging old `ARCHIVED` documents for tenant-a with `retention_hold = false`.
 
-| ID | Tenant | Status | `archived_at` | Hold | Hợp lệ để xóa? |
+| ID | Tenant | Status | `archived_at` | Hold | Eligible for deletion? |
 | --- | --- | --- | --- | --- | :---: |
 | `c01` | tenant-a | ARCHIVED | 2026-08-15 | false | ✓ |
-| `c02` | tenant-a | ARCHIVED | 2026-10-01 | false | ✗ — chưa đủ hạn |
-| `c03` | tenant-a | ARCHIVED | 2026-08-01 | true | ✗ — đang giữ |
-| `c04` | tenant-a | ACTIVE | 2026-07-01 | false | ✗ — sai trạng thái |
-| `c05` | tenant-b | ARCHIVED | 2026-08-01 | false | ✗ — tenant khác |
+| `c02` | tenant-a | ARCHIVED | 2026-10-01 | false | ✗ — not yet expired |
+| `c03` | tenant-a | ARCHIVED | 2026-08-01 | true | ✗ — on hold |
+| `c04` | tenant-a | ACTIVE | 2026-07-01 | false | ✗ — wrong status |
+| `c05` | tenant-b | ARCHIVED | 2026-08-01 | false | ✗ — different tenant |
 | `c06` | tenant-a | ARCHIVED | 2026-08-30 | false | ✓ |
-| `c07` | tenant-a | ARCHIVED | 2026-08-05 | MISSING | ✗ — chưa xác thực hold |
-| `c08` | tenant-a | ARCHIVED | NULL | false | ✗ — không rõ mốc lưu trữ |
+| `c07` | tenant-a | ARCHIVED | 2026-08-05 | MISSING | ✗ — hold unverified |
+| `c08` | tenant-a | ARCHIVED | NULL | false | ✗ — archive timestamp unknown |
 
-Từ bộ dữ liệu này:
+From this dataset:
 
-| Truy vấn logic | Kết quả kỳ vọng |
+| Logical query | Expected result |
 | --- | --- |
 | `countByTenantIdAndStatus("tenant-a", "ARCHIVED")` | `6`: `c01`, `c02`, `c03`, `c06`, `c07`, `c08` |
-| `existsByTenantIdAndStatus("tenant-b", "ARCHIVED")` | `true` do có `c05` |
+| `existsByTenantIdAndStatus("tenant-b", "ARCHIVED")` | `true` due to `c05` |
 | `existsByTenantIdAndStatus("tenant-b", "ACTIVE")` | `false` |
-| Đếm với tenant-a, status ARCHIVED, archived_at trước cutoff, hold=false | `2`: `c01`, `c06` |
-| Xóa với **đúng cùng bộ lọc** và không có ghi cạnh tranh | Chỉ `c01` và `c06` bị xóa |
+| Count with tenant-a, status ARCHIVED, archived_at before cutoff, hold=false | `2`: `c01`, `c06` |
+| Delete with **the exact same filter** and no concurrent writes | Only `c01` and `c06` are deleted |
 
-Lưu ý `countByTenantIdAndStatusAndArchivedAtBefore` **chưa đủ** để quyết định xóa: nó còn có thể tính cả `c03` có hold=true và `c07` có hold missing. Nếu dùng derived query, phải biểu diễn **tất cả điều kiện an toàn** và kiểm tra keyword hỗ trợ; nếu không, dùng truy vấn tường minh.
+Note that `countByTenantIdAndStatusAndArchivedAtBefore` is **not sufficient** for deciding deletion: it would also count `c03` (hold=true) and `c07` (hold missing). If using a derived query, it must express **all safety predicates** and verify keyword support; otherwise, use an explicit query.
 
-### 10.1. Giá trị biên
+### 10.1. Boundary Values
 
-Nếu một document ARCHIVED có `archived_at` **đúng bằng cutoff**, điều kiện `< cutoff` sẽ **không** chọn document. Nếu yêu cầu nghiệp vụ là “trước hoặc bằng”, dùng `<=` và kiểm tra lại. Một lỗi ranh giới một ngày hoặc một mili giây trong job xóa có tác động nghiêm trọng hơn một lỗi lọc khi hiển thị danh sách.
+If an ARCHIVED document has `archived_at` **equal to the cutoff**, `< cutoff` will **not** select it. If business rules require "on or before," use `<=` and re-verify. An off-by-one-day or one-millisecond boundary bug in a delete job has far graver consequences than a display filter bug.
 
-## 11. Index cho count, exists và delete theo điều kiện
+## 11. Indexes for Conditional Count, Exists, and Delete
 
-Truy vấn theo trường nội dung thường đi qua SQL++/Query Service, cần index phù hợp. Các thao tác `countBy`, `existsBy` và DML `DELETE` có thể có cách thực thi khác nhau, nhưng đều hưởng lợi từ việc **truy cập nhanh tới tập document thỏa predicate**.
+Queries on content fields normally run via SQL++/Query Service and require appropriate indexes. `countBy`, `existsBy`, and `DELETE` DML may execute differently, yet all benefit from **fast access to the documents matching the predicate**.
 
-Giả sử các query thực tế có type discriminator qua `_class`, một composite index minh họa:
+Assuming actual queries include a type discriminator via `_class`, an illustrative composite index:
 
 ```sql
 CREATE INDEX ix_customers_type_tenant_status_hold_date
@@ -474,15 +474,15 @@ ON `app`.`crm`.`customers`(
 );
 ```
 
-Ý định: các field equality như tenant, status, hold đứng trước field range `archived_at`. Nhưng index tối ưu phụ thuộc độ chọn lọc, phân bố dữ liệu, điều kiện do framework sinh ra và phiên bản Couchbase.
+Intent: equality fields such as tenant, status, and hold precede the range field `archived_at`. However, optimal indexing depends on selectivity, data distribution, framework-generated conditions, and Couchbase version.
 
-- Nếu ứng dụng không dùng `_class` như ví dụ, không áp dụng index có discriminator theo giả định này.
-- Nếu `archived_at` có nhiều giá trị `MISSING`, phải kiểm tra index có bao phủ tập document mong muốn và kế hoạch Query Service.
-- `existsByTenantIdAndEmail` có thể cần index riêng hướng đến `tenant_id + email` khi truy vấn thường xuyên.
-- Index càng nhiều, chi phí ghi và dung lượng càng lớn; tránh tạo index riêng cho mỗi chữ ký repository.
-- Với xóa số lượng lớn, cần tính tải dọn dữ liệu và ảnh hưởng đến index, không chỉ tối ưu truy vấn tìm candidate.
+- If your application does not use `_class` like the example, do not copy an index assuming that discriminator.
+- If `archived_at` has many `MISSING` values, check whether the index covers the expected documents and inspect the Query Service plan.
+- `existsByTenantIdAndEmail` may need its own index targeting `tenant_id + email` when called frequently.
+- More indexes mean higher write cost and storage usage; avoid creating a dedicated index for every repository method signature.
+- For large deletes, factor in purge load and index maintenance overhead, not just candidate-lookup speed.
 
-### 11.1. Dùng `EXPLAIN` cho truy vấn đếm và DML
+### 11.1. Using `EXPLAIN` for Count and DML Queries
 
 ```sql
 EXPLAIN
@@ -494,62 +494,62 @@ WHERE c.`tenant_id` = $tenantId
   AND c.`retention_hold` = false;
 ```
 
-Khi phân tích thật, sử dụng SQL++ tương đương query do framework thực thi, bao gồm discriminator và tên trường JSON đã mapping. Kiểm tra index scan, mức bao phủ, fetch, độ trễ và số document phù hợp.
+In real analysis, use SQL++ matching what the framework executes, including discriminator and mapped JSON field names. Check index scans, index coverage, fetches, latency, and matching document counts.
 
-Có thể xem `EXPLAIN` của DML nếu server/phiên bản hỗ trợ, nhưng đừng dùng lệnh `DELETE` trực tiếp để “kiểm tra kế hoạch” trên dữ liệu sống. Chỉ chạy hành động gây thay đổi dữ liệu trong quy trình được kiểm soát; `EXPLAIN` không thay thế bảo đảm quyền và predicate đúng.
+You can run `EXPLAIN` on DML if supported by your server/version, but never execute `DELETE` directly on live data just to "test the plan." Run mutating actions only inside controlled workflows; `EXPLAIN` does not replace permission and predicate verification.
 
-## 12. TTL và sự khác biệt giữa xóa chủ động với hết hạn tự động
+## 12. TTL and the Difference Between Active Deletion and Automatic Expiration
 
-Couchbase hỗ trợ TTL cho document. Nếu retention policy chỉ nhằm giữ dữ liệu trong một thời gian cố định, đôi khi có thể dùng **expiration** thay vì quét `status` và xóa thủ công. Nhưng hai cách không giống nhau:
+Couchbase supports document TTL. If a retention policy simply keeps data for a fixed duration, **expiration** can sometimes replace scanning `status` and deleting manually. However, the two approaches are not identical:
 
-| Xóa chủ động theo điều kiện | TTL của document |
+| Conditional active deletion | Document TTL |
 | --- | --- |
-| Chỉ chạy khi job/application quyết định xóa | Document hết hạn theo cấu hình expiration |
-| Có thể phụ thuộc trạng thái ARCHIVED, tenant, retention_hold | Cần thiết kế TTL để phản ánh chính sách; TTL không tự suy ra mọi điều kiện nghiệp vụ |
-| Có thể cần dry-run, audit và phê duyệt | Cần kiểm tra cách expiration ảnh hưởng mục tiêu lưu trữ |
-| Có thể trả mutation outcome từ job | Hết hạn không tự gửi về repository một kết quả `deleteBy...` tương ứng |
+| Runs only when a job/application decides to delete | Document expires per expiration configuration |
+| Can depend on ARCHIVED status, tenant, retention_hold | TTL must be designed to reflect policy; TTL cannot infer arbitrary business rules |
+| Supports dry-run, audit, and approvals | Must verify how expiration affects retention goals |
+| Job can return mutation outcomes | Expiration does not send a corresponding `deleteBy...` result back to the repository |
 
-Một document có `retention_hold = true` nhưng TTL vẫn được cấu hình ngắn có thể hết hạn trái chính sách nếu không thiết kế đường ghi/TTL hợp lý. TTL không mặc nhiên được “tạm dừng” bởi field giữ dữ liệu. Vì vậy cần quản trị TTL, trạng thái và lịch sử thay đổi chính sách cùng nhau.
+A document with `retention_hold = true` whose TTL is still set short can expire against policy if write paths and TTL are not designed carefully. TTL is not automatically "paused" by a hold field. Manage TTL, status, and policy changes together.
 
-Trong lúc job chạy, document khác có thể hết hạn làm kết quả `countBy...` thay đổi ngay cả khi job chưa xóa gì.
+While a job runs, other documents may expire, causing `countBy...` results to change even before the job deletes anything.
 
-## 13. Giao dịch, nhất quán và phạm vi bảo đảm
+## 13. Transactions, Consistency, and Scope of Guarantees
 
-### 13.1. Count và delete thường không tạo snapshot chung
+### 13.1. Count and Delete Do Not Normally Share a Snapshot
 
-Chuỗi:
+The sequence:
 
 ```text
 T0: count candidates = 100
-T1: một document được cập nhật retention_hold = true
-T2: DELETE theo predicate
-T3: count candidates = 0 hoặc một số khác
+T1: a document is updated to retention_hold = true
+T2: DELETE by predicate
+T3: count candidates = 0 or a different number
 ```
 
-không tự nằm trong một giao dịch nguyên tử. Ngay cả khi cả hai query dùng consistency cao hơn, vẫn có thể có tác vụ khác cập nhật document giữa chúng. Mức query scan consistency như dạng `REQUEST_PLUS` có thể giúp đợi index bắt kịp mutation theo semantics của phiên bản, nhưng **không biến nhiều request thành một transaction**.
+is not automatically wrapped in an atomic transaction. Even if both queries use stronger consistency, another process can still update documents between them. Scan consistency levels such as `REQUEST_PLUS` wait for indexes to catch up with mutations per version semantics, but **do not turn multiple requests into one transaction**.
 
-Nếu cần tính nguyên tử trên nhiều document, phải thiết kế giao dịch theo khả năng thực tế của Couchbase SDK và Spring Data phiên bản đang dùng, cùng giới hạn hiệu năng, thời gian và kích thước. Không cho rằng derived `deleteBy...` tự mở transaction vì có chữ “delete”.
+If multi-document atomicity is needed, design transactions within the actual capabilities of your Couchbase SDK and Spring Data version, respecting performance, duration, and size limits. Never assume a derived `deleteBy...` opens a transaction merely because its name starts with "delete."
 
-### 13.2. Dữ liệu vừa ghi và tác vụ kiểm tra tồn tại
+### 13.2. Recently Written Data and Existence Checks
 
 ```text
-save(customer)                     -> ghi key-value thành công
-findById(customer.id)              -> đọc theo ID
-existsByTenantIdAndEmail(...)      -> SQL++ qua index
-countByTenantIdAndStatus(...)      -> SQL++ qua index
+save(customer)                     -> key-value write succeeds
+findById(customer.id)              -> read by ID
+existsByTenantIdAndEmail(...)      -> SQL++ via index
+countByTenantIdAndStatus(...)      -> SQL++ via index
 ```
 
-Ngay sau `save`, exists/count theo field có thể chưa phản ánh ghi mới tại mức consistency thông thường. Nếu cần read-your-own-write, chọn query scan consistency phù hợp hoặc dùng đường KV theo ID; không thể chỉ tăng độ chờ tùy tiện mà không đánh giá tải và yêu cầu đúng đắn.
+Immediately after `save`, field-based exists/count queries may not yet reflect the new write at default consistency. If read-your-own-write is required, choose an appropriate query scan consistency or use the KV path by ID; do not increase wait levels indiscriminately without evaluating load and correctness needs.
 
-### 13.3. Namespace và phân quyền
+### 13.3. Namespace and Access Control
 
-Một truy vấn count, exists hoặc delete nhắm vào **bucket/scope/collection** theo mapping và cấu hình. Nếu dùng SQL++ tường minh, namespace có thể được chỉ ra trực tiếp. Phải đảm bảo collection đúng và user Couchbase chỉ được cấp quyền cần thiết.
+A count, exists, or delete query targets a **bucket/scope/collection** based on mapping and configuration. With explicit SQL++, the namespace may be specified directly. Ensure the target collection is right and Couchbase credentials carry only least-privilege permissions.
 
-Trong ứng dụng đa tenant, điều kiện `tenant_id` phải đến từ **context xác thực được server kiểm soát**, không chỉ từ tham số client. Đặc biệt với job dọn dữ liệu, cần giới hạn quyền vận hành, log audit và cơ chế tạm dừng.
+In multi-tenant applications, the `tenant_id` predicate must come from a **server-controlled authentication context**, not arbitrary client parameters. For cleanup jobs in particular, restrict operational privileges, log audit trails, and provide pause/kill switches.
 
-## 14. Reactive: `Mono<Boolean>`, `Mono<Long>` và xóa bất đồng bộ
+## 14. Reactive: `Mono<Boolean>`, `Mono<Long>`, and Asynchronous Deletion
 
-Repository reactive dùng Reactor để biểu diễn kết quả theo kiểu bất đồng bộ và không chặn:
+Reactive repositories use Reactor types to represent asynchronous, non-blocking results:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -558,8 +558,8 @@ import reactor.core.publisher.Mono;
 public interface ReactiveCustomerRepository
         extends ReactiveCouchbaseRepository<Customer, String> {
 
-    // Các chữ ký minh họa: xác minh dạng derived query
-    // và kiểu trả về theo phiên bản Spring Data Couchbase.
+    // Illustrative signatures: verify derived query forms
+    // and return types in your Spring Data Couchbase version.
     Mono<Long> countByTenantIdAndStatus(
         String tenantId,
         String status
@@ -572,95 +572,95 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-`Mono<Boolean>` và `Mono<Long>` thể hiện một kết quả logic sau khi publisher hoàn tất. `ReactiveCouchbaseRepository` còn có các operation xóa theo ID/entity do interface cung cấp, nhưng **không tự đồng nghĩa hỗ trợ mọi dạng derived delete theo điều kiện**.
+`Mono<Boolean>` and `Mono<Long>` represent a single logical result upon publisher completion. `ReactiveCouchbaseRepository` also provides ID/entity delete operations, though **that does not automatically mean every conditional derived delete form is supported**.
 
-Với API xóa reactive, chỉ được xác nhận thành công khi publisher phát tín hiệu hoàn tất hoặc có kết quả operation được kiểm tra. Không coi việc tạo một `Mono` hay đăng ký job là bằng chứng document đã bị xóa.
+With reactive delete APIs, treat deletion as confirmed only when the publisher emits completion or a verified operation result. Do not treat creating a `Mono` or scheduling a job as proof the document was deleted.
 
-**Một ví dụ sai về bảo đảm:** gọi `existsBy...` rồi `flatMap` sang `save` vẫn không loại bỏ race condition kiểm tra-rồi-ghi. Reactive là mô hình tiêu thụ và phối hợp thao tác, không tự tạo ràng buộc uniqueness hay transaction.
+**A false guarantee example:** calling `existsBy...` and `flatMap`ping into `save` still does not eliminate check-then-write race conditions. Reactive is an execution and composition model, not a uniqueness constraint or transaction.
 
-Tránh gọi `block()` trong luồng web reactive nếu không có kiến trúc cô lập blocking phù hợp.
+Avoid calling `block()` inside a reactive web flow unless you have an appropriate blocking-isolation design.
 
-## 15. Thiết kế quy trình xóa an toàn trong sản phẩm
+## 15. Designing a Safe Deletion Workflow in Production
 
-Trước một batch job xóa theo điều kiện, cần một quy trình có thể xem xét và truy vết:
+Before running a conditional batch delete job, establish a reviewable, traceable workflow:
 
-1. **Chốt phạm vi:** namespace, tenant, trạng thái được phép xóa, chính sách hold và cutoff; chỉ định người/phần hệ thống có thẩm quyền.
-2. **Kiểm tra input:** không cho cutoff tương lai ngoài chính sách, không cho tenant rỗng, không dùng status tùy ý.
-3. **Dry-run:** đếm candidate và lấy mẫu ID bằng cùng predicate, có kiểm tra dữ liệu ngoại lệ.
-4. **Phê duyệt hoặc cơ chế kiểm soát:** theo độ nhạy dữ liệu và yêu cầu nội bộ, đảm bảo có quyền phù hợp trước khi chạy.
-5. **Chọn kỹ thuật thực thi:** SQL++ DELETE, thao tác KV có CAS, hoặc workflow transaction theo yêu cầu; kiểm tra hỗ trợ SDK/phiên bản.
-6. **Giới hạn lô:** chia nhỏ khi dữ liệu lớn, theo dõi tải Query Service và index; cân nhắc rate-limit/backpressure.
-7. **Quan sát kết quả:** ghi số candidate, mutation metrics, số lỗi, document ID theo chính sách audit; không tự đồng nhất candidate với success.
-8. **Idempotency và retry:** xử lý document đã mất, CAS conflict, timeout, partial failure; retry đúng mục tiêu tránh xóa quá phạm vi.
-9. **Xác minh sau thao tác:** dùng query consistency phù hợp để kiểm tra candidate còn lại, đối chiếu với mutation metrics và log.
-10. **Khả năng khôi phục:** chuẩn bị chính sách sao lưu/retention hoặc soft delete phù hợp trước khi chọn hard delete.
+1. **Lock down scope:** namespace, tenant, deletable statuses, hold policy, and cutoff; designate authorized owners/components.
+2. **Validate inputs:** reject future cutoffs outside policy, reject empty tenants, and disallow arbitrary statuses.
+3. **Dry-run:** count candidates and sample IDs with the exact same predicate, checking for anomalous data.
+4. **Approval or safeguard gates:** enforce appropriate permissions before execution based on data sensitivity and internal controls.
+5. **Choose execution mechanism:** SQL++ DELETE, KV operations with CAS, or transactional workflows as required; verify SDK/version support.
+6. **Batch limits:** chunk large volumes, monitor Query Service and index load, and apply rate-limiting/backpressure.
+7. **Observe outcomes:** log candidate counts, mutation metrics, errors, and document IDs per audit policy; never equate candidates with success.
+8. **Idempotency and retry:** handle already-deleted documents, CAS conflicts, timeouts, and partial failures; retry narrowly to avoid over-deleting.
+9. **Post-operation verification:** check remaining candidates using appropriate query consistency, cross-checking mutation metrics and logs.
+10. **Recoverability:** establish backups/retention or soft-delete policies before choosing hard deletes.
 
-### 15.1. Soft delete thay vì hard delete khi cần khôi phục
+### 15.1. Soft Delete Instead of Hard Delete When Recovery Is Needed
 
-Một số nghiệp vụ nên cập nhật `status = DELETED` hoặc `deleted_at` thay vì xóa document ngay. Cách này cho phép phục hồi và lưu lịch sử trong một khoảng thời gian, nhưng cũng phải thiết kế:
+Some business workflows should set `status = DELETED` or `deleted_at` rather than deleting documents immediately. This enables recovery and retains history for a window, while requiring careful design:
 
-- Mọi query hiển thị có loại document đã xóa mềm không?
-- Index của luồng đang hoạt động có lọc `deleted_at` hợp lý không?
-- Khi nào document được hard delete/TTL theo chính sách?
-- Các thao tác ghi đồng thời có thể “hồi sinh” document đã soft delete không?
-- Có yêu cầu bảo mật phải xóa hoàn toàn dữ liệu sau thời hạn hay không?
+- Do all active display queries exclude soft-deleted documents?
+- Do active-path indexes filter `deleted_at` appropriately?
+- When are documents hard-deleted or expired via TTL per policy?
+- Could concurrent writes "resurrect" a soft-deleted document?
+- Are there security/privacy mandates requiring complete data erasure after a retention period?
 
-Soft delete và TTL cần được lựa chọn theo yêu cầu retention, audit và pháp lý thực tế; không chỉ theo sự thuận tiện của repository.
+Choose soft delete vs. TTL based on actual retention, audit, and legal requirements—not merely repository convenience.
 
-## 16. Khi nào nên ưu tiên `@Query` hoặc `CouchbaseTemplate`?
+## 16. When Should You Prefer `@Query` or `CouchbaseTemplate`?
 
-| Tình huống | Lựa chọn nên xem xét |
+| Scenario | Option to consider |
 | --- | --- |
-| Chỉ đếm theo một vài trường đơn giản | `countBy...` |
-| Chỉ kiểm tra ít nhất một document | `existsBy...` |
-| Xóa một document theo ID đã được xác thực | `deleteById`/KV API |
-| Xóa theo bộ lọc nhưng derived delete không hỗ trợ hoặc semantics không rõ | SQL++ DML tường minh qua API được hỗ trợ |
-| Bộ lọc xóa có tenant, giữ dữ liệu, cutoff và điều kiện tùy chọn | `CouchbaseTemplate`/query builder/SDK Query API thích hợp |
-| Cần count theo nhóm, projection phức tạp | SQL++ `GROUP BY` qua `@Query` hoặc query API |
-| Cần CAS hoặc retry theo document | Key-value API có khả năng kiểm tra xung đột |
-| Cần kiểm soát nhiều thay đổi nguyên tử | Transaction API phù hợp với phiên bản và giới hạn hệ thống |
+| Simple counting on a few fields | `countBy...` |
+| Checking if at least one document matches | `existsBy...` |
+| Deleting one document by verified ID | `deleteById`/KV API |
+| Conditional delete when derived delete is unsupported or ambiguous | Explicit SQL++ DML via a supported API |
+| Delete filter combining tenant, hold, cutoff, and optional predicates | `CouchbaseTemplate`/query builder/SDK Query API as appropriate |
+| Grouped counts or complex projections | SQL++ `GROUP BY` via `@Query` or query API |
+| Per-document CAS or retry needed | Key-value API with conflict detection |
+| Multiple atomic mutations required | Transaction API suited to your version and system limits |
 
-`@Query` cho phép diễn đạt truy vấn cố định rõ hơn, nhưng khả năng dùng câu lệnh DML qua annotation phải được kiểm tra đúng phiên bản Spring Data Couchbase. Không giả định `@Query("DELETE ...")` luôn hoạt động giống một repository method trả entity.
+`@Query` expresses fixed queries clearly, though support for DML statements inside the annotation must be verified on your exact Spring Data Couchbase version. Do not assume `@Query("DELETE ...")` always behaves like an entity-returning repository method.
 
-`CouchbaseTemplate` và SDK Query API giúp kiểm soát cấu trúc điều kiện và options chi tiết, song vẫn cần binding tham số, kiểm tra quyền và xử lý kết quả. Không dùng query text tự nối từ input người dùng cho các điều kiện quan trọng.
+`CouchbaseTemplate` and the SDK Query API provide fine-grained control over condition structure and options, while still requiring parameter binding, authorization checks, and result handling. Never construct critical conditions by concatenating user input strings into query text.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-Dùng bảng `c01`–`c08` ở mục 10 và cutoff `2026-09-01T00:00:00Z`.
+Use the `c01`–`c08` table in Section 10 and cutoff `2026-09-01T00:00:00Z`.
 
-**Bài A — Đếm:** Chỉ muốn biết tenant-a có bao nhiêu document ARCHIVED (không xét tuổi và hold). Phương thức `countByTenantIdAndStatus("tenant-a", "ARCHIVED")` dự kiến trả `6`. Giải thích vì sao con số này **không** được dùng trực tiếp như số candidate được phép xóa.
+**Exercise A — Counting:** You only want to know how many ARCHIVED documents tenant-a has (ignoring age and hold). `countByTenantIdAndStatus("tenant-a", "ARCHIVED")` is expected to return `6`. Explain why this number **must not** be used directly as the count of documents eligible for deletion.
 
-**Bài B — Tồn tại:** Tenant-b có document ARCHIVED hay không? `existsByTenantIdAndStatus("tenant-b", "ARCHIVED")` dự kiến là `true`, nhưng điều này không cho biết document có đủ điều kiện lưu trữ để xóa hay không.
+**Exercise B — Existence:** Does tenant-b have any ARCHIVED documents? `existsByTenantIdAndStatus("tenant-b", "ARCHIVED")` is expected to return `true`, though this does not tell you whether those documents satisfy retention rules for deletion.
 
-**Bài C — Lọc an toàn:** Viết một câu SQL++ `COUNT` trả số document của tenant-a có status ARCHIVED, archived_at trước cutoff, retention_hold=false. Kết quả trên bảng phải là `2`.
+**Exercise C — Safe filtering:** Write a SQL++ `COUNT` query returning the number of tenant-a documents with status ARCHIVED, `archived_at` before cutoff, and `retention_hold = false`. On the table, the result must be `2`.
 
-**Bài D — Xóa an toàn:** Dùng **đúng cùng predicate** trong câu `DELETE` và xác nhận chỉ `c01`, `c06` là mục tiêu khi không có ghi cạnh tranh. Vì sao `c07` không được chọn? — Vì `retention_hold` của document này là `MISSING`, không được coi bằng Boolean false.
+**Exercise D — Safe deletion:** Use **the exact same predicate** in a `DELETE` statement and confirm only `c01` and `c06` are targeted when there are no concurrent writes. Why is `c07` excluded? — Because its `retention_hold` is `MISSING`, which is not treated as equal to Boolean false.
 
-**Bài E — Race condition:** A và B đồng thời gọi `existsByTenantIdAndEmail`, đều nhận false rồi cùng `save` email mới. Hãy đề xuất cơ chế kiểm soát uniqueness ở đường ghi, thay vì xem `existsBy...` là khóa.
+**Exercise E — Race condition:** A and B concurrently call `existsByTenantIdAndEmail`, both receive false, and both `save` the new email. Propose a uniqueness control mechanism on the write path instead of treating `existsBy...` as a lock.
 
-**Bài F — Count trước/sau:** Giả sử trước job có 2 candidate, trong lúc job chạy một document khác hết hạn TTL và một document mới chuyển sang ARCHIVED. Vì sao `countBefore - countAfter` không chứng minh chắc chắn số document job đã xóa? — Vì tập dữ liệu đang thay đổi độc lập với job và query index có thể không đồng bộ ngay.
+**Exercise F — Before/after counts:** Suppose before the job there are 2 candidates; while the job runs, another document expires via TTL and a new document transitions to ARCHIVED. Why does `countBefore - countAfter` not reliably prove how many documents the job deleted? — Because the dataset changes independently of the job and query indexes may not reflect changes immediately.
 
-**Bài G — Khi derived delete không được hỗ trợ:** Nêu cách triển khai thay thế đảm bảo điều kiện tenant, cutoff và hold rõ ràng, dùng SQL++ DML hoặc danh sách document ID với kiểm tra CAS; kiểm tra outcome và chỉ báo hoàn tất sau khi operation trả kết quả thành công.
+**Exercise G — When derived delete is unsupported:** Describe an alternative implementation enforcing tenant, cutoff, and hold predicates explicitly, using SQL++ DML or a list of document IDs with CAS verification; inspect outcomes and report completion only after the operation returns success.
 
-### Bảng kiểm trước khi triển khai
+### Pre-Deployment Checklist
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to verify |
 | --- | --- |
-| Chỉ cần `boolean` hay `long`? | Chọn `existsBy` hoặc `countBy`, không tải toàn bộ entity. |
-| Có đang dùng count như phép bảo đảm uniqueness? | Count/exists không thay khóa/transaction ở đường ghi. |
-| `deleteBy...` có thật được Couchbase repository hỗ trợ? | Kiểm tra phiên bản, SQL++ được sinh, kiểu trả về và callback/CAS. |
-| Có điều kiện tenant/retention hold/cutoff? | Tránh xóa nhầm toàn collection hoặc document được bảo vệ. |
-| Field `NULL`/`MISSING` hoặc sai kiểu? | Không tự xem thiếu hold là false hay thiếu ngày là quá hạn. |
-| Có đếm và kiểm tra mẫu bằng cùng predicate? | Giảm rủi ro xóa rộng hơn dự kiến. |
-| Có tác vụ ghi đồng thời? | Kiểm soát race, CAS, transaction và partial failure. |
-| Kết quả mutation có được kiểm tra không? | Không lấy số đếm trước xóa làm số xóa thành công. |
-| Index hỗ trợ COUNT/EXISTS/DELETE không? | Tránh full scan và kiểm tra `EXPLAIN`. |
-| Job có giới hạn lô, rate-limit và audit? | Bảo vệ hiệu năng, quyền và khả năng phục hồi. |
-| Consistency và TTL có được xét đến? | Hiểu vì sao số lượng biến đổi giữa các lần kiểm tra. |
-| Có khả năng khôi phục hoặc soft delete khi cần? | Hard delete có thể không đảo ngược được. |
+| Need only `boolean` or `long`? | Choose `existsBy` or `countBy` instead of loading full entities. |
+| Using count/exists to guarantee uniqueness? | Count/exists does not replace keys/transactions on the write path. |
+| Is `deleteBy...` genuinely supported by Couchbase repositories? | Check version, generated SQL++, return type, and callbacks/CAS. |
+| Are tenant, retention hold, and cutoff predicates present? | Prevents accidentally wiping the collection or protected documents. |
+| Could fields be `NULL`/`MISSING` or mistyped? | Never treat a missing hold as false or a missing timestamp as expired. |
+| Did you count and sample with the exact same predicate? | Reduces risk of broader deletion than intended. |
+| Are concurrent writers possible? | Control race conditions, CAS, transactions, and partial failures. |
+| Are mutation outcomes inspected? | Do not use pre-delete counts as successful deletion counts. |
+| Do indexes support COUNT/EXISTS/DELETE? | Avoid full scans and inspect `EXPLAIN`. |
+| Does the job enforce batch limits, rate limits, and audit logs? | Protects performance, permissions, and recoverability. |
+| Are consistency and TTL accounted for? | Explains why counts shift across checks. |
+| Is recovery or soft delete needed? | Hard deletes may be irreversible. |
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**`countBy...`** trả số lượng document thỏa điều kiện, **`existsBy...`** trả câu trả lời có/không, còn **`deleteBy...`** diễn đạt ý định xóa theo predicate trong ngữ pháp Spring Data nhưng phải **xác minh khả năng hỗ trợ và ngữ nghĩa thực thi của Spring Data Couchbase theo phiên bản**. Không lấy `findBy...().size()` để đếm tập lớn, không dùng `existsBy...` làm khóa bảo đảm uniqueness và không coi `countBefore` là số document đã xóa.
+**`countBy...`** returns the number of matching documents, **`existsBy...`** returns a yes/no existence answer, and **`deleteBy...`** expresses conditional deletion intent in Spring Data grammar—though **you must verify Spring Data Couchbase support and execution semantics for your version**. Never use `findBy...().size()` to count large sets, never use `existsBy...` as a uniqueness lock, and never treat `countBefore` as the count of deleted documents.
 
-Xóa theo điều kiện là **thao tác thay đổi dữ liệu có rủi ro cao**: phải giới hạn namespace/tenant, trạng thái, thời gian, cờ bảo vệ, chuẩn hóa dữ liệu và quyền truy cập. Kiểm tra JSON `NULL`/`MISSING`, index, `EXPLAIN`, query consistency, TTL, CAS và giao dịch trước khi vận hành. Khi derived query không thể biểu đạt an toàn, dùng SQL++ tường minh qua `@Query`, `CouchbaseTemplate` hoặc SDK API được hỗ trợ, chia lô, kiểm tra kết quả mutation và giữ cơ chế audit/khôi phục phù hợp.
+Conditional deletion is a **high-risk data-mutation operation**: restrict namespace/tenant, status, timestamps, safeguard flags, data normalization, and permissions. Check JSON `NULL`/`MISSING`, indexes, `EXPLAIN`, query consistency, TTL, CAS, and transactions before running in production. When derived queries cannot express conditions safely, use explicit SQL++ via `@Query`, `CouchbaseTemplate`, or supported SDK APIs, process in batches, verify mutation results, and maintain proper audit and recovery mechanisms.

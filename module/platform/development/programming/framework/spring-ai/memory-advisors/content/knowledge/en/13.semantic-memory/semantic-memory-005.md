@@ -1,71 +1,71 @@
-# Lựa chọn mô hình embedding tương thích với kho vector trong Spring AI
+# Choosing an Embedding Model Compatible with Your Vector Store in Spring AI
 
-## 1. Vì sao chọn embedding model là một quyết định về kiến trúc bộ nhớ?
+## 1. Why is choosing an embedding model a memory architecture decision?
 
-Một trợ lý học tập dùng Spring AI thường giữ một số lượt hỏi–đáp gần đây trong `ChatMemory`. Khi cuộc hội thoại kéo dài hàng trăm lượt, `MessageWindowChatMemory` có thể loại các message cũ để tiết kiệm ngữ cảnh. Tuy nhiên, người học vẫn có thể hỏi:
+A learning assistant built with Spring AI typically keeps several recent Q&A turns in `ChatMemory`. When a conversation spans hundreds of turns, `MessageWindowChatMemory` may evict older messages to save context. Still, a learner can ask:
 
-> “Tuần trước tôi đã chọn cơ sở dữ liệu nào cho dự án? Nhắc lại lý do giúp tôi.”
+> "Which database did I pick for the project last week? Remind me why."
 
-Nếu sự kiện “chọn PostgreSQL vì đã có hạ tầng và muốn dùng JDBC” nằm ngoài cửa sổ, ứng dụng có thể lưu một **mẩu ký ức ngữ nghĩa** và truy hồi lại khi cần. Quy trình thường là:
+If the fact "chose PostgreSQL because infrastructure already exists and JDBC is desired" fell outside the window, the application can store a **semantic memory item** and retrieve it when needed. The typical flow is:
 
-1. Chọn thông tin được phép ghi nhớ, ví dụ một quyết định đã được người dùng xác nhận.
-2. Tạo biểu diễn vector bằng **embedding model**.
-3. Lưu vector cùng nội dung, nguồn, định danh hội thoại và metadata truy cập trong **Vector Store**.
-4. Khi có câu hỏi mới, dùng một embedding model **tương thích** để biểu diễn truy vấn.
-5. Tìm các vector gần nhau theo metric được cấu hình và lọc đúng quyền truy cập.
-6. Chọn thông tin có liên quan để bổ sung vào prompt bên cạnh lịch sử ngắn hạn từ `ChatMemory`.
+1. Select information permitted to be remembered, such as a decision confirmed by the user.
+2. Generate a vector representation using an **embedding model**.
+3. Store the vector together with content, source, conversation identifier, and access metadata in a **Vector Store**.
+4. When a new question arrives, use a **compatible** embedding model to represent the query.
+5. Search for nearby vectors under the configured metric and filter by access permissions.
+6. Select relevant facts to add to the prompt alongside short-term history from `ChatMemory`.
 
-Nếu mô hình embedding tạo ra vector 1.024 chiều nhưng collection của kho vector được thiết lập để nhận 768 chiều, thao tác lưu hoặc tìm kiếm có thể lỗi. Nguy hiểm hơn, ngay cả khi hai model đều tạo 768 chiều, chúng có thể nằm trong **hai không gian ngữ nghĩa khác nhau**, khiến kết quả tìm kiếm sai mà không báo lỗi.
+If the embedding model produces 1,024-dimensional vectors while the vector store collection is configured for 768 dimensions, inserts or searches can fail. Worse still, even if two models both produce 768 dimensions, they can inhabit **two different semantic spaces**, causing search to return wrong results without throwing any error.
 
-Bài thuộc chương **Bộ nhớ ngữ nghĩa** trong module **SPRING_AI_MEMORY_ADVISORS**, với phạm vi học quản lý lịch sử hội thoại qua `ChatMemory`, `ChatMemoryRepository` và các Advisor gắn với `ChatClient`; đồng thời sử dụng Vector Store cho trí nhớ dài hạn, kiểm soát quyền riêng tư, chi phí và tính nhất quán.
+This lesson belongs to the **Semantic Memory** chapter in the **SPRING_AI_MEMORY_ADVISORS** module, which covers managing conversation history via `ChatMemory`, `ChatMemoryRepository`, and `ChatClient` Advisors, while using a Vector Store for long-term memory and controlling privacy, cost, and consistency.
 
-**Mục tiêu bài:** chọn một embedding model phù hợp với dữ liệu, nhu cầu tiếng Việt và cấu hình kho vector; giữ cho quá trình **ghi ký ức → truy hồi ký ức** tương thích trong suốt vòng đời triển khai.
+**Lesson goal:** choose an embedding model suited to your data, Vietnamese-language requirements, and vector store configuration; keep the **write memory → retrieve memory** flow compatible across the deployment lifecycle.
 
-### Sau bài học, bạn có thể
+### After this lesson, you will be able to
 
-- Giải thích vì sao **cùng số chiều** là điều kiện cần nhưng chưa đủ để hai embedding model tương thích.
-- Kiểm tra dimension, metric, kiểu vector, độ chuẩn hóa, phân đoạn văn bản và khả năng hỗ trợ tiếng Việt.
-- Kết nối `EmbeddingModel` với `VectorStore` trong Spring AI và kiểm thử việc ghi/truy hồi.
-- Xác định tiêu chí lựa chọn giữa model đa ngôn ngữ, model chuyên biệt, model lưu trú nội bộ và dịch vụ embedding qua API.
-- Thiết kế metadata để phân tách dữ liệu theo người dùng/tenant/conversation và hỗ trợ xóa ký ức.
-- Lập kế hoạch chuyển model/đổi dimension bằng re-embedding, index mới, đối chiếu chất lượng và cutover có kiểm soát.
+- Explain why **matching dimensionality** is necessary but insufficient for two embedding models to be compatible.
+- Verify dimensions, metrics, vector types, normalization, text segmentation, and Vietnamese language support.
+- Connect `EmbeddingModel` with `VectorStore` in Spring AI and test writes and retrieval.
+- Define selection criteria among multilingual models, domain-specific models, self-hosted models, and API-based embedding services.
+- Design metadata to partition data by user/tenant/conversation and support memory deletion.
+- Plan model/dimension migrations using re-embedding, a new index, quality comparison, and controlled cutover.
 
-## 2. Phân biệt ChatMemory, embedding và Vector Store
+## 2. Distinguishing ChatMemory, embeddings, and Vector Store
 
-Ba thành phần này giải quyết ba vấn đề khác nhau:
+These components solve distinct problems:
 
-| Thành phần | Trả lời câu hỏi gì? | Dữ liệu trọng tâm | Hạn chế |
+| Component | What question does it answer? | Primary data | Limitations |
 | --- | --- | --- | --- |
-| `ChatMemory` / `ChatMemoryRepository` | “Các thông điệp còn được giữ của cuộc trò chuyện này là gì?” | `UserMessage`, `AssistantMessage` và các message khác theo `conversationId` | Có thể giới hạn cửa sổ; không tự tìm theo ý nghĩa |
-| `EmbeddingModel` | “Văn bản này được biểu diễn thành vector số nào?” | Mảng số thực có số chiều và không gian biểu diễn xác định | Không phải bộ nhớ, không tự lưu vector hoặc quyết định quyền truy cập |
-| `VectorStore` | “Những đoạn nội dung đã lập chỉ mục nào gần truy vấn này về mặt ngữ nghĩa?” | Vector + document/text + metadata + index | Không tự có thứ tự hội thoại, không bảo đảm kết quả luôn đúng sự thật |
-| Memory/Retrieval Advisor | “Thông tin nào nên được ghép vào lần gọi ChatClient này?” | Request, context, ký ức được chọn | Không tự sửa lỗi cấu hình model/index, không thay kiểm tra quyền |
+| `ChatMemory` / `ChatMemoryRepository` | "Which messages are still kept for this conversation?" | `UserMessage`, `AssistantMessage`, and other messages by `conversationId` | May limit window size; does not search by meaning |
+| `EmbeddingModel` | "What numeric vector represents this text?" | Floating-point array with a defined dimension and representation space | Not a memory store; does not persist vectors or enforce access control |
+| `VectorStore` | "Which indexed passages are semantically close to this query?" | Vectors + documents/text + metadata + index | Has no intrinsic conversation order; does not guarantee factual truth |
+| Memory/Retrieval Advisor | "What information should be injected into this ChatClient call?" | Request, context, selected memories | Cannot fix model/index misconfigurations or replace authorization checks |
 
-Một mô hình hệ thống:
+System view:
 
 ```mermaid
 flowchart LR
-    U[Người dùng hỏi] --> C[ChatClient]
+    U[User asks] --> C[ChatClient]
     C --> M[Memory Advisor]
     M <--> H[(ChatMemoryRepository)]
     C --> R[Semantic retrieval]
     R --> E[EmbeddingModel: query]
     E --> V[(Vector Store)]
     V --> R
-    R --> P[Chọn ký ức theo relevance và quyền]
+    R --> P[Select memory by relevance & permissions]
     M --> P
     P --> L[ChatModel]
     L --> O[Assistant response]
 ```
 
-Sơ đồ thể hiện **vai trò logic**, không hàm ý mọi thành phần đã được tự động tích hợp chỉ vì thêm một dependency. `ChatMemory.CONVERSATION_ID` là khóa đọc/ghi history trong Memory Advisor; truyền khóa đó **không tự làm Vector Store lọc theo conversation ID**. Bộ lọc semantic memory cần được triển khai riêng.
+This diagram illustrates **logical roles**, not that every component integrates automatically just by adding a dependency. `ChatMemory.CONVERSATION_ID` is the history read/write key inside a Memory Advisor; passing that key **does not automatically make Vector Store filter by conversation ID**. Semantic memory filtering must be wired explicitly.
 
-## 3. Embedding là gì và tại sao phải có tính nhất quán?
+## 3. What is an embedding and why is consistency required?
 
-Embedding model ánh xạ một đoạn nội dung thành vector trong không gian số:
+An embedding model maps a passage of text into a vector in numeric space:
 
 ```text
-"Người dùng đã chọn PostgreSQL cho chatbot"
+"User chose PostgreSQL for the chatbot"
                    |
               EmbeddingModel
                    |
@@ -74,62 +74,62 @@ Embedding model ánh xạ một đoạn nội dung thành vector trong không gi
           Vector Store + metadata
 ```
 
-Hai câu gần nghĩa có thể có vector tương đối gần nhau nếu model được huấn luyện và dùng đúng cách:
+Two semantically close sentences can receive relatively close vectors when the model is trained and used properly:
 
 ```text
-Ký ức:  "Tôi chọn PostgreSQL để lưu lịch sử."
-Truy vấn: "Trước đây tôi quyết định dùng database nào?"
+Memory: "I chose PostgreSQL to store history."
+Query:  "Which database did I decide to use earlier?"
 ```
 
-Kết quả không phải phép so khớp từ khóa đơn thuần. Model biểu diễn ý nghĩa dựa trên dữ liệu huấn luyện và quy tắc xử lý đầu vào. Do đó truy hồi vẫn có thể sai, đặc biệt khi thông tin quá ngắn, thiếu ngữ cảnh hoặc nhiều sự kiện mâu thuẫn.
+Matching is not simple keyword overlap. The model encodes meaning based on training data and input preprocessing rules. Consequently, retrieval can still err—especially when text is too brief, lacks context, or contains conflicting events.
 
-### Hai loại tương thích
+### Two types of compatibility
 
-**Tương thích cấu trúc:** Vector phải đáp ứng ràng buộc của kho và index, ví dụ đúng dimension, kiểu dữ liệu, giới hạn độ dài, metric được hỗ trợ.
+**Structural compatibility:** Vectors must satisfy store and index constraints, such as matching dimension, data type, length limits, and supported metric.
 
-**Tương thích ngữ nghĩa:** Vector của document lúc ghi và vector của query lúc tìm phải nằm trong **cùng không gian biểu diễn tương thích**; pipeline tiền xử lý và cách dùng model phải nhất quán. Hai vector có cùng chiều nhưng do hai model không liên quan sinh ra **không tự trở nên so sánh được**.
+**Semantic compatibility:** Document vectors at write time and query vectors at search time must live in the **same compatible representation space**; preprocessing pipelines and model usage must stay consistent. Two vectors with the same dimension produced by two unrelated models **do not automatically become comparable**.
 
-Đây là nguyên tắc quan trọng nhất: **vector cùng chiều không đồng nghĩa cùng nghĩa**.
+Here is the core rule: **same vector dimension does not mean same semantic meaning**.
 
-## 4. Hợp đồng tương thích giữa embedding model và kho vector
+## 4. Compatibility contract between embedding model and vector store
 
-Trước khi tạo collection/index, nên viết một “hợp đồng embedding” gồm các thông tin sau:
+Before creating a collection/index, write down an "embedding contract" covering:
 
-| Thuộc tính | Cần xác minh | Điều xảy ra nếu sai |
+| Attribute | What to verify | What happens if mismatched |
 | --- | --- | --- |
-| `modelId` / tên model | Đúng model được dùng để ghi và tìm | Trộn không gian embedding, giảm chất lượng hoặc tìm vô nghĩa |
-| `modelVersion` / revision | Bản checkpoint, deployment hoặc cấu hình cố định | Model được cập nhật ngầm có thể làm dữ liệu cũ không đồng nhất |
-| `dimension` | Độ dài `float[]` đầu ra | Kho/index từ chối vector hoặc truy vấn không khớp |
-| Vector data type | Float32/float16 hoặc kiểu được kho chấp nhận | Mất chính xác, lỗi serialization hoặc index |
-| Similarity/distance metric | Cosine, dot product hoặc Euclidean theo model và kho | Xếp hạng kết quả khác dự kiến |
-| Normalization | Model/ứng dụng có chuẩn hóa vector hay không | Dot product nhạy với độ dài nếu không chuẩn hóa |
-| Input preprocessing | Unicode, khoảng trắng, chuẩn hóa, masking | Văn bản gần nghĩa có thể được embedding khác đáng kể |
-| Chunking strategy | Kích thước, overlap, ranh giới dữ kiện | Mẩu ký ức bị cắt thiếu thông tin liên quan |
-| Query/document modes | Có dùng mode/prefix riêng cho retrieval không? | Query và document không nằm đúng hình thức model mong đợi |
-| Ngôn ngữ | Có biểu diễn tiếng Việt tự nhiên tốt không? | Recall thấp với câu hỏi có dấu, không dấu hoặc diễn đạt khác |
-| Metadata/ACL | Tenant, user, nguồn, thời gian, quyền | Truy hồi sai phạm vi hoặc không xóa được dữ liệu |
-| Index settings | Dimension, metric, thuật toán ANN, filter index | Không khớp schema, hiệu năng hoặc recall không ổn định |
+| `modelId` / model name | Same model used for writing and searching | Mixes embedding spaces, degrades quality or returns nonsense |
+| `modelVersion` / revision | Fixed checkpoint, deployment, or configuration | Silent model updates leave old data inconsistent |
+| `dimension` | Output `float[]` length | Store/index rejects vectors or queries fail to match |
+| Vector data type | Float32/float16 or store-supported type | Precision loss, serialization errors, or index failures |
+| Similarity/distance metric | Cosine, dot product, or Euclidean matching model and store | Unexpected result ranking |
+| Normalization | Whether model/app normalizes vectors | Dot product is length-sensitive if unnormalized |
+| Input preprocessing | Unicode, whitespace, normalization, masking | Similar text can embed noticeably differently |
+| Chunking strategy | Size, overlap, fact boundaries | Memory items get split and lose key context |
+| Query/document modes | Are separate retrieval modes/prefixes used? | Queries and documents fail to match expected model format |
+| Language | Does it represent natural Vietnamese well? | Low recall on accented, unaccented, or paraphrased queries |
+| Metadata/ACL | Tenant, user, source, timestamp, permissions | Out-of-scope retrieval or inability to delete data |
+| Index settings | Dimension, metric, ANN algorithm, filter indexes | Schema mismatch, unstable performance, or poor recall |
 
-Nên lưu hợp đồng này theo **bản triển khai pipeline** và gắn phiên bản embedding/index vào dữ liệu đã được ghi. Nó không cần là một trường nội bộ của Spring AI; đây là metadata nghiệp vụ và cấu hình vận hành do ứng dụng quản lý.
+Store this contract alongside your **pipeline deployment** and tag stored records with the embedding/index version. It need not be an internal Spring AI field; it is operational and domain metadata managed by your application.
 
-## 5. Số chiều embedding: điều kiện kiểm tra đầu tiên
+## 5. Embedding dimensionality: the first check
 
-Một embedding model có thể trả về vector dài 384, 768, 1.024, 1.536 hoặc các độ dài khác, tùy model và tùy chọn cấu hình. Những con số này **chỉ là ví dụ**, không phải thông số mặc định của mọi nhà cung cấp.
+An embedding model might output vectors of 384, 768, 1,024, 1,536, or other lengths depending on the model and options. These numbers are **examples only**, not universal defaults across providers.
 
-Giả sử kho vector được tạo với dimension 768:
+Suppose a vector store is created with dimension 768:
 
 ```text
-Stored document embedding:  [768 số]
-Query embedding:            [768 số]  -> đúng ràng buộc chiều
+Stored document embedding:  [768 numbers]
+Query embedding:            [768 numbers]  -> satisfies dimension constraint
 
-Query embedding:           [1024 số]  -> sai chiều, không tương thích index
+Query embedding:           [1024 numbers]  -> wrong dimension, incompatible with index
 ```
 
-Một số provider cho phép cấu hình giảm dimension. Khi đó **cấu hình dimension thực tế** mới là thông số cần đối chiếu, không chỉ tên model.
+Some providers allow configuring reduced dimensions. In that case, the **actual configured dimension**—not merely the model name—must be verified.
 
-### 5.1. Đo trực tiếp bằng Spring AI EmbeddingModel
+### 5.1. Measuring directly with Spring AI EmbeddingModel
 
-Trong Spring AI, `EmbeddingModel` trừu tượng hóa thao tác tạo embedding. Có thể đo độ dài vector đầu ra:
+In Spring AI, `EmbeddingModel` abstracts embedding generation. You can inspect the output vector length directly:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -144,7 +144,7 @@ class EmbeddingDimensionProbe {
 
     int inspect() {
         float[] vector = embeddingModel.embed(
-                "Tôi muốn dùng PostgreSQL cho bộ nhớ hội thoại."
+                "I want to use PostgreSQL for conversation memory."
         );
 
         if (vector == null || vector.length == 0) {
@@ -162,53 +162,53 @@ class EmbeddingDimensionProbe {
 }
 ```
 
-Đây là đoạn mã minh họa cách gọi `EmbeddingModel.embed(String)` thường dùng trong các dòng API Spring AI hỗ trợ. **Không hard-code một số chiều theo tên model nếu có thể đo và xác minh cấu hình đang chạy**. Số chiều đo được phải khớp schema của vector index đã khởi tạo.
+This snippet illustrates `EmbeddingModel.embed(String)` commonly found across supported Spring AI APIs. **Do not hard-code a dimension from the model name when you can measure and verify the running configuration.** The measured dimension must match the initialized vector index schema.
 
-### 5.2. Nên kiểm tra ở đâu?
+### 5.2. Where should checks run?
 
-- **Khi startup hoặc deploy:** xác minh dimension với cấu hình index (nếu vector database có API xem schema).
-- **Trước ingestion hàng loạt:** tạo một embedding test, kiểm tra kích thước, giới hạn dữ liệu và khả năng ghi.
-- **Trước query production:** xác minh model truy vấn là model/version dự kiến, không phải một bean mới được auto-configured ngoài ý muốn.
-- **Trong quy trình nâng cấp:** kiểm tra dimension sau khi thay provider, option hoặc checkpoint.
+- **At startup or deployment:** verify dimension against index configuration (if the vector database exposes a schema API).
+- **Before bulk ingestion:** generate a test embedding, check length, data limits, and write capability.
+- **Before production queries:** verify the query model matches the expected model/version rather than an unintended auto-configured bean.
+- **During upgrades:** re-check dimensions after changing providers, options, or checkpoints.
 
-Nếu mismatch, ứng dụng nên **fail fast** với thông báo rõ, không âm thầm chuyển sang model khác vì tính năng truy hồi có thể trả kết quả sai mà không lỗi kỹ thuật.
+On mismatch, the application should **fail fast** with a clear error rather than silently switching models, since retrieval can return wrong results without raising technical exceptions.
 
-## 6. Đúng số chiều vẫn chưa đủ: không gian ngữ nghĩa phải đồng nhất
+## 6. Matching dimensions is still not enough: the semantic space must match
 
-Xét hai model `Model-A` và `Model-B` đều trả 768 phần tử:
+Consider `Model-A` and `Model-B`, both outputting 768 elements:
 
 ```text
 Model-A("PostgreSQL") -> [a1, a2, ..., a768]
 Model-B("PostgreSQL") -> [b1, b2, ..., b768]
 ```
 
-Dù cùng dimension, trục tọa độ và ý nghĩa mỗi chiều có thể được học khác nhau. Kho vector chỉ biết thực hiện phép toán giữa các dãy số; nó **không biết** hai vector đến từ hai không gian không tương thích.
+Despite identical dimensions, the coordinate axes and what each dimension encodes can be learned differently. A vector store merely computes arithmetic over number arrays; it **does not know** two vectors came from incompatible spaces.
 
-| Document được lập chỉ mục bằng | Query được embedding bằng | Đánh giá |
+| Document indexed with | Query embedded with | Assessment |
 | --- | --- | --- |
-| Model-A, revision 1 | Model-A, revision 1, cấu hình giống nhau | Điểm xuất phát phù hợp |
-| Model-A, revision 1 | Model-B, cùng dimension | Không nên trộn; phải kiểm chứng có chung không gian |
-| Model-A, revision 1 | Model-A, revision 2 | Cần đánh giá tính tương thích; thường nên lên kế hoạch re-embedding |
-| Model có mode `document` | Cùng model với mode `query` theo tài liệu provider | Có thể là cặp được thiết kế tương thích |
-| Hai model khác nhau được nhà cung cấp thiết kế thành cặp dual encoder | Model truy vấn tương ứng | Có thể phù hợp nếu được tài liệu xác nhận và test đạt |
+| Model-A, revision 1 | Model-A, revision 1, same settings | Valid baseline |
+| Model-A, revision 1 | Model-B, same dimension | Do not mix; must prove shared space |
+| Model-A, revision 1 | Model-A, revision 2 | Must evaluate compatibility; usually plan re-embedding |
+| Model with `document` mode | Same model with `query` mode per provider docs | Can be a designed-compatible pair |
+| Two different models designed by provider as dual-encoder pair | Corresponding query model | Can fit if documented and passing tests |
 
-**Ngoại lệ hợp lệ:** một số hệ retrieval dùng encoder khác cho document và query nhưng huấn luyện chúng để đầu ra so sánh được. Không vì thế suy ra **bất kỳ hai model nào cùng chiều đều tương thích**. Phải dựa trên hướng dẫn của nhà cung cấp và kiểm thử thực tế.
+**Valid exception:** some retrieval systems use separate encoders for documents and queries trained so outputs remain comparable. Never extrapolate from that to assume **any two same-dimension models are compatible**. Rely on provider guidance and empirical testing.
 
-### “Model tên giống nhau” có đủ không?
+### Is "same model name" enough?
 
-Chưa chắc. Nên cố định revision hoặc deployment ID nếu có, cùng với các tùy chọn tạo embedding, tokenizer/preprocessing và dimension. Nếu dịch vụ bên ngoài có thể cập nhật model sau cùng một tên alias, phải đánh giá khả năng drift và thiết kế quy trình theo dõi.
+Not necessarily. Pin the revision or deployment ID where available, along with embedding options, tokenizer/preprocessing, and dimension. If an external service can update the model behind an alias, assess drift risk and build monitoring.
 
-## 7. Chọn similarity metric: cosine, dot product hay Euclidean?
+## 7. Choosing a similarity metric: cosine, dot product, or Euclidean?
 
-Vector Store thường cho phép chọn cách đo độ gần:
+Vector Stores typically let you select how proximity is measured:
 
-| Metric | Ý nghĩa trực giác | Khi nào cân nhắc |
+| Metric | Intuitive meaning | When to consider |
 | --- | --- | --- |
-| **Cosine similarity** | So sánh góc giữa hai vector; ít phụ thuộc độ dài vector hơn | Phổ biến cho biểu diễn văn bản và semantic search |
-| **Dot product / inner product** | Tích vô hướng; chịu ảnh hưởng của hướng **và độ dài** | Khi model được thiết kế/tối ưu để dùng inner product |
-| **Euclidean (L2) distance** | Khoảng cách hình học giữa hai điểm | Khi model/index được đánh giá với khoảng cách Euclidean |
+| **Cosine similarity** | Compares the angle between two vectors; less sensitive to vector magnitude | Common for text representations and semantic search |
+| **Dot product / inner product** | Scalar product; influenced by both direction **and magnitude** | When the model is designed/optimized for inner product |
+| **Euclidean (L2) distance** | Geometric distance between two points | When the model/index is evaluated with Euclidean distance |
 
-Với vector `u` và `v`, cosine similarity:
+For vectors `u` and `v`, cosine similarity:
 
 \[
 \cos(u,v)=\frac{u\cdot v}{\|u\|_2\|v\|_2}
@@ -220,27 +220,27 @@ Dot product:
 u\cdot v=\sum_{i=1}^{d}u_i v_i
 \]
 
-Khoảng cách Euclidean:
+Euclidean distance:
 
 \[
 \|u-v\|_2=\sqrt{\sum_{i=1}^{d}(u_i-v_i)^2}
 \]
 
-Nếu vector được **chuẩn hóa về độ dài 1**, dot product bằng cosine similarity; L2 distance có quan hệ đơn điệu với cosine cho cặp vector chuẩn hóa. Nhưng khi vector **không chuẩn hóa**, các metric có thể cho thứ hạng khác nhau.
+When vectors are **unit-normalized to length 1**, dot product equals cosine similarity, and L2 distance varies monotonically with cosine for normalized pairs. When vectors are **unnormalized**, however, different metrics can produce different rankings.
 
-### Điều cần lưu ý khi dùng Spring AI
+### Practical notes for Spring AI
 
-- Không chọn metric chỉ vì cấu hình mặc định của database thuận tiện.
-- Đọc khuyến nghị metric và normalization từ model/provider.
-- Kiểm tra vector store đã tạo index theo đúng metric được chọn chưa.
-- Đánh giá metric trên tập truy vấn thật của ứng dụng, không suy từ một ví dụ có hai câu.
-- Một số provider hoặc vector store trả về “score” theo quy ước khác nhau (similarity cao tốt hơn hoặc distance thấp tốt hơn); không dùng một threshold cố định khi đổi backend mà chưa xác minh ý nghĩa score.
+- Never choose a metric merely because it is the database's convenient default.
+- Read metric and normalization recommendations from the model/provider.
+- Verify the vector store created its index with the chosen metric.
+- Evaluate the metric on your application's real query set rather than generalizing from a two-sentence toy example.
+- Providers and vector stores return "scores" under varying conventions (higher similarity is better vs. lower distance is better); never carry over a fixed threshold across backends without verifying score semantics.
 
-`similarityThreshold` trong tầng truy hồi phải được hiệu chỉnh theo cách backend tính score và phân phối kết quả thực tế. “0,8” không phải ranh giới chất lượng phổ quát cho mọi model.
+`similarityThreshold` in the retrieval layer must be calibrated against how your backend computes scores and your actual score distribution. "0.8" is not a universal quality cutoff for every model.
 
-## 8. Chọn model có năng lực tiếng Việt và ngôn ngữ của dữ liệu
+## 8. Choosing a model capable of Vietnamese and your data's language
 
-Trợ lý phục vụ người học Việt Nam có thể gặp nhiều cách diễn đạt cùng một ý:
+An assistant serving Vietnamese learners may encounter many ways of expressing the same intent:
 
 ```text
 "Đã chọn cơ sở dữ liệu nào?"
@@ -249,97 +249,97 @@ Trợ lý phục vụ người học Việt Nam có thể gặp nhiều cách di
 "db luu lich su hoi thoai la cai nao?"
 ```
 
-Một model embedding chỉ mạnh trên dữ liệu tiếng Anh có thể truy hồi kém các câu tiếng Việt tự nhiên, từ viết tắt, câu không dấu hoặc ngôn ngữ trộn Anh–Việt.
+An embedding model strong only on English may poorly retrieve natural Vietnamese, abbreviations, unaccented queries, or English–Vietnamese code-mixed phrasing.
 
-### Bộ tiêu chí đánh giá ngôn ngữ
+### Language evaluation criteria
 
-1. **Độ phủ tiếng Việt:** có hiểu câu dài, có dấu, không dấu, từ địa phương và từ viết tắt không?
-2. **Cross-lingual retrieval:** câu hỏi tiếng Việt có tìm được nguồn tiếng Anh và ngược lại khi nghiệp vụ cần?
-3. **Thuật ngữ kỹ thuật:** các cặp `ChatMemory`, `ChatMemoryRepository`, `VectorStore` có được phân biệt đúng?
-4. **Tên riêng và mã định danh:** embedding có thể kém chính xác với ID, phiên bản phần mềm hoặc chuỗi số; nên kết hợp metadata/filter và tìm kiếm từ khóa khi cần.
-5. **Ngữ cảnh ngắn:** câu “Tôi chọn phương án B” thiếu chủ thể; cần tạo mẩu ký ức đầy đủ hơn trước khi embedding.
-6. **Dữ liệu hỗn hợp:** câu code, stack trace, đường dẫn, YAML hoặc JSON có thể cần pipeline và model riêng so với hội thoại tự nhiên.
+1. **Vietnamese coverage:** does it handle long sentences, accented text, unaccented text, regional terms, and abbreviations?
+2. **Cross-lingual retrieval:** can a Vietnamese query retrieve an English source and vice versa when needed?
+3. **Technical terminology:** are pairs like `ChatMemory`, `ChatMemoryRepository`, and `VectorStore` distinguished accurately?
+4. **Proper names and identifiers:** embeddings can be imprecise for IDs, software versions, or numeric strings; combine metadata filters and keyword search when needed.
+5. **Short context:** a sentence like "I pick option B" lacks a subject; construct a self-contained memory item before embedding.
+6. **Mixed content:** code snippets, stack traces, file paths, YAML, or JSON may require a separate pipeline and model from natural dialogue.
 
-Đừng chọn model chỉ từ benchmark tiếng Anh hoặc kích thước vector. Hãy tự tạo một tập truy vấn tiếng Việt gắn với ký ức mong đợi, gồm paraphrase, từ không dấu, tiếng Anh kỹ thuật và những câu gần nghĩa nhưng trả lời khác nhau.
+Never select a model based solely on English benchmarks or vector dimensionality. Build your own Vietnamese query set paired with expected memories, including paraphrases, unaccented text, English technical terms, and near-miss distractors with different answers.
 
-## 9. Kích thước mẩu ký ức và giới hạn token đầu vào
+## 9. Memory chunk size and input token limits
 
-Embedding model thường có **giới hạn token đầu vào**; con số chính xác tùy model và phiên bản. Không nên giả định `MessageWindowChatMemory.maxMessages(20)` hay độ dài ký tự tương đương với giới hạn token của embedding model.
+Embedding models typically enforce **input token limits**; exact caps vary by model and version. Never assume `MessageWindowChatMemory.maxMessages(20)` or character counts map directly to an embedding model's token limit.
 
-Ví dụ một transcript 200 lượt nên được xử lý như thế nào?
+How should a 200-turn transcript be processed?
 
-**Cách chưa phù hợp:**
-
-```text
-Ghép 200 lượt thành một chuỗi rất dài
-    -> embedding một lần
-    -> lưu một vector cho cả cuộc trò chuyện
-```
-
-Cách này có rủi ro vượt giới hạn token, bị cắt mất phần cuối và tạo một vector quá chung để truy hồi một quyết định cụ thể.
-
-**Cách hợp lý hơn:**
+**Poor approach:**
 
 ```text
-Transcript có phân quyền
-    -> phát hiện sự kiện/nhu cầu ghi nhớ
-    -> tạo mẩu ký ức tự đủ nghĩa
-    -> tách theo sự kiện/chủ đề nếu cần
-    -> embedding từng mẩu
-    -> lưu metadata và nguồn
+Concatenate 200 turns into one huge string
+    -> embed once
+    -> store a single vector for the entire conversation
 ```
 
-Ví dụ mẩu ký ức:
+This risks exceeding token limits, truncating the tail, and producing a vector too generic to retrieve a specific decision.
+
+**Better approach:**
 
 ```text
-Chưa tốt: "Tôi chọn cái đó vì hợp lý."
-Tốt hơn: "Trong dự án chatbot Spring AI, người dùng chọn
-           PostgreSQL làm kho lưu lịch sử vì hệ thống đang sử
-           dụng JDBC và cần dữ liệu tồn tại sau restart."
+Authorized transcript
+    -> detect memorable event/need
+    -> produce self-contained memory item
+    -> split by event/topic if needed
+    -> embed each item
+    -> store metadata and source
 ```
 
-Mẩu tốt hơn có chủ thể, quyết định và lý do. Nó hữu ích hơn cho truy vấn “database nào?” hoặc “tại sao chọn JDBC?” mà không cần nhìn lại mọi message.
+Example memory item:
 
-### Quy tắc chunking
+```text
+Weak:   "I picked that one because it made sense."
+Better: "In the Spring AI chatbot project, the user chose PostgreSQL
+         as the history store because the system uses JDBC and needs
+         data to survive restarts."
+```
 
-| Tham số | Ảnh hưởng | Rủi ro khi chọn sai |
+The better item includes subject, decision, and rationale. It works far better for queries like "which database?" or "why JDBC?" without needing to re-read every message.
+
+### Chunking rules
+
+| Parameter | Effect | Risk if misconfigured |
 | --- | --- | --- |
-| Độ dài chunk | Độ cụ thể và thông tin có sẵn | Quá dài: vector chung chung; quá ngắn: thiếu ngữ cảnh |
-| Overlap | Liên kết ý qua ranh giới chunk | Quá nhiều: trùng kết quả, tốn lưu/embedding |
-| Ranh giới ý nghĩa | Giữ nguyên quyết định, người nói, mốc thời gian | Cắt đứt thông tin làm truy hồi nhầm |
-| Metadata đi kèm | Nguồn và ràng buộc quyền | Không lọc đúng tenant/user/conversation |
-| Tóm tắt trước embedding | Giảm nhiễu và dữ liệu không cần thiết | Tóm tắt sai hoặc làm mất sắc thái |
+| Chunk length | Granularity and available info | Too long: diluted vector; too short: missing context |
+| Overlap | Preserves ideas across chunk boundaries | Too high: duplicate results, wasted storage/embedding |
+| Semantic boundaries | Keeps decision, speaker, and timestamp intact | Splitting mid-fact causes false retrieval |
+| Attached metadata | Provenance and permission constraints | Unable to filter tenant/user/conversation properly |
+| Pre-embedding summary | Reduces noise and irrelevant text | Inaccurate summary or lost nuance |
 
-Nếu dùng mô hình tóm tắt để tạo memory, phải coi tóm tắt là **dữ liệu dẫn xuất có thể sai**, không phải bản ghi sự thật tuyệt đối. Với thông tin quan trọng, cần giữ nguồn được phép truy cập để kiểm chứng hoặc yêu cầu người dùng xác nhận.
+If you use a summarization model to produce memories, treat summaries as **fallible derived data**, not absolute source truth. For critical facts, preserve authorized source links for verification or ask the user to confirm.
 
-## 10. Dữ liệu document và dữ liệu query có thể cần cách embedding khác nhau
+## 10. Documents and queries may need different embedding modes
 
-Một số model retrieval yêu cầu prefix hoặc mode khác nhau:
+Some retrieval models require distinct prefixes or modes:
 
 ```text
-Document mode: "passage: [nội dung ký ức]"
-Query mode:    "query: [câu hỏi hiện tại]"
+Document mode: "passage: [memory content]"
+Query mode:    "query: [current question]"
 ```
 
-Các prefix trên **chỉ là ví dụ khái niệm**, không phải cấu hình chung của `EmbeddingModel` trong Spring AI. Chỉ dùng prefix/task type được provider **chính thức khuyến nghị**, nhất quán cho mọi document và query.
+These prefixes are **conceptual examples only**, not a universal `EmbeddingModel` setting in Spring AI. Use only prefixes/task types **officially recommended** by your provider, applied consistently across all documents and queries.
 
-Với model không có tách mode, có thể dùng cùng cách embedding hai phía. Với model được huấn luyện như dual-encoder, query mode và document mode có thể khác nhưng cùng không gian chung.
+Models without separate modes can embed both sides identically. Models trained as dual encoders may use distinct query and document modes that map into a shared space.
 
-Điểm cần thử:
+What to test:
 
-- Dữ liệu ghi (document) có được embedding bằng đúng model/mode?
-- Truy vấn có được embedding bằng query mode tương thích?
-- Có vô tình ghi prefix vào nội dung hiển thị cho người dùng không?
-- Khi đổi mode, có cần tạo lại vector document cũ không?
-- Cấu hình encoding/prefix có đổi theo phiên bản library hoặc model provider không?
+- Are written documents embedded with the right model/mode?
+- Are queries embedded with the compatible query mode?
+- Did you accidentally store prefixes inside text shown to users?
+- When switching modes, do existing document vectors need re-embedding?
+- Do encoding/prefix settings change across library or model provider versions?
 
-Đừng coi việc mọi vector đều dài 768 là đủ khi một bên nhúng tài liệu và một bên nhúng truy vấn theo convention sai.
+Never assume matching 768-length vectors are fine if one side embedded documents and the other embedded queries under mismatched conventions.
 
-## 11. Ví dụ Spring AI: kiểm tra model trước khi dùng VectorStore
+## 11. Spring AI example: checking the model before using VectorStore
 
-Ví dụ dưới đây mô tả các thao tác nền tảng của Spring AI thường gặp trong dòng 1.x/2.x, nhưng tên bean, starter và tùy chọn provider phụ thuộc phiên bản. Dự án phải có một bean `EmbeddingModel`, một `VectorStore` và driver/backend phù hợp.
+The examples below illustrate foundational Spring AI operations common in 1.x/2.x lines, though bean names, starters, and provider options depend on version. Your project must have a configured `EmbeddingModel` bean, a `VectorStore`, and the appropriate driver/backend.
 
-### 11.1. Kiểm tra vector đầu ra và số chiều
+### 11.1. Verifying output vector and dimensions
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -356,7 +356,7 @@ class EmbeddingCompatibilityCheck {
 
     int actualDimensions() {
         float[] embedding = embeddingModel.embed(
-                "Người dùng đã chọn PostgreSQL để lưu bộ nhớ."
+                "User chose PostgreSQL for memory persistence."
         );
         if (embedding == null || embedding.length == 0) {
             throw new IllegalStateException("Embedding is empty");
@@ -373,9 +373,9 @@ class EmbeddingCompatibilityCheck {
 }
 ```
 
-Hàm chỉ kiểm tra phần **hình dạng và tính hợp lệ số học**. Cần một bước khác để so sánh `actualDimensions()` với dimension của index/collection từ backend cụ thể. Không thể suy ra index schema chỉ từ Spring interface `VectorStore` vì các backend có API và cấu hình khác nhau.
+This method checks only **shape and numeric validity**. A separate step is required to compare `actualDimensions()` with the concrete backend's index/collection dimension. Index schema cannot be inferred solely from Spring's `VectorStore` interface because backends differ in APIs and configuration.
 
-### 11.2. Lưu một mẩu ký ức với metadata
+### 11.2. Storing a memory item with metadata
 
 ```java
 import java.util.List;
@@ -395,8 +395,8 @@ class SemanticMemoryWriter {
         Document memory = Document.builder()
                 .id("memory-test-001")
                 .text("""
-                      Người dùng quyết định dùng PostgreSQL để lưu lịch sử
-                      của chatbot Spring AI vì cần tồn tại sau restart.
+                      User decided to use PostgreSQL to store Spring AI
+                      chatbot history because persistence across restarts is needed.
                       """)
                 .metadata("tenantId", "tenant-test")
                 .metadata("userId", "user-test")
@@ -410,11 +410,11 @@ class SemanticMemoryWriter {
 }
 ```
 
-Đây là mẩu dữ liệu **thử nghiệm**, không phải ID/người dùng có thật. Khi có bean VectorStore và EmbeddingModel được cấu hình đúng, `vectorStore.add(...)` thường chịu trách nhiệm tạo embedding và ghi document vào kho; cách lưu ID, metadata và xử lý khi trùng ID phụ thuộc backend.
+This is **synthetic test data**, not a real user or ID. With properly configured `VectorStore` and `EmbeddingModel` beans, `vectorStore.add(...)` typically computes the embedding and writes the document to the store; how IDs, metadata, and duplicate IDs are handled depends on the backend.
 
-Đừng cho rằng metadata người dùng tự chứng minh quyền sở hữu. Chỉ ghi memory sau khi tầng nghiệp vụ đã xác thực, kiểm tra quyền và quyết định thông tin đó được phép lưu.
+Never assume user metadata proves ownership on its own. Write memory only after the business layer authenticates, authorizes, and approves storing that information.
 
-### 11.3. Truy hồi bằng một câu hỏi tiếng Việt
+### 11.3. Retrieving with a natural-language question
 
 ```java
 import java.util.List;
@@ -443,403 +443,403 @@ class SemanticMemoryReader {
 }
 ```
 
-Bộ lọc trên dùng **giá trị cố định dành cho test** để minh họa metadata filtering. Trong production, tenant/user phải lấy từ context **đã được server xác thực** và sử dụng cách xây filter an toàn mà backend hỗ trợ; không ghép thẳng chuỗi chưa kiểm tra từ client vào biểu thức filter.
+The filter above uses **hard-coded test values** to illustrate metadata filtering. In production, tenant/user must come from a **server-authenticated context** using safe filter construction supported by your backend; never concatenate unvalidated client strings into a filter expression.
 
-**Quan trọng:** không phải mọi Vector Store hỗ trợ cùng biểu thức filter, toán tử, index metadata hay ý nghĩa similarity score. Phải kiểm tra mức hỗ trợ của implementation, kiểm thử trường hợp không được phép và từ chối truy vấn khi không thể thực hiện bộ lọc bắt buộc.
+**Important:** not every Vector Store supports the same filter expressions, operators, metadata indexing, or similarity score semantics. Verify your implementation's level of support, test unauthorized cases, and reject queries when required filters cannot execute.
 
-### 11.4. Tìm được document không có nghĩa là model đã nhận được nó
+### 11.4. Finding a document does not mean the model received it
 
-`vectorStore.similaritySearch(request)` chỉ trả về danh sách document. Ứng dụng hoặc Retrieval Advisor còn phải:
+`vectorStore.similaritySearch(request)` only returns a list of documents. Your application or Retrieval Advisor must still:
 
-1. Kiểm tra lại quyền/nguồn khi cần.
-2. Loại trùng, đánh giá relevance, timestamp, tính nhất quán.
-3. Giới hạn token của những mẩu sẽ đưa vào prompt.
-4. Ghép các mẩu như **dữ liệu tham khảo**, không nâng thành system instruction.
-5. Gọi `ChatClient` với `ChatMemory.CONVERSATION_ID` để vẫn nhận lịch sử ngắn hạn đúng hội thoại.
+1. Re-verify permissions/provenance when needed.
+2. Deduplicate, evaluate relevance, timestamps, and consistency.
+3. Bound the tokens of passages injected into the prompt.
+4. Attach passages as **reference data**, never elevated to system instructions.
+5. Call `ChatClient` with `ChatMemory.CONVERSATION_ID` so short-term history for the right conversation is still included.
 
-Gắn Memory Advisor vào `ChatClient` không tự kích hoạt lưu và truy hồi vector. Đây là hai pipeline khác nhau cần được kết nối có chủ đích.
+Attaching a Memory Advisor to `ChatClient` does not automatically activate vector writes and retrieval. These are two distinct pipelines that must be connected deliberately.
 
-## 12. Tương thích với kho vector: schema, index và kiểu tìm kiếm
+## 12. Vector store compatibility: schema, index, and search type
 
-Mỗi backend có cách khai báo index khác nhau. Trước khi triển khai, cần lập bảng cho backend thực tế:
+Every backend declares indexes differently. Before deployment, fill out a checklist for your actual backend:
 
-| Thuộc tính backend | Cần đối chiếu |
+| Backend property | What to verify |
 | --- | --- |
-| Vector dimension | Có bằng `EmbeddingModel.embed(...).length`? |
-| Loại vector | Mảng số thực, định dạng và precision được hỗ trợ? |
-| Metric/index | Cosine, dot, L2; cấu hình metric của index có đúng? |
-| Thuật toán | Exact KNN hoặc ANN như HNSW/IVF; ảnh hưởng recall/latency? |
-| Giới hạn dữ liệu | Một vector, một document, metadata, số ký tự/byte tối đa? |
-| Metadata filter | Có lọc tenant/user/ACL **trước** hoặc trong tìm kiếm hay không? |
-| Update/delete | Có hỗ trợ cập nhật/xóa theo ID và propagation đến index? |
-| Consistency | Sau khi add, query mới có thấy ngay? Có eventual consistency? |
-| Multi-tenancy | Tách index/collection theo tenant hay dùng chung có filter? |
-| Backup/rebuild | Có lưu được nội dung gốc và cách tái tạo vector/index khi cần? |
+| Vector dimension | Matches `EmbeddingModel.embed(...).length`? |
+| Vector type | Supported float array format and precision? |
+| Metric/index | Cosine, dot, L2; is the index metric configured to match? |
+| Algorithm | Exact KNN or ANN like HNSW/IVF; impact on recall/latency? |
+| Data limits | Max size per vector, document, metadata, characters/bytes? |
+| Metadata filter | Filters tenant/user/ACL **before** or during search? |
+| Update/delete | Supports ID-based updates/deletions and index propagation? |
+| Consistency | Visible to queries immediately after `add`, or eventual consistency? |
+| Multi-tenancy | Separate index/collection per tenant or shared with filters? |
+| Backup/rebuild | Stores original content and supports rebuilding vectors/indexes? |
 
-Ví dụ với một backend có schema dimension cố định, đổi model từ 768 sang 1.024 chiều thường đòi hỏi **collection/index mới** hoặc migration schema theo khả năng backend. Với backend có thể lưu vector nhiều chiều, việc dùng chung một index cho nhiều không gian vẫn không bảo đảm retrieval đúng; nên tách namespace/collection theo embedding version.
+For example, in a backend with a fixed-dimension schema, switching models from 768 to 1,024 dimensions usually requires a **new collection/index** or backend-supported schema migration. Even in backends capable of storing varied dimensions, mixing incompatible spaces inside one index still breaks retrieval; partition namespaces/collections by embedding version.
 
-### Exact search và approximate nearest neighbor
+### Exact search vs. approximate nearest neighbor
 
-- **Exact KNN:** so sánh chính xác trên tập dữ liệu đủ điều kiện, có thể đắt khi dataset lớn.
-- **ANN:** dùng index gần đúng để giảm độ trễ/tài nguyên, có thể bỏ lỡ một số kết quả thật sự gần nhất.
+- **Exact KNN:** compares exhaustively across eligible records; can become expensive on large datasets.
+- **ANN:** uses an approximate index to reduce latency and resource usage; may miss some true nearest neighbors.
 
-Khi so sánh hai embedding model, hãy cố giữ retrieval setup ổn định hoặc đo rõ ảnh hưởng của ANN. Nếu chỉ thay metric/index mà Recall@K thay đổi, chưa chắc đó là do model tốt/xấu hơn.
+When comparing two embedding models, keep the retrieval setup fixed or explicitly measure ANN's effect. If changing only the metric or index alters Recall@K, the difference may not be the embedding model itself.
 
-## 13. “Chọn model” cần xét khả năng triển khai và vận hành
+## 13. "Choosing a model" includes deployment and operations
 
-Không gian model thường có nhiều lựa chọn:
+The model landscape offers several trade-off categories:
 
-| Nhóm lựa chọn | Điểm mạnh | Đánh đổi cần đánh giá |
+| Option group | Strengths | Trade-offs to evaluate |
 | --- | --- | --- |
-| Dịch vụ embedding qua API | Triển khai nhanh, ít phải vận hành GPU | Chi phí theo request/token, quota, latency, dữ liệu đi qua nhà cung cấp |
-| Model chạy nội bộ | Kiểm soát vị trí xử lý và phiên bản | Tài nguyên CPU/GPU, cập nhật và vận hành |
-| Model đa ngôn ngữ | Có thể xử lý cả Việt/Anh, cross-lingual | Cần benchmark ngôn ngữ/ngành thực tế |
-| Model chuyên biệt theo lĩnh vực | Có thể mạnh với từ chuyên ngành | Có thể kém ngoài domain; rủi ro lock-in |
-| Model nhỏ, embedding ngắn | Storage và index có thể rẻ hơn | Chất lượng retrieval cần chứng minh bằng test |
-| Model lớn, embedding dài | Có thể biểu diễn tốt hơn một số tác vụ | Latency, cost, memory/index và throughput cao hơn |
+| API-based embedding service | Fast rollout, no GPU operations | Per-request/token cost, quotas, latency, data sent to provider |
+| Self-hosted model | Full control over processing location and version | CPU/GPU capacity, upgrades, and operations |
+| Multilingual model | Handles Vietnamese/English and cross-lingual queries | Requires real-world language/domain benchmarking |
+| Domain-specialized model | Strong on specialized terminology | May underperform out-of-domain; lock-in risk |
+| Small model, shorter embeddings | Lower storage and indexing cost | Retrieval quality must be proven by testing |
+| Large model, longer embeddings | May represent nuanced tasks better | Higher latency, cost, memory/index footprint, and lower throughput |
 
-**Không có quy tắc “vector nhiều chiều luôn tốt hơn”.** Kích thước embedding là một yếu tố trong đánh đổi chất lượng và chi phí, không phải thước đo trực tiếp mức hiểu ngữ nghĩa.
+**There is no rule that "higher-dimensional vectors are always better."** Embedding size is one variable in the quality-versus-cost trade-off, not a direct measure of semantic understanding.
 
-### Quyền riêng tư khi chọn nhà cung cấp
+### Privacy when choosing a provider
 
-Thông tin đầu vào embedding có thể chứa sở thích, quyết định và dữ liệu cá nhân từ hội thoại. Trước khi gửi đến API ngoài, phải xem xét:
+Embedding inputs can contain preferences, decisions, and personal data from conversations. Before sending text to an external API, verify:
 
-- Người dùng đã được thông báo và cơ sở xử lý dữ liệu có phù hợp không?
-- Có cần lọc/mask dữ liệu nhạy cảm trước khi embedding?
-- Nơi dữ liệu được xử lý, retention/telemetry và chính sách bảo mật của provider là gì?
-- Secret/API key được bảo quản thế nào?
-- Có phương án nội bộ nếu dữ liệu không được rời hạ tầng của tổ chức?
-- Ai có quyền truy cập embedding và metadata sau khi lưu?
+- Have users been informed, and is the lawful basis for processing appropriate?
+- Should sensitive data be filtered/masked before embedding?
+- Where is data processed, and what are the provider's retention/telemetry/security policies?
+- How are secrets/API keys protected?
+- Is there an internal hosting option if data cannot leave organizational infrastructure?
+- Who can access stored embeddings and metadata afterward?
 
-Embedding là vector nhưng **không được mặc định là dữ liệu vô hại hoặc đã ẩn danh**. Các vector và metadata có thể bộc lộ thông tin và phải chịu chính sách bảo vệ phù hợp.
+An embedding is a vector, yet **must never be assumed harmless or anonymized**. Both vectors and metadata can expose information and require proper protection.
 
-## 14. Đánh giá chất lượng với bộ truy vấn thật, không chỉ cảm giác
+## 14. Evaluating quality with real queries, not guesswork
 
-Một mô hình có thể cho điểm similarity rất cao nhưng trả tài liệu không đúng. Cần xây bộ đánh giá nội bộ từ các cặp:
+A model can emit very high similarity scores while returning the wrong document. Build an internal evaluation set from pairs like:
 
 ```text
-Query: "Hôm trước tôi chọn lưu lịch sử bằng gì?"
-Expected memory: "Đã chọn PostgreSQL vì cần JDBC và bền qua restart."
+Query: "What did I pick to store history earlier?"
+Expected memory: "Chose PostgreSQL because JDBC and restart durability are needed."
 
-Query: "Tại sao không chọn Redis?"
-Expected memory: "Đã quyết định ưu tiên persistence quan hệ,
-                  chưa chọn Redis cho lịch sử chính."
+Query: "Why wasn't Redis chosen?"
+Expected memory: "Decided to prioritize relational persistence;
+                  did not choose Redis for primary history."
 
-Query: "Có thay đổi lựa chọn database chưa?"
-Expected: kiểm tra sự kiện cập nhật mới nhất, không chỉ tìm một ký ức bất kỳ.
+Query: "Has the database choice changed?"
+Expected: check the latest update event rather than returning any arbitrary memory.
 ```
 
-Đưa vào cả ví dụ phủ định, ký ức gần nghĩa nhưng sai người/tenant, thông tin đã hết hạn, câu hỏi không có đáp án và nội dung phải bị xóa.
+Include negations, semantically close distractors belonging to wrong users/tenants, expired facts, unanswerable questions, and content marked for deletion.
 
-### Các thước đo
+### Evaluation metrics
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Recall@K | Bao nhiêu truy vấn có ký ức đúng nằm trong top K |
-| Precision@K | Bao nhiêu kết quả top K thực sự phù hợp |
-| MRR | Ký ức đúng đầu tiên được xếp hạng cao đến đâu |
-| nDCG@K | Xếp hạng khi có nhiều mức độ liên quan |
-| Filter-leakage rate | Có kết quả trái quyền/tenant xuất hiện không (phải bằng 0 theo yêu cầu an toàn) |
-| Latency p50/p95 | Độ trễ tạo embedding, tìm kiếm và lọc |
-| Storage/embedding cost | Chi phí cho mỗi lượng dữ liệu và lần truy hồi |
-| Freshness | Dữ liệu mới/cập nhật mất bao lâu để truy vấn được |
-| Answer groundedness | Model có dùng đúng ký ức được dẫn nguồn hay tự suy đoán |
+| Recall@K | Fraction of queries whose target memory appears in the top K |
+| Precision@K | Fraction of top K results that are genuinely relevant |
+| MRR | How high the first correct memory ranks |
+| nDCG@K | Ranking quality when relevance is graded |
+| Filter-leakage rate | Whether unauthorized/cross-tenant results appear (must be 0 for safety) |
+| Latency p50/p95 | Embedding, search, and filtering latency |
+| Storage/embedding cost | Cost per data volume and per retrieval |
+| Freshness | How quickly new/updated data becomes queryable |
+| Answer groundedness | Whether the model uses cited memories rather than fabricating |
 
-Đánh giá nên so sánh **cùng tập truy vấn, cùng quyền, cùng dataset, cùng topK và cấu hình index**. Với ANN cần báo cáo cấu hình index/recall. Nếu một model cho Recall@5 tốt hơn nhưng chi phí và latency cao gấp nhiều lần, vẫn phải xem tiêu chí nghiệp vụ ưu tiên điều gì.
+Compare models using the **same query set, permissions, dataset, topK, and index settings**. For ANN indexes, report index parameters and recall together. If one model achieves higher Recall@5 at several times the cost and latency, weigh it against business priorities.
 
-### Tình huống thiếu kết quả
+### Handling empty results
 
-Nếu không có memory phù hợp sau lọc và threshold, chatbot nên nói chưa có dữ kiện hoặc hỏi người dùng, thay vì suy ra câu trả lời từ một mẩu có similarity thấp. **Similarity cao không tự bảo đảm sự thật**; metadata nguồn và tính mới cần được đánh giá riêng.
+If no memory passes filtering and threshold checks, the chatbot should say no record exists or ask the user rather than guessing from a low-similarity snippet. **High similarity alone never guarantees truth**; source metadata and recency must be evaluated separately.
 
-## 15. Kết hợp bộ nhớ ngắn hạn và bộ nhớ ngữ nghĩa
+## 15. Combining short-term memory and semantic memory
 
-Một kiến trúc thường dùng:
+A common architecture:
 
 ```mermaid
 flowchart TD
-    A[Request có user tenant và conversationId] --> B[Authorize conversation]
-    B --> C[ChatMemory.get: hội thoại gần đây]
-    B --> D[EmbeddingModel: biểu diễn câu hỏi]
-    D --> E[Vector Store: tìm trong phạm vi được phép]
+    A[Request with user, tenant & conversationId] --> B[Authorize conversation]
+    B --> C[ChatMemory.get: recent turns]
+    B --> D[EmbeddingModel: embed question]
+    D --> E[Vector Store: search within allowed scope]
     E --> F[Relevance + recency + trust validation]
-    C --> G[Ghép prompt theo token budget]
+    C --> G[Assemble prompt within token budget]
     F --> G
-    G --> H[ChatModel trả lời]
-    H --> I[ChatMemory lưu lượt mới]
-    H --> J{Có sự kiện đáng nhớ và được phép lưu?}
-    J -->|Có| K[Memory extraction + embedding + vector upsert]
-    J -->|Không| L[Không ghi semantic memory]
+    G --> H[ChatModel responds]
+    H --> I[ChatMemory stores new turn]
+    H --> J{Memorable event & allowed to persist?}
+    J -->|Yes| K[Memory extraction + embedding + vector upsert]
+    J -->|No| L[Skip semantic memory write]
 ```
 
-Đây là **một thiết kế tham khảo**, không phải luồng mặc định của Spring AI. Ứng dụng có thể chọn thời điểm ghi và xử lý lỗi khác. Quan trọng là tách:
+This is a **reference design**, not a built-in default Spring AI workflow. Applications may choose different write timings and error handling. Crucially, separate:
 
-- **Short-term memory:** thông điệp còn trong `MessageWindowChatMemory`.
-- **Semantic long-term memory:** mẩu thông tin được phép lưu dưới dạng document/vector.
-- **Transcript archive:** nếu cần truy xuất nguyên văn toàn bộ lịch sử, là kho nghiệp vụ riêng.
-- **Retrieval context:** những mẩu đã được chọn để đi vào prompt của lượt hiện tại.
+- **Short-term memory:** messages currently inside `MessageWindowChatMemory`.
+- **Semantic long-term memory:** approved facts stored as documents/vectors.
+- **Transcript archive:** a separate business store if verbatim full history retrieval is needed.
+- **Retrieval context:** the items selected for the current turn's prompt.
 
-Không tự embedding mọi câu nói rồi gọi đó là bộ nhớ dài hạn tốt. Nên lưu quyết định, sở thích ổn định, trạng thái nghiệp vụ cần thiết và những dữ kiện đã được phép ghi nhớ, kèm nguồn và cơ chế cập nhật.
+Never embed every utterance and call that good long-term memory. Store decisions, stable preferences, necessary domain state, and authorized facts along with provenance and update mechanisms.
 
-### Khi người dùng sửa một quyết định
+### When the user revises a decision
 
-Giả sử tuần trước chọn PostgreSQL nhưng hôm nay đổi sang MongoDB. Một vector store có thể tìm thấy **cả hai mẩu**. Nếu chỉ chọn result có similarity cao nhất mà bỏ qua thời gian/phiên bản, chatbot có thể trả lời bằng quyết định đã lỗi thời.
+Suppose PostgreSQL was chosen last week, and today the user switches to MongoDB. A vector store may retrieve **both entries**. Picking purely by highest similarity while ignoring timestamps/versions can cause the chatbot to cite the superseded choice.
 
-Thiết kế nên có:
+Your design should include:
 
-1. Khóa sự kiện/decision ID để nhận biết hai phiên bản của cùng quyết định.
-2. Metadata `validFrom`, `updatedAt`, `status` như `active`/`superseded` do ứng dụng quản lý.
-3. Quy tắc loại mẩu superseded khỏi truy hồi bình thường hoặc gắn chú thích lịch sử khi cần.
-4. Upsert/delete có kiểm tra quyền, đồng bộ nguồn archive nếu dùng.
-5. Cách xử lý khi ghi vector mới lỗi sau khi trạng thái nghiệp vụ đã đổi.
+1. An event/decision ID key linking revisions of the same decision.
+2. Application-managed metadata such as `validFrom`, `updatedAt`, and `status` (`active`/`superseded`).
+3. Rules excluding superseded items from normal retrieval or annotating history when needed.
+4. Authorized upserts/deletions synchronized with any archive store in use.
+5. Recovery handling if writing the new vector fails after business state changed.
 
-Vector Store không tự biết “ký ức mới thắng ký ức cũ” nếu ứng dụng không biểu diễn và thực thi chính sách.
+A Vector Store cannot know "newer memory wins over older memory" unless your application models and enforces that policy.
 
-## 16. Kiểm soát truy cập: filter phải áp dụng ở tầng truy hồi
+## 16. Access control: filters must apply at retrieval time
 
-Một ký ức có thể được gắn:
+A memory entry might carry:
 
 ```text
-tenantId:       tenant-7
-userId:         user-42
-conversationId: thread-9
-kind:           project_decision
+tenantId:         tenant-7
+userId:           user-42
+conversationId:   thread-9
+kind:             project_decision
 embeddingVersion: embedding-v1
 ```
 
-Khi user 42 hỏi, chỉ nên tìm trong tập dữ liệu mà user 42 được phép đọc. Có thể là memory riêng, memory chia sẻ theo workspace hoặc tài liệu được cấp quyền. **Không luôn giới hạn theo conversationId** nếu sản phẩm cố ý cho phép ghi nhớ xuyên các cuộc hội thoại của cùng user; nhưng trong trường hợp đó vẫn phải bảo đảm quyền dùng memory đã được người dùng/ứng dụng cho phép.
+When user 42 asks a question, search only the dataset user 42 is authorized to read—whether private memory, workspace-shared memory, or explicitly granted docs. **Do not always restrict to `conversationId`** if your product intentionally supports cross-conversation memory for the same user; even then, verify user/application consent for that memory scope.
 
-### Hai lỗi nghiêm trọng
+### Two severe mistakes
 
-**Lỗi A — chỉ lọc ở prompt:** vector search quét dữ liệu toàn tenant/collection rồi sau đó mới bỏ kết quả không thuộc user. Dữ liệu không được phép có thể đã bị truy cập và có thể ảnh hưởng topK/latency. Ưu tiên filter hoặc cơ chế cách ly được áp dụng **ngay tại truy hồi**, cùng kiểm tra quyền ở tầng ứng dụng khi cần.
+**Mistake A — filtering only at the prompt:** vector search scans an entire tenant/collection and discards unauthorized items afterward. Unauthorized data has already been accessed and can skew `topK` and latency. Apply filters or isolation **at retrieval time**, paired with application-layer permission checks.
 
-**Lỗi B — tin tenant ID từ client:** client gửi `tenantId=other-tenant` rồi ứng dụng dùng thẳng vào query. Phải lấy tenant/user từ danh tính đã xác thực, không từ chuỗi tự khai.
+**Mistake B — trusting client-supplied tenant IDs:** the client sends `tenantId=other-tenant` and the app drops it straight into the query. Derive tenant/user from authenticated identity, never from self-reported strings.
 
-Nếu backend không hỗ trợ filter bắt buộc một cách an toàn, **không thực hiện truy vấn rộng rồi hy vọng kết quả không lộ**. Cân nhắc collection/index riêng theo phạm vi hoặc thay backend.
+If a backend cannot safely enforce mandatory filters, **never run an unfiltered broad search hoping nothing leaks**. Partition into separate collections/indexes by scope or switch backends.
 
-### Xóa ký ức
+### Deleting memories
 
-`ChatMemory.clear(conversationId)` chỉ thay đổi bộ nhớ chat trong phạm vi implementation. Nó **không tự xóa** document/vector trong Vector Store, cũng không xóa transcript archive, summary, logs hoặc backup. Cần duy trì mapping từ user/thread/decision ID đến document IDs và quy trình xóa trên các kho thuộc phạm vi.
+`ChatMemory.clear(conversationId)` only modifies chat memory for that implementation. It **does not automatically delete** documents/vectors in the Vector Store, nor does it clear transcript archives, summaries, logs, or backups. Maintain mappings from user/thread/decision IDs to document IDs and run deletion workflows across all relevant stores.
 
-## 17. Đổi embedding model: vì sao phải re-embedding?
+## 17. Changing embedding models: why re-embedding is necessary
 
-Tình huống: hệ thống đang chạy Model-A, index dimension 768. Bạn muốn chuyển sang Model-B, dimension 1.024 hoặc vẫn 768 nhưng chất lượng tiếng Việt tốt hơn.
+Scenario: production runs Model-A with a 768-dimension index. You want to upgrade to Model-B at 1,024 dimensions—or still 768 dimensions with stronger Vietnamese quality.
 
-**Không nên** chỉ thay bean `EmbeddingModel` và giữ nguyên vector cũ. Hai phía có thể sai dimension hoặc khác không gian ngữ nghĩa.
+**Do not** merely swap the `EmbeddingModel` bean while keeping old vectors. The two sides may mismatch in dimensions or inhabit different semantic spaces.
 
-Một quy trình migration bền vững:
+A resilient migration workflow:
 
 ```mermaid
 flowchart TD
-    A[Kho nguồn text và metadata được phép lưu] --> B[Model embedding cũ + index v1]
-    A --> C[Model embedding mới + index v2]
-    C --> D[Backfill các mẩu ký ức]
-    D --> E[Kiểm tra dimension và record count]
-    E --> F[Offline evaluation tiếng Việt và quyền]
-    F --> G{Đạt quality/cost/latency?}
-    G -->|Không| H[Giữ v1, điều chỉnh pipeline]
-    G -->|Có| I[Canary hoặc shadow retrieval]
-    I --> J[Chuyển query sang v2]
-    J --> K[Theo dõi và rollback nếu cần]
+    A[Authorized source text & metadata store] --> B[Old embedding model + index v1]
+    A --> C[New embedding model + index v2]
+    C --> D[Backfill memory entries]
+    D --> E[Verify dimensions & record count]
+    E --> F[Offline Vietnamese & auth evaluation]
+    F --> G{Meets quality/cost/latency?}
+    G -->|No| H[Keep v1, tune pipeline]
+    G -->|Yes| I[Canary or shadow retrieval]
+    I --> J[Switch queries to v2]
+    J --> K[Monitor & rollback if needed]
 ```
 
-### Các bước quan trọng
+### Key migration steps
 
-1. **Ghim phiên bản** model cũ và mới, dimension, metric, preprocessing và embedding mode.
-2. **Giữ văn bản nguồn có quyền** để tạo lại vector; chỉ có vector cũ thường không đủ để suy ra chính xác vector của model mới.
-3. **Tạo index/collection v2** có schema đúng; không trộn vector v1/v2 vào cùng phép tìm kiếm nếu không có cơ sở tương thích.
-4. **Backfill** theo lô có idempotency; ghi metadata `embeddingVersion` và thống kê số lượng lỗi.
-5. **Xử lý ghi mới trong thời gian chuyển đổi:** tạm dual-write hai index hoặc dùng event/outbox và replay, có kiểm soát phiên bản.
-6. **Chạy đánh giá song song** trên bộ truy vấn tiếng Việt thật, gồm permission tests, hiệu năng và chất lượng.
-7. **Canary/rollout** truy vấn theo tỉ lệ có giám sát; không trộn score của hai index như thể cùng thang đo.
-8. **Giữ đường rollback** đến v1 cho đến khi v2 được xác minh và dữ liệu nhất quán.
-9. **Gỡ v1 có kiểm soát**, tính tới retention, backup và yêu cầu xóa.
+1. **Pin versions** of both old and new models, dimensions, metrics, preprocessing, and embedding modes.
+2. **Retain authorized source text** to recompute vectors; old vectors alone cannot accurately derive new-model vectors.
+3. **Create a v2 index/collection** with the right schema; never mix v1 and v2 vectors in one search without proven compatibility.
+4. **Backfill** in idempotent batches; record `embeddingVersion` metadata and track error counts.
+5. **Handle live writes during cutover:** temporarily dual-write both indexes or replay from an event/outbox log with version control.
+6. **Run parallel evaluation** on real Vietnamese queries, including authorization tests, latency, and retrieval quality.
+7. **Canary/roll out** query traffic progressively with monitoring; never merge raw scores across two indexes as if they shared one scale.
+8. **Keep a rollback path** to v1 until v2 is verified and consistent.
+9. **Retire v1 cleanly**, respecting retention, backups, and deletion requests.
 
-### Đổi model nhưng vẫn cùng dimension?
+### Changing models while keeping the same dimension?
 
-Vẫn áp dụng nguyên tắc migration. **Cùng dimension không phải chứng nhận tương thích semantic space**. Ngay cả đổi revision của một model cũng cần kiểm chứng chất lượng; re-embedding thường là cách an toàn để đảm bảo tất cả ký ức nằm trong cùng không gian.
+The same migration rules apply. **Matching dimensions never certify semantic-space compatibility.** Even changing revisions of a single model warrants quality verification; re-embedding is usually the safest way to keep all memories in one consistent space.
 
-### Nếu chưa thể backfill ngay
+### What if you cannot backfill immediately?
 
-Có thể giữ v1 cho các query đối với dữ liệu v1, đồng thời xây v2 tách biệt. Nhưng việc hợp nhất hai danh sách kết quả cần chiến lược rank fusion/reranking được đánh giá; không so sánh trực tiếp similarity score của hai mô hình nếu chưa hiệu chuẩn. Khi hệ thống đủ dữ liệu v2, mới chuyển default sang index mới.
+You can route v1 queries against v1 data while building v2 separately. Merging two result lists requires an evaluated rank-fusion/reranking strategy; never compare uncalibrated similarity scores across two models directly. Switch the default to the new index only once v2 coverage is sufficient.
 
-## 18. Tính nhất quán và hành vi lỗi của semantic memory
+## 18. Consistency and failure modes of semantic memory
 
-Tạo embedding và ghi Vector Store là thao tác bên ngoài vòng gọi model chính. Có thể xảy ra:
+Generating embeddings and writing to a Vector Store happen outside the primary model-call loop. Possible failures include:
 
-| Sự cố | Hậu quả | Giải pháp cần cân nhắc |
+| Incident | Consequence | Mitigation to consider |
 | --- | --- | --- |
-| Embedding API timeout | Không có vector mới | Retry có kiểm soát, DLQ/outbox, trạng thái pending |
-| VectorStore add thành công nhưng response timeout | Retry tạo hai document trùng | Stable document ID và idempotent upsert nếu backend hỗ trợ |
-| ChatMemory đã ghi nhưng semantic memory chưa ghi | Lượt hiện tại còn trong chat, dài hạn chưa tìm được | Job bù dữ liệu, trạng thái ingestion và monitoring |
-| User sửa quyết định khi index chưa cập nhật | Truy hồi ký ức cũ | Version/timestamp, lọc trạng thái, đồng bộ event |
-| Index eventual consistency | Query ngay sau add có thể chưa thấy document | Điều chỉnh UX, retry/read-after-write policy |
-| Đổi dimension nhưng quên tạo index mới | Lỗi ghi hoặc tìm kiếm | Startup compatibility check, migration có version |
-| Xóa document từ một index mà quên index cũ | Dữ liệu vẫn truy hồi được từ v1 | Delete fan-out, kiểm tra mọi version, lifecycle cleanup |
-| Retrieval bị thiếu bộ lọc tenant | Truy cập sai phạm vi | Fail closed, kiểm thử quyền, cách ly backend |
+| Embedding API timeout | New vector missing | Bounded retries, DLQ/outbox, pending status |
+| VectorStore `add` succeeds but response times out | Retry creates duplicate documents | Deterministic document IDs and idempotent upsert where supported |
+| ChatMemory updated while semantic memory failed | Current turn visible in chat, missing in long-term recall | Backfill/reconciliation job, ingestion status tracking, monitoring |
+| User revises decision before index catches up | Stale memory retrieved | Versioning/timestamps, status filtering, event sync |
+| Eventual consistency in index | Immediate post-add query misses document | UX expectations, retry/read-after-write policy |
+| Changed dimension without creating new index | Write or search errors | Startup compatibility checks, versioned migrations |
+| Deleted document from one index while forgetting old index | Data still retrievable from v1 | Delete fan-out, check all index versions, lifecycle cleanup |
+| Retrieval missing tenant filter | Cross-scope access | Fail closed, authorization tests, backend isolation |
 
-Không hứa “ghi nhớ ngay lập tức” khi pipeline embedding bất đồng bộ. Nếu trải nghiệm cần read-your-writes, hãy có cơ chế hiển thị trạng thái, tìm trong memory ngắn hạn hoặc bảo đảm đồng bộ trước khi báo đã lưu.
+Never promise "instant recall" when the embedding pipeline is asynchronous. If UX requires read-your-writes, surface ingestion status, fall back to short-term memory, or ensure synchronous persistence before confirming.
 
-## 19. Chi phí: model, vector, index và token ngữ cảnh
+## 19. Cost: model, vectors, index, and context tokens
 
-Một phép cân đối gồm:
+Key components to balance:
 
-**Chi phí tạo embedding**
+**Embedding generation cost**
 
 ```text
-Tổng khối lượng embedding
-  = dữ liệu ingestion ban đầu
-  + ký ức được bổ sung/cập nhật mỗi ngày
-  + truy vấn cần embedding
-  + chi phí re-embedding khi nâng cấp
+Total embedding volume
+  = initial ingestion dataset
+  + daily added/updated memories
+  + queries requiring embedding
+  + re-embedding during upgrades
 ```
 
-Chi phí thực tế phụ thuộc chính sách tính giá của provider hoặc tài nguyên CPU/GPU nội bộ. Cần thử batching, caching hợp lệ, rate limit và thời gian thực thi. Không cache embedding chứa dữ liệu nhạy cảm xuyên tenant.
+Actual cost depends on provider pricing or internal CPU/GPU resources. Evaluate batching, valid caching, rate limits, and execution time. Never cache embeddings containing sensitive data across tenants.
 
-**Chi phí lưu Vector Store**
+**Vector Store storage cost**
 
 ```text
-Dung lượng vector thô gần đúng
-  ≈ số vector × dimension × số byte cho mỗi tọa độ
+Approximate raw vector footprint
+  ≈ vector count × dimension × bytes per coordinate
 ```
 
-Với vector float32, một tọa độ chiếm khoảng 4 byte; ví dụ 100.000 vector × 768 chiều × 4 byte ≈ 307,2 MB theo đơn vị thập phân **chỉ cho payload vector thô**. Cần tính thêm metadata, nội dung text, index ANN, replication, backup và overhead của hệ quản trị. Nếu dùng float16 hoặc lượng tử hóa, mức precision/dung lượng thay đổi và phải đo ảnh hưởng chất lượng.
+With float32 vectors, each coordinate takes 4 bytes; for example, 100,000 vectors × 768 dimensions × 4 bytes ≈ 307.2 MB in decimal units **for raw vector payloads alone**. Add metadata, original text, ANN index structures, replication, backups, and database overhead. Using float16 or quantization changes precision and footprint—always measure impact on retrieval quality.
 
-**Chi phí gọi ChatModel**
+**ChatModel inference cost**
 
-Vector Store có thể trả 20 ký ức nhưng chỉ nên đưa số lượng phù hợp vào prompt, sau lọc và token budgeting. `topK` và `similarityThreshold` ảnh hưởng số document được chọn; chúng không tự bảo đảm câu trả lời đúng hoặc prompt không vượt token limit.
+A Vector Store might retrieve 20 memories, yet only a curated subset should enter the prompt after filtering and token budgeting. `topK` and `similarityThreshold` influence candidate counts; they do not by themselves ensure accuracy or keep prompts under token limits.
 
-### Quyết định chọn model theo tổng chi phí
+### Choosing a model by total cost
 
-Model embedding rẻ hơn nhưng recall thấp có thể khiến bạn phải tăng topK, gọi reranker hoặc tăng token prompt, làm tổng chi phí tăng. Ngược lại, model có chất lượng cao có thể giảm tài liệu phải gửi model. Nên tối ưu **chất lượng câu trả lời sau truy hồi trên chi phí tổng thể**, không chỉ giá embedding cho 1.000 token.
+A cheaper embedding model with lower recall may force higher `topK`, extra reranker calls, or bloated prompts—raising total system cost. Conversely, a higher-quality model may let you pass fewer passages to the LLM. Optimize **post-retrieval answer quality per total cost**, not merely embedding price per 1,000 tokens.
 
-## 20. Quy trình chọn embedding model cho một dự án thực tế
+## 20. Process for choosing an embedding model on a real project
 
-Có thể dùng bảng quyết định sau trước khi chốt model:
+Use this decision table before locking in a model:
 
-| Bước | Việc cần làm | Kết quả có thể kiểm chứng |
+| Step | Action | Verifiable artifact |
 | --- | --- | --- |
-| 1. Định nghĩa ký ức | Những thông tin nào được phép ghi nhớ? | Schema memory, nguồn, retention |
-| 2. Lập bộ truy vấn | Câu hỏi tiếng Việt, paraphrase, phủ định, không đáp án | Dataset có nhãn relevance |
-| 3. Chọn ứng viên | Model đa ngôn ngữ/API/nội bộ và cấu hình cụ thể | Danh sách model/version, chi phí |
-| 4. Đo đầu ra | Dimension, vector hữu hạn, latency, batch | Báo cáo compatibility |
-| 5. Tạo index thử | Dimension, metric, metadata filter | Schema và index đúng với model |
-| 6. Ingest tập thử | Chunking, embedding, IDs, metadata | Số document hợp lệ, lỗi và thời gian |
-| 7. Đánh giá retrieval | Recall@K, MRR, nDCG, precision, latency | So sánh có kiểm soát |
-| 8. Kiểm tra quyền | Tenant/user/conversation filter và xóa | Không truy hồi trái quyền |
-| 9. Đánh giá model answer | Có grounded, đúng thông tin mới nhất không? | Bộ test end-to-end |
-| 10. Chuẩn bị nâng cấp | Version, re-embedding, rollback, monitoring | Runbook và trách nhiệm vận hành |
+| 1. Define memory | Which facts are permitted to persist? | Memory schema, provenance, retention policy |
+| 2. Build query set | Vietnamese questions, paraphrases, negations, unanswerables | Labeled relevance dataset |
+| 3. Shortlist candidates | Multilingual/API/self-hosted models & concrete configs | Model/version shortlist and pricing |
+| 4. Measure outputs | Dimensions, finite values, latency, batching | Compatibility report |
+| 5. Create test index | Dimension, metric, metadata filters | Schema and index aligned with model |
+| 6. Ingest test set | Chunking, embedding, IDs, metadata | Valid doc counts, errors, and timing |
+| 7. Evaluate retrieval | Recall@K, MRR, nDCG, precision, latency | Controlled comparison |
+| 8. Verify permissions | Tenant/user/conversation filters and deletion | Zero unauthorized retrieval |
+| 9. Evaluate model answers | Grounded, reflects latest facts? | End-to-end test suite |
+| 10. Plan upgrades | Versioning, re-embedding, rollback, monitoring | Runbook and operational ownership |
 
-### Cách chấm điểm lựa chọn
+### Scoring model choices
 
-Một bảng trọng số có thể dùng cho bài tập nhóm:
+An illustrative weighting table for team evaluation:
 
-| Tiêu chí | Trọng số minh họa |
+| Criterion | Illustrative weight |
 | --- | ---: |
-| Chất lượng retrieval tiếng Việt trên dữ liệu thật | 35% |
-| Bảo mật, residency và chính sách xử lý dữ liệu | 25% |
-| Chi phí embedding + lưu vector + query | 15% |
-| Độ trễ và throughput | 15% |
-| Vận hành, phiên bản và khả năng migration | 10% |
+| Vietnamese retrieval quality on real data | 35% |
+| Security, residency, and data-handling policy | 25% |
+| Embedding + vector storage + query cost | 15% |
+| Latency and throughput | 15% |
+| Operations, versioning, and migration readiness | 10% |
 
-Các trọng số chỉ là **ví dụ**, không phải khuyến nghị bắt buộc. Với dữ liệu rất nhạy cảm, bảo mật/residency có thể là điều kiện tiên quyết không thể bù bằng điểm chất lượng. Với dịch vụ realtime, latency có thể quan trọng hơn.
+These weights are **illustrative only**, not mandatory recommendations. For highly sensitive data, security/residency may be a hard gate that quality scores cannot override. For real-time systems, latency may carry far more weight.
 
-## 21. Bài thực hành: phát hiện tương thích và đo chất lượng
+## 21. Lab: checking compatibility and measuring quality
 
-### Bước 1. Xác định hợp đồng embedding
+### Step 1. Define the embedding contract
 
-Viết ra tên model/version, dimension đo bằng `EmbeddingModel.embed(...)`, metric và phương thức chuẩn hóa dự kiến, cách chunking, giới hạn input, yêu cầu tiếng Việt và metadata quyền.
+Document the model name/version, dimension measured via `EmbeddingModel.embed(...)`, expected metric and normalization, chunking rules, input limits, Vietnamese requirements, and authorization metadata.
 
-### Bước 2. Tạo năm mẩu ký ức thử nghiệm
+### Step 2. Create five test memory entries
 
-Ví dụ:
+Example:
 
 ```text
-M1: Người dùng chọn PostgreSQL để lưu lịch sử Spring AI vì cần JDBC.
-M2: Người dùng chọn Vector Store để truy hồi tài liệu về embedding.
-M3: Người dùng không muốn lưu các access token trong bộ nhớ.
-M4: Người dùng đang thử MessageWindowChatMemory với maxMessages=12.
-M5: Người dùng đổi lựa chọn lưu hội thoại từ PostgreSQL sang MongoDB.
+M1: User chose PostgreSQL to store Spring AI history because JDBC is needed.
+M2: User chose Vector Store to retrieve documents about embeddings.
+M3: User does not want access tokens stored in memory.
+M4: User is testing MessageWindowChatMemory with maxMessages=12.
+M5: User switched conversation persistence from PostgreSQL to MongoDB.
 ```
 
-Gắn `tenantId`, `userId`, `conversationId`, `sourceMessageId`, `updatedAt` và `status` nếu schema nghiệp vụ cần. Đối với M1/M5, đánh dấu mẩu cũ `superseded` khi quyết định mới đã được xác nhận.
+Attach `tenantId`, `userId`, `conversationId`, `sourceMessageId`, `updatedAt`, and `status` as required by your domain schema. For M1/M5, mark the older item `superseded` once the new decision is confirmed.
 
-### Bước 3. Tạo embedding và ghi Vector Store
+### Step 3. Generate embeddings and write to Vector Store
 
-Dùng `VectorStore.add(List<Document>)` theo ví dụ và kiểm tra số vector ghi thành công. Xác minh không có vector NaN/Infinity, không lỗi dimension và metadata được lưu đủ.
+Use `VectorStore.add(List<Document>)` as shown and verify the count of written vectors. Confirm there are no NaN/Infinity coordinates, no dimension errors, and full metadata persistence.
 
-### Bước 4. Truy hồi với câu hỏi paraphrase
+### Step 4. Retrieve with paraphrased questions
 
-Thử:
+Try:
 
-- “Trước đây tôi chọn DB gì cho bộ nhớ?”
-- “Cơ sở dữ liệu hiện tại của chatbot là gì?”
-- “Tôi có muốn lưu token truy cập không?”
-- “Cửa sổ message đang đặt bao nhiêu?”
-- “Làm sao tìm nội dung liên quan về embedding?”
+- "Which DB did I pick for memory earlier?"
+- "What is the chatbot's current database?"
+- "Do I want access tokens stored?"
+- "What is the message window currently set to?"
+- "How do I search for related content on embeddings?"
 
-Ghi nhận kết quả topK và thứ tự. Không chỉ nhìn score; kiểm tra mẩu tìm được có **đúng sự kiện và trạng thái mới nhất**.
+Record topK results and ordering. Look beyond scores: verify whether retrieved items reflect **the right event and latest state**.
 
-### Bước 5. Kiểm thử hai model cùng chiều
+### Step 5. Test two same-dimension models
 
-Nếu có hai model cùng dimension nhưng khác không gian, đưa dữ liệu bằng Model-A vào index A rồi thử query bằng Model-B trong một bản thử nghiệm **không phục vụ người dùng**. So sánh với truy vấn bằng Model-A và ghi nhận chất lượng. Mục đích là chứng minh **cùng chiều không đủ**, không lấy kết quả trùng hợp từ vài câu làm bảo đảm tương thích.
+If you have two models sharing a dimension but trained in different spaces, index data with Model-A into index A, then query with Model-B in a **non-user-facing** test run. Compare against querying with Model-A and record quality. The goal is to prove **matching dimensions are insufficient**, not to treat coincidental hits on a few queries as proof of compatibility.
 
-### Bước 6. Kiểm thử quyền và xóa dữ liệu
+### Step 6. Test permissions and deletion
 
-- Tạo memory của tenant A và tenant B.
-- Truy vấn từ user thuộc A: không được nhận memory riêng của B.
-- Thử sửa `tenantId` từ client: backend phải bỏ qua giá trị không tin cậy hoặc từ chối.
-- Xóa M3 theo yêu cầu đã xác nhận: kiểm tra index hiện hành và index cũ (nếu migration), tóm tắt/archive nếu thuộc phạm vi xóa.
-- Đảm bảo log không chứa toàn bộ văn bản nhạy cảm của M3.
+- Create memories for tenant A and tenant B.
+- Query as a user in tenant A: must never receive B's private memories.
+- Send a spoofed `tenantId` from the client: the backend must ignore untrusted input or reject the request.
+- Delete M3 upon confirmed request: check both active and legacy indexes (if migrating), plus summaries/archives in deletion scope.
+- Verify logs do not print sensitive verbatim text from M3.
 
-### Bước 7. Giả lập nâng cấp model
+### Step 7. Simulate a model upgrade
 
-Tạo index v2, backfill cùng năm ký ức từ text nguồn, đo dimension và metric, chạy cùng bộ truy vấn rồi so sánh Recall@K, thứ tự và chi phí. Định nghĩa cách rollback nếu v2 kém hơn hoặc lỗi.
+Create index v2, backfill the same five memories from source text, measure dimensions and metrics, run the same query suite, and compare Recall@K, ranking, and cost. Define rollback steps if v2 underperforms or fails.
 
-### Bước 8. Ghép với ChatMemory
+### Step 8. Combine with ChatMemory
 
-Gửi hai lượt qua `ChatClient` có `MessageChatMemoryAdvisor`. Sau đó xóa/loại message cũ khỏi cửa sổ test, nhưng giữ một mẩu semantic memory đã được phép lưu. Truy vấn lại với metadata filter; quan sát một ký ức cũ được cung cấp như **ngữ cảnh tham khảo**, không bị nhầm là câu user vừa gửi hoặc system instruction.
+Send two turns through `ChatClient` with `MessageChatMemoryAdvisor`. Then clear/evict old messages from the test window while retaining one authorized semantic memory item. Query again with metadata filtering; observe that the older memory is supplied as **reference context**, without being mistaken for the user's latest turn or a system instruction.
 
-## 22. Chẩn đoán lỗi thường gặp
+## 22. Common troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| VectorStore báo dimension mismatch | Đổi model/dimension nhưng index vẫn cũ | Đo `embed(...).length`, kiểm tra schema |
-| Không lỗi nhưng retrieval rất kém | Trộn hai model cùng chiều nhưng khác không gian | Kiểm tra model/version ghi và tìm |
-| Query tiếng Việt không ra ký ức đúng | Model thiếu năng lực tiếng Việt, chunk thiếu ngữ cảnh | Bộ test Việt/Anh, kiểm tra text nguồn và cách chunk |
-| Similarity score thấp bất thường | Metric/normalization/mode chưa phù hợp | Xác minh provider recommendation và index |
-| Đổi provider thì threshold không còn đúng | Score scale khác backend/model | Đánh giá threshold trên dataset mới |
-| Có memory nhưng không xuất hiện trong câu trả lời | Retrieval chưa ghép prompt, topK/threshold/lọc | Inspect document được lấy và prompt thực |
-| Kết quả chứa dữ liệu user khác | Thiếu metadata filtering/authorization | Kiểm thử tenant ACL ở truy hồi |
-| Trợ lý trả quyết định cũ | Không quản lý superseded/updatedAt | Theo dõi version và recency |
-| Ghi semantic memory trễ | Pipeline async, embedding lỗi hoặc index eventual consistency | Theo dõi queue, retries và ingestion status |
-| Văn bản dài không tìm được ý chính | Truncated input hoặc chunk quá dài | Đo token, xem chunk và logs an toàn |
-| Chi phí cao bất thường | Ghi mọi message, overlap lớn, re-embed liên tục | Đếm volume, batch, tính toán cost |
-| Xóa ChatMemory nhưng vector vẫn còn | Hai kho độc lập | Kiểm tra delete fan-out, mapping document ID |
-| Nâng model làm chất lượng sụt | Chưa re-embedding hoặc benchmark sai | Dual index, regression test, rollback |
+| VectorStore reports dimension mismatch | Model/dimension changed on an old index | Measure `embed(...).length`; inspect schema |
+| No error, yet retrieval is terrible | Mixed two same-dimension models from different spaces | Check write and query model/version |
+| Vietnamese queries miss the right memory | Model lacks Vietnamese capability, or chunks lack context | Run Vietnamese/English test set; inspect source text & chunks |
+| Unusually low similarity scores | Metric/normalization/mode mismatch | Check provider recommendations and index config |
+| Threshold breaks after switching providers | Score scale differs across backends/models | Re-calibrate threshold on new dataset |
+| Memory exists but never appears in answers | Retrieval not wired to prompt, or filtered out by topK/threshold | Inspect retrieved documents and assembled prompt |
+| Results contain another user's data | Missing metadata filtering/authorization | Audit tenant ACLs at retrieval |
+| Assistant repeats outdated decision | `superseded`/`updatedAt` unmanaged | Track versions and recency |
+| Semantic memory writes lag | Async pipeline, embedding failure, or eventual consistency | Monitor queues, retries, and ingestion status |
+| Long text misses key point | Input truncated or chunks too large | Measure tokens, inspect chunks and safe logs |
+| Unusually high cost | Indexing every message, huge overlap, constant re-embedding | Track volume, batch, calculate cost |
+| Deleted ChatMemory yet vectors remain | Two independent stores | Audit delete fan-out and document ID mappings |
+| Model upgrade drops quality | Missing re-embedding or flawed benchmark | Dual-index, regression tests, rollback |
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-assessment questions
 
-1. Vì sao hai model cùng tạo vector 768 chiều vẫn có thể không dùng chung một index?
-2. Khi model hỗ trợ giảm dimension, bạn nên lấy dimension từ tên model hay vector đầu ra thực tế?
-3. Cosine similarity khác inner product ở điểm nào khi vector chưa chuẩn hóa?
-4. Vì sao `MessageWindowChatMemory` không thay thế được bộ nhớ ngữ nghĩa?
-5. `ChatMemory.CONVERSATION_ID` có tự lọc query của Vector Store theo conversation ID không?
-6. Điều gì xảy ra khi embedding model xử lý kém câu hỏi tiếng Việt không dấu?
-7. Vì sao một mẩu ký ức cần có chủ thể, sự kiện và nguồn thay vì chỉ câu “Tôi chọn cái đó”?
-8. Khi người dùng đổi quyết định từ PostgreSQL sang MongoDB, retrieval nên dùng metadata/version như thế nào?
-9. Vì sao `similarityThreshold=0.8` không phải chuẩn phổ quát giữa mọi model và backend?
-10. Khi dùng model có query/document prefix riêng, điều gì cần kiểm tra?
-11. Nếu index ANN nhanh hơn nhưng bỏ sót ký ức đúng, nên đo chỉ số nào?
-12. Khi đổi model từ 768 sang 1.024 chiều, các bước tối thiểu để migrate an toàn là gì?
-13. Vector embedding có thể được coi là dữ liệu đã ẩn danh hoàn toàn không?
-14. Lỗi gì xảy ra nếu ứng dụng tìm toàn kho trước rồi mới lọc tenant ở danh sách topK?
-15. Ghi `VectorStore.add(...)` thành công có bảo đảm document đã xuất hiện ngay trong mọi query hay chưa?
-16. Vì sao cùng một ký ức có thể cần được xóa ở ChatMemory, Vector Store và archive theo những quy trình khác nhau?
+1. Why might two models that both output 768-dimensional vectors still be unable to share one index?
+2. When a model supports reduced dimensions, should you trust the model name or the actual output vector length?
+3. How does cosine similarity differ from inner product when vectors are unnormalized?
+4. Why can't `MessageWindowChatMemory` replace semantic memory?
+5. Does `ChatMemory.CONVERSATION_ID` automatically filter Vector Store queries by conversation ID?
+6. What happens when an embedding model handles unaccented Vietnamese queries poorly?
+7. Why should a memory item include subject, event, and source rather than just "I picked that one"?
+8. When a user switches from PostgreSQL to MongoDB, how should retrieval use metadata/versioning?
+9. Why isn't `similarityThreshold=0.8` a universal standard across all models and backends?
+10. When using a model with separate query/document prefixes, what must you verify?
+11. If an ANN index is faster yet misses true memories, which metric should you measure?
+12. When upgrading a model from 768 to 1,024 dimensions, what are the minimum steps for a safe migration?
+13. Can vector embeddings be treated as fully anonymized data?
+14. What flaw occurs if an application searches the whole store first and only filters tenants within the topK list?
+15. Does a successful `VectorStore.add(...)` call guarantee the document appears immediately in every query?
+16. Why might the same memory need different deletion workflows across ChatMemory, Vector Store, and archives?
 
-## 24. Nguyên tắc cần nhớ
+## 24. Principles to remember
 
-**Một embedding model chỉ tương thích với Vector Store khi đáp ứng cả điều kiện về cấu trúc lẫn điều kiện về không gian ngữ nghĩa.** Dimension phải khớp index; metric và normalization phải phù hợp; vector lúc ghi và lúc tìm cần đến từ model, version, preprocessing và retrieval mode được thiết kế để so sánh với nhau. **Cùng chiều là điều kiện cần, không phải bằng chứng đủ.**
+**An embedding model is only compatible with a Vector Store when it satisfies both structural constraints and semantic-space compatibility.** Dimensions must match the index; metric and normalization must align; write-time and query-time vectors must come from a model, version, preprocessing pipeline, and retrieval mode designed to be compared. **Matching dimensions are a necessary condition, never sufficient proof.**
 
-Đối với module **SPRING_AI_MEMORY_ADVISORS**, `ChatMemory` giữ các message theo hội thoại, còn embedding model và Vector Store giúp tìm lại những mẩu thông tin đã được phép ghi nhớ khi chúng không còn trong cửa sổ gần đây. Hai cơ chế phải được nối có kiểm soát qua Advisor/pipeline và ranh giới quyền truy cập, không tự thay thế lẫn nhau.
+For the **SPRING_AI_MEMORY_ADVISORS** module, `ChatMemory` keeps messages by conversation, while the embedding model and Vector Store help recover authorized facts once they leave the recent window. Both mechanisms must be wired deliberately through Advisors/pipelines and access boundaries—neither replaces the other.
 
-Hãy chọn model bằng **bộ kiểm thử tiếng Việt thực tế**, giám sát Recall@K, độ trễ, chi phí và tính mới; lưu metadata nguồn/tenant/user/phiên bản; và chuẩn bị khả năng **re-embedding + index mới + rollback** ngay từ đầu. Một bộ nhớ ngữ nghĩa đáng tin không chỉ tìm được văn bản “gần giống”, mà phải tìm **đúng dữ kiện, đúng người, đúng thời điểm và đúng quyền**.
+Select models using a **realistic Vietnamese evaluation set**, monitoring Recall@K, latency, cost, and freshness; record source/tenant/user/version metadata; and plan for **re-embedding + new indexes + rollback** from day one. Trustworthy semantic memory does not merely find "similar-looking" text—it finds **the right fact, for the right person, at the right time, with the right permissions**.

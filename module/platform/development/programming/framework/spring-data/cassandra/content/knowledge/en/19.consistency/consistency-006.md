@@ -1,59 +1,59 @@
-# Cấu hình consistency qua annotation, QueryOptions và Driver profile
+# Configuring Consistency via Annotations, QueryOptions, and Driver Profiles
 
-## 1. Consistency là quyết định của từng đường truy cập dữ liệu
+## 1. Consistency is a per-data-access-path decision
 
-Apache Cassandra là cơ sở dữ liệu phân tán: một partition có thể được sao chép tới nhiều **replica** theo replication strategy của keyspace. Với **Spring Data Cassandra**, lập trình viên có thể truy cập những replica này thông qua repository, `CassandraTemplate`, `CqlTemplate` hoặc Java Driver. **Consistency level (CL)** xác định điều kiện về số replica phải đáp ứng để một thao tác đọc/ghi được xem là hoàn tất thành công.
+Apache Cassandra is a distributed database: a partition may be replicated across multiple **replicas** according to the keyspace's replication strategy. With **Spring Data Cassandra**, developers access those replicas through repositories, `CassandraTemplate`, `CqlTemplate`, or the Java Driver. **Consistency level (CL)** defines the condition on how many replicas must respond for a read/write operation to be considered complete and successful.
 
-Vì vậy, yêu cầu nghiệp vụ *“người dùng vừa thanh toán xong phải nhìn thấy trạng thái mới”* có thể cần chính sách truy cập khác với *“đọc dashboard thống kê có thể trễ một chút”*. Cách chọn CL phải xét đồng thời:
+Thus, a business requirement like *"a user who just paid must see the new status"* may need a different access policy than *"reading a statistics dashboard that can lag slightly."* Choosing CL must consider all of the following together:
 
-- Replication factor (RF), tên datacenter và vị trí replica của keyspace.
-- Mức độ mới của dữ liệu ứng dụng cần đọc và những cạnh tranh ghi có thể xảy ra.
-- Độ trễ, số replica phải liên hệ và khả năng tiếp tục hoạt động khi node bị lỗi.
-- Ranh giới giữa **một partition/bảng** với các **read model phi chuẩn hóa** phải được cập nhật riêng.
-- Retry, timeout, loại truy vấn, LWT và cơ chế paging.
+- Replication factor (RF), datacenter names, and keyspace replica placement.
+- How fresh the data must be for reads and what write contention can occur.
+- Latency, how many replicas must be contacted, and ability to keep operating when nodes fail.
+- The boundary between **one partition/table** and **denormalized read models** that must be updated separately.
+- Retries, timeouts, query type, LWT, and paging mechanisms.
 
-Trong Spring Data Cassandra có ba điểm cấu hình thường gặp:
+In Spring Data Cassandra, there are three common configuration points:
 
-1. **`@Consistency` trên repository query method:** khai báo mức consistency **tĩnh** cho một loại truy vấn.
-2. **`QueryOptions` truyền vào repository method:** chọn consistency và các request options **cho từng lời gọi**.
-3. **Execution profile của Java Driver:** định nghĩa một nhóm chính sách dùng lại cho nhiều statements, đồng thời thiết lập **mặc định** khi statement không ghi đè riêng.
+1. **`@Consistency` on a repository query method:** declares a **static** consistency level for a given query.
+2. **`QueryOptions` passed to a repository method:** picks consistency and request options **per invocation**.
+3. **Java Driver execution profiles:** defines a reusable group of policies shared across statements, as well as a **default** when statements do not explicitly override it.
 
 ```mermaid
 flowchart TD
-    A["Application use case"] --> B{"Đường thực thi nào?"}
+    A["Application use case"] --> B{"Which execution path?"}
     B --> C["Repository query method"]
     B --> D["CqlTemplate / CassandraTemplate"]
     B --> E["CqlSession / Java Driver"]
-    C --> F["@Consistency<br/>hoặc QueryOptions"]
-    D --> G["Template defaults hoặc<br/>API query/update phù hợp"]
-    E --> H["Execution profile<br/>hoặc statement options"]
+    C --> F["@Consistency<br/>or QueryOptions"]
+    D --> G["Template defaults or<br/>matching query/update API"]
+    E --> H["Execution profile<br/>or statement options"]
     F --> I["Java Driver request"]
     G --> I
     H --> I
     I --> J["Cassandra coordinator / replicas"]
 ```
 
-**Không có một mức consistency tốt nhất cho mọi lệnh.** Mức cao hơn thường tăng số replica phải đáp ứng, nên có thể cải thiện điều kiện đọc-sau-ghi trên cùng dữ liệu nhưng cũng tăng nguy cơ lỗi/độ trễ khi replica không khả dụng. Ngược lại, mức thấp hơn giúp giảm yêu cầu phản hồi từ replica nhưng không bảo đảm luôn đọc được bản cập nhật mới nhất.
+**There is no single best consistency level for every command.** Higher levels generally increase the number of required replica responses, which can improve read-after-write conditions on the same data while also increasing error risk/latency when replicas are unavailable. Conversely, lower levels reduce replica response requirements but do not guarantee always reading the latest update.
 
-## 2. Hiểu các mức consistency trước khi viết annotation
+## 2. Understand consistency levels before writing annotations
 
-Các tên mức consistency phổ biến trong Cassandra:
+Common consistency level names in Cassandra:
 
-| Consistency level | Ý nghĩa khái quát | Điểm cần cân nhắc |
+| Consistency level | General meaning | Points to consider |
 | --- | --- | --- |
-| `ONE` | Một replica đáp ứng điều kiện đọc/ghi | Mức đảm bảo thấp hơn quorum; không giới hạn trong datacenter local |
-| `LOCAL_ONE` | Một replica trong DC local | Phù hợp với một số đường đọc độ trễ thấp chấp nhận dữ liệu cũ |
-| `QUORUM` | Đa số replica của tập RF liên quan, xét theo phạm vi quorum của Cassandra | Khi nhiều DC, không đồng nghĩa quorum của riêng DC local |
-| `LOCAL_QUORUM` | Đa số replica của **DC local** | Thường dùng trong kiến trúc phục vụ theo DC, với RF local phù hợp |
-| `ALL` | Tất cả replica liên quan phải đáp ứng | Khả dụng thấp nếu replica không phản hồi |
-| `EACH_QUORUM` | Quorum tại từng DC có replication, dùng trong trường hợp ghi được hỗ trợ | Chi phí và phụ thuộc nhiều DC; không dùng mặc định |
-| `SERIAL`, `LOCAL_SERIAL` | **Serial consistency cho pha điều kiện của LWT** | Không thay thế consistency thông thường cho SELECT/UPDATE không điều kiện |
+| `ONE` | One replica satisfies the read/write condition | Lower guarantee than quorum; not restricted to the local datacenter |
+| `LOCAL_ONE` | One replica in the local DC | Fits some low-latency read paths that tolerate stale data |
+| `QUORUM` | Majority of replicas in the relevant RF set under Cassandra's quorum scope | With multiple DCs, not equivalent to local-DC-only quorum |
+| `LOCAL_QUORUM` | Majority of replicas in the **local DC** | Commonly used in DC-pinned architectures with adequate local RF |
+| `ALL` | All involved replicas must respond | Low availability if any replica is unresponsive |
+| `EACH_QUORUM` | Quorum in each replicated DC, used for supported write cases | Cross-DC cost and dependency; do not use as a default |
+| `SERIAL`, `LOCAL_SERIAL` | **Serial consistency for the conditional phase of LWT** | Does not replace normal consistency for unconditional SELECT/UPDATE |
 
-Đây là mô tả khái quát; một số CL còn phụ thuộc loại lệnh (đọc hay ghi), phiên bản Cassandra và môi trường nhiều DC. Không chọn `QUORUM`/`EACH_QUORUM` bằng trực giác khi chưa kiểm tra topology và RF của keyspace.
+These are general descriptions; some CLs also depend on command type (read vs. write), Cassandra version, and multi-DC environments. Do not choose `QUORUM`/`EACH_QUORUM` by intuition without inspecting keyspace topology and RF.
 
-### 2.1. Ví dụ RF = 3 trong một datacenter
+### 2.1. Example: RF = 3 in a single datacenter
 
-Giả sử `dc1` có **ba replica** cho một partition:
+Suppose `dc1` has **three replicas** for a partition:
 
 ```text
 Keyspace: RF(dc1) = 3
@@ -61,38 +61,38 @@ Keyspace: RF(dc1) = 3
 Replica A   Replica B   Replica C
     ●           ●           ●
 
-LOCAL_ONE    cần 1 replica đáp ứng
-LOCAL_QUORUM cần 2 replica đáp ứng
-ALL          cần 3 replica đáp ứng
+LOCAL_ONE    requires 1 replica response
+LOCAL_QUORUM requires 2 replica responses
+ALL          requires 3 replica responses
 ```
 
-Với RF = 3, quorum là `floor(3 / 2) + 1 = 2`. Khi **write CL = LOCAL_QUORUM** và **read CL = LOCAL_QUORUM** trong cùng DC, tổng điều kiện `W + R = 2 + 2 > 3` tạo ra **sự giao nhau của tập replica cần tham gia** ở mức quorum. Trong các điều kiện thông thường, đây là cơ sở để giảm nguy cơ đọc bản cũ sau khi ghi thành công.
+With RF = 3, quorum is `floor(3 / 2) + 1 = 2`. When **write CL = LOCAL_QUORUM** and **read CL = LOCAL_QUORUM** in the same DC, `W + R = 2 + 2 > 3` creates an **overlap of participating replica sets** at quorum. Under normal conditions, this provides a basis for reducing the risk of stale reads after a successful write.
 
-Nhưng công thức quorum không phải lời hứa **linearizability** cho mọi nghiệp vụ:
+However, the quorum formula is not a promise of **linearizability** for every business case:
 
-- Phải là **cùng partition/keyspace/nhóm replica liên quan**, không phải hai bảng khác nhau.
-- Không có bảo đảm thứ tự nghiệp vụ nếu nhiều writer ghi cạnh tranh hoặc timestamp/clock bị lệch.
-- Timeout có thể xảy ra sau khi một phần hoặc toàn bộ replica đã nhận dữ liệu.
-- Replica lỗi, repair, hinted handoff, tombstones và thay đổi topology ảnh hưởng cách dữ liệu được đồng bộ/quan sát.
-- Nếu muốn compare-and-set hoặc kiểm tra điều kiện cạnh tranh, hãy cân nhắc **LWT** chứ không chỉ tăng consistency.
+- Operations must target the **same partition/keyspace/relevant replica group**, not two different tables.
+- There is no business-order guarantee when multiple writers compete or timestamps/clocks are skewed.
+- Timeouts can occur after some or all replicas have already received the data.
+- Replica failures, repairs, hinted handoff, tombstones, and topology changes affect how data is synchronized and observed.
+- If you need compare-and-set or competitive condition checks, consider **LWT** rather than merely raising consistency.
 
-### 2.2. Sơ đồ khả dụng so với yêu cầu replica
+### 2.2. Availability vs. replica requirement diagram
 
-| Replica hoạt động trong DC (RF=3) | `LOCAL_ONE` | `LOCAL_QUORUM` | `ALL` |
+| Live replicas in DC (RF=3) | `LOCAL_ONE` | `LOCAL_QUORUM` | `ALL` |
 | --- | --- | --- | --- |
-| 3/3 | Có thể đáp ứng | Có thể đáp ứng | Có thể đáp ứng |
-| 2/3 | Có thể đáp ứng | Có thể đáp ứng | **Không đáp ứng** |
-| 1/3 | Có thể đáp ứng | **Không đáp ứng** | **Không đáp ứng** |
-| 0/3 | Không đáp ứng | Không đáp ứng | Không đáp ứng |
+| 3/3 | Can satisfy | Can satisfy | Can satisfy |
+| 2/3 | Can satisfy | Can satisfy | **Cannot satisfy** |
+| 1/3 | Can satisfy | **Cannot satisfy** | **Cannot satisfy** |
+| 0/3 | Cannot satisfy | Cannot satisfy | Cannot satisfy |
 
-Bảng chỉ xét **số replica có khả năng đáp ứng**, chưa tính coordinator, lỗi mạng, áp lực tải, latency, retry policy hoặc hạn chế loại request. Ngay cả khi có đủ replica, thao tác vẫn có thể timeout.
+This table considers only **available replica count**, excluding coordinator issues, network faults, load pressure, latency, retry policies, or request-type constraints. Even with enough replicas, operations can still time out.
 
-## 3. Chuẩn bị schema và entity cho ví dụ
+## 3. Preparing schema and entity for examples
 
-Để minh họa consistency trong một hệ thống RF=3 thực, giả sử đã triển khai một cluster có datacenter tên `dc1` với ít nhất ba node phù hợp:
+To illustrate consistency in a real RF=3 system, assume a cluster deployed with a datacenter named `dc1` and at least three eligible nodes:
 
 ```sql
--- Chỉ chạy khi dc1 thực sự tồn tại và topology cho phép RF=3.
+-- Run only when dc1 actually exists and topology supports RF=3.
 CREATE KEYSPACE IF NOT EXISTS shop_app
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS shop_app.orders_by_id (
 );
 ```
 
-**Không dùng schema RF=3 này như cấu hình local một node.** Với local RF=1, `LOCAL_QUORUM` có số replica cần đáp ứng bằng 1 nên không thể quan sát sự đánh đổi của quorum giống ví dụ RF=3. Tạo keyspace, datacenter và schema phải phù hợp môi trường đang chạy.
+**Do not use this RF=3 schema as a single-node local config.** With local RF=1, `LOCAL_QUORUM` requires only 1 replica, so you cannot observe quorum trade-offs like in an RF=3 setup. Keyspace, datacenter, and schema setup must fit the running environment.
 
 Entity:
 
@@ -149,15 +149,15 @@ public class OrderById {
         return updatedAt;
     }
 
-    // Bổ sung constructor/accessors theo mô hình tạo đối tượng của dự án.
+    // Add constructor/accessors per the project's object creation pattern.
 }
 ```
 
-`order_id` là **partition key**, nên `WHERE order_id = ?` định vị một partition rõ ràng. Một CL tốt không làm cho câu `WHERE status = 'PAID'` trở thành truy vấn hiệu quả nếu bảng không có đường truy cập theo status.
+`order_id` is the **partition key**, so `WHERE order_id = ?` locates a clear partition. Even a great CL will not make `WHERE status = 'PAID'` efficient if the table lacks an access path by status.
 
-## 4. Cấu hình tĩnh bằng `@Consistency` trên repository
+## 4. Static configuration with `@Consistency` on a repository
 
-`org.springframework.data.cassandra.repository.Consistency` là annotation dành cho **repository query methods**. Với Spring Data Cassandra dùng Java Driver 4.x, giá trị có thể là enum `com.datastax.oss.driver.api.core.DefaultConsistencyLevel`.
+`org.springframework.data.cassandra.repository.Consistency` is an annotation for **repository query methods**. With Spring Data Cassandra on Java Driver 4.x, its value can be the `com.datastax.oss.driver.api.core.DefaultConsistencyLevel` enum.
 
 ```java
 import java.util.Optional;
@@ -181,27 +181,27 @@ public interface OrderByIdRepository
 }
 ```
 
-Hai method cùng đọc theo `order_id`, nhưng chính sách consistency tĩnh khác nhau. Ví dụ dùng hai method để **dạy cách cấu hình**, không có nghĩa sản phẩm nhất thiết nên xuất ra hai API cho cùng một use case. Tầng service phải quyết định khi nào phù hợp đọc `LOCAL_ONE` và khi nào cần `LOCAL_QUORUM`.
+Both methods read by `order_id`, yet have different static consistency policies. The example uses two methods to **teach configuration**; that does not mean a product should necessarily expose two APIs for one use case. The service layer should decide when `LOCAL_ONE` fits and when `LOCAL_QUORUM` is required.
 
-`@Consistency` có các giới hạn quan trọng:
+`@Consistency` has important limits:
 
-1. **Đặt trên query method** theo API Spring Data Cassandra, không phải thuộc tính của entity `@Table`, cột `@Column` hay primary key.
-2. Là cấu hình **tĩnh**: cùng method thường sử dụng cùng CL mỗi lần được gọi.
-3. Ảnh hưởng các query chạy qua **repository proxy** tương ứng; nó không tự tác động đến câu `CqlSession.execute(...)` viết ở service khác.
-4. Không quyết định cách retry, timeout, partition key, `ORDER BY`, paging hoặc đồng bộ hai bảng denormalized.
-5. Không biến một truy vấn SELECT thông thường thành LWT hay kiểm tra điều kiện nghiệp vụ.
+1. **Placed on a query method** per the Spring Data Cassandra API, not as an attribute of a `@Table` entity, `@Column`, or primary key.
+2. It is a **static** configuration: the same method normally uses the same CL on every call.
+3. It affects queries executed through that **repository proxy**; it does not automatically affect `CqlSession.execute(...)` calls written in another service.
+4. It does not govern retries, timeouts, partition keys, `ORDER BY`, paging, or synchronization across denormalized tables.
+5. It does not turn an ordinary `SELECT` query into an LWT or a business-condition check.
 
-Đừng nhầm `@Consistency` của Spring Data Cassandra với các annotation của JPA, Spring Data MongoDB hoặc cơ chế transaction isolation trong RDBMS.
+Do not confuse Spring Data Cassandra's `@Consistency` with JPA annotations, Spring Data MongoDB annotations, or RDBMS transaction isolation mechanisms.
 
-### 4.1. Có nên gắn `@Consistency` lên `save()`?
+### 4.1. Should `@Consistency` be placed on `save()`?
 
-Trong bài học này, ví dụ annotation được đặt trên các method query khai báo tường minh. Không nên giả định rằng gắn annotation tùy ý lên interface repository hoặc trên entity sẽ tự thay đổi **mọi** lời gọi CRUD kế thừa từ `CassandraRepository`.
+In this lesson, annotation examples are placed on explicitly declared query methods. Do not assume that placing annotations arbitrarily on the repository interface or entity will automatically alter **every** CRUD call inherited from `CassandraRepository`.
 
-Khi cần chính sách ghi cụ thể cho `save`, hãy kiểm tra API thực tế của phiên bản Spring Data Cassandra, sử dụng tùy chọn ghi được framework hỗ trợ hoặc một adapter dùng CQL/driver có consistency rõ ràng. Quan trọng nhất là **xác minh request thực sự gửi đi với CL mong muốn** trong integration test.
+When you need a specific write policy for `save`, check the exact API of your Spring Data Cassandra version, use framework-supported write options, or use an adapter built on CQL/driver with explicit consistency. Most importantly, **verify that the actual request goes out with the intended CL** in integration tests.
 
-## 5. Cấu hình động qua `QueryOptions` trên repository method
+## 5. Dynamic configuration via `QueryOptions` on repository methods
 
-`org.springframework.data.cassandra.core.cql.QueryOptions` cho phép chọn **request options theo từng lời gọi**. Theo hợp đồng của Spring Data Cassandra, một đối số `QueryOptions` trong repository query method là **tham số đặc biệt**, không bị tính là giá trị để bind vào các dấu `?0`, `?1` của CQL. Cách này phù hợp khi một method phải phục vụ nhiều chính sách được application service quyết định.
+`org.springframework.data.cassandra.core.cql.QueryOptions` lets you choose **request options per invocation**. By Spring Data Cassandra's contract, a `QueryOptions` parameter in a repository query method is a **special parameter** and is not counted as a value bound to `?0`, `?1` in CQL. This fits well when one method must serve multiple policies selected by the application service.
 
 ```java
 import java.util.Optional;
@@ -219,7 +219,7 @@ public interface OrderFlexibleRepository
 }
 ```
 
-Tầng service xây options:
+Service layer building options:
 
 ```java
 import java.time.Duration;
@@ -259,44 +259,44 @@ public class OrderReadService {
 }
 ```
 
-Trong ví dụ, CL đến từ **QueryOptions truyền vào request**. Không nên đồng thời đặt `@Consistency` khác giá trị trên chính method này mà không kiểm tra precedence của phiên bản Spring Data Cassandra được chọn.
+In this example, CL comes from the **`QueryOptions` passed per request**. Avoid simultaneously putting a conflicting `@Consistency` value on the same method without checking precedence in your chosen Spring Data Cassandra version.
 
-### 5.1. Những option thường dùng
+### 5.1. Commonly used options
 
-| QueryOptions builder | Mục đích | Không được hiểu sai |
+| QueryOptions builder | Purpose | Do not misunderstand |
 | --- | --- | --- |
-| `consistencyLevel(...)` | CL thông thường của request | Không xác nhận điều kiện nghiệp vụ |
-| `serialConsistencyLevel(...)` | CL cho pha serial của LWT khi thích hợp | Không dùng như CL thay thế cho đọc bình thường |
-| `executionProfile("...")` | Chọn profile Java Driver đã định nghĩa | Profile phải tồn tại trong đúng session |
-| `pageSize(...)` | Kích thước page mục tiêu khi fetch | Không phải `LIMIT` hay cursor của API |
-| `timeout(Duration)` | Ngân sách chờ phía client cho request | Timeout không khẳng định ghi chưa được áp dụng |
-| `idempotent(boolean)` | Gợi ý tính idempotent cho driver/retry policy | Không biến counter increment thành idempotent |
-| `tracing(boolean)` | Bật tracing request để chẩn đoán | Có overhead, tránh bật rộng trên production |
+| `consistencyLevel(...)` | Regular CL for the request | Does not verify business conditions |
+| `serialConsistencyLevel(...)` | CL for the serial phase of LWT when applicable | Not a substitute CL for normal reads |
+| `executionProfile("...")` | Selects a pre-defined Java Driver profile | Profile must exist in the active session |
+| `pageSize(...)` | Target page size per fetch | Not `LIMIT` or an API cursor |
+| `timeout(Duration)` | Client-side wait budget for the request | Timeout does not prove a write was not applied |
+| `idempotent(boolean)` | Idempotency hint for driver/retry policy | Does not make a counter increment idempotent |
+| `tracing(boolean)` | Enables request tracing for diagnostics | Has overhead; avoid enabling broadly in production |
 
-Chỉ những option được thiết lập mới được áp vào query. Các API builder cụ thể có thể phát triển theo phiên bản; ví dụ trên hướng đến dòng Spring Data Cassandra dùng Java Driver 4.x và cần được kiểm thử với BOM của Spring Boot đang sử dụng.
+Only configured options are applied to the query. Exact builder APIs can evolve across versions; the example targets Spring Data Cassandra with Java Driver 4.x and should be tested against your Spring Boot BOM.
 
-### 5.2. QueryOptions không phải CQL parameter
+### 5.2. QueryOptions is not a CQL parameter
 
-Đây là điểm dễ mắc lỗi:
+This is an easy mistake to make:
 
 ```java
 @Query("SELECT * FROM orders_by_id WHERE order_id = ?0")
 Optional<OrderById> findWithOptions(UUID id, QueryOptions options);
 ```
 
-`?0` ứng với `id`. Đối số `options` được Spring Data nhận diện để cấu hình statement, **không** phải marker `?1` trong câu CQL. Nếu thêm điều kiện `WHERE order_id = ?0 AND status = ?1`, phải có một đối số nghiệp vụ tương ứng với `?1`, không dùng `QueryOptions` để thay thế.
+`?0` corresponds to `id`. The `options` argument is recognized by Spring Data to configure the statement, **not** as a `?1` marker in the CQL query. If you add `WHERE order_id = ?0 AND status = ?1`, you must provide a business parameter matching `?1`—do not use `QueryOptions` in its place.
 
-### 5.3. Khi nào chọn QueryOptions thay cho annotation?
+### 5.3. When to choose QueryOptions instead of the annotation?
 
-Chọn **`@Consistency`** nếu đường đọc có một CL cố định, rõ ràng và được kiểm tra trong code review. Chọn **`QueryOptions`** nếu application service cần điều chỉnh policy cho từng use case hoặc user journey mà không nhân đôi nhiều method query tương đương.
+Choose **`@Consistency`** when a read path has a single fixed, clear CL verified in code review. Choose **`QueryOptions`** when the application service needs to vary policy per use case or user journey without duplicating equivalent query methods.
 
-Đừng biến `QueryOptions` thành quyền cho HTTP client tùy chọn bất kỳ CL nào. Nên ánh xạ từ một số **chính sách nghiệp vụ có whitelist**, ví dụ `LOW_LATENCY_READ` hoặc `CONFIRMED_ORDER_READ`, sang options nội bộ; kiểm tra quyền và hạn mức request ở service.
+Never turn `QueryOptions` into an open capability for HTTP clients to pick arbitrary CLs. Map from a **whitelisted set of business policies**—such as `LOW_LATENCY_READ` or `CONFIRMED_ORDER_READ`—to internal options, enforcing authorization and rate limits in the service.
 
-## 6. Execution profile trong Java Driver: chính sách dùng chung
+## 6. Execution profiles in the Java Driver: shared policies
 
-Java Driver 4.x hỗ trợ các **execution profiles** để định nghĩa nhóm request options tái sử dụng. Profile được cấu hình trong file HOCON (thường là `application.conf` hoặc một cấu hình driver tương đương), không phải annotation của entity.
+Java Driver 4.x supports **execution profiles** to define reusable bundles of request options. Profiles are configured in a HOCON file (typically `application.conf` or equivalent driver config), not via entity annotations.
 
-Ví dụ `application.conf` trên classpath:
+Example `application.conf` on the classpath:
 
 ```hocon
 datastax-java-driver {
@@ -322,11 +322,11 @@ datastax-java-driver {
 }
 ```
 
-Các giá trị chỉ minh họa **những chính sách đã được đánh giá**, không phải đề xuất latency/timeout mặc định cho mọi sản phẩm. Page size là số hàng mục tiêu mỗi lần fetch và không giới hạn tổng dữ liệu trả về nếu code duyệt tiếp các page.
+These values only illustrate **evaluated policies**, not default latency/timeout recommendations for every product. Page size is the target row count per fetch and does not limit total returned data if code iterates across pages.
 
-**Quan trọng khi dùng Spring Boot:** ứng dụng phải thực sự nạp file cấu hình driver vào **cùng `CqlSession`** mà Spring Data Cassandra sử dụng. Việc tạo một `CqlSession` riêng với `application.conf` khác có thể khiến repository và code driver trực tiếp dùng hai cấu hình trái ngược. Kiểm tra khả năng tích hợp config loader, file trên classpath, cấu hình Spring Boot và phiên bản driver thật thay vì chỉ tin rằng một property bất kỳ trong `application.yml` sẽ tự điều khiển CL.
+**Important with Spring Boot:** the application must actually load the driver config file into the **same `CqlSession`** used by Spring Data Cassandra. Creating a separate `CqlSession` with another `application.conf` can leave repositories and direct driver code using conflicting settings. Verify config-loader integration, classpath files, Spring Boot properties, and exact driver version instead of assuming any property in `application.yml` automatically controls CL.
 
-### 6.1. Chọn profile khi dùng Java Driver trực tiếp
+### 6.1. Selecting a profile when using the Java Driver directly
 
 ```java
 import java.util.UUID;
@@ -362,14 +362,14 @@ public class DriverOrderReader {
 }
 ```
 
-Chú ý:
+Notes:
 
-- `readById` là **mẫu prepared CQL**, còn `bind(id)` tạo một statement riêng cho request.
-- `setExecutionProfileName("critical-read")` chọn profile được định nghĩa sẵn trong **session thực thi**.
-- Câu query chỉ định **đầy đủ partition key**, không dùng index không cần thiết.
-- `row == null` biểu diễn không tìm thấy hàng, **khác** việc hàng tồn tại nhưng `status` có giá trị null.
+- `readById` is the **prepared CQL template**, while `bind(id)` creates a per-request statement.
+- `setExecutionProfileName("critical-read")` selects a profile pre-defined in the **executing session**.
+- The query specifies the **full partition key**, avoiding unnecessary indexes.
+- `row == null` means no row was found, which is **distinct** from a row existing with a null `status`.
 
-Nếu muốn ghi đè riêng một option cho một request:
+To override a single option for one request:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -379,11 +379,11 @@ BoundStatement statement = readById.bind(id)
     .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM);
 ```
 
-Trong Java Driver, một consistency level **đặt tường minh trên statement** có ưu tiên so với giá trị CL được kế thừa từ profile. Trường hợp này cố ý minh họa precedence, không phải pattern nên áp dụng tùy tiện: việc chọn profile `dashboard-read` nhưng lại ghi đè CL khác có thể khiến code khó đọc. Trong code production, nên chọn profile phản ánh đúng use case hoặc đặt option tường minh có chủ đích và ghi rõ lý do.
+In the Java Driver, a consistency level **set explicitly on a statement** takes precedence over the CL inherited from a profile. This example intentionally demonstrates precedence and is not a pattern to apply casually: picking `dashboard-read` only to override its CL makes code harder to read. In production code, pick a profile matching the use case or set explicit options deliberately with a clear rationale.
 
-### 6.2. Chọn profile thông qua Spring Data QueryOptions
+### 6.2. Selecting a profile via Spring Data QueryOptions
 
-Nếu repository method nhận `QueryOptions`:
+If a repository method accepts `QueryOptions`:
 
 ```java
 QueryOptions options = QueryOptions.builder()
@@ -393,37 +393,37 @@ QueryOptions options = QueryOptions.builder()
 repository.findWithOptions(orderId, options);
 ```
 
-Cách này đưa tên profile vào query options mà Spring Data dùng để cấu hình statement, **không yêu cầu tạo `CqlSession` mới**. Nhưng cần có profile `"critical-read"` thực trong driver config; nên integration test xác nhận cấu hình này có hiệu lực.
+This passes the profile name into the query options Spring Data uses to configure the statement, **without needing a new `CqlSession`**. However, `"critical-read"` must actually exist in driver config; verify with integration tests that the configuration takes effect.
 
-### 6.3. Không tạo profile động cho từng request
+### 6.3. Do not create dynamic profiles per request
 
-Một execution profile là **nhóm chính sách được đặt tên**, nên số lượng profile cần nhỏ và có chủ đích: ví dụ `critical-read`, `dashboard-read`, `bulk-export`. Không sinh profile mới từ user ID hoặc UUID của từng request. Driver có thể hỗ trợ derived execution profiles, nhưng tạo liên tục có chi phí và gây khó kiểm soát caching/observability.
+An execution profile is a **named policy group**, so the number of profiles should be small and intentional: for example `critical-read`, `dashboard-read`, `bulk-export`. Do not generate new profiles from user IDs or per-request UUIDs. While the driver may support derived execution profiles, creating them continuously adds overhead and complicates caching and observability.
 
-## 7. Thứ tự ưu tiên giữa các tầng cấu hình
+## 7. Precedence across configuration layers
 
-Không có một thứ tự duy nhất cho **mọi API Spring Data** nếu dùng lẫn annotation, query options và các dạng template/driver trên cùng method. Để tránh suy diễn sai, hiểu theo ranh giới:
+There is no single precedence order for **every Spring Data API** if annotations, query options, and template/driver mechanisms are mixed on the same method. To avoid wrong assumptions, understand the boundaries:
 
-| Đường thực thi | Cấp quyết định thường gặp | Nếu không cung cấp riêng |
+| Execution path | Typical deciding level | If not explicitly provided |
 | --- | --- | --- |
-| Repository query method có `@Consistency` | CL được khai báo trên method | Query tiếp tục theo thiết lập còn lại của framework/driver |
-| Repository query method có `QueryOptions` | Các option được truyền cho lần gọi | Option không chỉ định kế thừa từ tầng bên dưới |
-| `CqlTemplate` | Default của chính template và các request/statement options được hỗ trợ | Java Driver profile/default |
-| `CqlSession` + `Statement` | Option tường minh trên `Statement` | Execution profile đã chọn hoặc profile mặc định |
-| Java Driver không có override | Execution profile mặc định | Cấu hình/giá trị mặc định của driver |
+| Repository query method with `@Consistency` | CL declared on the method | Query follows remaining framework/driver settings |
+| Repository query method with `QueryOptions` | Options passed for that invocation | Unspecified options inherit from lower layers |
+| `CqlTemplate` | Template's own defaults and supported request/statement options | Java Driver profile/default |
+| `CqlSession` + `Statement` | Explicit option on `Statement` | Selected execution profile or default profile |
+| Java Driver with no overrides | Default execution profile | Driver configuration/built-in defaults |
 
-### Quy tắc thực hành
+### Practical rules
 
-1. **Chỉ chọn một nơi khai báo CL chính** cho một đường truy vấn cụ thể.
-2. Với method có `@Consistency`, tránh truyền thêm `QueryOptions.consistencyLevel(...)` mâu thuẫn nếu chưa kiểm tra precedence trên phiên bản thực tế.
-3. Với driver trực tiếp, ưu tiên **profile** nếu muốn chia sẻ chính sách; dùng statement override khi có lý do cụ thể.
-4. Template default là **mặc định**, không nên cho rằng nó chắc chắn thắng mọi statement option.
-5. Kiểm tra hiệu lực thực bằng integration test và logging/tracing có kiểm soát; không đoán chỉ từ tên bean.
+1. **Pick one primary CL declaration site** for a specific query path.
+2. On a method with `@Consistency`, avoid passing conflicting `QueryOptions.consistencyLevel(...)` without verifying precedence on your exact version.
+3. With direct driver usage, prefer **profiles** for shared policies; use statement overrides when there is a concrete reason.
+4. Template defaults are **defaults**; never assume they always beat every statement option.
+5. Verify actual behavior with integration tests and controlled logging/tracing; do not guess from bean names alone.
 
-Chính sách consistency nên được **tài liệu hóa theo use case**, không để một người đổi HOCON rồi vô tình thay đổi những lệnh nghiệp vụ quan trọng mà không có test.
+Consistency policies should be **documented per use case**, so nobody edits HOCON and accidentally alters critical business commands without test coverage.
 
-## 8. Cấu hình mặc định trên CqlTemplate và ranh giới CassandraTemplate
+## 8. Default configuration on CqlTemplate and CassandraTemplate boundaries
 
-`CqlTemplate` thuộc `org.springframework.data.cassandra.core.cql` và có thể được cấu hình consistency mặc định qua API của lớp cha `CassandraAccessor`.
+`CqlTemplate` belongs to `org.springframework.data.cassandra.core.cql` and can be configured with a default consistency through its superclass `CassandraAccessor` API.
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -444,15 +444,15 @@ public class CassandraReadTemplateConfig {
 }
 ```
 
-Bean có tên riêng để không nhầm với `CqlTemplate` auto-configured mặc định. Khi inject, dùng `@Qualifier("quorumCqlTemplate")` nếu ứng dụng có nhiều template; không tạo nhiều `CqlSession` chỉ để có nhiều CL.
+Give the bean a distinct name so it is not confused with the default auto-configured `CqlTemplate`. When injecting, use `@Qualifier("quorumCqlTemplate")` if the app has multiple templates; never create multiple `CqlSession`s solely to get multiple CLs.
 
-Đây là cách đặt **mặc định trên template**, không bảo đảm mọi statement tự viết hoặc repository query đều dùng cùng CL. Cấu hình mặc định cũng cần được kiểm tra nếu method tạo statement với option ghi đè khác.
+This sets a **default on the template**; it does not guarantee every custom-built statement or repository query uses the same CL. Defaults must also be verified if methods construct statements with overriding options.
 
-`CassandraTemplate` là API mapping entity cấp cao hơn, có các thao tác và tùy chọn theo phiên bản Spring Data. Nếu cần CL riêng cho một câu CQL hoặc một update cụ thể, hãy dùng **API query/write options được phiên bản hỗ trợ**; nếu không rõ hoặc cần kiểm soát statement chi tiết, đưa truy vấn vào adapter sử dụng `CqlSession`/`CqlTemplate`. Không sao chép API của Spring Data MongoDB/JPA sang Cassandra vì cùng tên `Template`.
+`CassandraTemplate` is a higher-level entity-mapping API with operations and options determined by the Spring Data version. When a specific CQL query or update needs its own CL, use the **query/write options API supported by your version**; if unclear or when fine-grained statement control is needed, place the query in an adapter using `CqlSession`/`CqlTemplate`. Do not copy Spring Data MongoDB/JPA APIs onto Cassandra just because they share the `Template` name.
 
-## 9. LWT: serial consistency không giống normal consistency
+## 9. LWT: serial consistency is not the same as normal consistency
 
-Khi nghiệp vụ cần chuyển trạng thái có điều kiện:
+When business logic needs conditional state transitions:
 
 ```sql
 UPDATE shop_app.orders_by_id
@@ -461,14 +461,14 @@ WHERE order_id = 11111111-1111-4111-8111-111111111111
 IF status = 'PENDING';
 ```
 
-Cassandra thực hiện **lightweight transaction (LWT)** để kiểm tra điều kiện trong phạm vi được hỗ trợ. LWT có chi phí so với ghi không điều kiện, và trả kết quả `[applied]`. Hai loại consistency liên quan:
+Cassandra executes a **lightweight transaction (LWT)** to evaluate the condition within its supported scope. LWT carries overhead compared to unconditional writes and returns an `[applied]` result. Two consistency types apply:
 
-| Loại | Ví dụ | Vai trò |
+| Type | Example | Role |
 | --- | --- | --- |
-| **Normal consistency** | `LOCAL_QUORUM` | Áp dụng cho phần ghi/đọc thông thường của request theo cơ chế Cassandra |
-| **Serial consistency** | `LOCAL_SERIAL` | Điều khiển phạm vi serial/quorum cho pha điều kiện LWT |
+| **Normal consistency** | `LOCAL_QUORUM` | Applies to the regular read/write portion of the request per Cassandra mechanics |
+| **Serial consistency** | `LOCAL_SERIAL` | Controls the serial/quorum scope for the LWT conditional phase |
 
-Không truyền `LOCAL_SERIAL` vào `setConsistencyLevel(...)` như thể nó là `LOCAL_QUORUM`. Với driver, khai báo riêng hai option:
+Do not pass `LOCAL_SERIAL` into `setConsistencyLevel(...)` as if it were `LOCAL_QUORUM`. With the driver, set both options separately:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -487,40 +487,40 @@ var bound = conditional.bind("PAID", orderId, "PENDING")
 boolean applied = session.execute(bound).wasApplied();
 ```
 
-Đoạn mã giả định có sẵn `session` và `orderId` đúng kiểu `CqlSession`/`UUID`, minh họa setting và kết quả. `wasApplied()` chỉ nên được dùng để suy ra kết quả nghiệp vụ khi **request thực sự trả kết quả**; nếu timeout, **không** được tự suy `false`.
+This snippet assumes `session` and `orderId` exist with proper `CqlSession`/`UUID` types and illustrates option settings and outcome reading. `wasApplied()` should only be used to infer the business outcome when **the request actually returned a result**; on timeout, **never** automatically assume `false`.
 
-LWT không làm cho hai bảng denormalized khác nhau được cập nhật theo một transaction ACID quan hệ. Nó cũng không thay đổi partition key và không tự quyết định cách retry khi request gặp lỗi mạng.
+LWT does not update two different denormalized tables in a relational ACID transaction. Nor does it change the partition key or automatically decide retry behavior on network errors.
 
-### Khi nào dùng `SERIAL` thay cho `LOCAL_SERIAL`?
+### When to use `SERIAL` instead of `LOCAL_SERIAL`?
 
-Việc chọn serial CL phụ thuộc phạm vi replica/datacenter và yêu cầu đồng bộ điều kiện; với cụm phục vụ theo DC, `LOCAL_SERIAL` thường là lựa chọn cần xem xét để giảm phạm vi điều phối, nhưng không có nghĩa mọi workload/multi-DC đều phù hợp. Không đặt `SERIAL` cho tất cả request vì nghĩ rằng “serial chắc chắn an toàn hơn” mà không xét hiệu năng và topology.
+Choosing serial CL depends on replica/datacenter scope and condition synchronization requirements; in DC-local services, `LOCAL_SERIAL` is often evaluated to limit coordination scope, though it does not fit every workload or multi-DC scenario. Do not set `SERIAL` on every request thinking "serial is surely safer" without analyzing performance and topology.
 
-## 10. Consistency có giải quyết được các bài toán nào?
+## 10. Which problems can consistency solve?
 
-### 10.1. Đọc-sau-ghi trên cùng bảng
+### 10.1. Read-after-write on the same table
 
-Một ví dụ chính sách:
+A sample policy:
 
 ```text
-Write orders_by_id tại LOCAL_QUORUM
-    ↓ nhận xác nhận thành công
-Read orders_by_id tại LOCAL_QUORUM
-    ↓ theo cùng primary key
-Kỳ vọng quan sát trạng thái mới trong điều kiện không có ghi cạnh tranh
+Write orders_by_id at LOCAL_QUORUM
+    ↓ receive success acknowledgment
+Read orders_by_id at LOCAL_QUORUM
+    ↓ using the same primary key
+Expect to observe new state assuming no competing writes
 ```
 
-Với RF local 3 và W=R=2, có sự giao nhau quorum như đã phân tích. Nhưng nếu read đi qua bảng **khác**, replica đã được ghi ở bảng A không nhất thiết là trạng thái tương ứng của bảng B.
+With local RF=3 and W=R=2, quorum overlap holds as analyzed earlier. Yet if the read hits a **different** table, replicas written in table A do not automatically represent the state in table B.
 
-### 10.2. Hai bảng theo hai truy vấn
+### 10.2. Two tables for two queries
 
-Hệ thống có thể lưu:
+A system may store:
 
 ```text
 orders_by_id            -> GET /orders/{id}
 orders_by_customer_day  -> GET /customers/{id}/orders?day=...
 ```
 
-Sau khi đổi status:
+After changing status:
 
 ```text
 Service:
@@ -528,162 +528,162 @@ Service:
   2. update orders_by_customer_day (LOCAL_QUORUM)
 ```
 
-Nếu bước 1 thành công và bước 2 thất bại hoặc đang chờ retry, dashboard theo khách vẫn có thể đọc status cũ. **Không có mức CL nào tự đồng bộ giữa hai bảng này.** Service cần idempotency, retry có giới hạn, thông báo độ mới của dữ liệu và cơ chế đối soát. Batch/LWT có phạm vi riêng, không nên bị coi là transaction nghiệp vụ nhiều bảng chỉ vì mức consistency cao.
+If step 1 succeeds and step 2 fails or awaits retry, the customer dashboard may still read the old status. **No CL level automatically synchronizes these two tables.** The service needs idempotency, bounded retries, data-freshness communication, and reconciliation. Batch/LWT features have their own limits and must not be mistaken for multi-table business transactions simply because CL is high.
 
-### 10.3. Consistency không giải quyết truy vấn sai partition key
+### 10.3. Consistency does not fix queries with the wrong partition key
 
-`LOCAL_QUORUM` không giúp câu `WHERE status = 'PAID'` chạy nhanh trên bảng chỉ có partition key `order_id`. Với API list, phải thiết kế bảng đọc có partition key và clustering order phù hợp; dùng repository, `CassandraTemplate`, paging hoặc SAI/index theo workload sau khi đo. Query design và consistency là **hai chiều độc lập**.
+`LOCAL_QUORUM` will not make `WHERE status = 'PAID'` fast on a table partitioned only by `order_id`. For list APIs, design a read table with the appropriate partition key and clustering order; use repositories, `CassandraTemplate`, paging, or SAI/indexes based on measured workload. Query design and consistency are **two independent dimensions**.
 
-## 11. Timeout, Unavailable và retry theo nghiệp vụ
+## 11. Timeouts, Unavailable, and business-aware retries
 
-Trong Cassandra, timeout không luôn đồng nghĩa với **không có dữ liệu nào được ghi**. Ví dụ:
+In Cassandra, a timeout does not always mean **no data was written**. For example:
 
 ```text
 Client                    Replica/coordinator
    |  UPDATE status = PAID     |
    |-------------------------->|
-   |       Đã ghi ở một số replica
-   |         response lỗi/mất  X
-   |   Client không biết chính xác
+   |       Written on some replicas
+   |         lost/errored response X
+   |   Client does not know for sure
 ```
 
-Nâng CL có thể làm yêu cầu ghi chờ nhiều replica hơn; nó không loại bỏ mọi timeout hay khả năng trạng thái một phần trong thời gian lỗi.
+Raising CL may cause writes to wait for more replicas; it does not eliminate timeouts or partial states during failures.
 
-| Loại tình huống | Ý nghĩa khái quát | Hướng xử lý |
+| Situation | General meaning | Handling direction |
 | --- | --- | --- |
-| `Unavailable` | Không đủ replica đáp ứng yêu cầu consistency theo trạng thái nhận biết | Kiểm tra RF, topology, replica up/down, chính sách CL |
-| `ReadTimeout` | Không nhận đủ phản hồi đọc trong thời gian quy định | Đo latency, tải và CL; retry có giới hạn theo SLO |
-| `WriteTimeout` | Không nhận đủ xác nhận ghi trong thời gian quy định | Không đoán ghi thất bại hoàn toàn; xác định tính idempotent |
-| `Request timeout` phía client | Deadline phía client kết thúc | Server có thể còn xử lý hoặc đã áp dụng lệnh |
-| LWT `[applied] = false` | Điều kiện không thỏa trong một phản hồi hợp lệ | Trả kết quả nghiệp vụ/đọc trạng thái mới; không coi như lỗi mạng |
+| `Unavailable` | Insufficient replicas available for the requested consistency in the coordinator's view | Check RF, topology, replica up/down status, CL policy |
+| `ReadTimeout` | Insufficient read responses within the timeout | Measure latency, load, and CL; bounded retries per SLO |
+| `WriteTimeout` | Insufficient write ACKs within the timeout | Do not assume write failed completely; assess idempotency |
+| Client `Request timeout` | Client-side deadline expired | Server may still be processing or have already applied the command |
+| LWT `[applied] = false` | Condition unmet in a valid response | Return business outcome / read latest state; do not treat as network error |
 
-### 11.1. Đừng đánh dấu mọi câu CQL là idempotent
+### 11.1. Do not mark every CQL statement idempotent
 
-- Đọc theo khóa không thay đổi dữ liệu thường có thể retry theo chính sách.
-- Gán một trạng thái cố định theo khóa có thể **idempotent về giá trị**, nhưng phải xét timestamps, TTL và tác động tới read model khác.
-- `INSERT` dùng UUID mới ở mỗi lần retry có thể tạo thêm hàng nghiệp vụ.
-- `counter = counter + 1` **không idempotent**; retry sau timeout có thể làm tăng hai lần.
-- LWT cần xử lý kết quả điều kiện, cạnh tranh và trường hợp timeout không rõ applied.
+- Key-based reads do not mutate data and can usually be retried per policy.
+- Setting a fixed status by key can be **value-idempotent**, though timestamps, TTL, and impact on other read models must be weighed.
+- An `INSERT` generating a fresh UUID on every retry can create duplicate business rows.
+- `counter = counter + 1` is **not idempotent**; retrying after a timeout can double-increment.
+- LWT requires handling conditional outcomes, contention, and timeouts with unknown applied status.
 
-`QueryOptions.idempotent(true)` hoặc `.setIdempotent(true)` chỉ **khai báo** tính idempotent với hạ tầng driver/retry policy; không tự khiến một phép ghi không idempotent trở thành an toàn. Cần định nghĩa idempotency key và retry budget ở tầng service khi nghiệp vụ yêu cầu.
+`QueryOptions.idempotent(true)` or `.setIdempotent(true)` merely **declares** idempotency to the driver/retry policy; it does not magically make a non-idempotent write safe. Define idempotency keys and retry budgets in the service layer when business logic requires them.
 
-## 12. Những lỗi cấu hình thường gặp
+## 12. Common configuration mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible cause | Check step |
 | --- | --- | --- |
-| Đã thêm `@Consistency` nhưng query khác vẫn dùng mặc định | Annotation chỉ đặt trên một repository method | Xác định đúng đường truy cập và query method được gọi |
-| Truyền `QueryOptions` nhưng giá trị không được áp dụng | Repository method/API không đúng hoặc options chưa được build | Kiểm tra import, method signature và version Spring Data |
-| Method có annotation và options CL khác nhau | Không rõ precedence ở tầng Spring Data | Chỉ giữ một nguồn CL hoặc test request thực |
-| Profile `"critical-read"` không tìm thấy | Driver config chưa được nạp vào session đang dùng | Kiểm tra HOCON, session và profile name |
-| Profile đã đặt CL nhưng request vẫn dùng mức khác | Statement/QueryOptions đang override | Kiểm tra options tường minh và default |
-| `LOCAL_QUORUM` thất bại trên cluster local | RF/local DC không đúng hoặc không đủ replica | Xác minh keyspace replication, topology và `local-datacenter` |
-| `LOCAL_SERIAL` dùng như CL thường | Nhầm serial phase của LWT | Dùng `serialConsistencyLevel` riêng |
-| Ghi RF3 tại quorum rồi đọc qua read model khác thấy cũ | Hai bảng không tự đồng bộ | Thiết kế retry/đối soát ở application service |
-| Chọn `ALL` để “luôn mới nhất” | Một replica lỗi có thể làm unavailable; không xử lý cạnh tranh | Xác định SLO và bất biến nghiệp vụ |
-| Tăng CL để chữa p99 cao do fan-out | Lý do chính nằm ở data model/query | Đo partition key, tombstones, fan-out và payload |
-| Timeout rồi tự retry mọi ghi | Có thể ghi trùng counter/ID | Phân loại idempotence và chính sách retry |
-| `pageSize` được hiểu là giới hạn số hàng toàn request | Driver có thể fetch page tiếp | Dùng `LIMIT`, cursor và kiểm soát vòng lặp |
+| Added `@Consistency` yet other queries still use default | Annotation was placed on only one repository method | Identify the exact access path and query method called |
+| Passed `QueryOptions` yet values are ignored | Wrong repository method/API or options not built properly | Check imports, method signature, and Spring Data version |
+| Method has both annotation and options with different CL | Unclear precedence in Spring Data | Keep a single CL source or test the actual request |
+| Profile `"critical-read"` not found | Driver config not loaded into the active session | Check HOCON, session, and profile name |
+| Profile sets CL yet requests use another level | Statement/QueryOptions is overriding it | Inspect explicit options and defaults |
+| `LOCAL_QUORUM` fails on local cluster | Wrong RF/local DC or insufficient replicas | Verify keyspace replication, topology, and `local-datacenter` |
+| `LOCAL_SERIAL` used as normal CL | Confused with LWT serial phase | Use `serialConsistencyLevel` separately |
+| Wrote RF3 at quorum, yet another read model shows stale data | Two tables do not auto-sync | Design retries/reconciliation in the application service |
+| Chose `ALL` to "always be latest" | Single replica failure causes unavailable; does not prevent races | Define SLOs and business invariants |
+| Raised CL to cure high p99 caused by fan-out | Root cause is in data model/query | Check partition keys, tombstones, fan-out, and payload |
+| Auto-retried all writes on timeout | Can duplicate counters/IDs | Classify idempotency and retry policies |
+| `pageSize` assumed to cap total rows per request | Driver can fetch subsequent pages | Use `LIMIT`, cursors, and loop bounds |
 
-## 13. Kế hoạch kiểm thử consistency theo từng tầng
+## 13. Layered consistency testing plan
 
-### 13.1. Unit test: chính sách của application service
+### 13.1. Unit tests: application service policies
 
-Unit test kiểm tra:
+Unit tests verify:
 
-1. Use case `readAfterConfirmedWrite` chọn `LOCAL_QUORUM`.
-2. Use case dashboard ít quan trọng chọn `LOCAL_ONE`.
-3. Client HTTP không được truyền một string `"ALL"` hay `"EACH_QUORUM"` để override CL trực tiếp.
-4. Đường counter hoặc LWT không bị đánh dấu idempotent sai.
-5. Khi dependency báo timeout, service không tự báo “chưa ghi”, không retry vô hạn.
+1. The `readAfterConfirmedWrite` use case chooses `LOCAL_QUORUM`.
+2. Non-critical dashboard use cases choose `LOCAL_ONE`.
+3. HTTP clients cannot pass raw strings like `"ALL"` or `"EACH_QUORUM"` to override CL directly.
+4. Counter or LWT paths are not mistakenly marked idempotent.
+5. When a dependency times out, the service does not assert "not written" or retry infinitely.
 
-Mock repository có thể chứng minh service chọn đường gọi đúng, nhưng **không chứng minh CL thật đã đến Cassandra**.
+Mock repositories prove the service chose the right call path, but **do not prove the actual CL reached Cassandra**.
 
-### 13.2. Integration test với Cassandra RF=3 và Spring
+### 13.2. Integration tests with RF=3 Cassandra and Spring
 
-Chuẩn bị cluster thử nghiệm có **ít nhất ba replica trong DC** cùng keyspace RF=3. Testcontainers có thể hỗ trợ tạo môi trường Cassandra, nhưng nhiều node/topology phải được cấu hình thực tế; **một container RF=1 không kiểm thử được quorum failure**.
+Prepare a test cluster with **at least three replicas in the DC** and an RF=3 keyspace. Testcontainers can help spin up Cassandra, yet multi-node/topology behavior must actually be configured; **a single RF=1 container cannot test quorum failures**.
 
-Các bước:
+Steps:
 
-1. Khởi tạo Spring context, xác minh `CqlSession` kết nối đúng local DC và keyspace.
-2. Kiểm tra repository method có `@Consistency` chạy thành công với đủ replica.
-3. Kiểm tra repository method nhận `QueryOptions` với `LOCAL_ONE`/`LOCAL_QUORUM` có hiệu lực theo yêu cầu.
-4. Nạp driver HOCON với hai execution profiles; thử một `BoundStatement` dùng từng profile và một câu có override tường minh.
-5. Ghi một đơn ở `LOCAL_QUORUM`, đọc lại cùng khóa ở `LOCAL_QUORUM`; thử ghi/đọc trong điều kiện không có ghi cạnh tranh.
-6. Tạm ngắt một replica, quan sát `LOCAL_ONE`/`LOCAL_QUORUM`/`ALL`; sau đó ngắt hai replica để quan sát khả dụng và timeout.
-7. Test LWT `IF status = ...` với normal CL và serial CL, kiểm tra cả trường hợp applied=true/false.
-8. Test ghi vào hai read models với lỗi giữa hai bước, bảo đảm service nhận diện và đối soát.
+1. Start the Spring context and verify `CqlSession` connects to the right local DC and keyspace.
+2. Verify repository methods with `@Consistency` succeed with enough replicas.
+3. Verify repository methods accepting `QueryOptions` apply `LOCAL_ONE`/`LOCAL_QUORUM` as intended.
+4. Load driver HOCON with two execution profiles; test a `BoundStatement` using each profile and one with an explicit override.
+5. Write an order at `LOCAL_QUORUM`, read back the same key at `LOCAL_QUORUM`; test read/write without competing writes.
+6. Temporarily stop one replica and observe `LOCAL_ONE`/`LOCAL_QUORUM`/`ALL`; then stop two replicas to observe availability and timeouts.
+7. Test LWT `IF status = ...` with normal CL and serial CL, verifying both `applied=true` and `applied=false`.
+8. Test writing to two read models with a failure between steps, ensuring the service detects and reconciles it.
 
-Không cần phá mạng hoặc tắt node trên cluster production. Với automation, ghi rõ cách khôi phục replica, tránh để môi trường thử có trạng thái thiếu repair sau bài test.
+Never disrupt networks or shut down nodes on production clusters. In automation, document how replicas recover so test environments are not left un-repaired after tests.
 
-### 13.3. Quan sát trên hệ thống thật
+### 13.3. Production observability
 
-| Nhóm đo | Mục đích |
+| Metric group | Purpose |
 | --- | --- |
-| p50/p95/p99 latency theo CL và query family | Hiểu cái giá của mức consistency |
-| Read/write timeouts và unavailable | Phân biệt thiếu replica và cluster quá tải |
-| Retry counts theo loại request | Phát hiện retry storm hoặc thao tác non-idempotent |
-| Replica health, repair/compaction metrics | Đánh giá tình trạng đồng bộ và tail latency |
-| LWT applied/failed/latency | Theo dõi tranh chấp và chi phí điều kiện |
-| Partition size, tombstone, số bucket | Đo data model độc lập với CL |
-| Divergence giữa read models | Phát hiện chậm đồng bộ nghiệp vụ |
+| p50/p95/p99 latency by CL and query family | Understand the cost of consistency levels |
+| Read/write timeouts and unavailable counts | Distinguish missing replicas from cluster overload |
+| Retry counts by request type | Spot retry storms or non-idempotent operations |
+| Replica health, repair/compaction metrics | Assess synchronization state and tail latency |
+| LWT applied/failed/latency | Monitor contention and conditional overhead |
+| Partition size, tombstones, bucket counts | Measure data model health independently of CL |
+| Divergence across read models | Detect business-sync lag |
 
-Tên metric cụ thể phụ thuộc phiên bản Cassandra, Java Driver, Spring Boot và hệ thống quan sát. Không suy ra có một metric tên cố định tồn tại trên mọi phiên bản.
+Exact metric names depend on Cassandra, Java Driver, Spring Boot, and observability stack versions. Do not assume a single fixed metric name exists across all versions.
 
-## 14. Quy trình chọn consistency cho API mới
+## 14. Process for choosing consistency on a new API
 
-Một quy trình ra quyết định có thể tái sử dụng:
+A reusable decision workflow:
 
-1. **Mô tả yêu cầu nghiệp vụ:** đọc-sau-ghi tức thời hay cho phép stale read trong vài giây?
-2. **Xác định bảng/partition:** query có đúng khóa và chỉ một read model hay cần đồng bộ nhiều bảng?
-3. **Đọc topology và RF:** local DC nào, replication ở mỗi DC bao nhiêu, có yêu cầu đa DC không?
-4. **Phân tích R/W:** cùng dữ liệu có được đọc/ghi với CL giao quorum không? Có writer cạnh tranh hay LWT không?
-5. **Chọn nguồn cấu hình:** `@Consistency` cho method tĩnh, `QueryOptions` cho từng lời gọi, execution profile cho nhóm chính sách dùng chung.
-6. **Chọn timeout và retry budget:** không dùng default tùy tiện cho mọi loại thao tác, phân loại idempotence.
-7. **Kiểm thử failure mode:** replica down, read/write timeout, LWT false, trạng thái chưa đồng bộ giữa hai bảng.
-8. **Theo dõi SLO:** đo latency và tính khả dụng dưới tải thực, điều chỉnh CL cùng data model khi cần.
+1. **Describe business requirements:** instant read-after-write or a few seconds of stale reads acceptable?
+2. **Identify table/partition:** does the query use the proper key on a single read model, or must multiple tables sync?
+3. **Inspect topology and RF:** what is the local DC, what is RF in each DC, and are there multi-DC requirements?
+4. **Analyze R/W:** are the same data read and written with quorum-overlapping CLs? Are there competing writers or LWT?
+5. **Choose configuration source:** `@Consistency` for static methods, `QueryOptions` per call, execution profiles for shared policy groups.
+6. **Set timeout and retry budgets:** avoid arbitrary defaults across all operation types; classify idempotency.
+7. **Test failure modes:** replica down, read/write timeouts, LWT false, out-of-sync state between two tables.
+8. **Monitor SLOs:** measure latency and availability under real load, tuning CL and data models when needed.
 
-### Ma trận lựa chọn minh họa
+### Illustrative selection matrix
 
-| Use case | Cách cấu hình cân nhắc | Lý do | Điều kiện kèm theo |
+| Use case | Configuration option to consider | Rationale | Accompanying conditions |
 | --- | --- | --- | --- |
-| Đọc chi tiết ngay sau xác nhận ghi | Repository `@Consistency(LOCAL_QUORUM)` hoặc QueryOptions tương đương | Chính sách đọc được khai báo rõ | Ghi phù hợp, cùng bảng/khóa, RF local đủ và không có cạnh tranh phá giả định |
-| Dashboard có thể trễ | Driver profile `dashboard-read` với `LOCAL_ONE` | Giảm yêu cầu replica | Hợp đồng stale data và monitoring |
-| Service nhiều chế độ đọc theo use case | Repository method nhận `QueryOptions` | Chọn CL khi gọi | Policy whitelist, không nhận CL tùy ý từ client |
-| Truy vấn CQL trực tiếp cần tùy chọn chi tiết | BoundStatement + execution profile | Kiểm soát request và paging | Bind, session dùng chung, theo dõi hiệu lực |
-| Chuyển trạng thái có điều kiện | LWT + normal CL và serial CL | Kiểm tra cạnh tranh tại Cassandra | Kiểm tra `[applied]`, retry/timeout hợp lệ |
-| Cập nhật hai bảng denormalized | Application service + policy từng bảng | CL chỉ áp trên mỗi thao tác | Idempotency, retry, đối soát và trạng thái đồng bộ |
+| Reading details right after write confirmation | Repository `@Consistency(LOCAL_QUORUM)` or equivalent `QueryOptions` | Read policy declared explicitly | Matching write, same table/key, adequate local RF, and no contention breaking assumptions |
+| Dashboard tolerating lag | Driver profile `dashboard-read` with `LOCAL_ONE` | Reduces replica requirements | Stale-data contract and monitoring |
+| Service with multiple read modes by use case | Repository method accepting `QueryOptions` | Select CL at call site | Policy whitelist, no arbitrary CL from clients |
+| Direct CQL query needing fine options | `BoundStatement` + execution profile | Control request and paging | Bound params, shared session, verified effectiveness |
+| Conditional state transition | LWT + normal CL and serial CL | Contention check at Cassandra | Check `[applied]`, valid retry/timeout handling |
+| Updating two denormalized tables | Application service + per-table policy | CL applies only per operation | Idempotency, retries, reconciliation, and sync state |
 
-## 15. Bài tập thực hành
+## 15. Hands-on exercises
 
-**Bài 1 — Quorum và khả dụng:** Với RF(dc1)=3, hãy xác định số replica cần cho `LOCAL_ONE`, `LOCAL_QUORUM`, `ALL`. Khi một hoặc hai replica lỗi, các mức này thay đổi tính khả dụng như thế nào? Vì sao “có đủ replica” vẫn chưa bảo đảm request không timeout?
+**Exercise 1 — Quorum and availability:** With RF(dc1)=3, determine how many replicas are needed for `LOCAL_ONE`, `LOCAL_QUORUM`, and `ALL`. When one or two replicas fail, how do these levels alter availability? Why does "having enough replicas" still not guarantee requests will not time out?
 
-**Bài 2 — Annotation tĩnh:** Viết repository `OrderByIdRepository` có `@Query` tìm theo `order_id` và `@Consistency(DefaultConsistencyLevel.LOCAL_QUORUM)`. Giải thích vì sao method này không tự thay đổi CL của những câu `CqlSession.execute()` khác.
+**Exercise 2 — Static annotation:** Write `OrderByIdRepository` with `@Query` finding by `order_id` and `@Consistency(DefaultConsistencyLevel.LOCAL_QUORUM)`. Explain why this method does not automatically change the CL of other `CqlSession.execute()` calls.
 
-**Bài 3 — QueryOptions theo use case:** Tạo method repository nhận `UUID` và `QueryOptions`. Service gọi lần A với `LOCAL_ONE`, lần B với `LOCAL_QUORUM`, đặt timeout riêng. Vì sao `QueryOptions` không phải bind marker `?1` của câu CQL?
+**Exercise 3 — QueryOptions by use case:** Create a repository method accepting `UUID` and `QueryOptions`. Have the service call it in case A with `LOCAL_ONE` and case B with `LOCAL_QUORUM`, with separate timeouts. Why is `QueryOptions` not a `?1` bind marker in the CQL query?
 
-**Bài 4 — Driver profile:** Cấu hình profile `critical-read` và `dashboard-read` trong HOCON. Dùng `BoundStatement.setExecutionProfileName(...)` để chọn profile. Sau đó đặt `.setConsistencyLevel(...)` riêng và giải thích sự ghi đè này.
+**Exercise 4 — Driver profiles:** Configure `critical-read` and `dashboard-read` profiles in HOCON. Use `BoundStatement.setExecutionProfileName(...)` to pick a profile. Then call `.setConsistencyLevel(...)` explicitly and explain the override.
 
-**Bài 5 — LWT:** Chỉ cho phép `PENDING -> PAID`. Viết CQL `IF status = 'PENDING'`, bind bằng Java Driver, cấu hình `LOCAL_QUORUM` và `LOCAL_SERIAL`, kiểm tra `wasApplied()`. Điều gì khác nhau giữa applied=false và timeout?
+**Exercise 5 — LWT:** Allow only `PENDING -> PAID`. Write CQL `IF status = 'PENDING'`, bind with the Java Driver, set `LOCAL_QUORUM` and `LOCAL_SERIAL`, and inspect `wasApplied()`. What differs between `applied=false` and a timeout?
 
-**Bài 6 — Hai read models:** Service đổi status trong `orders_by_id` và `orders_by_customer_day`. Cả hai update đều dùng quorum nhưng update bảng thứ hai bị timeout. Giải thích vì sao chưa thể nói hai bảng đã đồng bộ; đề xuất cơ chế retry và đối soát.
+**Exercise 6 — Two read models:** A service updates status in `orders_by_id` and `orders_by_customer_day`. Both updates use quorum, yet the second table's update times out. Explain why the two tables cannot be considered synchronized and propose a retry and reconciliation mechanism.
 
-**Bài 7 — Giới hạn của local test:** Nhóm chạy Cassandra một node với RF=1, cấu hình `LOCAL_QUORUM` rồi kết luận “quorum bền vững và sẵn sàng ngay cả khi replica lỗi”. Chỉ ra sai lầm của phép thử và đề xuất integration test ba replica.
+**Exercise 7 — Limits of local tests:** A team runs single-node Cassandra with RF=1, sets `LOCAL_QUORUM`, and concludes "quorum is resilient and available even when replicas fail." Point out the flaw in that test and propose a three-replica integration test.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Consistency level kiểm soát điều gì trong thao tác đọc/ghi Cassandra?
-2. Trong RF=3, vì sao `LOCAL_QUORUM` yêu cầu hai replica?
-3. Tại sao `W + R > RF` không bảo đảm transaction ACID xuyên nhiều bảng?
-4. `@Consistency` khác `QueryOptions.consistencyLevel(...)` ở chỗ nào?
-5. `QueryOptions` có bị tính là một tham số CQL cần bind không?
-6. Execution profile là gì, và nó nằm ở Spring Data hay Java Driver?
-7. Khi statement khai báo CL tường minh, quan hệ với CL từ profile là gì?
-8. Normal consistency và serial consistency khác nhau trong LWT như thế nào?
-9. Vì sao timeout của ghi không chứng minh dữ liệu chưa được áp dụng?
-10. Khi nào có thể chọn `LOCAL_ONE` và khi nào cần xem xét `LOCAL_QUORUM`?
-11. Cách nào kiểm tra CL thực sự có hiệu lực thay vì chỉ đọc annotation trong code?
-12. Vì sao nâng CL không giúp truy vấn thiếu partition key trở nên hiệu quả?
+1. What does consistency level control in a Cassandra read/write operation?
+2. With RF=3, why does `LOCAL_QUORUM` require two replicas?
+3. Why does `W + R > RF` not guarantee cross-table ACID transactions?
+4. How does `@Consistency` differ from `QueryOptions.consistencyLevel(...)`?
+5. Is `QueryOptions` counted as a CQL parameter to bind?
+6. What is an execution profile, and does it live in Spring Data or the Java Driver?
+7. When a statement declares an explicit CL, what is its relationship to the profile's CL?
+8. How do normal consistency and serial consistency differ in LWT?
+9. Why does a write timeout not prove data was not applied?
+10. When can you pick `LOCAL_ONE`, and when should you evaluate `LOCAL_QUORUM`?
+11. How do you verify which CL actually took effect rather than just reading annotations in code?
+12. Why does raising CL not make a query missing its partition key efficient?
 
-## Kết luận
+## Conclusion
 
-Với **Spring Data Cassandra**, consistency là **chính sách truy cập dữ liệu theo workload**, không phải annotation trang trí hoặc một mức “càng cao càng tốt”. Dùng `@Consistency` để cố định CL cho repository query method, `QueryOptions` để truyền các lựa chọn theo request, và **Java Driver execution profile** để quản lý nhóm cấu hình được tái sử dụng. Các tùy chọn trên statement/template phải được hiểu đúng ranh giới và kiểm tra hiệu lực khi tích hợp. Việc chọn `LOCAL_ONE`, `LOCAL_QUORUM` hay mức khác phụ thuộc **replication factor, datacenter, số replica khả dụng, độ trễ và yêu cầu đọc-sau-ghi**. Khi cần kiểm tra trạng thái cạnh tranh, tách **normal consistency** khỏi **serial consistency của LWT**; khi dữ liệu nằm ở nhiều bảng, phải thiết kế idempotency và đồng bộ ở application service. Không một mức CL nào thay thế được **thiết kế bảng theo partition key, paging có kiểm soát, xử lý timeout/retry và đo hiệu năng thực tế** trong hệ thống Cassandra phân tán.
+With **Spring Data Cassandra**, consistency is a **per-workload data-access policy**, not a decorative annotation or a "higher is better" dial. Use `@Consistency` to fix CL on a repository query method, `QueryOptions` to pass per-call choices, and **Java Driver execution profiles** to manage reusable configuration bundles. Statement and template options must be understood within their exact boundaries and verified during integration. Choosing `LOCAL_ONE`, `LOCAL_QUORUM`, or another level depends on **replication factor, datacenter, available replicas, latency, and read-after-write requirements**. When checking competing state changes, separate **normal consistency** from **LWT serial consistency**; when data spans multiple tables, design idempotency and synchronization in the application service. No consistency level can replace **partition-key-driven table design, controlled paging, timeout/retry handling, and real performance measurement** in a distributed Cassandra system.

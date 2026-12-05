@@ -1,57 +1,57 @@
-# Ghi rõ capability của LDAP server trong hợp đồng tích hợp Spring LDAP
+# Specifying LDAP Server Capabilities in the Spring LDAP Integration Contract
 
-Một ứng dụng dùng Spring LDAP có thể hoạt động tốt trên một LDAP server, nhưng lỗi khi chuyển môi trường, đổi nhà cung cấp directory hoặc chạy qua load balancer: phân trang không được hỗ trợ, thuộc tính `entryUUID` không tồn tại, tìm kiếm không có quyền đọc, hoặc StartTLS không thực hiện được. Các lỗi này thường xuất hiện muộn vì ứng dụng **ngầm giả định** mọi LDAP server hỗ trợ cùng một tập tính năng.
+An application using Spring LDAP may work smoothly against one LDAP server, yet fail when changing environments, switching directory providers, or running behind a load balancer: pagination is unsupported, the `entryUUID` attribute does not exist, searches lack read permissions, or StartTLS fails. These failures often surface late because the application **implicitly assumes** every LDAP server supports the same feature set.
 
-Trong thiết kế ứng dụng, cần đưa các **capability của LDAP server** (khả năng server cung cấp) vào **hợp đồng tích hợp**: một bản mô tả có phiên bản, xác định ứng dụng cần gì, server nào đang cung cấp, bằng chứng kiểm tra ở đâu, và ứng dụng xử lý thế nào khi điều kiện thay đổi. Hợp đồng này bổ sung cho cấu hình `ContextSource`, các truy vấn `LdapTemplate`/`LdapClient` và quy tắc ánh xạ ODM.
+In application design, **LDAP server capabilities** (features offered by the server) must be captured in the **integration contract**: a versioned specification defining what the application requires, which server provides it, where verification evidence lives, and how the application behaves when conditions change. This contract complements `ContextSource` configuration, `LdapTemplate`/`LdapClient` queries, and ODM mapping rules.
 
-Bài học tập trung vào thiết kế hợp đồng, cách khám phá và xác thực capability, cùng tình huống triển khai thực tế. Không có một lệnh LDAP nào bảo đảm tự khám phá được mọi giới hạn hoặc quyền của server.
+This lesson focuses on contract design, how to discover and verify capabilities, and practical deployment scenarios. No single LDAP command is guaranteed to auto-discover every server limit or permission.
 
-## 1. Tại sao capability phải được ghi thành hợp đồng?
+## 1. Why Must Capabilities Be Written Into a Contract?
 
-Giả sử ứng dụng quản lý nhân sự cần tìm người dùng theo `uid`, đọc `cn`/`mail` và xuất danh sách hàng nghìn entry bằng phân trang. Trên môi trường thử nghiệm, directory hỗ trợ Simple Paged Results Control nên ứng dụng hoạt động bình thường. Khi chạy trên cụm mới, một endpoint không quảng bá control này; ứng dụng vẫn cố phân trang, rồi trả dữ liệu thiếu hoặc lỗi.
+Suppose an HR application needs to look up users by `uid`, read `cn`/`mail`, and export a list of thousands of entries using pagination. In a test environment, the directory supports Simple Paged Results Control, so the app works normally. On a new cluster, one endpoint does not advertise this control; the application still tries to paginate, then returns incomplete results or fails.
 
-Thay vì viết giả định “LDAP nào cũng phân trang được” vào code, hợp đồng cần trả lời:
+Instead of encoding the assumption "every LDAP server supports pagination" into code, the contract must answer:
 
-- **Ứng dụng cần những tính năng nào?** LDAPv3, kết nối TLS đã xác thực, naming context, schema, tìm kiếm subtree, phân trang, giới hạn dữ liệu...
-- **Tính năng có được server quảng bá không?** Root DSE có `supportedControl`, `supportedExtension` và các trường liên quan.
-- **Tính năng có được kiểm chứng bằng tài khoản ứng dụng không?** Quyền đọc thuộc tính, xử lý cookie phân trang, behavior của matching rule, giới hạn kích thước...
-- **Điều gì xảy ra nếu thiếu tính năng?** Dừng khởi động, từ chối endpoint, chuyển hướng sang cơ chế đã kiểm chứng, hoặc tắt một chức năng tùy chọn.
-- **Bản ghi này còn hiệu lực tới khi nào?** Kèm endpoint, môi trường, bind role, thời điểm xác minh và chính sách đánh giá lại.
+- **Which features does the application require?** LDAPv3, authenticated TLS transport, naming contexts, schema, subtree search, pagination, data limits...
+- **Are those features advertised by the server?** Root DSE contains `supportedControl`, `supportedExtension`, and related attributes.
+- **Have those features been verified using the application's service account?** Attribute read permissions, paging cookie handling, matching rule behavior, size limits...
+- **What happens if a feature is missing?** Fail startup, reject the endpoint, fall back to a verified alternative, or disable an optional feature.
+- **Until when is this record valid?** Include endpoint, environment, bind role, verification timestamp, and re-evaluation policy.
 
-Một capability có thể “được hỗ trợ về kỹ thuật” nhưng “không được phép dùng với tài khoản hiện tại”. Ví dụ server quảng bá một control không có nghĩa ACL cho phép truy vấn dữ liệu cần thiết, hoặc proxy không chuyển tiếp toàn bộ control đó.
+A capability can be "technically supported" yet "disallowed for the current account." For example, a server advertising a control does not mean ACLs permit reading the needed data, or that a proxy forwards the entire control.
 
-## 2. Phân loại capability trước khi kiểm tra
+## 2. Classifying Capabilities Before Testing
 
-| Nhóm | Câu hỏi về hợp đồng | Nguồn bằng chứng chính |
+| Category | Contract Questions | Primary Evidence Source |
 |---|---|---|
-| **Kết nối và xác thực** | Dùng LDAPv3? LDAPS hay StartTLS? SASL mechanism nào? Bind identity nào? | Root DSE, TLS handshake, bind test với quyền thực tế. |
-| **Cây thư mục** | Naming context nào? Base DN tìm người dùng ở đâu? Có referral? | `namingContexts`, thao tác base search, dữ liệu/test theo từng nhánh. |
-| **Schema** | `objectClass`, attribute và matching rule có đúng kỳ vọng? | `subschemaSubentry`, schema server, entry test. |
-| **Tìm kiếm** | Scope, filter, alias/referral và quyền xem entry hoạt động ra sao? | Integration test với `LdapTemplate` và cùng bind role. |
-| **LDAP controls** | Paged Results, server-side sorting hoặc control đặc thù có sẵn? | `supportedControl` cộng bài test hành vi. |
-| **Extended operations** | Có StartTLS hoặc Password Modify không? | `supportedExtension` cộng thử nghiệm hợp lệ với quyền và transport phù hợp. |
-| **Giới hạn và vận hành** | Giới hạn trang, số entry, timeout, rate, kết nối đồng thời? | Cấu hình/quy định server, đo thử tải có kiểm soát, quan sát production. |
-| **Khả năng theo nhà cung cấp** | Thuộc tính đặc thù và cơ chế đồng bộ có tồn tại? | Tài liệu vendor, Root DSE nếu có, kiểm thử trên đúng phiên bản/endpoint. |
+| **Connection & authentication** | LDAPv3 used? LDAPS or StartTLS? Which SASL mechanism? Which bind identity? | Root DSE, TLS handshake, bind test with real permissions. |
+| **Directory tree** | Which naming contexts? Where is the user search base DN? Are there referrals? | `namingContexts`, base search operations, branch-level data/tests. |
+| **Schema** | Do `objectClass`, attributes, and matching rules match expectations? | `subschemaSubentry`, server schema, test entries. |
+| **Search** | How do scope, filters, aliases/referrals, and entry visibility behave? | Integration tests with `LdapTemplate` and the same bind role. |
+| **LDAP controls** | Are Paged Results, server-side sorting, or specialized controls available? | `supportedControl` plus behavioral tests. |
+| **Extended operations** | Are StartTLS or Password Modify supported? | `supportedExtension` plus valid tests with appropriate permissions and transport. |
+| **Limits & operations** | Page size limits, entry limits, timeouts, rate limits, concurrent connections? | Server config/policy docs, controlled load testing, production observability. |
+| **Vendor-specific features** | Do specific attributes and sync mechanisms exist? | Vendor docs, Root DSE if available, tests on the exact version/endpoint. |
 
-Cần phân biệt **thuộc tính của giao thức LDAP** với **đặc điểm triển khai của một directory**. Chẳng hạn `uid`, `inetOrgPerson` hay kiểu quan hệ nhóm có thể được thiết kế khác nhau giữa OpenLDAP, Active Directory và các server khác. Hợp đồng dựa trên schema đang dùng, không suy ra chỉ từ tên thương mại của nhà cung cấp.
+Distinguish **LDAP protocol features** from **deployment characteristics of a specific directory**. For example, `uid`, `inetOrgPerson`, or group membership styles can be modeled differently across OpenLDAP, Active Directory, and other servers. Base the contract on the active schema, rather than inferring it solely from a vendor's brand name.
 
-## 3. Root DSE: điểm khởi đầu để khám phá capability
+## 3. Root DSE: Starting Point for Discovering Capabilities
 
-**Root DSE** (Root Directory Server-Specific Entry) là entry đặc biệt tại DN rỗng (`""`). LDAP client có thể thực hiện search với **base DN rỗng** và **scope base/object** để đọc những thuộc tính server công bố. Những thuộc tính thường có ích gồm:
+**Root DSE** (Root Directory Server-Specific Entry) is the special entry at the empty DN (`""`). An LDAP client can search with an **empty base DN** and **base/object scope** to read attributes published by the server. Useful attributes typically include:
 
-| Thuộc tính Root DSE | Ý nghĩa | Giới hạn suy luận |
+| Root DSE Attribute | Meaning | Inference Limits |
 |---|---|---|
-| `supportedLDAPVersion` | Phiên bản giao thức LDAP server quảng bá, ví dụ `3`. | Chưa chứng minh ứng dụng đã cấu hình giao thức hoặc xác thực đúng. |
-| `supportedControl` | Các OID control được server công bố. | Control có mặt chưa bảo đảm mọi request/role được dùng thành công. |
-| `supportedExtension` | Các OID extended operation mà server công bố. | Quảng bá StartTLS chưa chứng minh TLS handshake/chứng chỉ hợp lệ. |
-| `supportedFeatures` | OID feature theo quy định server hỗ trợ. | Một số server công bố ít hoặc không có thông tin. |
-| `supportedSASLMechanisms` | Cơ chế SASL server quảng bá. | Chưa chứng minh client đã cấu hình và dùng được cơ chế đó. |
-| `namingContexts` | Naming context server công bố. | Không nhất thiết mọi nhánh đều truy cập được bằng bind account. |
-| `subschemaSubentry` | DN của subentry chứa schema để truy vấn tiếp. | Có thể thiếu, bị giới hạn quyền đọc hoặc khác giữa triển khai. |
+| `supportedLDAPVersion` | LDAP protocol versions advertised by the server, e.g., `3`. | Does not prove the application configured the protocol or auth properly. |
+| `supportedControl` | Control OIDs advertised by the server. | Presence of a control does not guarantee every request/role can use it successfully. |
+| `supportedExtension` | Extended operation OIDs advertised by the server. | Advertising StartTLS does not prove TLS handshakes/certificates are valid. |
+| `supportedFeatures` | Feature OIDs supported per server specifications. | Some servers publish sparse or empty information. |
+| `supportedSASLMechanisms` | SASL mechanisms advertised by the server. | Does not prove the client is configured and able to use that mechanism. |
+| `namingContexts` | Naming contexts published by the server. | Not every branch is necessarily accessible by the bind account. |
+| `subschemaSubentry` | DN of the subentry holding the schema for further inspection. | May be absent, read-restricted, or vary across deployments. |
 
-### 3.1. Truy vấn Root DSE bằng `ldapsearch`
+### 3.1. Querying Root DSE with `ldapsearch`
 
-Ví dụ trên directory **thử nghiệm** dùng LDAPS:
+Example against a **test** directory using LDAPS:
 
 ```bash
 ldapsearch -LLL -x \
@@ -63,32 +63,32 @@ ldapsearch -LLL -x \
   supportedSASLMechanisms subschemaSubentry
 ```
 
-- `-b ""` chỉ rõ **DN rỗng** của Root DSE; `-s base` chỉ đọc chính entry đó.
-- `-W` nhắc nhập mật khẩu tương tác; không đưa secret vào command-line hay log.
-- Xác thực chứng chỉ CA và hostname khi dùng LDAPS. Không tắt kiểm tra TLS để lấy capability.
-- Query nên được thực hiện với danh tính và endpoint gần nhất với cấu hình thực của ứng dụng; thử nghiệm bằng tài khoản quản trị có thể đưa ra kết luận sai về ACL.
-- Root DSE có thể cho phép đọc ẩn danh hoặc giới hạn thuộc tính tùy server. **Không thấy một thuộc tính không tự động có nghĩa capability bị thiếu**; kết quả có thể là *chưa xác minh*.
+- `-b ""` specifies the **empty DN** of Root DSE; `-s base` reads only that entry itself.
+- `-W` prompts interactively for the password; never put secrets on the command line or in logs.
+- Validate the CA certificate and hostname when using LDAPS. Never disable TLS checks to inspect capabilities.
+- Run the query using the identity and endpoint closest to the application's real configuration; testing with an admin account can yield misleading ACL conclusions.
+- Root DSE may allow anonymous reads or restrict attributes depending on the server. **Not seeing an attribute does not automatically mean a capability is missing**; the outcome may be *unverified*.
 
-**Cảnh báo riêng với Spring LDAP:** nếu `LdapContextSource` đã cấu hình `base=dc=example,dc=test`, lời gọi `LdapTemplate.search("", ...)` thông thường sẽ bắt đầu từ **base đã cấu hình**, không phải Root DSE. Để probe Root DSE, dùng context chuyên biệt với base rỗng (hoặc JNDI client được cấu hình chính xác) và bảo đảm cùng endpoint, TLS, bind role như ứng dụng. Đừng nhầm DN rỗng của Root DSE với chuỗi base tương đối rỗng trong template đã có base.
+**Spring LDAP-specific warning:** if `LdapContextSource` is configured with `base=dc=example,dc=test`, a regular `LdapTemplate.search("", ...)` call starts from the **configured base**, not Root DSE. To probe Root DSE, use a dedicated context with an empty base (or a properly configured JNDI client) while matching the application's exact endpoint, TLS, and bind role. Never confuse Root DSE's empty DN with an empty relative base string on an already-scoped template.
 
-### 3.2. Những OID thường gặp
+### 3.2. Common OIDs
 
-OID là mã nhận diện giao thức, không phải tên hàm Spring LDAP. Khi ghi hợp đồng, lưu **OID và mục đích**, sau đó liên kết với code sử dụng.
+An OID is a protocol identifier, not a Spring LDAP method name. When documenting the contract, record the **OID and purpose**, then link it to the consuming code.
 
-| Capability | OID thường gặp | Chỗ kiểm tra |
+| Capability | Common OID | Where to Verify |
 |---|---|---|
-| Simple Paged Results Control (RFC 2696) | `1.2.840.113556.1.4.319` | `supportedControl` và thử phân trang nhiều page. |
-| Server-side Sort Request Control (RFC 2891) | `1.2.840.113556.1.4.473` | `supportedControl` và thử sắp xếp trên tập nhiều entry. |
-| StartTLS extended operation | `1.3.6.1.4.1.1466.20037` | `supportedExtension` và bắt tay TLS thực tế. |
-| Password Modify extended operation (RFC 3062) | `1.3.6.1.4.1.4203.1.11.1` | `supportedExtension` và kiểm thử theo quyền của role chuyên biệt. |
+| Simple Paged Results Control (RFC 2696) | `1.2.840.113556.1.4.319` | `supportedControl` plus multi-page pagination test. |
+| Server-side Sort Request Control (RFC 2891) | `1.2.840.113556.1.4.473` | `supportedControl` plus sorting test on multi-entry sets. |
+| StartTLS extended operation | `1.3.6.1.4.1.1466.20037` | `supportedExtension` plus real TLS handshake. |
+| Password Modify extended operation (RFC 3062) | `1.3.6.1.4.1.4203.1.11.1` | `supportedExtension` plus permission test under dedicated role. |
 
-Không suy luận “LDAPS không dùng được” chỉ vì `supportedExtension` không có StartTLS. LDAPS và StartTLS là hai phương thức thiết lập kênh TLS khác nhau. Cả hai đều phải đáp ứng chính sách mã hóa, xác thực chứng chỉ và hostname khi được chọn.
+Do not conclude "LDAPS cannot be used" simply because `supportedExtension` lacks StartTLS. LDAPS and StartTLS are two distinct ways of establishing a TLS channel. Either choice must satisfy encryption, certificate, and hostname verification policies.
 
-Control server-side sort có **response control riêng** và quy tắc xử lý thất bại riêng; chỉ nhận diện OID request chưa đủ để biết kết quả cuối cùng đã sắp đúng. Các capability như VLV, persistent search, đồng bộ thay đổi hoặc ranged retrieval có thể đặc thù theo vendor: chỉ thêm vào hợp đồng khi ứng dụng thật sự sử dụng và đã xác minh trên server đích.
+Server-side sort controls have their own **response control** and failure-handling rules; seeing the request OID alone is not enough to know the final results were sorted properly. Capabilities like VLV, persistent search, change sync, or ranged retrieval can be vendor-specific: add them to the contract only when the app truly uses them and they are verified on the target server.
 
-## 4. Kiểm tra Root DSE bằng Java độc lập với base Spring LDAP
+## 4. Probing Root DSE in Java Independent of Spring LDAP's Base
 
-Một probe nhỏ dùng JNDI giúp đọc Root DSE mà không vô tình áp dụng base đã cấu hình trong `LdapTemplate`. Ví dụ sau giả định URL **LDAPS**, chính sách TLS và truststore được cấu hình chính xác ngoài đoạn mã, và credential được lấy từ kho secret. Đoạn mã chỉ trả kết quả kiểm tra capability, không ghi giá trị credential hay response vào log.
+A small JNDI probe reads Root DSE without accidentally applying the base configured in `LdapTemplate`. The example below assumes the **LDAPS** URL, TLS policy, and truststore are properly configured outside the snippet, and credentials come from a secret store. The code returns only capability check results and never logs credentials or raw responses.
 
 ```java
 import java.util.Hashtable;
@@ -120,8 +120,8 @@ public final class RootDseProbe {
 
         DirContext ctx = new InitialDirContext(env);
         try {
-            // DN rỗng tại Root DSE, KHÔNG dùng base tương đối
-            // của LdapTemplate đã cấu hình.
+            // Empty DN at Root DSE, DO NOT use the relative base
+            // already configured on LdapTemplate.
             Attributes root = ctx.getAttributes("", new String[] {
                     "supportedLDAPVersion",
                     "supportedControl",
@@ -150,26 +150,26 @@ public final class RootDseProbe {
 }
 ```
 
-Đoạn mã mô tả những gì Root DSE **quảng bá**, không chứng minh quyền thực thi hoặc giới hạn vận hành. Giá trị `false` cũng có thể là do thuộc tính bị ẩn/không trả về; trong hợp đồng sản xuất nên mô hình hóa trạng thái `UNKNOWN` riêng, thay vì tự động xem `false` là “không hỗ trợ”. Nếu probe không thể bind hoặc đọc Root DSE, báo lỗi rõ ràng và không tiếp tục suy diễn khả năng từ tên vendor.
+This snippet reports what Root DSE **advertises**, not execution permissions or operational limits. A `false` value can also mean the attribute was hidden/omitted; in production contracts, model a separate `UNKNOWN` state instead of automatically treating `false` as "unsupported." If the probe fails to bind or read Root DSE, report a clear error and do not guess capabilities from the vendor name.
 
-Với ứng dụng Spring LDAP, có thể chạy probe này trong một tác vụ kiểm tra cấu hình hoặc integration test; thực hiện kiểm chứng thực tế bằng `LdapTemplate`/`LdapClient` sau đó. Đừng chạy một probe tốn tài nguyên trên từng request nghiệp vụ; lưu kết quả theo endpoint/role và kiểm tra lại khi có thay đổi.
+In a Spring LDAP application, run this probe in a configuration-verification task or integration test, then perform behavioral checks using `LdapTemplate`/`LdapClient`. Never run an expensive probe on every business request; cache results per endpoint/role and re-verify when changes occur.
 
-## 5. Root DSE chưa đủ: kiểm tra schema và hành vi thực tế
+## 5. Root DSE Is Not Enough: Verifying Schema and Actual Behavior
 
-### 5.1. Tìm schema từ `subschemaSubentry`
+### 5.1. Inspecting Schema from `subschemaSubentry`
 
-Một ứng dụng ánh xạ user sang `inetOrgPerson` thường cần xác minh:
+An application mapping users to `inetOrgPerson` usually needs to verify:
 
-- `objectClasses` có class được dùng trong các thao tác tìm/tạo entry, và các superclass/thuộc tính MUST/MAY phù hợp.
-- `attributeTypes` có `uid`, `cn`, `sn`, `mail`, `member` hoặc các thuộc tính đặc thù ứng dụng đang dùng, với cú pháp/single-value/multi-value đúng dự kiến.
-- `matchingRules` hỗ trợ cách equality, substring hoặc ordering mà filter phụ thuộc.
-- Operational attributes như `entryUUID` hoặc `modifyTimestamp` có tồn tại và được **phép đọc** không; không phải directory nào cũng dùng cùng tên hoặc format.
-- Quy tắc đặt RDN/DN và quan hệ nhóm thành viên phù hợp thiết kế thực tế.
+- `objectClasses` includes the classes used in entry search/create operations, along with matching superclasses and MUST/MAY attributes.
+- `attributeTypes` includes `uid`, `cn`, `sn`, `mail`, `member`, or app-specific attributes with expected syntax and single-value/multi-value rules.
+- `matchingRules` supports the equality, substring, or ordering rules relied upon by filters.
+- Operational attributes such as `entryUUID` or `modifyTimestamp` exist and are **readable**; not all directories use the same name or format.
+- RDN/DN naming rules and group-membership structures match the real design.
 
-Lấy DN `subschemaSubentry` từ Root DSE hoặc entry phù hợp rồi tra cứu tại DN đó, ví dụ:
+Obtain the `subschemaSubentry` DN from Root DSE or a relevant entry and query that DN, for example:
 
 ```bash
-# Thay <SUBSCHEMA_DN> bằng DN thực tế server trả về.
+# Replace <SUBSCHEMA_DN> with the actual DN returned by the server.
 ldapsearch -LLL -x \
   -H ldaps://ldap.example.test:636 \
   -D "uid=reader,ou=service,dc=example,dc=test" -W \
@@ -177,38 +177,38 @@ ldapsearch -LLL -x \
   objectClasses attributeTypes matchingRules
 ```
 
-Nếu schema chỉ cho phép một số thuộc tính hoặc quyền truy cập hạn chế, phải ghi nhận **không đủ bằng chứng** và lấy thông tin qua kênh quản trị được cấp quyền. Không coi schema trên một server bất kỳ là chuẩn cho mọi endpoint.
+If the schema exposes only partial attributes or access is restricted, record **insufficient evidence** and obtain specifications through authorized administrative channels. Never treat one server's schema as standard across every endpoint.
 
-### 5.2. Chứng minh “được phép dùng” bằng phép thử
+### 5.2. Proving "Permitted to Use" via Behavioral Tests
 
-Chỉ đọc OID và schema không giải quyết được các câu hỏi như “service account có đọc được `mail` không?” hoặc “đi qua proxy có nhận đủ các trang không?”. Dùng bộ entry giả và cùng role ứng dụng để kiểm thử:
+Reading OIDs and schemas alone does not answer "can the service account read `mail`?" or "do all pages arrive through the proxy?". Use test entries and the exact application role to test:
 
-| Năng lực ứng dụng cần | Phép thử tích hợp | Điều kiện PASS có ý nghĩa |
+| Application Capability Needed | Integration Test | Meaningful PASS Condition |
 |---|---|---|
-| Tìm user | `LdapTemplate.search(...)` với base/filter/scope cố định | Tìm đúng entry, không nhận ngoài nhánh; đủ attributes để mapping. |
-| Đọc thuộc tính | Yêu cầu `uid`, `cn`, `mail` rõ ràng | Entry test trả đúng thuộc tính được quyền xem và đúng kiểu. |
-| Phân trang | Tạo hơn một trang entry, đi qua tất cả cookie | Không bỏ sót/trùng ngoài dự kiến; xử lý trang cuối và cookie kết thúc. |
-| Sắp xếp phía server | Tìm tập có nhiều giá trị và so với thứ tự dự kiến | Kết quả và response control xác nhận sorting thành công. |
-| TLS | Kết nối qua phương thức đã chọn với CA/hostname thật | Bắt tay thành công, không có fallback plaintext. |
-| Referral | Dùng tình huống có/không có referral được kiểm soát | Chính sách follow/ignore/throw và kết quả cuối đúng hợp đồng. |
-| Quyền ghi/đổi mật khẩu | Thử bằng role riêng trong directory test | Chỉ thao tác được mục đã cấp quyền, không mở quyền ngoài ý định. |
+| User lookup | `LdapTemplate.search(...)` with fixed base/filter/scope | Finds the exact entry, nothing outside branch; enough attributes for mapping. |
+| Attribute reading | Explicitly request `uid`, `cn`, `mail` | Test entry returns authorized attributes with expected types. |
+| Pagination | Create more than one page of entries; traverse all cookies | Zero unexpected skips/duplicates; handles final page and termination cookie. |
+| Server-side sorting | Query a multi-entry set and compare against expected order | Results and response control confirm sorting succeeded. |
+| TLS | Connect via chosen mode with real CA/hostname | Handshake succeeds; zero plaintext fallback. |
+| Referrals | Controlled scenarios with and without referrals | Follow/ignore/throw policy and final result match the contract. |
+| Write / password change rights | Test using dedicated roles in a test directory | Only authorized targets succeed; no unintended privilege escalation. |
 
-Lưu ý Simple Paged Results là cơ chế **truy xuất nhiều trang**, không tự tạo ảnh chụp nhất quán của directory đang thay đổi. Khi có thêm/xóa/sửa entry trong lúc quét, việc nhận đủ các trang không bảo đảm snapshot; nếu nghiệp vụ yêu cầu tính nhất quán mạnh, cần thiết kế đồng bộ/đánh dấu phiên bản và xác minh hỗ trợ riêng.
+Note that Simple Paged Results is a **multi-page retrieval** mechanism, not a consistent snapshot of a changing directory. If entries are added, deleted, or modified during a scan, fetching all pages does not guarantee snapshot consistency; if strong consistency is required, design synchronization/versioning and verify specific server support.
 
-Các giới hạn vận hành như size limit, max page size, timeout, throttling, chính sách connection pooling hoặc tỷ lệ referral lỗi thường **không có đầy đủ trong Root DSE**. Phải ghi nguồn thực tế từ tài liệu/cấu hình quản trị hoặc các bài test có kiểm soát, và tránh biến một giới hạn đo ở môi trường dev thành giả định cứng cho production.
+Operational limits such as size limits, max page sizes, timeouts, throttling, connection pooling policies, or referral failure behavior are usually **incomplete or absent in Root DSE**. Document real sources from admin configs/docs or controlled tests, and avoid turning a dev measurement into a hardcoded production assumption.
 
-## 6. Thiết kế hợp đồng tích hợp có thể kiểm toán
+## 6. Designing an Auditable Integration Contract
 
-Hợp đồng nên thuộc quyền sở hữu của nhóm phát triển ứng dụng cùng nhóm quản trị directory. Mỗi capability cần ghi rõ:
+The contract should be co-owned by the application engineering team and directory administration team. Each capability should specify:
 
-1. **Tên và ngữ nghĩa**: ứng dụng dùng làm gì, tham chiếu protocol/OID/schema nào.
-2. **Tính bắt buộc**: `required` hay `optional`, lý do và hành vi khi thiếu.
-3. **Trạng thái bằng chứng**: server **advertised**, phép thử **verified**, hoặc `UNKNOWN`.
-4. **Phạm vi xác minh**: endpoint/cluster, môi trường, phiên bản, naming context, bind role và phương thức TLS.
-5. **Giới hạn**: page size, timeout, size limit, subset dữ liệu/scope, điều kiện ACL.
-6. **Chủ sở hữu và thời điểm**: ai xác nhận, khi nào, kiểm thử nào và lúc nào phải kiểm tra lại.
+1. **Name and semantics**: what the app uses it for, referencing protocol/OID/schema.
+2. **Requirement level**: `required` or `optional`, rationale, and missing behavior.
+3. **Evidence status**: server **advertised**, test **verified**, or `UNKNOWN`.
+4. **Verification scope**: endpoint/cluster, environment, version, naming context, bind role, and TLS mode.
+5. **Limits**: page size, timeouts, size limits, data/scope subsets, ACL conditions.
+6. **Owner and timestamp**: who verified, when, which test, and when re-verification is required.
 
-Ví dụ YAML sau là **hợp đồng minh họa cho một LDAP server giả định trong môi trường test**, không phải cấu hình đã đo từ một hệ thống thật:
+The following YAML is an **illustrative contract for a hypothetical test-environment LDAP server**, not measurements from a real system:
 
 ```yaml
 contractVersion: 1
@@ -216,7 +216,7 @@ integrationId: people-directory
 environment: test
 endpointId: ldap-test-a
 endpoint: ldaps://ldap.example.test:636
-bindRole: app-directory-reader           # Không chứa bind DN hoặc secret
+bindRole: app-directory-reader           # Does not contain bind DN or secret
 namingContext: dc=example,dc=test
 checkedAtUtc: "2026-11-27T00:00:00Z"
 
@@ -265,33 +265,33 @@ verification:
     - tls-certificate-or-security-policy-change
 ```
 
-Các cờ `verified: true`, `advertised: true` và giới hạn `testedPageSize` chỉ là **giá trị minh họa**. Trong dự án thực, các giá trị phải được tạo từ kết quả kiểm tra có nguồn gốc cụ thể. Nếu không chắc chắn, dùng trạng thái `UNKNOWN` và hành vi fail phù hợp, đừng điền `true` để cho qua bước triển khai.
+Flags such as `verified: true`, `advertised: true`, and `testedPageSize` are **illustrative values only**. In real projects, values must be derived from traceable verification tests. When uncertain, record `UNKNOWN` and fail appropriately—never fill in `true` just to pass deployment checks.
 
-**Chú ý quan trọng:** fallback sắp xếp phía client chỉ đúng khi toàn bộ tập kết quả nằm trong giới hạn đã xác minh và ứng dụng đã lấy **đủ** entry trước khi sort. Không sort riêng từng trang rồi nối trang nếu API yêu cầu thứ tự toàn cục ổn định. Nếu kết quả vượt giới hạn, hãy từ chối chức năng hoặc thay đổi yêu cầu, tránh silently trả dữ liệu sai.
+**Important note:** a client-side sorting fallback is valid only when the full result set fits within the verified bound and the app has retrieved **all** entries before sorting. Never sort individual pages and concatenate them if the API requires stable global ordering. If results exceed the limit, reject the operation or revise the requirement rather than silently returning wrong ordering.
 
-## 7. Dùng hợp đồng để thiết kế Spring LDAP
+## 7. Using the Contract to Drive Spring LDAP Design
 
-Có thể chia việc kiểm tra thành ba thời điểm:
+Checks can be divided across three stages:
 
-- **Build/integration test**: kiểm tra filter, schema, attribute mapping, paging, sort và các thao tác đặc thù trên directory thử nghiệm tương thích.
-- **Khởi động hoặc admission check**: xác nhận server đích đáp ứng các capability **bắt buộc** và policy TLS; không nhận endpoint chưa đủ bằng chứng.
-- **Trong vận hành**: quan sát lỗi control, timeout, giới hạn, thay đổi schema/ACL; kích hoạt đánh giá lại hợp đồng khi có drift, thay đổi server hoặc certificate.
+- **Build/integration tests**: verify filters, schemas, attribute mapping, paging, sorting, and specialized operations against a compatible test directory.
+- **Startup or admission checks**: confirm the target server satisfies **required** capabilities and TLS policies; reject endpoints lacking sufficient evidence.
+- **Runtime operations**: monitor control failures, timeouts, limits, and schema/ACL drift; trigger contract re-evaluation on drift, server changes, or certificate rotations.
 
-Sơ đồ lựa chọn hành vi:
+Behavior selection flow:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng nạp hợp đồng tích hợp] --> B[Probe Root DSE/schema và kiểm tra an toàn]
-    B --> C{Có đủ capability bắt buộc đã xác minh?}
-    C -->|Không hoặc UNKNOWN| D[Từ chối endpoint và báo lỗi cấu hình]
-    C -->|Có| E{Capability tùy chọn được xác minh?}
-    E -->|Có| F[Dùng đường xử lý hỗ trợ capability]
-    E -->|Không| G{Có fallback đã kiểm thử?}
-    G -->|Có| H[Dùng fallback trong giới hạn]
-    G -->|Không| I[Tắt chức năng tùy chọn hoặc trả lỗi rõ ràng]
+    A[App loads integration contract] --> B[Probe Root DSE/schema and safety checks]
+    B --> C{All required capabilities verified?}
+    C -->|No or UNKNOWN| D[Reject endpoint and report configuration error]
+    C -->|Yes| E{Optional capability verified?}
+    E -->|Yes| F[Use capability-enabled path]
+    E -->|No| G{Tested fallback available?}
+    G -->|Yes| H[Use fallback within limits]
+    G -->|No| I[Disable optional feature or return clear error]
 ```
 
-Ứng dụng có thể định nghĩa một lớp capability độc lập với API LDAP cụ thể:
+The application can define a capability model independent of specific LDAP APIs:
 
 ```java
 public record DirectoryCapabilities(
@@ -313,50 +313,50 @@ public final class DirectoryPolicy {
 }
 ```
 
-Đây là logic admission **minh họa** cho ứng dụng bắt buộc dùng LDAPS và paging. Trong sản phẩm thực, cần biểu diễn thêm `UNKNOWN`, endpoint, role, chi tiết giới hạn và nguồn bằng chứng; `boolean` chỉ đủ cho ví dụ nhỏ. Lớp policy không được tự ý nâng quyền, tắt xác thực TLS hoặc chuyển sang plain LDAP để hoàn thành yêu cầu.
+This is **illustrative admission logic** for an app requiring LDAPS and paging. In production, also model `UNKNOWN`, endpoint, role, limit details, and evidence provenance; booleans suffice only for small examples. The policy layer must never silently elevate privileges, disable TLS verification, or downgrade to plain LDAP to satisfy a request.
 
-Khi gọi `LdapTemplate` hoặc `LdapClient`, mã nghiệp vụ chỉ được sử dụng control đã chọn nếu policy cho phép. Ví dụ, phân trang trong Spring LDAP có thể dùng `PagedResultsDirContextProcessor` với cấu hình thích hợp; cần xử lý cookie qua các lần gọi, dừng khi server báo hoàn tất, và đối chiếu số lượng trên data set cố định. Đây là phần **xác minh hành vi**, không được coi `supportedControl` là bằng chứng đủ.
+When invoking `LdapTemplate` or `LdapClient`, business code may use a chosen control only if policy permits it. For instance, pagination in Spring LDAP can use `PagedResultsDirContextProcessor` with proper configuration; handle cookies across iterations, stop when the server signals completion, and reconcile counts against a fixed data set. That is **behavioral verification**—never treat `supportedControl` alone as sufficient proof.
 
-ODM và mapper cũng phải tuân thủ hợp đồng schema. Nếu server thay `entryUUID` bằng một thuộc tính định danh khác, cần thay chiến lược mapping/identity một cách có chủ đích; không nên âm thầm lấy `cn` làm ID vì thường không ổn định hoặc không duy nhất.
+ODM and mappers must also obey the schema contract. If a server replaces `entryUUID` with a different identifier attribute, intentionally update the mapping/identity strategy; never quietly fall back to `cn` as an ID, as it is usually neither stable nor unique.
 
-## 8. Khi có nhiều LDAP server hoặc load balancer
+## 8. When Multiple LDAP Servers or Load Balancers Are Involved
 
-Một địa chỉ logic có thể trỏ tới nhiều node, các node có thể khác phiên bản, config hoặc ACL. Không đủ khi một node quảng bá paging rồi giả định mọi node cùng hỗ trợ.
+One logical address may front multiple nodes that differ in version, configuration, or ACLs. Seeing one node advertise paging is not enough to assume every node supports it.
 
-| Tình huống | Rủi ro | Yêu cầu hợp đồng |
+| Scenario | Risk | Contract Requirement |
 |---|---|---|
-| Nhiều node sau load balancer | Node A có control, node B thiếu | Xác minh mọi node có thể phục vụ request, hoặc bảo đảm routing đến tập node tương thích. |
-| Môi trường dev khác production | Schema/size limit/quyền đọc khác | Hợp đồng và kết quả test theo **mỗi môi trường**, có cơ chế so sánh. |
-| Directory upgrade | Attribute, matching rule, control thay đổi | Chạy lại bộ compatibility test và version hóa hợp đồng. |
-| Tài khoản bind bị đổi quyền | Root DSE vẫn quảng bá capability nhưng search thất bại | Kiểm tra dưới role thực tế sau thay đổi ACL. |
-| Thay TLS hoặc CA | LDAP vẫn chạy nhưng client không xác thực được | Probe bắt tay theo trust policy; không bỏ qua certificate validation. |
-| Dùng failover URLs trong `ContextSource` | Ứng dụng đổi endpoint ở lần gọi sau | Định danh và giám sát endpoint thực tế, không chỉ hostname cấu hình. |
+| Multiple nodes behind a load balancer | Node A supports control, node B lacks it | Verify every node serving requests, or ensure routing pins to compatible nodes. |
+| Dev differs from production | Different schema, size limits, or read ACLs | Maintain **per-environment** contracts and test results with diff checks. |
+| Directory upgrade | Attributes, matching rules, or controls change | Re-run compatibility suite and version the contract. |
+| Bind account permissions change | Root DSE still advertises capability, yet search fails | Re-test under the actual role after ACL updates. |
+| TLS or CA rotation | LDAP runs, yet client validation fails | Probe handshakes against trust policy; never skip certificate validation. |
+| Failover URLs in `ContextSource` | App switches endpoints on subsequent calls | Identify and monitor the actual endpoint, not just the configured hostname. |
 
-Với luồng phân trang, một page cookie có thể mang trạng thái gắn với server cụ thể. Đổi server giữa các request có thể làm cookie không còn hợp lệ, tùy triển khai. Hãy kiểm tra đặc tính này với topology thực và áp dụng session affinity/routing phù hợp hoặc thiết kế restart có kiểm soát; **không giả định cookie dùng được trên mọi node**.
+For paginated flows, a page cookie may carry server-local state. Switching servers between requests can invalidate the cookie depending on the server implementation. Verify this behavior on your real topology and apply session affinity/routing or controlled restarts; **never assume a cookie works across all nodes**.
 
-## 9. Checklist ký duyệt và bài thực hành
+## 9. Sign-Off Checklist and Practice Exercise
 
-Trước khi coi tích hợp hoàn tất, nhóm phát triển và quản trị directory cần chứng minh:
+Before declaring an integration complete, engineering and directory ops should verify:
 
-- [ ] Hợp đồng ghi rõ endpoint, môi trường, bind role và thời điểm xác minh.
-- [ ] Phân biệt `advertised`, `verified` và `UNKNOWN`; không dùng Root DSE như bằng chứng duy nhất.
-- [ ] Naming context/base DN, schema, attributes và matching rules phù hợp use case.
-- [ ] TLS/LDAPS/StartTLS được xác thực đầy đủ; không có đường fallback xuống plaintext.
-- [ ] Các control/extended operation bắt buộc có OID và bài test thực tế dưới role ứng dụng.
-- [ ] Phân trang nhiều trang, sorting và giới hạn kết quả được kiểm thử bằng dữ liệu giả đủ lớn.
-- [ ] ACL, referral, size/time limit, timeout và đặc tính vendor đã được ghi rõ khi liên quan.
-- [ ] Fallback chỉ áp dụng cho capability tùy chọn, có điều kiện giới hạn và kiểm thử tương ứng.
-- [ ] Các node, môi trường, phiên bản và thay đổi cấu hình đều có quy trình đánh giá lại.
-- [ ] Log/probe không phát tán bind secret, DN người dùng, raw filter chứa PII hoặc thuộc tính nhạy cảm.
+- [ ] Contract explicitly records endpoint, environment, bind role, and verification timestamp.
+- [ ] Distinguishes `advertised`, `verified`, and `UNKNOWN`; never uses Root DSE as sole proof.
+- [ ] Naming context/base DN, schema, attributes, and matching rules match the use case.
+- [ ] TLS/LDAPS/StartTLS is fully validated; zero plaintext fallback paths exist.
+- [ ] Required controls/extended operations have documented OIDs and live tests under the app role.
+- [ ] Multi-page pagination, sorting, and result limits are tested with sufficiently large test data.
+- [ ] ACLs, referrals, size/time limits, timeouts, and vendor quirks are documented where relevant.
+- [ ] Fallbacks apply only to optional capabilities, with bounded limits and matching tests.
+- [ ] Re-evaluation processes cover node, environment, version, and config changes.
+- [ ] Logs/probes never expose bind secrets, user DNs, raw filters with PII, or sensitive attributes.
 
-**Bài thực hành:** có hai endpoint LDAP thử nghiệm, A quảng bá và đã qua test Simple Paged Results, B không quảng bá OID đó. Ứng dụng cần xuất 10.000 user mỗi lần và phải trả **đủ toàn bộ dữ liệu**.
+**Practice exercise:** there are two test LDAP endpoints—A advertises and passes Simple Paged Results tests, while B does not advertise that OID. The application must export 10,000 users per run and must return the **complete dataset**.
 
-1. Xác định paging là capability `required` hay `optional`. Với yêu cầu xuất đủ dữ liệu lớn, cách đơn giản và an toàn là xem nó là **required**, trừ khi có phương án khác đã được kiểm chứng đáp ứng đầy đủ tính đúng đắn và giới hạn.
-2. Chạy probe Root DSE trên A và B; ghi các trường `advertised`, `verified`, endpoint, role và thời điểm.
-3. Trên A, chạy integration test qua nhiều trang để chứng minh cơ chế đọc và cookie hoạt động. Trên B, không tự động giả định không hỗ trợ chỉ vì Root DSE thiếu thuộc tính; có thể cần probe chuyên biệt/tra cứu cấu hình server. Cho đến khi có bằng chứng, ghi `UNKNOWN` hoặc `UNAVAILABLE` theo kết quả.
-4. Cấu hình admission check từ chối node chưa được xác minh khi paging là bắt buộc. Nếu load balancer trỏ tới cả A và B, sửa routing/topology hoặc yêu cầu nâng capability trước khi triển khai.
-5. Mô tả hai sự kiện cần recheck: **thay service account/ACL** và **nâng cấp server**. Giải thích vì sao Root DSE có thể không đổi mà hành vi truy vấn vẫn đổi.
+1. Determine whether paging is `required` or `optional`. Given the requirement to export a large complete dataset, the simplest and safest choice is **required**, unless another verified mechanism satisfies completeness and limits.
+2. Run a Root DSE probe on A and B; record `advertised`, `verified`, endpoint, role, and timestamp.
+3. On A, run multi-page integration tests proving retrieval and cookie handling work. On B, do not automatically assume non-support solely because Root DSE omits the attribute; a specialized probe or server config check may be needed. Until evidence is gathered, record `UNKNOWN` or `UNAVAILABLE` per the observed outcome.
+4. Configure the admission check to reject unverified nodes when paging is required. If a load balancer fronts both A and B, fix routing/topology or require upgrading capabilities before rollout.
+5. Describe two events requiring rechecks: **service account/ACL change** and **server upgrade**. Explain why Root DSE may remain unchanged even while query behavior changes.
 
-**Câu hỏi tự kiểm tra:** vì sao server quảng bá `supportedControl=1.2.840.113556.1.4.319` chưa đủ để ứng dụng cam kết xuất đủ dữ liệu? Vì control được quảng bá chỉ là một phần bằng chứng; còn phải kiểm tra quyền của bind role, giới hạn page/size/time, quá trình dùng cookie qua nhiều lần gọi, routing qua nhiều node và cách xử lý directory thay đổi trong lúc đọc.
+**Self-check question:** why is a server advertising `supportedControl=1.2.840.113556.1.4.319` insufficient for the app to guarantee a complete export? Because an advertised control is only partial evidence; you must also verify bind role permissions, page/size/time limits, multi-call cookie handling, multi-node routing, and how directory mutations during reads are handled.
 
-Một hợp đồng tích hợp Spring LDAP tốt biến các giả định ngầm thành yêu cầu **có thể kiểm tra, có chủ sở hữu và có hành vi khi không thỏa mãn**. Bắt đầu với Root DSE/schema để biết server tuyên bố hỗ trợ gì, xác minh khả năng thực tế với cùng role và topology, rồi dùng kết quả đó để điều khiển cấu hình `ContextSource`, truy vấn `LdapTemplate`/`LdapClient` và mapping ODM một cách an toàn.
+A solid Spring LDAP integration contract turns implicit assumptions into requirements **with tests, owners, and defined failure behavior**. Start with Root DSE/schema to learn what the server claims to support, verify real behavior under the exact role and topology, and use that evidence to govern `ContextSource` configuration, `LdapTemplate`/`LdapClient` queries, and ODM mappings safely.

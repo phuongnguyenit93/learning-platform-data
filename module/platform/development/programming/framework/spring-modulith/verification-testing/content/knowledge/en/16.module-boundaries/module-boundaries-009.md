@@ -1,72 +1,72 @@
-# Test utility dùng chung có làm mờ boundary không?
+# Do Shared Test Utilities Blur Module Boundaries?
 
-**Có thể có.** Test utility dùng chung giúp giảm trùng lặp và khiến việc chuẩn bị dữ liệu, sự kiện, mock hoặc container nhất quán hơn. Nhưng nếu một helper “tiện dùng cho mọi nơi” buộc test của `shipping` phải import `orders.internal.OrderRepository`, hoặc nếu fake dành cho test bị đặt trong `src/main` và trở thành Spring bean production, nó đang **làm mờ ranh giới application module** thay vì hỗ trợ kiểm thử.
+**They can.** Shared test utilities reduce duplication and keep setup for data, events, mocks, or containers consistent. Yet if a "convenient everywhere" helper forces `shipping` tests to import `orders.internal.OrderRepository`, or if a test fake is placed in `src/main` and becomes a production Spring bean, it **blurs application module boundaries** rather than helping testing.
 
-Câu hỏi quan trọng không phải “có nên dùng shared utility không?”, mà là: **nó chia sẻ hợp đồng nào, ai sở hữu, xuất hiện ở classpath nào, và nó cho test vượt qua ranh giới nào?**
+The real question is not "should we use shared utilities?", but: **which contracts do they share, who owns them, which classpath do they live on, and which boundaries do they let tests cross?**
 
-Trong **SPRING_MODULITH_VERIFICATION_TESTING**, chúng ta cần kiểm chứng ranh giới kiến trúc Spring Modulith bằng `ApplicationModules` và dependency rules, kết hợp `@ApplicationModuleTest`, producer–consumer event tests, kiểm thử database/tích hợp và **CI quality gate**. Vì vậy một utility tốt phải làm test dễ viết hơn **mà không tạo bằng chứng sai** về quyền phụ thuộc, wiring hoặc kết quả runtime.
+In **SPRING_MODULITH_VERIFICATION_TESTING**, we verify Spring Modulith architectural boundaries with `ApplicationModules` and dependency rules, combine them with `@ApplicationModuleTest`, producer–consumer event tests, database/integration testing, and a **CI quality gate**. A good utility makes tests easier to write **without producing false evidence** about dependency permissions, wiring, or runtime outcomes.
 
-Bài thuộc chương **Module boundaries**, tập trung vào test utility được tái sử dụng giữa nhiều test/module; không coi mọi sự dùng chung là xấu và cũng không hợp thức hóa mọi “test helper” chỉ vì nó nằm dưới `src/test`.
+This lesson belongs to the **Module boundaries** chapter and focuses on test utilities reused across tests or modules; we neither condemn all sharing nor rubber-stamp any "test helper" merely because it sits under `src/test`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **khi nào shared test utility giúp ích** và **khi nào nó che coupling xuyên module**.
-2. Phân biệt ranh giới **application module**, **Java package**, **source set/build artifact** và **Spring TestContext**.
-3. Nhận diện những mẫu nguy hiểm: helper import package `internal` của module khác, base test class khởi động toàn ứng dụng, global mutable fixture và utility được đặt nhầm vào `src/main`.
-4. Thiết kế test utility nhỏ, có **owner rõ ràng**, tạo input hoặc event dựa trên **public API/named interface**.
-5. Phân biệt utility nội bộ của module sở hữu với **contract fixture được phép chia sẻ**.
-6. Viết `@ApplicationModuleTest` dùng `@MockitoBean` hoặc `@TestConfiguration` mà không cần mở production implementation.
-7. Kết hợp `ApplicationModules.verify()` với quy tắc bổ sung nếu tổ chức muốn bảo vệ cả dependency trong test source.
-8. Kiểm tra producer và consumer độc lập, không cho utility giấu mọi bước điều phối bên trong một method.
-9. Quản lý database fixture, transaction, Testcontainers, ID test và trạng thái dùng chung để tránh kiểm thử không ổn định.
-10. Thiết kế quality gate kiểm tra architecture, test-source hygiene, artifact packaging và behavior thực tế.
+1. Explain **when a shared test utility helps** and **when it hides cross-module coupling**.
+2. Distinguish **application module**, **Java package**, **source set/build artifact**, and **Spring TestContext** boundaries.
+3. Spot dangerous patterns: helpers importing another module's `internal` package, base test classes booting the whole application, global mutable fixtures, and utilities misplaced in `src/main`.
+4. Design small test utilities with **clear ownership**, constructing inputs or events solely from **public APIs/named interfaces**.
+5. Distinguish owning-module internal utilities from **shareable contract fixtures**.
+6. Write `@ApplicationModuleTest` cases using `@MockitoBean` or `@TestConfiguration` without opening production implementations.
+7. Pair `ApplicationModules.verify()` with supplementary rules if the organization wants to govern test-source dependencies as well.
+8. Test producers and consumers independently without letting utilities hide multi-step orchestration inside one method.
+9. Manage database fixtures, transactions, Testcontainers, test IDs, and shared state to prevent flaky tests.
+10. Design a quality gate verifying architecture, test-source hygiene, artifact packaging, and real behavior.
 
-## 2. Trả lời trực tiếp: chia sẻ cái gì mới là vấn đề?
+## 2. Direct Answer: What Is Shared Is What Matters
 
-Có ba ví dụ rất khác nhau:
+Compare three very different examples:
 
-**Chia sẻ an toàn có điều kiện:** một utility nhận `UUID` và trả về `OrderSubmitted` — record nằm trong named interface `orders::events` được công bố. Utility không biết implementation producer và không ghi database.
+**Conditionally safe sharing:** a utility takes a `UUID` and returns `OrderSubmitted`—a record in the published `orders::events` named interface. The utility knows nothing of producer implementations and writes nothing to a database.
 
-**Chia sẻ đáng ngờ:** một utility gọi `orders.internal.OrderRepository`, tạo JPA entity rồi trả entity ấy cho shipping tests. Consumer test bị buộc phải hiểu schema và storage của orders.
+**Questionable sharing:** a utility calls `orders.internal.OrderRepository`, constructs a JPA entity, and hands that entity to shipping tests. Consumer tests become coupled to orders's schema and storage.
 
-**Chia sẻ nguy hiểm:** một base class chung gắn `@SpringBootTest`, nạp mọi module và tự đăng ký hàng loạt mock/fake. Một test mang tên `ShippingModuleTests` có thể xanh nhờ các bean ngoài phạm vi mà không ai biết; việc thay đổi module boundary không được phát hiện rõ.
+**Dangerous sharing:** a shared base class annotated with `@SpringBootTest` loads all modules and auto-registers dozens of mocks/fakes. A test named `ShippingModuleTests` may pass via out-of-scope beans without anyone noticing, masking module boundary drift.
 
-### 2.1. Năm điều kiện cho shared utility tương đối an toàn
+### 2.1. Five Conditions for a Relatively Safe Shared Utility
 
-| Điều kiện | Câu hỏi kiểm tra | Dấu hiệu tốt |
+| Condition | Check Question | Positive Sign |
 |---|---|---|
-| **Ownership** | Ai duy trì helper khi contract đổi? | Có module/nhóm sở hữu rõ |
-| **Surface** | Helper phụ thuộc type nào? | Public API hoặc named interface cần thiết |
-| **Scope** | Helper được đóng gói ở đâu? | Test source/test-only artifact |
-| **Behavior** | Helper thực hiện gì? | Tạo fixture minh bạch, không che luồng nghiệp vụ |
-| **Evidence** | Test thực sự assert gì? | Kết quả/event/trạng thái rõ, không chỉ dùng helper rồi tin mọi thứ đúng |
+| **Ownership** | Who maintains the helper when contracts change? | Clear owning module/team |
+| **Surface** | Which types does the helper depend on? | Needed public APIs or named interfaces |
+| **Scope** | Where is the helper packaged? | Test source / test-only artifact |
+| **Behavior** | What does the helper do? | Creates transparent fixtures without hiding business flows |
+| **Evidence** | What does the test actually assert? | Explicit outcomes/events/state, not just calling the helper and assuming correctness |
 
-Nếu không trả lời được một trong năm câu hỏi, utility cần được xem lại trước khi mở rộng cho nhiều module.
+If any of these five questions lacks a clear answer, revisit the utility before spreading it across modules.
 
-### 2.2. Ba cấp tái sử dụng nên ưu tiên
+### 2.2. Three Reuse Levels to Prefer
 
-1. **Cục bộ trong một test class/module:** mặc định tốt nhất cho dữ liệu và behavior đặc thù.
-2. **Dùng chung theo public contract:** phù hợp nếu nhiều test cần tạo cùng payload/value object ổn định.
-3. **Hạ tầng test có chủ đích:** container setup, HTTP stub, dữ liệu tích hợp có version/lifecycle rõ; không tự trở thành domain API.
+1. **Local to a test class/module:** best default for module-specific data and behavior.
+2. **Shared along public contracts:** appropriate when many tests build the same stable payload/value object.
+3. **Intentional test infrastructure:** container setup, HTTP stubs, integration data with clear versioning/lifecycle; never masquerading as domain APIs.
 
-Một chút trùng lặp fixture đơn giản có thể là **chi phí chấp nhận được** để giữ boundary rõ ràng.
+A modest amount of simple fixture duplication is often **an acceptable cost** to keep boundaries crisp.
 
-## 3. Bốn ranh giới cần tách bạch
+## 3. Four Boundaries to Keep Separate
 
-| Ranh giới | Đơn vị | Công cụ hoặc quy tắc | Điều không tự bảo đảm |
+| Boundary | Unit | Tool or Rule | What It Does Not Guarantee |
 |---|---|---|---|
 | **Java package** | `public`, package-private | Java compiler | Public module API |
-| **Spring Modulith application module** | Module, API, named interface, dependency edge | `ApplicationModules.verify()` | Mọi test-source import đều bị kiểm tra |
-| **Build/source set** | `src/main`, `src/test`, `testFixtures` | Maven/Gradle classpath/artifact | Nghiệp vụ hoặc test isolation đúng |
-| **Spring TestContext** | Beans được nạp/override | `@ApplicationModuleTest`, `@MockitoBean`, `@Import` | Dependency production tự nhiên hợp lệ |
+| **Spring Modulith application module** | Module, API, named interface, dependency edge | `ApplicationModules.verify()` | Every test-source import is checked |
+| **Build / source set** | `src/main`, `src/test`, `testFixtures` | Maven/Gradle classpath/artifact | Business correctness or test isolation |
+| **Spring TestContext** | Beans loaded/overridden | `@ApplicationModuleTest`, `@MockitoBean`, `@Import` | Production dependencies are valid |
 
-Ví dụ một test dưới `src/test/java/com/acme/shop/orders/internal` có thể gọi class package-private cùng package của `orders.internal`. Đó là **quyền truy cập Java hợp lệ dành cho test của owner**, không phải lý do để module `shipping` import class ấy.
+For instance, a test under `src/test/java/com/acme/shop/orders/internal` can call a package-private class in `orders.internal`. That is **valid Java access for the owner's tests**, not permission for module `shipping` to import that class.
 
-Còn nếu helper dùng `orders.events.OrderSubmitted` thuộc named interface được công bố, sự phụ thuộc của shipping vào contract đó có thể là hợp lệ về kiến trúc, nhưng test-source/build policy vẫn cần được thiết kế riêng.
+Meanwhile, if a helper uses `orders.events.OrderSubmitted` from a published named interface, shipping's dependency on that contract can be architecturally valid, while test-source and build policies still require explicit attention.
 
-### 3.1. Đồ thị có hai tầng
+### 3.1. A Two-Tier Graph
 
 ```mermaid
 flowchart LR
@@ -81,17 +81,17 @@ flowchart LR
     end
 ```
 
-Ta muốn utility **phục vụ** một module test, không vô tình tạo cạnh `shipping → orders.internal` ở test code rồi đòi production mở API để giữ helper hoạt động.
+We want utilities to **serve** a module test, not accidentally create a `shipping → orders.internal` edge in test code and then pressure production to open an API just to keep the helper working.
 
-## 4. Ví dụ xuyên suốt: catalog, orders và shipping
+## 4. Running Example: catalog, orders, and shipping
 
-Ứng dụng `com.acme.shop` có ba application module:
+Application `com.acme.shop` has three application modules:
 
-- `catalog` sở hữu dữ liệu sản phẩm và công bố `ProductLookup`.
-- `orders` kiểm tra sản phẩm qua API công khai của catalog và phát `OrderSubmitted`.
-- `shipping` nhận event và ghi nhận yêu cầu xử lý.
+- `catalog` owns product data and exposes `ProductLookup`.
+- `orders` checks products through catalog's public API and publishes `OrderSubmitted`.
+- `shipping` receives the event and records handling requests.
 
-Cấu trúc production tối giản:
+Minimal production layout:
 
 ```text
 src/main/java/com/acme/shop
@@ -99,7 +99,7 @@ src/main/java/com/acme/shop
 ├── catalog
 │   ├── ProductLookup.java
 │   └── internal
-│       └── JpaProductLookup.java       # implementation giả định
+│       └── JpaProductLookup.java       # hypothetical implementation
 ├── orders
 │   ├── package-info.java
 │   ├── PlaceOrder.java
@@ -108,7 +108,7 @@ src/main/java/com/acme/shop
 │   │   └── OrderSubmitted.java
 │   └── internal
 │       ├── DefaultPlaceOrder.java
-│       └── OrderRepository.java       # persistence giả định
+│       └── OrderRepository.java       # hypothetical persistence
 └── shipping
     ├── package-info.java
     ├── ShippingStatus.java
@@ -117,7 +117,7 @@ src/main/java/com/acme/shop
         └── ShippingProjection.java
 ```
 
-Và một cấu trúc test được tổ chức theo owner:
+And an owner-organized test layout:
 
 ```text
 src/test/java/com/acme/shop
@@ -131,14 +131,14 @@ src/test/java/com/acme/shop
 │   ├── ShippingModuleTests.java
 │   └── ShippingEventSamples.java
 └── testing
-    └── Uuids.java                    # chỉ nếu có nhu cầu dùng chung thực tế
+    └── Uuids.java                    # only if genuinely needed across tests
 ```
 
-`JpaProductLookup` và `OrderRepository` chỉ là adapter giả định trong sơ đồ, chưa được cài đặt. Ví dụ mã chạy module test bên dưới dùng mock cho catalog và projection in-memory cho shipping.
+`JpaProductLookup` and `OrderRepository` are hypothetical adapters in the tree, left unimplemented. Runnable module test code below uses mocks for catalog and an in-memory projection for shipping.
 
-### 4.1. Public API và event contract
+### 4.1. Public APIs and Event Contracts
 
-Cạnh production mong muốn:
+Desired production edges:
 
 ```mermaid
 flowchart LR
@@ -146,14 +146,14 @@ flowchart LR
     S["shipping"] -->|"OrderSubmitted"| E["orders::events"]
 ```
 
-Chú ý: `shipping` tiêu thụ event do orders công bố, nhưng orders không import implementation shipping. Đó là lý do shipping test có thể tự tạo event đầu vào **từ contract công khai**, không cần tạo aggregate orders bên trong repository.
+Notice: `shipping` consumes events published by orders, yet orders imports no shipping implementation. That is why shipping tests can construct input events **from the public contract** rather than creating an orders aggregate inside a repository.
 
-## 5. Mẫu xấu: một SharedShopTestUtils biết mọi implementation
+## 5. Bad Pattern: A SharedShopTestUtils That Knows Every Implementation
 
-Một helper bị lạm dụng thường bắt đầu “vì cho tiện”:
+An overused helper often starts "for convenience":
 
 ```java
-// CỐ TÌNH SAI: helper phụ thuộc implementation của nhiều module.
+// INTENTIONALLY WRONG: helper depends on implementations of multiple modules.
 package com.acme.shop.testing;
 
 import com.acme.shop.catalog.internal.ProductJpaRepository;
@@ -169,61 +169,61 @@ public class SharedShopTestUtils {
 }
 ```
 
-Ba repository chỉ là tên giả định để phân tích anti-pattern, không phải các file production cần tạo cho ví dụ chính.
+The three repositories are hypothetical names to analyze the anti-pattern, not production files to create for the main example.
 
-### 5.1. Nó làm mờ boundary thế nào?
+### 5.1. How Does It Blur Boundaries?
 
-- Test shipping biết trực tiếp repository của orders và catalog.
-- Một thay đổi implementation trong catalog gây lỗi biên dịch test shipping dù public contract không đổi.
-- Fixture có thể ghi dữ liệu mà không đi qua invariant/use case của module sở hữu.
-- Ranh giới transaction bị che: helper có thể flush/commit thay cho code production.
-- Một test chỉ gọi `setupEverything()` và `assertEverything()` không cho thấy **đường đi thực sự được kiểm chứng**.
-- Đội phát triển có xu hướng chuyển repository từ `internal` ra public package để “test code dùng được”.
-- Nếu helper nằm dưới `src/main`, nó còn có nguy cơ xuất hiện trong production artifact.
+- Shipping tests gain direct knowledge of orders's and catalog's repositories.
+- An implementation change in catalog breaks shipping test compilation even when public contracts stay identical.
+- Fixtures can write data bypassing the owning module's invariants and use cases.
+- Transaction boundaries blur: helpers may flush/commit on behalf of production code.
+- A test calling `setupEverything()` and `assertEverything()` hides **which execution path was actually verified**.
+- Teams feel tempted to move repositories from `internal` to public packages "so test code can use them."
+- If placed under `src/main`, the helper also risks shipping inside production artifacts.
 
-### 5.2. Nếu helper chỉ nằm dưới src/test thì đã an toàn chưa?
+### 5.2. Is It Safe Simply Because the Helper Lives Under src/test?
 
-**Chưa.** Test code vẫn có type dependency và có thể coupling vào implementation. `ApplicationModules.verify()` thường hướng tới mô hình application module của production; **không nên mặc định** nó kiểm tra mọi class trong `src/test` với cùng phạm vi như code production.
+**No.** Test code still carries type dependencies and can couple to implementations. `ApplicationModules.verify()` typically targets the production application module model; **do not assume** it checks every class in `src/test` with the same scope as production code.
 
-Một dự án có thể pass `verify()` trong khi test shipping import `orders.internal.OrderRepository`. Đó là lý do test-source hygiene có thể cần một rule riêng.
+A project can pass `verify()` while shipping tests import `orders.internal.OrderRepository`. That is why test-source hygiene may need a dedicated rule.
 
-### 5.3. Biện pháp đúng không phải mở rộng API production
+### 5.3. The Right Remedy Is Not Widening Production APIs
 
-Đừng chỉ đổi:
+Never do this:
 
 ```java
 package com.acme.shop.orders;
 
-// Chuyển repository ra API root chỉ để test tiện import: cần tránh.
+// Moving repository to root API solely for test imports: avoid this.
 public interface OrderRepository {
     // ...
 }
 ```
 
-Thay vào đó, xác định mục tiêu của test:
+Instead, clarify the test's goal:
 
-- Muốn tạo input event? **Tạo record từ public event contract.**
-- Muốn đặt đơn thật? **Gọi public use case của orders.**
-- Muốn test JPA mapping orders? **Đặt integration test trong phạm vi orders.**
-- Muốn chuẩn bị nhiều module cùng lúc? **Thiết kế integration fixture có ownership, setup và cleanup tường minh**, không làm nó thành public runtime API.
+- Need an input event? **Construct the record from the public event contract.**
+- Need a real order placed? **Call orders's public use case.**
+- Need to test orders JPA mapping? **Put integration tests within orders's scope.**
+- Need multi-module setup simultaneously? **Design an integration fixture with explicit ownership, setup, and cleanup**, without making it a public runtime API.
 
-## 6. Source set: fixture dùng chung phải ở test scope
+## 6. Source Sets: Shared Fixtures Belong in Test Scope
 
-Trong một project Java thông thường:
+In a standard Java project:
 
 ```text
 src/main/java      # production
 src/main/resources # production
-src/test/java      # tests và helpers chỉ phục vụ test
-src/test/resources # dữ liệu/cấu hình test
-src/testFixtures/java  # chỉ nếu build hỗ trợ source set này
+src/test/java      # tests and test-only helpers
+src/test/resources # test data/config
+src/testFixtures/java  # only if the build supports this source set
 ```
 
-### 6.1. src/main không phải nơi chứa fake hoặc factory test-only
+### 6.1. src/main Is No Place for Test-Only Fakes or Factories
 
-Không đặt `FakeCatalog` với `@Component` ở `src/main` chỉ vì Spring Boot test không tìm thấy bean. Nó có thể bị component scan production, tạo bean ambiguity hoặc thay đổi hành vi ứng dụng.
+Never put `FakeCatalog` with `@Component` in `src/main` merely because a Spring Boot test missed a bean. It can be picked up by production component scanning, cause bean ambiguity, or alter application behavior.
 
-Production contract thuộc main:
+Production contracts belong in main:
 
 ```java
 package com.acme.shop.catalog;
@@ -235,57 +235,57 @@ public interface ProductLookup {
 }
 ```
 
-Nhưng fake chỉ cho test thuộc `src/test` hoặc test-fixtures artifact có kiểm soát.
+Whereas test-only fakes belong in `src/test` or a controlled test-fixtures artifact.
 
-### 6.2. src/test không tự có “quyền kiến trúc đặc biệt”
+### 6.2. src/test Has No Automatic "Special Architectural Exemption"
 
-Java compiler chỉ biết classpath và visibility. Test source có thể truy cập một Java `public` type ở `orders.internal` nếu nó ở trên classpath. **Spring Modulith boundary** không tự biến Java thành cơ chế compile-time access control cho mọi test reference.
+The Java compiler knows only classpath and visibility. Test sources can access a Java `public` type in `orders.internal` if it is on the classpath. **Spring Modulith boundaries** do not magically turn Java into compile-time access control for every test reference.
 
-Vì thế code review và rule kiểm tra test-source dependencies vẫn quan trọng.
+Hence code review and test-source dependency rules remain vital.
 
-### 6.3. testFixtures có nghĩa ở cấp build
+### 6.3. testFixtures Exists at the Build Level
 
-Gradle `java-test-fixtures` hỗ trợ variant riêng để chia sẻ test utility giữa **Gradle projects**. Nó không có nghĩa một Spring Modulith application module theo package cũng mặc nhiên là một project Gradle.
+Gradle's `java-test-fixtures` provides a dedicated variant for sharing test utilities across **Gradle projects**. It does not mean every package-based Spring Modulith application module is a Gradle project.
 
-Tách hai khái niệm:
+Keep the two concepts distinct:
 
-- **Application module:** ranh giới nghiệp vụ mà Spring Modulith nhận diện.
-- **Gradle/Maven module/project:** đơn vị build và dependency artifact.
+- **Application module:** business boundary recognized by Spring Modulith.
+- **Gradle/Maven module/project:** build and artifact dependency unit.
 
-Cấu trúc build và cấu trúc application module có thể trùng nhau, nhưng không nhất thiết.
+Build structure and application module structure may align, though they do not have to.
 
-## 7. Quy tắc ownership: fixture thuộc ai?
+## 7. Ownership Rules: Who Owns a Fixture?
 
-Giả sử một helper tạo `OrderSubmitted`. Ta có ba lựa chọn:
+Suppose a helper constructs `OrderSubmitted`. There are three choices:
 
-1. `shipping` sở hữu helper vì chỉ shipping tests cần đầu vào event đó.
-2. `orders` sở hữu **contract samples** nếu nhiều consumer cần cùng payload chuẩn.
-3. Một test-contracts artifact riêng sở hữu factory nếu dự án có **nhiều build projects** và một chính sách chia sẻ rõ.
+1. `shipping` owns the helper because only shipping tests need that event input.
+2. `orders` owns **contract samples** if multiple consumers share the same canonical payload.
+3. A dedicated test-contracts artifact owns the factory if the project has **multiple build projects** and an explicit sharing policy.
 
-Không nên để một package `testing.shared` tùy ý sở hữu cả event samples, JPA entities, HTTP stubs, DB repositories và utility khởi động Spring context.
+Never let an arbitrary `testing.shared` package own event samples, JPA entities, HTTP stubs, DB repositories, and Spring context boot utilities all at once.
 
-### 7.1. Bảng gợi ý ownership
+### 7.1. Ownership Guidance Table
 
-| Utility/fixture | Owner phù hợp | Có nên chia sẻ rộng? |
+| Utility / Fixture | Appropriate Owner | Share Broadly? |
 |---|---|---|
-| `OrderInputSamples` tạo UUID/quantity | Orders tests | Thường không |
-| `OrderSubmittedSamples` chỉ tạo public event record | Orders contract test hoặc consumer test | Có thể, nếu nhu cầu lặp rõ |
-| `ProductEntityFactory` tạo JPA entity nội bộ | Catalog internal tests | Không mặc định |
-| `ShippingProjectionFactory` tạo state nội bộ | Shipping tests | Không mặc định |
-| PostgreSQL container lifecycle helper | Integration-test infrastructure | Có thể, kèm lifecycle/version |
-| Authenticated HTTP test client | API/integration test infrastructure | Có thể, nếu không giấu nghiệp vụ |
-| `AllModulesTestBase` với mọi bean và mock | Không khuyến khích dùng mặc định | Rủi ro cao |
-| Generic `Uuids.newId()` | Dùng `UUID.randomUUID()` trực tiếp cũng được | Thường không cần library chung |
+| `OrderInputSamples` creating UUID/quantity | Orders tests | Usually no |
+| `OrderSubmittedSamples` building only public event records | Orders contract tests or consumer tests | Possibly, if duplication is clear |
+| `ProductEntityFactory` building internal JPA entities | Catalog internal tests | Not by default |
+| `ShippingProjectionFactory` building internal state | Shipping tests | Not by default |
+| PostgreSQL container lifecycle helper | Integration-test infrastructure | Possibly, with lifecycle/versioning |
+| Authenticated HTTP test client | API/integration test infrastructure | Possibly, if it hides no business logic |
+| `AllModulesTestBase` with all beans and mocks | Discouraged by default | High risk |
+| Generic `Uuids.newId()` | Inline `UUID.randomUUID()` works fine | Usually needs no shared library |
 
-### 7.2. Đánh giá giá trị tái sử dụng thực tế
+### 7.2. Evaluating Real Reuse Value
 
-Một helper ba dòng chỉ bọc `UUID.randomUUID()` có thể làm code khó truy vết hơn mà không giảm đáng kể chi phí. Đừng tạo abstraction chỉ vì có hai test dùng cùng một constructor.
+A three-line helper wrapping `UUID.randomUUID()` can make code harder to trace without saving meaningful effort. Do not invent an abstraction just because two tests invoke the same constructor.
 
-Một factory chứa **default hợp đồng hợp lệ**, được cập nhật cùng event schema và dùng bởi hàng chục consumer tests có thể có giá trị thật.
+A factory encoding **valid contract defaults**, updated alongside the event schema and reused across dozens of consumer tests, can deliver real value.
 
-## 8. Các file production tối thiểu dùng trong ví dụ
+## 8. Minimal Production Files Used in the Example
 
-Public API của orders:
+Orders public API:
 
 ```java
 package com.acme.shop.orders;
@@ -311,14 +311,14 @@ public record OrderSubmitted(
 ) {}
 ```
 
-Công bố named interface `orders::events`:
+Exposing named interface `orders::events`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ```
 
-Cho orders dùng catalog:
+Permitting orders to use catalog:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -327,7 +327,7 @@ Cho orders dùng catalog:
 package com.acme.shop.orders;
 ```
 
-Giới hạn shipping:
+Constraining shipping:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -336,15 +336,15 @@ Giới hạn shipping:
 package com.acme.shop.shipping;
 ```
 
-### 8.1. Vì sao allowedDependencies không cho phép mọi import?
+### 8.1. Why Does allowedDependencies Not Allow Every Import?
 
-`allowedDependencies = "catalog"` cho orders dùng public API catalog **nhưng không cho phép** orders dùng `catalog.internal.ProductRepository`.
+`allowedDependencies = "catalog"` lets orders use catalog's public API **but does not let** orders use `catalog.internal.ProductRepository`.
 
-Tương tự, `shipping` chỉ được phép dùng `orders::events` trong thiết kế ví dụ, không được import `orders.internal.DefaultPlaceOrder`.
+Likewise, `shipping` may only use `orders::events` in the example design, never `orders.internal.DefaultPlaceOrder`.
 
-**Named interface và dependency policy là hai điều kiện cần kiểm tra độc lập:** package con được công bố hay không; module nguồn có được phép phụ thuộc giao diện ấy hay không.
+**Named interfaces and dependency policies are two independent checks:** whether the subpackage is exposed, and whether the source module is allowed to depend on that interface.
 
-## 9. Implementation của orders không cần public chỉ vì test
+## 9. Orders Implementation Needs No public Modifier Just for Tests
 
 File `orders/internal/DefaultPlaceOrder.java`:
 
@@ -391,17 +391,17 @@ class DefaultPlaceOrder implements PlaceOrder {
 }
 ```
 
-Implementation là package-private trong `orders.internal`. Test theo hợp đồng nên inject `PlaceOrder` ở package gốc module, còn unit test thuật toán nội bộ có thể nằm **cùng package `orders.internal`**.
+The implementation is package-private in `orders.internal`. Contract tests inject `PlaceOrder` in the module root package, while internal algorithm unit tests can live in **the same `orders.internal` package**.
 
-Không chuyển class này thành `public` chỉ để một generic shared helper ở package khác có thể gọi constructor.
+Do not change this class to `public` solely so a generic shared helper in another package can invoke its constructor.
 
-### 9.1. Demo chưa có persistence
+### 9.1. Demo Has No Persistence Yet
 
-Ví dụ chỉ kiểm tra input, gọi catalog và publish event. `OrderSubmitted` biểu diễn **yêu cầu đã được tiếp nhận trong demo**, không khẳng định order đã lưu hay transaction đã commit. Các test bên dưới phải tuyên bố đúng phạm vi này.
+The example only validates inputs, calls catalog, and publishes an event. `OrderSubmitted` represents **an accepted request in the demo**, not that an order was saved or a transaction committed. Tests below must state this exact scope.
 
-## 10. Utility cục bộ: OrderInputSamples
+## 10. Local Utility: OrderInputSamples
 
-File dưới `src/test/java/com/acme/shop/orders/OrderInputSamples.java`:
+File under `src/test/java/com/acme/shop/orders/OrderInputSamples.java`:
 
 ```java
 package com.acme.shop.orders;
@@ -422,20 +422,20 @@ final class OrderInputSamples {
 }
 ```
 
-Đặc điểm tốt:
+Good traits:
 
-- Package-private, không ép thành `public` để các module khác dùng.
-- Chỉ thuộc test source, không phải production component.
-- Không import type từ `catalog.internal` hay `shipping.internal`.
-- Tạo ID mới để các test độc lập khi dùng dữ liệu.
-- Mọi method có ý nghĩa cho **orders tests**, không cố gắng xử lý toàn bộ ứng dụng.
+- Package-private, not forced `public` for other modules.
+- Lives strictly in test sources, not a production component.
+- Imports no types from `catalog.internal` or `shipping.internal`.
+- Generates fresh IDs so tests stay independent when using data.
+- Every method makes sense for **orders tests**, without trying to handle the whole application.
 
-Nếu method quá đơn giản và chỉ một test dùng, inline `UUID.randomUUID()` cũng hoàn toàn hợp lý. Không có yêu cầu phải tạo utility cho mọi fixture.
+If a helper method is trivial and used in one test, inlining `UUID.randomUUID()` is completely fine. There is no requirement to build utilities for every fixture.
 
-### 10.1. Một anti-pattern dễ gặp
+### 10.1. An Easy-to-Hit Anti-Pattern
 
 ```java
-// Không nên đưa vào helper orders:
+// Do not put in orders helpers:
 static OrderEntity persistedOrder(
         ProductJpaEntity product,
         ShippingProjection projection) {
@@ -443,9 +443,9 @@ static OrderEntity persistedOrder(
 }
 ```
 
-Helper trên bắt đầu kết hợp type nội bộ từ ba module khác nhau, khiến test code phụ thuộc implementation và ownership dữ liệu. Nên tách từng fixture theo module sở hữu.
+That helper combines internal types from three distinct modules, coupling test code to implementations and data ownership. Separate each fixture by its owning module.
 
-## 11. @ApplicationModuleTest với public API và mock collaborator
+## 11. @ApplicationModuleTest with Public APIs and Mocked Collaborators
 
 File `src/test/java/com/acme/shop/orders/OrdersModuleTests.java`:
 
@@ -523,33 +523,33 @@ class OrdersModuleTests {
 }
 ```
 
-Bài test:
+The test:
 
-- Dùng `@ApplicationModuleTest`, mặc định `STANDALONE`.
-- Inject **public contract `PlaceOrder`** thay vì implementation internal.
-- Dùng `@MockitoBean` cho **public API `ProductLookup`** của module catalog.
-- Giữ Spring `ApplicationEventPublisher` thật để `PublishedEvents` quan sát sự kiện.
-- Assert behavior và payload, không chỉ kiểm tra context khởi động.
-- Không cần tải shipping hay repository của shipping.
+- Uses `@ApplicationModuleTest`, defaulting to `STANDALONE`.
+- Injects **public contract `PlaceOrder`** instead of the internal implementation.
+- Uses `@MockitoBean` for catalog module's **public API `ProductLookup`**.
+- Keeps real Spring `ApplicationEventPublisher` so `PublishedEvents` observes events.
+- Asserts behavior and payloads, not just context startup.
+- Needs neither shipping nor shipping's repository loaded.
 
-**Điều kiện phiên bản:** `@MockitoBean` ở `org.springframework.test.context.bean.override.mockito` yêu cầu Spring Framework có API này (từ 6.2). Với một số dự án Spring Boot 3.x cũ, cơ chế tương ứng là `@MockBean`. Phải chọn theo version thực tế, không đặt hai annotation chồng nhau cho cùng bean.
+**Version condition:** `@MockitoBean` in `org.springframework.test.context.bean.override.mockito` requires a Spring Framework version supporting this API (6.2+). In some older Spring Boot 3.x projects, the corresponding mechanism is `@MockBean`. Pick according to your actual version; never stack both annotations on the same bean.
 
-### 11.1. Utility đã che điều gì chưa?
+### 11.1. Did the Utility Hide Anything?
 
-`OrderInputSamples.productId()` chỉ tạo ID, không tự gọi catalog, không ghi database và không publish event. Mỗi test hiển thị rõ các bước `when`, `orders.place` và `assertThat`. Đây là cách helper **không che luồng đang kiểm chứng**.
+`OrderInputSamples.productId()` only generates an ID; it never calls catalog, writes a database, or publishes events. Each test clearly displays `when`, `orders.place`, and `assertThat`. This is how a helper **avoids hiding the flow under verification**.
 
-Ngược lại, một helper `ShopTestUtils.placeApprovedOrderAndCheckEverything()` có thể khiến người đọc không biết logic nào được giả lập, bean nào chạy thật, event nào được assert và transaction nào đã commit.
+Conversely, a helper like `ShopTestUtils.placeApprovedOrderAndCheckEverything()` leaves readers guessing which logic was mocked, which beans ran for real, which events were asserted, and which transactions committed.
 
-## 12. Unit test internal class thuộc chính module owner
+## 12. Unit Testing Internal Classes Owned by the Module
 
-Một test có thể kiểm tra trực tiếp `DefaultPlaceOrder` mà **không** đổi class thành `public` nếu nó nằm cùng Java package.
+A test can exercise `DefaultPlaceOrder` directly **without** making the class `public` if it sits in the exact Java package:
 
 ```text
 src/main/java/com/acme/shop/orders/internal/DefaultPlaceOrder.java
 src/test/java/com/acme/shop/orders/internal/DefaultPlaceOrderUnitTests.java
 ```
 
-Ví dụ:
+Example:
 
 ```java
 package com.acme.shop.orders.internal;
@@ -594,19 +594,19 @@ class DefaultPlaceOrderUnitTests {
 }
 ```
 
-Test này:
+This test:
 
-- Không khởi động Spring TestContext.
-- Chỉ dùng Mockito object thuần Java.
-- Kiểm tra **implementation nội bộ của orders**, do orders tự sở hữu.
-- Không yêu cầu shipping test import class internal.
-- Không chứng minh Spring đã dispatch event thật, vì publisher là mock.
+- Boots no Spring TestContext.
+- Uses plain Java Mockito objects.
+- Tests **orders's internal implementation**, owned by orders itself.
+- Requires no shipping test to import internal classes.
+- Does not prove Spring actually dispatched the event, since the publisher is mocked.
 
-Một test theo public contract và một unit test implementation không nhất thiết trùng mục tiêu; cân nhắc giữ test nào đem lại bằng chứng rõ và tránh test chi tiết không cần thiết.
+A public-contract test and an implementation unit test need not overlap in goals; keep whichever yields clear evidence and avoid testing trivial details unnecessarily.
 
-## 13. Consumer test: utility chỉ tạo event contract
+## 13. Consumer Tests: Utilities Build Only the Event Contract
 
-Shipping cần kiểm tra khi nhận `OrderSubmitted` thì module ghi nhận một yêu cầu.
+Shipping must verify that upon receiving `OrderSubmitted`, the module records a request.
 
 Public query contract:
 
@@ -620,7 +620,7 @@ public interface ShippingStatus {
 }
 ```
 
-Implementation demo, file `shipping/internal/ShippingProjection.java`:
+Demo implementation, file `shipping/internal/ShippingProjection.java`:
 
 ```java
 package com.acme.shop.shipping.internal;
@@ -673,7 +673,7 @@ class OnOrderSubmitted {
 }
 ```
 
-### 13.1. ShippingEventSamples là fixture do consumer test sở hữu
+### 13.1. ShippingEventSamples Is Owned by Consumer Tests
 
 ```java
 package com.acme.shop.shipping;
@@ -693,9 +693,9 @@ final class ShippingEventSamples {
 }
 ```
 
-Đây là một utility phù hợp vì chỉ phụ thuộc `orders.events.OrderSubmitted` thuộc named interface công khai, không import `orders.internal`.
+This is a clean utility because it depends only on `orders.events.OrderSubmitted` from the published named interface, importing nothing from `orders.internal`.
 
-### 13.2. Shipping module test
+### 13.2. Shipping Module Test
 
 ```java
 package com.acme.shop.shipping;
@@ -727,30 +727,30 @@ class ShippingModuleTests {
 }
 ```
 
-Mục tiêu của test là **consumer behavior**, không phải khởi động producer orders. `@EventListener` với multicaster đồng bộ mặc định cho phép assert ngay sau publish trong demo.
+The test's target is **consumer behavior**, not booting the orders producer. `@EventListener` with the default synchronous multicaster lets assertions check immediately after publishing in the demo.
 
-Nó **không** chứng minh shipping đã ghi shipment bền vững: projection chỉ nằm trong JVM. Với `@ApplicationModuleListener` bất đồng bộ/sau commit, cách setup transaction và chờ kết quả phải thay đổi.
+It does **not** prove shipping durably saved a shipment: the projection lives only in the JVM. With an asynchronous/after-commit `@ApplicationModuleListener`, transaction setup and result waiting must change.
 
-## 14. Một event sample có nên dùng chung cho orders và shipping tests?
+## 14. Should One Event Sample Be Shared Across orders and shipping Tests?
 
-Có thể, nhưng đừng tự tạo một package `global.helpers` rồi đòi mọi test phụ thuộc vào nó.
+It can be, provided you do not invent a `global.helpers` package and force every test to depend on it.
 
-### 14.1. Phương án A — Mỗi consumer sở hữu sample riêng
+### 14.1. Option A — Each Consumer Owns Its Own Samples
 
-`ShippingEventSamples` sống ở `shipping` test, tạo `OrderSubmitted` hợp lệ. Nó có thể trùng vài dòng với fixture của `notifications` nhưng có ownership và mục tiêu rất rõ.
+`ShippingEventSamples` lives in `shipping` tests, constructing valid `OrderSubmitted` instances. It may duplicate a few lines with `notifications` fixtures, yet ownership and intent stay crystal clear.
 
-Ưu điểm:
+Pros:
 
-- Consumer hiểu chính xác điều kiện đầu vào mình cần.
-- Ít test build dependencies.
-- Dễ thay đổi ví dụ khi mỗi consumer quan tâm trường khác nhau.
-- Không cần công bố helper cho cả dự án.
+- Consumers state the exact input conditions they require.
+- Fewer test build dependencies.
+- Easy to vary examples when each consumer cares about different fields.
+- No need to expose a project-wide helper.
 
-Nhược điểm: nếu nhiều consumer cùng cần xử lý 20 trường event mặc định, trùng lặp có thể lớn.
+Con: if many consumers share a 20-field event with identical defaults, duplication can grow large.
 
-### 14.2. Phương án B — Owner công bố contract-only test sample
+### 14.2. Option B — Owner Exposes Contract-Only Test Samples
 
-Nếu nhiều consumer cùng dùng một event contract lớn, module `orders` có thể sở hữu helper **test-only**:
+When multiple consumers share a large event contract, `orders` can own a **test-only** helper:
 
 ```java
 package com.acme.shop.orders.testing;
@@ -770,39 +770,39 @@ public final class OrderSubmittedSamples {
 }
 ```
 
-Lưu ý cực quan trọng:
+Crucial caveats:
 
-- Class này phải được đặt trong **test-only source set/artifact**, không phải `src/main`.
-- Nó chỉ import **public event contract**, không `orders.internal.*`.
-- `public` ở đây để cho phép consumer test dùng **fixture artifact**, **không phải** công bố public **production API** của orders.
-- Ownership/version của fixture phải đi theo hợp đồng event; consumer vẫn có các assertion riêng.
+- This class must live in a **test-only source set/artifact**, never `src/main`.
+- It imports only **the public event contract**, never `orders.internal.*`.
+- `public` here permits consumer tests to use the **fixture artifact**, **not** to expose a public **production API** of orders.
+- Fixture ownership/versioning must track the event contract; consumers still keep their own assertions.
 
-Trong một Maven/Gradle **single-project** với nhiều Spring Modulith application modules, một shared utility dưới `src/test/java` có thể được test classes khác thấy trên test classpath. Trong nhiều **build projects**, cần cơ chế test-fixtures dependency được build hỗ trợ.
+In a single-project Maven/Gradle build with multiple Spring Modulith application modules, a shared utility under `src/test/java` is visible to other test classes on the test classpath. Across multiple **build projects**, a build-supported test-fixtures dependency is required.
 
-### 14.3. Không đặt cả nghiệp vụ vào factory
+### 14.3. Never Put Business Workflows Inside Sample Factories
 
-Một sample factory chỉ nên tạo input:
+A sample factory should only construct inputs:
 
 ```java
 OrderSubmitted event =
     OrderSubmittedSamples.validFor(orderId);
 ```
 
-Không nên âm thầm:
+Never hide this silently:
 
 ```java
-// Cần tránh:
+// Avoid:
 OrderSubmitted event =
     SharedShopUtils.insertOrderAndShipIt(orderId);
 ```
 
-Helper thứ hai có thể chạy production use case, chạm DB của nhiều module, publish event và xác nhận side effect; khi test đỏ rất khó biết bước nào sai. Nếu thật sự cần một integration workflow helper, đặt tên rõ mục đích và cấu trúc setup/act/assert riêng.
+The second helper might invoke production use cases, touch multiple modules' DBs, emit events, and assert side effects; when a test fails, it is hard to see which step broke. If an integration workflow helper is truly needed, give it an explicit name and separate setup/act/assert structure.
 
-## 15. Gradle testFixtures chỉ giải quyết chia sẻ ở mức build
+## 15. Gradle testFixtures Only Solves Sharing at the Build Level
 
-Khi `orders` và `shipping` là **hai Gradle projects** thật sự, có thể dùng `java-test-fixtures` để đóng gói helper test-only của provider.
+When `orders` and `shipping` are **two actual Gradle projects**, `java-test-fixtures` can package a provider's test-only helpers.
 
-Ở project `:orders`:
+In project `:orders`:
 
 ```groovy
 plugins {
@@ -811,51 +811,51 @@ plugins {
 }
 ```
 
-File helper:
+Helper file:
 
 ```text
 orders/src/testFixtures/java/com/acme/shop/orders/testing/
     OrderSubmittedSamples.java
 ```
 
-Ở project consumer `:shipping`:
+In consumer project `:shipping`:
 
 ```groovy
 dependencies {
-    // Chỉ dùng khi thực sự có project :orders và plugin test-fixtures.
+    // Use only when :orders project and test-fixtures plugin actually exist.
     testImplementation(testFixtures(project(':orders')))
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Shipping tests có thể sử dụng helper được export ở **test fixture variant**.
-- Production code shipping không nên dùng variant ấy.
-- Đây là quan hệ **Gradle build dependency test-only**, không phải sự cho phép `shipping` import `orders.internal`.
-- Nếu helper tham chiếu internal types không được export, dependency có thể lại kéo coupling không mong muốn.
+- Shipping tests can use helpers exported in the **test fixture variant**.
+- Shipping production code must never use that variant.
+- This is a **test-only Gradle build dependency**, not permission for `shipping` to import `orders.internal`.
+- If the helper references unexported internal types, that dependency can still drag in unwanted coupling.
 
-### 15.1. Phân biệt hai loại module
+### 15.1. Distinguish the Two Kinds of Modules
 
-| Khái niệm | Ví dụ | Công cụ |
+| Concept | Example | Tooling |
 |---|---|---|
-| Spring Modulith application module | `orders` theo package | `ApplicationModules`, `@ApplicationModuleTest` |
+| Spring Modulith application module | package-based `orders` | `ApplicationModules`, `@ApplicationModuleTest` |
 | Gradle project | `:orders` | `project(...)`, `java-test-fixtures` |
 | Java package | `com.acme.shop.orders.events` | Java visibility |
-| Maven module | `orders/pom.xml` nếu là project riêng | Maven reactor/dependencies |
+| Maven module | `orders/pom.xml` if a separate project | Maven reactor/dependencies |
 
-Một modular monolith có thể có hàng chục application modules **trong một build project duy nhất**. Không tạo Gradle subprojects chỉ để có một helper event factory ba dòng.
+A modular monolith can hold dozens of application modules **inside a single build project**. Never split into Gradle subprojects solely for a three-line event factory helper.
 
-### 15.2. Với Maven
+### 15.2. With Maven
 
-Một hệ thống Maven nhiều modules có thể tạo test JAR hoặc artifact fixture riêng bằng plugin/cấu hình phù hợp. Nhưng test JAR không mặc định cách ly **mọi** dependency nội bộ; phải kiểm tra scope, nội dung artifact và transitive dependencies.
+A multi-module Maven setup can build a test JAR or dedicated fixture artifact via appropriate plugins/configuration. However, test JARs do not isolate **every** internal dependency by default; inspect scopes, artifact contents, and transitive dependencies.
 
-Hướng dẫn cụ thể phụ thuộc vào build setup; không nên sao chép cấu hình test JAR mà chưa biết Maven compiler/surefire/failsafe và cách publish của dự án.
+Specific configuration depends on your build setup; never copy test-JAR snippets without understanding your project's Maven compiler/surefire/failsafe and publishing configuration.
 
-## 16. @TestConfiguration và fake bean dùng chung: kiểm soát phạm vi
+## 16. Shared @TestConfiguration and Fake Beans: Controlling Scope
 
-Có trường hợp nhiều module tests cần một fake `ProductLookup` có behavior ổn định. Thay vì đặt `@Component FakeProductLookup` ở `src/main`, có thể dùng test-only Spring configuration.
+Sometimes multiple module tests need a `ProductLookup` fake with deterministic behavior. Rather than placing `@Component FakeProductLookup` in `src/main`, use test-only Spring configuration.
 
-Ví dụ test `orders`:
+Example `orders` test:
 
 ```java
 package com.acme.shop.orders;
@@ -904,88 +904,88 @@ class OrdersWithFakeCatalogTests {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@TestConfiguration` chỉ định bean test-only.
-- `@Import` làm phạm vi test rõ ràng.
-- Fake triển khai **public API `ProductLookup`** của catalog.
-- Spring module test không cần nạp production implementation catalog.
-- Không có helper “scan hết mọi bean test” và không đưa fake vào runtime production.
+- `@TestConfiguration` declares a test-only bean.
+- `@Import` makes test scope explicit.
+- The fake implements catalog's **public API `ProductLookup`**.
+- The Spring module test does not need to load catalog's production implementation.
+- There is no helper "scanning all test beans" and no fake entering production runtime.
 
-### 16.1. Đừng đăng ký chồng mock, fake và real bean vô chủ đích
+### 16.1. Do Not Stack Mocks, Fakes, and Real Beans Unintentionally
 
-Trong một context, tránh đồng thời có:
+In one context, avoid having simultaneously:
 
 - `@MockitoBean ProductLookup`;
-- `@TestConfiguration` cung cấp `ProductLookup` fake;
-- bean `JpaProductLookup` từ catalog vì chọn bootstrap mode rộng;
+- `@TestConfiguration` supplying a fake `ProductLookup`;
+- a `JpaProductLookup` bean from catalog due to a wide bootstrap mode;
 
-trừ khi bạn thực sự kiểm soát `@Qualifier`/override theo mục tiêu test.
+unless you intentionally control `@Qualifier`/overrides for the test's goal.
 
-Một test xanh nhờ bean khác với bean mà người viết tưởng đang dùng là một **lỗi bằng chứng**.
+A test passing because of a different bean than the author thought was active is an **evidence error**.
 
-### 16.2. @TestConfiguration không phải lifecycle từng test method
+### 16.2. @TestConfiguration Is Not Per-Method Lifecycle
 
-Bean fake sống theo lifecycle của Spring TestContext và context cache; nó có thể giữ mutable state qua các test method nếu không reset. Cần tránh global state, dùng immutable fixture hoặc reset/cleanup có chủ đích.
+Fake beans live for the lifecycle of the Spring TestContext and context cache; they can retain mutable state across test methods unless reset. Avoid global state, prefer immutable fixtures, or perform explicit resets/cleanups.
 
-## 17. Shared base test class có thể làm mất ý nghĩa @ApplicationModuleTest
+## 17. Shared Base Test Classes Can Undermine @ApplicationModuleTest
 
-Một pattern phổ biến:
+A common pattern:
 
 ```java
-// Mẫu cần xem xét, không khuyến nghị mặc định:
+// Pattern to scrutinize, not recommended by default:
 @SpringBootTest
 abstract class EverythingIntegrationTest {
 
-    // @MockBean hàng loạt service
-    // @Autowired mọi repository
-    // seed toàn bộ schema
-    // khởi tạo mọi listener
+    // @MockBean on dozens of services
+    // @Autowired on every repository
+    // seed entire schema
+    // start every listener
 }
 ```
 
-Rồi mọi module test `extends EverythingIntegrationTest`.
+Then every module test `extends EverythingIntegrationTest`.
 
-Hệ quả:
+Consequences:
 
-- Một `OrdersModuleTests` không còn chứng minh được cấu hình riêng của orders trong phạm vi `STANDALONE`.
-- Sai dependency trực tiếp hoặc thiếu bean có thể bị che bởi mock toàn cục.
-- Thời gian chạy tăng do context rộng.
-- Một fixture lỗi của shipping làm test orders đỏ dù không liên quan.
-- Người đọc không biết bean nào là thật, bean nào được override.
-- Điều tra failure khó vì setup nằm sâu trong lớp cha.
+- An `OrdersModuleTests` class no longer proves orders's isolated configuration in `STANDALONE` scope.
+- Missing direct dependencies or beans get masked by global mocks.
+- Execution slows down due to the broad context.
+- A broken shipping fixture fails unrelated orders tests.
+- Readers cannot tell which beans are real and which are overridden.
+- Debugging failures is harder because setup hides inside a superclass.
 
-### 17.1. Thay thế nên ưu tiên
+### 17.1. Preferred Alternatives
 
-Tách utility theo **vai trò**:
+Split utilities by **role**:
 
-- Dữ liệu mẫu thuần Java: factory nhỏ, không Spring context.
-- Collaborator mock/fake: khai báo gần test với `@MockitoBean` hoặc `@Import`.
-- Database integration: cấu hình container/data theo suite rõ ràng.
-- Contract fixture: helper chỉ dùng type API được công bố.
-- System tests: base class rộng có thể hợp lý **nếu tên/phạm vi công khai là end-to-end hoặc integration**, không giả mạo module isolation.
+- Pure Java sample data: small factories, no Spring context.
+- Collaborator mocks/fakes: declared near the test with `@MockitoBean` or `@Import`.
+- Database integration: container/data setup scoped cleanly per suite.
+- Contract fixtures: helpers using only published API types.
+- System tests: a broad base class can fit **when explicitly named and scoped as end-to-end or integration**, never pretending to isolate modules.
 
-### 17.2. Khi base test class vẫn có giá trị
+### 17.2. When Base Test Classes Still Have Value
 
-Một base class **chỉ** thiết lập một Testcontainers lifecycle, clock hoặc security test authentication có thể có giá trị khi nhiều test thật sự chia sẻ cùng nhu cầu. Nhưng cần:
+A base class setting up **only** a Testcontainers lifecycle, clock, or test security authentication can be worthwhile when many tests genuinely share that need. Yet ensure it:
 
-1. Không tự kích hoạt toàn bộ domain modules nếu bài test muốn cô lập.
-2. Không override bean nghiệp vụ mà không có khai báo rõ.
-3. Không làm test phụ thuộc mutable state của class khác.
-4. Có giới hạn/test-specific API và owner duy trì.
-5. Được kiểm tra trong CI như một phần hạ tầng test.
+1. Never activates all domain modules when a test intends isolation.
+2. Never overrides business beans silently without explicit declaration.
+3. Never couples tests via mutable state across classes.
+4. Has a narrow, test-specific API and clear owner.
+5. Is verified in CI as part of test infrastructure.
 
-## 18. BootstrapMode không hợp thức hóa utility xuyên ranh giới
+## 18. BootstrapMode Does Not Legitimize Cross-Boundary Utilities
 
-`@ApplicationModuleTest` có các chế độ thông dụng:
+`@ApplicationModuleTest` common modes:
 
-| Mode | Phạm vi Spring application modules | Rủi ro về utility |
+| Mode | Spring Application Module Scope | Utility Risk |
 |---|---|---|
-| `STANDALONE` (mặc định) | Module đang kiểm thử | Utility toàn cục có thể đăng ký mock/bean ngoài mục tiêu |
-| `DIRECT_DEPENDENCIES` | Module và dependency trực tiếp | Dễ nhầm real bean với fake được import |
-| `ALL_DEPENDENCIES` | Module và dependency bắc cầu | Context rộng che phạm vi của shared setup |
+| `STANDALONE` (default) | Module under test | Global utilities may register out-of-scope mocks/beans |
+| `DIRECT_DEPENDENCIES` | Module and direct dependencies | Easy to confuse real beans with imported fakes |
+| `ALL_DEPENDENCIES` | Module and transitive dependencies | Broad context hides what a shared setup supplies |
 
-Ví dụ:
+Example:
 
 ```java
 package com.acme.shop.orders;
@@ -997,19 +997,19 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
     mode = BootstrapMode.DIRECT_DEPENDENCIES
 )
 class OrdersCatalogCollaborationTests {
-    // Dùng bean thật của catalog nếu mục tiêu là collaboration.
+    // Use real catalog beans when collaboration is the goal.
 }
 ```
 
-Nếu muốn xác minh wiring giữa orders và catalog, **đừng import shared fake catalog** vào test này. Hãy cung cấp implementation thật và hạ tầng phù hợp.
+If you want to verify wiring between orders and catalog, **do not import a shared catalog fake** into this test. Provide real implementations and matching infrastructure.
 
-### 18.1. Không nhầm “thiếu bean” với “vi phạm module”
+### 18.1. Do Not Confuse "Missing Bean" with "Module Violation"
 
-Ở `STANDALONE`, thiếu bean `ProductLookup` có thể là điều mong đợi vì catalog ngoài phạm vi. Mock/fake public API khi mục tiêu là behavior orders; chọn `DIRECT_DEPENDENCIES` khi cần bean thật. Nhưng dependency vào `catalog.internal.ProductRepository` vẫn sai, bất kể test có tạo được mock hay không.
+In `STANDALONE`, a missing `ProductLookup` bean can be expected because catalog is out of scope. Mock/fake the public API when testing orders's behavior; pick `DIRECT_DEPENDENCIES` when real beans are needed. Still, a dependency on `catalog.internal.ProductRepository` remains wrong regardless of whether a test can mock it.
 
-## 19. Architecture verification bảo vệ production graph
+## 19. Architecture Verification Guards the Production Graph
 
-Một architecture test ở package gốc:
+An architecture test in the root package:
 
 ```java
 package com.acme.shop;
@@ -1026,15 +1026,15 @@ class ModuleArchitectureTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc Spring Modulith hỗ trợ trên model application module, thường gồm:
+`verify()` enforces Spring Modulith-supported rules on the application module model, typically:
 
-- Module dependency cycle.
-- Tham chiếu tới phần API nội bộ của module khác.
-- `allowedDependencies` và named interface policies.
+- Module dependency cycles.
+- References to another module's internal API.
+- `allowedDependencies` and named interface policies.
 
-Nó giúp ngăn production source của `shipping` gọi `orders.internal.OrderRepository`. **Nó không thay một chính sách build artifact và không nên được coi là phép kiểm tra bao trùm mọi test helper.**
+It prevents `shipping`'s production source from calling `orders.internal.OrderRepository`. **It does not replace build artifact policies and should not be assumed to cover every test helper.**
 
-### 19.1. Xác nhận module discovery
+### 19.1. Confirming Module Discovery
 
 ```java
 package com.acme.shop;
@@ -1058,39 +1058,39 @@ class ModuleDiscoveryTests {
 }
 ```
 
-Nếu root package hoặc cấu hình nhận diện module tùy biến, test phải phản ánh thực tế. Một kết quả verify xanh khi thiếu module mong đợi không đủ để kết luận đã kiểm tra đúng ranh giới.
+If root package or module detection is customized, tests must reflect reality. A green `verify()` missing an expected module is insufficient proof of boundary enforcement.
 
-### 19.2. Một thử nghiệm âm tính về production dependency
+### 19.2. A Negative Test for Production Dependencies
 
-Trong nhánh thử nghiệm:
+On a test branch:
 
-1. Tạo một type Java `public` dưới `catalog.internal`.
-2. Cho class ở `orders` dùng type này làm field hoặc constructor parameter.
-3. Chạy `ModuleArchitectureTests`; kỳ vọng báo vi phạm.
-4. Xóa tham chiếu sai và dùng `catalog.ProductLookup`.
-5. Chạy lại test và xác nhận xanh.
+1. Create a `public` Java type under `catalog.internal`.
+2. Make a class in `orders` use that type as a field or constructor parameter.
+3. Run `ModuleArchitectureTests`; expect a violation.
+4. Remove the invalid reference and use `catalog.ProductLookup`.
+5. Re-run the test and confirm it passes.
 
-Không chỉ thêm import thừa: một import không được sử dụng có thể không tạo type dependency mà công cụ phân tích quan tâm. **Không đưa code cố tình sai vào nhánh chính.**
+Do not merely add an unused import: an unused import may not create a type dependency visible to analysis. **Never commit intentionally violating code to the main branch.**
 
-## 20. Quy tắc riêng cho dependency trong test source
+## 20. Dedicated Rules for Dependencies in Test Sources
 
-Một tình huống thường bị bỏ sót:
+An often-missed scenario:
 
 ```text
 Production:
-  shipping -> orders::events  (đúng policy)
+  shipping -> orders::events  (follows policy)
 
 Test source:
   shipping tests -> orders.internal.OrderRepository  (coupling)
 ```
 
-Không nên mặc định `ApplicationModules.verify()` sẽ đọc mọi file test helper với cùng phạm vi như production. Kết quả phụ thuộc cách mô hình được dựng, classpath và tập class do công cụ kiểm tra thực tế nhập vào.
+Do not assume `ApplicationModules.verify()` reads every test helper file with the same scope as production. Outcomes depend on how the model is built, classpath configuration, and which classes the analyzer actually imports.
 
-Nếu nhóm muốn **cấm test của module A tham chiếu internal của module B**, có thể bổ sung ArchUnit rule cho **test classes**.
+If the team wants to **forbid module A's tests from referencing module B's internals**, add an ArchUnit rule targeting **test classes**.
 
-### 20.1. Ví dụ ArchUnit rule hướng tới test source
+### 20.1. Example ArchUnit Rule Targeting Test Sources
 
-Một ví dụ với ArchUnit JUnit 5, khi dự án đã cấu hình dependency/plugin phù hợp:
+An example with ArchUnit JUnit 5 when configured with matching dependencies/plugins:
 
 ```java
 package com.acme.shop;
@@ -1117,109 +1117,109 @@ class TestSourceBoundaryRules {
 }
 ```
 
-**Điều kiện:** cách phát hiện test class bởi `ImportOption.OnlyIncludeTests`, test classpath, source layout và cú pháp ArchUnit phải được xác nhận theo phiên bản/thiết lập dự án. Không tự suy ra rule trên đã import toàn bộ helper nếu chúng được đóng gói ngoài những đường dẫn test mà importer nhận diện.
+**Condition:** how `ImportOption.OnlyIncludeTests` detects test classes, test classpath, source layout, and ArchUnit syntax must be verified against your project's version and setup. Never assume this rule imported every helper if some helpers are packaged outside paths recognized by the importer.
 
-### 20.2. Đừng cấm owner tự kiểm thử implementation của mình
+### 20.2. Never Forbid Owners from Testing Their Own Implementations
 
-Không nên áp quy tắc “mọi test đều không được dùng `..internal..`”. Test thuộc `orders.internal` có thể cần gọi package-private class của **chính orders**.
+Do not enforce a blanket rule "no test may touch `..internal..`." Tests inside `orders.internal` may legitimately call package-private classes owned by **orders itself**.
 
-Rule nên nhắm **cross-module internal dependency**, chẳng hạn shipping test → orders internal, chứ không cấm orders internal unit tests.
+Rules should target **cross-module internal dependencies**, such as shipping tests → orders internals, rather than blocking orders's own internal unit tests.
 
-### 20.3. Cần đối xứng với production và test artifact
+### 20.3. Maintain Symmetry Across Production and Test Artifacts
 
-Một bộ kiểm chứng có thể bao gồm:
+A thorough verification suite can include:
 
-1. `ApplicationModules.verify()` cho production module boundaries.
-2. ArchUnit/test-source rules cho cross-module internal imports trong `src/test`.
-3. Build configuration check cho test-only artifacts.
-4. Module/event/DB behavior tests cho các hợp đồng runtime.
+1. `ApplicationModules.verify()` for production module boundaries.
+2. ArchUnit/test-source rules for cross-module internal imports in `src/test`.
+3. Build configuration checks for test-only artifacts.
+4. Module/event/DB behavioral tests for runtime contracts.
 
-Bốn phép kiểm chứng xử lý **bốn câu hỏi khác nhau**.
+These four checks answer **four distinct questions**.
 
-## 21. Khi shared helper dùng reflection hoặc SQL thì sao?
+## 21. What If a Shared Helper Uses Reflection or SQL?
 
-Một utility có thể tránh import type nội bộ nhưng vẫn phá ownership qua cách khác:
+A utility can avoid importing internal Java types while still breaking ownership another way:
 
 ```java
-// Ví dụ minh họa coupling động trong fixture:
+// Illustrative dynamic coupling inside a fixture:
 Class.forName("com.acme.shop.orders.internal.OrderEntity");
 ```
 
-Hoặc:
+Or:
 
 ```sql
--- SQL test setup thuộc shipping nhưng ghi vào bảng sở hữu bởi orders.
+-- Test SQL setup owned by shipping yet inserting into a table owned by orders.
 INSERT INTO orders_internal_order (id, status)
 VALUES ('00000000-0000-0000-0000-000000000001', 'ACCEPTED');
 ```
 
-Các liên kết qua chuỗi/reflection/SQL không nên mặc định sẽ bị một rule dựa trên Java type dependency phát hiện đầy đủ.
+String/reflection/SQL links should not be assumed to be caught completely by rules inspecting Java type dependencies.
 
-### 21.1. Dùng fixture SQL khi nào vẫn hợp lý?
+### 21.1. When Are SQL Fixtures Still Reasonable?
 
-Trong database integration test, có lúc phải seed nhiều bảng để dựng dữ liệu đầu vào cần thiết. Nhưng cần ghi rõ:
+In database integration tests, you sometimes seed multiple tables to build prerequisite inputs. Document clearly:
 
-- Ai sở hữu bảng/fixture?
-- Đây là setup cho test integration nào?
-- Có thể tạo dữ liệu qua public use case không?
-- Test có cố ý kiểm tra mapping/schema của provider không?
-- Schema thay đổi thì ai chịu trách nhiệm cập nhật?
-- Transaction và cleanup được thực hiện thế nào?
+- Who owns each table and fixture?
+- Which integration test does this setup serve?
+- Can data be created via a public use case instead?
+- Is the test intentionally checking the provider's mapping/schema?
+- Who maintains it when the schema changes?
+- How are transactions and cleanup handled?
 
-Nếu chỉ test shipping listener nhận `OrderSubmitted`, publish event trực tiếp thường ít coupling hơn tạo một order entity qua SQL của module khác.
+If merely testing that shipping's listener handles `OrderSubmitted`, publishing the event directly creates far less coupling than inserting an order entity via another module's SQL.
 
-### 21.2. Không lạm dụng “fixture hạ tầng dùng chung”
+### 21.2. Do Not Abuse "Shared Infrastructure Fixtures"
 
-Một helper `seedAllTables()` có thể làm integration tests tiện hơn lúc đầu nhưng dần giấu database ownership. Thay bằng những fixture theo domain/provider có tên rõ ràng, ví dụ `catalogSeed.availableProduct(...)` hoặc `ordersSetup.acceptedOrder(...)`, với giới hạn test scope và API được công bố phù hợp.
+A `seedAllTables()` helper may feel convenient initially yet gradually obscures database ownership. Replace it with clearly named domain/provider fixtures—such as `catalogSeed.availableProduct(...)` or `ordersSetup.acceptedOrder(...)`—with explicit test scope and exposed APIs.
 
-## 22. Testcontainers và database fixture có nên chia sẻ?
+## 22. Should Testcontainers and Database Fixtures Be Shared?
 
-**Có thể**, nếu utility chỉ quản lý **hạ tầng**, không che các quyết định nghiệp vụ.
+**Yes, potentially**, if the utility manages **infrastructure only** without hiding business decisions.
 
-Ví dụ một container PostgreSQL chung cho integration suite có thể hữu ích để tiết kiệm thời gian khởi tạo. Nhưng các test vẫn cần:
+For instance, sharing a PostgreSQL container across an integration suite can save startup time. Still, each test needs:
 
-- Migration/schema được áp đúng.
-- Dữ liệu riêng theo test hoặc cleanup có kiểm soát.
-- Assertion về commit/rollback và constraint.
-- Isolation với test chạy song song.
-- Testcontainers/Docker availability rõ ràng trong CI.
-- Môi trường DB phù hợp với tính năng đang kiểm chứng.
+- Proper migrations/schema applied.
+- Per-test data or controlled cleanup.
+- Assertions on commits/rollbacks and constraints.
+- Isolation under parallel test runs.
+- Clear Testcontainers/Docker availability in CI.
+- A DB environment matching the verified feature.
 
-### 22.1. Chia sẻ container khác chia sẻ dữ liệu mutable
+### 22.1. Sharing a Container Differs from Sharing Mutable Data
 
 ```text
-Có thể chia sẻ infrastructure lifecycle
+Acceptable to share infrastructure lifecycle
        |
-       +-- Test A dùng schema/data riêng
-       +-- Test B dùng schema/data riêng
-       +-- Test C kiểm tra cạnh tranh có chủ đích
+       +-- Test A uses isolated schema/data
+       +-- Test B uses isolated schema/data
+       +-- Test C intentionally tests concurrency
 
-Không nên:
-       shared database mutable state
-       +-- Test A tạo ID cố định
-       +-- Test B phụ thuộc ID đó
-       +-- Test C chạy trước sẽ làm B fail
+Avoid:
+       shared mutable database state
+       +-- Test A inserts a fixed ID
+       +-- Test B depends on that ID
+       +-- Test C running earlier breaks B
 ```
 
-Một container sống lâu **không tự** làm test cô lập. Unique ID, transaction, truncation, schema isolation hoặc cách setup/teardown khác phải được chọn theo mức độ rủi ro.
+A long-lived container **does not automatically** isolate tests. Pick unique IDs, transactions, truncation, schema isolation, or other setup/teardown mechanisms proportional to risk.
 
-### 22.2. Test @Transactional có thể gây hiểu nhầm after-commit
+### 22.2. @Transactional Tests Can Mislead After-Commit Checks
 
-Trong Spring Test, test được đánh dấu `@Transactional` thường có transaction bao ngoài và rollback ở cuối. Với listener `@TransactionalEventListener(AFTER_COMMIT)` hoặc `@ApplicationModuleListener`, việc không đi qua commit thật có thể làm test sai kỳ vọng.
+In Spring Test, tests annotated with `@Transactional` typically wrap execution in an outer transaction rolled back at completion. For `@TransactionalEventListener(AFTER_COMMIT)` or `@ApplicationModuleListener`, skipping a real commit can produce misleading behavior.
 
-Khi cần bằng chứng after-commit:
+When after-commit evidence is required:
 
-1. Xác định producer transaction và test transaction.
-2. Bảo đảm có commit khi hợp đồng yêu cầu.
-3. Chờ consumer theo điều kiện quan sát được nếu async.
-4. Đọc lại dữ liệu sau commit từ context/transaction thích hợp.
-5. Test nhánh rollback và xử lý event lặp.
+1. Clarify producer transactions and test transactions.
+2. Ensure real commits occur when the contract requires it.
+3. Wait on observable conditions for async consumers.
+4. Re-read post-commit data from an appropriate context/transaction.
+5. Test rollback and duplicate-event paths.
 
-**Container xanh không đồng nghĩa dữ liệu đã commit hoặc event đã hoàn tất.**
+**A green container does not mean data committed or events finished.**
 
-## 23. Producer, consumer và trạng thái bền vững cần test riêng
+## 23. Producer, Consumer, and Durable State Need Separate Tests
 
-Shared utility dễ khiến một method “gọi tất cả các bước” rồi tạo kết luận quá rộng.
+Shared utilities make it tempting for one method to "run every step" and encourage overbroad claims.
 
 ```mermaid
 flowchart LR
@@ -1228,19 +1228,19 @@ flowchart LR
     S --> D["DB/transaction integration test"]
 ```
 
-Ba câu hỏi:
+Three questions:
 
-- **Published:** producer phát event đúng type, số lượng và payload chưa?
-- **Handled:** consumer phản ứng với event đầu vào và tạo outcome quan sát được chưa?
-- **Committed:** dữ liệu bền vững đã được ghi đúng sau transaction chưa?
+- **Published:** did the producer emit the right event type, count, and payload?
+- **Handled:** did the consumer react to the input event and produce an observable outcome?
+- **Committed:** was durable data written accurately after transactions?
 
-`PublishedEvents` phù hợp cho producer test; `ShippingModuleTests` kiểm tra consumer; DB/transaction integration test kiểm tra persistence. Một shared helper không được làm mất ranh giới giữa các assertion này.
+`PublishedEvents` fits producer tests; `ShippingModuleTests` checks the consumer; DB/transaction integration tests verify persistence. Never let a shared helper blur the boundary among these assertions.
 
-### 23.1. Khi listener bất đồng bộ
+### 23.1. When Listeners Are Asynchronous
 
-Nếu chuyển từ `@EventListener` đồng bộ sang `@ApplicationModuleListener` hoặc listener sau commit/async, test consumer phải dùng transaction và cơ chế chờ phù hợp.
+When switching from synchronous `@EventListener` to `@ApplicationModuleListener` or async/after-commit listeners, consumer tests must use proper transactions and wait mechanisms.
 
-`Scenario` của Spring Modulith Test có thể giúp kích hoạt và chờ event/state. Ví dụ định hướng:
+Spring Modulith Test's `Scenario` can trigger actions and wait on events/state. Directional example:
 
 ```java
 @Autowired Scenario scenario;
@@ -1260,11 +1260,11 @@ void waitsForProcessingResult() {
 }
 ```
 
-**Fragment minh họa, chưa copy chạy độc lập:** cần định nghĩa `ShippingRecorded`, listener phát event kết quả, transaction/cấu hình event đúng và API tương thích bản Spring Modulith đang sử dụng. Ý chính là **chờ điều kiện quan sát**, không `Thread.sleep(...)` đoán thời gian.
+**Illustrative fragment, not standalone copy-paste runnable:** you must define `ShippingRecorded`, the outcome-emitting listener, proper transaction/event config, and API matching your Spring Modulith version. The core idea is **waiting on observable conditions**, never guessing durations with `Thread.sleep(...)`.
 
-### 23.2. Idempotency không thể được chứng minh bằng boolean đơn giản
+### 23.2. Idempotency Cannot Be Proven by a Simple Boolean
 
-Nếu shipping nhận cùng event hai lần:
+If shipping receives the same event twice:
 
 ```java
 events.publishEvent(event);
@@ -1273,124 +1273,124 @@ events.publishEvent(event);
 assertThat(status.received(event.orderId())).isTrue();
 ```
 
-thì boolean chỉ chứng minh ID đã được ghi nhận, không chứng minh không có hai shipment hoặc hai lần trừ tồn kho. Với nghiệp vụ thật, cần assertion về số record, unique constraint, transaction và race condition nếu có concurrency.
+that boolean proves only that the ID was recorded, not that two shipments or double stock deductions didn't happen. For real business rules, assert record counts, unique constraints, transactions, and race conditions where concurrency applies.
 
-Shared test utility nên giúp tạo event **có cùng idempotency key** khi test duplicate, không tự assert “mọi thứ đều idempotent” bằng một boolean.
+Shared test utilities should help build events **with identical idempotency keys** for duplicate tests, never assert "everything is idempotent" via a single boolean.
 
-## 24. Ma trận: shared utility nào chấp nhận được?
+## 24. Matrix: Which Shared Utilities Are Acceptable?
 
-| Utility | Ranh giới có thể bị ảnh hưởng | Khuyến nghị |
+| Utility | Boundary Potentially Affected | Recommendation |
 |---|---|---|
-| Helper tạo UUID mới | Gần như không | Giữ cục bộ hoặc inline |
-| Builder tạo `OrderSubmitted` theo public contract | Test → named interface | Có thể chia sẻ theo owner/version |
-| Builder tạo `orders.internal.OrderEntity` cho shipping | Test → internal implementation | Tránh; dùng contract/use case |
-| `ProductLookup` fake chỉ trong orders tests | TestContext + public API | Hợp lý nếu scope rõ |
-| Global fake catalog `@Component` dưới `src/main` | Production artifact/bean graph | Không nên |
-| Base `@SpringBootTest` cho mọi module test | TestContext boundary | Tránh mặc định; dùng cho integration suite thật |
-| Shared PostgreSQL container helper | Hạ tầng test | Có thể, kèm isolation/cleanup |
-| Shared seedAllTables SQL | Database ownership | Rủi ro cao, cần tách theo module |
-| Helper `assertOrderAndShippingSaved()` | Che producer/consumer/commit evidence | Chỉ dùng nếu assertion bên trong rõ và mục tiêu integration thật |
-| Gradle `testFixtures` chỉ xuất contract samples | Build test variant | Có thể nếu nhiều projects cần |
-| Tooling kiểm tra import xuyên module | Test-source boundary | Nên dùng khi rủi ro đủ lớn |
-| Helper reflection tìm internal class của module khác | Runtime implementation coupling | Tránh |
+| Helper generating fresh UUIDs | Virtually none | Keep local or inline |
+| Builder creating `OrderSubmitted` from public contract | Test → named interface | Shareable with clear owner/version |
+| Builder creating `orders.internal.OrderEntity` for shipping | Test → internal implementation | Avoid; use contract or use case |
+| `ProductLookup` fake strictly inside orders tests | TestContext + public API | Reasonable if scope is explicit |
+| Global fake catalog `@Component` under `src/main` | Production artifact/bean graph | Never do this |
+| Base `@SpringBootTest` for all module tests | TestContext boundary | Avoid by default; reserve for real integration suites |
+| Shared PostgreSQL container helper | Test infrastructure | Acceptable with isolation/cleanup |
+| Shared `seedAllTables` SQL | Database ownership | High risk; split by module |
+| Helper `assertOrderAndShippingSaved()` | Blurs producer/consumer/commit evidence | Use only if internal assertions are clear and integration is the true goal |
+| Gradle `testFixtures` exporting only contract samples | Build test variant | Acceptable when multiple projects need it |
+| Tooling checking cross-module imports | Test-source boundary | Recommended when risk warrants |
+| Reflection helper locating another module's internal class | Runtime implementation coupling | Avoid |
 
-**Tiêu chí không phải số lượng dòng code tiết kiệm được**, mà là chi phí phụ thuộc, mức minh bạch của test và khả năng thay implementation mà contract vẫn được bảo vệ.
+**The criterion is not lines of code saved**, but dependency cost, test transparency, and the ability to swap implementations while contracts remain protected.
 
-## 25. Quy trình quyết định có nên đưa helper vào shared không
+## 25. Decision Workflow for Moving a Helper to Shared
 
-Khi thấy hai test đang dùng chung code, hãy hỏi theo thứ tự:
+When noticing two tests sharing code, ask in order:
 
-**Bước 1 — Nó thuộc trách nhiệm nghiệp vụ nào?** Nếu là nội bộ orders, ưu tiên fixture trong orders tests.
+**Step 1 — Which business responsibility does it belong to?** If internal to orders, keep fixtures inside orders tests.
 
-**Bước 2 — Nó trả về hoặc import kiểu gì?** Nếu dùng `catalog.internal` hay `orders.internal` từ một consumer khác, dừng lại thiết kế.
+**Step 2 — Which types does it return or import?** If a consumer touches `catalog.internal` or `orders.internal`, stop and redesign.
 
-**Bước 3 — Nó chỉ tạo dữ liệu hay đang thực hiện hành vi?** Helper tạo record ít rủi ro hơn helper ghi DB và phát event.
+**Step 3 — Does it only build data or execute behavior?** Record-building helpers carry far less risk than helpers writing DBs and publishing events.
 
-**Bước 4 — Nó cần Spring context không?** Nếu không, giữ factory thuần Java; đừng thêm `@SpringBootTest`.
+**Step 4 — Does it need a Spring context?** If not, keep it a plain Java factory; never add `@SpringBootTest`.
 
-**Bước 5 — Có cần export giữa build projects không?** Single-project test helper khác Gradle test-fixtures variant hoặc Maven test artifact.
+**Step 5 — Must it be exported across build projects?** Single-project test helpers differ from Gradle test-fixtures variants or Maven test artifacts.
 
-**Bước 6 — Ai duy trì khi API/event contract đổi?** Owner phải rõ.
+**Step 6 — Who maintains it when API/event contracts change?** Ownership must be explicit.
 
-**Bước 7 — Test còn đọc được Arrange–Act–Assert không?** Nếu helper che cả ba pha, cần tách.
+**Step 7 — Can readers still read Arrange–Act–Assert?** If a helper hides all three phases, split it up.
 
-**Bước 8 — Runtime artifact có bị nhiễm fixture không?** Kiểm tra source sets và packaging.
+**Step 8 — Could runtime artifacts get polluted by fixtures?** Inspect source sets and packaging.
 
-**Bước 9 — Có test nào bị đổi phạm vi không?** Module test có vô tình thành all-context integration test?
+**Step 9 — Do any tests silently change scope?** Did a module test accidentally turn into an all-context integration test?
 
-**Bước 10 — Những gate nào bảo vệ nó?** Architecture verify, test-source import rule, behavior/integration và artifact inspection.
+**Step 10 — Which gates protect it?** Architecture verification, test-source import rules, behavioral/integration tests, and artifact inspection.
 
 ```mermaid
 flowchart TD
-    A["Có helper lặp giữa các test"] --> B{"Có dùng internal type của module khác?"}
-    B -->|Có| C["Giữ theo owner hoặc thiết kế lại qua public contract"]
-    B -->|Không| D{"Chỉ tạo contract/data minh bạch?"}
-    D -->|Không| E["Xem lại phạm vi integration/setup"]
-    D -->|Có| F{"Nhiều test/build project thật sự cần?"}
-    F -->|Không| G["Giữ fixture cục bộ"]
-    F -->|Có| H["Test-only shared contract fixture<br/>có owner + version + CI"]
+    A["Helper duplicated across tests"] --> B{"Uses internal types of another module?"}
+    B -->|Yes| C["Keep with owner or redesign via public contract"]
+    B -->|No| D{"Builds only transparent contract/data?"}
+    D -->|No| E["Revisit integration/setup scope"]
+    D -->|Yes| F{"Multiple tests/build projects truly need it?"}
+    F -->|No| G["Keep fixture local"]
+    F -->|Yes| H["Test-only shared contract fixture<br/>with owner + versioning + CI"]
 ```
 
-Không có một “số lần sử dụng tối thiểu” bắt buộc. Một factory đơn giản dùng hai nơi có thể vẫn nên để cục bộ; một infrastructure helper quan trọng được một test suite dùng có thể đáng được đầu tư sớm.
+There is no mandatory "minimum usage threshold." A simple factory used in two places may still stay local; a critical infrastructure helper used by one suite may merit early investment.
 
-## 26. Các lỗi phổ biến và cách sửa
+## 26. Common Mistakes and How to Fix Them
 
-### 26.1. “Đã ở src/test thì mọi import đều được phép”
+### 26.1. "Since it's in src/test, any import is fine"
 
-Sai. Compile-time test dependency vẫn có thể buộc module A biết implementation B. Nếu cần bảo vệ, thêm test-source rules riêng; không lạm dụng kiến trúc test xanh.
+False. Compile-time test dependencies can still couple module A to implementation B. If protection is needed, add dedicated test-source rules rather than abusing green architecture tests.
 
-### 26.2. “Shared helper giúp test cô lập hơn”
+### 26.2. "Shared helpers make tests more isolated"
 
-Không nhất thiết. Một helper gắn `@SpringBootTest` hoặc tạo nhiều real beans có thể khiến test rộng hơn. Cô lập phải được đánh giá qua **Spring TestContext và collaborator thật/mock**, không qua tên helper.
+Not necessarily. A helper carrying `@SpringBootTest` or creating extra real beans widens test scope. Judge isolation by **Spring TestContext and real vs. mocked collaborators**, not helper names.
 
-### 26.3. “Muốn test internal class thì chuyển nó thành public”
+### 26.3. "To test an internal class, make it public"
 
-Không cần. Unit test của module owner có thể nằm cùng Java package; module test theo public contract inject interface.
+Unnecessary. Owning-module unit tests can share the same Java package; public-contract module tests inject interfaces.
 
-### 26.4. “Named interface dành cho test helper thì vô hại”
+### 26.4. "A named interface just for test helpers is harmless"
 
-Một `@NamedInterface` trên package implementation production có thể mở rộng public module API thật. Không công bố internal package chỉ để dùng fixture. Contract fixture test-only nên được phân phối bằng build/test scope, không bằng cách mở production module API tùy tiện.
+Putting `@NamedInterface` on a production implementation package widens the real public module API. Never expose internal packages merely for fixtures. Test-only contract fixtures should be distributed via build/test scope, not by opening production module APIs arbitrarily.
 
-### 26.5. “Cứ đặt mọi builder vào common”
+### 26.5. "Put every builder into common"
 
-Một `common` chứa entity và repository của nhiều module tạo dependency xuyên ownership. Nên chia builder theo module/contract; chỉ chia sẻ utility thực sự chung.
+A `common` package containing entities and repositories from multiple modules creates cross-ownership dependencies. Organize builders per module/contract; share only genuinely common utilities.
 
-### 26.6. “@MockitoBean giải quyết mọi lỗi thiếu bean”
+### 26.6. "@MockitoBean fixes every missing-bean error"
 
-Nó cung cấp/override bean trong Spring TestContext khi phiên bản hỗ trợ, nhưng không bảo đảm production dependency đúng hoặc implementation thật hoạt động.
+It supplies/overrides beans in Spring TestContext where supported, yet guarantees neither sound production dependencies nor working real implementations.
 
-### 26.7. “@Mock là Spring bean”
+### 26.7. "@Mock is a Spring bean"
 
-`@Mock` thuần Mockito không tự đăng ký Spring bean. Dùng `@MockitoBean`, `@MockBean` theo phiên bản hoặc `@TestConfiguration` phù hợp nếu bài test bootstrap context.
+Plain Mockito `@Mock` never registers a Spring bean. Use `@MockitoBean`, `@MockBean` per version, or `@TestConfiguration` when a test boots a Spring context.
 
-### 26.8. “Testcontainers chung là dữ liệu chung được”
+### 26.8. "Shared Testcontainers means shared data is fine"
 
-Chia sẻ container có thể tiết kiệm bootstrap nhưng data isolation vẫn cần. Static IDs, mutable test state và thiếu cleanup dễ gây flaky test.
+Sharing a container can save bootstrap time, yet data isolation remains essential. Static IDs, mutable test state, and skipped cleanups cause flakiness.
 
-### 26.9. “PublishedEvents xanh nghĩa là shipping đã commit”
+### 26.9. "Green PublishedEvents means shipping committed"
 
-Không. Nó quan sát producer published event; consumer handling và database commit cần bằng chứng riêng.
+No. It observes producer-published events; consumer handling and database commits need separate evidence.
 
-### 26.10. “ApplicationModules.verify() sẽ bắt mọi vi phạm trong test code”
+### 26.10. "ApplicationModules.verify() catches every violation in test code"
 
-Không nên giả định. Phải xác minh tập class được phân tích. Nếu muốn cấm cross-module test imports, đặt rule rõ trên test sources.
+Do not assume this. Verify which class set is analyzed. To forbid cross-module test imports, add explicit rules targeting test sources.
 
-### 26.11. “Một fixture chung càng nhiều assertion càng tốt”
+### 26.11. "A shared fixture should pack in as many assertions as possible"
 
-Một method `assertEverything()` làm bằng chứng mờ đi. Chỉ chia sẻ matcher/assertion có semantics hẹp, giữ assertion quan trọng và business outcome dễ đọc ngay trong test.
+An `assertEverything()` helper obscures evidence. Keep key outcome assertions visible inside each test; shared matchers should express only narrow contracts.
 
-### 26.12. “Mọi fixture trùng lặp đều cần refactor”
+### 26.12. "All duplicate fixtures must be refactored"
 
-Không. Sự phụ thuộc giữa nhiều test modules cũng có chi phí. Trùng lặp một vài giá trị mặc định thường rẻ hơn một dependency library chung lớn.
+No. Dependencies across test modules carry costs too. Repeating a few default values is often cheaper than maintaining a large shared utility library.
 
-## 27. CI quality gate cho shared test utility
+## 27. CI Quality Gate for Shared Test Utilities
 
-Một suite đáng tin cần ít nhất bốn nhóm kiểm tra:
+A trustworthy suite needs at least four check groups:
 
-1. **Production architecture:** `ApplicationModules.verify()` xác nhận module API, `allowedDependencies` và không có cycle.
-2. **Test-source hygiene:** rule/scan có phạm vi rõ phát hiện test module A dùng internal type module B.
-3. **Build artifact/scope:** test-only classes và dependencies không xuất hiện trong production artifact/runtime classpath.
-4. **Behavior/integration:** module producer/consumer, transaction, database và API contract được kiểm chứng bằng assertion.
+1. **Production architecture:** `ApplicationModules.verify()` verifying module APIs, `allowedDependencies`, and no cycles.
+2. **Test-source hygiene:** cleanly scoped rule/scan catching module A tests using module B's internal types.
+3. **Build artifact/scope:** test-only classes and dependencies absent from production artifacts/runtime classpaths.
+4. **Behavior/integration:** producer/consumer modules, transactions, databases, and API contracts verified with assertions.
 
 ```mermaid
 flowchart TD
@@ -1400,221 +1400,221 @@ flowchart TD
     ARCH --> GATE{"Boundary checks PASS?"}
     TESTSRC --> GATE
     PACK --> GATE
-    GATE -->|Không| FIX["Chặn merge và sửa dependency/scope"]
-    GATE -->|Có| MOD["Module tests: @ApplicationModuleTest"]
+    GATE -->|No| FIX["Block merge and fix dependency/scope"]
+    GATE -->|Yes| MOD["Module tests: @ApplicationModuleTest"]
     MOD --> INT["Selected event/DB integration"]
-    INT --> FINAL{"Required checks đều đạt?"}
-    FINAL -->|Có| REVIEW["Có thể xem xét merge"]
-    FINAL -->|Không| FIX
+    INT --> FINAL{"All required checks pass?"}
+    FINAL -->|Yes| REVIEW["Eligible for merge review"]
+    FINAL -->|No| FIX
 ```
 
-Không bắt buộc các job chạy tuần tự; chúng có thể chạy song song. Nhưng **merge phải yêu cầu tất cả check bắt buộc PASS trên commit hiện tại**.
+Jobs need not run sequentially; they can run in parallel. However, **merges must require all mandatory checks to PASS on the active commit**.
 
-### 27.1. Lệnh build minh họa
+### 27.1. Illustrative Build Commands
 
 ```bash
-# Maven: architecture test nếu được Surefire cấu hình theo tên này
+# Maven: architecture test if Surefire is configured with this name
 ./mvnw -Dtest=ModuleArchitectureTests test
 
-# Maven: chạy các phase đến verify theo cấu hình plugin/profile
+# Maven: run phases through verify per configured plugins/profiles
 ./mvnw verify
 
-# Gradle: architecture test khi task test có chứa class này
+# Gradle: architecture test when the test task includes this class
 ./gradlew test --tests "com.acme.shop.ModuleArchitectureTests"
 
-# Gradle: chạy task test đã cấu hình
+# Gradle: run configured test task
 ./gradlew test
 ```
 
-Không coi những lệnh trên đã chạy **mọi integration test**: Maven Failsafe/profile và Gradle `integrationTest` task có thể tách riêng. CI phải gọi đúng các phần phù hợp với build thực tế.
+Do not treat those commands as running **every integration test**: Maven Failsafe/profiles and Gradle's `integrationTest` task may run separately. CI must invoke the right targets for your actual build.
 
-### 27.2. Kiểm tra production artifact
+### 27.2. Inspecting Production Artifacts
 
-Tùy cách đóng gói, kiểm tra:
+Depending on packaging, check:
 
-- Có file `OrderInputSamples.class` trong JAR/Boot JAR không?
-- Có `FakeCatalogConfig.class` hoặc SQL fixture test nào lọt vào artifact không?
-- Có testImplementation dependency bị thêm nhầm vào implementation/runtimeOnly không?
-- Có profile/test configuration chỉ dành cho test bị scan trong runtime production không?
-- Có Gradle test-fixtures variant bị consumer production sử dụng không?
+- Is `OrderInputSamples.class` present in the JAR/Boot JAR?
+- Did `FakeCatalogConfig.class` or any SQL test fixture sneak into the artifact?
+- Was a `testImplementation` dependency added to `implementation`/`runtimeOnly` by mistake?
+- Are test-only profiles or configurations scanned in production runtime?
+- Is a Gradle test-fixtures variant consumed by production code?
 
-Ví dụ dùng JDK để **kiểm tra thủ công** một JAR đã build:
+Example using the JDK to **manually inspect** a built JAR:
 
 ```bash
-# Thay đường dẫn JAR theo output thực tế, không phải lệnh đã chạy ở bài này.
+# Replace JAR path with your real output; not a command executed in this lesson.
 jar tf build/libs/shop.jar
 ```
 
-Không dựa riêng vào tên `src/test`; build tùy biến có thể thay đổi cách đưa classes/resources vào artifact.
+Do not rely solely on the `src/test` folder name; custom builds can alter which classes/resources enter artifacts.
 
-### 27.3. Thử âm tính để chứng minh các gate có ích
+### 27.3. Negative Tests Proving Gates Work
 
-Trên nhánh thử nghiệm:
+On a test branch:
 
-1. Thêm production field từ `orders` tới `catalog.internal.ProductRepository` → architecture test cần báo đỏ.
-2. Cho `shipping` test import `orders.internal.OrderRepository` → test-source rule phải báo đỏ **nếu rule được cấu hình để kiểm loại này**.
-3. Đưa một fake `@Component` từ test vào `src/main` → packaging/quality policy phải phát hiện theo rule thực tế.
-4. Sửa producer publish `quantity + 1` → `PublishedEvents` assertion phải đỏ.
-5. Bỏ shipping listener → consumer module test phải đỏ.
-6. Làm database consumer tạo hai records cho cùng event → idempotency integration test phải đỏ.
-7. Khôi phục tất cả thay đổi, xác nhận required checks xanh.
+1. Add a production field from `orders` to `catalog.internal.ProductRepository` → architecture test must fail.
+2. Have `shipping` tests import `orders.internal.OrderRepository` → test-source rule must fail **if configured to catch this**.
+3. Move a fake `@Component` from tests into `src/main` → packaging/quality policy must catch it per active rules.
+4. Make the producer publish `quantity + 1` → `PublishedEvents` assertion must fail.
+5. Remove the shipping listener → consumer module test must fail.
+6. Make the database consumer insert two records for the same event → idempotency integration test must fail.
+7. Revert all changes and confirm required checks turn green.
 
-Không diễn giải “test chưa đỏ” thành “đã an toàn”; cần xem rule có chạy, đúng scope, và assertion có đủ mạnh không.
+Never interpret "tests didn't fail" as "we are safe"; verify whether rules actually ran with the right scope and strong enough assertions.
 
-## 28. Ma trận truy vết rủi ro → bằng chứng
+## 28. Risk → Evidence Traceability Matrix
 
-| ID | Rủi ro/hợp đồng | Nhóm test/check | Kết quả kỳ vọng |
+| ID | Risk / Contract | Test / Check Group | Expected Result |
 |---|---|---|---|
-| ARCH-01 | Orders dùng API nội bộ catalog | `ApplicationModules.verify()` | Cạnh sai bị phát hiện |
-| ARCH-02 | Shipping chỉ dùng `orders::events` | `allowedDependencies` + `verify()` | Không có production internal access |
-| ARCH-03 | Module graph không có cycle | `verify()` | Graph acyclic |
-| TEST-01 | Shipping test không import orders internal | Test-source ArchUnit rule | Cross-module internal dependency bị chặn |
-| TEST-02 | Internal orders unit test vẫn kiểm được package-private class | JUnit unit test cùng Java package | Không cần mở implementation |
-| PACK-01 | Fake/helper không lọt production artifact | Build/artifact inspection | Class/resource test-only vắng mặt |
-| ORD-01 | Orders reject input sai | `OrdersModuleTests` | Không publish, không gọi catalog |
-| ORD-02 | Event payload đúng | `PublishedEvents` | Một event với ID/quantity đúng |
-| SHIP-01 | Consumer nhận public event | `ShippingModuleTests` | State quan sát được đúng |
-| DB-01 | Shipping sau commit lưu đúng | DB/transaction integration | Record bền vững phù hợp |
-| DB-02 | Event lặp không gây tác dụng trùng | Idempotency/concurrency test | Không có duplicate ngoài hợp đồng |
-| CI-01 | Required checks chạy trên revision cần merge | CI report/branch protection | Không skip ngoài kế hoạch |
+| ARCH-01 | Orders uses catalog internal API | `ApplicationModules.verify()` | Invalid edge caught |
+| ARCH-02 | Shipping uses only `orders::events` | `allowedDependencies` + `verify()` | No production internal access |
+| ARCH-03 | Module graph has no cycles | `verify()` | Graph is acyclic |
+| TEST-01 | Shipping tests do not import orders internal | Test-source ArchUnit rule | Cross-module internal dependency blocked |
+| TEST-02 | Internal orders unit tests still test package-private classes | JUnit unit tests in same Java package | No need to open implementation |
+| PACK-01 | Fakes/helpers do not leak into production artifacts | Build/artifact inspection | Test-only classes/resources absent |
+| ORD-01 | Orders rejects invalid inputs | `OrdersModuleTests` | No publish, no catalog call |
+| ORD-02 | Event payload accurate | `PublishedEvents` | One event with matching ID/quantity |
+| SHIP-01 | Consumer receives public event | `ShippingModuleTests` | Observable state matches |
+| DB-01 | Post-commit shipping writes cleanly | DB/transaction integration | Matching durable record |
+| DB-02 | Duplicate events cause no duplicate effects | Idempotency/concurrency tests | No out-of-contract duplicates |
+| CI-01 | Required checks run on merge candidate revision | CI reports / branch protection | No unplanned skips |
 
-Đây là **kế hoạch bằng chứng**, không phải tuyên bố rằng những test đó đã được chạy trong repository cụ thể.
+This is an **evidence plan**, not a claim that those tests were executed against a specific repository.
 
-## 29. Bài tập thực hành: biến shared helper lớn thành fixture có ranh giới
+## 29. Hands-On Exercise: Turning a Monolithic Shared Helper into Bounded Fixtures
 
-**Bối cảnh:** ứng dụng Spring Boot gồm `catalog`, `orders`, `shipping`. Nhóm có một `SharedShopTestUtils` đang tạo product entity, lưu order, publish event và kiểm tra shipping bằng repository nội bộ.
+**Context:** Spring Boot application with `catalog`, `orders`, and `shipping`. The team currently has a `SharedShopTestUtils` creating product entities, saving orders, publishing events, and asserting shipping through internal repositories.
 
-### Vòng A — Lập bản đồ dependency
+### Round A — Map Dependencies
 
-1. Vẽ production module graph `orders → catalog` và `shipping → orders::events`.
-2. Kiểm tra package root, named interface và `allowedDependencies`.
-3. Liệt kê từng method của `SharedShopTestUtils`, type mà nó import và module sở hữu type.
-4. Đánh dấu **Java public nhưng internal module API**, public contract và dữ liệu động SQL/reflection.
-5. Xác định những method chỉ dùng một module và những method nhiều consumer thật sự cần.
+1. Draw the production module graph `orders → catalog` and `shipping → orders::events`.
+2. Inspect root packages, named interfaces, and `allowedDependencies`.
+3. List every method of `SharedShopTestUtils`, the types it imports, and the modules owning those types.
+4. Flag **Java public yet internal module APIs**, public contracts, and dynamic SQL/reflection data access.
+5. Separate methods used by a single module from methods genuinely needed by multiple consumers.
 
-### Vòng B — Tách utility theo owner
+### Round B — Split Utilities by Owner
 
-1. Đặt `OrderInputSamples` dưới `src/test/.../orders`.
-2. Đặt `ShippingEventSamples` dưới `src/test/.../shipping`.
-3. Giữ `ProductEntityFactory` trong test của catalog nếu nó cần JPA entity nội bộ.
-4. Loại bỏ các helper chung dùng repository nội bộ nhiều module.
-5. Không chuyển class internal thành `public` chỉ để helper gọi được.
-6. Xem có cần một `OrderSubmittedSamples` contract-only dùng chung hay không; nếu không, giữ local.
+1. Place `OrderInputSamples` under `src/test/.../orders`.
+2. Place `ShippingEventSamples` under `src/test/.../shipping`.
+3. Keep `ProductEntityFactory` inside catalog tests if it needs internal JPA entities.
+4. Remove shared helpers referencing internal repositories across modules.
+5. Do not turn internal classes `public` merely so helpers can call them.
+6. Decide whether a shared contract-only `OrderSubmittedSamples` is truly needed; if not, keep it local.
 
-### Vòng C — Viết module tests
+### Round C — Write Module Tests
 
-1. Tạo `PlaceOrder` public API và `DefaultPlaceOrder` package-private.
-2. Viết `OrdersModuleTests` với `@ApplicationModuleTest` và `@MockitoBean ProductLookup` theo version phù hợp.
-3. Dùng `PublishedEvents` kiểm tra một `OrderSubmitted` đúng payload.
-4. Viết negative cases và assert không publish/không gọi catalog khi input sai.
-5. Viết unit test implementation trong `orders.internal` test package, không mở class.
-6. Viết `ShippingModuleTests` chỉ dùng public event contract.
+1. Create public API `PlaceOrder` and package-private `DefaultPlaceOrder`.
+2. Write `OrdersModuleTests` with `@ApplicationModuleTest` and version-appropriate `@MockitoBean ProductLookup`.
+3. Use `PublishedEvents` to verify one `OrderSubmitted` with matching payload.
+4. Write negative cases asserting no publish and no catalog call on invalid inputs.
+5. Write implementation unit tests in the `orders.internal` test package without opening the class.
+6. Write `ShippingModuleTests` using only the public event contract.
 
-### Vòng D — Thử chia sẻ có kiểm soát
+### Round D — Practice Controlled Sharing
 
-1. Cho hai consumer tests cần payload `OrderSubmitted` lớn với default dữ liệu giống nhau.
-2. Viết `OrderSubmittedSamples` chỉ import event record.
-3. Nếu single build project, giữ helper ở `src/test`; nếu nhiều Gradle projects, cân nhắc `java-test-fixtures` với test-only dependency.
-4. Bảo đảm helper không import entity/repository nội bộ.
-5. Thay đổi một trường event contract và quan sát test/provider/consumer nào cần cập nhật.
-6. Ghi rõ owner của fixture và quy tắc thay đổi.
+1. Assume two consumer tests need a large `OrderSubmitted` payload with identical defaults.
+2. Write `OrderSubmittedSamples` importing only the event record.
+3. For a single build project, keep the helper in `src/test`; across multiple Gradle projects, consider `java-test-fixtures` with test-only dependencies.
+4. Ensure the helper imports no internal entities or repositories.
+5. Change one field on the event contract and observe which tests/providers/consumers need updating.
+6. Document the fixture's owner and change policy.
 
-### Vòng E — Ràng buộc kiến trúc và build
+### Round E — Enforce Architecture and Build Rules
 
-1. Viết `ModuleArchitectureTests` gọi `ApplicationModules.of(ShopApplication.class).verify()`.
-2. Xác nhận model nhận diện `catalog`, `orders`, `shipping`.
-3. Bổ sung test-source rule cấm shipping test tham chiếu `orders.internal`.
-4. Chạy thử âm tính một cross-module import trong test source.
-5. Kiểm tra production artifact không chứa fixture/test-only configuration.
-6. Đảm bảo build không đưa test-only dependencies vào runtime classpath.
+1. Write `ModuleArchitectureTests` calling `ApplicationModules.of(ShopApplication.class).verify()`.
+2. Confirm the model detects `catalog`, `orders`, and `shipping`.
+3. Add a test-source rule forbidding shipping tests from referencing `orders.internal`.
+4. Run a negative test with a cross-module import in test sources.
+5. Inspect production artifacts to ensure no fixtures or test-only configurations remain inside.
+6. Confirm the build excludes test-only dependencies from the runtime classpath.
 
-### Vòng F — Dữ liệu, event và CI
+### Round F — Data, Events, and CI
 
-1. Nếu có DB thật, tạo fixture theo provider ownership và cleanup rõ.
-2. Kiểm tra producer/consumer event riêng; với async listener chờ điều kiện quan sát được.
-3. Thử event lặp và assert **tác dụng bền vững** nếu cần idempotency.
-4. Đưa architecture, test-source hygiene, packaging và behavior/integration checks vào CI.
-5. Tạo lỗi có chủ đích cho mỗi nhóm gate rồi khôi phục.
-6. Báo cáo commit, kiểm tra nào đã chạy/skipped, cách fixture được chia sẻ, mock/fake/real bean nào dùng và khoảng trống bằng chứng.
+1. If using a real DB, create owner-aligned fixtures with explicit cleanup.
+2. Test producer and consumer events separately; for async listeners wait on observable conditions.
+3. Send duplicate events and assert **durable effects** where idempotency is required.
+4. Put architecture, test-source hygiene, packaging, and behavioral/integration checks into CI.
+5. Introduce intentional faults for each gate group, then revert.
+6. Report commit, executed/skipped checks, how fixtures are shared, which mocks/fakes/real beans ran, and any remaining evidence gaps.
 
-**Tiêu chí hoàn thành:** utility được đặt trong test scope, có owner, không import implementation của module khác ngoài ngoại lệ được giải trình; production API không bị mở vì fixture; module/event/database tests kiểm tra đúng outcome; architecture và CI bảo vệ được các quy tắc cần thiết.
+**Completion criteria:** utilities stay in test scope with clear owners, import no other modules' implementations outside documented exceptions, production APIs never widen for fixtures, module/event/database tests assert real outcomes, and architecture plus CI enforce the rules.
 
-## 30. Câu hỏi ôn tập
+## 30. Review Questions
 
-**1. Test utility dùng chung có luôn làm mờ boundary không?**
+**1. Do shared test utilities always blur boundaries?**
 
-Không. Utility chỉ tạo public contract data và được quản lý trong test scope có thể hữu ích. Vấn đề xuất hiện khi nó che ownership, import internal types hoặc làm test/context quá rộng.
+No. Utilities that build only public contract data and stay scoped to tests can be helpful. Problems arise when they obscure ownership, import internal types, or widen tests/contexts excessively.
 
-**2. Vì sao một shared helper dùng repository của ba module là dấu hiệu xấu?**
+**2. Why is a shared helper using three modules' repositories a bad sign?**
 
-Vì test code phụ thuộc nhiều implementation và schema nội bộ, khiến refactor module này làm vỡ test module khác và có thể bỏ qua public use-case invariant.
+Because test code couples to multiple implementations and internal schemas, so refactoring one module breaks other modules' tests and may bypass public use-case invariants.
 
-**3. Một class Java `public` ở `orders.internal` có tự là public module API không?**
+**3. Is a Java `public` class in `orders.internal` automatically public module API?**
 
-Không. Java visibility và Spring Modulith module API là hai lớp quy tắc khác nhau.
+No. Java visibility and Spring Modulith module APIs are two distinct rule layers.
 
-**4. `@NamedInterface("events")` dùng để làm gì?**
+**4. What is `@NamedInterface("events")` used for?**
 
-Công bố một phần package con của module như hợp đồng có tên, ví dụ `orders::events`, để consumer được phép tham chiếu khi dependency policy phù hợp.
+Exposing a subpackage of a module as a named contract, such as `orders::events`, so consumers may reference it when their dependency policy permits.
 
-**5. `allowedDependencies = "orders::events"` có cho shipping dùng `orders.internal.OrderRepository` không?**
+**5. Does `allowedDependencies = "orders::events"` allow shipping to use `orders.internal.OrderRepository`?**
 
-Không. Nó giới hạn shipping dùng phần event interface được công bố, không phải implementation của orders.
+No. It restricts shipping to the published event interface, not orders's implementation.
 
-**6. Vì sao đặt fake `@Component` trong `src/main` là rủi ro?**
+**6. Why is putting a fake `@Component` in `src/main` risky?**
 
-Nó có thể bị scan/đóng gói trong runtime production và gây bean ambiguity hoặc behavior sai. Fake dành cho test nên sống ở test source/configuration.
+It can be scanned and packaged into production runtime, causing bean ambiguity or wrong behavior. Test fakes belong in test sources/configurations.
 
-**7. `src/test` có miễn trừ mọi dependency rule không?**
+**7. Is `src/test` exempt from all dependency rules?**
 
-Không. Test code vẫn có type dependency; nếu muốn bảo vệ cross-module internal imports cần test-source rule phù hợp, không mặc định `verify()` kiểm hết.
+No. Test code still carries type dependencies; preventing cross-module internal imports requires dedicated test-source rules rather than assuming `verify()` checks everything.
 
-**8. Test thuộc `orders.internal` có được kiểm tra package-private `DefaultPlaceOrder` không?**
+**8. May tests in `orders.internal` test package-private `DefaultPlaceOrder`?**
 
-Có, khi cùng Java package và class có trên test classpath. Đây là test nội bộ của module owner, không phải sự cho phép các module khác dùng implementation.
+Yes, when sharing the exact Java package on the test compile classpath. Those are internal tests of the owning module, not permission for other modules to use the implementation.
 
-**9. Shared event samples nên phụ thuộc vào type nào?**
+**9. Which types should shared event samples depend on?**
 
-Public event contract được công bố, không phải aggregate/entity/repository internal của producer.
+Published public event contracts, never internal aggregates, entities, or repositories of the producer.
 
-**10. Gradle testFixtures có đồng nghĩa với Spring Modulith application module không?**
+**10. Is Gradle `testFixtures` the same as a Spring Modulith application module?**
 
-Không. `java-test-fixtures` là cơ chế build/variant của Gradle; application module là cấu trúc nghiệp vụ Spring Modulith nhận diện theo mô hình code.
+No. `java-test-fixtures` is a Gradle build/variant mechanism; application modules are business structures detected by Spring Modulith from the code model.
 
-**11. `@Mock` và `@MockitoBean` khác nhau ở điểm nào?**
+**11. How do `@Mock` and `@MockitoBean` differ?**
 
-`@Mock` là Mockito object không tự đăng ký bean Spring; `@MockitoBean` hỗ trợ cung cấp/override mock bean trong Spring TestContext theo phiên bản hỗ trợ.
+`@Mock` creates a Mockito object without registering a Spring bean; `@MockitoBean` supplies or overrides mock beans in Spring TestContext on supported versions.
 
-**12. Base `@SpringBootTest` cho mọi module có thể gây vấn đề gì?**
+**12. What problems can a shared `@SpringBootTest` base class cause across module tests?**
 
-Nó nạp context rộng, che dependency thiếu, tăng thời gian test và khiến test mang tên “module test” không còn mô tả đúng phạm vi cô lập.
+It loads a broad context, masks missing dependencies, slows runs, and makes tests named "module tests" no longer reflect isolated scope.
 
-**13. `ApplicationModules.verify()` có thay artifact inspection không?**
+**13. Does `ApplicationModules.verify()` replace artifact inspection?**
 
-Không. Module verification kiểm dependency theo mô hình; kiểm tra production artifact phải đảm bảo test-only classes/resources không bị đóng gói vào runtime.
+No. Module verification checks modeled dependencies; production artifact inspection ensures test-only classes and resources are never packaged into runtime.
 
-**14. `PublishedEvents` xanh có chứng minh shipping đã commit dữ liệu không?**
+**14. Does green `PublishedEvents` prove shipping committed data?**
 
-Không. Nó chứng minh producer publish event theo những assertion trong test. Consumer handling và database commit cần test khác.
+No. It proves the producer published events per the test's assertions. Consumer handling and database commits require separate tests.
 
-**15. Vì sao static mutable fixture gây flaky test?**
+**15. Why do static mutable fixtures cause flaky tests?**
 
-Vì dữ liệu có thể rò giữa test methods, test classes hoặc threads, làm kết quả phụ thuộc thứ tự/chạy song song. Cần isolation và reset/cleanup.
+Because data leaks across test methods, test classes, or threads, making results order- and concurrency-dependent. Use isolation and reset/cleanup.
 
-**16. Khi nào nên chia sẻ Testcontainers setup?**
+**16. When should Testcontainers setup be shared?**
 
-Khi nhiều integration tests thật sự cần cùng hạ tầng và có chiến lược lifecycle/data isolation rõ. Chia sẻ container không đồng nghĩa được chia sẻ mutable fixture data.
+When multiple integration tests genuinely need the same infrastructure and have a clear lifecycle and data-isolation strategy. Sharing a container never authorizes sharing mutable fixture data.
 
-**17. ArchUnit test-source rule cần phân biệt điều gì?**
+**17. What must an ArchUnit test-source rule distinguish?**
 
-Nó nên chặn test module A import internal của module B, nhưng vẫn cho phép test của module owner kiểm tra internal implementation của chính mình.
+It should block module A's tests from importing module B's internals while still letting an owning module's tests verify its own internal implementation.
 
-**18. Vì sao không đưa mọi assertion vào một shared helper?**
+**18. Why avoid packing all assertions into one shared helper?**
 
-Vì nó che output và hợp đồng thực sự được kiểm tra. Assertion kết quả quan trọng nên hiện rõ trong test; shared matcher chỉ nên diễn đạt một contract hẹp.
+Because it hides which outputs and contracts are actually tested. Important outcome assertions should stay visible in each test; shared matchers should express only narrow contracts.
 
-## Kết luận
+## Conclusion
 
-**Test utility dùng chung không mặc nhiên làm mờ module boundary**, nhưng sẽ trở thành nguồn coupling khi nó biết repository/entity nội bộ của nhiều application module, khởi tạo Spring context quá rộng, chia sẻ trạng thái không kiểm soát hoặc bị đưa nhầm vào production artifact. Giải pháp là **test scope rõ ràng, owner rõ ràng và contract surface hẹp**: fixture của module sở hữu được phép biết nội bộ của chính nó; fixture dùng chung xuyên module nên ưu tiên public API hoặc named event contract.
+**Shared test utilities do not inherently blur module boundaries**, yet they become a source of coupling when they know internal repositories/entities across multiple application modules, boot overly broad Spring contexts, share uncontrolled mutable state, or slip into production artifacts. The fix is **explicit test scope, clear ownership, and narrow contract surfaces**: owner tests may inspect their own internals, while cross-module shared fixtures should rely on public APIs or named event contracts.
 
-Trong **SPRING_MODULITH_VERIFICATION_TESTING**, dùng `ApplicationModules.verify()` kiểm chứng production dependency graph; bổ sung quy tắc test-source nếu muốn chặn cross-module internal imports; dùng `@ApplicationModuleTest` cùng `@MockitoBean`/`@TestConfiguration` để kiểm tra đúng phạm vi bean; dùng `PublishedEvents`, consumer tests và database/transaction integration tests để xác minh hành vi. Kết hợp artifact checks và **CI quality gate** giúp giảm trùng lặp code test **mà không đánh đổi ranh giới kiến trúc hoặc độ tin cậy của bằng chứng kiểm thử**.
+In **SPRING_MODULITH_VERIFICATION_TESTING**, use `ApplicationModules.verify()` to verify the production dependency graph; add test-source rules if blocking cross-module internal imports; use `@ApplicationModuleTest` with `@MockitoBean`/`@TestConfiguration` to test the intended bean scope; and use `PublishedEvents`, consumer tests, and database/transaction integration tests to verify behavior. Pairing these with artifact checks and a **CI quality gate** cuts test duplication **without sacrificing architectural boundaries or the trustworthiness of test evidence**.

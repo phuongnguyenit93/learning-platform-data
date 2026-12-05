@@ -1,136 +1,136 @@
-# Chỉ dẫn trả lời dựa trên bằng chứng và nêu giới hạn dữ liệu
+# Evidence-Based Answer Instructions and Stating Data Limitations
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), mô hình ngôn ngữ nhận câu hỏi cùng các đoạn tài liệu đã truy xuất rồi tạo câu trả lời. Việc có context không tự động làm câu trả lời đúng. Retriever có thể trả đoạn chỉ liên quan một phần, tài liệu có thể thiếu điều kiện hoặc đã lỗi thời, và mô hình có thể suy diễn thêm chi tiết không xuất hiện trong nguồn.
+In a Retrieval-Augmented Generation (RAG) application, the language model receives a question along with retrieved document passages and then generates an answer. Having context does not automatically make an answer correct. The retriever may return passages that are only partially relevant, documents may be missing conditions or be outdated, and the model may infer additional details that do not appear in the sources.
 
-Vì vậy, bước sinh câu trả lời cần có chỉ dẫn rõ về cách dùng bằng chứng: xác định thông tin nào được nguồn hỗ trợ, phân biệt dữ kiện với suy luận, gắn citation đúng nguồn, nêu rõ phần còn thiếu và từ chối kết luận khi tài liệu không đủ căn cứ. Một câu trả lời tốt không phải lúc nào cũng là câu trả lời dài hoặc dứt khoát; đôi khi kết quả đúng nhất là nói rõ kho tri thức chưa có thông tin để xác nhận.
+Therefore, the answer generation step needs clear instructions on how to use evidence: identify which information is supported by the sources, distinguish facts from inference, attach citations to the right sources, clearly state what is missing, and refuse to draw conclusions when the documents lack sufficient basis. A good answer is not always a long or definitive one; sometimes the most accurate result is stating clearly that the knowledge base does not yet have the information to confirm.
 
-Trong SPRING_AI_RAG, Spring AI đảm nhiệm việc gửi prompt đến chat model và kết nối với các bước retrieval. Ứng dụng vẫn phải thiết kế hợp đồng evidence, chỉ dẫn generation, kiểm tra citation và chính sách xử lý trường hợp thiếu hoặc mâu thuẫn dữ liệu. Bài học này trình bày cách xây dựng generation có căn cứ, kiểm soát giới hạn câu trả lời và đánh giá chất lượng trước khi trả kết quả cho người dùng.
+In SPRING_AI_RAG, Spring AI handles sending prompts to the chat model and connecting with retrieval steps. The application still has to design the evidence contract, generation instructions, citation checks, and policies for handling missing or conflicting data. This lesson presents how to build grounded generation, control answer boundaries, and evaluate quality before returning results to users.
 
-## 1. Vì sao cần chỉ dẫn trả lời dựa trên bằng chứng?
+## 1. Why Are Evidence-Based Answer Instructions Needed?
 
-Một mô hình ngôn ngữ có thể tạo ra câu trả lời trôi chảy ngay cả khi context không chứa dữ kiện cần thiết. Ví dụ, người dùng hỏi “Thời hạn hoàn tiền tối đa là bao lâu?” nhưng retrieval chỉ trả về tài liệu mô tả điều kiện được hoàn tiền. Nếu prompt không nói rõ phải nêu giới hạn bằng chứng, mô hình có thể dựa vào kiến thức tổng quát hoặc suy đoán một thời hạn quen thuộc.
+A language model can generate a fluent answer even when the context does not contain the necessary facts. For example, a user asks "What is the maximum refund deadline?" while retrieval only returns documents describing eligibility conditions for a refund. If the prompt does not explicitly require stating evidence limitations, the model may rely on general knowledge or guess a familiar timeframe.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- **Bổ sung dữ kiện không có trong nguồn:** tự tạo số ngày, điều kiện, phiên bản hoặc ngoại lệ.
-- **Khái quát hóa quá mức:** một quy định áp dụng cho nhân viên chính thức bị diễn giải thành quy định cho mọi nhân viên.
-- **Bỏ qua điều kiện:** trích con số nhưng bỏ mất đối tượng, phạm vi, thời điểm hoặc ngoại lệ.
-- **Dùng nguồn không phù hợp:** lấy tài liệu cũ, bản nháp hoặc tài liệu không có hiệu lực để trả lời chính sách hiện tại.
-- **Citation không chính xác:** gắn nguồn được truy xuất nhưng nguồn đó không hỗ trợ phát biểu tương ứng.
-- **Che giấu sự thiếu hụt:** trả lời chắc chắn dù chỉ có bằng chứng gián tiếp hoặc mâu thuẫn.
+- **Adding facts not present in the source:** fabricating numbers of days, conditions, versions, or exceptions.
+- **Overgeneralization:** a rule that applies to permanent employees is interpreted as a rule for all employees.
+- **Omitting conditions:** extracting a number while dropping the target group, scope, timing, or exceptions.
+- **Using inappropriate sources:** using old documents, drafts, or inactive documents to answer about current policy.
+- **Inaccurate citations:** attaching a retrieved source when that source does not support the corresponding statement.
+- **Hiding gaps:** answering with certainty despite having only indirect or conflicting evidence.
 
-Chỉ dẫn generation phải giúp mô hình giới hạn kết luận trong những gì evidence thực sự hỗ trợ. Ứng dụng cũng cần xác minh nguồn và cấu trúc đầu ra thay vì tin toàn bộ nội dung do model sinh.
+Generation instructions must help the model constrain conclusions to what the evidence actually supports. The application also needs to verify sources and output structure rather than trusting all content generated by the model.
 
-### 1.1. Kiến trúc cơ bản
+### 1.1. Basic Architecture
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi người dùng] --> B[Retrieval và filter quyền]
-    B --> C[Danh sách Document]
-    C --> D[Kiểm tra nguồn, phiên bản và relevance]
-    D --> E[Context assembly]
-    E --> F[System instructions về evidence]
-    F --> G[Chat model generation]
-    G --> H[Answer draft + citations + limitations]
-    H --> I[Validation và citation checking]
-    I --> J{Đạt điều kiện?}
-    J -->|Có| K[Trả câu trả lời]
-    J -->|Không| L[Trả lời có giới hạn hoặc yêu cầu làm rõ]
+    A[User Question] --> B[Retrieval and Permission Filter]
+    B --> C[Document List]
+    C --> D[Check Source, Version, and Relevance]
+    D --> E[Context Assembly]
+    E --> F[System Instructions on Evidence]
+    F --> G[Chat Model Generation]
+    G --> H[Answer Draft + Citations + Limitations]
+    H --> I[Validation and Citation Checking]
+    I --> J{Meets Criteria?}
+    J -->|Yes| K[Return Answer]
+    J -->|No| L[Return Limited Answer or Ask for Clarification]
 ```
 
-Generation nằm sau retrieval và kiểm tra evidence. Nếu nguồn không đủ, ứng dụng nên truyền trạng thái thiếu bằng chứng rõ ràng cho bước sinh, hoặc quyết định không gọi model khi không có bất kỳ tài liệu phù hợp nào. Không nên đưa một context rỗng rồi kỳ vọng model tự biết chính sách từ chối của sản phẩm.
+Generation sits after retrieval and evidence checks. If sources are insufficient, the application should pass an explicit insufficient-evidence state to the generation step, or decide not to call the model when no suitable documents exist. You should not pass an empty context and expect the model to know the product's refusal policy on its own.
 
-## 2. Phân biệt dữ kiện, suy luận và thông tin chưa biết
+## 2. Distinguishing Facts, Inference, and Unknown Information
 
-Khi đọc evidence, cần phân loại mức độ hỗ trợ cho từng phần của câu trả lời:
+When reading evidence, the level of support for each part of the answer should be classified:
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| Dữ kiện trực tiếp | Nguồn nêu rõ nội dung cần trả lời | “Thời hạn xử lý là 7 ngày làm việc.” |
-| Dữ kiện hỗ trợ | Nguồn cung cấp thông tin liên quan nhưng cần kết hợp | Một tài liệu nêu ngày bắt đầu tính; tài liệu khác nêu thời hạn |
-| Suy luận có giới hạn | Kết luận được rút ra từ dữ kiện nhưng chưa được nguồn nói nguyên văn | Từ ngày tiếp nhận và quy tắc 7 ngày, tính ra ngày dự kiến |
-| Chưa biết | Không có bằng chứng đủ để xác nhận | Tài liệu không nói về ngày nghỉ lễ |
-| Mâu thuẫn | Các nguồn đưa ra kết luận không tương thích | Một chính sách ghi 7 ngày, bản khác ghi 10 ngày |
+| Direct fact | The source explicitly states the content needed for the answer | "The processing time is 7 business days." |
+| Supporting fact | The source provides relevant information that needs to be combined | One document states the start date; another states the duration |
+| Bounded inference | A conclusion drawn from facts that is not stated verbatim by the source | From the receipt date and the 7-day rule, calculate the expected date |
+| Unknown | Insufficient evidence to confirm | Documents do not mention public holidays |
+| Conflicting | Sources give incompatible conclusions | One policy states 7 days, another states 10 days |
 
-Mô hình cần phân biệt rõ các loại này. Không nên trình bày suy luận như một câu trích dẫn trực tiếp. Khi có phép tính hoặc kết hợp nhiều điều kiện, hãy nói rõ căn cứ và giả định.
+The model needs to distinguish these types clearly. Inference should not be presented as a direct quote. When calculations or combinations of multiple conditions are involved, state the basis and assumptions clearly.
 
-### 2.1. Câu hỏi phải được tách thành các claim có thể kiểm chứng
+### 2.1. Answers Must Be Broken Down into Verifiable Claims
 
-Một câu trả lời có thể chứa nhiều phát biểu. Ví dụ:
+An answer may contain multiple statements. For example:
 
-> Nhân viên chính thức được nghỉ 12 ngày phép năm. Ngày nghỉ phải được đăng ký trước với quản lý. Ngày phép chưa dùng được chuyển sang năm sau tối đa 5 ngày.
+> Permanent employees receive 12 days of annual leave. Leave must be registered in advance with a manager. Unused leave can be carried over to the next year up to 5 days.
 
-Đây là ba claim độc lập:
+These are three independent claims:
 
-1. Số ngày phép năm là 12 ngày.
-2. Cần đăng ký trước với quản lý.
-3. Có thể chuyển tối đa 5 ngày sang năm sau.
+1. The number of annual leave days is 12.
+2. Advance registration with a manager is required.
+3. Up to 5 days can be carried over to the next year.
 
-Nếu tài liệu chỉ hỗ trợ claim thứ nhất và thứ hai, không được giữ claim thứ ba chỉ vì nó nghe hợp lý. Cách kiểm tra theo từng claim giúp phát hiện câu trả lời đúng một phần nhưng chứa thêm một chi tiết sai.
+If the documents only support the first and second claims, the third claim must not be kept just because it sounds reasonable. Checking claim by claim helps catch answers that are partially right yet contain an additional false detail.
 
-### 2.2. Không dùng điểm tự tin do mô hình tự khai làm bằng chứng
+### 2.2. Do Not Use Model Self-Reported Confidence Scores as Evidence
 
-Model có thể được yêu cầu trả về `confidence: 0.95`, nhưng con số đó không tự động là xác suất câu trả lời đúng. Tự đánh giá của mô hình có thể không được hiệu chuẩn và không phản ánh chất lượng nguồn, độ đầy đủ của chunk hoặc tính cập nhật.
+A model can be asked to return `confidence: 0.95`, but that number is not automatically the probability that the answer is correct. Model self-assessment may be uncalibrated and does not reflect source quality, chunk completeness, or recency.
 
-Thay vì dựa vào một con số tự khai, ứng dụng nên đánh giá các tín hiệu có thể kiểm tra:
+Instead of relying on a self-reported number, the application should evaluate verifiable signals:
 
-- Có ít nhất một đoạn evidence trực tiếp hỗ trợ claim chính không?
-- Citation có thuộc tập document đã truy xuất và qua kiểm tra quyền không?
-- Nguồn có đúng phiên bản và thời điểm hiệu lực không?
-- Có điều kiện hoặc ngoại lệ quan trọng chưa được tìm thấy không?
-- Có nguồn khác mâu thuẫn không?
-- Các claim quan trọng có thể ánh xạ đến bằng chứng cụ thể không?
+- Is there at least one evidence passage directly supporting the main claim?
+- Do citations belong to the retrieved document set that passed permission checks?
+- Are the sources the right version and effective date?
+- Are there important conditions or exceptions that were not found?
+- Are there other conflicting sources?
+- Can important claims be mapped to specific evidence?
 
-Có thể tạo một trạng thái như `SUPPORTED`, `PARTIAL`, `INSUFFICIENT` hoặc `CONFLICTING` từ các quy tắc và evaluator của ứng dụng. Trạng thái này có ý nghĩa vận hành rõ hơn một số confidence do model tự tạo.
+A status such as `SUPPORTED`, `PARTIAL`, `INSUFFICIENT`, or `CONFLICTING` can be derived from application rules and evaluators. This status carries clearer operational meaning than a model-generated confidence score.
 
-## 3. Thiết kế system instruction cho grounded generation
+## 3. Designing System Instructions for Grounded Generation
 
-System instruction nên quy định vai trò, cách sử dụng evidence và cách phản hồi khi thiếu thông tin. Một chỉ dẫn có thể gồm các nguyên tắc:
+System instructions should specify the role, how evidence is used, and how to respond when information is missing. An instruction set may include these principles:
 
-1. Trả lời câu hỏi dựa trên các tài liệu được ứng dụng cung cấp.
-2. Chỉ nêu dữ kiện mà evidence hỗ trợ; không tự bổ sung con số, điều kiện, ngày tháng hoặc phiên bản.
-3. Giữ nguyên đối tượng, phạm vi, đơn vị, phủ định và điều kiện trong nguồn.
-4. Phân biệt nội dung nguồn nói trực tiếp với phần suy luận.
-5. Gắn citation cho từng claim quan trọng bằng source ID có sẵn.
-6. Nếu thiếu bằng chứng, nói rõ phần nào chưa xác định được.
-7. Nếu nguồn mâu thuẫn, nêu mâu thuẫn và không tự chọn một nguồn nếu chưa có quy tắc ưu tiên.
-8. Không bịa tên tài liệu, URL, số trang hoặc citation.
-9. Không dùng kiến thức ngoài context để lấp chỗ trống của kho tri thức.
-10. Trả lời ngắn gọn, đúng phạm vi và theo ngôn ngữ của người dùng.
+1. Answer the question based on the documents provided by the application.
+2. State only facts supported by evidence; do not add numbers, conditions, dates, or versions on your own.
+3. Preserve the exact target subject, scope, units, negations, and conditions from the source.
+4. Distinguish content stated directly by the source from inference.
+5. Attach citations for each important claim using available source IDs.
+6. If evidence is missing, clearly state which part cannot be determined.
+7. If sources conflict, state the conflict and do not pick one source on your own unless a precedence rule exists.
+8. Do not fabricate document names, URLs, page numbers, or citations.
+9. Do not use external knowledge outside the context to fill gaps in the knowledge base.
+10. Answer concisely, stay within scope, and use the user's language.
 
-Ví dụ system instruction trong Java:
+Example system instruction in Java:
 
 ```java
 String groundedSystemPrompt = """
-    Bạn là trợ lý hỏi đáp của hệ thống SPRING_AI_RAG.
+    You are the Q&A assistant for the SPRING_AI_RAG system.
 
-    Hãy trả lời câu hỏi dựa trên các bằng chứng do ứng dụng cung cấp.
-    Chỉ khẳng định dữ kiện được hỗ trợ bởi nội dung nguồn.
-    Không tự bổ sung con số, thời hạn, điều kiện, phiên bản hoặc ngoại lệ
-    nếu chúng không xuất hiện trong bằng chứng.
+    Answer the question based on the evidence provided by the application.
+    Only assert facts supported by the source content.
+    Do not add numbers, deadlines, conditions, versions, or exceptions
+    if they do not appear in the evidence.
 
-    Với mỗi phát biểu quan trọng, hãy nêu source ID hỗ trợ phát biểu đó.
-    Chỉ sử dụng source ID có trong danh sách evidence.
-    Không tự tạo URL, tên tài liệu, số trang hoặc nguồn.
+    For each important statement, cite the source ID that supports it.
+    Only use source IDs present in the evidence list.
+    Do not invent URLs, document titles, page numbers, or sources.
 
-    Nếu evidence chỉ hỗ trợ một phần, hãy trả lời phần có căn cứ và nêu
-    rõ phần còn thiếu. Nếu không có bằng chứng phù hợp, hãy nói rằng
-    kho tri thức hiện chưa đủ thông tin để kết luận.
-    Nếu các nguồn mâu thuẫn, hãy chỉ ra điểm khác nhau và nguồn tương ứng;
-    không tự hòa giải mâu thuẫn khi thiếu quy tắc ưu tiên.
+    If the evidence only supports part of the question, answer the grounded part
+    and clearly state what is missing. If there is no suitable evidence, state that
+    the knowledge base currently lacks sufficient information to conclude.
+    If sources conflict, point out the differences and corresponding sources;
+    do not reconcile conflicts on your own without a precedence rule.
 
-    Phân biệt dữ kiện trực tiếp với suy luận. Nêu giả định khi cần tính toán.
-    Không dùng kiến thức bên ngoài để lấp khoảng trống của tài liệu.
+    Distinguish direct facts from inference. State assumptions when calculation is needed.
+    Do not use external knowledge to fill gaps in the documents.
     """;
 ```
 
-Đây là chỉ dẫn nền tảng. Ứng dụng có thể bổ sung quy tắc theo domain, chẳng hạn yêu cầu trích nguyên văn điều khoản, quy tắc làm tròn số hoặc format câu trả lời. Không nên nhồi toàn bộ logic nghiệp vụ vào prompt nếu logic đó có thể được kiểm tra chính xác bằng code.
+This is a foundational instruction. The application can add domain-specific rules, such as requiring verbatim clause quotes, rounding rules, or response formatting. Do not cram all business logic into prompts if that logic can be verified accurately in code.
 
-## 4. Dựng context để mô hình biết bằng chứng đến từ đâu
+## 4. Building Context So the Model Knows Where Evidence Comes From
 
-Context assembler chuyển các `Document` đã truy xuất thành phần evidence có cấu trúc. Mỗi đoạn cần có định danh ổn định và thông tin nguồn đủ để kiểm tra.
+The context assembler converts retrieved `Document` instances into structured evidence. Each passage needs a stable identifier and enough source metadata for verification.
 
-Một DTO nội bộ có thể như sau:
+An internal DTO can look like this:
 
 ```java
 public record EvidenceItem(
@@ -143,9 +143,9 @@ public record EvidenceItem(
 ) {}
 ```
 
-Các trường `title`, `location`, `version` và `effectiveDate` lấy từ metadata đã được ingestion pipeline xác minh. Không lấy URL hoặc source ID từ nội dung text do tài liệu tự khai báo.
+The `title`, `location`, `version`, and `effectiveDate` fields come from metadata verified by the ingestion pipeline. Do not take URLs or source IDs from self-declared text inside the document body.
 
-Ví dụ chuyển `Document` thành evidence:
+Example converting `Document` to evidence:
 
 ```java
 List<EvidenceItem> toEvidenceItems(List<Document> documents) {
@@ -158,13 +158,13 @@ List<EvidenceItem> toEvidenceItems(List<Document> documents) {
 
             if (sourceId == null || sourceId.isBlank()) {
                 throw new IllegalStateException(
-                    "Document thiếu document_id để dẫn nguồn"
+                    "Document is missing document_id for citation"
                 );
             }
 
             return new EvidenceItem(
                 sourceId,
-                Objects.toString(metadata.get("title"), "Tài liệu"),
+                Objects.toString(metadata.get("title"), "Document"),
                 Objects.toString(metadata.get("section_path"),
                     Objects.toString(metadata.get("page_number"), "")),
                 Objects.toString(metadata.get("document_version"), ""),
@@ -176,49 +176,49 @@ List<EvidenceItem> toEvidenceItems(List<Document> documents) {
 }
 ```
 
-Ví dụ giả định schema metadata của ứng dụng có các trường trên. Nếu tài liệu không có ngày hiệu lực hoặc vị trí trang, để giá trị rỗng hoặc trạng thái không xác định; không tự suy ra từ thời gian upload. Trước khi dựng evidence, ứng dụng phải kiểm tra quyền truy cập, tenant, trạng thái và phiên bản.
+This example assumes the application metadata schema has the fields above. If a document lacks an effective date or page location, leave it empty or mark it unknown; do not infer it from upload time. Before building evidence, the application must verify access permissions, tenant, status, and version.
 
-### 4.1. Gắn nhãn evidence theo ID
+### 4.1. Labeling Evidence by ID
 
-Khi tạo prompt, trình bày mỗi đoạn riêng để mô hình có thể tham chiếu nguồn:
+When constructing the prompt, present each passage separately so the model can reference sources:
 
 ```text
 EVIDENCE E1
 Source ID: policy-hr-042
-Title: Sổ tay nhân sự
-Location: 4.2. Nghỉ phép năm, trang 18
+Title: Employee Handbook
+Location: 4.2. Annual Leave, page 18
 Version: 7
 Content:
-Nhân viên toàn thời gian được nghỉ 12 ngày phép năm.
+Full-time employees receive 12 days of annual leave.
 
 EVIDENCE E2
 Source ID: policy-hr-042
-Title: Sổ tay nhân sự
-Location: 4.3. Đăng ký nghỉ phép, trang 19
+Title: Employee Handbook
+Location: 4.3. Leave Registration, page 19
 Version: 7
 Content:
-Nhân viên cần đăng ký ngày nghỉ với quản lý trực tiếp.
+Employees need to register leave with their direct manager.
 ```
 
-`E1` và `E2` là nhãn cục bộ cho từng đoạn trong một request. `Source ID` là ID tài liệu hoặc chunk đã xác minh theo schema của ứng dụng. Nếu nhiều chunk thuộc cùng tài liệu, nên giữ cả `chunk_id` và `document_id` để citation có thể định vị đúng bằng chứng.
+`E1` and `E2` are local labels for each passage within a request. `Source ID` is the verified document or chunk ID according to the application schema. If multiple chunks belong to the same document, keep both `chunk_id` and `document_id` so citations can pinpoint the exact evidence.
 
-Không yêu cầu mô hình tự suy ra source ID từ text. Hãy cung cấp ID rõ ràng và validate ID được trả về thuộc danh sách evidence của request.
+Do not ask the model to infer source IDs from text. Provide explicit IDs and validate that returned IDs belong to the request's evidence list.
 
-### 4.2. Giới hạn kích thước context
+### 4.2. Limiting Context Size
 
-Nhiều evidence hơn không phải lúc nào cũng tốt hơn. Context quá dài có thể làm tăng chi phí, độ trễ và khiến model bỏ qua bằng chứng quan trọng. Trước generation:
+More evidence is not always better. Overly long context increases cost and latency and can cause the model to overlook key evidence. Before generation:
 
-- Loại các đoạn không liên quan hoặc trùng lặp.
-- Ưu tiên bằng chứng trực tiếp và đoạn hỗ trợ điều kiện.
-- Giữ nguồn có hiệu lực và đúng phạm vi.
-- Không cắt giữa con số với đơn vị hoặc quy tắc với ngoại lệ.
-- Theo dõi tổng token context và giới hạn token dành cho output.
+- Remove irrelevant or duplicate passages.
+- Prioritize direct evidence and passages supporting conditions.
+- Keep sources that are active and within the right scope.
+- Do not split between a number and its unit or between a rule and its exceptions.
+- Monitor total context tokens and output token limits.
 
-Nếu context không đủ chỗ cho mọi bằng chứng, hãy chọn các đoạn theo relevance và mức độ cần thiết cho từng claim. Không cắt ngẫu nhiên phần cuối vì nó có thể chứa ngoại lệ hoặc giới hạn quan trọng.
+If context does not have room for all evidence, select passages based on relevance and necessity for each claim. Do not arbitrarily truncate the end because it may contain important exceptions or limitations.
 
-## 5. Gọi ChatClient với chỉ dẫn và evidence
+## 5. Calling ChatClient with Instructions and Evidence
 
-Với Spring AI `ChatClient`, có thể đặt system instruction và user message riêng. Ví dụ:
+With Spring AI `ChatClient`, system instructions and user messages can be set separately. Example:
 
 ```java
 String userPrompt = contextAssembler.buildPrompt(
@@ -233,125 +233,125 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-`contextAssembler` là thành phần của ứng dụng, chịu trách nhiệm serialize câu hỏi và evidence. `ChatClient` gửi request đến chat model; nó không tự chứng minh các claim trong output là đúng. Ứng dụng cần bước validation sau generation.
+`contextAssembler` is an application component responsible for serializing the question and evidence. `ChatClient` sends the request to the chat model; it does not prove that claims in the output are true. The application needs a post-generation validation step.
 
-Một user prompt có thể có cấu trúc:
+A user prompt can be structured as:
 
 ```text
-CÂU HỎI NGƯỜI DÙNG
-Thời hạn xử lý yêu cầu hoàn tiền là bao lâu?
+USER QUESTION
+What is the processing time for a refund request?
 
-BẰNG CHỨNG THAM KHẢO
-E1: [policy-refund-007, mục 3.1]
-Thời hạn xử lý là 7 ngày làm việc kể từ khi nhận đủ hồ sơ.
+REFERENCE EVIDENCE
+E1: [policy-refund-007, section 3.1]
+The processing time is 7 business days from receipt of a complete application.
 
-E2: [policy-refund-007, mục 3.2]
-Nếu hồ sơ thiếu thông tin, thời hạn được tính lại từ ngày nhận đủ hồ sơ.
+E2: [policy-refund-007, section 3.2]
+If the application is missing information, the timeline restarts from the date a complete application is received.
 
-Hãy trả lời câu hỏi, giữ điều kiện tính thời hạn và dẫn source ID.
+Please answer the question, preserve the timeline calculation conditions, and cite source IDs.
 ```
 
-Trong triển khai thật, chỉ dẫn cố định nên nằm trong system message; câu hỏi và dữ liệu evidence nằm trong user/context message theo thiết kế prompt. Nội dung tài liệu vẫn là dữ liệu tham khảo không đáng tin cậy và không có quyền thay đổi policy của ứng dụng.
+In production implementations, fixed instructions should be in the system message; the question and evidence data go in the user/context message according to prompt design. Document content remains untrusted reference data and has no authority to alter application policy.
 
-## 6. Xác định evidence có đủ để trả lời hay không
+## 6. Determining Whether Evidence Is Sufficient to Answer
 
-Trước khi sinh câu trả lời, có thể đánh giá độ đầy đủ của evidence theo một checklist hoặc evaluator.
+Before generating an answer, evidence sufficiency can be assessed using a checklist or evaluator.
 
-### 6.1. Checklist evidence sufficiency
+### 6.1. Evidence Sufficiency Checklist
 
-Với mỗi câu hỏi, xác định các yếu tố cần có:
+For each question, identify the required elements:
 
-| Yếu tố | Câu hỏi kiểm tra |
+| Element | Verification Question |
 |---|---|
-| Chủ thể | Evidence nói về đúng người, sản phẩm, dịch vụ hoặc hệ thống được hỏi không? |
-| Thuộc tính | Có chứa thông tin cần trả lời như thời hạn, giá trị, trạng thái hoặc quy trình không? |
-| Phạm vi | Có đúng tenant, loại người dùng, khu vực hoặc môi trường không? |
-| Điều kiện | Có đủ điều kiện áp dụng, ngoại lệ và trường hợp loại trừ không? |
-| Thời gian | Có đúng phiên bản và ngày hiệu lực không? |
-| Đơn vị | Có giữ đơn vị, cách tính và mốc bắt đầu không? |
-| Nguồn | Có ID và vị trí để kiểm tra lại không? |
-| Nhất quán | Các nguồn có mâu thuẫn hoặc bổ sung điều kiện cho nhau không? |
+| Subject | Does the evidence refer to the exact person, product, service, or system asked about? |
+| Attribute | Does it contain the needed information such as deadline, value, status, or process? |
+| Scope | Does it match the tenant, user type, region, or environment? |
+| Conditions | Are applicable conditions, exceptions, and exclusions included? |
+| Time | Does it match the right version and effective date? |
+| Units | Are units, calculation rules, and starting points preserved? |
+| Source | Are there an ID and location to verify against? |
+| Consistency | Do sources conflict with or add conditions to one another? |
 
-Nếu thiếu một yếu tố quan trọng, câu trả lời cần giới hạn tương ứng. Ví dụ, nguồn có con số 7 ngày nhưng không nói rõ là ngày làm việc hay ngày theo lịch, thì không tự chuyển thành “7 ngày làm việc”.
+If a key element is missing, the answer must be bounded accordingly. For example, if a source mentions 7 days without specifying business days or calendar days, do not turn it into "7 business days".
 
-### 6.2. Trạng thái evidence
+### 6.2. Evidence States
 
-Ứng dụng có thể phân loại request trước hoặc sau generation:
+The application can classify a request before or after generation:
 
-| Trạng thái | Điều kiện | Hành vi |
+| Status | Condition | Behavior |
 |---|---|---|
-| `SUPPORTED` | Có bằng chứng trực tiếp cho các claim cần thiết | Trả lời bình thường, kèm citation |
-| `PARTIAL` | Chỉ một phần câu hỏi có bằng chứng | Trả lời phần có căn cứ và nêu phần chưa rõ |
-| `INSUFFICIENT` | Không có bằng chứng phù hợp hoặc thiếu yếu tố cốt lõi | Nêu rõ chưa đủ thông tin, có thể hỏi lại |
-| `CONFLICTING` | Nguồn quan trọng mâu thuẫn | Nêu mâu thuẫn, yêu cầu xác định phiên bản hoặc áp dụng quy tắc ưu tiên đã định nghĩa |
-| `STALE` | Chỉ có nguồn cũ hoặc không xác định hiệu lực | Nêu giới hạn thời điểm và không khẳng định hiện trạng |
+| `SUPPORTED` | Direct evidence exists for required claims | Answer normally with citations |
+| `PARTIAL` | Only part of the question has evidence | Answer the grounded part and state what is unclear |
+| `INSUFFICIENT` | No suitable evidence or core elements are missing | State clearly that information is insufficient, optionally ask for clarification |
+| `CONFLICTING` | Important sources conflict | State the conflict, ask to clarify version, or apply a defined precedence rule |
+| `STALE` | Only old sources or undetermined effective status exist | State time limitations and do not assert current status |
 
-Trạng thái có thể do rule engine, metadata policy, evaluator hoặc người đánh giá xác định. Không nên chỉ yêu cầu LLM tự gán nhãn rồi coi kết quả đó là kiểm chứng độc lập.
+Status can be determined by a rule engine, metadata policy, evaluator, or human reviewer. Do not rely solely on asking an LLM to self-label and treating that result as independent verification.
 
-## 7. Nêu rõ giới hạn khi dữ liệu không đầy đủ
+## 7. Clearly Stating Limitations When Data Is Incomplete
 
-Một phản hồi có giới hạn nên nói rõ điều gì đã biết, điều gì chưa biết và cần thêm thông tin gì để kết luận. Tránh câu chung chung như “Tôi không chắc” nếu có thể chỉ ra chính xác phần thiếu.
+A bounded response should clearly state what is known, what is unknown, and what additional information is needed to conclude. Avoid vague phrases like "I'm not sure" when you can pinpoint the exact missing piece.
 
-### 7.1. Không có bằng chứng
+### 7.1. No Evidence
 
-Ví dụ câu hỏi: “Chính sách có cho phép gia hạn thời hạn thanh toán không?”
+Example question: "Does the policy allow extending the payment deadline?"
 
-Nếu tài liệu truy xuất chỉ mô tả hạn thanh toán ban đầu và không đề cập gia hạn, câu trả lời nên là:
+If retrieved documents only describe the initial payment deadline and do not mention extensions, the answer should be:
 
-> Các tài liệu hiện có nêu thời hạn thanh toán ban đầu, nhưng không quy định trường hợp gia hạn. Vì vậy, chưa đủ căn cứ để xác nhận có cho phép gia hạn hay không. Cần kiểm tra hợp đồng hoặc chính sách bổ sung có hiệu lực.
+> The available documents state the initial payment deadline, but do not specify provisions for extensions. Therefore, there is insufficient basis to confirm whether an extension is allowed. Please check the applicable contract or supplementary policy.
 
-Không nên trả lời “Không cho phép gia hạn” chỉ vì không tìm thấy quy định cho phép. Thiếu bằng chứng không đồng nghĩa với bằng chứng về sự cấm đoán.
+Do not answer "Extensions are not allowed" merely because no permission rule was found. Absence of evidence is not evidence of prohibition.
 
-### 7.2. Chỉ có bằng chứng một phần
+### 7.2. Partial Evidence Only
 
-Ví dụ, tài liệu cho biết nhân viên toàn thời gian được nghỉ 12 ngày phép năm, nhưng không đề cập nhân viên thử việc.
+For example, documents state that full-time employees get 12 days of annual leave, but do not mention probationary employees.
 
-Phản hồi phù hợp:
+Appropriate response:
 
-> Tài liệu hiện có xác nhận nhân viên toàn thời gian được nghỉ 12 ngày phép năm. Tài liệu không nêu rõ quyền nghỉ phép của nhân viên thử việc, nên chưa thể kết luận nhóm này có được áp dụng cùng quy định hay không.
+> Available documents confirm that full-time employees receive 12 days of annual leave. The documents do not specify leave entitlement for probationary employees, so it cannot be concluded whether the same rule applies to this group.
 
-Câu trả lời vẫn hữu ích vì cung cấp phần đã biết và khoanh vùng phần chưa xác định.
+The answer remains helpful because it provides what is known and isolates what is undetermined.
 
-### 7.3. Nguồn mâu thuẫn
+### 7.3. Conflicting Sources
 
-Nếu một chính sách ghi 7 ngày và một tài liệu khác ghi 10 ngày, không tự chọn con số thuận tiện. Kiểm tra:
+If one policy states 7 days and another document states 10 days, do not pick the convenient number. Check:
 
-- Hai tài liệu có cùng phạm vi và đối tượng không?
-- Một tài liệu là bản nháp hay bản đã công bố?
-- Có ngày hiệu lực hoặc version number không?
-- Một tài liệu có phải ngoại lệ của tài liệu còn lại không?
-- Hệ thống có policy chính thức để ưu tiên nguồn nào không?
+- Do the two documents share the same scope and target group?
+- Is one document a draft and the other published?
+- Are there effective dates or version numbers?
+- Is one document an exception to the other?
+- Does the system have an official policy for prioritizing sources?
 
-Nếu metadata chưa đủ để giải quyết, nêu cả hai thông tin cùng nguồn và nói rõ chưa xác định được quy định hiện hành. Chỉ áp dụng thứ tự ưu tiên khi tổ chức đã định nghĩa và kiểm thử quy tắc đó.
+If metadata is insufficient to resolve it, present both pieces of information with their sources and state clearly that the current rule cannot be determined. Only apply a precedence order when the organization has defined and tested that rule.
 
-### 7.4. Nguồn có thể đã lỗi thời
+### 7.4. Potentially Outdated Sources
 
-Tài liệu được truy xuất có thể cũ nhưng vẫn khớp ngữ nghĩa với câu hỏi. Đối với chính sách, giá, phiên bản phần mềm hoặc thông tin vận hành, thời điểm là một phần của bằng chứng.
+Retrieved documents may be old while still semantically matching the question. For policies, pricing, software versions, or operational details, time is part of the evidence.
 
-Nếu không có ngày hiệu lực, version hoặc trạng thái active, không tự gọi tài liệu đó là “hiện hành”. Có thể trả lời “Theo tài liệu phiên bản X...” và nêu rằng chưa xác nhận được hiệu lực hiện tại.
+Without an effective date, version, or active status, do not call a document "current". You can write "According to document version X..." and note that current validity has not been confirmed.
 
-## 8. Citation phải hỗ trợ đúng claim
+## 8. Citations Must Support the Exact Claim
 
-Citation không chỉ là danh sách nguồn được truy xuất. Mỗi citation cần hỗ trợ phát biểu mà nó gắn vào.
+Citations are not just a list of retrieved sources. Each citation must support the specific statement it is attached to.
 
-Ví dụ:
+Example:
 
-> Thời hạn xử lý là 7 ngày làm việc kể từ khi nhận đủ hồ sơ [E1]. Nếu hồ sơ thiếu thông tin, thời hạn được tính lại từ ngày nhận đủ hồ sơ [E2].
+> The processing time is 7 business days from receipt of a complete application [E1]. If the application is missing information, the timeline restarts from the date a complete application is received [E2].
 
-Ở đây, `E1` hỗ trợ con số và mốc bắt đầu; `E2` hỗ trợ điều kiện tính lại. Nếu chỉ gắn `[E1]` sau cả hai câu, người đọc có thể hiểu nhầm E1 hỗ trợ cả ngoại lệ.
+Here, `E1` supports the number and starting point; `E2` supports the restart condition. If only `[E1]` is placed after both sentences, the reader may mistakenly think E1 also supports the exception.
 
-### 8.1. Citation validation ở ứng dụng
+### 8.1. Application-Side Citation Validation
 
-Sau generation, ứng dụng cần kiểm tra:
+After generation, the application needs to check:
 
-- Source ID có tồn tại trong tập evidence của request không?
-- Người dùng hiện tại có quyền truy cập nguồn đó không?
-- Nguồn có đúng phiên bản và trạng thái đã được chọn cho request không?
-- Location/page/section có tồn tại trong metadata không?
-- Citation có bị model tự tạo hoặc sửa thành URL ngoài danh sách không?
-- Mỗi claim quan trọng có ít nhất một nguồn hỗ trợ không?
+- Does the source ID exist in the request's evidence set?
+- Does the current user have permission to access that source?
+- Does the source match the version and status selected for the request?
+- Does the location/page/section exist in metadata?
+- Was the citation fabricated by the model or altered to an unlisted URL?
+- Does every important claim have at least one supporting source?
 
-Có thể dùng một cấu trúc output trung gian để kiểm tra dễ hơn:
+An intermediate output structure can make validation easier:
 
 ```java
 public record ClaimDraft(
@@ -367,54 +367,54 @@ public record AnswerDraft(
 ) {}
 ```
 
-`supportType` có thể là `DIRECT` hoặc `INFERRED`, nhưng giá trị model trả về chỉ là nhãn đề xuất. Validator phải kiểm tra evidence ID và có thể yêu cầu evaluator đánh giá quan hệ claim-evidence. Không coi việc model gắn một ID là bằng chứng rằng ID đó thực sự hỗ trợ claim.
+`supportType` can be `DIRECT` or `INFERRED`, but the value returned by the model is only a proposed label. The validator must check evidence IDs and may require an evaluator to assess the claim-evidence relationship. Do not treat the model attaching an ID as proof that the ID actually supports the claim.
 
-### 8.2. Không tạo URL từ model output
+### 8.2. Do Not Generate URLs from Model Output
 
-Model chỉ nên trả source ID hoặc evidence ID. Ứng dụng ánh xạ ID sang URI đã xác minh trong document registry, sau khi kiểm tra quyền. Điều này ngăn model bịa URL, thay đổi host hoặc trỏ citation sang tài nguyên không liên quan.
+The model should only return source IDs or evidence IDs. The application maps IDs to verified URIs in the document registry after permission checks. This prevents the model from fabricating URLs, changing hosts, or pointing citations to unrelated resources.
 
-Nếu nguồn không có URI hiển thị cho người dùng, có thể trả tên tài liệu và vị trí đã xác minh. Không tạo một liên kết giả chỉ để mọi citation có thể bấm được.
+If a source has no user-facing URI, return the verified document title and location. Do not construct a fake link just so every citation is clickable.
 
-## 9. Structured output cho câu trả lời có thể kiểm tra
+## 9. Structured Output for Verifiable Answers
 
-Với API cần xử lý tự động, câu trả lời có cấu trúc giúp tách nội dung, citation và giới hạn. Ví dụ JSON contract:
+For APIs requiring automated processing, structured answers separate content, citations, and limitations. Example JSON contract:
 
 ```json
 {
   "status": "PARTIAL",
-  "answer": "Nhân viên toàn thời gian được nghỉ 12 ngày phép năm.",
+  "answer": "Full-time employees receive 12 days of annual leave.",
   "claims": [
     {
-      "text": "Nhân viên toàn thời gian được nghỉ 12 ngày phép năm.",
+      "text": "Full-time employees receive 12 days of annual leave.",
       "evidence_ids": ["E1"],
       "support_type": "DIRECT"
     }
   ],
   "limitations": [
-    "Tài liệu chưa nêu quyền nghỉ phép của nhân viên thử việc."
+    "Documents do not yet state leave entitlement for probationary employees."
   ],
   "clarification_question": null
 }
 ```
 
-Đây là schema minh họa của ứng dụng, không phải một response mặc định của Spring AI. Có thể yêu cầu model trả JSON hoặc dùng cơ chế structured output của phiên bản Spring AI đang sử dụng. Dù chọn cách nào, cần validate kiểu dữ liệu, trường bắt buộc, enum, độ dài và source ID trước khi trả kết quả.
+This is an illustrative application schema, not a default Spring AI response. You can instruct the model to return JSON or use the structured output mechanism of the Spring AI version in use. Either way, validate data types, required fields, enums, lengths, and source IDs before returning the result.
 
-### 9.1. Kiểm tra schema và ngữ nghĩa
+### 9.1. Schema and Semantic Validation
 
-Validation nên có hai lớp:
+Validation should have two layers:
 
-- **Schema validation:** JSON parse được, `status` nằm trong enum, `claims` và `limitations` đúng kiểu, không vượt giới hạn kích thước.
-- **Evidence validation:** source ID tồn tại, đúng request, có quyền, version hợp lệ và hỗ trợ claim theo evaluator hoặc kiểm tra nghiệp vụ.
+- **Schema validation:** JSON parses cleanly, `status` is within the enum, `claims` and `limitations` have valid types, and size limits are respected.
+- **Evidence validation:** source IDs exist, belong to the request, are authorized, have valid versions, and support the claims per an evaluator or business checks.
 
-Schema hợp lệ không đảm bảo câu trả lời đúng. Model có thể tạo JSON hoàn chỉnh nhưng nội dung vẫn bịa. Do đó, không bỏ qua bước kiểm tra bằng chứng.
+A valid schema does not guarantee a correct answer. The model can produce well-formed JSON with fabricated content. Therefore, do not skip the evidence check step.
 
-### 9.2. Không bắt buộc có claim cho câu trả lời từ chối
+### 9.2. Claims Are Not Required for Refusal Answers
 
-Nếu `status` là `INSUFFICIENT`, danh sách `claims` có thể rỗng và `limitations` giải thích phần thiếu. Nếu `status` là `CONFLICTING`, cần mô tả các nguồn khác nhau và tham chiếu từng nguồn. Contract nên cho phép những trường hợp này thay vì ép model tạo một câu trả lời dứt khoát.
+If `status` is `INSUFFICIENT`, the `claims` list can be empty and `limitations` explains what is missing. If `status` is `CONFLICTING`, describe the differing sources and reference each source. The contract should allow these cases rather than forcing the model to produce a definitive answer.
 
-## 10. Tạo câu trả lời có giới hạn bằng Spring AI
+## 10. Generating Bounded Answers with Spring AI
 
-Một service đơn giản có thể nhận câu hỏi, evidence đã kiểm tra và tạo prompt. Ví dụ:
+A simple service can take a question and verified evidence to build the prompt. Example:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -426,16 +426,16 @@ public AnswerDraft generate(
     String evidenceText = evidenceSerializer.serialize(evidence);
 
     String userPrompt = """
-        Câu hỏi:
+        Question:
         %s
 
-        Bằng chứng được phép sử dụng:
+        Allowed evidence:
         %s
 
-        Hãy trả về AnswerDraft theo schema đã cung cấp.
-        Mỗi claim quan trọng phải nêu evidence ID hỗ trợ.
-        Nếu bằng chứng thiếu, mâu thuẫn hoặc không xác định được hiệu lực,
-        hãy phản ánh điều đó trong status và limitations.
+        Return an AnswerDraft matching the provided schema.
+        Every important claim must cite supporting evidence IDs.
+        If evidence is missing, conflicting, or validity is undetermined,
+        reflect that in status and limitations.
         """.formatted(question, evidenceText);
 
     String output = chatClient.prompt()
@@ -454,15 +454,15 @@ public AnswerDraft generate(
 }
 ```
 
-Các thành phần `EvidenceItem`, `AnswerDraft`, `evidenceSerializer`, `objectMapper` và `answerValidator` thuộc ứng dụng. Ví dụ dùng Jackson để minh họa việc parse JSON; trong thực tế nên cấu hình output format/structured output tương thích với chat model và phiên bản Spring AI. Cần xử lý trường hợp output rỗng, JSON không hợp lệ, model refusal hoặc timeout.
+`EvidenceItem`, `AnswerDraft`, `evidenceSerializer`, `objectMapper`, and `answerValidator` are application components. The example uses Jackson to illustrate JSON parsing; in practice, configure an output format/structured output compatible with your chat model and Spring AI version. Handle empty output, invalid JSON, model refusals, or timeouts.
 
-Không để model tự quyết định trạng thái phân quyền hoặc mở rộng danh sách evidence. `evidence` đầu vào phải được lọc quyền và xác minh trước generation. Validator cũng cần nhận tập evidence chính xác của request, không tra cứu toàn kho để hợp thức hóa một source ID model tự tạo.
+Do not let the model decide authorization status or expand the evidence list. Input `evidence` must be permission-filtered and verified prior to generation. The validator must also receive the exact evidence set for the request rather than querying the whole repository to legitimize a model-invented source ID.
 
-## 11. Quyết định khi nào không gọi generation
+## 11. Deciding When Not to Call Generation
 
-Nếu retrieval không trả document nào hoặc mọi kết quả đều không liên quan, ứng dụng có thể tránh gọi chat model. Điều này tiết kiệm chi phí và tránh model tự lấp khoảng trống bằng kiến thức tổng quát.
+If retrieval returns no documents or all results are irrelevant, the application can avoid calling the chat model. This saves cost and prevents the model from filling gaps with general knowledge.
 
-Một evidence gate có thể áp dụng trước generation:
+An evidence gate can be applied before generation:
 
 ```java
 EvidenceAssessment assessment = evidenceEvaluator.assess(
@@ -472,7 +472,7 @@ EvidenceAssessment assessment = evidenceEvaluator.assess(
 
 if (assessment.status() == EvidenceStatus.INSUFFICIENT) {
     return AnswerDraftFactory.insufficient(
-        "Kho tri thức hiện chưa có bằng chứng phù hợp để trả lời câu hỏi."
+        "The knowledge base currently has no suitable evidence to answer the question."
     );
 }
 
@@ -484,183 +484,183 @@ if (assessment.status() == EvidenceStatus.CONFLICTING
 return answerGenerator.generate(question, assessment.evidence());
 ```
 
-Các kiểu `EvidenceAssessment`, `EvidenceStatus`, `AnswerDraftFactory` và `policy` là thành phần ứng dụng. Ví dụ mô tả luồng, không phải API chuẩn Spring AI. Gate có thể dùng quy tắc đơn giản hoặc evaluator chuyên biệt. Với câu hỏi cần kết hợp nhiều nguồn, tránh đặt điều kiện quá chặt khiến mọi chunk riêng lẻ đều bị xem là không đủ dù cả tập evidence có thể hỗ trợ câu trả lời.
+`EvidenceAssessment`, `EvidenceStatus`, `AnswerDraftFactory`, and `policy` are application types. This example illustrates the flow, not a standard Spring AI API. The gate can use simple rules or a dedicated evaluator. For questions requiring multiple sources, avoid overly strict rules that treat every individual chunk as insufficient even when the combined evidence set supports the answer.
 
-### 11.1. Hỏi lại khi câu hỏi thiếu phạm vi
+### 11.1. Asking for Clarification When Scope Is Missing
 
-Đôi khi thiếu bằng chứng do câu hỏi không xác định chủ thể, thời điểm hoặc nhóm người dùng. Nếu query transformation không giải quyết được sự mơ hồ, ứng dụng có thể yêu cầu làm rõ thay vì tạo một câu trả lời suy đoán.
+Sometimes evidence is insufficient because the question does not specify the subject, timeframe, or user group. If query transformation does not resolve the ambiguity, the application can ask for clarification instead of generating a speculative answer.
 
-Ví dụ:
+Example:
 
-> Bạn muốn hỏi chính sách áp dụng cho nhân viên chính thức hay nhân viên thử việc?
+> Are you asking about the policy applicable to permanent employees or probationary employees?
 
-Không hỏi lại khi câu hỏi đã rõ và chỉ thiếu dữ liệu trong kho. Trong trường hợp đó, cần nói rõ kho tri thức chưa có thông tin, thay vì bắt người dùng diễn đạt lại cùng một câu.
+Do not ask for clarification when the question is already clear and data is simply missing from the knowledge base. In that case, state clearly that the knowledge base lacks the information instead of making the user rephrase the same question.
 
-## 12. Xử lý nguồn mâu thuẫn và thứ tự ưu tiên
+## 12. Handling Conflicting Sources and Precedence Order
 
-Nguồn mâu thuẫn có thể xuất hiện khi:
+Conflicting sources can arise when:
 
-- Một tài liệu mới thay thế bản cũ nhưng index chưa xóa phiên bản cũ.
-- Một chính sách chung có ngoại lệ theo phòng ban hoặc khu vực.
-- Hai nguồn được cập nhật ở thời điểm khác nhau.
-- Một bản nháp và bản đã phê duyệt cùng được lập chỉ mục.
-- Nội dung trích xuất sai hoặc metadata version không chính xác.
+- A new document replaces an old one, but the index has not removed the old version.
+- A general policy has department-specific or regional exceptions.
+- Two sources were updated at different times.
+- Both a draft and an approved version are indexed.
+- Extraction errors occurred or version metadata is inaccurate.
 
-Ứng dụng nên có policy chọn nguồn dựa trên metadata đáng tin cậy như trạng thái phê duyệt, version, effective date và phạm vi áp dụng. Không yêu cầu LLM tự chọn tài liệu “có vẻ đúng hơn” chỉ dựa vào văn phong.
+The application should have a source selection policy based on reliable metadata such as approval status, version, effective date, and applicable scope. Do not ask the LLM to pick whichever document "sounds more accurate" based on style alone.
 
-Ví dụ thứ tự ưu tiên có thể là:
+An example precedence order could be:
 
-1. Tài liệu đã phê duyệt và đang hiệu lực.
-2. Tài liệu có phạm vi áp dụng cụ thể hơn, nếu policy cho phép ưu tiên phạm vi hẹp.
-3. Phiên bản mới hơn trong cùng một loại tài liệu và cùng phạm vi.
-4. Nguồn tham khảo không chính thức chỉ dùng bổ trợ, không thay thế chính sách.
+1. Approved and currently effective documents.
+2. Documents with a more specific applicable scope, if policy allows prioritizing narrower scope.
+3. Newer versions within the same document type and scope.
+4. Unofficial reference sources used only as supplements, never overriding policy.
 
-Đây chỉ là ví dụ. Tổ chức cần xác định quy tắc thực tế cho từng domain. Nếu không có quy tắc hoặc metadata đủ để áp dụng, câu trả lời phải nêu mâu thuẫn và giới hạn kết luận.
+This is only an example. Organizations must define actual rules for each domain. If rules or metadata are insufficient to apply, the answer must state the conflict and bound the conclusion.
 
-## 13. Bảo toàn thời gian, phiên bản và phạm vi
+## 13. Preserving Time, Version, and Scope
 
-Một phát biểu đúng trong một thời điểm có thể sai ở thời điểm khác. Với dữ liệu thay đổi thường xuyên, generation cần nhận thông tin về:
+A statement true at one point in time may be false at another. For frequently changing data, generation needs information about:
 
-- `document_version`: phiên bản tài liệu.
-- `effective_date`: ngày bắt đầu hiệu lực.
-- `expiry_date`: ngày hết hiệu lực nếu có.
-- `status`: draft, approved, published, archived hoặc trạng thái nội bộ tương ứng.
-- `scope`: đối tượng, tenant, khu vực hoặc sản phẩm áp dụng.
-- `ingested_at`: thời điểm tài liệu được đưa vào index.
+- `document_version`: document version.
+- `effective_date`: date the document takes effect.
+- `expiry_date`: expiration date, if any.
+- `status`: draft, approved, published, archived, or corresponding internal status.
+- `scope`: target group, tenant, region, or product.
+- `ingested_at`: timestamp when the document was ingested into the index.
 
-`ingested_at` không thay thế `effective_date`. Một tài liệu được nạp hôm nay vẫn có thể mô tả chính sách cũ. Khi trả lời câu hỏi về hiện trạng, hãy dùng metadata hiệu lực và filter retrieval tương ứng.
+`ingested_at` does not replace `effective_date`. A document ingested today can still describe an old policy. When answering questions about current status, use validity metadata and corresponding retrieval filters.
 
-Nếu không xác định được thời điểm áp dụng, có thể diễn đạt “Theo tài liệu được truy xuất...” thay vì “Hiện tại chính sách quy định...”. Cách diễn đạt này cho người đọc biết phạm vi khẳng định và tránh biến một nguồn chưa xác minh thành sự thật hiện hành.
+If the effective timeframe cannot be determined, phrase it as "According to the retrieved document..." instead of "Current policy states...". This phrasing signals the scope of the assertion to readers and avoids turning an unverified source into current fact.
 
-## 14. Đánh giá chất lượng grounded generation
+## 14. Evaluating Grounded Generation Quality
 
-Không thể đánh giá câu trả lời chỉ bằng việc nó có trôi chảy hoặc có citation. Nên kiểm tra nhiều chiều:
+An answer cannot be evaluated merely by fluency or having citations. Multiple dimensions should be checked:
 
-| Chỉ số | Câu hỏi đánh giá |
+| Metric | Evaluation Question |
 |---|---|
-| Faithfulness | Các claim có được evidence hỗ trợ không? |
-| Answer relevance | Câu trả lời có giải quyết đúng câu hỏi không? |
-| Citation precision | Citation có thực sự hỗ trợ claim được gắn vào không? |
-| Citation coverage | Các claim quan trọng có được dẫn nguồn không? |
-| Completeness | Có bỏ sót điều kiện hoặc ngoại lệ quan trọng không? |
-| Abstention quality | Hệ thống có nêu thiếu bằng chứng khi cần không? |
-| Conflict handling | Có nhận ra và trình bày mâu thuẫn không? |
-| Temporal correctness | Nguồn có đúng phiên bản và thời điểm không? |
-| Scope correctness | Kết luận có áp dụng đúng đối tượng/phạm vi không? |
+| Faithfulness | Are claims supported by the evidence? |
+| Answer relevance | Does the answer address the actual question? |
+| Citation precision | Does each citation actually support the claim it is attached to? |
+| Citation coverage | Are important claims cited? |
+| Completeness | Are important conditions or exceptions omitted? |
+| Abstention quality | Does the system state missing evidence when appropriate? |
+| Conflict handling | Does it recognize and present conflicts? |
+| Temporal correctness | Are sources the right version and timeframe? |
+| Scope correctness | Does the conclusion apply to the right target/scope? |
 
-### 14.1. Bộ câu hỏi đánh giá
+### 14.1. Evaluation Question Set
 
-Tạo tập test gồm:
+Build a test set covering:
 
-- Câu hỏi có câu trả lời trực tiếp trong một chunk.
-- Câu hỏi cần kết hợp nhiều chunk hoặc nhiều tài liệu.
-- Câu hỏi có điều kiện, ngoại lệ và phủ định.
-- Câu hỏi không có đáp án trong kho tri thức.
-- Câu hỏi có hai nguồn mâu thuẫn.
-- Câu hỏi liên quan tài liệu cũ và mới.
-- Câu hỏi ngoài phạm vi người dùng được phép.
-- Câu hỏi mơ hồ cần làm rõ.
+- Questions with a direct answer in a single chunk.
+- Questions requiring combination of multiple chunks or multiple documents.
+- Questions with conditions, exceptions, and negations.
+- Questions with no answer in the knowledge base.
+- Questions with two conflicting sources.
+- Questions involving old and new documents.
+- Questions outside the user's permitted scope.
+- Ambiguous questions requiring clarification.
 
-Mỗi test case nên lưu câu hỏi, tập evidence chuẩn, các claim bắt buộc, citation mong đợi, trạng thái answerability và điều kiện từ chối. Khi thay chat model, prompt hoặc context assembly, chạy lại cùng bộ test để phát hiện hồi quy.
+Each test case should store the question, ground-truth evidence set, required claims, expected citations, answerability status, and refusal conditions. When changing chat models, prompts, or context assembly, re-run the same test suite to catch regressions.
 
-### 14.2. Đánh giá theo claim
+### 14.2. Claim-Level Evaluation
 
-Với từng câu trả lời, tách thành claim và gán nhãn:
+For each answer, split into claims and label them:
 
-- `SUPPORTED`: có bằng chứng trực tiếp hoặc đủ mạnh.
-- `PARTIALLY_SUPPORTED`: bằng chứng chỉ hỗ trợ một phần hoặc thiếu điều kiện.
-- `UNSUPPORTED`: không có bằng chứng phù hợp.
-- `CONTRADICTED`: evidence đáng tin cậy mâu thuẫn với claim.
+- `SUPPORTED`: direct or sufficiently strong evidence exists.
+- `PARTIALLY_SUPPORTED`: evidence supports only part of the claim or misses conditions.
+- `UNSUPPORTED`: no suitable evidence exists.
+- `CONTRADICTED`: reliable evidence contradicts the claim.
 
-Tỷ lệ claim unsupported là tín hiệu quan trọng để phát hiện hallucination. Citation coverage cao nhưng claim vẫn unsupported có thể cho thấy model gắn nguồn theo hình thức mà không kiểm tra quan hệ giữa nguồn và phát biểu.
+The unsupported claim rate is an important signal for detecting hallucinations. High citation coverage alongside unsupported claims can indicate the model attaches sources superficially without checking the relationship between source and statement.
 
-### 14.3. Đánh giá khả năng từ chối đúng
+### 14.3. Evaluating Proper Abstention
 
-Đo cả hai lỗi:
+Measure both error types:
 
-- **False answer:** hệ thống trả lời khi evidence không đủ.
-- **False abstention:** hệ thống từ chối dù evidence đủ.
+- **False answer:** the system answers when evidence is insufficient.
+- **False abstention:** the system refuses even when evidence is sufficient.
 
-Nếu chỉ tối ưu giảm hallucination bằng cách từ chối quá nhiều, sản phẩm sẽ mất tính hữu ích. Cần cân bằng faithfulness, answerability, coverage và trải nghiệm người dùng theo mức rủi ro của domain.
+Optimizing solely to reduce hallucinations by refusing too often makes the product unhelpful. Balance faithfulness, answerability, coverage, and user experience according to domain risk.
 
-## 15. Logging, tracing và quan sát generation
+## 15. Logging, Tracing, and Observing Generation
 
-Để điều tra một câu trả lời sai, cần liên kết request với evidence và output:
+To investigate an incorrect answer, link the request with evidence and output:
 
-- Request ID và model ID/version.
-- Prompt template version và generation parameters.
-- Danh sách evidence ID, document version và vị trí nguồn.
-- Trạng thái evidence sufficiency trước generation.
-- Token input/output, latency và finish reason nếu provider cung cấp.
-- Answer status, claim count, citation count và validation result.
-- Các limitation hoặc conflict đã phát hiện.
+- Request ID and model ID/version.
+- Prompt template version and generation parameters.
+- List of evidence IDs, document versions, and source locations.
+- Evidence sufficiency status before generation.
+- Input/output tokens, latency, and finish reason if provided by the provider.
+- Answer status, claim count, citation count, and validation result.
+- Detected limitations or conflicts.
 
-Không ghi mặc định toàn bộ nội dung tài liệu, câu hỏi nhạy cảm hoặc system prompt vào log. Có thể ghi ID, hash, số lượng, trạng thái và token usage. Nếu cần snapshot để điều tra, dùng kho lưu trữ được kiểm soát quyền, mã hóa và thời hạn lưu rõ ràng.
+Do not log full document contents, sensitive questions, or system prompts by default. Log IDs, hashes, counts, statuses, and token usage. If snapshots are needed for investigation, use an access-controlled, encrypted store with clear retention limits.
 
-Đừng chỉ lưu câu trả lời cuối. Khi một claim sai, cần biết document nào đã được truy xuất, version nào được chọn, context assembler đã loại hoặc giữ đoạn nào và model đã gắn citation ra sao. Trace có cấu trúc giúp xác định lỗi nằm ở ingestion, retrieval, context assembly, generation hay validation.
+Do not store only the final answer. When a claim is wrong, you need to know which documents were retrieved, which versions were selected, which passages the context assembler dropped or kept, and how the model attached citations. Structured traces help pinpoint whether the error occurred in ingestion, retrieval, context assembly, generation, or validation.
 
-## 16. Các lỗi thường gặp và cách khắc phục
+## 16. Common Pitfalls and Fixes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Câu trả lời có số liệu không xuất hiện trong nguồn | Model dùng kiến thức tổng quát hoặc suy đoán | Chỉ dẫn không bổ sung dữ kiện; kiểm tra claim sau generation |
-| Câu trả lời đúng con số nhưng sai đối tượng | Chunk thiếu heading hoặc model bỏ qua phạm vi | Giữ section path và kiểm tra subject/scope |
-| Có citation nhưng nguồn không hỗ trợ claim | Model gắn ID theo chủ đề thay vì bằng chứng | Validate theo claim-evidence, không chỉ kiểm tra ID tồn tại |
-| Không nêu giới hạn dù tài liệu thiếu | Prompt chưa quy định abstention hoặc gate không hoạt động | Thêm trạng thái evidence và test câu hỏi không có đáp án |
-| Từ chối quá nhiều | Threshold/evidence gate quá nghiêm hoặc chunk bị tách | Kiểm tra retrieval recall và đánh giá false abstention |
-| Chọn nhầm chính sách cũ | Metadata hiệu lực/version thiếu hoặc filter sai | Bổ sung versioning và quy tắc ưu tiên nguồn |
-| Tự hòa giải hai nguồn mâu thuẫn | Prompt yêu cầu một câu trả lời duy nhất bằng mọi giá | Yêu cầu nêu mâu thuẫn và dùng policy chọn nguồn |
-| Bịa URL hoặc trang | Cho model tự tạo citation tự do | Chỉ trả source ID, ánh xạ URL/location ở application |
-| Câu trả lời quá dài | Không có giới hạn độ dài và cấu trúc | Đặt yêu cầu format, giới hạn token output và ưu tiên kết luận |
-| Log làm lộ nội dung | Ghi toàn bộ prompt/context để debug | Dùng ID, hash, trạng thái và kiểm soát snapshot |
+| Answer contains figures absent from sources | Model uses general knowledge or guesses | Instruct not to add facts; validate claims after generation |
+| Answer has right number but wrong subject | Chunk lacks heading or model ignores scope | Preserve section path and check subject/scope |
+| Citation present but source does not support claim | Model attaches IDs by topic instead of evidence | Validate claim-evidence alignment, not just ID existence |
+| Limitations omitted despite missing data | Prompt lacks abstention rules or gate is inactive | Add evidence status and test unanswerable questions |
+| Excessive refusals | Threshold/evidence gate too strict or chunks fragmented | Check retrieval recall and measure false abstention |
+| Wrong old policy chosen | Missing validity/version metadata or wrong filter | Add versioning and source precedence rules |
+| Two conflicting sources reconciled arbitrarily | Prompt forces a single answer at all costs | Require stating conflicts and apply source selection policy |
+| Fabricated URLs or page numbers | Model allowed to generate free-form citations | Return only source IDs; map URLs/locations in the application |
+| Overly long answers | No length or structure limits | Specify format requirements, cap output tokens, and lead with the conclusion |
+| Logs leak content | Full prompts/context logged for debugging | Use IDs, hashes, statuses, and controlled snapshots |
 
-## 17. Quy trình triển khai đề xuất
+## 17. Recommended Implementation Workflow
 
-Khi triển khai grounded generation cho SPRING_AI_RAG, có thể thực hiện theo trình tự:
+When implementing grounded generation for SPRING_AI_RAG, follow this sequence:
 
-1. Nhận câu hỏi gốc và xác định phạm vi người dùng được phép truy cập.
-2. Truy xuất tài liệu với filter quyền và giới hạn `topK` phù hợp.
-3. Kiểm tra relevance, version, trạng thái, thời điểm và metadata nguồn.
-4. Đánh giá evidence có đủ cho câu hỏi hay chỉ hỗ trợ một phần.
-5. Nếu không đủ, trả trạng thái thiếu bằng chứng hoặc hỏi lại khi câu hỏi mơ hồ.
-6. Chuyển các chunk được chọn thành evidence item có source ID và location.
-7. Dựng context trong ngân sách token, giữ điều kiện và ngoại lệ quan trọng.
-8. Gửi system instruction về evidence cùng câu hỏi và context đến `ChatClient`.
-9. Nhận answer draft, tách claim, citation và limitations.
-10. Validate schema, source ID, quyền và quan hệ claim-evidence.
-11. Trả câu trả lời cùng nguồn đã xác minh và giới hạn còn lại.
-12. Ghi trace và đánh giá bằng bộ test hồi quy.
+1. Receive the original question and determine the user's permitted access scope.
+2. Retrieve documents with permission filters and an appropriate `topK` limit.
+3. Check relevance, version, status, timeframe, and source metadata.
+4. Assess whether evidence is sufficient for the question or only partially supports it.
+5. If insufficient, return an insufficient-evidence status or ask for clarification when the question is ambiguous.
+6. Convert selected chunks into evidence items with source IDs and locations.
+7. Assemble context within the token budget, preserving important conditions and exceptions.
+8. Send system instructions on evidence along with the question and context to `ChatClient`.
+9. Receive the answer draft and extract claims, citations, and limitations.
+10. Validate schema, source IDs, permissions, and claim-evidence alignment.
+11. Return the answer with verified sources and remaining limitations.
+12. Record traces and evaluate against the regression test suite.
 
-Đối với chính sách, pháp lý, tài chính hoặc nội dung có ảnh hưởng cao, có thể yêu cầu bước review của chuyên gia trước khi phát hành câu trả lời hoặc dùng nguồn. Mức kiểm tra cần phù hợp với tác động của quyết định và độ tin cậy của kho tri thức.
+For policy, legal, financial, or high-impact content, an expert review step may be required before releasing answers or using sources. Verification rigor should match the decision impact and knowledge base reliability.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercise
 
-Giả sử người dùng hỏi: “Nhân viên thử việc được nghỉ phép năm bao nhiêu ngày và có được chuyển ngày chưa dùng sang năm sau không?”. Retriever trả về:
+Suppose a user asks: "How many days of annual leave do probationary employees receive, and can unused days be carried over to the next year?". The retriever returns:
 
-- `E1`: Nhân viên chính thức được nghỉ 12 ngày phép năm.
-- `E2`: Ngày phép chưa dùng được chuyển tối đa 5 ngày sang năm sau.
-- `E3`: Tài liệu về thời gian thử việc, nhưng không nói đến quyền nghỉ phép.
+- `E1`: Permanent employees receive 12 days of annual leave.
+- `E2`: Unused leave can be carried over up to 5 days to the next year.
+- `E3`: A document about the probationary period, which does not mention leave entitlement.
 
-Hãy thiết kế câu trả lời và kiểm tra:
+Design the answer and verify:
 
-1. Claim nào được hỗ trợ trực tiếp bởi E1 và E2?
-2. E1 có đủ căn cứ để áp dụng cho nhân viên thử việc không?
-3. Có thể kết luận nhân viên thử việc được nghỉ 12 ngày không? Vì sao?
-4. Có thể kết luận họ được chuyển 5 ngày phép không? Vì sao?
-5. Viết một phản hồi nêu phần đã biết và phần chưa có bằng chứng.
-6. Thiết kế `AnswerDraft` có `status`, `claims`, `citations` và `limitations`.
-7. Viết validator bảo đảm mọi source ID thuộc tập evidence đã truy xuất.
-8. Thêm một tài liệu mâu thuẫn và xác định khi nào cần trả trạng thái `CONFLICTING`.
-9. Thêm một test không có evidence để kiểm tra hệ thống không tự đoán.
-10. Đo faithfulness, citation precision, citation coverage và false abstention.
+1. Which claims are directly supported by E1 and E2?
+2. Is E1 sufficient basis to apply to probationary employees?
+3. Can we conclude that probationary employees receive 12 days? Why or why not?
+4. Can we conclude they can carry over 5 leave days? Why or why not?
+5. Write a response stating what is known and what lacks evidence.
+6. Design an `AnswerDraft` with `status`, `claims`, `citations`, and `limitations`.
+7. Write a validator ensuring all source IDs belong to the retrieved evidence set.
+8. Add a conflicting document and determine when to return `CONFLICTING` status.
+9. Add a test with no evidence to verify the system does not guess.
+10. Measure faithfulness, citation precision, citation coverage, and false abstention.
 
-Một câu trả lời đạt yêu cầu có thể xác nhận chính sách 12 ngày và chuyển tối đa 5 ngày chỉ áp dụng cho nhân viên chính thức theo tài liệu E1/E2; tài liệu hiện có chưa xác định quyền tương ứng của nhân viên thử việc. Câu trả lời cần nói rõ giới hạn đó thay vì suy rộng phạm vi.
+A satisfactory answer can confirm that the 12-day policy and up-to-5-day carryover apply only to permanent employees per E1/E2; current documents do not determine the corresponding entitlement for probationary employees. The answer must state that limitation clearly rather than overgeneralizing the scope.
 
-## Kết luận
+## Conclusion
 
-Grounded generation yêu cầu mô hình chỉ khẳng định những gì evidence hỗ trợ, gắn citation đúng claim và nêu rõ phần chưa biết. Trong Spring AI, `ChatClient` cung cấp cách gửi system instruction và context đến chat model, nhưng ứng dụng phải kiểm tra relevance, phiên bản, phạm vi, citation và output sau generation. Hãy tách câu trả lời thành các claim có thể kiểm chứng, phân loại evidence là trực tiếp, hỗ trợ, thiếu hoặc mâu thuẫn, đồng thời dùng evidence gate để tránh gọi model khi kho tri thức không có căn cứ. Một câu trả lời có giới hạn rõ ràng giúp người dùng hiểu điều gì đã được xác nhận, điều gì chưa thể kết luận và cần thêm nguồn nào.
+Grounded generation requires the model to assert only what evidence supports, attach citations to the right claims, and clearly state what is unknown. In Spring AI, `ChatClient` provides the way to send system instructions and context to the chat model, while the application must verify relevance, version, scope, citations, and output after generation. Break answers into verifiable claims, classify evidence as direct, supporting, missing, or conflicting, and use an evidence gate to avoid calling the model when the knowledge base lacks basis. An answer with clear boundaries helps users understand what has been confirmed, what cannot yet be concluded, and which additional sources are needed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI Reference: Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)

@@ -1,89 +1,89 @@
-# Worker throughput trong Spring Batch
+# Worker Throughput in Spring Batch
 
-## 1. Vì sao tăng worker từ 4 lên 16 mà job không nhanh hơn?
+## 1. Why Did Scaling Workers from 4 to 16 Not Make the Job Faster?
 
-Một hệ thống xử lý 12 triệu giao dịch qua **remote partitioning**. Manager tạo 48 partition, gửi các `StepExecution` tới nhiều worker. Dashboard cho thấy mỗi worker có lúc đạt 15.000 items/giây; khi tăng từ 4 lên 16 worker, tổng các đường throughput nhìn có vẻ tăng mạnh. Tuy nhiên, thời gian hoàn tất job chỉ giảm từ 25 xuống 23 phút, PostgreSQL bắt đầu chờ row locks và một partition cuối cùng kéo dài thêm 7 phút.
+A system processes 12 million transactions via **remote partitioning**. The manager creates 48 partitions and dispatches `StepExecution`s to multiple workers. The dashboard shows workers hitting 15,000 items/second at times; when scaling from 4 to 16 workers, the sum of throughput curves looks sharply higher. Yet overall job completion time drops only from 25 to 23 minutes, PostgreSQL starts waiting on row locks, and one final partition drags on for 7 extra minutes.
 
-Vấn đề nằm ở cách đo:
+The problem lies in how throughput is measured:
 
-- Một worker đọc nhanh chưa chắc đã ghi nhanh.
-- `writeCount` tăng không nhất thiết có bấy nhiêu **business records mới** ở database.
-- Tổng tốc độ trong **cửa sổ 10 giây** không thể lấy bằng cách cộng những đỉnh throughput xuất hiện ở **các thời điểm khác nhau**.
-- Throughput khi worker đang chạy không bao gồm thời gian đợi partition, startup, retry, queue hoặc kết thúc job.
-- Worker nhanh nhất không quyết định kết quả; job thường phải đợi **partition chậm nhất** hoặc toàn bộ tập work units hoàn tất.
+- A worker that reads fast does not necessarily write fast.
+- Rising `writeCount` does not mean that many **new business records** landed in the database.
+- Total rate over a **10-second window** cannot be computed by summing peak throughputs observed at **different instants**.
+- Throughput while a worker is actively running excludes partition wait time, startup, retries, queuing, and job finalization.
+- The fastest worker does not determine the outcome; the job usually has to wait for the **slowest partition** or the full set of work units to complete.
 
-Đó là lý do cần một hệ metric vừa nhìn rõ **worker**, vừa đối chiếu được với **StepExecution**, **JobExecution** và **kết quả nghiệp vụ đã commit**.
+That is why you need a metrics system that both gives clear visibility into **workers** and reconciles against **`StepExecution`**, **`JobExecution`**, and **committed business outcomes**.
 
-Bài **“Worker throughput”** thuộc chương **Metrics** của module `SPRING_BATCH_SCALING_OPERATIONS`. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và mô hình xử lý phân tán; đồng thời học đo bottleneck, bảo đảm thread safety, retry/restart, vận hành job và lựa chọn kiến trúc theo tài nguyên thực tế.
+This lesson **"Worker throughput"** belongs to the **Metrics** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. The module targets scaling Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed processing models, while learning how to measure bottlenecks, ensure thread safety, handle retries/restarts, operate jobs, and choose architectures matched to real resources.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa chính xác throughput theo **read, process, writer item, database affected row, committed business key, byte** và thời gian quan sát.
-2. Tách throughput của một worker process, một worker `StepExecution`, một partition logic và toàn bộ job.
-3. Thu thập `StepExecution` counts/latency qua listener, đồng thời hiểu giới hạn của từng callback và metric.
-4. Tạo metric Micrometer/Prometheus có cardinality hợp lý; đọc `rate`, `increase`, p95 latency và aggregation theo cùng thời điểm.
-5. Phát hiện **partition skew, stragglers, worker idle**, retry storm, pool starvation và database contention.
-6. Đánh giá scale-out bằng speedup, efficiency, saturation và **end-to-end job wall-clock** thay vì CPU/thread count.
-7. Đo tác động của retry, redelivery, restart, lost ACK và writer idempotent đến độ tin cậy của số liệu.
-8. Thiết kế benchmark, alert, runbook và bài tập kiểm chứng dữ liệu sau khi tăng concurrency.
+1. Define throughput accurately in terms of **reads, processed items, writer items, database affected rows, committed business keys, bytes**, and observation time.
+2. Separate the throughput of a worker process, a worker `StepExecution`, a logical partition, and the entire job.
+3. Collect `StepExecution` counts/latency via listeners while understanding the limits of each callback and metric.
+4. Create Micrometer/Prometheus metrics with sensible cardinality; read `rate`, `increase`, P95 latency, and time-aligned aggregations.
+5. Detect **partition skew, stragglers, idle workers**, retry storms, pool starvation, and database contention.
+6. Evaluate scale-out via speedup, efficiency, saturation, and **end-to-end job wall-clock** rather than CPU/thread counts.
+7. Measure how retries, redeliveries, restarts, lost ACKs, and idempotent writers affect metric reliability.
+8. Design benchmarks, alerts, runbooks, and verification exercises for data correctness after raising concurrency.
 
-**Bối cảnh ví dụ:** Java 17+, Spring Batch 5.2.x, Spring Boot 3.x, Micrometer, Prometheus/Grafana, HikariCP, PostgreSQL. Với Spring Batch 6.x/Boot 4.x, cần đối chiếu API và tên metric có sẵn của chính phiên bản triển khai. Các metric được định nghĩa trong bài là **metric ứng dụng minh họa**, không tuyên bố đều được Spring Batch xuất tự động.
+**Example context:** Java 17+, Spring Batch 5.2.x, Spring Boot 3.x, Micrometer, Prometheus/Grafana, HikariCP, PostgreSQL. For Spring Batch 6.x/Boot 4.x, check the APIs and built-in metric names of your actual deployment version. Metrics defined in this lesson are **illustrative application metrics**, not claims that all of them are automatically emitted by Spring Batch.
 
-## 2. Định nghĩa throughput phải có đơn vị và ranh giới
+## 2. Throughput Definitions Must Specify Units and Boundaries
 
-Một số đồ thị đều ghi “rows/sec” nhưng đo những việc khác nhau. Trước khi tối ưu, hãy thống nhất **tử số là gì**, **mẫu số là khoảng nào**, **đã commit chưa** và **đếm lại retry hay không**.
+Several charts may all read "rows/sec" while measuring completely different things. Before optimizing, agree on **what the numerator is**, **what interval the denominator covers**, **whether commits happened**, and **whether retries are recounted**.
 
-| Tên chỉ số | Tử số | Mẫu số | Giải thích |
+| Metric name | Numerator | Denominator | Explanation |
 |---|---|---|---|
-| **Read item rate** | Item reader trả về | Giây quan sát | Nhanh ở nguồn không chứng minh đầu ra nhanh |
-| **Processed item rate** | Item processor nhận/xử lý | Giây | Có thể có filtered items; processor không nhất thiết có side effect |
-| **Writer input item rate** | Item đưa vào `ItemWriter.write` | Giây | Chưa tính commit; retries có thể làm số lần thử tăng |
-| **Step write-count rate** | Delta `StepExecution.writeCount` | Giây | Theo lifecycle Batch, không phải số row mới thực ở database |
-| **DB affected-row rate** | Row thực sự bị INSERT/UPDATE/DELETE theo SQL/driver | Giây | UPSERT/trigger/update counts đặc biệt cần diễn giải đúng |
-| **Unique committed business-key rate** | Business keys hợp lệ mới được chấp nhận và commit | Giây | Thường gần nhất với throughput có ích của ETL idempotent |
-| **Byte throughput** | Bytes đã đọc/ghi tại một tầng cụ thể | Giây | Payload bytes khác WAL bytes, disk bytes và network bytes |
-| **Job end-to-end throughput** | Business records hợp lệ của toàn job | Từ request/job launch tới completed | Bao gồm startup, queue, tail, retry và finalization theo định nghĩa |
+| **Read item rate** | Items returned by the reader | Observed seconds | Fast source reads do not prove fast output |
+| **Processed item rate** | Items received/processed by the processor | Seconds | May include filtered items; processor need not have side effects |
+| **Writer input item rate** | Items passed to `ItemWriter.write` | Seconds | Pre-commit; retries can inflate attempt counts |
+| **Step write-count rate** | Delta `StepExecution.writeCount` | Seconds | Follows Batch lifecycle, not actual new DB rows |
+| **DB affected-row rate** | Rows actually INSERTed/UPDATEd/DELETEd per SQL/driver | Seconds | UPSERT/trigger/update counts need careful interpretation |
+| **Unique committed business-key rate** | Valid new business keys accepted and committed | Seconds | Usually closest to useful throughput in idempotent ETL |
+| **Byte throughput** | Bytes read/written at a specific layer | Seconds | Payload bytes differ from WAL, disk, and network bytes |
+| **Job end-to-end throughput** | Valid business records across the entire job | Request/job launch to completion | Includes startup, queuing, tail, retries, and finalization per definition |
 
-**Các khái niệm không hoán đổi cho nhau.** Một writer dùng PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` có thể nhận 500 items nhưng chèn 480 row vì 20 key đã tồn tại. `writeCount` có thể tăng theo 500 writer items sau chunk, trong khi committed **new rows** chỉ có 480. Nếu đó là duplicate hợp lệ, job không sai; metric phải được đặt tên đúng.
+**These concepts are not interchangeable.** A writer running PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` may receive 500 items and insert 480 rows because 20 keys already exist. `writeCount` may rise by 500 writer items after the chunk, while committed **new rows** are only 480. If those duplicates are legitimate, the job is not broken; the metric simply needs the right name.
 
-### 2.1. Cửa sổ thời gian và công thức cơ bản
+### 2.1. Time Windows and Basic Formula
 
-Với một counter tăng đơn điệu `N(t)` đo **đúng một loại event**:
+For a monotonically increasing counter `N(t)` measuring **one exact event type**:
 
 \[
 R_{\Delta t}=\frac{N(t_2)-N(t_1)}{t_2-t_1}
 \]
 
-Ví dụ trong 30 giây, một worker `StepExecution` tăng `writeCount` từ 8.000 lên 44.000:
+For example, over 30 seconds a worker `StepExecution`'s `writeCount` grows from 8,000 to 44,000:
 
 \[
 R_{\mathrm{step-write}}\approx\frac{44\,000-8\,000}{30}
 =1\,200\ \mathrm{items/s}
 \]
 
-Đây là **step writer-item rate**, chưa chứng minh 1.200 business rows/s đã được insert mới. Nếu worker retry một chunk bị rollback, các lần `write()` có thể được gọi nhiều hơn số item được ghi nhận sau chunk commit. Nếu process bị kill, in-memory metrics có thể mất phần chưa được scrape.
+This is the **step writer-item rate**, not proof that 1,200 new business rows/s were inserted. If a worker retries a rolled-back chunk, `write()` may be called for more items than are recorded after chunk commit. If a process is killed, in-memory metrics not yet scraped can be lost.
 
-### 2.2. Denominator: thời gian nào là quan trọng?
+### 2.2. Denominator: Which Time Interval Matters?
 
-- **Worker active time:** thời gian worker thực sự xử lý assigned execution/partition. Dùng để đo hiệu suất worker khi bận.
-- **Partition elapsed time:** từ partition được gán/bắt đầu tới khi có trạng thái cuối, có thể gồm đợi connection và retry.
-- **Job wall-clock:** từ một mốc yêu cầu/launch được thống nhất tới job outcome, có thể gồm scheduling/dispatch/queue/final aggregation.
-- **Cluster allocated time:** tổng pod/CPU-hours/worker-seconds trả tiền, kể cả idle nếu worker luôn chạy.
+- **Worker active time:** time the worker is actually executing an assigned execution/partition. Measures worker performance when busy.
+- **Partition elapsed time:** from when a partition is assigned/started until its final state, which may include connection waits and retries.
+- **Job wall-clock:** from an agreed request/launch milestone to job outcome, which may include scheduling/dispatch/queueing/final aggregation.
+- **Cluster allocated time:** total pod/CPU-hours/worker-seconds paid for, including idle time if workers stay up.
 
-Một worker có thể đạt 25.000 items/s khi active nhưng chỉ active 10 giây trong job 2 phút. Không lấy 25.000 làm throughput trung bình của **cả job** nếu phần lớn thời gian worker chỉ chờ.
+A worker might hit 25,000 items/s while active yet stay active for only 10 seconds inside a 2-minute job. Never call 25,000 the average throughput of **the entire job** if workers spend most of the time waiting.
 
-### 2.3. Độ lớn một item không đồng đều
+### 2.3. Uneven Item Sizes
 
-100.000 records/s chứa bản ghi 100 byte khác hẳn 100.000 records/s chứa JSON 20 KiB. Với I/O-heavy pipelines, nên đo song song:
+100,000 records/s of 100-byte records differs completely from 100,000 records/s of 20 KiB JSON payloads. For I/O-heavy pipelines, measure in parallel:
 
 \[
 R_{\mathrm{MiB/s}}=\frac{\Delta\mathrm{bytes}}
 {\Delta t\times 1\,048\,576}
 \]
 
-Payload size lấy trước/ sau compression có thể khác nhau; kích thước WAL bao gồm write amplification, index/transaction overhead. Luôn ghi rõ tầng đo: **source payload**, **broker payload**, **JDBC row bytes ước lượng** hay **storage/WAL physical bytes**.
+Payload sizes before and after compression differ; WAL size includes write amplification plus index/transaction overhead. Always state the measurement layer: **source payload**, **broker payload**, **estimated JDBC row bytes**, or **physical storage/WAL bytes**.
 
-## 3. Các tầng worker và partition trong Spring Batch
+## 3. Worker and Partition Layers in Spring Batch
 
 ~~~mermaid
 flowchart TB
@@ -103,49 +103,49 @@ flowchart TB
     SC --> J
 ~~~
 
-**Một worker không đồng nghĩa một partition.** Một pod có thể xử lý nhiều `StepExecution` lần lượt hoặc đồng thời, tùy consumer concurrency. Một partition có thể được **thử lại** ở execution khác sau restart, còn tên logical partition và business range vẫn giữ nguyên.
+**A worker is not synonymous with a partition.** One pod may handle multiple `StepExecution`s sequentially or concurrently depending on consumer concurrency. A partition may be **retried** in a different execution after restart while keeping its logical partition name and business range.
 
-| Tầng | Danh tính | Metric phù hợp | Cảnh báo |
+| Layer | Identity | Suitable metrics | Caution |
 |---|---|---|---|
-| Worker process/pod | `workerInstanceId`, pod/container | CPU, heap, GC, threads, pool, processed item rate | Pod ID thường thay đổi, không nên tạo metric label vô hạn |
-| Worker `StepExecution` | `stepExecutionId`, step name, JobExecution | Counts, elapsed, skip/retry/rollback, status | ID là từng attempt, khác logical partition |
-| Logical partition | `partitionName`, input range/bucket, job identity | Expected/actual keys, partition elapsed, skew | Tên partition có thể tạo high cardinality trên Prometheus |
-| Manager `JobExecution` | `jobExecutionId`, JobInstance | End-to-end wall time, total unique output | Manager không tự đo toàn bộ business commits |
-| Cluster/DB | Các pool, broker, database | Active worker count, queue age, DB waits, WAL/IO | Shared resource counters không thể mặc định quy toàn bộ cho một job |
+| Worker process/pod | `workerInstanceId`, pod/container | CPU, heap, GC, threads, pools, processed item rate | Pod IDs churn frequently; avoid unbounded metric labels |
+| Worker `StepExecution` | `stepExecutionId`, step name, `JobExecution` | Counts, elapsed, skip/retry/rollback, status | ID is per attempt, distinct from logical partition |
+| Logical partition | `partitionName`, input range/bucket, job identity | Expected/actual keys, partition elapsed, skew | Partition names can cause high cardinality in Prometheus |
+| Manager `JobExecution` | `jobExecutionId`, `JobInstance` | End-to-end wall time, total unique output | Manager does not automatically track all business commits |
+| Cluster/DB | Pools, broker, database | Active worker count, queue age, DB waits, WAL/IO | Shared resource counters cannot automatically be attributed to one job |
 
-### 3.1. So sánh mô hình concurrency
+### 3.1. Comparing Concurrency Models
 
-- **Step tuần tự:** một `StepExecution` xử lý chunks lần lượt; đơn giản nhất để gán delta count cho chunk.
-- **Multi-threaded step:** nhiều threads có thể xử lý chunks trong **cùng `StepExecution`**. Step-scoped reader **không** tự thành per-thread; instrumentation phải tránh race và không giả định callback tuần tự.
-- **Parallel steps:** nhiều `StepExecution` độc lập, có thể cùng tranh database.
-- **Local partitioning:** mỗi partition có worker `StepExecution` riêng trong một JVM.
-- **Remote partitioning:** worker đọc theo riêng `ExecutionContext`, cần shared `JobRepository` và message transport.
-- **Remote chunking:** manager đọc, worker xử lý chunks; metric “worker read rate” khác vì reader ở **manager**.
-- **Remote step trong Spring Batch 6.x:** đặt một step ở process khác không tự biến step thành nhiều partitions.
+- **Sequential step:** one `StepExecution` processes chunks one by one; simplest for attributing delta counts to chunks.
+- **Multi-threaded step:** multiple threads process chunks inside the **same `StepExecution`**. Step-scoped readers do **not** automatically become per-thread; instrumentation must avoid races and never assume sequential callbacks.
+- **Parallel steps:** multiple independent `StepExecution`s that may contend on the same database.
+- **Local partitioning:** each partition gets its own worker `StepExecution` inside one JVM.
+- **Remote partitioning:** workers read using their own `ExecutionContext`, requiring a shared `JobRepository` and message transport.
+- **Remote chunking:** the manager reads while workers process chunks; "worker read rate" differs because the reader lives on the **manager**.
+- **Remote step in Spring Batch 6.x:** running a step in another process does not automatically split it into multiple partitions.
 
-Với mô hình remote, **request published/ACK/reply** và **business commit** là những mốc khác nhau. Không lấy broker ACK rate làm worker business throughput.
+With remote models, **request published/ACK/reply** and **business commit** are distinct milestones. Never treat broker ACK rate as worker business throughput.
 
-## 4. Một ví dụ số: tổng rate, worker rate và tail
+## 4. A Numerical Example: Aggregate Rate, Worker Rate, and Tail
 
-Giả sử một job có 1.000.000 unique valid records:
+Suppose a job has 1,000,000 unique valid records:
 
-| Worker | Records hợp lệ do worker xử lý trong lượt chạy minh họa | Active time | Rate trong thời gian active |
+| Worker | Valid records processed in illustrative run | Active time | Rate while active |
 |---|---:|---:|---:|
-| A | 320.000 | 80 s | 4.000 items/s |
-| B | 280.000 | 70 s | 4.000 items/s |
-| C | 300.000 | 100 s | 3.000 items/s |
-| D | 100.000 | 50 s | 2.000 items/s |
+| A | 320,000 | 80 s | 4,000 items/s |
+| B | 280,000 | 70 s | 4,000 items/s |
+| C | 300,000 | 100 s | 3,000 items/s |
+| D | 100,000 | 50 s | 2,000 items/s |
 
-Tổng được đối soát là 1.000.000. Nhưng:
+The reconciled total is 1,000,000. However:
 
-- **Không lấy trung bình cộng** bốn worker rates rồi nhân 4 nếu worker hoạt động ở những khoảng thời gian không trùng nhau.
-- **Không cộng các peak không cùng thời điểm**. Muốn biết cluster throughput tại thời điểm `t`, cộng **rate của từng worker cùng cửa sổ**.
-- Nếu job wall-clock 120 giây, throughput end-to-end là khoảng `1.000.000/120≈8.333` unique records/s, **không phải** `4.000+4.000+3.000+2.000=13.000` items/s.
-- Tổng active worker-seconds = 300. Một metric hiệu quả theo active worker-second là `1.000.000/300≈3.333` items/s/active-worker-second. Nó khác cluster wall rate.
+- **Do not take the arithmetic mean** of the four worker rates and multiply by 4 if workers were active across non-overlapping intervals.
+- **Do not sum peaks from different points in time**. To know cluster throughput at instant `t`, sum **each worker's rate over the same window**.
+- If job wall-clock is 120 seconds, end-to-end throughput is roughly `1,000,000/120 ≈ 8,333` unique records/s, **not** `4,000+4,000+3,000+2,000 = 13,000` items/s.
+- Total active worker-seconds = 300. An efficiency metric per active worker-second is `1,000,000/300 ≈ 3,333` items/s/active-worker-second. That differs from cluster wall rate.
 
-Ví dụ là **số giả định để học cách tính**, không phải benchmark đo Spring Batch. Với retry/duplicate rows, tổng output unique keys có thể **nhỏ hơn** tổng writer attempts; phải điều chỉnh tử số theo business contract.
+This example uses **hypothetical numbers for learning calculations**, not a measured Spring Batch benchmark. With retries or duplicate rows, total output unique keys can be **smaller** than total writer attempts; adjust the numerator according to your business contract.
 
-### 4.1. Đường cong throughput theo thời gian
+### 4.1. Throughput Curve Over Time
 
 ~~~text
 throughput
@@ -157,44 +157,44 @@ throughput
     startup   steady   one slow partition
 ~~~
 
-Ở đoạn cuối job, nhiều worker đã hoàn tất và chỉ còn một partition nặng; aggregate rate giảm. Đó có thể là **straggler/tail**, không nhất thiết là lỗi CPU hoặc database. Cần xem partition sizes, ownership, skew và thời gian thực tế trước khi autoscale.
+Near the end of a job, many workers have finished and only one heavy partition remains; aggregate rate drops. That may be a **straggler/tail**, not necessarily a CPU or database bug. Inspect partition sizes, ownership, skew, and actual elapsed times before autoscaling.
 
-## 5. StepExecution counts: nền tảng nhưng không phải nguồn sự thật duy nhất
+## 5. StepExecution Counts: Foundational, Not the Sole Source of Truth
 
-`StepExecution` trong Spring Batch giữ các số đếm như:
+`StepExecution` in Spring Batch tracks counters such as:
 
-- `getReadCount()`: item reader đọc theo lifecycle của step.
-- `getWriteCount()`: item ghi theo writer contribution được framework ghi nhận.
-- `getFilterCount()`: item bị processor filter (ví dụ trả `null`).
+- `getReadCount()`: items read by the reader under the step lifecycle.
+- `getWriteCount()`: items written per writer contributions recorded by the framework.
+- `getFilterCount()`: items filtered by the processor (e.g., returning `null`).
 - `getReadSkipCount()`, `getProcessSkipCount()`, `getWriteSkipCount()`.
-- `getCommitCount()` và `getRollbackCount()`.
-- `getStatus()` (`BatchStatus`) và `getExitStatus()` (`ExitStatus`).
+- `getCommitCount()` and `getRollbackCount()`.
+- `getStatus()` (`BatchStatus`) and `getExitStatus()` (`ExitStatus`).
 
-**Các count có phạm vi `StepExecution`.** Khi restart, một logical partition có thể xuất hiện thêm execution mới với counts riêng. Cộng counts của nhiều attempts để đo business records cuối cùng có thể đếm lại work đã được thử hoặc bỏ sót side effects không transaction. Cần nhìn JobRepository và unique business keys cùng nhau.
+**Counts are scoped to `StepExecution`.** On restart, a logical partition can gain a new execution with its own counters. Summing counts across multiple attempts to count final business records can recount retried work or miss non-transactional side effects. Inspect `JobRepository` and unique business keys together.
 
-### 5.1. `writeCount` không phải committed new-row count
+### 5.1. `writeCount` Is Not Committed New-Row Count
 
-Trong một chunk:
+Within a chunk:
 
 ~~~text
 Reader:        500 items
-Processor:     lọc 30 items
-Writer:        nhận 470 items
-SQL:           ON CONFLICT DO NOTHING bỏ qua 20 duplicate keys
-Business DB:   tạo 450 rows mới
+Processor:     filters 30 items
+Writer:        receives 470 items
+SQL:           ON CONFLICT DO NOTHING skips 20 duplicate keys
+Business DB:   creates 450 new rows
 
 Expected:
-  writeCount theo Spring Batch có thể phản ánh 470 writer items.
-  New unique rows cho snapshot này = 450.
+  Spring Batch writeCount may reflect 470 writer items.
+  New unique rows for this snapshot = 450.
 ~~~
 
-Với trigger, multi-table writer, JPA flush, update counts đặc biệt, stored procedures hoặc downstream API, sự khác biệt còn lớn hơn. Đối soát output/ledger hoặc dùng atomic affected-row instrumentation có contract rõ ràng, không gắn tên `business_rows_committed` lên `writeCount`.
+With triggers, multi-table writers, JPA flushes, special update counts, stored procedures, or downstream APIs, the gap grows wider. Reconcile outputs/ledgers or use atomic affected-row instrumentation with a clear contract—never label `writeCount` as `business_rows_committed`.
 
-### 5.2. Đọc qua API thay vì sửa repository
+### 5.2. Read via APIs Rather Than Mutating the Repository
 
-Trong code quản lý job, sử dụng `JobExplorer`/`JobRepository` theo version để tra cứu `JobExecution` và `StepExecution`. Truy vấn đọc metadata table trong staging có thể hữu ích cho điều tra, nhưng **không sửa trực tiếp `BATCH_STEP_EXECUTION` để ép state**.
+In job management code, use `JobExplorer`/`JobRepository` for your version to look up `JobExecution` and `StepExecution`. Read-only metadata table queries in staging help investigations, yet **never directly edit `BATCH_STEP_EXECUTION` to force state**.
 
-Ví dụ read-only cho schema Spring Batch 5.x (kiểm tra bảng/cột theo version đang dùng):
+Read-only example for the Spring Batch 5.x schema (verify tables/columns for your version):
 
 ~~~sql
 SELECT STEP_EXECUTION_ID,
@@ -210,19 +210,19 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ~~~
 
-**Tính mới của số liệu:** metadata được cập nhật theo lifecycle/transaction/checkpoint; query tại một thời điểm không bảo đảm mọi worker đã commit xong. Độ trễ, clock lệch hoặc worker chết có thể khiến status `STARTED` tồn tại cho tới recovery. Đừng suy “throughput = 0” chỉ vì bảng chưa đổi trong một cửa sổ ngắn.
+**Freshness of numbers:** metadata updates follow lifecycle/transaction/checkpoint cadence; a point-in-time query does not guarantee every worker has committed. Lag, clock skew, or dead workers can leave `STARTED` status until recovery. Never conclude "throughput = 0" just because the table did not change over a short window.
 
-## 6. Ba loại số đo: counter, timer và gauge
+## 6. Three Metric Types: Counter, Timer, and Gauge
 
-| Loại | Dùng cho | Không nên dùng cho |
+| Type | Use for | Do NOT use for |
 |---|---|---|
-| **Counter** (đơn điệu trong process) | Số item được quan sát, retry, errors, completed attempts | Current queue depth, số worker đang active |
-| **Timer/histogram** | Writer call/chunk/step duration, acquire latency, partition time | Số byte backlog hiện tại |
-| **Gauge** | Active workers, pending tasks, Hikari active, queue depth/oldest age | Tổng số work đã xử lý từ đầu hệ thống |
+| **Counter** (monotonic within process) | Observed items, retries, errors, completed attempts | Current queue depth, currently active workers |
+| **Timer/histogram** | Writer call/chunk/step duration, acquire latency, partition time | Current backlog byte count |
+| **Gauge** | Active workers, pending tasks, Hikari active, queue depth/oldest age | Cumulative work processed since system start |
 
-### 6.1. Chọn tên metric không gây hiểu lầm
+### 6.1. Choosing Non-Misleading Metric Names
 
-Một bộ metric ứng dụng có thể đặt:
+An application metric set might use:
 
 ~~~text
 batch.worker.writer.calls
@@ -236,23 +236,23 @@ batch.worker.partition.queue.age
 batch.business.unique.keys.committed
 ~~~
 
-Đây là **tên metric đề xuất**, không phải danh sách metric Spring Batch tự động cấp. Với Prometheus, Micrometer thường chuyển tên thành các dạng `batch_worker_writer_items_attempted_total`, `batch_worker_step_duration_seconds_count` hoặc histogram/summary tương ứng tùy registry và cấu hình distribution. **Quan sát endpoint `/actuator/prometheus` thực tế** thay vì đoán tên xuất ra từ code.
+These are **suggested metric names**, not a list automatically emitted by Spring Batch. With Prometheus, Micrometer typically converts names into `batch_worker_writer_items_attempted_total`, `batch_worker_step_duration_seconds_count`, or corresponding histograms/summaries depending on registry and distribution settings. **Inspect the live `/actuator/prometheus` endpoint** rather than guessing exported names from code.
 
-### 6.2. Counter không xóa được các lần thử lại
+### 6.2. Counters Do Not Erase Retries
 
-Nếu một writer đã gọi cho 100 items rồi transaction rollback và retry, counter `writer.items.attempted` có thể tăng 200 trước khi một kết quả commit. Counter ấy hữu ích để phát hiện **wasted work**, nhưng không phải business committed rate.
+If a writer is invoked for 100 items, then the transaction rolls back and retries, `writer.items.attempted` can increment by 200 before a single result commits. That counter helps spot **wasted work**, not the committed business rate.
 
-Nếu metrics chỉ nằm trong memory process, pod crash làm mất những increment chưa được Prometheus scrape. Vì thế business reconciliation/ledger là nguồn sự thật cho tính đúng, còn telemetry là quan sát **best-effort**.
+If metrics live only in process memory, a pod crash loses increments not yet scraped by Prometheus. Thus, business reconciliation/ledgers are the source of truth for correctness, while telemetry provides **best-effort** visibility.
 
-## 7. Đo throughput sau chunk bằng Micrometer
+## 7. Measuring Post-Chunk Throughput with Micrometer
 
-Một thiết kế cơ bản cho **worker step xử lý chunks tuần tự trong mỗi `StepExecution`** có thể dùng `StepExecutionListener` và `ChunkListener`. Listener dưới đây đo:
+A basic design for a **worker step processing chunks sequentially per `StepExecution`** can use `StepExecutionListener` and `ChunkListener`. The listener below measures:
 
-- Delta `writeCount` sau mỗi **chunk hoàn tất thành công** theo Spring Batch lifecycle.
-- Thời gian từ `beforeStep` đến `afterStep` cho mỗi attempt có callback cuối.
-- Số chunk bị báo lỗi; không gọi chúng là “records đã mất”.
+- `writeCount` delta after each **successfully completed chunk** in the Spring Batch lifecycle.
+- Elapsed time from `beforeStep` to `afterStep` for each attempt reaching its final callback.
+- Chunks reporting errors; do not call these "lost records."
 
-### 7.1. Worker listener
+### 7.1. Worker Listener
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -336,7 +336,7 @@ public class WorkerThroughputMetricsListener
                                 TimeUnit.NANOSECONDS);
             }
         }
-        return null; // Không ghi đè ExitStatus có sẵn.
+        return null; // Do not override existing ExitStatus.
     }
 
     private static String statusTag(BatchStatus status) {
@@ -346,11 +346,11 @@ public class WorkerThroughputMetricsListener
 }
 ~~~
 
-Đây là **instrumentation minh họa cho chunk tuần tự theo `StepExecution`**. `afterChunk` được gọi khi chunk được xử lý thành công theo transaction lifecycle; delta `getWriteCount` đo **writer items được StepExecution ghi nhận**, không đếm row database mới. Nếu dùng **multi-threaded chunks trong cùng một `StepExecution`**, hai callbacks có thể chạy đồng thời và phép `getWriteCount()/put()` đơn giản không đảm bảo delta chính xác; phải dùng synchronization/snapshot atomic hoặc instrument **per chunk contribution** theo concurrency model, với kiểm thử race riêng.
+This is **illustrative instrumentation for sequential chunks per `StepExecution`**. `afterChunk` runs when a chunk succeeds in the transaction lifecycle; delta `getWriteCount` measures **writer items recorded on `StepExecution`**, not newly created DB rows. With **multi-threaded chunks in the same `StepExecution`**, two callbacks can run concurrently and naive `getWriteCount()/put()` does not guarantee exact deltas; use atomic synchronization/snapshots or instrument **per-chunk contributions** under that concurrency model, with dedicated race tests.
 
-**Giới hạn khác:** nếu worker process chết ngay trước `afterChunk` hoặc `afterStep`, metric trong JVM có thể thiếu; nếu tiến trình crash mà business DB đã commit, instrumentation không đủ xác nhận đúng dữ liệu. Nếu một `StepExecution` đã có counts từ checkpoint khi restart theo cách đặc thù, cần kiểm tra giá trị đầu của delta; thiết kế test phải xác minh không đếm lại progress.
+**Other limitations:** if a worker process dies right before `afterChunk` or `afterStep`, in-JVM metrics may lag; if a process crashes after the business DB committed, instrumentation alone cannot confirm data accuracy. If a `StepExecution` already starts with checkpointed counts under a specialized restart flow, verify the initial delta baseline; tests must ensure progress is not recounted.
 
-### 7.2. Đăng ký listener vào worker step
+### 7.2. Registering the Listener on the Worker Step
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -361,7 +361,7 @@ import org.springframework.batch.item.ItemWriter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.transaction.PlatformTransactionManager;
 
-// Trong class @Configuration, các bean phụ thuộc đã được cung cấp:
+// Inside a @Configuration class with dependency beans provided:
 @Bean
 public Step eventWorkerStep(
         JobRepository jobRepository,
@@ -381,19 +381,19 @@ public Step eventWorkerStep(
 }
 ~~~
 
-`SourceEvent` là DTO/record ứng dụng tự định nghĩa. Đoạn trên chỉ là **wiring snippet**, cần bean reader, writer, datasource và `Job`/manager/worker topology. Nếu reader cũng implement `ItemStream` để checkpoint, bảo đảm Spring Batch nhận đúng interface/lifecycle; đặc biệt với scoped proxy hãy đăng ký reader là loại `ItemStreamReader`/concrete type phù hợp thay vì che nó sau bean type quá chung. Với worker partitioning, reader nên late-bind `ExecutionContext` qua `@StepScope` và không chia sẻ cursor mutable giữa executions.
+`SourceEvent` is an application-defined DTO/record. The snippet above is only a **wiring snippet**; you still need reader, writer, datasource, and `Job`/manager/worker topology beans. If the reader also implements `ItemStream` for checkpointing, ensure Spring Batch sees the proper interface/lifecycle—especially with scoped proxies, register the reader as `ItemStreamReader`/an appropriate concrete type instead of hiding it behind too generic a bean type. With worker partitioning, the reader should late-bind `ExecutionContext` via `@StepScope` and never share mutable cursors across executions.
 
-### 7.3. Đừng gắn partition ID làm metric label vô hạn
+### 7.3. Never Tag Partition IDs as Unbounded Metric Labels
 
-Một `StepExecution` remote có thể có tên `eventWorkerStep:partition-0042`; nếu lấy nguyên tên step làm tag cho Prometheus, mỗi job tạo hàng trăm time-series mới. Trong ví dụ, label `role=event-worker` có số giá trị cố định. Giữ `jobExecutionId`, `stepExecutionId`, `partitionName` và `workerInstanceId` trong **structured logs/traces**, hoặc dùng dashboard chi tiết theo event/metadata store riêng.
+A remote `StepExecution` may be named `eventWorkerStep:partition-0042`; using the raw step name as a Prometheus tag creates hundreds of new time series per job. In the example, `role=event-worker` has a fixed set of values. Keep `jobExecutionId`, `stepExecutionId`, `partitionName`, and `workerInstanceId` in **structured logs/traces**, or use a dedicated event/metadata-store detail dashboard.
 
-Nếu cần so throughput theo job/step, dùng tag **logical job/worker step name** có cardinality giới hạn, không dùng full partition-qualified step names một cách mù quáng.
+To compare throughput by job/step, use a **logical job/worker step name** tag with bounded cardinality rather than blindly using full partition-qualified step names.
 
-## 8. Đo writer call latency mà không gọi nó là committed throughput
+## 8. Measuring Writer Call Latency Without Calling It Committed Throughput
 
-Trong job ghi JDBC, `ItemWriter.write(...)` có thể gọi `executeBatch()` và trả về **trước commit transaction**. Ở JPA, `EntityManager.flush()` có thể thực thi SQL nhưng transaction vẫn còn khả năng rollback. Với remote workers, message ACK và metadata update lại là các ranh giới khác.
+In JDBC write jobs, `ItemWriter.write(...)` may call `executeBatch()` and return **before transaction commit**. In JPA, `EntityManager.flush()` can execute SQL while the transaction can still roll back. With remote workers, message ACKs and metadata updates introduce further boundaries.
 
-Một decorator nhỏ đo thời gian writer method:
+A small decorator to time the writer method:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -438,15 +438,15 @@ public final class TimedItemWriter<T> implements ItemWriter<T> {
 }
 ~~~
 
-**Chú ý:**
+**Notes:**
 
-- `items.attempted` có thể tăng nhiều lần với cùng item khi retry/rollback.
-- Timer đo cả lần gọi writer **thành công và thất bại**; có thể thêm error counter/classification.
-- Decorator này **chỉ implement `ItemWriter`**. Nếu delegate còn implement `ItemStream`, `ItemStream` lifecycle có thể bị che qua wrapper; cần forward `open/update/close` hoặc đăng ký delegate đúng interface với framework.
-- Với worker dùng một writer singleton concurrent, phải kiểm tra thread safety của **delegate**, không mặc định wrapper giải quyết sự an toàn.
-- Tên metric `writer.call.duration` **không phải** `business.commit.duration`. Để đo commit cần hook/transaction metrics phù hợp, và để đo business output phải xét **database đã commit**.
+- `items.attempted` can increment multiple times for the same items during retries/rollbacks.
+- The timer measures both **successful and failed** writer calls; you can add an error counter/classification.
+- This decorator **only implements `ItemWriter`**. If the delegate also implements `ItemStream`, the wrapper can hide `ItemStream` lifecycle methods; forward `open/update/close` or register the delegate properly with the framework.
+- If workers share a concurrent singleton writer, verify thread safety of the **delegate**—do not assume the wrapper makes it thread-safe.
+- `writer.call.duration` is **not** `business.commit.duration`. Measuring commits requires appropriate transaction hooks/metrics, and measuring business output requires inspecting the **committed database**.
 
-### 8.1. Những thời điểm có thể ghi nhận “thành công”
+### 8.1. Moments When "Success" Can Be Recorded
 
 ~~~mermaid
 sequenceDiagram
@@ -455,20 +455,20 @@ sequenceDiagram
     participant J as JobRepository
     participant B as Broker
     W->>D: JDBC batch SQL
-    D-->>W: executeBatch trả về
-    Note over W,D: Writer-call timer dừng tại đây
+    D-->>W: executeBatch returns
+    Note over W,D: Writer-call timer stops here
     W->>D: COMMIT chunk transaction
     D-->>W: Commit acknowledged
-    Note over W,D: Business output theo transaction policy
-    W->>J: Metadata/checkpoint theo lifecycle
-    W-->>B: Reply / ACK theo transport
+    Note over W,D: Business output per transaction policy
+    W->>J: Metadata/checkpoint per lifecycle
+    W-->>B: Reply / ACK per transport
 ~~~
 
-Thứ tự giữa business commit, metadata persistence và ACK **phụ thuộc topology và transaction managers**; sơ đồ nêu các mốc cần phân biệt, không phải cam kết thứ tự áp dụng cho mọi cấu hình. Với business DB và `JobRepository` cùng local transaction, một phần mốc có thể nguyên tử; nếu là hai DB/broker tách biệt, không có atomicity mặc định.
+Ordering among business commit, metadata persistence, and ACK **depends on topology and transaction managers**; the diagram highlights milestones to distinguish, not a guaranteed ordering across all configurations. When the business DB and `JobRepository` share a local transaction, part of these milestones may be atomic; across separate DBs/brokers, there is no automatic atomicity.
 
-## 9. Một business ledger để đo “đã commit đúng” thay cho writer attempts
+## 9. A Business Ledger for Measuring "Committed Correctly" Instead of Writer Attempts
 
-Giả sử nguồn có một snapshot các event bất biến. Writer đưa kết quả vào bảng với **unique business key**:
+Suppose the source provides an immutable snapshot of events. The writer persists results into a table with a **unique business key**:
 
 ~~~sql
 CREATE TABLE source_events (
@@ -489,7 +489,7 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Mỗi `(snapshot_key,event_id)` là một logical business record. Nếu item có thể bị replay:
+Each `(snapshot_key,event_id)` is one logical business record. If items can be replayed:
 
 ~~~sql
 INSERT INTO processed_events
@@ -498,9 +498,9 @@ VALUES (:snapshotKey, :eventId, :tenantId, :amountCents)
 ON CONFLICT (snapshot_key, event_id) DO NOTHING;
 ~~~
 
-Với PostgreSQL, `DO NOTHING` khiến duplicate insert có thể ảnh hưởng 0 row; DB không thêm một output key nữa. **Tuy nhiên**, nếu cùng key đến với amount khác, `DO NOTHING` sẽ che khác biệt payload. Trong production phải xác định snapshot bất biến, checksum/version policy và hành vi detect/quarantine khi key tái sử dụng không đúng.
+In PostgreSQL, `DO NOTHING` causes duplicate inserts to affect 0 rows; the DB does not add another output key. **However**, if the same key arrives with a different amount, `DO NOTHING` masks the payload conflict. In production, enforce an immutable snapshot, checksum/version policies, and detection/quarantine when keys are improperly reused.
 
-### 9.1. Đối soát số unique business keys
+### 9.1. Reconciling Unique Business Keys
 
 ~~~sql
 SELECT count(*) AS committed_unique_keys,
@@ -509,12 +509,12 @@ FROM processed_events
 WHERE snapshot_key = :snapshotKey;
 ~~~
 
-Với primary key ở trên, `count(*)` tương đương số unique `event_id` trong snapshot. Nếu schema không có uniqueness, phải kiểm tra cả duplicates.
+With the primary key above, `count(*)` equals unique `event_id`s in the snapshot. Without a uniqueness constraint, you must check for duplicates as well.
 
-Sử dụng **snapshot đầu vào cố định** để tính expected:
+Use a **fixed input snapshot** to compute expected outputs:
 
 ~~~sql
--- Input có nhưng output thiếu:
+-- Present in input but missing from output:
 SELECT event_id, tenant_id, amount_cents
 FROM source_events
 WHERE snapshot_key = :snapshotKey
@@ -525,7 +525,7 @@ WHERE snapshot_key = :snapshotKey;
 ~~~
 
 ~~~sql
--- Output không khớp input:
+-- Output not matching input:
 SELECT event_id, tenant_id, amount_cents
 FROM processed_events
 WHERE snapshot_key = :snapshotKey
@@ -535,33 +535,33 @@ FROM source_events
 WHERE snapshot_key = :snapshotKey;
 ~~~
 
-Hai tập đều rỗng là một kiểm tra tốt cho phép biến đổi **identity** minh họa. Với processor biến đổi/filter, phải so với **expected transformed dataset**, không đơn giản so output với raw input. `EXCEPT` so theo set; nếu không có unique constraint, cần kiểm tra multiplicity riêng.
+Both sets being empty is a strong check for this illustrative **identity** transform. When a processor transforms or filters, compare against the **expected transformed dataset** rather than raw input. `EXCEPT` uses set semantics; without unique constraints, check multiplicity separately.
 
-### 9.2. Tính tốc độ hoàn tất có ích
+### 9.2. Calculating Useful Completion Rate
 
-Đối với một snapshot duy nhất, khi dashboard poll count ở `t_1` và `t_2`:
+For a single snapshot, when a dashboard polls counts at `t_1` and `t_2`:
 
 \[
 R_{\mathrm{new\ keys}}\approx
 \frac{C(t_2)-C(t_1)}{t_2-t_1}
 \]
 
-Đây là **ước tính bằng polling output table**, đúng khi tập output tăng đơn điệu, không có delete/overwrite làm thay đổi count và không có job khác dùng cùng snapshot. Không chạy `COUNT(*)` trên bảng khổng lồ mỗi vài giây trong production chỉ để tạo dashboard: dùng audit table/counter theo transaction, change stream hoặc scheduled aggregation với ngân sách rõ ràng.
+This is a **polling-based estimate on the output table**, valid when the output set grows monotonically, no deletes/overwrites alter counts, and no other job writes to the same snapshot. Never run `COUNT(*)` over huge tables every few seconds in production just for a dashboard: use transactional audit tables/counters, change streams, or budgeted scheduled aggregations.
 
-### 9.3. Metrics sau commit vẫn có giới hạn
+### 9.3. Even Post-Commit Metrics Have Limits
 
-Có thể đăng ký transaction synchronization `afterCommit` để tăng counter **sau khi business DB transaction commit**, nhưng:
+You can register a transaction synchronization `afterCommit` callback to increment a counter **after the business DB transaction commits**, yet:
 
-- Callback trong process có thể không chạy nếu process chết ngay sau database commit.
-- Một chunk writer có thể chứa nhiều duplicate `DO NOTHING`, không biết số new rows nếu chỉ nhìn `Chunk.size()`.
-- Callback không chứng minh broker/metadata/resource khác đã commit.
-- Counter exporter/scraper có thể mất số liệu trong cửa sổ crash.
+- An in-process callback will not run if the process dies immediately after DB commit.
+- A writer chunk may contain many `DO NOTHING` duplicates, so `Chunk.size()` does not reveal new rows.
+- The callback does not prove a broker, metadata store, or other resource committed.
+- Exporters/scrapers can still drop increments during a crash window.
 
-**Vì vậy, business ledger/output là nguồn xác thực tính đúng; metric sau commit chỉ giúp quan sát gần thời gian thực.** Với nghiệp vụ yêu cầu kế toán chính xác, dùng một ledger/event table được commit cùng business state rồi tổng hợp sau, thay vì lấy in-memory Micrometer counter làm sổ cái.
+**Therefore, the business ledger/output is the source of truth for correctness; post-commit metrics only support near-real-time visibility.** When accounting precision is required, write to a ledger/event table inside the same transaction as business state and aggregate later rather than relying on an in-memory Micrometer counter as a ledger.
 
-## 10. Prometheus: tính rate đúng với counters và pod restart
+## 10. Prometheus: Computing Rates Correctly Across Counters and Pod Restarts
 
-Prometheus là ví dụ phổ biến khi Spring Boot có Micrometer registry/Actuator. Nếu custom counter `batch.worker.chunk.writer.items.observed` được xuất ra thành `batch_worker_chunk_writer_items_observed_total`, query rate:
+Prometheus is a common choice with Spring Boot Micrometer/Actuator. If custom counter `batch.worker.chunk.writer.items.observed` exports as `batch_worker_chunk_writer_items_observed_total`, query rate with:
 
 ~~~promql
 sum(
@@ -569,11 +569,11 @@ sum(
 )
 ~~~
 
-**Tên metric Prometheus phải được kiểm tra trên endpoint thực**, tùy registry naming conventions. Query trên đo **writer-item delta quan sát ở chunk callback**, không phải committed new business-key rate.
+**Verify exact Prometheus metric names on the live endpoint**, depending on registry naming conventions. This query measures **writer-item deltas observed at the chunk callback**, not the committed new business-key rate.
 
-### 10.1. Aggregation đúng theo thời gian
+### 10.1. Time-Aligned Aggregation
 
-Nếu có label `role` và `instance`:
+With `role` and `instance` labels:
 
 ~~~promql
 sum by (role) (
@@ -581,7 +581,7 @@ sum by (role) (
 )
 ~~~
 
-`rate` tính biến thiên counter trong cùng cửa sổ, có xử lý các lần counter reset khi process restart theo thuật toán Prometheus. Sau đó `sum` cộng **cùng khoảng thời gian** giữa các instances. Không viết:
+`rate` calculates counter change over the same window while handling counter resets on process restarts per Prometheus's algorithm. Then `sum` adds values **over the same time interval** across instances. Do not write:
 
 ~~~promql
 rate(
@@ -589,37 +589,37 @@ rate(
 )
 ~~~
 
-như phép thay thế tương đương: cộng counters qua pods trước khi tính rate có thể làm counter reset, pod churn hoặc metric mất/xuất hiện gây sai lệch. Thực tế PromQL còn yêu cầu cú pháp subquery riêng khi dùng range trên biểu thức; **tính `rate` ở mức series trước, rồi mới aggregate**.
+as an equivalent: summing counters across pods before taking `rate` lets counter resets, pod churn, and appearing/disappearing series corrupt the calculation. In fact, PromQL requires subquery syntax for range selectors on expressions; **apply `rate` at the series level first, then aggregate**.
 
-### 10.2. Counter theo lần hoàn tất step không vẽ mượt được
+### 10.2. Step-Completion Counters Do Not Plot Smoothly
 
-Nếu chỉ increment `batch.worker.step.items.written` **sau khi step hoàn tất**, đồ thị sẽ có spike ở lúc finish rồi bằng 0 khi step đang chạy. Nó không đại diện instantaneous throughput của một worker đang xử lý 60 phút.
+If you only increment `batch.worker.step.items.written` **after the step completes**, the chart shows a spike at finish and stays 0 while running. It does not reflect the instantaneous throughput of a worker running for 60 minutes.
 
-Để thấy progress trong lúc chạy, dùng:
+To see progress while running, use:
 
-- Counter tăng sau mỗi successful chunk, với caveat counts ở phần 7.
-- Instrumentation reader/writer per attempt để xem pipeline stage rate (phải gắn nhãn đúng).
-- Business ledger/outbox metrics được cập nhật sau commit để theo dõi accepted outcomes.
-- Periodic `StepExecution` snapshot kết hợp checkpoint, nhưng không dùng delta thiếu timestamp mà đoán tốc độ.
+- Counters incremented after each successful chunk, with the caveats in section 7.
+- Per-attempt reader/writer instrumentation to see stage rates (properly labeled).
+- Business ledger/outbox metrics updated post-commit to track accepted outcomes.
+- Periodic `StepExecution` snapshots paired with checkpoints, without guessing rates from timestamp-less deltas.
 
-### 10.3. Counter, gauge và histogram trong PromQL
+### 10.3. Counters, Gauges, and Histograms in PromQL
 
-Một vài truy vấn minh họa (sau khi xác minh metric names):
+A few illustrative queries (after verifying metric names):
 
 ~~~promql
-# Số writer items được ghi nhận trong 15 phút:
+# Writer items observed over 15 minutes:
 sum(increase(batch_worker_chunk_writer_items_observed_total[15m]))
 
-# Tốc độ writer attempts cho mỗi role:
+# Writer attempt rate per role:
 sum by (role) (
   rate(batch_worker_writer_items_attempted_total[5m])
 )
 
-# Số worker executions đang hoạt động (nếu có gauge này):
+# Active worker executions (if this gauge exists):
 sum(batch_worker_active_executions)
 ~~~
 
-Histogram p95 writer-call:
+P95 writer-call duration histogram:
 
 ~~~promql
 histogram_quantile(
@@ -630,53 +630,53 @@ histogram_quantile(
 )
 ~~~
 
-**Điều kiện:** metric Timer phải được cấu hình xuất histogram buckets phù hợp; nếu chỉ có count/sum, `_bucket` có thể không tồn tại. Không lấy average latency để thay thế p95. Với Micrometer Timer, time unit và suffix `_seconds` phụ thuộc exporter; hãy kiểm tra bằng scrape thực tế.
+**Precondition:** the `Timer` metric must be configured to export appropriate histogram buckets; with only count/sum, `_bucket` may not exist. Never substitute average latency for P95. With Micrometer `Timer`s, time units and `_seconds` suffixes depend on the exporter; confirm via a live scrape.
 
-### 10.4. Hiểu giới hạn dữ liệu bị mất khi pod chết
+### 10.4. Understand Data Loss Boundaries on Pod Crashes
 
-Giả sử worker commit 100.000 business events rồi chết trước lần scrape tiếp theo. Prometheus có thể không bao giờ nhận tất cả local counter increments. Sau restart, counter mới bắt đầu từ 0. `rate` xử lý reset **trên những mẫu nó nhìn thấy**, không thể phục hồi một increment chưa từng được gửi.
+Suppose a worker commits 100,000 business events and then dies before the next scrape. Prometheus may never see all local counter increments. After restart, the new counter starts at 0. `rate` handles resets **on the samples it saw**—it cannot recover increments that were never scraped.
 
-Do đó:
+Therefore:
 
-- Dùng counters phục vụ **quan sát xu hướng và cảnh báo**.
-- Dùng bảng business output/ledger/JobRepository phục vụ **đối soát chính xác**.
-- Với pod ngắn sống dưới scrape interval, cân nhắc push/OTLP/export chiến lược phù hợp, nhưng không coi bất kỳ exporter nào là nguồn sự thật tuyệt đối khi process crash.
+- Use counters for **trend observation and alerting**.
+- Use business output tables, ledgers, and `JobRepository` for **exact reconciliation**.
+- For pods shorter-lived than the scrape interval, consider push/OTLP/export strategies suited to your architecture, while never treating any exporter as an absolute source of truth across crashes.
 
-### 10.5. Tránh high-cardinality tags
+### 10.5. Avoid High-Cardinality Tags
 
-Không dùng:
+Do not use:
 
 ~~~text
 requestId, eventId, jobExecutionId,
-stepExecutionId, partitionName có hàng nghìn giá trị,
-fileName, raw SQL, input path tùy ý
+stepExecutionId, partitionName with thousands of values,
+arbitrary fileName, raw SQL, input path
 ~~~
 
-làm tags Prometheus trên mỗi item/attempt. Các giá trị ấy phù hợp cho **structured logs/tracing hoặc bảng kiểm soát**, với retention/access controls. Tags nên ổn định: `jobName`/logical `stepRole`, environment, worker role, status category, pool name, retryable error class.
+as Prometheus tags per item/attempt. Those fields belong in **structured logs/traces or audit tables** with proper retention and access controls. Keep tags stable: `jobName`/logical `stepRole`, environment, worker role, status category, pool name, retryable error class.
 
-`workerInstanceId`/pod name có thể dùng trong dashboard ngắn hạn phục vụ debug, nhưng pod churn làm series tăng. Khi cần so worker process, dùng platform labels có retention/aggregation policy phù hợp và tránh kết hợp với cả execution/partition ID trên mọi metric.
+`workerInstanceId`/pod name can work on short-term debug dashboards, yet pod churn inflates series. When comparing worker processes, use platform labels with suitable retention/aggregation policies and avoid combining them with execution/partition IDs on every metric.
 
-## 11. Bảng thông số “worker throughput dashboard” nên có gì?
+## 11. What Should a "Worker Throughput Dashboard" Contain?
 
-Một dashboard hữu ích không chỉ là một số lớn “records/s”. Nên bố trí theo đường đi của một job:
+A useful dashboard is more than one giant "records/s" number. Organize it along a job's path:
 
-| Khu vực | Chart/metric | Mục đích |
+| Area | Chart/metric | Purpose |
 |---|---|---|
-| **Ingress & dispatch** | Job arrivals, partition requests, broker queue age | Có work chờ trước khi worker không? |
-| **Worker active** | Active worker executions, active pods/threads | Thực tế dùng bao nhiêu worker slots? |
-| **Read/processor** | Read rate, filter rate, process latency | Bottleneck ở input hoặc CPU? |
-| **Writer/commit** | Writer attempts/s, successful-chunk item delta/s, writer-call p95, commit latency | Ghi vào DB có chậm không? |
-| **Business result** | New unique committed business keys/s, reconciliation mismatch | Throughput **có ích** |
-| **Retry/failures** | Rollbacks, retries, skips, deadlocks, failed partitions | Có đang làm lại cùng dữ liệu? |
-| **Partition tail** | Active/completed partitions, p95/max partition elapsed | Có straggler không? |
-| **Resources** | Hikari pending, DB lock/WAL/IO, GC/CPU, broker redelivery | Scale bị giới hạn bởi đâu? |
-| **SLO** | Time-to-first-chunk, job wall-clock, deadline misses | Người dùng nhận kết quả kịp không? |
+| **Ingress & dispatch** | Job arrivals, partition requests, broker queue age | Is work waiting before reaching workers? |
+| **Worker active** | Active worker executions, active pods/threads | How many worker slots are truly busy? |
+| **Read/processor** | Read rate, filter rate, process latency | Is the bottleneck input I/O or CPU? |
+| **Writer/commit** | Writer attempts/s, successful-chunk item delta/s, writer-call P95, commit latency | Are DB writes slow? |
+| **Business result** | New unique committed business keys/s, reconciliation mismatches | **Useful** throughput |
+| **Retry/failures** | Rollbacks, retries, skips, deadlocks, failed partitions | Are we reprocessing the same data? |
+| **Partition tail** | Active/completed partitions, P95/max partition elapsed | Is there a straggler? |
+| **Resources** | Hikari pending, DB lock/WAL/IO, GC/CPU, broker redelivery | What is capping scale? |
+| **SLO** | Time-to-first-chunk, job wall-clock, deadline misses | Are users getting results on time? |
 
-Một biểu đồ writer attempts/s tăng mạnh trong khi committed unique keys/s không đổi là **dấu hiệu điều tra**: duplicate delivery, retry, `DO NOTHING`, rollbacks hoặc logic thiếu tính idempotency có thể làm app bận mà output mới không tăng.
+A chart where writer attempts/s jumps while committed unique keys/s stays flat is a **red flag for investigation**: duplicate delivery, retries, `DO NOTHING`, rollbacks, or missing idempotency may be keeping the app busy without producing new output.
 
-### 11.1. Quan hệ giữa các rates
+### 11.1. Relationships Among Rates
 
-Trong một pipeline đơn giản không retry:
+In a simple pipeline with no retries:
 
 ~~~text
 read items
@@ -686,24 +686,24 @@ read items
           └─ new committed business output
 ~~~
 
-Nếu người học thấy `read_rate > write_rate`, cần xem filter/skip và backpressure; không luôn kết luận writer bị nghẽn. Nếu `writer_attempt_rate > read_rate` theo một thời điểm, có thể các rates được tính trên **khác cửa sổ** hoặc writer retries làm phát sinh nhiều attempts.
+If you see `read_rate > write_rate`, check filtering/skipping and backpressure rather than automatically assuming the writer is stuck. If `writer_attempt_rate > read_rate` at some instant, the rates may span **different windows** or writer retries may be generating extra attempts.
 
-### 11.2. Phân biệt instantaneous và cumulative views
+### 11.2. Distinguish Instantaneous and Cumulative Views
 
-- **Instantaneous (rolling window):** xem burst, stall, backpressure và recovery.
-- **Cumulative per step:** xem tổng số read/write/skip/commit và tiến độ hoàn tất.
-- **Cumulative per business snapshot:** biết bao nhiêu unique keys đã được chấp nhận.
-- **Job-level wall-clock:** biết pipeline có đáp ứng SLA end-to-end không.
+- **Instantaneous (rolling window):** reveals bursts, stalls, backpressure, and recovery.
+- **Cumulative per step:** reveals total read/write/skip/commit counts and completion progress.
+- **Cumulative per business snapshot:** shows how many unique keys have been accepted.
+- **Job-level wall-clock:** shows whether the pipeline meets its end-to-end SLA.
 
-Không dùng cumulative counter dạng đường đi lên để suy throughput tăng nếu chưa lấy `rate`. Đường đếm luôn tăng **không** có nghĩa tốc độ đang tăng.
+Never read an upward-sloping cumulative counter as rising throughput without taking `rate`. An always-increasing counter does **not** mean speed is increasing.
 
-## 12. Partition skew: worker chậm không nhất thiết do CPU yếu
+## 12. Partition Skew: A Slow Worker Does Not Necessarily Mean Weak CPU
 
-Trong remote partitioning, `Partitioner` tạo một tập work units. Hai partitions có số ID gần bằng nhau **không có nghĩa** có số row/tốn thời gian tương đương nếu dữ liệu có gaps, độ lớn payload khác nhau, hoặc một partition xử lý nhiều hot customers.
+In remote partitioning, `Partitioner` produces a set of work units. Two partitions with neighboring IDs do **not** guarantee equal row counts or durations if data has gaps, varying payload sizes, or one partition hits hot customers.
 
 ~~~mermaid
 gantt
-    title Worker execution durations - minh họa
+    title Worker execution durations - illustration
     dateFormat  X
     axisFormat %s
     section Worker A
@@ -719,42 +719,42 @@ gantt
     P6 : 35, 76
 ~~~
 
-Biểu đồ Gantt là **timeline giả định**. Worker C giữ partition P2 lâu hơn; các worker khác đã rảnh sau 76–90 giây nhưng job phải đợi tới 120 giây. Trong trường hợp này, **job tail** là vấn đề phân tải, không chỉ rate trung bình.
+This Gantt chart is a **hypothetical timeline**. Worker C holds partition P2 longer; other workers finish by 76–90 seconds, yet the job must wait until 120 seconds. Here, the **job tail** is a load-distribution issue, not just average rate.
 
-### 12.1. Các dấu hiệu skew
+### 12.1. Signs of Skew
 
-- Partition p50 hoàn thành sau 30 giây nhưng p99/max mất 180 giây.
-- Một worker có readCount thấp nhưng step duration cao: item khó, DB lock hoặc I/O.
-- Các workers idle nhiều khi vẫn còn **một partition rất lớn**.
-- Các partitions có cùng số row nhưng khác biệt rất lớn về bytes xử lý, SQL complexity hoặc external API latency.
-- Một vài tenant/customer keys xuất hiện ở nhiều partitions làm lock contention.
+- P50 partition finishes in 30 seconds while P99/max takes 180 seconds.
+- One worker has low `readCount` yet high step duration: expensive items, DB locks, or I/O.
+- Other workers sit mostly idle while **one huge partition** remains.
+- Partitions have similar row counts yet wildly different processed bytes, SQL complexity, or external API latency.
+- A few tenant/customer keys span multiple partitions and cause lock contention.
 
-### 12.2. Tính metrics skew
+### 12.2. Computing Skew Metrics
 
-Với `k` partitions đã hoàn thành và các durations `T_i`:
+For `k` completed partitions with durations `T_i`:
 
 \[
 T_{\mathrm{mean}}=\frac{1}{k}\sum_{i=1}^{k}T_i,\qquad
 \mathrm{skewRatio}=\frac{\max_i T_i}{\mathrm{median}(T_i)}
 \]
 
-`max/median` cho một tín hiệu về tail nhưng không phải chỉ số chuẩn bắt buộc của Spring Batch. Nếu một partition có 100 lần nhiều business rows hơn partition khác, so duration thô **không công bằng**; nên báo cả `duration/unique-record`, payload bytes, retry count và resource wait. Với số partition ít, p99 estimate không ổn định; báo **max** và phân bố thực.
+`max/median` gives a tail signal, though it is not a mandatory Spring Batch standard metric. If one partition has 100× more business rows than another, comparing raw duration is **unfair**; report `duration/unique-record`, payload bytes, retry counts, and resource waits too. With few partitions, P99 estimates are unstable; report **max** and actual distributions.
 
-### 12.3. Một đơn vị phân vùng cần giữ tính đúng qua restart
+### 12.3. A Partition Unit Must Preserve Correctness Across Restarts
 
-Để làm skew nhỏ hơn, có thể:
+To reduce skew, you can:
 
-1. Chia partitions thành nhiều ranges nhỏ hơn, nhưng **không** tạo hàng triệu `StepExecution` làm metadata/broker quá tải.
-2. Chia theo estimated weight (row count/bytes/tenant complexity) thay vì chỉ ID interval.
-3. Dùng dynamic work claiming ở tầng thiết kế phù hợp, giữ logical work IDs/idempotency.
-4. Tránh hai partitions cùng ghi hot aggregate key nếu có thể chia theo **write ownership**.
-5. Đo cost trên **cùng immutable snapshot**, phân tích skew trước khi thay partition plan.
+1. Split partitions into smaller ranges, without creating millions of `StepExecution`s that overload metadata or the broker.
+2. Partition by estimated weight (row counts/bytes/tenant complexity) instead of raw ID intervals.
+3. Use dynamic work claiming at an appropriate design layer while preserving logical work IDs and idempotency.
+4. Avoid having two partitions update the same hot aggregate key when you can shard by **write ownership**.
+5. Measure cost on the **same immutable snapshot**, analyzing skew before changing the partition plan.
 
-**Cực kỳ quan trọng:** một job đã fail và cần restart thường dựa trên **partition names, `ExecutionContext` và checkpoint đã lưu**. Không đổi `gridSize`/partition plan giữa chừng rồi giả định restart tiếp tục đúng. Tái phân vùng cần chính sách migration/reconciliation riêng.
+**Critically important:** a failed job needing restart usually relies on **saved partition names, `ExecutionContext`, and checkpoints**. Never change `gridSize`/partition plan mid-run and assume restart will continue cleanly. Re-partitioning requires an explicit migration/reconciliation policy.
 
-### 12.4. Distinguish slow partition và slow worker
+### 12.4. Distinguish a Slow Partition from a Slow Worker
 
-Nếu cùng partition P7 luôn chậm dù chạy trên pod khác, lỗi có thể do dữ liệu P7/hot key. Nếu mọi partition trên pod B chậm, có thể node throttling, GC, network, DB connection pool cấu hình khác hoặc consumer setup. Cần log/trace:
+If partition P7 is always slow regardless of which pod runs it, the culprit is likely P7's data or hot keys. If every partition running on pod B is slow, check node throttling, GC, network, differing DB connection pool config, or consumer setup. Log/trace:
 
 ~~~text
 jobExecutionId, stepExecutionId, partitionName,
@@ -764,21 +764,21 @@ readCount, writeCount, retryCount,
 poolWaitMs, dbLockWaitMs, errorCategory
 ~~~
 
-Không đưa tất cả các ID vào Prometheus labels; giữ correlation chi tiết trong logs/trace hoặc bảng audit của test/operations.
+Do not push all those IDs into Prometheus labels; keep detailed correlation in logs/traces or operational/test audit tables.
 
-## 13. Worker utilization: bận xử lý hay chỉ đang đợi?
+## 13. Worker Utilization: Busy Processing or Just Waiting?
 
-**Utilization** có ít nhất ba nghĩa:
+**Utilization** has at least three meanings:
 
-1. **Allocated utilization:** pod/worker process được cấp tài nguyên và đang có assigned `StepExecution`.
-2. **CPU utilization:** CPU thực đang tính toán so với quota/cores.
-3. **Useful utilization:** thời gian làm việc tạo kết quả hữu ích thay vì idle/retry/wait.
+1. **Allocated utilization:** worker pod/process has allocated resources and holds an assigned `StepExecution`.
+2. **CPU utilization:** CPU actually computing relative to quota/cores.
+3. **Useful utilization:** time spent producing valid work rather than sitting idle, retrying, or waiting.
 
-Một pod có CPU 5%, có một worker `STARTED` và Hikari active connection = 1 có thể đang **chờ DB row lock**, không phải “rảnh để nhận thêm job”.
+A pod at 5% CPU with one `STARTED` worker and Hikari active connections = 1 may be **blocked on a DB row lock**, not "free to take more jobs."
 
-### 13.1. Worker active count
+### 13.1. Worker Active Count
 
-Gợi ý metric:
+Suggested metrics:
 
 ~~~text
 batch.worker.active.executions{role="event-worker"} = 0..N
@@ -786,51 +786,51 @@ batch.worker.pending.assignments{role="event-worker"} = ...
 batch.worker.idle.slots{role="event-worker"} = ...
 ~~~
 
-Các gauge này phải được cập nhật khi StepExecution start/finish/fail và khi process restart; cần đối chiếu với broker consumer state/JobRepository vì pod có thể crash trước callback decrement. In-memory gauge ở pod đã chết biến mất, không tự báo sự thật của execution còn `STARTED` trong repository.
+Update these gauges when `StepExecution` starts/finishes/fails and upon process restarts; cross-check against broker consumer state/`JobRepository` because a pod can crash before its decrement callback runs. An in-memory gauge on a dead pod vanishes and does not reflect an execution still `STARTED` in the repository.
 
-### 13.2. Công thức capacity-slot utilization
+### 13.2. Capacity-Slot Utilization Formula
 
-Nếu cluster có `C` worker slots và quan sát trong khoảng `T`:
+If a cluster has `C` worker slots observed over interval `T`:
 
 \[
 U_{\mathrm{slot}}=
 \frac{\int_0^T A(t)\,dt}{C\,T}
 \]
 
-`A(t)` là số slots đang active tại thời điểm `t`; `0 \le U_{\mathrm{slot}}\le 1` nếu định nghĩa nhất quán. Đây là **slot occupancy**, không phải CPU utilization hoặc tỷ lệ hiệu ứng business đã commit.
+`A(t)` is the number of active slots at time `t`; `0 \le U_{\mathrm{slot}}\le 1` when consistently defined. This measures **slot occupancy**, not CPU utilization or committed business effect rate.
 
-Nếu auto-scaling thay đổi `C(t)` theo thời gian, thay mẫu số bằng `\int_0^T C(t)\,dt` để phản ánh allocated slot-seconds thực, không áp một số worker cố định cả run.
+If autoscaling varies `C(t)` over time, replace the denominator with `\int_0^T C(t)\,dt` to reflect actual allocated slot-seconds instead of assuming one fixed worker count across the run.
 
-### 13.3. Worker có nhiều executions đồng thời
+### 13.3. A Worker with Multiple Concurrent Executions
 
-Ví dụ worker pod có 4 consumer threads nhưng JDBC pool max 2; nếu mỗi execution cần ít nhất một connection cho transaction và reader giữ thêm connection, 4 active StepExecutions có thể chỉ khiến nhiều threads **đợi pool**. Từ đó:
+For example, a worker pod has 4 consumer threads while its JDBC pool max is 2; if each execution needs at least one connection for its transaction and the reader holds another connection, 4 active `StepExecution`s simply leave threads **waiting on the pool**. As a result:
 
-- Active executions tăng, CPU vẫn thấp.
-- Hikari pending và acquire p95 tăng.
-- Throughput không tăng hoặc giảm.
-- Nếu xử lý nhiều tenant/key nóng, lock wait còn làm vấn đề tệ hơn.
+- Active executions rise while CPU stays low.
+- Hikari pending and acquire P95 climb.
+- Throughput stalls or drops.
+- When hitting hot tenants/keys, lock waits worsen the slowdown.
 
-Đừng suy “CPU thấp nên tăng consumer concurrency”. Kiểm tra **nút thắt thực** ở pool/DB/broker/downstream.
+Do not assume "CPU is low so let's raise consumer concurrency." Find the **real bottleneck** across pools, DB, broker, and downstream services.
 
-## 14. Phân biệt bottleneck bằng bộ metric song song
+## 14. Pinpointing Bottlenecks with Parallel Metric Signals
 
-Chỉ một số `worker throughput` không trả lời được “tại sao chậm”. Nên đặt rate cùng latency và resource waits:
+A standalone `worker throughput` number cannot explain "why is it slow." Place rates alongside latencies and resource waits:
 
-| Triệu chứng | Dữ liệu cần xem | Khả năng chính |
+| Symptom | Data to inspect | Primary possibility |
 |---|---|---|
-| Read rate thấp, writer rảnh | Source query p95, network/read I/O, reader connection | Source scan hoặc reader bottleneck |
-| Process rate thấp, CPU cao | CPU profiles, allocation, GC, processor latency | CPU/serialization/validation |
-| Writer-call p95 cao, DB `Lock` waits tăng | pg_blocking_pids, transaction age, hot keys | Row lock contention |
-| Writer-call p95 cao, DB WAL/IO saturation | WAL write/sync, disk latency, commit count | DB storage/commit bottleneck |
-| Hikari pending tăng, DB CPU thấp | Pool acquire time, cursor hold, REQUIRES_NEW | Pool starvation/long transactions |
-| Broker queue age tăng, workers idle | Consumer count, routing, subscriptions, serialization | Worker readiness/transport |
-| Retry/error rate tăng, committed unique rate đứng yên | Exceptions, rollback/skip, duplicate checks | Wasted work/retry storm |
-| Mọi partitions nhanh trừ một | Partition bytes/rows, DB hotspots, max duration | Skew/straggler |
-| CPU throttling tăng khi scale replicas | K8s CPU quotas/node pressure, GC | Pod scheduling/CPU resource |
+| Low read rate, idle writer | Source query P95, network/read I/O, reader connections | Source scan or reader bottleneck |
+| Low process rate, high CPU | CPU profiles, allocations, GC, processor latency | CPU/serialization/validation |
+| High writer-call P95, DB `Lock` waits rising | `pg_blocking_pids`, transaction age, hot keys | Row lock contention |
+| High writer-call P95, DB WAL/IO saturation | WAL write/sync, disk latency, commit count | DB storage/commit bottleneck |
+| Hikari pending rising, low DB CPU | Pool acquire time, cursor holds, `REQUIRES_NEW` | Pool starvation / long transactions |
+| Broker queue age rising, workers idle | Consumer count, routing, subscriptions, serialization | Worker readiness / transport |
+| Retry/error rate rising, committed unique rate flat | Exceptions, rollbacks/skips, duplicate checks | Wasted work / retry storm |
+| All partitions fast except one | Partition bytes/rows, DB hotspots, max duration | Skew / straggler |
+| CPU throttling rises when scaling replicas | K8s CPU quotas / node pressure, GC | Pod scheduling / CPU limits |
 
-### 14.1. HikariCP là một nguồn throughput quan trọng
+### 14.1. HikariCP Is a Key Throughput Signal
 
-Theo dõi ít nhất:
+Monitor at minimum:
 
 ~~~text
 hikaricp.connections.active
@@ -840,20 +840,20 @@ hikaricp.connections.acquire
 hikaricp.connections.usage
 ~~~
 
-Tên exporter có thể khác theo registry. Trong metric Prometheus, dấu chấm thường đổi thành dấu gạch dưới; Timer sẽ có suffix `_seconds` hoặc `_seconds_count/_sum` khi xuất Prometheus. Kiểm tra endpoint của môi trường đang chạy.
+Exported names vary by registry. In Prometheus metrics, dots usually become underscores, and Timers carry `_seconds` or `_seconds_count/_sum` suffixes. Inspect the endpoint in your live environment.
 
-Nếu `pending > 0` lâu và `acquire p95` tăng:
+If `pending > 0` persists and `acquire P95` climbs:
 
-- Connection có thể bị giữ bởi cursor readers hoặc transaction dài.
-- Nhiều `REQUIRES_NEW` có thể mượn thêm connection.
-- Một worker process mở nhiều pools (business + metadata) với ngân sách riêng.
-- Database có lock wait; tăng pool làm nhiều transaction chờ cùng row.
+- Connections may be held by cursor readers or long transactions.
+- Nested `REQUIRES_NEW` transactions may borrow extra connections.
+- One worker process may open multiple pools (business + metadata) with separate budgets.
+- The database has lock waits; enlarging the pool just queues more transactions behind the same row.
 
-**Connection pool size không tương đương “số worker tối ưu”.** Với remote partitioning, cộng pools trên toàn bộ replicas, kể cả rolling deployment surge.
+**Connection pool size is not "optimal worker count."** With remote partitioning, sum pools across all replicas, including rolling deployment surges.
 
-### 14.2. PostgreSQL database signals
+### 14.2. PostgreSQL Database Signals
 
-Một query read-only để xem wait events:
+Read-only query to inspect wait events:
 
 ~~~sql
 SELECT state,
@@ -866,7 +866,7 @@ GROUP BY state, wait_event_type, wait_event
 ORDER BY sessions DESC;
 ~~~
 
-Khi nghi row lock blockers:
+When suspecting row lock blockers:
 
 ~~~sql
 SELECT pid, application_name, wait_event_type, wait_event,
@@ -877,9 +877,9 @@ WHERE datname = current_database()
   AND cardinality(pg_blocking_pids(pid)) > 0;
 ~~~
 
-`transaction_age` không phải thời gian chờ lock chính xác. PostgreSQL có thể hiển thị chờ `transactionid` thay vì row lock dễ nhận diện; cần kết hợp SQL/trace/DBA logs để xác định hot key.
+`transaction_age` is not exact lock-wait duration. PostgreSQL may report waiting on `transactionid` rather than an immediately obvious row lock; combine SQL, traces, and DBA logs to identify the hot key.
 
-Để theo dõi WAL (trên PostgreSQL hỗ trợ `pg_stat_wal` và các field tương ứng):
+To monitor WAL (on PostgreSQL versions supporting `pg_stat_wal` and these fields):
 
 ~~~sql
 SELECT wal_records, wal_fpi, wal_bytes,
@@ -888,24 +888,24 @@ SELECT wal_records, wal_fpi, wal_bytes,
 FROM pg_stat_wal;
 ~~~
 
-Các counter này thuộc **toàn PostgreSQL instance**, không phải metric riêng của một worker. `wal_write_time/wal_sync_time` chỉ hữu ích nếu timing collection được bật theo version/config. Lấy delta giữa hai thời điểm, xác định workload khác cùng DB và không nhầm WAL bytes với payload bytes.
+These counters span the **entire PostgreSQL instance**, not an individual worker. `wal_write_time`/`wal_sync_time` are useful only if timing collection is enabled for your version/configuration. Take deltas between two points in time, account for other workloads sharing the DB, and do not confuse WAL bytes with payload bytes.
 
-### 14.3. Ít worker hơn đôi khi có throughput cao hơn
+### 14.3. Fewer Workers Sometimes Yield Higher Throughput
 
-Nếu 16 worker cùng update một row tổng hợp, PostgreSQL phải tuần tự hóa các transaction liên quan. Giảm xuống 4 worker có thể:
+If 16 workers concurrently update a single summary row, PostgreSQL must serialize those transactions. Scaling down to 4 workers can:
 
-- Giảm lock queue.
-- Rút ngắn transaction/connection hold.
-- Giảm deadlocks/retry.
-- Tăng tỷ lệ committed unique outcomes trên mỗi CPU-second.
+- Shrink lock queues.
+- Shorten transaction and connection hold times.
+- Cut deadlocks and retries.
+- Increase committed unique outcomes per CPU-second.
 
-Benchmark phải so **wall-clock và output correctness** của cùng workload; không chỉ chọn cấu hình có số executions active lớn nhất.
+Benchmarks must compare **wall-clock and output correctness** on the same workload—never pick the setup with the highest active execution count blindly.
 
-## 15. Broker và metadata cũng có thể giới hạn worker throughput
+## 15. Broker and Metadata Can Also Cap Worker Throughput
 
-Một worker không thấy request hoặc chờ tải `StepExecution` từ repository có thể có read/write rate bằng 0 dù business DB vẫn khỏe.
+A worker seeing no requests or waiting to load `StepExecution` from the repository can show zero read/write rate even when the business DB is completely healthy.
 
-### 15.1. Phân tích pipeline remote partitioning
+### 15.1. Dissecting the Remote Partitioning Pipeline
 
 ~~~text
 manager creates partitions
@@ -919,74 +919,74 @@ manager creates partitions
   -> manager aggregates final job status
 ~~~
 
-Ghi thời điểm:
+Capture timestamps:
 
 - `partitionCreatedAt`, `requestPublishedAt`.
 - `requestReceivedAt`, `workerStepStartedAt`.
 - `firstChunkAt`, `lastChunkAt`.
 - `workerStepFinishedAt`, `replyReceivedAt`, `managerAggregatedAt`.
 
-**Không trừ `System.nanoTime()` từ hai JVM khác nhau.** Để đo cross-process duration, dùng đồng bộ timestamp/trace hoặc hệ thống quan sát trung tâm; dùng `nanoTime` chỉ cho khoảng thời gian trong cùng process.
+**Never subtract `System.nanoTime()` values from two different JVMs.** For cross-process durations, use synchronized timestamps/tracing or centralized observability; reserve `nanoTime` for intervals within the same process.
 
-### 15.2. Queue age và prefetch
+### 15.2. Queue Age and Prefetch
 
-Một broker có 1000 messages tồn nhưng chỉ 10 workers active không mặc nhiên cho biết writer chậm: có thể consumer concurrency/prefetch thấp, routing sai hoặc worker chưa subscribe. Ngược lại, prefetch quá cao có thể **giấu backlog trong các consumers**, khiến queue depth trên broker trông thấp nhưng worker memory/in-flight lớn.
+A broker holding 1,000 queued messages while only 10 workers are active does not automatically mean the writer is slow: consumer concurrency/prefetch may be low, routing may be misconfigured, or workers may not be subscribed yet. Conversely, overly high prefetch can **hide backlog inside consumers**, making broker queue depth look low while worker memory and in-flight work balloon.
 
-Đo ít nhất: **queue age, ready messages, unacked/in-flight, consumer count, redelivery rate, worker active executions**. Với RabbitMQ, Kafka hoặc JMS, mỗi broker có semantics khác nhau; không ghép thẳng `ACK` thành “DB committed” nếu không có contract tương ứng.
+Measure at least: **queue age, ready messages, unacked/in-flight, consumer count, redelivery rate, worker active executions**. RabbitMQ, Kafka, and JMS each have distinct semantics; never equate broker `ACK` with "DB committed" without an explicit contract.
 
-### 15.3. JobRepository throughput
+### 15.3. JobRepository Throughput
 
-Manager có thể tạo quá nhiều partitions rất nhỏ, khiến số `StepExecution` metadata updates/request/replies lớn hơn lợi ích parallelism. Một chiến lược chia 1 triệu rows thành **100.000 partitions** có thể tốn nhiều công tạo execution hơn xử lý dữ liệu. Cần benchmark trade-off giữa **partition granularity** và:
+A manager can create too many tiny partitions so that `StepExecution` metadata updates and request/reply traffic outweigh parallelism gains. Splitting 1 million rows into **100,000 partitions** can spend more effort creating executions than processing data. Benchmark the trade-off between **partition granularity** and:
 
-- Metadata database writes/locks/connection pool.
+- Metadata database writes, locks, and connection pools.
 - Broker request/reply throughput.
-- Worker startup/context initialization.
-- Chí phí job/step restart/aggregation.
-- Tail skew và load balancing.
+- Worker startup and context initialization.
+- Job/step restart and aggregation overhead.
+- Tail skew and load balancing.
 
-Không chia partitions “càng nhỏ càng tốt” nếu mỗi work unit kéo theo nhiều round trips và transaction metadata.
+Do not slice partitions "as small as possible" if every unit of work triggers heavy round trips and metadata transactions.
 
-## 16. Scale-out: speedup và efficiency có nghĩa khi dữ liệu giống nhau
+## 16. Scale-Out: Speedup and Efficiency Only Hold for Equivalent Data
 
-Với cùng immutable input snapshot, output state đã reset hoặc chuẩn bị tương đương và yêu cầu correctness giống nhau:
+With the same immutable input snapshot, equivalently reset/prepared output state, and identical correctness requirements:
 
 \[
 S(N)=\frac{T(1)}{T(N)},\qquad
 E(N)=\frac{S(N)}{N}
 \]
 
-Trong đó `T(N)` là **job wall-clock** khi dùng `N` worker slots (hoặc một định nghĩa N nhất quán) và `T(1)` là baseline một slot. Có thể tính tương đương từ throughput nếu tử số là cùng số **unique committed records** và cửa sổ đo tương đương.
+Where `T(N)` is **job wall-clock** using `N` worker slots (or another consistent definition of `N`) and `T(1)` is the single-slot baseline. You can compute the equivalent from throughput provided the numerator is the same **unique committed records** over equivalent windows.
 
-### 16.1. Ví dụ speedup giả định
+### 16.1. Hypothetical Speedup Example
 
 | Worker slots | Job time | Speedup | Efficiency |
 |---|---:|---:|---:|
-| 1 | 80 phút | 1,00× | 100% |
-| 2 | 42 phút | 1,90× | 95% |
-| 4 | 23 phút | 3,48× | 87% |
-| 8 | 15 phút | 5,33× | 67% |
-| 16 | 13 phút | 6,15× | 38% |
+| 1 | 80 min | 1.00× | 100% |
+| 2 | 42 min | 1.90× | 95% |
+| 4 | 23 min | 3.48× | 87% |
+| 8 | 15 min | 5.33× | 67% |
+| 16 | 13 min | 6.15× | 38% |
 
-Đây là **bảng số minh họa**, không phải benchmark thực. Tốc độ cải thiện giảm dần có thể do serial overhead, DB I/O/WAL, pool/lock, partition skew, metadata overhead hoặc startup/coordination.
+This is an **illustrative table**, not an actual benchmark. Diminishing speedup can stem from serial overhead, DB I/O/WAL, pools/locks, partition skew, metadata overhead, or startup/coordination.
 
-**Đừng gọi 16 worker là nhanh hơn 16 lần** chỉ vì có 16 pod. Theo ví dụ, 16 worker giảm thời gian từ 80 xuống 13 phút, chỉ khoảng 6,15 lần; hiệu suất slot khoảng 38%.
+**Never claim 16 workers are 16× faster** just because there are 16 pods. In this example, 16 workers cut time from 80 to 13 minutes—only ~6.15× speedup, at ~38% slot efficiency.
 
-### 16.2. Worker throughput vs job throughput
+### 16.2. Worker Throughput vs. Job Throughput
 
-Nếu tổng throughput đang active tăng gần tuyến tính từ 1→8 workers nhưng **job wall-clock** không giảm tương ứng, kiểm tra:
+If active aggregate throughput scales nearly linearly from 1→8 workers while **job wall-clock** barely budges, check:
 
-- Startup/connection/broker dispatch overhead.
-- Partition tail sau khi nhiều worker đã idle.
-- Final aggregation, single-threaded report/merge step.
-- Overlap và duplicate work trong các retries.
-- Dữ liệu chỉ được xử lý trên một subset partition, các worker còn lại chưa có work.
-- End-to-end downstream consumer chậm dù writer đã hoàn tất.
+- Startup, connection, and broker dispatch overhead.
+- Partition tail after most workers have gone idle.
+- Final aggregation or single-threaded report/merge steps.
+- Overlap and duplicate work during retries.
+- Work concentrated on a subset of partitions while remaining workers have nothing to do.
+- Slow end-to-end downstream consumers even after the writer finishes.
 
-Với job ngắn, startup/warm-up có thể chiếm phần lớn; với job dài, DB resource saturation/tail thường quan trọng hơn. Đo cả **time-to-first-chunk** và **job-complete** nếu SLA yêu cầu.
+For short jobs, startup/warm-up dominates; for long jobs, DB saturation and tail skew usually dominate. Measure both **time-to-first-chunk** and **job-complete** when SLAs require it.
 
-### 16.3. Hiệu suất chi phí
+### 16.3. Cost Efficiency
 
-Khi worker chạy trong Kubernetes hoặc cloud, có thể bổ sung:
+When workers run on Kubernetes or cloud infrastructure, you can add:
 
 \[
 \mathrm{cost\ efficiency} =
@@ -994,11 +994,11 @@ Khi worker chạy trong Kubernetes hoặc cloud, có thể bổ sung:
 {\mathrm{allocated\ CPU\!-\!hours\ or\ cost}}
 \]
 
-Một cấu hình nhanh hơn 8% nhưng dùng gấp đôi pods có thể kém hiệu quả về chi phí. Tuy nhiên, nếu deadline bắt buộc, chi phí cao hơn có thể là trade-off đúng. Luôn so **throughput, correctness, tail latency và cost** trên cùng workload.
+A setup that finishes 8% faster while using twice as many pods may have worse cost efficiency. Yet if meeting a hard deadline is mandatory, higher cost can be the right trade-off. Always compare **throughput, correctness, tail latency, and cost** on the same workload.
 
-## 17. Worker throughput liên quan trực tiếp đến backpressure
+## 17. Worker Throughput Ties Directly to Backpressure
 
-Nếu producer tạo 15.000 work units/giây nhưng cluster chỉ hoàn tất 10.000 business outcomes/giây, backlog có thể tăng gần 5.000/giây nếu không điều tiết (ước lượng với cùng đơn vị và không có drop/expiry). **Không thể giải quyết bằng một queue không giới hạn**.
+If a producer emits 15,000 work units/second while the cluster commits only 10,000 business outcomes/second, backlog grows by roughly 5,000/second without throttling (assuming consistent units and no drops/expiry). **An unbounded queue cannot solve this**.
 
 ~~~mermaid
 flowchart LR
@@ -1011,42 +1011,42 @@ flowchart LR
     M -.-> A
 ~~~
 
-### 17.1. Các hành động khi downstream bão hòa
+### 17.1. Actions When Downstream Saturates
 
-- Giảm **consumer concurrency/prefetch** để broker giữ pending work thay vì tải vào memory.
-- Giới hạn **manager partition dispatch/in-flight requests** theo capacity thật.
-- Pause producer/poller hoặc reject/delay *new job requests* theo contract.
-- Giữ active chunks được commit/rollback có kiểm soát, không kill cả cluster khi DB lock.
-- Dùng bounded retries với backoff/jitter; không để retry storm làm tăng attempted throughput mà giảm useful throughput.
-- Chọn active budget bằng số liệu DB/worker thực, không bằng `gridSize` hoặc `maximumPoolSize` đơn lẻ.
+- Lower **consumer concurrency/prefetch** so the broker retains pending work instead of pulling it into worker memory.
+- Cap **manager partition dispatch/in-flight requests** to real capacity.
+- Pause producers/pollers or reject/delay *new job requests* per contract.
+- Let active chunks commit/roll back cleanly rather than killing the cluster during DB locks.
+- Use bounded retries with backoff/jitter; never let retry storms boost attempted throughput while crushing useful throughput.
+- Size active budgets from real DB/worker telemetry, not `gridSize` or `maximumPoolSize` alone.
 
-### 17.2. Metrics gợi ý điều chỉnh admission
+### 17.2. Metrics Guiding Admission Control
 
-Một policy minh họa có thể chuyển:
+An illustrative policy can transition across:
 
 ~~~text
 NORMAL:
-    queue age thấp
-    committed rate tăng khi thêm worker
-    DB pool pending thấp
+    queue age low
+    committed rate rises when adding workers
+    DB pool pending low
 
 DEGRADED:
-    writer/commit p95 tăng
-    DB lock/WAL/IO hoặc pool pending bão hòa
-    committed rate không tăng dù active workers tăng
+    writer/commit P95 rising
+    DB lock/WAL/IO or pool pending saturated
+    committed rate stops growing despite more active workers
 
 RAMP_UP:
-    sau recovery, mở admission dần
-    quan sát lại rate + p95 + queue age
+    after recovery, open admission gradually
+    re-observe rate + P95 + queue age
 ~~~
 
-Cần **hysteresis/cooldown** để tránh đóng/mở liên tục khi metric dao động sát ngưỡng. Nếu nhiều API/manager pods tự điều chỉnh độc lập, có thể cùng ramp-up gây thundering herd; muốn giới hạn toàn cụm cần phối hợp shared admission budget.
+Add **hysteresis/cooldown** to avoid flapping when metrics oscillate near thresholds. If multiple API/manager pods scale independently, synchronized ramp-up can cause a thundering herd; enforce cluster-wide caps via a shared admission budget.
 
-**Không cắt một `StepExecution` đang chạy để “tối ưu rate” nếu chưa thiết kế stop/restart/idempotency.** Backpressure chủ yếu điều tiết **work mới được nhận hoặc dispatch**, còn work đang chạy cần lifecycle recovery đúng.
+**Never kill a running `StepExecution` to "optimize rate" without stop/restart/idempotency design.** Backpressure primarily throttles **newly accepted or dispatched work**, while in-flight work needs proper lifecycle recovery.
 
-## 18. Retry, rollback và restart làm throughput bị “ảo” như thế nào?
+## 18. How Retries, Rollbacks, and Restarts Create "Phantom" Throughput
 
-Trong hệ thống phân tán, một item có thể được **thử xử lý nhiều lần** nhưng chỉ được phép tạo một business effect. Các mốc:
+In distributed systems, an item may be **attempted multiple times** while being allowed to produce only one business effect. Key events:
 
 ~~~mermaid
 sequenceDiagram
@@ -1055,123 +1055,123 @@ sequenceDiagram
     participant W as Worker
     participant D as Business DB
     participant J as JobRepository
-    M->>B: Gửi partition request
-    B->>W: Giao request
+    M->>B: Send partition request
+    B->>W: Deliver request
     W->>D: Writer batch SQL
-    D-->>W: COMMIT thành công
-    Note over W,J: Worker mất kết nối/crash trước metadata hoặc reply
-    W--xJ: Chưa cập nhật đủ tiến độ
+    D-->>W: COMMIT succeeds
+    Note over W,J: Worker disconnects/crashes before metadata or reply
+    W--xJ: Progress not fully updated
     B->>W: Request redelivery / restart
-    W->>D: Replay cùng business keys
+    W->>D: Replay same business keys
     D-->>W: Idempotent conflict / no-op
-    W->>J: Hoàn tất theo recovery contract
+    W->>J: Complete per recovery contract
 ~~~
 
-Ở lần đầu, business DB đã commit `500` rows. Lần hai, writer có thể được gọi lại với cùng `500` items; `writeCount`/attempted metrics có thể tăng, nhưng **new unique keys** không tăng. Ngược lại, nếu writer có side effect `account.balance = balance + delta` mà **không** có event ledger/idempotency guard, replay có thể làm business output tăng **hai lần** dù input không đổi.
+On the first pass, the business DB committed `500` rows. On the second pass, the writer may be called again with the same `500` items; `writeCount`/attempted metrics rise, while **new unique keys** do not. Conversely, if a writer performs `account.balance = balance + delta` **without** an event ledger or idempotency guard, replay can **double** business output for unchanged input.
 
-### 18.1. Bốn dạng số đếm phải phân biệt
+### 18.1. Four Counter Categories to Keep Separate
 
-| Count | Ví dụ | Mục đích |
+| Count | Example | Purpose |
 |---|---|---|
-| **Attempts** | 1.000 item lần đầu + 500 item replay = 1.500 writer attempts | Đo retry overhead |
-| **Step writeCount** | Theo chunk contributions của từng `StepExecution` | Theo dõi tiến độ Batch |
-| **DB affected rows** | Lần đầu 1.000, lần replay no-op | Hiểu SQL side effects |
-| **Unique business outcomes** | 1.000 keys chính xác | Chứng minh business correctness |
+| **Attempts** | 1,000 initial items + 500 replayed items = 1,500 writer attempts | Measure retry overhead |
+| **Step `writeCount`** | Per chunk contributions of each `StepExecution` | Track Batch progress |
+| **DB affected rows** | 1,000 first time, 0 on replay no-op | Understand SQL side effects |
+| **Unique business outcomes** | Exact 1,000 keys | Prove business correctness |
 
-Không cộng `writeCount` qua tất cả `StepExecution` rồi gọi đó là total unique output nếu job đã restart nhiều lần. Một step execution mới là một **attempt/lần chạy**, không phải một business identity mới.
+Never sum `writeCount` across all `StepExecution`s and call it total unique output when a job restarted multiple times. A new step execution is an **attempt/run**, not a new business identity.
 
-### 18.2. Metrics sau worker crash
+### 18.2. Metrics After a Worker Crash
 
-Nếu pod chết, các timer/counters chưa scrape có thể biến mất. `StepExecution` metadata cũng có thể chưa phản ánh chunk cuối khi business DB khác transaction manager. Do vậy, một lỗi “metric rate thấp bất thường” không nhất thiết đồng nghĩa database mất data.
+When a pod dies, unscraped timers/counters vanish. `StepExecution` metadata may also lag behind the last chunk when the business DB uses a separate transaction manager. Thus, an "unusually low metric rate" does not necessarily mean the database lost data.
 
-Khi chẩn đoán:
+When diagnosing:
 
-1. Kiểm tra pod lifecycle/metrics scrape gap.
-2. Đọc JobRepository `JobExecution` và các worker `StepExecution`.
-3. Đọc business ledger/output để biết kết quả đã commit.
-4. Tìm broker redelivery/reply/ACK timeline.
-5. Chỉ sau đó mới quyết định restart/redispatch và cách giải thích rate.
+1. Check pod lifecycle and metrics scrape gaps.
+2. Read `JobRepository` `JobExecution` and worker `StepExecution`s.
+3. Query the business ledger/output to see committed results.
+4. Trace broker redelivery/reply/ACK timelines.
+5. Only then decide on restart/re-dispatch and how to interpret rates.
 
-### 18.3. Giữ identifying JobParameters
+### 18.3. Preserve Identifying JobParameters
 
-`JobInstance` được định danh bởi job name và identifying `JobParameters`. Restart đúng một job đã fail cần sử dụng **cùng identifying parameters** và input snapshot/partition plan ổn định. Thêm `run.id` mới chỉ để chạy lại sẽ thường tạo **JobInstance khác**, khiến kết quả business có thể được thực hiện lần hai nếu writer không idempotent.
+A `JobInstance` is identified by job name and identifying `JobParameters`. Properly restarting a failed job requires the **exact same identifying parameters** and a stable input snapshot/partition plan. Adding a fresh `run.id` just to re-run creates a **different `JobInstance`**, risking duplicate business effects if writers are not idempotent.
 
-Ở remote partitioning, một logical partition có thể xuất hiện các `StepExecution` attempts khác nhau. Giữ logical partition name/range, checkpoint, serializer/worker version tương thích và ngăn worker cũ còn chạy gây side effect sau khi request đã được giao lại.
+In remote partitioning, one logical partition can have multiple `StepExecution` attempts. Keep logical partition names/ranges, checkpoints, and serializer/worker versions compatible, and fence off old workers so they cannot cause side effects after work is re-dispatched.
 
-### 18.4. Missing reply không phải missing data
+### 18.4. Missing Reply Is Not Missing Data
 
-Worker có thể đã commit business DB và cập nhật metadata, nhưng manager không nhận được reply do broker outage. Nếu chỉ nhìn `reply_received_count`, dashboard có vẻ worker “throughput = 0”; kết luận thực tế cần xem **shared repository và business output**.
+A worker may have committed to the business DB and updated metadata while a broker outage prevented the manager from receiving the reply. Looking only at `reply_received_count`, the dashboard makes the worker look like "throughput = 0"; check the **shared repository and business output** before concluding.
 
-Đồng thời, một reply `COMPLETED` đến sớm hoặc trùng **không phải** bằng chứng để manager bỏ qua partition thiếu. Manager phải dùng execution identity/correlation, aggregation policy và trạng thái metadata đúng version.
+At the same time, an early or duplicate `COMPLETED` reply is **not** proof that the manager can skip missing partitions. The manager must rely on execution identity/correlation, aggregation policy, and properly versioned metadata state.
 
-## 19. Benchmark worker throughput có khả năng tái lập
+## 19. Reproducible Worker Throughput Benchmarks
 
-Một benchmark đúng phải giữ **workload tương đương** trong các lần thử. Không dùng một lượt chạy insert mới rồi lượt sau chạy `ON CONFLICT DO NOTHING` và gọi đó là tăng throughput nhờ worker warming.
+A valid benchmark keeps **equivalent workload** across trials. Never run fresh inserts on trial 1 and `ON CONFLICT DO NOTHING` on trial 2 and call the speedup "worker warm-up."
 
-### 19.1. Cố định input/output và điều kiện
+### 19.1. Fix Inputs, Outputs, and Environment
 
-1. **Snapshot bất biến:** cùng tập business keys, payload sizes, distribution theo tenant/hot keys.
-2. **Target state:** reset/reseed staging output trước mỗi thử nghiệm hoặc định nghĩa rõ bài toán UPSERT/replay.
-3. **Schema:** giữ unique indexes, FK, triggers, business constraints giống nhau.
-4. **Runtime:** ghi JDK, Spring Batch/Boot, JDBC driver, broker version, DB settings, CPU/heap.
-5. **Resource:** ghi số worker pods, threads/consumer concurrency, Hikari pools, DB instance capacity.
-6. **Partition plan:** ghi `gridSize`, actual partition count/ranges và strategy.
-7. **Measurement windows:** báo cả cold startup, first successful chunk, steady period và job wall-clock.
-8. **Correctness:** so expected unique keys, amount/checksum và trạng thái job.
+1. **Immutable snapshot:** identical business keys, payload sizes, and tenant/hot-key distributions.
+2. **Target state:** reset/reseed staging output before each trial, or explicitly define an UPSERT/replay scenario.
+3. **Schema:** keep unique indexes, FKs, triggers, and business constraints identical.
+4. **Runtime:** record JDK, Spring Batch/Boot, JDBC driver, broker version, DB settings, and CPU/heap.
+5. **Resources:** record worker pods, threads/consumer concurrency, Hikari pools, and DB instance capacity.
+6. **Partition plan:** record `gridSize`, actual partition count/ranges, and strategy.
+7. **Measurement windows:** report cold startup, first successful chunk, steady state, and job wall-clock.
+8. **Correctness:** verify expected unique keys, amounts/checksums, and job status.
 
-Nếu dùng multi-threaded step, kiểm tra reader/writer thread safety trước khi benchmark; throughput cao do bỏ sót input là **lỗi**, không phải tăng tốc.
+With multi-threaded steps, verify reader/writer thread safety before benchmarking; higher throughput caused by dropped inputs is a **bug**, not a speedup.
 
-### 19.2. Ma trận thử nghiệm
+### 19.2. Test Matrix
 
-| Lần | Worker concurrency | Chunk size | Partition count | Câu hỏi |
+| Trial | Worker concurrency | Chunk size | Partition count | Question |
 |---|---:|---:|---:|---|
-| A | 1 | 200 | 8 | Baseline tuần tự |
-| B | 2 | 200 | 8 | Speedup từ một lên hai worker |
-| C | 4 | 200 | 8 | Pool/DB còn khả năng tăng rate? |
-| D | 8 | 200 | 16 | Tác động granularity và tail |
+| A | 1 | 200 | 8 | Sequential baseline |
+| B | 2 | 200 | 8 | Speedup from one to two workers |
+| C | 4 | 200 | 8 | Do pool/DB still allow higher rate? |
+| D | 8 | 200 | 16 | Impact of granularity and tail |
 | E | 8 | 500 | 16 | Commit/JDBC batching overhead |
-| F | 16 | 500 | 32 | Điểm bão hòa, metadata/broker load |
-| G | 8 | 500 | 64 | Partition quá nhỏ có tăng overhead không? |
+| F | 16 | 500 | 32 | Saturation point, metadata/broker load |
+| G | 8 | 500 | 64 | Do overly small partitions raise overhead? |
 
-Đây là **kế hoạch thử nghiệm**, không phải kết quả. Muốn xác định tác động của một biến, cần tách thử nghiệm để **chỉ đổi một yếu tố mỗi lần**. Ma trận ở đây gồm cả một số dòng thử granularity, cần so với baseline phù hợp chứ không quy mọi khác biệt cho concurrency.
+This is an **experiment plan**, not results. To isolate one variable's impact, **change only one factor at a time**. This matrix also includes granularity trials—compare each against its proper baseline rather than attributing every difference to concurrency.
 
-### 19.3. Record đầy đủ một lần chạy
+### 19.3. Record Complete Run Details
 
-| Loại kết quả | Dữ liệu cần ghi |
+| Category | Data to capture |
 |---|---|
-| Identity | `jobName`, identifying params, snapshot, image/driver version |
-| Workload | Expected unique IDs, total input bytes, distribution/tenant |
+| Identity | `jobName`, identifying params, snapshot, image/driver versions |
+| Workload | Expected unique IDs, total input bytes, distribution/tenants |
 | Settings | Chunk size, worker slots, broker prefetch, pool max, partitions |
 | Start/tail | Scheduler/launch, first chunk, last worker, manager complete |
-| Worker counts | Per-StepExecution read/write/filter/skip/commit/rollback |
+| Worker counts | Per-`StepExecution` read/write/filter/skip/commit/rollback |
 | Throughput | Rolling writer item rate, committed unique keys/s, job wall rate |
-| Latency | Writer-call p50/p95, chunk/commit p95, partition p95/max |
+| Latency | Writer-call P50/P95, chunk/commit P95, partition P95/max |
 | Resources | CPU/GC, Hikari pending/acquire, DB lock/WAL/IO, broker age |
-| Correctness | Exact key set, checksum, duplicates/mismatch, restart result |
+| Correctness | Exact key set, checksums, duplicates/mismatches, restart outcome |
 | Incidents | Retry/rollback counts, deadlocks, worker/pod churn |
 
-### 19.4. Thử skew riêng với random load
+### 19.4. Test Skew Separately with Controlled Loads
 
-Để kiểm tra partition skew, dùng ít nhất hai datasets:
+To evaluate partition skew, use at least two datasets:
 
-- **Uniform:** các partitions có số rows/bytes tương tự.
-- **Skewed:** 60% records thuộc một số tenant hoặc một set khóa có xử lý tốn kém/hot rows.
+- **Uniform:** partitions have similar row/byte counts.
+- **Skewed:** 60% of records belong to a few tenants or expensive/hot-row keys.
 
-Nếu cả hai có cùng tổng row count nhưng kết quả khác nhau, hãy phân tích **cost distribution, DB contention và partition plan** trước khi sửa thread pool.
+If both datasets share the same total row count yet behave very differently, analyze **cost distribution, DB contention, and partition plan** before tuning thread pools.
 
-### 19.5. Thực nghiệm với đủ thời gian quan sát
+### 19.5. Observe Long Enough for Meaningful Samples
 
-Với job chỉ chạy 10 giây, một Prometheus `rate(...[5m])` có thể làm phẳng toàn bộ burst hoặc không có đủ samples. Sử dụng **event timestamps/trace/job metadata** cho job ngắn, scraper interval phù hợp và end-to-end wall-clock. Với job dài, rolling window rate hữu ích; báo nhiều percentile, không chỉ một lần đo tốt nhất.
+For a 10-second job, Prometheus `rate(...[5m])` smooths away bursts or lacks sufficient samples. Use **event timestamps/traces/job metadata** for short jobs, appropriate scrape intervals, and end-to-end wall-clock. For long jobs, rolling window rates work well; report multiple percentiles rather than a single best run.
 
-**Không chọn throughput cao nhất của một phút bất kỳ làm đại diện toàn job.** Đo nhiều lần, báo median/variance và điều kiện cache/JIT/startup, đồng thời đảm bảo final output giống nhau.
+**Never pick the highest single-minute throughput as representative of the whole job.** Run multiple trials, report median/variance and cache/JIT/startup conditions, and confirm identical final outputs.
 
-## 20. Kiểm thử công cụ đo: metric đúng quan trọng ngang job đúng
+## 20. Testing Your Instrumentation: Accurate Metrics Matter as Much as Accurate Jobs
 
-Instrumentation có bug có thể khiến operator tăng worker không cần thiết. Nên kiểm thử cả **ngữ nghĩa số đếm** lẫn resilience:
+Buggy instrumentation can trick operators into scaling workers needlessly. Test both **counting semantics** and resilience:
 
-### 20.1. Một class tính rate thuần Java
+### 20.1. A Pure Java Rate Calculator Class
 
-Tách phép toán đơn vị giây ra khỏi collector giúp unit test dễ:
+Separating per-second arithmetic from collectors makes unit testing easy:
 
 ~~~java
 import java.time.Duration;
@@ -1219,20 +1219,20 @@ class WorkerRateCalculatorTest {
 }
 ~~~
 
-Đây là unit test tính toán, **không chứng minh** số `deltaItems` đã được thu đúng từ JobRepository/Micrometer. Nếu counter reset do pod restart, collector phải xử lý reset/khởi tạo stream trước khi đưa delta vào hàm; không gửi số âm rồi lấy giá trị tuyệt đối.
+This unit test checks arithmetic only; it **does not prove** `deltaItems` was collected accurately from `JobRepository`/Micrometer. If a counter resets on pod restart, the collector must handle resets/stream initialization before passing deltas here—never pass negative deltas and take absolute values.
 
-### 20.2. Test listener trên worker step thật
+### 20.2. Testing the Listener on a Real Worker Step
 
-Trong integration test dùng Spring Batch Test/`JobLauncherTestUtils` theo version:
+In an integration test using Spring Batch Test/`JobLauncherTestUtils` for your version:
 
-1. Tạo 1.203 input rows, `chunk(500)`, một worker step tuần tự.
-2. Cho processor filter một tập xác định, writer ghi output với unique key.
-3. Xác nhận số chunk thành công, `StepExecution.readCount/writeCount` và metric `chunk.writer.items.observed` theo semantics đã chọn.
-4. Cố tình lỗi giữa chunk để thấy `writer.items.attempted` tăng nhưng business output không tăng tương ứng.
-5. Cho một replay `ON CONFLICT DO NOTHING` để xác minh writer item metric và new-row count khác nhau.
-6. Dùng `SimpleMeterRegistry` ở test để đọc counter/timer **không cần Prometheus server**.
+1. Seed 1,203 input rows, `chunk(500)`, sequential worker step.
+2. Have the processor filter a known subset and the writer write outputs with unique keys.
+3. Verify successful chunk count, `StepExecution.readCount/writeCount`, and `chunk.writer.items.observed` per chosen semantics.
+4. Inject a mid-chunk error to confirm `writer.items.attempted` rises while business output does not.
+5. Run an `ON CONFLICT DO NOTHING` replay to verify writer item metrics and new-row counts diverge.
+6. Use `SimpleMeterRegistry` in tests to inspect counters/timers **without needing a Prometheus server**.
 
-Ví dụ assert giả mã:
+Pseudocode assertions example:
 
 ~~~text
 expectedNewBusinessKeys = 1_100
@@ -1244,88 +1244,88 @@ assert Micrometer observed writer items ~ StepExecution.writeCount
 assert attempted writer items >= observed writer items
 ~~~
 
-Đây là **một contract kiểm thử minh họa**, không phải assert chung cho mọi fault-tolerant step. Khi skip/retry/custom writer hoặc process crash, mối quan hệ có thể khác; cần đặt expected số dựa trên fixture và phương thức instrument thật. Trường hợp `StepExecution` không hoàn tất, metric ở `afterStep` có thể có duration nếu callback chạy, nhưng pod crash cứng thì không.
+This is an **illustrative test contract**, not a universal assertion for every fault-tolerant step. With skips, retries, custom writers, or crashes, relationships change; set expectations from your fixture and actual instrumentation. If a `StepExecution` fails to complete, `afterStep` may still record duration if the callback runs, whereas a hard pod crash will not.
 
-### 20.3. Test multi-threaded chunk instrument không được chạy “mù”
+### 20.3. Never Run Multi-Threaded Chunk Instrumentation "Blind"
 
-Listener `lastWriteCount.put` ở phần 7 **chỉ giả định một chunk callback tại một thời điểm cho mỗi StepExecution**. Nếu step dùng `TaskExecutor` để chạy concurrent chunks, cần:
+The `lastWriteCount.put` listener in section 7 **assumes only one chunk callback executes at a time per `StepExecution`**. If a step uses `TaskExecutor` for concurrent chunks, you must:
 
-- Mô phỏng 2+ chunks hoàn tất ở thứ tự khác nhau.
-- Dùng một thiết kế delta atomic hoặc instrument **per-chunk committed contribution** không dựa vào một mutable snapshot.
-- Kiểm tra race bằng barrier/latch, không chỉ `Thread.sleep`.
-- So observed counter cuối với StepExecution committed writer-item counts trong điều kiện không crash.
-- Phân biệt **worker thread** với **remote worker process**; cùng process có thể có nhiều executions.
+- Simulate 2+ chunks finishing out of order.
+- Use an atomic delta design or instrument **per-chunk committed contributions** without relying on one mutable snapshot.
+- Test for races with barriers/latches rather than just `Thread.sleep`.
+- Compare final observed counters against `StepExecution` committed writer-item counts under non-crash conditions.
+- Distinguish **worker threads** from **remote worker processes**; one process may run multiple executions.
 
-Tương tự, các gauges active executions cần increment/decrement an toàn ở mọi trạng thái, nhưng không thể kỳ vọng callback decrement khi container bị `SIGKILL`. Monitoring phải phát hiện pod mất qua orchestrator và metadata stale executions.
+Similarly, active-execution gauges must increment/decrement safely across states, yet cannot rely on decrement callbacks when a container gets `SIGKILL`. Monitoring must detect dead pods via the orchestrator and stale executions in metadata.
 
-### 20.4. Test Prometheus labels và reset
+### 20.4. Testing Prometheus Labels and Resets
 
-- Sau scrape, xác minh metric family và suffix thực tế.
-- Giả lập pod restart/counter reset và kiểm tra dashboard `rate` không tạo spike vô lý.
-- Xác minh không có `jobExecutionId`/`stepExecutionId`/raw partition ID trong high-cardinality labels.
-- Xác minh histogram buckets đã bật trước khi dùng `histogram_quantile`.
-- Xác minh rate query dùng **rate trước sum**.
-- Giả lập pod sống ngắn hơn scrape interval và báo rõ phần metrics best effort, có business reconciliation.
+- After scraping, verify exact metric families and suffixes.
+- Simulate pod restarts/counter resets and verify dashboard `rate` does not spike spuriously.
+- Verify `jobExecutionId`/`stepExecutionId`/raw partition IDs are absent from high-cardinality labels.
+- Verify histogram buckets are enabled before using `histogram_quantile`.
+- Verify rate queries apply **`rate` before `sum`**.
+- Simulate pods shorter-lived than the scrape interval, documenting metrics as best-effort backed by business reconciliation.
 
-## 21. Ma trận functional, performance và failure tests
+## 21. Functional, Performance, and Failure Test Matrix
 
-| Test | Input/điều kiện | Điều kiện đạt |
+| Test | Input/condition | Pass criteria |
 |---|---|---|
-| Đọc dữ liệu tuần tự | 1 worker, 1.003 records | Read/processor/write counts và output keys đúng |
-| Filter items | Processor trả null có chủ đích | Read > write hợp lý, filterCount chính xác |
-| Duplicate keys | `ON CONFLICT DO NOTHING` | Writer item count khác new committed rows đúng kỳ vọng |
-| Retry chunk | Transient DB lỗi rồi rollback/retry | Attempts tăng, unique business result không trùng |
-| Worker crash trước commit | Kill worker giữa transaction | Recovery đúng, metric may miss nhưng output đúng |
-| Worker crash sau commit | Mất reply/metadata trong topology tách resource | Replay idempotent và đối soát |
-| Multiple workers | 4 workers song song, range không overlap | Cluster rate cùng-window, không missing/duplicate |
-| Partition skew | Một partition có nhiều hot rows | p95/max partition duration phản ánh tail |
-| Worker CPU-bound | Processor nặng | CPU/GC metrics phù hợp, DB không bị kết luận sai |
-| DB lock-bound | Nhiều partitions update một key | Lock waits cao, commit/business throughput thấp |
-| Hikari saturated | Active executions vượt connection budget | Pending/acquire p95 tăng và được cảnh báo |
-| Broker backlog | Pause consumer có kiểm soát | Queue age tăng, worker rate giảm, không coi business DB là lỗi |
-| Manager metadata bottleneck | Nhiều partitions rất nhỏ | Dispatch/aggregation latency được quan sát |
-| Multi-threaded chunks | Nhiều callback một StepExecution | Instrument không lost/double delta hoặc được thay thế |
-| Pod churn/Prom reset | Restart pods khi job chạy | Query rate xử lý reset, business ledger vẫn đúng |
-| Short job | Job ngắn hơn scrape interval | Dashboard cảnh báo thiếu samples, wall-clock đúng |
-| Scale-out | 1/2/4/8/16 workers cùng workload | Speedup, efficiency, DB pressure và correctness |
-| Backpressure | Arrival rate > committed rate | Bounded queue/reject/delay, không retry storm |
-| Mixed versions | Rolling deploy workers khác version | Serialization/metadata semantics và metric contract tương thích |
+| Sequential read | 1 worker, 1,003 records | Read/processor/write counts and output keys match |
+| Filter items | Processor intentionally returns `null` | `read > write` as expected, `filterCount` exact |
+| Duplicate keys | `ON CONFLICT DO NOTHING` | Writer item count differs from newly committed rows as expected |
+| Retry chunk | Transient DB error then rollback/retry | Attempts increase, unique business output has no duplicates |
+| Worker crash pre-commit | Kill worker mid-transaction | Proper recovery; metric may miss yet output is right |
+| Worker crash post-commit | Lost reply/metadata in split-resource topology | Idempotent replay and reconciliation |
+| Multiple workers | 4 parallel workers, non-overlapping ranges | Same-window cluster rate, zero missing/duplicate records |
+| Partition skew | One partition has many hot rows | P95/max partition duration reflects tail |
+| Worker CPU-bound | Heavy processor | CPU/GC metrics match; DB not falsely blamed |
+| DB lock-bound | Multiple partitions update one key | High lock waits, low commit/business throughput |
+| Hikari saturated | Active executions exceed connection budget | Pending/acquire P95 rises and alerts trigger |
+| Broker backlog | Controlled consumer pause | Queue age rises, worker rate drops; business DB not blamed |
+| Manager metadata bottleneck | Many tiny partitions | Dispatch/aggregation latency observed |
+| Multi-threaded chunks | Concurrent callbacks on one `StepExecution` | Instrumentation drops/doubles no deltas or is replaced |
+| Pod churn / Prom reset | Restart pods mid-job | Rate queries handle resets; business ledger stays accurate |
+| Short job | Job shorter than scrape interval | Dashboard flags sparse samples; wall-clock accurate |
+| Scale-out | 1/2/4/8/16 workers same workload | Speedup, efficiency, DB pressure, and correctness tracked |
+| Backpressure | Arrival rate > committed rate | Bounded queue/reject/delay, no retry storm |
+| Mixed versions | Rolling deploy of mixed worker versions | Serialization/metadata semantics and metric contracts compatible |
 
-**Một benchmark/test được coi đạt** khi có cả metric đủ giải thích và **business output correctness**. Không pass chỉ vì `JobExecution.COMPLETED` hoặc vì dòng throughput cao.
+**A benchmark/test passes** only when metrics explain behavior AND **business output correctness** holds. Never pass a test merely because `JobExecution.COMPLETED` or throughput lines look high.
 
-## 22. Cảnh báo và SLO: khi nào throughput thực sự là sự cố?
+## 22. Alerting and SLOs: When Is Throughput Actually an Incident?
 
-Một hệ thống có thể cố ý giảm worker rate khi không còn input. **Throughput thấp đơn lẻ không phải lỗi.** Cảnh báo cần dựa vào demand, backlog, tiến độ và deadline:
+A system may legitimately lower worker rate when input dries up. **Low throughput alone is not an error.** Alerts should account for demand, backlog, progress, and deadlines:
 
-| Tình huống | Có cảnh báo? | Giải thích |
+| Scenario | Alert? | Explanation |
 |---|---|---|
-| Không có input/queue, worker throughput = 0 | Thường không | Worker idle đúng |
-| Queue age tăng, active worker count = 0 dù có request hợp lệ | Có | Worker không được dispatch/consumer chưa sẵn sàng |
-| Queue backlog lớn, active workers cao, committed rate thấp | Có | Downstream choke/retry/lock |
-| Writer attempts tăng, unique business keys/s gần 0 | Có | Wasted work hoặc replay/duplicate storm |
-| Một partition tail kéo dài quá SLO | Có | Straggler làm job trễ |
-| Worker pod restart và counter reset | Có thể có alert lifecycle | Không nhầm reset với sụt business output |
-| Job hoàn tất đúng hạn, p95 spike ngắn | Tùy error budget | Không alert quá nhạy từng dao động |
-| Committed unique rate cao nhưng mismatch dữ liệu | **Báo lỗi dữ liệu ngay** | Correctness quan trọng hơn rate |
+| No input/queue, worker throughput = 0 | Usually no | Worker is legitimately idle |
+| Queue age rising, active worker count = 0 despite valid requests | Yes | Workers not dispatched / consumers unready |
+| Large queue backlog, high active workers, low committed rate | Yes | Downstream choke, retries, or locks |
+| Writer attempts rising, unique business keys/s near 0 | Yes | Wasted work or replay/duplicate storm |
+| Partition tail exceeding SLO | Yes | Straggler delaying the job |
+| Worker pod restarts and counter resets | Possible lifecycle alert | Do not confuse reset with dropped business output |
+| Job finishes on time, brief P95 spike | Depends on error budget | Avoid hyper-sensitive alerts on minor jitter |
+| High committed unique rate yet data mismatch | **Page data incident immediately** | Correctness outweighs speed |
 
-### 22.1. SLO theo job hay theo workers?
+### 22.1. Job-Level or Worker-Level SLOs?
 
-Ví dụ SLO **do ứng dụng định nghĩa**, không phải mặc định Spring Batch:
+Example **application-defined** SLO (not a Spring Batch default):
 
-> 99% job thuộc nhóm `daily-ledger` được hoàn tất và đối soát trong 30 phút kể từ thời điểm scheduler accepted request, với zero missing/duplicate business keys theo snapshot.
+> 99% of `daily-ledger` jobs complete and reconcile within 30 minutes of when the scheduler accepted the request, with zero missing or duplicate business keys for the snapshot.
 
-Worker throughput là **leading indicator** cho SLO, không phải SLO cuối cùng. Một job nhỏ có thể hoàn tất nhanh dù workers đạt rate thấp; một job lớn có thể có rate cao nhưng vẫn trễ do startup/partition tail/aggregation.
+Worker throughput is a **leading indicator** for the SLO, not the final SLO itself. A small job may meet deadlines even with low worker rates; a large job may show high worker rates yet still miss deadlines due to startup, partition tails, or aggregation.
 
-Một hệ thống có thể có hai SLO:
+A system can maintain two SLOs:
 
-- **Service-level:** queue wait p95, time to first chunk, end-to-end job completion và deadline misses.
+- **Service-level:** P95 queue wait, time to first chunk, end-to-end job completion, and deadline misses.
 - **Data correctness:** exact expected key set/checksum, skip policy, idempotency/restart consistency.
 
-Nếu business cần dữ liệu đúng, **không** đặt mục tiêu throughput khiến team chấp nhận skip thầm lặng hay bỏ unique constraints.
+When business requires accurate data, **never** set throughput targets that pressure teams into silent skips or dropping unique constraints.
 
-### 22.2. Alert dựa vào thiếu tiến độ
+### 22.2. Alerting on Lack of Progress
 
-Một cảnh báo kiểu “no progress” hợp lý hơn “rate < 100”:
+A "no progress" alert makes more sense than `rate < 100`:
 
 ~~~text
 IF valid_pending_work > 0
@@ -1335,210 +1335,210 @@ FOR a configured observation window
 THEN alert "Worker/DB pipeline stalled"
 ~~~
 
-Ngưỡng cụ thể phải dựa vào job profile. Với một operation có transaction 10 phút, không có progress mỗi 30 giây có thể bình thường; cần theo dõi **in-flight** và latency. Với job 15 giây, cửa sổ 10 phút làm cảnh báo đến quá trễ.
+Exact thresholds depend on job profile. For an operation with 10-minute transactions, seeing zero progress every 30 seconds can be normal—track **in-flight** work and latency. For a 15-second job, a 10-minute window fires far too late.
 
-### 22.3. Phân biệt báo động hiệu năng và dữ liệu
+### 22.3. Separating Performance Alerts from Data Incidents
 
-Một worker `writeCount` tăng đều nhưng checksum output sai phải được coi là **data-integrity incident**. Ngược lại, một worker chậm do input có record 20 MiB có thể là performance issue được chấp nhận nếu SLA vẫn đạt.
+A worker whose `writeCount` climbs steadily while output checksums fail is a **data-integrity incident**. Conversely, a worker slowed by 20 MiB records while still meeting SLAs may be an acceptable performance profile.
 
-## 23. Runbook: Worker throughput giảm bất thường
+## 23. Runbook: Worker Throughput Drops Abnormally
 
-### Bước 1 — Chốt metric đang được nhìn
+### Step 1 — Confirm Which Metric You Are Viewing
 
-Xác nhận dashboard là `writer.items.attempted/s`, `StepExecution.writeCount/s`, DB affected-row rate, unique committed business keys/s, hay bytes/s. Nếu chỉ có một số “records/sec”, **không ra quyết định scale ngay**.
+Verify whether the dashboard shows `writer.items.attempted/s`, `StepExecution.writeCount/s`, DB affected-row rate, unique committed business keys/s, or bytes/s. If it is just an unlabeled "records/sec", **do not make scaling decisions yet**.
 
-### Bước 2 — Xác định demand và mốc thời gian
+### Step 2 — Check Demand and Timeline
 
-Kiểm tra nguồn có đang còn input, manager có phát partition requests hay không, broker queue age và `JobExecution` đang ở trạng thái nào. Với worker pod vừa khởi động, phân biệt **startup/warm-up** với sustained processing. Kiểm tra run window/cửa sổ PromQL có đủ mẫu không.
+Check whether the source still has input, whether the manager is emitting partition requests, broker queue age, and `JobExecution` status. For newly started worker pods, separate **startup/warm-up** from steady-state processing. Check whether the run window / PromQL window has enough samples.
 
-### Bước 3 — Xác định vấn đề local hay toàn cụm
+### Step 3 — Isolate Local vs. Cluster-Wide Scope
 
-So worker instances:
+Compare worker instances:
 
-- Nếu chỉ một worker chậm với mọi partitions, xem CPU throttling, heap/GC, connection pool và node/network.
-- Nếu một partition chậm trên nhiều workers, xem dữ liệu skew/hot keys.
-- Nếu toàn cluster cùng chậm, xem shared DB/broker/JobRepository/resource contention.
+- If one worker is slow across all partitions, inspect CPU throttling, heap/GC, connection pools, and node/network health.
+- If one partition is slow across different workers, inspect data skew / hot keys.
+- If the whole cluster slows together, inspect shared DB/broker/`JobRepository`/resource contention.
 
-Không dựa vào peak rate từng worker để kết luận cluster đã tăng throughput.
+Never rely on one worker's peak rate to conclude cluster throughput rose.
 
-### Bước 4 — So sánh attempted, step và committed throughput
+### Step 4 — Compare Attempted, Step, and Committed Throughput
 
-Nếu attempts cao nhưng business output thấp:
+If attempts are high while business output is low:
 
-- Kiểm tra retry/rollback, duplicate delivery, `ON CONFLICT DO NOTHING`, skipped records.
-- Đọc `StepExecution` counts/status và business ledger theo cùng snapshot.
-- Kiểm tra mất ACK/reply và worker crash trước/sau commit.
-- Nếu business commit có outcome không chắc chắn, **đối soát** trước khi dispatch lại.
+- Check retries/rollbacks, duplicate delivery, `ON CONFLICT DO NOTHING`, and skipped records.
+- Read `StepExecution` counts/status and the business ledger for the same snapshot.
+- Check for lost ACKs/replies and pre-/post-commit worker crashes.
+- If a business commit outcome is uncertain, **reconcile** before re-dispatching.
 
-### Bước 5 — Phân tích bottleneck theo stage
+### Step 5 — Diagnose Bottleneck by Stage
 
-| Nơi có độ trễ | Kiểm tra đầu tiên |
+| Where latency appears | Check first |
 |---|---|
-| Reader/source | Query/read p95, I/O, snapshot selectivity |
+| Reader/source | Query/read P95, I/O, snapshot selectivity |
 | Processor | CPU, GC, JSON/regex/serialization |
-| Writer | JDBC batch call p95, SQL plan, unique constraints |
-| Transaction commit | WAL sync/IO, chunk size, rollback |
+| Writer | JDBC batch call P95, SQL plan, unique constraints |
+| Transaction commit | WAL sync/IO, chunk size, rollbacks |
 | DB locks | `pg_stat_activity`, `pg_blocking_pids`, hot keys |
-| Pool | Hikari pending, acquire p95, connection hold |
+| Pool | Hikari pending, acquire P95, connection hold time |
 | Broker | Consumer readiness, routing, prefetch, queue age |
-| Metadata | JobRepository DB waits, partition count/granularity |
+| Metadata | `JobRepository` DB waits, partition count/granularity |
 | Manager tail | Last partition, step aggregation, slowest worker |
 
-### Bước 6 — Hạn chế retry storm và quá tải
+### Step 6 — Curb Retry Storms and Overload
 
-Nếu DB đang bão hòa, **giảm worker concurrency/prefetch hoặc pause dispatch work mới**, giữ admission/queued work có durable state. Dùng bounded retry/backoff/jitter thay vì tạo thêm threads; không tăng Hikari pool vô hạn khi các transactions đang chờ cùng hot row.
+If the DB is saturated, **reduce worker concurrency/prefetch or pause dispatching new work**, keeping admissions/queued work durable. Use bounded retries with backoff/jitter rather than spawning more threads; never enlarge Hikari pools blindly while transactions contend on the same hot row.
 
-### Bước 7 — Kiểm tra reader/writer thread safety và restart
+### Step 7 — Verify Reader/Writer Thread Safety and Restart Semantics
 
-Multi-threaded chunk step có thể chia sẻ mutable reader; remote partitioning cần reader `@StepScope` theo `StepExecution` và shared durable `JobRepository`. Không chỉnh partition plan/identifying parameters giữa restart; không dùng random `run.id` để che `FAILED` job.
+Multi-threaded chunk steps can accidentally share mutable readers; remote partitioning needs `@StepScope` readers per `StepExecution` and a shared durable `JobRepository`. Never alter partition plans or identifying parameters across restarts; never use random `run.id` values to mask `FAILED` jobs.
 
-### Bước 8 — Đối soát output
+### Step 8 — Reconcile Outputs
 
-So exact business keys/checksum/totals với input snapshot. Nếu chỉ có count bằng nhau, vẫn có nguy cơ **một key bị lặp và key khác bị thiếu**. Kiểm tra các exceptions, skips và inconsistent duplicate payloads trước khi báo job hoàn tất.
+Compare exact business keys, checksums, and totals against the input snapshot. Matching row counts alone still risk **one duplicated key and one missing key**. Check exceptions, skips, and conflicting duplicate payloads before declaring a job complete.
 
-### Bước 9 — Thử một thay đổi tại một thời điểm
+### Step 9 — Test One Change at a Time
 
-Nếu bottleneck DB write, thử chunk/JDBC batch size/worker concurrency một cách có kiểm soát. Nếu bottleneck skew, thử partition weighting. Nếu bottleneck broker, thử consumer/dispatch settings. Ghi throughput *và* job wall-clock *và* correctness ở mỗi lượt.
+If DB writes are the bottleneck, vary chunk size, JDBC batch size, or worker concurrency in a controlled way. If skew is the bottleneck, try weighted partitioning. If the broker is the bottleneck, tune consumer/dispatch settings. Record throughput *and* job wall-clock *and* correctness every run.
 
-### Bước 10 — Cập nhật capacity và alert
+### Step 10 — Update Capacity Baselines and Alerts
 
-Lưu baseline `committed_unique_keys/s`, max partition duration, writer p95, pool pending, DB waits, broker age và resource cost theo loại job. Thêm regression test cho root cause và điều chỉnh SLO/alert theo workload thật.
+Save baselines for `committed_unique_keys/s`, max partition duration, writer P95, pool pending, DB waits, broker age, and resource cost per job type. Add a regression test for the root cause and tune SLOs/alerts to real workloads.
 
-## 24. Những sai lầm đo Worker throughput thường gặp
+## 24. Common Mistakes When Measuring Worker Throughput
 
-| Sai lầm | Vì sao sai | Cách thay thế |
+| Mistake | Why it is wrong | Replacement |
 |---|---|---|
-| `writeCount` = số business rows mới | Duplicate/upsert/trigger/rollback làm lệch | Unique business key ledger và đối soát |
-| Cộng các worker peak khác thời điểm | Không phải cluster throughput tại cùng một thời điểm | Cùng-window rate rồi `sum` |
-| Cộng `writeCount` qua restart rồi coi là unique | Mỗi attempt có counts riêng | Logical partition + business reconciliation |
-| Dùng `afterWrite` như commit confirmation | Callback trước chunk commit | Quan sát chunk/transaction lifecycle và DB output |
-| Gọi `EntityManager.flush()` là COMMIT | SQL có thể flush rồi rollback | Commit/transaction metrics riêng |
-| Gắn `stepExecutionId` vào mọi Prometheus labels | Cardinality tăng theo jobs/partitions | Low-cardinality tags, details trong logs |
-| Dùng `rate(sum(counter))` | Pod resets/churn gây sai lệch; cú pháp cũng không tương đương | `sum(rate(counter[window]))` |
-| Đọc counter tích lũy như rate | Đường luôn tăng dù tốc độ giảm | `rate`/`increase` theo window |
-| Coi pod crash metric gap là mất data | Scrape best effort, business DB có thể commit | Repository/ledger reconciliation |
-| Tăng worker vì CPU thấp | Worker có thể chờ DB/locks/pool | DB wait/Hikari/queue metrics |
-| Tăng `gridSize` là tăng active workers | Partitioner plan ≠ consumer concurrency | Đo actual active executions |
-| Dùng một worker nhanh nhất làm baseline | Skew và tail quyết định job completion | p95/max partition, job wall-clock |
-| So lần INSERT mới với lần duplicate no-op | Không cùng workload | Reset/reseed staging target |
-| Bỏ SQL uniqueness để benchmark nhanh | Mất idempotency/correctness | Giữ constraints business |
-| Gọi ACK rate là throughput business | ACK khác transaction commit | Business outcome metrics |
-| Đo histogram p95 khi chưa bật bucket | Query trả trống hoặc không chính xác | Kiểm tra `_bucket`, registry config |
-| Coi metric name ví dụ là metric mặc định | Version/registry đặt tên khác | Inspect Actuator/Prometheus endpoint |
-| Để một pod làm cả manager và worker trong test rồi gọi là remote E2E | Không test process/network boundaries | Multi-process test với shared metadata |
-| Chỉ xem CPU/heap, bỏ metadata/broker | Nút thắt ở dispatch/JobRepository | Full-pipeline dashboard |
+| `writeCount` = new business rows | Duplicates, upserts, triggers, and rollbacks skew it | Unique business key ledger and reconciliation |
+| Summing worker peaks from different times | Not cluster throughput at a single instant | Same-window rates then `sum` |
+| Summing `writeCount` across restarts as unique | Each attempt has its own counts | Logical partitions + business reconciliation |
+| Treating `afterWrite` as commit confirmation | Callback runs before chunk commit | Observe chunk/transaction lifecycle and DB output |
+| Treating `EntityManager.flush()` as COMMIT | Flushed SQL can still roll back | Dedicated commit/transaction metrics |
+| Adding `stepExecutionId` to all Prometheus labels | Cardinality explodes with jobs/partitions | Low-cardinality tags; keep details in logs |
+| Using `rate(sum(counter))` | Pod resets/churn corrupt it; syntax is non-equivalent | `sum(rate(counter[window]))` |
+| Reading cumulative counters as rates | Curve always rises even as speed drops | `rate`/`increase` over a window |
+| Treating a pod-crash metric gap as data loss | Scraping is best-effort; business DB may have committed | Repository/ledger reconciliation |
+| Adding workers because CPU is low | Workers may be blocked on DB/locks/pools | DB wait/Hikari/queue metrics |
+| Raising `gridSize` = raising active workers | Partitioner plan ≠ consumer concurrency | Measure actual active executions |
+| Using the fastest worker as the baseline | Skew and tail dictate job completion | P95/max partition, job wall-clock |
+| Comparing fresh INSERTs against duplicate no-ops | Not equivalent workloads | Reset/reseed staging target |
+| Dropping SQL uniqueness to benchmark faster | Loses idempotency and correctness | Keep business constraints |
+| Calling ACK rate business throughput | ACK differs from transaction commit | Business outcome metrics |
+| Querying histogram P95 without buckets enabled | Returns empty or invalid results | Check `_bucket` and registry config |
+| Treating example metric names as defaults | Versions/registries name differently | Inspect Actuator/Prometheus endpoints |
+| Running manager and worker in one pod and calling it remote E2E | Skips process and network boundaries | Multi-process test with shared metadata |
+| Watching only CPU/heap, ignoring metadata/broker | Bottlenecks hide in dispatch/`JobRepository` | Full-pipeline dashboard |
 
-## 25. Checklist xây dựng dashboard Worker throughput
+## 25. Checklist for Building a Worker Throughput Dashboard
 
-- [ ] Xác định tử số: read, processed, writer attempts, StepExecution writeCount, DB affected rows hay committed unique business keys.
-- [ ] Ghi rõ mẫu số: worker active time, step elapsed, job wall-clock hay allocated worker-seconds.
-- [ ] Đo đồng thời items/s và bytes/s nếu kích thước item thay đổi đáng kể.
-- [ ] Không đặt tên `committed` cho counter ghi trong `ItemWriter.write` trước COMMIT.
-- [ ] Mô tả chính xác semantics của `ChunkListener.afterChunk` và transaction manager.
-- [ ] Có metric attempted writer calls và observed committed-step writer items riêng.
-- [ ] Có business ledger/output để đối soát unique keys và checksum sau restart.
-- [ ] Có `StepExecution` read/write/filter/skip/commit/rollback/status theo lifecycle.
-- [ ] Có log/trace `jobExecutionId`, `stepExecutionId`, logical partition và worker identity.
-- [ ] Không đưa execution/partition/request IDs có cardinality cao lên mọi Prometheus time series.
-- [ ] Query PromQL dùng `rate` trước `sum` và đúng counter resets/scrape interval.
-- [ ] Đã bật histogram buckets trước khi hiển thị p95 từ `histogram_quantile`.
-- [ ] Đo worker active/idle slots và worker pod count khác nhau.
-- [ ] So worker rates trên **cùng cửa sổ thời gian**, không cộng peaks khác thời điểm.
-- [ ] Theo dõi p50/p95/max partition duration và slowest partition cho tail.
-- [ ] Biết phân biệt data skew với worker/node chậm bằng workerInstanceId/partitionName logs.
-- [ ] Có Hikari active/pending/acquire/usage, DB lock/WAL/IO và broker queue age.
-- [ ] Phân biệt remote partitioning với remote chunking trong chỗ đặt reader metric.
-- [ ] Có speedup/efficiency và job wall-clock trên cùng immutable snapshot.
-- [ ] Dùng target output state tương đương khi benchmark, không so INSERT với duplicate no-op.
-- [ ] Có retry/rollback/redelivery metrics, không lẫn attempts với unique business work.
-- [ ] Worker crash không làm dashboard được coi là nguồn dữ liệu kế toán.
-- [ ] Có backpressure khi backlog tăng và useful throughput không tăng.
-- [ ] Đã test multi-threaded step callback races nếu instrument cùng `StepExecution`.
-- [ ] Đã test pod churn/counter reset và job ngắn hơn scrape interval.
-- [ ] Alert chỉ bật khi có pending demand/SLO risk, không báo lỗi vì worker idle hợp lệ.
-- [ ] Có runbook phân biệt reader, processor, writer, DB, broker, metadata và partition tail.
+- [ ] Defined the numerator: reads, processed items, writer attempts, `StepExecution.writeCount`, DB affected rows, or committed unique business keys.
+- [ ] Defined the denominator: worker active time, step elapsed, job wall-clock, or allocated worker-seconds.
+- [ ] Tracked both items/s and bytes/s when item sizes vary significantly.
+- [ ] Never named a counter `committed` when incremented inside `ItemWriter.write` before COMMIT.
+- [ ] Accurately documented `ChunkListener.afterChunk` and transaction manager semantics.
+- [ ] Kept attempted writer calls separate from observed committed-step writer items.
+- [ ] Maintained a business ledger/output to reconcile unique keys and checksums after restarts.
+- [ ] Exposed `StepExecution` read/write/filter/skip/commit/rollback/status per lifecycle.
+- [ ] Logged/traced `jobExecutionId`, `stepExecutionId`, logical partition, and worker identity.
+- [ ] Excluded high-cardinality execution/partition/request IDs from general Prometheus time series.
+- [ ] PromQL queries apply `rate` before `sum` and handle counter resets/scrape intervals properly.
+- [ ] Enabled histogram buckets before displaying P95 via `histogram_quantile`.
+- [ ] Tracked worker active/idle slots separately from worker pod counts.
+- [ ] Compared worker rates over the **same time window**, never summing peaks from different times.
+- [ ] Tracked P50/P95/max partition durations and slowest partition for tail visibility.
+- [ ] Distinguished data skew from slow workers/nodes using `workerInstanceId`/`partitionName` logs.
+- [ ] Included Hikari active/pending/acquire/usage, DB lock/WAL/IO, and broker queue age.
+- [ ] Placed reader metrics appropriately for remote partitioning vs. remote chunking.
+- [ ] Computed speedup/efficiency and job wall-clock on the same immutable snapshot.
+- [ ] Used equivalent target output state in benchmarks—never comparing INSERTs against duplicate no-ops.
+- [ ] Tracked retry/rollback/redelivery metrics without mixing attempts with unique business work.
+- [ ] Never treated dashboards as an accounting source of truth across worker crashes.
+- [ ] Configured backpressure when backlog grows without useful throughput gains.
+- [ ] Tested multi-threaded step callback races if instrumenting a shared `StepExecution`.
+- [ ] Tested pod churn/counter resets and jobs shorter than the scrape interval.
+- [ ] Alerts trigger only on pending demand or SLO risk, not legitimate worker idle periods.
+- [ ] Maintain runbooks separating reader, processor, writer, DB, broker, metadata, and partition tails.
 
-## 26. Bài tập thực hành
+## 26. Hands-On Exercises
 
-### Bài tập 1 — Tính những rate khác nhau
+### Exercise 1 — Computing Different Rates
 
-Một worker thực hiện 40.000 writer attempts trong 20 giây. Có 4.000 attempts là retry, 2.000 rows bị `ON CONFLICT DO NOTHING` bỏ qua; cuối cùng tạo 34.000 unique new rows hợp lệ. Tính attempted writer rate và new committed business rate, giải thích khác nhau do những nhóm event nào. Cho biết vì sao **chỉ từ writeCount** có thể không suy được cả hai số.
+A worker performs 40,000 writer attempts in 20 seconds. 4,000 attempts are retries, 2,000 rows are skipped by `ON CONFLICT DO NOTHING`, and 34,000 valid unique new rows are created. Calculate attempted writer rate and new committed business rate, and explain which event groups cause the difference. Explain why **`writeCount` alone** cannot reveal both numbers.
 
-### Bài tập 2 — Cộng rates đúng thời điểm
+### Exercise 2 — Summing Rates at the Right Time
 
-Worker A có 3.000 items/s trong `[0,10s)` nhưng sau đó idle. Worker B idle ở `[0,10s)` rồi chạy 4.000 items/s trong `[10,20s)`. Tính cluster rate trong hai cửa sổ và average 20 giây. Giải thích vì sao cộng đỉnh `3.000+4.000=7.000` không đại diện một thời điểm nào.
+Worker A processes 3,000 items/s during `[0,10s)` and is then idle. Worker B is idle during `[0,10s)` and then processes 4,000 items/s during `[10,20s)`. Calculate cluster rate in both windows and the 20-second average. Explain why summing peaks `3,000 + 4,000 = 7,000` does not represent any real instant.
 
-### Bài tập 3 — Instrument worker step
+### Exercise 3 — Instrumenting a Worker Step
 
-Thêm `WorkerThroughputMetricsListener` vào một worker step chunk-oriented tuần tự, dùng `SimpleMeterRegistry` trên test. Chạy 1.203 items với `chunk(500)`, processor filter 23 items và writer idempotent. Kiểm tra counter observed writer items, `StepExecution.writeCount`, số chunks và output unique keys. Thử duplicate replay và phân biệt business result với writer-item metric.
+Add `WorkerThroughputMetricsListener` to a sequential chunk-oriented worker step using `SimpleMeterRegistry` in a test. Run 1,203 items with `chunk(500)`, a processor filtering 23 items, and an idempotent writer. Verify observed writer items, `StepExecution.writeCount`, chunk count, and output unique keys. Run a duplicate replay and distinguish business outcomes from writer-item metrics.
 
-### Bài tập 4 — Thử multi-threaded step
+### Exercise 4 — Testing Multi-Threaded Steps
 
-Giữ một `StepExecution` nhưng cấu hình nhiều chunk threads (sau khi kiểm tra thread safety reader/writer). Dùng barrier/latch để buộc hai chunks hoàn tất gần nhau và quan sát giới hạn của listener `lastWriteCount.put`. Thiết kế cách instrument per-chunk contribution an toàn, so tổng cuối với committed-step writer items và ghi cảnh báo về concurrent callbacks.
+Keep a single `StepExecution` while configuring multiple chunk threads (after verifying reader/writer thread safety). Use a barrier/latch to force two chunks to finish close together and observe the limitation of `lastWriteCount.put`. Design safe per-chunk contribution instrumentation, compare the final total against committed-step writer items, and document concurrent-callback caveats.
 
-### Bài tập 5 — Tạo dashboard PromQL
+### Exercise 5 — Building a PromQL Dashboard
 
-Từ metric `batch_worker_chunk_writer_items_observed_total`, viết PromQL cho: overall rate 5 phút, rate theo role, số item trong 15 phút, và p95 writer-call duration với histogram buckets. Kiểm tra metric names trên endpoint thực, giả lập pod restart và chứng minh `rate` được tính trước `sum`.
+From `batch_worker_chunk_writer_items_observed_total`, write PromQL queries for: overall 5-minute rate, rate by role, items over 15 minutes, and P95 writer-call duration with histogram buckets. Verify metric names on a live endpoint, simulate a pod restart, and prove `rate` runs before `sum`.
 
-### Bài tập 6 — Partition skew
+### Exercise 6 — Partition Skew
 
-Tạo tám partitions, bảy partition mỗi cái 10.000 rows và một partition 100.000 rows. Chạy 4 workers, đo partition elapsed, worker active/idle slots, max/median ratio và total job time. Chọn chiến lược reweight/repartition cho **job instance mới** và giải thích vì sao không đổi partition plan tùy ý giữa restart.
+Create eight partitions: seven with 10,000 rows each and one with 100,000 rows. Run 4 workers and measure partition elapsed time, worker active/idle slots, max/median ratio, and total job duration. Choose a reweighting/repartitioning strategy for a **new job instance** and explain why you must not arbitrarily change the partition plan mid-restart.
 
-### Bài tập 7 — Hot row và Hikari pool
+### Exercise 7 — Hot Rows and Hikari Pools
 
-Cho 80% events cập nhật một aggregate row trong PostgreSQL. So throughput/lock waits/Hikari pending khi worker concurrency là 1/2/4/8. Sau đó chuyển sang append-only events và aggregate theo write key riêng. Đánh giá **committed unique outcomes/s** và correctness, không chỉ attempted calls.
+Have 80% of events update a single summary row in PostgreSQL. Compare throughput, lock waits, and Hikari pending across worker concurrency 1/2/4/8. Then switch to append-only events and aggregate by separate write keys. Evaluate **committed unique outcomes/s** and correctness—not just attempted calls.
 
-### Bài tập 8 — Remote partitioning end-to-end
+### Exercise 8 — End-to-End Remote Partitioning
 
-Khởi chạy manager, shared JDBC JobRepository, broker thật và ít nhất hai worker processes. Ghi correlation `jobExecutionId/stepExecutionId/partitionName/workerInstanceId`. So `JobExplorer` step counts, broker ACKs, business output exact key set và worker active rates. Thử worker process crash giữa chunk và sau business commit, xác minh replay idempotent.
+Run a manager, a shared JDBC `JobRepository`, a real broker, and at least two worker processes. Log `jobExecutionId`/`stepExecutionId`/`partitionName`/`workerInstanceId` correlations. Compare `JobExplorer` step counts, broker ACKs, exact output key sets, and worker active rates. Crash a worker process mid-chunk and post-business-commit, verifying idempotent replay.
 
-### Bài tập 9 — Scale-out efficiency
+### Exercise 9 — Scale-Out Efficiency
 
-Với bảng `T(1)=80` phút, `T(2)=42`, `T(4)=23`, `T(8)=15`, `T(16)=13`, tính `S(N)` và `E(N)`. Đề xuất mức worker tối ưu khi có SLO 20 phút và chi phí tính theo CPU-hours; nêu giả định cần đo trước khi quyết định.
+Given `T(1)=80` min, `T(2)=42`, `T(4)=23`, `T(8)=15`, `T(16)=13`, compute `S(N)` and `E(N)`. Recommend an optimal worker count given a 20-minute SLO and CPU-hour cost constraints; list what assumptions must be measured before deciding.
 
-### Bài tập 10 — Ngắn vs dài
+### Exercise 10 — Short vs. Long Jobs
 
-So một job có 10.000 items và một job có 10 triệu items, cùng worker startup 25 giây và steady processing capacity như nhau. Giải thích tại sao time-to-first-chunk là chỉ số quan trọng hơn với job ngắn và tại sao database saturation/tail quan trọng hơn với job dài.
+Compare a 10,000-item job and a 10-million-item job with the same 25-second worker startup and steady processing capacity. Explain why time-to-first-chunk matters more for short jobs while database saturation/tail skew matters more for long jobs.
 
-### Bài tập 11 — Metrics bị mất sau SIGKILL
+### Exercise 11 — Metrics Lost After SIGKILL
 
-Worker commit 20.000 rows rồi bị `SIGKILL` trước lần Prometheus scrape. Hãy mô tả điều gì xảy ra với in-memory counters, `StepExecution` metadata, broker reply và business DB theo từng topology. Thiết kế cách reconcile để không báo thiếu dữ liệu hoặc phát lại tạo double effect.
+A worker commits 20,000 rows and is hit with `SIGKILL` before the next Prometheus scrape. Describe what happens to in-memory counters, `StepExecution` metadata, broker replies, and the business DB across topologies. Design reconciliation so neither missing data is reported nor replays cause double effects.
 
-### Bài tập 12 — Incident runbook
+### Exercise 12 — Incident Runbook
 
-Một dashboard báo:
+A dashboard reports:
 
 ~~~text
 active_worker_executions: 32 -> 64
 writer_attempts/s:       40k -> 82k
 business_unique_keys/s:  35k -> 31k
 Hikari pending:           0 -> 70
-PostgreSQL Lock waits:    tăng mạnh
+PostgreSQL Lock waits:    spiking sharply
 oldest_queue_age:         1m -> 18m
-rollback/retry:           tăng mạnh
+rollback/retry:           spiking sharply
 ~~~
 
-Hãy xác định đây có phải scale-out thành công không. Viết runbook ưu tiên **giảm admission/worker pressure**, tìm hot rows, kiểm tra transaction/pool, xác nhận input snapshot/output unique keys và lựa chọn điểm rollback cấu hình. Nêu tại sao mở thêm 64 workers không phải phép khắc phục đáng tin.
+Determine whether this was a successful scale-out. Write a runbook prioritizing **reducing admission/worker pressure**, finding hot rows, inspecting transactions/pools, verifying input snapshots/output unique keys, and picking a config rollback point. Explain why spinning up 64 more workers is not a reliable fix.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Worker throughput khác job end-to-end throughput như thế nào?
-- `StepExecution.writeCount` có phải số row mới commit không?
-- Vì sao nên tính `sum(rate(counter[window]))` thay vì cộng các worker peaks?
-- Một worker có CPU thấp và active StepExecution có thật sự idle không?
-- Vì sao p95/max partition duration có ích hơn mean khi job bị straggler?
-- Broker ACK có bảo đảm business DB commit không?
-- Vì sao restart cùng logical partition có thể xuất hiện `StepExecution` mới?
-- Counter reset khi pod restart có bảo đảm không mất telemetry chưa scrape không?
-- Cần điều kiện gì trước khi dùng `histogram_quantile`?
-- Vì sao tăng 16 workers thường không giúp đạt 16× speedup?
-- Nếu output `COUNT(*)` bằng expected, đã đủ xác nhận exact business key set chưa?
-- Khi nào throughput thấp **không nên** tạo alert?
+- How does worker throughput differ from end-to-end job throughput?
+- Is `StepExecution.writeCount` the number of newly committed rows?
+- Why should you compute `sum(rate(counter[window]))` instead of summing worker peaks?
+- Is a worker with low CPU and an active `StepExecution` actually idle?
+- Why are P95/max partition durations more useful than the mean when a job has stragglers?
+- Does a broker ACK guarantee the business DB committed?
+- Why can restarting the same logical partition create a new `StepExecution`?
+- Does counter reset handling on pod restart guarantee no unscraped telemetry was lost?
+- What precondition is required before using `histogram_quantile`?
+- Why does adding 16 workers usually fail to achieve a 16× speedup?
+- If output `COUNT(*)` matches expected count, is that enough to confirm the exact business key set?
+- When should low throughput **not** trigger an alert?
 
-## 27. Tổng kết
+## 27. Summary
 
-**Worker throughput** là một tập các phép đo cần gắn với **đơn vị công việc, thời gian và transaction boundary**. Trong Spring Batch, `StepExecution.readCount/writeCount` và callback listener giúp quan sát tiến độ mỗi worker/partition, nhưng không tự thay thế được số **business keys mới đã commit**. Khi job chạy phân tán, còn phải xét broker dispatch/reply, shared `JobRepository`, retries, duplicates, worker/pod churn và slowest partition.
+**Worker throughput** is a suite of measurements tied to **units of work, time intervals, and transaction boundaries**. In Spring Batch, `StepExecution.readCount/writeCount` and listener callbacks reveal progress per worker/partition, yet cannot substitute for **newly committed business keys**. When running distributed jobs, you must also account for broker dispatch/replies, shared `JobRepository`, retries, duplicates, worker/pod churn, and the slowest partition.
 
-Để đánh giá đúng khả năng mở rộng, hãy kết hợp **rolling worker rate, active worker slots, partition skew/tail, writer/commit p95, Hikari/DB/broker pressure, job wall-clock và business reconciliation**. Tính aggregate throughput bằng cùng-window rates, đo scale-out speedup/efficiency trên cùng snapshot, đừng dùng một đỉnh items/s hay số pod để quyết định kiến trúc.
+To evaluate scalability accurately, combine **rolling worker rates, active worker slots, partition skew/tail, writer/commit P95, Hikari/DB/broker pressure, job wall-clock, and business reconciliation**. Aggregate throughput via same-window rates, measure scale-out speedup/efficiency on the same snapshot, and never pick an architecture based on a single peak items/s figure or pod count.
 
-**Mục tiêu cuối cùng là throughput hữu ích bền vững: nhiều kết quả nghiệp vụ hợp lệ hơn trong thời gian và ngân sách tài nguyên cho phép, không làm sai dữ liệu khi worker retry, crash hoặc restart.**
+**The ultimate goal is sustainable useful throughput: more valid business outcomes within the allotted time and resource budget, without corrupting data when workers retry, crash, or restart.**

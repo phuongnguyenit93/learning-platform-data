@@ -1,35 +1,35 @@
-# Đặt Content-Type chính xác cho HTML, JSON và tệp tải xuống
+# Setting Accurate Content-Type for HTML, JSON, and Downloads
 
-## 1. Vì sao Content-Type là một phần của phòng vệ HTTP?
+## 1. Why Is Content-Type Part of HTTP Defense?
 
-Trong ứng dụng Spring Security, ba URL dưới đây có thể đều trả HTTP `200 OK` nhưng phải được trình duyệt xử lý theo **ba cách khác nhau**:
+In a Spring Security application, these three URLs might all return HTTP `200 OK`, yet browsers must handle them in **three distinct ways**:
 
-- `GET /account`: HTML dành cho người dùng đã đăng nhập, cần được hiển thị như một trang web.
-- `GET /api/account/me`: JSON mô tả tài khoản, dùng làm dữ liệu cho JavaScript chứ không phải một đoạn mã để thực thi.
-- `GET /api/documents/{id}/download`: tệp được cấp phép tải về, không nên tự động hiển thị như HTML hoặc script dưới origin ứng dụng.
+- `GET /account`: HTML for an authenticated user, intended to be rendered as a web page.
+- `GET /api/account/me`: JSON describing the account, consumed as data by JavaScript rather than executed as code.
+- `GET /api/documents/{id}/download`: an authorized downloadable file, which should not automatically render as HTML or script under the application origin.
 
-Nếu máy chủ trả `Content-Type` sai, trình duyệt có thể không tải được CSS/JavaScript, API client có thể giải mã body sai, hoặc nội dung tải lên không đáng tin bị trình duyệt xử lý ngoài ý định. Sai sót có thể kéo dài vì CDN hoặc browser cache giữ cả body lẫn response headers.
+If the server emits the wrong `Content-Type`, browsers may fail to load CSS/JavaScript, API clients may fail to decode the body, or untrusted uploaded content may be handled unexpectedly by the browser. Mistakes can linger because CDNs or browser caches store both response bodies and headers.
 
-Bài nằm trong chương **Bộ nhớ đệm và MIME** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Mô-đun nghiên cứu các lớp phòng vệ HTTP và trình duyệt trong Spring Security, bao gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session, với ứng dụng **Servlet** lẫn **Reactive**. Bài này tập trung vào **đặt đúng kiểu MIME cho HTML, JSON và download**, phối hợp `X-Content-Type-Options: nosniff`, `Cache-Control`, `Content-Disposition`, phân quyền tài nguyên và kiểm thử đường đi qua proxy/CDN.
+This lesson belongs to the **Caching and MIME** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The module examines HTTP and browser defense layers in Spring Security—including CSRF, CORS, security headers, CSP, HSTS, HTTP firewalls, and session protection—for both **Servlet** and **Reactive** applications. This lesson focuses on **setting accurate MIME types for HTML, JSON, and downloads**, coordinating `X-Content-Type-Options: nosniff`, `Cache-Control`, `Content-Disposition`, resource authorization, and testing across proxy/CDN paths.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `Content-Type` trong **request** và **response**, cũng như sự khác biệt với `Accept`, `Content-Disposition` và `Content-Encoding`.
-2. Chọn MIME type chuẩn cho HTML, JSON, PDF và tệp nhị phân không xác định.
-3. Phân biệt vai trò của `produces`, `consumes`, `ResponseEntity.contentType(...)`, message converter/writer trong Spring.
-4. Viết controller Servlet/WebFlux phát đúng header cho HTML/JSON và download có phân quyền.
-5. Phối hợp `nosniff`, `no-store`, CSP, kiểm soát upload và tách origin khi phục vụ nội dung không đáng tin.
-6. Chẩn đoán vì sao JS nhận HTML, JSON nhận `text/plain` hoặc file download bị render như trang; kiểm thử bằng MockMvc, WebTestClient, `curl` và trình duyệt.
+1. Explain `Content-Type` in **requests** and **responses**, as well as how it differs from `Accept`, `Content-Disposition`, and `Content-Encoding`.
+2. Choose standard MIME types for HTML, JSON, PDF, and unknown binary files.
+3. Distinguish the roles of `produces`, `consumes`, `ResponseEntity.contentType(...)`, and message converters/writers in Spring.
+4. Write Servlet/WebFlux controllers emitting proper headers for HTML/JSON and authorized downloads.
+5. Coordinate `nosniff`, `no-store`, CSP, upload controls, and origin isolation when serving untrusted content.
+6. Diagnose why JS receives HTML, JSON receives `text/plain`, or downloads render as pages; test using MockMvc, WebTestClient, `curl`, and browsers.
 
-## 2. Content-Type mô tả representation, không mô tả tên URL
+## 2. Content-Type Describes the Representation, Not the URL Name
 
-`Content-Type` là header cho biết **media type của nội dung** trong HTTP message. Trong response, nó mô tả loại biểu diễn mà máy chủ gửi về. Ví dụ:
+`Content-Type` is the header declaring the **media type of the content** in an HTTP message. In a response, it describes the representation returned by the server. For example:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: text/html; charset=UTF-8
 
-<!doctype html><html lang="vi">...</html>
+<!doctype html><html lang="en">...</html>
 ```
 
 ```http
@@ -47,58 +47,58 @@ Content-Disposition: attachment; filename="invoice.pdf"
 %PDF-...
 ```
 
-Các header này phục vụ các ngữ nghĩa khác nhau:
+These headers serve different semantics:
 
-| Header | Chiều thường quan tâm | Trả lời câu hỏi | Ví dụ |
+| Header | Typical direction of interest | Answers the question | Example |
 | --- | --- | --- | --- |
-| `Content-Type` | Request **và** response | Body đang mang kiểu nội dung nào? | `application/json` |
-| `Accept` | Request | Client có thể chấp nhận response thuộc loại nào? | `Accept: application/json` |
-| `Content-Disposition` | Response | Nên hiển thị inline hay tải xuống với tên file nào? | `attachment; filename="report.pdf"` |
-| `Content-Encoding` | Request/response | Body đã áp phép mã hóa nội dung nào? | `gzip`, `br` |
-| `Cache-Control` | Request/response | Có thể lưu/dùng lại HTTP response theo điều kiện nào? | `no-store` |
-| `X-Content-Type-Options` | Response | Có yêu cầu hạn chế một số kiểu MIME sniffing không? | `nosniff` |
-| `Content-Length` | Request/response khi áp dụng | Kích thước body gửi trên đường truyền là bao nhiêu byte? | `24768` |
+| `Content-Type` | Request **and** response | What content type does this body carry? | `application/json` |
+| `Accept` | Request | Which response media types can the client accept? | `Accept: application/json` |
+| `Content-Disposition` | Response | Should it render inline or download with what filename? | `attachment; filename="report.pdf"` |
+| `Content-Encoding` | Request/response | Which content coding was applied to the body? | `gzip`, `br` |
+| `Cache-Control` | Request/response | Under what conditions may HTTP caches store/reuse the response? | `no-store` |
+| `X-Content-Type-Options` | Response | Should certain MIME sniffing behaviors be restricted? | `nosniff` |
+| `Content-Length` | Request/response when applicable | How many bytes is the body sent on the wire? | `24768` |
 
-**Chú ý:** `Content-Encoding: gzip` không biến file JSON thành `application/gzip`; nội dung vẫn là `application/json`, còn bytes trên đường truyền đã được nén. Cũng vậy, `Content-Disposition` không định nghĩa media type: nó hướng trình duyệt cách trình bày/tải xuống.
+**Note:** `Content-Encoding: gzip` does not turn a JSON file into `application/gzip`; the underlying content remains `application/json`, while the bytes on the wire are compressed. Likewise, `Content-Disposition` does not define the media type: it guides the browser on presentation/downloading.
 
-### 2.1. Không suy MIME type từ đuôi file một cách mù quáng
+### 2.1. Never Blindly Infer MIME Type from File Extensions
 
-Đường dẫn `/assets/main.js` có thể bất ngờ nhận body HTML trang đăng nhập do proxy rewrite hoặc SPA fallback. Ngược lại, người dùng có thể upload tệp `photo.jpg` với bytes không phải JPEG. **URL và filename là gợi ý, không phải bằng chứng định dạng và độ tin cậy.**
+The path `/assets/main.js` might unexpectedly receive login HTML due to proxy rewrites or SPA fallbacks. Conversely, a user might upload `photo.jpg` containing non-JPEG bytes. **URLs and filenames are hints, not proof of format or trustworthiness.**
 
-Khi quyết định loại response, cần xét:
+When deciding a response type, evaluate:
 
-1. Content được máy chủ tạo hoặc đã xác minh là gì?
-2. Client có định sử dụng nó như trang, dữ liệu API, tài nguyên nhúng hay tệp tải xuống?
-3. Nếu bytes do người dùng không đáng tin kiểm soát, có cho phép browser render nó dưới origin ứng dụng không?
-4. Có chứa dữ liệu cá nhân, cần `no-store` hoặc bypass shared cache hay không?
-5. Những proxy/CDN ở phía trước có thay đổi media type hoặc header không?
+1. Was the content generated by the server or verified?
+2. Does the client intend to use it as a page, API data, embedded resource, or file download?
+3. If bytes are controlled by untrusted users, should browsers be allowed to render them under the application origin?
+4. Does it contain personal data requiring `no-store` or shared-cache bypass?
+5. Could upstream proxies/CDNs alter the media type or headers?
 
-### 2.2. Một số MIME type thường dùng
+### 2.2. Common MIME Types
 
-| Nội dung | `Content-Type` gợi ý | Ngữ cảnh |
+| Content | Recommended `Content-Type` | Context |
 | --- | --- | --- |
-| Trang HTML | `text/html; charset=UTF-8` | Render trang |
-| JSON API | `application/json` | API trả object/list |
-| HTML fragment | `text/html; charset=UTF-8` | Chỉ khi thực sự là markup có chủ đích |
-| Plain text | `text/plain; charset=UTF-8` | Nội dung văn bản không phải HTML |
+| HTML page | `text/html; charset=UTF-8` | Page rendering |
+| JSON API | `application/json` | API returning objects/lists |
+| HTML fragment | `text/html; charset=UTF-8` | Only when genuinely intentional markup |
+| Plain text | `text/plain; charset=UTF-8` | Non-HTML textual content |
 | CSS | `text/css` | `<link rel="stylesheet">` |
-| JavaScript | `text/javascript` | `<script src="...">` hoặc module script |
-| PNG | `image/png` | Ảnh PNG có nội dung phù hợp |
-| JPEG | `image/jpeg` | Ảnh JPEG |
-| SVG | `image/svg+xml` | Cần thận trọng với SVG không đáng tin |
+| JavaScript | `text/javascript` | `<script src="...">` or module script |
+| PNG | `image/png` | PNG image with verified content |
+| JPEG | `image/jpeg` | JPEG image |
+| SVG | `image/svg+xml` | Requires caution with untrusted SVGs |
 | WOFF2 | `font/woff2` | Web font |
-| PDF | `application/pdf` | PDF đã kiểm tra định dạng |
-| ZIP | `application/zip` | Tệp ZIP đã xác minh |
-| Dữ liệu tải xuống không xác định/chưa đáng tin | `application/octet-stream` | Ưu tiên xử lý như dữ liệu nhị phân |
-| CSV | `text/csv; charset=UTF-8` | Có thể cần quy tắc bảo vệ formula injection khi mở bảng tính |
+| PDF | `application/pdf` | Format-verified PDF |
+| ZIP | `application/zip` | Verified ZIP archive |
+| Unknown/untrusted downloads | `application/octet-stream` | Prefer treating as binary download |
+| CSV | `text/csv; charset=UTF-8` | May require formula-injection safeguards when opened in spreadsheets |
 
-MIME type không chỉ có một cách diễn đạt cho mọi loại tệp; lựa chọn phải dựa trên định dạng đã được xác minh và phần mềm sẽ tiêu thụ. Với JSON theo RFC 8259, mã hóa trao đổi phổ biến là UTF-8 và **không cần tự gắn `charset=UTF-8`** vào `application/json`. Với HTML hoặc text/plain, tham số charset giúp client giải mã ký tự nhất quán.
+Not every file format has only one representation; base choices on verified format and consuming software. For JSON per RFC 8259, the standard interchange encoding is UTF-8 and **appending `charset=UTF-8` to `application/json` is unnecessary**. For HTML or `text/plain`, the charset parameter helps clients decode characters consistently.
 
-## 3. Content negotiation: `Accept`, `produces` và `consumes`
+## 3. Content Negotiation: `Accept`, `produces`, and `consumes`
 
-Một số nhầm lẫn Spring phổ biến đến từ việc dùng sai chiều của header.
+Several common Spring mistakes stem from mixing up header directions.
 
-### 3.1. `Accept` đề nghị kiểu response
+### 3.1. `Accept` Requests a Response Type
 
 Request:
 
@@ -107,9 +107,9 @@ GET /api/account/me HTTP/1.1
 Accept: application/json
 ```
 
-cho biết client muốn nhận JSON. Nếu endpoint chỉ có thể tạo `application/json` nhưng client chỉ chấp nhận `application/xml` theo quy tắc negotiation, Spring thường trả `406 Not Acceptable`. Không nên trả body HTML rồi nói `Content-Type: application/json` chỉ để thỏa `Accept`: body và media type phải khớp.
+indicates the client prefers JSON. If an endpoint can only produce `application/json` while the client accepts only `application/xml` under negotiation rules, Spring typically returns `406 Not Acceptable`. Never return an HTML body labeled `Content-Type: application/json` just to satisfy `Accept`: body and media type must match.
 
-### 3.2. `Content-Type` trong request mô tả body client gửi lên
+### 3.2. `Content-Type` in a Request Describes the Body Sent by the Client
 
 ```http
 POST /api/preferences HTTP/1.1
@@ -119,9 +119,9 @@ Accept: application/json
 {"theme":"dark"}
 ```
 
-Request `Content-Type` là **JSON đầu vào**; `Accept` là **mong muốn cho response**. Nếu endpoint yêu cầu JSON nhưng client gửi `text/plain`, trường hợp thường gặp là `415 Unsupported Media Type`. Dù request đúng MIME, server vẫn phải validate cấu trúc dữ liệu, quyền người dùng, CSRF/token và các ràng buộc khác.
+Request `Content-Type` describes the **incoming JSON**; `Accept` expresses the **desired response format**. If an endpoint expects JSON yet the client sends `text/plain`, the typical outcome is `415 Unsupported Media Type`. Even when the request carries the right MIME, the server must still validate payload structure, user permissions, CSRF/tokens, and other constraints.
 
-### 3.3. Spring mapping: `produces` khác `consumes`
+### 3.3. Spring Mapping: `produces` vs. `consumes`
 
 ```java
 import org.springframework.http.MediaType;
@@ -138,7 +138,7 @@ class PreferenceController {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     PreferenceView update(@RequestBody PreferenceInput input) {
-        // Phần xác thực, phân quyền và service được lược bỏ ở ví dụ.
+        // Authentication, authorization, and service calls are omitted in this example.
         return new PreferenceView(input.theme());
     }
 
@@ -147,28 +147,28 @@ class PreferenceController {
 }
 ```
 
-- `consumes` ràng buộc **kiểu body request** phù hợp với handler.
-- `produces` ràng buộc **kiểu representation response** mà handler có thể tạo và dùng trong content negotiation.
-- `@RequestBody` nhờ `HttpMessageConverter` (Servlet) hoặc `HttpMessageReader` (WebFlux) đọc body phù hợp.
-- Giá trị Java trả về được converter/writer serialize thành body; `Content-Type` phản ánh representation được chọn.
+- `consumes` constrains the **request body media type** matched by the handler.
+- `produces` constrains the **response representation media type** the handler can emit and participates in content negotiation.
+- `@RequestBody` relies on `HttpMessageConverter` (Servlet) or `HttpMessageReader` (WebFlux) to parse the incoming body.
+- The returned Java value is serialized by the converter/writer; `Content-Type` reflects the chosen representation.
 
-Đây là ví dụ ngữ nghĩa MIME, chưa phải endpoint production: phải bổ sung security rule, validation input, business logic và chính sách CSRF/bearer token phù hợp.
+This illustrates MIME semantics, not a production-ready endpoint: security rules, input validation, business logic, and CSRF/bearer token policies must be added.
 
-**Điều quan trọng:** `produces="application/json"` là ràng buộc chọn handler/representation, **không phải phân quyền**, không tự làm sạch dữ liệu và không tự bật `no-store`. Khi cần đảm bảo response rõ ràng, có thể đặt `.contentType(MediaType.APPLICATION_JSON)` qua `ResponseEntity`.
+**Crucial point:** `produces="application/json"` is a handler/representation selection constraint—**not authorization**, does not sanitize data, and does not automatically enable `no-store`. When you want to guarantee an explicit response type, set `.contentType(MediaType.APPLICATION_JSON)` via `ResponseEntity`.
 
-## 4. HTML: sử dụng `text/html` đúng mục đích
+## 4. HTML: Using `text/html` Appropriately
 
-HTML là nội dung có thể chứa script, form, link và markup được browser xử lý như tài liệu. Với ứng dụng render HTML, `Content-Type` đúng thường là:
+HTML is content that can hold scripts, forms, links, and markup processed by browsers as a document. For applications rendering HTML, the right `Content-Type` is typically:
 
 ```http
 Content-Type: text/html; charset=UTF-8
 ```
 
-Nếu server trả body HTML nhưng `Content-Type: application/json`, client kỳ vọng JSON sẽ giải mã lỗi. Nếu server trả HTML như `text/plain`, browser có thể hiển thị markup dưới dạng văn bản thay vì render. Nếu browser tải HTML từ đường dẫn JavaScript và `nosniff` đang bật, việc dùng response đó như script bị chặn — đó là hành vi đúng.
+If the server returns an HTML body with `Content-Type: application/json`, clients expecting JSON fail to parse it. If the server returns HTML as `text/plain`, browsers may display raw markup as text instead of rendering it. If a browser loads HTML from a JavaScript path while `nosniff` is active, using that response as a script is blocked—which is the intended behavior.
 
-### 4.1. HTML tĩnh có chủ đích qua Spring MVC
+### 4.1. Intentional Static HTML via Spring MVC
 
-Ví dụ endpoint công khai chỉ trả chuỗi HTML cố định:
+Example public endpoint returning a fixed HTML string:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -186,9 +186,9 @@ class PublicHelpController {
     ResponseEntity<String> help() {
         var html = """
             <!doctype html>
-            <html lang="vi">
-              <head><meta charset="UTF-8"><title>Trợ giúp</title></head>
-              <body><h1>Trung tâm trợ giúp</h1></body>
+            <html lang="en">
+              <head><meta charset="UTF-8"><title>Help</title></head>
+              <body><h1>Help Center</h1></body>
             </html>
             """;
 
@@ -200,13 +200,13 @@ class PublicHelpController {
 }
 ```
 
-`noCache()` ở đây cho phép HTTP cache lưu trang công khai nhưng yêu cầu revalidation trước khi dùng lại; nếu HTML có dữ liệu cá nhân, chọn `noStore()`. Đoạn code dùng Java text block (Java 15+) và chỉ chứa HTML cố định.
+`noCache()` here permits HTTP caches to store the public page while requiring revalidation before reuse; if the HTML contains personal data, choose `noStore()`. This code uses a Java text block (Java 15+) containing only fixed HTML.
 
-**Không nối trực tiếp chuỗi HTML với dữ liệu người dùng mà không encode.** Với trang động, ưu tiên template engine như Thymeleaf và output escaping đúng ngữ cảnh; `Content-Type: text/html` không phòng chống XSS. CSP là lớp bảo vệ bổ sung, không thay encoding và kiểm tra dữ liệu.
+**Never concatenate unencoded user data directly into HTML strings.** For dynamic pages, prefer template engines like Thymeleaf with context-aware output escaping; `Content-Type: text/html` does not prevent XSS. CSP is an additional defense layer, not a substitute for escaping and input validation.
 
-### 4.2. HTML từ template trong Spring MVC
+### 4.2. HTML from Templates in Spring MVC
 
-Trong Spring MVC, `@Controller` thường trả **tên view**, không phải body text:
+In Spring MVC, a `@Controller` typically returns a **view name**, not a literal body string:
 
 ```java
 import org.springframework.stereotype.Controller;
@@ -218,33 +218,33 @@ class AccountPageController {
 
     @GetMapping("/account")
     String account(Model model) {
-        model.addAttribute("pageTitle", "Thông tin tài khoản");
-        return "account";  // Template / view đã cấu hình.
+        model.addAttribute("pageTitle", "Account Information");
+        return "account";  // Configured template / view.
     }
 }
 ```
 
-View resolver/renderer (Thymeleaf, JSP hoặc engine khác) chịu trách nhiệm render HTML và thường thiết lập `text/html` với charset phù hợp. Nếu view này có dữ liệu cá nhân, phải bảo vệ `/account` bằng Spring Security và đặt `Cache-Control: no-store` trên **response HTML cuối**. Trong nhiều ứng dụng, bộ security cache headers mặc định hỗ trợ yêu cầu này; nếu đã có filter/controller khác đặt cache header, cần kiểm tra response thực để tránh vô tình phát `public`.
+The view resolver/renderer (Thymeleaf, JSP, or another engine) renders the HTML and normally sets `text/html` with the proper charset. If this view contains personal data, secure `/account` with Spring Security and ensure `Cache-Control: no-store` on the **final HTML response**. In many applications, default security cache headers cover this requirement; if other filters/controllers set cache headers, inspect the actual response to avoid accidentally emitting `public`.
 
-Đừng nhầm một controller `@RestController` trả `String` với `@Controller` trả tên view: cái trước thường trả String như **body**, cái sau thường trả String như **view name**.
+Do not confuse a `@RestController` returning `String` with a `@Controller` returning a view name: the former returns the String as the **body**, while the latter returns the String as the **view name**.
 
-### 4.3. HTML entry point và HTML sau đăng nhập có rủi ro cache khác nhau
+### 4.3. Entry-Point HTML and Post-Login HTML Carry Different Cache Risks
 
-| Loại HTML | `Content-Type` | Cache policy thường phù hợp |
+| HTML category | `Content-Type` | Usually appropriate cache policy |
 | --- | --- | --- |
-| Trang public help hoặc landing page | `text/html; charset=UTF-8` | `public, max-age` ngắn hoặc `no-cache` |
-| `index.html` của SPA công khai, tham chiếu asset có hash | `text/html; charset=UTF-8` | `no-cache` hoặc TTL ngắn để nhận bản triển khai mới |
-| Trang dashboard sau đăng nhập | `text/html; charset=UTF-8` | `no-store` |
-| Trang đăng nhập có token/nonce nhạy cảm | `text/html; charset=UTF-8` | `no-store` |
-| Trang lỗi hiển thị thông tin nội bộ | `text/html` hoặc JSON thống nhất API | Không để lộ stack trace/secret; `no-store` khi chứa dữ liệu nhạy cảm |
+| Public help or landing page | `text/html; charset=UTF-8` | Short `public, max-age` or `no-cache` |
+| Public SPA `index.html` referencing hashed assets | `text/html; charset=UTF-8` | `no-cache` or short TTL to pick up new deployments |
+| Post-login dashboard page | `text/html; charset=UTF-8` | `no-store` |
+| Login page with sensitive tokens/nonces | `text/html; charset=UTF-8` | `no-store` |
+| Error page exposing internal details | `text/html` or consistent API JSON | Never expose stack traces/secrets; `no-store` if sensitive |
 
-Tài nguyên tĩnh JS/CSS có thể cache lâu, **không vì thế cache lâu cả HTML có đăng nhập**. Các header MIME và cache bảo vệ hai vấn đề độc lập.
+Static JS/CSS assets can be cached long-term, **but never cache authenticated HTML long-term for the same reason**. MIME and cache headers address two independent problems.
 
-## 5. JSON: luôn trả dữ liệu JSON như `application/json`
+## 5. JSON: Always Return JSON Data as `application/json`
 
-JSON là định dạng trao đổi dữ liệu. Trong Spring Boot, khi có Jackson và dùng `@RestController` trả DTO, Spring thường chọn converter JSON phù hợp. Tuy nhiên, policy nên được làm rõ ở những endpoint nhạy cảm.
+JSON is a data-interchange format. In Spring Boot, with Jackson present and `@RestController` returning DTOs, Spring normally selects the JSON converter. Still, policies should be explicit on sensitive endpoints.
 
-### 5.1. Controller Servlet cho API cá nhân
+### 5.1. Servlet Controller for a Personal API
 
 ```java
 import org.springframework.http.CacheControl;
@@ -264,7 +264,7 @@ class AccountApiController {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     ResponseEntity<AccountView> me(Authentication authentication) {
-        var body = new AccountView(authentication.getName(), "Người dùng");
+        var body = new AccountView(authentication.getName(), "User");
 
         return ResponseEntity.ok()
             .contentType(MediaType.APPLICATION_JSON)
@@ -274,18 +274,18 @@ class AccountApiController {
 }
 ```
 
-Mục tiêu của ba lớp:
+Goals of the three layers:
 
-- **Authentication/authorization** xác định người hiện tại và dữ liệu được phép xem.
-- **`Content-Type: application/json`** bảo đảm response được khai báo là JSON.
-- **`Cache-Control: no-store`** yêu cầu HTTP cache không giữ response cá nhân.
-- Spring Security mặc định có thể thêm **`X-Content-Type-Options: nosniff`** khi header writer được bật.
+- **Authentication/authorization** identifies the current user and permitted data.
+- **`Content-Type: application/json`** ensures the response is declared as JSON.
+- **`Cache-Control: no-store`** instructs HTTP caches not to retain the personal response.
+- Spring Security defaults also add **`X-Content-Type-Options: nosniff`** when the header writer is active.
 
-Ví dụ trả một tên hiển thị cố định để minh họa, không truy vấn dữ liệu thật; production cần lấy DTO từ service đã kiểm tra tenant/record ownership.
+The example returns a fixed display name for illustration without querying real data; production must fetch DTOs from a service that checks tenant/record ownership.
 
-### 5.2. Không dùng HTML hoặc JavaScript JSONP để thay JSON
+### 5.2. Do Not Use HTML or JSONP JavaScript Instead of JSON
 
-Sai lầm thường thấy:
+Common mistake:
 
 ```http
 HTTP/1.1 200 OK
@@ -294,19 +294,19 @@ Content-Type: text/html
 {"user":"alice"}
 ```
 
-Body giống JSON nhưng header nói HTML, khiến client và các lớp bảo vệ xử lý không nhất quán. Cũng không xuất JSON như `text/javascript`/JSONP chỉ để client có thể nhúng qua `<script>`; JSON API hiện đại nên dùng `application/json`, phân quyền thích hợp và CORS khi thật sự cho phép origin khác đọc.
+The body looks like JSON while the header says HTML, causing inconsistent behavior in clients and defense layers. Also avoid emitting JSON as `text/javascript`/JSONP just so clients can load it via `<script>`; modern JSON APIs should use `application/json`, proper authorization, and CORS when cross-origin reads are legitimately permitted.
 
-Response lỗi API cũng cần nhất quán. Ví dụ `401`/`403` có thể trả JSON hoặc body trống theo API contract, không nên âm thầm trả HTML login `200` dưới URL API. Nếu API được Spring Security redirect sang trang login do cấu hình dành cho web, client JSON có thể nhận HTML và báo parse error; hãy thiết kế authentication entry point riêng cho API nếu yêu cầu.
+API error responses must also be consistent. For example, `401`/`403` should return JSON or an empty body per API contract rather than silently returning `200` login HTML at an API URL. If Spring Security redirects an API call to a web login page due to web-oriented defaults, JSON clients receive HTML and throw parse errors; configure a dedicated authentication entry point for APIs where needed.
 
-### 5.3. `Content-Type` đúng không có nghĩa JSON an toàn để công khai
+### 5.3. Right `Content-Type` Does Not Make JSON Safe to Expose Publicly
 
-`X-Content-Type-Options: nosniff` có thể ngăn browser dùng response `application/json` làm một script sai loại MIME. Nhưng nó **không** ngăn một JavaScript client có quyền dùng `fetch()` để đọc JSON. Quyền truy cập được quyết định bởi session/token, endpoint authorization, same-origin policy/CORS và các lớp bảo vệ khác.
+`X-Content-Type-Options: nosniff` can stop browsers from treating an `application/json` response as a mismatched script. However, it **does not** stop an authorized JavaScript client from reading JSON via `fetch()`. Access rights are determined by sessions/tokens, endpoint authorization, same-origin policy/CORS, and other defenses.
 
-Ví dụ `GET /api/account/me` trả JSON đúng MIME nhưng CDN ép `public, max-age=600` có thể làm rò rỉ dữ liệu khi cache key không phân biệt người gọi. Vẫn cần `no-store` và bypass shared cache.
+For example, `GET /api/account/me` returning JSON with the right MIME yet forced to `public, max-age=600` by a CDN can leak data when cache keys do not isolate callers. `no-store` and shared-cache bypass are still mandatory.
 
-### 5.4. Tránh nhầm `Content-Type` với response parsing
+### 5.4. Do Not Confuse `Content-Type` with Response Parsing
 
-Client gửi:
+Client code:
 
 ```javascript
 const response = await fetch("/api/account/me", {
@@ -316,24 +316,24 @@ const response = await fetch("/api/account/me", {
 });
 
 if (!response.ok) {
-  throw new Error("Không thể tải thông tin tài khoản");
+  throw new Error("Unable to load account details");
 }
 
 const contentType = response.headers.get("Content-Type") ?? "";
 if (!contentType.toLowerCase().startsWith("application/json")) {
-  throw new Error("Server không trả JSON như đã thỏa thuận");
+  throw new Error("Server did not return JSON as expected");
 }
 
 const account = await response.json();
 ```
 
-`response.json()` phân tích body như JSON, nhưng không thay thế việc server phát đúng `Content-Type`. Kiểm tra type giúp chẩn đoán lỗi như trang login HTML bị trả thay API. `cache: "no-store"` chỉ yêu cầu riêng cho lượt `fetch`; **server vẫn phải gửi** `Cache-Control: no-store` để áp chính sách nhất quán cho mọi client.
+`response.json()` parses the body as JSON, yet does not replace the server emitting the right `Content-Type`. Checking the header helps diagnose bugs such as login HTML returned instead of an API payload. `cache: "no-store"` applies only to that single `fetch` call; **the server must still send** `Cache-Control: no-store` to enforce a consistent policy across all clients.
 
-## 6. Tệp tải xuống: `Content-Type` và `Content-Disposition` phải phối hợp
+## 6. File Downloads: `Content-Type` and `Content-Disposition` Must Work Together
 
-Tệp tải xuống khác với việc trình duyệt tự hiển thị HTML hoặc JSON. Cần diễn đạt cả **định dạng thực** và **ý định xử lý của client**.
+File downloads differ from browsers directly rendering HTML or JSON. You must express both the **actual format** and the **intended client handling**.
 
-Ví dụ PDF hợp lệ mà sản phẩm muốn tải về:
+Example valid PDF intended for download:
 
 ```http
 HTTP/1.1 200 OK
@@ -345,19 +345,19 @@ X-Content-Type-Options: nosniff
 %PDF-...
 ```
 
-Ở đây:
+Here:
 
-- `application/pdf` mô tả định dạng nội dung đã xác minh.
-- `attachment` khuyến nghị browser tải về thay vì render trực tiếp trong trang.
-- `filename` là tên tải về gợi ý; browser có thể xử lý/đổi tên theo chính sách an toàn.
-- `no-store` hạn chế HTTP cache giữ hóa đơn cá nhân.
-- `nosniff` giữ lớp phòng vệ chống sử dụng sai MIME trong những ngữ cảnh phù hợp.
+- `application/pdf` describes the verified content format.
+- `attachment` instructs browsers to download rather than render inline on the page.
+- `filename` is the suggested download filename; browsers may sanitize/rename it per security policy.
+- `no-store` restricts HTTP caches from retaining personal invoices.
+- `nosniff` maintains protection against MIME misuse in relevant contexts.
 
-**Không thể bảo đảm chỉ bằng `Content-Disposition` rằng mọi trình duyệt/ứng dụng hệ điều hành sẽ không bao giờ mở hoặc thực thi tệp sau khi người dùng đã tải xuống.** File có thể được lưu ra thư mục Downloads hoặc mở bằng công cụ khác; cần bảo vệ từ phía upload, quyền truy cập và loại tệp.
+**`Content-Disposition` alone cannot guarantee that every browser or OS application will never open or execute a file after the user downloads it.** Files can be saved to Downloads or opened by external tools; protection is required at upload validation, access control, and file-type enforcement.
 
-### 6.1. Khi nào dùng `application/octet-stream`?
+### 6.1. When to Use `application/octet-stream`
 
-Nếu ứng dụng nhận file từ người dùng mà không thể khẳng định định dạng, hoặc muốn phục vụ như bytes tải xuống không đáng tin thay vì cho browser preview, có thể dùng:
+If the application accepts user-uploaded files whose format cannot be guaranteed, or prefers serving untrusted bytes as downloads rather than letting browsers preview them, use:
 
 ```http
 Content-Type: application/octet-stream
@@ -365,22 +365,22 @@ Content-Disposition: attachment; filename="download.bin"
 Cache-Control: no-store
 ```
 
-`application/octet-stream` là loại dữ liệu nhị phân tổng quát; nó **không tự diệt trừ payload độc hại**. Nếu tài liệu là PDF đã kiểm chứng và việc tích hợp yêu cầu MIME PDF, dùng `application/pdf` sẽ chính xác hơn. Không tùy tiện khai báo mọi file là PDF chỉ vì tên kết thúc bằng `.pdf`.
+`application/octet-stream` is a generic binary stream type; it **does not neutralize malicious payloads**. If a document is a verified PDF and integrations expect PDF MIME, `application/pdf` is more accurate. Never blindly declare every file a PDF just because its filename ends with `.pdf`.
 
-### 6.2. `inline` và `attachment` khác nhau
+### 6.2. `inline` vs. `attachment`
 
-| Giá trị | Ý nghĩa | Rủi ro cần xét |
+| Value | Meaning | Risks to consider |
 | --- | --- | --- |
-| `Content-Disposition: inline` | Cho phép/trình bày nội dung trực tiếp nếu user agent hỗ trợ | Không an toàn cho HTML/SVG không đáng tin trên cùng origin nếu không sandbox |
-| `Content-Disposition: attachment` | Khuyến nghị tải xuống | File vẫn có thể được mở sau khi tải; không thay validation |
-| Không có `Content-Disposition` | Browser thường quyết định theo MIME, URL và chính sách riêng | Có thể preview PDF/ảnh hoặc render HTML không mong muốn |
-| `attachment; filename="..."` | Gợi ý tên tải xuống | Phải kiểm soát tên file, không cho CRLF/path traversal hoặc giá trị gây nhầm lẫn |
+| `Content-Disposition: inline` | Allows/displays content directly if supported by the user agent | Unsafe for untrusted HTML/SVG on the same origin without sandboxing |
+| `Content-Disposition: attachment` | Recommends downloading | Files may still be opened after download; does not replace validation |
+| No `Content-Disposition` | Browser decides based on MIME, URL, and internal policy | May preview PDF/images or unexpectedly render HTML |
+| `attachment; filename="..."` | Suggests download filename | Must sanitize filename against CRLF/path traversal or misleading values |
 
-Đối với nội dung được phép preview (ví dụ PDF do hệ thống tạo đáng tin), có thể chủ đích dùng `inline` và `application/pdf`. Khi làm vậy cần tiếp tục áp dụng kiểm tra quyền, `no-store` nếu riêng tư và các hạn chế nhúng/sandbox phù hợp.
+For content cleared for preview (e.g., trusted system-generated PDFs), `inline` and `application/pdf` may be used intentionally. When doing so, continue enforcing authorization checks, `no-store` if private, and appropriate embedding/sandbox restrictions.
 
-### 6.3. Filename quốc tế hóa và `filename*`
+### 6.3. Internationalized Filenames and `filename*`
 
-Tên tải xuống có thể chứa tiếng Việt. Header `Content-Disposition` có cơ chế `filename*` theo chuẩn để biểu diễn tên UTF-8. Ví dụ về mặt ý nghĩa:
+Download filenames may contain Vietnamese characters. The `Content-Disposition` header defines a standard `filename*` parameter for UTF-8 names. Conceptual example:
 
 ```http
 Content-Disposition: attachment;
@@ -388,21 +388,21 @@ Content-Disposition: attachment;
   filename*=UTF-8''h%C3%B3a-%C4%91%C6%A1n.pdf
 ```
 
-Hai dòng trên chỉ để **minh họa cú pháp**; trong HTTP thật chúng phải là **một giá trị header liên tục**, không tự xuống dòng tùy tiện. `filename` là fallback ASCII cho client cũ, `filename*` dùng biểu diễn mở rộng. Một số phiên bản Spring có cách encode cụ thể khi gọi builder; không hard-code giả định header sẽ giống hệt ví dụ này.
+The two lines above are formatted for **syntax readability only**; in real HTTP they must form **a single continuous header value**, without arbitrary line breaks. `filename` acts as an ASCII fallback for older clients, while `filename*` carries the extended representation. Some Spring versions format encoding slightly differently via the builder; do not hardcode assumptions that the exact serialized header matches this illustration character-for-character.
 
-Dùng `ContentDisposition.attachment().filename(safeName, StandardCharsets.UTF_8).build()` của Spring để tránh tự ghép chuỗi và tự escape sai. Tên file phải được xác định từ metadata **đã chuẩn hóa ở server**, không dùng nguyên chuỗi client gửi; loại bỏ path separator, control characters, ký tự nhầm lẫn và giới hạn độ dài.
+Use Spring's `ContentDisposition.attachment().filename(safeName, StandardCharsets.UTF_8).build()` rather than concatenating and escaping strings manually. Filenames must come from **server-normalized metadata**, never raw client input; strip path separators, control characters, confusing characters, and enforce length limits.
 
-## 7. Spring MVC: download có phân quyền và header chuẩn
+## 7. Spring MVC: Authorized Downloads and Standard Headers
 
-Ví dụ dưới đây mô tả API tải xuống tệp thuộc một người dùng. ID là `UUID`, không nhận đường dẫn file thô từ query string; service phải kiểm tra quyền trước khi trả resource.
+The example below models an API downloading a user-owned file. The ID is a `UUID`, never taking raw file paths from query strings; the service must verify permissions before returning the resource.
 
-### 7.1. Cấu trúc service có contract rõ ràng
+### 7.1. Clear Service Contract
 
 ```java
 import java.util.UUID;
 import org.springframework.core.io.Resource;
 
-// Các type minh họa cần được hiện thực trong ứng dụng thực.
+// Illustrative types to be implemented in a real application.
 record AuthorizedDownload(Resource resource, String safeName, long size) {}
 
 interface AuthorizedDownloadService {
@@ -410,17 +410,17 @@ interface AuthorizedDownloadService {
 }
 ```
 
-Service phải:
+The service must:
 
-1. Dùng ID để tra metadata đã lưu, không nối `id` hoặc tên file từ request thành đường dẫn tùy ý.
-2. Xác thực người gọi và kiểm tra tenant/owner/quyền truy cập trên **bản ghi cụ thể**.
-3. Phát hiện tệp không tồn tại hoặc không có quyền với status phù hợp.
-4. Trả `Resource` đọc được, `safeName` đã chuẩn hóa, kích thước đáng tin nếu có.
-5. Bảo đảm dữ liệu được lưu an toàn, kiểm tra loại file/upload và xử lý giới hạn kích thước.
+1. Look up stored metadata by ID rather than concatenating `id` or request filenames into arbitrary filesystem paths.
+2. Authenticate the caller and check tenant/owner/access permissions on the **specific record**.
+3. Handle missing files or unauthorized access with appropriate statuses.
+4. Return a readable `Resource`, normalized `safeName`, and reliable size if known.
+5. Ensure safe storage, file/upload validation, and size bounds.
 
-Cấp quyền bằng `.authenticated()` ở SecurityFilterChain **chỉ xác nhận đã đăng nhập**, không thay việc kiểm tra ownership của một tài liệu cụ thể.
+Securing a route with `.authenticated()` in `SecurityFilterChain` **only confirms the caller is logged in**, and does not replace checking ownership of a specific document.
 
-### 7.2. Controller tải xuống file chưa đáng tin
+### 7.2. Controller for Downloading Untrusted Files
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -467,13 +467,13 @@ class DownloadServletController {
 }
 ```
 
-Đoạn này yêu cầu `AuthorizedDownloadService` đã triển khai và file có kích thước xác định chính xác. Nếu không biết kích thước, **không đặt một `Content-Length` đoán mò**. Đặc biệt, tránh dùng phương pháp tính length tiêu thụ stream một lần của `InputStreamResource` rồi cố đọc lại stream. Với file lớn, dùng loại `Resource` thích hợp hoặc streaming mechanism của framework để tránh đưa toàn bộ bytes vào RAM.
+This snippet assumes an implemented `AuthorizedDownloadService` and an accurately known file size. If the size is unknown, **never set a guessed `Content-Length`**. Specifically, avoid calling length methods that consume a single-use `InputStreamResource` stream and then attempting to read it again. For large files, use appropriate `Resource` types or framework streaming mechanisms to avoid buffering entire files into RAM.
 
-Vì file có thể đến từ upload chưa đáng tin, ví dụ chủ động dùng `application/octet-stream` và `attachment`. Nếu service đã xác minh đó là PDF và sản phẩm cần MIME PDF, có thể đổi sang `MediaType.APPLICATION_PDF`; đồng thời kiểm tra upload, nội dung, quyền và khả năng mở file.
+Because the file may originate from an untrusted upload, this example explicitly uses `application/octet-stream` and `attachment`. If your service has verified it is a PDF and the product needs PDF MIME, you can switch to `MediaType.APPLICATION_PDF`, alongside upload, content, permission, and consumption checks.
 
-### 7.3. PDF do ứng dụng tạo: đặt đúng `application/pdf`
+### 7.3. Server-Generated PDFs: Setting Accurate `application/pdf`
 
-Với PDF thực sự được hệ thống tạo ra (không phụ thuộc MIME do client tùy ý gửi), policy có thể là:
+For PDFs genuinely generated by the system (not relying on arbitrary client-supplied MIME), the policy can be:
 
 ```java
 var pdfDisposition = ContentDisposition.attachment()
@@ -487,9 +487,9 @@ return ResponseEntity.ok()
     .body(pdfResource);
 ```
 
-Đây là trích đoạn handler có `pdfResource` đã được tạo/cấp quyền. Tệp công khai có thể có chính sách cache khác; PDF sao kê cá nhân nên dùng `no-store`. Không bỏ kiểm tra quyền hoặc cho phép người dùng truy cập PDF của người khác bằng cách sửa ID trong URL.
+This is a handler snippet assuming `pdfResource` is already generated/authorized. Public files may use different cache policies; personal statement PDFs should use `no-store`. Never skip authorization checks or let users access another user's PDF by changing the ID in the URL.
 
-### 7.4. Cấu hình quyền cho Servlet
+### 7.4. Authorization Configuration for Servlet
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -512,11 +512,11 @@ class ServletSecurityConfig {
 }
 ```
 
-Đây là cấu hình minh họa; form login, bearer token, CSRF, CORS, session và các rule thực tế cần được bổ sung theo ứng dụng. Giữ các **security headers mặc định**; không tắt `nosniff` để làm một file sai MIME có thể mở được.
+This is an illustrative configuration; form login, bearer tokens, CSRF, CORS, sessions, and real rules must be added per application. Keep the **default security headers**; never disable `nosniff` just to make a wrong-MIME file openable.
 
-## 8. Spring WebFlux: response MIME đúng và download reactive
+## 8. Spring WebFlux: Accurate Response MIME and Reactive Downloads
 
-WebFlux sử dụng cùng quy tắc HTTP nhưng API trả dữ liệu bất đồng bộ và security filter chain khác Servlet. Hai ví dụ dưới đây **thay thế các controller Servlet** nếu ứng dụng chạy Reactive.
+WebFlux follows the same HTTP rules, with asynchronous return types and a separate security filter chain from Servlet. The two examples below **replace the Servlet controllers** when an app runs on Reactive.
 
 ### 8.1. SecurityWebFilterChain
 
@@ -543,7 +543,7 @@ class ReactiveSecurityConfig {
 }
 ```
 
-### 8.2. JSON API trong WebFlux
+### 8.2. JSON API in WebFlux
 
 ```java
 import java.security.Principal;
@@ -574,11 +574,11 @@ class AccountReactiveController {
 }
 ```
 
-`Mono` không làm thay đổi ý nghĩa `application/json` hay `no-store`. Với ứng dụng thật, lấy dữ liệu từ service trả `Mono<DTO>`, xác minh quyền và không chặn event loop bằng I/O đồng bộ.
+`Mono` does not change the meaning of `application/json` or `no-store`. In a real app, fetch data from a service returning `Mono<DTO>`, verify permissions, and avoid blocking the event loop with synchronous I/O.
 
-### 8.3. Download qua WebFlux với service reactive
+### 8.3. Downloads via WebFlux with a Reactive Service
 
-Ví dụ contract có thể có:
+Example contract:
 
 ```java
 import java.util.UUID;
@@ -642,65 +642,65 @@ class DownloadReactiveController {
 }
 ```
 
-Service phải thực sự có cách truy xuất non-blocking hoặc cô lập thao tác blocking đúng scheduler, không chỉ bọc đọc file chậm trong một `Mono.just(...)` chạy trên event loop. File lớn cần lưu ý chiến lược streaming/backpressure, giới hạn bộ nhớ và cơ chế `Resource` đang sử dụng.
+The service must genuinely retrieve data non-blockingly or offload blocking operations onto an appropriate scheduler, rather than wrapping slow file reads inside `Mono.just(...)` on the event loop. For large files, account for streaming/backpressure strategy, memory limits, and the `Resource` implementation used.
 
-### 8.4. Content-Type trước khi commit response
+### 8.4. Setting Content-Type Before the Response Commits
 
-Khi đặt header trực tiếp trên `ServerHttpResponse` hoặc `ServerResponse` của functional endpoint, phải làm **trước khi response được commit**. Sau khi body streaming bắt đầu, thay đổi header có thể không còn hiệu lực. Với `ResponseEntity` và annotated controllers như trên, framework xử lý nhiều chi tiết theo lifecycle của writer.
+When setting headers directly on `ServerHttpResponse` or functional endpoint `ServerResponse`, do so **before the response is committed**. Once body streaming begins, header modifications may no longer take effect. With `ResponseEntity` and annotated controllers as above, the framework coordinates lifecycle details with the writer.
 
-Không đặt `Content-Type: application/json` rồi phát `Flux<DataBuffer>` chứa HTML, cũng không phát tệp download với `Content-Type: text/html` vì đường dẫn có đuôi `.html`. Media type phải mô tả bytes **thực sự gửi**.
+Never set `Content-Type: application/json` and then emit a `Flux<DataBuffer>` containing HTML, nor serve a download with `Content-Type: text/html` just because its path ends in `.html`. The media type must describe the bytes **actually transmitted**.
 
-## 9. Spring Security `nosniff` và các phòng vệ cần phối hợp
+## 9. Spring Security `nosniff` and Defenses That Must Work Together
 
-Khi mặc định security headers được bật, Spring Security thường phát:
+When default security headers are enabled, Spring Security typically emits:
 
 ```http
 X-Content-Type-Options: nosniff
 ```
 
-Header này giúp browser từ chối sử dụng response có MIME type không phù hợp trong các ngữ cảnh như tải **script** hoặc **stylesheet**. Ví dụ, khi trang nhúng `<script src="/assets/app.js">` nhưng URL nhận:
+This header instructs browsers to refuse using responses with mismatched MIME types in contexts such as **script** or **stylesheet** loads. For example, when a page embeds `<script src="/assets/app.js">` yet the URL receives:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: text/html
 X-Content-Type-Options: nosniff
 
-<!doctype html><html>Đăng nhập</html>
+<!doctype html><html>Login</html>
 ```
 
-browser từ chối dùng HTML như JavaScript. **Giải pháp là sửa routing/Content-Type/status**, không tắt `nosniff`.
+the browser refuses to execute HTML as JavaScript. **The fix is correcting routing/`Content-Type`/status**, not disabling `nosniff`.
 
-### 9.1. `nosniff` không đồng nghĩa “mọi download đều an toàn”
+### 9.1. `nosniff` Does Not Mean "Every Download Is Safe"
 
-`nosniff` không tự biến HTML, SVG hoặc tệp script không đáng tin thành tệp vô hại. Với file upload có thể chứa active content:
+`nosniff` does not sanitize untrusted HTML, SVG, or script files. For uploaded files that could hold active content:
 
-- Không cho client tự quyết định MIME response chỉ bằng `Content-Type` đã gửi khi upload.
-- Kiểm tra định dạng và lưu file ở vùng không thể chạy/serve tùy ý như một script.
-- Nếu file chỉ để tải về, trả `Content-Disposition: attachment` và media type phù hợp hoặc `application/octet-stream`.
-- Cân nhắc **origin tách biệt**, không chia sẻ cookie xác thực, khi phải phục vụ nội dung do người dùng tạo.
-- Nếu muốn preview HTML/SVG, cần sanitizer, sandbox, CSP và chính sách rõ ràng; `nosniff` không thay thế các bước này.
+- Never let clients dictate the response MIME solely from the `Content-Type` sent during upload.
+- Validate formats and store files in a location that cannot be arbitrarily executed or served as scripts.
+- If files are download-only, return `Content-Disposition: attachment` and an appropriate media type or `application/octet-stream`.
+- Consider a **separate origin** sharing no authentication cookies when user-generated content must be served.
+- If HTML/SVG previews are required, use sanitizers, sandboxing, CSP, and explicit policies; `nosniff` does not replace those steps.
 
-### 9.2. Header liên quan nhưng không thay thế
+### 9.2. Related Headers That Do Not Substitute
 
-| Lớp bảo vệ | Đối tượng bảo vệ | Điều không làm thay `Content-Type` |
+| Protection layer | What it protects | What it does not do instead of `Content-Type` |
 | --- | --- | --- |
-| `X-Content-Type-Options: nosniff` | Chặn dùng sai MIME cho một số request destinations | Không sửa MIME sai và không xác minh file upload |
-| **CSP** | Kiểm soát nguồn mã/script, hạn chế một số kiểu XSS | Không thay khai báo đúng media type |
-| **CORS/SOP** | Quyền JavaScript từ origin khác đọc response | Không biến JSON thành script hợp lệ |
-| **CSRF** | Yêu cầu thay đổi trạng thái dựa trên credential browser | Không bảo vệ định dạng download |
-| **HSTS/HTTPS** | Bảo vệ kết nối và giảm nguy cơ downgrade | Không kiểm tra bytes PDF/HTML |
-| **Content-Disposition** | Hướng xử lý inline/attachment và tên file | Không xác nhận file an toàn hoặc người gọi có quyền |
-| **Cache-Control** | HTTP cache lưu hoặc dùng lại response | Không kiểm tra MIME hay ngăn HTML tự chạy nếu được phục vụ inline |
-| **Authorization** | Ai được nhận bytes | Không xác định đúng loại bytes |
-| **Upload validation** | Giới hạn dữ liệu không đáng tin được lưu/phục vụ | Không thay permission và cache policy |
+| `X-Content-Type-Options: nosniff` | Blocks mismatched MIME usage for certain request destinations | Does not fix wrong MIME or validate uploaded files |
+| **CSP** | Governs code/script sources, mitigates certain XSS vectors | Does not replace declaring accurate media types |
+| **CORS/SOP** | Cross-origin JavaScript permission to read responses | Does not turn JSON into a valid script |
+| **CSRF** | State-changing requests relying on browser credentials | Does not protect download formats |
+| **HSTS/HTTPS** | Protects transport and prevents downgrades | Does not inspect PDF/HTML bytes |
+| **`Content-Disposition`** | Controls inline/attachment handling and filename | Does not verify file safety or caller authorization |
+| **`Cache-Control`** | HTTP cache storage or reuse | Does not validate MIME or stop HTML execution when served inline |
+| **Authorization** | Who may receive bytes | Does not classify byte format |
+| **Upload validation** | Restricts untrusted data stored/served | Does not replace permissions or cache policy |
 
-Đối với JSON theo người dùng, cấu hình tốt có thể là **`application/json + no-store + nosniff + authorization`**. Đối với PDF tải xuống riêng, cấu hình có thể là **`application/pdf` (khi bytes đúng) + `attachment` + `no-store` + kiểm tra quyền**. Không có một header đơn lẻ nào làm mọi bước.
+For user-specific JSON, a solid setup is **`application/json + no-store + nosniff + authorization`**. For private downloadable PDFs, a solid setup is **`application/pdf` (when bytes are verified) + `attachment` + `no-store` + authorization checks**. No single header handles all steps.
 
-## 10. Tương tác với bộ nhớ đệm, reverse proxy và CDN
+## 10. Interactions with Caching, Reverse Proxies, and CDNs
 
-Cùng một response có thể đi qua browser, CDN, reverse proxy và Spring origin. Mỗi tầng có khả năng **giữ nguyên, bổ sung, thay đổi hoặc cache lại** header theo cấu hình của nó. Một lỗi MIME có thể tồn tại ở CDN dù origin đã sửa.
+The same response can traverse browser, CDN, reverse proxy, and Spring origin. Each layer can **preserve, add, modify, or cache** headers per its configuration. A MIME bug can persist at the CDN even after the origin is fixed.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -709,56 +709,56 @@ sequenceDiagram
     participant S as Spring Security + Resource Handler
     B->>C: GET /assets/app.7ac9.js
     C->>S: Cache MISS
-    S-->>C: 200 + Content-Type: text/html (sai)
-    C-->>B: Response HTML bị cache
-    Note over B: nosniff chặn dùng làm script
-    Note over S: Origin được sửa sang text/javascript
-    B->>C: GET cùng URL
-    C-->>B: Cache HIT + Content-Type cũ
-    Note over B: Vẫn lỗi nếu CDN chưa hết hạn/purge
+    S-->>C: 200 + Content-Type: text/html (wrong)
+    C-->>B: Cached HTML response
+    Note over B: nosniff blocks using it as script
+    Note over S: Origin fixed to text/javascript
+    B->>C: GET same URL
+    C-->>B: Cache HIT + stale Content-Type
+    Note over B: Still failing until CDN expires/purges
 ```
 
-Tình huống thường gặp:
+Common scenarios:
 
-1. SPA fallback trả `index.html` thay JS khi asset không tồn tại.
-2. Auth middleware redirect asset sang login; proxy thay redirect bằng HTML `200`.
-3. Object storage gắn metadata `application/octet-stream` cho mọi file.
-4. CDN cache body và `Content-Type` sai từ một phiên bản trước.
-5. Gateway dùng `Content-Disposition: inline` cho file upload không đáng tin dù origin muốn `attachment`.
-6. CDN ép cache `/api/documents/**` như tài nguyên tĩnh, làm rò rỉ file cá nhân.
-7. Các hệ thống nén hoặc chuyển mã tự thay đổi `Content-Encoding` nhưng không giữ tính nhất quán của response.
+1. SPA fallback serves `index.html` instead of JS when an asset is missing.
+2. Auth middleware redirects an asset to login; a proxy replaces the redirect with `200` HTML.
+3. Object storage tags every uploaded file with `application/octet-stream` metadata.
+4. A CDN cached both the body and wrong `Content-Type` from an earlier release.
+5. A gateway sets `Content-Disposition: inline` on untrusted uploads even though the origin wanted `attachment`.
+6. A CDN force-caches `/api/documents/**` as static resources, leaking personal files.
+7. Compression or transcoding layers modify `Content-Encoding` inconsistently with the response.
 
-### 10.1. Chính sách cache đi kèm loại nội dung
+### 10.1. Cache Policies Paired with Content Types
 
-| Loại response | MIME type | `Cache-Control` gợi ý |
+| Response type | MIME type | Recommended `Cache-Control` |
 | --- | --- | --- |
-| JS/CSS công khai có URL chứa hash | `text/javascript` / `text/css` | `public, max-age=31536000`; có thể thêm `immutable` khi URL thật sự bất biến |
-| HTML entry point công khai của SPA | `text/html; charset=UTF-8` | `no-cache` hoặc TTL ngắn để nhận URL asset mới |
-| HTML sau đăng nhập | `text/html; charset=UTF-8` | `no-store` |
-| JSON theo người dùng | `application/json` | `no-store` |
-| PDF cá nhân tải xuống | `application/pdf` (bytes được xác minh) | `no-store`, edge bypass |
-| File upload riêng tư không xác định | `application/octet-stream` + `attachment` | `no-store`, edge bypass |
-| File public ở URL cố định | Media type đúng theo file | TTL ngắn hoặc revalidation theo nhu cầu cập nhật |
+| Public hashed JS/CSS | `text/javascript` / `text/css` | `public, max-age=31536000`; optionally `immutable` when URL is truly immutable |
+| Public SPA HTML entry point | `text/html; charset=UTF-8` | `no-cache` or short TTL to pick up new asset URLs |
+| Post-login HTML | `text/html; charset=UTF-8` | `no-store` |
+| User-specific JSON | `application/json` | `no-store` |
+| Personal downloadable PDF | `application/pdf` (verified bytes) | `no-store`, edge bypass |
+| Unknown private uploaded file | `application/octet-stream` + `attachment` | `no-store`, edge bypass |
+| Public file at fixed URL | Accurate media type for file | Short TTL or revalidation per update needs |
 
-Một policy public chỉ hợp lý khi **mọi người dùng được phép nhận cùng bytes**. Không biến file cá nhân thành công khai chỉ vì đường dẫn chứa `.pdf`, `.json` hoặc nằm sau CDN. Với API/document riêng, CDN phải bypass shared caching hoặc tuân thủ `no-store` rõ ràng; cần kiểm thử bằng nhiều tài khoản.
+A `public` policy is justified only when **every user is allowed to receive the exact same bytes**. Never make personal files public just because the path contains `.pdf`, `.json`, or sits behind a CDN. For private APIs/documents, CDNs must bypass shared caching or strictly honor `no-store`; verify with multiple accounts.
 
-### 10.2. Cách đối chiếu origin và edge
+### 10.2. How to Compare Origin and Edge
 
-Khi thấy sai MIME:
+When you observe a wrong MIME:
 
-1. Gửi request trực tiếp tới origin **được phép truy cập** với Host/TLS đúng; ghi status, `Content-Type` và `Content-Disposition`.
-2. Gửi cùng request qua CDN; so sánh các header và body.
-3. Quan sát `Age`, `Via`, `X-Cache` hoặc trạng thái cache riêng của nhà cung cấp nếu có.
-4. Tìm route rewrite và response login/error HTML bị phục vụ dưới URL asset/API.
-5. Nếu metadata cũ đã cache, purge bản sai hoặc phát hành URL asset mới theo chính sách triển khai.
-6. Kiểm tra thêm service worker `CacheStorage` và browser cache nếu frontend là PWA.
-7. Giữ `nosniff`; giải quyết tận gốc MIME/routing/cache.
+1. Send a request directly to an **authorized origin endpoint** with proper Host/TLS; record status, `Content-Type`, and `Content-Disposition`.
+2. Send the same request through the CDN; compare headers and body.
+3. Check `Age`, `Via`, `X-Cache`, or vendor-specific cache status headers if present.
+4. Look for route rewrites and login/error HTML responses served under asset/API URLs.
+5. If stale metadata was cached, purge the bad entry or publish a new asset URL per release policy.
+6. Also inspect service worker `CacheStorage` and browser cache if the frontend is a PWA.
+7. Keep `nosniff`; fix MIME/routing/caching at the root cause.
 
-**Không dùng `curl -k` hoặc bỏ xác minh TLS để “đo nhanh” trong quy trình bảo mật**. Nếu origin dùng chứng thư nội bộ, cấu hình môi trường test tin cậy thích hợp.
+**Never use `curl -k` or disable TLS verification for "quick measurements" in security workflows.** If an origin uses internal certificates, configure a proper trusted test environment.
 
-## 11. Kiểm thử bằng `curl` và Developer Tools
+## 11. Testing with `curl` and Developer Tools
 
-### 11.1. HTML: kiểm tra response thực
+### 11.1. HTML: Inspecting Actual Responses
 
 ```bash
 curl -sS -D - -o /dev/null \
@@ -766,9 +766,9 @@ curl -sS -D - -o /dev/null \
   'https://app.example.com/public/help'
 ```
 
-Kỳ vọng `Content-Type: text/html` kèm charset phù hợp. Nếu endpoint public được cache theo `no-cache`, response có thể được lưu và revalidate; không kết luận rằng header đó cấm lưu.
+Expect `Content-Type: text/html` with an appropriate charset. If a public endpoint uses `no-cache`, the response can still be stored and revalidated; do not conclude that header forbids storing.
 
-### 11.2. JSON: phân biệt `Accept` và `Content-Type`
+### 11.2. JSON: Distinguishing `Accept` and `Content-Type`
 
 ```bash
 curl -sS -D - -o /dev/null \
@@ -777,9 +777,9 @@ curl -sS -D - -o /dev/null \
   'https://app.example.com/api/account/me'
 ```
 
-Kỳ vọng response được phép có `Content-Type: application/json`, `Cache-Control: no-store` và `X-Content-Type-Options: nosniff`. Chỉ dùng token môi trường thử nghiệm; không ghi token thật trong báo cáo.
+Expect an authorized response to have `Content-Type: application/json`, `Cache-Control: no-store`, and `X-Content-Type-Options: nosniff`. Use test environment tokens only; never put real tokens in reports.
 
-Thử gửi `Accept: application/xml` đến API chỉ sản xuất JSON để tìm hiểu content negotiation:
+Try sending `Accept: application/xml` to a JSON-only API to observe content negotiation:
 
 ```bash
 curl -i \
@@ -788,9 +788,9 @@ curl -i \
   'https://app.example.com/api/account/me'
 ```
 
-Nếu route được chọn nhưng không có representation chấp nhận được, có thể nhận `406 Not Acceptable` theo cấu hình framework. Hãy kiểm tra status **và** body lỗi; không giả định mọi setup đều trả một định dạng lỗi giống nhau.
+If the route matches yet no acceptable representation exists, `406 Not Acceptable` may be returned depending on framework configuration. Inspect both status **and** error body; do not assume every setup returns the same error format.
 
-### 11.3. Download: không dùng HEAD làm bằng chứng duy nhất
+### 11.3. Downloads: Do Not Rely Solely on HEAD
 
 ```bash
 curl -sS -D - -o /dev/null \
@@ -798,32 +798,32 @@ curl -sS -D - -o /dev/null \
   'https://app.example.com/api/documents/00000000-0000-0000-0000-000000000001/download'
 ```
 
-Đây là ID mẫu, phải thay bằng ID được cấp quyền trong môi trường test. Kiểm tra `Content-Type`, `Content-Disposition`, `Cache-Control` và `nosniff`. `-D - -o /dev/null` gửi **GET thật** nhưng không lưu body ra tệp. `curl -I` dùng HEAD, có thể đi qua handler/proxy khác hoặc không phản ánh toàn bộ đường đi của GET.
+This is a sample ID; replace it with an authorized ID in your test environment. Check `Content-Type`, `Content-Disposition`, `Cache-Control`, and `nosniff`. `-D - -o /dev/null` sends an **actual GET** without saving the body to disk. `curl -I` sends HEAD, which may traverse different handlers/proxies or fail to reflect the full GET path.
 
-Nếu cần xác nhận bytes PDF thực sự bắt đầu với magic header PDF, chỉ lưu file từ môi trường test/được phép và kiểm tra bằng công cụ phù hợp. Không cho rằng chỉ vì response gắn `application/pdf` mà bytes thật chắc chắn là PDF.
+If you need to confirm PDF bytes start with the PDF magic header, save files only in an authorized/test environment and inspect with appropriate tools. Never assume bytes are actually PDF merely because the response declares `application/pdf`.
 
-### 11.4. Developer Tools: lỗi MIME thường lộ ở script/style
+### 11.4. Developer Tools: MIME Errors Usually Surface on Script/Style
 
-Với HTML nhúng:
+With embedded HTML:
 
 ```html
 <script src="/assets/app.7ac9.js" defer></script>
 <link rel="stylesheet" href="/assets/site.2dba.css">
 ```
 
-Mở Network và Console, quan sát:
+Open Network and Console and inspect:
 
-- URL thật, redirect chain, status.
-- `Content-Type` cuối; script nên là MIME JavaScript hợp lệ, CSS nên là `text/css`.
+- Actual URL, redirect chain, status.
+- Final `Content-Type`; scripts should use a valid JavaScript MIME, CSS should use `text/css`.
 - `X-Content-Type-Options: nosniff`.
-- Content body có thực sự là JS/CSS hay bị thay bằng HTML login/error.
-- `Cache-Control`, `Age`, `X-Cache`, `Vary` và request được phục vụ từ browser cache hoặc CDN.
+- Whether the body is actually JS/CSS or login/error HTML.
+- `Cache-Control`, `Age`, `X-Cache`, `Vary`, and whether the request was served from browser cache or CDN.
 
-**Đừng tắt `nosniff` khi script bị từ chối.** Browser đang báo sai lệch giữa MIME và mục đích sử dụng. Sửa điểm trả response sai.
+**Do not disable `nosniff` when a script is refused.** The browser is reporting a mismatch between MIME and intended use. Fix the point returning the wrong response.
 
-## 12. Kiểm thử tích hợp Servlet bằng MockMvc
+## 12. Servlet Integration Testing with MockMvc
 
-Một test có ý nghĩa phải chạy với Spring Security filter chain và tài nguyên test/bean cần thiết. Ví dụ dưới sử dụng Spring Boot Test, MockMvc và `spring-security-test`:
+Meaningful tests must run with the Spring Security filter chain and required test resources/beans. Example using Spring Boot Test, MockMvc, and `spring-security-test`:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -890,24 +890,24 @@ class ServletContentTypeTest {
 }
 ```
 
-Test cuối cần `AuthorizedDownloadService`/fixture thực tế trả file có quyền đọc cho Alice và ID trên. Nếu chưa có, dùng mock bean hoặc slice test với service test double thích hợp. Không dùng `status().isOk()` để suy rằng phương thức service đã kiểm tra ownership: bổ sung test với người dùng không được phép xem tài liệu, kỳ vọng `403` hoặc `404` theo API policy.
+The final test needs a real `AuthorizedDownloadService`/fixture returning a file readable by Alice for that ID. Otherwise, use a mock bean or slice test with an appropriate test double. Never infer from `status().isOk()` that the service method enforced ownership: add a test with an unauthorized user expecting `403` or `404` per API policy.
 
-Những assertion trên kiểm tra response ở **lớp ứng dụng**; phải tiếp tục kiểm tra origin→CDN→browser nếu deployment có những tầng đó.
+These assertions verify responses at the **application layer**; you must still test origin→CDN→browser if those layers exist in deployment.
 
-### 12.1. Kiểm thử lỗi negotiation và sai MIME
+### 12.1. Testing Negotiation Errors and Wrong MIME
 
-Nên có các test bổ sung:
+Add tests covering:
 
-- `GET /api/account/me` với `Accept: application/xml` nếu API chỉ hỗ trợ JSON → kiểm tra `406` theo contract.
-- `POST` dùng `consumes=application/json` nhưng gửi `Content-Type: text/plain` → kiểm tra `415` theo contract; thêm CSRF token/mock auth hợp lệ để lỗi CSRF không che lỗi media type.
-- Asset JS bị rewrite sang `text/html` → test route/resource mapping phải trả đúng `Content-Type: text/javascript` và không trả body login.
-- Download dùng file ID của người khác → không nhận dữ liệu; response lỗi không bị shared-cache trái policy.
-- Tên file chứa dấu tiếng Việt/ký tự đặc biệt → kiểm tra `Content-Disposition` có encode hợp lệ và không chèn response header.
-- Không bao giờ dùng filename từ user input không được làm sạch để thử header injection trên hệ thống production.
+- `GET /api/account/me` with `Accept: application/xml` on a JSON-only API → verify `406` per contract.
+- `POST` with `consumes=application/json` receiving `Content-Type: text/plain` → verify `415` per contract; include a valid CSRF token/mock auth so CSRF errors do not mask media-type errors.
+- JS asset rewritten to `text/html` → route/resource mapping test must return `Content-Type: text/javascript` rather than login HTML.
+- Download requesting someone else's file ID → no data returned; error responses never shared-cached against policy.
+- Filenames containing Vietnamese diacritics/special characters → verify `Content-Disposition` encodes validly without injecting response headers.
+- Never use unsanitized user-input filenames to test header injection against production systems.
 
-## 13. Kiểm thử Reactive bằng WebTestClient
+## 13. Reactive Testing with WebTestClient
 
-Với Spring WebFlux, `WebTestClient` có thể xác nhận response headers mà không cần browser. Ví dụ test client đã được bind vào ApplicationContext và áp dụng Spring Security test support:
+In Spring WebFlux, `WebTestClient` can verify response headers without a browser. Example test client bound to `ApplicationContext` with Spring Security test support:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -917,7 +917,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
-// Trích đoạn nằm trong test class có WebTestClient client đã cấu hình.
+// Snippet inside a test class with a configured WebTestClient client.
 void assertReactiveContentTypes(WebTestClient client) {
     client.get().uri("/public/help")
         .accept(MediaType.TEXT_HTML)
@@ -939,90 +939,90 @@ void assertReactiveContentTypes(WebTestClient client) {
 }
 ```
 
-Đây là **trích đoạn kiểm thử**: lớp test cần khởi tạo `WebTestClient`, ví dụ qua `bindToApplicationContext(context).apply(springSecurity()).configureClient().build()`, và có các controller/fixture tương ứng. Nếu `/public/help` chỉ được triển khai ở Servlet mẫu, cần bổ sung endpoint HTML tương đương trong ứng dụng Reactive trước khi chạy test đó.
+This is a **test snippet**: the test class must initialize `WebTestClient`, e.g., via `bindToApplicationContext(context).apply(springSecurity()).configureClient().build()`, and supply matching controllers/fixtures. If `/public/help` was only implemented in the Servlet sample, add the equivalent HTML endpoint to your Reactive app before running that test.
 
-Test download Reactive cũng nên assert `Content-Type` phù hợp, `Content-Disposition` bắt đầu bằng `attachment`, `Cache-Control` chứa `no-store`, `nosniff` có mặt nếu filter chạy, và người dùng không có quyền không thể lấy tệp.
+Reactive download tests should likewise assert appropriate `Content-Type`, `Content-Disposition` starting with `attachment`, `Cache-Control` containing `no-store`, `nosniff` when filters run, and that unauthorized users cannot retrieve the file.
 
-## 14. Chẩn đoán lỗi theo triệu chứng
+## 14. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân cần điều tra | Cách xử lý |
+| Symptom | Causes to investigate | Resolution |
 | --- | --- | --- |
-| Browser từ chối chạy `app.js` vì MIME `text/html` | Asset URL bị redirect login, fallback SPA hoặc CDN cache HTML | Xem status/redirect/body; sửa routing, resource mapping, cache |
-| CSS không được áp dụng vì MIME `application/octet-stream` | Static host không biết đuôi file/CSS metadata sai | Trả `text/css`, purge hoặc version asset cũ |
-| Client `response.json()` ném lỗi HTML token | API URL thực sự nhận login/error HTML | Xem `Content-Type`, status, auth entry point và redirect |
-| API trả body JSON nhưng `Content-Type: text/plain` | Handler trả `String` hoặc message converter/header sai | Trả DTO, `produces=application/json`, dùng converter JSON |
-| PDF mở trực tiếp thay vì download | `Content-Disposition` không có hoặc `inline` | Dùng `attachment` theo yêu cầu sản phẩm |
-| PDF tải về tên lỗi/ký tự tiếng Việt hỏng | Ghép header thủ công hoặc không encode `filename*` đúng | Dùng Spring `ContentDisposition` builder, chuẩn hóa tên |
-| File upload HTML được render trong origin chính | Phục vụ inline/`text/html` không qua kiểm soát | Dùng attachment/octet-stream, tách origin, sanitize nếu preview |
-| Download trả `200` cho tài liệu người khác | Thiếu kiểm tra owner/tenant trong service | Thực thi phân quyền trên từng file; test IDOR |
-| Có `nosniff` nhưng browser vẫn render HTML nguy hiểm | `nosniff` không làm sạch HTML được điều hướng đúng MIME | CSP, escaping, sandbox, tách origin/kiểm soát upload |
-| Response đúng ở origin nhưng sai ở edge | Gateway/CDN thay `Content-Type` hoặc cache metadata cũ | So cùng request tại hai tầng; sửa policy, purge cache |
-| Response download có `Cache-Control: public` | Controller/CDN đang cache file riêng | `no-store` và bypass shared cache |
-| `Content-Length` không đúng/stream lỗi | Đã đoán length, đóng stream sớm hoặc dùng InputStreamResource sai | Dùng resource/streaming phù hợp và metadata đáng tin |
-| Chỉ một trình duyệt gặp lỗi MIME | Quy tắc script module, sniffing, CSP và cache khác nhau | Test browser được hỗ trợ, xem Network/Console |
-| HTTP 406/415 xuất hiện ngoài ý muốn | `Accept` hoặc request `Content-Type` không khớp `produces`/`consumes` | Sửa contract client/server; không ép media type sai |
-| JSON API dùng same-origin vẫn đọc được dù có `nosniff` | `nosniff` không chặn `fetch()` đọc JSON được cấp quyền | Kiểm tra SOP/CORS và authorization, không nhầm ý nghĩa header |
+| Browser refuses to run `app.js` due to `text/html` MIME | Asset URL hit login redirect, SPA fallback, or CDN-cached HTML | Check status/redirects/body; fix routing, resource mapping, and cache |
+| CSS not applied because MIME is `application/octet-stream` | Static host lacks extension mapping or CSS metadata is wrong | Return `text/css`; purge or re-version old asset |
+| Client `response.json()` throws HTML token syntax error | API URL actually received login/error HTML | Inspect `Content-Type`, status, auth entry point, and redirects |
+| API returns JSON body yet `Content-Type: text/plain` | Handler returned raw `String` or wrong message converter/header | Return DTO, set `produces=application/json`, use JSON converter |
+| PDF opens directly instead of downloading | `Content-Disposition` missing or set to `inline` | Use `attachment` per product requirement |
+| Downloaded PDF has broken filename/Vietnamese characters | Manual header concatenation or broken `filename*` encoding | Use Spring `ContentDisposition` builder and sanitize filename |
+| Uploaded HTML file renders in main origin | Served inline/`text/html` without isolation | Use `attachment`/`octet-stream`, separate origin, sanitize if previewing |
+| Download returns `200` for another user's document | Missing owner/tenant check in service | Enforce per-file authorization; test IDOR |
+| `nosniff` present yet browser still renders dangerous HTML | `nosniff` does not sanitize HTML navigated with its actual MIME | Use CSP, escaping, sandboxing, separate origin/upload controls |
+| Response right at origin yet wrong at edge | Gateway/CDN alters `Content-Type` or caches old metadata | Compare same request at both tiers; fix policy, purge cache |
+| Download response has `Cache-Control: public` | Controller/CDN caching private file | Set `no-store` and bypass shared cache |
+| Wrong `Content-Length`/broken stream | Guessed length, closed stream early, or misused `InputStreamResource` | Use appropriate `Resource`/streaming and reliable metadata |
+| MIME error occurs in only one browser | Module script, sniffing, CSP, and cache rules differ | Test supported browsers; check Network/Console |
+| Unexpected HTTP `406`/`415` | `Accept` or request `Content-Type` mismatches `produces`/`consumes` | Align client/server contract; never fake media types |
+| Same-origin JSON API still readable despite `nosniff` | `nosniff` does not block `fetch()` from reading authorized JSON | Check SOP/CORS and authorization; do not misinterpret header role |
 
-### Quy trình điều tra đề xuất
+### Recommended Investigation Workflow
 
-1. **Phân loại route:** HTML, JSON hay download? Công khai hay theo người dùng?
-2. **Đọc request:** `Accept`, request `Content-Type`, cookie/token thử nghiệm, path và method.
-3. **Đọc response origin:** status, `Content-Type`, `Content-Disposition`, `Cache-Control`, `X-Content-Type-Options` và body thật.
-4. **Đọc response edge:** proxy/CDN có rewrite, cache, đổi MIME hoặc header không?
-5. **Kiểm tra client:** browser DevTools cho script/style/download; API client xem JSON parse và auth errors.
-6. **Sửa tầng gốc:** code serialize/view resolver, static MIME mapping, upload/download service, security entry point hoặc cache/CDN.
-7. **Tái kiểm thử:** positive path, unauthorized path, MIME sai có chủ đích trong môi trường test, tên file Unicode và hành vi sau logout.
+1. **Classify the route:** HTML, JSON, or download? Public or user-specific?
+2. **Inspect the request:** `Accept`, request `Content-Type`, test cookie/token, path, and method.
+3. **Inspect origin response:** status, `Content-Type`, `Content-Disposition`, `Cache-Control`, `X-Content-Type-Options`, and actual body.
+4. **Inspect edge response:** did proxy/CDN rewrite, cache, or alter MIME or headers?
+5. **Inspect client:** browser DevTools for scripts/styles/downloads; API client for JSON parsing and auth errors.
+6. **Fix the root layer:** serialization/view resolver, static MIME mapping, upload/download service, security entry point, or cache/CDN.
+7. **Re-test:** positive paths, unauthorized paths, intentional wrong MIME in test environments, Unicode filenames, and post-logout behavior.
 
-Không dùng credentials hoặc dữ liệu tài khoản thật trong log, ảnh chụp màn hình và tài liệu kiểm thử.
+Never include real credentials or real account data in logs, screenshots, or test docs.
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Hands-on Exercise
 
-Ứng dụng nhân sự sử dụng Spring Security và có các endpoint:
+An HR application uses Spring Security and exposes these endpoints:
 
-- `GET /dashboard`: HTML của người đang đăng nhập, hiển thị một số thông tin cá nhân.
-- `GET /api/payroll/me`: JSON chứa dữ liệu lương.
-- `GET /api/payroll/slip/{id}/download`: PDF phiếu lương cần xác thực và kiểm tra quyền theo ID.
-- `GET /assets/app.8c71a.js`: JavaScript công khai có tên chứa hash, CDN cache một năm.
-- `GET /uploads/{id}`: file do nhân viên tải lên, có thể là bất kỳ bytes nào.
+- `GET /dashboard`: HTML for the logged-in user, showing personal details.
+- `GET /api/payroll/me`: JSON containing salary data.
+- `GET /api/payroll/slip/{id}/download`: payslip PDF requiring authentication and ID-based authorization.
+- `GET /assets/app.8c71a.js`: public JavaScript with a hashed filename, cached by CDN for one year.
+- `GET /uploads/{id}`: employee-uploaded file, which can contain arbitrary bytes.
 
-Sự cố triển khai: một số trình duyệt từ chối chạy JavaScript do MIME `text/html`; người dùng khác lại mở được tệp upload HTML trong tab cùng origin. Nhóm vận hành phát hiện CDN đang cache mọi URL kết thúc bằng `.js` hoặc `.pdf` mà không xét dữ liệu cá nhân.
+Deployment incident: several browsers refuse to run JavaScript due to `text/html` MIME; meanwhile, another user opens an uploaded HTML file in a tab on the same origin. Operations discovers the CDN caches every URL ending in `.js` or `.pdf` without checking personal data.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chọn `Content-Type` và `Cache-Control` phù hợp cho từng endpoint, giải thích vì sao `/api/payroll/slip/...` không được xem là public asset dù URL kết thúc bằng `.pdf`.
-2. Đề xuất `Content-Disposition` cho phiếu lương và tệp upload không đáng tin. Xử lý tên file chứa tiếng Việt bằng API Spring nào?
-3. Phân biệt `Accept`, request `Content-Type`, `produces` và `consumes` trong một endpoint POST JSON.
-4. Viết một controller MVC hoặc WebFlux trả JSON lương đúng MIME sau xác thực; bảo đảm chỉ trả DTO thuộc người hiện tại.
-5. Thiết kế service download kiểm tra user/tenant/record ownership và ngăn path traversal.
-6. Chẩn đoán vì sao request `/assets/app.8c71a.js` nhận `text/html`; không tắt `nosniff` để chữa biểu hiện.
-7. Thiết kế ba nhóm test: origin HTTP headers, negative test unauthorized download, end-to-end kiểm tra CDN không phát nhầm file riêng.
-8. Giải thích giới hạn của `application/octet-stream` + `attachment` khi người dùng vẫn có thể tải file độc hại và mở nó bằng phần mềm khác.
+1. Choose appropriate `Content-Type` and `Cache-Control` for each endpoint, explaining why `/api/payroll/slip/...` must not be treated as a public asset even if the URL ends in `.pdf`.
+2. Propose `Content-Disposition` for payslips and untrusted uploaded files. Which Spring API handles filenames containing Vietnamese characters?
+3. Distinguish `Accept`, request `Content-Type`, `produces`, and `consumes` in a JSON POST endpoint.
+4. Write an MVC or WebFlux controller returning payroll JSON with accurate MIME after authentication; ensure only the current user's DTO is returned.
+5. Design the download service to enforce user/tenant/record ownership and prevent path traversal.
+6. Diagnose why `/assets/app.8c71a.js` received `text/html`; do not disable `nosniff` to mask the symptom.
+7. Design three test suites: origin HTTP headers, negative unauthorized download tests, and end-to-end checks verifying the CDN never mis-serves private files.
+8. Explain the limits of `application/octet-stream` + `attachment` when a user can still download a malicious file and open it in another application.
 
-### Định hướng đáp án
+### Solution Hints
 
-- `/dashboard`: `text/html; charset=UTF-8` và `no-store`; đòi hỏi xác thực.
-- `/api/payroll/me`: `application/json`, `no-store`, JSON serializer phù hợp và phân quyền; giữ `nosniff`.
-- Phiếu lương: `application/pdf` **chỉ khi bytes là PDF đúng định dạng**, `Content-Disposition: attachment` với filename an toàn, `no-store`; phân quyền theo ID trước khi đọc file.
-- Asset JS: `text/javascript`, `public, max-age=31536000` nếu URL thật sự gắn hash nội dung; `nosniff`.
-- File upload: xác minh loại file/quyền; với download không đáng tin dùng `application/octet-stream` + `attachment` hoặc tách origin phù hợp; không render HTML/SVG người dùng tùy ý trong origin có cookie ứng dụng.
-- CDN: không cache mọi `.pdf` chỉ vì extension, vì tài liệu có thể riêng tư. Dùng allowlist tài nguyên thực sự công khai, bypass API và download đã xác thực.
-- Script nhận HTML: tìm SPA fallback, 302 login, resource không tồn tại hoặc CDN lưu response lỗi. Giữ `nosniff` và sửa MIME/routing/cache.
-- Test cần xác nhận **body và quyền truy cập**, không chỉ các header; thử ID tài liệu của người khác và hai tài khoản qua cùng edge.
+- `/dashboard`: `text/html; charset=UTF-8` and `no-store`; require authentication.
+- `/api/payroll/me`: `application/json`, `no-store`, proper JSON serializer and authorization; keep `nosniff`.
+- Payslip: `application/pdf` **only when bytes are valid PDF**, `Content-Disposition: attachment` with safe filename, `no-store`; authorize by ID before reading file.
+- JS asset: `text/javascript`, `public, max-age=31536000` if URL genuinely carries a content hash; `nosniff`.
+- Uploaded file: validate file type/permissions; for untrusted downloads use `application/octet-stream` + `attachment` or an appropriate separate origin; never render arbitrary user HTML/SVG on an origin carrying application cookies.
+- CDN: never cache every `.pdf` solely by extension, since documents can be private. Allowlist genuinely public resources, and bypass authenticated APIs and downloads.
+- Script receiving HTML: look for SPA fallback, login 302, missing resource, or CDN caching an error response. Keep `nosniff` and fix MIME/routing/caching.
+- Tests must verify **body and access control**, not just headers; test another user's document ID and two accounts through the same edge.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): `Content-Type`, `Accept`, representation metadata, HTTP status và content negotiation.
-- [RFC 6266 — Use of Content-Disposition in HTTP](https://www.rfc-editor.org/rfc/rfc6266.html): `inline`, `attachment`, `filename` và `filename*`.
-- [RFC 8187 — Character Set and Language Encoding for HTTP Header Field Parameters](https://www.rfc-editor.org/rfc/rfc8187.html): biểu diễn tên tệp không phải ASCII trong header.
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html): định dạng JSON và mã hóa.
-- [Spring Framework — HTTP Message Conversion (Spring MVC)](https://docs.spring.io/spring-framework/reference/web/webmvc/message-converters.html): converter cho body HTML/JSON và các media types.
-- [Spring Framework — Spring MVC Request Mapping](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html): `produces`, `consumes` và content negotiation.
-- [Spring Framework — Spring WebFlux Annotated Controllers](https://docs.spring.io/spring-framework/reference/web/webflux/controller.html): response body, media type và reactive handlers.
-- [Spring Framework Javadoc — ContentDisposition](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ContentDisposition.html): builder `attachment()`, `filename(...)`.
-- [Spring Security — HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): `X-Content-Type-Options: nosniff` và bộ header chống cache mặc định.
-- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): cấu hình header writers trong Servlet.
-- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): cấu hình header writers trong WebFlux.
-- [MDN — Content-Type](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Type): MIME response và request.
-- [MDN — Content-Disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Disposition): tải xuống và tên file.
-- [MDN — X-Content-Type-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Content-Type-Options): tác dụng của `nosniff`.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `no-store` và khác biệt với metadata representation.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): `Content-Type`, `Accept`, representation metadata, HTTP statuses, and content negotiation.
+- [RFC 6266 — Use of Content-Disposition in HTTP](https://www.rfc-editor.org/rfc/rfc6266.html): `inline`, `attachment`, `filename`, and `filename*`.
+- [RFC 8187 — Character Set and Language Encoding for HTTP Header Field Parameters](https://www.rfc-editor.org/rfc/rfc8187.html): representing non-ASCII filenames in headers.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html): JSON format and encoding.
+- [Spring Framework — HTTP Message Conversion (Spring MVC)](https://docs.spring.io/spring-framework/reference/web/webmvc/message-converters.html): converters for HTML/JSON bodies and media types.
+- [Spring Framework — Spring MVC Request Mapping](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html): `produces`, `consumes`, and content negotiation.
+- [Spring Framework — Spring WebFlux Annotated Controllers](https://docs.spring.io/spring-framework/reference/web/webflux/controller.html): response bodies, media types, and reactive handlers.
+- [Spring Framework Javadoc — ContentDisposition](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ContentDisposition.html): `attachment()`, `filename(...)` builders.
+- [Spring Security — HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): `X-Content-Type-Options: nosniff` and default anti-cache headers.
+- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): configuring header writers in Servlet.
+- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): configuring header writers in WebFlux.
+- [MDN — Content-Type](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Type): response and request MIME.
+- [MDN — Content-Disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Disposition): downloads and filenames.
+- [MDN — X-Content-Type-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Content-Type-Options): effect of `nosniff`.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `no-store` and differences from representation metadata.

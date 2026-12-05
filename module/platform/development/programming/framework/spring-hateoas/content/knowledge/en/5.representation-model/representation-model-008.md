@@ -1,42 +1,42 @@
-# Kiểm tra model trong Spring HATEOAS
+# Testing models in Spring HATEOAS
 
-Trong Spring HATEOAS, một representation model chứa dữ liệu công khai của tài nguyên cùng các liên kết hypermedia. Kiểm thử model vì thế cần xác nhận cả hai phần: dữ liệu được chuyển đổi chính xác và những liên kết được công bố phản ánh đúng hợp đồng API. Một model có đủ trường nhưng thiếu `self`, phát ra sai relation hoặc vẫn công bố thao tác không còn hợp lệ đều có thể khiến client hoạt động sai.
+In Spring HATEOAS, a representation model contains the resource's public data along with hypermedia links. Testing models therefore needs to verify both parts: the data is converted accurately and the advertised links accurately reflect the API contract. A model that has all fields yet misses `self`, emits the wrong relation, or still advertises an invalid operation can cause clients to misbehave.
 
-Bài học này hướng dẫn kiểm tra model ở nhiều mức: kiểm thử trực tiếp `RepresentationModel`, kiểm thử assembler, kiểm thử response HAL qua HTTP và kiểm thử các liên kết theo trạng thái nghiệp vụ. Ví dụ dùng API quản lý đơn hàng với hai quan hệ chính: `self` để đọc tài nguyên và `cancel` để hủy đơn khi điều kiện cho phép.
+This lesson walks through testing models at multiple levels: testing `RepresentationModel` directly, testing assemblers, testing HAL responses over HTTP, and testing links based on business state. Examples use an order management API with two primary relations: `self` to read the resource and `cancel` to cancel the order when conditions allow.
 
-## 1. Xác định điều cần kiểm tra
+## 1. Identify what needs to be verified
 
-Trước khi viết test, hãy xác định hợp đồng của representation. Với một model đơn hàng, hợp đồng có thể gồm:
+Before writing tests, define the representation contract. For an order model, the contract might include:
 
-- Các trường dữ liệu công khai như `id`, `status`, `total` có đúng giá trị và kiểu dữ liệu.
-- Quan hệ `self` luôn trỏ đến tài nguyên hiện tại.
-- Quan hệ nghiệp vụ `cancel` chỉ xuất hiện khi đơn hàng có thể hủy.
-- Liên kết được tạo từ mapping hiện hành của controller, gồm cả path variable cần thiết.
-- Response được tuần tự hóa theo media type mà client yêu cầu, chẳng hạn HAL JSON.
-- Endpoint thực hiện thao tác vẫn kiểm tra quyền và trạng thái khi nhận request.
+- Public data fields such as `id`, `status`, `total` have the right values and data types.
+- The `self` relation always points to the current resource.
+- The business relation `cancel` appears only when the order can be cancelled.
+- Links are generated from current controller mappings, including required path variables.
+- The response is serialized in the media type requested by the client, such as HAL JSON.
+- The action endpoint still validates permissions and state when receiving a request.
 
-Có thể chia kiểm thử thành ba mức:
+Testing can be divided into three levels:
 
-| Mức kiểm thử | Phần được xác nhận | Công cụ thường dùng |
+| Testing level | What is verified | Common tools |
 | --- | --- | --- |
-| Model/assembler unit test | Trường dữ liệu, relation, điều kiện tạo liên kết và kết quả chuyển đổi. | JUnit, AssertJ, Mockito hoặc fixture của dự án. |
-| Web/API integration test | HTTP status, content type, cấu trúc JSON, `href` và relation sau serialization. | MockMvc hoặc WebTestClient. |
-| Client traversal/contract test | Client tìm relation và đi theo liên kết mà không tự ghép URI. | Client thử nghiệm, `LinkDiscoverer` hoặc kiểm thử hợp đồng. |
+| Model/assembler unit test | Data fields, relations, link-creation conditions, and conversion output. | JUnit, AssertJ, Mockito, or project fixtures. |
+| Web/API integration test | HTTP status, content type, JSON structure, `href`, and relations after serialization. | MockMvc or WebTestClient. |
+| Client traversal/contract test | Client locates relations and follows links without building URIs manually. | Test client, `LinkDiscoverer`, or contract testing. |
 
-Không phải mọi test đều cần kiểm tra toàn bộ JSON. Unit test nên tập trung vào hành vi của model và assembler; kiểm thử HTTP xác nhận kết quả serialization và hợp đồng mà client nhìn thấy.
+Not every test needs to assert the entire JSON payload. Unit tests should focus on model and assembler behavior; HTTP tests verify serialization output and the contract visible to clients.
 
-## 2. Kiểm tra trực tiếp RepresentationModel
+## 2. Testing RepresentationModel directly
 
-`RepresentationModel` cung cấp các phương thức để thêm, truy vấn và loại bỏ liên kết. Khi kiểm tra model trong bộ nhớ, những phương thức hữu ích gồm:
+`RepresentationModel` provides methods to add, query, and remove links. When testing a model in memory, useful methods include:
 
-- `add(...)`: thêm một hoặc nhiều liên kết.
-- `getLinks()`: lấy tập hợp liên kết hiện có.
-- `hasLinks()`: kiểm tra model có liên kết hay không.
-- `hasLink("self")`: kiểm tra model có relation cụ thể.
-- `getLink("self")`: lấy liên kết theo relation dưới dạng `Optional`.
-- `getRequiredLink("self")`: lấy liên kết bắt buộc; ném lỗi nếu relation không tồn tại.
+- `add(...)`: adds one or more links.
+- `getLinks()`: retrieves the current collection of links.
+- `hasLinks()`: checks whether the model has any links.
+- `hasLink("self")`: checks whether the model has a specific relation.
+- `getLink("self")`: retrieves a link by relation as an `Optional`.
+- `getRequiredLink("self")`: retrieves a required link; throws an error if the relation does not exist.
 
-Ví dụ với một model đơn giản:
+Example with a simple model:
 
 ```java
 class OrderModel extends RepresentationModel<OrderModel> {
@@ -59,7 +59,7 @@ class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-Một unit test có thể tạo model trực tiếp rồi kiểm tra dữ liệu và liên kết:
+A unit test can instantiate the model directly and assert its data and links:
 
 ```java
 @Test
@@ -78,13 +78,13 @@ void modelStoresItsDataAndLinks() {
 }
 ```
 
-Test này kiểm tra lớp model và API liên kết của Spring HATEOAS. Nó chưa xác nhận controller tạo URI đúng hoặc Jackson xuất JSON theo HAL; hai việc đó cần kiểm thử ở lớp cao hơn.
+This test exercises the model class and Spring HATEOAS's link API. It does not yet verify that the controller builds the right URI or that Jackson serializes JSON as HAL; those two aspects require testing at a higher layer.
 
-Khi chỉ quan tâm một relation, hãy kiểm tra bằng `hasLink` hoặc `getRequiredLink`. Nếu cần kiểm tra toàn bộ danh sách, có thể duyệt `getLinks()` và so sánh relation/URI tương ứng. Tránh phụ thuộc vào thứ tự liên kết vì thứ tự không phải lúc nào cũng là một phần của hợp đồng API.
+When you only care about a single relation, assert with `hasLink` or `getRequiredLink`. If you need to inspect the full list, iterate over `getLinks()` and compare the corresponding relations and URIs. Avoid relying on link order because ordering is not always part of the API contract.
 
-## 3. Kiểm tra Link và relation
+## 3. Verifying Links and relations
 
-Một `Link` chứa URI đích và quan hệ. Test nên kiểm tra hai yếu tố này theo ý nghĩa của hợp đồng:
+A `Link` contains a target URI and a relation. Tests should check both aspects according to the contract's semantics:
 
 ```java
 Link self = model.getRequiredLink("self");
@@ -93,29 +93,29 @@ assertThat(self.getRel().value()).isEqualTo("self");
 assertThat(self.getHref()).isEqualTo("/orders/42");
 ```
 
-Với relation chuẩn, có thể dùng hằng số từ `IanaLinkRelations` để giảm lỗi đánh máy:
+For standard relations, constants from `IanaLinkRelations` can reduce typos:
 
 ```java
 assertThat(model.hasLink(IanaLinkRelations.SELF)).isTrue();
 ```
 
-Các relation nghiệp vụ như `cancel`, `approve` hoặc `shipment` thường là quan hệ riêng của API. Tên và ý nghĩa của chúng cần được thống nhất giữa server và client. Test nên xác nhận relation đúng theo hợp đồng đã định nghĩa, thay vì chỉ kiểm tra model có ít nhất một liên kết.
+Business relations such as `cancel`, `approve`, or `shipment` are typically API-specific relations. Their names and semantics must be agreed upon between server and client. Tests should assert relations according to the defined contract rather than merely checking that the model has at least one link.
 
-Nếu URI chứa path variable, query parameter hoặc URI template, hãy kiểm tra đúng phần cần thiết. Ví dụ, một liên kết phân trang có thể chứa query template cho `page` và `size`; khi đó cần xác nhận liên kết được đánh dấu là templated và các biến có tên đúng. Không nên so sánh URI đã encode bằng một chuỗi tự dựng nếu encoding không phải nội dung mà test muốn kiểm tra.
+If a URI contains path variables, query parameters, or a URI template, assert the relevant parts accurately. For instance, a pagination link may include a query template for `page` and `size`; in that case, confirm that the link is marked as templated and the variable names are right. Do not compare an encoded URI against a hand-built string if encoding is not what the test intends to verify.
 
-Với các liên kết được tạo bằng `WebMvcLinkBuilder`, kiểm tra `href` trong kiểm thử web thường đáng tin cậy hơn unit test assembler chạy ngoài request context. Trong unit test thuần, nếu assembler cần thông tin request để dựng URI, phải thiết lập request context phù hợp; nếu không, hãy giới hạn unit test ở relation và dữ liệu, rồi kiểm tra URI qua MockMvc/WebTestClient.
+For links created with `WebMvcLinkBuilder`, verifying `href` in web tests is usually more reliable than in assembler unit tests running outside a request context. In pure unit tests, if the assembler needs request details to build URIs, set up an appropriate request context; otherwise, scope unit tests to relations and data, and verify URIs through MockMvc/WebTestClient.
 
-## 4. Kiểm thử RepresentationModelAssembler
+## 4. Testing RepresentationModelAssembler
 
-Assembler chịu trách nhiệm chuyển domain object thành representation model. Vì vậy, unit test assembler nên xác nhận:
+The assembler is responsible for converting a domain object into a representation model. Therefore, assembler unit tests should verify:
 
-1. Trường dữ liệu trong model lấy đúng từ domain object.
-2. Relation `self` được tạo cho đúng tài nguyên.
-3. Các relation nghiệp vụ xuất hiện đúng điều kiện.
-4. Những relation không còn hợp lệ sẽ không được thêm.
-5. Việc chuyển đổi không làm lộ trường nội bộ không thuộc hợp đồng API.
+1. Data fields in the model are mapped accurately from the domain object.
+2. The `self` relation is created for the right resource.
+3. Business relations appear under the right conditions.
+4. Relations that are no longer valid are omitted.
+5. The conversion does not leak internal fields outside the API contract.
 
-Giả sử assembler có dạng:
+Suppose an assembler looks like this:
 
 ```java
 @Component
@@ -142,7 +142,7 @@ class OrderModelAssembler
 }
 ```
 
-Với đơn hàng đang chờ xử lý, test kiểm tra liên kết hủy xuất hiện:
+For a pending order, the test verifies that the cancel link appears:
 
 ```java
 @Test
@@ -158,7 +158,7 @@ void addsCancelLinkWhenOrderCanBeCancelled() {
 }
 ```
 
-Với đơn hàng đã giao, test xác nhận liên kết hủy không xuất hiện:
+For a shipped order, the test verifies that the cancel link does not appear:
 
 ```java
 @Test
@@ -172,13 +172,13 @@ void omitsCancelLinkWhenOrderCannotBeCancelled() {
 }
 ```
 
-`anOrderInStatus` đại diện cho fixture hoặc factory tạo domain object của dự án. Khi assembler dùng `WebMvcLinkBuilder`, cần cung cấp request context trong unit test nếu việc dựng URI phụ thuộc request hiện tại. Một lựa chọn khác là kiểm tra relation trong unit test và để kiểm thử controller xác nhận `href` chính xác.
+`anOrderInStatus` represents a project fixture or domain object factory. When an assembler uses `WebMvcLinkBuilder`, provide a request context in unit tests if URI construction depends on the current request. Another option is checking relations in unit tests and letting controller tests verify exact `href` values.
 
-Đối với collection, kiểm tra cả hai cấp: liên kết của từng phần tử và liên kết của `CollectionModel`. Một lỗi thường gặp là các item có `self` đúng nhưng collection thiếu `self` hoặc `next`. Nếu API hỗ trợ phân trang, cần kiểm tra `first`, `prev`, `self`, `next`, `last` theo trang hiện tại và số trang thực tế.
+For collections, verify both levels: individual element links and `CollectionModel` links. A common mistake is items having the right `self` while the collection is missing `self` or `next`. If the API supports pagination, test `first`, `prev`, `self`, `next`, `last` according to the current page and actual page count.
 
-## 5. Kiểm tra response HAL bằng MockMvc
+## 5. Testing HAL responses with MockMvc
 
-Unit test không thể xác nhận đầy đủ cách model được tuần tự hóa. Với Spring MVC, MockMvc cho phép gửi request đến controller và kiểm tra response HTTP. Khi client yêu cầu HAL, dùng `MediaTypes.HAL_JSON` trong header `Accept`:
+Unit tests cannot fully verify how a model is serialized. With Spring MVC, MockMvc lets you send requests to controllers and assert HTTP responses. When clients request HAL, pass `MediaTypes.HAL_JSON` in the `Accept` header:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -191,16 +191,16 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ```
 
-Các assertion trên xác nhận status HTTP, media type, trường dữ liệu và hai relation. Nếu hợp đồng yêu cầu một URI cụ thể, hãy kiểm tra giá trị `href`:
+The assertions above verify HTTP status, media type, data fields, and two relations. If the contract requires a specific URI, assert the `href` value:
 
 ```java
 .andExpect(jsonPath("$._links.self.href")
         .value(endsWith("/orders/" + orderId)))
 ```
 
-Ví dụ này dùng matcher `endsWith` của Hamcrest. Cách kiểm tra hậu tố phù hợp khi host hoặc context path có thể thay đổi giữa môi trường. Nếu hợp đồng quy định URI tuyệt đối hoặc đường dẫn đầy đủ, hãy so sánh với giá trị được mong đợi tương ứng.
+This example uses Hamcrest's `endsWith` matcher. Suffix matching works well when host or context path may vary across environments. If the contract mandates an absolute URI or full path, compare against the corresponding expected value.
 
-Với đơn hàng không thể hủy, kiểm tra relation đó không xuất hiện:
+For a non-cancellable order, verify that the relation does not appear:
 
 ```java
 mockMvc.perform(get("/orders/{id}", shippedOrderId)
@@ -210,11 +210,11 @@ mockMvc.perform(get("/orders/{id}", shippedOrderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ```
 
-Trong dự án thực tế, test có thể dùng `@WebMvcTest` để tập trung vào lớp web và mock service, hoặc `@SpringBootTest` cùng `@AutoConfigureMockMvc` để kiểm tra tích hợp rộng hơn. Hãy bảo đảm cấu hình Spring HATEOAS và Jackson cần thiết được nạp trong test context; nếu thiếu cấu hình hypermedia, kết quả serialization có thể khác ứng dụng khi chạy thật.
+In real projects, tests can use `@WebMvcTest` to focus on the web layer with mocked services, or `@SpringBootTest` with `@AutoConfigureMockMvc` for broader integration coverage. Ensure the required Spring HATEOAS and Jackson configuration is loaded in the test context; if hypermedia configuration is missing, serialization results can differ from the running application.
 
-## 6. Kiểm thử collection và tài nguyên nhúng
+## 6. Testing collections and embedded resources
 
-Collection HAL thường biểu diễn các item bên dưới `_embedded` và các liên kết điều hướng bên dưới `_links`. Cấu trúc cụ thể phụ thuộc relation của collection. Ví dụ response có thể chứa:
+HAL collections typically place items under `_embedded` and navigation links under `_links`. The exact structure depends on the collection relation. For example, a response might contain:
 
 ```json
 {
@@ -236,23 +236,23 @@ Collection HAL thường biểu diễn các item bên dưới `_embedded` và c�
 }
 ```
 
-Test collection nên kiểm tra:
+Collection tests should verify:
 
-- Relation của collection được đặt đúng tên.
-- Mỗi phần tử có dữ liệu và liên kết phù hợp.
-- Collection có liên kết điều hướng đúng khi còn trang tiếp theo.
-- Trang đầu không có `prev` nếu hợp đồng không công bố liên kết đó; trang cuối không có `next`.
-- Collection rỗng vẫn có cấu trúc và liên kết cấp collection như hợp đồng quy định.
+- The collection relation is named properly.
+- Each element has the expected data and links.
+- The collection includes the right navigation links when a next page exists.
+- The first page omits `prev` if the contract does not advertise it; the last page omits `next`.
+- Empty collections retain the structure and collection-level links defined by the contract.
 
-Không nên mặc định mọi collection đều có `next` hoặc `_embedded` luôn chứa ít nhất một phần tử. Hãy tạo dữ liệu test cho collection rỗng, một phần tử, nhiều phần tử, trang đầu, trang giữa và trang cuối theo các trường hợp API thực sự hỗ trợ.
+Do not assume every collection has `next` or `_embedded` always contains at least one item. Create test data for empty collections, single-item collections, multi-item collections, first pages, middle pages, and last pages matching the scenarios the API actually supports.
 
-Nếu relation hoặc tên collection được tùy chỉnh bằng `@Relation`, assertion JSON cần dùng đúng tên relation đã cấu hình. Đó là một phần của hợp đồng được client đọc, nên việc đổi tên cần được xem xét như thay đổi API.
+If the relation or collection name is customized via `@Relation`, JSON assertions must use the configured relation name. It is part of the contract read by clients, so renaming it should be treated as an API change.
 
-## 7. Kiểm thử media type và content negotiation
+## 7. Testing media types and content negotiation
 
-Spring HATEOAS có thể hỗ trợ nhiều định dạng hypermedia. Một client thường chọn định dạng bằng header `Accept`. Kiểm thử cần xác nhận response tương ứng với media type được hỗ trợ và cách ứng dụng xử lý media type không hỗ trợ.
+Spring HATEOAS can support multiple hypermedia formats. A client typically selects a format using the `Accept` header. Tests should verify responses for supported media types and how the application handles unsupported media types.
 
-Với HAL JSON:
+With HAL JSON:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -261,76 +261,76 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(content().contentTypeCompatibleWith(MediaTypes.HAL_JSON));
 ```
 
-Nếu ứng dụng công bố một media type khác, hãy viết test riêng cho media type đó và kiểm tra đúng cấu trúc representation. Với media type không được hỗ trợ, kết quả có thể là `406 Not Acceptable` tùy cấu hình content negotiation của ứng dụng. Hãy xác định hành vi mong đợi trong hợp đồng và kiểm thử hành vi đó.
+If the application advertises another media type, write dedicated tests for that media type and verify the representation structure. For unsupported media types, the outcome may be `406 Not Acceptable` depending on the application's content negotiation setup. Define the expected behavior in the contract and test that behavior.
 
-Không nên chỉ kiểm tra body có JSON hợp lệ. Một response JSON thông thường không có nghĩa client nhận được HAL. Kiểm tra content type và vị trí liên kết (`_links`) để xác nhận đúng định dạng.
+Do not only assert that the body is valid JSON. A plain JSON response does not mean the client received HAL. Check both the content type and link placement (`_links`) to confirm the format.
 
-## 8. Kiểm thử URI và khả năng client đi theo liên kết
+## 8. Testing URIs and client link traversal
 
-Một mục tiêu của HATEOAS là để client lấy URI tiếp theo từ response. Vì vậy, ngoài việc xác nhận `href` có giá trị, nên có một kiểm thử client đơn giản:
+One goal of HATEOAS is for clients to obtain the next URI from the response. Therefore, in addition to verifying that `href` has a value, include a simple client traversal test:
 
-1. Gọi URI entry point đã biết.
-2. Đọc relation `orders` hoặc relation điều hướng phù hợp.
-3. Lấy `href` từ relation đó.
-4. Gọi URI nhận được và tiếp tục đọc liên kết từ response mới.
-5. Xác nhận client không cần tự ghép URI theo cấu trúc nội bộ của server.
+1. Call a known entry-point URI.
+2. Read the `orders` relation or appropriate navigation relation.
+3. Extract `href` from that relation.
+4. Call the received URI and continue reading links from the new response.
+5. Confirm that the client does not need to construct URIs based on the server's internal structure.
 
-Khi mapping controller thay đổi, test traversal có thể phát hiện client còn phụ thuộc vào URL cũ. Để kiểm thử ở mức thấp hơn, có thể dùng `LinkDiscoverer` phù hợp với media type để trích xuất liên kết theo relation từ response. Điều này giúp test mô phỏng cách một hypermedia client tìm liên kết thay vì truy cập trực tiếp một vị trí JSON đã cố định.
+When controller mappings change, traversal tests can catch clients still depending on old URLs. For lower-level testing, you can use a `LinkDiscoverer` matching the media type to extract links by relation from the response. This lets tests simulate how a hypermedia client locates links rather than indexing a fixed JSON path directly.
 
-Nếu liên kết có URI template, client cần biết cách điền biến. Test nên xác nhận template có các biến cần thiết và client mở rộng template với giá trị đúng. Với liên kết đã hoàn chỉnh, kiểm tra URI sau khi tạo để bảo đảm path variable và query parameter được encode đúng.
+If a link includes a URI template, clients need to know how to supply variables. Tests should verify that the template includes the necessary variables and that clients expand the template with the right values. For concrete links, inspect the generated URI to ensure path variables and query parameters are encoded properly.
 
-## 9. Kiểm thử bảo mật và trạng thái độc lập với liên kết
+## 9. Testing security and state independently of links
 
-Liên kết là thông tin điều hướng được công bố trong representation. Nó không phải cơ chế phân quyền. Không xuất `cancel` cho người dùng không có quyền giúp giao diện tránh đề xuất thao tác không phù hợp, nhưng server vẫn phải bảo vệ endpoint `POST /orders/{id}/cancel`.
+Links are navigation metadata advertised in a representation. They are not an authorization mechanism. Omitting `cancel` for an unauthorized user keeps the UI from offering an inappropriate action, yet the server must still protect the `POST /orders/{id}/cancel` endpoint.
 
-Hãy có các test riêng cho endpoint thao tác:
+Write dedicated tests for action endpoints:
 
-- Người dùng chưa xác thực nhận kết quả theo chính sách bảo mật, thường là `401 Unauthorized`.
-- Người dùng đã xác thực nhưng không có quyền nhận kết quả theo chính sách, thường là `403 Forbidden` hoặc cách che giấu tài nguyên mà ứng dụng quy định.
-- Đơn hàng đã giao hoặc đã hủy không thể bị hủy lần nữa; service/controller trả lỗi nghiệp vụ phù hợp.
-- Hai request đồng thời không thể cùng thực hiện một chuyển trạng thái trái quy tắc.
+- Unauthenticated users receive a response matching the security policy, typically `401 Unauthorized`.
+- Authenticated users lacking permission receive a response matching the policy, typically `403 Forbidden` or the resource-hiding behavior specified by the application.
+- Shipped or already-cancelled orders cannot be cancelled again; the service/controller returns an appropriate business error.
+- Two concurrent requests cannot both perform an invalid state transition.
 
-Các mã status cụ thể phụ thuộc hợp đồng API và cấu hình bảo mật. Điều quan trọng là test chứng minh endpoint kiểm tra lại quyền và trạng thái tại thời điểm request đến, ngay cả khi client giữ một liên kết cũ từ response trước đó.
+Exact status codes depend on the API contract and security setup. What matters is that tests prove the endpoint re-validates permissions and state when a request arrives, even if the client holds a stale link from an earlier response.
 
-## 10. Những assertion dễ làm test mong manh
+## 10. Assertions that make tests brittle
 
-Một số cách kiểm tra khiến test khó bảo trì khi representation phát triển:
+Certain checks make tests harder to maintain as representations evolve:
 
-- **So sánh toàn bộ JSON dạng chuỗi.** Thứ tự thuộc tính hoặc định dạng có thể thay đổi mà không làm thay đổi ngữ nghĩa. Ưu tiên JSONPath hoặc parser phù hợp.
-- **Phụ thuộc thứ tự link.** Hợp đồng xác định relation và đích, không nhất thiết xác định thứ tự xuất hiện. Tìm theo relation.
-- **Chỉ kiểm tra status `200`.** Status thành công không chứng minh model có đủ liên kết hoặc đúng media type.
-- **Kiểm tra URI bằng cách tự dựng cùng logic với code sản xuất.** Test có thể lặp lại cùng một lỗi. Dùng URI kỳ vọng độc lập hoặc kiểm tra theo phần hợp đồng ổn định.
-- **Chỉ test trạng thái thành công.** Cần test cả khi liên kết không được công bố, collection rỗng, trang cuối, thiếu quyền và trạng thái không hợp lệ.
-- **Dùng một integration test cho mọi chi tiết.** Tách unit test assembler khỏi test HTTP để lỗi dễ xác định và test chạy nhanh hơn.
+- **Comparing full JSON as strings.** Property order or formatting can change without changing semantics. Prefer JSONPath or an appropriate parser.
+- **Relying on link order.** Contracts specify relations and targets, not necessarily ordering. Look up links by relation.
+- **Checking only HTTP `200`.** A success status does not prove the model contains the required links or media type.
+- **Validating URIs by replicating production logic.** Tests may duplicate the same bug. Use independent expected URIs or assert stable contract properties.
+- **Testing only happy paths.** Also test omitted links, empty collections, last pages, missing permissions, and invalid states.
+- **Using one integration test for every detail.** Separate assembler unit tests from HTTP tests so failures are easier to pinpoint and suites run faster.
 
-Hãy kiểm tra những gì client được phép dựa vào: dữ liệu công khai, media type, relation, URI và hành vi thao tác. Các thuộc tính nội bộ không thuộc hợp đồng không nên trở thành assertion cố định.
+Test what clients are allowed to depend on: public data, media types, relations, URIs, and operation behavior. Internal attributes outside the contract should not become rigid assertions.
 
-## 11. Quy trình xây dựng bộ kiểm thử
+## 11. Workflow for building a test suite
 
-Với một model mới, có thể triển khai kiểm thử theo trình tự sau:
+For a new model, tests can be implemented in the following sequence:
 
-1. **Viết hợp đồng model.** Liệt kê các trường công khai, relation bắt buộc, relation có điều kiện và media type.
-2. **Kiểm thử model cơ bản.** Tạo model, thêm link và xác nhận dữ liệu cùng API truy vấn relation.
-3. **Kiểm thử assembler.** Dùng fixture cho các trạng thái nghiệp vụ khác nhau; xác nhận model và các liên kết được tạo đúng.
-4. **Kiểm thử controller.** Gửi request với `Accept` phù hợp; xác nhận status, content type và cấu trúc HAL.
-5. **Kiểm thử collection.** Kiểm tra relation cấp collection, embedded resources, phân trang và trường hợp rỗng.
-6. **Kiểm thử client traversal.** Đọc liên kết từ response và đi theo `href`.
-7. **Kiểm thử quyền và trạng thái.** Gọi endpoint trực tiếp với request không hợp lệ để xác nhận server vẫn bảo vệ nghiệp vụ.
+1. **Write down the model contract.** List public fields, required relations, conditional relations, and media types.
+2. **Test the basic model.** Instantiate the model, add links, and assert data and relation lookup APIs.
+3. **Test the assembler.** Use fixtures for different business states; assert that the model and links are built properly.
+4. **Test the controller.** Send requests with an appropriate `Accept` header; verify status, content type, and HAL structure.
+5. **Test collections.** Check collection-level relations, embedded resources, pagination, and empty cases.
+6. **Test client traversal.** Read links from responses and follow `href`.
+7. **Test permissions and state.** Call action endpoints directly with invalid requests to confirm the server still enforces business rules.
 
-Quy trình này tạo ra các test có phạm vi rõ. Khi một test thất bại, bạn có thể xác định lỗi nằm ở chuyển đổi model, tạo liên kết, serialization, content negotiation hay xử lý request.
+This workflow produces well-scoped tests. When a test fails, you can tell whether the bug lies in model conversion, link creation, serialization, content negotiation, or request handling.
 
-## 12. Bài tập thực hành và tiêu chí hoàn thành
+## 12. Hands-on exercise and completion criteria
 
-Hãy xây dựng bộ test cho API đơn hàng với các yêu cầu sau:
+Build a test suite for the orders API with the following requirements:
 
-1. Test `OrderModel` có đúng `id`, `status` và `total`.
-2. Test model có relation `self` và `href` trỏ tới tài nguyên tương ứng.
-3. Test assembler chỉ thêm `cancel` khi đơn hàng ở trạng thái cho phép.
-4. Test response HAL có content type `application/hal+json` và `_links` đúng.
-5. Test collection có relation `orders`, item có `self`, và liên kết `next` chỉ xuất hiện khi còn trang.
-6. Test collection rỗng và collection chỉ có một trang.
-7. Test client lấy `href` từ response và gọi endpoint tiếp theo.
-8. Test endpoint hủy từ chối người dùng không có quyền và đơn hàng ở trạng thái không hợp lệ.
-9. Đổi mapping của endpoint chi tiết, chạy lại test traversal và xác nhận client vẫn hoạt động nếu relation được giữ ổn định.
+1. Verify `OrderModel` has the expected `id`, `status`, and `total`.
+2. Verify the model has the `self` relation and `href` pointing to the corresponding resource.
+3. Verify the assembler adds `cancel` only when the order is in an eligible state.
+4. Verify the HAL response has content type `application/hal+json` and valid `_links`.
+5. Verify the collection has the `orders` relation, items have `self`, and the `next` link appears only when more pages exist.
+6. Verify empty collections and single-page collections.
+7. Verify a client extracts `href` from the response and calls the next endpoint.
+8. Verify the cancel endpoint rejects unauthorized users and orders in invalid states.
+9. Change the detail endpoint mapping, re-run traversal tests, and verify clients continue working as long as relations remain stable.
 
-Bạn đã kiểm tra model tốt khi có thể chứng minh representation đúng ở cả trong bộ nhớ và trên HTTP; relation phản ánh trạng thái nghiệp vụ; client có thể khám phá URI từ response; và endpoint vẫn bảo vệ thao tác khi request đến. Những kiểm thử này giúp nhóm thay đổi cấu trúc model hoặc URI có kiểm soát mà vẫn nhận biết sớm khi hợp đồng hypermedia bị phá vỡ.
+You have tested a model well when you can prove the representation is accurate both in memory and over HTTP; relations reflect business state; clients can discover URIs from responses; and endpoints still guard operations when requests arrive. These tests help teams evolve model structures or URIs safely while catching hypermedia contract breakages early.

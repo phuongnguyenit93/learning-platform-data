@@ -1,26 +1,26 @@
-# Khi nào trả projection thay cho entity đầy đủ?
+# When should you return a projection instead of a full entity?
 
-Trong chương **Projection interface** của module **SPRING_DATA_COMMONS**, câu hỏi đầu tiên là: phía gọi thực sự cần dữ liệu và hành vi nào từ repository? Một màn hình danh sách có thể chỉ cần mã khách hàng, tên và email; một thao tác thay đổi thông tin khách hàng lại cần làm việc với mô hình nghiệp vụ và cơ chế lưu trữ tương ứng.
+In the **Projection interface** chapter of the **SPRING_DATA_COMMONS** module, the first question is: what data and behavior does the caller actually need from the repository? A list screen may only need a customer ID, name, and email; an operation that updates customer information needs to work with the domain model and its corresponding persistence mechanism.
 
-**Ưu tiên projection cho một nhu cầu đọc có tập thuộc tính rõ ràng. Ưu tiên entity khi cần thực hiện hành vi nghiệp vụ trên aggregate hoặc cập nhật trạng thái của nó.** Sau đó kiểm tra khả năng của module store và loại truy vấn đang dùng, vì Commons cung cấp abstraction chung còn cách truy xuất dữ liệu do từng store thực hiện.
+**Prefer a projection for a read requirement with a clear set of properties. Prefer an entity when you need to execute domain behavior on an aggregate or update its state.** Then check the capabilities of the store module and the query type being used, because Commons provides the shared abstraction while the actual data retrieval is handled by each store.
 
-## 1. Projection biểu đạt một góc nhìn có mục đích
+## 1. A projection expresses a purposeful view
 
-Repository thường làm việc với một aggregate root, chẳng hạn `Customer`. Projection cho phép khai báo một kiểu kết quả chỉ bộc lộ các thuộc tính cần cho một nhu cầu đọc. Với interface projection, Spring Data tạo proxy lúc thực thi để cung cấp các accessor đã khai báo. Xem [Spring Data Commons — Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
+A repository typically works with an aggregate root, such as `Customer`. A projection lets you declare a result type that exposes only the properties required for a given read use case. With an interface projection, Spring Data creates a runtime proxy to provide the declared accessors. See [Spring Data Commons — Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
 
-Giả sử ứng dụng có domain type `Customer` với những property sau:
+Suppose an application has a `Customer` domain type with the following properties:
 
-| Property | Kiểu Java | Vai trò |
+| Property | Java Type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh khách hàng |
-| `fullName` | `String` | Tên hiển thị |
-| `email` | `String` | Địa chỉ liên hệ |
-| `phoneNumber` | `String` | Số điện thoại |
-| `active` | `boolean` | Trạng thái hoạt động |
-| `internalNote` | `String` | Ghi chú nội bộ |
-| `createdAt` | `Instant` | Thời điểm tạo |
+| `id` | `Long` | Customer identifier |
+| `fullName` | `String` | Display name |
+| `email` | `String` | Contact address |
+| `phoneNumber` | `String` | Phone number |
+| `active` | `boolean` | Active status |
+| `internalNote` | `String` | Internal note |
+| `createdAt` | `Instant` | Creation timestamp |
 
-Một danh sách liên hệ chỉ cần ba thuộc tính đầu tiên. Có thể mô tả nhu cầu đó bằng một interface riêng:
+A contact list only needs the first three properties. You can describe that need with a dedicated interface:
 
 ```java
 public interface CustomerContactView {
@@ -33,54 +33,54 @@ public interface CustomerContactView {
 }
 ```
 
-Các getter biểu đạt các property `id`, `fullName` và `email` của domain type. Interface này không đại diện cho toàn bộ khách hàng: nó không cung cấp số điện thoại, ghi chú nội bộ hay hành vi đổi email.
+These getters express the `id`, `fullName`, and `email` properties of the domain type. This interface does not represent the entire customer: it does not provide the phone number, internal note, or behavior to change the email.
 
-Để giữ đúng ý nghĩa projection, `CustomerContactView` là kiểu nằm ngoài hệ thống kế thừa của entity. Không cho `Customer` triển khai interface này rồi mặc định rằng trả về interface sẽ biến việc đọc thành projection; trả về một interface vốn thuộc hệ kiểu của entity có thể vẫn trả về entity đã được materialize. Quy tắc này cũng được nêu trong [tài liệu projection của Spring Data MongoDB](https://docs.spring.io/spring-data/mongodb/reference/repositories/projections.html).
+To preserve the intended semantics of a projection, `CustomerContactView` is a type outside the entity's inheritance hierarchy. Do not have `Customer` implement this interface and assume that returning the interface turns the read into a projection; returning an interface that belongs to the entity's type hierarchy may still return the materialized entity. This rule is also stated in the [Spring Data MongoDB projection documentation](https://docs.spring.io/spring-data/mongodb/reference/repositories/projections.html).
 
-### “Entity đầy đủ” không có nghĩa mọi quan hệ đều đã được tải
+### "Full entity" does not mean all associations are loaded
 
-Trong bài này, “trả entity đầy đủ” nói đến việc trả kiểu domain entity thay vì một kiểu kết quả có phạm vi thuộc tính nhỏ hơn. Nó không cam kết mọi quan hệ, collection hay dữ liệu lazy đều được tải ngay.
+In this lesson, "returning a full entity" refers to returning the domain entity type rather than a result type with a narrower property scope. It does not guarantee that all associations, collections, or lazy data are loaded eagerly.
 
-Vì vậy, có hai câu hỏi khác nhau:
+Therefore, there are two distinct questions:
 
-- **Hợp đồng trả về có gì?** Entity, projection interface hay DTO?
-- **Store thực sự đọc gì và khi nào?** Thuộc tính, cột, field, quan hệ và các lượt truy vấn cụ thể.
+- **What is in the return contract?** An entity, a projection interface, or a DTO?
+- **What does the store actually read, and when?** Which properties, columns, fields, associations, and specific query round trips?
 
-Lựa chọn kiểu trả về giúp thiết kế hợp đồng. Muốn kết luận về lượng dữ liệu đọc, cần xem cách store thực thi hợp đồng đó.
+Choosing the return type helps design the contract. To draw conclusions about the amount of data read, you need to examine how the store executes that contract.
 
-## 2. Những trường hợp nên trả projection
+## 2. Cases where you should return a projection
 
-### Danh sách, bảng tra cứu và kết quả tìm kiếm
+### Lists, lookup tables, and search results
 
-Một bảng khách hàng hiển thị `id`, `fullName` và `email` không cần mang theo ghi chú nội bộ chỉ để bỏ qua khi render. `CustomerContactView` làm cho nhu cầu đọc thể hiện trực tiếp trong chữ ký repository.
+A customer table displaying `id`, `fullName`, and `email` does not need to carry internal notes only to discard them when rendering. `CustomerContactView` makes the read requirement explicit directly in the repository signature.
 
-Lợi ích về thiết kế là rõ ràng ngay cả trước khi đo hiệu năng: người gọi biết mình được dùng ba thuộc tính nào, và thay đổi mô hình khách hàng không tự động bổ sung thêm trường vào hợp đồng này.
+The design benefit is clear even before measuring performance: callers know which three properties they are allowed to use, and changes to the customer model do not automatically add extra fields to this contract.
 
-### Một chức năng đọc dùng tập thuộc tính ổn định
+### A read feature using a stable set of properties
 
-Ví dụ xuất danh sách liên hệ cho một đợt chăm sóc khách hàng chỉ cần mã, tên và email. Nếu mỗi hàng đều có cùng cấu trúc, projection đặt tên theo mục đích giúp các bên thống nhất đầu ra.
+For example, exporting a contact list for a customer care campaign only needs ID, name, and email. If every row shares the same structure, a purposefully named projection helps align the output across consumers.
 
-Ngược lại, nếu một chức năng liên tục cần thêm thuộc tính để kiểm tra quy tắc nghiệp vụ, nên xem lại việc chọn projection quá hẹp. Tránh đọc projection rồi lập tức truy vấn entity cho từng hàng chỉ để bổ sung dữ liệu thiếu.
+Conversely, if a feature constantly needs additional properties to check business rules, reconsider whether the projection was chosen too narrowly. Avoid reading a projection and immediately querying the entity for each row just to fill in missing data.
 
-### Cần giảm sự phụ thuộc vào cấu trúc entity
+### Need to reduce coupling to the entity structure
 
-Mô hình lưu trữ có thể chứa thông tin phục vụ nghiệp vụ, metadata và quan hệ không liên quan đến một màn hình. Một kiểu kết quả nhỏ giúp phần đọc ít phụ thuộc hơn vào toàn bộ mô hình đó.
+The persistence model may contain business-supporting information, metadata, and associations unrelated to a particular screen. A small result type makes the read side less dependent on that entire model.
 
-Điều này đặc biệt hữu ích khi cùng một entity phục vụ nhiều chức năng: danh sách liên hệ cần email, màn hình giao nhận cần địa chỉ, còn màn hình quản trị có thể cần metadata tạo và cập nhật. Mỗi nhu cầu nên có tập thuộc tính được giải thích bằng chức năng sử dụng.
+This is especially useful when the same entity serves multiple features: a contact list needs the email, a delivery screen needs the address, and an administration screen may need creation and update metadata. Each requirement should have a property set justified by the feature using it.
 
-### Có cơ hội giảm lượng dữ liệu truy xuất
+### Opportunity to reduce retrieved data
 
-Projection có thể giúp store chọn ít dữ liệu hơn khi loại projection và loại query cho phép tối ưu. Đây là lý do đáng cân nhắc khi kết quả có nhiều hàng hoặc entity có các thuộc tính lớn ít được dùng.
+A projection can help the store select less data when the projection type and query type allow optimization. This is worth considering when results contain many rows or the entity has large, rarely used properties.
 
-Tuy nhiên, số getter ít hơn không tự chứng minh số cột hay field đọc từ nguồn cũng ít tương ứng. Cần tách lợi ích của hợp đồng nhỏ khỏi lợi ích hiệu năng phải được xác nhận trên cách thực thi thực tế.
+However, fewer getters do not by themselves prove that correspondingly fewer columns or fields are read from the source. You should separate the benefit of a small contract from performance gains, which must be verified against actual execution.
 
-## 3. Những trường hợp nên làm việc với entity
+## 3. Cases where you should work with the entity
 
-### Cần gọi hành vi nghiệp vụ hoặc cập nhật aggregate
+### Need to invoke domain behavior or update an aggregate
 
-Giả sử khách hàng đổi email. Ứng dụng cần xác thực yêu cầu, áp dụng quy tắc đổi email và lưu trạng thái mới. Một góc nhìn gồm ba getter không phải đối tượng thay thế cho aggregate thực hiện hành vi này.
+Suppose a customer changes their email. The application needs to validate the request, apply the email-change rules, and persist the new state. A view consisting of three getters is not a substitute for the aggregate that performs this behavior.
 
-Một luồng minh họa, giả sử `Customer` có phương thức nghiệp vụ `changeEmail`:
+As an illustrative flow, suppose `Customer` has a domain method `changeEmail`:
 
 ```java
 Customer customer = repository.findById(customerId)
@@ -92,25 +92,25 @@ customer.changeEmail(newEmail);
 Customer saved = repository.save(customer);
 ```
 
-`CrudRepository` định nghĩa `findById` để lấy entity và `save` để lưu một instance thuộc kiểu entity của repository. Khi lưu, sử dụng giá trị trả về nếu cần tiếp tục làm việc với trạng thái đã lưu. Xem [API CrudRepository](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
+`CrudRepository` defines `findById` to retrieve an entity and `save` to persist an instance of the repository's entity type. When saving, use the returned value if you need to continue working with the saved state. See [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
 
-Đoạn trên chỉ minh họa lựa chọn kiểu đối tượng. Ranh giới giao dịch, kiểm tra phiên bản và quy tắc cập nhật cần được thiết kế theo module store cùng nghiệp vụ của ứng dụng.
+The snippet above only illustrates the choice of object type. Transaction boundaries, version checking, and update rules must be designed according to the store module and the application's domain requirements.
 
-### Cần đánh giá một tập quy tắc sử dụng trạng thái aggregate
+### Need to evaluate a rule set using aggregate state
 
-Một thao tác nghiệp vụ có thể cần nhiều dữ liệu liên quan, chứ không chỉ vài trường để hiển thị. Nếu việc cắt nhỏ thành nhiều projection khiến service phải ghép lại trạng thái để quyết định, làm việc với aggregate có thể diễn đạt yêu cầu rõ hơn.
+A business operation may require multiple related pieces of data rather than just a few fields for display. If splitting into multiple projections forces the service to stitch state back together to make a decision, working with the aggregate may express the requirement more clearly.
 
-Điều này không có nghĩa mọi phép kiểm tra đều phải tải entity. Một câu hỏi như “khách hàng này có tồn tại không?” có thể phù hợp hơn với `existsBy…`; chỉ cần số lượng thì cân nhắc `countBy…`. Chọn kiểu trả lời sát câu hỏi trước khi chọn entity hay projection.
+This does not mean every check must load an entity. A question like "does this customer exist?" may be better suited to `existsBy…`; if you only need a count, consider `countBy…`. Match the answer shape to the question before choosing between an entity or a projection.
 
-### Dữ liệu cần thiết đã có sẵn trong cùng luồng xử lý
+### Required data is already available in the same flow
 
-Nếu entity đã được tải để xử lý một nghiệp vụ hợp lệ, tạo thêm truy vấn projection chỉ để lấy lại ba giá trị đang có không nhất thiết mang lại lợi ích. Có thể ánh xạ phần dữ liệu cần trả từ entity hiện tại.
+If the entity has already been loaded to handle a valid domain operation, issuing an extra projection query just to re-fetch three values you already have does not necessarily provide any benefit. You can map the needed response data from the existing entity.
 
-Ví dụ, sau khi đổi email thành công, service có thể tạo DTO phản hồi từ `saved`. Projection là một lựa chọn truy vấn; không cần biến mọi đoạn tạo dữ liệu phản hồi thành một truy vấn mới.
+For example, after changing an email successfully, the service can construct the response DTO from `saved`. A projection is a query choice; you do not need to turn every response-building step into a new query.
 
-## 4. Ví dụ repository có cả đường đọc projection và đường dùng entity
+## 4. Repository example with both a projection read path and an entity path
 
-Các kiểu dưới đây được đặt trong ứng dụng đã cấu hình Spring Data store và ánh xạ `Customer`. Ví dụ không lựa chọn annotation ánh xạ của một store cụ thể.
+The types below are placed in an application configured with a Spring Data store and mapping for `Customer`. The example does not pick a specific store's mapping annotations.
 
 ```java
 import java.util.List;
@@ -127,25 +127,25 @@ public interface CustomerRepository
 }
 ```
 
-Repository có ba khả năng với ý nghĩa khác nhau:
+The repository has three capabilities with distinct meanings:
 
-| Phương thức | Kết quả | Mục đích |
+| Method | Result | Purpose |
 | --- | --- | --- |
-| `findByActiveTrueOrderByIdAsc()` | Danh sách góc nhìn liên hệ | Hiển thị khách hàng đang hoạt động |
-| `findContactById(id)` | Một góc nhìn liên hệ nếu có | Đọc thông tin liên hệ của một khách hàng |
-| `findById(id)` kế thừa từ `CrudRepository` | Entity nếu có | Làm việc với khách hàng theo hợp đồng CRUD |
+| `findByActiveTrueOrderByIdAsc()` | List of contact views | Display active customers |
+| `findContactById(id)` | A contact view if present | Read contact details for one customer |
+| `findById(id)` inherited from `CrudRepository` | Entity if present | Work with a customer under the CRUD contract |
 
-`Optional<CustomerContactView>` biểu đạt trường hợp truy vấn một kết quả có thể không tìm thấy. Các dạng kết quả được hỗ trợ chung được mô tả trong [Repository query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html); cần đối chiếu thêm khả năng của store.
+`Optional<CustomerContactView>` expresses querying for a single result that may not be found. Commonly supported return types are described in [Repository query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html); also verify your store's capabilities.
 
-### Không đổi kiểu trả về của base method để tạo projection
+### Do not change a base method's return type to create a projection
 
-Trong repository kế thừa `CrudRepository<Customer, Long>`, không khai báo lại `findById(Long)` với kiểu `Optional<CustomerContactView>`. Kiểu đó không tương thích với phương thức CRUD đã kế thừa; đây cũng không phải cách mặc định để biến base method thành projection query.
+In a repository extending `CrudRepository<Customer, Long>`, do not redeclare `findById(Long)` with return type `Optional<CustomerContactView>`. That type is incompatible with the inherited CRUD method; nor is it the standard way to turn a base method into a projection query.
 
-Ở ví dụ, `findContactById` là query method riêng: phần mô tả `Contact` nằm trước `By`, còn điều kiện vẫn là property `id`. Cách đặt tên giúp giữ rõ hai đường sử dụng mà không thay hợp đồng CRUD.
+In the example, `findContactById` is a separate query method: the descriptive part `Contact` sits before `By`, while the condition remains the `id` property. This naming keeps the two usage paths clear without altering the CRUD contract.
 
-## 5. Sử dụng projection trong service đọc
+## 5. Using projections in a read service
 
-Service có thể dùng projection trực tiếp trong nội bộ, rồi tạo một kiểu phản hồi ổn định cho bên ngoài. Ví dụ sau dùng Java 17 trở lên cho record và `Stream.toList()`.
+A service can use a projection directly internally, then build a stable response type for external consumers. The following example uses Java 17 or later for `record` and `Stream.toList()`.
 
 ```java
 public record CustomerContactResponse(
@@ -193,138 +193,138 @@ public final class CustomerContactService {
 }
 ```
 
-Luồng đọc trong ví dụ là:
+The read flow in this example is:
 
 ```text
-Yêu cầu danh sách liên hệ
-    -> Query theo trạng thái active
+Contact list request
+    -> Query by active status
     -> CustomerContactView: id, fullName, email
     -> CustomerContactResponse
-    -> Bên sử dụng kết quả
+    -> Consumer of the result
 ```
 
-Phép ánh xạ sang response không đọc thêm entity. Nó chỉ dùng ba getter đã có trong projection. Kiểu phản hồi cũng không mang theo proxy projection ra ngoài lớp ứng dụng.
+Mapping to the response does not read the entity again. It only uses the three getters already on the projection. The response type also avoids leaking the projection proxy outside the application layer.
 
-Đây là một lựa chọn thiết kế, không phải yêu cầu bắt buộc rằng mọi projection đều phải được bọc thêm DTO. Nếu một tầng nội bộ chỉ cần đọc vài giá trị trong cùng ngữ cảnh, có thể sử dụng interface projection trực tiếp.
+This is a design choice, not a mandatory rule that every projection must be wrapped in a DTO. If an internal layer only needs to read a few values within the same context, it can use the projection interface directly.
 
-Hai phương thức đọc có điều kiện khác nhau: danh sách chỉ lấy khách hàng đang hoạt động, còn `findContactById` chỉ lọc theo mã. Nếu chức năng đọc chi tiết cũng chỉ được phép trả khách hàng đang hoạt động, phải bổ sung điều kiện tương ứng vào truy vấn và quy tắc sử dụng. Projection không tự bổ sung bộ lọc đó.
+The two read methods have different criteria: the list only fetches active customers, while `findContactById` filters solely by ID. If the detail read feature must also only return active customers, you must add the corresponding condition to the query and usage rules. A projection does not add that filter automatically.
 
-### Đổi hình dạng phản hồi khác với giảm dữ liệu tại nguồn
+### Reshaping a response vs. reducing data at the source
 
-So sánh hai cách:
+Compare the two approaches:
 
-| Cách làm | Thời điểm thu hẹp dữ liệu |
+| Approach | When data is narrowed |
 | --- | --- |
-| Đọc `Customer`, sau đó tạo DTO | Thu hẹp cách biểu diễn sau khi đã đọc entity |
-| Truy vấn trả `CustomerContactView`, sau đó tạo DTO | Nêu tập thuộc tính cần đọc ngay tại hợp đồng query, rồi chọn cách biểu diễn phản hồi |
+| Read `Customer`, then build DTO | Narrows the representation after reading the entity |
+| Query returning `CustomerContactView`, then build DTO | Declares the properties to read right in the query contract, then shapes the response |
 
-Cả hai cách đều có thể tạo ra phản hồi chỉ có ba trường. Chỉ nhìn JSON đầu ra không đủ biết cơ sở dữ liệu đã đọc gì.
+Both approaches can produce a response with only three fields. Looking at the JSON output alone is not enough to know what the database read.
 
-Tương tự, `ProjectionFactory.createProjection(type, source)` tạo một góc nhìn từ đối tượng nguồn đã có; API này không thực hiện một truy vấn thay thế cho truy vấn trước đó. Do vậy, bọc entity đã tải bằng projection không làm giảm ngược lượng dữ liệu của lần đọc đã hoàn tất. Đây là hệ quả từ hợp đồng [ProjectionFactory](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/ProjectionFactory.html).
+Similarly, `ProjectionFactory.createProjection(type, source)` creates a view from an existing source object; this API does not execute a query to replace a previous one. Therefore, wrapping an already loaded entity in a projection does not retroactively reduce the data read by the completed query. This follows from the [ProjectionFactory](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/ProjectionFactory.html) contract.
 
-## 6. Khả năng tối ưu phụ thuộc hình dạng projection và store
+## 6. Optimization capabilities depend on projection shape and store
 
-### Bắt đầu bằng một tập property rõ ràng
+### Start with a clear property set
 
-`CustomerContactView` chỉ khai báo các getter khớp property của `Customer`. Đây là dạng closed projection thuận lợi để xác định các giá trị đầu vào cần thiết. Nếu dùng biểu thức `@Value`/SpEL truy cập tùy ý vào đối tượng nguồn, projection trở thành dạng open và không còn cùng khả năng suy ra tập thuộc tính để tối ưu. Xem [Closed và Open Projections](https://docs.spring.io/spring-data/mongodb/reference/repositories/projections.html#projections.interfaces.closed).
+`CustomerContactView` only declares getters matching properties of `Customer`. This is a closed projection, which makes it straightforward to determine the required input values. If you use `@Value`/SpEL expressions that access the source object arbitrarily, the projection becomes an open projection and loses the same ability to infer the property set for optimization. See [Closed and Open Projections](https://docs.spring.io/spring-data/mongodb/reference/repositories/projections.html#projections.interfaces.closed).
 
-Ở mức abstraction, `ProjectionInformation` mô tả các input property và cho biết chỉ cung cấp các property đó có đủ để tạo proxy hoạt động hay không. Điều này giúp hiểu vì sao khai báo projection ảnh hưởng đến khả năng phân tích dữ liệu cần đọc. Xem [API ProjectionInformation](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/ProjectionInformation.html).
+At the abstraction level, `ProjectionInformation` describes the input properties and indicates whether providing only those properties is sufficient to make the proxy work. This helps explain why how a projection is declared affects the ability to analyze what data must be read. See [ProjectionInformation API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/ProjectionInformation.html).
 
-Trong bài mở đầu này, nên giữ interface đơn giản. Một trường tính toán nhỏ có thể được tạo trong DTO từ những giá trị đã đọc; chưa cần đưa biểu thức động truy cập toàn bộ đối tượng nguồn vào projection.
+In this introductory lesson, keep the interface simple. A small computed field can be constructed in the DTO from the values already read; there is no need yet to introduce dynamic expressions accessing the entire source object into the projection.
 
-### Với JPA, chú ý property lồng và quan hệ
+### With JPA, watch out for nested properties and associations
 
-Spring Data JPA thường dùng truy vấn `Tuple` để tạo proxy cho interface projection. Với derived query, khả năng giới hạn lựa chọn áp dụng đến property ở cấp cao nhất; property lồng dẫn đến join có thể khiến toàn bộ phần được join được materialize. Xem [Using Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa).
+Spring Data JPA typically uses a `Tuple` query to construct proxies for interface projections. With derived queries, limiting the selection applies to top-level properties; nested properties that cause joins may materialize the entire joined target. See [Using Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa).
 
-Vì vậy, mở rộng projection từ ba trường đơn giản sang địa chỉ, danh sách đơn hàng hoặc nhiều quan hệ không bảo đảm truy vấn vẫn nhẹ tương ứng với vài getter nhìn thấy trong interface. Cần xem truy vấn và dữ liệu thực nhận.
+Therefore, expanding a projection from three simple fields to an address, a list of orders, or multiple associations does not guarantee the query remains as lightweight as the few getters visible in the interface. You need to inspect the actual query and the data returned.
 
-### Với store khác, đối chiếu đúng cơ chế hỗ trợ
+### With other stores, verify the exact support mechanism
 
-Ở MongoDB, dữ liệu được tổ chức theo document; ở JPA, việc đọc thông qua mô hình ánh xạ quan hệ và provider. Không áp dụng cách giải thích bằng cột SQL cho mọi module Spring Data.
+In MongoDB, data is organized by documents; in JPA, reads go through a relational mapping model and provider. Do not apply SQL column-based explanations across every Spring Data module.
 
-Điểm chung của bài là thiết kế kiểu kết quả theo nhu cầu đọc. Điểm cần xác nhận tại dự án là store có hỗ trợ dạng projection đó, loại query đang dùng có tận dụng được tập property hay không và các property lồng được đọc như thế nào.
+The common thread of this lesson is designing the result type around the read requirement. What you need to verify in your project is whether the store supports that projection form, whether the query type in use takes advantage of the property set, and how nested properties are fetched.
 
-Không giả định rằng một annotation `@Query`, một dạng truy vấn native hoặc một cơ chế alias của module này cũng có cùng hợp đồng ở module khác.
+Do not assume that a `@Query` annotation, a native query form, or an aliasing mechanism in one module has the exact same contract in another module.
 
-### Ít thuộc tính hơn vẫn cần kiểm soát số hàng
+### Fewer properties still require controlling row count
 
-Một danh sách trả ba thuộc tính nhưng có hàng triệu phần tử vẫn có thể vượt khả năng xử lý của ứng dụng. Projection thu hẹp hình dạng mỗi kết quả; phân trang, slicing hoặc scrolling kiểm soát cách lấy nhiều kết quả. Đó là hai quyết định bổ sung cho nhau.
+A list returning three properties but containing millions of elements can still overwhelm the application. A projection narrows the shape of each result; pagination, slicing, or scrolling controls how many results are fetched. Those are two complementary decisions.
 
-Phương thức trả `List` trong bài giúp ví dụ ngắn và phù hợp tập dữ liệu thực hành nhỏ. Với danh sách có thể tăng lớn, thiết kế thêm cơ chế lấy từng phần mà store hỗ trợ.
+Methods returning `List` in this lesson keep the examples concise and suitable for small practice datasets. For lists that can grow large, design an incremental retrieval mechanism supported by your store.
 
-## 7. Chọn theo nhu cầu cụ thể
+## 7. Choosing based on specific needs
 
-| Nhu cầu | Hướng lựa chọn | Lý do |
+| Need | Recommended direction | Reason |
 | --- | --- | --- |
-| Bảng liên hệ chỉ hiện mã, tên, email | Interface projection | Tập thuộc tính nhỏ và rõ |
-| Chi tiết chỉ đọc một số thông tin xác định | Projection hoặc DTO phù hợp | Màn hình chi tiết vẫn có thể dùng góc nhìn riêng |
-| Đổi email theo quy tắc của khách hàng | Entity/aggregate cho luồng cập nhật | Cần hành vi và trạng thái phục vụ cập nhật |
-| Kiểm tra có khách hàng phù hợp hay không | `existsBy…` khi được hỗ trợ | Không cần trả cả một đối tượng |
-| Chỉ cần tổng số khách hàng | `countBy…` hoặc truy vấn đếm phù hợp | Câu trả lời là một giá trị số |
-| Đã có entity sau một thao tác cập nhật | Ánh xạ dữ liệu phản hồi từ entity đó | Có thể tránh một lần đọc lại không cần thiết |
-| Dữ liệu tổng hợp không khớp một entity | Kiểu kết quả báo cáo riêng | Không nên ép vào hình dạng entity đầy đủ |
-| Muốn mọi màn hình dùng cùng một view nhiều getter | Xem lại nhu cầu của từng màn hình | Một view quá rộng làm mất mục đích của projection |
+| Contact table showing only ID, name, email | Interface projection | Small and clear set of properties |
+| Detail view reading only specific fields | Suitable projection or DTO | A detail screen can still use a dedicated view |
+| Change email according to customer business rules | Entity/aggregate for the update flow | Requires domain behavior and state for updating |
+| Check whether a matching customer exists | `existsBy…` when supported | No need to return a whole object |
+| Only need total customer count | `countBy…` or appropriate count query | The answer is a numeric value |
+| Already have the entity after an update | Map response data from that entity | Can avoid an unnecessary re-read |
+| Aggregated data not matching a single entity | Dedicated reporting result type | Should not force it into a full entity shape |
+| Want every screen to share one getter-heavy view | Revisit each screen's requirements | An overly broad view defeats the purpose of a projection |
 
-Một quy trình quyết định thực tế:
+A practical decision process:
 
-1. Viết ra các giá trị phía gọi cần dùng, kèm các hành vi cần thực hiện.
-2. Nếu chỉ cần tồn tại hoặc số lượng, chọn kiểu câu trả lời tương ứng.
-3. Nếu cần hành vi cập nhật aggregate, xác định cách làm việc với entity và giao dịch.
-4. Nếu chỉ đọc tập thuộc tính rõ ràng, cân nhắc projection hoặc DTO.
-5. Đối chiếu khả năng store và cách thực thi query trước khi đưa ra kết luận hiệu năng.
+1. Write down the values the caller needs to use, along with any behaviors to execute.
+2. If you only need existence or a count, choose the corresponding answer type.
+3. If you need aggregate update behavior, decide how to work with the entity and transactions.
+4. If you only read a clear set of properties, consider a projection or DTO.
+5. Verify store capabilities and query execution before drawing performance conclusions.
 
-Đừng chọn entity chỉ vì repository quản lý entity đó; cũng đừng chọn projection chỉ vì interface ngắn hơn class. Kiểu kết quả cần giải thích được bằng yêu cầu sử dụng cụ thể.
+Do not pick an entity just because the repository manages that entity; and do not pick a projection just because an interface is shorter than a class. The result type should be justified by a concrete usage requirement.
 
-## 8. Giới hạn cần hiểu khi thiết kế hợp đồng đọc
+## 8. Boundaries to understand when designing read contracts
 
-### Projection không phải một entity bị bỏ bớt dữ liệu để đem lưu
+### A projection is not a stripped-down entity to be saved
 
-Không tạo một `Customer` mới từ ba trường projection rồi coi nó là bản thay thế đầy đủ cho khách hàng hiện có. Khi lưu một đối tượng thiếu trạng thái cần thiết, hậu quả phụ thuộc cơ chế insert/update, mapping và store; các thuộc tính không có trong view không được tự hiểu là “giữ nguyên”.
+Do not construct a new `Customer` from three projection fields and treat it as a complete replacement for an existing customer. When saving an object missing required state, the outcome depends on insert/update mechanics, mapping, and the store; properties absent from the view are not automatically assumed to "stay unchanged."
 
-Nếu nhận yêu cầu đổi email, tải hoặc cập nhật theo một luồng nghiệp vụ được thiết kế rõ. Projection dùng cho phần đọc không nên trở thành đầu vào ngầm cho một thao tác ghi toàn bộ aggregate.
+If you receive a request to change an email, load or update through a well-designed business flow. A projection used for reading should not become an implicit input for a full-aggregate write operation.
 
-### Getter ít hơn không phải cơ chế phân quyền
+### Fewer getters are not an authorization mechanism
 
-Không đưa `internalNote` vào view giúp hợp đồng liên hệ chỉ bộc lộ các trường được chọn. Tuy nhiên, điều kiện người dùng được đọc khách hàng nào vẫn phải được áp dụng bằng quy tắc truy cập và truy vấn phù hợp.
+Omitting `internalNote` from the view ensures the contact contract only exposes selected fields. However, rules governing which customers a user is allowed to read must still be enforced through proper access rules and queries.
 
-Ví dụ, một ứng dụng nhiều tenant vẫn cần giới hạn dữ liệu theo tenant. View chỉ có tên và email không tự giới hạn khách hàng thuộc tenant nào.
+For example, a multi-tenant application still needs to restrict data by tenant. A view with only name and email does not automatically restrict which tenant a customer belongs to.
 
-### Không thêm getter “để phòng khi cần”
+### Do not add getters "just in case"
 
-Mỗi getter nên gắn với một nhu cầu đọc hiện tại. Thêm điện thoại, ghi chú, metadata auditing và nhiều quan hệ vào một view liên hệ dùng chung có thể làm view dần trở lại thành hình dạng của entity.
+Every getter should correspond to a current read requirement. Adding phone numbers, notes, auditing metadata, and multiple associations into a shared contact view can gradually turn the view back into the shape of the entity.
 
-Khi yêu cầu khác nhau rõ rệt, cân nhắc các góc nhìn có tên thể hiện mục đích. Đồng thời tránh tạo hàng loạt interface gần giống nhau nếu chúng không giúp diễn đạt một khác biệt sử dụng thực sự.
+When requirements diverge clearly, consider views named to reflect their purpose. At the same time, avoid creating lots of nearly identical interfaces if they do not express a real difference in usage.
 
-### Không công bố con số tối ưu khi chưa có bằng chứng
+### Do not claim optimization numbers without evidence
 
-Khi chuyển query từ entity sang projection, những điểm đáng quan sát là:
+When migrating a query from an entity to a projection, key things to observe are:
 
-- Thuộc tính, cột hoặc field thực sự được yêu cầu từ nguồn.
-- Số lượt truy vấn phát sinh, nhất là khi có quan hệ lồng.
-- Số hàng trả về và kích thước dữ liệu truyền.
-- Chi phí ánh xạ và thời gian xử lý với dữ liệu đại diện.
+- Properties, columns, or fields actually requested from the data source.
+- Number of queries issued, especially with nested associations.
+- Number of rows returned and transferred payload size.
+- Mapping overhead and processing time with representative data.
 
-Đây là các tiêu chí để đánh giá khi tích hợp, không phải kết quả đo của bài. Một projection có hợp đồng tốt vẫn cần được đánh giá trong truy vấn và tải sử dụng thực tế.
+These are evaluation criteria during integration, not measured results from this lesson. A projection with a well-designed contract still needs to be evaluated under actual queries and workload.
 
-## 9. Bài thực hành: chọn đúng kiểu kết quả
+## 9. Practice exercise: choosing the right result type
 
-Giả sử hệ thống có ba chức năng:
+Suppose a system has three features:
 
-| Chức năng | Dữ liệu hoặc hành vi cần |
+| Feature | Data or behavior needed |
 | --- | --- |
-| Danh sách khách hàng đang hoạt động | Mã, tên, email |
-| Màn hình giao nhận | Mã, tên, số điện thoại và địa chỉ giao nhận |
-| Đổi email | Áp dụng quy tắc đổi email và lưu trạng thái mới |
+| Active customer list | ID, name, email |
+| Delivery screen | ID, name, phone number, and delivery address |
+| Change email | Apply email-change rules and save the new state |
 
-Thực hiện các bước sau trong một dự án đã cấu hình store phù hợp:
+Perform the following steps in a project configured with an appropriate store:
 
-1. Chọn kiểu kết quả cho từng chức năng và giải thích dựa trên dữ liệu hoặc hành vi cần dùng.
-2. Khai báo `CustomerContactView` và query method cho danh sách khách hàng hoạt động.
-3. Đọc kết quả bằng các getter, sau đó tạo response chỉ có các trường của chức năng liên hệ.
-4. Giữ `findById` của CRUD cho luồng cần làm việc với entity; dùng query method có tên riêng cho projection theo mã.
-5. Giải thích vì sao thêm địa chỉ lồng vào view cần xem lại cách store truy xuất dữ liệu.
-6. So sánh đọc entity rồi ánh xạ DTO với đọc projection ngay từ query: cách nào chỉ đổi hình dạng đầu ra, cách nào có cơ hội thu hẹp dữ liệu tại nguồn?
-7. Với màn hình giao nhận, xác định tập thuộc tính riêng thay vì thêm mọi trường vào view liên hệ.
-8. Nêu dữ liệu cần quan sát trước khi khẳng định phương án projection giúp giảm thời gian hoặc lượng dữ liệu đọc.
+1. Choose the result type for each feature and explain based on the required data or behavior.
+2. Declare `CustomerContactView` and a query method for the active customer list.
+3. Read the results using the getters, then create a response containing only the fields for the contact feature.
+4. Keep `CrudRepository`'s `findById` for flows working with the entity; use a separately named query method for the projection by ID.
+5. Explain why adding a nested address to the view requires reviewing how the store retrieves data.
+6. Compare reading an entity then mapping a DTO vs. reading a projection directly from the query: which one only reshapes the output, and which one has the opportunity to narrow data at the source?
+7. For the delivery screen, define a separate set of properties instead of adding every field to the contact view.
+8. State what data needs to be observed before claiming the projection approach reduces time or data read.
 
-Kết quả cần đạt là một quyết định có căn cứ cho từng nhu cầu: góc nhìn đọc đủ dữ liệu để hoàn thành chức năng, còn luồng nghiệp vụ dùng đúng đối tượng và cơ chế cập nhật của store. Các ví dụ trong bài minh họa cách thiết kế hợp đồng; chúng không phải báo cáo chạy thử hay kết quả đo hiệu năng.
+The expected outcome is a well-reasoned decision for each requirement: read views provide enough data to fulfill the feature, while domain flows use the proper object and the store's update mechanism. The examples in this lesson illustrate contract design; they are not test run reports or performance benchmarks.

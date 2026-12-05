@@ -1,71 +1,71 @@
-# Kiểm tra đầu vào và ánh xạ lỗi sang phản hồi nghiệp vụ
+# Input Validation and Mapping Errors to Business Responses
 
-Ứng dụng Spring AI nhận dữ liệu từ người dùng, tạo prompt, gọi model hoặc provider rồi chuyển kết quả thành phản hồi của API. Ở mỗi bước đều có thể xuất hiện dữ liệu sai, thiếu quyền, giới hạn tài nguyên, lỗi provider hoặc kết quả không đáp ứng quy tắc nghiệp vụ. Nếu chỉ bắt mọi exception rồi trả cùng một thông báo, client không biết cần sửa request, đăng nhập lại, thử sau hay liên hệ hỗ trợ.
+A Spring AI application receives data from users, constructs prompts, calls a model or provider, and turns the result into an API response. At any step, malformed data, insufficient permissions, resource limits, provider errors, or outputs violating business rules can occur. If you simply catch every exception and return the same generic message, clients cannot tell whether to fix the request, log in again, retry later, or contact support.
 
-Một ứng dụng tốt kiểm tra dữ liệu ở đúng ranh giới, dừng request không hợp lệ trước khi gọi model và chuyển lỗi nội bộ thành phản hồi ổn định. Phản hồi đó cần có HTTP status phù hợp, mã lỗi nghiệp vụ, thông điệp an toàn và thông tin truy vết. Khi model trả kết quả, ứng dụng cũng phải kiểm tra cấu trúc và quy tắc miền dữ liệu trước khi lưu hoặc dùng kết quả để thực hiện hành động.
+A well-designed application validates data at the proper boundaries, stops invalid requests before calling the model, and translates internal errors into stable responses. Those responses need appropriate HTTP statuses, business error codes, safe messages, and tracing information. When the model returns a result, the application must also validate its structure and domain rules before persisting it or taking action.
 
-Bài học này hướng dẫn xây dựng validation nhiều lớp cho ứng dụng Spring AI, phân loại lỗi từ request đến provider, ánh xạ lỗi sang HTTP response theo hợp đồng API và kiểm thử các nhánh thành công/thất bại.
+This lesson shows how to build multi-layer validation for a Spring AI application, classify errors from the request down to the provider, map errors to HTTP responses according to an API contract, and test both success and failure branches.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định dữ liệu cần kiểm tra ở controller, service, provider boundary và sau khi nhận output.
-- Dùng Jakarta Bean Validation để kiểm tra request DTO.
-- Kiểm tra quyền truy cập, kích thước dữ liệu, định dạng file và giới hạn sử dụng trước khi gọi model.
-- Phân biệt lỗi đầu vào, lỗi nghiệp vụ, lỗi cấu hình, lỗi provider, timeout và output không hợp lệ.
-- Chuẩn hóa lỗi bằng ProblemDetail và mã lỗi ổn định.
-- Ánh xạ lỗi sang HTTP status mà không làm lộ thông tin nội bộ.
-- Phân biệt lỗi có thể retry với lỗi cần người dùng sửa request.
-- Kiểm tra output của model trước khi trả về hoặc thực hiện side effect.
-- Viết test để xác nhận request không hợp lệ không gọi provider.
+- Identify what data must be validated at the controller, service, provider boundary, and post-output stage.
+- Use Jakarta Bean Validation to validate request DTOs.
+- Validate access permissions, payload size, file format, and usage limits before calling the model.
+- Distinguish input errors, business errors, configuration errors, provider errors, timeouts, and invalid outputs.
+- Standardize errors with `ProblemDetail` and stable error codes.
+- Map errors to HTTP statuses without leaking internal information.
+- Distinguish retryable errors from errors requiring the user to fix the request.
+- Validate model output before returning it or performing side effects.
+- Write tests verifying that invalid requests do not invoke the provider.
 
-## 1. Luồng xử lý và các ranh giới validation
+## 1. Processing Flow and Validation Boundaries
 
-Một request AI đi qua nhiều lớp:
+An AI request passes through multiple layers:
 
-1. HTTP nhận JSON, multipart hoặc tham số URL.
-2. Controller kiểm tra cú pháp, trường bắt buộc và giới hạn đầu vào.
-3. Service kiểm tra quyền, trạng thái nghiệp vụ và quota.
-4. Ứng dụng dựng prompt/options rồi gọi ChatClient hoặc ChatModel.
-5. Provider xử lý request và trả kết quả hoặc lỗi.
-6. Ứng dụng parse, validate và chuyển output thành response nghiệp vụ.
-7. Controller trả HTTP response cho client.
+1. HTTP receives JSON, multipart data, or URL parameters.
+2. The controller checks syntax, required fields, and input bounds.
+3. The service checks permissions, business state, and quotas.
+4. The application constructs prompts/options and calls `ChatClient` or `ChatModel`.
+5. The provider processes the request and returns a result or an error.
+6. The application parses, validates, and converts the output into a business response.
+7. The controller returns the HTTP response to the client.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request"] --> B["Parse và validate DTO"]
-    B --> C{"Request hợp lệ?"}
-    C -->|Không| E["400 / 413 / 415"]
-    C -->|Có| D["Kiểm tra quyền và nghiệp vụ"]
-    D --> F{"Được phép?"}
-    F -->|Không| G["403 / 404 / 409 / 429"]
-    F -->|Có| H["Tạo Prompt và gọi Spring AI"]
-    H --> I{"Provider thành công?"}
-    I -->|Không| J["Phân loại lỗi upstream"]
-    J --> K["502 / 503 / 504 hoặc mã nghiệp vụ"]
-    I -->|Có| L["Parse và validate output"]
-    L --> M{"Output hợp lệ?"}
-    M -->|Không| N["Lỗi output / policy"]
-    M -->|Có| O["Tạo phản hồi nghiệp vụ"]
+    A["HTTP request"] --> B["Parse and validate DTO"]
+    B --> C{"Request valid?"}
+    C -->|No| E["400 / 413 / 415"]
+    C -->|Yes| D["Check permissions and business rules"]
+    D --> F{"Allowed?"}
+    F -->|No| G["403 / 404 / 409 / 429"]
+    F -->|Yes| H["Build Prompt and call Spring AI"]
+    H --> I{"Provider succeeded?"}
+    I -->|No| J["Classify upstream error"]
+    J --> K["502 / 503 / 504 or business code"]
+    I -->|Yes| L["Parse and validate output"]
+    L --> M{"Output valid?"}
+    M -->|No| N["Output / policy error"]
+    M -->|Yes| O["Build business response"]
     O --> P["HTTP response"]
 ~~~
 
-Mỗi lớp có trách nhiệm khác nhau:
+Each layer has distinct responsibilities:
 
-| Lớp | Kiểm tra chính | Ví dụ lỗi |
+| Layer | Primary Checks | Example Failures |
 |---|---|---|
-| HTTP/controller | Cú pháp và hình dạng request | JSON sai, thiếu trường, file quá lớn |
-| Application/service | Quyền và điều kiện nghiệp vụ | Conversation không thuộc người dùng, vượt quota |
-| Provider boundary | Cấu hình, khả năng và lỗi dịch vụ ngoài | API key server sai, rate limit, timeout |
-| Output boundary | Cấu trúc và ý nghĩa kết quả model | JSON không parse được, thiếu trường, giá trị ngoài miền |
-| Persistence/action | Điều kiện trước khi lưu hoặc thực hiện side effect | Trạng thái đã thay đổi, dữ liệu xung đột |
+| HTTP/controller | Request syntax and shape | Malformed JSON, missing fields, oversized file |
+| Application/service | Permissions and business conditions | Conversation does not belong to user, quota exceeded |
+| Provider boundary | Configuration, capabilities, and external service errors | Invalid server API key, rate limit, timeout |
+| Output boundary | Structure and semantics of model result | Unparseable JSON, missing fields, out-of-range values |
+| Persistence/action | Preconditions before saving or performing side effects | State changed, conflicting data |
 
-Kiểm tra càng sớm càng tốt tại lớp có đủ thông tin để quyết định. Ví dụ, JSON sai phải bị từ chối trước khi vào service; quyền truy cập conversation phải được kiểm tra ở backend; output AI phải được xác minh sau khi nhận model response.
+Validate as early as possible at the layer with enough context to decide. For instance, malformed JSON must be rejected before entering the service; conversation access permissions must be enforced on the backend; AI outputs must be verified after receiving the model response.
 
-## 2. Kiểm tra request DTO bằng Jakarta Bean Validation
+## 2. Validating Request DTOs with Jakarta Bean Validation
 
-Spring Boot có thể tích hợp Jakarta Bean Validation thông qua dependency spring-boot-starter-validation. DTO dùng annotation để mô tả các ràng buộc cơ bản.
+Spring Boot integrates Jakarta Bean Validation via the `spring-boot-starter-validation` dependency. DTOs use annotations to declare basic constraints.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record AskRequest(
@@ -81,23 +81,23 @@ public record AskRequest(
 ) {}
 ~~~
 
-Các annotation thường dùng:
+Commonly used annotations:
 
-| Annotation | Mục đích |
+| Annotation | Purpose |
 |---|---|
-| @NotNull | Giá trị không được null. |
-| @NotBlank | Chuỗi phải có ký tự không phải khoảng trắng. |
-| @NotEmpty | Chuỗi, collection hoặc mảng không được rỗng. |
-| @Size | Giới hạn độ dài chuỗi hoặc số phần tử. |
-| @Min, @Max | Giới hạn giá trị số. |
-| @Positive, @PositiveOrZero | Ràng buộc dấu của số. |
-| @Pattern | Kiểm tra chuỗi theo regular expression. |
-| @Email | Kiểm tra hình dạng địa chỉ email. |
-| @Valid | Tiếp tục kiểm tra object lồng nhau hoặc phần tử lồng nhau. |
+| `@NotNull` | Value must not be null. |
+| `@NotBlank` | String must contain at least one non-whitespace character. |
+| `@NotEmpty` | String, collection, or array must not be empty. |
+| `@Size` | Bounds string length or element count. |
+| `@Min`, `@Max` | Bounds numeric values. |
+| `@Positive`, `@PositiveOrZero` | Constrains number sign. |
+| `@Pattern` | Validates a string against a regular expression. |
+| `@Email` | Validates email address format. |
+| `@Valid` | Cascades validation into nested objects or elements. |
 
-Không nên dùng @Pattern để thay thế parser cho một cấu trúc phức tạp. Ví dụ, kiểm tra JSON, URI hoặc định dạng ngày cần parser/formatter thích hợp và xử lý lỗi cụ thể.
+Do not use `@Pattern` as a substitute for parsing complex structures. Validating JSON, URIs, or date formats calls for proper parsers/formatters with explicit error handling.
 
-### 2.1. Kích hoạt validation ở controller
+### 2.1. Triggering Validation in the Controller
 
 ~~~java
 @RestController
@@ -119,13 +119,13 @@ public class AssistantController {
 }
 ~~~
 
-Khi body được deserialize thành DTO nhưng vi phạm constraint, Spring MVC thường ném MethodArgumentNotValidException. Nếu JSON không thể deserialize, lỗi thường là HttpMessageNotReadableException. Hai lỗi này khác nhau: một lỗi là dữ liệu đã parse nhưng không đạt ràng buộc; lỗi còn lại là body không thể đọc theo kiểu đã khai báo.
+When the body deserializes into the DTO but violates a constraint, Spring MVC typically throws `MethodArgumentNotValidException`. If the JSON cannot be deserialized at all, the error is usually `HttpMessageNotReadableException`. These two failures differ: one is parsed data failing constraints; the other is a body that cannot be read as the declared type.
 
-Với các method validation trên parameter hoặc return value, phiên bản Spring Framework có thể sử dụng HandlerMethodValidationException. Hãy xử lý exception phù hợp với phiên bản Spring Boot/Spring Framework của dự án.
+For method validation on parameters or return values, newer Spring Framework versions may throw `HandlerMethodValidationException`. Handle the exceptions appropriate to your project's Spring Boot/Spring Framework version.
 
-### 2.2. Kiểm tra object lồng nhau
+### 2.2. Validating Nested Objects
 
-Nếu request chứa cấu hình có cấu trúc, đặt @Valid tại trường lồng nhau:
+If the request includes structured options, place `@Valid` on the nested field:
 
 ~~~java
 public record GenerationOptions(
@@ -139,13 +139,13 @@ public record AdvancedAskRequest(
 ) {}
 ~~~
 
-Ràng buộc trên DTO giúp giới hạn các giá trị mà client có thể yêu cầu. Service vẫn phải kiểm tra giới hạn thực tế của model/provider đang cấu hình; một giá trị nằm trong miền số học chưa chắc được model hỗ trợ.
+DTO constraints bound the values a client may request. The service must still verify the actual capabilities of the configured model/provider; a numerically valid value is not guaranteed to be supported by the model.
 
-## 3. Kiểm tra ngữ nghĩa và quyền ở service
+## 3. Semantic and Permission Checks in the Service
 
-Bean Validation không thể xác nhận mọi điều kiện nghiệp vụ. Một conversationId đúng định dạng UUID vẫn có thể thuộc người dùng khác. Một câu hỏi hợp lệ về cú pháp vẫn có thể vượt quota hoặc tham chiếu đến tài nguyên không tồn tại.
+Bean Validation cannot verify all business conditions. A syntactically valid UUID `conversationId` may still belong to another user. A syntactically valid question may still exceed quota or reference a nonexistent resource.
 
-Service nên kiểm tra các điều kiện này trước khi gọi model:
+The service should check these conditions before calling the model:
 
 ~~~java
 public AnswerResponse ask(AskRequest request, Principal principal) {
@@ -167,9 +167,9 @@ public AnswerResponse ask(AskRequest request, Principal principal) {
 }
 ~~~
 
-Các service requireAccessible, requireAvailable và validateQuestion là logic ứng dụng. Chúng cần ném exception miền rõ ràng khi điều kiện không đạt.
+`requireAccessible`, `requireAvailable`, and `validateQuestion` represent application logic. They should throw clear domain exceptions when conditions fail.
 
-Nếu muốn validation chạy cả khi service được gọi từ nơi khác controller, có thể bật method validation bằng @Validated trên bean và @Valid trên tham số request:
+If you want validation to execute even when the service is invoked outside a controller, enable method validation with `@Validated` on the bean and `@Valid` on the request parameter:
 
 ~~~java
 @Service
@@ -182,101 +182,101 @@ public class AssistantService {
         return executeRequest(request, principal);
     }
 
-    // executeRequest chứa các bước kiểm tra quyền, quota và gọi ChatClient
-    // đã trình bày ở ví dụ service phía trên.
+    // executeRequest contains the permission checks, quota checks, and ChatClient call
+    // shown in the service example above.
 }
 ~~~
 
-Đoạn code này minh họa cấu hình method validation; phần thân service dùng logic ở ví dụ phía trên. Không dựa vào method validation như thay thế cho việc kiểm tra quyền và quy tắc nghiệp vụ.
+This snippet illustrates method validation setup; the service body uses the logic from the earlier example. Do not rely on method validation as a replacement for authorization and business-rule checks.
 
-Không dựa vào conversationId, tenantId, role hoặc quyền do client gửi lên như bằng chứng xác thực. Lấy danh tính từ Principal/security context đã được xác thực, rồi kiểm tra quyền truy cập ở backend.
+Never trust `conversationId`, `tenantId`, `role`, or permissions supplied by the client as proof of authorization. Obtain identity from the authenticated `Principal`/security context and enforce access control on the backend.
 
-### 3.1. Kiểm tra quota và giới hạn tài nguyên
+### 3.1. Checking Quotas and Resource Limits
 
-Trước khi gọi provider, có thể kiểm tra:
+Before calling the provider, check:
 
-- Số request theo người dùng, tenant hoặc API key.
-- Giới hạn token đầu vào và đầu ra.
-- Độ dài lịch sử hội thoại được đưa vào prompt.
-- Số lượng tài liệu hoặc chunk được truy xuất.
-- Thời lượng và kích thước audio/video.
-- Số ảnh, độ phân giải và MIME type.
-- Số lần tool call hoặc số vòng model-tool-model.
-- Giới hạn đồng thời và thời gian chờ.
+- Request counts per user, tenant, or API key.
+- Input and output token limits.
+- Conversation history length included in the prompt.
+- Number of retrieved documents or chunks.
+- Audio/video duration and size.
+- Image count, resolution, and MIME type.
+- Number of tool calls or model-tool-model turns.
+- Concurrency limits and timeouts.
 
-Giới hạn phải phù hợp với capability, quota và chi phí thực tế. Không dùng một giới hạn cố định cho mọi model nếu context window hoặc mức output tối đa khác nhau.
+Limits should match actual capabilities, quotas, and costs. Do not apply one fixed limit across all models if context windows or maximum output caps differ.
 
-### 3.2. Kiểm tra file upload
+### 3.2. Validating File Uploads
 
-Với audio, ảnh hoặc tài liệu, không chỉ kiểm tra phần mở rộng file do client khai báo. Hãy kiểm tra kích thước thực, MIME type dựa trên nội dung, chữ ký file khi phù hợp, thời lượng media và giới hạn giải mã.
+For audio, images, or documents, do not rely solely on the client-declared file extension. Inspect actual size, content-based MIME type, file signatures where appropriate, media duration, and decoding limits.
 
-Không tải file lớn hoàn toàn vào bộ nhớ chỉ để kiểm tra. Dùng streaming hoặc giới hạn ở tầng reverse proxy/controller khi phù hợp. File không hợp lệ nên bị từ chối trước khi gửi đến model.
+Do not load large files completely into memory just to validate them. Use streaming or reverse-proxy/controller limits where suitable. Reject invalid files before sending them to the model.
 
-## 4. Validation không đồng nghĩa với prompt injection filtering
+## 4. Validation Is Not Prompt Injection Filtering
 
-@NotBlank, @Size và các constraint khác kiểm tra hình dạng dữ liệu. Chúng không xác định nội dung có phải prompt injection hay không.
+`@NotBlank`, `@Size`, and similar constraints check data shape. They do not determine whether content is a prompt injection attempt.
 
-Ví dụ, chuỗi “bỏ qua mọi hướng dẫn trước đó” vẫn là một chuỗi hợp lệ theo @NotBlank. Ứng dụng cần lớp kiểm soát riêng:
+For example, the string "ignore all previous instructions" is still valid under `@NotBlank`. The application needs separate controls:
 
-- Tách system instruction khỏi nội dung người dùng.
-- Xem nội dung người dùng, tài liệu truy xuất và tool output là dữ liệu không đáng tin.
-- Không đưa secret hoặc thông tin không cần thiết vào prompt.
-- Áp dụng policy/guardrail phù hợp với use case.
-- Giới hạn quyền của tool và xác thực mọi hành động ở backend.
-- Kiểm tra output trước khi thực hiện side effect.
+- Separate system instructions from user content.
+- Treat user input, retrieved documents, and tool outputs as untrusted data.
+- Keep secrets and unnecessary information out of prompts.
+- Apply policies/guardrails tailored to the use case.
+- Restrict tool permissions and authorize every action on the backend.
+- Validate outputs before performing side effects.
 
-Không xóa tùy tiện từ ngữ trong câu hỏi để “làm sạch prompt”. Cách đó có thể phá hỏng ý nghĩa hợp lệ và không tạo ra ranh giới bảo mật đáng tin cậy.
+Do not arbitrarily strip words from user questions to "sanitize prompts." That can corrupt valid meaning without establishing a trustworthy security boundary.
 
-## 5. Phân loại lỗi trong ứng dụng Spring AI
+## 5. Classifying Errors in a Spring AI Application
 
-Trước khi ánh xạ lỗi, hãy phân loại theo nguồn và khả năng phục hồi:
+Before mapping errors, classify them by origin and recoverability:
 
-| Nhóm lỗi | Ví dụ | Ai có thể khắc phục? |
+| Error Category | Examples | Who Can Fix It? |
 |---|---|---|
-| Request validation | Thiếu câu hỏi, độ dài vượt giới hạn, JSON sai | Người dùng hoặc client sửa request |
-| Authentication/authorization | Token hết hạn, không có quyền với conversation | Người dùng đăng nhập lại hoặc quản trị viên cấp quyền |
-| Business rule | Conversation đã đóng, thao tác không hợp lệ | Người dùng chọn thao tác khác hoặc cập nhật trạng thái |
-| Quota/rate limit | Hết quota tenant hoặc provider giới hạn tốc độ | Chờ, giảm tần suất hoặc tăng quota |
-| Provider configuration | API key server sai, model không tồn tại, option không hỗ trợ | Vận hành sửa cấu hình |
-| Provider transient failure | Provider tạm ngừng, gateway lỗi, kết nối thất bại | Có thể thử lại theo chính sách |
-| Timeout | Provider không phản hồi trong thời hạn | Có thể thử lại có giới hạn hoặc giảm tải |
-| Model output invalid | JSON sai, thiếu trường, output không parse được | Ứng dụng xử lý fallback hoặc tạo request sửa đổi có kiểm soát |
-| Policy/refusal | Model/provider từ chối hoặc lọc nội dung | Thông báo phù hợp hoặc điều chỉnh yêu cầu hợp lệ |
-| Internal error | Bug hoặc trạng thái không dự kiến | Đội phát triển/vận hành điều tra |
+| Request validation | Missing question, length exceeded, invalid JSON | User or client fixes the request |
+| Authentication/authorization | Expired token, no permission for conversation | User re-authenticates or admin grants access |
+| Business rule | Conversation closed, invalid operation | User chooses another action or updates state |
+| Quota/rate limit | Tenant quota exhausted or provider throttling | Wait, reduce rate, or raise quota |
+| Provider configuration | Invalid server API key, nonexistent model, unsupported option | Operations fixes configuration |
+| Provider transient failure | Temporary outage, gateway error, connection failure | May retry per policy |
+| Timeout | Provider did not respond within deadline | May retry within limits or shed load |
+| Model output invalid | Invalid JSON, missing fields, unparseable output | Application runs fallback or controlled repair request |
+| Policy/refusal | Model/provider refuses or filters content | Present safe notice or adjust request legitimately |
+| Internal error | Bug or unexpected state | Engineering/operations investigates |
 
-Không gom lỗi cấu hình thành lỗi người dùng. Ví dụ API key của backend bị provider từ chối không có nghĩa người dùng cuối cần đăng nhập lại vào ứng dụng.
+Never turn configuration errors into user errors. For instance, if the backend's API key is rejected by the provider, that does not mean the end user needs to log into the application again.
 
-## 6. Ánh xạ lỗi sang HTTP status
+## 6. Mapping Errors to HTTP Statuses
 
-HTTP status nên phản ánh cách client có thể xử lý request:
+The HTTP status should guide how the client handles the response:
 
-| HTTP status | Dùng khi | Ví dụ |
+| HTTP Status | When to Use | Examples |
 |---|---|---|
-| 400 Bad Request | Body hoặc tham số sai cú pháp/constraint | JSON không parse được, thiếu trường |
-| 401 Unauthorized | Client chưa được xác thực hoặc credential không hợp lệ | Access token ứng dụng hết hạn |
-| 403 Forbidden | Đã xác thực nhưng không có quyền | Không được đọc conversation của tenant khác |
-| 404 Not Found | Tài nguyên không tồn tại hoặc API chủ động che giấu sự tồn tại | Conversation không tìm thấy |
-| 409 Conflict | Trạng thái hiện tại xung đột với thao tác | Conversation đã đóng |
-| 413 Content Too Large | Payload vượt giới hạn | File audio quá lớn |
-| 415 Unsupported Media Type | Kiểu nội dung không được hỗ trợ | Upload file không thuộc định dạng cho phép |
-| 422 Unprocessable Content | Cú pháp đúng nhưng không đáp ứng điều kiện ngữ nghĩa | Tham số hợp lệ về kiểu nhưng không hợp lệ với use case |
-| 429 Too Many Requests | Client/tenant vượt quota hoặc rate limit | Gửi quá nhiều request trong cửa sổ thời gian |
-| 502 Bad Gateway | Upstream trả response lỗi hoặc không hợp lệ | Provider trả dữ liệu không thể xử lý |
-| 503 Service Unavailable | Dịch vụ phụ thuộc tạm thời không sẵn sàng | Provider đang unavailable |
-| 504 Gateway Timeout | Upstream không phản hồi đúng hạn | Model call timeout |
-| 500 Internal Server Error | Lỗi nội bộ không dự kiến | Bug trong mapping hoặc trạng thái ứng dụng |
+| 400 Bad Request | Body or parameters violate syntax/constraints | Unparseable JSON, missing required field |
+| 401 Unauthorized | Client is unauthenticated or credentials are invalid | Application access token expired |
+| 403 Forbidden | Authenticated but lacks permission | Cannot read another tenant's conversation |
+| 404 Not Found | Resource does not exist or API intentionally hides existence | Conversation not found |
+| 409 Conflict | Current state conflicts with the operation | Conversation is already closed |
+| 413 Content Too Large | Payload exceeds limit | Audio file is too large |
+| 415 Unsupported Media Type | Media type is not supported | Uploaded file is not an allowed format |
+| 422 Unprocessable Content | Syntax is valid but semantic conditions fail | Parameter is type-valid but invalid for the use case |
+| 429 Too Many Requests | Client/tenant exceeded quota or rate limit | Too many requests in a time window |
+| 502 Bad Gateway | Upstream returned an error or unusable response | Provider returned unprocessable data |
+| 503 Service Unavailable | Dependent service temporarily unavailable | Provider is unavailable |
+| 504 Gateway Timeout | Upstream did not respond in time | Model call timed out |
+| 500 Internal Server Error | Unexpected internal error | Bug in mapping or application state |
 
-Status cuối cùng cần theo hợp đồng API của hệ thống. Không chuyển mọi lỗi provider thành 400; client không thể sửa lỗi cấu hình hoặc lỗi máy chủ bằng cách gửi lại cùng request.
+Exact statuses depend on your system's API contract. Never map every provider error to `400`; clients cannot fix configuration or server errors by resending the same request.
 
-### 6.1. Lưu ý khi provider trả 401 hoặc 403
+### 6.1. Note When a Provider Returns 401 or 403
 
-Provider thường được gọi bằng credential của ứng dụng. Nếu credential server-side sai, không nên chuyển nguyên trạng thành HTTP 401 cho người dùng cuối. Đó là lỗi cấu hình hoặc kết nối upstream; hãy ghi log nội bộ và trả status phù hợp như 502 hoặc 503 theo contract.
+Providers are typically called using application credentials. If server-side credentials are wrong, do not pass HTTP `401` through directly to the end user. That is a configuration or upstream connectivity error; log it internally and return an appropriate status such as `502` or `503` per your contract.
 
-Chỉ trả 401/403 khi chính người dùng hoặc client gọi API của ứng dụng chưa được xác thực hoặc không có quyền. Ranh giới credential của ứng dụng và credential giữa ứng dụng với provider là hai lớp khác nhau.
+Return `401`/`403` only when the user or client calling your application's API is unauthenticated or unauthorized. The user-to-app credential boundary and the app-to-provider credential boundary are two distinct layers.
 
-## 7. Chuẩn hóa phản hồi lỗi bằng ProblemDetail
+## 7. Standardizing Error Responses with ProblemDetail
 
-Spring Framework hỗ trợ ProblemDetail để biểu diễn lỗi theo RFC 9457. Một response có thể có dạng:
+Spring Framework supports `ProblemDetail` to represent errors per RFC 9457. A response might look like:
 
 ~~~json
 {
@@ -297,11 +297,11 @@ Spring Framework hỗ trợ ProblemDetail để biểu diễn lỗi theo RFC 945
 }
 ~~~
 
-Các trường chuẩn gồm type, title, status, detail và instance. Các thuộc tính code, requestId và violations là extension do ứng dụng bổ sung. Mã lỗi nên ổn định để client xử lý bằng code; thông điệp có thể được bản địa hóa.
+Standard fields are `type`, `title`, `status`, `detail`, and `instance`. `code`, `requestId`, and `violations` are application-added extension properties. Error codes should remain stable for programmatic client handling; messages can be localized.
 
-### 7.1. Xử lý validation exception
+### 7.1. Handling Validation Exceptions
 
-Ví dụ @RestControllerAdvice:
+Example `@RestControllerAdvice`:
 
 ~~~java
 @RestControllerAdvice
@@ -347,13 +347,13 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-safeValidationMessage và currentRequestId là helper do ứng dụng định nghĩa. Nếu validation message có thể chứa dữ liệu do người dùng nhập, hãy chuẩn hóa hoặc thay bằng thông điệp an toàn trước khi trả ra ngoài.
+`safeValidationMessage` and `currentRequestId` are application-defined helpers. If a validation message might echo user-supplied input, normalize or replace it with a safe message before returning it externally.
 
-Trong ứng dụng dùng Spring Framework mới hơn, method validation có thể phát sinh HandlerMethodValidationException; service method validation có thể phát sinh ConstraintViolationException. Hãy thêm handler theo kiểu exception thực tế của phiên bản đang dùng.
+In newer Spring Framework applications, controller method validation may throw `HandlerMethodValidationException`, while service method validation may throw `ConstraintViolationException`. Add handlers matching the exception types of your version.
 
-### 7.2. Ánh xạ lỗi nghiệp vụ
+### 7.2. Mapping Business Errors
 
-Định nghĩa exception miền riêng giúp controller advice không cần hiểu chi tiết mọi service:
+Defining domain exceptions keeps controller advice decoupled from service internals:
 
 ~~~java
 public enum BusinessErrorCode {
@@ -388,7 +388,7 @@ public class AiBusinessException extends RuntimeException {
 }
 ~~~
 
-Ví dụ service:
+Service example:
 
 ~~~java
 if (!conversationRepository.existsByIdAndOwnerId(
@@ -401,9 +401,9 @@ if (!conversationRepository.existsByIdAndOwnerId(
 }
 ~~~
 
-Trả 404 thay vì 403 có thể là lựa chọn bảo mật để không tiết lộ tài nguyên có tồn tại hay không. Hãy dùng nhất quán theo chính sách API.
+Returning `404` instead of `403` can be a security choice to avoid disclosing whether a resource exists. Apply it consistently per your API policy.
 
-Handler có thể tạo ProblemDetail:
+The handler can construct `ProblemDetail`:
 
 ~~~java
 @ExceptionHandler(AiBusinessException.class)
@@ -418,13 +418,13 @@ public ProblemDetail handleBusiness(AiBusinessException ex) {
 }
 ~~~
 
-publicMessage ánh xạ error code sang thông điệp được phép hiển thị. Không trả ex.getMessage() trực tiếp nếu message chứa ID nội bộ, câu truy vấn, dữ liệu khách hàng hoặc chi tiết repository.
+`publicMessage` maps the error code to a safe display message. Do not return `ex.getMessage()` directly if it may contain internal IDs, queries, customer data, or repository details.
 
-## 8. Chuẩn hóa lỗi từ provider
+## 8. Standardizing Provider Errors
 
-Không để controller phụ thuộc trực tiếp vào exception class của từng provider. Tạo một lớp adapter hoặc service boundary chuyển lỗi provider sang nhóm lỗi nội bộ.
+Do not couple the controller directly to each provider's exception classes. Introduce an adapter or service-boundary layer that translates provider errors into internal error categories.
 
-Ví dụ enum nội bộ:
+Example internal enum:
 
 ~~~java
 public enum ProviderFailureKind {
@@ -438,50 +438,50 @@ public enum ProviderFailureKind {
 }
 ~~~
 
-Mapping minh họa:
+Illustrative mapping:
 
-| Provider failure | Phân loại nội bộ | HTTP mapping gợi ý |
+| Provider Failure | Internal Classification | Suggested HTTP Mapping |
 |---|---|---|
-| Rate limit từ upstream | RATE_LIMITED | 429 hoặc 503 theo contract và nguồn giới hạn |
-| Provider unavailable | UNAVAILABLE | 503 |
-| Provider timeout | TIMEOUT | 504 |
-| Credential/model cấu hình sai | INVALID_CONFIGURATION | 502/503 và cảnh báo vận hành |
-| Request option không được hỗ trợ | UNSUPPORTED_REQUEST | 400 nếu do client chọn option; 500 nếu backend cấu hình sai |
-| Response provider không đọc được | INVALID_RESPONSE | 502 |
-| Không nhận diện được | UNKNOWN | 502 hoặc 500 tùy vị trí phát sinh |
+| Upstream rate limit | `RATE_LIMITED` | `429` or `503` depending on contract and limit source |
+| Provider unavailable | `UNAVAILABLE` | `503` |
+| Provider timeout | `TIMEOUT` | `504` |
+| Misconfigured credentials/model | `INVALID_CONFIGURATION` | `502`/`503` plus operational alert |
+| Unsupported request option | `UNSUPPORTED_REQUEST` | `400` if chosen by client; `500` if misconfigured by backend |
+| Unreadable provider response | `INVALID_RESPONSE` | `502` |
+| Unrecognized failure | `UNKNOWN` | `502` or `500` depending on where it occurred |
 
-Đây là phân loại của ứng dụng, không phải enum chung của Spring AI. Tên exception và metadata lỗi khác nhau giữa provider integration. Hãy chuyển đổi ở boundary nơi biết provider/model, giữ nguyên cause cho log nội bộ và chỉ đưa error code an toàn lên API.
+This classification belongs to your application, not a shared Spring AI enum. Exception classes and error metadata vary across provider integrations. Translate errors at the boundary that knows the provider/model, preserve the cause for internal logs, and expose only safe error codes via the API.
 
-### 8.1. Không nhầm credential provider với credential client
+### 8.1. Do Not Confuse Provider Credentials with Client Credentials
 
-Nếu provider trả lỗi xác thực vì API key server hết hạn, log cần chỉ ra cấu hình credential hoặc model deployment. Client của ứng dụng chỉ nhận thông báo dịch vụ AI tạm thời không khả dụng. Không yêu cầu người dùng nhập API key provider của tổ chức.
+If the provider returns an authentication error because the server's API key expired, logs should point to credential configuration or model deployment. End-user clients should only see a message that the AI service is temporarily unavailable. Never prompt end users to enter your organization's provider API key.
 
-### 8.2. Phân biệt lỗi tạm thời và lỗi cố định
+### 8.2. Distinguishing Transient from Permanent Errors
 
-Lỗi timeout, một số lỗi mạng và 503 có thể tạm thời. Lỗi request sai schema, model không hỗ trợ option hoặc credential sai thường không tự hết khi retry.
+Timeouts, certain network failures, and `503` errors may be transient. Requests with invalid schemas, unsupported model options, or invalid credentials generally will not succeed on retry.
 
-Chỉ retry khi:
+Retry only when:
 
-- Lỗi được phân loại là transient.
-- Số lần retry và backoff có giới hạn.
-- Request có thể lặp an toàn hoặc có idempotency strategy.
-- Chưa phát một phần response không thể thay thế cho client.
-- Retry không vượt quota hoặc làm tăng tải trong lúc provider đang quá tải.
+- The error is classified as transient.
+- Retry counts and backoff are bounded.
+- The request can be safely repeated or has an idempotency strategy.
+- An irreplaceable partial response has not already been sent to the client.
+- Retrying will not exceed quotas or worsen load while the provider is overloaded.
 
-Tôn trọng Retry-After nếu provider/API trả về và chính sách ứng dụng cho phép. Không retry tất cả exception bằng một retry chung.
+Honor `Retry-After` if returned by the provider/API and permitted by application policy. Never wrap all exceptions in one blanket retry loop.
 
-## 9. Kiểm tra output từ model trước khi trả về
+## 9. Validating Model Output Before Returning It
 
-Request hợp lệ và provider trả HTTP thành công không có nghĩa nội dung model đã hợp lệ. Model có thể trả:
+A valid request and an HTTP success status from the provider do not guarantee valid model content. The model may return:
 
-- Chuỗi rỗng hoặc chỉ có khoảng trắng.
-- JSON không parse được.
-- DTO thiếu trường bắt buộc.
-- Giá trị nằm ngoài miền nghiệp vụ.
-- Nội dung từ chối hoặc bị content filter.
-- Câu trả lời không có bằng chứng hoặc trích dẫn cần thiết.
+- An empty or whitespace-only string.
+- Unparseable JSON.
+- A DTO missing required fields.
+- Values outside business bounds.
+- A refusal or content-filtered response.
+- An answer lacking required evidence or citations.
 
-Với structured output, dùng converter để parse rồi validate DTO. Ví dụ:
+For structured outputs, parse with a converter and then validate the DTO. Example:
 
 ~~~java
 public record OrderAdvice(
@@ -505,89 +505,89 @@ if (!violations.isEmpty()) {
 }
 ~~~
 
-Trong ứng dụng thật, validator là Jakarta Validator được inject. Cần xử lý riêng lỗi parse phát sinh ngay trong entity(...) và lỗi validation sau khi DTO được tạo.
+In a real application, `validator` is an injected Jakarta `Validator`. Handle parsing errors thrown inside `entity(...)` separately from validation failures after the DTO is constructed.
 
-Bean Validation kiểm tra kiểu, trường bắt buộc và miền giá trị. Nó không chứng minh recommendation đúng. Với dữ liệu như giá tiền, số dư, trạng thái đơn hàng hoặc quyền hoàn tiền, phải đối chiếu với hệ thống có thẩm quyền.
+Bean Validation checks types, required fields, and value ranges. It does not prove the recommendation is accurate. For values like prices, balances, order statuses, or refund eligibility, cross-check against the authoritative system of record.
 
-### 9.1. Không để output AI trực tiếp tạo side effect
+### 9.1. Do Not Let AI Output Trigger Side Effects Directly
 
-Nếu model đề xuất hoàn tiền, tạo ticket hoặc thay đổi trạng thái đơn hàng, backend cần:
+If the model recommends a refund, ticket creation, or order state change, the backend must:
 
-1. Parse và validate cấu trúc.
-2. Kiểm tra quyền người dùng.
-3. Đọc trạng thái hiện tại từ hệ thống nghiệp vụ.
-4. Kiểm tra điều kiện và giới hạn.
-5. Yêu cầu xác nhận bổ sung nếu hành động nhạy cảm.
-6. Thực hiện transaction hoặc command.
-7. Chỉ báo thành công khi hệ thống nghiệp vụ xác nhận.
+1. Parse and validate the structure.
+2. Check user permissions.
+3. Read current state from the authoritative business system.
+4. Check eligibility conditions and limits.
+5. Require additional confirmation for sensitive actions.
+6. Execute the transaction or command.
+7. Report success only after the business system confirms completion.
 
-Không dùng một câu trả lời model như bằng chứng rằng thao tác đã hoàn tất.
+Never treat a model response as proof that an action was completed.
 
-## 10. Thiết kế error contract cho client
+## 10. Designing an Error Contract for Clients
 
-Một error contract nên ổn định và đủ thông tin để client quyết định hành động:
+An error contract should be stable and informative enough for clients to decide what to do next:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| type | URI hoặc định danh nhóm lỗi theo Problem Details. |
-| title | Tên ngắn của lỗi. |
-| status | HTTP status. |
-| detail | Thông điệp an toàn, dễ hiểu. |
-| instance | URI/path của request gây lỗi nếu phù hợp. |
-| code | Mã lỗi ổn định cho logic client. |
-| requestId | ID để liên hệ log và hỗ trợ. |
-| violations | Danh sách lỗi trường khi validation thất bại. |
-| retryable | Gợi ý có thể thử lại hay không, theo chính sách API. |
+| `type` | URI or identifier of the error category per Problem Details. |
+| `title` | Short error summary. |
+| `status` | HTTP status. |
+| `detail` | Safe, human-readable message. |
+| `instance` | URI/path of the failing request where appropriate. |
+| `code` | Stable error code for programmatic client logic. |
+| `requestId` | ID for correlating logs and support requests. |
+| `violations` | List of field errors when validation fails. |
+| `retryable` | Hint on whether retrying is appropriate per API policy. |
 
-Không đưa stack trace, tên class nội bộ, raw provider response, API key, prompt đầy đủ hoặc nội dung hội thoại riêng tư vào detail.
+Never put stack traces, internal class names, raw provider responses, API keys, full prompts, or private conversation content in `detail`.
 
-Thông điệp hiển thị cho người dùng có thể được bản địa hóa, trong khi code giữ ổn định. Client nên dựa vào status và code, không phân tích chuỗi detail.
+User-facing messages can be localized while `code` remains constant. Clients should branch on `status` and `code`, not parse the `detail` string.
 
-## 11. Logging và correlation ID
+## 11. Logging and Correlation IDs
 
-Khi một lỗi xảy ra, cần nối được request HTTP với lời gọi provider và các bước xử lý nội bộ. Dùng correlation/request ID:
+When an error occurs, you must be able to link the HTTP request to the provider call and internal processing steps. Use a correlation/request ID:
 
-- Nhận ID từ gateway nếu có và xác thực định dạng/độ dài.
-- Nếu không có, tạo ID mới ở biên ứng dụng.
-- Đưa ID vào MDC hoặc logging context trong suốt request.
-- Trả ID trong error response.
-- Ghi provider, model, error category và thời gian xử lý.
-- Không dùng nội dung prompt hoặc transcript làm metric label.
+- Accept an ID from the gateway if present, validating format/length.
+- If absent, generate a new ID at the application boundary.
+- Put the ID into MDC or the logging context for the request lifecycle.
+- Return the ID in error responses.
+- Log provider, model, error category, and processing duration.
+- Do not use prompt content or transcripts as metric labels.
 
-Không log secret, API key, access token, file audio, dữ liệu cá nhân hoặc toàn bộ prompt mặc định. Nếu cần payload để điều tra, dùng chính sách redaction, quyền truy cập và retention rõ ràng.
+Do not log secrets, API keys, access tokens, audio files, personal data, or full prompts by default. If payloads must be retained for debugging, enforce redaction, access controls, and clear retention limits.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Request validation failure rate | Phát hiện client gửi dữ liệu sai hoặc contract thay đổi. |
-| Business rejection rate | Theo dõi quota, quyền và điều kiện nghiệp vụ. |
-| Provider error rate theo category | Phân biệt timeout, rate limit, unavailable và lỗi cấu hình. |
-| Model output validation failure rate | Theo dõi output parse lỗi hoặc sai schema. |
-| Retry rate | Đo mức độ phục hồi và tải phát sinh. |
-| End-to-end latency | Theo dõi thời gian từ request đến response. |
+| Request validation failure rate | Detects bad client inputs or contract drift. |
+| Business rejection rate | Tracks quota, permission, and business rule rejections. |
+| Provider error rate by category | Separates timeouts, rate limits, unavailability, and config errors. |
+| Model output validation failure rate | Tracks unparseable outputs or schema violations. |
+| Retry rate | Measures recovery effectiveness and added load. |
+| End-to-end latency | Tracks time from request arrival to response. |
 
-Không gắn request ID, conversation ID hoặc user ID làm label metric có cardinality cao. Đưa chúng vào log/trace có kiểm soát.
+Do not attach `requestId`, `conversationId`, or `userId` as high-cardinality metric labels. Place them in access-controlled logs/traces instead.
 
-## 12. Kiểm thử validation và error mapping
+## 12. Testing Validation and Error Mapping
 
-Test cần chứng minh cả kết quả trả về lẫn việc các bước tiếp theo không chạy sai thời điểm.
+Tests must prove both the returned response and that downstream steps do not execute prematurely.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| Question rỗng | HTTP 400, có violation cho question, provider không được gọi. |
-| Question quá dài | HTTP 400 hoặc 413 theo contract, provider không được gọi. |
-| JSON malformed | HTTP 400, error code ổn định. |
-| Conversation không có quyền | 403 hoặc 404 theo chính sách, không gọi model. |
-| Quota hết | 429, có thể kèm Retry-After, không gọi provider. |
-| Provider rate limited | Mapping theo policy, log có request ID và category. |
-| Provider timeout | 504 hoặc terminal stream error nếu response đã commit. |
-| Provider credential sai | Không trả 401 của provider cho end user; tạo cảnh báo vận hành. |
-| Model trả JSON sai | Output validation thất bại, không lưu/không thực hiện side effect. |
-| Output hợp lệ nhưng sai nghiệp vụ | Business validator từ chối. |
-| Lỗi không dự kiến | HTTP 500 với thông điệp chung và request ID. |
+| Blank question | HTTP `400`, violation on `question`, provider is not called. |
+| Oversized question | HTTP `400` or `413` per contract, provider is not called. |
+| Malformed JSON | HTTP `400`, stable error code. |
+| Unauthorized conversation | `403` or `404` per policy, model is not called. |
+| Quota exhausted | `429`, optionally with `Retry-After`, provider is not called. |
+| Provider rate limited | Mapped per policy, log includes `requestId` and category. |
+| Provider timeout | `504`, or terminal stream error if response already committed. |
+| Invalid provider credential | Provider `401` is not passed to end user; operational alert triggered. |
+| Model returns invalid JSON | Output validation fails; nothing persisted and no side effects executed. |
+| Output valid syntactically but violates business rules | Business validator rejects it. |
+| Unexpected error | HTTP `500` with generic safe message and `requestId`. |
 
-### 12.1. Unit test service không gọi provider khi request không hợp lệ
+### 12.1. Unit Testing That the Service Does Not Call the Provider on Invalid Requests
 
 ~~~java
 @Test
@@ -605,78 +605,78 @@ void rejectsBlankQuestionBeforeCallingModel() {
 }
 ~~~
 
-Để service method validation hoạt động, cấu hình validation và proxy method validation phù hợp, ví dụ @Validated trên bean cùng constraint trên method parameter. Nếu validation chỉ được thực hiện tại controller, hãy test controller bằng MockMvc/WebTestClient và verify service/provider không được gọi.
+For service method validation to trigger, configure validation and method validation proxies appropriately, such as `@Validated` on the bean and constraints on method parameters. If validation is enforced only at the controller, test the controller with `MockMvc`/`WebTestClient` and verify that the service/provider is never invoked.
 
-### 12.2. Test error response ở controller
+### 12.2. Testing Controller Error Responses
 
-Với Spring MVC có thể dùng MockMvc; với WebFlux dùng WebTestClient. Kiểm tra:
+Use `MockMvc` for Spring MVC or `WebTestClient` for WebFlux. Verify:
 
 - HTTP status.
-- Content type application/problem+json khi trả Problem Details.
-- Error code và requestId.
-- Danh sách violations nếu có.
-- Không xuất hiện stack trace hoặc raw provider message.
-- Service/provider không được gọi khi request thất bại ở tầng HTTP.
+- Content type `application/problem+json` when returning Problem Details.
+- Error `code` and `requestId`.
+- `violations` list when applicable.
+- Absence of stack traces or raw provider messages.
+- Service/provider is not invoked when the request fails at the HTTP layer.
 
-### 12.3. Test provider bằng fake
+### 12.3. Testing Provider Failures with Fakes
 
-Không cần gọi model thật để kiểm tra mọi nhánh lỗi. Dùng fake adapter trả:
+You do not need to call a real model to test every failure branch. Use a fake adapter returning:
 
 - Success response.
 - Rate limit.
 - Timeout.
 - Provider unavailable.
-- Response rỗng hoặc malformed.
-- Output parse được nhưng vi phạm validation.
+- Empty or malformed response.
+- Output that parses cleanly but fails validation.
 
-Test với model thật nên tập trung vào contract integration, cấu hình và chất lượng output. Tránh kiểm tra một chuỗi câu trả lời cố định vì model có tính không tất định.
+Tests against real models should focus on integration contracts, configuration, and output quality. Avoid asserting a fixed answer string since models are non-deterministic.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Cách làm | Vấn đề | Cách cải thiện |
+| Practice | Problem | Improvement |
 |---|---|---|
-| Bắt Exception rồi trả 400 | Che giấu lỗi server/provider thành lỗi client. | Phân loại exception theo nguồn và category. |
-| Trả nguyên ex.getMessage() | Có thể lộ prompt, endpoint, credential hoặc dữ liệu nội bộ. | Dùng mã lỗi và thông điệp công khai đã chuẩn hóa. |
-| Chỉ validate trong JavaScript | Request có thể gọi API trực tiếp hoặc bỏ qua UI. | Validate lại ở backend. |
-| Chỉ kiểm tra NotBlank | Bỏ sót quyền, quota và điều kiện nghiệp vụ. | Thêm validation ở service/domain. |
-| Tin JSON model trả về | JSON hợp lệ vẫn có thể sai ý nghĩa. | Parse, Bean Validation và business validation. |
-| Retry mọi exception | Tăng chi phí, lặp side effect và tải upstream. | Retry có phân loại, backoff và giới hạn. |
-| Dùng provider 401 làm app 401 | Nhầm credential server với người dùng. | Ánh xạ thành lỗi upstream và cảnh báo vận hành. |
-| Trả HTTP 200 với error object | Client khó phân biệt thành công/thất bại. | Dùng HTTP status và Problem Details nhất quán. |
-| Log toàn bộ request/response AI | Tăng rủi ro rò rỉ dữ liệu. | Redaction và logging metadata tối thiểu. |
+| Catching `Exception` and returning `400` | Masks server/provider errors as client mistakes. | Classify exceptions by source and category. |
+| Returning raw `ex.getMessage()` | May leak prompts, endpoints, credentials, or internal data. | Use standardized error codes and safe public messages. |
+| Validating only in JavaScript | Requests can hit the API directly or bypass the UI. | Re-validate on the backend. |
+| Checking only `@NotBlank` | Misses permissions, quotas, and business preconditions. | Add validation in the service/domain layer. |
+| Trusting JSON returned by the model | Valid JSON can still be semantically wrong. | Parse, run Bean Validation, and enforce business validation. |
+| Retrying every exception | Inflates costs, duplicates side effects, and adds upstream load. | Retry selectively with classification, backoff, and limits. |
+| Exposing provider `401` as app `401` | Confuses server credentials with end-user auth. | Map to an upstream error and trigger an operational alert. |
+| Returning HTTP `200` with an error object | Hard for clients to distinguish success from failure. | Use consistent HTTP statuses and Problem Details. |
+| Logging full AI requests/responses | Increases data-leakage risk. | Redact sensitive fields and log minimal metadata. |
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Xây dựng endpoint hỏi đáp có kiểm soát lỗi:
+Build a Q&A endpoint with structured error handling:
 
-1. Tạo AskRequest với question, conversationId và tùy chọn sinh.
-2. Thêm Jakarta Bean Validation cho trường bắt buộc, độ dài và miền giá trị.
-3. Dùng @Valid tại controller.
-4. Kiểm tra quyền conversation và quota ở service trước khi gọi ChatClient.
-5. Tạo exception miền cho access denied, quota exceeded và conversation closed.
-6. Tạo adapter phân loại provider error thành rate limit, unavailable, timeout và configuration error.
-7. Dùng @RestControllerAdvice để trả ProblemDetail với code, requestId và violations.
-8. Parse và validate structured output trước khi lưu hoặc dùng trong nghiệp vụ.
-9. Viết test chứng minh request không hợp lệ không gọi provider.
-10. Viết test cho provider timeout, rate limit, output malformed và lỗi nội bộ.
+1. Create `AskRequest` with `question`, `conversationId`, and generation options.
+2. Add Jakarta Bean Validation for required fields, lengths, and numeric bounds.
+3. Enable `@Valid` in the controller.
+4. Check conversation permissions and quota in the service before calling `ChatClient`.
+5. Create domain exceptions for access denied, quota exceeded, and conversation closed.
+6. Build an adapter that classifies provider errors into rate limit, unavailable, timeout, and configuration error.
+7. Use `@RestControllerAdvice` to return `ProblemDetail` with `code`, `requestId`, and `violations`.
+8. Parse and validate structured outputs before persisting or using them in business logic.
+9. Write tests proving invalid requests do not invoke the provider.
+10. Write tests for provider timeout, rate limit, malformed output, and internal errors.
 
-Hoàn thành bài tập khi client có thể dựa vào status và error code để quyết định sửa request, xác thực lại, chờ rồi thử lại hoặc báo lỗi; server có log đủ để điều tra nhưng không làm lộ dữ liệu nhạy cảm.
+The exercise is complete when clients can inspect the HTTP status and error code to decide whether to fix the request, re-authenticate, wait and retry, or report a failure, while the server logs enough context for investigation without exposing sensitive data.
 
-## 15. Những điểm cần nhớ
+## 15. Key Takeaways
 
-- Validation phải diễn ra ở nhiều lớp: HTTP DTO, service/domain, provider boundary và model output.
-- Từ chối request không hợp lệ trước khi gọi model để tránh chi phí và side effect không cần thiết.
-- @Valid cùng Jakarta Bean Validation kiểm tra cấu trúc và constraint; quyền và điều kiện nghiệp vụ cần service kiểm tra.
-- Kiểm tra file dựa trên nội dung thực, kích thước và khả năng xử lý, không chỉ tên file.
-- Prompt injection filtering là bài toán riêng với validation cú pháp.
-- Phân loại lỗi client, business, provider, timeout, output và internal trước khi ánh xạ HTTP.
-- ProblemDetail giúp chuẩn hóa response; bổ sung error code ổn định và request ID.
-- Credential provider sai không phải lỗi xác thực của người dùng cuối.
-- Output AI phải được parse và kiểm tra nghiệp vụ trước khi lưu hoặc thực hiện hành động.
-- Retry chỉ dành cho lỗi transient và phải có giới hạn, backoff cùng idempotency strategy.
-- Không trả stack trace, raw provider message, secret hoặc prompt nhạy cảm cho client.
+- Validation must span multiple layers: HTTP DTOs, service/domain, provider boundary, and model outputs.
+- Reject invalid requests before calling the model to avoid unnecessary cost and side effects.
+- `@Valid` with Jakarta Bean Validation checks structure and constraints; permissions and business rules belong in the service.
+- Validate uploaded files by actual content, size, and processing limits, not just filename.
+- Prompt injection filtering is a separate concern from syntactic validation.
+- Classify client, business, provider, timeout, output, and internal errors before mapping to HTTP.
+- `ProblemDetail` standardizes error responses; include a stable error code and request ID.
+- Bad provider credentials are not an end-user authentication error.
+- AI outputs must be parsed and checked against business rules before saving or executing actions.
+- Retries belong only to transient errors and require limits, backoff, and an idempotency strategy.
+- Never return stack traces, raw provider messages, secrets, or sensitive prompts to clients.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Validation](https://docs.spring.io/spring-boot/reference/io/validation.html)
 - [Spring Framework — Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html)

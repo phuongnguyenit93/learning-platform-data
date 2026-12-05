@@ -1,65 +1,65 @@
-# OrderBy, First, Top và giới hạn kết quả
+# OrderBy, First, Top, and Limiting Results
 
-Yêu cầu “lấy ba đơn hàng mới nhất” chứa ba quyết định: đơn hàng nào thuộc phạm vi tìm kiếm, thứ tự nào được xem là mới nhất và tối đa bao nhiêu kết quả cần trả về. Trong tên phương thức suy diễn của Spring Data, predicate sau `By` mô tả điều kiện, `OrderBy` mô tả thứ tự tĩnh, còn `First` hoặc `Top` mô tả giới hạn số kết quả.
+The requirement "get the three newest orders" contains three decisions: which orders are in the search scope, which order counts as newest, and at most how many results to return. In Spring Data derived method names, the predicate after `By` describes the condition, `OrderBy` describes static ordering, and `First` or `Top` describes the result count limit.
 
-Bài học thuộc chương **Suy diễn tên phương thức** của **SPRING_DATA_COMMONS**. Mục tiêu là viết được những phương thức lấy kết quả đầu tiên có ý nghĩa rõ ràng, kết hợp đúng với sắp xếp và phân trang, đồng thời không suy từ abstraction chung sang một khả năng không được module lưu trữ hỗ trợ.
+This lesson belongs to the **Method Name Derivation** chapter of **SPRING_DATA_COMMONS**. The goal is to write methods that retrieve top results with clear semantics, combine properly with sorting and pagination, and avoid extrapolating from shared abstractions to capabilities unsupported by the storage module.
 
-## 1. Tách điều kiện, thứ tự và giới hạn
+## 1. Separating Condition, Order, and Limit
 
-Xét tên phương thức:
+Consider the method name:
 
 ```java
 findTop3ByTenantIdAndStatusOrderByCreatedAtDescIdDesc
 ```
 
-Có thể đọc thành ba phần:
+It can be read in three parts:
 
 ```text
 findTop3
-    Lấy tối đa 3 kết quả
+    Retrieve at most 3 results
 
 ByTenantIdAndStatus
-    Chỉ lấy đơn thuộc tenant và trạng thái được truyền vào
+    Only retrieve orders belonging to the passed tenant and status
 
 OrderByCreatedAtDescIdDesc
-    Sắp xếp createdAt giảm dần, rồi id giảm dần
+    Sort by createdAt descending, then id descending
 ```
 
-| Thành phần | Câu hỏi được trả lời | Điều không tự quyết định |
+| Component | Question Answered | What It Does Not Decide |
 | --- | --- | --- |
-| Predicate sau `By` | Entity nào được chọn? | Không định nghĩa thứ tự trả về |
-| `OrderBy` | Entity được xếp theo tiêu chí nào? | Không tự giới hạn số lượng |
-| `First` hoặc `Top` | Tối đa bao nhiêu kết quả được lấy? | Không tự định nghĩa “mới nhất”, “cao nhất” hay “tốt nhất” |
-| Kiểu trả về | Caller nhận một giá trị, tập hợp hay metadata phân trang? | Không thay thế điều kiện và thứ tự của truy vấn |
+| Predicate after `By` | Which entities are eligible? | Does not define return order |
+| `OrderBy` | By which criteria are entities ordered? | Does not limit result count |
+| `First` or `Top` | At most how many results are taken? | Does not define "newest," "highest," or "best" |
+| Return type | Does the caller receive one value, a collection, or pagination metadata? | Does not replace query conditions and ordering |
 
-Mô hình khái niệm là:
+The conceptual model is:
 
 ```text
-Lọc đúng phạm vi
+Filter to the right scope
       |
       v
-Sắp xếp theo các khóa đã chọn
+Sort by the chosen keys
       |
       v
-Lấy tối đa N kết quả
+Take at most N results
       |
       v
-Ánh xạ sang kiểu kết quả của phương thức
+Map to the method's return type
 ```
 
-Đây là cách hiểu ngữ nghĩa. Kho dữ liệu có thể thực thi bằng chỉ mục, phép sort, giới hạn phía server hoặc các chiến lược khác. Commons không quy định một execution plan hay một cú pháp SQL duy nhất.
+This is the semantic model. The data store may execute it using indexes, sorting, server-side limits, or other strategies. Commons does not mandate a single execution plan or SQL syntax.
 
-## 2. Mô hình sử dụng trong ví dụ
+## 2. Model Used in Examples
 
-Các ví dụ repository đồng bộ chính sử dụng **Spring Data JPA** với entity `PurchaseOrder` đã được ánh xạ đầy đủ. Những chữ ký dùng abstraction Commons như `Repository`, `Sort`, `Pageable` và `Page`; cấu hình persistence và mapping chi tiết được lược bỏ.
+The main synchronous repository examples use **Spring Data JPA** with a fully mapped `PurchaseOrder` entity. Signatures use Commons abstractions such as `Repository`, `Sort`, `Pageable`, and `Page`; persistence configuration and detailed mapping are omitted.
 
-| Thuộc tính Java | Kiểu | Ý nghĩa |
+| Java Property | Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất của đơn hàng |
-| `tenantId` | `String` | Phạm vi tổ chức sở hữu đơn |
-| `status` | `OrderStatus` | Trạng thái nghiệp vụ |
-| `createdAt` | `Instant` | Thời điểm tạo, giả định không null |
-| `total` | `BigDecimal` | Tổng tiền, giả định không null |
+| `id` | `Long` | Unique order identifier |
+| `tenantId` | `String` | Organization scope owning the order |
+| `status` | `OrderStatus` | Business status |
+| `createdAt` | `Instant` | Creation timestamp, assumed non-null |
+| `total` | `BigDecimal` | Total amount, assumed non-null |
 
 ```java
 public enum OrderStatus {
@@ -67,13 +67,13 @@ public enum OrderStatus {
 }
 ```
 
-Tên trong derived query và tên thuộc tính truyền vào `Sort` là tên thuộc tính Java mà mô hình ánh xạ nhận diện. Ví dụ dùng `createdAt`, không tự đổi sang tên cột SQL `created_at`.
+Names in derived queries and property names passed to `Sort` are the Java property names recognized by the mapping model. The examples use `createdAt`, not automatically switching to SQL column name `created_at`.
 
-Khi dùng MongoDB, JDBC, R2DBC hoặc kho dữ liệu khác, cần đối chiếu khả năng suy diễn, kiểu trả về và cơ chế giới hạn của module tương ứng. Parser chung nhận ra một cấu trúc tên không đồng nghĩa mọi kho dữ liệu đều có cùng cách thực thi cấu trúc đó.
+When using MongoDB, JDBC, R2DBC, or another data store, cross-check derivation support, return types, and limiting mechanisms for that module. Having the shared parser recognize a name structure does not mean every data store executes that structure the same way.
 
-## 3. OrderBy: sắp xếp tĩnh trong tên phương thức
+## 3. OrderBy: Static Sorting in the Method Name
 
-### 3.1. Một khóa sắp xếp
+### 3.1. Single Sort Key
 
 ```java
 List<PurchaseOrder> findByTenantIdAndStatusOrderByCreatedAtDesc(
@@ -81,18 +81,18 @@ List<PurchaseOrder> findByTenantIdAndStatusOrderByCreatedAtDesc(
         OrderStatus status);
 ```
 
-Phương thức chọn đơn của tenant và trạng thái đã cho, sau đó xếp `createdAt` giảm dần. Những đơn có thời điểm tạo lớn hơn xuất hiện trước.
+This method selects orders for the given tenant and status, then sorts `createdAt` descending. Orders with larger creation timestamps appear first.
 
-`Asc` là tăng dần; `Desc` là giảm dần. Với thuộc tính thời gian:
+`Asc` is ascending; `Desc` is descending. For time properties:
 
-- `CreatedAtAsc`: đơn cũ hơn đứng trước.
-- `CreatedAtDesc`: đơn mới hơn đứng trước.
+- `CreatedAtAsc`: older orders appear first.
+- `CreatedAtDesc`: newer orders appear first.
 
-Nếu không chỉ rõ hướng, phần sắp xếp được phân tích theo hướng tăng dần mặc định. Trong tên phương thức nghiệp vụ, ghi rõ `Asc` hoặc `Desc` thường giúp người đọc nhận ra ý định ngay.
+If no direction is specified, the sort part is parsed with ascending direction by default. In business method names, writing `Asc` or `Desc` explicitly usually lets readers see the intent immediately.
 
-Chỉ có `OrderBy` không tạo ra giới hạn. Phương thức trên vẫn có thể trả một danh sách rất lớn nếu có nhiều đơn khớp điều kiện.
+`OrderBy` alone creates no limit. The method above can still return a very large list if many orders match the condition.
 
-### 3.2. Nhiều khóa sắp xếp
+### 3.2. Multiple Sort Keys
 
 ```java
 List<PurchaseOrder> findByTenantIdAndStatusOrderByCreatedAtDescIdDesc(
@@ -100,21 +100,21 @@ List<PurchaseOrder> findByTenantIdAndStatusOrderByCreatedAtDescIdDesc(
         OrderStatus status);
 ```
 
-Thứ tự ưu tiên là:
+The priority order is:
 
-1. So sánh `createdAt` giảm dần.
-2. Nếu hai đơn có cùng `createdAt`, so sánh `id` giảm dần.
+1. Compare `createdAt` descending.
+2. If two orders share the same `createdAt`, compare `id` descending.
 
-Các khóa sắp xếp được ghép tiếp nhau sau `OrderBy`; không dùng `And` như khi ghép predicate.
+Sort keys are concatenated one after another following `OrderBy`; do not use `And` as when joining predicates.
 
 ```text
-Đúng ý định:  OrderByCreatedAtDescIdDesc
+Intended form:  OrderByCreatedAtDescIdDesc
 
-Phần lọc:     TenantIdAndStatus
-Phần sort:    CreatedAtDesc + IdDesc
+Filter part:    TenantIdAndStatus
+Sort part:      CreatedAtDesc + IdDesc
 ```
 
-Nếu muốn tổng tiền cao trước, khi bằng tiền thì đơn cũ trước, có thể diễn đạt:
+If you want higher total amount first, and when totals tie, older orders first, you can express:
 
 ```java
 List<PurchaseOrder> findByTenantIdAndStatusOrderByTotalDescCreatedAtAscIdAsc(
@@ -122,21 +122,21 @@ List<PurchaseOrder> findByTenantIdAndStatusOrderByTotalDescCreatedAtAscIdAsc(
         OrderStatus status);
 ```
 
-Khóa đầu tiên luôn có ưu tiên cao hơn khóa sau. Đặt `IdDesc` sau `CreatedAtDesc` không có nghĩa toàn bộ kết quả được xếp lại chỉ theo `id`.
+Earlier keys always take higher priority than later keys. Placing `IdDesc` after `CreatedAtDesc` does not re-sort the whole result set solely by `id`.
 
-### 3.3. Khóa phụ làm rõ các trường hợp bằng nhau
+### 3.3. Secondary Key Resolves Ties
 
-Nếu chỉ sắp theo `createdAt`, hai đơn cùng thời điểm không có thứ tự tương đối được xác định đầy đủ bởi yêu cầu truy vấn. Hệ quản trị có thể trả chúng theo những thứ tự khác nhau giữa các lần thực thi.
+If you sort only by `createdAt`, two orders with the same timestamp have no relative order fully determined by the query request. The database engine may return them in different orders across executions.
 
-Thêm định danh duy nhất làm khóa cuối giúp xác định thứ tự đầy đủ hơn trên tập dữ liệu không đổi. Giả sử `id` là duy nhất, `createdAt DESC, id DESC` không còn trường hợp hai entity khác nhau bằng nhau trên toàn bộ bộ khóa đó.
+Adding a unique identifier as the final key makes the order fully deterministic over an unchanged dataset. Assuming `id` is unique, `createdAt DESC, id DESC` leaves no case where two distinct entities tie across the entire key tuple.
 
-Tuy nhiên, định danh lớn hơn không tự chứng minh một đơn được commit sau, quan trọng hơn hay mới hơn theo mọi định nghĩa nghiệp vụ. Ở đây `id` chỉ là khóa phân định khi `createdAt` bằng nhau.
+However, a larger identifier does not by itself prove an order was committed later, is more important, or is newer under every business definition. Here `id` is purely a tie-breaker when `createdAt` values match.
 
-## 4. First và Top: giới hạn số kết quả
+## 4. First and Top: Limiting the Result Count
 
-### 4.1. Hai keyword có thể dùng thay nhau
+### 4.1. Two Keywords That Can Be Used Interchangeably
 
-Trong cơ chế suy diễn hỗ trợ các keyword này, `First` và `Top` biểu đạt cùng loại giới hạn:
+In derivation mechanisms supporting these keywords, `First` and `Top` express the same kind of limit:
 
 ```java
 List<PurchaseOrder> findTop3ByTenantIdAndStatusOrderByCreatedAtDescIdDesc(
@@ -146,18 +146,18 @@ List<PurchaseOrder> findFirst3ByTenantIdAndStatusOrderByCreatedAtDescIdDesc(
         String tenantId, OrderStatus status);
 ```
 
-Hai chữ ký là những phương án minh họa tương đương về ý định giới hạn. Không có quy tắc chung rằng `First` xếp tăng dần còn `Top` xếp giảm dần. Hướng sắp xếp đến từ `OrderBy` hoặc một cơ chế sort được hỗ trợ.
+These two signatures are illustrative options equivalent in limiting intent. There is no general rule that `First` sorts ascending while `Top` sorts descending. Sort direction comes from `OrderBy` or a supported sorting mechanism.
 
-Con số sau keyword là số lượng tối đa, không phải số thứ tự của một hàng:
+The number after the keyword is the maximum count, not an ordinal index of a single row:
 
 ```text
-Top3    -> tối đa ba kết quả đầu
-First3  -> tối đa ba kết quả đầu
+Top3    -> at most the first three results
+First3  -> at most the first three results
 ```
 
-`First3` không có nghĩa lấy riêng kết quả ở vị trí thứ ba.
+`First3` does not mean retrieving only the result at the third position.
 
-### 4.2. Không ghi số thì giới hạn mặc định là một
+### 4.2. Omitting the Number Defaults the Limit to One
 
 ```java
 Optional<PurchaseOrder> findFirstByTenantIdAndStatusOrderByCreatedAtDescIdDesc(
@@ -167,17 +167,17 @@ Optional<PurchaseOrder> findTopByTenantIdAndStatusOrderByCreatedAtDescIdDesc(
         String tenantId, OrderStatus status);
 ```
 
-Hai phương thức cùng biểu đạt việc tìm tối đa một đơn, ưu tiên thời điểm tạo lớn nhất rồi định danh lớn nhất.
+Both methods express finding at most one order, prioritizing the greatest creation timestamp and then the greatest identifier.
 
-Nếu không có đơn phù hợp, với chữ ký `Optional` được module hỗ trợ, kết quả là `Optional.empty()`. Nếu có nhiều đơn phù hợp với predicate, giới hạn một kết quả được áp dụng để chọn theo thứ tự đã khai báo; đây không phải yêu cầu predicate phải chỉ khớp duy nhất một entity.
+If no matching order exists, with a module-supported `Optional` signature, the result is `Optional.empty()`. If multiple orders match the predicate, the limit of one is applied to pick according to the declared order; this does not require the predicate to match at most one entity.
 
-Đó là khác biệt với một phương thức trả `Optional<PurchaseOrder>` nhưng **không giới hạn**, chẳng hạn `findByTenantIdAndStatus(...)`: nếu nhiều entity khớp mà hợp đồng chỉ chấp nhận một, nó có thể phát sinh lỗi số lượng kết quả.
+That differs from a method returning `Optional<PurchaseOrder>` **without a limit**, such as `findByTenantIdAndStatus(...)`: if multiple entities match while the contract accepts only one, it can raise an incorrect result count error.
 
-### 4.3. Tối đa N không có nghĩa luôn đủ N
+### 4.3. At Most N Does Not Mean Always Exactly N
 
-Với `Top3`:
+With `Top3`:
 
-| Số entity khớp điều kiện | Số phần tử tối đa trong danh sách kết quả |
+| Matching Entity Count | Maximum Elements in Result List |
 | --- | --- |
 | `0` | `0` |
 | `1` | `1` |
@@ -185,22 +185,22 @@ Với `Top3`:
 | `3` | `3` |
 | `100` | `3` |
 
-Framework không tạo thêm entity để lấp đầy danh sách. Với một tập dữ liệu đơn giản và query hợp lệ, caller nên chuẩn bị cho mọi kích thước từ `0` đến giới hạn.
+The framework does not fabricate entities to fill the list. For a simple dataset and valid query, callers should be prepared for any size from `0` up to the limit.
 
-### 4.4. Không có sort thì không biết “đầu tiên” theo tiêu chí nào
+### 4.4. Without Sorting, "First" Has No Defined Criterion
 
 ```java
 Optional<PurchaseOrder> findFirstByTenantIdAndStatus(
         String tenantId, OrderStatus status);
 ```
 
-Tên này có giới hạn nhưng chưa định nghĩa thứ tự nghiệp vụ. Không được mặc định nó lấy đơn mới nhất, cũ nhất, có `id` nhỏ nhất hay là đơn được insert đầu tiên.
+This name specifies a limit without defining a business order. Do not assume it fetches the newest order, oldest order, smallest `id`, or first-inserted order.
 
-Nếu ứng dụng chỉ cần một entity bất kỳ phù hợp, điều đó có thể chấp nhận được. Nếu muốn “đơn mới nhất”, phải bổ sung tiêu chí rõ ràng, chẳng hạn `OrderByCreatedAtDescIdDesc`.
+If the application merely needs any matching entity, that may be acceptable. If it wants the "newest order," add an explicit criterion such as `OrderByCreatedAtDescIdDesc`.
 
-## 5. Đọc kết quả trên một tập dữ liệu cụ thể
+## 5. Reading Results on a Concrete Dataset
 
-Giả sử có các đơn sau, với thời điểm cùng ngày và cùng múi giờ UTC:
+Suppose we have the following orders, with timestamps on the same day in UTC:
 
 | id | tenantId | status | createdAt | total |
 | --- | --- | --- | --- | --- |
@@ -212,52 +212,52 @@ Giả sử có các đơn sau, với thời điểm cùng ngày và cùng múi g
 | `102` | `tenant-a` | `NEW` | `2026-11-20T10:10:00Z` | `600` |
 | `101` | `tenant-b` | `PAID` | `2026-11-20T10:20:00Z` | `700` |
 
-Với tham số `tenant-a` và `PAID`:
+With arguments `tenant-a` and `PAID`:
 
-| Thứ tự và giới hạn | Các id kỳ vọng |
+| Order and Limit | Expected IDs |
 | --- | --- |
 | `Top3 ... OrderByCreatedAtDescIdDesc` | `107, 106, 105` |
 | `First ... OrderByCreatedAtAscIdAsc` | `103` |
 | `Top3 ... OrderByTotalDescIdDesc` | `104, 106, 105` |
-| Không giới hạn, `OrderByCreatedAtDescIdDesc` | `107, 106, 105, 104, 103` |
+| No limit, `OrderByCreatedAtDescIdDesc` | `107, 106, 105, 104, 103` |
 
-Đơn `102` không được lấy dù mới hơn vì sai trạng thái. Đơn `101` không được lấy dù vừa mới hơn vừa có tổng tiền cao hơn vì sai tenant. Giới hạn luôn phải được hiểu cùng predicate của truy vấn, không phải chọn top của toàn bộ dữ liệu rồi mới loại các entity ngoài phạm vi ở tầng Java.
+Order `102` is not selected despite being newer because its status does not match. Order `101` is not selected despite being both newer and higher in total because its tenant does not match. Limits must always be understood together with the query predicate, not as taking the top of all data and filtering out-of-scope entities in Java afterward.
 
-Cũng cần xác định ý nghĩa của “top”: ví dụ tổng tiền chỉ đang xếp theo số tiền trên đơn. Nó không tự quy đổi tiền tệ, tính doanh thu theo khách hàng hoặc chọn top riêng cho từng nhóm.
+Also clarify what "top" means: here `total` simply orders by the amount on each order. It does not convert currencies, aggregate revenue per customer, or pick top items per group.
 
-## 6. Kiểu trả về phải khớp giới hạn và nhu cầu
+## 6. The Return Type Must Match Both Limit and Need
 
-### 6.1. Một kết quả tùy chọn
+### 6.1. Single Optional Result
 
 ```java
 Optional<PurchaseOrder> findFirstByTenantIdAndStatusOrderByCreatedAtDescIdDesc(
         String tenantId, OrderStatus status);
 ```
 
-Phù hợp khi caller cần không có hoặc một đơn mới nhất. Không cần trả `List` rồi để mọi caller tự kiểm tra phần tử đầu nếu hợp đồng thật sự là một kết quả tùy chọn.
+Appropriate when the caller wants zero or one newest order. No need to return a `List` and force every caller to check the first element if the contract is truly a single optional result.
 
-### 6.2. Một danh sách có giới hạn
+### 6.2. Bounded List
 
 ```java
 List<PurchaseOrder> findTop5ByTenantIdAndStatusOrderByCreatedAtDescIdDesc(
         String tenantId, OrderStatus status);
 ```
 
-Phù hợp với widget hiển thị tối đa năm đơn mới nhất. Danh sách không cung cấp sẵn tổng số đơn khớp điều kiện hoặc thông tin còn kết quả tiếp theo.
+Fits a widget showing up to five newest orders. A list does not include the total count of matching orders or whether more results exist.
 
-`Top5` không làm kiểu `Optional<PurchaseOrder>` trở thành một container chứa năm entity. Nếu phương thức có thể trả nhiều entity, cần chọn kiểu kết quả nhiều phần tử được module hỗ trợ.
+`Top5` does not turn `Optional<PurchaseOrder>` into a container holding five entities. If a method can return multiple entities, pick a multi-element return type supported by the module.
 
-### 6.3. Projection vẫn là một hợp đồng ánh xạ riêng
+### 6.3. Projections Remain a Separate Mapping Contract
 
-Có thể dùng projection thay cho entity nếu module và truy vấn hỗ trợ. Khi đó giới hạn vẫn là giới hạn kết quả của truy vấn, còn projection quyết định hình dạng dữ liệu mà caller nhận.
+Projections can be used instead of entities if supported by the module and query. The limit remains a limit on the query results, while the projection determines the shape of data the caller receives.
 
-Không giả định một projection chứa nested collection sẽ giới hạn mỗi collection con về N phần tử chỉ vì phương thức ngoài có `TopN`. Đơn vị được giới hạn và cách tải quan hệ cần được xem theo query/mapping thực tế.
+Do not assume a projection containing a nested collection will limit each child collection to N elements merely because the outer method has `TopN`. What unit gets limited and how relationships are loaded must be checked against the actual query and mapping.
 
-Tương tự, `Distinct` xử lý vấn đề kết quả trùng theo ngữ nghĩa của truy vấn; nó không thay thế thứ tự hoặc tự trở thành phép xếp hạng theo nhóm.
+Similarly, `Distinct` addresses duplicate results per query semantics; it does not replace ordering or automatically become per-group ranking.
 
-## 7. Sort động: giữ giới hạn cố định, thay thứ tự khi gọi
+## 7. Dynamic Sort: Fixed Limit, Order Chosen at Call Time
 
-Nếu số kết quả cố định nhưng tiêu chí xếp hạng thay đổi, có thể dùng `Sort` ở module hỗ trợ:
+If the result count is fixed while ranking criteria vary, `Sort` can be used in supporting modules:
 
 ```java
 import java.util.List;
@@ -274,7 +274,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Ví dụ lấy ba đơn có tổng tiền cao nhất:
+Example retrieving the three orders with the highest totals:
 
 ```java
 Sort ranking = Sort.by(Sort.Direction.DESC, "total")
@@ -284,31 +284,31 @@ List<PurchaseOrder> orders = repository.findTop3ByTenantIdAndStatus(
         "tenant-a", OrderStatus.PAID, ranking);
 ```
 
-Ở đây `Sort` là tham số đặc biệt, không phải giá trị cho một điều kiện sau `By`. Số lượng vẫn cố định bởi `Top3`, còn thứ tự được xác định từ đối số.
+Here `Sort` is a special parameter, not a value for a condition after `By`. The count remains fixed by `Top3`, while ordering is determined by the argument.
 
-### 7.1. Sort động không nên bị coi là ghi đè toàn bộ OrderBy tĩnh
+### 7.1. Dynamic Sort Should Not Be Assumed to Override Static OrderBy Completely
 
-Với derived query Spring Data JPA, thứ tự tĩnh có thể được kết hợp với thứ tự động, trong đó các khóa tĩnh đi trước các khóa động. Vì vậy không nên viết sẵn `OrderByCreatedAtDesc` rồi kỳ vọng truyền `Sort.by("total")` sẽ đổi ưu tiên chính thành `total`.
+With Spring Data JPA derived queries, static ordering can be combined with dynamic ordering, where static keys precede dynamic keys. Therefore, do not hard-code `OrderByCreatedAtDesc` and expect passing `Sort.by("total")` to switch the primary sort priority to `total`.
 
-Nếu caller cần chọn toàn bộ thứ tự, một phương thức không có `OrderBy` tĩnh như ví dụ trên thường dễ hiểu hơn. Nếu cố ý kết hợp, hãy xác định rõ thứ tự ưu tiên và kiểm tra trường hợp hai bộ khóa có thuộc tính trùng nhau.
+If the caller needs to choose the entire sort order, a method without static `OrderBy` like the example above is usually clearer. If combining intentionally, define priority explicitly and test cases where both key sets share properties.
 
-Đây là hành vi cần xem theo module; không suy ra một chính sách override phổ quát từ việc cả tên phương thức lẫn chữ ký đều có thông tin sort.
+This behavior must be checked per module; do not infer a universal override policy merely because both the method name and signature carry sort information.
 
-### 7.2. Tên thuộc tính và hướng sort cần được kiểm soát ở tầng ứng dụng
+### 7.2. Property Names and Sort Directions Must Be Controlled at the Application Layer
 
-Một API có thể cho người dùng chọn “mới nhất” hoặc “giá trị cao nhất”. Tầng ứng dụng nên ánh xạ các lựa chọn đó sang các bộ khóa đã xác định, chẳng hạn:
+An API might let users choose "newest" or "highest value." The application layer should map those choices to predefined key sets, such as:
 
-| Lựa chọn | Sort nội bộ |
+| Choice | Internal Sort |
 | --- | --- |
-| Mới nhất | `createdAt DESC, id DESC` |
-| Cũ nhất | `createdAt ASC, id ASC` |
-| Giá trị cao nhất | `total DESC, id DESC` |
+| Newest | `createdAt DESC, id DESC` |
+| Oldest | `createdAt ASC, id ASC` |
+| Highest value | `total DESC, id DESC` |
 
-Không cần để caller bên ngoài biết tên cột vật lý hoặc truyền một đoạn SQL tùy ý. `Sort` dùng hợp đồng thuộc tính của mô hình, không phải một chỗ để chèn trực tiếp cú pháp truy vấn.
+There is no need to expose physical column names to external callers or let them pass arbitrary SQL snippets. `Sort` operates on the model's property contract, not as a raw query-syntax injection point.
 
-## 8. Limit động: khi số lượng không cố định trong tên
+## 8. Dynamic Limit: When the Count Is Not Fixed in the Name
 
-Nếu phiên bản Commons và module đang dùng hỗ trợ tham số `Limit`, có thể biểu đạt số lượng tại thời điểm gọi thay vì tạo nhiều phương thức `Top3`, `Top5`, `Top10`.
+If your Commons version and module support the `Limit` parameter, you can specify the count at call time instead of creating multiple `Top3`, `Top5`, `Top10` methods.
 
 ```java
 import java.util.List;
@@ -322,7 +322,7 @@ List<PurchaseOrder> findByTenantIdAndStatus(
         Limit limit);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Sort ranking = Sort.by(Sort.Direction.DESC, "createdAt")
@@ -335,28 +335,28 @@ List<PurchaseOrder> latest = repository.findByTenantIdAndStatus(
         Limit.of(5));
 ```
 
-Đây là khả năng phải đối chiếu với bộ phiên bản và module thực tế, không phải lời khẳng định rằng mọi repository Spring Data đều đã hỗ trợ cùng một chữ ký.
+This capability must be verified against your actual dependency versions and module, not assumed to mean every Spring Data repository already supports the same signature.
 
-Những điểm cần giữ rõ:
+Points to keep clear:
 
-- Chọn `First`/`Top` hoặc `Limit` làm cơ chế giới hạn cho một phương thức; không trộn keyword giới hạn trong tên với tham số `Limit`.
-- `Limit` không chứa offset hay metadata tổng số của một trang.
-- Nếu module hỗ trợ `Limit.unlimited()`, giá trị đó biểu đạt không giới hạn theo cơ chế tương ứng; cần chọn giới hạn phù hợp với hợp đồng ứng dụng.
-- Khi nhận số lượng từ bên ngoài, tầng ứng dụng nên xác nhận phạm vi theo yêu cầu sản phẩm, ví dụ từ `1` đến `100`, thay vì mặc định mọi số đều phù hợp.
+- Choose either `First`/`Top` or `Limit` as the limiting mechanism for a method; do not mix a limit keyword in the name with a `Limit` parameter.
+- `Limit` carries no offset or page total metadata.
+- If the module supports `Limit.unlimited()`, that value expresses no limit under the corresponding mechanism; choose a bound appropriate to the application contract.
+- When accepting a count externally, the application layer should validate the range per product requirements, e.g., `1` to `100`, rather than assuming every number is appropriate.
 
-Một giới hạn động rất lớn vẫn có thể gây tải dữ liệu lớn. Khả năng truyền N không thay thế việc thiết kế một API có kích thước kết quả hợp lý.
+A very large dynamic limit can still cause heavy data loading. Being able to pass N does not replace designing an API with sensible result sizes.
 
-## 9. Phân biệt giới hạn kết quả với phân trang
+## 9. Distinguishing Result Limiting from Pagination
 
-### 9.1. TopN không chứa thông tin của Page
+### 9.1. TopN Does Not Carry Page Information
 
-`List<PurchaseOrder>` với `Top3` chỉ cho caller danh sách tối đa ba đơn. Từ danh sách có đúng ba phần tử, caller không biết chắc có đơn thứ tư hay tổng cộng có bao nhiêu đơn.
+`List<PurchaseOrder>` with `Top3` only gives the caller a list of at most three orders. From a list containing three elements, the caller cannot tell whether a fourth order exists or how many total orders exist.
 
-Nếu chỉ có hai phần tử trên một tập truy vấn đơn giản, có thể biết kết quả đang quan sát chưa đạt giới hạn. Nhưng hợp đồng danh sách vẫn không trở thành một `Page` có `totalElements` hoặc một `Slice` có `hasNext` được framework cung cấp.
+If only two elements appear on a simple query set, you can tell the observed result did not reach the limit. Yet the list contract still does not become a framework-provided `Page` with `totalElements` or a `Slice` with `hasNext`.
 
-### 9.2. Pageable mô tả một cửa sổ truy cập theo trang
+### 9.2. Pageable Describes a Paged Access Window
 
-Một phương thức phân trang thông thường không cần có `Top`:
+A standard paginated method needs no `Top`:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -368,7 +368,7 @@ Page<PurchaseOrder> findByTenantIdAndStatus(
         Pageable pageable);
 ```
 
-Ví dụ gọi:
+Call example:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -383,11 +383,11 @@ Page<PurchaseOrder> page = repository.findByTenantIdAndStatus(
         PageRequest.of(0, 3, order));
 ```
 
-Chỉ số trang bắt đầu từ `0`. Với dữ liệu minh họa không đổi, trang đầu có nội dung `107, 106, 105`, còn tổng số phù hợp là `5`.
+Page indices start at `0`. With the unchanged illustrative dataset, the first page contains `107, 106, 105`, and the matching total is `5`.
 
-`Page` có thể cần thêm truy vấn đếm để xác định tổng. Framework cũng có thể suy ra tổng trong một số trường hợp, nên không cam kết mỗi lần lấy `Page` luôn chạy đúng hai truy vấn.
+`Page` may need an extra count query to determine the total. The framework can also infer the total in some cases, so there is no guarantee every `Page` fetch runs exactly two queries.
 
-Nếu chỉ cần biết còn lát tiếp theo mà không cần tổng số, một module có hỗ trợ `Slice` có thể dùng chữ ký như:
+If you only need to know whether a next slice exists without a total count, a module supporting `Slice` can use a signature like:
 
 ```java
 Slice<PurchaseOrder> findSliceByTenantIdAndStatus(
@@ -396,50 +396,50 @@ Slice<PurchaseOrder> findSliceByTenantIdAndStatus(
         Pageable pageable);
 ```
 
-`Slice` thường lấy thêm một phần tử để xác định còn kết quả hay không; nó không cung cấp tổng số như `Page`. Phần `Slice` trước `By` trong tên ví dụ là mô tả subject, còn kiểu trả về mới là hợp đồng kết quả cần được module hỗ trợ.
+`Slice` typically fetches one extra element to detect whether more results remain; it does not provide a total count like `Page`. The word `Slice` before `By` in the example name is descriptive subject text, while the return type is the actual result contract the module must support.
 
-### 9.3. Không đặt các tham số đặc biệt chồng chức năng
+### 9.3. Do Not Stack Special Parameters with Overlapping Roles
 
-`Pageable` đã chứa sort và kích thước trang. Không thiết kế cùng một phương thức nhận đồng thời:
+`Pageable` already contains sorting and page size. Do not design a single method accepting simultaneously:
 
 ```text
 Pageable + Sort
 Pageable + Limit
 ```
 
-Những tổ hợp đó trùng vai trò và không phải chữ ký hợp lệ cần dùng cho các cơ chế truy vấn chuẩn tương ứng. Đưa sort vào `Pageable`; dùng kích thước trang cho phân trang, hoặc dùng `Sort` với `Limit` ở một phương thức giới hạn được module hỗ trợ.
+Those combinations duplicate roles and are not valid signatures for the corresponding standard query mechanisms. Put sorting inside `Pageable`; use page size for pagination, or use `Sort` with `Limit` on a bounded method supported by the module.
 
-### 9.4. Top kết hợp Pageable cần được hiểu theo module
+### 9.4. Top Combined with Pageable Must Be Understood per Module
 
-Một số module hỗ trợ kết hợp keyword `Top`/`First` với `Pageable`. Khi đó cả giới hạn tổng của truy vấn lẫn thông tin trang đều tham gia vào việc lấy kết quả. Không nên tự suy ra rằng hai số chỉ được xử lý như một phép `min`, hoặc `totalElements` chắc chắn là tổng của toàn bộ dữ liệu không giới hạn.
+Some modules support combining `Top`/`First` keywords with `Pageable`. In that case, both the overall query limit and page information participate in fetching results. Do not assume the two numbers are simply treated as `min`, or that `totalElements` is guaranteed to be the total of the entire unbounded dataset.
 
-Nếu thực sự cần kết hợp, phải xác nhận ngữ nghĩa giới hạn, offset và metadata trang của module/phiên bản đang dùng bằng các trường hợp trang đầu, trang sau và trang cuối. Khi nhu cầu chỉ là “trang thứ hai, kích thước ba”, phương thức không có `Top` như phần trên thường là hợp đồng rõ ràng hơn.
+If you truly need to combine them, verify the limit, offset, and page metadata semantics of your module/version across first, middle, and last pages. When the requirement is simply "page two, size three," a method without `Top` as shown above is usually a cleaner contract.
 
-Khi nhu cầu là “năm đơn mới nhất cho một widget”, phương thức `Top5` trả danh sách thường đủ và tránh việc đếm tổng không cần thiết.
+When the requirement is "five newest orders for a widget," a `Top5` method returning a list is usually sufficient and avoids unnecessary total counting.
 
-## 10. Thứ tự xác định không đồng nghĩa snapshot nhất quán
+## 10. Deterministic Ordering Does Not Mean a Consistent Snapshot
 
-Khóa phụ duy nhất giúp tránh thứ tự mơ hồ giữa các hàng bằng nhau. Nhưng giữa hai lần gọi, dữ liệu có thể thay đổi:
+A unique tie-breaker eliminates ambiguous ordering among tied rows. Yet between two calls, data can change:
 
-1. Caller lấy trang đầu theo `createdAt DESC, id DESC`.
-2. Một đơn mới được thêm vào trước các đơn cũ theo thứ tự đó.
-3. Caller lấy trang tiếp theo bằng offset.
+1. The caller fetches page one ordered by `createdAt DESC, id DESC`.
+2. A new order is inserted ahead of older orders under that ordering.
+3. The caller fetches the next page using an offset.
 
-Đơn mới có thể đẩy vị trí các đơn cũ sang trang sau. Caller có thể thấy trùng hoặc bỏ sót so với một lần duyệt lý tưởng trên snapshot ban đầu, dù mỗi truy vấn đều dùng thứ tự xác định.
+The new order can shift older orders into the next page. The caller may observe duplicates or skipped items compared to an ideal scan over the initial snapshot, even though every query uses deterministic ordering.
 
-Vì vậy cần phân biệt:
+Therefore distinguish:
 
-- **Tie-breaker:** giải quyết thứ tự của các entity bằng nhau trên khóa chính.
-- **Snapshot/transaction consistency:** xác định phiên bản dữ liệu được nhìn thấy qua nhiều truy vấn.
-- **Cách di chuyển:** offset hay một cơ chế seek/keyset được module hỗ trợ.
+- **Tie-breaker:** resolves ordering among entities tied on the primary sort key.
+- **Snapshot/transaction consistency:** determines which data version is observed across multiple queries.
+- **Traversal method:** offset vs. a seek/keyset mechanism supported by the module.
 
-Nếu cần duyệt tập dữ liệu lớn hoặc đang thay đổi, có thể phải chọn cơ chế scrolling/keyset và bộ khóa phù hợp với khả năng module. Việc thêm `Top100` không tự tạo ra một cursor hoặc một snapshot xuyên nhiều lần đọc.
+If you need to iterate over large or changing datasets, you may need scrolling/keyset mechanisms and key tuples suited to module capabilities. Adding `Top100` does not create a cursor or a snapshot across multiple reads.
 
-Các ví dụ giả định `createdAt` và `total` không null. Nếu cho phép null, cần xác định ngữ nghĩa thứ tự null của kho dữ liệu. Gợi ý null handling trong sort không phải cam kết rằng mọi module đều thực thi giống nhau.
+The examples assume `createdAt` and `total` are non-null. If nulls are allowed, check the data store's null-ordering semantics. Null-handling hints on sorts are not a promise that every module executes them identically.
 
-## 11. Giới hạn ở repository khác với cắt danh sách trong Java
+## 11. Limiting in the Repository Differs from Slicing a List in Java
 
-Ví dụ chỉ cắt sau khi đã nhận danh sách:
+Example that slices only after receiving the list:
 
 ```java
 List<PurchaseOrder> all = repository
@@ -448,49 +448,49 @@ List<PurchaseOrder> all = repository
 List<PurchaseOrder> firstThree = all.stream().limit(3).toList();
 ```
 
-Đoạn trên có thể đã tải toàn bộ entity khớp điều kiện trước khi giữ ba phần tử trong Java. Một derived query `Top3` biểu đạt nhu cầu giới hạn ngay tại tầng truy vấn, cho phép module áp dụng cơ chế phù hợp.
+The snippet above may have loaded every matching entity before keeping three elements in Java. A `Top3` derived query expresses the limit intent at the query layer, allowing the module to apply an appropriate mechanism.
 
-Tuy nhiên, giới hạn nhỏ không bảo đảm chi phí nhỏ trong mọi trường hợp:
+However, a small limit does not guarantee low cost in every case:
 
-- Cơ sở dữ liệu có thể phải quét hoặc sort nhiều dữ liệu để tìm ba hàng đầu.
-- Chỉ mục không phù hợp có thể khiến predicate và thứ tự tốn kém.
-- Join và việc tải quan hệ có thể làm số dòng trung gian lớn hơn số entity trả về.
-- Một số cấu trúc fetch join với phân trang/giới hạn trong JPA có hạn chế riêng hoặc có thể dẫn tới xử lý trong bộ nhớ, tùy provider và cấu hình.
+- The database may still have to scan or sort lots of data to find the top three rows.
+- Unsuitable indexes can make predicates and sorting expensive.
+- Joins and relationship fetching can make intermediate row counts larger than the returned entity count.
+- Certain fetch-join combinations with pagination/limits in JPA have specific restrictions or can lead to in-memory processing depending on provider and configuration.
 
-Với ví dụ lọc theo tenant, trạng thái rồi xếp theo thời điểm, có thể xem xét chỉ mục phù hợp với hình dạng truy vấn. Lựa chọn cụ thể phải dựa trên hệ quản trị, phân bố dữ liệu và execution plan thực tế, không chỉ dựa trên việc tên phương thức có chữ `Top`.
+For the example filtering by tenant and status then sorting by timestamp, consider indexes matching the query shape. Concrete choices must rest on the database engine, data distribution, and real execution plans, not merely on having `Top` in the method name.
 
-Cũng không suy từ `findTop100By...` sang kết luận `deleteTop100By...` sẽ xóa theo lô đúng 100 entity. Hỗ trợ giới hạn cho truy vấn đọc không tự áp dụng cho thao tác xóa ở mọi module.
+Nor should you infer from `findTop100By...` that `deleteTop100By...` deletes batches of exactly 100 entities. Limit support for read queries does not automatically carry over to delete operations in every module.
 
-## 12. Tên phương thức chỉ có hiệu lực theo nguồn truy vấn đang được dùng
+## 12. Method Names Only Apply According to the Active Query Source
 
-Những diễn giải trong bài dành cho truy vấn được suy diễn từ tên. Nếu phương thức có implementation từ fragment hoặc được giải quyết bằng một truy vấn khai báo, phải xem hợp đồng của cơ chế đó.
+The interpretations in this lesson apply to queries derived from the method name. If a method has a fragment implementation or resolves to a declared query, follow the contract of that mechanism.
 
-Đặc biệt, thêm `First` vào tên của một phương thức có `@Query` không phải một cách phổ quát để sửa nội dung JPQL/SQL đã khai báo thành truy vấn có giới hạn. Tương tự, `OrderBy` trong tên không được mặc định là sẽ viết lại mọi named query.
+In particular, adding `First` to a method annotated with `@Query` is not a universal way to rewrite declared JPQL/SQL into a limited query. Likewise, `OrderBy` in a method name must not be assumed to rewrite every named query.
 
-Nếu có truy vấn khai báo, cần dùng cách sort, paging hoặc giới hạn mà module hỗ trợ cho loại truy vấn đó. Trước khi chẩn đoán “Top không hoạt động”, hãy xác định liệu phương thức có thật sự đang đi qua cơ chế suy diễn hay không.
+With declared queries, use the sorting, pagination, or limiting mechanisms supported by the module for that query type. Before diagnosing "Top is not working," check whether the method is actually going through name derivation.
 
-Metadata auditing cũng cần được hiểu riêng. Một trường thời gian được hạ tầng auditing ghi nhận có thể được dùng làm khóa sort nếu mapping cho phép, nhưng auditing không tự chọn thứ tự mặc định hay bảo đảm giá trị đó biểu đạt đúng khái niệm “mới nhất” mà nghiệp vụ yêu cầu.
+Auditing metadata must also be understood separately. A timestamp populated by auditing infrastructure can serve as a sort key if mapping allows, yet auditing does not choose a default order or guarantee that value expresses the exact "newest" concept required by the business.
 
-## 13. Các lỗi dễ gặp và cách chỉnh
+## 13. Common Mistakes and Fixes
 
-| Biểu hiện | Nguyên nhân có thể có | Hướng xử lý |
+| Symptom | Possible Cause | How to Address |
 | --- | --- | --- |
-| Lấy một đơn nhưng không phải đơn mới nhất | Có `First` nhưng không có sort phù hợp | Thêm `OrderByCreatedAtDesc` và khóa phụ thích hợp |
-| Kết quả đổi thứ tự khi trùng thời điểm | Thiếu khóa cuối phân định duy nhất | Thêm `id` hoặc bộ khóa duy nhất phù hợp |
-| Phương thức trả rất nhiều entity | Có `OrderBy` nhưng không có giới hạn/phân trang | Chọn `TopN`, `Limit` hoặc `Pageable` theo nhu cầu |
-| Lỗi thuộc tính trong tên hoặc Sort | Dùng tên cột SQL hay tên Java cũ | Đối chiếu metadata domain và đường dẫn thuộc tính |
-| `Top5` trả hai phần tử | Chỉ có hai entity khớp điều kiện | Xem đó là kết quả bình thường nếu dữ liệu đúng |
-| `Optional` không phù hợp với Top nhiều kết quả | Hợp đồng cardinality không khớp | Chọn kiểu nhiều phần tử được module hỗ trợ |
-| Truyền sort mà ưu tiên chính không đổi | Vẫn có OrderBy tĩnh được kết hợp trước | Thiết kế một nguồn thứ tự rõ ràng hoặc kiểm tra thứ tự kết hợp |
-| Không biết còn dữ liệu sau TopN hay không | Danh sách không có metadata tiếp tục | Chọn `Slice`/`Page` hoặc API phù hợp với module |
-| Top mỗi nhóm bị hiểu thành Top toàn tập | Giới hạn toàn truy vấn không phải phép xếp hạng từng nhóm | Thiết kế truy vấn grouping/ranking riêng khi cần |
-| Tên có First nhưng truy vấn khai báo không giới hạn | Giả định keyword tên sẽ sửa truy vấn khai báo | Kiểm tra nguồn truy vấn và cơ chế giới hạn tương ứng |
+| Gets one order, but not the newest | Has `First` without appropriate sorting | Add `OrderByCreatedAtDesc` and a suitable tie-breaker |
+| Result order shifts when timestamps match | Missing a unique tie-breaker key | Add `id` or an appropriate unique key tuple |
+| Method returns huge numbers of entities | Has `OrderBy` without limit/pagination | Choose `TopN`, `Limit`, or `Pageable` as needed |
+| Property error in name or Sort | Used SQL column name or old Java name | Cross-check domain metadata and property path |
+| `Top5` returns two elements | Only two entities match the condition | Treat as normal if data matches expectations |
+| `Optional` fails with multi-result Top | Cardinality contract mismatch | Pick a multi-element type supported by the module |
+| Passing sort leaves primary priority unchanged | Static `OrderBy` is still combined ahead | Use a single clear sort source or verify merge order |
+| Cannot tell if more data exists after TopN | List lacks continuation metadata | Choose `Slice`/`Page` or module-appropriate API |
+| Per-group top mistaken for global top | Whole-query limit is not per-group ranking | Design dedicated grouping/ranking query when needed |
+| Name has First yet declared query is unlimited | Assumed name keyword modifies declared query | Check query source and corresponding limit mechanism |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1: Đọc đúng tên phương thức
+### Exercise 1: Read the Method Name Accurately
 
-Đọc chữ ký sau thành yêu cầu nghiệp vụ:
+Translate this signature into business requirements:
 
 ```java
 List<PurchaseOrder> findTop5ByTenantIdAndStatusOrderByTotalDescCreatedAtAscIdAsc(
@@ -498,47 +498,47 @@ List<PurchaseOrder> findTop5ByTenantIdAndStatusOrderByTotalDescCreatedAtAscIdAsc
         OrderStatus status);
 ```
 
-**Gợi ý:** chọn đơn đúng tenant và trạng thái, ưu tiên tổng tiền lớn hơn, nếu bằng tiền ưu tiên thời điểm tạo sớm hơn, nếu vẫn bằng thì dùng id tăng dần, cuối cùng trả tối đa năm đơn.
+**Hint:** select orders with the matching tenant and status, prioritize larger totals, break total ties by earlier creation timestamp, break remaining ties by ascending id, and finally return at most five orders.
 
-### Bài 2: Sửa hợp đồng “đơn mới nhất”
+### Exercise 2: Fix the "Newest Order" Contract
 
-Một phương thức đang là:
+An existing method is:
 
 ```java
 Optional<PurchaseOrder> findFirstByTenantIdAndStatus(
         String tenantId, OrderStatus status);
 ```
 
-Caller dùng nó như “đơn mới nhất”. Hãy sửa tên để ý định rõ ràng trên mô hình đã cho.
+The caller treats it as "newest order." Fix the name so intent is explicit on the given model.
 
-**Gợi ý:** dùng `findFirstByTenantIdAndStatusOrderByCreatedAtDescIdDesc(...)`. Sau đó xác nhận `createdAt` thật sự là thời điểm mà nghiệp vụ muốn so sánh.
+**Hint:** use `findFirstByTenantIdAndStatusOrderByCreatedAtDescIdDesc(...)`. Then confirm `createdAt` is genuinely the timestamp the business wants to compare.
 
-### Bài 3: Chọn danh sách, Slice hay Page
+### Exercise 3: Choose List, Slice, or Page
 
-Chọn hợp đồng khởi đầu cho ba màn hình:
+Pick the starting contract for three screens:
 
-1. Widget hiển thị tối đa năm đơn mới nhất.
-2. Danh sách có nút “xem tiếp”, không hiển thị tổng số.
-3. Bảng có chỉ số trang và tổng số kết quả.
+1. A widget displaying up to five newest orders.
+2. A list with a "load more" button, not showing a total count.
+3. A table showing page numbers and total result count.
 
-**Gợi ý:** lần lượt xem xét danh sách giới hạn `Top5`, `Slice` với `Pageable`, và `Page` với `Pageable`, sau khi xác nhận module hỗ trợ các kiểu kết quả tương ứng.
+**Hint:** respectively consider a `Top5`-bounded list, `Slice` with `Pageable`, and `Page` with `Pageable`, after verifying module support for the respective return types.
 
-### Bài 4: Kiểm tra các trường hợp làm lộ lỗi thứ tự
+### Exercise 4: Test Cases That Expose Ordering Bugs
 
-Khi tích hợp phương thức Top3 vào ứng dụng, dữ liệu kiểm tra nên có:
+When integrating a `Top3` method into an application, test data should include:
 
-- Nhiều hơn ba đơn khớp điều kiện để giới hạn thực sự có tác dụng.
-- Hai đơn trùng `createdAt` để xác nhận khóa phụ `id`.
-- Một đơn mới hơn nhưng sai tenant hoặc sai trạng thái để kiểm tra phạm vi lọc.
-- Ít hơn ba đơn và không có đơn nào để xác nhận kích thước kết quả hợp lệ.
+- More than three matching orders so the limit actually takes effect.
+- Two orders with identical `createdAt` to verify the `id` tie-breaker.
+- A newer order belonging to the wrong tenant or wrong status to verify filter scope.
+- Fewer than three orders and zero orders to confirm valid result sizes.
 
-Nếu còn kiểm tra phân trang, cần đi qua trang sau và metadata tổng/tiếp tục theo hợp đồng đã chọn. Chỉ kiểm tra danh sách đầu có ba phần tử không đủ để chứng minh thứ tự, phạm vi lọc và semantics trang đều đúng.
+If pagination is also tested, step through subsequent pages and check total/continuation metadata per the chosen contract. Checking only that the first list has three items is not enough to prove ordering, filter scope, and page semantics are all correct.
 
-## 15. Các điểm cần nhớ
+## 15. Key Takeaways
 
-- `OrderBy` mô tả thứ tự tĩnh, `First` và `Top` mô tả giới hạn; thiếu sort thì “đầu tiên” chưa có nghĩa nghiệp vụ xác định.
-- `First` và `Top` có thể dùng thay nhau trong cơ chế suy diễn tương ứng; không ghi số thì giới hạn mặc định là một.
-- Giới hạn N là tối đa N kết quả, không phải cam kết luôn đủ N và không phải lấy riêng phần tử thứ N.
-- Khóa phụ duy nhất giúp thứ tự rõ ràng trên dữ liệu không đổi, nhưng không tạo snapshot nhất quán giữa nhiều lần truy vấn.
-- `Sort`, `Limit`, `Pageable`, `Slice` và `Page` giải quyết những nhu cầu khác nhau; cần chọn tổ hợp được module hỗ trợ và kiểu trả về phù hợp.
-- Giới hạn kết quả, ánh xạ projection, hiệu năng và khả năng của từng kho dữ liệu phải được xét cùng nhau; tên phương thức không thay thế việc hiểu nguồn truy vấn thực tế.
+- `OrderBy` expresses static ordering, while `First` and `Top` express limits; without sorting, "first" has no defined business meaning.
+- `First` and `Top` are interchangeable in supporting derivation mechanisms; omitting a number defaults the limit to one.
+- A limit of N means at most N results, not a promise of always getting N and not fetching the Nth element alone.
+- A unique tie-breaker makes ordering deterministic on static data, yet does not create a consistent snapshot across multiple queries.
+- `Sort`, `Limit`, `Pageable`, `Slice`, and `Page` address different needs; choose combinations and return types supported by the module.
+- Result limits, projection mappings, performance, and per-store capabilities must be evaluated together; a method name does not replace understanding the actual query source.

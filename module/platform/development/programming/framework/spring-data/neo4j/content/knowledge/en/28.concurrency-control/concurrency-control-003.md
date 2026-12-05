@@ -1,38 +1,38 @@
-# Version khởi tạo, phát hiện entity mới và cập nhật version
+# Initial Version, New Entity Detection, and Version Updates
 
-Khi nhiều request cùng đọc và sửa một node Neo4j, request ghi sau có thể đang giữ một bản entity cũ. Nếu cứ lưu bản cũ đó, thay đổi mới hơn của request khác có thể bị ghi đè. Spring Data Neo4j (SDN) hỗ trợ optimistic locking bằng annotation `@Version`: mỗi entity mang một số version, SDN kiểm tra version khi cập nhật và tăng version sau khi ghi thành công.
+When multiple requests concurrently read and modify a Neo4j node, the later write request may be holding a stale copy of the entity. If that stale copy is saved as-is, a newer change from another request can be overwritten. Spring Data Neo4j (SDN) supports optimistic locking using the `@Version` annotation: each entity carries a version number, SDN checks the version on update, and increments the version after a successful write.
 
-`@Version` còn tham gia vào việc xác định entity mới hay đã tồn tại. Điều này đặc biệt quan trọng khi ứng dụng dùng business ID được gán ngay lúc tạo object: ID đã có giá trị không chứng minh node đã tồn tại trong graph. Với một trường version kiểu `Long`, giá trị `null` biểu thị entity mới; sau lần insert đầu tiên, SDN khởi tạo version bằng `0`. Các lần cập nhật tiếp theo tăng version lên `1`, `2` và tiếp tục như vậy.
+`@Version` also participates in determining whether an entity is new or already exists. This is especially important when the application uses a business ID assigned at object creation time: having a non-null ID does not prove the node already exists in the graph. With a `Long` version field, `null` indicates a new entity; after the first insert, SDN initializes the version to `0`. Subsequent updates increment the version to `1`, `2`, and so on.
 
-## 1. `@Version` giải quyết vấn đề gì?
+## 1. What Problem Does `@Version` Solve?
 
-Giả sử hai người dùng cùng mở một tài liệu có version `4`:
+Suppose two users simultaneously open a document at version `4`:
 
-1. Người dùng A đổi tiêu đề và lưu thành công. Version trong database tăng từ `4` lên `5`.
-2. Người dùng B vẫn giữ object đã đọc trước đó, trong đó version vẫn là `4`.
-3. Khi B lưu, SDN phát hiện version `4` không còn là version hiện tại trong database và từ chối cập nhật.
+1. User A changes the title and saves successfully. The version in the database increases from `4` to `5`.
+2. User B still holds the previously read object, in which the version is still `4`.
+3. When B saves, SDN detects that version `4` is no longer the current version in the database and rejects the update.
 
-Nếu không có kiểm tra version, B có thể ghi đè dữ liệu mới của A bằng một bản cũ. Với optimistic locking, ứng dụng phát hiện xung đột và có thể yêu cầu tải lại dữ liệu trước khi người dùng chỉnh sửa tiếp.
+Without version checking, B could overwrite A's newer data with a stale copy. With optimistic locking, the application detects the conflict and can prompt to reload the data before the user continues editing.
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant DB as Neo4j
-    A->>DB: Đọc Document, version = 4
-    B->>DB: Đọc Document, version = 4
-    A->>DB: Save với expected version = 4
-    DB-->>A: Thành công, version = 5
-    B->>DB: Save với expected version = 4
+    A->>DB: Read Document, version = 4
+    B->>DB: Read Document, version = 4
+    A->>DB: Save with expected version = 4
+    DB-->>A: Success, version = 5
+    B->>DB: Save with expected version = 4
     DB-->>B: OptimisticLockingFailureException
-    B->>DB: Đọc lại Document, version = 5
+    B->>DB: Re-read Document, version = 5
 ```
 
-`@Version` không khóa node trong suốt thời gian người dùng chỉnh sửa. Nó kiểm tra rằng dữ liệu vẫn ở phiên bản mà entity đã đọc khi ứng dụng gửi thao tác cập nhật.
+`@Version` does not lock the node while the user is editing. It verifies that the data is still at the version the entity read when the application submits the update operation.
 
-## 2. Khai báo trường version trong entity
+## 2. Declaring the Version Field in an Entity
 
-SDN sử dụng `@Version` của Spring Data Commons. Với SDN, trường này nên có kiểu `Long` (wrapper), không dùng `long` primitive:
+SDN uses `@Version` from Spring Data Commons. In SDN, this field should have type `Long` (wrapper), not primitive `long`:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -53,7 +53,7 @@ public class Document {
     public Document(String documentId, String title) {
         this.documentId = documentId;
         this.title = title;
-        // version để null trước lần save đầu tiên
+        // version left null before the first save
     }
 
     public String getDocumentId() {
@@ -74,68 +74,68 @@ public class Document {
 }
 ```
 
-Các điểm cần nhớ:
+Points to remember:
 
-- `@Id` xác định danh tính entity; `@Version` xác định phiên bản dữ liệu đã đọc.
-- Hai trường có nhiệm vụ khác nhau và không thay thế cho nhau.
-- Trường `version` nên là `Long` để biểu diễn được trạng thái `null` trước insert.
-- Không tự gán hoặc tăng version trong logic nghiệp vụ. SDN quản lý giá trị này.
-- Entity cần một trường `@Version` được ánh xạ để SDN có thể dùng optimistic locking và state detection.
+- `@Id` defines the entity's identity; `@Version` defines the version of the data that was read.
+- The two fields serve different purposes and do not replace each other.
+- The `version` field should be `Long` so it can represent the `null` state before insert.
+- Do not manually assign or increment the version in business logic. SDN manages this value.
+- An entity needs a mapped `@Version` field for SDN to use optimistic locking and state detection.
 
-## 3. Vì sao giá trị ban đầu là `null`, sau insert là `0`?
+## 3. Why Is the Initial Value `null`, and `0` After Insert?
 
-Với `Long`, Java khởi tạo trường instance chưa được gán giá trị thành `null`. SDN sử dụng giá trị này để nhận diện entity mới khi có `@Version`:
+With `Long`, Java initializes an unassigned instance field to `null`. SDN uses this value to detect a new entity when `@Version` is present:
 
-| Thời điểm | Giá trị `version` trong entity | Ý nghĩa |
+| Point in Time | `version` Value in Entity | Meaning |
 | --- | ---: | --- |
-| Vừa tạo object trong Java | `null` | Entity mới, chưa được lưu |
-| Sau lần insert đầu tiên | `0` | Entity đã tồn tại trong graph |
-| Sau lần update thành công đầu tiên | `1` | Phiên bản dữ liệu mới |
-| Sau lần update tiếp theo | `2` | Phiên bản dữ liệu mới hơn |
+| Object just created in Java | `null` | New entity, not yet saved |
+| After the first insert | `0` | Entity already exists in the graph |
+| After the first successful update | `1` | Newer data version |
+| After the next update | `2` | Even newer data version |
 
-Giá trị version được lưu trên node như một property. Có thể kiểm tra trạng thái bằng Cypher:
+The version value is stored on the node as a property. You can inspect its state with Cypher:
 
 ```cypher
 MATCH (d:Document {documentId: $documentId})
 RETURN d.version AS version
 ```
 
-Vì vậy, không nên khai báo `private Long version = 0L;` cho entity mới nếu muốn SDN nhận diện nó bằng version. Một giá trị `Long` version khác `null` được xem là trạng thái đã tồn tại; khi dùng business ID, điều này có thể khiến SDN đi vào nhánh update thay vì insert.
+Therefore, you should not declare `private Long version = 0L;` for a new entity if you want SDN to detect it via version. A non-`null` `Long` version value is treated as an existing state; when using a business ID, this can cause SDN to take the update path instead of insert.
 
-Không nên dùng `long` primitive cho trường version. Primitive không thể biểu diễn `null`, trong khi SDN cần trạng thái chưa khởi tạo rõ ràng; tài liệu SDN yêu cầu trường `@Version` có kiểu `Long`.
+Do not use primitive `long` for the version field. Primitives cannot represent `null`, whereas SDN needs an explicit uninitialized state; the SDN documentation requires the `@Version` field to be of type `Long`.
 
-## 4. Phát hiện entity mới: `@Id` và `@Version`
+## 4. Detecting New Entities: `@Id` and `@Version`
 
-Spring Data cần biết `save(entity)` phải insert hay update. Nếu không có version property, cách mặc định thường là kiểm tra identifier: ID chưa được gán (hoặc `0` với một số kiểu primitive) thì entity được coi là mới; ID đã có giá trị thì được coi là đã tồn tại.
+Spring Data needs to know whether `save(entity)` should insert or update. If there is no version property, the default approach is usually to inspect the identifier: an unassigned ID (or `0` for certain primitive types) means the entity is considered new; an assigned ID means it is considered existing.
 
-Khi có `@Version`, Spring Data dùng version property để xác định trạng thái mới:
+When `@Version` is present, Spring Data uses the version property to determine newness:
 
-- `version == null` với kiểu `Long`: entity mới.
-- `version` đã có giá trị: entity được coi là đã tồn tại.
-- Nếu không có version property, cơ chế phát hiện quay về kiểm tra ID.
+- `version == null` with type `Long`: new entity.
+- `version` already has a value: the entity is considered existing.
+- If there is no version property, state detection falls back to checking the ID.
 
-Điều này giải quyết tình huống business ID được ứng dụng gán trước khi lưu:
+This solves the scenario where a business ID is assigned by the application before saving:
 
 ```java
-Document document = new Document("DOC-2026-001", "Bản nháp");
-// documentId đã có giá trị, nhưng version vẫn null.
+Document document = new Document("DOC-2026-001", "Draft");
+// documentId already has a value, but version is still null.
 Document saved = documentRepository.save(document);
 ```
 
-Vì `version` là `null`, SDN có thể nhận diện object là mới dù `documentId` đã được gán. Sau insert, version được khởi tạo thành `0` và entity được đánh dấu là đã tồn tại.
+Because `version` is `null`, SDN can recognize the object as new even though `documentId` is already populated. After insert, the version is initialized to `0` and the entity is marked as existing.
 
-### So sánh hai chiến lược ID
+### Comparing the Two ID Strategies
 
-| Kiểu ID | Trước khi lưu | Cách nhận diện entity mới |
+| ID Type | Before Saving | How New Entities Are Detected |
 | --- | --- | --- |
-| ID do Neo4j/SDN sinh (`@Id @GeneratedValue Long`) | ID là `null`, version là `null` | ID chưa có giá trị đã chỉ ra entity mới; version bổ sung optimistic locking |
-| Business ID do ứng dụng gán (`@Id String`) | ID đã có giá trị, version là `null` | `@Version` cần thiết để phân biệt object mới với object đã đọc từ database |
+| Neo4j/SDN-generated ID (`@Id @GeneratedValue Long`) | ID is `null`, version is `null` | Unassigned ID already indicates a new entity; version adds optimistic locking |
+| Application-assigned business ID (`@Id String`) | ID already has a value, version is `null` | `@Version` is required to distinguish a new object from one read from the database |
 
-Với business ID, tài liệu SDN nêu rõ `@Version` là bắt buộc để framework biết entity đã được persist hay chưa. Nếu chỉ gán ID và không cung cấp version, SDN không thể suy ra một object có ID đó là object mới hay entity đã tồn tại; nó có thể coi object là mới.
+With business IDs, the SDN documentation explicitly states that `@Version` is mandatory so the framework knows whether the entity has already been persisted. If you only assign an ID and provide no version, SDN cannot infer whether an object with that ID is a new object or an existing entity; it may treat the object as new.
 
-Business ID vẫn cần tính duy nhất. `@Version` không tạo unique constraint và không ngăn hai request cùng tạo hai node có cùng business ID. Hãy tạo uniqueness constraint trong Neo4j cho key nghiệp vụ và xử lý xung đột tạo mới theo quy tắc của ứng dụng.
+Business IDs still require uniqueness. `@Version` does not create a unique constraint and does not prevent two requests from simultaneously creating two nodes with the same business ID. Create a uniqueness constraint in Neo4j for the business key and handle creation conflicts according to your application's rules.
 
-Ví dụ constraint cho `Document`:
+Example constraint for `Document`:
 
 ```cypher
 CREATE CONSTRAINT document_id_unique IF NOT EXISTS
@@ -143,9 +143,9 @@ FOR (d:Document)
 REQUIRE d.documentId IS UNIQUE
 ```
 
-## 5. Lần insert đầu tiên: SDN khởi tạo version
+## 5. First Insert: SDN Initializes the Version
 
-Repository có thể khai báo bình thường:
+The repository can be declared normally:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -155,7 +155,7 @@ public interface DocumentRepository
 }
 ```
 
-Service tạo entity mới và lưu:
+The service creates a new entity and saves it:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -183,30 +183,30 @@ public class DocumentService {
 }
 ```
 
-Sau khi lưu thành công, object trả về từ `save` có version ban đầu `0`. Hãy sử dụng object được trả về để tiếp tục thao tác, đặc biệt khi entity có field bất biến hoặc có wither; không nên giả định mọi kiểu entity đều được cập nhật tại chỗ.
+After a successful save, the object returned from `save` has an initial version of `0`. Use the returned object for subsequent operations, especially when the entity has immutable fields or withers; do not assume every entity type is updated in place.
 
-Trạng thái có thể hình dung như sau:
+The state flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Tạo Document, version = null] --> B[repository.save]
-    B --> C[SDN nhận diện entity mới]
-    C --> D[Insert node vào Neo4j]
-    D --> E[Khởi tạo version = 0]
-    E --> F[Entity đã persisted]
+    A[Create Document, version = null] --> B[repository.save]
+    B --> C[SDN detects new entity]
+    C --> D[Insert node into Neo4j]
+    D --> E[Initialize version = 0]
+    E --> F[Entity is persisted]
 ```
 
-Giá trị version là metadata kỹ thuật để kiểm soát cập nhật. Không dùng nó làm mã đơn hàng, số thứ tự nghiệp vụ hoặc dấu thời gian.
+The version value is technical metadata for controlling updates. Do not use it as an order number, business sequence number, or timestamp.
 
-## 6. Cập nhật entity: kiểm tra version cũ và tăng version mới
+## 6. Updating an Entity: Checking the Old Version and Incrementing the New Version
 
-Khi đọc entity từ repository, SDN nạp giá trị version đang lưu trong graph. Khi `save` entity đó, SDN dùng version trong object làm expected version:
+When reading an entity from a repository, SDN loads the version value stored in the graph. When calling `save` on that entity, SDN uses the version in the object as the expected version:
 
-1. Tìm node theo định danh và version mà entity đang giữ.
-2. Nếu version khớp, ghi các thay đổi và tăng version.
-3. Nếu version không còn khớp, từ chối update và ném `OptimisticLockingFailureException`.
+1. Find the node by its identifier and the version held by the entity.
+2. If the version matches, write the changes and increment the version.
+3. If the version no longer matches, reject the update and throw `OptimisticLockingFailureException`.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -220,36 +220,36 @@ public Document rename(String documentId, String newTitle) {
 }
 ```
 
-Nếu version trước khi lưu là `0`, sau update thành công entity trả về có version `1`. Nếu version là `7`, sau update thành công version mới là `8`. Ứng dụng không cần tự tăng trường version.
+If the version before saving is `0`, after a successful update the returned entity has version `1`. If the version is `7`, after a successful update the new version is `8`. The application does not need to manually increment the version field.
 
-Version được tăng khi SDN cập nhật entity qua cơ chế persistence có hỗ trợ `@Version`. Không tăng version trong getter, setter hoặc service trước khi gọi `save`, vì điều đó làm sai giá trị mà SDN cần dùng để kiểm tra bản dữ liệu đã đọc.
+The version is incremented when SDN updates the entity through the `@Version`-aware persistence mechanism. Do not increment the version in getters, setters, or services before calling `save`, because doing so corrupts the value SDN needs to verify the read copy of the data.
 
-## 7. Hai request cập nhật cùng một entity
+## 7. Two Requests Updating the Same Entity
 
-Giả sử node `Document` đang có `version = 3`:
+Suppose node `Document` currently has `version = 3`:
 
-| Bước | Request A | Request B | Version trong Neo4j |
+| Step | Request A | Request B | Version in Neo4j |
 | --- | --- | --- | ---: |
-| 1 | Đọc entity, version 3 | Đọc entity, version 3 | 3 |
-| 2 | Sửa tiêu đề | Sửa nội dung | 3 |
-| 3 | Save thành công | Chưa lưu | 4 |
-| 4 | Hoàn tất | Save với version 3 bị từ chối | 4 |
+| 1 | Read entity, version 3 | Read entity, version 3 | 3 |
+| 2 | Edit title | Edit content | 3 |
+| 3 | Save succeeds | Not saved yet | 4 |
+| 4 | Done | Save with version 3 rejected | 4 |
 
-Request B nhận `OptimisticLockingFailureException` của Spring Data. Điều đó cho biết entity đã thay đổi kể từ khi B đọc nó. Ứng dụng không nên bỏ qua lỗi rồi tiếp tục dùng object cũ.
+Request B receives Spring Data's `OptimisticLockingFailureException`. This indicates that the entity has changed since B read it. The application should not ignore the error and continue using the stale object.
 
-Một cách xử lý thường gặp là:
+A common handling flow is:
 
-1. Kết thúc transaction đã gặp optimistic locking failure.
-2. Tải lại entity để nhận version mới nhất.
-3. Kiểm tra thay đổi của người dùng có còn hợp lệ với dữ liệu mới không.
-4. Áp dụng lại ý định nghiệp vụ trên object mới và lưu trong transaction mới.
-5. Giới hạn số lần retry; nếu vẫn xung đột, trả lỗi phù hợp để người dùng quyết định.
+1. End the transaction that encountered the optimistic locking failure.
+2. Reload the entity to obtain the latest version.
+3. Verify whether the user's change is still valid against the new data.
+4. Reapply the business intent on the new object and save in a new transaction.
+5. Bound the number of retries; if conflicts persist, return an appropriate error for the user to decide.
 
-Không retry bằng cách gọi `save` lặp lại trên cùng object stale. Version của object đó vẫn cũ và lần ghi tiếp theo sẽ tiếp tục thất bại.
+Do not retry by calling `save` repeatedly on the same stale object. That object's version is still stale, and the next write will continue to fail.
 
-## 8. Ví dụ retry có giới hạn
+## 8. Bounded Retry Example
 
-Retry chỉ phù hợp khi nghiệp vụ có thể đọc lại và áp dụng lại một cách an toàn. Ví dụ đổi tiêu đề có thể tải bản mới nhất rồi thử lại:
+Retries are only appropriate when the business operation can safely re-read and reapply. For example, renaming a title can load the latest copy and try again:
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -307,15 +307,15 @@ public class DocumentRenameAttemptService {
 }
 ```
 
-Trong ví dụ, đặt hai class trong hai file Java riêng. `DocumentRenameService` gọi `DocumentRenameAttemptService` thông qua bean được inject, nên mỗi lần thử đi qua Spring proxy và có transaction riêng. Nếu gọi method `@Transactional` bằng self-invocation trong cùng object, proxy mặc định sẽ không mở transaction mới như mong muốn.
+In the example, the two classes are placed in separate Java files. `DocumentRenameService` invokes `DocumentRenameAttemptService` through an injected bean, so each attempt passes through the Spring proxy and gets its own transaction. Calling a `@Transactional` method via self-invocation inside the same object will not make the default proxy open a new transaction as intended.
 
-Đây chỉ là ví dụ cơ chế. Nếu hai người dùng thay đổi cùng một field theo hai ý định khác nhau, tự động áp dụng lại thay đổi cuối có thể không đúng nghiệp vụ. Khi đó nên trả conflict cho client hoặc dùng quy tắc merge rõ ràng. Retry không thay thế quyết định nghiệp vụ.
+This is only a mechanism example. If two users modify the same field with two different intentions, automatically reapplying the last change may be wrong for the business domain. In that case, return a conflict to the client or use explicit merge rules. Retries do not replace business decisions.
 
-## 9. Version và custom Cypher
+## 9. Version and Custom Cypher
 
-`@Version` được SDN áp dụng trong quy trình persistence entity. Một câu Cypher tự viết bằng `Neo4jClient`, `@Query` hoặc Driver không tự động nhận optimistic locking chỉ vì entity class có field `@Version`.
+`@Version` is applied by SDN within the entity persistence workflow. A hand-written Cypher query via `Neo4jClient`, `@Query`, or the Driver does not automatically receive optimistic locking just because the entity class has a `@Version` field.
 
-Nếu tự viết lệnh cập nhật, query phải tự kiểm tra expected version và tăng version một cách nguyên tử. Ví dụ minh họa:
+If you write your own update statement, the query must check the expected version and increment the version atomically. Illustrative example:
 
 ```cypher
 MATCH (d:Document {documentId: $documentId})
@@ -328,15 +328,15 @@ SET d.title = $title,
 RETURN d.version AS newVersion
 ```
 
-Nếu không có record trả về, có thể entity không tồn tại hoặc version đã thay đổi. Ứng dụng cần phân biệt hai trường hợp nếu API nghiệp vụ yêu cầu, ví dụ kiểm tra tồn tại riêng hoặc trả một lỗi conflict phù hợp. Không được bỏ điều kiện `WHERE d.version = $expectedVersion` rồi chỉ tăng version; như vậy không còn kiểm tra bản dữ liệu cũ.
+If no record is returned, either the entity does not exist or the version has changed. The application needs to distinguish the two cases if the business API requires it, for example by checking existence separately or returning an appropriate conflict error. Never omit `WHERE d.version = $expectedVersion` and only increment the version; doing so stops checking for stale reads.
 
-Neo4j không có cú pháp Cypher tường minh để yêu cầu write lock. Hai dòng `SET`/`REMOVE` trên dùng một property tạm để lấy write lock trước khi đọc version; lock được giữ đến khi transaction kết thúc, còn property tạm được xóa ngay trong query. Cách này dựa trên cơ chế locking được mô tả trong Operations Manual và cần được kiểm thử trên phiên bản Neo4j đang triển khai. Chỉ đặt `WHERE d.version = ...` trước một lệnh `SET` trong cùng query chưa chắc đủ để đảm bảo kiểm tra diễn ra sau khi đã lấy lock.
+Neo4j has no explicit Cypher syntax to request a write lock. The two `SET`/`REMOVE` lines above use a temporary property to acquire a write lock before reading the version; the lock is held until the transaction ends, while the temporary property is removed immediately in the query. This approach relies on the locking behavior described in the Operations Manual and should be tested on your target Neo4j version. Simply placing `WHERE d.version = ...` before a `SET` clause in the same query may not guarantee the check occurs after the lock is acquired.
 
-## 10. Dữ liệu cũ chưa có property version
+## 10. Legacy Data Without a Version Property
 
-Nếu ứng dụng bật `@Version` cho label đã tồn tại từ trước, cần kiểm tra các node hiện có đã có property version hay chưa. Một node thiếu property `version` sẽ được ánh xạ thành `null`; với entity có `@Version`, `null` biểu thị entity mới. Nếu đưa code mới vào mà không chuẩn bị dữ liệu cũ, SDN có thể phân loại nhầm entity đã tồn tại thành entity mới.
+If the application enables `@Version` for a pre-existing label, check whether existing nodes already have the version property. A node missing the `version` property is mapped as `null`; on an entity with `@Version`, `null` denotes a new entity. If you deploy new code without preparing legacy data, SDN may misclassify existing entities as new entities.
 
-Hãy lên kế hoạch backfill trước khi triển khai mapping mới. Ví dụ, nếu toàn bộ node `Document` hiện tại là dữ liệu đã tồn tại và chưa có version:
+Plan a backfill before deploying the new mapping. For example, if all current `Document` nodes are existing data without a version yet:
 
 ```cypher
 MATCH (d:Document)
@@ -345,39 +345,39 @@ SET d.version = 0
 RETURN count(d) AS initializedCount
 ```
 
-Chỉ chạy migration sau khi xác nhận phạm vi label và ý nghĩa dữ liệu. Nếu một số node thực sự là bản ghi mới hoặc có quy tắc version riêng, cần điều chỉnh điều kiện thay vì gán hàng loạt. Với graph lớn, chia migration thành các batch phù hợp và theo dõi số node được cập nhật.
+Only run the migration after confirming the label scope and data semantics. If some nodes are genuinely new records or have custom version rules, adjust the condition instead of assigning in bulk. For large graphs, split the migration into appropriate batches and monitor the count of updated nodes.
 
-## 11. Các lỗi thường gặp
+## 11. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Entity mới bị xử lý như entity đã tồn tại | `Long version` đã được gán giá trị trước lần save đầu | Để version `null` trước insert |
-| Business ID đã có nhưng entity không insert | SDN dùng version khác null để nhận diện entity cũ | Không tự khởi tạo version; kiểm tra trạng thái entity |
-| Save entity stale thất bại | Một transaction khác đã tăng version | Tải lại entity và xử lý xung đột |
-| Version không tăng như mong đợi | Cập nhật bằng custom Cypher không quản lý version | Tự kiểm tra expected version và tăng trong cùng query |
-| Entity cũ bị nhận diện là mới sau khi bật `@Version` | Node cũ chưa có property version | Backfill version trước khi triển khai |
-| Version bị nhảy hoặc sai | Ứng dụng tự thay đổi trường version | Để SDN quản lý trường này |
-| Hai node trùng business ID | Không có uniqueness constraint hoặc xử lý insert đồng thời chưa đúng | Tạo constraint và xử lý lỗi vi phạm uniqueness |
-| Retry liên tục vẫn thất bại | Retry object cũ hoặc cạnh tranh ghi liên tục | Fetch lại trong transaction mới, giới hạn retry và trả conflict khi cần |
+| New entity is treated as an existing entity | `Long version` was assigned a value before the first save | Leave version `null` before insert |
+| Business ID is set, but entity does not insert | SDN uses non-null version to recognize existing entities | Do not initialize version manually; check entity state |
+| Saving a stale entity fails | Another transaction incremented the version | Reload the entity and handle the conflict |
+| Version does not increment as expected | Updates via custom Cypher do not manage version | Check expected version and increment it in the same query |
+| Old entity is recognized as new after enabling `@Version` | Legacy nodes lack the version property | Backfill version before deploying |
+| Version jumps or is wrong | Application modifies the version field manually | Let SDN manage this field |
+| Two nodes share the same business ID | Missing uniqueness constraint or improper concurrent insert handling | Create a constraint and handle uniqueness violations |
+| Continuous retries still fail | Retrying the stale object or continuous write contention | Re-fetch in a new transaction, bound retries, and return conflict when needed |
 
-## 12. Checklist khi dùng `@Version`
+## 12. Checklist When Using `@Version`
 
-1. Entity có một trường `@Version` kiểu `Long`.
-2. Trường version để `null` trước lần insert đầu tiên.
-3. Không gán hoặc tăng version thủ công trong code nghiệp vụ.
-4. Với business ID đã gán sẵn, dùng version để phân biệt entity mới và entity đã persist.
-5. Sau `save`, sử dụng entity trả về với version hiện tại.
-6. Khi cập nhật, xử lý `OptimisticLockingFailureException` bằng cách tải lại và đánh giá thay đổi.
-7. Retry toàn bộ use case trong transaction mới; không lưu lại object stale.
-8. Với custom Cypher, tự thêm expected-version predicate và tăng version nguyên tử.
-9. Khi bật version cho graph cũ, backfill property version trước khi dùng mapping mới.
-10. Tạo uniqueness constraint cho business ID; version không thay thế ràng buộc định danh.
+1. The entity has one `@Version` field of type `Long`.
+2. The version field is left `null` before the first insert.
+3. Do not manually assign or increment the version in business code.
+4. For pre-assigned business IDs, use version to distinguish new entities from persisted entities.
+5. After `save`, use the returned entity carrying the current version.
+6. On update, handle `OptimisticLockingFailureException` by reloading and evaluating the change.
+7. Retry the entire use case in a new transaction; do not re-save the stale object.
+8. For custom Cypher, add the expected-version predicate and atomic version increment yourself.
+9. When enabling versioning on an existing graph, backfill the version property before using the new mapping.
+10. Create a uniqueness constraint for business IDs; version does not replace identity constraints.
 
-## Kết luận
+## Conclusion
 
-Trong SDN, `@Version` vừa hỗ trợ optimistic locking vừa tham gia phát hiện entity mới. Với trường `Long`, giá trị `null` trước lần save đầu tiên cho biết entity chưa được persist; sau insert, SDN khởi tạo version bằng `0`, rồi tăng sau mỗi lần update thành công. Khi hai request lưu cùng một version, request đầu có thể cập nhật; request sau dùng version cũ sẽ nhận `OptimisticLockingFailureException`. Hãy để SDN quản lý version, tải lại entity trước khi retry và tự triển khai kiểm tra version nếu dùng custom Cypher. Với business ID hoặc graph cũ, đặc biệt chú ý state detection và migration property version.
+In SDN, `@Version` both supports optimistic locking and participates in new entity detection. With a `Long` field, a `null` value before the first save indicates an unpersisted entity; after insert, SDN initializes the version to `0`, then increments it after each successful update. When two requests save the same version, the first can update; the subsequent request using the stale version receives `OptimisticLockingFailureException`. Let SDN manage the version, reload the entity before retrying, and implement version checks manually if using custom Cypher. With business IDs or legacy graphs, pay special attention to state detection and version property migration.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1.2 — Metadata-based Mapping: Optimistic locking `@Version`](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 - [Spring Data Neo4j 8.1.2 — Handling and provisioning of unique IDs](https://docs.spring.io/spring-data/neo4j/reference/8.1/object-mapping/mapping-ids.html)

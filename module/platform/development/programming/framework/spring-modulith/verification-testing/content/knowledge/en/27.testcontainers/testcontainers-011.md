@@ -1,87 +1,87 @@
-# Phân biệt container test với mock test
+# Distinguishing Container Tests from Mock Tests
 
-## 1. Hai loại bằng chứng khác nhau, không phải hai cách viết cùng một test
+## 1. Two Different Kinds of Evidence, Not Two Ways to Write the Same Test
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, mục tiêu không chỉ là cho JUnit trả về màu xanh. Ta cần kiểm chứng **ranh giới kiến trúc** bằng `ApplicationModules` và luật phụ thuộc module, **hành vi của module** bằng `@ApplicationModuleTest`, cùng những hợp đồng tích hợp về sự kiện, cơ sở dữ liệu và message broker trước khi đưa chúng vào quality gate CI.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, the goal is not merely turning JUnit green. We need to verify **architectural boundaries** with `ApplicationModules` and module dependency rules, **module behavior** with `@ApplicationModuleTest`, and integration contracts across events, databases, and message brokers before admitting changes into the CI quality gate.
 
-Chủ đề **“Phân biệt container test với mock test”** trả lời câu hỏi:
+The topic **"Distinguishing Container Tests from Mock Tests"** answers the question:
 
-> Khi test dùng Mockito và khi test dùng PostgreSQL/Kafka/RabbitMQ Testcontainers, **mỗi test thực sự chứng minh điều gì, và không chứng minh được điều gì?**
+> When a test uses Mockito versus when a test uses PostgreSQL/Kafka/RabbitMQ Testcontainers, **what does each test actually prove, and what does it fail to prove?**
 
-**Mock test** thay một collaborator bằng đối tượng do test kiểm soát: test có thể quyết định giá trị trả về, ném lỗi và ghi nhận lời gọi. Nó phù hợp kiểm chứng **quyết định của thành phần đang test** khi đầu vào/cộng tác viên có hành vi đã định.
+**A mock test** replaces a collaborator with a test-controlled object: the test dictates return values, throws errors, and records invocations. It excels at verifying **the decisions of the component under test** given predetermined collaborator behavior.
 
-**Container test** chạy một dependency thật trong container (ví dụ PostgreSQL) để thực thi JDBC protocol, SQL, constraint hoặc transaction. Testcontainers chủ yếu cung cấp **hạ tầng thật có vòng đời test**; nó không tự sinh assertion đúng và không tự bảo đảm hệ thống bên ngoài production được mô phỏng đầy đủ.
+**A container test** runs a real dependency inside a container (such as PostgreSQL) to exercise the JDBC protocol, SQL, constraints, or transactions. Testcontainers primarily provides **real infrastructure with a test lifecycle**; it neither generates right assertions automatically nor guarantees the full external production ecosystem is modeled.
 
-| Câu hỏi | Mock test | Container test |
+| Question | Mock Test | Container Test |
 | --- | --- | --- |
-| Khi carrier trả về `STANDARD`, service có tạo đúng shipment không? | **Rất phù hợp** | Có thể kiểm chứng, nhưng container thường không cần |
-| Service có gọi repository đúng một lần và đúng tham số không? | **Trực tiếp** qua `verify(...)` | Quan sát hiệu ứng DB thường giá trị hơn đếm lời gọi |
-| Câu SQL `INSERT ... ON CONFLICT` có chạy trên PostgreSQL không? | **Không** | **Có**, nếu dùng PostgreSQL thật |
-| Primary key và `CHECK` constraint có được áp dụng không? | Chỉ mô phỏng lỗi nếu tự stub | **Có**, bằng ghi DB và assert exception |
-| Transaction có rollback dữ liệu sau SQL exception không? | Không chứng minh transaction manager/DB thật | **Có**, khi thao tác qua Spring transaction và DB thật |
-| Message thực sự tới Kafka topic/consumer không? | Mock producer **không chứng minh** | Có, khi broker container và consumer probe thật được dùng |
-| HTTP request đi qua TCP/TLS thực không? | Mock client hoặc `MockMvc` không nhất thiết | Chỉ khi test thực sự gọi HTTP endpoint trên network |
-| Module import package nội bộ của module khác sai không? | Không phải nhiệm vụ của mock | Container cũng **không** thay thế `ApplicationModules.verify()` |
+| When the carrier returns `STANDARD`, does the service build the right shipment? | **Ideal fit** | Can verify, yet a container is usually unnecessary |
+| Did the service call the repository once with the right arguments? | **Directly** via `verify(...)` | Observing DB effects is usually more valuable than counting calls |
+| Does `INSERT ... ON CONFLICT` execute on PostgreSQL? | **No** | **Yes**, if using real PostgreSQL |
+| Are primary keys and `CHECK` constraints enforced? | Only simulates errors if manually stubbed | **Yes**, by writing to the DB and asserting exceptions |
+| Does a transaction roll back data after a SQL exception? | Does not prove a real transaction manager/DB | **Yes**, when operating through Spring transactions and a real DB |
+| Does a message actually reach the Kafka topic/consumer? | Mocking the producer **does not prove this** | Yes, when a broker container and real consumer probe are used |
+| Does an HTTP request traverse real TCP/TLS? | Mock clients or `MockMvc` do not necessarily prove this | Only when the test hits an actual HTTP endpoint over the network |
+| Did a module illegally import another module's internal package? | Not a mock's job | Containers also **do not** replace `ApplicationModules.verify()` |
 
-**Sai lầm phổ biến:** viết một `@ApplicationModuleTest` có `@MockitoBean ShipmentStore` rồi gọi đó là “PostgreSQL integration test”. Nếu không có `DataSource` thật và SQL thật được thực thi, test đó chỉ xác nhận logic/lời gọi ở một biên đã giả lập.
+**Common mistake:** writing an `@ApplicationModuleTest` with `@MockitoBean ShipmentStore` and calling it a "PostgreSQL integration test." Without a real `DataSource` and real SQL executed, that test only verifies logic/invocations at a mocked boundary.
 
-Ngược lại, **dùng Testcontainer không đồng nghĩa tất cả collaborator đều thật**. Test có thể dùng **PostgreSQL thật + mock carrier API** để kiểm chứng chính xác phần SQL của module mà không cần gọi dịch vụ vận chuyển bên ngoài.
+Conversely, **using Testcontainers does not mean every collaborator must be real**. A test can combine **real PostgreSQL + a mocked carrier API** to verify the module's SQL cleanly without hitting external shipping partners.
 
-## 2. Chọn công cụ theo rủi ro cần bắt, không theo độ “cao cấp”
+## 2. Pick Tools by the Risk You Need to Catch, Not by "Sophistication"
 
-Một phép kiểm thử chỉ đáng tin khi **oracle** (điều kiện quyết định pass/fail) tương ứng với **hợp đồng cần chứng minh**.
+A test is only trustworthy when its **oracle** (the pass/fail condition) matches the **contract being proven**.
 
 ```mermaid
 flowchart TD
-    A["Hợp đồng cần chứng minh?"] --> B{"Quy tắc/nhánh điều kiện của một class?"}
-    B -->|"Có"| C["JUnit + Mockito: kiểm tra kết quả, tham số, ngoại lệ"]
-    B -->|"Không"| D{"SQL/constraint/commit của DB thật?"}
-    D -->|"Có"| E["@ApplicationModuleTest + PostgreSQL Testcontainer"]
-    D -->|"Không"| F{"Broker routing/serialization/consumer?"}
-    F -->|"Có"| G["Kafka/RabbitMQ container + consumer quan sát được"]
-    F -->|"Không"| H["Module boundary/allowed dependencies?"]
-    H -->|"Có"| I["ApplicationModules.verify(): không Docker"]
-    H -->|"Không"| J["Xác định lại contract và dependency cần kiểm tra"]
-    E --> K["Có thể mock gateway bên ngoài để giữ scope"]
+    A["Contract to prove?"] --> B{"Rules/branches of a single class?"}
+    B -->|"Yes"| C["JUnit + Mockito: verify return values, arguments, exceptions"]
+    B -->|"No"| D{"Real DB SQL/constraints/commits?"}
+    D -->|"Yes"| E["@ApplicationModuleTest + PostgreSQL Testcontainer"]
+    D -->|"No"| F{"Broker routing/serialization/consumers?"}
+    F -->|"Yes"| G["Kafka/RabbitMQ container + observable consumer"]
+    F -->|"No"| H["Module boundaries / allowed dependencies?"]
+    H -->|"Yes"| I["ApplicationModules.verify(): no Docker"]
+    H -->|"No"| J["Redefine the contract and dependency under test"]
+    E --> K["Can mock external gateways to keep scope tight"]
     G --> K
 ```
 
-### Các test thường bị đánh giá quá mức
+### Overrated Tests
 
-| Test được viết | Nó chứng minh | Nó **không** chứng minh |
+| Test Written | What It Proves | What It **Does Not** Prove |
 | --- | --- | --- |
-| `verify(repo).save(shipment)` | Service gọi mock đúng tham số | Bảng tồn tại; INSERT thành công; DB commit |
-| `when(carrier.choose(...)).thenReturn("STANDARD")` | Service phản ứng đúng với giá trị đã lập trình | Provider carrier production trả giá trị đó |
-| `@MockitoBean KafkaTemplate` và `verify(send(...))` | Adapter gọi producer method | Kafka đã lưu record, topic/serializer/consumer đúng |
-| `@ApplicationModuleTest` + PostgreSQL `SELECT 1` | Datasource có thể query PostgreSQL | Listener đã xử lý event; schema business đúng |
-| `Scenario.andWaitForEventOfType(...)` | Spring event mong đợi được publish | Event đã ra external broker hoặc DB đã commit |
-| `Scenario.andWaitForStateChange(...)` đọc row `READY` | Module đưa DB tới trạng thái quan sát được | Toàn bộ hệ thống ngoài đã hoàn tất mọi side effect |
+| `verify(repo).save(shipment)` | The service called the mock with expected args | Table exists; INSERT succeeded; DB committed |
+| `when(carrier.choose(...)).thenReturn("STANDARD")` | The service reacts properly to the programmed value | Production carrier provider returns that value |
+| `@MockitoBean KafkaTemplate` and `verify(send(...))` | The adapter called the producer method | Kafka stored the record, or topic/serializer/consumer work |
+| `@ApplicationModuleTest` + PostgreSQL `SELECT 1` | The datasource can query PostgreSQL | Listener processed events; business schema is right |
+| `Scenario.andWaitForEventOfType(...)` | Expected Spring event was published | Event reached an external broker or DB committed |
+| `Scenario.andWaitForStateChange(...)` reading `READY` row | The module brought the DB to an observable state | Every external system finished every side effect |
 
-**Tiêu chí nâng cấp từ mock lên container:** nếu một lỗi có thể nằm ở *protocol, dialect, transaction, schema, routing hoặc serialization* mà mock không thực thi, cần một phép kiểm hạ tầng thật ở đúng biên. Không nhất thiết thay toàn bộ mock bằng real services trong một test duy nhất.
+**Criterion for stepping up from mocks to containers:** whenever a defect could live in *protocol, dialect, transaction, schema, routing, or serialization* that mocks skip, you need a real infrastructure check at that exact boundary. You do not have to replace every mock with real services in one test.
 
-### Mức độ cô lập
+### Levels of Isolation
 
-- **Unit/mock:** tạo trực tiếp class; Mockito mock các ports; không khởi động Spring context hay Docker.
-- **Module test với mock:** dùng `@ApplicationModuleTest` để kiểm tra bean wiring/hành vi trong module, mock các cộng tác viên ngoài biên.
-- **Module test với container:** giữ module thật và hạ tầng thật cho đúng rủi ro (PostgreSQL/Kafka...), mock những integration *khác* để test có scope xác định.
-- **Cross-system/e2e:** đưa các systems vào flow thật hơn; chi phí và độ không xác định tăng, nhưng cần cho một số contract end-to-end.
+- **Unit/mock:** instantiate the class directly; Mockito mocks ports; no Spring context or Docker started.
+- **Module test with mocks:** use `@ApplicationModuleTest` to verify bean wiring/behavior inside the module, mocking out-of-boundary collaborators.
+- **Module test with containers:** keep the real module and real infrastructure for the target risk (PostgreSQL/Kafka...), mocking *other* integrations to keep scope well defined.
+- **Cross-system/e2e:** include more systems in real flows; cost and nondeterminism rise, though some end-to-end contracts need them.
 
-**Mock không có nghĩa kiểm thử kém chất lượng; container không tự làm kiểm thử tốt hơn.** Chúng là các phép đo khác nhau.
+**Mocks do not mean low-quality testing; containers do not automatically make tests better.** They measure different things.
 
-## 3. Một mô hình nghiệp vụ dùng xuyên suốt cả hai loại test
+## 3. One Business Model Used Across Both Test Types
 
-Giả sử module `shipping` nhận lệnh chuẩn bị vận chuyển cho một đơn đã thanh toán. Hệ thống:
+Suppose the `shipping` module receives a command to prepare shipping for a paid order. The system:
 
-1. Hỏi `CarrierQuoteGateway` chọn mã hãng vận chuyển.
-2. Tạo `Shipment(orderId, carrierCode, READY)`.
-3. Lưu qua `ShipmentStore`.
-4. Khi chạy production, `ShipmentStore` có implementation JDBC/PostgreSQL.
+1. Asks `CarrierQuoteGateway` to select a carrier code.
+2. Builds `Shipment(orderId, carrierCode, READY)`.
+3. Persists it via `ShipmentStore`.
+4. In production, `ShipmentStore` has a JDBC/PostgreSQL implementation.
 
-Ta sẽ **không thay đổi business service** giữa hai bộ test: chỉ thay cách cung cấp collaborator và cách quan sát kết quả.
+We will **not alter the business service** between the two test suites: only how collaborators are supplied and how outcomes are observed.
 
-### 3.1. Domain và ports
+### 3.1. Domain and Ports
 
-Ví dụ trong package `com.acme.shipping`:
+Example in package `com.acme.shipping`:
 
 ```java
 package com.acme.shipping;
@@ -124,9 +124,9 @@ public interface CarrierQuoteGateway {
 }
 ```
 
-`CarrierQuoteGateway` là **port** mà module shipping cần; implementation gọi carrier bên ngoài thuộc adapter/integration production do ứng dụng phải cung cấp. Trong unit/module test, ta có thể mock port này để không gọi network không liên quan tới hợp đồng đang kiểm tra.
+`CarrierQuoteGateway` is a **port** required by the `shipping` module; the implementation calling the external carrier belongs to a production adapter/integration supplied by the application. In unit/module tests, we can mock this port to avoid unrelated network calls for the contract under test.
 
-### 3.2. Service có transaction khi chạy qua Spring
+### 3.2. Transactional Service When Run Through Spring
 
 `src/main/java/com/acme/shipping/ShippingService.java`:
 
@@ -172,15 +172,15 @@ public class ShippingService {
 }
 ```
 
-**Điều cần chứng minh bằng mock:** chọn đúng carrier, tạo đúng `Shipment`, không gọi `save` khi input hoặc carrier không hợp lệ, chuyển lỗi phù hợp.
+**What mocks should prove:** picking the right carrier, building the right `Shipment`, never calling `save` when input or carrier is invalid, propagating appropriate exceptions.
 
-**Điều cần chứng minh bằng container:** Spring thực sự tạo transaction, JDBC implementation chạy được trên PostgreSQL, bảng/constraint chính xác, dữ liệu commit và có thể đọc lại.
+**What containers should prove:** Spring actually opens a transaction, the JDBC implementation runs on PostgreSQL, tables/constraints hold, and data commits and reads back.
 
-Khi ta khởi tạo `new ShippingService(mockStore, mockCarrier)` trực tiếp trong unit test, annotation `@Transactional` **không kích hoạt Spring AOP proxy**. Vì vậy unit test không được nhận là đã kiểm chứng commit/rollback thật.
+When you instantiate `new ShippingService(mockStore, mockCarrier)` directly in a unit test, `@Transactional` **does not activate a Spring AOP proxy**. Hence a unit test must never claim to verify real commits/rollbacks.
 
-## 4. Mock test: rất nhanh và kiểm soát nhánh điều kiện chính xác
+## 4. Mock Tests: Fast and Exact Branch Control
 
-JUnit 5 + Mockito chạy **không Docker, không Spring context**. Dùng `MockitoExtension` để tạo mocks và inject collaborator.
+JUnit 5 + Mockito run **without Docker and without a Spring context**. Use `MockitoExtension` to create mocks and inject collaborators.
 
 `src/test/java/com/acme/shipping/ShippingServiceUnitTests.java`:
 
@@ -254,28 +254,28 @@ class ShippingServiceUnitTests {
 }
 ```
 
-### Chính xác test này chứng minh gì?
+### What Exactly Does This Test Prove?
 
-- Business service xây đúng `Shipment` với carrier do gateway cung cấp.
-- Khi carrier không có, service không gọi store.
-- Khi `orderId == null`, không collaborator nào được gọi.
-- Nếu người sửa code đảo nhánh `if` hoặc lưu dù carrier rỗng, unit test báo fail.
+- The business service constructs the right `Shipment` with the gateway-supplied carrier.
+- When the carrier is unavailable, the service never calls `store`.
+- When `orderId == null`, no collaborator is called.
+- If someone flips an `if` branch or saves despite an empty carrier, the unit test fails.
 
-**Nó không chạy bất kỳ câu SQL nào.** Mockito mặc định không mở `DataSource`, không kiểm tra constraint, không commit transaction. `verify(store).save(...)` xác nhận một **interaction với mock**, không phải một **hiệu ứng bền vững**.
+**It executes zero SQL.** By default Mockito opens no `DataSource`, checks no constraints, and commits no transactions. `verify(store).save(...)` confirms a **mock interaction**, not a **durable effect**.
 
-### Tránh over-specification
+### Avoiding Over-Specification
 
-Không cần `verifyNoMoreInteractions(...)` cho mọi collaborator nếu contract chỉ quan tâm giá trị trả về và dữ liệu đã lưu. Kiểm tra quá nhiều lời gọi nội bộ làm test dễ gãy khi refactor mà hành vi không đổi. Dùng `ArgumentCaptor` khi tham số lưu là **một phần hợp đồng**, như `orderId`, `status`, carrier.
+Do not call `verifyNoMoreInteractions(...)` on every collaborator when the contract only cares about return values and persisted data. Over-constraining internal calls makes tests brittle during behavior-preserving refactors. Use `ArgumentCaptor` when saved arguments are **part of the contract**, such as `orderId`, `status`, and carrier.
 
-**Độ tin cậy của mock phụ thuộc việc stub có giống contract thật hay không.** Nếu gateway production đôi lúc trả `null`, unit test nên mô phỏng nhánh đó; nếu mock luôn trả giá trị “đẹp”, test không chứng minh code chịu lỗi với carrier thật.
+**Mock reliability depends on stubs matching real contracts.** If the production gateway occasionally returns `null`, unit tests should simulate that branch; if mocks always return happy values, tests fail to prove resilience against real carriers.
 
-## 5. Container test: PostgreSQL thật, không mock store cần kiểm chứng
+## 5. Container Tests: Real PostgreSQL, Never Mock the Store Under Test
 
-Bây giờ giữ nguyên `ShippingService` nhưng dùng **JDBC implementation thật** của `ShipmentStore` và PostgreSQL Testcontainer.
+Now keep `ShippingService` unchanged while plugging in the **real JDBC implementation** of `ShipmentStore` and a PostgreSQL Testcontainer.
 
-### 5.1. Schema/migration
+### 5.1. Schema/Migration
 
-Một Flyway migration minh họa (dùng version chưa trùng với migrations hiện có của dự án):
+Illustrative Flyway migration (use a version that does not collide with your project's existing migrations):
 
 ```sql
 CREATE TABLE shipping_shipments (
@@ -286,9 +286,9 @@ CREATE TABLE shipping_shipments (
 );
 ```
 
-Nếu production dùng Flyway/Liquibase, test phải chạy migration thực tế vào `DataSource` của container. `@ApplicationModuleTest` giới hạn Spring beans theo module, **không tự tách migration theo package Java**.
+If production uses Flyway/Liquibase, the test must run real migrations against the container's `DataSource`. `@ApplicationModuleTest` scopes Spring beans by module; it **does not automatically split migrations by Java package**.
 
-### 5.2. JDBC implementation
+### 5.2. JDBC Implementation
 
 `src/main/java/com/acme/shipping/JdbcShipmentStore.java`:
 
@@ -348,11 +348,11 @@ class JdbcShipmentStore implements ShipmentStore {
 }
 ```
 
-Ở unit test, `ShipmentStore` là mock. Ở module test, `JdbcShipmentStore` là bean `@Repository` thật, tạo SQL cho PostgreSQL; **chúng không được đăng ký đồng thời dưới cùng contract nếu không có ý định cụ thể**.
+In unit tests, `ShipmentStore` is a mock. In module tests, `JdbcShipmentStore` is a real `@Repository` bean generating SQL for PostgreSQL; **do not register both under the same contract simultaneously without a specific reason**.
 
-### 5.3. PostgreSQL container là test bean
+### 5.3. PostgreSQL Container as a Test Bean
 
-Ví dụ dùng Spring Boot hỗ trợ `@ServiceConnection` và **Testcontainers Java 2.x**:
+Example using Spring Boot `@ServiceConnection` and **Testcontainers Java 2.x**:
 
 `src/test/java/com/acme/shipping/ShippingPostgresTestConfig.java`:
 
@@ -378,14 +378,14 @@ class ShippingPostgresTestConfig {
 }
 ```
 
-**Phần hạ tầng phải có:** Spring Boot JDBC starter, PostgreSQL JDBC driver, `spring-boot-starter-test`, `spring-modulith-starter-test`, `spring-boot-testcontainers` và `testcontainers-postgresql`, với BOM/versions tương thích. Nếu dùng Flyway/Liquibase, bổ sung dependency migration đúng phiên bản.
+**Required infrastructure:** Spring Boot JDBC starter, PostgreSQL JDBC driver, `spring-boot-starter-test`, `spring-modulith-starter-test`, `spring-boot-testcontainers`, and `testcontainers-postgresql`, with compatible BOM/versions. If using Flyway/Liquibase, add the matching versioned migration dependency.
 
-- `@Bean @ServiceConnection`: Spring Boot lấy connection details từ typed container; không hard-code `localhost:5432`.
-- Container sống cùng Spring `ApplicationContext` và có thể được dùng lại khi context cache hit.
-- Không gắn `@Testcontainers` / `@Container` vào bean này và không gọi `start()/stop()` thủ công.
-- Tái sử dụng container **không có nghĩa dữ liệu được reset** giữa các test.
+- `@Bean @ServiceConnection`: Spring Boot extracts connection details from the typed container; never hardcode `localhost:5432`.
+- The container lives alongside the Spring `ApplicationContext` and can be reused on context cache hits.
+- Do not attach `@Testcontainers` / `@Container` to this bean and never call `start()/stop()` manually.
+- Reusing the container **does not reset data** between tests.
 
-### 5.4. `@ApplicationModuleTest` dùng real store, mock đúng gateway ngoài biên
+### 5.4. `@ApplicationModuleTest` Using Real Store, Mocking Only the Outer-Boundary Gateway
 
 `src/test/java/com/acme/shipping/ShippingPostgresModuleTests.java`:
 
@@ -411,10 +411,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Import(ShippingPostgresTestConfig.class)
 class ShippingPostgresModuleTests {
 
-    // Đây là boundary bên ngoài được thay bằng Mockito.
+    // Outer boundary replaced with Mockito.
     @MockitoBean CarrierQuoteGateway carrierGateway;
 
-    // Đây là các bean thật của module và infrastructure.
+    // Real beans of the module and infrastructure.
     @Autowired ShippingService shipping;
     @Autowired ShipmentStore store;
     @Autowired DataSource dataSource;
@@ -449,7 +449,7 @@ class ShippingPostgresModuleTests {
 
             assertThat(count).isEqualTo(1);
         } finally {
-            // Tránh rò dữ liệu đã commit sang test tiếp theo.
+            // Avoid leaking committed data to the next test.
             transactions.executeWithoutResult(tx ->
                     store.delete(id));
         }
@@ -459,41 +459,41 @@ class ShippingPostgresModuleTests {
 }
 ```
 
-**Tầng nào là thật?**
+**Which layers are real?**
 
-| Thành phần | Trong test này | Hệ quả |
+| Component | In This Test | Consequence |
 | --- | --- | --- |
-| `ShippingService` | **Real Spring bean** | Chạy wiring và `@Transactional` proxy |
-| `JdbcShipmentStore` / `ShipmentStore` | **Real repository** | Thực thi `INSERT/SELECT/DELETE` |
-| `DataSource` | **Real PostgreSQL connection** | Kiểm tra driver, SQL dialect, connection |
-| `shipping_shipments` | **Real schema/constraint** | Kiểm chứng migration đúng DB |
-| `CarrierQuoteGateway` | **Mockito bean** | Không gọi provider/carrier network |
-| `@ApplicationModuleTest` | **Real module-scoped Spring context** | Chỉ bootstrap beans thuộc phạm vi module |
-| Docker/PostgreSQL process | **Real database engine trong container** | Cần Docker-compatible runtime |
+| `ShippingService` | **Real Spring bean** | Runs bean wiring and `@Transactional` proxy |
+| `JdbcShipmentStore` / `ShipmentStore` | **Real repository** | Executes `INSERT/SELECT/DELETE` |
+| `DataSource` | **Real PostgreSQL connection** | Tests driver, SQL dialect, connections |
+| `shipping_shipments` | **Real schema/constraints** | Verifies migrations against the real DB |
+| `CarrierQuoteGateway` | **Mockito bean** | Makes no provider/carrier network calls |
+| `@ApplicationModuleTest` | **Real module-scoped Spring context** | Bootstraps only beans within module scope |
+| Docker/PostgreSQL process | **Real database engine in container** | Requires a Docker-compatible runtime |
 
-**Điều quan trọng:** Spring Modulith `@ApplicationModuleTest` mặc định dùng bootstrap mode `STANDALONE` — chỉ module chứa test class. `@MockitoBean` cho gateway bên ngoài làm rõ boundary mà ta chưa muốn tích hợp thật. Không mở rộng `ALL_DEPENDENCIES` hoặc khởi động mọi module khi mục tiêu chỉ là shipping + PostgreSQL.
+**Key point:** Spring Modulith's `@ApplicationModuleTest` defaults to `STANDALONE` bootstrap mode—only the module containing the test class. `@MockitoBean` on the external gateway clarifies the boundary we choose not to integrate for real here. Do not widen to `ALL_DEPENDENCIES` or boot every module when the target is simply `shipping` + PostgreSQL.
 
-### Lưu ý về `@MockitoBean`
+### Note on `@MockitoBean`
 
-`@MockitoBean` của Spring Framework 6.2+ nằm ở:
+Spring Framework 6.2+'s `@MockitoBean` lives at:
 
 ```java
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 ```
 
-Mặc định annotation dùng chiến lược **replace or create**: khi không có bean phù hợp trong context, nó có thể tạo mock bean mới. Trong ví dụ, điều này là có chủ đích vì implementation `CarrierQuoteGateway` ở hệ thống ngoài không được bootstrap trong module `STANDALONE`.
+By default, the annotation uses **replace or create**: when no matching bean exists in the context, it creates a new mock bean. Here that is intentional, because an external-system `CarrierQuoteGateway` implementation isn't bootstrapped inside a `STANDALONE` module.
 
-Nếu mục tiêu test là **bắt buộc thay thế một bean thực đã tồn tại**, hãy cân nhắc `@MockitoBean(enforceOverride = true)` để test fail nếu không tìm thấy bean đó; nhưng **không dùng** `enforceOverride = true` cho port chưa có bean trong context cô lập ở ví dụ này.
+If a test's goal is to **mandate replacing an existing real bean**, consider `@MockitoBean(enforceOverride = true)` so the test fails if that bean isn't found; **do not use** `enforceOverride = true` for a port with no bean in this isolated context.
 
-Dự án Spring Boot/Spring Framework cũ có thể dùng `@MockBean` thay vì `@MockitoBean`; cần đồng bộ với phiên bản thật và hiểu rằng `@MockBean` đã bị deprecate ở Spring Boot 3.4.
+Older Spring Boot / Spring Framework projects may use `@MockBean` instead of `@MockitoBean`; match your project's actual version and note that `@MockBean` was deprecated in Spring Boot 3.4.
 
-## 6. Đưa một lỗi thật vào test: constraint và rollback
+## 6. Injecting Real Faults into Tests: Constraints and Rollbacks
 
-Cần một phép kiểm mà **mock test có thể xanh nhưng container test phải đỏ** khi hạ tầng bị hỏng.
+You need checks where **a mock test can stay green while a container test turns red** if infrastructure breaks.
 
-### 6.1. Unique key: database có thật sự từ chối bản ghi trùng không?
+### 6.1. Unique Key: Does the Database Truly Reject Duplicates?
 
-Thêm vào lớp module test có `JdbcTemplate jdbc`, `ShipmentStore store` và `TransactionTemplate transactions`:
+Add to the module test class injecting `JdbcTemplate jdbc`, `ShipmentStore store`, and `TransactionTemplate transactions`:
 
 ```java
 @Test
@@ -523,18 +523,18 @@ void postgresEnforcesPrimaryKey() {
 }
 ```
 
-Các imports bổ sung:
+Additional imports:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.springframework.dao.DuplicateKeyException;
 ```
 
-**Phép kiểm này bắt được lỗi mà mock không thấy**: nếu migration vô tình bỏ primary key, lần insert thứ hai có thể thành công và test fail. Mockito mock `ShipmentStore.save(...)` không chạy unique constraint, trừ khi bạn **tự lập trình** cho mock ném exception — làm vậy chỉ kiểm tra service phản ứng với exception, **không** kiểm tra schema.
+**This check catches defects mocks miss**: if a migration accidentally omits the primary key, the second insert succeeds and the test fails. A Mockito mock of `ShipmentStore.save(...)` enforces no unique constraint unless you **explicitly program** the mock to throw—which only tests how the service reacts to an exception, **not** the schema itself.
 
-### 6.2. Rollback thật: insert rồi ném exception
+### 6.2. Real Rollback: Insert Then Throw an Exception
 
-Khi muốn xác minh một Spring transaction rollback theo PostgreSQL, có thể dùng `TransactionTemplate`:
+To verify a Spring transaction rolls back against PostgreSQL, you can use `TransactionTemplate`:
 
 ```java
 @Test
@@ -557,39 +557,39 @@ void databaseRollbackReallyRemovesUncommittedRow() {
 }
 ```
 
-**Điều được chứng minh:** Spring transaction manager và PostgreSQL rollback row do transaction này tạo. **Điều chưa được chứng minh:** mọi đường đi qua `ShippingService` đều rollback theo ý định; để kiểm tra điều đó, cần kích hoạt lỗi **sau một ghi SQL** bằng chính service method/proxy hoặc dùng một test-specific component phù hợp.
+**What is proven:** the Spring transaction manager and PostgreSQL roll back the row created by this transaction. **What is not yet proven:** that every path through `ShippingService` rolls back as intended; to verify that, trigger a failure **after a SQL write** through the actual service method/proxy or an appropriate test-specific component.
 
-Không để test method bị bao bởi một outer `@Transactional` mà không hiểu propagation: `TransactionTemplate` mặc định có thể **tham gia outer transaction**, làm điểm commit/rollback khác kỳ vọng.
+Never wrap the test method in an outer `@Transactional` without understanding propagation: default `TransactionTemplate` can **join the outer transaction**, shifting commit/rollback boundaries unexpectedly.
 
-### Hai phép kiểm bổ sung thường có giá trị
+### Two Extra Checks Often Worth Adding
 
-- **Schema constraint:** thử insert `status = 'UNKNOWN'` và assert database từ chối bởi `CHECK` constraint, rồi rollback/cleanup phù hợp.
-- **Migration từ database sạch:** dùng container/schema mới, chạy Flyway/Liquibase rồi query `information_schema` hoặc thực thi query nghiệp vụ. Container reuse có thể khiến test pass do bảng từ lần trước vẫn còn.
+- **Schema constraints:** try inserting `status = 'UNKNOWN'`, assert the database rejects it via the `CHECK` constraint, then roll back/clean up properly.
+- **Migration from an empty database:** use a fresh container/schema, run Flyway/Liquibase, and query `information_schema` or execute domain queries. Container reuse can let a test pass on tables left from an earlier run.
 
-**Không chỉ chứng minh “container started”.** Test `SELECT 1` xác nhận kết nối, nhưng không đủ chứng minh hành vi repository, unique constraint, commit hoặc migration business.
+**Never stop at proving "container started."** A `SELECT 1` test verifies connectivity, not repository behavior, unique constraints, commits, or business migrations.
 
-## 7. Kết hợp mock và container là một test đúng — khi biên được ghi rõ
+## 7. Mixing Mocks and Containers Makes a Sound Test—When Boundaries Are Explicit
 
-Có ba kết hợp dễ gây nhầm:
+Three combinations often cause confusion:
 
-| Cấu hình | Phép kiểm phù hợp | Cách báo cáo trung thực |
+| Configuration | Appropriate Check | Honest Reporting |
 | --- | --- | --- |
-| `@Mock ShipmentStore` + `@Mock CarrierQuoteGateway`, không Spring | Business decisions trong service | **Unit test với mocks**, không DB integration |
-| `@ApplicationModuleTest` + `@MockitoBean CarrierQuoteGateway` + **real JdbcShipmentStore/PostgreSQL** | Module wiring, JDBC/transaction thật, carrier response được giả lập | **Module integration test với DB thật + external port mocked** |
-| `@ApplicationModuleTest` + `@MockitoBean ShipmentStore` + PostgreSQLContainer được start nhưng **không dùng** | Chủ yếu kiểm tra logic/call trên mock; container là chi phí thừa | Không gọi là đã kiểm chứng SQL |
+| `@Mock ShipmentStore` + `@Mock CarrierQuoteGateway`, no Spring | Business decisions inside service | **Unit test with mocks**, not DB integration |
+| `@ApplicationModuleTest` + `@MockitoBean CarrierQuoteGateway` + **real `JdbcShipmentStore`/PostgreSQL** | Module wiring, real JDBC/transactions, simulated carrier response | **Module integration test with real DB + mocked external port** |
+| `@ApplicationModuleTest` + `@MockitoBean ShipmentStore` + running `PostgreSQLContainer` **unused** | Mostly tests mock logic/calls; container is wasted overhead | Never claim SQL was verified |
 
-### Trường hợp test kết hợp hữu ích
+### When a Hybrid Test Shines
 
-Module shipping có hai loại rủi ro:
+The `shipping` module faces two kinds of risk:
 
-1. **Carrier provider** là API HTTP nằm ngoài module, không cần thật trong test DB.
-2. **Shipment persistence** phụ thuộc PostgreSQL SQL và transaction, cần thật.
+1. **Carrier provider** is an external HTTP API outside the module, unnecessary to hit in DB tests.
+2. **Shipment persistence** relies on PostgreSQL SQL and transactions, which must be real.
 
-Giải pháp: mock `CarrierQuoteGateway`, giữ `JdbcShipmentStore` và PostgreSQL thật. Điều này giảm bất định từ network carrier nhưng vẫn bắt lỗi SQL/migration.
+Solution: mock `CarrierQuoteGateway`, keep `JdbcShipmentStore` and PostgreSQL real. This eliminates external carrier flakiness while catching SQL/migration bugs.
 
-### Khi test bằng mock có thể tạo tự tin giả
+### When Mock Tests Create False Confidence
 
-Ví dụ:
+Example:
 
 ```java
 given(store.find(id))
@@ -599,27 +599,27 @@ given(store.find(id))
 assertThat(store.find(id)).isPresent();
 ```
 
-Test này chỉ hỏi lại **chính giá trị vừa stub**, không thực hiện nghiệp vụ và gần như không kiểm tra production code.
+This test merely echoes **the exact value just stubbed**, exercising no business logic and virtually zero production code.
 
-Một test khác:
+Another test:
 
 ```java
 verify(kafkaTemplate).send("shipping.requests", id, payload);
 ```
 
-Nó có thể phù hợp kiểm tra **mapping tham số** của adapter. Nhưng Kafka topic không tồn tại, value serializer bị sai hoặc consumer production không nhận record đều có thể **không bị phát hiện** bởi lời gọi Mockito.
+This can be fine for checking the adapter's **argument mapping**. Yet a missing Kafka topic, wrong value serializer, or broken production consumer can all go **completely undetected** by the Mockito verification.
 
-**Câu hỏi tự kiểm:** nếu xóa migration của `shipping_shipments` hoặc đổi topic Kafka thành tên sai, test này có fail không? Nếu không, đừng tuyên bố nó đã kiểm chứng phần đó.
+**Self-check question:** if you delete the `shipping_shipments` migration or change the Kafka topic to a wrong name, will this test fail? If not, never claim it verified that part.
 
-### Mock boundary vẫn phải tôn trọng kiến trúc
+### Mocked Boundaries Must Still Respect Architecture
 
-`@MockitoBean` giúp bootstrapping module với dependency ngoài biên, **không** cho phép module import trực tiếp class `com.acme.order.internal.*`. Vẫn cần một bài `ApplicationModules.verify()` độc lập để bắt phụ thuộc sai.
+`@MockitoBean` helps bootstrap a module with out-of-boundary dependencies; it does **not** permit importing `com.acme.order.internal.*` directly. You still need an independent `ApplicationModules.verify()` test to catch illegal dependencies.
 
-## 8. Event bất đồng bộ: đừng nhầm verify mock với state sau commit
+## 8. Async Events: Do Not Confuse Mock Verification with Post-Commit State
 
-Trong Spring Modulith, event flow có thể kết hợp Spring application event, `@ApplicationModuleListener` và persistence. Một mock assertion xảy ra ngay sau khi publish **không tự chứng minh async listener đã hoàn tất**.
+In Spring Modulith, event flows can combine Spring application events, `@ApplicationModuleListener`, and persistence. A mock assertion immediately after publishing **does not prove the async listener finished**.
 
-Giả sử module order công bố public event:
+Suppose `order` publishes the public event:
 
 ```java
 package com.acme.order;
@@ -629,7 +629,7 @@ import java.util.UUID;
 public record OrderPaid(UUID orderId) {}
 ```
 
-Module shipping có listener:
+And `shipping` has a listener:
 
 ```java
 package com.acme.shipping;
@@ -654,19 +654,19 @@ class OrderPaidListener {
 }
 ```
 
-`@ApplicationModuleListener` được thiết kế cho xử lý sự kiện **sau commit**, bất đồng bộ và trong transaction riêng. Vì vậy:
+`@ApplicationModuleListener` is designed for **after-commit**, asynchronous event handling in its own transaction. Therefore:
 
 ```java
-// YẾU hoặc RACE: listener có thể chưa chạy xong.
+// WEAK or RACY: the listener may not have finished yet.
 events.publishEvent(new OrderPaid(id));
 verify(store).save(any());
 ```
 
-Hơn nữa, nếu `store` ở đây là mock, assertion chỉ xác nhận một method được gọi ở thời điểm quan sát, không có DB commit.
+Furthermore, if `store` here is a mock, the assertion only proves a method was invoked at the moment of inspection, with zero DB commit.
 
-### Đúng hơn: dùng `Scenario` chờ trạng thái từ real repository
+### Better: Use `Scenario` to Wait for State from the Real Repository
 
-Bổ sung bài test riêng trong module `shipping`, với cùng `@ApplicationModuleTest`, `@Import(ShippingPostgresTestConfig.class)` và `@MockitoBean CarrierQuoteGateway`:
+Add a dedicated test in `shipping` with the same `@ApplicationModuleTest`, `@Import(ShippingPostgresTestConfig.class)`, and `@MockitoBean CarrierQuoteGateway`:
 
 ```java
 @Test
@@ -694,36 +694,36 @@ void paidEventEventuallyPersistsReadyShipment(
 }
 ```
 
-Các biến `carrierGateway`, `transactions` và `store` là những field đã inject trong lớp module test ở mục 5. Import `org.springframework.modulith.test.Scenario`, `com.acme.order.OrderPaid` và `java.time.Duration` trong lớp test thực tế.
+`carrierGateway`, `transactions`, and `store` are the injected fields in the module test class from Section 5. Import `org.springframework.modulith.test.Scenario`, `com.acme.order.OrderPaid`, and `java.time.Duration` in the real test class.
 
-**Đây là phép kiểm khác với pure unit mock:**
+**This differs fundamentally from a pure unit mock:**
 
-- Stimulus là Spring event trong transaction phù hợp.
-- Listener của module shipping thực sự được bootstrap.
-- Carrier gateway là mock, nên test kiểm soát sự lựa chọn hãng.
-- `store.find(id)` truy vấn **PostgreSQL thật**, lặp cho tới khi thấy `READY` của **đúng orderId**.
-- `andCleanup(...)` dọn row đã commit bằng transaction độc lập.
+- The stimulus is a Spring event inside an appropriate transaction.
+- The `shipping` module's listener is genuinely bootstrapped.
+- The carrier gateway is mocked so the test controls carrier selection.
+- `store.find(id)` queries **real PostgreSQL**, polling until `READY` appears for **that exact `orderId`**.
+- `andCleanup(...)` deletes the committed row in an independent transaction.
 
-**Vì sao không chỉ `andWaitForEventOfType(OrderPaid.class)`?** Đó là **event đầu vào do test tự publish**, không phải kết quả shipping. Nếu hợp đồng là DB đã ghi thành công, phải chờ state DB. Nếu module còn phát output event, có thể chờ `ShipmentPrepared(id)` với matcher ID, nhưng event đó không tự chứng minh commit trừ khi protocol/transaction của ứng dụng quy định như vậy.
+**Why not just `andWaitForEventOfType(OrderPaid.class)`?** That is the **input event published by the test itself**, not shipping's result. When the contract is a successful DB write, wait for DB state. If the module also emits an output event, you can wait for `ShipmentPrepared(id)` with an ID matcher, though that event alone does not prove commit unless your application's protocol/transaction rules guarantee it.
 
-### Đến muộn và retry
+### Late Arrivals and Retries
 
-Ngay cả `Scenario` có timeout hữu hạn vẫn có thể kết thúc khi listener lỗi hoặc task chậm. Nếu publication registry/resubmission được bật, side effect đến muộn có thể xảy ra **sau** callback cleanup. Đối với test recovery/idempotency, cần isolation mạnh hơn (database/schema riêng, có kế hoạch retry và trạng thái quan sát rõ), không chỉ tăng timeout.
+Even `Scenario` with a finite timeout can exit while a listener fails or a task runs slowly. When publication registry/resubmission is enabled, late side effects can land **after** the cleanup callback. For recovery/idempotency tests, use stronger isolation (separate database/schema, planned retry handling, and explicit state observation) rather than merely increasing timeouts.
 
-## 9. Thiết kế CI: cả mock và container cùng có nhiệm vụ
+## 9. CI Design: Both Mocks and Containers Have Distinct Roles
 
-Chênh lệch chi phí và tốc độ là có thật:
+The cost and speed differences are real:
 
-| Tiêu chí | Unit/mock test | Module + PostgreSQL Testcontainer |
+| Criterion | Unit/Mock Test | Module + PostgreSQL Testcontainer |
 | --- | --- | --- |
-| Thời gian bootstrap | Rất thấp; không cần Spring/Docker | Tốn Docker start, readiness, Spring bootstrap và migration |
-| Độ ổn định môi trường | Ít phụ thuộc external resources | Phụ thuộc Docker runtime, image, CPU/RAM, networking |
-| Điều khiển lỗi biên | Stub return/exception rất dễ | Cần tạo điều kiện thực tế hoặc cấu hình dependency |
-| Phát hiện lỗi SQL/dialect/schema | Không | Có khi real repository và migrations được chạy |
-| Dễ định vị lỗi | Thường hẹp, từ logic một class | Cần chẩn đoán container/schema/transaction/module |
-| Giá trị kiến trúc `verify()` | Không tự bao gồm | Cũng không tự bao gồm |
+| Bootstrap time | Very low; no Spring/Docker | Pays Docker start, readiness, Spring bootstrap, migrations |
+| Environmental stability | Minimal external dependencies | Depends on Docker runtime, images, CPU/RAM, networking |
+| Controlling boundary errors | Stubbing returns/exceptions is trivial | Requires creating real conditions or configuring dependencies |
+| Catching SQL/dialect/schema bugs | No | Yes, when real repository and migrations execute |
+| Fault localization | Usually narrow, single-class logic | Must diagnose container/schema/transaction/module layers |
+| Architectural `verify()` value | Not included | Also not included |
 
-### Phân tầng quality gate
+### Layering the Quality Gate
 
 ```mermaid
 flowchart LR
@@ -731,11 +731,11 @@ flowchart LR
     B --> C["ApplicationModules.verify"]
     C --> D["@ApplicationModuleTest: mock external ports"]
     D --> E["@ApplicationModuleTest + real PostgreSQL"]
-    E --> F["Broker test nếu event externalized"]
+    E --> F["Broker tests if events are externalized"]
     F --> G["Merge / release gate"]
 ```
 
-Một test kiến trúc tối giản:
+Minimal architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -750,19 +750,19 @@ class ModuleArchitectureTests {
 }
 ```
 
-Thay `Application.class` bằng Spring Boot application class thật. Phép kiểm này **không cần Docker**.
+Replace `Application.class` with your real Spring Boot application class. This check **requires no Docker**.
 
-### CI phải chạy thật, không chỉ được discover
+### CI Must Actually Run Tests, Not Merely Discover Them
 
-- Unit/mock và architecture tests có thể chạy trong fast stage không Docker.
-- Database/broker tests là stage tích hợp cần Docker-compatible runtime và image pin version.
-- Với `@ApplicationModuleTest` và PostgreSQL thật, runner phải start được container; nếu stage bắt buộc không có Docker, kết quả phải **FAILED**, không biến thành `SKIPPED`.
-- Theo dõi số **executed / passed / failed / skipped** trong test reports để phát hiện integration suite bị filter hết.
-- Không dùng `@Testcontainers(disabledWithoutDocker = true)` trên integration gate bắt buộc: cơ chế đó phù hợp test tùy chọn ở local.
-- Dùng Spring-managed container bean và Spring context cache khi nhiều module tests cần cùng DB; mọi fixture vẫn phải cleanup theo business ID.
-- Khi có flaky CI, phân biệt Docker/image/readiness, migration, transaction, event/consumer và assertion predicate; không thay bằng `Thread.sleep(...)`.
+- Unit/mock and architecture tests can run in a fast Docker-free stage.
+- Database/broker tests form an integration stage requiring a Docker-compatible runtime and pinned image tags.
+- For `@ApplicationModuleTest` with real PostgreSQL, the runner must start containers; if a mandatory stage lacks Docker, the result must be **FAILED**, never turned into `SKIPPED`.
+- Monitor **executed / passed / failed / skipped** counts in test reports to catch integration suites being filtered out entirely.
+- Never put `@Testcontainers(disabledWithoutDocker = true)` on a mandatory integration gate: that belongs to optional local tests.
+- Use Spring-managed container beans and Spring context caching when multiple module tests share a DB; every fixture still cleans up by business ID.
+- On flaky CI failures, distinguish Docker/image/readiness, migrations, transactions, event/consumer, and assertion predicates—never mask them with `Thread.sleep(...)`.
 
-### Tags để phân nhóm (ví dụ JUnit)
+### Tags for Grouping (JUnit Example)
 
 ```java
 @Tag("unit")
@@ -774,68 +774,68 @@ class ShippingServiceUnitTests { /* Mockito only */ }
 class ShippingPostgresModuleTests { /* Real PostgreSQL */ }
 ```
 
-Trong ví dụ code hoàn chỉnh, thêm `import org.junit.jupiter.api.Tag;`. Hãy nối tags vào Maven Surefire/Gradle test task theo cấu hình thực. **Một tag không tự khởi động hay tự bỏ qua Docker**; nó chỉ giúp test discovery chọn đúng nhóm.
+In the complete code, add `import org.junit.jupiter.api.Tag;`. Wire tags into Maven Surefire/Gradle test tasks per your build setup. **A tag does not automatically start or skip Docker**; it only tells test discovery which group to run.
 
-**Không khuyến nghị dùng một “siêu test” chứa PostgreSQL, Kafka, HTTP carrier và mọi module cho mọi thay đổi.** Những test nặng như vậy khó định vị lỗi. Nên tách contract, để mỗi test thực hiện đúng hạ tầng cần kiểm tra.
+**Avoid creating one "mega test" running PostgreSQL, Kafka, HTTP carriers, and all modules on every change.** Such heavy tests make fault localization hard. Split contracts so each test exercises only the exact infrastructure it needs to verify.
 
-## 10. Cách chẩn đoán kết quả, checklist và bài tập
+## 10. Diagnosing Outcomes, Checklist, and Practice Exercises
 
-### Bảng chẩn đoán: test xanh nhưng vẫn có lỗi
+### Diagnostic Table: Green Tests That Still Miss Bugs
 
-| Hiện tượng | Lý do có thể | Test cần bổ sung |
+| Symptom | Possible Reason | Test to Add |
 | --- | --- | --- |
-| Mockito `verify(store).save` pass nhưng production báo `relation not found` | Chưa chạy SQL và migration | PostgreSQL container + JDBC insert/query |
-| Mock trả `STANDARD` nhưng provider carrier production lỗi | Mock thay thế hẳn provider | HTTP contract test/WireMock hoặc integration test provider phù hợp |
-| Unit test pass nhưng `order_id` trùng gây lỗi | Mock không thực thi unique constraint | PostgreSQL duplicate-key test |
-| Test mở được `SELECT 1` nhưng service không lưu shipment | Chỉ kiểm tra connection, chưa gọi service | Module test real `ShippingService` + real `JdbcShipmentStore` |
-| `@MockitoBean ShipmentStore` + container start nhưng test vẫn không bắt lỗi SQL | Bean store thật bị thay bằng mock | Bỏ mock repository, kiểm tra `DataSource` và row DB |
-| Mockito verify producer call pass nhưng Kafka không có record | Mock không đi qua broker | Kafka container + producer/consumer probe |
-| `Scenario` thấy event nhưng DB thiếu row | Event xuất hiện trước commit hoặc assertion sai tầng | Poll PostgreSQL state `READY` theo ID |
-| Unit mock test phản ứng đúng lỗi SQL nhưng transaction chưa rollback | Mock throw không kiểm tra transaction manager | Spring transaction test trên PostgreSQL |
-| Container test pass nhưng module import `order.internal` | Runtime behavior không kiểm chứng luật package | `ApplicationModules.verify()` |
-| Test pass riêng nhưng fail cả suite | Chia sẻ DB/registry/consumer state | UUID/correlation ID, cleanup, context lifecycle |
+| Mockito `verify(store).save` passes yet production throws `relation not found` | SQL and migrations never ran | PostgreSQL container + real JDBC insert/query |
+| Mock returns `STANDARD` yet production carrier fails | Mock completely replaced provider | HTTP contract test/WireMock or provider integration test |
+| Unit test passes yet duplicate `order_id` fails | Mock enforces no unique constraint | PostgreSQL duplicate-key test |
+| Test runs `SELECT 1` yet service never saves shipment | Only checked connectivity, never called service | Module test with real `ShippingService` + real `JdbcShipmentStore` |
+| `@MockitoBean ShipmentStore` + container started yet SQL bugs slip through | Real store bean replaced by mock | Remove repository mock; verify `DataSource` and DB rows |
+| Mockito producer verify passes yet Kafka lacks records | Mock never hit the broker | Kafka container + real producer/consumer probe |
+| `Scenario` sees event yet DB lacks row | Event arrived before commit or wrong assertion layer | Poll PostgreSQL for `READY` state by ID |
+| Unit mock test handles SQL exception yet transaction never rolls back | Mock throw never exercises transaction manager | Spring transaction test against PostgreSQL |
+| Container test passes yet module imports `order.internal` | Runtime behavior does not check package rules | `ApplicationModules.verify()` |
+| Passes alone yet fails in full suite | Shared DB/registry/consumer state | UUIDs/correlation IDs, cleanup, context lifecycle |
 
-### Checklist lựa chọn test
+### Test Selection Checklist
 
-- [ ] Đã viết rõ **hợp đồng**: business decision, method interaction, schema/transaction, broker delivery hay architecture boundary.
-- [ ] Unit test thực sự **gọi production service**, không chỉ hỏi lại một mock đã stub.
-- [ ] Mockito kiểm tra output và tham số quan trọng; không khóa quá nhiều chi tiết triển khai.
-- [ ] Khi cần SQL/transaction, `JdbcShipmentStore` **không bị mock**.
-- [ ] Container test dùng DB engine đúng production, JDBC metadata và migration thật.
-- [ ] `@MockitoBean` chỉ thay **external port** có chủ đích, không che collaborator cốt lõi đang cần kiểm chứng.
-- [ ] `@ApplicationModuleTest` ở đúng package module; chỉ mở rộng bootstrap modes nếu có lý do.
-- [ ] Đã kiểm tra primary key/constraint và rollback nếu đó là rủi ro cần bắt.
-- [ ] Async event test chờ đúng **business outcome** theo correlation ID.
-- [ ] Dữ liệu đã commit được cleanup theo ID, không `DELETE ALL` khi test có thể chạy song song.
-- [ ] Architecture `ApplicationModules.verify()` có test độc lập.
-- [ ] CI bắt buộc chạy cả test nhanh và test tích hợp; không tính skipped là passed.
-- [ ] Nếu test fail, biết nó thuộc tầng Mockito expectation, Spring wiring, JDBC/migration hay Docker readiness.
+- [ ] Clearly stated the **contract**: business decision, method interaction, schema/transaction, broker delivery, or architectural boundary.
+- [ ] Unit tests actually **invoke production services** rather than echoing stubbed mocks.
+- [ ] Mockito checks outputs and critical arguments without locking down excessive implementation details.
+- [ ] When SQL/transactions are under test, `JdbcShipmentStore` is **not mocked**.
+- [ ] Container tests use the production DB engine, verify JDBC metadata, and run real migrations.
+- [ ] `@MockitoBean` replaces only intentional **external ports**, never hiding core collaborators under verification.
+- [ ] `@ApplicationModuleTest` sits in the right module package; bootstrap modes widened only with justification.
+- [ ] Verified primary keys/constraints and rollbacks when those are target risks.
+- [ ] Async event tests wait for the right **business outcome** by correlation ID.
+- [ ] Committed data is cleaned up by ID, never `DELETE ALL` when tests may run in parallel.
+- [ ] `ApplicationModules.verify()` exists as an independent test.
+- [ ] CI mandates running both fast and integration tests; never treats skipped as passed.
+- [ ] When a test fails, you can isolate whether it belongs to Mockito expectations, Spring wiring, JDBC/migrations, or Docker readiness.
 
-### Bài tập thực hành
+### Practice Exercises
 
-1. **Phân loại:** Một test gọi `verify(repo).save(...)` không có DB. Nó chứng minh điều gì và không chứng minh điều gì?
-2. **Cùng business code:** Dùng `ShippingService` ở mục 3, viết unit test khi `CarrierQuoteGateway` trả `null`. Xác minh không lưu shipment.
-3. **Không lạm dụng mock:** Vì sao `@MockitoBean ShipmentStore` trong bài test PostgreSQL làm mất khả năng phát hiện SQL syntax error?
-4. **Real DB:** Viết test `shipping.prepare(id)` rồi truy vấn `shipping_shipments` bằng `JdbcTemplate`, assert đúng `carrier_code` và `status`.
-5. **Primary key:** Cố ý insert hai row cùng `order_id`; mock và PostgreSQL khác nhau thế nào? Lỗi nào nên được assert?
-6. **Rollback:** Tạo transaction insert row rồi ném `IllegalStateException`; query sau transaction phải trả gì?
-7. **@MockitoBean:** Phân biệt `REPLACE_OR_CREATE` và `enforceOverride = true` khi mock gateway bên ngoài module.
-8. **Event async:** Vì sao gọi `verify(store).save(any())` ngay sau `publishEvent(...)` có thể race? Nếu store là real DB, nên chờ điều kiện nào?
-9. **Broker:** Mock `KafkaTemplate.send` pass nhưng Kafka topic cấu hình sai. Thiết kế test nào bắt được lỗi này?
-10. **Architecture:** Shipping import `com.acme.order.internal.*` nhưng mọi mock/container test đều xanh. Cần phép kiểm gì?
-11. **CI:** Đề xuất hai test stages: fast (Mockito + architecture) và integration (real PostgreSQL). Làm sao chứng minh integration tests đã thực sự được chạy?
-12. **Thiết kế biên:** Chọn một phụ thuộc nên mock và một phụ thuộc nên dùng container trong shipping, giải thích dựa trên rủi ro cần kiểm chứng.
+1. **Classification:** A test calls `verify(repo).save(...)` with no DB. What does it prove, and what does it not prove?
+2. **Same business code:** Using `ShippingService` from Section 3, write a unit test where `CarrierQuoteGateway` returns `null`. Verify no shipment is saved.
+3. **Avoid over-mocking:** Why does putting `@MockitoBean ShipmentStore` inside a PostgreSQL test defeat catching SQL syntax errors?
+4. **Real DB:** Write a test calling `shipping.prepare(id)`, then query `shipping_shipments` with `JdbcTemplate`, asserting `carrier_code` and `status`.
+5. **Primary key:** Intentionally insert two rows with the same `order_id`; how do mocks and PostgreSQL differ? Which exception should be asserted?
+6. **Rollback:** Start a transaction, insert a row, and throw `IllegalStateException`; what must a post-transaction query return?
+7. **@MockitoBean:** Distinguish `REPLACE_OR_CREATE` from `enforceOverride = true` when mocking an external module gateway.
+8. **Async events:** Why can calling `verify(store).save(any())` right after `publishEvent(...)` race? With a real DB store, what condition should you wait for?
+9. **Broker:** Mocking `KafkaTemplate.send` passes even with a misconfigured Kafka topic. What test catches that defect?
+10. **Architecture:** `Shipping` imports `com.acme.order.internal.*`, yet all mock and container tests pass. Which check is required?
+11. **CI:** Propose two test stages: fast (Mockito + architecture) and integration (real PostgreSQL). How do you prove integration tests actually ran?
+12. **Boundary design:** Pick one dependency to mock and one dependency to back with a container in `shipping`, justifying each by the risk to verify.
 
-**Gợi ý:** (1) chỉ method interaction; (2) null branch và `verifyNoInteractions(store)`; (3) repository SQL không chạy; (4) JDBC row thật; (5) `DuplicateKeyException`; (6) row không tồn tại; (7) có thể tạo mock mới so với bắt buộc có bean gốc; (8) `Scenario.forStateChange(...)` theo `orderId` và `READY`; (9) consumer probe qua broker thật; (10) `ApplicationModules.verify()`; (11) kiểm tra executed/skipped counts; (12) carrier HTTP mock, PostgreSQL store real khi test DB.
+**Hints:** (1) method interaction only; (2) null branch and `verifyNoInteractions(store)`; (3) repository SQL never executes; (4) real JDBC row; (5) `DuplicateKeyException`; (6) row absent; (7) creating a new mock vs. requiring an existing target bean; (8) `Scenario.forStateChange(...)` by `orderId` and `READY`; (9) consumer probe through a real broker; (10) `ApplicationModules.verify()`; (11) inspect executed/skipped counts; (12) mock carrier HTTP, real PostgreSQL store when testing DB.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, module bootstrap scope, mocking dependencies và `Scenario`.
-- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và quy tắc phụ thuộc module.
-- [Spring Modulith — Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, transaction và event publication registry.
-- [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): bean replacement và `enforceOverride`.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, module bootstrap scope, mocking dependencies, and `Scenario`.
+- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and module dependency rules.
+- [Spring Modulith — Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, transactions, and event publication registry.
+- [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): bean replacement and `enforceOverride`.
 - [Mockito — JUnit Jupiter integration](https://javadoc.io/doc/org.mockito/mockito-junit-jupiter/latest/index.html): `MockitoExtension`, `@Mock`, `@InjectMocks`, `verify(...)`.
 - [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): typed containers, `@ServiceConnection`, container bean lifecycle.
-- [Testcontainers Java — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): real PostgreSQL, JDBC endpoint và image.
-- [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): Spring context reuse và cache key.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): declarative transactions, proxies và rollback.
+- [Testcontainers Java — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): real PostgreSQL, JDBC endpoints, and images.
+- [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): Spring context reuse and cache keys.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): declarative transactions, proxies, and rollbacks.

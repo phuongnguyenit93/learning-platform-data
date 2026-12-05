@@ -1,58 +1,58 @@
-# Không dùng filter để thay thế validation toàn diện
+# Do Not Use Filters as a Substitute for Full Validation
 
-Trong **Spring LDAP**, search filter giúp ứng dụng *chọn entry nào cần tìm* trong dịch vụ thư mục. Một filter được escape đúng có thể ngăn người dùng thay đổi cấu trúc biểu thức tìm kiếm, nhưng không thể tự trả lời những câu hỏi như: `uid` có đúng chính sách đặt tên không, người dùng có quyền tra cứu không, entry có thỏa schema không, hay một thao tác tạo mới có an toàn và hợp lệ về nghiệp vụ không.
+In **Spring LDAP**, a search filter helps an application *select which entries to find* in a directory service. A properly escaped filter prevents users from altering the structure of a search expression, but it cannot answer questions such as whether `uid` follows naming policies, whether the user is authorized to query, whether an entry satisfies the schema, or whether a create operation is safe and valid under business rules.
 
-Bài học thuộc chương **Validation** của module **SPRING_LDAP**. Nội dung tập trung vào giới hạn của LDAP filter, cách kết hợp **input validation, business validation, schema validation và kiểm soát truy cập** khi truy vấn hoặc thao tác entry thông qua `LdapTemplate`, `LdapClient` hay ODM. Ví dụ sử dụng Java 17+ và một LDAP directory giả định có base DN `dc=example,dc=org`; khi `ContextSource` đã cấu hình base này, những DN như `ou=people` được hiểu là **tương đối với base**.
+This lesson belongs to the **Validation** chapter of the **SPRING_LDAP** module. It focuses on the limitations of LDAP filters and how to combine **input validation, business validation, schema validation, and access control** when querying or manipulating entries via `LdapTemplate`, `LdapClient`, or ODM. Examples use Java 17+ and a hypothetical LDAP directory with base DN `dc=example,dc=org`; when `ContextSource` is configured with this base, DNs such as `ou=people` are interpreted as **relative to the base**.
 
-## 1. LDAP filter thực sự làm gì?
+## 1. What Does an LDAP Filter Actually Do?
 
-Một LDAP search thường cần ít nhất ba thông tin: **search base**, **search scope** và **filter**. Filter là biểu thức để directory kiểm tra entry nào thỏa điều kiện tìm kiếm, ví dụ:
+An LDAP search typically needs at least three pieces of information: **search base**, **search scope**, and **filter**. A filter is an expression evaluated by the directory to decide which entries match the search condition, for example:
 
 ```ldap
 (uid=alice)
 ```
 
-Hoặc kết hợp nhiều điều kiện:
+Or combining multiple conditions:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(uid=alice))
 ```
 
-Phép `&` là AND; `|` là OR; `!` là NOT. Filter `(uid=*)` kiểm tra sự hiện diện của `uid`. Một dấu `*` chưa được escape trong assertion value có thể biểu diễn wildcard cho substring matching. Server áp dụng matching rule của attribute theo schema và trả các entry **phù hợp với truy vấn và quyền truy cập của LDAP identity đang dùng**.
+The `&` operator is AND; `|` is OR; `!` is NOT. The filter `(uid=*)` checks for the presence of `uid`. An unescaped `*` in an assertion value can act as a wildcard for substring matching. The server applies the attribute's schema matching rule and returns entries **matching both the query and the access rights of the active LDAP identity**.
 
-Filter **không phải** schema validator tổng quát. Một filter có thể lọc ra các entry chứa `cn`, nhưng kết quả đó không chứng minh một yêu cầu `create` hoặc `modify` tiếp theo sẽ được phép thực thi.
+A filter is **not** a general-purpose schema validator. A filter can select entries containing `cn`, but that result does not prove a subsequent `create` or `modify` request will be permitted.
 
-| Thành phần | Trách nhiệm | Điều không thể suy ra |
+| Component | Responsibility | What Cannot Be Inferred |
 | --- | --- | --- |
-| **Filter** | Chọn entry phù hợp điều kiện tìm kiếm | Input tuân thủ mọi quy tắc nghiệp vụ |
-| **Search base và scope** | Giới hạn phần cây thư mục được tìm | Người gọi API được phép đọc/sửa mọi entry trong nhánh |
-| **Input validation** | Kiểm tra hợp đồng giá trị đầu vào | Entry tồn tại hoặc server đồng ý cho thao tác |
-| **Business validation** | Kiểm tra vai trò, trạng thái và quy tắc giữa các trường | LDAP schema chắc chắn chấp nhận dữ liệu |
-| **Schema validation** | Kiểm tra `objectClass`, `MUST`, `MAY`, cú pháp/số lượng giá trị | Quyền ghi và trạng thái thực tại thời điểm thao tác |
-| **ACL và LDAP server** | Quyết định kết quả truy cập và thao tác thật | Thay thế được toàn bộ chính sách nghiệp vụ ứng dụng |
+| **Filter** | Select entries matching search criteria | Input obeys all business rules |
+| **Search base and scope** | Bound the portion of the directory tree searched | API caller is allowed to read/modify every entry in that branch |
+| **Input validation** | Enforce input value contracts | Entry exists or server will allow the operation |
+| **Business validation** | Check roles, state, and cross-field rules | LDAP schema will necessarily accept the data |
+| **Schema validation** | Check `objectClass`, `MUST`, `MAY`, syntax/multiplicity | Write permissions and live state at operation time |
+| **ACLs and LDAP server** | Decide actual access and operation outcome | Replaces all application business policies |
 
-Một cách diễn đạt dễ nhớ: **filter trả lời “entry nào khớp?”; validation trả lời “dữ liệu và thao tác này có hợp lệ không?”**
+A memorable phrasing: **a filter answers "which entries match?"; validation answers "are this data and operation valid?"**
 
-## 2. Vì sao filter không thể thay thế validation?
+## 2. Why a Filter Cannot Replace Validation
 
-### 2.1. Escape đúng chỉ giải quyết bài toán cú pháp filter
+### 2.1. Proper Escaping Only Solves Filter Syntax
 
-Giả sử API cho phép tra cứu người dùng theo `uid`, nhưng chỉ chấp nhận mã định danh dài 1–64 ký tự thuộc tập chữ cái ASCII, chữ số, dấu chấm, gạch dưới và gạch ngang.
+Suppose an API allows looking up a user by `uid`, accepting only identifiers 1–64 characters long composed of ASCII letters, digits, dots, underscores, and hyphens.
 
 ```text
-uid = "alice"         → hợp lệ theo chính sách ứng dụng mẫu
-uid = "alice*"        → không hợp lệ theo chính sách đó
-uid = ""              → không hợp lệ
-uid = "admin,ou=ops"  → không hợp lệ
+uid = "alice"         → valid under sample app policy
+uid = "alice*"        → invalid under that policy
+uid = ""              → invalid
+uid = "admin,ou=ops"  → invalid
 ```
 
-Nếu đưa `alice*` vào bộ xây filter **đúng cách như một giá trị equality**, dấu `*` sẽ được escape thành **ký tự dữ liệu**, thay vì wildcard. Điều này bảo vệ cú pháp truy vấn. Tuy nhiên, vì chính sách ứng dụng **cấm** dấu `*` trong `uid`, request vẫn cần bị từ chối **trước khi tìm kiếm**.
+If `alice*` is passed into a filter builder **properly as an equality value**, the `*` is escaped as a **literal character**, not a wildcard. This protects the query syntax. However, because application policy **forbids** `*` in `uid`, the request must still be rejected **before searching**.
 
-Ngược lại, dù filter vô tình tìm được một entry, điều đó cũng không chứng minh `uid` ban đầu hợp lệ theo hợp đồng API.
+Conversely, even if a filter happens to find an entry, that does not prove the original `uid` complied with the API contract.
 
-### 2.2. Filter chỉ đánh giá dữ liệu hiện có, không xác nhận dữ liệu sắp ghi
+### 2.2. Filters Only Evaluate Existing Data, Not Data About to Be Written
 
-Filter `(&(objectClass=inetOrgPerson)(uid=alice))` chỉ tìm trong các entry đã tồn tại. Nó không thể xác minh toàn bộ nội dung của entry mới:
+The filter `(&(objectClass=inetOrgPerson)(uid=alice))` only searches existing entries. It cannot verify the full contents of a new entry:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -62,41 +62,41 @@ objectClass: organizationalPerson
 objectClass: inetOrgPerson
 uid: alice
 cn: Alice Nguyen
-# Thiếu sn: ràng buộc MUST kế thừa từ person
+# Missing sn: MUST constraint inherited from person
 ```
 
-Một filter khớp với `uid` hay `objectClass` không kiểm tra được `sn` còn thiếu trong payload tạo mới. Server có thể trả `objectClassViolation` khi `bind`. Validation ứng dụng nên kiểm tra `sn` sớm, đồng thời vẫn dựa vào directory để xác minh schema cuối cùng.
+A filter matching `uid` or `objectClass` cannot detect that `sn` is missing from a creation payload. The server can return `objectClassViolation` on `bind`. Application validation should check `sn` early while still relying on the directory for final schema verification.
 
-### 2.3. Search có kết quả không bảo đảm thao tác hợp lệ
+### 2.3. A Matching Search Does Not Guarantee a Valid Operation
 
-Ứng dụng vừa tìm thấy entry `uid=alice` không có nghĩa:
+Finding the `uid=alice` entry does not imply that:
 
-- Caller của HTTP API có quyền xem hồ sơ cá nhân hoặc đổi mật khẩu của Alice.
-- LDAP account dùng để search cũng có quyền `modify`, `delete` hay `modDN`.
-- Attribute định sửa thuộc `MAY`/được schema hỗ trợ và được ACL cho phép.
-- Entry vẫn ở trạng thái cũ tại thời điểm ghi; nó có thể bị thay đổi hoặc xóa giữa hai request.
+- The HTTP API caller is authorized to view Alice's profile or change her password.
+- The LDAP account used for searching also has `modify`, `delete`, or `modDN` rights.
+- The target attribute is `MAY`/schema-supported and permitted by ACLs.
+- The entry remains in the same state at write time; it could be modified or deleted between requests.
 
-**Quyền truy cập phải được kiểm tra đúng tầng và đúng thao tác**. Search filter là một điều kiện truy vấn, không thay thế authorization và LDAP ACL.
+**Access rights must be checked at the right layer and for the specific operation.** A search filter is a query predicate, not a replacement for authorization and LDAP ACLs.
 
-### 2.4. Không tìm thấy entry không đồng nghĩa input sai
+### 2.4. Finding Zero Entries Does Not Mean Invalid Input
 
-Search thành công nhưng trả danh sách rỗng có thể do: entry không tồn tại, filter quá chặt, search base/scope không bao phủ entry, hoặc LDAP identity không được nhìn thấy nội dung phù hợp. Ngoài ra, thao tác search có thể thất bại với một exception riêng như sai base, timeout hoặc thiếu quyền. Cần phân biệt:
+A successful search returning an empty list may occur because the entry does not exist, the filter is too narrow, the search base/scope does not cover the entry, or the LDAP identity cannot see matching contents. Additionally, a search can fail with an explicit exception such as an invalid base, timeout, or insufficient privileges. Distinguish:
 
-| Kết quả | Ý nghĩa khả dĩ | Cách ứng dụng xử lý |
+| Outcome | Possible Meaning | How the Application Handles It |
 | --- | --- | --- |
-| Search thành công, 0 entry | Không có entry hiển thị phù hợp tiêu chí | Trả rỗng hoặc not-found theo hợp đồng nghiệp vụ |
-| Search thành công, 1 entry | Có một entry phù hợp | Còn phải kiểm tra authorization, dữ liệu trả và bối cảnh thao tác |
-| Search thành công, nhiều entry | Tiêu chí chưa duy nhất trong tập đang xét | Xử lý đa kết quả; không tự chọn bản ghi đầu tiên khi yêu cầu duy nhất |
-| Search ném lỗi LDAP/kết nối | Directory không hoàn tất truy vấn như kỳ vọng | Phân loại lỗi directory, không kết luận input sai |
+| Search succeeds, 0 entries | No visible entry matches criteria | Return empty or not-found per business contract |
+| Search succeeds, 1 entry | One matching entry found | Still must verify authorization, returned data, and operation context |
+| Search succeeds, multiple entries | Criteria not unique within searched scope | Handle multiple results; do not blindly pick the first record when uniqueness is required |
+| Search throws LDAP/connection error | Directory did not complete query as expected | Classify as directory error; do not conclude input is invalid |
 
-## 3. Ngăn LDAP filter injection nhưng vẫn validate nội dung
+## 3. Preventing LDAP Filter Injection While Still Validating Content
 
-### 3.1. Tránh ghép filter bằng chuỗi
+### 3.1. Avoid Building Filters by String Concatenation
 
-Đoạn code sau lấy `uid` do người dùng cung cấp và ghép trực tiếp vào cú pháp filter:
+The code below takes a user-supplied `uid` and concatenates it directly into filter syntax:
 
 ```java
-// Không an toàn nếu uid lấy từ request chưa được xử lý đúng.
+// Unsafe if uid comes from a request without proper handling.
 String unsafeFilter = "(uid=" + uidFromRequest + ")";
 List<?> entries = ldapTemplate.search(
         "ou=people",
@@ -105,14 +105,14 @@ List<?> entries = ldapTemplate.search(
 );
 ```
 
-Trong cú pháp filter LDAP (RFC 4515), các ký tự đặc biệt trong assertion value gồm `*`, `(`, `)`, dấu gạch chéo ngược và NUL. Nếu nhúng trực tiếp input vào filter, một giá trị chứa ký tự điều khiển cú pháp có thể làm filter sai cấu trúc hoặc đổi ý nghĩa truy vấn. Đây là dạng **LDAP filter injection**.
+In LDAP filter syntax (RFC 4515), special characters in an assertion value include `*`, `(`, `)`, backslash, and NUL. Embedding input directly into a filter allows values containing syntax-control characters to break the filter structure or alter query semantics. This is **LDAP filter injection**.
 
-Đường xử lý đúng cần hai bước **độc lập**:
+Proper handling requires two **independent** steps:
 
-1. **Validate input** theo hợp đồng nghiệp vụ: ví dụ regex/giới hạn cho `uid`, độ dài tối đa, lựa chọn trường tìm kiếm được phép.
-2. **Dùng API xây filter có escape assertion value** để dữ liệu đầu vào không thể trở thành toán tử/cấu trúc của filter.
+1. **Validate input** against the business contract: e.g., regex/pattern bounds for `uid`, max length, allowed search fields.
+2. **Use a filter-building API that escapes assertion values** so input data cannot become filter operators or structure.
 
-Ví dụ Spring LDAP:
+Spring LDAP example:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -127,33 +127,33 @@ var entries = ldapTemplate.search(
 );
 ```
 
-`where("uid").is(value)` xây điều kiện equality với **giá trị được escape cho filter**. Cần giữ `"uid"` là trường do ứng dụng chọn, không để client tự chèn tên attribute, toán tử hoặc toàn bộ filter thô. Filter được tạo đúng vẫn không chặn được các giá trị trái quy tắc nghiệp vụ nếu ứng dụng không validate riêng.
+`where("uid").is(value)` builds an equality condition with a **filter-escaped value**. Keep `"uid"` as an application-selected field; never let clients inject attribute names, operators, or raw filter strings. Even a properly built filter will not block values violating business rules unless the application validates them separately.
 
-### 3.2. Phân biệt escape filter, escape DN và validation
+### 3.2. Distinguishing Filter Escaping, DN Escaping, and Validation
 
-| Dữ liệu được dùng ở đâu | Công cụ đúng | Sai lầm thường gặp |
+| Where Data Is Used | Right Tool | Common Mistake |
 | --- | --- | --- |
-| Assertion value trong search filter | `LdapQueryBuilder`/`EqualsFilter` hoặc công cụ escape filter | Nối chuỗi `"(uid=" + input + ")"` |
-| Giá trị của RDN trong DN | `LdapNameBuilder`/`Rdn` | Dùng cách escape filter hoặc nối `"uid=" + input` |
-| Giá trị attribute khi `bind`/`modify` | `Attributes`/`ModificationItem`, kiểm tra schema và domain | Escape theo filter rồi lưu chuỗi đã escape |
-| Quy tắc nghiệp vụ của input | Jakarta Bean Validation và service/domain validator | Tin rằng filter escape đã làm input hợp lệ |
+| Assertion value in search filter | `LdapQueryBuilder`/`EqualsFilter` or filter escaping utility | Concatenating `"(uid=" + input + ")"` |
+| RDN value in DN | `LdapNameBuilder`/`Rdn` | Using filter escaping or concatenating `"uid=" + input` |
+| Attribute value during `bind`/`modify` | `Attributes`/`ModificationItem`, schema and domain validation | Escaping as a filter and storing the escaped string |
+| Input business rules | Jakarta Bean Validation and service/domain validators | Assuming filter escaping makes input valid |
 
-Ví dụ, ký tự `*` trong filter có thể là wildcard nếu dùng trong substring assertion, nhưng khi nó là **dữ liệu literal** cần được escape. Trong DN, tập ký tự và quy tắc escape khác. Escape không thay đổi quyết định về việc `uid` có được phép chứa dấu `*` hay không.
+For example, `*` in a filter can be a wildcard in a substring assertion, whereas when meant as **literal data** it must be escaped. In a DN, the character set and escaping rules differ. Escaping does not change the policy decision on whether `uid` is allowed to contain `*`.
 
-> **Ghi nhớ:** Không cần tự viết bộ encode bằng nhiều lệnh `String.replace`. Sử dụng bộ xây filter/DN của thư viện, sau đó kiểm thử các ký tự đặc biệt và đầu vào biên theo đúng chức năng API.
+> **Remember:** Do not hand-roll encoders with chains of `String.replace`. Use the library's filter/DN builders, then test special characters and boundary inputs against API requirements.
 
-### 3.3. Wildcard là một tính năng riêng, cần quy tắc riêng
+### 3.3. Wildcards Are a Distinct Feature Requiring Distinct Rules
 
-Có khác biệt giữa hai API nghiệp vụ:
+There is a clear difference between two business APIs:
 
-- **Tìm theo UID chính xác:** không cho wildcard; dùng điều kiện equality, ví dụ `where("uid").is(validUid)`.
-- **Gợi ý tên theo tiền tố:** có thể cho người dùng nhập phần tiền tố, nhưng ứng dụng phải giới hạn độ dài, tập ký tự, scope, số kết quả và tự quyết định vị trí wildcard. Dùng bộ xây filter có hỗ trợ substring và escape các ký tự dữ liệu.
+- **Exact UID lookup:** disallow wildcards; use an equality condition, e.g., `where("uid").is(validUid)`.
+- **Prefix name suggestions:** may let users type a prefix, but the application must restrict length, character set, scope, and result count, and control wildcard placement itself. Use a filter builder supporting substring filters that escapes literal characters.
 
-Nếu muốn tìm `cn` bắt đầu bằng `An`, ứng dụng có thể có ý định tạo điều kiện substring dạng `(cn=An*)`. Dấu `*` **do ứng dụng quyết định**, không phải một phần cấu trúc được client tùy ý nhập. Không chấp nhận chuỗi filter nguyên bản như `(|(uid=*)(mail=*))` rồi coi đó là dữ liệu tìm kiếm bình thường.
+To search for `cn` starting with `An`, the application may intend to build a substring condition like `(cn=An*)`. The `*` is **controlled by the application**, not arbitrary structure typed by the client. Never accept raw filter strings like `(|(uid=*)(mail=*))` as normal search input.
 
-## 4. Áp dụng validation trước khi gọi LdapTemplate
+## 4. Applying Validation Before Calling `LdapTemplate`
 
-Ví dụ dưới đây là một endpoint tra cứu `uid` chính xác, yêu cầu `uid` phù hợp chính sách đặt tên. Ngoài filter, service còn khống chế search base, scope và object class. Không có chỗ để caller đưa vào LDAP filter tùy ý.
+The example below is an exact `uid` lookup endpoint requiring `uid` to follow naming policy. Beyond the filter, the service locks down search base, scope, and object class. There is no place for callers to inject arbitrary LDAP filters.
 
 ```java
 import java.util.List;
@@ -179,7 +179,7 @@ public final class PeopleLookupService {
     public record PersonSummary(String uid, String cn) {}
 
     public List<PersonSummary> findByUid(PersonLookup request) {
-        validate(request); // Không có lời gọi LDAP ở đây.
+        validate(request); // No LDAP call happens here.
 
         LdapQuery ldapQuery = query()
                 .base("ou=people")
@@ -199,153 +199,153 @@ public final class PeopleLookupService {
     private static void validate(PersonLookup request) {
         if (request == null || request.uid() == null
                 || !UID.matcher(request.uid()).matches()) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
     }
 }
 ```
 
-Giả định ở ví dụ: endpoint chỉ làm việc với người dùng là **con trực tiếp** của `ou=people`, và tài khoản directory được phép đọc `uid`/`cn`. Nếu server có ACL che thuộc tính, code mapper nên kiểm tra thuộc tính vắng mặt và xử lý theo hợp đồng API thay vì giả định luôn nhận đầy đủ. `SearchScope.ONELEVEL` là quyết định phạm vi truy vấn; **không thay thế kiểm tra quyền của người gọi API**.
+Assumptions in the example: the endpoint only handles users that are **direct children** of `ou=people`, and the directory account is allowed to read `uid`/`cn`. If server ACLs hide attributes, the mapper code should check for missing attributes and handle them per the API contract instead of assuming full results. `SearchScope.ONELEVEL` is a query scope choice; **it does not replace authorization checks for the API caller**.
 
-Luồng thực hiện là:
+Execution flow:
 
-1. Nhận `PersonLookup`, kiểm tra `uid` trước mạng.
-2. Xây filter equality có escape từ `uid` hợp lệ.
-3. Giữ base `ou=people`, scope `ONELEVEL` và class `inetOrgPerson` trong code.
-4. Gửi search qua `LdapTemplate`.
-5. Giải thích kết quả rỗng/một/nhiều entry và lỗi server ở service/API; áp dụng authorization trước khi trả dữ liệu nhạy cảm.
+1. Receive `PersonLookup`, validate `uid` before network I/O.
+2. Build an escaped equality filter from the validated `uid`.
+3. Keep base `ou=people`, scope `ONELEVEL`, and class `inetOrgPerson` fixed in code.
+4. Execute search via `LdapTemplate`.
+5. Interpret zero/one/many entries and server errors in the service/API; enforce authorization before returning sensitive data.
 
-Không cần thêm một filter thô do client gửi để thực hiện bất kỳ bước nào trong số này.
+None of these steps require accepting a raw client-supplied filter.
 
-### 4.1. Nếu trường tìm kiếm là lựa chọn động, dùng allowlist
+### 4.1. When Search Field Selection Is Dynamic, Use an Allowlist
 
-Một API có thể cho chọn tìm theo `uid` **hoặc** `mail`. Không cho client nhập `attributeName` tùy ý, rồi gọi `where(attributeName)`:
+An API might let users choose between searching by `uid` **or** `mail`. Do not let the client pass an arbitrary `attributeName` straight to `where(attributeName)`:
 
 ```java
 import java.util.Locale;
 
 static String allowedAttribute(String requestedField) {
     if (requestedField == null) {
-        throw new IllegalArgumentException("Thiếu trường tìm kiếm");
+        throw new IllegalArgumentException("Missing search field");
     }
     return switch (requestedField.toLowerCase(Locale.ROOT)) {
         case "uid" -> "uid";
         case "mail" -> "mail";
         default -> throw new IllegalArgumentException(
-                "Trường tìm kiếm không được hỗ trợ");
+                "Unsupported search field");
     };
 }
 ```
 
-Sau khi chọn được tên attribute **do service xác định**, tiếp tục validate giá trị theo chính sách của từng trường: `uid` cần mẫu định danh, `mail` cần kiểm tra email/độ dài/miền nếu nghiệp vụ yêu cầu. Không sử dụng một regex chung cho mọi attribute vì mỗi kiểu dữ liệu có cú pháp và ràng buộc khác nhau.
+Once a **service-approved** attribute name is selected, validate the value according to that field's policy: `uid` needs the identifier pattern, while `mail` needs email/length/domain checks if required by business rules. Do not apply one shared regex to every attribute, because each data type has different syntax and constraints.
 
-## 5. Filter không thay thế authorization và quy tắc nghiệp vụ
+## 5. Filters Do Not Replace Authorization and Business Rules
 
-Giả sử nhân viên A tìm thấy entry của nhân viên B bằng filter `(uid=bob)`. Điều kiện này chỉ chứng minh rằng directory trả một entry phù hợp cho LDAP identity đang dùng; nó **không xác nhận A được xem hoặc chỉnh sửa hồ sơ B**.
+Suppose employee A finds employee B's entry using `(uid=bob)`. That only proves the directory returned a matching entry for the active LDAP identity; it **does not verify that A is allowed to view or edit B's profile**.
 
-Trong mô hình ứng dụng dùng **service account** để truy cập LDAP, server thường thấy danh tính service, không trực tiếp thấy người dùng của HTTP API. Do đó:
+In architectures using a **service account** to access LDAP, the server typically sees the service identity rather than the HTTP API user directly. Consequently:
 
-- Ứng dụng phải xác định **caller** và kiểm tra quyền đối với tài nguyên, hành động và tổ chức của entry.
-- Tài khoản dịch vụ cần ACL tối thiểu cần thiết; quyền tìm kiếm, quyền đọc attribute, quyền sửa, xóa và đổi DN là các quyền có thể khác nhau.
-- Có thể dùng filter để giới hạn **tập ứng viên** theo tổ chức/trạng thái, nhưng nếu kết quả truy vấn được dùng cho quyết định bảo mật thì phải bảo đảm tiêu chí được xây từ thuộc tính và ngữ cảnh **đáng tin cậy**; không tin một tham số `department` do caller tự khai báo là bằng chứng quyền truy cập.
-- Với thao tác cập nhật nhạy cảm, cần xem xét thay đổi trạng thái giữa search và modify; không giả định search trước đó khóa entry.
+- The application must identify the **caller** and check permissions against the target resource, action, and entry organization.
+- The service account needs least-privilege ACLs; search, attribute read, modify, delete, and modDN permissions can differ.
+- Filters can narrow the **candidate set** by organization/status, but if query results drive security decisions, ensure criteria come from **trusted** attributes and context; never trust a caller-claimed `department` parameter as proof of access rights.
+- For sensitive updates, account for state changes between search and modify; never assume a prior search locks the entry.
 
-Ví dụ về một yêu cầu thay email: caller cần được phép sửa người dùng đó, email mới phải thỏa chính sách nghiệp vụ, attribute `mail` phải được schema cho phép và thao tác LDAP cuối cùng phải qua ACL. Một filter `(uid=alice)` **không thực hiện thay** bất kỳ kiểm tra nào trong các kiểm tra này.
+For an email change request: the caller must be authorized to edit that user, the new email must satisfy business policy, the `mail` attribute must be permitted by schema, and the final LDAP operation must pass ACLs. A filter `(uid=alice)` **performs none** of these checks.
 
-### 5.1. Không xác thực mật khẩu bằng search filter
+### 5.1. Never Authenticate Passwords with a Search Filter
 
-Không viết filter như:
+Do not write filters like:
 
 ```ldap
 (&(uid=alice)(userPassword=somePassword))
 ```
 
-Đó không phải cách xác thực LDAP đáng tin cậy: attribute mật khẩu có thể bị che bởi ACL, lưu bằng phương thức hash hoặc được hệ thống xác thực xử lý riêng. Việc truy vấn giá trị `userPassword` còn làm tăng nguy cơ lộ secret qua filter/log. Với chức năng đăng nhập, hãy dùng **luồng xác thực LDAP phù hợp** như bind theo danh tính người dùng qua kết nối được bảo vệ bằng TLS và cấu hình Spring LDAP/Spring Security tương ứng. Đồng thời áp dụng giới hạn thử đăng nhập, thông báo lỗi trung tính và chính sách phiên ở tầng ứng dụng.
+This is not a reliable LDAP authentication mechanism: password attributes may be hidden by ACLs, stored as hashes, or handled separately by the authentication subsystem. Querying `userPassword` values also increases the risk of leaking secrets via filters or logs. For login, use a **proper LDAP authentication flow** such as binding with the user's identity over a TLS-protected connection using appropriate Spring LDAP/Spring Security configuration. Also enforce login rate limits, neutral error messages, and session policies at the application tier.
 
-## 6. Search filter không kiểm chứng schema của entry
+## 6. Search Filters Do Not Validate Entry Schema
 
-LDAP schema quy định object class, attribute bắt buộc (`MUST`), attribute có thể xuất hiện (`MAY`), syntax và thuộc tính đơn/đa giá trị. Ví dụ với chuỗi `top → person → organizationalPerson → inetOrgPerson`, `cn` và `sn` là `MUST` kế thừa từ `person`. `uid` có thể được ứng dụng yêu cầu thêm để tạo RDN, dù không phải `MUST` của `inetOrgPerson`.
+The LDAP schema defines object classes, required attributes (`MUST`), allowed attributes (`MAY`), syntax, and single/multi-valued semantics. For instance, in the `top → person → organizationalPerson → inetOrgPerson` chain, `cn` and `sn` are `MUST` attributes inherited from `person`. `uid` may additionally be required by the application to form the RDN, even though it is not `MUST` on `inetOrgPerson`.
 
-**Tìm kiếm một entry** với `(objectClass=inetOrgPerson)` không có nghĩa:
+**Searching for an entry** with `(objectClass=inetOrgPerson)` does not mean:
 
-- Request sắp gửi `bind` có đủ `cn`/`sn`.
-- Một tập `ModificationItem` không xóa mất `sn` sau khi sửa.
-- Client được ghi attribute chỉ vì nó xuất hiện trong `MAY`.
-- Một giá trị `member` của nhóm hợp lệ là DN thuộc phạm vi được phép.
-- Directory triển khai đúng schema mà ứng dụng đang giả định.
+- A `bind` request about to be sent includes `cn`/`sn`.
+- A `ModificationItem` array will not remove `sn` after modification.
+- Clients are permitted to write an attribute merely because it appears in `MAY`.
+- A group's `member` value is a valid DN within the permitted scope.
+- The directory implements the exact schema the application assumes.
 
-Ví dụ một thao tác tạo entry nên thực hiện:
+Example flow for creating an entry:
 
 ```text
 Input: uid, cn, sn, mail
    ↓
-Kiểm tra định dạng + quy tắc nghiệp vụ
+Validate format + business rules
    ↓
-Chọn profile objectClass và attribute cho phép
+Select objectClass profile and allowed attributes
    ↓
-Kiểm tra MUST/giá trị/kiểu/số lượng trước ghi
+Check MUST/values/types/multiplicity before write
    ↓
-Xây DN bằng LdapNameBuilder (không dùng filter)
+Build DN with LdapNameBuilder (do not use filter)
    ↓
-LdapTemplate.bind(...) → server kiểm tra schema + ACL + trạng thái
+LdapTemplate.bind(...) → server checks schema + ACL + state
 ```
 
-Filter không xuất hiện trong luồng tạo entry này vì **không bắt buộc phải search trước khi bind**. Nếu ứng dụng search để “kiểm tra có tồn tại” trước khi tạo, kết quả đó vẫn không ngăn được trường hợp hai yêu cầu song song cùng tạo một DN: server quyết định xung đột tại thời điểm ghi. Với tính duy nhất của một attribute *không nằm trong DN*, còn phải xem cơ chế unique constraint thực tế trên directory; tìm kiếm trước không tự tạo ràng buộc duy nhất.
+No filter appears in this creation flow because **searching before binding is unnecessary**. Even if an application searches to "check existence" before creating, that result cannot prevent two parallel requests from creating the same DN: the server resolves the conflict at write time. For uniqueness of an attribute *not in the DN*, you must also inspect actual unique-constraint mechanisms on the directory; pre-searching does not enforce uniqueness.
 
-## 7. Không dùng filter để kiểm soát toàn bộ tài nguyên truy vấn
+## 7. Do Not Rely on Filters Alone to Control Query Resources
 
-Ngay cả filter được escape đúng vẫn có thể gây truy vấn quá rộng hoặc quá tốn kém nếu endpoint không có giới hạn. Ví dụ: tìm theo tiền tố một ký tự trong hàng triệu entry, search toàn bộ subtree hoặc yêu cầu trả về quá nhiều attribute.
+Even a properly escaped filter can trigger overly broad or expensive queries if the endpoint lacks limits. Examples: single-character prefix searches across millions of entries, full-subtree searches, or requesting excessive attributes.
 
-Nên kiểm soát thêm:
+Add further controls:
 
-| Hạng mục | Quy tắc thực hành | Vì sao cần |
+| Item | Practice | Why It Matters |
 | --- | --- | --- |
-| **Search base** | Giữ cố định hoặc cho chọn từ tập DN được phép; parse DN bằng API LDAP | Tránh quét nhầm nhánh ngoài phạm vi nghiệp vụ |
-| **Search scope** | Chọn `OBJECT`, `ONELEVEL` hoặc `SUBTREE` theo use case | Giảm số entry cần xem và chi phí truy vấn |
-| **Filter field** | Dùng allowlist attribute/toán tử | Không cho caller quyết định cấu trúc search tùy ý |
-| **Độ dài giá trị** | Đặt `min/max` phù hợp; đặc biệt cho prefix/substring | Tránh truy vấn quá rộng và input bất thường |
-| **Số kết quả** | Đặt giới hạn và dùng paging khi cần | Kiểm soát tải và dung lượng phản hồi |
-| **Thời gian xử lý** | Cấu hình time limit/timeout tại tầng phù hợp | Tránh giữ tài nguyên vô hạn |
-| **Attribute trả về** | Chỉ lấy những attribute cần thiết, kiểm tra quyền trước khi gửi ra API | Giảm dữ liệu cá nhân bị lộ |
-| **Sort, referral, alias** | Quy định rõ hành vi nếu server hỗ trợ | Tránh kết quả/phạm vi bất ngờ |
-| **Quyền truy cập** | Kiểm tra quyền của caller và ACL cho service identity | Filter không phải cơ chế phân quyền |
+| **Search base** | Keep fixed or pick from allowed DNs; parse DNs via LDAP API | Prevents scanning branches outside business scope |
+| **Search scope** | Choose `OBJECT`, `ONELEVEL`, or `SUBTREE` per use case | Reduces scanned entries and query cost |
+| **Filter fields** | Use attribute/operator allowlists | Prevents callers from dictating arbitrary search structure |
+| **Value length** | Set sensible `min/max` bounds, especially for prefix/substring | Avoids overly broad queries and abnormal input |
+| **Result count** | Enforce limits and use paging when needed | Controls load and response payload size |
+| **Execution time** | Configure time limits/timeouts at appropriate layers | Prevents unbounded resource retention |
+| **Returned attributes** | Fetch only needed attributes; authorize before returning via API | Minimizes exposure of personal data |
+| **Sort, referral, alias** | Define explicit behavior if supported by server | Prevents unexpected results or scope traversal |
+| **Access rights** | Enforce caller authorization and service-identity ACLs | Filters are not an authorization mechanism |
 
-Giới hạn ở client/service có ý nghĩa nhưng không thay thế **giới hạn phía server**. Những chính sách time/size limit của directory, kiểm soát truy cập và quan sát truy vấn chậm vẫn cần thiết. Nếu directory trả kết quả một phần hoặc lỗi `sizeLimitExceeded`, ứng dụng phải xử lý minh bạch, không âm thầm coi danh sách một phần là kết quả đầy đủ cho quyết định quan trọng.
+Client/service limits are valuable but do not replace **server-side limits**. Directory time/size limit policies, access controls, and slow-query monitoring remain essential. If the directory returns partial results or `sizeLimitExceeded`, the application must handle it transparently rather than silently treating a partial list as complete for critical decisions.
 
-### 7.1. Kết quả search là dữ liệu từ nguồn ngoài
+### 7.1. Search Results Are Data from an External Source
 
-Khi LDAP server trả lại `cn`, `description`, `mail` hoặc attribute khác, ứng dụng vẫn cần:
+When the LDAP server returns `cn`, `description`, `mail`, or other attributes, the application still needs to:
 
-- Kiểm tra kiểu dữ liệu, attribute có/không có và đa giá trị theo cách mapper hỗ trợ.
-- Kiểm tra dữ liệu trước khi đưa vào logic nghiệp vụ, đặc biệt nếu schema thực khác profile.
-- Encode đúng ngữ cảnh đầu ra khi hiển thị trong HTML; escape LDAP filter **không thay thế HTML escaping**.
-- Tránh log toàn bộ attributes hoặc hiển thị dữ liệu vượt quyền caller.
+- Validate data types, presence/absence of attributes, and multi-valued fields according to mapper expectations.
+- Validate data before feeding it into business logic, especially if live schema differs from the profile.
+- Contextually encode outputs when rendering in HTML; LDAP filter escaping **does not replace HTML escaping**.
+- Avoid logging full attribute sets or exposing data beyond caller privileges.
 
-Một filter đúng cú pháp không làm cho **giá trị attribute trả về** tự động trở thành dữ liệu an toàn cho mọi đích sử dụng.
+A syntactically valid filter does not automatically make **returned attribute values** safe for every downstream use.
 
-## 8. Phân biệt lỗi validation với lỗi tìm kiếm/directory
+## 8. Distinguishing Validation Errors from Search/Directory Errors
 
-Để ứng dụng phản hồi đúng, nên chia lỗi theo nơi phát hiện và trách nhiệm khắc phục:
+To respond accurately, categorize errors by detection point and ownership:
 
-| Tình huống | Nhóm lỗi | Phản hồi và cách xử lý |
+| Scenario | Error Category | Response and Handling |
 | --- | --- | --- |
-| `uid` chứa ký tự bị chính sách cấm | Input validation | Từ chối trước search, trả field error |
-| Người dùng cố chọn attribute ngoài allowlist | Input/business validation | Từ chối trước search |
-| Caller không có quyền đọc hồ sơ | Authorization | Trả lỗi truy cập phù hợp, không tiết lộ nội dung |
-| Search thành công nhưng danh sách rỗng | Kết quả nghiệp vụ | Trả empty/not-found theo API, không gán lỗi cú pháp |
-| Không thể kết nối/TLS handshake lỗi | Directory/connectivity | Thông báo phụ thuộc tạm thời, log/giám sát |
-| LDAP `noSuchObject` | Directory operation | Kiểm tra base DN, nhánh và trạng thái thư mục |
-| LDAP `sizeLimitExceeded`/`timeLimitExceeded` | Search giới hạn | Giảm scope, paging, chỉnh giới hạn hoặc điều tra tải |
-| Create/modify trả `objectClassViolation` | Schema/directory | Kiểm tra payload, profile schema và directory |
-| Create trùng DN | Directory state/concurrency | Xử lý conflict; không xem filter search trước là khóa |
+| `uid` contains policy-forbidden characters | Input validation | Reject before search, return field error |
+| User tries to pick attribute outside allowlist | Input/business validation | Reject before search |
+| Caller lacks permission to view profile | Authorization | Return appropriate access error without disclosing content |
+| Search succeeds with empty list | Business outcome | Return empty/not-found per API, not a syntax error |
+| Cannot connect / TLS handshake fails | Directory/connectivity | Report transient dependency error, log/monitor |
+| LDAP `noSuchObject` | Directory operation | Check base DN, branch, and directory state |
+| LDAP `sizeLimitExceeded`/`timeLimitExceeded` | Search limit | Narrow scope, page results, tune limits, or investigate load |
+| Create/modify returns `objectClassViolation` | Schema/directory | Inspect payload, schema profile, and directory |
+| Create duplicates DN | Directory state/concurrency | Handle conflict; do not treat pre-search as a lock |
 
-Không gửi trực tiếp `exception.getMessage()` về client: thông điệp LDAP có thể chứa DN, filter, host hoặc dữ liệu nhạy cảm. Nên dùng mã lỗi ứng dụng ổn định, `correlationId`, log thông tin đã làm sạch và giữ cause nội bộ để điều tra.
+Never send `exception.getMessage()` directly to the client: LDAP messages may contain DNs, filters, hosts, or sensitive details. Use stable application error codes, `correlationId`, sanitized logging, and preserve internal causes for investigation.
 
-## 9. Kiểm thử: filter an toàn và validation hiệu quả là hai yêu cầu riêng
+## 9. Testing: Safe Filters and Effective Validation Are Separate Requirements
 
-### 9.1. Unit test: input sai phải dừng trước I/O
+### 9.1. Unit Test: Invalid Input Must Stop Before I/O
 
-Với Mockito và JUnit 5:
+With Mockito and JUnit 5:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -382,11 +382,11 @@ class PeopleLookupServiceTest {
 }
 ```
 
-Các test này không xác minh cú pháp filter. Chúng xác minh **policy đầu vào** đã chặn trước lúc gọi `LdapTemplate`.
+These tests do not test filter syntax. They verify that **input policy** blocks execution before `LdapTemplate` is called.
 
-### 9.2. Unit test: filter builder giữ ký tự đặc biệt là dữ liệu
+### 9.2. Unit Test: Filter Builder Keeps Special Characters as Data
 
-Với chức năng tìm tên hiển thị cho phép dấu ngoặc và dấu `*` như ký tự literal, cần kiểm thử đường escape **riêng**. Ví dụ:
+For a display-name search feature that permits parentheses and `*` as literal characters, test the escaping path **separately**. Example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -398,45 +398,45 @@ class FilterEncodingTest {
     void specialCharactersCannotBecomeFilterOperators() {
         EqualsFilter filter = new EqualsFilter("cn", "A*(B)");
 
-        // Theo cú pháp LDAP filter: '*' -> \2a, '(' -> \28, ')' -> \29.
+        // Per LDAP filter syntax: '*' -> \2a, '(' -> \28, ')' -> \29.
         assertEquals("(cn=A\\2a\\28B\\29)", filter.encode());
     }
 }
 ```
 
-Điểm cần kiểm tra là ký tự đặc biệt trong **giá trị** được biểu diễn như dữ liệu, không làm thay đổi cây biểu thức filter. Tùy phiên bản/công cụ encode, nên đối chiếu cách viết ký tự hex và matching behavior trong kiểm thử tích hợp, không tự lập trình lại filter encoder.
+What to verify is that special characters in the **value** are represented as literal data without altering the filter expression tree. Depending on library version and encoder behavior, verify hex encoding and matching behavior in integration tests instead of re-implementing a filter encoder yourself.
 
-### 9.3. Bảng tình huống kiểm thử tích hợp
+### 9.3. Integration Test Scenario Matrix
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 | --- | --- |
-| Tra cứu `uid=alice` hợp lệ | Query đúng search base/scope, chỉ tìm trong `ou=people` |
-| `uid` sai định dạng | Không có lời gọi LDAP |
-| Tên hiển thị chứa `*`, `(`, `)`, dấu gạch chéo ngược | Filter builder xử lý đúng theo cú pháp; không mở rộng kết quả bất ngờ |
-| Client gửi tên field không có trong allowlist | Bị chặn trước khi dựng query |
-| Search trả 0 entry | API giải thích đúng kết quả rỗng, không nhầm lỗi directory |
-| Search trả nhiều entry với tiêu chí yêu cầu duy nhất | Không tự lấy entry đầu làm sự thật duy nhất |
-| LDAP service account không có quyền đọc attribute | API không lộ dữ liệu, mapper xử lý attribute thiếu |
-| Truy vấn quá rộng/đạt size limit | Xử lý giới hạn, paging và kết quả một phần hợp lý |
-| Tạo `inetOrgPerson` thiếu `sn` | Server từ chối schema, dù search filter đã được xây đúng |
-| Hai request cùng tạo một DN | Server phát hiện xung đột; pre-search không bảo đảm uniqueness |
-| LDAP/TLS unavailable | Phân loại lỗi kết nối; không đổ cho input |
+| Valid `uid=alice` lookup | Query uses expected search base/scope, searching only under `ou=people` |
+| Malformed `uid` | Zero LDAP calls made |
+| Display name contains `*`, `(`, `)`, backslash | Filter builder handles syntax safely; no unexpected result expansion |
+| Client sends field name outside allowlist | Blocked before building query |
+| Search returns 0 entries | API interprets empty result properly, not confused with directory error |
+| Search returns multiple entries when uniqueness expected | Does not blindly pick first entry as single source of truth |
+| LDAP service account lacks attribute read access | API does not leak data; mapper handles missing attributes |
+| Query too broad / hits size limit | Handles limits, paging, and partial results appropriately |
+| Create `inetOrgPerson` missing `sn` | Server rejects per schema, even if search filters were built safely |
+| Two requests concurrently create same DN | Server detects conflict; pre-search does not guarantee uniqueness |
+| LDAP/TLS unavailable | Classified as connectivity error; not blamed on input |
 
-Nên kiểm thử trên directory riêng có schema/ACL tương ứng với môi trường mục tiêu. Test filter injection, giới hạn tìm kiếm và lỗi mạng cần dữ liệu giả, tài khoản thử nghiệm và quan sát mức tải phù hợp.
+Run integration tests on a dedicated directory whose schema and ACLs match the target environment. Testing filter injection, search limits, and network errors requires dummy data, test accounts, and appropriate load observation.
 
-## 10. Checklist để không nhầm filter với validation toàn diện
+## 10. Checklist to Avoid Confusing Filters with Comprehensive Validation
 
-- [ ] Xác định filter chỉ có nhiệm vụ **chọn entry** phù hợp với tìm kiếm.
-- [ ] Validate dữ liệu đầu vào theo quy tắc từng field, kể cả khi filter encoder có escape.
-- [ ] Dùng `LdapQueryBuilder` hoặc bộ xây filter phù hợp; không nối dữ liệu người dùng thành filter thô.
-- [ ] Chỉ cho chọn attribute/toán tử từ allowlist; tự quản lý vị trí wildcard khi có tìm kiếm substring.
-- [ ] Phân biệt filter escaping, DN escaping và kiểm tra giá trị attribute.
-- [ ] Cố định hoặc giới hạn search base/scope; đặt giới hạn số kết quả, thời gian và paging hợp lý.
-- [ ] Kiểm tra authorization của caller và ACL của tài khoản LDAP theo từng thao tác.
-- [ ] Không dùng search filter để so mật khẩu thay cho cơ chế xác thực/bind phù hợp.
-- [ ] Trước create/update, xác minh object class, các `MUST` kế thừa và quy tắc nghiệp vụ; để server xác minh cuối cùng.
-- [ ] Không coi pre-search là cơ chế bảo đảm DN/attribute duy nhất trong môi trường có cạnh tranh.
-- [ ] Phân biệt search rỗng, thiếu quyền, lỗi base, lỗi schema và lỗi kết nối.
-- [ ] Kiểm thử độc lập **input policy**, **filter escaping**, **authorization**, **schema validation** và xử lý lỗi.
+- [ ] Recognized that a filter's sole job is **selecting entries** matching a search.
+- [ ] Validated inputs according to per-field rules, even when the filter encoder escapes values.
+- [ ] Used `LdapQueryBuilder` or an appropriate filter builder; never concatenated user input into raw filters.
+- [ ] Allowed selecting attributes/operators only from an allowlist; controlled wildcard placement for substring searches.
+- [ ] Distinguished filter escaping, DN escaping, and attribute value validation.
+- [ ] Fixed or constrained search base/scope; configured sensible result count, time limits, and paging.
+- [ ] Enforced caller authorization and LDAP account ACLs per operation.
+- [ ] Never used search filters to compare passwords instead of proper authentication/bind mechanisms.
+- [ ] Before create/update, verified object classes, inherited `MUST` attributes, and business rules; let the server enforce final validation.
+- [ ] Never treated pre-search as a guarantee of DN/attribute uniqueness under concurrency.
+- [ ] Distinguished empty searches, missing permissions, base errors, schema errors, and connectivity errors.
+- [ ] Independently tested **input policy**, **filter escaping**, **authorization**, **schema validation**, and error handling.
 
-**Kết luận:** Spring LDAP cung cấp API xây search filter an toàn, nhưng filter chỉ kiểm soát *điều kiện chọn entry*. Một hệ thống quản lý thư mục đáng tin cậy phải đồng thời có input validation, business validation, schema validation, DN handling, authorization, giới hạn truy vấn và xử lý lỗi directory. Chỉ khi các tầng này phối hợp, dữ liệu hợp lệ mới được tìm đúng phạm vi và thao tác LDAP mới được thực hiện đúng quy tắc.
+**Conclusion:** Spring LDAP provides safe search filter APIs, yet a filter only governs *entry selection criteria*. A reliable directory management system requires input validation, business validation, schema validation, DN handling, authorization, query limits, and directory error handling working together. Only when all these layers coordinate are valid data queried within proper scope and LDAP operations executed safely by the rules.

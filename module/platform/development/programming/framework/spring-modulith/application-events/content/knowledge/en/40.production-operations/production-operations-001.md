@@ -1,44 +1,44 @@
-# Cấu hình registry
+# Registry Configuration
 
-*Vận hành Event Publication Registry bền vững cho ứng dụng Spring Modulith*
+*Operating a durable Event Publication Registry for Spring Modulith applications*
 
-Spring Modulith Event Publication Registry ghi nhận các publication cần được giao đến transactional listener hoặc externalization target. Khi event được phát trong transaction nghiệp vụ, registry lưu dấu publication cần xử lý; khi listener hoàn tất, publication được đánh dấu hoàn tất. Nếu tiến trình dừng giữa chừng hoặc listener thất bại, publication chưa hoàn tất có thể được tìm lại để điều tra và phục hồi.
+The Spring Modulith Event Publication Registry records publications that need to be delivered to transactional listeners or externalization targets. When an event is published inside a business transaction, the registry records the publication to be processed; when the listener finishes, the publication is marked as completed. If the process stops mid-flight or the listener fails, incomplete publications can be located for investigation and recovery.
 
-Trong production, registry cần được cấu hình như một phần của hạ tầng dữ liệu quan trọng. Nếu dùng repository chỉ lưu trong bộ nhớ, trạng thái publication sẽ mất khi ứng dụng khởi động lại. Nếu registry dùng database khác transaction nghiệp vụ, hệ thống có thể ghi dữ liệu nghiệp vụ thành công nhưng không ghi được publication tương ứng. Cấu hình đúng cần bảo đảm lưu trữ bền vững, cùng transaction, schema được quản lý, chính sách phục hồi và retention rõ ràng.
+In production, the registry must be configured as part of critical data infrastructure. If an in-memory-only repository is used, publication state will be lost when the application restarts. If the registry uses a different database from the business transaction, the system may commit business data successfully while failing to persist the corresponding publication. Proper configuration requires ensuring durable storage, shared transaction participation, managed schemas, and clear recovery and retention policies.
 
-## 1. Registry lưu những gì và bảo đảm điều gì?
+## 1. What does the registry store and what does it guarantee?
 
-Với một transactional event listener, registry theo dõi publication cho từng listener. Một event có thể tạo nhiều publication nếu có nhiều listener cần nhận event đó. Trạng thái publication phản ánh việc listener đã hoàn tất hay còn đang chờ xử lý.
+For a transactional event listener, the registry tracks publications per listener. One event can produce multiple publications if multiple listeners need to receive that event. The publication state reflects whether the listener has completed or is still pending processing.
 
-Registry hỗ trợ các mục tiêu:
+The registry supports the following goals:
 
-- Ghi nhận publication cần giao trong ranh giới transaction nghiệp vụ.
-- Đánh dấu publication hoàn tất khi listener xử lý thành công theo cơ chế tích hợp.
-- Giữ lại publication chưa hoàn tất để phát hiện lỗi hoặc phục hồi sau sự cố.
-- Hỗ trợ resubmit có kiểm soát khi nguyên nhân lỗi đã được khắc phục.
-- Cung cấp dữ liệu để quan sát backlog và tuổi publication.
+- Recording publications to be delivered within the business transaction boundary.
+- Marking publications as completed when the listener succeeds according to the integration mechanism.
+- Retaining incomplete publications to detect errors or recover after failures.
+- Supporting controlled resubmission once the root cause of an error has been resolved.
+- Providing data to observe backlog and publication age.
 
-Registry không phải message broker, không tự thay thế Kafka offset hoặc RabbitMQ queue, không phải kho event lịch sử vô thời hạn và không bảo đảm side effect của listener chỉ xảy ra đúng một lần. Nếu listener đã commit dữ liệu nhưng tiến trình dừng trước khi registry ghi nhận hoàn tất, publication có thể được giao lại. Consumer vẫn phải idempotent.
+The registry is not a message broker, does not replace Kafka offsets or RabbitMQ queues, is not an indefinite historical event store, and does not guarantee that listener side effects occur exactly once. If a listener has already committed data but the process stops before the registry records completion, the publication may be redelivered. Consumers must still be idempotent.
 
-## 2. Chọn repository bền vững cho production
+## 2. Choosing a durable repository for production
 
-Registry cần một `EventPublicationRepository` có lưu trữ bền vững. Spring Modulith cung cấp các lựa chọn tích hợp persistence phù hợp với công nghệ dữ liệu của ứng dụng, chẳng hạn JDBC hoặc JPA tùy phiên bản và dependency được sử dụng.
+The registry requires an `EventPublicationRepository` with durable storage. Spring Modulith provides built-in persistence options suited to the application's data technology, such as JDBC or JPA depending on the version and dependencies in use.
 
-Nguyên tắc lựa chọn:
+Selection principles:
 
-- Dùng implementation persistent được Spring Modulith hỗ trợ và tương thích với BOM/phiên bản của ứng dụng.
-- Ưu tiên cùng database và transaction manager với dữ liệu nghiệp vụ nếu cần publication được ghi nguyên tử cùng transaction nguồn.
-- Dùng datasource, credential và connection pool được quản lý như các thành phần production khác.
-- Tránh repository in-memory cho luồng event cần phục hồi sau restart.
-- Chỉ viết repository tùy chỉnh khi có yêu cầu rõ ràng về persistence hoặc vận hành mà implementation chuẩn không đáp ứng.
+- Use a persistent implementation supported by Spring Modulith and compatible with the application's BOM/version.
+- Prefer the same database and transaction manager as the business data if publications must be recorded atomically with the source transaction.
+- Use a datasource, credentials, and connection pool managed like other production components.
+- Avoid in-memory repositories for event flows that require recovery after restart.
+- Only write a custom repository when there is a clear persistence or operational requirement that the standard implementation does not satisfy.
 
-Không tự tạo `EventPublicationRepository` bean chỉ để thay thế auto-configuration nếu chưa hiểu các thành phần registry, serializer và transaction integration đi kèm. Khi thêm dependency JDBC/JPA của Spring Modulith, dùng đúng artifact tương ứng với phiên bản dự án và để auto-configuration thiết lập các thành phần chuẩn trước khi cân nhắc override.
+Do not create a custom `EventPublicationRepository` bean just to replace auto-configuration without understanding the accompanying registry, serializer, and transaction integration components. When adding the Spring Modulith JDBC/JPA dependency, use the exact artifact matching the project version and let auto-configuration set up the standard components before considering overrides.
 
-## 3. Đặt registry cùng transaction với dữ liệu nghiệp vụ
+## 3. Placing the registry in the same transaction as business data
 
-Một bảo đảm quan trọng là thay đổi nghiệp vụ và publication record phải cùng commit hoặc cùng rollback. Nếu aggregate được ghi vào database A nhưng publication được ghi vào database B độc lập, hai thao tác có thể lệch nhau khi một bên lỗi.
+A critical guarantee is that business changes and publication records commit or roll back together. If an aggregate is written to database A while the publication is written independently to database B, the two operations can diverge when one side fails.
 
-Luồng mong muốn:
+Desired flow:
 
 ```mermaid
 sequenceDiagram
@@ -47,43 +47,43 @@ sequenceDiagram
     participant D as Application database
     participant R as Publication registry
     participant L as Event listener
-    U->>T: Bắt đầu transaction
-    U->>D: Cập nhật aggregate
-    U->>R: Ghi publication record
+    U->>T: Start transaction
+    U->>D: Update aggregate
+    U->>R: Write publication record
     alt Transaction commit
-        T->>D: Commit dữ liệu nghiệp vụ
-        T->>R: Commit publication cùng transaction
-        R-->>L: Giao event sau commit
-        L->>D: Cập nhật dữ liệu consumer
-        L-->>R: Đánh dấu publication hoàn tất
+        T->>D: Commit business data
+        T->>R: Commit publication in same transaction
+        R-->>L: Deliver event after commit
+        L->>D: Update consumer data
+        L-->>R: Mark publication completed
     else Transaction rollback
         T->>D: Rollback
         T->>R: Rollback publication
     end
 ```
 
-Để đạt được điều này, repository registry và repository nghiệp vụ cần tham gia cùng transaction resource/transaction manager theo cấu hình ứng dụng. Với JDBC, cần bảo đảm dùng datasource và transaction manager phù hợp. Với JPA, cần bảo đảm entity manager và transaction manager quản lý các thao tác liên quan trong cùng transaction. Không chỉ dựa vào việc hai repository cùng trỏ đến một database URL; cách chúng tham gia transaction mới quyết định tính nguyên tử.
+To achieve this, the registry repository and the business repository must participate in the same transaction resource/transaction manager according to the application configuration. With JDBC, ensure the appropriate datasource and transaction manager are used. With JPA, ensure the entity manager and transaction manager manage the related operations in the same transaction. Do not rely solely on both repositories pointing to the same database URL; how they participate in the transaction is what determines atomicity.
 
-Nếu kiến trúc bắt buộc ghi publication qua một hệ thống lưu trữ khác, cần thiết kế outbox hoặc quy trình phối hợp riêng. Không tuyên bố atomicity xuyên hai database độc lập khi chưa có distributed transaction hoặc giao thức tương ứng.
+If the architecture requires writing publications through a different storage system, a dedicated outbox or coordination process must be designed. Do not claim atomicity across two independent databases without a distributed transaction or corresponding protocol.
 
-## 4. Quản lý dependency và auto-configuration
+## 4. Managing dependencies and auto-configuration
 
-Trong ứng dụng Spring Boot, hãy dùng dependency management/BOM của Spring Modulith để các module runtime và persistence integration cùng phiên bản. Chỉ thêm implementation cần thiết cho lựa chọn persistence của ứng dụng.
+In a Spring Boot application, use Spring Modulith's dependency management/BOM so runtime and persistence integration modules stay on the same version. Add only the implementation required for the application's persistence choice.
 
-Trước khi deploy, xác nhận:
+Before deploying, verify:
 
-- Spring Modulith core và integration module cùng phiên bản tương thích.
-- Persistence starter/module đúng với JDBC hoặc JPA đang dùng.
-- Chỉ có một implementation repository được chọn cho registry, trừ khi cấu hình tùy chỉnh có chủ đích.
-- Auto-configuration không bị loại trừ ngoài ý muốn.
-- Application context khởi động được với datasource, transaction manager và serializer cần thiết.
-- Các transactional listener được phát hiện và đăng ký đúng.
+- Spring Modulith core and integration modules are on compatible versions.
+- The persistence starter/module matches the JDBC or JPA technology in use.
+- Only one repository implementation is selected for the registry, unless intentionally configured otherwise.
+- Auto-configuration is not unintentionally excluded.
+- The application context starts with the required datasource, transaction manager, and serializer.
+- Transactional listeners are properly detected and registered.
 
-Không copy dependency version riêng lẻ từ một ví dụ trên mạng nếu dự án đã quản lý phiên bản bằng BOM. Việc nâng Spring Modulith nên đi cùng kiểm tra release notes, schema migration và contract test cho event payload đã lưu.
+Do not copy individual dependency versions from online examples if the project already manages versions via a BOM. Upgrading Spring Modulith should be accompanied by reviewing release notes, schema migrations, and contract tests for already-stored event payloads.
 
-## 5. Cấu hình datasource và connection pool
+## 5. Configuring the datasource and connection pool
 
-Registry persistent sử dụng tài nguyên database, do đó cần được tính vào ngân sách connection và năng lực ghi của ứng dụng. Ví dụ cấu hình datasource production ở mức khái quát:
+A persistent registry consumes database resources, so it must be accounted for in the application's connection budget and write capacity. Example high-level production datasource configuration:
 
 ```yaml
 spring:
@@ -97,28 +97,28 @@ spring:
       connection-timeout: 30000
 ```
 
-Các giá trị là ví dụ, cần điều chỉnh theo tổng số instance, số connection database được cấp, lưu lượng transaction và các workload khác. Registry tăng thêm thao tác ghi publication và hoàn tất publication; khi listener xử lý bất đồng bộ, nó cũng có thể tạo thêm transaction và truy vấn trạng thái.
+These values are examples and must be tuned based on the total number of instances, allocated database connections, transaction volume, and other workloads. The registry adds writes for creating and completing publications; when listeners process asynchronously, it can also generate additional transactions and status queries.
 
-Không tăng pool size riêng cho registry mà bỏ qua giới hạn connection toàn database. Tổng pool của tất cả instance phải nằm trong ngân sách database, kể cả connection dành cho migration, batch và tác vụ vận hành.
+Do not increase the pool size solely for the registry while ignoring the global database connection limit. The combined pool across all instances must fit within the database budget, including connections reserved for migrations, batch jobs, and operational tasks.
 
-## 6. Quản lý schema registry bằng migration
+## 6. Managing the registry schema with migrations
 
-Schema của publication repository là dữ liệu vận hành cần tồn tại qua các lần deploy. Production nên quản lý việc tạo và thay đổi schema bằng công cụ migration của dự án như Flyway hoặc Liquibase, theo hướng dẫn của implementation Spring Modulith đang dùng.
+The publication repository schema holds operational data that must persist across deployments. Production should manage schema creation and changes using the project's migration tool such as Flyway or Liquibase, following the guidance of the Spring Modulith implementation in use.
 
-Các nguyên tắc:
+Principles:
 
-- Xác định rõ schema/table thuộc quyền sở hữu của integration module hay migration của ứng dụng.
-- Chỉ có một cơ chế chịu trách nhiệm tạo/cập nhật schema trong production.
-- Không để nhiều instance đồng thời tự chạy DDL không được kiểm soát khi khởi động.
-- Migration phải tương thích với phiên bản ứng dụng trong giai đoạn rolling deployment.
-- Backup và kiểm tra khả năng phục hồi trước migration có thay đổi cấu trúc hoặc dữ liệu.
-- Giữ lại dữ liệu publication chưa hoàn tất khi nâng cấp schema.
+- Clearly define whether the schema/table is owned by the integration module or application migrations.
+- Have only one mechanism responsible for creating/updating the schema in production.
+- Do not let multiple instances simultaneously run uncontrolled DDL at startup.
+- Migrations must be compatible with running application versions during rolling deployments.
+- Back up and verify recovery capabilities before migrations that alter structure or data.
+- Preserve incomplete publication data when upgrading the schema.
 
-Tên bảng, cột, kiểu dữ liệu và migration script phụ thuộc persistence implementation và phiên bản Spring Modulith. Không hardcode tên bảng nội bộ trong ứng dụng hoặc migration tùy chỉnh nếu implementation không cam kết đó là API schema ổn định. Dùng schema script được cung cấp hoặc tài liệu đúng phiên bản, sau đó đưa vào quy trình migration có kiểm soát.
+Table names, columns, data types, and migration scripts depend on the persistence implementation and Spring Modulith version. Do not hardcode internal table names in application code or custom migrations unless the implementation commits to them as a stable schema API. Use the provided schema scripts or version-matched documentation, then incorporate them into a controlled migration workflow.
 
-## 7. Cấu hình listener và completion semantics
+## 7. Configuring listeners and completion semantics
 
-Registry theo dõi các transactional listener được Spring Modulith hỗ trợ. `@ApplicationModuleListener` thường được dùng khi muốn listener chạy bất đồng bộ sau commit trong transaction riêng.
+The registry tracks transactional listeners supported by Spring Modulith. `@ApplicationModuleListener` is commonly used when a listener should run asynchronously after commit in its own transaction.
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -140,15 +140,15 @@ class InvoiceProjectionListener {
 }
 ```
 
-Listener cần để exception truyền ra khi xử lý chưa hoàn tất, để transaction rollback và registry không đánh dấu publication thành công. Nếu listener bắt exception rồi chỉ ghi log, framework có thể coi phương thức đã kết thúc bình thường. Chỉ bắt lỗi khi đã xử lý đầy đủ hoặc chuyển event sang trạng thái lỗi có thể theo dõi theo thiết kế.
+Listeners must let exceptions propagate when processing is incomplete so the transaction rolls back and the registry does not mark the publication as successful. If a listener catches an exception and only logs it, the framework may treat the method as having completed normally. Only catch errors when they are fully handled or when transitioning the event to a trackable error state by design.
 
-Completion của publication biểu thị listener/adapter đã hoàn tất theo contract tích hợp. Với externalization, điều này không nhất thiết đồng nghĩa consumer ở hệ thống đích đã hoàn tất nghiệp vụ. Hãy phân biệt trạng thái gửi từ ứng dụng với trạng thái xử lý end-to-end.
+Publication completion indicates that the listener/adapter finished according to the integration contract. For externalization, this does not necessarily mean the consumer in the target system has completed business processing. Distinguish the send status from the application from end-to-end processing status.
 
-## 8. Cấu hình externalization và target
+## 8. Configuring externalization and targets
 
-Event được đánh dấu `@Externalized` có target identifier để adapter chuyển thành destination bên ngoài. Registry theo dõi publication cần giao cho externalization target theo integration đang dùng.
+Events annotated with `@Externalized` carry a target identifier that an adapter translates into an external destination. The registry tracks publications to be delivered to externalization targets according to the integration in use.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.modulith.events.Externalized;
@@ -161,145 +161,145 @@ public record OrderCompleted(
 ) {}
 ```
 
-Chuỗi `orders.completed` là target logic. Exchange, routing key, topic hoặc queue thực tế phụ thuộc adapter và cấu hình mapping. Không mặc định target luôn là tên queue hoặc topic. Hãy quản lý mapping trong cấu hình integration, giữ target ổn định và kiểm thử destination thực tế.
+The string `orders.completed` is a logical target. The actual exchange, routing key, topic, or queue depends on the adapter and mapping configuration. Do not assume the target is always a literal queue or topic name. Manage mappings in integration configuration, keep targets stable, and test against actual destinations.
 
-Khi đổi target, cần có kế hoạch cho publication chưa hoàn tất được tạo bởi phiên bản cũ. Không xóa các publication đó hoặc giả định chúng tự động chuyển sang target mới. Xác định listener/adapter nào sẽ nhận lại publication cũ và cách xử lý nếu target cũ không còn tồn tại.
+When changing a target, plan for incomplete publications created by the previous version. Do not delete those publications or assume they automatically move to the new target. Identify which listener/adapter will pick up old publications and how to handle cases where the old target no longer exists.
 
-## 9. Serialization và khả năng đọc publication còn tồn tại
+## 9. Serialization and readability of existing publications
 
-Persistent registry có thể lưu thông tin event cần thiết để phục hồi publication chưa hoàn tất. Vì vậy, nâng cấp event class hoặc serializer có thể ảnh hưởng đến khả năng đọc dữ liệu đã lưu từ phiên bản trước.
+A persistent registry may store event information needed to recover incomplete publications. Therefore, upgrading event classes or serializers can affect the ability to read data stored by previous versions.
 
-Trước khi thay đổi event contract:
+Before changing an event contract:
 
-- Xác định payload hoặc thông tin serialization mà repository lưu.
-- Giữ reader tương thích với event class/version còn tồn tại.
-- Dùng event ID và schema version ổn định.
-- Kiểm thử đọc publication được tạo bởi phiên bản ứng dụng trước.
-- Không xóa class hoặc đổi package event khi vẫn còn publication chưa hoàn tất cần deserialize.
-- Dùng upcaster hoặc adapter chuyển đổi nếu hợp đồng cần thay đổi không tương thích.
+- Identify what payload or serialization data the repository stores.
+- Keep readers compatible with existing event classes/versions.
+- Use stable event IDs and schema versions.
+- Test reading publications created by the previous application version.
+- Do not delete event classes or rename event packages while incomplete publications still need to be deserialized.
+- Use an upcaster or conversion adapter if the contract requires incompatible changes.
 
-Không giả định registry là kho lưu trữ lịch sử lâu dài. Nếu cần replay mọi event, cần event store, broker retention hoặc archive được thiết kế riêng. Tuy nhiên, các publication chưa hoàn tất có thể tồn tại lâu hơn một lần deploy, nên schema compatibility vẫn cần được duy trì cho đến khi chúng được xử lý hoặc được chuyển đổi có kiểm soát.
+Do not treat the registry as a long-term historical store. If replaying all events is needed, use a dedicated event store, broker retention, or archive. However, incomplete publications can outlive a single deployment, so schema compatibility must be maintained until they are processed or converted in a controlled manner.
 
-## 10. Retry và resubmission publication chưa hoàn tất
+## 10. Retrying and resubmitting incomplete publications
 
-Registry giúp nhận diện publication chưa hoàn tất. Khi nguyên nhân lỗi được khắc phục, ứng dụng có thể dùng API phục hồi mà Spring Modulith cung cấp cho phiên bản đang sử dụng, hoặc quy trình vận hành được xây dựng trên abstraction được hỗ trợ.
+The registry helps identify incomplete publications. Once the root cause of an error is fixed, the application can use the recovery API provided by Spring Modulith for the version in use, or an operational procedure built on supported abstractions.
 
-Trước khi resubmit:
+Before resubmitting:
 
-1. Xác định listener/target và event ID bị ảnh hưởng.
-2. Kiểm tra lỗi gốc: database, broker, serializer, schema hay logic nghiệp vụ.
-3. Xác nhận dependency đã phục hồi và consumer có capacity.
-4. Xác định side effect trước đó có thể đã commit hay không.
-5. Kiểm tra handler idempotent hoặc có inbox/deduplication.
-6. Chọn phạm vi publication cần resubmit và giới hạn tốc độ.
-7. Theo dõi publication hoàn tất, retry count và backlog sau thao tác.
+1. Identify the affected listener/target and event IDs.
+2. Inspect the root error: database, broker, serializer, schema, or business logic.
+3. Confirm dependencies have recovered and consumers have capacity.
+4. Determine whether previous side effects might have already committed.
+5. Verify handlers are idempotent or protected by an inbox/deduplication mechanism.
+6. Scope the publications to resubmit and apply rate limits.
+7. Monitor completed publications, retry counts, and backlog after the operation.
 
-Không resubmit toàn bộ publication chưa hoàn tất một cách mù quáng. Nếu handler đang lỗi do payload không hợp lệ, retry liên tục chỉ tạo thêm tải và log. Nếu broker vừa phục hồi, tăng dần tốc độ resubmit để tránh gây quá tải lần nữa.
+Do not blindly resubmit all incomplete publications. If a handler is failing due to an invalid payload, continuous retries only generate extra load and logs. If a broker has just recovered, ramp up the resubmission rate gradually to avoid overloading it again.
 
-## 11. Chạy resubmission trong môi trường nhiều instance
+## 11. Running resubmission in a multi-instance environment
 
-Trong production có nhiều application instance, cần xác định instance hoặc job nào chịu trách nhiệm phát hiện và resubmit publication cũ. Nếu nhiều instance cùng chạy một tác vụ phục hồi mà không có cơ chế phối hợp, một publication có thể được resubmit đồng thời.
+In production with multiple application instances, determine which instance or job is responsible for detecting and resubmitting old publications. If multiple instances run the same recovery task without coordination, a single publication can be resubmitted concurrently.
 
-Các lựa chọn vận hành gồm:
+Operational options include:
 
-- Chạy một scheduler/worker chuyên trách có leader election hoặc distributed lock.
-- Dùng job lock/lease có thời hạn để chỉ một instance sở hữu một lượt phục hồi.
-- Chia phạm vi xử lý theo listener, target hoặc partition để tránh hai worker cùng thao tác một tập publication.
-- Giới hạn batch size và tốc độ xử lý, có checkpoint cho job vận hành.
-- Bảo đảm listener idempotent vì duplicate vẫn có thể xảy ra trong cửa sổ crash hoặc mất kết nối.
+- Running a dedicated scheduler/worker with leader election or a distributed lock.
+- Using a time-bounded job lock/lease so only one instance owns a recovery pass.
+- Partitioning the processing scope by listener, target, or partition so two workers do not operate on the same set of publications.
+- Limiting batch size and processing rate, with checkpoints for operational jobs.
+- Ensuring listeners are idempotent because duplicates can still occur during crash windows or connection drops.
 
-Không coi database registry tự động là distributed scheduler. Registry lưu trạng thái publication; cách điều phối resubmit và ngăn nhiều instance thực hiện cùng một tác vụ cần được thiết kế theo cơ chế của ứng dụng.
+Do not assume the database registry is automatically a distributed scheduler. The registry stores publication state; coordinating resubmission and preventing multiple instances from executing the same task must be designed into the application mechanism.
 
-## 12. Retention và dọn publication đã hoàn tất
+## 12. Retention and cleaning up completed publications
 
-Publication chưa hoàn tất là dữ liệu cần cho phục hồi; không xóa chỉ vì đã cũ. Publication đã hoàn tất có thể được dọn theo retention để giới hạn kích thước bảng, nhưng phải xét yêu cầu kiểm toán, điều tra sự cố và khả năng resubmit.
+Incomplete publications are data required for recovery; do not delete them merely because they are old. Completed publications can be cleaned up according to a retention policy to bound table size, taking into account auditing, incident investigation, and resubmission requirements.
 
-Chính sách retention nên xác định:
+A retention policy should define:
 
-- Thời gian giữ publication đã hoàn tất.
-- Cách xử lý publication chưa hoàn tất quá hạn.
-- Có archive metadata trước khi xóa hay không.
-- Ai được quyền chạy cleanup và ở môi trường nào.
-- Batch size, tần suất và giới hạn thời gian khóa database.
-- Cách theo dõi số dòng bị xóa và thời gian chạy cleanup.
+- How long completed publications are kept.
+- How overdue incomplete publications are handled.
+- Whether metadata is archived before deletion.
+- Who is authorized to run cleanup and in which environments.
+- Batch size, frequency, and database lock duration limits.
+- How deleted row counts and cleanup execution duration are monitored.
 
-Không xóa publication chưa hoàn tất bằng một câu lệnh cleanup tổng quát. Những record đó có thể đại diện cho event nghiệp vụ chưa được giao. Nếu cần bỏ một publication lỗi vĩnh viễn, phải có quyết định nghiệp vụ, audit trail, lý do và quy trình xử lý dữ liệu liên quan.
+Do not delete incomplete publications with a generic cleanup statement. Those records may represent undelivered business events. If a permanently failed publication must be abandoned, require a business decision, audit trail, reason, and a procedure to handle the related data.
 
-## 13. Bảo mật dữ liệu registry
+## 13. Securing registry data
 
-Publication repository có thể chứa metadata, event payload hoặc thông tin đủ để tái tạo message tùy implementation. Hãy coi dữ liệu này là dữ liệu nghiệp vụ, áp dụng chính sách tương ứng:
+The publication repository may contain metadata, event payloads, or sufficient information to reconstruct messages depending on the implementation. Treat this data as business data and apply corresponding policies:
 
-- Tài khoản database chỉ có quyền cần thiết cho ứng dụng và migration.
-- Mã hóa kết nối database bằng TLS theo chính sách hạ tầng.
-- Bảo vệ backup và bản sao dữ liệu bằng quyền truy cập, encryption và retention.
-- Không log payload đầy đủ, token hoặc thông tin cá nhân khi resubmit.
-- Hạn chế quyền đọc publication chi tiết cho người vận hành.
-- Có audit trail cho thao tác resubmit, cleanup hoặc sửa trạng thái thủ công.
-- Không đưa secret vào event contract hoặc target identifier.
+- Database accounts have only the permissions needed for the application and migrations.
+- Encrypt database connections with TLS according to infrastructure policy.
+- Protect backups and data replicas with access controls, encryption, and retention policies.
+- Do not log full payloads, tokens, or personal information during resubmission.
+- Restrict operator read access to detailed publication contents.
+- Maintain an audit trail for resubmission, cleanup, or manual status modifications.
+- Do not put secrets in event contracts or target identifiers.
 
-Nếu payload chứa dữ liệu nhạy cảm, cân nhắc chỉ phát các trường tối thiểu, token hóa hoặc mã hóa theo key management của hệ thống. Đừng giả định rằng bảng registry chỉ chứa metadata và không cần bảo vệ.
+If payloads contain sensitive data, consider emitting only minimal fields, tokenizing, or encrypting according to the system's key management. Do not assume the registry table holds only metadata and requires no protection.
 
-## 14. Quan sát sức khỏe registry
+## 14. Observing registry health
 
-Theo dõi registry như một thành phần production riêng:
+Monitor the registry as a dedicated production component:
 
-- Số publication mới theo listener/target.
-- Số publication chưa hoàn tất và tuổi publication lâu nhất.
-- Số publication hoàn tất trong một khoảng thời gian.
-- Retry/resubmission count và tỷ lệ thành công sau retry.
-- Số lỗi deserialize, lỗi listener và lỗi kết nối database/broker.
-- Kích thước bảng, tốc độ tăng dữ liệu và thời gian cleanup.
-- Thời gian truy vấn registry và mức sử dụng connection pool.
+- Number of new publications per listener/target.
+- Number of incomplete publications and age of the oldest publication.
+- Number of publications completed over a time window.
+- Retry/resubmission counts and post-retry success rate.
+- Counts of deserialization errors, listener errors, and database/broker connection errors.
+- Table size, data growth rate, and cleanup duration.
+- Registry query latency and connection pool utilization.
 
-Đặt alert khi publication tồn đọng vượt SLO, tuổi publication tăng liên tục, registry query lỗi hoặc bảng tăng bất thường. Tag metric chỉ nên dùng tập giá trị hữu hạn như module, listener, target và outcome; event ID nên nằm trong log/trace có kiểm soát.
+Set alerts when backlog exceeds SLO, publication age climbs continuously, registry queries fail, or table size grows abnormally. Metric tags should only use bounded sets of values such as module, listener, target, and outcome; event IDs belong in controlled logs/traces.
 
-Log vận hành nên có event ID, listener/target, publication age, attempt count, correlation ID và mã lỗi. Tránh log payload nhạy cảm. Dashboard cần phân biệt publication chưa hoàn tất với message đã gửi nhưng consumer bên ngoài chưa hoàn tất xử lý.
+Operational logs should include event ID, listener/target, publication age, attempt count, correlation ID, and error code. Avoid logging sensitive payloads. Dashboards should distinguish incomplete publications from messages already sent where external consumers have not yet finished processing.
 
-## 15. Kiểm thử cấu hình registry trước production
+## 15. Testing registry configuration before production
 
-Trước khi triển khai, kiểm tra các tình huống sau với persistence implementation và transaction manager thực tế:
+Before deploying, verify the following scenarios against the actual persistence implementation and transaction manager:
 
-1. **Commit:** transaction nghiệp vụ commit thì publication record được lưu bền vững.
-2. **Rollback:** transaction nghiệp vụ rollback thì publication tương ứng không tồn tại như một công việc đã commit.
-3. **Listener success:** listener hoàn tất thì publication được đánh dấu hoàn tất.
-4. **Listener failure:** exception làm transaction listener rollback và publication vẫn có thể được phát hiện.
-5. **Restart:** dừng ứng dụng sau khi publisher commit nhưng trước khi listener hoàn tất; khởi động lại vẫn tìm thấy publication chưa hoàn tất.
-6. **Resubmit:** sau khi sửa lỗi, publication có thể được giao lại và hoàn tất.
-7. **Duplicate:** side effect không bị lặp nếu publication được giao lại sau khi listener đã commit nhưng chưa ghi nhận completion.
-8. **Schema migration:** nâng phiên bản không làm mất hoặc không đọc được publication còn tồn tại.
-9. **Multi-instance:** job phục hồi không xử lý đồng thời cùng một publication ngoài ý muốn.
-10. **Retention:** cleanup chỉ xóa publication đã hoàn tất đủ điều kiện.
-11. **Externalization:** target được ánh xạ đúng và trạng thái registry phản ánh đúng contract của adapter.
-12. **Security:** credential, payload và thao tác vận hành tuân theo quyền truy cập.
+1. **Commit:** when the business transaction commits, the publication record is durably persisted.
+2. **Rollback:** when the business transaction rolls back, the corresponding publication does not exist as committed work.
+3. **Listener success:** when the listener completes, the publication is marked completed.
+4. **Listener failure:** an exception rolls back the listener transaction and the publication remains detectable.
+5. **Restart:** stopping the application after the publisher commits but before the listener finishes; restarting still finds the incomplete publication.
+6. **Resubmit:** after fixing the error, the publication can be redelivered and completed.
+7. **Duplicate:** side effects are not duplicated if a publication is redelivered after the listener committed but before completion was recorded.
+8. **Schema migration:** upgrading versions does not lose or render existing publications unreadable.
+9. **Multi-instance:** recovery jobs do not unintentionally process the same publication concurrently.
+10. **Retention:** cleanup only deletes eligible completed publications.
+11. **Externalization:** targets map correctly and registry state reflects the adapter contract.
+12. **Security:** credentials, payloads, and operational actions follow access controls.
 
-Test với database thật hoặc Testcontainers phù hợp để xác nhận transaction, locking và schema. Mock repository không chứng minh được publication tồn tại qua restart hoặc transaction được commit nguyên tử.
+Test with a real database or appropriate Testcontainers to verify transactions, locking, and schema. Mock repositories cannot prove that publications survive restarts or that transactions commit atomically.
 
-## 16. Runbook khi registry có publication tồn đọng
+## 16. Runbook when the registry has a publication backlog
 
-Khi backlog tăng, xử lý theo thứ tự:
+When backlog grows, proceed in order:
 
-1. Xác định module, listener/target và thời điểm publication bắt đầu tồn đọng.
-2. Kiểm tra tuổi publication lâu nhất, completion rate và số lỗi theo nhóm.
-3. Kiểm tra database registry: kết nối, pool, transaction timeout, lock và dung lượng.
-4. Kiểm tra listener hoặc adapter: lỗi deserialize, exception nghiệp vụ, broker availability và destination mapping.
-5. Xác nhận side effect có thể đã commit trước lần lỗi gần nhất.
-6. Khắc phục dependency hoặc payload/schema trước khi retry.
-7. Resubmit theo batch có giới hạn và theo dõi kết quả.
-8. Đối soát read model hoặc hệ thống đích, xác nhận không mất event và không nhân đôi side effect.
-9. Ghi nhận nguyên nhân, publication bị ảnh hưởng và hành động phục hồi.
+1. Identify the affected module, listener/target, and when publications started backing up.
+2. Check the age of the oldest publication, completion rate, and error counts by category.
+3. Check the registry database: connectivity, pool, transaction timeouts, locks, and disk space.
+4. Check the listener or adapter: deserialization errors, business exceptions, broker availability, and destination mappings.
+5. Verify whether side effects could have committed before the latest failure.
+6. Fix the dependency or payload/schema before retrying.
+7. Resubmit in bounded batches and monitor the results.
+8. Reconcile the read model or target system to confirm no lost events and no duplicated side effects.
+9. Record the root cause, affected publications, and recovery actions.
 
-Không xóa bảng registry, truncate publication hoặc đánh dấu hàng loạt là completed để làm backlog biến mất. Những thao tác đó có thể che giấu event chưa được giao và làm mất khả năng phục hồi.
+Do not delete registry tables, truncate publications, or bulk-mark records as completed to make a backlog disappear. Those actions can hide undelivered events and destroy recoverability.
 
-## 17. Những điểm cần nhớ
+## 17. Key takeaways
 
-- Dùng persistent `EventPublicationRepository` cho production; repository in-memory không bảo vệ publication qua restart.
-- Đặt registry cùng transaction resource với dữ liệu nghiệp vụ để publication và thay đổi aggregate commit/rollback cùng nhau.
-- Quản lý schema bằng migration có kiểm soát và tương thích rolling deployment.
-- `@ApplicationModuleListener` hỗ trợ listener bất đồng bộ sau commit; exception cần được xử lý để publication chưa hoàn tất còn quan sát được.
-- `@Externalized` dùng target logic; destination thực tế do adapter/configuration ánh xạ.
-- Registry lưu trạng thái giao publication, không phải broker, distributed scheduler hay event store lịch sử vô hạn.
-- Resubmission cần idempotency, phối hợp multi-instance, giới hạn tốc độ và quan sát backlog.
-- Chỉ cleanup publication đã hoàn tất theo retention; bảo vệ payload, credential và thao tác vận hành.
-- Kiểm thử commit/rollback, restart, retry, duplicate, schema migration và multi-instance trước production.
+- Use a persistent `EventPublicationRepository` for production; in-memory repositories do not protect publications across restarts.
+- Place the registry in the same transaction resource as business data so publications and aggregate changes commit/roll back together.
+- Manage schemas with controlled migrations compatible with rolling deployments.
+- `@ApplicationModuleListener` supports asynchronous post-commit listeners; exceptions must be handled properly so incomplete publications remain observable.
+- `@Externalized` uses a logical target; the actual destination is mapped by the adapter/configuration.
+- The registry stores publication delivery state, not a broker, distributed scheduler, or unbounded historical event store.
+- Resubmission requires idempotency, multi-instance coordination, rate limiting, and backlog observability.
+- Clean up only completed publications according to retention; protect payloads, credentials, and operational actions.
+- Test commit/rollback, restart, retry, duplicate, schema migration, and multi-instance behavior before production.
 
-Khi registry dùng persistence bền vững, tham gia cùng transaction nghiệp vụ, có schema migration và chính sách phục hồi rõ ràng, Spring Modulith có thể theo dõi publication chưa hoàn tất qua các lần restart và deploy. Kết hợp idempotent listener, resubmission có kiểm soát, retention và quan sát vận hành giúp event flow duy trì được độ tin cậy trong production.
+When the registry uses durable persistence, participates in the same business transaction, and has schema migrations and clear recovery policies, Spring Modulith can track incomplete publications across restarts and deployments. Combining idempotent listeners, controlled resubmission, retention, and operational observability enables event flows to maintain reliability in production.

@@ -1,14 +1,14 @@
-# ResourceModel trong MVC
+# ResourceModel in MVC
 
-## Mục tiêu
+## Objectives
 
-Trong Spring MVC, controller thường trả DTO hoặc entity để Spring ghi thành JSON. Với REST API theo HATEOAS, response còn cần links và có thể có embedded resources để client khám phá những bước tiếp theo. Spring HATEOAS cung cấp các representation model để controller trả về dữ liệu cùng hypermedia trong luồng xử lý MVC.
+In Spring MVC, controllers typically return DTOs or entities for Spring to serialize into JSON. For a HATEOAS-compliant REST API, the response also needs links and potentially embedded resources so clients can discover next steps. Spring HATEOAS provides representation models so controllers can return data alongside hypermedia within the MVC processing flow.
 
-Tên gọi “ResourceModel” trong bài này nói tới mô hình biểu diễn tài nguyên. Trong API Spring HATEOAS hiện đại, lớp nền là **RepresentationModel**; không có lớp chính thức tên ResourceModel. Các kiểu như EntityModel, CollectionModel và PagedModel mở rộng mô hình này cho từng loại response.
+The name "ResourceModel" in this lesson refers to the resource representation model. In the modern Spring HATEOAS API, the base class is **RepresentationModel**; there is no official class named ResourceModel. Types such as EntityModel, CollectionModel, and PagedModel extend this model for specific response types.
 
-Nếu đọc tutorial cũ của Spring HATEOAS trước phiên bản 1.0, bạn có thể gặp các tên sau:
+If you read older Spring HATEOAS tutorials from before version 1.0, you may encounter the following names:
 
-| API cũ | API hiện tại |
+| Legacy API | Current API |
 |---|---|
 | ResourceSupport | RepresentationModel |
 | Resource | EntityModel |
@@ -16,23 +16,23 @@ Nếu đọc tutorial cũ của Spring HATEOAS trước phiên bản 1.0, bạn 
 | PagedResources | PagedModel |
 | ResourceAssembler | RepresentationModelAssembler |
 
-Vì vậy, khi gặp ví dụ dùng ResourceSupport hoặc Resource, hãy hiểu đó là API cũ và đối chiếu với kiểu hiện tại trước khi áp dụng vào dự án mới.
+Therefore, when encountering examples using ResourceSupport or Resource, recognize them as legacy APIs and map them to the current types before applying them to a new project.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu vị trí của representation model trong luồng Spring MVC.
-- Phân biệt RepresentationModel, EntityModel, CollectionModel và PagedModel.
-- Trả representation model trực tiếp từ controller.
-- Tạo links dựa trên mapping của controller bằng WebMvcLinkBuilder.
-- Bật hypermedia support cho ứng dụng Spring MVC.
-- Phân biệt cấu hình thủ công với auto-configuration của Spring Boot.
-- Kiểm thử response HAL qua MockMvc.
+- Understand where representation models fit in the Spring MVC flow.
+- Distinguish between RepresentationModel, EntityModel, CollectionModel, and PagedModel.
+- Return representation models directly from a controller.
+- Create links based on controller mappings using WebMvcLinkBuilder.
+- Enable hypermedia support for a Spring MVC application.
+- Distinguish manual configuration from Spring Boot auto-configuration.
+- Test HAL responses with MockMvc.
 
-## Representation model nằm ở đâu trong Spring MVC?
+## Where do representation models fit in Spring MVC?
 
-Trong Spring MVC, controller nhận request và trả về một giá trị. Nếu giá trị được trả như response body, Spring MVC chọn HttpMessageConverter phù hợp để ghi object thành HTTP response. Với JSON, converter thường dùng Jackson.
+In Spring MVC, a controller receives a request and returns a value. If the value is returned as the response body, Spring MVC selects an appropriate HttpMessageConverter to write the object as an HTTP response. For JSON, the converter typically uses Jackson.
 
-Spring HATEOAS tích hợp vào luồng này: controller trả về một RepresentationModel; hypermedia support cung cấp Jackson module để chuyển links và embedded resources sang cấu trúc của media type được thương lượng, chẳng hạn HAL JSON.
+Spring HATEOAS integrates into this flow: the controller returns a RepresentationModel; hypermedia support provides a Jackson module to transform links and embedded resources into the structure of the negotiated media type, such as HAL JSON.
 
 ~~~mermaid
 flowchart TD
@@ -40,21 +40,21 @@ flowchart TD
     B --> C[Controller method]
     C --> D[RepresentationModel]
     D --> E[HttpMessageConverter]
-    E --> F[Jackson và Hypermedia module]
+    E --> F[Jackson and Hypermedia module]
     F --> G[HAL JSON response]
     G --> H[HTTP client]
 ~~~
 
-Controller không cần tự ghép chuỗi JSON hoặc tự chuyển links thành object map. Nó tập trung tạo representation; Spring MVC và Spring HATEOAS đảm nhiệm phần ghi response theo media type.
+The controller does not need to manually concatenate JSON strings or convert links into object maps. It focuses on building the representation; Spring MVC and Spring HATEOAS handle writing the response according to the media type.
 
-Ví dụ client yêu cầu:
+For example, a client requests:
 
 ~~~http
 GET /api/orders/42
 Accept: application/hal+json
 ~~~
 
-Server có thể trả dữ liệu đơn hàng cùng relation self và collection:
+The server can return the order data along with `self` and `collection` relations:
 
 ~~~json
 {
@@ -71,23 +71,23 @@ Server có thể trả dữ liệu đơn hàng cùng relation self và collectio
 }
 ~~~
 
-Client đọc relation để tìm link cần dùng và theo href server cung cấp. Client không phải tự đoán cấu trúc URL từ ID hoặc tên controller.
+The client reads the relation to find the required link and follows the href provided by the server. The client does not have to guess the URL structure from an ID or controller name.
 
-## Các kiểu representation model
+## Representation model types
 
-Spring HATEOAS cung cấp một hệ kiểu xoay quanh RepresentationModel:
+Spring HATEOAS provides a type hierarchy centered around RepresentationModel:
 
-| Kiểu | Dùng khi nào? | Nội dung chính |
+| Type | When to use? | Main content |
 |---|---|---|
-| RepresentationModel<T> | Cần model riêng chứa thuộc tính của representation và links. | Dữ liệu do lớp con định nghĩa cùng links. |
-| EntityModel<T> | Muốn bọc một object hoặc DTO thành representation của một item. | Một content object và links. |
-| CollectionModel<T> | Muốn biểu diễn một collection resource. | Danh sách item và links cấp collection. |
-| PagedModel<T> | Collection có metadata phân trang. | Item, links điều hướng và page metadata. |
-| SlicedModel<T> | Kết quả dạng Slice, không cần tổng số phần tử. | Item và thông tin điều hướng theo slice. |
+| RepresentationModel<T> | Need a custom model holding representation properties and links. | Subclass-defined data along with links. |
+| EntityModel<T> | Want to wrap an object or DTO into a single-item representation. | A content object and links. |
+| CollectionModel<T> | Want to represent a collection resource. | List of items and collection-level links. |
+| PagedModel<T> | Collection with pagination metadata. | Items, navigation links, and page metadata. |
+| SlicedModel<T> | Slice-based results without needing the total element count. | Items and slice-based navigation information. |
 
 ### RepresentationModel
 
-RepresentationModel là lớp nền để tạo model riêng:
+RepresentationModel is the base class for creating custom models:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -112,11 +112,11 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Generic self-type cho phép các phương thức như add(link) trả lại chính kiểu model để có thể nối lời gọi. Lớp con chứa những thuộc tính mà API muốn công bố, còn RepresentationModel quản lý links.
+The generic self-type allows methods like add(link) to return the model's own type so calls can be chained. The subclass holds the attributes the API wants to expose, while RepresentationModel manages the links.
 
-### EntityModel, CollectionModel và PagedModel
+### EntityModel, CollectionModel, and PagedModel
 
-Nếu không cần tạo lớp con riêng, có thể bọc DTO bằng EntityModel:
+If you do not need a separate subclass, you can wrap a DTO with EntityModel:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -125,14 +125,14 @@ OrderResponse response = new OrderResponse("42", "PAID");
 EntityModel<OrderResponse> model = EntityModel.of(response);
 ~~~
 
-Links có thể được thêm sau khi tạo model hoặc truyền ngay vào factory method:
+Links can be added after creating the model or passed directly into the factory method:
 
 ~~~java
 EntityModel<OrderResponse> model =
         EntityModel.of(response, selfLink, collectionLink);
 ~~~
 
-CollectionModel biểu diễn một collection resource:
+CollectionModel represents a collection resource:
 
 ~~~java
 import java.util.List;
@@ -142,13 +142,13 @@ CollectionModel<OrderResponse> model =
         CollectionModel.of(orderResponses, collectionLink);
 ~~~
 
-Các item có thể là DTO đơn giản hoặc representation model có links riêng. Link self của collection thuộc cấp collection; links self của từng item thuộc cấp item.
+Items can be plain DTOs or representation models with their own links. The collection's self link belongs at the collection level; each item's self links belong at the item level.
 
-Khi collection có phân trang, thường dùng Page từ Spring Data và PagedResourcesAssembler để tạo PagedModel. PagedModel chứa page metadata và links như first, prev, self, next, last khi chúng có ý nghĩa. Controller không cần tự tính URI của từng trang.
+When a collection is paginated, you typically use Page from Spring Data and PagedResourcesAssembler to create a PagedModel. PagedModel contains page metadata and links such as first, prev, self, next, and last when meaningful. The controller does not need to manually calculate the URI for each page.
 
-## Trả representation model trực tiếp từ controller
+## Returning representation models directly from controllers
 
-Spring MVC có thể ghi một RepresentationModel làm response body như các object khác. Dùng @RestController để các giá trị trả về được xem là response body:
+Spring MVC can write a RepresentationModel as a response body just like any other object. Use @RestController so return values are treated as response bodies:
 
 ~~~java
 import java.util.List;
@@ -219,11 +219,11 @@ class OrderController {
 }
 ~~~
 
-Ví dụ giả định OrderService trả domain object Order và OrderResponse.from(...) chuyển object đó thành DTO. Controller tạo một EntityModel cho từng item và một CollectionModel cho danh sách. Trong ứng dụng thực tế, có thể chuyển phần ánh xạ này sang RepresentationModelAssembler để tái sử dụng ở nhiều endpoint.
+The example assumes OrderService returns the domain object Order and OrderResponse.from(...) converts that object into a DTO. The controller creates an EntityModel for each item and a CollectionModel for the list. In a real-world application, this mapping logic can be moved to a RepresentationModelAssembler for reuse across multiple endpoints.
 
-Nếu controller dùng @Controller thay vì @RestController, hãy đánh dấu method trả body bằng @ResponseBody hoặc trả ResponseEntity có body. Nếu không, Spring MVC có thể diễn giải giá trị trả về theo cơ chế xử lý view.
+If the controller uses @Controller instead of @RestController, annotate methods returning a body with @ResponseBody or return a ResponseEntity with a body. Otherwise, Spring MVC may interpret the return value through view resolution.
 
-Có thể bọc representation bằng ResponseEntity khi cần điều khiển status hoặc header:
+You can wrap a representation in ResponseEntity when you need control over status or headers:
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -234,11 +234,11 @@ ResponseEntity<EntityModel<OrderResponse>> response(
 }
 ~~~
 
-ResponseEntity không thay thế representation model. Nó điều khiển HTTP response; body vẫn là EntityModel được Spring HATEOAS serialize.
+ResponseEntity does not replace the representation model. It controls the HTTP response; the body remains the EntityModel serialized by Spring HATEOAS.
 
-## Tạo links dựa trên Spring MVC mapping
+## Building links based on Spring MVC mappings
 
-Không nên rải chuỗi URL như /api/orders/42 ở nhiều nơi. Khi mapping thay đổi, các chuỗi tự ghép có thể bị bỏ sót. WebMvcLinkBuilder tạo link dựa trên mapping thực tế của controller:
+Avoid scattering URL strings like /api/orders/42 across multiple places. When mappings change, manually concatenated strings can be missed. WebMvcLinkBuilder creates links based on the controller's actual mapping:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -249,19 +249,19 @@ Link self = linkTo(methodOn(OrderController.class)
         .withSelfRel();
 ~~~
 
-methodOn(...) tạo proxy ghi nhận lời gọi method để Spring HATEOAS đọc mapping. Nó không gọi method controller thật, không truy vấn database và không gửi HTTP request. Giá trị @PathVariable được dùng để tạo URI tương ứng.
+methodOn(...) creates a proxy that records the method invocation so Spring HATEOAS can inspect the mapping. It does not invoke the real controller method, query the database, or send an HTTP request. The @PathVariable value is used to build the corresponding URI.
 
-WebMvcLinkBuilder lấy thông tin request hiện tại để xây URI cơ sở và đọc mapping của controller. Vì vậy, link có thể bao gồm context path và host phù hợp với request đang xử lý.
+WebMvcLinkBuilder obtains the current request information to construct the base URI and reads the controller's mapping. Consequently, the link can include the context path and host appropriate for the request being handled.
 
-Nếu ứng dụng chạy sau reverse proxy hoặc load balancer, URI công khai có thể khác host và scheme mà servlet container nhìn thấy. Spring Framework hỗ trợ forwarded headers; chỉ bật và tin các header này khi chúng đến từ proxy đáng tin cậy đã được cấu hình đúng. Không để client tùy ý điều khiển host của links qua forwarded headers.
+If the application runs behind a reverse proxy or load balancer, the public URI may differ from the host and scheme seen by the servlet container. Spring Framework supports forwarded headers; only enable and trust these headers when they come from a properly configured, trusted proxy. Do not allow clients to arbitrarily control the host of links via forwarded headers.
 
-## Cấu hình hypermedia support trong Spring MVC
+## Configuring hypermedia support in Spring MVC
 
-Spring HATEOAS cần đăng ký các thành phần chuyển representation model thành media type hypermedia. Cách cấu hình phụ thuộc ứng dụng có dùng Spring Boot hay cấu hình Spring MVC thủ công.
+Spring HATEOAS needs to register components that convert representation models into hypermedia media types. How you configure this depends on whether the application uses Spring Boot or manual Spring MVC configuration.
 
-### Ứng dụng Spring MVC không dùng Spring Boot auto-configuration
+### Spring MVC applications without Spring Boot auto-configuration
 
-Có thể bật HAL support bằng @EnableHypermediaSupport:
+HAL support can be enabled with @EnableHypermediaSupport:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -274,11 +274,11 @@ class HypermediaConfiguration {
 }
 ~~~
 
-Annotation này đăng ký Jackson modules cần thiết để serialize EntityModel và CollectionModel theo định dạng hypermedia đã chọn. Nó cũng đăng ký hạ tầng liên quan như LinkDiscoverer và EntityLinks khi các điều kiện tương ứng được đáp ứng.
+This annotation registers the Jackson modules required to serialize EntityModel and CollectionModel in the selected hypermedia format. It also registers related infrastructure such as LinkDiscoverer and EntityLinks when the corresponding conditions are met.
 
-Mặc định Spring HATEOAS phát hiện web stack đang dùng. Nếu ứng dụng có cả Spring MVC và thành phần WebFlux cho outbound client nhưng chỉ muốn bật hỗ trợ hypermedia cho MVC, có thể giới hạn stack bằng thuộc tính stacks = WebStack.WEBMVC của @EnableHypermediaSupport.
+By default, Spring HATEOAS detects the web stack in use. If an application has both Spring MVC and WebFlux components for outbound clients but only wants to enable hypermedia support for MVC, you can restrict the stack using the stacks = WebStack.WEBMVC attribute of @EnableHypermediaSupport.
 
-Khi cần cấu hình tường minh, import WebStack từ org.springframework.hateoas.support:
+When explicit configuration is needed, import WebStack from org.springframework.hateoas.support:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -294,26 +294,26 @@ class MvcOnlyHypermediaConfiguration {
 }
 ~~~
 
-### Ứng dụng Spring Boot
+### Spring Boot applications
 
-Với Spring Boot, dependency thường dùng là spring-boot-starter-hateoas. Starter này dành cho Spring MVC; không kết hợp nó với spring-boot-starter-webflux trong cùng cấu hình ứng dụng WebFlux. Với WebFlux, dùng dependency spring-hateoas trực tiếp cùng starter WebFlux phù hợp.
+With Spring Boot, the standard dependency is spring-boot-starter-hateoas. This starter is intended for Spring MVC; do not combine it with spring-boot-starter-webflux in the same WebFlux application configuration. For WebFlux, use the spring-hateoas dependency directly alongside the appropriate WebFlux starter.
 
-Spring Boot cung cấp auto-configuration cho Spring HATEOAS, bao gồm JsonMapper được cấu hình để serialize representation. Vì vậy, ứng dụng Boot thông thường không cần thêm @EnableHypermediaSupport.
+Spring Boot provides auto-configuration for Spring HATEOAS, including a JsonMapper configured to serialize representations. Therefore, typical Boot applications do not need to add @EnableHypermediaSupport.
 
-Chỉ dùng @EnableHypermediaSupport khi muốn tự kiểm soát cấu hình hypermedia. Việc bật annotation này làm thay đổi đường auto-configuration của Boot và tắt phần tùy biến JsonMapper được mô tả trong tài liệu Boot. Tránh đăng ký hai cơ chế cấu hình cạnh tranh mà không có lý do rõ ràng.
+Only use @EnableHypermediaSupport when you want to take manual control over hypermedia configuration. Enabling this annotation alters Boot's auto-configuration path and disables the JsonMapper customizations described in the Boot documentation. Avoid registering two competing configuration mechanisms without a clear reason.
 
-## Content negotiation và HAL JSON
+## Content negotiation and HAL JSON
 
-Representation model có thể được serialize theo các hypermedia media type khác nhau. Client chỉ rõ định dạng mong muốn bằng header Accept:
+Representation models can be serialized into different hypermedia media types. The client specifies the desired format using the Accept header:
 
 ~~~http
 GET /api/orders/42
 Accept: application/hal+json
 ~~~
 
-Với HAL JSON, links được đặt trong _links và collection item liên quan có thể được đặt trong _embedded. Nếu endpoint khai báo produces, giá trị đó phải tương thích với media type mà client yêu cầu.
+With HAL JSON, links are placed inside _links and related collection items can be placed inside _embedded. If an endpoint declares produces, that value must be compatible with the media type requested by the client.
 
-Trong test, Spring HATEOAS cung cấp MediaTypes.HAL_JSON:
+In tests, Spring HATEOAS provides MediaTypes.HAL_JSON:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -330,13 +330,13 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Với Spring Boot, cấu hình mặc định hiện hành có thể trả HAL JSON ngay cả khi client yêu cầu application/json. Có thể tắt hành vi đó bằng thuộc tính spring.hateoas.use-hal-as-default-json-media-type=false. Hành vi mặc định này thuộc cấu hình Boot; không nên suy rộng nó sang mọi ứng dụng Spring MVC cấu hình thủ công.
+With Spring Boot, the current default configuration may return HAL JSON even when the client requests application/json. You can disable this behavior with the property spring.hateoas.use-hal-as-default-json-media-type=false. This default behavior belongs to Boot's configuration; do not generalize it to all manually configured Spring MVC applications.
 
-## EntityLinks và RepresentationModelProcessor
+## EntityLinks and RepresentationModelProcessor
 
-Khi nhiều controller cần tạo link tới collection hoặc item resource của cùng một loại domain, EntityLinks giúp tránh phụ thuộc trực tiếp vào class controller. Controller OrderController ở ví dụ trước đã khai báo @ExposesResourceFor(Order.class). Annotation cho Spring HATEOAS biết controller quản lý collection và item resources của kiểu Order. Mapping ở cấp class đại diện collection; mapping có path variable ở method đại diện item.
+When multiple controllers need to create links to collection or item resources of the same domain type, EntityLinks helps avoid direct dependencies on controller classes. The OrderController in the previous example declared @ExposesResourceFor(Order.class). This annotation informs Spring HATEOAS that the controller manages collection and item resources of type Order. The class-level mapping represents the collection; a method mapping with a path variable represents an item.
 
-Khi hypermedia support được bật, Spring HATEOAS có thể phát hiện controller và tạo EntityLinks. Thành phần khác có thể inject EntityLinks để tạo link theo kiểu resource:
+When hypermedia support is enabled, Spring HATEOAS can discover controllers and create EntityLinks. Other components can inject EntityLinks to generate links by resource type:
 
 ~~~java
 import java.util.UUID;
@@ -360,9 +360,9 @@ class PaymentLinkFactory {
 }
 ~~~
 
-EntityLinks hữu ích khi thành phần tạo link không cần biết OrderController cụ thể. Để cơ chế mặc định suy ra URI, controller cần tuân theo quy ước mapping collection ở cấp class và mapping item có path variable ID.
+EntityLinks is useful when the link-creating component does not need to know the concrete OrderController. For the default mechanism to infer the URI, the controller must follow the convention of a class-level collection mapping and an item mapping with an ID path variable.
 
-Spring HATEOAS cũng có thể gọi RepresentationModelProcessor cho các representation model được controller trả về. Processor phù hợp khi cần bổ sung links dùng chung sau khi controller hoặc assembler đã tạo model:
+Spring HATEOAS can also invoke RepresentationModelProcessor on representation models returned by controllers. A processor is suitable when you need to add shared links after the controller or assembler has constructed the model:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -386,11 +386,11 @@ class OrderHelpProcessor
 }
 ~~~
 
-Generic type giới hạn loại model mà processor nhận. Hãy dùng processor cho metadata hoặc links dùng chung; links phụ thuộc trạng thái của từng đơn hàng vẫn nên được tạo ở assembler hoặc logic tạo representation tương ứng.
+The generic type restricts the kind of model the processor receives. Use processors for shared metadata or links; links that depend on the state of an individual order should still be created in the assembler or corresponding representation-building logic.
 
-## Kiểm thử tích hợp MVC
+## MVC integration testing
 
-MockMvc kiểm thử toàn bộ đường đi từ mapping controller đến message converter và serializer hypermedia. Một test cơ bản:
+MockMvc tests the entire path from controller mapping to message converter and hypermedia serializer. A basic test:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -409,7 +409,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .andExpect(jsonPath("$._links.collection.href").exists());
 ~~~
 
-Với collection endpoint, kiểm tra _embedded và links cấp collection:
+For collection endpoints, verify _embedded and collection-level links:
 
 ~~~java
 mockMvc.perform(get("/api/orders")
@@ -419,44 +419,44 @@ mockMvc.perform(get("/api/orders")
         .andExpect(jsonPath("$._embedded").exists());
 ~~~
 
-Nên kiểm tra thêm:
+You should also verify:
 
-- Client yêu cầu HAL JSON và nhận đúng Content-Type.
-- Self link trỏ tới mapping tương ứng với path variable.
-- Collection link thuộc cấp collection, còn self link item thuộc cấp item.
-- Embedded relation đúng với @Relation hoặc LinkRelationProvider.
-- Processor được gọi và bổ sung link dùng chung.
-- Request media type không được hỗ trợ trả lỗi phù hợp.
-- URI được tạo đúng khi ứng dụng có context path hoặc chạy sau proxy tin cậy.
+- The client requests HAL JSON and receives the correct Content-Type.
+- The self link points to the mapping corresponding to the path variable.
+- The collection link belongs to the collection level, while item self links belong to the item level.
+- The embedded relation matches @Relation or LinkRelationProvider.
+- The processor is invoked and adds shared links.
+- Unsupported request media types return an appropriate error.
+- URIs are generated correctly when the application has a context path or runs behind a trusted proxy.
 
-Test trực tiếp một assembler không chứng minh Spring MVC đã serialize representation thành HAL. Ít nhất một test MockMvc nên bao phủ message converter và content negotiation.
+Testing an assembler directly does not prove that Spring MVC serializes the representation into HAL. At least one MockMvc test should cover the message converter and content negotiation.
 
-## Những lỗi thường gặp
+## Common pitfalls
 
-- **Tìm lớp tên ResourceModel:** API hiện đại dùng RepresentationModel; EntityModel, CollectionModel và PagedModel là các kiểu chuyên biệt.
-- **Trả DTO thuần nhưng mong tự có _links:** DTO không tự trở thành hypermedia model. Hãy bọc bằng EntityModel hoặc tạo lớp kế thừa RepresentationModel.
-- **Trả object từ @Controller mà thiếu @ResponseBody:** Spring MVC có thể xem kết quả là model cho view thay vì response body. Dùng @RestController hoặc @ResponseBody.
-- **Tự ghép URL trong controller:** dùng WebMvcLinkBuilder để link theo mapping thực tế.
-- **Tự serialize bằng ObjectMapper mới:** mapper riêng có thể thiếu module HATEOAS. Trả representation model để Spring MVC dùng converter đã cấu hình.
-- **Thiếu hypermedia configuration:** ứng dụng MVC thủ công cần bật @EnableHypermediaSupport hoặc cấu hình media type tương đương.
-- **Thêm @EnableHypermediaSupport không cần thiết trong Spring Boot:** Boot đã auto-configure; annotation có thể thay đổi cấu hình JsonMapper.
-- **Nhầm HAL JSON với JSON thường:** kiểm tra Accept, produces và Content-Type.
-- **Dùng starter MVC trong ứng dụng WebFlux:** chọn dependency theo web stack.
-- **Tin forwarded headers từ mọi request:** chỉ chấp nhận header do proxy đáng tin cậy kiểm soát.
+- **Looking for a class named ResourceModel:** The modern API uses RepresentationModel; EntityModel, CollectionModel, and PagedModel are the specialized types.
+- **Returning a plain DTO and expecting _links automatically:** DTOs do not automatically become hypermedia models. Wrap them with EntityModel or create a class extending RepresentationModel.
+- **Returning an object from @Controller without @ResponseBody:** Spring MVC may treat the result as a model for a view instead of a response body. Use @RestController or @ResponseBody.
+- **Concatenating URLs manually in controllers:** Use WebMvcLinkBuilder to generate links based on actual mappings.
+- **Serializing manually with a new ObjectMapper:** A standalone mapper may lack HATEOAS modules. Return a representation model so Spring MVC uses the configured converter.
+- **Missing hypermedia configuration:** Manual MVC applications must enable @EnableHypermediaSupport or equivalent media type configuration.
+- **Unnecessarily adding @EnableHypermediaSupport in Spring Boot:** Boot already auto-configures it; the annotation can alter JsonMapper configuration.
+- **Confusing HAL JSON with regular JSON:** Check Accept, produces, and Content-Type.
+- **Using the MVC starter in a WebFlux application:** Choose dependencies matching the web stack.
+- **Trusting forwarded headers from every request:** Only accept headers controlled by a trusted proxy.
 
-## Quy trình tích hợp representation model vào Spring MVC
+## Workflow for integrating representation models into Spring MVC
 
-1. Chọn representation type: RepresentationModel cho model riêng, EntityModel cho item, CollectionModel cho collection hoặc PagedModel cho trang.
-2. Tạo DTO/model chỉ chứa dữ liệu được phép công khai.
-3. Dùng WebMvcLinkBuilder hoặc EntityLinks để tạo links theo mapping MVC.
-4. Trả representation model từ @RestController hoặc ResponseEntity body.
-5. Bật hypermedia support thủ công nếu ứng dụng không dùng Spring Boot auto-configuration.
-6. Thương lượng media type bằng Accept và xác minh Content-Type response.
-7. Kiểm thử qua MockMvc để bao phủ controller, converter, serializer, links và embedded resources.
+1. Choose the representation type: RepresentationModel for a custom model, EntityModel for an item, CollectionModel for a collection, or PagedModel for pages.
+2. Create a DTO/model containing only data permitted to be exposed.
+3. Use WebMvcLinkBuilder or EntityLinks to create links based on MVC mappings.
+4. Return the representation model from a @RestController or as a ResponseEntity body.
+5. Enable hypermedia support manually if the application does not use Spring Boot auto-configuration.
+6. Negotiate the media type via Accept and verify the response Content-Type.
+7. Test via MockMvc to cover the controller, converter, serializer, links, and embedded resources.
 
-Spring MVC không cần một pipeline riêng để trả HATEOAS resource model. Controller trả representation model như response body thông thường; Spring HATEOAS bổ sung khả năng chuyển đổi hypermedia cho Spring MVC. Khi chọn đúng model type, tạo link từ mapping và cấu hình media type nhất quán, API có thể công bố dữ liệu cùng đường điều hướng trong một response dễ khám phá.
+Spring MVC does not require a separate pipeline to return HATEOAS resource models. Controllers return representation models like regular response bodies; Spring HATEOAS adds hypermedia conversion capabilities to Spring MVC. By choosing the right model type, generating links from mappings, and configuring media types consistently, an API can expose data alongside navigation paths in a discoverable response.
 
-## Tài liệu tham khảo
+## References
 
 - Spring HATEOAS Reference Documentation, Representation models: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models
 - Spring HATEOAS Reference Documentation, Building links in Spring MVC: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder

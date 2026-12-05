@@ -1,118 +1,118 @@
-# Đo thời gian nạp cấu hình và phát hiện thay đổi
+# Measuring Configuration Load Time and Change Detection
 
-Trong chương **Khả năng quan sát** của module **SPRING_CLOUD_KUBERNETES**, đo cấu hình cần trả lời được hai câu hỏi: ứng dụng mất bao lâu để có cấu hình cần thiết khi khởi động, và một thay đổi mất bao lâu để đi từ Kubernetes đến hành vi thực tế của ứng dụng.
+In the **Observability** chapter of the **SPRING_CLOUD_KUBERNETES** module, measuring configuration needs to answer two questions: how long it takes an application to acquire its required configuration at startup, and how long it takes a change to travel from Kubernetes to the application's actual behavior.
 
-Một dòng log “đã phát hiện ConfigMap thay đổi” chưa trả lời được câu hỏi thứ hai. Sau đó vẫn có thể còn bước tìm instance, gửi thông báo, đọc lại nguồn, cập nhật Environment và tạo lại bean. Bài học xây dựng các mốc đo riêng để bạn xác định đúng giai đoạn chậm hoặc bị đứt.
+A log line saying "ConfigMap change detected" does not answer the second question. Beyond it, there may still be steps to locate instances, send notifications, re-read the source, update the Environment, and recreate beans. This lesson defines distinct measurement checkpoints so you can pinpoint the exact stage that is slow or broken.
 
-## 1. Mục tiêu và phạm vi ví dụ
+## 1. Objectives and Example Scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thời gian nạp nguồn cấu hình, thời gian khởi động và độ trễ áp dụng thay đổi.
-- Đặt đồng hồ và điểm kết thúc phép đo phù hợp cho từng giai đoạn.
-- Dùng Micrometer Timer, log có cấu trúc và revision công khai để liên kết bằng chứng.
-- Kiểm chứng cấu hình có hiệu lực trên từng Pod thay vì chỉ quan sát API server hoặc health.
-- Phát hiện cập nhật bị bỏ lỡ, lỗi RBAC, lỗi gửi thông báo và tình trạng dữ liệu cũ.
-- Chọn mức quan sát phù hợp cho API-based config, mounted file hoặc cấu hình bất biến theo lần triển khai.
+- Distinguish between configuration source load time, startup time, and change-application latency.
+- Place timers and measurement endpoints appropriately for each stage.
+- Use Micrometer Timers, structured logs, and published revisions to link evidence.
+- Verify effective configuration per Pod instead of observing only the API server or health endpoints.
+- Detect missed updates, RBAC errors, notification dispatch failures, and stale data conditions.
+- Choose the appropriate observability level for API-based config, mounted files, or deployment-immutable configuration.
 
-Các ví dụ tham chiếu **Spring Boot 3.5.x** và **Spring Cloud Kubernetes 3.3.x** trong một bộ phiên bản tương thích được quản lý qua Spring Cloud BOM. Không coi tên logger, metric tùy biến hoặc tham số minh họa trong bài là mặc định chung cho mọi phiên bản.
+Examples reference **Spring Boot 3.5.x** and **Spring Cloud Kubernetes 3.3.x** within a compatible version set managed through the Spring Cloud BOM. Do not treat logger names, custom metrics, or illustrative parameters in this lesson as universal defaults across every version.
 
-Phần lab giả định có ứng dụng JVM tên `orders`, namespace `config-lab`, ConfigMap `orders` và Configuration Watcher đã được triển khai. Ứng dụng có Spring Web, Actuator, Spring Cloud Context và **một** bộ starter Kubernetes config phù hợp với client đã chọn. Watcher và ứng dụng có các quyền và đường kết nối cần thiết. Không cần thêm DiscoveryClient hoặc LoadBalancer vào nghiệp vụ chỉ để đo cấu hình; Watcher dùng discovery theo cơ chế riêng của nó.
+The lab assumes a JVM application named `orders`, namespace `config-lab`, ConfigMap `orders`, and a deployed Configuration Watcher. The application includes Spring Web, Actuator, Spring Cloud Context, and **one** Kubernetes config starter matching the chosen client. Both Watcher and application have the required permissions and network paths. There is no need to add `DiscoveryClient` or LoadBalancer to business code solely to measure configuration; Watcher uses discovery via its own mechanism.
 
-## 2. Xác định các mốc trước khi đặt tên metric
+## 2. Define Checkpoints Before Naming Metrics
 
-### 2.1. Lần nạp đầu tiên
+### 2.1. Initial Load
 
-Cần phân biệt:
+Distinguish between:
 
-| Khoảng đo | Bắt đầu | Kết thúc | Có thể bao gồm |
+| Measurement Interval | Start | End | May Include |
 | --- | --- | --- | --- |
-| Đọc một nguồn | Ngay trước khi gọi nguồn | Dữ liệu nguồn đã được nhận hoặc thao tác kết thúc lỗi | Mạng, xác thực, API, đọc file |
-| Nạp cấu hình logic | Bắt đầu quy trình nạp | Các nguồn cần thiết đã được kết hợp và xử lý | Nhiều lần đọc, parse, retry, hợp nhất |
-| Sẵn sàng của ứng dụng | Bắt đầu vòng đời khởi động đã chọn | Ứng dụng phát tín hiệu sẵn sàng | Cấu hình, bean, kết nối, runner và khởi tạo khác |
-| Sẵn sàng phục vụ bên ngoài | Bắt đầu triển khai hoặc khởi động đã chọn | Yêu cầu đại diện từ bên ngoài thành công | Image pull, scheduling, startup, probe, định tuyến |
+| Reading a single source | Right before calling the source | Source data received or operation ends in error | Network, authentication, API, file read |
+| Logical config loading | Start of the loading process | Required sources combined and processed | Multiple reads, parsing, retries, merging |
+| Application readiness | Start of the chosen startup lifecycle | Application signals readiness | Configuration, beans, connections, runners, and other init |
+| External serving readiness | Start of the chosen deployment or startup | Representative external request succeeds | Image pull, scheduling, startup, probes, routing |
 
-`application.ready.time` không phải thời gian riêng để đọc ConfigMap. Thời gian một HTTP GET đến API server cũng không phải tổng thời gian nạp cấu hình nếu phía trên có retry hoặc nhiều nguồn.
+`application.ready.time` is not the isolated time spent reading a ConfigMap. Nor is the duration of a single HTTP GET to the API server the total configuration load time if retries or multiple sources sit above it.
 
-Nếu các nguồn được đọc song song, tổng thời gian quy trình không bằng tổng duration của từng lần đọc. Nếu startup step có quan hệ cha/con, cộng cả step cha lẫn step con sẽ đếm trùng.
+If sources are read in parallel, total process duration is not the sum of individual read durations. If startup steps have parent/child relationships, adding parent and child steps together double-counts time.
 
-### 2.2. Một thay đổi trong thời gian chạy
+### 2.2. A Runtime Change
 
-Đặt các mốc cho một thử nghiệm cập nhật:
+Define checkpoints for an update test:
 
-~~~mermaid
+```mermaid
 sequenceDiagram
-    participant Test as Bộ kiểm chứng
+    participant Test as Verifier
     participant API as API server
     participant Watcher as Configuration Watcher
-    participant App as Ứng dụng
-    participant Bean as Bean nghiệp vụ
+    participant App as Application
+    participant Bean as Business Bean
 
-    Test->>API: t0: gửi cập nhật revision
-    API-->>Test: t1: trả kết quả cập nhật thành công
-    API-->>Watcher: t2: Watcher quan sát thay đổi
-    Watcher->>App: t3: gửi thông báo refresh
-    App->>API: đọc lại nguồn nếu dùng API
-    App->>App: cập nhật nguồn và Environment
-    App->>Bean: t4: tạo/cập nhật trạng thái được sử dụng
-    Test->>App: gọi hành vi kiểm chứng
-    App-->>Test: t5: trả đúng revision và kết quả mong muốn
-~~~
+    Test->>API: t0: send revision update
+    API-->>Test: t1: return update success
+    API-->>Watcher: t2: Watcher observes change
+    Watcher->>App: t3: send refresh notification
+    App->>API: re-read source if using API
+    App->>App: update source and Environment
+    App->>Bean: t4: recreate/update active state
+    Test->>App: invoke verification behavior
+    App-->>Test: t5: return expected revision and result
+```
 
-Sơ đồ là một đường đi minh họa. Nếu dùng volume, ứng dụng đọc file đã được kubelet cập nhật. Nếu dùng Bus, có thêm giai đoạn broker và consumer. Một số thao tác có thể chồng lấn, nên các mốc không tạo thành chuỗi tuần tự tuyệt đối trên mọi hệ thống.
+The diagram depicts an illustrative path. With volumes, the application reads files updated by the kubelet. With Spring Cloud Bus, broker and consumer stages are added. Some operations can overlap, so checkpoints do not form a strictly sequential chain across all systems.
 
-Các duration cần ghi rõ định nghĩa:
+Durations should have clear definitions:
 
-- **Độ trễ quan sát thay đổi:** từ mốc cập nhật đã chọn đến lúc Watcher quan sát thay đổi.
-- **Thời gian thông báo:** từ lúc bắt đầu gửi đến lúc nhận kết quả hoặc timeout.
-- **Thời gian đọc lại:** quanh thao tác đọc nguồn thực tế.
-- **Thời gian áp dụng:** quanh bước chuyển dữ liệu hợp lệ thành trạng thái nghiệp vụ mới.
-- **Độ trễ được kiểm chứng:** từ trước khi gửi cập nhật đến khi bộ kiểm chứng nhận phản hồi đúng.
+- **Change observation latency:** from the chosen update milestone to when Watcher observes the change.
+- **Notification time:** from send start to receiving a result or timeout.
+- **Re-read time:** around the actual source-read operation.
+- **Apply time:** around turning valid data into new business state.
+- **Verified latency:** from right before sending the update to when the verifier receives the expected response.
 
-Chọn `t0` ngay trước khi gửi yêu cầu cập nhật sẽ bao gồm cả thời gian ghi qua API. Đừng gọi giá trị đó là “thời gian truyền watch thuần túy”.
+Choosing `t0` right before sending the update request includes API write time. Do not label that value "pure watch propagation time."
 
-`t1` chỉ là thời điểm client nhận phản hồi, không phải timestamp chính xác của lúc dữ liệu được lưu. Watcher có thể nhận sự kiện trước khi phản hồi cập nhật về đến client; vì thế hiệu `t2 - t1` không luôn là một khoảng dương ngay cả khi đồng hồ đã đồng bộ.
+`t1` is only when the client receives the response, not the exact timestamp the data was persisted. Watcher may receive the event before the update response reaches the client; therefore `t2 - t1` is not always positive even with synchronized clocks.
 
-## 3. Cơ chế cấp cấu hình quyết định đường đi cần đo
+## 3. Configuration Delivery Mechanism Determines the Path to Measure
 
-| Cơ chế | Khi nạp ban đầu | Khi thay đổi | Điểm dễ đo sai |
+| Mechanism | On Initial Load | On Change | Easy-to-Mismeasure Trap |
 | --- | --- | --- | --- |
-| Kubernetes PropertySource qua API | Ứng dụng đọc ConfigMap/Secret trong quá trình nạp cấu hình | Cần cơ chế đọc lại và refresh phù hợp | Chỉ đo một request rồi bỏ qua retry và hợp nhất |
-| ConfigMap/Secret mount thành file | Ứng dụng đọc file trong volume | Kubelet cập nhật volume, ứng dụng cần đọc và áp dụng lại | Thấy API đã đổi rồi mặc định file trong Pod cũng đã đổi |
-| Biến môi trường | Giá trị được cấp cho tiến trình lúc container khởi động | Tiến trình hiện tại không tự nhận giá trị mới | Chờ Watcher làm biến môi trường đổi trực tiếp |
-| Cấu hình theo image hoặc tài nguyên bất biến | Nạp trong lần triển khai mới | Thay đổi được áp dụng qua rollout | Đo refresh mặc dù thiết kế không có refresh |
+| Kubernetes PropertySource via API | Application reads ConfigMap/Secret during config loading | Requires appropriate re-read and refresh mechanism | Measuring one request and ignoring retries and merging |
+| ConfigMap/Secret mounted as files | Application reads files in volume | Kubelet updates volume; application must re-read and re-apply | Seeing the API updated and assuming in-Pod files already changed |
+| Environment variables | Values passed to process at container startup | Existing process does not receive new values automatically | Expecting Watcher to mutate environment variables directly |
+| Image-baked or immutable per-deploy resources | Loaded on new deployment | Changes applied via rollout | Measuring refresh even though design has no refresh |
 
-Theo [tài liệu ConfigMap của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/), cập nhật volume có tính eventual; biến môi trường không tự cập nhật và mount bằng `subPath` không nhận cập nhật ConfigMap. Vì thế phải xác định rõ ứng dụng đang đọc qua API, file hay môi trường trước khi đặt SLO.
+According to the [Kubernetes ConfigMap documentation](https://kubernetes.io/docs/concepts/configuration/configmap/), volume updates are eventually consistent; environment variables do not update automatically, and mounts using `subPath` do not receive ConfigMap updates. Therefore, you must identify whether the application reads via API, files, or environment before setting SLOs.
 
-Với Kubernetes PropertySource, `spring.config.import: "kubernetes:"` là một cách nạp cấu hình. Không đồng thời bật cả Config Data import và cơ chế bootstrap cũ cho cùng mục đích; xem [Kubernetes PropertySource implementations 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+With Kubernetes PropertySource, `spring.config.import: "kubernetes:"` is one way to load configuration. Do not enable both Config Data import and legacy bootstrap simultaneously for the same purpose; see [Kubernetes PropertySource implementations 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-Tính năng `PropertySource Reload` cũ đã được đánh dấu deprecated; tài liệu hướng đến Configuration Watcher như phương án thay thế. Không trộn các tham số polling của cơ chế cũ vào Watcher rồi suy ra chu kỳ phát hiện của Watcher. Xem [PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
+The legacy `PropertySource Reload` feature has been marked deprecated; the documentation points toward Configuration Watcher as the replacement. Do not mix polling parameters from the old mechanism into Watcher and infer Watcher's detection period from them. See [PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
 
-## 4. Đồng hồ, timestamp và sai số
+## 4. Clocks, Timestamps, and Skew
 
-Dùng hai loại thời gian cho hai mục đích:
+Use two kinds of time for two purposes:
 
-| Loại thời gian | Công dụng | Giới hạn |
+| Time Type | Purpose | Limitation |
 | --- | --- | --- |
-| Đồng hồ đơn điệu, ví dụ `System.nanoTime()` | Duration trong cùng tiến trình | Không so sánh giá trị tuyệt đối giữa hai JVM hoặc hai lần khởi động |
-| Timestamp UTC, ví dụ `Instant.now()` | Ghép log giữa Watcher, Pod và bộ kiểm chứng | Chịu sai lệch đồng hồ giữa các máy |
-| Thời gian một bộ kiểm chứng đo xuyên suốt | Độ trễ quan sát từ cập nhật đến hành vi mới | Bao gồm thời gian gọi API, polling và HTTP kiểm chứng |
+| Monotonic clock, e.g., `System.nanoTime()` | Durations within the same process | Cannot compare absolute values across two JVMs or two restarts |
+| UTC timestamp, e.g., `Instant.now()` | Correlating logs across Watcher, Pods, and verifier | Subject to clock skew between machines |
+| End-to-end verifier elapsed time | Observed latency from update to new behavior | Includes API call, polling, and verification HTTP overhead |
 
-Micrometer `Timer.Sample` dùng đồng hồ của registry để lưu mốc bắt đầu; duration là đơn vị đo thích hợp cho Timer. Tham khảo [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html).
+Micrometer's `Timer.Sample` uses the registry's clock to capture the start point; duration is the appropriate unit for Timers. Refer to [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html).
 
-Để so sánh log nhiều thành phần, cần đồng bộ thời gian và biết sai số chấp nhận được. Một khoảng đo âm là tín hiệu cần xem lại mốc, thứ tự sự kiện hoặc đồng hồ; không sửa thành số 0 rồi đưa vào báo cáo.
+To compare logs across multiple components, synchronize clocks and know the acceptable skew. A negative interval signals a need to review checkpoints, event ordering, or clocks; never clamp it to 0 and include it in reports.
 
-Nếu bộ kiểm chứng hỏi ứng dụng mỗi 500 ms, thời điểm nhận phản hồi đúng đầu tiên là một mốc quan sát có thêm trễ polling và HTTP. Không thể báo kết quả đó chính xác đến microsecond chỉ vì đồng hồ hỗ trợ nanosecond.
+If the verifier polls the application every 500 ms, the timestamp of the first matching response includes polling and HTTP latency. You cannot report that figure as microsecond-accurate merely because the clock supports nanoseconds.
 
-Không dùng `metadata.creationTimestamp` của ConfigMap làm thời điểm cập nhật: trường đó mô tả lúc đối tượng được tạo, không phải lúc nội dung vừa thay đổi.
+Do not use a ConfigMap's `metadata.creationTimestamp` as the update timestamp: that field records when the object was created, not when its contents last changed.
 
-## 5. Đo nạp ban đầu khi Actuator chưa tồn tại
+## 5. Measuring Initial Load Before Actuator Exists
 
-Spring Boot cung cấp `application.started.time` và `application.ready.time`. Chúng giúp so sánh khởi động giữa các Pod nhưng không tách riêng chi phí của ConfigMap hoặc Secret. Xem [Application Startup Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html#actuator.metrics.supported.application-startup).
+Spring Boot provides `application.started.time` and `application.ready.time`. They help compare startup across Pods but do not isolate ConfigMap or Secret overhead. See [Application Startup Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html#actuator.metrics.supported.application-startup).
 
-Có thể bật thu thập startup steps để điều tra thêm:
+You can enable startup step collection for deeper investigation:
 
-~~~java
+```java
 package example.orders;
 
 import org.springframework.boot.SpringApplication;
@@ -130,52 +130,52 @@ public class OrdersApplication {
         application.run(args);
     }
 }
-~~~
+```
 
-Khi endpoint `startup` được expose, dữ liệu buffer hỗ trợ xem các bước đã được instrument. Nó không bảo đảm mọi client Kubernetes hoặc mọi lần đọc nguồn đều có step riêng. Endpoint cũng chỉ có ích sau khi ứng dụng đã phục vụ được HTTP. Tham khảo [Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+When the `startup` endpoint is exposed, buffered data lets you inspect instrumented steps. It does not guarantee that every Kubernetes client or every source read has its own step. The endpoint is also only useful after the application can serve HTTP. Refer to [Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
-Để đo riêng thao tác nạp nguồn ở giai đoạn sớm:
+To measure early source loading specifically:
 
-1. Đặt mốc ở điểm gọi nguồn hoặc adapter thực sự tham gia quy trình nạp.
-2. Ghi duration và kết quả, gồm cả lần lỗi hoặc retry.
-3. Nếu registry chưa có, giữ bản ghi nhỏ có giới hạn trong bộ nhớ hoặc phát log sớm.
-4. Khi registry sẵn sàng, xuất bản bản ghi đã giữ đúng một lần.
-5. Nếu startup thất bại, thu bằng log hoặc telemetry ngoài tiến trình; không chờ scrape Actuator của Pod chưa khởi động xong.
+1. Place checkpoints at the source call or adapter actually participating in the loading workflow.
+2. Record duration and outcome, including failures and retries.
+3. If the registry does not yet exist, hold a small bounded record in memory or emit early logs.
+4. Once the registry is ready, publish the buffered record exactly once.
+5. If startup fails, capture via logs or out-of-process telemetry; do not wait to scrape Actuator on a Pod that never finished starting.
 
-Một `@Component` bình thường thường được tạo sau giai đoạn Config Data. Bọc mã trong component đó không tự đo được các lần nạp đã xảy ra trước nó. Muốn instrument loader hoặc client phải dùng đúng điểm mở rộng của phiên bản và client đã chọn; không thêm một lần GET thừa chỉ để có một con số mang tên “config load”.
+A normal `@Component` is usually created after the Config Data phase. Wrapping code inside that component will not automatically measure loads that happened before it. To instrument the loader or client, use the exact extension point of your chosen version and client; do not add a redundant GET just to produce a number labeled "config load."
 
-Ngoài ra, registry có thể được tạo nhưng metrics exporter chưa kịp gửi trước khi tiến trình chết. Vì vậy log lỗi khởi động vẫn cần thiết, ngay cả khi đã có Timer.
+Furthermore, the registry may be created while the metrics exporter has not yet flushed before the process dies. Startup error logs remain necessary even when Timers are present.
 
-## 6. Thiết kế metric và log có phạm vi rõ ràng
+## 6. Designing Well-Scoped Metrics and Logs
 
-Các tên `sck.config.*` dưới đây là **đề xuất tùy biến của bài học**, không phải metric được Spring Cloud Kubernetes tự tạo sẵn:
+The `sck.config.*` names below are **custom proposals for this lesson**, not metrics automatically created by Spring Cloud Kubernetes:
 
-| Tên Micrometer đề xuất | Loại | Ý nghĩa |
+| Proposed Micrometer Name | Type | Meaning |
 | --- | --- | --- |
-| `sck.config.stage` | Timer | Duration một giai đoạn có điểm bắt đầu và kết thúc rõ |
-| `sck.config.change.latency` | Timer | Độ trễ từ cập nhật đến hành vi mới được kiểm chứng thành công |
-| `sck.config.change.verifications` | Counter | Kết quả kiểm chứng: success, timeout hoặc failure |
-| `sck.config.watch.reconnects` | Counter | Số lần kết nối watch phải được thiết lập lại theo định nghĩa đã chọn |
-| `sck.config.revision.matches` | Gauge | Instance có khớp revision mong muốn đã biết hay không |
-| `sck.config.last.reconcile.success.timestamp` | Gauge | UTC epoch seconds của lần đối soát thành công gần nhất |
+| `sck.config.stage` | Timer | Duration of a stage with clear start and end points |
+| `sck.config.change.latency` | Timer | Latency from update to successfully verified new behavior |
+| `sck.config.change.verifications` | Counter | Verification outcomes: success, timeout, or failure |
+| `sck.config.watch.reconnects` | Counter | Number of watch connections re-established per chosen definition |
+| `sck.config.revision.matches` | Gauge | Whether the instance matches the known expected revision |
+| `sck.config.last.reconcile.success.timestamp` | Gauge | UTC epoch seconds of the most recent successful reconciliation |
 
-Đừng dùng “thời gian từ lần thay đổi cuối” để kết luận dữ liệu cũ. Một ConfigMap đúng có thể không thay đổi suốt nhiều tháng. Cần phân biệt tuổi của **nội dung cấu hình**, tuổi của **bằng chứng đối soát** và tình trạng **khớp revision mong muốn**.
+Do not use "time since last change" to conclude data is stale. A healthy ConfigMap might remain unchanged for months. Distinguish the age of **configuration content**, the age of **reconciliation evidence**, and **matching the desired revision**.
 
-Tương tự, một watch khỏe không bắt buộc liên tục có sự kiện nghiệp vụ. Không có sự kiện mới chưa đủ chứng minh watch đã đứt; một gauge đối soát chỉ có ý nghĩa khi thực sự có tác vụ đối soát cập nhật nó.
+Likewise, a healthy watch does not have to emit business events continuously. An absence of new events does not prove the watch broke; a reconciliation gauge is only meaningful when an actual reconciliation task updates it.
 
-Tag nên có tập giá trị hữu hạn, chẳng hạn:
+Tags should have a bounded set of values, such as:
 
-~~~text
+```text
 phase  = initial | runtime
 stage  = source_read | notify | apply
 result = success | failure
-~~~
+```
 
-Không gắn revision, `resourceVersion`, timestamp, request ID, nội dung cấu hình hoặc thông báo exception làm tag metric. Chúng phù hợp hơn trong log hoặc trace có chính sách lưu trữ. Metadata Pod thường đã được hệ thống scrape gắn vào target; không cần lặp lại mọi giá trị đó trong từng meter.
+Never attach revisions, `resourceVersion`, timestamps, request IDs, configuration contents, or exception messages as metric tags. They belong in logs or traces governed by retention policies. Pod metadata is typically attached to scrape targets by the scraper; there is no need to repeat all of it on every meter.
 
-Bản ghi log tùy biến minh họa:
+Illustrative custom log record:
 
-~~~json
+```json
 {
   "event": "config_revision_verified",
   "timestamp": "2026-11-24T04:20:15.320Z",
@@ -187,15 +187,15 @@ Bản ghi log tùy biến minh họa:
   "duration_ms": 15320,
   "result": "success"
 }
-~~~
+```
 
-Log này không mặc nhiên được framework phát ra. Nó chỉ được ghi khi logic kiểm chứng xác nhận revision. Với Secret, không log giá trị, không đưa giá trị vào trace và không công khai hash của dữ liệu có thể bị đoán. Dùng mã phiên bản triển khai được cấp riêng nếu cần đối chiếu thay đổi Secret.
+This log is not emitted by the framework by default. It is written only when verification logic confirms the revision. For Secrets, never log values, never put values in traces, and never expose hashes of guessable data. Use a separately issued deployment revision identifier when Secret changes must be tracked.
 
-## 7. Ví dụ Timer cho một giai đoạn đồng bộ
+## 7. Timer Example for a Synchronous Stage
 
-Lớp dưới đây dùng cho mã mà bạn thực sự kiểm soát, chẳng hạn adapter đọc nguồn hoặc bước áp dụng snapshot của ứng dụng. Nó không tự móc vào Config Data loader hay Configuration Watcher.
+The class below is for code you directly control, such as a source-reading adapter or the application's snapshot-apply step. It does not automatically hook into the Config Data loader or Configuration Watcher.
 
-~~~java
+```java
 package example.orders.observability;
 
 import java.time.Duration;
@@ -265,37 +265,37 @@ public class ConfigStageTiming {
         }
     }
 }
-~~~
+```
 
-Ý nghĩa của `success` phụ thuộc hợp đồng `operation`: một thao tác trả về bình thường nhưng chỉ trả dữ liệu cũ không tự chứng minh revision mong muốn đã được áp dụng. Với `stage=apply`, chỉ cho thao tác thành công sau khi đã validate và công bố trạng thái nghiệp vụ theo đúng thiết kế.
+The meaning of `success` depends on the `operation` contract: an operation returning normally while yielding stale data does not prove the desired revision was applied. For `stage=apply`, mark success only after validating and publishing business state as designed.
 
-Nếu operation trả về `CompletableFuture` hoặc một publisher, đoạn mã trên chỉ đo đến lúc trả đối tượng bất đồng bộ. Cần kết thúc sample ở callback hoặc tín hiệu hoàn tất tương ứng mới đo được toàn bộ tác vụ.
+If `operation` returns a `CompletableFuture` or a publisher, the code above measures only until that async handle is returned. You must stop the sample in the corresponding completion callback or signal to measure the full task.
 
-Timer có cả count và tổng duration. Không bắt buộc thêm một Counter đếm lại cùng tập thao tác nếu count của Timer đã đáp ứng nhu cầu. Mặt khác, Timer chưa dừng không giúp phát hiện thao tác treo; cần timeout của operation và có thể thêm phép đo số tác vụ đang chờ.
+A Timer tracks both count and total duration. Adding a separate Counter over the exact same set of operations is unnecessary if the Timer's count already meets your needs. On the other hand, an unstopped Timer cannot detect hung operations; you still need operation timeouts and optionally an in-flight task gauge.
 
-Vì lớp này là component được inject registry, nó phù hợp sau khi context đã tạo được bean. Trường hợp nạp ban đầu trước registry vẫn cần cách thu thập sớm ở phần trước.
+Because this class is a component injected with the registry, it is suitable after the context has created beans. Initial loading before the registry exists still needs the early collection strategy from the previous section.
 
-## 8. Không đánh đồng phát hiện, refresh và cấu hình có hiệu lực
+## 8. Do Not Equate Detection, Refresh, and Effective Configuration
 
-Có ít nhất ba sự kiện cần phân biệt:
+At least three events must be distinguished:
 
-1. **Nguồn được quan sát:** Watcher biết tài nguyên đã đổi.
-2. **Refresh được xử lý:** ứng dụng đã thực hiện quy trình cập nhật môi trường và scope tương ứng.
-3. **Hành vi được kiểm chứng:** đoạn mã nghiệp vụ sử dụng đúng cấu hình mới.
+1. **Source observed:** Watcher knows the resource changed.
+2. **Refresh processed:** the application executed the environment and scope update workflow.
+3. **Behavior verified:** business code uses the new configuration accurately.
 
-Một `EnvironmentChangeEvent` là bằng chứng về thay đổi môi trường tại một mốc, không phải lời xác nhận rằng mọi consumer đã dùng dữ liệu mới. Không đo duration bằng cách lấy một timestamp toàn cục lúc thấy sự kiện rồi ghép với bất kỳ lần refresh tiếp theo; các lần cập nhật đồng thời hoặc trùng lặp có thể bị ghép sai.
+An `EnvironmentChangeEvent` is evidence of an environment change at a point in time, not confirmation that every consumer is using the new data. Do not measure duration by storing a global timestamp when seeing an event and pairing it with whichever refresh happens next; concurrent or repeated updates can be mispaired.
 
-Bean trong `@RefreshScope` được truy cập qua proxy và có thể chỉ khởi tạo lại khi phương thức được gọi sau khi scope bị làm mới. Vì vậy HTTP 200 từ `/actuator/refresh` không đủ chứng minh mọi bean đã tạo lại thành công. Cơ chế này được mô tả trong [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
+Beans in `@RefreshScope` are accessed via proxies and may only re-instantiate when a method is invoked after the scope is invalidated. Thus HTTP 200 from `/actuator/refresh` does not prove every bean recreated successfully. This mechanism is described in [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
 
-Cách kiểm chứng mạnh hơn là đưa một revision công khai vào cùng cấu hình đang dùng, rồi xác nhận **cả revision và giá trị/hành vi mong muốn** ở đường đi thực tế. Đọc riêng revision từ `Environment` trong khi nghiệp vụ dùng một snapshot cũ sẽ tạo bằng chứng sai.
+A stronger verification is to embed a public revision alongside the active configuration, then confirm **both the revision and the expected value/behavior** on the real serving path. Reading only the revision from `Environment` while business logic still uses a stale snapshot produces false evidence.
 
-Không dùng `resourceVersion` làm số phiên bản nghiệp vụ: không chuyển nó sang số rồi trừ, không coi chênh lệch là số cập nhật hoặc số mili giây. Giữ nguyên chuỗi nếu cần liên kết log theo quy tắc API. Để theo dõi một đợt cấu hình, dùng revision do quy trình phát hành quản lý. Xem [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+Do not treat `resourceVersion` as a business version number: do not convert it to an integer and subtract, and do not interpret differences as update counts or milliseconds. Keep it as a string if correlating logs per API rules. To track a configuration rollout, use a revision managed by your release workflow. See [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
-## 9. Chuẩn bị một ConfigMap có thể kiểm chứng
+## 9. Preparing a Verifiable ConfigMap
 
-Ví dụ chỉ chứa dữ liệu không nhạy cảm:
+Example containing only non-sensitive data:
 
-~~~yaml
+```yaml
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -305,14 +305,14 @@ metadata:
     spring.cloud.kubernetes.config: "true"
 data:
   demo.config-revision: "r001"
-  demo.banner: "Xin chao r001"
-~~~
+  demo.banner: "Hello r001"
+```
 
-Ứng dụng chọn nguồn bằng tên và namespace rõ ràng. Cách khai báo key riêng lẻ trong ConfigMap được hỗ trợ như mô tả ở [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+The application selects the source by explicit name and namespace. Declaring individual keys inside a ConfigMap is supported as described in [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Phần cấu hình ứng dụng tham chiếu:
+Application configuration snippet:
 
-~~~yaml
+```yaml
 spring:
   application:
     name: orders
@@ -332,37 +332,37 @@ management:
   metrics:
     tags:
       application: orders
-~~~
+```
 
-Ứng dụng cần registry Prometheus trên classpath nếu muốn xuất `/actuator/prometheus`; khai báo exposure không tự tạo registry. Endpoint `startup` cần `BufferingApplicationStartup` đã trình bày. Endpoint `refresh` cần phần hỗ trợ Spring Cloud tương ứng.
+The application needs a Prometheus registry on the classpath to expose `/actuator/prometheus`; declaring exposure alone does not create the registry. The `startup` endpoint requires the `BufferingApplicationStartup` shown earlier. The `refresh` endpoint requires the corresponding Spring Cloud support.
 
-Đây là exposure cho môi trường lab có kiểm soát. Hạn chế đường gọi `refresh` cho Watcher và người vận hành được phép; việc expose endpoint không tự cấu hình xong xác thực hoặc NetworkPolicy. Không cần mở `env` hay `configprops` ra công khai để đo thời gian.
+This exposure is for a controlled lab environment. Restrict the `refresh` path to Watcher and authorized operators; exposing an endpoint does not automatically configure authentication or NetworkPolicies. There is no need to expose `env` or `configprops` publicly to measure timing.
 
-Cấu hình ví dụ dành cho JVM; không mặc định cơ chế refresh tương tự hoạt động với AOT hoặc native image. Nếu dự án chọn rollout thay cho refresh, đo thời gian rollout đến hành vi mới và đặt tên phép đo đúng với lựa chọn đó.
+The example configuration targets the JVM; do not assume the same refresh mechanism works identically with AOT or native images. If a project chooses rollout instead of refresh, measure rollout-to-new-behavior time and name the metric accordingly.
 
-### Một điều kiện của Configuration Watcher
+### A Configuration Watcher Requirement
 
-Với Watcher 3.3, label `spring.cloud.kubernetes.config: "true"` cho phép thay đổi ConfigMap kích hoạt thông báo; đường HTTP mặc định gửi đến `/actuator/refresh` của các instance được tìm qua discovery. Cần kiểm tra đúng ứng dụng đích và quyền truy cập. Xem [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+With Watcher 3.3, the label `spring.cloud.kubernetes.config: "true"` allows ConfigMap changes to trigger notifications; the default HTTP path targets `/actuator/refresh` on instances found via discovery. Verify the exact target application and access permissions. See [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nếu dùng mounted volume, Watcher có tham số chờ trước thông báo:
+When using mounted volumes, Watcher has a delay parameter before notifying:
 
-~~~yaml
+```yaml
 env:
   - name: SPRING_CLOUD_KUBERNETES_CONFIGURATION_WATCHER_REFRESHDELAY
     value: "10000"
-~~~
+```
 
-Đây là ví dụ chờ 10.000 ms trong Watcher, không phải lời hứa rằng thay đổi sẽ có hiệu lực trong 10 giây. Khoảng chờ đó cũng không làm kubelet cập nhật file nhanh hơn. Hãy đo thực tế file đã chứa revision nào khi refresh diễn ra.
+This is an example of waiting 10,000 ms in Watcher, not a promise that changes take effect within 10 seconds. That wait also does not make the kubelet update files any faster. Measure which revision the file actually contains when refresh runs.
 
-Không sao chép cấu hình Watcher rồi giả định label đã đủ: namespace, discovery, cổng quản trị, đường HTTP, quyền của Watcher và quyền đọc nguồn của ứng dụng đều là các điều kiện độc lập.
+Do not copy a Watcher configuration and assume the label alone suffices: namespace, discovery, management port, HTTP path, Watcher permissions, and the application's source-read permissions are all independent prerequisites.
 
-## 10. Một đường HTTP sử dụng đúng snapshot cấu hình
+## 10. An HTTP Path Using the Exact Configuration Snapshot
 
-Hai lớp Java sau minh họa một chức năng banner. Chúng được đặt trong package con của ứng dụng để component scan tìm thấy. Đây là mã ví dụ trong bài học; bạn tích hợp vào ứng dụng lab phù hợp.
+The following two Java classes illustrate a banner feature. Place them in a subpackage of the application so component scan discovers them. This is lesson example code; integrate it into your lab application as appropriate.
 
-Lớp cấu hình có một snapshot bất biến:
+Configuration class holding an immutable snapshot:
 
-~~~java
+```java
 package example.orders.banner;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -393,11 +393,11 @@ public class BannerSettings {
         return snapshot;
     }
 }
-~~~
+```
 
-Controller đọc snapshot đúng một lần cho mỗi phản hồi:
+Controller reading the snapshot exactly once per response:
 
-~~~java
+```java
 package example.orders.banner;
 
 import java.util.Map;
@@ -428,72 +428,72 @@ public class BannerController {
                 "message", snapshot.message());
     }
 }
-~~~
+```
 
-Trong container, có thể cấp tên Pod qua Downward API:
+In the container, the Pod name can be supplied via the Downward API:
 
-~~~yaml
+```yaml
 env:
   - name: POD_NAME
     valueFrom:
       fieldRef:
         fieldPath: metadata.name
-~~~
+```
 
-Phản hồi ban đầu minh họa:
+Illustrative initial response:
 
-~~~json
+```json
 {
   "pod": "orders-example",
   "revision": "r001",
-  "message": "Xin chao r001"
+  "message": "Hello r001"
 }
-~~~
+```
 
-Ở đây, revision và banner nằm trong cùng snapshot được chức năng sử dụng. Điều đó tốt hơn một endpoint chỉ báo “đã nhận yêu cầu refresh”.
+Here, both revision and banner come from the exact snapshot used by the feature. That is better than an endpoint merely reporting "refresh request received."
 
-Ví dụ kiểm tra giá trị rỗng khi tạo bean nhưng không xây dựng cơ chế giữ cấu hình tốt gần nhất khi refresh thất bại. Trong hệ thống thật, cần validate đầy đủ trước khi công bố snapshot mới và xác định cách phục hồi. Không mặc định `@RefreshScope` tự cung cấp giao dịch nguyên tử cho toàn bộ ứng dụng hoặc tự rollback mọi tài nguyên phụ thuộc.
+The example checks for blank values during bean creation but does not implement retaining the last known good configuration if refresh fails. In a real system, validate thoroughly before publishing a new snapshot and define a recovery strategy. Do not assume `@RefreshScope` automatically provides atomic application-wide transactions or rolls back all dependent resources.
 
-## 11. Thực hành đo từ cập nhật đến phản hồi mới
+## 11. Hands-On: Measuring from Update to New Response
 
-### Bước 1: Xác nhận cấu hình và quan sát ban đầu
+### Step 1: Confirm Initial Configuration and Observations
 
-Kiểm tra tên ConfigMap, namespace, label, nguồn ứng dụng đang nạp và cấu hình Watcher. Quyền cần kiểm tra gồm đọc nguồn của ứng dụng và các thao tác `get/list/watch` tương ứng của Watcher. Không thêm quyền đọc Secret nếu bài lab chỉ dùng ConfigMap.
+Verify the ConfigMap name, namespace, labels, source loaded by the application, and Watcher configuration. Permissions to check include the application's source read access and Watcher's corresponding `get/list/watch` operations. Do not add Secret read permissions if the lab uses only a ConfigMap.
 
-Bảo đảm chức năng `/banner` đang trả đúng `r001`. Kiểm tra này cũng khởi tạo bean lazy ban đầu, giúp các lần đo tiếp theo có baseline rõ ràng.
+Ensure `/banner` currently returns `r001`. This check also initializes the initially lazy bean, giving subsequent measurements a clean baseline.
 
-Nếu đặt một giá trị trùng tên trong biến môi trường hoặc nguồn có độ ưu tiên cao hơn, thay đổi ConfigMap có thể không làm giá trị hiệu lực đổi. Đó là vấn đề thứ tự nguồn, không nhất thiết là Watcher chậm.
+If an identically named key is set in an environment variable or higher-precedence source, changing the ConfigMap may not change the effective value. That is a source-precedence issue, not necessarily a slow Watcher.
 
-### Bước 2: Cố định Pod được quan sát
+### Step 2: Pin the Observed Pod
 
-Trong terminal dùng Bash, chọn một Pod theo label của Deployment lab:
+In a Bash terminal, select a Pod matching the lab Deployment's label:
 
-~~~bash
+```bash
 kubectl -n config-lab get pods -l app=orders
 
 pod="$(kubectl -n config-lab get pods -l app=orders \
   -o jsonpath='{.items[0].metadata.name}')"
 
 kubectl -n config-lab port-forward "pod/$pod" 18080:8080
-~~~
+```
 
-Giữ terminal port-forward hoạt động. Trong terminal khác:
+Keep the port-forward terminal running. In another terminal:
 
-~~~bash
+```bash
 curl --silent --show-error http://127.0.0.1:18080/banner
-~~~
+```
 
-Kiểm tra trường `pod` trong phản hồi. Dùng một Pod cố định giúp tránh trường hợp Service luân phiên trả về Pod đã cập nhật và Pod chưa cập nhật. Nếu Pod được chọn chưa sẵn sàng hoặc đổi trong lúc thử, xử lý riêng; không tự thay Pod rồi gộp thành cùng một phép đo.
+Check the `pod` field in the response. Pinning a single Pod prevents a Service from alternating between updated and un-updated Pods. If the selected Pod is unready or replaced during testing, handle it separately; do not swap Pods mid-run and merge them into one measurement.
 
-### Bước 3: Cập nhật và đo bằng một đồng hồ đơn điệu
+### Step 3: Update and Measure with One Monotonic Clock
 
-Đoạn sau chạy trong **PowerShell 7+** trên máy có `kubectl`. Nó dùng `ProcessStartInfo.ArgumentList` để truyền JSON thành một đối số nguyên vẹn, tránh phụ thuộc cách shell xử lý dấu nháy của JSON.
+The following runs in **PowerShell 7+** on a machine with `kubectl`. It uses `ProcessStartInfo.ArgumentList` to pass JSON as an intact single argument, avoiding shell-specific JSON quote handling.
 
-Điều kiện trước khi chạy: phản hồi hiện tại là `r001`, và không có tác nhân khác cùng sửa ConfigMap trong lượt thử. Đoạn mã chỉ thay hai key dữ liệu của ConfigMap lab; nó không triển khai ứng dụng hoặc Watcher.
+Preconditions before running: the current response is `r001`, and no other actor is concurrently editing the ConfigMap during the trial. The script only modifies two data keys of the lab ConfigMap; it does not deploy the application or Watcher.
 
-~~~powershell
+```powershell
 $expectedRevision = 'r002'
-$expectedMessage = 'Xin chao r002'
+$expectedMessage = 'Hello r002'
 
 $patchJson = @{
     data = @{
@@ -522,11 +522,11 @@ $patchProcess = [System.Diagnostics.Process]::Start($startInfo)
 
 if (-not $patchProcess.WaitForExit(10000)) {
     $patchProcess.Kill()
-    throw 'Cap nhat ConfigMap vuot thoi gian cho'
+    throw 'ConfigMap update timed out'
 }
 
 if ($patchProcess.ExitCode -ne 0) {
-    throw 'Cap nhat ConfigMap that bai; khong ghi nhan la lan do thanh cong'
+    throw 'ConfigMap update failed; not recorded as a successful measurement'
 }
 
 $ackMilliseconds = $clock.ElapsedMilliseconds
@@ -545,7 +545,7 @@ while ($clock.Elapsed.TotalSeconds -lt 60) {
         }
     }
     catch {
-        # Loi HTTP/tam thoi khong duoc xem la da ap dung thanh cong.
+        # Transient/HTTP errors must not be treated as successfully applied.
     }
 
     Start-Sleep -Milliseconds 500
@@ -562,47 +562,47 @@ $clock.Stop()
 }
 
 if (-not $verified) {
-    throw 'Chua kiem chung duoc revision mong muon trong ngan sach cho'
+    throw 'Failed to verify expected revision within timeout budget'
 }
-~~~
+```
 
-`ObservedMilliseconds` tính từ trước khi chạy lệnh cập nhật đến khi nhận phản hồi đúng. Nó bao gồm chi phí khởi chạy `kubectl`, gọi API, phát hiện, thông báo, refresh, polling và HTTP kiểm chứng. Không đặt tên nó là thời gian đọc ConfigMap hoặc thời gian watch thuần túy.
+`ObservedMilliseconds` spans from right before starting the update command until the matching response is received. It includes `kubectl` process startup, API call, detection, notification, refresh, polling, and verification HTTP overhead. Do not label it pure ConfigMap read time or pure watch time.
 
-Ngân sách vòng lặp là khoảng 60 giây; request đang chạy và khoảng nghỉ có thể làm thời gian kết thúc nhỉnh hơn mốc đó. Trong công cụ đo sản xuất, dùng deadline xuyên suốt, giới hạn riêng từng thao tác và ghi loại lỗi để phân biệt update failure, transport failure và verification timeout.
+The loop budget is roughly 60 seconds; an in-flight request plus sleep interval can push final completion slightly past that mark. In production measurement tools, use an end-to-end deadline, bound individual operations separately, and record error types to distinguish update failures, transport failures, and verification timeouts.
 
-Đoạn mã là bộ kiểm chứng bên ngoài; nó không tự đăng ký các metric `sck.config.*` trong ứng dụng. Muốn có metric của phép thử, cần xuất kết quả qua cơ chế telemetry của bộ kiểm chứng.
+This script is an external verifier; it does not register `sck.config.*` metrics inside the application. To collect metrics for the test run, export outcomes via the verifier's own telemetry.
 
-Đừng gọi `/actuator/refresh` thủ công trong lượt thử Watcher: làm vậy có thể che khuất lỗi Watcher. Nếu cần kiểm tra refresh riêng, thực hiện lượt thử khác và đặt tên khác.
+Do not call `/actuator/refresh` manually during a Watcher trial: doing so can mask Watcher failures. If you need to test refresh separately, run a distinct trial and label it differently.
 
-### Bước 4: Lặp lại có kiểm soát
+### Step 4: Repeat Under Controlled Conditions
 
-Mỗi lượt dùng revision mới, chẳng hạn `r003` rồi `r004`, và cập nhật giá trị banner tương ứng. Không đo lại `r002` khi ứng dụng đã có `r002`, vì phản hồi đúng có thể xuất hiện mà chẳng có thay đổi mới nào cần truyền.
+Use a new revision on each trial, such as `r003` then `r004`, updating the corresponding banner value. Do not re-measure `r002` when the application is already serving `r002`, because the matching response can appear without any new change being propagated.
 
-Chờ lượt trước hoàn tất hoặc hết hạn trước khi gửi lượt tiếp theo nếu đang đánh giá từng lần cập nhật. Giữ cùng số replica, cấu hình retry, tài nguyên CPU và cách cấp nguồn khi so sánh hai nhóm kết quả.
+Wait for the previous trial to complete or expire before starting the next when evaluating individual updates. Keep replica count, retry settings, CPU resources, and config delivery mechanism constant when comparing two sets of results.
 
-Ghi cả các lượt timeout. Một bảng chỉ chứa duration của lượt thành công có thể trông rất tốt trong khi phần lớn cập nhật bị bỏ lỡ.
+Record timeout runs too. A table showing only successful durations can look great even while most updates are being missed.
 
-### Bước 5: Kiểm tra toàn bộ replica
+### Step 5: Verify Across All Replicas
 
-Đo cho một Pod chỉ chứng minh instance đó đã dùng cấu hình mới. Với nhiều replica, xác định tập Pod mục tiêu và kiểm tra từng instance bằng đường quan sát riêng.
+Measuring one Pod proves only that single instance uses the new configuration. With multiple replicas, identify the target Pod set and verify each instance via its own observation path.
 
-Có thể báo cáo:
+You can report:
 
-~~~text
-T_first = thời gian đến Pod mục tiêu đầu tiên trả đúng
-T_all   = thời gian đến mọi Pod mục tiêu đều trả đúng
-Coverage = số Pod mục tiêu trả đúng / tổng Pod mục tiêu
-~~~
+```text
+T_first = time until the first target Pod responds with the expected state
+T_all   = time until all target Pods respond with the expected state
+Coverage = number of target Pods responding with expected state / total target Pods
+```
 
-Nếu một Pod không cập nhật trước deadline, ghi `T_all` chưa đạt hoặc timeout, không lấy giá trị của những Pod thành công làm `T_all`. Khi rollout hoặc autoscaling thay đổi tập Pod, phải có chính sách cập nhật mẫu số; không âm thầm bỏ Pod chậm để đủ 100%.
+If one Pod does not update before the deadline, record `T_all` as unmet or timed out; never take the values from successful Pods as `T_all`. When rollouts or autoscaling change the Pod set, define a clear policy for updating the denominator; never silently drop slow Pods to report 100%.
 
-## 12. Đọc metric bằng Prometheus
+## 12. Reading Metrics with Prometheus
 
-Giả sử ứng dụng đã thực sự instrument `sck.config.stage` bằng lớp Timer ở phần trước, đồng thời exporter đang phát **classic histogram** với các series `sck_config_stage_seconds_bucket`, `_sum` và `_count`. Xác nhận tên thực tế trên `/actuator/prometheus` trước khi dùng truy vấn.
+Assume the application has actually instrumented `sck.config.stage` using the Timer class from earlier, and the exporter emits a **classic histogram** with `sck_config_stage_seconds_bucket`, `_sum`, and `_count` series. Confirm exact metric names on `/actuator/prometheus` before running queries.
 
-Thời gian trung bình đọc nguồn thành công trong 5 phút, theo ứng dụng:
+5-minute average successful source-read duration, by application:
 
-~~~promql
+```promql
 sum by (application) (
   rate(sck_config_stage_seconds_sum{
     phase="runtime", stage="source_read", result="success"
@@ -614,11 +614,11 @@ sum by (application) (
     phase="runtime", stage="source_read", result="success"
   }[5m])
 )
-~~~
+```
 
-P95 của cùng tập thao tác:
+P95 of the same set of operations:
 
-~~~promql
+```promql
 histogram_quantile(
   0.95,
   sum by (application, le) (
@@ -627,11 +627,11 @@ histogram_quantile(
     }[5m])
   )
 )
-~~~
+```
 
-Tỷ lệ thao tác đọc nguồn kết thúc lỗi:
+Failure ratio of source-read operations:
 
-~~~promql
+```promql
 sum by (application) (
   rate(sck_config_stage_seconds_count{
     phase="runtime", stage="source_read", result="failure"
@@ -643,69 +643,69 @@ sum by (application) (
     phase="runtime", stage="source_read"
   }[5m])
 )
-~~~
+```
 
-Các truy vấn cho kết quả có ý nghĩa khi có mẫu trong cửa sổ. Không có lần đọc mới thì mẫu số có thể bằng 0; “không có mẫu” không đồng nghĩa thời gian bằng 0 hoặc hệ thống chắc chắn khỏe.
+Queries produce meaningful results only when samples exist in the window. With no new reads, the denominator can be 0; "no samples" does not mean zero latency or that the system is definitely healthy.
 
-Không lấy trung bình các P95 riêng của từng Pod để tạo P95 toàn ứng dụng. Với classic histogram, gộp bucket rồi tính quantile và giữ label `le`. Histogram cho phép cách tổng hợp này; percentile tính sẵn ở client không có cùng tính chất. Xem [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) và [Prometheus histogram_quantile](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile).
+Do not average per-Pod P95 values to produce an application-wide P95. With a classic histogram, aggregate buckets first while preserving the `le` label, then compute the quantile. Histograms support this aggregation; client-precomputed percentiles do not share this property. See [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) and [Prometheus histogram_quantile](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile).
 
-Cập nhật cấu hình thường thưa. Một cửa sổ 5 phút có thể không đủ mẫu cho P95 đáng tin cậy; chọn cửa sổ theo tần suất và luôn hiển thị số mẫu. Với nạp đầu tiên, mỗi tiến trình thường chỉ có ít mẫu; không áp dụng máy móc truy vấn rate ngắn hạn rồi kết luận về toàn bộ startup.
+Configuration updates are often infrequent. A 5-minute window may lack enough samples for a reliable P95; size the window to update frequency and always display sample counts. For initial load, each process typically produces very few samples; do not mechanically apply short-term rate queries and draw conclusions about overall startup behavior.
 
-## 13. Phân tích một timeline thực tế
+## 13. Analyzing a Realistic Timeline
 
-Giả sử một lượt thử có timeline minh họa sau, tính tương đối từ `t0`:
+Suppose a trial produces the following illustrative timeline, measured relative to `t0`:
 
-| Mốc | Thời gian | Bằng chứng |
+| Checkpoint | Time | Evidence |
 | --- | --- | --- |
-| Gửi cập nhật | 0 ms | Bộ kiểm chứng bắt đầu đồng hồ |
-| Nhận kết quả cập nhật | 120 ms | Lệnh cập nhật kết thúc thành công |
-| Watcher quan sát thay đổi | Khoảng 180 ms | Log có revision hoặc liên kết nguồn phù hợp |
-| Bắt đầu thông báo | Khoảng 10.200 ms | Log gửi đến instance đích |
-| Refresh trả thành công | Khoảng 10.650 ms | Kết quả HTTP của thông báo |
-| HTTP nghiệp vụ trả đúng snapshot | 10.900 ms | Bộ kiểm chứng xác nhận revision và banner |
+| Update sent | 0 ms | Verifier starts clock |
+| Update result received | 120 ms | Update command completes successfully |
+| Watcher observes change | ~180 ms | Log shows matching revision or source link |
+| Notification begins | ~10,200 ms | Log sending to target instance |
+| Refresh returns success | ~10,650 ms | HTTP result of notification |
+| Business HTTP returns matching snapshot | 10,900 ms | Verifier confirms revision and banner |
 
-Các mốc xuyên tiến trình cần xem xét sai số đồng hồ. Tuy vậy, khoảng chờ lớn giữa quan sát và gửi thông báo gợi ý kiểm tra refresh delay hoặc hàng đợi trước khi tối ưu thao tác đọc nguồn.
+Cross-process checkpoints must account for clock skew. Nevertheless, a large gap between observation and notification suggests checking refresh delay or queues before optimizing source reads.
 
-Nếu Watcher dùng volume và cố ý chờ 10 giây, thời gian đọc file 5 ms không làm độ trễ toàn tuyến giảm từ 11 giây xuống 1 giây. Ngược lại, giảm khoảng chờ mà file chưa cập nhật có thể làm refresh đọc lại dữ liệu cũ.
+If Watcher uses volumes and intentionally waits 10 seconds, cutting file read time to 5 ms will not reduce end-to-end latency from 11 seconds to 1 second. Conversely, reducing the wait before the file updates can cause refresh to re-read stale data.
 
-Nếu chỉ một Pod chậm, xem CPU throttling, hàng đợi request, đường management và bước khởi tạo bean của Pod đó. Nếu mọi Pod đều chậm ở cùng mốc, xem phụ thuộc chung như API server, Watcher hoặc broker.
+If only one Pod is slow, inspect CPU throttling, request queues, management paths, and bean creation steps on that Pod. If every Pod is slow at the same checkpoint, inspect shared dependencies such as the API server, Watcher, or broker.
 
-Những con số trên là dữ liệu minh họa để đọc timeline, không phải benchmark hay cam kết hiệu năng của Spring Cloud Kubernetes.
+The numbers above are illustrative data for reading a timeline, not benchmarks or performance guarantees for Spring Cloud Kubernetes.
 
-## 14. Các trường hợp lỗi cần đưa vào quan sát
+## 14. Failure Cases to Include in Observability
 
-| Hiện tượng | Phép đo hoặc bằng chứng cần xem |
+| Symptom | Measurements or Evidence to Inspect |
 | --- | --- |
-| Nạp ban đầu chậm | Duration cả quy trình, từng lần đọc, retry/backoff, số nguồn và thời gian startup |
-| Watcher không thấy thay đổi | Namespace, label, quyền watch/list, kết nối và log nhận sự kiện |
-| Watcher thấy thay đổi nhưng không tìm được đích | Discovery, tên ứng dụng đích, Service và tập instance |
-| Gửi refresh bị 401/403/404 hoặc timeout | Kết quả thông báo, đường actuator, cổng và chính sách truy cập |
-| Refresh trả 200 nhưng banner không đổi | Revision hiệu lực, ưu tiên nguồn, file trong Pod và bean thực tế đang dùng |
-| Bean tạo lại lỗi | Kết quả apply, lỗi validate và phản hồi chức năng; không chỉ mã HTTP của refresh |
-| Một số replica dùng dữ liệu cũ | Coverage và kết quả riêng từng Pod |
-| Watch reconnect nhiều | Tần suất reconnect, thời gian đối soát và khả năng bắt kịp trạng thái mới nhất |
-| Có nhiều sự kiện cho một lần sửa | Phạm vi đếm event, reconnect/relist, cập nhật metadata và chống xử lý trùng |
+| Slow initial load | Full workflow duration, individual reads, retries/backoff, source count, and startup time |
+| Watcher misses changes | Namespace, labels, watch/list permissions, connectivity, and event receipt logs |
+| Watcher sees changes but finds no targets | Discovery, target application name, Service, and instance list |
+| Refresh call returns 401/403/404 or times out | Notification outcomes, actuator path, port, and access policy |
+| Refresh returns 200 but banner stays unchanged | Effective revision, source precedence, files inside Pod, and active bean |
+| Bean recreation fails | Apply outcome, validation errors, and functional response; not just refresh HTTP code |
+| Some replicas serve stale data | Coverage and per-Pod verification results |
+| Frequent watch reconnects | Reconnect rate, reconciliation duration, and ability to catch up to latest state |
+| Multiple events for a single edit | Event counting scope, reconnects/relists, metadata updates, and deduplication |
 
-Số event nhận được không nhất thiết bằng số lần thay đổi nghiệp vụ duy nhất. Khi ghi counter, phân biệt “event được quan sát”, “refresh attempt”, “revision được kiểm chứng” và “đợt phát hành”. Một revision có thể được refresh nhiều lần; nhiều lần sửa nhanh cũng có thể chỉ dẫn đến việc ứng dụng sử dụng trạng thái cuối.
+The number of received events does not necessarily equal the number of unique business changes. When recording counters, distinguish "observed event", "refresh attempt", "verified revision", and "release rollout." One revision may trigger multiple refreshes; rapid consecutive edits may result in the application adopting only the final state.
 
-Với cập nhật liên tiếp `r002` rồi `r003`, ứng dụng đạt trạng thái `r003` không chứng minh nó từng phục vụ `r002`. Nếu hợp đồng chỉ yêu cầu hội tụ về cấu hình mới nhất, không nên coi bỏ qua trạng thái trung gian là lỗi. Nếu cần xử lý từng sự kiện, phải thiết kế một luồng sự kiện phù hợp thay vì coi ConfigMap là hàng đợi.
+With consecutive updates `r002` then `r003`, the application reaching `r003` does not prove it ever served `r002`. If the contract only requires converging to the latest configuration, skipping intermediate states should not be treated as an error. If every event must be processed, design a proper event stream rather than treating a ConfigMap as a queue.
 
-Lỗi API server hoặc RBAC khi reload cũng không tự chứng minh tiến trình ứng dụng cần restart. Liên kết cảnh báo với revision không khớp, thời hạn dùng cấu hình cũ và tác động nghiệp vụ; không đưa mọi cảnh báo quan sát vào liveness.
+An API server or RBAC error during reload also does not prove the application process needs to restart. Tie alerts to revision mismatches, stale-config staleness budgets, and business impact; do not wire every observability warning into liveness.
 
-## 15. Đặt mục tiêu vận hành từ số đo
+## 15. Setting Operational Targets from Measurements
 
-Một mục tiêu minh họa có thể là: “Trong điều kiện lab xác định, 99% lượt thay đổi hợp lệ được kiểm chứng trên toàn bộ tập Pod mục tiêu trong 30 giây; lượt quá deadline được tính là không đạt.”
+An illustrative target might be: "Under defined lab conditions, 99% of valid changes are verified across all target Pods within 30 seconds; runs exceeding the deadline count as failures."
 
-Để mục tiêu đó dùng được, cần ghi rõ:
+For that target to be actionable, specify clearly:
 
-- Mốc bắt đầu là trước khi gửi cập nhật hay sau khi nhận phản hồi API.
-- Phạm vi là một Pod, một ứng dụng hay toàn bộ replica mục tiêu.
-- Thế nào là một cập nhật hợp lệ, và cập nhật thất bại qua API được tính riêng ra sao.
-- Cách xử lý timeout, Pod restart, thay đổi replica và nhiều revision chồng lấn.
-- Cửa sổ đánh giá, số mẫu và độ trễ do công cụ kiểm chứng.
+- Whether the start checkpoint is before sending the update or after receiving the API response.
+- Whether the scope is a single Pod, one application, or all target replicas.
+- What constitutes a valid update, and how API-level update failures are accounted for separately.
+- How timeouts, Pod restarts, replica changes, and overlapping revisions are handled.
+- Evaluation window, sample count, and latency introduced by the verification tool.
 
-Đừng suy ra một SLO chỉ từ P95 duration của các lượt thành công. Luôn xem tỷ lệ thành công và số lượt chưa xác nhận cùng với phân bố thời gian.
+Never derive an SLO solely from the P95 duration of successful runs. Always evaluate success rate and unverified counts alongside the latency distribution.
 
-Với DiscoveryClient và Spring Cloud LoadBalancer, các số đo này giúp xác định giai đoạn tìm instance và gửi thông báo nếu chúng nằm trong đường đi thực tế; chúng không thay thế phép đo làm mới danh sách dịch vụ. Với ConfigMap và Secret, cần theo đúng phương thức cấp cấu hình. Với Configuration Watcher, cần nối được sự kiện quan sát đến từng instance sử dụng cấu hình.
+With `DiscoveryClient` and Spring Cloud LoadBalancer, these measurements help isolate the instance-lookup and notification-dispatch stages when they sit on the real path; they do not replace measuring service-list refresh. With ConfigMaps and Secrets, follow the actual configuration delivery method. With Configuration Watcher, trace observed events all the way to each instance consuming the configuration.
 
-Phép đo đáng tin cậy kết thúc ở bằng chứng mà bạn thực sự cần: nguồn đã đọc xong, một giai đoạn đã hoàn tất, hay chức năng đã dùng revision mới. Đặt đúng tên cho mỗi khoảng thời gian sẽ giúp người vận hành chọn đúng bước xử lý khi cấu hình nạp chậm hoặc thay đổi chưa đến được ứng dụng.
+Reliable measurement ends at the evidence you actually need: whether a source finished reading, a stage completed, or the feature is actively serving the new revision. Naming each interval accurately helps operators pick the right remediation step when configuration loads slowly or updates fail to reach the application.

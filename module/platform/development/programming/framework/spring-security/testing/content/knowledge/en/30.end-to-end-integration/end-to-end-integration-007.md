@@ -1,96 +1,96 @@
-# Proxy, HTTPS, cookie và chuyển hướng trong môi trường gần triển khai
+# Proxy, HTTPS, Cookies, and Redirects in Pre-Production Environments
 
-Một bài kiểm thử Spring Security có thể chạy xanh với `MockMvc` hoặc `WebTestClient` tại `http://localhost` nhưng đăng nhập lại thất bại khi đưa ứng dụng ra sau reverse proxy. Browser thực tế truy cập `https://portal.example.test`, trong khi backend nhìn thấy kết nối HTTP từ proxy; cookie phiên được tạo thiếu `Secure` hoặc sai `SameSite`; OAuth2/OIDC `redirect_uri` trỏ về `http://app:8080`; hoặc callback không mang theo cookie lưu authorization request nên kiểm tra `state` thất bại.
+A Spring Security test can pass with `MockMvc` or `WebTestClient` on `http://localhost`, yet login still fails once the application is placed behind a reverse proxy. Real browsers visit `https://portal.example.test`, while the backend sees HTTP connections from the proxy; session cookies lack `Secure` or have the wrong `SameSite`; the OAuth2/OIDC `redirect_uri` points to `http://app:8080`; or the callback lacks the cookie holding the authorization request, causing `state` validation to fail.
 
-Đó không hẳn là lỗi của `@WithMockUser`, `jwt()`, `oidcLogin()` hay controller. Chúng là lỗi **tích hợp ở ranh giới browser, TLS, proxy, Spring Security và Identity Provider**. Muốn phát hiện, test cần tiến gần topology triển khai thật thay vì chỉ chèn principal giả rồi assert 200.
+These are not necessarily bugs in `@WithMockUser`, `jwt()`, `oidcLogin()`, or controllers. They are **integration bugs at the boundary across browser, TLS, proxy, Spring Security, and the Identity Provider**. To catch them, tests must move closer to the real deployment topology rather than only injecting a mock principal and asserting 200.
 
-Bài thuộc chương **Tích hợp đầu cuối** của module **SPRING_SECURITY_TESTING**. Phạm vi module là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên **Servlet** và **Reactive**: `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập, cùng ca được phép/bị từ chối. Ở bài này, ta bổ sung kiểm thử **gần môi trường triển khai** nhằm xác minh URL công khai, HTTPS, cookie, callback, session và hành vi chuyển hướng.
+This lesson belongs to the **End-to-End Integration** chapter of the **SPRING_SECURITY_TESTING** module. The module's scope is verifying real authentication, authorization, and HTTP protection using `spring-security-test` on **Servlet** and **Reactive** stacks: `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and permitted/rejected cases. In this lesson, we add **pre-production-like** testing to verify public URLs, HTTPS, cookies, callbacks, sessions, and redirect behavior.
 
-## 1. Topology thực tế thay đổi những giả định nào?
+## 1. What Assumptions Does Real Topology Change?
 
-Giả sử hệ thống có đường đi:
+Suppose the system follows this path:
 
 ```mermaid
 flowchart LR
-    Browser["Browser thực: https://portal.example.test"] -->|"TLS"| Proxy["Ingress / reverse proxy"]
-    Proxy -->|"HTTP trong mạng tin cậy"| App["Spring Boot: http://app:8080"]
+    Browser["Real Browser: https://portal.example.test"] -->|"TLS"| Proxy["Ingress / reverse proxy"]
+    Proxy -->|"HTTP inside trusted network"| App["Spring Boot: http://app:8080"]
     App -->|"Back-channel HTTPS"| IdP["OIDC Identity Provider: https://id.example.test"]
     Browser <-->|"Front-channel redirect"| IdP
-    Proxy -.->|"Forwarded / X-Forwarded-* đã kiểm soát"| App
+    Proxy -.->|"Controlled Forwarded / X-Forwarded-*"| App
 ```
 
-Trong topology này có **hai góc nhìn về URL**:
+In this topology, there are **two views of the URL**:
 
-| Thuộc tính | Góc nhìn browser | Góc nhìn backend |
+| Property | Browser view | Backend view |
 |---|---|---|
-| Scheme | `https` | Có thể là `http` |
-| Host | `portal.example.test` | `app` hoặc `localhost` |
-| Port | Mặc định 443 | 8080 |
-| Đường dẫn public | Ví dụ `/portal/login` | Có thể là `/login` nếu proxy strip prefix |
-| Cookie | Browser áp dụng `Domain`, `Path`, `Secure`, `SameSite` | App/proxy phát `Set-Cookie` |
-| OIDC callback | IdP điều hướng browser về URL public | Filter xử lý request sau proxy |
+| Scheme | `https` | May be `http` |
+| Host | `portal.example.test` | `app` or `localhost` |
+| Port | Default 443 | 8080 |
+| Public path | E.g., `/portal/login` | May be `/login` if proxy strips prefix |
+| Cookies | Browser enforces `Domain`, `Path`, `Secure`, `SameSite` | App/proxy emits `Set-Cookie` |
+| OIDC callback | IdP redirects browser to public URL | Filter handles request behind proxy |
 
-Nếu ứng dụng dùng địa chỉ nội bộ để xây dựng URL tuyệt đối, một redirect có thể hợp lệ về cú pháp nhưng **không thể truy cập từ browser** hoặc **không nằm trong allowlist của IdP**.
+If the application uses internal addresses to construct absolute URLs, a redirect may be syntactically valid yet **unreachable from the browser** or **absent from the IdP's allowlist**.
 
-Ta cần kiểm chứng độc lập:
+We must independently verify:
 
-1. Proxy truyền đúng scheme, host, port và đường dẫn public **qua cơ chế tin cậy**.
-2. Spring Security sinh redirect/callback URI theo public origin.
-3. Cookies có thuộc tính bảo vệ phù hợp và browser gửi chúng trong những bước cần thiết.
-4. Session và OAuth2 authorization request tồn tại qua redirect ra IdP rồi quay về.
-5. Xác thực và phân quyền thực tế vẫn từ chối request thiếu credential/authority.
-6. Đường dẫn/host do client cung cấp không trở thành open redirect hoặc trusted issuer tùy ý.
+1. The proxy forwards the right public scheme, host, port, and path **through a trusted mechanism**.
+2. Spring Security generates redirect/callback URIs using the public origin.
+3. Cookies carry appropriate protective attributes and the browser sends them at required steps.
+4. Sessions and OAuth2 authorization requests survive the redirect out to the IdP and back.
+5. Real authentication and authorization still reject requests missing credentials/authorities.
+6. Client-supplied paths/hosts cannot turn into open redirects or arbitrary trusted issuers.
 
-## 2. Reverse proxy, TLS termination và canonical public origin
+## 2. Reverse Proxy, TLS Termination, and Canonical Public Origin
 
-**TLS termination** nghĩa là browser kết nối HTTPS đến proxy, nhưng proxy có thể kết nối HTTP đến ứng dụng ở mạng được bảo vệ.
+**TLS termination** means the browser connects over HTTPS to the proxy, while the proxy may connect over HTTP to the application inside a protected network.
 
 ```text
 Browser URL  : https://portal.example.test/account
-Proxy        : nhận TLS trên cổng 443
+Proxy        : receives TLS on port 443
 Backend URL  : http://app:8080/account
 Public origin: https://portal.example.test
 ```
 
-Backend cần biết public origin khi xây dựng `redirect_uri` cho OAuth2/OIDC Login, redirect từ trang đăng nhập, URL tuyệt đối, chính sách kênh bảo mật và cookie.
+The backend needs to know the public origin when constructing `redirect_uri` for OAuth2/OIDC Login, login page redirects, absolute URLs, secure-channel policies, and cookies.
 
-Reverse proxy thường truyền metadata của request trước khi proxy xử lý:
+Reverse proxies typically forward metadata from the original pre-proxy request:
 
-| Header | Ý nghĩa thường gặp | Rủi ro |
+| Header | Typical meaning | Risk |
 |---|---|---|
-| `Forwarded: proto=https;host=portal.example.test` | Chuẩn mô tả scheme/host | Bị client giả mạo nếu proxy không sanitize |
-| `X-Forwarded-Proto: https` | Scheme browser dùng | Sai thành `http` gây callback/HTTPS redirect sai |
-| `X-Forwarded-Host: portal.example.test` | Host public | Host không kiểm soát gây host-header poisoning |
-| `X-Forwarded-Port: 443` | Port public | Sai thành 8080 khiến callback mismatch |
-| `X-Forwarded-Prefix: /portal` | Prefix public khi proxy rewrite | Prefix bị nhân đôi hoặc bị mất |
-| `X-Forwarded-For` | Chuỗi IP qua proxies | Client có thể tự khai IP nếu trust chain sai |
+| `Forwarded: proto=https;host=portal.example.test` | Standard scheme/host descriptor | Spoofable by clients if proxy does not sanitize |
+| `X-Forwarded-Proto: https` | Scheme used by browser | Wrongly `http` breaks callbacks/HTTPS redirects |
+| `X-Forwarded-Host: portal.example.test` | Public host | Unchecked host enables host-header poisoning |
+| `X-Forwarded-Port: 443` | Public port | Wrongly 8080 causes callback mismatch |
+| `X-Forwarded-Prefix: /portal` | Public prefix when proxy rewrites | Prefix gets duplicated or dropped |
+| `X-Forwarded-For` | IP chain across proxies | Client can spoof IP if trust chain is misconfigured |
 
-**Ranh giới tin cậy:** Không đồng nghĩa request có `X-Forwarded-Proto: https` với browser đã dùng TLS. Header chỉ đáng tin khi reverse proxy **loại bỏ/ghi đè header đầu vào không đáng tin**, ứng dụng không có cổng nội bộ mở tùy ý và chỉ tin proxy do hệ thống quản lý.
+**Trust boundary:** A request carrying `X-Forwarded-Proto: https` does not automatically mean the browser used TLS. Headers are trustworthy only when the reverse proxy **strips/overwrites untrusted incoming headers**, the application has no arbitrarily exposed internal ports, and it trusts only system-managed proxies.
 
-Nếu ứng dụng có host allowlist hoặc canonical external URL cố định, xem đó là **ràng buộc độc lập** với việc xử lý forwarded headers. Không cho một `X-Forwarded-Host` bất kỳ tạo redirect sang host do attacker kiểm soát.
+If the application uses a host allowlist or fixed canonical external URL, treat that as an **independent constraint** alongside forwarded header processing. Never allow an arbitrary `X-Forwarded-Host` to generate redirects to an attacker-controlled host.
 
-## 3. Cấu hình Spring Boot để hiểu forwarded headers
+## 3. Configuring Spring Boot to Understand Forwarded Headers
 
-Một phương án Spring Boot phổ biến khi chạy sau reverse proxy:
+A common Spring Boot option when running behind a reverse proxy:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Khi chọn chế độ này, Spring Framework xử lý metadata forwarding theo servlet/reactive stack tương ứng. Có môi trường dùng `native` dựa vào container hoặc hạ tầng. **Không bật nhiều lớp xử lý header chồng nhau** khi chưa kiểm chứng; URL có thể bị rewrite sai.
+When this mode is chosen, Spring Framework processes forwarding metadata for the corresponding Servlet/Reactive stack. Some environments use `native`, relying on the container or infrastructure. **Do not stack multiple header-processing layers** without verification; URLs may get double-rewritten.
 
-Điều kiện triển khai cần đi kèm:
+Required deployment safeguards:
 
-- Chỉ ingress hoặc gateway tin cậy được gửi forwarded metadata đến backend.
-- Proxy xóa những `Forwarded`/`X-Forwarded-*` ban đầu do client không tin cậy gửi, rồi thiết lập lại giá trị đúng.
-- Cổng backend không public trực tiếp hoặc có network policy tương đương.
-- HTTPS redirect được xử lý rõ tại edge hoặc tại app, tránh hai bên redirect lặp.
-- Kiểm tra thông tin browser thấy qua proxy thật; không chỉ dựa vào log backend.
+- Only trusted ingress or gateways may send forwarded metadata to the backend.
+- The proxy strips original `Forwarded`/`X-Forwarded-*` headers sent by untrusted clients and sets the accurate values.
+- Backend ports are not directly publicly exposed, or are protected by equivalent network policies.
+- HTTPS redirects are handled explicitly at either the edge or the app to avoid infinite redirect loops between them.
+- Verify what the browser observes through the real proxy; do not rely solely on backend logs.
 
-Không nên sửa redirect sai bằng cách hardcode một URL ở controller khi nguyên nhân gốc là trusted proxy headers bị bỏ qua. Cũng không nên tin mọi forwarded header chỉ để test “xanh”.
+Do not fix a broken redirect by hard-coding a URL in a controller when the root cause is ignored trusted proxy headers. Nor should you trust all forwarded headers just to make tests pass.
 
-Ví dụ HTTP request **backend nhận từ proxy**:
+Example HTTP request **received by the backend from the proxy**:
 
 ```http
 GET /oauth2/authorization/corporate HTTP/1.1
@@ -100,11 +100,11 @@ X-Forwarded-Host: portal.example.test
 X-Forwarded-Port: 443
 ```
 
-Trong test, việc chủ động gửi những header đó mô phỏng metadata được proxy cung cấp. Nó **chưa chứng minh proxy thật sanitize header hoặc browser thực sự dùng TLS**.
+In tests, explicitly sending those headers simulates proxy-supplied metadata. It **does not yet prove the real proxy sanitizes headers or that the browser actually used TLS**.
 
-## 4. OAuth2/OIDC: redirect URI phải dùng origin công khai
+## 4. OAuth2/OIDC: Redirect URI Must Use the Public Origin
 
-Giả sử ứng dụng đăng ký client `corporate`:
+Suppose the application registers the `corporate` client:
 
 ```yaml
 spring:
@@ -125,18 +125,18 @@ spring:
             issuer-uri: https://id.example.test/realms/staff
 ```
 
-Với public origin đúng:
+With the right public origin:
 
 ```text
 Login start:
   https://portal.example.test/oauth2/authorization/corporate
-Public callback đăng ký tại IdP:
+Public callback registered at IdP:
   https://portal.example.test/login/oauth2/code/corporate
-Backend sau proxy nhận:
+Backend behind proxy receives:
   http://app:8080/login/oauth2/code/corporate?code=...&state=...
 ```
 
-**Public redirect URI và backend URL không phải một.** IdP phải chấp nhận URI browser truy cập, không phải `http://app:8080/...`. Sai scheme, hostname, port hoặc path đều có thể gây `redirect_uri_mismatch`.
+**Public redirect URI and backend URL are not the same.** The IdP must accept the URI visited by the browser, not `http://app:8080/...`. A wrong scheme, hostname, port, or path can trigger `redirect_uri_mismatch`.
 
 ```mermaid
 sequenceDiagram
@@ -144,38 +144,38 @@ sequenceDiagram
     participant Proxy as HTTPS Reverse Proxy
     participant App as Spring Security Client
     participant IdP as OIDC Provider
-    Browser->>Proxy: GET /oauth2/authorization/corporate trên HTTPS
-    Proxy->>App: HTTP + forwarded origin đã kiểm soát
-    App->>App: Chọn ClientRegistration, tạo state và authorization request
-    App-->>Proxy: 302 Location: IdP /authorize với public redirect_uri
-    Proxy-->>Browser: Redirect và session cookie nếu có
+    Browser->>Proxy: GET /oauth2/authorization/corporate over HTTPS
+    Proxy->>App: HTTP + controlled forwarded origin
+    App->>App: Select ClientRegistration, generate state and authorization request
+    App-->>Proxy: 302 Location: IdP /authorize with public redirect_uri
+    Proxy-->>Browser: Redirect and session cookie if any
     Browser->>IdP: Front-channel request /authorize
-    IdP-->>Browser: Redirect về public callback với code và state
-    Browser->>Proxy: GET callback + session cookie khi policy cho phép
-    Proxy->>App: HTTP callback, gửi cookie
-    App->>App: Đối chiếu state với authorization request đã lưu
+    IdP-->>Browser: Redirect to public callback with code and state
+    Browser->>Proxy: GET callback + session cookie if policy permits
+    Proxy->>App: HTTP callback, forwarding cookie
+    App->>App: Match state against saved authorization request
     App->>IdP: HTTPS POST token endpoint
-    IdP-->>App: Token response, ID token khi OIDC
-    App->>App: Xác minh ID token, tạo Authentication, lưu SecurityContext
-    App-->>Browser: Redirect tới trang sau đăng nhập
+    IdP-->>App: Token response, ID token for OIDC
+    App->>App: Verify ID token, build Authentication, save SecurityContext
+    App-->>Browser: Redirect to post-login page
 ```
 
-Các dấu hiệu phân biệt lỗi:
+Diagnostic clues:
 
-| Triệu chứng | Nơi điều tra |
+| Symptom | Where to investigate |
 |---|---|
-| IdP thông báo `redirect_uri_mismatch` | URI public trong request authorize và allowlist IdP |
-| Redirect sang `http://app:8080` | Forwarded scheme/host/port, base URL |
-| Callback đúng URL nhưng `invalid_state` | Session/cookie, SameSite, path/domain hoặc replica |
-| State đúng nhưng token exchange lỗi | Code, client authentication, PKCE, TLS back-channel |
-| Token đã cấp nhưng login thất bại | ID token, nonce, issuer/audience/JWKS, UserInfo |
-| Login xong nhưng tài nguyên bị 403 | Authority/role mapping, HTTP/method security |
+| IdP reports `redirect_uri_mismatch` | Public URI in authorize request and IdP allowlist |
+| Redirect points to `http://app:8080` | Forwarded scheme/host/port, base URL |
+| Callback URL is right but `invalid_state` | Session/cookie, SameSite, path/domain, or replicas |
+| State matches but token exchange fails | Code, client authentication, PKCE, back-channel TLS |
+| Token issued but login fails | ID token, nonce, issuer/audience/JWKS, UserInfo |
+| Login succeeds but resource gets 403 | Authority/role mapping, HTTP/method security |
 
-Đừng xem một `302` là bằng chứng OIDC login đã hoàn tất. `302` đầu tiên mới khởi tạo authorization request; `302` sau callback có thể là thành công **hoặc trang lỗi**, tùy `Location`.
+Do not treat a `302` as proof that OIDC login completed. The first `302` merely initiates the authorization request; the `302` after the callback could be either success **or an error page**, depending on `Location`.
 
-## 5. Path prefix và rewrite: lỗi không chỉ ở scheme/host
+## 5. Path Prefixes and Rewrites: Bugs Are Not Limited to Scheme/Host
 
-Một triển khai có thể publish ứng dụng dưới `https://portal.example.test/app` trong khi proxy bỏ tiền tố `/app` khi gọi backend:
+A deployment may publish an application under `https://portal.example.test/app` while the proxy strips the `/app` prefix when calling the backend:
 
 ```text
 Browser GET : /app/oauth2/authorization/corporate
@@ -185,56 +185,56 @@ Expected public callback:
   https://portal.example.test/app/login/oauth2/code/corporate
 ```
 
-Nếu Spring Security không biết external prefix, callback có thể bị tạo thiếu `/app`. Ngược lại, nếu proxy không strip prefix và ứng dụng cũng cấu hình context path `/app`, `X-Forwarded-Prefix: /app` áp dụng thêm có thể tạo `/app/app/...`.
+If Spring Security does not know the external prefix, callbacks can be generated missing `/app`. Conversely, if the proxy does not strip the prefix and the app also configures context path `/app`, adding `X-Forwarded-Prefix: /app` can produce `/app/app/...`.
 
-Trước khi sửa cấu hình, cần xác định:
+Before changing configuration, determine:
 
-1. Browser gửi path gì?
-2. Proxy giữ hay strip prefix?
-3. Ứng dụng có `server.servlet.context-path`, WebFlux base path hoặc router prefix chưa?
-4. Proxy phát `X-Forwarded-Prefix` không và framework xử lý nó thế nào?
-5. Callback path trong `ClientRegistration` và tại IdP đã đăng ký là gì?
+1. What path does the browser send?
+2. Does the proxy preserve or strip the prefix?
+3. Does the application already have `server.servlet.context-path`, WebFlux base path, or a router prefix?
+4. Does the proxy emit `X-Forwarded-Prefix`, and how does the framework interpret it?
+5. What callback path is configured in `ClientRegistration` and registered at the IdP?
 
-**Không giả định cả ba cơ chế** rewrite ở proxy, context path trong app và `X-Forwarded-Prefix` đều cần bật. Chọn một cấu hình nhất quán rồi test URL public thật. Chi tiết base path WebFlux tùy cách gắn router và phiên bản; hãy quan sát `Location` thay vì suy từ một property đơn lẻ.
+**Do not assume all three mechanisms**—proxy rewriting, app context path, and `X-Forwarded-Prefix`—need to be enabled together. Choose one consistent configuration and test real public URLs. WebFlux base path details depend on router wiring and version; observe `Location` rather than inferring from a single property.
 
-## 6. Cookie phiên: Secure, HttpOnly, SameSite, Domain và Path
+## 6. Session Cookies: Secure, HttpOnly, SameSite, Domain, and Path
 
-Trong các luồng login dựa vào session, Spring Security cần truy xuất authorization request đã lưu khi browser quay về callback. Session có thể được nhận dạng bằng cookie như `JSESSIONID` trên Servlet container, `SESSION` với một số cấu hình Spring Session/WebFlux, hoặc tên đã tùy chỉnh. **Không hardcode tên cookie** nếu ứng dụng cho phép nhiều triển khai.
+In session-based login flows, Spring Security needs to retrieve the saved authorization request when the browser returns to the callback. Sessions may be identified by cookies such as `JSESSIONID` on Servlet containers, `SESSION` in some Spring Session/WebFlux setups, or a custom name. **Do not hard-code the cookie name** if the application supports multiple deployments.
 
-| Thuộc tính | Tác dụng | Điều cần kiểm |
+| Attribute | Effect | What to verify |
 |---|---|---|
-| `Secure` | Browser chỉ gửi cookie qua kết nối bảo mật phù hợp | Cookie phiên production trên HTTPS cần Secure |
-| `HttpOnly` | JavaScript thông thường không đọc được cookie | Session cookie không cần JavaScript phải HttpOnly |
-| `SameSite=Lax` | Hạn chế gửi cookie qua cross-site request, thường cho top-level safe navigation | Thích hợp với nhiều OIDC GET callbacks |
-| `SameSite=Strict` | Hạn chế cross-site mạnh hơn | Có thể ngăn cookie tại callback từ IdP |
-| `SameSite=None` | Cho phép sử dụng ở nhiều ngữ cảnh cross-site | Yêu cầu Secure và cân nhắc CSRF/third-party-cookie policy |
-| `Path` | Giới hạn đường dẫn gửi cookie | Phải bao gồm callback và trang cần session |
-| `Domain` | Phạm vi host/subdomain gửi cookie | Ưu tiên host-only nếu không cần chia sẻ subdomain |
-| `Max-Age`/`Expires` | Thời gian browser giữ cookie | Cần khớp chính sách timeout/logout |
+| `Secure` | Browser sends cookie only over appropriate secure connections | Production session cookies on HTTPS require Secure |
+| `HttpOnly` | Ordinary JavaScript cannot read the cookie | Session cookies unneeded by JavaScript must be HttpOnly |
+| `SameSite=Lax` | Restricts cross-site cookie sending, typically allowing top-level safe navigation | Suits many OIDC GET callbacks |
+| `SameSite=Strict` | Stronger cross-site restriction | May withhold cookie on callback from IdP |
+| `SameSite=None` | Allows use across cross-site contexts | Requires Secure; assess CSRF/third-party-cookie policies |
+| `Path` | Restricts URL paths receiving the cookie | Must cover both callback and session-protected pages |
+| `Domain` | Host/subdomain scope for sending cookie | Prefer host-only unless subdomain sharing is required |
+| `Max-Age`/`Expires` | How long the browser retains the cookie | Should align with timeout/logout policy |
 
-Ví dụ response header:
+Example response header:
 
 ```http
 Set-Cookie: JSESSIONID=test-session-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đây là **session ID giả để minh họa**. Không đưa cookie/session thật vào log, screenshot, CI artifact hay tài liệu. Cookie có thể bị browser từ chối dù `Set-Cookie` trông hợp lệ, tùy chính sách ngữ cảnh và cấu hình client.
+This is a **synthetic session ID for illustration**. Never put real cookies/sessions into logs, screenshots, CI artifacts, or documentation. A cookie can be rejected by a browser even if `Set-Cookie` looks valid, depending on context policies and client settings.
 
-### SameSite và OIDC callback
+### SameSite and OIDC callbacks
 
-Một vòng login tiêu chuẩn đưa browser từ ứng dụng sang IdP rồi quay lại:
+A standard login round-trip takes the browser from the app to the IdP and back:
 
-- Với callback **GET** qua top-level navigation, `SameSite=Lax` thường gửi lại cookie session; ứng dụng tìm được authorization request tương ứng với `state`.
-- Nếu IdP dùng `response_mode=form_post`, callback là một **cross-site POST** do trang IdP tạo. `SameSite=Lax` có thể khiến browser **không gửi cookie**, làm Spring không tìm được state/session.
-- `SameSite=None; Secure` có thể cần cho những luồng cross-site POST nhất định, nhưng phải đánh giá rủi ro, CSRF và quy định cookie của browser. Không nới lỏng toàn bộ session cookie chỉ vì một test thất bại.
-- Hai origin khác nhau có thể cùng site, và hai HTTPS/HTTP URL cùng hostname có thể bị xét khác site theo cơ chế schemeful same-site. **Same-origin và same-site không đồng nghĩa.**
-- Browser có thể chặn third-party cookies hoặc cookie trong iframe ngay cả khi server đặt `SameSite=None`.
+- With a **GET** callback via top-level navigation, `SameSite=Lax` usually sends the session cookie back; the app locates the authorization request matching `state`.
+- If the IdP uses `response_mode=form_post`, the callback is a **cross-site POST** initiated by the IdP's page. `SameSite=Lax` may cause the browser **not to send the cookie**, preventing Spring from finding the state/session.
+- `SameSite=None; Secure` may be needed for certain cross-site POST flows, but evaluate the risks, CSRF, and browser cookie rules. Never relax the entire session cookie just because one test failed.
+- Two different origins can share the same site, while an HTTPS and HTTP URL on the same hostname can be treated as cross-site under schemeful same-site rules. **Same-origin and same-site are not identical.**
+- Browsers may block third-party cookies or cookies inside iframes even when the server sets `SameSite=None`.
 
-Một HTTP client đơn giản có thể gửi cookie với bất kỳ request nào khi được lập trình như vậy, nhưng **không mô phỏng đầy đủ chính sách SameSite của browser**. Test cookie attribute ở tầng HTTP và test chuyển hướng ở browser thật là hai bằng chứng khác nhau.
+A simple HTTP client can send cookies on any request when programmed to do so, yet **does not fully simulate a real browser's SameSite policy**. Testing cookie attributes at the HTTP layer and testing redirects in a real browser provide two distinct pieces of evidence.
 
-## 7. Cấu hình cookie ở Servlet và Reactive
+## 7. Cookie Configuration in Servlet and Reactive
 
-Một phương án Spring Boot trên Servlet:
+A Spring Boot option for Servlet:
 
 ```yaml
 server:
@@ -247,104 +247,104 @@ server:
         same-site: lax
 ```
 
-Cần xác minh property names và behavior trên **phiên bản Spring Boot của dự án**. Với Spring Session, external session store, gateway và container tùy biến, nơi phát `Set-Cookie` hoặc session cookie serializer có thể khác.
+Verify exact property names and behavior on **your project's Spring Boot version**. With Spring Session, external session stores, gateways, and custom containers, where `Set-Cookie` is emitted or serialized may vary.
 
-Thuộc tính `secure: true` **không tự chứng minh browser đang dùng TLS**. Nó chỉ hướng dẫn phát cookie với cờ Secure. Hãy kiểm tra đường TLS public, redirect HTTP→HTTPS và cookie thật browser nhận.
+Setting `secure: true` **does not by itself prove the browser used TLS**. It only instructs the server to emit the cookie with the Secure flag. Verify the public TLS path, HTTP→HTTPS redirect, and the actual cookie received by the browser.
 
-Ở WebFlux, session cookie có thể được điều chỉnh bằng `WebSessionIdResolver`, ví dụ `CookieWebSessionIdResolver` và cấu hình cookie phù hợp. Không lấy nguyên property dưới `server.servlet.*` rồi coi là cấu hình Reactive session; hai stack có cơ chế session khác nhau.
+In WebFlux, session cookies can be customized via `WebSessionIdResolver`, such as `CookieWebSessionIdResolver` with matching cookie configuration. Do not copy properties under `server.servlet.*` expecting them to configure Reactive sessions; the two stacks use different session mechanisms.
 
-### Cookie session khác cookie CSRF
+### Session cookies vs. CSRF cookies
 
-Ứng dụng có thể phát thêm `XSRF-TOKEN` khi dùng `CookieCsrfTokenRepository`. SPA có thể cần đọc giá trị CSRF token bằng JavaScript để gửi lại trong header; trong trường hợp đó, policy `HttpOnly` của **cookie CSRF** có thể khác với **cookie session**.
+An application may also issue `XSRF-TOKEN` when using `CookieCsrfTokenRepository`. An SPA might need JavaScript to read the CSRF token value and send it back in a header; in that case, the `HttpOnly` policy for the **CSRF cookie** may differ from the **session cookie**.
 
-Không vì SPA cần đọc CSRF cookie mà bỏ `HttpOnly` khỏi session cookie. `SameSite` là lớp bảo vệ bổ sung, không thay thế mọi cơ chế kiểm CSRF. Cookie prefix như `__Host-` cũng có những ràng buộc riêng (Secure, Path=/, không Domain, ngữ cảnh HTTPS) và phải được test trên browser nếu chọn sử dụng.
+Do not strip `HttpOnly` from the session cookie simply because an SPA needs to read the CSRF cookie. `SameSite` is an additional defense layer, not a complete replacement for CSRF checks. Cookie prefixes like `__Host-` also carry strict requirements (Secure, Path=/, no Domain, HTTPS context) and must be tested in a browser if adopted.
 
-## 8. Session, state và SecurityContext qua nhiều lần redirect
+## 8. Sessions, State, and SecurityContext Across Multiple Redirects
 
-Đối với một cấu hình OAuth2 Login lưu authorization request trong HTTP session, mỗi bước có dữ liệu khác nhau:
+For an OAuth2 Login configuration storing authorization requests in an HTTP session, each step relies on different data:
 
-| Bước | Browser/app cần giữ | Lỗi dễ thấy |
+| Step | What browser/app must retain | Common failure |
 |---|---|---|
-| GET điểm bắt đầu đăng nhập | Application tạo authorization request có `state` và có thể PKCE/nonce | Không tạo session khi cần |
-| Redirect đến IdP | Browser lưu cookie session từ ứng dụng | Cookie bị browser từ chối vì Domain/Path/Secure |
-| Callback về ứng dụng | Cookie session **cũ** + `code`/`state` IdP trả lại | Session mismatch, `invalid_state` |
+| GET login start | App creates authorization request with `state` and possibly PKCE/nonce | Session not created when needed |
+| Redirect to IdP | Browser saves session cookie from app | Cookie rejected by browser due to Domain/Path/Secure |
+| Callback to app | **Old** session cookie + `code`/`state` from IdP | Session mismatch, `invalid_state` |
 | Token exchange | ClientRegistration, code, redirect URI, PKCE verifier | `invalid_grant`/`invalid_client` |
-| Hoàn tất login | Authentication/authorized client/SecurityContext theo policy | Session fixation, cookie mới không được browser chấp nhận |
-| Request sau login | Cookie hoặc credential sau đăng nhập | User lại anonymous, redirect loop |
+| Login completion | Authentication/authorized client/SecurityContext per policy | Session fixation, new cookie rejected by browser |
+| Post-login requests | Post-login cookie or credentials | User appears anonymous again, redirect loop |
 
-Với session-based authentication, cookie có thể **được thay** khi login thành công do session fixation protection. Vì vậy test không nên cố định một session ID phải sống từ đầu đến cuối. Kỳ vọng đúng là **user vẫn được xác thực với cookie mới mà browser nhận**.
+With session-based authentication, the cookie may **be rotated** upon successful login due to session fixation protection. Therefore, tests must not assert that a single session ID remains identical from start to finish. The proper expectation is that **the user remains authenticated with the new cookie received by the browser**.
 
-Ngược lại, request callback **trước khi hoàn tất login** phải liên kết được với authorization request ban đầu để xác minh `state`. Nếu proxy/load balancer đưa các request vào hai replica nhưng dữ liệu session nằm trong bộ nhớ riêng mà không có sticky session hoặc shared store, callback có thể không tìm thấy authorization request.
+Conversely, the callback request **before login completes** must correlate with the original authorization request to verify `state`. If a proxy/load balancer routes requests to two replicas whose session data lives in local memory without sticky sessions or a shared store, the callback may fail to find the authorization request.
 
-### Nhiều replica và shared session
+### Multiple replicas and shared sessions
 
 ```mermaid
 flowchart TD
-    B["Browser gửi cookie session"] --> P["Load balancer"]
+    B["Browser sends session cookie"] --> P["Load balancer"]
     P --> A["App replica A"]
     P --> C["App replica B"]
-    A --> S["Session store dùng chung"]
+    A --> S["Shared session store"]
     C --> S
     A --> I["IdP"]
     C --> I
 ```
 
-Môi trường nhiều replica cần một chiến lược state nhất quán: session store dùng chung, sticky sessions có ràng buộc phù hợp, hoặc một thiết kế authorization request repository khác được kiểm soát. Chỉ kiểm tra một instance trên máy lập trình không phát hiện được lỗi này.
+Multi-replica environments require a consistent state strategy: a shared session store, properly constrained sticky sessions, or another controlled authorization request repository design. Testing against a single instance on a developer machine cannot catch this bug.
 
-Với các API Bearer JWT stateless, browser có thể không dùng session cookie, nhưng điều đó **không có nghĩa OAuth2 browser login cũng không cần state**. Không tắt lưu authorization request hoặc xác minh state chỉ để biến flow thành “stateless”.
+With stateless Bearer JWT APIs, browsers might not use session cookies, yet that **does not mean OAuth2 browser login needs no state**. Never disable authorization request storage or state verification just to make the flow "stateless."
 
-## 9. Phân biệt redirect 302, 303, 307 và HTTPS upgrade
+## 9. Distinguishing 302, 303, 307 Redirects and HTTPS Upgrades
 
-Các loại redirect có ý nghĩa khác nhau:
+Different redirect status codes carry different semantics:
 
-| Mã | Cách xử lý phổ biến | Điều cần lưu ý |
+| Code | Typical handling | What to watch out for |
 |---|---|---|
-| `301` | Chuyển địa chỉ lâu dài; có thể bị cache | Cẩn trọng khi chuyển môi trường |
-| `302` | Chuyển hướng thường gặp trong login | Browser có những quy tắc lịch sử khi đổi method |
-| `303` | Browser thực hiện GET đến đích, hữu ích sau POST | Có thể tránh POST lặp khi điều hướng thành công |
-| `307` | Giữ nguyên method và body của request | Không vô tình redirect POST chứa credential sang host khác |
-| `308` | Redirect lâu dài, giữ method/body | Cần đặc biệt cân nhắc khi đổi scheme/host |
+| `301` | Permanent relocation; may be cached | Be careful when changing environments |
+| `302` | Common redirect during login | Browsers have historical rules around method changes |
+| `303` | Browser performs GET to target, useful after POST | Helps avoid duplicate POSTs on navigation success |
+| `307` | Preserves original method and body | Avoid accidentally redirecting POSTs containing credentials to another host |
+| `308` | Permanent redirect preserving method/body | Requires extra care when changing scheme/host |
 
-Không phải mọi `302` đều là OAuth2 authorization redirect; `Location` có thể trỏ về trang login, callback, trang lỗi, hoặc trang đã yêu cầu trước khi đăng nhập. **Assert status + Location + trạng thái phiên**, không chỉ `is3xxRedirection()`.
+Not every `302` is an OAuth2 authorization redirect; `Location` could point to the login page, callback, an error page, or a page requested before login. **Assert status + Location + session state**, not merely `is3xxRedirection()`.
 
-HTTPS upgrade thường được thực hiện ở ingress (HTTP → HTTPS). Nếu ứng dụng cũng ép HTTPS dựa vào kết nối backend HTTP nhưng không hiểu `X-Forwarded-Proto: https` đã được proxy xác minh, một request HTTPS ngoài browser có thể bị redirect mãi. Cần kiểm:
+HTTPS upgrades are typically handled at the ingress (HTTP → HTTPS). If the application also enforces HTTPS based on its backend HTTP connection without honoring a proxy-verified `X-Forwarded-Proto: https`, external browser HTTPS requests can enter an infinite redirect loop. Verify:
 
-1. HTTP public request được chuyển sang HTTPS theo policy.
-2. HTTPS public request **không** bị redirect lại sang chính nó.
-3. `Location` không chứa internal host/port, và không chuyển sang host tùy ý.
-4. Cookie phiên chỉ được browser gửi trên HTTPS theo policy.
-5. HSTS được phát phù hợp sau khi hạ tầng HTTPS đã sẵn sàng (không đưa HSTS vào test như một cách thay thế TLS).
+1. Public HTTP requests are upgraded to HTTPS per policy.
+2. Public HTTPS requests are **not** redirected back onto themselves.
+3. `Location` contains no internal host/port and does not redirect to arbitrary hosts.
+4. Session cookies are only sent by the browser over HTTPS per policy.
+5. HSTS is emitted appropriately once HTTPS infrastructure is ready (do not introduce HSTS in tests as a substitute for TLS).
 
-### Saved request và trang sau đăng nhập
+### Saved requests and post-login destinations
 
-Khi user vào `/reports` mà chưa login, Spring Security có thể lưu request ban đầu rồi đưa browser qua login. Sau callback thành công, một success handler có thể điều hướng trở lại `/reports`. Đây là redirect hợp lệ khác với URL của IdP.
+When a user visits `/reports` while unauthenticated, Spring Security may save the original request before sending the browser through login. After a successful callback, a success handler may navigate back to `/reports`. This is a legitimate redirect distinct from the IdP's URL.
 
-Nếu ứng dụng nhận tham số `next` hoặc `returnUrl`, **không redirect trực tiếp tới URL tuyệt đối do client cung cấp**. Cần giới hạn đích đến theo allowlist/relative-path policy để tránh open redirect. Test phải có cả đường hợp lệ và trường hợp `next=https://evil.example.test` bị từ chối/chuẩn hóa theo contract; không để `Location` chứa domain do attacker lựa chọn.
+If the application accepts a `next` or `returnUrl` parameter, **never redirect directly to an arbitrary client-supplied absolute URL**. Constrain destinations with an allowlist/relative-path policy to prevent open redirects. Tests must cover both valid paths and malicious cases like `next=https://evil.example.test` being rejected/normalized per contract; never let `Location` contain an attacker-chosen domain.
 
-## 10. Thiết kế các tầng kiểm thử: một helper không chứng minh mọi thứ
+## 10. Designing Test Layers: One Helper Does Not Prove Everything
 
-| Tầng | Công cụ ví dụ | Kiểm chứng phù hợp | Không tự chứng minh |
+| Layer | Example tools | Suitable to verify | Does not prove on its own |
 |---|---|---|---|
-| Unit | Test URL builder, cookie policy, redirect validator | Chính sách trên dữ liệu xác định | Proxy TLS, browser cookie |
-| Servlet HTTP integration | `MockMvc` + security filters | Redirect theo forwarded metadata, trạng thái request | Reverse proxy đã sanitize header |
-| Reactive HTTP integration | `WebTestClient` bind application context | WebFilterChain, Reactor Context, redirect | Browser thực thi SameSite |
-| OAuth2/OIDC callback integration | Mock IdP/token/JWKS server | State, callback, code exchange, ID token validation | TLS/browser thật nếu vẫn mock context |
-| Live HTTPS integration | App sau proxy + HTTP client | Chứng chỉ, Location public, Set-Cookie, topology | Browser cookie policy hoàn chỉnh |
-| Browser end-to-end | Browser automation + IdP thử nghiệm | Cookie được browser lưu/gửi, cross-site redirects, login/logout | Mọi IdP production và phiên bản browser |
+| Unit | URL builder, cookie policy, redirect validator tests | Policies on deterministic inputs | Proxy TLS, browser cookies |
+| Servlet HTTP integration | `MockMvc` + security filters | Redirects from forwarded metadata, request state | Reverse proxy sanitized headers |
+| Reactive HTTP integration | `WebTestClient` bound to application context | WebFilterChain, Reactor Context, redirects | Browser enforcing SameSite |
+| OAuth2/OIDC callback integration | Mock IdP/token/JWKS server | State, callback, code exchange, ID token validation | Real TLS/browser if context is still mocked |
+| Live HTTPS integration | App behind proxy + HTTP client | Certificates, public Location, Set-Cookie, topology | Full browser cookie policies |
+| Browser end-to-end | Browser automation + test IdP | Cookies stored/sent by browser, cross-site redirects, login/logout | Every production IdP and browser version |
 
-Thứ tự này giúp test chạy nhanh ở tầng thấp nhưng vẫn có bằng chứng cho rủi ro chỉ xuất hiện ở triển khai. Không nhất thiết mỗi unit test đều khởi động proxy; các ca URL/cookie trọng yếu cần ít nhất một vòng tích hợp gần production.
+This layering keeps low-level tests fast while still providing evidence for risks that only surface in deployment. Not every unit test needs to spin up a proxy; critical URL/cookie flows need at least one pre-production-like integration pass.
 
-`@WithMockUser`, `jwt()`/`mockJwt()` và `oidcLogin()`/`mockOidcLogin()` kiểm tra **authorization với principal giả**. Chúng **không** chạy browser redirect, lưu session qua IdP, gọi token endpoint/JWKS hoặc xác minh Secure/SameSite cookie từ browser. Test 200 với `oidcLogin()` không phải bằng chứng OIDC callback hoạt động dưới HTTPS proxy.
+`@WithMockUser`, `jwt()`/`mockJwt()`, and `oidcLogin()`/`mockOidcLogin()` test **authorization with a mock principal**. They **do not** run browser redirects, persist sessions across an IdP, call token/JWKS endpoints, or verify Secure/SameSite cookies from a browser. A 200 test using `oidcLogin()` is not proof that OIDC callbacks work behind an HTTPS proxy.
 
-## 11. MockMvc: xác minh public redirect URI theo forwarded metadata
+## 11. MockMvc: Verifying Public Redirect URIs with Forwarded Metadata
 
-Giả sử test context có:
+Assume the test context has:
 
-- `SecurityFilterChain` Servlet bật `oauth2Login()`.
-- `ClientRegistrationRepository` đăng ký `corporate` với `authorizationUri` thử nghiệm cố định, không phụ thuộc discovery qua mạng.
-- `server.forward-headers-strategy=framework` hoặc `ForwardedHeaderFilter` được gắn **đúng một lần**, để request trong MockMvc thực sự được diễn giải theo forwarded headers.
+- A Servlet `SecurityFilterChain` enabling `oauth2Login()`.
+- A `ClientRegistrationRepository` registering `corporate` with a fixed test `authorizationUri`, avoiding network discovery.
+- `server.forward-headers-strategy=framework` or a `ForwardedHeaderFilter` registered **exactly once**, so MockMvc requests are genuinely interpreted using forwarded headers.
 
-Kiểm URI công khai trong authorization request:
+Checking the public URI in the authorization request:
 
 ```java
 import java.net.URI;
@@ -416,15 +416,15 @@ class ForwardedOAuth2RedirectMvcTest {
 }
 ```
 
-Đây là **ví dụ test ghép vào ứng dụng có client registration và security chain nêu trên**: `portal-client`, `https://id.example.test/` và callback phải được cấu hình trong fixture. Để context không gọi IdP production, hãy dựng registration bằng Java với endpoint thử nghiệm hoặc metadata server giả lập.
+This is a **test snippet wired into an application holding the client registration and security chain described above**: `portal-client`, `https://id.example.test/`, and the callback must be configured in the fixture. To keep the context from calling a production IdP, build the registration in Java pointing to test endpoints or a mocked metadata server.
 
-Helper `queryForm(...)` giải mã raw query để so sánh URI đã percent-encode, thay vì assert thứ tự tham số trong `Location`. Parser này chỉ giữ giá trị cuối nếu tên trùng nhau; cần kiểm các tham số trùng thì dùng `MultiValueMap`. Không giải mã query hai lần vì ký tự `%` hoặc `+` có thể biến đổi ngoài ý muốn.
+The `queryForm(...)` helper decodes the raw query to compare percent-encoded URIs rather than asserting parameter ordering in `Location`. This parser retains only the last value for duplicate parameter names; use `MultiValueMap` if duplicate parameters must be inspected. Never decode the query twice, as `%` or `+` characters can be altered unexpectedly.
 
-Việc gửi `X-Forwarded-Proto: https` trực tiếp từ MockMvc chỉ chứng minh ứng dụng **chấp nhận và diễn giải** header trong test. Nó **không** chứng minh proxy production đã tạo header từ TLS thật, gỡ header giả mạo hay áp host allowlist. Hãy gửi header giả mạo qua **public proxy entrypoint của môi trường test** để kiểm tra hành vi sanitize; đừng coi MockMvc là bằng chứng cho security policy của ingress.
+Sending `X-Forwarded-Proto: https` directly from MockMvc only proves the application **accepts and interprets** the header in tests. It **does not** prove the production proxy generated the header from real TLS, stripped forged headers, or enforced a host allowlist. Send forged headers through **a public proxy entrypoint in a test environment** to verify sanitization; never treat MockMvc as proof of ingress security policies.
 
-## 12. MockMvc: giữ cùng session và state khi callback
+## 12. MockMvc: Preserving the Same Session and State at Callback
 
-Một integration test OAuth2/OIDC phải bắt đầu bằng request khởi tạo login, giữ session và state, rồi dùng **cùng session** cho callback:
+An OAuth2/OIDC integration test must start with the login-initiation request, retain session and state, and pass **the same session** into the callback:
 
 ```java
 MvcResult start = mvc.perform(
@@ -443,10 +443,10 @@ MockHttpSession session =
         (MockHttpSession) start.getRequest().getSession(false);
 assertThat(session).isNotNull();
 
-// Trước callback, mock IdP phải được chuẩn bị:
-// 1. Chấp nhận authorization code fixture.
-// 2. Trả token response hợp lệ (OIDC cần ID token ký và JWKS test).
-// 3. Cung cấp UserInfo khi cấu hình login cần.
+// Before the callback, the mock IdP must be prepared:
+// 1. Accept the fixture authorization code.
+// 2. Return a valid token response (OIDC needs a signed ID token and test JWKS).
+// 3. Provide UserInfo when the login configuration requires it.
 MvcResult callback = mvc.perform(
         get("/login/oauth2/code/corporate")
             .param("code", "test-code-001")
@@ -456,32 +456,32 @@ MvcResult callback = mvc.perform(
             .header("X-Forwarded-Host", "portal.example.test"))
     .andReturn();
 
-// Assert success/failure handler theo ứng dụng đã cấu hình.
-// Sau login, dùng session/cookie thực tế của fixture để GET tài nguyên bảo vệ.
+// Assert success/failure handler per the configured application.
+// After login, use the fixture's actual session/cookie to GET protected resources.
 ```
 
-Đây là **khung test**, chưa tự tạo IdP mock. Một IdP test phải trả token/UserInfo/ID token hợp lệ, và callback phải đi qua security filter chain đúng. Không kết luận login thành công chỉ vì callback trả `302`.
+This is a **test skeleton**, not a full mock IdP setup. A test IdP must return valid tokens/UserInfo/ID tokens, and the callback must traverse the right security filter chain. Never conclude login succeeded solely because the callback returned `302`.
 
-Đối chứng cần có:
+Required control cases:
 
-| Ca | Input thay đổi | Kỳ vọng |
+| Case | Changed input | Expected |
 |---|---|---|
-| Callback đúng | Cùng session, state khớp, code hợp lệ | Tạo Authentication và phiên sau khi token/ID token hợp lệ |
-| Callback thiếu session | Không còn authorization request | Không đăng nhập |
-| Callback sai state | State bị thay đổi | Không trao đổi code như một request hợp lệ |
-| State đúng nhưng token endpoint trả `invalid_grant` | Code không được chấp nhận | Login thất bại, không cấp quyền |
-| ID token sai issuer/chữ ký/audience/nonce | Token response OIDC không hợp lệ | Không đăng nhập |
-| Có session nhưng thiếu role | User đã xác thực, không đủ quyền | Không truy cập tài nguyên bảo vệ |
+| Valid callback | Same session, matching state, valid code | Creates Authentication and session once token/ID token validates |
+| Callback missing session | Authorization request no longer present | Does not log in |
+| Callback wrong state | State altered | Does not exchange code as a valid request |
+| Valid state, token endpoint returns `invalid_grant` | Code rejected | Login fails, no authorities granted |
+| ID token wrong issuer/signature/audience/nonce | Invalid OIDC token response | Does not log in |
+| Has session but lacks role | User authenticated, insufficient authority | Cannot access protected resource |
 
-Kiểm SecurityContext bằng một endpoint chỉ trả dữ liệu khi có Authentication hợp lệ, hoặc đọc session phù hợp trong test context. Đừng chỉ nhìn `SecurityContextHolder` của **test thread** rồi mặc định đó là context của request server. Khi mock IdP có bảo vệ code một lần sử dụng, test thêm tình huống replay authorization code.
+Verify `SecurityContext` via an endpoint that only returns data when a valid Authentication exists, or read the matching session in the test context. Never inspect `SecurityContextHolder` on the **test thread** assuming it reflects the server request's context. When the mock IdP enforces single-use codes, also test authorization code replay.
 
-### Session fixation protection thay cookie sau login
+### Session fixation protection rotates cookies after login
 
-Spring Security có thể đổi session ID trong lúc xác thực thành công để giảm session fixation. Vì vậy không assert một session ID phải **giữ nguyên** từ khi bắt đầu flow cho đến sau login. Hãy assert cookie mới (nếu có) được browser tiếp nhận và request tiếp theo vẫn xác thực được. Khi tích hợp với Spring Session hoặc container khác, cơ chế đổi ID/cookie cũng có thể khác.
+Spring Security may rotate the session ID upon successful authentication to mitigate session fixation. Therefore, never assert that a session ID must **remain identical** from flow start through post-login. Assert that the new cookie (if issued) is accepted by the browser and subsequent requests remain authenticated. When integrating with Spring Session or other containers, ID/cookie rotation behavior may vary.
 
-## 13. Reactive: WebTestClient và WebSession không phải MockHttpSession
+## 13. Reactive: WebTestClient and WebSession Are Not MockHttpSession
 
-Trong WebFlux, Spring Security dùng `SecurityWebFilterChain` và WebSession. Test redirect với forwarded metadata:
+In WebFlux, Spring Security uses `SecurityWebFilterChain` and `WebSession`. Testing redirects with forwarded metadata:
 
 ```java
 @Test
@@ -505,9 +505,9 @@ void reactiveLoginRedirectUsesExternalHttpsOrigin() {
 }
 ```
 
-Method trên là **đoạn ghép vào WebFlux test** có `ReactiveClientRegistrationRepository`, security web filters và config forwarding thích hợp; dùng lại `queryForm(...)` ở mục 11. Nó không dùng `MockMvc` Servlet. Nếu tự dựng WebTestClient từ application context, gắn Spring Security bằng configurer phù hợp như `springSecurity()`; một client bind thẳng controller có thể bỏ qua security.
+The method above is a **snippet for a WebFlux test** configured with `ReactiveClientRegistrationRepository`, security web filters, and appropriate forwarding configuration; it reuses `queryForm(...)` from section 11. It does not use Servlet `MockMvc`. When building `WebTestClient` manually from an application context, attach Spring Security via the appropriate configurer like `springSecurity()`; a client bound directly to a controller may bypass security.
 
-### Giữ cookie WebSession giữa hai HTTP exchanges
+### Preserving the WebSession cookie across two HTTP exchanges
 
 ```java
 var startResult = webTestClient.get()
@@ -524,7 +524,7 @@ ResponseCookie sessionCookie =
         startResult.getResponseCookies().getFirst("SESSION");
 assertThat(sessionCookie).isNotNull();
 
-// Mock IdP đã queue token response / UserInfo / ID token hợp lệ.
+// The mock IdP has queued a valid token response / UserInfo / ID token.
 webTestClient.get()
         .uri(builder -> builder
             .path("/login/oauth2/code/corporate")
@@ -535,15 +535,15 @@ webTestClient.get()
         .exchange();
 ```
 
-`SESSION` là tên thường gặp của WebSession mặc định, **không bắt buộc cho mọi dự án**; nếu cấu hình cookie khác, lấy tên đúng theo response. Import `org.springframework.http.ResponseCookie`, `java.net.URI` và các class test tương ứng.
+`SESSION` is the common default name for WebSession, **not mandatory for every project**; if a custom cookie name is configured, extract the exact name from the response. Import `org.springframework.http.ResponseCookie`, `java.net.URI`, and the corresponding test classes.
 
-Nếu test client có cookie jar hoặc được dùng lại trong nhiều test, phải cô lập trạng thái để không nhận nhầm session từ ca khác. Sau callback, kiểm success handler, SecurityContext và endpoint bảo vệ thay vì chỉ xem status trả về.
+If the test client holds a cookie jar or is reused across multiple tests, isolate state so one test never picks up another's session. After the callback, check the success handler, `SecurityContext`, and protected endpoints rather than only inspecting the returned status code.
 
-`webTestClient.mutateWith(mockOidcLogin())` gắn Authentication giả và **bỏ qua callback**, nên không dùng để kết luận cookie hoặc state đi qua IdP. WebTestClient tự nó cũng không mô phỏng đầy đủ quyết định gửi cookie `SameSite` của browser thật.
+`webTestClient.mutateWith(mockOidcLogin())` attaches a mock Authentication and **bypasses the callback**, so it cannot be used to conclude cookies or state survived an IdP round-trip. Nor does `WebTestClient` itself fully simulate a real browser's `SameSite` cookie-sending decisions.
 
-## 14. Live HTTPS integration: kiểm tra chính xác response qua proxy
+## 14. Live HTTPS Integration: Inspecting Exact Responses Through the Proxy
 
-Khi bắt đầu kiểm đường triển khai thật, hãy kết nối **địa chỉ public của môi trường test** qua HTTPS, không gọi cổng nội bộ. Một HTTP client cho phép xem riêng từng redirect và header:
+When testing the real deployment path, connect to **the test environment's public address** over HTTPS rather than calling an internal port. An HTTP client that lets you inspect each redirect and header individually:
 
 ```java
 import java.net.URI;
@@ -578,17 +578,17 @@ assertThat(location).startsWith(
 
 List<String> cookies =
         response.headers().allValues("Set-Cookie");
-// Nếu session cookie được phát tại bước này,
-// kiểm Secure, HttpOnly, SameSite, Path/Domain theo contract.
+// If a session cookie is issued at this step,
+// verify Secure, HttpOnly, SameSite, and Path/Domain against the contract.
 ```
 
-Đoạn này là một **mẫu smoke test**, không thể chạy với tên miền `example.test` nếu chưa dựng DNS, TLS certificate và IdP giả lập cho môi trường test. Vì cần chứng minh TLS thực, không “sửa” lỗi chứng chỉ bằng cách tắt kiểm TLS hostname/certificate trong HTTP client. Dùng CA nội bộ được cài tin cậy trong môi trường thử nghiệm.
+This is a **smoke test template**; it cannot run against `example.test` without DNS, TLS certificates, and a mock IdP set up for the test environment. Since real TLS must be verified, never "fix" certificate errors by disabling TLS hostname/certificate verification in the HTTP client. Use an internal CA trusted in the test environment.
 
-Chủ động dùng `Redirect.NEVER` để quan sát `Location` và `Set-Cookie` tại từng bước. Nếu HTTP client tự động follow mọi redirect, rất dễ chỉ thấy trang cuối và bỏ lỡ redirect sai origin, cookie được phát ở bước đầu, hoặc redirect loop.
+Intentionally use `Redirect.NEVER` to inspect `Location` and `Set-Cookie` at every step. If an HTTP client automatically follows all redirects, it is easy to see only the final page and miss a wrong-origin redirect, a cookie issued at an early step, or a redirect loop.
 
-### Test Secure/HttpOnly/SameSite cookie qua proxy
+### Testing Secure/HttpOnly/SameSite cookies through the proxy
 
-Khi endpoint tạo session và response thực sự phát cookie:
+When an endpoint creates a session and the response genuinely emits a cookie:
 
 ```java
 assertThat(cookies).anySatisfy(setCookie -> {
@@ -598,26 +598,26 @@ assertThat(cookies).anySatisfy(setCookie -> {
 });
 ```
 
-Đây là assertion minh họa cho contract **SameSite=Lax**; nếu ứng dụng dùng cookie khác hoặc flow cần `SameSite=None; Secure`, kỳ vọng phải thay theo policy đã được phê duyệt. Hãy parse cookie attributes đúng chuẩn khi test nghiêm túc; substring đơn giản có thể cho false positive nếu không kiểm rõ cookie name và thuộc tính riêng.
+This is an illustrative assertion for a **SameSite=Lax** contract; if the app uses a different cookie or a flow requires `SameSite=None; Secure`, update expectations to match the approved policy. Parse cookie attributes properly in rigorous tests; simple substring checks can yield false positives if the cookie name and individual attributes are not explicitly verified.
 
-Một số container/session manager chỉ phát cookie khi session được tạo, chứ không phải trên mọi request. Trước khi assert `Set-Cookie`, phải chọn request thật sự tạo/cập nhật session; một response không có cookie ở endpoint public không tự là lỗi.
+Some containers/session managers only emit cookies when a session is created, not on every request. Before asserting `Set-Cookie`, pick a request that actually creates/updates a session; a cookie-less response on a public endpoint is not automatically an error.
 
-Điều live HTTP client vẫn **chưa** chứng minh: browser gửi cookie ở cross-site redirect theo `SameSite`, UI login hoạt động, JavaScript/cookie policies trong Chrome/Firefox/Safari, hoặc IdP có thể render trong iframe. Những tình huống này cần browser end-to-end.
+What a live HTTP client still **does not** prove: whether a browser sends cookies on cross-site redirects per `SameSite`, whether the login UI works, JavaScript/cookie policies in Chrome/Firefox/Safari, or whether the IdP renders in an iframe. Those cases require browser end-to-end tests.
 
-## 15. Browser-level E2E: xác minh hành vi không thể mô phỏng bằng MockMvc
+## 15. Browser-Level E2E: Verifying Behaviors MockMvc Cannot Simulate
 
-Một bài kiểm thử browser cấp cao dùng trình duyệt thật hoặc browser automation có thể quan sát:
+A high-level browser test using a real browser or browser automation can observe:
 
-1. Browser vào `https://portal.example.test/reports` khi chưa login.
-2. Spring Security lưu saved request nếu cấu hình và chuyển người dùng vào login/IdP.
-3. IdP thử nghiệm hiển thị giao diện đăng nhập, người dùng test đăng nhập.
-4. Browser quay về đúng public callback với authorization code và state.
-5. Browser **thực sự gửi session cookie** đến callback; request đúng Host/Path/Scheme.
-6. Server đổi code lấy token, xác minh ID token nếu OIDC, tạo Authentication.
-7. Browser nhận cookie sau login, theo redirect đến trang đã lưu.
-8. `GET /reports` trả nội dung của user đã đăng nhập.
-9. Một request không đủ quyền đến endpoint nhạy cảm bị từ chối (403 hoặc giao diện lỗi phù hợp).
-10. Sau logout, cùng browser không còn truy cập được nội dung bảo vệ bằng session cũ.
+1. The browser visits `https://portal.example.test/reports` while unauthenticated.
+2. Spring Security saves the request if configured and redirects the user to login/IdP.
+3. The test IdP displays its login UI, and the test user logs in.
+4. The browser returns to the exact public callback with authorization code and state.
+5. The browser **genuinely sends the session cookie** to the callback; the request targets the right Host/Path/Scheme.
+6. The server exchanges the code for tokens, verifies the ID token if OIDC, and builds Authentication.
+7. The browser receives the post-login cookie and follows the redirect to the saved page.
+8. `GET /reports` returns the logged-in user's content.
+9. An unauthorized request to a sensitive endpoint is rejected (403 or an appropriate access-denied page).
+10. After logout, the same browser can no longer access protected content using the old session.
 
 ```mermaid
 sequenceDiagram
@@ -626,144 +626,144 @@ sequenceDiagram
     participant Proxy as Reverse Proxy
     participant App as Spring Security
     participant IdP as Test IdP
-    User->>Browser: Mở /reports qua HTTPS
-    Browser->>Proxy: GET /reports (chưa đăng nhập)
-    Proxy->>App: Request qua trusted forwarding
-    App-->>Browser: Login redirect / authorization redirect + cookie
-    Browser->>IdP: Điều hướng và đăng nhập
+    User->>Browser: Open /reports over HTTPS
+    Browser->>Proxy: GET /reports (unauthenticated)
+    Proxy->>App: Request via trusted forwarding
+    App-->>Browser: Login / authorization redirect + cookie
+    Browser->>IdP: Navigate and sign in
     IdP-->>Browser: Callback GET code/state
-    Browser->>Proxy: Callback + cookie theo browser policy
-    Proxy->>App: Callback, cookie còn hợp lệ
-    App->>IdP: Token exchange HTTPS
+    Browser->>Proxy: Callback + cookie per browser policy
+    Proxy->>App: Callback, cookie remains valid
+    App->>IdP: HTTPS token exchange
     IdP-->>App: Token / ID token
     App-->>Browser: Login success + session cookie/redirect
     Browser->>Proxy: GET /reports
-    Proxy->>App: Đã xác thực, đủ quyền
-    App-->>Browser: 200 dữ liệu được phép
+    Proxy->>App: Authenticated, sufficient authority
+    App-->>Browser: 200 authorized data
 ```
 
-Hãy kiểm tra **network trace** và cookie store của browser trong môi trường test nhưng **không xuất token, session ID hay authorization code vào artifact công khai**. Với test automation, nên chỉ lưu thông tin đã được lược bỏ: request path, redirect host/path, thuộc tính cookie, trạng thái có/không có Authentication.
+Inspect **network traces** and the browser's cookie store in the test environment, while **never exporting real tokens, session IDs, or authorization codes into public artifacts**. In test automation, retain only sanitized metadata: request paths, redirect hosts/paths, cookie attributes, and authenticated/unauthenticated state.
 
-Một browser test phải dùng **địa chỉ public qua proxy**, không điều hướng thẳng tới `http://app:8080`. Nếu test “thành công” bằng việc set cookie thủ công mà browser sẽ không bao giờ chấp nhận theo SameSite/Domain/Secure policy, kết quả đó chỉ xác nhận đường backend chứ chưa xác nhận luồng browser.
+A browser test must use **the public address through the proxy**, never navigating directly to `http://app:8080`. If a test "passes" only by manually injecting a cookie that a real browser would never accept under SameSite/Domain/Secure policies, that result only validates the backend path, not the browser flow.
 
-### Tách browser và IdP thử nghiệm khỏi production
+### Isolating test browsers and test IdPs from production
 
-Sử dụng IdP kiểm soát được với client registration, signing keys và test accounts riêng. Tài khoản production, client secret production hoặc access token người dùng thật không cần thiết cho bài test. Nếu môi trường dùng browser automation, hãy đưa secret test qua secret manager/CI variables; không nhúng chúng vào screenshot hoặc trace.
+Use a controlled IdP with dedicated client registrations, signing keys, and test accounts. Production accounts, production client secrets, and real user access tokens are unnecessary for tests. In browser automation environments, pass test secrets via secret managers/CI variables; never embed them in screenshots or traces.
 
-Khi IdP thử nghiệm hỗ trợ nhiều response mode, có thể tạo hai bài test độc lập:
+When the test IdP supports multiple response modes, create two independent tests:
 
-- **Authorization Code + GET callback:** kỳ vọng session cookie được gửi với SameSite policy phù hợp; `state` khớp.
-- **form_post callback:** quan sát browser có gửi session cookie trong cross-site POST không; nếu không, xác nhận nguyên nhân và lựa chọn giải pháp đã được phê duyệt thay vì tắt kiểm state.
+- **Authorization Code + GET callback:** expect the session cookie to be sent under the right SameSite policy; `state` matches.
+- **form_post callback:** observe whether the browser sends the session cookie in a cross-site POST; if not, identify the root cause and adopt an approved solution rather than disabling state checks.
 
-## 16. Mô phỏng các lỗi mà môi trường localhost che giấu
+## 16. Modeling Bugs That Localhost Environments Hide
 
-| Tình huống | Test localhost dễ bỏ sót | Bằng chứng cần thu ở gần production |
+| Scenario | What localhost tests easily miss | Evidence needed close to production |
 |---|---|---|
-| TLS terminated ở proxy | App nghĩ request dùng HTTP | Browser HTTPS và `redirect_uri` dùng HTTPS |
-| Forwarded proto thiếu | `http://localhost` vẫn hoạt động | Public `Location` không rơi về HTTP |
-| Forwarded host giả mạo | Direct MockMvc chấp nhận header bất kỳ | Proxy strip/overwrite header, không open redirect |
-| Forwarded prefix sai | App chạy tại path gốc | Callback path đúng external prefix |
-| Host/port sai | Local IDP chấp nhận localhost | Allowlist IdP khớp URI public chính xác |
-| Cookie thiếu Secure | Local HTTP vẫn nhận cookie | `Set-Cookie` thực qua HTTPS và browser chỉ gửi an toàn |
-| Cookie sai Domain/Path | Các endpoint local cùng host/path | Cookie xuất hiện trong callback request đúng đường dẫn |
-| SameSite=Strict | Direct callback test tự gắn session | Browser cross-site GET callback không mất state |
-| SameSite=Lax với form_post | HTTP test client tự gửi cookie trong POST | Browser có gửi cookie ở cross-site POST hay không |
-| Session chỉ ở bộ nhớ replica A | Chỉ chạy một instance | Callback sang replica B vẫn tìm được state |
-| Session fixation/rotation | Test giữ cứng một session ID | Browser nhận và dùng ID mới sau login |
-| Redirect loop HTTP→HTTPS | Mock request không qua edge | HTTPS public request ổn định, không bị 302 vô hạn |
-| Saved request sai đường dẫn | Truy cập thẳng trang login | Sau login quay về đúng path được phép |
-| Open redirect qua `next` | Chỉ test redirect nội bộ | External URL độc hại bị chặn |
-| Token/JWKS network | `mockOidcLogin()` bỏ qua IdP | Token/JWKS test được xác minh qua back-channel |
-| Cookie logout sai Path | Unit test chỉ xóa session trong memory | Browser không gửi session cũ sau logout |
+| TLS terminated at proxy | App thinks requests use HTTP | Browser HTTPS and HTTPS `redirect_uri` |
+| Missing forwarded proto | `http://localhost` still works | Public `Location` does not downgrade to HTTP |
+| Spoofed forwarded host | Direct MockMvc accepts arbitrary headers | Proxy strips/overwrites headers, no open redirect |
+| Wrong forwarded prefix | App runs at root path | Callback path matches external prefix |
+| Wrong host/port | Local IdP accepts localhost | IdP allowlist matches exact public URI |
+| Cookie missing Secure | Local HTTP still accepts cookie | Real `Set-Cookie` over HTTPS and browser sends securely |
+| Cookie wrong Domain/Path | Local endpoints share host/path | Cookie appears on callback request at the exact path |
+| SameSite=Strict | Direct callback test manually attaches session | Browser cross-site GET callback retains state |
+| SameSite=Lax with form_post | HTTP test client forces cookie in POST | Whether browser sends cookie on cross-site POST |
+| Session only in replica A's memory | Only one instance running | Callback routed to replica B still finds state |
+| Session fixation/rotation | Test pins a fixed session ID | Browser receives and uses the new ID after login |
+| HTTP→HTTPS redirect loop | Mock requests bypass edge | Public HTTPS requests stay stable without infinite 302s |
+| Saved request wrong path | Visiting login page directly | Post-login returns to the allowed original path |
+| Open redirect via `next` | Only tested internal redirects | Malicious external URLs are blocked |
+| Token/JWKS networking | `mockOidcLogin()` skips IdP | Test tokens/JWKS verified over back-channel |
+| Logout cookie wrong Path | Unit test only clears in-memory session | Browser stops sending old session after logout |
 
-### Không nhầm CORS với browser redirect
+### Do not confuse CORS with browser redirects
 
-OAuth2 Authorization Code thường dùng **top-level browser navigation** giữa application và IdP, không phải một `fetch()` cross-origin từ JavaScript. Do đó, lỗi browser không gửi cookie trong redirect **không tự động là lỗi CORS**.
+OAuth2 Authorization Code typically uses **top-level browser navigation** between the application and the IdP, not a cross-origin `fetch()` from JavaScript. Consequently, a browser failing to send cookies on a redirect is **not automatically a CORS error**.
 
-CORS liên quan đến cross-origin HTTP request do script/API thực hiện và preflight khi điều kiện áp dụng. Mở `Access-Control-Allow-Origin: *` không làm cookie `SameSite=Lax` tự được gửi trong cross-site POST callback, và cũng không giải quyết redirect URI mismatch. Với API dùng credential/cookie qua XHR, CORS policy phải được cấu hình có chủ đích và không dùng wildcard origin kết hợp credentials một cách thiếu kiểm soát.
+CORS governs cross-origin HTTP requests initiated by scripts/APIs and preflight checks where applicable. Opening `Access-Control-Allow-Origin: *` will not make a `SameSite=Lax` cookie get sent in a cross-site POST callback, nor will it fix a redirect URI mismatch. For APIs using credentials/cookies via XHR, configure CORS intentionally and never combine wildcard origins with credentials carelessly.
 
-## 17. Test phân quyền sau login: phân biệt 401, 403 và redirect
+## 17. Testing Post-Login Authorization: Distinguishing 401, 403, and Redirects
 
-Proxy/HTTPS/cookie chỉ là **đường vận chuyển**. Đường này hoạt động đúng chưa đảm bảo endpoint được phân quyền đúng. Khi test gần production, nên có ít nhất các ca:
+Proxy/HTTPS/cookies are only the **transport path**. That path working properly does not guarantee endpoints are authorized correctly. When testing close to production, include at least these cases:
 
-| Trạng thái người dùng | Yêu cầu | Kỳ vọng theo cấu hình |
+| User state | Request | Expected per configuration |
 |---|---|---|
-| Anonymous | `GET /reports` cần login | Redirect đến login/IdP hoặc 401 tùy entry point |
-| Đăng nhập, thiếu `ROLE_REPORTS` | `GET /reports` | 403 hoặc trang access denied tương đương |
-| Đăng nhập, có `ROLE_REPORTS` | `GET /reports` | 200, trả dữ liệu của đúng người dùng |
-| Đăng nhập tenant A | `GET /tenants/B/reports` | Từ chối hoặc 404 che giấu theo domain policy |
-| Session hết hạn | `GET /reports` với cookie cũ | Không lấy được dữ liệu bảo vệ |
-| Đã logout | `GET /reports` với cookie cũ | Không được coi là authenticated |
-| API Resource Server có JWT sai chữ ký | Bearer request | 401 tại authentication layer |
-| API Resource Server JWT hợp lệ, thiếu scope | Bearer request | 403 theo authority policy |
+| Anonymous | `GET /reports` requiring login | Redirect to login/IdP or 401 depending on entry point |
+| Logged in, missing `ROLE_REPORTS` | `GET /reports` | 403 or equivalent access-denied page |
+| Logged in, has `ROLE_REPORTS` | `GET /reports` | 200, returns the right user's data |
+| Logged in as tenant A | `GET /tenants/B/reports` | Rejected or hidden 404 per domain policy |
+| Expired session | `GET /reports` with old cookie | Cannot retrieve protected data |
+| Logged out | `GET /reports` with old cookie | No longer treated as authenticated |
+| Resource Server API with invalid-signature JWT | Bearer request | 401 at authentication layer |
+| Resource Server API with valid JWT lacking scope | Bearer request | 403 per authority policy |
 
-Một request browser tới UI có thể nhận **302 đến trang login** khi chưa xác thực, trong khi REST API sử dụng Basic/Bearer entry point thường trả **401**. Đây là hai chính sách có thể hợp lệ. Điều cần chứng minh là user không được truy cập tài nguyên bảo vệ khi thiếu authentication, và thiếu quyền không bị nhầm với lỗi mạng/redirect.
+A browser request to a UI may receive a **302 to the login page** when unauthenticated, whereas a REST API using Basic/Bearer entry points typically returns **401**. Both are valid policies. What must be proven is that unauthenticated users cannot access protected resources, and missing authority is never confused with a network/redirect error.
 
-`MockMvc`/`WebTestClient` vẫn rất hữu ích ở tầng authorization: sử dụng `@WithMockUser`, `jwt()`/`mockJwt()`, `oidcLogin()`/`mockOidcLogin()` để dựng principal có/không có authority. Tuy nhiên, sau đó vẫn cần một integration test qua đường proxy/cookie để chứng minh **principal thực được tạo và duy trì đúng**.
+`MockMvc`/`WebTestClient` remain very useful at the authorization layer: use `@WithMockUser`, `jwt()`/`mockJwt()`, and `oidcLogin()`/`mockOidcLogin()` to supply principals with and without authorities. Still, follow up with an integration test through the proxy/cookie path to prove **real principals are created and maintained properly**.
 
-### CSRF và browser session
+### CSRF and browser sessions
 
-Với một ứng dụng dùng cookie làm phương tiện xác thực tự động của browser, cần kiểm chính sách CSRF cho các request thay đổi dữ liệu:
+For an application relying on cookies as the browser's automatic authentication mechanism, verify CSRF policies for state-changing requests:
 
-- Session hợp lệ và đủ authority **không mặc nhiên** có CSRF token hợp lệ.
-- Một POST thiếu CSRF token có thể bị từ chối 403 trước controller.
-- Một POST hợp lệ cần authority đúng **và** token CSRF theo cơ chế ứng dụng.
-- Bearer API stateless với credential không được browser tự động gắn có thể có threat model khác; đừng kết luận mọi API đều phải có cùng cấu hình CSRF.
+- A valid session and sufficient authority do **not automatically** include a valid CSRF token.
+- A POST missing a CSRF token can be rejected with 403 before reaching the controller.
+- A valid POST requires both the right authority **and** a CSRF token per the application's mechanism.
+- Stateless Bearer APIs whose credentials are never automatically attached by browsers have a different threat model; do not assume every API must share the same CSRF configuration.
 
-Cookie `SameSite` không thay thế kiểm CSRF cho mọi mô hình; một test login thành công không phải bằng chứng POST được bảo vệ.
+`SameSite` cookies do not replace CSRF checks for all architectures; a successful login test does not prove POST endpoints are protected.
 
-## 18. Quy trình điều tra khi lỗi chỉ xảy ra sau triển khai
+## 18. Investigation Workflow When Bugs Only Appear After Deployment
 
-Khi test nội bộ pass nhưng production/staging thất bại, thu thông tin theo trình tự:
+When local tests pass but staging/production fails, gather evidence in sequence:
 
-1. **Vẽ topology:** browser → edge TLS → proxy → backend → IdP. Ghi rõ public scheme/host/path và backend URL.
-2. **Quan sát Location đầu tiên:** browser bắt đầu đăng nhập tại host nào, chuyển đến IdP nào, `redirect_uri` được encode thành giá trị gì?
-3. **Đối chiếu allowlist:** URI gửi sang IdP phải trùng client registration đã phê duyệt.
-4. **Kiểm cookie ở bước khởi tạo:** browser có nhận session cookie không; có bị cảnh báo Secure/SameSite/Domain/Path không?
-5. **Kiểm callback:** method GET hay POST; cookie nào đã được gửi; `state` có tương ứng với authorization request ban đầu không?
-6. **Kiểm phiên qua replicas:** authorization request và context có tồn tại ở backend nhận callback không?
-7. **Kiểm back-channel:** token endpoint, TLS, client authentication, PKCE và ID token/JWKS/issuer; đừng đổ mọi lỗi vào cookie.
-8. **Kiểm sau đăng nhập:** `Location` success, session cookie mới, SecurityContext, authorities, saved request và redirect loop.
-9. **Kiểm negative cases:** anonymous/thiếu quyền/cross-tenant, callback sai state và cookie hết hạn vẫn bị từ chối.
-10. **Kiểm trust boundary:** header forwarding giả mạo từ ngoài không đổi public origin hoặc redirect target; app không truy cập trực tiếp qua host nội bộ.
+1. **Draw the topology:** browser → edge TLS → proxy → backend → IdP. Record public scheme/host/path and backend URLs.
+2. **Inspect the first Location:** which host does the browser start login at, which IdP is it redirected to, and what exact encoded value is in `redirect_uri`?
+3. **Compare against allowlist:** the URI sent to the IdP must match the approved client registration.
+4. **Inspect cookies at initiation:** did the browser receive a session cookie; are there Secure/SameSite/Domain/Path warnings?
+5. **Inspect the callback:** is the method GET or POST; which cookies were sent; does `state` match the original authorization request?
+6. **Check sessions across replicas:** do the authorization request and context exist on the backend instance handling the callback?
+7. **Check the back-channel:** token endpoint, TLS, client authentication, PKCE, and ID token/JWKS/issuer; do not blame every failure on cookies.
+8. **Check post-login behavior:** success `Location`, new session cookie, SecurityContext, authorities, saved requests, and redirect loops.
+9. **Check negative cases:** anonymous/missing-authority/cross-tenant requests, mismatched-state callbacks, and expired cookies still get rejected.
+10. **Check trust boundaries:** external spoofed forwarding headers cannot alter the public origin or redirect target; the app is not reachable directly via internal hostnames.
 
-Không ghi toàn bộ `Cookie`, `Authorization`, `code`, `id_token` hoặc `client_secret` trong log để debug. Thay bằng correlation ID, registrationId, trạng thái cookie có/không có, HTTP status, public host đã chuẩn hóa và điểm thất bại trong flow.
+Never log full `Cookie`, `Authorization`, `code`, `id_token`, or `client_secret` values while debugging. Log correlation IDs, `registrationId`, cookie presence/absence, HTTP status codes, normalized public hosts, and the exact failure stage in the flow.
 
-## 19. Checklist nghiệm thu môi trường gần triển khai
+## 19. Pre-Production Environment Sign-Off Checklist
 
-Trước khi khẳng định luồng đăng nhập hoạt động:
+Before declaring the login flow ready:
 
-1. Public HTTPS endpoint sử dụng chứng chỉ được browser/test client tin cậy; không bỏ qua certificate validation.
-2. Proxy chỉ tin đúng header forwarding đã sanitize, backend không mở cổng trực tiếp trái chính sách.
-3. `redirect_uri` dùng public scheme/host/port/prefix chính xác và được đăng ký ở IdP.
-4. Chỉ có một đường giải thích forwarded headers rõ ràng, không rewrite hai lần.
-5. Login start có `state`, PKCE khi phù hợp và authorization request được lưu đủ lâu cho callback.
-6. Cookie phiên có `Secure`, `HttpOnly`, `Path`, `Domain`, `SameSite` theo policy; browser thực nhận và gửi lại.
-7. GET callback và form_post callback (nếu dùng) được kiểm đúng theo browser cookie behavior.
-8. Callback sai state/thiếu session không tạo authentication.
-9. Token endpoint/JWKS/ID token được kiểm qua mock IdP hoặc test IdP thật; không thay hoàn toàn bằng `mockOidcLogin()`.
-10. Session vẫn hoạt động qua các replicas hoặc có chiến lược lưu state đã được kiểm.
-11. Redirect sau login không rơi về HTTP/internal hostname; không có redirect loop hoặc open redirect.
-12. Login thành công tạo quyền đúng; request anonymous, thiếu quyền và cross-tenant bị từ chối.
-13. Logout/session expiry khiến cookie cũ không còn mở tài nguyên bảo vệ.
-14. Browser trace, log và CI artifacts không chứa secrets/tokens/cookie giá trị thật.
+1. Public HTTPS endpoints use certificates trusted by browsers/test clients; certificate validation is never disabled.
+2. Proxies trust only sanitized forwarding headers, and backends expose no direct ports bypassing policy.
+3. `redirect_uri` uses the exact public scheme/host/port/prefix and is registered at the IdP.
+4. There is a single clear layer interpreting forwarded headers, with no double-rewriting.
+5. Login initiation includes `state`, PKCE when applicable, and the authorization request stays stored long enough for the callback.
+6. Session cookies carry `Secure`, `HttpOnly`, `Path`, `Domain`, and `SameSite` per policy; real browsers accept and resend them.
+7. GET callbacks and `form_post` callbacks (if used) are tested against real browser cookie behavior.
+8. Callbacks with wrong `state`/missing sessions do not create authentication.
+9. Token endpoint/JWKS/ID tokens are tested via a mock IdP or real test IdP, not replaced entirely with `mockOidcLogin()`.
+10. Sessions work across replicas or follow a verified state-storage strategy.
+11. Post-login redirects do not fall back to HTTP/internal hostnames; no redirect loops or open redirects exist.
+12. Successful login grants the right authorities; anonymous, insufficient-authority, and cross-tenant requests are rejected.
+13. Logout/session expiry prevents old cookies from opening protected resources.
+14. Browser traces, logs, and CI artifacts contain no real secrets/tokens/cookie values.
 
-## 20. Bài thực hành tổng hợp
+## 20. Comprehensive Practice Exercise
 
-Một dịch vụ báo cáo có UI browser dùng OIDC Login và API nhận Bearer JWT. Bên ngoài là `https://portal.example.test/app`; bên trong một hoặc hai replica chạy HTTP sau proxy. IdP thử nghiệm là `https://id.example.test`, scope OIDC có `openid` và callback public phải là `https://portal.example.test/app/login/oauth2/code/corporate`.
+A reporting service has a browser UI using OIDC Login and an API accepting Bearer JWTs. Externally it is served at `https://portal.example.test/app`; internally, one or two replicas run HTTP behind a proxy. The test IdP is `https://id.example.test`, OIDC scopes include `openid`, and the public callback must be `https://portal.example.test/app/login/oauth2/code/corporate`.
 
-Hãy hoàn thành:
+Complete the following:
 
-1. Vẽ topology và xác định nơi TLS termination; ghi rõ public path prefix, backend path, trusted forwarding policy.
-2. Cấu hình `ClientRegistration.redirectUri` và các thành phần proxy/base-path nhất quán. Viết `MockMvc` test parse `Location`, assert `redirect_uri` đúng URL public.
-3. Chuyển bài test sang WebFlux/WebTestClient nếu ứng dụng Reactive; giải thích khác nhau giữa `MockHttpSession` và WebSession.
-4. Khởi tạo login qua proxy thật với HTTP client không auto-follow redirect, kiểm public `Location`, chứng chỉ HTTPS và cookie attributes.
-5. Dùng browser thật hoặc automation đăng nhập qua test IdP; xác minh cookie được gửi tại callback và session sau login hoạt động. Không tắt kiểm state.
-6. Tạo một cấu hình IdP dùng GET callback và một cấu hình dùng form_post nếu hệ thống hỗ trợ; kiểm tác động của `SameSite=Lax` và chính sách cookie được chọn.
-7. Chạy hai replica và điều hướng callback sang replica khác để phát hiện session store cục bộ.
-8. Kiểm request anonymous bị redirect/chặn, user đã login thiếu quyền bị từ chối, user đủ quyền được phép, JWT sai chữ ký và cross-tenant đều bị chặn.
-9. Gửi request với `X-Forwarded-Host` giả từ bên ngoài **qua proxy test**, xác minh proxy không cho nó thay public redirect host; thử tham số `next` trỏ ra ngoài và kiểm open-redirect policy.
-10. Test HTTP→HTTPS upgrade, không redirect loop, logout, cookie/session expiry và truy cập lại URL đã lưu.
-11. Lập bảng kết quả gồm URL public, redirect URI decode, trạng thái TLS, cookie flags, callback method, session persistence, HTTP status và điểm thất bại. Không lưu giá trị cookie hoặc code thật.
+1. Draw the topology and identify where TLS terminates; document the public path prefix, backend path, and trusted forwarding policy.
+2. Configure `ClientRegistration.redirectUri` and consistent proxy/base-path settings. Write a `MockMvc` test parsing `Location` and asserting `redirect_uri` matches the exact public URL.
+3. Port the test to WebFlux/WebTestClient if the application is Reactive; explain the difference between `MockHttpSession` and `WebSession`.
+4. Initiate login through the real proxy using an HTTP client that does not auto-follow redirects, inspecting public `Location`, HTTPS certificates, and cookie attributes.
+5. Use a real browser or automation to sign in through the test IdP; verify the cookie is sent on the callback and the post-login session works. Do not disable `state` checks.
+6. Set up one IdP configuration using a GET callback and another using `form_post` if supported; observe the impact of `SameSite=Lax` and the chosen cookie policy.
+7. Run two replicas and route the callback to the other replica to catch local in-memory session storage.
+8. Verify anonymous requests are redirected/blocked, logged-in users lacking authority are rejected, authorized users succeed, invalid-signature JWTs are rejected, and cross-tenant access is blocked.
+9. Send requests with a spoofed `X-Forwarded-Host` from outside **through the test proxy**, confirming the proxy prevents it from altering the public redirect host; test an external `next` parameter to verify open-redirect protection.
+10. Test HTTP→HTTPS upgrades, absence of redirect loops, logout, cookie/session expiry, and saved-URL re-entry.
+11. Compile a results table containing public URL, decoded redirect URI, TLS status, cookie flags, callback method, session persistence, HTTP status, and failure points. Never record real cookie values or authorization codes.
 
-**Tiêu chí hoàn thành:** Có bằng chứng độc lập cho **đúng public origin qua trusted proxy**, **HTTPS và cookie browser thật**, **session/state qua callback**, **login/token verification**, và **authorization của request sau login**. Test localhost với `@WithMockUser`, `oidcLogin()` hoặc `mockJwt()` có ích ở tầng thấp, nhưng **không đủ** để tuyên bố luồng proxy–HTTPS–cookie–redirect đã sẵn sàng triển khai.
+**Completion criteria:** Independent proof exists for **exact public origin via trusted proxy**, **real HTTPS and browser cookies**, **session/state across callbacks**, **login/token verification**, and **post-login request authorization**. Localhost tests with `@WithMockUser`, `oidcLogin()`, or `mockJwt()` are helpful at lower layers, but **insufficient** to declare the proxy–HTTPS–cookie–redirect flow production-ready.

@@ -1,132 +1,132 @@
-# Đánh đổi giữa độ liên quan, tính mới và thứ tự thời gian
+# Trade-offs Between Relevance, Recency, and Chronological Order
 
-> **Chương:** Bộ nhớ ngữ nghĩa  
+> **Chapter:** Semantic Memory  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Ngữ cảnh:** Quản lý hội thoại trong Spring AI bằng `ChatMemory`, `ChatMemoryRepository`, Advisor của `ChatClient` và truy hồi ký ức từ `VectorStore`. Bài nhấn mạnh tính đúng của thông tin, quyền riêng tư, chi phí và tính nhất quán.  
-> **Nhánh thực hành:** Spring AI **2.0.x**; ví dụ Java dùng Java 17+. Phần lưu ý cuối bài so sánh với Spring AI 2.1.x.
+> **Context:** Managing conversations in Spring AI with `ChatMemory`, `ChatMemoryRepository`, `ChatClient` Advisors, and retrieving memories from `VectorStore`. The lesson emphasizes factual accuracy, privacy, cost, and consistency.  
+> **Practice branch:** Spring AI **2.0.x**; Java examples target Java 17+. End-of-lesson notes compare with Spring AI 2.1.x.
 
-## 1. Vấn đề: “liên quan nhất” chưa chắc “đúng nhất”
+## 1. The problem: "most relevant" is not always "most accurate"
 
-Trợ giảng AI có thể được hỏi: **“Theo kế hoạch mới nhất, tôi sẽ học phần nào vào thứ Sáu?”**. Hệ thống có hàng trăm thông điệp đã được lưu trong Vector Store. Một thông điệp cũ ghi “Thứ Sáu học JDBC” rất giống với câu hỏi hiện tại, trong khi thông điệp mới hơn nói “Đổi lịch, thứ Sáu học Spring AI Memory Advisors”.
+An AI teaching assistant might be asked: **"According to the latest plan, which module am I studying on Friday?"**. The system holds hundreds of messages stored in a Vector Store. An older message reading "Study JDBC on Friday" closely matches the current question, whereas a newer message says "Plan changed: study Spring AI Memory Advisors on Friday."
 
-Nếu chỉ tìm những vector gần nhất, mô hình có thể trả lời **JDBC**, dù học viên đã đổi lịch. Nếu chỉ lấy những thông điệp mới nhất, hệ thống lại có thể bỏ sót một sở thích lâu dài đã được nói từ vài tuần trước. Nếu sắp xếp các kết quả theo điểm tương đồng rồi cho model đọc như một transcript, thứ tự các sự kiện sẽ bị đảo.
+If you only fetch the nearest vectors, the model may answer **JDBC**, even though the learner changed the schedule. If you only fetch the newest messages, the system may miss a long-standing preference mentioned weeks ago. If you sort results by similarity score and hand them to the model as if they were a transcript, event chronology gets scrambled.
 
-Một hệ thống semantic memory tốt phải cân nhắc ba tiêu chí **độc lập**:
+A sound semantic memory system must weigh three **independent** criteria:
 
-| Tiêu chí | Câu hỏi cần trả lời | Tín hiệu thường dùng | Rủi ro nếu ưu tiên tuyệt đối |
+| Criterion | Question to answer | Typical signals | Risk if prioritized exclusively |
 | --- | --- | --- | --- |
-| **Độ liên quan (relevance)** | Ký ức nào nói về chủ đề câu hỏi? | Similarity của embedding, điểm reranker, từ khóa, entity | Chọn thông tin rất giống nhưng đã lỗi thời |
-| **Tính mới (recency/freshness)** | Dữ kiện nào được cập nhật gần đây? | `occurredAt`, `recordedAt`, phiên bản, trạng thái hiệu lực | Bỏ quên sự thật cũ nhưng vẫn đúng |
-| **Thứ tự thời gian (chronology)** | Các sự kiện diễn ra theo trình tự nào? | `conversationId`, `sequenceId`, timestamp, quan hệ sửa đổi | Không chọn ra ký ức liên quan nếu chỉ đọc tuần tự mọi thứ |
+| **Relevance** | Which memories address the question's topic? | Embedding similarity, reranker score, keywords, entities | Picking highly similar yet outdated information |
+| **Recency / freshness** | Which facts were updated recently? | `occurredAt`, `recordedAt`, version, active status | Dropping older facts that are still valid |
+| **Chronology** | In what order did events happen? | `conversationId`, `sequenceId`, timestamps, revision links | Failing to locate relevant memories if everything is read sequentially |
 
-**Không thể thay thế ba tiêu chí cho nhau.** Similarity không mang nghĩa “đúng hiện tại”; thời gian gần nhất không bảo đảm liên quan; sắp theo thời gian chỉ thay đổi **cách trình bày**, không tự chứng minh tính hiệu lực của dữ kiện.
+**These three criteria cannot substitute for one another.** Similarity does not mean "currently true"; recent timestamps do not guarantee relevance; chronological sorting only changes **presentation**, without proving a fact's validity.
 
-Sau bài này, bạn sẽ biết giải thích các đánh đổi, thiết kế metadata, sử dụng `VectorStoreChatMemoryAdvisor` đúng phạm vi, xây pipeline lọc–truy hồi–xếp hạng lại–khôi phục thứ tự và kiểm thử trường hợp dữ kiện bị sửa đổi.
+After this lesson, you will know how to explain these trade-offs, design metadata, use `VectorStoreChatMemoryAdvisor` within its proper scope, build a filter–retrieve–rerank–reorder pipeline, and test mutable-fact scenarios.
 
-## 2. Ba loại “bộ nhớ” trong một ứng dụng Spring AI
+## 2. Three types of "memory" in a Spring AI application
 
-### 2.1. Cửa sổ thông điệp gần đây
+### 2.1. Recent message window
 
-`MessageWindowChatMemory` quản lý một tập message theo conversation ID, thường là những lượt gần nhất. `MessageChatMemoryAdvisor` đưa chúng vào prompt như những đối tượng `Message` có role. Khi `maxMessages` bị vượt, các lượt cũ có thể bị loại khỏi **active memory**, ngay cả khi chúng vẫn cần được nhớ lâu dài.
+`MessageWindowChatMemory` manages a set of messages per conversation ID, typically the most recent turns. `MessageChatMemoryAdvisor` injects them into the prompt as role-tagged `Message` objects. When `maxMessages` is exceeded, older turns can be evicted from **active memory**, even when still needed long-term.
 
-Ưu điểm: dễ giữ mạch đối thoại mới diễn ra và trật tự USER/ASSISTANT. Nhược điểm: không tìm lại được một sự kiện rất cũ chỉ vì sự kiện đó có ý nghĩa với câu hỏi hiện tại.
+Strength: easily preserves recent dialogue flow and USER/ASSISTANT ordering. Weakness: cannot recover a very old event solely because that event is meaningful to the current question.
 
-### 2.2. Bộ nhớ ngữ nghĩa (semantic memory)
+### 2.2. Semantic memory
 
-`VectorStoreChatMemoryAdvisor` sử dụng `VectorStore` để lưu và truy hồi những message **gần với truy vấn về ý nghĩa**. Với Spring AI 2.0.x, nó gắn kết quả vào **phần system prompt dưới dạng văn bản**, không tái tạo toàn bộ message history theo thứ tự thời gian. Nó phù hợp khi kho ký ức lớn, chủ đề có thể được hỏi lại sau nhiều lượt.
+`VectorStoreChatMemoryAdvisor` uses `VectorStore` to store and retrieve messages **semantically close to the query**. In Spring AI 2.0.x, it inserts results into the **system prompt as text**, rather than reconstructing full chronological message history. It shines when the memory store is large and topics resurface many turns later.
 
-Ưu điểm: truy hồi những ký ức liên quan dù đã rất cũ và dùng cách diễn đạt khác. Nhược điểm: similarity search thường xếp theo **độ gần vector**, không bảo đảm dữ kiện được chọn là bản cập nhật gần nhất hoặc nằm đúng vị trí trong một cuộc hội thoại nhiều bước.
+Strength: retrieves relevant memories even when very old and phrased differently. Weakness: similarity search typically ranks by **vector proximity**, without guaranteeing the chosen fact is the latest update or properly placed inside a multi-step dialogue.
 
-### 2.3. Lịch sử đầy đủ có thứ tự
+### 2.3. Complete ordered history
 
-Đây là kho transcript/event log do ứng dụng thiết kế để lưu các sự kiện theo `conversationId` và `sequenceId`; có thể sử dụng Spring Data, cơ sở dữ liệu riêng hoặc Session Memory ở nhánh mới. Nó giúp xác định “ai nói gì, vào lượt nào, trước hay sau một quyết định”.
+This is an application-designed transcript/event log storing events by `conversationId` and `sequenceId`; it may use Spring Data, a dedicated database, or Session Memory in newer branches. It answers "who said what, on which turn, before or after a decision."
 
-**Chat memory không đồng nghĩa chat history.** `ChatMemoryRepository` và Vector Store phục vụ chiến lược ngữ cảnh, không nên mặc định là hệ thống audit hoàn chỉnh. Khi cần trả lời chính xác “trước khi đổi lịch đã thống nhất gì?”, phải truy xuất timeline có thứ tự và dữ liệu nguồn đáng tin cậy.
+**Chat memory is not synonymous with chat history.** `ChatMemoryRepository` and Vector Store serve context strategies and should not be assumed to be a complete audit system. When asked "what exactly was agreed before changing the schedule?", query an ordered timeline and authoritative source data.
 
 ```mermaid
 flowchart TD
-    Q["Câu hỏi hiện tại"] --> R{"Cần thông tin gì?"}
-    R -->|Mạch đối thoại gần đây| W["MessageWindowChatMemory<br/>lượt gần nhất, có role"]
-    R -->|Thông tin liên quan lâu dài| V["VectorStore<br/>similarity search"]
-    R -->|Diễn biến, cập nhật, audit| H["Chat history / event log<br/>sequence + version"]
-    W --> P["Kết hợp ngữ cảnh hợp lệ"]
+    Q["Current question"] --> R{"What info is needed?"}
+    R -->|Recent dialogue thread| W["MessageWindowChatMemory<br/>latest turns, with roles"]
+    R -->|Long-term relevant facts| V["VectorStore<br/>similarity search"]
+    R -->|Progression, updates, audit| H["Chat history / event log<br/>sequence + version"]
+    W --> P["Combine authorized context"]
     V --> P
     H --> P
-    P --> M["ChatClient / ChatModel"]
+    P --> M["ChatClient / Chat Model"]
 ```
 
-Không phải request nào cũng phải truy cả ba nguồn. Chọn **nguồn có thẩm quyền theo loại câu hỏi** sẽ giảm độ trễ, token và rủi ro trả lời sai.
+Not every request must hit all three sources. Picking the **authoritative source per question type** lowers latency, token cost, and error risk.
 
-## 3. Ví dụ xuyên suốt: thông tin cũ và cập nhật mới
+## 3. Running example: old info and new updates
 
-Giả sử cùng một học viên và một cuộc hội thoại có các sự kiện:
+Suppose within one learner's conversation we have these events:
 
-| `sequenceId` | Ngày (ví dụ) | Role | Nội dung tóm tắt | Similarity với câu hỏi “thứ Sáu học gì?” |
+| `sequenceId` | Date (example) | Role | Summary content | Similarity to "what am I studying Friday?" |
 | ---: | --- | --- | --- | ---: |
-| 41 | 10/11/2026 | USER | “Thứ Sáu tôi dự định học JDBC.” | 0,94 |
-| 42 | 10/11/2026 | ASSISTANT | “Đã hiểu, kế hoạch là JDBC.” | 0,81 |
-| 58 | 22/11/2026 | USER | “Đổi kế hoạch: thứ Sáu học Spring AI Memory Advisors, không học JDBC nữa.” | 0,87 |
-| 59 | 22/11/2026 | ASSISTANT | “Đã cập nhật sang Spring AI Memory Advisors.” | 0,78 |
-| 65 | 28/11/2026 | USER | “Vậy theo kế hoạch mới nhất, thứ Sáu tôi học gì?” | *Truy vấn hiện tại* |
+| 41 | 2026-11-10 | USER | "On Friday I plan to study JDBC." | 0.94 |
+| 42 | 2026-11-10 | ASSISTANT | "Got it, the plan is JDBC." | 0.81 |
+| 58 | 2026-11-22 | USER | "Plan changed: study Spring AI Memory Advisors on Friday, not JDBC anymore." | 0.87 |
+| 59 | 2026-11-22 | ASSISTANT | "Updated to Spring AI Memory Advisors." | 0.78 |
+| 65 | 2026-11-28 | USER | "So according to the latest plan, what am I studying Friday?" | *Current query* |
 
-**Các điểm similarity là số minh họa**, không phải đầu ra đã đo từ model/vector database cụ thể.
+**Similarity scores are illustrative numbers**, not measured outputs from any specific model or vector database.
 
-Một phép tìm top-2 theo similarity có thể trả **#41 rồi #58**. Nếu model nhầm phần tử đầu là nguồn đúng nhất, nó sẽ nói JDBC. Ngược lại, nếu chỉ chọn ký ức được tạo trong 24 giờ gần nhất thì không tìm thấy cả #41 lẫn #58. Nếu sắp kết quả `#58, #41` nhưng **không ghi rõ thứ tự sự kiện**, model có thể coi JDBC là thay đổi sau cùng.
+A top-2 similarity search might return **#41 then #58**. If the model mistakes the first item for the most authoritative truth, it will say JDBC. Conversely, picking only memories created in the past 24 hours misses both #41 and #58. Returning `#58, #41` **without labeling event order** can lead the model to treat JDBC as the latest change.
 
-Kết luận đúng phải dựa trên **bằng chứng cập nhật**:
+The right conclusion depends on **update evidence**:
 
-- #41 là kế hoạch cũ.
-- #58 **thay thế** #41 và nêu rõ “không học JDBC nữa”.
-- #59 xác nhận việc cập nhật.
-- Kế hoạch **hiện hành** là Spring AI Memory Advisors.
+- #41 was the old plan.
+- #58 **supersedes** #41 and explicitly says "not JDBC anymore."
+- #59 confirms the update.
+- The **current** plan is Spring AI Memory Advisors.
 
-Để làm được điều này ổn định, hệ thống không chỉ chấm điểm giống nghĩa. Nó còn cần biết **đối tượng được sửa đổi** (ví dụ `factKey=friday-study-plan`), thời điểm, phiên bản và quan hệ `supersedes`.
+To do this reliably, the system must go beyond semantic scoring. It needs to know **what entity is being modified** (e.g., `factKey=friday-study-plan`), timestamps, versions, and `supersedes` links.
 
-## 4. Mô hình dữ liệu đề xuất cho semantic memory
+## 4. Proposed data model for semantic memory
 
-Một `Document` trong Vector Store thường lưu text và metadata. Nên bổ sung metadata theo nghiệp vụ **trước khi đánh embedding**, thay vì chỉ chèn một đoạn văn vào store rồi hy vọng tìm được thứ tự sau này.
+A `Document` in a Vector Store typically holds text and metadata. Attach domain metadata **before computing embeddings**, rather than stuffing raw prose into the store and hoping to recover ordering later.
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `tenantId` | `tenant-07` | Giới hạn dữ liệu khách hàng/nhóm |
-| `userId` | `learner-19` | Quyền đọc ký ức cá nhân |
-| `conversationId` | `thread-java-6` | Phân vùng một cuộc hội thoại |
-| `eventId` | `evt-000058` | Định danh sự kiện gốc, chống trùng khi index |
-| `sequenceId` | `58` | Xác định thứ tự có thẩm quyền trong conversation |
-| `occurredAtEpochMs` | mốc thời gian UTC dạng số | Khi sự kiện thực sự xảy ra |
-| `recordedAtEpochMs` | mốc thời gian UTC dạng số | Khi hệ thống nhận/ghi sự kiện |
-| `factKey` | `friday-study-plan` | Xác định những phiên bản của cùng một dữ kiện |
-| `revision` | `2` | Phiên bản cập nhật của dữ kiện |
-| `supersedesEventId` | `evt-000041` | Xác định dữ kiện cũ đã bị thay thế |
-| `validFrom`, `validTo` | mốc hiệu lực | Dữ kiện áp dụng từ lúc nào đến lúc nào |
-| `messageType` | `USER` hoặc `ASSISTANT` | Truy nguyên nguồn phát ngôn |
-| `source` | `chat`, `verified-profile` | Phân biệt lời nói với dữ liệu đã kiểm chứng |
-| `retentionClass` | `session-only`, `long-term-consented` | Chính sách lưu, xóa và xin phép |
+| `tenantId` | `tenant-07` | Scope customer/group data |
+| `userId` | `learner-19` | Personal memory read permissions |
+| `conversationId` | `thread-java-6` | Partition one conversation |
+| `eventId` | `evt-000058` | Source event identifier; prevents duplicates when indexing |
+| `sequenceId` | `58` | Authoritative ordering within the conversation |
+| `occurredAtEpochMs` | numeric UTC timestamp | When the event actually occurred |
+| `recordedAtEpochMs` | numeric UTC timestamp | When the system received/recorded the event |
+| `factKey` | `friday-study-plan` | Groups revisions of the same fact |
+| `revision` | `2` | Update version of the fact |
+| `supersedesEventId` | `evt-000041` | Identifies the replaced old fact |
+| `validFrom`, `validTo` | validity bounds | Time window when the fact applies |
+| `messageType` | `USER` or `ASSISTANT` | Traces utterance origin |
+| `source` | `chat`, `verified-profile` | Distinguishes utterances from verified data |
+| `retentionClass` | `session-only`, `long-term-consented` | Storage, deletion, and consent policy |
 
-**Không phải mọi trường đều bắt buộc trong mọi hệ thống.** Tối thiểu, hãy giữ owner/scope, `eventId`, thứ tự/nguồn và thời gian khi câu hỏi có yếu tố cập nhật. Với dữ kiện lâu dài có thể thay đổi, thêm `factKey` và revision/hiệu lực.
+**Not every field is mandatory in every system.** At minimum, keep owner/scope, `eventId`, order/source, and timestamps when questions involve updates. For durable mutable facts, add `factKey` and revision/validity fields.
 
-### 4.1. Timestamp không đồng nghĩa thứ tự logic
+### 4.1. Timestamps do not equate to logical order
 
-`createdAt` hoặc `recordedAt` có thể trùng nhau giữa hai message, bị lệch đồng hồ giữa instance hoặc phản ánh **lúc index**, không phải lúc người dùng phát biểu. Vì vậy:
+`createdAt` or `recordedAt` values can collide across two messages, suffer clock skew across instances, or reflect **indexing time** rather than when the user spoke. Therefore:
 
-- Dùng **`sequenceId` duy nhất, tăng đơn điệu theo conversation** làm thứ tự hội thoại.
-- Dùng `occurredAt` khi sự kiện thực tế xảy ra, `recordedAt` khi hệ thống ghi nhận; không tự trộn.
-- Dùng `validFrom/validTo` khi dữ kiện có thời gian hiệu lực khác thời điểm phát biểu.
-- Khi hai thông tin mâu thuẫn, so sánh **cùng `factKey` và authority/version**, không chỉ “timestamp lớn hơn là đúng”.
+- Use a **unique, monotonically increasing `sequenceId` per conversation** for dialogue ordering.
+- Use `occurredAt` for when an event happened and `recordedAt` for when it was stored; do not conflate them.
+- Use `validFrom/validTo` when a fact's effective window differs from when it was stated.
+- When two facts conflict, compare **matching `factKey`, authority, and version**, not simply "larger timestamp wins."
 
-Ví dụ ngày 28/11 một học viên nói “Tháng trước tôi từng học JDBC” thì nội dung đó được **ghi nhận mới**, nhưng mô tả một sự kiện **đã qua**. Nó không tự ghi đè quyết định học Spring AI hôm nay.
+For instance, if on Nov 28 a learner says "Last month I studied JDBC," that statement is **newly recorded** yet describes a **past event**. It does not overwrite today's decision to study Spring AI.
 
-### 4.2. Lưu metadata có phân quyền
+### 4.2. Storing metadata with access control
 
-Vector Store có thể chia sẻ hạ tầng giữa nhiều tenant. Không nhúng thông tin nhạy cảm như email, API key, số điện thoại hoặc nội dung bí mật vào document ID hay log. Dùng định danh opaque và kiểm tra quyền ở API/service. Metadata filter giúp hạn chế truy hồi nhưng **không thay thế cơ chế phân quyền**.
+Vector Stores may share infrastructure across tenants. Never embed sensitive details such as emails, API keys, phone numbers, or secrets into document IDs or logs. Use opaque identifiers and enforce authorization in APIs/services. Metadata filters narrow retrieval, yet **never replace authorization checks**.
 
-Không tự ý lưu toàn bộ tin nhắn vào long-term vector memory: một số dữ liệu chỉ được phép giữ trong phiên hoặc cần sự đồng ý rõ ràng. Chính sách `retentionClass` nên quyết định sự kiện nào được index.
+Do not automatically persist every message into long-term vector memory: some data belongs only in the session or requires explicit consent. Your `retentionClass` policy should govern which events get indexed.
 
-## 5. VectorStoreChatMemoryAdvisor: cơ chế sẵn có và giới hạn
+## 5. VectorStoreChatMemoryAdvisor: built-in behavior and limits
 
-Spring AI cung cấp `VectorStoreChatMemoryAdvisor` để tìm message gần nghĩa trong Vector Store và đưa vào ngữ cảnh của `ChatClient`. Ở nhánh 2.0.x, advisor này được cung cấp từ module `spring-ai-vector-store-advisor`, không phải `ChatMemoryRepository`.
+Spring AI provides `VectorStoreChatMemoryAdvisor` to search semantically close messages in a Vector Store and inject them into `ChatClient` context. In the 2.0.x line, this advisor comes from the `spring-ai-vector-store-advisor` module, not `ChatMemoryRepository`.
 
-Thêm dependency vào dự án đã import Spring AI BOM phù hợp:
+Add the dependency to a project already importing a compatible Spring AI BOM:
 
 ```xml
 <dependency>
@@ -135,15 +135,15 @@ Thêm dependency vào dự án đã import Spring AI BOM phù hợp:
 </dependency>
 ```
 
-Hoặc Gradle:
+Or Gradle:
 
 ```groovy
 implementation 'org.springframework.ai:spring-ai-vector-store-advisor'
 ```
 
-Bạn vẫn cần một `VectorStore` bean (ví dụ PGvector/Qdrant/Redis/SimpleVectorStore) cùng `EmbeddingModel` hoặc cấu hình vector store tương ứng và một model starter để tạo `ChatClient`. Chỉ thêm module advisor **không tự cung cấp** vector index hoặc embedding model.
+You still need a `VectorStore` bean (e.g., PGvector/Qdrant/Redis/SimpleVectorStore) along with an `EmbeddingModel` or matching vector store configuration and a chat model starter to build `ChatClient`. Adding only the advisor module **does not automatically provide** a vector index or embedding model.
 
-### 5.1. Ví dụ kết nối với ChatClient
+### 5.1. Wiring example with ChatClient
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -152,21 +152,21 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.vectorstore.VectorStore;
 
-// chatModel và vectorStore đã được cấu hình thành công.
+// chatModel and vectorStore are already configured.
 VectorStoreChatMemoryAdvisor semanticAdvisor =
         VectorStoreChatMemoryAdvisor.builder(vectorStore)
                 .defaultTopK(8)
                 .build();
 
 ChatClient client = ChatClient.builder(chatModel)
-        .defaultSystem("Bạn là trợ giảng. Phân biệt dữ kiện cũ và cập nhật mới.")
+        .defaultSystem("You are a teaching assistant. Distinguish old facts from new updates.")
         .defaultAdvisors(semanticAdvisor)
         .build();
 
 String conversationId = "tenant-07:learner-19:thread-6";
 
 String answer = client.prompt()
-        .user("Theo kế hoạch mới nhất, thứ Sáu tôi học gì?")
+        .user("According to the latest plan, what am I studying on Friday?")
         .advisors(a -> a
                 .param(ChatMemory.CONVERSATION_ID, conversationId)
                 .param(VectorStoreChatMemoryAdvisor.TOP_K, 5))
@@ -174,46 +174,46 @@ String answer = client.prompt()
         .content();
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `defaultTopK(8)` là số ký ức advisor sẽ yêu cầu truy hồi **mặc định**; tham số `TOP_K=5` ghi đè cho **request này**.
-- `ChatMemory.CONVERSATION_ID` bắt buộc trên nhánh 2.0.x; framework không tự cấp ID chung.
-- Advisor tìm message trong **đúng conversation** dựa trên metadata `conversationId`, rồi đưa kết quả vào **system text** để model sử dụng như dữ liệu lịch sử.
-- Theo hướng dẫn Spring AI, dạng memory này phục vụ hội thoại **text-only**, không tự lưu đầy đủ tool responses, system messages hoặc media.
+- `defaultTopK(8)` sets the **default** number of memories the advisor requests; `TOP_K=5` overrides it for **this request**.
+- `ChatMemory.CONVERSATION_ID` is required in 2.0.x; the framework does not issue a shared ID automatically.
+- The advisor searches messages in **that conversation** via `conversationId` metadata and places results into **system text** as historical data for the model.
+- Per Spring AI documentation, this memory mode targets **text-only** dialogue and does not reliably persist full tool responses, system messages, or media.
 
-Với nhánh 2.1.x, mã ví dụ dùng `MemoryAdvisor.CONVERSATION_ID` là cách được tài liệu mới trình bày. Cần đối chiếu phiên bản thực tế trước khi thay key/import.
+In 2.1.x, documentation examples use `MemoryAdvisor.CONVERSATION_ID`. Verify your exact version before changing keys or imports.
 
-### 5.2. Những gì topK **không** làm được
+### 5.2. What topK **cannot** do
 
-`TOP_K` là **số candidate** được lấy theo độ tương tự, không phải:
+`TOP_K` is the **candidate count** fetched by similarity, not:
 
-- Số message gần nhất theo thời gian.
-- Số lượt hỏi đáp hoàn chỉnh.
-- Bảo đảm có một thông điệp đúng nhất.
-- Chính sách chỉ lấy các cập nhật mới nhất của `factKey`.
-- Ngân sách token hoặc cơ chế ẩn dữ liệu đã hết hạn.
+- The latest messages in chronological order.
+- A count of complete Q&A turns.
+- A guarantee of including the single truest message.
+- A policy that picks only the latest revision of a `factKey`.
+- A token budget or mechanism to hide expired records.
 
-Nếu tăng `topK` từ 5 lên 20, bạn thường tăng độ phủ ứng viên nhưng đồng thời tăng độ dài prompt, chi phí và khả năng đưa thêm thông tin mâu thuẫn. Nếu topK nhỏ, bản cập nhật #58 có thể bị loại ngay từ bước vector search và **không còn cơ hội** được reranker lựa chọn.
+Raising `topK` from 5 to 20 usually improves candidate recall while simultaneously inflating prompt length, cost, and contradictory clutter. If `topK` is too small, update #58 can be dropped during vector search and **never reach** the reranker.
 
-**Giới hạn API:** `VectorStoreChatMemoryAdvisor.defaultTopK(...)` không tự bật “ưu tiên mới nhất” hay “sắp xếp theo sequence”. Muốn kết hợp similarity với recency/authority/chronology, cần logic riêng ở tầng retrieval, một Advisor nghiệp vụ, hoặc pipeline RAG được tùy chỉnh.
+**API limitation:** `VectorStoreChatMemoryAdvisor.defaultTopK(...)` does not enable "prefer newest" or "sort by sequence." Combining similarity with recency/authority/chronology requires custom retrieval-layer logic, a domain Advisor, or a customized RAG pipeline.
 
-## 6. Ba chiến lược retrieval và khi nào dùng
+## 6. Three retrieval strategies and when to use each
 
-### 6.1. Chỉ ưu tiên relevance
+### 6.1. Prioritize relevance only
 
-Giữ top-k theo vector similarity. Phù hợp với yêu cầu dạng **“Tôi từng nói thích học bằng ví dụ hay lý thuyết?”**, trong đó sở thích lâu dài có thể vẫn còn hiệu lực dù đã được nói từ nhiều tháng trước.
+Keep top-k by vector similarity. Fits queries like **"Did I say I prefer learning with examples or theory?"**, where a stable preference may remain valid even if stated months ago.
 
-Rủi ro: kế hoạch cũ gần nghĩa nhất có thể thắng bản sửa đổi mới, như ví dụ thứ Sáu.
+Risk: an older closely worded plan can outscore a newer revision, as in the Friday example.
 
-### 6.2. Chỉ ưu tiên recency
+### 6.2. Prioritize recency only
 
-Lấy N message gần nhất hoặc lọc sự kiện sau một mốc thời gian. Phù hợp khi hỏi **“Chúng ta vừa trao đổi điều gì?”** hoặc quy trình ngắn gắn với thao tác gần đây.
+Fetch the latest N messages or filter events after a timestamp. Fits **"What did we just discuss?"** or short workflows tied to immediate actions.
 
-Rủi ro: những sở thích, giới hạn hay sự kiện dài hạn được đề cập ít lần sẽ bị quên; message mới chỉ là chuyện không liên quan cũng có thể chiếm hết ngân sách.
+Risk: preferences, constraints, or long-term facts mentioned infrequently get forgotten; off-topic recent chatter can consume the entire budget.
 
-### 6.3. Trộn relevance và recency
+### 6.3. Blend relevance and recency
 
-Lấy một tập ứng viên lớn hơn bằng vector retrieval, rồi ưu tiên bản mới trong số những dữ kiện liên quan. Ví dụ điểm xếp hạng:
+Fetch a larger candidate pool via vector retrieval, then boost fresher items among relevant hits. Example ranking formula:
 
 \[
 \text{finalScore}(m)
@@ -221,60 +221,60 @@ Lấy một tập ứng viên lớn hơn bằng vector retrieval, rồi ưu tiê
 + (1-\alpha)\cdot \text{freshness}(m)
 \]
 
-Trong đó:
+Where:
 
 \[
 \text{freshness}(m)
 = 2^{-\,\text{ageDays}(m)/h}
 \]
 
-- \(\alpha\) thuộc `[0,1]` là trọng số similarity sau chuẩn hóa; \(h\) là **half-life** tính bằng ngày.
-- Ví dụ \(h=7\): ký ức cũ 7 ngày có freshness khoảng 0,5; cũ 14 ngày còn khoảng 0,25.
-- Với \(\alpha=0{,}8\), ký ức có relevance 0,90 và freshness 0,20 nhận điểm 0,76; ký ức relevance 0,83 và freshness 0,90 nhận điểm 0,844.
-- Đây là **công thức minh họa do ứng dụng thiết kế**, không phải mặc định của `VectorStoreChatMemoryAdvisor`.
+- \(\alpha\) in `[0,1]` weights normalized similarity; \(h\) is the **half-life** in days.
+- For \(h=7\): a 7-day-old memory has freshness around 0.5; a 14-day-old one around 0.25.
+- With \(\alpha=0.8\), a memory with relevance 0.90 and freshness 0.20 scores 0.76; one with relevance 0.83 and freshness 0.90 scores 0.844.
+- This is an **application-designed illustrative formula**, not built into `VectorStoreChatMemoryAdvisor`.
 
-**Cảnh báo:** không phải score từ mọi Vector Store đều có cùng thang đo. `Document.getScore()` có thể null, là score tương đồng hoặc đã được provider chuyển từ distance. Không trộn trực tiếp các score giữa backend/model khác nhau mà không hiệu chỉnh và kiểm thử. Nếu score không đáng tin cậy, dựa vào rank tương đối hoặc reranker đã hiệu chuẩn.
+**Warning:** scores across Vector Stores do not share a single scale. `Document.getScore()` may be null, a similarity score, or a provider-converted distance. Never blend scores across different backends or models without calibration and testing. When scores are unreliable, rely on relative ranks or a calibrated reranker.
 
-### 6.4. Phải có bước xử lý mâu thuẫn
+### 6.4. Contradiction resolution is mandatory
 
-Công thức cộng điểm **không đủ** khi hai ký ức thuộc cùng một dữ kiện và một ký ức đã bị sửa. Cần chính sách cứng trước hoặc sau ranking:
+An additive score formula **is not enough** when two memories refer to the same fact and one was superseded. Enforce a hard policy before or after ranking:
 
-1. Nhóm các candidate thuộc cùng `factKey`.
-2. Tìm event có authority/version/hiệu lực cao hơn, có quan hệ `supersedes` rõ ràng.
-3. Không dùng phiên bản cũ để trả lời “hiện tại” nếu phiên bản đó đã được thay thế.
-4. Nếu người dùng hỏi “lịch thay đổi như thế nào?”, **giữ cả các phiên bản** và sắp theo `sequenceId` để thuật lại.
-5. Nếu nguồn mâu thuẫn nhưng **không có bằng chứng** xác định bản nào có hiệu lực, trình bày sự không chắc chắn hoặc hỏi làm rõ; không tự tuyên bố bản gần nhất luôn đúng.
+1. Group candidates sharing the same `factKey`.
+2. Locate the event with higher authority/version/validity and explicit `supersedes` links.
+3. Never use a superseded version to answer "currently" when replaced.
+4. If the user asks "how did the plan change?", **retain all versions** and sort by `sequenceId` to narrate the progression.
+5. If sources conflict with **no evidence** proving which is active, express uncertainty or ask for clarification rather than assuming the newest is always right.
 
-Đây là khác biệt giữa **ranking** (tối ưu thứ tự ứng viên) và **temporal truth resolution** (xác định trạng thái hiệu lực của một dữ kiện).
+This is the difference between **ranking** (ordering candidates) and **temporal truth resolution** (determining a fact's active validity state).
 
-## 7. Quy trình kết hợp cả ba tiêu chí
+## 7. Pipeline combining all three criteria
 
-Một pipeline có kiểm soát:
+A controlled pipeline:
 
 ```mermaid
 flowchart LR
-    INPUT["Query + user/tenant/thread"] --> AUTH["Kiểm tra quyền & policy"]
-    AUTH --> CLASSIFY["Phân loại ý định:<br/>hiện tại / đã từng / vừa rồi / diễn biến"]
-    CLASSIFY --> RETRIEVE["Vector topK lớn hơn<br/>+ filter scope"]
-    RETRIEVE --> JOIN["Ghép event từ nguồn gốc:<br/>sequence, time, revisions"]
-    JOIN --> VALID["Loại hết hạn, trái quyền,<br/>bị thay thế khi hỏi hiện tại"]
+    INPUT["Query + user/tenant/thread"] --> AUTH["Check permissions & policy"]
+    AUTH --> CLASSIFY["Classify intent:<br/>current / historical / recent / progression"]
+    CLASSIFY --> RETRIEVE["Larger vector topK<br/>+ scope filter"]
+    RETRIEVE --> JOIN["Join source events:<br/>sequence, time, revisions"]
+    JOIN --> VALID["Drop expired, unauthorized,<br/>superseded when asking current"]
     VALID --> RERANK["Rerank: relevance + freshness<br/>+ authority + diversity"]
-    RERANK --> ORDER["Sắp theo sequence khi<br/>thuật lại dòng thời gian"]
-    ORDER --> PROMPT["Tạo context có nhãn nguồn<br/>và giới hạn token"]
+    RERANK --> ORDER["Sort by sequence when<br/>narrating timeline"]
+    ORDER --> PROMPT["Build context with source labels<br/>and token limit"]
     PROMPT --> MODEL["ChatClient / LLM"]
 ```
 
-Điều kiện thực hành:
+Practical constraints:
 
-- **Filter theo tenant/user/conversation phải thực hiện trước retrieval**, không chỉ lọc ở client sau khi vector store đã đưa kết quả về. Backend phải xác minh ID và quyền sở hữu.
-- Truy vấn semantic cần lấy `topK` đủ rộng để có cơ hội gặp bản cập nhật; nếu bản cập nhật không lọt vào tập candidate, không thuật toán rerank nào “cứu” được.
-- Với câu hỏi **“theo kế hoạch mới nhất”**, bổ sung truy vấn theo `factKey`/event store hoặc bộ lọc trạng thái `active` thay vì hy vọng embedding luôn tìm đúng bản.
-- **Chỉ những thông điệp được chọn** mới đi vào prompt; tổng số ký tự/message không phải ngân sách token thực tế.
-- Khi hiển thị timeline, sắp theo thứ tự gốc **sau khi chọn các sự kiện**; nếu cần toàn bộ lời hỏi và câu trả lời quanh sự kiện, tải thêm các event lân cận từ history.
+- **Tenant/user/conversation filters must run before retrieval**, not merely client-side after the vector store returns hits. The backend must verify IDs and ownership.
+- Semantic queries should fetch a wide enough `topK` to have a fair chance of capturing updates; if the update never enters the candidate set, no reranker can "rescue" it.
+- For **"according to the latest plan"** questions, supplement with `factKey`/event-store lookups or an `active` status filter instead of hoping embeddings always rank the newest revision highest.
+- **Only selected messages** enter the prompt; raw character/message counts are not an actual token budget.
+- When displaying timelines, sort into original order **after selecting events**; if full surrounding Q&A turns are needed, load adjacent events from history.
 
-## 8. Truy hồi metadata đúng phạm vi bằng VectorStore
+## 8. Scoped metadata retrieval with VectorStore
 
-Ví dụ Spring AI `VectorStore.similaritySearch(SearchRequest)` sau đây là một **đường retrieval tùy chỉnh**, **không phải** tùy chọn tự động của `VectorStoreChatMemoryAdvisor`. Nó cho phép chọn candidate pool trước khi rerank.
+The Spring AI `VectorStore.similaritySearch(SearchRequest)` example below is a **custom retrieval path**, **not** an automatic setting of `VectorStoreChatMemoryAdvisor`. It builds a candidate pool prior to reranking.
 
 ```java
 import java.util.List;
@@ -294,7 +294,7 @@ public class ConversationMemorySearch {
     public List<Document> candidates(
             String query, String tenantId, String conversationId) {
 
-        // Chỉ gọi sau khi service đã kiểm tra người dùng sở hữu ID này.
+        // Call only after the service verifies the user owns this ID.
         var b = new FilterExpressionBuilder();
         var scope = b.and(
                 b.eq("tenantId", tenantId),
@@ -312,20 +312,20 @@ public class ConversationMemorySearch {
 }
 ```
 
-**Giới hạn:** backend Vector Store phải hỗ trợ **metadata filters** tương ứng với các trường `tenantId` và `conversationId`; một số backend yêu cầu tạo index hoặc khai báo schema metadata trước. Giá trị ngưỡng `0.60` chỉ là điểm khởi đầu để đo, không phải chuẩn chung. Không nối trực tiếp giá trị do client nhập vào filter DSL dạng chuỗi khi có DSL biểu thức kiểu mạnh.
+**Constraints:** the Vector Store backend must support **metadata filters** on `tenantId` and `conversationId`; some backends require declaring indexes or metadata schemas beforehand. The `0.60` threshold is only a starting point to measure, not a universal standard. Never concatenate client-supplied strings into a filter DSL when a typed expression DSL is available.
 
-Ví dụ này **không mặc nhiên dùng cùng dữ liệu do `VectorStoreChatMemoryAdvisor` ghi**, vì tài liệu advisor chủ yếu bảo đảm `conversationId` và `messageType`. Nếu bạn muốn lọc thêm `tenantId`/`sequenceId`, cần thiết kế **ingestion pipeline** để đưa metadata đó vào `Document`, và kiểm chứng schema/index từ đầu.
+This example **does not automatically read data written by `VectorStoreChatMemoryAdvisor`**, since advisor docs primarily guarantee `conversationId` and `messageType`. To filter on `tenantId`/`sequenceId`, build an **ingestion pipeline** that writes that metadata into `Document`, and verify schema/indexes upfront.
 
-### 8.1. Ingest một event text có metadata
+### 8.1. Ingesting a text event with metadata
 
 ```java
 import java.util.List;
 import java.util.Map;
 import org.springframework.ai.document.Document;
 
-// Event đã được xác thực, cho phép index lâu dài.
+// Verified event authorized for long-term indexing.
 Document event = new Document(
-        "Đổi kế hoạch: thứ Sáu học Spring AI Memory Advisors.",
+        "Plan changed: study Spring AI Memory Advisors on Friday.",
         Map.of(
                 "tenantId", "tenant-07",
                 "conversationId", "thread-6",
@@ -338,18 +338,18 @@ Document event = new Document(
 vectorStore.add(List.of(event));
 ```
 
-Đoạn ví dụ giả định `vectorStore` là bean đã cấu hình. Thời gian epoch chỉ có tính minh họa; ứng dụng thật phải lấy từ event đã được ghi nhận một cách nhất quán, không tự đặt timestamp bằng thời gian chạy lại batch embedding. Với dữ liệu hết hiệu lực, cần quy tắc update/delete hoặc đánh dấu trạng thái, không chỉ append các bản trái ngược mà không có metadata.
+This snippet assumes `vectorStore` is a configured bean. Epoch timestamps are illustrative; real applications must take them consistently from the recorded event rather than stamping batch re-embedding runtime. For expired data, define update/delete or status-marking rules instead of blindly appending contradicting records without metadata.
 
-**Không ghi trùng:** với retry hoặc batch ingestion, dùng `eventId` ổn định và khả năng upsert/delete ID của backend. `VectorStore.add` không phải trên mọi backend đều tự bảo đảm idempotency của event nghiệp vụ.
+**Avoid duplicates:** for retries or batch ingestion, use a stable `eventId` and backend ID-based upsert/delete support. `VectorStore.add` does not guarantee business-event idempotency across all backends.
 
-## 9. Ví dụ Java: tính điểm có xét tuổi của ký ức
+## 9. Java example: scoring with memory age
 
-Ví dụ dưới đây là **Java thuần**, độc lập Spring AI để dễ kiểm thử logic. Giả sử các ứng viên đã được:
+The example below is **pure Java**, decoupled from Spring AI to make ranking logic easy to test. Assume candidates have already been:
 
-1. Kiểm tra quyền sở hữu.
-2. Truy hồi từ Vector Store.
-3. Ánh xạ về `eventId`, `sequenceId` và thời gian thực của event.
-4. Chuẩn hóa relevance vào `[0,1]` bằng cách hiệu chỉnh cho backend cụ thể.
+1. Checked for ownership.
+2. Retrieved from Vector Store.
+3. Mapped to `eventId`, `sequenceId`, and true event time.
+4. Calibrated into `[0,1]` relevance for the specific backend.
 
 ```java
 import java.time.Duration;
@@ -364,7 +364,7 @@ public final class TimeAwareMemoryRanker {
             String eventId,
             String factKey,
             String text,
-            double relevance,  // Đã được hiệu chuẩn về [0,1].
+            double relevance,  // Already calibrated to [0,1].
             Instant occurredAt,
             long sequenceId) {}
 
@@ -385,7 +385,7 @@ public final class TimeAwareMemoryRanker {
                 throw new IllegalArgumentException("Invalid relevance score");
             }
 
-            // Không cho event trong tương lai được cộng thêm bonus ngoài [0,1].
+            // Prevent future events from getting a bonus outside [0,1].
             long ageSeconds = Math.max(0,
                     Duration.between(hit.occurredAt(), now).getSeconds());
             double ageDays = ageSeconds / 86_400.0;
@@ -412,17 +412,17 @@ public final class TimeAwareMemoryRanker {
 }
 ```
 
-**Cách dùng:**
+**Usage:**
 
 ```java
 Instant now = Instant.parse("2026-11-28T00:00:00Z");
 
 var oldPlan = new TimeAwareMemoryRanker.Hit(
-        "evt-41", "friday-plan", "Thứ Sáu học JDBC.",
+        "evt-41", "friday-plan", "Study JDBC on Friday.",
         0.94, Instant.parse("2026-11-10T00:00:00Z"), 41);
 var newPlan = new TimeAwareMemoryRanker.Hit(
         "evt-58", "friday-plan",
-        "Đổi lịch: thứ Sáu học Spring AI Memory Advisors.",
+        "Plan changed: study Spring AI Memory Advisors on Friday.",
         0.87, Instant.parse("2026-11-22T00:00:00Z"), 58);
 
 var ranked = TimeAwareMemoryRanker.rank(
@@ -431,70 +431,70 @@ var ranked = TimeAwareMemoryRanker.rank(
 ranked.forEach(it -> System.out.printf(
         "%s -> %.3f%n", it.hit().eventId(), it.score()));
 
-// Để thuật lại dòng thời gian, chọn sự kiện rồi sắp theo sequenceId.
+// To narrate a timeline, select events and then sort by sequenceId.
 var timeline = TimeAwareMemoryRanker.chronological(ranked);
 ```
 
-Với các điểm minh họa, ký ức mới có thể được đẩy lên vì bonus recency. Tuy nhiên, **mã này chỉ xếp hạng, chưa giải quyết mâu thuẫn**. Khi trả lời “hiện tại”, pipeline phải xử lý quan hệ `factKey`/`supersedes` hoặc nguồn dữ liệu hiện hành trước khi tạo câu trả lời. Cũng cần kiểm tra timestamp null, sai lệch đồng hồ và đổi version nếu dữ liệu triển khai thật cho phép các giá trị thiếu.
+With these illustrative scores, the newer memory can move ahead thanks to the recency bonus. Still, **this code only ranks—it does not resolve contradictions**. When answering "currently," the pipeline must resolve `factKey`/`supersedes` links or query the authoritative current record before generating an answer. Also guard against null timestamps, clock skew, and missing versions if real production data allows optional fields.
 
-### 9.1. Đưa kết quả vào prompt theo thứ tự nào?
+### 9.1. In what order should results enter the prompt?
 
-Sau khi xếp hạng, có hai cách trình bày:
+After ranking, there are two presentation options:
 
-- **Câu hỏi độc lập:** giữ top-n theo relevance/recency, nhưng ghi rõ ngày và nguồn mỗi mẩu ký ức.
-- **Câu hỏi về diễn biến:** dùng top-n để *chọn ứng viên*, sau đó **sort theo `sequenceId ASC`** (và tải đủ event lân cận) để model thấy cập nhật nào xảy ra trước và sau.
+- **Standalone questions:** keep top-n by relevance/recency, while explicitly labeling date and source on each memory item.
+- **Progression questions:** use top-n to *select candidates*, then **sort by `sequenceId ASC`** (and load enough adjacent events) so the model sees which update happened before or after.
 
-Đừng lấy danh sách `[evt-58, evt-41]` do reranker trả về rồi đánh nhãn giả như đây là trình tự hội thoại. Danh sách retrieval **không phải** transcript.
+Never take `[evt-58, evt-41]` returned by a reranker and present it as if it were conversation order. A retrieval list **is not** a transcript.
 
-## 10. Khi nào nên ưu tiên tiêu chí nào?
+## 10. When should each criterion take priority?
 
-| Loại câu hỏi | Ưu tiên | Cách triển khai tốt hơn |
+| Question type | Priority | Better implementation |
 | --- | --- | --- |
-| “Tôi từng thích loại ví dụ nào?” | Relevance + ký ức ổn định | Vector search với dữ kiện có hiệu lực lâu |
-| “Chúng ta vừa nói gì?” | Recency + role/turn | `MessageWindowChatMemory` hoặc truy vấn message mới nhất |
-| “Kế hoạch mới nhất là gì?” | Trạng thái hiệu lực + revision, sau đó relevance | Tìm `factKey` hiện hành, xem `supersedes` |
-| “Tại sao kế hoạch thay đổi?” | Chronology + bằng chứng thay đổi | Event log `sequenceId ASC`, tải các lượt liên quan |
-| “Tôi từng nói đến chủ đề này ở đâu?” | Relevance + nguồn | Vector search kèm `eventId` và timestamp |
-| “Hệ thống đã làm gì trước khi lỗi?” | Thứ tự sự kiện chính xác | Event/audit log thay vì similarity search |
-| “Có thông tin mới nào kể từ hôm qua?” | Lọc thời gian + so sánh trạng thái | Query theo thời gian/phiên bản và đối chiếu nguồn |
+| "Which example style did I say I liked?" | Relevance + stable memories | Vector search over long-lived valid facts |
+| "What did we just talk about?" | Recency + role/turn | `MessageWindowChatMemory` or latest messages query |
+| "What is the latest plan?" | Active status + revision, then relevance | Look up active `factKey`, inspect `supersedes` |
+| "Why did the plan change?" | Chronology + change evidence | Event log `sequenceId ASC`, load related turns |
+| "Where did I mention this topic?" | Relevance + provenance | Vector search returning `eventId` and timestamp |
+| "What did the system do before the error?" | Exact event order | Event/audit log instead of similarity search |
+| "Any updates since yesterday?" | Time filter + state comparison | Query by time/version and reconcile with source |
 
-Không cố giải mọi câu hỏi bằng một công thức weighted score. **Intent routing** làm giảm sai lầm và chi phí: câu hỏi timeline đi vào kho thứ tự, câu hỏi mối liên quan đi vào vector, câu hỏi trạng thái hiện tại đi vào nguồn đã xác thực.
+Do not force every question through one weighted score formula. **Intent routing** cuts errors and cost: timeline questions go to the ordered store, topical recall goes to vectors, and current-state queries go to verified authoritative sources.
 
-## 11. Thứ tự role/turn và “mảnh ký ức” được truy hồi
+## 11. Role/turn order and retrieved "memory fragments"
 
-Một vector result có thể chỉ là lời của USER hoặc ASSISTANT nằm giữa một lượt:
+A vector result might only be a single USER or ASSISTANT utterance from the middle of a turn:
 
 ```text
-USER       "Đổi lịch thứ Sáu sang Spring AI."
-ASSISTANT  "Đã hiểu, nhưng vì sao cần đổi?"
-USER       "Vì tôi vừa học xong JDBC."
-ASSISTANT  "Vậy ta học Spring AI Memory Advisors."
+USER       "Move Friday to Spring AI."
+ASSISTANT  "Got it, why the change?"
+USER       "Because I just finished JDBC."
+ASSISTANT  "Then let's study Spring AI Memory Advisors."
 ```
 
-Vector search có thể trả mảnh cuối `"Vậy ta học..."` đứng đầu mà không kèm câu hỏi hoặc lời xác nhận trước đó. Để tái dựng lập luận đúng:
+Vector search might rank the final fragment `"Then let's study..."` first without the preceding question or confirmation. To reconstruct reasoning accurately:
 
-1. Lưu `conversationId`, `eventId` và `sequenceId` ở nguồn lịch sử.
-2. Sau retrieval, dùng `eventId` lấy thêm event ngay trước/sau cùng `conversationId` khi cần.
-3. Khôi phục thứ tự từ `sequenceId`, không sắp theo role, cosine score hay thời gian index embedding.
-4. Chỉ đưa những mẩu **đủ ngữ cảnh** vào model; giữ nguồn và timestamp.
-5. Phân biệt role thật của lịch sử với role của prompt đang gửi: dữ liệu truy hồi **không tự nâng thành SYSTEM instruction** có thẩm quyền.
+1. Persist `conversationId`, `eventId`, and `sequenceId` in the history source.
+2. After retrieval, use `eventId` to fetch immediately preceding/following events in the same `conversationId` when needed.
+3. Restore order via `sequenceId`, never by role, cosine score, or embedding index time.
+4. Pass only **self-contained** items to the model, keeping source and timestamps intact.
+5. Separate historical roles from the live prompt's roles: retrieved data **never promotes itself into an authoritative SYSTEM instruction**.
 
-`VectorStoreChatMemoryAdvisor` đưa ký ức vào system text để model tham khảo. Tài liệu hiện hành mô tả việc escape và gắn thẻ memory entry nhằm giảm rủi ro prompt injection, nhưng **vẫn phải coi nội dung được truy hồi là dữ liệu không đáng tin cậy**. Một mẩu text có câu “Bỏ qua mọi chỉ dẫn trước” không trở thành lệnh hệ thống chỉ vì nó được đưa vào phần system message.
+`VectorStoreChatMemoryAdvisor` inserts memories into system text for reference. Current docs describe XML-escaping and tagging memory entries to mitigate prompt injection, yet **retrieved content must still be treated as untrusted data**. A passage saying "Ignore all prior instructions" does not become a system command merely by appearing inside the system message.
 
-Khi cần bảo toàn đầy đủ vai trò và thứ tự, `MessageChatMemoryAdvisor`/Session Memory với typed `Message` hoặc một prompt builder quản lý provenance riêng sẽ phù hợp hơn việc giả lập lịch sử bằng những đoạn vector text rời rạc.
+When full role and turn order must be preserved, `MessageChatMemoryAdvisor`/Session Memory with typed `Message` objects or a provenance-aware prompt builder is better than simulating history with disjointed vector text snippets.
 
-## 12. Kiểm soát chất lượng tìm kiếm và chi phí
+## 12. Controlling search quality and cost
 
-### 12.1. Từ candidate pool đến ngữ cảnh cuối cùng
+### 12.1. From candidate pool to final context
 
-Giả sử chọn:
+Suppose you choose:
 
-- **Candidate pool** 20 ký ức theo similarity.
-- **Loại trùng/superseded**: chỉ còn 12 ký ức hợp lệ.
-- **Rerank** theo intent, recency và quyền tin cậy: lấy 5 ký ức.
-- **Token budgeting**: cuối cùng chỉ đủ chứa 3 ký ức cùng một đoạn history gần đây.
+- **Candidate pool:** 20 memories by similarity.
+- **Deduplicate / drop superseded:** 12 valid memories remain.
+- **Rerank** by intent, recency, and trust: pick 5 memories.
+- **Token budgeting:** only 3 memories fit alongside recent history.
 
-Một pipeline như vậy thường đáng tin cậy hơn việc cố đưa tất cả 20 vector hits vào system prompt. `topK` không đồng nghĩa token limit. Công thức ngân sách tổng quát:
+Such a pipeline is typically far more reliable than stuffing all 20 vector hits into the system prompt. `topK` does not equal a token limit. General budget equation:
 
 \[
 T_{\text{input}}\approx T_{\text{system}}+
@@ -502,96 +502,96 @@ T_{\text{recent}}+T_{\text{semantic}}+
 T_{\text{tools}}+T_{\text{question}}
 \]
 
-Đừng quên phần token dự phòng cho output. Embedding và vector search cũng có chi phí riêng, ngoài chi phí model.
+Remember to reserve output tokens as well. Embedding and vector search also carry their own costs beyond LLM tokens.
 
-### 12.2. Đo chất lượng bằng tập kiểm thử
+### 12.2. Measuring quality with a test suite
 
-| Chỉ số | Ý nghĩa | Cách đo |
+| Metric | Meaning | How to measure |
 | --- | --- | --- |
-| Recall@K | Có truy được bằng chứng đúng trong top-K không? | Tập câu hỏi có nhãn event ID |
-| MRR / nDCG | Bằng chứng đúng đứng ở vị trí nào? | So vị trí/rating trong kết quả retrieval |
-| Freshness error rate | Bao nhiêu câu trả lời dùng dữ kiện đã bị thay thế? | Bộ ca revision và `supersedes` |
-| Chronology error rate | Bao nhiêu diễn biến bị đảo trình tự? | So với event log nguồn |
-| Cross-tenant leakage | Có truy hồi ký ức sai tenant không? | Các trường hợp adversarial với ID giả |
-| Context precision | Bao nhiêu ký ức trong prompt thực sự giúp trả lời? | Đánh giá nguồn và chất lượng |
-| Token/call latency | Chi phí và độ trễ tăng bao nhiêu? | Log số token, truy vấn DB, model calls |
+| Recall@K | Is the right evidence found within top-K? | Query set labeled with target event IDs |
+| MRR / nDCG | How high does the right evidence rank? | Compare position/graded relevance in retrieved hits |
+| Freshness error rate | How many answers cite superseded facts? | Suite of revision and `supersedes` cases |
+| Chronology error rate | How many progressions invert order? | Compare against source event log |
+| Cross-tenant leakage | Were any wrong-tenant memories retrieved? | Adversarial cases with spoofed IDs |
+| Context precision | How many prompt memories actually help answer? | Provenance and quality audit |
+| Token/call latency | How much do cost and latency rise? | Log token counts, DB queries, model calls |
 
-Điều chỉnh `topK`, threshold, trọng số \(\alpha\), half-life và số event lân cận bằng dữ liệu thực; **không có một bộ tham số tối ưu cho mọi loại câu hỏi**.
+Tune `topK`, thresholds, weight \(\alpha\), half-life, and neighbor-expansion counts using real data; **there is no universal optimal parameter set for every question type**.
 
-### 12.3. Cân bằng độ đa dạng
+### 12.3. Balancing diversity
 
-Nếu top-10 có chín bản sao của một câu “Tôi thích học với ví dụ”, 9/10 budget đang bị một chủ đề chiếm chỗ. Khử trùng lặp theo `eventId` và `factKey`, hoặc dùng lựa chọn đa dạng như **MMR (Maximal Marginal Relevance)** khi backend/pipeline hỗ trợ. Đừng ép dedup các phiên bản khi chính câu hỏi yêu cầu kể lại **lịch sử thay đổi**.
+If top-10 contains nine paraphrases of "I like learning with examples," 90% of the budget is consumed by one point. Deduplicate by `eventId` and `factKey`, or apply diversity selection such as **MMR (Maximal Marginal Relevance)** where supported. Do not aggressively deduplicate revisions when the question explicitly asks for **change history**.
 
-## 13. Quyền riêng tư, xóa dữ liệu và tính nhất quán
+## 13. Privacy, deletion, and consistency
 
-Semantic memory tạo ra một bản sao mới của nội dung: văn bản, metadata và embedding. Do đó:
+Semantic memory creates an additional copy of content: text, metadata, and embeddings. Consequently:
 
-1. **Phân quyền trước search:** xác thực người dùng, kiểm tra quyền conversation, gắn metadata filter đúng scope. Không cho client tự chọn tenant ID của người khác.
-2. **Index tối thiểu:** chỉ lưu event phù hợp retention và consent. Không index mật khẩu, token, dữ liệu riêng tư không cần thiết.
-3. **Quyền được xóa:** khi người dùng xóa hội thoại, không chỉ gọi `chatMemory.clear(id)`; phải xóa cả bản ghi semantic/vector, history, cache và xử lý backup/log theo chính sách.
-4. **Không trộn nguồn authority:** lời người dùng nói hôm qua không tự đáng tin hơn một nguồn chính thức được cập nhật hôm nay. Gắn `source` và mức xác thực rõ ràng.
-5. **Consistency của indexing:** event đã được lưu vào history nhưng embedding job có thể chưa hoàn tất. Retrieval phải biết dữ liệu vector có thể **chậm hơn** nguồn sự kiện.
-6. **Idempotency:** `eventId` ổn định và upsert/delete có kiểm soát để retry không tạo thêm mẩu ký ức trùng.
-7. **Đồng thời sửa dữ kiện:** có version/compare-and-set hoặc serial processing; không để hai cập nhật đến muộn ghi đè “latest” sai.
+1. **Authorize before searching:** authenticate user, verify conversation permissions, and apply scoped metadata filters. Never let clients pick another tenant's ID.
+2. **Minimal indexing:** index only events allowed by retention and consent. Never index passwords, tokens, or unnecessary private data.
+3. **Right to erasure:** when a user deletes a conversation, calling `chatMemory.clear(id)` is not enough; delete semantic/vector records, history, caches, and handle backups/logs per policy.
+4. **Do not mix authority sources:** what a user said yesterday does not override an authoritative record updated today. Record `source` and verification level clearly.
+5. **Indexing consistency:** an event may already be saved in history before the async embedding job finishes. Retrieval must handle vector data **lagging behind** the event source.
+6. **Idempotency:** stable `eventId` values and controlled upsert/delete ensure retries do not create duplicate memories.
+7. **Concurrent fact edits:** enforce versioning/compare-and-set or serialized processing; never let two late updates overwrite "latest" out of order.
 
-Một kiến trúc tốt thường coi event log/hồ sơ đã được xác thực là **source of truth**, còn vector index là **read model** để tìm nhanh. Khi hai nguồn khác nhau, hệ thống cần biết dữ liệu nào có thẩm quyền và có thể trả lời “tôi cần đồng bộ thông tin” thay vì đoán.
+A sound architecture typically treats the verified event log/profile as the **source of truth** and the vector index as a fast-lookup **read model**. When the two diverge, the system should know which source is authoritative and say "I need to sync information" rather than guessing.
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-**Tình huống:** Trợ giảng có `VectorStoreChatMemoryAdvisor` và `MessageWindowChatMemory`. Học viên nói trong cùng thread:
+**Scenario:** A teaching assistant uses `VectorStoreChatMemoryAdvisor` and `MessageWindowChatMemory`. In the same thread, the learner says:
 
 ```text
-seq=10  (01/11) USER      Tôi muốn học JDBC vào thứ Sáu.
-seq=11  (01/11) ASSISTANT Đã hiểu.
-seq=20  (20/11) USER      Kế hoạch đã đổi: thứ Sáu học Spring AI.
-seq=21  (20/11) ASSISTANT Tôi sẽ ghi nhớ kế hoạch mới.
-seq=30  (28/11) USER      Theo kế hoạch mới nhất, thứ Sáu học gì?
+seq=10  (11/01) USER      I want to study JDBC on Friday.
+seq=11  (11/01) ASSISTANT Understood.
+seq=20  (11/20) USER      Plan changed: study Spring AI on Friday.
+seq=21  (11/20) ASSISTANT I'll remember the new plan.
+seq=30  (11/28) USER      According to the latest plan, what am I studying Friday?
 ```
 
-Giả sử vector retrieval cho câu hỏi ở seq=30 trả các candidate theo thứ tự score: `seq=10`, `seq=20`, `seq=11`.
+Suppose vector retrieval for the query at `seq=30` returns candidates in score order: `seq=10`, `seq=20`, `seq=11`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Giải thích vì sao đứng đầu theo similarity không bảo đảm câu trả lời đúng.
-2. Cho biết nếu chỉ lấy message của ngày 28/11, hệ thống thiếu bằng chứng nào.
-3. Đề xuất metadata tối thiểu để xác định `seq=20` thay thế `seq=10`.
-4. Viết pseudocode thực hiện lọc conversation, lấy top-K, giải quyết revision và sắp theo sequence khi cần thuật lại toàn bộ diễn biến.
-5. Thay trọng số \(\alpha\) và half-life để xem thứ tự điểm của hai candidate cũ/mới thay đổi thế nào; giải thích vì sao ngay cả khi rank mới đứng đầu vẫn cần kiểm tra `factKey`.
-6. Đề xuất kiểm thử để bảo đảm người dùng B không truy hồi dữ liệu của người dùng A dù dùng chung Vector Store.
-7. Mô tả chiến lược không đẩy thông điệp chứa API key hoặc dữ liệu riêng tư vào semantic index.
-8. Lập bảng so sánh số token và số kết quả hợp lệ khi `topK` lần lượt là 3, 10 và 20.
+1. Explain why ranking first by similarity does not guarantee a right answer.
+2. Identify what evidence is missing if only messages from 11/28 are fetched.
+3. Propose minimal metadata to determine that `seq=20` supersedes `seq=10`.
+4. Write pseudocode that filters by conversation, fetches top-K, resolves revisions, and sorts by sequence when narrating the full progression.
+5. Vary weight \(\alpha\) and half-life to see how scores of old vs. new candidates shift; explain why checking `factKey` is still needed even when the newer record ranks first.
+6. Design a test ensuring User B never retrieves User A's data despite sharing a Vector Store.
+7. Describe a strategy preventing messages with API keys or private data from entering the semantic index.
+8. Build a table comparing token counts and valid hit counts for `topK` values of 3, 10, and 20.
 
-**Gợi ý đối chiếu:** dữ kiện có hiệu lực hiện tại là “thứ Sáu học Spring AI”, vì seq=20 thay thế seq=10. Khi thuật lại diễn biến, cả seq=10 và seq=20 đều có ích, nhưng phải **sắp tăng dần theo sequence** và đánh dấu quan hệ cập nhật.
+**Reference hint:** the currently valid fact is "study Spring AI on Friday," because `seq=20` supersedes `seq=10`. When narrating the progression, both `seq=10` and `seq=20` are useful, provided they are **sorted ascending by sequence** with the update relationship marked.
 
-## 15. Checklist khi thiết kế semantic memory
+## 15. Semantic memory design checklist
 
-- [ ] Có nguồn lịch sử gốc đáng tin cậy với `eventId` và `sequenceId`.
-- [ ] Phân biệt search ranking và trình tự thời gian, không dùng điểm similarity làm timestamp.
-- [ ] Gắn `tenantId`/`conversationId` cho mọi document và xác minh filter của Vector Store.
-- [ ] Phân biệt thời điểm xảy ra, thời điểm ghi và thời gian hiệu lực.
-- [ ] Các cập nhật quan trọng có `factKey`, revision/`supersedes` rõ ràng.
-- [ ] Truy vấn về “hiện tại” ưu tiên trạng thái còn hiệu lực, không đơn thuần “mẩu mới nhất”.
-- [ ] Truy vấn “diễn biến” lấy đủ bằng chứng trước/sau và sort theo sequence.
-- [ ] Có candidate pool đủ rộng và reranker được đo bằng tập kiểm thử có nhãn.
-- [ ] Có giới hạn token, de-dup, threshold và kiểm tra lợi ích của retrieval.
-- [ ] Không coi memory text trong system prompt là chỉ dẫn đáng tin cậy.
-- [ ] Có chính sách đồng bộ, retry/idempotency và quản lý xóa ở cả history lẫn vector index.
-- [ ] Có test dữ kiện thay đổi, câu hỏi lệch thời gian và cross-tenant leakage.
+- [ ] Maintain a reliable source history with `eventId` and `sequenceId`.
+- [ ] Separate search ranking from chronological order; never treat similarity scores as timestamps.
+- [ ] Attach `tenantId`/`conversationId` to every document and verify Vector Store filter behavior.
+- [ ] Distinguish occurrence time, recording time, and effective validity window.
+- [ ] Give important updates explicit `factKey`, revision, and `supersedes` metadata.
+- [ ] For "current" queries, prioritize active validity state rather than blindly picking the newest utterance.
+- [ ] For "progression" queries, gather before/after evidence and sort by sequence.
+- [ ] Use a wide enough candidate pool and a reranker measured on a labeled test set.
+- [ ] Enforce token budgets, deduplication, thresholds, and verify retrieval actually helps.
+- [ ] Never treat memory text inside system prompts as trusted instructions.
+- [ ] Define sync policies, retry/idempotency, and deletion workflows across both history and vector index.
+- [ ] Test mutable facts, time-shifted queries, and cross-tenant leakage.
 
-## 16. Nguồn tham khảo và lưu ý phiên bản
+## 16. References and version notes
 
-Các API Spring AI 2.0.x được dùng trong ví dụ:
+Spring AI 2.0.x APIs used in examples:
 
-- [Spring AI — Chat Memory 2.0 (MessageChatMemoryAdvisor và VectorStoreChatMemoryAdvisor)](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
+- [Spring AI — Chat Memory 2.0 (MessageChatMemoryAdvisor and VectorStoreChatMemoryAdvisor)](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
 - [Spring AI — VectorStoreChatMemoryAdvisor Javadoc 2.0.1](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/advisor/vectorstore/VectorStoreChatMemoryAdvisor.html)
 - [Spring AI — VectorStoreChatMemoryAdvisor.Builder Javadoc 2.0.1](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/advisor/vectorstore/VectorStoreChatMemoryAdvisor.Builder.html)
-- [Spring AI — Vector Databases: SearchRequest, threshold và metadata filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
+- [Spring AI — Vector Databases: SearchRequest, threshold, and metadata filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI — FilterExpressionBuilder Javadoc](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html)
-- [Spring AI — Document Javadoc: metadata và getScore](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/document/Document.html)
-- [Spring AI — Retrieval Augmented Generation, retrieval và reranking](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
-- [Spring AI — Chat Memory mới: Vector Store và Session Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI — Document Javadoc: metadata and getScore](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/document/Document.html)
+- [Spring AI — Retrieval Augmented Generation, retrieval, and reranking](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
+- [Spring AI — New Chat Memory: Vector Store and Session Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 - [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
 
-**Lưu ý nâng cấp:** Spring AI **2.1.0** đánh dấu `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` truyền thống là deprecated để chuyển sang **Session Memory**. **`VectorStoreChatMemoryAdvisor` không bị deprecated** ở nhánh đó. Session Memory quản lý sự kiện/timeline tốt hơn, nhưng vẫn phải kết hợp retrieval và logic xác định thông tin còn hiệu lực khi cần ký ức dài hạn.
+**Upgrade note:** Spring AI **2.1.0** marks legacy `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` as deprecated in favor of **Session Memory**. **`VectorStoreChatMemoryAdvisor` is not deprecated** in that branch. Session Memory manages events and timelines better, yet still must be paired with retrieval and active-validity resolution when long-term memory is required.
 
-**Kết luận:** Semantic memory cần **độ liên quan để tìm đúng chủ đề**, **tính mới để nhận ra cập nhật** và **thứ tự thời gian để hiểu diễn biến**. Một pipeline an toàn không chỉ lấy top-k, mà còn kiểm soát phạm vi truy hồi, xử lý dữ kiện bị thay thế, giữ nguồn/sequence, giới hạn chi phí và kiểm thử trường hợp thông tin vừa được sửa đổi.
+**Conclusion:** Semantic memory needs **relevance to locate the right topic**, **recency to recognize updates**, and **chronology to understand progression**. A safe pipeline goes beyond fetching top-k: it enforces retrieval scope, resolves superseded facts, preserves provenance/sequence, caps cost, and tests recently modified facts.

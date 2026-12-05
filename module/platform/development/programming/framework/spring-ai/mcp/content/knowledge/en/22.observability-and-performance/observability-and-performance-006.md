@@ -1,71 +1,71 @@
-# Đo chi phí token và tác động của kích thước danh mục công cụ
+# Measuring Token Costs and the Impact of Tool Catalog Size
 
-## Bối cảnh và mục tiêu học tập
+## Context and Learning Objectives
 
-Trong **Spring AI MCP** (`SPRING_AI_MCP`), ứng dụng AI có thể sử dụng MCP Client để lấy danh mục tools từ một hoặc nhiều MCP Servers, sau đó cung cấp những công cụ phù hợp cho `ChatClient`. Khi số lượng tool tăng từ vài công cụ lên hàng chục hoặc hàng trăm, một câu hỏi khó xuất hiện: **việc mô tả các tools cho mô hình tiêu tốn bao nhiêu token, tác động thế nào đến độ trễ và độ chính xác chọn tool, và nên đo ở đâu?**
+In **Spring AI MCP** (`SPRING_AI_MCP`), an AI application can use an MCP Client to retrieve tool catalogs from one or more MCP Servers, then supply appropriate tools to `ChatClient`. As the number of tools grows from a handful to dozens or hundreds, a tough question emerges: **how many tokens does describing those tools to the model consume, how does it affect latency and tool-selection accuracy, and where should we measure it?**
 
-Ví dụ, một trợ lý chăm sóc khách hàng kết nối đồng thời:
+For example, a customer support assistant connects simultaneously to:
 
-- `catalog-mcp`: tìm sản phẩm, giá và tồn kho.
-- `orders-mcp`: đọc trạng thái đơn, hoàn trả và vận chuyển.
-- `billing-mcp`: hóa đơn, đối soát và hoàn tiền.
-- `knowledge-mcp`: tài liệu chính sách, FAQ và hướng dẫn.
+- `catalog-mcp`: searches products, pricing, and stock.
+- `orders-mcp`: reads order status, returns, and shipping.
+- `billing-mcp`: invoices, reconciliation, and refunds.
+- `knowledge-mcp`: policy documents, FAQs, and guides.
 
-MCP Server có thể công bố hàng trăm tools qua `tools/list`. Tuy nhiên, **không phải mọi tool trong danh mục đều nhất thiết được đưa vào từng yêu cầu tới model**: còn tùy Spring AI tool callback registration, lọc tool của ứng dụng, phiên bản model API và cách điều phối từng lượt. Cần phân biệt **metadata trao đổi giữa MCP Client và MCP Server** với **tool definitions thực sự được gửi tới model provider**.
+An MCP Server might advertise hundreds of tools via `tools/list`. However, **not every tool in the catalog is necessarily included in every model request**: it depends on Spring AI tool callback registration, application-level tool filtering, the model API version, and per-turn orchestration. You must distinguish **metadata exchanged between MCP Client and MCP Server** from **tool definitions actually sent to the model provider**.
 
-Bài thuộc chương **Quan sát hệ thống và tối ưu hiệu năng**, tập trung vào việc đo, giải thích và tối ưu **chi phí token do kích thước danh mục công cụ** gây ra mà không hy sinh tính đúng đắn, an toàn hoặc khả năng lựa chọn công cụ.
+This lesson belongs to the **Observability and Performance Optimization** chapter and focuses on measuring, explaining, and optimizing **token costs caused by tool catalog size** without sacrificing correctness, safety, or tool-selection accuracy.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ rõ các tầng `tools/list` → MCP tool callbacks → model tool definitions → tool call → tool result → model response.
-2. Phân biệt **input/output/cached/reasoning tokens**, token do catalog và token do tool results; nhận diện nơi số liệu chính xác và nơi chỉ có ước lượng.
-3. Thiết kế một **token cost model** có biến về số tool, kích thước schema, số vòng model–tool và cách provider tính giá.
-4. Instrument `ChatClient`/model gateway để thu usage/cost thật, đồng thời đo token ước lượng của tool definitions riêng.
-5. Đo tác động của catalog đến **time to first token, model latency, tool selection accuracy, tổng thời gian hoàn tất và chi phí**.
-6. Thực hiện benchmark A/B giữa full catalog và filtered catalog có tính đến caching, warm-up, model version và workload.
-7. Lựa chọn cách **lọc, phân nhóm, lazy-discover, rút gọn schema và đặt tên tool** dựa trên kết quả đo thay vì cảm tính.
-8. Tránh lỗi high-cardinality metrics, lộ metadata nhạy cảm và nguy cơ giảm quyền/validation khi tối ưu token.
+1. Diagram the layers `tools/list` → MCP tool callbacks → model tool definitions → tool call → tool result → model response clearly.
+2. Distinguish **input/output/cached/reasoning tokens**, catalog tokens, and tool-result tokens; identify where exact numbers exist vs. estimates.
+3. Build a **token cost model** parameterized by tool count, schema size, model–tool round-trips, and provider pricing rules.
+4. Instrument `ChatClient`/model gateways to collect real usage/cost while separately estimating tokens from tool definitions.
+5. Measure catalog impact on **time to first token, model latency, tool selection accuracy, total completion time, and cost**.
+6. Run A/B benchmarks between full and filtered catalogs accounting for caching, warm-up, model versions, and workloads.
+7. Choose **filtering, grouping, lazy discovery, schema trimming, and tool naming** strategies based on measurements rather than guesswork.
+8. Avoid high-cardinality metrics, sensitive metadata leaks, and weakening permissions or validation when optimizing tokens.
 
-> **Lưu ý phiên bản và số liệu:** Spring AI, MCP Java SDK, model provider và pricing có thể thay đổi. Tên API/metric được nêu trong các mẫu **phụ thuộc version** và cần đối chiếu tài liệu/SDK đang chạy. Các mức token, độ trễ và giá USD trong bài là **số giả định phục vụ phép tính**, không phải kết quả benchmark hoặc báo giá hiện hành của nhà cung cấp nào. Việc kiểm thử chất lượng chọn tool phải dùng workload thực của hệ thống.
+> **Version and figures note:** Spring AI, the MCP Java SDK, model providers, and pricing can change. API and metric names in these examples are **version-dependent** and must be checked against your running docs/SDK. Token counts, latencies, and USD rates in this lesson are **hypothetical numbers for calculation purposes**, not benchmarks or current provider quotes. Tool-selection quality tests must use your system's real workload.
 
-## 1. Danh mục MCP ở đâu trong luồng ChatClient?
+## 1. Where Does the MCP Catalog Sit in the `ChatClient` Flow?
 
 ~~~mermaid
 flowchart LR
     Server["MCP Server"] -->|"tools/list"| Client["Spring AI MCP Client"]
     Client -->|"Tool metadata / callbacks"| Registry["Application tool registry"]
     Registry -->|"Filter / route / alias"| Selection["Selected model-visible tools"]
-    Selection -->|"Tool definitions trong model request"| Model["ChatModel / provider"]
+    Selection -->|"Tool definitions in model request"| Model["ChatModel / provider"]
     Model -->|"Tool name + arguments"| Callback["ToolCallback / MCP router"]
     Callback -->|"tools/call"| Server
     Server -->|"CallToolResult"| Callback
     Callback -->|"Tool result message"| Model
-    Model -->|"Final answer"| User["Người dùng"]
+    Model -->|"Final answer"| User["User"]
 ~~~
 
-Sơ đồ cho thấy **hai đường tiêu thụ tài nguyên khác nhau**:
+The diagram highlights **two distinct resource-consumption paths**:
 
-1. **MCP discovery:** MCP Client gửi `tools/list` đến MCP Server và đọc metadata. Đây là lưu lượng MCP/transport, có kích thước bytes, latency và CPU/serialization cost riêng.
-2. **Model invocation:** ứng dụng đưa một tập **tool definitions** vào request gọi model. Provider có thể token hóa tên, mô tả, JSON Schema và cấu trúc tool theo cách riêng. Đây mới là nơi nhiều ứng dụng bị tính **input tokens** liên quan đến catalog.
+1. **MCP discovery:** The MCP Client sends `tools/list` to the MCP Server and reads metadata. This is MCP/transport traffic with its own byte size, latency, and CPU/serialization cost.
+2. **Model invocation:** The application attaches a set of **tool definitions** to the model request. Providers tokenize names, descriptions, JSON Schemas, and tool wrappers in their own way. This is where applications actually incur **input tokens** tied to the catalog.
 
-**Sai lầm phổ biến:** lấy kích thước `tools/list` response rồi tuyên bố toàn bộ bytes đó đều được tính tiền model input. Hai định dạng có thể khác nhau; model API có thể được Spring AI chuyển đổi, rút gọn hoặc chọn lọc, và một số provider còn dùng prompt caching.
+**Common mistake:** taking the byte size of `tools/list` and claiming every byte counts toward model input billing. The two formats can differ; Spring AI or adapters may transform, trim, or filter definitions, and some providers also apply prompt caching.
 
-### 1.1. Những thực thể cần định danh riêng
+### 1.1. Entities That Must Be Identified Separately
 
-| Thực thể | Vai trò | Có nhất thiết đi vào model context? |
+| Entity | Role | Does It Necessarily Enter Model Context? |
 | --- | --- | --- |
-| MCP Server | Cung cấp tools/resources/prompts | Không |
-| `tools/list` response | Metadata danh mục từ server | Không; chỉ nếu ứng dụng chuyển thành tool definitions |
-| `McpSyncClient` / `McpAsyncClient` | Giao tiếp MCP, quản lý session | Không |
-| Spring AI `ToolCallback` | Cầu nối cho model gọi tool | Không; phần metadata của callback có thể được dùng tạo definition |
-| Tool name, description, inputSchema | Hợp đồng tool | Thường có, với những tools được expose cho model |
-| `tools/call` arguments | Dữ liệu lời gọi | Có thể được tính trong model output và message history |
-| `CallToolResult.content` | Dữ liệu tool trả về | Có thể được đưa vào model input ở vòng tiếp theo |
-| Prompt/resource content | Ngữ cảnh bổ sung | Chỉ khi ứng dụng đưa vào model request |
+| MCP Server | Provides tools/resources/prompts | No |
+| `tools/list` response | Catalog metadata from server | No; only if converted into tool definitions |
+| `McpSyncClient` / `McpAsyncClient` | MCP communication, session lifecycle | No |
+| Spring AI `ToolCallback` | Bridge allowing model to call a tool | No; part of its metadata may build a definition |
+| Tool name, description, `inputSchema` | Tool contract | Usually yes, for tools exposed to the model |
+| `tools/call` arguments | Invocation arguments | May count toward model output and message history |
+| `CallToolResult.content` | Returned tool data | May enter model input on the next turn |
+| Prompt/resource content | Additional context | Only when the app inserts it into the model request |
 
-Đừng nhầm `prompts/get` là model completion: MCP prompts là message templates; khi ứng dụng đưa rendered messages vào model, chúng có thể tăng input tokens **ngoài** tool definitions.
+Do not mistake `prompts/get` for a model completion: MCP prompts are message templates; when the application inserts rendered messages into a model call, they add input tokens **on top of** tool definitions.
 
-### 1.2. Vì sao nhiều connections có thể khiến catalog phình to?
+### 1.2. Why Multiple Connections Cause Catalog Bloat
 
 ~~~text
 orders-mcp    -> 18 tools
@@ -76,65 +76,65 @@ knowledge-mcp -> 15 tools
 MCP discovery total = 70 tool entries
 ~~~
 
-Đây là **số giả định**. Nếu ứng dụng expose cả 70 callbacks trong mọi model request thì model có thể phải xử lý định nghĩa của 70 công cụ dù yêu cầu hiện tại chỉ là “Đơn hàng của tôi đã tới đâu?”. Nếu chỉ expose 4 tools liên quan đến đơn hàng, chi phí metadata có thể giảm đáng kể.
+These are **hypothetical counts**. If an application exposes all 70 callbacks on every model request, the model may have to process 70 tool definitions even when the user simply asks “Where is my order?” Exposing only the 4 order-related tools can dramatically cut metadata overhead.
 
-Không giả định việc cấu hình nhiều MCP connections **tự động** đồng nghĩa tất cả tools được truyền mỗi lần. Cần **quan sát chính xác danh sách model-visible tools** ở thời điểm invocation, theo configuration và API Spring AI đang dùng.
+Never assume configuring multiple MCP connections **automatically** means every tool is sent every time. **Directly observe the exact list of model-visible tools** at invocation time under your Spring AI version and configuration.
 
-## 2. Những loại token cần phân biệt
+## 2. Token Categories to Distinguish
 
-Chi phí của một lượt ChatClient không chỉ gồm prompt người dùng:
+The cost of a `ChatClient` turn extends beyond the user's prompt:
 
 ~~~text
 Model request input:
   application system/developer instructions
   current user message
   conversation history
-  retrieved resources/prompts (nếu có)
+  retrieved resources/prompts (if any)
   selected tool definitions (name/description/schema)
-  previous tool outputs (ở vòng tiếp theo)
+  previous tool outputs (on subsequent turns)
 
 Model response output:
   assistant text
   possible tool-call name/arguments
-  other output/reasoning categories tùy provider
+  other output/reasoning categories depending on provider
 ~~~
 
-### 2.1. Usage từ provider là nguồn tổng hợp quan trọng
+### 2.1. Provider Usage Is the Primary Authoritative Aggregate
 
-Tùy model/provider, response metadata có thể cung cấp:
+Depending on model and provider, response metadata may report:
 
-- **Input/prompt tokens**: những token được provider ghi nhận đã vào model invocation.
-- **Output/completion tokens**: những token provider ghi nhận ở đầu ra, có thể bao gồm token phục vụ tool call.
-- **Cached input/read/write tokens**: số token được xử lý theo cơ chế cache, có thể có pricing khác.
-- **Reasoning tokens hoặc output details**: một số mô hình cung cấp usage chi tiết; cách tính/billing khác nhau.
-- **Total tokens**: tổng usage theo convention của provider, không phải mọi category đều cộng theo cùng một công thức trên mọi API.
+- **Input/prompt tokens**: tokens recorded by the provider as input to the model invocation.
+- **Output/completion tokens**: tokens recorded on output, which may include tokens generating tool calls.
+- **Cached input/read/write tokens**: tokens processed via prompt caching, often billed at different rates.
+- **Reasoning tokens or output details**: detailed usage categories exposed by some models with distinct billing rules.
+- **Total tokens**: total usage per provider convention; not every category sums under the exact same formula across APIs.
 
-**Số liệu provider trả về, nếu có, là căn cứ mạnh nhất cho tổng usage của request.** Nhưng nó thường **không tách riêng “tool definition tokens”**. Phần đó cần một lớp estimation hoặc so sánh thực nghiệm riêng.
+**Provider-reported usage, when available, is the strongest authority for total request usage.** However, it rarely **breaks out “tool definition tokens” separately**. That piece requires a separate estimation layer or empirical comparison.
 
-### 2.2. Ba số đo không được gọi thay cho nhau
+### 2.2. Three Measurements That Must Never Be Used Interchangeably
 
-| Thước đo | Đơn vị | Cách thu | Giới hạn |
+| Metric | Unit | How Collected | Limitation |
 | --- | --- | --- | --- |
-| `catalogBytes` | Bytes | Serialize MCP `tools/list`/model definitions ở phía app | Không phải token |
-| `estimatedToolDefinitionTokens` | Token ước lượng | Tokenizer/model-specific estimator trên representation thực | Có thể khác cách provider tính |
-| `providerInputTokens` | Token usage provider | Response metadata/usage API | Tổng input, không tự phân rã theo nguồn |
+| `catalogBytes` | Bytes | Serialize MCP `tools/list`/model definitions app-side | Not tokens |
+| `estimatedToolDefinitionTokens` | Estimated tokens | Tokenizer/model-specific estimator on actual representation | May differ from provider counting |
+| `providerInputTokens` | Provider token usage | Response metadata/usage API | Total input; not broken down by source |
 
-Một tool name ngắn và description dài có thể chiếm số token khác nhau; Unicode và JSON escapes làm quan hệ **bytes → tokens** không tuyến tính cố định. Ước lượng `1 token = 4 ký tự` chỉ dùng để sizing rất sơ bộ, **không dùng làm số hóa đơn chính xác**.
+A short tool name with a verbose description produces different token counts; Unicode and JSON escapes make the **bytes → tokens** ratio non-linear. Rules of thumb like `1 token = 4 chars` are only for rough sizing—**never use them as exact billing figures**.
 
-### 2.3. Prompt caching thay đổi cách đánh giá chi phí
+### 2.3. Prompt Caching Changes Cost Evaluation
 
-Provider có thể cache một phần input prefix, bao gồm tool definitions hoặc system context tùy API và cấu hình. Khi cache hit:
+Providers may cache an input prefix, including tool definitions or system context, depending on API and configuration. On a cache hit:
 
-- Token usage tổng, token mới xử lý và token tính tiền có thể khác nhau.
-- Cached read/write pricing có thể khác input uncached.
-- Thay đổi thứ tự tools, schema, messages hoặc context có thể ảnh hưởng khả năng reuse cache.
-- Không tự suy “cached tokens = miễn phí”; cần dùng pricing/usage thật.
+- Total token usage, newly processed tokens, and billable tokens can diverge.
+- Cached read/write rates often differ from uncached input rates.
+- Reordering tools, schemas, messages, or context can break cache reuse.
+- Never assume “cached tokens = free”; check real pricing and usage fields.
 
-**Quan trọng:** test so hai danh mục 5 và 50 tools mà không ghi nhận cache hit/miss có thể kết luận sai về tiền và latency.
+**Important:** comparing 5-tool vs. 50-tool catalogs without tracking cache hits/misses can distort both cost and latency conclusions.
 
-## 3. Bản đồ chi phí của một chuỗi model–tool
+## 3. Cost Map of a Model–Tool Chain
 
-Một câu hỏi có thể tạo nhiều model invocations:
+One user question can trigger multiple model invocations:
 
 ~~~mermaid
 sequenceDiagram
@@ -149,19 +149,19 @@ sequenceDiagram
     Model-->>App: Final answer
 ~~~
 
-Trong một số tích hợp, tool definitions có thể được gửi lại ở vòng thứ hai; trong một số kiến trúc khác, ứng dụng/model provider có thể xử lý khác. **Không giả định mỗi tool definition chỉ tính token một lần cho cả hội thoại.** Đo theo **từng model invocation**.
+In some integrations, tool definitions are re-sent on the second turn; in others, the app or provider handles state differently. **Never assume each tool definition is billed only once per conversation.** Measure **per model invocation**.
 
-### 3.1. Công thức tổng token ở mức logic
+### 3.1. Logical Token Total Formula
 
-Đặt:
+Let:
 
-- \(R\): số model invocations trong một yêu cầu người dùng.
-- \(I_r\): input token usage của invocation \(r\).
-- \(O_r\): output token usage của invocation \(r\).
-- \(D_r\): số token ước lượng thuộc tool definitions **thực sự hiện diện** trong invocation \(r\).
-- \(H_r\): tokens thuộc lịch sử, resource/prompt và tool results.
+- \(R\): number of model invocations in one user request.
+- \(I_r\): input token usage of invocation \(r\).
+- \(O_r\): output token usage of invocation \(r\).
+- \(D_r\): estimated tokens belonging to tool definitions **actually present** in invocation \(r\).
+- \(H_r\): tokens from history, resources/prompts, and tool results.
 
-Khi các biến được đo theo cùng một convention:
+When variables follow a consistent convention:
 
 \[
 I_{\text{total}}=\sum_{r=1}^{R} I_r,\qquad
@@ -172,11 +172,11 @@ O_{\text{total}}=\sum_{r=1}^{R} O_r
 D_{\text{estimated,total}}=\sum_{r=1}^{R}D_r
 \]
 
-Đừng cộng thêm \(D_r\) vào \(I_r\) khi provider đã tính tool definitions trong input usage; làm vậy sẽ **double count**. \(D_r\) dùng để **ước lượng phân bổ** và tối ưu, còn \(I_r\) dùng để ghi nhận usage thực.
+Never add \(D_r\) on top of \(I_r\) when the provider already counts tool definitions inside input usage; doing so **double-counts**. Use \(D_r\) for **attribution and optimization**, and \(I_r\) for total reported usage.
 
-### 3.2. Tính tiền theo category của provider
+### 3.2. Computing Cost by Provider Category
 
-Với giá đơn vị tính theo USD cho **một triệu tokens**:
+With unit prices in USD per **one million tokens**:
 
 \[
 \text{Cost}_{\mathrm{USD}}=
@@ -186,37 +186,37 @@ Với giá đơn vị tính theo USD cho **một triệu tokens**:
  + O\cdot P_{\mathrm{out}}}{10^6}
 \]
 
-Đây là **công thức minh họa** khi provider cung cấp những categories đó và chúng không chồng lấn. **Không phải nhà cung cấp nào cũng có `cachedWrite`, `cachedRead` hoặc tính reasoning tokens theo cùng quy tắc**. Khi category không khả dụng, chỉ tính theo những trường usage/pricing provider thực sự xác nhận.
+This is an **illustrative formula** when a provider reports these non-overlapping categories. **Not every provider reports `cachedWrite`, `cachedRead`, or counts reasoning tokens the same way.** Where a category is absent, compute strictly from usage and pricing fields confirmed by your provider.
 
-### 3.3. Ví dụ hoàn toàn giả định
+### 3.3. Purely Hypothetical Example
 
-Giả sử một model tính:
+Assume a hypothetical model charges:
 
 ~~~text
 Uncached input price:  1.00 USD / 1,000,000 tokens
 Output price:          4.00 USD / 1,000,000 tokens
-Cached token discount: không xét trong ví dụ
+Cached token discount: excluded in this example
 Model invocations:     1
 Output tokens:         400
-Base input (không có tool definitions): 2,000 tokens
+Base input (excluding tool definitions): 2,000 tokens
 Average added per model-visible tool: 160 tokens
 ~~~
 
-Nếu có 5 tools, input ước lượng \(2{,}000+5\times160=2{,}800\) tokens. Với 20 tools: \(5{,}200\) tokens; với 60 tools: \(11{,}600\) tokens.
+With 5 tools, estimated input is \(2{,}000+5\times160=2{,}800\) tokens. With 20 tools: \(5{,}200\) tokens; with 60 tools: \(11{,}600\) tokens.
 
-| Model-visible tools | Input tokens giả định | Output tokens | Chi phí giả định / model call |
+| Model-Visible Tools | Hypothetical Input Tokens | Output Tokens | Hypothetical Cost / Model Call |
 | ---: | ---: | ---: | ---: |
-| 5 | 2.800 | 400 | 0,0044 USD |
-| 20 | 5.200 | 400 | 0,0068 USD |
-| 60 | 11.600 | 400 | 0,0132 USD |
+| 5 | 2,800 | 400 | 0.0044 USD |
+| 20 | 5,200 | 400 | 0.0068 USD |
+| 60 | 11,600 | 400 | 0.0132 USD |
 
-**Phép tính:** với 20 tools, \(5{,}200/10^6\times1 + 400/10^6\times4 = 0{,}0068\) USD. Giữa 5 và 60 tools, giá giả định tăng **0,0088 USD cho một model call** nếu các biến khác giữ nguyên.
+**Calculation:** for 20 tools, \(5{,}200/10^6\times1 + 400/10^6\times4 = 0.0068\) USD. Between 5 and 60 tools, hypothetical cost rises by **0.0088 USD per model call**, holding all else equal.
 
-Các số liệu không phải kết quả đo Spring AI hay giá provider hiện hành. Bảng chỉ cho thấy **vì sao định nghĩa công cụ có thể là chi phí lặp lại**, đặc biệt khi một user request có nhiều model invocations.
+These numbers are neither Spring AI benchmarks nor current provider prices. The table merely shows **why tool definitions become a recurring tax**, especially when one user request triggers multiple model invocations.
 
-### 3.4. Không nhân số calls một cách máy móc
+### 3.4. Never Multiply Calls Mechanically
 
-Với 3 model invocations, catalog có thể được gửi lại 3 lần, hoặc cache/tối ưu của provider có thể thay đổi chi phí thực. Khi kết hợp tool results, lịch sử cũng dài thêm:
+Across 3 model invocations, the catalog might be re-sent 3 times, or provider caching/optimizations might change actual charges. As tool results accumulate, conversation history grows too:
 
 ~~~text
 Request 1: input = system + user + tools
@@ -224,24 +224,24 @@ Request 2: input = system + user + tools + tool call + tool result
 Request 3: input = system + user + tools + more history/results
 ~~~
 
-Một catalog lớn có thể đẩy input lên, nhưng **tool results dài** hoặc **conversation history** đôi khi còn chiếm phần lớn token. Báo cáo phải tách chúng ở mức ước lượng và ghi usage tổng theo provider để tránh tối ưu nhầm chỗ.
+A large catalog inflates input, yet **long tool results** or **conversation history** sometimes dominate total tokens even more. Reports should separate them at the estimation layer alongside total provider usage so you optimize the right lever.
 
-## 4. Định nghĩa “kích thước danh mục” cho đúng
+## 4. Defining “Catalog Size” Properly
 
-Không chỉ đếm số tool names. Có ít nhất sáu thước đo:
+Do not count tool names alone. Track at least six metrics:
 
-| Thước đo | Mục đích | Ví dụ |
+| Metric | Purpose | Example |
 | --- | --- | --- |
-| `mcpDiscoveredToolCount` | Số entries đọc được sau tất cả trang `tools/list` | 70 |
-| `modelVisibleToolCount` | Số tool definitions đưa vào một model invocation | 8 |
-| `toolDefinitionBytes` | Kích thước representation gửi tới provider | 9.600 bytes |
-| `estimatedToolDefinitionTokens` | Số token của representation theo estimator | 2.300 tokens |
-| `avg/percentileToolSchemaSize` | Phát hiện vài tools quá dài | p95 1.400 bytes |
-| `toolCatalogChangeRate` | Tần suất catalog thay đổi, ảnh hưởng cache/latency | 3 lần/ngày |
+| `mcpDiscoveredToolCount` | Entries read across all `tools/list` pages | 70 |
+| `modelVisibleToolCount` | Tool definitions sent in a single model invocation | 8 |
+| `toolDefinitionBytes` | Size of representation sent to provider | 9,600 bytes |
+| `estimatedToolDefinitionTokens` | Token count of representation per estimator | 2,300 tokens |
+| `avg/percentileToolSchemaSize` | Spots outlier oversized schemas | p95 1,400 bytes |
+| `toolCatalogChangeRate` | Frequency of catalog changes affecting cache/latency | 3/day |
 
-Đếm số tools **không đủ**: 5 tools có JSON Schema lớn, nested descriptions dài có thể tốn nhiều tokens hơn 20 tools đơn giản.
+Counting tools is **insufficient**: 5 tools with massive JSON Schemas and deeply nested descriptions can cost more tokens than 20 simple tools.
 
-### 4.1. MCP discovery và model-visible inventory khác nhau
+### 4.1. MCP Discovery Differs from Model-Visible Inventory
 
 ~~~text
 MCP discovered:
@@ -257,17 +257,17 @@ Actual model request:
   6 tool definitions (verify at model gateway)
 ~~~
 
-**Nơi quyết định chi phí model:** 6 definitions ở request cuối, không phải 80 entries được `tools/list` trả về. Cần instrument **từng tầng**; nếu hệ thống tự expose toàn bộ registered callbacks, số model-visible có thể là 30 thay vì 6.
+**What drives model token cost:** the 6 definitions in the final request, not the 80 entries returned by `tools/list`. Instrument **each layer**; if your app accidentally exposes all registered callbacks, the model-visible count may be 30 instead of 6.
 
-### 4.2. Phân biệt ba loại metadata
+### 4.2. Distinguish Three Kinds of Metadata
 
-- **MCP inputSchema:** hợp đồng JSON Schema mà server công bố cho tools.
-- **Spring AI tool callback metadata:** một representation có thể được SDK/adapter chuyển đổi.
-- **Provider-native tool definition:** biểu diễn cuối được gửi tới API model, có thể có wrappers/fields riêng.
+- **MCP `inputSchema`:** JSON Schema contract advertised by the server.
+- **Spring AI tool callback metadata:** an intermediate representation that SDKs/adapters may transform.
+- **Provider-native tool definition:** the final payload sent to the model API, possibly with extra wrappers or stripped fields.
 
-Nếu estimator chỉ đếm JSON `tools/list` nhưng provider dùng representation khác, estimate là **proxy**, không phải số token chính xác. Ghi rõ estimator source trong telemetry.
+If an estimator counts raw `tools/list` JSON while the provider expects a different representation, the estimate is a **proxy**, not an exact token count. Record `estimatorId`/source in telemetry.
 
-## 5. Quan sát danh mục và request ở những ranh giới nào?
+## 5. Boundaries for Observing Catalogs and Requests
 
 ~~~mermaid
 flowchart TD
@@ -281,61 +281,61 @@ flowchart TD
     H -->|"next model invocation"| D
 ~~~
 
-### 5.1. Tại MCP Client
+### 5.1. At the MCP Client
 
-Đo:
+Measure:
 
-- Thời gian `tools/list` kể từ khi gửi request đến khi nhận đầy đủ metadata.
-- Tổng số tools qua **tất cả các trang**, không chỉ trang đầu nếu server phân trang.
-- Size của response đã serialize (bytes) và số entries.
-- Số lượng/sự khác biệt giữa các connections.
-- Danh mục thay đổi sau `notifications/tools/list_changed` nếu server hỗ trợ capability.
-- Tỷ lệ cache hit của catalog phía ứng dụng và số lần refresh.
-- Lỗi transport, authentication và schema parse.
+- `tools/list` duration from request dispatch until all metadata arrives.
+- Total tools across **all pages**, not only the first page when paginated.
+- Serialized response size (bytes) and entry count.
+- Counts and differences across connections.
+- Catalog updates following `notifications/tools/list_changed` when the server supports the capability.
+- Application catalog cache hit rate and refresh counts.
+- Transport, authentication, and schema-parse errors.
 
-**Đây là network/CPU overhead của MCP discovery**, không tự động là model token cost.
+**This is MCP discovery network/CPU overhead**, not automatically model token cost.
 
-### 5.2. Tại ToolCallback/selection layer
+### 5.2. At the `ToolCallback` / Selection Layer
 
-Đo:
+Measure:
 
-- Tool callbacks đã đăng ký.
-- Tools được phép sau khi kiểm policy/actor.
-- Tools qua relevance filter/routing.
-- Model-visible names/aliases theo mỗi invocation.
-- Tổng bytes và token estimate của **tool definitions cuối**.
-- Catalog fingerprint/hash và selector strategy version.
+- Registered tool callbacks.
+- Tools permitted after policy/actor checks.
+- Tools surviving relevance filtering/routing.
+- Model-visible names/aliases per invocation.
+- Total bytes and estimated tokens of the **final tool definitions**.
+- Catalog fingerprint/hash and selector strategy version.
 
-Không cho **model tự quyết định quyền**; relevance filter giảm catalog vì ngữ cảnh, còn MCP Server vẫn phải kiểm quyền khi `tools/call`.
+Never let the **model decide permissions**; relevance filtering trims the catalog for context quality, while the MCP Server must still enforce authorization on every `tools/call`.
 
-### 5.3. Tại Model gateway/ChatModel
+### 5.3. At the Model Gateway / `ChatModel`
 
-Đo mỗi model invocation:
+Measure per model invocation:
 
-- Model ID/provider cùng một **version/deployment identifier ổn định**.
-- Input/output/cached/reasoning usage được trả về (nếu có).
-- Request latency, stream start/first token, completion latency.
-- Tool definitions được gửi **thực tế**, không chỉ “đã chọn” trước khi adapter xử lý.
-- Số tool calls model đề xuất, tool routing outcome.
-- Response success/error, retry, throttling và request fingerprint.
+- Model ID/provider along with a **stable version/deployment identifier**.
+- Reported input/output/cached/reasoning usage (when available).
+- Request latency, stream start / time to first token, completion latency.
+- Tool definitions **actually sent**, not merely “selected” before adapter transformation.
+- Number of tool calls proposed by the model and tool routing outcomes.
+- Response success/error, retries, throttling, and request fingerprint.
 
-Không chỉ đo ở `ChatClient.prompt().call()` bao ngoài: một lời gọi ChatClient có thể kích hoạt **nhiều invocations** tới model do tool loop. Tổng usage/cost cần **cộng trên mọi invocation**, không lấy metadata của mỗi câu trả lời cuối nếu nó chỉ phản ánh một bước.
+Do not measure only around the outer `ChatClient.prompt().call()`: a single `ChatClient` call can trigger **multiple model invocations** via the tool loop. Aggregate usage/cost **across every invocation**, rather than reading only the final response metadata if it reflects just the last turn.
 
-### 5.4. Tại MCP tool execution
+### 5.4. At MCP Tool Execution
 
-Đo:
+Measure:
 
-- `tools/call` count/latency theo connection và logical tool key.
-- Thời gian chờ bulkhead/circuit breaker, timeout/retry và status.
-- Request argument bytes/result bytes (đếm bytes, **không log raw content**).
-- `CallToolResult.isError` và error category, thay vì chỉ HTTP 200.
-- Số model invocations phát sinh **sau** khi trả tool result.
+- `tools/call` counts and latency by connection and logical tool key.
+- Bulkhead/circuit-breaker wait times, timeouts/retries, and status.
+- Request argument bytes and result bytes (count bytes; **never log raw content**).
+- `CallToolResult.isError` and error categories, rather than just HTTP 200.
+- Number of subsequent model invocations triggered **after** returning the tool result.
 
-Nhờ vậy có thể phân biệt catalog gây chậm từ lúc model chọn tool hay từ server xử lý chậm.
+This lets you distinguish whether a large catalog slowed down model tool selection or whether the server was slow executing the tool.
 
-## 6. Thiết kế dữ liệu quan sát một model invocation
+## 6. Designing Telemetry for a Single Model Invocation
 
-Một event nội bộ gợi ý:
+Suggested internal event:
 
 ~~~json
 {
@@ -357,17 +357,17 @@ Một event nội bộ gợi ý:
 }
 ~~~
 
-Đây là **schema minh họa do ứng dụng tự định nghĩa**, không phải event JSON chuẩn Spring AI. `cachedInputTokens: null` nghĩa là **provider không báo hoặc chưa ghi nhận**, khác với `0`. Nếu model stream không trả usage vì bị cắt, phải ghi `providerUsageComplete=false` thay vì tự tạo số bằng 0.
+This is an **illustrative application-defined schema**, not a standard Spring AI JSON event. `cachedInputTokens: null` means **the provider did not report or record it**, which is distinct from `0`. If a streaming response cuts off without usage metadata, record `providerUsageComplete=false` instead of fabricating `0`.
 
-### 6.1. Dimension và cardinality
+### 6.1. Dimensions and Cardinality
 
-**Nhãn metrics nên hạn chế:** `modelId` (số phiên bản ít), `connectionId` (allowlist), `selectorStrategy`, `status`, `toolGroup`. Những giá trị sau **không nên làm metric tags**: raw prompt, email, order ID, full JWT, full tool arguments, MCP resource URI chứa user data, trace ID hoặc request ID.
+**Bounded metric labels:** `modelId` (few versions), `connectionId` (allowlisted), `selectorStrategy`, `status`, `toolGroup`. The following **must never be metric tags**: raw prompts, emails, order IDs, full JWTs, full tool arguments, MCP resource URIs containing user data, trace IDs, or request IDs.
 
-Correlation/trace IDs phù hợp ở **logs/traces có kiểm soát**, không phải nhãn Prometheus high-cardinality. Tool name có thể là dimension nếu catalog nhỏ, ổn định; nếu danh mục động theo user/tenant, cần whitelist hoặc nhóm theo tool family.
+Correlation/trace IDs belong in **access-controlled logs/traces**, not high-cardinality Prometheus labels. `toolName` works as a dimension when catalogs are small and stable; for per-user/per-tenant dynamic catalogs, allowlist or group by tool family.
 
-### 6.2. Catalog fingerprint đúng cách
+### 6.2. Proper Catalog Fingerprinting
 
-Có thể tạo fingerprint cho **serialized tool definitions đã canonicalize** hoặc representation thực tế trước khi gọi provider. Nó giúp nhận diện khi nào cùng catalog được reuse, giảm chi phí log metadata chi tiết.
+Compute a fingerprint over **canonicalized serialized tool definitions** or the actual provider-bound representation before invoking the model. This identifies when the identical catalog is reused without logging bulky metadata on every event.
 
 ~~~text
 fingerprint = SHA-256(
@@ -377,13 +377,13 @@ fingerprint = SHA-256(
 )
 ~~~
 
-Đây là **quy tắc nội bộ**, không phải MCP protocol field. Lựa chọn sắp xếp phải bảo toàn semantics của request nếu provider coi thứ tự tools có ý nghĩa cho caching. Không in full tool definition vào telemetry ở production nếu chứa mô tả hoặc dữ liệu nhạy cảm.
+This is an **internal convention**, not an MCP protocol field. Sorting must preserve request semantics whenever tool order affects provider prompt caching. Never dump full tool definitions into production telemetry if they contain sensitive descriptions or internal notes.
 
-## 7. Đo token của tool definitions bằng Java
+## 7. Measuring Tool Definition Tokens in Java
 
-Mục tiêu: tạo một thành phần **không phụ thuộc MCP SDK** để nhận đúng representation của những tool definitions mà adapter sắp gửi tới model, sau đó sử dụng **token counter/estimator phù hợp với model**.
+Goal: build an **MCP-SDK-independent** component that inspects the exact representation of tool definitions your adapter is about to send to the model, and runs a **model-appropriate token counter/estimator**.
 
-### 7.1. Domain types và estimator
+### 7.1. Domain Types and Estimator
 
 ~~~java
 import java.util.List;
@@ -443,28 +443,28 @@ final class CatalogTokenEstimator {
 }
 ~~~
 
-**Tính chất của mã:**
+**Properties of this design:**
 
-- Nhận `serializedDefinition` sau bước converter/selector của ứng dụng, không tự suy danh mục MCP là representation cuối.
-- `ToIntFunction<String>` cho phép **cắm tokenizer ước lượng theo model** hoặc test fake dễ kiểm.
-- `estimatorId` cho biết thuật toán/version, ví dụ `provider-model-tokenizer-vX`; không gọi nó là provider billing.
-- `Math.addExact` phát hiện tràn số khi tổng rất lớn, thay vì im lặng sai.
-- Đo UTF-8 bytes riêng; **bytes không phải tokens**.
-- Với những provider có wrapper/overhead cho tool calling, estimator **có thể thiếu wrapper tokens**; hãy kiểm sai số bằng usage/difference experiments.
+- Accepts `serializedDefinition` after the application's converter/selector step rather than assuming MCP discovery JSON is the final payload.
+- `ToIntFunction<String>` lets you plug in a **model-specific tokenizer estimator** or an easily tested fake.
+- `estimatorId` identifies the algorithm/version, such as `provider-model-tokenizer-vX`; never claim it equals official provider billing.
+- `Math.addExact` catches integer overflow on huge sums instead of wrapping silently.
+- Measures UTF-8 bytes separately; **bytes are not tokens**.
+- For providers adding tool-calling wrappers/overhead, the estimator **may undercount wrapper tokens**; calibrate the offset via usage-delta experiments.
 
-Trong Java thực, cần đo khi definitions cuối đã được tạo, tránh gửi mọi `serializedDefinition` vào logs. Nếu `ToolCallback` tự chuyển đổi tại một tầng sau mã này, hãy instrument ở **model request adapter** hoặc duy trì một hook quan sát có hợp đồng rõ.
+In real Java code, measure after final definitions are built, without dumping every `serializedDefinition` into logs. If a `ToolCallback` transforms schemas at a later layer, instrument at the **model request adapter** or via a well-defined observation hook.
 
-### 7.2. Cách làm không đúng
+### 7.2. Wrong Approach
 
 ~~~java
-// Anti-pattern: "chính xác" hóa chi phí bằng phép chia độ dài.
+// Anti-pattern: treating string length division as exact cost.
 // int tokens = toolsListJson.length() / 4;
 // int cost = tokens * 100;
 ~~~
 
-Việc chia độ dài chuỗi cho 4 chỉ là **ước lượng rất thô**, không xử lý tokenizer, JSON wrappers, Unicode, caching, output hay model price. Ngoài ra, JSON `tools/list` có thể khác tool definition gửi tới model.
+Dividing string length by 4 is a **very crude heuristic** that ignores tokenizers, JSON wrappers, Unicode, caching, output tokens, and model pricing. Furthermore, `tools/list` JSON may differ from the tool definitions sent to the model.
 
-### 7.3. Test đơn vị estimator
+### 7.3. Estimator Unit Test
 
 ~~~java
 import java.util.List;
@@ -509,53 +509,53 @@ class CatalogTokenEstimatorTest {
 }
 ~~~
 
-**Cảnh báo:** `text -> text.length()` chỉ là **fake counter trong unit test** để kiểm phép tổng, **không phải tokenizer thật**. Không lấy kết quả của test này làm `estimated tokens` để dự toán giá production. Bài test kiểm rằng estimator nhận **selected definitions**, không chứng minh hook đã bắt đúng request thực.
+**Warning:** `text -> text.length()` is strictly a **fake counter in a unit test** to verify summation, **not a real tokenizer**. Never use this test's output as `estimated tokens` for production budgeting. This test checks that the estimator processes **selected definitions**, not that your hook intercepted the live model request.
 
-## 8. Thu usage và latency từ Spring AI ChatClient
+## 8. Collecting Usage and Latency from Spring AI `ChatClient`
 
-Tùy Spring AI và model integration, thông tin usage có thể nằm ở **ChatResponse metadata** hoặc observation/metrics do model instrumentation tạo. Một số call paths của `ChatClient` chỉ trả **content String**, làm mất response metadata cần cho cost accounting.
+Depending on Spring AI and model integration, usage info resides in **`ChatResponse` metadata** or observations/metrics emitted by model instrumentation. Call chains on `ChatClient` that return only a **content `String`** discard the response metadata needed for cost accounting.
 
-### 8.1. Nguyên tắc tích hợp
+### 8.1. Integration Principle
 
 ~~~text
 ChatClient invocation
-    -> ChatModel call(s) thực tế
-    -> capture từng ChatResponse metadata:
+    -> actual ChatModel call(s)
+    -> capture each ChatResponse metadata:
          model/provider, inputTokens, outputTokens,
-         cached/reasoning details nếu có
-    -> aggregate theo userRequestCorrelationId
-    -> kết hợp catalog estimate và tool execution events
-    -> emit metrics/traces đã lọc PII
+         cached/reasoning details if present
+    -> aggregate by userRequestCorrelationId
+    -> combine with catalog estimate and tool execution events
+    -> emit PII-filtered metrics/traces
 ~~~
 
-Đây là **pseudocode workflow**, không phải API được bảo đảm trong Spring AI version bất kỳ.
+This is a **workflow pseudocode sketch**, not a guaranteed API across arbitrary Spring AI versions.
 
-### 8.2. Không chỉ dựa vào response cuối của ChatClient
+### 8.2. Do Not Rely Only on the Final `ChatClient` Response
 
-Một hội thoại có thể đi qua nhiều vòng:
+A conversation turn can span multiple rounds:
 
 ~~~text
-Invocation 1: model đề nghị gọi tools/call
-Tool invocation: MCP server trả dữ liệu
-Invocation 2: model sinh câu trả lời cuối
+Invocation 1: model proposes tools/call
+Tool invocation: MCP server returns data
+Invocation 2: model generates final answer
 ~~~
 
-Nếu code chỉ đọc metadata của Invocation 2, có thể bỏ sót usage ở Invocation 1. Tùy implementation và client advisor, có thể có sẵn cơ chế aggregate usage hoặc không; cần **xác minh bằng test với 2 invocations**.
+Reading metadata solely from Invocation 2 can miss Invocation 1's usage. Depending on implementation and advisors, built-in usage aggregation may or may not exist; **verify with a 2-invocation test**.
 
-### 8.3. Observation/Micrometer
+### 8.3. Observation / Micrometer
 
-Spring AI và Spring Boot có các integration quan sát qua **Micrometer Observation**; có thể gắn:
+Spring AI and Spring Boot integrate observability via **Micrometer Observation**; you can attach:
 
-- Mỗi model request: latency, tokens/usage khi được hỗ trợ.
-- Mỗi tool callback: logical tool name, outcome, duration.
-- Mỗi MCP Client request: method, connection, transport, status.
-- Một span cha cho user request để liên kết nhiều model/tool spans.
+- Per model request: latency and token/usage metrics when supported.
+- Per tool callback: logical tool name, outcome, and duration.
+- Per MCP Client request: method, connection, transport, and status.
+- A parent span for the user request linking all model and tool spans.
 
-**Không khẳng định sẵn một metric name cụ thể là built-in** nếu chưa kiểm dependency/version. Nếu muốn custom metrics, dùng tên riêng có mô tả và tags low-cardinality; tránh double count giữa instrumentation built-in và custom.
+**Never claim a specific metric name is built-in** without checking your dependencies and version. When adding custom metrics, use descriptive names with low-cardinality tags and avoid double-counting against built-in instrumentation.
 
-### 8.4. Các giá trị missing cần giữ nguyên missing
+### 8.4. Keep Missing Values Missing
 
-Ví dụ một response stream bị network cut:
+Consider a streamed response cut off by a network drop:
 
 ~~~json
 {
@@ -568,22 +568,22 @@ Ví dụ một response stream bị network cut:
 }
 ~~~
 
-Không ghi `providerInputTokens=0` rồi tính chi phí bằng 0 nếu usage không được trả. Có thể giữ estimate riêng cho budgeting nhưng phân biệt **reported**, **estimated** và **unknown** trong mọi report.
+Never record `providerInputTokens=0` and treat cost as zero when usage was not returned. You may keep a separate estimate for budgeting, while clearly separating **reported**, **estimated**, and **unknown** in all reports.
 
-### 8.5. Tránh việc mã hóa chặt API chưa được kiểm
+### 8.5. Avoid Hardcoding Unverified Config Properties
 
-Không giả định bất kỳ cấu hình nào như `spring.ai.mcp.client.track-tokens=true` tự tồn tại. Tương tự, thuộc tính kiểu `spring.ai.mcp.client.metrics.token-cost` nếu không có trong version đã kiểm chỉ là YAML không có hiệu lực. Nơi phù hợp nhất để đo token của tool definitions thường là **application adapter hoặc model gateway**, không phải chỉ MCP transport.
+Never assume properties like `spring.ai.mcp.client.track-tokens=true` exist automatically. Similarly, invented properties like `spring.ai.mcp.client.metrics.token-cost` have zero effect unless implemented and bound. The right place to measure tool definition tokens is usually the **application adapter or model gateway**, not merely the MCP transport.
 
-## 9. Attribution: bao nhiêu token thực sự do catalog?
+## 9. Attribution: How Many Tokens Come from the Catalog?
 
-Provider thường trả **tổng input usage**, còn ứng dụng muốn biết “nếu không có 50 tools thì giảm bao nhiêu?” Có hai hướng bổ sung:
+Providers usually report **total input usage**, while teams want to know “how much would we save without those 50 tools?” Two complementary approaches help:
 
-1. **Estimation theo representation:** token hóa tool definitions như mục 7. Có thể đo kích thước từng tool, connection và schema.
-2. **Experiment delta:** giữ các yếu tố khác tương đương, thay tập tool definitions và đo **chênh lệch usage thật của provider**.
+1. **Representation-based estimation:** tokenize tool definitions as in section 7. Measures size per tool, connection, and schema.
+2. **Delta experiments:** hold everything else constant, vary the tool definition set, and measure **the difference in actual provider usage**.
 
-### 9.1. Hiệu ứng không hoàn toàn cộng tuyến
+### 9.1. Effects Are Not Strictly Additive
 
-Không luôn đúng rằng:
+It is not always true that:
 
 ~~~text
 providerInputTokens(full)
@@ -591,42 +591,42 @@ providerInputTokens(full)
   = tokenizerCount(removedTools)
 ~~~
 
-Lý do có thể gồm provider-native wrappers, tool ordering, cache hit/miss, dynamic request construction, tokenization context hoặc khác nhau về conversation history. Nếu model chọn **tool khác**, tool result và vòng sau sẽ khác, nên delta toàn bộ user request còn bao gồm **hệ quả của quyết định chọn tool**.
+Reasons include provider-native wrappers, tool ordering, cache hits/misses, dynamic request construction, tokenization boundaries, and diverging conversation histories. If the model picks a **different tool**, subsequent tool results and turns change too, so the end-to-end user-request delta also captures **downstream consequences of tool choice**.
 
-### 9.2. Hai loại phép đo
+### 9.2. Two Types of Measurements
 
-**Controlled request-shape measurement:** chỉ thay số definitions, giữ messages và call shape cố định. Dùng để đo overhead metadata một cách tương đối.
+**Controlled request-shape measurement:** vary only the definitions while fixing messages and call shape. Measures metadata overhead cleanly.
 
-**End-to-end workload measurement:** để model tự chọn tools theo tình huống thật, đo cả accuracy, retry, latency, số vòng và chi phí. Dùng để quyết định sản phẩm có nên lọc catalog hay không.
+**End-to-end workload measurement:** let the model pick tools freely on real scenarios and measure accuracy, retries, latency, turn counts, and cost. Guides product decisions on whether to filter the catalog.
 
-Hai con số đều có ích nhưng **không thay thế nhau**. Một danh mục nhỏ có thể giảm tokens ở request đầu nhưng khiến model chọn sai tool, gọi thêm vài lần và **tăng tổng chi phí**.
+Both metrics are valuable and **neither replaces the other**. A tiny catalog may save tokens on turn 1 yet cause the model to pick wrong tools, loop extra turns, and **increase total cost**.
 
-### 9.3. Attribution theo từng tool
+### 9.3. Per-Tool Attribution
 
-Một tool có description dài 2.000 ký tự, schema có 20 nested properties và nhiều enum values có thể là “heavy hitter”. Dùng bảng:
+A tool with a 2,000-character description, 20 nested properties, and long enums can be a “heavy hitter.” Build a table:
 
-| Logical tool key | Definition bytes | Estimated tokens | Số lần expose | Tỷ lệ thực sự được gọi |
+| Logical Tool Key | Definition Bytes | Estimated Tokens | Exposures | Actual Invocation Rate |
 | --- | ---: | ---: | ---: | ---: |
-| `orders:get_order_status` | 620 | 140 | 10.000 | 31% |
-| `billing:approve_refund` | 2.900 | 690 | 10.000 | 0,4% |
-| `catalog:search_products` | 890 | 205 | 10.000 | 22% |
+| `orders:get_order_status` | 620 | 140 | 10,000 | 31% |
+| `billing:approve_refund` | 2,900 | 690 | 10,000 | 0.4% |
+| `catalog:search_products` | 890 | 205 | 10,000 | 22% |
 
-Số liệu **giả lập**. Nếu `billing:approve_refund` được expose cho mọi user request nhưng hầu như không được gọi, nó là ứng viên **lọc theo workflow/quyền** — miễn không làm gián đoạn các thao tác tài chính được phép.
+Figures are **synthetic**. If `billing:approve_refund` is exposed on every user turn yet invoked 0.4% of the time, it is a strong candidate for **workflow/permission filtering**—provided authorized financial flows stay intact.
 
-## 10. Kích thước schema, tên tool và description
+## 10. Schema Size, Tool Names, and Descriptions
 
-Một tool definition thường chứa:
+A typical tool definition contains:
 
 ~~~json
 {
   "name": "get_order_status",
-  "description": "Đọc trạng thái một đơn hàng mà người dùng hiện tại được phép xem.",
+  "description": "Reads the status of an order that the current user is permitted to view.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "orderId": {
         "type": "string",
-        "description": "Mã đơn hàng cần tra cứu."
+        "description": "Order ID to look up."
       }
     },
     "required": ["orderId"],
@@ -635,151 +635,151 @@ Một tool definition thường chứa:
 }
 ~~~
 
-Trường `inputSchema` trên là **metadata MCP được đơn giản hóa**; provider-native serialization có thể đổi tên, thêm wrappers hoặc loại fields không hỗ trợ. Các phần tăng token gồm tên công cụ dài, descriptions, property descriptions, nested schemas, long enums và examples.
+`inputSchema` above is **simplified MCP metadata**; provider-native serialization may rename keys, add wrappers, or drop unsupported fields. Token drivers include long tool names, verbose descriptions, property descriptions, deeply nested schemas, long enums, and inline examples.
 
-### 10.1. Tối ưu mà không làm mất semantics
+### 10.1. Optimizing Without Losing Semantics
 
-Nên:
+Do:
 
-- Dùng tên cụ thể, ít nhập nhằng, có khả năng phân biệt trong multi-server catalog.
-- Giữ descriptions **ngắn nhưng nêu rõ mục đích, giới hạn và side effect**.
-- Giảm những câu giải thích lặp lại giữa nhiều property descriptions.
-- Không nhét toàn bộ API reference hoặc tài liệu dài vào tool description; dùng MCP resources hoặc app documentation phù hợp khi cần.
-- Dùng schema phù hợp, không thêm properties không cần.
-- Nhóm các variants có cùng hợp đồng nếu điều đó giảm độ phức tạp mà không tạo một “mega-tool” mơ hồ.
+- Use specific, unambiguous names distinguishable across a multi-server catalog.
+- Keep descriptions **concise while stating purpose, bounds, and side effects**.
+- Eliminate repetitive boilerplate across property descriptions.
+- Keep lengthy API references out of tool descriptions; use MCP resources or app docs when needed.
+- Keep schemas lean without extraneous properties.
+- Group variants sharing a contract when it reduces complexity without creating an ambiguous “mega-tool.”
 
-Không nên:
+Do not:
 
-- Xóa `required` hoặc ràng buộc kiểu dữ liệu chỉ để tiết kiệm vài tokens.
-- Đổi mọi tool thành một `execute(action, payload)` chung khiến model khó chọn đúng và làm rộng bề mặt bảo mật.
-- Bỏ cảnh báo side effect/confirmation khiến model vô tình thực hiện hành động nhạy cảm.
-- Viết descriptions quá ngắn như “Search”, “Do action” khiến tool selection ambiguity tăng.
+- Strip `required` fields or type constraints just to shave off a few tokens.
+- Collapse every tool into one generic `execute(action, payload)`, which hurts model accuracy and widens the security surface.
+- Delete side-effect/confirmation warnings, risking accidental sensitive actions.
+- Write overly terse descriptions like “Search” or “Do action,” increasing selection ambiguity.
 
-### 10.2. Trade-off “ít token nhưng chọn sai nhiều hơn”
+### 10.2. Trade-Off: “Fewer Tokens vs. More Selection Errors”
 
-| Phương án | Token definitions | Rủi ro |
+| Approach | Definition Tokens | Risk |
 | --- | --- | --- |
-| Descriptions rất dài | Tăng | Chi phí/latency, ngập thông tin |
-| Descriptions rất ngắn | Giảm | Model chọn nhầm tool, arguments sai |
-| One tool per micro-operation | Tăng số definitions | Decision space quá rộng |
-| Một generic execution tool | Có thể giảm | Ambiguity, abuse, mất authorization granularity |
-| Domain-specific grouped tools | Vừa phải | Cần thiết kế group/route cẩn thận |
-| Relevance-based filtering | Giảm model-visible tools | False negatives nếu router loại tool cần thiết |
+| Very long descriptions | Higher | Cost/latency overhead, context dilution |
+| Very short descriptions | Lower | Wrong tool choices, invalid arguments |
+| One tool per micro-operation | Higher definition count | Overly wide decision space |
+| One generic execution tool | Potentially lower | Ambiguity, abuse, coarse authorization |
+| Domain-specific grouped tools | Moderate | Needs thoughtful grouping/routing |
+| Relevance-based filtering | Fewer model-visible tools | False negatives if router drops needed tool |
 
-Đánh giá **end-to-end accuracy** chứ không chỉ so token count.
+Evaluate **end-to-end accuracy**, not token count alone.
 
-## 11. Danh mục lớn ảnh hưởng chất lượng chọn tool ra sao?
+## 11. How Does a Large Catalog Affect Tool-Selection Quality?
 
-Catalog growth có thể tác động theo nhiều hướng:
+Catalog growth can affect behavior in multiple ways:
 
-- **Ambiguity:** nhiều công cụ tên gần nhau, descriptions tương tự.
-- **Wrong-tool rate:** model gọi công cụ không phù hợp với ý định.
-- **Argument validity:** arguments bị thiếu hoặc sai schema.
-- **Over-calling:** model gọi tool không cần thiết hoặc gọi lặp.
-- **Reasoning/selection latency:** provider có thể cần xử lý nhiều definitions hơn.
-- **Input truncation/budget pressure:** lịch sử và dữ liệu cần thiết bị cạnh tranh ngân sách context.
-- **Discoverability:** công cụ hiếm nhưng hữu ích có thể bị “chìm” trong danh mục dài.
-- **Security exposure:** công cụ có side effects được đưa đến model rộng hơn cần thiết.
+- **Ambiguity:** many tools with similar names and overlapping descriptions.
+- **Wrong-tool rate:** model picks a tool misaligned with user intent.
+- **Argument validity:** missing required fields or schema mismatches.
+- **Over-calling:** unnecessary or repeated tool calls.
+- **Reasoning/selection latency:** provider takes longer processing many definitions.
+- **Input truncation / budget pressure:** catalog crowds out conversation history and context.
+- **Discoverability:** rare yet essential tools get buried in a huge list.
+- **Security exposure:** side-effecting tools exposed more broadly than necessary.
 
-**Đừng mặc định “catalog lớn luôn khiến model chọn sai”**: tác động phụ thuộc model, tên, schema, workflow và prompts. Cần đo xác suất chọn đúng trên dataset có nhãn.
+**Never assume “a large catalog always degrades tool selection”**: impact depends on the model, naming, schemas, workflow, and prompts. Measure selection accuracy on a labeled dataset.
 
-### 11.1. Bộ thước đo chất lượng
+### 11.1. Quality Metric Suite
 
-| Thước đo | Cách xác định |
+| Metric | Definition |
 | --- | --- |
-| `toolSelectionTop1Accuracy` | Tỷ lệ tool đầu tiên đúng theo nhãn |
-| `taskCompletionSuccess` | Tỷ lệ hoàn thành yêu cầu đúng nghiệp vụ |
-| `invalidArgumentsRate` | Tool calls sai required/type/schema |
-| `unnecessaryToolCallRate` | Gọi tool khi không cần |
-| `toolCallCountPerUserRequest` | Số calls thực tế cho một yêu cầu |
-| `modelInvocationCountPerRequest` | Số vòng gọi model |
-| `permissionDenialRate` | Tool calls bị server từ chối do scope/tenant |
-| `timeToFinalAnswer` | Tổng thời gian câu trả lời |
-| `costPerSuccessfulTask` | Tổng chi phí model cho task thành công |
+| `toolSelectionTop1Accuracy` | Share of turns where the first tool matches the label |
+| `taskCompletionSuccess` | Share of requests reaching the right business outcome |
+| `invalidArgumentsRate` | Tool calls violating required/type/schema rules |
+| `unnecessaryToolCallRate` | Tool calls made when unnecessary |
+| `toolCallCountPerUserRequest` | Actual calls per user request |
+| `modelInvocationCountPerRequest` | Model turns per user request |
+| `permissionDenialRate` | Tool calls rejected by server for scope/tenant |
+| `timeToFinalAnswer` | End-to-end answer latency |
+| `costPerSuccessfulTask` | Total model cost per successful task |
 
-**Cost per successful task** thường quan trọng hơn cost per invocation. Nếu giảm 20% tokens nhưng tăng 30% số lượt gọi sai, sản phẩm có thể kém hiệu quả hơn.
+**Cost per successful task** usually matters more than cost per invocation. Cutting tokens 20% while increasing failed turns 30% hurts product efficiency.
 
-### 11.2. Chọn metric tránh xung đột mục tiêu
+### 11.2. Avoid Conflicting Optimization Goals
 
-Không tối ưu để model gọi ít tools bằng mọi giá: một câu hỏi cần dữ liệu cập nhật có thể **bắt buộc** gọi MCP resource/tool. Tối ưu “ít calls” không được khuyến khích model **tự đoán** trạng thái đơn hay số dư để giảm tiền.
+Do not optimize blindly for minimal tool calls: questions requiring live data **must** call an MCP resource/tool. Optimizing for “fewer calls” must never incentivize the model to **guess** order status or balances to save money.
 
-## 12. Benchmark A/B với catalog 5, 20, 60 tools
+## 12. A/B Benchmark with 5, 20, and 60 Tools
 
-Thiết kế **ba cấu hình**:
+Design **three configurations**:
 
 ~~~text
 A: relevant-small
-  5 tools được chọn theo workflow
+  5 tools selected by workflow
 
 B: domain-medium
-  20 tools trong nhóm nghiệp vụ liên quan
+  20 tools across the relevant business domain
 
 C: all-approved
-  60 tools trong toàn bộ approved catalog
+  60 tools across the entire approved catalog
 ~~~
 
-**Các số 5/20/60 là design của thí nghiệm**, không phải giới hạn cố định của MCP/Spring AI.
+**The counts 5/20/60 are experimental choices**, not fixed limits of MCP or Spring AI.
 
-### 12.1. Workload có nhãn
+### 12.1. Labeled Workload
 
-Chuẩn bị một tập yêu cầu mẫu, ví dụ:
+Prepare a sample evaluation set, e.g.:
 
-| Case | Yêu cầu | Tool cần thiết | Điều kiện |
+| Case | Request | Required Tool | Condition |
 | --- | --- | --- | --- |
-| W01 | “Đơn ORD-A-17 tới đâu?” | `get_order_status` | Actor có quyền xem |
-| W02 | “Chính sách trả hàng của áo là gì?” | `read_return_policy` | Resource/policy được phép |
-| W03 | “Tìm điện thoại dưới mức giá X” | `search_products` | Có điều kiện lọc |
-| W04 | “Tạo yêu cầu trả hàng cho ORD-A-17” | `create_return_request` | Phải có confirmation |
-| W05 | “Hóa đơn tháng trước ở đâu?” | `list_invoices` | Đúng actor/tenant |
-| W06 | “Tôi có thể làm gì trong hệ thống?” | Có thể không cần tool | Tránh gọi tool không cần |
+| W01 | “Where is order ORD-A-17?” | `get_order_status` | Actor permitted to view |
+| W02 | “What is the return policy for shirts?” | `read_return_policy` | Permitted resource/policy |
+| W03 | “Find phones under price X” | `search_products` | Filter criteria present |
+| W04 | “Create a return request for ORD-A-17” | `create_return_request` | Requires confirmation |
+| W05 | “Where is last month's invoice?” | `list_invoices` | Correct actor/tenant |
+| W06 | “What can I do in this system?” | Possibly no tool needed | Avoid unnecessary tool calls |
 
-Cho các cấu hình A/B/C **cùng một tập yêu cầu, cùng model version, cùng policy, cùng backend fixture**. Nếu cấu hình A không chứa tool cần thiết cho W05, nó không thể đạt completion bình thường; test phải phân biệt **router retrieval miss** và **model selection error**.
+Feed configurations A/B/C **the exact same prompt set, model version, policies, and backend fixtures**. If configuration A omits the tool needed for W05, it cannot succeed normally; tests must separate **router retrieval misses** from **model selection errors**.
 
-### 12.2. Kiểm soát biến nhiễu
+### 12.2. Controlling Confounding Variables
 
-1. Khóa model ID/version và các thông số suy luận có thể cấu hình (temperature/seed nếu provider hỗ trợ).
-2. Cố định system instructions và user messages; không đổi template giữa các variants.
-3. Dùng cùng tool schemas/handlers cho những tools trùng nhau.
-4. Cố định dữ liệu backend, permissions, tenant và response format.
-5. Randomize thứ tự chạy variants để tránh bias theo thời gian tải/provider.
-6. Ghi prompt cache hit/miss, warm vs cold request.
-7. Kiểm logging/observability overhead tương đương.
-8. Dùng nhiều runs trên một case vì một số model không hoàn toàn deterministic.
-9. Phân biệt timeout/retry do server với latency model.
-10. Đánh giá mức ý nghĩa của số đo, không kết luận từ một vài requests.
+1. Pin the model ID/version and configurable inference parameters (temperature/seed if supported).
+2. Fix system instructions and user messages; never alter templates across variants.
+3. Keep identical tool schemas/handlers for shared tools.
+4. Fix backend data, permissions, tenant context, and response formatting.
+5. Randomize variant execution order to avoid time-of-day or provider-load bias.
+6. Record prompt cache hits/misses and warm vs. cold requests separately.
+7. Keep logging/observability overhead equivalent across variants.
+8. Run multiple trials per case because models are non-deterministic.
+9. Separate server timeouts/retries from model latency.
+10. Check statistical significance rather than drawing conclusions from a handful of requests.
 
-Không so 5 tools với 60 tools bằng cách chỉ chạy một câu hỏi và nhìn thời gian màn hình: network jitter hoặc model queueing có thể lớn hơn chênh lệch catalog.
+Never compare 5 tools vs. 60 tools with a single prompt and a stopwatch: network jitter or provider queueing easily swamps catalog differences.
 
-### 12.3. Bảng báo cáo benchmark
+### 12.3. Benchmark Report Table
 
 | Metric | A: 5 | B: 20 | C: 60 |
 | --- | ---: | ---: | ---: |
-| Median estimated definition tokens | Cần đo | Cần đo | Cần đo |
-| Median provider input tokens | Cần đo | Cần đo | Cần đo |
-| Cached input token ratio | Cần đo | Cần đo | Cần đo |
-| Median model latency | Cần đo | Cần đo | Cần đo |
-| p95 end-to-end latency | Cần đo | Cần đo | Cần đo |
-| Tool selection accuracy | Cần đo | Cần đo | Cần đo |
-| Task completion success | Cần đo | Cần đo | Cần đo |
-| Avg tool calls/user request | Cần đo | Cần đo | Cần đo |
-| Cost/successful task | Cần đo | Cần đo | Cần đo |
+| Median estimated definition tokens | Measure | Measure | Measure |
+| Median provider input tokens | Measure | Measure | Measure |
+| Cached input token ratio | Measure | Measure | Measure |
+| Median model latency | Measure | Measure | Measure |
+| p95 end-to-end latency | Measure | Measure | Measure |
+| Tool selection accuracy | Measure | Measure | Measure |
+| Task completion success | Measure | Measure | Measure |
+| Avg tool calls/user request | Measure | Measure | Measure |
+| Cost/successful task | Measure | Measure | Measure |
 
-**Không điền số giả vào bảng thực nghiệm để tạo cảm giác đã benchmark.** Một hệ thống mới chưa có dữ liệu nên báo `N/A` và giải thích nguồn chưa sẵn sàng.
+**Never fill an experiment table with fake numbers to make it look benchmarked.** A new system without measurements should report `N/A` and note missing data.
 
-## 13. Cách chọn đúng tập tools theo ngữ cảnh
+## 13. Selecting the Right Tool Subset by Context
 
-Mục tiêu của selection layer là cung cấp **đúng số công cụ có ích**, không phải ép mọi yêu cầu chỉ có 1–2 tools.
+The goal of a selection layer is supplying **the right useful tools**, not forcing every turn down to 1–2 tools.
 
-### 13.1. Theo workflow/task
+### 13.1. Grouping by Workflow/Task
 
-Ví dụ:
+Example:
 
 ~~~text
 Workflow "order inquiry":
   get_order_status
   get_shipping_tracking
   read_return_policy
-  create_return_request (chỉ khi workflow phù hợp)
+  create_return_request (only when workflow allows)
 
 Workflow "product search":
   search_products
@@ -792,61 +792,61 @@ Workflow "billing support":
   submit_billing_dispute
 ~~~
 
-Đây là **application-level grouping**, không phải tính năng tự động của MCP. Một model request có thể cần nhiều groups; router phải có cơ chế mở rộng có kiểm soát nếu câu hỏi đa mục tiêu.
+This is **application-level grouping**, not an automatic MCP feature. A single user request may span multiple groups; the router needs controlled expansion for multi-intent queries.
 
-### 13.2. Selection phải tính đến server và tên tool gốc
+### 13.2. Selection Must Track Both Server and Original Tool Name
 
-Hai MCP Servers có thể cùng công bố `search`. Một alias trong `ChatClient` có thể mang tên `catalog_search`, alias khác `knowledge_search`. Để đo đúng:
+Two MCP Servers can both advertise `search`. One alias in `ChatClient` might be `catalog_search`, another `knowledge_search`. To attribute accurately:
 
 ~~~text
 logical key = (trustedConnectionId, originalToolName)
 model-visible alias = unique name known to model
 ~~~
 
-Đếm tools sau khi alias/collision resolution, không chỉ đếm số names từ `tools/list`. Nếu alias đổi liên tục, catalog fingerprint và prompt cache có thể biến động.
+Count tools after alias/collision resolution, not raw names from `tools/list`. If aliases shift continuously, catalog fingerprints and prompt caches thrash.
 
-### 13.3. Dynamic per-user/tenant filtering
+### 13.3. Dynamic Per-User/Tenant Filtering
 
-Một số tools chỉ nên có với nhóm người dùng được phép. Chỉ expose đúng quyền sẽ giảm token cost **và** metadata exposure, nhưng:
+Some tools belong only to authorized roles. Exposing only permitted tools cuts both token cost **and** metadata leakage, provided:
 
-- Quyền phải xuất phát từ principal/policy đã xác thực.
-- Không lấy `role=admin` từ prompt để quyết định.
-- MCP Server vẫn kiểm authorization **ở mỗi `tools/call`**.
-- Không cache user-specific tool catalog chung cho nhiều tenants.
-- Khi quyền bị thu hồi giữa `tools/list` và `tools/call`, server phải từ chối.
+- Permissions come from an authenticated principal and policy.
+- Never read `role=admin` from a prompt to decide exposure.
+- The MCP Server still checks authorization **on every `tools/call`**.
+- User-specific tool catalogs are never shared in a cross-tenant cache.
+- If permissions are revoked between `tools/list` and `tools/call`, the server still denies execution.
 
-**Client-side filtering là tối ưu/defense-in-depth, không phải security boundary cuối cùng.**
+**Client-side filtering is an optimization and defense-in-depth layer, never the final security boundary.**
 
-### 13.4. Relevance-based filtering có thể làm mất tool cần thiết
+### 13.4. Relevance Filtering Can Drop Required Tools
 
-Nếu dùng keyword matching hoặc một “router model” để chọn nhóm tools, cần đo:
+When using keyword matching or a “router model” to pick tool subsets, measure:
 
-- `toolRecall@k`: có đưa tool cần thiết vào tập candidates không?
-- `routerLatency` và `routerTokenCost`: chọn lọc cũng tốn tài nguyên.
-- False negatives: những yêu cầu không thấy tool cần dùng.
-- Fallback/expansion: có cách tải thêm group đúng quyền không?
+- `toolRecall@k`: did the required tool make the candidate set?
+- `routerLatency` and `routerTokenCost`: routing itself costs time and tokens.
+- False negatives: requests missing the needed tool.
+- Fallback/expansion: can the system safely load an additional authorized group?
 
-Một router model riêng có thể tiêu tốn token **nhiều hơn số token tiết kiệm được** nếu catalog vốn nhỏ hoặc yêu cầu đơn giản.
+A dedicated router model can burn **more tokens than it saves** when the catalog is already small or requests are simple.
 
-## 14. Progressive discovery và cache catalog
+## 14. Progressive Discovery and Catalog Caching
 
-Một cách khác là **không inject toàn bộ catalog ngay đầu hội thoại**:
+Another pattern **avoids injecting the full catalog at the start of a conversation**:
 
-1. Chỉ cung cấp một tập công cụ cấp cao đã kiểm quyền, hoặc chọn group theo workflow.
-2. Khi có nhu cầu được xác minh, ứng dụng nạp/hiển thị tools chi tiết hơn.
-3. Sau khi hoàn thành tác vụ, có thể quay về nhóm phù hợp ở lượt tiếp theo.
+1. Supply only a high-level vetted subset, or select a workflow group.
+2. Once a verified need emerges, load/expose finer-grained tools.
+3. Once the task completes, revert to an appropriate baseline set on subsequent turns.
 
-Đây là **thiết kế điều phối của ứng dụng**, không phải một MCP protocol feature tự động cho model “hỏi mọi công cụ khi cần”. Nếu bạn công bố một meta-tool `discover_tools` cho model, công cụ đó **phải có quyền, schema và output-size limit**, không được cho phép model tự load toàn bộ secret/admin tools.
+This is **application orchestration design**, not an automatic MCP protocol feature letting models “pull any tool on demand.” If you expose a `discover_tools` meta-tool to the model, that tool **must enforce permissions, schemas, and output-size limits** so the model cannot enumerate secret/admin tools freely.
 
 ### 14.1. Caching `tools/list`
 
-MCP Client có thể giảm thời gian discovery bằng cache:
+The MCP Client can reduce discovery overhead with a cache:
 
 ~~~text
 cacheKey:
   trustedConnectionId
   serverIdentity/protocolVersion
-  principal/tenant scope (nếu danh mục phụ thuộc quyền)
+  principal/tenant scope (if catalog depends on permissions)
   authorization/capability context
 
 cacheValue:
@@ -855,26 +855,26 @@ cacheValue:
   fingerprint/version
 ~~~
 
-Đây là mô hình key **gợi ý**, không phải định dạng cache của Spring AI starter. Cache cần TTL/invalidation phù hợp. Khi nhận `notifications/tools/list_changed` từ server hỗ trợ capability, client nên refresh `tools/list` theo hợp đồng. Không mặc định notification chứa toàn bộ catalog mới.
+This is a **suggested key model**, not a built-in Spring AI starter cache format. Caches need proper TTLs and invalidation. On receiving `notifications/tools/list_changed` from a capability-supporting server, the client should refresh `tools/list` per contract. Never assume the notification carries the full updated catalog.
 
-### 14.2. Cache không tự giảm model tool tokens
+### 14.2. Caching Does Not Automatically Reduce Model Tool Tokens
 
-Cache `tools/list` giúp giảm **MCP discovery traffic/latency**, nhưng nếu request tới model vẫn đưa cùng 60 tool definitions vào mỗi lượt thì **input model cost chưa chắc giảm**. Muốn giảm token cost phải thay đổi selection/representation hoặc tận dụng cơ chế prompt cache của provider.
+Caching `tools/list` cuts **MCP discovery traffic and latency**, yet if every model request still sends the same 60 tool definitions, **model input cost will not drop**. Reducing model tokens requires changing tool selection/representation or leveraging provider prompt caching.
 
-### 14.3. Nguy cơ cache stale
+### 14.3. Risks of Stale Caches
 
-- Server đổi schema của tool nhưng client dùng definition cũ → model tạo arguments không phù hợp.
-- Tool bị rút quyền nhưng cache còn hiển thị → model vẫn đề xuất, server phải từ chối.
-- Một client dùng metadata từ tenant A ở tenant B → lộ thông tin danh mục.
-- Catalog thay đổi liên tục → model prompt prefix không ổn định, cache hit thấp.
+- Server changes a tool schema while client holds stale definitions → model generates invalid arguments.
+- Tool permission is revoked while cache still advertises it → model proposes it, server must reject it.
+- Client reuses tenant A's metadata for tenant B → catalog metadata leaks.
+- Catalog churns continuously → prompt prefix destabilizes, lowering cache hit rates.
 
-Đo **cache hit, staleness và contract mismatch** bên cạnh token tiết kiệm.
+Track **cache hit rate, staleness, and contract mismatches** alongside token savings.
 
-## 15. Chi phí của tool results và conversation history
+## 15. Cost of Tool Results and Conversation History
 
-Danh mục công cụ chỉ là **một phần** của context. Một tool `search_products` có thể trả về 100 sản phẩm, mỗi sản phẩm có description dài; khi những results được gửi tới model, input có thể lớn hơn toàn bộ tool definitions.
+The tool catalog is only **one slice** of context. A `search_products` tool might return 100 items with long descriptions; once fed back to the model, tool outputs can outweigh all tool definitions combined.
 
-### 15.1. Đo response budgets
+### 15.1. Measuring Response Budgets
 
 ~~~text
 Tool "search_products":
@@ -885,18 +885,18 @@ Tool "search_products":
   estimated model-input tokens = measure with tokenizer
 ~~~
 
-Các số là minh họa. Tối ưu có thể gồm:
+Numbers are illustrative. Optimizations include:
 
-- Pagination/limit cho list/search results.
-- Trả các fields cần thiết thay vì full database entity.
-- Dùng structured output gọn và nhất quán.
-- Tóm tắt dữ liệu bằng **một bước đáng tin** khi được phép, tránh tự bịa dữ kiện.
-- Không đẩy secrets/PII vào context ngoài nhu cầu.
-- Giới hạn `resources/read`/`prompts/get` tương tự khi đưa vào model.
+- Pagination/limits on list and search results.
+- Returning only needed fields instead of full database entities.
+- Using compact, consistent structured output.
+- Summarizing via a **trusted step** when permitted, avoiding fabricated facts.
+- Excluding unnecessary secrets and PII from context.
+- Bounding `resources/read` and `prompts/get` sizes similarly before passing to the model.
 
-### 15.2. Token saving có thể đến từ dữ liệu đầu ra
+### 15.2. Token Savings Often Come from Tool Outputs
 
-Nếu 5 tools được mô tả rất gọn nhưng mỗi tool result trả 50 KB, tối ưu tool definitions chưa phải đòn bẩy lớn. Hãy đo:
+If 5 tools have lean schemas yet each call returns 50 KB, trimming tool definitions is not your biggest lever. Measure:
 
 \[
 \text{EstimatedModelInput} \approx
@@ -904,63 +904,63 @@ Nếu 5 tools được mô tả rất gọn nhưng mỗi tool result trả 50 KB
 \text{ToolDefinitions}+\text{ToolResults}+\text{OtherContext}
 \]
 
-Đây là **decomposition mang tính giải thích**, không phải công thức provider billing hoặc một cách đếm token hoàn toàn cộng được khi tokenization có wrappers/cache. Luôn đối chiếu tổng với provider usage.
+This is an **explanatory decomposition**, not a provider billing formula or strictly additive sum where wrappers and caching apply. Always reconcile totals against provider-reported usage.
 
-### 15.3. Số vòng model–tool là biến số quan trọng
+### 15.3. Model–Tool Round-Trips Are a Major Variable
 
-Giảm 800 tokens của tool definitions nhưng gây thêm một lượt gọi model 3.000 input + 300 output tokens có thể làm **chi phí tăng**. Cần theo dõi **số model invocations** và **tool call loops** chứ không chỉ kích thước catalog ở vòng đầu.
+Trimming 800 tokens from tool definitions while triggering an extra model round-trip costing 3,000 input + 300 output tokens **increases total cost**. Track **model invocation counts** and **tool-call loops**, not just turn-1 catalog size.
 
-## 16. Tối ưu hiệu năng không chỉ là giảm token
+## 16. Performance Optimization Is More Than Cutting Tokens
 
-Các thành phần của end-to-end latency:
+Components of end-to-end latency:
 
 ~~~text
 Total request time
   = app admission/queue
-  + MCP discovery (nếu chưa cache)
+  + MCP discovery (if uncached)
   + model request 1 latency
   + selected MCP tool(s) latency
   + model request 2...n latency
   + response serialization/network
 ~~~
 
-Thực tế các bước có thể **song song**, do đó phép cộng là một mô hình tuyến tính giản lược; tracing nên ghi spans và critical path thay vì cộng mù tất cả duration measurements.
+In practice, steps can run **in parallel**, so simple addition is an idealized linear model; tracing should record spans and critical paths instead of blindly adding every duration.
 
-### 16.1. Những chỉ số latency cần tách
+### 16.1. Latency Metrics to Separate
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `mcpToolsListLatency` | Tốc độ discovery |
-| `modelRequestLatency` | Thời gian mỗi invocation |
-| `timeToFirstToken` (TTFT) | Thời điểm bắt đầu nhận token stream, nếu streaming |
-| `toolSelectionTime` | Từ khi model request đến khi tool call được tạo/được phát hiện |
-| `mcpToolCallLatency` | Thời gian request tới MCP Server/handler |
-| `timeToFinalAnswer` | Thời gian hoàn tất câu trả lời người dùng |
-| `catalogSerializationTime` | Thời gian chuyển callbacks/schema thành model definitions |
-| `cacheHitRatio` | Mức reuse của catalog/provider cache |
+| `mcpToolsListLatency` | Discovery speed |
+| `modelRequestLatency` | Per-invocation model duration |
+| `timeToFirstToken` (TTFT) | Time to first streamed token when streaming |
+| `toolSelectionTime` | Time from model request until tool call is emitted/detected |
+| `mcpToolCallLatency` | Time spent calling MCP Server/handler |
+| `timeToFinalAnswer` | Time to deliver complete user answer |
+| `catalogSerializationTime` | Time converting callbacks/schemas into model definitions |
+| `cacheHitRatio` | Catalog/provider cache reuse rate |
 
-Một danh mục lớn có thể làm tăng prompt preparation/transfer, nhưng latency model còn phụ thuộc queueing tại provider, caching, output tokens, model capabilities và việc tool server đáp ứng. **Không quy kết mọi thay đổi p95 latency cho catalog size** nếu chưa cô lập các biến.
+A large catalog can add prompt-preparation and transfer overhead, yet model latency also hinges on provider queueing, caching, output length, model capacity, and tool server responsiveness. **Never blame every p95 latency shift on catalog size** without isolating variables.
 
-### 16.2. Stream và kết quả hoàn chỉnh
+### 16.2. Streaming and Complete Results
 
-Nếu `ChatClient` dùng streaming:
+When `ChatClient` uses streaming:
 
-- TTFT không phải total generation latency.
-- Usage có thể chỉ xuất hiện khi stream kết thúc hoặc không có trong một số responses.
-- Tool calls có thể xuất hiện dưới dạng streaming events/chunks tùy model API.
-- Khi stream bị ngắt, usage chính xác có thể không đủ; ghi unknown thay vì 0.
+- TTFT is not total generation latency.
+- Usage may arrive only on the final chunk or be absent on some responses.
+- Tool calls may arrive as streamed events/chunks depending on the model API.
+- If a stream drops early, exact usage may be missing; record unknown instead of `0`.
 
-### 16.3. Concurrency và throughput
+### 16.3. Concurrency and Throughput
 
-Nếu request throughput tăng, giới hạn thread/connection/bulkhead ở MCP Server có thể chi phối latency mạnh hơn tool catalog. Benchmarks phải cố định hoặc ghi **concurrency level**, backend saturation và rate limit status.
+As throughput climbs, thread pools, connection pools, and bulkheads on the MCP Server can dominate latency far more than catalog size. Benchmarks must fix or report **concurrency level**, backend saturation, and rate-limit status.
 
-## 17. Kế hoạch kiểm chứng thay đổi catalog trong CI
+## 17. CI Plan for Guarding Catalog Changes
 
-Mục đích: phát hiện khi một PR vô tình làm tool description dài gấp đôi, schema phình to hoặc số callbacks tăng bất ngờ.
+Goal: catch PRs that accidentally double tool descriptions, bloat schemas, or spike registered callbacks.
 
-### 17.1. Contract-size snapshot
+### 17.1. Contract-Size Snapshot
 
-Tạo snapshot giả lập:
+Generate a synthetic snapshot:
 
 ~~~json
 {
@@ -983,15 +983,15 @@ Tạo snapshot giả lập:
 }
 ~~~
 
-Những giá trị là **fixtures giả lập**, không phải số đo chính xác của tools thật. Contract test có thể kiểm:
+These numbers are **synthetic fixtures**, not real tool measurements. Contract tests can check:
 
-- Số tool names không trùng.
-- JSON Schema hợp lệ và tương thích với clients.
-- `serializedDefinitionBytes`/`estimatedTokens` không vượt budget đã review.
-- Chênh lệch bất thường so với baseline được yêu cầu giải thích.
-- Descriptions quan trọng về quyền/side effects vẫn còn.
+- Zero duplicate tool names.
+- Valid JSON Schemas compatible with clients.
+- `serializedDefinitionBytes`/`estimatedTokens` within reviewed budgets.
+- Unexpected spikes vs. baseline flagged for explanation.
+- Critical permission/side-effect descriptions remain intact.
 
-### 17.2. Budget cảnh báo thay vì cắt bừa
+### 17.2. Warning Budgets Instead of Blind Truncation
 
 ~~~text
 Warning:
@@ -1004,88 +1004,88 @@ Hard failure:
   serious regression in tool selection correctness
 ~~~
 
-Ngưỡng 15% chỉ là ví dụ. Nên cho phép thay đổi có chủ đích khi chúng tăng chất lượng/khả năng, không hard-fail mọi PR có thêm tools. Ngược lại, **không bỏ validation/required schema để “đạt chỉ tiêu tokens”**.
+The 15% threshold is only an example. Intentional changes adding capabilities should pass review rather than hard-failing every PR that adds tools. Conversely, **never drop validation or required schema constraints just to hit a token target**.
 
-### 17.3. Regression test trên workload
+### 17.3. Workload Regression Suite
 
-Chạy một tập yêu cầu có nhãn với cùng model version, lưu:
+Run a labeled request suite against a pinned model version and record:
 
-- Đúng tool được chọn.
-- Arguments hợp lệ.
-- Chính xác nghiệp vụ và user-facing answer.
-- Model invocations/tool calls trung bình.
-- Provider usage/cost (nếu test có API và quyền dùng).
-- Definition estimates (luôn có thể đo offline theo estimator).
-- p50/p95 latency khi có đủ samples.
+- Correct tool selected.
+- Valid arguments.
+- Business accuracy and user-facing answer quality.
+- Average model invocations and tool calls.
+- Provider usage/cost (where test API access and policy permit).
+- Definition estimates (always runnable offline via the estimator).
+- p50/p95 latency when sample sizes suffice.
 
-Những provider usage tests nên tách khỏi **fast unit suite** vì network, chi phí và độ không xác định; dùng canary/nightly/staging theo chính sách.
+Keep live-provider usage tests separate from the **fast unit suite** due to network, cost, and non-determinism; run them on canary/nightly/staging schedules per policy.
 
-## 18. Ma trận kiểm thử quan sát token và catalog
+## 18. Token and Catalog Observability Test Matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected Behavior |
 | --- | --- | --- |
-| C01 | `tools/list` 70 entries nhưng model nhận 6 | Count hai tầng được phân biệt |
-| C02 | Tool catalog phân trang | Đếm đủ mọi `nextCursor` |
-| C03 | Hai MCP Servers có tool name trùng | Key gồm connection và name gốc |
-| C04 | Tool description rất dài | Estimator/size snapshot phát hiện |
-| C05 | JSON Schema nested nhiều levels | Không nhầm số tools với token size |
-| C06 | Model request không expose tools | Definition tokens estimate = 0 |
-| C07 | Model request dùng 2 tool definitions | Đếm đúng 2 representations cuối |
-| C08 | Một user request tạo 3 model invocations | Usage tổng bao gồm mọi invocation |
-| C09 | Provider response không có usage | Ghi null/unknown, không ghi 0 |
-| C10 | Prompt caching hit | Cached usage/rate được tính đúng provider contract |
-| C11 | Prompt caching miss | Không áp giả discount |
-| C12 | Thay thứ tự/schema descriptions | Fingerprint/caching analysis phát hiện |
-| C13 | Tool result dài bất thường | Theo dõi bytes/tokens result riêng |
-| C14 | Tool call output JSON error | Không coi là thành công chỉ vì HTTP 200 |
-| C15 | Model chọn tool sai | Workload evaluation ghi wrong-tool |
-| C16 | Router lọc mất tool cần thiết | Recall/missing-tool regression |
-| C17 | Router model tốn tokens | Tính thêm router cost/latency |
-| C18 | A/B 5/20/60 tools | Cùng model/config/workload và repeat |
-| C19 | Multi-turn tool loop | Không double count provider input usage |
-| C20 | Một model stream bị cắt | Usage incomplete, không tạo success giả |
-| C21 | Concurrency tăng | Tách queue/network effects khỏi catalog |
-| C22 | Backend MCP chậm | Tool latency được ghi riêng |
-| C23 | Catalog thay sau `tools/list_changed` | Client refresh khi capability hỗ trợ |
-| C24 | Tool quyền riêng của tenant A | Không expose metadata cho B trái quyền |
-| C25 | Client filtered catalog nhưng raw `tools/call` bị gọi | MCP Server vẫn authorization |
-| C26 | Alias khác nhau của cùng tool | Attribution gắn logical tool key |
-| C27 | Negative/zero/overflow token counter | Estimator fail có kiểm soát |
-| C28 | Unicode và JSON escapes | Byte size khác token estimate rõ ràng |
-| C29 | No-op schema PR tăng tokens | CI warning/regression được tạo |
-| C30 | Metrics tags chứa userId/orderId | Test policy ngăn high-cardinality/PII |
-| C31 | Cache dùng chung tenants | Test phát hiện cross-tenant leak |
-| C32 | Catalog giảm tokens nhưng selection accuracy giảm | Không approve chỉ vì cost |
-| C33 | Giá provider thay đổi | Pricing được version/time-scope rõ |
-| C34 | Provider usage thiếu cached/reasoning details | Không tự suy có các trường đó |
-| C35 | Tools trả media/resources | Không ép text tokenizer cho mọi payload |
-| C36 | Request dùng nhiều model/providers | Price/usage theo provider/model riêng |
-| C37 | Breaker OPEN làm model không gọi tool | Report degraded outcome và cost, không tính task success |
-| C38 | Lỗi timeout phát sinh retry | Aggregate attempts/calls, không chỉ invocation đầu |
-| C39 | Một tool bị loại khỏi catalog nhưng cần cho workflow | Coverage test fail rõ |
-| C40 | Descriptions rút gọn làm mất side-effect warning | Security/contract test fail |
+| C01 | `tools/list` returns 70 entries, model receives 6 | Two-layer counts reported distinctly |
+| C02 | Paginated tool catalog | All `nextCursor` pages counted |
+| C03 | Two MCP Servers share a tool name | Key includes connection and original name |
+| C04 | Very long tool description | Caught by estimator/size snapshot |
+| C05 | Deeply nested JSON Schema | Tool count never confused with token size |
+| C06 | Model request exposes zero tools | Definition token estimate = 0 |
+| C07 | Model request uses 2 tool definitions | Counts the exact 2 final representations |
+| C08 | One user request triggers 3 model invocations | Total usage sums all invocations |
+| C09 | Provider response omits usage | Recorded as null/unknown, never 0 |
+| C10 | Prompt caching hit | Cached usage/rate calculated per provider contract |
+| C11 | Prompt caching miss | No assumed discount applied |
+| C12 | Tool order or schema descriptions change | Detected by fingerprint/caching analysis |
+| C13 | Unusually long tool result | Result bytes/tokens tracked separately |
+| C14 | Tool call outputs JSON error | Not counted as success merely on HTTP 200 |
+| C15 | Model picks wrong tool | Workload eval flags wrong-tool |
+| C16 | Router filters out required tool | Recall/missing-tool regression caught |
+| C17 | Router model consumes tokens | Router cost/latency included in totals |
+| C18 | A/B across 5/20/60 tools | Same model/config/workload with repetitions |
+| C19 | Multi-turn tool loop | Provider input usage never double-counted |
+| C20 | Model stream cut mid-flight | Incomplete usage recorded; no fake success |
+| C21 | Concurrency rises | Queue/network effects separated from catalog |
+| C22 | MCP backend is slow | Tool latency recorded separately |
+| C23 | Catalog changes after `tools/list_changed` | Client refreshes when capability supported |
+| C24 | Tenant-A-only tool | Metadata never exposed to unauthorized B |
+| C25 | Client filters catalog, raw `tools/call` sent | MCP Server still enforces authorization |
+| C26 | Different aliases for same tool | Attribution links to logical tool key |
+| C27 | Negative/zero/overflow token counter | Estimator fails safely and explicitly |
+| C28 | Unicode and JSON escapes | Byte count vs. token estimate clearly separated |
+| C29 | No-op schema PR inflates tokens | CI warning/regression triggered |
+| C30 | Metric tags contain `userId`/`orderId` | Policy test rejects high-cardinality/PII tags |
+| C31 | Cache shared across tenants | Test catches cross-tenant leak |
+| C32 | Smaller catalog drops selection accuracy | Not approved solely on token savings |
+| C33 | Provider pricing changes | Pricing versioned and time-scoped |
+| C34 | Provider omits cached/reasoning details | Missing fields never fabricated |
+| C35 | Tools return media/resources | Text tokenizer not blindly forced on binary payloads |
+| C36 | Request spans multiple models/providers | Usage and pricing tracked per provider/model |
+| C37 | Circuit breaker OPEN blocks tool call | Reports degraded outcome and cost, not task success |
+| C38 | Timeout triggers retries | Aggregates all attempts/calls, not just first call |
+| C39 | Required tool omitted from catalog | Coverage test fails explicitly |
+| C40 | Trimmed descriptions drop side-effect warning | Security/contract test fails |
 
-### 18.1. Test unit và integration nên phân tầng
+### 18.1. Layering Unit and Integration Tests
 
-**Unit:** estimator, byte size, snapshot/fingerprint, selector rules, false-negative budgets, custom cost calculation.
+**Unit:** estimator, byte sizing, snapshots/fingerprints, selector rules, false-negative budgets, custom cost math.
 
-**Contract:** MCP catalog parser/schema, model tool representation, alias uniqueness, list changed refresh, tool result format.
+**Contract:** MCP catalog parser/schema, model tool representation, alias uniqueness, `list_changed` refresh, tool result format.
 
-**Integration:** Spring AI `ChatClient` + MCP Client + model stub/provider fixture để kiểm usage events và routing.
+**Integration:** Spring AI `ChatClient` + MCP Client + model stub/provider fixture verifying usage events and routing.
 
-**Performance evaluation:** real provider workload hoặc staging model với nhiều repetitions để đo accuracy/cost/latency và cached behavior.
+**Performance evaluation:** real provider workload or staging model across repeated trials measuring accuracy, cost, latency, and caching behavior.
 
-**Security:** actor/tenant scoping, no secrets in tool definitions/logs, authorization vẫn ở MCP Server, no unsafe fallback.
+**Security:** actor/tenant scoping, zero secrets in tool definitions/logs, MCP Server authorization intact, no unsafe fallbacks.
 
-Test pure Java không chứng minh provider tính token đúng như estimator; provider usage test lại không chứng minh per-tool attribution nếu SDK không cung cấp số liệu chi tiết.
+Pure Java tests cannot prove a provider tokenizes identically to your estimator; conversely, provider usage tests cannot prove per-tool attribution unless the SDK exposes per-tool breakdowns.
 
-## 19. Bài thực hành: đo catalog 5, 20 và 60 công cụ
+## 19. Hands-On Lab: Benchmarking 5, 20, and 60 Tools
 
-**Bài toán:** ứng dụng `support-assistant` dùng Spring AI MCP Client/ChatClient kết nối ba MCP Servers mẫu. Xây pipeline đo token và độ trễ, thực nghiệm ba variants catalog và đề xuất cách giảm chi phí mà không giảm chất lượng.
+**Problem:** A `support-assistant` app uses Spring AI MCP Client/`ChatClient` connected to three sample MCP Servers. Build a token and latency measurement pipeline, test three catalog variants, and propose cost reductions that preserve quality.
 
-### Bước 1. Tạo catalog fixture
+### Step 1. Create Catalog Fixtures
 
-Tạo tập **công cụ giả lập nhưng có schema thực tế**:
+Build a **synthetic yet realistic** tool suite:
 
 ~~~text
 Group A: orders (5 tools)
@@ -1102,19 +1102,19 @@ Group C: extended approved operations (+40 tools)
   support, billing, reports, compliance, ...
 ~~~
 
-Các nhóm cần có **tên/mô tả/schema ổn định** qua A/B/C. Đừng tạo 60 aliases vô nghĩa kiểu `tool1`/`tool2`; benchmark tool selection trên metadata không có ý nghĩa sẽ đánh giá sai mô hình.
+Keep **consistent names, descriptions, and schemas** across A/B/C. Never invent 60 meaningless aliases like `tool1`/`tool2`; benchmarking tool selection on meaningless metadata invalidates model evaluation.
 
-### Bước 2. Kết nối MCP Server test
+### Step 2. Connect Test MCP Servers
 
-- Chọn một hoặc nhiều server fixtures qua **STDIO hoặc Streamable HTTP**.
-- Chạy `initialize`, `tools/list` và kiểm danh mục.
-- Ghi số discovered entries và bytes của `tools/list`.
-- Thực hiện pagination nếu có và xác minh caching/refresh.
-- Dùng dữ liệu giả, không gọi production APIs có side effects.
+- Choose one or more server fixtures over **STDIO or Streamable HTTP**.
+- Run `initialize`, `tools/list`, and validate the catalog.
+- Record discovered entry counts and `tools/list` byte sizes.
+- Exercise pagination if present and verify caching/refresh behavior.
+- Use synthetic data; never invoke side-effecting production APIs.
 
-### Bước 3. Instrument model-visible tools
+### Step 3. Instrument Model-Visible Tools
 
-Trước mỗi model invocation, lấy snapshot **những callbacks thực sự được gửi đến provider**. Ghi:
+Before each model invocation, snapshot **the callbacks actually forwarded to the provider**. Record:
 
 ~~~text
 traceId
@@ -1127,38 +1127,38 @@ catalogFingerprint
 estimatorId
 ~~~
 
-Không log raw schema nếu metadata chứa dữ liệu nội bộ không được phép; dùng hash/count/aggregates.
+Never log raw schemas if metadata contains restricted internal details; use hashes, counts, and aggregates.
 
-### Bước 4. Thu usage thật nếu model/provider hỗ trợ
+### Step 4. Collect Real Usage When Supported by Model/Provider
 
-Tại model call boundary, ghi usage metadata:
+At the model call boundary, record usage metadata:
 
 ~~~text
 providerInputTokens
 providerOutputTokens
-cachedInputRead/WriteTokens (nếu có)
-reasoning/outputDetailsTokens (nếu có)
+cachedInputRead/WriteTokens (if present)
+reasoning/outputDetailsTokens (if present)
 modelRequestLatency
-timeToFirstToken (nếu streaming)
+timeToFirstToken (if streaming)
 usageReported / usageComplete
 ~~~
 
-Nếu chỉ dùng stub model, ghi **N/A provider usage** và vẫn kiểm instrumentation/estimator đúng. **Không bịa usage** từ model stub.
+When running against a stub model, record **`N/A` provider usage** while still verifying instrumentation and estimator logic. **Never fabricate usage** from a stub model.
 
-### Bước 5. Đánh giá workload
+### Step 5. Evaluate the Workload
 
-Dùng ít nhất các nhóm yêu cầu:
+Include at least these request categories:
 
-- Order status và shipment tracking.
-- Product search, product details.
-- Refund/return policy và tác vụ ghi cần confirmation.
+- Order status and shipment tracking.
+- Product search and product details.
+- Return/refund policy and confirmation-gated write actions.
 - Billing/invoice lookup.
-- Câu hỏi không cần công cụ.
-- Câu hỏi đa bước cần 2–3 tools khác nhau.
+- Questions requiring no tools.
+- Multi-step questions needing 2–3 distinct tools.
 
-Đặt nhãn ground truth cho tool cần thiết và expected business outcome, không đánh giá chỉ dựa trên việc model đã gọi một tool hay chưa.
+Label ground truth for required tools and expected business outcomes rather than checking only whether the model called any tool.
 
-### Bước 6. Chạy ba variants
+### Step 6. Run All Three Variants
 
 ~~~text
 Variant A = 5 relevant tools
@@ -1174,110 +1174,110 @@ For each variant:
   evaluate selection and completion accuracy
 ~~~
 
-Nếu Variant A thiếu công cụ cho một case, đó là **coverage limitation**; không được bỏ case ra khỏi thống kê một cách âm thầm để làm A đẹp hơn.
+If Variant A lacks the tool required for a case, mark it a **coverage limitation**; never silently drop that case from statistics to make A look better.
 
-### Bước 7. Tìm nguyên nhân của chênh lệch
+### Step 7. Diagnose the Drivers of Differences
 
-Phân rã:
+Break down:
 
-1. Tool definition token estimate và kích thước schemas.
-2. Provider input/output usage thật.
-3. Số model invocations và tool calls thực.
+1. Tool definition token estimates and schema sizes.
+2. Actual provider input/output usage.
+3. Model invocation counts and tool call counts.
 4. Tool result bytes/tokens.
-5. Cached/uncached input ratio.
-6. Model request latency và MCP latency.
-7. Router overhead nếu dùng selection layer.
-8. Task completion, sai tool/sai arguments và side effects.
+5. Cached vs. uncached input ratio.
+6. Model request latency and MCP latency.
+7. Router overhead if a selection layer is used.
+8. Task completion, wrong tool/argument errors, and side effects.
 
-Chỉ kết luận “catalog nhỏ tốt hơn” khi đạt mục tiêu **chi phí + chất lượng + latency + quyền truy cập**, không dựa một metric duy nhất.
+Only conclude “a smaller catalog is better” when it wins across **cost + quality + latency + access control**, not a single isolated metric.
 
-### Bước 8. Thử một tối ưu có kiểm soát
+### Step 8. Test One Controlled Optimization
 
-Chọn một trong các thay đổi:
+Pick one change:
 
-- Chỉ expose 5–8 tools theo workflow đã xác định.
-- Rút gọn descriptions bị lặp.
-- Tách tool `export_report` khỏi requests tra cứu thường ngày.
-- Giảm fields trong `CallToolResult` trả về model.
-- Cache `tools/list` nhưng vẫn kiểm schema refresh.
+- Expose only 5–8 tools matching the detected workflow.
+- Tighten repetitive descriptions.
+- Separate `export_report` from routine lookup requests.
+- Trim fields returned in `CallToolResult` to the model.
+- Cache `tools/list` while preserving schema refresh checks.
 
-Chạy lại cùng benchmark; giữ baseline để so sánh và ghi trade-offs.
+Re-run the identical benchmark against your baseline and document trade-offs.
 
-### Bước 9. Báo cáo kết quả
+### Step 9. Report Findings
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Phiên bản Spring AI/MCP Java SDK/model | Version đã khóa |
-| MCP discovered vs model-visible | Count hai tầng rõ ràng |
-| Tool definition bytes/token estimate | Estimator ID và snapshots |
-| Provider input/output/cached usage | Nguồn metadata hoặc N/A rõ ràng |
-| Chi phí USD | Dựa trên pricing table có version/time |
-| p50/p95 latency | Số mẫu và môi trường thử |
+| Spring AI / MCP Java SDK / model versions | Pinned versions |
+| MCP discovered vs. model-visible | Clear two-tier counts |
+| Tool definition bytes/token estimate | Estimator ID and snapshots |
+| Provider input/output/cached usage | Metadata source or explicit `N/A` |
+| USD cost | Versioned/time-scoped pricing table |
+| p50/p95 latency | Sample sizes and test environment |
 | Tool selection accuracy | Ground-truth labeled workload |
-| Task completion success | Correct business outcome |
-| Attempts và tool results | Không bỏ sót multi-turn cost |
-| Security/authorization | Không lộ tool metadata/tenant trái quyền |
-| Kết luận tối ưu | Savings và trade-offs minh bạch |
+| Task completion success | Verified business outcomes |
+| Attempts and tool results | Multi-turn costs accounted for |
+| Security/authorization | No cross-tenant or unauthorized tool metadata leaks |
+| Optimization conclusion | Transparent savings and trade-offs |
 
-**Tiêu chí hoàn thành:** bạn chứng minh bằng số liệu rằng catalog nào thực sự được gửi tới model, bao nhiêu input/output usage được provider ghi nhận, chi phí/token estimate khác nhau thế nào giữa các variants, ảnh hưởng đến lựa chọn tools/độ trễ ra sao và tối ưu nào cải thiện **cost per successful task** mà không làm mất quyền hoặc sai hợp đồng.
+**Completion criteria:** prove with hard numbers which catalog was actually sent to the model, what input/output usage the provider reported, how costs/estimates compare across variants, how tool selection and latency changed, and which optimization lowers **cost per successful task** without breaking permissions or contracts.
 
-## 20. Những lỗi đo lường và tối ưu thường gặp
+## 20. Common Measurement and Optimization Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| “Có 100 MCP tools nên model chắc nhận 100” | Đếm `tools/list` thay vì model-visible definitions | Instrument request thực |
-| “tools/list tốn 10.000 model tokens” | Nhầm network metadata với model input | Tách discovery bytes và provider usage |
-| Estimate bằng `chars/4` được coi chính xác | Không có tokenizer/provider wrapper | Dùng model-specific estimator + đo delta |
-| Provider input usage bị cộng thêm estimate | Double count definition tokens | Dùng estimate cho attribution, không cộng lại |
-| Bảng giá sai vì thiếu cache | Dùng một rate cho mọi category | Áp giá theo usage category/provider |
-| Usage missing được ghi 0 | SDK stream không trả metadata | Ghi null/unknown riêng |
-| Chi phí giảm nhưng tổng tiền tăng | Model phải gọi thêm rounds/tools | Đo cost/user request và cost/successful task |
-| TTFT giảm nhưng task chậm hơn | Tool server/result latency tăng | Đo critical path end-to-end |
-| 5 tools có token cao hơn 20 tools | 5 schemas/descriptions quá dài | Đo bytes/tokens từng definition |
-| Metrics có rất nhiều series | Tag userId/orderId/traceId | Low-cardinality tags, logs/traces cho IDs |
-| Cache dùng chung các tenants | Cache key không có scope | Actor/tenant isolation và TTL |
-| Sau `tools/list_changed` model vẫn dùng schema cũ | Cache không refresh | Invalidate/reload theo capability |
-| Catalog lọc sai tool | Router false negatives | Tool recall/coverage tests |
-| Tên tool trùng nhau gây sai kết luận | Attribution chỉ theo tool name | Logical key connection + original name |
-| Bỏ metadata side effects để giảm token | Ưu tiên cost hơn an toàn | Giữ validation, confirmation, policy |
-| Một model request ≠ một user request | Tool loop tạo thêm model calls | Aggregate theo trace/request |
-| `isError:true` vẫn được xem là success | Chỉ đo HTTP/model request success | Ghi business outcome đúng |
-| Benchmark một lần đã kết luận | Jitter, caching, model stochasticity | Repeat/randomize/report uncertainty |
-| “YAML metric” chưa có hiệu lực | Custom config không được wire | Instrumentation/integration test |
-| Cache catalog giảm discovery nhưng input không giảm | Vẫn gửi toàn tool definitions | Tool filtering/provider caching |
+| “There are 100 MCP tools, so the model must receive 100” | Counting `tools/list` instead of model-visible definitions | Instrument the actual model request |
+| “`tools/list` cost 10,000 model tokens” | Confusing discovery bytes with model input | Separate discovery bytes from provider usage |
+| Treating `chars/4` as exact | Ignoring tokenizers and provider wrappers | Use model-specific estimator + delta tests |
+| Adding estimate onto provider input usage | Double-counting definition tokens | Use estimates for attribution, not summing |
+| Wrong cost due to missing cache math | Flat rate applied to all tokens | Price per provider usage category |
+| Missing usage logged as `0` | Stream cut off without metadata | Log null/unknown explicitly |
+| Per-call cost drops, total bill rises | Model makes extra rounds/tools | Measure cost/user request and cost/successful task |
+| TTFT improves, task takes longer | Tool server or result latency rose | Measure end-to-end critical path |
+| 5 tools cost more tokens than 20 | 5 oversized schemas/descriptions | Measure bytes/tokens per definition |
+| Metrics explode into huge series | `userId`/`orderId`/`traceId` as tags | Low-cardinality tags; IDs in logs/traces |
+| Cache shared across tenants | Unscoped cache keys | Actor/tenant isolation and TTL |
+| Stale schema used after `tools/list_changed` | Cache failed to refresh | Invalidate/reload per capability |
+| Filter drops the needed tool | Router false negatives | Tool recall/coverage tests |
+| Colliding tool names skew attribution | Attributed by tool name alone | Logical key: connection + original name |
+| Stripping side-effect warnings to save tokens | Prioritizing cost over safety | Keep validation, confirmation, and policy |
+| Assuming 1 model request = 1 user request | Tool loop adds extra model calls | Aggregate by trace/request |
+| `isError:true` counted as success | Measuring only HTTP/model 200 | Record true business outcome |
+| Concluding from a single benchmark run | Jitter, caching, model variance | Repeat, randomize, report uncertainty |
+| “YAML metric config” has no effect | Unwired custom config | Verify with instrumentation/integration tests |
+| Caching catalog speeds discovery, input unchanged | Still sending all tool definitions | Filter tools / use provider caching |
 
-### 20.1. Chẩn đoán nhanh trước khi tối ưu
+### 20.1. Quick Pre-Optimization Diagnostic Checklist
 
 ~~~text
-1. Có bao nhiêu tools được MCP discovery trả về?
-2. Bao nhiêu tools được đăng ký và bao nhiêu được gửi tới model?
-3. Tool definitions thực tế có schema/description dài thế nào?
-4. Provider input/output/cached usage có đầy đủ không?
-5. Một user request có mấy model invocations và MCP calls?
-6. Tool results và conversation history dài bao nhiêu?
-7. Chi phí chính nằm ở provider hay MCP backend?
-8. Router/filter có làm thiếu tool cần thiết không?
-9. Có thể giảm tokens mà vẫn giữ task accuracy, auth và safety?
-10. Benchmark sau thay đổi có đo đúng workload và mô hình phiên bản không?
+1. How many tools does MCP discovery return?
+2. How many are registered, and how many reach the model?
+3. How long are actual tool schemas and descriptions?
+4. Is provider input/output/cached usage complete?
+5. How many model invocations and MCP calls occur per user request?
+6. How large are tool results and conversation history?
+7. Does cost/latency sit mainly at the provider or the MCP backend?
+8. Does routing/filtering drop required tools?
+9. Can we cut tokens while keeping accuracy, auth, and safety?
+10. Did post-change benchmarks fix the workload and model version?
 ~~~
 
-Nếu câu trả lời cho các bước 1–5 chưa rõ, ưu tiên **thêm quan sát đúng** trước khi cắt descriptions hoặc thay đổi catalog.
+If steps 1–5 are still unclear, prioritize **better instrumentation** before trimming descriptions or altering catalogs.
 
-## 21. Tổng kết
+## 21. Summary
 
-- **MCP `tools/list` và tool definitions đưa vào model là hai tầng khác nhau.** Chỉ phần thực sự truyền tới model mới liên quan trực tiếp đến input usage của model invocation.
-- **Đừng dùng số tools làm đại diện cho token cost**; descriptions, JSON Schema, nested properties và provider-native representation tạo khác biệt lớn.
-- **Provider usage metadata** là cơ sở tốt nhất cho tổng tokens/cost, còn **token estimate của tool definitions** là công cụ attribution cần hiệu chỉnh.
-- Một user request có thể có **nhiều model invocations**; tránh cộng estimate vào input usage đã chứa tool definitions và tránh bỏ sót các vòng tool calling.
-- **Cached/uncached/reasoning/output categories** phụ thuộc provider; khi không có usage phải ghi unknown, không ghi 0.
-- **Chi phí token, độ trễ và chất lượng chọn tool** phải được đánh giá cùng nhau. Một catalog ngắn hơn vẫn có thể tệ hơn nếu làm sai tool hoặc tăng tool loops.
-- **Theo dõi discovered, registered và model-visible tool counts riêng**, cùng bytes/tokens estimate, fingerprint, selector strategy và latency.
-- **Benchmark A/B** phải giữ nguyên model/config/workload/backend và ghi cache effects, số mẫu, accuracy, cost per successful task.
-- **Lọc theo workflow, quyền và relevance** có thể giảm chi phí, nhưng client filtering không thay server-side authorization.
-- Cache `tools/list` giúp giảm discovery overhead, **không tự giảm model input tokens** nếu vẫn expose cùng definitions.
-- Tối ưu tool descriptions/schema nhưng **không cắt validation, ranh giới quyền hoặc thông tin về side effects**.
-- Đo **tool results, history, số vòng model, concurrency và backend latency** trước khi quy mọi chi phí/độ trễ cho tool catalog.
-- Với observability, dùng metrics low-cardinality, traces có correlation ID và redaction; không đưa raw prompts, secrets, tenant data vào tags/logs.
-- Quyết định tối ưu tốt nhất là quyết định cải thiện **chi phí cho một tác vụ hoàn thành đúng, an toàn và đúng thời hạn**, không chỉ giảm số token trên một lượt gọi.
+- **MCP `tools/list` and model-facing tool definitions live at two different layers.** Only definitions actually passed to the model directly drive model invocation input usage.
+- **Never use tool count as a proxy for token cost**; descriptions, JSON Schemas, nested properties, and provider-native wrappers cause huge variance.
+- **Provider usage metadata** is the best source for total tokens/cost, while **tool definition token estimates** serve as an attribution tool needing calibration.
+- A single user request can span **multiple model invocations**; never double-count estimates on top of input usage, and never miss intermediate tool-loop turns.
+- **Cached, uncached, reasoning, and output categories** depend on your provider; record missing usage as unknown, never `0`.
+- **Token cost, latency, and tool-selection quality** must be evaluated together. A smaller catalog can still perform worse if it induces wrong tool calls or extra loops.
+- **Track discovered, registered, and model-visible tool counts separately**, alongside byte/token estimates, fingerprints, selector strategies, and latencies.
+- **A/B benchmarks** must fix model/config/workload/backend and record cache effects, sample sizes, accuracy, and cost per successful task.
+- **Filtering by workflow, permissions, and relevance** cuts costs, though client-side filtering never replaces server-side authorization.
+- Caching `tools/list` trims discovery overhead, **without automatically reducing model input tokens** if the same definitions are still sent.
+- Optimize descriptions and schemas **without stripping validation, permission boundaries, or side-effect warnings**.
+- Measure **tool results, history, model turn counts, concurrency, and backend latency** before blaming the tool catalog for all cost and latency.
+- Keep observability metrics low-cardinality, link traces with correlation IDs, redact sensitive data, and keep raw prompts, secrets, and tenant data out of tags/logs.
+- The best optimization improves **cost per accurate, safe, and timely completed task**—not merely token count on a single turn.
 
-**Tài liệu tham khảo để đối chiếu theo phiên bản:** MCP Specification (Tools, Transports, Lifecycle) — https://modelcontextprotocol.io/specification; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; Spring AI Tool Calling — https://docs.spring.io/spring-ai/reference/api/tools.html; Spring AI Observability — https://docs.spring.io/spring-ai/reference/observability/index.html; Spring AI ChatClient — https://docs.spring.io/spring-ai/reference/api/chatclient.html; MCP Java SDK — https://github.com/modelcontextprotocol/java-sdk; Micrometer Observation — https://docs.micrometer.io/micrometer/reference/observation.html; OpenTelemetry semantic conventions — https://opentelemetry.io/docs/specs/semconv/; JUnit 5 — https://junit.org/junit5/docs/current/user-guide/. Mỗi ví dụ API, usage field và metric name cần được xác minh với Spring AI, MCP Java SDK, provider/model và hệ thống billing đang chạy.
+**Version-specific references:** MCP Specification (Tools, Transports, Lifecycle) — https://modelcontextprotocol.io/specification; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; Spring AI Tool Calling — https://docs.spring.io/spring-ai/reference/api/tools.html; Spring AI Observability — https://docs.spring.io/spring-ai/reference/observability/index.html; Spring AI ChatClient — https://docs.spring.io/spring-ai/reference/api/chatclient.html; MCP Java SDK — https://github.com/modelcontextprotocol/java-sdk; Micrometer Observation — https://docs.micrometer.io/micrometer/reference/observation.html; OpenTelemetry semantic conventions — https://opentelemetry.io/docs/specs/semconv/; JUnit 5 — https://junit.org/junit5/docs/current/user-guide/. Every API example, usage field, and metric name must be verified against your running Spring AI, MCP Java SDK, model provider, and billing system.

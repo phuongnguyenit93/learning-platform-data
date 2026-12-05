@@ -1,118 +1,118 @@
-# Giảm kết quả trùng lặp và tăng đa dạng nguồn tài liệu
+# Reducing Duplicate Results and Increasing Source Diversity
 
-Khi một tài liệu dài được chia thành nhiều chunk, các chunk gần nhau thường có embedding tương tự. Một truy vấn vector có thể trả về nhiều chunk liên tiếp từ cùng tài liệu, thậm chí là các đoạn gần như lặp lại. Danh sách topK khi đó có điểm similarity cao nhưng chỉ đại diện cho một vài nguồn. Những tài liệu khác có thể chứa góc nhìn, điều kiện hoặc bằng chứng bổ sung lại bị đẩy xuống dưới.
+When a long document is split into multiple chunks, nearby chunks often share similar embeddings. A vector query can return consecutive chunks from the same document, or even near-identical passages. The topK list then carries high similarity scores yet represents only one or two sources. Other documents containing useful perspectives, conditions, or supporting evidence get pushed down the list.
 
-Để retrieval hữu ích hơn, cần xử lý hai vấn đề riêng: loại bỏ bản sao và chọn tập kết quả đa dạng. Deduplication loại các chunk hoặc tài liệu trùng nội dung. Diversification giữ các kết quả có ích nhưng tránh để một nguồn, một chủ đề hoặc một góc nhìn chiếm toàn bộ danh sách. Mục tiêu là tăng độ bao phủ mà vẫn giữ mức liên quan đủ cao với query.
+To make retrieval more useful, two separate issues must be addressed: removing duplicates and selecting a diverse result set. Deduplication removes chunks or documents with duplicate content. Diversification preserves useful results while preventing a single source, topic, or perspective from dominating the entire list. The goal is to broaden coverage while maintaining high relevance to the query.
 
-Trong Spring AI, VectorStore cung cấp candidate retrieval qua SearchRequest. Ứng dụng có thể xây thêm các bước deduplication, reranking, source grouping hoặc Maximal Marginal Relevance (MMR) sau khi lấy candidate pool. Một số backend có grouping search native, nhưng khả năng và giới hạn khác nhau; API VectorStore chung không bảo đảm mọi tính năng này đều được biểu diễn trực tiếp.
+In Spring AI, `VectorStore` provides candidate retrieval via `SearchRequest`. Applications can add deduplication, reranking, source grouping, or Maximal Marginal Relevance (MMR) steps after retrieving the candidate pool. Some backends support native grouping search, though capabilities and limits vary; the portable `VectorStore` API does not guarantee direct exposure of all these features.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt exact duplicate, near duplicate và các chunk khác nhau nhưng cùng nguồn.
-- Thiết kế metadata để nhận diện chunk, document, source và phiên bản.
-- Loại bản sao ở ingestion và query time.
-- Giới hạn số kết quả trên mỗi document hoặc source.
-- Dùng MMR để cân bằng relevance và novelty.
-- Tận dụng grouping search của Qdrant hoặc Milvus khi phù hợp.
-- Kết hợp hybrid retrieval, reranking và source diversity.
-- Đánh giá chất lượng bằng relevance, source coverage và duplicate rate.
+- Distinguish exact duplicates, near duplicates, and distinct chunks from the same source.
+- Design metadata to identify chunks, documents, sources, and versions.
+- Remove duplicates at ingestion time and query time.
+- Cap the number of results per document or source.
+- Use MMR to balance relevance and novelty.
+- Leverage Qdrant or Milvus grouping search when appropriate.
+- Combine hybrid retrieval, reranking, and source diversity.
+- Evaluate quality using relevance, source coverage, and duplicate rate.
 
-## 1. Vì sao topK thường bị một vài tài liệu chiếm chỗ?
+## 1. Why does topK often get dominated by a few documents?
 
-Một tài liệu dài có thể được chia thành hàng chục hoặc hàng trăm chunk. Các chunk liền kề thường dùng chung tiêu đề, thuật ngữ và ngữ cảnh. Khi query hỏi về một chủ đề xuất hiện xuyên suốt tài liệu, nhiều chunk của cùng document có thể nhận điểm similarity cao.
+A long document can be split into dozens or hundreds of chunks. Adjacent chunks often share headings, terminology, and context. When a query asks about a theme spanning an entire document, multiple chunks from that same document can score high in similarity.
 
-Ví dụ, top 8 trả về:
+For example, top 8 returns:
 
-| Rank | Document | Chunk | Nội dung |
+| Rank | Document | Chunk | Content |
 |---:|---|---|---|
-| 1 | policy-access-v3 | 12 | Điều kiện cấp quyền |
-| 2 | policy-access-v3 | 13 | Bước phê duyệt quyền |
-| 3 | policy-access-v3 | 14 | Thời hạn quyền |
-| 4 | policy-access-v3 | 11 | Vai trò phê duyệt |
-| 5 | policy-access-v3 | 15 | Thu hồi quyền |
-| 6 | runbook-iam-02 | 4 | Thao tác thu hồi |
-| 7 | iam-overview | 8 | Khái niệm IAM |
+| 1 | policy-access-v3 | 12 | Permission grant conditions |
+| 2 | policy-access-v3 | 13 | Permission approval steps |
+| 3 | policy-access-v3 | 14 | Permission duration |
+| 4 | policy-access-v3 | 11 | Approver roles |
+| 5 | policy-access-v3 | 15 | Permission revocation |
+| 6 | runbook-iam-02 | 4 | Revocation procedure |
+| 7 | iam-overview | 8 | IAM concepts |
 | 8 | policy-access-v3 | 16 | Audit log |
 
-Danh sách có tám chunk nhưng chỉ ba nguồn. Nếu người dùng muốn tìm hiểu tổng quan hoặc so sánh nhiều tài liệu, năm chunk từ một chính sách làm giảm cơ hội nhìn thấy các nguồn khác.
+The list has eight chunks but only three sources. If the user wants an overview or wants to compare multiple documents, five chunks from a single policy reduce the chance of seeing other sources.
 
-Tuy nhiên, không phải lúc nào nhiều chunk từ cùng document cũng là sai. Nếu câu hỏi cần tổng hợp các bước liên tiếp trong một quy trình, nhiều chunk từ cùng runbook có thể là bằng chứng cần thiết. Chính sách đa dạng phải phụ thuộc intent của query.
+However, multiple chunks from the same document are not always wrong. If a question requires synthesizing sequential steps of a procedure, several chunks from the same runbook may be essential evidence. Diversity policy must depend on query intent.
 
-### 1.1. Ba vấn đề cần phân biệt
+### 1.1. Three issues to distinguish
 
-| Vấn đề | Ví dụ | Cách xử lý |
+| Issue | Example | Handling |
 |---|---|---|
-| Exact duplicate | Hai chunk có nội dung giống hệt do ingestion lặp | Content hash, stable ID, upsert |
-| Near duplicate | Hai bản tài liệu khác định dạng nhưng gần như cùng nội dung | Normalization, MinHash/SimHash hoặc semantic duplicate check |
-| Source concentration | Nhiều chunk khác nhau nhưng cùng một document/source | Grouping, source cap, MMR hoặc diversity reranking |
+| Exact duplicate | Two chunks with identical content due to repeated ingestion | Content hash, stable ID, upsert |
+| Near duplicate | Two format variants of a document with nearly identical content | Normalization, MinHash/SimHash, or semantic duplicate check |
+| Source concentration | Multiple distinct chunks from the same document/source | Grouping, source cap, MMR, or diversity reranking |
 
-Deduplication và diversity không thay thế nhau. Nếu hai chunk trùng nội dung, nên loại một bản. Nếu hai chunk khác nhau nhưng đều hữu ích, có thể giữ cả hai khi query cần nhiều bằng chứng.
+Deduplication and diversity do not replace each other. If two chunks duplicate the same content, drop one copy. If two chunks differ and are both helpful, keep both when the query requires multiple pieces of evidence.
 
-## 2. Xác định metadata trước khi đa dạng hóa
+## 2. Define metadata before diversifying
 
-Không thể nhóm theo nguồn nếu ingestion không lưu định danh nguồn nhất quán. Mỗi chunk nên có metadata mô tả quan hệ với tài liệu gốc:
+You cannot group by source if ingestion does not store consistent source identifiers. Each chunk should carry metadata describing its relationship to the original document:
 
-| Metadata key | Ý nghĩa | Ví dụ |
+| Metadata key | Meaning | Example |
 |---|---|---|
-| chunk_id | Định danh chunk ổn định | policy-v3-017 |
-| document_id | Định danh tài liệu logic | policy-access-v3 |
-| source_id | Định danh nguồn hoặc hệ thống phát hành | security-policy-001 |
-| parent_id | Tài liệu cha hoặc section cha | access-control |
-| chunk_index | Vị trí chunk trong document | 17 |
-| content_hash | Hash nội dung đã chuẩn hóa | SHA-256 |
-| source_type | Loại nguồn | policy, runbook, ticket |
-| publisher_id | Đơn vị phát hành | security-office |
-| version | Phiên bản tài liệu | 3 |
-| effective_from | Thời điểm bắt đầu hiệu lực | 2026-01-01 |
-| effective_to | Thời điểm kết thúc hiệu lực | null |
-| tenant_id | Phạm vi tenant | tenant-42 |
+| `chunk_id` | Stable chunk identifier | policy-v3-017 |
+| `document_id` | Logical document identifier | policy-access-v3 |
+| `source_id` | Issuing source or system identifier | security-policy-001 |
+| `parent_id` | Parent document or parent section | access-control |
+| `chunk_index` | Position of chunk within the document | 17 |
+| `content_hash` | Hash of normalized content | SHA-256 |
+| `source_type` | Source category | policy, runbook, ticket |
+| `publisher_id` | Issuing organization/unit | security-office |
+| `version` | Document version | 3 |
+| `effective_from` | Effective start date | 2026-01-01 |
+| `effective_to` | Effective end date | null |
+| `tenant_id` | Tenant scope | tenant-42 |
 
-Không nên dùng chunk_id làm khóa nhóm nguồn vì mỗi chunk có ID riêng. Grouping thường cần document_id hoặc source_id, tùy mục tiêu.
+Do not use `chunk_id` as the source grouping key because every chunk has its own ID. Grouping typically requires `document_id` or `source_id`, depending on your goal.
 
-Phân biệt:
+Distinctions:
 
-- document_id: các chunk thuộc cùng một tài liệu logic.
-- source_id: các bản phát hành hoặc tài liệu có thể cùng xuất phát từ một nguồn nghiệp vụ.
-- publisher_id: các tài liệu do cùng một tổ chức phát hành.
-- parent_id: các chunk thuộc cùng một chương, section hoặc tài liệu cha.
+- `document_id`: chunks belonging to the same logical document.
+- `source_id`: releases or documents originating from the same business source.
+- `publisher_id`: documents issued by the same organization.
+- `parent_id`: chunks belonging to the same chapter, section, or parent document.
 
-Ví dụ, một chính sách có bản PDF, trang HTML và bản sao lưu trong kho khác nhau. Ba bản có document ID khác nhau nhưng có thể cùng source ID. Nếu muốn đa dạng theo nguồn độc lập, group theo source ID có ý nghĩa hơn group theo document ID.
+For example, a policy may exist as a PDF, an HTML page, and a backup copy in another store. The three copies have different document IDs yet may share the same source ID. If you want diversity across independent sources, grouping by source ID makes more sense than grouping by document ID.
 
-### 2.1. Giữ định danh ổn định khi re-ingestion
+### 2.1. Keep identifiers stable during re-ingestion
 
-Nếu mỗi lần nạp lại tài liệu đều tạo document ID ngẫu nhiên, hệ thống không nhận ra các phiên bản của cùng một nguồn. Khi đó source cap hoặc grouping sẽ không hoạt động đúng.
+If every document re-ingestion generates random document IDs, the system cannot recognize different versions of the same source. Source caps or grouping will then fail to work properly.
 
-Nên xác định ID từ nguồn nghiệp vụ và phiên bản:
+Derive IDs deterministically from business source and version:
 
     document_id = source_system + source_key + version
     chunk_id = document_id + chunk_index
 
-Có thể dùng UUID/hash từ các thành phần này để tạo ID gọn. Khi tài liệu thay đổi, giữ source ID ổn định nhưng tạo document version mới; điều này giúp vừa nhóm được cùng nguồn vừa không trộn nội dung cũ và mới.
+You can hash or build UUIDs from these components for compact IDs. When a document changes, keep the source ID stable while creating a new document version; this allows grouping by the same source without mixing old and new content.
 
-## 3. Loại bản sao ngay trong ingestion
+## 3. Remove duplicates during ingestion
 
-Loại trùng trước khi lưu giúp giảm số vector, dung lượng index và số candidate nhiễu. Có thể áp dụng nhiều lớp kiểm tra.
+Deduplicating before storage reduces vector count, index size, and noisy candidates. Multiple layers of checks can be applied.
 
-### 3.1. Exact deduplication bằng content hash
+### 3.1. Exact deduplication via content hash
 
-Quy trình:
+Workflow:
 
-1. Chuẩn hóa văn bản theo quy tắc ổn định.
-2. Tạo hash từ nội dung đã chuẩn hóa.
-3. Kiểm tra hash đã tồn tại trong cùng phạm vi source/tenant chưa.
-4. Nếu trùng, cập nhật liên kết nguồn hoặc bỏ qua bản sao theo chính sách.
-5. Nếu khác, tạo chunk ID và lưu vector.
+1. Normalize text according to deterministic rules.
+2. Generate a hash from the normalized content.
+3. Check whether the hash already exists within the same source/tenant scope.
+4. If duplicated, update the source link or skip the duplicate per policy.
+5. Otherwise, generate a chunk ID and store the vector.
 
-Ví dụ chuẩn hóa trước khi hash:
+Example pre-hash normalization:
 
-- Chuẩn hóa Unicode về NFC.
-- Chuẩn hóa xuống dòng và khoảng trắng lặp.
-- Loại bỏ header/footer được xác định chắc chắn là boilerplate.
-- Giữ nguyên số, mã, dấu câu và nội dung có ý nghĩa nghiệp vụ.
+- Normalize Unicode to NFC.
+- Normalize line endings and repeated whitespace.
+- Strip headers/footers confirmed to be boilerplate.
+- Preserve numbers, codes, punctuation, and business-critical wording.
 
-Không nên lowercase hoặc xóa toàn bộ dấu câu một cách máy móc. Những thay đổi như v1.2 thành V12, A-B thành AB hoặc not allowed thành một chuỗi bị mất dấu có thể làm thay đổi ý nghĩa.
+Do not mechanically lowercase everything or strip all punctuation. Changes such as `v1.2` becoming `V12`, `A-B` becoming `AB`, or `not allowed` losing negation markers can alter meaning.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -156,49 +156,49 @@ public final class ContentFingerprint {
 }
 ~~~
 
-Đây là ví dụ normalization tối giản. Với tài liệu HTML/PDF, nên làm sạch header/footer ở parser hoặc document processor theo template nguồn. Không xóa nội dung chỉ vì nó lặp lại nếu đó là điều khoản, cảnh báo hoặc thông tin pháp lý cần giữ.
+This is a minimal normalization example. For HTML/PDF documents, clean headers and footers in the parser or document processor per source template. Never strip text merely because it repeats if it is a clause, warning, or legal notice that must be retained.
 
 ### 3.2. Near-duplicate detection
 
-Exact hash không phát hiện được hai văn bản gần giống nhưng khác vài từ, định dạng hoặc thứ tự dòng. Có thể bổ sung:
+Exact hashing misses two texts that are nearly identical apart from a few words, formatting differences, or line order. You can add:
 
-- SimHash: tạo fingerprint gần nhau cho văn bản tương tự về token; Hamming distance nhỏ gợi ý near duplicate.
-- MinHash: ước lượng Jaccard similarity giữa tập shingles; hữu ích với bản sao có chỉnh sửa nhỏ.
-- Embedding similarity: so sánh vector để tìm đoạn có ý nghĩa gần nhau.
-- Canonical source/version: dùng ID nguồn và version để nhận diện bản sao nghiệp vụ.
+- SimHash: generates similar fingerprints for token-similar text; small Hamming distance suggests a near duplicate.
+- MinHash: estimates Jaccard similarity across shingle sets; useful for lightly edited copies.
+- Embedding similarity: compares vectors to find passages close in meaning.
+- Canonical source/version: uses source ID and version to detect business-level duplicates.
 
-Near-duplicate detection cần threshold được hiệu chỉnh theo loại dữ liệu. Hai điều khoản pháp lý có thể giống nhau nhưng khác một con số hoặc từ phủ định; không được tự động gộp chỉ vì embedding similarity cao.
+Near-duplicate detection requires thresholds calibrated by data type. Two legal clauses might look almost identical yet differ by a single number or negation word; never merge them automatically solely due to high embedding similarity.
 
-### 3.3. Dedup ở chunk-level và document-level
+### 3.3. Chunk-level and document-level dedup
 
-Một tài liệu có thể xuất hiện trong nhiều bản sao. Có thể thực hiện dedup ở hai cấp:
+A document may appear across multiple copies. Dedup can operate at two levels:
 
-- Chunk-level: gộp hoặc bỏ các chunk có nội dung trùng.
-- Document-level: nhận diện các tài liệu cùng nguồn hoặc các bản phát hành trùng nhau.
+- Chunk-level: merge or drop chunks with duplicate content.
+- Document-level: identify documents from the same source or duplicate releases.
 
-Nếu hai bản tài liệu có version khác nhau, hãy giữ metadata version và effective date. Query hiện hành có thể filter bản đang hiệu lực; query lịch sử vẫn cần bản cũ.
+If two copies represent different versions, preserve version and effective-date metadata. Current-state queries can filter for active versions; historical queries still need older versions.
 
 ## 4. Query-time deduplication
 
-Ngay cả khi ingestion đã loại trùng, candidate pool vẫn có thể chứa bản sao từ các nguồn khác nhau hoặc chunk gần nhau. Query-time deduplication xử lý tập kết quả cụ thể cho từng query.
+Even when ingestion deduplicates data, a candidate pool can still contain duplicates from distinct sources or closely overlapping chunks. Query-time deduplication cleans the result set per query.
 
-Một pipeline thường có dạng:
+A typical pipeline looks like this:
 
 ~~~mermaid
 flowchart TD
-    A[Query + quyền truy cập] --> B[VectorStore candidate search]
+    A[Query + access permissions] --> B[VectorStore candidate search]
     B --> C[Candidate pool K']
     C --> D[Exact ID / content dedup]
     D --> E[Near-duplicate check]
     E --> F[Relevance reranking]
     F --> G[Source grouping / MMR]
     G --> H[Context token budget]
-    H --> I[Evidence cuối cùng]
+    H --> I[Final evidence]
 ~~~
 
-Lấy candidate pool lớn hơn final K giúp có đủ lựa chọn sau dedup và diversification. Một điểm bắt đầu có thể là candidateK gấp 3–5 lần finalK, nhưng đây chỉ là heuristic. Nếu corpus nhỏ, filter chọn lọc mạnh hoặc chi phí search cao, cần điều chỉnh theo benchmark.
+Fetching a candidate pool larger than final K leaves enough options after deduplication and diversification. A starting point might be `candidateK` at 3–5x `finalK`, though this is only a heuristic. If the corpus is small, filters are highly selective, or search cost is high, adjust based on benchmarks.
 
-Ví dụ:
+Example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -210,114 +210,114 @@ SearchRequest request = SearchRequest.builder()
 List<Document> candidates = vectorStore.similaritySearch(request);
 ~~~
 
-Sau khi nhận candidates, ứng dụng có thể:
+After receiving candidates, the application can:
 
-1. Bỏ các chunk có ID đã xuất hiện.
-2. Bỏ exact duplicate theo content hash.
-3. Gộp các candidate có cùng source/document theo chính sách.
-4. Rerank các candidate còn lại.
-5. Chọn finalK theo source cap hoặc MMR.
+1. Drop chunks whose ID has already appeared.
+2. Drop exact duplicates by content hash.
+3. Group or cap candidates sharing the same source/document per policy.
+4. Rerank remaining candidates.
+5. Select `finalK` using a source cap or MMR.
 
-Nếu loại trùng sau khi chỉ lấy đúng finalK, danh sách có thể ngắn hơn mong muốn. Hãy oversample có giới hạn và ghi nhận candidate count, unique count và final count.
+If you deduplicate after fetching only `finalK`, the final list can end up shorter than desired. Oversample within a bounded cap and log `candidate count`, `unique count`, and `final count`.
 
-### 4.1. Không gộp mọi chunk cùng document thành một
+### 4.1. Do not collapse all chunks of the same document into one
 
-Hai chunk cùng document có thể chứa bằng chứng khác nhau. Ví dụ một chunk nêu SLA, chunk khác nêu người chịu trách nhiệm. Query nhiều phần có thể cần cả hai.
+Two chunks from the same document may hold different pieces of evidence. For instance, one chunk states the SLA while another states the owner. A multi-part query may require both.
 
-Thay vì luôn chỉ giữ một chunk/document, hãy chọn một trong các chính sách:
+Instead of always keeping only one chunk per document, choose an appropriate policy:
 
-- maxChunksPerDocument = 1 cho tìm kiếm khám phá hoặc danh sách tài liệu.
-- maxChunksPerDocument = 2 hoặc 3 cho RAG cần nhiều bằng chứng.
-- Không áp cap cứng khi query chỉ định rõ một tài liệu.
-- Dùng cap theo source nhưng giữ nhiều chunk trong cùng document khi chúng bao phủ các sub-question khác nhau.
+- `maxChunksPerDocument = 1` for exploratory search or document listings.
+- `maxChunksPerDocument = 2` or `3` for RAG requiring multiple pieces of evidence.
+- No hard cap when a query explicitly targets a specific document.
+- Cap per source while keeping multiple chunks from the same document when they cover different sub-questions.
 
-## 5. Giới hạn kết quả theo source
+## 5. Capping results per source
 
-Source cap là quy tắc giới hạn số kết quả được chọn từ cùng một source/document. Đây là cách đơn giản và dễ giải thích để tăng độ đa dạng.
+A source cap limits how many results may be selected from the same source/document. It is a simple, explainable way to increase diversity.
 
-Ví dụ với finalK = 8:
+Example with `finalK = 8`:
 
-| Chính sách | Kết quả |
+| Policy | Outcome |
 |---|---|
-| Không cap | Có thể 7 chunk từ một tài liệu |
-| Tối đa 1 chunk/document | Tối đa 8 document khác nhau |
-| Tối đa 2 chunk/document | Cho phép giữ hai đoạn bổ sung từ cùng nguồn |
-| Tối đa 2 chunk/source | Các document thuộc cùng source cũng dùng chung quota |
+| No cap | Could return 7 chunks from one document |
+| Max 1 chunk/document | Up to 8 distinct documents |
+| Max 2 chunks/document | Allows two complementary passages from one source |
+| Max 2 chunks/source | Documents from the same source share the same quota |
 
-Source cap phù hợp khi mục tiêu là giới thiệu nhiều tài liệu. Nó không xét mức độ tương tự giữa các nội dung; hai nguồn khác nhau nhưng sao chép cùng văn bản vẫn có thể lọt qua.
+A source cap fits well when the goal is surfacing multiple documents. It does not inspect content similarity; two different sources copying identical text can still both pass through.
 
-### 5.1. Cap cố định và cap thích ứng
+### 5.1. Fixed caps vs. adaptive caps
 
-Cap cố định dễ kiểm soát nhưng có thể làm giảm recall cho query cần nhiều đoạn từ một tài liệu. Cap thích ứng có thể dựa trên intent:
+Fixed caps are easy to enforce, yet they can hurt recall on queries requiring several passages from one document. Adaptive caps can adjust based on intent:
 
-| Intent | Chính sách gợi ý |
+| Intent | Suggested Policy |
 |---|---|
-| Khám phá chủ đề | Ưu tiên một chunk/document hoặc source |
-| Tìm tài liệu gốc | Một đại diện/document, trả link đến toàn tài liệu |
-| Hỏi đáp một dữ kiện | Một hoặc hai chunk/source |
-| Quy trình nhiều bước | Cho phép nhiều chunk cùng runbook |
-| So sánh | Bảo đảm mỗi đối tượng/nguồn có bằng chứng |
-| Query chỉ định một source | Nới cap trong source được yêu cầu |
+| Topic exploration | Prefer one chunk per document or source |
+| Finding the primary document | One representative per document, return link to full doc |
+| Single-fact Q&A | One or two chunks per source |
+| Multi-step procedure | Allow multiple chunks from the same runbook |
+| Comparison | Ensure each subject/source has supporting evidence |
+| Query targeting one specific source | Relax cap for the requested source |
 
-Cap phải được áp dụng sau authorization filter. Không được nới cap bằng cách lấy thêm tài liệu ngoài tenant hoặc phạm vi quyền.
+Caps must be applied after authorization filters. Never satisfy a relaxed cap by pulling documents outside the tenant or permission scope.
 
 ## 6. Maximal Marginal Relevance (MMR)
 
-MMR chọn kết quả tuần tự dựa trên hai yếu tố: relevance với query và novelty so với các kết quả đã chọn. Thay vì lấy K kết quả có điểm query similarity cao nhất, thuật toán cân nhắc xem một candidate có thêm thông tin mới hay chỉ lặp lại những gì đã có.
+MMR selects results iteratively based on two factors: relevance to the query and novelty relative to already-selected results. Rather than picking the K results with the highest query similarity, the algorithm weighs whether a candidate adds new information or merely repeats what is already selected.
 
-Công thức thường dùng:
+Common formula:
 
     MMR(d) = λ × Rel(q, d)
-             - (1 - λ) × max Sim(d, s), với s thuộc tập S đã chọn
+             - (1 - λ) × max Sim(d, s), for s in selected set S
 
-Trong đó:
+Where:
 
-- d: candidate đang xét.
-- q: query.
-- S: các candidate đã được chọn.
-- Rel(q, d): mức liên quan của candidate với query.
-- Sim(d, s): mức tương tự giữa candidate và kết quả đã chọn.
-- λ: hệ số cân bằng relevance và diversity, từ 0 đến 1.
+- `d`: candidate under consideration.
+- `q`: query.
+- `S`: candidates already selected.
+- `Rel(q, d)`: relevance of candidate to the query.
+- `Sim(d, s)`: similarity between the candidate and an already-selected result.
+- `λ`: trade-off factor between relevance and diversity, from 0 to 1.
 
-Khi λ gần 1, thuật toán ưu tiên relevance. Khi λ thấp hơn, novelty có ảnh hưởng lớn hơn. Không có một giá trị λ tối ưu cho mọi query; cần tune bằng tập đánh giá.
+When `λ` approaches 1, the algorithm favors relevance. When `λ` is lower, novelty carries more weight. No single `λ` value is optimal for every query; tune it on an evaluation set.
 
-### 6.1. Ví dụ MMR
+### 6.1. MMR example
 
-Giả sử query hỏi về thu hồi quyền. Candidate:
+Suppose a query asks about revoking permissions. Candidates:
 
-| Candidate | Relevance với query | Tương tự với kết quả đã chọn |
+| Candidate | Relevance to query | Similarity to selected result |
 |---|---:|---:|
-| Chunk A1 – chính sách SLA | 0,95 | — |
-| Chunk A2 – đoạn khác trong cùng chính sách | 0,91 | 0,96 |
-| Chunk B1 – runbook thu hồi token | 0,88 | 0,45 |
-| Chunk C1 – audit evidence | 0,80 | 0,30 |
+| Chunk A1 – SLA policy | 0.95 | — |
+| Chunk A2 – another passage in the same policy | 0.91 | 0.96 |
+| Chunk B1 – token revocation runbook | 0.88 | 0.45 |
+| Chunk C1 – audit evidence | 0.80 | 0.30 |
 
-Nếu chỉ sort theo relevance, A1 và A2 đứng đầu. MMR có thể chọn A1 trước, sau đó chọn B1 vì B1 vẫn liên quan nhưng ít trùng với A1 hơn. C1 có thể được chọn tiếp nếu cần thêm góc nhìn về audit.
+Sorting purely by relevance puts A1 and A2 first. MMR may choose A1 first, then pick B1 because B1 remains relevant while overlapping much less with A1. C1 can be chosen next if an audit perspective adds value.
 
-MMR không có nghĩa là luôn chọn tài liệu từ nguồn khác. Nếu A2 chứa bằng chứng bắt buộc và các nguồn khác không hỗ trợ query, relevance vẫn có thể khiến A2 được chọn.
+MMR does not mean always picking from a different source. If A2 contains mandatory evidence and other sources do not support the query, high relevance can still lead MMR to select A2.
 
-### 6.2. Chuẩn hóa score trước khi tính MMR
+### 6.2. Normalize scores before computing MMR
 
-Relevance score và pairwise similarity phải ở thang đo có thể so sánh. Một backend có thể trả cosine similarity, backend khác trả distance càng nhỏ càng tốt. Không đưa raw distance vào công thức như thể giá trị lớn hơn luôn tốt hơn.
+Relevance scores and pairwise similarity must sit on comparable scales. One backend may return cosine similarity while another returns distance where smaller is better. Never plug raw distance into the formula as though larger values were better.
 
-Có thể:
+You can:
 
-- Chuyển score về khoảng [0, 1] bằng calibration trên development set.
-- Dùng cross-encoder/reranker tạo relevance score thống nhất.
-- Chuyển cosine similarity từ [-1, 1] sang [0, 1] bằng (cos + 1) / 2.
-- Giữ riêng raw score để debug, nhưng dùng normalized score cho selection.
+- Map scores to `[0, 1]` via calibration on a development set.
+- Use a cross-encoder/reranker to produce consistent relevance scores.
+- Shift cosine similarity from `[-1, 1]` to `[0, 1]` via `(cos + 1) / 2`.
+- Keep raw scores separately for debugging, while using normalized scores for selection.
 
-Nếu vector được normalize, cosine similarity có thể tính bằng dot product. Cần dùng cùng embedding model/profile cho query-document và document-document similarity.
+If vectors are normalized, cosine similarity equals dot product. Use the same embedding model/profile for both query-document and document-document similarity.
 
-### 6.3. MMR không thay thế hard constraints
+### 6.3. MMR does not replace hard constraints
 
-MMR là thuật toán xếp hạng, không phải cơ chế phân quyền. Trước khi tính MMR, phải loại tài liệu ngoài tenant, sai version hoặc không được phép truy cập. Nếu một candidate không đạt điều kiện bắt buộc, điểm MMR cao cũng không làm nó hợp lệ.
+MMR is a ranking algorithm, not an authorization mechanism. Before computing MMR, strip out documents outside the tenant, wrong versions, or unauthorized records. If a candidate fails a mandatory constraint, a high MMR score does not make it valid.
 
-## 7. Ví dụ triển khai MMR ở tầng ứng dụng
+## 7. Example: implementing MMR in the application layer
 
-Spring AI VectorStore cung cấp candidate Document. Để tính MMR, ứng dụng cần relevance score và vector của từng candidate. Một số native backend API có thể trả vector cùng kết quả; nếu phải tạo lại embedding, dùng đúng model và version đã dùng lúc ingestion. Việc re-embed có chi phí và latency, vì vậy nên cân nhắc lấy vector từ backend hoặc cache candidate vectors.
+Spring AI `VectorStore` provides candidate `Document` objects. To compute MMR, the application needs each candidate's relevance score and vector. Some native backend APIs return vectors alongside results; if you must re-compute embeddings, use the exact model and version used at ingestion. Re-embedding adds cost and latency, so consider fetching vectors from the backend or caching candidate vectors.
 
-Ví dụ dưới đây dùng DTO của ứng dụng để không giả định mọi VectorStore trả về cùng score/vector fields:
+The example below uses an application DTO so it does not assume every `VectorStore` exposes identical score/vector fields:
 
 ~~~java
 import java.util.ArrayList;
@@ -471,9 +471,9 @@ public final class DiversityReranker {
 }
 ~~~
 
-Đây là implementation minh họa cho candidate pool nhỏ đến vừa. Với tập candidate lớn, có thể tối ưu bằng cách cache pairwise similarity, dùng vectorized operations hoặc để backend thực hiện grouping. source_id nên luôn có trong metadata; nếu thiếu, code dùng document ID làm khóa fallback nên không tạo được diversity giữa các chunk cùng nguồn.
+This is an illustrative implementation for small-to-medium candidate pools. For large candidate sets, optimize by caching pairwise similarities, using vectorized operations, or delegating grouping to the backend. `source_id` should always be present in metadata; if missing, falling back to `Document` ID prevents diversity grouping across chunks from the same source.
 
-Trước khi gọi select, cần tạo Candidate từ kết quả VectorStore:
+Before calling `select`, construct `Candidate` objects from `VectorStore` results:
 
 ~~~java
 List<Document> candidates = vectorStore.similaritySearch(
@@ -491,13 +491,13 @@ List<Document> finalDocuments =
     diversityReranker.select(scored, finalK, 2, 0.72);
 ~~~
 
-candidateFactory là adapter do ứng dụng triển khai để lấy relevance score đã chuẩn hóa và vector cho mỗi Document. Các giá trị candidateK, finalK, source cap và λ ở đây chỉ là ví dụ; phải tune theo query type, context budget và benchmark.
+`candidateFactory` is an application-implemented adapter that obtains normalized relevance scores and vectors for each `Document`. Values for `candidateK`, `finalK`, source cap, and `λ` here are examples only; tune them according to query type, context budget, and benchmarks.
 
-## 8. Grouping search trong Qdrant
+## 8. Grouping search in Qdrant
 
-Qdrant có API query grouping để nhóm các point theo payload field. Tính năng này phù hợp khi một document được lưu thành nhiều point và ứng dụng muốn mỗi document chiếm một số slot giới hạn trong kết quả.
+Qdrant provides a query grouping API to group points by a payload field. This fits well when one document is stored as multiple points and the application wants each document to occupy a capped number of result slots.
 
-Ví dụ request:
+Example request:
 
 ~~~json
 {
@@ -510,33 +510,33 @@ Ví dụ request:
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- group_by: payload field dùng làm khóa nhóm.
-- limit: số group tối đa.
-- group_size: số point tối đa trong mỗi group.
-- with_payload: metadata cần trả về.
+- `group_by`: payload field used as the grouping key.
+- `limit`: maximum number of groups.
+- `group_size`: maximum number of points per group.
+- `with_payload`: metadata fields to return.
 
-Qdrant grouping query API được giới thiệu từ v1.11.0. Field group_by cần là keyword/string hoặc integer payload; nên tạo payload index riêng cho field nhóm để tăng hiệu năng. API grouping hiện không hỗ trợ offset pagination. Nếu point có payload field chứa mảng giá trị, một point có thể xuất hiện trong nhiều group.
+Qdrant's grouping query API was introduced in v1.11.0. The `group_by` field must be a keyword/string or integer payload; create a dedicated payload index on the grouping field for performance. The grouping API currently does not support offset pagination. If a point's payload field holds an array of values, that point can appear in multiple groups.
 
-Có thể nhóm theo document_id để giữ tối đa hai chunk/document, hoặc theo source_id nếu cần đa dạng nguồn. Chọn field phù hợp với mục tiêu; grouping theo document ID không ngăn hai bản sao của cùng một nguồn xuất hiện nếu chúng có document ID khác nhau.
+You can group by `document_id` to keep at most two chunks per document, or by `source_id` if you need source-level diversity. Choose the field matching your goal; grouping by document ID does not stop two copies of the same source from appearing if they carry different document IDs.
 
-Spring AI VectorStore abstraction không bảo đảm expose toàn bộ grouping request của Qdrant. Khi cần grouping native, dùng Qdrant client sau một adapter riêng và kiểm tra phiên bản server/client.
+The Spring AI `VectorStore` abstraction is not guaranteed to expose Qdrant's full grouping request. When native grouping is needed, call the Qdrant client behind a dedicated adapter and verify server/client versions.
 
-## 9. Grouping search trong Milvus
+## 9. Grouping search in Milvus
 
-Milvus hỗ trợ grouping search theo scalar field. Thay vì trả nhiều entity từ cùng document, search có thể nhóm theo document_id và lấy một số entity đại diện từ mỗi nhóm.
+Milvus supports grouping search by a scalar field. Rather than returning many entities from the same document, the search can group by `document_id` and return representative entities from each group.
 
-Các tham số chính:
+Key parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| group_by_field | Scalar field dùng để nhóm, ví dụ document_id |
-| limit | Số group cần trả về, không phải tổng số entity |
-| group_size | Số entity mong muốn trong mỗi group |
-| strict_group_size | Có cố gắng đáp ứng đúng group size hay ưu tiên đủ số group |
+| `group_by_field` | Scalar field used for grouping, e.g., `document_id` |
+| `limit` | Number of groups to return, not total entities |
+| `group_size` | Desired number of entities per group |
+| `strict_group_size` | Whether to strive for the exact group size or prioritize filling the group count |
 
-Ví dụ cấu hình logic:
+Illustrative logical configuration:
 
 ~~~text
 group_by_field = "document_id"
@@ -545,221 +545,221 @@ group_size = 2
 strict_group_size = false
 ~~~
 
-Khi limit = 8 và group_size = 2, kết quả có thể chứa tối đa 16 entity. Nếu dữ liệu trong một group không đủ, số entity thực tế có thể thấp hơn. strict_group_size = true cố gắng đáp ứng group size cho từng group nhưng có thể làm truy vấn tốn thời gian hơn.
+With `limit = 8` and `group_size = 2`, results can include up to 16 entities. If a group has insufficient matching entries, the actual entity count may be lower. `strict_group_size = true` tries to satisfy `group_size` for each group, which can make queries more expensive.
 
-Grouping search chỉ hỗ trợ một số loại index được Milvus tài liệu hóa, gồm FLAT, IVF_FLAT, IVF_SQ8, HNSW và một số biến thể HNSW/DISKANN/Sparse tùy phiên bản. Hãy kiểm tra index type và phiên bản Milvus trước khi bật.
+Grouping search is supported only on specific index types documented by Milvus, including FLAT, IVF_FLAT, IVF_SQ8, HNSW, and certain HNSW/DISKANN/Sparse variants depending on the release. Verify index type and Milvus version before enabling.
 
-Milvus grouping search có thể giúp mỗi document chiếm một group. Tuy nhiên, grouping không tự đánh giá hai nguồn có độc lập hay không; nếu cùng một nội dung được sao chép vào hai document ID khác nhau, cần dedup hoặc group theo source ID.
+Milvus grouping search helps ensure each document gets one group. However, grouping does not determine whether two sources are independent; if identical content is duplicated across two different document IDs, deduplicate or group by source ID.
 
-Giống Qdrant, tính năng native grouping không nhất thiết được expose đầy đủ qua Spring AI VectorStore. Dùng native Milvus client qua adapter khi cần điều khiển group_by_field, group_size và strict_group_size.
+Like Qdrant, native grouping is not necessarily exposed completely via Spring AI `VectorStore`. Use the native Milvus client through an adapter when you need control over `group_by_field`, `group_size`, and `strict_group_size`.
 
-## 10. Kết hợp grouping, MMR và reranking
+## 10. Combining grouping, MMR, and reranking
 
-Ba cơ chế giải quyết ba vấn đề khác nhau:
+These mechanisms solve three distinct problems:
 
-| Cơ chế | Mục tiêu | Loại kiểm soát |
+| Mechanism | Goal | Control Type |
 |---|---|---|
-| Deduplication | Bỏ bản sao cùng nội dung/ID | Loại cứng |
-| Grouping/source cap | Giới hạn số kết quả từ cùng nhóm | Quota cứng |
-| MMR | Cân bằng relevance và novelty | Xếp hạng mềm |
-| Cross-encoder reranking | Đánh giá mức liên quan query-document kỹ hơn | Xếp hạng relevance |
+| Deduplication | Remove copies with identical content/ID | Hard exclusion |
+| Grouping/source cap | Cap results from the same group | Hard quota |
+| MMR | Balance relevance and novelty | Soft ranking |
+| Cross-encoder reranking | Evaluate query-document relevance more deeply | Relevance ranking |
 
-Một pipeline thường dùng:
+A common pipeline:
 
-1. Áp dụng authorization và metadata filter.
-2. Lấy candidate pool từ vector hoặc hybrid retrieval.
-3. Dedup exact và near duplicate.
-4. Dùng reranker để cải thiện relevance nếu cần.
-5. Áp source cap hoặc grouping để kiểm soát tập trung nguồn.
-6. Dùng MMR để chọn kết quả vừa liên quan vừa mới.
-7. Cắt theo context token budget.
+1. Apply authorization and metadata filters.
+2. Fetch a candidate pool from vector or hybrid retrieval.
+3. Deduplicate exact and near duplicates.
+4. Apply a reranker to improve relevance if needed.
+5. Apply a source cap or grouping to curb source concentration.
+6. Apply MMR to pick results that are both relevant and novel.
+7. Trim to fit the context token budget.
 
-Không phải pipeline nào cũng cần cả bốn bước sau candidate retrieval. Với query đơn giản, dedup và source cap có thể đủ. Với query khám phá, MMR hoặc grouping giúp tăng coverage. Với query cần nhiều bước từ cùng runbook, cap cần được nới.
+Not every pipeline needs all four post-retrieval steps. For simple queries, dedup and a source cap may suffice. For exploratory queries, MMR or grouping widens coverage. For procedural queries needing multiple consecutive steps from one runbook, relax the cap.
 
-### 10.1. Hybrid retrieval và Reciprocal Rank Fusion
+### 10.1. Hybrid retrieval and Reciprocal Rank Fusion
 
-Hybrid retrieval có thể kết hợp dense vector search và lexical search để giữ cả ngữ nghĩa lẫn thuật ngữ chính xác. Reciprocal Rank Fusion (RRF) hợp nhất thứ hạng từ nhiều danh sách:
+Hybrid retrieval combines dense vector search and lexical search to preserve both semantic meaning and exact terminology. Reciprocal Rank Fusion (RRF) merges rankings from multiple lists:
 
-    RRF(d) = tổng 1 / (k + rank_i(d))
+    RRF(d) = sum 1 / (k + rank_i(d))
 
-RRF giúp kết hợp các retriever mà không cần đưa raw score khác thang đo về cùng một scale. Tuy nhiên, RRF không tự đảm bảo đa dạng nguồn. Nếu nhiều retriever đều trả cùng một document, tài liệu đó vẫn có thể đứng đầu sau fusion.
+RRF combines retrievers without forcing raw scores on different scales onto one common scale. However, RRF does not guarantee source diversity on its own. If multiple retrievers all return the same document, that document can still dominate top ranks after fusion.
 
-Sau RRF, vẫn cần exact/near dedup và source diversity nếu use case yêu cầu. Cũng cần giữ thông tin retriever nào tìm thấy document để phân tích lỗi.
+After RRF, you still need exact/near dedup and source diversity if your use case requires them. Also preserve which retriever found each document for error analysis.
 
 ### 10.2. Query decomposition
 
-Với query nhiều phần, có thể tách thành các subquery và lấy candidate pool riêng cho từng phần. Sau đó hợp nhất, dedup và chọn tập bằng chứng có coverage.
+For multi-part queries, split the query into subqueries and fetch a separate candidate pool for each part. Then merge, deduplicate, and select an evidence set with full coverage.
 
-Ví dụ:
+For example:
 
-- Subquery 1: SLA thu hồi quyền.
-- Subquery 2: vai trò thực hiện.
+- Subquery 1: permission revocation SLA.
+- Subquery 2: executing roles.
 - Subquery 3: audit evidence.
 
-Nếu chỉ dùng MMR trên query gốc, một chủ đề có similarity cao có thể chiếm nhiều kết quả. Candidate pool riêng cho từng subquery giúp giữ bằng chứng của các phần khác nhau trước khi diversification.
+Running MMR solely on the original query could let one high-similarity topic consume most slots. Separate candidate pools per subquery help retain evidence for every part prior to diversification.
 
-## 11. Đa dạng nguồn không có nghĩa mọi nguồn đều có giá trị như nhau
+## 11. Source diversity does not mean every source has equal value
 
-Một nguồn chính thức có thể có thẩm quyền cao hơn nhiều bài viết sao chép. Mục tiêu không phải phân phối kết quả đồng đều cho mọi nguồn, mà là tránh lặp lại không cần thiết trong khi vẫn ưu tiên bằng chứng tốt.
+An official source may carry far higher authority than copied articles. The goal is not to distribute slots evenly across all sources, but to avoid unnecessary repetition while still prioritizing strong evidence.
 
-Có thể dùng metadata để đánh giá:
+Metadata can help assess value:
 
-- authority_level: nguồn chính thức, nội bộ, cộng đồng hoặc chưa xác minh.
-- source_type: policy, runbook, ticket, FAQ, release note.
-- effective_from/effective_to: thời gian hiệu lực.
-- version: phiên bản tài liệu.
-- publisher_id: đơn vị phát hành.
+- `authority_level`: official, internal, community, or unverified source.
+- `source_type`: policy, runbook, ticket, FAQ, release note.
+- `effective_from`/`effective_to`: validity period.
+- `version`: document version.
+- `publisher_id`: issuing organization.
 
-Các điều kiện bắt buộc như tenant, quyền truy cập và version được query chỉ định nên là hard filter. Authority và freshness có thể tham gia reranking hoặc tie-breaker theo chính sách nghiệp vụ.
+Mandatory requirements like tenant, access rights, and query-specified versions should be hard filters. Authority and freshness can participate in reranking or tie-breaking per business policy.
 
-Không cố tình chọn một nguồn kém chất lượng chỉ để đạt số lượng source khác nhau. Nếu chỉ có một tài liệu đáng tin cậy trả lời query, hệ thống nên giữ tài liệu đó và có thể trả ít kết quả hơn.
+Never intentionally pick a low-quality source just to satisfy a distinct-source count. If only one authoritative document answers the query, keep that document and return fewer results if appropriate.
 
-### 11.1. Đa dạng theo nguồn, chủ đề và thời gian
+### 11.1. Diversifying by source, topic, and time
 
-| Chiều | Cách nhóm | Mục tiêu |
+| Dimension | Grouping Key | Goal |
 |---|---|---|
-| Document | document_id | Tránh nhiều chunk từ cùng tài liệu |
-| Source | source_id | Tránh nhiều bản sao cùng nguồn |
-| Publisher | publisher_id | Tăng góc nhìn từ nhiều đơn vị phát hành |
-| Topic | topic_id hoặc subquery | Bao phủ nhiều chủ đề cần thiết |
-| Time/version | effective_from, version | Tránh chỉ trả một giai đoạn khi cần lịch sử |
-| Evidence role | policy, procedure, audit, troubleshooting | Có đủ loại bằng chứng cho câu hỏi |
+| Document | `document_id` | Avoid too many chunks from one document |
+| Source | `source_id` | Avoid multiple copies of the same source |
+| Publisher | `publisher_id` | Broaden perspectives across issuing units |
+| Topic | `topic_id` or subquery | Cover all necessary topics |
+| Time/version | `effective_from`, `version` | Avoid returning only one era when history is needed |
+| Evidence role | policy, procedure, audit, troubleshooting | Include all needed types of evidence for the question |
 
-Không nên áp dụng mọi chiều cùng lúc. Chọn chiều phù hợp với intent và tiêu chí thành công.
+Do not apply every dimension simultaneously. Pick the dimensions aligned with query intent and success criteria.
 
-## 12. Chọn kết quả theo context budget
+## 12. Selecting results within a context budget
 
-Sau khi dedup và diversification, vẫn cần giới hạn context. Nhiều chunk ngắn từ nhiều nguồn có thể tốn ít token hơn vài chunk dài từ một nguồn.
+Even after deduplication and diversification, context must still be bounded. Several concise chunks from diverse sources may consume fewer tokens than a couple of huge chunks from one source.
 
-Một cách chọn:
+One selection approach:
 
-1. Giữ thứ hạng MMR/relevance.
-2. Ước lượng token cho từng chunk.
-3. Chọn tuần tự trong ngân sách.
-4. Bảo đảm các subquery quan trọng có bằng chứng.
-5. Giữ chỗ cho system prompt, câu hỏi và câu trả lời.
+1. Preserve MMR/relevance ordering.
+2. Estimate tokens for each chunk.
+3. Select sequentially within the budget.
+4. Ensure key subqueries have supporting evidence.
+5. Reserve space for the system prompt, question, and answer.
 
-Không chỉ giới hạn số Document. Cần giới hạn tổng token và tránh cắt giữa một bằng chứng quan trọng. Nếu chunk dài, có thể lấy đoạn con quanh câu chứa bằng chứng hoặc dùng parent-child retrieval để giữ đủ ngữ cảnh.
+Do not cap only by document count. Cap total tokens and avoid cutting mid-way through critical evidence. If a chunk is long, extract the sub-passage around the evidence sentence or use parent-child retrieval to keep sufficient context.
 
-## 13. Đánh giá deduplication và source diversity
+## 13. Evaluating deduplication and source diversity
 
-Nếu chỉ đo Recall@K hoặc nDCG@K, một thay đổi làm kết quả đa dạng hơn nhưng bỏ sót bằng chứng có thể bị đánh giá sai. Cần theo dõi đồng thời relevance và diversity.
+If you measure only Recall@K or nDCG@K, a change that makes results more diverse at the expense of missing evidence can be misjudged. Track relevance and diversity together.
 
 ### 13.1. Relevance metrics
 
-- Recall@K: có tìm được các bằng chứng liên quan không?
-- Precision@K: trong topK có bao nhiêu kết quả liên quan?
-- MRR: bằng chứng đầu tiên xuất hiện ở vị trí nào?
-- nDCG@K: các kết quả graded relevance được xếp hạng ra sao?
+- Recall@K: are relevant pieces of evidence found?
+- Precision@K: how many results in topK are relevant?
+- MRR: at what position does the first relevant evidence appear?
+- nDCG@K: how well are graded-relevance results ranked?
 
 ### 13.2. Diversity metrics
 
-| Metric | Cách tính/ý nghĩa |
+| Metric | Calculation / Meaning |
 |---|---|
-| Unique source count@K | Số source_id khác nhau trong topK |
-| Source ratio@K | Số source khác nhau chia cho số kết quả trả về |
-| Duplicate rate@K | Tỷ lệ kết quả bị xác định là duplicate/near duplicate |
-| Mean pairwise similarity | Trung bình similarity giữa các cặp kết quả; càng thấp thường càng ít lặp |
-| Max source share | Tỷ lệ kết quả lớn nhất đến từ một source |
-| Subtopic coverage | Số khía cạnh query được hỗ trợ trên tổng khía cạnh cần có |
-| α-nDCG | Đánh giá ranking có thưởng cho việc bao phủ nhiều subtopic |
+| Unique source count@K | Number of distinct `source_id` values in topK |
+| Source ratio@K | Distinct sources divided by returned result count |
+| Duplicate rate@K | Share of results flagged as duplicate/near duplicate |
+| Mean pairwise similarity | Average similarity across pairs of results; lower generally means less repetition |
+| Max source share | Largest share of results coming from a single source |
+| Subtopic coverage | Supported query aspects divided by total required aspects |
+| α-nDCG | Ranking metric rewarding coverage of multiple subtopics |
 
-Mean pairwise similarity thấp không luôn tốt. Một query chỉ hỏi một dữ kiện có thể cần các chunk cùng nội dung. Diversity metrics phải được đọc cùng relevance và intent.
+Low mean pairwise similarity is not always better. A single-fact query may legitimately need chunks with overlapping content. Diversity metrics must be interpreted alongside relevance and intent.
 
-### 13.3. Ví dụ báo cáo
+### 13.3. Reporting example
 
-| Cấu hình | nDCG@10 | Recall@10 | Unique source@10 | Duplicate rate | p95 |
+| Configuration | nDCG@10 | Recall@10 | Unique source@10 | Duplicate rate | p95 |
 |---|---:|---:|---:|---:|---:|
-| Vector topK | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| Dedup + source cap | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| MMR | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| Grouping native | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
+| Vector topK | Measure in practice | Measure in practice | Measure in practice | Measure in practice | Measure in practice |
+| Dedup + source cap | Measure in practice | Measure in practice | Measure in practice | Measure in practice | Measure in practice |
+| MMR | Measure in practice | Measure in practice | Measure in practice | Measure in practice | Measure in practice |
+| Native grouping | Measure in practice | Measure in practice | Measure in practice | Measure in practice | Measure in practice |
 
-Điền số liệu từ cùng một corpus snapshot và query set. Không kết luận MMR tốt hơn chỉ vì unique source count tăng; phải kiểm tra relevance, coverage và latency.
+Populate figures from the same corpus snapshot and query set. Never conclude MMR is better just because unique source count went up; verify relevance, coverage, and latency.
 
-## 14. Kiểm thử các tình huống đa dạng
+## 14. Testing diversity scenarios
 
-Tạo bộ test có các trường hợp:
+Build a test suite covering these cases:
 
-1. Nhiều chunk trùng hash từ cùng một nguồn.
-2. Near duplicate từ PDF và HTML của cùng tài liệu.
-3. Nhiều chunk khác nhau nhưng cùng document, query cần một bằng chứng.
-4. Query quy trình cần nhiều chunk liên tiếp trong cùng runbook.
-5. Query so sánh cần bằng chứng từ hai hoặc nhiều nguồn.
-6. Query khám phá cần đa dạng topic.
-7. Query yêu cầu một source/version cụ thể.
-8. Query không có đủ nguồn độc lập để đạt source quota.
-9. Hai nguồn khác ID nhưng nội dung sao chép.
-10. Metadata source_id bị thiếu hoặc không nhất quán.
+1. Multiple chunks with identical hashes from the same source.
+2. Near duplicates from PDF and HTML versions of the same document.
+3. Distinct chunks from the same document where the query needs a single piece of evidence.
+4. Procedural query needing multiple consecutive chunks from the same runbook.
+5. Comparison query needing evidence from two or more sources.
+6. Exploratory query needing topic diversity.
+7. Query requesting a specific source/version.
+8. Query without enough independent sources to meet the source quota.
+9. Two sources with different IDs but copied content.
+10. Missing or inconsistent `source_id` metadata.
 
-Kiểm tra:
+Verify that:
 
-- Không trả cùng chunk ID hai lần.
-- Exact duplicate được loại.
-- Source cap được tôn trọng.
-- Query cần nhiều chunk cùng tài liệu vẫn có thể lấy đủ bằng chứng.
-- Không bỏ tài liệu có thẩm quyền chỉ để tăng source count.
-- Không vượt tenant filter hoặc quyền truy cập.
-- Kết quả không vượt context budget.
+- The same chunk ID is never returned twice.
+- Exact duplicates are removed.
+- Source caps are respected.
+- Queries needing multiple chunks from one document can still gather sufficient evidence.
+- Authoritative documents are not dropped merely to inflate source count.
+- Tenant filters and access permissions are never bypassed.
+- Results fit within the context budget.
 
-## 15. Quan sát trong production
+## 15. Observing in production
 
-Để biết diversification có hiệu quả hay không, ghi nhận các số liệu theo request:
+To verify whether diversification works in practice, record per-request metrics:
 
-- candidate_count: số kết quả từ VectorStore.
-- unique_chunk_count: số chunk sau exact dedup.
-- unique_document_count: số document khác nhau.
-- unique_source_count: số source khác nhau.
-- duplicate_removed_count: số candidate bị loại.
-- source_cap_removed_count: số candidate bị loại do quota.
-- final_result_count: số Document cuối cùng.
-- context_token_count: tổng token context.
-- mmr_lambda: tham số đang dùng.
-- mean_pairwise_similarity: mức lặp giữa các kết quả.
-- retrieval_latency, dedup_latency, rerank_latency.
+- `candidate_count`: result count from `VectorStore`.
+- `unique_chunk_count`: chunk count after exact dedup.
+- `unique_document_count`: distinct documents.
+- `unique_source_count`: distinct sources.
+- `duplicate_removed_count`: candidates dropped as duplicates.
+- `source_cap_removed_count`: candidates dropped by quota.
+- `final_result_count`: final `Document` count.
+- `context_token_count`: total context tokens.
+- `mmr_lambda`: parameter value used.
+- `mean_pairwise_similarity`: repetition level across results.
+- `retrieval_latency`, `dedup_latency`, `rerank_latency`.
 
-Không log toàn bộ nội dung tài liệu hoặc metadata nhạy cảm chỉ để đo diversity. Có thể log ID giả danh, số lượng, hash và thống kê tổng hợp.
+Do not log full document contents or sensitive metadata solely to measure diversity. Log pseudonymized IDs, counts, hashes, and aggregate statistics instead.
 
-Nếu unique source count giảm đột ngột, kiểm tra ingestion metadata và source ID. Nếu duplicate rate tăng, kiểm tra pipeline re-ingestion, parser và version. Nếu diversity tăng nhưng nDCG giảm, MMR lambda hoặc source cap có thể đang quá mạnh.
+If unique source count drops suddenly, inspect ingestion metadata and source IDs. If duplicate rate rises, check re-ingestion pipelines, parsers, and versioning. If diversity rises while nDCG drops, MMR lambda or the source cap may be too aggressive.
 
-## 16. Các lỗi thường gặp
+## 16. Common pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Chỉ lấy đúng finalK rồi mới dedup | Danh sách cuối bị thiếu kết quả | Oversample candidateK có giới hạn |
-| Dùng chunk_id để group | Mỗi chunk là một nhóm riêng | Group theo document_id hoặc source_id |
-| Group theo document nhưng bỏ qua source | Bản sao cùng nguồn vẫn xuất hiện | Dùng source_id hoặc canonical source key |
-| Gộp mọi chunk cùng document | Mất bằng chứng cho query nhiều phần | Dùng source cap thích ứng |
-| MMR lambda quá thấp | Chọn kết quả mới lạ nhưng ít liên quan | Tune trên development set và giữ relevance floor |
-| Dùng raw distance như relevance score | Xếp hạng sai do chiều score ngược | Chuẩn hóa score về cùng thang |
-| Re-embed candidate bằng model khác | Pairwise similarity không cùng vector space | Dùng cùng model/version hoặc lấy vector gốc |
-| Hash sau normalization quá mạnh | Gộp hai nội dung có ý nghĩa khác | Giữ số, phủ định, mã và version |
-| Xóa tài liệu cũ vì near duplicate | Mất lịch sử hoặc bản có hiệu lực khác | Giữ source/version/effective date |
-| Chọn nguồn ngẫu nhiên để đủ diversity | Giảm authority và relevance | Ưu tiên nguồn có thẩm quyền |
-| Nghĩ RRF tự tăng diversity | Một source vẫn có thể chiếm top ranks | Thêm dedup/grouping/MMR sau fusion |
-| Không đo relevance sau diversification | Tăng source count nhưng giảm chất lượng | Đo nDCG, Recall, coverage và diversity cùng nhau |
-| Bỏ qua giới hạn native grouping | API lỗi hoặc query không đúng | Kiểm tra version, field type, index và pagination |
+| Fetching only `finalK` before deduplicating | Final list ends up short | Oversample `candidateK` within a bounded cap |
+| Grouping by `chunk_id` | Every chunk becomes its own group | Group by `document_id` or `source_id` |
+| Grouping by document while ignoring source | Copies of the same source still appear | Use `source_id` or a canonical source key |
+| Collapsing every chunk from the same document | Loses evidence for multi-part queries | Use an adaptive source cap |
+| Setting MMR lambda too low | Picks novel results with poor relevance | Tune on development set and enforce a relevance floor |
+| Using raw distance as relevance score | Inverted ranking due to reversed score direction | Normalize scores to a consistent scale |
+| Re-embedding candidates with a different model | Pairwise similarity crosses incompatible vector spaces | Use the same model/version or retrieve stored vectors |
+| Overly aggressive normalization before hashing | Merges passages with different meanings | Preserve numbers, negations, codes, and versions |
+| Deleting older documents as near duplicates | Loses history or differently dated effective versions | Preserve source, version, and effective dates |
+| Picking random sources to hit diversity targets | Lowers authority and relevance | Prioritize authoritative sources |
+| Assuming RRF increases diversity automatically | One source can still dominate top ranks | Add dedup/grouping/MMR after fusion |
+| Skipping relevance measurement after diversification | Higher source count but worse quality | Measure nDCG, Recall, coverage, and diversity together |
+| Ignoring native grouping limits | API errors or incorrect queries | Check version, field types, indexes, and pagination |
 
-## Ghi nhớ
+## Takeaways
 
-- Deduplication loại bản sao; diversification giảm sự tập trung vào một nguồn hoặc một góc nhìn.
-- Cần metadata ổn định như chunk_id, document_id, source_id, publisher_id và version.
-- Exact dedup có thể dùng content hash; near duplicate cần SimHash, MinHash hoặc embedding similarity với threshold được kiểm chứng.
-- Lấy candidateK lớn hơn finalK để có đủ lựa chọn sau dedup và reranking.
-- Source cap là quota cứng; MMR là xếp hạng mềm cân bằng relevance và novelty.
-- Qdrant grouping dùng payload field group_by, limit và group_size; cần field kiểu phù hợp, payload index và lưu ý giới hạn pagination.
-- Milvus grouping dùng group_by_field, group_size và strict_group_size; limit là số group.
-- RRF hợp nhất thứ hạng nhưng không tự bảo đảm source diversity.
-- Không hy sinh bằng chứng cần thiết chỉ để đạt số lượng nguồn khác nhau.
-- Đánh giá cả relevance, source coverage, duplicate rate, pairwise similarity, latency và context tokens.
-- Spring AI VectorStore hỗ trợ candidate retrieval; grouping native và MMR thường cần adapter hoặc bước hậu xử lý của ứng dụng.
+- Deduplication removes copies; diversification reduces concentration on a single source or perspective.
+- Stable metadata such as `chunk_id`, `document_id`, `source_id`, `publisher_id`, and `version` is essential.
+- Exact dedup can use content hashing; near duplicates require SimHash, MinHash, or embedding similarity with validated thresholds.
+- Fetch `candidateK` larger than `finalK` so enough candidates remain after dedup and reranking.
+- Source caps enforce hard quotas; MMR applies soft ranking balancing relevance and novelty.
+- Qdrant grouping uses a payload field `group_by`, `limit`, and `group_size`; it requires appropriate field types, a payload index, and awareness of pagination limits.
+- Milvus grouping uses `group_by_field`, `group_size`, and `strict_group_size`; `limit` specifies the number of groups.
+- RRF merges rankings but does not guarantee source diversity on its own.
+- Never sacrifice required evidence solely to increase the count of distinct sources.
+- Evaluate relevance, source coverage, duplicate rate, pairwise similarity, latency, and context tokens together.
+- Spring AI `VectorStore` supports candidate retrieval; native grouping and MMR typically require an adapter or application post-processing step.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): VectorStore, Document, SearchRequest và similarity search.
-- [Qdrant – Search with Grouping](https://qdrant.tech/documentation/search/): nhóm point theo payload field, group size và giới hạn grouping.
-- [Qdrant – Hybrid Queries](https://qdrant.tech/documentation/hybrid-queries/): grouping trong pipeline truy vấn nhiều bước.
-- [Qdrant – Payload Indexing](https://qdrant.tech/documentation/manage-data/indexing/): payload index hỗ trợ filter và query planning.
-- [Milvus – Grouping Search](https://milvus.io/docs/grouping-search.md): group_by_field, group_size, strict_group_size và giới hạn index.
-- [Carbonell và Goldstein – The Use of MMR, Diversity-Based Reranking for Reordering Documents and Producing Summaries](https://www.cs.cmu.edu/afs/cs/Web/People/jgc/publication/MMR_DiversityBased_Reranking_SIGIR_1998.pdf): thuật toán Maximal Marginal Relevance.
-- [Ragas – Metrics](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/): đánh giá retrieval và RAG.
+- [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `Document`, `SearchRequest`, and similarity search.
+- [Qdrant – Search with Grouping](https://qdrant.tech/documentation/search/): grouping points by payload field, group size, and grouping limits.
+- [Qdrant – Hybrid Queries](https://qdrant.tech/documentation/hybrid-queries/): grouping inside multi-stage query pipelines.
+- [Qdrant – Payload Indexing](https://qdrant.tech/documentation/manage-data/indexing/): payload indexes supporting filters and query planning.
+- [Milvus – Grouping Search](https://milvus.io/docs/grouping-search.md): `group_by_field`, `group_size`, `strict_group_size`, and index restrictions.
+- [Carbonell and Goldstein – The Use of MMR, Diversity-Based Reranking for Reordering Documents and Producing Summaries](https://www.cs.cmu.edu/afs/cs/Web/People/jgc/publication/MMR_DiversityBased_Reranking_SIGIR_1998.pdf): Maximal Marginal Relevance algorithm.
+- [Ragas – Metrics](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/): evaluating retrieval and RAG.

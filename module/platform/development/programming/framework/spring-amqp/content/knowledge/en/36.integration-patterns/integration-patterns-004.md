@@ -1,12 +1,12 @@
-# Request–reply cho yêu cầu cần phản hồi có thời hạn
+# Request–Reply for Requests Requiring Time-Bounded Responses
 
-> **Chương:** Mẫu tích hợp. **Phạm vi:** Spring AMQP với RabbitMQ AMQP 0-9-1, `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, publisher confirms, retry, dead-letter và quan sát hệ thống. Bài này giải thích cách thiết kế **request–reply có deadline**: người gọi gửi yêu cầu qua RabbitMQ, chờ phản hồi trong một khoảng hữu hạn, rồi xử lý rõ ràng trường hợp thành công, lỗi, timeout, phản hồi muộn và xử lý trùng. Ví dụ theo API Spring AMQP 3.x/4.x; các property Spring Boot được ghi chú theo phiên bản.
+> **Chapter:** Integration Patterns. **Scope:** Spring AMQP with RabbitMQ AMQP 0-9-1, `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, publisher confirms, retries, dead-lettering, and system observability. This lesson explains how to design **deadline-bounded request–reply**: a caller sends a request through RabbitMQ, waits for a reply within a bounded interval, and explicitly handles success, failure, timeout, late replies, and duplicates. Examples follow Spring AMQP 3.x/4.x APIs; Spring Boot properties are annotated by version.
 
-## 1. Request–reply là gì, và vì sao cần giới hạn thời gian?
+## 1. What Is Request–Reply, and Why Must It Be Time-Bounded?
 
-Giả sử API bán hàng nhận một yêu cầu kiểm tra hạn mức tín dụng. Thành phần `Order API` cần nhận quyết định **APPROVED / DECLINED** từ `Credit Service` trước khi trả kết quả cho HTTP client. Nhưng `Credit Service` đang được kết nối qua RabbitMQ thay vì HTTP đồng bộ.
+Suppose a sales API receives a credit-limit check request. The `Order API` component needs an **APPROVED / DECLINED** decision from `Credit Service` before returning a response to the HTTP client. However, `Credit Service` is connected over RabbitMQ rather than synchronous HTTP.
 
-**Request–reply** (RPC trên message broker) được dùng khi một dịch vụ gửi **request message** và chờ **reply message** tương ứng. Việc trao đổi qua broker vẫn là **bất đồng bộ ở tầng vận chuyển**, nhưng đoạn code gọi `RabbitTemplate.convertSendAndReceive(...)` có thể **chặn thread** cho đến khi có reply hoặc timeout.
+**Request–reply** (RPC over a message broker) is used when one service sends a **request message** and waits for a corresponding **reply message**. The broker exchange remains **asynchronous at the transport layer**, yet calling `RabbitTemplate.convertSendAndReceive(...)` can **block the thread** until a reply arrives or a timeout expires.
 
 ```mermaid
 sequenceDiagram
@@ -17,72 +17,72 @@ sequenceDiagram
     H->>A: POST /credit-check
     A->>B: Request E42 (reply-to, correlation)
     B->>C: Deliver E42
-    C->>C: Kiểm tra tín dụng
+    C->>C: Check credit
     C->>B: Reply APPROVED
     B-->>A: Correlated reply
     A-->>H: 200 APPROVED
 ```
 
-Vấn đề bắt đầu khi `Credit Service` chậm, queue có backlog, broker gặp sự cố hoặc reply bị mất. Một HTTP request **không thể chờ vô hạn**, còn chính sách retry thiếu giới hạn có thể tạo nhiều giao dịch giống nhau.
+Trouble begins when `Credit Service` slows down, the queue develops a backlog, the broker hits an issue, or a reply is lost. An HTTP request **cannot wait forever**, and an unbounded retry policy can trigger multiple duplicate transactions.
 
-**Thời hạn phản hồi** cần được nêu thành một **deadline end-to-end**, không chỉ mỗi cài đặt timeout của `RabbitTemplate`. Ví dụ client HTTP chỉ cho phép 2.000 ms, thì tổng thời gian kiểm tra dữ liệu, publish, đợi queue, thực thi nghiệp vụ, gửi reply và trả HTTP **phải nằm trong ngân sách đó**.
+A **response time limit** must be defined as an **end-to-end deadline**, not just a `RabbitTemplate` timeout setting. For example, if the HTTP client only allows 2,000 ms, then the total time for input validation, publishing, queue wait, business execution, sending the reply, and returning HTTP **must fit inside that budget**.
 
-### Khi nào nên, và không nên, dùng request–reply qua RabbitMQ?
+### When Should—and Shouldn't—You Use Request–Reply Over RabbitMQ?
 
-| Tình huống | Request–reply hợp lý? | Cân nhắc |
+| Scenario | Does request–reply fit? | Considerations |
 | --- | --- | --- |
-| Hệ thống đã có messaging và cần một câu trả lời ngắn từ consumer | Có thể | Cần deadline, correlation, giới hạn concurrency |
-| Cần quyết định nghiệp vụ trước khi trả HTTP response | Có thể | End-to-end p95/p99 phải thấp hơn SLA HTTP |
-| Chỉ phát sự kiện “đơn hàng đã tạo” | **Không cần** | Publish một chiều + subscriber phù hợp hơn |
-| Xử lý dài vài phút/giờ, có thể khởi động lại | Thường **không** | Trả `202 Accepted` + job ID, lưu trạng thái và polling/webhook/event |
-| Cần exactly-once execution | **Không thể chỉ nhờ RPC** | Transaction, idempotency, outbox/inbox và reconciliation |
-| Có thể gọi dịch vụ trực tiếp qua HTTP/gRPC | Cân nhắc lựa chọn khác | Broker RPC thêm hop, queue wait và overhead vận hành |
-| Dịch vụ đích có thể quá tải thường xuyên | Chỉ khi có admission | Bounded requests, backpressure, circuit breaker |
+| System already uses messaging and needs a short answer from a consumer | Possibly | Requires deadlines, correlation, concurrency limits |
+| Need a business decision before returning the HTTP response | Possibly | End-to-end p95/p99 must stay below the HTTP SLA |
+| Simply emitting an "order created" event | **Unnecessary** | One-way publish + subscribers is a better fit |
+| Long-running work taking minutes/hours, possibly restartable | Usually **no** | Return `202 Accepted` + job ID, persist state, and poll/webhook/event |
+| Need exactly-once execution | **Cannot rely on RPC alone** | Transactions, idempotency, outbox/inbox, and reconciliation |
+| Can call the target service directly via HTTP/gRPC | Consider alternatives | Broker RPC adds hops, queue waits, and operational overhead |
+| Target service frequently overloads | Only with admission control | Bounded requests, backpressure, circuit breakers |
 
-> **Nguyên tắc:** “Đã hết hạn chờ” nghĩa là **caller không còn biết kết quả**. Nó **không** đồng nghĩa consumer chưa nhận, chưa xử lý, đã rollback hay broker sẽ hủy request.
+> **Principle:** "Timed out waiting" means **the caller no longer knows the outcome**. It **does not** mean the consumer didn't receive it, didn't process it, rolled back, or that the broker will cancel the request.
 
-## 2. Bốn thông tin nền tảng: exchange, routing key, reply-to, correlation
+## 2. Four Foundational Pieces: Exchange, Routing Key, Reply-To, Correlation
 
-Một request–reply AMQP 0-9-1 gồm hai luồng message:
+An AMQP 0-9-1 request–reply flow consists of two message streams:
 
-1. **Request path:** producer publish đến exchange/routing key; binding chuyển tới **request queue**.
-2. **Reply path:** listener xử lý và publish reply về địa chỉ mà người gọi khai báo trong thuộc tính **`replyTo`**.
+1. **Request path:** producer publishes to an exchange/routing key; a binding delivers to the **request queue**.
+2. **Reply path:** listener processes and publishes the reply to the address provided by the caller in the **`replyTo`** property.
 
-**`correlationId`** (hoặc cơ chế tương quan qua channel của Spring AMQP) giúp ghép đúng reply với request khi nhiều lời gọi đang chờ đồng thời.
+**`correlationId`** (or Spring AMQP's channel-based correlation) matches the right reply to the right request when multiple calls are waiting concurrently.
 
-| Thuộc tính / thực thể | Ý nghĩa | Ai sở hữu? |
+| Property / entity | Meaning | Who owns it? |
 | --- | --- | --- |
-| `orders.rpc` (direct exchange) | Điểm gửi request | Hạ tầng hoặc `RabbitAdmin` |
-| `credit.check.request` (durable queue) | Queue nhận request | Hạ tầng hoặc `RabbitAdmin` |
-| Routing key `credit.check` | Quy tắc định tuyến request | Contract giữa producer/consumer |
-| `replyTo` | Địa chỉ gửi phản hồi, do requester cung cấp | `RabbitTemplate` cấu hình khi RPC |
-| `correlationId` | Ghép reply với một request đang chờ | `RabbitTemplate` quản lý mặc định |
-| `messageId` | Có thể dùng ID phục vụ trace/dedup | Ứng dụng quản lý |
-| `requestId` (custom header/payload) | ID nghiệp vụ bất biến qua retry | Ứng dụng quản lý |
-| `deadlineEpochMs` (custom header/payload) | Mốc hết hạn xử lý | Ứng dụng thiết kế contract |
+| `orders.rpc` (direct exchange) | Request entry point | Infrastructure or `RabbitAdmin` |
+| `credit.check.request` (durable queue) | Request queue | Infrastructure or `RabbitAdmin` |
+| Routing key `credit.check` | Request routing rule | Producer/consumer contract |
+| `replyTo` | Reply destination address supplied by requester | Configured by `RabbitTemplate` during RPC |
+| `correlationId` | Matches reply to a pending request | Managed by `RabbitTemplate` by default |
+| `messageId` | Optional ID for tracing/dedup | Application-managed |
+| `requestId` (custom header/payload) | Business ID invariant across retries | Application-managed |
+| `deadlineEpochMs` (custom header/payload) | Processing expiration timestamp | Application contract design |
 
-**Không trộn ba loại ID:**
+**Do not mix up three kinds of IDs:**
 
-- **`requestId`**: cùng một yêu cầu nghiệp vụ, nên **giữ nguyên khi retry**.
-- **AMQP `correlationId`**: phục vụ một lần đợi reply; template thường **tạo và quản lý tự động**.
-- **`CorrelationData`**: dùng để tương quan **publisher confirm** cho lời publish, **không thay thế** RPC reply correlation.
+- **`requestId`**: represents the same business request, so **preserve it across retries**.
+- **AMQP `correlationId`**: serves a single wait for a reply; the template typically **generates and manages it automatically**.
+- **`CorrelationData`**: correlates **publisher confirms** for a publish call—it **does not replace** RPC reply correlation.
 
-Đối với yêu cầu lặp do client timeout, có thể có **một requestId nhưng nhiều RPC attempts/correlation IDs**. Điều này không phải lỗi nếu responder idempotent và reply của mỗi attempt được gửi đúng `replyTo`.
+For a retried request after a client timeout, there can be **one `requestId` across multiple RPC attempts/correlation IDs**. This is not an error as long as the responder is idempotent and each attempt's reply is sent to the right `replyTo`.
 
-### Một lần gọi theo ba thời điểm
+### One Call Across Three Moments
 
 ```text
-T0    Caller publish request, bắt đầu đợi.
-T1    RabbitMQ route request vào queue và có thể confirm publish.
-T2    CreditService trả reply, RabbitTemplate correlate và kết thúc đợi.
+T0    Caller publishes request, starts waiting.
+T1    RabbitMQ routes request into queue and may confirm publish.
+T2    CreditService sends reply, RabbitTemplate correlates and completes wait.
 
-T1 không đảm bảo T2.
-Nếu T2 xảy ra sau caller deadline: reply có thể đến muộn hoặc bị mất.
+T1 does not guarantee T2.
+If T2 occurs after the caller's deadline: the reply may arrive late or be lost.
 ```
 
-## 3. Topology đúng cho request–reply
+## 3. Proper Topology for Request–Reply
 
-Với Spring AMQP thông thường, **chỉ cần provision request exchange, queue và binding**. Spring `RabbitTemplate` sử dụng **Direct Reply-To** mặc định khi RabbitMQ hỗ trợ, nên **không phải tạo thêm reply queue thủ công** cho ví dụ cơ bản.
+In typical Spring AMQP setups, **you only need to provision the request exchange, queue, and binding**. Spring `RabbitTemplate` uses **Direct Reply-To** by default when RabbitMQ supports it, so **you do not need to manually declare a reply queue** for the basic case.
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -115,21 +115,21 @@ public class CreditRpcTopology {
 }
 ```
 
-Spring Boot có thể tự đăng ký `RabbitAdmin` để khai báo các bean `Queue`/`Exchange`/`Binding` khi kết nối phù hợp được thiết lập. Nếu tổ chức quản lý topology bằng Terraform/Helm/operator, hãy provision bên ngoài và giữ cấu hình tương thích; đừng để các ứng dụng đồng thời khai báo cùng tên với arguments khác nhau.
+Spring Boot can auto-register `RabbitAdmin` to declare `Queue`/`Exchange`/`Binding` beans once a suitable connection is established. If your organization manages topology via Terraform/Helm/operators, provision externally and keep configurations compatible; never let multiple apps concurrently declare the same resource name with conflicting arguments.
 
-**Tính bền vững của request:** `durable queue` và message `persistent` giúp tăng mức an toàn khi broker khởi động lại, tùy queue type và broker confirms. Chúng **không** biến Direct Reply-To reply thành durable, và cũng **không** bảo đảm client vẫn còn chờ khi request được xử lý.
+**Request durability:** a `durable queue` and `persistent` messages improve safety across broker restarts, depending on queue type and broker confirms. They **do not** make Direct Reply-To replies durable, nor do they guarantee the client is still waiting when the request executes.
 
-### Giới hạn backlog của RPC queue
+### Bounding the RPC Queue Backlog
 
-Queue bền vững có thể tích tụ rất nhiều request khi responder down. Nhưng với RPC có deadline 2 giây, request chờ 30 phút thường vô giá trị; phải đặt **thời hạn queue wait, backlog limit, policy reject/TTL và fail-fast** phù hợp.
+A durable queue can accumulate huge numbers of requests while the responder is down. Yet for an RPC with a 2-second deadline, a request waiting 30 minutes is usually worthless; you must set appropriate **queue wait limits, backlog caps, reject/TTL policies, and fail-fast rules**.
 
-Queue length/TTL chỉ là **bảo vệ broker**. Một message đã được consumer giao đi thì queue TTL **không tự hủy công việc đang chạy**; responder vẫn phải tự kiểm tra `deadlineEpochMs`.
+Queue length/TTL only provides **broker protection**. Once a message has been delivered to a consumer, queue TTL **does not cancel in-flight work**; the responder must still check `deadlineEpochMs` itself.
 
-## 4. Cấu hình requester bằng `RabbitTemplate`
+## 4. Configuring the Requester with `RabbitTemplate`
 
-### 4.1. Dùng Direct Reply-To mặc định
+### 4.1. Using Default Direct Reply-To
 
-Spring AMQP hỗ trợ `amq.rabbitmq.reply-to` mặc định khi RabbitMQ có tính năng này. Với `RabbitTemplate`, không khai báo `replyAddress`, `replyQueue` hoặc một reply listener riêng:
+Spring AMQP supports `amq.rabbitmq.reply-to` by default when RabbitMQ provides this feature. With `RabbitTemplate`, do not configure `replyAddress`, `replyQueue`, or a separate reply listener:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -145,13 +145,13 @@ class CreditRpcClientConfiguration {
         RabbitTemplate template = new RabbitTemplate(factory);
         template.setReplyTimeout(1_500L); // milliseconds: 1.5 seconds
         template.setMandatory(true);
-        // Nếu RabbitMQ hỗ trợ, Spring dùng direct reply-to tự động.
+        // If RabbitMQ supports it, Spring uses direct reply-to automatically.
         return template;
     }
 }
 ```
 
-Với `Spring Boot 3.x`, cách tương đương qua properties là:
+In `Spring Boot 3.x`, the equivalent configuration via properties is:
 
 ```yaml
 spring:
@@ -165,13 +165,13 @@ spring:
       mandatory: true
 ```
 
-**Hai cấu hình trên là ví dụ thay thế:** nếu dùng Boot auto-configuration thì không cần tạo bean `RabbitTemplate` trùng chức năng chỉ để đổi `replyTimeout`. Với Spring Boot **4.x**, xác định lại starter/namespace của stack RabbitMQ AMQP 0-9-1 trước khi dùng YAML; ví dụ `spring.rabbitmq.*` ở đây dành cho Boot 3.x.
+**These two configurations are alternatives:** if using Boot auto-configuration, do not create a duplicate `RabbitTemplate` bean just to change `replyTimeout`. For Spring Boot **4.x**, verify the starter/namespace for the RabbitMQ AMQP 0-9-1 stack before applying YAML; `spring.rabbitmq.*` here targets Boot 3.x.
 
-**Giá trị mặc định chính thức:** các overload `sendAndReceive`/`convertSendAndReceive` của `RabbitTemplate` mặc định **đợi 5 giây rồi trả `null`** nếu không có reply. `setReplyTimeout(...)` nhận **milliseconds**, không phải seconds.
+**Official default:** `RabbitTemplate`'s `sendAndReceive`/`convertSendAndReceive` overloads **wait 5 seconds by default and return `null`** if no reply arrives. `setReplyTimeout(...)` takes **milliseconds**, not seconds.
 
-### 4.2. Method client có mapping timeout rõ ràng
+### 4.2. Client Method with Explicit Timeout Mapping
 
-Ví dụ đơn giản dùng payload dạng String để không cần cấu hình thêm JSON converter. Client gửi `"REQ-42:customer-7:1000000"`; listener cũng trả chuỗi `"APPROVED"`/`"DECLINED"`.
+A simple example uses String payloads to avoid configuring an extra JSON converter. The client sends `"REQ-42:customer-7:1000000"`; the listener returns `"APPROVED"`/`"DECLINED"`.
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -209,13 +209,13 @@ class CreditReplyTimeoutException extends RuntimeException {
 }
 ```
 
-Ở đây `convertSendAndReceive(...)` là **blocking call**; nó không trả tương lai. Spring AMQP có thể ném `AmqpException` do lỗi kết nối/định tuyến, ví dụ `AmqpMessageReturnedException` khi `mandatory` và publisher returns được bật đúng cách. **Đừng gom mọi exception vào “timeout”:** một request không route được cần kiểm tra exchange/binding ngay, chứ không nên đợi và retry nóng.
+Here `convertSendAndReceive(...)` is a **blocking call**; it does not return a future. Spring AMQP can throw `AmqpException` on connection/routing errors, such as `AmqpMessageReturnedException` when `mandatory` and publisher returns are properly enabled. **Do not lump every exception into "timeout":** an unroutable request means checking exchanges/bindings immediately, not waiting and hot-retrying.
 
-**Chú ý:** `mandatory=true` để nhận `basic.return` khi request không route được chỉ hoạt động đầy đủ khi `publisherReturns` được bật trên `CachingConnectionFactory` và không có cấu hình ReturnCallback xung đột với đường RPC. Producer confirms riêng cũng có thể được lấy qua các overload nhận `CorrelationData`, nhưng xác nhận **request đã đến broker** không đồng nghĩa **đã có reply nghiệp vụ**.
+**Note:** `mandatory=true` to receive `basic.return` on unroutable requests only works fully when `publisherReturns` is enabled on `CachingConnectionFactory` and no conflicting `ReturnCallback` interferes with the RPC path. Dedicated producer confirms can also be obtained via overloads accepting `CorrelationData`, though confirming **the request reached the broker** does not mean **a business reply exists**.
 
-### 4.3. Responder với `@RabbitListener` trả về giá trị
+### 4.3. Responder with `@RabbitListener` Returning a Value
 
-`@RabbitListener` có return value không phải `void` được Spring adapter đóng thành reply message, gửi tới `replyTo` do requester cung cấp:
+A `@RabbitListener` with a non-`void` return value is wrapped by the Spring adapter into a reply message and sent to the `replyTo` provided by the requester:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -238,30 +238,30 @@ class CreditRpcResponder {
 }
 ```
 
-`CreditDecisionService` là service nghiệp vụ do ứng dụng cung cấp; ví dụ trả `"APPROVED"` hoặc `"DECLINED"`. Responder tự động lấy `replyTo` từ request và trả reply tương ứng, không cần gọi lại `RabbitTemplate.convertAndSend(...)` bằng tay trong method.
+`CreditDecisionService` is an application-provided business service; for instance, returning `"APPROVED"` or `"DECLINED"`. The responder automatically reads `replyTo` from the request and dispatches the reply—no manual `RabbitTemplate.convertAndSend(...)` call is needed inside the method.
 
-**Đối với request có `replyTo`, `@SendTo` không được dùng để ghi đè địa chỉ reply ấy.** `@SendTo` chỉ cung cấp **đích mặc định khi inbound message không có reply-to**, vì thế không cần trong RPC cơ bản. Spring adapter cũng xử lý việc đặt correlation phù hợp để requester nhận đúng reply.
+**For requests carrying `replyTo`, `@SendTo` must not be used to override that reply address.** `@SendTo` only provides a **default destination when the inbound message lacks `replyTo`**, so it is unnecessary for standard RPC. The Spring adapter also handles setting the matching correlation so the requester receives the right reply.
 
-## 5. Deadline end-to-end: timeout của client chưa đủ
+## 5. End-to-End Deadline: Client Timeout Alone Is Not Enough
 
-Một yêu cầu có SLA 2 giây **không thể** dành cả 2 giây cho mỗi bước. Cần xác định ngân sách tổng:
+A request with a 2-second SLA **cannot** give 2 seconds to every single hop. You must define a total budget:
 
 ```text
-HTTP deadline:                         2.000 ms
-  - xác thực/đọc dữ liệu đầu vào:        100 ms
-  - RPC request publish + queue wait:   250 ms (mục tiêu)
-  - kiểm tra tín dụng:                 1.000 ms (mục tiêu)
-  - reply và response serialization:    150 ms
-  - headroom cho dao động:              500 ms
-                                        --------
-  Tổng:                               2.000 ms
+HTTP deadline:                         2,000 ms
+  - input validation/parsing:            100 ms
+  - RPC request publish + queue wait:    250 ms (target)
+  - credit check execution:            1,000 ms (target)
+  - reply and response serialization:    150 ms
+  - jitter headroom:                     500 ms
+                                       --------
+  Total:                               2,000 ms
 ```
 
-Đây là **ngân sách minh họa**, không phải RabbitMQ bảo đảm mỗi chặng đều tuân thủ. `RabbitTemplate.replyTimeout` đặt giới hạn **đợi reply phía caller**; nó không biết HTTP deadline bên ngoài, không hủy công việc đang xử lý và không đảm bảo thread ở responder bị interrupt.
+This is an **illustrative budget**, not a guarantee from RabbitMQ that every hop obeys it. `RabbitTemplate.replyTimeout` only bounds **the caller's wait for a reply**; it knows nothing about external HTTP deadlines, does not cancel in-flight work, and does not interrupt the responder thread.
 
-### 5.1. Đặt deadline tuyệt đối vào request
+### 5.1. Embedding an Absolute Deadline in the Request
 
-Một cách phối hợp giữa các service là đưa **mốc deadline** vào application header, chẳng hạn `x-rpc-deadline-epoch-ms`, và cùng một `requestId` dùng để dedup:
+One way services coordinate is placing a **deadline timestamp** in an application header, such as `x-rpc-deadline-epoch-ms`, alongside a `requestId` for deduplication:
 
 ```java
 import java.time.Clock;
@@ -297,7 +297,7 @@ class DeadlineAwareCreditRpcClient {
                 var p = message.getMessageProperties();
                 p.setHeader("x-rpc-request-id", stableRequestId);
                 p.setHeader("x-rpc-deadline-epoch-ms", deadlineEpochMs);
-                // Chỉ là TTL cho message còn đang chờ trong queue.
+                // Only acts as TTL while the message sits waiting in the queue.
                 p.setExpiration(Long.toString(requestTtlMs));
                 return message;
             });
@@ -311,7 +311,7 @@ class DeadlineAwareCreditRpcClient {
 }
 ```
 
-**Điều kiện sử dụng ví dụ:** constructor `Clock` phải có Spring bean thích hợp, ví dụ:
+**Example prerequisites:** the `Clock` constructor parameter requires an appropriate Spring bean, for instance:
 
 ```java
 @Bean
@@ -320,16 +320,16 @@ Clock rpcClock() {
 }
 ```
 
-Phương thức `@Bean` này cần nằm trong một lớp `@Configuration` và có import `java.time.Clock` cùng `org.springframework.context.annotation.Bean`. `stableRequestId` do upstream cấp hoặc được tạo **một lần** ở ranh giới nghiệp vụ rồi giữ nguyên cho các lần thử lại; không tạo UUID mới trong mỗi RPC retry.
+This `@Bean` method must reside in a `@Configuration` class importing `java.time.Clock` and `org.springframework.context.annotation.Bean`. `stableRequestId` is supplied upstream or generated **once** at the business boundary and kept identical across retries; never generate a new UUID on each RPC retry.
 
-**Phân biệt hai deadline:**
+**Distinguishing the two deadlines:**
 
-- `p.setExpiration("1500")` là **per-message TTL (ms) ở RabbitMQ**. Nó giúp hạn chế request quá cũ đang chờ trong queue, nhưng không đảm bảo message được xóa/đưa DLX ngay đúng 1.500 ms ở mọi queue type; broker có semantics TTL khác nhau và message **đã giao cho consumer** không bị TTL hủy giữa chừng.
-- `x-rpc-deadline-epoch-ms` là **contract ứng dụng tự định nghĩa**. Responder kiểm tra trước khi bắt đầu, rồi kiểm tra lại ở ranh giới commit/side effect nếu phù hợp.
+- `p.setExpiration("1500")` is **RabbitMQ per-message TTL (ms)**. It helps trim stale requests waiting in the queue, but does not guarantee immediate deletion/DLX routing at exact 1,500 ms across all queue types; brokers have different TTL semantics, and a message **already delivered to a consumer** is never cancelled mid-flight by TTL.
+- `x-rpc-deadline-epoch-ms` is an **application-defined contract**. The responder checks it before starting, and re-checks at commit/side-effect boundaries where appropriate.
 
-`Clock.millis()` dựa trên wall clock. Hai máy cần đồng bộ NTP và chấp nhận một mức clock skew; deadline tuyệt đối trong header không thể chính xác nếu đồng hồ hệ thống lệch lớn. Trong một JVM, nên dùng monotonic time cho **thời gian còn lại**; qua network cần một giao thức rõ cho absolute deadline, skew và budget.
+`Clock.millis()` relies on wall-clock time. Machines must synchronize via NTP and tolerate small clock skew; an absolute deadline header cannot stay accurate under severe clock drift. Within a single JVM, use monotonic time for **remaining duration**; across the network, agree on clear protocols for absolute deadlines, skew, and budgets.
 
-### 5.2. Responder từ chối xử lý request đã hết hạn
+### 5.2. Responder Rejects Expired Requests
 
 ```java
 import java.time.Clock;
@@ -358,21 +358,21 @@ class DeadlineAwareCreditResponder {
             return "EXPIRED:" + requestId;
         }
 
-        // Trong service thật, đọc dữ liệu/ghi DB có timeout riêng.
+        // In a real service, DB reads/writes carry their own timeouts.
         return decisions.checkIdempotently(customerId, requestId);
     }
 }
 ```
 
-Code này thể hiện **rào chắn trước khi xử lý**. Nếu check xong rồi một database query chạy 10 giây, request vẫn có thể vượt deadline. Responder nên cấp timeout riêng cho JDBC/HTTP downstream, kiểm tra trạng thái trước side effect quan trọng và cung cấp một phương án **xem lại kết quả theo requestId**.
+This code shows a **pre-execution guard**. If the check passes and a database query then runs for 10 seconds, the request can still blow past its deadline. Responders should configure dedicated timeouts on downstream JDBC/HTTP calls, re-check status before critical side effects, and provide a way to **query results by `requestId`**.
 
-**Lưu ý nghiệp vụ:** một request kiểm tra hạn mức có thể chỉ đọc; một request **thực hiện thanh toán** có side effect. Với thanh toán, không được lấy việc hết hạn để khẳng định “chưa bị trừ tiền”. Cần lưu kết quả theo idempotency key và đối soát, ngay cả khi client đã nhận 504.
+**Business note:** a credit-limit check may be read-only, whereas a **payment capture** request has side effects. For payments, expiration must never be treated as proof that "no money was charged." Persist results by idempotency key and reconcile even if the client received a 504.
 
-### 5.3. Đừng nhân timeout theo từng retry
+### 5.3. Do Not Multiply Timeouts Across Retries
 
-Ví dụ client HTTP còn 2.000 ms nhưng retry RPC ba lần, mỗi lần `replyTimeout=1500ms`, có thể giữ thread **4.500 ms**, chưa kể delay và xử lý trước/sau. Tổng thời gian vượt SLA ngay cả khi code gọi mỗi RPC có timeout.
+Suppose an HTTP client has 2,000 ms left, yet retries the RPC three times with `replyTimeout=1500ms` each—this can block the thread for **4,500 ms**, not counting delays and pre/post work. Total time breaches the SLA even though every individual RPC call has a timeout.
 
-Khi bắt buộc retry trong một request đồng bộ:
+When retrying inside a synchronous request is unavoidable:
 
 ```text
 remaining = absoluteDeadline - now
@@ -380,17 +380,17 @@ if remaining <= minimumUsefulWorkBudget: return timeout
 
 attemptBudget = min(remaining - reservedResponseBudget, configuredMaxWait)
 publish / wait with attemptBudget
-if transient failure AND remaining đủ AND retryBudget còn:
-    backoff + jitter trong giới hạn remaining
+if transient failure AND remaining sufficient AND retryBudget left:
+    backoff + jitter within remaining
 else:
-    trả kết quả hoặc trạng thái chưa rõ
+    return outcome or unknown status
 ```
 
-Để thay đổi `replyTimeout` theo từng request, **không sửa một bean `RabbitTemplate` singleton dùng chung trong nhiều thread** bằng cách gọi `setReplyTimeout(...)` trước mỗi lần gửi: các request song song sẽ đè cài đặt lẫn nhau. Có thể chia template theo class SLO, sử dụng overload deadline phù hợp khi framework cung cấp, hoặc chuyển sang `AsyncRabbitTemplate` và đặt timeout/deadline ở orchestration layer trong khi giữ cấu hình template bất biến.
+To vary `replyTimeout` per request, **never mutate a shared singleton `RabbitTemplate` bean across threads** by calling `setReplyTimeout(...)` before each send: concurrent requests will overwrite one another's settings. Instead, maintain separate templates per SLO tier, use framework deadline overloads where available, or switch to `AsyncRabbitTemplate` and enforce timeouts/deadlines at the orchestration layer while keeping the template immutable.
 
-## 6. Correlation ID: tránh nhầm reply của request A với request B
+## 6. Correlation ID: Avoiding Mixing Up Replies for Request A and Request B
 
-Giả sử có 100 yêu cầu đồng thời, tất cả cùng nhận reply trên Direct Reply-To. Spring `RabbitTemplate` duy trì một bảng các request đang chờ, tự đặt thông tin tương quan và ghép reply tương ứng.
+Suppose 100 concurrent requests are all awaiting replies via Direct Reply-To. Spring `RabbitTemplate` maintains a table of pending requests, sets correlation metadata automatically, and matches incoming replies accordingly.
 
 ```mermaid
 flowchart LR
@@ -400,68 +400,68 @@ flowchart LR
     T --> MQ[RabbitMQ]
     MQ --> RESP[Responders]
     RESP --> MQ
-    MQ -->|"Reply B1 trước"| T
+    MQ -->|"Reply B1 first"| T
     T --> B
-    MQ -->|"Reply A1 sau"| T
+    MQ -->|"Reply A1 later"| T
     T --> A
 ```
 
-**Không được giả định reply đến cùng thứ tự request.** Consumer có thể xử lý song song, một request đọc cache trong 5 ms còn request khác gọi database trong 500 ms.
+**Never assume replies arrive in request order.** Consumers run concurrently; one request may hit a cache in 5 ms while another hits a database for 500 ms.
 
-### 6.1. Mặc định template tự quản lý correlation
+### 6.1. Template Manages Correlation by Default
 
-Với `convertSendAndReceive(...)`, Spring thường tạo `correlationId` riêng và khôi phục correlation trước đó khi thích hợp. **Không đặt tay** `correlationId` cho mọi message bằng cùng một giá trị như `"credit-check"`. Nếu cần bảo toàn một correlation tùy chỉnh, cấu hình `setUserCorrelationId(true)` và **tự bảo đảm ID duy nhất cho từng request attempt**.
+With `convertSendAndReceive(...)`, Spring automatically generates a unique `correlationId` and restores prior correlation state when applicable. **Never hardcode** the same `correlationId` value like `"credit-check"` across requests. If you must supply a custom correlation ID, configure `setUserCorrelationId(true)` and **guarantee uniqueness per request attempt yourself**.
 
-Từ Spring AMQP 2.3.7, `RabbitTemplate` có tùy chọn `setUseChannelForCorrelation(true)` dành cho Direct Reply-To. Khi bật, Spring có thể dựa vào channel đã gửi request để correlate, giảm yêu cầu broker sao chép correlation ID sang reply. **Đây là tối ưu nội bộ**, không thay thế việc duy trì `requestId` nghiệp vụ.
+Since Spring AMQP 2.3.7, `RabbitTemplate` offers `setUseChannelForCorrelation(true)` for Direct Reply-To. When enabled, Spring correlates using the channel that sent the request, reducing the requirement for the broker/responder to echo correlation IDs on replies. **This is an internal optimization**—it does not replace maintaining a business `requestId`.
 
-### 6.2. Correlation của publisher confirms là việc khác
+### 6.2. Publisher Confirm Correlation Is Separate
 
-Các API `sendAndReceive` có overload nhận `CorrelationData` để quan sát **confirm của publish request**:
+`sendAndReceive` APIs provide overloads accepting `CorrelationData` to observe the **publish confirmation of the request**:
 
 ```java
-// Minh họa vai trò hai cơ chế, không phải đầy đủ một service:
+// Illustrates both mechanisms' roles, not a complete service:
 var confirmCorrelation =
     new org.springframework.amqp.rabbit.connection.CorrelationData("pub-42");
 
 Object reply = rabbitTemplate.convertSendAndReceive(
     "orders.rpc", "credit.check", "customer-7", confirmCorrelation);
 
-// reply dùng RPC correlation/reply-to nội bộ của RabbitTemplate.
-// confirmCorrelation.getFuture() theo dõi publisher confirm cho request.
+// reply uses RabbitTemplate's internal RPC correlation/reply-to.
+// confirmCorrelation.getFuture() tracks publisher confirm for the request.
 ```
 
-Publisher confirm cho biết broker đã nhận trách nhiệm publish, **không** cho biết service đích đã xử lý, đã gửi reply hoặc caller vẫn còn chờ. Nếu `mandatory` và publisher returns được bật, request không route được có thể phát sinh `AmqpMessageReturnedException`; đó là tình huống **khác** với request đã route nhưng consumer xử lý quá deadline.
+A publisher confirm shows the broker accepted responsibility for the publish; it **does not** show the target service processed it, sent a reply, or that the caller is still waiting. When `mandatory` and publisher returns are enabled, an unroutable request can throw `AmqpMessageReturnedException`; that is a **different** situation from a routed request where the consumer exceeds the deadline.
 
-### 6.3. Định nghĩa request ID và correlation ID theo scope
+### 6.3. Defining Request ID and Correlation ID by Scope
 
-| Trường | Thay đổi khi retry? | Dùng cho |
+| Field | Changes on retry? | Used for |
 | --- | --- | --- |
-| `requestId` | **Không** | Idempotency, tra cứu trạng thái nghiệp vụ, audit |
-| RPC correlation ID | Thường **có**, mỗi attempt riêng | Khớp một reply với đúng caller đang chờ |
-| `CorrelationData.id` | **Có**, mỗi publish attempt | Publisher confirms |
-| Trace ID | Có thể giữ trong một distributed trace hoặc tạo span liên kết | Observability, không dùng làm khóa idempotency mặc định |
+| `requestId` | **No** | Idempotency, business status lookup, audit |
+| RPC correlation ID | Usually **yes**, per attempt | Matching one reply to the exact waiting caller |
+| `CorrelationData.id` | **Yes**, per publish attempt | Publisher confirms |
+| Trace ID | Can stay within one distributed trace or link spans | Observability; do not use as default idempotency key |
 
-Không dùng queue name làm correlation ID. Khi caller timeout rồi gửi lại request với correlation mới, responder vẫn phải nhìn `requestId` cũ để tránh thực hiện nghiệp vụ hai lần.
+Never use a queue name as a correlation ID. When a caller times out and resends with a new correlation ID, the responder must still inspect the original `requestId` to avoid executing business logic twice.
 
-## 7. Direct Reply-To, temporary reply queue và fixed reply queue
+## 7. Direct Reply-To, Temporary Reply Queues, and Fixed Reply Queues
 
-Spring AMQP có ba mô hình nhận reply. Việc chọn cơ chế cần dựa vào **khối lượng RPC và mức độ chấp nhận mất reply**, không chỉ theo số queue hiện trên Management UI.
+Spring AMQP offers three reply models. Choice depends on **RPC volume and tolerance for lost replies**, not merely queue counts visible in the Management UI.
 
-| Phương án | Broker giữ reply như thế nào? | Ưu điểm | Đánh đổi |
+| Option | How does the broker hold replies? | Pros | Trade-offs |
 | --- | --- | --- | --- |
-| **Direct Reply-To** (mặc định) | Không có queue lưu bền; reply được gửi qua pseudo-queue volatile, **at-most-once** | Ít overhead tạo/xóa queue; phù hợp RPC thời hạn ngắn | Reply có thể mất khi caller disconnect, quá tải, không còn đang chờ |
-| Temporary exclusive auto-delete reply queue | Queue tạm được tạo cho lần request (theo cấu hình) | Cách truyền thống, có queue tạm để nhận | Overhead tạo/xóa queue, không nhằm giữ reply qua crash |
-| Fixed reply queue (mỗi requester) | Queue có tên quản lý riêng, có thể được cấu hình durable/TTL/DLX | Có thể buffer/quan sát reply và điều chỉnh consumer | Phải tự khai báo reply listener, quản lý queue riêng cho từng instance và dọn late replies |
+| **Direct Reply-To** (default) | No durable queue; replies flow via a volatile pseudo-queue, **at-most-once** | Minimal queue create/delete overhead; fits short-lived RPC | Replies can drop on caller disconnect, overload, or abandoned waits |
+| Temporary exclusive auto-delete reply queue | Temporary queue created per request (per config) | Traditional pattern with an actual temp queue | Queue create/delete overhead; not meant to survive crashes |
+| Fixed reply queue (per requester) | Named managed queue, configurable with durable/TTL/DLX | Can buffer/observe replies and tune consumer | Must declare reply listener, isolate per-instance queues, and clean late replies |
 
-### 7.1. Direct Reply-To là gì?
+### 7.1. What Is Direct Reply-To?
 
-Với RabbitMQ AMQP 0-9-1, `amq.rabbitmq.reply-to` là **pseudo-queue**, không phải classic queue bình thường. Requester tiêu thụ qua no-ack, broker dùng tên đích tạm kèm opaque suffix để chuyển reply tới đúng requester; nó **không xuất hiện trong danh sách queue thông thường**.
+In RabbitMQ AMQP 0-9-1, `amq.rabbitmq.reply-to` is a **pseudo-queue**, not a regular classic queue. The requester consumes with no-ack, and the broker uses a temporary target name with an opaque suffix to route replies back to the right requester; it **does not appear in normal queue listings**.
 
-RabbitMQ xác định reply Direct Reply-To là **non-durable, zero-buffer, at-most-once**. Nếu requester disconnect, không đọc kịp hoặc đường truyền lỗi, reply có thể bị **drop**. Đây là hành vi thiết kế, không phải bằng chứng service chưa trả lời.
+RabbitMQ defines Direct Reply-To replies as **non-durable, zero-buffer, at-most-once**. If the requester disconnects, falls behind reading, or hits a transport error, the reply can be **dropped**. That is by design, not proof the service never answered.
 
-Spring `RabbitTemplate` mặc định dùng Direct Reply-To trên broker hỗ trợ; kể từ Spring AMQP 2.0, nó quản lý `DirectReplyToMessageListenerContainer` dùng lại consumer. **Không phải tự tạo listener `@RabbitListener(queues = "amq.rabbitmq.reply-to")`.**
+Spring `RabbitTemplate` uses Direct Reply-To by default on supported brokers; since Spring AMQP 2.0, it manages a `DirectReplyToMessageListenerContainer` reusing consumers. **Do not declare `@RabbitListener(queues = "amq.rabbitmq.reply-to")` yourself.**
 
-### 7.2. Một reply đến muộn sẽ đi đâu?
+### 7.2. Where Does a Late Reply Go?
 
 ```mermaid
 sequenceDiagram
@@ -471,19 +471,19 @@ sequenceDiagram
     A->>MQ: Request E42; replyTimeout=1.5s
     MQ->>S: Deliver E42
     Note over S: DB query 3s
-    Note over A: 1.5s: RPC trả null (timeout)
+    Note over A: 1.5s: RPC returns null (timeout)
     S->>MQ: Reply(E42, APPROVED)
-    MQ--xA: Direct reply-to: có thể không còn requester
-    Note over A,S: Side effect/câu trả lời có thể đã tồn tại
+    MQ--xA: Direct reply-to: requester may be gone
+    Note over A,S: Side effect/answer may already exist
 ```
 
-**Không được kết luận “timeout nghĩa là không có kết quả”**. Nếu responder đã cập nhật database, kết quả có thể vẫn tồn tại. Nên cung cấp `GET /requests/{requestId}` hoặc event xác nhận trạng thái để đối soát sau khi timeout.
+**Never conclude "timeout means no result."** If the responder updated its database, the outcome still exists. Expose `GET /requests/{requestId}` or a status confirmation event to reconcile after timeouts.
 
-Với fixed reply queue, Spring có xử lý reply quá hạn và có thể reject/dlq theo cấu hình; cần giám sát late reply để tránh queue rác. Với Direct Reply-To, không thể giả định một DLQ thường đang lưu tất cả reply mất.
+With a fixed reply queue, Spring handles expired replies and can reject/DLQ them per configuration; monitor late replies to prevent queue buildup. With Direct Reply-To, you cannot assume any standard DLQ is capturing lost replies.
 
-### 7.3. Khi nào chọn fixed reply queue?
+### 7.3. When to Choose a Fixed Reply Queue
 
-Một hệ thống thực hiện RPC kéo dài hơn, cần buffer reply có kiểm soát hoặc điều tra message muộn có thể chọn reply queue riêng. Ví dụ mỗi instance requester có tên khác nhau:
+A system running longer RPCs that needs controlled reply buffering or late-message inspection can choose dedicated reply queues. For instance, each requester instance gets its own name:
 
 ```text
 orders-api-pod-a -> rpc.replies.orders-a
@@ -491,11 +491,11 @@ orders-api-pod-b -> rpc.replies.orders-b
 orders-api-pod-c -> rpc.replies.orders-c
 ```
 
-**Tối quan trọng:** nếu nhiều requester instances cùng dùng **một** fixed reply queue, RabbitMQ phân phối reply theo competing-consumer semantics, nên instance B có thể lấy reply dành cho instance A và không có pending correlation để xử lý. Mỗi `RabbitTemplate` / requester instance cần **reply queue riêng** (hoặc chiến lược định tuyến đặc thù được chứng minh đúng), không chỉ dựa vào correlation header để broker định tuyến.
+**Crucial:** if multiple requester instances share **one** fixed reply queue, RabbitMQ distributes replies using competing-consumer semantics, meaning instance B can steal a reply meant for instance A and have no matching pending correlation. Every `RabbitTemplate` / requester instance needs its **own reply queue** (or a proven reply-routing scheme)—never assume the broker routes replies by correlation header alone.
 
-### 7.4. Wiring fixed reply queue (lựa chọn thay thế)
+### 7.4. Wiring a Fixed Reply Queue (Alternative Option)
 
-Ví dụ chỉ minh họa **một requester instance** có queue `rpc.replies.orders.instance-a`. Trong triển khai nhiều replica phải tạo tên queue **riêng cho mỗi instance**, provision và dọn lifecycle đúng:
+The example illustrates **a single requester instance** with queue `rpc.replies.orders.instance-a`. In multi-replica deployments, generate a **unique queue name per instance**, provision it, and manage its lifecycle cleanly:
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -525,7 +525,7 @@ class FixedReplyQueueConfiguration {
         RabbitTemplate template = new RabbitTemplate(connectionFactory);
         template.setReplyAddress(replyQueue.getName());
         template.setReplyTimeout(1_500L);
-        // Không dùng Direct Reply-To khi đã chỉ định fixed reply queue.
+        // Do not use Direct Reply-To once a fixed reply queue is specified.
         return template;
     }
 
@@ -543,23 +543,23 @@ class FixedReplyQueueConfiguration {
 }
 ```
 
-**Chỉ chọn một cách nhận reply cho mỗi template.** Khi `setReplyAddress(...)` được dùng, phải cấu hình listener container nhận **đúng queue** và đặt `RabbitTemplate` làm message listener; nếu không, các lời gọi RPC có thể timeout hoặc Spring phát hiện cấu hình thiếu. Mẫu Direct Reply-To ở mục 4 **không** cần container này.
+**Pick only one reply mechanism per template.** Whenever `setReplyAddress(...)` is used, you must configure a listener container on **that exact queue** with `RabbitTemplate` as its message listener; otherwise RPC calls time out or Spring flags incomplete wiring. The Direct Reply-To setup in section 4 **does not** need this container.
 
-**Không lầm tính bền vững:** kể cả nếu đổi fixed reply queue thành durable, việc requester process crash sẽ làm **mất bảng pending futures/correlation trong RAM**. Durable queue có thể giữ reply nhưng không tự tái tạo lời gọi RPC hoặc HTTP request trước đó. Nếu cần bảo đảm theo dõi kết quả **qua restart**, hãy lưu request/result trong database và cho phép tra cứu theo `requestId`; mô hình **202 + job/status** thường đơn giản, rõ ràng hơn RPC giữ kết nối chờ lâu.
+**Do not misunderstand durability:** even if you make a fixed reply queue durable, a requester process crash **wipes the in-memory pending futures/correlation table**. A durable queue may retain the reply message, but cannot recreate the lost RPC call or HTTP connection. If results must survive **across restarts**, persist requests/results in a database and allow lookups by `requestId`; a **`202` + job/status** flow is usually simpler and clearer than keeping an RPC call blocked.
 
-## 8. `AsyncRabbitTemplate`: chờ reply không giữ HTTP thread
+## 8. `AsyncRabbitTemplate`: Waiting for Replies Without Pinning HTTP Threads
 
-Synchronous `RabbitTemplate.convertSendAndReceive(...)` dễ dùng nhưng **giữ thread trong lúc đợi**. Khi số request tăng, ngay cả khi broker hoạt động bình thường, số thread bị giữ xấp xỉ:
+Synchronous `RabbitTemplate.convertSendAndReceive(...)` is easy to call but **blocks a thread while waiting**. As traffic grows, even when the broker is healthy, blocked threads roughly follow:
 
 ```text
 Concurrent waiting threads ≈ requests_per_second × average_wait_seconds
 
-Ví dụ 200 request/giây × 0,5 giây = ~100 thread đang đợi.
+Example: 200 requests/sec × 0.5 sec = ~100 waiting threads.
 ```
 
-Đây là ước lượng theo Little's law ở trạng thái ổn định; nếu p99 latency tăng, số thread và bộ nhớ có thể tăng mạnh. Vì thế với nhiều RPC, nên cân nhắc **`AsyncRabbitTemplate`** hoặc chuyển toàn bộ luồng thành asynchronous job.
+This is a steady-state Little's Law estimate; if p99 latency spikes, threads and memory can surge sharply. Therefore, under heavy RPC loads, consider **`AsyncRabbitTemplate`** or convert the whole flow to an asynchronous job.
 
-### 8.1. Tạo `AsyncRabbitTemplate`
+### 8.1. Creating an `AsyncRabbitTemplate`
 
 ```java
 import org.springframework.amqp.rabbit.AsyncRabbitTemplate;
@@ -580,11 +580,11 @@ class AsyncCreditRpcConfiguration {
 }
 ```
 
-`AsyncRabbitTemplate` là **một bean có lifecycle**; Spring có thể khởi động/dừng nó cùng context. Khi dừng với pending replies, futures có thể bị hủy. Nó sử dụng reply listener/container phù hợp (bao gồm Direct Reply-To nếu cấu hình như trên).
+`AsyncRabbitTemplate` is a **lifecycle-managed bean**; Spring starts and stops it alongside the application context. Stopping while replies are pending can cancel in-flight futures. It uses an appropriate reply listener/container (including Direct Reply-To when configured as above).
 
-**Khác biệt timeout quan trọng:** `AsyncRabbitTemplate` có `receiveTimeout` mặc định **30 giây**, **khác** `RabbitTemplate.replyTimeout` mặc định 5 giây. Khi async reply timeout, future hoàn tất **exceptionally** với `AmqpReplyTimeoutException`, thay vì phương thức blocking trả `null`.
+**Important timeout difference:** `AsyncRabbitTemplate` defaults `receiveTimeout` to **30 seconds**, **different** from `RabbitTemplate.replyTimeout`'s 5-second default. When an async reply times out, the future completes **exceptionally** with `AmqpReplyTimeoutException`, rather than returning `null` like the blocking method.
 
-### 8.2. Nhận `CompletableFuture`, không chặn callback
+### 8.2. Returning `CompletableFuture` Without Blocking Callbacks
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -606,14 +606,14 @@ class AsyncCreditClient {
 }
 ```
 
-Ví dụ controller WebFlux/MVC async có thể trả `CompletableFuture` hoặc ánh xạ sang response bất đồng bộ theo stack HTTP đang dùng; **không** gọi `future.get()` ngay trong controller nếu mục tiêu là giải phóng HTTP thread.
+For instance, a WebFlux or async MVC controller can return the `CompletableFuture` or map it to an async HTTP response per your HTTP stack; **never** call `future.get()` directly inside the controller if your goal is freeing HTTP threads.
 
 ```java
-// Minh họa orchestration, không phải controller hoàn chỉnh:
+// Orchestration illustration, not a complete controller:
 CompletableFuture<?> future = asyncCreditClient.send("customer-7");
 future.whenComplete((reply, error) -> {
     if (error != null) {
-        // Timeout, connection failure, unroutable... cần phân loại.
+        // Timeout, connection failure, unroutable... classify carefully.
         recordRpcFailure(error);
     } else {
         recordRpcSuccess(reply);
@@ -621,23 +621,23 @@ future.whenComplete((reply, error) -> {
 });
 ```
 
-`recordRpcFailure`/`recordRpcSuccess` là hàm do ứng dụng tự viết. Callback có thể chạy trên thread xử lý message/reply của framework, nên **không làm JDBC/HTTP blocking kéo dài trong `whenComplete`**; nếu cần, chuyển sang executor **có queue giới hạn** và xử lý tình huống executor từ chối.
+`recordRpcFailure`/`recordRpcSuccess` are application-defined methods. Callbacks may run on the framework's message/reply listener thread, so **never perform long blocking JDBC/HTTP calls inside `whenComplete`**; if needed, offload to a **bounded-queue** executor and handle executor rejection.
 
-**Async không đồng nghĩa không có giới hạn:** một HTTP server có thể không bị kẹt thread nhưng vẫn tạo 50.000 pending futures/correlation map nếu không có admission limit. Cần semaphore/bulkhead, timeout, giới hạn outstanding count/bytes và cơ chế 429/503 hoặc outbox.
+**Async does not mean unbounded:** an HTTP server may avoid thread starvation yet still pile up 50,000 pending futures/correlation entries without admission limits. Enforce semaphores/bulkheads, timeouts, outstanding request/byte caps, and `429`/`503` responses or an outbox.
 
-### 8.3. Publish confirms của `AsyncRabbitTemplate`
+### 8.3. Publish Confirms on `AsyncRabbitTemplate`
 
-`RabbitMessageFuture`/`RabbitConverterFuture` của `AsyncRabbitTemplate` cho phép theo dõi reply; khi bật confirms theo đúng cấu hình, còn có thể quan sát confirm tương ứng. **Đây là hai mốc khác nhau.** Một reply thành công đồng nghĩa có đường xử lý request tới responder, nhưng broker ACK một publish không chứng minh có reply.
+`AsyncRabbitTemplate`'s `RabbitMessageFuture`/`RabbitConverterFuture` lets you track the reply; when confirms are properly configured, you can also observe the corresponding confirm. **These are two distinct milestones.** A valid reply proves the request reached a responder and returned, whereas a broker confirm ACK does not prove any reply will arrive.
 
-Tránh thiết kế theo kiểu cứ thấy confirm ACK là hoàn tất RPC. Cần **reply hợp lệ** và **kết quả nghiệp vụ đúng contract**; khi confirm không rõ, dùng event ID/idempotency để không lặp side effect.
+Avoid designing as if a confirm ACK finishes the RPC. You need a **valid reply** and a **contract-compliant business outcome**; when confirms are uncertain, rely on event IDs and idempotency to prevent duplicate side effects.
 
-## 9. Phản hồi lỗi: trả envelope nghiệp vụ, không mặc định ném exception
+## 9. Error Replies: Return a Business Envelope Instead of Throwing by Default
 
-Nếu responder gặp lỗi dữ liệu kiểu `INVALID_CUSTOMER` hoặc `CREDIT_DECLINED`, đó là **kết quả nghiệp vụ**, không nhất thiết là lỗi broker. Đừng để listener ném exception cho mọi tình huống rồi buộc requester chờ đến timeout: ứng dụng sẽ mất khả năng phân biệt “bị từ chối hợp lệ” với “không nhận được reply”.
+If a responder encounters data errors such as `INVALID_CUSTOMER` or `CREDIT_DECLINED`, that is a **business outcome**, not necessarily a broker failure. Do not let listeners throw exceptions for every case and force the requester to wait until timeout: the application loses the ability to distinguish "validly declined" from "never received a reply."
 
-### 9.1. Response contract nên có trạng thái rõ ràng
+### 9.1. Response Contracts Should Have Explicit Statuses
 
-Với ví dụ String đơn giản:
+With our simple String example:
 
 ```text
 Request:
@@ -648,13 +648,13 @@ Request:
 Reply:
   requestId=REQ-42
   status=APPROVED | DECLINED | INVALID_INPUT | EXPIRED | TEMPORARY_FAILURE
-  reasonCode=... (không lộ dữ liệu nhạy cảm)
+  reasonCode=... (never expose sensitive data)
   processedAt=...
 ```
 
-Trong hệ thống thật, dùng schema JSON/Avro/Protobuf có phiên bản, ví dụ `CreditDecisionReply(requestId, status, reasonCode, processedAt)` và `JacksonJsonMessageConverter` (tùy Spring version). **Cấu hình converter ở cả requester và responder**; không mặc định một record Java sẽ tự trở thành JSON nếu đang dùng `SimpleMessageConverter`.
+In production systems, use a versioned JSON/Avro/Protobuf schema such as `CreditDecisionReply(requestId, status, reasonCode, processedAt)` with `JacksonJsonMessageConverter` (per Spring version). **Configure the converter on both requester and responder**; never assume a Java record becomes JSON automatically under `SimpleMessageConverter`.
 
-Ví dụ responder trả String envelope khi gặp lỗi **đã phân loại**:
+Example responder returning a String envelope on **classified errors**:
 
 ```java
 @RabbitListener(queues = "credit.check.request")
@@ -670,30 +670,30 @@ public String handle(String body) {
 }
 ```
 
-`creditService` và các exception ở trên là **thành phần giả định do ứng dụng định nghĩa**. Để dùng production, tránh catch mọi `RuntimeException` rồi trả `OK`; lỗi programming/DB không rõ trạng thái cần được ghi log và xử lý theo chính sách retry/recovery thực tế.
+`creditService` and the exceptions above are **hypothetical application-defined types**. In production, never catch every `RuntimeException` and return `OK`; unexpected programming/DB errors with uncertain state should be logged and handled under real retry/recovery policies.
 
-### 9.2. Một exception chưa được xử lý thường không tự tạo error reply
+### 9.2. Unhandled Exceptions Do Not Automatically Produce Error Replies
 
-Khi `@RabbitListener` ném lỗi, container có thể reject/requeue hoặc đưa tới DLX tùy retry interceptor, `defaultRequeueRejected` và loại queue. Requester thường **không nhận được reply nghiệp vụ**, nên có thể timeout. Điều này không có nghĩa “RPC lỗi = message bị xóa”; thậm chí consumer có thể xử lý cùng request nhiều lần do redelivery.
+When `@RabbitListener` throws, the container may reject/requeue or route to a DLX depending on retry interceptors, `defaultRequeueRejected`, and queue type. The requester usually **receives no business reply**, so it times out. That does not mean "RPC failed = message deleted"; the consumer might even run the same request multiple times due to redelivery.
 
-Spring AMQP có các cơ chế gửi exception của listener về client trong một số cấu hình, nhưng **không nên deserialize một remote Java exception tùy ý từ nguồn không tin cậy**. Với service-to-service contract, ưu tiên **response envelope có code ổn định** và xử lý lỗi ngoài dự kiến bằng logs, tracing, DLQ, reconciliation.
+Spring AMQP offers options to forward listener exceptions back to the client in certain configurations, yet **you should never deserialize arbitrary remote Java exceptions from untrusted sources**. For service-to-service contracts, prefer **response envelopes with stable codes**, and handle unexpected failures via logs, tracing, DLQs, and reconciliation.
 
-### 9.3. Mapping HTTP hợp lý sau RPC
+### 9.3. Sensible HTTP Mapping After RPC
 
-| Tín hiệu RPC | HTTP minh họa | Giải thích |
+| RPC signal | Illustrative HTTP | Explanation |
 | --- | --- | --- |
-| `APPROVED`/`DECLINED` | `200` với decision hoặc mã nghiệp vụ tương ứng | Có kết quả chắc chắn |
-| `INVALID_INPUT` | `400`/`422` | Input bị từ chối rõ ràng |
-| Reply đến trong deadline nhưng service báo `TEMPORARY_FAILURE` | `503` hoặc response có trạng thái tạm thời | Có phản hồi lỗi đã phân loại |
-| Mandatory return / request không route được | `503` | Lỗi routing/config, có thể fail fast |
-| Caller hết deadline, kết quả không rõ | `504 Gateway Timeout` hoặc `202` với requestId theo contract | **Không tuyên bố transaction đã rollback** |
-| Hết admission capacity trước khi publish | `429` hoặc `503` | Không nên block vô hạn |
+| `APPROVED`/`DECLINED` | `200` with decision or business code | Definitive outcome |
+| `INVALID_INPUT` | `400`/`422` | Input explicitly rejected |
+| Reply within deadline reporting `TEMPORARY_FAILURE` | `503` or temporary-status response | Classified failure reply received |
+| Mandatory return / unroutable request | `503` | Routing/config error; fail fast |
+| Caller deadline expired, outcome unknown | `504 Gateway Timeout` or `202` with `requestId` per contract | **Never claim the transaction rolled back** |
+| Admission capacity exhausted before publish | `429` or `503` | Do not block indefinitely |
 
-Mapping trên chỉ là lựa chọn theo API contract, không có HTTP code nào được Spring AMQP tự áp đặt. Với thao tác có side effect, trả `requestId` để caller có thể tra cứu kết quả sau một timeout hoặc retry bằng **idempotency key tương tự**.
+This mapping is an API contract choice—Spring AMQP imposes no HTTP codes. For operations with side effects, return `requestId` so callers can query status after a timeout or retry using the **same idempotency key**.
 
-## 10. Retry sau timeout phải đi cùng idempotency
+## 10. Retrying After Timeouts Must Be Paired with Idempotency
 
-Đây là rủi ro lớn nhất của request–reply với side effect:
+This is the biggest hazard in request–reply with side effects:
 
 ```mermaid
 sequenceDiagram
@@ -706,19 +706,19 @@ sequenceDiagram
     S->>DB: Commit side effect R42
     Note over A: Reply timeout C1
     A->>MQ: Retry requestId=R42 / corr=C2
-    S->>MQ: Reply R42/C1 (late, có thể drop)
-    MQ->>S: Deliver lại R42
-    S->>DB: Kiểm tra idempotency key R42
-    DB-->>S: Đã xử lý -> dùng kết quả đã lưu
-    S->>MQ: Reply R42/C2 với cùng kết quả
+    S->>MQ: Reply R42/C1 (late, may drop)
+    MQ->>S: Redeliver/deliver R42
+    S->>DB: Check idempotency key R42
+    DB-->>S: Already processed -> reuse stored result
+    S->>MQ: Reply R42/C2 with same result
     MQ-->>A: Reply C2
 ```
 
-Nếu mỗi lần timeout tạo request mới với ID khác, responder không thể biết đó là cùng thao tác nghiệp vụ. Với thanh toán, đặt hàng hoặc thay đổi hạn mức, hậu quả có thể là **side effect bị thực hiện hai lần**.
+If every timeout creates a new request with a fresh ID, the responder cannot tell it is the same business operation. For payments, order placement, or credit adjustments, the result can be **executing side effects twice**.
 
-### 10.1. Thiết kế inbox/idempotency store
+### 10.1. Designing the Inbox / Idempotency Store
 
-Một database table đơn giản:
+A simple database table:
 
 ```sql
 CREATE TABLE rpc_request_results (
@@ -734,13 +734,13 @@ CREATE INDEX rpc_request_results_created_idx
     ON rpc_request_results(created_at);
 ```
 
-Một transaction DB có thể thực hiện:
+A DB transaction can execute:
 
-1. Claim `requestId` bằng `INSERT ... ON CONFLICT DO NOTHING` hoặc cơ chế unique key/row locking phù hợp.
-2. Nếu đã có kết quả `COMPLETED`, **trả lại kết quả cũ** mà không làm side effect lần hai.
-3. Nếu request chưa có, thực hiện nghiệp vụ và lưu **kết quả cuối** trong **cùng transaction** với side effect DB.
-4. Commit thành công, sau đó trả reply; nếu network làm mất reply, lần retry vẫn nhận kết quả cũ.
-5. Nếu request bị giữ `PROCESSING` bởi một transaction đang chạy hoặc một workflow dài, phải có quy tắc wait/lease/timeout/recovery riêng, không coi `PROCESSING` là thành công.
+1. Claim `requestId` via `INSERT ... ON CONFLICT DO NOTHING` or an equivalent unique-key/row-lock mechanism.
+2. If a `COMPLETED` result already exists, **return the stored result** without repeating side effects.
+3. If the request is new, perform business work and store the **final result** inside the **same transaction** as the DB side effect.
+4. Commit, then send the reply; if the network drops the reply, a retry receives the stored result.
+5. If the request sits in `PROCESSING` due to an active transaction or long workflow, enforce explicit wait/lease/timeout/recovery rules—never treat `PROCESSING` as success.
 
 ```text
 BEGIN TRANSACTION
@@ -748,47 +748,47 @@ BEGIN TRANSACTION
   VALUES (:requestId, 'CREDIT_CHECK', 'PROCESSING')
   ON CONFLICT DO NOTHING
 
-  Nếu row mới:
-    Thực hiện side effect DB
+  If row inserted:
+    Execute DB side effects
     UPDATE rpc_request_results
       SET result_status='COMPLETED', result_payload=:reply
     WHERE request_id=:requestId
-  Nếu row đã có:
-    Đọc kết quả đã được commit / chờ hoặc báo IN_PROGRESS
+  If row already exists:
+    Read committed result / wait or report IN_PROGRESS
 COMMIT
 
-Gửi reply cho attempt hiện tại qua reply-to/correlation của attempt đó.
+Send reply for current attempt using that attempt's reply-to/correlation.
 ```
 
-**Đảm bảo quan trọng:** unique key trong DB ngăn claim trùng; nhưng cần thiết kế transaction isolation/locking đúng khi hai retry **đến đồng thời**. Ví dụ PostgreSQL `ON CONFLICT` của hai transaction trên cùng key có thể đợi nhau. Không dùng check-then-insert không atomic.
+**Crucial guarantee:** a DB unique constraint prevents duplicate claims, but you must design transaction isolation/locking properly when two retries **arrive concurrently**. For example, PostgreSQL `ON CONFLICT` across two transactions on the same key blocks one until the other commits or rolls back. Never use a non-atomic check-then-insert.
 
-Nếu side effect là gọi HTTP/payment gateway bên ngoài, transaction database **không tự đảm bảo exactly-once với hệ thống ngoài**. Phải truyền **idempotency key** xuống gateway, sử dụng outbox/saga và reconciliation, hoặc thiết kế trạng thái có thể bù trừ.
+When the side effect calls an external HTTP/payment gateway, a local DB transaction **does not automatically ensure exactly-once execution with the external system**. Pass an **idempotency key** to the gateway, use an outbox/saga with reconciliation, or design compensating states.
 
-### 10.2. Timeout không cho phép retry vô hạn
+### 10.2. Timeouts Do Not Permit Unbounded Retries
 
-Retry có thể làm tăng áp lực chính lúc responder quá tải:
+Retries can amplify load right when the responder is overloaded:
 
 ```text
-100 requests/s đến ban đầu
-  x 3 attempts không backoff
-  = tối đa 300 requests/s được đẩy vào broker
+100 incoming requests/s
+  x 3 attempts without backoff
+  = up to 300 requests/s pushed into the broker
 ```
 
-Một chính sách hợp lý:
+A sensible policy:
 
-- **Không retry** với kết quả nghiệp vụ `DECLINED`/`INVALID_INPUT`.
-- Với **unroutable** do sai binding, fail fast và alert thay vì retry 100 lần.
-- Với lỗi tạm thời, chỉ retry khi **deadline còn đủ**, số attempts còn hạn mức và downstream có headroom.
-- Dùng **exponential backoff + jitter** khi retry ngoài HTTP request; trong request có deadline rất ngắn, đôi khi **không retry** là quyết định tốt hơn.
-- Luôn giữ nguyên `requestId` qua các attempts và trả nó cho caller để truy vấn trạng thái.
+- **Do not retry** business outcomes like `DECLINED`/`INVALID_INPUT`.
+- For **unroutable** requests due to missing bindings, fail fast and alert instead of retrying 100 times.
+- For transient errors, retry only when **enough deadline remains**, attempt budget permits, and downstream has headroom.
+- Use **exponential backoff + jitter** when retrying outside tight HTTP windows; inside short-deadline requests, **not retrying** is often the better choice.
+- Always keep the same `requestId` across attempts and return it to callers for status queries.
 
-**Không nhầm retry của listener với retry của caller:** consumer có thể tự được RabbitMQ redeliver cùng request do lỗi ACK; đồng thời HTTP caller cũng có thể gửi lại RPC do timeout. Idempotency phải xử lý **cả hai nguồn duplicate**.
+**Do not confuse listener retries with caller retries:** RabbitMQ itself may redeliver the same request due to an ACK failure, while the HTTP caller may resend the RPC after a timeout. Idempotency must handle **both sources of duplicates**.
 
-## 11. Backpressure: không tạo hàng nghìn RPC chờ song song
+## 11. Backpressure: Do Not Spawn Thousands of Concurrent Pending RPCs
 
-Request–reply blocking có nguy cơ cạn HTTP request threads; phiên bản async vẫn có nguy cơ tạo quá nhiều pending futures và direct reply-to channels. Cần **giới hạn số RPC đang chờ**, thông thường bằng bulkhead/semaphore ở requester.
+Blocking request–reply risks exhausting HTTP request threads; async variants still risk piling up too many pending futures and Direct Reply-To channels. You must **cap concurrent pending RPCs**, typically with a bulkhead/semaphore at the requester.
 
-### 11.1. Một bulkhead đơn giản cho caller đồng bộ
+### 11.1. A Simple Bulkhead for Synchronous Callers
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -832,42 +832,42 @@ class RpcOverloadedException extends RuntimeException {
 }
 ```
 
-**Cách hoạt động:** cùng lúc chỉ có tối đa 64 lời gọi trong đoạn `convertSendAndReceive`. Khi đã hết slot, request mới bị từ chối **trước khi publish**, vì vậy có thể thông báo rõ đó là `NOT_ATTEMPTED` và HTTP `429`/`503` theo contract.
+**How it works:** at most 64 calls can execute `convertSendAndReceive` simultaneously. Once slots are full, new requests are rejected **before publishing**, allowing clear reporting as `NOT_ATTEMPTED` and HTTP `429`/`503` per contract.
 
-**Giới hạn của ví dụ:** semaphore là **per process**. Mười replica, mỗi replica 64 slot, vẫn có thể tạo 640 RPC đồng thời. Nếu cần cap cluster, phải chia ngân sách theo replicas hoặc có admission control phân tán. Đồng thời, một RPC timeout sẽ giải phóng slot caller nhưng **responder có thể vẫn đang xử lý**, nên bulkhead không phải cơ chế hủy công việc ở broker.
+**Example limitation:** a semaphore is **per process**. Ten replicas with 64 slots each still allow 640 concurrent RPCs. If a cluster-wide cap is needed, split budgets across replicas or add distributed admission control. Also, an RPC timeout releases the caller's slot while **the responder may still be working**, so a bulkhead does not cancel in-flight broker work.
 
-### 11.2. Chọn capacity dựa vào SLO
+### 11.2. Sizing Capacity from SLOs
 
-Theo Little's law:
+By Little's Law:
 
 ```text
-Concurrent RPC ≈ requests_per_second × average_rpc_latency_seconds
+Concurrent RPCs ≈ requests_per_second × average_rpc_latency_seconds
 
-Ví dụ:
-  200 RPC/s × 0,4 s ≈ 80 RPC đang chờ trung bình
-  200 RPC/s × 1,5 s ≈ 300 RPC đang chờ trung bình
+Example:
+  200 RPC/s × 0.4 s ≈ 80 concurrent waiting RPCs on average
+  200 RPC/s × 1.5 s ≈ 300 concurrent waiting RPCs on average
 ```
 
-Khi latency tăng, số request in-flight sẽ tăng dù ingress không đổi. **Không tăng số permit vô hạn** chỉ để che p99 đang xấu; kiểm tra queue wait, credit service CPU/DB, broker connection/channel limits và rate của upstream.
+When latency rises, in-flight requests climb even with steady ingress. **Never raise permit limits indefinitely** just to mask degrading p99 latency; inspect queue wait, credit service CPU/DB, broker connection/channel limits, and upstream rates.
 
-Với message lớn, cần thêm **byte budget**, không chỉ count. Với `AsyncRabbitTemplate`, giải phóng permit trong `whenComplete` (cả success và exceptional completion) và giám sát futures đã quá hạn. Callback không nên block.
+For large messages, add a **byte budget**, not just a count cap. With `AsyncRabbitTemplate`, release permits inside `whenComplete` (on both normal and exceptional completion) and monitor expired futures. Callbacks must not block.
 
-### 11.3. Circuit breaker, rate limiter, bulkhead, timeout khác nhau
+### 11.3. How Circuit Breakers, Rate Limiters, Bulkheads, and Timeouts Differ
 
-| Cơ chế | Trả lời câu hỏi | Không giải quyết |
+| Mechanism | Answers the question | Does not solve |
 | --- | --- | --- |
-| **Timeout/deadline** | Đợi một request tối đa bao lâu? | Không hủy side effect đã bắt đầu |
-| **Bulkhead/semaphore** | Tối đa bao nhiêu RPC đang chờ? | Không tự giới hạn tổng toàn cluster |
-| **Rate limiter** | Cho phép bao nhiêu RPC/s, burst cỡ nào? | Không giới hạn concurrency khi latency tăng |
-| **Circuit breaker** | Khi downstream lỗi liên tục, có nên fail fast? | Không giúp quyết định request cũ đã commit chưa |
-| **Retry budget** | Thử lại bao nhiêu lần và khi nào? | Không thay thế idempotency |
-| **Idempotency + status store** | Cùng requestId có gây side effect lần hai không? | Không khiến reply network trở nên durable |
+| **Timeout/deadline** | How long to wait on one request at most? | Does not cancel side effects already started |
+| **Bulkhead/semaphore** | How many pending RPCs at most? | Does not automatically cap cluster-wide totals |
+| **Rate limiter** | How many RPC/s and burst size allowed? | Does not bound concurrency when latency spikes |
+| **Circuit breaker** | When downstream fails repeatedly, fail fast? | Does not tell if an earlier request committed |
+| **Retry budget** | How many retries and when? | Does not replace idempotency |
+| **Idempotency + status store** | Will the same `requestId` trigger duplicate side effects? | Does not make network replies durable |
 
-Một pipeline tốt thường có **admission → publish → bounded wait → response validation → retry/reconciliation**. Không đặt một queue vô hạn trong JVM trước broker để “chống mất yêu cầu”; nếu cần nhận việc bền vững, dùng outbox/DB rồi thiết kế worker riêng.
+A healthy pipeline follows **admission → publish → bounded wait → response validation → retry/reconciliation**. Never place an unbounded in-JVM queue in front of the broker "to avoid losing requests"; for durable work intake, use an outbox/DB and a dedicated worker pattern.
 
-## 12. Consumer concurrency, prefetch và head-of-line blocking
+## 12. Consumer Concurrency, Prefetch, and Head-of-Line Blocking
 
-Responder có thể có một queue bền vững và nhiều listener instances. `@RabbitListener` xử lý message theo concurrency/prefetch của container; nếu mỗi request làm JDBC query 800 ms mà chỉ có một consumer, hàng đợi sẽ nhanh chóng tăng.
+Responders can share a durable queue across multiple listener instances. `@RabbitListener` processes messages using container concurrency and prefetch; if each request runs an 800 ms JDBC query with only one consumer, the queue backs up fast.
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -894,7 +894,7 @@ class CreditRpcListenerConfiguration {
 }
 ```
 
-Gắn factory vào responder:
+Attach the factory to the responder:
 
 ```java
 @RabbitListener(
@@ -906,51 +906,51 @@ public String check(String requestText) {
 }
 ```
 
-**Lưu ý:** method minh họa ở trên **thay thế**, không đứng cùng lúc với `@RabbitListener(id="creditCheckResponder")` đã định nghĩa ở mục 4.3 trong cùng ứng dụng; nếu giữ cả hai sẽ có hai endpoint trùng ID hoặc cạnh tranh queue.
+**Note:** the method above **replaces**—rather than coexists with—the `@RabbitListener(id="creditCheckResponder")` defined in section 4.3 within the same application; keeping both creates duplicate endpoint IDs or queue contention.
 
-Điều chỉnh concurrency và prefetch theo **tổng số instances** và năng lực database:
+Size concurrency and prefetch against **total replica count** and database capacity:
 
 ```text
-5 replica × 4 consumer/replica × prefetch 4
-≈ 80 deliveries có thể đang unacked trên toàn deployment.
+5 replicas × 4 consumers/replica × prefetch 4
+≈ 80 deliveries potentially unacked across the deployment.
 ```
 
-Nếu database pool chỉ có 10 connections và mỗi job giữ 800 ms, tăng listener concurrency lên 40 có thể làm database nghẽn và **RPC p99 tệ hơn**. Prefetch quá cao còn khiến một consumer giữ nhiều request đã hết deadline trong khi consumer khác rảnh (head-of-line blocking/fairness).
+If the database pool only has 10 connections and each job holds one for 800 ms, raising listener concurrency to 40 saturates the database and **worsens RPC p99**. Excessive prefetch also lets one consumer hoard expired requests while another consumer sits idle (head-of-line blocking/unfairness).
 
-**Không xem `prefetch` là rate limit của producer**: nó giới hạn delivery chưa ACK ở consumer, không chặn client gửi request mới. Cần đồng thời admission ở requester, queue length/TTL bảo vệ broker và capacity planning ở responder.
+**Never treat `prefetch` as a producer rate limit**: it caps unacked deliveries at consumers, not client request rates. You need requester admission control, broker queue length/TTL protection, and responder capacity planning together.
 
-### 12.1. Reply publishing có thể thất bại sau khi nghiệp vụ đã thành công
+### 12.1. Reply Publishing Can Fail After Business Work Succeeds
 
-Một responder có thể commit transaction trước khi Spring adapter publish reply. Nếu broker đang blocked, requester đã disconnect hoặc Direct Reply-To bị mất, reply không đến được. Với message quan trọng, phải coi **business result store** là nguồn sự thật, còn reply chỉ là **thông báo tạm thời**.
+A responder may commit its transaction before the Spring adapter publishes the reply. If the broker is blocked, the requester disconnected, or Direct Reply-To vanished, the reply never arrives. For critical operations, treat the **business result store** as the source of truth and the reply merely as a **transient notification**.
 
-Nếu listener trả `CompletableFuture`/`Mono` để xử lý async, cần cấu hình acknowledgement phù hợp để container không ACK request sớm. Đừng chỉ submit task vào executor rồi return `void`: broker có thể nhận consumer ACK trước khi task nghiệp vụ thực sự hoàn thành.
+If a listener returns `CompletableFuture`/`Mono` for async processing, configure acknowledgement properly so the container does not ACK early. Never simply submit a task to an executor and return `void`: the broker may receive the consumer ACK before the business task actually finishes.
 
-### 12.2. Không dùng reply để xác nhận một giao dịch phân tán exactly-once
+### 12.2. Never Use Replies to Confirm an Exactly-Once Distributed Transaction
 
-Request + reply đi qua broker ở **hai hướng riêng**, thậm chí dùng channel/transaction khác nhau. Việc nhận reply chỉ cho thấy responder đã gửi một kết quả theo contract; nó không tự tạo **atomic commit giữa DB của caller và DB của responder**.
+Request and reply traverse the broker in **two separate directions**, often on separate channels and transactions. Receiving a reply only proves the responder sent a response per contract; it does not create an **atomic commit between the caller's DB and the responder's DB**.
 
-Với workflow nhiều bước cần bù trừ và kiểm soát trạng thái, một **saga/process manager** hoặc **async command + result event** thường rõ ràng hơn việc lồng nhiều RPC qua broker (A gọi B, B gọi C, C gọi D) trong một deadline ngắn.
+For multi-step workflows needing compensation and state tracking, a **saga/process manager** or **async command + result event** is usually much cleaner than chaining nested RPC hops over a broker (A calls B, B calls C, C calls D) under a tight deadline.
 
-## 13. Quan sát hệ thống: đo deadline và kết quả, không chỉ queue depth
+## 13. System Observability: Measure Deadlines and Outcomes, Not Just Queue Depth
 
-Khi RPC bị timeout, cần phân biệt **request không đến queue**, **đang đợi consumer**, **consumer xử lý chậm**, **reply gửi trễ hoặc mất**, và **caller đã tự hết deadline**.
+When RPCs time out, you must distinguish **request never reached queue**, **waiting for a consumer**, **slow consumer execution**, **late or lost reply**, and **caller deadline already expired**.
 
-| Vị trí | Chỉ số cần quan sát | Dùng để chẩn đoán |
+| Location | Metric to watch | Diagnoses |
 | --- | --- | --- |
-| Requester | `rpc_calls_total{outcome}` | Thành công, timeout, unroutable, refused, error |
-| Requester | `rpc_reply_latency_seconds` | p50/p95/p99 thời gian chờ reply thực |
-| Requester | `rpc_inflight`, `rpc_admission_rejected_total` | Đang dùng bao nhiêu slot và có bị overload không |
-| Requester | `rpc_unroutable_total` | Exchange/binding/queue có định tuyến được request không |
-| Responder | `rpc_handler_duration_seconds` | Xử lý tín dụng/DB có chậm không |
-| Responder | `rpc_deadline_expired_total` | Có bao nhiêu request đến sau deadline |
-| Responder | `rpc_deduplicated_total` | Retry/redelivery bị chặn side effect trùng |
-| Broker | `messages_ready`, `messages_unacknowledged`, `consumers` của request queue | Có backlog hoặc consumer chết không |
-| Broker | Publish/deliver/ACK/redelivery rates, resource alarms | Broker có đầy/blocked/requeue loop không |
-| Reply path | Late reply, missing correlation và Direct Reply-To drop (nếu có số liệu) | Có reply không đến requester dù responder chạy xong không |
+| Requester | `rpc_calls_total{outcome}` | Success, timeout, unroutable, refused, error |
+| Requester | `rpc_reply_latency_seconds` | Actual reply wait p50/p95/p99 |
+| Requester | `rpc_inflight`, `rpc_admission_rejected_total` | Slot utilization and overload rejections |
+| Requester | `rpc_unroutable_total` | Whether exchange/binding/queue routes requests |
+| Responder | `rpc_handler_duration_seconds` | Whether credit logic/DB is slow |
+| Responder | `rpc_deadline_expired_total` | How many requests arrive past deadline |
+| Responder | `rpc_deduplicated_total` | Retries/redeliveries blocked from duplicating side effects |
+| Broker | `messages_ready`, `messages_unacknowledged`, `consumers` on request queue | Backlog growth or dead consumers |
+| Broker | Publish/deliver/ACK/redelivery rates, resource alarms | Broker full/blocked/requeue looping |
+| Reply path | Late replies, missing correlations, and Direct Reply-To drops (if exposed) | Replies failing to reach requester after responder finishes |
 
-Những tên bắt đầu bằng `rpc_*` ở bảng trên là **metric ứng dụng cần tự định nghĩa**, không mặc nhiên được Spring AMQP sinh. Với Micrometer, một số observation `RabbitTemplate`/listener có sẵn khi bật; kiểm tra tên metric thực tế sau khi export sang Prometheus.
+The `rpc_*` names above are **application-defined metrics you instrument yourself**, not automatically emitted by Spring AMQP. With Micrometer, certain `RabbitTemplate`/listener observations exist when enabled; verify exact exported Prometheus metric names in your version.
 
-### 13.1. Ví dụ metric và logs có tương quan
+### 13.1. Example Correlated Metrics and Logs
 
 ```text
 INFO  rpc.request.accepted
@@ -968,17 +968,17 @@ INFO  rpc.responder.duplicate
       requestId=REQ-99 action=REUSE_STORED_RESULT
 ```
 
-Ghi `requestId` và `traceId` vào **log/tracing** có cấu trúc, nhưng không đưa chúng thành label của Prometheus (cardinality không giới hạn). Log cũng không nên chứa đầy đủ payload tín dụng, số thẻ, mật khẩu hoặc dữ liệu nhạy cảm.
+Put `requestId` and `traceId` in structured **logs/traces**, never as Prometheus labels (unbounded cardinality). Logs must also exclude full credit payloads, card numbers, passwords, or sensitive PII.
 
-### 13.2. Direct Reply-To không có queue thông thường để nhìn
+### 13.2. Direct Reply-To Has No Normal Queue to Inspect
 
-Direct Reply-To sử dụng pseudo-queue `amq.rabbitmq.reply-to` và broker không lưu reply vào classic queue. Vì vậy **không thấy reply queue trên Management UI không phải lỗi topology**. Với một số phiên bản RabbitMQ, plugin Prometheus có metrics cho `rabbit_volatile_queue`/direct replies delivered hoặc dropped. Cần kiểm tra tên metric và labels `protocol`/`queue_type` thực tế trong phiên bản broker trước khi đưa vào dashboard.
+Direct Reply-To uses the `amq.rabbitmq.reply-to` pseudo-queue, and the broker does not store replies in a classic queue. Therefore, **not seeing a reply queue in the Management UI is not a topology bug**. Depending on the RabbitMQ version, the Prometheus plugin may expose metrics for `rabbit_volatile_queue`/direct replies delivered or dropped; check exact metric names and `protocol`/`queue_type` labels in your broker version before building dashboards.
 
-Nếu requester `replyTimeout` tăng nhưng `credit.check.request` ready/unacked thấp, hãy xem **handler duration**, DB pool, external HTTP calls, reply routing, Direct Reply-To connection churn và late-reply logs. Chỉ tăng số consumer sẽ không sửa lỗi reply bị mất khi requester disconnect.
+If requester `replyTimeout` spikes while `credit.check.request` ready/unacked counts remain low, inspect **handler duration**, DB pools, external HTTP calls, reply routing, Direct Reply-To connection churn, and late-reply logs. Simply adding consumers will not fix replies dropped by requester disconnects.
 
-### 13.3. Tracing qua hai message directions
+### 13.3. Tracing Across Both Message Directions
 
-Một RPC có ít nhất hai chiều:
+An RPC spans at least two message hops:
 
 ```text
 HTTP SERVER span
@@ -988,34 +988,34 @@ HTTP SERVER span
                        └── AMQP reply RECEIVE/completion span
 ```
 
-Khi Spring AMQP/Micrometer Observation và trace propagation được cấu hình phù hợp, có thể liên kết spans qua message headers. Tuy nhiên, **AMQP correlation ID không đồng nghĩa trace ID**; dùng context propagation đúng chuẩn thay vì tự gán một UUID chung cho mọi mục đích.
+With properly configured Spring AMQP/Micrometer Observation and trace propagation, spans link cleanly across message headers. Still, **AMQP correlation ID is not a trace ID**; use standard context propagation rather than overloading a single UUID for everything.
 
-Đối với application response code, ghi outcome `SUCCESS`, `TIMED_OUT`, `UNROUTABLE`, `UNKNOWN` theo định nghĩa chung. Một HTTP `504` có thể đồng thời đi kèm log responder `COMPLETED` xảy ra muộn; dashboard cần cho phép đối chiếu hai sự kiện theo `requestId`.
+For application outcomes, record `SUCCESS`, `TIMED_OUT`, `UNROUTABLE`, and `UNKNOWN` consistently. An HTTP `504` may coincide with a late responder `COMPLETED` log; dashboards should allow correlating both events via `requestId`.
 
-## 14. Kiểm thử request–reply có deadline
+## 14. Testing Deadline-Bounded Request–Reply
 
-Để kiểm thử mạng, reply-to, exchange, binding và correlation thực sự, nên dùng **RabbitMQ thật trong môi trường test** (ví dụ Testcontainers) với JUnit 5/Spring Boot. `TestRabbitTemplate` có thể gọi listener đồng bộ để test logic, nhưng **không chứng minh** timeout, Direct Reply-To, broker routing, publisher confirms và reply loss thực.
+To verify real networking, `replyTo`, exchanges, bindings, and correlation, use a **real RabbitMQ in tests** (such as Testcontainers) with JUnit 5/Spring Boot. `TestRabbitTemplate` can call listeners synchronously to test business logic, yet **does not prove** real timeouts, Direct Reply-To, broker routing, publisher confirms, or reply loss.
 
-### 14.1. Ma trận kiểm thử bắt buộc
+### 14.1. Mandatory Test Matrix
 
-| Trường hợp | Setup | Kết quả kỳ vọng |
+| Case | Setup | Expected outcome |
 | --- | --- | --- |
-| **T1. Success** | Request gửi tới queue đúng, handler trả trong 100 ms | Caller nhận đúng reply và event ID |
-| **T2. Request không route** | Routing key không có binding, bật mandatory returns | Fail nhanh/exception định tuyến; không nhầm reply timeout |
-| **T3. Handler quá chậm** | Handler mất 2 giây, caller replyTimeout 300 ms | Caller trả timeout; handler vẫn có thể hoàn tất sau đó |
-| **T4. Direct reply-to mất** | Disconnect requester trước khi reply | Không có reply bền vững; caller coi outcome là UNKNOWN |
-| **T5. Reply đảo thứ tự** | Request A chậm 600 ms, B nhanh 50 ms | A/B đều nhận reply đúng correlation |
-| **T6. Concurrent requests** | 50–100 calls đồng thời | Không ghép nhầm reply, in-flight không vượt cap |
-| **T7. Retry cùng requestId** | Timeout, client gửi lại RPC với correlation mới | Side effect chỉ xảy ra một lần |
-| **T8. Redelivery** | Responder commit DB nhưng ACK mất | Duplicate delivery không nhân đôi side effect |
-| **T9. Deadline expired in queue** | Consumer tạm dừng, request TTL/deadline hết | Responder không thực hiện side effect của request quá hạn |
-| **T10. Responder exception** | Lỗi validation và lỗi transient riêng | Validation có reply lỗi rõ; transient theo retry/DLQ không tạo vòng nóng |
-| **T11. Blocked broker** | Memory/disk alarm trong lab cô lập | Admission/retry budget bảo vệ thread và pending queue |
-| **T12. Requester restart** | Crash requester khi đang chờ, responder trả sau | Reply có thể mất; có thể tra cứu kết quả theo requestId |
+| **T1. Success** | Request reaches right queue, handler returns in 100 ms | Caller receives matching reply and event ID |
+| **T2. Unroutable request** | Routing key has no binding, mandatory returns enabled | Fails fast with routing error; not confused with reply timeout |
+| **T3. Slow handler** | Handler takes 2 s, caller `replyTimeout` 300 ms | Caller times out; handler may still finish afterward |
+| **T4. Lost Direct Reply-To** | Disconnect requester before reply | No durable reply; caller treats outcome as `UNKNOWN` |
+| **T5. Out-of-order replies** | Request A takes 600 ms, B takes 50 ms | Both A and B get their own correlated replies |
+| **T6. Concurrent requests** | 50–100 concurrent calls | No cross-talk between replies; in-flight stays capped |
+| **T7. Retry with same `requestId`** | Timeout, client resends RPC with new correlation | Side effect happens only once |
+| **T8. Redelivery** | Responder commits DB then loses ACK | Duplicate delivery does not duplicate side effects |
+| **T9. Deadline expired in queue** | Consumer paused, request TTL/deadline elapses | Responder does not execute side effects for expired requests |
+| **T10. Responder exceptions** | Validation vs. transient errors separated | Validation yields clear error reply; transient follows retry/DLQ without hot loops |
+| **T11. Blocked broker** | Memory/disk alarm in isolated lab | Admission/retry budget protects threads and pending queues |
+| **T12. Requester restart** | Crash requester while waiting, responder replies later | Reply may be lost; result remains queryable via `requestId` |
 
-### 14.2. Test thành công có broker
+### 14.2. Happy-Path Test with a Broker
 
-Ví dụ dự án đã có `CreditRpcTopology`, `CreditRpcResponder` và `CreditDecisionService` test fixture trả `"APPROVED"`:
+Assuming the project includes `CreditRpcTopology`, `CreditRpcResponder`, and a `CreditDecisionService` test fixture returning `"APPROVED"`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1044,11 +1044,11 @@ class CreditRpcIntegrationTest {
 }
 ```
 
-Đây là ví dụ **phụ thuộc fixture**: broker phải chạy, queue/exchange/binding đã được khai báo và `CreditDecisionService` test trả kết quả trên. Để tách test khỏi môi trường dev, dùng Testcontainers RabbitMQ với dynamic connection properties. Không chạy test trên queue/credential của production.
+This example **depends on fixtures**: a broker must be running, exchange/queue/binding declared, and the test `CreditDecisionService` returning the expected value. To isolate tests from dev environments, use Testcontainers RabbitMQ with dynamic connection properties. Never run tests against production queues or credentials.
 
-### 14.3. Test timeout có thể lặp lại
+### 14.3. Deterministic Timeout Tests
 
-Một test timeout nên **cố định thời gian một cách có kiểm soát** thay vì dựa vào mạng chậm ngẫu nhiên. Có thể tạo queue riêng `rpc.tests.slow` và listener test ngủ 400 ms khi deadline caller là 100 ms:
+A timeout test should use **controlled timing** rather than relying on random network slowness. You can declare a dedicated queue `rpc.tests.slow` and a test listener sleeping 400 ms against a 100 ms caller deadline:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -1058,7 +1058,7 @@ import org.springframework.stereotype.Component;
 class SlowRpcTestResponder {
     @RabbitListener(queues = "rpc.tests.slow")
     public String respond(String request) throws InterruptedException {
-        Thread.sleep(400); // CHỈ DÙNG TRONG TEST
+        Thread.sleep(400); // FOR TEST USE ONLY
         return "LATE:" + request;
     }
 }
@@ -1090,135 +1090,135 @@ class SlowCreditRpcIntegrationTest {
 }
 ```
 
-Test timeout phía trên cần Spring context chứa bean `SlowRpcTestResponder`, queue `rpc.tests.slow` được khai báo đúng bởi `RabbitAdmin` hoặc test setup, và broker RabbitMQ test đã sẵn sàng. Nếu queue hoặc listener không tồn tại, test cũng có thể timeout nhưng **không chứng minh tình huống reply đến muộn**; phải xác minh listener thực sự nhận request và chỉ bị trì hoãn trước khi trả.
+This timeout test requires a Spring context with `SlowRpcTestResponder`, queue `rpc.tests.slow` declared by `RabbitAdmin` or test setup, and a ready RabbitMQ test broker. If the queue or listener is missing, the test will still time out—yet **it would not prove the late-reply scenario**; verify the listener actually received the request and simply delayed before replying.
 
-Nếu muốn test trễ một cách ổn định hơn, sử dụng `CountDownLatch` ở responder để chặn trước khi trả reply, chờ caller đã timeout rồi mới thả latch. Sau đó xác minh **late reply không thể hoàn tất request cũ**, và kết quả business có thể vẫn tồn tại.
+For an even more deterministic delay test, block inside the responder on a `CountDownLatch`, wait for the caller to time out, and then release the latch. Verify afterward that **the late reply cannot complete the expired caller call**, while business state may still exist.
 
-### 14.4. Test duplicate phải kiểm tra side effect, không chỉ reply
+### 14.4. Duplicate Tests Must Assert Side Effects, Not Just Replies
 
-Trong test payment/đặt hàng:
+In payment/order tests:
 
 ```text
-Gửi requestId=REQ-99, correlation=C1.
-Cho caller timeout trước khi responder gửi reply.
-Gửi lại requestId=REQ-99, correlation=C2.
+Send requestId=REQ-99, correlation=C1.
+Let caller time out before responder sends reply.
+Resend requestId=REQ-99, correlation=C2.
 
 Assert:
-  - DB chỉ ghi một side effect theo REQ-99;
-  - result của C2 giống result gốc;
-  - không có hai debit/đơn hàng;
-  - không cần assume C1 reply được nhận;
-  - retry không vượt tổng deadline/budget.
+  - DB records only one side effect for REQ-99;
+  - C2's result matches the original result;
+  - no duplicate debit/order;
+  - do not assume C1's reply was received;
+  - retries stay within total deadline/budget.
 ```
 
-**Không đếm số lần `@RabbitListener` chạy làm thước đo exactly-once.** Listener có thể được gọi hai lần nhưng side effect vẫn đúng một lần nhờ idempotency. Điều cần assert là **trạng thái nghiệp vụ**.
+**Do not count `@RabbitListener` invocations as a measure of exactly-once execution.** The listener may run twice while side effects still happen once thanks to idempotency. Assert on **persisted business state**.
 
-### 14.5. Cô lập test và dọn tài nguyên
+### 14.5. Test Isolation and Cleanup
 
-- Mỗi integration test nên có queue/exchange tên riêng hoặc vhost riêng; không để consumer test tranh message với ứng dụng thật.
-- Nếu dùng fixed reply queue, từng test process cần reply queue riêng; queue cần được xóa khi test kết thúc.
-- Kiểm tra broker readiness trước khi publish; test flaky có thể do RabbitMQ chưa sẵn sàng hoặc `RabbitAdmin` chưa declare topology.
-- Luôn có deadline ở client và test thread. Dùng Awaitility/latch để chờ điều kiện có giới hạn thay vì `Thread.sleep` cố định ngoài test fixture.
-- Sau khi test timeout, không khẳng định broker/consumer đã dừng xử lý; cần dọn các request đã để lại hoặc dùng idempotency fixture.
-- Với `AsyncRabbitTemplate`, cần assert future hoàn thành **exceptionally** khi timeout, không chờ kết quả `null` như synchronous template.
+- Give each integration test its own queue/exchange names or dedicated vhost; never let test consumers steal messages from real apps.
+- If using fixed reply queues, each test process needs its own reply queue, cleaned up when the test ends.
+- Verify broker readiness before publishing; flaky tests often stem from RabbitMQ still booting or `RabbitAdmin` not having declared topology yet.
+- Always bound client and test threads with deadlines. Use Awaitility or latches for bounded waits instead of arbitrary `Thread.sleep` outside controlled delay fixtures.
+- After a timeout test, never assume the broker/consumer stopped processing; clean up leftover requests or rely on idempotency fixtures.
+- With `AsyncRabbitTemplate`, assert the future completes **exceptionally** on timeout rather than expecting `null` like the synchronous template.
 
-## 15. Runbook: một yêu cầu RPC không nhận được reply
+## 15. Runbook: An RPC Request Receives No Reply
 
-Khi production có nhiều request `TIMED_OUT`, không nên tăng `replyTimeout` ngay lập tức. Hãy xác định **mốc nào không xảy ra**.
+When production sees rising `TIMED_OUT` requests, do not immediately raise `replyTimeout`. First determine **which milestone failed to happen**.
 
-| Triệu chứng | Cần kiểm tra | Hướng xử lý |
+| Symptom | What to inspect | Remediation |
 | --- | --- | --- |
-| Request trả `AmqpMessageReturnedException` | Exchange, binding, routing key, vhost, request queue | Sửa topology hoặc route; không retry nóng |
-| Request queue `messages_ready` tăng, `consumers=0` | `@RabbitListener` có chạy? Credentials/permissions? | Phục hồi consumer và admission control ở requester |
-| `ready` tăng, `consumers>0`, ACK/s thấp | Handler CPU, DB pool, downstream timeout, concurrency | Tìm bottleneck, tăng capacity có đo lường |
-| `unacked` tăng, reply timeout tăng | Listener đã nhận nhưng xử lý/ACK/reply bị kẹt | Kiểm tra thread dumps, transactions, publish reply |
-| Responder log `COMPLETED` nhưng caller timeout | Reply path, Direct Reply-To, connection churn, deadline budget | Tra cứu theo requestId, không làm lại side effect ngay |
-| Caller reply sai request | Correlation ID trùng hoặc custom reply queue dùng chung | Khôi phục correlation duy nhất, tách reply queues |
-| Retry tạo nhiều side effects | RequestId thay đổi, thiếu unique key/idempotency | Thiết lập result store và dedup trong transaction |
-| RPC p99 tăng khi tải tăng | Bulkhead cạn, nhiều pending futures, broker flow control | Giảm admission, đo queue wait, tăng capacity hợp lý |
-| Direct Reply-To pseudo-queue không thấy trên UI | Hành vi thiết kế | Không tạo queue bằng tay; kiểm tra replies/metrics |
-| Fixed reply queue nhận nhiều late replies | Caller đã timeout, reply listener reject, DLX chưa cấu hình | TTL/DLQ, giám sát correlation và dọn queue có kiểm soát |
-| Request hết hạn nhưng vẫn được xử lý | Chỉ cài `replyTimeout`, thiếu application deadline | Kiểm tra deadline ở responder, hạn chế side effects quá hạn |
+| Request throws `AmqpMessageReturnedException` | Exchange, binding, routing key, vhost, request queue | Fix topology or route; never hot-retry |
+| Request queue `messages_ready` grows, `consumers=0` | Is `@RabbitListener` running? Credentials/permissions? | Restore consumers and enforce requester admission control |
+| `ready` grows, `consumers>0`, low ACK/s | Handler CPU, DB pool, downstream timeouts, concurrency | Locate bottleneck, scale capacity from measurements |
+| `unacked` grows, reply timeouts rise | Listener received message but processing/ACK/reply is stuck | Inspect thread dumps, transactions, reply publishing |
+| Responder logs `COMPLETED` yet caller timed out | Reply path, Direct Reply-To, connection churn, deadline budget | Query by `requestId`; do not immediately repeat side effects |
+| Caller gets wrong request's reply | Reused correlation ID or shared custom reply queue | Restore unique correlation IDs, isolate reply queues |
+| Retries create duplicate side effects | Changing `requestId`, missing unique key/idempotency | Add transactional result store and deduplication |
+| RPC p99 climbs under load | Exhausted bulkhead, many pending futures, broker flow control | Lower admission rate, measure queue wait, scale safely |
+| Direct Reply-To pseudo-queue missing in UI | Expected behavior by design | Never create queue manually; check reply metrics |
+| Fixed reply queue fills with late replies | Caller timed out, reply listener rejects, no DLX | Add TTL/DLQ, monitor correlation, clean queues carefully |
+| Expired requests still execute | Only `replyTimeout` set, missing application deadline | Enforce deadline checks in responder before side effects |
 
-### Trình tự điều tra thực tế
+### Practical Investigation Order
 
-1. **Requester:** đếm `success`/`timeout`/`unroutable`, xem p95/p99 và số RPC in-flight.
-2. **RabbitMQ:** kiểm tra exchange/binding, `credit.check.request` ready/unacked/consumer count, redelivery và resource alarms.
-3. **Responder:** kiểm tra thời gian chờ DB/HTTP, message expiry header, transaction completion, retry/DLQ.
-4. **Reply:** kiểm tra `replyTo`, correlation, direct reply-to connection còn sống, replyErrorHandler/late-reply logs.
-5. **Business:** tra kết quả bằng `requestId`; **không** suy luận side effect thất bại chỉ vì HTTP trả 504.
-6. **Thay đổi có kiểm soát:** giảm load hoặc mở rộng capacity theo bottleneck; không tăng toàn bộ timeout cùng lúc để che sự cố.
+1. **Requester:** count `success`/`timeout`/`unroutable`, inspect p95/p99, and check in-flight RPC count.
+2. **RabbitMQ:** check exchanges/bindings, `credit.check.request` ready/unacked/consumer counts, redeliveries, and resource alarms.
+3. **Responder:** check DB/HTTP wait times, message expiry headers, transaction completion, and retries/DLQ.
+4. **Reply:** inspect `replyTo`, correlation, Direct Reply-To connection stability, and replyErrorHandler/late-reply logs.
+5. **Business:** look up outcome by `requestId`; **never** infer side-effect failure solely from an HTTP `504`.
+6. **Controlled mitigation:** shed load or scale the actual bottleneck; never raise every timeout at once to mask an outage.
 
-## 16. Anti-patterns thường gặp
+## 16. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách thay thế |
+| Anti-pattern | Risk | Alternative |
 | --- | --- | --- |
-| `RabbitTemplate.convertSendAndReceive` không có timeout phù hợp | Giữ HTTP threads quá lâu, request queueing cascade | Deadline end-to-end và replyTimeout nhỏ hơn HTTP budget |
-| Retry RPC ba lần với cùng timeout đầy đủ | Vượt SLA tổng và nhân tải khi service chậm | Retry budget còn lại, backoff, hoặc không retry |
-| Retry bằng `requestId` mới | Side effect bị thực hiện hai lần | Idempotency key ổn định qua các attempts |
-| Coi `null` là “broker chắc chắn chưa nhận request” | Retry gây duplicate | Trạng thái UNKNOWN và status lookup |
-| Tự `@RabbitListener` trên `amq.rabbitmq.reply-to` | Sai cơ chế Direct Reply-To | Để `RabbitTemplate` quản lý reply container |
-| Tạo fixed reply queue **chung** cho tất cả requesters | Replies bị competing consumers lấy nhầm | Queue riêng mỗi requester hoặc thiết kế reply routing chặt chẽ |
-| Đặt `correlationId` trùng cho mọi request | Reply bị ghép sai | Để template quản lý hoặc dùng ID duy nhất |
-| Coi publisher confirm là business reply | Báo thành công quá sớm | Đợi reply hợp lệ / dùng business status store |
-| Đặt TTL request và nghĩ đã hủy consumer work | Side effect chạy sau khi caller bỏ cuộc | Application deadline check trước side effects |
-| Listener ném exception cho mọi outcome nghiệp vụ | Client chỉ thấy timeout, khó phân loại lỗi | Response envelope có trạng thái/error code |
-| Chỉ return `void` sau `executor.submit` | Request bị ACK dù business work còn chạy | Trả completion async phù hợp hoặc xử lý đồng bộ |
-| Tăng `concurrency` khi DB pool đã cạn | Làm service chậm hơn, tăng timeouts | Đo downstream bottleneck và kiểm soát concurrency |
-| AsyncRabbitTemplate nhưng không giới hạn futures | Memory/correlation pending bùng nổ | Bounded in-flight, timeout, circuit breaker |
-| Dùng Direct Reply-To cho response bắt buộc được lưu bền | Reply mất khi disconnect | Fixed reply queue/status store hoặc async job |
-| Dùng RPC nối tiếp nhiều hop trong một deadline 2 giây | Timeout chồng nhau, cascading failure | Thiết kế async workflow/process manager |
+| `RabbitTemplate.convertSendAndReceive` without tuned timeout | Pins HTTP threads too long, cascading request queuing | End-to-end deadline with `replyTimeout` smaller than HTTP budget |
+| Retrying RPC three times with full timeout each | Breaches total SLA and multiplies load when slow | Remaining-budget retries, backoff, or no retry |
+| Retrying with a new `requestId` | Side effects executed twice | Keep stable idempotency key across attempts |
+| Treating `null` as "broker definitely didn't get it" | Retries cause duplicates | Treat as `UNKNOWN` and use status lookup |
+| Adding `@RabbitListener` on `amq.rabbitmq.reply-to` | Breaks Direct Reply-To handling | Let `RabbitTemplate` manage its reply container |
+| One **shared** fixed reply queue across requesters | Replies stolen by competing consumers | Dedicated reply queue per requester or strict reply routing |
+| Same `correlationId` for every request | Replies matched to wrong callers | Let template manage correlation or generate unique IDs |
+| Treating publisher confirm as business reply | Reports success prematurely | Wait for valid reply / query business status store |
+| Setting request TTL expecting it to cancel active consumer work | Side effects still run after caller gives up | Enforce application deadline check before side effects |
+| Listener throws exceptions for every business outcome | Client only sees timeouts, loses error classification | Return response envelope with explicit status/error code |
+| Returning `void` right after `executor.submit` | Request ACKed while business work still runs | Use proper async return semantics or run synchronously |
+| Increasing `concurrency` when DB pool is saturated | Slows service further, increases timeouts | Measure downstream bottleneck and cap concurrency |
+| `AsyncRabbitTemplate` with unbounded pending futures | Memory/correlation map explosion | Bounded in-flight caps, timeouts, circuit breakers |
+| Using Direct Reply-To for replies that must be durable | Replies lost on disconnect | Fixed reply queue/status store or async job pattern |
+| Chaining multi-hop RPCs inside a 2-second deadline | Compounding timeouts, cascading failures | Use async workflows / process managers |
 
-## 17. Checklist triển khai request–reply có deadline
+## 17. Deadline-Bounded Request–Reply Implementation Checklist
 
-| Câu hỏi | Yêu cầu cần đạt |
+| Topic | Requirement to verify |
 | --- | --- |
-| **SLA** | Có ngân sách end-to-end, replyTimeout < HTTP deadline? |
-| **Topology** | Request exchange/queue/binding đúng, có `RabbitAdmin` hoặc provisioning ngoài? |
-| **Response transport** | Chọn Direct Reply-To hay fixed reply queue có lý do rõ ràng? |
-| **Correlation** | Template ghép reply đúng; không dùng chung correlation ID cho mọi attempt? |
-| **Business identity** | `requestId` ổn định qua retry và cả redelivery? |
-| **Idempotency** | Responder ngăn side effect trùng bằng DB unique key/transaction? |
-| **Message lifetime** | TTL queue wait phù hợp; responder kiểm tra deadline ứng dụng? |
-| **Error contract** | Có response envelope phân biệt APPROVED, DECLINED, INVALID, EXPIRED, TEMPORARY_FAILURE? |
-| **Publishing** | Publisher returns/confirms được bật nếu cần; không coi confirm là reply? |
-| **Timeout handling** | `RabbitTemplate` null vs `AsyncRabbitTemplate` exceptional timeout được xử lý đúng? |
-| **Admission** | Có rate limit/bulkhead, giới hạn tổng RPC đồng thời? |
-| **Consumer** | Concurrency/prefetch/DB pool cân bằng, retry hữu hạn và DLQ cho lỗi độc? |
-| **Security** | TLS/vhost/permissions, không log dữ liệu nhạy cảm, không deserialize exception tùy ý? |
-| **Observability** | Có metrics RPC outcomes, p99 reply latency, queue ready/unacked, handler duration, duplicate? |
-| **Recovery** | Có status lookup/reconciliation cho request đã timeout nhưng side effect hoàn tất? |
-| **Testing** | Đã test success, timeout, late reply, unroutable, redelivery, concurrency và restart? |
+| **SLA** | End-to-end budget defined, with `replyTimeout` < HTTP deadline? |
+| **Topology** | Request exchange/queue/binding correct, managed by `RabbitAdmin` or external IaC? |
+| **Response transport** | Deliberate choice between Direct Reply-To and fixed reply queue? |
+| **Correlation** | Template correlates replies properly; no shared correlation ID across attempts? |
+| **Business identity** | `requestId` preserved across both caller retries and broker redeliveries? |
+| **Idempotency** | Responder prevents duplicate side effects via DB unique key/transaction? |
+| **Message lifetime** | Queue wait TTL appropriate; responder enforces application deadline? |
+| **Error contract** | Response envelope distinguishes `APPROVED`, `DECLINED`, `INVALID`, `EXPIRED`, `TEMPORARY_FAILURE`? |
+| **Publishing** | Publisher returns/confirms enabled where needed; confirms never mistaken for replies? |
+| **Timeout handling** | `RabbitTemplate` `null` vs. `AsyncRabbitTemplate` exceptional timeout handled properly? |
+| **Admission** | Rate limiter/bulkhead caps total concurrent RPCs? |
+| **Consumer** | Concurrency/prefetch/DB pool balanced, bounded retries, DLQ for poison messages? |
+| **Security** | TLS/vhost/permissions enforced, no sensitive data logged, no arbitrary exception deserialization? |
+| **Observability** | Metrics for RPC outcomes, p99 reply latency, queue ready/unacked, handler duration, duplicates? |
+| **Recovery** | Status lookup/reconciliation exists when calls time out after side effects commit? |
+| **Testing** | Tested success, timeout, late reply, unroutable, redelivery, concurrency, and restarts? |
 
-## 18. Câu hỏi ôn tập
+## 18. Review Questions
 
-1. Tại sao RabbitMQ RPC có thể dùng giao thức message bất đồng bộ nhưng `RabbitTemplate.convertSendAndReceive(...)` vẫn là lời gọi blocking?
-2. `replyTo`, `correlationId`, `requestId` và `CorrelationData.id` khác nhau về mục đích và vòng đời như thế nào?
-3. `RabbitTemplate.setReplyTimeout(1500)` tính bằng đơn vị gì? Timeout trả gì theo mặc định?
-4. Tại sao publisher confirm ACK không chứng minh đã nhận kết quả nghiệp vụ?
-5. Direct Reply-To có tạo một durable queue tên `amq.rabbitmq.reply-to` hay không? Reply có thể bị mất trong trường hợp nào?
-6. Khi nào dùng fixed reply queue, và vì sao không được dùng một reply queue chung cho nhiều requester độc lập?
-7. Đặt per-message TTL 1.500 ms có tự dừng một listener đã nhận message và đang chạy 5 giây không?
-8. Nếu HTTP client nhận 504 nhưng responder đã commit giao dịch, phương án nào giúp client biết kết quả thực tế?
-9. Vì sao retry cùng `requestId` nhưng correlation ID mới lại là thiết kế bình thường?
-10. Với 200 RPC/s và average latency 0,5 s, số lời gọi đang chờ trung bình khoảng bao nhiêu? Cần lưu ý gì khi p99 tăng?
-11. `RabbitTemplate` và `AsyncRabbitTemplate` khác nhau thế nào khi hết hạn đợi reply?
-12. Làm sao kiểm thử một reply muộn mà không dựa vào độ chậm ngẫu nhiên của CI?
-13. Tại sao cache kết quả theo `requestId` cần được commit trong transaction với side effect DB?
-14. Những dấu hiệu nào cho thấy nên chuyển từ RPC sang `202 Accepted` + job ID và status polling?
+1. Why can RabbitMQ RPC use an asynchronous messaging protocol while `RabbitTemplate.convertSendAndReceive(...)` remains a blocking call?
+2. How do `replyTo`, `correlationId`, `requestId`, and `CorrelationData.id` differ in purpose and lifecycle?
+3. What unit does `RabbitTemplate.setReplyTimeout(1500)` take, and what does a timeout return by default?
+4. Why does a publisher confirm ACK not prove a business outcome was received?
+5. Does Direct Reply-To create a durable queue named `amq.rabbitmq.reply-to`? Under what conditions can replies be lost?
+6. When should you use a fixed reply queue, and why must multiple independent requesters never share one?
+7. Does setting a 1,500 ms per-message TTL stop a listener that already received the message and runs for 5 seconds?
+8. If an HTTP client receives `504` yet the responder committed the transaction, how can the client discover the real outcome?
+9. Why is retrying with the same `requestId` and a new correlation ID a normal, expected design?
+10. At 200 RPC/s with 0.5 s average latency, roughly how many calls are waiting on average? What happens when p99 rises?
+11. How do `RabbitTemplate` and `AsyncRabbitTemplate` differ when waiting for a reply times out?
+12. How can you test a late reply deterministically without relying on random CI slowness?
+13. Why must the cached result for `requestId` be committed in the same transaction as the DB side effect?
+14. What signs indicate you should switch from RPC to `202 Accepted` + job ID and status polling?
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): `convertSendAndReceive`, `replyTimeout`, direct reply-to, correlation, fixed reply queue, `AsyncRabbitTemplate` và late replies.
-- [Spring AMQP — Reply Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html): `@RabbitListener` trả reply, `@SendTo` và reply post-processors.
-- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): `CompletableFuture`/`Mono` và acknowledgment phù hợp.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): cơ chế listener container và routing từ queue.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms.html): ACK/NACK của publish request và mandatory returns.
-- [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to): tính chất zero-buffer, at-most-once của pseudo-queue và lựa chọn khi cần giữ reply bền hơn.
-- [RabbitMQ — RPC Tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-six-java): `replyTo`, `correlationId`, callback queue và bài toán duplicate.
-- [RabbitMQ — Message TTL](https://www.rabbitmq.com/docs/ttl): per-message TTL trong queue và giới hạn theo queue type.
-- [RabbitMQ — Reliability](https://www.rabbitmq.com/docs/reliability): confirm, consumer ACK, redelivery và lỗi kết nối.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): xử lý request/response không thể phục hồi theo chính sách queue.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): cấu hình Spring Boot theo phiên bản, RabbitMQ connection factory và `RabbitTemplate`.
+- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): `convertSendAndReceive`, `replyTimeout`, direct reply-to, correlation, fixed reply queues, `AsyncRabbitTemplate`, and late replies.
+- [Spring AMQP — Reply Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html): `@RabbitListener` return replies, `@SendTo`, and reply post-processors.
+- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): `CompletableFuture`/`Mono` and proper acknowledgement.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): listener container mechanics and queue routing.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms.html): request publish ACK/NACK and mandatory returns.
+- [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to): zero-buffer, at-most-once properties of the pseudo-queue and options when durable replies are needed.
+- [RabbitMQ — RPC Tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-six-java): `replyTo`, `correlationId`, callback queues, and duplicate handling.
+- [RabbitMQ — Message TTL](https://www.rabbitmq.com/docs/ttl): per-message TTL in queues and queue-type caveats.
+- [RabbitMQ — Reliability](https://www.rabbitmq.com/docs/reliability): confirms, consumer ACKs, redeliveries, and connection failures.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): handling unrecoverable requests/responses per queue policy.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): version-specific Spring Boot configuration, RabbitMQ connection factory, and `RabbitTemplate`.
 
-**Ghi nhớ:** Request–reply qua Spring AMQP phù hợp khi **phản hồi ngắn có deadline rõ**. `RabbitTemplate`/`AsyncRabbitTemplate` tự quản lý `replyTo` và correlation; `@RabbitListener` trả response qua địa chỉ yêu cầu. **Timeout không phải cancellation và không chứng minh giao dịch thất bại.** Vì vậy cần **deadline truyền suốt các hop, idempotency theo requestId, bounded in-flight, retry có ngân sách, error envelope và status lookup**. Khi công việc dài hoặc cần kết quả bền vững qua restart, cân nhắc **async command + job ID** thay vì giữ lời gọi RPC chờ.
+**Takeaway:** Request–reply over Spring AMQP fits **short responses with explicit deadlines**. `RabbitTemplate`/`AsyncRabbitTemplate` manage `replyTo` and correlation automatically, while `@RabbitListener` returns responses to the requested address. **A timeout is not a cancellation and does not prove the transaction failed.** Therefore, enforce **propagated deadlines across hops, `requestId`-based idempotency, bounded in-flight calls, budgeted retries, explicit error envelopes, and status lookup**. When work is long-running or results must survive restarts, choose **async commands + job IDs** instead of holding RPC calls open.

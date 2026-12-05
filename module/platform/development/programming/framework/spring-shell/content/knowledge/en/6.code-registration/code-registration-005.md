@@ -1,36 +1,36 @@
-# CommandCatalog và vòng đời thêm hoặc gỡ lệnh ở 3.x
+# CommandCatalog and the Lifecycle of Adding or Removing Commands in 3.x
 
-Spring Shell 3.x cho phép xây dựng command bằng mã Java thông qua `CommandRegistration`, sau đó quản lý các command đã đăng ký trong một `CommandCatalog`. Nhờ đó, ứng dụng có thể thêm hoặc gỡ command ngay khi đang chạy, chẳng hạn bật nhóm lệnh quản trị sau khi người dùng đăng nhập, chỉ cung cấp command của module đang được kích hoạt, hoặc gỡ một command khi phiên làm việc kết thúc.
+Spring Shell 3.x lets you build commands in Java code via `CommandRegistration`, then manage registered commands in a `CommandCatalog`. As a result, an application can add or remove commands while running—for example, enabling an admin command group after login, exposing commands only for an active module, or removing a command when a session ends.
 
-Cơ chế này phù hợp khi danh sách command phụ thuộc vào trạng thái của ứng dụng. Nó cũng hữu ích khi muốn tạo command từ cấu hình hoặc từ một dịch vụ nghiệp vụ. Để sử dụng đúng, cần phân biệt việc định nghĩa command, việc đưa command vào catalog, và việc thực thi command sau khi người dùng gọi.
+This mechanism fits when the command list depends on application state. It is also useful when you want to build commands from configuration or a business service. To use it properly, distinguish between defining a command, adding it to the catalog, and executing it when the user invokes it.
 
-Bài học tập trung vào API của Spring Shell 3.x: cách tạo `CommandRegistration`, cách inject và sử dụng `CommandCatalog`, cách đăng ký/gỡ command, vai trò của `CommandCatalogCustomizer` và `CommandResolver`, cũng như cách kiểm thử vòng đời này. API của Spring Shell 4.x đã thay đổi ở một số phần, vì vậy ví dụ cần được đối chiếu với phiên bản dependency của dự án.
+This lesson focuses on the Spring Shell 3.x API: how to create `CommandRegistration`, how to inject and use `CommandCatalog`, how to register/unregister commands, the roles of `CommandCatalogCustomizer` and `CommandResolver`, and how to test this lifecycle. Spring Shell 4.x changed some parts of the API, so examples should be checked against your project's dependency version.
 
-## 1. Ba thành phần trong đăng ký command bằng mã
+## 1. Three Components in Programmatic Command Registration
 
-Mô hình programmatic của Spring Shell 3.x xoay quanh ba thành phần:
+The Spring Shell 3.x programmatic model revolves around three components:
 
-- **`CommandRegistration`** mô tả một command: tên, mô tả, tham số, alias, availability, chế độ tương tác và target thực thi.
-- **`CommandCatalog`** quản lý các `CommandRegistration` mà shell có thể phân giải và gọi.
-- **Command target** là phần mã được gọi khi command được thực thi. Target có thể là method trên một POJO, một `Function` hoặc một `Consumer`.
+- **`CommandRegistration`** describes a command: name, description, parameters, aliases, availability, interaction mode, and execution target.
+- **`CommandCatalog`** manages the `CommandRegistration` instances that the shell can resolve and invoke.
+- **Command target** is the code invoked when the command executes. The target can be a method on a POJO, a `Function`, or a `Consumer`.
 
-Có thể hình dung mối quan hệ như sau:
+You can visualize the relationship as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng tạo CommandRegistration"] --> B["CommandCatalog"]
-    B --> C["Danh sách command đã đăng ký"]
-    C --> D["Parser nhận dòng lệnh"]
-    D --> E["Tìm registration phù hợp"]
-    E --> F["Gọi command target"]
-    F --> G["Trả kết quả / output"]
-    H["Ứng dụng thay đổi trạng thái"] --> I["register(...) hoặc unregister(...)"]
+    A["Application creates CommandRegistration"] --> B["CommandCatalog"]
+    B --> C["Registered command list"]
+    C --> D["Parser receives command line"]
+    D --> E["Find matching registration"]
+    E --> F["Invoke command target"]
+    F --> G["Return result / output"]
+    H["Application changes state"] --> I["register(...) or unregister(...)"]
     I --> B
 ~~~
 
-`CommandRegistration` là bản mô tả cách một lệnh hoạt động. `CommandCatalog` là nơi quản lý các bản mô tả đó trong phiên chạy shell. Việc tạo một object `CommandRegistration` chưa đồng nghĩa command đã có thể được gọi; object cần được đăng ký vào catalog hoặc được cung cấp qua cơ chế đăng ký mà Spring Shell tự cấu hình.
+`CommandRegistration` is the descriptor of how a command behaves. `CommandCatalog` is where those descriptors are managed during a shell session. Creating a `CommandRegistration` object does not automatically make the command callable; the object must be registered in the catalog or supplied through a registration mechanism auto-configured by Spring Shell.
 
-Các kiểu chính trong Spring Shell 3.x thuộc package `org.springframework.shell.command`, ví dụ:
+The main types in Spring Shell 3.x reside in the `org.springframework.shell.command` package, for example:
 
 ~~~java
 import org.springframework.shell.command.CommandCatalog;
@@ -38,11 +38,11 @@ import org.springframework.shell.command.CommandRegistration;
 import org.springframework.shell.command.CommandContext;
 ~~~
 
-## 2. Tạo CommandRegistration
+## 2. Creating a CommandRegistration
 
-Có thể tạo command bằng `CommandRegistration.builder()`. Builder cho phép khai báo tên lệnh, mô tả, target và các option.
+You can create a command using `CommandRegistration.builder()`. The builder lets you declare the command name, description, target, and options.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~java
 CommandRegistration registration = CommandRegistration.builder()
@@ -54,11 +54,11 @@ CommandRegistration registration = CommandRegistration.builder()
         .build();
 ~~~
 
-Lệnh được đặt tên là `report export`. Khi được đăng ký, người dùng có thể gọi lệnh đó từ shell. Function trả về chuỗi; Spring Shell sử dụng giá trị trả về làm output của command.
+The command is named `report export`. Once registered, the user can invoke it from the shell. The Function returns a string; Spring Shell uses the return value as the command output.
 
-### 2.1. Đặt tên command và subcommand
+### 2.1. Naming Commands and Subcommands
 
-Thuộc tính `command(...)` nhận một hoặc nhiều chuỗi. Spring Shell tách các từ để tạo đường dẫn command đầy đủ. Vì vậy, hai cách sau có thể mô tả cùng một command:
+The `command(...)` attribute accepts one or more strings. Spring Shell splits words to form the full command path. Thus, the following two forms can describe the same command:
 
 ~~~java
 .command("report export")
@@ -68,18 +68,18 @@ Thuộc tính `command(...)` nhận một hoặc nhiều chuỗi. Spring Shell t
 .command("report", "export")
 ~~~
 
-Với lệnh có nhiều cấp, nên dùng tên nhất quán để người dùng dễ khám phá qua trợ giúp. Ví dụ:
+For multi-level commands, use consistent naming so users can discover them easily via help. For example:
 
 - `project list`
 - `project select`
 - `report export`
 - `admin user disable`
 
-Tên command đầy đủ cũng là căn cứ để gỡ command bằng `unregister(String... commandName)`. Cần truyền đúng tên đã đăng ký.
+The full command name is also the basis for removing a command with `unregister(String... commandName)`. You must pass the exact registered name.
 
-### 2.2. Khai báo option và target
+### 2.2. Declaring Options and Targets
 
-Command có thể đọc giá trị option từ `CommandContext`. Ví dụ dưới đây khai báo option `--format`, có giá trị mặc định là `csv`:
+A command can read option values from `CommandContext`. The example below declares the `--format` option with a default value of `csv`:
 
 ~~~java
 CommandRegistration registration = CommandRegistration.builder()
@@ -99,7 +99,7 @@ CommandRegistration registration = CommandRegistration.builder()
         .build();
 ~~~
 
-Người dùng có thể gọi:
+Users can invoke:
 
 ~~~text
 shell:> report export
@@ -109,13 +109,13 @@ shell:> report export --format json
 Export format: json
 ~~~
 
-Target `Function` nhận `CommandContext`. Context cung cấp các giá trị option đã được parser xử lý. Nếu target trả về một giá trị, giá trị đó được in ra shell. Nếu cần ghi output chủ động, có thể sử dụng một `Consumer` và lấy writer từ context theo API của phiên bản đang dùng.
+A `Function` target receives `CommandContext`. The context provides option values already processed by the parser. If the target returns a value, that value is printed to the shell. If you need to write output explicitly, you can use a `Consumer` and obtain a writer from the context according to your version's API.
 
-### 2.3. Target có thể là method, Function hoặc Consumer
+### 2.3. Targets Can Be a Method, Function, or Consumer
 
-Spring Shell 3.x hỗ trợ nhiều cách liên kết command với phần thực thi.
+Spring Shell 3.x supports multiple ways to bind a command to its execution handler.
 
-**Method trên POJO:**
+**Method on a POJO:**
 
 ~~~java
 public class ReportCommandTarget {
@@ -170,23 +170,23 @@ CommandRegistration registration = CommandRegistration.builder()
         .build();
 ~~~
 
-Method target phù hợp khi đã có lớp xử lý riêng. Function tiện lợi khi cần truy cập trực tiếp context và trả kết quả. Consumer phù hợp khi command chủ động ghi output và không cần trả một giá trị.
+A method target works well when you already have a dedicated handler class. Function is convenient when you need direct context access and return a result. Consumer fits when a command writes output explicitly and does not need to return a value.
 
-Trong ứng dụng Spring, nên giữ logic nghiệp vụ trong service và để target gọi service đó. Tránh đặt toàn bộ xử lý dữ liệu, truy cập cơ sở dữ liệu và quy tắc nghiệp vụ trong lambda đăng ký command.
+In a Spring application, keep business logic in services and have targets call those services. Avoid putting all data processing, database access, and business rules inside command registration lambdas.
 
-## 3. CommandCatalog quản lý command đã đăng ký
+## 3. CommandCatalog Manages Registered Commands
 
-`CommandCatalog` định nghĩa hợp đồng để quản lý các `CommandRegistration` đang có. Trong Spring Shell 3.x, các thao tác quan trọng là:
+`CommandCatalog` defines the contract for managing active `CommandRegistration` instances. In Spring Shell 3.x, the key operations are:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 |---|---|
-| `register(CommandRegistration... registration)` | Thêm một hoặc nhiều command registration |
-| `unregister(String... commandName)` | Gỡ command theo tên |
-| `unregister(CommandRegistration... registration)` | Gỡ command theo registration object |
-| `getRegistrations()` | Lấy map các registration hiện có |
-| `of()` | Tạo một instance catalog mặc định |
+| `register(CommandRegistration... registration)` | Adds one or more command registrations |
+| `unregister(String... commandName)` | Removes a command by name |
+| `unregister(CommandRegistration... registration)` | Removes a command by registration object |
+| `getRegistrations()` | Gets a map of current registrations |
+| `of()` | Creates a default catalog instance |
 
-Ví dụ thao tác trực tiếp:
+Direct usage example:
 
 ~~~java
 CommandRegistration registration = CommandRegistration.builder()
@@ -199,24 +199,24 @@ CommandRegistration registration = CommandRegistration.builder()
 
 commandCatalog.register(registration);
 
-// Khi không còn cần command:
+// When the command is no longer needed:
 commandCatalog.unregister("maintenance status");
 ~~~
 
-Có thể gỡ theo chính object đã đăng ký:
+You can also unregister using the exact registration object:
 
 ~~~java
 commandCatalog.register(registration);
 
-// Gỡ registration cụ thể này:
+// Unregister this specific registration:
 commandCatalog.unregister(registration);
 ~~~
 
-Dùng tên command thuận tiện khi chỉ cần gỡ theo định danh. Dùng object registration thuận tiện khi thành phần quản lý đang giữ chính object đã tạo và muốn gỡ đúng registration đó.
+Using the command name is convenient when you only need to unregister by identifier. Using the registration object is convenient when the managing component already holds the created object and wants to remove that exact registration.
 
-### 3.1. Inject catalog do Spring Shell quản lý
+### 3.1. Injecting the Catalog Managed by Spring Shell
 
-Trong ứng dụng Spring Boot có Spring Shell starter và auto-configuration tương ứng, có thể inject `CommandCatalog` vào bean quản lý vòng đời command:
+In a Spring Boot application with the Spring Shell starter and corresponding auto-configuration, you can inject `CommandCatalog` into the bean managing command lifecycles:
 
 ~~~java
 @Component
@@ -230,13 +230,13 @@ public class DynamicCommandManager {
 }
 ~~~
 
-Không nên tự tạo một `CommandCatalog.of()` mới bên trong mỗi command manager nếu mục tiêu là thay đổi danh sách lệnh của shell đang chạy. Một catalog mới là một instance độc lập; đăng ký vào đó không tự thay đổi catalog mà shell đang sử dụng.
+Do not create a new `CommandCatalog.of()` inside each command manager if your goal is to update the running shell's command list. A new catalog is an independent instance; registering into it does not modify the catalog used by the shell.
 
-Nếu tự dựng ứng dụng không dùng auto-configuration, cần bảo đảm catalog được tạo và chia sẻ đúng với thành phần phân giải command. Trong ứng dụng Spring Boot thông thường, ưu tiên sử dụng bean do Spring Shell cấu hình.
+If you assemble the application manually without auto-configuration, ensure the catalog is created and properly shared with the command resolution component. In standard Spring Boot applications, prefer using the bean configured by Spring Shell.
 
-### 3.2. Đọc danh sách command hiện có
+### 3.2. Reading the Current List of Commands
 
-`getRegistrations()` trả về map các `CommandRegistration` được quản lý theo tên. Map trả về là một bản sao, không phải nơi để chỉnh sửa danh sách command.
+`getRegistrations()` returns a map of managed `CommandRegistration` objects keyed by name. The returned map is a copy, not a place to mutate the command list.
 
 ~~~java
 Map<String, CommandRegistration> registrations =
@@ -246,11 +246,11 @@ registrations.forEach((name, registration) ->
         System.out.println(name + " - " + registration.getDescription()));
 ~~~
 
-Có thể dùng bản sao này để kiểm tra hoặc hiển thị trạng thái. Không nên gọi `registrations.remove(...)` rồi mong command bị gỡ khỏi shell. Muốn thay đổi catalog, hãy dùng `register(...)` hoặc `unregister(...)`.
+You can use this copy to inspect or display status. Do not call `registrations.remove(...)` expecting the command to be removed from the shell. To modify the catalog, use `register(...)` or `unregister(...)`.
 
-## 4. Đăng ký command ngay khi ứng dụng khởi động
+## 4. Registering Commands at Application Startup
 
-Nếu command luôn có mặt trong một phiên chạy, có thể khai báo `CommandRegistration` thành Spring bean. Spring Shell 3.x auto-configuration sẽ đưa các bean loại này vào catalog.
+If a command is always present during a run, you can declare `CommandRegistration` as a Spring bean. Spring Shell 3.x auto-configuration adds beans of this type to the catalog.
 
 ~~~java
 @Configuration
@@ -277,15 +277,15 @@ public class ReportCommandConfiguration {
 }
 ~~~
 
-Cách này thích hợp với command có vòng đời gắn với ứng dụng: command được tạo và đăng ký khi context khởi động, sau đó tồn tại trong suốt thời gian shell chạy.
+This approach suits commands whose lifecycle is tied to the application: the command is created and registered when the context starts, then remains available for as long as the shell runs.
 
-Có thể dùng `CommandRegistration.BuilderSupplier` nếu nhiều command cần chung quy tắc cấu hình builder. Spring Shell cung cấp builder supplier mặc định để mỗi lần lấy builder sẽ có một builder mới. Cơ chế này giúp giảm lặp khi cấu hình option, help hoặc các thiết lập chung.
+You can use `CommandRegistration.BuilderSupplier` if multiple commands share builder configuration rules. Spring Shell provides a default builder supplier so each builder retrieval produces a fresh builder. This reduces boilerplate when configuring options, help, or shared settings.
 
-## 5. Tùy biến catalog ở thời điểm khởi động
+## 5. Customizing the Catalog at Startup
 
-`CommandCatalogCustomizer` là functional interface nhận một `CommandCatalog` và cho phép thay đổi catalog trong quá trình auto-configuration.
+`CommandCatalogCustomizer` is a functional interface that accepts a `CommandCatalog` and lets you modify the catalog during auto-configuration.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Configuration
@@ -308,22 +308,22 @@ public class InitialCatalogConfiguration {
 }
 ~~~
 
-Spring Shell gọi customizer trong quá trình cấu hình catalog. Đây là nơi phù hợp để thêm các command bổ sung ngay lúc khởi động dựa trên cấu hình ứng dụng.
+Spring Shell invokes customizers while configuring the catalog. This is a good place to add extra commands at startup based on application configuration.
 
-Cần phân biệt hai cách:
+Distinguish the two mechanisms:
 
-- **CommandRegistration bean:** khai báo một registration như bean để Spring Shell tự đăng ký.
-- **CommandCatalogCustomizer:** nhận catalog và thực hiện các thao tác tùy biến trên catalog.
+- **CommandRegistration bean:** declare a registration as a bean so Spring Shell registers it automatically.
+- **CommandCatalogCustomizer:** receive the catalog and perform customization operations on it.
 
-Không nên đăng ký cùng một command bằng nhiều cơ chế nếu không có chủ đích rõ ràng. Ví dụ, cùng một registration vừa là bean được auto-register vừa được customizer đăng ký lại có thể gây xung đột hoặc hành vi không mong muốn.
+Do not register the same command through multiple mechanisms without explicit intent. For example, having the exact same registration both auto-registered as a bean and re-registered by a customizer can cause conflicts or unintended behavior.
 
-## 6. Thêm và gỡ command khi ứng dụng đang chạy
+## 6. Adding and Removing Commands at Runtime
 
-Điểm mạnh của `CommandCatalog` là có thể thay đổi danh sách command trong lúc shell đang hoạt động. Ví dụ, command quản trị chỉ xuất hiện sau khi người dùng kích hoạt chế độ bảo trì.
+The strength of `CommandCatalog` is modifying the command list while the shell is running. For example, administrative commands appear only after the user enables maintenance mode.
 
-### 6.1. Xây dựng một command manager
+### 6.1. Building a Command Manager
 
-Ví dụ sau minh họa một bean quản lý command `maintenance status`. Khi bật chế độ bảo trì, manager đăng ký command. Khi tắt chế độ, manager gỡ command.
+The following example illustrates a bean managing the `maintenance status` command. When maintenance mode is enabled, the manager registers the command. When disabled, the manager removes the command.
 
 ~~~java
 package com.example.cli.command;
@@ -374,18 +374,18 @@ public class MaintenanceCommandManager {
 }
 ~~~
 
-Các điểm đáng chú ý:
+Key points to note:
 
-- Manager nhận đúng catalog mà shell đang sử dụng qua constructor injection.
-- Tên command được khai báo ở một hằng số để tránh sai khác giữa lúc kiểm tra và lúc gỡ.
-- Trước khi đăng ký, manager kiểm tra snapshot hiện có để tránh thêm lặp trong luồng gọi thông thường.
-- Hai phương thức được đồng bộ hóa để các lời gọi qua cùng manager không đồng thời thực hiện chuỗi kiểm tra và cập nhật.
+- The manager receives the exact catalog used by the shell via constructor injection.
+- The command name is declared in a constant to prevent mismatches between checking and unregistering.
+- Before registering, the manager inspects the current snapshot to avoid duplicate additions in normal call flows.
+- Both methods are synchronized so calls through the same manager do not concurrently execute the check-and-update sequence.
 
-Đồng bộ hóa trên manager chỉ điều phối các lời gọi đi qua instance manager đó. Nếu có nhiều thành phần khác cùng thay đổi catalog, ứng dụng cần quy định một đầu mối quản lý hoặc một cơ chế phối hợp chung. Không nên mặc định mọi implementation catalog hay mọi thao tác từ nhiều luồng đều có bảo đảm thread-safety giống nhau nếu tài liệu của phiên bản đang dùng không cam kết điều đó.
+Synchronizing on the manager only coordinates calls passing through that manager instance. If multiple other components also modify the catalog, the application needs a single management coordinator or a shared synchronization strategy. Do not assume all catalog implementations or multi-threaded operations share identical thread-safety guarantees unless your version's documentation promises them.
 
-### 6.2. Gọi manager từ luồng nghiệp vụ
+### 6.2. Calling the Manager from a Business Workflow
 
-Một luồng nghiệp vụ có thể bật hoặc tắt nhóm command:
+A business workflow can enable or disable a command group:
 
 ~~~java
 @Service
@@ -413,59 +413,59 @@ public class MaintenanceWorkflow {
 }
 ~~~
 
-Trong ứng dụng thật, thứ tự cập nhật trạng thái và catalog cần phản ánh kết quả nghiệp vụ. Nếu bắt đầu bảo trì thất bại, không nên đăng ký command với nội dung mô tả rằng chế độ bảo trì đã bật. Nếu kết thúc bảo trì thất bại, cần quyết định command có tiếp tục tồn tại để người dùng xử lý hay không.
+In a real application, the order of state updates and catalog updates should reflect business outcomes. If starting maintenance fails, you should not register a command whose description implies maintenance mode is active. If finishing maintenance fails, decide whether the command should remain available so users can resolve the situation.
 
-### 6.3. Luồng vòng đời command
+### 6.3. Command Lifecycle Flow
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Workflow as MaintenanceWorkflow
     participant Manager as MaintenanceCommandManager
     participant Catalog as CommandCatalog
-    User->>Workflow: Bật chế độ bảo trì
+    User->>Workflow: Enable maintenance mode
     Workflow->>Manager: enableMaintenanceCommands()
     Manager->>Catalog: getRegistrations()
-    Catalog-->>Manager: Snapshot hiện tại
+    Catalog-->>Manager: Current snapshot
     Manager->>Catalog: register(registration)
-    Catalog-->>Manager: Đã thêm command
-    User->>Catalog: Gọi maintenance status
-    Catalog-->>User: Phân giải command và thực thi target
-    User->>Workflow: Tắt chế độ bảo trì
+    Catalog-->>Manager: Command added
+    User->>Catalog: Invoke maintenance status
+    Catalog-->>User: Resolve command and execute target
+    User->>Workflow: Disable maintenance mode
     Workflow->>Manager: disableMaintenanceCommands()
     Manager->>Catalog: unregister("maintenance status")
-    Catalog-->>Manager: Đã gỡ command
+    Catalog-->>Manager: Command removed
 ~~~
 
-Sau khi gỡ, các lần phân giải command tiếp theo không còn tìm thấy registration đó trong catalog. Việc gỡ command không tự động hủy một tác vụ đã bắt đầu chạy, đóng tài nguyên mà target đã mở hoặc hoàn tác nghiệp vụ. Các hoạt động đó cần được quản lý riêng ở service hoặc workflow.
+After removal, subsequent command resolutions no longer find that registration in the catalog. Unregistering a command does not automatically cancel an already running task, close resources opened by the target, or roll back business state. Those activities must be managed separately in services or workflows.
 
-## 7. Khi nào nên đăng ký, khi nào nên gỡ, khi nào nên dùng Availability?
+## 7. When to Register, When to Unregister, and When to Use Availability?
 
-Không phải mọi thay đổi trạng thái đều cần thêm hoặc gỡ command. Hãy chọn cơ chế phù hợp với ý nghĩa mà người dùng cần thấy.
+Not every state change requires adding or removing commands. Choose the mechanism that matches what the user should see.
 
-| Nhu cầu | Cơ chế phù hợp | Ví dụ |
+| Need | Appropriate Mechanism | Example |
 |---|---|---|
-| Command luôn thuộc ứng dụng | Bean `CommandRegistration` | `help`, `version`, `project list` |
-| Bổ sung command lúc khởi động | `CommandCatalogCustomizer` | Đăng ký command từ cấu hình module |
-| Thêm hoặc gỡ command trong phiên chạy | `CommandCatalog.register/unregister` | Bật nhóm command theo plugin |
-| Command tồn tại nhưng tạm thời không thể chạy | Availability | `download` chỉ chạy khi đã kết nối |
-| Danh sách command được tính từ nguồn dữ liệu mỗi lần phân giải | `CommandResolver` | Tập command được cung cấp bởi một nguồn động, nhẹ |
+| Command always belongs to the application | `CommandRegistration` bean | `help`, `version`, `project list` |
+| Add commands at startup | `CommandCatalogCustomizer` | Register commands from module configuration |
+| Add or remove commands during a session | `CommandCatalog.register/unregister` | Enable command groups per plugin |
+| Command exists but is temporarily unusable | Availability | `download` only runs once connected |
+| Command list is computed from a data source on each resolution | `CommandResolver` | Command set supplied by a dynamic, lightweight source |
 
-Ví dụ, nếu người dùng chưa đăng nhập nhưng command `profile` vẫn có ý nghĩa để giải thích trạng thái, có thể giữ command và dùng Availability để báo chưa đăng nhập. Nếu một plugin chưa được cài đặt và toàn bộ command của plugin không nên xuất hiện, có thể không đăng ký hoặc gỡ các command đó.
+For example, if the user has not logged in yet but the `profile` command still makes sense to explain status, keep the command and use Availability to report that the user is not logged in. If a plugin is not installed and none of its commands should appear, avoid registering them or unregister them.
 
-Không nên dùng việc gỡ command làm cơ chế bảo mật duy nhất. Nếu một thao tác yêu cầu quyền quản trị, service vẫn phải xác thực quyền trước khi thực hiện. Việc command có xuất hiện trong trợ giúp hay không chỉ là hành vi giao diện của shell.
+Do not rely on command removal as the sole security mechanism. If an operation requires administrative privileges, the service must still verify permissions before executing. Whether a command appears in help is merely shell UI behavior.
 
-## 8. CommandResolver và CommandCatalogCustomizer khác nhau thế nào?
+## 8. How Do CommandResolver and CommandCatalogCustomizer Differ?
 
-Spring Shell 3.x có hai cơ chế bổ trợ thường được nhắc cùng `CommandCatalog`.
+Spring Shell 3.x has two complementary mechanisms often mentioned alongside `CommandCatalog`.
 
 ### 8.1. CommandCatalogCustomizer
 
-Customizer nhận catalog hiện có và thay đổi nó. Spring Shell sử dụng customizer trong quá trình auto-configuration. Đây là cách phù hợp để bổ sung hoặc tùy chỉnh registration ở thời điểm khởi động.
+A customizer receives the existing catalog and modifies it. Spring Shell uses customizers during auto-configuration. This is suitable for adding or adjusting registrations at startup.
 
 ### 8.2. CommandResolver
 
-`CommandResolver` là một nguồn có thể phân giải danh sách `CommandRegistration` từ trạng thái hoặc dữ liệu riêng. Ví dụ, resolver có thể cung cấp command tùy theo một danh sách tính năng:
+`CommandResolver` is a source capable of resolving a list of `CommandRegistration` instances from state or custom data. For example, a resolver can provide commands depending on a feature list:
 
 ~~~java
 import java.util.List;
@@ -503,54 +503,54 @@ public class FeatureCommandResolver implements CommandResolver {
 }
 ~~~
 
-Resolver được gọi mỗi khi command được phân giải. Vì vậy, không nên thực hiện truy vấn mạng chậm, đọc dữ liệu lớn hoặc tính toán nặng trong `resolve()`. Nếu việc phân giải mất nhiều thời gian, shell có thể phản hồi chậm mỗi khi cần tìm command.
+The resolver is called every time a command is resolved. Therefore, do not perform slow network queries, large data reads, or heavy computations inside `resolve()`. If resolution takes significant time, the shell may respond sluggishly whenever it needs to look up commands.
 
-Có thể cân nhắc cache hoặc duy trì một snapshot nhỏ được cập nhật khi cấu hình tính năng thay đổi. Nếu cần chủ động thêm/gỡ một command tại một thời điểm cụ thể, `CommandCatalog.register/unregister` thường diễn đạt ý định rõ hơn.
+Consider caching or maintaining a small snapshot updated when feature configuration changes. If you need to actively add or remove a command at a specific moment, `CommandCatalog.register/unregister` usually expresses the intent more clearly.
 
-### 8.3. Bảng so sánh
+### 8.3. Comparison Table
 
-| Cơ chế | Ai quyết định danh sách? | Thời điểm | Phù hợp khi |
+| Mechanism | Who Determines the List? | Timing | Best When |
 |---|---|---|---|
-| `CommandRegistration` bean | Cấu hình Spring | Khởi động | Command cố định |
-| `CommandCatalogCustomizer` | Customizer | Khởi động | Bổ sung hoặc điều chỉnh catalog ban đầu |
-| `CommandCatalog.register/unregister` | Workflow hoặc service | Khi trạng thái thay đổi | Vòng đời command có sự kiện rõ ràng |
-| `CommandResolver` | Resolver | Mỗi lần phân giải | Danh sách command được suy ra từ nguồn động và việc tính toán nhanh |
+| `CommandRegistration` bean | Spring configuration | Startup | Fixed commands |
+| `CommandCatalogCustomizer` | Customizer | Startup | Adding to or adjusting the initial catalog |
+| `CommandCatalog.register/unregister` | Workflow or service | When state changes | Command lifecycle has explicit events |
+| `CommandResolver` | Resolver | On every resolution | Command list is derived from a dynamic source and computation is fast |
 
-## 9. Những lưu ý về tên, trùng lặp và trạng thái
+## 9. Notes on Names, Duplicates, and State
 
-### 9.1. Dùng một định danh ổn định
+### 9.1. Use a Stable Identifier
 
-Tên command được sử dụng khi đăng ký, tra cứu và gỡ. Nếu lệnh là `maintenance status`, hãy dùng chính xác tên đó ở tất cả các nơi. Có thể định nghĩa tên bằng hằng số để tránh lỗi chính tả.
+The command name is used when registering, looking up, and unregistering. If the command is `maintenance status`, use that exact name everywhere. Define the name as a constant to prevent typos.
 
-### 9.2. Tránh đăng ký lặp
+### 9.2. Avoid Duplicate Registration
 
-Một sự kiện có thể được phát nhiều lần, hoặc một workflow có thể được gọi lại. Trước khi đăng ký, nên xác định command đã tồn tại chưa. Nếu command cần được thay thế, hãy thực hiện quy trình gỡ registration cũ và đăng ký registration mới một cách có kiểm soát.
+An event may fire multiple times, or a workflow may be invoked repeatedly. Before registering, check whether the command already exists. If a command needs to be replaced, perform a controlled sequence of unregistering the old registration and registering the new one.
 
-Không nên dựa vào giả định rằng đăng ký trùng sẽ luôn thay thế registration cũ theo cách mong muốn. Hành vi cụ thể cần được xác minh với implementation và phiên bản đang sử dụng.
+Do not rely on the assumption that duplicate registration will always replace the old registration in the way you expect. Specific behavior must be verified against the implementation and version in use.
 
-### 9.3. Không chỉnh sửa map trả về
+### 9.3. Do Not Modify the Returned Map
 
-`getRegistrations()` trả về một bản sao. Sửa map này chỉ thay đổi bản sao trong bộ nhớ của caller, không thay đổi catalog. Mọi thay đổi phải đi qua API chính thức.
+`getRegistrations()` returns a copy. Modifying this map only alters the caller's in-memory copy, not the catalog. All changes must go through the official API.
 
-### 9.4. Phối hợp thay đổi catalog
+### 9.4. Coordinate Catalog Changes
 
-Nếu nhiều luồng hoặc nhiều bean có thể cùng thêm/gỡ command, hãy thiết kế một đầu mối quản lý hoặc cơ chế phối hợp chung. Cần tránh tình huống một luồng kiểm tra command chưa tồn tại trong khi luồng khác vừa đăng ký command đó.
+If multiple threads or beans can add or remove commands concurrently, design a single management coordinator or shared coordination mechanism. Prevent races where one thread checks that a command does not exist while another thread just registered it.
 
-Ví dụ manager ở trên dùng `synchronized` để minh họa điều phối các lời gọi đi qua cùng một bean. Với ứng dụng phức tạp hơn, có thể cần khóa theo nhóm command hoặc một workflow tuần tự hóa thay đổi.
+The manager example above uses `synchronized` to illustrate coordinating calls passing through the same bean. For more complex applications, you may need locking per command group or a workflow that serializes updates.
 
-### 9.5. Catalog là trạng thái trong tiến trình
+### 9.5. The Catalog Is In-Process State
 
-Command được đăng ký động nằm trong catalog của ứng dụng đang chạy. Thay đổi đó không tự ghi vào cấu hình hoặc lưu bền qua lần khởi động tiếp theo. Khi ứng dụng khởi động lại, danh sách command được xây dựng lại từ các bean, customizer, resolver và logic khởi tạo của phiên chạy mới.
+Dynamically registered commands reside in the running application's catalog. Those changes are not automatically written to configuration or persisted across restarts. When the application restarts, the command list is rebuilt from beans, customizers, resolvers, and startup initialization logic for the new run.
 
-Nếu trạng thái tính năng cần tồn tại sau restart, hãy lưu trạng thái đó trong cấu hình hoặc kho dữ liệu phù hợp rồi khôi phục command tương ứng trong quá trình khởi động.
+If feature state must survive restarts, store that state in configuration or an appropriate data store and restore corresponding commands during startup.
 
-## 10. Kiểm thử vòng đời đăng ký và gỡ command
+## 10. Testing Registration and Removal Lifecycles
 
-Kiểm thử nên xác minh cả trạng thái catalog lẫn khả năng người dùng gọi command.
+Tests should verify both catalog state and the user's ability to invoke the command.
 
-### 10.1. Kiểm thử CommandRegistration
+### 10.1. Testing CommandRegistration
 
-Có thể kiểm tra registration được tạo với đúng tên, mô tả và option:
+You can verify that the registration is built with the right name, description, and options:
 
 ~~~java
 @Test
@@ -563,7 +563,7 @@ void shouldCreateReportExportRegistration() {
 }
 ~~~
 
-### 10.2. Kiểm thử register và unregister
+### 10.2. Testing register and unregister
 
 ~~~java
 @Test
@@ -582,61 +582,61 @@ void shouldRegisterAndRemoveMaintenanceCommand() {
 }
 ~~~
 
-Test này xác minh catalog nhận và gỡ registration theo tên. Nếu sử dụng Spring Shell auto-configuration, cần có integration test xác nhận command thực sự được phân giải và gọi được trong shell context.
+This test verifies that the catalog accepts and removes a registration by name. If using Spring Shell auto-configuration, write an integration test confirming the command actually resolves and executes in the shell context.
 
-### 10.3. Các trường hợp nên kiểm thử
+### 10.3. Cases Worth Testing
 
-- Command xuất hiện sau khi được đăng ký.
-- Command không còn được phân giải sau khi được gỡ.
-- Đăng ký lặp không tạo ra trạng thái không mong muốn.
-- Gỡ command chưa tồn tại được xử lý theo hành vi của phiên bản.
-- Option và target vẫn hoạt động sau khi đăng ký động.
-- Command chỉ được thêm khi điều kiện nghiệp vụ phù hợp.
-- Command được gỡ khi module hoặc phiên làm việc kết thúc.
-- Lỗi trong lúc tạo registration không làm workflow đánh dấu tính năng đã bật.
-- Các lời gọi đồng thời không làm catalog rơi vào trạng thái không nhất quán.
+- Command appears after registration.
+- Command no longer resolves after removal.
+- Repeated registration does not produce an unintended state.
+- Removing a non-existent command behaves according to your version's semantics.
+- Options and target still work after dynamic registration.
+- Command is added only when business conditions are met.
+- Command is removed when a module or session ends.
+- Errors during registration creation do not cause the workflow to mark the feature as enabled.
+- Concurrent calls do not leave the catalog in an inconsistent state.
 
-Trong kiểm thử tích hợp, có thể gọi command qua cơ chế kiểm thử shell của Spring Shell tương ứng với phiên bản dự án. Chỉ kiểm tra `getRegistrations()` chưa chứng minh parser, target và output đều hoạt động đúng.
+In integration tests, you can invoke commands using Spring Shell's shell testing mechanisms corresponding to your project version. Checking `getRegistrations()` alone does not prove the parser, target, and output all work properly.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi | Biểu hiện | Cách xử lý |
+| Error | Symptom | Resolution |
 |---|---|---|
-| Tạo catalog mới thay vì inject catalog của shell | Đăng ký thành công nhưng shell không thấy command | Dùng bean `CommandCatalog` đang được Spring Shell quản lý |
-| Chỉ tạo `CommandRegistration` nhưng không đăng ký | Command không xuất hiện | Đăng ký qua bean, customizer hoặc `catalog.register(...)` |
-| Gỡ bằng tên không khớp | Command vẫn còn trong catalog | Dùng đúng tên đầy đủ đã đăng ký |
-| Sửa map từ `getRegistrations()` | Shell không thay đổi | Gọi `register` hoặc `unregister` |
-| Đăng ký command trùng nhiều lần | Có thể gặp xung đột hoặc hành vi thay thế không mong muốn | Kiểm tra trạng thái và quản lý vòng đời tập trung |
-| Resolver làm việc nặng | Shell phản hồi chậm khi phân giải command | Giữ `resolve()` nhanh, dùng cache hoặc catalog mutation |
-| Gỡ command nhưng quên dừng workflow | Tác vụ nền vẫn tiếp tục chạy | Quản lý việc dừng tác vụ và giải phóng tài nguyên riêng |
-| Dùng gỡ command thay cho phân quyền | Service có thể vẫn bị gọi từ đường khác | Kiểm tra authorization trong service |
-| Dùng API 3.x trong dự án 4.x | Không biên dịch hoặc không khớp mô hình đăng ký | Đối chiếu migration guide và API của phiên bản đang dùng |
+| Creating a new catalog instead of injecting the shell's catalog | Registration succeeds but the shell does not see the command | Use the `CommandCatalog` bean managed by Spring Shell |
+| Creating `CommandRegistration` without registering it | Command does not appear | Register via bean, customizer, or `catalog.register(...)` |
+| Unregistering with a mismatched name | Command stays in the catalog | Use the exact registered full name |
+| Modifying the map from `getRegistrations()` | Shell does not change | Call `register` or `unregister` |
+| Registering the same command multiple times | Possible conflicts or unintended replacement behavior | Check state and manage lifecycle centrally |
+| Heavy work inside a resolver | Shell responds slowly when resolving commands | Keep `resolve()` fast; use caching or catalog mutation |
+| Removing a command without stopping the workflow | Background tasks keep running | Manage task cancellation and resource cleanup separately |
+| Using command removal in place of authorization | Service can still be called via another path | Enforce authorization checks in the service |
+| Using 3.x APIs in a 4.x project | Fails to compile or mismatches registration model | Consult the migration guide and your version's APIs |
 
-## 12. Bài thực hành: bật và tắt nhóm command báo cáo
+## 12. Practice Exercise: Toggling a Report Command Group
 
-Xây dựng một ứng dụng Spring Shell có service `ReportService` và một nhóm command báo cáo chỉ được đăng ký khi tính năng reporting được bật.
+Build a Spring Shell application with a `ReportService` and a report command group that is only registered when the reporting feature is enabled.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo command registration `report status` và `report export`.
-2. Dùng `CommandCatalog` để đăng ký hai command khi tính năng reporting được bật.
-3. Dùng `getRegistrations()` để kiểm tra command đã tồn tại.
-4. Khi tắt tính năng, gỡ hai command theo tên.
-5. Đảm bảo gọi lại thao tác bật không tạo đăng ký lặp.
-6. Kiểm thử command xuất hiện trong trợ giúp sau khi bật.
-7. Kiểm thử command không còn được phân giải sau khi tắt.
-8. Kiểm tra service vẫn xác thực quyền truy cập khi thực hiện thao tác xuất báo cáo.
+1. Create `report status` and `report export` command registrations.
+2. Use `CommandCatalog` to register both commands when reporting is enabled.
+3. Use `getRegistrations()` to check whether commands already exist.
+4. When disabling the feature, unregister both commands by name.
+5. Ensure calling enable repeatedly does not create duplicate registrations.
+6. Test that commands appear in help after enabling.
+7. Test that commands no longer resolve after disabling.
+8. Verify that the service still enforces access control when exporting reports.
 
-Kịch bản mong đợi:
+Expected scenario:
 
 ~~~text
 shell:> help
-# Chưa có nhóm command report
+# Report command group is not present yet
 
 shell:> feature enable reporting
 
 shell:> help
-# Xuất hiện report status và report export
+# report status and report export appear
 
 shell:> report status
 Reporting is enabled
@@ -647,37 +647,37 @@ Report exported as json
 shell:> feature disable reporting
 
 shell:> help
-# Nhóm command report không còn xuất hiện
+# Report command group no longer appears
 ~~~
 
-Sau khi hoàn thành, bổ sung trường hợp người dùng đang chạy export thì tính năng bị tắt. Xác định rõ việc gỡ command ảnh hưởng tới lần gọi tiếp theo như thế nào và ứng dụng quản lý tác vụ đang chạy ra sao.
+Once complete, add a scenario where the feature is disabled while a user is running an export. Clearly define how command removal affects subsequent invocations and how the application handles the in-progress task.
 
-## 13. Checklist khi quản lý command bằng mã
+## 13. Checklist for Managing Commands Programmatically
 
-- [ ] Chọn đúng phiên bản Spring Shell 3.x và import API từ package tương ứng.
-- [ ] Tạo `CommandRegistration` với tên, mô tả, option và target rõ ràng.
-- [ ] Chọn target phù hợp: method, Function hoặc Consumer.
-- [ ] Dùng catalog bean đang được shell sử dụng.
-- [ ] Đăng ký command bằng bean, customizer hoặc `register(...)` theo đúng vòng đời.
-- [ ] Gỡ command bằng đúng tên hoặc registration object.
-- [ ] Không chỉnh sửa map trả về từ `getRegistrations()` để thay đổi catalog.
-- [ ] Tránh đăng ký lặp và xác định rõ chính sách khi command đã tồn tại.
-- [ ] Phối hợp các thay đổi catalog nếu có nhiều luồng hoặc nhiều bean cùng quản lý.
-- [ ] Giữ `CommandResolver.resolve()` nhanh nếu sử dụng resolver.
-- [ ] Không dùng việc ẩn/gỡ command thay cho authorization ở lớp nghiệp vụ.
-- [ ] Quản lý tác vụ đang chạy và tài nguyên độc lập với việc gỡ command.
-- [ ] Kiểm thử cả catalog, parser, target và output.
-- [ ] Đối chiếu API khi chuyển từ Spring Shell 3.x sang 4.x.
+- [ ] Choose the right Spring Shell 3.x version and import APIs from the corresponding packages.
+- [ ] Create `CommandRegistration` with clear name, description, options, and target.
+- [ ] Choose the right target: method, Function, or Consumer.
+- [ ] Use the catalog bean actively used by the shell.
+- [ ] Register commands via bean, customizer, or `register(...)` according to lifecycle.
+- [ ] Unregister commands using the exact name or registration object.
+- [ ] Do not mutate the map returned by `getRegistrations()` to alter the catalog.
+- [ ] Avoid duplicate registrations and define a clear policy when a command already exists.
+- [ ] Coordinate catalog updates if multiple threads or beans manage it.
+- [ ] Keep `CommandResolver.resolve()` fast if using a resolver.
+- [ ] Do not substitute hiding/removing commands for business-layer authorization.
+- [ ] Manage running tasks and resources independently of command removal.
+- [ ] Test catalog, parser, target, and output.
+- [ ] Check APIs when migrating from Spring Shell 3.x to 4.x.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Trong Spring Shell 3.x, `CommandRegistration` mô tả command và `CommandCatalog` quản lý các registration mà shell có thể phân giải. Ứng dụng có thể đăng ký command như bean ở thời điểm khởi động, tùy biến catalog bằng `CommandCatalogCustomizer`, hoặc thêm/gỡ command động qua `register(...)` và `unregister(...)`.
+In Spring Shell 3.x, `CommandRegistration` describes a command and `CommandCatalog` manages registrations the shell can resolve. Applications can register commands as beans at startup, customize the catalog with `CommandCatalogCustomizer`, or dynamically add/remove commands via `register(...)` and `unregister(...)`.
 
-`CommandResolver` phù hợp khi danh sách command được tính từ một nguồn động mỗi lần phân giải, nhưng cần giữ quá trình đó nhanh. `getRegistrations()` hữu ích để quan sát trạng thái catalog; map trả về là bản sao nên mọi thay đổi phải đi qua API của catalog.
+`CommandResolver` fits when the command list is computed from a dynamic source on each resolution, provided that resolution remains fast. `getRegistrations()` is useful for observing catalog state; the returned map is a copy, so all mutations must go through catalog APIs.
 
-Khi thiết kế vòng đời command, hãy chọn một đầu mối quản lý, dùng tên command ổn định, xử lý đăng ký lặp, phối hợp cập nhật đồng thời và giữ kiểm tra quyền trong service. Việc thêm hoặc gỡ command thay đổi những gì shell có thể gọi trong phiên chạy hiện tại; nó không thay thế quản lý trạng thái nghiệp vụ, dừng tác vụ đang chạy hoặc lưu cấu hình qua lần khởi động sau.
+When designing command lifecycles, choose a single management owner, use stable command names, handle duplicate registrations, coordinate concurrent updates, and keep permission checks inside services. Adding or removing commands changes what the shell can invoke in the current session; it does not replace business state management, stopping running tasks, or persisting settings across restarts.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1 Reference: Command Registration](https://docs.spring.io/spring-shell/docs/3.1.0/docs/index.html)
 - [Spring Shell 3.1 Reference: Command Catalog](https://docs.spring.io/spring-shell/docs/3.1.0/docs/index.html)
@@ -686,4 +686,3 @@ Khi thiết kế vòng đời command, hãy chọn một đầu mối quản lý
 - [Spring Shell 3.1 API: CommandCatalogCustomizer](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/command/CommandCatalogCustomizer.html)
 - [Spring Shell 3.1 API: CommandResolver](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/command/CommandResolver.html)
 - [Spring Shell 3.1 API: CommandContext](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/command/CommandContext.html)
-

@@ -1,30 +1,30 @@
-# Mô hình trạng thái in progress, succeeded và failed
+# The in progress, succeeded, and failed State Model
 
-Một thao tác cấp phát hoặc cập nhật tài nguyên có thể mất nhiều thời gian hơn thời hạn chờ của một request HTTP. Khi nền tảng cho phép xử lý bất đồng bộ, service broker tiếp nhận yêu cầu, trả `202 Accepted` và cung cấp mã `operation` để nền tảng theo dõi. Trong những lần gọi tiếp theo, nền tảng truy vấn endpoint `last_operation` để biết công việc còn chạy, đã thành công hay đã thất bại.
+A resource provisioning or update operation can take longer than an HTTP request's timeout. When the platform permits asynchronous processing, the service broker accepts the request, returns `202 Accepted`, and provides an `operation` identifier for the platform to track. In subsequent calls, the platform queries the `last_operation` endpoint to learn whether the work is still running, succeeded, or failed.
 
-Open Service Broker API (OSB API) chuẩn hóa ba trạng thái operation mà platform cần hiểu: `in progress`, `succeeded` và `failed`. Đây là trạng thái của một lần thực hiện thao tác. Broker thường cần một state machine nội bộ chi tiết hơn để quản lý hàng đợi, worker, retry, lỗi chưa xác định và reconciliation, rồi ánh xạ state nội bộ sang ba giá trị chuẩn của giao thức.
+The Open Service Broker API (OSB API) standardizes three operation states that platforms must understand: `in progress`, `succeeded`, and `failed`. These represent the state of a single operation execution. A broker typically needs a more detailed internal state machine to manage queues, workers, retries, indeterminate errors, and reconciliation, and then maps internal states to the three standard protocol values.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, việc thiết kế state model đúng giúp Spring Cloud Open Service Broker trả lời nhất quán cho Cloud Foundry hoặc platform tương thích OSB API, kể cả khi broker có nhiều replica, worker khởi động lại hoặc backing service phản hồi chậm. Bài học này tập trung vào ý nghĩa trạng thái, vòng đời operation, lưu trạng thái bền vững, polling và cách xử lý chuyển trạng thái an toàn.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, designing the right state model enables Spring Cloud Open Service Broker to respond consistently to Cloud Foundry or any OSB API-compatible platform, even when the broker has multiple replicas, workers restart, or backing services respond slowly. This lesson focuses on state semantics, operation lifecycle, persistent state storage, polling, and safe state transition handling.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của `in progress`, `succeeded` và `failed` theo OSB API.
-- Mô tả state machine nội bộ cho một operation bất đồng bộ.
-- Phân biệt trạng thái operation với trạng thái service instance.
-- Thiết kế operation ID ổn định và lưu trạng thái bền vững.
-- Xử lý polling, `Retry-After`, retry và các trường hợp worker bị dừng.
-- Ngăn chuyển trạng thái sai thứ tự hoặc chạy trùng operation khi có nhiều replica.
-- Ánh xạ state nội bộ sang response `last_operation` một cách nhất quán.
+- Explain the meaning of `in progress`, `succeeded`, and `failed` according to the OSB API.
+- Describe an internal state machine for an asynchronous operation.
+- Distinguish operation state from service instance state.
+- Design stable operation IDs and persist state durably.
+- Handle polling, `Retry-After`, retries, and worker termination cases.
+- Prevent out-of-order state transitions or duplicate operation execution across multiple replicas.
+- Map internal states consistently to the `last_operation` response.
 
-## 1. Vì sao cần mô hình trạng thái operation?
+## 1. Why is an operation state model needed?
 
-Giả sử platform yêu cầu provision một PostgreSQL instance. Broker cần gọi API của nhà cung cấp để tạo database, cấp tài khoản, thiết lập quyền và ghi nhận thông tin kết nối. Các bước này có thể mất vài phút. Nếu broker giữ request HTTP mở cho đến khi hoàn tất, kết nối có thể timeout dù công việc ở phía provider vẫn tiếp tục.
+Suppose the platform requests provisioning a PostgreSQL instance. The broker must call the provider's API to create the database, provision accounts, configure permissions, and record connection information. These steps can take several minutes. If the broker keeps the HTTP request open until completion, the connection may time out even though provider-side work continues.
 
-OSB API cho phép platform thông báo rằng nó chấp nhận xử lý bất đồng bộ bằng query parameter `accepts_incomplete=true`. Khi broker tiếp nhận công việc, broker trả `202 Accepted` và có thể kèm `operation` trong response body. Platform giữ mã này rồi gọi `last_operation` để truy vấn tiến độ.
+The OSB API lets the platform announce that it accepts asynchronous processing via the `accepts_incomplete=true` query parameter. When the broker accepts the work, it returns `202 Accepted` and may include `operation` in the response body. The platform keeps this code and calls `last_operation` to query progress.
 
-Ví dụ request:
+Example request:
 
 ```http
 PUT /v2/service_instances/instance-123?accepts_incomplete=true HTTP/1.1
@@ -40,7 +40,7 @@ Content-Type: application/json
 }
 ```
 
-Response khi broker tiếp nhận:
+Response when the broker accepts:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -52,21 +52,21 @@ Retry-After: 5
 }
 ```
 
-`202 Accepted` có nghĩa broker đã nhận trách nhiệm xử lý request; nó không có nghĩa database đã sẵn sàng. `operation` là mã theo dõi do broker cấp. Nếu broker trả operation ID, platform gửi lại mã đó khi truy vấn trạng thái. Mã này nên được xem là opaque: platform không diễn giải cấu trúc hoặc tự tạo giá trị thay thế.
+`202 Accepted` means the broker has taken responsibility for processing the request; it does not mean the database is ready. `operation` is a tracking code issued by the broker. If the broker returns an operation ID, the platform sends that code back when querying status. This code should be treated as opaque: the platform does not interpret its structure or invent substitute values.
 
-State model giúp broker trả lời được các câu hỏi: công việc đã được lưu chưa, worker nào đang thực hiện, bước nào đã hoàn tất, có thể retry không, và kết quả cuối cùng là gì. Nếu không lưu trạng thái một cách có hệ thống, broker có thể mất dấu công việc khi process restart hoặc trả kết quả khác nhau giữa các replica.
+A state model helps the broker answer: has the job been saved, which worker is executing it, which steps are complete, can it be retried, and what is the final result? Without systematic state persistence, the broker may lose track of work on process restart or return inconsistent answers across replicas.
 
-## 2. Ba trạng thái chuẩn của OSB API
+## 2. The three standard OSB API states
 
-Khi platform gọi endpoint `last_operation`, broker trả `200 OK` với JSON body chứa `state`. Ba giá trị chuẩn cần được hiểu như sau:
+When the platform calls the `last_operation` endpoint, the broker returns `200 OK` with a JSON body containing `state`. The three standard values are understood as follows:
 
-| `state` | Ý nghĩa | Platform nên làm gì? |
+| `state` | Meaning | What should the platform do? |
 |---|---|---|
-| `in progress` | Operation vẫn đang được xử lý hoặc broker chưa xác nhận được kết quả cuối. | Tiếp tục chờ và polling theo chính sách hoặc `Retry-After`. |
-| `succeeded` | Operation đã hoàn tất thành công theo cam kết của broker. | Dừng polling và tiếp tục quy trình vòng đời dịch vụ. |
-| `failed` | Operation đã kết thúc nhưng không thể hoàn thành thành công. | Dừng polling; hiển thị hoặc xử lý lỗi theo kết quả cuối. |
+| `in progress` | The operation is still being processed or the broker has not confirmed a final outcome. | Keep waiting and polling according to policy or `Retry-After`. |
+| `succeeded` | The operation completed successfully per the broker's commitment. | Stop polling and continue the service lifecycle workflow. |
+| `failed` | The operation ended and could not complete successfully. | Stop polling; display or handle the error based on the final result. |
 
-Ví dụ response đang chạy:
+Example in-progress response:
 
 ```http
 HTTP/1.1 200 OK
@@ -75,121 +75,121 @@ Retry-After: 5
 
 {
   "state": "in progress",
-  "description": "Đang tạo database và cấu hình quyền truy cập"
+  "description": "Creating database and configuring access permissions"
 }
 ```
 
-Ví dụ response thành công:
+Example success response:
 
 ```json
 {
   "state": "succeeded",
-  "description": "Database đã sẵn sàng"
+  "description": "Database is ready"
 }
 ```
 
-Ví dụ response thất bại:
+Example failure response:
 
 ```json
 {
   "state": "failed",
-  "description": "Không thể cấp phát tài nguyên theo cấu hình yêu cầu"
+  "description": "Unable to provision resource with the requested configuration"
 }
 ```
 
-`description` là thông tin mô tả tùy chọn, hữu ích cho người vận hành hoặc giao diện platform. Không đưa password, token, stack trace, thông tin hạ tầng nội bộ hoặc nội dung exception thô vào trường này.
+`description` is optional descriptive information useful for operators or the platform UI. Do not put passwords, tokens, stack traces, internal infrastructure details, or raw exception messages into this field.
 
-Điểm quan trọng: `last_operation` thường trả HTTP `200 OK` khi truy vấn trạng thái thành công, kể cả khi giá trị `state` là `failed`. HTTP status ở đây mô tả việc đọc trạng thái; field `state` mô tả kết quả nghiệp vụ của operation đã chạy.
+Important point: `last_operation` normally returns HTTP `200 OK` when querying status succeeds, even if `state` is `failed`. The HTTP status here describes reading the status; the `state` field describes the business outcome of the executed operation.
 
-## 3. State machine nội bộ
+## 3. Internal state machine
 
-Ba giá trị OSB API là giao diện đơn giản cho platform. Bên trong broker, state machine thường cần nhiều trạng thái hơn để mô tả quá trình xử lý.
+The three OSB API values form a simple interface for the platform. Inside the broker, the state machine usually needs more states to describe processing.
 
-Một mô hình nội bộ tham khảo:
+A reference internal model:
 
-| Trạng thái nội bộ | Ý nghĩa | Ánh xạ OSB API |
+| Internal state | Meaning | OSB API mapping |
 |---|---|---|
-| `QUEUED` | Operation đã được lưu và chờ worker nhận. | `in progress` |
-| `RUNNING` | Worker đang thực hiện các bước. | `in progress` |
-| `RETRY_WAIT` | Đang chờ đến thời điểm retry một lỗi tạm thời. | `in progress` |
-| `RECONCILING` | Đang xác minh trạng thái provider sau timeout hoặc lỗi không rõ kết quả. | `in progress` |
-| `SUCCEEDED` | Tất cả điều kiện hoàn tất đã được xác minh. | `succeeded` |
-| `FAILED` | Operation kết thúc thất bại và không còn retry tự động. | `failed` |
-| `CANCELLED` | Operation được hủy theo chính sách nội bộ trước khi hoàn tất. | Thường ánh xạ `failed` nếu hợp đồng không định nghĩa trạng thái hủy riêng. |
+| `QUEUED` | Operation is saved and waiting for a worker to pick it up. | `in progress` |
+| `RUNNING` | Worker is executing the steps. | `in progress` |
+| `RETRY_WAIT` | Waiting until the retry time for a transient error. | `in progress` |
+| `RECONCILING` | Verifying provider state after a timeout or unknown outcome. | `in progress` |
+| `SUCCEEDED` | All completion criteria have been verified. | `succeeded` |
+| `FAILED` | Operation ended in failure with no further automatic retries. | `failed` |
+| `CANCELLED` | Operation was cancelled per internal policy before completion. | Usually mapped to `failed` unless the contract defines a separate cancelled state. |
 
-Các tên trên là trạng thái nội bộ do broker định nghĩa, không phải giá trị `state` được phép trả tùy ý cho platform. Ví dụ, không trả `QUEUED`, `RETRY_WAIT` hoặc `RECONCILING` trong response OSB API; các trạng thái này được ánh xạ thành `in progress`.
+The names above are internal states defined by the broker, not arbitrary `state` values allowed to be returned to the platform. For example, do not return `QUEUED`, `RETRY_WAIT`, or `RECONCILING` in an OSB API response; these states are mapped to `in progress`.
 
-### 3.1. Sơ đồ chuyển trạng thái
+### 3.1. State transition diagram
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED
-    QUEUED --> RUNNING: Worker nhận việc
-    RUNNING --> SUCCEEDED: Xác minh hoàn tất
-    RUNNING --> FAILED: Lỗi không thể retry
-    RUNNING --> RETRY_WAIT: Lỗi tạm thời
-    RETRY_WAIT --> RUNNING: Đến thời điểm thử lại
-    RUNNING --> RECONCILING: Kết quả provider chưa rõ
-    RECONCILING --> SUCCEEDED: Provider xác nhận hoàn tất
-    RECONCILING --> RETRY_WAIT: Xác nhận chưa thực hiện
-    RECONCILING --> FAILED: Không thể phục hồi
+    QUEUED --> RUNNING: Worker claims job
+    RUNNING --> SUCCEEDED: Verify completion
+    RUNNING --> FAILED: Non-retryable error
+    RUNNING --> RETRY_WAIT: Transient error
+    RETRY_WAIT --> RUNNING: Retry time reached
+    RUNNING --> RECONCILING: Provider outcome unknown
+    RECONCILING --> SUCCEEDED: Provider confirms completion
+    RECONCILING --> RETRY_WAIT: Confirmed not executed yet
+    RECONCILING --> FAILED: Unrecoverable
     SUCCEEDED --> [*]
     FAILED --> [*]
 ```
 
-State machine này mô tả một operation. Khi đã chuyển sang `SUCCEEDED` hoặc `FAILED`, operation được xem là terminal. Không đổi một operation terminal trở lại `RUNNING`. Nếu người dùng gửi yêu cầu mới sau khi sửa nguyên nhân lỗi, broker tạo operation mới có ID khác và liên kết nó với instance cùng lịch sử trước đó.
+This state machine describes a single operation. Once transitioned to `SUCCEEDED` or `FAILED`, the operation is considered terminal. Do not transition a terminal operation back to `RUNNING`. If the user submits a new request after fixing the root cause of a failure, the broker creates a new operation with a new ID and links it to the instance and prior history.
 
-### 3.2. Điều kiện chuyển trạng thái
+### 3.2. Transition conditions
 
-Mỗi transition phải có điều kiện rõ ràng:
+Each transition must have clear conditions:
 
-- `QUEUED -> RUNNING`: worker đã claim operation thành công và có lease hoặc cơ chế khóa phù hợp.
-- `RUNNING -> SUCCEEDED`: mọi bước bắt buộc đã hoàn tất, provider state đã được xác nhận và dữ liệu broker đã commit.
-- `RUNNING -> RETRY_WAIT`: lỗi được phân loại là tạm thời, thao tác có thể retry an toàn và còn ngân sách retry.
-- `RUNNING -> RECONCILING`: request provider timeout hoặc kết quả không rõ; chưa thể kết luận thành công hay thất bại.
-- `RECONCILING -> SUCCEEDED`: tra cứu xác nhận provider đã đạt trạng thái mong muốn và broker đã lưu kết quả.
-- `RECONCILING -> RETRY_WAIT`: xác nhận thao tác trước chưa tạo side effect và có thể thử lại an toàn.
-- `RUNNING/RECONCILING -> FAILED`: đã hết chính sách phục hồi hoặc lỗi không thể tiếp tục.
+- `QUEUED -> RUNNING`: a worker successfully claimed the operation and holds an appropriate lease or lock.
+- `RUNNING -> SUCCEEDED`: all required steps completed, provider state is confirmed, and broker data is committed.
+- `RUNNING -> RETRY_WAIT`: the error is classified as transient, the operation can be safely retried, and retry budget remains.
+- `RUNNING -> RECONCILING`: the provider request timed out or its outcome is unclear; neither success nor failure can be concluded yet.
+- `RECONCILING -> SUCCEEDED`: lookup confirms the provider reached the desired state and the broker persisted the result.
+- `RECONCILING -> RETRY_WAIT`: confirmed the previous attempt caused no side effects and can be safely retried.
+- `RUNNING/RECONCILING -> FAILED`: recovery policy is exhausted or the error cannot continue.
 
-Không chuyển sang `SUCCEEDED` chỉ vì worker nhận HTTP 2xx từ một bước trung gian. Phải xác định toàn bộ operation đã đáp ứng mục tiêu và trạng thái broker đã được lưu bền vững.
+Do not transition to `SUCCEEDED` merely because a worker received HTTP 2xx from an intermediate step. You must verify that the entire operation achieved its goal and that broker state is durably persisted.
 
-## 4. Operation state khác instance state
+## 4. Operation state vs. instance state
 
-Một service instance có vòng đời riêng với operation đang tác động lên nó. Hai trạng thái có liên quan nhưng không đồng nhất.
+A service instance has its own lifecycle separate from the operation acting on it. The two states are related but not identical.
 
-Ví dụ, provision operation có thể `FAILED` nhưng instance record vẫn cần được giữ ở trạng thái `PROVISION_FAILED` hoặc `CLEANUP_REQUIRED` để broker xử lý tài nguyên tạo dở. Với update, operation `FAILED` có thể đi cùng instance vẫn `ACTIVE` nếu cấu hình cũ được xác minh; cũng có thể đi cùng instance `DEGRADED` nếu provider đã thay đổi một phần.
+For example, a provision operation may be `FAILED` while the instance record still needs to remain in `PROVISION_FAILED` or `CLEANUP_REQUIRED` so the broker can clean up partially created resources. For an update, a `FAILED` operation may leave the instance `ACTIVE` if the previous configuration is verified intact, or `DEGRADED` if the provider applied partial changes.
 
-| Operation | Instance | Diễn giải |
+| Operation | Instance | Interpretation |
 |---|---|---|
-| `in progress` | `PROVISIONING` | Đang tạo instance. |
-| `succeeded` | `ACTIVE` | Provision đã hoàn tất và instance sẵn sàng. |
-| `failed` | `PROVISION_FAILED` | Provision thất bại; có thể cần cleanup. |
-| `in progress` | `UPDATING` | Đang cập nhật instance hiện có. |
-| `failed` | `ACTIVE` | Update thất bại nhưng cấu hình cũ đã được xác minh còn dùng được. |
-| `failed` | `DEGRADED` | Update thất bại và tài nguyên đang ở trạng thái một phần. |
-| `succeeded` | `DEPROVISIONED` | Deprovision đã hoàn tất. |
+| `in progress` | `PROVISIONING` | Creating the instance. |
+| `succeeded` | `ACTIVE` | Provisioning completed and the instance is ready. |
+| `failed` | `PROVISION_FAILED` | Provisioning failed; cleanup may be needed. |
+| `in progress` | `UPDATING` | Updating an existing instance. |
+| `failed` | `ACTIVE` | Update failed, but the old configuration is verified usable. |
+| `failed` | `DEGRADED` | Update failed and the resource is in a partial state. |
+| `succeeded` | `DEPROVISIONED` | Deprovisioning completed. |
 
-Các trạng thái instance trong bảng là ví dụ nội bộ. Không nên dùng `last_operation` để thay thế API truy xuất instance hoặc để biểu diễn mọi chi tiết health của tài nguyên. Platform hỏi operation để biết kết quả một lần thực hiện; broker dùng instance record để quản lý vòng đời và quyền thao tác tiếp theo.
+The instance states in the table are internal examples. Do not use `last_operation` to replace an instance-fetch API or to expose every resource health detail. The platform queries the operation to know the outcome of a single execution; the broker uses the instance record to manage lifecycle and authorize subsequent actions.
 
-## 5. Operation ID và cấu trúc dữ liệu cần lưu
+## 5. Operation ID and data structure to store
 
-Operation ID giúp liên kết response `202`, worker, provider request và những lần polling. Một operation record tối thiểu có thể chứa:
+An operation ID links the `202` response, workers, provider requests, and polling calls. A minimal operation record may contain:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `operation_id` | ID duy nhất, ổn định và opaque cho platform. |
-| `instance_id` | Instance mà operation tác động. |
-| `type` | `provision`, `update` hoặc `deprovision`. |
-| `state` | Trạng thái nội bộ hiện tại. |
-| `attempt` | Số lần worker thực hiện hoặc retry. |
-| `created_at`, `updated_at` | Thời điểm tạo và cập nhật. |
-| `next_attempt_at` | Thời điểm được phép retry nếu đang chờ. |
-| `provider_operation_id` | ID theo dõi ở provider nếu có. |
-| `last_error_code` | Mã lỗi đã chuẩn hóa, không chứa secret. |
-| `description` | Mô tả an toàn có thể trả về platform. |
-| `version` | Phiên bản bản ghi để optimistic locking. |
+| `operation_id` | Unique, stable ID that is opaque to the platform. |
+| `instance_id` | The instance affected by the operation. |
+| `type` | `provision`, `update`, or `deprovision`. |
+| `state` | Current internal state. |
+| `attempt` | Number of worker executions or retries. |
+| `created_at`, `updated_at` | Creation and update timestamps. |
+| `next_attempt_at` | Timestamp when retry is allowed if waiting. |
+| `provider_operation_id` | Provider-side tracking ID, if available. |
+| `last_error_code` | Normalized error code, containing no secrets. |
+| `description` | Safe description that can be returned to the platform. |
+| `version` | Record version for optimistic locking. |
 
-Ví dụ JSON nội bộ:
+Example internal JSON:
 
 ```json
 {
@@ -205,31 +205,31 @@ Ví dụ JSON nội bộ:
 }
 ```
 
-Đây là cấu trúc minh họa trong kho dữ liệu broker, không phải response `last_operation` gửi cho platform. Response giao thức chỉ công bố các trường mà OSB API quy định, chẳng hạn `state` và `description`.
+This is an illustrative structure in the broker's data store, not the `last_operation` response sent to the platform. Protocol responses expose only the fields defined by the OSB API, such as `state` and `description`.
 
-### 5.1. Lưu operation bền vững
+### 5.1. Persisting operations durably
 
-Không chỉ giữ operation trong `Map` hoặc biến trong bộ nhớ của JVM. Nếu process restart, broker sẽ mất trạng thái và không thể trả lời polling. Hãy lưu operation vào database hoặc một kho lưu trữ bền vững, đồng thời liên kết operation với instance.
+Do not keep operations only in a `Map` or in-memory JVM variables. If the process restarts, the broker loses state and cannot answer polling calls. Persist operations in a database or durable store and link each operation to its instance.
 
-Khi nhận request async, thứ tự cơ bản nên là:
+When receiving an async request, the basic sequence should be:
 
-1. Xác minh request và kiểm tra idempotency.
-2. Ghi instance/operation ở trạng thái ban đầu trong transaction.
-3. Ghi sự kiện cần phát tới worker bằng transactional outbox hoặc cơ chế bền vững tương đương.
-4. Commit transaction.
-5. Phát công việc cho worker và trả `202 Accepted` cùng operation ID.
+1. Validate the request and check idempotency.
+2. Write the instance/operation in its initial state inside a transaction.
+3. Write the event to dispatch to the worker via a transactional outbox or equivalent durable mechanism.
+4. Commit the transaction.
+5. Dispatch the work to the worker and return `202 Accepted` with the operation ID.
 
-Nếu broker trả `202` trước khi lưu operation thành công, platform có thể polling một ID không tồn tại. Nếu lưu operation nhưng mất sự kiện đưa vào queue, công việc có thể bị treo; outbox hoặc một cơ chế quét các operation `QUEUED` giúp khôi phục tình huống đó.
+If the broker returns `202` before saving the operation succeeds, the platform may poll a nonexistent ID. If it saves the operation but loses the queue event, the job may hang; an outbox or a mechanism that scans `QUEUED` operations helps recover from that scenario.
 
-### 5.2. Một operation đang hoạt động trên một instance
+### 5.2. One active operation per instance
 
-Với các thao tác có thể xung đột, broker nên tuần tự hóa operation theo instance. Ví dụ, không nên đồng thời chạy update plan và deprovision trên cùng một instance nếu chưa có quy tắc điều phối rõ ràng.
+For operations that can conflict, the broker should serialize operations per instance. For example, do not run a plan update and a deprovision concurrently on the same instance without explicit coordination rules.
 
-Có thể dùng unique constraint hoặc khóa logic cho operation chưa terminal, kết hợp transaction và version. Khi worker claim một operation, nó cần ghi nhận lease/owner và thời hạn lease. Nếu worker chết, lease hết hạn để worker khác có thể tiếp quản sau khi kiểm tra trạng thái provider.
+You can use a unique constraint or logical lock for non-terminal operations, combined with transactions and versions. When a worker claims an operation, it must record a lease/owner and lease expiration. If the worker dies, the lease expires so another worker can take over after checking provider state.
 
-## 6. Endpoint `last_operation` và polling
+## 6. The `last_operation` endpoint and polling
 
-Sau khi nhận `202 Accepted`, platform gọi:
+After receiving `202 Accepted`, the platform calls:
 
 ```http
 GET /v2/service_instances/instance-123/last_operation?service_id=postgres-service&plan_id=standard-plan&operation=provision-2026-000123 HTTP/1.1
@@ -237,9 +237,9 @@ X-Broker-API-Version: 2.17
 Authorization: Basic <credentials>
 ```
 
-Broker cần xác định đúng operation bằng instance ID cùng các query parameter theo hợp đồng. `service_id` và `plan_id` phải được kiểm tra theo thông tin instance/operation đã lưu; `operation` phải trỏ tới operation tương ứng nếu broker đã trả ID đó.
+The broker must locate the right operation using the instance ID and query parameters per contract. `service_id` and `plan_id` must be validated against the stored instance/operation; `operation` must point to the matching operation if the broker returned that ID.
 
-Nếu operation đang chạy, response có thể gồm:
+If the operation is running, the response may include:
 
 ```http
 HTTP/1.1 200 OK
@@ -248,65 +248,65 @@ Retry-After: 5
 
 {
   "state": "in progress",
-  "description": "Đang chờ nhà cung cấp hoàn tất cấp phát"
+  "description": "Waiting for provider to finish provisioning"
 }
 ```
 
-Nếu operation đã kết thúc, broker trả `succeeded` hoặc `failed`. Các lần polling lặp sau khi terminal nên nhận cùng kết quả cuối cho operation đó. Không trả kết quả của operation mới nhất nếu platform đang hỏi một operation ID cũ.
+If the operation has finished, the broker returns `succeeded` or `failed`. Repeated polls after a terminal state should receive the same final result for that operation. Do not return the result of the latest operation if the platform is asking about an older operation ID.
 
-### 6.1. Retry-After và tần suất polling
+### 6.1. Retry-After and polling frequency
 
-`Retry-After` gợi ý khoảng thời gian platform nên chờ trước lần polling kế tiếp. Broker có thể điều chỉnh giá trị theo loại thao tác, tải hệ thống hoặc thời gian dự kiến hoàn tất. Platform vẫn có thể áp dụng chính sách polling riêng; broker nên trả giá trị thực tế và tránh khuyến khích polling liên tục.
+`Retry-After` suggests how long the platform should wait before the next poll. The broker can tune the value based on operation type, system load, or expected completion time. The platform may still apply its own polling policy; the broker should return realistic values and avoid encouraging tight polling loops.
 
-Polling quá dày gây tải lên broker và database nhưng không làm provider hoàn tất nhanh hơn. Có thể dùng khoảng chờ tăng dần, có giới hạn và jitter ở phía client. Ở phía broker, endpoint `last_operation` nên đọc dữ liệu trạng thái nhanh, không gọi provider đồng bộ trong mỗi lần polling nếu worker đã chịu trách nhiệm cập nhật state.
+Polling too aggressively adds load to the broker and database without making the provider finish any faster. Clients can use bounded exponential backoff with jitter. On the broker side, the `last_operation` endpoint should read status data quickly without calling the provider synchronously on every poll when workers are already responsible for updating state.
 
-### 6.2. Operation ID tùy chọn và giới hạn một operation
+### 6.2. Optional operation ID and single-operation constraint
 
-OSB API cho phép response async có thể không chứa `operation` trong một số cách triển khai. Nếu broker không trả operation ID, broker phải bảo đảm có thể xác định duy nhất operation cần theo dõi cho instance theo hợp đồng, thường bằng cách chỉ cho phép một operation đang hoạt động tại một thời điểm. Nếu trả ID, hãy dùng ID đó để tra cứu chính xác, đặc biệt khi lịch sử instance có nhiều operation.
+The OSB API allows async responses to omit `operation` in some implementations. If the broker does not return an operation ID, it must ensure it can uniquely identify the operation to track for the instance per contract, typically by allowing only one active operation at a time. If an ID is returned, use it for exact lookup, especially when an instance's history contains multiple operations.
 
-Không dùng `operation` làm secret thay thế xác thực. Endpoint `last_operation` vẫn phải được bảo vệ bằng cơ chế xác thực broker và kiểm tra quyền phù hợp.
+Do not use `operation` as a secret in place of authentication. The `last_operation` endpoint must still be protected by broker authentication and proper authorization checks.
 
-## 7. Retry, timeout và kết quả chưa xác định
+## 7. Retries, timeouts, and indeterminate outcomes
 
-Một lỗi mạng không nhất thiết đồng nghĩa operation thất bại. Ví dụ, provider đã tạo database nhưng response bị mất. Nếu broker đánh dấu `FAILED` ngay khi timeout, platform có thể tin rằng tài nguyên không tồn tại trong khi tài nguyên thực tế đã được tạo.
+A network error does not necessarily mean the operation failed. For example, the provider created the database, but the response was lost. If the broker marks `FAILED` immediately on timeout, the platform may believe the resource does not exist when it actually does.
 
-### 7.1. Phân loại lỗi
+### 7.1. Error classification
 
-| Loại lỗi | Ví dụ | Hành động state |
+| Error type | Example | State action |
 |---|---|---|
-| Lỗi vĩnh viễn | Plan không hỗ trợ, parameters sai, quyền bị từ chối | Chuyển `FAILED` sau khi xác định không có side effect cần xử lý. |
-| Lỗi tạm thời có thể retry | Provider trả 429/503, kết nối bị từ chối trước khi gửi request | Chuyển `RETRY_WAIT`, sau đó quay lại `RUNNING` khi đủ điều kiện. |
-| Kết quả không xác định | Timeout sau khi gửi lệnh, mất response | Chuyển `RECONCILING`; tra cứu provider trước khi retry. |
-| Lỗi một phần | Tạo database thành công nhưng tạo user thất bại | Tiếp tục bước có thể retry, compensation hoặc kết thúc `FAILED` sau khi cleanup/đối soát. |
+| Permanent error | Unsupported plan, invalid parameters, permission denied | Transition to `FAILED` after confirming no side effects need handling. |
+| Retryable transient error | Provider returns 429/503, connection refused before sending request | Transition to `RETRY_WAIT`, then return to `RUNNING` when eligible. |
+| Indeterminate outcome | Timeout after sending command, lost response | Transition to `RECONCILING`; query provider before retrying. |
+| Partial error | Database creation succeeded, but user creation failed | Resume retryable step, compensate, or finish as `FAILED` after cleanup/reconciliation. |
 
-### 7.2. Backoff và giới hạn retry
+### 7.2. Backoff and retry limits
 
-Với lỗi tạm thời, broker có thể dùng exponential backoff, ví dụ 1, 2, 4, 8 giây, kết hợp jitter và giới hạn số lần thử. Cần tôn trọng `Retry-After` của provider nếu có. Mỗi lần retry phải dùng idempotency key hoặc thao tác có thể xác định trạng thái trước khi thực hiện.
+For transient errors, the broker can use exponential backoff—for example 1, 2, 4, 8 seconds—with jitter and a maximum attempt count. Respect the provider's `Retry-After` header if present. Every retry must use an idempotency key or an operation that checks state before executing.
 
-Khi hết ngân sách retry, broker không nên để operation ở `in progress` vô thời hạn. Nó cần xác định kết quả cuối, ghi lỗi và chuyển `FAILED`, hoặc giữ `RECONCILING` nếu vẫn chưa thể khẳng định trạng thái và có quy trình vận hành rõ ràng. Một operation không thể ở trạng thái trung gian mãi mà không có timeout, cảnh báo hoặc cơ chế xử lý.
+When the retry budget is exhausted, the broker must not leave the operation `in progress` indefinitely. It needs to determine a final outcome, record the error, and transition to `FAILED`, or remain in `RECONCILING` if the state still cannot be confirmed and there is a clear operational procedure. An operation cannot stay in an intermediate state forever without a timeout, alert, or handling mechanism.
 
-### 7.3. Terminal state không được hồi sinh
+### 7.3. Terminal states must not be resurrected
 
-Sau khi operation chuyển `SUCCEEDED` hoặc `FAILED`, không sửa lại cùng operation thành `RUNNING` để thực hiện một lần thử mới. Hãy tạo operation mới cho một lần thử mới, giữ liên kết tới operation trước để audit và tránh làm thay đổi lịch sử platform đã quan sát.
+Once an operation transitions to `SUCCEEDED` or `FAILED`, do not mutate that same operation back to `RUNNING` for a new attempt. Create a new operation for a new attempt, keeping a link to the prior operation for auditing and to avoid altering history already observed by the platform.
 
-## 8. Đồng bộ state giữa worker và nhiều replica
+## 8. Synchronizing state across workers and multiple replicas
 
-Trong môi trường triển khai thực tế, broker có thể chạy nhiều replica và worker. Hai worker có thể cùng nhận một thông điệp do queue giao lại, hoặc một worker cũ tiếp tục chạy sau khi lease đã được worker mới tiếp quản.
+In real deployments, a broker may run multiple replicas and workers. Two workers might receive the same message due to queue redelivery, or a stale worker might keep running after a new worker has taken over the lease.
 
-Các kỹ thuật thường dùng:
+Common techniques:
 
-- **Atomic claim:** cập nhật `QUEUED -> RUNNING` có điều kiện trong transaction để chỉ một worker claim thành công.
-- **Lease:** lưu owner và thời điểm hết hạn; worker gia hạn lease khi còn thực hiện.
-- **Optimistic locking:** tăng `version` mỗi lần cập nhật và từ chối ghi nếu version đã thay đổi.
-- **Unique constraint:** ngăn tạo nhiều operation đang hoạt động xung đột cho cùng instance.
-- **Fencing token:** cấp số phiên bản tăng dần cho worker claim; provider adapter hoặc kho dữ liệu có thể từ chối tác vụ từ worker cũ khi hệ thống hỗ trợ.
-- **Idempotent step:** mỗi bước provider có key ổn định để queue redelivery không tạo side effect lặp.
+- **Atomic claim:** conditionally update `QUEUED -> RUNNING` in a transaction so only one worker claims successfully.
+- **Lease:** store owner and expiration time; the worker renews the lease while executing.
+- **Optimistic locking:** increment `version` on every update and reject writes if the version changed.
+- **Unique constraint:** prevent creating multiple conflicting active operations for the same instance.
+- **Fencing token:** issue a monotonically increasing version number when a worker claims a job; the provider adapter or data store can reject actions from older workers when supported.
+- **Idempotent step:** each provider step uses a stable key so queue redelivery does not create duplicate side effects.
 
-Không dựa vào `synchronized` trong Java để điều phối giữa nhiều JVM. Khóa trong bộ nhớ chỉ có hiệu lực trong một process.
+Do not rely on Java `synchronized` to coordinate across multiple JVMs. In-memory locks only apply within a single process.
 
-### 8.1. Kiểm soát chuyển trạng thái có điều kiện
+### 8.1. Conditional state transition control
 
-Ví dụ SQL minh họa claim một operation:
+Illustrative SQL to claim an operation:
 
 ```sql
 UPDATE broker_operation
@@ -320,15 +320,15 @@ WHERE operation_id = :operationId
   AND version = :expectedVersion;
 ```
 
-Worker chỉ được thực hiện khi số dòng cập nhật là một. Nếu không có dòng nào thay đổi, operation đã được worker khác claim hoặc trạng thái đã đổi; worker hiện tại phải đọc lại thay vì tiếp tục.
+The worker may proceed only when the updated row count is one. If zero rows changed, the operation was already claimed by another worker or its state changed; the current worker must re-read rather than proceed.
 
-Khi ghi kết quả, cũng cần kiểm tra operation chưa terminal và version/lease còn hợp lệ. Điều này ngăn một worker cũ ghi đè kết quả của worker mới.
+When writing results, also check that the operation is not terminal and that the version/lease is still valid. This prevents a stale worker from overwriting a newer worker's result.
 
-## 9. Ánh xạ state nội bộ sang OSB response trong Spring
+## 9. Mapping internal state to OSB responses in Spring
 
-Trong Spring Cloud Open Service Broker, handler hoặc thành phần service tương ứng cung cấp kết quả cho endpoint `last_operation`. Cách khai báo model và response phụ thuộc phiên bản thư viện; state mapping nên được gom trong một thành phần riêng để tránh mỗi handler trả một cách khác nhau.
+In Spring Cloud Open Service Broker, the corresponding handler or service component supplies results for the `last_operation` endpoint. Model and response declarations depend on the library version; state mapping should be centralized in one component so handlers do not return inconsistent formats.
 
-Ví dụ model nội bộ:
+Example internal model:
 
 ```java
 public enum OperationStatus {
@@ -349,7 +349,7 @@ public record OperationRecord(
 ) {}
 ```
 
-Ví dụ hàm ánh xạ khái niệm:
+Conceptual mapping function example:
 
 ```java
 public String toOsbState(OperationStatus status) {
@@ -361,28 +361,28 @@ public String toOsbState(OperationStatus status) {
 }
 ```
 
-Đây là ví dụ domain mapping, không phải lớp response chính thức của Spring Cloud Open Service Broker. Khi triển khai, dùng kiểu trạng thái và builder/constructor mà phiên bản thư viện đang sử dụng cung cấp. Không để logic mapping rải rác trong repository, worker và controller.
+This is a domain mapping example, not the official Spring Cloud Open Service Broker response class. When implementing, use the state enum and builder/constructor provided by your version of the library. Do not scatter mapping logic across repositories, workers, and controllers.
 
-### 9.1. Đọc trạng thái nhanh, không thực thi lại công việc
+### 9.1. Read state quickly without re-executing work
 
-Handler `last_operation` nên đọc operation đã lưu và tạo response. Nó không nên khởi động lại provision/update chỉ vì platform polling. Công việc được thực hiện bởi worker hoặc coordinator; endpoint polling chỉ phản ánh state hiện tại.
+The `last_operation` handler should read the stored operation and build a response. It must not restart provisioning/updating simply because the platform is polling. Work is performed by workers or coordinators; the polling endpoint only reflects the current state.
 
-Nếu không tìm thấy operation ID hoặc operation không thuộc instance/service/plan trong request, broker phải trả lỗi phù hợp với hợp đồng endpoint. Không trả trạng thái của một operation khác chỉ để tránh lỗi `404` hoặc xung đột.
+If the operation ID is not found or does not belong to the instance/service/plan in the request, the broker must return an error conforming to the endpoint contract. Do not return another operation's state just to avoid a `404` or conflict.
 
-### 9.2. Bảo vệ description và log
+### 9.2. Protecting descriptions and logs
 
-Description nên được chuẩn hóa từ mã lỗi hoặc trạng thái nghiệp vụ. Log có thể chứa correlation ID, operation ID, loại thao tác, attempt và provider request ID, nhưng phải loại bỏ credentials, token và secret trong parameters hoặc response provider.
+Descriptions should be normalized from error codes or business states. Logs can include correlation ID, operation ID, operation type, attempt, and provider request ID, but must strip credentials, tokens, and secrets from parameters or provider responses.
 
-## 10. Ví dụ hoàn chỉnh: provision từ QUEUED đến SUCCEEDED
+## 10. Complete example: provision from QUEUED to SUCCEEDED
 
-Giả sử platform yêu cầu tạo PostgreSQL instance và cho phép async:
+Suppose the platform requests creating a PostgreSQL instance and permits async:
 
-1. Broker xác thực request, kiểm tra service/plan/parameters và idempotency.
-2. Broker ghi instance `PROVISIONING` và operation `QUEUED` vào database trong transaction.
-3. Broker ghi sự kiện outbox để worker nhận việc, commit transaction rồi trả `202 Accepted` cùng operation ID.
-4. Worker claim operation bằng atomic update, chuyển state sang `RUNNING` và gọi provider.
-5. Provider tạo database. Worker lưu provider resource ID, credentials reference an toàn và cập nhật instance `ACTIVE` cùng operation `SUCCEEDED`.
-6. Platform gọi `last_operation`; broker trả `200 OK` với `state: succeeded`.
+1. The broker authenticates the request, validates service/plan/parameters, and checks idempotency.
+2. The broker writes the instance as `PROVISIONING` and the operation as `QUEUED` into the database within a transaction.
+3. The broker writes an outbox event so a worker can pick up the job, commits the transaction, and returns `202 Accepted` with the operation ID.
+4. A worker claims the operation via atomic update, transitions state to `RUNNING`, and calls the provider.
+5. The provider creates the database. The worker stores the provider resource ID, a secure credentials reference, and updates the instance to `ACTIVE` and the operation to `SUCCEEDED`.
+6. The platform calls `last_operation`; the broker returns `200 OK` with `state: succeeded`.
 
 ```mermaid
 sequenceDiagram
@@ -394,70 +394,70 @@ sequenceDiagram
     participant Provider
 
     Platform->>Broker: PUT instance?accepts_incomplete=true
-    Broker->>DB: Lưu instance + operation QUEUED + outbox
+    Broker->>DB: Save instance + operation QUEUED + outbox
     DB-->>Broker: Commit
     Broker-->>Platform: 202 + operation ID
     Worker->>DB: Claim QUEUED -> RUNNING
-    DB-->>Worker: Claim thành công
-    Worker->>Provider: Tạo database
+    DB-->>Worker: Claim succeeded
+    Worker->>Provider: Create database
     Provider-->>Worker: Resource ID
-    Worker->>DB: Lưu instance ACTIVE + operation SUCCEEDED
+    Worker->>DB: Save instance ACTIVE + operation SUCCEEDED
     Platform->>Broker: GET last_operation?operation=...
-    Broker->>DB: Đọc operation
+    Broker->>DB: Read operation
     DB-->>Broker: SUCCEEDED
     Broker-->>Platform: 200 + state=succeeded
 ```
 
-Nếu provider trả lỗi tạm thời, worker có thể chuyển operation sang `RETRY_WAIT` và ghi `next_attempt_at`. Nếu provider timeout sau khi nhận lệnh, worker chuyển `RECONCILING`, tra cứu resource trước khi thử lại. Nếu lỗi vĩnh viễn và không còn side effect cần xử lý, operation chuyển `FAILED`; instance được giữ ở trạng thái nội bộ phản ánh đúng kết quả cấp phát.
+If the provider returns a transient error, the worker can transition the operation to `RETRY_WAIT` and record `next_attempt_at`. If the provider times out after receiving the command, the worker transitions to `RECONCILING` and queries the resource before retrying. If the error is permanent and no side effects remain to handle, the operation transitions to `FAILED`; the instance is kept in an internal state accurately reflecting the provisioning outcome.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-- **Trả `202` trước khi lưu operation:** platform nhận mã theo dõi nhưng broker không có dữ liệu để polling sau restart.
-- **Chỉ lưu state trong bộ nhớ:** replica khác không đọc được trạng thái và process restart làm mất operation.
-- **Trả state nội bộ ra giao thức:** platform nhận `QUEUED` hoặc `RETRY_WAIT` thay vì một trong ba giá trị OSB API.
-- **Đánh dấu `succeeded` quá sớm:** một bước trung gian thành công nhưng provider hoặc broker chưa commit toàn bộ kết quả.
-- **Đánh dấu `failed` ngay khi timeout:** provider có thể đã hoàn thành thao tác; cần reconciliation trước.
-- **Cho terminal operation chạy lại:** lịch sử platform quan sát thay đổi và side effect có thể bị nhân đôi.
-- **Polling kích hoạt lại worker:** mỗi lần platform hỏi trạng thái lại tạo một tác vụ mới.
-- **Không khóa theo instance:** update và deprovision có thể chạy đồng thời, làm trạng thái và tài nguyên không nhất quán.
-- **Không có timeout hoặc cảnh báo cho operation treo:** platform polling mãi nhưng broker không bao giờ kết thúc công việc.
-- **Đưa secret vào description:** thông tin xác thực bị lộ qua response hoặc log.
+- **Returning `202` before saving the operation:** the platform receives a tracking ID, but the broker has no data to answer polls after a restart.
+- **Keeping state only in memory:** other replicas cannot read the state and process restarts lose operations.
+- **Exposing internal states on the protocol:** the platform receives `QUEUED` or `RETRY_WAIT` instead of one of the three OSB API values.
+- **Marking `succeeded` too early:** an intermediate step succeeded, but the provider or broker has not committed the complete result.
+- **Marking `failed` immediately on timeout:** the provider may have finished the operation; reconciliation is required first.
+- **Re-running a terminal operation:** platform-observed history changes and side effects may be duplicated.
+- **Polling re-triggers the worker:** each time the platform checks status, a new task is created.
+- **No per-instance locking:** update and deprovision can run concurrently, leaving state and resources inconsistent.
+- **No timeouts or alerts for stuck operations:** the platform polls forever while the broker never finishes the work.
+- **Putting secrets in descriptions:** credentials leak via responses or logs.
 
-## 12. Checklist triển khai state model
+## 12. State model implementation checklist
 
-- [ ] `202 Accepted` chỉ được trả sau khi operation được lưu bền vững.
-- [ ] Operation ID ổn định, opaque và liên kết đúng instance.
-- [ ] State nội bộ có transition và điều kiện chuyển rõ ràng.
-- [ ] Chỉ `in progress`, `succeeded`, `failed` được trả trong field `state` của OSB API.
-- [ ] Terminal state không bị hồi sinh; retry mới dùng operation mới.
-- [ ] `last_operation` đọc state, không thực thi lại công việc.
-- [ ] `Retry-After` và chính sách polling phù hợp với thời gian xử lý.
-- [ ] Worker claim operation nguyên tử và có lease/locking khi chạy nhiều replica.
-- [ ] Operation và trạng thái instance được lưu trong kho bền vững.
-- [ ] Timeout không bị đánh đồng với thất bại chắc chắn; có reconciliation.
-- [ ] Retry có giới hạn, backoff, jitter và idempotency.
-- [ ] Instance state được quản lý riêng với operation state.
-- [ ] Description và log không chứa secret hoặc dữ liệu nhạy cảm.
-- [ ] Có kiểm thử worker restart, queue redelivery, request lặp và race condition.
+- [ ] `202 Accepted` is returned only after the operation is durably persisted.
+- [ ] Operation ID is stable, opaque, and properly linked to the instance.
+- [ ] Internal states have clear transitions and transition conditions.
+- [ ] Only `in progress`, `succeeded`, and `failed` are returned in the OSB API `state` field.
+- [ ] Terminal states are never resurrected; new retries use new operations.
+- [ ] `last_operation` reads state without re-executing work.
+- [ ] `Retry-After` and polling policy match processing duration.
+- [ ] Workers claim operations atomically with leases/locking across multiple replicas.
+- [ ] Operation and instance states are persisted in a durable store.
+- [ ] Timeouts are not equated with certain failure; reconciliation is implemented.
+- [ ] Retries have bounds, backoff, jitter, and idempotency.
+- [ ] Instance state is managed separately from operation state.
+- [ ] Descriptions and logs contain no secrets or sensitive data.
+- [ ] Tests cover worker restarts, queue redelivery, duplicate requests, and race conditions.
 
-## 13. Bài tập tự luyện
+## 13. Practice exercises
 
-### Bài tập 1: Ánh xạ trạng thái
+### Exercise 1: State mapping
 
-Một operation nội bộ đang ở `RETRY_WAIT` vì provider trả `503`. Platform gọi `last_operation`. Hãy xác định giá trị `state` nào cần trả và giải thích vì sao không trả `failed` ngay.
+An internal operation is in `RETRY_WAIT` because the provider returned `503`. The platform calls `last_operation`. Determine which `state` value should be returned and explain why `failed` should not be returned immediately.
 
-### Bài tập 2: Timeout không rõ kết quả
+### Exercise 2: Timeout with unknown outcome
 
-Worker gọi provider để tạo database, sau đó timeout. Hãy mô tả các bước chuyển trạng thái và cách broker xác minh provider trước khi retry.
+A worker calls the provider to create a database, and then times out. Describe the state transitions and how the broker verifies the provider before retrying.
 
-### Bài tập 3: Hai worker cùng claim
+### Exercise 3: Two workers claiming simultaneously
 
-Queue giao cùng một message cho hai worker. Hãy giải thích vì sao atomic claim hoặc optimistic locking cần thiết, và điều kiện nào cho phép một worker tiếp tục thực hiện.
+A queue delivers the same message to two workers. Explain why atomic claims or optimistic locking are necessary, and what condition allows one worker to proceed.
 
-### Bài tập 4: Operation terminal
+### Exercise 4: Terminal operation
 
-Một operation đã `FAILED` do quota không đủ. Người dùng tăng quota và yêu cầu provision lại. Vì sao broker nên tạo operation ID mới thay vì đổi operation cũ về `RUNNING`?
+An operation reached `FAILED` due to insufficient quota. The user increases the quota and requests provisioning again. Why should the broker create a new operation ID instead of changing the old operation back to `RUNNING`?
 
-## Kết luận
+## Conclusion
 
-`in progress`, `succeeded` và `failed` là ba trạng thái chuẩn để platform hiểu kết quả một operation bất đồng bộ. Broker cần một state machine nội bộ chi tiết hơn, lưu operation bền vững, kiểm soát worker và ánh xạ state nhất quán qua `last_operation`. Việc tách operation state khỏi instance state, xử lý timeout bằng reconciliation, giữ terminal state bất biến và thiết kế retry idempotent giúp Spring Cloud Service Broker vận hành đúng khi có nhiều replica, provider chậm hoặc worker bị gián đoạn.
+`in progress`, `succeeded`, and `failed` are the three standard states enabling a platform to understand the outcome of an asynchronous operation. The broker needs a more detailed internal state machine, durable operation persistence, worker control, and consistent state mapping via `last_operation`. Separating operation state from instance state, handling timeouts through reconciliation, keeping terminal states immutable, and designing idempotent retries allow Spring Cloud Service Broker to operate reliably with multiple replicas, slow providers, or interrupted workers.

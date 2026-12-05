@@ -1,12 +1,12 @@
-# Xóa bằng deleteById, delete và deleteAll
+# Deleting with deleteById, delete, and deleteAll
 
-Repository trong Spring Data KeyValue cung cấp các thao tác xóa ở mức entity thông qua những phương thức quen thuộc của `CrudRepository`. Ba nhóm thường dùng là xóa theo ID (`deleteById`), xóa entity đã có (`delete`) và xóa nhiều hoặc toàn bộ dữ liệu (`deleteAll`). Tên phương thức khá gần nhau, nhưng phạm vi đầu vào và cách xác định bản ghi khác nhau.
+Repositories in Spring Data KeyValue provide entity-level delete operations through the familiar methods of `CrudRepository`. The three commonly used groups are deleting by ID (`deleteById`), deleting an existing entity (`delete`), and deleting multiple or all records (`deleteAll`). The method names look similar, but their input scopes and how records are identified differ.
 
-Điều quan trọng khi dùng KeyValue repository là entity được định vị bằng cặp `(keyspace, key)`. Repository lấy kiểu domain để xác định metadata và keyspace, sau đó dùng ID của entity làm key. Vì vậy, thao tác xóa toàn bộ có thể tác động đến phạm vi keyspace mà kiểu entity ánh xạ tới. Nếu nhiều kiểu entity dùng chung keyspace, cần xác minh phạm vi trước khi gọi `deleteAll()`.
+An important point when using a KeyValue repository is that entities are located by the pair `(keyspace, key)`. The repository uses the domain type to determine metadata and the keyspace, and then uses the entity's ID as the key. Therefore, a delete-all operation can affect the keyspace scope to which the entity type is mapped. If multiple entity types share a keyspace, verify the scope before calling `deleteAll()`.
 
-## Khai báo repository
+## Declaring the Repository
 
-Giả sử ứng dụng quản lý sản phẩm:
+Suppose an application manages products:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -29,11 +29,11 @@ public class Product {
         return id;
     }
 
-    // Getter và setter khác được lược bỏ.
+    // Other getters and setters omitted.
 }
 ```
 
-Repository có thể kế thừa `KeyValueRepository`:
+The repository can extend `KeyValueRepository`:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -43,13 +43,13 @@ public interface ProductRepository
 }
 ```
 
-Tham số thứ nhất là kiểu entity; tham số thứ hai là kiểu ID. Với `Product`, Spring Data dùng metadata để xác định keyspace `products` và thuộc tính ID được đánh dấu bằng `@Id`.
+The first parameter is the entity type; the second parameter is the ID type. For `Product`, Spring Data uses metadata to determine the `products` keyspace and the ID property annotated with `@Id`.
 
-Các ví dụ tiếp theo giả định repository đã được bật bằng cấu hình repository Map phù hợp và bean template/adapter đã được đăng ký trong application context.
+The following examples assume the repository has been enabled with an appropriate Map repository configuration and that the template/adapter beans are registered in the application context.
 
-## Xóa theo ID với deleteById
+## Deleting by ID with deleteById
 
-`deleteById(ID id)` phù hợp khi ứng dụng chỉ có định danh của entity, không cần tải toàn bộ object trước khi xóa:
+`deleteById(ID id)` fits when the application only has the entity's identifier and does not need to load the entire object before deleting:
 
 ```java
 public void removeProduct(String productId) {
@@ -57,15 +57,15 @@ public void removeProduct(String productId) {
 }
 ```
 
-Repository kết hợp ID với kiểu domain `Product` để định vị key trong keyspace tương ứng. Về mặt logic, lời gọi nhắm đến `(products, productId)`.
+The repository combines the ID with the `Product` domain type to locate the key in the corresponding keyspace. Logically, the call targets `(products, productId)`.
 
-Theo hợp đồng CRUD thông thường của Spring Data, nếu ID không tồn tại thì thao tác xóa được bỏ qua. ID truyền vào phải khác null; nên kiểm tra đầu vào ở ranh giới service hoặc controller để trả lỗi nghiệp vụ rõ ràng khi ID không hợp lệ.
+Under Spring Data's standard CRUD contract, if the ID does not exist, the delete operation is skipped. The passed ID must not be null; validate input at the service or controller boundary to return a clear business error when the ID is invalid.
 
-Xóa theo ID thường phù hợp với endpoint như `DELETE /products/{id}`, tác vụ dọn một bản ghi đã biết hoặc luồng xử lý đã có ID từ thông điệp. Nó cũng tránh phải tải entity chỉ để lấy ID rồi xóa.
+Deleting by ID typically suits endpoints like `DELETE /products/{id}`, tasks cleaning up a known record, or flows that already received the ID from a message. It also avoids loading an entity solely to extract its ID and delete it.
 
-## Xóa entity với delete
+## Deleting an Entity with delete
 
-`delete(T entity)` nhận một object domain:
+`delete(T entity)` accepts a domain object:
 
 ```java
 public void removeProduct(Product product) {
@@ -73,9 +73,9 @@ public void removeProduct(Product product) {
 }
 ```
 
-Repository lấy ID từ metadata của entity rồi thực hiện thao tác xóa cho key tương ứng. Vì vậy, entity phải có ID hợp lệ. Một object mới chưa được gán ID không thể xác định đúng bản ghi cần xóa.
+The repository extracts the ID from the entity's metadata and performs the delete operation for the corresponding key. Therefore, the entity must have a valid ID. A new object with no ID assigned cannot identify the record to delete.
 
-Xóa bằng entity tiện khi luồng nghiệp vụ đang giữ object đã tìm thấy:
+Deleting by entity is convenient when the business flow already holds a retrieved object:
 
 ```java
 Product product = productRepository.findById(productId)
@@ -84,11 +84,11 @@ Product product = productRepository.findById(productId)
 productRepository.delete(product);
 ```
 
-Tuy nhiên, việc tải entity trước rồi xóa có thêm một lần đọc. Nếu mục tiêu chỉ là xóa theo ID, `deleteById` diễn đạt trực tiếp hơn. Cũng cần lưu ý rằng một entity cũ có cùng ID vẫn định vị đến cùng key; trừ khi cơ chế version/locking được adapter hỗ trợ và cấu hình, không nên xem object truyền vào là điều kiện kiểm tra phiên bản trước khi xóa.
+However, loading the entity first and then deleting it adds an extra read. If the goal is simply to delete by ID, `deleteById` expresses it more directly. Also note that a stale entity with the same ID still resolves to the same key; unless a versioning/locking mechanism is supported and configured by the adapter, do not treat the passed object as a version check before deletion.
 
-## Xóa một tập entity với deleteAll(Iterable)
+## Deleting a Collection of Entities with deleteAll(Iterable)
 
-`deleteAll(Iterable<? extends T> entities)` nhận tập entity cụ thể mà ứng dụng muốn xóa:
+`deleteAll(Iterable<? extends T> entities)` accepts a specific set of entities that the application wants to delete:
 
 ```java
 public void removeSelectedProducts(Collection<Product> products) {
@@ -96,15 +96,15 @@ public void removeSelectedProducts(Collection<Product> products) {
 }
 ```
 
-Đây là lựa chọn khi danh sách đối tượng đã được xác định trước, chẳng hạn kết quả của một truy vấn nghiệp vụ hoặc một tập bản ghi đã được người dùng chọn. Phạm vi xóa được giới hạn bởi các entity trong iterable; repository lấy ID của từng entity để định vị các key tương ứng.
+This is the choice when the list of objects has already been determined, such as the result of a business query or a set of records selected by a user. The deletion scope is limited to the entities in the iterable; the repository extracts each entity's ID to locate the corresponding keys.
 
-Không nên nhầm overload này với `deleteAll()` không tham số. Một iterable rỗng không yêu cầu xóa toàn bộ repository. Trong triển khai repository phổ biến, các entity được xử lý lần lượt; không nên mặc định toàn bộ iterable là một transaction nguyên tử. Nếu một thao tác xóa giữa chừng thất bại, cần kiểm tra hợp đồng adapter và trạng thái thực tế để biết những bản ghi nào đã bị xóa.
+Do not confuse this overload with the no-argument `deleteAll()`. An empty iterable does not request deleting the entire repository. In common repository implementations, entities are processed sequentially; do not assume the entire iterable executes as an atomic transaction. If a deletion fails partway through, check the adapter contract and actual state to know which records were deleted.
 
-Đầu vào nên được kiểm tra trước khi xóa: iterable không null, các phần tử không null và từng entity có ID hợp lệ. Nếu danh sách đến từ dữ liệu không tin cậy hoặc có thể chứa entity thuộc luồng khác, hãy xác minh quyền xóa và phạm vi domain trước khi gọi repository.
+Inputs should be validated before deleting: the iterable must be non-null, its elements non-null, and each entity must have a valid ID. If the list comes from untrusted input or might contain entities belonging to another flow, verify deletion permissions and domain scope before calling the repository.
 
-## Xóa toàn bộ với deleteAll()
+## Deleting Everything with deleteAll()
 
-`deleteAll()` không nhận ID hay danh sách entity:
+`deleteAll()` takes neither an ID nor a list of entities:
 
 ```java
 public void clearProducts() {
@@ -112,56 +112,56 @@ public void clearProducts() {
 }
 ```
 
-Trong KeyValue repository, thao tác này được thực hiện theo kiểu domain của repository. Hạ tầng KeyValue dùng metadata để phân giải keyspace rồi yêu cầu adapter xóa toàn bộ dữ liệu trong keyspace đó. Với `Product` khai báo `@KeySpace("products")`, phạm vi thường là keyspace `products`.
+In a KeyValue repository, this operation is executed according to the repository's domain type. The KeyValue infrastructure uses metadata to resolve the keyspace and then instructs the adapter to delete all data in that keyspace. With `Product` declaring `@KeySpace("products")`, the scope is typically the `products` keyspace.
 
-Đây là thao tác có phạm vi lớn. Nó phù hợp khi cần reset toàn bộ nhóm dữ liệu do repository quản lý, ví dụ dữ liệu thử nghiệm hoặc một kho tạm có vòng đời riêng. Không dùng nó để thay thế thao tác xóa một số entity đã chọn.
+This is a broad-scope operation. It is appropriate when you need to reset the entire group of data managed by the repository, such as test data or a temporary store with its own lifecycle. Do not use it as a substitute for deleting a few selected entities.
 
-Đặc biệt, nếu `Product` và `Customer` cùng khai báo `@KeySpace("records")`, `productRepository.deleteAll()` có thể làm sạch toàn bộ keyspace `records`, bao gồm cả value được ghi bởi `Customer`. Repository được khai báo riêng theo kiểu Java không tự tạo một namespace vật lý riêng.
+In particular, if both `Product` and `Customer` declare `@KeySpace("records")`, `productRepository.deleteAll()` may wipe the entire `records` keyspace, including values written by `Customer`. Separately declared repositories per Java type do not automatically create separate physical namespaces.
 
-Nếu cần xóa toàn bộ dữ liệu của một kiểu mà kiểu khác đang dùng chung keyspace, hãy tách keyspace hoặc triển khai truy vấn lọc và xóa theo từng ID với một cơ chế phân biệt kiểu đã được xác minh. Không nên giả định `deleteAll()` tự lọc discriminator hoặc chỉ xóa các object đúng lớp.
+If you need to delete all data of one type while another type shares the same keyspace, separate the keyspaces or implement a filtered query and delete by individual IDs using a verified type-discrimination mechanism. Do not assume `deleteAll()` automatically filters by discriminator or deletes only objects of the matching class.
 
-## So sánh các phương thức
+## Comparing the Methods
 
-| Phương thức | Đầu vào | Phạm vi xóa | Khi nên dùng |
+| Method | Input | Deletion Scope | When to Use |
 |---|---|---|---|
-| `deleteById(id)` | Một ID | Một key trong keyspace của domain type | Đã biết ID, không cần tải entity |
-| `delete(entity)` | Một entity | Key lấy từ ID của entity | Đang có object domain cần xóa |
-| `deleteAll(entities)` | Iterable entity | Các key tương ứng với các entity được truyền | Đã xác định một tập bản ghi cụ thể |
-| `deleteAll()` | Không có tham số | Toàn bộ keyspace được phân giải cho domain type | Chủ đích làm sạch cả nhóm dữ liệu |
+| `deleteById(id)` | One ID | One key in the domain type's keyspace | ID is already known, no need to load the entity |
+| `delete(entity)` | One entity | Key extracted from the entity's ID | Already holding the domain object to delete |
+| `deleteAll(entities)` | Iterable of entities | Keys corresponding to the passed entities | A specific set of records has been identified |
+| `deleteAll()` | No parameters | Entire keyspace resolved for the domain type | Intentionally clearing the whole data group |
 
-Có thể nhìn các thao tác theo mức độ mở rộng phạm vi:
+You can view the operations by widening scope:
 
 ```text
-deleteById(id)       -> một key
-delete(entity)       -> một key lấy từ entity
-deleteAll(entities) -> nhiều key được chỉ định
-deleteAll()          -> toàn bộ keyspace của domain type
+deleteById(id)      -> one key
+delete(entity)      -> one key extracted from the entity
+deleteAll(entities) -> multiple specified keys
+deleteAll()         -> entire keyspace of the domain type
 ```
 
-Phạm vi thực tế cuối cùng vẫn phụ thuộc metadata, keyspace resolver và adapter đang dùng. Hãy xác minh cấu hình nếu entity không dùng keyspace cố định qua `@KeySpace`.
+The actual effective scope still depends on metadata, the keyspace resolver, and the adapter in use. Verify configuration if an entity does not use a fixed keyspace via `@KeySpace`.
 
-## Liên hệ với KeyValueTemplate
+## Relationship to KeyValueTemplate
 
-Repository là API ở mức domain. Các thao tác bên dưới được điều phối qua hạ tầng KeyValue, trong đó `KeyValueTemplate` triển khai `KeyValueOperations` và gọi `KeyValueAdapter`.
+A repository is a domain-level API. Underlying operations are coordinated through the KeyValue infrastructure, where `KeyValueTemplate` implements `KeyValueOperations` and invokes `KeyValueAdapter`.
 
-Khi gọi `deleteById(id)`, repository đã biết kiểu domain nên có thể chuyển ID cùng kiểu entity xuống operations. Khi gọi `deleteAll()`, repository cũng dùng kiểu domain để phân giải keyspace. Template không tự biết ý nghĩa nghiệp vụ của “sản phẩm được chọn” hay “khách hàng cần giữ”; nó thực hiện thao tác theo keyspace/key được cung cấp bởi metadata và lời gọi.
+When `deleteById(id)` is called, the repository already knows the domain type so it can pass both the ID and entity type down to operations. When `deleteAll()` is called, the repository likewise uses the domain type to resolve the keyspace. The template itself does not know the business meaning of "selected products" or "customers to keep"; it executes operations against the keyspace/key provided by metadata and the invocation.
 
-Sự phân tầng này giúp service sử dụng repository mà không cần tự tạo keyspace và gọi adapter. Nhưng nó cũng có nghĩa các giới hạn của adapter vẫn áp dụng: transaction, atomicity, concurrency, durability và cách xóa namespace không được đảm bảo chỉ vì thao tác được gọi qua repository.
+This layering lets services use repositories without constructing keyspaces and calling adapters manually. However, it also means adapter limitations still apply: transactions, atomicity, concurrency, durability, and namespace deletion semantics are not guaranteed merely because the operation was invoked through a repository.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Xóa không đúng bản ghi | ID lấy từ entity sai hoặc keyspace metadata không đúng | Kiểm tra `@Id`, `@KeySpace` và resolver |
-| Gọi `delete(entity)` với object mới | Object chưa có ID | Gán ID hợp lệ hoặc dùng luồng xóa theo ID đã xác minh |
-| `deleteAll(entities)` xóa nhiều hơn dự kiến | Iterable chứa entity ngoài phạm vi nghiệp vụ | Lọc và kiểm tra danh sách trước khi gọi |
-| `deleteAll()` làm mất dữ liệu kiểu khác | Nhiều kiểu entity dùng chung keyspace | Tách keyspace hoặc xóa chọn lọc theo ID |
-| Nghĩ xóa hàng loạt luôn nguyên tử | Giả định transaction từ tên API | Kiểm tra adapter và thiết kế xử lý lỗi từng phần |
-| Bản ghi xuất hiện lại sau khi xóa | Một luồng khác ghi lại cùng key hoặc replica chưa đồng bộ | Kiểm tra writer, đồng thời và semantics backend |
+| Wrong record deleted | Wrong ID extracted from entity or incorrect keyspace metadata | Check `@Id`, `@KeySpace`, and the resolver |
+| Calling `delete(entity)` with a new object | Object does not yet have an ID | Assign a valid ID or use a verified ID-based deletion flow |
+| `deleteAll(entities)` deletes more than expected | Iterable contains entities outside the business scope | Filter and validate the list before calling |
+| `deleteAll()` wipes data of another type | Multiple entity types share the same keyspace | Separate keyspaces or delete selectively by ID |
+| Assuming batch deletion is always atomic | Inferring transaction guarantees from the API name | Check the adapter and design partial-failure handling |
+| Record reappears after deletion | Another thread rewrote the same key or replica not yet synced | Inspect writers, concurrency, and backend semantics |
 
-## Thiết kế service xóa rõ phạm vi
+## Designing Scope-Clear Deletion Services
 
-Đặt thao tác xóa trong service với tên phương thức thể hiện phạm vi giúp người gọi dễ nhận biết hành vi:
+Placing delete operations in a service with method names that express scope makes behavior clear to callers:
 
 ```java
 import java.util.Collection;
@@ -191,22 +191,22 @@ public class ProductService {
 }
 ```
 
-Tên `clearProductStore` cho thấy đây là thao tác xóa toàn bộ kho của repository. Trước khi cung cấp nó qua API hoặc tác vụ quản trị, cần bảo đảm keyspace `products` chỉ chứa dữ liệu có thể xóa cùng nhau. Nếu service được triển khai trong hệ thống thật, nên kiểm soát quyền gọi, ghi nhận người thực hiện và lưu log phạm vi đã yêu cầu.
+The name `clearProductStore` indicates this clears the repository's entire store. Before exposing it via an API or administrative task, ensure the `products` keyspace only holds data that can safely be deleted together. If the service is deployed in a real system, enforce authorization checks, record the actor, and log the requested scope.
 
-## Kiểm thử hành vi xóa
+## Testing Deletion Behavior
 
-Một bộ kiểm thử repository nên tạo dữ liệu trước mỗi tình huống và xác minh cả bản ghi cần xóa lẫn bản ghi cần giữ:
+A repository test suite should set up data before each scenario and verify both the records expected to be deleted and those expected to remain:
 
-1. Lưu hai Product, gọi `deleteById` cho một ID và xác nhận chỉ bản ghi đó biến mất.
-2. Tìm Product, gọi `delete(entity)` và xác nhận key tương ứng không còn.
-3. Truyền một iterable gồm hai Product cho `deleteAll(entities)`; xác nhận các ID trong iterable bị xóa và bản ghi ngoài danh sách vẫn còn.
-4. Gọi `deleteAll()` với keyspace riêng; xác nhận toàn bộ dữ liệu trong phạm vi đó được xóa.
-5. Tạo hai kiểu entity dùng chung keyspace rồi kiểm tra tác động của `deleteAll()` để phát hiện nguy cơ xóa chéo.
-6. Thử ID null, entity null, ID không tồn tại và iterable rỗng theo hợp đồng API đang dùng.
-7. Kiểm tra hành vi khi có ghi đồng thời hoặc lỗi adapter giữa một đợt xóa nhiều entity.
+1. Save two `Product` instances, call `deleteById` for one ID, and verify only that record disappears.
+2. Find a `Product`, call `delete(entity)`, and verify the corresponding key is gone.
+3. Pass an iterable of two `Product` instances to `deleteAll(entities)`; verify the IDs in the iterable are deleted and records outside the list remain.
+4. Call `deleteAll()` with a dedicated keyspace; verify all data in that scope is deleted.
+5. Create two entity types sharing a keyspace and check the impact of `deleteAll()` to uncover cross-deletion risk.
+6. Test `null` ID, `null` entity, non-existent ID, and empty iterable according to the active API contract.
+7. Test behavior under concurrent writes or adapter failure mid-way through deleting multiple entities.
 
-Với Map adapter, các kiểm thử xác nhận hành vi trong cùng application context và tiến trình. Với backend khác, hãy chạy kiểm thử tích hợp trên adapter tương ứng; không suy ra transaction, durability hoặc tính nhất quán phân tán từ kết quả của Map adapter.
+With the Map adapter, tests verify behavior within the same application context and process. With other backends, run integration tests against the corresponding adapter; do not infer transactions, durability, or distributed consistency from Map adapter results.
 
-## Kết luận
+## Conclusion
 
-`deleteById` xóa một key theo ID, `delete(entity)` lấy ID từ object, `deleteAll(entities)` xóa tập entity được truyền và `deleteAll()` làm sạch keyspace được phân giải cho domain type. Trong Spring Data KeyValue, keyspace là ranh giới quan trọng của thao tác xóa toàn bộ. Hãy tách keyspace cho các kiểu có vòng đời độc lập, kiểm tra danh sách trước khi xóa nhiều entity và chỉ gọi `deleteAll()` khi toàn bộ namespace có thể được làm sạch.
+`deleteById` deletes a key by ID, `delete(entity)` extracts the ID from the object, `deleteAll(entities)` deletes the passed set of entities, and `deleteAll()` clears the keyspace resolved for the domain type. In Spring Data KeyValue, the keyspace is the critical boundary for delete-all operations. Separate keyspaces for types with independent lifecycles, validate lists before deleting multiple entities, and only call `deleteAll()` when the entire namespace can be cleared.

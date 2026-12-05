@@ -1,26 +1,26 @@
-# Fallback representation trong Spring HATEOAS
+# Fallback representations in Spring HATEOAS
 
-Khi một API dùng Spring HATEOAS, server thường muốn trả về representation HAL để công bố liên kết và tài nguyên nhúng. Tuy nhiên, một số máy khách cũ chỉ gửi header `Accept: application/json` vì chúng biết JSON nhưng chưa khai báo riêng media type HAL. Spring Boot cung cấp một hành vi fallback tương thích: theo mặc định, request chấp nhận `application/json` vẫn có thể nhận response HAL với `Content-Type: application/hal+json`.
+When an API uses Spring HATEOAS, the server typically wants to return a HAL representation to expose links and embedded resources. However, some older clients only send `Accept: application/json` because they understand JSON but have not explicitly declared the HAL media type. Spring Boot provides a compatibility fallback behavior: by default, requests accepting `application/json` can still receive a HAL response with `Content-Type: application/hal+json`.
 
-Hành vi này được điều khiển bởi property `spring.hateoas.use-hal-as-default-json-media-type`. Hiểu rõ fallback giúp API hỗ trợ client cũ mà vẫn công bố đúng media type, đồng thời tránh nhầm lẫn giữa HAL JSON và JSON thuần.
+This behavior is controlled by the `spring.hateoas.use-hal-as-default-json-media-type` property. Understanding this fallback helps an API support legacy clients while advertising the proper media type, avoiding confusion between HAL JSON and plain JSON.
 
-## 1. Fallback representation là gì?
+## 1. What is a fallback representation?
 
-Fallback representation là representation server chọn trong một tình huống thương lượng nội dung cụ thể khi máy khách không yêu cầu rõ media type hypermedia mà server ưu tiên. Trong Spring Boot, trường hợp quan trọng là máy khách gửi:
+A fallback representation is the representation the server selects in a specific content negotiation scenario when the client does not explicitly request the server's preferred hypermedia media type. In Spring Boot, the key scenario is when a client sends:
 
 ~~~http
 GET /orders/42 HTTP/1.1
 Accept: application/json
 ~~~
 
-Nếu fallback HAL đang bật, Spring HATEOAS có thể trả:
+If the HAL fallback is enabled, Spring HATEOAS can return:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: application/hal+json
 ~~~
 
-Body vẫn là JSON, nhưng có cấu trúc HAL:
+The body is still JSON, but has HAL structure:
 
 ~~~json
 {
@@ -37,17 +37,17 @@ Body vẫn là JSON, nhưng có cấu trúc HAL:
 }
 ~~~
 
-Điểm cần nhớ: server không đổi response thành JSON thuần chỉ vì client ghi `application/json` trong `Accept`. Nó dùng HAL như representation JSON mặc định cho request đó.
+Key takeaway: the server does not switch the response to plain JSON merely because the client wrote `application/json` in `Accept`. It uses HAL as the default JSON representation for that request.
 
-Đây là một quy tắc tương thích cụ thể của Spring Boot và Spring HATEOAS. Nó không phải cơ chế chung để chọn bất kỳ media type thay thế nào trong mọi trường hợp.
+This is a specific compatibility rule of Spring Boot and Spring HATEOAS. It is not a general mechanism for picking arbitrary alternative media types in every case.
 
-## 2. Vì sao Spring Boot dùng HAL làm fallback cho application/json?
+## 2. Why does Spring Boot use HAL as the fallback for application/json?
 
-HAL sử dụng cú pháp JSON, nhưng bổ sung quy ước hypermedia như `_links` và `_embedded`. Nhiều client có thể parse cú pháp JSON mà không cần thay đổi parser, trong khi client hiểu HAL có thể khám phá các quan hệ và điều hướng theo link.
+HAL uses JSON syntax while adding hypermedia conventions such as `_links` and `_embedded`. Many clients can parse JSON syntax without changing their parser, while HAL-aware clients can discover relations and navigate links.
 
-Ví dụ cùng một tài nguyên đơn hàng:
+Example of the same order resource:
 
-JSON thuần:
+Plain JSON:
 
 ~~~json
 {
@@ -70,45 +70,45 @@ HAL JSON:
 }
 ~~~
 
-Việc trả HAL cho client chấp nhận JSON có thể giúp API chuyển dần sang hypermedia mà không yêu cầu tất cả client phải gửi ngay `Accept: application/hal+json`.
+Returning HAL to clients accepting JSON can help an API gradually transition to hypermedia without requiring every client to immediately send `Accept: application/hal+json`.
 
-Tuy vậy, hai media type không đồng nhất về semantics:
+However, the two media types are not semantically identical:
 
-- `application/json` chỉ xác định cú pháp và quy tắc JSON.
-- `application/hal+json` xác định representation JSON theo quy ước HAL.
-- Client chỉ hiểu JSON có thể đọc các trường dữ liệu, nhưng chưa chắc biết xử lý `_links` hoặc `_embedded`.
+- `application/json` specifies only JSON syntax and rules.
+- `application/hal+json` specifies a JSON representation following HAL conventions.
+- A JSON-only client can read data fields, but may not know how to handle `_links` or `_embedded`.
 
-Vì vậy, hãy công bố đúng `Content-Type` mà server thực sự trả về. Không nên ghi `application/json` trong response header nếu body được tạo theo hợp đồng HAL.
+Therefore, declare the exact `Content-Type` the server actually returns. Do not put `application/json` in the response header if the body is produced under the HAL contract.
 
-## 3. Property điều khiển fallback
+## 3. Property controlling the fallback
 
-Spring Boot cung cấp property:
+Spring Boot provides the property:
 
 ~~~properties
 spring.hateoas.use-hal-as-default-json-media-type=true
 ~~~
 
-Giá trị mặc định là `true`. Khi bật, bộ xử lý HAL có thể phục vụ request chấp nhận `application/json` ngoài media type HAL cụ thể `application/hal+json`.
+The default value is `true`. When enabled, the HAL processor can serve requests accepting `application/json` in addition to the specific HAL media type `application/hal+json`.
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `true` | Cho phép response HAL được gửi cho request chấp nhận `application/json` |
-| `false` | Không dùng `application/json` như media type thay thế cho HAL converter; client cần yêu cầu media type được cấu hình tương ứng |
+| `true` | Allows HAL responses to be sent for requests accepting `application/json` |
+| `false` | Does not use `application/json` as a fallback media type for the HAL converter; clients must request the configured media type |
 
-Property này điều khiển cách Spring HATEOAS xử lý media type ở phía response. Nó không thay đổi kiểu Java của DTO, không tự chuyển đổi entity thành HAL và cũng không quyết định HTTP method của endpoint.
+This property controls how Spring HATEOAS handles media types on the response side. It does not change the Java type of a DTO, automatically convert entities into HAL, or determine the endpoint's HTTP method.
 
-Property này cũng không thay thế điều kiện `produces` trên mapping controller. Nếu endpoint khai báo một `produces` quá hẹp, điều kiện chọn handler có thể loại request trước khi message converter áp dụng fallback. Khi dùng `produces`, hãy bảo đảm nó phù hợp với các media type mà client thực sự gửi và kiểm thử bằng request HTTP.
+Nor does this property replace the `produces` condition on a controller mapping. If an endpoint declares an overly narrow `produces`, handler selection may reject the request before message converters apply the fallback. When using `produces`, ensure it aligns with the media types clients actually send and verify with HTTP requests.
 
-## 4. Luồng xử lý với fallback đang bật
+## 4. Processing flow with fallback enabled
 
-Giả sử controller trả về `EntityModel<OrderDto>` và representation có link self. Máy khách gửi request:
+Suppose a controller returns `EntityModel<OrderDto>` and the representation has a self link. The client sends a request:
 
 ~~~http
 GET /orders/42
 Accept: application/json
 ~~~
 
-Với cấu hình mặc định, kết quả có thể là:
+With default configuration, the result can be:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -127,67 +127,67 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Khi client yêu cầu HAL rõ ràng:
+When the client requests HAL explicitly:
 
 ~~~http
 GET /orders/42
 Accept: application/hal+json
 ~~~
 
-server cũng trả HAL. Khác biệt nằm ở việc request thứ nhất dùng media type JSON tổng quát, còn request thứ hai yêu cầu đúng media type hypermedia.
+the server also returns HAL. The difference lies in the first request using the generic JSON media type, whereas the second explicitly requests the hypermedia media type.
 
-Bảng dưới đây tóm tắt:
+The table below summarizes:
 
-| Request Accept | Fallback bật | Content-Type response mong đợi |
+| Request Accept | Fallback enabled | Expected response Content-Type |
 |---|---|---|
-| `application/hal+json` | Có | `application/hal+json` |
-| `application/json` | Có | `application/hal+json` |
-| `application/json` | Tắt | Phụ thuộc representation và converter khác đã cấu hình |
-| `application/xml` | Có hoặc tắt | Chỉ thành công nếu endpoint có hỗ trợ XML |
+| `application/hal+json` | Yes | `application/hal+json` |
+| `application/json` | Yes | `application/hal+json` |
+| `application/json` | Disabled | Depends on other configured representations and converters |
+| `application/xml` | Enabled or disabled | Succeeds only if the endpoint supports XML |
 
-Fallback chỉ áp dụng cho quan hệ giữa `application/json` và HAL. Nó không tự tạo serializer XML, CBOR hoặc media type tùy chỉnh.
+The fallback only applies to the relationship between `application/json` and HAL. It does not automatically create XML, CBOR, or custom media type serializers.
 
-## 5. Tắt fallback khi cần content negotiation nghiêm ngặt
+## 5. Disabling the fallback when strict content negotiation is needed
 
-Nếu hợp đồng API yêu cầu client phải chỉ rõ media type hypermedia, có thể tắt fallback:
+If the API contract requires clients to specify the hypermedia media type explicitly, the fallback can be disabled:
 
 ~~~properties
 spring.hateoas.use-hal-as-default-json-media-type=false
 ~~~
 
-Sau đó client cần yêu cầu media type HAL:
+Afterward, clients must request the HAL media type:
 
 ~~~http
 GET /orders/42
 Accept: application/hal+json
 ~~~
 
-Khi tắt fallback, không nên mặc định rằng mọi `RepresentationModel` sẽ tự động được tuần tự hóa thành JSON thuần nếu client gửi `Accept: application/json`. Representation model có cấu trúc và metadata hypermedia riêng; việc tắt một media type mapping không tự tạo ra một serializer thay thế.
+When disabling the fallback, do not assume every `RepresentationModel` will automatically serialize to plain JSON if a client sends `Accept: application/json`. Representation models carry hypermedia-specific structure and metadata; turning off one media type mapping does not automatically create an alternative serializer.
 
-Nếu API muốn hỗ trợ JSON thuần song song với HAL, hãy thiết kế representation và converter cho hai contract một cách tường minh. Ví dụ, một endpoint có thể trả DTO thuần cho `application/json`, còn endpoint hoặc mapping khác trả `EntityModel` cho `application/hal+json`. Cách tổ chức cụ thể phụ thuộc vào kiến trúc và version Spring Boot/Spring HATEOAS.
+If the API needs to support plain JSON alongside HAL, explicitly design representations and converters for both contracts. For example, one endpoint can return a plain DTO for `application/json`, while another endpoint or mapping returns `EntityModel` for `application/hal+json`. Exact organization depends on the architecture and Spring Boot/Spring HATEOAS version.
 
-## 6. Phân biệt fallback HAL với JSON representation riêng
+## 6. Distinguishing HAL fallback from a separate JSON representation
 
-Một lỗi thiết kế thường gặp là nghĩ rằng tắt fallback sẽ tự khôi phục JSON thuần cho tất cả response. Thực tế, property chỉ điều khiển việc HAL converter có nhận `application/json` như một media type thay thế hay không.
+A common design mistake is assuming that disabling the fallback automatically restores plain JSON for all responses. In reality, the property only controls whether the HAL converter accepts `application/json` as a substitute media type.
 
-| Nhu cầu | Cách thiết kế |
+| Requirement | Design approach |
 |---|---|
-| Client cũ gửi application/json nhưng API vẫn muốn công bố HAL | Giữ fallback mặc định |
-| Client phải khai báo rõ HAL | Tắt fallback và yêu cầu application/hal+json |
-| API cần cả JSON thuần và HAL | Tạo representation/converter phù hợp cho từng media type |
-| API cần media type hypermedia riêng | Đăng ký HypermediaMappingInformation |
-| Muốn đăng ký media type alias cho HAL JSON | Cấu hình `HalConfiguration.withMediaType(...)` |
-| Chỉ muốn thay đổi cách HAL render link | Cấu hình HalConfiguration |
+| Legacy clients send application/json while API still wants to expose HAL | Keep the default fallback |
+| Clients must explicitly declare HAL | Disable fallback and require application/hal+json |
+| API needs both plain JSON and HAL | Create suitable representations/converters for each media type |
+| API needs a custom hypermedia media type | Register HypermediaMappingInformation |
+| Want to register a media type alias for HAL JSON | Configure `HalConfiguration.withMediaType(...)` |
+| Only want to customize how HAL renders links | Configure HalConfiguration |
 
-JSON thuần nên được tạo từ DTO hoặc representation được thiết kế cho contract JSON đó. Đừng dùng việc tắt fallback như một cách ẩn các link khỏi một representation mà server vẫn xây dựng theo mô hình HATEOAS.
+Plain JSON should be produced from DTOs or representations designed for that JSON contract. Do not use disabling the fallback as a way to hide links from a representation that the server still builds around a HATEOAS model.
 
-## 7. Cấu hình HalConfiguration và HypermediaMappingInformation
+## 7. Configuring HalConfiguration and HypermediaMappingInformation
 
-Khi thay đổi fallback, Spring Boot khuyến nghị cấu hình Spring HATEOAS phù hợp với media type mà ứng dụng muốn cung cấp. Hai thành phần thường gặp có mục tiêu khác nhau.
+When changing the fallback, Spring Boot recommends configuring Spring HATEOAS to match the media types the application intends to provide. Two common components have different goals.
 
 ### HalConfiguration
 
-`HalConfiguration` có thể đăng ký thêm media type alias cho HAL JSON bằng `withMediaType(...)`. Alias này vẫn dùng cấu trúc HAL; nó không tạo ra JSON thuần hoặc một serializer hoàn toàn khác.
+`HalConfiguration` can register additional media type aliases for HAL JSON using `withMediaType(...)`. This alias still uses HAL structure; it does not produce plain JSON or a completely different serializer.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -208,9 +208,9 @@ class HalMediaTypeConfiguration {
 }
 ~~~
 
-Sau cấu hình, client có thể yêu cầu media type alias `application/vnd.acme.hal+json` để nhận representation HAL. Cách này hữu ích khi muốn dùng một vendor media type riêng mà vẫn giữ serializer HAL.
+After configuring this, clients can request the `application/vnd.acme.hal+json` alias media type to receive a HAL representation. This approach is helpful when wanting a custom vendor media type while keeping the HAL serializer.
 
-Nếu muốn kết hợp alias media type và chính sách render link trong cùng một bean, có thể cấu hình như sau:
+If you want to combine a media type alias and a link rendering policy in the same bean, configure it as follows:
 
 ~~~java
 import org.springframework.hateoas.mediatype.hal.HalConfiguration;
@@ -227,13 +227,13 @@ HalConfiguration halConfiguration() {
 }
 ~~~
 
-Ví dụ kết hợp alias media type và chính sách render link. Mặc định HAL thường render một link đơn dưới dạng object; cấu hình trên yêu cầu render relation một link dưới dạng array. `HalConfiguration` không phải bộ chuyển đổi tổng quát từ HAL sang JSON thuần; nó điều chỉnh media type alias và các chính sách biểu diễn HAL.
+This example combines a media type alias and a link rendering policy. By default HAL usually renders a single link as an object; the configuration above requests rendering single-link relations as an array. `HalConfiguration` is not a general converter from HAL to plain JSON; it adjusts media type aliases and HAL rendering policies.
 
 ### HypermediaMappingInformation
 
-Nếu cần đăng ký media type hypermedia riêng, Spring HATEOAS cung cấp SPI `HypermediaMappingInformation`. Implementation mô tả các media type được hỗ trợ và cung cấp cấu hình Jackson tương ứng.
+If you need to register a custom hypermedia media type, Spring HATEOAS provides the `HypermediaMappingInformation` SPI. An implementation describes supported media types and provides corresponding Jackson configuration.
 
-Một cấu hình custom có dạng khái quát:
+A custom configuration has the general form:
 
 ~~~java
 import java.util.List;
@@ -269,51 +269,51 @@ class AcmeHypermediaConfiguration
 }
 ~~~
 
-`AcmeHypermediaJacksonModule` và `AcmeLinkDiscoverer` là các implementation do ứng dụng cung cấp. Module chịu trách nhiệm tuần tự hóa/giải tuần tự hóa representation theo định dạng riêng; LinkDiscoverer giúp client-side support tìm link theo relation.
+`AcmeHypermediaJacksonModule` and `AcmeLinkDiscoverer` are application-provided implementations. The module handles serialization/deserialization of the representation in the custom format; the `LinkDiscoverer` helps client-side support find links by relation.
 
-Ví dụ dùng chữ ký API Spring HATEOAS 3.1.x với Jackson 3. Ở các phiên bản Spring HATEOAS 2.x, kiểu Jackson và một số method cấu hình có thể khác; hãy dùng đúng API theo phiên bản dependency của ứng dụng.
+The example uses Spring HATEOAS 3.1.x API signatures with Jackson 3. In Spring HATEOAS 2.x versions, Jackson types and some configuration methods may differ; use the exact API matching your application's dependency version.
 
-Không cần tạo custom media type chỉ để đổi tên `application/hal+json`. Hãy dùng custom SPI khi ứng dụng thực sự có một contract representation khác.
+Do not create a custom media type merely to rename `application/hal+json`. Use the custom SPI when the application genuinely has a distinct representation contract.
 
-## 8. Vai trò của Spring Boot auto-configuration
+## 8. Role of Spring Boot auto-configuration
 
-Khi dùng Spring Boot với starter Spring HATEOAS phù hợp, auto-configuration đăng ký các thành phần cần thiết để tuần tự hóa representation model và hỗ trợ hypermedia. Nhờ đó, phần lớn ứng dụng không cần tự khai báo `@EnableHypermediaSupport`.
+When using Spring Boot with the appropriate Spring HATEOAS starter, auto-configuration registers the components needed to serialize representation models and support hypermedia. Consequently, most applications do not need to declare `@EnableHypermediaSupport` manually.
 
-Nếu tự bật `@EnableHypermediaSupport`, ứng dụng chuyển sang kiểm soát cấu hình hypermedia trực tiếp. Spring Boot lưu ý rằng việc này tắt một số tùy chỉnh `JsonMapper` mà auto-configuration đã áp dụng trước đó.
+If you manually enable `@EnableHypermediaSupport`, the application takes over direct control of hypermedia configuration. Spring Boot notes that doing so disables certain `JsonMapper` customizations previously applied by auto-configuration.
 
-Vì vậy:
+Therefore:
 
-- Ưu tiên auto-configuration khi không có nhu cầu tùy chỉnh đặc biệt.
-- Chỉ dùng `@EnableHypermediaSupport` khi cần kiểm soát media type hoặc cấu hình hypermedia rõ ràng.
-- Không đăng ký trùng các module/converter mà Boot đã tự cấu hình.
-- Sau khi thay đổi fallback, kiểm thử lại serialization và content negotiation ở cấp HTTP.
+- Prefer auto-configuration when there are no special customization requirements.
+- Use `@EnableHypermediaSupport` only when you need explicit control over media types or hypermedia configuration.
+- Do not register duplicate modules/converters already configured by Boot.
+- After changing fallback settings, re-test serialization and content negotiation at the HTTP level.
 
-Với Spring WebFlux, `spring-boot-starter-hateoas` là starter dành cho Spring MVC. Ứng dụng WebFlux dùng dependency `spring-hateoas` trực tiếp cùng `spring-boot-starter-webflux` và cần xác minh cấu hình codec phù hợp với stack reactive.
+For Spring WebFlux, `spring-boot-starter-hateoas` is the starter intended for Spring MVC. WebFlux applications use the `spring-hateoas` dependency directly alongside `spring-boot-starter-webflux` and need to verify codec configuration compatible with the reactive stack.
 
-## 9. Fallback representation không phải error representation
+## 9. Fallback representations are not error representations
 
-Không nên nhầm fallback HAL với representation dùng cho lỗi HTTP.
+Do not confuse the HAL fallback with representations used for HTTP errors.
 
-Fallback HAL giải quyết câu hỏi: khi client chấp nhận `application/json`, server có cho phép trả HAL JSON hay không?
+The HAL fallback answers: when a client accepts `application/json`, does the server allow returning HAL JSON?
 
-Error representation giải quyết câu hỏi khác: khi request thất bại, server mô tả lỗi theo media type nào? Ví dụ, `application/problem+json` có thể biểu diễn thông tin lỗi theo Problem Details.
+Error representations answer a different question: when a request fails, which media type does the server use to describe the error? For example, `application/problem+json` can represent error details per Problem Details.
 
-Hai cơ chế độc lập:
+The two mechanisms are independent:
 
-| Khái niệm | Mục đích |
+| Concept | Purpose |
 |---|---|
-| HAL fallback cho application/json | Chọn HAL làm response cho request chấp nhận JSON |
-| Problem Details | Mô tả lỗi HTTP có cấu trúc |
-| Default content type | Chọn media type khi không có lựa chọn cụ thể theo chiến lược negotiation |
-| Custom hypermedia mapping | Đăng ký media type và serializer riêng |
+| HAL fallback for application/json | Select HAL as the response for requests accepting JSON |
+| Problem Details | Describe HTTP errors in a structured manner |
+| Default content type | Select a media type when no specific choice is provided by the negotiation strategy |
+| Custom hypermedia mapping | Register a custom media type and serializer |
 
-Property `spring.hateoas.use-hal-as-default-json-media-type` không cấu hình status code, error handler hoặc Problem Details.
+The `spring.hateoas.use-hal-as-default-json-media-type` property does not configure status codes, error handlers, or Problem Details.
 
-## 10. Kiểm thử fallback bằng MockMvc
+## 10. Testing fallback behavior with MockMvc
 
-Nên kiểm thử header `Accept` và `Content-Type` thực tế thay vì chỉ kiểm tra object Java trả về từ controller.
+Test the actual `Accept` and `Content-Type` headers rather than checking only the Java object returned by a controller.
 
-Khi fallback mặc định đang bật:
+When the default fallback is enabled:
 
 ~~~java
 mockMvc.perform(
@@ -327,7 +327,7 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Kiểm tra client yêu cầu HAL tường minh:
+Testing a client requesting HAL explicitly:
 
 ~~~java
 mockMvc.perform(
@@ -340,7 +340,7 @@ mockMvc.perform(
     ));
 ~~~
 
-Khi fallback đã tắt, kiểm thử phải phản ánh contract mà ứng dụng thực sự cấu hình. Nếu endpoint hỗ trợ JSON thuần bằng DTO:
+When the fallback is disabled, tests must reflect the contract the application actually configures. If an endpoint supports plain JSON via a DTO:
 
 ~~~java
 mockMvc.perform(
@@ -355,46 +355,46 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links").doesNotExist());
 ~~~
 
-Ví dụ cuối giả định endpoint summary trả DTO thuần và có converter JSON tương ứng. Không áp dụng kỳ vọng này cho endpoint trả EntityModel nếu ứng dụng chưa định nghĩa serializer cho contract JSON thuần.
+The last example assumes the summary endpoint returns a plain DTO and has a matching JSON converter. Do not apply this expectation to an endpoint returning `EntityModel` if the application has not defined a serializer for the plain JSON contract.
 
-Các tình huống nên kiểm tra:
+Scenarios to verify:
 
-- Accept application/json khi fallback bật nhận Content-Type application/hal+json.
-- Accept application/hal+json luôn được xử lý theo cấu hình HAL.
-- Khi fallback tắt, application/json chỉ thành công nếu có representation/converter phù hợp.
-- Response HAL vẫn có _links và _embedded đúng contract.
-- Response JSON thuần không vô tình lộ cấu trúc nội bộ của RepresentationModel.
-- Custom media type có Content-Type, serializer và link discovery đúng.
-- Các response khác nhau theo Accept có chính sách cache phù hợp.
+- `Accept: application/json` with fallback enabled receives `Content-Type: application/hal+json`.
+- `Accept: application/hal+json` is always handled per HAL configuration.
+- With fallback disabled, `application/json` succeeds only if a suitable representation/converter exists.
+- HAL responses still include `_links` and `_embedded` per contract.
+- Plain JSON responses do not accidentally expose internal `RepresentationModel` structure.
+- Custom media types have accurate `Content-Type`, serializers, and link discovery.
+- Responses varying by `Accept` have an appropriate caching policy.
 
-## 11. Lỗi thường gặp
+## 11. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Nghĩ application/json luôn đồng nghĩa JSON thuần | Client nhận HAL dù chỉ yêu cầu JSON | Kiểm tra Content-Type response và property fallback |
-| Tắt property nhưng không cấu hình representation thay thế | Có thể không tìm thấy converter phù hợp hoặc serialization thất bại | Đăng ký mapping/serializer phù hợp và kiểm thử |
-| Dùng HalConfiguration để tạo JSON thuần | Sai mục tiêu cấu hình | Dùng DTO/converter JSON hoặc HypermediaMappingInformation |
-| Cho rằng fallback áp dụng cho mọi Accept | Hiểu sai phạm vi property | Property chỉ điều khiển HAL response cho request chấp nhận application/json |
-| Trả EntityModel và mong Jackson bỏ link khi fallback tắt | Representation vẫn mang cấu trúc hypermedia | Tạo DTO riêng cho JSON thuần |
-| Bật @EnableHypermediaSupport mà không kiểm tra Boot auto-config | Có thể làm mất tùy chỉnh JsonMapper của Boot | Chỉ bật khi cần và kiểm tra lại converter |
-| Chỉ kiểm thử status 200 | Không phát hiện sai media type | Kiểm tra cả Content-Type và cấu trúc body |
+| Thinking application/json always means plain JSON | Client receives HAL even though it only requested JSON | Check response Content-Type and the fallback property |
+| Disabling the property without configuring an alternative representation | May fail to find a matching converter or fail serialization | Register appropriate mappings/serializers and test |
+| Using HalConfiguration to produce plain JSON | Wrong configuration target | Use JSON DTOs/converters or HypermediaMappingInformation |
+| Assuming the fallback applies to every Accept header | Misunderstanding the property's scope | The property only controls HAL responses for requests accepting application/json |
+| Returning EntityModel and expecting Jackson to strip links when fallback is off | Representation still carries hypermedia structure | Create a dedicated DTO for plain JSON |
+| Enabling @EnableHypermediaSupport without checking Boot auto-config | May lose Boot's JsonMapper customizations | Enable only when needed and re-verify converters |
+| Testing only status 200 | Fails to catch wrong media types | Check both Content-Type and body structure |
 
-## 12. Quy trình chọn fallback representation
+## 12. Workflow for choosing a fallback representation
 
-Khi thiết kế fallback cho API Spring HATEOAS, hãy thực hiện theo trình tự:
+When designing fallbacks for a Spring HATEOAS API, follow this sequence:
 
-1. Xác định client có hiểu HAL hay chỉ gửi Accept application/json.
-2. Nếu muốn hỗ trợ client cũ bằng HAL, giữ `spring.hateoas.use-hal-as-default-json-media-type=true`.
-3. Nếu muốn content negotiation nghiêm ngặt, đặt property thành false và yêu cầu client gửi media type hypermedia rõ ràng.
-4. Nếu cần JSON thuần, tạo DTO/representation và converter riêng cho application/json.
-5. Nếu cần media type hypermedia riêng, triển khai HypermediaMappingInformation.
-6. Nếu chỉ cần thay đổi cách render HAL, dùng HalConfiguration.
-7. Kiểm tra tác động của auto-configuration và @EnableHypermediaSupport.
-8. Kiểm thử Accept, Content-Type, body, link và lỗi serialization bằng MockMvc hoặc WebTestClient.
+1. Determine whether clients understand HAL or only send `Accept: application/json`.
+2. If you want to support legacy clients with HAL, keep `spring.hateoas.use-hal-as-default-json-media-type=true`.
+3. If you want strict content negotiation, set the property to `false` and require clients to send explicit hypermedia media types.
+4. If plain JSON is required, create dedicated DTOs/representations and converters for `application/json`.
+5. If a custom hypermedia media type is required, implement `HypermediaMappingInformation`.
+6. If only HAL rendering behavior needs adjustment, use `HalConfiguration`.
+7. Check the impact of auto-configuration and `@EnableHypermediaSupport`.
+8. Test `Accept`, `Content-Type`, body, links, and serialization errors with MockMvc or WebTestClient.
 
-Fallback representation giúp Spring Boot phục vụ HAL cho những client chỉ chấp nhận application/json. Cơ chế này thuận tiện cho tương thích, nhưng không có nghĩa HAL và JSON thuần là cùng một contract. Khi tắt fallback, ứng dụng cần công bố rõ media type và cấu hình serializer phù hợp với từng representation mà API hỗ trợ.
+Fallback representations help Spring Boot serve HAL to clients that only accept `application/json`. This mechanism is convenient for compatibility, yet it does not mean HAL and plain JSON are the same contract. When disabling the fallback, the application must clearly declare media types and configure serializers matching each representation the API supports.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Reference — Spring HATEOAS](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html)
 - [Spring HATEOAS Reference — Media types](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes)

@@ -1,23 +1,23 @@
-# Kiểm tra quyền dựa trên Authentication thay vì thuộc tính do client cung cấp
+# Checking Permissions Based on Authentication Instead of Client-Supplied Attributes
 
-Spring Session lưu và khôi phục trạng thái `HttpSession` hoặc `WebSession` từ kho dùng chung như Redis hay JDBC. Khi tích hợp Spring Security, session có thể giữ `SecurityContext` chứa `Authentication` đã được xác thực. Ở mỗi request, Spring Security khôi phục ngữ cảnh bảo mật rồi dùng danh tính và authorities đó để quyết định người gọi được phép làm gì.
+Spring Session saves and restores `HttpSession` or `WebSession` state from a shared store such as Redis or JDBC. When integrated with Spring Security, the session can hold a `SecurityContext` containing an authenticated `Authentication`. On each request, Spring Security restores the security context and uses that identity and those authorities to decide what the caller is allowed to do.
 
-Quyền truy cập phải được xác định từ `Authentication` đã được Spring Security thiết lập sau quá trình xác thực, kết hợp với chính sách phân quyền phía máy chủ. Không lấy vai trò, user ID, cờ `isAdmin`, danh sách quyền hoặc trạng thái đăng nhập từ request body, query parameter, cookie tùy ý hay header do client tự đặt. Client có thể sửa những giá trị đó. Session ID là định danh client gửi lại để server tìm session; nó không cho phép client tự chọn nội dung `Authentication` được tin cậy.
+Access permissions must be determined from the `Authentication` established by Spring Security after authentication, combined with server-side authorization policies. Do not read roles, user IDs, an `isAdmin` flag, permission lists, or login status from the request body, query parameters, arbitrary cookies, or client-set headers. Clients can tamper with those values. A session ID is an identifier the client sends back for the server to look up a session; it does not allow the client to choose trusted `Authentication` contents.
 
-## 1. Authentication và SecurityContext
+## 1. Authentication and SecurityContext
 
-Spring Security biểu diễn danh tính của request bằng `Authentication`. Đối tượng này thường chứa:
+Spring Security represents a request's identity with `Authentication`. This object typically holds:
 
-- `principal`: danh tính đã được xác thực, thường là `UserDetails`, một đối tượng principal của ứng dụng hoặc thông tin người dùng từ identity provider.
-- `credentials`: thông tin dùng để xác thực, ví dụ mật khẩu trước khi xác thực hoàn tất. Provider thường xóa credentials nhạy cảm sau xác thực khi có thể.
-- `authorities`: các quyền mà principal được cấp, ví dụ `ROLE_ADMIN`, `ORDER_READ` hoặc `ORDER_APPROVE`.
-- trạng thái xác thực và các thông tin phụ trợ khác.
+- `principal`: the authenticated identity, usually `UserDetails`, an application principal object, or user info from an identity provider.
+- `credentials`: data used for authentication, such as a password before authentication finishes. Providers typically erase sensitive credentials after authentication when possible.
+- `authorities`: permissions granted to the principal, such as `ROLE_ADMIN`, `ORDER_READ`, or `ORDER_APPROVE`.
+- authentication status and other auxiliary metadata.
 
-`SecurityContext` giữ `Authentication` hiện tại. Trong ứng dụng Servlet, Spring Security thường cung cấp context qua `SecurityContextHolder` trong thời gian xử lý request. `SecurityContextRepository` chịu trách nhiệm tải và lưu context theo cơ chế cấu hình.
+`SecurityContext` holds the current `Authentication`. In Servlet applications, Spring Security typically exposes the context via `SecurityContextHolder` while processing a request. `SecurityContextRepository` is responsible for loading and saving the context per configuration.
 
-Khi dùng Spring Session với Servlet, `HttpSessionSecurityContextRepository` có thể lưu `SecurityContext` vào `HttpSession`. Spring Session thay thế nơi lưu session mặc định bằng repository Redis/JDBC, vì vậy context bảo mật có thể được chia sẻ giữa các instance. Trong WebFlux, Spring Security dùng reactive security context và `WebSessionServerSecurityContextRepository` để tích hợp context với WebSession.
+When using Spring Session with Servlet, `HttpSessionSecurityContextRepository` can store `SecurityContext` in `HttpSession`. Spring Session replaces the default session storage with a Redis/JDBC repository, so the security context can be shared across instances. In WebFlux, Spring Security uses reactive security context and `WebSessionServerSecurityContextRepository` to integrate context with `WebSession`.
 
-Luồng tổng quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
@@ -26,27 +26,27 @@ sequenceDiagram
     participant S as Spring Security
     participant R as Spring Session Repository
     participant A as Application
-    C->>F: Request kèm session ID
-    F->>R: Khôi phục session
-    R-->>F: Session có SecurityContext
-    F->>S: Request đã có session wrapper
-    S->>S: Tải SecurityContext và Authentication
-    S->>S: AuthorizationManager kiểm tra quyền
-    alt Được phép
-        S->>A: Cho request đi tiếp
+    C->>F: Request with session ID
+    F->>R: Restore session
+    R-->>F: Session with SecurityContext
+    F->>S: Request with session wrapper
+    S->>S: Load SecurityContext and Authentication
+    S->>S: AuthorizationManager checks permissions
+    alt Allowed
+        S->>A: Forward request
         A-->>C: Response
-    else Không được phép
-        S-->>C: 401 hoặc 403
+    else Denied
+        S-->>C: 401 or 403
     end
 ```
 
-Session repository lưu dữ liệu session phía server. Client chỉ gửi session ID thông qua cookie hoặc header đã cấu hình; server dùng ID để tìm context đã lưu. Nếu ID không hợp lệ, hết hạn hoặc bị thu hồi, request không có `Authentication` đã xác thực từ phiên đó.
+The session repository stores session data server-side. The client only sends the session ID via a configured cookie or header; the server uses that ID to look up the stored context. If the ID is invalid, expired, or revoked, the request has no authenticated `Authentication` from that session.
 
-## 2. Vì sao thuộc tính do client cung cấp không đáng tin?
+## 2. Why Are Client-Supplied Attributes Untrustworthy?
 
-Client kiểm soát dữ liệu request. Nếu API nhận `role`, `isAdmin`, `userId` hoặc `permissions` từ JSON rồi dùng trực tiếp để phân quyền, người gọi có thể sửa payload để tự cấp quyền.
+Clients control request data. If an API accepts `role`, `isAdmin`, `userId`, or `permissions` from JSON and uses them directly for authorization, a caller can modify the payload to grant themselves privileges.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 public record UpdateProfileRequest(
@@ -63,28 +63,28 @@ public void update(UpdateProfileRequest request) {
 }
 ```
 
-Request có thể được gửi với `admin: true` hoặc `role: "ADMIN"`. Việc dữ liệu nằm trong JSON, hidden form field, local storage, cookie tùy chỉnh hoặc header không làm nó đáng tin hơn.
+A request can be sent with `admin: true` or `role: "ADMIN"`. Placing data in JSON, hidden form fields, local storage, custom cookies, or headers does not make it more trustworthy.
 
-Thuộc tính do client gửi vẫn có thể dùng cho mục đích hiển thị hoặc yêu cầu nghiệp vụ không nhạy cảm, nhưng phải được xác thực và kiểm tra. Ví dụ, `displayName` là dữ liệu người dùng muốn cập nhật; server vẫn phải kiểm tra độ dài, ký tự và quyền sửa hồ sơ. `role` hoặc `ownerId` không được dùng làm nguồn xác định danh tính hay quyền của người gọi.
+Client-supplied attributes can still be used for display purposes or non-sensitive business inputs, yet must be validated and checked. For example, `displayName` is data the user wants to update; the server must still validate its length, characters, and permission to edit the profile. `role` or `ownerId` must not be used as the source for determining the caller's identity or permissions.
 
-## 3. Xác thực trước, phân quyền sau
+## 3. Authenticate First, Authorize Second
 
-Xác thực (authentication) trả lời câu hỏi “request thuộc về ai?”. Phân quyền (authorization) trả lời “danh tính đó được phép thực hiện hành động nào trên tài nguyên nào?”.
+Authentication answers the question "who does the request belong to?". Authorization answers "what actions is that identity allowed to perform on which resources?".
 
-Luồng thông thường:
+Typical flow:
 
-1. Người dùng gửi credential hoặc một credential được cấp bởi hệ thống tin cậy.
-2. `AuthenticationManager` chuyển yêu cầu đến `AuthenticationProvider` phù hợp.
-3. Provider kiểm tra credential với nguồn danh tính tin cậy và trả về `Authentication` đã xác thực.
-4. Spring Security đặt context hiện tại và lưu context theo `SecurityContextRepository` khi cơ chế xác thực yêu cầu.
-5. Request tiếp theo mang session ID; server khôi phục context từ session.
-6. `AuthorizationManager` hoặc method security so sánh authorities của `Authentication` với chính sách endpoint/phương thức.
+1. The user submits credentials or a credential issued by a trusted system.
+2. `AuthenticationManager` delegates the request to an appropriate `AuthenticationProvider`.
+3. The provider verifies credentials against a trusted identity source and returns an authenticated `Authentication`.
+4. Spring Security sets the current context and saves it via `SecurityContextRepository` when the authentication mechanism requires.
+5. Subsequent requests carry the session ID; the server restores the context from the session.
+6. `AuthorizationManager` or method security compares `Authentication` authorities against endpoint/method policies.
 
-Không tự tạo `Authentication` đã xác thực từ username hoặc role do request gửi. Chỉ authentication provider hoặc một cơ chế xác thực đáng tin cậy đã kiểm tra credential mới được phép tạo kết quả xác thực.
+Never construct an authenticated `Authentication` directly from a username or role sent in the request. Only an authentication provider or a trusted authentication mechanism that has verified credentials may produce an authenticated result.
 
-## 4. Cấu hình quyền ở HTTP request
+## 4. Configuring Permissions on HTTP Requests
 
-Với ứng dụng Servlet dùng Spring Security, có thể khai báo quy tắc trong `SecurityFilterChain`:
+For Servlet applications using Spring Security, rules can be declared in `SecurityFilterChain`:
 
 ```java
 @Bean
@@ -101,20 +101,20 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `/assets/**` và `/login` được phép truy cập không cần đăng nhập.
-- `/admin/**` yêu cầu authority `ROLE_ADMIN` vì `hasRole("ADMIN")` tự thêm tiền tố `ROLE_` theo mặc định.
-- POST `/orders/**` yêu cầu chính xác authority `ORDER_WRITE`.
-- Các request còn lại cần được xác thực.
+- `/assets/**` and `/login` are permitted without logging in.
+- `/admin/**` requires authority `ROLE_ADMIN` because `hasRole("ADMIN")` automatically prepends `ROLE_` by default.
+- POST `/orders/**` requires the exact authority `ORDER_WRITE`.
+- Remaining requests require authentication.
 
-`hasRole("ADMIN")` và `hasAuthority("ROLE_ADMIN")` thường kiểm tra cùng authority khi dùng tiền tố mặc định. `hasAuthority("ADMIN")` lại tìm chính xác chuỗi `ADMIN`, không tự thêm `ROLE_`. Hãy thống nhất cách đặt authority giữa authentication provider, database/identity provider và cấu hình phân quyền.
+`hasRole("ADMIN")` and `hasAuthority("ROLE_ADMIN")` typically check the same authority when using the default prefix. `hasAuthority("ADMIN")`, on the other hand, looks for the exact string `ADMIN` without prepending `ROLE_`. Keep authority naming consistent across your authentication provider, database/identity provider, and authorization rules.
 
-Quy tắc cụ thể hơn nên được đặt trước quy tắc tổng quát như `.anyRequest()`. Không thêm endpoint quản trị vào danh sách `permitAll` chỉ để tránh lỗi giao diện; hãy sửa chính sách phù hợp với yêu cầu truy cập.
+More specific rules should be placed before broad rules like `.anyRequest()`. Do not add administrative endpoints to `permitAll` just to avoid UI errors; fix the policy to match access requirements.
 
-## 5. Lấy Authentication trong controller
+## 5. Retrieving Authentication in a Controller
 
-Spring MVC có thể inject `Authentication` trực tiếp vào controller method:
+Spring MVC can inject `Authentication` directly into a controller method:
 
 ```java
 @GetMapping("/api/me")
@@ -123,7 +123,7 @@ public Map<String, String> currentUser(Authentication authentication) {
 }
 ```
 
-Nếu cần principal có kiểu cụ thể, có thể dùng `@AuthenticationPrincipal`:
+If you need a strongly typed principal, you can use `@AuthenticationPrincipal`:
 
 ```java
 @GetMapping("/api/me/profile")
@@ -132,15 +132,15 @@ public ProfileView profile(@AuthenticationPrincipal AppPrincipal principal) {
 }
 ```
 
-`AppPrincipal` ở đây là kiểu principal do ứng dụng định nghĩa và được authentication provider đặt vào `Authentication`. Không ép kiểu từ một giá trị request body hoặc session attribute do controller tự đọc. Nếu endpoint cho phép anonymous, cần xử lý trường hợp không có principal đã xác thực thay vì giả định mọi request đều có người dùng.
+`AppPrincipal` here is an application-defined principal type placed into `Authentication` by the authentication provider. Do not cast from a request body value or a session attribute manually read by the controller. If an endpoint permits anonymous access, handle the case where no authenticated principal is present rather than assuming every request has a user.
 
-Không trả credentials hoặc toàn bộ đối tượng `Authentication` ra response. Chỉ trả các trường cần thiết cho giao diện, ví dụ tên hiển thị hoặc thông tin hồ sơ đã được phép công khai.
+Never return credentials or the entire `Authentication` object in responses. Only return fields needed by the UI, such as display name or publicly allowed profile details.
 
-## 6. Bảo vệ thao tác nghiệp vụ bằng method security
+## 6. Protecting Business Operations with Method Security
 
-Quy tắc ở HTTP layer bảo vệ endpoint, nhưng service có thể được gọi từ nhiều nơi: controller khác, message listener, scheduler hoặc một luồng nội bộ. Method security giúp đặt chính sách gần thao tác nghiệp vụ.
+Rules at the HTTP layer protect endpoints, yet services can be called from many places: other controllers, message listeners, schedulers, or internal flows. Method security places policies close to business operations.
 
-Bật method security:
+Enable method security:
 
 ```java
 @Configuration
@@ -149,7 +149,7 @@ public class MethodSecurityConfiguration {
 }
 ```
 
-Sau đó dùng `@PreAuthorize`:
+Then use `@PreAuthorize`:
 
 ```java
 @Service
@@ -157,20 +157,20 @@ public class OrderApprovalService {
 
     @PreAuthorize("hasAuthority('ORDER_APPROVE')")
     public void approve(UUID orderId) {
-        // Kiểm tra trạng thái và cập nhật đơn hàng.
+        // Check status and update the order.
     }
 }
 ```
 
-Method security lấy `Authentication` hiện tại từ SecurityContext do Spring Security quản lý. Người gọi không thể cấp `ORDER_APPROVE` bằng cách thêm field cùng tên vào JSON request.
+Method security reads the current `Authentication` from the Spring Security-managed `SecurityContext`. A caller cannot grant `ORDER_APPROVE` by adding a field of the same name to a JSON request.
 
-Đảm bảo lời gọi đi qua Spring proxy để method security được áp dụng. Self-invocation trong cùng object có thể không đi qua proxy và do đó không kích hoạt interceptor như mong muốn. Với thao tác quan trọng, kiểm thử từ entry point thực tế và giữ kiểm tra quyền ở service boundary phù hợp.
+Ensure calls pass through the Spring proxy so method security is applied. Self-invocation within the same object may bypass the proxy and thus not trigger the interceptor as expected. For critical operations, test from the actual entry point and keep permission checks at appropriate service boundaries.
 
-## 7. Phân quyền theo tài nguyên, không chỉ theo role
+## 7. Authorizing by Resource, Not Only by Role
 
-Có authority `ORDER_READ` không nhất thiết cho phép người dùng đọc mọi đơn hàng. Ứng dụng thường cần kiểm tra cả quyền tổng quát lẫn quan hệ sở hữu tài nguyên.
+Having the `ORDER_READ` authority does not necessarily allow a user to read every order. Applications often need to check both general permissions and resource ownership.
 
-Ví dụ, dùng bean authorization để kiểm tra chủ sở hữu dựa trên principal đã xác thực:
+For example, using an authorization bean to check ownership based on the authenticated principal:
 
 ```java
 @Component("orderAuthorization")
@@ -204,7 +204,7 @@ public class OrderAuthorization {
 }
 ```
 
-Sử dụng trong service:
+Usage in a service:
 
 ```java
 @PreAuthorize("@orderAuthorization.canRead(authentication, #orderId)")
@@ -213,15 +213,15 @@ public OrderView readOrder(UUID orderId) {
 }
 ```
 
-`orderId` có thể do client gửi vì đó là tài nguyên mà client muốn truy cập; server phải kiểm tra quyền trên tài nguyên đó. `principal.userId()` lấy từ `Authentication`, không lấy từ tham số `ownerId` do client tự khai báo. Nếu có quyền đọc toàn bộ đơn hàng, authority `ORDER_READ_ALL` phải được cấp từ nguồn phân quyền tin cậy.
+`orderId` can be supplied by the client because it identifies the resource the client wants to access; the server must check permissions on that resource. `principal.userId()` comes from `Authentication`, not from a client-declared `ownerId` parameter. If someone has permission to read all orders, the `ORDER_READ_ALL` authority must be granted by a trusted authorization source.
 
-Trong hệ thống lớn, có thể đưa kiểm tra ownership vào query để tránh tải tài nguyên trước khi kiểm tra. Ví dụ, truy vấn theo cả `orderId` và `ownerId` lấy từ principal sẽ giảm nguy cơ truy cập nhầm và có thể hiệu quả hơn.
+In large systems, ownership checks can be pushed into the query to avoid loading the resource before checking. For example, querying by both `orderId` and `ownerId` taken from the principal reduces unauthorized access risk and can be more efficient.
 
-## 8. Không đọc quyền từ HttpSession attribute tùy ý
+## 8. Do Not Read Permissions from Arbitrary HttpSession Attributes
 
-Spring Security có thể lưu `SecurityContext` trong session. Điều đó không có nghĩa ứng dụng nên tự lưu thêm `isAdmin`, `roleName` hoặc `permissions` rồi dùng chúng để quyết định truy cập.
+Spring Security can store `SecurityContext` in the session. That does not mean the application should manually store `isAdmin`, `roleName`, or `permissions` and use them to make access decisions.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 Boolean admin = (Boolean) request.getSession()
@@ -232,28 +232,28 @@ if (Boolean.TRUE.equals(admin)) {
 }
 ```
 
-Giá trị đó có thể bị đặt nhầm ở một luồng khác, cũ hơn so với quyền hiện tại hoặc được ghi bởi code không kiểm soát. Nếu client có endpoint cho phép ghi thuộc tính session tùy ý, rủi ro càng lớn. Hãy dùng `Authentication.getAuthorities()` hoặc `@PreAuthorize` để kiểm tra quyền.
+That value could be set accidentally in another flow, become staler than current permissions, or be written by unchecked code. If a client has an endpoint allowing arbitrary session attributes to be written, the risk is even higher. Use `Authentication.getAuthorities()` or `@PreAuthorize` to check permissions.
 
-Thuộc tính session có thể giữ dữ liệu giao diện như tab đang chọn, mã giỏ hàng hoặc trạng thái wizard. Nếu cần cache dữ liệu không nhạy cảm trong session, vẫn phải coi nó là cache có thể cũ và xác thực lại quyền tại thao tác quan trọng.
+Session attributes can hold UI state such as the active tab, cart ID, or wizard state. Even when caching non-sensitive data in the session, treat it as a potentially stale cache and re-verify permissions on critical actions.
 
-## 9. Session ID là thông tin bearer, nhưng không phải nguồn role
+## 9. Session ID Is a Bearer Credential, Not a Source of Roles
 
-Session ID thường được gửi từ client trong cookie hoặc header. Ai có ID hợp lệ có thể thử dùng phiên đó, vì vậy ID phải được bảo vệ như credential:
+The session ID is typically sent by the client in a cookie or header. Anyone holding a valid ID can try using that session, so the ID must be protected like a credential:
 
-- Chỉ truyền qua HTTPS.
-- Với cookie trình duyệt, cấu hình `Secure`, `HttpOnly` và `SameSite` phù hợp.
-- Không ghi session ID vào log, URL, analytics hoặc error report.
-- Đổi session ID sau xác thực để phòng session fixation.
-- Invalidate phiên ở server khi logout hoặc thu hồi.
-- Đặt TTL phù hợp và kiểm thử cookie/session expiry.
+- Transmit only over HTTPS.
+- For browser cookies, configure `Secure`, `HttpOnly`, and `SameSite` appropriately.
+- Never log session IDs in logs, URLs, analytics, or error reports.
+- Rotate the session ID after authentication to prevent session fixation.
+- Invalidate the session on the server on logout or revocation.
+- Set appropriate TTLs and test cookie/session expiration.
 
-Server không tin role do client gửi cùng session ID. Server dùng ID để tìm session đã lưu, sau đó lấy `SecurityContext` đã được authentication mechanism tạo. Nếu session bị sửa trực tiếp trong Redis/JDBC bởi một tác nhân có quyền ghi trái phép, đó là sự cố bảo mật của kho session; phải bảo vệ backend bằng network isolation, ACL/role, secret management và audit.
+The server does not trust roles sent by the client alongside the session ID. The server uses the ID to look up the stored session, then retrieves the `SecurityContext` created by the authentication mechanism. If a session is modified directly in Redis/JDBC by an actor with unauthorized write access, that is a session store security breach; protect the backend with network isolation, ACLs/roles, secret management, and auditing.
 
-## 10. Lưu SecurityContext đúng cách
+## 10. Saving SecurityContext Properly
 
-Với cơ chế đăng nhập được Spring Security cung cấp, framework thường thiết lập và lưu `SecurityContext` thông qua `SecurityContextRepository` phù hợp. Khi viết custom authentication filter, chỉ đặt context vào `SecurityContextHolder` có thể chỉ làm request hiện tại được nhận diện; nếu không lưu context theo cơ chế cấu hình, request kế tiếp có thể không còn đăng nhập.
+With login mechanisms provided by Spring Security, the framework typically establishes and saves `SecurityContext` via an appropriate `SecurityContextRepository`. When writing a custom authentication filter, merely setting the context on `SecurityContextHolder` may only identify the current request; without saving the context per the configured mechanism, the next request may no longer be logged in.
 
-Ví dụ khái niệm cho custom Servlet authentication flow:
+Conceptual example for a custom Servlet authentication flow:
 
 ```java
 Authentication authenticated = authenticationManager.authenticate(
@@ -266,45 +266,45 @@ SecurityContextHolder.setContext(context);
 securityContextRepository.saveContext(context, request, response);
 ```
 
-`securityContextRepository` phải là repository phù hợp với ứng dụng, thường được cấu hình để tích hợp với HttpSession/Spring Session nếu muốn duy trì đăng nhập qua session. Custom filter cũng cần phối hợp session authentication strategy, session fixation protection và xử lý lỗi. Không tự lưu mật khẩu hoặc raw credential vào session.
+`securityContextRepository` must match the application's repository, typically configured to integrate with `HttpSession`/Spring Session if login is to persist across sessions. Custom filters also need to coordinate session authentication strategy, session fixation protection, and error handling. Never store passwords or raw credentials in the session.
 
-Spring Security 6 dùng cơ chế tải context trì hoãn và yêu cầu các luồng xác thực lưu context theo chính sách explicit-save. Khi thay đổi cấu hình `requireExplicitSave`, custom authentication mechanism phải tuân theo hợp đồng save tương ứng. Ưu tiên dùng form login, OAuth2 login hoặc authentication filter có sẵn khi đáp ứng yêu cầu để tránh tự triển khai thiếu bước.
+Spring Security 6 uses deferred context loading and requires authentication flows to save the context under the explicit-save policy. When changing `requireExplicitSave`, custom authentication mechanisms must honor the corresponding save contract. Prefer built-in form login, OAuth2 login, or existing authentication filters whenever they meet requirements to avoid missing steps in custom implementations.
 
-## 11. Thứ tự SessionRepositoryFilter và Spring Security
+## 11. Order of SessionRepositoryFilter and Spring Security
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` phải chạy trước `springSecurityFilterChain` để Spring Security nhìn thấy `HttpSession` đã được Spring Session bọc. Nhờ vậy, `HttpSessionSecurityContextRepository` đọc/ghi `SecurityContext` thông qua Redis/JDBC repository.
+In Servlet applications, `SessionRepositoryFilter` must run before `springSecurityFilterChain` so Spring Security sees the `HttpSession` wrapped by Spring Session. That allows `HttpSessionSecurityContextRepository` to read/write `SecurityContext` through the Redis/JDBC repository.
 
-Spring Boot và Spring Session thường đăng ký filter theo thứ tự phù hợp khi dùng auto-configuration. Nếu tự đăng ký filter hoặc cấu hình nhiều filter chain, hãy kiểm tra thứ tự thực tế. Một filter chạy trước Spring Session và tạo session container gốc có thể khiến dữ liệu nằm ngoài kho dùng chung, dẫn đến node khác không khôi phục được context.
+Spring Boot and Spring Session typically register filters in the proper order when using auto-configuration. If registering filters manually or configuring multiple filter chains, check the actual order. A filter running before Spring Session that creates a native container session can leave data outside the shared store, causing other nodes to fail to restore context.
 
-Trong môi trường nhiều instance, tất cả node phải dùng chung session repository, namespace, serializer và cấu hình cookie. Nếu node A lưu `SecurityContext` trong Redis nhưng node B dùng một repository khác hoặc classpath không tương thích, người dùng có thể bị đăng xuất ngẫu nhiên hoặc gặp lỗi khôi phục context.
+In a multi-instance environment, all nodes must share the same session repository, namespace, serializer, and cookie configuration. If node A saves `SecurityContext` in Redis while node B uses a different repository or incompatible classpath, users may be randomly logged out or encounter context restoration errors.
 
-## 12. Vai trò có thể cũ sau khi được lưu trong session
+## 12. Roles Can Become Stale Once Stored in Session
 
-`Authentication` thường chứa authorities tại thời điểm xác thực. Khi `SecurityContext` được lưu trong session, danh sách quyền đó có thể tồn tại đến khi session hết hạn hoặc bị thu hồi. Nếu quản trị viên gỡ quyền `ADMIN` của người dùng trong database, session đang hoạt động có thể vẫn chứa authority cũ.
+`Authentication` usually contains authorities as of authentication time. When `SecurityContext` is stored in the session, that list of permissions can persist until the session expires or is revoked. If an administrator removes a user's `ADMIN` role in the database, active sessions may still retain the old authority.
 
-Đối với quyền có rủi ro cao, cần có chính sách làm mới hoặc thu hồi:
+For high-risk permissions, maintain a refresh or revocation policy:
 
-- Invalidate các session của người dùng khi thay đổi role hoặc khóa tài khoản.
-- Dùng session version/credential version để phát hiện context cũ.
-- Kiểm tra quyền hiện tại từ nguồn dữ liệu tin cậy ở thao tác đặc biệt nhạy cảm.
-- Dùng TTL/absolute session lifetime phù hợp và yêu cầu xác thực lại cho thao tác quan trọng.
-- Theo dõi sự kiện thay đổi quyền và bảo đảm các instance cùng nhận trạng thái mới.
+- Invalidate the user's sessions when roles change or an account is locked.
+- Use a session version/credential version to detect stale contexts.
+- Check current permissions against a trusted data source for especially sensitive actions.
+- Use appropriate TTL/absolute session lifetimes and require re-authentication for critical actions.
+- Monitor permission-change events and ensure all instances observe the updated state.
 
-Không giải quyết stale authority bằng cách tin role mới do client gửi. Client không phải nguồn cấp quyền. Nếu dùng `FindByIndexNameSessionRepository` hoặc repository indexed tương ứng, có thể tìm các session của principal để thu hồi, nhưng cần kiểm tra tính đầy đủ của index và xử lý request đang chạy.
+Never resolve stale authorities by trusting new roles sent by the client. The client is not an authorization source. If using `FindByIndexNameSessionRepository` or a corresponding indexed repository, you can look up a principal's sessions for revocation, while verifying index completeness and handling in-flight requests.
 
-## 13. Logout và thu hồi session
+## 13. Logout and Session Revocation
 
-Logout phải kết thúc cả trạng thái bảo mật lẫn session ở server. Spring Security logout flow có thể xóa `SecurityContext`, invalidate `HttpSession` và xóa cookie theo cấu hình. Với Spring Session, thao tác invalidate được phản ánh vào repository dùng chung để instance khác không khôi phục lại phiên.
+Logout must terminate both security state and the server-side session. A Spring Security logout flow can clear `SecurityContext`, invalidate `HttpSession`, and delete cookies as configured. With Spring Session, the invalidation propagates to the shared repository so other instances do not restore the session.
 
-Không chỉ xóa cookie ở trình duyệt. Nếu session phía server vẫn tồn tại, một bản sao session ID bị đánh cắp vẫn có thể sử dụng. Ngược lại, nếu server đã invalidate nhưng client vẫn giữ cookie cũ, request sau phải bị từ chối và client nên xóa định danh theo response logout/expiry.
+Do not only delete the cookie in the browser. If the server-side session still exists, a stolen copy of the session ID can still be used. Conversely, if the server has invalidated it while the client retains the old cookie, the next request must be rejected and the client should discard the identifier per the logout/expiry response.
 
-Với quản trị thu hồi nhiều phiên, xác thực quyền quản trị bằng `Authentication`, xác định principal mục tiêu theo dữ liệu tin cậy và dùng repository index để tìm các session. Ghi audit lý do, người thực hiện và kết quả mà không ghi session ID hoặc token dạng rõ.
+For administrative revocation of multiple sessions, verify admin permissions via `Authentication`, identify the target principal from trusted data, and use the repository index to find sessions. Audit the reason, actor, and result without logging plaintext session IDs or tokens.
 
-## 14. WebFlux sử dụng reactive security context
+## 14. WebFlux Uses Reactive Security Context
 
-Trong ứng dụng WebFlux, không dùng `SecurityContextHolder` theo cách ThreadLocal của Servlet để lấy danh tính trong reactive pipeline. Dùng `ReactiveSecurityContextHolder` hoặc method argument được WebFlux/Spring Security hỗ trợ.
+In WebFlux applications, do not use Servlet's `ThreadLocal`-based `SecurityContextHolder` to read identity inside a reactive pipeline. Use `ReactiveSecurityContextHolder` or method arguments supported by WebFlux/Spring Security.
 
-Ví dụ:
+Example:
 
 ```java
 public Mono<String> currentUsername() {
@@ -314,43 +314,43 @@ public Mono<String> currentUsername() {
 }
 ```
 
-Reactive security context đi theo Reactor Context, không gắn cố định với một thread. Giữ thao tác trong chuỗi `Mono`/`Flux`; không gọi `block()` hoặc tự `subscribe()` để đọc quyền rồi tiếp tục ngoài pipeline.
+The reactive security context travels in Reactor Context rather than being pinned to a thread. Keep operations inside the `Mono`/`Flux` chain; do not call `block()` or manually `subscribe()` to read permissions and continue outside the pipeline.
 
-Spring Session WebFlux dùng `WebSession` và `WebSessionServerSecurityContextRepository` để lưu context trong session reactive. Quy tắc phân quyền vẫn phải dựa trên `Authentication` được framework xác thực; chỉ khác cách truy cập context và cách kết hợp bất đồng bộ.
+Spring Session WebFlux uses `WebSession` and `WebSessionServerSecurityContextRepository` to persist the context in a reactive session. Authorization rules still must rely on framework-verified `Authentication`; only context access and asynchronous composition differ.
 
-## 15. CSRF và phân quyền là hai lớp khác nhau
+## 15. CSRF and Authorization Are Two Different Layers
 
-Kiểm tra authority không tự ngăn CSRF. Nếu trình duyệt tự gửi cookie session đến một website khác, kẻ tấn công có thể cố kích hoạt request thay mặt người dùng. Spring Security CSRF protection kiểm tra token/chính sách tương ứng; authorization kiểm tra người dùng có quyền thực hiện hành động hay không.
+Authority checks do not prevent CSRF by themselves. If a browser automatically sends session cookies to another site, an attacker can attempt to trigger requests on the user's behalf. Spring Security CSRF protection validates the corresponding token/policy; authorization checks whether the user is permitted to perform the action.
 
-Không tắt CSRF chỉ vì endpoint dùng session hoặc đã kiểm tra `Authentication`. Với ứng dụng browser dùng cookie, giữ CSRF protection cho các request thay đổi trạng thái trừ khi có một thiết kế bảo vệ phù hợp khác. Với API stateless dùng bearer token trong Authorization header, đánh giá CSRF theo cách credential được trình duyệt gửi tự động và kiến trúc client thực tế.
+Do not disable CSRF simply because an endpoint uses sessions or already checks `Authentication`. For cookie-based browser apps, keep CSRF protection on state-changing requests unless another suitable protection design is in place. For stateless APIs using bearer tokens in the `Authorization` header, evaluate CSRF based on whether credentials are automatically sent by the browser and the actual client architecture.
 
-## 16. Phân biệt 401 và 403
+## 16. Distinguishing 401 and 403
 
-| Trạng thái | Ý nghĩa thường gặp | Hành vi phía client |
+| Status | Common Meaning | Client-Side Behavior |
 |---|---|---|
-| `401 Unauthorized` | Request chưa có danh tính được xác thực hợp lệ hoặc credential/session không còn hợp lệ | Đăng nhập hoặc xác thực lại |
-| `403 Forbidden` | Đã xác định được danh tính nhưng không có quyền thực hiện hành động | Hiển thị thông báo không đủ quyền; không yêu cầu đăng nhập lại một cách máy móc |
+| `401 Unauthorized` | Request lacks a valid authenticated identity, or credentials/session are no longer valid | Log in or re-authenticate |
+| `403 Forbidden` | Identity is established, but lacks permission to perform the action | Display insufficient-permissions notice; do not mechanically prompt to re-login |
 
-Một session hết hạn thường dẫn đến trạng thái chưa xác thực; một người dùng đã đăng nhập nhưng thiếu `ORDER_APPROVE` thường nhận 403. Chi tiết response phụ thuộc entry point, access denied handler và loại ứng dụng (browser/API). Không trả thông tin nội bộ về role của người dùng khác trong lỗi phân quyền.
+An expired session typically leads to an unauthenticated state; a logged-in user missing `ORDER_APPROVE` typically receives 403. Exact response details depend on the entry point, access denied handler, and app type (browser/API). Do not expose internal details about other users' roles in authorization errors.
 
-## 17. Kiểm thử quyền dựa trên Authentication
+## 17. Testing Permissions Based on Authentication
 
-Kiểm thử nên xác nhận cả quy tắc phân quyền và việc session context được lưu/khôi phục:
+Tests should verify both authorization rules and saving/restoring the session context:
 
-| Ca kiểm thử | Cách thực hiện | Kết quả cần xác nhận |
+| Test Case | How to Execute | What to Confirm |
 |---|---|---|
-| Chưa đăng nhập | Gọi endpoint cần xác thực không có session | Bị yêu cầu xác thực, thường là 401 hoặc redirect login |
-| Authority đúng | Đăng nhập user có `ORDER_WRITE`, gọi POST order | Request được phép |
-| Authority thiếu | Đăng nhập user không có `ORDER_WRITE` | Nhận 403 |
-| Client gửi `role=ADMIN` | Thêm role giả vào body/query/header | Không được nâng quyền |
-| Client gửi `ownerId` khác | Thử truy cập order của người khác | Ownership check từ principal từ chối |
-| Session được chia sẻ | Đăng nhập ở instance A, gửi cookie đến B | B khôi phục đúng Authentication và authorities |
-| Logout | Logout rồi gửi lại cookie cũ | Session không còn được chấp nhận |
-| Quyền bị thu hồi | Gỡ role và thu hồi/làm mới session theo chính sách | Request tiếp theo không dùng authority cũ |
-| CSRF | Gửi request thay đổi trạng thái thiếu CSRF token khi protection bật | Request bị từ chối |
-| Nhiều instance | Gọi endpoint có quyền luân phiên qua các node | Cùng chính sách và context được áp dụng |
+| Unauthenticated | Call a protected endpoint without a session | Authentication required, typically 401 or login redirect |
+| Valid authority | Log in as user with `ORDER_WRITE`, call POST order | Request permitted |
+| Missing authority | Log in as user without `ORDER_WRITE` | Receives 403 |
+| Client sends `role=ADMIN` | Add fake role in body/query/header | No privilege escalation |
+| Client sends different `ownerId` | Attempt to access another user's order | Principal-based ownership check denies access |
+| Shared session | Log in on instance A, send cookie to B | B restores the exact Authentication and authorities |
+| Logout | Log out then resend old cookie | Session is no longer accepted |
+| Revoked permission | Remove role and revoke/refresh session per policy | Next request does not use old authority |
+| CSRF | Send state-changing request missing CSRF token when protection is enabled | Request is rejected |
+| Multiple instances | Call privileged endpoint alternately across nodes | Consistent policy and context applied |
 
-Với MockMvc, có thể kiểm tra authorization rule bằng `@WithMockUser` hoặc `user()` request post processor. Ví dụ:
+With MockMvc, authorization rules can be tested using `@WithMockUser` or the `user()` request post-processor. Example:
 
 ```java
 mockMvc.perform(post("/orders")
@@ -360,37 +360,37 @@ mockMvc.perform(post("/orders")
     .andExpect(status().isOk());
 ```
 
-Test này kiểm tra quy tắc authority và CSRF của endpoint; nó không chứng minh đăng nhập thật đã lưu `SecurityContext` trong Spring Session. Cần thêm integration test thực hiện login, giữ cookie từ response và gọi endpoint ở request tiếp theo, tốt hơn nữa là chuyển request sang instance khác cùng repository.
+This test checks the endpoint's authority and CSRF rules; it does not prove a real login saved `SecurityContext` in Spring Session. Add integration tests that perform login, capture the cookie from the response, and call the endpoint on the next request—even better, route the request to another instance sharing the repository.
 
-Không chỉ test user có quyền. Test user thiếu quyền, anonymous, client giả mạo role/owner ID, session hết hạn, logout và role bị thu hồi. Với resource ownership, tạo hai người dùng và hai tài nguyên để chứng minh người dùng không đọc được tài nguyên của người còn lại.
+Do not test only authorized users. Test unauthorized users, anonymous access, clients spoofing roles/owner IDs, expired sessions, logout, and revoked roles. For resource ownership, create two users and two resources to prove one user cannot read the other's resource.
 
-## 18. Lỗi thường gặp
+## 18. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Client đổi `role` rồi truy cập được admin endpoint | Controller dùng role từ request thay vì `Authentication` | Chuyển kiểm tra sang `hasRole`, `hasAuthority` hoặc method security |
-| Đăng nhập thành công nhưng request sau mất Authentication | Custom filter chỉ đặt `SecurityContextHolder` mà không lưu context | Dùng `SecurityContextRepository.saveContext` theo cấu hình |
-| Một instance nhận đăng nhập, instance khác coi là anonymous | Session store/namespace/serializer không dùng chung hoặc filter order sai | Kiểm tra SessionRepositoryFilter, SecurityContextRepository và cấu hình node |
-| User bị giữ quyền cũ sau khi role bị gỡ | Authorities được lưu trong SecurityContext của session | Thu hồi/làm mới session hoặc kiểm tra quyền hiện tại cho thao tác nhạy cảm |
-| `hasRole("ADMIN")` luôn từ chối | Authority được cấp là `ADMIN` thay vì `ROLE_ADMIN` theo prefix mặc định | Thống nhất role prefix hoặc dùng `hasAuthority` chính xác |
-| Người dùng xem được tài nguyên của người khác | Chỉ kiểm tra role tổng quát, không kiểm tra ownership | Kiểm tra resource owner từ principal đã xác thực |
-| Logout chỉ xóa cookie nhưng session còn hoạt động | Chưa invalidate session phía server | Dùng Spring Security logout handler và kiểm tra repository |
-| Request thay đổi trạng thái bị từ chối dù Authentication đúng | Thiếu CSRF token khi CSRF protection bật | Gửi token hợp lệ và giữ CSRF policy phù hợp |
-| WebFlux không đọc được Authentication | Dùng ThreadLocal `SecurityContextHolder` trong reactive flow | Dùng `ReactiveSecurityContextHolder` và giữ reactive chain |
+| Client changes `role` and accesses admin endpoint | Controller uses role from request instead of `Authentication` | Switch checks to `hasRole`, `hasAuthority`, or method security |
+| Login succeeds but next request loses Authentication | Custom filter sets `SecurityContextHolder` without saving context | Use `SecurityContextRepository.saveContext` per configuration |
+| One instance recognizes login, another treats as anonymous | Session store/namespace/serializer not shared or wrong filter order | Check `SessionRepositoryFilter`, `SecurityContextRepository`, and node config |
+| User keeps old permissions after role removal | Authorities stored in session's SecurityContext | Revoke/refresh session or check current permissions for sensitive actions |
+| `hasRole("ADMIN")` always denies | Granted authority is `ADMIN` instead of `ROLE_ADMIN` with default prefix | Align role prefix or use exact `hasAuthority` |
+| User can view another user's resources | Only checking general role without ownership check | Check resource owner against authenticated principal |
+| Logout only deletes cookie while session stays active | Server-side session not invalidated | Use Spring Security logout handlers and verify repository |
+| State-changing request rejected despite valid Authentication | Missing CSRF token when CSRF protection is enabled | Send valid token and maintain proper CSRF policy |
+| WebFlux fails to read Authentication | Using ThreadLocal `SecurityContextHolder` in reactive flow | Use `ReactiveSecurityContextHolder` and keep reactive chain |
 
-## 19. Nguyên tắc triển khai
+## 19. Implementation Principles
 
-- Dùng `Authentication` và `SecurityContext` do Spring Security thiết lập làm nguồn danh tính cho request.
-- Lấy authorities từ `Authentication.getAuthorities()` hoặc dùng `hasRole`, `hasAuthority`, `@PreAuthorize`.
-- Không tin role, user ID, owner ID, cờ admin hoặc danh sách quyền do client gửi.
-- Kiểm tra quyền trên tài nguyên bằng principal đã xác thực và dữ liệu sở hữu lấy từ server.
-- Để `SecurityContextRepository` lưu context vào session; custom authentication flow phải lưu context đúng hợp đồng.
-- Bảo đảm `SessionRepositoryFilter` chạy trước Spring Security filter chain trong ứng dụng Servlet.
-- Dùng chung session repository và serializer tương thích giữa các instance.
-- Có chính sách thu hồi hoặc làm mới session khi quyền người dùng thay đổi.
-- Logout phải invalidate session ở server, không chỉ xóa cookie phía client.
-- Giữ CSRF protection phù hợp với ứng dụng dùng cookie.
-- Với WebFlux, dùng reactive security context thay vì ThreadLocal và không block event loop.
-- Kiểm thử cả trường hợp được phép, bị từ chối, giả mạo thuộc tính client, logout và chuyển node.
+- Use `Authentication` and `SecurityContext` established by Spring Security as the source of request identity.
+- Read authorities from `Authentication.getAuthorities()` or use `hasRole`, `hasAuthority`, `@PreAuthorize`.
+- Never trust roles, user IDs, owner IDs, admin flags, or permission lists sent by the client.
+- Check permissions on resources using the authenticated principal and server-fetched ownership data.
+- Let `SecurityContextRepository` store context in the session; custom authentication flows must save context per contract.
+- Ensure `SessionRepositoryFilter` runs before the Spring Security filter chain in Servlet apps.
+- Share the same session repository and compatible serializers across instances.
+- Maintain a session revocation or refresh policy when user permissions change.
+- Logout must invalidate the server-side session, not only delete the client-side cookie.
+- Keep CSRF protection suited to cookie-based applications.
+- For WebFlux, use reactive security context instead of `ThreadLocal` and do not block the event loop.
+- Test allowed cases, denied cases, spoofed client attributes, logout, and node switching.
 
-Spring Session giúp chia sẻ session giữa các instance; Spring Security xác định danh tính và quyền của người dùng trong `Authentication`. Khi hai thành phần được tích hợp đúng, client chỉ cung cấp định danh phiên để server khôi phục context đã được xác thực. Mọi quyết định truy cập được đưa ra từ authorities và quan hệ tài nguyên mà server kiểm soát, nên việc sửa một thuộc tính trong request không thể tự nâng quyền.
+Spring Session enables sharing sessions across instances; Spring Security establishes user identity and permissions inside `Authentication`. When both components are integrated properly, the client only supplies a session identifier for the server to restore the authenticated context. Every access decision is made from authorities and resource relationships controlled by the server, so tampering with an attribute in a request can never escalate privileges.

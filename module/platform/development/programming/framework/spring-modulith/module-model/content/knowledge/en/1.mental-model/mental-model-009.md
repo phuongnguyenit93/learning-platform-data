@@ -1,63 +1,63 @@
-# Đánh đổi giữa mô-đun hóa, tốc độ thay đổi và độ phức tạp
+# Trade-offs Between Modularization, Rate of Change, and Complexity
 
-Mô-đun hóa giúp một ứng dụng Spring Boot phát triển lâu dài bằng cách chia hệ thống thành những phần có trách nhiệm và ranh giới rõ ràng. Tuy nhiên, mỗi ranh giới đều có chi phí: nhóm phải thiết kế API, quản lý phụ thuộc, phối hợp khi thay đổi hợp đồng và kiểm chứng kiến trúc. Vì vậy, thêm nhiều mô-đun không tự động làm ứng dụng dễ bảo trì hoặc giúp nhóm phát triển nhanh hơn.
+Modularization helps a Spring Boot application evolve long-term by dividing the system into parts with clear responsibilities and boundaries. However, every boundary carries a cost: the team must design APIs, manage dependencies, coordinate when contracts change, and verify the architecture. Therefore, adding more modules does not automatically make an application easier to maintain or help the team move faster.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, ta dùng mô hình mô-đun của Spring Modulith để nhận diện ranh giới nghiệp vụ, API công khai và phụ thuộc giữa các package trong một ứng dụng Spring Boot. Các công cụ như `ApplicationModules`, `Named Interface`, quy tắc phụ thuộc và kiểm chứng kiến trúc giúp biến những ranh giới đó thành quy ước có thể kiểm tra. Mục tiêu là chọn mức mô-đun hóa làm giảm chi phí thay đổi tổng thể, thay vì chỉ làm cấu trúc thư mục trông có vẻ ngăn nắp.
+Within the scope of **SPRING_MODULITH_MODULE_MODEL**, we use Spring Modulith's module model to identify business boundaries, public APIs, and dependencies between packages in a Spring Boot application. Tools such as `ApplicationModules`, `Named Interface`, dependency rules, and architectural verification help turn those boundaries into checkable conventions. The goal is to choose a level of modularization that lowers overall cost of change, rather than merely making the directory structure look tidy.
 
-## 1. Ba yếu tố luôn tác động lẫn nhau
+## 1. Three Factors Always Interact with One Another
 
-### Mô-đun hóa tạo ranh giới và tạo thêm trách nhiệm
+### Modularization Creates Boundaries and Additional Responsibility
 
-Một mô-đun tốt gom những phần cùng phục vụ một năng lực nghiệp vụ, đồng thời hạn chế việc mô-đun khác biết chi tiết triển khai bên trong. Ví dụ, mô-đun `orders` sở hữu quy tắc tạo và quản lý đơn hàng; mô-đun `inventory` sở hữu quy tắc giữ và giải phóng tồn kho.
+A good module groups parts that jointly serve a business capability while limiting how much other modules know about internal implementation details. For example, the `orders` module owns rules for creating and managing orders; the `inventory` module owns rules for reserving and releasing stock.
 
-Ranh giới có ích khi nó làm rõ:
+A boundary is helpful when it clarifies:
 
-- Phần nghiệp vụ nào chịu trách nhiệm cho một quy tắc hoặc dữ liệu.
-- Những kiểu và thao tác nào mô-đun khác được phép sử dụng.
-- Những phụ thuộc nào hợp lệ và chiều phụ thuộc được tổ chức ra sao.
-- Thay đổi nào có thể thực hiện bên trong một mô-đun mà không buộc các mô-đun khác sửa theo.
+- Which business area is responsible for a rule or piece of data.
+- Which types and operations other modules are permitted to use.
+- Which dependencies are valid and how dependency direction is organized.
+- Which changes can be made inside one module without forcing other modules to change alongside it.
 
-Đổi lại, nhóm phải duy trì hợp đồng công khai, xử lý thay đổi hợp đồng có chủ đích, viết kiểm thử cho ranh giới và giải quyết các trường hợp một nghiệp vụ đi qua nhiều mô-đun. Nếu ranh giới không phản ánh một trách nhiệm thực tế, chi phí này trở thành thủ tục thừa.
+In return, the team must maintain public contracts, handle contract changes deliberately, write boundary tests, and address cases where a business flow spans multiple modules. If a boundary does not reflect an actual responsibility, that cost becomes unnecessary ceremony.
 
-### Tốc độ thay đổi phụ thuộc vào phạm vi ảnh hưởng
+### Rate of Change Depends on Blast Radius
 
-Tốc độ không chỉ là số dòng code được sửa trong một lần làm việc. Một thay đổi nhanh ở một package nhưng buộc nhiều package khác cập nhật có thể làm toàn nhóm chậm lại. Ngược lại, một mô-đun có API ổn định cho phép nhóm thay đổi triển khai nội bộ mà ít ảnh hưởng đến phần còn lại của ứng dụng.
+Speed is not merely the number of lines of code edited in a single task. A fast change in one package that forces many other packages to update can slow the entire team down. Conversely, a module with a stable API lets the team modify internal implementations with minimal impact on the rest of the application.
 
-Mô-đun hóa thường cải thiện tốc độ khi:
+Modularization usually improves speed when:
 
-- Phần lớn thay đổi liên quan đến một năng lực nghiệp vụ có thể nằm trong một mô-đun.
-- API công khai thay đổi ít hơn phần triển khai bên trong.
-- Nhóm có thể kiểm thử mô-đun riêng và phát hiện vi phạm phụ thuộc sớm.
-- Các nhóm hoặc người phụ trách khác nhau có thể làm việc song song mà không liên tục sửa cùng một vùng code.
+- Most changes related to a business capability fit inside a single module.
+- The public API changes less often than the internal implementation.
+- The team can test modules separately and detect dependency violations early.
+- Different teams or owners can work in parallel without constantly editing the same code area.
 
-Nó có thể làm giảm tốc độ khi một thay đổi thường xuyên phải đi qua quá nhiều API, khi hợp đồng công khai thay đổi liên tục, hoặc khi một quy trình nghiệp vụ bị chia cắt qua những mô-đun không có ranh giới rõ ràng.
+It can slow things down when a change frequently has to cross too many APIs, when public contracts change constantly, or when a business workflow is sliced across modules lacking clear boundaries.
 
-### Độ phức tạp không biến mất, nó chuyển vị trí
+### Complexity Does Not Disappear; It Moves
 
-Gọi trực tiếp một service khác thường dễ hiểu và dễ lần theo luồng xử lý. Nhưng nếu gọi trực tiếp vào repository hoặc lớp nội bộ của mô-đun khác, mã nguồn sẽ phụ thuộc vào chi tiết triển khai của mô-đun đó.
+Calling another service directly is usually easy to read and trace through an execution flow. Yet calling directly into another module's repository or internal classes couples the source code to that module's implementation details.
 
-Sự kiện nghiệp vụ có thể giảm phụ thuộc trực tiếp: mô-đun phát sự kiện mà không cần biết tất cả bên nhận. Tuy nhiên, nếu xử lý bất đồng bộ, hệ thống phải quan tâm thêm đến thời điểm xử lý, giao dịch, thử lại, tính lặp an toàn, khả năng quan sát và trạng thái nhất quán trong khoảng chờ. Sự kiện không miễn phí hơn lời gọi trực tiếp; nó phù hợp với loại phụ thuộc khác.
+Business events can reduce direct coupling: a module publishes an event without needing to know every recipient. However, when processed asynchronously, the system must additionally account for execution timing, transactions, retries, idempotency, observability, and eventual consistency during intermediate states. Events are not cheaper than direct calls; they suit a different kind of dependency.
 
-## 2. Chọn kích thước mô-đun phù hợp
+## 2. Choosing the Right Module Size
 
-Hai thái cực đều có vấn đề:
+Both extremes have problems:
 
-| Cách chia | Lợi ích thường thấy | Chi phí và rủi ro |
+| Approach | Common Benefits | Costs and Risks |
 |---|---|---|
-| Ít mô-đun, mỗi mô-đun lớn | Ít hợp đồng phải quản lý, luồng gọi đơn giản, dễ thực hiện thay đổi xuyên suốt một vùng lớn | Trách nhiệm dễ phình to, phụ thuộc nội bộ khó nhận ra, nhiều thay đổi không liên quan cùng tác động vào một mô-đun |
-| Nhiều mô-đun nhỏ | Phạm vi trách nhiệm có thể rõ, dễ cô lập một số quy tắc và kiểm thử | Nhiều API và phụ thuộc cần quản lý, luồng gọi dài, thay đổi đơn giản cũng có thể phải sửa nhiều mô-đun |
+| Few modules, each large | Fewer contracts to manage, simple call flows, easy to make changes across a broad area | Responsibilities easily bloat, internal coupling is hard to spot, unrelated changes all hit the same module |
+| Many small modules | Scope of responsibility can be clear, easy to isolate certain rules and tests | Many APIs and dependencies to manage, long call chains, even simple changes may require editing multiple modules |
 
-Không có số lượng lớp hay package cố định để xác định một mô-đun có kích thước đúng. Hãy nhóm các phần có **mức gắn kết nghiệp vụ cao** và hạn chế phụ thuộc giữa các nhóm. Những phần thường thay đổi cùng nhau, cùng thực thi một tập quy tắc và cùng chịu trách nhiệm về một dữ liệu thường có lý do để ở gần nhau.
+There is no fixed number of classes or packages that defines a properly sized module. Group parts with **high business cohesion** and limit dependencies between groups. Parts that frequently change together, jointly enforce a set of rules, and share responsibility for a set of data usually have good reason to live close together.
 
-Một mô-đun có thể đang quá lớn nếu nhiều năng lực nghiệp vụ ít liên quan cùng phụ thuộc vào nó, các thay đổi độc lập liên tục gây xung đột, hoặc một nhóm không thể hiểu và kiểm thử phần mình phụ trách mà không khởi động gần như toàn bộ hệ thống. Một mô-đun có thể đang quá nhỏ nếu hầu hết thay đổi đều phải sửa đồng thời nó và mô-đun bên cạnh, API giữa chúng chỉ chuyển tiếp dữ liệu, hoặc các mô-đun không có trách nhiệm nghiệp vụ độc lập.
+A module may be too large if several loosely related business capabilities all depend on it, independent changes constantly cause conflicts, or a team cannot understand and test the part it owns without booting nearly the entire system. A module may be too small if almost every change requires modifying both it and a neighboring module simultaneously, the API between them merely forwards data, or the modules lack independent business responsibility.
 
-Chỉ nên tách một mô-đun khi có lý do vận hành hoặc nghiệp vụ cụ thể, chẳng hạn trách nhiệm và quyền sở hữu khác nhau, vòng đời thay đổi khác nhau, quy tắc cần bảo vệ riêng, hoặc một hợp đồng ổn định có thể được xác định. Không nên tách chỉ vì một package có nhiều lớp.
+Only split a module when there is a concrete operational or business reason, such as distinct responsibilities and ownership, different change lifecycles, rules requiring separate protection, or a stable contract that can be defined. Do not split merely because a package has many classes.
 
-## 3. Ranh giới package trong Spring Modulith
+## 3. Package Boundaries in Spring Modulith
 
-Spring Modulith mô hình hóa application module dựa trên cấu trúc package của ứng dụng. Theo quy ước mặc định, các package con trực tiếp của package gốc ứng dụng được nhận diện là các mô-đun. Package gốc của một mô-đun là bề mặt API cơ bản; các package con thường được xem là phần triển khai nội bộ, trừ khi được công khai rõ ràng qua named interface.
+Spring Modulith models application modules based on the application's package structure. Under the default convention, direct subpackages of the application's root package are identified as modules. A module's root package is the baseline API surface; subpackages are normally treated as internal implementation unless explicitly exposed via a named interface.
 
-Ví dụ, một ứng dụng bán hàng có thể tổ chức như sau:
+For example, a sales application can be organized as follows:
 
 ```text
 com.acme.shop
@@ -77,9 +77,9 @@ com.acme.shop
         └── InventoryRepository.java
 ```
 
-`orders` và `inventory` là hai mô-đun ở cùng cấp. Lớp `OrderManagement` có thể là điểm vào công khai của `orders`; repository và policy nằm trong package `internal` là chi tiết mà mô-đun khác không nên sử dụng trực tiếp. Mô-đun `inventory` chủ động công khai hợp đồng `InventoryOperations` qua named interface `api`.
+`orders` and `inventory` are two modules at the same level. The `OrderManagement` class can serve as `orders`'s public entry point; repositories and policies inside the `internal` package are details other modules should not use directly. The `inventory` module deliberately exposes the `InventoryOperations` contract via the `api` named interface.
 
-Khai báo named interface trong `inventory/api/package-info.java`:
+Declare the named interface in `inventory/api/package-info.java`:
 
 ```java
 @NamedInterface("api")
@@ -88,7 +88,7 @@ package com.acme.shop.inventory.api;
 import org.springframework.modulith.NamedInterface;
 ```
 
-Mô-đun `orders` có thể giới hạn phụ thuộc vào named interface đó trong `orders/package-info.java`:
+The `orders` module can restrict dependencies to that named interface in `orders/package-info.java`:
 
 ```java
 @ApplicationModule(allowedDependencies = "inventory::api")
@@ -97,23 +97,23 @@ package com.acme.shop.orders;
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Khai báo này diễn đạt một quyết định kiến trúc: `orders` được phép dùng hợp đồng `api` của `inventory`. Nó không nên truy cập trực tiếp `InventoryRepository` hoặc các lớp nội bộ khác. Nhờ vậy, `inventory` có thể thay đổi cách lưu trữ hay tính toán tồn kho mà không buộc `orders` biết về cách triển khai đó.
+This declaration expresses an architectural decision: `orders` is allowed to use `inventory`'s `api` contract. It should not directly access `InventoryRepository` or other internal classes. Consequently, `inventory` can change how it stores or calculates stock without forcing `orders` to know about that implementation.
 
-Named interface chỉ nên được tạo khi có một nhóm hợp đồng cần công khai riêng. Nếu mọi package nhỏ đều trở thành named interface, nhóm sẽ phải quản lý quá nhiều bề mặt API và làm mất ý nghĩa của việc đóng gói.
+A named interface should only be created when a group of contracts needs separate exposure. If every small package becomes a named interface, the team ends up managing too many API surfaces and loses the point of encapsulation.
 
-## 4. Chọn lời gọi trực tiếp hay sự kiện nghiệp vụ
+## 4. Choosing Direct Calls or Business Events
 
-Giả sử quy trình tạo đơn hàng cần tương tác với tồn kho. Có hai kiểu giao tiếp phổ biến, với đặc tính khác nhau.
+Suppose the order creation workflow needs to interact with inventory. There are two common communication styles, with different characteristics.
 
-**Lời gọi trực tiếp qua API công khai** phù hợp khi bên gọi cần kết quả ngay để quyết định bước tiếp theo. Ví dụ, `orders` gọi `InventoryOperations.reserve(...)` để biết yêu cầu giữ hàng có được chấp nhận hay không. Luồng xử lý dễ theo dõi và có thể nằm trong cùng một ranh giới giao dịch nếu thiết kế ứng dụng cho phép. Đổi lại, `orders` có phụ thuộc trực tiếp vào hợp đồng của `inventory` và cần xử lý trường hợp mô-đun đó từ chối hoặc phát sinh lỗi.
+**Direct calls through a public API** fit when the caller needs an immediate result to decide the next step. For example, `orders` calls `InventoryOperations.reserve(...)` to know whether the stock reservation request is accepted. The execution flow is easy to trace and can sit within the same transactional boundary if the application design permits. In return, `orders` has a direct dependency on `inventory`'s contract and must handle cases where that module rejects or throws an error.
 
-**Sự kiện nghiệp vụ** phù hợp khi bên phát không cần biết tất cả bên nhận hoặc khi tác vụ có thể diễn ra sau. Ví dụ, sau khi đơn hàng được xác nhận, ứng dụng có thể phát `OrderConfirmed` để các mô-đun thông báo hoặc phân tích xử lý. Mô-đun `orders` không cần gọi từng mô-đun đó. Nếu người nhận chạy bất đồng bộ, cần thiết kế rõ cách xử lý lỗi, thử lại, chống xử lý trùng và theo dõi sự kiện chưa hoàn tất.
+**Business events** fit when the publisher does not need to know every recipient or when work can happen afterward. For example, after an order is confirmed, the application can publish `OrderConfirmed` for notification or analytics modules to handle. The `orders` module does not need to call each of those modules. If recipients run asynchronously, error handling, retries, duplicate prevention, and tracking incomplete events must be explicitly designed.
 
-Không nên chuyển một quyết định cần kết quả tức thời thành sự kiện bất đồng bộ chỉ để giảm số mũi tên phụ thuộc. Chẳng hạn, nếu việc xác nhận đơn hàng bắt buộc phải biết hàng đã được giữ hay chưa, quy trình phải có cơ chế điều phối và xử lý nhất quán phù hợp. Việc phát sự kiện đơn thuần không giải quyết được yêu cầu đó.
+Do not turn a decision requiring an immediate result into an asynchronous event just to reduce dependency arrows. For instance, if confirming an order strictly requires knowing whether stock has been reserved, the workflow must have an appropriate orchestration and consistency mechanism. Simply publishing an event does not solve that requirement.
 
-## 5. Kiểm chứng ranh giới thay vì chỉ dựa vào quy ước
+## 5. Verifying Boundaries Instead of Relying Only on Convention
 
-Ranh giới chỉ có giá trị khi được duy trì trong code. Spring Modulith cung cấp `ApplicationModules` để khám phá mô hình mô-đun và kiểm tra các quy tắc kiến trúc. Có thể thêm kiểm tra vào bộ kiểm thử của ứng dụng:
+Boundaries only have value when maintained in code. Spring Modulith provides `ApplicationModules` to discover the module model and check architectural rules. You can add a check to the application's test suite:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -128,31 +128,31 @@ class ModularityTests {
 }
 ```
 
-Kiểm tra này giúp phát hiện những vấn đề như chu trình phụ thuộc giữa các mô-đun hoặc truy cập vượt qua ranh giới API được mô hình cho phép. Nó biến quy tắc kiến trúc thành một phần có thể chạy lại trong quá trình phát triển và tích hợp.
+This check helps catch issues such as dependency cycles between modules or accesses crossing API boundaries permitted by the model. It turns architectural rules into something runnable repeatedly during development and integration.
 
-Kiểm chứng cấu trúc không thay thế kiểm thử nghiệp vụ. Một mô-đun có thể tuân thủ hoàn toàn quy tắc package nhưng vẫn có API khó dùng, quy trình phối hợp sai hoặc sở hữu dữ liệu không rõ. Vì thế, nên kết hợp kiểm tra kiến trúc với kiểm thử hành vi của mô-đun và kiểm thử tích hợp cho các luồng nghiệp vụ đi qua nhiều mô-đun.
+Structural verification does not replace business testing. A module can strictly follow package rules and still have an awkward API, a flawed coordination workflow, or unclear data ownership. Therefore, combine architectural verification with module behavior tests and integration tests for business flows spanning multiple modules.
 
-## 6. Quy trình ra quyết định khi thiết kế hoặc tái cấu trúc
+## 6. Decision-Making Process When Designing or Refactoring
 
-Khi cân nhắc tách, gộp hoặc thay đổi ranh giới, hãy đi theo các bước sau:
+When considering splitting, merging, or changing boundaries, follow these steps:
 
-1. **Bắt đầu từ năng lực nghiệp vụ.** Xác định phần nào chịu trách nhiệm cho một quy tắc, dữ liệu và quyết định nghiệp vụ. Tránh chia theo tầng kỹ thuật như `controller`, `service`, `repository` nếu cách chia đó khiến một năng lực bị rải khắp ứng dụng.
-2. **Xem các thay đổi thực tế.** Quan sát những phần thường được sửa cùng nhau, những nơi hay phát sinh xung đột và các thay đổi thường buộc nhiều nhóm phối hợp. Đây là tín hiệu để đánh giá lại ranh giới.
-3. **Xác định hợp đồng tối thiểu.** Chọn những thao tác và kiểu dữ liệu mà mô-đun khác thực sự cần. Giữ repository, entity nội bộ và quy tắc triển khai ở bên trong khi chúng không phải là một phần hợp đồng.
-4. **Chọn cơ chế giao tiếp theo yêu cầu nghiệp vụ.** Dùng lời gọi API khi cần kết quả trực tiếp; dùng sự kiện khi muốn thông báo một sự kiện và cho phép bên nhận xử lý độc lập. Đánh giá giao dịch và nhất quán dữ liệu trước khi chọn xử lý bất đồng bộ.
-5. **Mã hóa quy tắc và kiểm thử.** Dùng `ApplicationModules` để kiểm chứng mô hình, khai báo `allowedDependencies` hoặc `Named Interface` khi cần giới hạn API, rồi kiểm thử các hành vi quan trọng ở từng mô-đun.
-6. **Đánh giá lại sau các thay đổi lớn.** Nếu một hợp đồng liên tục thay đổi cùng với bên sử dụng, có thể hai phần đang bị chia tách quá sớm. Nếu một mô-đun tích tụ nhiều trách nhiệm và nhiều nhóm phải sửa cùng một vùng, có thể cần tách nó theo năng lực nghiệp vụ.
+1. **Start from business capabilities.** Identify which part is responsible for a given set of rules, data, and business decisions. Avoid splitting by technical layers like `controller`, `service`, and `repository` if that scatters a single capability across the application.
+2. **Inspect real changes.** Observe which parts are commonly modified together, where conflicts arise, and which changes regularly force multiple teams to coordinate. These are signals to re-evaluate boundaries.
+3. **Define the minimal contract.** Choose the operations and data types other modules genuinely need. Keep repositories, internal entities, and implementation rules inside when they are not part of the contract.
+4. **Choose communication mechanisms based on business requirements.** Use API calls when a direct result is needed; use events when announcing an occurrence and letting recipients process independently. Evaluate transactions and data consistency before choosing asynchronous processing.
+5. **Encode rules and test.** Use `ApplicationModules` to verify the model, declare `allowedDependencies` or `Named Interface` when API restrictions are needed, and test critical behaviors in each module.
+6. **Re-evaluate after major changes.** If a contract continuously changes alongside its consumer, the two parts may have been split prematurely. If a module accumulates multiple responsibilities and multiple teams have to edit the same area, it may need splitting by business capability.
 
-Một số tín hiệu hữu ích để theo dõi là số mô-đun bị tác động bởi một thay đổi nghiệp vụ, tần suất hợp đồng công khai phải sửa, số phụ thuộc vòng, số lần phải truy cập package nội bộ và thời gian cần để kiểm thử một mô-đun. Không nên tối ưu một chỉ số riêng lẻ: giảm số phụ thuộc nhưng làm quy trình nghiệp vụ khó hiểu hơn cũng không phải là cải thiện.
+Useful signals to track include the number of modules touched by a business change, how often public contracts must be modified, the number of circular dependencies, instances of internal package access, and the time required to test a module. Do not optimize a single metric in isolation: reducing dependency counts while making business workflows harder to understand is not an improvement.
 
-## 7. Những ngộ nhận cần tránh
+## 7. Misconceptions to Avoid
 
-- **“Càng nhiều mô-đun càng tốt.”** Số lượng mô-đun không đo được chất lượng ranh giới. Mô-đun nhỏ nhưng luôn thay đổi cùng nhau có thể chỉ làm tăng chi phí phối hợp.
-- **“Cùng một ứng dụng thì có thể dùng mọi package.”** Cùng chạy trong một tiến trình không có nghĩa là các chi tiết nội bộ nên trở thành API. Phụ thuộc trực tiếp vào package nội bộ làm giảm khả năng thay đổi độc lập.
-- **“Dùng sự kiện là đã giảm độ phức tạp.”** Sự kiện giảm sự phụ thuộc trực tiếp giữa bên phát và bên nhận, nhưng có thể thêm độ phức tạp về giao dịch, thời điểm xử lý, thử lại và nhất quán.
-- **“Kiểm tra kiến trúc là đủ.”** `ApplicationModules.verify()` giúp bảo vệ cấu trúc phụ thuộc; nó không chứng minh mô hình nghiệp vụ hoặc API đã được thiết kế đúng.
-- **“Tách mô-đun là bước chuẩn bị để chuyển sang microservices.”** Một modular monolith có thể là kiến trúc đích lâu dài. Chỉ cân nhắc tách tiến trình khi có nhu cầu độc lập về triển khai, mở rộng, độ tin cậy hoặc quyền sở hữu đủ rõ để bù chi phí vận hành phân tán.
+- **“The more modules, the better.”** Module count does not measure boundary quality. Small modules that always change together may only increase coordination overhead.
+- **“Within the same application, any package can be used.”** Running in the same process does not mean internal details should become APIs. Direct dependencies on internal packages reduce the ability to change independently.
+- **“Using events automatically reduces complexity.”** Events reduce direct coupling between publishers and recipients, yet can add complexity around transactions, execution timing, retries, and consistency.
+- **“Architectural checks are enough.”** `ApplicationModules.verify()` helps protect dependency structure; it does not prove that the domain model or APIs are designed well.
+- **“Splitting modules is preparation for moving to microservices.”** A modular monolith can be a long-term target architecture. Only consider splitting processes when needs for independent deployment, scaling, reliability, or ownership are clear enough to offset distributed operational costs.
 
-## Kết luận
+## Conclusion
 
-Mức mô-đun hóa phù hợp là mức làm cho thay đổi nghiệp vụ thường ngày có phạm vi rõ, hợp đồng đủ ổn định và phụ thuộc có thể kiểm chứng, trong khi nhóm vẫn hiểu được luồng xử lý tổng thể. Spring Modulith hỗ trợ thực thi những quyết định đó ngay trong một ứng dụng Spring Boot. Hãy bắt đầu từ trách nhiệm nghiệp vụ và mẫu thay đổi thực tế, sau đó dùng `ApplicationModules`, `Named Interface` và quy tắc phụ thuộc để bảo vệ các ranh giới có ích. Khi chi phí duy trì một ranh giới lớn hơn lợi ích nó mang lại, hãy xem xét đơn giản hóa hoặc gộp lại.
+The right level of modularization is one that gives everyday business changes a clear scope, reasonably stable contracts, and verifiable dependencies while keeping the overall execution flow understandable to the team. Spring Modulith supports enforcing those decisions right inside a Spring Boot application. Start from business responsibilities and real change patterns, then use `ApplicationModules`, `Named Interface`, and dependency rules to protect useful boundaries. When the cost of maintaining a boundary outweighs the benefit it brings, consider simplifying or merging it back.

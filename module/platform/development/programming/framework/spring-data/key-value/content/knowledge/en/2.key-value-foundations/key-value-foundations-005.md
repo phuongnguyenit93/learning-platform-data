@@ -1,44 +1,44 @@
-# Biểu diễn quan hệ bằng định danh hoặc dữ liệu lồng nhau
+# Representing Relationships via Identifiers or Nested Data
 
-## Bối cảnh
+## Context
 
-Trong ứng dụng Spring Data KeyValue, một entity thường được lưu trong một keyspace và được tìm bằng một key định danh. Khi mô hình nghiệp vụ có nhiều đối tượng liên quan, chẳng hạn khách hàng và đơn hàng, ta cần quyết định cách thể hiện mối quan hệ giữa chúng trong các value được lưu.
+In a Spring Data KeyValue application, an entity is typically stored in a keyspace and located by an identifier key. When a domain model has multiple related objects, such as customers and orders, you need to decide how to represent the relationships between them within the stored values.
 
-Spring Data KeyValue cung cấp hạ tầng ánh xạ entity, keyspace, `KeyValueTemplate` và repository để ứng dụng làm việc với dữ liệu khóa–giá trị. Bản thân mô hình key–value không cung cấp quan hệ khóa ngoại và phép nối dữ liệu như cơ sở dữ liệu quan hệ. Vì vậy, ứng dụng cần thiết kế cách lưu quan hệ phù hợp với cách đọc, cách cập nhật và vòng đời của dữ liệu.
+Spring Data KeyValue provides entity mapping infrastructure, keyspaces, `KeyValueTemplate`, and repositories for working with key–value data. The key–value model itself does not provide foreign-key constraints or joins like a relational database. Therefore, the application must design relationship storage to match how data is read, updated, and managed over its lifecycle.
 
-Hai cách biểu diễn phổ biến là lưu định danh của đối tượng liên quan hoặc nhúng dữ liệu của đối tượng đó vào value hiện tại. Có thể kết hợp cả hai khi cần tham chiếu tới dữ liệu mới nhất nhưng vẫn phải giữ lại một bản chụp tại thời điểm nghiệp vụ xảy ra.
+Two common representations are storing the identifier of the related object or embedding that object's data inside the current value. Both can be combined when you need a reference to the latest data while still retaining a snapshot from the time a business event occurred.
 
-## Quan hệ trong mô hình key–value
+## Relationships in the Key–Value Model
 
-Giả sử ứng dụng bán hàng có hai loại dữ liệu:
+Suppose a sales application has two types of data:
 
-- `Customer` mô tả khách hàng và được lưu trong keyspace `customers`.
-- `PurchaseOrder` mô tả đơn hàng và được lưu trong keyspace `orders`.
+- `Customer` represents a customer and is stored in the `customers` keyspace.
+- `PurchaseOrder` represents an order and is stored in the `orders` keyspace.
 
-Một đơn hàng thuộc về một khách hàng, có nhiều dòng hàng và có địa chỉ giao hàng. Mô hình nghiệp vụ có thể diễn đạt bằng sơ đồ:
+An order belongs to one customer, has multiple order lines, and has a shipping address. The domain model can be illustrated with a diagram:
 
 ```mermaid
 flowchart TD
     C[Customer<br/>customers / customer-42]
     O[PurchaseOrder<br/>orders / order-9001]
-    A[AddressSnapshot<br/>địa chỉ giao hàng]
-    L1[OrderLine<br/>dòng hàng 1]
-    L2[OrderLine<br/>dòng hàng 2]
+    A[AddressSnapshot<br/>shipping address]
+    L1[OrderLine<br/>order line 1]
+    L2[OrderLine<br/>order line 2]
     O -. customerId = customer-42 .-> C
     O --> A
     O --> L1
     O --> L2
 ```
 
-Sơ đồ thể hiện hai kiểu liên kết khác nhau. Đường nét đứt là tham chiếu bằng ID giữa hai entity được lưu độc lập. Các đường liền là dữ liệu được nhúng bên trong value của đơn hàng.
+The diagram shows two different link styles. The dashed line is an ID-based reference between two independently stored entities. The solid lines represent data embedded inside the order's value.
 
-Một keyspace giúp nhóm các value theo loại hoặc mục đích. Nó không tự tạo ràng buộc tham chiếu giữa hai keyspace. Nếu `PurchaseOrder` lưu `customerId = "customer-42"`, ứng dụng phải tự tìm khách hàng tương ứng và quyết định xử lý thế nào khi key đó không tồn tại.
+A keyspace groups values by type or purpose. It does not automatically create referential constraints between two keyspaces. If `PurchaseOrder` stores `customerId = "customer-42"`, the application must look up the corresponding customer itself and decide how to handle cases where that key does not exist.
 
-## Cách 1: Lưu định danh của đối tượng liên quan
+## Approach 1: Storing the Related Object's Identifier
 
-Với cách này, mỗi entity được lưu độc lập. Entity giữ ID của entity liên quan thay vì nhúng toàn bộ đối tượng đó vào value.
+With this approach, each entity is stored independently. An entity holds the ID of the related entity instead of embedding the entire object inside its value.
 
-Ví dụ, `Customer` có keyspace riêng:
+For example, `Customer` has its own keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -53,11 +53,11 @@ public class Customer {
     private String fullName;
     private String email;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Đơn hàng chỉ lưu ID khách hàng:
+The order only stores the customer ID:
 
 ```java
 import java.util.List;
@@ -74,15 +74,15 @@ public class PurchaseOrder {
     private List<String> productIds;
     private String status;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Ví dụ trên dùng `customerId` và `productIds` như dữ liệu tham chiếu. `Customer` và `PurchaseOrder` là hai entity độc lập; thuộc tính ID cho biết ứng dụng cần tìm value ở keyspace tương ứng.
+The example above uses `customerId` and `productIds` as reference data. `Customer` and `PurchaseOrder` are two independent entities; the ID property tells the application to look up the value in the corresponding keyspace.
 
-### Đọc dữ liệu qua tham chiếu
+### Reading Data Across References
 
-Khi cần hiển thị đơn hàng cùng thông tin khách hàng, ứng dụng thực hiện hai lần tra cứu. Một `KeyValueOperations` có thể thao tác với các kiểu entity khác nhau thông qua metadata của từng kiểu:
+When displaying an order alongside customer information, the application performs two lookups. A single `KeyValueOperations` can operate on different entity types via each type's metadata:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -109,21 +109,21 @@ public class OrderReader {
 }
 ```
 
-`OrderView` trong ví dụ là kiểu kết quả do ứng dụng định nghĩa. Mã minh họa giả định entity có getter tương ứng và ID của đơn hàng đã được cung cấp. Khi không tìm thấy khách hàng, ứng dụng phải chọn chính sách phù hợp: báo lỗi dữ liệu, hiển thị trạng thái thiếu liên kết hoặc dùng một quy trình khôi phục khác.
+`OrderView` in the example is an application-defined result type. The snippet assumes the entities have corresponding getters and the order ID has been provided. When the customer is not found, the application must choose an appropriate policy: report a data error, display a missing-link state, or invoke another recovery flow.
 
-### Ưu điểm và chi phí
+### Advantages and Costs
 
-Tham chiếu bằng ID phù hợp khi đối tượng liên quan có vòng đời độc lập, được nhiều entity sử dụng hoặc có thể thay đổi thường xuyên. Thông tin khách hàng chỉ được lưu một lần; khi khách hàng đổi email, các đơn hàng vẫn trỏ tới cùng ID và có thể đọc thông tin mới nhất.
+ID-based referencing fits when the related object has an independent lifecycle, is shared by many entities, or can change frequently. Customer information is stored only once; when a customer changes their email, orders still point to the same ID and can read the latest details.
 
-Đổi lại, để dựng một màn hình cần nhiều dữ liệu, ứng dụng phải thực hiện thêm thao tác đọc. Nếu một danh sách có nhiều đơn hàng và mỗi đơn lại được đọc riêng khách hàng, số lượt truy cập có thể tăng nhanh. Cần thiết kế cách đọc theo lô nếu adapter cung cấp API phù hợp, hoặc tạo mô hình đọc đã tổng hợp cho các màn hình có tải cao.
+In return, building a view that needs data from multiple sources requires additional read operations. If a list contains many orders and each order triggers a separate customer read, the number of accesses can grow rapidly. Design batch reading if the adapter offers an appropriate API, or build a pre-aggregated read model for high-load views.
 
-Các tham chiếu cũng có thể bị hỏng. Một khách hàng bị xóa trong khi đơn hàng còn giữ `customerId` sẽ tạo ra tham chiếu mồ côi. Spring Data KeyValue không tự bảo đảm khóa ngoại hay tự động xóa dây chuyền cho mọi adapter; ứng dụng phải định nghĩa quy tắc xóa và kiểm tra tính hợp lệ.
+References can also break. Deleting a customer while orders still hold `customerId` creates orphaned references. Spring Data KeyValue does not automatically enforce foreign keys or cascading deletes across all adapters; the application must define deletion rules and validation checks.
 
-## Cách 2: Nhúng dữ liệu liên quan vào value
+## Approach 2: Embedding Related Data Inside the Value
 
-Với cách nhúng, dữ liệu con được lưu như một thuộc tính của entity cha. Khi đọc entity cha, ứng dụng nhận được cả phần dữ liệu lồng nhau mà không phải tra cứu một key khác.
+With embedding, child data is stored as a property of the parent entity. When reading the parent entity, the application receives the nested data as well without looking up another key.
 
-Đơn hàng có thể lưu địa chỉ giao hàng và các dòng hàng ngay bên trong:
+An order can store its shipping address and order lines directly inside:
 
 ```java
 import java.math.BigDecimal;
@@ -141,7 +141,7 @@ public class PurchaseOrder {
     private AddressSnapshot shippingAddress;
     private List<OrderLine> lines;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 
 public class AddressSnapshot {
@@ -151,7 +151,7 @@ public class AddressSnapshot {
     private String city;
     private String postalCode;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 
 public class OrderLine {
@@ -161,25 +161,25 @@ public class OrderLine {
     private int quantity;
     private BigDecimal unitPrice;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Trong ví dụ, `AddressSnapshot` và `OrderLine` là các đối tượng giá trị thuộc về đơn hàng. Chúng không cần keyspace và ID riêng nếu ứng dụng luôn đọc, cập nhật và xóa chúng cùng với đơn hàng. `customerId` vẫn là tham chiếu tới entity khách hàng độc lập.
+In this example, `AddressSnapshot` and `OrderLine` are value objects belonging to the order. They do not need their own keyspace or ID if the application always reads, updates, and deletes them together with the order. `customerId` remains a reference to the independent customer entity.
 
-### Khi nào nên nhúng?
+### When Should You Embed?
 
-Nhúng dữ liệu phù hợp khi dữ liệu con có kích thước giới hạn, thường được đọc cùng entity cha và có vòng đời gắn với entity cha. Địa chỉ giao hàng tại thời điểm đặt hàng là ví dụ điển hình: khách hàng có thể đổi địa chỉ mặc định sau này, nhưng đơn hàng cũ vẫn cần giữ địa chỉ đã dùng khi giao hàng.
+Embedding data works well when child data is bounded in size, is typically read together with the parent entity, and shares the parent entity's lifecycle. The shipping address at order placement time is a classic example: a customer may later change their default address, yet past orders must still preserve the address used for delivery.
 
-Nhúng cũng giúp giảm số lần tra cứu cho các màn hình thường xuyên hiển thị cùng dữ liệu. Tuy nhiên, mỗi lần cập nhật phần dữ liệu lồng nhau thường kéo theo việc ghi lại entity cha theo cách mà adapter hỗ trợ. Value lớn dần có thể làm tăng chi phí đọc, ghi và truyền dữ liệu.
+Embedding also reduces lookup counts for screens that frequently display the data together. However, updating any nested portion usually entails rewriting the parent entity in the way supported by the adapter. Steadily growing values can increase read, write, and data-transfer costs.
 
-Không nên nhúng một danh sách không giới hạn hoặc dữ liệu được chia sẻ và cập nhật độc lập vào nhiều entity cha. Ví dụ, sao chép toàn bộ hồ sơ khách hàng vào mọi đơn hàng làm tăng trùng lặp và khiến việc sửa thông tin hiện tại trở nên khó kiểm soát. Nếu dữ liệu cần có lịch sử tại thời điểm giao dịch, hãy nhúng một bản chụp có chủ đích và đặt tên thể hiện rõ ý nghĩa như `shippingAddressSnapshot`.
+Avoid embedding an unbounded list or data that is shared and updated independently across multiple parent entities. For example, copying an entire customer profile into every order increases duplication and makes updating current details hard to manage. If historical data at transaction time is required, embed an intentional snapshot and name it clearly, such as `shippingAddressSnapshot`.
 
-## Cách 3: Kết hợp tham chiếu và dữ liệu lồng nhau
+## Approach 3: Combining References and Nested Data
 
-Nhiều mô hình thực tế cần cả hai cách. Đơn hàng giữ `customerId` để liên kết với hồ sơ khách hàng hiện tại, đồng thời nhúng tên người nhận và địa chỉ giao hàng tại thời điểm đặt hàng.
+Many real-world models require both approaches. An order holds `customerId` to link to the current customer profile while also embedding the recipient name and shipping address at the time of placement.
 
-Ví dụ:
+Example:
 
 ```java
 @KeySpace("orders")
@@ -188,56 +188,56 @@ public class PurchaseOrder {
     @Id
     private String id;
 
-    // Tham chiếu tới hồ sơ khách hàng hiện tại.
+    // Reference to the current customer profile.
     private String customerId;
 
-    // Bản chụp phục vụ nghiệp vụ của đơn hàng tại thời điểm đặt.
+    // Snapshot for order business needs at the time of placement.
     private String customerNameAtPurchase;
     private AddressSnapshot shippingAddressSnapshot;
 
     private List<OrderLine> lines;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Khi hiển thị hồ sơ khách hàng, ứng dụng có thể đọc theo `customerId`. Khi xem lại chứng từ hoặc lịch sử giao dịch, ứng dụng dùng `customerNameAtPurchase` và `shippingAddressSnapshot` để giữ nguyên dữ liệu tại thời điểm đặt hàng.
+When displaying the customer profile, the application can look it up via `customerId`. When reviewing order documents or transaction history, the application uses `customerNameAtPurchase` and `shippingAddressSnapshot` to preserve data as it stood at order placement.
 
-Mô hình lai cần quy định rõ nguồn dữ liệu có thẩm quyền cho từng mục đích. Ví dụ, email liên hệ hiện tại lấy từ `Customer`; tên người nhận và địa chỉ trên đơn hàng lấy từ bản chụp. Nếu không quy định, hai bản dữ liệu có thể lệch nhau và gây nhầm lẫn khi cập nhật.
+A hybrid model must clearly designate the authoritative source of truth for each purpose. For example, the current contact email comes from `Customer`; the recipient name and address on the order come from the snapshot. Without this clarity, the two copies can diverge and cause confusion during updates.
 
-## Chọn cách biểu diễn theo kiểu quan hệ
+## Choosing a Representation by Relationship Type
 
-Không có một cách biểu diễn phù hợp cho mọi quan hệ. Cần xét số lượng phần tử, cách truy cập và vòng đời của dữ liệu.
+No single representation fits every relationship. Consider cardinality, access patterns, and data lifecycle.
 
-| Kiểu quan hệ | Dùng định danh khi | Nhúng dữ liệu khi |
+| Relationship type | Use an identifier when | Embed data when |
 | --- | --- | --- |
-| Một-một (1:1) | Hai đối tượng có vòng đời hoặc quyền cập nhật độc lập | Đối tượng phụ luôn thuộc về đối tượng chính và luôn được đọc cùng nhau |
-| Một-nhiều (1:N) | Danh sách lớn, tăng không giới hạn hoặc từng phần tử cần được truy cập riêng | Danh sách nhỏ, có giới hạn và luôn được xử lý cùng entity cha |
-| Nhiều-nhiều (N:N) | Hai phía tồn tại độc lập và quan hệ có thể thay đổi thường xuyên | Chỉ nhúng một phần dữ liệu hiển thị nhỏ, ổn định hoặc bản chụp cần thiết |
+| One-to-one (1:1) | The two objects have independent lifecycles or update permissions | The secondary object always belongs to the primary object and they are always read together |
+| One-to-many (1:N) | The list is large, grows unboundedly, or individual items must be accessed independently | The list is small, bounded, and always processed together with the parent entity |
+| Many-to-many (N:N) | Both sides exist independently and links can change frequently | Only a small, stable display subset or required snapshot is embedded |
 
-### Quan hệ một-một
+### One-to-One Relationships
 
-Một hồ sơ người dùng có thể tham chiếu tới một cấu hình riêng bằng `settingsId`. Nếu cấu hình chỉ là vài giá trị luôn được tải cùng hồ sơ và không có vòng đời riêng, có thể nhúng một đối tượng `Settings` vào `UserProfile`.
+A user profile can reference a separate configuration via `settingsId`. If the configuration consists of only a few values always loaded with the profile and has no separate lifecycle, a `Settings` object can be embedded inside `UserProfile`.
 
-Nếu cần bảo đảm mỗi hồ sơ chỉ có một cấu hình tương ứng, ứng dụng phải kiểm tra quy tắc này khi tạo và cập nhật. Keyspace và key không tự tạo ràng buộc duy nhất xuyên qua các entity.
+If each profile must be guaranteed to correspond to only one configuration, the application must enforce that rule during creation and updates. Keyspaces and keys do not automatically create uniqueness constraints across entities.
 
-### Quan hệ một-nhiều
+### One-to-Many Relationships
 
-Với một đơn hàng có một số dòng hàng hữu hạn, nhúng `List<OrderLine>` thường tự nhiên vì các dòng hàng thuộc về đơn hàng và được xử lý cùng nhau.
+For an order with a bounded number of order lines, embedding `List<OrderLine>` is usually natural because order lines belong to the order and are processed together.
 
-Với một khách hàng có hàng triệu sự kiện hoạt động, không nên nhúng toàn bộ lịch sử vào một value khách hàng. Có thể lưu từng sự kiện bằng ID riêng trong keyspace `customer-events`, mỗi sự kiện giữ `customerId`. Cách này cho phép phân trang, giới hạn vòng đời và xử lý từng sự kiện độc lập, tùy năng lực truy vấn của adapter.
+For a customer with millions of activity events, avoid embedding the entire history into a single customer value. Instead, store each event with its own ID in a `customer-events` keyspace, with each event holding `customerId`. This supports pagination, lifecycle bounds, and independent processing per event, depending on the adapter's query capabilities.
 
-### Quan hệ nhiều-nhiều
+### Many-to-Many Relationships
 
-Ví dụ một sản phẩm có thể thuộc nhiều danh mục và một danh mục có nhiều sản phẩm. Có thể lưu danh sách `categoryIds` ở sản phẩm hoặc `productIds` ở danh mục, nhưng phải xác định phía nào là nguồn dữ liệu chính. Nếu lưu cả hai phía, mỗi lần thêm hoặc xóa liên kết phải cập nhật cả hai nơi; thao tác nhiều bước có thể thất bại giữa chừng.
+For example, a product can belong to multiple categories and a category can contain multiple products. You can store a list of `categoryIds` on the product or `productIds` on the category, but you must establish which side is the primary source of truth. If both sides are stored, every link addition or removal must update both places; a multi-step operation can fail partway through.
 
-Khi quan hệ có thuộc tính riêng như thời điểm tham gia, vai trò hoặc trạng thái, hãy cân nhắc tạo entity liên kết, chẳng hạn `CategoryMembership`, có ID và keyspace riêng. Khi đó, quan hệ cũng có vòng đời và dữ liệu nghiệp vụ độc lập.
+When the relationship carries attributes of its own—such as join timestamp, role, or status—consider creating a link entity, such as `CategoryMembership`, with its own ID and keyspace. The relationship then has its own lifecycle and independent business data.
 
-## Truy vấn và tìm kiếm theo quan hệ
+## Querying and Searching Across Relationships
 
-Tìm một entity theo ID là thao tác tự nhiên của mô hình key–value. Tìm tất cả đơn hàng theo `customerId` là truy vấn theo thuộc tính của value, do query engine và adapter đảm nhận nếu có hỗ trợ.
+Looking up an entity by ID is the native operation of the key–value model. Finding all orders by `customerId` is a query over a value property, handled by the query engine and adapter if supported.
 
-Ví dụ repository có thể biểu diễn ý định truy vấn:
+For example, a repository can express the query intent:
 
 ```java
 import java.util.List;
@@ -250,74 +250,74 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Khả năng thực thi và hiệu năng của truy vấn phụ thuộc query creator, query engine và adapter đang dùng. Với một Map trong bộ nhớ, việc lọc theo `customerId` có thể cần duyệt các value. Một phương thức repository không đồng nghĩa với việc hệ thống tự có chỉ mục hoặc khả năng join giữa keyspace `orders` và `customers`.
+Query execution capabilities and performance depend on the query creator, query engine, and adapter in use. With an in-memory Map, filtering by `customerId` may need to scan values. Having a repository method does not imply the system automatically has an index or can join between the `orders` and `customers` keyspaces.
 
-Nếu một truy vấn quan hệ xuất hiện thường xuyên, có thể cân nhắc các hướng sau:
+If a relationship query occurs frequently, consider the following options:
 
-- Thiết kế key hoặc keyspace để hỗ trợ mẫu truy cập chính, nếu adapter cho phép.
-- Duy trì một cấu trúc tra cứu phụ ánh xạ `customerId` tới các `orderId` cần thiết.
-- Lưu một số trường đã tổng hợp để phục vụ màn hình đọc nhiều.
-- Tạo adapter hoặc query engine phù hợp khi cần khả năng truy vấn chuyên biệt.
+- Design keys or keyspaces to support the primary access pattern, if the adapter allows.
+- Maintain a secondary lookup structure mapping `customerId` to the necessary `orderId`s.
+- Store selected aggregated fields to serve read-heavy screens.
+- Build an appropriate adapter or query engine when specialized querying capabilities are needed.
 
-Mỗi cấu trúc tra cứu phụ hoặc dữ liệu tổng hợp đều tạo thêm trách nhiệm cập nhật. Ứng dụng cần quy định cách đồng bộ khi tạo, đổi hoặc xóa entity gốc, cũng như cách sửa dữ liệu phụ khi một thao tác chỉ hoàn thành một phần.
+Every secondary lookup structure or aggregated projection introduces update responsibilities. The application must define how to synchronize changes when creating, modifying, or deleting the source entity, as well as how to repair secondary data when an operation only partially completes.
 
-## Vòng đời, tính nhất quán và xóa dữ liệu
+## Lifecycle, Consistency, and Data Deletion
 
-Khi dùng tham chiếu bằng ID, cần xác định ai sở hữu dữ liệu và điều gì xảy ra khi một entity bị xóa. Một số chính sách thường gặp:
+When using ID-based references, determine who owns the data and what happens when an entity is deleted. Common policies include:
 
-- **Restrict:** từ chối xóa entity đang được tham chiếu.
-- **Cascade ở tầng ứng dụng:** tìm và xóa các dữ liệu phụ thuộc theo quy trình được định nghĩa.
-- **Soft delete:** đánh dấu entity đã ngừng hoạt động, giữ lại để các tham chiếu lịch sử vẫn có thể được giải quyết.
-- **Giữ tham chiếu lịch sử:** không xóa dữ liệu cần thiết cho chứng từ hoặc kiểm toán; có thể lưu thêm bản chụp tại thời điểm phát sinh.
+- **Restrict:** reject deleting an entity that is still referenced.
+- **Application-level cascade:** find and delete dependent data following a defined workflow.
+- **Soft delete:** mark the entity as inactive while keeping it so historical references can still resolve.
+- **Preserve historical references:** do not delete data needed for documents or auditing; optionally store a snapshot at the time of occurrence.
 
-Với dữ liệu nhúng, vòng đời thường đi theo entity cha. Xóa đơn hàng sẽ xóa cả địa chỉ chụp và các dòng hàng khi toàn bộ value đơn hàng bị xóa. Nếu một đối tượng lồng nhau cũng được dùng ở nơi khác, cần xem xét lại việc nhúng vì cập nhật một bản sao không cập nhật những bản sao còn lại.
+With embedded data, the lifecycle generally follows the parent entity. Deleting an order removes both the captured address and the order lines when the entire order value is deleted. If a nested object is also used elsewhere, reconsider embedding because updating one copy does not update the remaining copies.
 
-Các thao tác cập nhật nhiều entity là một điểm cần chú ý. Ví dụ tạo đơn hàng và cập nhật chỉ mục đơn hàng theo khách hàng là hai lần ghi riêng. Nếu lần ghi thứ hai thất bại, hệ thống có thể còn đơn hàng nhưng thiếu mục trong chỉ mục. Map adapter trong bộ nhớ không tự cung cấp giao dịch nhiều entity hay cơ chế phục hồi cho quy trình này. Với adapter khác, cần kiểm tra rõ hỗ trợ giao dịch, tính nguyên tử và nhất quán mà adapter thực sự cung cấp.
+Multi-entity update operations warrant careful attention. For example, creating an order and updating a per-customer order index are two separate writes. If the second write fails, the system may have the order without the corresponding index entry. The in-memory Map adapter does not automatically provide multi-entity transactions or recovery mechanisms for this flow. With other adapters, explicitly check what transaction, atomicity, and consistency guarantees the adapter actually provides.
 
-Một quy trình ghi nhiều bước nên xác định thứ tự thao tác, cách xử lý lỗi, cách thử lại an toàn và cách phát hiện dữ liệu lệch. Có thể dùng tác vụ đối soát để tìm tham chiếu mồ côi hoặc tái tạo chỉ mục phụ từ dữ liệu gốc nếu quy mô và khả năng lưu trữ cho phép.
+A multi-step write process should define operation ordering, error handling, safe retries, and ways to detect drift. Reconciliation jobs can find orphaned references or rebuild secondary indexes from source data if scale and storage capabilities allow.
 
-## Hiệu năng và khả năng mở rộng
+## Performance and Scalability
 
-Lựa chọn tham chiếu hay nhúng tác động trực tiếp tới chi phí đọc và ghi:
+Choosing between references and embedding directly affects read and write costs:
 
-| Tiêu chí | Tham chiếu bằng ID | Dữ liệu lồng nhau |
+| Criterion | ID reference | Nested data |
 | --- | --- | --- |
-| Đọc một entity độc lập | Một lần đọc theo key | Cần đọc entity cha chứa nó |
-| Đọc cả nhóm dữ liệu liên quan | Có thể cần nhiều lần tra cứu | Thường đọc cùng một value |
-| Cập nhật đối tượng dùng chung | Cập nhật một entity gốc | Có thể phải cập nhật nhiều bản sao |
-| Kích thước value | Nhỏ hơn, tách theo entity | Tăng theo dữ liệu được nhúng |
-| Truy vấn độc lập theo phần tử con | Thuận tiện hơn nếu có key riêng | Phụ thuộc khả năng truy vấn value lồng nhau |
-| Nguy cơ tham chiếu mồ côi | Có | Ít hơn với dữ liệu thực sự thuộc vòng đời cha |
+| Reading a single independent entity | One key-based read | Requires reading the enclosing parent entity |
+| Reading a group of related data | May require multiple lookups | Usually reads in a single value |
+| Updating a shared object | Updates one source entity | May require updating multiple copies |
+| Value size | Smaller, split per entity | Grows with embedded data |
+| Querying child items independently | Easier when they have their own keys | Depends on nested-value query capabilities |
+| Risk of orphaned references | Yes | Lower for data genuinely tied to parent lifecycle |
 
-Với Map adapter, cần nhớ dữ liệu nằm trong bộ nhớ của tiến trình. Một value lớn hoặc nhiều bản ghi không chỉ làm tăng chi phí xử lý mà còn tiêu thụ bộ nhớ của ứng dụng. Khả năng lọc theo thuộc tính cũng có thể cần duyệt nhiều value thay vì sử dụng chỉ mục chuyên dụng.
+With the Map adapter, keep in mind that data resides in process memory. Large values or many records not only increase processing cost but also consume application memory. Filtering by property may also scan multiple values instead of using a dedicated index.
 
-Không nên tối ưu bằng cách nhúng hoặc sao chép mọi thứ ngay từ đầu. Hãy bắt đầu từ các thao tác đọc/ghi chủ đạo, ước lượng số lượng phần tử và tốc độ thay đổi, sau đó đo chi phí trên adapter thực tế. Nếu backend thay đổi, cần đánh giá lại các giả định về truy vấn, kích thước value, tính nhất quán và độ bền.
+Avoid optimizing by embedding or duplicating everything up front. Start from dominant read/write operations, estimate item counts and change rates, and then measure costs on the actual adapter. If the backend changes, re-evaluate assumptions around querying, value size, consistency, and durability.
 
-## Quy trình thiết kế một quan hệ
+## Workflow for Designing a Relationship
 
-Khi mô hình hóa quan hệ trong ứng dụng Spring Data KeyValue, có thể đi theo các bước sau:
+When modeling relationships in a Spring Data KeyValue application, you can follow these steps:
 
-1. Xác định các entity độc lập và định danh ổn định của chúng.
-2. Xác định dữ liệu con có vòng đời riêng hay luôn đi cùng entity cha.
-3. Liệt kê các thao tác đọc thường gặp: đọc theo ID, đọc kèm dữ liệu liên quan, lọc theo thuộc tính hay phân trang.
-4. Chọn lưu ID, nhúng value hoặc kết hợp cả hai cho từng quan hệ.
-5. Quy định nguồn dữ liệu có thẩm quyền nếu cùng một thông tin xuất hiện ở nhiều nơi.
-6. Thiết kế hành vi khi tạo, cập nhật, xóa và khi tham chiếu không còn hợp lệ.
-7. Kiểm tra khả năng truy vấn, tính nguyên tử, hiệu năng và độ bền của adapter đang sử dụng.
+1. Identify independent entities and their stable identifiers.
+2. Determine whether child data has its own lifecycle or always travels with the parent entity.
+3. List common read operations: lookup by ID, reading along with related data, property filtering, or pagination.
+4. Choose ID storage, embedded values, or a combination for each relationship.
+5. Designate the authoritative data source if the same information appears in multiple places.
+6. Design behaviors for creation, update, deletion, and invalid references.
+7. Verify querying capabilities, atomicity, performance, and durability of the adapter in use.
 
-Ví dụ với đơn hàng: `Customer` là entity độc lập nên đơn hàng giữ `customerId`; `OrderLine` có vòng đời gắn với đơn hàng nên được nhúng; địa chỉ giao hàng là bản chụp lịch sử nên cũng được nhúng; danh sách sự kiện lớn của khách hàng nên được lưu thành các entity riêng có `customerId`.
+For the order example: `Customer` is an independent entity, so orders hold `customerId`; `OrderLine` shares the order's lifecycle, so it is embedded; the shipping address is a historical snapshot, so it is also embedded; a large list of customer events should be stored as separate entities carrying `customerId`.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Pitfalls
 
-- **Nhúng danh sách không giới hạn:** value tăng liên tục, khó phân trang và cập nhật một phần tử nhỏ.
-- **Sao chép dữ liệu dùng chung mà không xác định mục đích:** các bản sao nhanh chóng lệch nhau. Nếu cần lịch sử, hãy biểu diễn rõ đó là snapshot.
-- **Lưu ID nhưng không kiểm tra tham chiếu:** ứng dụng có thể tạo ra dữ liệu mồ côi mà không phát hiện.
-- **Giả định có join hoặc khóa ngoại:** query method không tự tạo ra những bảo đảm của cơ sở dữ liệu quan hệ.
-- **Cập nhật nhiều nơi mà không có quy trình phục hồi:** lỗi giữa các lần ghi có thể làm dữ liệu gốc và dữ liệu phụ không đồng bộ.
-- **Để nhiều bản dữ liệu cùng làm nguồn chính:** khi cập nhật, không rõ nơi nào là giá trị đúng. Mỗi thuộc tính cần một nguồn có thẩm quyền theo mục đích sử dụng.
+- **Embedding unbounded lists:** values grow continuously, making pagination and updating a single item difficult.
+- **Copying shared data without defining purpose:** copies quickly drift out of sync. If history is needed, represent it explicitly as a snapshot.
+- **Storing IDs without validating references:** the application can silently produce orphaned data.
+- **Assuming joins or foreign keys exist:** query methods do not automatically confer relational database guarantees.
+- **Updating multiple places without a recovery procedure:** failures between writes can leave primary and secondary data out of sync.
+- **Treating multiple copies as authoritative:** during updates, it becomes unclear which value is right. Each attribute needs one authoritative source for its intended use.
 
-## Kết luận
+## Conclusion
 
-Biểu diễn quan hệ trong Spring Data KeyValue là quyết định thiết kế về cách tổ chức value và cách ứng dụng điều phối việc đọc, cập nhật, xóa các đối tượng liên quan. Lưu định danh phù hợp với entity có vòng đời độc lập và được chia sẻ; nhúng dữ liệu phù hợp với value nhỏ, có giới hạn và luôn được sử dụng cùng entity cha; mô hình lai hữu ích khi cần cả liên kết tới dữ liệu hiện tại lẫn bản chụp lịch sử.
+Representing relationships in Spring Data KeyValue is a design decision about how values are structured and how the application coordinates reading, updating, and deleting related objects. Storing identifiers fits entities with independent lifecycles that are shared; embedding data fits small, bounded values always used alongside the parent entity; a hybrid model is useful when you need both a link to current data and a historical snapshot.
 
-Keyspace, ID, `KeyValueTemplate` và repository cung cấp cách tổ chức và truy cập thống nhất. Tính toàn vẹn tham chiếu, chính sách cascade, giao dịch, chỉ mục và khả năng join vẫn phụ thuộc vào adapter cùng logic ứng dụng. Thiết kế tốt bắt đầu từ mẫu truy cập và vòng đời dữ liệu, sau đó mới chọn cấu trúc tham chiếu hay nhúng.
+Keyspaces, IDs, `KeyValueTemplate`, and repositories provide a unified way to organize and access data. Referential integrity, cascade policies, transactions, indexing, and join capabilities still depend on the adapter and application logic. Good design starts from access patterns and data lifecycles, and only then selects referencing or embedding structures.

@@ -1,107 +1,107 @@
-# Đánh giá độ bền dữ liệu, quyền truy cập và sao lưu từng backend
+# Evaluating Data Durability, Access Permissions, and Backups for Each Backend
 
-Spring Cloud Config Server có thể đọc cấu hình từ nhiều loại nguồn lưu trữ. Git là lựa chọn phổ biến khi nhóm cần lịch sử commit, review và quản lý phiên bản. Tuy nhiên, một số hệ thống phù hợp hơn với filesystem, cơ sở dữ liệu quan hệ hoặc nền tảng quản lý bí mật như Vault và CredHub. Config Server cũng có thể kết hợp nhiều repository để lấy các nhóm cấu hình khác nhau.
+Spring Cloud Config Server can read configuration from many types of storage sources. Git is the common choice when teams need commit history, reviews, and version management. However, some systems fit better with a filesystem, a relational database, or a secret management platform such as Vault and CredHub. Config Server can also combine multiple repositories to retrieve different groups of configuration.
 
-Chọn backend không chỉ là chọn nơi đặt tệp YAML. Cần đánh giá dữ liệu có được lưu bền vững không, ai được đọc hoặc thay đổi, cách sao lưu và phục hồi, khả năng kiểm toán, hành vi khi backend mất kết nối và cách kiểm tra cấu hình sau khi khôi phục. Bài học này so sánh các backend thường gặp của Spring Cloud Config theo những tiêu chí đó.
+Choosing a backend is not just choosing where to place YAML files. You must evaluate whether data is stored durably, who can read or modify it, how backups and recovery work, auditability, behavior when the backend loses connectivity, and how to verify configuration after restoration. This lesson compares common Spring Cloud Config backends against those criteria.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết các backend Spring Cloud Config thường dùng: Git, SVN, Native filesystem, JDBC, Vault và CredHub.
-- Phân biệt độ bền dữ liệu, tính sẵn sàng, lịch sử phiên bản và khả năng phục hồi sau sự cố.
-- Đánh giá quyền đọc/ghi, xác thực, phân quyền và kiểm toán cho từng backend.
-- Xây dựng chiến lược backup/restore phù hợp với đặc điểm lưu trữ của backend.
-- Hiểu rủi ro khi kết hợp nhiều EnvironmentRepository và khi một backend bị lỗi.
-- Chọn backend dựa trên loại dữ liệu, yêu cầu vận hành và năng lực của nền tảng.
+- Identify commonly used Spring Cloud Config backends: Git, SVN, Native filesystem, JDBC, Vault, and CredHub.
+- Distinguish data durability, availability, version history, and post-incident recoverability.
+- Evaluate read/write permissions, authentication, authorization, and auditing for each backend.
+- Design a backup/restore strategy suited to the storage characteristics of each backend.
+- Understand the risks of combining multiple `EnvironmentRepository` instances and what happens when one backend fails.
+- Select a backend based on data types, operational requirements, and platform capabilities.
 
-## 2. Bốn câu hỏi trước khi chọn backend
+## 2. Four Questions Before Choosing a Backend
 
-### Dữ liệu cần tồn tại lâu đến mức nào?
+### How Long Must the Data Persist?
 
-Hãy xác định cấu hình có phải dữ liệu quan trọng cần khôi phục chính xác sau khi mất máy, Pod hoặc vùng lưu trữ hay không. Một bản clone Git trên đĩa container có thể xóa và tạo lại từ remote; một database hoặc Vault storage cần quy trình backup riêng. Đừng nhầm bản cache cục bộ với nguồn dữ liệu chuẩn.
+Determine whether configuration is critical data that must be restored accurately after losing a machine, Pod, or storage volume. A Git clone on container disk can be deleted and recreated from the remote; a database or Vault storage requires its own backup procedure. Do not confuse a local cache with the authoritative data source.
 
-### Ai được đọc và ai được thay đổi?
+### Who Can Read and Who Can Modify?
 
-Config Server thường cần quyền đọc cấu hình để phân phối cho client. Quyền ghi nên được giới hạn cho nhóm hoặc quy trình quản lý cấu hình. Với dữ liệu bí mật, cần phân quyền theo danh tính ứng dụng và từng secret/path, thay vì cấp quyền đọc toàn bộ kho.
+Config Server typically needs read access to configuration in order to distribute it to clients. Write access should be restricted to the team or pipeline managing configuration. For secret data, scope permissions by application identity and individual secret/path, rather than granting read access to the entire store.
 
-### Có cần lịch sử và khả năng tái lập không?
+### Are History and Reproducibility Required?
 
-Git/SVN có lịch sử commit và nhánh/tag. JDBC có thể lưu label hoặc mã phiên bản, nhưng quy trình tạo và bảo vệ phiên bản phải được thiết kế. Vault KV v2 và CredHub có cơ chế phiên bản cho dữ liệu tương ứng, tùy cấu hình và nền tảng. Filesystem đơn thuần không tự cung cấp lịch sử review.
+Git/SVN have commit history and branches/tags. JDBC can store labels or version codes, though workflows to create and protect versions must be designed explicitly. Vault KV v2 and CredHub have versioning mechanisms for their respective data, depending on configuration and platform. A plain filesystem does not inherently provide review history.
 
-### Khôi phục cần đạt RPO và RTO nào?
+### What RPO and RTO Must Recovery Achieve?
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận, thường biểu diễn bằng thời gian.
-- **RTO (Recovery Time Objective):** thời gian tối đa để khôi phục dịch vụ hoặc khả năng lấy cấu hình.
+- **RPO (Recovery Point Objective):** the maximum acceptable amount of data loss, usually expressed in time.
+- **RTO (Recovery Time Objective):** the maximum acceptable time to restore the service or the ability to retrieve configuration.
 
-Ví dụ, nếu cấu hình đã duyệt không được mất sau sự cố, cần có bản sao lưu và cách xác minh commit/phiên bản. Nếu Config Server cần hoạt động trở lại trong vài phút, cần kiểm tra thời gian tạo lại clone, kết nối database hoặc mở khóa truy cập Vault trong môi trường khôi phục.
+For example, if approved configuration must not be lost after an incident, backups and a way to verify commits/versions are required. If Config Server must be back online within minutes, measure the time required to re-clone repositories, reconnect databases, or unseal/unlock Vault access in the recovery environment.
 
-## 3. Tổng quan các backend
+## 3. Overview of Backends
 
-| Backend | Nơi lưu dữ liệu | Điểm mạnh | Điểm cần tự quản lý |
+| Backend | Where Data Is Stored | Strengths | What Must Be Self-Managed |
 | --- | --- | --- | --- |
-| Git | Repository Git từ xa và bản clone cục bộ | Lịch sử commit, branch/tag, review và rollback rõ | Bảo vệ remote, credential, backup repository và đồng bộ clone |
-| SVN | Repository Subversion | Lịch sử phiên bản tập trung, quyền theo repository/path | Backup SVN, xác thực, quyền và vận hành repository |
-| Native | Filesystem mà Config Server đọc được | Đơn giản, phù hợp cấu hình tĩnh hoặc được mount từ hệ thống khác | Độ bền volume, quyền file, lịch sử thay đổi và backup |
-| JDBC | Bảng trong cơ sở dữ liệu quan hệ | Giao dịch, kiểm soát truy cập DB, backup và phục hồi theo nền tảng DB | Schema, quy trình versioning, audit và quản trị thay đổi |
-| Vault | Secret engine của HashiCorp Vault | Phù hợp dữ liệu nhạy cảm, policy theo path và audit | Vận hành Vault, seal/unseal, storage, snapshot và replication |
-| CredHub | Dịch vụ CredHub trong nền tảng Cloud Foundry | Quản lý credential tập trung, ACL và tích hợp nền tảng | Vận hành/backup dịch vụ CredHub và quyền OAuth/UAA |
-| Composite | Nhiều repository được kết hợp | Tách nhóm dữ liệu theo backend và tái sử dụng nguồn | Thứ tự ưu tiên, tính sẵn sàng và backup từng nguồn |
+| Git | Remote Git repository and local clones | Commit history, branches/tags, reviews, and clear rollback | Securing remote, credentials, repository backups, and clone synchronization |
+| SVN | Subversion repository | Centralized revision history, permissions by repository/path | SVN backups, authentication, permissions, and repository operations |
+| Native | Filesystem readable by Config Server | Simple, suitable for static config or mounts from another system | Volume durability, file permissions, change history, and backups |
+| JDBC | Tables in a relational database | Transactions, DB access controls, DB-platform backups and recovery | Schema, versioning workflow, auditing, and change governance |
+| Vault | HashiCorp Vault secret engine | Well suited for sensitive data, path-based policies, and auditing | Vault operations, seal/unseal, storage, snapshots, and replication |
+| CredHub | CredHub service in a Cloud Foundry platform | Centralized credential management, ACLs, and platform integration | CredHub service operations/backups and OAuth/UAA permissions |
+| Composite | Multiple repositories combined | Separates data groups by backend and reuses existing sources | Precedence order, availability, and backups of each individual source |
 
-Composite là cách phối hợp các repository, không phải một hệ thống lưu trữ độc lập. Git, SVN, Native, JDBC, Vault và CredHub có đặc điểm lưu trữ và backup riêng.
+Composite is a way of coordinating multiple repositories, not an independent storage system. Git, SVN, Native, JDBC, Vault, and CredHub each have their own storage and backup characteristics.
 
-## 4. Git: lựa chọn mạnh cho cấu hình có phiên bản
+## 4. Git: Strong Choice for Versioned Configuration
 
-### Độ bền và lịch sử
+### Durability and History
 
-Git lưu nội dung cấu hình thành các commit trong repository. Branch và tag giúp chọn phiên bản; lịch sử commit giúp xác định thay đổi, người thực hiện và thời điểm. Khi Config Server dùng Git backend, nó tạo bản clone cục bộ để đọc dữ liệu, còn remote repository thường là nguồn chuẩn cần bảo vệ.
+Git stores configuration content as commits in a repository. Branches and tags help select versions; commit history identifies what changed, who changed it, and when. When Config Server uses the Git backend, it creates a local clone to read data, while the remote repository is typically the authoritative source to protect.
 
-Nếu local clone bị mất, Config Server có thể tạo lại từ remote. Vì thế, backup quan trọng nhất là bảo vệ remote repository và metadata cần thiết để tái lập phiên bản, bao gồm commit, branch, tag và các ref được sử dụng. Không dựa vào thư mục clone trong container làm bản backup duy nhất.
+If the local clone is lost, Config Server can recreate it from the remote. Therefore, the most important backup protects the remote repository and the metadata needed to reproduce versions, including commits, branches, tags, and used refs. Do not rely on the clone directory inside a container as your only backup.
 
-### Quyền truy cập
+### Access Permissions
 
-- Config Server nên dùng credential chỉ có quyền đọc repository cần thiết.
-- Chỉ nhóm được giao trách nhiệm mới có quyền push hoặc merge thay đổi cấu hình.
-- Bật branch protection, review bắt buộc và kiểm tra secret scanning nếu nền tảng Git hỗ trợ.
-- Dùng TLS hoặc SSH với host key được xác minh; không nhúng token hoặc private key vào URL hay repository.
-- Giới hạn quyền đọc repository vì cấu hình có thể tiết lộ địa chỉ nội bộ, tên dịch vụ hoặc kiến trúc hệ thống.
+- Config Server should use credentials with read-only access to the required repositories.
+- Only designated teams should have permission to push or merge configuration changes.
+- Enable branch protection, mandatory reviews, and secret scanning checks if the Git platform supports them.
+- Use TLS or SSH with verified host keys; do not embed tokens or private keys in URLs or repositories.
+- Restrict repository read access because configuration can expose internal addresses, service names, or system architecture.
 
-### Backup và phục hồi
+### Backup and Recovery
 
-- Dùng cơ chế backup/mirror của nền tảng Git hoặc bản sao repository được quản lý riêng.
-- Bảo đảm bản sao giữ đầy đủ commit và refs cần thiết; kiểm tra cả tag và branch dùng để phát hành.
-- Với Git server tự quản lý, backup dữ liệu repository và metadata theo hướng dẫn của nền tảng Git.
-- Thử clone một bản sao backup vào môi trường khôi phục và gọi endpoint Config Server với application, profile, label đã biết.
-- Ghi nhận quy trình thu hồi/đổi credential nếu token hoặc SSH key bị lộ.
+- Use the Git platform's backup/mirror mechanism or separately managed repository copies.
+- Ensure copies retain all required commits and refs; check both tags and branches used for releases.
+- For self-hosted Git servers, back up repository data and metadata according to the Git platform's guidelines.
+- Test cloning a backup copy into a recovery environment and call Config Server endpoints with known applications, profiles, and labels.
+- Document the procedure for revoking/rotating credentials if a token or SSH key is compromised.
 
-Git phù hợp với cấu hình kỹ thuật thông thường cần review và version control. Không nên lưu mật khẩu, token hoặc private key dạng văn bản thuần trong Git chỉ vì repository đã có quyền truy cập hạn chế.
+Git fits ordinary technical configuration that needs reviews and version control. Do not store plaintext passwords, tokens, or private keys in Git simply because the repository has restricted access.
 
-## 5. SVN: quản lý phiên bản tập trung
+## 5. SVN: Centralized Version Control
 
-Spring Cloud Config có thể sử dụng Subversion làm backend. SVN cung cấp lịch sử revision và cơ chế phân quyền repository/path. Đây có thể là lựa chọn hợp lý khi tổ chức đã chuẩn hóa SVN hoặc có quy trình kiểm soát thay đổi dựa trên nền tảng này.
+Spring Cloud Config can use Subversion as a backend. SVN provides revision history and repository/path permission controls. This can be a reasonable choice when an organization has standardized on SVN or has change-control workflows built around it.
 
-### Độ bền và lịch sử
+### Durability and History
 
-Dữ liệu chuẩn nằm trong repository SVN. Config Server truy cập repository để đọc revision phù hợp; bản làm việc cục bộ có thể được tạo hoặc cập nhật theo backend. Lịch sử revision hỗ trợ điều tra và quay lại trạng thái trước đó.
+Authoritative data resides in the SVN repository. Config Server accesses the repository to read the appropriate revision; local working copies may be created or updated by the backend. Revision history supports investigation and reverting to earlier states.
 
-### Quyền truy cập
+### Access Permissions
 
-- Tài khoản Config Server nên chỉ có quyền đọc path chứa cấu hình cần thiết.
-- Quyền commit cần giới hạn theo nhóm chịu trách nhiệm.
-- Bảo vệ thông tin xác thực, dùng TLS và kiểm soát quyền truy cập theo repository/path.
-- Kiểm tra log truy cập và chính sách lưu trữ credential theo nền tảng SVN.
+- Config Server's account should have read-only access to paths containing required configuration.
+- Commit permissions should be restricted to responsible teams.
+- Protect credentials, enforce TLS, and control access by repository/path.
+- Review access logs and credential storage policies on the SVN platform.
 
-### Backup và phục hồi
+### Backup and Recovery
 
-Backup repository SVN theo công cụ và quy trình của hệ thống SVN đang dùng. Kiểm tra bản backup có thể phục hồi thành repository hoạt động, giữ lịch sử revision và cấp quyền đúng. Sau restore, kiểm thử Config Server đọc được revision hoặc label dự kiến.
+Back up the SVN repository using the tools and procedures of your SVN system. Verify that backups can restore into a working repository preserving revision history and proper permissions. After restoration, test that Config Server can read the expected revisions or labels.
 
-SVN có thể cung cấp version control tương tự Git ở mức quản lý lịch sử, nhưng quy trình branch/tag, review và tích hợp CI/CD phụ thuộc cách tổ chức SVN của nhóm. Đừng giả định quy trình Git có thể áp dụng nguyên trạng cho SVN.
+SVN can provide version control similar to Git in terms of history management, but branch/tag workflows, reviews, and CI/CD integration depend on how your team structures SVN. Do not assume Git workflows can be applied verbatim to SVN.
 
-## 6. Native filesystem: đơn giản nhưng cần quản trị filesystem
+## 6. Native Filesystem: Simple but Requires Filesystem Governance
 
-Native backend đọc tệp cấu hình từ filesystem mà Config Server có thể truy cập. Đây thường là lựa chọn thuận tiện cho môi trường thử nghiệm, cấu hình nhỏ hoặc hệ thống đã có quy trình phân phối file an toàn.
+The Native backend reads configuration files from a filesystem accessible to Config Server. This is often convenient for test environments, small configurations, or systems that already have a secure file distribution pipeline.
 
-Ví dụ cấu hình server:
+Example server configuration:
 
 ```yaml
 spring:
@@ -115,36 +115,36 @@ spring:
             - file:/etc/config-repo
 ```
 
-Ở đây, `native` là Spring profile kích hoạt backend trên Config Server. Nó khác với profile mà Config Client yêu cầu, chẳng hạn `dev` hoặc `prod`. Các tệp được đọc từ `/etc/config-repo` theo quy tắc tìm kiếm của Native EnvironmentRepository.
+Here, `native` is the Spring profile that activates the backend on Config Server. It is distinct from the profile requested by Config Clients, such as `dev` or `prod`. Files are read from `/etc/config-repo` according to the lookup rules of `NativeEnvironmentRepository`.
 
-### Độ bền
+### Durability
 
-Độ bền phụ thuộc filesystem đứng sau đường dẫn đó:
+Durability depends on the filesystem backing that path:
 
-- Nếu thư mục nằm trong writable layer của container, dữ liệu có thể mất khi container được tạo lại.
-- Nếu thư mục được mount từ volume, độ bền phụ thuộc loại volume, chính sách lưu trữ và vòng đời volume.
-- Nếu file được đồng bộ từ Git hoặc hệ thống quản lý cấu hình khác, nguồn chuẩn và lịch sử nằm ở hệ thống đồng bộ đó.
+- If the directory lives in the container's writable layer, data can be lost when the container is recreated.
+- If the directory is mounted from a volume, durability depends on the volume type, retention policy, and volume lifecycle.
+- If files are synced from Git or another configuration management system, the authoritative source and history live in that synchronization system.
 
-Native backend không tự tạo lịch sử commit hoặc review. Nếu cần tái lập phiên bản, hãy quản lý thư mục nguồn bằng Git hoặc một hệ thống phát hành file có lịch sử rõ ràng.
+The Native backend does not automatically generate commit or review history. If version reproducibility is required, manage the source directory with Git or a file release system with clear history.
 
-### Quyền truy cập
+### Access Permissions
 
-- User chạy Config Server cần quyền đọc file và traverse thư mục cha.
-- Nếu Config Server chỉ đọc file, ưu tiên mount read-only để giảm nguy cơ sửa cấu hình ngoài quy trình.
-- Nhóm triển khai hoặc tiến trình đồng bộ file cần quyền ghi theo chính sách riêng.
-- Kiểm soát quyền đọc trên host và volume; file cấu hình có thể chứa thông tin nội bộ hoặc bí mật.
+- The user running Config Server needs file read permissions and traversal permissions on parent directories.
+- If Config Server only reads files, prefer read-only mounts to reduce the risk of out-of-band configuration edits.
+- Deployment teams or file-sync processes need write permissions under a separate policy.
+- Control read permissions on hosts and volumes; configuration files may contain internal information or secrets.
 
-### Backup và phục hồi
+### Backup and Recovery
 
-Backup thư mục nguồn, metadata và cấu trúc thư mục. Nếu dùng volume, xác định snapshot/backup theo nền tảng lưu trữ. Nếu dùng file được sinh từ pipeline, lưu lại artifact và phiên bản nguồn đã tạo artifact. Khi phục hồi, kiểm tra owner, mode, nội dung YAML, đường dẫn mount và endpoint Config Server.
+Back up the source directory, metadata, and directory layout. If using volumes, configure snapshots/backups via the storage platform. If using pipeline-generated files, retain the artifacts and the source versions that produced them. During recovery, verify ownership, file modes, YAML contents, mount paths, and Config Server endpoints.
 
-Native backend phù hợp khi cần đọc file đơn giản và nhóm đã có cơ chế phân phối, backup, versioning bên ngoài. Nó không tự thay thế Git hoặc hệ thống quản lý bí mật.
+The Native backend fits when simple file reading is needed and the team already manages distribution, backups, and versioning externally. It does not by itself replace Git or a secret management system.
 
-## 7. JDBC: lưu cấu hình trong cơ sở dữ liệu quan hệ
+## 7. JDBC: Storing Configuration in a Relational Database
 
-JDBC backend đọc các property từ bảng trong database. Đây là lựa chọn khi tổ chức muốn quản lý cấu hình trong hạ tầng cơ sở dữ liệu hiện có hoặc cần thao tác dữ liệu theo quy trình nội bộ.
+The JDBC backend reads properties from database tables. This is an option when an organization wants to manage configuration within existing database infrastructure or needs to manipulate data using internal workflows.
 
-Ví dụ cấu hình server dùng JDBC backend:
+Example server configuration using the JDBC backend:
 
 ```yaml
 spring:
@@ -161,33 +161,33 @@ spring:
           sql: SELECT KEY, VALUE FROM PROPERTIES WHERE APPLICATION=? AND PROFILE=? AND LABEL=?
 ```
 
-Ví dụ minh họa cách cấu hình kết nối và câu truy vấn. Cần có dependency JDBC và driver database phù hợp, schema đúng với query và các tham số mà Config Server truyền vào. Hãy kiểm tra schema mặc định/tùy chỉnh theo phiên bản Spring Cloud Config đang dùng trước khi tạo bảng.
+This example illustrates connection and query configuration. You need the JDBC dependency and matching database driver, plus a schema compatible with the query and parameters passed by Config Server. Check the default/custom schema for your Spring Cloud Config version before creating tables.
 
-### Độ bền
+### Durability
 
-Database cung cấp các cơ chế như transaction, replication, backup, point-in-time recovery và kiểm soát tính nhất quán tùy sản phẩm/cấu hình. Tuy nhiên, các tính năng đó chỉ có hiệu lực khi được cấu hình và vận hành đúng.
+Databases offer features such as transactions, replication, backups, point-in-time recovery, and consistency guarantees depending on product and configuration. However, those capabilities only work when properly configured and operated.
 
-Nếu cột `LABEL` được dùng để phân biệt phiên bản, nhóm cần quy định cách tạo label, cách khóa phiên bản đã phát hành và cách ngăn chỉnh sửa ngoài quy trình. Bản thân việc có cột label không tự tạo lịch sử commit hoặc review như Git.
+If the `LABEL` column is used to distinguish versions, the team must define how labels are created, how released versions are locked, and how unauthorized edits are prevented. Having a label column alone does not automatically provide commit or review history like Git.
 
-### Quyền truy cập
+### Access Permissions
 
-- Dùng tài khoản database riêng cho Config Server, ưu tiên quyền `SELECT` trên các bảng/view cần đọc.
-- Dùng tài khoản hoặc vai trò khác cho pipeline/ứng dụng quản trị cấu hình cần ghi.
-- Bật TLS khi kết nối database qua mạng và dùng secret manager để cấp thông tin xác thực.
-- Giới hạn quyền truy cập schema, audit thay đổi và bảo vệ bản backup.
-- Tránh dùng chung tài khoản quản trị database với Config Server.
+- Use a dedicated database account for Config Server, preferably with `SELECT` privileges only on the required tables/views.
+- Use a separate account or role for pipelines/admin applications that need write access.
+- Enable TLS for network database connections and use a secret manager to supply credentials.
+- Restrict schema permissions, audit changes, and protect backups.
+- Avoid sharing database admin accounts with Config Server.
 
-### Backup và phục hồi
+### Backup and Recovery
 
-Backup database theo chính sách của nền tảng DB: full backup, incremental/log backup hoặc point-in-time recovery nếu được hỗ trợ. Backup cần bao gồm schema, dữ liệu, migration và metadata cần để đọc lại cấu hình. Thử restore vào môi trường riêng, xác minh số lượng bản ghi và gọi Config Server để kiểm tra application/profile/label quan trọng.
+Back up the database according to DB platform policy: full backups, incremental/log backups, or point-in-time recovery if supported. Backups must include the schema, data, migrations, and metadata needed to read configuration again. Test restores in an isolated environment, verify record counts, and call Config Server to verify critical applications/profiles/labels.
 
-JDBC phù hợp khi cần tích hợp với quy trình dữ liệu quan hệ và nhóm có năng lực vận hành DB. Cần xây dựng thêm quy trình review, versioning và kiểm toán để việc sửa cấu hình có thể truy vết.
+JDBC fits when integration with relational data workflows is needed and the team has DB operational expertise. Additional review, versioning, and auditing mechanisms must be built so configuration edits remain traceable.
 
-## 8. Vault: quản lý bí mật và cấu hình nhạy cảm
+## 8. Vault: Managing Secrets and Sensitive Configuration
 
-HashiCorp Vault cung cấp backend để Config Server đọc dữ liệu từ secret engine. Vault đặc biệt phù hợp với mật khẩu, token, khóa và các giá trị cần phân quyền theo path hoặc danh tính ứng dụng. Tùy thiết kế, Vault cũng có thể lưu một số thuộc tính cấu hình nhạy cảm.
+HashiCorp Vault provides a backend for Config Server to read data from a secret engine. Vault is especially well suited for passwords, tokens, keys, and values requiring access control by path or application identity. Depending on design, Vault can also store certain sensitive configuration properties.
 
-Ví dụ cấu hình kết nối cơ bản:
+Basic connection configuration example:
 
 ```yaml
 spring:
@@ -204,33 +204,33 @@ spring:
           default-key: application
 ```
 
-Ví dụ chưa bao gồm phương thức xác thực. Trong môi trường thực tế, nên dùng phương thức xác thực phù hợp với nền tảng như Kubernetes auth, AppRole hoặc cơ chế danh tính được tổ chức phê duyệt. Không lưu Vault token có quyền rộng trong Git hoặc image.
+This example omits the authentication method. In real environments, use a platform-appropriate authentication method such as Kubernetes auth, AppRole, or an organization-approved identity mechanism. Do not store broad-privilege Vault tokens in Git or container images.
 
-### Độ bền
+### Durability
 
-Độ bền phụ thuộc storage backend của Vault và cấu hình vận hành. Nếu dùng Integrated Storage (Raft), cần thiết kế snapshot, replication, quorum và quy trình khôi phục theo hướng dẫn Vault. Nếu dùng storage backend khác, áp dụng quy trình backup/restore tương ứng.
+Durability depends on Vault's storage backend and operational setup. If using Integrated Storage (Raft), design snapshots, replication, quorum, and recovery procedures per Vault guidelines. If using another storage backend, apply the corresponding backup/restore procedures.
 
-Với KV v2, Vault hỗ trợ lưu phiên bản của secret và có thể cấu hình số phiên bản giữ lại. Tính năng versioning không thay thế backup toàn hệ thống: vẫn cần snapshot hoặc backup storage và thử khôi phục trong môi trường cô lập.
+With KV v2, Vault supports storing secret versions and configuring how many versions are retained. Versioning does not replace full-system backups: snapshots or storage backups and recovery tests in an isolated environment are still required.
 
-### Quyền truy cập
+### Access Permissions
 
-- Dùng policy giới hạn path và thao tác cần thiết; một ứng dụng chỉ đọc secret mà nó cần.
-- Ưu tiên danh tính máy và token ngắn hạn hoặc có khả năng thu hồi.
-- Bật TLS, audit device và theo dõi truy cập bất thường.
-- Tách quyền đọc secret khỏi quyền ghi/xóa secret.
-- Bảo vệ unseal/recovery key và quy trình vận hành Vault.
+- Use policies restricting paths and required operations; an application should only read the secrets it needs.
+- Prefer machine identities and short-lived or revocable tokens.
+- Enable TLS, audit devices, and monitor for anomalous access.
+- Separate secret read permissions from secret write/delete permissions.
+- Protect unseal/recovery keys and Vault operational procedures.
 
-### Backup và phục hồi
+### Backup and Recovery
 
-Với Vault Raft, lập lịch snapshot và lưu bản snapshot ở nơi tách biệt, mã hóa, giới hạn quyền đọc. Kiểm tra định kỳ quy trình restore, unseal và xác nhận policy/secret cần thiết vẫn hoạt động. Nếu dùng KV v2, hiểu rõ thời hạn giữ phiên bản và thao tác xóa/khôi phục theo cấu hình của engine.
+With Vault Raft, schedule snapshots and store them in a separate, encrypted, access-restricted location. Regularly test restore and unseal procedures and confirm that required policies/secrets still work. If using KV v2, understand version retention limits and delete/undelete behavior under the engine's configuration.
 
-Vault phù hợp khi yêu cầu bảo mật và phân quyền bí mật là trọng tâm. Cần tính cả Vault vào kiến trúc phụ thuộc của Config Server: nếu Vault không sẵn sàng hoặc danh tính không xác thực được, việc lấy cấu hình có thể thất bại.
+Vault fits when secret security and fine-grained authorization are central requirements. Factor Vault into Config Server's dependency architecture: if Vault is unavailable or identity authentication fails, configuration retrieval may fail.
 
-## 9. CredHub: quản lý credential trong Cloud Foundry
+## 9. CredHub: Credential Management in Cloud Foundry
 
-CredHub là dịch vụ quản lý credential được sử dụng trong hệ sinh thái Cloud Foundry. Spring Cloud Config có thể dùng CredHub backend để lấy dữ liệu credential theo tên và quyền được cấp.
+CredHub is a credential management service used in the Cloud Foundry ecosystem. Spring Cloud Config can use the CredHub backend to retrieve credential data by name and granted permissions.
 
-Ví dụ khai báo endpoint CredHub:
+Example CredHub endpoint declaration:
 
 ```yaml
 spring:
@@ -243,33 +243,33 @@ spring:
           url: https://credhub.example.internal
 ```
 
-Thông tin xác thực và OAuth/UAA cần được cấu hình theo cách triển khai CredHub và nền tảng Cloud Foundry. Endpoint URL không thay thế bước xác thực; Config Server phải có danh tính và scope phù hợp.
+Authentication and OAuth/UAA details must be configured according to your CredHub deployment and Cloud Foundry platform. An endpoint URL does not replace authentication; Config Server must have an appropriate identity and scopes.
 
-### Độ bền
+### Durability
 
-CredHub thường được vận hành như một dịch vụ nền tảng. Độ bền, replication và backup phụ thuộc cách nhà cung cấp hoặc đội nền tảng triển khai backing store. Nhóm sử dụng cần biết ai chịu trách nhiệm backup, thời gian lưu giữ, RPO/RTO và cách yêu cầu restore.
+CredHub is typically operated as a platform service. Durability, replication, and backups depend on how the provider or platform team deploys its backing store. Consuming teams need to know who owns backups, retention periods, RPO/RTO, and how to request a restore.
 
-CredHub quản lý credential theo tên và có thể lưu nhiều phiên bản theo tính năng của dịch vụ. Hãy xác minh chính sách version retention và khả năng phục hồi của phiên bản CredHub đang dùng; không giả định mọi triển khai đều có cùng chính sách.
+CredHub manages credentials by name and can retain multiple versions depending on service capabilities. Verify version retention policies and recovery capabilities for the CredHub version in use; do not assume all deployments share the same policy.
 
-### Quyền truy cập
+### Access Permissions
 
-- Dùng OAuth/UAA hoặc cơ chế xác thực được nền tảng hỗ trợ.
-- Cấp quyền đọc đúng credential cho danh tính Config Server hoặc ứng dụng theo kiến trúc đã chọn.
-- Tách quyền tạo/cập nhật credential khỏi quyền đọc.
-- Kiểm soát scope, ACL và audit theo chính sách Cloud Foundry.
-- Không sao chép credential vào Git hoặc tài liệu vận hành.
+- Use OAuth/UAA or a platform-supported authentication mechanism.
+- Grant read access to the exact credentials for Config Server's or the application's identity depending on the chosen architecture.
+- Separate credential creation/update permissions from read permissions.
+- Control scopes, ACLs, and auditing per Cloud Foundry policy.
+- Do not copy credentials into Git or operational documentation.
 
-### Backup và phục hồi
+### Backup and Recovery
 
-Xác định rõ nhóm nền tảng hay nhà cung cấp dịch vụ chịu trách nhiệm backup CredHub. Yêu cầu bằng chứng backup, chính sách giữ bản sao, mã hóa, kiểm tra restore và quy trình phục hồi khi mất dịch vụ. Sau restore, kiểm tra Config Server có thể xác thực và đọc đúng credential cần thiết.
+Clearly identify which platform team or service provider is responsible for CredHub backups. Request backup verification, retention policies, encryption details, restore testing, and recovery procedures during service outages. After restoration, verify that Config Server can authenticate and read the required credentials.
 
-CredHub phù hợp khi hệ thống đã sử dụng Cloud Foundry và có dịch vụ CredHub được vận hành tốt. Với nền tảng khác, Vault hoặc secret manager do nền tảng cung cấp có thể phù hợp hơn.
+CredHub fits when a system already runs on Cloud Foundry and has a well-operated CredHub service. On other platforms, Vault or a platform-provided secret manager may be a better fit.
 
-## 10. Composite: kết hợp nhiều nguồn cấu hình
+## 10. Composite: Combining Multiple Configuration Sources
 
-Composite Environment Repository cho phép Config Server đọc cấu hình từ nhiều backend. Ví dụ, cấu hình kỹ thuật thông thường có thể nằm trong Git, trong khi bí mật được lấy từ Vault. Mỗi backend chịu trách nhiệm cho nhóm dữ liệu phù hợp với nó.
+Composite Environment Repository allows Config Server to read configuration from multiple backends. For example, general technical configuration can reside in Git while secrets come from Vault. Each backend is responsible for the data group best suited to it.
 
-Một cấu hình composite có thể được tạo bằng cách kích hoạt nhiều backend profile hoặc khai báo danh sách repository composite, tùy cách cấu hình và phiên bản Spring Cloud Config. Ví dụ minh họa ý tưởng:
+A composite configuration can be created by activating multiple backend profiles or declaring a composite repository list, depending on configuration style and Spring Cloud Config version. Example illustrating the idea:
 
 ```yaml
 spring:
@@ -287,122 +287,122 @@ spring:
           backend: secret
 ```
 
-Đây là khung cấu hình để minh họa nhiều backend cùng tham gia. Dependency, thuộc tính xác thực và quy tắc composite cần đối chiếu với tài liệu phiên bản đang dùng.
+This is a configuration skeleton illustrating multiple participating backends. Cross-check dependencies, authentication properties, and composite rules against the documentation for your running version.
 
-### Độ bền và tính sẵn sàng
+### Durability and Availability
 
-Composite không sao chép dữ liệu của backend này sang backend khác và cũng không tạo một giao dịch backup thống nhất. Git vẫn cần backup Git; Vault vẫn cần snapshot/restore Vault. Nếu một backend không sẵn sàng, request tổng hợp có thể thất bại tùy cấu hình xử lý lỗi. Hãy xác định rõ backend nào là bắt buộc và backend nào được phép bỏ qua trong từng luồng.
+Composite does not replicate data from one backend into another, nor does it create a unified backup transaction. Git still needs Git backups; Vault still needs Vault snapshots/restores. If one backend is unavailable, composite requests may fail depending on error-handling configuration. Explicitly define which backends are mandatory and which may be skipped in each flow.
 
-### Quyền truy cập
+### Access Permissions
 
-Mỗi backend có credential và policy riêng. Config Server cần quyền đọc tối thiểu trên từng nguồn. Không nên dùng một credential có quyền quản trị rộng để truy cập tất cả backend. Kiểm toán cần liên kết request lấy cấu hình với từng nguồn dữ liệu liên quan.
+Each backend has its own credentials and policies. Config Server needs least-privilege read access on each source. Do not use a single broad administrative credential to access all backends. Auditing should link configuration retrieval requests to each involved data source.
 
-### Thứ tự ưu tiên và trùng khóa
+### Precedence Order and Duplicate Keys
 
-Nếu cùng một khóa xuất hiện ở nhiều repository, thứ tự repository và property source quyết định giá trị hiệu lực. Hãy tài liệu hóa backend nào là nguồn chuẩn cho từng nhóm khóa và tránh khai báo trùng khóa ngoài chủ đích. Không nên dựa vào thứ tự mặc định chưa được xác minh trong phiên bản đang chạy.
+If the same key appears in multiple repositories, repository and property source ordering determines the effective value. Document which backend is the authoritative source for each group of keys and avoid unintentional duplicate keys. Do not rely on unverified default ordering in your running version.
 
-### Backup và phục hồi
+### Backup and Recovery
 
-Lập kế hoạch backup/restore riêng cho từng backend và kiểm tra cả kịch bản một backend được phục hồi trước backend còn lại. Sau restore, gọi API Config Server để xác nhận các property source hợp nhất đúng và không tạo ra trạng thái nửa cũ nửa mới.
+Plan backups/restores independently for each backend and test scenarios where one backend is restored ahead of another. After restoration, call the Config Server API to confirm property sources merge properly without producing a half-old, half-new state.
 
-Composite hữu ích khi có ranh giới dữ liệu rõ ràng, ví dụ Git quản lý cấu hình thường và Vault quản lý bí mật. Nó làm tăng số phụ thuộc, vì vậy cần giám sát từng backend và kiểm thử khi một nguồn mất kết nối.
+Composite is useful when data boundaries are clear—for example, Git managing general configuration and Vault managing secrets. It increases the number of dependencies, so monitor each backend and test what happens when one source loses connectivity.
 
-## 11. So sánh độ bền, quyền và backup
+## 11. Comparing Durability, Permissions, and Backups
 
-Bảng sau là điểm khởi đầu để thiết kế, không phải cam kết mặc định của sản phẩm. Độ bền thực tế phụ thuộc cách triển khai, cấu hình và hợp đồng vận hành.
+The following table is a starting point for design, not a default product guarantee. Actual durability depends on deployment, configuration, and operational agreements.
 
-| Backend | Độ bền chủ yếu dựa vào | Quyền truy cập nên dùng | Backup/restore cần kiểm tra |
+| Backend | Primary Basis of Durability | Recommended Access Permissions | Backups/Restores to Verify |
 | --- | --- | --- | --- |
-| Git | Git remote và dịch vụ lưu repository | Read-only cho Config Server; branch protection cho người ghi | Mirror/backup repository, refs, tag; thử clone và đọc label |
-| SVN | Repository Subversion | Read-only cho Config Server; quyền commit theo path | Backup repository theo công cụ SVN; thử restore revision |
-| Native | Volume/filesystem hoặc hệ thống phát hành file | Read-only mount cho Config Server nếu có thể | Snapshot/backup file tree và metadata; thử mount lại và đọc YAML |
-| JDBC | Database storage, transaction và backup DB | DB role chỉ đọc cho Config Server; role ghi riêng | Full/incremental/log backup, schema và point-in-time restore |
-| Vault | Storage backend, Raft snapshot/replication hoặc storage tương ứng | Policy theo path, danh tính máy, audit | Snapshot/backup mã hóa; thử restore, unseal và đọc secret |
-| CredHub | Backing store và vận hành của dịch vụ CredHub | OAuth/UAA scope và ACL theo credential | Xác nhận trách nhiệm backup của nền tảng; thử restore credential và quyền |
-| Composite | Từng backend thành phần | Credential riêng, quyền tối thiểu cho từng nguồn | Backup từng nguồn và kiểm tra kết quả hợp nhất sau restore |
+| Git | Git remote and repository hosting service | Read-only for Config Server; branch protection for writers | Mirror/backup repositories, refs, tags; test cloning and reading labels |
+| SVN | Subversion repository | Read-only for Config Server; commit rights by path | Repository backups via SVN tools; test restoring revisions |
+| Native | Volume/filesystem or file release system | Read-only mount for Config Server where possible | Snapshot/backup file trees and metadata; test remounting and reading YAML |
+| JDBC | Database storage, transactions, and DB backups | Read-only DB role for Config Server; separate write role | Full/incremental/log backups, schemas, and point-in-time restores |
+| Vault | Storage backend, Raft snapshots/replication, or equivalent storage | Path-based policies, machine identities, auditing | Encrypted snapshots/backups; test restoring, unsealing, and reading secrets |
+| CredHub | CredHub service backing store and operations | OAuth/UAA scopes and per-credential ACLs | Confirm platform backup ownership; test restoring credentials and permissions |
+| Composite | Each component backend individually | Separate credentials and minimal permissions per source | Back up each source and verify merged results after restore |
 
-## 12. Đừng nhầm replication với backup
+## 12. Do Not Confuse Replication with Backups
 
-Replication giúp dữ liệu hoặc dịch vụ tiếp tục hoạt động khi một node gặp sự cố. Backup giúp khôi phục trạng thái trước đó khi dữ liệu bị xóa, hỏng hoặc thay đổi sai. Một bản sao đồng bộ tức thời có thể sao chép cả thao tác xóa nhầm hoặc dữ liệu bị mã hóa bởi sự cố bảo mật.
+Replication keeps data or services running when a node fails. Backups restore a previous state when data is deleted, corrupted, or modified erroneously. Synchronous real-time replication will faithfully replicate accidental deletions or data encrypted by a security incident.
 
-Với mọi backend, hãy xác định:
+For every backend, verify:
 
-- Bản backup nằm ở đâu và có tách biệt khỏi hệ thống nguồn không.
-- Ai có quyền xóa hoặc sửa bản backup.
-- Dữ liệu được mã hóa khi truyền và khi lưu như thế nào.
-- Lịch backup và thời gian giữ bản sao.
-- Có backup metadata, schema, policy, ACL và cấu hình kết nối cần thiết không.
-- Cách restore có được thử định kỳ không.
-- Sau restore, làm thế nào xác minh Config Server trả đúng application/profile/label.
+- Where backups are stored and whether they are isolated from the source system.
+- Who has permission to delete or modify backups.
+- How data is encrypted in transit and at rest.
+- Backup schedules and retention periods.
+- Whether required metadata, schemas, policies, ACLs, and connection settings are backed up.
+- Whether restoration is tested periodically.
+- After restoration, how to verify Config Server returns the right application/profile/label.
 
-Một bản backup chưa từng được restore thử chỉ chứng minh rằng có file backup, chưa chứng minh hệ thống có thể phục hồi.
+A backup that has never been test-restored only proves that a backup file exists, not that the system can recover.
 
-## 13. Kiểm soát quyền theo nguyên tắc tối thiểu
+## 13. Enforcing Least-Privilege Permissions
 
-Config Server thường chỉ cần đọc dữ liệu để trả cấu hình cho client. Việc cấp quyền nên tách thành các nhóm:
+Config Server usually only needs to read data to return configuration to clients. Permission grants should be separated into groups:
 
-1. **Quyền đọc runtime:** danh tính Config Server được đọc đúng repository, database view, Vault path hoặc CredHub credential cần thiết.
-2. **Quyền thay đổi:** nhóm hoặc pipeline có quyền cập nhật nguồn cấu hình. Quyền này cần review và kiểm soát riêng.
-3. **Quyền quản trị:** người quản lý backup, policy, credential, storage và cấu hình dịch vụ. Không cấp quyền quản trị này cho tiến trình Config Server.
-4. **Quyền khôi phục:** người được phép truy cập backup và thực hiện restore, có thể cần phê duyệt kép với dữ liệu nhạy cảm.
+1. **Runtime read permissions:** Config Server's identity can read only the required repositories, database views, Vault paths, or CredHub credentials.
+2. **Modification permissions:** teams or pipelines authorized to update configuration sources. These permissions need separate review and controls.
+3. **Administrative permissions:** personnel managing backups, policies, credentials, storage, and service configuration. Never grant these administrative permissions to the Config Server process.
+4. **Recovery permissions:** personnel authorized to access backups and execute restores, potentially requiring dual approval for sensitive data.
 
-Ngoài quyền ở backend, cần bảo vệ API Config Server. Nếu client có thể yêu cầu mọi application/profile/label, hãy xác thực client và giới hạn mạng/endpoint theo mô hình bảo mật. Không để endpoint chẩn đoán hoặc endpoint quản trị công khai ngoài dự kiến.
+Beyond backend permissions, protect the Config Server API itself. If clients can request any application/profile/label, authenticate clients and restrict network/endpoint access according to your security model. Do not leave diagnostic or management endpoints unintentionally public.
 
-## 14. Kịch bản chọn backend
+## 14. Backend Selection Scenarios
 
-### Nhiều dịch vụ Spring Boot, cần review và rollback
+### Multiple Spring Boot Services Needing Reviews and Rollbacks
 
-Git thường là lựa chọn phù hợp cho cấu hình thông thường. Config Server dùng tài khoản read-only; thay đổi đi qua pull request, kiểm thử và tag/commit phát hành. Bí mật được lấy từ secret manager.
+Git is typically the right choice for regular configuration. Config Server uses a read-only account; changes go through pull requests, testing, and release tags/commits. Secrets are fetched from a secret manager.
 
-### Hệ thống nhỏ, cấu hình tĩnh được triển khai cùng hạ tầng
+### Small Systems with Static Configuration Deployed Alongside Infrastructure
 
-Native filesystem có thể đủ nếu file được mount read-only, nguồn phát hành được quản lý và volume có backup. Nếu cần lịch sử hoặc review, hãy đặt nguồn file dưới Git hoặc pipeline quản lý phiên bản.
+The Native filesystem may suffice if files are mounted read-only, release sources are controlled, and volumes are backed up. If history or reviews are needed, manage the source files under Git or a versioned release pipeline.
 
-### Tổ chức đã có database vận hành tập trung
+### Organizations with Centralized Database Operations
 
-JDBC có thể phù hợp khi nhóm cần lưu cấu hình trong database và đã có backup, quyền, audit và quy trình migration. Cần bổ sung cơ chế review/versioning để tránh việc sửa trực tiếp bản ghi không thể truy vết.
+JDBC can fit when teams need to store configuration in a database and already have backups, permissions, auditing, and migration workflows. Add review/versioning processes to prevent untraceable direct record edits.
 
-### Nhiều bí mật và yêu cầu phân quyền theo ứng dụng
+### Many Secrets Requiring Per-Application Authorization
 
-Vault phù hợp khi cần policy chi tiết, audit, quản lý vòng đời secret và cơ chế cấp danh tính máy. Cần có đội ngũ vận hành Vault và kiểm thử snapshot/restore.
+Vault fits when granular policies, auditing, secret lifecycle management, and machine identity issuance are needed. Ensure an operations team can run Vault and test snapshots/restores.
 
-### Nền tảng Cloud Foundry có CredHub
+### Cloud Foundry Platforms with CredHub
 
-CredHub có thể là lựa chọn tự nhiên nếu tổ chức đã vận hành Cloud Foundry và có quy trình quản lý credential, ACL, backup và phục hồi cho dịch vụ này.
+CredHub can be a natural choice if the organization already operates Cloud Foundry and has credential management, ACLs, backups, and recovery processes for that service.
 
-### Cần kết hợp cấu hình thường và bí mật
+### Needing to Combine Regular Configuration and Secrets
 
-Composite có thể kết hợp Git với Vault hoặc CredHub. Hãy xác định ranh giới khóa, thứ tự ưu tiên và cách xử lý khi một nguồn không sẵn sàng.
+Composite can combine Git with Vault or CredHub. Define key boundaries, precedence order, and handling when one source is unavailable.
 
-## 15. Quy trình đánh giá backend trước khi đưa vào production
+## 15. Backend Evaluation Process Before Going to Production
 
-1. **Phân loại dữ liệu:** tách cấu hình kỹ thuật, dữ liệu nghiệp vụ và bí mật. Chọn nguồn lưu tương ứng.
-2. **Xác định nguồn chuẩn:** ghi rõ nơi có thể thay đổi dữ liệu và nơi chỉ là cache/bản clone.
-3. **Đặt yêu cầu RPO/RTO:** thống nhất mức mất dữ liệu và thời gian phục hồi có thể chấp nhận.
-4. **Thiết kế quyền:** tạo danh tính riêng cho Config Server, quyền read-only và policy theo phạm vi.
-5. **Thiết kế backup:** ghi lịch, nơi lưu, mã hóa, người chịu trách nhiệm và thời gian giữ bản sao.
-6. **Thử phục hồi:** khôi phục vào môi trường cô lập và kiểm tra nội dung, lịch sử, quyền, schema/policy.
-7. **Kiểm tra API:** gọi Config Server với các application, profile và label quan trọng; so sánh property source và giá trị hiệu lực.
-8. **Kiểm thử lỗi:** ngắt kết nối backend, hết hạn credential hoặc làm mất clone/cache để hiểu hành vi và log.
-9. **Giám sát:** theo dõi độ trễ, lỗi xác thực, lỗi đọc cấu hình, dung lượng và trạng thái backup.
-10. **Tài liệu hóa:** ghi chủ sở hữu backend, cách cấp quyền, backup/restore, quy trình thay đổi và phương án dự phòng.
+1. **Classify data:** separate technical configuration, business data, and secrets. Choose storage sources accordingly.
+2. **Identify the authoritative source:** document where data can be modified and what is merely a cache or local clone.
+3. **Set RPO/RTO requirements:** agree on acceptable data loss and recovery time.
+4. **Design permissions:** create a dedicated identity for Config Server with read-only, scoped policies.
+5. **Design backups:** document schedules, storage locations, encryption, owners, and retention periods.
+6. **Test recovery:** restore into an isolated environment and verify contents, history, permissions, and schemas/policies.
+7. **Test the API:** call Config Server with critical applications, profiles, and labels; compare property sources and effective values.
+8. **Test failures:** disconnect the backend, expire credentials, or wipe clones/caches to observe behavior and logs.
+9. **Monitor:** track latency, authentication failures, configuration read errors, storage capacity, and backup status.
+10. **Document:** record backend owners, permission provisioning, backup/restore steps, change procedures, and fallback plans.
 
-## 16. Checklist kiểm tra độ bền và khả năng phục hồi
+## 16. Durability and Recoverability Verification Checklist
 
-- [ ] Đã xác định backend và nguồn dữ liệu chuẩn.
-- [ ] Đã phân biệt dữ liệu bền vững với cache/local clone.
-- [ ] Đã xác định RPO và RTO cho Config Server và backend.
-- [ ] Config Server dùng danh tính riêng với quyền đọc tối thiểu.
-- [ ] Quyền ghi và quyền quản trị được giới hạn cho đúng nhóm.
-- [ ] Credential và secret được lưu, cấp phát và xoay vòng an toàn.
-- [ ] Backup bao gồm dữ liệu và metadata cần để đọc lại cấu hình.
-- [ ] Bản backup được lưu tách biệt, mã hóa và giới hạn quyền truy cập.
-- [ ] Đã thực hiện restore thử, không chỉ kiểm tra file backup tồn tại.
-- [ ] Đã kiểm tra endpoint Config Server sau restore.
-- [ ] Với Composite, đã kiểm tra từng backend và kết quả hợp nhất khi một nguồn lỗi.
-- [ ] Có người chịu trách nhiệm và tài liệu vận hành cho từng backend.
+- [ ] Identified the backend and authoritative data source.
+- [ ] Distinguished durable data from caches/local clones.
+- [ ] Defined RPO and RTO for Config Server and the backend.
+- [ ] Config Server uses a dedicated identity with minimal read permissions.
+- [ ] Write and administrative permissions are restricted to the appropriate teams.
+- [ ] Credentials and secrets are stored, issued, and rotated securely.
+- [ ] Backups include both data and the metadata required to read configuration again.
+- [ ] Backups are stored separately, encrypted, and access-restricted.
+- [ ] Executed test restores rather than merely checking that backup files exist.
+- [ ] Verified Config Server endpoints after restoration.
+- [ ] For Composite, tested each backend and the merged result when one source fails.
+- [ ] Assigned owners and operational documentation for each backend.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 - [Spring Cloud Config — Environment Repository](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html)
 - [Spring Cloud Config — Native Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/native-backend.html)

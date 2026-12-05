@@ -1,39 +1,39 @@
-# Partition completion time
+# Partition Completion Time
 
-## 1. Bài toán: nhiều partition đã xong nhưng cả job vẫn chậm
+## 1. The Problem: Many Partitions Are Done Yet the Whole Job Is Still Slow
 
-Một job Spring Batch nhập 24 triệu bản ghi bằng **remote partitioning** trên tám worker. Dashboard báo có 31/32 partitions đã `COMPLETED`; một partition cuối vẫn đang chạy. CPU của bảy worker đã gần như rảnh, nhưng business report chưa được phép công bố vì thiếu dữ liệu. Nhóm vận hành nhìn vào **thời gian trung bình của partition** và thấy mỗi partition chỉ mất 90 giây, trong khi toàn job đã chạy 14 phút.
+A Spring Batch job ingests 24 million records using **remote partitioning** across eight workers. The dashboard shows 31/32 partitions `COMPLETED`; one last partition is still running. CPU across seven workers is nearly idle, yet the business report cannot be published due to missing data. Operations looks at the **average partition duration** and sees each partition only took 90 seconds, whereas the entire job has been running for 14 minutes.
 
-Vì sao hai con số khác xa nhau? Có thể do:
+Why are the two numbers so far apart? Possible causes include:
 
-- Partition cuối chứa nhiều bản ghi hơn (data skew/straggler).
-- Partition chờ trong executor hoặc broker trước khi bắt đầu; thời gian **xếp hàng** không hiện trong thời gian worker thực thi.
-- Một worker có DB connection chậm, file-system RTT cao, API retry hoặc checkpoint nhiều lần.
-- Một partition đã `FAILED`, restart rồi chạy lại nhưng dashboard chỉ tính attempt thành công cuối.
-- Manager phải chờ tổng hợp trạng thái hoặc reply muộn sau khi business data đã commit.
-- Một số partitions đã hoàn thành ở **JobExecution trước** và không xuất hiện trong danh sách chỉ lấy của lần restart hiện tại.
+- The last partition contains many more records (data skew / straggler).
+- The partition waited in the executor or broker before starting; **queuing** time does not show up inside worker execution time.
+- One worker experienced slow DB connections, high filesystem RTT, API retries, or frequent checkpoints.
+- One partition `FAILED`, restarted, and ran again, yet the dashboard only tracks the final successful attempt.
+- The manager had to wait to aggregate status or received a late reply after business data already committed.
+- Some partitions completed in an **earlier `JobExecution`** and do not appear in a view showing only the current restart.
 
-**Partition completion time** là nhóm phép đo giúp giải thích lúc nào một logical partition thực sự hoàn tất, thời gian xử lý của từng `StepExecution`, ảnh hưởng của hàng đợi và **phần đuôi kéo dài (tail latency)** tới thời gian hoàn thành toàn job.
+**Partition completion time** is the group of measurements that clarifies when a logical partition actually finishes, how long each `StepExecution` takes, the impact of queues, and how **tail latency** drives overall job completion time.
 
-Bài thuộc chương **Metrics**, module **SPRING_BATCH_SCALING_OPERATIONS**: mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán, đồng thời đo nút thắt, thread safety, retry/restart và vận hành workload lớn. Đây là một chủ đề quan sát hiệu năng, **không** chỉ là cách hiển thị elapsed time.
+This lesson belongs to the **Metrics** chapter in the **SPRING_BATCH_SCALING_OPERATIONS** module: scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed processing, while measuring bottlenecks, thread safety, retries/restarts, and operating large workloads. This is a performance observability topic—**not** merely how to display elapsed time.
 
-> **Nguyên tắc chính:** thời gian hoàn tất của một worker `StepExecution` **khác** thời gian từ khi partition được tạo/giao việc tới khi manager ghi nhận, và **khác** makespan của cả nhóm partitions. Đừng lấy một timer thay thế ba số đo.
+> **Core principle:** the completion duration of a single worker `StepExecution` is **different** from the time from when a partition was created/dispatched until the manager acknowledges it, and **different** from the makespan of the entire partition group. Do not substitute a single timer for all three measurements.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa rõ worker execution duration, queue/dispatch wait, end-to-end partition latency, group makespan và recovery latency.
-2. Đo thời gian từ `StepExecution.startTime`, `endTime`, JobRepository và telemetry bổ sung.
-3. Phân tích P50/P95/P99, max, skew ratio, straggler và throughput trên các partitions so sánh được.
-4. Tách local/remote partitioning với multi-threaded step, parallel steps và remote chunking.
-5. Dùng Micrometer, `StepExecutionListener`, SQL JobRepository và logs/traces để làm dashboard.
-6. Tránh cardinality cao, clock skew, active executions có `endTime=NULL` và đếm trùng attempts sau restart.
-7. Thiết kế alert, benchmark/fault injection và runbook giảm tail time mà không mất tính đúng dữ liệu.
+1. Clearly define worker execution duration, queue/dispatch wait, end-to-end partition latency, group makespan, and recovery latency.
+2. Measure timing from `StepExecution.startTime`, `endTime`, `JobRepository`, and supplemental telemetry.
+3. Analyze P50/P95/P99, max, skew ratio, stragglers, and throughput across comparable partitions.
+4. Distinguish local/remote partitioning from multi-threaded steps, parallel steps, and remote chunking.
+5. Use Micrometer, `StepExecutionListener`, `JobRepository` SQL, and logs/traces to build dashboards.
+6. Avoid high cardinality, clock skew, active executions with `endTime=NULL`, and double-counting attempts after restarts.
+7. Design alerts, benchmarks/fault injection, and runbooks that cut tail latency without sacrificing data correctness.
 
-## 2. Thế nào là “partition hoàn tất”?
+## 2. What Does "Partition Completed" Mean?
 
-Trong Spring Batch partitioning, manager `PartitionStep` chia một step logic thành những partition được đặt tên, ví dụ:
+In Spring Batch partitioning, the manager `PartitionStep` splits a logical step into named partitions, for example:
 
 ```text
 job: invoiceImportJob
@@ -45,58 +45,58 @@ worker step:
   invoiceWorkerStep:range-0003
 ```
 
-Mỗi worker partition có một **StepExecution** và `ExecutionContext` chứa phạm vi nguồn (range, file ID, snapshot ID...). Manager dùng `PartitionHandler` để giao thực thi, rồi tổng hợp kết quả.
+Each worker partition has a **`StepExecution`** and an `ExecutionContext` holding its source scope (range, file ID, snapshot ID, etc.). The manager uses a `PartitionHandler` to dispatch execution and then aggregates results.
 
-Với contract thông thường, logical partition được coi là hoàn thành khi **worker StepExecution có trạng thái `COMPLETED` hợp lệ**, metadata được lưu và manager có thể tổng hợp nó vào kết quả. Nhưng **đã có StepExecution completed** không tự chứng minh side effect ngoài JobRepository đúng hoặc toàn job đã publish dữ liệu; vẫn cần đối soát nghiệp vụ.
+Under the normal contract, a logical partition is considered complete when its **worker `StepExecution` reaches a valid `COMPLETED` status**, metadata is saved, and the manager can aggregate it into the result. However, **having a `COMPLETED` `StepExecution`** does not by itself prove side effects outside `JobRepository` are accurate or that the whole job has published its data; business reconciliation is still required.
 
-### 2.1. Tối thiểu phải phân biệt năm đồng hồ
+### 2.1. Distinguish at Least Five Clocks
 
-| Thời gian | Điểm bắt đầu | Điểm kết thúc | Ý nghĩa |
+| Time | Start point | End point | Meaning |
 | --- | --- | --- | --- |
-| **Worker execution duration** | Worker `StepExecution.startTime` | Worker `StepExecution.endTime` | Thời gian worker step được thực thi, gồm xử lý và những lần chờ bên trong |
-| **Dispatch/queue wait** | Manager đưa logical partition vào hàng chờ/gửi request | Worker thực sự bắt đầu step | Thời gian chưa xử lý do pool/broker/scheduler |
-| **End-to-end partition latency** | Partition được chấp nhận/giao việc lần đầu | Manager công nhận kết quả cuối | Cả chờ, chạy, vận chuyển reply, retry và recovery |
-| **Partition-group makespan** | Bắt đầu dispatch/worker start của nhóm theo contract | Partition cuối cần thiết hoàn thành | Thời gian critical path của nhóm |
-| **Job completion/publish latency** | Business window ready / JobExecution started | Kết quả đã đối soát và công bố | Mục tiêu SLA thật của người dùng |
+| **Worker execution duration** | Worker `StepExecution.startTime` | Worker `StepExecution.endTime` | Time the worker step executed, including processing and internal waits |
+| **Dispatch/queue wait** | Manager enqueues logical partition / sends request | Worker actually starts the step | Idle wait time due to pool/broker/scheduler |
+| **End-to-end partition latency** | Partition first accepted/dispatched | Manager acknowledges final result | Includes wait, execution, reply transport, retries, and recovery |
+| **Partition-group makespan** | Dispatch start / worker start of group per contract | Last required partition completes | Critical-path duration of the group |
+| **Job completion/publish latency** | Business window ready / `JobExecution` started | Results reconciled and published | True user-facing SLA target |
 
-**Một StepExecution không có sẵn toàn bộ năm đồng hồ này.** Nó có `createTime`, `startTime`, `endTime`, `lastUpdated` và trạng thái, nhưng không mặc định lưu **manager dispatch timestamp**, **broker enqueue timestamp**, **reply received timestamp**, **business publish timestamp**. Nếu cần những số đó, phải instrument thêm.
+**A `StepExecution` does not include all five clocks out of the box.** It stores `createTime`, `startTime`, `endTime`, `lastUpdated`, and status, but does not by default persist **manager dispatch timestamp**, **broker enqueue timestamp**, **reply received timestamp**, or **business publish timestamp**. If you need those, instrument them explicitly.
 
-### 2.2. Không nhầm createTime, startTime, endTime, lastUpdated
+### 2.2. Do Not Confuse createTime, startTime, endTime, and lastUpdated
 
-| Thuộc tính `StepExecution` | Dùng để làm gì? | Điều không nên suy ra |
+| `StepExecution` property | What is it for? | What you must NOT infer |
 | --- | --- | --- |
-| `createTime` | Lúc đối tượng execution được tạo | Không đồng nghĩa thời điểm manager publish task |
-| `startTime` | Lúc step execution bắt đầu thực thi | Không có nghĩa partition được đưa vào queue ở thời điểm này |
-| `endTime` | Lúc execution kết thúc, nếu đã được ghi nhận | Có thể `null` nếu đang chạy hoặc process chết đột ngột |
-| `lastUpdated` | Lần metadata được cập nhật gần nhất | **Không phải** end time hoặc heartbeat tin cậy mặc định |
-| `status` | `STARTING/STARTED/COMPLETED/FAILED/STOPPED`... | `COMPLETED` không chứng minh dữ liệu đúng nghiệp vụ |
+| `createTime` | When the execution object was created | Not equivalent to when the manager published the task |
+| `startTime` | When the step execution began running | Does not mean the partition entered the queue at this instant |
+| `endTime` | When execution ended, if recorded | Can be `null` while running or after an abrupt process crash |
+| `lastUpdated` | Most recent metadata update timestamp | **Not** an end time or a reliable default heartbeat |
+| `status` | `STARTING/STARTED/COMPLETED/FAILED/STOPPED`... | `COMPLETED` does not prove data is business-correct |
 
-Trong Spring Batch 5.x, `StepExecution.getStartTime()` và `getEndTime()` dùng `LocalDateTime`; dữ liệu Java không mang timezone. Dữ liệu SQL mặc định cũng phải được diễn giải theo quy ước hệ thống. Với một worker chạy trên một node, elapsed time đo bằng **monotonic clock** như `System.nanoTime()` phù hợp hơn để đo khoảng thời gian runtime; timestamp wall-clock phù hợp hơn cho audit và đối chiếu sự kiện **nếu đã chuẩn hóa UTC/NTP**.
+In Spring Batch 5.x, `StepExecution.getStartTime()` and `getEndTime()` use `LocalDateTime`; Java objects carry no timezone. Default SQL timestamps must also be interpreted under system conventions. For a worker running on a single node, elapsed time measured with a **monotonic clock** like `System.nanoTime()` is better suited for runtime duration; wall-clock timestamps are better suited for auditing and event correlation **when standardized on UTC/NTP**.
 
-### 2.3. Công thức đo cho một execution đã kết thúc
+### 2.3. Measurement Formula for a Finished Execution
 
 ```text
 workerDurationSeconds =
     endTime - startTime
 
-Chỉ tính khi:
+Calculate only when:
   startTime != NULL
   endTime   != NULL
   endTime >= startTime
-  status được phân loại rõ
+  status is explicitly classified
 ```
 
-Có thể tính failed attempt duration khi StepExecution kết thúc `FAILED` và có end time. Đừng trộn nó vào phân phối **thời gian hoàn tất thành công** mà không có nhãn outcome.
+You can compute failed-attempt duration when a `StepExecution` ends `FAILED` with an end time. Do not mix it into the **successful completion time** distribution without an outcome label.
 
-Đối với execution còn `STARTED`, bạn có thể đo **running age**:
+For an execution still `STARTED`, you can measure **running age**:
 
 ```text
 runningAgeNow = now() - startTime
 ```
 
-Nhưng đây là **tuổi đang chạy**, **không phải completion time**. Với nhiều node, so thời gian từ hai host có thể sai do lệch đồng hồ; dùng metrics active/long-task timer trong process và audit timestamps có chuẩn hóa.
+However, this is **in-flight age**, **not completion time**. Across multiple nodes, subtracting timestamps from two hosts can err due to clock skew; use in-process active/long-task timers and normalized audit timestamps.
 
-## 3. Timeline một partition qua manager, broker và worker
+## 3. Timeline of a Partition Across Manager, Broker, and Worker
 
 ```mermaid
 sequenceDiagram
@@ -105,25 +105,25 @@ sequenceDiagram
     participant B as Broker / executor
     participant W as Worker
     participant D as Business sink
-    M->>R: Tạo StepExecution + context
+    M->>R: Create StepExecution + context
     M->>B: Dispatch partition (t_dispatch)
-    Note over B,W: Chờ queue / worker capacity
+    Note over B,W: Wait in queue / for worker capacity
     B->>W: Deliver
     W->>R: Step start (t_start)
     W->>D: Read / process / write chunks
     D-->>W: Commit transaction(s)
     W->>R: Step status/end (t_end)
-    W->>B: Reply / result theo transport
-    B-->>M: Manager receive (t_ack)
+    W->>B: Reply / result per transport
+    B-->>M: Manager receives (t_ack)
     M->>R: Aggregate manager status
-    Note over M,D: Publish/đối soát có thể diễn ra muộn hơn
+    Note over M,D: Publish/reconciliation may happen later
 ```
 
-**Trật tự sơ đồ mang tính minh họa.** Trong một số topology, worker không trực tiếp cập nhật repository ở cùng cách, hoặc manager dùng polling thay vì reply. ACK broker, DB commit, StepExecution status và manager aggregation có thể nằm ở các transaction khác nhau.
+**Diagram ordering is illustrative.** In some topologies, workers do not update the repository the same way, or the manager polls instead of receiving replies. Broker ACKs, DB commits, `StepExecution` status, and manager aggregation may live in separate transactions.
 
-Nếu bắt đầu đo bằng `t_start`, bạn bỏ qua thời gian xếp hàng. Nếu đo tới `t_end`, bạn bỏ qua đường trả kết quả. Nếu chỉ nhìn `t_ack`, bạn không biết riêng đoạn nào chậm.
+If you start measuring at `t_start`, you miss queue time. If you stop at `t_end`, you miss the return path. If you look only at `t_ack`, you cannot tell which segment was slow.
 
-### 3.1. Phân rã một completion latency
+### 3.1. Breaking Down Completion Latency
 
 ```text
 T_end_to_end ≈
@@ -133,16 +133,16 @@ T_end_to_end ≈
   + T_reply_or_reconciliation
   + T_retry_recovery_gaps
 
-Các giai đoạn có thể chồng lấn; không cộng các số trùng pha.
+Phases may overlap; do not sum overlapping intervals.
 ```
 
-Với remote partitioning, một phần wait nằm ở broker/transport; với local partitioning, nó có thể nằm trong `TaskExecutor` queue. **Không bắt buộc mọi thành phần phải có cùng timestamp source** nếu ta quan sát theo duration/spans; nhưng khi lấy hiệu hai wall timestamps từ hai node phải có chiến lược đồng bộ clock và điều tra clock skew.
+With remote partitioning, part of the wait resides in the broker/transport; with local partitioning, it may reside in the `TaskExecutor` queue. **Not every component must share one timestamp source** if you observe durations/spans; however, subtracting two wall timestamps from two nodes requires a clock-sync strategy and clock-skew checks.
 
-## 4. Ví dụ tính: 6 partitions, 4 workers
+## 4. Worked Example: 6 Partitions, 4 Workers
 
-Giả sử một manager dispatch sáu partitions cùng lúc. Bốn slots worker chạy song song. Thời gian **worker execution** đã đo (chỉ là ví dụ):
+Suppose a manager dispatches six partitions at once. Four worker slots run in parallel. Measured **worker execution** durations (illustrative only):
 
-| Partition | Worker start kể từ t=0 | Worker end kể từ t=0 | Worker duration |
+| Partition | Worker start from t=0 | Worker end from t=0 | Worker duration |
 | --- | ---: | ---: | ---: |
 | `p0` | 0 s | 20 s | 20 s |
 | `p1` | 0 s | 23 s | 23 s |
@@ -153,7 +153,7 @@ Giả sử một manager dispatch sáu partitions cùng lúc. Bốn slots worker
 
 ```mermaid
 gantt
-    title Minh họa lịch chạy 6 partition trên 4 worker slots
+    title Illustration of 6 partitions running on 4 worker slots
     dateFormat X
     axisFormat %s
     section Slot 1
@@ -168,100 +168,100 @@ gantt
     p3 (straggler) :crit, f, 0, 100
 ```
 
-Phép tính:
+Calculations:
 
 ```text
 Total worker effort = 20 + 23 + 21 + 100 + 20 + 22 = 206 worker-seconds
-Mean worker duration = 206 / 6 ≈ 34,3 giây
-Median worker duration = (21 + 22) / 2 = 21,5 giây
-Max worker duration = 100 giây
-Skew ratio (max / median) ≈ 100 / 21,5 ≈ 4,65
-Group makespan (từ worker đầu tới cuối) = 100 giây
+Mean worker duration = 206 / 6 ≈ 34.3 seconds
+Median worker duration = (21 + 22) / 2 = 21.5 seconds
+Max worker duration = 100 seconds
+Skew ratio (max / median) ≈ 100 / 21.5 ≈ 4.65
+Group makespan (first worker start to last finish) = 100 seconds
 
-Lý tưởng với 4 slots và không ràng buộc khác:
-total effort / 4 = 51,5 giây (lower bound theo work)
-Thực tế: 100 giây, bị chi phối bởi partition p3.
+Ideal with 4 slots and no other constraints:
+total effort / 4 = 51.5 seconds (work lower bound)
+Actual: 100 seconds, dominated by partition p3.
 ```
 
-**Không có phép tính nào trong ví dụ xác nhận “P95 = 100s” là chỉ số vận hành ổn định.** Với chỉ sáu observations, percentile cao rất nhạy theo phương pháp nội suy; ưu tiên hiển thị **max, partition ID và timeline**, rồi tích lũy phân phối qua nhiều batch có tính chất so sánh được.
+**Nothing in this example proves "P95 = 100s" is a stable operational metric.** With only six observations, high percentiles are sensitive to interpolation method; prefer displaying **max, partition ID, and timeline**, then accumulate distributions across comparable batches.
 
-Một thước đo tham khảo:
+A reference efficiency measure:
 
 ```text
-Worker slot efficiency (ước lượng) =
+Worker slot efficiency (estimate) =
     sum(worker durations) / (configured parallel slots × makespan)
   = 206 / (4 × 100)
-  = 51,5%
+  = 51.5%
 ```
 
-Đây là **ước lượng sử dụng công việc của slots trong ví dụ**, không phải CPU efficiency hay database utilization. Nếu worker duration bao gồm chờ DB, con số này vẫn có thể cao trong khi CPU nhàn. Nếu scale-out từ 4 lên 8 slots mà `p3` vẫn mất 100 giây, makespan có thể không cải thiện đáng kể.
+This is an **estimated slot work utilization in the example**, not CPU efficiency or database utilization. If worker duration includes waiting on the DB, this figure can remain high while CPU sits idle. If you scale out from 4 to 8 slots while `p3` still takes 100 seconds, makespan may barely improve.
 
-### 4.1. Vì sao cần duration và start offset?
+### 4.1. Why Track Both Duration and Start Offset?
 
-`p4` mất 20 giây xử lý nhưng bắt đầu sau 20 giây. Với manager dispatch tại `t=0`:
+`p4` takes 20 seconds to process but started 20 seconds late. With manager dispatch at `t=0`:
 
 ```text
-p4 worker duration = 40 - 20 = 20 giây
-p4 end-to-end từ dispatch ≈ 40 - 0 = 40 giây
-p4 dispatch wait ≈ 20 giây
+p4 worker duration = 40 - 20 = 20 seconds
+p4 end-to-end from dispatch ≈ 40 - 0 = 40 seconds
+p4 dispatch wait ≈ 20 seconds
 ```
 
-Nếu dashboard chỉ plot worker duration, người xem có thể hiểu sai là `p4` “hoàn tất sau 20 giây”. Để phân tích backlog, cần thêm **queue wait** và **dispatch-to-complete latency** (có cách đo đáng tin).
+If a dashboard plots only worker duration, viewers might misread `p4` as "finished in 20 seconds." To analyze backlog, add **queue wait** and **dispatch-to-complete latency** (measured reliably).
 
-### 4.2. Straggler là gì?
+### 4.2. What Is a Straggler?
 
-**Straggler** là partition kéo dài bất thường so với các partitions **có cùng loại công việc/cost**. Không chỉ xem max duration:
+A **straggler** is a partition that runs disproportionately long compared to partitions **with similar work/cost**. Do not inspect max duration alone:
 
-- Partition chứa 10 triệu rows mà nhóm khác có 100 nghìn rows: thời gian lớn có thể **do workload size**.
-- Partition 100 nghìn rows nhưng mất gấp 10 lần các nhóm cùng size: có thể do network, DB locks, worker GC, API 429 hoặc node CPU throttling.
-- Một partition `FAILED` rồi restart mất 15 phút: worker attempt cuối có thể nhanh, nhưng **logical completion latency** dài.
-- Một partition xử lý xong sớm nhưng reply thất lạc: **worker duration** ngắn, **manager acknowledgement** dài.
+- A partition with 10 million rows while others have 100k rows: long duration may be **due to workload size**.
+- A partition with 100k rows taking 10× longer than same-sized peers: may be network, DB locks, worker GC, HTTP 429s, or node CPU throttling.
+- A partition that `FAILED` and restarted after 15 minutes: the final worker attempt may look fast, yet **logical completion latency** is long.
+- A partition that finished early whose reply got lost: **worker duration** is short, **manager acknowledgement** is long.
 
-## 5. Đừng đánh đồng một tên metric với nhiều thứ khác nhau
+## 5. Never Overload One Metric Name with Different Things
 
-| Metric | Cách định nghĩa | Khi hữu ích |
+| Metric | How it is defined | When useful |
 | --- | --- | --- |
-| `partition_worker_duration_seconds` | `StepExecution.end - start` | Hiệu năng xử lý trên worker |
-| `partition_queue_wait_seconds` | Worker start − dispatch accepted | Executor/broker backlog; cần instrument |
-| `partition_dispatch_to_complete_seconds` | Manager nhận completion − dispatch | Hợp đồng giao việc end-to-end |
-| `partition_attempts_total` | Số StepExecutions/attempts của logical partition | Retry/restart amplification |
-| `partition_running_age_seconds` | Từ start đến hiện tại của active step | Stalled/straggler alert |
-| `partition_group_makespan_seconds` | Đầu→cuối nhóm theo mốc đã chọn | Critical path/SLA partition phase |
-| `partition_recovery_latency_seconds` | Từ failure tới final confirmed completion | RTO vận hành |
-| `partition_items_per_second` | Unique committed items / worker duration | So sánh cost và hiệu quả |
-| `partition_input_bytes_per_second` | Bytes thực đọc / worker duration | I/O bottleneck |
-| `partition_completion_status_total` | Số attempts completed/failed/stopped | Health; không thay thế coverage |
+| `partition_worker_duration_seconds` | `StepExecution.end - start` | Processing performance on workers |
+| `partition_queue_wait_seconds` | Worker start − dispatch accepted | Executor/broker backlog; needs instrumentation |
+| `partition_dispatch_to_complete_seconds` | Manager receives completion − dispatch | End-to-end dispatch contract |
+| `partition_attempts_total` | `StepExecution`/attempt count for logical partition | Retry/restart amplification |
+| `partition_running_age_seconds` | Start to now for active step | Stalled/straggler alerting |
+| `partition_group_makespan_seconds` | Group start → group end at chosen milestone | Critical path / partition phase SLA |
+| `partition_recovery_latency_seconds` | From failure to final confirmed completion | Operational RTO |
+| `partition_items_per_second` | Unique committed items / worker duration | Cost and efficiency comparison |
+| `partition_input_bytes_per_second` | Actual bytes read / worker duration | I/O bottlenecks |
+| `partition_completion_status_total` | Completed/failed/stopped attempt counts | Health; does not replace coverage |
 
-**Tên metric trong bảng là đề xuất**, không phải toàn bộ metrics mặc định Spring Batch. Tên chính xác khi export có thể được biến đổi theo Prometheus/OTel/backend, cần đối chiếu thực tế.
+**Metric names in this table are suggestions**, not built-in Spring Batch defaults. Exported names may be transformed by Prometheus/OTel/backends; always verify against live endpoints.
 
-### 5.1. Ngưỡng phân phối nên đo ở đâu?
+### 5.1. Where Should Distribution Thresholds Be Measured?
 
-- **P50**: worker duration thông thường.
-- **P90/P95**: phần đuôi chậm, hữu ích khi có nhiều partitions tương đồng.
-- **P99**: cần đủ samples và time window dài; với vài partitions/job thường không ổn định.
-- **Max**: giúp tìm straggler quyết định makespan.
-- **P95/P50 hoặc max/median**: đo skew tương đối giữa nhóm tương đồng.
-- **Mức tuyệt đối**: 20 phút có vượt SLA không?
-- **Kết hợp input volume**: `seconds/1,000 rows`, `MiB/s`, item cost; phân biệt to/nhỏ.
+- **P50**: typical worker duration.
+- **P90/P95**: slow tail, useful when many comparable partitions exist.
+- **P99**: requires enough samples and a long time window; unstable with only a few partitions/job.
+- **Max**: identifies the straggler governing makespan.
+- **P95/P50 or max/median**: measures relative skew across comparable partitions.
+- **Absolute level**: does 20 minutes breach the SLA?
+- **Paired with input volume**: `seconds/1,000 rows`, `MiB/s`, item cost; separates big from slow.
 
-Tách distributions theo **job/worker-step type**, input size class, source type hoặc region nếu đó là nguyên nhân có thể kiểm soát. Không so p95 từ các jobs hoàn toàn khác schema/parser/chunk size rồi kết luận một worker chậm.
+Split distributions by **job/worker-step type**, input size class, source type, or region when those drive legitimate differences. Do not compare P95 across jobs with completely different schemas, parsers, or chunk sizes and conclude a worker is slow.
 
-### 5.2. Percentile không thay thế expected completion date
+### 5.2. Percentiles Do Not Replace Expected Completion Time
 
-Một job cần tất cả 10 partitions, chín cái mất 5 giây và một cái mất 10 phút. P50 thấp không giúp job hoàn tất; **makespan bị quyết định bởi partition chậm nhất**. Với batch close-of-day hoặc publish barrier, ưu tiên nhìn **last incomplete partition + its age + estimated remaining work**.
+A job requires all 10 partitions; nine take 5 seconds and one takes 10 minutes. A low P50 does not finish the job; **makespan is determined by the slowest partition**. For close-of-day batches or publish barriers, prioritize watching the **last incomplete partition + its age + estimated remaining work**.
 
-## 6. Spring Batch metadata: lấy số đo ở đâu?
+## 6. Spring Batch Metadata: Where to Get Measurements
 
-Spring Batch `JobRepository` JDBC mặc định có:
+Default JDBC Spring Batch `JobRepository` includes:
 
-- `BATCH_JOB_INSTANCE`: một logical job theo tên + identifying parameters.
-- `BATCH_JOB_EXECUTION`: mỗi lần chạy/restart.
-- `BATCH_STEP_EXECUTION`: từng worker partition execution và manager step; chứa `START_TIME`, `END_TIME`, `STATUS`, `READ_COUNT`, `WRITE_COUNT`, `COMMIT_COUNT`, `ROLLBACK_COUNT`.
-- `BATCH_STEP_EXECUTION_CONTEXT`: checkpoint/metadata ứng dụng cần thiết; **không** phải nơi mặc định lưu đầy đủ dispatch/reply telemetry.
+- `BATCH_JOB_INSTANCE`: one logical job by name + identifying parameters.
+- `BATCH_JOB_EXECUTION`: each run/restart attempt.
+- `BATCH_STEP_EXECUTION`: each worker partition execution and manager step; holds `START_TIME`, `END_TIME`, `STATUS`, `READ_COUNT`, `WRITE_COUNT`, `COMMIT_COUNT`, `ROLLBACK_COUNT`.
+- `BATCH_STEP_EXECUTION_CONTEXT`: checkpoint/required app metadata; **not** a default full store for dispatch/reply telemetry.
 
-Tên bảng có thể dùng prefix/schema khác; cột và API thay đổi theo Spring Batch/database version. Ví dụ SQL bên dưới dùng **schema JDBC mặc định** và PostgreSQL để minh họa; chạy với user read-only vào metadata, không sửa bảng `BATCH_*`.
+Table names may use a custom prefix/schema; columns and APIs vary by Spring Batch/database version. SQL examples below use the **default JDBC schema** and PostgreSQL for illustration; run with a read-only metadata user and never mutate `BATCH_*` tables.
 
-### 6.1. Query từng worker StepExecution thuộc một JobInstance
+### 6.1. Query Each Worker StepExecution Belonging to a JobInstance
 
 ```sql
 SELECT
@@ -294,26 +294,26 @@ WHERE ji.JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY se.STEP_NAME, je.JOB_EXECUTION_ID, se.STEP_EXECUTION_ID;
 ```
 
-Tại sao lọc `invoiceWorkerStep:%`? Vì `invoiceManagerStep` là **manager StepExecution**, không phải worker partition. Nếu dùng cùng timer của manager và worker rồi cộng lại, ta có thể đếm thời gian **lồng nhau** như thể nhiều công việc độc lập.
+Why filter `invoiceWorkerStep:%`? Because `invoiceManagerStep` is the **manager `StepExecution`**, not a worker partition. If you put manager and worker on the same timer and sum them, you count **overlapping** time as if it were separate work.
 
-Tên worker step thực tế cần theo cách `Partitioner` đặt tên, ví dụ `invoiceWorkerStep:range-0007`. Không hardcode prefix trên dashboard nếu ứng dụng có naming convention khác.
+Actual worker step names depend on how the `Partitioner` names them, e.g., `invoiceWorkerStep:range-0007`. Do not hardcode prefixes on dashboards if your application uses a different naming convention.
 
-### 6.2. Những lỗi phổ biến khi truy vấn
+### 6.2. Common Query Mistakes
 
-1. Chỉ lấy StepExecutions của **JobExecution mới nhất** sau restart: bỏ qua các partitions đã `COMPLETED` ở lần đầu.
-2. Đếm mỗi `STEP_NAME` là một logical partition nhưng không xét các attempts: cộng lặp cùng partition.
-3. Bao gồm manager step như một partition: sai count và tổng durations.
-4. Dùng `LAST_UPDATED` làm end time: đó chỉ là thời điểm metadata update, không phải hoàn tất.
-5. Lấy `END_TIME=NULL` thành 0 giây rồi đưa vào percentile: làm giả số đo cực nhanh.
-6. Chỉ tính `COMPLETED` mà không xem số failed attempts: che thời gian recovery và failure rate.
-7. Tính `readCount` của nhiều attempts thành **unique records**: replay có thể tăng counts dù business sink dedup.
-8. Chưa phân biệt `JobInstance` và `JobExecution`: có thể nhầm rerun thành restart.
-9. Quên clock skew hoặc timezone/precision khác giữa các worker nodes.
-10. Chạy query full-scan metadata trên primary mỗi giây: có thể **tự tạo bottleneck JobRepository**.
+1. Fetching `StepExecution`s only from the **latest `JobExecution`** after restart: omits partitions that already `COMPLETED` on the first run.
+2. Counting every `STEP_NAME` row as a distinct logical partition without handling attempts: double-counts the same partition.
+3. Including the manager step as a partition: corrupts counts and duration sums.
+4. Using `LAST_UPDATED` as end time: that is merely the last metadata update timestamp, not completion.
+5. Treating `END_TIME=NULL` as 0 seconds in percentiles: artificially makes numbers look blazingly fast.
+6. Counting only `COMPLETED` without inspecting failed attempts: hides recovery time and failure rates.
+7. Treating `readCount` summed across attempts as **unique records**: replays inflate counts even when the business sink deduplicates.
+8. Failing to distinguish `JobInstance` and `JobExecution`: confuses reruns with restarts.
+9. Forgetting clock skew or differing timezones/precision across worker nodes.
+10. Running full-scan metadata queries on the primary DB every second: can **create a `JobRepository` bottleneck itself**.
 
-## 7. SQL: tính P50/P95 và straggler trên các partitions đã hoàn tất
+## 7. SQL: Computing P50/P95 and Finding Stragglers on Completed Partitions
 
-Nếu mục tiêu là một số **duration thành công cuối** cho mỗi logical partition thuộc một JobInstance, chọn last successful execution theo `STEP_NAME`.
+If the goal is a single **final successful duration** per logical partition within a `JobInstance`, pick the last successful execution per `STEP_NAME`.
 
 ```sql
 WITH successful_worker_attempts AS (
@@ -359,15 +359,15 @@ FROM successful_worker_attempts
 WHERE success_rank = 1;
 ```
 
-**Giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- PostgreSQL `percentile_cont` dùng nội suy; P95 từ 4–8 partitions khó có ý nghĩa thống kê.
-- `write_count_of_selected_attempts` **không** là unique business output; nếu một partition failed đã commit vài chunks và attempt mới replay, phép tổng này có thể bỏ qua commit trước đó.
-- Nếu cấu hình `allowStartIfComplete(true)` chủ đích chạy lại completed step, last success không phải là toàn bộ lịch sử. Với audit, phải giữ **mọi attempts**.
-- SQL chưa chứng minh tất cả expected partitions đều có completed attempt; cần so với **manifest/partition plan**.
-- Nếu dữ liệu có failed attempt sau một completed attempt theo cấu hình đặc biệt, chọn “last successful” không tự đồng nghĩa trạng thái logical partition đã ổn định; hãy kiểm tra workflow.
+- PostgreSQL `percentile_cont` uses interpolation; P95 from 4–8 partitions is rarely statistically meaningful.
+- `write_count_of_selected_attempts` is **not** unique business output; if a failed partition committed a few chunks and the new attempt replayed, this sum may miss prior commits.
+- If `allowStartIfComplete(true)` intentionally reruns completed steps, last success is not the whole history. For auditing, retain **all attempts**.
+- This SQL does not prove all expected partitions have a completed attempt; compare against the **manifest/partition plan**.
+- If a special workflow has a failed attempt after a completed attempt, picking "last successful" does not automatically mean the logical partition is stable; inspect the workflow.
 
-### 7.1. Tìm partitions chậm nhất
+### 7.1. Finding the Slowest Partitions
 
 ```sql
 SELECT
@@ -390,9 +390,9 @@ ORDER BY duration_seconds DESC NULLS LAST
 LIMIT 20;
 ```
 
-Query này hiển thị **attempts chậm**, có thể chứa failed attempts; tốt cho điều tra. Đừng lấy trực tiếp danh sách này như bảng xếp hạng logical partitions nếu một partition đã chạy lại nhiều lần.
+This query shows **slow attempts**, which may include failed attempts; useful for investigation. Do not use this list directly as a ranking of logical partitions if one partition ran multiple times.
 
-### 7.2. Đo workers vẫn đang chạy
+### 7.2. Measuring Still-Running Workers
 
 ```sql
 SELECT
@@ -413,44 +413,44 @@ WHERE je.JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY observed_running_age_seconds DESC;
 ```
 
-**Đặc biệt quan trọng:** một worker bị kill -9 có thể để lại `STARTED` mà không cập nhật thành `FAILED`. Cột age trong SQL không chứng minh worker **còn thực sự chạy**. Cần đối chiếu heartbeat riêng, pod/process ownership, broker request state và data-plane activity.
+**Especially important:** a worker killed with `kill -9` can leave `STARTED` behind without updating to `FAILED`. The age column in SQL does not prove the worker is **still alive**. Cross-check separate heartbeats, pod/process ownership, broker request state, and data-plane activity.
 
-Nếu DB dùng timestamp without time zone và JVM/nodes dùng timezone khác nhau, phép `CURRENT_TIMESTAMP - START_TIME` có thể không biểu diễn tuổi chính xác; thống nhất policy lưu/tính timestamp. Không dùng query age này làm hành động tự động sửa `BATCH_*`.
+If the DB uses `timestamp without time zone` and JVM/nodes use different timezones, `CURRENT_TIMESTAMP - START_TIME` may miscalculate age; unify timestamp storage and calculation policies. Never use this age query to trigger automated edits to `BATCH_*`.
 
-## 8. Có nên dùng metrics Micrometer sẵn có?
+## 8. Should You Use Built-In Micrometer Metrics?
 
-Spring Batch tích hợp Micrometer để đo job, step, item và chunk durations. Với Spring Batch **5.2.x**, tài liệu liệt kê các metric:
+Spring Batch integrates with Micrometer to time jobs, steps, items, and chunks. For Spring Batch **5.2.x**, documentation lists:
 
-| Metric built-in | Loại | Ý nghĩa | Tags điển hình trong 5.2 |
+| Built-in metric | Type | Meaning | Typical tags in 5.2 |
 | --- | --- | --- | --- |
-| `spring.batch.job` | `TIMER` | Duration JobExecution | `name`, `status` |
-| `spring.batch.job.active` | `LONG_TASK_TIMER` | Job đang chạy | `name` |
-| `spring.batch.step` | `TIMER` | Duration StepExecution | `name`, `job.name`, `status` |
-| `spring.batch.step.active` | `LONG_TASK_TIMER` | Step đang chạy | `name` |
+| `spring.batch.job` | `TIMER` | `JobExecution` duration | `name`, `status` |
+| `spring.batch.job.active` | `LONG_TASK_TIMER` | Active jobs | `name` |
+| `spring.batch.step` | `TIMER` | `StepExecution` duration | `name`, `job.name`, `status` |
+| `spring.batch.step.active` | `LONG_TASK_TIMER` | Active steps | `name` |
 | `spring.batch.item.read` | `TIMER` | Item read duration | `job.name`, `step.name`, `status` |
 | `spring.batch.item.process` | `TIMER` | Item process duration | `job.name`, `step.name`, `status` |
 | `spring.batch.chunk.write` | `TIMER` | Chunk write duration | `job.name`, `step.name`, `status` |
 
-Spring Batch **6.x** có tài liệu **Micrometer support/Observability** và API/tag semantics có điểm khác so với 5.2. Phải kiểm tra version thực tế; ví dụ tag `status` ở 5.2 timer thường là `SUCCESS`/`FAILURE`, không được tự assume nó luôn bằng `BatchStatus.COMPLETED`. Tên Prometheus thường được **normalize** (ví dụ `spring_batch_step_seconds_*`) theo registry/exposition.
+Spring Batch **6.x** documents **Micrometer support/Observability**, and API/tag semantics differ somewhat from 5.2. Verify your actual version; for example, the `status` tag on 5.2 timers is often `SUCCESS`/`FAILURE`—do not assume it always equals `BatchStatus.COMPLETED`. Prometheus names are usually **normalized** (e.g., `spring_batch_step_seconds_*`) by the registry/exporter.
 
-**Dùng được gì ngay?**
+**What works out of the box?**
 
-- Worker StepExecution duration nếu worker có meter registry được export và **tag step name** đúng.
-- Manager step duration (ở một serie khác): gần với thời gian manager điều phối, nhưng không phải toàn bộ business publish latency.
-- Timer của item read/process/chunk write: gợi ý stage gây chậm.
-- Active long-task timer: nhìn các steps chưa kết thúc.
+- Worker `StepExecution` duration if the worker exposes a meter registry that gets scraped and has the right **step name tag**.
+- Manager step duration (in a separate series): close to manager coordination time, though not full business publish latency.
+- Item read/process/chunk write timers: point out which stage is slow.
+- Active long-task timers: show unfinished steps.
 
-**Chưa có gì mặc định từ các timers này?**
+**What is missing by default from these timers?**
 
 - Dispatch accepted → worker started.
 - Broker queue wait per logical partition.
-- Correctness/expected record count và output reconciliation.
-- Per-partition **logical** duration xuyên qua failed attempts + restart.
+- Correctness/expected record counts and output reconciliation.
+- Per-partition **logical** duration across failed attempts + restarts.
 - Shared source snapshot/version, node generation, broker ACK/reply latency.
 
-### 8.1. Đừng lạm dụng step name như một high-cardinality tag
+### 8.1. Do Not Abuse Step Name as a High-Cardinality Tag
 
-Trong partitioning, step name có thể là:
+In partitioning, step names can look like:
 
 ```text
 invoiceWorkerStep:tenant-00000001
@@ -459,21 +459,21 @@ invoiceWorkerStep:tenant-00000002
 invoiceWorkerStep:tenant-00999999
 ```
 
-Nếu một metric time series có tag `name` bằng **tên từng logical partition**, nó có thể tạo **hàng triệu time series** theo partition IDs. Đây là rủi ro đặc biệt trong distributed metrics: memory, Prometheus scrape size, query cost và retention đều tăng.
+If a metric time series uses a `name` tag equal to **each logical partition name**, it can create **millions of time series** by partition ID. That is a major risk in distributed metrics: memory, Prometheus scrape size, query cost, and retention all spike.
 
-Nên:
+Instead:
 
-- Với metric tổng hợp, dùng `jobName`, **worker step type** (`invoiceWorkerStep`), `outcome` và **size class hữu hạn** (small/medium/large) nếu thực sự cần.
-- **Không** dùng `JobExecutionId`, `StepExecutionId`, `partitionName`, `filePath` hoặc `tenantId` số lượng lớn làm labels cho histogram.
-- Đặt partition ID trong **structured logs/traces/audit tables**, dùng exemplar nếu observability stack hỗ trợ.
-- Thiết lập `MeterFilter`/tag normalization hoặc metrics custom có cardinality kiểm soát; **đừng để built-in step-name tag tự bùng nổ** khi hàng triệu partitions.
-- Khi benchmark riêng từng partition, truy vấn **JobRepository theo job instance** thay vì ghi mỗi partition thành một Prometheus series lâu dài.
+- For aggregate metrics, use `jobName`, **worker step type** (`invoiceWorkerStep`), `outcome`, and a **bounded size class** (small/medium/large) if genuinely needed.
+- **Do not** use `JobExecutionId`, `StepExecutionId`, `partitionName`, `filePath`, or high-cardinality `tenantId` as histogram labels.
+- Put partition IDs in **structured logs/traces/audit tables**, using exemplars if your observability stack supports them.
+- Configure a `MeterFilter`/tag normalization or custom metrics with controlled cardinality; **do not let built-in step-name tags explode** across millions of partitions.
+- When benchmarking individual partitions, query **`JobRepository` by job instance** rather than turning each partition into a long-lived Prometheus series.
 
-## 9. Java: đo worker elapsed time bằng StepExecutionListener
+## 9. Java: Measuring Worker Elapsed Time with StepExecutionListener
 
-Nếu cần tự kiểm soát metric low-cardinality, gắn listener vào **worker step**, không chỉ manager. Spring Batch 5.x có `StepExecutionListener.beforeStep` và `afterStep`. Một listener chia sẻ giữa nhiều StepExecutions phải **thread-safe**.
+If you need self-controlled low-cardinality metrics, attach the listener to the **worker step**, not only the manager. Spring Batch 5.x offers `StepExecutionListener.beforeStep` and `afterStep`. A listener shared across multiple `StepExecution`s must be **thread-safe**.
 
-### 9.1. Mẫu listener không tag partition ID
+### 9.1. Listener Pattern Without Tagging Partition ID
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -512,7 +512,7 @@ public final class PartitionDurationListener
                 id == null ? null : samples.remove(id);
 
         if (sample == null) {
-            return null; // Giữ nguyên exit status của framework.
+            return null; // Preserve framework exit status.
         }
 
         String outcome = execution.getStatus() == BatchStatus.COMPLETED
@@ -541,11 +541,11 @@ public final class PartitionDurationListener
 }
 ```
 
-Code chỉ dùng `Timer.Sample.stop(...)` để ghi **duration thực**, không giả lập bằng một thời gian hằng số hay ghi hai lần vào hai timers. `Timer.Sample` dùng monotonic elapsed time theo clock của MeterRegistry. Nó đo từ `beforeStep` tới `afterStep`, có thể hơi khác duration `startTime/endTime` do điểm gọi listeners và repository commit. Không dùng sample này để đo queue wait trước khi step bắt đầu.
+The code uses `Timer.Sample.stop(...)` to record **actual duration**, rather than faking a constant duration or double-recording into two timers. `Timer.Sample` uses monotonic elapsed time from `MeterRegistry`'s clock. It measures from `beforeStep` to `afterStep`, which can differ slightly from `startTime/endTime` duration due to listener invocation points and repository commits. Do not use this sample to measure queue wait before the step starts.
 
-**Chú ý lifecycle:** nếu worker bị kill cứng, `afterStep` có thể không chạy, sample còn trong process đã chết và không phát duration completed; phải giám sát active/stale executions bằng repository/cluster control plane. Nếu một listener singleton có nhiều worker steps chạy cùng lúc, map `ConcurrentHashMap` tránh đè state; `StepExecutionId` đã được repository cấp trước khi worker chạy trong trường hợp thông thường.
+**Lifecycle note:** if a worker is hard-killed, `afterStep` may not run, the sample stays in the dead process, and no completed duration is emitted; monitor active/stale executions via the repository/cluster control plane. If a singleton listener serves multiple concurrent worker steps, `ConcurrentHashMap` prevents state overwrite; `StepExecutionId` is normally already assigned by the repository before the worker runs.
 
-### 9.2. Gắn vào worker Step
+### 9.2. Attaching to the Worker Step
 
 ```java
 @Bean("partitionDurationListener")
@@ -572,35 +572,35 @@ Step invoiceWorkerStep(
 }
 ```
 
-`InvoiceRow`, `invoiceReader` và `idempotentInvoiceWriter` là dependencies do ứng dụng định nghĩa. Đây là cấu hình **Spring Batch 5.x minh họa**, chưa cung cấp đầy đủ imports, `Job`, `DataSource` hay manager `PartitionHandler`.
+`InvoiceRow`, `invoiceReader`, and `idempotentInvoiceWriter` are application-defined dependencies. This is an **illustrative Spring Batch 5.x configuration**, omitting full imports, `Job`, `DataSource`, and the manager `PartitionHandler`.
 
-Một lưu ý nhỏ: `afterStep` có thể chỉnh `ExitStatus` nếu trả giá trị khác `null`, nên mẫu trả `null` để **không đổi** kết quả step. Listener đo thời gian không nên điều khiển business status hoặc ném exception rồi hy vọng framework fail job: exception trong `afterStep` thường chỉ được log theo contract listener.
+A minor note: `afterStep` can alter `ExitStatus` if it returns a non-`null` value, so the sample returns `null` to **preserve** the step result. A timing listener should not drive business status or throw exceptions hoping the framework fails the job: exceptions in `afterStep` are typically only logged under the listener contract.
 
-### 9.3. Tránh histogram không giới hạn
+### 9.3. Avoid Unbounded Histograms
 
-`publishPercentileHistogram()` tạo buckets phục vụ phân vị tại backend hỗ trợ nhưng cũng làm tăng số series. Với hàng nghìn step types/outcomes, chi phí lớn. Có thể dùng **SLO buckets hữu hạn** và một vài tags ổn định, ví dụ ngưỡng 30 giây, 2 phút, 10 phút; config cần phù hợp Micrometer version và SLA.
+`publishPercentileHistogram()` creates buckets for backend-side percentiles but also multiplies series count. With thousands of step types/outcomes, cost becomes high. Consider **bounded SLO buckets** with a few stable tags—such as 30s, 2m, and 10m thresholds; align configuration with your Micrometer version and SLAs.
 
-Nếu metrics backend chỉ dùng timer `count/sum/max` mà không có histogram, dashboard **không thể** tự tính P95 chính xác từ trung bình. Cần bật histogram/SLO buckets hoặc dùng phân phối từ audit SQL/batch reports.
+If the metrics backend only stores `count/sum/max` timers without histograms, dashboards **cannot** compute accurate P95 from averages. Enable histograms/SLO buckets or compute distributions from audit SQL/batch reports.
 
-## 10. Phân biệt Micrometer live metrics và JobRepository audit
+## 10. Distinguishing Micrometer Live Metrics from JobRepository Audits
 
-| Tiêu chí | Micrometer/Prometheus | JobRepository SQL |
+| Criterion | Micrometer/Prometheus | JobRepository SQL |
 | --- | --- | --- |
-| Mục tiêu | Real-time aggregation/alert | Lịch sử từng StepExecution |
-| Per-partition detail | Dễ nổ cardinality nếu tag từng partition | Có `STEP_NAME`/`STEP_EXECUTION_ID` |
-| Worker chết cứng | Sample cuối có thể không được export | `STARTED` mồ côi vẫn có metadata |
-| P95 theo nhiều executions | Histogram thuận tiện nếu configured | SQL percentile theo tập đã chọn |
-| Restart history | Không tự hiểu logical attempts | Join JobInstance → JobExecutions → Steps |
-| Queue/dispatch latency | Cần custom instrumentation | Không có dispatch timestamp mặc định |
-| Business correctness | Không tự biết unique sink rows | Chỉ có counters; cần đối soát sink |
-| Retention | Phụ thuộc monitoring backend | Phụ thuộc repository cleanup |
-| So theo cluster | Cần scrape/push/gateway architecture | DB tập trung nếu topology phù hợp |
+| Purpose | Real-time aggregation/alerting | History of each `StepExecution` |
+| Per-partition detail | Easy cardinality explosion if tagging each partition | Has `STEP_NAME`/`STEP_EXECUTION_ID` |
+| Hard worker crash | Final sample may never be exported | Orphaned `STARTED` still has metadata |
+| P95 across executions | Convenient via histograms if configured | SQL percentiles over chosen set |
+| Restart history | Does not natively link logical attempts | Joins `JobInstance` → `JobExecution`s → Steps |
+| Queue/dispatch latency | Needs custom instrumentation | No dispatch timestamp by default |
+| Business correctness | Unaware of unique sink rows | Only counters; must reconcile sink |
+| Retention | Depends on monitoring backend | Depends on repository cleanup |
+| Cross-cluster comparison | Needs scrape/push/gateway architecture | Centralized DB if topology fits |
 
-**Kết luận:** dùng Micrometer để **phát hiện nhanh tail time/overload**, dùng JobRepository để **điều tra attempt cụ thể**, và dùng nguồn/sink audit để **chứng minh nghiệp vụ hoàn thành đúng**.
+**Conclusion:** use Micrometer to **quickly detect tail time/overload**, use `JobRepository` to **investigate specific attempts**, and use source/sink audits to **prove business work completed accurately**.
 
-## 11. PromQL minh họa: P95 khi đã có histogram
+## 11. Illustrative PromQL: P95 When Histograms Exist
 
-Nếu custom `Timer` `batch.partition.worker.duration` được export qua Prometheus registry với histogram buckets, và labels đúng như listener:
+If the custom `Timer` `batch.partition.worker.duration` is exported via Prometheus registry with histogram buckets and the listener's labels:
 
 ```promql
 histogram_quantile(
@@ -613,21 +613,21 @@ histogram_quantile(
 )
 ```
 
-**Đây là PromQL minh họa, cần kiểm tra tên metric/labels thực tế ở `/actuator/prometheus` và Micrometer version.** Query chỉ đúng khi bucket series được export. Tần suất partitions thấp hoặc time window quá hẹp sẽ cho percentile nhiễu hoặc không có số.
+**This is illustrative PromQL; verify actual metric/label names at `/actuator/prometheus` and your Micrometer version.** The query only works when bucket series are exported. Low partition frequency or too narrow a time window produces noisy or NaN percentiles.
 
-### 11.1. Số samples mỗi cửa sổ rất quan trọng
+### 11.1. Sample Count per Window Matters Greatly
 
-Nếu trong 30 phút có **3 successful partitions**, biểu đồ “P99” từ histogram không có ý nghĩa thống kê đáng tin. Nên:
+If only **3 successful partitions** finish within 30 minutes, a histogram "P99" chart has no reliable statistical meaning. Instead:
 
-- Dùng window dài hơn hoặc tổng hợp qua nhiều JobInstances cùng workload class.
-- Hiển thị **sample count** cạnh percentile.
-- Với nhóm một vài partitions, dùng **min/median/max + bảng per-partition**.
-- Tách `success` và `failure`; nếu chỉ success, dashboard dễ che thời gian bị mất vì retries.
-- Khi đo long-running partitions, thêm active-age metric vì histogram không chứa job **chưa kết thúc**.
+- Use a wider window or aggregate across multiple `JobInstance`s of the same workload class.
+- Display **sample count** alongside percentiles.
+- For groups of just a few partitions, use **min/median/max + a per-partition table**.
+- Separate `success` and `failure`; showing only success hides time lost to retries.
+- When tracking long-running partitions, add an active-age metric because histograms exclude **unfinished** jobs.
 
-### 11.2. Điều tra một partition bằng logs/traces, không phải metric label
+### 11.2. Investigate a Partition via Logs/Traces, Not Metric Labels
 
-Mẫu log event:
+Sample log event:
 
 ```json
 {
@@ -650,297 +650,297 @@ Mẫu log event:
 }
 ```
 
-Đây là **schema log tự thiết kế**, không phải log framework tự sinh. `dispatchToCompleteSeconds` phải được ghi từ instrumentation đáng tin ở manager/worker. Với dữ liệu tài chính, không log PII/full payload/secrets. Gắn correlation ID từ dispatch để nối manager và worker spans.
+This is a **custom-designed log schema**, not framework-generated logging. `dispatchToCompleteSeconds` must come from reliable manager/worker instrumentation. For financial data, never log PII, full payloads, or secrets. Attach a correlation ID from dispatch to link manager and worker spans.
 
-## 12. Đếm completion theo logical partition qua restart
+## 12. Counting Completion by Logical Partition Across Restarts
 
-Đây là điểm khó nhất của metric. Với cùng `JobInstance`:
+This is the trickiest part of metrics. Within the same `JobInstance`:
 
 ```text
 JobInstance #77, manifest=M-001
 
-JobExecution #120 (lần đầu):
+JobExecution #120 (first run):
   worker:range-0000   COMPLETED  35s
   worker:range-0001   COMPLETED  41s
   worker:range-0002   FAILED     120s
   worker:range-0003   COMPLETED  38s
 
-JobExecution #121 (restart cùng JobInstance):
+JobExecution #121 (restart same JobInstance):
   worker:range-0002   COMPLETED  44s
 
 => Logical partitions completed: 4/4
 => Completed worker attempts: 4
 => Total worker attempts: 5
-=> range-0002 có 2 attempts; thời gian hoàn tất logic dài
-   hơn chỉ 44 giây attempt cuối.
+=> range-0002 had 2 attempts; logical completion time was longer
+   than just the 44 seconds of the final attempt.
 ```
 
-Nếu query chỉ lấy `JobExecution #121`, bạn có thể kết luận sai rằng chỉ hoàn thành **1/4 partitions**. Nếu query đếm **5 StepExecutions** như 5 partitions, lại sai theo cách khác.
+If a query looks only at `JobExecution #121`, you might wrongly conclude only **1/4 partitions** finished. If a query counts **5 `StepExecution`s** as 5 partitions, it errs the other way.
 
-### 12.1. Tách attempt duration khỏi logical completion latency
+### 12.1. Separate Attempt Duration from Logical Completion Latency
 
-Một partition có:
+A partition experiences:
 
 ```text
-10:00:00  Dispatch đầu tiên
-10:00:10  Worker start attempt #1
-10:05:10  Worker attempt #1 FAILED (300 giây)
-10:10:00  Được phép restart, manager dispatch lại
-10:10:20  Worker start attempt #2
-10:12:20  Attempt #2 COMPLETED (120 giây)
-10:12:23  Manager xác nhận completion
+10:00:00  First dispatch
+10:00:10  Worker starts attempt #1
+10:05:10  Worker attempt #1 FAILED (300 seconds)
+10:10:00  Restart permitted, manager re-dispatches
+10:10:20  Worker starts attempt #2
+10:12:20  Attempt #2 COMPLETED (120 seconds)
+10:12:23  Manager confirms completion
 
-Worker duration attempt thành công cuối: 120 giây
-Tổng worker attempt durations: 420 giây
-Recovery gap: 310 giây kể từ fail tới restart start
-End-to-end logical completion: 12 phút 23 giây
+Final successful attempt worker duration: 120 seconds
+Total worker attempt durations: 420 seconds
+Recovery gap: 310 seconds from failure to restart start
+End-to-end logical completion: 12 minutes 23 seconds
 ```
 
-**Cẩn thận:** khoảng `10:05:10 → 10:10:20` là 310 giây; tổng từ `10:00:00 → 10:12:23` là 743 giây, không bằng tổng worker durations vì có queue/restart/reply waits.
+**Be careful:** the gap `10:05:10 → 10:10:20` is 310 seconds; total from `10:00:00 → 10:12:23` is 743 seconds, which differs from the sum of worker durations because of queue/restart/reply waits.
 
-Nếu chỉ báo “P95 worker completion time” từ các completed attempts, đợt sự cố có thể **không hiện trên biểu đồ** vì failed duration và recovery gap đã bị loại. Vì vậy cần song song:
+If you report only "P95 worker completion time" from completed attempts, an outage can **vanish from the chart** because failed durations and recovery gaps were excluded. Track these in parallel:
 
-- `attempt_duration_seconds` phân tách success/failure.
-- `logical_partition_completion_latency_seconds` từ first dispatch tới confirmed success.
-- `restart_attempt_count` và `recovery_gap_seconds`.
-- `stale_started_count` và lost-reply/timeout counters.
+- `attempt_duration_seconds` split by success/failure.
+- `logical_partition_completion_latency_seconds` from first dispatch to confirmed success.
+- `restart_attempt_count` and `recovery_gap_seconds`.
+- `stale_started_count` and lost-reply/timeout counters.
 
-### 12.2. Completed partition không phải cứ restart là chạy lại
+### 12.2. Completed Partitions Do Not Automatically Rerun on Restart
 
-Spring Batch partitioning thường **không chạy lại các completed worker partitions** khi restart một JobInstance theo default, nhưng manager vẫn tổng hợp status/counts của chúng từ repository. Cấu hình như `allowStartIfComplete(true)`, custom splitter hoặc quy trình rerun có thể thay đổi hành vi. Không dựng metric completion bằng giả định “mỗi JobExecution đều phải có StepExecution của tất cả partitions”.
+Spring Batch partitioning normally **does not rerun completed worker partitions** when restarting a `JobInstance` by default, while the manager still aggregates their status/counts from the repository. Settings like `allowStartIfComplete(true)`, custom splitters, or rerun workflows can change this behavior. Never build completion metrics assuming "every `JobExecution` contains a `StepExecution` for every partition."
 
-### 12.3. Chỉ số “all partitions done” cần manifest
+### 12.3. An "All Partitions Done" Metric Needs a Manifest
 
 ```text
-expectedPartitions = tập partition names bất biến trong manifest
+expectedPartitions = immutable set of partition names in manifest
 
 completedPartitions =
-  tập logical partition names đã có completed execution hợp lệ
-  trên mọi JobExecutions của JobInstance, theo policy
+  set of logical partition names with a valid completed execution
+  across all JobExecutions of the JobInstance, per policy
 
 Completion coverage =
   |completedPartitions ∩ expectedPartitions| / |expectedPartitions|
 ```
 
-Nếu một partition không hề được dispatch (thiếu name mapping, bug splitter), JobRepository có thể **không có row** để báo lỗi. Muốn chứng minh 100% coverage, cần đối chiếu tập expected names từ manifest, không chỉ đếm `BATCH_STEP_EXECUTION`.
+If a partition was never dispatched at all (missing name mapping, splitter bug), `JobRepository` may have **no row** to flag an error. To prove 100% coverage, compare against the expected names from the manifest rather than merely counting `BATCH_STEP_EXECUTION`.
 
-**Không đổi name→input mapping giữa restart.** Nếu `range-0002` lần đầu trỏ records A nhưng lần sau trỏ records B, cùng step name **không còn đại diện cùng logical partition**.
+**Never change name→input mapping between restarts.** If `range-0002` points to records A on the first run and records B on the next, the same step name **no longer represents the same logical partition**.
 
-## 13. Vấn đề khi đo distributed workers: clock skew và missing events
+## 13. Issues When Measuring Distributed Workers: Clock Skew and Missing Events
 
-### 13.1. Clock lệch sẽ tạo latency âm
+### 13.1. Skewed Clocks Produce Negative Latency
 
 ```text
 Manager clock: 10:00:05 -> dispatch
 Worker clock:  09:59:58 -> start
 
-Naive queueWait = -7 giây  (vô nghĩa)
+Naive queueWait = -7 seconds  (nonsensical)
 ```
 
-Không “sửa” số âm thành 0 rồi coi đó là queue wait thực. Phải ghi nhận **clock skew anomaly** và chọn nguồn đo khác.
+Do not "clamp" negative numbers to 0 and treat them as real queue wait. Record a **clock skew anomaly** and pick a different measurement source.
 
-Khuyến nghị:
+Recommendations:
 
-- Chuẩn hóa UTC/NTP/PTP theo yêu cầu vận hành.
-- Đo **duration bên trong cùng process** bằng monotonic clock/`Timer.Sample`.
-- Với cross-node spans, dùng distributed tracing và kiểm tra skew; một span không tự chữa đồng hồ lệch.
-- Nếu cần queue time từ broker, dùng **broker-side timestamp/age** với semantics đã xác minh.
-- Ghi rõ clock source và observation point trong tài liệu metric.
-- Kiểm tra timezone và precision khi ghép Java `LocalDateTime`, PostgreSQL `TIMESTAMP`, ISO UTC logs và Unix timestamp.
+- Standardize UTC/NTP/PTP per operational requirements.
+- Measure **durations within the same process** using a monotonic clock/`Timer.Sample`.
+- For cross-node spans, use distributed tracing and check skew; a span does not magically fix skewed clocks.
+- If broker queue time is needed, use **broker-side timestamps/ages** with verified semantics.
+- Document the clock source and observation point in metric specifications.
+- Check timezone and precision when joining Java `LocalDateTime`, PostgreSQL `TIMESTAMP`, ISO UTC logs, and Unix timestamps.
 
-### 13.2. Worker chết đột ngột
+### 13.2. Sudden Worker Crash
 
-Khi kill -9 hoặc node mất nguồn, worker có thể:
+On `kill -9` or node power loss, a worker may:
 
-- Chưa gửi `afterStep`/completion metrics.
-- Chưa persist `StepExecution.endTime`.
-- Đã commit một số chunks/business sink nhưng metadata vẫn `STARTED`.
-- Có in-flight request/reply trong broker chưa được manager ghi nhận.
+- Fail to emit `afterStep`/completion metrics.
+- Fail to persist `StepExecution.endTime`.
+- Have committed several chunks/business sink writes while metadata remains `STARTED`.
+- Leave in-flight requests/replies in the broker unacknowledged by the manager.
 
-**Không gán thời gian còn thiếu bằng 0 hoặc đánh dấu `COMPLETED` theo timeout.** Đây là **censored/missing observation**; dashboard cần chỉ rõ active/stale/unknown, và runbook recovery phải xác minh worker cũ dừng hay có thể tiếp tục ghi.
+**Never substitute 0 for missing durations or mark `COMPLETED` by timeout.** These are **censored/missing observations**; dashboards must distinguish active/stale/unknown, and recovery runbooks must verify whether the old worker stopped or could still write.
 
-### 13.3. Metric scraping ở short-lived workers
+### 13.3. Metric Scraping on Short-Lived Workers
 
-Nếu worker container chạy vài giây rồi thoát, Prometheus pull có thể **không scrape kịp** timer cuối. Nếu chỉ dựa vào in-memory metrics, bạn có thể mất toàn bộ các samples nhanh nhất và tạo selection bias.
+If a worker container runs for a few seconds and exits, Prometheus pull scraping may **miss** the final timer. Relying purely on in-memory metrics can drop the fastest samples and introduce selection bias.
 
-Tùy topology:
+Depending on topology:
 
-- Giữ worker service lâu dài, export Micrometer endpoint để scrape định kỳ.
-- Lưu per-partition audit trong JobRepository (đã có StepExecution).
-- Dùng OTLP/collector/exporter theo lifecycle phù hợp, có flush/termination grace period.
-- Không dựng một worker Job độc lập rồi push mọi partition ID thành metric label.
-- Đặt SLA của observability riêng: missing metrics phải được phát hiện/đối soát.
+- Keep worker services long-lived, exposing a Micrometer endpoint for regular scraping.
+- Keep per-partition audits in `JobRepository` (`StepExecution` already exists).
+- Use OTLP/collector/exporter matched to the lifecycle, with proper flush/termination grace periods.
+- Do not spin up standalone worker Jobs pushing every partition ID as a metric label.
+- Set an observability SLA of its own: missing metrics must be detected and reconciled.
 
-## 14. Phân biệt các cơ chế scaling khi đọc completion time
+## 14. Distinguishing Scaling Mechanisms When Reading Completion Time
 
-| Cơ chế Spring Batch | Có một `StepExecution` riêng cho mỗi đơn vị chạy? | Cách đọc duration |
+| Spring Batch mechanism | Separate `StepExecution` per unit of work? | How to read duration |
 | --- | --- | --- |
-| **Local partitioning** | **Có** cho từng worker partition | Mỗi worker StepExecution start/end |
-| **Remote partitioning** | **Có** cho worker partition | Tương tự, cộng dispatch/reply telemetry |
-| **Multi-threaded step** | Thường **một** StepExecution cho step có nhiều chunks/threads | Step duration **không** cho duration từng thread/chunk |
-| **Parallel steps / split flows** | Có StepExecution cho từng step của flow | Step durations có thể chồng lấn; không cộng thành job wall time |
-| **Remote chunking** | Worker xử lý **chunk requests**, không có một StepExecution riêng cho mỗi chunk theo mô hình partitioning | Đo chunk request/reply, worker processing và manager StepExecution riêng |
-| **Remote step** (các phiên bản mới hỗ trợ) | Step metadata tùy mô hình remote step cụ thể | Kiểm tra API/version và transport semantics |
+| **Local partitioning** | **Yes** per worker partition | Each worker `StepExecution` start/end |
+| **Remote partitioning** | **Yes** per worker partition | Same, plus dispatch/reply telemetry |
+| **Multi-threaded step** | Usually **one** `StepExecution` for many chunks/threads | Step duration does **not** give per-thread/per-chunk duration |
+| **Parallel steps / split flows** | One `StepExecution` per step in each flow | Step durations may overlap; do not sum into job wall time |
+| **Remote chunking** | Workers handle **chunk requests**, without a separate `StepExecution` per chunk like partitioning | Measure chunk request/reply, worker processing, and manager `StepExecution` separately |
+| **Remote step** (supported in newer versions) | Step metadata depends on the specific remote step model | Check API/version and transport semantics |
 
-Trong **remote chunking**, gọi `ChunkRequest.sequence` hoặc broker message ID là “partition ID” sẽ làm dashboard sai. Muốn đo chunk completion, instrument request/reply correlation và business sink commit, **không** giả định StepExecution riêng cho từng chunk.
+In **remote chunking**, calling `ChunkRequest.sequence` or a broker message ID a "partition ID" will break dashboards. To measure chunk completion, instrument request/reply correlation and business sink commits—**do not** assume a separate `StepExecution` per chunk.
 
-### 14.1. Parallel steps: tổng duration không bằng wall time
+### 14.1. Parallel Steps: Sum of Durations Does Not Equal Wall Time
 
-Giả sử hai flows chạy cùng lúc:
+Suppose two flows run concurrently:
 
 ```text
-Flow A step duration = 4 phút
-Flow B step duration = 6 phút
+Flow A step duration = 4 minutes
+Flow B step duration = 6 minutes
 
-Tổng duration: 10 worker-step-minutes
-Job makespan: khoảng 6 phút + overhead, không phải 10 phút
+Total duration: 10 worker-step-minutes
+Job makespan: ~6 minutes + overhead, not 10 minutes
 ```
 
-Điều tương tự xảy ra khi nhiều partition workers chạy song song. Vì vậy muốn đánh giá lợi ích scale, phải đo **job wall time + stage makespan + resource utilization** thay vì chỉ cộng StepExecution durations.
+The same happens when multiple partition workers run concurrently. To evaluate scaling gains, measure **job wall time + stage makespan + resource utilization** instead of merely summing `StepExecution` durations.
 
-### 14.2. Remote partitioning có một “wait” khác
+### 14.2. Remote Partitioning Has Another "Wait"
 
-Worker có thể đã `COMPLETED` trên repository, nhưng manager vẫn chờ reply/aggregation. Khi đó:
+A worker may already be `COMPLETED` in the repository while the manager is still waiting on replies/aggregation. In that case:
 
-- Worker duration không đổi.
-- Manager step duration tăng.
-- End-to-end completion latency tăng.
-- Dashboard có thể hiện **completed 100% nhưng job chưa finalized**.
+- Worker duration stays unchanged.
+- Manager step duration rises.
+- End-to-end completion latency rises.
+- The dashboard may show **100% completed yet the job is not finalized**.
 
-Phải theo dõi manager liveness, reply queue/timeout/correlation và JobRepository state; không gán lỗi đó cho reader/processor/writer nếu chúng đã hoàn tất đúng.
+Monitor manager liveness, reply queues/timeouts/correlation, and `JobRepository` state; do not blame reader/processor/writer if they already finished cleanly.
 
-## 15. Kết hợp duration với input cost và throughput
+## 15. Combining Duration with Input Cost and Throughput
 
-Nếu partition `A` xử lý 20.000 records trong 40 giây, partition `B` xử lý 2 triệu records trong 160 giây:
+If partition `A` processes 20,000 records in 40 seconds and partition `B` processes 2 million records in 160 seconds:
 
 ```text
-A throughput ≈ 20.000 / 40 = 500 records/s
-B throughput ≈ 2.000.000 / 160 = 12.500 records/s
+A throughput ≈ 20,000 / 40 = 500 records/s
+B throughput ≈ 2,000,000 / 160 = 12,500 records/s
 ```
 
-Partition B chậm hơn về absolute completion time nhưng **hiệu quả xử lý theo record cao hơn**. Điều quan trọng là cả **load balancing** lẫn **processing efficiency**.
+Partition B is slower in absolute completion time yet **much higher in per-record processing efficiency**. Both **load balancing** and **processing efficiency** matter.
 
-### 15.1. Các normalized metrics hữu ích
+### 15.1. Useful Normalized Metrics
 
-| Metric | Công thức gần đúng | Lưu ý |
+| Metric | Approximate formula | Notes |
 | --- | --- | --- |
-| `records_per_worker_second` | committed unique items / worker duration | Cần unique sink count, không chỉ readCount |
-| `seconds_per_1000_items` | duration × 1000 / processed items | Khi items ≈ 0 cần bỏ/flag |
-| `MiB_per_second` | bytes read/written / duration | Phân biệt bytes uncompressed/compressed |
-| `time_per_file` | worker duration / files in partition | File size/phức tạp khác nhau |
-| `commits_per_second` | commitCount / duration | Đếm commits, không đo lượng dữ liệu |
-| `p95_db_wait_seconds` | tracing/timer connection wait | Phân biệt processing và chờ resource |
-| `partition_size_skew` | max input size / median size | Giải thích duration skew trước khi tối ưu code |
+| `records_per_worker_second` | committed unique items / worker duration | Needs unique sink count, not just `readCount` |
+| `seconds_per_1000_items` | duration × 1000 / processed items | Skip/flag when items ≈ 0 |
+| `MiB_per_second` | bytes read/written / duration | Distinguish uncompressed vs. compressed bytes |
+| `time_per_file` | worker duration / files in partition | File sizes/complexity vary |
+| `commits_per_second` | `commitCount` / duration | Counts commits, not data volume |
+| `p95_db_wait_seconds` | tracing/timer connection wait | Separates processing from resource waits |
+| `partition_size_skew` | max input size / median size | Explains duration skew before optimizing code |
 
-**Không so normalized metrics xuyên các loại item khác nhau** mà bỏ qua chi phí nghiệp vụ; parse một JSON 10 MB khác với xử lý một ID 20 bytes.
+**Never compare normalized metrics across different item types** while ignoring business cost; parsing a 10 MB JSON differs vastly from processing a 20-byte ID.
 
-### 15.2. Một partition có readCount=0 vẫn có duration
+### 15.2. A Partition with readCount=0 Still Has a Duration
 
-Một worker mở file không tồn tại, chờ connection 60 giây rồi bị fail có thể có `readCount=0`. Nếu chỉ tính `duration/readCount`, dashboard chia cho 0; nếu loại hoàn toàn partitions không có records, bạn che một lỗi quan trọng.
+A worker opening a missing file and waiting 60 seconds for a connection before failing can have `readCount=0`. Dividing `duration/readCount` divides by 0; dropping zero-record partitions altogether hides a critical failure.
 
-Nên phân loại `empty/zero-work`, `failed-before-read` và `no-input-expected` riêng. Nếu business quy định một partition trống là lỗi, dùng listener/policy để fail theo contract, không “đẹp hóa” metrics.
+Classify `empty/zero-work`, `failed-before-read`, and `no-input-expected` separately. If business rules consider an empty partition an error, use a listener/policy to fail per contract rather than "cleaning up" metrics.
 
-## 16. Phân tích nguyên nhân partition chậm
+## 16. Diagnosing Slow Partitions
 
-### 16.1. Cây quyết định
+### 16.1. Decision Tree
 
 ```mermaid
 flowchart TB
-    A["Partition duration P95/max tăng"] --> B{"Input size của partition có tăng?"}
-    B -->|Có| C["Kiểm tra data skew, grouping, file size, source range"]
-    B -->|Không| D{"Worker có đang chờ resource?"}
-    D -->|Có| E["DB pool, locks, filesystem RTT, API quota, broker"]
-    D -->|Không| F{"CPU/GC/serialization có tăng?"}
-    F -->|Có| G["Profile processor, allocation, compression"]
-    F -->|Không| H["Kiểm tra retry, checkpoint, network, instrumentation"]
-    C --> I["Benchmark lại workload cân bằng"]
+    A["Partition duration P95/max increases"] --> B{"Did partition input size increase?"}
+    B -->|Yes| C["Check data skew, grouping, file sizes, source ranges"]
+    B -->|No| D{"Is the worker waiting on a resource?"}
+    D -->|Yes| E["DB pool, locks, filesystem RTT, API quota, broker"]
+    D -->|No| F{"Did CPU/GC/serialization increase?"}
+    F -->|Yes| G["Profile processor, allocations, compression"]
+    F -->|No| H["Check retries, checkpoints, network, instrumentation"]
+    C --> I["Re-benchmark a balanced workload"]
     E --> I
     G --> I
     H --> I
-    I --> J["Đối soát dữ liệu và restart semantics"]
+    I --> J["Reconcile data and restart semantics"]
 ```
 
-### 16.2. Dấu hiệu theo stage
+### 16.2. Symptoms by Stage
 
-| Triệu chứng | Khả năng | Đo thêm |
+| Symptom | Likely cause | Measure additionally |
 | --- | --- | --- |
-| `readCount` ít nhưng worker duration cao | Chờ mở file, DB reader query hoặc API | File open P95, SQL query latency |
-| `readCount` nhiều, CPU cao | CPU-bound parse/transform | CPU profiling, allocations, item process timer |
-| `writeCount` ít, `commitCount` nhiều | Chunk quá nhỏ hoặc filter/skip | Chunk size, write latency và business rules |
-| Worker idle giữa chunks | DB/API contention, downstream throttling | Pool pending, 429, retry backoff |
-| Chỉ một worker node chậm | Node CPU throttling, memory/GC, network RTT | Pod metrics, GC pause, disk/network |
-| Nhiều partitions đều chậm đồng thời | Shared DB/storage bị saturation | DB wait events, WAL/IOPS, broker lag |
-| Worker duration ngắn, dispatch latency dài | Executor queue/broker wait | Queue depth/age, active threads |
-| Worker `COMPLETED`, manager vẫn chờ | Reply/aggregation issue | Correlation, missing replies, DLQ |
-| Failed attempts dài, final success nhanh | Recovery gap/timeout | Attempt history + JobOperator logs |
-| Partition count rất lớn, mỗi partition nhỏ | Dispatch/metadata overhead | JobRepository write rate, StepExecution count |
-| P95 tăng sau scale-out | Oversubscription DB/API | Connection budget toàn cluster |
+| Low `readCount` yet high worker duration | Waiting to open files, DB reader query, or API | File open P95, SQL query latency |
+| High `readCount`, high CPU | CPU-bound parsing/transformation | CPU profiling, allocations, item process timer |
+| Low `writeCount`, high `commitCount` | Chunk size too small or filters/skips | Chunk size, write latency, and business rules |
+| Worker idle between chunks | DB/API contention, downstream throttling | Pool pending, 429s, retry backoff |
+| Only one worker node slow | Node CPU throttling, memory/GC, network RTT | Pod metrics, GC pauses, disk/network |
+| Many partitions slow simultaneously | Shared DB/storage saturated | DB wait events, WAL/IOPS, broker lag |
+| Short worker duration, long dispatch latency | Executor queue / broker wait | Queue depth/age, active threads |
+| Worker `COMPLETED`, manager still waiting | Reply/aggregation issue | Correlation, missing replies, DLQ |
+| Long failed attempts, fast final success | Recovery gap/timeout | Attempt history + `JobOperator` logs |
+| Huge partition count, tiny partitions | Dispatch/metadata overhead | `JobRepository` write rate, `StepExecution` count |
+| P95 rises after scale-out | DB/API oversubscription | Cluster-wide connection budget |
 
-**Tăng worker chỉ đúng khi bottleneck còn parallelizable.** Nếu một partition xử lý một file không splittable 500 GB, thêm 20 pods không làm partition đó tự chia thành 20; nếu DB đã bão hòa, thêm workers còn làm chậm tất cả.
+**Adding workers helps only when the bottleneck is still parallelizable.** If one partition processes a single unsplittable 500 GB file, adding 20 pods will not magically split it into 20; if the DB is already saturated, adding workers slows everyone down.
 
-## 17. Thiết kế alerts: đừng đợi JobExecution FAILED
+## 17. Designing Alerts: Do Not Wait for JobExecution FAILED
 
-Một chiến lược theo dõi nên có ba lớp:
+A monitoring strategy should span three layers:
 
-1. **SLA:** partition-group makespan và end-to-end batch publish phải hoàn thành trước deadline.
-2. **Performance:** max/P95 durations, queue age, normalized throughput và resource saturation.
-3. **Correctness:** expected partitions, business unique records, totals và output versions.
+1. **SLA:** partition-group makespan and end-to-end batch publish must complete before the deadline.
+2. **Performance:** max/P95 durations, queue age, normalized throughput, and resource saturation.
+3. **Correctness:** expected partitions, unique business records, totals, and output versions.
 
-### 17.1. Ví dụ rule vận hành
+### 17.1. Example Operational Rules
 
-| Tín hiệu | Điều kiện minh họa | Ưu tiên |
+| Signal | Illustrative condition | Priority |
 | --- | --- | --- |
-| No progress | Completed partition count không tăng 10 phút, còn active work | High |
-| Straggler | Một active partition age > 3× P50 của nhóm tương đồng | Medium/High tùy SLA |
-| Completion tail | Max completed duration > 10 phút ở job vốn < 2 phút | Medium |
-| Queue wait | P95 dispatch wait > 120 giây | High với near-deadline |
-| Recovery | Một logical partition đã retry 3 lần | High |
-| Stale StepExecution | `STARTED` cũ, không có worker alive tương ứng | High; cần manual verification |
-| Manager waiting | Worker success nhưng manager vẫn chưa aggregate sau timeout | High |
-| Capacity | DB pending connections/429 tăng cùng duration P95 | High |
-| Reconciliation | Expected vs actual business records không khớp | Critical |
-| Observability missing | Hàng loạt worker không export metrics nhưng có repository metadata | Medium |
+| No progress | Completed partition count unchanged for 10 min while work active | High |
+| Straggler | Active partition age > 3× peer P50 | Medium/High per SLA |
+| Completion tail | Max completed duration > 10 min for a normally < 2 min job | Medium |
+| Queue wait | P95 dispatch wait > 120 seconds | High near deadline |
+| Recovery | One logical partition retried 3 times | High |
+| Stale `StepExecution` | Old `STARTED` with no live worker matching | High; requires manual check |
+| Manager waiting | Workers succeeded yet manager has not aggregated past timeout | High |
+| Capacity | DB pending connections / 429s rise alongside P95 duration | High |
+| Reconciliation | Expected vs. actual business records mismatch | Critical |
+| Observability missing | Many workers emit no metrics despite repository metadata | Medium |
 
-Các ngưỡng **chỉ minh họa**, không phải khuyến nghị chung. Đặt theo **baseline cùng workload class, deadline nghiệp vụ và sample count**. Alerts nên tránh phân biệt theo từng partition ID thành hàng trăm nghìn alert riêng; một alert job-level có danh sách top slow partitions kèm link logs thường hữu ích hơn.
+Thresholds are **illustrative only**, not universal recommendations. Base them on **baselines for the same workload class, business deadlines, and sample count**. Alerts should avoid splitting by every partition ID into hundreds of thousands of separate alerts; a job-level alert listing the top slow partitions with log links is far more actionable.
 
-### 17.2. Không tự kill worker theo threshold duration đơn giản
+### 17.2. Never Auto-Kill a Worker Based Solely on a Duration Threshold
 
-Một partition có thời gian 15 phút có thể đang xử lý file lớn hợp lệ. Kill nó vì vượt 10 phút rồi retry sẽ làm tăng tải và lùi checkpoint. Trước khi stop:
+A partition running for 15 minutes might be validly processing a large file. Killing it at 10 minutes and retrying adds load and resets checkpoints. Before stopping:
 
-- Kiểm tra `readCount/writeCount` có tiến triển hay không.
-- Xem input size và estimated remaining work.
-- So resource wait, CPU và retry activity.
-- Kiểm tra worker vẫn alive hay metadata stale.
-- Xác nhận có phương án idempotency/restart trước khi kill.
+- Check whether `readCount`/`writeCount` is advancing.
+- Inspect input size and estimated remaining work.
+- Compare resource wait, CPU, and retry activity.
+- Verify whether the worker is still alive or metadata is stale.
+- Confirm an idempotency/restart plan before killing.
 
-## 18. Benchmark: tăng worker count có thực giảm makespan?
+## 18. Benchmarks: Does Increasing Worker Count Actually Reduce Makespan?
 
-Giả sử một job có **64 partition groups**, cùng input snapshot và phần lớn groups tương đương. Bảng **hoàn toàn giả định**:
+Suppose a job has **64 partition groups**, the same input snapshot, and mostly comparable groups. **Purely hypothetical** table:
 
-| Concurrent worker slots | Group makespan | P50 worker duration | Max worker duration | Quan sát |
+| Concurrent worker slots | Group makespan | P50 worker duration | Max worker duration | Observation |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | 128 phút | 2,0 phút | 3,2 phút | Baseline |
-| 2 | 68 phút | 2,0 phút | 3,5 phút | Tăng gần tuyến tính |
-| 4 | 36 phút | 2,1 phút | 4,0 phút | Còn headroom |
-| 8 | 21 phút | 2,2 phút | 5,5 phút | Shared DB bắt đầu chậm |
-| 16 | 18 phút | 2,9 phút | 8,0 phút | Diminishing returns |
-| 32 | 23 phút | 4,5 phút | 10,2 phút | DB contention/429 tăng |
+| 1 | 128 min | 2.0 min | 3.2 min | Baseline |
+| 2 | 68 min | 2.0 min | 3.5 min | Near-linear speedup |
+| 4 | 36 min | 2.1 min | 4.0 min | Headroom remains |
+| 8 | 21 min | 2.2 min | 5.5 min | Shared DB starts slowing |
+| 16 | 18 min | 2.9 min | 8.0 min | Diminishing returns |
+| 32 | 23 min | 4.5 min | 10.2 min | DB contention/429s rise |
 
-Từ 8 lên 16 workers, makespan giảm 21 → 18 phút nhưng mỗi partition trung bình **chậm hơn**. Nếu tăng tiếp lên 32 và makespan trở lại 23 phút, đó là dấu hiệu scale-out đang bão hòa downstream.
+From 8 to 16 workers, makespan drops 21 → 18 minutes while the average partition gets **slower**. Pushing to 32 drives makespan back up to 23 minutes—a clear sign scale-out is saturating downstream systems.
 
-### 18.1. Những yếu tố cần giữ cố định
+### 18.1. Variables to Hold Constant
 
-- **Cùng snapshot/manifest và partition mapping** giữa các lượt benchmark.
-- Cùng application build, business logic, DB schema và writer semantics.
-- Cùng dataset size distribution; không so một lần input có một file cực lớn với lần khác toàn file nhỏ.
-- Chunk size giữ cố định khi so worker count; sau đó tune riêng.
-- Cold/warm cache và storage/network location được ghi rõ.
-- DB connection pool, broker prefetch, autoscaling, retry policy được kiểm soát.
-- Mọi run có timeout, reconciliation và error count.
-- Đo **worker durations, queue waits, makespan, JobExecution runtime và business publish time**.
-- Lặp đủ số lần cho P95/P99 có ý nghĩa, tránh kết luận từ một run.
+- **Same snapshot/manifest and partition mapping** across benchmark runs.
+- Same application build, business logic, DB schema, and writer semantics.
+- Same dataset size distribution; never compare a run containing one giant file against a run of tiny files.
+- Keep chunk size fixed while varying worker count; tune chunk size separately afterward.
+- Document cold/warm caches and storage/network locality.
+- Control DB connection pools, broker prefetch, autoscaling, and retry policies.
+- Every run must include timeouts, reconciliation, and error counts.
+- Measure **worker durations, queue waits, makespan, `JobExecution` runtime, and business publish time**.
+- Repeat enough times for P95/P99 to be meaningful; avoid concluding from a single run.
 
-### 18.2. Tính speedup và hiệu suất song song
+### 18.2. Calculating Speedup and Parallel Efficiency
 
 ```text
 speedup(N) = makespan_at_1_worker / makespan_at_N_workers
@@ -948,47 +948,47 @@ speedup(N) = makespan_at_1_worker / makespan_at_N_workers
 parallel_efficiency(N) = speedup(N) / N
 ```
 
-Theo bảng giả định, với 8 workers:
+From the hypothetical table, at 8 workers:
 
 ```text
-speedup(8) = 128 / 21 ≈ 6,10
-parallel_efficiency(8) ≈ 6,10 / 8 ≈ 76,2%
+speedup(8) = 128 / 21 ≈ 6.10
+parallel_efficiency(8) ≈ 6.10 / 8 ≈ 76.2%
 ```
 
-Số này đo hiệu quả tổng thể của benchmark dưới các giả định tương đương, **không** chứng minh từng node sử dụng 76% CPU. Nếu có retry hoặc thay đổi partition size giữa các runs, công thức vẫn tính được nhưng so sánh hiệu quả không còn cùng baseline.
+This measures overall benchmark efficiency under equivalent assumptions—it does **not** prove every node ran at 76% CPU. If retries occur or partition sizes shift across runs, the formula still computes a number, yet the efficiency comparison no longer shares the same baseline.
 
-## 19. Failure injection: đo completion khi restart
+## 19. Failure Injection: Measuring Completion Across Restarts
 
-Một bảng đo chỉ chứa successful StepExecution durations sẽ bỏ qua khoảng thời gian quan trọng nhất của hệ thống phân tán: **recover sau sự cố**.
+A benchmark table containing only successful `StepExecution` durations skips the most critical time in distributed systems: **recovering from failures**.
 
-### 19.1. Kịch bản kiểm thử tối thiểu
+### 19.1. Minimal Test Scenarios
 
-| Test ID | Lỗi / tải | Kỳ vọng metrics và dữ liệu |
+| Test ID | Fault / load | Expected metrics and data |
 | --- | --- | --- |
-| T01 | Không lỗi, 16 partitions đồng đều | Duration gần nhau, makespan sát lower bound |
-| T02 | Một partition input gấp 10 lần | Max duration/skew phản ánh straggler |
-| T03 | Pool 4 threads, 100 logical partitions | Queue/dispatch wait đo được, không mất StepExecutions |
-| T04 | DB pool bị giảm capacity | Worker durations tăng cùng DB wait |
-| T05 | Worker throw exception trước commit | Failed attempt duration/status riêng |
-| T06 | Worker crash cứng | `STARTED` stale hoặc missing end; không ghi 0 giây |
-| T07 | Worker commit rồi mất reply | Manager wait tăng, sink dedup/reconcile đúng |
-| T08 | Manager crash khi workers còn chạy | Quiesce/fence trước restart, history đúng |
-| T09 | Restart same JobInstance | Completed partitions trước đó vẫn được tính coverage |
-| T10 | Cố tạo JobInstance mới bằng `run.id` | Dashboard phân biệt rerun, không ghép attempts nhầm |
-| T11 | Broker queue backlog | Queue wait tăng nhưng worker processing có thể không tăng |
-| T12 | Một worker node CPU throttled | Slow partitions correlate node metrics |
-| T13 | Missing Micrometer scrape | JobRepository audit vẫn còn |
-| T14 | Clocks lệch giữa nodes | Không hiển thị negative queue waits như dữ liệu thật |
-| T15 | Input file/manifest đổi giữa restart | Fail mismatch, không gắn duration vào input khác |
-| T16 | Side effect duplicate sau retry | Reconciliation FAIL dù status COMPLETED |
+| T01 | No faults, 16 uniform partitions | Durations close together, makespan near lower bound |
+| T02 | One partition has 10× input | Max duration/skew reflects the straggler |
+| T03 | 4-thread pool, 100 logical partitions | Queue/dispatch wait is measurable, zero lost `StepExecution`s |
+| T04 | Reduced DB pool capacity | Worker durations grow alongside DB wait |
+| T05 | Worker throws before commit | Failed attempt duration/status tracked separately |
+| T06 | Hard worker crash | Stale `STARTED` or missing end; never recorded as 0 seconds |
+| T07 | Worker commits then loses reply | Manager wait rises, sink dedupes/reconciles properly |
+| T08 | Manager crashes while workers run | Quiesce/fence before restart, history accurate |
+| T09 | Restart same `JobInstance` | Previously completed partitions still count toward coverage |
+| T10 | Force new `JobInstance` via `run.id` | Dashboard distinguishes rerun, does not merge attempts wrongly |
+| T11 | Broker queue backlog | Queue wait rises while worker processing may stay flat |
+| T12 | One worker node CPU throttled | Slow partitions correlate with node metrics |
+| T13 | Missing Micrometer scrape | `JobRepository` audit still intact |
+| T14 | Clock skew between nodes | Does not display negative queue waits as valid data |
+| T15 | Input file/manifest changed on restart | Fails mismatch, does not mix durations from different inputs |
+| T16 | Duplicate side effect after retry | Reconciliation FAILS even if status is `COMPLETED` |
 
-### 19.2. Tách thời gian lỗi trước và sau commit
+### 19.2. Separating Pre-Commit and Post-Commit Fault Timing
 
-- Throw exception **trong `ItemWriter.write`** thường dẫn tới rollback chunk transaction.
-- Để tạo lỗi **sau DB COMMIT nhưng trước reply**, cần instrument broker/network hoặc fault hook **sau khi đã chứng minh commit**, rồi drop reply/kill worker.
-- Tình huống sau commit có thể làm manager chờ lâu, restart và replay, trong khi worker attempt đầu đã xử lý dữ liệu. Duration và correctness phải được kiểm tra cùng nhau.
+- Throwing an exception **inside `ItemWriter.write`** typically rolls back the chunk transaction.
+- To inject a fault **after DB COMMIT but before reply**, instrument the broker/network or a fault hook **after commit is proven**, then drop the reply or kill the worker.
+- Post-commit faults can leave the manager waiting, trigger restart and replay while the first worker attempt already processed the data. Duration and correctness must be verified together.
 
-### 19.3. Báo cáo test mẫu
+### 19.3. Sample Test Report
 
 ```text
 Scenario: T07 post-commit reply loss
@@ -1008,188 +1008,188 @@ Clock-skew anomalies: 0
 Outcome: PASS
 ```
 
-Số trong báo cáo **chỉ minh họa**, không phải kết quả chạy thực. Nếu không thể chứng minh source coverage hoặc không xác định worker cũ còn chạy, ghi `BLOCKED/INCONCLUSIVE` thay vì PASS.
+Numbers in this report are **illustrative only**, not an actual run. If source coverage cannot be proven or it is unclear whether an old worker is still running, report `BLOCKED/INCONCLUSIVE` instead of `PASS`.
 
-## 20. Case study: 50 triệu bản ghi, một partition kéo dài
+## 20. Case Study: 50 Million Records, One Partition Dragging On
 
-Một tổ chức nhập **50 triệu records** từ 100 file CSV vào database. 16 worker pods thực thi 100 logical partitions. Job thường xong trong 35 phút, nhưng một ngày có 99 partitions completed sau 30 phút và partition cuối chạy thêm 50 phút.
+An organization ingests **50 million records** from 100 CSV files into a database. 16 worker pods execute 100 logical partitions. The job usually finishes in 35 minutes, yet one day 99 partitions complete in 30 minutes and the last partition runs for 50 more minutes.
 
-### 20.1. Dữ liệu quan sát
+### 20.1. Observed Data
 
-- `p0..p98`: median worker duration 4 phút; input 300–600 nghìn records/partition.
-- `p99`: 5 triệu records, file có quoted newline, parse chậm và output writer gặp DB lock waits.
-- `p99` bắt đầu trễ 6 phút vì broker request được dispatch sau đợt cao điểm.
-- Một failed attempt của `p99` dài 22 phút, sau đó restart và completed attempt kéo dài 18 phút.
-- Dashboard cũ chỉ lấy completed attempt cuối và hiển thị **18 phút**, không phản ánh dispatch wait/recovery.
+- `p0..p98`: median worker duration 4 minutes; 300k–600k records/partition.
+- `p99`: 5 million records, file has quoted newlines, slow parsing, and output writer hits DB lock waits.
+- `p99` started 6 minutes late because the broker request dispatched after the initial burst.
+- One failed attempt of `p99` ran 22 minutes, followed by restart and a completed attempt taking 18 minutes.
+- The old dashboard showed only the last completed attempt at **18 minutes**, hiding dispatch wait and recovery.
 
-### 20.2. Điều tra theo các đồng hồ
+### 20.2. Investigation Across Clocks
 
-1. **JobRepository SQL**: lấy mọi StepExecutions của cùng JobInstance; xác nhận `p99` có hai attempts.
-2. **Manager dispatch logs**: xác định thời gian queue wait và reply acknowledgement.
-3. **Per-partition cost**: so input rows, file bytes, data complexity, expected processing time.
-4. **Worker telemetry**: xem CPU, GC, file-open latency, DB lock wait, retry/backoff.
-5. **Source correctness**: manifest không đổi giữa restart, `p99` vẫn cùng file/range.
-6. **Sink reconciliation**: duplicate key conflicts, unique record count và business totals.
-7. **Makespan**: phân biệt nhóm chậm vì straggler với nhóm chậm vì toàn bộ workers cùng bão hòa.
+1. **`JobRepository` SQL**: fetch all `StepExecution`s for the same `JobInstance`; confirm `p99` had two attempts.
+2. **Manager dispatch logs**: determine queue wait and reply acknowledgement timing.
+3. **Per-partition cost**: compare input rows, file bytes, data complexity, and expected processing time.
+4. **Worker telemetry**: inspect CPU, GC, file-open latency, DB lock waits, and retries/backoff.
+5. **Source correctness**: verify manifest did not change across restarts and `p99` mapped to the exact same file/range.
+6. **Sink reconciliation**: duplicate key conflicts, unique record count, and business totals.
+7. **Makespan**: distinguish slowness caused by a straggler from slowness caused by all workers saturating together.
 
-### 20.3. Hướng tối ưu
+### 20.3. Optimization Directions
 
-- Nếu file lớn **có thể split an toàn theo record boundary**, chia trước khi tạo manifest của JobInstance **mới**; không đổi mapping của job đang restart.
-- Nếu file không splittable, cân nhắc upstream sharding hoặc định dạng cột/row-group có thể chia.
-- Nếu DB lock wait chi phối, tối ưu writer/bulk update, transaction/chunk size và ownership keys.
-- Giảm contention bằng admission/connection budget thay vì chỉ tăng worker.
-- Đưa vào dashboard **max active age, logical completion latency, failed attempt count, queue wait** chứ không chỉ P50 successful worker duration.
-- Kiểm thử lại dưới cùng workload class, cùng data snapshot, và đối soát business output.
+- If a large file **can be safely split along record boundaries**, split it before creating the manifest of a **new `JobInstance`**; never alter mappings mid-restart.
+- If the file is unsplittable, consider upstream sharding or splittable columnar/row-group formats.
+- If DB lock waits dominate, optimize writers/bulk updates, transaction/chunk sizes, and key ownership.
+- Reduce contention via admission/connection budgets rather than blindly adding workers.
+- Add **max active age, logical completion latency, failed attempt count, and queue wait** to dashboards—not just P50 successful worker duration.
+- Re-test under the same workload class and data snapshot, and reconcile business outputs.
 
-**Một thay đổi tối ưu đúng** làm giảm makespan và tỷ lệ lỗi **mà không làm sai tính đúng dữ liệu**. Nếu p95 nhỏ hơn chỉ vì bỏ đo failed partitions hoặc đổi input grouping không tương đương, đó không phải cải thiện đã chứng minh.
+**A valid optimization** lowers makespan and error rates **without compromising data correctness**. If P95 drops only because failed partitions were excluded or input grouping changed incompatibly, that is not a proven improvement.
 
-## 21. Runbook khi partition completion time vượt SLA
+## 21. Runbook When Partition Completion Time Breaches SLA
 
-### Bước 1 — Xác định phiên chạy
+### Step 1 — Identify the Run
 
-Ghi `jobName`, `JobInstanceId`, `JobExecutionId` hiện tại, identifying parameters và `manifestId`. Có restart trước đó không? Nếu có, đừng chỉ nhìn execution mới nhất.
+Record `jobName`, `JobInstanceId`, current `JobExecutionId`, identifying parameters, and `manifestId`. Were there prior restarts? If so, do not look only at the latest execution.
 
-### Bước 2 — Đếm đúng logical partitions
+### Step 2 — Count Logical Partitions Correctly
 
-Lấy expected names từ immutable manifest. Join JobRepository để biết completed/failed/running/missing, cả lịch sử JobExecutions. Đừng lấy `BATCH_STEP_EXECUTION` row count làm expected partition count.
+Get expected names from the immutable manifest. Join `JobRepository` for completed/failed/running/missing partitions across `JobExecution` history. Do not treat `BATCH_STEP_EXECUTION` row count as expected partition count.
 
-### Bước 3 — Phân loại latency
+### Step 3 — Classify the Latency
 
-Đang chậm do **worker processing**, **dispatch wait**, **manager reply/aggregation**, **recovery gap** hay **business publish**? Không có dispatch instrumentation thì báo **UNKNOWN**, không tự suy từ `startTime-createTime`.
+Is slowness in **worker processing**, **dispatch wait**, **manager reply/aggregation**, **recovery gap**, or **business publish**? Without dispatch instrumentation, report **UNKNOWN**—do not guess from `startTime - createTime`.
 
-### Bước 4 — Tìm critical path
+### Step 4 — Find the Critical Path
 
-Xem top max duration, active age và input sizes. Phân biệt straggler do volume lớn với worker chậm bất thường.
+Inspect top max durations, active ages, and input sizes. Separate a volume-driven straggler from an abnormally slow worker.
 
-### Bước 5 — Đối chiếu resource saturation
+### Step 5 — Check Resource Saturation
 
-CPU/GC, DB pool pending, locks, network/storage RTT, API 429, broker queue depth/unacked, JobRepository latency và worker pod generation.
+Check CPU/GC, DB pool pending, locks, network/storage RTT, HTTP 429s, broker queue depth/unacked, `JobRepository` latency, and worker pod generation.
 
-### Bước 6 — Kiểm tra progress thật
+### Step 6 — Verify Real Progress
 
-`READ_COUNT`/`WRITE_COUNT` có tăng? Có thể chỉ tăng mỗi chunk commit. Kết hợp business sink progress và telemetry; không coi `LAST_UPDATED` là heartbeat hoàn hảo.
+Are `READ_COUNT`/`WRITE_COUNT` increasing? They may advance only per chunk commit. Combine business sink progress and telemetry; do not treat `LAST_UPDATED` as a flawless heartbeat.
 
-### Bước 7 — Quyết định can thiệp
+### Step 7 — Decide on Intervention
 
-Nếu worker đang xử lý hợp lệ và sắp hoàn tất, không kill chỉ vì duration lớn. Nếu worker không còn sống và metadata stale, quiesce/fence tiến trình cũ, đối soát sink và dùng recovery path được hỗ trợ theo Spring Batch version. Không sửa `BATCH_*` trực tiếp như thao tác mặc định.
+If a worker is making valid progress and close to completion, do not kill it merely for high duration. If the worker is dead and metadata is stale, quiesce/fence the old process, reconcile the sink, and follow the recovery path supported by your Spring Batch version. Never manually edit `BATCH_*` as a routine action.
 
-### Bước 8 — Restart có kiểm soát
+### Step 8 — Controlled Restart
 
-Giữ manifest, partition names, source version và identifying parameters; không tăng `run.id` để giả làm restart. Writer phải idempotent vì chunk/partition có thể replay sau crash.
+Keep the manifest, partition names, source version, and identifying parameters unchanged; never bump `run.id` to fake a restart. Writers must be idempotent because chunks/partitions may replay after a crash.
 
-### Bước 9 — Đối soát và công bố
+### Step 9 — Reconcile and Publish
 
-Kiểm tra expected vs actual unique business rows, totals/checksum, side effects, all partitions completed và publish marker. Metrics duration chỉ đo hiệu năng, **không thay kiểm tra correctness**.
+Verify expected vs. actual unique business rows, totals/checksums, side effects, all partitions completed, and publish markers. Duration metrics only measure performance—**they never replace correctness checks**.
 
-### Bước 10 — Ghi kết quả benchmark
+### Step 10 — Record Benchmark Results
 
-Lưu p50/p95/max, makespan, worker counts, queue waits, DB/API capacity, failed attempts và action đã giúp thật. Phân biệt improvement do cache/warm-up hoặc khác input với improvement do code/config.
+Record P50/P95/max, makespan, worker counts, queue waits, DB/API capacity, failed attempts, and which action actually helped. Distinguish gains from cache warm-up or different inputs from gains due to code/config changes.
 
-## 22. Các hiểu lầm thường gặp
+## 22. Common Misconceptions
 
-| Nhận định | Thực tế |
+| Claim | Reality |
 | --- | --- |
-| “Thời gian một worker StepExecution bằng latency cả partition từ khi được giao.” | Queue/dispatch/reply/recovery chưa chắc đã nằm trong duration đó. |
-| “Lấy `lastUpdated-startTime` là completion time.” | `lastUpdated` không phải end time. |
-| “`endTime=NULL` nghĩa partition chạy 0 giây.” | Nó có thể đang chạy hoặc crash mồ côi. |
-| “Cộng duration của 16 partitions là thời gian JobExecution.” | Partitions chạy song song; cần makespan. |
-| “P50 tốt nghĩa job chắc chắn xong sớm.” | Một straggler có thể quyết định cả nhóm. |
-| “P99 từ 4 partitions là số đo rất đáng tin.” | Cỡ mẫu quá nhỏ; nên hiện max và bảng chi tiết. |
-| “Chỉ cần đo successful attempts.” | Failed durations và recovery gaps cũng tiêu SLA. |
-| “Restart tạo JobInstance mới.” | Restart hợp lệ tạo JobExecution mới cho cùng JobInstance. |
-| “JobExecution sau restart phải có đủ mọi completed partitions cũ.” | Completed partitions thường được giữ từ lần trước. |
-| “Đếm `STEP_EXECUTION_ID` = số partitions.” | Một partition có thể có nhiều attempts. |
-| “Manager step duration chính là một worker partition duration.” | Manager điều phối và chờ nhiều workers. |
-| “Remote chunking có StepExecution riêng cho từng chunk.” | Không theo mô hình remote partitioning; cần chunk-level telemetry. |
-| “Nếu queue rỗng thì completion latency bằng 0.” | Có thể còn unacked/in-flight/active straggler. |
-| “`readCount / duration` luôn là business throughput.” | Filter/skip/replay hoặc side effects khiến khác unique output. |
-| “Tăng worker luôn làm partition nhanh hơn.” | Shared DB/API contention có thể làm duration tăng. |
-| “`@StepScope` giúp đo đúng thời gian từng thread.” | Scope theo StepExecution, không phải thread-level duration. |
-| “Từng partition ID nên là tag Prometheus.” | Có thể gây cardinality explosion. |
-| “Một Micrometer Timer in-memory đủ làm audit khi worker chết.” | Sample có thể không được export khi kill cứng. |
-| “Dùng clock giữa hai nodes để trừ timestamps luôn chính xác.” | Clock skew/timezone có thể tạo latency âm. |
-| “Partition COMPLETED đồng nghĩa dữ liệu đúng.” | Phải đối soát sink, manifest và business totals. |
-| “Đo duration nhanh hơn nhưng input đã đổi thì vẫn là benchmark công bằng.” | Không còn workload tương đương. |
-| “Timeout kéo dài thì đánh dấu SUCCESS cho hết dashboard.” | Che lỗi, có thể mất/trùng side effects. |
+| "One worker `StepExecution` duration equals total partition latency from dispatch." | Queue/dispatch/reply/recovery time may not be inside that duration. |
+| "`lastUpdated - startTime` is completion time." | `lastUpdated` is not an end time. |
+| "`endTime=NULL` means the partition ran 0 seconds." | It may still be running or orphaned by a crash. |
+| "Summing 16 partition durations gives `JobExecution` time." | Partitions run in parallel; you need makespan. |
+| "Good P50 means the job definitely finishes early." | A single straggler can dictate the entire group. |
+| "P99 from 4 partitions is highly reliable." | Sample size is too small; show max and a detail table. |
+| "Only successful attempts matter." | Failed durations and recovery gaps also consume SLA budget. |
+| "Restart creates a new `JobInstance`." | A valid restart creates a new `JobExecution` for the same `JobInstance`. |
+| "Post-restart `JobExecution` must contain every previously completed partition." | Completed partitions are usually retained from the prior run. |
+| "Counting `STEP_EXECUTION_ID`s = number of partitions." | One partition can have multiple attempts. |
+| "Manager step duration is a single worker partition duration." | The manager coordinates and waits on many workers. |
+| "Remote chunking has a separate `StepExecution` per chunk." | It does not follow the remote partitioning model; use chunk-level telemetry. |
+| "An empty queue means completion latency is 0." | Unacked/in-flight work or active stragglers may still remain. |
+| "`readCount / duration` is always business throughput." | Filters, skips, replays, or side effects make it differ from unique output. |
+| "Adding workers always makes partitions faster." | Shared DB/API contention can increase durations. |
+| "`@StepScope` measures per-thread duration accurately." | It is scoped to `StepExecution`, not thread-level duration. |
+| "Every partition ID should be a Prometheus tag." | Can cause a cardinality explosion. |
+| "An in-memory Micrometer Timer suffices for audit on worker crash." | Final samples may never export on a hard kill. |
+| "Subtracting clocks between two nodes is always accurate." | Clock skew/timezones can yield negative latency. |
+| "Partition `COMPLETED` guarantees valid data." | Must reconcile sink, manifest, and business totals. |
+| "Faster duration on changed input is still a fair benchmark." | Workload is no longer equivalent. |
+| "On prolonged timeout, mark `SUCCESS` to clear the dashboard." | Hides failures and risks lost or duplicate side effects. |
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**Câu 1.** Một partition bắt đầu worker lúc 10:02 và kết thúc lúc 10:05, còn manager dispatch lúc 10:00. Worker duration và dispatch-to-worker-end là bao nhiêu?
+**Q1.** A partition starts on the worker at 10:02 and finishes at 10:05, while the manager dispatched it at 10:00. What are worker duration and dispatch-to-worker-end?
 
-*Gợi ý:* Worker duration **3 phút**, từ dispatch tới worker end **5 phút** nếu đồng hồ cùng chuẩn. Queue wait xấp xỉ **2 phút**, chưa tính reply.
+*Hint:* Worker duration is **3 minutes**; dispatch-to-worker-end is **5 minutes** if clocks are synchronized. Queue wait is roughly **2 minutes**, excluding reply time.
 
-**Câu 2.** Bốn partitions có worker duration 20s, 21s, 22s và 300s, cùng bắt đầu lúc t=0. Job phase makespan gần bao nhiêu?
+**Q2.** Four partitions have worker durations of 20s, 21s, 22s, and 300s, all starting at t=0. Roughly what is the job phase makespan?
 
-*Gợi ý:* Ít nhất **300 giây**; trung bình worker duration khoảng **90,75 giây** không phản ánh critical path.
+*Hint:* At least **300 seconds**; the mean worker duration of about **90.75 seconds** does not reflect the critical path.
 
-**Câu 3.** Job restart có 10 partitions; 8 partitions completed ở execution đầu, 2 failed rồi completed ở execution sau. Query chỉ lấy execution sau thấy bao nhiêu partitions?
+**Q3.** A restarted job has 10 partitions; 8 completed in the first execution, 2 failed and then completed in the next execution. How many partitions does a query filtering only the second execution see?
 
-*Gợi ý:* Chỉ có thể thấy **hai** worker StepExecutions mới. Muốn đếm logical coverage phải lấy mọi attempts của **cùng JobInstance**.
+*Hint:* It may see only **two** new worker `StepExecution`s. To measure logical coverage, query all attempts across the **same `JobInstance`**.
 
-**Câu 4.** Worker bị kill, repository giữ `STARTED` và `END_TIME=NULL`. Có nên đưa duration của partition này vào P95 completed là 0 không?
+**Q4.** A worker is killed, leaving `STARTED` and `END_TIME=NULL` in the repository. Should this partition's duration be included in completed P95 as 0?
 
-*Gợi ý:* Không. Đó là active/stale/unknown observation; xác minh process và recovery state riêng.
+*Hint:* No. That is an active/stale/unknown observation; verify process and recovery state separately.
 
-**Câu 5.** Đã có `spring.batch.step` timer, có biết manager dispatch wait không?
+**Q5.** Given the `spring.batch.step` timer, do you already know manager dispatch wait?
 
-*Gợi ý:* Không mặc định. Worker timer đo step, còn dispatch/queue wait cần bổ sung instrumentation.
+*Hint:* Not by default. The worker timer measures the step, whereas dispatch/queue wait requires additional instrumentation.
 
-**Câu 6.** Vì sao không gắn `partitionName=customer-00000001` lên histogram rồi tạo hàng triệu tags?
+**Q6.** Why shouldn't you attach `partitionName=customer-00000001` to a histogram creating millions of tags?
 
-*Gợi ý:* Metric cardinality và scrape/retention cost sẽ bùng nổ; dùng tags low-cardinality, truy ID chi tiết qua logs/JobRepository.
+*Hint:* Metric cardinality and scrape/retention costs will explode; use low-cardinality tags and look up detailed IDs via logs/`JobRepository`.
 
-**Câu 7.** Worker duration tăng khi nhân worker count 8→32, nhưng CPU vẫn thấp và DB pool pending tăng. Nút thắt khả dĩ là gì?
+**Q7.** Worker duration grows when scaling workers from 8→32, while CPU remains low and DB pool pending rises. What is the likely bottleneck?
 
-*Gợi ý:* Database connections/locks hoặc I/O đang bão hòa; tăng workers có thể làm xấu hiệu năng.
+*Hint:* Database connections, locks, or I/O are saturated; adding workers can degrade performance further.
 
-**Câu 8.** Vì sao `writeCount/duration` khác unique business throughput sau restart?
+**Q8.** Why does `writeCount/duration` differ from unique business throughput after a restart?
 
-*Gợi ý:* Worker có thể xử lý lại items đã commit, skip/filter; sink có idempotent UPSERT và external effects cần đối soát độc lập.
+*Hint:* Workers may reprocess already-committed items, filters, or skips; sinks with idempotent UPSERTs and external effects require independent reconciliation.
 
-## 24. Checklist production
+## 24. Production Checklist
 
-- [ ] Đã định nghĩa **worker duration**, **dispatch wait**, **end-to-end partition latency**, **makespan**, **publish time** riêng.
-- [ ] Dashboard phân biệt StepExecution `createTime/startTime/endTime/lastUpdated` và `status`.
-- [ ] Không đưa active/stale executions có `endTime=NULL` vào percentile completed.
-- [ ] Có phân phối success/failure, failed attempts và recovery gaps.
-- [ ] Đã phân biệt `JobInstance`, `JobExecution` và logical partition names.
-- [ ] Đếm completed logical partitions qua **mọi executions của JobInstance**.
-- [ ] Expected partition names lấy từ **manifest/split plan ổn định**, không chỉ metadata rows.
-- [ ] Không tính manager StepExecution như worker partition.
-- [ ] Micrometer/observability đã test với đúng Spring Batch 5.x/6.x version.
-- [ ] Worker metrics thực sự export và được thu trên các JVM/pods remote.
-- [ ] Metric tags không chứa partition IDs, file paths hay JobExecution IDs có cardinality cao.
-- [ ] Histogram/SLO buckets và sample count đủ cho P95/P99, không giả định Timer mặc định có P95.
-- [ ] Logs/traces giữ partition ID, StepExecutionId, worker generation và correlation phù hợp.
-- [ ] Với distributed timestamps, clock source/timezone được chuẩn hóa, duration cross-node được kiểm chứng.
-- [ ] Có latency breakdown cho queue/executor/broker, processing, reply, recovery nếu SLA cần.
-- [ ] Đã benchmark worker counts 1–2–4–8–16 dưới cùng snapshot và resource budget.
-- [ ] Đã phân loại partition size/input cost để nhận diện skew có ý nghĩa.
-- [ ] Worker `@StepScope` reader và transaction semantics phù hợp concurrent execution.
-- [ ] Đã đo CPU/GC, DB pool, source I/O, API quotas cùng worker durations.
-- [ ] Có monitoring active age/no progress và runbook stale `STARTED`.
-- [ ] Đã test manager/worker crash, broker reply lost và restart cùng JobInstance.
-- [ ] Không sửa metadata `BATCH_*` thủ công để làm dashboard “đẹp”.
-- [ ] Không tuyên bố hoàn thành chỉ bằng `BatchStatus.COMPLETED` mà thiếu business reconciliation.
-- [ ] Có alert makespan/deadline, max straggler age, queue wait, attempts và data mismatch.
-- [ ] Dashboard ghi rõ đơn vị (ms/s/min), time window, sample count và normalization.
-- [ ] Cleanup/retention của JobRepository và metrics backend đủ cho phân tích nhiều lần restart.
+- [ ] Defined **worker duration**, **dispatch wait**, **end-to-end partition latency**, **makespan**, and **publish time** separately.
+- [ ] Dashboards distinguish `StepExecution` `createTime/startTime/endTime/lastUpdated` and `status`.
+- [ ] Active/stale executions with `endTime=NULL` are excluded from completed percentiles.
+- [ ] Distributions separate success/failure, failed attempts, and recovery gaps.
+- [ ] Distinguished `JobInstance`, `JobExecution`, and logical partition names.
+- [ ] Completed logical partitions are counted across **all executions of the `JobInstance`**.
+- [ ] Expected partition names come from a **stable manifest/split plan**, not metadata rows alone.
+- [ ] Manager `StepExecution` is not counted as a worker partition.
+- [ ] Micrometer/observability tested against the exact Spring Batch 5.x/6.x version in use.
+- [ ] Worker metrics are actually exported and scraped from remote JVMs/pods.
+- [ ] Metric tags exclude high-cardinality partition IDs, file paths, and `JobExecution` IDs.
+- [ ] Histogram/SLO buckets and sample counts suffice for P95/P99; never assume default `Timer` provides P95.
+- [ ] Logs/traces capture partition ID, `StepExecutionId`, worker generation, and proper correlation.
+- [ ] For distributed timestamps, clock sources/timezones are standardized and cross-node durations verified.
+- [ ] Latency breakdown covers queue/executor/broker, processing, reply, and recovery if SLAs require it.
+- [ ] Benchmarked worker counts 1–2–4–8–16 under the same snapshot and resource budget.
+- [ ] Partition sizes/input costs are classified to identify meaningful skew.
+- [ ] Worker `@StepScope` readers and transaction semantics fit concurrent execution.
+- [ ] Measured CPU/GC, DB pool, source I/O, and API quotas alongside worker durations.
+- [ ] Active-age/no-progress monitoring and stale `STARTED` runbooks are in place.
+- [ ] Tested manager/worker crashes, lost broker replies, and restarts on the same `JobInstance`.
+- [ ] Never manually edit `BATCH_*` metadata to make dashboards look "clean."
+- [ ] Never declare completion from `BatchStatus.COMPLETED` alone without business reconciliation.
+- [ ] Alerts exist for makespan/deadline, max straggler age, queue wait, attempts, and data mismatches.
+- [ ] Dashboards explicitly label units (ms/s/min), time windows, sample counts, and normalization.
+- [ ] `JobRepository` and metrics backend retention suffice for multi-restart analysis.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html): `spring.batch.step`, `spring.batch.step.active` và built-in tags.
-- [Spring Batch 6.x — Micrometer Support](https://docs.spring.io/spring-batch/reference/spring-batch-observability/micrometer.html): metrics/observability của phiên bản mới.
-- [Spring Batch — Domain Language of Batch](https://docs.spring.io/spring-batch/reference/domain.html): `JobInstance`, `JobExecution`, `StepExecution` và các timestamps/counters.
-- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, `PartitionHandler`, worker `StepExecution`, restart semantics.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): Java local partitioning/remote partitioning và resource constraints.
-- [Spring Batch — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata persistence và transaction.
-- [Spring Batch — Database Schema Appendix](https://docs.spring.io/spring-batch/reference/schema-appendix.html): bảng `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION` và `BATCH_STEP_EXECUTION`.
-- [Spring Batch — StepExecutionListener API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepExecutionListener.html): `beforeStep`, `afterStep` và ExitStatus.
-- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints, `ItemStream` và restart.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): `Timer`, `Timer.Sample`, histograms và SLOs.
-- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): percentile distributions và tradeoffs.
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): `histogram_quantile`, bucket aggregation và sample count.
+- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html): `spring.batch.step`, `spring.batch.step.active`, and built-in tags.
+- [Spring Batch 6.x — Micrometer Support](https://docs.spring.io/spring-batch/reference/spring-batch-observability/micrometer.html): metrics/observability in newer versions.
+- [Spring Batch — Domain Language of Batch](https://docs.spring.io/spring-batch/reference/domain.html): `JobInstance`, `JobExecution`, `StepExecution`, timestamps, and counters.
+- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, `PartitionHandler`, worker `StepExecution`, and restart semantics.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): Java local/remote partitioning and resource constraints.
+- [Spring Batch — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata persistence and transactions.
+- [Spring Batch — Database Schema Appendix](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION`, and `BATCH_STEP_EXECUTION` tables.
+- [Spring Batch — StepExecutionListener API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepExecutionListener.html): `beforeStep`, `afterStep`, and `ExitStatus`.
+- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints, `ItemStream`, and restarts.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): `Timer`, `Timer.Sample`, histograms, and SLOs.
+- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): percentile distributions and tradeoffs.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): `histogram_quantile`, bucket aggregation, and sample count.
 - [PostgreSQL — Aggregate Functions](https://www.postgresql.org/docs/current/functions-aggregate.html): `percentile_cont` ordered-set aggregate.
-- [PostgreSQL — Window Functions](https://www.postgresql.org/docs/current/functions-window.html): `ROW_NUMBER()` để chọn attempts.
+- [PostgreSQL — Window Functions](https://www.postgresql.org/docs/current/functions-window.html): `ROW_NUMBER()` for selecting attempts.
 
-**Điểm cần nhớ:** **Partition completion time** chỉ có giá trị khi bạn nói rõ **từ mốc nào tới mốc nào**, đối tượng là **worker attempt hay logical partition**, và metric đó có tính cả **queue, reply, restart** hay không. Hãy kết hợp **StepExecution timestamps + low-cardinality Micrometer timers + per-partition audit + business reconciliation**, theo dõi **max/straggler và makespan** bên cạnh P50/P95, rồi tối ưu đúng bottleneck mà không đánh đổi tính đúng của Spring Batch.
+> **Key point to remember:** **Partition completion time** is meaningful only when you specify **from which milestone to which milestone**, whether the subject is a **worker attempt or a logical partition**, and whether the metric includes **queue, reply, and restart** time. Combine **`StepExecution` timestamps + low-cardinality Micrometer timers + per-partition audits + business reconciliation**, monitor **max/stragglers and makespan** alongside P50/P95, and optimize the true bottleneck without compromising Spring Batch correctness.

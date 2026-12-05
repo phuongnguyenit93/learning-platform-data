@@ -1,31 +1,31 @@
-# Sao lưu, xác minh kết quả và phương án khôi phục khi chuyển đổi lỗi
+# Backups, Result Verification, and Recovery Plans When Migration Fails
 
-## 1. Vấn đề: chuyển đổi schema thành công chưa có nghĩa dữ liệu đã an toàn
+## 1. Problem: A Successful Schema Transition Does Not Mean Data Is Safe
 
-Trong **Spring Data Cassandra**, thay đổi entity, repository, `CassandraTemplate` hay câu truy vấn CQL thường kéo theo thay đổi cấu trúc bảng Apache Cassandra. Cassandra được thiết kế theo **mẫu truy vấn**: partition key quyết định nơi dữ liệu được phân bố, clustering key quyết định cách sắp thứ tự trong một partition. Vì vậy, thay đổi yêu cầu đọc dữ liệu có thể buộc ứng dụng tạo bảng mới và chuyển các bản ghi sang khóa mới.
+In **Spring Data Cassandra**, modifying entities, repositories, `CassandraTemplate`, or CQL queries often entails altering Apache Cassandra table structures. Cassandra is designed around **query patterns**: the partition key determines where data is distributed, and clustering keys determine ordering within a partition. Consequently, changing read requirements can force an application to create a new table and migrate records onto a new key.
 
-Một migration có thể “chạy xong” nhưng vẫn sai:
+A migration can "finish running" and still be broken:
 
-- Bảng đích có đủ hàng nhưng một số hàng ở sai partition do tính sai ngày hoặc tenant.
-- Dữ liệu mới được backfill trước các cập nhật gần nhất, khiến giá trị ở bảng đích cũ hơn bảng nguồn.
-- Backfill làm mất TTL, biến dữ liệu sắp hết hạn thành dữ liệu tồn tại lâu hơn dự kiến.
-- Hai phiên bản ứng dụng đang cùng đọc/ghi theo những quy tắc khác nhau.
-- Đọc thành công với một partition nhỏ nhưng lỗi hoặc chậm khi dùng paging, consistency level và tải thực tế.
-- Đã xóa bảng cũ trước khi thử khả năng khôi phục từ backup.
+- The target table has all the rows, yet some sit in the wrong partition due to miscalculating the date or tenant.
+- Newer data was overwritten by a backfill reading before the latest updates, leaving target values older than the source.
+- Backfill dropped TTLs, turning nearly expired records into data retained far longer than intended.
+- Two application versions are concurrently reading and writing under conflicting rules.
+- Reads succeed on a small partition yet fail or stall under real paging, consistency levels, and production load.
+- The old table was dropped before testing restore from backup.
 
-Để chuyển đổi an toàn cần có **ba cơ chế phối hợp**:
+Safe transitions require **three coordinated mechanisms**:
 
-1. **Sao lưu có thể khôi phục:** lưu được dữ liệu, schema và các thành phần cần thiết để tái tạo trạng thái phù hợp.
-2. **Xác minh kết quả:** chứng minh dữ liệu và truy vấn trong bảng mới đáp ứng các bất biến nghiệp vụ; không chỉ đếm tổng số bản ghi.
-3. **Phương án khôi phục khi lỗi:** biết lúc nào chỉ cần chuyển luồng đọc về bảng cũ, lúc nào phải đồng bộ dữ liệu ngược, và khi nào buộc phải restore từ backup.
+1. **Recoverable backups:** capture data, schemas, and artifacts needed to rebuild a consistent state.
+2. **Result verification:** prove that data and queries in the new table satisfy business invariants—never just count total rows.
+3. **Failure recovery plans:** know when merely flipping reads back to the old table works, when reverse data synchronization is needed, and when restoring from backup is mandatory.
 
-Bài này thuộc chương **Tiến hóa và di trú**, áp dụng cho dịch vụ sử dụng Spring Data Cassandra với repository, `CassandraTemplate` và truy vấn CQL. Các thao tác minh họa có tính vận hành; trước khi áp dụng phải kiểm chứng với **phiên bản Cassandra, driver và cấu hình cluster thực tế**.
+This lesson belongs to the **Evolution and Migration** chapter and applies to services using Spring Data Cassandra with repositories, `CassandraTemplate`, and CQL queries. Illustrated commands are operational in nature; verify them against your **actual Cassandra version, driver, and cluster configuration** before running.
 
-## 2. Một ví dụ xuyên suốt: đổi partition key theo ngày
+## 2. Running Example: Changing the Partition Key to Partition by Day
 
-### 2.1. Bảng cũ
+### 2.1. Old Table
 
-Dịch vụ đơn hàng hiện truy vấn tất cả đơn của một khách hàng trong một partition:
+An order service currently queries all orders of a customer inside one partition:
 
 ```sql
 CREATE TABLE commerce.orders_by_customer (
@@ -38,9 +38,9 @@ CREATE TABLE commerce.orders_by_customer (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-`customer_id` là partition key; `created_at`, `order_id` là clustering columns. Khi một khách hàng có số lượng đơn hàng rất lớn, partition có thể tăng kích thước và ảnh hưởng latency, compaction hoặc paging. Một hướng tiến hóa là chia partition theo ngày.
+`customer_id` is the partition key; `created_at` and `order_id` are clustering columns. When a customer accumulates huge order volumes, the partition grows large and hurts latency, compaction, or paging. One evolution path is splitting partitions by day.
 
-### 2.2. Bảng mới
+### 2.2. New Table
 
 ```sql
 CREATE TABLE commerce.orders_by_customer_day (
@@ -54,16 +54,16 @@ CREATE TABLE commerce.orders_by_customer_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Partition key mới là **(customer_id, order_day)**. Để suy ra `order_day` nhất quán, quy định lấy ngày theo UTC từ `created_at`:
+The new partition key is **(customer_id, order_day)**. To derive `order_day` deterministically, specify computing the UTC date from `created_at`:
 
 ```java
 LocalDate orderDay =
     createdAt.atZone(ZoneOffset.UTC).toLocalDate();
 ```
 
-Nếu một phần ứng dụng lấy ngày theo timezone của máy chủ, hàng có thời gian gần 00:00 có thể rơi vào partition khác. Cần kiểm thử với ngày cuối tháng, cuối năm và thời điểm chuyển múi giờ của những vùng có DST.
+If part of the application computes the date in the host server's local time zone, rows near `00:00` can land in different partitions. Test month-end, year-end, and DST transition timestamps in regions observing daylight saving time.
 
-Repository của bảng mới phải truy vấn đủ hai thành phần partition key, ví dụ:
+The new table's repository must query with both partition key components, for example:
 
 ```sql
 SELECT created_at, order_id, status, total
@@ -72,91 +72,91 @@ WHERE customer_id = ?
   AND order_day = ?;
 ```
 
-Một API cần đọc **nhiều ngày** phải truy vấn các partition ngày phù hợp và tổng hợp kết quả theo contract của ứng dụng; không mặc định có thể giữ nguyên truy vấn chỉ theo `customer_id` từ bảng cũ.
+An API needing to read **multiple days** must query the appropriate daily partitions and aggregate results per the application contract; do not assume you can keep the old single-`customer_id` query unchanged.
 
-### 2.3. Bất biến cần giữ
+### 2.3. Invariants to Preserve
 
-Đối với mỗi đơn hàng thuộc phạm vi migration, sau chuyển đổi phải thỏa:
+For every order within migration scope, after transition the following must hold:
 
-- Định danh logic `(customer_id, created_at, order_id)` duy nhất theo dữ liệu nguồn.
+- Logical identity `(customer_id, created_at, order_id)` is unique per source data.
 - `order_day = UTC_DATE(created_at)`.
-- `status`, `total` và các giá trị nghiệp vụ được chuyển đúng, kể cả `null` theo quy ước.
-- Những cập nhật và xóa xảy ra trong lúc migration không bị mất hoặc bị ghi đè bởi bản sao cũ.
-- Quy tắc TTL/hạn lưu trữ được giữ theo **thời điểm hết hạn**; không tự kéo dài tuổi thọ dữ liệu.
-- API truy vấn theo ngày trả đủ bản ghi, sắp xếp và paging đúng như contract mới.
-- Việc xác minh có thể lặp lại, truy vết được về release và tập dữ liệu đang so sánh.
+- `status`, `total`, and business attributes migrate accurately, including `null` per convention.
+- Updates and deletes occurring during migration are neither lost nor overwritten by stale copies.
+- TTL/retention rules preserve the **expiration instant** rather than unintentionally extending lifetime.
+- Day-partitioned query APIs return complete records, proper sort order, and paging per the new contract.
+- Verification is repeatable and traceable to the release and dataset under comparison.
 
-Đây là **tiêu chí chấp nhận** cần được viết trước khi tạo bảng mới. “Lệnh CQL không lỗi” chưa phải tiêu chí hoàn tất.
+These are **acceptance criteria** to write down before creating the new table. "Zero CQL errors" is not completion criteria.
 
-## 3. Phân biệt backup, bản sao trong migration và replica
+## 3. Distinguishing Backups, Migration Copies, and Replicas
 
-Ba khái niệm dễ bị nhầm:
+Three concepts are easily confused:
 
-| Khái niệm | Mục đích | Tại sao chưa đủ để phục hồi? |
+| Concept | Purpose | Why Is It Insufficient for Recovery? |
 | --- | --- | --- |
-| **Replica Cassandra** | Tăng độ sẵn sàng và đáp ứng consistency của dữ liệu đang hoạt động | Ghi sai, xóa sai và tombstone có thể lan tới replica |
-| **Bảng mới/dual-write** | Chuyển đổi mô hình truy vấn, duy trì dữ liệu ở hai schema trong giai đoạn quá độ | Logic backfill hoặc dual-write có thể gây sai lệch trên cả hai bảng |
-| **Backup độc lập** | Giữ một điểm dữ liệu có thể khôi phục, được bảo vệ khỏi xóa/sửa ngoài ý muốn | Cần schema, metadata, quy trình restore và kiểm chứng thực tế |
+| **Cassandra replicas** | Increase availability and meet consistency for live data | Bad writes, bad deletes, and tombstones replicate across replicas |
+| **New table / dual-write** | Transition query model, maintaining data in two schemas during transition | Bugs in backfill or dual-write can corrupt both tables |
+| **Independent backup** | Preserve a recoverable point-in-time copy protected from accidental deletes/edits | Requires schemas, metadata, restore procedures, and real restore tests |
 
-**Replication factor không phải chính sách backup.** Một bảng có RF=3 vẫn có thể mất dữ liệu về mặt logic nếu ứng dụng ghi sai vào cả ba replica. Ngược lại, backup chỉ tồn tại trên ổ đĩa của chính node đang chạy không bảo vệ được trước sự cố hủy node, mất volume hoặc mất cả datacenter.
+**Replication factor is not a backup policy.** A table with RF=3 can still suffer logical data loss if the application writes corrupted data to all three replicas. Conversely, backups sitting only on the running node's local disk do not protect against node destruction, volume loss, or datacenter outages.
 
-### 3.1. RPO và RTO
+### 3.1. RPO and RTO
 
-Trước migration phải thống nhất:
+Agree on these targets before migrating:
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận, ví dụ “không mất đơn hàng đã xác nhận” hoặc “chấp nhận mất tối đa một khoảng thời gian được phê duyệt”.
-- **RTO (Recovery Time Objective):** thời gian phục vụ lại nghiệp vụ sau sự cố, có tính tới tải backup, dựng schema, replay thay đổi, kiểm tra và chuyển routing.
+- **RPO (Recovery Point Objective):** maximum tolerable data loss, e.g., "zero lost confirmed orders" or "at most an approved time window."
+- **RTO (Recovery Time Objective):** time to restore business service after an incident, accounting for downloading backups, rebuilding schemas, replaying changes, validating, and switching routing.
 
-RPO bằng 0 không thể đạt chỉ bằng một snapshot chụp trước migration nếu trong lúc đó vẫn có ghi mới. Muốn không mất các ghi đã xác nhận, cần một cơ chế lưu vết/thay đổi có thể replay, hoặc một khoảng **dừng ghi có kiểm soát** ở thời điểm chốt dữ liệu, kèm kiểm chứng.
+Zero RPO cannot be achieved solely from a pre-migration snapshot if live writes continue during migration. Avoiding loss of acknowledged writes requires a replayable change log/stream, or a **controlled write-pause window** at the data cutover point with verification.
 
-## 4. Sao lưu Cassandra trước khi chuyển đổi
+## 4. Backing Up Cassandra Before Transitioning
 
-### 4.1. Snapshot SSTable bằng `nodetool`
+### 4.1. SSTable Snapshots via `nodetool`
 
-Cassandra hỗ trợ snapshot SSTable ở mức node. Có thể tạo snapshot cho bảng nguồn trước cutover:
+Cassandra supports node-level SSTable snapshots. You can snapshot the source table before cutover:
 
 ```text
-# Minh họa lệnh trên node Cassandra; kiểm tra nodetool help của phiên bản.
+# Illustrative commands on a Cassandra node; check nodetool help for your version.
 nodetool snapshot -t before_orders_day -cf orders_by_customer commerce
 
-# Kiểm tra danh sách snapshot được nhìn thấy tại node đó.
+# Check snapshots visible on that node.
 nodetool listsnapshots
 ```
 
-Trong nhiều phiên bản Cassandra, `nodetool snapshot` tạo hard link tới các SSTable và thường flush dữ liệu trong memtable trước khi chụp, trừ khi dùng tùy chọn bỏ flush. Snapshot gắn với **node và thư mục dữ liệu của node đó**; bản thân thao tác không chuyển dữ liệu sang nơi lưu trữ an toàn ở ngoài node.
+In many Cassandra versions, `nodetool snapshot` creates hard links to SSTables and normally flushes memtables beforehand unless configured not to flush. A snapshot lives on **that specific node and its data directory**; the command itself does not copy data off-node to safe storage.
 
-Đối với cluster nhiều node, cần thực hiện kế hoạch snapshot trên **những node cần thiết của cluster**, thu thập tất cả phần dữ liệu và metadata theo topology/replication. Không xem snapshot từ một node là bản sao đầy đủ của cả cluster. Một vòng snapshot trên nhiều node cũng **không phải transaction chụp toàn cluster tại cùng một thời điểm** khi vẫn có ghi liên tục.
+For multi-node clusters, execute the snapshot plan across **all required cluster nodes**, collecting all data segments and metadata per topology/replication. Never treat one node's snapshot as a complete cluster backup. A multi-node snapshot sweep is also **not an instantaneous cluster-wide atomic snapshot** while writes continue.
 
-Trong quy trình production:
+In production workflows:
 
-1. Kiểm tra đủ dung lượng và tình trạng disk/compaction trước snapshot; hard link có thể giữ các SSTable cũ và tăng lượng dữ liệu phải giữ khi compaction chạy.
-2. Ghi lại tag, keyspace/table, thời gian bắt đầu/kết thúc, node, datacenter, phiên bản Cassandra, topology và replication của keyspace.
-3. Tạo snapshot theo runbook phù hợp với phân bố replica.
-4. Sao chép nội dung snapshot và các metadata cần thiết ra kho backup **ngoài cluster**, có quyền và chính sách lưu trữ riêng.
-5. Tính checksum cho tệp và xác minh sau khi tải lên; áp dụng mã hóa, quyền truy cập, phiên bản hóa/khóa xóa phù hợp.
-6. Thử restore vào môi trường độc lập trước khi cho phép xóa bảng cũ.
+1. Check disk capacity and compaction state before snapshotting; hard links retain old SSTables and increase disk usage while compaction runs.
+2. Record tag, keyspace/table, start/end times, node, datacenter, Cassandra version, topology, and keyspace replication.
+3. Take snapshots per runbook aligned with replica distribution.
+4. Copy snapshot contents and required metadata to **off-cluster** backup storage with separate permissions and retention policies.
+5. Compute file checksums and verify after upload; apply appropriate encryption, access controls, and versioning/immutability locks.
+6. Test restoring into an isolated environment before allowing old-table deletion.
 
-Không chạy lệnh xóa snapshot ngay sau khi thấy upload thành công. Chỉ dọn bản lưu cục bộ theo chính sách sau khi kiểm chứng backup ở kho ngoài, nhu cầu giữ bản sao và dung lượng.
+Never delete local snapshots right after an upload reports success. Prune local snapshots per policy only after verifying off-cluster backups, copy counts, and disk capacity.
 
-### 4.2. Bảo vệ schema và thông tin phụ thuộc
+### 4.2. Protecting Schemas and Dependent Metadata
 
-Snapshot SSTable **không thay thế** bản sao cấu hình schema và khả năng tái tạo cluster. Cần giữ:
+SSTable snapshots **do not replace** schema configuration backups and cluster rebuild capability. Preserve:
 
-- CQL định nghĩa keyspace, replication, bảng, primary key, clustering order, TTL mặc định, indexes, materialized views hoặc user-defined types liên quan.
-- Phiên bản migration/schema, ứng dụng, Cassandra, driver và công cụ restore tương thích.
-- Topology/datacenter, RF, thông tin node/token khi cần cho chiến lược phục hồi cụ thể.
-- Quyền, role và cách cấp credential được bảo vệ; **không đưa mật khẩu bí mật vào backup manifest**.
-- Thông tin snapshot, checksums, đường dẫn object storage, encryption key reference, thời hạn giữ và người chịu trách nhiệm.
-- Checkpoint của quá trình backfill/dual-write và nhật ký biến đổi dữ liệu.
+- CQL definitions for keyspaces, replication, tables, primary keys, clustering orders, default TTLs, indexes, materialized views, and related user-defined types.
+- Compatible versions of migrations/schemas, application, Cassandra, drivers, and restore tools.
+- Topology/datacenter layout, RF, and node/token details where needed by your recovery strategy.
+- Secured roles, permissions, and credential provisioning procedures; **never place secret passwords inside backup manifests**.
+- Snapshot metadata, checksums, object storage paths, encryption key references, retention period, and owners.
+- Backfill/dual-write checkpoints and change-mutation logs.
 
-Với `cqlsh`, có thể xuất mô tả schema để lưu cạnh backup:
+With `cqlsh`, export schema descriptions alongside backups:
 
 ```text
 DESCRIBE KEYSPACE commerce;
 DESCRIBE TABLE commerce.orders_by_customer;
 ```
 
-`DESCRIBE` là lệnh của `cqlsh`, không phải CQL do driver thực thi. Có thể đối chiếu metadata trực tiếp qua `system_schema`:
+`DESCRIBE` is a `cqlsh` command, not driver-executed CQL. You can query metadata directly from `system_schema`:
 
 ```sql
 SELECT column_name, kind, position, type, clustering_order
@@ -165,19 +165,19 @@ WHERE keyspace_name = 'commerce'
   AND table_name = 'orders_by_customer';
 ```
 
-CQL schema xuất ra phải được kiểm tra cùng các file migration gốc. Nếu backup dữ liệu còn nhưng schema cũ, UUID bảng, kiểu UDT hoặc version không phù hợp, phục hồi có thể thất bại hoặc diễn giải sai dữ liệu.
+Verify exported CQL schemas against original migration files. If data backups survive while old schemas, table UUIDs, UDTs, or versions mismatch, recovery can fail or misinterpret data.
 
-### 4.3. Incremental backup và commit log: giới hạn cần hiểu
+### 4.3. Incremental Backups and Commit Logs: Limitations to Understand
 
-Ngoài snapshot, Cassandra có cơ chế incremental backups cho SSTable mới khi được bật. **Incremental backup không tự động đồng nghĩa point-in-time recovery**: nó không cung cấp một chuỗi giao dịch ứng dụng có thứ tự toàn cục và không tự chứa mọi thay đổi mới nhất đang nằm trong memtable/commit log tại một thời điểm bất kỳ.
+Beyond snapshots, Cassandra supports incremental backups of newly flushed SSTables when enabled. **Incremental backups do not automatically provide point-in-time recovery**: they do not provide a globally ordered application transaction stream and do not automatically contain every recent mutation still sitting in memtables/commit logs at an arbitrary instant.
 
-Nếu yêu cầu RPO thấp, có thể cần phối hợp snapshot, incremental SSTable backups, cơ chế lưu trữ và replay commit log được cấu hình đúng, cùng nhật ký nghiệp vụ/CDC hoặc cơ chế thay đổi riêng. Quy trình phục hồi tới một thời điểm cụ thể phải được xác nhận cho **phiên bản Cassandra đang dùng**; không giả định cứ có file commit log là có thể phát lại an toàn trên bất kỳ schema và topology nào.
+If a low RPO is required, you may need to combine snapshots, incremental SSTable backups, properly configured commit log archiving/replay, and business change logs/CDC. Any point-in-time recovery procedure must be validated for your **exact Cassandra version**; never assume having commit log files lets you replay safely across arbitrary schemas and topologies.
 
-Một số thay đổi trong migration (ví dụ đổi partition key, ghép/tách cột hoặc tính `order_day`) là **biến đổi logic**, không thể phục hồi chỉ bằng cách nạp lại byte SSTable vào bảng có schema khác. Khi đó cần khôi phục dữ liệu nguồn ở schema tương thích rồi chạy lại phép biến đổi đã kiểm chứng.
+Certain migration changes (such as changing partition keys, splitting/merging columns, or deriving `order_day`) are **logical transformations** that cannot be recovered merely by loading old SSTable bytes into a different-schema table. In such cases, restore source data under a compatible schema first, then re-run the verified transformation.
 
-### 4.4. Mẫu backup manifest
+### 4.4. Backup Manifest Template
 
-Có thể lưu một manifest không chứa secret cùng backup:
+Store a secret-free manifest alongside the backup:
 
 ```yaml
 release: orders-day-v2
@@ -193,112 +193,112 @@ cutover_checkpoint: not-yet-established
 restore_test: pending
 ```
 
-Các giá trị trên chỉ minh họa cấu trúc. Manifest thực tế cần danh sách node/SSTable/checksum và thông tin khôi phục cụ thể; không nên chỉ ghi `checksums: verified` mà không lưu bằng chứng kiểm tra.
+These values illustrate structure only. Real manifests need node/SSTable/checksum lists and concrete recovery details; never write `checksums: verified` without storing verification evidence.
 
-## 5. Kế hoạch migration có điểm dừng và tiêu chí quay lui
+## 5. Migration Plan with Stop Gates and Rollback Criteria
 
-Một lộ trình có thể kiểm soát được:
+A controllable roadmap:
 
 ```mermaid
 flowchart TD
-    A[Định nghĩa RPO/RTO và bất biến] --> B[Backup nguồn + xác minh restore]
-    B --> C[Tạo bảng mới và entity/repository tương ứng]
-    C --> D[Bật cập nhật hai đường hoặc change capture]
-    D --> E[Backfill có checkpoint và giới hạn tải]
-    E --> F[Đối soát dữ liệu và truy vấn]
-    F --> G{Đạt ngưỡng chấp nhận?}
-    G -- Không --> R[Giữ nguồn là chuẩn; sửa và backfill lại]
-    G -- Có --> H[Cutover luồng đọc theo feature flag]
-    H --> I[Quan sát, đối soát liên tục]
-    I --> J{Ổn định trong thời gian quan sát?}
-    J -- Không --> K[Chuyển về nguồn nếu vẫn đồng bộ]
-    J -- Có --> L[Chốt cutover; giữ nguồn và backup theo retention]
+    A[Define RPO/RTO and invariants] --> B[Back up source + verify restore]
+    B --> C[Create new table and matching entity/repository]
+    C --> D[Enable dual-path updates or change capture]
+    D --> E[Checkpointed, load-throttled backfill]
+    E --> F[Reconcile data and queries]
+    F --> G{Meets acceptance thresholds?}
+    G -- No --> R[Keep source authoritative; fix and re-backfill]
+    G -- Yes --> H[Feature-flagged read cutover]
+    H --> I[Monitor, continuous reconciliation]
+    I --> J{Stable through observation window?}
+    J -- No --> K[Revert to source if still synced]
+    J -- Yes --> L[Finalize cutover; retain source and backups per policy]
 ```
 
-Trình tự này nhấn mạnh **khả năng quay về**. Bảng nguồn vẫn là nguồn dữ liệu chuẩn trong giai đoạn đầu; không xóa bảng cũ ngay khi vài câu truy vấn trên bảng mới chạy được.
+This sequence emphasizes **reversibility**. The source table stays authoritative during initial phases; never drop the old table just because a few queries on the new table succeed.
 
 ### 5.1. Preflight
 
-Trước khi chạy backfill:
+Before running backfill:
 
-- Đóng băng phiên bản schema nguồn/đích cho release, ghi lại checksum của migration.
-- Xác định người sở hữu và quyền của tài khoản runtime, backfill và schema migration; runtime không nên có quyền DDL.
-- Kiểm tra topology, RF, consistency level, trạng thái node/replica, dung lượng disk, compaction và baseline p95/p99 latency.
-- Ước tính số partition, kích thước dữ liệu, bandwidth, tốc độ backfill, chi phí ghi hai bảng, TTL và tombstone.
-- Chọn nguồn sự thật cho dữ liệu đang cập nhật, cách lưu dấu xóa, cách phát hiện ghi một nhánh thành công một nhánh thất bại.
-- Xác định checkpoint an toàn, điều kiện tạm dừng và cách tiếp tục khi process backfill bị kill.
-- Kiểm tra backup độc lập và chạy ít nhất một thử nghiệm restore đáng tin cậy trước cutover.
+- Freeze source/target schema versions for the release and record migration checksums.
+- Define owners and permissions for runtime, backfill, and schema-migration accounts; runtime must not hold DDL privileges.
+- Inspect topology, RF, consistency levels, node/replica health, disk space, compaction, and p95/p99 latency baselines.
+- Estimate partition counts, data volume, bandwidth, backfill speed, dual-write cost, TTLs, and tombstones.
+- Choose the source of truth for live updates, deletion markers, and detection of split-brain/half-failed writes.
+- Define safe checkpoints, pause conditions, and resumption behavior if the backfill process is killed.
+- Verify off-cluster backups and execute at least one credible restore test before cutover.
 
-### 5.2. Dual-write không phải transaction đa bảng
+### 5.2. Dual-Write Is Not a Multi-Table Transaction
 
-Một cách chuyển đổi là ghi đồng thời bảng cũ và bảng mới. Tuy nhiên, hai lệnh ghi do ứng dụng phát đi **không tạo một transaction nghiệp vụ nguyên tử trải qua mọi partition/bảng** chỉ vì cùng nằm trong Spring service hoặc được gọi liên tiếp.
+One transition pattern writes to both old and new tables concurrently. However, two writes emitted by the application **do not form an atomic business transaction spanning all partitions/tables** simply by sitting inside one Spring service or running back-to-back.
 
-Ví dụ có ba kết quả cần xử lý:
+Consider three outcomes to handle:
 
-| Ghi bảng cũ | Ghi bảng mới | Ý nghĩa |
+| Old Table Write | New Table Write | Meaning |
 | --- | --- | --- |
-| Thành công | Thành công | Hai đường ghi đã báo thành công cho request này; vẫn cần xem consistency/semantics |
-| Thành công | Thất bại | Bảng mới thiếu thay đổi; cần retry hoặc reconciliation idempotent |
-| Thất bại | Thành công | Bảng mới có thay đổi chưa được ghi vào nguồn chuẩn; cần đối soát theo quyết định nguồn sự thật |
+| Succeeded | Succeeded | Both write paths reported success for this request; still check consistency/semantics |
+| Succeeded | Failed | New table lacks the change; requires idempotent retry or reconciliation |
+| Failed | Succeeded | New table holds a change missing from the authoritative source; reconcile per source-of-truth rules |
 
-Timeout càng khó: client không nhận được phản hồi **không chứng minh** ghi chưa được áp dụng. Cassandra thực thi ghi theo timestamp và consistency; các lần retry hoặc backfill có thể thắng/thua nhau theo last-write-wins. Một bản ghi backfill được ghi sau với timestamp mới có thể **ghi đè** thay đổi đang diễn ra ở bảng đích dù nó chứa giá trị cũ hơn về nghiệp vụ.
+Timeouts are trickier: a missing client response **does not prove** the write failed to apply. Cassandra applies writes by timestamp and consistency; retries or backfills can beat or lose to each other via last-write-wins. A backfill write arriving later with a newer timestamp can **overwrite** a live update in the target even though it holds an older business value.
 
-Vì vậy, cần một chiến lược cụ thể: idempotent key, ghi nhận thay đổi theo version/event, xử lý cập nhật/xóa có thứ tự nghiệp vụ, cơ chế đối soát và checkpoint. Nếu không có change capture đáng tin cậy, một phương án dễ kiểm chứng hơn là **dừng hoặc hạn chế ghi trong cửa sổ chốt cuối**, xử lý các delta còn lại, đối soát rồi mới cutover.
+Hence you need a concrete strategy: idempotent keys, versioned/event-based change capture, business-ordered updates/deletes, reconciliation, and checkpoints. Without reliable change capture, a more verifiable option is **pausing or restricting writes during a final lock window**, draining remaining deltas, reconciling, and then cutting over.
 
-Không coi `LOGGED BATCH` là transaction tổng quát cho nhiều bảng hay thay thế cho việc kiểm soát ordering, consistency và rollback nghiệp vụ. Nếu ứng dụng dùng CDC của Cassandra, phải xác minh tính năng được bật, cách tiêu thụ, retention, tính đầy đủ và khả năng replay theo thiết kế thực tế; CDC không mặc nhiên tồn tại cho mọi bảng.
+Never treat `LOGGED BATCH` as a general multi-table transaction or substitute for ordering, consistency, and business rollback controls. If using Cassandra CDC, verify that it is enabled, how it is consumed, retention, completeness, and replayability in your actual design; CDC is not automatically active for every table.
 
-### 5.3. Backfill phù hợp mô hình phân tán
+### 5.3. Distributed-Friendly Backfill
 
-Backfill phải đọc dữ liệu nguồn bằng cơ chế có thể bao phủ mọi partition mà không tạo truy vấn `ALLOW FILTERING` hoặc scan tự phát trong một request online. Tùy quy mô, có thể lập kế hoạch các token range, dùng công cụ bulk/data pipeline được phê duyệt hoặc danh sách partition key đáng tin cậy từ hệ thống nghiệp vụ.
+Backfill must read the source through a mechanism covering every partition without triggering `ALLOW FILTERING` or ad-hoc scans in an online request. Depending on scale, plan token ranges, use approved bulk/data pipelines, or use a reliable business partition-key catalog.
 
-Khi ghi bảng đích:
+When writing the target table:
 
-- Tính `order_day` trong UTC một cách xác định.
-- Dùng khóa idempotent `(customer_id, order_day, created_at, order_id)`.
-- Giới hạn concurrency, kích thước page, tốc độ đọc/ghi và retry.
-- Theo dõi tiến độ theo đơn vị xử lý có thể tiếp tục (token range/partition + checkpoint đủ chính xác).
-- Cân nhắc TTL còn lại, tombstone, dữ liệu đã bị xóa và quy tắc cập nhật.
-- Tránh `COUNT(*)` trên toàn bảng để đo tiến độ trong đường nóng; dùng metrics của job, sổ theo dõi partition và phép đối soát có kiểm soát.
+- Compute `order_day` in UTC deterministically.
+- Use the idempotent key `(customer_id, order_day, created_at, order_id)`.
+- Cap concurrency, page sizes, read/write rates, and retries.
+- Track progress in resumable work units (token range/partition + accurate checkpoints).
+- Account for remaining TTLs, tombstones, deleted rows, and update rules.
+- Avoid `COUNT(*)` across the entire table on the hot path to gauge progress; use job metrics, partition manifests, and controlled reconciliation.
 
-**Điểm tinh tế:** nếu bản ghi nguồn có TTL còn 30 phút mà backfill đặt lại TTL 30 ngày hoặc bỏ TTL, dữ liệu đích sẽ tồn tại sai quy định. Cần bảo toàn thời điểm hết hạn theo semantics yêu cầu. Với dữ liệu đã xóa, một bản ghi cũ từ snapshot có thể được phục hồi ngoài ý muốn nếu không xử lý tombstone/version và các cập nhật mới hơn.
+**Subtle trap:** if a source record has 30 minutes of TTL left and backfill resets a 30-day TTL or drops TTL entirely, target data outlives policy. Preserve expiration instants per required semantics. For deleted records, a stale snapshot row can resurrect deleted data unless tombstones/versions and newer updates are handled.
 
-## 6. Xác minh dữ liệu: nhiều lớp, không chỉ tổng số hàng
+## 6. Data Verification: Layered Checks Beyond Row Counts
 
-Không có một phép đếm nào thay thế được việc kiểm tra tính đúng đắn của toàn migration. Nên dùng các lớp xác minh từ rẻ tới sâu, với **phạm vi thời gian/checkpoint giống nhau**.
+No single count can replace full-migration correctness checks. Layer checks from cheap to deep using **the exact same time/checkpoint scope**.
 
-### 6.1. Lớp 1 — Schema và quyền
+### 6.1. Layer 1 — Schema and Permissions
 
-Sau khi tạo bảng mới:
+After creating the new table:
 
-- Đối chiếu tên cột, kiểu CQL, partition/clustering key và thứ tự với entity Java.
-- Xác nhận keyspace, replication, TTL mặc định, compaction và các lựa chọn schema liên quan.
-- Dùng role runtime thật để thử repository hoặc `CassandraTemplate` đọc/ghi dữ liệu cho phép; không cho role đó thao tác DDL.
-- Đối chiếu schema agreement theo cơ chế công cụ/driver phù hợp trước khi mở lưu lượng mới.
-- Chạy integration test cho query sử dụng đầy đủ partition key `(customer_id, order_day)`.
+- Cross-check column names, CQL types, partition/clustering keys, and ordering against the Java entity.
+- Confirm keyspace, replication, default TTL, compaction, and related schema options.
+- Exercise the real runtime role via repository or `CassandraTemplate` for permitted reads/writes; confirm that role cannot execute DDL.
+- Verify schema agreement via appropriate tooling/driver mechanisms before routing new traffic.
+- Run integration tests for queries supplying the full partition key `(customer_id, order_day)`.
 
-Sai schema là **blocker** đối với cutover, dù dữ liệu đã được copy.
+A schema mismatch is a hard **blocker** for cutover even if data was copied.
 
-### 6.2. Lớp 2 — Đếm theo nhóm có nghĩa nghiệp vụ
+### 6.2. Layer 2 — Business-Meaningful Grouped Counts
 
-Một nguồn xác minh hữu ích là đếm số đơn hàng theo customer và ngày UTC. Tuy nhiên, Cassandra không phải công cụ SQL analytics tự do: không nên chạy `GROUP BY` hoặc `COUNT(*)` toàn cluster qua một repository chỉ để kiểm migration.
+A helpful verification is counting orders per customer and UTC day. However, Cassandra is not an arbitrary SQL analytics engine: never run cluster-wide `GROUP BY` or `COUNT(*)` through a repository just to verify a migration.
 
-Thay vào đó, job đối soát đọc dữ liệu nguồn qua một cơ chế quét có kiểm soát, phát ra:
+Instead, a reconciliation job reads the source through a controlled scan, emitting:
 
 ```text
 (customer_id, UTC_DATE(created_at)) -> source_count
 ```
 
-và đọc từng partition ngày ở bảng đích để có:
+and reads each daily partition in the target table to obtain:
 
 ```text
 (customer_id, order_day) -> target_count
 ```
 
-Hai bộ kết quả chỉ so sánh được nếu dùng **cùng phạm vi dữ liệu tại checkpoint**. Nếu nguồn liên tục nhận ghi mới, một phép đếm trước và một phép đếm sau có thể lệch hợp lệ. Cần đóng băng phạm vi hoặc sử dụng version/watermark cùng nhật ký delta.
+The two sets are comparable only when scoped to **the exact same dataset at a checkpoint**. If the source continuously accepts new writes, before/after counts legitimately diverge. Freeze the scope or use watermarks/versions alongside a delta log.
 
-### 6.3. Lớp 3 — Đối chiếu từng khóa và giá trị
+### 6.3. Layer 3 — Per-Key and Value Reconciliation
 
-Định nghĩa bản ghi logic sau chuẩn hóa:
+Define a normalized logical record:
 
 ```text
 Identity = (customer_id, created_at, order_id)
@@ -311,84 +311,84 @@ CanonicalValue = (
 )
 ```
 
-Với mỗi khách hàng/ngày (hoặc từng batch trong token range):
+For each customer/day (or token-range batch):
 
-1. Đọc bản ghi nguồn trong phạm vi checkpoint, chuyển sang `CanonicalValue`.
-2. Đọc partition đích tương ứng, chuyển sang cùng dạng.
-3. So sánh **tập khóa**, phát hiện thiếu, thừa và trùng.
-4. Với khóa trùng, đối chiếu `status`, `total`, quy tắc `null`, TTL/hết hạn và version.
-5. Ghi một kết quả đối soát có checkpoint, thời gian, số lỗi và checksum; giữ danh sách khóa bất thường trong nơi được bảo vệ để sửa có chọn lọc.
+1. Read source records within checkpoint scope and convert to `CanonicalValue`.
+2. Read the corresponding target partition and convert to the same shape.
+3. Compare **key sets**, flagging missing, extra, and duplicate keys.
+4. For matching keys, compare `status`, `total`, `null` rules, TTL/expiration, and versions.
+5. Persist a reconciliation report with checkpoint, timestamp, error counts, and checksums; store anomalous key lists securely for targeted repair.
 
-Đối với giá trị tiền, `BigDecimal("20.0")` và `BigDecimal("20.00")` có thể bằng nhau về số học nhưng khác biểu diễn/scale. Phải định nghĩa canonicalization theo **nghĩa nghiệp vụ**, không hash trực tiếp chuỗi `toString()` của giá trị khi format khác nhau vẫn được chấp nhận.
+For monetary values, `BigDecimal("20.0")` and `BigDecimal("20.00")` are numerically equal yet have different string representations/scales. Define canonicalization by **business meaning**, rather than hashing raw `toString()` when equivalent formats differ.
 
-Với `timestamp`, tránh làm tròn không nhất quán giữa Java `Instant` và độ chính xác lưu của kiểu CQL. Cân nhắc chuẩn hóa về độ chính xác của Cassandra trước khi so sánh.
+For `timestamp`, avoid inconsistent rounding between Java `Instant` and CQL storage precision. Normalize to Cassandra's precision before comparing.
 
-### 6.4. Lớp 4 — Kiểm thử query, thứ tự và paging
+### 6.4. Layer 4 — Query, Sort Order, and Paging Tests
 
-CQL minh họa hai đường đọc:
+Illustrative CQL for both read paths:
 
 ```sql
--- V1: toàn bộ đơn hàng trong một partition của khách hàng.
+-- V1: all orders in one customer partition.
 SELECT created_at, order_id, status, total
 FROM commerce.orders_by_customer
 WHERE customer_id = ?;
 
--- V2: partition của đúng khách hàng và đúng ngày.
+-- V2: partition for the exact customer and day.
 SELECT created_at, order_id, status, total
 FROM commerce.orders_by_customer_day
 WHERE customer_id = ?
   AND order_day = ?;
 ```
 
-Kiểm thử phải kiểm tra:
+Tests must verify:
 
-- Đơn hàng nằm trước/sau 00:00 UTC rơi vào đúng partition ngày.
-- Hai khách hàng khác nhau không lẫn dữ liệu.
-- Thứ tự `created_at DESC` phù hợp với contract của từng partition; API nhiều ngày phải tổng hợp đúng.
-- Các trang có page size nhỏ không bỏ sót hoặc nhân đôi bản ghi khi dữ liệu ổn định.
-- Quy tắc `WHERE` đúng partition key; không dùng `ALLOW FILTERING` để bù đắp schema không phù hợp.
-- Consistency level đang dùng trong sản phẩm có đủ replica và độ trễ mong muốn ở môi trường kiểm chứng.
+- Orders just before/after `00:00` UTC land in the right daily partition.
+- Separate customers never leak into each other's results.
+- `created_at DESC` ordering matches each partition's contract; multi-day APIs merge cleanly.
+- Small page sizes neither drop nor duplicate rows on stable datasets.
+- `WHERE` predicates include the full partition key; never use `ALLOW FILTERING` to patch over a mismatched schema.
+- Production consistency levels deliver expected replica availability and latency in test environments.
 
-Paging state của Cassandra gắn với truy vấn và tham số cụ thể. Không chuyển paging state từ truy vấn bảng cũ sang bảng mới hoặc coi cursor giữa hai schema là tương đương; API cần chính sách reset/chuyển cursor khi cutover.
+Cassandra paging states are bound to specific queries and parameters. Never carry a paging state from an old-table query to a new-table query or assume cursors across two schemas are interchangeable; APIs need a cursor reset/translation policy at cutover.
 
-### 6.5. Lớp 5 — Kiểm tra vận hành
+### 6.5. Layer 5 — Operational Checks
 
-Để bảo đảm migration không gây suy giảm hiệu năng:
+To verify migration does not degrade performance:
 
-| Nhóm | Thước đo | Khi nào dừng/giảm tốc? |
+| Group | Metrics | When to Pause/Throttle? |
 | --- | --- | --- |
-| Backfill | Partition/giây, hàng/giây, backlog, checkpoint age | Hàng đợi tăng liên tục hoặc không có tiến độ |
-| Cassandra client | Request latency, timeout, retry, pool in-flight | Tăng rõ rệt so với baseline/SLO |
-| Cluster | CPU, disk, compaction, dropped messages, pending tasks | Cluster thiếu dung lượng hoặc compaction chậm kéo dài |
-| Độ đúng dữ liệu | Missing/extra/mismatch, độ trễ đồng bộ | Sai lệch vượt ngưỡng đã định |
-| API | Error rate, p95/p99, paging failures | Ảnh hưởng người dùng hoặc vi phạm SLO |
+| Backfill | Partitions/s, rows/s, backlog, checkpoint age | Queues climb steadily or progress stalls |
+| Cassandra client | Request latency, timeouts, retries, in-flight pool | Sharp rise above baseline/SLO |
+| Cluster | CPU, disk, compaction, dropped messages, pending tasks | Cluster low on capacity or prolonged compaction backlog |
+| Data correctness | Missing/extra/mismatch counts, sync lag | Drift breaches defined threshold |
+| API | Error rate, p95/p99, paging failures | User impact or SLO breach |
 
-Không dựa duy nhất vào `nodetool status` cho kết luận “cluster khỏe”. Node UP không chứng minh query theo phân vùng mới hoạt động đúng dưới tải.
+Never rely solely on `nodetool status` to declare the "cluster healthy." Nodes being `UP` does not prove new partitioned queries perform well under load.
 
-## 7. Ví dụ kiểm thử đối soát trong ứng dụng
+## 7. Application Reconciliation Test Example
 
-Một phép đối chiếu tích hợp có thể chạy với dữ liệu mẫu cố định. Dùng Spring Data repository cho từng entity/schema hoặc `CassandraTemplate`, tránh yêu cầu một entity Java ánh xạ đồng thời hai bảng có cấu trúc primary key khác nhau.
+An integration reconciliation check can run against a fixed sample fixture. Use dedicated Spring Data repositories per entity/schema or `CassandraTemplate`, avoiding mapping one Java entity simultaneously to two tables with different primary keys.
 
-Giả sử fixture:
+Suppose the fixture is:
 
-| customer_id | created_at UTC | order_id | Trạng thái |
+| customer_id | created_at UTC | order_id | Status |
 | --- | --- | --- | --- |
 | KH-01 | 2026-02-28 23:59:59 | UUID-A | PAID |
 | KH-01 | 2026-03-01 00:00:01 | UUID-B | NEW |
 | KH-02 | 2026-03-01 00:00:01 | UUID-C | PAID |
 
-Khi backfill xong, ít nhất phải có:
+After backfill finishes, at a minimum:
 
-- `(KH-01, 2026-02-28)` chứa `UUID-A`.
-- `(KH-01, 2026-03-01)` chứa `UUID-B`.
-- `(KH-02, 2026-03-01)` chứa `UUID-C`.
+- `(KH-01, 2026-02-28)` contains `UUID-A`.
+- `(KH-01, 2026-03-01)` contains `UUID-B`.
+- `(KH-02, 2026-03-01)` contains `UUID-C`.
 
-Một mẫu test không phụ thuộc vào thứ tự đọc:
+A test pattern independent of read order:
 
 ```java
 @Test
 void migrationDistributesOrdersIntoCorrectUtcDayPartitions() {
-    // Fixture đã được chuẩn bị bằng repository V1 trong Cassandra test.
+    // Fixture already prepared using V1 repository in test Cassandra.
     migrationBackfill.runForTestFixture();
 
     List<OrderByCustomerDay> feb28 =
@@ -411,194 +411,194 @@ void migrationDistributesOrdersIntoCorrectUtcDayPartitions() {
 }
 ```
 
-`OrderByCustomerDay`, `dayRepository` và `migrationBackfill` là các thành phần dự kiến của ví dụ, cần triển khai tương ứng với schema v2. Test này chỉ kiểm tra một lát cắt của dữ liệu; bộ test thực tế cần thêm hàng cập nhật sau backfill, xóa, TTL, retry và paging.
+`OrderByCustomerDay`, `dayRepository`, and `migrationBackfill` are the expected components in this example, implemented to match the v2 schema. This test checks only one slice; a real suite must add post-backfill updates, deletes, TTLs, retries, and paging.
 
-### 7.1. Thử sự cố chủ đích
+### 7.1. Intentional Fault Injection
 
-Một bộ thử nghiệm đáng tin cậy cần mô phỏng:
+A reliable test suite should simulate:
 
-1. **Dừng job sau một batch:** chạy lại không tạo kết quả sai hoặc ghi đè cập nhật mới.
-2. **Lỗi ghi v2 trong khi v1 thành công:** có tín hiệu lỗi và cơ chế reconciliation đưa hai bảng về trạng thái đã định.
-3. **Retry sau timeout không rõ kết quả:** không nhân đôi tác dụng phụ nghiệp vụ.
-4. **Sửa/xóa đơn trong khi backfill:** bảng đích nhận trạng thái mới nhất theo quy tắc đã công bố.
-5. **Khác timezone:** đơn gần nửa đêm UTC vẫn vào đúng partition.
-6. **Đổi schema một nửa:** ứng dụng mới không được cutover khi bảng đích chưa sẵn sàng.
-7. **Mất node hoặc giảm replica khả dụng:** hệ thống tạm dừng/giảm tốc theo threshold; không che lỗi consistency.
-8. **Phục hồi từ backup vào môi trường độc lập:** dữ liệu và CQL thực sự dùng lại được.
+1. **Stopping the job after one batch:** re-running produces no bad outputs and does not overwrite newer updates.
+2. **V2 write failure while V1 succeeds:** error signals fire and reconciliation converges both tables.
+3. **Retrying after an ambiguous timeout:** business side effects are never doubled.
+4. **Updating/deleting orders mid-backfill:** target reflects latest state per published rules.
+5. **Cross-timezone boundaries:** orders near UTC midnight land in the exact right partition.
+6. **Half-applied schema changes:** new app cannot cut over while target table is unready.
+7. **Node loss or reduced replica availability:** system pauses/throttles per thresholds without masking consistency errors.
+8. **Restoring from backup into an isolated environment:** data and CQL actually work end-to-end.
 
-Testcontainers một node phù hợp để kiểm tra mapping, CQL và backfill cơ bản. Các kiểm thử về quorum, replica lỗi và hiệu năng phân tán cần môi trường nhiều node với topology/RF phù hợp.
+Single-node Testcontainers suits basic mapping, CQL, and backfill tests. Testing quorums, failed replicas, and distributed performance requires a multi-node environment with representative topology/RF.
 
-## 8. Phương án xử lý khi migration lỗi
+## 8. Recovery Plans When Migration Fails
 
-Không phải lỗi nào cũng cần restore SSTable. Khả năng quay lui phụ thuộc vào **thời điểm cutover** và bảng nào còn chứa dữ liệu đầy đủ nhất.
+Not every failure requires SSTable restoration. Reversibility depends on **when cutover occurred** and which table still holds the most complete dataset.
 
-| Thời điểm/sự cố | Nguồn dữ liệu còn tin cậy? | Hành động an toàn ưu tiên |
+| Failure Timing / Scenario | Which Data Source Remains Trustworthy? | Priority Safe Action |
 | --- | --- | --- |
-| Backfill chưa xong, chưa đổi luồng đọc | V1 vẫn là nguồn chuẩn | Dừng/giảm backfill, sửa lỗi, chạy lại từ checkpoint |
-| V2 có sai lệch, ứng dụng vẫn dual-write và V1 đầy đủ | V1 còn hiện hành | Tắt đọc V2, đối soát delta, sửa/bổ sung V2 |
-| Đã đọc V2 nhưng vẫn ghi đủ vào V1 | V1 có thể còn cập nhật | Quay flag đọc về V1 sau khi xác minh đồng bộ và API contract |
-| Đã ngừng ghi V1, chỉ V2 nhận ghi mới | V1 đã **cũ** | Không chuyển về V1 trực tiếp; cần reverse sync/replay có kiểm soát |
-| Migration làm sai hoặc xóa dữ liệu nguồn | Cần backup + change log phù hợp | Cô lập tác động, chọn mốc restore, khôi phục và đối soát |
-| Sai role/permission hoặc schema chưa hoàn tất | Dữ liệu có thể còn nguyên | Sửa quyền/schema/triển khai; kiểm tra trước khi quyết định restore |
-| Độ trễ tăng do partition nóng | Dữ liệu có thể vẫn đúng | Giảm tải/backfill, điều tra query/partition và health |
+| Backfill incomplete, reads not switched | V1 remains authoritative | Stop/throttle backfill, fix bug, resume from checkpoint |
+| V2 has drift while dual-write active and V1 complete | V1 remains current | Disable V2 reads, reconcile deltas, fix/repair V2 |
+| Reading V2 while still writing fully to V1 | V1 remains up to date | Flip read flag back to V1 after verifying sync and API contract |
+| Stopped writing V1; only V2 receives new writes | V1 is **stale** | Do not switch straight back to V1; run controlled reverse sync/replay |
+| Migration corrupted or deleted source data | Requires backups + matching change logs | Isolate blast radius, choose restore point, restore, and reconcile |
+| Wrong role/permissions or incomplete schema | Data may still be intact | Fix permissions/schema/deploy; inspect before deciding to restore |
+| Latency spike from hot partition | Data may still be accurate | Throttle load/backfill; investigate query/partition and cluster health |
 
-**Quay lui code** và **phục hồi dữ liệu** không phải một thao tác. Feature flag đổi chiều đọc chỉ an toàn khi bảng được quay về có mọi thay đổi cần thiết của khoảng thời gian đã chạy bảng mới.
+**Code rollback** and **data recovery** are not the same operation. A feature flag flipping reads back is only safe when the target fallback table holds every change from the period the new table served traffic.
 
-### 8.1. Fail trước cutover
+### 8.1. Failure Before Cutover
 
-Nếu V1 vẫn nhận tất cả ghi chuẩn và chỉ có V2 đang backfill:
+If V1 still receives all authoritative writes and V2 is only backfilling:
 
-1. Dừng backfill hoặc chuyển sang chế độ không ghi thêm.
-2. Ghi checkpoint cuối, lỗi và batch nào chưa xác minh.
-3. Xác nhận V1 không bị ảnh hưởng; kiểm tra một số truy vấn đại diện và metric.
-4. Sửa phép chuyển đổi hoặc làm sạch dữ liệu lỗi ở V2 theo phạm vi đã xác định.
-5. Chạy lại phần có thể idempotent và đối soát từ checkpoint.
+1. Stop backfill or switch to read-only/no-write mode.
+2. Record final checkpoints, errors, and unverified batches.
+3. Confirm V1 is unaffected; verify key queries and metrics.
+4. Fix the transformation logic or clean bad V2 rows within the identified scope.
+5. Re-run idempotent ranges and reconcile from checkpoint.
 
-Trong kịch bản này, không cần nạp lại snapshot chỉ vì V2 sai. V1 vẫn là nguồn chính xác hơn.
+In this scenario, there is no need to restore snapshots just because V2 is wrong. V1 remains the accurate source.
 
-### 8.2. Fail sau khi đọc V2
+### 8.2. Failure After Switching Reads to V2
 
-Nếu V1 và V2 vẫn nhận đầy đủ thay đổi:
+If both V1 and V2 still received complete updates:
 
-1. Ngừng chuyển thêm lưu lượng sang V2.
-2. Kiểm tra độ trễ đồng bộ, các sự kiện chưa xử lý và độ đầy đủ của V1.
-3. Chuyển luồng đọc về V1 qua feature flag/rollout có kiểm soát.
-4. Đối soát lỗi đã gây ra ở V2 trước lần cutover tiếp theo.
+1. Stop routing further traffic to V2.
+2. Inspect sync lag, unprocessed events, and V1 completeness.
+3. Revert the read path to V1 via feature flag/controlled rollout.
+4. Reconcile whatever bug affected V2 before attempting cutover again.
 
-Nếu trước đó đã tắt ghi V1, bước 2 **bắt buộc** phải có reverse sync, replay log hoặc cơ chế khác đưa các thay đổi mới về V1. Chỉ đổi biến cấu hình về bảng cũ lúc này có thể làm “mất” các đơn hàng được ghi sau cutover, dù chúng vẫn tồn tại ở V2.
+If V1 writes were already disabled earlier, step 2 **must** perform reverse sync, log replay, or another mechanism to bring new mutations back to V1. Simply flipping a config flag back to the old table at that point would "lose" post-cutover orders even though they exist in V2.
 
-### 8.3. Fail sau khi đã xóa hoặc làm hỏng nguồn
+### 8.3. Failure After Deleting or Corrupting the Source
 
-Đây là tình huống phải cân nhắc restore:
+This is when restore must be considered:
 
-1. **Cô lập nguồn gây lỗi:** dừng migration job hoặc writer đang ghi sai; cân nhắc đóng băng một phần ghi để không tiếp tục phá dữ liệu.
-2. **Bảo toàn bằng chứng:** giữ log, checkpoint, metadata schema, tập SSTable và thông tin thời điểm phát hiện.
-3. **Xác định điểm phục hồi:** snapshot hoặc tập backup gần nhất được xác minh, cộng delta/commit log/event nếu có khả năng replay đáng tin cậy.
-4. **Khôi phục vào môi trường độc lập** hoặc đích được thiết kế để tránh ghi đè dữ liệu mới hơn.
-5. **Kiểm tra schema và dữ liệu:** đối chiếu partition, TTL, tombstone, trạng thái cập nhật/xóa, tính đúng nghiệp vụ và tính nhất quán đọc.
-6. **Khôi phục các thay đổi sau mốc snapshot** theo thứ tự và ngữ nghĩa phù hợp để đạt RPO đã cam kết.
-7. **Chuyển traffic sau khi đạt gate:** chỉ đưa API trở lại khi kết quả và latency đạt yêu cầu, có khả năng quay lui nếu phát hiện vấn đề.
+1. **Isolate the faulty writer:** halt migration jobs or misbehaving writers; consider freezing partial writes to stop further corruption.
+2. **Preserve evidence:** retain logs, checkpoints, schema metadata, SSTables, and discovery timestamps.
+3. **Determine the recovery point:** most recent verified snapshot or backup set, plus deltas/commit logs/events if reliably replayable.
+4. **Restore into an isolated environment** or a target designed to avoid overwriting newer records.
+5. **Verify schema and data:** check partitions, TTLs, tombstones, update/delete states, business correctness, and read consistency.
+6. **Replay post-snapshot changes** in proper order and semantics to hit committed RPO.
+7. **Restore traffic after passing gates:** reopen APIs only once outputs and latency pass, keeping rollback ready if issues appear.
 
-Không nạp trực tiếp SSTable cũ vào bảng đang tiếp tục nhận ghi mới khi chưa phân tích timestamp, tombstone, TTL và schema. Dữ liệu cũ có thể không thắng/không thua ghi mới theo cách ứng dụng mong đợi, và việc khôi phục có thể vô tình tái xuất hiện dữ liệu đã bị xóa.
+Never load old SSTables directly into a live table receiving new writes without analyzing timestamps, tombstones, TTLs, and schemas. Restored cells may win or lose against new writes unexpectedly, and restoring can accidentally resurrect deleted rows.
 
-## 9. Thực hành restore snapshot vào môi trường cô lập
+## 9. Practicing Snapshot Restores in an Isolated Environment
 
-Snapshot trên node là các file SSTable và cần được phục hồi theo cách phù hợp phiên bản. Một lộ trình an toàn về mặt nguyên tắc:
+Node snapshots are SSTable files and must be restored in a version-appropriate way. A principled safe procedure:
 
-### Bước 1 — Dựng môi trường tương thích
+### Step 1 — Stand Up a Compatible Environment
 
-Dùng cluster restore được cô lập, với phiên bản Cassandra/công cụ phù hợp, schema/keyspace đúng và cấu hình replication được đánh giá. Không cho job/backfill production tự động kết nối vào cluster này.
+Use an isolated restore cluster with matching Cassandra/tooling versions, exact keyspaces/schemas, and evaluated replication settings. Never let production jobs or backfills connect to this cluster automatically.
 
-### Bước 2 — Kiểm tra backup
+### Step 2 — Inspect the Backup
 
-Đọc manifest, danh sách node, thời điểm chụp, cấu trúc schema và checksums. Tải các SSTable từ kho ngoài và xác minh toàn vẹn. Nếu thiếu tệp hoặc schema không tương thích, đánh dấu restore chưa đủ dữ liệu; không cho phép dùng kết quả để quyết định cutover.
+Read the manifest, node list, snapshot timestamp, schema structure, and checksums. Download SSTables from off-cluster storage and verify integrity. If files are missing or schemas mismatch, mark the restore incomplete; never approve cutover based on incomplete restore tests.
 
-### Bước 3 — Tái tạo schema nguồn
+### Step 3 — Recreate the Source Schema
 
-Khôi phục schema của bảng **theo phiên bản backup**. Nếu muốn chuyển sang schema V2, nên khôi phục bảng V1 ở nơi tương thích trước rồi thực hiện migration logic từ V1 → V2; chỉ đổi tên bảng không đảm bảo dữ liệu SSTable chứa đúng partition/clustering keys mới.
+Restore the table schema **matching the backup version**. To move to V2 schema, restore V1 in a compatible environment first and then run the logical V1 -> V2 migration; merely renaming a table will not make SSTable bytes match new partition/clustering keys.
 
-### Bước 4 — Nạp SSTable bằng công cụ phù hợp
+### Step 4 — Load SSTables Using the Right Tooling
 
-Tùy kịch bản và phiên bản Cassandra, có thể dùng quy trình dựa trên `sstableloader` để bulk load SSTable vào cluster đích, hoặc một quy trình phục hồi SSTable/node-local phù hợp với topology được kiểm soát (có thể liên quan `nodetool refresh`). Hai phương án có điều kiện sử dụng khác nhau; **không** sao chép file vào thư mục dữ liệu node bất kỳ rồi giả định driver nhận được dữ liệu đúng.
+Depending on your scenario and Cassandra version, use an `sstableloader`-based workflow to bulk-load SSTables into the target cluster, or a controlled node-local SSTable recovery procedure suited to the topology (potentially involving `nodetool refresh`). Each method has distinct preconditions; **never** copy files into an arbitrary node's data directory and assume the driver will read them properly.
 
-Cần tuân thủ tài liệu restore của bản Cassandra đang chạy, bao gồm cấu trúc đường dẫn keyspace/table, loại SSTable, quyền file, schema và tương thích phiên bản. Việc phục hồi node thay thế, cluster mới và phục hồi một bảng đơn lẻ thường có các bước khác nhau.
+Follow the restore documentation for your running Cassandra version, including keyspace/table directory layouts, SSTable formats, file permissions, schemas, and version compatibility. Replacing a node, building a new cluster, and restoring a single table typically involve different steps.
 
-### Bước 5 — Xác minh restore từ phía ứng dụng
+### Step 5 — Verify Restore from the Application Side
 
-Kết nối bằng một tài khoản chỉ đọc phù hợp và dùng repository/`CassandraTemplate`/CQL để:
+Connect using an appropriate read-only account and use repositories/`CassandraTemplate`/CQL to:
 
-- Truy vấn theo partition key nguồn.
-- Kiểm tra tập khóa và giá trị logic theo checkpoint đã chọn.
-- Thử những hàng đã cập nhật, xóa hoặc dùng TTL.
-- Kiểm tra lược đồ, consistency level và paging.
-- So sánh checksum/manifest với kết quả dự kiến, ghi chênh lệch để xử lý.
+- Query by source partition keys.
+- Verify logical key sets and values against the chosen checkpoint.
+- Inspect updated, deleted, and TTL-bearing rows.
+- Verify schemas, consistency levels, and paging.
+- Compare checksums/manifests against expectations and log any discrepancies for triage.
 
-Một restore “tải SSTable thành công” nhưng ứng dụng không đọc đúng vẫn là restore chưa đạt.
+A restore where "SSTables loaded cleanly" yet the application reads wrong data is still a failed restore.
 
-### Bước 6 — Quyết định khả năng đưa vào sử dụng
+### Step 6 — Decide Readiness for Production Use
 
-Sau khi áp dụng các thay đổi hậu snapshot có thể replay, so sánh dữ liệu theo điểm phục hồi thực tế với RPO/SLO và phê duyệt cutover. Đo RTO **từ lúc sự cố được xác định tới khi dịch vụ hoạt động trở lại**, không chỉ thời gian chạy công cụ nạp dữ liệu.
+After replaying post-snapshot changes, compare data at the actual recovery point against RPO/SLO and approve cutover. Measure RTO **from incident detection until the service returns to operation**, not merely data-loading tool runtime.
 
-Nếu không có log/delta để tái hiện các ghi mới, phải công bố rõ phạm vi dữ liệu còn thiếu theo thời điểm backup; không được tuyên bố khôi phục hoàn toàn từ snapshot cũ.
+If no logs/deltas exist to replay newer writes, explicitly publish the missing data window relative to backup time; never claim complete recovery from an old snapshot alone.
 
-## 10. Tình huống đặc biệt: TTL, tombstone và timestamp
+## 10. Special Cases: TTL, Tombstones, and Timestamps
 
 ### 10.1. TTL
 
-Ví dụ nguồn lưu một sự kiện với TTL 7 ngày. Sau 6 ngày, backfill ghi sang V2 với TTL 7 ngày từ đầu. Dữ liệu ở V2 sẽ tồn tại **thêm nhiều ngày** so với chính sách nguồn.
+Suppose the source stores an event with a 7-day TTL. After 6 days, backfill writes it to V2 with a fresh 7-day TTL. V2 data will survive **several extra days** beyond source policy.
 
-Phương án phù hợp tùy nghiệp vụ:
+Choose a business-appropriate solution:
 
-- Lưu `expiresAt` làm metadata nghiệp vụ để tính TTL còn lại khi ghi V2.
-- Hoặc trích xuất TTL còn lại ở nguồn nếu CQL và kiểu dữ liệu cho phép, cân nhắc thời gian trôi giữa đọc và ghi.
-- Nếu cột không có TTL hoặc hết hạn riêng theo cột, thiết kế canonicalization tương ứng.
-- Đối chiếu các trường hợp sắp hết hạn và đã hết hạn; tránh “hồi sinh” dữ liệu.
+- Store `expiresAt` as business metadata to compute remaining TTL when writing V2.
+- Or extract remaining TTL from the source where CQL and column types permit, accounting for elapsed time between read and write.
+- When columns lack TTLs or expire independently per column, design canonicalization accordingly.
+- Reconcile soon-to-expire and already-expired cases; avoid "resurrecting" records.
 
-Cassandra TTL có độ chính xác và ngữ nghĩa cụ thể theo cột/row; đọc `TTL(column)` có thể giúp kiểm tra tình huống phù hợp, nhưng không áp dụng tùy tiện cho primary-key columns và không tự đủ để xây một chương trình migration tổng quát.
+Cassandra TTLs carry specific precision and per-column/row semantics; reading `TTL(column)` helps inspect applicable cases, yet cannot be applied arbitrarily to primary-key columns and is not enough on its own to build a generic migration tool.
 
-### 10.2. Xóa và tombstone
+### 10.2. Deletes and Tombstones
 
-Cassandra dùng tombstone để biểu diễn xóa. Một backup hoặc bản sao trước thời điểm xóa có thể còn chứa giá trị cũ; restore hay backfill không hiểu mốc xóa có thể đưa giá trị đó trở lại.
+Cassandra uses tombstones to represent deletes. A backup or copy taken before a delete still holds the old value; restores or backfills unaware of delete markers can bring that value back.
 
-Cần xem xét:
+Account for:
 
-- Thời điểm/timestamp của ghi và xóa.
-- Các sự kiện xóa trong giai đoạn dual-write.
-- Khả năng replay hay đối soát xóa từ nguồn sự thật.
-- Cấu hình retention/gc grace, repair và quy trình backup/restore.
+- Timestamps of writes and deletes.
+- Delete events occurring during dual-write.
+- Ability to replay or reconcile deletes from the source of truth.
+- Retention/`gc_grace_seconds`, repair, and backup/restore configurations.
 
-Không tự điều chỉnh `gc_grace_seconds` hay dùng `nodetool repair` như mẹo chung để giải quyết mọi sai lệch. Hai cơ chế có mục đích và hệ quả vận hành riêng; phải có runbook dựa trên phiên bản và topology thực tế.
+Never tweak `gc_grace_seconds` or run `nodetool repair` as a blanket trick for every discrepancy. Both mechanisms serve specific purposes with operational consequences; follow a runbook tailored to your real version and topology.
 
-### 10.3. Last-write-wins và backfill ghi đè dữ liệu mới
+### 10.3. Last-Write-Wins and Backfill Overwriting Newer Data
 
-Cassandra phân giải nhiều thay đổi theo timestamp; nếu backfill lấy giá trị cũ từ V1 rồi ghi lên V2 với timestamp mới hơn update đang được ứng dụng ghi, V2 có thể bị **regression**. Việc xử lý cần một chính sách đồng bộ có thứ tự và idempotent theo version dữ liệu, hoặc freeze/delta catch-up được xác minh; không chỉ tăng số lần retry.
+Cassandra resolves conflicting mutations by timestamp; if backfill reads an older value from V1 and writes to V2 with a timestamp newer than a live application update, V2 can **regress**. Handling this requires ordered, idempotent synchronization by data version, or a verified write-freeze/delta catch-up—not merely adding retries.
 
-Một câu lệnh `INSERT` báo thành công không chứng minh giá trị đọc lại là mới nhất về nghiệp vụ. Vì vậy, đối soát các trường có thể cập nhật thường xuyên quan trọng như đối soát số hàng.
+A single `INSERT` returning success does not prove the stored value is the newest business state. Reconciling frequently updated fields is just as important as reconciling row counts.
 
-## 11. Ma trận kiểm thử kế hoạch phục hồi
+## 11. Recovery Plan Test Matrix
 
-| Kịch bản | Bằng chứng cần thu | Kết quả chấp nhận |
+| Scenario | Evidence to Collect | Acceptance Outcome |
 | --- | --- | --- |
-| Backup ngay trước migration | Manifest, schema, SSTable checksums | Có thể truy xuất các bản sao cần thiết ở kho độc lập |
-| Restore thử nghiệm | Thời gian hoàn tất, dữ liệu, query check | Ứng dụng đọc được dữ liệu theo RPO/RTO |
-| Job backfill bị dừng | Checkpoint, dữ liệu hai bảng | Chạy lại không ghi đè giá trị mới |
-| Dual-write V1 thành công, V2 thất bại | Log sự kiện/reconciliation | V2 được bù dữ liệu hoặc dừng cutover |
-| Sai timezone ở mốc 00:00 | So sánh khóa ở hai ngày | Phát hiện và sửa partition sai |
-| Có UPDATE/DELETE giữa backfill | Version/tombstone và key diff | Không “hồi sinh” hay ghi đè dữ liệu đã cập nhật |
-| Đọc V2 thất bại sau cutover | Feature flag và đồng bộ V1 | Quay về V1 **chỉ khi** V1 đủ dữ liệu |
-| Snapshot cũ hơn ghi gần nhất | Cutover watermark và delta log | Replay đầy đủ trong giới hạn RPO |
-| Cluster mất replica với CL QUORUM | Node/driver/server metrics | Quy trình tạm dừng đúng, không coi node UP là đủ |
-| Tải cao khi đối soát | p95/p99, compaction, disk | Throttle/stop theo threshold, không ảnh hưởng SLO |
+| Backup right before migration | Manifest, schema, SSTable checksums | Required copies retrievable from off-cluster storage |
+| Test restore | Completion time, data parity, query checks | App reads data meeting RPO/RTO |
+| Backfill job halted | Checkpoints, data across both tables | Re-run never overwrites newer values |
+| Dual-write V1 succeeds, V2 fails | Event/reconciliation logs | V2 gets repaired or cutover halts |
+| Timezone bug at `00:00` boundary | Key comparison across two days | Mis-partitioned records detected and fixed |
+| UPDATE/DELETE during backfill | Versions/tombstones and key diffs | Zero resurrected or overwritten updates |
+| V2 reads fail post-cutover | Feature flag and V1 sync state | Revert to V1 **only when** V1 holds complete data |
+| Snapshot older than recent writes | Cutover watermark and delta logs | Full replay within RPO |
+| Cluster loses replica under QUORUM | Node/driver/server metrics | Process pauses cleanly; UP nodes alone never assumed sufficient |
+| High load during reconciliation | p95/p99, compaction, disk | Throttles/stops at thresholds without breaching SLOs |
 
-Với bài học tích hợp, có thể bắt đầu từ một keyspace Testcontainers cô lập, sau đó chuyển sang staging nhiều node khi muốn kiểm tra replication, consistency và restore topology. Chỉ test trên vài bản ghi không đủ đánh giá thời gian khôi phục dữ liệu lớn.
+For integration exercises, start in an isolated Testcontainers keyspace, then move to multi-node staging when verifying replication, consistency, and restore topology. Testing on just a handful of rows cannot estimate recovery times for large datasets.
 
-## 12. Quyết định Go/No-Go trước khi xóa bảng cũ
+## 12. Go/No-Go Decision Before Dropping the Old Table
 
-Không nên xóa bảng nguồn cho tới khi **mọi điều kiện** sau được đáp ứng:
+Never delete the source table until **every single condition** below is met:
 
-- [ ] Backup nguồn đã nằm ngoài cluster, có checksums/manifest và kiểm thử restore thành công.
-- [ ] Schema V2 được lưu trong migration versioned; keyspace, RF, partition/clustering key đúng.
-- [ ] Backfill có checkpoint và hoàn tất theo phạm vi được xác định.
-- [ ] Các ghi, cập nhật và xóa xảy ra trong migration đã được đối soát, không còn khoảng delta chưa xử lý.
-- [ ] Đối chiếu tập khóa và giá trị theo từng partition/ngày đạt ngưỡng chấp nhận; trường hợp sai lệch đã được xử lý.
-- [ ] TTL, null, decimal, timestamp, tombstone và dữ liệu legacy đã được kiểm tra.
-- [ ] Truy vấn repository, `CassandraTemplate` và `@Query` mới chạy đúng, không lọc phân tán tùy tiện.
-- [ ] Paging, thứ tự, consistency và latency được kiểm chứng với dữ liệu/tải đại diện.
-- [ ] Luồng đọc V2 ổn định trong khoảng quan sát đã định, không có lỗi tăng bất thường.
-- [ ] Biết rõ sau khi dừng ghi V1 có thể quay về bằng cách nào và mất bao lâu.
-- [ ] RPO/RTO được đo hoặc ước lượng từ một **diễn tập có bằng chứng**, không chỉ là mục tiêu trên giấy.
-- [ ] Có phê duyệt release, lịch giữ backup và kế hoạch dọn schema/credential tạm thời.
+- [ ] Source backups reside off-cluster with checksums/manifests and a verified test restore.
+- [ ] V2 schema is stored in versioned migrations; keyspace, RF, and partition/clustering keys are exact.
+- [ ] Backfill is checkpointed and finished for the defined scope.
+- [ ] Creates, updates, and deletes during migration are reconciled with zero unresolved delta gaps.
+- [ ] Per-partition/day key and value comparisons pass thresholds; anomalies are resolved.
+- [ ] TTLs, nulls, decimals, timestamps, tombstones, and legacy records have been checked.
+- [ ] New repository, `CassandraTemplate`, and `@Query` queries behave properly without arbitrary distributed filtering.
+- [ ] Paging, ordering, consistency, and latency are verified under representative data and load.
+- [ ] V2 read path stayed stable through the observation window with no abnormal error spikes.
+- [ ] It is clearly documented how to revert after stopping V1 writes and how long recovery takes.
+- [ ] RPO/RTO were measured or estimated from an **evidenced drill**, not just paper targets.
+- [ ] Release approval, backup retention schedule, and temporary schema/credential cleanup plans are ready.
 
-Nếu một điều kiện chưa đạt, tiếp tục giữ V1 trong trạng thái được bảo vệ hoặc trì hoãn bước phá hủy. Với hệ thống lớn, chi phí giữ bảng cũ thêm một khoảng thời gian thường dễ kiểm soát hơn nguy cơ mất dữ liệu không thể tái tạo.
+If any criterion fails, keep V1 protected or postpone destructive cleanup. For large systems, the cost of retaining the old table a bit longer is far easier to manage than unrecoverable data loss.
 
-## 13. Checklist vận hành ngắn gọn khi có sự cố
+## 13. Brief Incident-Response Operational Checklist
 
-1. **Dừng tác nhân gây lỗi:** tạm dừng migration/backfill hoặc writer liên quan; ghi lại checkpoint và phiên bản.
-2. **Xác định nguồn chuẩn:** V1 còn được cập nhật? V2 đã nhận ghi mới một mình? Có CDC/event log để replay không?
-3. **Phân loại:** lỗi query/schema, sai dữ liệu logic, mất dữ liệu vật lý, thiếu replica/consistency hay lỗi quyền.
-4. **Chọn nhánh xử lý:** sửa và chạy lại backfill; quay read flag nếu V1 còn đầy đủ; reverse sync; hoặc restore từ backup độc lập.
-5. **Xác minh điểm phục hồi:** dữ liệu, schema, TTL/tombstone, quyền, latency, paging và ngưỡng RPO/RTO.
-6. **Mở lưu lượng có kiểm soát:** quan sát error rate, độ trễ, sai lệch và khả năng tiếp tục phục hồi.
-7. **Lưu báo cáo:** nguyên nhân, dữ liệu bị ảnh hưởng, thời gian, thay đổi thực hiện và hành động phòng ngừa.
+1. **Stop the faulty actor:** pause relevant migration/backfill jobs or writers; record checkpoints and versions.
+2. **Identify the authoritative source:** is V1 still updated? Did V2 take new writes alone? Is there a CDC/event log to replay?
+3. **Classify the failure:** query/schema error, logical data error, physical data loss, replica/consistency shortage, or permission error.
+4. **Choose the recovery branch:** fix and re-run backfill; flip read flag back if V1 is complete; reverse sync; or restore from off-cluster backup.
+5. **Verify the recovery point:** data, schemas, TTLs/tombstones, permissions, latency, paging, and RPO/RTO thresholds.
+6. **Reopen traffic gradually:** watch error rates, latency, drift, and ongoing recoverability.
+7. **Write the postmortem:** root cause, impacted data, timeline, applied changes, and preventive actions.
 
-**Ghi nhớ:** trong Cassandra, có replica và có snapshot chưa đủ để bảo đảm phục hồi. Một migration an toàn phải xác minh dữ liệu **theo khóa truy vấn và mốc thay đổi**, giữ nguồn chuẩn cho tới khi cutover ổn định, và có thử nghiệm restore từ backup độc lập. Spring Data Cassandra giúp xây entity/repository/CQL nhưng không thay thế chính sách backup, kiểm chứng consistency và quy trình khôi phục dữ liệu của hệ phân tán.
+**Key takeaway:** In Cassandra, having replicas and snapshots alone does not guarantee recoverability. A safe migration must verify data **by query keys and change watermarks**, keep the authoritative source until cutover stabilizes, and validate restores from off-cluster backups. Spring Data Cassandra helps build entities, repositories, and CQL, yet it does not replace distributed backup policies, consistency verification, or data-recovery runbooks.

@@ -1,77 +1,77 @@
-﻿# Danh tính người dùng, principal và chỉ mục tìm phiên
+﻿# User Identity, Principal, and Session Lookup Index
 
-Trong một ứng dụng Spring Session, một người dùng có thể tạo nhiều phiên trên nhiều trình duyệt hoặc thiết bị. Khi cần xem người dùng đang có những phiên nào, giới hạn số phiên đồng thời hoặc đăng xuất khỏi tất cả thiết bị, ứng dụng cần một cách liên kết **danh tính đã xác thực** với các phiên đang được lưu. Spring Session hỗ trợ việc này thông qua chỉ mục theo principal trong các repository triển khai FindByIndexNameSessionRepository.
+In a Spring Session application, a single user can create multiple sessions across multiple browsers or devices. When you need to view which sessions a user currently has, limit concurrent sessions, or log out from all devices, the application needs a way to link the **authenticated identity** to the stored sessions. Spring Session supports this via a principal-based index in repositories implementing FindByIndexNameSessionRepository.
 
-Để sử dụng đúng cơ chế này, cần hiểu ba khái niệm: người dùng là đối tượng nghiệp vụ của ứng dụng; principal là danh tính mà cơ chế bảo mật sử dụng trong một lần xác thực; chỉ mục phiên là cấu trúc tra cứu liên kết principal với các session ID. Chúng có quan hệ với nhau nhưng không phải cùng một dữ liệu.
+To use this mechanism properly, understand three concepts: a user is the application's business object; a principal is the identity used by the security mechanism for an authentication; and a session index is the lookup structure linking a principal to session IDs. They are related, but they are not the same piece of data.
 
-## 1. Người dùng và principal khác nhau thế nào?
+## 1. How do user and principal differ?
 
-**Người dùng (user)** là đối tượng nghiệp vụ do ứng dụng quản lý. Một bản ghi người dùng thường có khóa chính, tên đăng nhập, email, trạng thái tài khoản, hồ sơ và các dữ liệu liên quan. Ví dụ, bảng users có người dùng với id = 42, username = linh.nguyen và trạng thái ACTIVE.
+A **user** is a business object managed by the application. A user record typically has a primary key, username, email, account status, profile, and related data. For example, the users table has a user with id = 42, username = linh.nguyen, and status ACTIVE.
 
-**Principal** đại diện cho chủ thể đã được xác thực trong ngữ cảnh bảo mật. Trong Spring Security, thông tin này thường nằm trong Authentication. Authentication.getPrincipal() trả về đối tượng principal; Authentication.getName() trả về tên định danh của principal theo cách triển khai xác thực.
+A **principal** represents the authenticated subject in the security context. In Spring Security, this information usually resides inside Authentication. Authentication.getPrincipal() returns the principal object; Authentication.getName() returns the principal's identifying name according to the authentication implementation.
 
-Principal có thể là:
+A principal can be:
 
-- Một đối tượng UserDetails chứa tên đăng nhập và thông tin cần cho xác thực.
-- Một đối tượng tùy chỉnh của ứng dụng, chẳng hạn AppPrincipal.
-- Một chuỗi hoặc kiểu principal khác tùy cơ chế xác thực.
+- A UserDetails object containing the username and information needed for authentication.
+- A custom application object, such as AppPrincipal.
+- A string or another principal type depending on the authentication mechanism.
 
-Vì vậy, principal không nhất thiết là toàn bộ entity User được đọc từ cơ sở dữ liệu. Ứng dụng có thể chỉ đưa vào principal một định danh ổn định và những thông tin tối thiểu cần cho bảo mật. Khi cần tải hồ sơ đầy đủ, service dùng định danh đó để truy vấn lại dữ liệu nghiệp vụ.
+Thus, a principal does not have to be the entire User entity loaded from the database. An application can put only a stable identifier and minimal security-required details into the principal. When the full profile is needed, a service uses that identifier to query business data again.
 
-Ví dụ, một lần xác thực có thể tạo ra thông tin như sau:
+For example, an authentication event can produce the following information:
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Component | Example value | Role |
 |---|---|---|
-| User entity | id = 42, username = linh.nguyen | Bản ghi tài khoản trong miền nghiệp vụ |
-| Principal | userId = 42 | Danh tính chủ thể đã xác thực |
-| Authentication.getName() | 42 | Chuỗi định danh mà cơ chế bảo mật cung cấp |
-| Authorities | ROLE_USER, ORDER_READ | Quyền được cấp cho lần xác thực |
-| Session ID | A1...X9 | Định danh một phiên cụ thể |
+| User entity | id = 42, username = linh.nguyen | Account record in the business domain |
+| Principal | userId = 42 | Identity of the authenticated subject |
+| Authentication.getName() | 42 | Identifying string provided by the security mechanism |
+| Authorities | ROLE_USER, ORDER_READ | Permissions granted for this authentication |
+| Session ID | A1...X9 | Identifier of a specific session |
 
-Authentication.getName() là giá trị quan trọng khi lập chỉ mục theo principal. Nếu ứng dụng dùng username làm tên principal, chỉ mục sẽ tra cứu theo username. Nếu username có thể đổi, các thao tác tra cứu cần xử lý việc đổi tên hoặc dùng một định danh ổn định hơn. Với hệ thống nhiều tenant, cần bảo đảm tên principal không bị trùng giữa các tenant, ví dụ bằng cách kết hợp tenant ID và user ID theo một quy tắc chuẩn hóa.
+Authentication.getName() is the key value when indexing by principal. If an application uses username as the principal name, the index searches by username. If usernames can change, lookups must handle renames or use a more stable identifier. In multi-tenant systems, ensure principal names cannot collide across tenants, for example by combining tenant ID and user ID under a normalized rule.
 
-Không dùng session ID làm user ID. Một tài khoản có thể có nhiều session ID; mỗi ID chỉ đại diện cho một phiên cụ thể. Cũng không dùng địa chỉ IP hoặc thông tin thiết bị làm principal vì chúng có thể thay đổi và không chứng minh danh tính.
+Do not use the session ID as a user ID. One account can have many session IDs; each ID represents only one specific session. Also do not use IP addresses or device information as the principal because they can change and do not prove identity.
 
-## 2. Spring Security đưa principal vào phiên như thế nào?
+## 2. How does Spring Security put the principal into the session?
 
-Trong mô hình đăng nhập stateful, Spring Security xác thực thông tin đăng nhập và tạo Authentication. Sau đó, SecurityContext chứa thông tin xác thực được lưu theo cơ chế lưu trữ context đang cấu hình. Với ứng dụng Servlet dùng session, context thường được lưu trong HTTP session để các request tiếp theo có thể khôi phục principal và authorities.
+In a stateful login model, Spring Security authenticates credentials and creates an Authentication. Next, the SecurityContext containing authentication details is saved according to the configured context storage mechanism. In session-based Servlet applications, the context is usually stored in the HTTP session so subsequent requests can restore the principal and authorities.
 
-Spring Session thay thế cơ chế lưu HttpSession mặc định của container bằng repository được cấu hình, chẳng hạn Redis hoặc JDBC. Do đó, khi SecurityContext được lưu trong session và các instance dùng chung repository, request tiếp theo có thể được xử lý ở instance khác mà vẫn khôi phục được principal.
+Spring Session replaces the container's default HttpSession storage mechanism with the configured repository, such as Redis or JDBC. Consequently, when SecurityContext is stored in the session and instances share the repository, a subsequent request can be handled by another instance and still restore the principal.
 
-Luồng tổng quát:
+General flow:
 
-    Người dùng gửi thông tin đăng nhập
+    User submits login credentials
               |
               v
-    Spring Security xác thực
+    Spring Security authenticates
               |
               v
-    Tạo Authentication và SecurityContext
+    Create Authentication and SecurityContext
               |
               v
-    Lưu SecurityContext vào HTTP session
+    Save SecurityContext into HTTP session
               |
               v
-    Spring Session lưu session trong Redis / JDBC
+    Spring Session stores session in Redis / JDBC
               |
               v
-    Repository cập nhật chỉ mục principal (nếu được hỗ trợ)
+    Repository updates principal index (if supported)
 
-Ở request tiếp theo, trình duyệt gửi cookie chứa session ID. Spring Session tải session từ repository; Spring Security khôi phục SecurityContext; ứng dụng có thể lấy principal để kiểm tra quyền hoặc truy vấn dữ liệu người dùng.
+On the next request, the browser sends the cookie containing the session ID. Spring Session loads the session from the repository; Spring Security restores the SecurityContext; the application can obtain the principal to check permissions or query user data.
 
-Luồng này phụ thuộc vào cấu hình. Ứng dụng Spring Security stateless, chẳng hạn xác thực từng request bằng bearer token, có thể không lưu SecurityContext vào HTTP session. Khi đó, không thể mặc định rằng repository sẽ tìm được session theo principal của request đó. Chỉ mục phiên phục vụ các session thực sự được lưu và được repository lập chỉ mục.
+This flow depends on configuration. Stateless Spring Security applications, such as those authenticating each request with a bearer token, may not save SecurityContext into an HTTP session. In that case, you cannot assume the repository will find a session by that request's principal. The session index serves sessions that are actually stored and indexed by the repository.
 
-## 3. Chỉ mục tìm phiên theo principal là gì?
+## 3. What is the principal-based session lookup index?
 
-Thông thường, repository có thể tải session khi biết session ID. Nhưng một số chức năng quản trị cần đi theo chiều ngược lại: biết principal rồi tìm tất cả session đang gắn với principal đó.
+Normally, a repository can load a session when given a session ID. However, certain administrative features need to go in the reverse direction: given a principal, find all sessions currently associated with that principal.
 
-Spring Session định nghĩa FindByIndexNameSessionRepository, mở rộng khả năng của SessionRepository bằng thao tác tìm theo tên chỉ mục và giá trị chỉ mục. Chỉ mục chuẩn để tìm theo principal được cung cấp bởi hằng:
+Spring Session defines FindByIndexNameSessionRepository, extending SessionRepository with lookup by index name and index value. The standard index for looking up by principal is provided by the constant:
 
 **FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME**
 
-Các repository có hỗ trợ tìm theo chỉ mục principal có thể lưu liên kết giữa tên principal và các session ID tương ứng. Khi gọi phương thức tìm kiếm với tên chỉ mục chuẩn và principal name, repository trả về một Map trong đó khóa là session ID và giá trị là đối tượng session.
+Repositories that support principal index lookup can store associations between a principal name and its corresponding session IDs. When calling the lookup method with the standard index name and principal name, the repository returns a Map whose keys are session IDs and whose values are session objects.
 
-Ví dụ về cách tra cứu:
+Lookup example:
 
     Map<String, ? extends Session> sessions =
         sessionRepository.findByIndexNameAndIndexValue(
@@ -79,24 +79,24 @@ Ví dụ về cách tra cứu:
             principalName
         );
 
-Cần dùng repository triển khai FindByIndexNameSessionRepository, chẳng hạn repository được hỗ trợ cho Redis hoặc JDBC trong phiên bản Spring Session đang dùng. Chỉ có một bean SessionRepository tổng quát chưa đủ để bảo đảm thao tác tìm theo principal tồn tại. Hãy kiểm tra loại repository và cấu hình index resolver của phiên bản ứng dụng.
+You must use a repository implementing FindByIndexNameSessionRepository, such as the supported Redis or JDBC repository in your Spring Session version. Simply having a generic SessionRepository bean is not enough to guarantee principal-based lookup exists. Check the repository type and index resolver configuration for your application version.
 
-Chỉ mục này là một cấu trúc tra cứu phụ trợ. Nó không phải bảng người dùng, không thay thế kho session và cũng không phải công cụ tìm kiếm toàn văn. Mục tiêu chính là tìm các session theo một định danh đã được xác định trước, thường là principal name.
+This index is an auxiliary lookup structure. It is not a users table, does not replace the session store, and is not a full-text search engine. Its primary purpose is finding sessions by a predefined identifier, typically the principal name.
 
-## 4. Spring Session xác định principal name ra sao?
+## 4. How does Spring Session determine the principal name?
 
-Khi repository lập chỉ mục, nó cần biết giá trị principal name nào gắn với một session. Spring Session có cơ chế resolver để xác định giá trị này. Với tích hợp Spring Security, resolver có thể đọc thông tin SecurityContext được lưu trong session và lấy tên từ Authentication.
+When the repository indexes a session, it needs to know which principal name value belongs to that session. Spring Session provides a resolver mechanism to extract this value. With Spring Security integration, the resolver can read SecurityContext stored in the session and retrieve the name from Authentication.
 
-Nếu ứng dụng dùng principal tùy chỉnh hoặc cơ chế xác thực riêng, cần xác nhận resolver có thể đọc được principal đó. Khi không dùng Spring Security hoặc resolver mặc định không tìm được danh tính, ứng dụng có thể chủ động đặt thuộc tính chỉ mục chuẩn vào session sau khi xác thực thành công:
+If the application uses a custom principal or custom authentication mechanism, verify that the resolver can read that principal. When not using Spring Security or when the default resolver cannot find the identity, the application can explicitly set the standard index attribute in the session after successful authentication:
 
     session.setAttribute(
         FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME,
         principalName
     );
 
-Giá trị principalName phải được lấy từ kết quả xác thực đáng tin cậy, không lấy trực tiếp từ tham số do client gửi lên. Chỉ đặt thuộc tính này sau khi danh tính đã được xác minh. Nếu một session được chuyển sang tài khoản khác hoặc đăng xuất mà session vẫn tiếp tục được sử dụng, cần bảo đảm thông tin principal cũ được cập nhật hoặc xóa theo đúng vòng đời xác thực. Nếu vô hiệu hóa toàn bộ session khi đăng xuất, repository sẽ xử lý việc xóa session và chỉ mục tương ứng theo cơ chế của nó.
+The principalName value must come from a trusted authentication result, never directly from a client-submitted parameter. Set this attribute only after the identity has been verified. If a session switches to another account or logs out while the session continues to be used, ensure the old principal information is updated or cleared according to the authentication lifecycle. If the entire session is invalidated on logout, the repository handles removing the session and its corresponding index entries according to its implementation.
 
-Một principal tùy chỉnh có thể cung cấp định danh ổn định:
+A custom principal can expose a stable identifier:
 
     public record AppPrincipal(String userId, String username)
             implements AuthenticatedPrincipal {
@@ -107,13 +107,13 @@ Một principal tùy chỉnh có thể cung cấp định danh ổn định:
         }
     }
 
-Trong ví dụ này, getName() trả về user ID bất biến. Nếu Authentication sử dụng đối tượng principal này và resolver lấy tên từ Authentication.getName(), chỉ mục không bị thay đổi chỉ vì người dùng đổi username. Cách triển khai principal thực tế cần tương thích với cơ chế xác thực và cách tạo Authentication của ứng dụng.
+In this example, getName() returns an immutable user ID. If Authentication uses this principal object and the resolver extracts the name from Authentication.getName(), the index does not change merely because the user renames their username. The actual principal implementation must be compatible with the application's authentication mechanism and how Authentication is constructed.
 
-Không nên nhồi toàn bộ entity JPA vào principal hoặc session nếu không cần thiết. Entity có thể chứa dữ liệu cá nhân, quan hệ lazy, proxy hoặc trạng thái cũ. Principal nhỏ và ổn định giúp giảm dữ liệu phải serialize, giảm rủi ro tương thích khi deploy phiên bản mới và tránh giữ thông tin hồ sơ quá lâu trong session.
+Avoid stuffing an entire JPA entity into the principal or session unnecessarily. Entities can carry personal data, lazy associations, proxies, or stale state. A small, stable principal reduces serialized payload size, lowers compatibility risks when deploying new versions, and avoids retaining profile data in the session too long.
 
-## 5. Tra cứu các phiên của một người dùng
+## 5. Looking up a user's sessions
 
-Một service có thể nhận repository hỗ trợ tìm theo chỉ mục và cung cấp thao tác tra cứu. Ví dụ sau minh họa cách dùng API; kiểu session cụ thể phụ thuộc repository được cấu hình trong ứng dụng:
+A service can inject an index-capable repository and expose lookup operations. The following example illustrates API usage; the concrete session type depends on the repository configured in the application:
 
     @Service
     public class UserSessionService {
@@ -137,27 +137,27 @@ Một service có thể nhận repository hỗ trợ tìm theo chỉ mục và c
         }
     }
 
-Khi gọi service, principal name nên được lấy từ Authentication hiện tại đối với người dùng tự xem phiên của mình:
+When invoking the service, the principal name should be obtained from the current Authentication for users viewing their own sessions:
 
     Authentication authentication =
         SecurityContextHolder.getContext().getAuthentication();
 
     String principalName = authentication.getName();
 
-Đối với chức năng quản trị xem phiên của người khác, endpoint phải kiểm tra quyền quản trị và xác định rõ phạm vi tenant. Không cho phép người dùng gửi một principal name tùy ý rồi xem thông tin phiên của tài khoản khác. Kết quả tra cứu cũng không nên trả session ID thô cho trình duyệt nếu không có nhu cầu nghiệp vụ rõ ràng, vì session ID là bí mật xác thực.
+For administrative features viewing someone else's sessions, the endpoint must verify administrative permissions and clearly enforce tenant boundaries. Do not allow a user to submit an arbitrary principal name to view session information of another account. Lookup results should also avoid returning raw session IDs to the browser without a clear business requirement, as a session ID is an authentication secret.
 
-Ví dụ, tài khoản 42 đang đăng nhập trên laptop và điện thoại. Repository có thể trả về hai phần tử:
+For example, account 42 is logged in on a laptop and a phone. The repository might return two entries:
 
-| Khóa trong kết quả | Session tương ứng | Thiết bị minh họa |
+| Key in result | Corresponding session | Illustrative device |
 |---|---|---|
-| SID-LAPTOP | Session thứ nhất | Laptop |
-| SID-PHONE | Session thứ hai | Điện thoại |
+| SID-LAPTOP | First session | Laptop |
+| SID-PHONE | Second session | Phone |
 
-Ứng dụng có thể dùng danh sách này để hiển thị phiên đang hoạt động, áp dụng giới hạn số phiên hoặc cho người dùng kết thúc một phiên khác. Thông tin như tên thiết bị, trình duyệt hay thời điểm đăng nhập chỉ có nếu ứng dụng chủ động lưu chúng trong session hoặc một kho dữ liệu riêng; chỉ mục principal không tự suy ra các thông tin đó.
+The application can use this list to display active sessions, enforce concurrent session limits, or let the user terminate another session. Information such as device name, browser, or login time is available only if the application explicitly stores it in the session or a separate data store; the principal index does not infer those details automatically.
 
-## 6. Kết thúc các phiên theo principal
+## 6. Terminating sessions by principal
 
-Một trường hợp sử dụng phổ biến là đăng xuất khỏi tất cả thiết bị sau khi người dùng yêu cầu hoặc khi tài khoản bị khóa. Sau khi tra cứu các session theo principal, ứng dụng có thể xóa từng session bằng ID:
+A common use case is logging out from all devices at the user's request or when an account is locked. After looking up sessions by principal, the application can delete each session by ID:
 
     Map<String, ? extends Session> sessions =
         sessionRepository.findByIndexNameAndIndexValue(
@@ -169,48 +169,48 @@ Một trường hợp sử dụng phổ biến là đăng xuất khỏi tất c�
         sessionRepository.deleteById(sessionId);
     }
 
-deleteById yêu cầu repository xóa session có ID tương ứng. Khi session bị xóa, dữ liệu session và liên kết chỉ mục được repository quản lý theo cách triển khai của nó. Cần kiểm tra hành vi thực tế của repository đang dùng, đặc biệt khi có nhiều instance cùng ghi hoặc xóa session.
+deleteById instructs the repository to delete the session with the corresponding ID. When a session is deleted, session data and index entries are managed by the repository according to its implementation. Verify the actual behavior of your repository, especially when multiple instances write or delete sessions concurrently.
 
-Đây là thao tác trên các session tìm được tại thời điểm truy vấn. Một thiết bị có thể đăng nhập lại ngay sau đó, hoặc một session mới có thể được tạo đồng thời với quá trình xóa. Vì vậy, nếu nghiệp vụ đòi hỏi thu hồi mọi phiên với bảo đảm chặt chẽ trong điều kiện đồng thời, cần kết hợp chỉ mục với chính sách ở cấp tài khoản, chẳng hạn trạng thái khóa, phiên bản xác thực hoặc cơ chế thu hồi được kiểm tra trong mỗi request. Xóa danh sách session một lần không tự ngăn việc tạo session mới.
+This operation acts on the sessions found at query time. A device might log in again immediately afterward, or a new session might be created concurrently with deletion. Therefore, if business rules require revoking all sessions with strict guarantees under concurrency, combine the index with an account-level policy, such as lock status, authentication version, or a revocation check evaluated on every request. Deleting a list of sessions once does not prevent new sessions from being created.
 
-Cũng cần xác định rõ phạm vi hành động:
+Also define the exact scope of the action:
 
-- **Đăng xuất phiên hiện tại:** vô hiệu hóa session gắn với request hiện tại.
-- **Đăng xuất một thiết bị khác:** tìm session của principal rồi xóa đúng session ID đã chọn.
-- **Đăng xuất mọi thiết bị:** tra cứu toàn bộ session theo principal rồi xóa từng session.
-- **Khóa tài khoản:** cập nhật trạng thái tài khoản và bảo đảm các request tiếp theo không thể tiếp tục được xác thực chỉ nhờ một session cũ.
+- **Log out current session:** invalidate the session attached to the current request.
+- **Log out another device:** look up sessions for the principal and delete only the chosen session ID.
+- **Log out all devices:** look up all sessions by principal and delete each one.
+- **Lock account:** update account status and ensure subsequent requests can no longer stay authenticated solely via an old session.
 
-Các thao tác này có mục tiêu khác nhau. Việc xóa session không xóa user entity, không xóa tài khoản và không tự thay đổi mật khẩu hay quyền trong cơ sở dữ liệu.
+These actions have distinct goals. Deleting sessions does not delete the user entity, delete the account, or change passwords or database permissions on its own.
 
-## 7. Những điểm cần chú ý khi vận hành
+## 7. Operational considerations
 
-**Principal phải ổn định và chuẩn hóa.** Nếu dùng username, hãy thống nhất chữ hoa/chữ thường, khoảng trắng và quy tắc đổi tên. Nếu username có thể thay đổi, cần có kế hoạch cập nhật hoặc thu hồi các session cũ. Trong ứng dụng đa tenant, phải đưa tenant vào phạm vi định danh để tránh hai người dùng cùng username bị gộp chỉ mục.
+**Principals must be stable and normalized.** If using usernames, standardize casing, whitespace, and rename rules. If usernames can change, plan to update or revoke old sessions. In multi-tenant apps, include the tenant in the identifier scope so two users with the same username do not share an index bucket.
 
-**Repository phải hỗ trợ index.** Không phải mọi triển khai SessionRepository đều cung cấp truy vấn theo principal. Cần chọn triển khai hỗ trợ FindByIndexNameSessionRepository và cấu hình resolver phù hợp. Nếu ứng dụng tự viết repository, phải triển khai cả việc tạo, cập nhật và xóa liên kết chỉ mục.
+**The repository must support indexing.** Not every SessionRepository implementation provides principal-based queries. Choose an implementation supporting FindByIndexNameSessionRepository and configure the appropriate resolver. If writing a custom repository, implement creating, updating, and deleting index entries as well.
 
-**Chỉ mục phụ thuộc vào vòng đời session.** Session hết hạn, bị xóa hoặc thay đổi principal cần làm cho liên kết chỉ mục được cập nhật. Với repository phân tán, cơ chế TTL, sự kiện hết hạn và dọn dẹp có thể hoạt động bất đồng bộ. Kết quả truy vấn là ảnh chụp tại một thời điểm; session có thể hết hạn hoặc bị xóa ngay sau khi được trả về. Các thao tác quản trị cần xử lý trường hợp session biến mất giữa lúc liệt kê và lúc xóa.
+**The index depends on the session lifecycle.** Session expiration, deletion, or principal changes must update index links. With distributed repositories, TTL mechanisms, expiration events, and cleanup may run asynchronously. Query results are point-in-time snapshots; a session may expire or be deleted right after being returned. Administrative actions must handle sessions disappearing between listing and deletion.
 
-**Không coi chỉ mục là nguồn xác thực.** Tìm thấy một session trong chỉ mục không có nghĩa tài khoản hiện vẫn được phép truy cập. Tài khoản có thể đã bị khóa, quyền đã thay đổi hoặc session đã bị thu hồi. Mỗi request vẫn phải đi qua xác thực và authorization phù hợp; nếu yêu cầu thu hồi tức thời, cần có chính sách kiểm tra trạng thái tài khoản hoặc phiên bản xác thực.
+**Do not treat the index as an authentication source.** Finding a session in the index does not mean the account is currently permitted access. The account may have been locked, permissions may have changed, or the session may have been revoked. Every request must still pass proper authentication and authorization; if immediate revocation is required, enforce an account-status or authentication-version check policy.
 
-**Bảo vệ dữ liệu nhạy cảm.** Principal name có thể là username hoặc user ID, vì vậy không nên ghi toàn bộ chỉ mục vào log công khai. Session ID là bí mật, không đưa vào URL, log thông thường hoặc phản hồi API. Chỉ cho phép người có quyền thích hợp tra cứu và xóa session.
+**Protect sensitive data.** A principal name may be a username or user ID, so avoid logging the full index in public logs. Session IDs are secrets—do not place them in URLs, standard logs, or API responses. Restrict session lookup and deletion to appropriately authorized callers.
 
-**Theo dõi hoạt động của kho session.** Khi số phiên tăng nhanh hoặc truy vấn principal trả kết quả thiếu, cần quan sát kết nối Redis/JDBC, TTL, lỗi serialize, sự kiện hết hạn và cấu hình resolver. Nếu các instance dùng cấu hình hoặc namespace khác nhau, chúng có thể không nhìn thấy cùng một dữ liệu phiên và chỉ mục.
+**Monitor session store health.** When session counts surge or principal queries return incomplete results, inspect Redis/JDBC connectivity, TTLs, serialization errors, expiration events, and resolver configuration. If instances use different configurations or namespaces, they may not see the same session and index data.
 
-## 8. Kiểm tra chỉ mục principal
+## 8. Testing the principal index
 
-Có thể xác nhận cấu hình bằng một kịch bản kiểm thử tích hợp:
+You can verify configuration with an integration test scenario:
 
-1. Đăng nhập cùng một tài khoản trên hai client độc lập để tạo hai session.
-2. Lấy Authentication.getName() từ mỗi request và xác nhận hai client có cùng principal name.
-3. Gọi findByIndexNameAndIndexValue với PRINCIPAL_NAME_INDEX_NAME và principal name đó.
-4. Xác nhận kết quả chứa hai session ID khác nhau.
-5. Đăng xuất một client và kiểm tra session tương ứng không còn được tìm thấy.
-6. Xóa các session còn lại theo principal rồi truy vấn lại để xác nhận kết quả rỗng.
-7. Chờ một session hết TTL và xác nhận session hết hạn không được sử dụng như một phiên còn hiệu lực.
-8. Thử principal không tồn tại và xác nhận repository trả về kết quả rỗng.
+1. Log in to the same account from two independent clients to create two sessions.
+2. Retrieve Authentication.getName() from each request and verify both clients have the same principal name.
+3. Call findByIndexNameAndIndexValue with PRINCIPAL_NAME_INDEX_NAME and that principal name.
+4. Verify the result contains two distinct session IDs.
+5. Log out one client and verify the corresponding session is no longer returned.
+6. Delete remaining sessions by principal, then query again to confirm an empty result.
+7. Wait for a session to exceed its TTL and verify the expired session is not treated as active.
+8. Query a non-existent principal and confirm the repository returns an empty result.
 
-Khi viết test, không phụ thuộc vào session ID được sinh ngẫu nhiên hoặc thứ tự phần tử trong Map. Hãy kiểm tra số lượng, tập ID hoặc thuộc tính đã lưu. Với test nhiều instance, cần dùng cùng một repository thực tế hoặc môi trường tích hợp tương đương để chứng minh instance A tạo session có thể được instance B tìm thấy qua cùng principal index.
+When writing tests, do not depend on randomly generated session IDs or Map entry ordering. Assert counts, ID sets, or stored attributes. For multi-instance tests, use the same real repository or an equivalent integration environment to prove that a session created by instance A can be found by instance B via the same principal index.
 
-## Kết luận
+## Conclusion
 
-Người dùng là tài khoản nghiệp vụ; principal là danh tính được cơ chế xác thực sử dụng; chỉ mục principal liên kết tên principal với các session ID để repository có thể tìm các phiên của một người dùng. Spring Session cung cấp API FindByIndexNameSessionRepository và chỉ mục chuẩn PRINCIPAL_NAME_INDEX_NAME cho các triển khai hỗ trợ. Cơ chế này hữu ích khi quản lý nhiều thiết bị, giới hạn phiên đồng thời và đăng xuất từ xa. Để vận hành chính xác, cần dùng principal ổn định, cấu hình resolver đúng, bảo vệ quyền tra cứu và xử lý các thay đổi session trong môi trường nhiều instance.
+A user is a business account; a principal is the identity used by the authentication mechanism; the principal index links principal names to session IDs so the repository can look up a user's sessions. Spring Session provides the FindByIndexNameSessionRepository API and the standard PRINCIPAL_NAME_INDEX_NAME index for supported implementations. This mechanism is valuable for managing multiple devices, limiting concurrent sessions, and remote logout. To operate reliably, use a stable principal, configure the resolver properly, protect lookup permissions, and handle session changes in multi-instance environments.

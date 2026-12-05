@@ -1,25 +1,25 @@
-# `InputView`, `ListView` và lựa chọn dữ liệu
+# `InputView`, `ListView`, and Data Selection
 
-Một command line có thể cần nhiều hơn việc đọc một option rồi trả về kết quả. Người dùng có thể muốn gõ từ khóa để lọc danh sách khách hàng, di chuyển qua các kết quả bằng phím mũi tên, rồi chọn một mục để xem hoặc xử lý. Terminal UI của Spring Shell cung cấp `InputView` và `ListView` để xây dựng kiểu tương tác này.
+A command-line tool may need more than reading an option and returning a result. Users may want to type keywords to filter a list of customers, move through results with arrow keys, and select an item to inspect or process. Spring Shell's Terminal UI provides `InputView` and `ListView` to build this style of interaction.
 
-`InputView` là vùng nhập văn bản có con trỏ và các phím sửa nội dung. `ListView<T>` hiển thị danh sách đối tượng theo chiều dọc, hỗ trợ di chuyển, đánh dấu và mở mục đang chọn. Hai view phát event để ứng dụng phản ứng với nội dung nhập hoặc lựa chọn của người dùng. Bài viết sử dụng API Spring Shell 3.4.3 trong package `org.springframework.shell.component.view` và `org.springframework.shell.component.view.control`.
+`InputView` is a text input region with a cursor and editing keys. `ListView<T>` displays objects vertically, supporting navigation, checking, and opening the selected item. Both views emit events so the application can react to user input or selections. This article uses the Spring Shell 3.4.3 API in the `org.springframework.shell.component.view` and `org.springframework.shell.component.view.control` packages.
 
-## Vai trò của `InputView` và `ListView`
+## Role of `InputView` and `ListView`
 
-Hai view phục vụ hai phần khác nhau của một màn hình tương tác:
+The two views serve distinct parts of an interactive screen:
 
-| View | Vai trò | Dữ liệu quan trọng |
+| View | Role | Key Data |
 | --- | --- | --- |
-| `InputView` | Nhận và chỉnh sửa chuỗi trong một vùng giới hạn | `getInputText()` và event `InputViewTextChangeEvent` |
-| `ListView<T>` | Hiển thị các mục có kiểu dữ liệu T và điều hướng trong danh sách | Danh sách item, item hiện hành và event chọn/mở mục |
+| `InputView` | Captures and edits a string within a bounded region | `getInputText()` and `InputViewTextChangeEvent` |
+| `ListView<T>` | Displays items of type T and supports list navigation | Item list, active item, and selection/open events |
 
-`InputView` kế thừa `BoxView`, vì vậy có thể đặt tiêu đề, đường viền và các thuộc tính trình bày của box. `ListView<T>` cũng kế thừa `BoxView`, đồng thời có `CellFactory` để quyết định cách vẽ từng item.
+`InputView` extends `BoxView`, so you can configure a title, borders, and box presentation attributes. `ListView<T>` also extends `BoxView`, and includes a `CellFactory` to decide how each item is rendered.
 
-Đây là các view cấp thấp. Chúng cung cấp khả năng vẽ và nhận sự kiện; ứng dụng chịu trách nhiệm lọc dữ liệu, xác thực nội dung, lưu mục đã chọn và quyết định khi nào kết thúc màn hình. Nếu chỉ cần một câu hỏi nhập chuỗi hoặc một selector đơn giản trong wizard, các component cấp cao như `StringInput`, `SingleItemSelector` và `ComponentFlow` thường ít mã hơn.
+These are low-level views. They handle rendering and receiving events; the application is responsible for filtering data, validating input, storing the selected item, and deciding when to close the screen. If you only need a single string prompt or a simple selector inside a wizard, higher-level components like `StringInput`, `SingleItemSelector`, and `ComponentFlow` usually require less code.
 
-## Khởi tạo `TerminalUI`
+## Initializing `TerminalUI`
 
-`TerminalUI` điều phối terminal, event loop, bàn phím, chuột và cây view. Trong ứng dụng Spring Shell 3.4.x, nên inject `TerminalUIBuilder` đã được auto-configure thay vì tự tạo mọi dịch vụ liên quan:
+`TerminalUI` coordinates the terminal, event loop, keyboard, mouse, and view tree. In a Spring Shell 3.4.x application, inject the auto-configured `TerminalUIBuilder` instead of manually wiring every supporting service:
 
 ```java
 import org.springframework.shell.component.view.TerminalUI;
@@ -37,12 +37,12 @@ public class CustomerBrowser {
 
     public void show() {
         TerminalUI ui = terminalUIBuilder.build();
-        // Khai báo và gắn view trước khi gọi ui.run().
+        // Declare and attach views before calling ui.run().
     }
 }
 ```
 
-Sau khi tạo view gốc, cấu hình và chạy giao diện:
+After creating the root view, configure and run the UI:
 
 ```java
 ui.configure(rootView);
@@ -50,48 +50,48 @@ ui.setRoot(rootView, true);
 ui.run();
 ```
 
-- `configure(view)` gắn các tích hợp cần thiết như event loop, theme resolver và view service.
-- `setRoot(view, true)` đặt view gốc và yêu cầu dùng toàn màn hình.
-- `run()` bắt đầu vòng lặp giao diện và chặn cho đến khi có yêu cầu thoát.
+- `configure(view)` attaches required integrations such as the event loop, theme resolver, and view service.
+- `setRoot(view, true)` sets the root view and requests full-screen mode.
+- `run()` starts the UI loop and blocks until an exit is requested.
 
-Nếu không cần toàn màn hình, truyền `false` vào `setRoot`. `TerminalUI.redraw()` gửi yêu cầu vẽ lại màn hình qua event loop; không nên tự xóa terminal và vẽ lại bằng mã ANSI trong mỗi callback.
+If full-screen mode is not needed, pass `false` to `setRoot`. `TerminalUI.redraw()` requests a screen repaint via the event loop; avoid clearing the terminal and redrawing manually with ANSI codes inside callbacks.
 
-## `InputView`: nhận và chỉnh sửa văn bản
+## `InputView`: Capturing and Editing Text
 
-Tạo `InputView` bằng constructor không tham số:
+Create an `InputView` using its no-argument constructor:
 
 ```java
 import org.springframework.shell.component.view.control.InputView;
 
 InputView input = new InputView();
-input.setTitle("Tìm khách hàng");
+input.setTitle("Find customer");
 ```
 
-`InputView` hiển thị văn bản trong một vùng `Rectangle` và hỗ trợ các thao tác sửa nội dung. Các binding mặc định:
+`InputView` renders text inside a `Rectangle` region and supports text editing operations. Default bindings:
 
-| Phím | Tác dụng |
+| Key | Effect |
 | --- | --- |
-| `Left` | Di chuyển con trỏ sang trái |
-| `Right` | Di chuyển con trỏ sang phải |
-| `Backspace` | Xóa ký tự bên trái con trỏ |
-| `Delete` | Xóa ký tự bên phải con trỏ |
+| `Left` | Moves the cursor left |
+| `Right` | Moves the cursor right |
+| `Backspace` | Deletes the character to the left of the cursor |
+| `Delete` | Deletes the character to the right of the cursor |
 
-Để đọc nội dung hiện tại, dùng `getInputText()`:
+To read the current content, use `getInputText()`:
 
 ```java
 String currentText = input.getInputText();
 ```
 
-Phương thức này trả về chuỗi mà view đang biết tại thời điểm gọi. `InputView` không tự chuyển chuỗi thành số, không kiểm tra định dạng email và không lưu dữ liệu vào service. Hãy để command hoặc application service xác thực nội dung trước khi sử dụng.
+This method returns the string known to the view at the time of the call. `InputView` does not automatically parse numbers, validate email formats, or persist data to services. Let the command or application service validate the content before using it.
 
-### Theo dõi thay đổi bằng `InputViewTextChangeEvent`
+### Observing Changes with `InputViewTextChangeEvent`
 
-Mỗi khi nội dung thay đổi, `InputView` phát event `InputViewTextChangeEvent`. Event có `args()` kiểu `InputViewTextChangeEventArgs`, chứa:
+Whenever its content changes, `InputView` emits an `InputViewTextChangeEvent`. The event provides `args()` of type `InputViewTextChangeEventArgs`, containing:
 
-- `oldText()`: nội dung trước thay đổi.
-- `newText()`: nội dung sau thay đổi.
+- `oldText()`: text before the change.
+- `newText()`: text after the change.
 
-Đăng ký listener qua event loop của `TerminalUI`:
+Register a listener via `TerminalUI`'s event loop:
 
 ```java
 import org.springframework.shell.component.view.control.InputView;
@@ -108,21 +108,21 @@ Disposable inputChanges = ui.getEventLoop()
 ui.getEventLoop().onDestroy(inputChanges);
 ```
 
-Tham số `input` trong `viewEvents(..., input)` lọc event theo đúng view cần theo dõi. Nếu giao diện có nhiều ô nhập, bộ lọc này tránh xử lý nhầm event của một ô khác. `onDestroy(disposable)` đăng ký subscription để event loop tự dispose khi vòng đời kết thúc.
+The `input` argument in `viewEvents(..., input)` filters events to the exact view being observed. When a screen has multiple input fields, this filter prevents mistakenly handling events from another field. `onDestroy(disposable)` registers the subscription so the event loop disposes it automatically when the lifecycle ends.
 
-Không gọi truy vấn database hoặc API mạng đồng bộ cho mỗi ký tự người dùng gõ. Với tìm kiếm dữ liệu lớn, nên debounce/throttle event, giới hạn số kết quả hoặc chuyển việc tìm kiếm sang tác vụ bất đồng bộ. Khi kết quả bất đồng bộ quay về, cập nhật view thông qua event loop và yêu cầu redraw.
+Do not run synchronous database queries or network API calls on every keystroke. For searching large datasets, debounce/throttle events, limit result counts, or offload the search to an asynchronous task. When asynchronous results return, update the view through the event loop and request a redraw.
 
-### `InputView` không tự có nút xác nhận
+### `InputView` Has No Built-In Submit Button
 
-Các binding mặc định của `InputView` tập trung vào di chuyển con trỏ và xóa ký tự. View không tự định nghĩa hợp đồng lưu kết quả hoặc hoàn tất command. Nếu cần nút xác nhận, hãy kết hợp với `ButtonView` hoặc đăng ký một key binding phù hợp trong giao diện. Khi người dùng xác nhận, đọc `getInputText()`, kiểm tra giá trị rồi chuyển sang bước nghiệp vụ.
+`InputView`'s default bindings focus on cursor movement and character deletion. The view does not define a contract for saving results or completing a command. If you need a confirmation trigger, pair it with a `ButtonView` or register an appropriate key binding in the UI. When the user confirms, read `getInputText()`, validate the value, and proceed to the business logic step.
 
-Không nên xem một event thay đổi văn bản là tín hiệu người dùng đã xác nhận. Người dùng có thể tiếp tục sửa nội dung sau mỗi event; chỉ xử lý nghiệp vụ khi có hành động xác nhận rõ ràng.
+Do not treat a text-change event as a signal that the user has confirmed input. The user may continue editing after each event; only trigger business logic upon an explicit confirmation action.
 
-## `ListView<T>`: hiển thị danh sách đối tượng
+## `ListView<T>`: Displaying Lists of Objects
 
-`ListView<T>` là view hiển thị danh sách theo chiều dọc. Kiểu generic `T` có thể là `String` hoặc một đối tượng miền như `Customer`, `Environment` hay `DeploymentTarget`.
+`ListView<T>` displays a vertical list. The generic type `T` can be `String` or a domain object such as `Customer`, `Environment`, or `DeploymentTarget`.
 
-Ví dụ danh sách chuỗi:
+Example string list:
 
 ```java
 import java.util.List;
@@ -130,13 +130,13 @@ import java.util.List;
 import org.springframework.shell.component.view.control.ListView;
 
 ListView<String> list = new ListView<>();
-list.setTitle("Môi trường triển khai");
+list.setTitle("Deployment environments");
 list.setItems(List.of("development", "staging", "production"));
 ```
 
-Nếu không cấu hình `CellFactory`, implementation mặc định hiển thị từng item bằng `toString()`. Vì vậy, đối tượng miền nên có `toString()` ngắn, rõ và phù hợp với terminal; không nên trả về toàn bộ dữ liệu nội bộ hoặc thông tin nhạy cảm.
+Without a configured `CellFactory`, the default implementation renders each item using `toString()`. Therefore, domain objects should provide a short, clear, terminal-friendly `toString()`, and should not expose internal dumps or sensitive fields.
 
-Ví dụ đối tượng khách hàng:
+Example customer record:
 
 ```java
 public record CustomerRow(String code, String name, String email) {
@@ -148,17 +148,17 @@ public record CustomerRow(String code, String name, String email) {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 ListView<CustomerRow> customersView = new ListView<>();
-customersView.setTitle("Khách hàng");
+customersView.setTitle("Customers");
 customersView.setItems(customerRows);
 ```
 
-### Thay đổi danh sách khi dữ liệu đầu vào thay đổi
+### Updating the List When Input Changes
 
-`setItems(...)` thay danh sách item của view. Có thể dùng phương thức này khi lọc theo từ khóa, đổi trang hoặc nhận dữ liệu mới:
+`setItems(...)` replaces the view's item list. Use this method when filtering by keyword, changing pages, or receiving new data:
 
 ```java
 import java.util.List;
@@ -176,19 +176,19 @@ customersView.setItems(filtered);
 ui.redraw();
 ```
 
-Nếu dữ liệu được nạp từ dịch vụ, chỉ đưa tập kết quả cần hiển thị vào view. Với danh sách lớn, không nên nạp toàn bộ bản ghi vào một `ListView`; hãy phân trang hoặc lọc trước ở service để giữ thời gian vẽ và điều hướng ổn định.
+If data is loaded from a service, pass only the subset of results needed for display into the view. For large datasets, avoid loading all records into a single `ListView`; paginate or pre-filter in the service layer to keep rendering and navigation responsive.
 
-## Chọn cách hiển thị trạng thái của item
+## Choosing How Item Selection State Is Rendered
 
-Constructor của `ListView` có thể nhận `ListView.ItemStyle`. Enum này quyết định dấu hiệu lựa chọn trên từng item:
+The `ListView` constructor can accept `ListView.ItemStyle`. This enum controls the selection marker shown on each item:
 
-| `ItemStyle` | Hiển thị | Phù hợp khi |
+| `ItemStyle` | Rendering | Suitable When |
 | --- | --- | --- |
-| `NOCHECK` | Item bình thường, không có dấu chọn | Danh sách điều hướng hoặc mở chi tiết |
-| `CHECKED` | Có trạng thái checked/unchecked | Danh sách cho phép đánh dấu nhiều mục |
-| `RADIO` | Thể hiện lựa chọn kiểu radio | Chọn một mục trong một nhóm |
+| `NOCHECK` | Plain item, no selection marker | Navigation lists or opening item details |
+| `CHECKED` | Shows checked/unchecked state | Lists allowing multiple items to be marked |
+| `RADIO` | Displays radio-style selection | Selecting one item from a group |
 
-Ví dụ chọn một môi trường:
+Example selecting an environment:
 
 ```java
 ListView<String> environmentView = new ListView<>(
@@ -197,7 +197,7 @@ environmentView.setItems(List.of(
         "development", "staging", "production"));
 ```
 
-Ví dụ danh sách có dấu check:
+Example list with checkboxes:
 
 ```java
 ListView<String> featureView = new ListView<>(
@@ -206,33 +206,33 @@ featureView.setItems(List.of(
         "authentication", "audit-log", "notifications"));
 ```
 
-`CHECKED` điều khiển cách biểu diễn trạng thái checked của item; `RADIO` biểu diễn lựa chọn đơn. Nếu nghiệp vụ cần lấy tập nhiều mục đã chọn, hãy xác định rõ model lưu trạng thái của ứng dụng và kiểm thử cách đồng bộ nó với thao tác Space. Với trường hợp chỉ cần wizard chọn một hoặc nhiều mục và trả kết quả có cấu trúc, `SingleItemSelector` hoặc `MultiItemSelector` cấp cao có thể phù hợp hơn.
+`CHECKED` controls how an item's checked state is displayed; `RADIO` represents single selection. If business logic needs to collect multiple checked items, clearly define the application state model and test how it stays synchronized with the Space key action. For cases that only require a wizard to pick one or more items and return a structured result, higher-level `SingleItemSelector` or `MultiItemSelector` components may be a better fit.
 
-## Phím điều hướng và thao tác chuột của `ListView`
+## Navigation Keys and Mouse Actions in `ListView`
 
-`ListView` có sẵn các view command `LINE_UP` và `LINE_DOWN` để di chuyển dòng đang hoạt động.
+`ListView` provides built-in `LINE_UP` and `LINE_DOWN` view commands to move the active row.
 
-| Phím/thao tác | Hành vi mặc định |
+| Key/Action | Default Behavior |
 | --- | --- |
-| `Up` | Di chuyển mục đang hoạt động lên trên |
-| `Down` | Di chuyển mục đang hoạt động xuống dưới |
-| `Enter` | Yêu cầu mở mục đang hoạt động |
-| `Space` | Thay đổi trạng thái checked của mục đang hoạt động |
-| Lăn chuột lên/xuống | Di chuyển lựa chọn lên/xuống |
-| Nhả nút chuột trái trên mục | Chọn/mở mục theo binding của view |
+| `Up` | Moves the active item up |
+| `Down` | Moves the active item down |
+| `Enter` | Requests opening the active item |
+| `Space` | Toggles the checked state of the active item |
+| Mouse wheel up/down | Moves selection up/down |
+| Left mouse release on item | Selects/opens item according to view bindings |
 
-Hai event quan trọng:
+Two key events:
 
-- `ListViewSelectedItemChangedEvent`: item đang hoạt động thay đổi, thường xảy ra khi người dùng di chuyển bằng phím mũi tên.
-- `ListViewOpenSelectedItemEvent`: người dùng yêu cầu mở item đang hoạt động, thường qua Enter hoặc thao tác chuột tương ứng.
+- `ListViewSelectedItemChangedEvent`: the active item changed, typically when the user navigates with arrow keys.
+- `ListViewOpenSelectedItemEvent`: the user requested to open the active item, typically via Enter or the corresponding mouse action.
 
-Hai event này không có cùng ý nghĩa. Event thay đổi item phù hợp để cập nhật phần xem trước; event mở item phù hợp để chốt lựa chọn hoặc điều hướng sang màn hình chi tiết.
+These two events do not carry the same meaning. The item-changed event suits updating a preview pane; the open-item event suits confirming a selection or navigating to a details screen.
 
-## Nhận item người dùng đã chọn
+## Receiving the Item Selected by the User
 
-Event của `ListView` chứa `ListViewItemEventArgs<T>` trong `args()`. Record này có phương thức `item()` trả về đối tượng đã chọn.
+`ListView` events carry `ListViewItemEventArgs<T>` in `args()`. This record exposes `item()`, returning the selected object.
 
-Ví dụ một view chọn khách hàng:
+Example customer-selection view:
 
 ```java
 import java.util.List;
@@ -251,7 +251,7 @@ public Optional<CustomerRow> chooseCustomer(
 
     TerminalUI ui = terminalUIBuilder.build();
     ListView<CustomerRow> list = new ListView<>(ListView.ItemStyle.RADIO);
-    list.setTitle("Chọn khách hàng - Enter để xác nhận");
+    list.setTitle("Select customer - Enter to confirm");
     list.setItems(customerRows);
 
     ui.configure(list);
@@ -273,13 +273,13 @@ public Optional<CustomerRow> chooseCustomer(
 }
 ```
 
-`ui.run()` chặn cho đến khi event loop nhận thông điệp interrupt. Khi người dùng mở một item, callback lưu đối tượng vào `AtomicReference` rồi gửi `ShellMessageBuilder.ofInterrupt()` để kết thúc vòng lặp. Sau đó method trả `Optional` để caller phân biệt trường hợp đã chọn và trường hợp người dùng thoát mà chưa chọn.
+`ui.run()` blocks until the event loop receives an interrupt message. When the user opens an item, the callback stores the object in an `AtomicReference` and dispatches `ShellMessageBuilder.ofInterrupt()` to end the loop. The method then returns an `Optional` so the caller can distinguish between a chosen item and the user exiting without selecting.
 
-Trong code ứng dụng, hãy xử lý `Optional.empty()` như một lần hủy hoặc thoát. Không gọi service cập nhật dữ liệu nếu chưa có item được chọn và xác nhận.
+In application code, handle `Optional.empty()` as a cancellation or exit. Do not invoke data-modifying services unless an item has been selected and confirmed.
 
-## Phân biệt item đang trỏ tới và item được xác nhận
+## Distinguishing the Highlighted Item from the Confirmed Item
 
-Khi người dùng nhấn Up hoặc Down, `ListViewSelectedItemChangedEvent` cho biết mục đang hoạt động thay đổi. Có thể dùng event đó để hiển thị xem trước:
+When the user presses Up or Down, `ListViewSelectedItemChangedEvent` signals that the active item changed. You can use that event to display a preview:
 
 ```java
 import java.util.function.Consumer;
@@ -296,11 +296,11 @@ Disposable preview = ui.getEventLoop()
 ui.getEventLoop().onDestroy(preview);
 ```
 
-`ListViewOpenSelectedItemEvent` mới là tín hiệu người dùng yêu cầu mở/chốt item. Nếu command thực hiện thao tác có tác động như xóa, phát hành hoặc thay đổi cấu hình, hãy dùng một bước xác nhận riêng trước khi gọi service. Di chuyển con trỏ hoặc xem trước dữ liệu không đồng nghĩa với việc người dùng đã chấp thuận thao tác.
+`ListViewOpenSelectedItemEvent` is the signal that the user requested to open or confirm the item. If the command performs an impactful action such as deletion, publishing, or configuration changes, add a separate confirmation step before calling the service. Moving the cursor or previewing data does not mean the user has approved the operation.
 
-## Tùy chỉnh cách vẽ item bằng `CellFactory`
+## Customizing Item Rendering with `CellFactory`
 
-`ListView` mặc định hiển thị `toString()` của item. Khi cần trình bày nhiều trường, có thể dùng `setCellFactory(...)` để tạo một `ListCell` riêng cho mỗi item.
+By default, `ListView` displays each item's `toString()`. When you need to present multiple fields, use `setCellFactory(...)` to create a custom `ListCell` for each item.
 
 ```java
 import org.springframework.shell.component.view.control.ListView;
@@ -320,22 +320,22 @@ static class CustomerCell extends AbstractListCell<CustomerRow> {
 }
 ```
 
-Đăng ký cell factory:
+Register the cell factory:
 
 ```java
 list.setCellFactory((view, item) ->
         new CustomerCell(item, view.getItemStyle()));
 ```
 
-`AbstractListCell` cung cấp sẵn cách vẽ indicator và trạng thái chọn; lớp con chỉ cần tùy chỉnh phần text nếu muốn. Constructor nhận `itemStyle` để cell biết cách thể hiện trạng thái `NOCHECK`, `CHECKED` hoặc `RADIO` của list.
+`AbstractListCell` already provides rendering for indicators and selection states; subclasses only need to customize the text if desired. Its constructor accepts `itemStyle` so the cell knows how to render the list's `NOCHECK`, `CHECKED`, or `RADIO` state.
 
-Nếu cần toàn quyền vẽ, có thể override `draw(Screen)` và dùng `Screen`, `Rectangle` cùng writer của Spring Shell để vẽ nội dung. Chỉ nên tự vẽ khi giao diện thực sự cần bố cục riêng; cell mặc định dễ bảo trì và thích ứng với theme hơn.
+If full drawing control is needed, you can override `draw(Screen)` and use Spring Shell's `Screen`, `Rectangle`, and writer to render content. Only draw manually when the UI genuinely needs a custom layout; default cells are easier to maintain and adapt better to themes.
 
-## Kết hợp `InputView` và `ListView` để tìm kiếm rồi chọn
+## Combining `InputView` and `ListView` to Search and Select
 
-Một mẫu thường gặp là đặt ô lọc phía trên danh sách. Khi người dùng gõ, `InputViewTextChangeEvent` cập nhật tập item của `ListView`; khi người dùng nhấn Enter trên một kết quả, event mở item trả về đối tượng tương ứng.
+A common pattern places a filter box above a list. As the user types, `InputViewTextChangeEvent` updates the items in `ListView`; when the user presses Enter on a result, the open-item event returns the corresponding object.
 
-Ví dụ tạo layout bằng `GridView`:
+Example building the layout with `GridView`:
 
 ```java
 import org.springframework.shell.component.view.control.GridView;
@@ -343,10 +343,10 @@ import org.springframework.shell.component.view.control.InputView;
 import org.springframework.shell.component.view.control.ListView;
 
 InputView filter = new InputView();
-filter.setTitle("Tìm theo mã hoặc tên");
+filter.setTitle("Search by code or name");
 
 ListView<CustomerRow> results = new ListView<>(ListView.ItemStyle.RADIO);
-results.setTitle("Kết quả");
+results.setTitle("Results");
 results.setItems(customerRows);
 
 GridView root = new GridView();
@@ -359,7 +359,7 @@ ui.setRoot(root, true);
 ui.setFocus(filter);
 ```
 
-Đăng ký lọc theo nội dung nhập:
+Subscribe to filter text changes:
 
 ```java
 import java.util.List;
@@ -388,7 +388,7 @@ Disposable filterChanges = ui.getEventLoop()
 ui.getEventLoop().onDestroy(filterChanges);
 ```
 
-Trong màn hình có nhiều view, hãy quản lý focus rõ ràng. Ví dụ có thể dùng Tab để chuyển focus từ ô nhập sang danh sách và Backtab để quay lại:
+In screens with multiple views, manage focus explicitly. For example, you can use Tab to move focus from the input field to the list and Backtab to move back:
 
 ```java
 import org.springframework.shell.component.view.event.KeyEvent;
@@ -408,80 +408,80 @@ Disposable focusNavigation = ui.getEventLoop().keyEvents()
 ui.getEventLoop().onDestroy(focusNavigation);
 ```
 
-Sau đó đăng ký event mở item của danh sách như ví dụ chọn khách hàng ở trên. Khi kết quả lọc thay đổi, danh sách có thể rỗng; hãy xử lý trường hợp đó bằng trạng thái “Không tìm thấy kết quả” hoặc một view thông báo riêng. Không để command giả định luôn có item đang hoạt động.
+Then subscribe to the list's open-item event just like the customer selection example above. When filter results change, the list may become empty; handle that case with a "No results found" state or a dedicated status view. Never let the command assume an active item is always present.
 
-`GridView` chỉ bố trí các view. Nó không tự lọc dữ liệu và không tự xác nhận lựa chọn. Phần lọc, focus, event và kết quả cuối vẫn do ứng dụng phối hợp.
+`GridView` only arranges the views. It does not filter data or confirm selections automatically. Filtering, focus, events, and final results remain coordinated by the application.
 
-## Event loop và vòng đời subscription
+## Event Loop and Subscription Lifecycle
 
-`EventLoop` là nơi điều phối event trong vòng đời của một component hoặc giao diện. Những phương thức thường dùng:
+`EventLoop` dispatches events during a component or UI lifecycle. Commonly used methods:
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 | --- | --- |
-| `keyEvents()` | Luồng sự kiện bàn phím |
-| `mouseEvents()` | Luồng sự kiện chuột |
-| `viewEvents(Class)` | Lọc các event view theo kiểu |
-| `viewEvents(Class, View)` | Lọc event theo kiểu và view phát ra |
-| `dispatch(Message)` | Gửi message vào event loop |
-| `onDestroy(Disposable)` | Tự dispose subscription khi event loop kết thúc |
+| `keyEvents()` | Stream of keyboard events |
+| `mouseEvents()` | Stream of mouse events |
+| `viewEvents(Class)` | Filters view events by type |
+| `viewEvents(Class, View)` | Filters events by type and emitting view |
+| `dispatch(Message)` | Dispatches a message into the event loop |
+| `onDestroy(Disposable)` | Automatically disposes the subscription when the event loop ends |
 
-Một subscription tồn tại quá lâu có thể tiếp tục nhận event sau khi view không còn được sử dụng. Hãy đăng ký mọi `Disposable` với `onDestroy(...)` hoặc chủ động dispose trong cleanup. Với callback có truy vấn bất đồng bộ, cần tránh để kết quả cũ ghi đè kết quả mới khi người dùng đã gõ từ khóa khác.
+A subscription that outlives its view can continue receiving events after the view is no longer in use. Register every `Disposable` with `onDestroy(...)` or actively dispose of it during cleanup. For callbacks executing asynchronous queries, ensure stale results cannot overwrite newer results if the user has already typed another keyword.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm `InputView` với `StringInput` | Mong chờ context và kết quả component cấp cao | Dùng `getInputText()` và event; tự quản lý xác nhận/validation |
-| Không gọi `ui.configure(view)` | View thiếu event loop, theme hoặc view service | Cấu hình view trước khi gắn root và chạy UI |
-| Không gọi `ui.setRoot(...)` | Terminal UI không có view gốc để vẽ | Đặt root view trước `run()` |
-| Đọc `getInputText()` rồi coi là đã xác nhận | Dữ liệu có thể còn đang được chỉnh sửa | Chờ hành động xác nhận riêng |
-| Nhầm `SelectedItemChangedEvent` với event mở item | Di chuyển con trỏ bị xem như chốt lựa chọn | Dùng event thay đổi cho preview, event open để xác nhận |
-| Dùng `toString()` chứa quá nhiều trường | Dòng danh sách khó đọc hoặc lộ dữ liệu | Tạo `CellFactory` và chỉ hiển thị trường cần thiết |
-| Không lọc event theo view | Callback xử lý nhầm event của view khác | Dùng `viewEvents(Event.class, view)` |
-| Không gọi redraw sau khi thay danh sách | Nội dung mới có thể chưa được vẽ lại | Gọi `ui.redraw()` sau cập nhật state |
-| Không quản lý focus | Người dùng gõ vào sai view hoặc không điều hướng được | Dùng `ui.setFocus(view)` và binding chuyển focus |
-| Không dispose subscription | Listener còn sống sau khi giao diện đóng | Đăng ký với `EventLoop.onDestroy(...)` |
-| Nạp quá nhiều item cùng lúc | Vẽ chậm và điều hướng khó khăn | Lọc/phân trang trước khi gọi `setItems(...)` |
-| Xem `CHECKED` như dữ liệu nghiệp vụ đã được lưu | Trạng thái UI không đồng nghĩa dữ liệu đã commit | Đồng bộ với model ứng dụng và kiểm thử kết quả cuối |
+| Confusing `InputView` with `StringInput` | Expecting high-level component context and result | Use `getInputText()` and events; manage confirmation and validation yourself |
+| Forgetting `ui.configure(view)` | View lacks event loop, theme, or view service | Configure the view before setting root and running UI |
+| Forgetting `ui.setRoot(...)` | Terminal UI has no root view to draw | Set the root view before calling `run()` |
+| Treating `getInputText()` as confirmed | Data may still be undergoing edits | Wait for an explicit confirmation action |
+| Confusing `SelectedItemChangedEvent` with open-item event | Moving the cursor is treated as finalizing selection | Use changed event for preview, open event to confirm |
+| Using `toString()` with too many fields | List rows become hard to read or leak data | Create a `CellFactory` and render only needed fields |
+| Not filtering events by view | Callback handles events from another view by mistake | Use `viewEvents(Event.class, view)` |
+| Forgetting redraw after updating the list | New content may not be repainted | Call `ui.redraw()` after state updates |
+| Not managing focus | User types into the wrong view or cannot navigate | Use `ui.setFocus(view)` and focus-switching bindings |
+| Not disposing subscriptions | Listeners stay alive after the UI closes | Register with `EventLoop.onDestroy(...)` |
+| Loading too many items at once | Slow rendering and awkward navigation | Filter or paginate before calling `setItems(...)` |
+| Treating `CHECKED` as persisted business data | UI state does not mean data has been committed | Sync with the application model and test the final outcome |
 
-## Kiểm thử `InputView` và `ListView`
+## Testing `InputView` and `ListView`
 
-Kiểm thử nên bao gồm cả hành vi nhập, điều hướng và kết quả được chọn:
+Testing should cover input behavior, navigation, and selected outcomes:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Nhập văn bản | `getInputText()` trả nội dung hiện tại |
-| Sửa giữa chuỗi | Left/Right/Backspace/Delete hoạt động đúng |
-| Event thay đổi text | `oldText` và `newText` đúng |
-| Danh sách rỗng | View không lỗi và giao diện có thông báo phù hợp |
-| Di chuyển danh sách | Up/Down thay đổi item đang hoạt động |
-| Mở item | Enter phát `ListViewOpenSelectedItemEvent` với đúng item |
-| Item style `NOCHECK` | Không hiển thị dấu chọn |
-| Item style `CHECKED` | Hiển thị trạng thái checked/unchecked |
-| Item style `RADIO` | Hiển thị lựa chọn đơn |
-| Lọc dữ liệu | `setItems(...)` nhận đúng danh sách theo query |
-| Cell factory | Nội dung và trạng thái chọn được vẽ đúng |
-| Focus | Tab/Backtab chuyển tới đúng view |
-| Thoát UI | Interrupt kết thúc `ui.run()` và subscription được dispose |
-| Terminal hẹp | Nội dung không làm vỡ bố cục hoặc che mất lựa chọn |
+| Text entry | `getInputText()` returns the current content |
+| Mid-string editing | Left/Right/Backspace/Delete behave properly |
+| Text change event | `oldText` and `newText` are accurate |
+| Empty list | View does not error and UI shows an appropriate message |
+| List navigation | Up/Down changes the active item |
+| Opening an item | Enter emits `ListViewOpenSelectedItemEvent` with the right item |
+| `NOCHECK` item style | No selection indicator is shown |
+| `CHECKED` item style | Shows checked/unchecked state |
+| `RADIO` item style | Shows single-selection indicator |
+| Filtering data | `setItems(...)` receives the expected filtered list for the query |
+| Cell factory | Content and selection state render properly |
+| Focus | Tab/Backtab switches to the right view |
+| Exiting UI | Interrupt ends `ui.run()` and subscriptions are disposed |
+| Narrow terminal | Content does not break layout or obscure selection |
 
-Có thể kiểm thử hàm lọc độc lập bằng unit test thông thường. Với phím, chuột, focus, event loop và render, nên dùng terminal test support của Spring Shell để mô phỏng tương tác. Unit test gọi `setItems()` không chứng minh người dùng có thể di chuyển và mở đúng item trong terminal thật.
+You can test filtering functions independently with regular unit tests. For keys, mouse input, focus, event loop, and rendering, use Spring Shell's terminal test support to simulate interaction. A unit test calling `setItems()` does not prove users can navigate and open the right item in a real terminal.
 
-## Quy trình xây dựng màn hình tìm kiếm và chọn dữ liệu
+## Workflow for Building a Search-and-Select Screen
 
-1. Xác định dữ liệu cần nhập hoặc lọc và chọn `InputView` cho chuỗi tìm kiếm.
-2. Chọn kiểu dữ liệu item cho `ListView<T>`; cung cấp `toString()` ngắn hoặc `CellFactory` riêng.
-3. Chọn `ItemStyle.NOCHECK`, `CHECKED` hoặc `RADIO` theo cách lựa chọn.
-4. Bố trí các view bằng `GridView` hoặc một view container phù hợp.
-5. Tạo `TerminalUI`, gọi `configure(...)`, `setRoot(...)` và đặt focus ban đầu.
-6. Theo dõi `InputViewTextChangeEvent` để lọc và cập nhật `ListView.setItems(...)`.
-7. Dùng `ListViewSelectedItemChangedEvent` cho preview và `ListViewOpenSelectedItemEvent` để chốt mục.
-8. Quản lý focus, interrupt và subscription trong vòng đời event loop.
-9. Kiểm thử danh sách rỗng, dữ liệu lớn, terminal hẹp và trường hợp người dùng thoát mà không chọn.
+1. Identify the data to enter or filter and choose `InputView` for the search string.
+2. Choose the item type for `ListView<T>`; provide a concise `toString()` or a custom `CellFactory`.
+3. Pick `ItemStyle.NOCHECK`, `CHECKED`, or `RADIO` according to selection semantics.
+4. Arrange the views using `GridView` or an appropriate container view.
+5. Create `TerminalUI`, call `configure(...)`, `setRoot(...)`, and set initial focus.
+6. Listen to `InputViewTextChangeEvent` to filter and update `ListView.setItems(...)`.
+7. Use `ListViewSelectedItemChangedEvent` for preview and `ListViewOpenSelectedItemEvent` to confirm selection.
+8. Manage focus, interrupts, and subscriptions within the event loop lifecycle.
+9. Test empty lists, large datasets, narrow terminals, and exiting without selecting.
 
-`InputView` và `ListView` tạo nền tảng cho các màn hình terminal có tìm kiếm và lựa chọn dữ liệu. Khi xử lý event đúng vai trò, quản lý focus và lưu kết quả qua model ứng dụng, người dùng có thể lọc danh sách và chọn mục bằng bàn phím hoặc chuột mà command vẫn giữ được luồng xử lý rõ ràng.
+`InputView` and `ListView` form the foundation for terminal screens featuring search and data selection. By handling events according to their roles, managing focus, and saving results through the application model, users can filter lists and pick items with keyboard or mouse while commands retain clear control flow.
 
-## Tài liệu tham khảo
+## References
 
 - [Terminal UI – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/tui/index.html)
 - [Views – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/tui/views/index.html)

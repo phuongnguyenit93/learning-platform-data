@@ -1,157 +1,157 @@
-# includeSubDomains và phạm vi các tên miền con
+# includeSubDomains and Subdomain Scope
 
-> **Chương:** HTTPS và HSTS  
-> **Học phần:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt của Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session.  
-> **Chủ đề trọng tâm:** directive `includeSubDomains` của `Strict-Transport-Security`, quy tắc so khớp hostname của trình duyệt, chính sách HSTS độc lập giữa miền cha và con, điều kiện TLS/DNS khi triển khai và kiểm thử bằng Servlet, WebFlux, reverse proxy và browser có trạng thái.
+> **Chapter:** HTTPS and HSTS  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying Spring Security's HTTP and browser defense layers, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection.  
+> **Focus:** the `includeSubDomains` directive of `Strict-Transport-Security`, browser hostname-matching rules, independent HSTS policies between parent and child domains, TLS/DNS prerequisites for deployment, and testing with Servlet, WebFlux, reverse proxies, and stateful browsers.
 
-## 1. Tình huống mở đầu: một thay đổi nhỏ tại miền cha có thể làm hỏng nhiều dịch vụ
+## 1. Opening Scenario: One Small Parent-Domain Change Can Break Multiple Services
 
-Tổ chức có một hệ thống thương mại điện tử:
+An organization operates an e-commerce platform:
 
-- `https://example.com`: website chính, được quản lý bởi nhóm frontend.
-- `https://shop.example.com`: ứng dụng Spring MVC dùng session cookie.
-- `https://api.example.com`: API Spring WebFlux.
-- `https://admin.example.com`: trang quản trị.
-- `http://legacy.example.com`: ứng dụng cũ chưa có HTTPS hợp lệ.
-- `https://assets.cdn-provider.example.net`: tệp tĩnh ở miền của nhà cung cấp ngoài.
+- `https://example.com`: main website, managed by the frontend team.
+- `https://shop.example.com`: Spring MVC application using session cookies.
+- `https://api.example.com`: Spring WebFlux API.
+- `https://admin.example.com`: admin portal.
+- `http://legacy.example.com`: legacy application without valid HTTPS yet.
+- `https://assets.cdn-provider.example.net`: static files on an external provider's domain.
 
-Nhóm frontend thêm vào response HTTPS của `example.com`:
+The frontend team adds to `example.com`'s HTTPS responses:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Đây là một dòng header, nhưng nếu browser **đã nhận** nó qua HTTPS hợp lệ, những lần truy cập HTTP sau tới `shop.example.com`, `api.example.com`, `admin.example.com` và **`legacy.example.com`** đều có thể bị **nâng thành HTTPS trước khi gửi ra mạng**.
+It is a single header line, yet once a browser **receives** it over valid HTTPS, subsequent HTTP visits to `shop.example.com`, `api.example.com`, `admin.example.com`, and **`legacy.example.com`** can all be **upgraded to HTTPS before hitting the network**.
 
-Kết quả: website chính, shop và API có thể vẫn hoạt động; ứng dụng legacy chỉ có HTTP có thể gặp lỗi kết nối/certificate. HSTS không tự tạo HTTPS listener hay cấp chứng chỉ cho legacy. Khi browser đã ghi nhớ policy dài hạn, việc xóa header khỏi `example.com` cũng **không khiến mọi trình duyệt quên ngay**.
+Outcome: the main site, shop, and API keep working; the HTTP-only legacy app suffers connection/certificate errors. HSTS does not create an HTTPS listener or provision certificates for `legacy`. Once browsers cache a long-lived policy, even deleting the header from `example.com` **does not make browsers forget immediately**.
 
-Đồng thời, `assets.cdn-provider.example.net` không tự bị ảnh hưởng chỉ vì cùng một trang HTML tham chiếu tài nguyên đó: nó thuộc một cây hostname khác.
+Meanwhile, `assets.cdn-provider.example.net` is unaffected just because an HTML page references it: it belongs to a completely separate hostname tree.
 
-### 1.1. Tư duy cần thay đổi
+### 1.1. Shifting the Mindset
 
-Trước khi bật `includeSubDomains`, không hỏi đơn thuần:
+Before enabling `includeSubDomains`, do not merely ask:
 
-> “Ứng dụng hiện tại có HTTPS chưa?”
+> "Does our current application have HTTPS?"
 
-Câu hỏi vận hành đầy đủ là:
+The complete operational question is:
 
-> “**Mọi hostname nằm trong phạm vi hậu duệ của tên miền phát HSTS, kể cả các dịch vụ không do cùng team quản lý, đã sẵn sàng HTTPS hợp lệ và có kế hoạch vận hành/rollback chưa?**”
+> "**Does every hostname in the descendant scope of the HSTS-emitting domain—including services managed by other teams—have valid HTTPS ready along with an operations and rollback plan?**"
 
-### 1.2. Kết quả học tập
+### 1.2. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Diễn giải chính xác `includeSubDomains`, phân biệt hostname phát header, miền cha, miền con trực tiếp, miền con nhiều cấp, hostname “anh em” và miền ngoài.
-2. Dự đoán những HTTP URLs được trình duyệt nâng lên HTTPS khi một hoặc nhiều HSTS entries còn hiệu lực.
-3. Tránh nhầm quy tắc HSTS với wildcard TLS certificate, DNS wildcard, CORS origin, Cookie Domain, SameSite hoặc Java request matchers.
-4. Hiểu **mỗi host có HSTS entry độc lập**, parent có thể bao phủ child nhưng child không xóa được parent bằng `max-age=0`.
-5. Giải thích first-visit gap: browser chưa từng nhận policy từ parent thì child có thể vẫn chưa được bảo vệ, dù parent server đã cấu hình.
-6. Nhận diện rủi ro includeSubDomains cho DNS delegation, staging/legacy, tenant subdomain, nhiều CDN và nhà cung cấp thứ ba.
-7. Cấu hình HSTS với Spring Security Servlet, Reactive WebFlux và edge; soát điều kiện request được xem là HTTPS và trusted forwarding.
-8. Lập lộ trình rollout/rollback kiểm tra toàn bộ cây hostname, TLS/certificates, HSTS store, preload và các HTTP security layers khác.
-9. Thực hiện unit/integration/browser E2E tests cho domain matching, quy tắc thời hạn, negative cases và sự cố certificate.
-10. Chứng minh một policy HSTS đúng không thay thế CSRF, CORS, CSP, session security, HTTP firewall hay phân quyền dữ liệu.
+1. Interpret `includeSubDomains` accurately, distinguishing the emitting hostname, parent domain, direct child, multi-level descendant, "sibling" hostname, and external domain.
+2. Predict which HTTP URLs browsers upgrade to HTTPS when one or more HSTS entries are active.
+3. Avoid confusing HSTS rules with wildcard TLS certificates, DNS wildcards, CORS origins, Cookie `Domain`, `SameSite`, or Java request matchers.
+4. Understand that **each host has an independent HSTS entry**, where a parent can cover a child yet a child cannot delete the parent via `max-age=0`.
+5. Explain the first-visit gap: a browser that has never received the parent's policy may still be unprotected on a child even when the parent server is configured.
+6. Identify `includeSubDomains` risks across DNS delegation, staging/legacy, tenant subdomains, multiple CDNs, and third-party providers.
+7. Configure HSTS with Spring Security Servlet, Reactive WebFlux, and the edge, verifying secure-request conditions and trusted forwarding.
+8. Build a rollout/rollback roadmap auditing the full hostname tree, TLS/certificates, HSTS store, preload, and remaining HTTP security layers.
+9. Execute unit/integration/browser E2E tests for domain matching, duration rules, negative cases, and certificate outages.
+10. Prove that a proper HSTS policy never replaces CSRF, CORS, CSP, session security, HTTP firewall, or data authorization.
 
-## 2. HSTS và includeSubDomains thực sự nói gì?
+## 2. What Do HSTS and includeSubDomains Actually Say?
 
-HSTS (HTTP Strict Transport Security), đặc tả trong **RFC 6797**, là chính sách do một hostname gửi trong HTTPS response. Browser hỗ trợ HSTS nhận và nhớ policy để các HTTP URLs thuộc phạm vi sẽ được chuyển sang HTTPS **ở client trước khi phát request**.
+HSTS (HTTP Strict Transport Security), specified in **RFC 6797**, is a policy sent by a hostname inside an HTTPS response. Supporting browsers receive and cache the policy so HTTP URLs within scope switch to HTTPS **client-side before sending requests**.
 
-Header cơ sở chỉ áp cho hostname phát:
+A baseline header applies only to the emitting hostname:
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-Header mở rộng xuống các hostname con:
+Extending the policy down to child hostnames:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Thêm `preload` để biểu thị dự định tham gia chương trình preload:
+Adding `preload` signals intent to participate in preload programs:
 
 ```http
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 ```
 
-**Ba dòng trên là ba ví dụ thay thế nhau**, không được gửi như ba policy đồng thời. Những giá trị thời hạn chỉ mang tính minh họa, không phải đề xuất bật `preload` trên domain production chưa được kiểm kê.
+**These three lines are alternative examples**, not three simultaneous policies to send at once. Duration figures are illustrative, not a recommendation to enable `preload` on an uninventoried production domain.
 
-### 2.1. Directive không có giá trị gán
+### 2.1. A Valueless Directive
 
-`includeSubDomains` là **valueless directive** trong RFC 6797 `6.1.2. Nó có nghĩa khi **xuất hiện** trong một STS header hợp lệ.
+`includeSubDomains` is a **valueless directive** in RFC 6797 §6.1.2. It takes effect by **appearing** inside a valid STS header.
 
 ```http
-# Hợp lệ theo cú pháp của directive:
+# Valid per directive syntax:
 Strict-Transport-Security: max-age=300; includeSubDomains
 ```
 
-Không dùng các biến thể tự chế như:
+Never invent custom variants such as:
 
 ```http
-# Ví dụ KHÔNG dùng làm cấu hình thật:
+# Examples NEVER to use as real config:
 Strict-Transport-Security: max-age=300; includeSubDomains=true
 Strict-Transport-Security: max-age=300; includeSubDomains=*.example.com
 Strict-Transport-Security: max-age=300; excludeSubDomains=legacy.example.com
 ```
 
-HSTS không có cú pháp wildcard liệt kê tên miền con, và RFC 6797 **không có directive loại trừ hostname con** kiểu `excludeSubDomains`.
+HSTS has no wildcard syntax listing subdomains, and RFC 6797 **has no exclusion directive** such as `excludeSubDomains`.
 
-### 2.2. HSTS tác động ở đâu trong vòng đời HTTP?
+### 2.2. Where Does HSTS Act in the HTTP Lifecycle?
 
-- **TLS:** browser kết nối HTTPS và xác minh certificate, hostname, chain tin cậy.
-- **STS response:** hostname công bố `max-age` và tùy chọn `includeSubDomains`.
-- **HSTS store:** browser lưu entry theo domain name đã phát policy.
-- **Request sau:** browser xem hostname đích có bằng hostname HSTS hoặc nằm trong cây con của HSTS ancestor có `includeSubDomains` không.
-- **URL rewrite nội bộ:** HTTP URI phù hợp được nâng sang HTTPS **trước khi tới proxy/server**.
-- **TLS mới:** browser lại xác minh certificate ở hostname đích được nâng.
+- **TLS:** the browser connects over HTTPS and validates the certificate, hostname, and trust chain.
+- **STS response:** the hostname announces `max-age` and optionally `includeSubDomains`.
+- **HSTS store:** the browser saves the entry keyed by the emitting domain name.
+- **Subsequent request:** the browser checks whether the target hostname equals an HSTS hostname or lies in the descendant tree of an HSTS ancestor carrying `includeSubDomains`.
+- **Internal URI rewrite:** matching HTTP URIs are upgraded to HTTPS **before hitting any proxy or server**.
+- **New TLS:** the browser again verifies the certificate on the upgraded target hostname.
 
-`includeSubDomains` không làm cho HTTPS request hiện tại “an toàn hơn” nếu TLS đã hợp lệ; nó mở phạm vi bảo vệ của **policy cho các request tương lai**.
+`includeSubDomains` does not make the current HTTPS request "more secure" if TLS is already valid; it expands the scope of **the policy for future requests**.
 
-### 2.3. Ba điều không được suy từ một header
+### 2.3. Three Things Never to Infer from a Header
 
-Header không chứng minh:
+A header does not prove:
 
-1. Browser đã từng **nhìn thấy** HTTPS response của miền cha.
-2. Toàn bộ subdomains thực sự có HTTPS listener/certificate hợp lệ.
-3. Mọi client, SDK hoặc mobile networking library đều áp HSTS như trình duyệt.
+1. The browser has ever **seen** an HTTPS response from the parent domain.
+2. Every subdomain actually has a valid HTTPS listener and certificate.
+3. Every client, SDK, or mobile networking library enforces HSTS like a browser.
 
-Policy tồn tại trong cấu hình server và policy **đã được browser lưu** là hai trạng thái khác nhau.
+A policy existing in server config and a policy **stored in the browser** are two distinct states.
 
-## 3. “Miền con” theo nhãn DNS, không theo chuỗi ký tự tùy ý
+## 3. "Subdomain" Means DNS Labels, Not Arbitrary Substrings
 
-RFC 6797 `8.2 quy định đối chiếu tên miền theo **các DNS labels**, bắt đầu từ nhãn bên phải và so sánh ASCII không phân biệt hoa/thường. Một miền HSTS có thể khớp:
+RFC 6797 §8.2 specifies domain matching by **DNS labels**, starting from the rightmost label and comparing ASCII case-insensitively. An HSTS entry can match via:
 
-- **Congruent match:** tên đích trùng chính hostname đã lưu.
-- **Superdomain match:** tên đã lưu là miền cha của hostname đích theo ranh giới nhãn.
+- **Congruent match:** the target matches the exact stored hostname.
+- **Superdomain match:** the stored name is an ancestor of the target hostname along label boundaries.
 
-Ví dụ browser biết HSTS của `secure.example.com` với `includeSubDomains`.
+Suppose a browser knows HSTS for `secure.example.com` with `includeSubDomains`.
 
-| URL hostname đích | Khớp? | Lý do |
+| Target URL Hostname | Matches? | Reason |
 | --- | --- | --- |
-| `secure.example.com` | **Có** | Trùng chính host phát |
-| `login.secure.example.com` | **Có** | Một nhãn con bên trái |
-| `a.b.secure.example.com` | **Có** | Nhiều cấp con |
-| `SECURE.EXAMPLE.COM` | **Có** | DNS matching không phân biệt ASCII letter case |
-| `example.com` | **Không** | Miền **cha**, không phải hậu duệ |
-| `api.example.com` | **Không** | Host “anh em” của secure |
-| `notsecure.example.com` | **Không** | Không cùng ranh giới nhãn `secure` |
-| `badsecure.example.com` | **Không** | Chứa chuỗi “secure”, không phải label `secure` |
-| `secure-example.com` | **Không** | Miền khác |
-| `secure.example.com.attacker.net` | **Không** | Suffix thực là `attacker.net` |
-| `secure.example.net` | **Không** | Khác TLD/nhánh tên miền |
+| `secure.example.com` | **Yes** | Exact match with emitting host |
+| `login.secure.example.com` | **Yes** | One child label to the left |
+| `a.b.secure.example.com` | **Yes** | Multiple child levels |
+| `SECURE.EXAMPLE.COM` | **Yes** | DNS matching is ASCII case-insensitive |
+| `example.com` | **No** | **Parent** domain, not a descendant |
+| `api.example.com` | **No** | "Sibling" host of `secure` |
+| `notsecure.example.com` | **No** | Does not share the `secure` label boundary |
+| `badsecure.example.com` | **No** | Contains substring "secure", not label `secure` |
+| `secure-example.com` | **No** | Different domain |
+| `secure.example.com.attacker.net` | **No** | Actual suffix is `attacker.net` |
+| `secure.example.net` | **No** | Different TLD/domain branch |
 
-**Đây là so khớp label của hostname**, không phải một phép kiểm `host.endsWith("example.com")` thực hiện thiếu dấu chấm ranh giới. Cấu hình proxy, application code và security controls khác cũng cần tránh kiểu so khớp hostname thiếu label boundary.
+**This is hostname label matching**, not a naive `host.endsWith("example.com")` missing a dot boundary. Proxy configs, app code, and other security controls must likewise avoid boundary-less suffix matching.
 
-### 3.1. Phân biệt hậu duệ với anh em cùng miền cha
+### 3.1. Distinguish Descendants from Siblings Sharing a Parent
 
-Ví dụ `shop.example.com` và `api.example.com` là hai hostname **anh em**. Một chính sách phát từ `shop.example.com` với `includeSubDomains` sẽ áp xuống:
+For example, `shop.example.com` and `api.example.com` are **sibling** hostnames. A policy emitted from `shop.example.com` with `includeSubDomains` cascades down to:
 
 ```text
 cart.shop.example.com
 checkout.cart.shop.example.com
 ```
 
-Nhưng không lan ngang sang:
+Yet does not spread sideways to:
 
 ```text
 api.example.com
@@ -159,145 +159,145 @@ admin.example.com
 legacy.example.com
 ```
 
-Muốn ảnh hưởng **cả những hostname anh em**, parent `example.com` phải được browser nhận policy có `includeSubDomains`, hoặc mỗi hostname phát HSTS riêng.
+To affect **sibling hostnames as well**, the browser must receive a policy with `includeSubDomains` from parent `example.com`, or each hostname must emit HSTS individually.
 
-### 3.2. Không coi “www” là tên miền gốc
+### 3.2. Never Mistake "www" for the Root Domain
 
-`www.example.com` là một subdomain của `example.com`. Nếu chỉ `www.example.com` phát STS `includeSubDomains`, policy của browser không tự bao phủ `example.com` hay `api.example.com`.
+`www.example.com` is a subdomain of `example.com`. If only `www.example.com` emits STS `includeSubDomains`, the browser policy covers neither `example.com` nor `api.example.com`.
 
-Đây là lỗi thường gặp khi CDN tự thêm HSTS ở host có `www` và đội vận hành nghĩ cả apex root đã được bảo vệ.
+This is a frequent mistake when a CDN adds HSTS on the `www` host and operations assumes the apex root is covered.
 
-### 3.3. Ranh giới “.example.com” có ý nghĩa
+### 3.3. The ".example.com" Boundary Matters
 
-Trong code security để validate host, không dùng:
+In security code validating hosts, never write:
 
 ```java
-// Ví dụ về suy luận sai; đây không phải thuật toán HSTS:
+// Example of flawed reasoning; this is NOT the HSTS algorithm:
 boolean unsafe = host.endsWith("example.com");
 ```
 
-Biểu thức này có thể nhầm `notexample.com` với `example.com`. Nếu phải viết một phép kiểm hostname trong hệ thống khác, cần dùng so sánh **chính xác** hoặc so khớp dấu chấm nhãn phù hợp, xử lý canonical host/IDNA theo thư viện tiêu chuẩn.
+This expression mistakes `notexample.com` for `example.com`. When implementing hostname checks elsewhere, use **exact** matching or dot-bounded label matching alongside standard canonical host/IDNA handling.
 
-HSTS browser đã có quy tắc domain matching từ RFC. **Không cần tự viết HSTS matcher Java để mô phỏng chức năng của browser**.
+Browsers already implement RFC HSTS domain matching. **There is no need to write a custom Java HSTS matcher trying to mimic browser storage.**
 
-## 4. Cây tên miền: hiệu lực theo chiều xuống
+## 4. Domain Tree: Downward Enforcement
 
-Hãy xét khi **browser đã nhận STS có `includeSubDomains` từ `example.com`**:
+Consider when **the browser has received STS with `includeSubDomains` from `example.com`**:
 
 ```mermaid
 flowchart TD
-    ROOT["example.com\nHSTS: includeSubDomains"] --> WWW["www.example.com\nBị bao phủ"]
-    ROOT --> SHOP["shop.example.com\nBị bao phủ"]
-    ROOT --> API["api.example.com\nBị bao phủ"]
-    ROOT --> LEGACY["legacy.example.com\nBị bao phủ, dù HTTP-only"]
-    API --> V2["v2.api.example.com\nBị bao phủ nhiều cấp"]
-    SHOP --> PAY["checkout.shop.example.com\nBị bao phủ nhiều cấp"]
-    OTHER["example.net\nKhông nằm trong cây"] -. "không bị ROOT áp chính sách" .- ROOT
+    ROOT["example.com\nHSTS: includeSubDomains"] --> WWW["www.example.com\nCovered"]
+    ROOT --> SHOP["shop.example.com\nCovered"]
+    ROOT --> API["api.example.com\nCovered"]
+    ROOT --> LEGACY["legacy.example.com\nCovered, even if HTTP-only"]
+    API --> V2["v2.api.example.com\nCovered multi-level"]
+    SHOP --> PAY["checkout.shop.example.com\nCovered multi-level"]
+    OTHER["example.net\nOutside tree"] -. "unaffected by ROOT policy" .- ROOT
 ```
 
-Sơ đồ mô tả **quy tắc lựa chọn HTTPS phía browser**, không bảo đảm mọi hostname trong cây tồn tại trên DNS hoặc có certificate hợp lệ.
+The diagram shows **browser-side HTTPS selection rules**, without guaranteeing that every hostname in the tree exists in DNS or holds a valid certificate.
 
-### 4.1. Có phải browser tạo một entry mới cho mỗi con?
+### 4.1. Does the Browser Create a New Entry for Every Child?
 
-Không nhất thiết. RFC `5.3` và `8.1.1` mô tả HSTS store theo hostname phát policy. Browser có thể ghi nhớ **entry của `example.com`**, có cờ includeSubDomains; khi user điều hướng tới `api.example.com`, browser thực hiện **superdomain match**.
+Not necessarily. RFC §§5.3 and 8.1.1 describe HSTS storage keyed by policy-emitting hostnames. The browser stores **the `example.com` entry** with its `includeSubDomains` flag; when a user navigates to `api.example.com`, the browser performs a **superdomain match**.
 
-Một child chỉ có **entry riêng** nếu đã tự phát STS và browser nhận nó qua HTTPS hợp lệ (hoặc một cơ chế preload khác tác động).
+A child gets **its own entry** only if it emits STS itself and the browser receives it over valid HTTPS (or via another mechanism such as preload).
 
-### 4.2. Không được hiểu “tất cả subdomains” là wildcard DNS provisioning
+### 4.2. Never Confuse "All Subdomains" with Wildcard DNS Provisioning
 
-`includeSubDomains` không:
+`includeSubDomains` does not:
 
-- Tạo bản ghi `A`, `AAAA`, `CNAME` trong DNS.
-- Sinh wildcard DNS như `*.example.com`.
-- Cấp wildcard TLS certificate.
-- Cài HTTPS listener trên những host con.
-- Chuyển HTTP server đang listen 8080 sang TLS.
-- Xác minh domain ownership giữa nhiều đội/nhà cung cấp.
-- Thiết lập proxy route đến backend.
+- Create `A`, `AAAA`, or `CNAME` DNS records.
+- Generate wildcard DNS like `*.example.com`.
+- Issue wildcard TLS certificates.
+- Open HTTPS listeners on child hosts.
+- Convert an HTTP server listening on 8080 to TLS.
+- Verify domain ownership across teams or vendors.
+- Configure proxy routes to backends.
 
-Nó chỉ làm browser **từ chối dùng HTTP cho những hostname đích phù hợp** khi policy còn hiệu lực.
+It only causes browsers to **refuse plaintext HTTP for matching target hostnames** while the policy remains active.
 
-### 4.3. Cả host con chưa từng tồn tại cũng có thể bị ảnh hưởng về sau
+### 4.3. Even Subdomains That Do Not Exist Yet Can Be Affected Later
 
-HSTS policy được áp **khi browser chuẩn bị load HTTP URL**. Nếu năm nay bật includeSubDomains một năm và năm sau tạo `new-service.example.com`, browser còn policy parent có thể **ép HTTPS ngay lần đầu truy cập host con mới**.
+HSTS policies are evaluated **whenever a browser prepares to load an HTTP URL**. If you enable one-year `includeSubDomains` this year and create `new-service.example.com` next year, browsers holding the parent policy will **enforce HTTPS on the very first visit to the new child host**.
 
-Vì vậy inventory phải bao gồm cả **quy trình tạo hostname trong tương lai**, không chỉ danh sách DNS hiện tại.
+Hence inventories must include **future hostname creation workflows**, not just today's DNS snapshot.
 
-## 5. Bảng lựa chọn HSTS theo ba điểm đặt policy
+## 5. Policy Placement Comparison Across Three Points
 
-Ba phương án tưởng giống nhau nhưng kết quả hoàn toàn khác nhau:
+Three options that look similar yield completely different scopes:
 
-| Host phát STS | Header | Phạm vi mà browser đã nhận policy sẽ áp |
+| STS-Emitting Host | Header | Scope Enforced by a Primed Browser |
 | --- | --- | --- |
-| `example.com` | `max-age=31536000` | Chỉ `example.com` |
-| `example.com` | `max-age=31536000; includeSubDomains` | `example.com` và toàn bộ hậu duệ |
-| `www.example.com` | `max-age=31536000; includeSubDomains` | `www.example.com` và hậu duệ của `www`, **không có `api.example.com`** |
+| `example.com` | `max-age=31536000` | Only `example.com` |
+| `example.com` | `max-age=31536000; includeSubDomains` | `example.com` and all descendants |
+| `www.example.com` | `max-age=31536000; includeSubDomains` | `www.example.com` and `www`'s descendants, **not `api.example.com`** |
 | `shop.example.com` | `max-age=31536000; includeSubDomains` | `shop.example.com`, `cart.shop.example.com`, ... |
-| `api.example.com` | `max-age=31536000` | Chỉ `api.example.com` |
-| `deep.api.example.com` | `max-age=31536000; includeSubDomains` | Tên `deep.api.example.com` và hậu duệ của **deep**, không áp ngược lên `api.example.com` |
+| `api.example.com` | `max-age=31536000` | Only `api.example.com` |
+| `deep.api.example.com` | `max-age=31536000; includeSubDomains` | `deep.api.example.com` and `deep`'s descendants; does not climb up to `api.example.com` |
 
-### 5.1. “Có trong header của server” chưa phải “có trong browser”
+### 5.1. "Present in Server Headers" Is Not Yet "Present in Browsers"
 
-Giả sử DNS có:
+Suppose DNS holds:
 
 ```text
 example.com
 www.example.com
 ```
 
-Server `example.com` đã được cấu hình HSTS includeSubDomains, nhưng trong hành trình người dùng, tất cả liên kết và bookmarks đều dẫn thẳng tới `https://www.example.com`. Nếu browser chưa bao giờ nhận HTTPS response từ `example.com`, nó **chưa học policy động của apex**.
+`example.com` is configured with HSTS `includeSubDomains`, yet in real user journeys all links and bookmarks point directly to `https://www.example.com`. If a browser has never received an HTTPS response from `example.com`, it **has not learned the apex's dynamic policy**.
 
-Vì vậy `www.example.com` **nên phát HSTS riêng** để bảo vệ user truy cập trực tiếp. MDN và RFC 6797 mô tả rõ trường hợp này.
+Therefore `www.example.com` **should also emit its own HSTS** to protect users visiting it directly. MDN and RFC 6797 explicitly highlight this scenario.
 
-### 5.2. Chính sách không “nhảy” từ hostname con lên cha
+### 5.2. Policies Never Climb Upward from Child to Parent
 
-Một child không có quyền công bố HSTS cho parent bằng STS của chính child. Ví dụ dịch vụ ở `tenant.example.com` không thể làm browser ghi một dynamic HSTS entry cho `example.com` chỉ bằng response STS từ tenant.
+A child cannot publish HSTS for its parent via the child's own STS header. For example, a service at `tenant.example.com` cannot make browsers store a dynamic HSTS entry for `example.com` via STS from `tenant`.
 
-Điều này ngăn một website con thay policy của toàn miền cha qua cơ chế HSTS thông thường. Ngược lại, chủ miền cha có thể tạo ảnh hưởng rộng tới các child, nên trách nhiệm quản trị của parent cao hơn.
+This prevents a child site from altering the parent domain's policy via standard HSTS. Conversely, parent owners wield broad impact over children, carrying higher governance responsibility.
 
-## 6. Kịch bản browser chưa truy cập miền cha: lỗ hổng first contact
+## 6. Scenario Where Browser Never Visited Parent: First-Contact Gap
 
-Đây là bẫy quan trọng nhất khi test chỉ kiểm tra header tại `example.com`.
+This is the biggest pitfall when tests only check headers on `example.com`.
 
 ```mermaid
 sequenceDiagram
-    participant B as Browser mới
+    participant B as Fresh browser
     participant A as example.com (parent)
     participant C as shop.example.com (child)
-    Note over A: Parent đã cấu hình STS includeSubDomains
-    Note over B: Browser chưa từng nhận HTTPS response từ A
-    B->>C: User nhập http://shop.example.com
-    Note over B,C: Chưa có parent dynamic policy để nâng URL
-    C-->>B: HTTP redirect hoặc response theo policy child
-    B->>A: Lần sau mới truy cập HTTPS example.com
+    Note over A: Parent already configured STS includeSubDomains
+    Note over B: Browser never received HTTPS response from A
+    B->>C: User types http://shop.example.com
+    Note over B,C: No parent dynamic policy yet to upgrade URL
+    C-->>B: HTTP redirect or response per child policy
+    B->>A: Later visits HTTPS example.com
     A-->>B: STS max-age=...; includeSubDomains
-    Note over B: Lưu policy của parent
-    B->>B: User nhập lại http://shop.example.com
-    B->>C: HTTPS trực tiếp, không gửi HTTP request ban đầu
+    Note over B: Caches parent policy
+    B->>B: User types http://shop.example.com again
+    B->>C: Direct HTTPS, no initial HTTP request sent
 ```
 
-**Ghi chú:** thực tế browser còn có HTTPS-first, preloaded HSTS hoặc child policy riêng. Sơ đồ giả định chúng **không tồn tại** để làm rõ HSTS động của parent.
+**Note:** real browsers may have HTTPS-first, preloaded HSTS, or child-specific policies. The diagram assumes they **are absent** to isolate dynamic parent HSTS.
 
-### 6.1. Làm gì để giảm khoảng trống?
+### 6.1. How to Narrow the Gap?
 
-- Phát STS từ **chính các subdomains** phục vụ website/API qua HTTPS hợp lệ.
-- Dùng URL/link/form/API base URL HTTPS ngay từ đầu.
-- Đảm bảo public HTTP chỉ redirect/reject, không phát dữ liệu cá nhân.
-- Đặt cookie `Secure` và session protections phù hợp.
-- Cân nhắc preload **sau khi toàn bộ tên miền con đã sẵn sàng và được phê duyệt**.
-- Duy trì TLS/certificates cho cả apex và subdomains, không dựa riêng vào parent redirect.
+- Emit STS from **the subdomains themselves** serving sites/APIs over valid HTTPS.
+- Use HTTPS URLs, links, forms, and API base URLs from the start.
+- Ensure public HTTP only redirects/rejects, never serving personal data.
+- Set `Secure` cookies and proper session protections.
+- Consider preload **only after all subdomains are ready and approved**.
+- Maintain TLS/certificates on both the apex and subdomains rather than relying solely on apex redirects.
 
-### 6.2. Vì sao mỗi child nên có policy riêng ngay cả khi parent includeSubDomains?
+### 6.2. Why Should Each Child Still Emit Its Own Policy Even When Parent Has includeSubDomains?
 
-Nếu browser chỉ thăm child, không thăm parent, nó có thể học **child policy** mà không cần biết parent. Nếu browser đã học parent nhưng parent hết hạn trước child, child entry riêng vẫn tiếp tục bảo vệ chính child.
+If a browser visits only the child and never the parent, it can learn the **child policy** without knowing the parent. If it learned the parent yet the parent expires before the child, the child's own entry continues protecting the child.
 
-Nhưng không có yêu cầu bắt buộc phải thêm policy ở tất cả hosts bằng Spring Security nếu edge đã phát STS đúng cho từng hostname và ownership được thống nhất. Điều quan trọng là **response HTTPS của từng hostname** truyền policy dự kiến, không nhất thiết mỗi backend tự bật writer.
+You do not necessarily have to enable the Spring Security writer on every host if the edge emits STS cleanly per hostname under unified ownership. What matters is that **each hostname's HTTPS responses** deliver the intended policy, not that every backend runs its own writer.
 
-## 7. Chính sách parent và child được lưu độc lập
+## 7. Parent and Child Policies Are Stored Independently
 
-RFC 6797 `5.3` quy định browser lưu HSTS policies **tách biệt theo từng hostname phát policy**. Parent entry và child entry có thể có `max-age` và `includeSubDomains` khác nhau; một entry không tự thay giá trị hoặc thời hạn của entry khác.
+RFC 6797 §5.3 specifies that browsers store HSTS policies **separately per emitting hostname**. A parent entry and a child entry can hold different `max-age` and `includeSubDomains` values; one entry does not overwrite the values or expirations of another.
 
-Ví dụ browser đã học:
+Example cached state in a browser:
 
 ```text
 Host entry #1:
@@ -316,60 +316,60 @@ Host entry #3:
   includeSubDomains = true
 ```
 
-Giả sử tất cả còn hiệu lực.
+Assuming all three are still active:
 
-| URL HTTP đích | Entry nào có thể khiến nâng HTTPS? |
+| Target HTTP URL | Which Entry Triggers HTTPS Upgrade? |
 | --- | --- |
 | `http://example.com` | Entry #1 (exact) |
-| `http://api.example.com` | Entry #1 (ancestor) và #2 (exact) |
-| `http://v2.api.example.com` | Entry #1 (ancestor), **không phải #2** vì #2 không include children |
-| `http://admin.example.com` | Entry #1 (ancestor) và #3 (exact) |
-| `http://deep.admin.example.com` | Entry #1 (ancestor) và #3 (ancestor) |
-| `http://legacy.example.com` | Entry #1 (ancestor), dù legacy chưa tự phát STS |
-| `http://example.net` | Không từ ba entries trên |
+| `http://api.example.com` | Entry #1 (ancestor) and #2 (exact) |
+| `http://v2.api.example.com` | Entry #1 (ancestor), **not #2** because #2 excludes children |
+| `http://admin.example.com` | Entry #1 (ancestor) and #3 (exact) |
+| `http://deep.admin.example.com` | Entry #1 (ancestor) and #3 (ancestor) |
+| `http://legacy.example.com` | Entry #1 (ancestor), even if `legacy` never emitted STS |
+| `http://example.net` | None of these three entries |
 
-### 7.1. Một child không thể “opt-out” khỏi parent đang hiệu lực
+### 7.1. A Child Cannot "Opt Out" of an Active Parent
 
-`api.example.com` gửi:
-
-```http
-Strict-Transport-Security: max-age=0
-```
-
-Browser nhận qua HTTPS hợp lệ sẽ xóa **dynamic entry của chính `api.example.com`**. Nhưng entry của `example.com` vẫn còn `includeSubDomains`. Vì vậy `api.example.com` **vẫn thuộc HTTPS-only theo parent**.
-
-Không có “HSTS exception” từ child để ghi đè ancestor bằng một `max-age` ngắn hơn hoặc `0`.
-
-### 7.2. Parent max-age=0 có xóa child policy không?
-
-Không. Khi `example.com` gửi qua HTTPS:
+`api.example.com` sends:
 
 ```http
 Strict-Transport-Security: max-age=0
 ```
 
-nó yêu cầu xóa **entry của example.com** và cờ includeSubDomains của entry đó. Những entries độc lập của `api.example.com` hoặc `admin.example.com` **không tự bị xóa**.
+A browser receiving this over valid HTTPS deletes **`api.example.com`'s own dynamic entry**. Yet `example.com`'s entry still has `includeSubDomains`. Thus `api.example.com` **stays HTTPS-only under the parent**.
 
-### 7.3. Khi một trong hai policy hết hạn
+There is no child "HSTS exception" to override an ancestor with a shorter `max-age` or `0`.
 
-Giả định parent và child được học ở những thời điểm khác nhau:
+### 7.2. Does Parent `max-age=0` Delete Child Policies?
 
-| Trạng thái | Parent `example.com` | Child `api.example.com` | HTTPS cho `api.example.com`? |
+No. When `example.com` sends over HTTPS:
+
+```http
+Strict-Transport-Security: max-age=0
+```
+
+it deletes **`example.com`'s entry** and that entry's `includeSubDomains` flag. Independent entries for `api.example.com` or `admin.example.com` **are not deleted**.
+
+### 7.3. When One of the Two Policies Expires
+
+Suppose parent and child were learned at different times:
+
+| State | Parent `example.com` | Child `api.example.com` | HTTPS Enforced for `api.example.com`? |
 | --- | --- | --- | --- |
-| A | Còn, includeSubDomains=true | Còn | Có |
-| B | Còn, includeSubDomains=true | Hết | Có, vì parent |
-| C | Hết | Còn | Có, vì child exact |
-| D | Hết | Hết | Không có HSTS từ hai entries này; có thể còn preload/HTTPS-first |
-| E | Còn, includeSubDomains=false | Hết | Không do parent này áp child |
-| F | Còn, includeSubDomains=false | Còn | Có, vì child exact |
-| G | Còn, includeSubDomains=true | Child vừa gửi `max-age=0` | Có, vì parent |
-| H | Parent vừa gửi `max-age=0` | Child còn | Có, vì child |
+| A | Active, `includeSubDomains=true` | Active | Yes |
+| B | Active, `includeSubDomains=true` | Expired | Yes, via parent |
+| C | Expired | Active | Yes, via child exact match |
+| D | Expired | Expired | No HSTS from these two entries; preload/HTTPS-first may still apply |
+| E | Active, `includeSubDomains=false` | Expired | Not covered by this parent |
+| F | Active, `includeSubDomains=false` | Active | Yes, via child exact match |
+| G | Active, `includeSubDomains=true` | Child just sent `max-age=0` | Yes, via parent |
+| H | Parent just sent `max-age=0` | Child active | Yes, via child |
 
-**Mỗi entry là một bộ đếm riêng.** Không tính expiry cho child bằng cách cộng/trừ max-age của parent.
+**Each entry is an independent timer.** Never compute child expiration by adding or subtracting the parent's `max-age`.
 
-## 8. Mô hình thuật toán browser để luyện suy luận
+## 8. Browser Algorithm Model for Practicing Reasoning
 
-Một mô hình **giản lược** giúp học cách chọn hostname:
+A **simplified** model to help reason about hostname selection:
 
 ```text
 hstsEntries = Map<domainName, {
@@ -380,7 +380,7 @@ hstsEntries = Map<domainName, {
 
 shouldUpgradeHttp(host, now):
     if host is an IP literal:
-        return false   // RFC 6797 không lưu IP-literal làm HSTS Host
+        return false   // RFC 6797 does not store IP-literals as HSTS Hosts
 
     for each unexpired HSTS entry e:
         if equalDnsLabels(host, e.domainName):
@@ -392,229 +392,229 @@ shouldUpgradeHttp(host, now):
     if preloadListCovers(host):
         return true
 
-    return false   // Chưa xét HTTPS-first, extension, policy trình duyệt
+    return false   // Ignores HTTPS-first, extensions, browser policies
 ```
 
-Mô hình này không phải source code của Chrome/Firefox/Safari, không xử lý đầy đủ normalization của IDNA, các loại port, internal browser policies hay storage/expiration details. **Không dùng nó làm security-critical hostname parser tự viết trong ứng dụng**.
+This model is not Chrome/Firefox/Safari source code and omits full IDNA normalization, ports, internal browser policies, and storage/eviction details. **Never copy it as a hand-rolled security-critical hostname parser in application code.**
 
-### 8.1. Vì sao cần so khớp theo DNS labels?
+### 8.1. Why Match by DNS Labels?
 
-Dưới đây là vài cặp:
+Consider these pairs:
 
 ```text
 Known HSTS Host: example.com
-Given host:      api.example.com         -> superdomain match
-Given host:      notexample.com          -> no match
+Given host:      api.example.com          -> superdomain match
+Given host:      notexample.com           -> no match
 Given host:      example.com.attacker.tld -> no match
 
 Known HSTS Host: shop.example.com
-Given host:      cart.shop.example.com   -> superdomain match
-Given host:      api.example.com         -> no match
-Given host:      shop.example.com        -> congruent match
+Given host:      cart.shop.example.com    -> superdomain match
+Given host:      api.example.com          -> no match
+Given host:      shop.example.com         -> congruent match
 ```
 
-Điều kiện label-by-label tránh sai lầm khi dùng so khớp chuỗi thiếu ranh giới và đánh giá sai hostname trong các URL.
+Label-by-label checks prevent classic boundary-less string-suffix bugs and hostname mis-evaluation in URLs.
 
-### 8.2. Không suy từ CNAME hoặc IP chung
+### 8.2. Never Infer from CNAMEs or Shared IPs
 
-`assets.example.com` có thể CNAME tới `cdn.vendor.example.net`. HSTS matching của URL `https://assets.example.com` xét **hostname trong URL `assets.example.com`**, không thay bằng hostname đích DNS CNAME để quyết định policy của `example.com`.
+`assets.example.com` might CNAME to `cdn.vendor.example.net`. HSTS matching for `https://assets.example.com` inspects **the URL's hostname `assets.example.com`**, never substituting the DNS CNAME target to apply `example.com` policies.
 
-Tương tự, hai hostname trỏ cùng một IP không có nghĩa HSTS entries được chia sẻ. Hostname và TLS identity của URL vẫn khác.
+Likewise, two hostnames resolving to the same IP do not share HSTS entries. URL hostnames and TLS identities remain distinct.
 
-### 8.3. DNS delegation không chặn includeSubDomains
+### 8.3. DNS Delegation Does Not Stop includeSubDomains
 
-Nếu chủ `example.com` giao vận hành `customers.example.com` hoặc `tenant.example.com` cho đối tác qua NS/CNAME, những hosts đó **vẫn là hậu duệ theo hostname**. Browser đã học `example.com; includeSubDomains` vẫn áp, dù backend, tài khoản cloud hay DNS zone con thuộc chủ thể khác.
+If the owner of `example.com` delegates `customers.example.com` or `tenant.example.com` to partners via NS/CNAME records, those hosts **remain descendants by hostname**. Browsers holding `example.com; includeSubDomains` still enforce it, even though the backend, cloud account, or child DNS zone belongs to another entity.
 
-Đây là lý do includeSubDomains phải được phê duyệt ở **cấp người sở hữu toàn domain**, không chỉ team quản lý apex website.
+This is why `includeSubDomains` requires approval at **the domain-wide owner level**, not just the apex marketing-site team.
 
-## 9. Những gì HSTS không thay đổi khi mở phạm vi
+## 9. What HSTS Does Not Change When Expanding Scope
 
-| Đối tượng | HSTS có sửa trực tiếp không? | Ý nghĩa |
+| Subject | Does HSTS Modify It Directly? | Implication |
 | --- | --- | --- |
-| DNS A/AAAA/CNAME/NS | Không | DNS vẫn ánh xạ theo cấu hình riêng |
-| TLS certificate SAN | Không | Host con phải có certificate khớp hostname |
-| TLS listener/port | Không | Server/proxy phải phục vụ HTTPS trên port đích |
-| HTTP method | Không | POST vẫn là POST khi browser tự nâng scheme trước network |
-| Application authorization | Không | User phải được kiểm tra quyền tenant/owner |
-| Cookie Domain/Path | Không | Cookie scoping độc lập |
-| Cookie `Secure`/`HttpOnly`/`SameSite` | Không | Browser còn policy cookie riêng |
-| CORS origin | Không | Khác hostname vẫn có thể khác origin |
-| CSP source list | Không | Script/frame policies áp theo document |
-| HTTP firewall | Không | Path parser và request normalization vẫn cần |
-| Reverse proxy path rewrite | Không | Matcher chain/app có thể khác public path |
-| Backend HTTP sau TLS edge | Không | HSTS không mã hóa hop nội bộ |
-| CDN cache key | Không | HSTS không ngăn cross-user cache leak |
-| Browser profile history | Có liên quan nhưng không trực tiếp quản lý | Dynamic store là một loại state riêng |
+| DNS A/AAAA/CNAME/NS | No | DNS resolves per its own records |
+| TLS certificate SAN | No | Child hosts still need matching hostname certs |
+| TLS listener/port | No | Server/proxy must serve HTTPS on target port |
+| HTTP method | No | POST stays POST when browser upgrades pre-network |
+| Application authorization | No | Users still require tenant/owner checks |
+| Cookie `Domain`/`Path` | No | Cookie scoping is independent |
+| Cookie `Secure`/`HttpOnly`/`SameSite` | No | Browsers enforce separate cookie policies |
+| CORS origin | No | Different hostnames still have different origins |
+| CSP source list | No | Script/frame policies apply per document |
+| HTTP firewall | No | Path parsers and normalization remain required |
+| Reverse proxy path rewrites | No | Chain/app matchers may differ from public paths |
+| Backend HTTP behind TLS edge | No | HSTS never encrypts internal hops |
+| CDN cache key | No | HSTS does not stop cross-user cache leaks |
+| Browser profile history | Related, not directly managed | Dynamic store is an independent browser state |
 
-### 9.1. HSTS không có quan hệ với wildcard certificate “một cách tự động”
+### 9.1. HSTS Has No Automatic Alignment with Wildcard Certificates
 
-Một certificate `*.example.com` thường chỉ khớp **một nhãn bên dưới** như `api.example.com`, không tự khớp `deep.api.example.com` hoặc `example.com`. Certificate cho những host sâu cần SAN phù hợp hoặc wildcard thích hợp theo hostname/TLS rules.
+A `*.example.com` certificate typically matches only **one label deep** like `api.example.com`, neither matching `deep.api.example.com` nor `example.com` unless listed in SANs. Deeper hosts need explicit SANs or deeper wildcard certs per TLS rules.
 
-Trong khi đó includeSubDomains áp **nhiều cấp không giới hạn bởi một dấu sao**. Vì vậy có thể xảy ra trường hợp browser ép HTTPS cho `deep.api.example.com` nhưng certificate `*.example.com` **không hợp lệ** cho host này.
+Meanwhile, `includeSubDomains` spans **unlimited label depths**. Consequently, a browser can demand HTTPS for `deep.api.example.com` while a `*.example.com` certificate **fails validation** for that host.
 
-### 9.2. DNS wildcard không phải TLS wildcard hay HSTS wildcard
+### 9.2. Wildcard DNS Is Neither Wildcard TLS Nor Wildcard HSTS
 
-Một DNS record `*.example.com` có thể resolve nhiều names; nó không làm certificate hoặc HSTS policy trở nên hợp lệ cho mọi host sâu. Ngược lại, includeSubDomains có thể áp cho một tên con **không có DNS record**, khiến kết nối thất bại trước khi tới server.
+A `*.example.com` DNS record resolves many names; it makes neither certificates nor HSTS valid for every nested name. Conversely, `includeSubDomains` applies even to a subdomain **lacking any DNS record**, causing failures before reaching any server.
 
-Mỗi lớp có tiêu chí riêng:
+Each layer has independent criteria:
 
 ```text
-DNS: tên đích có resolve đến endpoint?
-TLS: endpoint có hỗ trợ HTTPS/cert đúng hostname?
-HSTS: browser có policy bắt buộc dùng HTTPS cho tên đó?
-Spring Security: request đã vào chain đúng và có quyền không?
+DNS: does target name resolve to an endpoint?
+TLS: does endpoint serve HTTPS with a matching cert for that hostname?
+HSTS: does browser hold a policy forcing HTTPS for that name?
+Spring Security: did request enter the right chain with valid permissions?
 ```
 
-## 10. HSTS theo hostname, không giới hạn bởi port và path
+## 10. HSTS Applies by Hostname, Unbounded by Port or Path
 
-Một khi `example.com` được browser xem là Known HSTS Host, sự bảo vệ transport áp lên host đó theo quy tắc RFC, không chỉ một path.
+Once `example.com` is a Known HSTS Host in a browser, transport enforcement applies across that host per RFC rules, not just a single path.
 
-Ví dụ `api.example.com` bị parent includeSubDomains bao phủ:
+Example `api.example.com` covered by parent `includeSubDomains`:
 
-| HTTP URL ban đầu | Cách browser có HSTS xử lý | Điều kiện |
+| Initial HTTP URL | Browser HSTS Behavior | Condition |
 | --- | --- | --- |
-| `http://api.example.com/users` | `https://api.example.com/users` | Port mặc định HTTPS |
-| `http://api.example.com:80/users` | `https://api.example.com:443/users` | Port 80 đổi sang 443 |
-| `http://api.example.com:8080/users` | `https://api.example.com:8080/users` | Cổng khác 80 được giữ |
-| `http://api.example.com:8443/users` | `https://api.example.com:8443/users` | Không dùng Servlet PortMapper |
-| `http://v2.api.example.com/users` | `https://v2.api.example.com/users` | Parent includeSubDomains bao host sâu |
-| `https://api.example.com/users` | Vẫn HTTPS | Không có HTTP scheme để nâng |
+| `http://api.example.com/users` | `https://api.example.com/users` | Default HTTPS port |
+| `http://api.example.com:80/users` | `https://api.example.com:443/users` | Port 80 switches to 443 |
+| `http://api.example.com:8080/users` | `https://api.example.com:8080/users` | Non-80 port preserved |
+| `http://api.example.com:8443/users` | `https://api.example.com:8443/users` | Does not use Servlet `PortMapper` |
+| `http://v2.api.example.com/users` | `https://v2.api.example.com/users` | Parent `includeSubDomains` covers deep hosts |
+| `https://api.example.com/users` | Stays HTTPS | No HTTP scheme to upgrade |
 
-### 10.1. Đừng nhầm PortMapper của Servlet
+### 10.1. Do Not Confuse with Servlet PortMapper
 
-Spring Security Servlet có thể dùng `PortMapper` khi tạo **server-side HTTP→HTTPS redirect**; HSTS được browser áp **trước request** và dùng quy tắc port của RFC, không hỏi `portMapper(8080→8443)` của backend.
+Spring Security Servlet can use `PortMapper` when generating **server-side HTTP→HTTPS redirects**; HSTS is applied by browsers **before sending requests** using RFC port rules, never consulting the backend's `portMapper(8080→8443)`.
 
-Khi test một host có HSTS, `http://host:8080` có thể trở thành HTTPS **trên cổng 8080**, và thất bại nếu cổng đó chỉ nói HTTP. Đây là hệ quả quan trọng khi mở includeSubDomains cho nhiều service/dev ports.
+When testing an HSTS host, `http://host:8080` turns into HTTPS **on port 8080**, failing if port 8080 speaks only HTTP. This is a major pitfall when enabling `includeSubDomains` across services or dev ports.
 
-### 10.2. Không tạo ngoại lệ theo route
+### 10.2. No Per-Route Exceptions
 
-HSTS không có cách nói “bao phủ `/admin/**` nhưng không `/health`”. Khi browser đã ghi nhớ policy của host, nó áp cho hostname phù hợp trong mọi path, kể cả path do ứng dụng khác cùng host phục vụ.
+HSTS cannot express "cover `/admin/**` but skip `/health`." Once a browser caches a host policy, it applies to that hostname across all paths, including paths served by other apps on the same host.
 
-Với application routing, `securityMatcher` và `requestMatchers` của Spring Security chỉ chọn **request trong các security chains**, không giới hạn chính sách HSTS browser sau khi đã học.
+In application routing, Spring Security's `securityMatcher` and `requestMatchers` only select **requests within security chains**, never restricting browser HSTS scope once learned.
 
-## 11. Phân biệt includeSubDomains với Preload
+## 11. Distinguishing includeSubDomains from Preload
 
-Dynamic HSTS có một giới hạn: browser phải **đã nhận header** trên HTTPS response hợp lệ của host phát.
+Dynamic HSTS has a limitation: the browser must **have already received the header** over valid HTTPS from the emitting host.
 
-Preload là một cơ chế phân phối danh sách hostname HSTS thông qua hệ sinh thái browser để giảm khoảng trống trước lần truy cập đầu. Directive:
+Preload distributes a built-in HSTS hostname list through browser releases to close the first-visit gap. The directive:
 
 ```http
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 ```
 
-không tự biến website thành thành viên preload list. Một host phải qua **điều kiện/đăng ký/chờ phân phối** theo chương trình hiện hành, chẳng hạn [HSTS Preload List Submission](https://hstspreload.org/).
+does not automatically place a site onto the preload list. A host must satisfy **eligibility, submission, and distribution** per the active program, such as [HSTS Preload List Submission](https://hstspreload.org/).
 
-### 11.1. Tại sao bật includeSubDomains không bắt buộc phải preload?
+### 11.1. Why Does Enabling includeSubDomains Not Require Preload?
 
-- Có thể phát dynamic HSTS với `includeSubDomains` mà **không** thêm `preload`.
-- Có thể phát dynamic HSTS chỉ trên hostname mà không gồm descendants.
-- Preload thường đòi scope/TTL và các điều kiện nghiêm ngặt hơn tùy chương trình.
-- Preload có rollback chậm hơn: không thể chỉ gửi `max-age=0` rồi lập tức làm mọi browser bỏ entry đã được đóng gói.
+- You can emit dynamic HSTS with `includeSubDomains` **without** `preload`.
+- You can emit dynamic HSTS for a single hostname without descendants.
+- Preload enforces stricter scope/TTL and program requirements.
+- Preload rolls back much more slowly: sending `max-age=0` does not immediately strip packaged browser entries.
 
-Do đó đừng thêm `preload` chỉ vì một lint/security scanner khuyến khích; phải có approval từ chủ DNS/domain và kế hoạch dài hạn.
+Never add `preload` merely to satisfy a lint or scanner rule; obtain DNS/domain owner approval and a long-term plan first.
 
-### 11.2. Một hostname preloaded có thể làm thay đổi kết quả test
+### 11.2. A Preloaded Hostname Changes Test Outcomes
 
-Nếu `example.com` đã preloaded với descendants, browser profile mới vẫn có thể ép HTTPS cho `legacy.example.com` mà không cần truy cập apex. Nếu bài kiểm thử nhằm chứng minh **dynamic** HSTS từ header của apex, dùng hostname lab **không có preload và không có ancestor policy** để tách kết quả.
+If `example.com` is already preloaded with descendants, a fresh browser profile will force `legacy.example.com` onto HTTPS without ever visiting the apex. If a test aims to prove **dynamic** HSTS from an apex header, use a lab hostname **with neither preload nor ancestor policies** to isolate results.
 
-### 11.3. HSTS không phải chính sách cho “mọi browser/client”
+### 11.3. HSTS Is Not a Policy for "Every Client"
 
-Một số HTTP client libraries không lưu HSTS; `curl` có thể dùng HSTS store riêng khi được bật/tùy version, nhưng không được mặc nhiên coi nó giống Chrome. Mobile SDK/service-to-service clients phải được cấu hình HTTPS/TLS verification theo contract, không phụ thuộc người dùng đã ghé apex hay chưa.
+Many HTTP client libraries store no HSTS; `curl` can use its own HSTS store when explicitly enabled in supporting versions, yet must never be assumed identical to Chrome. Mobile SDKs and service-to-service clients must enforce HTTPS/TLS verification by contract, independent of whether a user visited the apex.
 
-## 12. Thời hạn max-age và phạm vi includeSubDomains
+## 12. max-age Lifetime and includeSubDomains Scope
 
-Theo RFC 6797, browser lưu cho mỗi hostname phát policy:
+Under RFC 6797, browsers record per emitting hostname:
 
 - Domain name.
-- Thời điểm hết hạn tính từ lần nhận policy `max-age`.
-- Cờ `includeSubDomains` có được assert hay không.
+- Expiration timestamp computed from policy `max-age` upon receipt.
+- Whether `includeSubDomains` is asserted.
 
-Ví dụ:
+Example:
 
 ```http
 Strict-Transport-Security: max-age=604800; includeSubDomains
 ```
 
-Browser nhận qua HTTPS tại `example.com` lúc `t0` có thể xem `example.com` và descendants thuộc chính sách đến khoảng `t0 + 604800 giây`, trừ khi sau đó nhận policy mới/xóa hoặc có xử lý riêng.
+A browser receiving this over HTTPS on `example.com` at `t0` treats `example.com` and its descendants as covered until roughly `t0 + 604800 seconds`, absent a subsequent update, clear, or special handling.
 
-### 12.1. Refresh policy của parent
+### 12.1. Refreshing the Parent Policy
 
-Nếu browser nhận lại `max-age=604800; includeSubDomains` từ `example.com` sau 3 ngày, expiry của **parent entry** được cập nhật từ lúc nhận mới. Child entries độc lập **không tự được gia hạn** chỉ vì browser nhận parent header.
+If the browser receives `max-age=604800; includeSubDomains` from `example.com` again 3 days later, the **parent entry's** expiration resets from that new receipt. Independent child entries **do not automatically extend** just because the browser received the parent header.
 
-### 12.2. Refresh policy của child
+### 12.2. Refreshing a Child Policy
 
-Nếu browser chỉ nhận STS mới từ `api.example.com`, nó cập nhật entry của **api**, không thay expiry/cờ includeSubDomains của `example.com`. Đây là quy tắc quản lý HSTS storage theo hostname phát.
+If the browser receives a new STS header only from `api.example.com`, it updates **`api`'s entry**, leaving `example.com`'s expiration and `includeSubDomains` flag unchanged. Storage updates are scoped to the emitting hostname.
 
-### 12.3. Bỏ includeSubDomains ở parent thì sao?
+### 12.3. What If includeSubDomains Is Removed from the Parent?
 
-Giả sử parent đã phát:
+Suppose the parent emitted:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-sau đó đổi thành:
+and later changes to:
 
 ```http
 Strict-Transport-Security: max-age=86400
 ```
 
-Một browser **nhận được header mới qua HTTPS của parent** có thể cập nhật parent entry với duration mới và **includeSubDomains=false**. Nhưng browser chưa truy cập lại parent vẫn giữ policy đã lưu trước đó, có thể ép descendants trong thời gian còn lại.
+A browser **receiving the new header over valid parent HTTPS** updates its parent entry to the new duration and **`includeSubDomains=false`**. Browsers that have not revisited the parent retain the previously cached policy, continuing to cover descendants until expiry.
 
-**Không khẳng định rollout “đã tắt includeSubDomains cho toàn bộ người dùng” chỉ vì code server mới đã deploy.**
+**Never claim "we disabled `includeSubDomains` for all users" merely because new server config deployed.**
 
-## 13. max-age=0 và khả năng thu hồi theo cấp tên miền
+## 13. max-age=0 and Revocation Across Domain Levels
 
-Một STS response hợp lệ qua HTTPS:
+A valid STS response over HTTPS:
 
 ```http
 Strict-Transport-Security: max-age=0
 ```
 
-yêu cầu user agent ngừng xem **host phát response đó** là Known HSTS Host trong dynamic store. Hệ quả trên policy parent/child:
+instructs the user agent to stop treating **the host emitting that response** as a Known HSTS Host in dynamic storage. Consequences across parent/child policies:
 
-| Host phát `max-age=0` | Entry bị xóa | Entry **không** bị xóa |
+| Host Emitting `max-age=0` | Entry Deleted | Entries **Not** Deleted |
 | --- | --- | --- |
-| `example.com` | Dynamic policy của `example.com`, gồm cờ includeSubDomains của entry này | Entry riêng của `shop.example.com`, `api.example.com` |
-| `api.example.com` | Dynamic policy của `api.example.com` | Parent `example.com`, siblings khác |
-| `v2.api.example.com` | Dynamic policy của `v2.api.example.com` | `api.example.com` và `example.com` |
-| `shop.example.com` | Dynamic policy của `shop.example.com` | `checkout.shop.example.com` nếu child đã lưu entry riêng |
+| `example.com` | `example.com`'s dynamic policy, including its `includeSubDomains` flag | Independent entries for `shop.example.com`, `api.example.com` |
+| `api.example.com` | `api.example.com`'s dynamic policy | Parent `example.com`, other siblings |
+| `v2.api.example.com` | `v2.api.example.com`'s dynamic policy | `api.example.com` and `example.com` |
+| `shop.example.com` | `shop.example.com`'s dynamic policy | `checkout.shop.example.com` if child stored its own entry |
 
-**Không tồn tại chỉ thị “child opt-out khỏi HSTS của parent” trong RFC 6797.**
+**RFC 6797 provides no "child opt-out from parent HSTS" directive.**
 
-### 13.1. Khi HTTPS đã hỏng, xóa policy không phải thao tác tức thì
+### 13.1. When HTTPS Is Broken, Clearing Policy Is Not Instant
 
-Nếu browser ép HTTPS cho `legacy.example.com` nhưng host đó không có HTTPS listener hoặc cert hợp lệ, browser không thể nhận một STS response HTTPS hợp lệ từ legacy để xóa entry của chính legacy; dù xóa được child, parent còn áp.
+If browsers force HTTPS for `legacy.example.com` while that host lacks a valid HTTPS listener or certificate, browsers cannot fetch a valid HTTPS STS response from `legacy` to clear `legacy`'s own entry; and even if cleared, the parent still applies.
 
-Phương án ưu tiên để phục hồi availability an toàn:
+Priority steps to restore availability safely:
 
-1. Khôi phục HTTPS listener/certificate đúng cho affected hostname.
-2. Xác định **nguồn policy**: parent, child, preload hoặc nhiều nguồn.
-3. Cập nhật policy tại **host phát entry** khi cần và có thể.
-4. Nhớ rằng các browser offline/chưa ghé host phát vẫn giữ state cũ.
-5. Nếu preload, dùng quy trình gỡ và chấp nhận thời gian phân phối riêng.
+1. Restore valid HTTPS listeners/certificates for the affected hostname.
+2. Identify **policy sources**: parent, child, preload, or multiple.
+3. Update policies on the **entry-emitting host** where needed and possible.
+4. Remember offline browsers or clients that never revisit keep stale state.
+5. If preloaded, follow the preload removal workflow and account for its distribution delay.
 
-Không chỉ thêm HTTP redirect rồi kỳ vọng browser HSTS sẽ đi qua HTTP để nhận nó: khi đã biết HSTS, browser thường không gửi HTTP ban đầu.
+Never simply add an HTTP redirect expecting HSTS browsers to hit HTTP and see it: once HSTS is cached, browsers do not send the initial HTTP request.
 
-### 13.2. Một host con phát max-age=0 không làm parent “quên”
+### 13.2. A Child Emitting max-age=0 Does Not Make the Parent "Forget"
 
-Trường hợp có ảnh hưởng vận hành:
+Operationally impactful case:
 
 ```text
 example.com
   max-age=31536000; includeSubDomains
-  browser đã ghi nhớ
+  already cached by browser
 
 legacy.example.com
   max-age=0
-  browser nhận qua HTTPS
+  received by browser over HTTPS
 ```
 
-Browser xóa dynamic entry legacy, nhưng vẫn ép HTTPS vì parent entry. Đây là hệ quả thiết kế, không phải bug của Spring Security writer hay CDN cache.
+The browser deletes `legacy`'s dynamic entry yet still forces HTTPS due to the parent entry. This is by design, not a bug in Spring Security's writer or CDN caching.
 
-## 14. Triển khai HSTS theo từng hostname, không theo “một service”
+## 14. Deploy HSTS by Hostname, Not by "Single Service"
 
-Một cùng service có thể đứng sau nhiều hostnames; một hostname có thể proxy tới nhiều services:
+One service can sit behind multiple hostnames; one hostname can proxy to multiple services:
 
 ```text
 example.com             -> CDN landing
@@ -622,98 +622,98 @@ shop.example.com        -> Spring MVC
 api.example.com         -> Spring WebFlux
 static.example.com      -> Object storage/CDN
 users.example.com       -> Identity provider frontend
-legacy.example.com      -> App cũ
+legacy.example.com      -> Legacy app
 tenant-a.example.com    -> Tenant/customer A
 tenant-b.example.com    -> Tenant/customer B
-status.example.com      -> Provider external
+status.example.com      -> External provider
 ```
 
-Bật `includeSubDomains` ở apex **mang tính tổ chức**: nó ảnh hưởng những hostname theo ranh giới DNS, **không quan tâm backend framework**.
+Enabling `includeSubDomains` at the apex is **organizational**: it governs hostnames along DNS boundaries **regardless of backend framework**.
 
-### 14.1. Những nhóm host thường bị bỏ sót khi kiểm kê
+### 14.1. Commonly Missed Host Groups During Inventories
 
 - Staging/sandbox/test/preview names.
-- SaaS custom hostnames, portal của đối tác.
-- Subdomains dùng NS delegation cho bên thứ ba.
-- Vanity sites/campaign microsites theo thời vụ.
-- API v1, legacy admin consoles.
-- Static assets/redirect endpoints, download/media hosts.
-- OAuth/OIDC login/callback hosts.
-- Health/observability/UIs ngoài public network.
-- Subdomains mới được tạo sau rollout.
-- Các hostname chạy HTTP trên port tùy chỉnh.
-- Các hosts không thuộc web nhưng có HTTP admin UI.
-- Wildcard routing để tự cấp tên theo tenant.
-- Reverse proxy khác nhau theo vùng địa lý, CDN error domains.
+- SaaS custom hostnames and partner portals.
+- Subdomains delegated via NS to third parties.
+- Seasonal vanity sites and campaign microsites.
+- v1 APIs and legacy admin consoles.
+- Static asset/redirect endpoints and download/media hosts.
+- OAuth/OIDC login and callback hosts.
+- Health/observability UIs exposed beyond private networks.
+- New subdomains provisioned after rollout.
+- Hostnames serving HTTP on custom ports.
+- Non-web hosts that still expose an HTTP admin UI.
+- Wildcard routing issuing tenant names dynamically.
+- Regional reverse proxies and CDN error domains.
 
-Một tên miền con chỉ dùng **SMTP/SSH/non-HTTP** không bị HSTS trực tiếp áp lên những giao thức đó, vì HSTS nói về HTTP URLs. Nhưng nếu một hostname đồng thời có HTTP admin page hoặc webmail, phần web của nó vẫn bị tác động. Không mở rộng sai “HSTS bắt mọi giao thức thành TLS”.
+A subdomain used solely for **SMTP/SSH/non-HTTP** is not directly governed by HSTS for those protocols, since HSTS targets HTTP URIs. However, if that hostname also exposes an HTTP admin page or webmail, its web surface is affected. Never over-claim that "HSTS turns every TCP protocol into TLS."
 
-### 14.2. NS delegation không phải ngoại lệ HSTS
+### 14.2. NS Delegation Is Not an HSTS Exception
 
-Giả sử `client.example.com` được giao cho khách hàng qua DNS delegation. Hostname vẫn nằm dưới `example.com`. Browser đã học includeSubDomains của parent sẽ áp khi khách hàng truy cập `http://client.example.com`.
+Suppose `client.example.com` is delegated to a customer via DNS delegation. The hostname still sits beneath `example.com`. Browsers with parent `includeSubDomains` enforce HTTPS when customers visit `http://client.example.com`.
 
-Đó là rủi ro trách nhiệm giữa các đội/đối tác: người vận hành parent có thể vô tình **ép HTTPS trên tên miền do người khác quản lý**.
+This creates cross-team/partner liability: parent operators can inadvertently **enforce HTTPS on domains managed by external parties**.
 
-### 14.3. Không có “bỏ qua legacy” bằng một header trên legacy
+### 14.3. There Is No "Skip Legacy" Header on Legacy
 
-Nếu legacy không hỗ trợ TLS, các lựa chọn thực tế là:
+If `legacy` lacks TLS support, realistic options are:
 
-- Nâng cấp legacy lên HTTPS hợp lệ.
-- Cấp HTTPS qua reverse proxy trước legacy theo threat model, bảo vệ hop nội bộ phù hợp.
-- Di chuyển legacy sang một hostname **ngoài cây parent HSTS** sau đánh giá kiến trúc.
-- Hoãn bật includeSubDomains tại parent.
-- Thiết kế migration/retirement với người sở hữu ứng dụng.
+- Upgrade `legacy` to valid HTTPS.
+- Terminate HTTPS at a reverse proxy in front of `legacy` per threat model, protecting the internal hop appropriately.
+- Move `legacy` to a hostname **outside the parent HSTS tree** after architectural review.
+- Defer `includeSubDomains` at the parent.
+- Plan migration/retirement with the application owner.
 
-Cố đưa `max-age=0` lên legacy **không vô hiệu hóa parent policy**.
+Putting `max-age=0` on `legacy` **does not disable the parent policy**.
 
-## 15. TLS certificates: includeSubDomains rộng hơn rất nhiều một wildcard
+## 15. TLS Certificates: includeSubDomains Is Far Broader Than One Wildcard
 
-Một lỗi kiểm kê phổ biến là có certificate `*.example.com` nên kết luận an toàn bật includeSubDomains cho toàn cây.
+A common inventory mistake is holding a `*.example.com` certificate and assuming it is safe to enable `includeSubDomains` tree-wide.
 
-| Hostname | Certificate chỉ có SAN `*.example.com` thường hợp lệ? | HSTS từ parent `example.com` với includeSubDomains có áp? |
+| Hostname | Is a `*.example.com`-Only SAN Cert Usually Valid? | Does Parent `example.com` HSTS with `includeSubDomains` Apply? |
 | --- | --- | --- |
-| `example.com` | **Không**, cần tên apex riêng | Có |
-| `www.example.com` | Có, một nhãn | Có |
-| `api.example.com` | Có, một nhãn | Có |
-| `deep.api.example.com` | **Không**, hai nhãn sâu | Có |
-| `v2.deep.api.example.com` | **Không**, sâu hơn | Có |
-| `example.net` | Không | Không từ parent `example.com` |
+| `example.com` | **No**, requires apex name separately | Yes |
+| `www.example.com` | Yes, one label | Yes |
+| `api.example.com` | Yes, one label | Yes |
+| `deep.api.example.com` | **No**, two labels deep | Yes |
+| `v2.deep.api.example.com` | **No**, even deeper | Yes |
+| `example.net` | No | No (from `example.com` parent) |
 
-**Không có sự tương ứng 1-1 giữa phạm vi wildcard TLS certificate và phạm vi includeSubDomains.**
+**There is no 1-to-1 correspondence between wildcard TLS certificate scope and `includeSubDomains` scope.**
 
-### 15.1. Kiểm kê TLS cần xét gì?
+### 15.1. What Must a TLS Inventory Cover?
 
-1. DNS của từng hostname.
-2. SNI routing và HTTPS listener thực.
-3. Certificate SAN/wildcard matching đúng host.
-4. Chain tin cậy, thời hạn, renewal.
-5. Các HTTPS ports ngoài 443 nếu có client dùng.
-6. Redirect/canonical host và forwarded scheme.
-7. CDN TLS termination và upstream security.
-8. Kế hoạch khi hosting provider đổi cert/edge deployment.
-9. TLS đối với subdomains mới do tenant tạo.
-10. Failover region có cert/route giống production.
+1. DNS for every hostname.
+2. SNI routing and real HTTPS listeners.
+3. Certificate SAN/wildcard matching for each exact host.
+4. Trust chains, expiration dates, and renewal automation.
+5. Non-443 HTTPS ports if any clients use them.
+6. Redirects/canonical hosts and forwarded schemes.
+7. CDN TLS termination and upstream security.
+8. Procedures when hosting providers swap certs or edge deployments.
+9. TLS for newly onboarded tenant subdomains.
+10. Failover regions matching production certs and routing.
 
-Nếu parent HSTS khiến browser buộc TLS cho host không đáp ứng các điều này, user agent có thể từ chối kết nối và **không cho bỏ qua certificate error** như với host chưa bị HSTS chi phối.
+If parent HSTS forces browsers onto TLS for a host failing any of these checks, user agents refuse connections and **disallow certificate-error bypasses** unlike non-HSTS hosts.
 
-### 15.2. Không đánh tráo “TLS có sẵn” bằng “TLS hợp lệ”
+### 15.2. Never Confuse "TLS Reachable" with "Valid TLS"
 
-Kết nối `https://deep.api.example.com` bắt tay TCP/TLS được nhưng chứng chỉ không khớp hostname vẫn là **lỗi**. Dùng một HTTPS client có certificate + hostname verification, không dùng `curl -k` để chấm PASS.
+Connecting to `https://deep.api.example.com` and completing a TCP/TLS handshake with a mismatched hostname certificate is still a **failure**. Use an HTTPS client enforcing certificate + hostname verification—never pass `curl -k` to mark PASS.
 
-## 16. HSTS ở Spring Security Servlet: cấu hình phạm vi subdomains
+## 16. HSTS in Spring Security Servlet: Configuring Subdomain Scope
 
-Trong Servlet Spring Security, `HstsHeaderWriter` viết header HSTS khi request được xem là **secure** theo điều kiện mặc định. Javadoc mô tả mặc định writer:
+In Spring Security Servlet, `HstsHeaderWriter` emits the HSTS header when requests are deemed **secure** by default. Writer Javadoc specifies defaults:
 
-- `max-age`: khoảng một năm (`31536000` giây).
+- `max-age`: roughly one year (`31536000` seconds).
 - `includeSubDomains`: `true`.
 - `preload`: `false`.
-- Điều kiện viết STS: mặc định `ServletRequest.isSecure() == true`.
+- Emit condition: `ServletRequest.isSecure() == true` by default.
 
-Đây là những mặc định **cần biết trước khi dùng withDefaults()**, vì một hostname gốc của tổ chức có thể vô tình phát includeSubDomains dù developer không gọi setter.
+Know these defaults **before calling `withDefaults()`**, because an organization's root hostname can accidentally emit `includeSubDomains` even when a developer never called the setter.
 
-### 16.1. Không bật includeSubDomains khi còn legacy HTTP-only
+### 16.1. Do Not Enable includeSubDomains While HTTP-Only Legacy Exists
 
-Ví dụ cấu hình thận trọng cho một host đang rollout:
+Cautious configuration for a host rolling out gradually:
 
 ```java
 package example.security;
@@ -749,9 +749,9 @@ class ServletSecurityConfig {
 }
 ```
 
-**Bối cảnh:** ứng dụng được giao phát HSTS ở hostname của nó, cần có HTTPS listener hoặc trusted proxy metadata để request được xem secure. `86400` là giai đoạn minh họa, **không** là khuyến nghị cố định cho mọi production host.
+**Context:** the application is tasked with emitting HSTS on its own hostname, requiring an HTTPS listener or trusted proxy metadata so requests appear secure. `86400` is an illustrative staging/trial value, **not** a fixed mandate for every production host.
 
-Khi chủ domain đã hoàn tất kiểm kê con, thay:
+Once domain owners complete child inventories, switch to:
 
 ```java
 .httpStrictTransportSecurity(hsts -> hsts
@@ -761,11 +761,11 @@ Khi chủ domain đã hoàn tất kiểm kê con, thay:
 )
 ```
 
-và tiếp tục test browser/proxy/TLS. Chữ `includeSubDomains(true)` chỉ có ý nghĩa khi browser nhận HTTPS response từ **hostname mà Spring Security đang phục vụ**, không từ một hostname khác trong metadata bất kỳ.
+and continue testing browsers, proxies, and TLS. `includeSubDomains(true)` matters only when browsers receive HTTPS responses from **the hostname Spring Security serves**, not some arbitrary hostname in unrelated metadata.
 
-### 16.2. Không cấu hình theo Servlet path rồi hiểu nhầm phạm vi browser
+### 16.2. Do Not Configure by Servlet Path and Misread Browser Scope
 
-Giả sử chỉ chain `/login` phát STS trên HTTPS:
+Suppose only the `/login` chain emits STS over HTTPS:
 
 ```java
 http.securityMatcher("/login/**")
@@ -774,39 +774,39 @@ http.securityMatcher("/login/**")
             .includeSubDomains(true)));
 ```
 
-Khi browser học HSTS từ một response `https://shop.example.com/login`, browser sẽ áp chính sách cho **toàn `shop.example.com` và con của shop** (nếu còn hiệu lực), không chỉ `/login`. Việc `securityMatcher` giới hạn nơi header được viết **không** giới hạn HSTS client theo path.
+Once a browser learns HSTS from a `https://shop.example.com/login` response, it enforces the policy across **all of `shop.example.com` and `shop`'s children** while valid, not only `/login`. Using `securityMatcher` to restrict where headers are written **does not** scope client HSTS by path.
 
-**Vấn đề ngược:** những browser không bao giờ vào `/login` có thể không nhận STS do chain khác không phát header. Đó là lý do nên xác định owner theo hostname (thường edge) và test nhiều routes.
+**Inverse pitfall:** browsers that never hit `/login` will not receive STS if other chains omit it. That is why hostname-level ownership (often at the edge) and multi-route testing are recommended.
 
-### 16.3. Vì sao permitAll không làm mất HSTS?
+### 16.3. Why Does permitAll Not Drop HSTS?
 
-`permitAll()` trong `authorizeHttpRequests` chỉ là quyền truy cập, request vẫn đi qua security chain và header writers nếu không bị bypass. Ngược lại `web.ignoring()` có thể làm Spring Security không chạy trên một route; nếu HSTS do app sở hữu, response ấy có thể thiếu STS.
+`permitAll()` in `authorizeHttpRequests` only governs access control; requests still traverse the security chain and header writers unless bypassed. Conversely, `web.ignoring()` skips Spring Security on a route; if the app owns HSTS, those responses may lose STS.
 
-**Không dùng `web.ignoring` như một cách “cho phép một subdomain không nhận HSTS”**. HSTS đã được browser học vẫn áp theo hostname, kể cả khi backend bỏ qua filter.
+**Never use `web.ignoring` as a trick to "exempt a subdomain from HSTS."** Browser-cached HSTS still applies by hostname even when the backend skips filters.
 
-## 17. HstsHeaderWriter: khi nào cần chỉnh bằng Java API trực tiếp?
+## 17. HstsHeaderWriter: When Is Direct Java API Tuning Needed?
 
-Lớp Servlet chính thức:
+Official Servlet class:
 
 ```java
 org.springframework.security.web.header.writers.HstsHeaderWriter
 ```
 
-Có setter:
+Setters:
 
 ```java
 HstsHeaderWriter writer = new HstsHeaderWriter();
 writer.setMaxAgeInSeconds(86400);
 writer.setIncludeSubDomains(false);
 writer.setPreload(false);
-// Điều kiện secure mặc định được giữ nguyên.
+// Default secure condition remains intact.
 ```
 
-Thông thường dùng `HttpSecurity.headers(...).httpStrictTransportSecurity(...)` dễ kiểm soát hơn. Nếu có nhu cầu custom `HeaderWriter`, tránh đăng ký hai writers cùng tên STS với nội dung mâu thuẫn.
+Usually `HttpSecurity.headers(...).httpStrictTransportSecurity(...)` is easier to govern. When registering a custom `HeaderWriter`, avoid registering two writers emitting conflicting STS policies.
 
-### 17.1. Cẩn trọng với requestMatcher
+### 17.1. Be Careful with requestMatcher
 
-`HstsHeaderWriter.setRequestMatcher(RequestMatcher)` điều chỉnh request **nào được ghi header**; không điều chỉnh thuật toán browser match subdomains. Nếu dùng custom matcher, giữ điều kiện `request.isSecure()` và chỉ dùng hostname đã được ingress validate.
+`HstsHeaderWriter.setRequestMatcher(RequestMatcher)` controls **which requests receive the header**; it does not alter browser subdomain-matching algorithms. If using a custom matcher, retain `request.isSecure()` and allowlist only ingress-validated hostnames.
 
 ```java
 RequestMatcher trustedSecureHost = request ->
@@ -814,19 +814,19 @@ RequestMatcher trustedSecureHost = request ->
     && "shop.example.com".equalsIgnoreCase(request.getServerName());
 ```
 
-Ở đây `shop.example.com` là hostname policy cụ thể, **không** là wildcard cho `*.example.com`. Nếu app phục vụ nhiều virtual hosts, việc sinh HSTS per-host ở edge có thể rõ ràng hơn custom matcher tự đọc `Host` chưa tin cậy.
+Here `shop.example.com` is one concrete policy hostname, **not** a wildcard for `*.example.com`. If an app serves multiple virtual hosts, emitting per-host HSTS at the edge is clearer than reading untrusted `Host` headers inside custom matchers.
 
-### 17.2. RequestMatcher không thể loại trừ con dưới policy parent
+### 17.2. RequestMatcher Cannot Exempt a Child Under a Parent Policy
 
-Một team nghĩ rằng thêm matcher loại `legacy.example.com` khỏi HSTS writer của chính legacy sẽ cho phép HTTP. Sai: nếu browser đã học HSTS `example.com; includeSubDomains`, nó **nâng URL của legacy trước khi request đến bất kỳ Spring Security filter nào**.
+One team thought excluding `legacy.example.com` in `legacy`'s own HSTS matcher would let HTTP work. Wrong: once browsers cache `example.com; includeSubDomains`, they **upgrade `legacy` URLs before any request ever reaches a Spring Security filter**.
 
-Rule ở child không thấy HTTP request ban đầu từ browser HSTS, nên không thể undo parent policy.
+Rules at the child never see initial HTTP requests from HSTS-bound browsers and cannot undo a parent policy.
 
-## 18. Reactive WebFlux: includeSubdomains theo Reactive DSL
+## 18. Reactive WebFlux: includeSubdomains in the Reactive DSL
 
-Trên Reactive, Spring Security dùng `ServerHttpSecurity`, `SecurityWebFilterChain` và `StrictTransportSecurityServerHttpHeadersWriter`, không phải Servlet `HstsHeaderWriter`.
+In Reactive, Spring Security uses `ServerHttpSecurity`, `SecurityWebFilterChain`, and `StrictTransportSecurityServerHttpHeadersWriter`, not Servlet's `HstsHeaderWriter`.
 
-Một cấu hình thận trọng ở API host:
+Cautious configuration on an API host:
 
 ```java
 package example.security;
@@ -861,7 +861,7 @@ class ReactiveSecurityConfig {
 }
 ```
 
-Cần phân biệt chính xác tên method:
+Note the exact method names:
 
 | Servlet | Reactive |
 | --- | --- |
@@ -873,87 +873,87 @@ Cần phân biệt chính xác tên method:
 | `HstsHeaderWriter` | `StrictTransportSecurityServerHttpHeadersWriter` |
 | `HttpServletRequest` | `ServerWebExchange` |
 
-**Không copy nguyên configurer Servlet sang WebFlux**, và không suy từ tên builder giống nhau rằng các API có cùng kiểu/syntax. Kiểm tra Javadoc đúng Spring Security version đang dùng.
+**Never copy Servlet configurers directly into WebFlux**, and never assume matching builder names share types or syntax. Check Javadoc for your exact Spring Security version.
 
-### 18.1. Bật includeSubdomains có làm WebFlux tự bảo vệ tenant hostnames?
+### 18.1. Does Enabling includeSubdomains Make WebFlux Protect Tenant Hostnames Automatically?
 
-Không. Writer phát STS trên response thuộc **hostname đã đến WebFlux**, nếu request được coi secure. Browser sẽ lưu theo hostname đó. Nếu app đang phục vụ `api.example.com`, directive includeSubdomains của response ấy sẽ áp **descendants của api.example.com**, không tự áp `shop.example.com`.
+No. The writer emits STS on responses for **the hostname reaching WebFlux**, when the request is deemed secure. Browsers cache it under that hostname. If the app serves `api.example.com`, its `includeSubDomains` covers **descendants of `api.example.com`**, not `shop.example.com`.
 
-Nếu cần toàn bộ cây `example.com`, parent policy phải đến browser từ `example.com`, hoặc mỗi host có policy riêng theo kế hoạch. Không thể phát STS từ API child mà browser hiểu đó là policy của apex.
+To cover the entire `example.com` tree, the parent policy must reach browsers from `example.com`, or each host must emit its own planned policy. A child API cannot emit STS and have browsers apply it to the apex.
 
-### 18.2. Reactive chain chưa đủ để chứng minh kết nối TLS
+### 18.2. Reactive Chains Alone Do Not Prove TLS Connectivity
 
-`WebTestClient` mô phỏng HTTPS URI có thể khiến Reactive writer phát STS, nhưng không chứng minh public certificate, subdomain DNS routing hay browser đã học parent entry. Cần kiểm tra HTTPS endpoint thật và browser E2E.
+`WebTestClient` simulating an HTTPS URI can trigger the Reactive writer to emit STS, without proving public certificates, subdomain DNS routing, or browser parent inheritance. Test real HTTPS endpoints and browser E2E.
 
-## 19. Reverse proxy/TLS termination: đừng nhầm host browser với host backend
+## 19. Reverse Proxy / TLS Termination: Do Not Confuse Browser Host with Backend Host
 
-Ở production, browser có thể kết nối HTTPS tới `shop.example.com`, nhưng Spring Boot nhận HTTP trên `http://shop-service:8080` sau một ingress terminate TLS.
+In production, browsers may connect over HTTPS to `shop.example.com`, while Spring Boot receives HTTP at `http://shop-service:8080` behind a TLS-terminating ingress.
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant E as TLS ingress / CDN
-    participant S as Spring Boot Servlet hoặc WebFlux
+    participant S as Spring Boot Servlet or WebFlux
     B->>E: TLS + GET https://shop.example.com/checkout
-    E->>S: HTTP GET /checkout tại shop-service:8080
-    Note over S: request.isSecure() có thể false
-    S-->>E: HTTP response, có thể thiếu STS
-    E-->>B: HTTPS response cuối
-    Note over B: Browser chỉ học HSTS nếu response HTTPS cuối có policy
+    E->>S: HTTP GET /checkout at shop-service:8080
+    Note over S: request.isSecure() may be false
+    S-->>E: HTTP response, potentially missing STS
+    E-->>B: Final HTTPS response
+    Note over B: Browser learns HSTS only if final HTTPS response carries policy
 ```
 
-Một số developers “sửa” bằng cách tự đặt:
+Some developers "fix" this by writing:
 
 ```java
-// KHÔNG dùng như một phép kiểm trust:
+// DO NOT use as a trust check:
 boolean https = "https".equalsIgnoreCase(
     request.getHeader("X-Forwarded-Proto")
 );
 ```
 
-Đây không phải bảo đảm an toàn. Nếu client Internet có thể gửi header do chính nó chọn, backend có thể bị lừa về scheme, host hoặc port. HSTS cũng không thể biến một HTTP hop nội bộ thành mã hóa TLS.
+This provides no security assurance. If Internet clients can supply arbitrary headers, the backend can be deceived about scheme, host, or port. HSTS also cannot encrypt an internal HTTP hop with TLS.
 
-### 19.1. Hai mô hình ownership hợp lệ
+### 19.1. Two Valid Ownership Models
 
-**Mô hình A — Edge sở hữu HSTS theo public hostname:**
+**Model A — Edge owns HSTS per public hostname:**
 
-- CDN/ingress nhìn thấy TLS public thật.
-- Edge xác định hostname canonical được phép.
-- Edge phát STS cho HTTPS responses, bao gồm những response lỗi do chính edge sinh ra khi policy yêu cầu.
-- Spring Security có thể tắt **riêng HSTS writer** ở backend để tránh duplicate, không tắt toàn bộ HTTP security headers.
-- Mỗi public host nhận duration/includeSubDomains theo policy DNS đã được phê duyệt.
+- CDN/ingress sees real public TLS.
+- Edge validates canonical allowed hostnames.
+- Edge emits STS on HTTPS responses, including edge-generated errors where policy requires.
+- Spring Security disables **only the HSTS writer** on the backend to prevent duplicates while keeping all other HTTP security headers.
+- Each public host gets duration/`includeSubDomains` per approved DNS policy.
 
-**Mô hình B — Spring Security sở hữu HSTS sau trusted forwarding:**
+**Model B — Spring Security owns HSTS behind trusted forwarding:**
 
-- Edge loại bỏ và tái tạo `Forwarded`/`X-Forwarded-*` từ kết nối thực.
-- Backend chỉ nhận traffic từ proxies đáng tin bằng network controls hoặc mTLS phù hợp.
-- Servlet `ForwardedHeaderFilter`/container hoặc WebFlux `ForwardedHeaderTransformer` khôi phục external scheme/host/port trước HSTS writer.
-- App phát STS trên những responses do app xử lý; edge error responses vẫn cần được thiết kế riêng.
-- Test browser-visible HSTS cho từng host, không chỉ response HTTP nội bộ.
+- Edge strips and recreates `Forwarded`/`X-Forwarded-*` from real connection facts.
+- Backend accepts traffic only from trusted proxies via network controls or appropriate mTLS.
+- Servlet `ForwardedHeaderFilter`/container or WebFlux `ForwardedHeaderTransformer` restores external scheme/host/port before the HSTS writer.
+- App emits STS on app-handled responses; edge error responses still need explicit handling.
+- Test browser-visible HSTS per host, not just internal HTTP responses.
 
 ### 19.2. Spring Boot forward-headers-strategy
 
-Trong topology có trust boundary đáng tin, Spring Boot có lựa chọn:
+In a topology with a clear trust boundary, Spring Boot supports:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Tùy HTTP server/framework, `native` có thể phù hợp. Thuộc tính trên **chỉ yêu cầu xử lý metadata**, không xác thực client hoặc đảm bảo proxy đã làm sạch header.
+Depending on HTTP server/framework, `native` may fit. This setting **only enables metadata parsing**; it neither authenticates clients nor proves the proxy stripped client headers.
 
-### 19.3. Một sai lầm dẫn tới redirect loop
+### 19.3. A Mistake Leading to Redirect Loops
 
-Nếu backend nghĩ public HTTPS là HTTP, Servlet `redirectToHttps(...)` hoặc Reactive `redirectToHttps(...)` có thể đưa browser quay lại **cùng HTTPS URL vô hạn**. Khi vòng lặp diễn ra, response cuối có STS theo kỳ vọng cũng có thể không đến browser.
+If a backend mistakes public HTTPS for HTTP, Servlet `redirectToHttps(...)` or Reactive `redirectToHttps(...)` can bounce browsers back to **the same HTTPS URL endlessly**. During a loop, expected final responses carrying STS never reach the browser properly.
 
-Không tắt CSRF/CORS/CSP để sửa redirect loop. Sửa **redirect owner** và **external scheme trust**, rồi kiểm thử riêng HSTS và các cơ chế còn lại.
+Never disable CSRF/CORS/CSP to stop redirect loops. Fix **redirect ownership** and **external scheme trust**, then verify HSTS and remaining defenses independently.
 
-## 20. Một cấu hình Nginx minh họa HSTS trên host con
+## 20. Illustrative Nginx Config for HSTS on a Child Host
 
-Giả sử chỉ muốn bật HSTS cho `shop.example.com` và descendants của shop, **không** muốn tác động `api.example.com` hoặc `legacy.example.com`.
+Suppose you want HSTS only for `shop.example.com` and `shop`'s descendants, **without** impacting `api.example.com` or `legacy.example.com`.
 
 ```nginx
-# Ví dụ học tập, không phải cấu hình TLS production đầy đủ.
+# Educational example, not a complete production TLS configuration.
 server {
     listen 80;
     server_name shop.example.com;
@@ -967,14 +967,14 @@ server {
     ssl_certificate     /etc/tls/shop/fullchain.pem;
     ssl_certificate_key /etc/tls/shop/privkey.pem;
 
-    # Phạm vi: shop.example.com + hậu duệ của shop, KHÔNG phải siblings.
+    # Scope: shop.example.com + shop's descendants, NOT siblings.
     add_header Strict-Transport-Security \
         "max-age=86400; includeSubDomains" always;
 
     location / {
         proxy_pass http://127.0.0.1:8080;
 
-        # Edge chịu trách nhiệm STS; tránh trùng với backend.
+        # Edge owns STS; avoid duplicating backend copy.
         proxy_hide_header Strict-Transport-Security;
 
         proxy_set_header Host shop.example.com;
@@ -987,38 +987,38 @@ server {
 }
 ```
 
-**Giải thích phạm vi:** `shop.example.com` là HSTS Host phát policy. Browser đã nhận header sẽ bảo vệ `cart.shop.example.com`/`deep.cart.shop.example.com`, không tự bảo vệ `api.example.com`.
+**Scope explanation:** `shop.example.com` is the emitting HSTS Host. Browsers receiving the header protect `cart.shop.example.com` and `deep.cart.shop.example.com`, without touching `api.example.com`.
 
-### 20.1. Vì sao ví dụ vẫn cần kiểm tra?
+### 20.1. Why Does the Example Still Require Verification?
 
-- `listen 443 ssl` phải có cert hợp lệ và SNI mapping đúng.
-- `always` và `add_header` inheritance trong Nginx tùy context/location; hãy đo response thực ở nhiều paths/statuses.
-- Ví dụ hard-code Host khi môi trường chỉ có một virtual host; hệ thống nhiều host cần routing/allowlist đúng.
-- Proxy upstream `127.0.0.1:8080` chỉ minh họa máy đơn; có thể cần TLS/mTLS hoặc network segmentation tùy threat model.
-- Nếu backend phát STS trong các error responses mà Nginx không hide đúng, browser có thể nhận duplicate policies.
-- Rule HTTP 80 chỉ redirect; HSTS trên response **HTTP** không được browser tin.
-- Port 80→443 trên server-side redirect là cơ chế khác với browser HSTS rewrite.
-- Không copy `includeSubDomains` từ shop lên apex `example.com` khi legacy chưa có HTTPS.
+- `listen 443 ssl` needs valid certificates and SNI mapping.
+- `always` and `add_header` inheritance in Nginx depend on context/location blocks; measure live responses across paths and statuses.
+- The example hardcodes `Host` for a single virtual host; multi-host setups need proper routing and allowlists.
+- Upstream `127.0.0.1:8080` illustrates a single machine; production may require TLS/mTLS or network segmentation per threat model.
+- If the backend emits STS on error responses and Nginx fails to hide them properly, browsers can receive duplicate policies.
+- The port 80 rule only redirects; HSTS on **HTTP** responses is untrusted by browsers.
+- Server-side port 80→443 redirects are separate from browser HSTS URI upgrades.
+- Never copy `includeSubDomains` from `shop` onto apex `example.com` while `legacy` lacks HTTPS.
 
-### 20.2. Nếu cần bảo vệ toàn bộ example.com?
+### 20.2. What If All of example.com Needs Protection?
 
-Cần công bố policy từ **`example.com`**:
+Publish the policy from **`example.com`**:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-nhưng chỉ sau khi tất cả hậu duệ được kiểm kê và phục vụ HTTPS hợp lệ. Một Nginx block ở `shop.example.com` **không thể thay** policy của apex bằng cách tự thêm header.
+only after every descendant is inventoried and serves valid HTTPS. An Nginx block on `shop.example.com` **cannot substitute** for an apex policy by simply adding a header.
 
-### 20.3. Khi CDN ở phía trước Nginx
+### 20.3. When a CDN Sits in Front of Nginx
 
-Browser chỉ thấy response từ CDN. Nếu CDN dùng TLS với `shop.example.com` nhưng HSTS header bị CDN xóa/đè, config Nginx đúng chưa chứng minh policy đã đến browser.
+Browsers see responses from the CDN. If the CDN terminates TLS for `shop.example.com` and strips/overwrites HSTS, a valid Nginx config does not prove browsers received the policy.
 
-Đo **public HTTPS response cuối**, đặc biệt static/redirect/error/cache-hit responses.
+Measure **final public HTTPS responses**, especially static assets, redirects, errors, and cache hits.
 
-## 21. Rủi ro multi-tenant: tenant subdomain dưới root
+## 21. Multi-Tenant Risks: Tenant Subdomains Under Root
 
-Một nền tảng SaaS cấp host theo tenant:
+A SaaS platform assigns per-tenant hostnames:
 
 ```text
 tenant-a.platform.example.com
@@ -1027,51 +1027,51 @@ tenant-c.platform.example.com
 ...
 ```
 
-Nếu `platform.example.com` phát HSTS `includeSubDomains`, browser đã học chính sách có thể buộc HTTPS cho **toàn bộ tenant hostnames**, kể cả những tenant mới tạo.
+If `platform.example.com` emits HSTS `includeSubDomains`, primed browsers enforce HTTPS across **all tenant hostnames**, including newly provisioned tenants.
 
-### 21.1. Những điều phải chuẩn bị trước
+### 21.1. Prerequisites to Prepare First
 
-- Tự động cấp và gia hạn certificate cho hostname tenant.
-- TLS routing theo SNI/host, không nhầm tenant domain.
-- Cấu hình DNS và CDN onboarding đủ nhanh để hostname mới có HTTPS ngay.
-- Không trả certificate của tenant A cho tenant B.
-- Tránh khả năng một tenant tự điều khiển HSTS policy của parent.
-- Xác minh wildcard certificate chỉ khớp đúng độ sâu hostname.
-- Không cấp host con cho khách hàng chỉ hỗ trợ HTTP nếu parent policy đã bật.
-- Có cơ chế bảo vệ custom domains nằm ngoài `platform.example.com` một cách riêng biệt.
-- Giữ object-level authorization: HTTPS không chứng minh tenant có quyền đọc object người khác.
+- Automated certificate issuance and renewal for tenant hostnames.
+- SNI/host-based TLS routing without mixing up tenant domains.
+- Fast DNS and CDN onboarding so new hostnames serve HTTPS immediately.
+- Never serve tenant A's certificate to tenant B.
+- Prevent any tenant from manipulating the parent's HSTS policy.
+- Verify wildcard certificates match exact label depth.
+- Never issue child hostnames to HTTP-only customers once parent HSTS is active.
+- Maintain separate protection for custom domains outside `platform.example.com`.
+- Keep object-level authorization: HTTPS does not prove a tenant may read another tenant's objects.
 
-### 21.2. Sự khác biệt giữa tenant slug và domain name
+### 21.2. Difference Between a Tenant Slug and a Domain Name
 
-`/tenant-a/dashboard` chỉ là **path** trên cùng một hostname; HSTS không tạo policy riêng cho tenant theo path.
+`/tenant-a/dashboard` is only a **path** on one hostname; HSTS does not create per-tenant policies by path.
 
-`tenant-a.platform.example.com` là **hostname khác**, có thể được bảo vệ do `platform.example.com; includeSubDomains`. Tuy nhiên cùng HSTS scope không có nghĩa same-origin hoặc cùng quyền truy cập.
+`tenant-a.platform.example.com` is a **distinct hostname**, covered by `platform.example.com; includeSubDomains`. Yet sharing HSTS scope does not imply same-origin or shared access permissions.
 
-### 21.3. Custom domains không nằm trong cây sẽ không tự được bảo vệ
+### 21.3. Custom Domains Outside the Tree Are Not Protected Automatically
 
-Khách hàng có tên miền riêng `portal.customer.example.net` CNAME đến cùng dịch vụ SaaS. HSTS của `platform.example.com` **không áp** cho URL `portal.customer.example.net`, dù DNS cuối cùng trỏ cùng load balancer/IP.
+A customer's custom domain `portal.customer.example.net` CNAMEs to the same SaaS service. `platform.example.com`'s HSTS **does not apply** to `portal.customer.example.net`, even if DNS points to the same load balancer/IP.
 
-Phải cấu hình HTTPS/cert và policy riêng cho custom hostname mà browser thực dùng.
+Configure HTTPS/certificates and policies separately for the custom hostname browsers actually visit.
 
-## 22. So sánh HSTS scope với Cookie Domain, SameSite và CORS
+## 22. Comparing HSTS Scope with Cookie Domain, SameSite, and CORS
 
-Ba khái niệm đều nói tới “domain”, nhưng thuật toán khác nhau:
+Three concepts mention "domains," yet follow different algorithms:
 
-| Chính sách | Dữ liệu/đối tượng | Nguồn | Phạm vi và hiệu lực |
+| Policy | Target / Behavior | Source | Scope and Effect |
 | --- | --- | --- | --- |
-| HSTS `includeSubDomains` | Browser chọn HTTPS | HTTPS STS response của hostname | Host và descendants theo DNS labels khi policy hiệu lực |
-| Cookie `Domain` | Browser gửi cookie | `Set-Cookie` của server | Domain-match của cookie, Path, Secure, SameSite… |
-| SameSite | Cookie gửi qua bối cảnh site | Cookie attribute | Phân biệt same-site/cross-site theo browser policy |
-| CORS | JS khác origin đọc HTTP response | CORS response headers | Origin gồm scheme + host + port |
-| CSP | Script/image/frame trong document | CSP của response | Policy gắn với document/response context |
-| OAuth redirect URI allowlist | Client/IdP callback | Identity configuration | URI được đăng ký, không phải HSTS inheritance |
-| TLS certificate SAN | Server identity | X.509 certificate | Hostname verification, không phải HSTS tree |
+| HSTS `includeSubDomains` | Browser chooses HTTPS | Hostname's HTTPS STS response | Host and descendants per DNS labels while active |
+| Cookie `Domain` | Browser attaches cookies | Server `Set-Cookie` | Cookie domain-matching, `Path`, `Secure`, `SameSite`, ... |
+| `SameSite` | Cookie sending across site contexts | Cookie attribute | Distinguishes same-site vs. cross-site per browser policy |
+| CORS | Cross-origin JS reads HTTP responses | CORS response headers | Origin = scheme + host + port |
+| CSP | Scripts/images/frames in document | Response CSP | Policy bound to document/response context |
+| OAuth redirect URI allowlist | Client/IdP callbacks | Identity configuration | Registered URIs, not HSTS inheritance |
+| TLS certificate SAN | Server identity | X.509 certificate | Hostname verification, not HSTS tree |
 
-### 22.1. Hai subdomains có thể cùng HSTS nhưng khác origin
+### 22.1. Two Subdomains Can Share HSTS Yet Have Different Origins
 
-`https://shop.example.com` và `https://api.example.com` có cùng parent `example.com`. Cả hai có thể bị HSTS của parent bao phủ, nhưng **khác origin** vì hostname khác nhau.
+`https://shop.example.com` and `https://api.example.com` share parent `example.com`. Both can be covered by parent HSTS, yet remain **different origins** due to differing hostnames.
 
-SPA tại shop gọi API vẫn cần CORS chính xác:
+A SPA at `shop` calling `api` still needs proper CORS:
 
 ```http
 Origin: https://shop.example.com
@@ -1079,52 +1079,52 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-API phải trả `Access-Control-Allow-Origin` và các headers liên quan đúng allowlist nếu browser cần cross-origin access. HSTS không cấp quyền JS đọc API.
+The API must return `Access-Control-Allow-Origin` and related headers per allowlist for browser cross-origin access. HSTS never grants JS permission to read API responses.
 
-### 22.2. Secure cookie vẫn phải có
+### 22.2. Secure Cookies Are Still Mandatory
 
 ```http
 Set-Cookie: SESSION=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Một parent HSTS không tự thêm `Secure` vào session cookies. Browser mới/profile khác có thể chưa biết HSTS; HTTP client không áp HSTS; session cookie cũng cần bảo vệ riêng.
+Parent HSTS does not automatically mark session cookies `Secure`. Fresh browsers/profiles may not know HSTS yet, HTTP clients ignore HSTS, and session cookies require independent protection.
 
-### 22.3. Không mặc nhiên bật cookie Domain toàn parent
+### 22.3. Do Not Default to Parent-Wide Cookie Domain
 
-`Cookie Domain=example.com` có thể làm cookie gửi đến nhiều subdomains theo browser cookie rules. Điều này có thể gây rủi ro với subdomain không tin cậy hoặc tenant-controlled hostnames; HSTS includeSubDomains **không yêu cầu** cookie Domain rộng như vậy.
+`Cookie Domain=example.com` exposes cookies across sibling subdomains per browser cookie rules. That risks leakage to untrusted subdomains or tenant-controlled hostnames; HSTS `includeSubDomains` **does not require** broadening cookie `Domain`.
 
-Khi không cần chia session giữa hosts, host-only cookie (không khai báo Domain) thường có phạm vi nhỏ hơn. Kiểm tra nguy cơ cookie tossing/session fixation, không dùng HSTS làm lý do mở rộng cookie scope.
+When cross-host session sharing is unnecessary, host-only cookies (omitting `Domain`) provide tighter scoping. Evaluate cookie tossing and session fixation risks; never use HSTS as an excuse to widen cookie scope.
 
-### 22.4. HTTPS và “same-site” không phải authorization
+### 22.4. HTTPS and "Same-Site" Are Not Authorization
 
-User Bob có thể đăng nhập trên `shop.example.com` bằng HTTPS hợp lệ nhưng vẫn không được phép đọc hóa đơn Alice chỉ vì cả hai đi qua một parent HSTS. Service phải kiểm tra owner/tenant/ACL tại từng resource.
+User Bob can log into `shop.example.com` over valid HTTPS and still have no right to read Alice's invoices just because both sit under one parent HSTS policy. Services must enforce owner/tenant/ACL checks on every resource.
 
-## 23. HTTP firewall, canonical hosts và các đường đi nhập nhằng
+## 23. HTTP Firewall, Canonical Hosts, and Ambiguous Paths
 
-HSTS tác động đến scheme/transport của URL. Nó không sửa:
+HSTS governs URL scheme/transport. It does not fix:
 
-- `/admin/../api/private` sau normalize.
-- Encoded slash `%2F`, semicolon `;`, double slash.
-- Header `Host` do client giả mạo.
-- Path rewrite khác nhau ở ingress/container/handler.
-- Cấu hình security chain matcher bị bỏ sót một route.
-- Quyền truy cập trực tiếp backend qua nội bộ.
+- `/admin/../api/private` after normalization.
+- Encoded slashes `%2F`, semicolons `;`, or double slashes.
+- Client-spoofed `Host` headers.
+- Divergent path rewrites across ingress, containers, and handlers.
+- Security chain matchers accidentally missing a route.
+- Unauthenticated direct internal backend access.
 
-Servlet có `StrictHttpFirewall`, WebFlux có các cơ chế firewall tương ứng và ứng dụng phải duy trì authorization tại service layer.
+Servlet provides `StrictHttpFirewall`, WebFlux provides equivalent firewall protections, and apps must enforce authorization in the service layer.
 
-### 23.1. Domain matching an toàn không làm route matching tự an toàn
+### 23.1. Safe Domain Matching Does Not Make Route Matching Safe
 
-Nếu HSTS ép browser dùng HTTPS trên `api.example.com`, nhưng `/api/v2/orders/42` không đi qua security chain hoặc service thiếu kiểm tra owner, đó vẫn là lỗ hổng. Không nhầm “URL đã HTTPS” với “request đã được Spring Security bảo vệ”.
+Even if HSTS forces browsers onto HTTPS on `api.example.com`, if `/api/v2/orders/42` misses a security chain or lacks owner checks, it remains vulnerable. Never equate "URL uses HTTPS" with "request is protected by Spring Security."
 
-### 23.2. Mã hóa đường đi sai có thể gây 3xx loop
+### 23.2. Misconfigured Scheme Detection Can Cause 3xx Loops
 
-Public HTTPS qua CDN có thể bị app nghĩ là HTTP do TLS termination; app trả redirect về đúng URL public vô hạn. HSTS không giải quyết proxy scheme mismatch, và includeSubDomains có thể khiến các host con gặp cùng vấn đề nếu dùng một ingress chung.
+Public HTTPS through a CDN may appear as HTTP to the app after TLS termination, causing the app to redirect back to the exact public URL endlessly. HSTS does not fix proxy scheme mismatches, and `includeSubDomains` can spread the same symptom across child hosts sharing a misconfigured ingress.
 
-Cần chọn redirect owner tại edge hay app, trusted forwarding và test 3xx chain theo từng hostname.
+Designate redirect ownership at edge or app, configure trusted forwarding, and trace 3xx chains per hostname.
 
-## 24. Kiểm thử Servlet bằng MockMvc: xác minh header chứ không giả browser
+## 24. Testing Servlet with MockMvc: Verify Headers Without Faking Browsers
 
-Giả định ứng dụng Spring MVC có `GET /health` trả 200, request đi qua `SecurityFilterChain` và cấu hình HSTS của chính service là `max-age=86400` **không** includeSubDomains.
+Assume a Spring MVC app with `GET /health` returning 200 through `SecurityFilterChain`, where the service's HSTS config is `max-age=86400` **without** `includeSubDomains`.
 
 ```java
 package example.security;
@@ -1172,19 +1172,19 @@ class HstsScopeServletTest {
 }
 ```
 
-Với configuration đặt `includeSubDomains(true)`, assertion nên kiểm tra header chứa directive và duration đã phê duyệt. Vì `MockMvc` không có browser store, không thể assert rằng `cart.shop.example.com` đã thực sự bị nâng lên HTTPS chỉ bằng test này.
+When configuration sets `includeSubDomains(true)`, assert the header includes both the directive and approved duration. Because `MockMvc` has no browser store, this test alone cannot prove `cart.shop.example.com` upgrades to HTTPS.
 
-### 24.1. Vì sao test đặt host ở request không có nghĩa policy parent đã được áp?
+### 24.1. Why Does Setting Host on a Mock Request Not Mean Parent Policy Applied?
 
-`request.setServerName("shop.example.com")` chỉ dựng **request giả lập đến shop**, không làm browser đã học entry `example.com`. Muốn kiểm thử HSTS inheritance phải dùng browser profile có state hoặc một mô hình domain-matching test riêng, không gắn kết quả đó vào class writer Servlet.
+`request.setServerName("shop.example.com")` only builds **a simulated request to `shop`**; it does not populate a browser with `example.com`'s entry. Testing HSTS inheritance requires stateful browser profiles or a dedicated domain-matching model test, separate from Servlet writer tests.
 
-### 24.2. HTTP redirect cần test riêng
+### 24.2. HTTP Redirects Must Be Tested Separately
 
-Nếu cùng chain bật `redirectToHttps(...)`, test HTTP `/health` có thể trả 3xx trước khi handler; hãy assert status và `Location` theo architecture thay vì ép status 200. HSTS trên HTTP response không phải nguồn để browser học policy.
+If the same chain enables `redirectToHttps(...)`, HTTP `/health` tests may return 3xx before reaching handlers; assert status and `Location` per architecture rather than forcing status 200. HSTS on HTTP responses is not how browsers learn policies.
 
-### 24.3. Unit test trực tiếp HstsHeaderWriter
+### 24.3. Unit Testing HstsHeaderWriter Directly
 
-Với Java mock request:
+With Java mock requests:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1230,17 +1230,17 @@ class HstsHeaderWriterScopeTest {
 }
 ```
 
-**Kết luận kiểm thử:** writer tạo header đúng cho một request secure. Test này **không** chứng minh browser đã ghi nhớ policy của hostname hay các subdomains có TLS hoạt động.
+**Test conclusion:** the writer formats the header properly for a secure request. This test **does not** prove browsers cached the hostname policy or that subdomains serve working TLS.
 
-## 25. Kiểm thử Reactive với WebTestClient
+## 25. Testing Reactive with WebTestClient
 
-Giả sử WebFlux app có `GET /health` trả 200 và HSTS policy:
+Suppose a WebFlux app has `GET /health` returning 200 and an HSTS policy:
 
 ```http
 Strict-Transport-Security: max-age=86400; includeSubDomains
 ```
 
-Một test minh họa:
+Illustrative test:
 
 ```java
 @Test
@@ -1255,23 +1255,23 @@ void reactiveHttpsHasHstsScope() {
 }
 ```
 
-**Giới hạn:** `WebTestClient` bind-to-application có thể mô phỏng URI/scheme mà không thực hiện TLS handshake. Kiểm tra test setup, chain, version và response thực; không coi đây là chứng nhận public TLS hoặc browser HSTS inheritance.
+**Limits:** `WebTestClient` bound-to-application may simulate URI/scheme without a TLS handshake. Verify test setup, chain, version, and real responses; never treat this as proof of public TLS or browser HSTS inheritance.
 
-### 25.1. Khi writer nằm ở edge
+### 25.1. When the Writer Lives at the Edge
 
-Nếu CDN sở hữu HSTS, WebTestClient app có thể **không có header** một cách có chủ đích. Kiểm thử HSTS khi đó chuyển sang public HTTPS E2E (edge) và browser state, không ép app mock test theo trách nhiệm mà app không sở hữu.
+If the CDN owns HSTS, app `WebTestClient` tests may **deliberately omit the header**. HSTS testing then moves to public HTTPS E2E (edge) and browser state rather than forcing app mock tests to assert an edge responsibility.
 
-### 25.2. Đừng test domain matching bằng một API Reactive path matcher
+### 25.2. Never Test Domain Matching Using a Reactive Path Matcher API
 
-`ServerHttpSecurity.authorizeExchange().pathMatchers(...)` quyết định route authorization; nó không xác định phạm vi hostname mà browser áp HSTS. Cần kiểm thử riêng DNS tree + HSTS store.
+`ServerHttpSecurity.authorizeExchange().pathMatchers(...)` governs route authorization; it does not define the hostname scope browsers apply to HSTS. Test the DNS tree + HSTS store separately.
 
-## 26. Kiểm thử bảo vệ miền cha và con với browser E2E
+## 26. Testing Parent and Child Protection with Browser E2E
 
-Đây là trọng tâm mà test Spring Security đơn thuần không thể thay thế.
+This is the core area that pure Spring Security tests cannot replace.
 
-### 26.1. Tạo một cây DNS thử nghiệm an toàn
+### 26.1. Build a Safe Test DNS Tree
 
-Sử dụng tên do tổ chức quản lý, không dùng root production để thử:
+Use team-managed names, never production root domains:
 
 ```text
 hsts-lab.example.net
@@ -1281,100 +1281,100 @@ b.hsts-lab.example.net
 outside.example.net
 ```
 
-Yêu cầu:
+Requirements:
 
-- Mỗi hostname cần dùng trong phép thử có DNS routing và HTTPS certificate hợp lệ.
-- Có HTTP listener hoặc logging riêng trên hosts thử để phân biệt browser upgrade với server redirect.
-- Parent `hsts-lab.example.net` có thể phát STS ngắn `max-age=300; includeSubDomains`.
-- Child `a.hsts-lab.example.net` có thể phát STS riêng trong một số nhánh.
-- Host `outside.example.net` không bị ảnh hưởng **bởi parent lab** và không có policy khác trong test profile.
-- Dùng browser profile mới chưa học dynamic/preload hoặc HTTPS-first khác biệt được ghi nhận.
-- Không nhập credentials thật vào các HTTP URLs trong lab.
+- Every test hostname has valid DNS routing and HTTPS certificates.
+- Separate HTTP listeners or logs on test hosts distinguish browser upgrades from server redirects.
+- Parent `hsts-lab.example.net` emits short STS `max-age=300; includeSubDomains`.
+- Child `a.hsts-lab.example.net` emits its own STS in selected scenarios.
+- `outside.example.net` is unaffected **by the lab parent** and holds no policy in the test profile.
+- Use fresh browser profiles with no dynamic/preload state, logging any HTTPS-first behaviors.
+- Never enter real credentials into HTTP URLs in the lab.
 
-### 26.2. Kịch bản A: Browser chưa từng thăm parent
+### 26.2. Scenario A: Browser Has Never Visited Parent
 
-1. Kiểm tra profile chưa có HSTS của `hsts-lab.example.net` hoặc ancestor khác.
-2. **Không** truy cập parent.
-3. Mở `http://a.hsts-lab.example.net/test` bằng test endpoint vô hại.
-4. Quan sát client/browser có gửi HTTP request hay tự dùng HTTPS bởi các lý do khác.
-5. Nếu browser gửi HTTP, điều đó minh họa **parent dynamic policy chưa được học**.
-6. Không gọi đây là “server HSTS sai” nếu server parent đã cấu hình nhưng browser chưa nhận.
+1. Confirm the profile holds no HSTS for `hsts-lab.example.net` or ancestors.
+2. **Do not** visit the parent.
+3. Open `http://a.hsts-lab.example.net/test` using a harmless test endpoint.
+4. Observe whether the client/browser sends HTTP or upgrades to HTTPS for unrelated reasons.
+5. If it sends HTTP, that illustrates **the parent dynamic policy has not been learned yet**.
+6. Never label this "broken server HSTS" if the parent server is configured yet the browser has not received it.
 
-### 26.3. Kịch bản B: Browser đã nhận HSTS từ parent
+### 26.3. Scenario B: Browser Has Received Parent HSTS
 
-1. Truy cập `https://hsts-lab.example.net/health` qua TLS hợp lệ.
-2. Xác nhận HTTPS response có `max-age=300; includeSubDomains`.
-3. Ghi thời điểm nhận và hostname.
-4. Mở `http://a.hsts-lab.example.net/test` trong **cùng profile**.
-5. Mở `http://deep.a.hsts-lab.example.net/test`.
-6. Quan sát browser nâng HTTPS trước khi request HTTP đi lên mạng; so với HTTP access log ở edge.
-7. Mở `http://outside.example.net/test`; chỉ parent lab **không** khiến host này nâng.
-8. Ghi browser/version/profile và mọi HSTS preload/HTTPS-first mode nếu có.
+1. Visit `https://hsts-lab.example.net/health` over valid TLS.
+2. Confirm the HTTPS response carries `max-age=300; includeSubDomains`.
+3. Record receipt timestamp and hostname.
+4. Open `http://a.hsts-lab.example.net/test` in **the same profile**.
+5. Open `http://deep.a.hsts-lab.example.net/test`.
+6. Observe the browser upgrading to HTTPS before any HTTP request hits the wire; cross-check edge HTTP access logs.
+7. Open `http://outside.example.net/test`; the lab parent alone **must not** upgrade this host.
+8. Record browser/version/profile and any preload/HTTPS-first modes.
 
-### 26.4. Kịch bản C: Tắt includeSubDomains ở parent
+### 26.4. Scenario C: Removing includeSubDomains from Parent
 
-1. Browser đã học parent `max-age=300; includeSubDomains`.
-2. Parent đổi thành `max-age=300` không có directive và browser nhận **HTTPS response mới**.
-3. Kiểm tra child không có entry riêng sẽ không còn bị **parent này** buộc HTTPS sau update.
-4. Browser không nhận parent response mới vẫn giữ state cũ cho đến khi được cập nhật hoặc hết hạn.
-5. Không đánh giá từ một profile khác rồi suy “mọi người đã được xóa policy”.
+1. Browser learned parent `max-age=300; includeSubDomains`.
+2. Parent switches to `max-age=300` without the directive, and the browser receives **a new HTTPS response**.
+3. Verify a child with no own entry is no longer forced onto HTTPS by **this parent** after the update.
+4. Browsers that have not revisited the parent retain the old state until updated or expired.
+5. Never check a different profile and claim "the policy is gone for everyone."
 
-### 26.5. Kịch bản D: Child phát max-age=0
+### 26.5. Scenario D: Child Emits max-age=0
 
-1. Browser học parent có includeSubDomains.
-2. Child `a.hsts-lab.example.net` phát `max-age=0` trên HTTPS hợp lệ.
-3. Mở lại `http://a.hsts-lab.example.net/test`.
-4. Browser vẫn có thể nâng HTTPS nhờ **parent policy**.
-5. Nếu child có entry riêng trước đó, chỉ entry riêng của child bị xóa.
-6. Ghi bằng chứng parent vẫn có expiry còn hiệu lực.
+1. Browser learned parent with `includeSubDomains`.
+2. Child `a.hsts-lab.example.net` emits `max-age=0` over valid HTTPS.
+3. Reopen `http://a.hsts-lab.example.net/test`.
+4. The browser still upgrades to HTTPS due to **the parent policy**.
+5. If the child previously had its own entry, only the child's own entry was deleted.
+6. Record evidence that the parent expiration remains active.
 
-### 26.6. Kịch bản E: Parent max-age=0 nhưng child vẫn có policy riêng
+### 26.6. Scenario E: Parent max-age=0 Yet Child Keeps Own Policy
 
-1. Parent và child đều đã phát dynamic HSTS riêng.
-2. Parent gửi `max-age=0` trên HTTPS hợp lệ.
-3. Child vẫn còn entry dynamic chưa hết hạn.
-4. Browser tiếp tục nâng HTTP URL của child do **child entry**, không phải parent.
-5. Đợi child hết hạn hoặc test child `max-age=0` qua HTTPS hợp lệ trong lab để phân biệt.
-6. Không dùng production hostname cho thí nghiệm xóa/đổi HSTS vì ảnh hưởng người dùng thật.
+1. Both parent and child emitted independent dynamic HSTS.
+2. Parent sends `max-age=0` over valid HTTPS.
+3. Child still holds an unexpired dynamic entry.
+4. The browser continues upgrading child HTTP URLs due to **the child entry**, not the parent.
+5. Wait for child expiry or test child `max-age=0` over valid HTTPS in the lab to distinguish.
+6. Never use production hostnames for HSTS removal/change experiments impacting real users.
 
-## 27. Công cụ HTTP/TLS hỗ trợ điều tra, nhưng không thay browser store
+## 27. HTTP/TLS Tools Support Investigation Without Replacing Browser Stores
 
-Dùng hostname bạn được phép kiểm tra. Các lệnh dưới đây **không gửi credential hoặc token trên HTTP**.
+Use only hostnames you are authorized to test. The commands below **send no credentials or tokens over HTTP**.
 
-### 27.1. Kiểm tra HSTS trên HTTPS response của parent
+### 27.1. Check HSTS on Parent HTTPS Response
 
 ```bash
 curl -v -D - -o /dev/null \
   https://hsts-lab.example.net/health
 ```
 
-Cần xác minh:
+Verify:
 
-- TLS certificate/hostname verification thành công.
-- `Strict-Transport-Security` có duration và `includeSubDomains` như dự kiến.
-- Không có duplicate/conflicting headers.
-- Response đến từ đúng public host/edge.
-- Không bị redirect loop giữa canonical host, ingress và backend.
+- TLS certificate and hostname verification succeed.
+- `Strict-Transport-Security` has the expected duration and `includeSubDomains`.
+- No duplicate/conflicting headers.
+- Response comes from the right public host/edge.
+- No redirect loops across canonical host, ingress, and backend.
 
-### 27.2. Kiểm tra response child, độc lập parent
+### 27.2. Check Child Response Independently of Parent
 
 ```bash
 curl -v -D - -o /dev/null \
   https://a.hsts-lab.example.net/health
 ```
 
-Child có thể trả STS riêng hoặc không; dù không có STS, browser đã học parent vẫn có thể áp HTTPS cho child. Do đó lệnh này giúp xác minh **header của child**, không chứng minh parent inheritance trong browser.
+The child may or may not emit its own STS; even without STS, a browser that learned the parent still forces HTTPS for the child. Thus this command verifies **child headers**, not parent inheritance in browsers.
 
-### 27.3. Kiểm tra HTTP redirect của client chưa có HSTS
+### 27.3. Check HTTP Redirect for an HSTS-Naive Client
 
 ```bash
 curl -sS -D - -o /dev/null \
   http://a.hsts-lab.example.net/health
 ```
 
-Lệnh giúp xem HTTP endpoint thực trả 3xx/reject. **Không** suy curl mặc định giống browser đã học HSTS; một số curl versions có tính năng HSTS nếu bật riêng.
+Shows whether the HTTP endpoint returns 3xx or rejects. **Never** assume default `curl` behaves like an HSTS-primed browser; certain `curl` versions support HSTS only when explicitly enabled.
 
-### 27.4. Kiểm tra certificate hostname và SNI
+### 27.4. Check Certificate Hostname and SNI
 
 ```bash
 openssl s_client \
@@ -1384,190 +1384,190 @@ openssl s_client \
   -verify_hostname a.hsts-lab.example.net
 ```
 
-Tùy OpenSSL version, options có thể khác; dùng công cụ TLS có hostname verification đầy đủ. Không dùng `-k`/`--insecure` khi cần chứng minh TLS hợp lệ.
+Flags vary by OpenSSL version; use a TLS tool supporting full hostname verification. Never use `-k`/`--insecure` when proving valid TLS.
 
-### 27.5. Đọc log HTTP ingress để xác minh client upgrade
+### 27.5. Read HTTP Ingress Logs to Confirm Client Upgrades
 
-Sau khi browser được primed, mở HTTP URL của child trong browser. Nếu browser tự nâng trước network, ingress HTTP port 80 sẽ **không** nhận request ban đầu trong phép thử đó. Dùng correlation test không chứa token/cookie/PII, tránh nhầm với request từ curl hoặc clients khác.
+Once the browser is primed, open the child HTTP URL in the browser. If the browser upgrades pre-network, ingress HTTP port 80 receives **no initial request** during that test. Use a correlation marker free of tokens/cookies/PII to avoid confusing it with requests from `curl` or other clients.
 
-## 28. Ma trận test HSTS subdomain scope
+## 28. HSTS Subdomain Scope Test Matrix
 
-| Test ID | Nhóm | Điều kiện | Bằng chứng mong đợi |
+| Test ID | Group | Condition | Expected Evidence |
 | --- | --- | --- | --- |
-| SD-01 | Exact | Parent có dynamic HSTS còn hiệu lực | HTTP URL parent được nâng |
-| SD-02 | Child | Parent includeSubDomains=true | Một nhãn con được nâng |
-| SD-03 | Deep child | Parent includeSubDomains=true | Nhiều nhãn con được nâng |
-| SD-04 | Sibling | `shop.example.com` có policy | `api.example.com` **không** bị policy shop áp |
-| SD-05 | Ancestor | `shop.example.com` có policy | `example.com` không bị shop áp |
-| SD-06 | Suffix | `example.com` có policy | `notexample.com` không match |
-| SD-07 | Unrelated | Parent example.com | example.net không bị áp |
-| SD-08 | Case | Hostname có chữ hoa/thường | DNS label matching không phân biệt ASCII case |
-| SD-09 | No include | Parent không includeSubDomains | Child không bị parent này áp |
-| SD-10 | First visit | Browser chưa thăm parent/child | Không giả định dynamic HSTS đã có |
-| SD-11 | Parent learned | Browser vừa nhận STS từ parent | Child được nâng HTTPS |
-| SD-12 | Child learned | Browser chỉ nhận STS từ child | Child exact được nâng, parent không tự bị áp |
-| SD-13 | Parent expiry | Parent hết hạn, child có entry riêng | Child vẫn được bảo vệ |
-| SD-14 | Child expiry | Child hết hạn, parent còn include=true | Child vẫn được bảo vệ |
-| SD-15 | Child max-age=0 | Parent còn include=true | Child vẫn bị parent chi phối |
-| SD-16 | Parent max-age=0 | Child entry riêng còn | Child vẫn bị entry của child áp |
-| SD-17 | Parent scope changed | Browser nhận STS mới không include | Parent ngừng áp descendants theo entry đó |
-| SD-18 | Browser offline | Parent config đã thay đổi trên server | Profile chưa nhận policy mới có thể giữ state cũ |
-| SD-19 | Preload | Parent preloaded và include descendants | Browser mới có thể nâng ngay |
-| SD-20 | Wildcard cert | Cert `*.example.com` và host deep | TLS hostname validation phát hiện không match |
-| SD-21 | DNS delegation | NS/CNAME ở child | HSTS parent vẫn match hostname |
-| SD-22 | Custom domain | Host ngoài parent tree | Không bị parent policy áp |
-| SD-23 | Port 80 | Child thuộc HSTS | URL HTTPS default/443 |
-| SD-24 | Custom port | HTTP child :8080 | HTTPS child :8080 theo RFC HSTS |
-| SD-25 | IP literal | URL dùng IP | Không học HSTS theo DNS host như trường hợp thường |
-| SD-26 | Servlet writer | Secure request đúng chain | Header đúng includeSubDomains |
-| SD-27 | Servlet HTTP | insecure request | HstsHeaderWriter mặc định không phát STS |
-| SD-28 | WebFlux writer | secure Reactive exchange | Header đúng `includeSubDomains` |
-| SD-29 | Proxy forwarding | HTTPS public, HTTP backend | STS đúng owner/scheme; không loop |
-| SD-30 | Spoof | Client tự gửi `X-Forwarded-Proto` | Không thay đổi security decision bất hợp pháp |
-| SD-31 | Host spoof | Client tự gửi `X-Forwarded-Host` | Không tạo redirect/cookie/host lạ |
-| SD-32 | Edge error | Public HTTPS 502/503 | Header đúng policy owner |
-| SD-33 | Mixed host app | CDN HTML + Spring API | HSTS trên từng host theo policy |
-| SD-34 | Session | Cookie từ child | `Secure`/`HttpOnly`/`SameSite` hợp lệ |
-| SD-35 | CSRF | HTTPS POST thiếu token | Bị chặn, DB không đổi |
-| SD-36 | Authorization | Tenant B đọc object tenant A | Bị từ chối dù HTTPS |
-| SD-37 | CORS | Shop gọi API khác origin | Allowlist đúng, HTTPS trực tiếp |
-| SD-38 | CSP | HTML ở CDN | CSP trên đúng document origin |
-| SD-39 | Firewall | Encoded/path lạ | Không bypass authz |
-| SD-40 | Rollout | Tăng includeSubDomains tại parent | Có chứng cứ toàn bộ child TLS readiness |
-| SD-41 | Rollback | Gửi max-age=0 tại parent | Browser nhận qua HTTPS; child entry riêng vẫn giữ |
-| SD-42 | Rollback preload | Domain nằm preload | Không giả định max-age=0 gỡ preload ngay |
+| SD-01 | Exact | Parent has active dynamic HSTS | Parent HTTP URL upgrades |
+| SD-02 | Child | Parent `includeSubDomains=true` | Single child label upgrades |
+| SD-03 | Deep child | Parent `includeSubDomains=true` | Multi-level child labels upgrade |
+| SD-04 | Sibling | `shop.example.com` has policy | `api.example.com` is **not** covered by `shop` policy |
+| SD-05 | Ancestor | `shop.example.com` has policy | `example.com` is not covered by `shop` |
+| SD-06 | Suffix | `example.com` has policy | `notexample.com` does not match |
+| SD-07 | Unrelated | Parent `example.com` | `example.net` unaffected |
+| SD-08 | Case | Mixed-case hostname | DNS label matching is ASCII case-insensitive |
+| SD-09 | No include | Parent omits `includeSubDomains` | Child not covered by this parent |
+| SD-10 | First visit | Browser visited neither parent nor child | Do not assume dynamic HSTS exists |
+| SD-11 | Parent learned | Browser just received STS from parent | Child upgrades to HTTPS |
+| SD-12 | Child learned | Browser received STS only from child | Exact child upgrades; parent unaffected |
+| SD-13 | Parent expiry | Parent expires, child has own entry | Child remains protected |
+| SD-14 | Child expiry | Child expires, parent keeps `include=true` | Child remains protected |
+| SD-15 | Child `max-age=0` | Parent keeps `include=true` | Child stays governed by parent |
+| SD-16 | Parent `max-age=0` | Child's own entry active | Child stays governed by child entry |
+| SD-17 | Parent scope changed | Browser receives new STS without include | Parent stops governing descendants under that entry |
+| SD-18 | Browser offline | Server changed parent config | Profile without new response retains old state |
+| SD-19 | Preload | Parent preloaded with descendants | Fresh browser upgrades immediately |
+| SD-20 | Wildcard cert | `*.example.com` cert and deep host | TLS hostname validation catches mismatch |
+| SD-21 | DNS delegation | NS/CNAME on child | Parent HSTS still matches hostname |
+| SD-22 | Custom domain | Host outside parent tree | Unaffected by parent policy |
+| SD-23 | Port 80 | Child covered by HSTS | HTTPS default/443 URL |
+| SD-24 | Custom port | Child HTTP :8080 | Child HTTPS :8080 per HSTS RFC |
+| SD-25 | IP literal | URL uses IP | Does not learn HSTS like standard DNS host |
+| SD-26 | Servlet writer | Secure request in right chain | Header includes right `includeSubDomains` |
+| SD-27 | Servlet HTTP | Insecure request | Default `HstsHeaderWriter` omits STS |
+| SD-28 | WebFlux writer | Secure Reactive exchange | Header includes right `includeSubDomains` |
+| SD-29 | Proxy forwarding | Public HTTPS, internal HTTP | Right STS owner/scheme; no loop |
+| SD-30 | Spoof | Client sends `X-Forwarded-Proto` | Cannot illegally alter security decisions |
+| SD-31 | Host spoof | Client sends `X-Forwarded-Host` | No rogue redirects/cookies/hosts |
+| SD-32 | Edge error | Public HTTPS 502/503 | Header matches policy owner |
+| SD-33 | Mixed-host app | CDN HTML + Spring API | HSTS per host per policy |
+| SD-34 | Session | Cookie from child | Valid `Secure`/`HttpOnly`/`SameSite` |
+| SD-35 | CSRF | HTTPS POST missing token | Blocked, DB unchanged |
+| SD-36 | Authorization | Tenant B reads tenant A object | Denied despite HTTPS |
+| SD-37 | CORS | Shop calls cross-origin API | Right allowlist, direct HTTPS |
+| SD-38 | CSP | HTML on CDN | CSP on right document origin |
+| SD-39 | Firewall | Weird/encoded path | Cannot bypass authz |
+| SD-40 | Rollout | Enable `includeSubDomains` on parent | Evidence of full child TLS readiness |
+| SD-41 | Rollback | Emit `max-age=0` on parent | Browser receives over HTTPS; child's own entries remain |
+| SD-42 | Preload rollback | Domain on preload | Do not assume `max-age=0` drops preload immediately |
 
-**Ma trận mô tả test design, không phải kết quả đã chạy.** Để gọi một test PASS cần môi trường, client/browser version, expected/observed evidence tương ứng. Một lệnh curl không thể chứng minh toàn bộ browser behavior; một test MockMvc không chứng minh TLS/cert host con.
+**This matrix describes test design, not executed results.** Calling a test PASS requires environment, client/browser version, and matching expected/observed evidence. A `curl` check cannot prove browser behavior; a `MockMvc` test cannot prove child-host TLS/certificates.
 
-## 29. Chẩn đoán nhanh khi bật includeSubDomains gây sự cố
+## 29. Quick Diagnosis When Enabling includeSubDomains Causes Outages
 
-| Triệu chứng | Nguyên nhân đáng điều tra | Cách sửa đúng lớp |
+| Symptom | Cause to Investigate | Right-Layer Fix |
 | --- | --- | --- |
-| `legacy.example.com` bị ép HTTPS và lỗi | Parent includeSubDomains, legacy thiếu TLS | Khôi phục HTTPS/cert, cân nhắc parent policy |
-| Child `max-age=0` mà vẫn bị HTTPS | Ancestor HSTS/preload | Tìm nguồn policy, không sửa child bừa |
-| Parent `max-age=0` nhưng child vẫn nâng | Child có policy riêng | Kiểm tra child dynamic/preload |
-| API sibling không bị nâng | HSTS chỉ có ở `www` hoặc `shop` | Policy riêng API hoặc policy apex có kiểm soát |
-| Browser mới khác browser cũ | HSTS store/preload/profile khác | Test fresh/primed profiles |
-| Chỉ một vài users bị lỗi deep subdomain | Browser có policy parent, cert deep không match | Cấp cert đúng deep hostname |
-| Một host CNAME tới CDN nhưng thiếu HSTS | CDN không phát STS cho public hostname | Sửa response public, không nhìn CNAME target |
-| HTML có STS nhưng API JSON không | Khác hostname/app owner | Thống nhất policy hostname hoặc phát riêng |
-| HTTPS response thiếu STS sau TLS proxy | Backend thấy HTTP nội bộ | Edge owner hoặc trusted forwarding |
-| TLS proxy tạo redirect loop | Backend nghĩ external HTTPS là HTTP | Sửa external scheme và redirect owner |
-| Port 8080 bị TLS error | HSTS giữ cổng tùy chỉnh | Dùng public HTTPS URL hoặc sửa listener |
-| HSTS mất trên CDN 502 | Response do edge tạo | Cấu hình STS ở edge cho lỗi |
-| Bật include ở apex làm tenant outage | Tenant HTTPS chưa sẵn sàng | TLS automation/quy trình onboarding |
-| CORS error sau chuyển HTTPS | Khác origin/SPA gọi HTTP API | HTTPS API URL và CORS allowlist |
-| POST HTTPS trả 403 | CSRF/authorization, không phải HSTS | Test token/session/quyền |
-| Cookie gửi nhầm subdomain | Cookie Domain quá rộng | Host-only cookie/Secure/SameSite |
-| Header có nhưng browser vẫn dùng HTTP | Chưa nhận HTTPS STS hợp lệ/preload/parent | Kiểm tra TLS/browser state/hostname |
-| Browser chặn cert error không cho bypass | Host đang bị HSTS chi phối | Sửa TLS/cert, không vô hiệu validation |
+| `legacy.example.com` forced onto HTTPS and errors | Parent `includeSubDomains`, `legacy` lacks TLS | Restore HTTPS/cert, review parent policy |
+| Child `max-age=0` yet still forced onto HTTPS | Ancestor HSTS/preload | Find policy source rather than tweaking child |
+| Parent `max-age=0` yet child still upgrades | Child holds own policy | Check child dynamic/preload entries |
+| Sibling API fails to upgrade | HSTS only on `www` or `shop` | Separate API policy or controlled apex policy |
+| Fresh browser differs from old browser | Different HSTS store/preload/profile | Test fresh vs. primed profiles |
+| Only some users fail on deep subdomain | Browser holds parent policy, deep cert mismatches | Issue valid cert for deep hostname |
+| CNAME host to CDN lacks HSTS | CDN omits STS for public hostname | Fix public response rather than CNAME target |
+| HTML has STS yet JSON API does not | Different hostnames/app owners | Unify hostname policy or emit separately |
+| HTTPS response lacks STS behind TLS proxy | Backend sees internal HTTP | Edge owner or trusted forwarding |
+| TLS proxy creates redirect loop | Backend sees external HTTPS as HTTP | Fix external scheme and redirect owner |
+| Port 8080 hits TLS error | HSTS keeps custom port | Use public HTTPS URL or fix listener |
+| HSTS missing on CDN 502 | Edge-generated response | Configure STS at edge for errors |
+| Enabling include at apex causes tenant outage | Tenant HTTPS unready | Automate TLS / onboarding checks |
+| CORS error after HTTPS migration | Cross-origin / SPA calls HTTP API | HTTPS API URL and CORS allowlist |
+| HTTPS POST returns 403 | CSRF/authorization, not HSTS | Check tokens/session/permissions |
+| Cookie sent to wrong subdomain | Overly broad Cookie `Domain` | Host-only cookies / `Secure` / `SameSite` |
+| Header present yet browser keeps sending HTTP | Did not receive valid HTTPS STS / preload / parent | Check TLS / browser state / hostname |
+| Browser blocks cert error with no bypass | Host bound by HSTS | Fix TLS/cert, never disable validation |
 
-### 29.1. Phân tích theo thứ tự quyết định
+### 29.1. Decision-Ordered Analysis
 
-1. Xác định **URL public và hostname chính xác** (scheme, host, port).
-2. Xác định browser đã học policy từ **host nào**: exact, parent, nhiều ancestors hoặc preload.
-3. Đo STS trên HTTPS response cuối của **host phát policy**, không chỉ host đang gặp lỗi.
-4. Đọc `max-age`, `includeSubDomains` và thời điểm browser nhận để ước tính expiry.
-5. Kiểm tra certificate/SNI/DNS của host con.
-6. Xác định redirect và HSTS owners ở edge/app.
-7. Kiểm tra raw forwarded metadata chỉ sau khi đã xác minh trust boundary.
-8. So sánh profile sạch, profile đã primed và các browser versions.
-9. Thử giải pháp trên hostname lab trước khi rollout.
-10. Bổ sung regression tests cho các cơ chế bảo mật khác của application.
+1. Identify the **exact public URL and hostname** (scheme, host, port).
+2. Identify **which host** taught the browser the policy: exact, parent, multiple ancestors, or preload.
+3. Measure STS on the final HTTPS response of the **policy-emitting host**, not just the failing host.
+4. Read `max-age`, `includeSubDomains`, and receipt time to estimate expiry.
+5. Check the child host's certificates, SNI, and DNS.
+6. Identify redirect and HSTS owners across edge and app.
+7. Inspect raw forwarded metadata only after verifying the trust boundary.
+8. Compare clean profiles, primed profiles, and browser versions.
+9. Validate the fix on a lab hostname before rolling out.
+10. Add regression tests for the application's remaining security mechanisms.
 
-## 30. Case study: rollout HSTS toàn miền gây outage cho subdomain của đối tác
+## 30. Case Study: Domain-Wide HSTS Rollout Causes Partner Subdomain Outage
 
-### 30.1. Bối cảnh
+### 30.1. Context
 
-Một tổ chức có:
+An organization operates:
 
-- `example.com`: trang chính do Platform team sở hữu.
-- `shop.example.com`: Spring MVC cookie-session.
+- `example.com`: main site owned by the Platform team.
+- `shop.example.com`: Spring MVC cookie-session app.
 - `api.example.com`: Spring WebFlux API.
-- `reports.example.com`: frontend bên thứ ba qua CNAME.
-- `partners.example.com`: DNS zone đã delegate cho đối tác.
-- `legacy.example.com`: portal chỉ hỗ trợ HTTP.
-- `deep.api.example.com`: WebSocket/gRPC gateway sử dụng TLS/cert chuyên biệt.
+- `reports.example.com`: third-party frontend behind a CNAME.
+- `partners.example.com`: DNS zone delegated to partners.
+- `legacy.example.com`: HTTP-only portal.
+- `deep.api.example.com`: WebSocket/gRPC gateway with dedicated TLS/certs.
 
-Security scanner khuyến khích thêm:
+A security scanner recommends adding:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-Platform team đưa header lên apex và deploy. Một số browsers đã nhận chính sách; ứng dụng legacy, partners và deep API bắt đầu gặp lỗi certificate/routing.
+The Platform team puts the header on the apex and deploys. Browsers learn the policy; legacy, partner, and deep API endpoints start hitting certificate and routing errors.
 
-### 30.2. Phân tích threat model
+### 30.2. Threat Model Analysis
 
-**Tài sản:**
+**Assets:**
 
-- Dữ liệu mua hàng và cookie phiên của shop.
-- Token và payload API.
-- Báo cáo của khách hàng.
-- Availability của các portal legacy/partner.
-- Quyền kiểm soát domain và certificate.
+- Purchase data and shop session cookies.
+- API tokens and payloads.
+- Customer reports.
+- Availability of legacy and partner portals.
+- Domain and certificate governance.
 
-**Kẻ tấn công/biến cố:**
+**Adversaries / Failure Events:**
 
-- Đối tượng nghe lén hoặc can thiệp HTTP trước TLS.
-- Browser mới chưa học HSTS.
-- Chủ subdomain khác chưa triển khai HTTPS.
-- Chứng chỉ wildcard không match deep hostname.
-- CDN/WAF sinh error response mà không có HSTS.
-- Sai forwarded headers khi TLS termination.
+- On-path eavesdropping or tampering over HTTP prior to TLS.
+- Fresh browsers that have not learned HSTS.
+- Other subdomain owners that have not deployed HTTPS.
+- Wildcard certificates failing to match deep hostnames.
+- CDN/WAF generating error responses without HSTS.
+- Misconfigured forwarded headers behind TLS termination.
 
-**Mục tiêu bảo vệ:**
+**Security Objectives:**
 
-- Không để credentials/PII đi qua HTTP plaintext.
-- Browser đã biết HSTS không downgrade kết nối.
-- Mọi hostname chịu chính sách có HTTPS/certificate hợp lệ.
-- Không cho đối tượng dùng spoofed Host/Forwarded headers để bypass.
-- Không làm mất CSRF/authorization/session controls.
+- No credentials or PII cross plaintext HTTP.
+- HSTS-primed browsers never downgrade connections.
+- Every covered hostname has valid HTTPS and certificates.
+- Attackers cannot bypass via spoofed `Host`/`Forwarded` headers.
+- Preserve CSRF, authorization, and session controls.
 
-### 30.3. Điều sai trong rollout
+### 30.3. What Went Wrong in the Rollout
 
-1. Nhầm includeSubDomains với wildcard certificate đã mua.
-2. Bỏ qua DNS delegation/tenant ownership.
-3. Không kiểm kê deep subdomains và hostname mới trong tương lai.
-4. Bật preload dù chưa có phê duyệt cấp domain hoặc kế hoạch gỡ.
-5. Tin rằng “xóa header khỏi root” sẽ khắc phục ngay cho browser đã học.
-6. Dựa trên `MockMvc.secure(true)` của shop để kết luận mọi public TLS endpoints đã sẵn sàng.
-7. Không theo dõi response cuối của CDN/WAF và browser state.
+1. Confused `includeSubDomains` with an existing wildcard certificate.
+2. Overlooked DNS delegation and tenant ownership.
+3. Failed to inventory deep subdomains and future hostnames.
+4. Added `preload` without domain-level approval or a removal plan.
+5. Believed "removing the header from root" would fix primed browsers immediately.
+6. Relied on `MockMvc.secure(true)` in `shop` to assume all public TLS endpoints were ready.
+7. Failed to monitor final CDN/WAF responses and browser state.
 
-### 30.4. Phương án phục hồi có kiểm soát
+### 30.4. Controlled Recovery Plan
 
-1. Khôi phục HTTPS và chứng chỉ hợp lệ cho affected hostnames, ưu tiên host đang outage.
-2. Xác định các nguồn HSTS hiện có: apex dynamic, child dynamic, preload.
-3. Phối hợp chủ domain quyết định thời hạn/`includeSubDomains` mới.
-4. Nếu cần thu hồi apex dynamic policy, phát policy phù hợp như `max-age=0` hoặc duration/scope mới **qua HTTPS của apex hợp lệ**; browser chưa cập nhật vẫn có thể giữ entry cũ.
-5. Không yêu cầu users bỏ qua certificate errors.
-6. Nếu preload đã thực sự được đăng ký, thực hiện quy trình removal riêng và tính độ trễ phân phối.
-7. Tách test browser đã học và chưa học; log public HTTP/HTTPS redirects an toàn.
-8. Giữ các kiểm soát CSRF, CORS, CSP, firewall, session, tenant authorization trong mỗi backend.
-9. Tăng HSTS scope trở lại **chỉ sau** khi inventory/ownership/TLS readiness và regression suite đầy đủ.
+1. Restore valid HTTPS and certificates on affected hostnames, prioritizing hosts experiencing outages.
+2. Inventory active HSTS sources: apex dynamic, child dynamic, preload.
+3. Align with the domain owner on new duration/`includeSubDomains`.
+4. If revoking apex dynamic policy, emit an appropriate policy such as `max-age=0` or updated duration/scope **over valid apex HTTPS**; un-updated browsers keep old entries meanwhile.
+5. Never instruct users to bypass certificate errors.
+6. If preload was actually enrolled, execute the separate removal process and account for distribution lag.
+7. Separate tests for primed vs. naive browsers; log public HTTP/HTTPS redirects safely.
+8. Preserve CSRF, CORS, CSP, firewall, session, and tenant authorization controls in every backend.
+9. Re-expand HSTS scope **only after** full inventory, ownership, TLS readiness, and regression suites pass.
 
-### 30.5. Bảng nghiệm thu
+### 30.5. Acceptance Table
 
 | Invariant | Owner | Evidence |
 | --- | --- | --- |
-| Apex HTTPS hợp lệ và STS đúng | Platform/edge | Public TLS & HTTPS headers |
+| Apex HTTPS valid and STS accurate | Platform/edge | Public TLS & HTTPS headers |
 | Every descendant HTTPS-ready | DNS/cert owners + tenants | SNI/certificate/route matrix |
-| Parent policy không làm outage legacy | Domain change board | Browser primed scenarios |
-| STS không bị CDN xóa trên edge errors | CDN/edge | Public 4xx/5xx verification |
-| Browser dynamic parent/child đúng | QA browser | Fresh/primed/expiry/`0` tests |
-| Forwarded scheme đáng tin | Platform/network | Spoofing negative tests |
-| Shop CSRF/session đúng | Servlet app owner | MockMvc/DB/browser tests |
-| API authorization/CORS đúng | WebFlux owner | WebTestClient/E2E |
-| Cross-tenant access bị từ chối | Domain service owner | DB/ACL tests |
-| Không có preload ngoài kế hoạch | Domain security owner | Preload status/approval |
+| Parent policy causes no legacy outage | Domain change board | Primed browser scenarios |
+| STS not stripped by CDN on edge errors | CDN/edge | Public 4xx/5xx verification |
+| Browser dynamic parent/child accurate | QA browser | Fresh/primed/expiry/`0` tests |
+| Forwarded scheme trustworthy | Platform/network | Spoofing negative tests |
+| Shop CSRF/session accurate | Servlet app owner | MockMvc/DB/browser tests |
+| API authorization/CORS accurate | WebFlux owner | WebTestClient/E2E |
+| Cross-tenant access denied | Domain service owner | DB/ACL tests |
+| No unapproved preload | Domain security owner | Preload status/approval |
 
-Các dòng mô tả tiêu chí cần **đo**, không phải kết quả đã kiểm thử sẵn trong bài.
+These rows list criteria to **measure**, not pre-executed results inside this lesson.
 
-## 31. Bài tập thực hành theo phạm vi tên miền
+## 31. Hands-On Domain-Scope Exercises
 
-### Bài 1 — Chọn host được áp chính sách
+### Exercise 1 — Identify Affected Hosts
 
-Browser đã học STS `max-age=86400; includeSubDomains` từ `shop.example.com`. Hãy đánh dấu có/không cho:
+A browser learned STS `max-age=86400; includeSubDomains` from `shop.example.com`. Mark yes/no for:
 
 ```text
 shop.example.com
@@ -1580,196 +1580,196 @@ notshop.example.com
 shop.example.net
 ```
 
-**Gợi ý:** chỉ exact `shop.example.com` và hậu duệ theo DNS labels, không lan lên parent/sibling hay sang tên chứa chuỗi.
+**Hint:** only exact `shop.example.com` and descendants by DNS labels—never climbing up to parent/siblings or matching substring lookalikes.
 
-### Bài 2 — Parent chưa được browser ghé
+### Exercise 2 — Browser Has Not Visited Parent
 
-Apex `example.com` có HSTS includeSubDomains nhưng tất cả links trỏ trực tiếp `www.example.com`. Browser mới chưa ghé apex. Hãy giải thích vì sao dynamic parent policy chưa chắc bảo vệ lần thăm đầu của www và đề xuất cách cải thiện.
+Apex `example.com` sets HSTS `includeSubDomains`, yet all links point directly to `www.example.com`. A fresh browser has never visited the apex. Explain why dynamic parent policy may not protect the first visit to `www`, and propose improvements.
 
-**Gợi ý:** phát HSTS riêng qua HTTPS của www, dùng HTTPS links, cân nhắc preload sau khi toàn cây đủ điều kiện.
+**Hint:** emit dedicated HSTS over `www` HTTPS, use HTTPS links, and consider preload only once the full tree qualifies.
 
-### Bài 3 — Hai dynamic entries khác hạn
+### Exercise 3 — Two Dynamic Entries with Different Lifetimes
 
-`example.com` có HSTS includeSubDomains còn 4 ngày; `api.example.com` có HSTS riêng còn 1 ngày. Sau 2 ngày, điều gì xảy ra với `api.example.com`? Sau 5 ngày nếu không refresh?
+`example.com` has HSTS `includeSubDomains` with 4 days left; `api.example.com` has its own HSTS with 1 day left. After 2 days, what happens to `api.example.com`? What after 5 days without refresh?
 
-**Gợi ý:** sau 2 ngày parent còn nên API vẫn bị buộc HTTPS; sau 5 ngày hai entries có thể hết, trừ policy/preload/HTTPS-first khác.
+**Hint:** after 2 days the parent remains active so API stays forced onto HTTPS; after 5 days both entries can expire absent other policies/preload/HTTPS-first.
 
-### Bài 4 — Child xóa policy không phải ngoại lệ
+### Exercise 4 — Child Deletion Is Not an Exception
 
-Parent includeSubDomains còn hạn; child gửi `max-age=0`. Chứng minh browser vẫn có thể nâng child URL. Cần làm gì nếu child chỉ có HTTP?
+Parent `includeSubDomains` is active; child sends `max-age=0`. Explain why browsers still upgrade child URLs. What must be done if the child supports only HTTP?
 
-**Gợi ý:** khôi phục HTTPS cho child hoặc thay parent policy/thiết kế domain sau khi đánh giá; không dùng `0` ở child làm bypass.
+**Hint:** restore HTTPS for the child or change the parent policy/domain architecture after review; never use `0` on the child as a bypass.
 
-### Bài 5 — Wildcard certificate
+### Exercise 5 — Wildcard Certificate
 
-Đội vận hành mua `*.example.com` và bật HSTS includeSubDomains ở `example.com`. Thử truy cập `https://deep.api.example.com`. Certificate có đủ không?
+Operations buys `*.example.com` and enables HSTS `includeSubDomains` on `example.com`. A user visits `https://deep.api.example.com`. Is the certificate sufficient?
 
-**Gợi ý:** một wildcard label không khớp nhiều cấp; cần SAN/wildcard phù hợp và valid TLS route.
+**Hint:** a single wildcard label does not match multiple levels; appropriate SAN/wildcard certs and valid TLS routing are required.
 
-### Bài 6 — DNS CNAME và custom domain
+### Exercise 6 — DNS CNAME and Custom Domain
 
-`customer.example.net` CNAME tới cùng CDN của `tenant-a.platform.example.com`. Parent `platform.example.com` includeSubDomains. Khi user mở URL customer.example.net, HSTS parent nào áp?
+`customer.example.net` CNAMEs to the same CDN as `tenant-a.platform.example.com`. Parent `platform.example.com` sets `includeSubDomains`. When a user opens `customer.example.net`, does parent platform HSTS apply?
 
-**Gợi ý:** browser match hostname public `customer.example.net`; CNAME backend không làm parent platform HSTS áp lên custom domain.
+**Hint:** browsers match the public URL hostname `customer.example.net`; a backend CNAME does not apply `platform` parent HSTS to a custom domain.
 
-### Bài 7 — Servlet vs WebFlux
+### Exercise 7 — Servlet vs. WebFlux
 
-Viết hai bean configs tương ứng cho:
+Write two bean configs for:
 
-- Servlet `shop.example.com`, duration một ngày, `includeSubDomains(false)`.
-- Reactive `api.example.com`, duration một ngày, `includeSubdomains(false)`.
+- Servlet `shop.example.com`, one-day duration, `includeSubDomains(false)`.
+- Reactive `api.example.com`, one-day duration, `includeSubdomains(false)`.
 
-Chứng minh chúng tạo STS header nhưng **không** tự làm browser học HSTS của `example.com` apex.
+Show that they emit STS headers yet **do not** automatically make browsers learn HSTS for apex `example.com`.
 
-### Bài 8 — TLS termination và giả mạo
+### Exercise 8 — TLS Termination and Spoofing
 
-Một ingress terminate TLS, backend Servlet thấy HTTP và không phát STS. Dev đề xuất ép `requestMatcher(req -> true)` hoặc tin raw `X-Forwarded-Proto` do client tự gửi. Hãy chỉ ra sai lầm và đề xuất hai phương án an toàn.
+An ingress terminates TLS; the Servlet backend sees HTTP and omits STS. A developer suggests forcing `requestMatcher(req -> true)` or trusting raw client-sent `X-Forwarded-Proto`. Explain the flaw and propose two safe solutions.
 
-**Gợi ý:** edge sở hữu STS; hoặc trusted forwarding đúng, backend chỉ nhận proxy tin cậy.
+**Hint:** edge owns STS, or proper trusted forwarding where the backend accepts connections only from trusted proxies.
 
-### Bài 9 — Test browser độc lập với MockMvc
+### Exercise 9 — Browser Tests Independent of MockMvc
 
-Hãy thiết kế ba profiles và kết quả mong đợi:
+Design three profiles and expected outcomes:
 
-1. Profile chưa học HSTS, chỉ vào child.
-2. Profile đã học parent includeSubDomains.
-3. Profile có parent bị xóa dynamic nhưng child còn entry riêng.
+1. Profile with no HSTS learned, visiting only the child.
+2. Profile that learned parent `includeSubDomains`.
+3. Profile whose parent dynamic entry was deleted while the child keeps its own entry.
 
-Ghi rõ các HTTP request có thực sự ra edge hay browser nâng nội bộ.
+Note whether real HTTP requests hit the edge or browsers upgrade internally.
 
-### Bài 10 — Domain migration
+### Exercise 10 — Domain Migration
 
-Một tenant không thể triển khai HTTPS, trong khi parent `platform.example.com` đã preloaded includeSubDomains. Đề xuất lộ trình chuyển tenant sang một hostname mới ngoài cây parent, chuẩn bị DNS/TLS/cookie/OAuth callbacks và không phá tenant isolation.
+A tenant cannot deploy HTTPS, while parent `platform.example.com` is already preloaded with `includeSubDomains`. Propose a migration plan moving that tenant to a new hostname outside the parent tree, preparing DNS/TLS/cookies/OAuth callbacks without breaking tenant isolation.
 
-**Gợi ý:** migration khác hostname không tự di chuyển session, CSP, CORS, redirects hoặc cookie policies; cần kế hoạch bảo mật toàn diện.
+**Hint:** migrating hostnames does not automatically migrate sessions, CSP, CORS, redirects, or cookie policies; plan security holistically.
 
-## 32. Checklist trước khi bật includeSubDomains trên production
+## 32. Pre-Production Checklist for Enabling includeSubDomains
 
-- [ ] Đã xác định chính xác **hostname phát STS** và các hậu duệ theo DNS labels.
-- [ ] Đã phân biệt apex, `www`, sibling, nested descendants và external domains.
-- [ ] Không coi `includeSubDomains` là wildcard DNS/certificate.
-- [ ] Mọi hostname con có website/API HTTP trong phạm vi đã được kiểm kê.
-- [ ] Đã bao gồm staging, legacy, partner delegated zones, tenant subdomains và future onboarding.
-- [ ] Đã xét deep subdomains mà certificate `*.example.com` không tự bao phủ.
-- [ ] Có HTTPS listener/cert chain/SAN/SNI hợp lệ cho mọi web hostname bị tác động.
-- [ ] Đã có owner quản trị DNS/domain đủ quyền phê duyệt thay đổi.
-- [ ] HSTS được phát trên HTTPS response hợp lệ, không chỉ HTTP redirect.
-- [ ] Hiểu browser phải đã **nhận** dynamic policy parent trước khi áp descendants.
-- [ ] Các subdomains có thể phát HSTS riêng để bảo vệ người dùng không ghé parent.
-- [ ] Mỗi host entry có max-age/includeSubDomains/expiry độc lập.
-- [ ] Child `max-age=0` không xóa parent entry.
-- [ ] Parent `max-age=0` không xóa child entries riêng.
-- [ ] Không có directive để “loại trừ” legacy khỏi parent HSTS đã học.
-- [ ] Có rollback plan xét tới browser offline, stale state, parent và preload.
-- [ ] Không bật `preload` chỉ vì security scanner, chưa được phê duyệt.
-- [ ] Có test browser profile sạch và profile đã học parent.
-- [ ] Có test child, nested child, sibling, parent, lookalike hostname và unrelated domain.
-- [ ] Dữ liệu kiểm thử không gửi credential/token qua HTTP.
-- [ ] TLS/hệ thống thực được kiểm tra bằng client có certificate verification, không dùng `-k`.
-- [ ] HTTP URL với cổng tùy chỉnh đã được đánh giá theo quy tắc HSTS giữ port.
-- [ ] Redirect owner và HSTS owner được định nghĩa theo public hostname.
-- [ ] Không để app và CDN ghi duplicate/conflicting HSTS headers.
-- [ ] Proxy xóa/ghi đè forwarded metadata từ client không tin cậy.
-- [ ] Backend không truy cập trực tiếp từ public ngoài kiến trúc cho phép.
-- [ ] Backend hiểu đúng external scheme nếu app chịu trách nhiệm ghi STS.
-- [ ] HSTS trên edge-generated errors có theo policy owner.
-- [ ] Servlet dùng `HstsHeaderWriter`/`httpStrictTransportSecurity(...)` đúng version.
-- [ ] WebFlux dùng `StrictTransportSecurityServerHttpHeadersWriter`/`hsts(...)` đúng version.
-- [ ] Không nhầm Servlet `includeSubDomains` với Reactive `includeSubdomains`.
-- [ ] Security chains bảo vệ đúng route; `permitAll` khác `web.ignoring`.
-- [ ] Cookie `Secure`/`HttpOnly`/`SameSite`/Domain/Path được kiểm thử độc lập.
-- [ ] Browser SPA dùng HTTPS API URL, CORS allowlist chính xác.
-- [ ] CSRF vẫn kiểm tra unsafe cookie-session requests.
-- [ ] CSP nằm trên HTML document đúng origin.
-- [ ] HTTP firewall và object-level authorization có negative tests.
-- [ ] CDN cache không làm lộ dữ liệu giữa users/tenants.
-- [ ] Có monitoring TLS certificate expiry, HSTS headers, CDN errors và tenant onboarding.
-- [ ] Mọi kết luận PASS ghi browser version/profile, hostname, policy source và observed evidence.
+- [ ] Identified the exact **STS-emitting hostname** and all descendants by DNS labels.
+- [ ] Distinguished apex, `www`, siblings, nested descendants, and external domains.
+- [ ] Never equated `includeSubDomains` with wildcard DNS or certificates.
+- [ ] Inventoried all child hostnames hosting HTTP websites or APIs in scope.
+- [ ] Included staging, legacy, partner delegated zones, tenant subdomains, and future onboarding.
+- [ ] Accounted for deep subdomains uncovered by `*.example.com` certificates.
+- [ ] Valid HTTPS listeners, cert chains, SANs, and SNI exist for every impacted web hostname.
+- [ ] DNS/domain owner with proper authority approved the change.
+- [ ] HSTS is emitted on valid HTTPS responses, not just HTTP redirects.
+- [ ] Understood browsers must **receive** the parent's dynamic policy before covering descendants.
+- [ ] Subdomains emit their own HSTS to protect users who never visit the parent.
+- [ ] Each host entry maintains independent `max-age`, `includeSubDomains`, and expiration.
+- [ ] Child `max-age=0` does not clear parent entries.
+- [ ] Parent `max-age=0` does not clear independent child entries.
+- [ ] Understood no directive exists to "exclude" legacy from learned parent HSTS.
+- [ ] Rollback plan accounts for offline browsers, stale state, parent policies, and preload.
+- [ ] Never enabled `preload` unapproved just for a security scanner.
+- [ ] Tested both clean browser profiles and parent-primed profiles.
+- [ ] Tested child, nested child, sibling, parent, lookalike hostnames, and unrelated domains.
+- [ ] Test payloads never send credentials or tokens over HTTP.
+- [ ] Real TLS/infrastructure verified using a certificate-verifying client without `-k`.
+- [ ] Evaluated HTTP URLs with custom ports under HSTS port-preservation rules.
+- [ ] Defined redirect owner and HSTS owner per public hostname.
+- [ ] Prevented apps and CDNs from emitting duplicate or conflicting HSTS headers.
+- [ ] Proxies strip/overwrite forwarded metadata from untrusted clients.
+- [ ] Backend is unreachable directly from public networks outside permitted architecture.
+- [ ] Backend resolves external scheme accurately if the app owns STS emission.
+- [ ] HSTS on edge-generated errors aligns with policy ownership.
+- [ ] Servlet uses version-appropriate `HstsHeaderWriter`/`httpStrictTransportSecurity(...)`.
+- [ ] WebFlux uses version-appropriate `StrictTransportSecurityServerHttpHeadersWriter`/`hsts(...)`.
+- [ ] Never confused Servlet `includeSubDomains` with Reactive `includeSubdomains`.
+- [ ] Security chains cover intended routes; distinguished `permitAll` from `web.ignoring`.
+- [ ] Tested `Secure`/`HttpOnly`/`SameSite`/Domain/Path cookies independently.
+- [ ] Browser SPA uses HTTPS API URLs with an exact CORS allowlist.
+- [ ] CSRF checks remain active on unsafe cookie-session requests.
+- [ ] CSP sits on HTML documents at the serving origin.
+- [ ] HTTP firewall and object-level authorization retain negative tests.
+- [ ] CDN caching verified not to leak data across users or tenants.
+- [ ] Monitoring tracks TLS cert expiry, HSTS headers, CDN errors, and tenant onboarding.
+- [ ] Every PASS conclusion logs browser version/profile, hostname, policy source, and observed evidence.
 
-## 33. Câu hỏi tự đánh giá
+## 33. Self-Assessment Questions
 
-**1. includeSubDomains có bao gồm chính hostname gửi HSTS không?**  
-Có. Host phát policy luôn được bao phủ khi dynamic HSTS entry hợp lệ; directive mở phạm vi đến các hậu duệ.
+**1. Does `includeSubDomains` cover the HSTS-emitting hostname itself?**  
+Yes. The emitting host is always covered while its dynamic HSTS entry is active; the directive extends scope to descendants.
 
-**2. `www.example.com` gửi includeSubDomains có bảo vệ `api.example.com` không?**  
-Không. Chúng là sibling hostnames. Directive chỉ áp hậu duệ của `www.example.com`.
+**2. Does `www.example.com` sending `includeSubDomains` protect `api.example.com`?**  
+No. They are sibling hostnames. The directive covers only descendants of `www.example.com`.
 
-**3. `example.com` gửi includeSubDomains có bao gồm `deep.api.example.com` không?**  
-Có, nếu browser đã học và policy parent còn hiệu lực. Quy tắc áp nhiều cấp theo DNS labels.
+**3. Does `example.com` sending `includeSubDomains` cover `deep.api.example.com`?**  
+Yes, once learned by the browser and while the parent policy stays active. The rule cascades across multiple DNS label levels.
 
-**4. Một domain kiểu `notexample.com` có bị policy của `example.com` áp không?**  
-Không. Domain matching của RFC 6797 theo DNS labels, không theo chuỗi suffix thiếu ranh giới.
+**4. Does a domain like `notexample.com` fall under `example.com`'s policy?**  
+No. RFC 6797 domain matching uses DNS labels, not boundary-less suffix matching.
 
-**5. Chỉ vì apex server đã cấu hình HSTS, browser mới mở `www.example.com` có được bảo vệ chưa?**  
-Không chắc. Browser phải đã nhận dynamic policy apex hoặc có chính sách khác như child HSTS/preload.
+**5. Just because the apex server configures HSTS, is a fresh browser opening `www.example.com` already protected?**  
+Not necessarily. The browser must have received the apex's dynamic policy or hold another policy like child HSTS or preload.
 
-**6. Child tự gửi `max-age=0` có làm mất includeSubDomains của parent không?**  
-Không. Chỉ dynamic entry riêng của child bị xóa.
+**6. Does a child sending `max-age=0` remove the parent's `includeSubDomains`?**  
+No. Only the child's own dynamic entry is removed.
 
-**7. Parent gửi `max-age=0` có xóa mọi child HSTS entries không?**  
-Không. Entries độc lập của child vẫn có thể còn hiệu lực.
+**7. Does a parent sending `max-age=0` delete all child HSTS entries?**  
+No. Independent child entries can remain active.
 
-**8. includeSubDomains có cấp certificate `*.example.com` cho toàn cây không?**  
-Không. HSTS không cấp TLS certificate và wildcard TLS thường chỉ bao một nhãn.
+**8. Does `includeSubDomains` provision a `*.example.com` certificate for the entire tree?**  
+No. HSTS issues no TLS certificates, and wildcard TLS typically covers only a single label.
 
-**9. Nếu browser đã học HSTS parent, mở HTTP URL trên port 8080 của child thì sao?**  
-Browser nâng scheme sang HTTPS nhưng giữ port 8080 theo quy tắc RFC 6797, có thể lỗi nếu port đó không hỗ trợ TLS.
+**9. If a browser learned parent HSTS, what happens when opening an HTTP URL on port 8080 of a child?**  
+The browser upgrades the scheme to HTTPS while keeping port 8080 per RFC 6797 rules, failing if that port does not speak TLS.
 
-**10. DNS NS delegation có giúp child thoát parent HSTS không?**  
-Không. Matching dựa trên hostname, không dựa người vận hành DNS zone/backend.
+**10. Does DNS NS delegation let a child escape parent HSTS?**  
+No. Matching depends on the hostname, not who operates the DNS zone or backend.
 
-**11. HSTS parent có tự áp cho custom domain của tenant CNAME đến cùng CDN không?**  
-Không nếu custom domain không thuộc cây hostname parent. Browser xét hostname public trong URL.
+**11. Does parent HSTS automatically cover a tenant's custom domain CNAMEd to the same CDN?**  
+No, unless that custom domain sits within the parent hostname tree. Browsers evaluate the public URL hostname.
 
-**12. Spring Security Servlet có tự phát HSTS trên HTTP request không?**  
-Theo mặc định `HstsHeaderWriter` chỉ ghi trên request được xem secure. Header STS trên HTTP cũng không làm browser học HSTS.
+**12. Does Spring Security Servlet emit HSTS on HTTP requests by default?**  
+By default `HstsHeaderWriter` emits only on requests deemed secure. Furthermore, STS on HTTP does not teach browsers HSTS.
 
-**13. WebFlux có dùng Servlet `HstsHeaderWriter` không?**  
-Không. Nó dùng Reactive `StrictTransportSecurityServerHttpHeadersWriter` và `ServerHttpSecurity.headers(...).hsts(...)`.
+**13. Does WebFlux use Servlet's `HstsHeaderWriter`?**  
+No. It uses Reactive `StrictTransportSecurityServerHttpHeadersWriter` and `ServerHttpSecurity.headers(...).hsts(...)`.
 
-**14. includeSubDomains có thay CORS cho SPA khác origin không?**  
-Không. Hai subdomains vẫn khác origin, CORS policy cần riêng.
+**14. Does `includeSubDomains` replace CORS for a cross-origin SPA?**  
+No. Two subdomains are still different origins and require explicit CORS policies.
 
-**15. Có HSTS thì session cookie không cần `Secure` nữa đúng không?**  
-Sai. Cookie Secure là ràng buộc riêng và bảo vệ trước client/profile chưa có dynamic policy.
+**15. With HSTS active, session cookies no longer need `Secure`, right?**  
+False. Cookie `Secure` is an independent constraint protecting clients/profiles without cached dynamic policies.
 
-**16. Tại sao bật includeSubDomains có thể gây outage?**  
-Browser buộc HTTPS cho host con không có TLS/certificate hợp lệ và không thể tùy ý quay lại HTTP.
+**16. Why can enabling `includeSubDomains` cause an outage?**  
+Browsers enforce HTTPS on child hosts lacking valid TLS/certificates and refuse casual HTTP fallback.
 
-**17. Xóa includeSubDomains khỏi server có ảnh hưởng tức thì tới mọi browser không?**  
-Không. Chỉ browser nhận HTTPS policy mới có thể cập nhật dynamic entry; các browser cũ có thể vẫn giữ state.
+**17. Does deleting `includeSubDomains` on the server take effect immediately across all browsers?**  
+No. Only browsers receiving a new valid HTTPS policy update their dynamic entries; offline or un-updated browsers keep old state.
 
-**18. Có nên bật preload chỉ để khắc phục first-visit gap không?**  
-Chỉ khi toàn domain và descendants sẵn sàng TLS, thỏa yêu cầu chương trình và có phê duyệt/rollback; không bật tùy tiện.
+**18. Should `preload` be enabled merely to close the first-visit gap?**  
+Only when the entire domain and descendants are TLS-ready, meet program requirements, and have approval/rollback plans—never casually.
 
-**19. HSTS bảo vệ được gRPC/SSH/SMTP trên mọi host con không?**  
-HSTS chủ yếu điều chỉnh việc dereference HTTP URIs của user agents hỗ trợ; nó không biến mọi giao thức TCP thành HTTPS.
+**19. Does HSTS protect gRPC/SSH/SMTP across all child hosts?**  
+HSTS governs how supporting user agents dereference HTTP URIs; it does not turn arbitrary TCP protocols into HTTPS.
 
-**20. Một test MockMvc có `Strict-Transport-Security` chứng minh điều gì?**  
-Writer/chain app có thể phát header cho mock secure request; không chứng minh browser đã lưu parent policy hoặc TLS của mọi child đúng.
+**20. What does a `MockMvc` test showing `Strict-Transport-Security` prove?**  
+That the app's writer/chain can emit the header on a mocked secure request; it does not prove browsers cached a parent policy or that child TLS works.
 
-## 34. Tài liệu tham khảo theo mục đích
+## 34. Purpose-Grouped References
 
-Các nguồn chính thức bên dưới giúp phân biệt *quy tắc của browser theo RFC* với *khả năng viết HTTP header của Spring Security*. Khi áp dụng, đối chiếu đúng version Spring Security đang chạy, TLS/server/CDN topology và browser.
+The official resources below distinguish *RFC browser rules* from *Spring Security HTTP header writing*. When applying, check against your running Spring Security version, TLS/server/CDN topology, and target browsers.
 
-### 34.1. Chuẩn HSTS và browser domain matching
+### 34.1. HSTS Standard and Browser Domain Matching
 
-- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797): `5.3 HSTS Policy Storage`, `6.1.2 includeSubDomains`, `8.1.1 storage`, `8.2 congruent/superdomain matching`, `8.3 URI/port mapping`, `8.4 TLS errors` và tình huống subdomain chỉ được truy cập trực tiếp.
-- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): parent/child examples, HSTS entries độc lập, expiry/`max-age=0`, first visit và cách xử lý HTTP URLs.
-- [HSTS Preload List Submission](https://hstspreload.org/): yêu cầu đăng ký, kiểm tra và gỡ preload theo chương trình hiện hành.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): redirection 3xx, HTTP methods và response.
+- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797): `5.3 HSTS Policy Storage`, `6.1.2 includeSubDomains`, `8.1.1 storage`, `8.2 congruent/superdomain matching`, `8.3 URI/port mapping`, `8.4 TLS errors`, and directly visited subdomain cases.
+- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): parent/child examples, independent HSTS entries, expiry/`max-age=0`, first visit, and HTTP URL handling.
+- [HSTS Preload List Submission](https://hstspreload.org/): current preload submission, checking, and removal criteria.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): 3xx redirection, HTTP methods, and responses.
 - [MDN — HTTP Redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections).
 - [MDN — Mixed Content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content).
-- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): cookie Domain/Secure/SameSite độc lập với HSTS.
+- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie): cookie `Domain`/`Secure`/`SameSite` independent of HSTS.
 
-### 34.2. Spring Security Servlet và Reactive
+### 34.2. Spring Security Servlet and Reactive
 
-- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): HSTS defaults và DSL `httpStrictTransportSecurity`.
-- [Spring Security — HstsHeaderWriter Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/header/writers/HstsHeaderWriter.html): mặc định `includeSubDomains=true`, `maxAgeInSeconds`, `setPreload`, secure request matcher.
+- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): HSTS defaults and `httpStrictTransportSecurity` DSL.
+- [Spring Security — HstsHeaderWriter Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/header/writers/HstsHeaderWriter.html): default `includeSubDomains=true`, `maxAgeInSeconds`, `setPreload`, secure request matcher.
 - [Spring Security — HeadersConfigurer.HstsConfig Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/annotation/web/configurers/HeadersConfigurer.HstsConfig.html).
-- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): `ServerHttpSecurity.headers(...).hsts(...)`, `includeSubdomains` và `maxAge(Duration)`.
+- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): `ServerHttpSecurity.headers(...).hsts(...)`, `includeSubdomains`, and `maxAge(Duration)`.
 - [Spring Security — Reactive StrictTransportSecurityServerHttpHeadersWriter Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/header/StrictTransportSecurityServerHttpHeadersWriter.html).
-- [Spring Security — Servlet Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `SecurityFilterChain`, matchers và filters.
+- [Spring Security — Servlet Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `SecurityFilterChain`, matchers, and filters.
 - [Spring Security — Reactive Architecture](https://docs.spring.io/spring-security/reference/reactive/architecture.html).
 - [Spring Security — Servlet HTTPS redirect](https://docs.spring.io/spring-security/reference/servlet/exploits/http.html).
 - [Spring Security — Reactive HTTPS redirect](https://docs.spring.io/spring-security/reference/reactive/exploits/http.html).
@@ -1778,14 +1778,11 @@ Các nguồn chính thức bên dưới giúp phân biệt *quy tắc của brow
 - [Spring Security — Servlet HTTP firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html).
 - [Spring Security — Reactive HTTP firewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html).
 
-### 34.3. TLS và reverse proxy
+### 34.3. TLS and Reverse Proxies
 
-- [Spring Boot — SSL/TLS](https://docs.spring.io/spring-boot/reference/features/ssl.html): HTTPS listener/certificate khác HSTS writer.
+- [Spring Boot — SSL/TLS](https://docs.spring.io/spring-boot/reference/features/ssl.html): HTTPS listeners/certificates vs. HSTS writer.
 - [Spring Framework — Servlet Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers).
 - [Spring Framework — WebFlux Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webflux/filters.html#webflux-filters-forwarded-headers).
-- [OWASP — HTTP Strict Transport Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html): thận trọng khi mở phạm vi HSTS và vận hành HTTPS.
+- [OWASP — HTTP Strict Transport Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html): precautions when expanding HSTS scope and operating HTTPS.
 
-**Kết luận:** `includeSubDomains` mở rộng một **HSTS policy đã được browser học qua HTTPS hợp lệ** từ chính hostname phát xuống **mọi hậu duệ theo DNS labels**, không lan lên miền cha, sang sibling hoặc custom domain ngoài cây. Mỗi parent/child giữ dynamic HSTS entry độc lập: **child `max-age=0` không thể “thoát” parent**, còn xóa parent không tự xóa entries của child. Sức mạnh của policy kéo theo trách nhiệm kiểm kê **DNS delegation, tenant/legacy/staging hosts, TLS certificates và deep subdomains**, tránh nhầm wildcard TLS với HSTS. Spring Security Servlet/WebFlux chỉ giúp **phát header theo secure request**; bằng chứng hoàn chỉnh phải có **HTTPS public response qua edge**, **browser profile mới và đã học**, **kiểm thử inheritance/rollback** và các kiểm soát CSRF, CORS, CSP, session, HTTP firewall và object authorization vẫn được giữ nguyên.
-
-
-
+**Conclusion:** `includeSubDomains` extends a **browser-learned HTTPS HSTS policy** from the emitting hostname down to **every descendant along DNS label boundaries**, without climbing to parents or spreading to siblings or external custom domains. Every parent and child stores an independent dynamic HSTS entry: **child `max-age=0` cannot "opt out" of a parent**, and clearing a parent does not delete independent child entries. This policy power brings the duty to inventory **DNS delegation, tenant/legacy/staging hosts, TLS certificates, and deep subdomains**, never confusing wildcard TLS with HSTS. Spring Security Servlet/WebFlux only helps **emit the header for secure requests**; complete verification requires **public HTTPS responses through the edge**, **fresh and primed browser profiles**, **inheritance/rollback tests**, and keeping CSRF, CORS, CSP, sessions, HTTP firewall, and object authorization intact.

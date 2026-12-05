@@ -1,76 +1,76 @@
-# Kích hoạt auditing bằng cơ chế riêng của từng store
+# Enabling Auditing with Each Store's Own Mechanism
 
-## Mục tiêu và phạm vi
+## Goal and scope
 
-Trong Spring Data Commons, auditing là cơ chế tự gán metadata như thời điểm tạo, thời điểm sửa và người thực hiện thay đổi. Commons cung cấp annotation, hợp đồng lấy người thao tác và hạ tầng xử lý metadata. Việc đưa hạ tầng đó vào vòng đời ghi dữ liệu thuộc trách nhiệm của từng module lưu trữ, chẳng hạn Spring Data JPA, MongoDB, JDBC hoặc R2DBC.
+In Spring Data Commons, auditing is the mechanism that automatically assigns metadata such as creation time, modification time, and the actor performing changes. Commons supplies the annotations, actor-resolution contracts, and metadata-processing infrastructure. Wiring that infrastructure into the write lifecycle is the responsibility of each storage module, such as Spring Data JPA, MongoDB, JDBC, or R2DBC.
 
-Vì vậy, thêm `@CreatedDate` vào một thuộc tính chưa đủ để thuộc tính đó tự có giá trị. Ứng dụng cần kích hoạt auditing của đúng store và đi qua đường ghi dữ liệu có listener hoặc callback tương ứng. Không có một annotation `@EnableAuditing` chung của Commons để bật đồng thời auditing cho mọi loại kho dữ liệu.
+Therefore, adding `@CreatedDate` to a property is not enough for that property to receive a value automatically. The application must enable auditing for the exact store and traverse a write path that runs the corresponding listener or callback. There is no single generic `@EnableAuditing` annotation in Commons that enables auditing across all data store types at once.
 
-Bài học tập trung vào ba câu hỏi thực hành:
+This lesson focuses on three practical questions:
 
-- Store nào đang thực hiện thao tác ghi và cần cấu hình auditing nào?
-- Listener hoặc callback nào chuyển metadata của Commons thành giá trị trên đối tượng?
-- Làm thế nào kiểm tra rằng đường ghi thực tế của ứng dụng có đi qua cơ chế đó?
+- Which store performs the write operation, and which auditing configuration does it require?
+- Which listener or callback turns Commons metadata into values on the object?
+- How do you verify that the application's actual write path goes through that mechanism?
 
-Các ví dụ dùng cấu hình Java. Ví dụ JPA sử dụng namespace `jakarta.persistence`; dự án thuộc thế hệ dùng `javax.persistence` phải dùng bộ import phù hợp với thế hệ dependency của mình.
+The examples use Java configuration. JPA examples use the `jakarta.persistence` namespace; projects on generations using `javax.persistence` must use imports matching their dependency generation.
 
-## 1. Phân biệt hợp đồng chung và điểm tích hợp của store
+## 1. Distinguishing shared contracts from store integration points
 
-Bốn annotation auditing thường dùng thuộc package `org.springframework.data.annotation`:
+The four common auditing annotations live in the `org.springframework.data.annotation` package:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| `@CreatedDate` | Thời điểm đối tượng được nhận diện là mới và xử lý tạo dữ liệu |
-| `@LastModifiedDate` | Thời điểm đối tượng được xử lý như một lần ghi thay đổi |
-| `@CreatedBy` | Danh tính tác nhân tạo dữ liệu |
-| `@LastModifiedBy` | Danh tính tác nhân thực hiện lần sửa |
+| `@CreatedDate` | Timestamp when the object is recognized as new and created |
+| `@LastModifiedDate` | Timestamp when the object is processed as a modifying write |
+| `@CreatedBy` | Identity of the actor that created the data |
+| `@LastModifiedBy` | Identity of the actor that performed the modification |
 
-Các thành phần liên quan có nhiệm vụ khác nhau:
+Related components carry distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `AuditorAware<T>` | Cung cấp tác nhân hiện tại cho luồng đồng bộ |
-| `ReactiveAuditorAware<T>` | Cung cấp tác nhân hiện tại dưới dạng publisher cho luồng reactive |
-| `DateTimeProvider` | Cung cấp thời gian cho auditing khi cần tùy biến |
-| Hạ tầng auditing của Commons | Nhận diện metadata và quyết định trường tạo/sửa cần điền |
-| Module Spring Data của store | Đăng ký listener/callback, kết nối với mapping và vòng đời ghi |
+| `AuditorAware<T>` | Supplies the current actor for synchronous flows |
+| `ReactiveAuditorAware<T>` | Supplies the current actor as a publisher for reactive flows |
+| `DateTimeProvider` | Supplies timestamps for auditing when customization is needed |
+| Commons auditing infrastructure | Recognizes metadata and decides which creation/modification fields to populate |
+| Store's Spring Data module | Registers listeners/callbacks and connects them to mapping and the write lifecycle |
 
-Luồng xử lý có thể hình dung như sau:
+The processing flow can be pictured as follows:
 
 ```text
-Ứng dụng yêu cầu ghi qua một API có hỗ trợ auditing
-    -> store gọi listener hoặc callback
-    -> hạ tầng xác định đối tượng mới hay đã tồn tại
-    -> lấy thời gian và, nếu có cấu hình, tác nhân hiện tại
-    -> gán các trường auditing phù hợp
-    -> store tiếp tục chuyển đổi, persist hoặc cập nhật dữ liệu
+Application requests a write through an auditing-supported API
+    -> store invokes listener or callback
+    -> infrastructure determines whether object is new or existing
+    -> retrieves timestamp and, if configured, current actor
+    -> assigns appropriate auditing fields
+    -> store continues converting, persisting, or updating data
 ```
 
-Chi tiết thời điểm gọi khác nhau giữa các store. Không nên hiểu sơ đồ này là một thứ tự sự kiện JPA áp dụng nguyên vẹn cho MongoDB hay R2DBC.
+Exact invocation timing differs across stores. Do not interpret this diagram as a fixed JPA event order that applies unchanged to MongoDB or R2DBC.
 
-Auditing metadata cũng khác với nhật ký lịch sử. Một hàng có `updatedAt` và `updatedBy` chỉ lưu thông tin của lần ghi gần nhất. Nó không tự lưu giá trị cũ, lý do sửa hoặc toàn bộ các phiên bản trước đó.
+Auditing metadata also differs from a history log. A row with `updatedAt` and `updatedBy` stores only information from the most recent write. It does not automatically preserve old values, edit reasons, or all prior versions.
 
-## 2. Chọn cấu hình theo store và mô hình thực thi
+## 2. Choosing configuration by store and execution model
 
-| Module/luồng ghi | Annotation kích hoạt | Điểm tích hợp cần hiểu |
+| Module/write path | Enablement annotation | Integration point to understand |
 |---|---|---|
-| Spring Data JPA | `@EnableJpaAuditing` | `AuditingEntityListener` gắn vào vòng đời entity của JPA |
-| Spring Data MongoDB đồng bộ | `@EnableMongoAuditing` | Callback auditing của hạ tầng mapping MongoDB |
-| Spring Data MongoDB reactive | `@EnableReactiveMongoAuditing` | Callback reactive và `ReactiveAuditorAware` |
-| Spring Data JDBC | `@EnableJdbcAuditing` | Callback của quá trình lưu aggregate bằng JDBC |
-| Spring Data R2DBC | `@EnableR2dbcAuditing` | Callback reactive của quá trình mapping/ghi R2DBC |
+| Spring Data JPA | `@EnableJpaAuditing` | `AuditingEntityListener` attached to JPA entity lifecycle |
+| Synchronous Spring Data MongoDB | `@EnableMongoAuditing` | Auditing callback in MongoDB mapping infrastructure |
+| Reactive Spring Data MongoDB | `@EnableReactiveMongoAuditing` | Reactive callback and `ReactiveAuditorAware` |
+| Spring Data JDBC | `@EnableJdbcAuditing` | Callback during JDBC aggregate saving |
+| Spring Data R2DBC | `@EnableR2dbcAuditing` | Reactive callback during R2DBC mapping/writing |
 
-Các annotation trên nằm trong module store tương ứng. Thêm riêng dependency Spring Data Commons không cung cấp toàn bộ các cấu hình đó.
+These annotations belong to their respective store modules. Adding Spring Data Commons as a standalone dependency does not provide all of those configurations.
 
-Cần phân biệt store với loại cơ sở dữ liệu. Cùng làm việc với một cơ sở dữ liệu quan hệ, ứng dụng dùng JPA và ứng dụng dùng R2DBC có điểm tích hợp khác nhau. Không dùng `@EnableJpaAuditing` cho một repository R2DBC chỉ vì cả hai đều truy cập PostgreSQL.
+Distinguish the store abstraction from the database engine. Working against the same relational database, a JPA application and an R2DBC application have different integration points. Do not use `@EnableJpaAuditing` for an R2DBC repository simply because both access PostgreSQL.
 
-Với store khác ngoài các ví dụ trong bài, hãy kiểm tra khả năng auditing và cơ chế kích hoạt của chính module đó. Việc một module cung cấp `Repository` hoặc hiểu một số annotation của Commons không chứng minh rằng nó hỗ trợ mọi tính năng auditing theo cùng cách.
+For stores beyond the examples in this lesson, verify auditing capabilities and enablement mechanisms in that specific module. Just because a module provides `Repository` or recognizes some Commons annotations does not prove it supports every auditing feature identically.
 
-## 3. Chuẩn bị nguồn tác nhân cho luồng đồng bộ
+## 3. Preparing an actor source for synchronous flows
 
-Nếu chỉ cần ngày giờ, ứng dụng có thể chỉ khai báo `@CreatedDate` và `@LastModifiedDate`, không cần cung cấp `AuditorAware`. Nếu có các trường người tạo/người sửa, kiểu giá trị mà auditor trả về phải phù hợp với kiểu thuộc tính.
+If you only need dates and times, an application can declare only `@CreatedDate` and `@LastModifiedDate` without supplying `AuditorAware`. When creator/modifier fields are present, the value type returned by the auditor provider must match the property type.
 
-Ví dụ dưới đây lấy tên đăng nhập từ Spring Security. Đoạn cấu hình giả định dự án đã có Spring Security và cơ chế xác thực phù hợp.
+The example below reads the username from Spring Security. The snippet assumes the project already has Spring Security and an appropriate authentication setup.
 
 ```java
 import java.util.Optional;
@@ -97,26 +97,26 @@ public class ImperativeAuditorConfiguration {
 }
 ```
 
-Tên bean trong ví dụ là `currentAuditor`. Các cấu hình đồng bộ ở phần sau tham chiếu trực tiếp tới bean này để tránh chọn nhầm khi có nhiều nguồn auditor.
+The bean name in this example is `currentAuditor`. Subsequent synchronous configurations reference this bean explicitly to prevent misselection when multiple auditor sources exist.
 
-Một số điểm cần quyết định theo nghiệp vụ:
+Several business-level decisions must be made:
 
-- Nếu cần mã người dùng bất biến, hãy lấy mã đó từ principal thay vì mặc định dùng tên đăng nhập có thể thay đổi.
-- Nếu công việc chạy nền không có người đăng nhập, hãy quy định rõ tác nhân hệ thống và cách truyền tác nhân vào ngữ cảnh công việc.
-- Nếu `Optional.empty()` là kết quả hợp lệ, các trường người thao tác có thể không được điền trong lần xử lý đó. Cần tính đến ràng buộc `NOT NULL` nếu có.
-- Không dùng giá trị `createdBy` hoặc `updatedBy` do client gửi lên làm nguồn danh tính có thẩm quyền.
+- If you need an immutable user ID, extract that ID from the principal rather than defaulting to a mutable login name.
+- If background jobs run without a logged-in user, explicitly define the system actor and how it is propagated into the job context.
+- If `Optional.empty()` is a valid outcome, actor fields may remain unpopulated on that pass. Account for `NOT NULL` constraints if present.
+- Never use client-supplied `createdBy` or `updatedBy` values as an authoritative identity source.
 
-`isAuthenticated()` một mình chưa loại trừ được mọi trường hợp anonymous của Spring Security. Ví dụ lọc riêng `AnonymousAuthenticationToken` để thể hiện chính sách này.
+`isAuthenticated()` alone does not exclude every Spring Security anonymous case. The example explicitly filters out `AnonymousAuthenticationToken` to express this policy.
 
-Nguồn auditor không thực hiện việc phân quyền. Ứng dụng vẫn phải kiểm tra quyền trước khi chấp nhận thao tác ghi.
+The auditor source does not perform authorization. The application must still check permissions before accepting a write operation.
 
-## 4. Spring Data JPA: bật hạ tầng và gắn entity listener
+## 4. Spring Data JPA: enabling infrastructure and attaching the entity listener
 
-### 4.1. Cấu hình kích hoạt
+### 4.1. Enablement configuration
 
-Dự án phải có module Spring Data JPA, JPA provider và các dependency hỗ trợ của bộ phiên bản đang dùng. Với cấu hình auditing JPA, cần bảo đảm `spring-aspects` có trên classpath theo yêu cầu tích hợp của Spring Data JPA.
+The project must include the Spring Data JPA module, a JPA provider, and supporting dependencies for its version stack. For JPA auditing configuration, ensure `spring-aspects` is on the classpath as required by Spring Data JPA integration.
 
-Cấu hình auditing:
+Auditing configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -128,11 +128,11 @@ public class JpaAuditingConfiguration {
 }
 ```
 
-Cấu hình này phải được Spring nạp. Ví dụ, đặt nó trong vùng component scan của ứng dụng hoặc import rõ ràng vào application context.
+This configuration must be loaded by Spring—for instance, placed inside the application's component-scan base packages or imported explicitly into the application context.
 
-Sự hiện diện của Spring Boot hay một bean `JpaRepository` không thay thế cho việc kích hoạt auditing một cách có chủ đích.
+The presence of Spring Boot or a `JpaRepository` bean does not substitute for deliberately enabling auditing.
 
-### 4.2. Gắn listener cho entity
+### 4.2. Attaching the listener to the entity
 
 ```java
 import java.time.Instant;
@@ -188,34 +188,34 @@ public class PurchaseOrder {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `@EnableJpaAuditing` đăng ký hạ tầng xử lý auditing.
-- `@EntityListeners(AuditingEntityListener.class)` nối entity với hạ tầng đó.
-- Các annotation Commons mô tả trường cần gán.
-- `@Column(updatable = false)` giới hạn việc đưa trường tạo vào SQL cập nhật của JPA; nó không phải quyền truy cập ở cấp cơ sở dữ liệu.
+- `@EnableJpaAuditing` registers the auditing handler infrastructure.
+- `@EntityListeners(AuditingEntityListener.class)` connects the entity to that infrastructure.
+- Commons annotations describe which fields to populate.
+- `@Column(updatable = false)` restricts inclusion of creation fields in JPA-generated SQL updates; it is not a database-level access permission.
 
-Có thể đặt metadata và listener trên một `@MappedSuperclass` để tái sử dụng cho nhiều entity, hoặc đăng ký listener qua cấu hình JPA phù hợp. Hãy chọn một cách tổ chức nhất quán, tránh đăng ký chồng chéo không cần thiết.
+You can place metadata and the listener on a `@MappedSuperclass` to share across entities, or register the listener via appropriate JPA configuration. Pick one consistent organization style and avoid unnecessary duplicate registrations.
 
-### 4.3. Nhận diện đúng thời điểm hoạt động
+### 4.3. Recognizing when it runs
 
-Với JPA, auditing gắn với lifecycle callback như persist và update. Thời điểm callback chạy phụ thuộc vòng đời persistence context và flush.
+In JPA, auditing hooks into lifecycle callbacks such as persist and update. When callbacks execute depends on the persistence context lifecycle and flushing.
 
-Do đó:
+Consequently:
 
-- Thay đổi một entity đang managed có thể được ghi khi flush theo cơ chế dirty checking, dù không gọi lại `save()`.
-- Khi lưu một entity detached, kết quả của `save()` có thể là đối tượng managed khác với đối tượng truyền vào. Hãy sử dụng kết quả trả về.
-- Một phép đọc đơn thuần không phải sự kiện sửa dữ liệu.
-- Một thao tác không phát sinh cập nhật thực tế không nên bị mặc định coi là sẽ làm đổi `updatedAt`.
-- `@LastModifiedDate` không biểu diễn thời điểm transaction commit.
+- Mutating a managed entity may be written on flush via dirty checking, even without calling `save()` again.
+- When saving a detached entity, the return value of `save()` may be a different managed instance than the argument passed in. Always use the returned instance.
+- A plain read is not a data-modification event.
+- An operation that generates no actual update should not automatically be assumed to change `updatedAt`.
+- `@LastModifiedDate` does not represent the transaction commit timestamp.
 
-JPQL bulk update, native SQL hoặc thay đổi từ ứng dụng khác không đi qua listener của từng entity. Ví dụ cập nhật trực tiếp bằng `@Modifying @Query` không được bảo đảm tự gán đầy đủ các trường auditing như khi cập nhật entity qua lifecycle của JPA.
+JPQL bulk updates, native SQL, or modifications from another application bypass per-entity listeners. For example, direct updates via `@Modifying @Query` are not guaranteed to populate auditing fields automatically as updates through the JPA entity lifecycle do.
 
-Nếu nghiệp vụ cần metadata cho đường bulk update, phải thiết kế việc gán metadata trong chính đường ghi đó hoặc áp dụng cơ chế riêng ở database, đồng thời xác định rõ bên nào sở hữu từng trường.
+If business rules require metadata on bulk-update paths, handle metadata assignment inside that write path or apply a separate database mechanism, while clarifying which side owns each field.
 
-## 5. Spring Data MongoDB: auditing qua callback của mapping
+## 5. Spring Data MongoDB: auditing via mapping callbacks
 
-### 5.1. Cấu hình đồng bộ
+### 5.1. Synchronous configuration
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -227,9 +227,9 @@ public class MongoAuditingConfiguration {
 }
 ```
 
-Không gắn `AuditingEntityListener` của JPA vào MongoDB document. MongoDB sử dụng cơ chế callback của hạ tầng Spring Data MongoDB.
+Do not attach JPA's `AuditingEntityListener` to a MongoDB document. MongoDB uses the callback mechanism of Spring Data MongoDB infrastructure.
 
-Document ví dụ:
+Illustrative document:
 
 ```java
 import java.time.Instant;
@@ -267,15 +267,15 @@ public class PurchaseOrderDocument {
 }
 ```
 
-Các trường auditing vẫn sử dụng annotation của Commons. Annotation `@Document` và cách ánh xạ ID thuộc module MongoDB.
+Auditing fields still use Commons annotations. `@Document` and ID mapping belong to the MongoDB module.
 
-Khi ghi document qua những API mapping có callback auditing, metadata được gán trong quá trình xử lý đối tượng trước khi dữ liệu được ghi xuống store.
+When writing documents through mapping APIs with auditing callbacks, metadata is assigned while processing the object before data is written to the store.
 
-Không suy ra rằng mọi phép cập nhật MongoDB đều đi qua cùng đường xử lý. Một lệnh cập nhật theo điều kiện chỉ gửi `$set` cho vài trường có thể không materialize document và không chạy callback auditing trên đối tượng như một lần `save(document)`.
+Do not infer that every MongoDB update traverses the exact same path. A conditional update sending `$set` for a few fields may not materialize the document and will not invoke auditing callbacks on the object the way `save(document)` does.
 
-### 5.2. Cấu hình reactive
+### 5.2. Reactive configuration
 
-Nếu đường ghi sử dụng `ReactiveMongoRepository` hoặc hạ tầng reactive tương ứng, dùng cấu hình reactive:
+If the write path uses `ReactiveMongoRepository` or matching reactive infrastructure, use the reactive configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -289,9 +289,9 @@ public class ReactiveMongoAuditingConfiguration {
 }
 ```
 
-Đây là cấu hình cho đường ghi reactive. Nó không thay thế vai trò của cấu hình đồng bộ nếu ứng dụng đồng thời có một đường ghi MongoDB đồng bộ riêng.
+This configures the reactive write path. It does not replace the synchronous configuration if the application also has a separate synchronous MongoDB write path.
 
-Bean auditor reactive có thể lấy danh tính từ Reactor Context của Spring Security:
+A reactive auditor bean can resolve identity from Spring Security's Reactor Context:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -319,13 +319,13 @@ public class ReactiveAuditorConfiguration {
 }
 ```
 
-Một chuỗi reactive có thể chuyển thread trong quá trình thực thi. Nguồn danh tính dựa trên thread hiện tại không tự trở thành nguồn danh tính đúng cho Reactor Context.
+A reactive sequence can switch threads during execution. An identity source tied to the current thread does not automatically serve as the right identity source for the Reactor Context.
 
-Không gọi `block()` để biến auditor reactive thành auditor đồng bộ. Hãy dùng hợp đồng phù hợp với đường thực thi và truyền ngữ cảnh xác thực đúng cách.
+Do not call `block()` to convert a reactive auditor into a synchronous one. Use the contract suited to the execution path and propagate authentication context properly.
 
-## 6. Spring Data JDBC: auditing khi lưu aggregate
+## 6. Spring Data JDBC: auditing when saving aggregates
 
-Kích hoạt bằng annotation của JDBC:
+Enable via JDBC's annotation:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -337,7 +337,7 @@ public class JdbcAuditingConfiguration {
 }
 ```
 
-Ví dụ aggregate root:
+Illustrative aggregate root:
 
 ```java
 import java.time.Instant;
@@ -379,19 +379,19 @@ public class PurchaseOrderRow {
 }
 ```
 
-Schema phải có những cột tương ứng với mapping, ví dụ `created_at`, `updated_at`, `created_by`, `updated_by` nếu dùng quy ước tên mặc định tương ứng. Bật auditing không tự bổ sung các cột còn thiếu vào database.
+The schema must contain columns matching the mapping, such as `created_at`, `updated_at`, `created_by`, and `updated_by` when using the corresponding default naming convention. Enabling auditing does not automatically add missing columns to the database.
 
-Khác với JPA, JDBC không có persistence context để theo dõi mọi thay đổi bằng dirty checking. Việc sửa một object trong bộ nhớ cần được nối với thao tác lưu phù hợp thì mới có đường ghi và callback.
+Unlike JPA, JDBC has no persistence context tracking changes via dirty checking. Mutating an object in memory must be paired with an appropriate save operation to trigger the write path and callbacks.
 
-Nên đặt metadata của aggregate trên aggregate root. Nếu cần auditing riêng cho từng thành phần con, hãy xác minh mapping và callback của mô hình đó; không mặc định mọi object lồng nhau đều nhận cùng một lifecycle callback.
+Place aggregate metadata on the aggregate root. If child entities require separate auditing, verify mapping and callbacks for that model; do not assume every nested object receives the exact same lifecycle callbacks.
 
-`@Version` trong ví dụ phục vụ optimistic locking và cũng có ảnh hưởng đến việc xác định entity mới theo quy tắc của Spring Data. Nó không phải annotation bắt buộc để bật auditing.
+`@Version` in the example serves optimistic locking and also affects new-entity detection under Spring Data rules. It is not a mandatory annotation for enabling auditing.
 
-Dùng `JdbcTemplate` chạy SQL trực tiếp hoặc dùng một câu SQL cập nhật chuyên biệt không tự đi qua auditing callback của quá trình lưu aggregate.
+Using `JdbcTemplate` to execute SQL directly or running a custom SQL update statement does not automatically traverse aggregate-save auditing callbacks.
 
-## 7. Spring Data R2DBC: callback reactive cho dữ liệu quan hệ
+## 7. Spring Data R2DBC: reactive callbacks for relational data
 
-Cấu hình R2DBC sử dụng annotation và nguồn auditor reactive:
+R2DBC configuration uses the reactive annotation and reactive auditor source:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -405,48 +405,48 @@ public class R2dbcAuditingConfiguration {
 }
 ```
 
-Có thể dùng mô hình thuộc tính tương tự `PurchaseOrderRow` với các annotation mapping quan hệ phù hợp. Ví dụ JDBC và R2DBC ở đây là những lựa chọn triển khai độc lập; chúng không yêu cầu cùng bật trong một ứng dụng.
+You can use a property model similar to `PurchaseOrderRow` with compatible relational mapping annotations. The JDBC and R2DBC examples here are independent implementation choices; they do not require both to be enabled in the same application.
 
-Với repository reactive, lời gọi:
+With a reactive repository, the call:
 
 ```java
 Mono<PurchaseOrderRow> result =
-        repository.save(new PurchaseOrderRow("Nguyễn An"));
+        repository.save(new PurchaseOrderRow("Nguyen An"));
 ```
 
-chỉ tạo publisher cho thao tác lưu. Việc thực thi đường ghi và các callback liên quan diễn ra khi publisher được subscribe. Trong ứng dụng WebFlux, thông thường service trả publisher lên controller để framework quản lý subscription, thay vì tự gọi `subscribe()` trong service.
+only constructs a publisher for the save operation. Execution of the write path and associated callbacks occurs when the publisher is subscribed to. In a WebFlux application, services typically return the publisher to the controller so the framework manages subscription rather than calling `subscribe()` inside the service.
 
-Nếu publisher bị bỏ đi, không có cơ sở để kỳ vọng metadata đã được ghi xuống database. Nếu chuỗi được thực thi lại do retry hoặc subscription khác, cần xét lại tác động của đường ghi đó đến thời gian và số lần cập nhật.
+If the publisher is discarded, there is no reason to expect metadata was written to the database. If the sequence re-executes due to retries or another subscription, re-evaluate how that write path affects timestamps and update counts.
 
-Các lệnh dùng `DatabaseClient` để chạy SQL trực tiếp không tự nhận auditing callback của entity. Với API template, phải phân biệt thao tác insert/save có xử lý entity với thao tác update theo điều kiện; không coi mọi method của template là một cam kết auditing giống nhau.
+Commands using `DatabaseClient` to execute SQL directly do not automatically receive entity auditing callbacks. With template APIs, distinguish entity-processing insert/save operations from conditional updates; do not treat every template method as carrying the same auditing guarantee.
 
-## 8. Đối tượng mới hay đã tồn tại quyết định metadata được gán
+## 8. New vs. existing objects determine which metadata is assigned
 
-Auditing cần biết đối tượng có được coi là mới hay không. Cách nhận diện liên quan đến metadata của store, ID, version và, khi được áp dụng, hợp đồng `Persistable.isNew()`.
+Auditing needs to know whether an object is considered new. Detection involves store metadata, ID, version, and, where applied, the `Persistable.isNew()` contract.
 
-Điều cần nhớ là “có ID” không luôn đồng nghĩa “đã được lưu”. Ví dụ, ứng dụng có thể cấp UUID trước khi insert. Nếu chỉ dựa vào ID mà nhận diện sai trạng thái mới, ứng dụng có thể thấy trường sửa được gán trong khi trường tạo vẫn thiếu.
+Keep in mind that "has an ID" does not always mean "already persisted." For instance, the application may assign a UUID before insertion. If ID-only detection misclassifies newness, the application may find modification fields populated while creation fields remain missing.
 
-Một số tình huống cần xem xét:
+Situations to review:
 
-| Tình huống | Vấn đề cần xác minh |
+| Situation | What to verify |
 |---|---|
-| Store cấp ID khi tạo | Đối tượng mới có trạng thái ID/version phù hợp trước khi ghi không? |
-| Ứng dụng tự cấp ID | Store dựa vào ID, version hay một cơ chế khác để xác định mới? |
-| Entity triển khai `Persistable` | `isNew()` có phản ánh đúng trạng thái ở các thời điểm lưu không? |
-| Import dữ liệu đã tồn tại | Đường import đang insert mới hay cập nhật; cần giữ metadata gốc hay tạo metadata mới? |
-| Dùng JPA merge | Đối tượng nào được quản lý và callback nào thực sự chạy? |
+| Store generates ID on creation | Does the new object have compatible ID/version state prior to writing? |
+| Application pre-assigns ID | Does the store rely on ID, version, or another mechanism to detect newness? |
+| Entity implements `Persistable` | Does `isNew()` reflect accurate state at each save point? |
+| Importing pre-existing data | Is the import inserting new records or updating; should original metadata be kept or newly created? |
+| Using JPA `merge` | Which object is managed and which callbacks actually execute? |
 
-Không triển khai `isNew()` bằng cách luôn trả `true` để ép có `createdAt`. Cách đó có thể làm sai lựa chọn insert/update và phá vỡ hành vi lưu dữ liệu.
+Do not implement `isNew()` to always return `true` just to force `createdAt` to be populated. That can distort insert/update selection and break data persistence behavior.
 
-Đối với JPA, còn phải phân biệt quyết định `persist`/`merge` của repository với lifecycle callback mà provider thực sự phát sinh. Không mang nguyên quy tắc của một store sang store khác.
+For JPA, also distinguish the repository's `persist`/`merge` decision from the lifecycle callbacks actually emitted by the provider. Do not carry one store's rules verbatim to another.
 
-## 9. Tùy biến thời gian và hành vi khi tạo
+## 9. Customizing timestamps and creation behavior
 
-### 9.1. Cung cấp thời gian qua `DateTimeProvider`
+### 9.1. Supplying time via `DateTimeProvider`
 
-Dùng `Instant` giúp biểu diễn một thời điểm mà không gắn trực tiếp với múi giờ hiển thị. Việc hiển thị theo múi giờ người dùng có thể xử lý ở lớp trình bày.
+Using `Instant` represents a point in time without coupling directly to a display timezone. Formatting in the user's timezone can be handled at the presentation layer.
 
-Nếu cần chủ động kiểm soát nguồn thời gian, có thể khai báo:
+When you need explicit control over the time source, you can declare:
 
 ```java
 import java.time.Clock;
@@ -472,7 +472,7 @@ public class AuditingTimeConfiguration {
 }
 ```
 
-Sau đó tham chiếu bean trên annotation kích hoạt của store, ví dụ với JPA:
+Then reference the bean on the store's enablement annotation, for example with JPA:
 
 ```java
 @EnableJpaAuditing(
@@ -481,22 +481,22 @@ Sau đó tham chiếu bean trên annotation kích hoạt của store, ví dụ v
 )
 ```
 
-Đây là cách điều chỉnh cấu hình JPA đã có, không phải yêu cầu tạo thêm một cấu hình `@EnableJpaAuditing` thứ hai.
+This adjusts the existing JPA configuration; it is not an instruction to create a second `@EnableJpaAuditing` configuration.
 
-Trong kiểm thử, có thể cung cấp `Clock.fixed(...)` để kiểm soát thời gian thay vì chờ một khoảng thời gian thực. Nếu muốn xác minh `updatedAt` thay đổi giữa hai lần lưu, nguồn thời gian phải cung cấp hai mốc khác nhau theo kịch bản.
+In tests, you can supply `Clock.fixed(...)` to control time instead of waiting for real wall-clock intervals. If you want to verify `updatedAt` changes between two saves, the time source must supply two distinct instants for the scenario.
 
-Ngay cả với cấu hình reactive, `DateTimeProvider` vẫn là hợp đồng cung cấp thời gian đồng bộ. Việc đọc một đồng hồ cục bộ không đòi hỏi gọi một dịch vụ từ xa hay chặn reactive thread.
+Even in reactive configurations, `DateTimeProvider` remains a synchronous time-providing contract. Reading a local clock does not require calling a remote service or blocking a reactive thread.
 
-### 9.2. Các lựa chọn liên quan đến tạo và sửa
+### 9.2. Options related to creation and modification
 
-Các annotation kích hoạt trong những store minh họa cung cấp lựa chọn như `setDates` và `modifyOnCreate`. Cần hiểu ý nghĩa trước khi thay đổi mặc định:
+Enablement annotations in the illustrated stores provide options such as `setDates` and `modifyOnCreate`. Understand their semantics before changing defaults:
 
-- `setDates`: cho phép hạ tầng auditing tự gán thời gian.
-- `modifyOnCreate`: quyết định có gán metadata sửa ngay trong lần tạo hay không.
+- `setDates`: allows auditing infrastructure to assign timestamps automatically.
+- `modifyOnCreate`: determines whether modification metadata is also assigned right on creation.
 
-Với cấu hình mặc định thông thường, một đối tượng mới có thể có cả `createdAt` lẫn `updatedAt`. Điều này không chứng minh rằng nó đã trải qua một lần sửa nghiệp vụ sau khi tạo.
+Under typical defaults, a newly created object may have both `createdAt` and `updatedAt`. That does not prove it underwent a business edit after creation.
 
-Nếu yêu cầu nghiệp vụ muốn trường sửa chỉ xuất hiện từ lần cập nhật tiếp theo, cấu hình phù hợp, chẳng hạn:
+If business requirements dictate that modification fields appear only from the next update onward, configure accordingly, for instance:
 
 ```java
 @EnableMongoAuditing(
@@ -505,86 +505,86 @@ Nếu yêu cầu nghiệp vụ muốn trường sửa chỉ xuất hiện từ l
 )
 ```
 
-Lựa chọn này cũng ảnh hưởng cách hiểu các trường người sửa, không chỉ trường thời gian. Schema, DTO và kiểm thử phải thống nhất với chính sách đã chọn.
+This choice also affects how modifier fields are interpreted, not only timestamp fields. Schemas, DTOs, and tests must align with the chosen policy.
 
-Thời gian auditing lấy từ ứng dụng có thể khác thời gian database. Nếu database trigger hoặc default cũng ghi cùng một trường, cần quyết định cơ chế nào là nguồn dữ liệu chính và cách đọc lại giá trị cuối cùng.
+Application-sourced auditing time may differ from database time. If a database trigger or default also writes the same column, decide which mechanism is authoritative and how the final value is read back.
 
-## 10. Ứng dụng có nhiều store hoặc nhiều loại auditor
+## 10. Applications with multiple stores or multiple auditor types
 
-Một ứng dụng có thể dùng JPA để lưu giao dịch và MongoDB để lưu document. Mỗi module cần cấu hình auditing của nó, cùng các vùng repository và mapping được tổ chức rõ ràng.
+An application might use JPA for transactions and MongoDB for documents. Each module needs its own auditing configuration, along with clearly organized repository and mapping boundaries.
 
-Có thể dùng chung một bean `AuditorAware<String>` cho hai đường đồng bộ nếu chính sách danh tính giống nhau. Điều đó không làm mất yêu cầu bật auditing riêng của JPA và MongoDB.
+Two synchronous paths can share a single `AuditorAware<String>` bean if the identity policy is identical. That does not remove the requirement to enable auditing separately for JPA and MongoDB.
 
-Nếu ứng dụng vừa có luồng đồng bộ vừa có luồng reactive, nên thể hiện rõ hai hợp đồng:
+If the application has both synchronous and reactive flows, represent both contracts explicitly:
 
 ```text
 currentAuditor
     -> AuditorAware<String>
-    -> cấu hình auditing của đường đồng bộ
+    -> synchronous path auditing configuration
 
 reactiveCurrentAuditor
     -> ReactiveAuditorAware<String>
-    -> cấu hình auditing của đường reactive
+    -> reactive path auditing configuration
 ```
 
-Nếu có nhiều bean cùng loại, dùng `auditorAwareRef` để chọn bean đúng theo tên. Không dựa vào thứ tự đăng ký bean để quyết định nguồn danh tính.
+When multiple beans of the same type exist, use `auditorAwareRef` to pick the intended bean by name. Do not rely on bean registration order to decide the identity source.
 
-Ngoài ra, một entity của store này không tự trở thành entity của store khác chỉ vì có cùng các trường auditing. Mapping, kiểu ID, cơ chế tạo ID và lifecycle vẫn thuộc từng store.
+Moreover, an entity from one store does not automatically become an entity of another store merely by sharing the same auditing fields. Mappings, ID types, ID generation, and lifecycles remain store-specific.
 
-## 11. Xác minh bằng đường ghi thật của ứng dụng
+## 11. Verifying through the application's real write path
 
-Kiểm tra chỉ bằng reflection để thấy `@CreatedDate` chưa chứng minh được auditing hoạt động. Cần đi qua repository hoặc API ghi mà ứng dụng thực tế sử dụng và đọc lại kết quả.
+Inspecting via reflection alone to see `@CreatedDate` does not prove auditing works. You must go through the repository or write API the application actually uses and read the result back.
 
-Một kịch bản hữu ích:
+A useful verification scenario:
 
-1. Tạo đối tượng mới dưới tác nhân A, với nguồn thời gian T1.
-2. Ghi bằng đúng repository hoặc template dự kiến.
-3. Hoàn tất thao tác ghi; với JPA, flush khi cần để bảo đảm lifecycle đã chạy.
-4. Đọc lại dữ liệu từ store, tránh chỉ dựa vào object đang được giữ trong bộ nhớ hoặc persistence context.
-5. Thay đổi một thuộc tính nghiệp vụ dưới tác nhân B, với nguồn thời gian T2.
-6. Lưu và đọc lại; kiểm tra metadata tạo được giữ, metadata sửa phản ánh lần ghi mới.
+1. Create a new object under actor A with time source T1.
+2. Write using the expected repository or template.
+3. Complete the write; with JPA, flush as needed to ensure lifecycle callbacks ran.
+4. Read the data back from the store, avoiding reliance solely on objects held in memory or the persistence context.
+5. Modify a business property under actor B with time source T2.
+6. Save and read back; verify creation metadata is preserved and modification metadata reflects the new write.
 
-Những trường hợp nên bao phủ theo cấu hình thực tế:
+Scenarios to cover according to actual configuration:
 
-| Kịch bản | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Tạo mới | Trường tạo có giá trị; trường sửa tuân theo `modifyOnCreate` |
-| Cập nhật dữ liệu nghiệp vụ | Trường tạo được giữ; trường sửa phản ánh tác nhân/thời gian phù hợp |
-| Chỉ theo dõi thời gian | Không cần auditor nhưng thời gian vẫn được gán |
-| Không có người đăng nhập | Hành vi phù hợp chính sách rỗng hoặc tác nhân hệ thống |
-| Entity có ID cấp trước | Không nhận diện sai đối tượng mới |
-| Publisher reactive không được thực thi | Chưa có kết quả ghi xuống store để đọc lại |
-| Cập nhật bằng SQL, JPQL bulk hoặc update theo điều kiện | Hành vi đúng với cơ chế riêng đã thiết kế cho đường ghi đó |
+| New creation | Creation fields populated; modification fields obey `modifyOnCreate` |
+| Business data update | Creation fields preserved; modification fields reflect right actor/time |
+| Timestamps only | No auditor required yet timestamps are still assigned |
+| No logged-in user | Behavior matches empty policy or system actor |
+| Entity with pre-assigned ID | New object is not misclassified |
+| Unsubscribed reactive publisher | No write occurred in the store to read back |
+| Updates via SQL, JPQL bulk, or conditional updates | Behavior matches the dedicated mechanism designed for that path |
 
-Nếu có optimistic locking hoặc transaction rollback, phải đánh giá trạng thái đã được lưu thành công. Metadata trên một object sau callback không chứng minh transaction đã commit.
+Where optimistic locking or transaction rollbacks occur, verify the durably committed state. Metadata on an object after a callback does not prove the transaction committed.
 
-## 12. Chẩn đoán khi annotation có mặt nhưng metadata vẫn rỗng
+## 12. Diagnosing when annotations are present yet metadata stays empty
 
-| Hiện tượng | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First check | How to address |
 |---|---|---|
-| Tất cả trường auditing đều rỗng | Cấu hình đúng store có được nạp không? | Bật đúng annotation và đưa configuration vào context |
-| Chỉ JPA không có metadata | Entity có listener và đủ hạ tầng hỗ trợ không? | Kiểm tra `AuditingEntityListener`, classpath và lifecycle ghi |
-| Có ngày giờ nhưng thiếu người thao tác | Auditor có trả giá trị, đúng kiểu và đúng ngữ cảnh không? | Kiểm tra principal, bean được chọn và chính sách anonymous |
-| Reactive thiếu người thao tác | Đang dùng hợp đồng reactive và Reactor Context chưa? | Dùng `ReactiveAuditorAware`, kiểm tra ngữ cảnh tại lúc thực thi |
-| `createdAt` thiếu khi tạo với ID tự cấp | Trạng thái mới có bị nhận diện sai không? | Kiểm tra ID/version/`Persistable` theo store |
-| `updatedAt` không thay đổi sau lệnh bulk | Đường ghi có bỏ qua callback entity không? | Gán metadata trong đường ghi chuyên biệt theo chính sách |
-| Giá trị có trong object nhưng thiếu trong database | Mapping cột/trường và transaction có đúng không? | Kiểm tra schema, conversion, flush và kết quả commit |
-| Tạo mới đã có `updatedAt` | `modifyOnCreate` đang là gì? | Đối chiếu kỳ vọng với cấu hình hiện hành |
-| Bean auditor không được chọn đúng | Có nhiều bean hoặc sai tên tham chiếu không? | Đặt `auditorAwareRef` rõ ràng |
-| Gọi repository reactive nhưng không có dữ liệu | Publisher có được subscribe và hoàn tất không? | Kiểm tra chuỗi trả về và nơi framework thực thi nó |
+| All auditing fields stay empty | Is the right store's configuration loaded? | Enable the right annotation and include the configuration in the context |
+| Only JPA lacks metadata | Does the entity have the listener and supporting infrastructure? | Check `AuditingEntityListener`, classpath, and write lifecycle |
+| Dates populated, but actor missing | Does the auditor return a value with the right type and context? | Check principal, selected bean, and anonymous policy |
+| Reactive lacks actor | Are reactive contract and Reactor Context in use? | Use `ReactiveAuditorAware` and inspect context at execution time |
+| `createdAt` missing when creating with self-assigned ID | Is new state misdetected? | Check ID/version/`Persistable` per store |
+| `updatedAt` unchanged after bulk command | Does the write path bypass entity callbacks? | Assign metadata in the specialized write path per policy |
+| Values present on object, missing in database | Are column/field mappings and transactions right? | Check schema, conversions, flush, and commit outcome |
+| New entity already has `updatedAt` | What is `modifyOnCreate` set to? | Reconcile expectations with active configuration |
+| Wrong auditor bean selected | Are there multiple beans or a mismatched reference name? | Specify `auditorAwareRef` explicitly |
+| Calling reactive repository stores no data | Was the publisher subscribed to and completed? | Inspect returned sequence and where the framework executes it |
 
-Không giải quyết mọi lỗi bằng cách tự gán thời gian trong service. Trước hết cần biết lỗi nằm ở cấu hình, lifecycle, mapping, nguồn tác nhân hay đường ghi đã bỏ qua auditing. Nếu chủ động dùng metadata thủ công cho một đường ghi đặc biệt, hãy mô tả và kiểm thử chính sách đó rõ ràng.
+Do not solve every bug by manually assigning timestamps in the service layer. First identify whether the fault lies in configuration, lifecycle, mapping, actor source, or a write path that bypassed auditing. If you intentionally manage metadata manually on a special write path, document and test that policy explicitly.
 
-## 13. Bài thực hành áp dụng
+## 13. Practical application exercise
 
-Chọn đúng một store đang dùng trong dự án và thực hiện bài sau:
+Pick one store used in your project and complete the following:
 
-1. Tạo một đối tượng đơn hàng với hai trường thời gian và hai trường người thao tác.
-2. Bật auditing bằng annotation riêng của store đó; nếu là JPA, gắn entity listener.
-3. Cấu hình nguồn tác nhân phù hợp mô hình thực thi, sử dụng mã người dùng ổn định.
-4. Tạo đơn hàng bởi người dùng A, sau đó sửa một thuộc tính nghiệp vụ bởi người dùng B.
-5. Đọc lại dữ liệu và giải thích bốn trường metadata.
-6. Thử một đường cập nhật trực tiếp bỏ qua lifecycle entity, rồi xác định chính sách metadata cần có cho đường đó.
-7. Nếu chạy tác vụ nền hoặc dùng reactive, lặp lại kịch bản trong chính ngữ cảnh thực thi ấy.
+1. Create an order object with two timestamp fields and two actor fields.
+2. Enable auditing using that store's own annotation; if using JPA, attach the entity listener.
+3. Configure an actor source matching the execution model using a stable user identifier.
+4. Create an order as user A, then edit a business property as user B.
+5. Read the data back and explain all four metadata fields.
+6. Try a direct update path that bypasses the entity lifecycle, then define the metadata policy needed for that path.
+7. If running background tasks or reactive flows, repeat the scenario within that exact execution context.
 
-Kết quả cần giải thích được chuỗi: **annotation Commons mô tả metadata → cấu hình store đăng ký hạ tầng → listener/callback tham gia đường ghi → metadata được lưu và đọc lại**. Việc chọn đúng cơ chế của store là điều kiện để các abstraction chung của Spring Data hoạt động đúng trong ứng dụng cụ thể.
+The goal is to trace the chain clearly: **Commons annotations describe metadata → store configuration registers infrastructure → listener/callback participates in the write path → metadata is persisted and read back.** Choosing the right store-specific mechanism is what makes Spring Data's shared abstractions work reliably in a concrete application.

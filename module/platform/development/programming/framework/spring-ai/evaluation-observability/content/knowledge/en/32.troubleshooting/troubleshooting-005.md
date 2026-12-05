@@ -1,61 +1,61 @@
-# Số token thiếu, khác nhau hoặc bị tính trùng
+# Missing, Discrepant, or Double-Counted Token Counts
 
-> **Chương:** Chẩn đoán sự cố  
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+> **Chapter:** Troubleshooting  
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluating Spring AI application quality with datasets, relevance criteria, fact checking, and RAG or tool-calling flow testing; while measuring metrics, traces, cost, and latency to detect regression causes across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt token do provider báo cáo, token do ứng dụng tự ước lượng và token được hệ thống billing tính phí.
-2. Hiểu input, output, reasoning, cached, multimodal và embedding token có thể được thống kê theo semantics khác nhau.
-3. Phân tích chênh lệch token do prompt template, chat history, RAG context, tool schema, retry, fallback và streaming.
-4. Tránh cộng trùng token khi có nhiều Observation, callback, response chunk hoặc tầng wrapper cùng ghi nhận một lần gọi.
-5. Trích xuất usage từ Spring AI ChatResponse và lưu token usage theo từng model invocation.
-6. Thiết kế metrics có cardinality thấp và ledger chi tiết để đối chiếu theo logical run, attempt và provider request.
-7. Xây dựng kiểm thử, dashboard và runbook để tìm nguyên nhân thiếu, sai lệch hoặc đếm trùng token.
+1. Distinguish between provider-reported tokens, application-estimated tokens, and tokens billed by the billing system.
+2. Understand how input, output, reasoning, cached, multimodal, and embedding tokens may be reported under different semantics.
+3. Analyze token discrepancies caused by prompt templates, chat history, RAG context, tool schemas, retries, fallbacks, and streaming.
+4. Prevent double-counting tokens when multiple Observations, callbacks, response chunks, or wrapper layers record the same call.
+5. Extract usage from Spring AI `ChatResponse` and record token usage per model invocation.
+6. Design low-cardinality metrics and a detailed ledger for reconciliation by logical run, attempt, and provider request.
+7. Build tests, dashboards, and runbooks to locate causes of missing, discrepant, or double-counted tokens.
 
-## 1. Triệu chứng và phạm vi vấn đề
+## 1. Symptoms and Problem Scope
 
-Một request RAG được ghi nhận 1.200 input tokens trong dashboard ứng dụng, nhưng provider báo 1.850 tokens. Một trường hợp khác, dashboard ghi 3.000 output tokens trong khi response chỉ có vài trăm từ. Khi chạy streaming, token count bằng 0 dù nội dung đã được trả về. Có lúc tổng usage tăng gấp đôi sau khi thêm một listener.
+A RAG request is recorded with 1,200 input tokens on the application dashboard, yet the provider reports 1,850 tokens. In another case, the dashboard records 3,000 output tokens while the response has only a few hundred words. During streaming, the token count stays 0 even though content is returned. Sometimes total usage doubles right after adding a listener.
 
-Các hiện tượng này có thể đến từ những nguyên nhân khác nhau:
+These phenomena can stem from different causes:
 
-- Ứng dụng chỉ đếm phần user prompt, bỏ system message, chat history, tool definitions hoặc retrieved context.
-- Tokenizer cục bộ không khớp tokenizer/model version ở provider.
-- Provider trả usage ở final response hoặc usage event riêng nhưng code chỉ đọc content chunks.
-- Ứng dụng cộng token của mỗi streaming chunk trong khi provider gửi cumulative usage ở nhiều chunk.
-- Một logical run gọi model nhiều lần vì query rewrite, rerank, tool loop, retry hoặc fallback.
-- Cùng một usage được cộng ở response handler và Observation listener.
-- Prompt caching, reasoning tokens hoặc multimodal payload có cách báo cáo riêng.
-- Usage không có trong response nhưng code biến giá trị null thành 0 và xem đó là số đo chính xác.
-- Dashboard so sánh các cửa sổ thời gian hoặc mẫu số khác nhau.
+- The application only counts the user prompt, omitting system messages, chat history, tool definitions, or retrieved context.
+- The local tokenizer does not match the provider's tokenizer/model version.
+- The provider returns usage in a final response or separate usage event, while code only reads content chunks.
+- The application sums tokens from every streaming chunk while the provider sends cumulative usage across multiple chunks.
+- One logical run calls models multiple times due to query rewriting, reranking, tool loops, retries, or fallbacks.
+- The same usage is summed in both a response handler and an Observation listener.
+- Prompt caching, reasoning tokens, or multimodal payloads follow distinct reporting rules.
+- Usage is absent from the response, yet code turns `null` into `0` and treats it as an exact measurement.
+- Dashboards compare different time windows or denominators.
 
-**Trước khi sửa phép tính, phải xác định token đang được đếm ở cấp nào và nguồn nào có thẩm quyền cho câu hỏi đang trả lời.** Token estimate hữu ích để lập kế hoạch; provider usage hữu ích để đối chiếu lần gọi; invoice/billing export mới là căn cứ cuối cùng cho số tiền phải trả.
+**Before fixing calculations, determine at which level tokens are being counted and which source is authoritative for the question being answered.** Token estimates are useful for planning; provider usage is useful for reconciling calls; invoice/billing exports are the ultimate authority for charges owed.
 
-## 2. Ba nguồn số liệu không nên đánh đồng
+## 2. Three Metric Sources That Must Not Be Equated
 
-### 2.1. Tokenizer estimate ở ứng dụng
+### 2.1. Application-Side Tokenizer Estimate
 
-Ứng dụng có thể dùng tokenizer hoặc thuật toán ước lượng trước khi gửi request để:
+An application may run a tokenizer or estimation algorithm before sending a request to:
 
-- Ước lượng prompt có vượt context window không.
-- Cắt bớt chat history hoặc retrieved documents.
-- Chọn model theo ngân sách.
-- Ước lượng chi phí trước khi gọi provider.
-- Theo dõi độ dài nội dung đầu vào.
+- Estimate whether the prompt exceeds the context window.
+- Truncate chat history or retrieved documents.
+- Select a model based on budget.
+- Estimate cost prior to calling the provider.
+- Track input content length.
 
-Estimate phụ thuộc model, tokenizer, version, encoding, cách serialize message và các thành phần request. Nếu tokenizer không chính xác với model/provider, con số chỉ là ước lượng.
+Estimates depend on model, tokenizer, version, encoding, message serialization format, and request components. If the tokenizer does not match the exact model/provider, the figure is only an approximation.
 
-Một bộ đếm theo ký tự hoặc từ không phải tokenizer. Quy tắc như “4 ký tự bằng 1 token” chỉ là heuristic thô, không thể dùng làm số liệu billing hoặc kết luận vi phạm context window.
+A character or word counter is not a tokenizer. Rules of thumb like "4 characters equal 1 token" are rough heuristics and cannot be used for billing figures or concluding context window violations.
 
-### 2.2. Provider-reported usage
+### 2.2. Provider-Reported Usage
 
-Provider có thể trả usage trong response metadata, response body, streaming usage event hoặc API usage endpoint. Với Spring AI, response đồng bộ thường cung cấp usage qua metadata của ChatResponse:
+Providers may return usage in response metadata, response body, streaming usage events, or a usage API endpoint. In Spring AI, synchronous responses commonly expose usage through `ChatResponse` metadata:
 
 ~~~java
 ChatResponse response = chatClient.prompt()
-        .user("Tóm tắt nội dung theo ba ý.")
+        .user("Summarize the content into three points.")
         .call()
         .chatResponse();
 
@@ -67,76 +67,76 @@ if (usage != null) {
 }
 ~~~
 
-Các accessor trên là giao diện usage phổ biến của Spring AI; kiểm tra API và adapter của phiên bản đang dùng. Provider/adapter có thể không trả mọi trường, có thể trả null hoặc chỉ hỗ trợ usage với một số model/endpoint. Đừng tự gán 0 cho trường không có dữ liệu.
+The accessors above represent common Spring AI usage interfaces; check the API and adapter for the version you use. A provider/adapter may omit fields, return `null`, or support usage only on certain models/endpoints. Never replace missing data with `0`.
 
-Provider usage thường là nguồn phù hợp nhất để đo usage của một invocation cụ thể. Tuy nhiên, cần hiểu semantics của provider: trường total có thể gồm/không gồm một số nhóm token; cached/reasoning token có thể là chi tiết con; streaming có thể yêu cầu bật tùy chọn trả usage.
+Provider usage is usually the most suitable source for measuring a specific invocation. However, you must understand provider semantics: the total field may or may not include certain token groups; cached/reasoning tokens may be sub-breakdowns; streaming may require enabling an include-usage option.
 
-### 2.3. Billing hoặc invoice usage
+### 2.3. Billing or Invoice Usage
 
-Số tiền cuối cùng có thể dựa trên:
+Final billed charges may be based on:
 
 - Input tokens.
 - Output tokens.
 - Cached input tokens.
-- Reasoning tokens hoặc nhóm token riêng theo model.
-- Image/audio/video usage theo đơn vị riêng.
+- Reasoning tokens or model-specific token groups.
+- Image/audio/video usage in separate units.
 - Embedding tokens.
 - Batch/realtime pricing.
-- Model, region, tier, thời điểm giá và hợp đồng.
-- Credits, discounts, minimum charges hoặc các điều chỉnh khác.
+- Model, region, tier, pricing effective date, and contract terms.
+- Credits, discounts, minimum charges, or other adjustments.
 
-Vì thế provider response usage và invoice không nhất thiết giống nhau về đơn vị hoặc thời điểm tổng hợp. Provider usage giúp đối chiếu request; billing export là căn cứ đối chiếu chi phí thực tế theo chính sách provider.
+Therefore, provider response usage and invoices do not necessarily match in units or aggregation timing. Provider usage reconciles requests; billing exports are the authority for actual cost under provider policies.
 
-### 2.4. Bảng phân biệt
+### 2.4. Comparison Table
 
-| Nguồn | Mục đích | Độ tin cậy / giới hạn |
+| Source | Purpose | Reliability / Limitations |
 |---|---|---|
-| Tokenizer estimate | Preflight, truncation, context budget | Có thể lệch tokenizer/model hoặc request serialization |
-| Spring AI Usage metadata | Usage của response/invocation nếu adapter hỗ trợ | Phụ thuộc provider và endpoint; có thể thiếu trường |
-| Provider usage API/log | Đối chiếu theo request/model | Có thể đến trễ, khác scope hoặc chỉ có ở một số endpoint |
-| Billing export/invoice | Chi phí bị tính | Tổng hợp theo chu kỳ, price rules và điều chỉnh |
+| Tokenizer estimate | Preflight, truncation, context budget | Can diverge due to tokenizer/model or request serialization |
+| Spring AI Usage metadata | Invocation/response usage if supported by adapter | Depends on provider and endpoint; fields may be missing |
+| Provider usage API/logs | Request/model reconciliation | May arrive delayed, differ in scope, or exist only on some endpoints |
+| Billing export/invoice | Billed cost | Aggregated by billing cycle, pricing rules, and adjustments |
 
-Không ghi tất cả vào một trường `tokens` duy nhất. Lưu source và loại usage để biết con số đến từ đâu.
+Do not collapse everything into a single `tokens` field. Store the source and usage type so you know where every number came from.
 
-## 3. Hiểu các nhóm token
+## 3. Understanding Token Categories
 
-### 3.1. Input/prompt tokens
+### 3.1. Input/Prompt Tokens
 
-Input tokens thường bao gồm nội dung model nhận, nhưng phạm vi thực tế phụ thuộc provider:
+Input tokens usually cover everything the model receives, though exact scope depends on the provider:
 
 - System/developer instructions.
 - User message.
-- Assistant history được gửi lại.
-- Tool/function definitions và JSON schema.
-- Retrieved documents/context của RAG.
-- Metadata hoặc format instructions.
-- Nội dung multimodal như image/audio/video được biểu diễn hoặc xử lý theo cơ chế riêng.
+- Resent assistant history.
+- Tool/function definitions and JSON schemas.
+- RAG retrieved documents/context.
+- Metadata or formatting instructions.
+- Multimodal content such as image/audio/video represented or billed by separate rules.
 
-Ứng dụng chỉ đếm user message sẽ thiếu nhiều thành phần trong request thực tế.
+An application counting only the user message misses many components of the actual request.
 
-### 3.2. Output/completion tokens
+### 3.2. Output/Completion Tokens
 
-Output tokens có thể bao gồm:
+Output tokens may include:
 
-- Văn bản trả lời.
-- Tool call name và arguments do model sinh.
+- Answer text.
+- Tool call names and arguments generated by the model.
 - Structured output/JSON.
-- Reasoning hoặc thinking tokens nếu model/provider báo cáo nhóm này.
-- Các token đặc thù của model/endpoint.
+- Reasoning or thinking tokens if reported by the model/provider.
+- Model/endpoint-specific tokens.
 
-Đếm số từ trong câu trả lời hiển thị không tương đương output token usage. Tool arguments có thể tiêu thụ token dù người dùng không nhìn thấy chúng trong nội dung cuối.
+Counting words in the displayed answer is not equivalent to output token usage. Tool arguments consume tokens even if users never see them in the final response.
 
-### 3.3. Reasoning tokens
+### 3.3. Reasoning Tokens
 
-Một số model báo cáo reasoning/thinking tokens riêng. Tùy provider, chúng có thể là phần chi tiết của output/completion usage hoặc được trình bày theo schema khác. Không tự cộng reasoning tokens vào completion nếu provider đã bao gồm chúng trong completion total; cần đọc semantics chính thức của model.
+Some models report reasoning/thinking tokens separately. Depending on the provider, they may be a sub-breakdown of output/completion usage or presented under a separate schema. Never add reasoning tokens onto completion tokens if the provider already includes them in the completion total; verify the official model semantics.
 
-Nếu cần theo dõi reasoning riêng, lưu trường provider-native cùng tổng usage và ghi rõ quan hệ bao hàm. Không cộng trường con hai lần.
+If you need to track reasoning separately, store the provider-native field alongside total usage and document the inclusion relationship explicitly. Never double-add subfields.
 
-### 3.4. Cached tokens
+### 3.4. Cached Tokens
 
-Prompt caching có thể làm một phần input được phục vụ từ cache và có giá khác. Cached tokens thường là một phân loại của input usage, không phải lúc nào cũng là một nhóm cộng thêm vào tổng input.
+Prompt caching may serve part of the input from cache at a different rate. Cached tokens are often a classification of input usage, not always an extra category added on top of total input.
 
-Ví dụ:
+Example:
 
 ~~~text
 input_tokens       = 2,000
@@ -144,102 +144,102 @@ cached_input       =   800
 uncached_input     = 1,200
 ~~~
 
-Trong ví dụ này, nếu cached_input là phần con của input_tokens thì không tính tổng thành 2.800. Tuy nhiên, mỗi provider có thể đặt tên/semantics khác nhau; xác minh trước khi tạo công thức.
+In this example, if `cached_input` is a subset of `input_tokens`, do not sum them to 2,800. However, providers use different naming/semantics; verify before writing formulas.
 
-### 3.5. Multimodal tokens và đơn vị khác
+### 3.5. Multimodal Tokens and Other Units
 
-Image/audio/video có thể được tính theo token, patch, frame, giây audio, chunk hoặc đơn vị provider-specific. Một số API quy đổi payload sang token nội bộ nhưng không trả tokenizer count thông thường.
+Image/audio/video may be metered in tokens, patches, frames, audio seconds, chunks, or provider-specific units. Some APIs convert payloads into internal tokens without exposing conventional tokenizer counts.
 
-Không so sánh image/audio usage với text tokens nếu chưa chuẩn hóa đơn vị. Lưu usage detail theo modality và provider-native unit khi có.
+Do not compare image/audio usage directly with text tokens without unit normalization. Store usage details by modality and provider-native units when available.
 
-### 3.6. Embedding tokens
+### 3.6. Embedding Tokens
 
-RAG thường có ít nhất hai loại model usage:
+RAG typically involves at least two kinds of model usage:
 
-- EmbeddingModel xử lý query hoặc documents.
-- ChatModel sinh câu trả lời.
+- `EmbeddingModel` processing queries or documents.
+- `ChatModel` generating answers.
 
-Embedding usage không nhất thiết nằm trong ChatResponse usage. Một logical RAG run có thể gọi embedding query một lần, embedding batch khi ingest, rồi ChatModel nhiều lần. Phải đo từng model invocation và nhóm theo operation.
+Embedding usage does not necessarily appear inside `ChatResponse` usage. One logical RAG run may call query embedding once, batch ingestion embedding separately, and `ChatModel` multiple times. Measure each model invocation individually and group by operation.
 
-Ingest embedding thường là chi phí pipeline/indexing, không nên cộng vào chi phí truy vấn online nếu dashboard đang đo latency/cost per user request. Nếu báo cáo tổng chi phí vòng đời corpus, hãy tách rõ ingest và serving.
+Ingestion embedding is typically a pipeline/indexing cost and should not be added to online query cost if a dashboard measures latency/cost per user request. When reporting total corpus lifecycle cost, separate ingestion and serving clearly.
 
-## 4. Vì sao provider và ứng dụng đếm khác nhau?
+## 4. Why Providers and Applications Count Differently
 
-### 4.1. Prompt thực tế dài hơn phần ứng dụng nhìn thấy
+### 4.1. Actual Prompts Are Longer Than What the App Sees
 
-Một request Spring AI có thể kết hợp:
+A Spring AI request may combine:
 
-| Thành phần | Có thể bị bỏ sót khi estimate thủ công? |
+| Component | Easily Missed in Manual Estimates? |
 |---|---|
-| System prompt | Có |
-| User prompt | Thường không |
-| Chat history | Có |
-| Template variables đã render | Có |
-| Retrieved Document content | Có |
-| Document metadata/formatting | Có |
-| Tool definitions/schema | Có |
-| JSON/structured output instructions | Có |
-| Provider wrapper/special tokens | Có |
-| Image/audio payload | Có |
+| System prompt | Yes |
+| User prompt | Usually no |
+| Chat history | Yes |
+| Rendered template variables | Yes |
+| Retrieved `Document` content | Yes |
+| Document metadata/formatting | Yes |
+| Tool definitions/schema | Yes |
+| JSON/structured output instructions | Yes |
+| Provider wrappers/special tokens | Yes |
+| Image/audio payloads | Yes |
 
-Đặc biệt với RAG, nội dung context có thể dài hơn câu hỏi rất nhiều. Đếm token trước khi nối retrieved documents sẽ làm estimate thấp đáng kể.
+Especially in RAG, context content can be many times longer than the question. Counting tokens before attaching retrieved documents substantially underestimates usage.
 
-### 4.2. Chat history và prompt template
+### 4.2. Chat History and Prompt Templates
 
-ChatClient có thể nhận system message, user message, advisors, memory hoặc prompt template. Giá trị cuối cùng gửi model có thể khác source template:
+`ChatClient` may combine system messages, user messages, advisors, memory, or prompt templates. The final payload sent to the model can differ from the source template:
 
-- Template variable được thay bằng nội dung thật.
-- Advisor thêm context, memory hoặc instructions.
-- Conversation history thêm nhiều lượt trước.
-- Message role/formatting được serialize theo quy tắc adapter.
-- Một số history được cắt hoặc biến đổi trước khi gọi model.
+- Template variables are substituted with real content.
+- Advisors inject context, memory, or instructions.
+- Conversation history appends multiple prior turns.
+- Message roles/formatting are serialized per adapter rules.
+- History may be trimmed or transformed before calling the model.
 
-Muốn kiểm tra estimate, hãy lấy representation đã render ở đúng ranh giới model invocation, áp dụng tokenizer tương thích nếu có. Đừng estimate chỉ từ chuỗi template chưa render.
+To check an estimate, inspect the rendered representation right at the model invocation boundary and apply a compatible tokenizer if available. Never estimate solely from unrendered template strings.
 
-### 4.3. Tool/function schema
+### 4.3. Tool/Function Schemas
 
-Khi model được phép gọi tools, request có thể chứa mô tả tool, tên, tham số và JSON schema. Chúng tiêu thụ input tokens ngay cả khi model không gọi tool trong lượt đó.
+When a model is allowed to call tools, the request may contain tool descriptions, names, parameters, and JSON schemas. These consume input tokens even if the model invokes no tool on that turn.
 
-Nếu model sinh tool call, tên tool và arguments cũng có thể nằm trong output usage. Kết quả tool sau đó thường được đưa vào một request model tiếp theo, làm tăng input usage của invocation tiếp theo.
+If the model emits a tool call, the tool name and arguments may also appear in output usage. Tool results are then typically sent back in a subsequent model request, increasing input usage on the follow-up invocation.
 
-Tool execution tự thân không phải token usage của LLM. Chỉ phần nội dung được gửi tới hoặc sinh ra bởi model mới được tính token theo usage của model.
+Tool execution itself is not LLM token usage. Only content sent to or generated by the model counts toward model token usage.
 
-### 4.4. RAG context và document duplication
+### 4.4. RAG Context and Document Duplication
 
-Chênh lệch có thể do:
+Discrepancies can arise from:
 
-- Nhiều chunk trùng lặp được đưa vào prompt.
-- Cùng một document xuất hiện ở nhiều query branch.
-- Metadata được serialize thành text.
-- Reranker output và retrieved context đều được gửi model.
-- Query rewrite tạo thêm một model call.
-- Context được nối lại ở prompt advisor và cả service layer.
+- Duplicate chunks inserted into the prompt.
+- The same document appearing across multiple query branches.
+- Metadata serialized as text.
+- Both reranker outputs and retrieved context sent to the model.
+- Query rewriting adding another model call.
+- Context concatenated in both a prompt advisor and the service layer.
 
-Đếm số document không đủ để suy ra token. Hai document cùng số lượng có thể chênh token rất lớn do độ dài và nội dung.
+Counting document count is insufficient to infer tokens. Two sets of equal document counts can vary hugely in token count depending on length and content.
 
-### 4.5. Tokenizer/model mismatch
+### 4.5. Tokenizer/Model Mismatch
 
-Tokenizer phụ thuộc model và đôi khi phụ thuộc phiên bản model. Các yếu tố làm estimate sai:
+Tokenizers depend on the model and sometimes the model version. Factors causing estimate drift:
 
-- Dùng tokenizer của model gần giống nhưng không đúng model.
-- Model alias được trỏ sang version mới.
-- Special tokens và message framing khác nhau.
-- Tool schema hoặc multimodal payload không được tokenizer cục bộ mô phỏng.
-- Unicode, code, URL, JSON và ngôn ngữ khác nhau có phân bố token khác nhau.
+- Using the tokenizer of a similar-looking model rather than the exact model.
+- A model alias pointing to a newer version.
+- Different special tokens and message framing.
+- Tool schemas or multimodal payloads not simulated by the local tokenizer.
+- Different token distributions for Unicode, code, URLs, JSON, and non-English languages.
 
-Nếu context window là ràng buộc, dùng provider/model-specific tokenizer được hỗ trợ và giữ safety margin. Khi provider usage trả về, lưu sai lệch estimate để hiệu chỉnh.
+When the context window is a hard constraint, use a supported provider/model-specific tokenizer and keep a safety margin. When provider usage returns, record estimation error to calibrate your estimator.
 
-### 4.6. Provider thêm nội dung nội bộ
+### 4.6. Providers Adding Internal Content
 
-Provider có thể áp dụng wrapper, safety instruction, metadata hoặc serialization mà ứng dụng không thấy trong prompt text. Không phải lúc nào client cũng có thể tái tạo chính xác chuỗi/token sequence cuối cùng ở server.
+Providers may apply internal wrappers, safety instructions, metadata, or serialization that the application never sees in raw prompt text. Clients cannot always reconstruct the exact final server-side token sequence.
 
-Đây là lý do estimate không nên được xem là authoritative billing usage.
+This is why estimates must never be treated as authoritative billing usage.
 
-## 5. Retry, fallback và tool loop làm tăng tổng token
+## 5. Retries, Fallbacks, and Tool Loops Increase Total Tokens
 
-### 5.1. Một logical request có thể có nhiều invocation
+### 5.1. One Logical Request Can Have Multiple Invocations
 
-Ví dụ:
+Example:
 
 ~~~text
 Logical RAG run #R1
@@ -250,105 +250,105 @@ Logical RAG run #R1
   5. Tool result follow-up 1,100 input + 250 output
 ~~~
 
-Số liệu minh họa. Nếu dashboard chỉ ghi invocation answer generation thì tổng logical run bị thiếu. Nếu dashboard cộng cả parent operation usage và tất cả child invocation usage, có thể bị đếm trùng.
+Illustrative figures. If a dashboard records only the answer-generation invocation, the logical run total is incomplete. If a dashboard sums both parent operation usage and all child invocation usages, tokens are double-counted.
 
-### 5.2. Retry
+### 5.2. Retries
 
-Khi provider timeout hoặc trả lỗi tạm thời, client có thể gửi lại request:
+When a provider times out or returns a transient error, the client may resend the request:
 
-| Đơn vị | Số lượng |
+| Unit | Count |
 |---|---:|
 | Logical request | 1 |
 | Model attempts | 2 |
-| Provider requests đã xử lý | Có thể 1 hoặc 2 |
+| Provider requests processed | Possibly 1 or 2 |
 | Successful responses | 1 |
 
-Một attempt timeout ở client vẫn có thể đã được provider xử lý và tính phí. Không thể kết luận attempt không có usage chỉ vì ứng dụng không nhận response.
+An attempt that timed out on the client may still have been processed and billed by the provider. You cannot conclude an attempt had zero usage simply because the application never received a response.
 
-Nếu retry cùng prompt hai lần và cả hai lần provider xử lý, tổng usage/cost có thể gồm cả hai. Lưu attempt riêng và tổng hợp theo logical run. Không ghi đè attempt đầu bằng response thành công của attempt sau.
+If the same prompt is retried twice and the provider processes both, total usage/cost may include both. Store attempts separately and aggregate up to the logical run. Never overwrite the first attempt with the successful response of a later attempt.
 
-### 5.3. Fallback model
+### 5.3. Model Fallbacks
 
-Fallback từ model A sang model B tạo các invocation khác nhau, có tokenizer và giá khác nhau. Ghi model/provider thực tế của từng attempt; không gắn toàn bộ usage của run vào model cấu hình ban đầu.
+Falling back from model A to model B creates separate invocations with different tokenizers and prices. Record the actual provider/model of each attempt; never attribute the entire run's usage to the initially configured model.
 
-### 5.4. Tool loop
+### 5.4. Tool Loops
 
-Một lượt agent có thể gọi model, thực thi tool, gửi kết quả tool lại model và tiếp tục nhiều vòng. Mỗi lần gọi model có input/output usage riêng. Tổng token của logical run là tổng usage của các model invocations thực sự được provider ghi nhận, cộng theo định nghĩa usage không chồng lặp.
+An agent turn may call a model, execute a tool, send tool results back to the model, and repeat for multiple rounds. Each model call has its own input/output usage. Total tokens for the logical run equal the sum of non-overlapping usage across model invocations actually recorded by the provider.
 
-Không cộng output token của tool execution như thể tool là model. Không bỏ tool schema hoặc tool result trong input của lượt kế tiếp.
+Do not count tool execution output as model output tokens. Do not omit tool schemas or tool results from the input of subsequent turns.
 
-## 6. Streaming: usage có thể nằm ở chunk cuối hoặc event riêng
+## 6. Streaming: Usage May Arrive in the Final Chunk or a Separate Event
 
-### 6.1. Content chunk không phải usage record
+### 6.1. Content Chunks Are Not Usage Records
 
-Streaming API thường phát nhiều chunk nội dung. Chunk có thể chỉ chứa delta text, tool-call delta hoặc metadata một phần. Provider có thể chỉ gửi usage ở:
+Streaming APIs emit multiple content chunks. Chunks may carry only text deltas, tool-call deltas, or partial metadata. A provider may send usage only in:
 
-- Chunk cuối.
-- Một usage event riêng.
-- Final response sau khi stream hoàn tất.
-- Một endpoint khác dùng để truy vấn usage.
+- The final chunk.
+- A separate usage event.
+- A final response after the stream completes.
+- A separate API endpoint for querying usage.
 
-Nếu ứng dụng chỉ gọi `.content()` để lấy chuỗi, metadata usage có thể bị loại khỏi pipeline.
+If the application simply calls `.content()` to extract strings, usage metadata may be stripped from the pipeline.
 
-### 6.2. Không cộng cumulative usage ở mỗi chunk
+### 6.2. Do Not Sum Cumulative Usage Across Chunks
 
-Một số protocol có thể gửi snapshot usage lặp lại hoặc trường usage cumulative. Nếu code cộng mọi snapshot:
+Some protocols emit repeated usage snapshots or cumulative usage fields. If code sums every snapshot:
 
 ~~~text
 chunk 1: total = 10
 chunk 2: total = 25
 chunk 3: total = 40
 
-Sai: 10 + 25 + 40 = 75
-Đúng: final cumulative usage = 40
+Wrong: 10 + 25 + 40 = 75
+Right: final cumulative usage = 40
 ~~~
 
-Ngược lại, nếu protocol gửi delta usage theo từng event, cần cộng các delta đúng một lần. Phải đọc semantics của adapter/provider; không suy luận từ tên chunk.
+Conversely, if a protocol sends delta usage per event, deltas must be summed exactly once. Read your adapter/provider semantics rather than guessing from chunk fields.
 
-### 6.3. Streaming không có usage
+### 6.3. Streaming Without Usage
 
-Nếu content có nhưng usage null:
+If content arrives yet usage is `null`:
 
-1. Kiểm tra provider có hỗ trợ usage trong streaming endpoint/model không.
-2. Kiểm tra option/include-usage tương ứng của adapter và version.
-3. Dùng API trả ChatResponse/metadata thay vì chỉ lấy content nếu cần usage.
-4. Kiểm tra stream có kết thúc bình thường hay bị cancel/disconnect.
-5. Kiểm tra final usage event có bị filter hoặc mất trong mapping không.
-6. Nếu không có provider usage, ghi estimate với source=estimated và confidence phù hợp.
+1. Check whether the provider supports usage on that streaming endpoint/model.
+2. Check the corresponding include-usage option for your adapter and version.
+3. Use an API returning `ChatResponse`/metadata instead of content-only if usage is needed.
+4. Check whether the stream completed normally or was cancelled/disconnected.
+5. Check whether the final usage event was filtered or lost during mapping.
+6. If provider usage is unavailable, record an estimate with `source=estimated` and appropriate confidence.
 
-Không biến usage null thành 0 rồi báo cáo rằng request không tiêu thụ token.
+Never convert `null` usage into `0` and report that the request consumed zero tokens.
 
-### 6.4. Spring AI streaming
+### 6.4. Spring AI Streaming
 
-Với Spring AI, có thể lấy stream các ChatResponse thay vì chỉ lấy nội dung:
+With Spring AI, you can consume a stream of `ChatResponse` objects instead of content only:
 
 ~~~java
 Flux<ChatResponse> responses = chatClient.prompt()
-        .user("Tóm tắt các nguồn đã truy xuất.")
+        .user("Summarize the retrieved sources.")
         .stream()
         .chatResponse();
 ~~~
 
-Kiểu stream cụ thể và cách adapter chuyển usage event phụ thuộc provider/version. Hãy kiểm tra toàn bộ response stream, bao gồm terminal/final event nếu adapter cung cấp. Đừng mặc định mọi chunk có usage hoặc final usage luôn nằm ở chunk cuối.
+Exact stream types and how adapters forward usage events depend on provider/version. Inspect the entire response stream, including terminal/final events if provided by the adapter. Do not assume every chunk carries usage or that final usage always sits on the last content chunk.
 
-Khi ứng dụng chuyển sang `.content()`, response metadata có thể không còn được giữ. Nếu usage là yêu cầu đo lường, hãy xử lý ChatResponse ở tầng thích hợp rồi mới map thành content cho client.
+When an application switches to `.content()`, response metadata may no longer be preserved. If usage measurement is required, process `ChatResponse` at an appropriate layer before mapping to content for the client.
 
-### 6.5. Cancel và partial stream
+### 6.5. Cancellation and Partial Streams
 
-Nếu client ngắt kết nối, stream bị cancel trước khi provider gửi usage cuối. Khi đó:
+If a client disconnects, the stream is cancelled before the provider emits final usage. In that case:
 
-- Có thể đã tiêu thụ một phần input/output tokens.
-- Provider có thể tính usage partial hoặc chỉ công bố sau khi hoàn tất.
-- Ứng dụng có thể không nhận được final usage.
-- Retry hoặc resume có thể tạo request mới.
+- Partial input/output tokens may already have been consumed.
+- The provider may meter partial usage or only publish usage upon completion.
+- The application may receive no final usage.
+- Retries or resumes may trigger new requests.
 
-Ghi trạng thái `usage_missing` hoặc `partial` thay vì tự suy ra usage cuối. Nếu cần ước lượng partial output, đánh dấu nguồn và phương pháp estimate rõ ràng.
+Record status as `usage_missing` or `partial` instead of inventing final usage. If partial output estimation is needed, clearly tag the source and estimation method.
 
-## 7. Trích xuất usage trong Spring AI
+## 7. Extracting Usage in Spring AI
 
-### 7.1. Đồng bộ với ChatResponse
+### 7.1. Synchronous Extraction from `ChatResponse`
 
-Ví dụ trích xuất metadata:
+Metadata extraction example:
 
 ~~~java
 import java.util.Optional;
@@ -384,13 +384,13 @@ public final class SpringAiUsageExtractor {
 }
 ~~~
 
-Giữ null cho trường không được provider báo cáo. Không tự thay bằng 0. Tên package và kiểu trả về usage có thể thay đổi giữa các phiên bản; điều chỉnh theo API thực tế của Spring AI BOM đang dùng.
+Preserve `null` for fields not reported by the provider. Never substitute `0`. Package names and usage return types can change across versions; adjust to the actual API in your Spring AI BOM.
 
-### 7.2. Gọi ChatClient và ghi usage
+### 7.2. Calling `ChatClient` and Recording Usage
 
 ~~~java
 ChatResponse response = chatClient.prompt()
-        .system("Trả lời ngắn gọn và dựa trên nguồn.")
+        .system("Answer concisely and based on sources.")
         .user(question)
         .call()
         .chatResponse();
@@ -403,11 +403,11 @@ usageExtractor.extract(response).ifPresent(usage ->
                 usage));
 ~~~
 
-Tên provider/model ở đây nên là alias cấu hình có tập giá trị hữu hạn. Không lấy tên model tùy ý từ input người dùng hoặc nhét request ID vào metric tag.
+Provider/model names here should be configured aliases from a bounded set of values. Never take arbitrary model names from user input or stuff request IDs into metric tags.
 
-### 7.3. Ghi usage vào Micrometer
+### 7.3. Recording Usage into Micrometer
 
-Ví dụ một counter theo hướng token:
+Example of a token-direction counter:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -453,66 +453,66 @@ public final class TokenUsageMetrics {
 }
 ~~~
 
-Micrometer có thể export meter này thành counter series, thường có hậu tố _total trong Prometheus. Chỉ dùng tags có cardinality hữu hạn như provider alias, model alias, operation và direction. Không dùng conversation ID, trace ID, prompt hash, user ID, tenant ID hoặc document ID làm metric tags.
+Micrometer can export this meter as a counter series, typically with a `_total` suffix in Prometheus. Use only low-cardinality tags such as provider alias, model alias, operation, and direction. Never use conversation ID, trace ID, prompt hash, user ID, tenant ID, or document ID as metric tags.
 
-Ví dụ chỉ ghi input/output. Nếu cần cached/reasoning/modality breakdown, tạo trường riêng sau khi xác minh semantics provider và bảo đảm không cộng nhóm con vào total lần nữa.
+This example only records input/output. If cached/reasoning/modality breakdowns are needed, create distinct fields after verifying provider semantics and ensure subsets are not added into totals again.
 
-### 7.4. Không ghi cùng usage ở nhiều tầng
+### 7.4. Do Not Record the Same Usage Across Multiple Layers
 
-Chọn một nơi làm owner ghi nhận usage cho mỗi model invocation:
+Pick one owner to record usage for each model invocation:
 
-- Service wrapper ghi một lần sau khi nhận response; hoặc
-- Observation handler chuyên biệt ghi một lần theo lifecycle; hoặc
-- Adapter/listener ghi usage theo provider response.
+- A service wrapper records once upon receiving the response; or
+- A dedicated Observation handler records once per lifecycle; or
+- An adapter/listener records usage per provider response.
 
-Nếu nhiều tầng cùng ghi counter, phải có idempotency/deduplication theo invocation key trong ledger. Metrics counter không tự biết hai lần increment có đại diện cùng một response hay không.
+If multiple layers increment counters, you must enforce idempotency/deduplication by invocation key in a ledger. Metric counters cannot automatically know whether two increments represent the same response.
 
-Không vừa increment usage trong response handler, vừa increment trong doOnNext cho cùng ChatResponse, vừa tổng hợp lại ở parent RAG span.
+Never increment usage inside a response handler, inside `doOnNext` for the same `ChatResponse`, and again in a parent RAG span.
 
-## 8. Tách logical run, model invocation và attempt
+## 8. Separating Logical Run, Model Invocation, and Attempt
 
-### 8.1. Ba cấp định danh
+### 8.1. Three Identifier Levels
 
-| Cấp | Ý nghĩa | Ví dụ |
+| Level | Meaning | Example |
 |---|---|---|
-| Logical run | Một tác vụ RAG/agent được đánh giá | Một câu hỏi người dùng |
-| Model invocation | Một lần gửi request đến một model endpoint | Query rewrite, answer generation |
-| Attempt | Một lần thử gửi invocation, bao gồm retry | Lần đầu timeout, lần hai thành công |
+| Logical run | An evaluated RAG/agent task | One user question |
+| Model invocation | One logical call to a model endpoint | Query rewrite, answer generation |
+| Attempt | One transmission try of an invocation, including retries | First timed out, second succeeded |
 
-Một logical run có thể có nhiều invocations; một invocation có thể có nhiều attempts. Usage nên gắn vào attempt/response thực tế rồi tổng hợp lên invocation và logical run theo chính sách.
+One logical run can have multiple invocations; one invocation can have multiple attempts. Usage should attach to the actual attempt/response and roll up to invocation and logical run according to policy.
 
-### 8.2. Ledger chi tiết
+### 8.2. Detailed Ledger
 
-Một bảng ledger có thể gồm:
+A ledger table can include:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| logical_run_ref | Opaque reference của lượt RAG/evaluation |
-| invocation_ref | Định danh một model call |
-| attempt_number | Số lần thử |
-| provider_request_ref | ID provider nếu có và được phép lưu |
-| provider/model | Model thực tế đã xử lý |
-| operation | rewrite, embedding, answer, tool_followup, rerank |
-| usage_source | provider, estimate, billing_export |
-| input/output/total | Usage theo semantics đã xác định |
-| cached/reasoning/modality | Chi tiết native nếu provider hỗ trợ |
-| status | success, timeout, error, cancelled, usage_missing |
-| timestamp | Thời điểm UTC của invocation/response |
-| price_version | Phiên bản bảng giá dùng để estimate cost |
+| `logical_run_ref` | Opaque reference of the RAG/evaluation run |
+| `invocation_ref` | Identifier for a single model call |
+| `attempt_number` | Attempt sequence number |
+| `provider_request_ref` | Provider ID if available and permitted to store |
+| `provider/model` | Actual model that processed the call |
+| `operation` | `rewrite`, `embedding`, `answer`, `tool_followup`, `rerank` |
+| `usage_source` | `provider`, `estimate`, `billing_export` |
+| `input/output/total` | Usage per defined semantics |
+| `cached/reasoning/modality` | Native breakdowns if supported by provider |
+| `status` | `success`, `timeout`, `error`, `cancelled`, `usage_missing` |
+| `timestamp` | UTC timestamp of invocation/response |
+| `price_version` | Pricing table version used to estimate cost |
 
-Ledger cần ACL, retention và redaction phù hợp. Không lưu raw prompt, retrieved documents hoặc tool arguments chỉ để đếm token.
+Ledgers require appropriate ACLs, retention, and redaction. Never store raw prompts, retrieved documents, or tool arguments solely to count tokens.
 
-### 8.3. Idempotency và duplicate response
+### 8.3. Idempotency and Duplicate Responses
 
-Nếu cùng một response được xử lý qua nhiều callback, cần khóa deduplication. Có thể dùng invocation reference + attempt number + provider request ID nếu các giá trị này ổn định và không nhạy cảm.
+If the same response passes through multiple callbacks, you need a deduplication key. You can use invocation reference + attempt number + provider request ID when these values are stable and non-sensitive.
 
-Đừng dùng trace ID làm idempotency key duy nhất nếu một trace có nhiều model invocations. Trace ID định danh toàn bộ trace, không phải một request tới model.
+Do not use Trace ID as the sole idempotency key when one trace contains multiple model invocations. Trace ID identifies the entire trace, not a single model request.
 
-Nếu provider không trả request ID, tạo invocation reference ở ứng dụng trước khi gửi. Khi retry, tạo attempt mới nhưng giữ cùng logical invocation reference hoặc liên kết theo model của hệ thống.
+If a provider returns no request ID, generate an invocation reference in the application before sending. On retry, create a new attempt while keeping the same logical invocation reference or linking them in your data model.
 
-### 8.4. Tổng hợp logical run
+### 8.4. Aggregating a Logical Run
 
-Ví dụ:
+Example:
 
 ~~~text
 logical_run R1
@@ -522,13 +522,13 @@ logical_run R1
   invocation tool-followup / attempt 1: 900 input + 80 output
 ~~~
 
-Tổng usage được provider xác nhận tối thiểu là các invocation có usage đã biết. Attempt timeout được đánh dấu unknown, không tự gán 0. Nếu provider billing export sau đó xác nhận attempt timeout đã được xử lý và tính phí, reconcile ledger bằng evidence đó.
+Minimum provider-confirmed usage is the sum of invocations with known usage. Timed-out attempts are marked `unknown`, never set to `0`. If a provider billing export later confirms the timed-out attempt was processed and billed, reconcile the ledger using that evidence.
 
-## 9. Đối chiếu token với chi phí
+## 9. Reconciling Tokens with Cost
 
-### 9.1. Token count không phải cost
+### 9.1. Token Count Is Not Cost
 
-Cost có thể được tính theo từng loại usage:
+Cost can be calculated by usage category:
 
 ~~~text
 estimated_cost =
@@ -538,51 +538,51 @@ estimated_cost =
   + modality_units * modality_price_per_unit
 ~~~
 
-Đây là công thức minh họa. Không cộng cached tokens thêm lần nữa nếu chúng đã nằm trong input_tokens; cần tách uncached/cached theo semantics bảng giá. Reasoning tokens cũng cần xác minh có nằm trong output price hay có mức riêng.
+This is an illustrative formula. Do not add cached tokens a second time if they are already included inside `input_tokens`; separate uncached vs. cached according to pricing sheet semantics. Reasoning tokens must also be verified as either included in output pricing or priced separately.
 
-### 9.2. Price version
+### 9.2. Price Version
 
-Giá model có thể thay đổi theo:
+Model pricing can change by:
 
-- Provider và model version.
-- Input/output/cached token tier.
-- Region hoặc endpoint.
+- Provider and model version.
+- Input/output/cached token tiers.
+- Region or endpoint.
 - Batch/realtime mode.
 - Context length tier.
-- Contract/discount/credits.
-- Thời điểm phát sinh usage.
+- Contracts/discounts/credits.
+- Effective date/time of usage.
 
-Khi ước lượng cost, lưu price_version hoặc effective date. Nếu dùng bảng giá hiện tại để tính lại usage cũ, kết quả có thể sai.
+When estimating cost, record `price_version` or effective date. Recomputing historical usage with today's price table can produce wrong results.
 
-### 9.3. Đối chiếu ba lớp
+### 9.3. Three-Layer Reconciliation
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Application usage | Ứng dụng ghi nhận bao nhiêu token cho từng invocation? |
-| Provider usage | Provider báo bao nhiêu usage cho request đã xử lý? |
-| Billing export | Provider tính bao nhiêu tiền/đơn vị trong chu kỳ? |
+| Application usage | How many tokens did the app record per invocation? |
+| Provider usage | How much usage did the provider report for processed requests? |
+| Billing export | How much did the provider charge in units/money over the billing period? |
 
-So sánh theo cùng model, project/tenant, thời gian và usage category. Billing có thể tổng hợp trễ hoặc áp dụng điều chỉnh; không kỳ vọng dashboard online khớp invoice tức thời.
+Compare within the same model, project/tenant, time range, and usage category. Billing exports may aggregate late or include adjustments; never expect online dashboards to match invoices instantaneously.
 
-## 10. Metrics và dashboard
+## 10. Metrics and Dashboards
 
-### 10.1. Metric names gợi ý
+### 10.1. Suggested Metric Names
 
-| Metric | Type | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| app.ai.tokens | Counter | Token input/output được ghi nhận |
-| app.ai.invocations | Counter | Số model invocations |
-| app.ai.usage.missing | Counter | Số response không có usage |
-| app.ai.usage.estimated | Counter | Số invocation chỉ có estimate |
-| app.ai.usage.discrepancy | DistributionSummary | Sai lệch estimate so với provider |
-| app.ai.retry.attempts | Counter | Số attempt retry |
-| app.ai.usage.reconciliation.delay | Timer | Thời gian chờ provider/billing reconciliation |
+| `app.ai.tokens` | Counter | Recorded input/output tokens |
+| `app.ai.invocations` | Counter | Number of model invocations |
+| `app.ai.usage.missing` | Counter | Responses missing usage |
+| `app.ai.usage.estimated` | Counter | Invocations with estimate only |
+| `app.ai.usage.discrepancy` | DistributionSummary | Divergence of estimate vs. provider |
+| `app.ai.retry.attempts` | Counter | Retry attempt count |
+| `app.ai.usage.reconciliation.delay` | Timer | Wait time for provider/billing reconciliation |
 
-Tên và kiểu metric cần thống nhất với registry conventions. Đừng ghi usage_missing bằng token=0; đó là trạng thái dữ liệu khác với usage thật bằng 0.
+Metric names and types must align with registry conventions. Never record `usage_missing` as `token=0`; missing data is a different state from genuinely zero tokens.
 
-### 10.2. PromQL token throughput
+### 10.2. PromQL Token Throughput
 
-Input tokens mỗi giây theo model:
+Input tokens per second by model:
 
 ~~~promql
 sum by (model) (
@@ -590,7 +590,7 @@ sum by (model) (
 )
 ~~~
 
-Output tokens mỗi giây:
+Output tokens per second:
 
 ~~~promql
 sum by (model) (
@@ -598,7 +598,7 @@ sum by (model) (
 )
 ~~~
 
-Token usage theo operation:
+Token usage by operation:
 
 ~~~promql
 sum by (operation, direction) (
@@ -606,11 +606,11 @@ sum by (operation, direction) (
 )
 ~~~
 
-Tên series thực tế phụ thuộc Micrometer Prometheus naming convention. Xác minh labels và suffix từ endpoint trước khi dùng query.
+Actual series names depend on Micrometer Prometheus naming conventions. Verify labels and suffixes from the endpoint before using queries.
 
-### 10.3. Tỷ lệ thiếu usage
+### 10.3. Missing Usage Rate
 
-Nếu có invocation counter và usage missing counter cùng scope:
+If an invocation counter and a usage-missing counter share the same scope:
 
 ~~~promql
 sum(rate(app_ai_usage_missing_total[15m]))
@@ -618,11 +618,11 @@ sum(rate(app_ai_usage_missing_total[15m]))
 sum(rate(app_ai_invocations_total[15m]))
 ~~~
 
-Đảm bảo cả hai counter đếm cùng đơn vị invocation và cùng cohort. Nếu usage missing được đếm theo response chunk còn invocations đếm theo logical run, tỷ lệ này không có ý nghĩa.
+Ensure both counters count the same invocation unit and cohort. If `usage_missing` is incremented per response chunk while `invocations` counts per logical run, the ratio is meaningless.
 
-### 10.4. Estimate discrepancy
+### 10.4. Estimate Discrepancy
 
-Có thể theo dõi sai lệch tương đối:
+You can track relative divergence:
 
 ~~~text
 relative_difference =
@@ -630,45 +630,45 @@ relative_difference =
   / max(provider_reported_input, 1)
 ~~~
 
-Phân tích theo model/provider/operation và tokenizer version. Không dùng một ngưỡng chung cho mọi model hoặc multimodal request. Giữ cả estimate và provider usage để có thể hiệu chỉnh estimator.
+Analyze by model/provider/operation and tokenizer version. Do not apply one blanket threshold across all models or multimodal requests. Keep both estimate and provider usage so the estimator can be calibrated.
 
-### 10.5. Dashboard nên chia nhóm
+### 10.5. Recommended Dashboard Groupings
 
-| Nhóm | Panels |
+| Group | Panels |
 |---|---|
 | Volume | Input/output tokens, invocation count, tokens per logical run |
 | Data quality | Usage missing, estimated-only, discrepancy distribution |
 | Execution | Attempts, retries, fallback, tool calls, streaming cancellations |
 | Cost | Estimated cost by model/operation/price version |
-| Provider reconciliation | Provider usage vs application usage vs billing export |
+| Provider reconciliation | Provider usage vs. application usage vs. billing export |
 | RAG evaluation | Tokens per answer, context tokens, Recall@K, relevance, latency |
 
-Metrics tổng hợp không đủ để điều tra một run cụ thể. Dùng ledger/evaluation evidence có quyền truy cập phù hợp để drill down bằng opaque reference.
+Aggregate metrics alone are insufficient to investigate a specific run. Use an access-controlled ledger/evaluation evidence store to drill down by opaque reference.
 
-## 11. Nguyên nhân tính trùng token
+## 11. Causes of Double-Counting Tokens
 
-### 11.1. Đếm cùng response ở nhiều tầng
+### 11.1. Counting the Same Response at Multiple Layers
 
-Một response có thể được ghi ở:
+A response can be recorded in:
 
-- ChatModel service wrapper.
-- ChatClient advisor.
+- `ChatModel` service wrapper.
+- `ChatClient` advisor.
 - Observation handler.
 - Listener/callback.
 - Streaming finalizer.
 - Parent RAG aggregation.
 
-Nếu tất cả cùng increment counter, token bị nhân lên. Chọn một owner cho mỗi invocation và chỉ aggregate parent từ ledger, không ghi lại usage của child thành một invocation mới.
+If all of them increment the counter, tokens get multiplied. Pick a single owner per invocation and aggregate parents only from the ledger rather than re-recording child usage as a new invocation.
 
-### 11.2. Cộng mọi streaming chunk
+### 11.2. Summing Every Streaming Chunk
 
-Nếu mỗi chunk mang cumulative usage, cộng tất cả chunk sẽ tính lặp. Nếu chunk chỉ mang delta usage, phải cộng delta. Nếu chỉ final chunk mang usage, chỉ ghi final usage.
+If every chunk carries cumulative usage, summing all chunks double-counts. If chunks carry delta usage, deltas must be summed. If only the final chunk carries usage, record only final usage.
 
-Đừng giả định semantics; lưu fixture response của provider ở test và kiểm tra adapter mapping.
+Never assume semantics; save provider response fixtures in tests and verify adapter mapping.
 
-### 11.3. Cộng total cùng input và output
+### 11.3. Adding `total` Together with `input` and `output`
 
-Ví dụ:
+Example:
 
 ~~~text
 input_tokens  = 1,000
@@ -676,188 +676,188 @@ output_tokens =   200
 total_tokens  = 1,200
 ~~~
 
-Nếu total đã bằng input + output, không cộng cả ba thành 2.400. total_tokens thường là tổng được provider báo cáo; input/output là thành phần. Có thể có trường hợp provider định nghĩa thêm nhóm token, nên vẫn phải theo semantics cụ thể.
+When `total` already equals `input + output`, never sum all three to 2,400. `total_tokens` is usually the provider-reported sum; `input`/`output` are components. Providers may occasionally define additional token categories, so always follow exact semantics.
 
-### 11.4. Cộng cached/reasoning tokens lần hai
+### 11.4. Adding Cached/Reasoning Tokens a Second Time
 
-Nếu cached tokens là subset của input và reasoning là subset của completion, cộng chúng vào tổng một lần nữa sẽ double count. Lưu detail để phân tích giá, nhưng đánh dấu quan hệ included_in hoặc semantics tương đương.
+If cached tokens are a subset of input and reasoning tokens are a subset of completion, adding them onto the total again double-counts. Store details for pricing breakdowns, yet mark `included_in` or equivalent inclusion semantics.
 
-### 11.5. Cộng estimate và provider usage
+### 11.5. Adding Estimates and Provider Usage Together
 
-Không cộng tokenizer estimate với provider usage cho cùng invocation. Estimate là dự đoán, provider usage là kết quả đo. Có thể lưu cả hai để tính sai lệch, nhưng tổng token thực tế chỉ dùng một nguồn theo policy.
+Never sum a tokenizer estimate with provider usage for the same invocation. Estimates are predictions; provider usage is the measurement. You can store both to track discrepancy, but actual token totals must use one source per policy.
 
-### 11.6. Retry/fallback không phải duplicate
+### 11.6. Retries/Fallbacks Are Not Instrumentation Duplicates
 
-Hai attempt thực sự được provider xử lý có thể tiêu thụ hai lần usage. Đây là usage phát sinh thật, không phải duplicate do instrumentation. Phải giữ attempt riêng để phân biệt retry cost với lỗi ghi trùng.
+Two attempts actually processed by the provider can consume twice the usage. That is real incurred usage, not an instrumentation duplicate. Keep attempts separate so retry cost is distinguished from double-recording bugs.
 
-## 12. Bảo đảm chất lượng dữ liệu usage
+## 12. Ensuring Usage Data Quality
 
 ### 12.1. Invariants
 
-Với usage thông thường, có thể kiểm tra:
+For typical usage, you can check:
 
-- Token counts không âm.
-- Provider/model/operation có giá trị hợp lệ.
-- Mỗi invocation/attempt có tối đa một authoritative usage snapshot, trừ protocol incremental đã định nghĩa.
-- Total và component counts tuân theo semantics provider.
-- Usage source được ghi rõ.
-- Missing không bị chuyển thành zero.
-- Logical run aggregate không cộng lặp parent và child records.
-- Retry attempts được tách riêng.
-- Token units của text, image, audio và video không bị trộn.
+- Token counts are non-negative.
+- Provider/model/operation have valid values.
+- Each invocation/attempt has at most one authoritative usage snapshot, except under a defined incremental protocol.
+- Totals and component counts follow provider semantics.
+- Usage source is explicitly recorded.
+- Missing values are not converted to zero.
+- Logical run aggregates do not double-count parent and child records.
+- Retry attempts are kept separate.
+- Units for text, image, audio, and video tokens are never mixed.
 
-Không ép total = input + output cho mọi provider nếu usage có reasoning/cached/modality categories với semantics riêng. Nếu kiểm tra invariant, phải cấu hình theo model/provider schema.
+Do not enforce `total = input + output` across every provider if usage includes reasoning/cached/modality categories with separate semantics. Configure invariants per model/provider schema.
 
-### 12.2. Kiểm thử fixtures
+### 12.2. Fixture Testing
 
-Tạo fixtures cho:
+Build fixtures for:
 
-1. Đồng bộ response có đầy đủ prompt/completion/total.
-2. Response thiếu usage.
-3. Usage chỉ có prompt hoặc chỉ completion.
-4. Cached tokens là subset của input.
-5. Reasoning detail nằm trong completion.
-6. Streaming chỉ có usage ở final event.
-7. Streaming gửi cumulative usage nhiều lần.
-8. Streaming gửi delta usage.
-9. Stream bị cancel trước final event.
-10. Retry timeout rồi success.
-11. Fallback sang model khác.
-12. Tool call và follow-up invocation.
+1. Synchronous response with full prompt/completion/total.
+2. Response missing usage.
+3. Usage with only prompt or only completion.
+4. Cached tokens as a subset of input.
+5. Reasoning detail included in completion.
+6. Streaming with usage only in final event.
+7. Streaming sending repeated cumulative usage.
+8. Streaming sending delta usage.
+9. Stream cancelled before final event.
+10. Retry timeout followed by success.
+11. Fallback to another model.
+12. Tool call and follow-up invocation.
 
-Fixture phải phản ánh payload/semantics adapter thực tế. Không tự tạo giả định rằng mọi provider gửi cùng schema.
+Fixtures must reflect actual adapter payloads/semantics. Never assume every provider emits the same schema.
 
-### 12.3. Kiểm tra idempotency
+### 12.3. Idempotency Testing
 
-Gửi cùng một usage event qua consumer hai lần trong test và xác minh ledger chỉ lưu một authoritative record cho cùng invocation/attempt. Nếu metrics counter không thể rollback, hãy phát metrics sau khi ledger đã chấp nhận record hoặc dùng một pipeline aggregation idempotent.
+Send the same usage event through the consumer twice in a test and verify the ledger stores only one authoritative record for the same invocation/attempt. If metric counters cannot roll back, emit metrics only after the ledger accepts the record or use an idempotent aggregation pipeline.
 
-Không tạo deduplication key bằng prompt hash; prompt có thể nhạy cảm và hai invocation hợp lệ có prompt giống nhau.
+Do not construct deduplication keys from prompt hashes; prompts may be sensitive and two legitimate invocations can share the exact same prompt.
 
-## 13. Runbook chẩn đoán theo thứ tự
+## 13. Ordered Diagnostic Runbook
 
-1. **Xác định cấp đo:** logical run, model invocation hay attempt?
-2. **Xác định nguồn:** tokenizer estimate, Spring AI usage metadata, provider usage API hay billing export?
-3. **Kiểm tra response đồng bộ:** usage có null không, field nào có giá trị?
-4. **Kiểm tra prompt thực tế:** system, user, history, advisor, RAG context, tool schema và structured output.
-5. **Kiểm tra model/tokenizer:** alias/version, tokenizer version và multimodal support.
-6. **Kiểm tra streaming:** final usage event, cumulative/delta semantics, cancellation và mapping sang ChatResponse.
-7. **Kiểm tra invocation graph:** rewrite, embedding, answer, tool loop, retry và fallback.
-8. **Kiểm tra double counting:** response handler, listener, observation, chunk consumer và parent aggregation.
-9. **Kiểm tra total/detail semantics:** cached/reasoning/modality có phải subset hay cộng thêm?
-10. **Đối chiếu provider:** request reference, model thực tế, usage và thời gian UTC.
-11. **Đối chiếu billing:** price version, usage category, project/tenant và chu kỳ invoice.
-12. **Thêm fixture/regression test:** giữ nguyên các trường hợp đã phát hiện.
+1. **Identify measurement level:** logical run, model invocation, or attempt?
+2. **Identify source:** tokenizer estimate, Spring AI usage metadata, provider usage API, or billing export?
+3. **Check synchronous response:** is usage `null`, and which fields are populated?
+4. **Check the actual prompt:** system, user, history, advisors, RAG context, tool schemas, and structured output.
+5. **Check model/tokenizer:** alias/version, tokenizer version, and multimodal support.
+6. **Check streaming:** final usage event, cumulative/delta semantics, cancellation, and mapping to `ChatResponse`.
+7. **Check invocation graph:** rewrite, embedding, answer, tool loop, retry, and fallback.
+8. **Check double counting:** response handler, listener, observation, chunk consumer, and parent aggregation.
+9. **Check total/detail semantics:** are cached/reasoning/modality subsets or additive?
+10. **Reconcile with provider:** request reference, actual model, usage, and UTC timestamp.
+11. **Reconcile with billing:** price version, usage category, project/tenant, and invoice period.
+12. **Add fixture/regression tests:** preserve every discovered edge case.
 
-### 13.1. Ma trận triệu chứng
+### 13.1. Symptom Matrix
 
-| Triệu chứng | Nguyên nhân có khả năng | Bằng chứng cần xem |
+| Symptom | Likely Cause | Evidence to Inspect |
 |---|---|---|
-| App estimate thấp hơn provider | Bỏ system/history/RAG/tool schema hoặc tokenizer lệch | Rendered request, tokenizer/model version |
-| Provider usage null | Adapter/endpoint không hỗ trợ, stream thiếu final usage | Response metadata, provider options, terminal event |
-| Streaming count bằng 0 | Chỉ lấy content, bỏ ChatResponse metadata | Stream type và final usage event |
-| Token count tăng theo số chunk | Cộng cumulative snapshot hoặc đếm chunk như token | Chunk fixture và usage semantics |
-| Token count gần gấp đôi sau thêm listener | Hai tầng ghi cùng invocation | Listener registration, response handler, metric owner |
-| Total bằng input+output nhưng dashboard gấp đôi | Cộng total với components | Aggregation formula |
-| RAG run có token thấp bất thường | Bỏ query rewrite/tool follow-up/embedding hoặc context | Invocation graph và operation ledger |
-| Retry làm cost tăng | Provider đã xử lý attempt trước dù client timeout | Attempt IDs, provider request usage |
-| Embedding cost không nằm trong RAG cost | Đang đo ChatModel riêng | Embedding usage và cost scope |
-| Cached token làm total tăng bất thường | Cached usage bị cộng thêm dù là subset | Provider usage schema |
-| Model fallback có sai lệch lớn | Dùng tokenizer/price của model ban đầu | Actual model per attempt |
-| Billing khác provider response usage | Pricing tier, delayed billing, modality hoặc adjustment | Billing export và price version |
-| Request thứ hai ghi usage request đầu | Mutable accumulator/callback state bị dùng chung | Concurrency test, invocation key |
+| App estimate lower than provider | Omitted system/history/RAG/tool schema or mismatched tokenizer | Rendered request, tokenizer/model version |
+| Provider usage is `null` | Unsupported adapter/endpoint, stream missing final usage | Response metadata, provider options, terminal event |
+| Streaming count is 0 | Reading content only, discarding `ChatResponse` metadata | Stream type and final usage event |
+| Token count grows with chunk count | Summing cumulative snapshots or counting chunks as tokens | Chunk fixtures and usage semantics |
+| Token count nearly doubles after adding listener | Two layers recording the same invocation | Listener registration, response handler, metric owner |
+| Total equals input+output, dashboard shows double | Summing total together with components | Aggregation formula |
+| RAG run shows abnormally low tokens | Omitting query rewrite/tool follow-up/embedding or context | Invocation graph and operation ledger |
+| Retries drive up cost | Provider processed earlier attempt despite client timeout | Attempt IDs, provider request usage |
+| Embedding cost missing from RAG cost | Measuring `ChatModel` alone | Embedding usage and cost scope |
+| Cached tokens inflate total unexpectedly | Cached usage added on top despite being a subset | Provider usage schema |
+| Large error during model fallback | Using initial model's tokenizer/pricing | Actual model per attempt |
+| Billing differs from provider response usage | Pricing tiers, delayed billing, modality, or adjustments | Billing export and price version |
+| Second request records first request's usage | Shared mutable accumulator/callback state | Concurrency test, invocation key |
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-1. **Dùng số từ/ký tự làm token count chính xác.** Tokenizer phụ thuộc model và serialization.
-2. **Chỉ đếm user message.** System, history, RAG context và tool schema cũng có thể được gửi.
-3. **Coi estimate là provider usage.** Hai nguồn có mục đích khác nhau.
-4. **Biến usage null thành 0.** Không có dữ liệu không đồng nghĩa không tiêu thụ token.
-5. **Chỉ đọc content trong streaming.** Metadata/final usage event có thể bị bỏ.
-6. **Cộng mọi usage snapshot ở từng chunk.** Cumulative usage sẽ bị cộng lặp.
-7. **Cộng total với input và output.** Total thường đã bao gồm các thành phần.
-8. **Cộng cached/reasoning detail lần nữa.** Các trường này có thể là subset.
-9. **Bỏ qua retry/fallback.** Một logical run có thể tạo nhiều provider requests có phí.
-10. **Gộp embedding vào ChatModel usage.** Đây là operation/model usage riêng.
-11. **Coi tool execution là token usage.** Tool chỉ tiêu thụ model tokens khi nội dung được gửi/sinh bởi model.
-12. **Ghi usage ở nhiều listener.** Cùng response có thể increment counter nhiều lần.
-13. **Gắn run ID hoặc prompt hash vào metric labels.** Cardinality và privacy tăng mạnh.
-14. **So sánh hai cửa sổ thời gian khác nhau.** Counter và provider reports cần cùng scope/time window.
-15. **Dùng giá hiện tại để tính lại cost lịch sử.** Cần price version/effective date.
-16. **Coi timeout client là provider không tính phí.** Request có thể đã được xử lý.
-17. **Ép total bằng input + output cho mọi modality/model.** Usage schema có thể có semantics khác.
+1. **Using word/character counts as exact token counts.** Tokenizers depend on the model and serialization.
+2. **Counting only the user message.** System, history, RAG context, and tool schemas may also be sent.
+3. **Treating estimates as provider usage.** The two sources serve different purposes.
+4. **Turning `null` usage into `0`.** Missing data does not mean zero tokens consumed.
+5. **Reading only content during streaming.** Metadata/final usage events can be lost.
+6. **Summing every usage snapshot on every chunk.** Cumulative usage gets double-counted.
+7. **Adding `total` together with `input` and `output`.** `total` usually already includes the components.
+8. **Adding cached/reasoning breakdowns again.** These fields may be subsets.
+9. **Ignoring retries/fallbacks.** One logical run can generate multiple billable provider requests.
+10. **Merging embedding into `ChatModel` usage.** These are separate operations/models.
+11. **Treating tool execution itself as token usage.** Tools only consume model tokens for content sent to or generated by the model.
+12. **Recording usage in multiple listeners.** The same response can increment counters multiple times.
+13. **Attaching run IDs or prompt hashes to metric labels.** Cardinality and privacy risk spike.
+14. **Comparing mismatched time windows.** Counters and provider reports must share the same scope/time window.
+15. **Using current prices to recompute historical cost.** `price_version`/effective dates are required.
+16. **Assuming a client timeout means the provider did not charge.** The request may still have been processed.
+17. **Enforcing `total = input + output` for all modalities/models.** Usage schemas may have distinct semantics.
 
-## 15. Bài thực hành tự luyện
+## 15. Self-Practice Exercise
 
-**Bối cảnh:** Dashboard ghi một logical RAG run có 2.400 tokens. Provider usage cho answer call là 3.100 tokens. Sau khi bật streaming và thêm usage listener, dashboard tăng lên khoảng 6.000 tokens. Run có query rewrite, retrieval embedding, tool call và một lần retry.
+**Scenario:** A dashboard records a logical RAG run at 2,400 tokens. Provider usage for the answer call is 3,100 tokens. After enabling streaming and adding a usage listener, the dashboard jumps to around 6,000 tokens. The run includes query rewriting, retrieval embedding, a tool call, and one retry.
 
-Yêu cầu:
+Tasks:
 
-1. Lập invocation graph cho query rewrite, embedding, answer, tool call và follow-up.
-2. Ghi logical run reference, invocation reference và attempt number riêng.
-3. Lấy ChatResponse usage metadata cho call đồng bộ và đánh dấu field null.
-4. Với streaming, giữ ChatResponse stream và kiểm tra final usage event/cumulative semantics.
-5. So sánh estimate trên prompt đã render với provider-reported input usage.
-6. Đếm system prompt, chat history, retrieved context, tool schema và structured output.
-7. Tách embedding usage khỏi ChatModel usage.
-8. Kiểm tra retry attempt có được provider xử lý dù client timeout không.
-9. Tìm listener/service wrapper đang ghi cùng một response nhiều lần.
-10. Kiểm tra total, input/output, cached/reasoning có bị cộng lặp không.
-11. Ghi metrics bằng tags hữu hạn; lưu drill-down trong ledger có ACL.
-12. Đối chiếu provider usage và billing export theo model, price version và thời gian.
-13. Viết fixtures cho missing usage, streaming final event, cumulative usage và retry.
-14. Kiểm tra logical run total không cộng lại parent và child records.
+1. Build the invocation graph for query rewrite, embedding, answer, tool call, and follow-up.
+2. Record logical run reference, invocation reference, and attempt number separately.
+3. Extract `ChatResponse` usage metadata for synchronous calls and preserve `null` for missing fields.
+4. For streaming, keep the `ChatResponse` stream and verify final usage event/cumulative semantics.
+5. Compare an estimate on the rendered prompt against provider-reported input usage.
+6. Account for system prompt, chat history, retrieved context, tool schemas, and structured output.
+7. Separate embedding usage from `ChatModel` usage.
+8. Check whether the retry attempt was processed by the provider despite the client timeout.
+9. Find any listener/service wrapper recording the same response multiple times.
+10. Check whether total, input/output, or cached/reasoning are being summed multiple times.
+11. Record metrics with bounded tags; store drill-downs in an ACL-protected ledger.
+12. Reconcile provider usage and billing exports by model, price version, and time range.
+13. Write fixtures for missing usage, streaming final events, cumulative usage, and retries.
+14. Verify the logical run total does not double-count parent and child records.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-- Tokenizer estimate, provider usage và billing usage khác nhau thế nào?
-- Vì sao chỉ đếm user message làm input token thấp hơn provider?
-- Tool schema và tool result được tính ở invocation nào?
-- Cached tokens có nên cộng thêm vào input total không?
-- Khi reasoning tokens là subset của completion, làm sao tránh double count?
-- Vì sao usage có thể không xuất hiện trong content chunk?
-- Cần làm gì nếu stream bị cancel trước final usage event?
-- Một timeout retry có thể vẫn bị provider tính phí không?
-- Vì sao một logical run cần nhiều invocation records?
-- Làm thế nào phân biệt duplicate instrumentation với hai attempts thật?
+- How do tokenizer estimates, provider usage, and billing usage differ?
+- Why does counting only the user message yield lower input tokens than the provider?
+- On which invocations are tool schemas and tool results counted?
+- Should cached tokens be added on top of input total?
+- When reasoning tokens are a subset of completion, how do you avoid double counting?
+- Why might usage not appear in content chunks?
+- What should you do if a stream is cancelled before the final usage event?
+- Can a timed-out retry still be billed by the provider?
+- Why does one logical run need multiple invocation records?
+- How do you distinguish duplicate instrumentation from two real attempts?
 
-## 16. Checklist triển khai
+## 16. Deployment Checklist
 
-- [ ] Mỗi usage record xác định source: provider, estimate hoặc billing export.
-- [ ] Phân biệt logical run, model invocation và attempt.
-- [ ] Lưu provider/model/operation thực tế của từng invocation.
-- [ ] Đọc ChatResponse metadata usage và giữ null cho trường thiếu.
-- [ ] Không dùng estimate làm authoritative billing usage.
-- [ ] Estimate trên prompt đã render, gồm system/history/RAG/tool schema khi có.
-- [ ] Tokenizer khớp model/version hoặc ghi rõ estimate confidence.
-- [ ] Streaming giữ ChatResponse metadata và xử lý final/delta/cumulative usage theo provider semantics.
-- [ ] Cancel/partial stream được đánh dấu usage_missing/partial thay vì 0.
-- [ ] Embedding usage được đo riêng với ChatModel usage.
-- [ ] Retry/fallback/tool loops được lưu thành invocations/attempts riêng.
-- [ ] Chỉ có một owner ghi usage cho mỗi invocation hoặc có deduplication.
-- [ ] Total không bị cộng lại với input/output.
-- [ ] Cached/reasoning/modality detail có semantics bao hàm rõ ràng.
-- [ ] Metrics tags có cardinality thấp; không chứa prompt/user/tenant/run/trace ID.
-- [ ] Ledger có ACL, retention và redaction phù hợp.
-- [ ] Dashboard so cùng scope, model, operation và time window.
-- [ ] Cost estimate lưu price version và được reconcile với billing export.
-- [ ] Có fixtures cho sync, streaming, missing usage, retries, fallback và tool loop.
-- [ ] Có cảnh báo khi usage missing/discrepancy tăng bất thường.
+- [ ] Every usage record identifies its source: `provider`, `estimate`, or `billing_export`.
+- [ ] Logical run, model invocation, and attempt are kept distinct.
+- [ ] Actual provider/model/operation are recorded for every invocation.
+- [ ] `ChatResponse` metadata usage is read and `null` is preserved for missing fields.
+- [ ] Estimates are never treated as authoritative billing usage.
+- [ ] Estimates run on the rendered prompt, including system/history/RAG/tool schemas when present.
+- [ ] Tokenizers match model/version or estimate confidence is explicitly recorded.
+- [ ] Streaming preserves `ChatResponse` metadata and handles final/delta/cumulative usage per provider semantics.
+- [ ] Cancelled/partial streams are marked `usage_missing`/`partial` rather than `0`.
+- [ ] Embedding usage is measured separately from `ChatModel` usage.
+- [ ] Retries/fallbacks/tool loops are stored as separate invocations/attempts.
+- [ ] Only a single owner records usage per invocation, or deduplication is enforced.
+- [ ] Totals are never added together with input/output components.
+- [ ] Cached/reasoning/modality breakdowns have clear inclusion semantics.
+- [ ] Metric tags have low cardinality and never contain prompts/user/tenant/run/trace IDs.
+- [ ] Ledgers have appropriate ACLs, retention, and redaction.
+- [ ] Dashboards compare identical scope, model, operation, and time windows.
+- [ ] Cost estimates store `price_version` and are reconciled with billing exports.
+- [ ] Fixtures exist for sync, streaming, missing usage, retries, fallbacks, and tool loops.
+- [ ] Alerts exist for abnormal spikes in missing usage or discrepancies.
 
-## Tổng kết
+## Summary
 
-Token thiếu, khác nhau hoặc bị tính trùng thường xuất phát từ việc trộn ba nguồn: tokenizer estimate, provider-reported usage và billing. Estimate có ích cho preflight nhưng có thể bỏ sót system prompt, history, RAG context, tool schema, multimodal payload hoặc khác tokenizer. Provider usage phù hợp để đối chiếu invocation nếu adapter/endpoint trả đủ metadata. Billing export là căn cứ cuối cùng cho chi phí theo price rules và chu kỳ của provider.
+Missing, discrepant, or double-counted tokens usually result from conflating three sources: tokenizer estimates, provider-reported usage, and billing. Estimates help with preflight checks but can omit system prompts, history, RAG context, tool schemas, multimodal payloads, or differ in tokenizer. Provider usage is best suited for reconciling invocations when adapters/endpoints return full metadata. Billing exports are the final authority for cost under provider pricing rules and cycles.
 
-Trong Spring AI, hãy đọc usage từ ChatResponse metadata khi có, giữ null cho trường không được cung cấp và xử lý streaming ở cấp ChatResponse/final usage event thay vì chỉ lấy content. Tách logical run, model invocation và attempt để phản ánh query rewrite, embedding, tool loop, retry và fallback. Chọn một owner ghi usage cho mỗi invocation; không cộng cumulative chunks, total với input/output hoặc cached/reasoning subsets lần hai. Cuối cùng, dùng metrics có cardinality thấp và ledger có kiểm soát truy cập để đối chiếu provider usage, estimate và billing theo cùng model, thời gian và price version.
+In Spring AI, read usage from `ChatResponse` metadata when available, preserve `null` for unprovided fields, and process streaming at the `ChatResponse`/final usage event level rather than extracting content alone. Separate logical runs, model invocations, and attempts to reflect query rewriting, embeddings, tool loops, retries, and fallbacks. Assign a single owner to record usage per invocation; never sum cumulative chunks, totals with input/output, or cached/reasoning subsets twice. Finally, use low-cardinality metrics and an access-controlled ledger to reconcile provider usage, estimates, and billing across the same model, time range, and price version.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Chat Models](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): ChatResponse, metadata và usage.
-- [Spring AI — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): ChatClient call/streaming APIs.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): metrics và observations của ChatClient/ChatModel/EmbeddingModel.
-- [Spring AI — Embedding Models](https://docs.spring.io/spring-ai/reference/api/embeddings.html): embedding API và response metadata.
-- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counter semantics và rate aggregation.
-- [Micrometer — Meter Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): meter registration và registry behavior.
-- [OpenTelemetry — GenAI Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/): attributes cho model, operation và token usage.
-- [OpenAI API — Usage](https://platform.openai.com/docs/guides/usage): provider usage reporting và cách đọc usage theo API.
-- [OpenAI API — Pricing](https://openai.com/api/pricing/): pricing theo model và usage category.
-- [tiktoken](https://github.com/openai/tiktoken): tokenizer và giới hạn của token estimation theo encoding/model.
+- [Spring AI — Chat Models](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatResponse`, metadata, and usage.
+- [Spring AI — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient` call/streaming APIs.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): metrics and observations for `ChatClient`/`ChatModel`/`EmbeddingModel`.
+- [Spring AI — Embedding Models](https://docs.spring.io/spring-ai/reference/api/embeddings.html): embedding API and response metadata.
+- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counter semantics and rate aggregation.
+- [Micrometer — Meter Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): meter registration and registry behavior.
+- [OpenTelemetry — GenAI Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/): attributes for models, operations, and token usage.
+- [OpenAI API — Usage](https://platform.openai.com/docs/guides/usage): provider usage reporting and reading API usage.
+- [OpenAI API — Pricing](https://openai.com/api/pricing/): pricing by model and usage category.
+- [tiktoken](https://github.com/openai/tiktoken): tokenizer and limitations of token estimation by encoding/model.

@@ -1,95 +1,95 @@
-# Phân biệt kiểm thử chính sách phân quyền với kiểm thử cơ chế xác thực
+# Separating Authorization Policy Tests from Authentication Mechanism Tests
 
-> **Chương:** Chiến lược kiểm thử  
-> **Module:** `SPRING_SECURITY_TESTING` — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Nội dung sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập.
+> **Chapter:** Testing Strategies  
+> **Module:** `SPRING_SECURITY_TESTING` — verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. Content uses `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mock JWT/OAuth2/OIDC.
 
-## 1. Hai câu hỏi bảo mật khác nhau
+## 1. Two Distinct Security Questions
 
-Khi một request đến endpoint được bảo vệ, ứng dụng phải trả lời hai câu hỏi theo thứ tự logic:
+When a request arrives at a protected endpoint, the application must answer two questions in logical order:
 
-1. **Authentication — xác thực:** request đại diện cho ai? Bằng chứng danh tính có hợp lệ không?
-2. **Authorization — phân quyền:** principal đã được xác thực có được thực hiện hành động này trên tài nguyên cụ thể không?
+1. **Authentication:** who does this request represent? Is the identity proof valid?
+2. **Authorization:** is the authenticated principal permitted to perform this action on this specific resource?
 
-Ví dụ ứng dụng quản lý báo cáo:
+Example from a reporting application:
 
-- Người dùng gửi username/password đúng. Authentication provider xác minh credentials và tạo một `Authentication` đại diện cho người dùng `an`.
-- Người dùng `an` có authority `REPORT_READ`. Authorization policy cho phép `GET /api/reports`.
-- Người dùng `binh` cũng đăng nhập thành công nhưng chỉ có `ORDER_READ`. Cùng request đó bị từ chối vì thiếu `REPORT_READ`.
-- Người không gửi credentials không có principal đã xác thực nên không thể đi đến quyết định “có quyền đọc báo cáo hay không”.
-- Người gửi password sai không được coi là `an`, dù tài khoản `an` có quyền đọc báo cáo.
+- A user submits a valid username/password. The authentication provider verifies credentials and creates an `Authentication` representing user `an`.
+- User `an` holds authority `REPORT_READ`. The authorization policy permits `GET /api/reports`.
+- User `binh` also logs in successfully, yet holds only `ORDER_READ`. The exact same request is denied due to lacking `REPORT_READ`.
+- Someone who sends no credentials has no authenticated principal, so evaluation never reaches “are they allowed to read reports?”.
+- Someone who sends a wrong password is not treated as `an`, even though account `an` has permission to read reports.
 
-**Authentication xác lập danh tính đã được chấp nhận; authorization quyết định danh tính ấy được làm gì.** Hai khâu có liên quan chặt chẽ nhưng cần những bộ test khác nhau.
+**Authentication establishes an accepted identity; authorization decides what that identity may do.** The two steps are closely related yet require different test suites.
 
-### Luồng quyết định khái quát
+### Conceptual Decision Flow
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B{"Có credentials hoặc danh tính từ context?"}
-    B -- "Không" --> C["Anonymous / entry point"]
-    B -- "Có" --> D["Authentication mechanism"]
-    D --> E{"Credentials hợp lệ?"}
-    E -- "Không" --> F["Authentication failure"]
-    E -- "Có" --> G["Authenticated principal"]
+    A["HTTP request"] --> B{"Credentials or context identity present?"}
+    B -- "No" --> C["Anonymous / entry point"]
+    B -- "Yes" --> D["Authentication mechanism"]
+    D --> E{"Credentials valid?"}
+    E -- "No" --> F["Authentication failure"]
+    E -- "Yes" --> G["Authenticated principal"]
     G --> H["Authorization policy"]
-    H --> I{"Đủ quyền với hành động và tài nguyên?"}
-    I -- "Không" --> J["Access denied"]
-    I -- "Có" --> K["Cho phép xử lý"]
+    H --> I{"Sufficient permission for action and resource?"}
+    I -- "No" --> J["Access denied"]
+    I -- "Yes" --> K["Allow processing"]
 ```
 
-Sơ đồ là mô hình khái niệm. Một endpoint công khai có thể cho anonymous đi tiếp; CSRF filter hoặc các bộ lọc bảo vệ request khác có thể từ chối trước khi authorization rule được đánh giá. Vì vậy, test phải xác định **cơ chế nào đang được kiểm tra**.
+This diagram is a conceptual model. A public endpoint may let anonymous callers proceed; the CSRF filter or other request-protection filters may reject before authorization rules are evaluated. Therefore, tests must clarify **which mechanism is under test**.
 
-## 2. Phân biệt bằng đầu vào và bằng chứng
+## 2. Distinguishing by Inputs and Evidence
 
-| Tiêu chí | Kiểm thử authentication | Kiểm thử authorization |
+| Criterion | Authentication Testing | Authorization Testing |
 |---|---|---|
-| Câu hỏi | Credentials/danh tính có hợp lệ không? | Principal có được phép hành động không? |
-| Đầu vào quan trọng | Password, Basic header, session, Bearer token, OAuth2/OIDC response | `Authentication` đã được chấp nhận, authorities, claims, resource, action, context |
-| Thành phần thường cần chạy thật | Authentication filter/provider, `PasswordEncoder`, `UserDetailsService`, decoder/validator hoặc login flow | Request authorization matcher, method-security interceptor, policy owner/tenant |
-| Có thể giả lập | DB user store hoặc IdP/JWKS ở ranh giới ngoài nếu không phải mục tiêu | Principal/`SecurityContext`/JWT đã xác thực để cô lập policy |
-| Kết quả thường quan sát | Authentication success/failure, challenge/redirect, session/token được tạo hoặc không | `200`/`403`/`404` theo policy, dữ liệu có/không được truy cập |
-| Helper phù hợp | `httpBasic()` gửi credentials; login request thật; Bearer header qua decoder | `@WithMockUser`, `user()`, `mockUser()`, `jwt()`, `mockJwt()` |
-| Không tự chứng minh | Một request ẩn danh bị `401` không chứng minh password encoder đúng | Một principal giả có quyền đọc không chứng minh password/token được xác minh thật |
+| Question | Are credentials/identity proof valid? | Is the principal permitted to act? |
+| Key inputs | Password, Basic header, session, Bearer token, OAuth2/OIDC response | Accepted `Authentication`, authorities, claims, resource, action, context |
+| Components usually kept real | Authentication filter/provider, `PasswordEncoder`, `UserDetailsService`, decoder/validator, or login flow | Request authorization matchers, method-security interceptor, owner/tenant policy |
+| What can be mocked | User store DB or external boundary IdP/JWKS when not the target | Principal/`SecurityContext`/already-authenticated JWT to isolate policy |
+| Commonly observed outcomes | Authentication success/failure, challenge/redirect, session/token issued or not | `200`/`403`/`404` per policy, data accessed or blocked |
+| Suitable helpers | `httpBasic()` sending credentials; real login requests; Bearer header through decoder | `@WithMockUser`, `user()`, `mockUser()`, `jwt()`, `mockJwt()` |
+| Cannot prove by itself | An anonymous `401` does not prove the password encoder is right | A mock principal with read permission does not prove passwords/tokens are really verified |
 
-**Một HTTP status có thể giống nhau nhưng bằng chứng khác nhau.** Request không credentials và request password sai đều thường nhận `401` trong API Basic. Request đã xác thực nhưng thiếu authority thường nhận `403`. Hãy kiểm tra đầu vào và đường đi, không phân loại test chỉ dựa trên status.
+**The same HTTP status can represent different evidence.** A request without credentials and a request with a wrong password both commonly receive `401` in a Basic API. An authenticated request missing an authority commonly receives `403`. Inspect inputs and execution paths rather than classifying tests by status code alone.
 
-### Authentication object không phải credential
+### An Authentication Object Is Not a Credential
 
-`Authentication` trong Spring Security là abstraction chứa principal, credentials, authorities và trạng thái xác thực. Khi test dùng `@WithMockUser`, `user()` hoặc `jwt()`, test đang cung cấp một authentication giả lập cho security context/request. Nó không có nghĩa hệ thống đã xác minh password hay chữ ký token.
+`Authentication` in Spring Security is an abstraction holding the principal, credentials, authorities, and authentication status. When a test uses `@WithMockUser`, `user()`, or `jwt()`, it supplies a mock authentication to the security context or request. That does not mean the system verified a password or token signature.
 
-Ngược lại, một HTTP Basic header chỉ là thông tin client gửi. Nó cần được filter chuyển thành authentication, rồi provider xác minh. Một Bearer JWT cần được decoder/validators chấp nhận trước khi resource server tạo authentication.
+Conversely, an HTTP Basic header is merely client-supplied input. It must be parsed by a filter into an authentication token, then verified by a provider. A Bearer JWT must be accepted by the decoder/validators before the resource server constructs an authentication.
 
-## 3. Chốt hợp đồng test cho một API
+## 3. Locking Down the Test Contract for an API
 
-Giả sử ứng dụng Servlet có `GET /api/reports`:
+Suppose a Servlet application exposes `GET /api/reports`:
 
-- Chỉ người có authority `REPORT_READ` được đọc.
-- Ứng dụng dùng HTTP Basic trong ví dụ này.
-- `UserDetailsService` có user `an` với password fixture hợp lệ và authority `REPORT_READ`.
-- User `binh` có password fixture hợp lệ nhưng chỉ có `ORDER_READ`.
-- API trả `401` cho request anonymous hoặc Basic credentials không hợp lệ, `403` cho user đã xác thực nhưng thiếu quyền, `200` cho người đủ quyền.
+- Only holders of authority `REPORT_READ` may read.
+- The application uses HTTP Basic in this example.
+- `UserDetailsService` has user `an` with a valid fixture password and authority `REPORT_READ`.
+- User `binh` has a valid fixture password yet holds only `ORDER_READ`.
+- The API returns `401` for anonymous requests or invalid Basic credentials, `403` for authenticated users lacking permission, and `200` for authorized users.
 
-Ma trận:
+Matrix:
 
-| ID | Input | Authentication | Authorization | HTTP kỳ vọng |
+| ID | Input | Authentication | Authorization | Expected HTTP |
 |---|---|---|---|---|
-| A01 | Không có Authorization header | Chưa xác thực | Chưa được đánh giá | `401` |
-| A02 | Basic `an` + password sai | Thất bại | Không được đánh giá | `401` |
-| A03 | Basic `an` + password đúng | Thành công | Có `REPORT_READ` | `200` |
-| A04 | Basic `binh` + password đúng | Thành công | Thiếu `REPORT_READ` | `403` |
-| A05 | Mock principal `an` + `REPORT_READ` | Giả lập thành công | Được phép | `200` |
-| A06 | Mock principal `binh` + `ORDER_READ` | Giả lập thành công | Bị từ chối | `403` |
+| A01 | No `Authorization` header | Unauthenticated | Not evaluated | `401` |
+| A02 | Basic `an` + wrong password | Failed | Not evaluated | `401` |
+| A03 | Basic `an` + right password | Succeeded | Has `REPORT_READ` | `200` |
+| A04 | Basic `binh` + right password | Succeeded | Missing `REPORT_READ` | `403` |
+| A05 | Mock principal `an` + `REPORT_READ` | Mocked success | Allowed | `200` |
+| A06 | Mock principal `binh` + `ORDER_READ` | Mocked success | Denied | `403` |
 
-A01–A04 là các ca authentication + authorization đi qua đường xác thực Basic thực. A05–A06 cô lập policy bằng danh tính giả lập. Chúng có thể cùng tồn tại trong bộ test mà không trùng mục đích.
+A01–A04 are authentication + authorization cases traveling through the real Basic authentication path. A05–A06 isolate the policy using mock identities. Both can coexist in the test suite without duplicating purpose.
 
-**Quy tắc quan trọng:** khi kiểm thử authorization, mọi điều kiện authentication phải được thiết lập hợp lệ để test không dừng ở bước trước. Khi kiểm thử authentication, không đặt sẵn principal giả rồi kết luận password/token đã được xác minh.
+**Key rule:** when testing authorization, set up valid authentication conditions so the test does not stop at an earlier gate. When testing authentication, never pre-populate a mock principal and conclude that passwords or tokens were verified.
 
-## 4. Kiểm thử authentication: credentials đúng và sai
+## 4. Testing Authentication: Valid and Invalid Credentials
 
-### 4.1. HTTP Basic với MockMvc
+### 4.1. HTTP Basic with MockMvc
 
-`httpBasic(username, password)` trong `spring-security-test` tạo header Basic cho request. Khi request đi qua filter chain có HTTP Basic và authentication provider thật, Spring Security xử lý credentials như request thông thường.
+`httpBasic(username, password)` in `spring-security-test` attaches a Basic header to the request. When the request passes through a filter chain with HTTP Basic and a real authentication provider, Spring Security processes credentials just like a normal request.
 
-Ví dụ cấu hình ứng dụng:
+Example application configuration:
 
 ```java
 @Configuration
@@ -130,7 +130,7 @@ class ReportSecurityConfig {
 }
 ```
 
-Test xác thực:
+Authentication test:
 
 ```java
 @SpringBootTest
@@ -162,13 +162,13 @@ class BasicAuthenticationTest {
 }
 ```
 
-Đoạn code giả định controller, filter chain và user store trên cùng application context. Imports được lược bỏ; `httpBasic` đến từ `SecurityMockMvcRequestPostProcessors`. Không tắt filters bằng `@AutoConfigureMockMvc(addFilters = false)`, nếu mục tiêu là kiểm tra authentication filter.
+This code assumes the controller, filter chain, and user store are in the same application context. Imports are omitted; `httpBasic` comes from `SecurityMockMvcRequestPostProcessors`. Do not disable filters with `@AutoConfigureMockMvc(addFilters = false)` when the goal is to test authentication filters.
 
-Một user store in-memory có thể phù hợp để kiểm tra password authentication mà không cần DB thật. Trong test này, `UserDetailsService` và `PasswordEncoder` thực thi; chỉ persistence được thay bằng fixture. Nếu mục tiêu là kiểm tra JDBC/JPA lookup, phải đưa user store persistence vào phạm vi tích hợp.
+An in-memory user store can be suitable for testing password authentication without a real DB. In this test, `UserDetailsService` and `PasswordEncoder` execute; only persistence is replaced by a fixture. If the goal is to test JDBC/JPA account lookup, include user-store persistence in the integration scope.
 
-### 4.2. Đừng dùng @WithMockUser để kiểm tra password
+### 4.2. Do Not Use @WithMockUser to Test Passwords
 
-Đoạn sau kiểm tra **authorization**, không kiểm tra authentication:
+The following tests **authorization**, not authentication:
 
 ```java
 @Test
@@ -179,33 +179,33 @@ void readerCanAccessReport() throws Exception {
 }
 ```
 
-Spring Test thiết lập security context với principal đã được xác thực. Không có password nào đi qua `AuthenticationManager` hay `PasswordEncoder.matches`. Vì vậy, test này không phát hiện được lỗi như:
+Spring Test populates the security context with an already-authenticated principal. No password ever passes through `AuthenticationManager` or `PasswordEncoder.matches`. Therefore, this test cannot catch bugs such as:
 
-- Password encoder cấu hình sai.
-- UserDetailsService không tìm được user.
-- Authentication provider từ chối credentials hợp lệ.
-- Authentication filter không đọc đúng header.
+- Misconfigured password encoder.
+- `UserDetailsService` failing to find the user.
+- Authentication provider rejecting valid credentials.
+- Authentication filter failing to parse the header properly.
 
-Dùng nó khi mục tiêu là rule `REPORT_READ`, và dùng request credentials thực khi mục tiêu là password verification.
+Use it when the target is the `REPORT_READ` rule, and send real credentials when the target is password verification.
 
-### 4.3. Form login và trạng thái tài khoản
+### 4.3. Form Login and Account Status
 
-Với form login, test phải gửi request đến login-processing URL thực với parameter mà ứng dụng cấu hình, thường là `username` và `password`. Có thể dùng `formLogin()` helper để tạo request theo mặc định Spring Security; nếu app tùy chỉnh URL hoặc tên field, test cần khớp cấu hình thực tế.
+For form login, tests must send requests to the real login-processing URL with the parameters configured by the app, typically `username` and `password`. You can use the `formLogin()` helper to build requests matching Spring Security defaults; if the app customizes the URL or field names, tests must match the real configuration.
 
-Ngoài password sai, authentication mechanism có thể từ chối user vì:
+Beyond wrong passwords, authentication mechanisms can reject a user because:
 
-- Tài khoản bị khóa (`locked`).
-- Tài khoản bị vô hiệu hóa (`disabled`).
-- Tài khoản hết hạn (`account expired`).
-- Credentials hết hạn (`credentials expired`).
+- Account is locked (`locked`).
+- Account is disabled (`disabled`).
+- Account is expired (`account expired`).
+- Credentials are expired (`credentials expired`).
 
-Nếu các trạng thái này là policy của sản phẩm, tạo user fixture tương ứng và cho request đi qua provider thật. Không mock provider trả về failure, vì như vậy chỉ kiểm tra cách ứng dụng xử lý kết quả failure đã được dựng sẵn.
+If these statuses are part of the product policy, create corresponding user fixtures and send requests through the real provider. Do not mock the provider to return a failure, as that only tests how the app handles a pre-fabricated failure result.
 
-Khi xác minh lỗi đăng nhập, tránh làm lộ việc username có tồn tại hay không. Hợp đồng bên ngoài thường dùng thông báo lỗi chung; test không nên yêu cầu response phân biệt “username tồn tại nhưng password sai” với “username không tồn tại” nếu điều đó tạo user enumeration.
+When verifying login errors, avoid leaking whether a username exists. External contracts usually return generic error messages; tests should not require responses to distinguish “username exists but wrong password” from “username does not exist” if that creates user enumeration.
 
-## 5. Kiểm thử authorization: đưa principal đã xác thực vào policy
+## 5. Testing Authorization: Feeding an Authenticated Principal into Policy
 
-Khi mục tiêu là “chỉ người có `REPORT_READ` được xem”, ta không cần lặp lại password authentication ở mọi tổ hợp quyền. Dùng danh tính giả lập để kiểm tra policy:
+When the goal is “only users with `REPORT_READ` may view”, we do not need to repeat password authentication across every permission combination. Use mock identities to test policy:
 
 ```java
 @SpringBootTest
@@ -232,20 +232,20 @@ class ReportAuthorizationTest {
 }
 ```
 
-Ở đây, cả hai test đều bắt đầu từ một principal đã được thiết lập. Điểm thay đổi là authority. Cặp test cho thấy policy có phân biệt quyền cần thiết.
+Here, both tests begin from an established principal. What varies is the authority. The pair shows that the policy distinguishes the required permission.
 
-### Role và authority phải khớp chính sách
+### Roles and Authorities Must Match Policy
 
-- `@WithMockUser(roles = "ADMIN")` tạo authority `ROLE_ADMIN`.
-- `@WithMockUser(authorities = "ADMIN")` tạo authority chính xác `ADMIN`.
-- `hasRole("ADMIN")` thường kiểm tra `ROLE_ADMIN`.
-- `hasAuthority("REPORT_READ")` kiểm tra chính xác `REPORT_READ`.
+- `@WithMockUser(roles = "ADMIN")` creates authority `ROLE_ADMIN`.
+- `@WithMockUser(authorities = "ADMIN")` creates exact authority `ADMIN`.
+- `hasRole("ADMIN")` typically checks `ROLE_ADMIN`.
+- `hasAuthority("REPORT_READ")` checks exact `REPORT_READ`.
 
-Không dùng `roles` để giả lập một authority tùy ý nếu code yêu cầu chuỗi khác. Một test có thể xanh do quyền đã được dựng sai hoặc rule không được kiểm tra đúng như dự định.
+Do not use `roles` to fake an arbitrary authority if code checks a different string. A test might pass due to mismatched mock permissions or fail to exercise the intended rule.
 
-### Khi nào dùng request post-processor user()?
+### When to Use the Request Post-Processor user()?
 
-`user("an").authorities(...)` tạo authentication cho riêng request:
+`user("an").authorities(...)` creates an authentication scoped to a single request:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -259,19 +259,19 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isForbidden());
 ```
 
-Cách này tiện khi test nhiều principal trong cùng một method hoặc tạo test data-driven. Nó vẫn là authentication giả lập và không gọi authentication provider.
+This approach is convenient when testing multiple principals inside one test method or writing data-driven tests. It is still mock authentication and never calls the authentication provider.
 
-## 6. Kiểm tra quyền trên method và tài nguyên
+## 6. Checking Permissions on Methods and Resources
 
-Authorization có thể được thực thi ở nhiều lớp:
+Authorization can be enforced across multiple layers:
 
-| Lớp | Ví dụ | Bằng chứng cần có |
+| Layer | Example | Required Evidence |
 |---|---|---|
-| URL/request | `authorizeHttpRequests` | Request matcher cho đúng path và HTTP method |
-| Method security | `@PreAuthorize`, `@PostAuthorize` | Gọi bean qua Spring proxy/interceptor |
-| Resource/business policy | Owner, tenant, trạng thái đối tượng | Tài nguyên cụ thể bị kiểm tra theo principal đã xác thực |
+| URL/request | `authorizeHttpRequests` | Request matchers for the exact path and HTTP method |
+| Method security | `@PreAuthorize`, `@PostAuthorize` | Calling the bean through a Spring proxy/interceptor |
+| Resource/business policy | Owner, tenant, object status | Specific resource checked against the authenticated principal |
 
-Ví dụ service:
+Example service:
 
 ```java
 @Service
@@ -284,35 +284,35 @@ class InvoiceService {
 }
 ```
 
-Nếu test muốn chứng minh `@PreAuthorize`, không gọi `new InvoiceService(...)` và không mock `InvoiceService`. Hãy nạp method security và gọi bean Spring-managed; có thể mock repository. Dùng một principal thiếu quyền để xác nhận exception từ chối được phát ra trước khi repository được gọi.
+If a test intends to prove `@PreAuthorize`, do not call `new InvoiceService(...)` and do not mock `InvoiceService`. Load method security and invoke the Spring-managed bean; the repository can be mocked. Use a principal lacking permission to confirm the access-denied exception is thrown before the repository is called.
 
-Với kiểm soát owner/tenant, role có thể giống nhau nhưng tài nguyên khác nhau:
+With owner/tenant controls, roles may be identical while resources differ:
 
-- `an` và `binh` đều có `ORDER_READ`.
-- Đơn `42` thuộc `an`, đơn `43` thuộc `binh`.
-- `binh` đọc đơn `43` được phép; đọc đơn `42` bị từ chối theo policy.
+- `an` and `binh` both hold `ORDER_READ`.
+- Order `42` belongs to `an`; order `43` belongs to `binh`.
+- `binh` reading order `43` is allowed; reading order `42` is denied by policy.
 
-Đây là authorization theo **đối tượng**, không phải authentication. Dùng `@WithMockUser` hoặc `user()` để thiết lập principal, nhưng giữ policy và đường lấy owner/tenant thực trong test đang kiểm chứng.
+This is **object-level authorization**, not authentication. Use `@WithMockUser` or `user()` to set the principal, while keeping the policy and the real owner/tenant lookup under test.
 
-## 7. JWT: tách xác thực token khỏi phân quyền theo scope
+## 7. JWT: Separating Token Verification from Scope-Based Authorization
 
-Với OAuth2 Resource Server, một Bearer JWT trải qua ít nhất hai giai đoạn:
+With an OAuth2 Resource Server, a Bearer JWT goes through at least two stages:
 
-1. **Authentication:** token có cấu trúc/chữ ký hợp lệ, còn hạn và thỏa validators (issuer, audience nếu được cấu hình). Decoder tạo `JwtAuthenticationToken`.
-2. **Authorization:** authorities được ánh xạ từ scope/claim và được dùng trong matcher hoặc method security.
+1. **Authentication:** token has valid structure/signature, is unexpired, and satisfies validators (issuer, audience if configured). The decoder produces a `JwtAuthenticationToken`.
+2. **Authorization:** authorities are mapped from scopes/claims and evaluated by matchers or method security.
 
-Ma trận ví dụ:
+Example matrix:
 
-| ID | Bearer token | Authentication | Authorization | Kỳ vọng |
+| ID | Bearer Token | Authentication | Authorization | Expected |
 |---|---|---|---|---|
-| J01 | Không có token | Chưa xác thực | — | `401` |
-| J02 | Token hợp lệ có `reports.read` | Thành công | Đủ scope | `200` |
-| J03 | Token hợp lệ chỉ có `reports.write` | Thành công | Thiếu scope đọc | `403` |
-| J04 | Token sai chữ ký | Thất bại | — | `401` |
-| J05 | Token hết hạn | Thất bại | — | `401` |
-| J06 | Token sai issuer hoặc audience theo validator được cấu hình | Thất bại | — | `401` |
+| J01 | No token | Unauthenticated | — | `401` |
+| J02 | Valid token with `reports.read` | Succeeded | Has scope | `200` |
+| J03 | Valid token with only `reports.write` | Succeeded | Missing read scope | `403` |
+| J04 | Token with bad signature | Failed | — | `401` |
+| J05 | Expired token | Failed | — | `401` |
+| J06 | Token with wrong issuer or audience per configured validator | Failed | — | `401` |
 
-### Authorization theo scope: dùng JWT giả lập
+### Scope-Based Authorization: Use Mock JWT
 
 Servlet:
 
@@ -338,100 +338,100 @@ client.mutateWith(mockJwt().authorities(
     .expectStatus().isOk();
 ```
 
-Các helper `jwt()` và `mockJwt()` hữu ích để kiểm tra authorization theo authorities/claims đã được dựng. Tuy nhiên, khi chỉ định `authorities(...)` trực tiếp, test không chứng minh `JwtAuthenticationConverter` đã ánh xạ claim đúng; nó cũng không chứng minh chữ ký hay hạn dùng token.
+`jwt()` and `mockJwt()` are helpful for testing authorization against pre-built authorities/claims. However, supplying `authorities(...)` directly neither proves that `JwtAuthenticationConverter` maps claims properly nor verifies token signature or expiration.
 
-### Authentication JWT: dùng decoder/validators thật
+### JWT Authentication: Use Real Decoder/Validators
 
-Để kiểm tra J04/J05/J06, gửi header `Authorization: Bearer ...` qua resource server thực và để `JwtDecoder` hoặc `ReactiveJwtDecoder` xác minh token. Tạo token có cấu trúc phù hợp với test:
+To test J04/J05/J06, send an `Authorization: Bearer ...` header through the real resource server and let `JwtDecoder` or `ReactiveJwtDecoder` validate the token. Construct structurally sound tokens tailored to each test:
 
-- Token sai chữ ký nhưng claims khác hợp lệ.
-- Token có chữ ký đúng nhưng `exp` đã quá hạn.
-- Token đúng chữ ký nhưng `iss` không được tin cậy.
-- Token đúng chữ ký/issuer nhưng `aud` không chứa audience được API yêu cầu (nếu ứng dụng cấu hình audience validation).
+- Token with an invalid signature while other claims are valid.
+- Token with a valid signature yet an expired `exp`.
+- Token with a valid signature yet an untrusted `iss`.
+- Token with a valid signature/issuer yet an `aud` missing the audience required by the API (if audience validation is configured).
 
-Một chuỗi ngẫu nhiên không đủ chứng minh “expired token bị chặn”; nó có thể thất bại ngay ở bước parse. Mỗi test nên thay đổi một yếu tố so với token hợp lệ và có ca token hợp lệ đối chứng.
+A random string is insufficient to prove “expired tokens are blocked”; it may fail earlier during parsing. Each test should vary one factor from a valid token and include a valid-token control case.
 
-## 8. OAuth2 và OIDC: login giả lập khác với kiểm tra giao thức
+## 8. OAuth2 and OIDC: Mock Login vs. Protocol Testing
 
-`oauth2Login()` và `oidcLogin()` (Servlet), `mockOAuth2Login()` và `mockOidcLogin()` (Reactive) giúp tạo principal/claims đã đăng nhập để kiểm tra authorization:
+`oauth2Login()` and `oidcLogin()` (Servlet), and `mockOAuth2Login()` and `mockOidcLogin()` (Reactive), help create an already-logged-in principal/claims for authorization testing:
 
-- User có claim `groups` tương ứng authority quản trị được truy cập.
-- User không có claim đó bị từ chối.
-- Policy dùng `preferred_username` hoặc `email` để liên kết tài khoản nội bộ thì principal giả lập phải cung cấp đúng claim/attribute mà code thực đọc.
+- A user with a `groups` claim matching the admin authority gains access.
+- A user without that claim is denied.
+- If policy uses `preferred_username` or `email` to link an internal account, the mock principal must provide the exact claim/attribute the real code reads.
 
-Những helper này không tự chứng minh:
+These helpers do not by themselves prove:
 
-- Redirect đến authorization endpoint đúng.
-- `state` và `nonce` được kiểm tra.
-- Authorization code được đổi thành token.
-- ID token có chữ ký, issuer, audience hợp lệ.
-- Callback và session được tạo đúng qua giao thức.
+- Redirecting to the right authorization endpoint.
+- `state` and `nonce` validation.
+- Exchanging an authorization code for tokens.
+- ID token signature, issuer, and audience validity.
+- Callback handling and session creation across the protocol.
 
-Nếu mục tiêu là giao thức OAuth2/OIDC, cần integration/E2E với client registration và một IdP test có hành vi xác định. Có thể mock IdP tại biên hệ thống để không phụ thuộc nhà cung cấp ngoài, nhưng OAuth2 client, callback handler và validation mà ta muốn kiểm tra phải chạy thật.
+If the goal is the OAuth2/OIDC protocol itself, write integration/E2E tests with client registration and a test IdP with deterministic behavior. You may mock the IdP at the system boundary to avoid external provider dependencies, while keeping the OAuth2 client, callback handler, and validations under test real.
 
-## 9. Session, SecurityContext và danh tính được lưu giữ
+## 9. Sessions, SecurityContext, and Persisted Identity
 
-Authentication không chỉ xuất hiện ở request đầu tiên. Ứng dụng session-based có thể lưu security context để những request sau tiếp tục dùng danh tính đã đăng nhập.
+Authentication does not exist only on the first request. Session-based applications can store the security context so subsequent requests reuse the logged-in identity.
 
-Các câu hỏi cần kiểm chứng tùy chính sách:
+Questions to verify depending on policy:
 
-- Đăng nhập thành công có tạo session/security context đúng không?
-- Request tiếp theo với session cookie đó có principal/authorities như mong đợi không?
-- Logout có vô hiệu hóa session hoặc xóa security context theo cấu hình không?
-- Session hết hạn có khiến request sau trở về trạng thái anonymous không?
-- Session fixation protection được cấu hình đúng và session ID thay đổi sau đăng nhập khi policy yêu cầu?
+- Does successful login create the right session/security context?
+- Does a subsequent request with that session cookie carry the expected principal/authorities?
+- Does logout invalidate the session or clear the security context as configured?
+- Does an expired session return subsequent requests to anonymous state?
+- Is session fixation protection properly configured, rotating the session ID upon login when policy requires?
 
-`@WithMockUser` không kiểm tra quá trình lưu/khôi phục session. Để kiểm tra session, dùng request login thực qua MockMvc/HTTP client, giữ cookie/session giữa các request và quan sát trạng thái sau logout/hết hạn. `SecurityContextHolder` là nơi truy cập context trong Servlet theo cơ chế cấu hình; Reactive dùng `ReactiveSecurityContextHolder` và Reactor context. Không dùng test ThreadLocal để kết luận context truyền đúng trong pipeline Reactive.
+`@WithMockUser` does not test session saving or restoration. To test sessions, perform a real login request through MockMvc/HTTP client, carry cookies/sessions across requests, and observe state after logout/expiration. `SecurityContextHolder` accesses the context in Servlet according to configuration; Reactive uses `ReactiveSecurityContextHolder` and the Reactor context. Do not use a ThreadLocal test to conclude context propagates properly in a Reactive pipeline.
 
-## 10. CSRF là lớp bảo vệ request độc lập
+## 10. CSRF Is an Independent Request-Protection Layer
 
-CSRF không phải authentication và cũng không phải quyền nghiệp vụ. Một user đã xác thực, có authority đúng, vẫn có thể bị chặn vì request thiếu CSRF token khi dùng credentials tự động gửi kèm như session cookie.
+CSRF is neither authentication nor business authorization. An authenticated user with the right authority can still be blocked for lacking a CSRF token when using automatically attached credentials such as session cookies.
 
-Với `POST /api/reports/export`:
+For `POST /api/reports/export`:
 
-| Principal | Authority | CSRF | Mục tiêu | Kỳ vọng |
+| Principal | Authority | CSRF | Goal | Expected |
 |---|---|---|---|---|
-| Anonymous | — | Hợp lệ hoặc không | Authentication | `401`/redirect theo entry point |
-| User hợp lệ | Thiếu `REPORT_EXPORT` | Token hợp lệ | Authorization | `403` |
-| User đủ quyền | `REPORT_EXPORT` | Thiếu/sai token | CSRF | `403` |
-| User đủ quyền | `REPORT_EXPORT` | Token hợp lệ | Cho phép | `2xx` |
+| Anonymous | — | Valid or missing | Authentication | `401`/redirect per entry point |
+| Valid user | Missing `REPORT_EXPORT` | Valid token | Authorization | `403` |
+| Authorized user | `REPORT_EXPORT` | Missing/invalid token | CSRF | `403` |
+| Authorized user | `REPORT_EXPORT` | Valid token | Allowed | `2xx` |
 
-Khi kiểm tra authorization của POST, cấp CSRF hợp lệ để filter CSRF không che khuất kết quả quyền. Khi kiểm tra CSRF, giữ authentication và authority đủ để chỉ token là biến khác biệt.
+When testing authorization on a `POST`, supply valid CSRF so the CSRF filter does not mask the permission result. When testing CSRF, keep authentication and authority valid so the token is the sole differing variable.
 
-Servlet dùng `with(csrf())` hoặc `csrf().useInvalidToken()`; Reactive dùng `mutateWith(csrf())`. Những helper này tạo đầu vào token cho test, còn CSRF filter vẫn phải chạy. Với API Bearer stateless, xác định riêng chính sách CSRF theo mô hình credentials thực tế.
+Servlet uses `with(csrf())` or `csrf().useInvalidToken()`; Reactive uses `mutateWith(csrf())`. These helpers supply token inputs for the test while the CSRF filter still executes. For stateless Bearer APIs, determine the CSRF policy separately based on the real credential model.
 
-## 11. Phân loại lỗi và status theo contract
+## 11. Classifying Errors and Statuses per Contract
 
-Các status thường gặp trong API:
+Common statuses in APIs:
 
-| Tình huống | Status thường dùng | Ý nghĩa |
+| Situation | Common Status | Meaning |
 |---|---|---|
-| Chưa cung cấp credentials cho tài nguyên bảo vệ | `401` | Cần authentication |
-| Credentials sai/hết hạn/không hợp lệ | `401` | Authentication thất bại |
-| Authentication hợp lệ nhưng thiếu authority | `403` | Authorization từ chối |
-| Resource không tồn tại hoặc cố tình che giấu quyền truy cập | `404` | Theo chính sách tài nguyên |
-| Request hợp lệ về quyền nhưng trạng thái nghiệp vụ không cho phép | `409` hoặc contract riêng | Không đồng nghĩa thiếu quyền |
-| Form login yêu cầu đăng nhập | Có thể `302` | Redirect đến trang login |
+| No credentials provided for a protected resource | `401` | Authentication required |
+| Wrong/expired/invalid credentials | `401` | Authentication failed |
+| Valid authentication, missing authority | `403` | Authorization denied |
+| Resource does not exist or intentionally hides access rights | `404` | Per resource policy |
+| Authorized request blocked by business state | `409` or custom contract | Not synonymous with missing permission |
+| Form login requires sign-in | Often `302` | Redirect to login page |
 
-Đừng khẳng định `401` và `403` là hai mã bắt buộc trong mọi ứng dụng. Authentication entry point, access denied handler, form login, API gateway và policy che giấu resource có thể thay đổi response. Test phải ghi status, header, body theo **contract của ứng dụng**.
+Never claim `401` and `403` are mandatory codes in every application. Authentication entry points, access denied handlers, form login, API gateways, and resource-hiding policies can change the response. Tests must assert status, headers, and body according to **the application's contract**.
 
-Một request password sai không nên được coi là “đã xác thực nhưng thiếu quyền”. Một request của user hợp lệ thiếu authority không nên bị mô tả là “credentials sai”. Phân biệt đúng giúp log, metrics và kiểm thử phản ánh đúng nguyên nhân.
+A wrong-password request should never be treated as “authenticated yet lacking permission”. A valid user missing an authority should not be described as “wrong credentials”. Accurate classification keeps logs, metrics, and tests aligned with root causes.
 
-## 12. Tổ chức test suite để không lặp lại toàn bộ authentication
+## 12. Organizing the Test Suite Without Repeating Full Authentication
 
-Một bộ test hiệu quả phân chia mục tiêu:
+An effective test suite divides responsibilities:
 
-| Nhóm test | Dữ liệu danh tính | Thành phần giữ thật | Số lượng nên tập trung |
+| Test Group | Identity Data | Components Kept Real | Where to Focus Volume |
 |---|---|---|---|
-| Authentication mechanism | Credentials thật hoặc token thật | Provider/encoder, decoder/validators, login flow | Bao phủ success, failure và trạng thái tài khoản |
-| Authorization policy | Principal/claims giả lập | Matcher, method security, resource policy | Nhiều tổ hợp role/authority/owner/tenant |
-| HTTP integration | Mock hoặc credentials thật tùy mục tiêu | Filter chain + controller/service cần tích hợp | Các đường nối giữa security và business |
-| Session/OAuth2/OIDC flow | Cookie/token sinh từ flow | Login, callback, context persistence, logout | Một số journey trọng yếu |
-| Side-effect protection | Principal theo ca | Service/repository hoặc gateway phù hợp | Các ca từ chối thao tác ghi |
+| Authentication mechanism | Real credentials or real tokens | Provider/encoder, decoder/validators, login flow | Cover success, failure, and account states |
+| Authorization policy | Mock principal/claims | Matchers, method security, resource policy | Many role/authority/owner/tenant combinations |
+| HTTP integration | Mock or real credentials depending on target | Filter chain + controller/service integration | Wiring between security and business layers |
+| Session/OAuth2/OIDC flow | Cookies/tokens produced by the flow | Login, callback, context persistence, logout | A few key journeys |
+| Side-effect protection | Per-case principal | Appropriate service/repository or gateway | Denied write operations |
 
-Không cần thử password sai cho mọi authority. Hãy kiểm tra authentication provider một lần cho các dạng credentials và trạng thái tài khoản có ý nghĩa; sau đó dùng principal giả lập để chạy ma trận authorization rộng hơn. Ngược lại, không được chỉ dùng principal giả lập rồi kết luận password/JWT/OIDC mechanism đã đúng.
+You do not need to test a wrong password for every authority. Test the authentication provider once across meaningful credential forms and account states; then use mock principals to run the broader authorization matrix. Conversely, never rely solely on mock principals and conclude that password/JWT/OIDC mechanisms work.
 
-### Tách tên test để thể hiện mục đích
+### Naming Tests to Express Intent
 
 ```text
 Authentication:
@@ -455,50 +455,50 @@ Session / protocol:
   oidcCallback_createsExpectedPrincipal
 ```
 
-Tên test nên nói rõ lớp đang kiểm tra và biến đầu vào. Một test tên `invalidUserCannotAccess` quá chung chung: không cho biết user không tồn tại, password sai hay user hợp lệ nhưng thiếu quyền.
+Test names should state the layer under test and the input variable. A test named `invalidUserCannotAccess` is too vague: it does not tell whether the user does not exist, the password is wrong, or a valid user lacks permission.
 
-## 13. Những lỗi thiết kế test thường gặp
+## 13. Common Test Design Mistakes
 
-**Dùng @WithMockUser cho authentication.** Annotation cung cấp authentication giả; nó không xác minh password hoặc token. Dùng credentials qua filter/provider hoặc Bearer token qua decoder thật.
+**Using `@WithMockUser` for authentication.** The annotation provides mock authentication; it does not verify passwords or tokens. Send credentials through the filter/provider or Bearer tokens through a real decoder.
 
-**Dùng credentials thật trong mọi authorization test.** Cách này làm test chậm và khiến mỗi lỗi quyền phụ thuộc password store. Khi chỉ kiểm tra policy, dựng principal giả có authority cụ thể.
+**Using real credentials in every authorization test.** This slows tests down and couples every permission test to the password store. When testing policy alone, construct a mock principal with specific authorities.
 
-**Mock luôn AuthenticationManager hoặc AuthorizationManager.** Nếu manager là đối tượng cần kiểm tra, stub kết quả của nó sẽ loại bỏ chính logic cần chứng minh. Mock các phụ thuộc bên dưới, như user store hoặc nguồn dữ liệu ngoài, nếu phù hợp.
+**Mocking `AuthenticationManager` or `AuthorizationManager` itself.** If the manager is the target under test, stubbing its return value removes the very logic you want to prove. Mock lower-level dependencies like a user store or external data source when appropriate.
 
-**Chỉ kiểm tra anonymous.** Endpoint có thể yêu cầu đăng nhập nhưng lại cho mọi user đã đăng nhập truy cập. Thêm ca authenticated nhưng thiếu authority.
+**Testing only anonymous access.** An endpoint might require login yet allow every logged-in user through. Add an authenticated-without-authority case.
 
-**Chỉ kiểm tra JWT scope với mockJwt.** Test đó không kiểm tra chữ ký, issuer, audience hay expiry. Tách decoder integration tests.
+**Testing only JWT scopes with `mockJwt`.** That test checks neither signature, issuer, audience, nor expiration. Separate decoder integration tests.
 
-**Dùng test POST thiếu CSRF để chứng minh thiếu quyền.** Filter CSRF có thể từ chối trước authorization. Cấp token hợp lệ khi test policy.
+**Using a POST test missing CSRF to prove insufficient permission.** The CSRF filter may reject before authorization runs. Supply a valid token when testing policy.
 
-**Mock service chứa @PreAuthorize.** Method-security interceptor không chạy trên mock. Gọi Spring-managed bean thật qua proxy.
+**Mocking a service annotated with `@PreAuthorize`.** The method-security interceptor does not run on a mock. Call the real Spring-managed bean through its proxy.
 
-**Bỏ filters để test dễ xanh.** Khi filters bị tắt, test không chứng minh request security.
+**Disabling filters to make tests pass.** When filters are turned off, tests do not prove request security.
 
-**Không kiểm tra dữ liệu bị từ chối.** `403` không tự chứng minh không có side effect. Với thao tác ghi, xác minh repository, event hoặc gateway không bị tác động.
+**Failing to verify rejected writes.** `403` alone does not prove there were no side effects. For write operations, verify the repository, events, or gateway were untouched.
 
-## 14. Bài tập: kiểm thử authentication và authorization của API thanh toán
+## 14. Exercise: Testing Authentication and Authorization of a Payment API
 
-Ứng dụng có hai bề mặt:
+The application has two access surfaces:
 
-- Web admin đăng nhập bằng form login/session.
-- API đối tác dùng OAuth2 Resource Server với JWT.
+- Web admin using form login/session.
+- Partner API using an OAuth2 Resource Server with JWT.
 
-Chính sách:
+Policy:
 
-- `GET /admin/payments` yêu cầu `PAYMENT_READ`.
-- `POST /admin/payments/{id}/refund` yêu cầu `PAYMENT_REFUND`, cùng tenant và payment ở trạng thái `SETTLED`; request session phải có CSRF.
-- `GET /partner/payments` yêu cầu JWT có scope `payments.read`.
-- Token phải có issuer tin cậy, audience phù hợp và chưa hết hạn.
+- `GET /admin/payments` requires `PAYMENT_READ`.
+- `POST /admin/payments/{id}/refund` requires `PAYMENT_REFUND`, same tenant, and payment in `SETTLED` status; session requests require CSRF.
+- `GET /partner/payments` requires a JWT with scope `payments.read`.
+- Tokens must have a trusted issuer, matching audience, and not be expired.
 
-Hãy thiết kế các nhóm test:
+Design the test groups:
 
-1. **Authentication:** form login password đúng/sai; user bị khóa/vô hiệu hóa; JWT thiếu token, sai chữ ký, hết hạn, sai issuer/audience. Nêu thành phần nào phải chạy thật.
-2. **Authorization:** principal đã được xác thực có/thiếu `PAYMENT_READ`; người có quyền nhưng khác tenant; payment thuộc tenant khác. Dùng principal/JWT giả lập khi mục tiêu là policy.
-3. **CSRF:** user đủ quyền nhưng thiếu token; user thiếu quyền nhưng có token hợp lệ; user đủ quyền và token hợp lệ. Ghi rõ ca nào đang kiểm tra CSRF và ca nào kiểm tra authorization.
-4. **Method security:** nếu service refund có `@PreAuthorize`, thiết kế test gọi bean thật và mock gateway/repository ở ranh giới phù hợp.
-5. **Side effects:** khi refund bị từ chối, xác minh payment vẫn `SETTLED`, không tạo refund record và gateway không nhận lệnh.
+1. **Authentication:** valid/invalid form login password; locked/disabled user; JWT missing token, bad signature, expired, wrong issuer/audience. State which components must run for real.
+2. **Authorization:** authenticated principal with/without `PAYMENT_READ`; authorized user in a different tenant; payment belonging to another tenant. Use mock principals/JWTs when policy is the target.
+3. **CSRF:** authorized user missing token; unauthorized user with valid token; authorized user with valid token. State which cases test CSRF and which test authorization.
+4. **Method security:** if the refund service has `@PreAuthorize`, design a test calling the real bean and mocking the gateway/repository at the right boundary.
+5. **Side effects:** when a refund is denied, verify the payment stays `SETTLED`, no refund record is created, and the gateway receives no command.
 
-Với mỗi test, ghi bốn điểm: **SUT là gì**, **danh tính/credentials được tạo thế nào**, **component nào chạy thật**, **assertion nào chứng minh kết quả**.
+For each test, record four items: **what the SUT is**, **how identity/credentials are constructed**, **which components run for real**, and **which assertions prove the outcome**.
 
-**Tiêu chí hoàn thành:** Bạn có thể giải thích vì sao cùng một API có test dùng `@WithMockUser`, test dùng password thật, test dùng `jwt()` và test dùng Bearer token thật; mỗi loại phải chứng minh một phần khác nhau của chuỗi bảo mật. Khi tách được hai câu hỏi authentication và authorization, bạn sẽ chọn đúng công cụ của `spring-security-test` và biết giới hạn bằng chứng mà từng test tạo ra.
+**Completion criteria:** You can explain why the same API has tests using `@WithMockUser`, tests using real passwords, tests using `jwt()`, and tests using real Bearer tokens; each proves a different part of the security chain. Once you separate the two questions of authentication and authorization, you will pick the right `spring-security-test` tools and understand the evidentiary limits of each test.

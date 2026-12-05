@@ -1,25 +1,25 @@
-# Phạm vi nguyên tử của một thao tác và chuỗi đọc–sửa–ghi
+# Atomicity Scope of Single Operations vs. Read-Modify-Write Sequences
 
-Khi nhiều request cùng truy cập một entity trong Spring Data KeyValue, việc adapter dùng một cấu trúc Map an toàn cho nhiều luồng không có nghĩa mọi thao tác nghiệp vụ đều nguyên tử. Cần phân biệt một thao tác đơn lẻ trên Map với chuỗi đọc entity, thay đổi trạng thái rồi ghi entity trở lại. Chuỗi nhiều bước này có thể bị xen kẽ với một request khác và gây mất cập nhật (*lost update*).
+When multiple requests concurrently access an entity in Spring Data KeyValue, the fact that the adapter uses a thread-safe Map structure does not mean every business operation is atomic. It is necessary to distinguish a single operation on a Map from a sequence of reading an entity, modifying its state, and writing the entity back. This multi-step sequence can interleave with another request and cause a *lost update*.
 
-Với Map adapter dùng `ConcurrentHashMap`, các thao tác Map đơn lẻ có những bảo đảm đồng thời theo hợp đồng của `ConcurrentHashMap`. Tuy nhiên, `KeyValueTemplate` hoặc repository có thể cần phối hợp nhiều bước để ánh xạ entity, xác định keyspace, đọc hoặc ghi value. Đặc biệt, quy trình `findById → sửa object → update/save` gồm nhiều lời gọi riêng biệt. Không nên coi toàn bộ quy trình là một thao tác nguyên tử nếu adapter không cung cấp cơ chế phối hợp rõ ràng.
+With a Map adapter using `ConcurrentHashMap`, individual Map operations have concurrency guarantees according to `ConcurrentHashMap`'s contract. However, `KeyValueTemplate` or a repository may need to coordinate multiple steps to map the entity, resolve the keyspace, and read or write the value. In particular, the `findById → modify object → update/save` workflow consists of multiple separate calls. The entire workflow should not be treated as an atomic operation unless the adapter provides an explicit coordination mechanism.
 
-## 1. Bốn khái niệm cần phân biệt
+## 1. Four Concepts to Distinguish
 
-Các thuộc tính sau thường bị gọi chung là “thread-safe”, nhưng chúng mô tả những vấn đề khác nhau:
+The following properties are often lumped together as "thread-safe", but they describe different problems:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Thread safety | Nhiều luồng truy cập cấu trúc hoặc object có làm hỏng trạng thái nội bộ không? | `ConcurrentHashMap` hỗ trợ truy cập đồng thời theo hợp đồng của nó |
-| Atomicity | Một thao tác có thể bị quan sát ở trạng thái nửa chừng không? | `put(key, value)` là thao tác đơn trên Map concurrent |
-| Isolation | Các thao tác đồng thời có nhìn thấy trạng thái trung gian hoặc ghi đè nhau không? | Hai request cùng đọc một phiên bản entity rồi ghi lại |
-| Durability | Dữ liệu có còn sau khi tiến trình hoặc máy chủ dừng không? | Map trong JVM thường mất khi tiến trình kết thúc |
+| Thread safety | Does concurrent multi-thread access to the structure or object corrupt internal state? | `ConcurrentHashMap` supports concurrent access per its contract |
+| Atomicity | Can an operation be observed in a half-completed state? | `put(key, value)` is a single operation on a concurrent Map |
+| Isolation | Do concurrent operations see intermediate states or overwrite each other? | Two requests read the same entity version and then write back |
+| Durability | Does data remain after the process or server stops? | An in-JVM Map is usually lost when the process terminates |
 
-Một cấu trúc dữ liệu thread-safe không tự cung cấp transaction, isolation hoặc durability. Tương tự, một thao tác nguyên tử trên Map không làm cho toàn bộ use case gồm nhiều thao tác trở thành nguyên tử.
+A thread-safe data structure does not automatically provide transactions, isolation, or durability. Similarly, an atomic operation on a Map does not make an entire use case consisting of multiple operations atomic.
 
-## 2. Địa chỉ dữ liệu trong Spring Data KeyValue
+## 2. Data Addressing in Spring Data KeyValue
 
-Entity được định vị bằng cặp keyspace và ID. Ví dụ:
+An entity is addressed by a keyspace and ID pair. For example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -46,32 +46,32 @@ public class Account {
 
     public void debit(long amount) {
         if (amount <= 0) {
-            throw new IllegalArgumentException("amount phải lớn hơn 0");
+            throw new IllegalArgumentException("amount must be greater than 0");
         }
         if (balance < amount) {
-            throw new IllegalStateException("Số dư không đủ");
+            throw new IllegalStateException("Insufficient balance");
         }
         balance -= amount;
     }
 }
 ```
 
-Với Map adapter, có thể hình dung store theo hai cấp:
+With the Map adapter, the store can be visualized in two levels:
 
 ```text
-Map bao ngoài
-  "accounts" -> Map bên trong
+Outer Map
+  "accounts" -> Inner Map
                   "acc-101" -> Account(balance=100)
                   "acc-102" -> Account(balance=250)
 ```
 
-Map bao ngoài định vị keyspace; Map con định vị entity bằng ID. Kiểu Map cụ thể và cách adapter quản lý value phụ thuộc cấu hình. `@KeySpace` và `@Id` xác định địa chỉ logic, không tự đưa ra bảo đảm đồng thời cho các thao tác trên entity.
+The outer Map locates the keyspace; the inner Map locates the entity by ID. The specific Map type and how the adapter manages values depend on configuration. `@KeySpace` and `@Id` define logical addressing; they do not inherently provide concurrency guarantees for operations on the entity.
 
-## 3. Phạm vi nguyên tử của một thao tác Map
+## 3. Atomicity Scope of a Single Map Operation
 
-Với một Map thông thường như `HashMap`, truy cập ghi đồng thời từ nhiều luồng mà không có đồng bộ phù hợp có thể gây race condition hoặc làm hỏng trạng thái nội bộ. Map adapter thường dùng `ConcurrentHashMap` làm cấu trúc mặc định để hỗ trợ truy cập đồng thời ở cấp Map.
+With a regular Map like `HashMap`, concurrent write access from multiple threads without proper synchronization can cause race conditions or corrupt internal state. The Map adapter typically uses `ConcurrentHashMap` as the default structure to support concurrent access at the Map level.
 
-Ví dụ một thao tác đơn:
+Example of a single operation:
 
 ```java
 ConcurrentHashMap<String, Integer> counters = new ConcurrentHashMap<>();
@@ -81,19 +81,19 @@ Integer current = counters.get("requests");
 counters.remove("requests");
 ```
 
-Các phương thức đơn lẻ như `get`, `put` và `remove` có bảo đảm đồng thời theo tài liệu của `ConcurrentHashMap`. Với thao tác đọc–cập nhật giá trị dựa trên giá trị hiện tại, Map còn cung cấp các primitive như `compute` hoặc `merge`:
+Individual methods such as `get`, `put`, and `remove` have concurrency guarantees according to `ConcurrentHashMap` documentation. For operations that read and update a value based on its current value, the Map also provides primitives such as `compute` or `merge`:
 
 ```java
 counters.merge("requests", 1, Integer::sum);
 ```
 
-`merge` thực hiện cập nhật cho một key theo hợp đồng nguyên tử của `ConcurrentHashMap`. Nhưng điều đó chỉ áp dụng cho thao tác trên Map cụ thể và key đó. Nó không tự biến việc tải một `Account`, kiểm tra số dư, thay đổi object rồi lưu lại qua repository thành một giao dịch nguyên tử.
+`merge` performs an update for a key under `ConcurrentHashMap`'s atomic contract. However, that applies only to the operation on that specific Map and key. It does not automatically turn loading an `Account`, checking its balance, modifying the object, and saving it back through a repository into an atomic transaction.
 
-Ngoài ra, không nên giả định mọi `KeyValueAdapter` đều dùng `ConcurrentHashMap` hoặc cung cấp chính xác các bảo đảm giống nhau. Cần xác minh loại adapter và hợp đồng của phiên bản đang sử dụng.
+Additionally, do not assume every `KeyValueAdapter` uses `ConcurrentHashMap` or provides the exact same guarantees. You should verify the specific adapter type and contract of the version in use.
 
-## 4. Một lời gọi template không đồng nghĩa một giao dịch
+## 4. A Single Template Call Does Not Mean a Single Transaction
 
-Ứng dụng thường thao tác qua `KeyValueTemplate` hoặc repository:
+Applications typically operate through `KeyValueTemplate` or a repository:
 
 ```java
 Account account = template.findById("acc-101", Account.class);
@@ -101,36 +101,36 @@ account.debit(10);
 template.update(account);
 ```
 
-Về mặt nghiệp vụ, đây là một chuỗi:
+From a business logic standpoint, this is a sequence:
 
-1. Đọc value hiện tại từ keyspace `accounts` theo ID `acc-101`.
-2. Kiểm tra điều kiện và thay đổi object trong bộ nhớ của luồng hiện tại.
-3. Ghi object sau thay đổi trở lại cùng địa chỉ.
+1. Read the current value from keyspace `accounts` by ID `acc-101`.
+2. Check conditions and mutate the object in the current thread's memory.
+3. Write the modified object back to the same address.
 
-Giữa bước 1 và bước 3, một request khác có thể đọc và ghi cùng entity. Nếu adapter không cung cấp khóa, compare-and-set, version check hoặc transaction bao trọn chuỗi, hai request có thể cùng dựa trên một snapshot cũ.
+Between step 1 and step 3, another request may read and write the same entity. If the adapter does not provide locking, compare-and-set, version checking, or a transaction covering the entire sequence, two requests can both operate on the same stale snapshot.
 
-Một method Java duy nhất hoặc một lời gọi repository duy nhất cũng không đủ để suy ra atomicity. Điều quan trọng là hợp đồng của adapter/backend và phạm vi thao tác mà nó bảo vệ.
+A single Java method or a single repository call is also not enough to infer atomicity. What matters is the adapter/backend contract and the scope of operations it protects.
 
-## 5. Lost update khi hai request cùng đọc–sửa–ghi
+## 5. Lost Updates When Two Requests Perform Read-Modify-Write
 
-Giả sử số dư ban đầu của `acc-101` là 100. Hai request đồng thời muốn trừ 10:
+Suppose the initial balance of `acc-101` is 100. Two concurrent requests want to debit 10:
 
 ```text
-Thời điểm   Request A                 Request B                 Store
+Time        Request A                 Request B                 Store
 ---------   -----------------------   -----------------------   --------
-T1          đọc balance = 100                                   100
-T2                                    đọc balance = 100          100
-T3          tính balance = 90                                    100
-T4                                    tính balance = 90          100
-T5          ghi balance = 90                                     90
-T6                                    ghi balance = 90           90
+T1          read balance = 100                                  100
+T2                                    read balance = 100        100
+T3          compute balance = 90                                100
+T4                                    compute balance = 90      100
+T5          write balance = 90                                  90
+T6                                    write balance = 90        90
 ```
 
-Kết quả cuối là 90, trong khi hai lần trừ 10 đáng lẽ tạo ra số dư 80. Cả hai request đều ghi thành công, nhưng cập nhật của request thứ hai đã ghi đè kết quả của request thứ nhất. Đây là lost update.
+The final result is 90, whereas two debits of 10 should have produced a balance of 80. Both requests succeeded in writing, but the second request's update overwrote the first request's result. This is a lost update.
 
-Vấn đề vẫn có thể xảy ra khi hai request thay đổi hai thuộc tính khác nhau. Nếu cả hai tải cùng một entity, request A đổi email rồi ghi toàn bộ object; request B đổi phone trên bản cũ rồi ghi lại toàn bộ object, thao tác của B có thể khôi phục email về giá trị cũ.
+The problem can still occur even when two requests modify two different properties. If both load the same entity, request A changes email and writes the entire object; request B changes phone on the stale copy and writes the entire object back, B's operation can revert email to the old value.
 
-## 6. Sơ đồ chuỗi đọc–sửa–ghi có thể bị xen kẽ
+## 6. Diagram of an Interleaved Read-Modify-Write Sequence
 
 ```mermaid
 sequenceDiagram
@@ -146,11 +146,11 @@ sequenceDiagram
     Note over S: Final value 90, one update is lost
 ```
 
-Map có thể vẫn hoạt động đúng ở cấp cấu trúc: hai lần `put` đều hợp lệ và không làm hỏng Map. Lỗi nằm ở tính nguyên tử của quy trình nghiệp vụ, vì hai lần ghi được tính từ cùng một trạng thái cũ.
+The Map itself may still behave correctly at the structural level: both `put` calls are valid and do not corrupt the Map. The bug lies in the atomicity of the business workflow, because both writes were computed from the same stale state.
 
-## 7. Khóa ở tầng ứng dụng
+## 7. Application-Layer Locking
 
-Với một ứng dụng chạy trong một JVM, có thể tuần tự hóa cập nhật cùng ID bằng khóa ở tầng service:
+For an application running in a single JVM, updates to the same ID can be serialized using locks at the service layer:
 
 ```java
 public class AccountService {
@@ -168,7 +168,7 @@ public class AccountService {
         synchronized (lock) {
             Account account = template.findById(accountId, Account.class);
             if (account == null) {
-                throw new IllegalArgumentException("Không tìm thấy tài khoản");
+                throw new IllegalArgumentException("Account not found");
             }
 
             account.debit(amount);
@@ -178,112 +178,112 @@ public class AccountService {
 }
 ```
 
-Khóa theo ID cho phép các lời gọi `debit` trong cùng service instance tuần tự hóa thao tác trên cùng tài khoản, miễn là mọi đường ghi liên quan đều dùng cùng cơ chế khóa.
+Per-ID locking allows `debit` calls within the same service instance to serialize operations on the same account, provided all related write paths use the same locking mechanism.
 
-Đây là biện pháp ở phạm vi tiến trình. Nó không bảo vệ trước:
+This is a process-scoped measure. It does not protect against:
 
-- Một instance service khác có lock object riêng.
-- Một JVM khác hoặc một ứng dụng khác ghi trực tiếp vào cùng backend.
-- Một đường code cập nhật cùng ID nhưng không lấy lock.
-- Việc tiến trình dừng giữa chuỗi đọc–ghi.
+- Another service instance having its own lock objects.
+- Another JVM or another application writing directly to the same backend.
+- A code path updating the same ID without acquiring the lock.
+- Process termination mid-way through a read-write sequence.
 
-Map `locks` cũng cần chính sách quản lý vòng đời để tránh tăng vô hạn khi ID rất nhiều. Với hệ thống nhiều instance, khóa cục bộ không thay thế được cơ chế đồng bộ phân tán hoặc primitive nguyên tử ở backend.
+The `locks` Map also needs a lifecycle management policy to avoid unbounded growth when there are very many IDs. In multi-instance systems, local locks cannot replace distributed synchronization mechanisms or atomic backend primitives.
 
-## 8. Optimistic locking và compare-and-set
+## 8. Optimistic Locking and Compare-and-Set
 
-Optimistic locking cho phép nhiều request đọc cùng dữ liệu, nhưng chỉ chấp nhận một lần ghi nếu phiên bản hiện tại vẫn khớp với phiên bản mà request đã đọc.
+Optimistic locking allows multiple requests to read the same data, but only accepts a write if the current version still matches the version the request read.
 
-Ví dụ logic:
+Logical example:
 
 ```text
-Entity được đọc: version = 7, balance = 100
+Entity read: version = 7, balance = 100
 
-Request A yêu cầu ghi nếu version vẫn là 7:
+Request A requests write if version is still 7:
   CAS(id, expectedVersion=7, newValue=balance 90, newVersion=8)
-  -> thành công
+  -> succeeds
 
-Request B cũng yêu cầu ghi nếu version vẫn là 7:
+Request B also requests write if version is still 7:
   CAS(id, expectedVersion=7, newValue=balance 90, newVersion=8)
-  -> thất bại vì version hiện tại đã là 8
+  -> fails because current version is already 8
 ```
 
-Điểm cốt lõi là kiểm tra version và ghi value phải được thực hiện như một thao tác nguyên tử ở adapter/backend. Nếu ứng dụng chỉ đọc version, so sánh trong Java rồi gọi `update` thông thường, một request khác vẫn có thể chen vào giữa bước kiểm tra và ghi.
+The key point is that checking the version and writing the value must be executed as a single atomic operation in the adapter/backend. If the application merely reads the version, compares it in Java, and then calls a regular `update`, another request can still slip in between the check and the write.
 
-Spring Data có annotation `@Version` trong mô hình mapping, nhưng không nên mặc định mọi KeyValue adapter hoặc mọi cấu hình đều thực thi optimistic locking giống nhau. Hãy xác minh adapter cụ thể có hỗ trợ version check khi ghi và kiểm thử tình huống hai request cùng dùng một version. Nếu không có primitive conditional write, cần triển khai ở adapter/backend hoặc chọn chiến lược đồng bộ khác.
+Spring Data has the `@Version` annotation in its mapping model, but you should not assume every KeyValue adapter or every configuration enforces optimistic locking the same way. Verify that the specific adapter supports version checking on write and test the scenario where two requests share the same version. If no conditional write primitive exists, it must be implemented in the adapter/backend or a different synchronization strategy must be chosen.
 
-## 9. Atomic update do backend cung cấp
+## 9. Backend-Provided Atomic Updates
 
-Một số backend có primitive cập nhật nguyên tử theo key, chẳng hạn tăng một counter, thay một field hoặc chạy một lệnh compare-and-set. Nếu use case phù hợp, dùng primitive đó có thể tránh tải toàn bộ entity về ứng dụng.
+Some backends provide per-key atomic update primitives, such as incrementing a counter, replacing a field, or executing a compare-and-set command. If the use case fits, using such a primitive can avoid loading the entire entity into the application.
 
-Ví dụ khái niệm cho counter:
+Conceptual example for a counter:
 
 ```text
 atomicIncrement("metrics", "requests", 1)
 ```
 
-Lệnh này chỉ là minh họa hợp đồng mong muốn; nó không phải API chung được bảo đảm của `KeyValueTemplate`. Muốn dùng, adapter phải cung cấp thao tác tương ứng hoặc ứng dụng phải gọi API riêng của backend qua một abstraction có kiểm soát.
+This command only illustrates the desired contract; it is not a guaranteed generic API of `KeyValueTemplate`. To use it, the adapter must expose the corresponding operation or the application must call the backend's native API through a controlled abstraction.
 
-Khi mở rộng adapter, cần làm rõ:
+When extending an adapter, clarify:
 
-- Phạm vi atomicity: một key, một entity hay nhiều key?
-- Giá trị trả về: giá trị mới, giá trị cũ hay trạng thái thành công?
-- Điều kiện thất bại: version không khớp, key không tồn tại hay backend lỗi?
-- Retry: lệnh có idempotent không, có thể chạy lại an toàn không?
-- Tính nhất quán: kết quả có được các instance khác nhìn thấy ngay không?
+- Atomicity scope: single key, single entity, or multiple keys?
+- Return value: new value, old value, or success status?
+- Failure conditions: version mismatch, key does not exist, or backend error?
+- Retry: is the command idempotent, and can it be safely re-executed?
+- Consistency: is the result immediately visible to other instances?
 
-## 10. Transaction và phạm vi nhiều key
+## 10. Transactions and Multi-Key Scope
 
-Transaction có thể bảo vệ một nhóm thao tác nếu backend, adapter và transaction manager cùng hỗ trợ. Không phải mọi KeyValue adapter đều hỗ trợ transaction, và không nên giả định `@Transactional` tự làm Map trong JVM trở thành transactional store.
+Transactions can protect a group of operations if the backend, adapter, and transaction manager all support them. Not every KeyValue adapter supports transactions, and you should not assume `@Transactional` automatically turns an in-JVM Map into a transactional store.
 
-Khi một use case cập nhật nhiều entity hoặc nhiều keyspace, cần xác minh:
+When a use case updates multiple entities or multiple keyspaces, verify:
 
-1. Adapter có tham gia transaction manager đang cấu hình không?
-2. Transaction có bao phủ tất cả keyspace liên quan không?
-3. Rollback có hoàn tác các thay đổi đã thực hiện không?
-4. Side effect bên ngoài như gửi email hoặc gọi HTTP có nằm trong transaction không? Thông thường chúng không tự rollback cùng store.
-5. Mức cô lập có ngăn lost update hoặc chỉ bảo đảm atomic commit không?
+1. Does the adapter participate in the configured transaction manager?
+2. Does the transaction cover all relevant keyspaces?
+3. Does rollback undo the changes already made?
+4. Are external side effects such as sending emails or making HTTP calls part of the transaction? Normally they do not automatically roll back with the store.
+5. Does the isolation level prevent lost updates or only guarantee atomic commit?
 
-Atomic commit và isolation là hai thuộc tính khác nhau. Một transaction có thể commit toàn bộ thao tác nhưng vẫn cần isolation/version check để giải quyết xung đột cập nhật đồng thời.
+Atomic commit and isolation are two different properties. A transaction can commit all operations atomically while still needing isolation/version checks to resolve concurrent update conflicts.
 
-## 11. Mutable object và chia sẻ tham chiếu
+## 11. Mutable Objects and Shared References
 
-Thread-safe Map không làm cho object được lưu bên trong tự động thread-safe. Map có thể bảo vệ thao tác thay thế entry, nhưng nếu value là một object mutable và nhiều luồng cùng giữ tham chiếu tới object đó, việc thay đổi field có thể xảy ra ngoài các thao tác Map.
+A thread-safe Map does not automatically make the objects stored inside it thread-safe. The Map may protect entry replacement operations, but if the value is a mutable object and multiple threads hold references to that object, field mutations can occur outside Map operations.
 
-Ví dụ:
+For example:
 
 ```java
 Account account = template.findById("acc-101", Account.class);
 
-// Hai luồng cùng giữ tham chiếu tới account và thay đổi balance.
+// Two threads hold references to account and mutate balance.
 account.debit(10);
 ```
 
-Nếu adapter giữ object reference trực tiếp trong Map, thay đổi object có thể được nhìn thấy qua cùng tham chiếu trước cả khi gọi `update`. Adapter khác có thể chuyển đổi/tuần tự hóa object và có hành vi khác. Vì vậy, không nên dựa vào việc mutation trên object trong bộ nhớ sẽ tự động được đồng bộ hoặc lưu bền.
+If an adapter stores object references directly in the Map, object mutations can become visible through the shared reference even before calling `update`. Other adapters may convert/serialize objects and behave differently. Therefore, do not rely on in-memory object mutations being automatically synchronized or persisted.
 
-Một thiết kế dễ kiểm soát hơn là:
+A more controllable design is:
 
-- Giữ entity immutable nếu mô hình phù hợp.
-- Tạo bản sao khi đọc/chỉnh sửa nếu adapter trả về shared reference.
-- Chỉ ghi trạng thái mới qua một đường cập nhật có kiểm soát.
-- Không chia sẻ mutable entity giữa nhiều thread hoặc request.
-- Dùng version/lock/atomic command để xử lý xung đột ở cấp lưu trữ.
+- Keep entities immutable if the model fits.
+- Make a copy on read/edit if the adapter returns shared references.
+- Write new state only through a controlled update path.
+- Do not share mutable entities across multiple threads or requests.
+- Use versions/locks/atomic commands to handle conflicts at the storage layer.
 
-## 12. Map trong JVM và nhiều instance
+## 12. In-JVM Maps and Multiple Instances
 
-Map adapter thường giữ dữ liệu trong bộ nhớ của tiến trình. Điều này có hai hệ quả quan trọng với truy cập đồng thời:
+Map adapters typically hold data in process memory. This has two important consequences for concurrent access:
 
-- `ConcurrentHashMap` chỉ điều phối các thread cùng truy cập một Map instance; nó không đồng bộ dữ liệu giữa các JVM.
-- Hai instance ứng dụng có hai Map riêng, nên mỗi instance có thể nhìn thấy trạng thái khác nhau.
+- `ConcurrentHashMap` only coordinates threads accessing the same Map instance; it does not synchronize data across JVMs.
+- Two application instances have two separate Maps, so each instance can observe different state.
 
-Ngay cả khi mỗi JVM đều khóa cập nhật nội bộ, hai JVM vẫn có thể cùng đọc và ghi một bản sao dữ liệu khác nhau nếu không dùng backend chung có cơ chế đồng bộ. Vì vậy, Map adapter phù hợp cho demo, test hoặc dữ liệu tạm trong một tiến trình; nó không thay thế kho lưu trữ dùng chung cho hệ thống nhiều instance.
+Even if each JVM locks updates internally, two JVMs can still read and write different copies of the data unless a shared backend with a synchronization mechanism is used. Therefore, the Map adapter is suitable for demos, tests, or temporary single-process data; it does not replace a shared store for multi-instance systems.
 
-Thread safety cũng không liên quan đến durability: dữ liệu trong Map có thể được truy cập an toàn giữa các thread nhưng vẫn mất khi tiến trình dừng.
+Thread safety is also unrelated to durability: data in a Map can be accessed safely across threads yet still be lost when the process stops.
 
-## 13. Kiểm thử lost update và cơ chế bảo vệ
+## 13. Testing Lost Updates and Protection Mechanisms
 
-Kiểm thử đồng thời nên cố định điểm xen kẽ để tái hiện lỗi một cách đáng tin cậy, thay vì chỉ chạy nhiều thread rồi hy vọng race condition xuất hiện.
+Concurrency tests should pin interleaving points to reliably reproduce bugs, rather than simply running many threads and hoping a race condition occurs.
 
-Một cách tiếp cận là dùng hai latch để buộc hai luồng cùng đọc trước khi cho phép ghi:
+One approach is using two latches to force both threads to read before allowing writes:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -291,7 +291,7 @@ import java.util.concurrent.CountDownLatch;
 CountDownLatch bothRead = new CountDownLatch(2);
 CountDownLatch allowWrite = new CountDownLatch(1);
 
-// Trong mỗi worker:
+// Inside each worker:
 Account account = template.findById("acc-101", Account.class);
 bothRead.countDown();
 bothRead.await();
@@ -300,60 +300,60 @@ account.debit(10);
 template.update(account);
 ```
 
-Test điều phối hai worker để cả hai cùng tải snapshot ban đầu, sau đó mới cho phép ghi. Với cách cập nhật không có bảo vệ, test có thể chứng minh rằng một lần trừ bị mất. Khi áp dụng lock hoặc conditional write, test nên xác minh kết quả cuối và số thao tác bị từ chối/retry.
+The test coordinates two workers so both load the initial snapshot first, and only then allows writing. With unprotected updates, the test can prove that one debit is lost. When applying locks or conditional writes, the test should verify the final result and the number of rejected/retried operations.
 
-Đây là đoạn minh họa phần đồng bộ trong test; mã hoàn chỉnh cần xử lý exception, shutdown executor và timeout cho latch để tránh test treo khi có lỗi.
+This snippet only illustrates the synchronization part in a test; complete code needs exception handling, executor shutdown, and latch timeouts to prevent the test from hanging on errors.
 
-Các trường hợp cần kiểm tra:
+Cases that should be tested:
 
-1. Nhiều thread cập nhật cùng một ID.
-2. Nhiều thread cập nhật các ID khác nhau.
-3. Hai cập nhật cùng version: chỉ một conditional write được chấp nhận.
-4. Retry sau xung đột không lặp side effect ngoài ý muốn.
-5. Các đường ghi khác nhau có cùng tuân thủ một chính sách đồng bộ.
-6. Chạy với adapter thực tế, không chỉ với một Map giả lập.
+1. Multiple threads updating the same ID.
+2. Multiple threads updating different IDs.
+3. Two updates with the same version: only one conditional write is accepted.
+4. Retrying after a conflict does not repeat unintended side effects.
+5. Different write paths consistently follow the same synchronization policy.
+6. Running against the actual adapter, not just a mocked Map.
 
-## 14. Chọn chiến lược theo phạm vi bảo vệ
+## 14. Choosing a Strategy by Protection Scope
 
-| Chiến lược | Phạm vi thường bảo vệ | Phù hợp khi | Giới hạn chính |
+| Strategy | Typical protected scope | Suitable when | Main limitation |
 |---|---|---|---|
-| Thao tác Map đơn (`put`, `merge`, `compute`) | Một key trong một Map instance | Counter hoặc thay thế entry đơn giản | Không bao trùm logic nhiều bước/entity |
-| `synchronized`/lock cục bộ | Các thread dùng chung lock trong một JVM | Ứng dụng đơn instance, mọi writer cùng tuân thủ | Không bảo vệ nhiều JVM hoặc writer ngoài |
-| Optimistic locking/CAS | Một entity/key nếu backend có conditional write | Xung đột ít, muốn phát hiện cập nhật cũ | Cần primitive kiểm tra và ghi nguyên tử |
-| Atomic command của backend | Phạm vi do backend định nghĩa | Một phép biến đổi có primitive chuyên dụng | Phụ thuộc backend và adapter |
-| Transaction | Nhóm thao tác trong phạm vi transaction manager | Nhiều thay đổi cần commit/rollback cùng nhau | Không phải adapter nào cũng hỗ trợ; isolation cần xác minh |
-| Single-writer/queue | Các lệnh được xử lý tuần tự trong một luồng/partition | Muốn tuần tự hóa cập nhật theo key | Cần quản lý hàng đợi, lỗi và throughput |
+| Single Map operation (`put`, `merge`, `compute`) | One key in one Map instance | Counters or simple entry replacement | Does not cover multi-step or multi-entity logic |
+| `synchronized`/local lock | Threads sharing the lock in one JVM | Single-instance app, all writers comply | Does not protect across multiple JVMs or external writers |
+| Optimistic locking/CAS | One entity/key if backend supports conditional write | Low contention, want to detect stale updates | Requires an atomic check-and-write primitive |
+| Backend atomic command | Scope defined by the backend | Transformation with a dedicated primitive | Backend and adapter dependent |
+| Transaction | Group of operations within transaction manager scope | Multiple changes must commit/rollback together | Not supported by all adapters; isolation must be verified |
+| Single-writer/queue | Commands processed sequentially in one thread/partition | Want to serialize updates per key | Requires managing queues, errors, and throughput |
 
-Không có một lựa chọn đúng cho mọi trường hợp. Hãy bắt đầu từ bất biến nghiệp vụ cần bảo vệ, số instance triển khai, tần suất xung đột và khả năng thực tế của adapter/backend.
+There is no single right choice for every case. Start from the business invariant to protect, deployment instance count, conflict frequency, and the actual capabilities of the adapter/backend.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**`ConcurrentHashMap` đồng nghĩa toàn bộ thao tác entity là nguyên tử.** Nó chỉ bảo vệ thao tác Map theo hợp đồng của lớp; read–modify–write vẫn gồm nhiều bước.
+**`ConcurrentHashMap` means all entity operations are atomic.** It only protects Map operations per the class's contract; read-modify-write still consists of multiple steps.
 
-**Một method service là một transaction.** Ranh giới method Java không tự tạo atomicity hoặc rollback.
+**A service method is a transaction.** Java method boundaries do not automatically create atomicity or rollback.
 
-**Hai request thay đổi hai field khác nhau thì không thể xung đột.** Nếu mỗi request ghi lại toàn entity từ snapshot cũ, chúng vẫn có thể ghi đè field của nhau.
+**Two requests modifying different fields cannot conflict.** If each request writes back the entire entity from a stale snapshot, they can still overwrite each other's fields.
 
-**Dùng `synchronized` là đủ cho hệ thống nhiều instance.** Monitor chỉ có hiệu lực với các thread chia sẻ cùng object lock trong một JVM.
+**Using `synchronized` is enough for multi-instance systems.** Monitors only apply to threads sharing the same lock object within one JVM.
 
-**Kiểm tra version rồi gọi `update` là optimistic locking.** Nếu kiểm tra và ghi không nguyên tử, request khác vẫn có thể chen giữa hai bước.
+**Checking the version and then calling `update` is optimistic locking.** If the check and write are not atomic, another request can still interleave between the two steps.
 
-**`@Transactional` luôn bảo vệ Map adapter.** Transaction chỉ hoạt động khi store/adapter tham gia transaction manager phù hợp.
+**`@Transactional` always protects the Map adapter.** Transactions only work when the store/adapter participates in an appropriate transaction manager.
 
-**Map thread-safe thì value cũng thread-safe.** Object mutable được lưu trong Map có thể vẫn bị nhiều thread sửa đồng thời.
+**If the Map is thread-safe, the values are also thread-safe.** Mutable objects stored in the Map can still be modified concurrently by multiple threads.
 
-## 16. Checklist thiết kế truy cập đồng thời
+## 16. Concurrent Access Design Checklist
 
-- Đã xác định bất biến nghiệp vụ nào phải được bảo vệ.
-- Đã phân biệt thao tác Map đơn lẻ với chuỗi đọc–sửa–ghi.
-- Đã kiểm tra loại Map và adapter thực tế.
-- Không chia sẻ mutable entity giữa nhiều thread nếu không có cơ chế đồng bộ.
-- Nếu dùng lock cục bộ, mọi writer cùng ID đều phải dùng chung lock.
-- Nếu chạy nhiều instance, không dựa vào lock trong một JVM.
-- Nếu dùng version/CAS, kiểm tra và ghi phải là một thao tác nguyên tử.
-- Nếu dùng transaction, xác minh adapter và transaction manager thực sự tham gia.
-- Có chiến lược xử lý conflict, retry và idempotency.
-- Có kiểm thử đồng thời tái hiện lost update trên adapter mục tiêu.
-- Đã đánh giá riêng thread safety, atomicity, isolation và durability.
+- Identified which business invariants must be protected.
+- Distinguished single Map operations from read-modify-write sequences.
+- Checked the actual Map type and adapter.
+- Avoided sharing mutable entities across multiple threads without synchronization.
+- If using local locks, ensured all writers for the same ID share the same lock.
+- If running multiple instances, avoided relying on single-JVM locks.
+- If using version/CAS, ensured check and write are a single atomic operation.
+- If using transactions, verified that the adapter and transaction manager actually participate.
+- Defined a strategy for conflict handling, retries, and idempotency.
+- Added concurrency tests reproducing lost updates on the target adapter.
+- Evaluated thread safety, atomicity, isolation, and durability separately.
 
-Phạm vi nguyên tử phải được xác định ở đúng tầng thực thi. Một thao tác Map đơn lẻ có thể được bảo vệ bởi `ConcurrentHashMap`, nhưng chuỗi đọc–sửa–ghi entity qua `KeyValueTemplate` hoặc repository vẫn có thể bị xen kẽ. Muốn bảo vệ bất biến nghiệp vụ, cần dùng cơ chế đồng bộ hoặc conditional update có phạm vi phù hợp với adapter và mô hình triển khai.
+Atomicity scope must be defined at the right execution layer. A single Map operation may be protected by `ConcurrentHashMap`, but an entity read-modify-write sequence through `KeyValueTemplate` or a repository can still interleave. To protect business invariants, you must use synchronization or conditional update mechanisms whose scope matches the adapter and deployment model.

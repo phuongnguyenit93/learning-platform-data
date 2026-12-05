@@ -1,17 +1,17 @@
-# Path traversal khi đọc tệp và kiểm tra đường dẫn nghiệp vụ
+# Path Traversal When Reading Files and Business Path Validation
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, Spring Security bảo vệ request HTTP và trình duyệt bằng authentication, authorization, CSRF, CORS, security headers, Content Security Policy (CSP), HSTS, HTTP firewall và session protection. Những cơ chế này hoạt động ở ranh giới HTTP, nhưng **không tự biết file nào trong hệ điều hành được phép mở** khi controller hoặc service gọi Java NIO, đọc file upload, giải nén ZIP, render template hay cung cấp tệp tải về.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, Spring Security protects HTTP requests and browsers via authentication, authorization, CSRF, CORS, security headers, Content Security Policy (CSP), HSTS, HTTP firewall, and session protection. These mechanisms operate at the HTTP boundary, yet **they do not automatically know which operating system files may be opened** when a controller or service calls Java NIO, reads uploads, extracts ZIP archives, renders templates, or serves downloads.
 
-**Path traversal** xuất hiện khi dữ liệu chưa tin cậy có thể ảnh hưởng đường dẫn mà ứng dụng dùng để truy cập tệp, khiến thao tác vượt ngoài vị trí hoặc phạm vi nghiệp vụ dự kiến. Một người dùng chỉ được tải hóa đơn của mình có thể thay tham số file name, tài liệu ID hoặc một đoạn đường dẫn để tìm cách đọc dữ liệu ngoài thư mục hoặc ngoài tenant được cấp quyền. Đây không chỉ là chuyện ngăn chuỗi `../`: còn có absolute paths, path normalization, symbolic links, Windows path semantics, archive entry names, mount points và quyền của tiến trình.
+**Path traversal** occurs when untrusted input influences the path an application uses to access files, allowing operations outside the intended directory or business scope. A user permitted only to download their own invoices might alter a filename parameter, document ID, or path segment to read data outside the allowed folder or tenant. This goes beyond blocking `../`: it also involves absolute paths, path normalization, symbolic links, Windows path semantics, archive entry names, mount points, and OS process permissions.
 
-Bài thuộc chương **Ranh giới bảo vệ**, tập trung câu hỏi:
+This lesson belongs to the **Protection Boundaries** chapter and focuses on the question:
 
-> **Ứng dụng quyết định file nào được mở bằng cách nào, và bằng chứng nào cho thấy file thực tế vẫn thuộc phạm vi lưu trữ *và* quyền nghiệp vụ của người gọi?**
+> **How does the application decide which file is opened, and what proof guarantees that the actual file remains inside both the storage zone *and* the caller's business permissions?**
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
-// KHÔNG DÙNG: dữ liệu từ HTTP trở thành đường dẫn hệ thống.
+// DO NOT USE: HTTP input becomes an OS filesystem path.
 @GetMapping("/download")
 byte[] download(@RequestParam String name) throws IOException {
     return Files.readAllBytes(
@@ -19,92 +19,92 @@ byte[] download(@RequestParam String name) throws IOException {
 }
 ```
 
-Request như `/download?name=../../config/application.yml` nhằm khiến thành phần đọc tệp đi ra ngoài thư mục documents. Nó chỉ là một ví dụ phòng thủ để nhận diện lỗi; file thực tế và cách xử lý URL phụ thuộc OS, container, framework và cấu hình. Thậm chí nếu Spring Security từ chối những URL path bất thường, tham số `name` có thể vẫn được chuyển nguyên vào `Path.of(...)` khi request URL bình thường.
+A request such as `/download?name=../../config/application.yml` tries to escape the documents directory. This is purely a defensive example to illustrate the flaw; actual files and URL handling depend on OS, container, framework, and configuration. Even if Spring Security rejects malformed URL paths, the `name` query parameter can still pass untouched into `Path.of(...)` on a normal-looking request URL.
 
-**Thiết kế ưu tiên** trong bài: client chỉ gửi **document ID**; server kiểm tra authentication + quyền sở hữu/tenant; database ánh xạ ID sang **storage key do server sinh**; storage service đọc file từ thư mục private do tiến trình quản lý, không nhận đường dẫn tùy ý do client cung cấp. Nếu nghiệp vụ bắt buộc dùng tên file hoặc thư mục động, cần validation và filesystem containment theo đường dẫn *thực*, đồng thời giới hạn quyền OS và xử lý race conditions.
+**Preferred design** in this lesson: clients send only a **document ID**; the server checks authentication and ownership/tenancy; the database maps the ID to a **server-generated storage key**; and the storage service reads from a process-managed private directory rather than accepting arbitrary client paths. When business rules require dynamic filenames or folders, pair validation and real-path filesystem containment with OS privilege restrictions and race-condition controls.
 
-Ví dụ theo Java 17+, Spring Boot 3.x và Spring Security 6.x, bao gồm Servlet/Spring MVC, Reactive/WebFlux, unit/integration tests và checklist. Một số ví dụ tách thành từng class/file như mô tả; không phải nguyên một chương trình có thể ghép tất cả các đoạn vào một source file. Bài STEP 4 là nội dung học thuật; việc chạy bài tập và đánh giá chuyên môn thuộc bước kiểm thử/QA tiếp theo.
+Examples use Java 17+, Spring Boot 3.x, and Spring Security 6.x, covering Servlet/Spring MVC, Reactive/WebFlux, unit/integration tests, and a checklist. Several examples are separated into distinct classes/files as described rather than one monolithic source file.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **path traversal**, **local file inclusion**, **archive traversal (Zip Slip)** và **IDOR/BOLA** khi tải tài liệu.
-- Chỉ ra ranh giới giữa URL parsing, Spring Security HTTP firewall, controller, service, filesystem và OS permissions.
-- Tránh đưa user input trực tiếp vào `Path.of`, `Paths.get`, `Files.readAllBytes` hoặc template/file-resource loaders.
-- Thiết kế API chỉ nhận **opaque ID**, ánh xạ sang **server-generated storage key** và giữ tên file hiển thị tách khỏi tên file thật.
-- Dùng Java `Path.normalize`, `toAbsolutePath`, `startsWith(Path)`, `toRealPath` và `NOFOLLOW_LINKS` đúng mục đích, hiểu giới hạn của từng bước.
-- Giải thích vì sao `String.startsWith` khác `Path.startsWith`; vì sao lexical containment không ngăn mọi symbolic-link traversal.
-- Nhận diện TOCTOU khi file/symlink bị thay giữa thời điểm kiểm tra và thời điểm mở, và biết khi nào cần `SecureDirectoryStream` hay isolation ở OS.
-- Kiểm tra quyền owner/tenant và business state **trước khi đọc file**, kể cả khi đường dẫn vẫn nằm trong thư mục được phép.
-- Trả tệp download qua Servlet hoặc WebFlux với content type/disposition phù hợp, giới hạn kích thước và không rò cấu trúc đường dẫn.
-- Phòng ngừa path traversal khi upload, giải nén archive, import/export, static resources và storage key/object storage.
-- Viết test cho traversal inputs, symlinks, thư mục cùng prefix, file không thuộc quyền, malformed URL và file bị thay đổi.
-- Phân biệt các lớp bảo vệ HTTP (CSRF/CORS/CSP/HSTS/firewall/session) với filesystem access control của ứng dụng.
+- Distinguish **path traversal**, **local file inclusion**, **archive traversal (Zip Slip)**, and **IDOR/BOLA** in document downloads.
+- Map boundaries across URL parsing, Spring Security HTTP firewall, controllers, services, filesystems, and OS permissions.
+- Avoid passing user input directly to `Path.of`, `Paths.get`, `Files.readAllBytes`, or template/file-resource loaders.
+- Design APIs accepting only **opaque IDs**, mapped to **server-generated storage keys**, keeping display filenames separate from physical filenames.
+- Use Java `Path.normalize`, `toAbsolutePath`, `startsWith(Path)`, `toRealPath`, and `NOFOLLOW_LINKS` appropriately while understanding each step's limits.
+- Explain why `String.startsWith` differs from `Path.startsWith` and why lexical containment alone does not stop all symbolic-link traversal.
+- Identify TOCTOU races when files/symlinks change between check and open, and recognize when `SecureDirectoryStream` or OS isolation is needed.
+- Enforce owner/tenant and business state checks **before reading a file**, even when the path stays inside the allowed directory.
+- Serve downloads via Servlet or WebFlux with safe content type/disposition, size caps, and zero path leakage.
+- Prevent path traversal during uploads, archive extraction, imports/exports, static resources, and object-storage keys.
+- Write tests for traversal inputs, symlinks, sibling-prefix folders, unauthorized files, malformed URLs, and modified files.
+- Distinguish HTTP protections (CSRF/CORS/CSP/HSTS/firewall/sessions) from application filesystem access controls.
 
-## 2. Path traversal là lỗi ở ranh giới nào?
+## 2. Where Path Traversal Crosses a Boundary
 
 ```mermaid
 flowchart TD
-    U["Browser / HTTP client"] --> P["Reverse proxy / Servlet hoặc Reactive server"]
+    U["Browser / HTTP client"] --> P["Reverse proxy / Servlet or Reactive server"]
     P --> S["Spring Security inbound filters"]
-    S --> C["Controller: document ID hoặc file name"]
+    S --> C["Controller: document ID or file name"]
     C --> A["Service: principal, owner, tenant, state"]
-    A --> R["Catalog/DB: ID -> storage key do server quản lý"]
+    A --> R["Catalog/DB: ID -> server-managed storage key"]
     R --> V["Storage policy: root, key grammar, real path, file type"]
     V --> O["Filesystem/OS: actual open/read"]
     O --> D["HTTP response: attachment, content type, bounded bytes"]
     S -. "Authentication, CSRF, route auth" .-> S
-    A -. "Quyền với bản ghi cụ thể" .-> A
-    V -. "Không cho input đổi location" .-> V
+    A -. "Record-level permission" .-> A
+    V -. "Prevent input from altering location" .-> V
     O -. "Permission/symlink/race controls" .-> O
 ```
 
-Có **ít nhất hai điều kiện độc lập** để một file được tải:
+**At least two independent conditions** must hold before serving a file:
 
-1. **Phạm vi đường dẫn:** file nằm trong storage zone được phép, không đi qua link hoặc cơ chế filesystem để tới vị trí ngoài vùng.
-2. **Phạm vi nghiệp vụ:** người gọi có quyền đọc *file cụ thể*, thuộc đúng tenant/owner, trạng thái (đã duyệt, chưa bị thu hồi, không bị cách ly) và mục đích sử dụng.
+1. **Path containment:** the file resides inside the allowed storage zone without traversing links or filesystem mechanisms outside that zone.
+2. **Business scope:** the caller is permitted to read that *specific file*, matching tenant/owner, record state (active, not revoked, not quarantined), and intended purpose.
 
-Một file nằm hoàn toàn trong `/srv/app-private/documents` **vẫn không được phép trả về** nếu nó thuộc tài khoản khác. Ngược lại, user có quyền xem record trong database **không có nghĩa** được cung cấp path tuyệt đối tuỳ ý để đọc filesystem.
+A file sitting squarely inside `/srv/app-private/documents` **must still not be returned** if it belongs to another account. Conversely, permission to read a database record **does not entitle** a user to supply an arbitrary absolute filesystem path.
 
-### 2.1. Các nguồn đường dẫn không tin cậy
+### 2.1. Sources of Untrusted Paths
 
-| Nguồn | Dữ liệu có thể bị điều khiển | Điểm dễ xảy ra lỗi |
+| Source | Controllable Data | Common Vulnerability Point |
 | --- | --- | --- |
 | Query parameter | `?name=...`, `?path=...` | `Path.of(base, name)`, `new File(base, name)` |
-| URL path variable | `/files/{name}`, wildcard routes | Path resolver ghép với thư mục |
-| JSON body | `{"template":"..."}`, `{"filePath":"..."}` | Đọc config/template/file do client chọn |
-| Multipart upload | `getOriginalFilename()` | Lưu hoặc overwrite file theo tên client khai |
-| Database record | `attachmentPath` do user từng cập nhật | File đọc ở bước sau trở thành stored traversal |
-| ZIP/TAR archive | Tên entry như `../...` | Giải nén vượt thư mục đích |
-| File link/shortcut | Symbolic link, junction, mount | Đường dẫn nhìn ở trong root nhưng điểm đến nằm ngoài |
-| Object storage | Blob key do user gửi | Truy cập object khác tenant/prefix |
-| Template/PDF engine | Include/file URL/static resource | Đọc file không qua service authorization |
+| URL path variable | `/files/{name}`, wildcard routes | Path resolver joined with directory |
+| JSON body | `{"template":"..."}`, `{"filePath":"..."}` | Reading client-chosen configs, templates, or files |
+| Multipart upload | `getOriginalFilename()` | Saving or overwriting files using client-supplied names |
+| Database record | User-edited `attachmentPath` | Later reads suffer stored traversal |
+| ZIP/TAR archive | Entry names like `../...` | Extracting outside target directory |
+| File links/shortcuts | Symbolic links, junctions, mounts | Path looks inside root, target lies outside |
+| Object storage | Client-sent blob key | Accessing another tenant's object or prefix |
+| Template/PDF engine | Includes, file URLs, static resources | Reading files bypassing service authorization |
 
-Dữ liệu đến từ **database, job queue hoặc cấu hình tenant** vẫn có thể không tin cậy nếu ban đầu được viết bởi user khác. Đừng coi “đọc từ DB” là bằng chứng an toàn như một hằng số được quản lý bởi developer.
+Data loaded from a **database, job queue, or tenant configuration** can still be untrusted if originally supplied by a user. Never treat "read from DB" as equivalent to a developer-owned constant.
 
-### 2.2. Path traversal không chỉ dùng `../`
+### 2.2. Path Traversal Is Not Only `../`
 
-Những nhóm input cần được xét ở các tầng parse khác nhau:
+Input classes to account for across parsing layers:
 
-- **Parent traversal:** `../` và các đường dẫn lồng nhiều cấp.
-- **Absolute paths:** `/etc/...`, `C:\\...`, Windows UNC như `\\\\server\\share\\...`.
-- **Tên thư mục cùng prefix:** `/srv/uploads-old` không phải con của `/srv/uploads`.
-- **Separator khác nhau:** slash, backslash và kiểu OS filesystems.
-- **URL encoding:** `%2e%2e%2f`, encoded separators, double-decoding nếu các tầng giải mã nhiều lần.
-- **Trung gian là symbolic link:** `root/shared` trỏ tới thư mục ngoài `root`.
-- **Archive entry:** `../secret.txt` hoặc absolute entry name sau khi unzip.
-- **Tên đặc biệt:** `.`, `..`, ký tự control, NUL, reserved names/NTFS alternate data streams trên Windows.
-- **Race:** file hoặc symlink đổi ngay sau bước kiểm tra trước khi mở.
+- **Parent traversal:** `../` and deeply nested parent segments.
+- **Absolute paths:** `/etc/...`, `C:\\...`, Windows UNC paths like `\\\\server\\share\\...`.
+- **Sibling directories sharing a prefix:** `/srv/uploads-old` is not a child of `/srv/uploads`.
+- **Different separators:** forward slashes, backslashes, and OS-specific filesystem syntax.
+- **URL encoding:** `%2e%2e%2f`, encoded separators, double-decoding when multiple layers decode.
+- **Intermediate symbolic links:** `root/shared` pointing outside `root`.
+- **Archive entries:** `../secret.txt` or absolute entry names during extraction.
+- **Special names:** `.`, `..`, control characters, NUL bytes, Windows reserved device names / NTFS alternate data streams.
+- **Races:** files or symlinks swapped between check and open.
 
-Đây là **nhóm rủi ro cần kiểm tra trong môi trường thử nghiệm**, không phải giả định mọi chuỗi đều được OS/container hiện tại chấp nhận. Ví dụ đường dẫn Windows và Linux có semantics khác nhau; không dựa vào việc test pass trên một OS để kết luận code portable an toàn.
+These are **risk classes to test in isolated test environments**, not assumptions that every container/OS accepts every string. Windows and Linux path semantics differ; never declare path handling portable based on tests on a single OS.
 
-## 3. Những lỗi kiểm tra đường dẫn thường gặp
+## 3. Common Mistakes in Path Validation
 
-### 3.1. Nối chuỗi rồi kiểm tra tiền tố bằng String
+### 3.1. Concatenating Strings and Checking a String Prefix
 
 ```java
-// KHÔNG DÙNG: so sánh chuỗi không hiểu ranh giới path segment.
+// DO NOT USE: string comparison ignores path segment boundaries.
 String root = "/srv/app/documents";
 String result = root + "/" + suppliedName;
 
@@ -113,9 +113,9 @@ if (result.startsWith(root)) {
 }
 ```
 
-`result.startsWith(root)` chỉ kiểm tra **ký tự đầu**, không hiểu `..` và không phân biệt `/srv/app/documents` với `/srv/app/documents-archive`. Một lexical string prefix không bảo đảm filesystem containment.
+`result.startsWith(root)` checks only **leading characters**—it ignores `..` and fails to distinguish `/srv/app/documents` from `/srv/app/documents-archive`. A lexical string prefix never guarantees filesystem containment.
 
-### 3.2. `Path.normalize()` là cần nhưng chưa đủ
+### 3.2. `Path.normalize()` Is Helpful, Not Sufficient
 
 ```java
 Path root = Path.of("/srv/app/documents")
@@ -124,20 +124,20 @@ Path candidate = root.resolve(suppliedName)
         .toAbsolutePath().normalize();
 
 if (!candidate.startsWith(root)) {
-    throw new SecurityException("Path vượt root");
+    throw new SecurityException("Path escapes root");
 }
 ```
 
-Đoạn này tốt hơn về **lexical containment**:
+This is stronger for **lexical containment**:
 
-- `normalize` xử lý `.` và `..` ở mức thành phần đường dẫn.
-- `Path.startsWith(Path)` so sánh các thành phần đường dẫn, không phải chuỗi ký tự trần.
-- `root.resolve(...)` ghép đường dẫn; nếu input là absolute path, kết quả có thể là input absolute tùy file system provider — containment vẫn cần được kiểm tra.
-- Điều kiện so sánh có ý nghĩa khi **root và candidate dùng cùng filesystem provider và representation**.
+- `normalize` collapses `.` and `..` at the path-component level.
+- `Path.startsWith(Path)` compares path components rather than raw characters.
+- `root.resolve(...)` combines paths; if input is absolute, `resolve` may return the absolute input depending on the filesystem provider—so checking containment remains critical.
+- The check is meaningful only when **root and candidate share the same filesystem provider and representation**.
 
-Nhưng đoạn code **chưa kiểm tra symbolic links**. `root/shortcut/file.txt` có thể thỏa lexical containment dù `shortcut` là symlink trỏ ra ngoài. Cũng chưa có **owner authorization** và chưa bảo vệ khỏi thay đổi file/symlink giữa check và open.
+However, this code **still ignores symbolic links**. `root/shortcut/file.txt` satisfies lexical containment even if `shortcut` points outside root. It also lacks **owner authorization** and protection against filesystem mutations between check and open.
 
-### 3.3. `toRealPath()` kiểm tra đường dẫn thật, nhưng có thời điểm
+### 3.3. `toRealPath()` Resolves Real Paths, at a Point in Time
 
 ```java
 Path trustedRoot = Path.of("/srv/app/documents").toRealPath();
@@ -145,72 +145,72 @@ Path candidate = trustedRoot.resolve(suppliedName).normalize();
 Path realFile = candidate.toRealPath();
 
 if (!realFile.startsWith(trustedRoot)) {
-    throw new SecurityException("File ngoài storage root");
+    throw new SecurityException("File outside storage root");
 }
 ```
 
-Ở đây `toRealPath()` mặc định **theo symbolic links**, cần file tồn tại và trả về đường dẫn thực theo provider. Nếu file trỏ ra ngoài, `realFile` có thể nằm ngoài trustedRoot, giúp phát hiện lối đi qua symlink.
+Here, `toRealPath()` follows **symbolic links by default**, requires the file to exist, and returns the provider's canonical path. If a link points outside, `realFile` falls outside `trustedRoot`, catching symlink escapes.
 
-**Điểm hạn chế:** kiểm tra này tạo ra kết luận **tại thời điểm resolve**. Nếu attacker có thể đổi symlink/file sau đó, `Files.newInputStream(candidate)` thực hiện một bước path lookup mới có thể đi tới đích khác. Vì vậy không chỉ “gọi `toRealPath`” rồi tuyên bố chống được mọi traversal/race.
+**Limitation:** this establishes truth **at resolution time**. If an attacker can swap the symlink or file afterward, `Files.newInputStream(candidate)` performs a fresh path lookup that may resolve elsewhere. Never call `toRealPath` alone and claim immunity to all traversal or race conditions.
 
-### 3.4. Đừng tự URL-decode nhiều lần
+### 3.4. Never URL-Decode Multiple Times
 
-Spring MVC/WebFlux/container thường đã parse và decode tham số theo giao thức. Nếu một layer tự gọi `URLDecoder.decode(...)` một hoặc nhiều lần trên chuỗi đã được decode, các dấu `%2f`, `%2e` hoặc tương tự có thể đổi nghĩa **sau khi bước validate đã chạy**.
+Spring MVC, WebFlux, and servlet containers normally parse and decode parameters per protocol rules. If another layer calls `URLDecoder.decode(...)` one or more times on already-decoded strings, sequences like `%2f` or `%2e` can change meaning **after validation ran**.
 
-Quy tắc:
+Rules:
 
-- Định rõ **tầng sở hữu decode** (container/framework/URL parser), không decode lại tùy tiện.
-- Validate trên **giá trị cuối cùng sẽ dùng để tạo đường dẫn**.
-- Không “sanitize” bằng cách xóa literal `../` trước khi một layer khác tiếp tục decode hoặc normalize.
-- Với API chỉ nhận ID, dùng grammar không chứa path separator/URL delimiter, loại bỏ cả nhu cầu giải mã phức tạp.
-- Có test qua HTTP server/proxy thật để kiểm tra encoded path variants mà framework có thể xử lý khác với unit test string.
+- Establish **one owner for decoding** (container/framework/URL parser); avoid ad-hoc re-decoding.
+- Validate the **exact final value** passed to path construction.
+- Never "sanitize" by stripping literal `../` before another layer decodes or normalizes again.
+- For ID-only APIs, use a grammar disallowing path separators and URL delimiters, eliminating decoding ambiguity altogether.
+- Test through a real HTTP server/proxy to catch encoded path edge cases handled differently from string unit tests.
 
-Không khuyến khích cố nới `StrictHttpFirewall` để cho encoded slashes hoặc dot segments đi qua chỉ vì code download muốn nhận đường dẫn từ URL. **Thay URL API** thường là cách ít rủi ro hơn.
+Do not relax `StrictHttpFirewall` to let encoded slashes or dot segments through merely because a download endpoint reads paths from URLs. **Redesigning the URL API** is much safer.
 
-## 4. Cách thiết kế ưu tiên: public ID khác storage path
+## 4. Preferred Design: Public IDs Separate from Storage Paths
 
-Thay vì:
+Instead of:
 
 ```text
 GET /download?path=customers/acme/contracts/2026.pdf
 ```
 
-hãy thiết kế:
+design:
 
 ```text
 GET /documents/37a41e70-74e0-4b49-9817-b3ad20d2397c/download
 ```
 
-Controller chỉ nhận `UUID documentId`. Service tìm metadata ở database:
+The controller receives only `UUID documentId`. The service looks up metadata in the database:
 
-| Trường | Nguồn và ý nghĩa | Có đưa thẳng từ HTTP vào filesystem không? |
+| Field | Source and Meaning | Passed Straight from HTTP to Filesystem? |
 | --- | --- | --- |
-| `id` | Opaque public document ID | Không. Dùng để lookup metadata. |
-| `ownerUsername` | Owner/tenant từ database | Không. Dùng authorization. |
-| `storageKey` | Key ngẫu nhiên do server sinh, ví dụ `6a...f.blob` | Chỉ sau validation và map từ metadata tin cậy. |
-| `originalName` | Tên hiển thị do upload client đề nghị | **Không.** Chỉ dùng cho header download sau khi validate. |
-| `mediaType` | Media type đã xác minh hoặc chuẩn hóa | Không quyết định đường dẫn. |
-| `size` | Số byte đã biết/giới hạn | Dùng quota và download guard. |
-| `state` | ACTIVE/QUARANTINED/REVOKED | Dùng domain authorization. |
+| `id` | Opaque public document ID | No. Used to look up metadata. |
+| `ownerUsername` | Owner/tenant from database | No. Used for authorization. |
+| `storageKey` | Server-generated random key, e.g., `6a...f.blob` | Only after validation and lookup from trusted metadata. |
+| `originalName` | Display name suggested by uploader | **No.** Used only in download headers after validation. |
+| `mediaType` | Verified or normalized media type | Never determines file paths. |
+| `size` | Known/bounded byte count | Used for quotas and download guards. |
+| `state` | `ACTIVE`/`QUARANTINED`/`REVOKED` | Used for domain authorization. |
 
-Giả sử mọi `storageKey` được sinh theo grammar `[a-f0-9]{32}\\.blob`, chỉ dùng **một thư mục phẳng** do hệ thống kiểm soát. Không cho user chọn tên thư mục, đường dẫn tuyệt đối, symlink hoặc tên file OS.
+Assume every `storageKey` matches `[a-f0-9]{32}\\.blob` in a **single flat server-controlled directory**. Users never pick folder names, absolute paths, symlinks, or OS filenames.
 
-### 4.1. Phân biệt filename hiển thị và tên file lưu trữ
+### 4.1. Separate Display Filenames from Storage Filenames
 
-Tên do client upload như `invoice.pdf` có thể hữu ích khi người dùng download, nhưng:
+A client-supplied name like `invoice.pdf` is helpful for downloads, yet:
 
-- Có thể chứa `../`, backslash, control characters hoặc tên thiết bị reserved theo OS.
-- Có thể trùng với file người khác và gây overwrite nếu dùng làm storage key.
-- Có thể chứa ký tự làm sai HTTP `Content-Disposition` nếu tự nối header string.
-- Không chứng minh nội dung file đúng MIME/extension hoặc file đã được scan.
+- It can contain `../`, backslashes, control characters, or OS reserved device names.
+- It can collide with other users' files and overwrite them if used as a storage key.
+- It can corrupt `Content-Disposition` headers if concatenated manually.
+- It never proves file contents match the MIME type/extension or are malware-free.
 
-**Tên hiển thị** phải được validate, chuẩn hóa và encode cho header qua API chuyên dụng. **Tên lưu trữ** do server sinh và không phụ thuộc raw original filename. Không dùng `MultipartFile.getOriginalFilename()` hoặc `FilePart.filename()` làm argument trực tiếp của `Path.resolve(...)`.
+**Display names** must be validated, normalized, and encoded via dedicated header APIs. **Storage names** are server-generated and independent of raw original filenames. Never pass `MultipartFile.getOriginalFilename()` or `FilePart.filename()` directly to `Path.resolve(...)`.
 
-### 4.2. ID khó đoán không phải authorization
+### 4.2. Unpredictable IDs Are Not Authorization
 
-UUID/opaque ID giúp giảm khả năng đoán tuần tự, nhưng nếu ID bị chia sẻ hoặc lộ qua log/link, user khác vẫn có thể gọi endpoint. Phải kiểm tra owner/tenant/quyền với record tương ứng **ở thời điểm download**, không chỉ khi upload.
+UUIDs/opaque IDs hinder sequential guessing, yet if an ID is shared or leaks via logs or links, other users can still call the endpoint. Always verify owner/tenant permissions on the record **at download time**, not only at upload time.
 
-Ví dụ logic:
+Flow:
 
 ```text
 Document ID -> database lookup
@@ -221,28 +221,28 @@ Document ID -> database lookup
             -> download
 ```
 
-Đừng lấy `ownerId` từ query/body để thay principal. Cũng không cho client tự gửi `storageKey` để bỏ qua bước tra metadata.
+Never take `ownerId` from a query/body in place of the authenticated principal, and never let clients send `storageKey` directly to bypass metadata lookup.
 
-## 5. Bảng trách nhiệm: Spring Security, domain và hệ điều hành
+## 5. Responsibility Table: Spring Security, Domain Logic, and OS
 
-| Lớp | Có thể bảo vệ | Không thể tự suy ra |
+| Layer | What It Can Protect | What It Cannot Infer Automatically |
 | --- | --- | --- |
-| `SecurityFilterChain` / `SecurityWebFilterChain` | Authentication, route/method authorization, CSRF, headers | File nào thuộc user nào; storage root và symlink |
-| Servlet `HttpFirewall` | Từ chối URL path/method có dạng bất thường theo policy | Giá trị query/body được nối vào filesystem path, ZIP entry, symlink |
-| Controller | Parse UUID, ánh xạ lỗi HTTP và response headers | Không nên tự tạo storage path từ input |
-| Application service | Owner/tenant/state, quota, authorization theo record | Không tự kiểm soát quyền OS nếu filesystem cho phép rộng |
-| Catalog/repository | ID -> metadata/key đã kiểm soát | Không biến record do user nhập thành trusted path nếu schema sai |
-| Storage service | Key grammar, trusted root, containment, nofollow, bounded reads | Không thay quyền nghiệp vụ nếu được gọi ngoài service |
-| Filesystem/OS | Permissions, ownership, mount/read-only/sandbox, race-resilient APIs | Không tự biết user HTTP đang đăng nhập |
-| Reverse proxy/server | URL parsing, body/rate limits, TLS | Không thay domain authorization hoặc Java NIO path validation |
-| Browser headers/CSP | Hạn chế thực thi nội dung file trong browser | Không chặn Java backend đọc file ngoài phạm vi |
+| `SecurityFilterChain` / `SecurityWebFilterChain` | Authentication, route/method authorization, CSRF, headers | Which file belongs to which user; storage roots and symlinks |
+| Servlet `HttpFirewall` | Rejects anomalous URL paths/methods per policy | Query/body values concatenated into filesystem paths, ZIP entries, symlinks |
+| Controller | Parses UUIDs, maps HTTP errors and response headers | Should never construct storage paths from user input |
+| Application service | Owner/tenant/state, quotas, record-level authorization | Cannot enforce OS permissions if filesystem is overly permissive |
+| Catalog/repository | Maps ID → controlled metadata/key | Cannot turn user-written records into safe paths if schema permits arbitrary paths |
+| Storage service | Key grammar, trusted root, containment, nofollow, bounded reads | Does not replace business authorization if called directly |
+| Filesystem/OS | Permissions, ownership, mounts/read-only/sandboxing, race-resilient APIs | Has no awareness of logged-in HTTP users |
+| Reverse proxy/server | URL parsing, body/rate limits, TLS | Does not replace domain authorization or Java NIO path validation |
+| Browser headers/CSP | Limits execution of downloaded content in browsers | Does not stop Java backend from reading out-of-scope files |
 
-**Quy tắc tổng hợp:** chỉ khi các điều kiện **quyền với record**, **phạm vi storage**, **quyền đọc của tiến trình** và **policy trả nội dung** cùng thỏa mới phát dữ liệu về client.
+**Combined rule:** return bytes to the client only when **record permission**, **storage containment**, **process OS permissions**, and **response content policy** are all satisfied.
 
 
-## 6. Mô hình metadata và thư mục private
+## 6. Metadata Model and Private Directory
 
-Để thiết kế đường đọc an toàn, sử dụng **hai tên khác nhau**: public `documentId` và internal `storageKey`. Chúng được nối với nhau bằng catalog do server quản lý.
+To build a safe read path, separate public `documentId` from internal `storageKey`, linked via a server-managed catalog.
 
 ```java
 import java.util.UUID;
@@ -265,39 +265,39 @@ public interface DocumentCatalog {
 }
 ```
 
-Ứng dụng thật hiện thực `DocumentCatalog` bằng Spring Data JPA, JDBC hoặc backend metadata riêng. `storageKey` phải được sinh bởi server khi upload:
+Real applications implement `DocumentCatalog` with Spring Data JPA, JDBC, or a dedicated metadata store. Generate `storageKey` on the server during upload:
 
 ```java
 String key = UUID.randomUUID()
         .toString().replace("-", "") + ".blob";
 ```
 
-Tệp thật được lưu trong một thư mục **không được web server công khai**, chẳng hạn `/srv/app-private/documents`. Thư mục chứa file phải do dịch vụ kiểm soát và **không cho actor không tin cậy tạo/đổi file, symlink, subdirectory hay mount**. Một key được đoán ra cũng không cấp quyền xem file: mọi download phải kiểm tra owner/tenant trong catalog.
+Store actual files in a directory **never served publicly by the web server**, such as `/srv/app-private/documents`. The service owns that folder and **prevents untrusted actors from creating or altering files, symlinks, subdirectories, or mounts**. Even guessing a key grants zero access: every download checks owner/tenant in the catalog.
 
-### 6.1. Tên hiển thị không phải tên lưu trữ
+### 6.1. Display Names Are Not Storage Names
 
-`originalName` chỉ là gợi ý filename cho người tải về; nó **không bao giờ** được dùng làm path trên disk. Một tên upload có thể chứa `../`, backslash, dấu CR/LF hoặc tên đặc biệt trên Windows. Tên hiển thị phải được kiểm tra riêng trước khi đưa vào `Content-Disposition`; tuyệt đối không nối raw string vào header.
+`originalName` is strictly a filename hint for the downloader; it must **never** determine disk paths. An uploaded name may contain `../`, backslashes, CR/LF, or Windows reserved names. Validate display names before placing them in `Content-Disposition`, and never build that header by raw string concatenation.
 
-### 6.2. Quyền hệ điều hành là phòng vệ bổ sung
+### 6.2. Operating System Permissions Are Defense in Depth
 
-- Service đọc file chỉ có quyền filesystem tối thiểu. Nếu có thể, tách tài khoản đọc và ghi.
-- Không sử dụng thư mục world-writable, `/tmp` dùng chung, web root hoặc vùng mà user khác được tạo link.
-- Tránh mount volume chứa secrets/config vào cùng container của dịch vụ chỉ cần serve tài liệu.
-- Kiểm tra quyền thực tế của volume, ACL, symlink và container user ID trên môi trường triển khai.
-- Giới hạn số lượng file, kích thước và chi phí truy xuất; không dựa vào UUID khó đoán để thay authorization.
+- Run the file-reading service with least filesystem privileges; separate reader and writer OS accounts where feasible.
+- Never use world-writable folders, shared `/tmp`, web roots, or directories where other users can create links.
+- Avoid mounting secrets/config volumes into containers that only need to serve documents.
+- Audit actual volume permissions, ACLs, symlinks, and container UIDs in deployment environments.
+- Bound file counts, sizes, and read costs; never rely on hard-to-guess UUIDs instead of authorization.
 
-## 7. Java NIO: service đọc file trong thư mục phẳng được kiểm soát
+## 7. Java NIO: Reading Files Inside a Controlled Flat Directory
 
-Ví dụ cố tình giới hạn: chỉ file thường ở **một cấp ngay dưới root**, key gồm 32 ký tự hex + đuôi `.blob`, không symlink, file nhỏ tối đa 256 KiB. Đây không phải file browser tổng quát hay giải pháp cho thư mục user có quyền thay đổi.
+This example is intentionally narrow: regular files **one level directly beneath root**, 32-hex-char `.blob` keys, no symlinks, small files capped at 256 KiB. It is not a general-purpose file browser or a solution for user-writable directories.
 
-### 7.1. Kết quả tải về
+### 7.1. Download Payload
 
 ```java
 public record DownloadPayload(byte[] bytes, String downloadName) {
 }
 ```
 
-### 7.2. Service đọc theo ID và owner
+### 7.2. Service Reading by ID and Owner
 
 ```java
 import java.io.IOException;
@@ -332,11 +332,11 @@ public class PrivateDocumentReader {
             throws IOException {
 
         this.catalog = catalog;
-        // Giá trị này chỉ do deployment cấu hình, không từ HTTP.
+        // Configured strictly by deployment, never from HTTP.
         this.root = Path.of(configuredRoot).toRealPath();
 
         if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalStateException("Storage root không hợp lệ");
+            throw new IllegalStateException("Invalid storage root");
         }
     }
 
@@ -346,7 +346,7 @@ public class PrivateDocumentReader {
         DocumentMeta meta = catalog.findById(id)
                 .orElseThrow(PrivateDocumentReader::notFound);
 
-        // Từ chối trước khi tạo hoặc mở đường dẫn.
+        // Reject before constructing or opening any path.
         if (actor == null
                 || !actor.equals(meta.ownerUsername())
                 || !"ACTIVE".equals(meta.state())) {
@@ -357,15 +357,15 @@ public class PrivateDocumentReader {
 
         if (key == null || !STORAGE_KEY.matcher(key).matches()) {
             throw new IllegalStateException(
-                    "Metadata chứa storage key sai định dạng");
+                    "Metadata contains malformed storage key");
         }
 
-        // Key chỉ là một filename, không bao gồm subdirectory.
+        // Key is a single filename, never a subdirectory.
         Path candidate = root.resolve(key).normalize();
 
         if (!candidate.startsWith(root)
                 || candidate.equals(root)) {
-            throw new IllegalStateException("File vượt root");
+            throw new IllegalStateException("File escapes root");
         }
 
         Path real = candidate.toRealPath(LinkOption.NOFOLLOW_LINKS);
@@ -376,7 +376,7 @@ public class PrivateDocumentReader {
             throw notFound();
         }
 
-        // Nofollow ở chính bước mở, không chỉ ở bước kiểm tra.
+        // Nofollow on the open call itself, not just the check.
         try (SeekableByteChannel channel = Files.newByteChannel(
                     real,
                     Set.of(StandardOpenOption.READ,
@@ -388,7 +388,7 @@ public class PrivateDocumentReader {
             if (bytes.length > MAX_BYTES) {
                 throw new ResponseStatusException(
                         HttpStatus.PAYLOAD_TOO_LARGE,
-                        "File vượt giới hạn của bài mẫu");
+                        "File exceeds sample size limit");
             }
 
             return new DownloadPayload(
@@ -398,11 +398,11 @@ public class PrivateDocumentReader {
 
     private static ResponseStatusException notFound() {
         return new ResponseStatusException(
-                HttpStatus.NOT_FOUND, "Không tìm thấy tài liệu");
+                HttpStatus.NOT_FOUND, "Document not found");
     }
 
     private static String safeDownloadName(String name) {
-        // Tên gợi ý tải về, không ảnh hưởng vị trí lưu trữ.
+        // Suggested download filename; never affects storage location.
         if (name == null
                 || !name.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
                 || name.endsWith(".")
@@ -415,32 +415,32 @@ public class PrivateDocumentReader {
 }
 ```
 
-Phân tích biện pháp bảo vệ:
+Protection breakdown:
 
-1. Catalog tra ID, rồi service kiểm tra **owner và trạng thái** trước khi đụng tới filesystem.
-2. `STORAGE_KEY` không cho dấu `/`, `\\`, `.` đứng riêng, colon hoặc absolute path, và chỉ có một file ngay dưới root.
-3. Root được xác định từ deployment và chuẩn hóa bằng `toRealPath()` tại startup, không được ghi đè bằng input HTTP.
-4. `Path.startsWith(Path)` thêm một kiểm tra theo path segments, dù grammar của key đã loại traversal.
-5. `NOFOLLOW_LINKS` trên đường dẫn file đích và ở `newByteChannel` hạn chế mở symbolic link ở entry cuối.
-6. `Files.isRegularFile` loại directory và một số loại file đặc biệt; giới hạn `readNBytes(MAX_BYTES+1)` không đọc toàn bộ file khổng lồ.
-7. Tên download **không tham gia** vào việc tạo candidate path.
+1. Catalog resolves the ID, and the service verifies **owner and state** before touching the filesystem.
+2. `STORAGE_KEY` forbids `/`, `\\`, standalone `.`, colons, and absolute paths, permitting only a single file directly under root.
+3. `root` comes from deployment config and is canonicalized with `toRealPath()` at startup, never overridable via HTTP.
+4. `Path.startsWith(Path)` adds segment-level containment even though the key grammar already blocks traversal.
+5. `NOFOLLOW_LINKS` on both target inspection and `newByteChannel` avoids following a final-entry symlink.
+6. `Files.isRegularFile` rejects directories and special files; `readNBytes(MAX_BYTES + 1)` avoids reading huge files into memory.
+7. The download filename **never participates** in constructing `candidate`.
 
-**Giới hạn quan trọng:** Code dựa vào điều kiện **root phẳng, server-owned và không thể bị actor không tin cậy thay entry**. Kiểm tra `toRealPath`, `isRegularFile`, rồi mở file vẫn là các thao tác tách biệt; nếu người tấn công có quyền rename/thay inode, một số TOCTOU vẫn tồn tại. `NOFOLLOW_LINKS` bảo vệ khỏi final-component symlink, nhưng không thay khả năng giữ an toàn toàn bộ cây thư mục mutable. Với file lớn hoặc vùng storage user-writable, dùng thiết kế mạnh hơn ở mục 10.
+**Important limitation:** This code relies on a **flat, server-owned root where untrusted actors cannot modify entries**. Calling `toRealPath`, `isRegularFile`, and `newByteChannel` remains multiple steps; if an attacker can rename entries or swap inodes, TOCTOU races exist. `NOFOLLOW_LINKS` protects the final component, not an entire mutable directory tree. For large files or user-writable storage areas, use the stronger approaches in Section 10.
 
-### 7.3. Cấu hình root ở phía server
+### 7.3. Server-Side Root Configuration
 
 ```yaml
-# application.yml minh họa trong một ứng dụng Spring Boot
+# Illustrative application.yml inside a Spring Boot application
 app:
   storage:
     document-root: /srv/app-private/documents
 ```
 
-Đây chỉ là ví dụ cấu hình của ứng dụng, **không phải YAML metadata của bài học**. Trên Windows hoặc khi chạy test cần thay path phù hợp và cấp quyền đúng. Nếu thư mục không tồn tại hoặc sai quyền, hãy fail closed thay vì tạo một root tùy ý từ input HTTP.
+This is purely an application config snippet, **not lesson YAML metadata**. Adjust paths and permissions on Windows or in tests. If the directory is missing or mispermissioned, fail closed rather than creating an arbitrary root from HTTP input.
 
-## 8. Spring MVC/Servlet: kiểm tra route và trả file
+## 8. Spring MVC/Servlet: Route Checks and File Responses
 
-Một user có `ROLE_DOCUMENT_READER` được phép gọi loại chức năng tải tài liệu, nhưng chỉ service mới xác định **tài liệu cụ thể có thuộc user không**.
+A user with `ROLE_DOCUMENT_READER` may call the document download feature, yet only the service verifies **whether the specific document belongs to that user**.
 
 ### 8.1. SecurityFilterChain
 
@@ -471,9 +471,9 @@ public class DocumentDownloadSecurity {
 }
 ```
 
-GET ở đây chỉ **đọc file**, không tạo/xóa tài liệu. Spring Security mặc định không yêu cầu CSRF cho GET; điều đó không làm ID hoặc filename đáng tin. Nếu ứng dụng còn POST upload, PATCH rename hoặc DELETE, giữ CSRF với browser cookie-session theo threat model và viết policy tương ứng cho từng route.
+GET here only **reads files** without creating or deleting documents. Default Spring Security does not require CSRF on GET, which does not make IDs or filenames trustworthy. If the app also has POST uploads, PATCH renames, or DELETEs, keep CSRF enabled for cookie sessions per threat model and define explicit route rules.
 
-### 8.2. Controller chỉ nhận UUID
+### 8.2. Controller Accepts Only a UUID
 
 ```java
 import java.io.IOException;
@@ -526,37 +526,37 @@ public class DocumentDownloadController {
 
         } catch (NoSuchFileException missing) {
             throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND, "Không tìm thấy tài liệu");
+                    HttpStatus.NOT_FOUND, "Document not found");
         } catch (IOException storageError) {
             throw new ResponseStatusException(
                     HttpStatus.INTERNAL_SERVER_ERROR,
-                    "Không thể tải tài liệu");
+                    "Unable to download document");
         }
     }
 }
 ```
 
-Không trả đường dẫn absolute hoặc root thực qua API response/header. `ContentDisposition.attachment()` tránh tạo header bằng cách nối chuỗi filename chưa tin cậy. `application/octet-stream` và `nosniff` giảm nguy cơ browser diễn giải một số nội dung active, nhưng **không chứng minh file sạch**; loại nội dung phải được kiểm tra từ bước upload.
+Never return absolute paths or the real storage root in API responses or headers. `ContentDisposition.attachment()` avoids building headers by concatenating untrusted filenames. `application/octet-stream` and `nosniff` reduce browser active-content sniffing risks, yet **do not prove a file is clean**; validate file content during upload.
 
-Một lỗi 404 cho record không tồn tại hoặc khác owner có thể giúp tránh xác nhận sự tồn tại của record thuộc người khác. Một lỗi I/O bất ngờ nên được log theo correlation ID, không lộ filesystem path hoặc stack trace cho user.
+Returning 404 for both nonexistent and unauthorized records avoids confirming whether another user's record exists. Log unexpected I/O errors with a correlation ID without exposing filesystem paths or stack traces to users.
 
-### 8.3. File lớn và streaming
+### 8.3. Large Files and Streaming
 
-`ResponseEntity<byte[]>` là ví dụ cố tình giới hạn 256 KiB. Khi tài liệu có thể lớn:
+`ResponseEntity<byte[]>` intentionally caps files at 256 KiB. When documents can be large:
 
-- Kiểm tra owner và file type trước khi mở.
-- Ưu tiên một **file handle đã được mở an toàn** để stream, tránh validate một Path rồi bất chợt mở lại sau race.
-- Đặt giới hạn stream bytes/concurrency, cancellation và response timeouts.
-- Dọn tài nguyên khi user ngắt download.
-- Nếu dùng object storage, tạo signed download URLs thời hạn ngắn từ **object key do server kiểm soát**, ràng buộc quyền và không cho client chọn tùy ý bucket/key.
+- Verify owner and file type before opening.
+- Stream from an **already-safely-opened file handle**, rather than validating a `Path` and reopening it later after a race.
+- Enforce stream byte/concurrency caps, cancellation, and response timeouts.
+- Clean up handles if clients abort downloads.
+- If using object storage, generate short-lived signed URLs from **server-controlled object keys** after checking permissions, never letting clients choose arbitrary buckets or keys.
 
-Đừng tăng `MAX_BYTES` lên vài GiB rồi tiếp tục dùng `readNBytes` vào RAM.
+Never bump `MAX_BYTES` to several GiB and keep reading everything into RAM with `readNBytes`.
 
-## 9. Khi nghiệp vụ phải dùng đường dẫn tương đối
+## 9. When Business Rules Require Relative Paths
 
-Một số phần mềm phải chọn file trong cây thư mục có sẵn (template, hồ sơ batch, báo cáo từ thư mục chung). **Allowlist template ID** vẫn ưu tiên; nếu phải dùng relative path, cần kiểm tra lexical và thực tế.
+Some apps must select files inside a pre-existing directory tree (templates, batch files, reports from a shared directory). **Template-ID allowlists** remain preferable; if relative paths are unavoidable, enforce both lexical and real-path containment.
 
-### 9.1. Resolver mẫu cho file đã tồn tại
+### 9.1. Sample Resolver for Existing Files
 
 ```java
 import java.io.IOException;
@@ -577,7 +577,7 @@ public final class RelativePathGuard {
             throws IOException {
 
         if (rawRelative == null || rawRelative.isBlank()) {
-            throw new IllegalArgumentException("Path rỗng");
+            throw new IllegalArgumentException("Empty path");
         }
 
         Path relative = trustedRoot.getFileSystem()
@@ -585,24 +585,24 @@ public final class RelativePathGuard {
 
         if (relative.isAbsolute()) {
             throw new SecurityException(
-                    "Không chấp nhận absolute path");
+                    "Absolute paths are not allowed");
         }
 
         Path candidate = trustedRoot.resolve(relative).normalize();
 
         if (!candidate.startsWith(trustedRoot)
                 || candidate.equals(trustedRoot)) {
-            throw new SecurityException("Path vượt root");
+            throw new SecurityException("Path escapes root");
         }
 
-        // Theo symbolic links để so sánh vị trí thật.
+        // Follow symbolic links to verify actual location.
         Path real = candidate.toRealPath();
 
         if (!real.startsWith(trustedRoot)
                 || !Files.isRegularFile(
                         real, LinkOption.NOFOLLOW_LINKS)) {
             throw new SecurityException(
-                    "Không phải file nằm trong root");
+                    "Not a file inside root");
         }
 
         return real;
@@ -610,60 +610,60 @@ public final class RelativePathGuard {
 }
 ```
 
-**Mẫu này chỉ phù hợp với cây file không bị actor không tin cậy sửa trong lúc đọc.** `return real` không giữ file descriptor; một sự thay đổi symlink/path sau kiểm tra vẫn có thể khiến bước open sau đó đọc đối tượng khác. Nếu file tree mutable, cần các cơ chế mở theo directory handle như `SecureDirectoryStream` hoặc thực thi trong vùng OS bị sandbox.
+**This pattern suits only trees never modified by untrusted actors during reads.** Returning `real` does not hold a file descriptor; a symlink or path swap afterward can redirect the subsequent open call. For mutable trees, use directory-handle operations like `SecureDirectoryStream` or OS-level sandboxing.
 
-### 9.2. String prefix khác Path prefix
+### 9.2. String Prefixes Differ from Path Prefixes
 
-Với root `/srv/documents` và sibling `/srv/documents-backup`, `String.startsWith("/srv/documents")` có thể trả true trong khi `Path.startsWith(Path)` trả false vì so sánh thành phần đường dẫn. Nhưng `Path.startsWith` **vẫn không tự xử lý symlink**.
+Given root `/srv/documents` and sibling `/srv/documents-backup`, `String.startsWith("/srv/documents")` returns true whereas `Path.startsWith(Path)` returns false because it compares path segments. Even so, `Path.startsWith` **still does not resolve symlinks on its own**.
 
-### 9.3. Cẩn thận với Windows và URL decode
+### 9.3. Watch Out for Windows and URL Decoding
 
-Windows có drive letters, drive-relative paths, UNC paths, reserved device names, trailing spaces/periods và NTFS alternate data streams. Không suy rằng một bộ test Linux là đủ để công bố path policy portable. Các tầng HTTP có thể đã URL-decode input; **không decode lần hai** sau validation. Nếu cần file upload/import theo tên, hãy tránh đưa tên ấy vào filesystem path, thay vì cố bao phủ mọi trường hợp OS bằng regex tự viết.
+Windows supports drive letters, drive-relative paths, UNC paths, reserved device names, trailing spaces/periods, and NTFS alternate data streams. Never assume Linux tests prove a path policy is portable. HTTP layers may already URL-decode inputs; **never decode a second time** after validation. For uploaded/imported files by name, keep those names out of filesystem paths instead of attempting to cover every OS quirk with a custom regex.
 
-### 9.4. Đuôi file không làm phần đầu đường dẫn an toàn
+### 9.4. File Extensions Do Not Make Path Prefixes Safe
 
 ```java
-// KHÔNG DÙNG: nối suffix vẫn nhận raw path từ user.
+// DO NOT USE: appending a suffix still accepts raw user paths.
 Path path = root.resolve(userInput + ".pdf");
 ```
 
-Dù chuỗi có `.pdf` ở cuối, `userInput` vẫn có thể chứa path separators hoặc semantic đặc biệt. Chọn template ID hoặc storage key do server sinh, và xác minh nội dung file độc lập với extension.
+Even with `.pdf` appended, `userInput` can still contain path separators or special semantics. Prefer template IDs or server-generated storage keys, and validate file contents independently of extensions.
 
 
-## 10. Symbolic links, TOCTOU và `SecureDirectoryStream`
+## 10. Symbolic Links, TOCTOU, and `SecureDirectoryStream`
 
-Một kiểm tra “đường dẫn an toàn” thường gồm các bước:
+A typical "safe path" check follows four steps:
 
 ```text
-1. Input được validate
-2. Path được normalize/resolve
-3. Kiểm tra real path thuộc trustedRoot
-4. Files.newInputStream(path) mở file
+1. Input validated
+2. Path normalized/resolved
+3. Real path checked against trustedRoot
+4. Files.newInputStream(path) opens the file
 ```
 
-Nếu một actor khác có thể thay đổi filesystem trong khoảng 3 → 4, đây là **Time-of-Check to Time-of-Use (TOCTOU)**. File hoặc thư mục được mở có thể không còn là đối tượng đã được kiểm tra.
+If another actor can alter the filesystem between steps 3 and 4, that is **Time-of-Check to Time-of-Use (TOCTOU)**. The opened file or directory may no longer be what was checked.
 
-### 10.1. Vì sao `NOFOLLOW_LINKS` không phải giải pháp đầy đủ cho mọi cây file?
+### 10.1. Why `NOFOLLOW_LINKS` Alone Does Not Secure Every Tree
 
-`LinkOption.NOFOLLOW_LINKS` và `Files.newByteChannel(..., NOFOLLOW_LINKS)` có ích để không đi theo symlink ở bước thao tác tương ứng. Nhưng khi một path gồm nhiều thư mục, cần bảo đảm **từng thành phần và cách OS resolve chúng**. Chỉ cấm symlink ở file cuối không ngăn một parent directory là symlink trỏ ra ngoài, và một quy trình check–open tách biệt vẫn có cửa sổ race.
+`LinkOption.NOFOLLOW_LINKS` and `Files.newByteChannel(..., NOFOLLOW_LINKS)` prevent following a symlink on that specific operation. Yet across multi-level directories, you must account for **every path component and OS resolution behavior**. Blocking symlinks only on the final file does not stop a parent directory symlink from pointing outside, and separate check–open calls still leave a race window.
 
-Tóm tắt:
+Summary:
 
-| Biện pháp | Bảo đảm chính | Giới hạn |
+| Mechanism | Primary Guarantee | Limitation |
 | --- | --- | --- |
-| `Path.normalize` | Loại `.` và `..` ở mức lexical | Không hỏi filesystem về symlink/mount. |
-| `Path.startsWith` | So sánh path components | Không biết file thực sau link. |
-| `Path.toRealPath()` | Resolve đường dẫn thật tại thời điểm gọi | File phải tồn tại; có thể đổi trước open. |
-| `isRegularFile(... NOFOLLOW_LINKS)` | Kiểm tra file type tại thời điểm gọi | Có race với open; không giữ handle. |
-| `newByteChannel(... NOFOLLOW_LINKS)` | Mở file không theo final symlink ở bước mở | Chưa phải sandbox cho mọi parent path có thể bị sửa. |
-| `SecureDirectoryStream` | Thao tác relative theo directory handle mở sẵn, giảm race | Tùy filesystem provider; không tự làm owner/tenant check. |
-| OS permissions/sandbox | Không cho actor thay entries hoặc đọc file ngoài phạm vi | Phải cấu hình/giám sát; không thay business authorization. |
+| `Path.normalize` | Removes lexical `.` and `..` | Does not query filesystem for symlinks or mounts. |
+| `Path.startsWith` | Compares path components | Blind to real link targets. |
+| `Path.toRealPath()` | Resolves real path at call time | Requires file existence; can change before open. |
+| `isRegularFile(... NOFOLLOW_LINKS)` | Checks file type at call time | Races with open; holds no handle. |
+| `newByteChannel(... NOFOLLOW_LINKS)` | Opens without following final symlink | Does not guard mutable parent directories. |
+| `SecureDirectoryStream` | Relative ops on an open directory handle, reducing races | Provider-dependent; does not check owner/tenant. |
+| OS permissions / sandbox | Prevents untrusted actors from swapping entries or reading outside scope | Must be configured/monitored; does not replace business authorization. |
 
-### 10.2. Mở entry phẳng theo directory handle
+### 10.2. Opening a Flat Entry via a Directory Handle
 
-Java NIO có `SecureDirectoryStream` cho filesystem provider hỗ trợ thao tác **relative với directory đã mở**, nhằm giảm các race khi directory path bị đổi. Đây là một API chuyên dụng, không phải mọi OS/provider đều trả về `SecureDirectoryStream`.
+Java NIO offers `SecureDirectoryStream` on supporting filesystem providers to perform operations **relative to an already-open directory**, reducing races when directory paths change. This is a specialized API, and not all OSs or providers return `SecureDirectoryStream`.
 
-Ví dụ dưới chỉ minh họa **mở một entry theo tên phẳng**, sau khi service đã kiểm tra quyền và key grammar:
+The snippet below illustrates **opening a flat entry** after the service has already checked permissions and key grammar:
 
 ```java
 import java.io.IOException;
@@ -687,18 +687,18 @@ public final class DirectoryHandleReader {
             Path trustedRoot, String serverGeneratedKey)
             throws IOException {
 
-        // Caller đã kiểm tra:
+        // Caller has already verified:
         // 1. owner/tenant;
-        // 2. serverGeneratedKey có grammar một filename;
-        // 3. root thuộc môi trường được quản lý.
+        // 2. serverGeneratedKey matches single-filename grammar;
+        // 3. root resides in a managed environment.
         try (DirectoryStream<Path> opened =
                      Files.newDirectoryStream(trustedRoot)) {
 
             if (!(opened instanceof SecureDirectoryStream<?>)) {
-                // Fail closed: không âm thầm fallback sang check-then-open
-                // nếu threat model yêu cầu race-resistant operations.
+                // Fail closed: never silently fall back to check-then-open
+                // if the threat model requires race-resistant operations.
                 throw new IOException(
-                        "Filesystem không hỗ trợ SecureDirectoryStream");
+                        "Filesystem does not support SecureDirectoryStream");
             }
 
             @SuppressWarnings("unchecked")
@@ -714,7 +714,7 @@ public final class DirectoryHandleReader {
 
                 byte[] bytes = input.readNBytes(256 * 1024 + 1);
                 if (bytes.length > 256 * 1024) {
-                    throw new IOException("File quá lớn");
+                    throw new IOException("File too large");
                 }
                 return bytes;
             }
@@ -723,24 +723,24 @@ public final class DirectoryHandleReader {
 }
 ```
 
-Đoạn này **không phải một filesystem API cho đường dẫn bất kỳ**. Nó dựa vào việc key là **một tên entry**, root do deployment quản lý, và caller đã kiểm tra owner trước khi mở. Nếu mở chuỗi nhiều subdirectories, phải mở **từng thư mục con qua `SecureDirectoryStream.newDirectoryStream(..., NOFOLLOW_LINKS)`** và giữ các handles thích hợp.
+This is **not a general-purpose API for arbitrary paths**. It assumes `serverGeneratedKey` is a **single entry name**, `trustedRoot` is deployment-managed, and the caller verified ownership beforehand. Traversing subdirectories requires opening **each subdirectory step-by-step via `SecureDirectoryStream.newDirectoryStream(..., NOFOLLOW_LINKS)`** and holding those handles.
 
-Cũng phải phân biệt symbolic link với **hard link, mount alias hoặc volume**: `NOFOLLOW_LINKS` không phát hiện mọi tình huống một entry trỏ đến dữ liệu nhạy cảm. Không cho actor không tin cậy tạo những entries đó, cô lập storage và giới hạn quyền OS.
+Also distinguish symlinks from **hard links, bind mounts, and volumes**: `NOFOLLOW_LINKS` does not catch every entry pointing to sensitive data. Never let untrusted actors create those entries; isolate storage and restrict OS privileges.
 
-### 10.3. Khi provider không hỗ trợ SecureDirectoryStream?
+### 10.3. What If the Provider Lacks `SecureDirectoryStream`?
 
-Nếu yêu cầu bảo mật chống race là bắt buộc, cần **fail closed hoặc thay kiến trúc** (storage tách biệt, object storage theo key, OS-native handle-based API được kiểm soát). Không tự chuyển về `normalize + startsWith + open` rồi tuyên bố khả năng bảo vệ không đổi.
+If race-resistant access is required by your threat model, **fail closed or change architecture** (isolated storage, key-based object storage, controlled OS-native handle APIs). Never quietly downgrade to `normalize + startsWith + open` and claim equivalent protection.
 
-Trong trường hợp hệ thống có **file tree bất biến do server sở hữu**, threat model có thể chấp nhận Java NIO check–open kết hợp quyền OS, dù không có `SecureDirectoryStream`. Phải ghi lại giả định này và test rằng user không có đường tạo symlink/hard link/rename trong root.
+If the system uses an **immutable server-owned file tree**, the threat model may accept Java NIO check–open paired with OS permissions even without `SecureDirectoryStream`. Document that assumption and test that users cannot create symlinks, hard links, or renames inside the root.
 
-## 11. Đường upload: không dùng original filename làm storage path
+## 11. Upload Paths: Never Use Original Filenames as Storage Paths
 
-Path traversal không chỉ xảy ra khi **đọc**. Nếu upload dùng tên client gửi để ghi file, attacker có thể khiến ứng dụng ghi đè hoặc đặt file ngoài thư mục dự kiến. Tệp vừa bị ghi sai đó có thể được các luồng đọc khác tin tưởng sau này.
+Path traversal does not happen only on **reads**. If uploads write files using client-supplied names, attackers can overwrite or plant files outside the intended folder, which other read flows may later trust.
 
-### 11.1. Anti-pattern với MultipartFile
+### 11.1. Anti-Pattern with MultipartFile
 
 ```java
-// KHÔNG DÙNG:
+// DO NOT USE:
 @PostMapping("/upload")
 void upload(@RequestParam MultipartFile file) throws IOException {
     Path destination = uploadRoot.resolve(
@@ -749,20 +749,20 @@ void upload(@RequestParam MultipartFile file) throws IOException {
 }
 ```
 
-`getOriginalFilename()` do client khai, có thể chứa ký tự đặc biệt hoặc tên trùng lặp. Không nên tin tên ấy ngay cả khi browser thông thường chỉ gửi basename.
+`getOriginalFilename()` is client-controlled and may contain special characters or colliding names. Never trust it even if ordinary browsers send only a basename.
 
-### 11.2. Quy trình upload đúng trách nhiệm
+### 11.2. Responsible Upload Pipeline
 
-1. **Authentication, CSRF và permission:** user có được phép upload vào tài liệu/tenant này không?
-2. **Quota và body limits:** giới hạn request size, số parts, streaming/temp storage, tổng dung lượng mỗi user/tenant.
-3. **File type validation:** extension allowlist nếu phù hợp, MIME/content signature và malware scanning theo threat model. Không tin `MultipartFile.getContentType()` một mình.
-4. **Server-generated key:** `UUID.randomUUID()` hoặc storage ID đủ ngẫu nhiên; không dùng raw original filename.
-5. **Private staging/quarantine:** upload tới thư mục ít quyền, không vào static web root, không được execute.
-6. **Safe write:** tạo file mới độc quyền, không overwrite file tồn tại; không theo symlink; tránh user-writable parent dirs.
-7. **Commit metadata:** gắn owner, tenant, state, key, size và kiểm tra transaction/cleanup nếu lưu DB và file có bước không nguyên tử.
-8. **Download path:** dùng public document ID → metadata → owner → storage key; không trả path thật cho client.
+1. **Authentication, CSRF, and permission:** is the user allowed to upload to this document/tenant?
+2. **Quotas and body limits:** cap request size, part counts, temp storage, and total usage per user/tenant.
+3. **File type validation:** extension allowlist if applicable, MIME/magic-byte inspection, and malware scanning per threat model. Never trust `MultipartFile.getContentType()` alone.
+4. **Server-generated key:** `UUID.randomUUID()` or random storage ID; never use the raw original filename.
+5. **Private staging/quarantine:** store in a low-privilege folder outside static web roots with non-executable permissions.
+6. **Safe write:** create new files exclusively without overwriting existing ones; do not follow symlinks; avoid user-writable parent folders.
+7. **Commit metadata:** store owner, tenant, state, key, and size, handling transactions/cleanup if DB and file writes are not atomic.
+8. **Download path:** resolve public document ID → metadata → owner → storage key; never return real disk paths to clients.
 
-Ví dụ **tạo key nội bộ**, không phải upload handler hoàn chỉnh:
+Example **internal key generator** (not a complete upload handler):
 
 ```java
 import java.util.UUID;
@@ -776,31 +776,31 @@ if (!Pattern.matches("[a-f0-9]{32}\\.blob", key)) {
 }
 ```
 
-Nếu storage service thực sự ghi file, nên dùng `StandardOpenOption.CREATE_NEW` thay vì `CREATE`/`TRUNCATE_EXISTING` cho tên file mới, và kiểm soát hành vi ghi/move trên cùng filesystem. **Không biến một ví dụ key generator thành pipeline an toàn đầy đủ** khi chưa có scanning, owner checks và quota.
+When writing files, prefer `StandardOpenOption.CREATE_NEW` over `CREATE`/`TRUNCATE_EXISTING` for newly generated names, and handle atomic moves within the same filesystem. **Never treat a key-generator snippet as a complete upload pipeline** without scanning, owner checks, and quotas.
 
-### 11.3. Multipart parsing có thể xảy ra trước CSRF
+### 11.3. Multipart Parsing Can Happen Before CSRF
 
-Trong Servlet, việc đặt `MultipartFilter` trước Spring Security để đọc CSRF parameter từ multipart có thể khiến body được parse hoặc file tạm được tạo trước khi `CsrfFilter` từ chối request. Trong WebFlux, multipart readers/codecs có cơ chế riêng.
+In Servlet apps, placing `MultipartFilter` before Spring Security so CSRF parameters can be read from multipart forms causes bodies to be parsed and temp files created before `CsrfFilter` rejects the request. WebFlux multipart readers/codecs follow their own pipeline.
 
-Khi có JavaScript upload, CSRF token trong header có thể giúp framework xác minh token mà không cần parse toàn bộ multipart body chỉ để tìm form parameter. Nhưng **proxy/container upload limits vẫn phải có**, vì băng thông/buffering có thể tiêu thụ trước bất kỳ filter nào.
+For JavaScript uploads, sending the CSRF token in a header lets the framework verify it without parsing the entire multipart body just to read a form parameter. Still, **proxy and container upload limits remain mandatory** because bandwidth and buffering happen before any filter runs.
 
-## 12. Giải nén ZIP/TAR: Zip Slip là path traversal trong archive
+## 12. Extracting ZIP/TAR Archives: Zip Slip Is Path Traversal in Archives
 
-Một ZIP entry có tên `../secrets.txt` hoặc absolute path có thể khiến code giải nén đơn giản ghi ra ngoài thư mục extraction. Đây thường được gọi là **Zip Slip**.
+A ZIP entry named `../secrets.txt` or an absolute path can trick naive extraction code into writing outside the target directory. This is known as **Zip Slip**.
 
-### 12.1. Anti-pattern
+### 12.1. Anti-Pattern
 
 ```java
-// KHÔNG DÙNG khi entry name chưa tin cậy:
+// DO NOT USE with untrusted entry names:
 Path target = extractionRoot.resolve(zipEntry.getName());
 Files.copy(zipInputStream, target);
 ```
 
-`ZipEntry.getName()` lấy từ archive do user cung cấp; tên entry không có quyền chọn đường dẫn trên host.
+`ZipEntry.getName()` comes from a user-supplied archive; entry names must never dictate arbitrary host paths.
 
-### 12.2. Lựa chọn đơn giản: chỉ file phẳng có grammar chặt
+### 12.2. Simple Option: Strictly Flat Files with Tight Grammar
 
-Giả sử import chỉ cho file `.txt` và `.pdf`, không cần subdirectory:
+Suppose an import allows only `.txt` and `.pdf` files with no subdirectories:
 
 ```java
 import java.io.IOException;
@@ -831,7 +831,7 @@ public final class RestrictedZipExtractor {
             InputStream archive, Path privateExtractionRoot)
             throws IOException {
 
-        // Root phải được server tạo và không user-writable.
+        // Root must be server-created and not user-writable.
         Path root = privateExtractionRoot.toRealPath();
         int entryCount = 0;
         long totalBytes = 0;
@@ -841,7 +841,7 @@ public final class RestrictedZipExtractor {
 
             while ((entry = zip.getNextEntry()) != null) {
                 if (++entryCount > MAX_ENTRIES) {
-                    throw new IOException("Quá nhiều ZIP entries");
+                    throw new IOException("Too many ZIP entries");
                 }
 
                 String name = entry.getName();
@@ -849,7 +849,7 @@ public final class RestrictedZipExtractor {
                 if (entry.isDirectory()
                         || !ENTRY_NAME.matcher(name).matches()) {
                     throw new IOException(
-                            "ZIP entry path không được phép");
+                            "Disallowed ZIP entry path");
                 }
 
                 Path target = root.resolve(name).normalize();
@@ -857,11 +857,11 @@ public final class RestrictedZipExtractor {
                 if (!target.startsWith(root)
                         || target.equals(root)) {
                     throw new IOException(
-                            "ZIP entry vượt extraction root");
+                            "ZIP entry escapes extraction root");
                 }
 
-                // CREATE_NEW ngăn ghi đè; NOFOLLOW_LINKS
-                // để không mở symlink là entry cuối.
+                // CREATE_NEW prevents overwrites; NOFOLLOW_LINKS
+                // avoids opening a symlink as the final entry.
                 try (SeekableByteChannel ch = Files.newByteChannel(
                              target,
                              Set.<OpenOption>of(
@@ -881,7 +881,7 @@ public final class RestrictedZipExtractor {
                         if (currentEntry > MAX_ENTRY_BYTES
                                 || totalBytes > MAX_TOTAL_BYTES) {
                             throw new IOException(
-                                    "ZIP vượt giới hạn giải nén");
+                                    "ZIP exceeds extraction limits");
                         }
                         out.write(buffer, 0, count);
                     }
@@ -893,19 +893,19 @@ public final class RestrictedZipExtractor {
 }
 ```
 
-Đây là ví dụ **có chủ đích không hỗ trợ thư mục lồng nhau**; một archive hợp lệ với cấu trúc folder sẽ bị từ chối. Ngoài số entry/byte limits cần giới hạn **compressed upload size, CPU time, recursion/decompression ratios**, kiểm tra file type và malware, và xóa thư mục staging chưa hoàn tất khi giải nén thất bại.
+This example **intentionally disallows nested directories**; valid archives containing folder trees are rejected. Beyond entry/byte caps, limit **compressed upload size, CPU time, and decompression ratios**, check file types and malware, and delete partial staging directories when extraction fails.
 
-**Không chạy extraction trực tiếp vào kho tài liệu đang phục vụ người dùng.** Dùng thư mục quarantine riêng, cấp quyền tối thiểu, duyệt nội dung và chỉ publish sau khi import toàn bộ thành công.
+**Never extract directly into a live document store serving users.** Use a separate quarantine folder with minimal permissions, inspect contents, and publish only after the whole import succeeds.
 
-### 12.3. Nếu cần giữ cấu trúc thư mục của archive
+### 12.3. If Preserving Archive Directory Structure Is Required
 
-Phải xác định chính sách về depth, số entry, separators, absolute paths, symlink/hardlink entries (đặc biệt với TAR), permissions, tên trùng, case-folding và max expanded bytes. Chuẩn hóa rồi so sánh containment trên từng entry là cần thiết, nhưng với directory mutable vẫn phải kiểm soát symlink/TOCTOU như mục 10. Khi có thể, chuyển mọi entry thành **storage keys phẳng do server sinh**, lưu cấu trúc logic trong DB thay vì dùng raw archive paths làm OS paths.
+Define policies for depth, entry counts, separators, absolute paths, symlink/hardlink entries (especially in TAR), permissions, duplicate names, case-folding, and max expanded bytes. Normalizing and checking containment on every entry is necessary, while mutable directories still need symlink/TOCTOU controls from Section 10. Whenever feasible, convert every entry into **flat server-generated storage keys**, keeping logical folder hierarchies in the database rather than mapping raw archive paths to OS paths.
 
-## 13. Object storage và signed URLs: không có filesystem path vẫn có IDOR
+## 13. Object Storage and Signed URLs: IDOR Exists Even Without Filesystem Paths
 
-Với S3-compatible storage, GCS hoặc Azure Blob, code có thể không gọi `Path.of(...)` mà truy cập object bằng **bucket + key**. Tuy vậy, nếu client được tự gửi key hoặc bucket, vẫn có nguy cơ đọc object thuộc tenant khác hoặc prefix không được cấp quyền.
+With S3-compatible storage, GCS, or Azure Blob, code may never call `Path.of(...)`, instead accessing objects via **bucket + key**. Yet if clients supply keys or buckets directly, they can still read objects belonging to other tenants or disallowed prefixes.
 
-### 13.1. Mẫu thiết kế phù hợp
+### 13.1. Proper Design Pattern
 
 ```text
 GET /documents/{opaqueId}/download
@@ -920,38 +920,38 @@ Catalog: record exists + owner/tenant ACTIVE?
 Server obtains trusted bucket/key from metadata
      |
      v
-Storage SDK fetch object or issue short-lived download URL
+Storage SDK fetches object or issues short-lived download URL
 ```
 
-Đừng nhận:
+Never accept:
 
 ```text
 GET /download?bucket=company-secrets&key=tenant-b/private.pdf
 ```
 
-rồi dùng cloud credentials của server để tải trực tiếp. Bucket/key không phải user-facing path được phép chọn tùy ý.
+and fetch it directly with the server's cloud credentials. Buckets and keys are not user-selectable paths.
 
-### 13.2. Signed download URLs cần ràng buộc
+### 13.2. Signed Download URLs Need Constraints
 
-Nếu dùng signed URL:
+When using signed URLs:
 
-- Chỉ tạo URL **sau khi** đã xác minh quyền record.
-- Thời hạn ngắn, bucket/key và operation cụ thể.
-- Không phát signed URL vào log công khai hoặc Referer của trang bên thứ ba.
-- Xét tác động của việc chia sẻ URL và thu hồi quyền; signed URL có thể còn dùng được đến khi hết hạn.
-- Giới hạn CDN cache và content type/disposition; không phục vụ active HTML ở origin đáng tin nếu không có policy.
-- Dùng IAM/bucket policy chặn mọi object ngoài vùng ứng dụng được phép.
+- Generate URLs **only after** verifying record-level authorization.
+- Keep lifetimes short, scoped to the exact bucket, key, and operation.
+- Never leak signed URLs in public logs or third-party Referer headers.
+- Account for URL sharing and revocation: signed URLs usually remain valid until expiration.
+- Restrict CDN caching and content type/disposition; never serve active HTML on a trusted origin without an isolation policy.
+- Enforce IAM/bucket policies blocking objects outside the app's intended scope.
 
-Một object key như `tenant-a/reports/x.pdf` chỉ là một convention nếu backend không kiểm tra tenant một cách tin cậy. **Prefix string không thay authorization**.
+An object key like `tenant-a/reports/x.pdf` is just a naming convention unless the backend reliably checks tenancy. **Prefix strings do not replace authorization.**
 
 
-## 14. WebFlux/Reactive: không được block event loop khi đọc filesystem
+## 14. WebFlux/Reactive: Never Block the Event Loop When Reading Files
 
-Trong Spring WebFlux, Spring Security dùng `SecurityWebFilterChain` và `CsrfWebFilter`, thay cho Servlet `SecurityFilterChain` và `CsrfFilter`. Tuy nhiên, việc xác minh **storage key/owner/path** vẫn thuộc service; đổi sang Reactive không tự giải quyết path traversal.
+In Spring WebFlux, Spring Security uses `SecurityWebFilterChain` and `CsrfWebFilter` instead of Servlet `SecurityFilterChain` and `CsrfFilter`. However, **storage key/owner/path verification** still belongs to the service; switching to Reactive does not solve path traversal.
 
-Ví dụ tiếp tục dùng `PrivateDocumentReader` của mục 7 để tái sử dụng logic security. Vì `Files.newByteChannel` và `readNBytes` là **blocking I/O**, không gọi chúng trực tiếp trên Reactor event loop.
+This example reuses `PrivateDocumentReader` from Section 7 to share security logic. Because `Files.newByteChannel` and `readNBytes` perform **blocking I/O**, never call them directly on the Reactor event loop.
 
-### 14.1. Reactive adapter cho file nhỏ
+### 14.1. Reactive Adapter for Small Files
 
 ```java
 import java.io.IOException;
@@ -983,24 +983,24 @@ public class ReactiveDocumentDownloadService {
                         NoSuchFileException.class,
                         ex -> new ResponseStatusException(
                                 HttpStatus.NOT_FOUND,
-                                "Không tìm thấy tài liệu"))
+                                "Document not found"))
                 .onErrorMap(
                         IOException.class,
                         ex -> new ResponseStatusException(
                                 HttpStatus.INTERNAL_SERVER_ERROR,
-                                "Không thể tải tài liệu"));
+                                "Unable to download document"));
     }
 }
 ```
 
-`Mono.fromCallable` trì hoãn I/O đến khi subscriber thực sự cần kết quả; `subscribeOn(Schedulers.boundedElastic())` chuyển blocking operation sang worker scheduler phù hợp cho I/O đồng bộ. Đây là **cầu nối khi chưa chuyển được toàn bộ storage sang Reactive**, không phải một API filesystem non-blocking thực sự.
+`Mono.fromCallable` defers I/O until a subscriber requests the result; `subscribeOn(Schedulers.boundedElastic())` offloads blocking calls onto an appropriate blocking-I/O scheduler. This is a **bridge when storage is not fully non-blocking**, not a true non-blocking filesystem API.
 
-- Đặt size cap thấp (256 KiB như ví dụ), kiểm soát concurrency và boundedElastic saturation.
-- Với file lớn, dùng streaming có file handle/connector bảo đảm quyền và path, đồng thời đo backpressure/cancellation.
-- Đừng gọi `Files.readAllBytes` trực tiếp trong `map`/`flatMap` trên event loop; cũng không gọi `block()` trong handler.
-- Nếu muốn dùng `DataBufferUtils.read(path, factory, bufferSize)`, vẫn phải kiểm tra ownership, canonical path và threat model symlink trước; việc tạo Flux từ Path không tự giữ ranh giới filesystem hay loại TOCTOU.
+- Keep size caps low (such as 256 KiB here) and monitor concurrency and `boundedElastic` saturation.
+- For large files, stream from a handle/connector preserving path and permission checks while testing backpressure and cancellation.
+- Never call `Files.readAllBytes` inside `map`/`flatMap` on the event loop, and never call `block()` in a handler.
+- If using `DataBufferUtils.read(path, factory, bufferSize)`, verify ownership, canonical path, and symlink threats first; creating a `Flux` from a `Path` does not enforce containment or prevent TOCTOU.
 
-### 14.2. Reactive HTTP security chain
+### 14.2. Reactive HTTP Security Chain
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1030,9 +1030,9 @@ public class ReactiveDocumentDownloadSecurity {
 }
 ```
 
-Cấu hình này dành cho **một ứng dụng WebFlux riêng**; không sao chép `HttpSecurity`, Servlet `FilterRegistrationBean` hoặc `StrictHttpFirewall` vào WebFlux và coi chúng là cùng API.
+This configuration is for a **separate WebFlux application**; do not copy `HttpSecurity`, Servlet `FilterRegistrationBean`, or `StrictHttpFirewall` into WebFlux assuming identical behavior.
 
-### 14.3. Controller Reactive chỉ nhận UUID và principal
+### 14.3. Reactive Controller Accepts Only UUID and Principal
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1087,21 +1087,21 @@ public class ReactiveDownloadController {
 }
 ```
 
-Controller không nhận path hoặc storage key do user gửi; quyền owner tiếp tục được kiểm tra trong reader khi Publisher được subscribe. Download nhỏ và giữ attachment semantics như phía Servlet.
+The controller accepts no client path or storage key; ownership is checked inside the reader upon subscription. Downloads stay small and preserve attachment semantics just like Servlet.
 
-**Giới hạn:** Ràng buộc principal/owner chỉ là điều kiện tại thời điểm read. Nếu cần thu hồi quyền ngay trong một stream rất dài, phải thiết kế chính sách expiration/cancellation/handle riêng; không suy từ một lần `findOwned` rằng mọi byte tiếp theo đã được authorize mãi mãi.
+**Limitation:** Principal/owner checking runs at read initiation. If permission revocation must interrupt a very long stream mid-transfer, design explicit expiration/cancellation/handle controls rather than assuming one initial `findOwned` check authorizes every subsequent byte forever.
 
-### 14.4. Content-type và active documents
+### 14.4. Content Types and Active Documents
 
-Dù Servlet hay Reactive, việc serve file PDF/HTML/SVG do user nhập **có thể tạo một ranh giới XSS khác** nếu browser mở inline ở origin đáng tin. Dùng `Content-Disposition: attachment`, MIME được kiểm tra, `nosniff`, và cân nhắc origin tách biệt hoặc sandbox khi sản phẩm cho phép preview trực tuyến. Không coi URL path được bảo vệ là đủ để làm sạch nội dung file.
+Whether Servlet or Reactive, serving user-supplied PDF/HTML/SVG files **can open another XSS boundary** if browsers render them inline on a trusted origin. Use `Content-Disposition: attachment`, verified MIME types, `nosniff`, and consider an isolated origin or sandbox when inline previews are allowed. Never assume protecting the URL path sanitizes file content.
 
-## 15. Unit tests với thư mục tạm: file thật, không mock Files
+## 15. Unit Tests with Temporary Directories: Real Files, Never Mock `Files`
 
-Trước khi viết HTTP tests, cần test service với **filesystem thực trong vùng tạm do test sở hữu**. Các test này kiểm tra đúng logic metadata/OS path trên máy chạy test, nhưng chưa thay được kiểm thử container mounts, ACL hoặc symlink behavior trên production OS.
+Before writing HTTP tests, test the service against a **real filesystem inside a test-owned temp directory**. These tests verify metadata/OS path logic on the test host, though they still do not replace testing container mounts, ACLs, or symlink behavior on the production OS.
 
-### 15.1. Fixture cho PrivateDocumentReader
+### 15.1. Fixtures for `PrivateDocumentReader`
 
-Đoạn test dùng JUnit 5 `@TempDir`, lưu file trong temp directory riêng và tạo catalog đơn giản. Không yêu cầu database:
+These tests use JUnit 5 `@TempDir`, store files in an isolated temp folder, and use a simple in-memory catalog without requiring a database:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1137,7 +1137,7 @@ class PrivateDocumentReaderTests {
     @Test
     void ownerCanReadStoredFile() throws Exception {
         Path root = Files.createDirectory(temp.resolve("storage"));
-        Files.writeString(root.resolve(KEY), "Nội dung hợp lệ");
+        Files.writeString(root.resolve(KEY), "Valid content");
 
         UUID id = UUID.randomUUID();
         DocumentMeta meta = new DocumentMeta(
@@ -1147,7 +1147,7 @@ class PrivateDocumentReaderTests {
                 reader(root, meta).readOwned(id, "alice");
 
         assertEquals("report.txt", payload.downloadName());
-        assertEquals("Nội dung hợp lệ",
+        assertEquals("Valid content",
                 new String(payload.bytes(),
                         java.nio.charset.StandardCharsets.UTF_8));
     }
@@ -1157,7 +1157,7 @@ class PrivateDocumentReaderTests {
             throws Exception {
 
         Path root = Files.createDirectory(temp.resolve("storage"));
-        Files.writeString(root.resolve(KEY), "Bí mật của Alice");
+        Files.writeString(root.resolve(KEY), "Alice's secret");
 
         UUID id = UUID.randomUUID();
         var meta = new DocumentMeta(
@@ -1207,7 +1207,7 @@ class PrivateDocumentReaderTests {
     @Test
     void nonActiveFileIsNotReadable() throws Exception {
         Path root = Files.createDirectory(temp.resolve("storage"));
-        Files.writeString(root.resolve(KEY), "Bản nháp");
+        Files.writeString(root.resolve(KEY), "Draft");
 
         UUID id = UUID.randomUUID();
         var meta = new DocumentMeta(
@@ -1222,11 +1222,11 @@ class PrivateDocumentReaderTests {
 }
 ```
 
-Các assertions không phải “gõ `../` thì Spring Security trả 403”; chúng kiểm tra **storage service đã không sử dụng metadata sai** và không có cách đọc tệp khác owner. Trong sản phẩm thật, không để actor có API cập nhật `storageKey` trực tiếp.
+These assertions do not merely test "typing `../` makes Spring Security return 403"; they prove the **storage service rejects bad metadata** and never reads another owner's file. In production, never give actors an API that updates `storageKey` directly.
 
-### 15.2. Kiểm thử symlink — có điều kiện theo hệ điều hành
+### 15.2. Symlink Testing — Conditional on Operating System
 
-Có thể bổ sung method sau vào test class phía trên:
+Add this method to the test class above:
 
 ```java
 import java.io.IOException;
@@ -1236,14 +1236,14 @@ import org.junit.jupiter.api.Assumptions;
 void finalComponentSymlinkDoesNotEscapeRoot() throws Exception {
     Path root = Files.createDirectory(temp.resolve("storage"));
     Path outside = Files.writeString(
-            temp.resolve("outside.txt"), "Không được đọc");
+            temp.resolve("outside.txt"), "Do not read");
 
     try {
         Files.createSymbolicLink(root.resolve(KEY), outside);
     } catch (IOException | UnsupportedOperationException
              | SecurityException unsupported) {
         Assumptions.assumeTrue(
-                false, "Filesystem test không hỗ trợ symlink");
+                false, "Test filesystem does not support symlinks");
     }
 
     UUID id = UUID.randomUUID();
@@ -1255,11 +1255,11 @@ void finalComponentSymlinkDoesNotEscapeRoot() throws Exception {
 }
 ```
 
-Một số Windows environments yêu cầu quyền đặc biệt để tạo symbolic link. Test có thể được **skip có điều kiện**, nhưng pipeline CI/staging nên có ít nhất một môi trường hỗ trợ symlink để kiểm tra kỳ vọng. Một test symlink bị skip không phải bằng chứng symlink policy đã được kiểm chứng.
+Some Windows setups require special privileges to create symbolic links. The test can **skip conditionally**, yet your CI/staging pipeline should include at least one environment supporting symlinks to exercise this check. A skipped symlink test is not proof that symlink policies work.
 
-### 15.3. Kiểm thử sibling prefix và đường dẫn tương đối
+### 15.3. Testing Sibling Prefixes and Relative Paths
 
-Với `RelativePathGuard` ở mục 9:
+For `RelativePathGuard` in Section 9:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1281,7 +1281,7 @@ class RelativePathGuardTests {
         Path sibling = Files.createDirectory(
                 temp.resolve("docs-backup"));
         Files.writeString(
-                sibling.resolve("hidden.txt"), "Nội dung riêng");
+                sibling.resolve("hidden.txt"), "Private content");
 
         var guard = new RelativePathGuard(root);
 
@@ -1306,30 +1306,29 @@ class RelativePathGuardTests {
 }
 ```
 
-Test này cho thấy `Path.startsWith` phân biệt đúng segment `docs` và `docs-backup`, đồng thời `toRealPath` xác minh file đã tồn tại. Nó **không kiểm tra mọi Windows path alias hoặc symlink race**.
+This test shows `Path.startsWith` properly distinguishes `docs` from `docs-backup` while `toRealPath` confirms the file exists. It **does not test all Windows path aliases or symlink races**.
 
-### 15.4. Những test còn thiếu so với môi trường production
+### 15.4. Gaps Relative to Production Environments
 
-| Điều kiện | Cần kiểm tra ở đâu? |
+| Condition | Where to Verify |
 | --- | --- |
-| Symlink final và parent components | Unit filesystem trên provider hỗ trợ + integration OS |
-| Hard link hoặc bind mount | OS/filesystem integration, permissions và deployment review |
-| Windows UNC/device/trailing-dot semantics | Windows CI hoặc staging nếu deploy Windows |
-| Container volume permission | Integration trên container/cluster thật |
-| Read-after-revoke | Domain/service tests với trạng thái metadata bị thay |
-| Storage object thay đổi khi stream | Test file handle/stream lifecycle và concurrency |
-| File cực lớn/sparse/special file | Resource-limit tests trên storage cô lập |
-| Static route expose private root | HTTP integration tests trên app đã deploy |
-| Data rollback/cleanup khi upload/unzip lỗi | Service/job integration tests với staging directory |
+| Final and parent-component symlinks | Filesystem tests on supporting providers + OS integration |
+| Hard links or bind mounts | OS/filesystem integration, permissions, and deployment review |
+| Windows UNC/device/trailing-dot semantics | Windows CI or staging if deploying on Windows |
+| Container volume permissions | Integration tests on real containers/clusters |
+| Read-after-revoke | Domain/service tests after mutating metadata state |
+| Storage object modified mid-stream | File-handle/stream lifecycle and concurrency tests |
+| Huge, sparse, or special files | Resource-limit tests against isolated storage |
+| Static routes exposing private root | HTTP integration tests on the deployed app |
+| Data rollback/cleanup on upload/unzip errors | Service/job integration tests with a staging directory |
 
+## 16. MockMvc: HTTP Security Does Not Replace File-Path Tests
 
-## 16. MockMvc: HTTP security không được thay thế bằng file-path test
+Unit tests on `PrivateDocumentReader` verify owner/key/root file-reading logic. HTTP tests verify **Spring Security blocks unprivileged requests before calling the reader** and the controller never lets clients supply raw paths.
 
-Unit test `PrivateDocumentReader` chứng minh logic đọc file với owner/key/root. HTTP test lại cần chứng minh **Spring Security chặn request không có role trước khi gọi reader** và controller không cho client cung cấp raw path.
+Examples use Spring Boot 3.4+ / Spring Framework 6.2+ with `@MockitoBean`. On Boot 3.2/3.3, use the corresponding mock bean annotation.
 
-Ví dụ dùng Spring Boot 3.4+ / Spring Framework 6.2+ với `@MockitoBean`. Nếu dự án dùng Boot 3.2/3.3, cần thay bằng annotation mock bean tương ứng của version đó.
-
-### 16.1. MockMvc với security chain và mocked reader
+### 16.1. MockMvc with Security Chain and Mocked Reader
 
 ```java
 import static org.hamcrest.Matchers.startsWith;
@@ -1394,7 +1393,7 @@ class DocumentDownloadHttpTests {
     void allowedOwnerDownloadsAsAttachment()
             throws Exception {
 
-        byte[] content = "Tài liệu".getBytes(
+        byte[] content = "Document".getBytes(
                 StandardCharsets.UTF_8);
 
         when(reader.readOwned(ID, "alice"))
@@ -1427,25 +1426,25 @@ class DocumentDownloadHttpTests {
 }
 ```
 
-**Giới hạn:** `reader` bị mock, nên test này không mở file thật, không kiểm tra symlink và không tự chứng minh tenant scope. Kết hợp với `PrivateDocumentReaderTests` và production-like storage tests.
+**Limitation:** `reader` is mocked, so this test opens no real files, checks no symlinks, and proves no tenant scoping on its own. Pair it with `PrivateDocumentReaderTests` and production-like storage tests.
 
-### 16.2. Đừng coi một 403 bất kỳ là bằng chứng chống traversal
+### 16.2. Never Treat Any Random 403 as Traversal Proof
 
-Nếu Spring Security từ chối `/documents/../../...` trước controller, đó là bằng chứng **HTTP URL path** không qua filter với cấu hình test. Nhưng lỗi có thể vẫn nằm ở API khác nhận `?name=...` hoặc JSON `{"filePath":"..."}` mà URL request trông hoàn toàn bình thường.
+If Spring Security blocks `/documents/../../...` before the controller, that only shows the **HTTP URL path** failed the filter under your test config. Another endpoint taking `?name=...` or JSON `{"filePath":"..."}` on a normal-looking URL could still be vulnerable.
 
-Test nên phân biệt:
+Tests should distinguish:
 
-- **HTTP 403:** route authorization hoặc firewall từ chối.
-- **HTTP 400:** UUID/path grammar không hợp lệ.
-- **HTTP 404:** document không tồn tại/khác owner/không ACTIVE.
-- **Storage error:** file bị mất, volume lỗi hoặc permission sai.
-- **Traversal blocked:** service không mở đường dẫn ngoài storage root, kể cả input bị giấu trong metadata.
+- **HTTP 403:** route authorization or firewall rejection.
+- **HTTP 400:** invalid UUID or path grammar.
+- **HTTP 404:** nonexistent, wrong owner, or non-`ACTIVE` document.
+- **Storage error:** missing file, volume failure, or wrong OS permissions.
+- **Traversal blocked:** service never opens paths outside storage root, even when hidden in metadata.
 
-Thứ tự filter và cách container normalize path khác nhau nên **không hardcode một status duy nhất** cho mọi encoded traversal URL ở mọi deployment. Kiểm thử trên stack HTTP thực, sau đó xác minh **không có side effect đọc file nhạy cảm**.
+Filter order and container path normalization vary, so **do not hardcode one single status code** for all encoded traversal URLs across deployments. Test on the real HTTP stack and verify **no sensitive file reads occurred**.
 
-## 17. WebTestClient cho WebFlux: security và reactive file read
+## 17. WebTestClient for WebFlux: Security and Reactive File Reads
 
-Phía Reactive, `WebTestClient` có thể dùng `SecurityMockServerConfigurers.mockUser` khi được bind trực tiếp vào application context.
+On Reactive stacks, `WebTestClient` supports `SecurityMockServerConfigurers.mockUser` when bound directly to the application context.
 
 ```java
 import static org.mockito.Mockito.*;
@@ -1503,7 +1502,7 @@ class ReactiveDocumentHttpTests {
 
     @Test
     void permittedUserDownloadsOnlyThroughReader() {
-        byte[] file = "File nhỏ".getBytes(
+        byte[] file = "Small file".getBytes(
                 StandardCharsets.UTF_8);
 
         when(reader.readOwned(ID, "alice"))
@@ -1528,32 +1527,32 @@ class ReactiveDocumentHttpTests {
 }
 ```
 
-**WebTestClient mock** không thay thế permission tests ở OS, file handle race tests hay real HTTP server/proxy tests. Nếu dùng một client qua `RANDOM_PORT` tới server thật, cấu hình test authentication phải phù hợp session/cookie HTTP; `mockUser` trong bound application context không tự chèn principal vào một network server bên ngoài JVM.
+**Mocked `WebTestClient`** does not replace OS permission tests, file-handle race tests, or real HTTP server/proxy tests. When hitting a real `RANDOM_PORT` server, authenticate using real HTTP sessions/cookies; `mockUser` in a bound application context does not inject principals into external network servers.
 
-### 17.1. CSRF trong GET download và các thao tác ghi
+### 17.1. CSRF in GET Downloads and Mutating Operations
 
-GET download thông thường là thao tác **đọc** và không cần CSRF token theo mặc định. Nếu ứng dụng thực hiện audit hay count download, đó là side effect phụ cần đánh giá nhưng không nên dùng GET để **xóa, đổi tên hoặc cấp quyền tài liệu**.
+Ordinary GET downloads are **read-only** and require no CSRF token by default. If your app logs audits or download counts, evaluate that secondary side effect, yet never use GET to **delete, rename, or grant access to documents**.
 
-Các thao tác POST/PATCH/DELETE dùng browser cookie-session phải giữ CSRF theo threat model và có file authorization riêng. Không tắt CSRF toàn hệ thống chỉ vì một upload/download test bị 403.
+POST/PATCH/DELETE endpoints under browser cookie sessions must retain CSRF per threat model alongside dedicated file authorization. Never disable CSRF globally because one upload/download test returned 403.
 
-## 18. URL normalization và Spring Security HTTP firewall
+## 18. URL Normalization and Spring Security HTTP Firewall
 
-`StrictHttpFirewall` của Servlet giúp từ chối nhiều URL/path/method có biểu diễn bất thường nhằm giảm sự khác biệt khi security matchers và container diễn giải cùng request.
+Servlet `StrictHttpFirewall` rejects many malformed URLs, paths, and methods to prevent discrepancies between security matchers and the servlet container.
 
-Tuy vậy, **file-path policy là trách nhiệm riêng**:
+Still, **file-path policy is a separate responsibility**:
 
-- Firewall có thể từ chối dot segments hoặc encoded slashes trong *request path*, nhưng **không đọc nội dung database** và không tự giới hạn mọi `@RequestParam fileName`.
-- Servlet container, reverse proxy và app có thể normalize/decode khác nhau. Không nới firewall để cho path tùy ý đi vào download controller.
-- Với WebFlux, filter chain và route parsing sử dụng cơ chế Reactive tương ứng, không thể copy nguyên `StrictHttpFirewall` Servlet để coi đã bảo vệ toàn bộ app.
-- Security matcher `hasRole("DOCUMENT_READER")` bảo vệ **loại endpoint**, không kiểm tra owner/tenant hoặc symlink.
-- `permitAll()` giữ request trong security chain; `web.ignoring()` loại nó khỏi chain, có thể làm mất headers/filter. Dù vậy, cả hai không thay filesystem authorization.
+- The firewall may reject dot segments or encoded slashes in the *request path*, yet **never reads the database** or constrains every `@RequestParam fileName`.
+- Servlet containers, reverse proxies, and apps can normalize or decode differently. Never relax the firewall to pass arbitrary paths into download controllers.
+- In WebFlux, filter chains and route parsing use Reactive mechanisms; never copy Servlet `StrictHttpFirewall` assuming full-app coverage.
+- A matcher like `hasRole("DOCUMENT_READER")` guards the **endpoint type**, not record ownership, tenancy, or symlinks.
+- `permitAll()` keeps requests inside the security chain; `web.ignoring()` bypasses the chain and can drop headers/filters. Either way, neither replaces filesystem authorization.
 
-### 18.1. Không expose private root qua static resource configuration
+### 18.1. Never Expose the Private Root via Static Resource Configuration
 
-Ví dụ nguy hiểm trong một ứng dụng có thư mục riêng tư:
+Dangerous configuration in an app with a private directory:
 
 ```java
-// KHÔNG DÙNG cho kho tài liệu cần phân quyền theo từng record.
+// DO NOT USE for document stores requiring per-record authorization.
 @Override
 public void addResourceHandlers(ResourceHandlerRegistry registry) {
     registry.addResourceHandler("/private-files/**")
@@ -1562,36 +1561,36 @@ public void addResourceHandlers(ResourceHandlerRegistry registry) {
 }
 ```
 
-Spring resource handlers và path resolvers có cơ chế giới hạn vị trí tài nguyên trong handler theo cấu hình; điều đó **không tự kiểm tra owner/tenant của từng bản ghi**. Nếu cấu hình private root là nơi static/public resources được phục vụ hoặc route bị `permitAll`/ignore, file có thể bị lộ cho người không có quyền.
+Spring resource handlers and path resolvers restrict locations within the handler per configuration, yet **they do not check per-record owner/tenant permissions**. Exposing a private root as static/public resources—especially if `permitAll` or ignored—leaks files to unauthorized callers.
 
-Để download dữ liệu riêng, dùng **controller/service authorization** như ví dụ, hoặc một storage gateway biết kiểm tra quyền. Với assets thật sự public, dùng classpath/static resource locations riêng và chính sách rõ ràng.
+For private downloads, use **controller/service authorization** as shown above or an authorized storage gateway. Reserve static resource locations strictly for genuinely public assets under explicit policy.
 
-### 18.2. Local template includes và file resources
+### 18.2. Local Template Includes and File Resources
 
-Ngoài download, kiểm tra những nơi ứng dụng dùng:
+Beyond downloads, audit places where the app uses:
 
-- `FileSystemResource(userPath)` hoặc `PathResource(userPath)`.
+- `FileSystemResource(userPath)` or `PathResource(userPath)`.
 - `ResourceLoader.getResource("file:" + userInput)`.
-- Template resolvers, mail/PDF templates và `include` lấy file name từ request.
-- Config/export/import services mở `FileInputStream` hoặc `RandomAccessFile` với tên do client chọn.
-- Plugin loaders hoặc dynamic template names.
-- XML/Markdown/PDF converters đọc file referenced từ nội dung user.
+- Template resolvers, email/PDF templates, and `include` directives taking filenames from requests.
+- Config/export/import services opening `FileInputStream` or `RandomAccessFile` with client-chosen names.
+- Plugin loaders or dynamic template names.
+- XML/Markdown/PDF converters reading files referenced in user content.
 
-Những đường này có thể có traversal ngay cả khi không có `/download` endpoint. Ưu tiên **mapping từ template ID sang một danh sách tài nguyên được deploy và review**, không tự ghép file path từ user.
+These paths can suffer traversal even with no `/download` endpoint. Prefer **mapping template IDs to a deployed, reviewed list of resources**, never assembling file paths from user input.
 
-### 18.3. Path traversal và SSRF là hai ranh giới khác nhau
+### 18.3. Path Traversal and SSRF Are Distinct Boundaries
 
-- **Path traversal:** chương trình đọc/ghi sai **file trong filesystem** hoặc object key.
-- **SSRF:** chương trình kết nối sai **network destination** do input user ảnh hưởng.
-- Một API mở URL từ input có thể hỗ trợ `file:` hoặc library render HTML có thể tải URL bên ngoài; lúc đó hai ranh giới giao nhau.
+- **Path traversal:** the program reads or writes the wrong **filesystem file** or object key.
+- **SSRF:** the program connects to the wrong **network destination** influenced by user input.
+- An API opening user-supplied URLs may support `file:`, or an HTML renderer may fetch external URLs; at that point the two boundaries intersect.
 
-Một file URL hoặc include path không được coi là network URL an toàn, cũng không được đem ra validate bằng danh sách host giống SSRF. Mỗi cơ chế cần parse, allowlist và quyền truy cập riêng.
+A file URL or include path must never be treated as a safe network URL or validated using an SSRF host allowlist. Each mechanism needs its own parsing, allowlists, and access controls.
 
-## 19. Tình huống nghiệp vụ thường gặp
+## 19. Common Business Scenarios
 
-### 19.1. Tài liệu theo tenant, một thư mục lưu nhiều tổ chức
+### 19.1. Multi-Tenant Documents Sharing One Root Directory
 
-Hệ thống lưu tất cả file trong một root vì vận hành thuận tiện:
+A system stores all files in a single root for operational simplicity:
 
 ```text
 /srv/app-private/documents/
@@ -1600,204 +1599,204 @@ Hệ thống lưu tất cả file trong một root vì vận hành thuận tiệ
   cccccccccccccccccccccccccccccccc.blob
 ```
 
-Tất cả file trên đều **nằm trong root**, không có traversal. Nhưng nếu user tenant A gửi document ID thuộc tenant B và service chỉ kiểm tra `root.resolve(key)` rồi đọc, đó là **broken object-level authorization**.
+All files are **inside the root**, with zero traversal. Yet if a Tenant A user sends a document ID belonging to Tenant B and the service checks only `root.resolve(key)` before reading, that is **broken object-level authorization**.
 
-Cách sửa: metadata phải gắn tenant/owner; controller lấy actor từ Spring Security; service tra membership/grants từ nguồn tin cậy; chỉ sau đó lấy key. Có thể bổ sung row-level security trong DB hoặc bucket policy như defense in depth, nhưng không được lấy `tenantId` do client tự chọn làm bằng chứng quyền.
+Fix: metadata must bind tenant and owner; controllers obtain the actor from Spring Security; services verify membership/grants from trusted data before reading keys. Database row-level security or bucket policies can add defense in depth, yet never trust a client-selected `tenantId` as proof of permission.
 
-### 19.2. Tệp đã bị thu hồi quyền nhưng còn URL tải trực tiếp
+### 19.2. Revoked File Still Accessible via Direct Download URL
 
-Một link tải có ID ngẫu nhiên vẫn có thể bị lưu trong bookmark hoặc log. Nếu user bị xóa khỏi tenant nhưng endpoint chỉ kiểm tra file tồn tại, người đó có thể tiếp tục tải.
+A download link with a random ID can remain in bookmarks or logs. If a user is removed from a tenant while the endpoint only checks file existence, they can keep downloading.
 
-Mỗi request cần xác minh **quyền hiện tại**, trạng thái record và TTL/revocation policy. Nếu dùng signed object URL, URL có thể còn hữu hiệu tới khi hết hạn — hãy chọn TTL ngắn và cơ chế thu hồi phù hợp.
+Every request must check **current permissions**, record state, and TTL/revocation policy. When using signed object URLs, remember URLs remain valid until expiry—choose short TTLs and compatible revocation strategies.
 
-### 19.3. Archive được import bằng job nền
+### 19.3. Archives Imported by Background Jobs
 
-Job nhận một ZIP từ API, ghi vào staging, sau đó xuất file cho người xem. Dù HTTP upload đã qua CSRF, entry names vẫn không đáng tin. Quá trình giải nén phải:
+A background job picks up a ZIP from an API, stages it, and publishes files for viewers. Even though the HTTP upload passed CSRF, archive entry names remain untrusted. Extraction must:
 
-- Cấm traversal/absolute entries, symlink/hardlink nếu không hỗ trợ.
-- Giới hạn entry count, uncompressed size, depth và thời gian xử lý.
-- Không ghi đè tệp khác, không làm việc trực tiếp trên production storage root.
-- Quét nội dung theo loại file và xác minh metadata/owner trước publish.
-- Dọn staging directory nếu job thất bại hoặc bị hủy.
+- Reject traversal/absolute entries and disallowed symlinks/hardlinks.
+- Cap entry count, uncompressed size, nesting depth, and processing time.
+- Avoid overwriting existing files or extracting directly into production storage roots.
+- Scan contents by file type and verify metadata/owner before publishing.
+- Clean up staging directories if the job fails or aborts.
 
-Job nền không đi qua HTTP security chain khi chạy, nên **không thể dựa vào CSRF ở thời điểm upload** để bảo vệ thao tác đọc/ghi trong job.
+Background jobs bypass the HTTP security chain when executing, so **you cannot rely on upload-time CSRF** to protect file I/O inside the job.
 
-### 19.4. Tên file hợp lệ nhưng chứa nội dung active
+### 19.4. Valid Filename Containing Active Content
 
-Tệp có tên `help.html` nằm trong allowed root, owner hợp lệ, nhưng nếu trình duyệt hiển thị inline như HTML từ origin của ứng dụng, nó có thể tạo XSS. Dù không có path traversal, vẫn phải có **content type validation, response headers và origin isolation** theo sản phẩm.
+A file named `help.html` inside the allowed root with a valid owner can still trigger XSS if browsers render it inline from the application's origin. Even without path traversal, you still need **content-type validation, response headers, and origin isolation**.
 
-Một hệ thống an toàn cần đồng thời kiểm soát **file nào được đọc** và **trình duyệt sẽ làm gì với những byte đó**.
+A secure system controls both **which file is read** and **what the browser does with those bytes**.
 
 
-## 20. Chẩn đoán khi download hoặc import bị lỗi bảo mật
+## 20. Troubleshooting Download or Import Security Failures
 
-| Hiện tượng | Nguyên nhân cần xem xét | Cách xác minh và sửa |
+| Symptom | Causes to Investigate | How to Verify and Fix |
 | --- | --- | --- |
-| `?name=../../...` có thể đọc file ngoài root | Controller/service dùng raw path từ request | Đổi sang opaque document ID và catalog; giới hạn key + filesystem root. |
-| Chặn `../` nhưng vẫn có lỗi path | Regex/string filter chưa xử lý OS/encoding/symlink | Ngừng tự viết sanitizer đường dẫn; dùng ID mapping, `Path` và root ownership. |
-| `startsWith` báo true với thư mục gần giống | So sánh `String.startsWith` thay vì `Path.startsWith` | So sánh path components; dùng real-path containment khi cần. |
-| `normalize()` pass nhưng file ở ngoài root | Symlink nằm trong đường dẫn | Kiểm tra real path, symlink policy, chặn write vào tree. |
-| `toRealPath` pass nhưng open đọc file khác | Có thể xảy ra check–open race | Mở qua directory handle nếu hỗ trợ; immutable root và OS isolation. |
-| `NOFOLLOW_LINKS` ở file cuối nhưng parent link trỏ ra ngoài | Chỉ bảo vệ final component | Không cho parent dirs user-writable; mở từng directory bằng handle-based API. |
-| User không có role vẫn tải được file | Security matcher/chain thiếu hoặc resource bị expose trực tiếp | Kiểm tra HTTP chains, static resource mapping, route tests. |
-| Có role nhưng tải được tài liệu user khác | Thiếu owner/tenant check trong service | Ràng buộc record với principal server-side, test cross-user. |
-| UUID khó đoán nhưng link cũ vẫn hoạt động sau revoke | Endpoint chỉ kiểm tra ID tồn tại | Kiểm tra trạng thái/grants mỗi lần tải; thiết kế TTL và revocation. |
-| File `QUARANTINED` vẫn tải được | Service không áp state check | Từ chối trước open; chỉ cho ACTIVE theo contract. |
-| `MockMvc` pass nhưng production lộ file | Test reader bị mock, static handler/proxy/volume sai | Kết hợp filesystem unit, app integration và deployment tests. |
-| File không tồn tại trả 500 với path đầy đủ | IOException bị đưa nguyên ra HTTP | Map not-found hợp lý; log có redaction/correlation ID. |
-| File lớn làm server hết RAM | `readAllBytes` hoặc không có size cap | Bounded reads/streaming, quotas và concurrency limits. |
-| Browser hiển thị file HTML chạy script | Inline content không kiểm soát | Attachment, content type, `nosniff`, isolation/sandbox khi preview. |
-| ZIP giải nén ra ngoài staging | Dùng raw entry name làm destination | Allowlist entry grammar/normalize/containment, OS isolation, bounds. |
-| Archive tạo nhiều file trùng tên | Dùng overwrite hoặc không kiểm tra duplicate entries | `CREATE_NEW`, staging riêng, giới hạn và rollback. |
-| File upload ghi đè file khác | Dùng `getOriginalFilename()` làm disk key | Server-generated key, exclusive create, private root, owner mapping. |
-| Linux tests pass nhưng Windows gặp lỗi | Drive-relative, UNC, reserved names, ADS hoặc case-folding | Test trên OS deployment, dùng provider-aware checks/ID mapping. |
-| File trong S3 bị truy cập chéo tenant | Bucket/key lấy trực tiếp từ client | Catalog lookup và authorization trước SDK access/signed URL. |
-| GET download bị yêu cầu CSRF bất ngờ | Custom CSRF matcher hoặc request method không phải GET | Xem method/chain/CSRF policy; không disable toàn hệ thống. |
-| Multipart POST thiếu CSRF vẫn tạo file tạm | Multipart parsing chạy trước security | Filter ordering/header token và proxy/container upload limits. |
-| Log có đường dẫn chứa secrets | File exception hoặc request logging ghi raw path | Không trả absolute path, log ID/error class, redaction. |
+| `?name=../../...` reads files outside root | Controller/service uses raw request paths | Switch to opaque document IDs and catalog; enforce key grammar + root containment. |
+| `../` blocked, yet path escape still works | Regex/string filter misses OS quirks, encodings, or symlinks | Stop writing custom path sanitizers; use ID mapping, `Path`, and root ownership. |
+| `startsWith` returns true for sibling directory | `String.startsWith` used instead of `Path.startsWith` | Compare path components; add real-path containment where needed. |
+| `normalize()` passes, yet file sits outside root | Symlink inside the path | Check real paths, symlink policy, and block writes inside the tree. |
+| `toRealPath` passes, yet open reads another file | Check–open race window | Open via directory handles where supported; keep roots immutable and OS-isolated. |
+| `NOFOLLOW_LINKS` on final file, yet parent symlink escapes | Guards only the final component | Keep parent directories non-user-writable; traverse directories with handle-based APIs. |
+| Unprivileged user downloads files | Missing security matcher/chain or static exposure | Audit HTTP chains, static resource mappings, and route tests. |
+| Authorized role downloads another user's document | Missing owner/tenant check in service | Bind records to server-side principal; add cross-user tests. |
+| Unpredictable UUID link still works after revocation | Endpoint checks only ID existence | Verify live state and grants on every read; set TTL and revocation rules. |
+| `QUARANTINED` file can still be downloaded | Service omits state validation | Reject before opening; permit only `ACTIVE` per contract. |
+| `MockMvc` passes while production leaks files | Mocked reader hides bad static handlers, proxies, or volumes | Combine filesystem unit tests, app integration tests, and deployment checks. |
+| Missing file returns 500 with full disk path | Raw `IOException` leaked to HTTP response | Map not-found cleanly; log internally with redaction and correlation ID. |
+| Large files crash server with OOM | `readAllBytes` or missing size cap | Use bounded reads/streaming, quotas, and concurrency caps. |
+| Browser executes scripts in downloaded HTML | Uncontrolled inline rendering | Force attachment, verified content type, `nosniff`, and isolated/sandboxed previews. |
+| ZIP extracts outside staging folder | Raw entry names used as destinations | Allowlist entry grammar, normalize/contain, OS-isolate, enforce bounds. |
+| Archive overwrites existing files on collision | Overwrites enabled or duplicate entries unchecked | Use `CREATE_NEW`, isolated staging, bounds, and rollback. |
+| Uploaded file overwrites another user's file | `getOriginalFilename()` used as disk key | Server-generated keys, exclusive create, private root, owner metadata. |
+| Linux tests pass while Windows fails | Drive-relative paths, UNC, reserved names, ADS, case-folding | Test on deployment OS; use provider-aware checks and ID mapping. |
+| Cross-tenant S3 object access | Client supplies bucket or key directly | Catalog lookup and authorization before SDK reads or signed URLs. |
+| GET download unexpectedly demands CSRF | Custom CSRF matcher or non-GET request method | Check method, chain, and CSRF policy without disabling CSRF globally. |
+| Multipart POST without CSRF creates temp files | Multipart parsing runs before security | Fix filter order / header tokens and enforce proxy/container upload limits. |
+| Logs expose paths containing secrets | File exceptions or request logs record raw paths | Never expose absolute paths; log IDs/error classes with redaction. |
 
-### 20.1. Quy trình tìm ranh giới bị phá
+### 20.1. Tracing Which Boundary Failed
 
-Khi có cảnh báo path traversal hoặc đọc tệp trái phép, theo dõi tuần tự:
+When investigating a path traversal or unauthorized file-read alert, trace step by step:
 
-1. **Nguồn input:** URL path/query, form, JSON, multipart filename, record DB hay archive entry?
-2. **Tầng parse:** URL đã được decode bao nhiêu lần, có normalizer nào chạy sau validation không?
-3. **Định danh nghiệp vụ:** API nhận document ID hay raw path? ID có ánh xạ tới catalog do server quản lý không?
-4. **Authorization:** actor có quyền đối với record cụ thể? Có kiểm tra tenant, owner, state và revoke không?
-5. **Filesystem root:** root từ cấu hình tin cậy? Có static/public mappings khác tới cùng volume không?
-6. **Path composition:** dùng `Path`, grammar của storage key, real path containment và nofollow thế nào?
-7. **Đối tượng thực mở:** symlink/hard link/mount/race có thể đổi file đích không?
-8. **Response:** file được download hay render inline? Có lộ path trong error/header/log không?
-9. **Deployment:** OS permissions, container mounts và URL proxy rules có đúng không?
-10. **Bằng chứng:** test nào chứng minh file không bị mở và không có dữ liệu bị trả về?
+1. **Input source:** URL path/query, form, JSON, multipart filename, DB record, or archive entry?
+2. **Parsing layer:** how many times was the URL decoded, and did any normalizer run after validation?
+3. **Business identifier:** did the API take a document ID or a raw path? Does the ID map to a server-managed catalog?
+4. **Authorization:** does the actor hold permissions for that specific record (tenant, owner, state, revocation)?
+5. **Filesystem root:** is root from trusted config? Do any static/public handlers map the same volume?
+6. **Path composition:** how are `Path`, storage-key grammar, real-path containment, and `NOFOLLOW_LINKS` applied?
+7. **Actual opened target:** could symlinks, hard links, mounts, or races redirect the file open?
+8. **Response:** is the file downloaded or rendered inline? Do errors, headers, or logs leak paths?
+9. **Deployment:** are OS permissions, container mounts, and proxy URL rules configured correctly?
+10. **Evidence:** which test proves the file was never opened and zero bytes were returned?
 
-Một `403` từ security matcher và một `404` từ service owner policy có thể đều đúng nhưng **bảo vệ khác nhau**. Đừng sửa lỗi filesystem bằng cách tắt HTTP firewall hoặc bỏ authentication.
+A `403` from a security matcher and a `404` from service ownership policy may both be correct while **protecting different boundaries**. Never fix a filesystem flaw by disabling the HTTP firewall or stripping authentication.
 
-## 21. Checklist review trước khi phát hành
+## 21. Pre-Release Review Checklist
 
-### 21.1. API, domain và database
+### 21.1. API, Domain, and Database
 
-- [ ] Không nhận full filesystem path từ client nếu có thể thay bằng **opaque document ID**.
-- [ ] ID được map server-side sang storage key/metadata; không dùng tên upload làm key.
-- [ ] User principal/tenant được lấy từ authentication và membership tin cậy, không từ header/body không xác thực.
-- [ ] Quyền owner, tenant, document state và mục đích download được kiểm tra trước khi đọc.
-- [ ] File khác owner trả lỗi phù hợp và không tiết lộ đường dẫn/hệ thống lưu trữ.
-- [ ] Quyền bị thu hồi được áp dụng khi truy cập lại; signed URLs có TTL ngắn và policy chia sẻ rõ.
-- [ ] Truy cập từ job/batch/admin endpoint cũng đi qua domain authorization, không chỉ HTTP controller.
+- [ ] Never accept full filesystem paths from clients when an **opaque document ID** can be used instead.
+- [ ] Map IDs server-side to storage keys and metadata; never use uploaded filenames as keys.
+- [ ] Obtain user principal and tenant from authentication and trusted memberships, never unverified headers or bodies.
+- [ ] Verify owner, tenant, document state, and download purpose before reading files.
+- [ ] Unauthorized files return appropriate errors without leaking storage paths or topology.
+- [ ] Revoked permissions take effect immediately on access; signed URLs use short TTLs and clear sharing policies.
+- [ ] Jobs, batch workers, and admin endpoints also pass through domain authorization, not just HTTP controllers.
 
-### 21.2. Filesystem và storage
+### 21.2. Filesystem and Storage
 
-- [ ] Storage root là cấu hình deployment tin cậy, được chuẩn hóa và kiểm tra khi startup.
-- [ ] File không nằm trong public static resources; không có web handler serve private root trực tiếp.
-- [ ] Storage key grammar loại separators/absolute paths và không cho subdirectories nếu không cần.
-- [ ] Khi phải nhận relative path, có canonical/real-path containment và tài liệu về giới hạn TOCTOU.
-- [ ] Không có thư mục/entry do user không tin cậy có quyền rename, tạo symlink, hardlink hoặc thay mount.
-- [ ] Với threat model race-sensitive, dùng directory-handle APIs hoặc sandbox phù hợp và fail closed nếu provider không hỗ trợ.
-- [ ] Giới hạn file size, max bytes đọc, concurrency và streaming timeouts.
-- [ ] Chỉ đọc file type phù hợp và làm rõ chính sách về symlink, hardlink, special files.
-- [ ] Upload dùng server-generated key, exclusive creation, private staging/quarantine và cleanup.
-- [ ] ZIP/TAR extraction chặn traversal, absolute entries, symlink/hardlink không được phép, zip bombs và overwrite.
-- [ ] Object storage bucket/key được xác định từ catalog có phân quyền; IAM/policy không quá rộng.
-- [ ] OS account và container volumes có quyền tối thiểu; không mount secrets vào storage reader nếu không cần.
+- [ ] Storage root comes from trusted deployment config, canonicalized and verified at startup.
+- [ ] Private files sit outside public static resources; no web handler serves the private root directly.
+- [ ] Storage-key grammar forbids separators, absolute paths, and unneeded subdirectories.
+- [ ] Where relative paths are unavoidable, canonical/real-path containment is enforced and TOCTOU limits are documented.
+- [ ] Untrusted users cannot rename entries, create symlinks/hard links, or alter mounts in managed directories.
+- [ ] Race-sensitive threat models use directory-handle APIs or sandboxes and fail closed when unsupported.
+- [ ] File size, max bytes read, concurrency, and streaming timeouts are bounded.
+- [ ] Only expected file types are opened, with explicit policies for symlinks, hard links, and special files.
+- [ ] Uploads use server-generated keys, exclusive creation, private staging/quarantine, and cleanup.
+- [ ] ZIP/TAR extraction blocks traversal, absolute entries, disallowed links, zip bombs, and overwrites.
+- [ ] Object storage buckets/keys come from authorized catalog lookups; IAM/bucket policies stay tightly scoped.
+- [ ] OS accounts and container volumes run with least privilege; secrets are not mounted into storage readers unnecessarily.
 
-### 21.3. HTTP, session và trình duyệt
+### 21.3. HTTP, Sessions, and Browsers
 
-- [ ] Servlet/WebFlux route matchers bảo vệ đúng download/upload/export/import endpoints.
-- [ ] GET download không thực hiện thao tác phá hủy; unsafe browser requests có CSRF theo threat model.
-- [ ] Không nới `StrictHttpFirewall` để “cho phép traversal URL” hoặc bỏ security chain cho download.
-- [ ] Thông số query/path được framework parse đúng một lần; không tự decode sau validation.
-- [ ] Download response có `Content-Disposition` an toàn, type phù hợp, `nosniff` và cache policy theo dữ liệu.
-- [ ] File HTML/SVG/active documents không được render như trusted application content ngoài chính sách.
-- [ ] CORS, CSP, HSTS và session cookie được cấu hình đúng nhưng không coi là filesystem path sandbox.
-- [ ] Không lộ absolute path, user secrets hoặc raw exception details trong HTTP response và logs.
+- [ ] Servlet/WebFlux route matchers protect download, upload, export, and import endpoints accurately.
+- [ ] GET downloads perform no destructive mutations; unsafe browser requests retain CSRF per threat model.
+- [ ] `StrictHttpFirewall` is not relaxed to permit traversal URLs, nor are download chains ignored.
+- [ ] Query/path parameters are parsed once by the framework; never re-decoded after validation.
+- [ ] Download responses set safe `Content-Disposition`, media types, `nosniff`, and data-appropriate cache headers.
+- [ ] HTML/SVG/active files are never rendered inline as trusted application content outside policy.
+- [ ] CORS, CSP, HSTS, and session cookies are configured properly without treating them as filesystem sandboxes.
+- [ ] Absolute paths, secrets, and raw exception details never appear in HTTP responses or logs.
 
-### 21.4. Kiểm thử và quan sát
+### 21.4. Testing and Observability
 
-- [ ] Test service bằng file thật trong `@TempDir` cho owner đúng/sai, key sai, state và size limit.
-- [ ] Có test traversal, sibling-prefix, absolute paths, symlink final/parent ở môi trường hỗ trợ.
-- [ ] Có integration tests trên OS và filesystem provider giống production, không chỉ unit Windows/Linux khác.
-- [ ] Có MockMvc/WebTestClient tests xác minh thiếu role không gọi reader; ID sai không đi vào file API.
-- [ ] Có tests với các encoding/normalization variants qua actual HTTP stack/proxy.
-- [ ] Có tests upload/ZIP thất bại không ghi ra ngoài staging và dọn dữ liệu dang dở.
-- [ ] Có test static mapping không expose private root.
-- [ ] Có audit event theo document ID, actor và kết quả, không ghi raw private path.
-- [ ] Có monitoring permission denials, download size, lỗi storage và số request bị từ chối.
+- [ ] Service tests use real files in `@TempDir` covering valid/invalid owners, bad keys, states, and size limits.
+- [ ] Tests cover traversal, sibling prefixes, absolute paths, and final/parent symlinks on supporting environments.
+- [ ] Integration tests run on production-like OSs and filesystem providers rather than relying solely on mismatched OS unit tests.
+- [ ] MockMvc/WebTestClient tests verify unauthorized roles never reach the reader and malformed IDs fail before file APIs.
+- [ ] Tests exercise encoding and normalization variants through a real HTTP stack/proxy.
+- [ ] Failed uploads and ZIP extractions never write outside staging and clean up partial files.
+- [ ] Tests confirm static resource mappings do not expose the private root.
+- [ ] Audit events log document ID, actor, and outcome without recording raw private paths.
+- [ ] Monitoring tracks permission denials, download sizes, storage failures, and rejected request rates.
 
-## 22. Bài thực hành: sửa tính năng tải tài liệu và nhập ZIP
+## 22. Practice Exercise: Fixing Document Download and ZIP Import
 
-**Bối cảnh:** Ứng dụng quản lý tài liệu Spring Boot ban đầu có `GET /download?name=...`. Controller nối `name` vào `/srv/documents` và gọi `Files.readAllBytes`. User nào có role `USER` cũng tải được mọi file trong thư mục. Ngoài ra, tính năng import ZIP dùng `ZipEntry.getName()` làm tên file đích. Nhóm dự định chuyển một phần API sang WebFlux.
+**Context:** A Spring Boot document management app originally exposed `GET /download?name=...`. The controller joined `name` onto `/srv/documents` and called `Files.readAllBytes`. Any user with `ROLE_USER` could download any file in the folder. Additionally, a ZIP import feature used `ZipEntry.getName()` directly as the destination path. The team plans to migrate part of the API to WebFlux.
 
-### 22.1. Các bước thực hiện
+### 22.1. Implementation Steps
 
-1. **Vẽ sơ đồ trust boundary**: browser → HTTP security → controller → service → catalog → OS storage; chỉ ra nơi cần CSRF, role, owner và path containment.
-2. **Tái hiện lỗi trong test fixture:** tạo thư mục tài liệu và một file riêng ở sibling root; dùng input giống traversal để xác minh code legacy có nguy cơ đọc sai đường dẫn. Không dùng file bí mật thật.
-3. **Thay API bằng ID:** chuyển GET thành `/documents/{uuid}/download`, bỏ query `name` hoặc `path`; client không biết storage key.
-4. **Tạo catalog metadata:** ID, owner, storageKey, state, originalName. Key sinh bởi server, file lưu private flat root.
-5. **Kiểm tra owner:** Alice được đọc tài liệu Alice; Bob không được đọc dù biết UUID của Alice. File `QUARANTINED` cũng bị từ chối.
-6. **Thêm storage guard:** root canonical, key grammar, `Path.startsWith`, regular-file/no-follow policy. Giải thích giả định root không user-writable.
-7. **Kiểm tra symlink:** trên filesystem test có hỗ trợ, tạo symbolic link từ key trong root tới file giả bên ngoài và xác nhận read bị từ chối.
-8. **Xử lý file lớn:** giữ giới hạn nhỏ bằng bounded read; mô tả cách thay bằng streaming qua file handle và kiểm soát cancellation.
-9. **Định dạng download:** Content-Disposition attachment, no-store, nosniff và generic MIME/định dạng đã xác minh.
-10. **Giải nén ZIP:** chỉ cho entry name theo allowlist; giới hạn count/bytes, không chấp nhận directory traversal, dùng `CREATE_NEW` và staging private.
-11. **Test HTTP Servlet:** role VIEWER không được gọi reader; DOCUMENT_READER đúng role vẫn phải qua owner check; ID sai bị từ chối.
-12. **Test WebFlux:** triển khai reactive adapter trên boundedElastic cho small files; WebTestClient kiểm tra route/role/response, không block event loop.
-13. **Kiểm tra private static mappings:** bảo đảm không có `addResourceLocations("file:/srv/app-private/documents/")` public.
-14. **Đánh giá môi trường:** ghi rõ permission/mount/OS, symlink support, nơi có thể có TOCTOU và biện pháp isolation hoặc `SecureDirectoryStream` khi cần.
-15. **Viết báo cáo:** nêu rõ test nào chỉ kiểm tra HTTP, test nào mở file thật và test nào kiểm chứng hạ tầng.
+1. **Diagram trust boundaries:** browser → HTTP security → controller → service → catalog → OS storage; mark where CSRF, roles, ownership, and path containment apply.
+2. **Reproduce flaws in test fixtures:** create a documents folder and a file in a sibling directory; test traversal-like inputs to demonstrate legacy path-escape risk without touching real secrets.
+3. **Switch the API to IDs:** change GET to `/documents/{uuid}/download`, removing `name` and `path` parameters; clients never see storage keys.
+4. **Create metadata catalog:** store ID, owner, `storageKey`, state, and `originalName`, generating keys on the server inside a private flat root.
+5. **Enforce ownership:** Alice reads Alice's documents; Bob cannot read them even if he knows Alice's UUID; `QUARANTINED` files are rejected.
+6. **Add storage guards:** canonical root, key grammar, `Path.startsWith`, regular-file/no-follow policy; document the non-user-writable root assumption.
+7. **Test symlinks:** on a symlink-capable filesystem, create a symlink inside root pointing to a dummy file outside and verify reads fail.
+8. **Handle large files:** keep bounded reads for small files; explain how to switch to file-handle streaming with cancellation controls.
+9. **Harden download headers:** `Content-Disposition: attachment`, `no-store`, `nosniff`, and verified/safe media types.
+10. **Harden ZIP extraction:** allowlist entry names, cap counts/bytes, forbid directory traversal, use `CREATE_NEW` and private staging.
+11. **Test HTTP Servlet:** `VIEWER` never reaches the reader; `DOCUMENT_READER` still fails owner checks on another user's ID; invalid IDs fail cleanly.
+12. **Test WebFlux:** build a reactive adapter on `boundedElastic` for small files; test routes, roles, and responses with `WebTestClient` without blocking the event loop.
+13. **Verify static mappings:** ensure no public mapping like `addResourceLocations("file:/srv/app-private/documents/")` exists.
+14. **Assess deployment environment:** document OS/mount permissions, symlink support, TOCTOU exposure, and isolation or `SecureDirectoryStream` where required.
+15. **Write an evidence report:** specify which tests check HTTP only, which open real files, and which verify infrastructure.
 
-### 22.2. Tiêu chí đánh giá
+### 22.2. Grading Criteria
 
-| Tình huống | Kết quả cần thấy |
+| Scenario | Expected Result |
 | --- | --- |
-| Input `../` hoặc absolute path được dùng làm storage key | Bị từ chối trước khi file được mở. |
-| ID hợp lệ thuộc Alice | Có thể download đúng file nếu còn ACTIVE. |
-| Bob biết ID tài liệu Alice | Không xem được dữ liệu; owner check quyết định. |
-| Key chứa ký tự ngoài grammar | Không chuyển thành filesystem path hợp lệ. |
-| Symlink file đích trỏ ngoài root | Không được đọc khi filesystem hỗ trợ scenario test. |
-| File lớn hơn limit | Được từ chối, không đọc toàn bộ vào RAM. |
-| Viewer thiếu role tải file | Bị chặn ở SecurityFilterChain, reader không được gọi. |
-| File name upload chứa separators | Không trở thành đường dẫn lưu trữ; server tạo key độc lập. |
-| ZIP có entry không được phép | Không được ghi ra ngoài staging. |
-| WebFlux request | Thực thi file I/O trên scheduler phù hợp, giữ owner check. |
-| Browser download | Có attachment/content type/header đúng và không lộ root path. |
-| Production filesystem | Process quyền tối thiểu, private storage, không public static mapping. |
+| `../` or absolute path used as storage key | Rejected before opening any file. |
+| Valid ID owned by Alice | Downloads the exact file when `ACTIVE`. |
+| Bob knows Alice's document ID | Denied; owner check blocks access. |
+| Key violates grammar | Never converted into a filesystem path. |
+| Symlink inside root points outside | Read rejected when filesystem supports the test scenario. |
+| File exceeds size limit | Rejected without loading full file into RAM. |
+| Viewer lacks download role | Blocked at `SecurityFilterChain`; reader never called. |
+| Uploaded filename contains separators | Never becomes disk path; server generates independent key. |
+| ZIP contains disallowed entry | Nothing written outside staging. |
+| WebFlux request | File I/O runs on appropriate scheduler while keeping owner checks. |
+| Browser download | Correct attachment/content-type headers with zero root path exposure. |
+| Production filesystem | Least-privilege process, private storage, no public static mapping. |
 
-**Đạt yêu cầu** khi người học giải thích được rằng một path có thể **lexically nằm trong root** nhưng thực tế thoát ra ngoài qua symlink; và một file có thể **thực sự nằm trong root** nhưng vẫn không thuộc quyền của người dùng. Để an toàn cần đồng thời bảo vệ **filesystem boundary** và **business authorization boundary**.
+**Passing criteria:** you can explain why a path may be **lexically inside root** yet escape via symlinks, and why a file **physically inside root** may still be forbidden to a caller. Security requires protecting both the **filesystem boundary** and the **business authorization boundary**.
 
-## 23. Tổng kết
+## 23. Summary
 
-Năm nguyên tắc cốt lõi:
+Five core principles:
 
-1. **Đừng để client chọn đường dẫn hệ điều hành.** Ưu tiên public document ID → metadata → storage key do server sinh. Tên upload hiển thị không được trở thành file path.
-2. **Path validation là nhiều tầng.** `normalize`, `Path.startsWith`, `toRealPath` và `NOFOLLOW_LINKS` có vai trò khác nhau; không một phép kiểm tra đơn lẻ nào bảo vệ được cây thư mục mutable khỏi mọi race.
-3. **Phân quyền theo record độc lập với vị trí file.** Authentication và role authorization chỉ cho phép loại endpoint; owner/tenant/state phải được kiểm tra trước mỗi lần download.
-4. **Kiểm soát cả thao tác ghi và nhập liệu.** Upload, unzip và object storage có thể tạo path/key traversal hoặc overwrite; staging, exclusive creation, quotas và cleanup là thiết yếu.
-5. **Bảo vệ theo nhiều lớp.** Spring Security hỗ trợ HTTP/browser policy; application service và filesystem/OS chịu trách nhiệm path containment, file access, response behavior và quyền tối thiểu. Servlet hay Reactive đều phải giữ các ranh giới ấy.
+1. **Never let clients choose OS paths.** Prefer public document ID → metadata → server-generated storage key. Upload display names must never become filesystem paths.
+2. **Path validation is multi-layered.** `normalize`, `Path.startsWith`, `toRealPath`, and `NOFOLLOW_LINKS` serve distinct purposes; no single check protects a mutable directory tree against all races.
+3. **Record-level authorization is independent of file location.** Authentication and role checks guard only the endpoint category; owner, tenant, and state must be verified on every download.
+4. **Control writes and imports too.** Uploads, archive extraction, and object storage can cause path/key traversal or overwrites; staging, exclusive creation, quotas, and cleanup are essential.
+5. **Defense in depth.** Spring Security enforces HTTP/browser policies; services and OS controls enforce path containment, file access, response headers, and least privilege across both Servlet and Reactive stacks.
 
-Câu hỏi review nên đặt cho mọi tính năng đọc file là:
+A review question for every file-reading feature is:
 
-> **“Giá trị nào quyết định file thật được mở, ai đã cấp quyền cho tài liệu ấy, và hệ thống có giữ được bảo đảm đó cho đến đúng thời điểm mở file không?”**
+> **"Which value determines the actual file opened on disk, who authorized access to that specific document, and does the system preserve those guarantees all the way to the moment the file is opened?"**
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP — Path Traversal Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Path_Traversal_Prevention_Cheat_Sheet.html): ưu tiên ID mapping, containment, filesystem caveats.
-- [OWASP — Path Traversal Attack](https://owasp.org/www-community/attacks/Path_Traversal): mô hình tấn công, decode và đường dẫn.
-- [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): upload filename, quotas, storage và content checks.
+- [OWASP — Path Traversal Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Path_Traversal_Prevention_Cheat_Sheet.html): ID mapping preference, containment, and filesystem caveats.
+- [OWASP — Path Traversal Attack](https://owasp.org/www-community/attacks/Path_Traversal): attack models, decoding, and path handling.
+- [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): upload filenames, quotas, storage, and content checks.
 - [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): owner/tenant/object-level access control.
-- [OWASP — Insecure Direct Object Reference Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html): ID mapping và giới hạn quyền trên từng object.
-- [MITRE — CWE-22 Improper Limitation of a Pathname to a Restricted Directory](https://cwe.mitre.org/data/definitions/22.html): định nghĩa, nguyên nhân và giảm thiểu traversal.
-- [MITRE — CWE-23 Relative Path Traversal](https://cwe.mitre.org/data/definitions/23.html): traversal qua relative path.
-- [MITRE — CWE-59 Improper Link Resolution Before File Access](https://cwe.mitre.org/data/definitions/59.html): link/symlink và rủi ro mở file.
-- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `normalize`, `resolve`, `startsWith` và `toRealPath`.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `isRegularFile`, `newByteChannel` và link options.
-- [Java SE 17 — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): directory-handle-relative operations và race-resistant file access.
+- [OWASP — Insecure Direct Object Reference Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html): ID mapping and per-object authorization.
+- [MITRE — CWE-22 Improper Limitation of a Pathname to a Restricted Directory](https://cwe.mitre.org/data/definitions/22.html): definitions, causes, and traversal mitigations.
+- [MITRE — CWE-23 Relative Path Traversal](https://cwe.mitre.org/data/definitions/23.html): traversal via relative paths.
+- [MITRE — CWE-59 Improper Link Resolution Before File Access](https://cwe.mitre.org/data/definitions/59.html): links/symlinks and file-access risks.
+- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `normalize`, `resolve`, `startsWith`, and `toRealPath`.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `isRegularFile`, `newByteChannel`, and link options.
+- [Java SE 17 — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): directory-handle-relative operations and race-resistant file access.
 - [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS`.
-- [Spring Security — HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html): phạm vi URL normalization và request rejection.
+- [Spring Security — HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html): URL normalization scope and request rejection.
 - [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): URL/method/role authorization.
-- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): bảo vệ unsafe browser requests.
+- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): protecting unsafe browser requests.
 - [Spring Security — Reactive WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain`.
 - [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter`.
-- [Spring Framework — WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): WebFlux controllers, Reactive model.
-- [Spring Framework — Data Buffers and Codecs](https://docs.spring.io/spring-framework/reference/core/databuffer-codec.html): reactive buffer lifecycle và streaming considerations.
+- [Spring Framework — WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): WebFlux controllers and the Reactive model.
+- [Spring Framework — Data Buffers and Codecs](https://docs.spring.io/spring-framework/reference/core/databuffer-codec.html): reactive buffer lifecycle and streaming considerations.
 - [Spring Security — MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): servlet HTTP security test integration.
 - [Spring Security — WebTestClient Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): reactive HTTP security test integration.

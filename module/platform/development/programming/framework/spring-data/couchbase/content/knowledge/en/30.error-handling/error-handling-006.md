@@ -1,39 +1,39 @@
-# Phân biệt lỗi có thể thử lại với lỗi cần thay đổi đầu vào hoặc cấu hình
+# Distinguishing Retryable Errors from Errors Requiring Input or Configuration Changes
 
-## 1. Vấn đề: lỗi xảy ra không có nghĩa phải retry
+## 1. Problem: An Error Does Not Automatically Mean Retry
 
-Trong module **SPRING_DATA_COUCHBASE**, tầng truy cập Couchbase được xây dựng bằng Spring Data document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive.
+In the **SPRING_DATA_COUCHBASE** module, the Couchbase access layer is built with Spring Data document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs.
 
-Một operation lỗi có thể do network tạm gián đoạn, nhưng cũng có thể do request sai JSON path, document key không tồn tại, CAS stale, thiếu chỉ mục hoặc RBAC không đủ. Đặt `retry(3)` cho tất cả trường hợp thường gây thêm tải, trì hoãn phản hồi và trong trường hợp mutation **có thể ghi dữ liệu hai lần**.
+A failing operation may stem from a transient network blip, or from an invalid JSON path, missing document key, stale CAS, missing index, or insufficient RBAC. Slapping `retry(3)` onto every case typically amplifies load, delays responses, and for mutations **risks writing data twice**.
 
-Các trường hợp tiêu biểu:
+Representative cases:
 
-- `get` tạm không có endpoint: có cơ hội hồi phục và là read-only.
-- `DocumentNotFoundException`: có thể là domain 404, không phải sự cố transient.
-- `PathMismatchException`: server không thể biến một JSON string thành object chỉ nhờ chờ đợi.
-- `CasMismatchException`: phải **đọc lại dữ liệu và đánh giá lại nghiệp vụ**, không gửi lại payload cũ.
-- `AmbiguousTimeoutException` sau `increment`/`arrayAppend`: server có thể đã commit; retry mù tạo tác dụng kép.
-- `IndexNotFoundException`: index đang được tạo có thể cần chờ có điều kiện, còn index name sai cần sửa deploy.
-- `AuthenticationFailureException`: password/RBAC/TLS cần được chỉnh, không thể chữa bằng vòng lặp.
+- `get` with temporarily unavailable endpoint: may recover and is read-only.
+- `DocumentNotFoundException`: may be a domain 404, not a transient incident.
+- `PathMismatchException`: the server cannot turn a JSON string into an object merely by waiting.
+- `CasMismatchException`: must **re-read data and re-evaluate business rules**, not resend the stale payload.
+- `AmbiguousTimeoutException` after `increment`/`arrayAppend`: the server may have committed; blind retries double-apply effects.
+- `IndexNotFoundException`: an index mid-creation may justify bounded waiting, whereas a misspelled index name requires fixing the deployment.
+- `AuthenticationFailureException`: password/RBAC/TLS must be fixed, not looped over.
 
-**Nguyên tắc:** Quyết định retry phụ thuộc **nguyên nhân, giai đoạn request, tính idempotent, trạng thái nghiệp vụ và deadline**. “Lỗi tạm thời” không tự đồng nghĩa “lặp lại thao tác này an toàn”.
+**Principle:** Retry decisions depend on **cause, request lifecycle stage, idempotency, business state, and deadlines**. "Transient error" does not automatically equal "safe to repeat this operation".
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi transient, lỗi đầu vào/schema, lỗi cấu hình/vận hành, CAS conflict và kết quả ghi chưa xác định.
-2. Hiểu SDK RetryStrategy/RetryReason và lý do không chồng thêm retry vô hạn.
-3. Phân biệt `AmbiguousTimeoutException`, `UnambiguousTimeoutException` và `RequestCanceledException`.
-4. Đánh giá idempotency cho KV reads, SQL++ SELECT, `upsert`, `insert`, `increment`, `arrayAppend` và transaction.
-5. Xây policy có max attempts, end-to-end deadline, backoff, jitter, circuit breaker và quan sát được.
-6. Xử lý đúng CAS/`@Version` và lỗi Sub-document trong Spring Data.
-7. Viết Java blocking/reactive với lọc exception và kiểm thử failure modes.
-8. Quyết định khi nào sửa RBAC, index, bucket/scope/collection, converter, durability/topology thay vì retry.
+1. Distinguish transient errors, input/schema errors, configuration/operational errors, CAS conflicts, and unknown write outcomes.
+2. Understand SDK `RetryStrategy`/`RetryReason` and why stacking unbounded retries is harmful.
+3. Distinguish `AmbiguousTimeoutException`, `UnambiguousTimeoutException`, and `RequestCanceledException`.
+4. Assess idempotency for KV reads, SQL++ SELECT, `upsert`, `insert`, `increment`, `arrayAppend`, and transactions.
+5. Design policies with max attempts, end-to-end deadlines, backoff, jitter, circuit breakers, and observability.
+6. Handle CAS/`@Version` and Sub-document errors properly in Spring Data.
+7. Write blocking and reactive Java with exception filtering and failure-mode tests.
+8. Decide when to fix RBAC, indexes, buckets/scopes/collections, converters, or durability/topology instead of retrying.
 
-## 2. Document minh họa xuyên suốt
+## 2. Running Sample Document
 
-Giả sử bucket `shop`, scope `sales`, collection `orders` chứa key `order::1001`:
+Suppose bucket `shop`, scope `sales`, collection `orders` holds key `order::1001`:
 
 ```json
 {
@@ -54,97 +54,97 @@ Giả sử bucket `shop`, scope `sales`, collection `orders` chứa key `order::
 }
 ```
 
-Ba use cases:
+Three use cases:
 
-- `loadOrder(id)` đọc theo key, không có side effect server.
-- `markShipped(id, trackingCode, operationId)` đọc status/CAS, cập nhật state, tracking, counter và history bằng một `mutateIn`.
-- `findOrdersByState("READY")` dùng SQL++ query và GSI.
+- `loadOrder(id)` reads by key with no server side effects.
+- `markShipped(id, trackingCode, operationId)` reads status/CAS and updates state, tracking, counter, and history in a single `mutateIn`.
+- `findOrdersByState("READY")` uses a SQL++ query and GSI.
 
-Cùng một network timeout nhưng hậu quả khác: đọc lại GET thường an toàn; gửi lại một mutation có increment/append có thể tăng counter hoặc thêm event hai lần; SQL++ SELECT cần biết Query service/index và `readonly`.
+The exact same network timeout carries different consequences: repeating a GET is usually safe; resending a mutation with increment/append can increment the counter or append an event twice; SQL++ SELECT requires checking Query Service/indexes and `readonly`.
 
-## 3. Năm loại hành động phục hồi
+## 3. Five Recovery Action Categories
 
-| Nhóm | Khi dùng | Ví dụ |
+| Group | When used | Example |
 | --- | --- | --- |
-| **RETRY_SAFE** | Nguyên nhân có thể hồi phục; thao tác lặp an toàn; còn deadline | KV GET mất endpoint trong thời gian ngắn. |
-| **RELOAD_AND_REVALIDATE** | Snapshot dùng để quyết định đã stale | CAS mismatch khi chuyển trạng thái. |
-| **RECONCILE_BEFORE_RETRY** | Không biết mutation đã commit chưa | Ambiguous write timeout, durability ambiguity. |
-| **CORRECT_INPUT_OR_DATA** | Path/value/JSON schema/query không hợp lệ | PathMismatch, Query parsing, encoding failure. |
-| **CORRECT_CONFIGURATION** | Bucket/scope/index/RBAC/topology/durability sai | Index thiếu, auth fail, replica không đáp ứng. |
+| **RETRY_SAFE** | Cause can recover; repeating is safe; deadline remains | KV GET hits brief endpoint loss. |
+| **RELOAD_AND_REVALIDATE** | Snapshot used for decision became stale | CAS mismatch on state transition. |
+| **RECONCILE_BEFORE_RETRY** | Uncertain whether mutation committed | Ambiguous write timeout, durability ambiguity. |
+| **CORRECT_INPUT_OR_DATA** | Invalid path/value/JSON schema/query | PathMismatch, Query parsing, encoding failure. |
+| **CORRECT_CONFIGURATION** | Wrong bucket/scope/index/RBAC/topology/durability | Missing index, auth failure, unreachable replicas. |
 
-Thêm lựa chọn **STOP_AND_ESCALATE** khi không đủ bằng chứng để retry an toàn. Không cần ép mọi exception vào một nhánh “có thể thử lại”.
+Add **STOP_AND_ESCALATE** when evidence is insufficient for safe retries. Never force every exception into a "retryable" branch.
 
 ```mermaid
 flowchart TD
-    A["Operation failed"] --> B{"Write outcome có thể mơ hồ?"}
-    B -->|"Có"| C["Reconcile theo operation ID"]
-    B -->|"Không"| D{"Input/schema/config sai?"}
-    D -->|"Có"| E["Sửa nguyên nhân, không retry cùng payload"]
-    D -->|"Không"| F{"CAS/business conflict?"}
-    F -->|"Có"| G["Đọc lại + kiểm tra domain rule"]
-    F -->|"Không"| H{"Transient và safe + còn budget?"}
-    H -->|"Có"| I["Bounded retry + backoff/jitter"]
-    H -->|"Không"| J["Dừng, trả lỗi có phân loại"]
+    A["Operation failed"] --> B{"Could write outcome be ambiguous?"}
+    B -->|"Yes"| C["Reconcile by operation ID"]
+    B -->|"No"| D{"Input/schema/config invalid?"}
+    D -->|"Yes"| E["Fix root cause; never retry same payload"]
+    D -->|"No"| F{"CAS/business conflict?"}
+    F -->|"Yes"| G["Reload + re-check domain rules"]
+    F -->|"No"| H{"Transient, safe, and within budget?"}
+    H -->|"Yes"| I["Bounded retry + backoff/jitter"]
+    H -->|"No"| J["Stop and return classified error"]
 ```
 
-### 3.1. Transient khác retryable
+### 3.1. Transient differs from retryable
 
-**Transient** nói về khả năng sự cố thay đổi trong tương lai (node phục hồi, circuit đóng, queue bớt tải). **Retryable** còn đòi đáp ứng các điều kiện: request lặp không phá dữ liệu, còn thời gian, không gây overload và domain invariant chưa thay đổi.
+**Transient** describes whether a fault may clear in the future (node recovers, circuit closes, queue drains). **Retryable** further demands that repeating the request will not corrupt data, deadline remains, load will not spiral, and domain invariants remain valid.
 
-Một lỗi permanent vẫn có thể *recoverable sau remediation*: sửa index/credential/JSON schema rồi chạy lại. Đó là **thay đổi điều kiện**, không phải retry cùng một operation ngay lập tức.
+A permanent error can still be *recoverable after remediation*: fix the index, credentials, or JSON schema and re-run. That is **changing preconditions**, not blindly retrying the same operation immediately.
 
-## 4. Couchbase SDK đã retry ở tầng transport
+## 4. The Couchbase SDK Already Retries at the Transport Layer
 
-Tài liệu **Handling Errors** của Java SDK 3.x mô tả `BestEffortRetryStrategy` là cơ chế mặc định: SDK thử lại những lỗi được `RetryReason` xem là an toàn cho tới khi thành công hoặc hết timeout. Khi ứng dụng nhận exception:
+Java SDK 3.x **Handling Errors** documentation describes `BestEffortRetryStrategy` as the default: the SDK retries errors deemed safe by `RetryReason` until success or timeout. When the application receives an exception:
 
-- SDK có thể đã gửi nhiều attempts/dispatches.
-- Exception terminal không đồng nghĩa chỉ có một lần gọi xuống server.
-- Retry bổ sung ở service có thể nhân bội tải.
-- SDK không hiểu transaction/ledger/operation ID của domain, vì vậy application vẫn phải quyết định side effect.
+- The SDK may already have performed multiple attempts/dispatches.
+- A terminal exception does not mean only one attempt reached the server.
+- Extra retries at the service layer multiply traffic.
+- The SDK does not know your domain's transactions, ledgers, or operation IDs, so the application must still govern side effects.
 
-### 4.1. Ba giai đoạn request
+### 4.1. Three request stages
 
-1. **Pre-dispatch:** client đang tìm endpoint/socket.
-2. **Dispatch:** đã gửi request và chờ phản hồi; với writes, kết quả có thể mơ hồ nếu response mất.
-3. **Response arrived:** server trả success hoặc mã lỗi cụ thể.
+1. **Pre-dispatch:** client is locating an endpoint/socket.
+2. **Dispatch:** request has been sent and awaits response; for writes, outcomes become ambiguous if the response is lost.
+3. **Response arrived:** server returned success or a specific error code.
 
-Khi chưa dispatch, SDK có thể thử lại cả một số non-idempotent request nếu biết chắc chưa gửi. Khi đã dispatch, **idempotency** đặc biệt quan trọng. Không tự kết luận mọi lỗi socket là pre-dispatch chỉ từ message của exception.
+Before dispatch, the SDK can safely retry even some non-idempotent requests if it knows the request was never sent. Once dispatched, **idempotency** is critical. Never assume every socket error was pre-dispatch solely from exception message text.
 
-### 4.2. SDK retry khác application retry
+### 4.2. SDK retries differ from application retries
 
-| Tầng | Biết gì? | Quyết định |
+| Layer | What it knows | Decision |
 | --- | --- | --- |
-| SDK RetryStrategy | Dispatch stage, request idempotence mặc định, RetryReason | Retry protocol/transport khi hợp lệ. |
-| Persistence adapter | Operation kind, CAS, query readonly, JSON paths, deadline | Bounded retry và error translation. |
-| Domain service | Trạng thái order, operation ID, quyền, ledger | Có được gửi lại command hay phải reconcile. |
-| SRE/Operations | Node/replica/index/RBAC và cấu hình cluster | Fix topology/config và bảo đảm SLA. |
+| SDK RetryStrategy | Dispatch stage, default request idempotence, RetryReason | Protocol/transport retries when eligible. |
+| Persistence adapter | Operation kind, CAS, query readonly, JSON paths, deadline | Bounded retries and error translation. |
+| Domain service | Order state, operation ID, permissions, ledger | Whether command can re-run or must reconcile. |
+| SRE/Operations | Nodes/replicas/indexes/RBAC and cluster config | Fix topology/config and protect SLAs. |
 
-Chỉ thêm application retry khi có use case rõ, tránh lặp `for(;;)` trên tất cả `CouchbaseException`.
+Add application retries only for explicit use cases; avoid `for(;;)` loops over all `CouchbaseException`s.
 
-## 5. Idempotency: bảo vệ dữ liệu trước khi lặp lại
+## 5. Idempotency: Protect Data Before Repeating
 
-Một operation là **idempotent** khi lặp lại cùng ý định không tạo thêm hiệu ứng ngoài một lần, dưới các giả định concurrency phù hợp.
+An operation is **idempotent** when repeating the same intent causes no additional effect beyond one execution, under appropriate concurrency assumptions.
 
-| API | Đánh giá | Lưu ý |
+| API | Assessment | Notes |
 | --- | --- | --- |
-| `Collection.get`, `exists`, `lookupIn` | Read-only, SDK nhận diện idempotent | Hai lần đọc có thể thấy hai version nếu writer khác cập nhật. |
-| `getAnyReplica`/`getAllReplicas` | Read-only | Còn cân nhắc replica stale. |
-| `cluster.query("SELECT ...", readonly(true))` | Server bảo đảm không sửa dữ liệu; SDK được retry dễ hơn | Chỉ bật trên query thật sự read-only. |
-| `upsert(id, sameBody)` | Có thể idempotent theo **contract domain** | Writers khác, CAS, expiry/auditing có thể làm repeat không an toàn. |
-| `insert(id, body)` | Lần lặp có thể báo exists | Không chứng minh command trước của chính bạn đã tạo key. |
-| `replace` / `remove` | Có thể phá thay đổi người khác | Dùng CAS và idempotency khi thích hợp. |
-| `MutateInSpec.increment` | Non-idempotent | Lặp hai lần có thể tăng hai lần. |
-| `MutateInSpec.arrayAppend` | Non-idempotent | Lặp hai lần có thể thêm hai event. |
-| `arrayAddUnique` | Dedupe một primitive theo semantics hỗ trợ | Không bảo đảm exactly-once của các specs khác. |
-| SQL++ `UPDATE`/`INSERT`/`DELETE` | Không mặc định idempotent | SDK không tự parse SQL++ để quyết định read/write. |
+| `Collection.get`, `exists`, `lookupIn` | Read-only; SDK treats as idempotent | Two reads may see two versions if another writer updates. |
+| `getAnyReplica`/`getAllReplicas` | Read-only | Watch for stale replica data. |
+| `cluster.query("SELECT ...", readonly(true))` | Server enforces no mutations; SDK retries more safely | Enable only on truly read-only queries. |
+| `upsert(id, sameBody)` | May be idempotent per **domain contract** | Other writers, CAS, expiry/auditing can make repeats unsafe. |
+| `insert(id, body)` | Repeat may report exists | Does not prove your earlier command created the key. |
+| `replace` / `remove` | Can clobber another writer's edits | Pair with CAS and idempotency when appropriate. |
+| `MutateInSpec.increment` | Non-idempotent | Running twice increments twice. |
+| `MutateInSpec.arrayAppend` | Non-idempotent | Running twice appends twice. |
+| `arrayAddUnique` | Deduplicates a primitive per supported semantics | Does not make sibling specs exactly-once. |
+| SQL++ `UPDATE`/`INSERT`/`DELETE` | Not idempotent by default | SDK does not parse SQL++ to infer read/write. |
 
-### 5.1. Vì sao upsert không luôn an toàn?
+### 5.1. Why isn't `upsert` always safe?
 
-Dù hai lần `upsert` gửi cùng JSON, một writer khác có thể ghi giữa hai lần; retry sẽ ghi đè họ. CAS thay đổi, TTL bị đặt lại, timestamp/audit khác nhau hoặc external event được gửi lặp. Chỉ cho retry sau khi chứng minh contract, chẳng hạn key thuộc một writer duy nhất, payload deterministic và không có side effects ngoài.
+Even if two `upsert` calls send identical JSON, another writer could write in between; retrying overwrites them. CAS changes, TTL resets, timestamps/audits shift, or external events fire twice. Allow retries only when the contract guarantees single-writer keys, deterministic payloads, and no external side effects.
 
-## 6. Ambiguous timeout: outcome chưa biết
+## 6. Ambiguous Timeouts: Unknown Outcome
 
-`AmbiguousTimeoutException` thường xuất hiện khi client **không biết** mutation đã được server áp dụng thành công hay chưa, nhất là request đã dispatch nhưng response thất lạc.
+`AmbiguousTimeoutException` arises when the client **cannot tell** whether the server applied the mutation—typically when the request was dispatched and the response got lost.
 
 ```java
 orders.mutateIn(
@@ -156,54 +156,54 @@ orders.mutateIn(
 );
 ```
 
-Nếu server commit rồi response mất, retry làm counter tăng hai lần và history chứa duplicate. `mutateIn` nhiều specs atomic **trong một attempt** không đồng nghĩa command là exactly-once qua retries.
+If the server committed and the response was lost, retrying increments the counter twice and duplicates history entries. Multi-spec `mutateIn` being atomic **within one attempt** does not make the command exactly-once across retries.
 
-**Quy trình:** tạo operation ID trước mutation → dùng marker trong cùng atomic write → sau ambiguous timeout đọc lại marker/state → phân biệt `ALREADY_APPLIED`, `NOT_APPLIED`, `INCONCLUSIVE` → chỉ retry với bằng chứng/thiết kế idempotency → nếu không rõ thì reconciliation, không tự tuyên bố thất bại.
+**Workflow:** generate an operation ID before the mutation → persist a marker in the same atomic write → on ambiguous timeout, read back marker/state → distinguish `ALREADY_APPLIED`, `NOT_APPLIED`, `INCONCLUSIVE` → retry only with proof/idempotency design → otherwise reconcile rather than declaring definite failure.
 
-Marker `last_operation_id` chỉ giữ lần cuối có thể bị ghi đè; ledger với operation ID ổn định hoặc transaction/outbox có thể cần cho yêu cầu mạnh hơn.
+A `last_operation_id` marker holding only the latest ID can be overwritten; ledgers keyed by stable operation IDs or transactions/outboxes are needed for stronger guarantees.
 
-## 7. Unambiguous timeout và request cancellation
+## 7. Unambiguous Timeouts and Request Cancellation
 
-`UnambiguousTimeoutException` nghĩa là SDK xác định request không thể tạo side effect theo ngữ cảnh. Điều đó **hỗ trợ** retry, nhưng vẫn cần bounded budget, đảm bảo input/config đúng và không có external effects trước operation.
+`UnambiguousTimeoutException` means the SDK determined the request could not have caused side effects in context. That **permits** considering retries, yet still demands bounded budgets, valid inputs/configs, and absence of prior external effects.
 
-| Loại | Điều biết được | Ứng xử |
+| Type | What is known | Handling |
 | --- | --- | --- |
-| `AmbiguousTimeoutException` trên write | Có thể đã commit | Reconcile trước retry. |
-| `UnambiguousTimeoutException` | SDK xác định không có side effect từ request | Có thể retry nếu policy, deadline và business cho phép. |
-| Base `TimeoutException`/wrapper | Cần xem subtype/cause | Không mặc định retry. |
-| `RequestCanceledException` | SDK dừng vì RetryStrategy, backpressure, shutdown hoặc lifecycle | Tìm nguyên nhân; không retry mù. |
+| `AmbiguousTimeoutException` on write | May have committed | Reconcile before retrying. |
+| `UnambiguousTimeoutException` | SDK determined no side effect occurred | Retry possible if policy, deadline, and business permit. |
+| Base `TimeoutException`/wrapper | Inspect subtype/cause | Never retry by default. |
+| `RequestCanceledException` | SDK stopped due to RetryStrategy, backpressure, shutdown, or lifecycle | Find root cause; do not retry blindly. |
 
-Timeout là **triệu chứng**. Không có Query node, sai TLS config hoặc query full scan sẽ không được chữa bằng nhiều vòng đợi.
+A timeout is a **symptom**. Missing Query nodes, wrong TLS configs, or full-scan queries will not be cured by waiting in more retry loops.
 
-### 7.1. Khi SDK đã cancel, đừng ép retry
+### 7.1. When the SDK cancels, do not force a retry
 
-`RequestCanceledException` có thể xảy ra khi `RetryStrategy` không cho retry, quá nhiều requests chờ, hoặc SDK shutdown. Bọc `catch(RequestCanceledException) { mutateAgain(); }` có thể phá chính sách chống quá tải, thậm chí gây tác dụng kép với write đã dispatch.
+`RequestCanceledException` fires when `RetryStrategy` refuses further retries, queues overflow, or the SDK is shutting down. Writing `catch(RequestCanceledException) { mutateAgain(); }` bypasses overload protection and risks double execution on dispatched writes.
 
-## 8. RetryReason: tín hiệu kỹ thuật, không phải luật nghiệp vụ
+## 8. `RetryReason`: Technical Signal, Not Business Rule
 
-Một số `RetryReason` trong tài liệu SDK:
+Selected `RetryReason` values from SDK documentation:
 
-| RetryReason | Gợi ý | Cần xác minh |
+| RetryReason | Hint | What to verify |
 | --- | --- | --- |
-| `NODE_NOT_AVAILABLE` | Không có node tại dispatch | Topology, failover. |
-| `SERVICE_NOT_AVAILABLE` | Service chưa sẵn | Query/KV node readiness. |
-| `ENDPOINT_NOT_AVAILABLE` | Không có endpoint khả dụng | Network, connection/TLS. |
-| `ENDPOINT_CIRCUIT_OPEN` | Circuit breaker mở | Failure nền và load. |
-| `ENDPOINT_NOT_WRITABLE` | Socket endpoint không thể ghi | Network/overload. |
-| `KV_ERROR_MAP_INDICATED` | KV error map khuyên retry | Server response và backoff. |
-| `QUERY_PREPARED_STATEMENT_FAILURE` | Prepared plan cần làm mới | Index/schema changes. |
-| `QUERY_INDEX_NOT_FOUND` | Index thiếu | Index đang build hay DDL sai? |
-| `ANALYTICS_TEMPORARY_FAILURE` | Analytics service tạm lỗi | Availability/queue. |
+| `NODE_NOT_AVAILABLE` | No node available at dispatch | Topology, failover. |
+| `SERVICE_NOT_AVAILABLE` | Service not yet ready | Query/KV node readiness. |
+| `ENDPOINT_NOT_AVAILABLE` | No usable endpoint | Network, connections/TLS. |
+| `ENDPOINT_CIRCUIT_OPEN` | Circuit breaker open | Underlying failures and load. |
+| `ENDPOINT_NOT_WRITABLE` | Endpoint socket not writable | Network/overload. |
+| `KV_ERROR_MAP_INDICATED` | KV error map advises retry | Server response and backoff. |
+| `QUERY_PREPARED_STATEMENT_FAILURE` | Prepared plan needs refresh | Index/schema changes. |
+| `QUERY_INDEX_NOT_FOUND` | Index missing | Index building or wrong DDL? |
+| `ANALYTICS_TEMPORARY_FAILURE` | Analytics service transient error | Availability/queues. |
 
-**Lưu ý:** `RetryReason` được SDK mô tả là **volatile**, có thể đổi giữa phiên bản; `ErrorContext` cũng có thể chứa document ID, SQL statement, endpoint. Không log nguyên context hoặc phụ thuộc vào chuỗi message.
+**Note:** SDK documentation marks `RetryReason` as **volatile** across versions; `ErrorContext` may also carry document IDs, SQL statements, and endpoints. Never log raw contexts or depend on message strings.
 
-### 8.1. `QUERY_INDEX_NOT_FOUND` không tự sửa được index sai tên
+### 8.1. `QUERY_INDEX_NOT_FOUND` never fixes a misspelled index name
 
-Nếu index đang được triển khai, một bounded wait/readiness gate có thể hợp lý. Nếu index name/DDL/RBAC sai, retry vô hạn chỉ kéo dài outage. Chẩn đoán theo deployment status và index metadata thay vì dựa vào exception name.
+If an index is actively deploying, a bounded wait/readiness gate may make sense. If the index name/DDL/RBAC is wrong, infinite retries simply prolong the outage. Diagnose via deployment status and index metadata rather than exception names alone.
 
-## 9. BestEffortRetryStrategy và tùy chỉnh
+## 9. `BestEffortRetryStrategy` and Customization
 
-SDK 3 mặc định có `BestEffortRetryStrategy`; docs khuyên giữ default cho đa số trường hợp và chỉ custom khi có yêu cầu cụ thể. Một ví dụ minh họa fail-fast khi circuit mở:
+SDK 3 defaults to `BestEffortRetryStrategy`; docs advise keeping the default for most workloads and customizing only for clear needs. Example illustrating fail-fast on open circuits:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -230,58 +230,58 @@ final class CircuitAwareRetryStrategy
 }
 ```
 
-Đây là ví dụ **ý định kỹ thuật**; xác minh API/Javadoc theo SDK version và không áp fail-fast cho mọi workload khi chưa đánh giá availability SLA. `FailFastRetryStrategy` của SDK 3 có thể đánh dấu `@Internal`; không coi nó là API application ổn định.
+This illustrates **technical intent**; check APIs/Javadocs for your SDK version and do not enforce fail-fast everywhere without checking availability SLAs. SDK 3's `FailFastRetryStrategy` may be marked `@Internal`; do not treat it as a stable application API.
 
-**Không block trong `shouldRetry`**: không SQL query, HTTP call, file I/O, `Thread.sleep` trên hot path. Khi cần custom, có thể cấu hình `ClusterEnvironment.builder().retryStrategy(...)` hoặc per-request theo options; tái sử dụng instance.
+**Never block inside `shouldRetry`**: no SQL queries, HTTP calls, file I/O, or `Thread.sleep` on hot paths. When customizing, configure via `ClusterEnvironment.builder().retryStrategy(...)` or per-request options, reusing the strategy instance.
 
-## 10. Ma trận lỗi KV cơ bản
+## 10. Core KV Error Matrix
 
-| Exception | Có retry nguyên call không? | Hướng xử lý |
+| Exception | Retry same call directly? | Handling direction |
 | --- | --- | --- |
-| `DocumentNotFoundException` | Không mặc định | Kiểm key, TTL, routing, domain 404/optional. |
-| `DocumentExistsException` | Không | Conflict/idempotency verification, không overwrite mù. |
-| `CasMismatchException` | Không với CAS cũ | Reload + revalidate, bounded attempts. |
-| `TemporaryFailureException` | Có điều kiện, ưu tiên read | Backoff, kiểm tải. |
-| `ServiceNotAvailableException` | Chỉ khi service sắp phục hồi | SRE/cluster readiness, không chờ vô hạn. |
-| `AmbiguousTimeoutException` | Không với non-idempotent write | Reconciliation. |
-| `UnambiguousTimeoutException` | Có điều kiện | Bounded retry/deadline. |
-| `RequestCanceledException` | Không mặc định | SDK policy, shutdown, backpressure. |
-| `AuthenticationFailureException` | Không | Sửa credential, cert, RBAC. |
-| `BucketNotFoundException` / `CollectionNotFoundException` | Không khi route sai | Sửa config/IaC. |
-| `EncodingFailureException` / `DecodingFailureException` | Không | Sửa mapping/serializer/value. |
-| `ValueTooLargeException` | Không | Đổi data model/split document. |
-| `DurabilityImpossibleException` | Không auto downgrade | Kiểm topology, replica, SLA. |
+| `DocumentNotFoundException` | Not by default | Check key, TTL, routing, domain 404/optional. |
+| `DocumentExistsException` | No | Conflict/idempotency check; no blind overwrites. |
+| `CasMismatchException` | Not with stale CAS | Reload + revalidate, bounded attempts. |
+| `TemporaryFailureException` | Conditionally, reads preferred | Backoff, check load. |
+| `ServiceNotAvailableException` | Only if service is recovering | SRE/cluster readiness; no infinite waits. |
+| `AmbiguousTimeoutException` | Not on non-idempotent writes | Reconciliation. |
+| `UnambiguousTimeoutException` | Conditionally | Bounded retry/deadline. |
+| `RequestCanceledException` | Not by default | SDK policy, shutdown, backpressure. |
+| `AuthenticationFailureException` | No | Fix credentials, certs, RBAC. |
+| `BucketNotFoundException` / `CollectionNotFoundException` | Not when misrouted | Fix config/IaC. |
+| `EncodingFailureException` / `DecodingFailureException` | No | Fix mapping/serializer/values. |
+| `ValueTooLargeException` | No | Change data model / split document. |
+| `DurabilityImpossibleException` | Never auto-downgrade | Check topology, replicas, SLA. |
 
-Class/cause thật có thể thay đổi theo SDK/server và Spring translation. Bảng là **quyết định khởi đầu**, không phải reason để bắt một exception chung rồi retry.
+Actual classes/causes vary by SDK/server versions and Spring translation. This matrix is a **starting decision aid**, not a license to catch a generic exception and retry.
 
-### 10.1. NotFound đôi khi bình thường
+### 10.1. `NotFound` is sometimes normal
 
-Repository `findById` trả `Optional.empty()` có thể là trạng thái domain. Nếu dữ liệu đang được tạo qua event eventual consistency, **poll có deadline riêng cho nghiệp vụ** có thể thích hợp; đó không phải generic network retry.
+Repository `findById` returning `Optional.empty()` may be a valid domain state. When records appear asynchronously via eventual consistency, **domain-level polling with its own deadline** may be appropriate—distinct from generic network retries.
 
-## 11. CAS conflict phải đọc lại và kiểm tra rule
+## 11. CAS Conflicts Must Reload and Re-Check Rules
 
-Ví dụ hai clients thay cùng order:
+Example of two clients updating the same order:
 
 ```text
-A đọc order READY, CAS = C1
-B đổi state thành CANCELLED, CAS = C2
-A gửi SHIPPED với CAS = C1
-Server từ chối A vì CAS mismatch
+A reads order READY, CAS = C1
+B changes state to CANCELLED, CAS = C2
+A sends SHIPPED with CAS = C1
+Server rejects A due to CAS mismatch
 ```
 
-Nếu A lấy CAS mới nhưng **không đọc lại state**, có thể ship order đã bị hủy. Cách đúng:
+If A fetches the new CAS without **re-reading state**, it risks shipping a cancelled order. Proper flow:
 
-1. `lookupIn` đọc `state`, `last_operation_id` và CAS **cùng snapshot**.
-2. Nếu operation ID đã xử lý, xác minh final state.
-3. Kiểm tra `state=READY`, actor và tracking.
-4. Dựng `MutateInSpec` với `MutateInOptions.cas(snapshot.cas())`.
-5. Nếu `CasMismatchException`: đọc lại, đánh giá lại, có giới hạn số lần thử.
-6. Nếu trạng thái đã khác READY: trả business conflict.
-7. Nếu ambiguous timeout: chuyển **reconciliation**, không coi là CAS retry.
+1. `lookupIn` reads `state`, `last_operation_id`, and CAS **in one snapshot**.
+2. If the operation ID was already applied, verify the final state.
+3. Validate `state=READY`, actor, and tracking.
+4. Build `MutateInSpec` with `MutateInOptions.cas(snapshot.cas())`.
+5. On `CasMismatchException`: reload, re-evaluate, within a max attempt cap.
+6. If state is no longer `READY`: return a business conflict.
+7. On ambiguous timeout: transition to **reconciliation**, never treat as a CAS retry.
 
-CAS bảo vệ phiên bản **toàn document**, không chỉ `state`. Một writer cập nhật `stats.views` cũng có thể làm CAS thay đổi, dẫn đến conflict dù state chưa đổi.
+CAS guards the **entire document**, not just `state`. Another writer updating `stats.views` also advances CAS, triggering conflicts even when `state` did not change.
 
-### 11.1. Ví dụ một attempt với Java SDK
+### 11.1. Single-attempt example with Java SDK
 
 ```java
 import java.util.List;
@@ -316,15 +316,15 @@ orders.mutateIn(
 );
 ```
 
-Code trên chỉ minh họa **một attempt**; production còn cần domain validation, xử lý marker, tracking/history, timeout và retry loop có giới hạn. Không gửi retry với **cùng CAS cũ** sau mismatch.
+This snippet illustrates **one attempt**; production needs domain validation, marker checks, tracking/history, timeouts, and a bounded retry loop. Never retry with the **same stale CAS** after a mismatch.
 
 ### 11.2. Spring `@Version`
 
-Spring Data Couchbase ánh xạ `@Version` vào CAS. Nếu repository đọc entity với CAS cũ rồi raw SDK mutate document, `repository.save(staleEntity)` có thể báo optimistic locking failure. Hành động đúng là đọc lại entity, đánh giá nghiệp vụ và save với version mới, không tự tăng CAS hoặc overwrite raw JSON cũ.
+Spring Data Couchbase maps `@Version` to CAS. If a repository reads an entity with an older CAS and the raw SDK mutates the document, `repository.save(staleEntity)` throws an optimistic locking failure. Reload the entity, re-evaluate business rules, and save with the fresh version—never increment CAS manually or overwrite with stale raw JSON.
 
-## 12. Atomic multi-spec và timeout: hai khái niệm độc lập
+## 12. Multi-Spec Atomicity and Timeouts: Two Independent Concepts
 
-Một Sub-document `mutateIn` có thể cập nhật nhiều paths **nguyên tử trên một document**:
+A Sub-document `mutateIn` can update multiple paths **atomically on one document**:
 
 ```java
 orders.mutateIn(
@@ -342,80 +342,80 @@ orders.mutateIn(
 );
 ```
 
-Nếu một spec bị server từ chối vì path/type error, **không có partial commit**. Nhưng nếu response bị mất sau khi server có thể commit, application không biết toàn mutation đã xảy ra hay chưa.
+If one spec is rejected by the server for a path/type error, **there is no partial commit**. Yet if the response is lost after the server potentially committed, the application still does not know whether the whole mutation occurred.
 
-**Không đồng nhất:**
+**Do not conflate:**
 
-- Atomicity = không commit một nửa danh sách specs trong **một request**.
-- CAS = tránh ghi dựa trên stale snapshot.
-- Durability = đợi replication/persistence đến mức yêu cầu.
-- Idempotency = retry một **business command** không tạo side effect lặp.
-- Transaction = khi cần nhiều document keys cùng commit/rollback theo invariant.
+- Atomicity = never committing half the spec list within **one request**.
+- CAS = rejecting writes based on a stale snapshot.
+- Durability = waiting for required replication/persistence.
+- Idempotency = repeating a **business command** without duplicate side effects.
+- Transactions = coordinating commit/rollback across multiple document keys under invariants.
 
-Một timeout không tự chứng minh atomic rollback.
+A timeout never proves an atomic rollback happened.
 
-## 13. Sub-document path errors: sửa path/schema thay vì retry
+## 13. Sub-Document Path Errors: Fix Paths/Schemas Instead of Retrying
 
-| Lỗi | Ví dụ | Hành động |
+| Error | Example | Action |
 | --- | --- | --- |
-| `PathNotFoundException` | `replace("shipping.carrier",...)` nhưng field thiếu | Kiểm schema/required vs optional/`@Field`. |
-| `PathExistsException` | `insert("profile.email",...)` nhưng đã có, dù value null | Kiểm conflict/command ID. |
-| `PathMismatchException` | `arrayAppend("profile",...)` trong khi profile là object | Sửa JSON type/operation. |
-| `PathInvalidException` | `arrayInsert("tags",...)` thiếu array index cuối | Sửa path grammar. |
-| `DocumentNotJsonException` | Subdoc trên binary document | Chuyển storage model hoặc API. |
-| `PathTooDeepException` | JSON path quá sâu | Thiết kế lại nesting/path. |
+| `PathNotFoundException` | `replace("shipping.carrier",...)` yet field is absent | Check schema/required vs. optional/`@Field`. |
+| `PathExistsException` | `insert("profile.email",...)` already exists, even if null | Check conflict/command ID. |
+| `PathMismatchException` | `arrayAppend("profile",...)` while profile is an object | Fix JSON type/operation. |
+| `PathInvalidException` | `arrayInsert("tags",...)` missing trailing array index | Fix path syntax. |
+| `DocumentNotJsonException` | Subdoc on a binary document | Change storage model or API. |
+| `PathTooDeepException` | JSON nesting too deep | Redesign nesting/paths. |
 
-`createPath()` chỉ hỗ trợ một số specs và tạo parent khi phù hợp; **không** chuyển string đã tồn tại thành JSON object. Một typo như `proifle.email` kèm `createPath()` có thể khiến mutation thành công nhưng tạo nhánh **sai schema**.
+`createPath()` applies only to certain specs and creates missing parent objects where valid; it does **not** turn an existing string into a JSON object. A typo like `proifle.email` paired with `createPath()` can succeed while writing a **schema-breaking** field.
 
-### 13.1. `lookupIn` và `mutateIn` khác về failure
+### 13.1. `lookupIn` and `mutateIn` differ on failure
 
-- Với nhiều lookup specs, path missing ở một spec không nhất thiết phá kết quả spec khác; chúng đọc cùng một document version.
-- Với nhiều mutate specs, lỗi một spec làm toàn mutation không commit.
-- Giới hạn Sub-document thông thường là **16 specs/request**; nếu tách hai mutate requests, chúng không atomic chung.
+- Across multiple lookup specs, a missing path in one spec does not break other specs; all read the same document version.
+- Across multiple mutate specs, one failing spec aborts the entire mutation.
+- The typical Sub-document limit is **16 specs/request**; splitting into two mutate requests breaks cross-request atomicity.
 
-SDK có thể báo lỗi mutation tổng hợp kiểu `MultiMutationException`; phân tích spec failure status/error context theo version. Không parse exception message rồi quyết định `createPath()` đại trà.
+The SDK may throw an aggregate mutation error such as `MultiMutationException`; inspect spec failure statuses/error contexts per your SDK version. Never parse exception messages to blindly enable `createPath()`.
 
-## 14. Spring Data mapping và validation: retry không chữa sai dữ liệu
+## 14. Spring Data Mapping and Validation: Retries Never Fix Bad Data
 
-Repository/Template đọc entity bằng `MappingCouchbaseConverter`, `CouchbaseCustomConversions`, `@Field` và type hint `_class`/`@TypeAlias`. Raw SDK đi trực tiếp JSON path nên có thể ghi sai representation:
+Repository/Template read entities via `MappingCouchbaseConverter`, `CouchbaseCustomConversions`, `@Field`, and `_class`/`@TypeAlias` type hints. Raw SDK calls target raw JSON paths directly and can write mismatched representations:
 
 ```java
 // Java property: shipping.trackingCode,
-// storage field có @Field("tracking_code").
+// storage field uses @Field("tracking_code").
 MutateInSpec.upsert(
-    "shipping.trackingCode", "VN1234"); // Sai JSON path
+    "shipping.trackingCode", "VN1234"); // Wrong JSON path
 ```
 
-SDK có thể tạo một JSON field lạ `trackingCode`, trong khi repository đọc `tracking_code` cũ. Retry operation này chỉ tạo hoặc ghi đè sai field lần nữa.
+The SDK creates an unintended `trackingCode` JSON field while the repository reads `tracking_code`. Retrying that operation only recreates or overwrites the wrong field.
 
-Tương tự:
+Similarly:
 
-- `Instant` được converter mong ISO string nhưng SDK ghi epoch number.
-- `Money` mong object `amount_minor/currency`, nhưng SDK ghi string.
-- Enum mới không được reading converter nhận diện.
-- `_class` bị xóa/sai alias.
-- Required field MISSING/NULL hoặc parent sai type.
+- Converter expects ISO strings for `Instant`, yet SDK writes epoch numbers.
+- `Money` expects `{amount_minor, currency}`, yet SDK writes a string.
+- A new enum value is unrecognized by the reading converter.
+- `_class` was stripped or aliased inconsistently.
+- A required field is `MISSING`/`NULL` or a parent has the wrong JSON type.
 
-`EncodingFailureException`/`DecodingFailureException` và Spring mapping errors **cần sửa converter/data/schema**, không lặp cùng bytes. Tạo migration V1/V2 có CAS, raw JSON test, repository readback và rollback plan.
+`EncodingFailureException`/`DecodingFailureException` and Spring mapping errors **require fixing converters/data/schemas**, not re-sending identical bytes. Build V1/V2 migrations with CAS, raw JSON tests, repository readbacks, and rollback plans.
 
-### 14.1. Bean Validation và auditing
+### 14.1. Bean Validation and auditing
 
-Raw SDK `mutateIn` không tự chạy Spring auditing/callbacks/Bean Validation. Nếu service chỉ sửa state nhưng quên `modified_at_ms`/`modified_by`, log kiểm toán không đúng. Retry không tự thêm các field ấy; phải thiết kế adapter và gộp fields liên quan trong cùng mutation.
+Raw SDK `mutateIn` does not run Spring auditing, callbacks, or Bean Validation. If a service updates `state` yet omits `modified_at_ms`/`modified_by`, audit records drift. Retrying does not populate missing fields; encapsulate mutations in adapters that include all required fields atomically.
 
-## 15. SQL++ lỗi index, planning, syntax và service
+## 15. SQL++ Errors: Index, Planning, Syntax, and Service Failures
 
-Các nhóm Query errors có nguyên nhân khác nhau:
+Query error groups have distinct root causes:
 
-| Nhóm | Ví dụ | Policy |
+| Group | Example | Policy |
 | --- | --- | --- |
-| `ParsingFailureException` | SQL++ syntax sai | Fix statement. |
-| `PlanningFailureException` | Query plan không hợp lệ | Xem DDL/index/EXPLAIN. |
-| `IndexNotFoundException` | Index hint/index chưa tồn tại | Xác định đang build hay tên index sai. |
-| `PreparedStatementFailureException` | Prepared plan cũ | SDK có thể refresh/retry phù hợp. |
-| `ServiceNotAvailableException` | Không có Query node hoặc node unavailable | Topology/readiness, không chờ vô hạn. |
-| Read-only timeout | Query/Index service quá tải, scan chậm | Budget, backoff; kiểm plan/tracing. |
+| `ParsingFailureException` | Invalid SQL++ syntax | Fix statement. |
+| `PlanningFailureException` | Invalid query plan | Inspect DDL/indexes/`EXPLAIN`. |
+| `IndexNotFoundException` | Hinted/needed index absent | Determine if building or misspelled. |
+| `PreparedStatementFailureException` | Stale prepared plan | SDK may refresh/retry appropriately. |
+| `ServiceNotAvailableException` | No Query node / node unavailable | Topology/readiness; no infinite waits. |
+| Read-only timeout | Query/Index overloaded, slow scan | Budget, backoff; inspect plan/traces. |
 
-### 15.1. SELECT thực sự read-only
+### 15.1. Truly read-only SELECT
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -437,58 +437,58 @@ QueryResult result = cluster.query(
 );
 ```
 
-`readonly(true)` giúp server bảo đảm statement không mutation và SDK được tự tin retry hơn. SDK không tự parse mọi SQL++ string để nhận diện SELECT; không đặt `readonly(true)` trên `UPDATE/INSERT/DELETE/MERGE` để “ép an toàn”.
+`readonly(true)` enforces server-side read-only semantics and lets the SDK retry more confidently. The SDK does not parse arbitrary SQL++ strings to detect `SELECT`; never set `readonly(true)` on `UPDATE/INSERT/DELETE/MERGE` to "force safety".
 
-### 15.2. Query mutation không dùng policy SELECT
+### 15.2. Query mutations must not share SELECT policies
 
-SQL++ `UPDATE` có thể sửa nhiều documents; nếu timeout, kết quả có thể mơ hồ. Bounded retry chỉ hợp lệ khi có operation ID/transaction/idempotency contract phù hợp, không đơn giản dùng `retryWhen` cho tất cả query.
+SQL++ `UPDATE` can modify many documents; on timeout, outcomes can be ambiguous. Bounded retries apply only with proper operation IDs, transactions, or idempotency contracts—never apply generic `retryWhen` across all queries.
 
-### 15.3. Index readiness khác retry trong request path
+### 15.3. Index readiness vs. in-request retries
 
-Nếu index đang được dựng trong deployment, nên có **readiness gate** với deadline; không biến mỗi HTTP request thành hàng trăm lần thử query. Nếu index name sai hoặc DDL không deploy, chỉ sửa cấu hình mới khắc phục được.
+When deploying indexes, gate traffic with a **readiness check** and deadline instead of letting every HTTP request retry queries hundreds of times. If index names or DDL are wrong, only configuration fixes help.
 
-### 15.4. Không thấy row ngay sau KV mutation
+### 15.4. Newly mutated rows invisible to SQL++
 
-GSI cập nhật bất đồng bộ. SQL++ SELECT không thấy row mới có thể là **query consistency**, không phải database lỗi cần retry liên tục. Khi cần read-after-write, dùng `REQUEST_PLUS` hoặc mutation-state consistency với đánh đổi latency.
+GSIs update asynchronously. SQL++ SELECT missing a fresh KV write can be **query scan consistency**, not a failing database requiring retries. When read-after-write is required, use `REQUEST_PLUS` or mutation-state consistency while budgeting for latency.
 
-## 16. Bucket, scope, collection và connection configuration
+## 16. Bucket, Scope, Collection, and Connection Configuration
 
-Các lỗi cần khắc phục thay vì retry mù:
+Errors to fix rather than blindly retry:
 
 - `BucketNotFoundException`.
 - `CollectionNotFoundException`.
-- `ScopeNotFoundException` ở các API liên quan.
-- `ServiceNotAvailableException` vì deployment không có loại service cần gọi.
-- Host/DNS, port, TLS truststore/certificate, seed nodes sai.
-- Spring Data repository dùng collection khác với raw SDK `Collection`.
+- `ScopeNotFoundException` on relevant management APIs.
+- `ServiceNotAvailableException` when the deployment lacks the target service.
+- Wrong host/DNS, port, TLS truststore/certs, or seed nodes.
+- Spring Data repository targeting a different collection than raw SDK `Collection`.
 
-**Kiểm tra:** tên bucket/scope/collection chính xác, môi trường staging/prod, key prefix/tenant routing, connection config, version server và quyền RBAC.
+**Verify:** exact bucket/scope/collection names, staging/prod environment parity, key prefixes/tenant routing, connection configs, server versions, and RBAC.
 
-Nếu infrastructure controller đang tạo collection có chủ đích, có thể chờ readiness với deadline. Nhưng **business request không được tự tạo collection** chỉ vì lỗi routing; keyspace lifecycle thuộc IaC/deployment.
+If an infrastructure controller is intentionally provisioning a collection, bounded readiness waiting is reasonable. **Business requests must never auto-create collections** to paper over routing mistakes; keyspace lifecycle belongs to IaC/deployments.
 
-## 17. Authentication, authorization và TLS
+## 17. Authentication, Authorization, and TLS
 
-`AuthenticationFailureException` hoặc permission error thường do password/secret sai, user không có RBAC, certificate invalid hoặc client trỏ sai cluster. Không retry với cùng credential vô hạn và không log connection string chứa secret.
+`AuthenticationFailureException` or permission denials usually point to wrong passwords/secrets, missing RBAC, invalid certificates, or connecting to the wrong cluster. Never retry endlessly with identical credentials, and never log connection strings containing secrets.
 
-Khi secret rotation đang triển khai, phép sửa là **refresh identity/config**, sau đó xác minh; khác retry cùng request trong khi cấu hình không đổi. Alert khi lỗi auth tăng; đừng chuyển sang tài khoản admin để chữa nhanh.
+During secret rotation, remediation is **refreshing identities/configs** and verifying—not hammering requests with stale credentials. Alert on auth spikes; never switch to an admin account as a quick fix.
 
-Các lỗi resource không có quyền **không** được biến thành “document not found” ở tầng persistence rồi tự tạo dữ liệu.
+Permission errors must **never** be masked as "document not found" in persistence layers and trigger fake creation.
 
-## 18. Durability: không silently downgrade
+## 18. Durability: Never Silently Downgrade
 
-Couchbase hỗ trợ `DurabilityLevel.MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, `PERSIST_TO_MAJORITY`. Các lỗi:
+Couchbase supports `DurabilityLevel.MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, and `PERSIST_TO_MAJORITY`. Errors:
 
-| Lỗi | Ý nghĩa | Hướng xử lý |
+| Error | Meaning | Handling |
 | --- | --- | --- |
-| `DurabilityLevelNotAvailableException` | Level/feature không được server hoặc bucket hỗ trợ | Sửa compatibility/config. |
-| `DurabilityImpossibleException` | Replica/topology không đạt yêu cầu | SRE xem node, vBucket, replica count, disk/bucket. |
-| `DurabilityAmbiguousException` | Outcome durable write không chắc | Reconcile trước retry. |
-| `DurableWriteInProgressException` | SyncWrite pending cùng key | Backoff có giới hạn, kiểm contention/cluster health. |
+| `DurabilityLevelNotAvailableException` | Level/feature unsupported by server or bucket | Fix compatibility/config. |
+| `DurabilityImpossibleException` | Replicas/topology cannot satisfy level | SRE inspects nodes, vBuckets, replica counts, disk/buckets. |
+| `DurabilityAmbiguousException` | Durable write outcome uncertain | Reconcile before retrying. |
+| `DurableWriteInProgressException` | Pending SyncWrite on same key | Bounded backoff; inspect contention/cluster health. |
 
-Không làm:
+Never do this:
 
 ```java
-// Sai: hạ độ bền trong catch, đổi SLA mà không ai biết.
+// Wrong: downgrading durability in catch, silently breaking SLAs.
 try {
     orders.mutateIn(id, specs,
         MutateInOptions.mutateInOptions()
@@ -498,31 +498,31 @@ try {
 }
 ```
 
-Một write cho order/payment phải giữ durability policy đã cam kết. Retry với `NONE` sẽ đổi ý nghĩa dữ liệu và có thể tạo duplicate nếu request đầu có outcome ambiguous. Ephemeral bucket không thể có disk-persistence semantics như disk-backed bucket; tăng attempts không làm yêu cầu không hỗ trợ trở thành hỗ trợ.
+Order/payment writes must honor committed durability policies. Retrying with `NONE` weakens data guarantees and risks duplicates if the initial request had an ambiguous outcome. Ephemeral buckets cannot offer disk-persistence semantics like disk-backed buckets; extra retries will not make unsupported levels supported.
 
-## 19. Lỗi tải, giới hạn size và thiết kế dữ liệu
+## 19. Load Errors, Size Limits, and Data Modeling
 
-- `TemporaryFailureException` do KV bận: có thể backoff cho read và giảm concurrency.
-- `ValueTooLargeException`: phải giảm payload/tách document.
-- JSON path quá sâu: sửa data model.
-- Query không có index và quét toàn collection: sửa index/query plan.
-- CAS conflicts trên hot key: tách counters/batching/sharding.
-- Queue/backpressure/circuit open: giảm tải và bảo vệ server.
+- `TemporaryFailureException` from busy KV: apply read backoff and reduce concurrency.
+- `ValueTooLargeException`: shrink payloads or split documents.
+- Overly deep JSON paths: redesign the data model.
+- Unindexed full-collection queries: fix indexes/query plans.
+- Hot-key CAS conflicts: split counters, batch, or shard keys.
+- Queues/backpressure/open circuits: shed load and protect the server.
 
-Retries cũng tiêu tốn socket, CPU, network và disk. Nếu nguyên nhân là overload, **retry storm** làm hệ thống tệ hơn. Dùng rate limiting, bulkhead, circuit breaker và ưu tiên sửa capacity/traffic.
+Retries consume sockets, CPU, network, and disk. When overload is the cause, a **retry storm** worsens the outage. Use rate limiting, bulkheads, and circuit breakers, and address capacity or traffic volume first.
 
-## 20. Retry budget và deadline
+## 20. Retry Budgets and Deadlines
 
-Một policy production cần:
+A production policy needs:
 
-- **Max attempts**, không vô hạn.
-- **End-to-end deadline**, bao gồm thời gian của mọi attempt.
-- **Per-attempt timeout** phù hợp phần ngân sách còn lại.
-- **Exponential backoff + jitter** tránh thundering herd.
-- **Circuit breaker/bulkhead** khi hệ thống quá tải.
-- **Cancellation propagation** và resource cleanup.
-- **Idempotency/reconciliation** cho writes.
-- **Metrics** theo operation/error category/attempt/outcome.
+- **Max attempts**, never unbounded.
+- **End-to-end deadline**, encompassing all attempts and backoffs.
+- **Per-attempt timeout** capped to remaining budget.
+- **Exponential backoff + jitter** to prevent thundering herds.
+- **Circuit breakers/bulkheads** during overload.
+- **Cancellation propagation** and resource cleanup.
+- **Idempotency/reconciliation** for writes.
+- **Metrics** broken down by operation, error category, attempt, and outcome.
 
 ```text
 Total budget: 2,000 ms
@@ -530,12 +530,12 @@ Attempt 1: 400 ms
 Backoff 1: 100 ms
 Attempt 2: 400 ms
 Backoff 2: 250 ms
-Attempt 3: tối đa phần budget còn lại
+Attempt 3: capped by remaining budget
 ```
 
-Không đặt timeout 2 giây **cho mỗi** attempt rồi để request kéo dài 6–8 giây. Timeout cũng không phải phép chữa query full scan hoặc hot key: cần sửa cấu trúc/plan tương ứng.
+Never set a 2-second timeout **per** attempt and let a request drag out to 6–8 seconds. Nor are timeouts a cure for full-scan queries or hot keys—fix the underlying schema or plan.
 
-## 21. Enum cho recovery action và operation kind
+## 21. Enums for Recovery Actions and Operation Kinds
 
 ```java
 public enum RecoveryAction {
@@ -556,11 +556,11 @@ public enum OperationKind {
 }
 ```
 
-Một boolean `isRetryable` không đủ biểu diễn CAS reload, ambiguous reconciliation, schema migration và config fix. Cùng một exception class có thể cần hành động khác tùy loại operation.
+A single boolean `isRetryable` cannot capture CAS reloads, ambiguous reconciliation, schema migrations, and config fixes. The exact same exception class demands different actions depending on operation kind.
 
-## 22. Java classifier bảo thủ theo type
+## 22. Conservative Type-Based Java Classifier
 
-Ví dụ sử dụng SDK Java 3.x; hoàn thiện mapping dựa trên resolved dependencies/integration tests:
+Example targeting Java SDK 3.x; refine mappings against your resolved dependencies and integration tests:
 
 ```java
 import com.couchbase.client.core.error.*;
@@ -576,7 +576,7 @@ public final class CouchbaseRecoveryPolicy {
 
         Throwable current = failure;
 
-        // Duyệt cause do Spring / CompletableFuture / SDK bọc.
+        // Walk causes wrapped by Spring / CompletableFuture / SDK.
         for (int depth = 0;
              current != null && depth < 12;
              depth++, current = current.getCause()) {
@@ -623,8 +623,8 @@ public final class CouchbaseRecoveryPolicy {
             }
         }
 
-        // Spring translator có thể bọc SDK cause hoặc thay type.
-        // Fallback bảo thủ nếu không có evidence đủ.
+        // Spring translator may wrap SDK causes or map types.
+        // Conservative fallback when evidence is insufficient.
         if (failure instanceof DataAccessException) {
             return RecoveryAction.STOP_AND_ESCALATE;
         }
@@ -638,30 +638,30 @@ public final class CouchbaseRecoveryPolicy {
 }
 ```
 
-### 22.1. Giới hạn cố ý của classifier
+### 22.1. Intentional limitations of this classifier
 
-- `UnambiguousTimeout` trên write **có thể** retry nếu policy chứng minh side effect chưa xảy ra và tổng workflow an toàn, nhưng ví dụ chọn bảo thủ.
-- `TemporaryFailure` trên write không mặc định resend khi chưa biết outcome.
-- `DocumentNotFound` có thể là optional domain read; không nhất thiết “data corruption”.
-- `PathExists`/`MultiMutationException`, `IndexNotFound`, `ServiceNotAvailable` và các Query exceptions cần mapping riêng theo context.
-- Cause chain có thể chứa nhiều loại và wrapper; production nên bảo vệ vòng lặp cycle/depth.
-- Không dùng `exception.getMessage()`/`toString()` để phân loại hoặc log vì `ErrorContext` có thể chứa document ID, statement và endpoint.
-- Spring `TransientDataAccessException` chỉ là gợi ý về recoverability; **không chứng nhận write idempotent**.
+- `UnambiguousTimeout` on writes **can** be retried if policy proves no side effect occurred and the workflow is safe; the sample chooses the conservative default.
+- `TemporaryFailure` on writes does not resend by default when outcome is uncertain.
+- `DocumentNotFound` may be an optional domain read rather than "data corruption".
+- `PathExists`/`MultiMutationException`, `IndexNotFound`, `ServiceNotAvailable`, and Query exceptions need context-specific mapping.
+- Cause chains can involve multiple wrappers; production guards against cycles/depth.
+- Never inspect `exception.getMessage()`/`toString()` for classification or logging because `ErrorContext` may contain document IDs, SQL statements, and endpoints.
+- Spring's `TransientDataAccessException` is only a recoverability hint; **it does not guarantee write idempotency**.
 
-### 22.2. Không lạm dụng `CouchbaseException` catch-all
+### 22.2. Do not abuse a `CouchbaseException` catch-all
 
 ```java
-// Không dùng:
+// Do NOT use:
 catch (CouchbaseException ex) {
     return retrySameMutation();
 }
 ```
 
-Một catch-all chỉ thích hợp để dịch lỗi/giữ cause, không quyết định gửi lại mọi operation. SDK có default retries; tầng service cần operation kind và outcome.
+A catch-all belongs only to error translation/cause preservation, never to resending arbitrary operations. The SDK runs default retries; the service layer needs operation kind and outcome semantics.
 
-## 23. Java blocking GET retry với tổng deadline
+## 23. Blocking Java GET Retry with Overall Deadline
 
-Ví dụ chỉ dành cho **read-only get**, không sao chép cho `mutateIn`:
+Example for **read-only get only**—never copy onto `mutateIn`:
 
 ```java
 import java.time.Duration;
@@ -724,11 +724,11 @@ public final class BoundedKvReader {
 }
 ```
 
-**Giới hạn:** ví dụ minh họa max attempts, deadline và phân loại lỗi; backoff chưa có jitter. SDK đã retry nội bộ, nên ứng dụng phải đo request amplification trước khi thêm lớp này. Nếu deadline hết sớm, ví dụ ném `IllegalStateException`; production cần giữ/căn chỉnh cause và domain deadline error. `parkNanos` là blocking, **không gọi trên WebFlux event loop**.
+**Limitations:** this snippet illustrates max attempts, deadlines, and error filtering; backoff omits jitter here. Because the SDK already retries internally, measure request amplification before layering application retries on top. On deadline exhaustion, the sample throws `IllegalStateException`; production should preserve/align causes and domain deadline errors. `parkNanos` blocks the thread—**never invoke it on a WebFlux event loop**.
 
-## 24. Reactive GET: `Retry.backoff` có filter và jitter
+## 24. Reactive GET: `Retry.backoff` with Filter and Jitter
 
-Reactor cung cấp `reactor.util.retry.Retry` cho các operation thực sự an toàn để retry. Ví dụ GET:
+Reactor provides `reactor.util.retry.Retry` for genuinely safe retryable operations. GET example:
 
 ```java
 import java.time.Duration;
@@ -753,32 +753,32 @@ Mono<GetResult> read = Mono.defer(() ->
 ).timeout(Duration.ofSeconds(2));
 ```
 
-- `Retry.backoff(2,...)` cho phép **2 lần retry** sau lần đầu, tức tối đa **3 attempts**.
-- `filter` giữ lỗi input/schema/auth/index name sai không bị retry.
-- `jitter(0.5)` tránh đồng thời gửi lại khi nhiều instances cùng lỗi.
-- `timeout(2s)` đặt giới hạn toàn reactive pipeline. Cancellation không chứng minh một **write** chưa xảy ra, nhưng GET ở đây là read-only.
-- `Mono.defer` tạo publisher lại cho subscription/attempt; không đưa external side effects vào source có retry.
-- Đừng nhầm `reactor.util.retry.Retry` với retry helper cũ trong `com.couchbase.client.core.retry.reactor` (tài liệu SDK ghi deprecated).
+- `Retry.backoff(2,...)` permits **2 retries** after the initial call, i.e., **3 attempts total**.
+- `filter` prevents retrying input/schema/auth/bad-index-name errors.
+- `jitter(0.5)` prevents synchronized retries across instances.
+- `timeout(2s)` caps the entire reactive pipeline. Cancellation does not prove a **write** did not happen, though GET here is read-only.
+- `Mono.defer` builds a fresh publisher per subscription/attempt; never place external side effects inside retried sources.
+- Do not confuse `reactor.util.retry.Retry` with legacy retry helpers under `com.couchbase.client.core.retry.reactor` (marked deprecated in SDK docs).
 
-### 24.1. `onErrorResume` không phải `doOnError`
+### 24.1. `onErrorResume` is not `doOnError`
 
-`doOnError` chỉ quan sát để metric/log safe; `onErrorResume` thay đổi flow và trả fallback. Không viết `onErrorResume(e -> Mono.empty())` cho mọi `DataAccessException` vì sẽ che lỗi authentication/query/data corruption thành “không có dữ liệu”.
+`doOnError` merely observes for safe metrics/logging; `onErrorResume` alters control flow and emits a fallback. Never write `onErrorResume(e -> Mono.empty())` across all `DataAccessException`s, which masks auth, query, and data-corruption failures as "no data".
 
-### 24.2. Không nhân đôi retry trên publisher ghi
+### 24.2. Never slap retries onto write publishers
 
 ```java
-// Anti-pattern: KHÔNG áp retry vô điều kiện lên mutation.
+// Anti-pattern: NEVER attach unconditional retries to mutations.
 orders.reactive()
     .mutateIn(orderId, specs)
     .retryWhen(Retry.backoff(
         10, Duration.ofMillis(100)));
 ```
 
-Nếu mutation có `increment`/`arrayAppend`, retry sau ambiguous timeout có thể gửi lại và gây tác dụng kép. Cần recovery policy theo business operation, không copy config của GET.
+If a mutation includes `increment`/`arrayAppend`, retrying after an ambiguous timeout replays the mutation and doubles side effects. Apply operation-specific recovery policies rather than copying GET configs.
 
-## 25. Reactive CAS retry phải **đọc lại** trên từng attempt
+## 25. Reactive CAS Retries Must **Reload** on Every Attempt
 
-Mỗi lần CAS mismatch cần thực hiện lại `lookupIn`, domain validation rồi mutate:
+Each CAS mismatch must re-run `lookupIn`, domain validation, and then the mutation:
 
 ```java
 import java.time.Duration;
@@ -804,7 +804,7 @@ Mono<?> shipAttempt = Mono.defer(() ->
                 snapshot.contentAs(1, String.class);
 
             if (operationId.equals(lastId)) {
-                // Production: verify final state before return.
+                // Production: verify final state before returning.
                 return Mono.empty();
             }
 
@@ -835,21 +835,21 @@ Mono<?> withCasRetry = shipAttempt.retryWhen(
 );
 ```
 
-Giải thích:
+Explanation:
 
-- `Mono.defer` đảm bảo mỗi lần retry đi qua **lookup** mới.
-- Chỉ CAS mismatch rõ ràng được retry; các errors khác đi tiếp lên service.
-- Không retry `mutateIn` riêng với CAS cũ.
-- Không dùng `Mono.empty()` như kết luận “đã xử lý” nếu chưa xác minh status/tracking/event theo operation ID.
-- Nếu mất response sau write, **ambiguous outcome không thuộc nhánh CAS retry**; phải reconcile.
+- `Mono.defer` ensures every retry performs a fresh **lookup**.
+- Only explicit CAS mismatches retry; other errors propagate to the service.
+- Never retry `mutateIn` alone with the old CAS.
+- Never use `Mono.empty()` as proof "already processed" without verifying status/tracking/events against the operation ID.
+- If the response is lost after the write, **an ambiguous outcome does not belong in the CAS retry branch**; reconcile instead.
 
-### 25.1. Đừng đặt external side effects trong đoạn có thể chạy lại
+### 25.1. Never place external side effects inside re-executable stages
 
-Nếu `flatMap` gọi payment gateway, gửi email hoặc publish message chưa có idempotency, retry CAS có thể gọi side effect lại. Dùng outbox/transaction/idempotency ở ranh giới thích hợp.
+If `flatMap` calls a payment gateway, sends email, or publishes non-idempotent messages, a CAS retry repeats those external side effects. Use outboxes, transactions, or idempotency at the right boundaries.
 
-## 26. Async `CompletableFuture`: wrapper exception không phải nguyên nhân
+## 26. Async `CompletableFuture`: Wrapper Exceptions Are Not Root Causes
 
-Couchbase SDK `orders.async().get(...)` trả `CompletableFuture`. `CompletionException` khi `join` hoặc `ExecutionException` khi `get` có thể bọc lỗi gốc.
+Couchbase SDK `orders.async().get(...)` returns a `CompletableFuture`. `CompletionException` on `join` or `ExecutionException` on `get` wraps the underlying error.
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -866,43 +866,43 @@ request.whenComplete((value, failure) -> {
         CouchbaseRecoveryPolicy.decide(
             failure, OperationKind.KV_READ_ONLY);
 
-    // Metric/log chỉ action + operation enum + duration;
-    // không dump raw failure, ErrorContext, document ID.
+    // Log/metric only action + operation enum + duration;
+    // never dump raw failure, ErrorContext, or document IDs.
     recoveryMetrics.record("LOAD_ORDER", action);
 });
 ```
 
-`recoveryMetrics` là collaborator minh họa do ứng dụng triển khai, không phải API Couchbase. Nếu muốn đo latency, capture `System.nanoTime()` trước khi gọi async, tính elapsed trong callback, không đo lúc tạo future rồi coi đó là I/O latency.
+`recoveryMetrics` is an illustrative application collaborator, not a Couchbase API. To measure latency, capture `System.nanoTime()` before invoking async and compute elapsed time inside the callback—never measure just the future creation time as I/O latency.
 
-### 26.1. Async và reactive không tự làm operation idempotent
+### 26.1. Async and reactive do not make operations idempotent
 
-`CompletableFuture` hoặc `Mono` chỉ thay đổi cách quan sát completion/error. CAS, durability, ambiguous timeout và side effects vẫn giữ semantics giống blocking SDK.
+`CompletableFuture` or `Mono` only changes how completion/errors are observed. CAS, durability, ambiguous timeouts, and side effects keep the exact same semantics as the blocking SDK.
 
-## 27. Multi-document transactions có retry và failure policy riêng
+## 27. Multi-Document Transactions Have Dedicated Retry and Failure Policies
 
-Khi order và inventory cần cập nhật cùng nhau, một `mutateIn` không đủ vì nó chỉ atomic trên **một document**. Couchbase distributed transactions có SDK callback/commit/rollback riêng và một số attempt có thể được chạy lại.
+When orders and inventory must update together, one `mutateIn` is insufficient because it is atomic over **one document** only. Couchbase distributed transactions have dedicated SDK callbacks, commit/rollback semantics, and automatic attempt retries.
 
-### 27.1. Không đưa side effect không idempotent vào transaction lambda
+### 27.1. Never place non-idempotent external side effects inside transaction lambdas
 
-Nếu callback transaction chứa `sendEmail()`/`chargeCard()` hoặc HTTP call không idempotent, một retry transaction có thể gửi lại tác động bên ngoài. Dùng outbox hoặc external operation ID.
+If a transaction callback calls `sendEmail()`, `chargeCard()`, or non-idempotent HTTP APIs, a transaction retry repeats those external actions. Use an outbox or external operation IDs.
 
-### 27.2. Không lồng retry loop KV vào transaction framework
+### 27.2. Never nest KV retry loops inside transaction frameworks
 
-Không lấy retry loop GET/CAS thông thường rồi bọc một transaction callback mà không hiểu transaction SDK lifecycle. Bản thân transaction manager có cơ chế retry/commit outcomes; timeout/unknown commit cần được xử lý theo tài liệu transaction của version đang dùng.
+Do not wrap a transaction callback in an ordinary GET/CAS retry loop without understanding the SDK transaction lifecycle. The transaction manager handles its own retries and commit outcomes; handle timeouts and unknown commits per your version's transaction docs.
 
-### 27.3. Tách các mức bảo đảm
+### 27.3. Keep assurance levels distinct
 
-- CAS: optimistic concurrency trên một document.
-- Multi-spec `mutateIn`: atomic paths trong một document.
-- Durability: replication/persistence policy.
-- Transaction: phối hợp nhiều keys.
-- Idempotency: cùng business command không gây tác dụng lặp qua retries.
+- CAS: optimistic concurrency on a single document.
+- Multi-spec `mutateIn`: atomic path mutations inside one document.
+- Durability: replication/persistence guarantees.
+- Transactions: multi-key coordination.
+- Idempotency: preventing duplicate effects when the same business command retries.
 
-Một kỹ thuật không tự thay thế các kỹ thuật còn lại.
+No single mechanism automatically replaces the others.
 
-## 28. Operation ID và reconciliation cho mutation
+## 28. Operation IDs and Reconciliation for Mutations
 
-Tạo `operationId` trước request (đừng sinh ID mới cho mỗi retry cùng command). Ghi marker **trong cùng mutation** với business changes:
+Generate `operationId` before sending the request (never generate a new ID on retries of the same logical command). Store the marker **in the same mutation** as the business updates:
 
 ```java
 orders.mutateIn(
@@ -922,58 +922,58 @@ orders.mutateIn(
 );
 ```
 
-Sau `AmbiguousTimeoutException`, `lookupIn` đọc `last_operation_id`, `state` và các tín hiệu cần thiết để quyết định:
+After `AmbiguousTimeoutException`, use `lookupIn` to read `last_operation_id`, `state`, and related signals:
 
-| Readback | Kết luận có thể | Hành động |
+| Readback | Possible conclusion | Action |
 | --- | --- | --- |
-| Marker trùng, state đúng, contract chứng minh atomically ghi event/counter | Đã áp dụng | Không resend. |
-| Marker không trùng nhưng có writer khác sau đó | Không đủ chứng cứ chưa áp dụng | Reconcile sâu theo event/ledger. |
-| Document không tồn tại | Có thể TTL/xóa/routing | Điều tra, không tự tạo mới. |
-| Query SQL++ chưa thấy state | Có thể GSI lag | Ưu tiên KV readback, query consistency phù hợp. |
-| Không thể phân biệt | `INCONCLUSIVE` | Đưa vào reconciliation; không tạo double effect. |
+| Marker matches, state matches, contract guarantees atomic event/counter write | Already applied | Do not resend. |
+| Marker differs yet another writer updated afterward | Not enough proof it was skipped | Deep reconcile via events/ledger. |
+| Document missing | Could be TTL/deletion/routing | Investigate; never blindly recreate. |
+| SQL++ query has not seen state yet | Possible GSI lag | Prefer KV readback or matching scan consistency. |
+| Cannot distinguish | `INCONCLUSIVE` | Route to reconciliation; prevent double effects. |
 
-Marker `last_operation_id` dễ bị ghi đè. Với exactly-once dài hạn, dùng idempotency ledger có key theo operation ID hoặc transaction/outbox, dựa vào requirements. Không coi SDK request ID là operation ID của business.
+A `last_operation_id` field can be overwritten. For durable long-term exactly-once behavior, maintain an idempotency ledger keyed by operation ID or use transactions/outboxes per requirements. Never treat SDK request IDs as business operation IDs.
 
-## 29. Thay đổi đầu vào, dữ liệu và cấu hình theo từng loại lỗi
+## 29. Changing Inputs, Data, and Configuration by Error Type
 
-Có ít nhất bốn hình thức “sửa rồi thử lại” khác nhau:
+There are at least four distinct forms of "fix and retry":
 
-1. **Input validation:** sửa field/path/value, giới hạn độ dài, business transition.
-2. **Data remediation:** migrate schema V1/V2, sửa type, reindex, kiểm CAS.
-3. **Infrastructure/config:** IAM/RBAC, bucket/scope/collection, TLS, Query node, replica và durability.
-4. **Deployment readiness:** đợi index online, dịch vụ bootstrap hoặc seed config đã được áp.
+1. **Input validation:** fix fields, paths, values, lengths, or allowed state transitions.
+2. **Data remediation:** migrate V1/V2 schemas, repair types, reindex, verify CAS.
+3. **Infrastructure/config:** IAM/RBAC, buckets/scopes/collections, TLS, Query nodes, replicas, durability.
+4. **Deployment readiness:** wait for indexes to come online, services to bootstrap, or seed configs to apply.
 
-**Đừng tạo sửa đổi cơ sở dữ liệu ngầm trong catch** chỉ để request thành công. Ví dụ catch `PathNotFound` rồi bật `createPath` có thể biến typo thành field mới; catch `DurabilityImpossible` rồi bỏ yêu cầu Majority làm giảm SLA.
+**Never mutate database schemas or policies silently inside catch blocks** just to make requests pass. Catching `PathNotFound` and enabling `createPath` turns typos into bogus fields; catching `DurabilityImpossible` and dropping `MAJORITY` breaks SLAs.
 
-### 29.1. Một retry sau remediation thực sự khác retry nguyên request
+### 29.1. Retrying after real remediation differs from retrying the raw request
 
-Sau khi đã triển khai index đúng, việc thử lại SELECT là hợp lý. Nhưng trước khi index có mặt, retry vô hạn không giúp. Tương tự, sau khi secret rotation hoàn tất, dùng client có credential mới là hành động khôi phục, không phải tiếp tục gửi với password cũ.
+Once an index is properly deployed, retrying `SELECT` makes sense. Before the index exists, infinite retries accomplish nothing. Likewise, after secret rotation finishes, reconnecting with fresh credentials recovers service—unlike spamming old passwords.
 
-## 30. Bảng quyết định thực hành cho các tình huống phổ biến
+## 30. Practical Decision Table for Common Scenarios
 
-| Triệu chứng | Nguyên nhân cần xác minh | Lặp an toàn không? | Hành động |
+| Symptom | Cause to verify | Safe to repeat? | Action |
 | --- | --- | --- | --- |
-| GET timeout, node đang failover | Endpoint/cluster health | Có thể, read-only và còn budget | SDK retry + bounded policy. |
-| GET key không tồn tại | Key/TTL/domain | Không mặc định | Trả Optional/404; kiểm routing. |
-| Insert duplicate | Key đã có | Không ngay | Conflict/idempotency check. |
-| CAS stale | Concurrent writer | Không với snapshot cũ | Reload + revalidate. |
-| Subdoc path sai | Schema/typo/JSON type | Không | Sửa path/migration. |
-| Mutation ambiguous timeout | Server có thể đã commit | Không trực tiếp | Operation ID/readback. |
-| SELECT timeout readonly | Query service/tải/index | Có điều kiện | Budget + query plan, scan consistency. |
-| Query parsing failure | SQL++ syntax | Không | Sửa statement. |
-| Index đang được build | Index chưa online | Có thể chờ deployment | Readiness gate/deadline. |
-| Index name sai | DDL/hint sai | Không | Fix query/index. |
-| Authentication failure | Credential/RBAC/cert | Không | Rotate/sửa quyền. |
-| Collection missing | Config/IaC/routing | Không | Fix keyspace. |
-| Durability impossible | Replica/topology | Không silently downgrade | SRE remediation. |
-| Temporary failure/server busy | Capacity/transient | Có điều kiện | Backoff, jitter, bulkhead. |
-| Value too large | Data model | Không | Split/restructure. |
-| Hot key CAS conflict | Concurrent writes | Có điều kiện nhưng contention cao | Đổi modeling/batch/partition. |
-| Reactor subscription cancelled | Caller bỏ request | Không kết luận write rollback | Xem operation/outcome. |
+| GET times out during node failover | Endpoint/cluster health | Possible if read-only and budget remains | SDK retry + bounded policy. |
+| GET key not found | Key/TTL/domain | Not by default | Return Optional/404; check routing. |
+| Insert duplicate | Key already exists | Not immediately | Conflict/idempotency check. |
+| Stale CAS | Concurrent writer | Not with stale snapshot | Reload + revalidate. |
+| Wrong Subdoc path | Schema/typo/JSON type | No | Fix path/migration. |
+| Mutation ambiguous timeout | Server may have committed | Not directly | Operation ID/readback. |
+| Read-only SELECT timeout | Query service/load/index | Conditionally | Budget + query plan, scan consistency. |
+| Query parsing failure | SQL++ syntax | No | Fix statement. |
+| Index currently building | Index not online yet | Wait via deployment | Readiness gate/deadline. |
+| Wrong index name | Bad DDL/hint | No | Fix query/index. |
+| Authentication failure | Credentials/RBAC/certs | No | Rotate/fix permissions. |
+| Missing collection | Config/IaC/routing | No | Fix keyspace. |
+| Durability impossible | Replicas/topology | Never silently downgrade | SRE remediation. |
+| Temporary failure/server busy | Capacity/transient | Conditionally | Backoff, jitter, bulkhead. |
+| Value too large | Data model | No | Split/restructure. |
+| Hot-key CAS conflicts | Concurrent writes | Conditionally, high contention | Redesign modeling/batching/sharding. |
+| Reactor subscription cancelled | Caller cancelled request | Do not assume write rolled back | Inspect operation/outcome. |
 
-## 31. Observability: biết retry có ích hay đang làm hại
+## 31. Observability: Tell Whether Retries Help or Harm
 
-Không cần log body, document ID hoặc SQL++ parameters. Một diagnostic event an toàn:
+You do not need to log document bodies, document IDs, or SQL++ parameters. A safe diagnostic event:
 
 ```json
 {
@@ -989,7 +989,7 @@ Không cần log body, document ID hoặc SQL++ parameters. Một diagnostic eve
 }
 ```
 
-Nên theo dõi:
+Metrics to track:
 
 - `db_operation_errors_total{operation,category}`.
 - `db_operation_retries_total{operation,action}`.
@@ -998,34 +998,34 @@ Nên theo dõi:
 - `cas_conflicts_total{operation}`.
 - `reconciliation_pending{operation}`.
 
-Tránh high-cardinality metric labels như email, document ID, trace ID hoặc raw exception message. `CouchbaseException.context()` có thể null và chứa `documentId`, SQL statement hoặc endpoint; không serialize raw context vào log phổ thông.
+Avoid high-cardinality metric labels like emails, document IDs, trace IDs, or raw exception messages. `CouchbaseException.context()` may be null and contain `documentId`, SQL statements, or endpoints; never serialize raw contexts to general logs.
 
-### 31.1. Dấu hiệu retry storm
+### 31.1. Signs of a retry storm
 
-- Request rate/attempts tăng trong khi throughput thành công không tăng.
-- p95/p99 tăng, queue depth/backpressure tăng.
-- `RequestCanceledException`/SDK retried count tăng.
-- Circuit breaker liên tục mở.
-- KV/Query nodes quá tải, connection churn tăng.
+- Request/attempt rates climb while successful throughput stalls or drops.
+- p95/p99 latency, queue depth, and backpressure surge.
+- `RequestCanceledException` and SDK retry counts spike.
+- Circuit breakers repeatedly trip open.
+- KV/Query nodes saturate and connection churn spikes.
 
-Khắc phục bằng rate limits/bulkhead, circuit breaker, giảm concurrent requests và sửa nguyên nhân; không tăng retry max vì tưởng vậy sẽ tốt hơn.
+Remediate with rate limits/bulkheads, circuit breakers, concurrency caps, and root-cause fixes—never raise max retries hoping more attempts will help.
 
-## 32. HTTP/API error mapping theo domain
+## 32. Domain-Driven HTTP/API Error Mapping
 
-| Tình huống | HTTP gợi ý | Cẩn trọng |
+| Scenario | Suggested HTTP | Caution |
 | --- | --- | --- |
-| Resource không tồn tại, được phép biết | `404` | Tránh enumeration nếu sự tồn tại là bí mật. |
-| State/CAS conflict | `409` | Không lộ nội dung document/version. |
-| Input không hợp lệ | `400`/`422` | Chỉ trả rule công khai, không echo secret. |
-| Service tạm không sẵn | `503` | Retry guidance chỉ khi phù hợp. |
-| Mutation outcome chưa xác định | `202`/`503` hoặc trạng thái workflow | Không khẳng định write đã rollback nếu chưa verify. |
-| DB auth/config failure | `500`/`503` tùy service | Không lộ credential/host/bucket internals. |
+| Resource absent, caller allowed to know | `404` | Prevent enumeration if existence is sensitive. |
+| State/CAS conflict | `409` | Do not leak document body/version details. |
+| Invalid input | `400`/`422` | Return public rules only; never echo secrets. |
+| Service temporarily unavailable | `503` | Include retry hints only when appropriate. |
+| Mutation outcome unknown | `202`/`503` or workflow status | Never claim rollback without verification. |
+| DB auth/config failure | `500`/`503` by service | Never leak credentials/hosts/bucket internals. |
 
-Tầng Spring `@RestControllerAdvice`/WebFlux handler không được trả `ex.getMessage()` hoặc raw `ErrorContext`. Dùng error code ổn định, correlation ID tin cậy và thông điệp công khai.
+Spring `@RestControllerAdvice`/WebFlux handlers must never return `ex.getMessage()` or raw `ErrorContext`. Use stable error codes, trusted correlation IDs, and public messages.
 
-## 33. Kiểm thử tích hợp: tạo fixture cô lập
+## 33. Integration Testing: Build Isolated Fixtures
 
-Dùng test bucket/scope/collection, không tạo lỗi có chủ đích trên production:
+Use a dedicated test bucket/scope/collection; never inject deliberate failures into production:
 
 ```java
 import com.couchbase.client.java.json.JsonArray;
@@ -1045,39 +1045,39 @@ JsonObject fixture = JsonObject.create()
 orders.insert(testId, fixture);
 ```
 
-Tạo ID riêng/cleanup mỗi test để không gây interference. Tài khoản test phải có quyền vừa đủ; khi kiểm failure injection, dùng cluster test đã được cho phép.
+Allocate unique IDs and clean up after every test to avoid cross-test interference. Grant test accounts minimal needed privileges; run fault injection only on authorized test clusters.
 
-### 33.1. Test document missing
+### 33.1. Test missing document
 
-GET key không tồn tại: expect `DocumentNotFoundException`; repository có thể trả `Optional.empty()`. Classifier không retry network mù. Test workflow eventual creation riêng nếu business yêu cầu.
+GET a non-existent key: expect `DocumentNotFoundException`; repositories return `Optional.empty()`. Classifier must not blindly retry over the network. Test eventual-creation polling separately if business workflows require it.
 
-### 33.2. Test CAS stale
+### 33.2. Test stale CAS
 
-A đọc READY/CAS, B sửa thành CANCELLED, A gửi SHIPPED với CAS A. Expect conflict. Retry handler đọc lại và **không** ship khi state đã bị hủy.
+A reads READY/CAS, B transitions to CANCELLED, A sends SHIPPED with A's CAS. Expect conflict. Retry handler reloads and **refuses** to ship because state is now cancelled.
 
-### 33.3. Test PathMismatch
+### 33.3. Test `PathMismatch`
 
-Dùng fixture riêng có `stats` là string rồi gửi `increment("stats.status_changes",1)`. Expect path/type failure, không retry. Raw JSON sau lỗi phải không đổi.
+Use a fixture where `stats` is a string and send `increment("stats.status_changes", 1)`. Expect path/type failure without retries. Verify raw JSON remains untouched.
 
 ### 33.4. Test multi-spec atomic failure
 
-Gửi `replace("state","SHIPPED")` rồi `insert("state","DUPLICATE")` trong một `mutateIn`. Request fail; đọc lại state vẫn READY. Nếu chỉ assert exception mà không readback, chưa chứng minh atomicity.
+Send `replace("state", "SHIPPED")` followed by `insert("state", "DUPLICATE")` in one `mutateIn`. The call fails; read back and confirm state stays `READY`. Asserting only the exception without readback does not prove atomicity.
 
 ### 33.5. Test ambiguous commit
 
-Giả lập server **đã commit** nhưng response bị mất, bằng failure injection/test double có contract. Handler không tăng counter/append event lần hai; đọc operation marker và chọn reconciliation đúng.
+Simulate the server **having committed** while the response is lost, using fault injection or a contract-compliant test double. Verify the handler does not increment the counter or append the event twice, reads the operation marker, and reconciles cleanly.
 
-### 33.6. Test index/config error
+### 33.6. Test index/config errors
 
-Trong test environment, dùng query có index hint bị sai hoặc thiếu index; không retry vô hạn. Đối chứng deploy index đúng rồi chờ readiness, query thành công. Không tạo/xóa index trên production để test.
+In a test environment, run a query with a bad index hint or missing index; ensure no infinite retries. Contrast by deploying the index, waiting for readiness, and verifying the query passes. Never create/drop indexes in production to test.
 
-### 33.7. Test durability failure
+### 33.7. Test durability failures
 
-Trên test cluster, cấu hình mức durability không thể đạt hoặc bucket type không phù hợp; assert adapter không silently downgrade. Không phá replica production để kiểm thử.
+On a test cluster, request an unachievable durability level or incompatible bucket type; assert the adapter never silently downgrades. Never break production replicas to test.
 
-## 34. Test Reactor retry với virtual time
+## 34. Testing Reactor Retries with Virtual Time
 
-Dùng `reactor-test` để không phải chờ đồng hồ thực khi test backoff:
+Use `reactor-test` so tests do not wait on real wall-clock backoff timers:
 
 ```java
 import java.time.Duration;
@@ -1112,222 +1112,217 @@ StepVerifier.withVirtualTime(() ->
 assert attempts.get() == 3;
 ```
 
-Ví dụ này kiểm **cơ chế Reactor** với synthetic exception, không phải bản thân Couchbase error classifier. Test thêm các categories thật/mock tương thích SDK để chứng minh `PathMismatch`/auth/config không được retry, và viết test khác cho ambiguous mutation **không được gửi lại**.
+This tests **Reactor's retry mechanics** with a synthetic exception, not the Couchbase error classifier itself. Add tests with SDK-compatible exceptions/doubles proving `PathMismatch`/auth/config errors do not retry, plus tests proving ambiguous mutations **do not resend**.
 
-### 34.1. Không tự tạo SDK exception bằng constructor đoán
+### 34.1. Never fabricate SDK exceptions via guessed constructors
 
-Một số `CouchbaseException` constructor cần `ErrorContext` hoặc cause. Trong test, dùng mocks/test doubles hoặc integration fixture hợp lệ, thay vì viết `new AmbiguousTimeoutException()` khi Javadoc không có constructor rỗng.
+Several `CouchbaseException` constructors require an `ErrorContext` or cause. In tests, use mocks, test doubles, or valid integration fixtures instead of calling `new AmbiguousTimeoutException()` when Javadocs provide no zero-arg constructor.
 
-## 35. Bảng kiểm thử đầy đủ
+## 35. Comprehensive Test Checklist
 
-| Nhóm | Input/test | Kỳ vọng |
+| Category | Input/test | Expected behavior |
 | --- | --- | --- |
-| SDK retry | Endpoint pre-dispatch tạm thiếu | SDK bounded retry; application không nhân bội vô hạn. |
-| Read-only | GET unambiguous timeout | Retry có filter, budget. |
-| Read-only | GET missing | Trả 404/Optional, không retry. |
-| KV write | INSERT duplicate | Domain conflict/idempotency check. |
-| CAS | Snapshot stale | Reload + revalidate, bounded. |
-| CAS | Hot key conflict liên tục | Stop theo budget, alert/đổi data model. |
-| Write | Ambiguous increment | Reconcile, không double count. |
-| Write | Ambiguous append | Reconcile, không duplicate event. |
-| Subdoc | PathNotFound/PathMismatch | Fix path/schema, không retry. |
-| Subdoc | Multi-spec lỗi | Không partial commit. |
-| Converter | JSON representation sai | Fix mapping/data. |
-| SQL++ | SELECT readonly | Retry điều kiện phù hợp, deadline. |
-| SQL++ | UPDATE readonly(true) | Server từ chối mutation; không ép retry. |
+| SDK retry | Endpoint briefly missing pre-dispatch | SDK bounded retry; app does not multiply infinitely. |
+| Read-only | GET unambiguous timeout | Filtered, budgeted retry. |
+| Read-only | GET missing | Return 404/Optional, no retry. |
+| KV write | Duplicate INSERT | Domain conflict/idempotency check. |
+| CAS | Stale snapshot | Reload + revalidate, bounded. |
+| CAS | Continuous hot-key conflicts | Stop at budget, alert / redesign data model. |
+| Write | Ambiguous increment | Reconcile, no double count. |
+| Write | Ambiguous append | Reconcile, no duplicate event. |
+| Subdoc | PathNotFound/PathMismatch | Fix path/schema, no retry. |
+| Subdoc | Multi-spec error | No partial commit. |
+| Converter | Wrong JSON representation | Fix mapping/data. |
+| SQL++ | Readonly SELECT | Appropriate conditional retry, deadline. |
+| SQL++ | UPDATE with `readonly(true)` | Server rejects mutation; do not force retry. |
 | SQL++ | Syntax failure | Fix statement. |
-| SQL++ | Index name sai | Fix DDL/config. |
-| SQL++ | Index đang build | Deployment readiness có deadline. |
-| SQL++ | GSI lag | Chọn query consistency. |
-| Security | Credential/RBAC sai | Fix config; không log secret. |
-| Infra | Service node tạm unavailable | Backoff + circuit breaker. |
-| Infra | Collection name sai | Fix routing/IaC. |
-| Durability | Level impossible | Fix topology; không downgrade. |
+| SQL++ | Wrong index name | Fix DDL/config. |
+| SQL++ | Index building | Deployment readiness with deadline. |
+| SQL++ | GSI lag | Choose appropriate scan consistency. |
+| Security | Bad credentials/RBAC | Fix config; never log secrets. |
+| Infra | Service node briefly unavailable | Backoff + circuit breaker. |
+| Infra | Wrong collection name | Fix routing/IaC. |
+| Durability | Level impossible | Fix topology; never downgrade. |
 | Durability | Outcome ambiguous | Reconciliation. |
-| Async | CompletionException wrapper | Unwrap theo type. |
-| Reactive | Retry.filter | Chỉ retry transient read. |
-| Reactive | Cancellation | Không coi write rollback. |
-| Transaction | Callback retry | Không double external side effects. |
-| Observability | ErrorContext có PII | Log allowlist, no raw context. |
-| Load | Concurrent retry storm | Circuit breaker và bounded attempts. |
+| Async | `CompletionException` wrapper | Unwrap by type. |
+| Reactive | `Retry.filter` | Retry only transient reads. |
+| Reactive | Cancellation | Never assume write rolled back. |
+| Transaction | Callback retry | No duplicate external side effects. |
+| Observability | `ErrorContext` with PII | Log allowlisted fields; no raw context. |
+| Load | Concurrent retry storm | Circuit breaker and bounded attempts. |
 
-## 36. Runbook vận hành
+## 36. Operational Runbook
 
-Khi error rate tăng, theo thứ tự:
+When error rates rise, follow this sequence:
 
-1. **Operation nào?** KV GET, SQL++ SELECT, `mutateIn`, repository `save` hay transaction?
-2. **Đã gây side effect chưa?** Read, write xác định bị từ chối hay ambiguous?
-3. **Exception category?** CAS, path, auth, config, timeout, durability, query?
-4. **SDK đã retry?** Kiểm logs/metrics đã tẩy bí mật và tracing.
-5. **Có thay đổi sau deploy?** JSON `@Field`, converters, SQL++ index DDL, RBAC, connection, replica?
-6. **Cluster health?** Query/KV availability, disk, circuit, queue, failover?
-7. **Retry có an toàn?** Idempotency, operation ID, deadline, concurrency limits?
-8. **Chọn action:** bounded retry, reload CAS, reconcile, fix data/config hay rollback.
-9. **Bảo đảm không retry storm** khi node quá tải.
-10. **Regression test:** thêm testcase đúng category đã gặp.
+1. **Which operation?** KV GET, SQL++ SELECT, `mutateIn`, repository `save`, or transaction?
+2. **Any side effects yet?** Read, confirmed-rejected write, or ambiguous?
+3. **Exception category?** CAS, path, auth, config, timeout, durability, or query?
+4. **Did the SDK already retry?** Check sanitized logs/metrics and distributed traces.
+5. **Recent deploy changes?** JSON `@Field`, converters, SQL++ index DDL, RBAC, connections, replicas?
+6. **Cluster health?** Query/KV availability, disk, circuits, queues, failover?
+7. **Is retrying safe?** Idempotency, operation ID, deadlines, concurrency limits?
+8. **Pick action:** bounded retry, CAS reload, reconcile, fix data/config, or rollback.
+9. **Prevent retry storms** when nodes are overloaded.
+10. **Regression test:** add a test case matching the observed failure category.
 
-### 36.1. Ví dụ phải sửa code
+### 36.1. Example requiring a code fix
 
 ```text
 14:00 deploy order-service v3
-14:02 PATH_ERROR tăng mạnh
-14:03 KV latency bình thường, Query healthy
-14:05 xác nhận JSON field shipping.status đã đổi tên
+14:02 PATH_ERROR spikes sharply
+14:03 KV latency normal, Query healthy
+14:05 confirmed JSON field shipping.status was renamed
 ```
 
-Không retry; sửa mapping/path/migration và rollback nếu cần.
+Do not retry; fix mapping/path/migration and roll back if needed.
 
-### 36.2. Ví dụ retry hữu ích
+### 36.2. Example where retries help
 
 ```text
-15:00 mất endpoint trong failover khoảng 300 ms
-15:00 read-only GET được SDK retry trong timeout budget
-15:01 node phục hồi, success rate về bình thường
+15:00 endpoint lost during ~300 ms failover
+15:00 read-only GET retried by SDK within timeout budget
+15:01 node recovers, success rate returns to normal
 ```
 
-Cơ chế SDK/bounded backoff phù hợp; không vì thế áp policy tương tự lên thanh toán hoặc stock decrement.
+SDK/bounded backoff works well here; never extrapolate the same policy to payments or stock deductions.
 
-## 37. Bài thực hành
+## 37. Hands-On Exercises
 
-### Bài 1 — Taxonomy lỗi
+### Exercise 1 — Error taxonomy
 
-Lập bảng quyết định với `DocumentNotFound`, `PathMismatch`, `CasMismatch`, `AmbiguousTimeout`, `TemporaryFailure`, `AuthenticationFailure`, `IndexNotFound`. Mỗi dòng phải có hành động và điều kiện retry.
+Build a decision table covering `DocumentNotFound`, `PathMismatch`, `CasMismatch`, `AmbiguousTimeout`, `TemporaryFailure`, `AuthenticationFailure`, and `IndexNotFound`. Every row must specify an action and retry conditions.
 
-### Bài 2 — SDK RetryStrategy
+### Exercise 2 — SDK `RetryStrategy`
 
-Dùng test SDK version hiện hành, xem default `BestEffortRetryStrategy` và `RetryReason`. Giải thích vì sao không chồng `retryWhen(Retry.indefinitely())`.
+Using your current SDK test version, inspect default `BestEffortRetryStrategy` and `RetryReason`. Explain why stacking `retryWhen(Retry.indefinitely())` on top is harmful.
 
-### Bài 3 — Bounded GET
+### Exercise 3 — Bounded GET
 
-Triển khai `get` với max attempts/deadline; test network temporary và NotFound. Đo tổng I/O duration, không chỉ thời gian tạo publisher.
+Implement `get` with max attempts/deadline; test transient network errors and NotFound. Measure total I/O duration rather than publisher construction time.
 
-### Bài 4 — CAS loop
+### Exercise 4 — CAS loop
 
-A đọc READY, B đổi CANCELLED, A CAS mismatch. Viết retry đọc lại và từ chối ship thay vì dùng CAS mới trên quyết định cũ.
+A reads READY, B changes to CANCELLED, A hits CAS mismatch. Write a retry that reloads and rejects shipping rather than reusing a fresh CAS on the stale decision.
 
-### Bài 5 — Ambiguous mutation
+### Exercise 5 — Ambiguous mutation
 
-Giả lập server đã increment và append event trước khi response mất. Viết reconciliation theo operation ID để không làm tác dụng kép.
+Simulate the server committing an increment and event append before losing the response. Write operation-ID reconciliation preventing double execution.
 
-### Bài 6 — Multi-spec path error
+### Exercise 6 — Multi-spec path error
 
-Fixture có `stats` là string; gọi mutation chứa increment cùng status update. Xác minh lỗi và không partial commit, classifier không retry.
+Given a fixture where `stats` is a string, send a mutation combining increment and status update. Verify the failure, confirm no partial commit, and confirm the classifier does not retry.
 
-### Bài 7 — SQL++ readonly
+### Exercise 7 — SQL++ `readonly`
 
-Thực hiện SELECT parameter binding với `readonly(true)`. So sánh với UPDATE và giải thích tại sao UPDATE không thể dùng policy retry SELECT.
+Execute a parameterized SELECT with `readonly(true)`. Compare with UPDATE and explain why UPDATE cannot share SELECT's retry policy.
 
-### Bài 8 — Index readiness
+### Exercise 8 — Index readiness
 
-Trong staging, đo index chưa online ngay sau tạo; thiết kế readiness gate. Thử index name sai để chứng minh đợi thêm không sửa được DDL.
+In staging, observe an index not yet online immediately after creation and build a readiness gate. Test a misspelled index name to prove waiting never fixes bad DDL.
 
-### Bài 9 — RBAC/collection config
+### Exercise 9 — RBAC/collection config
 
-Tạo user test thiếu quyền, đổi sai scope/collection. Classifier trả config remediation, không retry vô hạn và không log secret.
+Create a least-privilege test user and misconfigure scope/collection. Ensure the classifier recommends configuration remediation without infinite retries or secret leaks.
 
-### Bài 10 — Durability
+### Exercise 10 — Durability
 
-Yêu cầu level không thể đạt trên test topology, kiểm tra ứng dụng không tự đổi thành NONE và gửi alert hợp lệ.
+Request an unachievable durability level on a test topology; verify the app never silently downgrades to `NONE` and emits proper alerts.
 
-### Bài 11 — Reactor virtual time
+### Exercise 11 — Reactor virtual time
 
-Kiểm tra `Retry.backoff` retry hai lần cho synthetic transient, không retry trên nontransient. Không áp source này lên mutation non-idempotent.
+Verify `Retry.backoff` retries twice on a synthetic transient error and never retries non-transient errors. Never attach this pattern to non-idempotent mutations.
 
-### Bài 12 — Async wrapper
+### Exercise 12 — Async wrappers
 
-Bọc SDK failure trong `CompletionException` rồi kiểm tra classifier duyệt cause theo type; không parse message chứa PII.
+Wrap an SDK failure in `CompletionException` and verify the classifier walks causes by type without parsing PII-bearing messages.
 
-### Bài 13 — Transaction
+### Exercise 13 — Transactions
 
-Viết transaction cập nhật order/inventory, đưa external notification vào outbox; giải thích vì sao side effect trong callback bị retry có thể lặp.
+Write a transaction updating order/inventory while routing external notifications to an outbox; explain why side effects inside a retried callback can duplicate.
 
-### Bài 14 — Retry storm
+### Exercise 14 — Retry storm
 
-Giả lập 100 concurrent reads tới endpoint unavailable; thêm circuit breaker, jitter và bulkhead, đo request amplification trước/sau.
+Simulate 100 concurrent reads to an unavailable endpoint; add circuit breakers, jitter, and bulkheads, and measure request amplification before/after.
 
-### Bài 15 — Full order state machine
+### Exercise 15 — Full order state machine
 
-Thiết kế `markShipped` có operation ID, CAS, validation, atomic status/history/counter và các nhánh success, CAS conflict, ambiguous timeout, schema error.
+Design `markShipped` with operation ID, CAS, validation, atomic status/history/counter updates, and explicit branches for success, CAS conflict, ambiguous timeout, and schema errors.
 
-### Bài 16 — Runbook
+### Exercise 16 — Runbooks
 
-Viết các playbook cho PATH_ERROR sau deploy, INDEX_NOT_FOUND khi migration, TEMPORARY_FAILURE lúc failover và DURABILITY_AMBIGUOUS sau ghi order; xác định người chịu trách nhiệm và tiêu chí kết thúc.
+Write playbooks for post-deploy `PATH_ERROR`, migration `INDEX_NOT_FOUND`, failover `TEMPORARY_FAILURE`, and post-order `DURABILITY_AMBIGUOUS`; define owners and exit criteria.
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-Check Questions
 
-1. Lỗi transient và thao tác retryable có đồng nghĩa không?
-2. Vì sao giai đoạn pre-dispatch khác dispatch về side effects?
-3. SDK `BestEffortRetryStrategy` làm gì?
-4. Vì sao nhiều tầng retry tạo retry storm?
-5. Những KV requests nào là read-only/idempotent?
-6. SDK có tự parse SQL++ để đoán SELECT không?
-7. `readonly(true)` giúp gì cho query?
-8. Vì sao `AmbiguousTimeoutException` không chứng minh write rollback?
-9. `UnambiguousTimeoutException` vẫn cần budget vì sao?
-10. `RequestCanceledException` có phải lời mời retry ngay không?
-11. `ENDPOINT_NOT_AVAILABLE` khác `CollectionNotFound` ra sao?
-12. Khi nào `IndexNotFound` là trạng thái tạm thời?
-13. Khi nào index missing là lỗi cần sửa DDL?
-14. `ParsingFailure` có tự hết khi retry không?
-15. `DocumentExists` có chứng minh cùng một command trước đó thành công không?
-16. `DocumentNotFound` có thể là domain state bình thường không?
-17. Khi nào chờ document xuất hiện là business polling hợp lệ?
-18. CAS mismatch cần đọc lại những gì?
-19. Vì sao không lấy CAS mới rồi áp quyết định cũ?
-20. CAS gắn với một field hay toàn document?
-21. `PathMismatch` khác `PathInvalid` ở đâu?
-22. `createPath()` có thể tạo field sai do typo không?
-23. Multi-spec mutation thất bại có commit một phần không?
-24. Atomicity và exactly-once qua retries khác nhau thế nào?
-25. Vì sao increment/arrayAppend non-idempotent?
-26. Operation ID cần ổn định qua retries vì sao?
-27. Marker last-operation có hạn chế gì?
-28. Authentication failure cần gì ngoài retry?
-29. Vì sao business service không tự tạo collection?
-30. Durability impossible cần kiểm tra gì?
-31. Có thể âm thầm hạ durability để tăng availability không?
-32. `TemporaryFailure` nên đi với backoff và giới hạn nào?
-33. `ValueTooLarge` cần sửa data model thế nào?
-34. Spring `TransientDataAccessException` có bảo đảm write safe không?
-35. `OptimisticLockingFailureException` nên xử lý thế nào?
-36. Vì sao cần inspect exception cause chain?
-37. Vì sao không parse `getMessage()` để quyết định retry?
-38. `Retry.backoff(2,...)` tạo tối đa bao nhiêu attempts?
-39. Retry filter phải kiểm tra những điều kiện nào?
-40. `Mono.defer` quan trọng thế nào khi retry lookup + CAS?
-41. Vì sao không retry toàn payment flow?
-42. `onErrorResume` khác `doOnError` ra sao?
-43. Vì sao blocking sleep nguy hiểm với WebFlux event loop?
-44. End-to-end retry budget gồm những thời gian nào?
-45. Jitter tránh thundering herd ra sao?
-46. Circuit breaker có tác dụng gì?
-47. Khi nào nên STOP_AND_ESCALATE?
-48. GSI lag khác exception KV như thế nào?
-49. Những metrics nào phát hiện retry amplification?
-50. Transaction callback retry gây rủi ro gì với side effect?
-51. Cancellation của reactive publisher có chứng minh write chưa xảy ra không?
-52. Vì sao test ambiguous phải mô phỏng response mất **sau** khả năng commit?
-53. Vì sao không trả raw `ErrorContext` cho client?
-54. Một recovery policy tốt cần loại kiểm thử nào?
+1. Are transient errors and retryable operations synonymous?
+2. Why does the pre-dispatch stage differ from dispatch regarding side effects?
+3. What does SDK `BestEffortRetryStrategy` do?
+4. Why do stacked retry layers cause retry storms?
+5. Which KV requests are read-only/idempotent?
+6. Does the SDK parse SQL++ automatically to detect SELECT?
+7. What does `readonly(true)` achieve for a query?
+8. Why doesn't `AmbiguousTimeoutException` prove a write rolled back?
+9. Why does `UnambiguousTimeoutException` still require a budget?
+10. Is `RequestCanceledException` an invitation to retry immediately?
+11. How does `ENDPOINT_NOT_AVAILABLE` differ from `CollectionNotFound`?
+12. When is `IndexNotFound` a transient state?
+13. When does a missing index require fixing DDL?
+14. Does `ParsingFailure` heal itself on retries?
+15. Does `DocumentExists` prove the exact same earlier command succeeded?
+16. Can `DocumentNotFound` be a normal domain state?
+17. When is polling for a document's appearance valid business logic?
+18. What must be re-read after a CAS mismatch?
+19. Why shouldn't you fetch a new CAS and blindly apply an old decision?
+20. Does CAS bind to one field or the entire document?
+21. How does `PathMismatch` differ from `PathInvalid`?
+22. Can `createPath()` create unintended fields from typos?
+23. Does a failing multi-spec mutation commit partially?
+24. How do atomicity and exactly-once across retries differ?
+25. Why are `increment`/`arrayAppend` non-idempotent?
+26. Why must an operation ID stay stable across retries?
+27. What limitation does a `last_operation_id` marker have?
+28. What does an authentication failure require instead of retries?
+29. Why shouldn't business services auto-create collections?
+30. What must be inspected on `DurabilityImpossible`?
+31. Is it safe to silently downgrade durability to boost availability?
+32. Which backoff and bounds should accompany `TemporaryFailure`?
+33. How must the data model change on `ValueTooLarge`?
+34. Does Spring `TransientDataAccessException` guarantee a write is safe to retry?
+35. How should `OptimisticLockingFailureException` be handled?
+36. Why inspect the exception cause chain?
+37. Why avoid parsing `getMessage()` to decide retries?
+38. How many total attempts does `Retry.backoff(2, ...)` make?
+39. Which conditions must a retry filter check?
+40. Why is `Mono.defer` crucial when retrying lookup + CAS?
+41. Why never blindly retry an entire payment flow?
+42. How does `onErrorResume` differ from `doOnError`?
+43. Why is blocking sleep dangerous on a WebFlux event loop?
+44. Which timings belong in an end-to-end retry budget?
+45. How does jitter prevent thundering herds?
+46. What role does a circuit breaker play?
+47. When should you `STOP_AND_ESCALATE`?
+48. How does GSI lag differ from KV exceptions?
+49. Which metrics expose retry amplification?
+50. What risk do side effects pose inside retried transaction callbacks?
+51. Does cancelling a reactive publisher prove a write did not happen?
+52. Why must ambiguous tests simulate response loss **after** potential commit?
+53. Why never return raw `ErrorContext` to clients?
+54. What types of tests does a sound recovery policy require?
 
-## 39. Tài liệu tham khảo
+## 39. References
 
-1. [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): request lifecycle, idempotency, `AmbiguousTimeout`/`UnambiguousTimeout`, `RequestCanceled`, `BestEffortRetryStrategy`, `RetryReason` và Reactor retry.
-2. [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): nhóm lỗi KV/Query/Auth/Durability, encoding và decoding.
-3. [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): GET/INSERT/REPLACE/CAS và retry.
-4. [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): JSON path errors, lookup/mutation multi-spec atomicity.
-5. [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `QueryOptions.readonly`, query parameterization và consistency.
-6. [Couchbase Java SDK — Failure Considerations](https://docs.couchbase.com/java-sdk/3.12/concept-docs/durability-replication-failure-considerations.html): durability SyncWrites, replica và timeout ambiguity.
-7. [Couchbase Java SDK — Distributed Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction retries/commit outcomes và nhiều document keys.
-8. [Spring Data Couchbase — Template and Exception Translation](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): Template, SDK direct operations, DataAccessException translation.
-9. [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version`, `@Field`, type hints và storage contract.
-10. [Spring Framework — DataAccessException](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/DataAccessException.html): hierarchy transient, non-transient và recoverable data access errors.
-11. [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `retryWhen`, retry exhaustion và transient bursts.
-12. [Project Reactor — RetryBackoffSpec](https://projectreactor.io/docs/core/release/api/reactor/util/retry/RetryBackoffSpec.html): jitter, max attempts, filter và backoff settings.
+1. [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): request lifecycle, idempotency, `AmbiguousTimeout`/`UnambiguousTimeout`, `RequestCanceled`, `BestEffortRetryStrategy`, `RetryReason`, and Reactor retries.
+2. [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): KV/Query/Auth/Durability error groups, encoding, and decoding.
+3. [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): GET/INSERT/REPLACE/CAS and retries.
+4. [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): JSON path errors, multi-spec lookup/mutation atomicity.
+5. [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `QueryOptions.readonly`, query parameterization, and consistency.
+6. [Couchbase Java SDK — Failure Considerations](https://docs.couchbase.com/java-sdk/3.12/concept-docs/durability-replication-failure-considerations.html): durability SyncWrites, replicas, and timeout ambiguity.
+7. [Couchbase Java SDK — Distributed Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction retries/commit outcomes and multi-document keys.
+8. [Spring Data Couchbase — Template and Exception Translation](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): Template, direct SDK operations, `DataAccessException` translation.
+9. [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version`, `@Field`, type hints, and storage contracts.
+10. [Spring Framework — DataAccessException](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/DataAccessException.html): hierarchy of transient, non-transient, and recoverable data access errors.
+11. [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `retryWhen`, retry exhaustion, and transient bursts.
+12. [Project Reactor — RetryBackoffSpec](https://projectreactor.io/docs/core/release/api/reactor/util/retry/RetryBackoffSpec.html): jitter, max attempts, filter, and backoff settings.
 
-> **Kết luận:** Với Spring Data Couchbase và Java SDK, **không retry mọi exception**. Phân biệt lỗi transient có thể retry an toàn, CAS conflict phải đọc lại và xác minh trạng thái, ambiguous write cần reconciliation, lỗi path/schema/SQL++ cần sửa input, còn RBAC/index/bucket/durability cần sửa cấu hình hoặc topology. SDK đã có retry nội bộ; retry ở application chỉ hữu ích khi thao tác idempotent hoặc được bảo vệ bằng operation ID, còn deadline, backoff, jitter và giới hạn concurrency. **Tính đúng dữ liệu và khả năng khôi phục có kiểm soát quan trọng hơn một tỷ lệ thành công đạt được nhờ gửi lại vô điều kiện.**
-
-
-
-
-
+> **Conclusion:** With Spring Data Couchbase and the Java SDK, **do not retry every exception**. Distinguish transient failures safe to retry, CAS conflicts requiring reload and state verification, ambiguous writes requiring reconciliation, path/schema/SQL++ failures requiring input fixes, and RBAC/index/bucket/durability issues requiring configuration or topology fixes. The SDK already retries internally; application retries help only when operations are idempotent or guarded by operation IDs, bounded by deadlines, backoff, jitter, and concurrency limits. **Data correctness and controlled recoverability matter far more than an apparent success rate achieved through unconditional resends.**

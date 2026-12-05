@@ -1,20 +1,20 @@
-# ReplaceWithMocks và cô lập dependency module trong Spring Modulith
+# ReplaceWithMocks and Isolating Module Dependencies in Spring Modulith
 
-## 1. Vì sao cần thay dependency bằng mock?
+## 1. Why Replace Dependencies with Mocks?
 
-Giả sử một ứng dụng Spring Boot được chia thành các application module `order`, `inventory`, `payment` và `notification`. Khi kiểm thử nghiệp vụ đặt hàng, module `order` có thể cần gọi API công khai của `inventory` để biết một sản phẩm còn hàng hay không. Tuy nhiên, bài kiểm thử quy tắc đặt hàng không nhất thiết phải tạo database tồn kho hoặc khởi động tất cả bean của `inventory`.
+Suppose a Spring Boot application is split into application modules `order`, `inventory`, `payment`, and `notification`. When testing order-placement business logic, the `order` module may need to call a public API of `inventory` to check whether a product is in stock. However, testing order rules does not necessarily require spinning up an inventory database or bootstrapping every `inventory` bean.
 
-Với `@ApplicationModuleTest`, Spring Modulith có thể bootstrap **chỉ module đang kiểm thử** bằng chế độ mặc định `STANDALONE`. Nếu service của `order` cần inject một bean thuộc module ngoài phạm vi này, quá trình tạo `ApplicationContext` có thể thất bại với `UnsatisfiedDependencyException`. Ta có thể **thay dependency ngoài module bằng một Mockito mock** để tập trung kiểm tra bean thật và hành vi của `order`.
+With `@ApplicationModuleTest`, Spring Modulith can bootstrap **only the module under test** using the default `STANDALONE` mode. If an `order` service needs to inject a bean from a module outside that scope, `ApplicationContext` creation can fail with `UnsatisfiedDependencyException`. We can **replace external module dependencies with a Mockito mock** to focus on testing `order`'s real beans and behavior.
 
-Tên **ReplaceWithMocks** trong tiêu đề bài này diễn tả *kỹ thuật thay các dependency bằng mock*. Đây **không phải** annotation `@ReplaceWithMocks`, cũng không phải thuộc tính `replaceWithMocks` của Spring Modulith. API công khai được tài liệu Spring Modulith hướng dẫn là `@MockitoBean` của Spring Test (hoặc `@MockBean` trong những phiên bản Spring Boot cũ). <https://docs.spring.io/spring-modulith/reference/testing.html>
+The term **ReplaceWithMocks** in this lesson's title describes *the technique of replacing dependencies with mocks*. It is **not** a `@ReplaceWithMocks` annotation nor a `replaceWithMocks` attribute in Spring Modulith. The public API documented by Spring Modulith is Spring Test's `@MockitoBean` (or `@MockBean` in older Spring Boot versions). <https://docs.spring.io/spring-modulith/reference/testing.html>
 
-Đây là một kỹ năng cốt lõi trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**: kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, thực hành `@ApplicationModuleTest`, kiểm tra event, database và tích hợp, kết hợp quality gate CI để phát hiện phụ thuộc sai hoặc hồi quy.
+This is a core skill in the **SPRING_MODULITH_VERIFICATION_TESTING** curriculum: verifying architectural boundaries with `ApplicationModules`, practicing `@ApplicationModuleTest`, testing events, databases, and integrations, and using CI quality gates to catch invalid dependencies or regressions.
 
-Sau bài này, bạn có thể chọn đúng bean cần mock, thực hiện stubbing/verification, so sánh mock với bootstrap nhiều module, và nhận diện giới hạn của bài test dùng mock.
+After this lesson, you will be able to choose the right beans to mock, perform stubbing/verification, compare mocking against bootstrapping multiple modules, and recognize the limits of mock-based tests.
 
-## 2. Mô hình phụ thuộc và phạm vi module test
+## 2. Dependency Model and Module Test Scope
 
-Xét quan hệ phụ thuộc hợp lệ giữa các application module:
+Consider valid dependencies among application modules:
 
 ```mermaid
 flowchart LR
@@ -23,24 +23,24 @@ flowchart LR
     N[notification] --> O
 ```
 
-Quy ước mũi tên `A → B`: module **A phụ thuộc vào B**. `inventory` và `payment` là dependency trực tiếp của `order`; `notification` lại phụ thuộc vào `order`, nên không nằm trong cây dependency đi ra từ `order`.
+Arrow convention `A → B`: module **A depends on B**. `inventory` and `payment` are direct dependencies of `order`; `notification` instead depends on `order`, so it is not in the outgoing dependency tree from `order`.
 
-Khi lớp kiểm thử nằm ở package `com.example.shop.order`, các lựa chọn phổ biến là:
+When the test class resides in package `com.example.shop.order`, common options are:
 
-| Cấu hình | Bean nghiệp vụ được nạp theo module | Cách xử lý dependency của `order` |
+| Configuration | Business beans loaded per module | How `order` dependencies are handled |
 | --- | --- | --- |
-| `@ApplicationModuleTest` | Chỉ module `order` (`STANDALONE`) | Cung cấp mock/fake cho API ngoài module nếu bean của `order` cần nó |
-| `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` | `order`, `inventory`, `payment` | Dùng implementation thật từ dependency trực tiếp |
-| `@ApplicationModuleTest(mode = ALL_DEPENDENCIES)` | `order` cùng mọi dependency trực tiếp/bắc cầu | Thử luồng phối hợp qua nhiều module |
-| `STANDALONE` + `@MockitoBean` | Vẫn chỉ quét bean ứng dụng của `order`; mock được thêm vào test context | Kiểm soát phản hồi của module ngoài để thử hành vi `order` |
+| `@ApplicationModuleTest` | Only `order` (`STANDALONE`) | Supply mocks/fakes for external APIs if `order` beans require them |
+| `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` | `order`, `inventory`, `payment` | Use real implementations from direct dependencies |
+| `@ApplicationModuleTest(mode = ALL_DEPENDENCIES)` | `order` plus all direct/transitive dependencies | Test flows collaborating across multiple modules |
+| `STANDALONE` + `@MockitoBean` | Still scans only `order` application beans; mock is added to test context | Control external module responses to test `order` behavior |
 
-**Phạm vi module không đồng nghĩa với classpath.** Kiểu `InventoryAvailability` vẫn tồn tại trên classpath để `OrderService` biên dịch và nhận dependency qua constructor. Ở `STANDALONE`, implementation thuộc `inventory` thường không được component-scan; `@MockitoBean` cung cấp một bean giả đủ để Spring inject.
+**Module scope does not mean classpath removal.** The `InventoryAvailability` type remains on the classpath so `OrderService` compiles and declares its constructor dependency. In `STANDALONE`, the implementation in `inventory` is normally not component-scanned; `@MockitoBean` supplies a mock bean so Spring can inject it.
 
-Ngoài bean nghiệp vụ, Spring Boot Test vẫn có thể tạo bean hạ tầng như `ApplicationEventPublisher`, transaction manager hoặc những bean từ test configuration. Việc giới hạn module không có nghĩa context chỉ có duy nhất các bean do package `order` khai báo.
+Aside from business beans, Spring Boot Test can still instantiate infrastructure beans such as `ApplicationEventPublisher`, transaction managers, or beans from test configuration. Scoping by module does not mean the context contains solely beans declared inside the `order` package.
 
-## 3. `@MockitoBean` hoạt động ra sao?
+## 3. How Does `@MockitoBean` Work?
 
-Spring Framework 6.2+ cung cấp `org.springframework.test.context.bean.override.mockito.MockitoBean`. Annotation này tích hợp với Spring TestContext, dùng Mockito để đăng ký hoặc thay thế bean trong `ApplicationContext` của test:
+Spring Framework 6.2+ provides `org.springframework.test.context.bean.override.mockito.MockitoBean`. This annotation integrates with Spring TestContext, using Mockito to register or replace beans in the test's `ApplicationContext`:
 
 ```java
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -51,35 +51,35 @@ class OrderIntegrationTests {
 }
 ```
 
-Có hai trường hợp khác nhau cần hiểu:
+There are two distinct cases to understand:
 
-1. **Bean thật không có trong test context:** Trường hợp thường gặp với dependency ngoài module khi `STANDALONE`. `@MockitoBean` dùng chiến lược mặc định **REPLACE_OR_CREATE**, nên Spring tạo bean mock của type được khai báo rồi inject cho module đang kiểm thử.
-2. **Bean thật đã có trong test context:** Ví dụ test nạp `inventory` qua `DIRECT_DEPENDENCIES`. `@MockitoBean` có thể thay bean thật bằng mock. Khi đó bài test không còn chứng minh hoạt động thực của implementation bị thay.
+1. **No real bean exists in the test context:** Typical for external module dependencies in `STANDALONE`. `@MockitoBean` uses the default **REPLACE_OR_CREATE** strategy, so Spring creates a mock bean of the declared type and injects it into the module under test.
+2. **A real bean already exists in the test context:** For instance, a test loading `inventory` via `DIRECT_DEPENDENCIES`. `@MockitoBean` can replace the real bean with a mock. In that case, the test no longer proves the real behavior of the replaced implementation.
 
-| Khả năng | `@MockitoBean` | `@MockitoSpyBean` | `@TestBean` |
+| Capability | `@MockitoBean` | `@MockitoSpyBean` | `@TestBean` |
 | --- | --- | --- | --- |
-| Tạo hoặc thay bean bằng Mockito mock | Có | Không; spy cần bean thật để bọc | Không dùng Mockito; dùng bean từ factory method |
-| Gọi behavior thật theo mặc định | Không | Có, trừ khi stub | Tùy fake implementation |
-| Phù hợp cho dependency ngoài module ở `STANDALONE` | **Có** | Thường không, vì bean thật không hiện diện | Có thể dùng để cung cấp fake |
-| Dễ kiểm tra lời gọi/đối số | `then(mock).should()` | Có | Cần tự thiết kế cách quan sát |
-| Rủi ro khi dùng sai | Test tự đặt sẵn kết quả nên bỏ sót lỗi implementation thật | Có thể tạo side effect từ method thật | Fake có thể lệch với hợp đồng thật |
+| Creates or replaces bean with Mockito mock | Yes | No; spies wrap an existing real bean | Does not use Mockito; uses a bean from a factory method |
+| Invokes real behavior by default | No | Yes, unless stubbed | Depends on fake implementation |
+| Suitable for external module dependencies in `STANDALONE` | **Yes** | Usually no, because the real bean is absent | Can be used to supply a fake |
+| Easy call/argument verification | `then(mock).should()` | Yes | Requires custom observation logic |
+| Risk if misused | Test hardcodes responses and misses bugs in the real implementation | May trigger side effects from real methods | Fake may drift from the real contract |
 
-`@MockitoBean(enforceOverride = true)` chuyển sang chiến lược **REPLACE**: bắt buộc đã có bean phù hợp trong context. Vì vậy, không dùng tùy chọn này để mock một implementation `inventory` vốn **không được nạp** trong test `order` ở `STANDALONE`.
+`@MockitoBean(enforceOverride = true)` switches to the **REPLACE** strategy: a matching bean must already exist in the context. Therefore, do not use this option to mock an `inventory` implementation that is **not loaded** in a `STANDALONE` `order` test.
 
-> **Phiên bản:** `@MockitoBean` có từ Spring Framework 6.2, thường đi cùng Spring Boot 3.4+ hoặc stack mới hơn tương thích. Với Spring Boot 3.3 và các phiên bản trước đó, ví dụ có thể cần `org.springframework.boot.test.mock.mockito.MockBean`. `@MockBean` đã bị deprecated ở Spring Boot 3.4 và được thay bằng `@MockitoBean` trong các stack mới; cần theo BOM và phiên bản thực tế của dự án.
+> **Versions:** `@MockitoBean` arrived in Spring Framework 6.2, typically paired with Spring Boot 3.4+ or newer compatible stacks. For Spring Boot 3.3 and earlier, examples may require `org.springframework.boot.test.mock.mockito.MockBean`. `@MockBean` was deprecated in Spring Boot 3.4 and replaced by `@MockitoBean` in newer stacks; follow your project's BOM and actual versions.
 
-## 4. Ví dụ đầy đủ: cô lập `order` khỏi `inventory`
+## 4. Complete Example: Isolating `order` from `inventory`
 
-Ta xây dựng nghiệp vụ đơn hàng thật nhưng thay API tồn kho bằng mock. Ví dụ sử dụng Java 17+, Spring Boot/Spring Modulith tương thích, JUnit Jupiter, AssertJ và Mockito.
+We will build real order business logic while replacing the inventory API with a mock. The example uses Java 17+, compatible Spring Boot / Spring Modulith versions, JUnit Jupiter, AssertJ, and Mockito.
 
-### 4.1. Cấu trúc ví dụ
+### 4.1. Example structure
 
 ```text
 src/
 ├── main/java/com/example/shop/
 │   ├── ShopApplication.java
 │   ├── inventory/
-│   │   ├── InventoryAvailability.java       # API công khai
+│   │   ├── InventoryAvailability.java       # Public API
 │   │   └── InventoryAvailabilityService.java
 │   ├── order/
 │   │   ├── OrderService.java
@@ -92,7 +92,7 @@ src/
     └── ModuleArchitectureTests.java
 ```
 
-Với Maven, dependency test cần thiết của Spring Modulith:
+With Maven, the required Spring Modulith test dependency is:
 
 ```xml
 <dependency>
@@ -102,9 +102,9 @@ Với Maven, dependency test cần thiết của Spring Modulith:
 </dependency>
 ```
 
-Trong project thực tế, cần có cả Spring Boot starter test và cấu hình Spring Modulith BOM tương thích, ví dụ phụ thuộc kiểm thử được quản lý bởi dependency management của ứng dụng.
+In a real project, you also need the Spring Boot test starter and a compatible Spring Modulith BOM—for instance, managing test dependencies through the application's dependency management.
 
-Lớp cấu hình gốc `ShopApplication.java`:
+Root configuration class `ShopApplication.java`:
 
 ```java
 package com.example.shop;
@@ -120,7 +120,7 @@ public class ShopApplication {
 }
 ```
 
-### 4.2. API công khai của `inventory`
+### 4.2. Public API of `inventory`
 
 File `src/main/java/com/example/shop/inventory/InventoryAvailability.java`:
 
@@ -132,9 +132,9 @@ public interface InventoryAvailability {
 }
 ```
 
-Giao diện này nằm ở **package gốc của module `inventory`**, nên là API công khai của module theo cách khai báo mặc định. Module `order` không cần import class nằm trong `inventory.internal`.
+This interface sits in the **root package of the `inventory` module**, making it the module's public API under default conventions. The `order` module does not need to import classes inside `inventory.internal`.
 
-Implementation thật, dùng cho bài test tích hợp ở phần sau:
+Real implementation, used for the integration test in the next section:
 
 ```java
 package com.example.shop.inventory;
@@ -145,13 +145,13 @@ import org.springframework.stereotype.Service;
 public class InventoryAvailabilityService implements InventoryAvailability {
     @Override
     public boolean available(String sku, int quantity) {
-        // Minh họa bằng dữ liệu cố định, hệ thống thật thường cần repository.
+        // Illustrated with hardcoded data; real systems typically use a repository.
         return "SKU-READY".equals(sku) && quantity <= 5;
     }
 }
 ```
 
-### 4.3. Bean thật thuộc module `order`
+### 4.3. Real bean in the `order` module
 
 File `src/main/java/com/example/shop/order/OrderPlaced.java`:
 
@@ -200,9 +200,9 @@ public class OrderService {
 }
 ```
 
-`OrderService` là bean thật của module `order`. Nó biết **API** `InventoryAvailability` của `inventory`, không biết implementation hay cấu hình database của module ngoài. Khi `@ApplicationModuleTest` chạy ở `STANDALONE` mà thiếu bean cung cấp `InventoryAvailability`, `OrderService` sẽ không tạo được. Đây là điểm ta chủ động bổ sung mock.
+`OrderService` is a real bean of the `order` module. It knows the `InventoryAvailability` **API** of `inventory`, without knowing the implementation or database setup of the external module. When `@ApplicationModuleTest` runs in `STANDALONE` without a bean providing `InventoryAvailability`, `OrderService` fails to instantiate. That is where we intentionally supply a mock.
 
-### 4.4. Module test ở `STANDALONE` dùng mock
+### 4.4. `STANDALONE` module test using a mock
 
 File `src/test/java/com/example/shop/order/OrderIsolatedModuleTests.java`:
 
@@ -222,7 +222,7 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.modulith.test.PublishedEvents;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-@ApplicationModuleTest // Mặc định: BootstrapMode.STANDALONE
+@ApplicationModuleTest // Default: BootstrapMode.STANDALONE
 class OrderIsolatedModuleTests {
 
     @Autowired OrderService orders;
@@ -255,29 +255,29 @@ class OrderIsolatedModuleTests {
 }
 ```
 
-**Test này chứng minh được gì?**
+**What does this test prove?**
 
-1. `@ApplicationModuleTest` bootstrap module `order`, inject `OrderService` **thật** và hạ tầng event của Spring.
-2. `@MockitoBean` tạo mock `InventoryAvailability` bên trong test context, đủ để constructor của `OrderService` hoạt động mà không nạp `InventoryAvailabilityService` thật.
-3. `given(...).willReturn(...)` định nghĩa phản hồi từ dependency bên ngoài, giúp thử chủ động cả nhánh có hàng và hết hàng.
-4. `then(...).should()` kiểm tra chính xác API ngoài được gọi với SKU và số lượng mong đợi.
-5. `PublishedEvents` kiểm tra một event được phát cho đơn thành công và **không phát** event khi đơn bị từ chối.
+1. `@ApplicationModuleTest` bootstraps the `order` module, injecting the **real** `OrderService` and Spring's event infrastructure.
+2. `@MockitoBean` creates a mock `InventoryAvailability` inside the test context, satisfying `OrderService`'s constructor without loading the real `InventoryAvailabilityService`.
+3. `given(...).willReturn(...)` defines responses from the external dependency, proactively testing both in-stock and out-of-stock branches.
+4. `then(...).should()` verifies the external API was called with the exact expected SKU and quantity.
+5. `PublishedEvents` verifies one event is emitted for a succeeded order and **no event** is emitted when the order is rejected.
 
-Ví dụ trên không khởi tạo repository tồn kho và không kiểm tra thuật toán tồn kho thật. Nó kiểm tra **cách module `order` phản ứng với hợp đồng** của `inventory`. Việc `inventory` cung cấp kết quả thực tế chính xác là trách nhiệm của bài test riêng cho module đó.
+This example initializes no inventory repository and tests no real stock algorithm. It verifies **how the `order` module reacts to `inventory`'s contract**. Ensuring `inventory` computes accurate real-world stock is the responsibility of dedicated tests in that module.
 
-## 5. Khi nào mock là đúng, khi nào nên nạp dependency thật?
+## 5. When Is Mocking Right vs. Loading Real Dependencies?
 
-Một cách phân biệt thực tế là đặt câu hỏi: *Kết quả của test có cần chứng minh implementation ở module ngoài đang hoạt động đúng không?*
+A practical rule of thumb is asking: *Does this test's outcome need to prove that the external module's implementation works properly?*
 
-| Mục tiêu của bài test | Lựa chọn khuyến nghị | Bằng chứng nhận được |
+| Test goal | Recommended option | Evidence gained |
 | --- | --- | --- |
-| Kiểm tra `order` có từ chối đơn khi API tồn kho báo hết hàng | `STANDALONE` + mock | Quy tắc xử lý của `order` và lời gọi API ngoài |
-| Kiểm tra `order` gọi được service `inventory` thật | `DIRECT_DEPENDENCIES` | Tích hợp trực tiếp và wiring thực của hai module |
-| Kiểm tra tồn kho dùng repository/JPA đúng | Module test của `inventory` với datasource test | Query, mapping, transaction và logic repository thật |
-| Kiểm tra luồng nhiều module có dependency bắc cầu | `ALL_DEPENDENCIES` khi cần | Sự phối hợp của các module nằm trong cây phụ thuộc |
-| Kiểm tra listener ở module phụ thuộc **vào** `order` | Chọn thêm module nhận event hoặc test tích hợp riêng | Kết quả xử lý event; cần assertion trạng thái hoặc `Scenario` |
+| Check whether `order` rejects orders when inventory reports out of stock | `STANDALONE` + mock | `order` handling rules and outgoing API calls |
+| Check whether `order` calls the real `inventory` service | `DIRECT_DEPENDENCIES` | Direct integration and real wiring between the two modules |
+| Check whether inventory queries/JPA work correctly | `inventory` module test with test datasource | Real queries, mappings, transactions, and repository logic |
+| Check a multi-module flow with transitive dependencies | `ALL_DEPENDENCIES` when needed | Collaboration of modules along the dependency tree |
+| Check a listener in a module depending **on** `order` | Include the listener module or write a dedicated integration test | Event processing outcomes; requires state assertions or `Scenario` |
 
-Với implementation `InventoryAvailabilityService` ở phần 4, ta có thể tạo bài test dùng bean thật:
+Using `InventoryAvailabilityService` from section 4, we can write a test with real beans:
 
 ```java
 package com.example.shop.order;
@@ -303,63 +303,63 @@ class OrderWithInventoryTests {
 }
 ```
 
-Trong ví dụ này không khai báo `@MockitoBean`: context được phép nạp implementation thực của dependency trực tiếp `inventory`. Nếu test này cần database, migration hoặc broker do `inventory` sử dụng, runner phải cung cấp hạ tầng tương ứng. Một bài test tích hợp như vậy kiểm chứng hợp đồng thực tốt hơn, nhưng cũng có phạm vi rộng và có thể chậm hơn.
+No `@MockitoBean` is declared here: the context is allowed to load the real implementation of the direct dependency `inventory`. If this test needs databases, migrations, or brokers used by `inventory`, the test runner must supply the corresponding infrastructure. Such an integration test verifies the real contract better, at the cost of broader scope and potentially slower execution.
 
-**Đừng để mock tạo sự tự tin giả.** Nếu cả `order` và `inventory` thay đổi cách diễn giải `sku` nhưng test `order` vẫn stub câu trả lời đã chọn, test mock có thể tiếp tục xanh. Vì thế, kết hợp kiểm thử cô lập với một số bài kiểm thử API module thực hoặc contract test khi thay đổi hợp đồng.
+**Do not let mocks create false confidence.** If both `order` and `inventory` change how `sku` is interpreted while the `order` test keeps stubbing the old answer, mock tests can remain green. Therefore, pair isolated tests with real module-API tests or contract tests whenever contracts evolve.
 
-## 6. Cô lập đúng điểm giao tiếp: API công khai, adapter và event
+## 6. Isolating the Right Integration Points: Public APIs, Adapters, and Events
 
-Mock có giá trị nhất khi nằm ở **ranh giới hợp lệ** giữa hai module. Những vị trí phù hợp thường là interface/API công khai do module khác cung cấp hoặc cổng gọi hệ thống ngoài (payment gateway, email sender, HTTP client).
+Mocks are most valuable at **valid boundaries** between two modules. Ideal spots are public interfaces/APIs exposed by another module or outbound ports calling external systems (payment gateways, email senders, HTTP clients).
 
 ```mermaid
 flowchart LR
-    subgraph O[order: module đang kiểm thử]
-        S[OrderService thật]
+    subgraph O[order: module under test]
+        S[Real OrderService]
     end
-    S --> API[InventoryAvailability công khai]
-    API -->|STANDALONE| M[Mockito mock trong test context]
-    API -->|DIRECT_DEPENDENCIES| R[InventoryAvailabilityService thật]
+    S --> API[Public InventoryAvailability]
+    API -->|STANDALONE| M[Mockito mock in test context]
+    API -->|DIRECT_DEPENDENCIES| R[Real InventoryAvailabilityService]
 ```
 
-Không nên mock `OrderService` rồi kết luận module `order` đã được kiểm thử nghiệp vụ: cách đó loại chính thành phần cần xác minh. Tương tự, mock repository nội bộ của `order` có thể phù hợp với test service, nhưng bài test đó không kiểm tra JPA query, entity mapping hoặc transaction thật. Nếu kiểm thử persistence là mục tiêu, phải chạy repository thật với cơ sở dữ liệu thử nghiệm.
+Never mock `OrderService` and claim the `order` module's business logic was tested: doing so eliminates the very component under verification. Similarly, mocking `order`'s internal repository may fit a service test, yet that test does not exercise JPA queries, entity mappings, or real transactions. If persistence testing is the goal, run the real repository against a test database.
 
-Với giao tiếp **qua domain event**, module phát event có thể không cần biết bean nhận event thuộc module nào. `@ApplicationModuleTest` cùng `PublishedEvents` cho phép kiểm tra event đã phát mà không cần mock listener ở module ngoài. Nếu muốn kiểm tra listener bất đồng bộ đã xử lý xong, cần nạp module listener và dùng `Scenario` hoặc kiểm tra trạng thái thực; mock event listener không thay thế được kiểm thử quy trình xử lý sự kiện.
+For communication **via domain events**, the publishing module need not know which modules listen to the event. `@ApplicationModuleTest` with `PublishedEvents` lets you verify emitted events without mocking external listeners. If you want to verify an asynchronous listener finished processing, load the listener module and use `Scenario` or real state checks; mocking event listeners cannot substitute for testing the event-handling pipeline.
 
-## 7. Các tình huống nâng cao của `@MockitoBean`
+## 7. Advanced `@MockitoBean` Scenarios
 
-### 7.1. Nhiều bean cùng interface
+### 7.1. Multiple beans implementing the same interface
 
-Khi có nhiều implementation của cùng interface trong **context đang kiểm thử**, `@MockitoBean` phải tìm đúng bean cần thay. Có thể dùng `@Qualifier`, tên bean hoặc thuộc tính `name` để tránh nhầm lẫn:
+When multiple implementations of the same interface exist in the **context under test**, `@MockitoBean` must locate the exact bean to replace. Use `@Qualifier`, bean names, or the `name` attribute to avoid ambiguity:
 
 ```java
-// Ví dụ minh họa khi trong context đã có bean tên "externalPaymentClient".
+// Illustrative example when a bean named "externalPaymentClient" exists in context.
 @MockitoBean(name = "externalPaymentClient")
 PaymentClient externalPaymentClient;
 ```
 
-Ví dụ này giả định `PaymentClient` là interface tồn tại trong dự án và có bean tương ứng. Khi không xác định rõ đối tượng bị thay, bài test có thể fail vì có nhiều candidate hoặc tạo thêm mock ngoài ý muốn. Spring Test còn sử dụng qualifier/tên field như một phần nhận diện cấu hình context; hãy đặt tên nhất quán giữa các lớp test dùng chung mock để tránh tạo nhiều context cache không cần thiết.
+This assumes `PaymentClient` exists in the project with a matching bean. Without clearly identifying the replacement target, tests can fail due to multiple candidates or register extra unintended mocks. Spring Test also uses qualifiers/field names as part of context cache keys; keep naming consistent across test classes sharing mocks to avoid unnecessary extra cached contexts.
 
 ### 7.2. `enforceOverride = true`
 
 ```java
-// Chỉ hợp lý nếu bean hiện diện trong context và ta bắt buộc phải thay nó.
+// Makes sense only if the bean already exists in the context and must be replaced.
 @MockitoBean(enforceOverride = true)
 PaymentClient paymentClient;
 ```
 
-Mặc định, `@MockitoBean` có thể tạo bean nếu chưa có bean thật. `enforceOverride = true` yêu cầu bean đã tồn tại, hữu ích khi muốn phát hiện cấu hình vô tình không nạp bean định thay. **Không dùng cho một API ngoài module cố ý vắng mặt ở `STANDALONE`**: lúc đó yêu cầu enforce sẽ làm test khởi tạo thất bại đúng theo thiết kế.
+By default, `@MockitoBean` creates a bean if no real one exists. `enforceOverride = true` requires an existing bean, useful for catching configuration that accidentally failed to load the target bean. **Do not use it for an external module API intentionally absent in `STANDALONE`**: the enforcement check will fail startup as designed.
 
-### 7.3. Spy khác mock
+### 7.3. Spies vs. mocks
 
-`@MockitoSpyBean` bọc một bean thật, cho phép dùng method thật trừ khi bị stub, và yêu cầu có đúng một bean phù hợp để bọc. Trong test cần cô lập module ngoài, spy thường không phù hợp vì implementation thật không được nạp. Ngoài ra, stubbing spy bằng `when(spy.method())` có thể vô tình gọi method thật; nên dùng `doReturn(...).when(spy)...` nếu muốn tránh side effect.
+`@MockitoSpyBean` wraps a real bean, delegating to real methods unless stubbed, and requires exactly one matching bean to wrap. In tests isolating external modules, spies are usually unsuitable because the real implementation is not loaded. Furthermore, stubbing a spy with `when(spy.method())` can accidentally invoke the real method; prefer `doReturn(...).when(spy)...` to avoid side effects.
 
-### 7.4. Mock có vòng đời giữa các test
+### 7.4. Mock lifecycle across test methods
 
-Mockito mock trong Spring Test có cơ chế reset theo cấu hình của annotation/test support; tránh phụ thuộc vào lịch sử stub hoặc số lần gọi giữa các phương thức `@Test`. Mỗi test nên tự thiết lập `given(...)`, thực thi một hành động và kiểm tra các tương tác liên quan. Đừng sử dụng biến `static` tự quản lý mock hoặc `Mockito.mock(...)` bên ngoài container rồi kỳ vọng Spring tự inject nếu chưa đăng ký bean.
+Mockito mocks in Spring Test reset according to annotation/test support rules; avoid relying on stubbing history or invocation counts across `@Test` methods. Each test should set up its own `given(...)`, execute one action, and verify relevant interactions. Avoid self-managed `static` mocks or calling `Mockito.mock(...)` outside the container while expecting Spring injection without bean registration.
 
-## 8. Cách khác khi không muốn dùng Mockito: `@TestBean` và fake
+## 8. Alternatives When Avoiding Mockito: `@TestBean` and Fakes
 
-Nếu cần một implementation giả có quy tắc ổn định, Spring Framework 6.2+ hỗ trợ `@TestBean`. Khác `@MockitoBean`, giá trị bean được tạo bởi một **factory method static**. Ví dụ trong cùng cấu trúc `order`:
+When you need a fake implementation with deterministic rules, Spring Framework 6.2+ supports `@TestBean`. Unlike `@MockitoBean`, the bean instance is created by a **static factory method**. Example in the same `order` layout:
 
 ```java
 package com.example.shop.order;
@@ -390,35 +390,35 @@ class OrderWithFakeInventoryTests {
 }
 ```
 
-Factory method trong ví dụ cùng tên với field `inventory`, trả về interface tương thích. Đây là một fake cố định, có thể phù hợp cho nhiều trường hợp test dựa trên dữ liệu mẫu. Cũng như `@MockitoBean`, `@TestBean` mặc định có thể **tạo bean khi chưa có bean tương ứng**, còn tùy chọn `enforceOverride = true` chỉ nên dùng khi chắc chắn có bean thật trong context.
+In this example, the factory method matches the `inventory` field name and returns a compatible interface. This provides a reusable fake suitable for fixture-driven tests. Like `@MockitoBean`, `@TestBean` defaults to **creating a bean if none exists**, while `enforceOverride = true` should only be used when a real bean is guaranteed in context.
 
-Sự lựa chọn không phải “mock luôn tốt hơn fake” hay ngược lại. Mockito thuận tiện khi cần thay đổi response theo testcase và verify tương tác; fake giúp tập trung mô phỏng một tập quy tắc có thể lặp lại. Cả hai đều phải tôn trọng hợp đồng của API công khai.
+The choice is not "mocks are always better than fakes" or vice versa. Mockito excels when varying responses per test case and verifying calls; fakes help model repeatable rule sets cleanly. Both must honor the public API contract.
 
-## 9. Chẩn đoán lỗi khi thay dependency
+## 9. Diagnosing Dependency Replacement Errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to inspect | Resolution |
 | --- | --- | --- |
-| `UnsatisfiedDependencyException` với API từ module ngoài | Chưa cung cấp `@MockitoBean`, fake hoặc module thật không được nạp | Đặt mock đúng type trong lớp test module, hoặc chọn integration mode phù hợp |
-| `@MockitoBean` không biên dịch | Spring Framework/Spring Boot quá cũ hoặc sai import | Xem version; dùng `@MockBean` nếu stack cũ hỗ trợ |
-| Bean thật vẫn được gọi dù muốn mock | Mock sai type/name, inject nhầm bean, hoặc instance tạo thủ công ngoài Spring | Kiểm tra `@Qualifier`, nguồn bean và constructor injection |
-| Lỗi nhiều bean cùng type | Có nhiều candidate và không xác định bean cần thay | Dùng tên bean hoặc qualifier hợp lệ |
-| `enforceOverride = true` báo không có bean | Trong `STANDALONE`, bean ngoài module vốn không hiện diện | Bỏ enforce cho mock tạo mới, hoặc nạp bean thật nếu chủ đích test là thay thế |
-| Mock trả `false`, `null` hoặc 0 ngoài mong đợi | Mockito trả giá trị mặc định khi chưa stub | Thiết lập `given(...)` cho đúng tham số; kiểm tra lời gọi bằng `then(...)` |
-| Bài test xanh nhưng integration thực lỗi | Chỉ kiểm tra phản hồi giả định, chưa thử implementation thật | Thêm test `DIRECT_DEPENDENCIES`, contract test hoặc kiểm thử môi trường tích hợp |
-| Test phụ thuộc thứ tự hoặc flaky | Mock dùng chung ngoài cơ chế Spring Test, dữ liệu/side effect chưa cô lập | Mỗi test tự stub; cô lập fixture và tránh trạng thái static chia sẻ |
-| CI báo vi phạm ranh giới module | `order` gọi API nội bộ hoặc phụ thuộc bị cấm | Sửa kiến trúc và chạy `ApplicationModules.verify()`; mock không hợp thức hóa phụ thuộc |
+| `UnsatisfiedDependencyException` for external module API | Missing `@MockitoBean`, fake, or real module not loaded | Declare a mock of the exact type in the module test, or choose a suitable integration mode |
+| `@MockitoBean` fails to compile | Spring Framework / Spring Boot version is too old or wrong import | Check version; use `@MockBean` if supported by the older stack |
+| Real bean is still called instead of mock | Mocked wrong type/name, injected wrong bean, or manually instantiated outside Spring | Inspect `@Qualifier`, bean origin, and constructor injection |
+| Error with multiple beans of same type | Multiple candidates without specifying which bean to replace | Specify bean name or valid qualifier |
+| `enforceOverride = true` reports no bean found | In `STANDALONE`, external module bean is absent by design | Drop `enforceOverride` for newly created mocks, or load real bean if replacement is intended |
+| Mock unexpectedly returns `false`, `null`, or `0` | Mockito returns default values when unstubbed | Configure `given(...)` for exact arguments; verify calls with `then(...)` |
+| Tests pass yet real integration fails | Only tested simulated responses, not the real implementation | Add `DIRECT_DEPENDENCIES` tests, contract tests, or integration environment tests |
+| Order-dependent or flaky tests | Shared mock outside Spring Test lifecycle, unisolated data/side effects | Stub per test; isolate fixtures and avoid shared static state |
+| CI reports module boundary violation | `order` calls internal API or forbidden dependency | Fix architecture and run `ApplicationModules.verify()`; mocks never legalize invalid dependencies |
 
-Để kiểm tra phạm vi bootstrap, bật log Spring Modulith trong cấu hình test:
+To inspect bootstrap scope, enable Spring Modulith logging in test config:
 
 ```properties
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Đọc log về module mục tiêu và phạm vi scanning; dùng `ApplicationContext.getBeansOfType(...)` khi cần xác nhận bean thật/giả đã được đăng ký. Lưu ý kiểu mock do Mockito tạo có thể hiện diện dù implementation thật của module khác không nằm trong context.
+Read logs for target module and scanning scope; use `ApplicationContext.getBeansOfType(...)` when confirming whether real/mock beans were registered. Note that Mockito-created mock types can be present even when another module's real implementation is absent from the context.
 
-## 10. Mock và kiểm chứng kiến trúc trong CI
+## 10. Mocks and Architecture Verification in CI
 
-Một module test dùng mock có thể chạy xanh khi behavior của module đang thử đúng với response giả lập. Tuy vậy, nó **không** kiểm chứng toàn bộ các quy tắc phụ thuộc hay độ chính xác của implementation module ngoài. Nên có một bài test kiến trúc độc lập:
+A mock-based module test can pass whenever the module under test behaves properly for simulated responses. However, it **does not** verify all dependency rules or the correctness of external module implementations. Keep an independent architecture verification test:
 
 ```java
 package com.example.shop;
@@ -435,30 +435,30 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` phát hiện ràng buộc module bị vi phạm, ví dụ phụ thuộc vào package nội bộ không được công khai. `@ApplicationModuleTest` hiện cũng mặc định bật `verifyAutomatically = true`, nhưng bài test độc lập tạo **quality gate rõ ràng** dù pipeline chọn lọc chỉ chạy một số module test.
+`ApplicationModules.verify()` catches violated module constraints, such as depending on an unexposed internal package. `@ApplicationModuleTest` also defaults to `verifyAutomatically = true`, yet a dedicated test creates an **unmistakable quality gate** even if a pipeline selectively runs only a subset of module tests.
 
-Một chuỗi kiểm chứng CI cân bằng có thể gồm:
+A balanced CI verification chain can include:
 
-1. **Architecture test:** xác minh ranh giới `ApplicationModules` và quy tắc dependency.
-2. **Module integration test cô lập:** `STANDALONE` cùng `@MockitoBean` cho API module ngoài; kiểm tra nhánh nghiệp vụ, đối số gọi API và event phát ra.
-3. **Test implementation của module phụ thuộc:** xác minh logic `inventory`, repository và transaction thật với dữ liệu thử nghiệm.
-4. **Một số integration test xuyên module:** `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES` cho các luồng quan trọng; dùng database, broker/Testcontainers nếu cần.
+1. **Architecture tests:** verify `ApplicationModules` boundaries and dependency rules.
+2. **Isolated module integration tests:** `STANDALONE` with `@MockitoBean` for external module APIs; test business branches, API call arguments, and published events.
+3. **Dependent module implementation tests:** verify real `inventory` logic, repositories, and transactions against test data.
+4. **Selected cross-module integration tests:** `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` for critical flows, using databases, brokers/Testcontainers as needed.
 
-Với Maven/Gradle, các bài JUnit có thể chạy trong CI bằng `./mvnw test` hoặc `./gradlew test` tùy dự án. Nếu một bài kiểm tra ranh giới hoặc hành vi quan trọng thất bại, quality gate cần chặn build. **Không mở rộng toàn bộ module test để chữa lỗi bean thiếu** mà chưa xem nguyên nhân và phạm vi nghiệp vụ cần kiểm chứng.
+With Maven/Gradle, JUnit tests can run in CI via `./mvnw test` or `./gradlew test` depending on the project. If any critical boundary or behavioral check fails, the quality gate must fail the build. **Never widen every module test just to silence missing-bean errors** without inspecting root causes and intended test scope.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. Với đồ thị `order → inventory`, đặt test trong `com.example.shop.order`. Thử chạy `@ApplicationModuleTest` khi `OrderService` cần `InventoryAvailability` nhưng chưa khai báo mock. Đọc root cause lỗi khởi tạo context.
-2. Bổ sung `@MockitoBean InventoryAvailability`. Viết các testcase hàng có sẵn, hết hàng và dữ liệu đầu vào không hợp lệ; kiểm tra tương tác `available(sku, quantity)` và số event `OrderPlaced`.
-3. Thay `@MockitoBean` thành `@TestBean` cung cấp fake tồn kho; nhận xét khác biệt về stubbing và verification.
-4. Bật `@MockitoBean(enforceOverride = true)` trong test `STANDALONE`, rồi giải thích vì sao nó thất bại khi implementation nằm trong module ngoài không được nạp.
-5. Chạy `DIRECT_DEPENDENCIES` và bỏ mock để sử dụng implementation thật `InventoryAvailabilityService`; so sánh phạm vi test và lỗi có thể phát hiện.
-6. Cho một service `order` phụ thuộc vào class thuộc `inventory.internal`. Dù mock làm test chạy xanh, dùng `ApplicationModules.verify()` để kiểm tra tính hợp lệ của quan hệ đó.
-7. Bổ sung repository JPA cho `inventory`, dùng database test và giải thích loại lỗi nào bài mock ở `order` không thể bắt được.
+1. Given `order → inventory`, place a test in `com.example.shop.order`. Try running `@ApplicationModuleTest` when `OrderService` requires `InventoryAvailability` without declaring a mock. Read the context startup root cause.
+2. Add `@MockitoBean InventoryAvailability`. Write test cases for in-stock, out-of-stock, and invalid inputs; verify `available(sku, quantity)` interactions and `OrderPlaced` event count.
+3. Replace `@MockitoBean` with `@TestBean` providing an inventory fake; note differences in stubbing and verification.
+4. Enable `@MockitoBean(enforceOverride = true)` in a `STANDALONE` test, then explain why it fails when the implementation resides in an unloaded external module.
+5. Run `DIRECT_DEPENDENCIES` without the mock to use the real `InventoryAvailabilityService`; compare test scope and what defects each catches.
+6. Make an `order` service depend on a class inside `inventory.internal`. Even if mocking lets the test pass, run `ApplicationModules.verify()` to check whether that dependency is valid.
+7. Add a JPA repository to `inventory`, use a test database, and explain which kinds of defects an `order` mock test cannot catch.
 
-**Ghi nhớ:** “ReplaceWithMocks” là kỹ thuật **cung cấp mock tại ranh giới module**, không phải tên API Spring Modulith. Kết hợp `@ApplicationModuleTest` ở `STANDALONE` với `@MockitoBean` để kiểm tra hành vi của module mục tiêu mà không phải nạp implementation dependency ngoài. Chọn `DIRECT_DEPENDENCIES` hoặc các bài kiểm thử tích hợp riêng khi cần bean thật, và luôn dùng `ApplicationModules.verify()` cùng các quality gate CI để bảo vệ ranh giới kiến trúc.
+**Takeaway:** "ReplaceWithMocks" is the technique of **providing mocks at module boundaries**, not a Spring Modulith API name. Combine `@ApplicationModuleTest` in `STANDALONE` mode with `@MockitoBean` to test the target module's behavior without loading external dependency implementations. Choose `DIRECT_DEPENDENCIES` or dedicated integration tests when real beans are required, and always pair them with `ApplicationModules.verify()` and CI quality gates to protect architectural boundaries.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Integration Testing Application Modules, Dealing with Efferent Dependencies](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Javadoc — `ApplicationModuleTest`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)

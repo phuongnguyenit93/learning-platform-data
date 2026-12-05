@@ -1,33 +1,33 @@
-# Allowed dependency là whitelist hay tài liệu?
+# Is Allowed Dependency an Allowlist or Documentation?
 
-Trong Spring Modulith, `allowedDependencies` là **danh sách cho phép (allow-list) có thể được kiểm chứng**, không chỉ là ghi chú tài liệu. Khi một module khai báo danh sách này, `ApplicationModules.verify()` kiểm tra các phụ thuộc thực tế của module và báo lỗi nếu code tham chiếu sang module hoặc named interface chưa được cho phép.
+In Spring Modulith, `allowedDependencies` is a **verifiable allowlist**, not merely a documentation note. When a module declares this list, `ApplicationModules.verify()` inspects the module's actual dependencies and reports an error if code references a module or named interface that has not been permitted.
 
-Khai báo này mô tả chiều phụ thuộc đi ra từ module đang được cấu hình. Ví dụ, `inventory` khai báo được phép phụ thuộc vào `catalog` nghĩa là code bên trong `inventory` có thể sử dụng API được công bố của `catalog`. Nó không có nghĩa `catalog` được phép phụ thuộc ngược lại vào `inventory`. Allow-list này kiểm soát phụ thuộc tới các application module mà Spring Modulith nhận diện; thư viện bên ngoài hoặc code không thuộc application module không phải tên module để liệt kê ở đây.
+This declaration describes the outgoing dependency direction from the configured module. For example, `inventory` declaring permission to depend on `catalog` means code inside `inventory` can use `catalog`'s exposed API. It does not mean `catalog` is allowed to depend back on `inventory`. This allowlist controls dependencies on application modules recognized by Spring Modulith; external libraries or code outside any application module are not module names to be listed here.
 
-Bài học này thuộc chương **Allowed dependencies** của mô hình Spring Modulith. Sau khi học, bạn có thể phân biệt trách nhiệm của `allowedDependencies` với `@NamedInterface`, cấu hình allow-list cho module Java hoặc Kotlin, hiểu giá trị mặc định và kiểm chứng quy tắc bằng `ApplicationModules.verify()`.
+This lesson belongs to the **Allowed dependencies** chapter of the Spring Modulith model. After completing it, you will be able to distinguish the responsibility of `allowedDependencies` from `@NamedInterface`, configure allowlists for Java or Kotlin modules, understand default values, and verify the rules using `ApplicationModules.verify()`.
 
-## 1. `allowedDependencies` kiểm soát điều gì?
+## 1. What Does `allowedDependencies` Control?
 
-Spring Modulith nhận diện các application module từ cấu trúc package. Một module có package gốc và có thể có các package con. Theo quy tắc mặc định, package gốc là API package; các package con thường được xem là nội bộ, trừ khi chúng được công bố rõ ràng bằng named interface hoặc module được cấu hình theo chế độ mở.
+Spring Modulith discovers application modules from the package structure. A module has a root package and may have sub-packages. By default, the root package is the API package; sub-packages are typically considered internal unless they are explicitly exposed using a named interface or the module is configured in open mode.
 
-Có hai câu hỏi kiến trúc khác nhau:
+There are two distinct architectural questions:
 
-1. **Module đích công bố những package nào?** Module đích trả lời bằng `@NamedInterface` (hoặc API package gốc mặc định).
-2. **Module nguồn được phép phụ thuộc vào module/package nào?** Module nguồn trả lời bằng `@ApplicationModule(allowedDependencies = ...)`.
+1. **Which packages does the target module expose?** The target module answers with `@NamedInterface` (or the default root API package).
+2. **Which modules/packages is the source module allowed to depend on?** The source module answers with `@ApplicationModule(allowedDependencies = ...)`.
 
-Ví dụ, `pricing` công bố package `pricing.spi` bằng `@NamedInterface("spi")`. Module `checkout` chỉ cần sử dụng hợp đồng trong `pricing.spi`, không cần truy cập các type nội bộ của `pricing`.
+For example, `pricing` exposes the `pricing.spi` package using `@NamedInterface("spi")`. The `checkout` module only needs to use the contract in `pricing.spi` and does not need to access `pricing`'s internal types.
 
-| Cơ chế | Được khai báo ở đâu? | Vai trò |
+| Mechanism | Where is it declared? | Role |
 |---|---|---|
-| `@NamedInterface("spi")` | Package được module đích công bố | Đánh dấu package là một giao diện có tên mà module khác có thể tham chiếu. |
-| `@ApplicationModule(allowedDependencies = ...)` | Package gốc của module nguồn | Giới hạn các module hoặc named interface mà module nguồn được phép phụ thuộc. |
-| `ApplicationModules.verify()` | Bài kiểm tra kiến trúc | Phân tích code và kiểm tra các phụ thuộc có tuân thủ khai báo hay không. |
+| `@NamedInterface("spi")` | Package exposed by the target module | Marks the package as a named interface that other modules can reference. |
+| `@ApplicationModule(allowedDependencies = ...)` | Root package of the source module | Restricts which modules or named interfaces the source module is allowed to depend on. |
+| `ApplicationModules.verify()` | Architecture test | Analyzes code and checks whether dependencies comply with the declarations. |
 
-`allowedDependencies` không làm package nội bộ trở thành API. Danh sách này chỉ cho biết module nguồn được phép đi tới đâu; module đích vẫn phải công bố package cần dùng theo quy tắc của Spring Modulith.
+`allowedDependencies` does not turn an internal package into an API. This list only specifies where the source module is allowed to reach; the target module still must expose the needed package according to Spring Modulith rules.
 
-## 2. Khai báo allow-list
+## 2. Declaring an Allowlist
 
-Giả sử ứng dụng có các module sau:
+Suppose the application has the following modules:
 
 ```text
 com.acme.shop
@@ -47,11 +47,11 @@ com.acme.shop
         └── DefaultPricingEngine.java
 ```
 
-Module `checkout` cần gọi API gốc của `catalog` và hợp đồng `PricingPolicy` trong named interface `pricing.spi`. Nó không cần gọi trực tiếp `PricingService` hoặc `DefaultPricingEngine`.
+The `checkout` module needs to call `catalog`'s root API and the `PricingPolicy` contract in the `pricing.spi` named interface. It does not need to call `PricingService` or `DefaultPricingEngine` directly.
 
-### Với Java
+### With Java
 
-Đặt annotation trên `package-info.java` của package gốc `checkout`:
+Place the annotation on `package-info.java` of `checkout`'s root package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -63,11 +63,11 @@ Module `checkout` cần gọi API gốc của `catalog` và hợp đồng `Prici
 package com.acme.shop.checkout;
 ```
 
-Khai báo này cho phép code trong `checkout` phụ thuộc vào API package gốc của `catalog` và named interface `spi` của `pricing`. Các application module khác không nằm trong danh sách sẽ không được `checkout` tham chiếu trực tiếp, trừ các shared module được cấu hình riêng.
+This declaration allows code in `checkout` to depend on `catalog`'s root API package and `pricing`'s `spi` named interface. Other application modules not in the list must not be directly referenced by `checkout`, except for separately configured shared modules.
 
-### Với Kotlin
+### With Kotlin
 
-Kotlin không có `package-info.java`, vì vậy có thể đặt metadata trên một class trong package gốc của module:
+Kotlin does not have `package-info.java`, so metadata can be placed on a class in the module's root package:
 
 ```kotlin
 package com.acme.shop.checkout
@@ -85,50 +85,50 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ```
 
-Class `ModuleMetadata` phải nằm trong package gốc `com.acme.shop.checkout`. `@PackageInfo` cho Spring Modulith biết class này đại diện metadata của package; `@ApplicationModule` khai báo allow-list.
+The `ModuleMetadata` class must reside in the root package `com.acme.shop.checkout`. `@PackageInfo` tells Spring Modulith that this class represents package metadata; `@ApplicationModule` declares the allowlist.
 
-## 3. Cách đọc từng mục trong danh sách
+## 3. How to Read Each Entry in the List
 
-Mỗi phần tử của `allowedDependencies` có thể chỉ tên module hoặc chỉ rõ named interface của module đó.
+Each element of `allowedDependencies` can specify a module name or a specific named interface of that module.
 
-| Giá trị | Phạm vi được phép |
+| Value | Allowed Scope |
 |---|---|
-| `"catalog"` | API package gốc của module `catalog`. |
-| `"pricing :: spi"` | Named interface có tên `spi` của module `pricing`. |
-| `"pricing :: *"` | Tất cả named interface được khai báo của `pricing`, không bao gồm API package gốc. |
-| `"pricing :: **"` | API package gốc và tất cả named interface được khai báo của `pricing`. |
+| `"catalog"` | The root API package of the `catalog` module. |
+| `"pricing :: spi"` | The named interface named `spi` of the `pricing` module. |
+| `"pricing :: *"` | All declared named interfaces of `pricing`, excluding the root API package. |
+| `"pricing :: **"` | The root API package and all declared named interfaces of `pricing`. |
 
-Dấu `::` phân tách tên module và tên named interface. Tên module trong ví dụ là tên module logic do Spring Modulith nhận diện, không phải tên class hay tên bean Spring.
+The `::` separator divides the module name and the named interface name. The module name in the example is the logical module name recognized by Spring Modulith, not a class name or Spring bean name.
 
-Ví dụ, nếu `checkout` khai báo:
+For example, if `checkout` declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(allowedDependencies = "pricing :: spi")
 package com.acme.shop.checkout;
 ```
 
-thì `checkout` được phép dùng các type trong `pricing.spi`. Nó không được phép tham chiếu `PricingService` trong package gốc `pricing` chỉ vì package đó thuộc cùng module. Nếu cần cả API package gốc lẫn mọi named interface của `pricing`, dùng `pricing :: **`.
+then `checkout` is allowed to use types in `pricing.spi`. It is not allowed to reference `PricingService` in `pricing`'s root package just because that package belongs to the same module. If both the root API package and all named interfaces of `pricing` are needed, use `pricing :: **`.
 
-`*` và `**` có ý nghĩa khác nhau. `*` chỉ bao phủ các named interface; `**` bao phủ cả package gốc và các named interface. Chọn đúng phạm vi giúp danh sách phản ánh chính xác hợp đồng mà module nguồn cần dùng.
+`*` and `**` have different meanings. `*` covers only named interfaces; `**` covers both the root package and named interfaces. Choosing the right scope ensures the list accurately reflects the contracts the source module needs to use.
 
-## 4. Giá trị mặc định: bỏ thuộc tính khác với danh sách rỗng
+## 4. Default Value: Omitting the Attribute Differs from an Empty List
 
-Đây là điểm dễ gây nhầm lẫn khi đọc `@ApplicationModule`:
+This is a common point of confusion when reading `@ApplicationModule`:
 
-| Cách khai báo | Ý nghĩa |
+| Declaration | Meaning |
 |---|---|
-| Không khai báo `allowedDependencies` | Không áp dụng giới hạn allow-list từ thuộc tính này; module không bị giới hạn danh sách phụ thuộc theo cấu hình này. |
-| `allowedDependencies = {}` trong Java | Không cho phép phụ thuộc vào application module nào khác. |
-| `allowedDependencies = []` trong Kotlin | Tương đương danh sách rỗng: không cho phép phụ thuộc vào application module nào khác. |
-| `allowedDependencies = {"catalog"}` | Chỉ cho phép phụ thuộc vào API package gốc của `catalog` trong danh sách đã khai báo. |
+| `allowedDependencies` omitted | No allowlist restriction is applied from this attribute; the module is not restricted by this configuration. |
+| `allowedDependencies = {}` in Java | Does not allow dependencies on any other application module. |
+| `allowedDependencies = []` in Kotlin | Equivalent to an empty list: does not allow dependencies on any other application module. |
+| `allowedDependencies = {"catalog"}` | Only allows dependencies on `catalog`'s root API package in the declared list. |
 
-Vì vậy, không nên thêm `allowedDependencies` với một mảng rỗng nếu mục tiêu là giữ hành vi mặc định. Danh sách rỗng là một quy tắc chặt: module không được có phụ thuộc sang module khác.
+Therefore, do not add `allowedDependencies` with an empty array if the goal is to preserve default behavior. An empty list is a strict rule: the module must not have dependencies on other modules.
 
-Khi allow-list được khai báo, các shared module được cấu hình thông qua `Modulith`/`Modulithic` cũng được Spring Modulith cho phép. Hãy cân nhắc điều này khi giải thích kết quả kiểm tra trong dự án có khai báo shared modules.
+When an allowlist is declared, shared modules configured via `Modulith`/`Modulithic` are also allowed by Spring Modulith. Keep this in mind when interpreting verification results in projects that declare shared modules.
 
-## 5. Đây là whitelist được thực thi như thế nào?
+## 5. How Is This Allowlist Enforced?
 
-Annotation lưu quy tắc trong metadata của module. Việc phát hiện vi phạm diễn ra khi ứng dụng được phân tích và các quy tắc kiến trúc được chạy, thường trong một bài kiểm tra. Ví dụ Java:
+The annotation stores the rule in the module's metadata. Violation detection happens when the application is analyzed and architecture rules are executed, typically in a test. Java example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -143,7 +143,7 @@ class ModularityTests {
 }
 ```
 
-Với Kotlin:
+With Kotlin:
 
 ```kotlin
 import org.junit.jupiter.api.Test
@@ -158,19 +158,19 @@ class ModularityTests {
 }
 ```
 
-Khi chạy `verify()`, Spring Modulith kiểm tra nhiều quy tắc cấu trúc, bao gồm:
+When running `verify()`, Spring Modulith checks several structural rules, including:
 
-- Không có chu trình phụ thuộc ở cấp application module.
-- Module chỉ tham chiếu package API được công bố; tham chiếu package nội bộ của module khác sẽ bị phát hiện theo quy tắc tương ứng.
-- Nếu module khai báo `allowedDependencies`, các phụ thuộc phải nằm trong danh sách được phép.
+- No dependency cycles at the application module level.
+- Modules only reference exposed API packages; referencing internal packages of another module is caught by the corresponding rule.
+- If a module declares `allowedDependencies`, its dependencies must be in the allowed list.
 
-Nếu có vi phạm, `verify()` ném exception để bài kiểm tra thất bại. Nhờ vậy, thay đổi code làm phát sinh phụ thuộc ngoài ý muốn có thể bị phát hiện trong quy trình build/CI, miễn là bài kiểm tra kiến trúc được chạy trong quy trình đó.
+If there is a violation, `verify()` throws an exception so the test fails. As a result, code changes that introduce unintended dependencies can be caught during the build/CI pipeline, provided the architecture test is run in that pipeline.
 
-Điều này cũng cho thấy giới hạn của allow-list: annotation tự nó không chặn compiler, không cấu hình dependency injection và không phải cơ chế bảo mật lúc chạy. Nó mô tả quy tắc kiến trúc; bài kiểm tra Spring Modulith mới thực hiện việc xác minh quy tắc trên code.
+This also shows the limitation of the allowlist: the annotation by itself does not block the compiler, does not configure dependency injection, and is not a runtime security mechanism. It describes the architectural rule; the Spring Modulith test performs the verification against the code.
 
-## 6. Ví dụ về vi phạm
+## 6. Examples of Violations
 
-Giả sử `checkout` khai báo:
+Suppose `checkout` declares:
 
 ```kotlin
 @PackageInfo
@@ -178,36 +178,36 @@ Giả sử `checkout` khai báo:
 class ModuleMetadata
 ```
 
-Các trường hợp sau có kết quả khác nhau:
+The following cases have different outcomes:
 
-| Code trong `checkout` | Kết quả mong đợi | Lý do |
+| Code in `checkout` | Expected Outcome | Reason |
 |---|---|---|
-| Tham chiếu `catalog.ProductCatalog` | Hợp lệ | `catalog` nằm trong allow-list và type thuộc API package gốc. |
-| Tham chiếu `pricing.spi.PricingPolicy` | Hợp lệ | Named interface `pricing :: spi` đã được cho phép. |
-| Tham chiếu `pricing.internal.DefaultPricingEngine` | Vi phạm | Package `pricing.internal` là nội bộ, không được công bố. |
-| Tham chiếu API package gốc của module `shipping` | Vi phạm | `shipping` không có trong allow-list. |
-| Tham chiếu một named interface khác của `pricing` | Vi phạm | Chỉ `pricing :: spi` được cho phép; không có wildcard bao phủ các giao diện còn lại. |
+| References `catalog.ProductCatalog` | Valid | `catalog` is in the allowlist and the type belongs to the root API package. |
+| References `pricing.spi.PricingPolicy` | Valid | Named interface `pricing :: spi` has been allowed. |
+| References `pricing.internal.DefaultPricingEngine` | Violation | The `pricing.internal` package is internal and not exposed. |
+| References the root API package of the `shipping` module | Violation | `shipping` is not in the allowlist. |
+| References another named interface of `pricing` | Violation | Only `pricing :: spi` is allowed; no wildcard covers the remaining interfaces. |
 
-Khi gặp lỗi, hãy xác định module nguồn trong thông báo vi phạm, sau đó kiểm tra module đích, package chứa type bị tham chiếu và giá trị `allowedDependencies`. Nếu code thực sự cần một hợp đồng mới, hãy quyết định có nên công bố hợp đồng đó thành named interface và thêm đúng mục vào allow-list hay không.
+When encountering an error, identify the source module in the violation message, then inspect the target module, the package containing the referenced type, and the `allowedDependencies` value. If the code truly needs a new contract, decide whether that contract should be exposed as a named interface and add the appropriate entry to the allowlist.
 
-## 7. Quy trình thiết kế allow-list
+## 7. Process for Designing an Allowlist
 
-Khi một module cần sử dụng module khác, thực hiện theo thứ tự sau:
+When a module needs to use another module, follow this order:
 
-1. Xác định module nguồn đang tạo ra tham chiếu, ví dụ `checkout`.
-2. Xác định chính xác type mà module nguồn cần dùng và package chứa type đó.
-3. Kiểm tra package đích có phải API package gốc hoặc named interface đã công bố hay chưa.
-4. Khai báo module hoặc named interface tương ứng trong `allowedDependencies` của module nguồn.
-5. Chạy `ApplicationModules.verify()` để xác nhận toàn bộ cấu trúc tuân thủ quy tắc.
+1. Identify the source module creating the reference, e.g., `checkout`.
+2. Identify the exact type the source module needs to use and the package containing that type.
+3. Check whether the target package is a root API package or an exposed named interface.
+4. Declare the corresponding module or named interface in `allowedDependencies` of the source module.
+5. Run `ApplicationModules.verify()` to confirm the entire structure obeys the rules.
 
-Không thêm cả module vào allow-list chỉ vì một type nội bộ đang được tham chiếu. Trước tiên hãy xem type đó có thực sự là hợp đồng cần công bố hay không. Nếu đúng, đặt hợp đồng trong API package hoặc named interface phù hợp rồi cho phép đúng phạm vi cần thiết.
+Do not add an entire module to the allowlist just because an internal type is being referenced. First examine whether that type is actually a contract that should be exposed. If so, place the contract in an appropriate API package or named interface and then allow only the necessary scope.
 
-## 8. Ghi nhớ
+## 8. Takeaways
 
-`allowedDependencies` là allow-list tùy chọn ở cấp module nguồn. Khi được khai báo, nó giới hạn module nguồn có thể phụ thuộc vào module hoặc named interface nào; `ApplicationModules.verify()` kiểm tra các tham chiếu thực tế theo quy tắc đó. Bỏ thuộc tính nghĩa là không giới hạn bằng allow-list này, còn khai báo danh sách rỗng nghĩa là không cho phép phụ thuộc sang module khác. `@NamedInterface` vẫn giữ vai trò công bố API của module đích, còn `allowedDependencies` xác định module nguồn được phép sử dụng phần API nào.
+`allowedDependencies` is an optional allowlist at the source module level. When declared, it restricts which modules or named interfaces the source module may depend on; `ApplicationModules.verify()` checks actual references against that rule. Omitting the attribute means no restriction from this allowlist, while declaring an empty list means no dependencies on other modules are permitted. `@NamedInterface` retains the role of exposing the target module's API, while `allowedDependencies` specifies which part of the API the source module is allowed to use.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith – Fundamentals: Explicit Application Module Dependencies và Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith – Fundamentals: Explicit Application Module Dependencies and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith API – `ApplicationModule`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)

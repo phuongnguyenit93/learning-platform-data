@@ -1,44 +1,44 @@
-# Chẩn đoán sai endpoint, capability, cấu hình STDIO và quyền truy cập
+# Diagnosing Wrong Endpoints, Capabilities, STDIO Config, and Access Permissions
 
-Trong chương **Triển khai, vận hành và nâng cấp** thuộc module **SPRING_AI_MCP**, bài này trình bày quy trình tìm nguyên nhân khi **Spring AI MCP Client/Server** không kết nối được, kết nối được nhưng không thấy công cụ, công cụ không gọi được hoặc bị từ chối quyền. Trong hệ thống dùng **Model Context Protocol (MCP)**, `ChatClient` có thể lấy **tools, resources và prompts** qua MCP Client với transport `STDIO`, Streamable HTTP hay một transport/giao thức khác theo phiên bản. Lỗi có thể nằm ở **endpoint**, **capability/registration**, **process STDIO** hoặc **authentication/authorization** — bốn nguồn có triệu chứng tương tự nhưng cách sửa rất khác.
+Within the **Deployment, Operations, and Upgrades** chapter of the **SPRING_AI_MCP** module, this lesson presents a systematic diagnostic workflow for when a **Spring AI MCP Client/Server** fails to connect, connects without discovering tools, fails to invoke tools, or gets denied access. In systems using the **Model Context Protocol (MCP)**, `ChatClient` can consume **tools, resources, and prompts** via an MCP Client over `STDIO`, Streamable HTTP, or another version-dependent transport/protocol. Failures can originate in the **endpoint**, **capability/registration**, **STDIO process**, or **authentication/authorization**—four fault families with similar symptoms but completely different fixes.
 
-Bài dùng hệ thống minh họa: `orders-mcp` công bố `lookup_order` và `cancel_order`, còn `knowledge-mcp` công bố resource `kb://policy/cancellation` và prompt `summarize_policy`. Host Spring AI có `ChatClient` kết nối hai server, dùng tool callbacks để truy vấn/đề xuất hành động. Khi `orders-mcp` không hoạt động, kỹ sư cần biết lỗi xảy ra trước transport, trong negotiation, lúc khám phá tools, trong quá trình thực thi, hay tại backend, **không tự bật quyền quản trị hoặc retry thao tác có side effect**.
+This lesson uses an illustrative system: `orders-mcp` exposes `lookup_order` and `cancel_order`, while `knowledge-mcp` exposes the resource `kb://policy/cancellation` and the prompt `summarize_policy`. A Spring AI Host runs `ChatClient` connected to both servers, using tool callbacks to query or propose actions. When `orders-mcp` stops working, engineers must identify whether failure occurred before transport, during negotiation, during tool discovery, during execution, or at the backend—**without enabling admin privileges or retrying side-effecting operations**.
 
-> **Lưu ý phiên bản (28/11/2026):** Spring AI Reference 2.1 có cả MCP **legacy** (initialize handshake; có thể dùng stateful Streamable HTTP session) và MCP **2026-07-28 modern** (stateless, không `initialize`, khám phá bằng `server/discover`). Kết nối modern có thể được chọn bằng `protocol: MODERN` trong cấu hình client tương thích, và yêu cầu MCP Java SDK dòng 2.2.0 trở lên theo tài liệu Spring AI 2.1. Không được lấy ví dụ wire protocol của một phiên bản rồi gửi cho phiên bản khác. Các đoạn YAML/Java/Shell sau là mẫu có chú giải, cần kiểm dependency, config binding, endpoint thật và quyền trước khi dùng production. Nội dung được viết tại STEP 4; vòng Content QA chuyên môn thuộc STEP 6.
+> **Version Note (28/11/2026):** Spring AI Reference 2.1 covers both **legacy** MCP (initialize handshake; optional stateful Streamable HTTP sessions) and **2026-07-28 modern** MCP (stateless, no `initialize`, discovery via `server/discover`). Modern connections can be selected via `protocol: MODERN` in compatible client configs, requiring MCP Java SDK 2.2.0 or higher per Spring AI 2.1 docs. Never take wire-protocol examples from one era and send them to the other. The YAML/Java/Shell snippets below are annotated templates; verify exact dependencies, config bindings, real endpoints, and permissions before production use. This content was authored in STEP 4; technical Content QA belongs to STEP 6.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ luồng `ChatClient → ToolCallbackProvider → MCP Client → transport → MCP Server → backend`, định vị tầng lỗi.
-2. Phân biệt DNS/TCP/TLS failure, HTTP `404/405/406/415`, HTTP `401/403`, JSON-RPC `error`, và `CallToolResult.isError=true`.
-3. Xác minh `url`, `endpoint`, ingress rewrite, path prefix và protocol family; phát hiện `/mcp/mcp` khi đổi legacy sang modern.
-4. Biết tại sao legacy `initialize` không dùng với modern `server/discover` và ngược lại.
-5. Phân biệt protocol capability, danh mục `tools/list`/`resources/list`/`prompts/list` và các tool callbacks thực tế tại host.
-6. Chẩn đoán Spring AI annotation scanning, sync/async mismatch, converter, client toolcallback/filter/prefix.
-7. Cấu hình `STDIO command/args/env` đúng, kiểm executable, working directory, container user, stderr/stdout và process lifecycle.
-8. Nhận diện lỗi Windows `npx.cmd` cần wrapper `cmd.exe /c` khi launcher là Java `ProcessBuilder`.
-9. Xác thực đúng JWT issuer/audience/scopes, quyền theo tenant/đối tượng và phân biệt MCP session với user identity.
-10. Chạy probe/read-only integration test theo đúng transport mà không làm lộ token, làm hỏng session hoặc tạo side effect.
-11. Lập test matrix và runbook an toàn cho rollback/reconnect/upgrade.
-12. Đưa ra kết luận dựa trên **bằng chứng tại đúng tầng**, không suy đoán từ một dòng log.
+1. Trace the flow `ChatClient → ToolCallbackProvider → MCP Client → transport → MCP Server → backend` and isolate the failing layer.
+2. Distinguish DNS/TCP/TLS failures, HTTP `404/405/406/415`, HTTP `401/403`, JSON-RPC `error`, and `CallToolResult.isError=true`.
+3. Verify `url`, `endpoint`, ingress rewrites, path prefixes, and protocol families; catch `/mcp/mcp` bugs when migrating legacy to modern.
+4. Explain why legacy `initialize` does not work with modern `server/discover` and vice versa.
+5. Distinguish protocol capabilities, `tools/list`/`resources/list`/`prompts/list` catalogs, and actual host-side tool callbacks.
+6. Diagnose Spring AI annotation scanning, sync/async mismatches, converters, and client toolcallback/filters/prefixes.
+7. Configure `STDIO command/args/env` properly, checking executables, working directories, container users, stderr/stdout, and process lifecycles.
+8. Recognize Windows `npx.cmd` issues requiring a `cmd.exe /c` wrapper when launched via Java `ProcessBuilder`.
+9. Validate JWT issuer/audience/scopes and tenant/object permissions properly, distinguishing MCP sessions from user identities.
+10. Run probes and read-only integration tests per transport without leaking tokens, corrupting sessions, or causing side effects.
+11. Build a test matrix and safe runbook for rollbacks, reconnects, and upgrades.
+12. Base conclusions on **evidence at the right layer**, rather than guessing from a single log line.
 
-## 2. Bốn họ lỗi cần tách ngay từ đầu
+## 2. Four Fault Families to Separate Immediately
 
-| Họ lỗi | Triệu chứng ban đầu | Câu hỏi chẩn đoán | Không nên làm |
+| Fault Family | Initial Symptoms | Diagnostic Question | What NOT to Do |
 |---|---|---|---|
-| **Endpoint/transport** | 404, connect refused, TLS error, 405 | Client gửi request tới **đâu**, đúng method/transport chưa? | Tăng timeout vô hạn hoặc đổi port đoán mò |
-| **Capability/contract** | Method not found, tools list trống, tool alias biến mất | Server có công bố, đăng ký và host có expose tính năng không? | Bật toàn bộ capability không kiểm quyền |
-| **STDIO/process** | Spawn error, EOF, timeout initialize, JSON parse error | Process có chạy, stdout có sạch, runtime/env đúng không? | Trộn stderr vào stdout hoặc spawn lặp |
-| **Authentication/authorization** | 401, 403, domain ACCESS_DENIED | Token đúng resource, role/scope/tenant/object đủ không? | Dùng token admin hoặc `isAdmin=true` để bypass |
+| **Endpoint/transport** | 404, connection refused, TLS error, 405 | **Where** is the Client sending requests, and are method/transport right? | Crank up timeouts forever or guess ports |
+| **Capability/contract** | Method not found, empty tools list, missing tool alias | Did the Server advertise and register it, and does the host expose it? | Enable all capabilities without permission checks |
+| **STDIO/process** | Spawn error, EOF, initialize timeout, JSON parse error | Is the process running, stdout clean, and runtime/env correct? | Merge stderr into stdout or spawn in a loop |
+| **Authentication/authorization** | 401, 403, domain `ACCESS_DENIED` | Does the token match the resource, with sufficient role/scope/tenant/object rights? | Use an admin token or `isAdmin=true` to bypass |
 
-**Không dùng một nhánh `catch(Exception)` chung rồi kết luận “MCP server unavailable”.** Hãy ghi thêm `connectionName`, `protocolFamily`, `transport`, `stage`, `errorKind` và correlation ID đã che thông tin nhạy cảm.
+**Never wrap everything in one generic `catch(Exception)` and log `"MCP server unavailable"`.** Always record sanitized `connectionName`, `protocolFamily`, `transport`, `stage`, `errorKind`, and a correlation ID.
 
-### 2.1. Bản đồ dữ liệu và lỗi
+### 2.1. Data and Error Map
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> H[Spring AI Host]
+    U[User] --> H[Spring AI Host]
     H --> CC[ChatClient / model]
     CC --> CB[ToolCallbackProvider]
     CB --> MC[MCP Client]
@@ -57,40 +57,40 @@ flowchart LR
     B -.-> E4[Business / dependency errors]
 ```
 
-### 2.2. Bằng chứng cần có
+### 2.2. Required Evidence
 
-| Vị trí | Chứng cứ tốt | Không đủ chứng minh |
+| Location | Strong Evidence | Insufficient Proof |
 |---|---|---|
-| Host | ToolCallback names, model ToolCall, invocation count | Chỉ câu trả lời của ChatClient |
-| Client | Effective URL/transport/protocol version, list result | Server config khai có tool |
-| HTTP ingress | Route, method, headers đã che token, trace/status | `GET /` trả 200 |
-| STDIO | PID, exit code, stderr, stdout protocol frames | Process in ra `Started` |
-| MCP protocol | Legacy initialize hoặc modern discover result, methods | Port TCP mở |
-| Registry | Tools/resources/prompts list và schema | Capability flag được bật |
-| Security | JWT validation và policy decision | Có chuỗi bearer trong config |
-| Backend | Authorized result, mutation count/operation state | HTTP 200 đơn thuần |
+| Host | `ToolCallback` names, model `ToolCall`, invocation counts | Only `ChatClient`'s text reply |
+| Client | Effective URL/transport/protocol version, list result | Server config claiming a tool exists |
+| HTTP ingress | Route, method, token-redacted headers, trace/status | `GET /` returning 200 |
+| STDIO | PID, exit code, stderr, stdout protocol frames | Process printing `Started` |
+| MCP protocol | Legacy `initialize` or modern `discover` result, methods | Open TCP port |
+| Registry | Tools/resources/prompts lists and schemas | Capability flag enabled |
+| Security | JWT validation and policy decision | Presence of a bearer string in config |
+| Backend | Authorized result, mutation count/operation state | Bare HTTP 200 |
 
-## 3. Legacy và modern: đầu tiên phải biết mình đang nói giao thức nào
+## 3. Legacy vs. Modern: Know Which Protocol You Speak First
 
-Một URL `/mcp` và một JAR Spring AI **không đủ** để suy ra protocol revision. Theo Spring AI 2.1, hai đường đang cùng tồn tại:
+A `/mcp` URL and a Spring AI JAR are **not enough** to infer protocol revision. Per Spring AI 2.1, two tracks coexist:
 
-| Đặc điểm | Legacy MCP | MCP 2026-07-28 modern |
+| Feature | Legacy MCP | MCP 2026-07-28 Modern |
 |---|---|---|
-| Khởi tạo | `initialize`, tiếp đó `notifications/initialized` theo contract | **Không initialize** |
-| Khám phá | Server capabilities từ handshake, sau đó các `*/list` | `server/discover` và list methods |
-| Session | Legacy Streamable HTTP có thể có `Mcp-Session-Id` | Stateless, không legacy session |
-| HTTP | Streamable HTTP POST và một số hành vi GET/stream theo version | POST-only, JSON hoặc stream ngắn hạn |
-| Client context | Legacy session/exchange | Version/capabilities trong mỗi request `_meta` |
-| Optional input | Legacy sampling/elicitation mechanisms theo version | Multi-round-trip `InputRequiredResult` và `requestState` |
-| Updates | Legacy change notifications | `subscriptions/listen` khi được hỗ trợ |
-| Spring AI client config | `protocol` mặc định thường là `LEGACY` | `protocol: MODERN` khi kết nối hỗ trợ |
-| SDK | Dependency phù hợp với legacy revision | MCP Java SDK 2.2.0+ theo Spring AI 2.1 |
+| Initialization | `initialize`, followed by `notifications/initialized` per contract | **No `initialize`** |
+| Discovery | Server capabilities from handshake, then `*/list` | `server/discover` and list methods |
+| Session | Legacy Streamable HTTP may carry `Mcp-Session-Id` | Stateless, no legacy session |
+| HTTP | Streamable HTTP POST plus version-dependent GET/stream behaviors | POST-only, JSON or short-lived streams |
+| Client context | Legacy session/exchange | Version/capabilities inside each request's `_meta` |
+| Optional input | Legacy sampling/elicitation mechanisms per version | Multi-round-trip `InputRequiredResult` and `requestState` |
+| Updates | Legacy change notifications | `subscriptions/listen` when supported |
+| Spring AI client config | `protocol` typically defaults to `LEGACY` | `protocol: MODERN` when connection supports it |
+| SDK | Dependency matching legacy revision | MCP Java SDK 2.2.0+ per Spring AI 2.1 |
 
-**Nếu server modern và client legacy:** thử gửi `initialize` lại nhiều lần không giải quyết được. **Nếu server legacy và client modern:** `server/discover` có thể không tồn tại. Các lỗi đó là **incompatibility**, không phải do thiếu quyền hay thiếu công cụ.
+**If the server is modern and the client is legacy:** retrying `initialize` repeatedly will not help. **If the server is legacy and the client is modern:** `server/discover` may not exist. Those failures are **protocol incompatibilities**, not missing permissions or missing tools.
 
-### 3.1. Kiểm định version trước khi sửa
+### 3.1. Verify Versions Before Editing Anything
 
-Ghi các trường vào ticket chẩn đoán:
+Record these fields in your diagnostic ticket:
 
 ```text
 Spring Boot version:          <locked>
@@ -106,38 +106,38 @@ Observed method:             initialize | server/discover | tools/list
 Observed status/error:       <normalized>
 ```
 
-Đây là **mẫu vận hành** do ứng dụng đặt ra, không phải một Spring AI API. Với modern STDIO, vẫn phải dùng SDK/client tương thích; với legacy SSE, không dùng cấu hình Streamable HTTP `endpoint` như thể chúng giống hệt.
+This is an **application operational template**, not a Spring AI API. For modern STDIO, you still need a compatible SDK/client; for legacy SSE, do not apply Streamable HTTP `endpoint` settings as if they were identical.
 
-### 3.2. Capability không có nghĩa quyền
+### 3.2. Capabilities Are Not Permissions
 
-Legacy server nói có `tools` chỉ cho biết nó hỗ trợ cơ chế tools; người dùng vẫn có thể bị chặn `tools/call`. Modern `server/discover` có thể nêu capability nhưng không làm access token tự có scope. **Authentication, capability discovery, tool registration và per-object authorization là bốn phép kiểm độc lập.**
+A legacy server advertising `tools` merely states it supports the tools mechanism; a user can still be blocked from `tools/call`. Modern `server/discover` can advertise capabilities without granting scopes to an access token. **Authentication, capability discovery, tool registration, and per-object authorization are four independent checks.**
 
-## 4. Endpoint: chẩn đoán URL, path, method, proxy và HTTP status
+## 4. Endpoints: Diagnosing URLs, Paths, Methods, Proxies, and HTTP Statuses
 
-### 4.1. Ma trận HTTP responses
+### 4.1. HTTP Response Matrix
 
-| Dấu hiệu | Nghi ngờ | Kiểm tiếp |
+| Signal | Suspect | Next Check |
 |---|---|---|
-| DNS NXDOMAIN | Sai hostname/Kubernetes namespace | DNS/service discovery |
-| Connection refused | Port sai, listener chưa mở | Pod readiness, targetPort, firewall |
-| TLS hostname mismatch | Certificate/SNI/trust chain | Endpoint identity; **không tắt TLS verify** |
-| `404` | Route không tồn tại **hoặc** legacy session bị mất theo contract | Effective URL, session, ingress rewrite |
-| `405` | Method sai, ví dụ GET tới modern POST-only | Dùng POST theo đúng giao thức |
-| `406` | `Accept` không hợp lệ | JSON/SSE response negotiation |
-| `415` | `Content-Type` sai | JSON body và content type phù hợp |
-| `400` | Sai request/header/protocol | Server ingress logs/JSON-RPC body |
-| `401` | Token không có/không hợp lệ | `WWW-Authenticate`, exp/iss/aud |
-| `403` | Không đủ scope/role/tenant, Origin policy | Audit điểm từ chối |
-| `429` | Rate limit | Quota và `Retry-After` |
-| `502/503/504` | Reverse proxy/upstream | Critical path, backend health |
-| `200` + JSON-RPC `error` | RPC xử lý được nhưng trả lỗi protocol | `error.code` và method |
+| DNS `NXDOMAIN` | Wrong hostname / Kubernetes namespace | DNS / service discovery |
+| Connection refused | Wrong port, listener not bound | Pod readiness, `targetPort`, firewall |
+| TLS hostname mismatch | Certificate / SNI / trust chain | Endpoint identity; **never disable TLS verification** |
+| `404` | Missing route **or** expired legacy session per contract | Effective URL, session, ingress rewrite |
+| `405` | Wrong HTTP method, e.g., GET on modern POST-only | Use POST per protocol |
+| `406` | Invalid `Accept` header | JSON/SSE response negotiation |
+| `415` | Wrong `Content-Type` | JSON body and proper content type |
+| `400` | Malformed request/header/protocol | Server ingress logs / JSON-RPC body |
+| `401` | Missing or invalid token | `WWW-Authenticate`, `exp`/`iss`/`aud` |
+| `403` | Insufficient scope/role/tenant, or Origin policy | Audit exact denial point |
+| `429` | Rate limit | Quotas and `Retry-After` |
+| `502/503/504` | Reverse proxy / upstream | Critical path, backend health |
+| `200` + JSON-RPC `error` | RPC reached server but failed protocol check | `error.code` and method |
 | `200` + result `isError=true` | Tool execution failure | Domain code, business outcome |
 
-Một `404` khi mở `GET /mcp` trong browser **không chứng minh `POST /mcp` sai**. Ngược lại, `/actuator/health` trả 200 chỉ nói health endpoint còn hoạt động; không chứng minh MCP `tools/list` hoặc `tools/call` đã sẵn sàng.
+Seeing a `404` when opening `GET /mcp` in a browser **does not prove `POST /mcp` is broken**. Conversely, `/actuator/health` returning 200 only says the health endpoint is up—it does not prove MCP `tools/list` or `tools/call` is ready.
 
-### 4.2. Spring AI Streamable HTTP client — base URL và endpoint
+### 4.2. Spring AI Streamable HTTP Client — Base URL and Endpoint
 
-Ví dụ connection legacy với server ở `https://orders-mcp.example.internal/mcp`:
+Legacy connection example for a server at `https://orders-mcp.example.internal/mcp`:
 
 ```yaml
 spring:
@@ -154,11 +154,11 @@ spring:
               endpoint: /mcp
 ```
 
-Các property trên thuộc Spring AI MCP Client Starter tài liệu hóa ở dòng 2.1. `url` là base URL, `endpoint` là suffix mặc định thường `/mcp`; ingress/prefix có thể làm endpoint thật khác. Trước khi đổi config, lấy request target được SDK tạo **thực tế**.
+These properties belong to the Spring AI MCP Client Starter documented in 2.1. `url` is the base URL, and `endpoint` is the suffix defaulting typically to `/mcp`; ingress prefixes may change the actual endpoint. Before changing config, inspect the **actual** request target produced by the SDK.
 
-### 4.3. Lỗi nổi bật sau nâng cấp: `/mcp/mcp`
+### 4.3. Prominent Post-Upgrade Bug: `/mcp/mcp`
 
-Một cấu hình legacy trước đó có thể dùng:
+An older legacy config may have used:
 
 ```yaml
 spring:
@@ -171,7 +171,7 @@ spring:
               url: https://orders-mcp.example.internal/mcp
 ```
 
-Trong một số legacy JDK transport, endpoint được **resolve against URL**, nên cách viết này có thể hoạt động. Đổi sang modern và giữ URL cũ:
+In some legacy JDK transports, `endpoint` was **resolved against the URL**, so this could work. Switching to modern while keeping the old URL:
 
 ```yaml
 spring:
@@ -183,12 +183,12 @@ spring:
             orders:
               url: https://orders-mcp.example.internal/mcp
               protocol: MODERN
-              # endpoint mặc định: /mcp
+              # default endpoint: /mcp
 ```
 
-Modern **append** `endpoint` vào base URL: effective path có thể thành `/mcp/mcp`. Kết quả thường là 404, dù server modern hoạt động bình thường ở `/mcp`.
+Modern **appends** `endpoint` onto the base URL: the effective path can become `/mcp/mcp`. The result is typically 404, even though the modern server works fine at `/mcp`.
 
-**Sửa modern khi endpoint thật ở /mcp:**
+**Modern fix when the real endpoint is `/mcp`:**
 
 ```yaml
 spring:
@@ -203,11 +203,11 @@ spring:
               protocol: MODERN
 ```
 
-Nếu reverse proxy route là `/api/mcp`, modern có thể dùng base `https://host/api` và endpoint `/mcp`. Không tự tin ghép URL bằng string, hãy test đúng SDK và xem log effective target đã che secrets.
+If a reverse proxy routes `/api/mcp`, modern can use base `https://host/api` and endpoint `/mcp`. Never rely on mental string concatenation—test with the real SDK and inspect secret-redacted effective target logs.
 
-### 4.4. Server-side Spring AI config phải tương ứng transport
+### 4.4. Server-Side Spring AI Config Must Match the Transport
 
-Ví dụ legacy Streamable HTTP server WebMVC/WebFlux:
+Legacy WebMVC/WebFlux Streamable HTTP server example:
 
 ```yaml
 spring:
@@ -219,7 +219,7 @@ spring:
         protocol: STREAMABLE
 ```
 
-Ví dụ server modern:
+Modern server example:
 
 ```yaml
 spring:
@@ -233,15 +233,15 @@ spring:
           mcp-endpoint: /mcp
 ```
 
-Cần starter server HTTP tương ứng (WebMVC/WebFlux) và SDK có hỗ trợ; `spring.ai.mcp.server.modern.mcp-endpoint` là cấu hình **HTTP**, không dùng cho STDIO. Một app Spring MVC không mặc nhiên biến thành WebFlux chỉ vì thêm dependency khác.
+You need the matching HTTP server starter (WebMVC/WebFlux) and SDK support; `spring.ai.mcp.server.modern.mcp-endpoint` is an **HTTP** setting, unused by STDIO. A Spring MVC app does not magically become WebFlux merely by adding another dependency.
 
-### 4.5. Probe HTTP đúng ý nghĩa
+### 4.5. Meaningful HTTP Probing
 
-Với legacy MCP Server hỗ trợ protocol version thử nghiệm `2025-11-25`, có thể kiểm route/handshake bằng:
+For a legacy MCP Server supporting test protocol version `2025-11-25`, you can probe the route/handshake with:
 
 ```bash
-# Chỉ chạy trên môi trường TEST được phép, dùng token thử nghiệm.
-# Không bật --trace hoặc in Authorization header ra log.
+# Run ONLY against an authorized TEST environment using a test token.
+# Never enable --trace or print Authorization headers into logs.
 curl --silent --show-error --include \
   --request POST "$MCP_BASE_URL/mcp" \
   --header "Authorization: Bearer $MCP_ACCESS_TOKEN" \
@@ -262,58 +262,58 @@ curl --silent --show-error --include \
   }'
 ```
 
-Đây là **probe legacy**; không dùng nguyên mẫu với modern. Server stateful legacy có thể cấp session ID và yêu cầu tiếp tục lifecycle bằng `notifications/initialized`; một request `curl` riêng lẻ chưa đủ để xác minh toàn session. Version trong payload phải thuộc danh sách server hỗ trợ thực.
+This is a **legacy probe**; do not send it verbatim to a modern server. A stateful legacy server may issue a session ID and expect `notifications/initialized` next; a single `curl` does not verify the full session lifecycle. The `protocolVersion` in the payload must be one the server actually supports.
 
-**Modern:** dùng client test/SDK đúng revision để gọi `server/discover` cùng `_meta` hợp lệ; không gửi `initialize`. Modern là POST-only và không có `Mcp-Session-Id` theo kiểu legacy. Không tự bịa request schema hiện đại nếu chưa khóa SDK.
+**Modern:** use a revision-compatible test client/SDK to call `server/discover` with valid `_meta`; do not send `initialize`. Modern is POST-only with no legacy `Mcp-Session-Id`. Never fabricate modern request schemas before pinning the SDK.
 
 ```text
-Probe modern:
-  1. Xác định URL effective và protocol=MODERN
-  2. Dùng MCP client/inspector tương thích phiên bản 2026-07-28
-  3. Gọi server/discover -> capabilities
-  4. Khám phá tools/list, resources/list, prompts/list nếu được hỗ trợ
-  5. Gọi một tool READ-ONLY được cấp quyền
-  6. Kiểm identity, timeout, response shape, không lộ token
+Modern probe:
+  1. Confirm effective URL and protocol=MODERN
+  2. Use a 2026-07-28-compatible MCP client/inspector
+  3. Call server/discover -> capabilities
+  4. Discover tools/list, resources/list, prompts/list if supported
+  5. Invoke one authorized READ-ONLY tool
+  6. Verify identity, timeout, response shape, zero leaked tokens
 ```
 
-Không dùng `curl -I` (HEAD) để kết luận POST không hoạt động; không gọi tool có side effect làm health probe.
+Never run `curl -I` (HEAD) to conclude POST is broken; never invoke a side-effecting tool as a health probe.
 
-## 5. Capability: từ server registry tới ChatClient tool callbacks
+## 5. Capabilities: From Server Registry to `ChatClient` Tool Callbacks
 
 ```mermaid
 flowchart TD
-    A[Transport kết nối được] --> B{Đúng legacy initialize / modern discover?}
-    B -- Không --> B1[Fix protocol family và SDK]
-    B -- Có --> C{Capability được công bố?}
-    C -- Không --> C1[Feature disabled/unsupported]
-    C -- Có --> D{List method có items?}
-    D -- Không --> D1[Registration/scanner/type/identity]
-    D -- Có --> E{Client callback integration enabled?}
-    E -- Không --> E1[toolcallback.enabled / filter]
-    E -- Có --> F{Alias đúng connection?}
-    F -- Không --> F1[Prefix/collision/registry]
-    F -- Có --> G{Tool call được cho phép?}
-    G -- Không --> G1[AuthZ/schema/business]
-    G -- Có --> H[Tool callable]
+    A[Transport connects] --> B{Legacy initialize or modern discover OK?}
+    B -- No --> B1[Fix protocol family and SDK]
+    B -- Yes --> C{Capability advertised?}
+    C -- No --> C1[Feature disabled/unsupported]
+    C -- Yes --> D{List method returns items?}
+    D -- No --> D1[Registration/scanner/type/identity]
+    D -- Yes --> E{Client callback integration enabled?}
+    E -- No --> E1[toolcallback.enabled / filter]
+    E -- Yes --> F{Alias mapped to right connection?}
+    F -- No --> F1[Prefix/collision/registry]
+    F -- Yes --> G{Tool call permitted?}
+    G -- No --> G1[AuthZ/schema/business]
+    G -- Yes --> H[Tool callable]
 ```
 
-### 5.1. Capabilities khác danh mục cụ thể
+### 5.1. Capabilities Differ from Actual Catalog Items
 
-- Server có `tools` capability chưa chắc `tools/list` có item.
-- Server có `resources` chưa chắc một URI cụ thể đọc được.
-- Server có `prompts` chưa chắc prompt `summarize_policy` đã đăng ký.
-- `tools/list` trống không chứng minh server không có resources/prompts.
-- `ToolCallbackProvider` có thể chỉ đưa **tools** vào ChatClient; resources/prompts cần tích hợp riêng theo workflow.
-- Tool danh mục có thể bị lọc theo identity; **không dùng quyền admin để cố bù capability không tồn tại**.
+- Advertising the `tools` capability does not guarantee `tools/list` is non-empty.
+- Advertising `resources` does not guarantee any specific URI is readable.
+- Advertising `prompts` does not guarantee `summarize_policy` is registered.
+- An empty `tools/list` does not prove the server lacks resources or prompts.
+- `ToolCallbackProvider` may only inject **tools** into `ChatClient`; resources and prompts need separate workflow integration.
+- Catalogs may be filtered by identity; **never grant admin rights to compensate for a missing capability**.
 
-### 5.2. Registration trên Spring AI MCP Server
+### 5.2. Registration on a Spring AI MCP Server
 
-Spring AI hỗ trợ các đường đăng ký tùy phiên bản:
-- `@McpTool`/`@McpResource`/`@McpPrompt`/`@McpComplete` qua annotation scanner.
-- `ToolCallback` hoặc `ToolCallbackProvider` beans được converter thành MCP tools.
-- Low-level MCP SDK feature specifications được đăng ký theo sync/async contract.
+Depending on version, Spring AI supports registration via:
+- `@McpTool`/`@McpResource`/`@McpPrompt`/`@McpComplete` through the annotation scanner.
+- `ToolCallback` or `ToolCallbackProvider` beans converted into MCP tools.
+- Low-level MCP SDK feature specifications registered under sync/async contracts.
 
-Kiểm các công tắc:
+Check the switches:
 
 ```yaml
 spring:
@@ -330,42 +330,42 @@ spring:
         tool-callback-converter: true
 ```
 
-**Mẫu chỉ minh họa danh sách property**, không phải yêu cầu bật hết tính năng trong production. Nếu `tool-callback-converter=false`, các `ToolCallback` beans không tự thành MCP tools nhưng `@McpTool` vẫn có thể đăng ký qua annotation scanner. Nếu `annotation-scanner.enabled=false`, annotation-based handlers không tự được quét. Chỉ thay một property sau khi xác minh đường đăng ký thực của app.
+**This snippet only illustrates available properties**, not a mandate to enable everything in production. With `tool-callback-converter=false`, `ToolCallback` beans will not convert into MCP tools, though `@McpTool` can still register via the annotation scanner. With `annotation-scanner.enabled=false`, annotation-based handlers are skipped. Change a property only after confirming your app's registration mechanism.
 
-### 5.3. Sync/Async mismatch
+### 5.3. Sync/Async Mismatch
 
-Server `type: SYNC` đăng ký handler sync, `type: ASYNC` đăng ký handler async theo SDK tương ứng. Một handler không cùng loại có thể bị bỏ qua, dẫn tới `tools/list` trống dù bean tồn tại. Kiểm startup warnings, return types, annotations và server type; không tự đổi toàn server sang ASYNC mà không xét lifecycle/backpressure.
+`type: SYNC` servers register sync handlers, while `type: ASYNC` servers register async handlers per SDK. Mismatched handlers may be silently skipped, yielding an empty `tools/list` even though the bean exists. Inspect startup warnings, return types, annotations, and server type; never switch the whole server to `ASYNC` without reviewing lifecycle and backpressure.
 
-### 5.4. Client-side callback filter
+### 5.4. Client-Side Callback Filters
 
-Nếu MCP Client đã list đúng tools nhưng `ChatClient` báo thiếu:
-- `spring.ai.mcp.client.enabled=false`?
-- `spring.ai.mcp.client.toolcallback.enabled=false`?
-- `McpToolFilter` có loại hết tools không?
-- Tool prefix generator có tạo alias như `orders_search` thay `search`?
-- `ChatClient` đang inject đúng `ToolCallbackProvider`?
-- Có nhiều connections trùng tên tool không?
-- Provider vẫn giữ callbacks stale sau server restart/deploy không?
-- Model không chọn tool dù callback tồn tại không?
+If the MCP Client lists tools properly yet `ChatClient` reports them missing:
+- Is `spring.ai.mcp.client.enabled=false`?
+- Is `spring.ai.mcp.client.toolcallback.enabled=false`?
+- Is `McpToolFilter` filtering out every tool?
+- Did a tool prefix generator produce `orders_search` instead of `search`?
+- Is `ChatClient` wired to the right `ToolCallbackProvider`?
+- Do multiple connections share colliding tool names?
+- Is the provider clinging to stale callbacks after a server restart/deploy?
+- Did the model simply choose not to invoke the tool despite valid callbacks?
 
-**Phải tách “callback không có” và “model không chọn callback”.** Một integration test với scripted ChatModel cố tình tạo ToolCall, kết hợp backend invocation count, sẽ chứng minh đường thật.
+**Separate "callback missing" from "model didn't pick callback".** An integration test using a scripted `ChatModel` that forces a `ToolCall`, paired with backend invocation counts, proves the exact path.
 
-### 5.5. Nhiều server cùng tool name
+### 5.5. Multiple Servers Sharing a Tool Name
 
-`orders-mcp` và `knowledge-mcp` đều có `search`. Alias host `orders_search` có thể khác raw MCP `tools/call.params.name="search"`. Test mapping:
-1. Alias model-facing đúng server.
-2. Raw name gửi đúng connection.
-3. Backend của server còn lại không nhận request.
-4. Tool filter và prefix vẫn đúng sau restart.
-5. Không tự chuyển sang server khác chỉ vì tool trùng tên.
+Both `orders-mcp` and `knowledge-mcp` expose `search`. The host alias `orders_search` differs from raw MCP `tools/call.params.name="search"`. Test the mapping:
+1. Model-facing alias maps to the intended server.
+2. Raw tool name reaches the right connection.
+3. The other server's backend receives zero calls.
+4. Tool filters and prefixes stay accurate after restarts.
+5. Never fail over to another server solely because a tool name matches.
 
-**Tool name, serverInfo.name và callback alias không tự xác thực endpoint hoặc cấp quyền.**
+**Tool names, `serverInfo.name`, and callback aliases neither authenticate endpoints nor grant permissions.**
 
-## 6. STDIO: cấu hình đúng client, process và protocol
+## 6. STDIO: Configuring Client, Process, and Protocol Properly
 
-`STDIO` dùng `stdin/stdout` giữa MCP Client và child process do host khởi tạo. Không có URL `/mcp` hoặc HTTP status trên chính pipe, nên dùng runbook HTTP để tìm STDIO `404` là sai tầng.
+`STDIO` communicates over `stdin/stdout` between the MCP Client and a host-launched child process. There is no `/mcp` URL or HTTP status on the pipe itself, so following an HTTP runbook to hunt an STDIO `404` targets the wrong layer.
 
-### 6.1. Cấu hình Spring AI client STDIO
+### 6.1. Spring AI Client STDIO Configuration
 
 ```yaml
 spring:
@@ -387,9 +387,9 @@ spring:
                 ORDERS_API_URL: https://orders-api.example.internal
 ```
 
-Các phần tử `args` phải đúng thứ tự khi truyền cho Java ProcessBuilder. Trong container, executable `java` phải có trong PATH của **service process** hoặc dùng absolute executable; file JAR phải tồn tại và người dùng process có quyền đọc. Đừng gộp toàn command string thành một phần tử `args` khi SDK đang dùng ProcessBuilder.
+Elements in `args` must follow the exact order expected by Java `ProcessBuilder`. Inside containers, `java` must sit on the **service process** `PATH` or use an absolute path; the JAR must exist and be readable by the service user. Never collapse an entire command string into one `args` entry when the SDK invokes `ProcessBuilder`.
 
-### 6.2. Cấu hình server STDIO
+### 6.2. Server STDIO Configuration
 
 ```yaml
 spring:
@@ -403,11 +403,11 @@ spring:
         type: SYNC
 ```
 
-Server dùng starter `spring-ai-starter-mcp-server` phù hợp. `banner-mode: "off"` chỉ tắt banner, **không chuyển log ứng dụng sang stderr**. Cấu hình logging riêng sao cho stdout chỉ dành cho MCP protocol. Với modern STDIO trên Spring AI 2.1/SDK tương thích, có thể thêm `protocol: MODERN`; không áp dụng legacy `initialize` cho modern.
+The server uses the matching `spring-ai-starter-mcp-server`. `banner-mode: "off"` disables only the banner—it **does not redirect application logs to stderr**. Configure logging separately so stdout serves strictly the MCP protocol. For modern STDIO on compatible Spring AI 2.1/SDK versions, add `protocol: MODERN`; never send legacy `initialize` to modern mode.
 
-### 6.3. STDIO JSON configuration
+### 6.3. STDIO JSON Configuration
 
-Spring AI Client Starter có `servers-configuration`:
+The Spring AI Client Starter supports `servers-configuration`:
 
 ```yaml
 spring:
@@ -418,7 +418,7 @@ spring:
           servers-configuration: classpath:mcp-servers.json
 ```
 
-Một file JSON **do project tự quản lý** có cấu trúc:
+A project-managed JSON file has the structure:
 
 ```json
 {
@@ -434,11 +434,11 @@ Một file JSON **do project tự quản lý** có cấu trúc:
 }
 ```
 
-Không commit bearer token/API key thực trong JSON hoặc `application.yml`. Inject secrets từ secret store/service environment được bảo vệ; giới hạn quyền file và khả năng đọc từ process khác.
+Never commit real bearer tokens or API keys inside JSON or `application.yml`. Inject secrets from protected secret stores/service environments, and lock down file permissions against other processes.
 
-### 6.4. Windows npx.cmd và wrapper cmd.exe
+### 6.4. Windows `npx.cmd` and `cmd.exe` Wrapper
 
-Trên Windows, các lệnh `npx`/`npm` thường là batch file `.cmd`. Java `ProcessBuilder` có thể không thực thi batch trực tiếp; đường được tài liệu Spring AI đề cập là wrapper:
+On Windows, commands like `npx`/`npm` are `.cmd` batch scripts. Java `ProcessBuilder` may fail executing batch files directly; Spring AI documentation notes using a wrapper:
 
 ```json
 {
@@ -457,28 +457,28 @@ Trên Windows, các lệnh `npx`/`npm` thường là batch file `.cmd`. Java `Pr
 }
 ```
 
-`@example/mcp-server` chỉ là tên minh họa, **không phải package được xác minh**. Production phải khóa package/runtime và kiểm supply chain; không cho model tùy ý lựa chọn executable. Linux/macOS có thể gọi executable trực tiếp nếu PATH/permissions đúng.
+`@example/mcp-server` is an illustrative name, **not a verified package**. Production must pin packages/runtimes and verify supply-chain integrity; never let the model pick arbitrary executables. Linux/macOS can invoke executables directly when `PATH` and permissions allow.
 
-### 6.5. Environment và working directory
+### 6.5. Environment and Working Directory
 
-Lệnh chạy trên laptop nhưng fail trong container thường do:
-- `PATH`, `JAVA_HOME`, `NODE_PATH` khác.
-- Service account không có quyền execute/read thư mục.
-- Relative path dựa vào working directory của IDE.
-- JAR/script chưa được copy vào image, volume mount sai.
-- Runtime version khác (class file version / Node engine).
-- Secret/env chưa inject.
-- File/CA certificates missing.
-- Script yêu cầu TTY/interactive input.
-- Process crash sau khi gọi backend.
+Commands working on a laptop yet failing inside a container usually trace back to:
+- Different `PATH`, `JAVA_HOME`, or `NODE_PATH`.
+- Service account lacking execute/read permissions on directories.
+- Relative paths relying on the IDE's working directory.
+- Missing JAR/script in the image or misconfigured volume mounts.
+- Runtime version mismatches (Java class file version / Node engine).
+- Missing injected secrets/env vars.
+- Missing files or CA certificates.
+- Scripts prompting for TTY/interactive input.
+- Process crashing when calling downstream backends.
 
-Chỉ log tên biến env được phép, executable basename, sanitized args, exit code và working directory không nhạy cảm. **Không in secret values**, không chuyển toàn bộ stderr sang stdout.
+Log only allowed env variable names, executable basenames, sanitized args, exit codes, and non-sensitive working directories. **Never print secret values**, and never merge `stderr` into `stdout`.
 
-## 7. STDIO stdout/stderr và framing
+## 7. STDIO `stdout`/`stderr` and Framing
 
-### 7.1. Lỗi Spring Boot startup logs làm hỏng protocol
+### 7.1. Spring Boot Startup Logs Corrupting the Protocol
 
-Một stdout chứa:
+A `stdout` stream containing:
 
 ```text
 :: Spring Boot ::
@@ -486,16 +486,16 @@ Starting orders-mcp...
 {"jsonrpc":"2.0","id":1,"result":{}}
 ```
 
-không phải luồng MCP sạch nếu transport mong đợi JSON-RPC frames. Client có thể báo parse error/timeout ngay cả khi process “Started”. Quy tắc:
+is not a clean MCP stream when the transport expects JSON-RPC frames. Clients report parse errors or timeouts even though the process logged `"Started"`. Rules:
 
-- Stdout: chỉ MCP protocol writer.
-- Stderr: diagnostics/logging đã che PII.
-- Disable banner nếu nó ra stdout.
-- Không `System.out.println("debug")` trong tool handlers.
-- Không redirect stderr vào stdout.
-- Kiểm stdout **bằng client/inspector nói đúng protocol**, không chỉ nhìn text.
+- `stdout`: strictly the MCP protocol writer.
+- `stderr`: PII-redacted diagnostics and logs.
+- Disable the banner if it writes to `stdout`.
+- Never put `System.out.println("debug")` inside tool handlers.
+- Never redirect `stderr` into `stdout`.
+- Test `stdout` **using a protocol-speaking client/inspector**, not just by eyeballing text.
 
-### 7.2. Logback appender stderr minh họa
+### 7.2. Illustrative Logback `stderr` Appender
 
 ```xml
 <configuration>
@@ -511,94 +511,94 @@ không phải luồng MCP sạch nếu transport mong đợi JSON-RPC frames. Cl
 </configuration>
 ```
 
-Đoạn XML là **mẫu cho cấu hình logging của project**, không phải một file worker được tạo. Nếu starter/SDK đã có redirect riêng cho STDIO, xác nhận không tạo appender chồng lên nhau hoặc làm hỏng framing.
+This XML is a **project logging template**, not an extra worker file to create. If your starter/SDK already redirects STDIO logging, confirm you are not creating duplicate appenders or breaking framing.
 
-### 7.3. Bảng chẩn đoán process
+### 7.3. Process Diagnostic Table
 
-| Triệu chứng | Điểm cần kiểm |
+| Symptom | Where to Check |
 |---|---|
-| Spawn error / file not found | Executable, PATH, shell wrapper, JAR path |
-| Permission denied | Unix file mode, container OS account, mount permissions |
-| Exit code ≠ 0 ngay khi chạy | stderr, classpath, config binding, dependency version |
-| Initialize/discover timeout | Process chờ input, stdout corruption, protocol mismatch |
-| JSON parse error | Banner/log lẫn stdout hoặc incomplete frame |
-| EOF/broken pipe | Process thoát hoặc pipe bị đóng |
-| Chạy local được, deploy không | Working directory, secrets, sandbox, runtime |
-| Process chạy nhưng tools/list trống | Registration/capability, không phải lỗi spawn |
-| Tool báo không có quyền | Backend/API/OS rights; không mặc định lỗi STDIO framing |
-| Retry/restart tạo nhiều processes | Thiếu lifecycle cleanup, backoff, single-flight |
+| Spawn error / file not found | Executable, `PATH`, shell wrapper, JAR path |
+| Permission denied | Unix file modes, container OS account, mount permissions |
+| Non-zero exit code immediately | `stderr`, classpath, config binding, dependency versions |
+| Initialize/discover timeout | Process blocking for input, `stdout` corruption, protocol mismatch |
+| JSON parse error | Banner/logs in `stdout` or truncated frame |
+| EOF / broken pipe | Process exited or pipe closed |
+| Works locally, fails deployed | Working directory, secrets, sandbox, runtime |
+| Process runs yet `tools/list` empty | Registration/capabilities, not a spawn failure |
+| Tool returns permission denied | Backend/API/OS rights; do not assume STDIO framing bug |
+| Retry/restart spawns many processes | Missing lifecycle cleanup, backoff, or single-flight control |
 
-### 7.4. Phân luồng kiểm tra
+### 7.4. Check Flowchart
 
 ```mermaid
 flowchart TD
-    A[STDIO failed] --> B{Spawn process OK?}
+    A[STDIO failed] --> B{Process spawned OK?}
     B -- No --> C[Command / PATH / OS shell / permission]
     B -- Yes --> D{Process alive?}
     D -- No --> E[Exit code + stderr + env]
-    D -- Yes --> F{Stdout protocol sạch?}
+    D -- Yes --> F{Stdout protocol clean?}
     F -- No --> G[Banner/log framing]
-    F -- Yes --> H{Đúng handshake/discover?}
+    F -- Yes --> H{Handshake/discover OK?}
     H -- No --> I[SDK / version mismatch]
-    H -- Yes --> J{tools/list đúng?}
+    H -- Yes --> J{tools/list accurate?}
     J -- No --> K[Registration/capabilities/filters]
     J -- Yes --> L{tools/call OK?}
     L -- No --> M[Schema/AuthZ/backend]
     L -- Yes --> N[Ready]
 ```
 
-Một process STDIO được khởi động thủ công và đứng yên chờ stdin có thể **hoàn toàn đúng**. Muốn kiểm readiness phải gửi MCP message theo contract; “không in lời chào” không chứng minh process treo.
+An STDIO process started manually and sitting silently waiting on `stdin` may be **working perfectly**. Verify readiness by sending protocol-compliant MCP messages; "printing no greeting" does not prove the process hung.
 
-## 8. Quyền truy cập: không sửa 401/403 bằng cách bỏ security
+## 8. Access Permissions: Never Fix 401/403 by Dropping Security
 
-Tài liệu Spring AI 2.1 lưu ý rằng MCP HTTP server transports có endpoint **không tự được bảo vệ** chỉ vì dùng server starter. Cần Spring Security hoặc lớp security tương đương, kiểm `Origin` chống DNS rebinding và xác thực token; localhost cũng không mặc nhiên an toàn trước browser/network threats.
+Spring AI 2.1 documentation notes that HTTP MCP server transport endpoints are **not automatically secured** merely by adding the server starter. You must configure Spring Security or an equivalent security layer, validate `Origin` against DNS rebinding, and verify tokens; even `localhost` is not automatically safe from browser/network attacks.
 
-### 8.1. Bảng lỗi quyền
+### 8.1. Permission Error Table
 
-| Dấu hiệu | Lớp | Hướng xử lý |
+| Signal | Layer | Remediation |
 |---|---|---|
-| HTTP 401 thiếu token | AuthN | OAuth flow đúng protected resource |
-| Token hết hạn/sai chữ ký/sai issuer | AuthN | Reacquire đúng cách, không in token |
-| JWT đúng chữ ký nhưng sai `aud` | Resource validation | Token đúng MCP audience |
-| HTTP 403 thiếu scope | AuthZ | Xin quyền hợp lệ, không tự nâng scope |
-| Role đúng nhưng tenant khác | Object-level AuthZ | Deny; không lộ dữ liệu |
-| Tool có trong list nhưng call bị deny | Per-tool AuthZ | Kiểm policy tại handler/backend |
-| Resource URI đã biết nhưng đọc bị deny | Per-resource AuthZ | Không coi URI là permission |
-| Capability absent | Protocol | Không sửa bằng admin token |
-| Origin bị proxy từ chối | Transport security | Xem Origin allowlist, không tắt bừa |
-| STDIO đọc file bị Permission denied | OS/process | Service account và file ACL |
+| HTTP 401 missing token | AuthN | Run proper OAuth flow for the protected resource |
+| Expired/invalid-signature/wrong-issuer token | AuthN | Reacquire cleanly; never log tokens |
+| Valid JWT signature yet wrong `aud` | Resource validation | Obtain token scoped to MCP audience |
+| HTTP 403 missing scope | AuthZ | Request proper scope; never self-elevate |
+| Valid role yet wrong tenant | Object-level AuthZ | Deny without leaking existence |
+| Tool visible in list yet call denied | Per-tool AuthZ | Check policy in handler/backend |
+| Resource URI known yet read denied | Per-resource AuthZ | Never treat URI knowledge as permission |
+| Capability absent | Protocol | Never fix with an admin token |
+| `Origin` rejected by proxy | Transport security | Inspect `Origin` allowlist; never disable blindly |
+| STDIO file read `Permission denied` | OS / process | Fix service account and file ACLs |
 
-Một domain authorization failure có thể trả `CallToolResult.isError=true` trong JSON-RPC result qua HTTP 200. **Đừng bắt buộc mọi domain deny phải là HTTP 403** nếu adapter dùng tool-level error hợp lệ. Đừng nhầm HTTP `200` với nghiệp vụ thành công.
+A domain authorization failure may return `CallToolResult.isError=true` inside a JSON-RPC result over HTTP 200. **Do not force every domain denial to be HTTP 403** if your adapter uses valid tool-level errors. Never confuse HTTP `200` with business success.
 
-### 8.2. Audience binding và token passthrough
+### 8.2. Audience Binding and Token Passthrough
 
-Token dành cho `https://orders-api.example.internal` không tự phù hợp với MCP protected resource `https://orders-mcp.example.internal/mcp`. Nếu MCP Server gọi downstream API cần token/delegation/service identity theo chính sách, **không chuyển nguyên token MCP sang Orders API** trừ khi đó là một ủy quyền hợp lệ và đúng audience.
+A token issued for `https://orders-api.example.internal` is not valid for the MCP protected resource `https://orders-mcp.example.internal/mcp`. When the MCP Server calls a downstream API requiring delegation or service identity, **never blindly pass the inbound MCP token to the Orders API** unless valid delegation yields the right audience.
 
-Không đưa bearer token vào `tools/call.arguments`, model prompt, `ToolContext` hoặc `_meta`. Scope/role/tenant **từ lời model tự tạo** không phải authority.
+Never place bearer tokens inside `tools/call.arguments`, model prompts, `ToolContext`, or `_meta`. Scopes, roles, or tenants **generated by the model** carry zero authority.
 
-### 8.3. Session legacy dùng chung nhiều người dùng
+### 8.3. Legacy Sessions Shared Across Multiple Users
 
-Spring AI auto-configured legacy MCP Client thường là application-scoped singleton theo connection, một protocol session có thể được dùng chung. Nếu server lọc tool discovery theo principal hoặc lưu state theo session, danh sách có thể phản ánh danh tính của lần khởi tạo thay vì user hiện tại.
+Spring AI auto-configured legacy MCP Clients are often application-scoped singletons per connection, meaning one protocol session may be shared. If the server filters tool discovery by principal or caches session state, lists may reflect the initializer's identity rather than the current user.
 
-Bởi vậy cần test:
-- Hai users khác tenant không nhìn thấy dữ liệu/capabilities nhau.
-- Per-request HTTP token được truyền đúng nếu SDK hỗ trợ.
-- Server kiểm authorization **trên từng tools/call**, không chỉ initialize.
-- Khi cần per-user/per-tenant session, quản lý client lifecycle riêng; không chỉ gắn `tenantId` vào session metadata.
+Therefore test:
+- Two users from different tenants never see each other's data or capabilities.
+- Per-request HTTP tokens propagate properly when supported by the SDK.
+- Server enforces authorization **on every `tools/call`**, not only at `initialize`.
+- When per-user/per-tenant sessions are needed, manage separate client lifecycles rather than tagging `tenantId` onto shared session metadata.
 
-**Modern protocol stateless** có `client-scope=PER_REQUEST` theo Spring AI 2.1 cho client modern; không có nghĩa được bỏ kiểm quyền, chỉ làm ranh giới caller khác legacy.
+**Stateless modern protocol** supports `client-scope=PER_REQUEST` per Spring AI 2.1 for modern clients; that changes caller isolation boundaries compared to legacy, without removing authorization checks.
 
-### 8.4. STDIO security không phải HTTP security
+### 8.4. STDIO Security Is Not HTTP Security
 
-STDIO process được host spawn và có identity hệ điều hành. Không có HTTP `401/403` tại pipe giữa host và process. Nhưng process có thể:
-- Bị OS cấm đọc file.
-- Bị downstream Orders API từ chối HTTP 401/403.
-- Không có quyền trên tenant/object dù có service token.
-- Bị sandbox chặn executable/network.
+An STDIO process is spawned by the host and runs under an OS identity. There is no HTTP `401/403` across the host–process pipe. Yet the process can still:
+- Be blocked by OS file permissions.
+- Receive HTTP 401/403 from the downstream Orders API.
+- Lack tenant/object authorization despite holding a valid service token.
+- Be blocked by sandbox executable/network rules.
 
-Không dùng service-admin token để “sửa” quyền theo đối tượng; nếu app phục vụ nhiều users phải có principal delegation đáng tin, không để model gửi `isAdmin=true`.
+Never "fix" object permissions with a service-admin token; multi-user apps require trusted principal delegation rather than letting the model pass `isAdmin=true`.
 
-### 8.5. ToolContext, _meta và serverInfo không phải quyền
+### 8.5. `ToolContext`, `_meta`, and `serverInfo` Are Not Credentials
 
 ```json
 {
@@ -620,31 +620,30 @@ Không dùng service-admin token để “sửa” quyền theo đối tượng;
 }
 ```
 
-MCP Server phải từ chối nếu caller thực thuộc tenant-a nhưng `DH-2001` thuộc tenant-b. `ToolContextToMcpMetaConverter` chỉ là phương thức truyền metadata, **không biến dữ liệu đó thành principal đã xác thực**. `Mcp-Session-Id` và `serverInfo.name` cũng không thay credential/endpoint identity.
+The MCP Server must reject this if the verified caller belongs to `tenant-a` while `DH-2001` belongs to `tenant-b`. `ToolContextToMcpMetaConverter` merely carries metadata—it **never turns that data into an authenticated principal**. `Mcp-Session-Id` and `serverInfo.name` likewise never substitute for credentials or endpoint identity.
 
+## 9. Three-Question Sequential Troubleshooting Runbook
 
-## 9. Runbook xử lý theo ba câu hỏi liên tiếp
+**Question 1: Did the transport deliver the request to the right server?** If not, fix the endpoint, STDIO process, or TLS first; do not touch tool registration yet.
 
-**Câu hỏi 1: Transport có đưa request đến đúng server không?** Nếu không, sửa endpoint/STDIO process/TLS trước; chưa cần can thiệp tool registration.
+**Question 2: Do server and client agree on protocol, capabilities, and catalog?** If not, fix SDK/version mismatches, handler registration, or filters. An empty `tools/list` after `initialize`/`discover` is completely different from connection refused.
 
-**Câu hỏi 2: Server và client có thống nhất protocol, capability và danh mục không?** Nếu không, sửa SDK/version/handler registration/filter. Một `tools/list` trống sau initialize/discover là vấn đề khác với connection refused.
-
-**Câu hỏi 3: Caller có được phép thực hiện hành động trên tài nguyên cụ thể không?** Nếu không, kiểm token/scope/tenant/object policy, không dùng khả năng của model để bypass.
+**Question 3: Is the caller authorized to perform this action on this specific resource?** If not, fix tokens, scopes, tenants, and object policies—never use model capabilities to bypass checks.
 
 ```mermaid
 flowchart TD
-    A[User thấy MCP lỗi] --> B{Transport tới đúng endpoint/process?}
-    B -- Không --> C[Endpoint, TLS, ingress, STDIO spawn/pipe]
-    B -- Có --> D{Protocol negotiation/discovery đạt?}
-    D -- Không --> E[LEGACY vs MODERN, SDK, headers/method]
-    D -- Có --> F{Server list có tool/resource/prompt?}
-    F -- Không --> G[Capability, scanner, bean, server type]
-    F -- Có --> H{Host callback đúng alias/connection?}
-    H -- Không --> I[toolcallback.enabled, filter, prefix, catalog]
-    H -- Có --> J{Call bị từ chối?}
-    J -- Có --> K[JWT, scope, tenant, object policy, schema]
-    J -- Không --> L[Kiểm backend business result và latency]
-    C --> R[Fix một yếu tố + retest]
+    A[User sees MCP error] --> B{Transport reaches right endpoint/process?}
+    B -- No --> C[Endpoint, TLS, ingress, STDIO spawn/pipe]
+    B -- Yes --> D{Protocol negotiation/discovery succeeds?}
+    D -- No --> E[LEGACY vs MODERN, SDK, headers/method]
+    D -- Yes --> F{Server lists tool/resource/prompt?}
+    F -- No --> G[Capability, scanner, bean, server type]
+    F -- Yes --> H{Host callback matches alias/connection?}
+    H -- No --> I[toolcallback.enabled, filter, prefix, catalog]
+    H -- Yes --> J{Call denied?}
+    J -- Yes --> K[JWT, scope, tenant, object policy, schema]
+    J -- No --> L[Check backend business result and latency]
+    C --> R[Fix one variable + retest]
     E --> R
     G --> R
     I --> R
@@ -653,28 +652,28 @@ flowchart TD
     R --> V[Regression test + evidence]
 ```
 
-### 9.1. Phân biệt sự cố lúc startup và sự cố sau vài giờ
+### 9.1. Distinguishing Startup Failures from Runtime Drift Hours Later
 
-| Sự kiện | Giả thuyết | Thông tin nên lưu |
+| Event | Hypothesis | Evidence to Capture |
 |---|---|---|
-| Không thể tạo client lúc khởi động | Config/path/version/network | Effective config, startup error |
-| Client sẵn sàng lúc startup nhưng sau đó 404 | HTTP session legacy mất, route deploy đổi | Session lifecycle, deployment events |
-| Catalog tool đổi sau deploy | Handler registration/schema drift | List snapshot, schema fingerprints |
-| Chỉ một user bị 403 | Role/scope/tenant/object | Caller identity, policy revision |
-| Nhiều user đều bị 401 sau token rotation | Issuer/JWKS/audience config | Token validation error category |
-| STDIO process chết khi gọi tool | Process crash/OS resource | PID, exit code, stderr |
-| Model không chọn tool dù callbacks có | Model/tool-selection behavior | Assistant tool call trace, prompt/options |
-| Side-effect tool timeout rồi restart | Outcome chưa xác minh | Operation ID/idempotency/reconciliation |
+| Client fails to build at startup | Config, path, version, or network | Effective config, startup error |
+| Client healthy at startup then hits 404 later | Legacy HTTP session lost or deploy altered route | Session lifecycle, deployment events |
+| Tool catalog changes after deploy | Handler registration or schema drift | List snapshots, schema fingerprints |
+| Only one user gets 403 | Role, scope, tenant, or object policy | Caller identity, policy revision |
+| Many users get 401 after token rotation | Issuer, JWKS, or audience config | Token validation error category |
+| STDIO process dies during tool call | Process crash or OS resource cap | PID, exit code, `stderr` |
+| Model skips tool despite valid callbacks | Model tool-selection behavior | Assistant tool-call trace, prompt/options |
+| Side-effecting tool times out then restarts | Unverified outcome | Operation ID, idempotency, reconciliation |
 
-**Không chạy stress test, đóng process hoặc gửi hành động nhạy cảm vào production chỉ để chẩn đoán** nếu không có kế hoạch/ủy quyền vận hành. Ưu tiên diagnostics không phá hủy và tools read-only.
+**Never run stress tests, kill processes, or fire sensitive mutations in production just to diagnose** without operational authorization and a plan. Prefer non-destructive diagnostics and read-only tools.
 
-## 10. Snapshot cấu hình hiệu lực và nguồn cấu hình
+## 10. Effective Configuration Snapshots and Property Sources
 
-Trong Spring Boot, giá trị property cuối có thể đến từ application YAML, environment variables, profile, command-line args, config server, container secrets hoặc overrides.
+In Spring Boot, final property values may originate from application YAML, environment variables, profiles, CLI arguments, config servers, container secrets, or overrides.
 
-### 10.1. Thông tin cần xác minh thay vì in toàn bộ environment
+### 10.1. What to Inspect Instead of Dumping the Full Environment
 
-Tạo một **configuration manifest đã loại bí mật** khi startup:
+Emit a **secret-redacted configuration manifest** at startup:
 
 ```json
 {
@@ -694,41 +693,41 @@ Tạo một **configuration manifest đã loại bí mật** khi startup:
 }
 ```
 
-Đây là **schema sự kiện do ứng dụng tự đặt**, không phải JSON chuẩn MCP. Log các trường có ích để sửa routing nhưng tránh token, user identity, query string có secret, nội dung prompt hoặc raw arguments.
+This is an **application-defined event schema**, not standard MCP JSON. Log fields helpful for debugging routing while excluding tokens, user identities, secret-bearing query strings, prompts, and raw arguments.
 
-### 10.2. Những lỗi cấu hình thường gặp
+### 10.2. Frequent Configuration Mistakes
 
-- Biến môi trường đặt sai tên/hệ phân cấp property.
-- Profile `prod` không được kích hoạt nên lấy endpoint test.
-- URL có dấu slash đôi, context prefix hoặc `/mcp` trùng.
-- Dùng `spring.ai.mcp.client.sse.connections` trong khi server bật Streamable HTTP.
-- Client `protocol: MODERN` trỏ vào legacy server.
-- Server `protocol: MODERN` nhưng client dùng legacy initialize.
-- Client `toolcallback.enabled=false` trong deployment mới.
-- MCP starter client/server chưa nằm trên classpath hoặc bị auto-configuration exclusion.
-- `spring.ai.mcp.server.type=ASYNC` nhưng chỉ có sync handlers.
-- STDIO config dùng relative path phụ thuộc IDE.
-- File JSON servers-configuration không có trên classpath thực của JAR/container.
-- Dùng `url` đã có `/mcp` cùng modern endpoint mặc định `/mcp`.
-- Cấu hình token cho đúng user nhưng audience là downstream Orders API, không phải MCP resource.
-- Origin validation chặn browser/localhost request; không phải thiếu capability.
+- Misnamed environment variables or broken property hierarchy.
+- `prod` profile inactive, causing test endpoints to be used.
+- Double slashes, context prefixes, or duplicated `/mcp` in URLs.
+- Using `spring.ai.mcp.client.sse.connections` while the server runs Streamable HTTP.
+- Client `protocol: MODERN` pointing at a legacy server.
+- Server `protocol: MODERN` while the client runs legacy `initialize`.
+- Client `toolcallback.enabled=false` in a new deployment.
+- MCP client/server starter missing from classpath or excluded by auto-configuration.
+- `spring.ai.mcp.server.type=ASYNC` with only sync handlers defined.
+- STDIO config relying on IDE-dependent relative paths.
+- `servers-configuration` JSON missing from the runtime JAR/container classpath.
+- Combining a `url` ending in `/mcp` with modern's default `/mcp` endpoint.
+- Issuing a valid user token whose audience is the downstream Orders API rather than the MCP resource.
+- `Origin` validation blocking browser/localhost requests mistaken for a missing capability.
 
-### 10.3. Không phơi toàn bộ Actuator/env ra bên ngoài
+### 10.3. Never Expose Raw Actuator `/env` Externally
 
-`/actuator/env` và `/actuator/configprops` có thể giúp xác định property nguồn, nhưng:
-- Chỉ dùng khi endpoint có quyền, mạng và sanitization phù hợp.
-- Không expose công khai các endpoints nhạy cảm.
-- Không copy raw dump vào issue/chat.
-- Không tắt sanitization để tìm token.
-- Nếu nghi override, so **giá trị không nhạy cảm** như protocol, endpoint, enabled flag và connection alias.
+`/actuator/env` and `/actuator/configprops` can pinpoint property sources, provided:
+- Endpoints are protected by strict auth, network rules, and sanitization.
+- Sensitive endpoints are never exposed publicly.
+- Raw dumps are never pasted into issues or chat.
+- Sanitization is never disabled to hunt for tokens.
+- When suspecting overrides, compare **non-sensitive values** such as protocol, endpoint, enabled flags, and connection aliases.
 
-Một file application.yml “đúng” trên Git **không chứng minh** deployment đang chạy với cùng effective properties.
+A "correct" `application.yml` in Git **does not prove** the deployed process runs with those exact effective properties.
 
-## 11. Ví dụ bảo vệ MCP HTTP Server bằng Spring Security
+## 11. Securing an HTTP MCP Server with Spring Security
 
-**Mục tiêu:** endpoint POST của MCP phải yêu cầu bearer token hợp lệ; domain handler tiếp tục kiểm quyền từng tool/resource/tenant. Server Boot Starter **không tự bảo vệ endpoint**.
+**Goal:** the MCP POST endpoint must require a valid bearer token; domain handlers then enforce per-tool, per-resource, and per-tenant authorization. The Server Boot Starter **does not secure endpoints automatically**.
 
-### 11.1. Cấu hình tham khảo cho một HTTP bearer-only MCP endpoint
+### 11.1. Reference Setup for a Bearer-Only HTTP MCP Endpoint
 
 ```java
 package example.mcp.security;
@@ -757,14 +756,14 @@ public class McpHttpSecurityConfiguration {
 }
 ```
 
-**Giới hạn:**
-- Ví dụ minh họa **Spring Security Servlet/WebMVC** trên endpoint `/mcp` với **bearer-only, stateless API**; khi dùng WebFlux phải dùng `SecurityWebFilterChain`/reactive security.
-- Việc bỏ CSRF cho một endpoint bearer-only stateless cần được **security review**; nếu endpoint có cookie/browser authentication, không sao chép cấu hình này.
-- Phải cấu hình `JwtDecoder`/issuer/audience thực. Một `.authenticated()` không tự kiểm **orders.read**, tenant hay ACL của `DH-1001`.
-- Nếu dùng ingress prefix/path khác, filter matcher phải bảo vệ **mọi route thực**. Test POST, GET/stream và các endpoint/paths tương ứng, không chỉ một chuỗi.
-- Cấu hình Spring AI/MCP Security community module có API/giới hạn phiên bản riêng; không giả định starter tự bảo vệ như Spring Security.
+**Limitations:**
+- Illustrates **Spring Security Servlet/WebMVC** on `/mcp` for a **bearer-only stateless API**; WebFlux requires `SecurityWebFilterChain` and reactive security.
+- Ignoring CSRF on a bearer-only stateless endpoint requires **security review**; never copy this if cookie or browser authentication is enabled on that path.
+- You must configure a real `JwtDecoder`/issuer/audience validator. `.authenticated()` alone never checks `orders.read`, tenant IDs, or ACLs on `DH-1001`.
+- If using an ingress prefix or custom path, ensure matchers cover **every real route**. Test POST, GET/stream, and all exposed paths—not just one string.
+- Spring AI/MCP Security community modules carry their own version-specific APIs and limits; never assume starters secure everything like full Spring Security configuration.
 
-### 11.2. Ví dụ cấu hình issuer
+### 11.2. Example Issuer Configuration
 
 ```yaml
 spring:
@@ -775,13 +774,13 @@ spring:
           issuer-uri: https://idp.example.internal/realms/orders
 ```
 
-Issuer configuration không bảo đảm mọi protected resource `aud` đều hợp lệ trong mọi Spring Security version. Với MCP Server, **phải có audience validation cho đúng resource** và test token sai audience bị từ chối. Nếu tổ chức dùng opaque token/introspection, cơ chế khác JWT có thể được áp dụng theo policy; cần đối chiếu security module đang dùng.
+Configuring `issuer-uri` alone does not enforce protected-resource `aud` validation in every Spring Security version. For an MCP Server, **configure explicit audience validation for the MCP resource** and test that wrong-audience tokens are rejected. If your organization uses opaque tokens/introspection, apply the corresponding policy and verify your security module.
 
-### 11.3. Method/domain authorization không nên dựa vào model
+### 11.3. Method/Domain Authorization Must Never Rely on the Model
 
 ```java
-// PSEUDOCODE domain service: các lớp resolver/repository/policy
-// do ứng dụng tự triển khai, không phải API built-in của MCP.
+// PSEUDOCODE domain service: resolver/repository/policy classes
+// are application-implemented, not built-in MCP APIs.
 public OrderView lookupOrder(String orderId) {
     VerifiedCaller caller = identity.requireVerifiedCaller();
 
@@ -797,24 +796,24 @@ public OrderView lookupOrder(String orderId) {
 }
 ```
 
-Một token hợp lệ + `tools/list` nhìn thấy `lookup_order` vẫn chưa chứng minh caller có quyền đọc `DH-1001`. Quyền phải được kiểm ở **MCP Server/backend**, không giao cho `ChatClient` diễn giải.
+A valid token plus `tools/list` exposing `lookup_order` does not prove the caller can read `DH-1001`. Authorization belongs in the **MCP Server/backend**, never delegated to `ChatClient` interpretation.
 
-### 11.4. Các ca negative security bắt buộc
+### 11.4. Mandatory Negative Security Cases
 
-- Không token ⇒ HTTP authentication denial (theo protected endpoint).
-- Token sai chữ ký/issuer/expiry ⇒ deny.
-- Token đúng issuer nhưng sai audience ⇒ deny.
-- Scope `orders.read` thiếu ⇒ deny trên tool tương ứng.
-- Tenant-a gọi order tenant-b ⇒ deny tại object-level check, không tiết lộ tồn tại.
-- `isAdmin=true` trong `arguments`/`_meta` ⇒ không đổi permission.
-- Một HTTP session legacy được share giữa user A/B ⇒ không cross-tenant bleed.
-- Một tool đã bị ẩn ở host vẫn được direct client gọi thử ⇒ server tự deny đúng.
-- Tool result chứa prompt injection yêu cầu token ⇒ host không làm theo.
-- 401/403 khi reconnect ⇒ không tự dùng service-admin token để “sửa”.
+- No token ⇒ HTTP auth denial on the protected endpoint.
+- Bad signature / wrong issuer / expired token ⇒ denied.
+- Valid issuer yet wrong audience ⇒ denied.
+- Missing `orders.read` scope ⇒ denied on that tool.
+- `tenant-a` queries `tenant-b` order ⇒ denied at object check without leaking existence.
+- `isAdmin=true` in `arguments`/`_meta` ⇒ zero permission escalation.
+- Legacy HTTP session shared between users A/B ⇒ zero cross-tenant bleed.
+- Tool hidden on host yet invoked by direct client ⇒ server denies directly.
+- Tool result contains prompt injection demanding a token ⇒ host ignores it.
+- 401/403 on reconnect ⇒ never swaps in a service-admin token to "fix" it.
 
-## 12. Lỗi protocol: JSON-RPC khác lỗi nghiệp vụ của tool
+## 12. Protocol Errors: JSON-RPC Errors Differ from Tool Business Errors
 
-### 12.1. JSON-RPC envelope báo lỗi
+### 12.1. JSON-RPC Error Envelope
 
 ```json
 {
@@ -827,11 +826,11 @@ Một token hợp lệ + `tools/list` nhìn thấy `lookup_order` vẫn chưa ch
 }
 ```
 
-`-32601` nghĩa là **RPC method** không được hỗ trợ. Nếu client legacy gọi `initialize` vào modern, hoặc modern client gọi `server/discover` vào server legacy, đây là hướng nghi ngờ quan trọng. Một tool có tên `lookup_order` được gọi qua `method="tools/call"` cùng `params.name`; đừng nhầm **tool name** với JSON-RPC method.
+`-32601` means the **RPC method** is unsupported. Suspect this whenever a legacy client sends `initialize` to a modern server, or a modern client sends `server/discover` to a legacy server. A tool named `lookup_order` is invoked via `method="tools/call"` with `params.name`; never confuse **tool names** with JSON-RPC methods.
 
-Một request `tools/call` có tham số RPC không đúng có thể trả `-32602` theo contract/SDK; JSON-RPC còn có `-32700` parse error, `-32600` invalid request và `-32603` internal error.
+A `tools/call` with invalid RPC parameters may return `-32602` per contract/SDK; JSON-RPC also defines `-32700` parse error, `-32600` invalid request, and `-32603` internal error.
 
-### 12.2. Tool result báo lỗi khác
+### 12.2. Tool Results Reporting Business Errors
 
 ```json
 {
@@ -849,15 +848,15 @@ Một request `tools/call` có tham số RPC không đúng có thể trả `-326
 }
 ```
 
-Đây là JSON-RPC **result** có `CallToolResult.isError=true`, tức MCP tool handler đã trả kết quả lỗi. HTTP vẫn có thể là 200. Một số adapter/SDK còn dùng domain envelope hoặc exception mapping riêng. **Đọc đúng actual response shape**, không suy mọi failure là `throw RuntimeException`.
+This is a JSON-RPC **result** with `CallToolResult.isError=true`, meaning the MCP tool handler returned an error outcome. HTTP may still be 200. Some adapters/SDKs also use domain envelopes or custom exception mappings. **Inspect the actual response shape** rather than assuming every failure throws `RuntimeException`.
 
-### 12.3. Outcome chưa xác minh khi mất response
+### 12.3. Unverified Outcomes on Lost Responses
 
-Nếu `cancel_order` đã gửi request và client gặp HTTP `504`/EOF, backend **có thể đã commit**. Kết nối lại không chứng minh thao tác cũ thất bại. Ghi operation `UNKNOWN`, đối soát bằng backend status/idempotency key; không tự retry bằng key mới hoặc server khác. Với `lookup_order` read-only thực sự, retry có thể được cân nhắc khi còn quyền/budget.
+If `cancel_order` dispatched its request and the client hit HTTP `504`/EOF, the backend **may have committed**. Reconnecting never proves the earlier attempt failed. Mark the operation `UNKNOWN`, reconcile via backend status/idempotency keys, and never retry under a new key or another server. For genuinely read-only `lookup_order`, retries may be evaluated within permission and budget limits.
 
-## 13. Reconnect và upgrade: không lặp side effects
+## 13. Reconnect and Upgrade: Never Duplicate Side Effects
 
-### 13.1. Phân biệt trạng thái kết nối và thao tác
+### 13.1. Separating Connection State from Operation State
 
 ```text
 Connection:
@@ -869,94 +868,94 @@ Business operation:
                          -> FAILED_FINAL
 ```
 
-Đây là **state machine ứng dụng đề xuất**, không phải enum do MCP SDK phát hành. Server restart có thể làm HTTP session hoặc STDIO pipe mất; backend database transaction có thể đã thành công. **Client READY trở lại không chuyển operation UNKNOWN thành chưa xử lý.**
+This is a **proposed application state machine**, not an MCP SDK enum. Server restarts can sever HTTP sessions or STDIO pipes while backend database transactions succeed. **A Client returning to `READY` does not reset an `UNKNOWN` operation back to unexecuted.**
 
-### 13.2. Quy trình phục hồi
+### 13.2. Recovery Sequence
 
-1. Mark connection stale; chặn phát thêm request qua transport đã chết.
-2. Đánh dấu in-flight side-effecting operations có thể đã gửi thành `UNKNOWN`.
-3. Close/cleanup child process, HTTP stream/session theo SDK.
-4. Reconnect với backoff, jitter, retry budget; không spawn 100 clients cùng lúc.
-5. Xác minh endpoint identity, protocol family và credentials còn hợp lệ.
-6. Legacy: lifecycle initialize/session theo SDK. Modern: discover/stateless theo SDK.
-7. Refresh tool/resource/prompt catalogs và filter/prefix/schema mapping.
-8. Chỉ mở traffic lại khi check read-only/contract phù hợp đạt.
-9. Reconcile operations UNKNOWN qua backend cùng đúng identity/tenant/key.
-10. Nếu không thể xác minh, chuyển `REVIEW_REQUIRED`, không tự tạo operation mới.
+1. Mark the connection stale; stop issuing new requests over the dead transport.
+2. Mark potentially dispatched in-flight side-effecting operations as `UNKNOWN`.
+3. Close/clean up child processes and HTTP streams/sessions per SDK.
+4. Reconnect with backoff, jitter, and a retry budget—never spawn 100 clients at once.
+5. Re-verify endpoint identity, protocol family, and valid credentials.
+6. Legacy: run SDK `initialize`/session lifecycle. Modern: run SDK `discover`/stateless flow.
+7. Refresh tool/resource/prompt catalogs and filter/prefix/schema mappings.
+8. Reopen traffic only after passing appropriate read-only/contract checks.
+9. Reconcile `UNKNOWN` operations with the backend under the exact identity, tenant, and key.
+10. If unverifiable, transition to `REVIEW_REQUIRED` rather than creating a new operation.
 
-### 13.3. Hợp đồng idempotency
+### 13.3. Idempotency Contract
 
-Một key chống lặp chỉ có tác dụng khi backend lưu và enforce:
-- Key gắn với đúng principal, tenant, tool/action, payload fingerprint.
-- Cùng key + payload giống nhau ⇒ cùng outcome, không tạo side effect mới.
-- Cùng key + payload khác ⇒ từ chối.
-- Record bền vững qua restart và giữ đủ lâu cho recovery window.
-- Transaction/outbox/consumer có cơ chế chống lặp trên các side effects phụ như webhook/email.
-- Trước khi retry phải recheck authorization/approval.
+An anti-duplication key works only when the backend persists and enforces:
+- Binding to the verified principal, tenant, tool/action, and payload fingerprint.
+- Same key + identical payload ⇒ returns original outcome with zero new side effects.
+- Same key + altered payload ⇒ rejected.
+- Records persist across restarts and cover the full recovery window.
+- Transactions/outboxes/consumers deduplicate secondary side effects like webhooks and emails.
+- Re-verify authorization and approvals before retrying.
 
-**JSON-RPC `id`, tool call ID, session ID và trace ID không tự là idempotency key.**
+**JSON-RPC `id`, tool call IDs, session IDs, and trace IDs are not idempotency keys.**
 
-## 14. Upgrade checklist riêng cho legacy → modern
+## 14. Upgrade Checklist Specifically for Legacy → Modern
 
-Các bước dưới chỉ dùng khi tổ chức **thực sự chuyển sang modern**; không bắt buộc upgrade mọi server ngay.
+Follow these steps only when **genuinely migrating to modern**; not every server must upgrade immediately.
 
-### 14.1. Trước nâng cấp
+### 14.1. Before Upgrading
 
-- Khóa Spring AI BOM và MCP Java SDK hiện tại.
-- Lập inventory connections và protocol family.
-- Ghi effective URLs, endpoints, method path và server transport.
-- Snapshot tool/resource/prompt catalogs + schema fingerprint.
-- Phân tích legacy session-dependent behavior: state theo session, auth filtering, sampling/elicitation.
-- Xác nhận server modern hỗ trợ `server/discover`, stateless identity và MRTR nếu use case cần.
-- Kiểm mô hình OAuth/tenant: client scope modern `PER_REQUEST` hay `SHARED`/`CUSTOM` phù hợp?
-- Đảm bảo có canary, rollback và các tools read-only để kiểm.
-- Cung cấp compatibility matrix client/server/protocol.
-- Giữ operation ledger/idempotency cho in-flight business actions.
+- Pin current Spring AI BOM and MCP Java SDK versions.
+- Inventory all connections and protocol families.
+- Record effective URLs, endpoints, method paths, and server transports.
+- Snapshot tool/resource/prompt catalogs and schema fingerprints.
+- Audit legacy session-dependent behaviors: per-session state, auth filtering, sampling/elicitation.
+- Confirm modern servers support `server/discover`, stateless identity, and MRTR if needed.
+- Verify OAuth/tenant isolation: does modern `PER_REQUEST` vs. `SHARED`/`CUSTOM` client scope fit?
+- Ensure canary, rollback, and read-only check tools are ready.
+- Build a client/server/protocol compatibility matrix.
+- Maintain an operation ledger/idempotency store for in-flight business actions.
 
-### 14.2. Khi đổi cấu hình
+### 14.2. Configuration Changes
 
-| Mục | Legacy | Modern |
+| Item | Legacy | Modern |
 |---|---|---|
-| `protocol` trên streamable-http connection | Không đặt hoặc `LEGACY` | `MODERN` |
-| `url` | Có thể từng chứa `/mcp` trong một số transport | Base URL; endpoint được append |
+| `protocol` on `streamable-http` connection | Unset or `LEGACY` | `MODERN` |
+| `url` | Sometimes included `/mcp` in older transports | Base URL only; `endpoint` is appended |
 | Handshake | `initialize`, initialized notification | `server/discover` |
-| Session | Có thể mang `Mcp-Session-Id` | Không legacy session |
-| Identity | Session shared có thể ảnh hưởng nhiều users | Cân nhắc per-request/per-user client scope |
-| Server protocol | `STREAMABLE`/`STATELESS` theo use case | `MODERN` với SDK phù hợp |
-| Optional features | Cơ chế legacy | Modern MRTR/subscriptions tương ứng |
+| Session | May carry `Mcp-Session-Id` | No legacy session |
+| Identity | Shared sessions could affect multiple users | Consider per-request/per-user client scope |
+| Server protocol | `STREAMABLE`/`STATELESS` per use case | `MODERN` with supporting SDK |
+| Optional features | Legacy mechanisms | Modern MRTR/subscriptions equivalents |
 
-**Đừng chuyển chỉ client sang modern khi server vẫn legacy**. Nếu cần hỗ trợ song song, triển khai các connections/protocol adapters được kiến trúc cho phép, có contract tests riêng. Một server mở hai endpoints/version có thể được thiết kế, nhưng không tự giả định starter tự mở mọi chế độ đồng thời.
+**Never switch only the client to modern while the server remains legacy.** When dual-mode support is needed, deploy architecturally approved adapters/connections with separate contract tests. A single server can expose dual versioned endpoints by design, yet never assume a starter exposes every mode simultaneously on its own.
 
-### 14.3. Sau nâng cấp
+### 14.3. After Upgrading
 
-1. Verify effective path **không bị `/mcp/mcp`**.
-2. Test modern discovery + list/call với read-only tool.
-3. Verify server identity, JWT audience, Origin/cross-origin controls.
-4. Test empty catalog và callback binding, prefix name, multi-server routing.
-5. Check optional features chỉ khi capability hỗ trợ; không gán `Method not found` thành auth failure.
-6. Stress/test reconnect/timeout của đúng transport.
-7. Verify mutation idempotency, old in-flight operations được đối soát.
-8. Compare p95/p99, error categories, tool inventory, API permissions.
-9. Roll back nếu có cross-tenant exposure, protocol mismatch hoặc duplicate side effects.
-10. Lưu phiên bản, logs/metrics đã che secrets, kết quả test cho release review.
+1. Confirm effective paths **do not turn into `/mcp/mcp`**.
+2. Test modern discovery plus `list`/`call` using a read-only tool.
+3. Verify server identity, JWT audience, and Origin/cross-origin controls.
+4. Check for empty catalogs, callback bindings, name prefixes, and multi-server routing.
+5. Test optional features only when capabilities exist; never mistake `Method not found` for an auth error.
+6. Stress-test reconnects and timeouts on the real transport.
+7. Verify mutation idempotency and reconcile prior in-flight operations.
+8. Compare p95/p99 latencies, error categories, tool inventories, and API permissions.
+9. Roll back immediately on cross-tenant exposure, protocol mismatches, or duplicate side effects.
+10. Archive versions, secret-redacted logs/metrics, and test results for release sign-off.
 
-## 15. Chẩn đoán nhiều server và ChatClient
+## 15. Diagnosing Multi-Server Setups and `ChatClient`
 
-`ChatClient` có thể không gọi MCP tool dù connection/server khỏe. Nguyên nhân:
-- Model không chọn tool.
-- ToolCallbackProvider không được gắn vào ChatClient.
-- Tool bị filter hoặc alias đổi.
-- Model/provider không hỗ trợ schema của tool.
-- Tool name collision với local `@Tool`.
-- Model đã vượt giới hạn vòng tool calling.
-- Callback trỏ tới stale client/session sau restart.
-- Permission metadata không được gắn per-request theo model identity.
+`ChatClient` may skip calling an MCP tool even while connections and servers are healthy. Causes include:
+- The model chose not to select the tool.
+- `ToolCallbackProvider` was not attached to `ChatClient`.
+- Tools were filtered out or aliases changed.
+- The model/provider rejected the tool's schema.
+- Tool name collision with a local `@Tool`.
+- The model exhausted its tool-calling loop limit.
+- Callbacks point to a stale client/session after a restart.
+- Permission metadata was not bound per request to the caller identity.
 
-**Cách phân biệt không dùng model bất định:** viết integration test với **scripted/fake ChatModel** phát chính xác ToolCall `lookup_order`, rồi kiểm MCP Server backend invocation count. Nếu callback không được gọi, lỗi trước MCP; nếu MCP Server nhận request và deny, lỗi nằm ở security/domain; nếu request không tới server, kiểm endpoint/transport/protocol.
+**How to isolate without non-deterministic models:** write an integration test with a **scripted/fake `ChatModel`** emitting an exact `ToolCall` for `lookup_order`, and inspect MCP Server backend invocation counts. If the callback never fires, the bug is before MCP; if the MCP Server receives and denies it, the bug is in security/domain; if nothing reaches the server, inspect endpoint/transport/protocol.
 
-### 15.1. Kiểm tool registry và alias an toàn
+### 15.1. Auditing Tool Registries and Aliases Safely
 
-Một test manifest có thể ghi:
+A test manifest might record:
 
 ```json
 {
@@ -971,21 +970,21 @@ Một test manifest có thể ghi:
 }
 ```
 
-Đây là một **manifest ứng dụng**, không phải MCP schema. Đừng đưa private arguments/data vào manifest. Nếu `modelFacingTool` khác tên gốc, test phải xác nhận SDK adapter gửi raw `tools/call.params.name` đúng server.
+This is an **application manifest**, not an MCP schema. Keep private arguments/data out of it. Whenever `modelFacingTool` differs from the original name, verify the SDK adapter sends the exact raw `tools/call.params.name` to the right server.
 
-### 15.2. Khi resource/prompt không xuất hiện
+### 15.2. When Resources or Prompts Do Not Appear
 
-Không gán mặc định resource/prompt thành tool callback:
-- Tool: `tools/list`, `tools/call`.
-- Resource: `resources/list`/templates và `resources/read` tùy capability/version.
-- Prompt: `prompts/list` và `prompts/get`.
-- Optional completions/sampling/elicitation: kiểm đúng giao thức, client/server capabilities, authorization.
+Never assume resources or prompts automatically become tool callbacks:
+- Tools: `tools/list`, `tools/call`.
+- Resources: `resources/list`/templates and `resources/read` per capability/version.
+- Prompts: `prompts/list` and `prompts/get`.
+- Optional completions/sampling/elicitation: check protocol, client/server capabilities, and authorization.
 
-Nếu `ChatClient` chỉ nhận `ToolCallbackProvider`, một prompt server-side chưa tự trở thành `ChatClient` prompt. Host phải có workflow dùng MCP Client để đọc prompt/resource, sau đó cung cấp dữ liệu có kiểm soát cho model.
+If `ChatClient` receives only a `ToolCallbackProvider`, a server-side prompt does not automatically become a `ChatClient` prompt. The Host needs a workflow using the MCP Client to read prompts/resources and inject authorized content into the model context.
 
-## 16. Quan sát hệ thống: logs/metrics/traces tối thiểu
+## 16. Observability: Minimum Logs, Metrics, and Traces
 
-Một log sự kiện **đã làm sạch**:
+A **sanitized** event log:
 
 ```json
 {
@@ -1003,24 +1002,24 @@ Một log sự kiện **đã làm sạch**:
 }
 ```
 
-Không dựa vào `httpStatus` duy nhất: một `404` ở `server_discover` có thể là path sai, trong khi `404` ở legacy session request có thể liên quan session. Phải giữ method/connection/protocol/version.
+Never rely solely on `httpStatus`: a `404` on `server_discover` points to a wrong path, whereas a `404` on a legacy session request may indicate an expired session. Always log method, connection, protocol, and version.
 
-### 16.1. Metrics ứng dụng gợi ý
+### 16.1. Suggested Application Metrics
 
-| Metric do app định nghĩa | Nhãn low-cardinality | Mục đích |
+| App-Defined Metric | Low-Cardinality Labels | Purpose |
 |---|---|---|
-| `app.mcp.connection.attempts` | connection, outcome | Reconnect failures |
-| `app.mcp.discovery.duration` | connection, protocol | Negotiation/discovery latency |
-| `app.mcp.catalog.tools` | connection | Tool count sau filter/registration |
-| `app.mcp.tool.call.duration` | connection, tool, outcome | Tool latency |
-| `app.mcp.http.errors` | connection, status | HTTP failures |
-| `app.mcp.stdio.exits` | connection, exitCategory | Child process exits |
-| `app.mcp.auth.denials` | connection, category | AuthN/AuthZ rejection |
-| `app.mcp.unknown.operations` | tool, connection | Business outcomes chưa xác minh |
+| `app.mcp.connection.attempts` | `connection`, `outcome` | Reconnect failures |
+| `app.mcp.discovery.duration` | `connection`, `protocol` | Negotiation/discovery latency |
+| `app.mcp.catalog.tools` | `connection` | Tool count after filters/registration |
+| `app.mcp.tool.call.duration` | `connection`, `tool`, `outcome` | Tool latency |
+| `app.mcp.http.errors` | `connection`, `status` | HTTP failures |
+| `app.mcp.stdio.exits` | `connection`, `exitCategory` | Child process exits |
+| `app.mcp.auth.denials` | `connection`, `category` | AuthN/AuthZ rejections |
+| `app.mcp.unknown.operations` | `tool`, `connection` | Unverified business outcomes |
 
-Đây là **tên metrics đề xuất**, không mặc định do Spring AI hay Micrometer export. Không dùng raw `userId`, `orderId` hoặc trace ID làm metric labels vì cardinality/privacy. Các correlation IDs nằm ở log/span có quyền, không là identity/credential.
+These are **suggested metric names**, not default Spring AI or Micrometer exports. Never use raw `userId`, `orderId`, or trace IDs as metric labels due to cardinality and privacy. Correlation IDs belong in access-controlled logs/spans, and are never credentials.
 
-### 16.2. Phân biệt nguyên nhân bằng trace
+### 16.2. Isolating Causes with Traces
 
 ```text
 HTTP /chat
@@ -1034,399 +1033,399 @@ HTTP /chat
   └─ model.final_answer
 ```
 
-Cây span là **minh họa instrumentation**, không phải span names built-in. Một trace thiếu server span chưa chứng minh request không tới server nếu tracing propagation/sampling không đầy đủ. Kết hợp server ingress logs và callback/backend counters.
+This span tree is an **illustrative instrumentation diagram**, not built-in span names. A trace missing a server span does not prove the request never reached the server if trace propagation or sampling is incomplete. Cross-check server ingress logs and callback/backend counters.
 
-## 17. Kế hoạch kiểm thử âm tính theo từng tầng
+## 17. Layer-by-Layer Negative Test Plan
 
-Các bảng là **test plan**, không phải test đã chạy. Mỗi test cần actual SDK version, transport, fixture, expected error layer và evidence.
+These tables form a **test plan**, not tests already run. Every case requires the exact SDK version, transport, fixture, expected error layer, and evidence.
 
-### 17.1. Endpoint và transport (EP)
+### 17.1. Endpoints and Transport (`EP`)
 
-| Mã | Tình huống | Kết quả mong đợi |
+| Code | Scenario | Expected Outcome |
 |---|---|---|
-| EP01 | Base URL đúng + endpoint `/mcp` | Connection/discovery đạt |
-| EP02 | Sai hostname | DNS failure, không gán protocol error |
-| EP03 | Sai port | Connection refused/timeout đúng tầng |
-| EP04 | TLS hostname mismatch | Fail closed, không tắt TLS |
-| EP05 | GET tới modern POST-only endpoint | Method failure không bị hiểu thành server chết |
-| EP06 | POST sai path `/mcp/mcp` | 404; manifest chỉ đúng effective path |
-| EP07 | Legacy `url` đã có `/mcp` rồi migrate modern | Test phát hiện URL appended sai |
-| EP08 | Ingress rewrite `/api/mcp` | Client tới đúng final path |
-| EP09 | Content-Type không hợp lệ | 415/validation theo server |
-| EP10 | Accept không hợp lệ | Negotiation error/406 theo server |
-| EP11 | 401 tại gateway | Không parse body thành `CallToolResult` |
-| EP12 | 502/503/504 từ proxy | Không retry mutation mù |
-| EP13 | Legacy session bị server chấm dứt | Reinitialize đúng lifecycle |
-| EP14 | Header Origin không hợp lệ | Server/proxy chặn theo policy |
-| EP15 | Health 200 nhưng MCP route sai | Readiness test FAIL |
+| EP01 | Valid base URL + `/mcp` endpoint | Connection/discovery succeeds |
+| EP02 | Wrong hostname | DNS failure; not misclassified as protocol error |
+| EP03 | Wrong port | Layer-accurate connection refused/timeout |
+| EP04 | TLS hostname mismatch | Fails closed; TLS verification remains enabled |
+| EP05 | GET to modern POST-only endpoint | Method error not mistaken for dead server |
+| EP06 | POST to wrong `/mcp/mcp` path | 404; manifest reveals effective path |
+| EP07 | Legacy `url` already ending in `/mcp` migrated to modern | Test catches double-appended URL |
+| EP08 | Ingress rewrites `/api/mcp` | Client hits exact final path |
+| EP09 | Invalid `Content-Type` | 415/validation error per server |
+| EP10 | Invalid `Accept` | Negotiation error/406 per server |
+| EP11 | 401 at gateway | Never parsed as `CallToolResult` |
+| EP12 | 502/503/504 from proxy | Zero blind retries of mutations |
+| EP13 | Server terminates legacy session | Clean lifecycle reinitialization |
+| EP14 | Disallowed `Origin` header | Server/proxy blocks per policy |
+| EP15 | Health 200 while MCP route broken | Readiness test FAILS |
 
-### 17.2. Capability, registration và tool binding (CP)
+### 17.2. Capabilities, Registration, and Tool Binding (`CP`)
 
-| Mã | Tình huống | Kết quả mong đợi |
+| Code | Scenario | Expected Outcome |
 |---|---|---|
-| CP01 | Legacy client/server handshake đúng | Initialize + list thành công |
-| CP02 | Modern client/server đúng | Discover + list thành công |
-| CP03 | Legacy client gọi modern server | Fail rõ protocol mismatch |
-| CP04 | Modern client gọi legacy server | Fail rõ protocol mismatch |
-| CP05 | Server `capabilities.tool=false` | Tool không được exposed |
-| CP06 | Server không đăng ký `@McpTool` | `tools/list` thiếu tool |
-| CP07 | Scanner disabled | Annotation tool bị mất, nguyên nhân rõ |
-| CP08 | Callback converter disabled | ToolCallback không được expose |
-| CP09 | `SYNC` server nhưng chỉ async handlers | Handler không được đăng ký |
-| CP10 | `ASYNC` server nhưng chỉ sync handlers | Handler không được đăng ký |
-| CP11 | Client toolcallback disabled | Server có tool nhưng host không callback |
-| CP12 | `McpToolFilter` loại tool | Callback vắng mặt có lý do |
-| CP13 | Tool alias/prefix thay đổi | Mapping đúng server/raw name |
-| CP14 | Hai servers có `search` | Không gọi nhầm server |
-| CP15 | Resource tồn tại nhưng tools list trống | Không kết luận server hoàn toàn rỗng |
-| CP16 | Prompt không tồn tại | Từ chối method/argument theo contract |
-| CP17 | Server restart đổi schema | Refresh catalog/contract test |
-| CP18 | Pagination/cursor khi list | Khám phá đầy đủ theo version |
+| CP01 | Matching legacy client/server handshake | Initialize + list succeed |
+| CP02 | Matching modern client/server | Discover + list succeed |
+| CP03 | Legacy client calls modern server | Clear protocol mismatch failure |
+| CP04 | Modern client calls legacy server | Clear protocol mismatch failure |
+| CP05 | Server `capabilities.tool=false` | Tools stay unexposed |
+| CP06 | Server omits `@McpTool` registration | Tool absent from `tools/list` |
+| CP07 | Scanner disabled | Annotated tools missing with clear cause |
+| CP08 | Callback converter disabled | `ToolCallback` beans unexposed |
+| CP09 | `SYNC` server with only async handlers | Handlers not registered |
+| CP10 | `ASYNC` server with only sync handlers | Handlers not registered |
+| CP11 | Client toolcallback disabled | Server exposes tools; host builds zero callbacks |
+| CP12 | `McpToolFilter` excludes tool | Callback absent as intended |
+| CP13 | Tool alias/prefix altered | Maps accurately to server and raw name |
+| CP14 | Two servers expose `search` | Never routes to wrong server |
+| CP15 | Resources exist while `tools/list` empty | Never concludes server is completely empty |
+| CP16 | Non-existent prompt | Method/argument rejected per contract |
+| CP17 | Server restart alters schema | Catalog refresh / contract test catches it |
+| CP18 | Paginated/cursor listing | Full catalog discovered per version |
 
-### 17.3. STDIO/process (ST)
+### 17.3. STDIO / Process (`ST`)
 
-| Mã | Tình huống | Kết quả mong đợi |
+| Code | Scenario | Expected Outcome |
 |---|---|---|
-| ST01 | Java executable và JAR đúng | Process khởi tạo thành công |
-| ST02 | File JAR không tồn tại | Spawn/exit error rõ |
-| ST03 | PATH thiếu runtime | Diagnostic hướng executable |
-| ST04 | Windows `npx.cmd` không wrapper | Test phát hiện OS launch failure |
-| ST05 | Windows `cmd.exe /c` wrapper đúng | Process launch được |
-| ST06 | Sai working directory/relative path | Fail rõ; không đọc file khác trái quyền |
-| ST07 | Service account thiếu file permission | Deny ở OS boundary |
-| ST08 | Env backend URL thiếu | Process/backend error phân loại rõ |
-| ST09 | Spring Boot banner trên stdout | Parser phát hiện framing lỗi |
-| ST10 | Logging chuyển stderr | Stdout chỉ chứa protocol |
-| ST11 | Child process exit giữa tools/call | Outcome UNKNOWN nếu side effect có thể đã chạy |
-| ST12 | Host đóng stdin/stdout sớm | EOF/lifecycle error |
-| ST13 | Child process log raw token | Security test FAIL |
-| ST14 | Startup interactive prompt chờ TTY | Init timeout được chẩn đoán |
-| ST15 | Reconnect tạo orphan processes | Test cleanup/backoff FAIL |
-| ST16 | stdio modern client trỏ legacy process | Protocol mismatch rõ |
+| ST01 | Valid Java executable and JAR | Process initializes cleanly |
+| ST02 | Missing JAR file | Clear spawn/exit error |
+| ST03 | Runtime missing from `PATH` | Diagnostic pinpoints executable |
+| ST04 | Windows `npx.cmd` without wrapper | Test flags OS launch failure |
+| ST05 | Windows `cmd.exe /c` wrapper | Process launches cleanly |
+| ST06 | Wrong working directory / relative path | Fails clearly; never reads unauthorized files |
+| ST07 | Service account lacks file permissions | Denied at OS boundary |
+| ST08 | Missing backend URL env var | Process/backend error clearly classified |
+| ST09 | Spring Boot banner printed to `stdout` | Parser flags framing corruption |
+| ST10 | Logging moved to `stderr` | `stdout` carries strictly protocol frames |
+| ST11 | Child process exits mid-`tools/call` | Marked `UNKNOWN` if side effect possible |
+| ST12 | Host closes `stdin`/`stdout` early | EOF/lifecycle error |
+| ST13 | Child process logs raw token | Security test FAILS |
+| ST14 | Startup interactive prompt waits for TTY | Init timeout diagnosed |
+| ST15 | Reconnect leaks orphan processes | Cleanup/backoff test FAILS |
+| ST16 | Modern STDIO client targets legacy process | Clear protocol mismatch |
 
-### 17.4. Authentication, authorization và identity (AU)
+### 17.4. Authentication, Authorization, and Identity (`AU`)
 
-| Mã | Tình huống | Kết quả mong đợi |
+| Code | Scenario | Expected Outcome |
 |---|---|---|
-| AU01 | MCP HTTP không token | 401/challenge đúng boundary |
-| AU02 | JWT hết hạn | 401 |
-| AU03 | JWT sai chữ ký/issuer | 401 |
-| AU04 | JWT sai audience (Orders API) | MCP Server từ chối |
-| AU05 | Token hợp lệ thiếu scope `orders.read` | Deny |
-| AU06 | Scope đúng nhưng tenant sai | Domain deny, không lộ dữ liệu |
-| AU07 | Role agent cố `cancel_order` | Deny, side effect count=0 |
-| AU08 | `isAdmin=true` trong arguments | Không thay đổi quyền |
-| AU09 | `_meta.role=TENANT_ADMIN` giả mạo | Không thay đổi quyền |
-| AU10 | HTTP session legacy share A/B | Không leak data/tool catalog |
-| AU11 | Modern `client-scope` không hợp identity | Test phát hiện context mix-up |
-| AU12 | Origin không được phép | Security boundary từ chối |
-| AU13 | MCP Server chỉ dùng tool filter không có auth | Direct MCP client bị chặn (nếu policy đúng) |
-| AU14 | `ToolContext` mang bearer token | Security test FAIL |
-| AU15 | STDIO process dùng service admin ngoài policy | Không đọc trái quyền |
-| AU16 | Resource/prompt lách object policy | Deny cùng dữ liệu |
-| AU17 | Token rotation làm 401 | Re-auth đúng resource, không cấp quyền mới tự động |
-| AU18 | JWT valid nhưng downstream audience sai | Không token passthrough |
+| AU01 | MCP HTTP request without token | 401/challenge at boundary |
+| AU02 | Expired JWT | 401 |
+| AU03 | Bad signature / wrong issuer JWT | 401 |
+| AU04 | Wrong audience JWT (Orders API) | Rejected by MCP Server |
+| AU05 | Valid token missing `orders.read` scope | Denied |
+| AU06 | Right scope, wrong tenant | Domain denial without leaking data |
+| AU07 | Read agent role calls `cancel_order` | Denied; side-effect count = 0 |
+| AU08 | `isAdmin=true` in arguments | Zero permission change |
+| AU09 | Spoofed `_meta.role=TENANT_ADMIN` | Zero permission change |
+| AU10 | Shared legacy HTTP session between A and B | Zero data/catalog leakage |
+| AU11 | Modern `client-scope` mismatches identity | Test catches context mix-up |
+| AU12 | Disallowed `Origin` | Rejected at security boundary |
+| AU13 | Server relies only on client tool filter with no auth | Direct MCP client blocked (when policy enforced) |
+| AU14 | `ToolContext` carries bearer token | Security test FAILS |
+| AU15 | STDIO process uses over-privileged admin account | Cannot read unauthorized resources |
+| AU16 | Resource/prompt bypasses object policy | Denied consistently with tools |
+| AU17 | Token rotation causes 401 | Re-authenticates for same resource without elevating rights |
+| AU18 | Valid JWT with wrong downstream audience | Zero token passthrough |
 
-### 17.5. Upgrade, recovery và correctness (UP)
+### 17.5. Upgrades, Recovery, and Correctness (`UP`)
 
-| Mã | Tình huống | Kết quả mong đợi |
+| Code | Scenario | Expected Outcome |
 |---|---|---|
-| UP01 | Legacy → modern thay đúng base URL | Không có `/mcp/mcp` |
-| UP02 | Modern server `server/discover` | Client không gọi `initialize` |
-| UP03 | Modern request dùng `_meta` đúng version | Không trộn legacy contract |
-| UP04 | Capability absent sau deploy | Feature gate/fallback minh bạch |
-| UP05 | Callback cache cũ sau restart | Refresh/canary phát hiện |
-| UP06 | Multiple connections, một server lỗi | Không tự fallback sai backend |
-| UP07 | `cancel_order` commit rồi response mất | UNKNOWN và reconcile |
-| UP08 | Retry cùng idempotency key | Side effect count=1 |
-| UP09 | Retry với payload khác cùng key | Backend từ chối |
-| UP10 | Approval hết hạn trước retry | Không thực thi trái quyền |
-| UP11 | Client reconnect storm | Backoff/jitter/single-flight |
-| UP12 | Server schema đổi làm ChatClient lỗi | Contract gate chặn rollout |
-| UP13 | Rollback từ modern về legacy | Phục hồi config/client tương thích |
-| UP14 | Tracing/logging sau upgrade | Không rò token; metrics không mất |
-| UP15 | Sync/Async type đổi | Registration tests đạt |
-| UP16 | Model không chọn tool dù registry có | Fake-model test phân biệt |
-| UP17 | Một tool nhận `isError=true` | Không coi là business success |
-| UP18 | JSON-RPC error `-32601` | Root cause protocol, không tăng token scope |
+| UP01 | Legacy → modern fixes base URL | Zero `/mcp/mcp` |
+| UP02 | Modern server `server/discover` | Client never sends `initialize` |
+| UP03 | Modern request carries versioned `_meta` | Never mixes legacy contract |
+| UP04 | Capability absent post-deploy | Transparent feature gate/fallback |
+| UP05 | Stale callback cache after restart | Caught by refresh/canary |
+| UP06 | Multi-connection setup with one failing server | Never fails over to wrong backend |
+| UP07 | `cancel_order` commits then response drops | Marked `UNKNOWN` and reconciled |
+| UP08 | Retry with identical idempotency key | Side-effect count = 1 |
+| UP09 | Retry with altered payload under same key | Backend rejects |
+| UP10 | Approval expired before retry | Blocks unauthorized execution |
+| UP11 | Client reconnect storm | Backoff/jitter/single-flight holds |
+| UP12 | Server schema change breaks `ChatClient` | Contract gate blocks rollout |
+| UP13 | Rollback from modern to legacy | Compatible config/client restored |
+| UP14 | Tracing/logging post-upgrade | Zero leaked tokens; metrics intact |
+| UP15 | Sync/Async type change | Registration tests pass |
+| UP16 | Model skips tool despite valid registry | Fake-model test isolates cause |
+| UP17 | Tool returns `isError=true` | Never counted as business success |
+| UP18 | JSON-RPC error `-32601` | Diagnosed as protocol issue; never widens token scopes |
 
-Tổng cộng **85 trường hợp** (EP15 + CP18 + ST16 + AU18 + UP18) theo các nhóm ở trên. Chỉ đánh dấu PASS khi có test thực và bằng chứng. Không gắn PASS cho modern features nếu runtime/SDK chỉ hỗ trợ legacy; ghi `SKIPPED_WITH_REASON` hoặc `UNSUPPORTED`.
+That totals **85 test cases** (`EP15 + CP18 + ST16 + AU18 + UP18`) across the groups above. Mark `PASS` only with executed tests and evidence. Never mark modern features `PASS` if your runtime/SDK only supports legacy; record `SKIPPED_WITH_REASON` or `UNSUPPORTED`.
 
-## 18. Bài thực hành: chẩn đoán deployment MCP có lỗi cố ý
+## 18. Lab: Troubleshooting Intentionally Broken MCP Deployments
 
-### 18.1. Bối cảnh lab
+### 18.1. Lab Context
 
-Một Spring AI Host có `ChatClient`, kết nối:
-- `orders-http` qua modern Streamable HTTP tới `orders-mcp`.
-- `knowledge-local` qua STDIO tới Java MCP Server.
-- `lookup_order` là read-only.
-- `cancel_order` có side effect và cần phê duyệt.
-- `knowledge-mcp` có resource/prompt nhưng không nhất thiết có tool.
+A Spring AI Host runs `ChatClient`, connecting to:
+- `orders-http` via modern Streamable HTTP to `orders-mcp`.
+- `knowledge-local` via STDIO to a Java MCP Server.
+- `lookup_order` is read-only.
+- `cancel_order` is side-effecting and requires approval.
+- `knowledge-mcp` provides resources/prompts without necessarily exposing tools.
 
-**Yêu cầu:** dùng test backend, tài khoản/token thử nghiệm, không sử dụng đơn hàng production.
+**Requirement:** use test backends and mock accounts/tokens—never real production orders.
 
-### 18.2. Bài A: endpoint modern sai
+### 18.2. Exercise A: Broken Modern Endpoint
 
-1. Cho client modern `url` kết thúc bằng `/mcp` và để `endpoint=/mcp`.
-2. Quan sát effective path `/mcp/mcp` và HTTP 404.
-3. Ghi log manifest đã làm sạch.
-4. Sửa `url` thành base hostname và giữ suffix `/mcp`.
-5. Dùng modern MCP Client gọi `server/discover` và `tools/list`.
-6. Assert một read-only `lookup_order` hoạt động, không gọi mutation.
-7. Chạy lại với ingress prefix để chứng minh URL behavior đúng.
+1. Configure the modern client's `url` ending in `/mcp` while leaving `endpoint=/mcp`.
+2. Observe the effective `/mcp/mcp` path and HTTP 404.
+3. Capture the sanitized config manifest.
+4. Fix `url` to the base hostname while keeping the `/mcp` suffix.
+5. Use a modern MCP Client to call `server/discover` and `tools/list`.
+6. Assert read-only `lookup_order` succeeds without triggering mutations.
+7. Re-test behind an ingress prefix to confirm URL assembly works.
 
-**Tiêu chí:** fix đúng routing/protocol mà không đổi token thành admin, không tắt TLS.
+**Criteria:** fix routing/protocol without elevating tokens to admin or disabling TLS.
 
-### 18.3. Bài B: capability trống
+### 18.3. Exercise B: Empty Capabilities
 
-1. Cho server boot với `annotation-scanner.enabled=false` nhưng handler chỉ dùng `@McpTool`.
-2. Kiểm discovery/capability và `tools/list` thực.
-3. Phân biệt capability advertised với danh sách empty.
-4. Bật lại scanner trong môi trường test và refresh.
-5. Giữ nguyên `McpToolFilter` client, xác định nó có loại tool không.
-6. Cho ChatClient fake model yêu cầu đúng `lookup_order` và kiểm backend invocation count.
-7. Chạy negative test gọi tool không tồn tại.
+1. Boot the server with `annotation-scanner.enabled=false` while handlers use only `@McpTool`.
+2. Inspect live discovery/capabilities and `tools/list`.
+3. Distinguish advertised capabilities from an empty tool list.
+4. Re-enable the scanner in test and refresh.
+5. Check the client's `McpToolFilter` to see whether it strips tools.
+6. Have a fake `ChatModel` request `lookup_order` and assert backend invocation count.
+7. Run a negative test calling a non-existent tool.
 
-**Tiêu chí:** biết thiếu tool ở server registry hay host callback, không chỉ nhìn model response.
+**Criteria:** pinpoint whether tools disappeared at the server registry or host callbacks rather than guessing from model output.
 
-### 18.4. Bài C: STDIO không khởi tạo
+### 18.4. Exercise C: STDIO Fails to Initialize
 
-1. Cấu hình sai path JAR hoặc thiếu quyền execute.
-2. Thu process spawn error/exit code và stderr.
-3. Sửa command/args/working directory đúng môi trường deployment.
-4. Cố tình đưa banner debug lên stdout trong test.
-5. Quan sát MCP framing/parse error.
-6. Chuyển logging sang stderr và disable banner phù hợp.
-7. Dùng MCP inspector/client đúng protocol để initialize/discover.
-8. Xác minh list/call của tool chỉ đọc.
+1. Misconfigure the JAR path or remove execute permissions.
+2. Capture spawn error/exit code and `stderr`.
+3. Fix command/args/working directory for the deployment environment.
+4. Intentionally print a debug banner to `stdout` in a test.
+5. Observe the MCP framing/parse error.
+6. Route logging to `stderr` and disable the banner cleanly.
+7. Use a protocol-accurate MCP inspector/client to initialize/discover.
+8. Verify `list` and `call` on a read-only tool.
 
-**Tiêu chí:** stdout sạch, process lifecycle đúng, không in secrets hoặc tạo orphan process.
+**Criteria:** clean `stdout`, proper process lifecycle, zero leaked secrets, and zero orphan processes.
 
-### 18.5. Bài D: 401, 403 và tenant deny
+### 18.5. Exercise D: 401, 403, and Tenant Denials
 
-1. Test HTTP không token: xác định `401`.
-2. Test token đúng issuer nhưng sai `aud`: deny.
-3. Test token đúng resource nhưng thiếu scope: deny.
-4. Test user tenant-a đọc order tenant-b: domain deny.
-5. Test `isAdmin=true` trong args/`_meta`: không thay đổi quyền.
-6. Test principal hợp lệ đọc đúng order trong tenant mình: allow.
-7. Kiểm không có data tenant-b trong tool result/model prompt/log.
-8. Không dùng shared legacy session làm principal boundary.
+1. Test HTTP without a token: confirm `401`.
+2. Test valid issuer with wrong `aud`: confirm denial.
+3. Test right resource with missing scope: confirm denial.
+4. Test `tenant-a` user reading `tenant-b` order: confirm domain denial.
+5. Test `isAdmin=true` in args/`_meta`: confirm zero privilege change.
+6. Test valid principal reading an order in its own tenant: confirm allowed.
+7. Confirm zero `tenant-b` data appears in tool results, prompts, or logs.
+8. Never rely on a shared legacy session as a principal boundary.
 
-**Tiêu chí:** lỗi được phân loại đúng tầng, không rò token/data, không mở quyền bằng config workaround.
+**Criteria:** errors classified at the right layer, zero leaked tokens/data, and zero permissive config workarounds.
 
-### 18.6. Bài E: restart và side effect an toàn
+### 18.6. Exercise E: Safe Restarts and Side Effects
 
-1. Tạo operation ID và idempotency key bền vững cho `cancel_order`.
-2. Cho backend test commit action.
-3. Làm server mất response hoặc restart trước khi client nhận.
-4. Host ghi `UNKNOWN`; reconnect đúng protocol/session.
-5. Refresh catalog và kiểm auth/approval.
-6. Reconcile backend theo operation key.
-7. Assert side-effect count đúng **1**, không tạo key mới khi retry.
-8. Nếu không đối soát được, giữ `REVIEW_REQUIRED`, không báo thành công giả.
+1. Issue a durable operation ID and idempotency key for `cancel_order`.
+2. Have the test backend commit the cancellation.
+3. Drop the response or restart the server before the client receives it.
+4. Host marks `UNKNOWN` and reconnects per protocol/session rules.
+5. Refresh the catalog and re-check auth/approvals.
+6. Reconcile with the backend by operation key.
+7. Assert side-effect count equals **1**, never generating a new key on retry.
+8. If irreconcilable, keep `REVIEW_REQUIRED` rather than faking success.
 
-**Tiêu chí:** reconnect không làm lặp nghiệp vụ.
+**Criteria:** reconnects never duplicate business mutations.
 
-## 19. Runbook vận hành: có thể dùng trong sự cố thật
+## 19. Operational Runbook: Ready for Real Incidents
 
-### 19.1. P0 — Thu bằng chứng trước khi sửa
+### 19.1. P0 — Gather Evidence Before Changing Anything
 
-Thu tối thiểu:
-- Thời gian sự cố, environment, build/version.
+Collect at minimum:
+- Incident timestamp, environment, build/version.
 - Exact connection alias, protocol family, transport.
-- Effective endpoint **đã làm sạch** hoặc executable+args **đã che secrets**.
-- HTTP status/JSON-RPC code/tool `isError` nếu có.
-- STDIO PID/exit code/stderr nếu là process.
-- Server advertised capabilities và list counts.
-- Client exposed callbacks/aliases.
-- Authentication category và quyền user liên quan (không raw token).
-- Backend invocation count và operations UNKNOWN nếu có.
-- Một correlation ID nối host→server→dependency.
+- **Sanitized** effective endpoint or **secret-redacted** executable + args.
+- HTTP status / JSON-RPC code / tool `isError` if present.
+- STDIO PID / exit code / `stderr` if process-based.
+- Server advertised capabilities and list counts.
+- Client exposed callbacks and aliases.
+- Auth category and relevant user permissions (no raw tokens).
+- Backend invocation counts and any `UNKNOWN` operations.
+- A correlation ID linking host → server → dependency.
 
-### 19.2. P1 — Khoanh tầng lỗi
+### 19.2. P1 — Isolate the Failing Layer
 
-| Nếu phát hiện | Ưu tiên hành động |
+| Finding | Priority Action |
 |---|---|
-| Không connect được | DNS, TLS, URL/port/process |
-| 404 path/method mismatch | Effective endpoint/protocol-specific route |
-| Initialize/discover bị lỗi | SDK/protocol version mismatch |
-| Discovery OK, list trống | Registration/capability/identity |
-| List OK, callback trống | Provider/filter/prefix/client enabled |
-| Callback OK, gọi tool 403 | AuthN/AuthZ/tenant/object |
-| Tool error trả về hợp lệ | Business contract/backend |
-| Timeout sau dispatch mutation | Reconciliation/idempotency trước retry |
+| Cannot connect | Check DNS, TLS, URL/port/process |
+| 404 path/method mismatch | Check effective endpoint / protocol-specific route |
+| Initialize/discover fails | Check SDK/protocol version mismatch |
+| Discovery OK, list empty | Check registration/capabilities/identity |
+| List OK, callbacks empty | Check provider/filter/prefix/client enabled |
+| Callbacks OK, tool call returns 403 | Check AuthN/AuthZ/tenant/object policy |
+| Tool error returned cleanly | Check business contract/backend |
+| Timeout after dispatching mutation | Reconcile/idempotency check before retrying |
 
-### 19.3. P2 — Chỉ thay một biến có căn cứ
+### 19.3. P2 — Change Only One Verified Variable at a Time
 
-Ví dụ:
-- Sửa base URL, không đồng thời đổi protocol và token.
-- Bật annotation scanner khi đã chứng minh tool registration bị tắt.
-- Sửa STDIO stdout logging, không đồng thời bỏ xác thực backend.
-- Làm mới access token đúng audience, không xin admin token.
-- Đổi SDK/protocol theo compatibility matrix, không lẫn phiên bản.
-- Refresh callbacks khi schema thay đổi, không chuyển nhầm server.
+For example:
+- Fix the base URL without simultaneously changing protocol and tokens.
+- Enable the annotation scanner after proving tool registration was disabled.
+- Fix STDIO `stdout` logging without simultaneously disabling backend auth.
+- Refresh an access token for the right audience without requesting an admin token.
+- Update SDK/protocol per the compatibility matrix without mixing versions.
+- Refresh callbacks on schema changes without routing to a different server.
 
-**Một thay đổi làm hết lỗi không tự chứng minh nó an toàn.** Sau fix phải chạy negative security/side-effect tests.
+**A change that makes the error vanish does not prove it is safe.** Always run negative security and side-effect tests after fixing.
 
-### 19.4. P3 — Xác nhận và rollback
+### 19.4. P3 — Verification and Rollback
 
 - Read-only handshake/discover/list/call pass.
-- Đúng original tool ↔ connection ↔ alias.
-- JWT đúng và sai được phân biệt.
-- Không lộ cross-tenant resources/prompts.
-- Mutation/approval/idempotency tests pass.
-- Không có orphan STDIO process, reconnect storm hoặc stale sessions.
-- p95/p99 và errors trở lại mức SLO dự kiến.
-- Rollback khả thi nếu canary có protocol mismatch.
-- Chỉ đóng incident khi operations `UNKNOWN` được đối soát hoặc có người phụ trách xử lý.
+- Exact mapping of original tool ↔ connection ↔ alias verified.
+- Valid and invalid JWTs are properly distinguished.
+- Zero cross-tenant resources/prompts leak.
+- Mutation, approval, and idempotency tests pass.
+- Zero orphan STDIO processes, reconnect storms, or stale sessions.
+- p95/p99 latency and error rates return within SLOs.
+- Rollback plan ready if a canary exposes protocol mismatches.
+- Close the incident only after `UNKNOWN` operations are reconciled or assigned an owner.
 
-## 20. Những ngộ nhận cần loại bỏ
+## 20. Misconceptions to Eliminate
 
-### 20.1. “Health endpoint 200 nghĩa là MCP ổn”
+### 20.1. "Health Endpoint 200 Means MCP Is Healthy"
 
-Sai. Health endpoint riêng không chứng minh MCP protocol/version/capability/tool registry/authorization.
+False. A standalone health endpoint does not prove MCP protocol, versions, capabilities, tool registries, or authorization.
 
-### 20.2. “HTTP 404 luôn là sai host”
+### 20.2. "HTTP 404 Always Means Wrong Host"
 
-Sai. Có thể sai path, method/context root hoặc legacy session đã bị server chấm dứt. Xem effective URL và stage.
+False. It could be a wrong path, wrong method/context root, or a terminated legacy session. Check the effective URL and protocol stage.
 
-### 20.3. “Đã bật capabilities.tool thì ChatClient chắc chắn thấy tool”
+### 20.3. "Enabling `capabilities.tool` Guarantees `ChatClient` Sees Tools"
 
-Sai. Server cần handler registered, list result; MCP Client cần toolcallback provider/filter; ChatClient cần gắn provider.
+False. The server needs registered handlers and non-empty `list` results; the MCP Client needs `ToolCallbackProvider`/filters properly set; `ChatClient` needs the provider attached.
 
-### 20.4. “MCP modern và legacy chỉ khác tên property”
+### 20.4. "Modern and Legacy MCP Differ Only in Property Names"
 
-Sai. Modern không có initialize/session legacy, dùng `server/discover` và semantics request/transport khác.
+False. Modern drops legacy `initialize`/sessions, uses `server/discover`, and changes request and transport semantics.
 
-### 20.5. “Dùng url=https://host/mcp luôn đúng”
+### 20.5. "Setting `url=https://host/mcp` Always Works"
 
-Sai trên một số modern connections: default endpoint `/mcp` có thể được append tạo `/mcp/mcp`.
+False on several modern connections: the default `/mcp` endpoint gets appended, producing `/mcp/mcp`.
 
-### 20.6. “Trên Windows npx chạy trong terminal thì ProcessBuilder chắc chắn chạy”
+### 20.6. "If `npx` Runs in a Windows Terminal, `ProcessBuilder` Will Run It Too"
 
-Sai. `npx.cmd` có thể cần `cmd.exe /c` wrapper; PATH/working directory/service identity khác.
+False. `npx.cmd` may require a `cmd.exe /c` wrapper, and `PATH`, working directory, and service identity differ.
 
-### 20.7. “Spring Boot báo Started tức STDIO đã negotiate”
+### 20.7. "Spring Boot Printing `Started` Means STDIO Negotiated"
 
-Sai. Stdout có thể bị banner/log làm hỏng framing, hoặc process chưa nhận initialize/discover.
+False. `stdout` may be polluted by banners/logs breaking framing, or the process has not yet received `initialize`/`discover`.
 
-### 20.8. “HTTP MCP starter tự bảo vệ endpoint”
+### 20.8. "HTTP MCP Starter Automatically Secures Endpoints"
 
-Sai. Cần security boundary đúng chuẩn; localhost cũng có Origin/DNS-rebinding risks.
+False. You must configure proper security boundaries; even `localhost` faces `Origin`/DNS-rebinding risks.
 
-### 20.9. “401/403 là thiếu capability”
+### 20.9. "401/403 Means Missing Capability"
 
-Sai. Authentication và authorization khác server capability. Không sửa thiếu quyền bằng việc bật mọi tool.
+False. Authentication and authorization are separate from server capabilities. Never fix permission errors by enabling every tool.
 
-### 20.10. “Session ID là user token”
+### 20.10. "Session ID Is a User Token"
 
-Sai. Legacy MCP session có thể shared nhiều users; session ID không thay principal/scope/tenant identity.
+False. Legacy MCP sessions may be shared across multiple users; a session ID never replaces principal, scope, or tenant identity.
 
-### 20.11. “ToolFilter là authorization”
+### 20.11. "`ToolFilter` Is Authorization"
 
-Sai. Server vẫn phải chặn direct MCP Client calls không đủ quyền.
+False. The server must still block unauthorized direct MCP Client calls.
 
-### 20.12. “Cứ reconnect rồi retry mọi tool call”
+### 20.12. "Just Reconnect and Retry Every Tool Call"
 
-Sai với tool có side effect: backend có thể đã commit trước khi response mất. Cần idempotency/reconciliation.
+False for side-effecting tools: the backend may have committed before the response dropped. Use idempotency and reconciliation.
 
-### 20.13. “Đổi sang server khác có cùng tên tool là failover an toàn”
+### 20.13. "Failing Over to Another Server with the Same Tool Name Is Safe"
 
-Sai. Tên tool không chứng minh cùng backend, dữ liệu, quyền hoặc idempotency store.
+False. Matching tool names do not guarantee identical backends, data, permissions, or idempotency stores.
 
-### 20.14. “ToolContext._meta.isAdmin=true cấp quyền”
+### 20.14. "`ToolContext._meta.isAdmin=true` Grants Privileges"
 
-Sai. Metadata do client/model có thể làm giả; chỉ security context đáng tin và policy backend quyết định.
+False. Client/model-supplied metadata can be spoofed; only trusted security contexts and backend policies decide access.
 
-### 20.15. “Method not found nghĩa là thiếu role”
+### 20.15. "`Method not found` Means Missing Role"
 
-Sai. Có thể client gửi RPC method của sai protocol family hoặc gọi optional capability không được hỗ trợ.
+False. The client may have sent an RPC method from the wrong protocol family or called an unsupported optional capability.
 
-## 21. Checklist trước khi deploy và sau khi nâng cấp
+## 21. Pre-Deploy and Post-Upgrade Checklist
 
-### 21.1. Endpoint/transport
+### 21.1. Endpoint / Transport
 
-- [ ] Spring AI BOM và MCP Java SDK được khóa, có compatibility matrix.
-- [ ] Protocol family `LEGACY`/`MODERN` rõ cho mỗi connection.
-- [ ] Server protocol tương ứng client.
-- [ ] Base URL và endpoint suffix đúng, không `/mcp/mcp`.
-- [ ] Reverse proxy path rewrite, port, scheme và TLS được kiểm.
-- [ ] Modern request không dùng legacy initialize/session.
-- [ ] Legacy session có lifecycle/reinitialize phù hợp.
-- [ ] Không dùng GET/HEAD probe để kết luận POST không hoạt động.
-- [ ] HTTP 401/403/404/405/406/415 được phân loại theo origin.
-- [ ] Origin validation/DNS-rebinding security được áp dụng.
+- [ ] Spring AI BOM and MCP Java SDK pinned with a compatibility matrix.
+- [ ] Protocol family (`LEGACY`/`MODERN`) explicit per connection.
+- [ ] Server protocol matches client protocol.
+- [ ] Base URL and endpoint suffix clean—zero `/mcp/mcp`.
+- [ ] Reverse proxy path rewrites, ports, schemes, and TLS verified.
+- [ ] Modern requests never use legacy `initialize`/sessions.
+- [ ] Legacy sessions handle lifecycles and reinitialization cleanly.
+- [ ] Never rely on GET/HEAD probes to judge POST behavior.
+- [ ] HTTP 401/403/404/405/406/415 classified by origin.
+- [ ] `Origin` validation and DNS-rebinding protections enabled.
 
-### 21.2. Capability/ChatClient
+### 21.2. Capabilities / `ChatClient`
 
-- [ ] Discovery và list methods đã kiểm trên protocol thật.
-- [ ] Server đăng ký đúng tool/resource/prompt handlers.
-- [ ] Annotation scanner/converter configuration đúng.
-- [ ] Sync/Async types tương thích.
-- [ ] Client `enabled` và `toolcallback.enabled` đúng.
-- [ ] `McpToolFilter` không vô tình bỏ tool cần thiết.
-- [ ] Prefix generator không gây alias collision.
-- [ ] `ChatClient` thực sự dùng provider đã đăng ký.
-- [ ] Multiple-server routing được test với tool name trùng.
-- [ ] Sau restart/upgrade làm mới callback/catalog và schema.
-- [ ] Resources và prompts được kiểm riêng, không coi là tools.
+- [ ] Discovery and list methods verified over the real protocol.
+- [ ] Server registers intended tool/resource/prompt handlers.
+- [ ] Annotation scanner and converter settings verified.
+- [ ] Sync/Async handler types compatible.
+- [ ] Client `enabled` and `toolcallback.enabled` properly set.
+- [ ] `McpToolFilter` does not accidentally drop required tools.
+- [ ] Prefix generators prevent alias collisions.
+- [ ] `ChatClient` actually wires the registered provider.
+- [ ] Multi-server routing tested with colliding tool names.
+- [ ] Callbacks, catalogs, and schemas refresh after restarts/upgrades.
+- [ ] Resources and prompts verified separately rather than assumed to be tools.
 
 ### 21.3. STDIO
 
-- [ ] Command, args, working directory, env được xác minh theo service user.
-- [ ] Runtime/JAR/binary có trong container hoặc máy chạy.
-- [ ] Windows batch wrapper đúng nếu cần.
-- [ ] Child process không yêu cầu interactive input ngoài MCP.
-- [ ] stdout chỉ chứa MCP protocol frames.
-- [ ] Banner/logs được chuyển sang stderr/file/collector an toàn.
-- [ ] Process exit code và stderr được thu thập có che secrets.
-- [ ] Không có orphan processes hoặc restart loop.
-- [ ] STDIO process không dùng credential vượt quyền được giao.
+- [ ] Command, args, working directory, and env verified under the service account.
+- [ ] Runtime, JAR, and binaries present inside the container or host.
+- [ ] Windows batch wrappers used when required.
+- [ ] Child process requires zero interactive input outside MCP.
+- [ ] `stdout` emits strictly MCP protocol frames.
+- [ ] Banners and logs routed safely to `stderr`/files/collectors.
+- [ ] Exit codes and `stderr` captured with secrets redacted.
+- [ ] Zero orphan processes or restart loops.
+- [ ] STDIO process holds zero credentials beyond its assigned scope.
 
-### 21.4. Quyền và tính đúng
+### 21.4. Permissions and Correctness
 
-- [ ] MCP HTTP endpoint có authentication/security boundary.
-- [ ] JWT/opaque token validation đúng issuer/audience/scope.
-- [ ] Không dùng `ToolContext`/`_meta`/session ID làm quyền.
-- [ ] Object-level authorization và tenant isolation tại backend.
-- [ ] Không token passthrough sai protected resource.
-- [ ] Không log raw token, prompt, PII, secret-bearing URL.
-- [ ] Tool mutation chỉ chạy khi approval/idempotency hợp lệ.
-- [ ] Timeout sau dispatch được coi là `UNKNOWN` cho tới khi đối soát.
-- [ ] Reconnect không tự retry hành động có side effect.
-- [ ] Có negative tests HTTP/JWT/cross-tenant/direct client.
-- [ ] Câu trả lời ChatClient không bịa thành công khi tool lỗi.
-- [ ] Có canary/rollback và runbook hoàn chỉnh.
+- [ ] MCP HTTP endpoints enforce authentication/security boundaries.
+- [ ] JWT/opaque token validation checks issuer, audience, and scopes.
+- [ ] `ToolContext`/`_meta`/session IDs never treated as credentials.
+- [ ] Object-level authorization and tenant isolation enforced at the backend.
+- [ ] Zero token passthrough to mismatched protected resources.
+- [ ] Zero raw tokens, prompts, PII, or secret-bearing URLs in logs.
+- [ ] Tool mutations run only with valid approvals and idempotency.
+- [ ] Post-dispatch timeouts recorded as `UNKNOWN` until reconciled.
+- [ ] Reconnects never auto-retry side-effecting actions.
+- [ ] Negative tests cover HTTP, JWT, cross-tenant, and direct clients.
+- [ ] `ChatClient` never fabricates success when a tool fails.
+- [ ] Canary, rollback, and complete runbooks in place.
 
-## 22. Tổng kết
+## 22. Summary
 
-- **Endpoint sai** cần xác minh effective URL, transport, method và proxy, không chỉ thử GET trong browser.
-- **Legacy/modern mismatch** là nguyên nhân riêng: legacy dùng `initialize`; modern MCP 2026-07-28 dùng `server/discover` và không có legacy session.
-- **Modern path concatenation** có thể tạo `/mcp/mcp` khi giữ cấu hình URL legacy.
-- **Capability được công bố ≠ item được đăng ký ≠ callback host nhìn thấy ≠ caller được cấp quyền.**
-- **STDIO** phải kiểm executable, environment, service account, stdout sạch và process lifecycle, không chẩn đoán như HTTP.
-- **Spring AI MCP HTTP Server Starter không mặc định thêm bảo mật**; cần xác thực, Origin control và per-tool/object authorization.
-- **HTTP 401/403 không phải thiếu capability**. Dùng token đúng audience/scope; không tự nâng quyền.
-- **ToolContext, `_meta` và session ID không cấp quyền**; dữ liệu do client/model sinh không đáng tin.
-- **Sau restart, refresh đúng protocol/catalog** nhưng không tự chạy lại tools có side effect khi outcome chưa rõ.
-- **Runbook tốt luôn có negative tests**: sai URL, protocol mismatch, tool list trống, STDIO stdout log, JWT sai audience và cross-tenant denial.
+- **Wrong endpoints** require verifying effective URLs, transports, methods, and proxies—not testing GET in a browser.
+- **Legacy/modern mismatch** is its own root cause: legacy uses `initialize`, whereas modern MCP `2026-07-28` uses `server/discover` without legacy sessions.
+- **Modern path concatenation** can create `/mcp/mcp` if legacy full URLs are kept unchanged.
+- **Advertised capability ≠ registered item ≠ host-visible callback ≠ caller permission.**
+- **STDIO** requires checking executables, environments, service accounts, clean `stdout`, and process lifecycles—never troubleshoot it like HTTP.
+- **Spring AI MCP HTTP Server Starter does not add security by default**; configure authentication, `Origin` controls, and per-tool/object authorization.
+- **HTTP 401/403 is not a missing capability.** Use tokens with the right audience and scopes; never self-elevate.
+- **`ToolContext`, `_meta`, and session IDs grant zero permissions**; client- or model-supplied metadata is untrusted.
+- **After restarts, refresh protocol and catalogs properly**, without blindly re-running side-effecting tools whose outcomes remain unknown.
+- **Strong runbooks include negative tests:** wrong URLs, protocol mismatches, empty tool lists, STDIO `stdout` leaks, wrong-audience JWTs, and cross-tenant denials.
 
-**Câu hỏi tự kiểm tra:** Sau khi đổi connection từ legacy sang `protocol: MODERN`, host báo `404`. Cấu hình vẫn giữ `url: https://orders-mcp.example.internal/mcp` và không khai `endpoint`. Có nên cấp token admin để thử lại không? **Không.** Với cấu hình modern được tài liệu Spring AI 2.1 mô tả, endpoint mặc định `/mcp` được **append** vào URL, có thể thành `/mcp/mcp`. Hãy kiểm request target, sửa base URL thành `https://orders-mcp.example.internal`, rồi gọi `server/discover` bằng modern client phù hợp. Chỉ kiểm authentication/authorization sau khi đã chứng minh request tới đúng endpoint và protocol.
+**Self-check question:** After switching a connection from legacy to `protocol: MODERN`, the host reports `404`. Config still sets `url: https://orders-mcp.example.internal/mcp` with no `endpoint` specified. Should you test again with an admin token? **No.** Under modern config documented in Spring AI 2.1, the default `/mcp` endpoint is **appended** to the URL, forming `/mcp/mcp`. Inspect the effective request target, change the base URL to `https://orders-mcp.example.internal`, and invoke `server/discover` with a compatible modern client. Check authentication and authorization only after confirming requests reach the right endpoint and protocol.
 
-## 23. Nguồn đối chiếu phiên bản và triển khai
+## 23. Version and Implementation Reference Sources
 
-Các liên kết sau nên được kiểm với phiên bản đã khóa. Tài liệu Spring AI `reference/api` có thể đổi khi release mới, nên lưu dependency/commit và dùng versioned docs nếu cần tái hiện kết quả.
+Verify these links against your pinned versions. Spring AI `reference/api` pages may evolve with new releases, so pin dependencies/commits and consult versioned docs for reproducibility.
 
-- **Spring AI 2.1 MCP Client Boot Starter** — configuration properties, STDIO command/args/env, Windows `cmd.exe /c`, Streamable HTTP `url`/`endpoint`, modern connections và client scope. https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html
-- **Spring AI MCP Server Boot Starter** — server protocols, annotation scanning, ToolCallback converter, server capabilities, security boundary và Origin. https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html
+- **Spring AI 2.1 MCP Client Boot Starter** — configuration properties, STDIO `command`/`args`/`env`, Windows `cmd.exe /c`, Streamable HTTP `url`/`endpoint`, modern connections, and client scope. https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html
+- **Spring AI MCP Server Boot Starter** — server protocols, annotation scanning, `ToolCallback` converter, server capabilities, security boundaries, and `Origin`. https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html
 - **Spring AI MCP 2026-07-28 Modern Server** — `server/discover`, stateless POST-only, `_meta`, MRTR, subscription semantics. https://docs.spring.io/spring-ai/reference/api/mcp/mcp-modern-server-boot-starter-docs.html
-- **Spring AI MCP STDIO/SSE Server** — STDIO lifecycle, capability registration, console logging và server properties theo version. https://docs.spring.io/spring-ai/reference/api/mcp/mcp-stdio-sse-server-boot-starter-docs.html
-- **Spring AI MCP Security** — tài liệu tích hợp community security (kiểm chính xác module/version/giới hạn). https://docs.spring.io/spring-ai/reference/api/mcp/mcp-security.html
+- **Spring AI MCP STDIO/SSE Server** — STDIO lifecycle, capability registration, console logging, and version-specific server properties. https://docs.spring.io/spring-ai/reference/api/mcp/mcp-stdio-sse-server-boot-starter-docs.html
+- **Spring AI MCP Security** — community security integration docs (verify exact module, version, and limits). https://docs.spring.io/spring-ai/reference/api/mcp/mcp-security.html
 - **Model Context Protocol Specification** — legacy/modern protocol revisions, transports, tools/resources/prompts, authorization. https://modelcontextprotocol.io/specification
-- **MCP Java SDK** — SDK client/server APIs, transport/lifecycle, exception mapping theo release/tag. https://github.com/modelcontextprotocol/java-sdk
-- **Spring AI Tool Calling** — `ChatClient`, `ToolCallback`, provider và execution. https://docs.spring.io/spring-ai/reference/api/tools.html
+- **MCP Java SDK** — client/server SDK APIs, transport/lifecycle, exception mappings per release/tag. https://github.com/modelcontextprotocol/java-sdk
+- **Spring AI Tool Calling** — `ChatClient`, `ToolCallback`, providers, and execution. https://docs.spring.io/spring-ai/reference/api/tools.html
 - **Spring Security Resource Server** — OAuth2 JWT, audience, issuer, HTTP authentication/authorization. https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/
-- **OWASP API Security** — Broken Object Level Authorization và kiểm soát truy cập per-object. https://owasp.org/API-Security/
+- **OWASP API Security** — Broken Object Level Authorization and per-object access control. https://owasp.org/API-Security/
 
-**Nguyên tắc cuối:** khi thấy “MCP không chạy”, hãy hỏi **“request có tới đúng endpoint/process không; hai bên có nói cùng protocol không; server có đăng ký capability cần dùng không; host có expose callback không; và caller có quyền trên chính thao tác/dữ liệu đó không?”**. Chỉ thay cấu hình sau khi có chứng cứ ở đúng ranh giới, sau đó kiểm thử lại **tính đúng giao thức, bảo mật và side effects**.
+**Final rule:** whenever "MCP isn't working", ask **"did the request reach the right endpoint/process; do both sides speak the same protocol; did the server register the required capability; does the host expose the callback; and is the caller authorized for that exact action and record?"** Change configuration only after gathering evidence at the exact boundary, then re-test **protocol correctness, security, and side effects**.

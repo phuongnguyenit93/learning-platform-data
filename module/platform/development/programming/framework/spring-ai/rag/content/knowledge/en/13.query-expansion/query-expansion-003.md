@@ -1,34 +1,34 @@
-# Giữ hoặc loại truy vấn gốc theo mục tiêu thử nghiệm
+# Keeping or Dropping the Original Query Based on Experiment Goals
 
-Khi dùng query expansion trong ứng dụng Retrieval-Augmented Generation (RAG), một quyết định nhỏ có thể làm thay đổi cả tập tài liệu được tìm thấy: có đưa câu hỏi ban đầu của người dùng vào danh sách truy vấn hay chỉ dùng các biến thể do mô hình tạo ra? Trong Spring AI, `MultiQueryExpander` hỗ trợ lựa chọn này qua cấu hình `includeOriginal`.
+When using query expansion in a Retrieval-Augmented Generation (RAG) application, a small decision can change the entire set of retrieved documents: should the user's initial question be included in the query list, or should only model-generated variants be used? In Spring AI, `MultiQueryExpander` supports this choice via the `includeOriginal` configuration option.
 
-Giữ truy vấn gốc giúp bảo toàn cách diễn đạt, thuật ngữ, mã định danh và điều kiện mà người dùng thực sự cung cấp. Loại truy vấn gốc có thể hữu ích khi các biến thể được tạo ra đã diễn đạt rõ hơn ý định hoặc khi muốn giới hạn số lượt tìm kiếm. Không có lựa chọn nào luôn tốt hơn. Quyết định cần dựa trên loại câu hỏi, cách retriever hoạt động, ngân sách truy xuất và kết quả đo trên bộ dữ liệu đánh giá.
+Keeping the original query helps preserve the exact wording, terminology, identifiers, and conditions the user actually provided. Dropping the original query can be useful when the generated variants already express the intent more clearly or when you want to cap the number of search calls. Neither option is universally better. The decision should depend on the question type, how the retriever behaves, the retrieval budget, and evaluation measurements on a test dataset.
 
-Trong module `SPRING_AI_RAG`, pipeline kết hợp nạp tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Vì vậy, thử nghiệm `includeOriginal` cần đánh giá tác động từ truy vấn đến chất lượng bằng chứng, citation, câu trả lời, độ trễ và chi phí. Chỉ nhìn câu trả lời của một vài ví dụ chưa đủ để kết luận.
+In the `SPRING_AI_RAG` module, the pipeline combines document ingestion, embeddings, vector stores, retrieval, and context augmentation for the language model. Therefore, experimenting with `includeOriginal` requires evaluating its impact from query generation through evidence quality, citations, answers, latency, and cost. Looking at answers from only a few examples is not enough to draw conclusions.
 
-## Truy vấn gốc làm nhiệm vụ gì?
+## What Role Does the Original Query Play?
 
-Truy vấn gốc là câu hỏi người dùng gửi đến hệ thống sau những bước tiền xử lý được phép như chuẩn hóa khoảng trắng hoặc loại ký tự điều khiển. Nó chứa ý định và các chi tiết do người dùng lựa chọn: tên sản phẩm, mã lỗi, tên API, con số, mốc thời gian, điều kiện phủ định, phạm vi áp dụng hoặc cách gọi riêng trong tổ chức.
+The original query is the question the user sends to the system after permitted preprocessing steps such as whitespace normalization or stripping control characters. It carries the intent and the specific details chosen by the user: product names, error codes, API names, numbers, timestamps, negation conditions, scope, or organization-specific terms.
 
-Query expansion tạo thêm cách diễn đạt để tăng khả năng khớp với tài liệu. Ví dụ, câu hỏi:
+Query expansion generates additional phrasings to improve document matching. For example, the question:
 
-> Làm sao giảm câu trả lời bịa trong RAG?
+> How can we reduce fabricated answers in RAG?
 
-có thể được mở rộng thành:
+might be expanded into:
 
-- Làm thế nào để hạn chế hallucination trong hệ thống RAG?
-- Làm sao bảo đảm câu trả lời được grounding bằng tài liệu truy xuất?
-- Cần kiểm tra mức độ bám sát bằng chứng và citation như thế nào?
+- How to limit hallucinations in a RAG system?
+- How to ensure answers are grounded in retrieved documents?
+- How should evidence adherence and citations be verified?
 
-Các biến thể này mở rộng vốn từ và góc tiếp cận. Tuy nhiên, chúng có thể không giữ nguyên một chi tiết đặc biệt của câu hỏi gốc. Nếu người dùng hỏi “Lỗi RAG-1042 xuất hiện sau bản phát hành 2.7.1 vì sao?”, một biến thể tổng quát như “Các lỗi truy xuất thường gặp trong RAG là gì?” có thể làm mất mã lỗi và phiên bản cụ thể.
+These variants broaden vocabulary and search angles. However, they may fail to preserve a specific detail from the original question. If a user asks “Why does error RAG-1042 appear after release 2.7.1?”, a generic variant like “What are common retrieval errors in RAG?” can lose the specific error code and version.
 
-Truy vấn gốc vì vậy là một điểm neo cho ý định và chi tiết. Những biến thể do LLM tạo ra là các cách tiếp cận bổ sung, cần được kiểm tra để không mở rộng hoặc thay đổi câu hỏi ngoài ý muốn.
+The original query therefore serves as an anchor for intent and details. LLM-generated variants act as complementary approaches and must be checked so they do not broaden or alter the question unintendedly.
 
-## includeOriginal trong MultiQueryExpander
+## includeOriginal in MultiQueryExpander
 
-Spring AI có `QueryExpander` để chuyển một `Query` thành danh sách truy vấn. `MultiQueryExpander` là một triển khai dùng mô hình chat tạo các biến thể ngữ nghĩa. Builder cho phép chỉ định số truy vấn cần tạo và có đưa truy vấn gốc vào kết quả hay không.
+Spring AI provides `QueryExpander` to turn a `Query` into a list of queries. `MultiQueryExpander` is an implementation that uses a chat model to produce semantic variants. The builder lets you specify how many queries to generate and whether to include the original query in the result.
 
-Ví dụ cấu hình tường minh để giữ câu hỏi ban đầu:
+Explicit configuration example to keep the initial question:
 
 ~~~java
 MultiQueryExpander expanderWithOriginal = MultiQueryExpander.builder()
@@ -41,7 +41,7 @@ List<Query> queriesWithOriginal =
         expanderWithOriginal.expand(new Query(question));
 ~~~
 
-Khi `includeOriginal(true)`, danh sách trả về có truy vấn gốc cùng các biến thể được tạo. Cấu hình loại truy vấn gốc:
+When `includeOriginal(true)` is set, the returned list includes the original query alongside the generated variants. Configuration to drop the original query:
 
 ~~~java
 MultiQueryExpander expanderWithoutOriginal = MultiQueryExpander.builder()
@@ -54,162 +54,162 @@ List<Query> queriesWithoutOriginal =
         expanderWithoutOriginal.expand(new Query(question));
 ~~~
 
-Khi `includeOriginal(false)`, danh sách chỉ chứa các truy vấn mở rộng. Nên đặt giá trị rõ ràng trong cấu hình thay vì phụ thuộc vào mặc định của phiên bản thư viện. `numberOfQueries` xác định số lượng biến thể yêu cầu tạo; khi giữ truy vấn gốc, danh sách có thêm truy vấn đó. Hãy quan sát danh sách thực tế trong phiên bản Spring AI đang sử dụng để xác nhận số phần tử, thứ tự và nội dung.
+When `includeOriginal(false)` is set, the list contains only the expanded queries. You should set this value explicitly in configuration rather than relying on library version defaults. `numberOfQueries` determines how many variants are requested; when keeping the original query, the list includes that extra query. Inspect the actual list in the Spring AI version you are using to confirm the element count, order, and contents.
 
-`QueryExpander` chỉ chuẩn bị các truy vấn. Retriever mới là thành phần dùng chúng để tìm `Document`. Do đó, thay đổi `includeOriginal` không trực tiếp thay đổi embedding model, vector index hay prompt sinh; nó thay đổi những chuỗi truy vấn được gửi vào bước retrieval.
+`QueryExpander` only prepares the queries. The retriever is the component that uses them to find `Document` objects. Thus, changing `includeOriginal` does not directly change the embedding model, vector index, or generation prompt; it changes the query strings sent to the retrieval step.
 
-## Khi nào nên giữ truy vấn gốc?
+## When Should the Original Query Be Kept?
 
-Giữ truy vấn gốc thường là lựa chọn an toàn khi câu hỏi chứa thông tin có giá trị định danh hoặc ràng buộc phạm vi:
+Keeping the original query is usually the safe choice when the question contains identifying information or scope constraints:
 
-- **Mã và tên chính xác:** mã lỗi, mã giao dịch, tên class, method, API, phiên bản, tên dịch vụ hoặc mã cấu hình.
-- **Số liệu và mốc thời gian:** ngưỡng, số phiên bản, ngày hiệu lực, khoảng thời gian hoặc số lượng.
-- **Điều kiện và phủ định:** “chỉ khi”, “ngoại trừ”, “không được”, “trước khi”, “trong môi trường production”.
-- **Thuật ngữ nội bộ:** tên gọi riêng mà mô hình có thể không biết hoặc diễn đạt lại không chính xác.
-- **Câu hỏi ngắn, rõ:** truy vấn gốc đã chứa đủ thực thể và ý định, không cần viết lại để hiểu.
+- **Exact codes and names:** error codes, transaction IDs, class names, methods, APIs, versions, service names, or configuration keys.
+- **Numbers and timestamps:** thresholds, version numbers, effective dates, time intervals, or quantities.
+- **Conditions and negations:** “only if”, “except”, “must not”, “before”, “in production”.
+- **Internal terminology:** proprietary names that the model might not know or might rephrase inaccurately.
+- **Short, clear questions:** the original query already contains sufficient entities and intent without needing rewrites to be understood.
 
-Truy vấn gốc cũng có ích khi retriever dùng hybrid search hoặc kết hợp tìm kiếm từ khóa với vector. Các từ chính xác trong câu hỏi có thể giúp lexical search tìm đúng mã hoặc cụm từ mà embedding không ưu tiên. Với tìm kiếm vector thuần túy, truy vấn gốc vẫn có thể mang tín hiệu ngữ nghĩa hữu ích, nhưng mức đóng góp cần được đo.
+The original query is also helpful when the retriever uses hybrid search or combines keyword search with vector search. Exact terms in the question can help lexical search locate codes or phrases that embeddings do not prioritize. With pure vector search, the original query may still carry useful semantic signal, though its contribution should be measured.
 
-Ví dụ, với câu hỏi “Spring AI 1.0.0 gọi VectorStore.similaritySearch trả về score theo chiều nào?”, các biến thể có thể làm rõ ngữ cảnh API, nhưng câu gốc chứa phiên bản, method và vấn đề chính xác. Loại câu gốc có thể khiến retriever mất những tín hiệu này nếu các biến thể không giữ lại đầy đủ.
+For example, with the question “In Spring AI 1.0.0, which direction does VectorStore.similaritySearch return scores in?”, variants may clarify the API context, but the original sentence holds the exact version, method, and core question. Dropping the original sentence could cause the retriever to miss those signals if the variants fail to retain all of them.
 
-## Khi nào có thể thử loại truy vấn gốc?
+## When Should Dropping the Original Query Be Tested?
 
-Loại truy vấn gốc có thể đáng thử trong các tình huống:
+Dropping the original query may be worth testing in the following situations:
 
-- Câu hỏi được viết dài, lặp ý hoặc có nhiều từ đệm; các biến thể ngắn gọn có thể tìm tốt hơn.
-- Người dùng dùng cách diễn đạt không trùng với thuật ngữ trong kho tri thức và mô hình tạo được các cách gọi gần với tài liệu.
-- Một câu hỏi có nhiều khía cạnh, các biến thể tách rõ từng khía cạnh để tìm bằng chứng riêng.
-- Truy vấn gốc có lỗi chính tả hoặc cách viết không chuẩn, còn các biến thể sửa lại mà vẫn giữ nguyên thực thể và ý định.
-- Ngân sách giới hạn số lần gọi retrieval và thử nghiệm cho thấy truy vấn gốc đóng góp rất ít tài liệu hữu ích.
+- The question is verbose, repetitive, or filled with filler words; concise variants may retrieve better.
+- The user uses phrasing that does not overlap with knowledge base terminology, and the model produces expressions closer to the documents.
+- A question has multiple facets, and the variants cleanly split each facet to retrieve separate evidence.
+- The original query contains typos or non-standard phrasing, while the variants correct them and still preserve entities and intent.
+- Budget limits the number of retrieval calls, and experiments show the original query contributes very few useful documents.
 
-Loại truy vấn gốc không nên được dùng như cách giảm chi phí mặc định. Nếu biến thể không bảo toàn mã, tên riêng, phủ định hoặc điều kiện, hệ thống có thể giảm recall ở những trường hợp quan trọng. Trước khi bỏ truy vấn gốc, hãy xác minh các biến thể vẫn chứa mọi thực thể và ràng buộc cần thiết.
+Dropping the original query should not be used as a default cost-cutting measure. If variants fail to preserve codes, proper nouns, negations, or conditions, the system can suffer recall drops on critical cases. Before dropping the original query, verify that the variants still retain all required entities and constraints.
 
-## So sánh hai cấu hình
+## Comparing the Two Configurations
 
-Giả sử một câu hỏi được mở rộng thành ba biến thể. Hai cấu hình có thể được mô tả như sau:
+Suppose a question is expanded into three variants. The two configurations can be compared as follows:
 
-| Cấu hình | Danh sách truy vấn | Lợi ích có thể có | Rủi ro cần đo |
+| Configuration | Query List | Potential Benefits | Risks to Measure |
 |---|---|---|---|
-| Giữ truy vấn gốc | Câu gốc + 3 biến thể | Bảo toàn tín hiệu chính xác, tăng khả năng tìm thấy tài liệu chỉ khớp cách diễn đạt ban đầu | Thêm một lượt retrieval, tăng ứng viên trùng và chi phí |
-| Loại truy vấn gốc | 3 biến thể | Giảm số lượt tìm kiếm, tập trung vào cách diễn đạt đã được mở rộng | Mất mã, thực thể, điều kiện hoặc sắc thái có trong câu gốc |
+| Keep original query | Original + 3 variants | Preserves exact signals, improves chance of finding documents matching only the initial wording | One extra retrieval call, more duplicate candidates, higher cost |
+| Drop original query | 3 variants | Fewer search calls, focuses on expanded phrasings | Loses codes, entities, conditions, or nuances present in the original sentence |
 
-Không nên so sánh chỉ bằng tổng số kết quả. Một truy vấn có thể trả về nhiều `Document` nhưng phần lớn là trùng hoặc không liên quan. Cần quan sát số tài liệu duy nhất, tài liệu liên quan, thứ hạng, mức độ bao phủ bằng chứng và chất lượng context sau hợp nhất.
+Do not compare solely by total result count. A query may return many `Document` objects that are mostly duplicates or irrelevant. Observe unique document counts, relevant documents, rankings, evidence coverage, and post-merge context quality.
 
-### Hai mục tiêu thử nghiệm khác nhau
+### Two distinct experiment goals
 
-Có hai cách đặt ngân sách, tùy câu hỏi nghiên cứu:
+There are two ways to set the budget depending on the research question:
 
-1. **Đánh giá tác động khi triển khai thực tế:** giữ cùng số biến thể được tạo, sau đó bật/tắt truy vấn gốc. Cấu hình giữ gốc có thêm một lượt retrieval. Kết quả cho biết lợi ích và chi phí thực tế của việc thêm truy vấn.
-2. **So sánh trong cùng ngân sách retrieval:** giữ tổng số lượt tìm kiếm bằng nhau giữa hai cấu hình. Có thể giảm số biến thể ở cấu hình giữ gốc hoặc điều chỉnh số biến thể ở cấu hình loại gốc. Kết quả cho biết cách phân bổ cùng một ngân sách truy vấn có hiệu quả hơn.
+1. **Evaluate real-world deployment impact:** keep the same number of generated variants, then toggle the original query on/off. The keep-original configuration makes one extra retrieval call. Results show the practical benefit and cost of adding the query.
+2. **Compare under an equal retrieval budget:** keep the total number of search calls equal between both configurations. You can reduce generated variants in the keep-original setup or adjust variants in the drop-original setup. Results show which allocation of the same query budget is more effective.
 
-Hai thử nghiệm trả lời hai câu hỏi khác nhau. Nếu không ghi rõ ngân sách, có thể kết luận nhầm rằng việc giữ truy vấn gốc làm chất lượng tăng chỉ vì cấu hình đó được phép thực hiện nhiều lượt tìm kiếm hơn.
+These two experiments answer different questions. Without explicitly stating the budget, you might mistakenly conclude that keeping the original query improves quality merely because that configuration was allowed to make more search calls.
 
-## Thiết kế thử nghiệm có kiểm soát
+## Designing a Controlled Experiment
 
-### 1. Xây dựng tập câu hỏi có nhãn
+### 1. Build a labeled question set
 
-Chuẩn bị một bộ câu hỏi đại diện cho cách người dùng thực sự tương tác. Mỗi câu hỏi nên có:
+Prepare a question set representative of how users actually interact with the system. Each question should include:
 
-- Nội dung truy vấn gốc.
-- Các tài liệu hoặc chunk được đánh dấu là liên quan.
-- Những thực thể, mã, con số, điều kiện hoặc từ phủ định phải được giữ nguyên.
-- Phạm vi quyền hoặc tenant của người hỏi nếu dữ liệu có phân vùng.
-- Đáp án kỳ vọng và nguồn hỗ trợ để đánh giá câu trả lời cuối.
+- The original query text.
+- Documents or chunks labeled as relevant.
+- Entities, codes, numbers, conditions, or negation words that must be preserved.
+- The user's permission scope or tenant if data is partitioned.
+- Expected answer and supporting sources for evaluating the final response.
 
-Tập đánh giá cần có câu hỏi tự nhiên, câu hỏi chứa mã định danh, câu hỏi có tên phiên bản, câu hỏi nhiều điều kiện, câu hỏi mơ hồ, câu hỏi đa ngôn ngữ và câu hỏi không có bằng chứng trong kho.
+The evaluation set should cover natural-language questions, questions with identifiers, questions with version names, multi-condition questions, ambiguous questions, multilingual questions, and questions with no supporting evidence in the corpus.
 
-### 2. Cố định các yếu tố còn lại
+### 2. Hold other factors constant
 
-Giữa hai cấu hình, giữ nguyên:
+Between the two configurations, keep the following unchanged:
 
-- Bộ tài liệu và phiên bản vector index.
-- `EmbeddingModel`, cấu hình query/document và metric tìm kiếm.
-- Retriever, filter metadata, ngưỡng similarity và chính sách `topK`.
-- Prompt dùng để tạo biến thể, chat model, temperature và các tham số sinh.
-- Chính sách deduplication, join, rerank và dựng context.
-- Model sinh câu trả lời cùng prompt cuối.
+- Document corpus and vector index version.
+- `EmbeddingModel`, query/document settings, and search metric.
+- Retriever, metadata filters, similarity threshold, and `topK` policy.
+- Prompt used for variant generation, chat model, temperature, and generation parameters.
+- Deduplication, joining, reranking, and context-building policies.
+- Answer generation model and final prompt.
 
-Nếu đồng thời thay embedding model, `topK`, reranker hoặc prompt, không thể xác định khác biệt đến từ `includeOriginal` hay từ thay đổi khác.
+If you simultaneously change the embedding model, `topK`, reranker, or prompt, you cannot tell whether differences come from `includeOriginal` or from other changes.
 
-### 3. Kiểm soát biến thiên của LLM
+### 3. Control LLM variance
 
-Mô hình tạo truy vấn có thể sinh các biến thể khác nhau giữa các lần chạy. Để so sánh công bằng, nên:
+The query-generation model may produce different variants across runs. For a fair comparison, you should:
 
-- Dùng cùng model, prompt và tham số cho cả hai cấu hình.
-- Chọn temperature thấp để giảm biến thiên không cần thiết.
-- Lưu các truy vấn đã sinh cùng phiên bản cấu hình.
-- Trong thử nghiệm cô lập tác động của truy vấn gốc, sinh biến thể một lần rồi tạo hai tập: một tập thêm câu gốc và một tập bỏ câu gốc.
-- Chạy nhiều lượt hoặc nhiều mẫu khi cần đo độ ổn định.
+- Use the same model, prompt, and parameters for both configurations.
+- Pick a low temperature to minimize unnecessary variance.
+- Save the generated queries alongside configuration versions.
+- In an experiment isolating the impact of the original query, generate variants once and create two sets: one adding the original sentence and one omitting it.
+- Run multiple trials or samples when measuring stability.
 
-Khi thử nghiệm trực tiếp hai giá trị `includeOriginal`, có thể có biến thiên từ LLM ngoài khác biệt do truy vấn gốc. Vì vậy, việc lưu và tái sử dụng cùng danh sách biến thể giúp phân biệt tác động của danh sách truy vấn với tác động ngẫu nhiên của bước sinh biến thể.
+When directly testing the two `includeOriginal` values, LLM variance can appear on top of the difference caused by the original query. Therefore, saving and reusing the same list of variants isolates the impact of the query list from random variation in variant generation.
 
-### 4. Ghi nhận dữ liệu trung gian
+### 4. Record intermediate data
 
-Với mỗi câu hỏi và cấu hình, ghi nhận:
+For each question and configuration, record:
 
-- Truy vấn gốc và các biến thể thực tế.
-- Số lượt retrieval đã thực hiện.
-- Số `Document` mỗi truy vấn trả về.
-- ID tài liệu duy nhất sau deduplication.
-- Tài liệu liên quan có xuất hiện hay không và thứ hạng của chúng.
-- Score do retriever cung cấp, nếu có, cùng nguồn và metric.
-- Các tài liệu bị loại ở bước join hoặc post-processing.
-- Context cuối cùng, token đầu vào và citation được gắn vào câu trả lời.
+- The original query and actual variants.
+- Number of retrieval calls executed.
+- Number of `Document` objects returned per query.
+- Unique document IDs after deduplication.
+- Whether relevant documents appeared and their ranks.
+- Scores provided by the retriever, if available, along with source and metric.
+- Documents dropped during joining or post-processing.
+- Final context, input tokens, and citations attached to the answer.
 
-Không nên ghi toàn bộ nội dung nhạy cảm vào log. Có thể lưu ID chunk, mã băm, số lượng và metadata đã được phép quan sát; chỉ lưu nội dung khi có mục đích, quyền truy cập và thời hạn lưu phù hợp.
+Avoid logging full sensitive content. Store chunk IDs, hashes, counts, and permitted metadata; store content only when there is a valid purpose, access control, and appropriate retention period.
 
-## Chỉ số để quyết định
+## Metrics for Decision Making
 
-Đánh giá ở nhiều tầng để biết truy vấn gốc đóng góp vào đâu.
+Evaluate across multiple layers to see where the original query contributes.
 
-| Tầng | Chỉ số | Ý nghĩa |
+| Layer | Metric | Meaning |
 |---|---|---|
-| Query expansion | Tỷ lệ biến thể giữ đúng thực thể và điều kiện | Mô hình có bảo toàn ý định khi viết lại không? |
-| Retrieval | Recall@K | Có tìm thấy các tài liệu/chunk liên quan không? |
-| Retrieval | Precision@K | Bao nhiêu kết quả trong top K thực sự liên quan? |
-| Ranking | MRR, nDCG | Tài liệu quan trọng có được xếp ở vị trí hữu ích không? |
-| Deduplication | Số tài liệu duy nhất và tỷ lệ trùng | Thêm truy vấn gốc có chỉ tạo kết quả lặp không? |
-| Context | Evidence coverage và token count | Context cuối có giữ đủ bằng chứng trong ngân sách không? |
-| Generation | Grounded answer rate, citation accuracy | Câu trả lời có dựa đúng vào nguồn được đưa vào không? |
-| Vận hành | Latency p50/p95, số lượt retrieval, chi phí | Lợi ích có xứng với thời gian và chi phí không? |
+| Query expansion | Rate of variants preserving entities and conditions | Does the model preserve intent when rephrasing? |
+| Retrieval | Recall@K | Are relevant documents/chunks retrieved? |
+| Retrieval | Precision@K | How many results in top K are actually relevant? |
+| Ranking | MRR, nDCG | Are important documents ranked in useful positions? |
+| Deduplication | Unique document count and duplicate rate | Does adding the original query only produce duplicate results? |
+| Context | Evidence coverage and token count | Does final context retain enough evidence within budget? |
+| Generation | Grounded answer rate, citation accuracy | Are answers properly grounded in the provided sources? |
+| Operations | Latency p50/p95, retrieval call count, cost | Is the benefit worth the time and cost? |
 
-Recall@K cho biết các tài liệu liên quan có được tìm thấy trong K kết quả; Precision@K cho biết mức nhiễu trong danh sách. MRR và nDCG phản ánh chất lượng thứ hạng. Những chỉ số này cần bộ truy vấn có nhãn và tiêu chí liên quan nhất quán.
+Recall@K indicates whether relevant documents are found within K results; Precision@K indicates noise in the list. MRR and nDCG reflect ranking quality. These metrics require a labeled query set and consistent relevance criteria.
 
-Ngoài điểm trung bình, cần phân tích theo nhóm câu hỏi. Một cấu hình có thể cải thiện truy vấn diễn đạt tự nhiên nhưng làm giảm đáng kể recall cho câu hỏi chứa mã lỗi hoặc phiên bản. Trung bình toàn tập có thể che khuất lỗi ở nhóm quan trọng.
+Beyond overall averages, analyze results by question category. A configuration may improve natural-language queries while severely hurting recall for questions with error codes or version numbers. Global averages can mask failures on critical categories.
 
-## Ví dụ: truy vấn chứa mã lỗi và phiên bản
+## Example: Query Containing Error Code and Version
 
-Giả sử người dùng hỏi:
+Suppose a user asks:
 
-> Vì sao dịch vụ payment-gateway báo lỗi RAG-1042 sau khi nâng Spring AI lên 1.0.0?
+> Why is the payment-gateway service reporting error RAG-1042 after upgrading Spring AI to 1.0.0?
 
-Các biến thể có thể là:
+Generated variants might be:
 
-- Nguyên nhân lỗi RAG-1042 trong payment-gateway sau khi nâng cấp Spring AI 1.0.0.
-- Cách chẩn đoán lỗi tích hợp RAG trong dịch vụ thanh toán sau nâng cấp framework.
-- Các thay đổi tương thích có thể gây lỗi truy xuất sau khi nâng phiên bản Spring AI.
+- Cause of error RAG-1042 in payment-gateway after upgrading to Spring AI 1.0.0.
+- How to diagnose RAG integration errors in the payment service after a framework upgrade.
+- Compatibility changes that may cause retrieval errors after upgrading Spring AI versions.
 
-Các biến thể giúp mở rộng ngữ cảnh, nhưng biến thể thứ hai có thể bỏ mã lỗi; biến thể thứ ba có thể chuyển trọng tâm sang tương thích chung. Nếu loại truy vấn gốc, retriever có thể không tìm thấy issue hoặc log chỉ chứa chuỗi RAG-1042.
+The variants help broaden context, but the second variant may drop the error code, and the third may shift focus toward general compatibility. If the original query is dropped, the retriever might miss issues or logs containing only the string RAG-1042.
 
-Trong trường hợp này, giữ câu gốc có khả năng hữu ích cho lexical search hoặc hybrid search. Có thể dùng các biến thể để tìm thêm tài liệu giải thích nguyên nhân và cách khắc phục. Khi đánh giá, cần xác nhận kết quả có chứa đúng mã lỗi và phiên bản, không chỉ có nội dung chung về lỗi RAG.
+In this case, keeping the original sentence is likely helpful for lexical search or hybrid search. Variants can be used to retrieve additional docs explaining causes and fixes. During evaluation, confirm that results contain the exact error code and version, not just generic RAG troubleshooting content.
 
-## Ví dụ: truy vấn dài và lặp ý
+## Example: Long and Repetitive Query
 
-Người dùng có thể nhập:
+A user might enter:
 
-> Tôi đang làm hệ thống RAG, đôi lúc chatbot trả lời những điều không có trong tài liệu, tôi muốn tìm hiểu xem làm cách nào để hạn chế việc chatbot tự nghĩ ra câu trả lời không có căn cứ trong kho tri thức?
+> I am building a RAG system, and sometimes the chatbot answers things that are not in the documents. I want to understand how to limit the chatbot from making up ungrounded answers not supported by the knowledge base?
 
-Mô hình có thể tạo các biến thể cô đọng:
+The model may generate concise variants:
 
-- Cách giảm hallucination trong hệ thống RAG.
-- Các kỹ thuật grounding câu trả lời theo tài liệu truy xuất.
-- Cách xử lý khi context không có đủ bằng chứng để trả lời.
+- How to reduce hallucinations in RAG systems.
+- Techniques for grounding answers in retrieved documents.
+- How to handle insufficient evidence in the context when answering.
 
-Nếu các biến thể giữ đúng ý định, truy vấn gốc dài và lặp có thể đóng góp ít kết quả mới. Loại câu gốc có thể giảm một lượt retrieval mà không ảnh hưởng đáng kể đến recall. Tuy nhiên, kết luận phải dựa trên tập câu hỏi đủ lớn và có nhóm truy vấn dài tương tự.
+If the variants preserve intent well, the long and repetitive original query might contribute few new results. Dropping the original sentence can save one retrieval call without significantly hurting recall. However, this conclusion must rest on a sufficiently large question set containing a similar group of long queries.
 
-## Tích hợp cấu hình vào ứng dụng
+## Integrating Configuration into the Application
 
-Có thể đưa lựa chọn giữ hoặc loại truy vấn gốc thành cấu hình để thử nghiệm và triển khai theo từng nhóm người dùng hoặc loại câu hỏi:
+You can expose the choice of keeping or dropping the original query as configuration to test and roll out by user group or question type:
 
 ~~~java
 @Configuration
@@ -229,7 +229,7 @@ public class RagQueryExpansionConfiguration {
 }
 ~~~
 
-Ví dụ `RagProperties` là cấu hình do ứng dụng định nghĩa. Có thể khai báo trong properties:
+For example, `RagProperties` is an application-defined configuration class. It can be declared in properties:
 
 ~~~yaml
 rag:
@@ -238,52 +238,52 @@ rag:
     include-original: true
 ~~~
 
-Tên property và lớp `RagProperties` phụ thuộc thiết kế ứng dụng; chúng không phải cấu hình tự động có sẵn của Spring AI. Giá trị `true` ở đây là một điểm bắt đầu thận trọng, cần được thay đổi theo kết quả đánh giá của hệ thống.
+Property names and the `RagProperties` class depend on your application design; they are not built-in Spring AI auto-configuration properties. The `true` value here is a conservative starting point that should be adjusted based on your system's evaluation results.
 
-Không nên đổi cấu hình toàn cục ngay khi thấy một vài câu hỏi có kết quả tốt hơn. Có thể triển khai feature flag hoặc cấu hình theo nhóm truy vấn, sau đó quan sát chất lượng và chi phí trong giai đoạn thử nghiệm. Nếu phân loại truy vấn bằng rule hoặc model, cần tránh để bước phân loại làm mất chi tiết hoặc mở rộng quyền truy cập.
+Do not change global configuration immediately after seeing a few questions improve. Deploy via feature flags or per-query-group configuration, then monitor quality and cost during experimentation. If classifying queries via rules or models, ensure classification never strips details or expands access permissions.
 
-## Bảo toàn ý định và kiểm soát quyền truy cập
+## Preserving Intent and Controlling Access Permissions
 
-Query expansion không phải cơ chế phân quyền. Dù giữ hay loại câu gốc, mọi truy vấn mở rộng phải chạy với cùng danh tính, tenant và ACL đã xác thực của người dùng. Không để nội dung do LLM sinh tự thay đổi metadata filter hoặc phạm vi dữ liệu được phép tìm.
+Query expansion is not an authorization mechanism. Regardless of whether the original sentence is kept or dropped, every expanded query must run under the user's authenticated identity, tenant, and ACL. Never let LLM-generated content alter metadata filters or the permitted search scope.
 
-Các biến thể cũng cần bảo toàn phủ định và điều kiện. “Tài khoản không có quyền quản trị có được phép truy cập không?” không tương đương với “Tài khoản có quyền quản trị được truy cập như thế nào?”. Nếu biến thể làm mất từ phủ định hoặc điều kiện, retrieval có thể trả về tài liệu sai chủ đề. Hãy kiểm tra các thực thể và ràng buộc quan trọng trước khi dùng truy vấn được sinh.
+Variants must also preserve negations and conditions. “Is an account without admin privileges allowed access?” is not equivalent to “How does an account with admin privileges gain access?”. If a variant drops negation words or conditions, retrieval may return off-topic documents. Validate critical entities and constraints before executing generated queries.
 
-Nếu câu hỏi chứa dữ liệu cá nhân, bí mật hoặc mã nội bộ, cần áp dụng chính sách gửi dữ liệu đến chat model dùng để expansion. Log truy vấn cần được bảo vệ và tối thiểu hóa. Cũng cần giới hạn số biến thể, timeout và retry để một câu hỏi không tạo ra số lượng truy xuất không kiểm soát.
+If a question contains personal data, secrets, or internal codes, enforce data-handling policies on what is sent to the expansion chat model. Query logs must be protected and minimized. Also cap variant counts, timeouts, and retries so a single question cannot trigger uncontrolled retrieval volume.
 
-## Các lỗi thử nghiệm thường gặp
+## Common Experimental Mistakes
 
-| Lỗi | Vì sao kết luận sai | Cách khắc phục |
+| Mistake | Why Conclusions Are Wrong | Fix |
 |---|---|---|
-| So sánh hai cấu hình với số lượt retrieval khác nhau nhưng không ghi ngân sách | Không tách được lợi ích của truy vấn gốc khỏi lợi ích do có thêm lượt tìm | Chạy cả thử nghiệm vận hành và thử nghiệm cùng ngân sách |
-| Mỗi cấu hình sinh biến thể ở một lần gọi LLM khác nhau | Khác biệt có thể đến từ biến thể ngẫu nhiên | Lưu và tái sử dụng cùng tập biến thể khi cô lập tác động |
-| Chỉ đánh giá câu trả lời cuối | Không biết truy vấn gốc có cải thiện retrieval hay context không | Ghi lại kết quả trung gian ở từng tầng |
-| Chỉ dùng câu hỏi tự nhiên, không có mã hoặc số liệu | Bỏ sót trường hợp cần khớp chính xác | Bổ sung mã lỗi, tên API, phiên bản, ngày và điều kiện |
-| Chỉ nhìn score similarity | Score không phải xác suất đúng và có thể khác thang giữa cấu hình | Dùng nhãn liên quan và chỉ số xếp hạng |
-| Chỉ xem điểm trung bình | Nhóm truy vấn quan trọng có thể suy giảm | Phân tích theo loại câu hỏi và mức độ quan trọng |
-| Loại truy vấn gốc để giảm chi phí mà không đo recall | Có thể bỏ mất tài liệu chỉ khớp câu hỏi ban đầu | Đo đóng góp biên của truy vấn gốc trước khi quyết định |
+| Comparing two configurations with different retrieval counts without noting budget | Cannot separate the benefit of the original query from the benefit of extra search calls | Run both operational-impact and equal-budget experiments |
+| Generating variants with separate LLM calls for each configuration | Differences may stem from random variant differences | Save and reuse the same variant set when isolating impact |
+| Evaluating only the final answer | Cannot tell whether the original query improved retrieval or context | Record intermediate results at every layer |
+| Using only natural-language questions without codes or numbers | Misses exact-match cases | Add error codes, API names, versions, dates, and conditions |
+| Looking only at similarity scores | Scores are not true probabilities and scales may differ across setups | Use relevance labels and ranking metrics |
+| Looking only at average scores | Critical query groups may regress | Analyze by question type and criticality |
+| Dropping the original query to cut cost without measuring recall | May lose documents matching only the initial question | Measure marginal contribution of the original query before deciding |
 
-## Quy trình ra quyết định
+## Decision-Making Workflow
 
-1. Xác định nhóm câu hỏi và mục tiêu: tăng recall, tăng độ chính xác, giảm độ trễ hay giới hạn chi phí.
-2. Tạo tập đánh giá có nhãn, bao gồm câu hỏi có thực thể, mã, số liệu và điều kiện.
-3. Sinh một tập biến thể ổn định để so sánh hai danh sách có và không có câu gốc.
-4. Chạy retrieval với cùng index, embedding, filter, metric và chính sách xếp hạng.
-5. Đánh giá theo cả ngân sách vận hành thực tế và ngân sách truy vấn cố định.
-6. So sánh recall, precision, thứ hạng, context coverage, citation, answer quality, latency và cost.
-7. Phân tích kết quả theo từng nhóm câu hỏi; chỉ loại câu gốc khi phần đóng góp của nó thấp và rủi ro mất chi tiết đã được kiểm soát.
-8. Triển khai theo cấu hình có thể quan sát và quay lại, rồi tiếp tục theo dõi khi dữ liệu hoặc model thay đổi.
+1. Identify the question groups and goal: improve recall, improve precision, lower latency, or cap cost.
+2. Build a labeled evaluation set including questions with entities, codes, numbers, and conditions.
+3. Generate a stable variant set to compare lists with and without the original query.
+4. Run retrieval using the same index, embeddings, filters, metric, and ranking policy.
+5. Evaluate under both real operational budgets and fixed query budgets.
+6. Compare recall, precision, rank, context coverage, citations, answer quality, latency, and cost.
+7. Analyze results per question group; drop the original query only when its contribution is low and detail-loss risk is controlled.
+8. Roll out with observable, reversible configuration and continue monitoring as data or models change.
 
-## Checklist triển khai
+## Implementation Checklist
 
-- Đặt `includeOriginal` tường minh trong cấu hình `MultiQueryExpander`.
-- Kiểm tra danh sách truy vấn thực tế thay vì suy luận từ cấu hình.
-- Giữ truy vấn gốc khi có mã, tên riêng, phiên bản, số liệu hoặc điều kiện quan trọng cho đến khi thử nghiệm chứng minh có thể bỏ.
-- Không loại câu gốc chỉ để giảm số lượt tìm kiếm nếu chưa đo recall và chất lượng bằng chứng.
-- Cố định model, prompt, temperature và tập biến thể trong thử nghiệm so sánh.
-- Phân biệt đánh giá vận hành thực tế với đánh giá trong cùng ngân sách retrieval.
-- Ghi lại tài liệu duy nhất, thứ hạng, context, citation, độ trễ và chi phí.
-- Phân tích theo nhóm câu hỏi thay vì chỉ dùng một điểm trung bình.
-- Giữ nguyên tenant filter, ACL và chính sách bảo vệ dữ liệu cho mọi truy vấn mở rộng.
-- Triển khai thay đổi qua cấu hình hoặc feature flag để có thể theo dõi và quay lại.
+- Set `includeOriginal` explicitly in `MultiQueryExpander` configuration.
+- Inspect the actual query list rather than inferring from configuration.
+- Keep the original query when important codes, proper nouns, versions, numbers, or conditions exist until experiments prove it can be dropped.
+- Do not drop the original query solely to reduce search calls before measuring recall and evidence quality.
+- Hold model, prompt, temperature, and variant set constant in comparative experiments.
+- Distinguish real operational evaluation from equal-budget retrieval evaluation.
+- Record unique documents, ranks, context, citations, latency, and cost.
+- Analyze by question category rather than relying on a single average score.
+- Preserve tenant filters, ACLs, and data protection policies for every expanded query.
+- Roll out changes via configuration or feature flags for observability and rollback.
 
-Giữ truy vấn gốc bảo toàn tín hiệu do người dùng cung cấp và thường là lựa chọn phù hợp khi câu hỏi chứa chi tiết chính xác. Loại truy vấn gốc có thể tiết kiệm một lượt retrieval khi các biến thể đã đủ tốt. Thử nghiệm có kiểm soát, đo cả chất lượng bằng chứng lẫn chi phí và phân tích theo loại câu hỏi sẽ giúp chọn cấu hình `includeOriginal` phù hợp với ứng dụng Spring AI RAG.
+Keeping the original query preserves user-supplied signals and is usually the right choice when questions contain exact details. Dropping the original query can save one retrieval call when generated variants are already strong enough. Controlled experiments that measure both evidence quality and cost alongside category-level analysis will help select the right `includeOriginal` setting for your Spring AI RAG application.

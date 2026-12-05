@@ -1,22 +1,22 @@
-# Dùng các lớp Filter khi cần tổ hợp điều kiện
+# Using Filter Classes for Composite Conditions
 
-Trong **Spring Data LDAP**, khi điều kiện tìm kiếm gồm nhiều nhánh AND/OR/NOT, một số điều kiện có thể được bật theo nghiệp vụ hoặc cần tái sử dụng giữa nhiều truy vấn, việc nối chuỗi LDAP filter thủ công rất khó đọc và dễ tạo lỗi escaping. Spring LDAP cung cấp các lớp trong package `org.springframework.ldap.filter` để biểu diễn filter thành **cây đối tượng**. Mỗi nút là một điều kiện hoặc một phép logic; khi hoàn tất, ứng dụng gọi `encode()` để nhận chuỗi filter theo cú pháp LDAP.
+In **Spring Data LDAP**, when search criteria involve multiple AND/OR/NOT branches, some conditions are toggled dynamically by business logic, or filters need reuse across multiple queries, manually concatenating LDAP filter strings quickly becomes hard to read and prone to escaping bugs. Spring LDAP provides classes in `org.springframework.ldap.filter` to represent a filter as an **object tree**. Each node is a condition or logical operator; once built, the application calls `encode()` to obtain the LDAP-compliant filter string.
 
-Bài thuộc chương **Bộ lọc**, tập trung vào chủ đề **“Dùng các lớp Filter khi cần tổ hợp điều kiện”**. Người học sẽ hiểu interface `Filter`, cách sử dụng `AndFilter`, `OrFilter`, `NotFilter`, các filter so sánh và kiểm tra thuộc tính, cách lồng nhóm điều kiện, quy tắc escaping, cách gắn filter vào `LdapQuery` và thực thi qua `LdapTemplate`. Các ví dụ dùng ngữ cảnh **SPRING_DATA_LDAP**: directory phân cấp, DN, `objectClass`, schema, service Java/Spring, truy vấn repository và bảo mật đầu vào.
+This lesson belongs to the **Filters** chapter and focuses on **"Using Filter Classes for Composite Conditions"**. You will learn the `Filter` interface, how to use `AndFilter`, `OrFilter`, `NotFilter`, comparison and attribute-check filters, nesting condition groups, escaping rules, attaching filters to `LdapQuery`, and executing them via `LdapTemplate`. Examples are framed in **SPRING_DATA_LDAP**: hierarchical directories, DNs, `objectClass`, schemas, Java/Spring services, repository queries, and input security.
 
-**Điểm cốt lõi:** Filter object chỉ mô tả **điều kiện chọn entry**. Search base, scope, quyền bind, timeout, paging và việc thực thi vẫn do phần cấu hình/query/template và LDAP server quyết định.
+**Core takeaway:** Filter objects only describe **entry selection criteria**. Search base, scope, bind permissions, timeouts, paging, and execution remain governed by query/template configuration and the LDAP server.
 
-## 1. Vì sao cần các lớp Filter?
+## 1. Why Do We Need `Filter` Classes?
 
-Giả sử ứng dụng cần tìm nhân viên:
+Suppose an application needs to find employees:
 
-- Entry thuộc `inetOrgPerson`.
-- Họ là Nguyen **hoặc** tên là An.
-- Có attribute `mail`.
-- Không phải tài khoản dịch vụ.
-- Chỉ tìm trong nhánh `ou=people`.
+- Entry belongs to `inetOrgPerson`.
+- Surname is Nguyen **or** given name is An.
+- Has the `mail` attribute.
+- Is not a service account.
+- Searches only inside the `ou=people` branch.
 
-Filter LDAP có thể được viết thành:
+The LDAP filter can be written as:
 
 ```ldap
 (&(objectClass=inetOrgPerson)
@@ -25,16 +25,16 @@ Filter LDAP có thể được viết thành:
   (!(uid=svc-*)))
 ```
 
-Chuỗi trên đúng về mặt cấu trúc nếu các điều kiện phù hợp schema, nhưng khi xây động bằng phép nối string, rất dễ:
+That string is structurally valid if the criteria match the schema, yet when assembled dynamically via string concatenation, it is easy to:
 
-- Thiếu hoặc thừa ngoặc.
-- Đặt sai nhóm logic.
-- Quên escape ký tự đặc biệt trong giá trị.
-- Đưa input người dùng vào raw filter.
-- Tạo một nhánh OR/AND sai khi có điều kiện tùy chọn.
-- Khó kiểm thử từng nhánh độc lập.
+- Miss or add extra parentheses.
+- Place logical groups at the wrong level.
+- Forget to escape special characters in values.
+- Inject user input into a raw filter.
+- Construct a broken OR/AND branch for optional parameters.
+- Struggle to unit test individual branches independently.
 
-Dùng Filter objects cho phép tách biểu thức thành từng phần:
+Using `Filter` objects lets you decompose the expression into parts:
 
 ```text
 AndFilter
@@ -47,68 +47,68 @@ AndFilter
     └── LikeFilter(uid, svc-*)
 ```
 
-Cây đối tượng phản ánh trực tiếp logic nghiệp vụ, giúp tái sử dụng và test filter trước khi gửi tới directory.
+The object tree directly mirrors business logic, making filters easy to reuse and test before sending them to the directory.
 
-## 2. Interface Filter và phương thức encode()
+## 2. The `Filter` Interface and `encode()` Method
 
-Các lớp filter của Spring LDAP nằm trong package:
+Spring LDAP's filter classes reside in package:
 
 ```java
 import org.springframework.ldap.filter.Filter;
 ```
 
-`Filter` là interface chung. Phương thức quan trọng:
+`Filter` is the common interface. Its key method:
 
 ```java
 String encoded = filter.encode();
 ```
 
-`encode()` tạo biểu diễn LDAP filter theo cú pháp chuẩn. Ví dụ:
+`encode()` produces the standard-syntax LDAP filter representation. Example:
 
 ```java
 Filter filter = new EqualsFilter("uid", "u1001");
 System.out.println(filter.encode());
 ```
 
-Kết quả:
+Output:
 
 ```ldap
 (uid=u1001)
 ```
 
-Một filter object có thể được:
+A filter object can be:
 
-1. Tạo từ một điều kiện đơn.
-2. Ghép với filter khác bằng AND/OR.
-3. Bao phủ bởi NOT.
-4. Encode thành chuỗi để kiểm tra hoặc truyền cho API chấp nhận filter string.
-5. Truyền trực tiếp cho `LdapQueryBuilder.filter(Filter)` để tạo `LdapQuery`.
+1. Created from a single condition.
+2. Combined with other filters using AND/OR.
+3. Wrapped by NOT.
+4. Encoded into a string for inspection or passed to APIs expecting a filter string.
+5. Passed directly to `LdapQueryBuilder.filter(Filter)` to create an `LdapQuery`.
 
-**Encode không thực hiện truy vấn.** Nó chỉ chuyển cây filter thành chuỗi. Không gọi LDAP server cho đến khi đưa query vào `LdapTemplate` hoặc API LDAP tương ứng.
+**`encode()` does not execute a query.** It only serializes the filter tree into a string. The LDAP server is not called until the query is passed to `LdapTemplate` or an equivalent LDAP API.
 
-## 3. Nhóm các lớp Filter thường dùng
+## 3. Common `Filter` Implementations
 
-Spring LDAP cung cấp nhiều implementation cho các tình huống phổ biến:
+Spring LDAP provides multiple implementations for common use cases:
 
-| Lớp | Chức năng | Filter thường tạo |
+| Class | Purpose | Typical Generated Filter |
 |---|---|---|
-| `EqualsFilter` | So sánh bằng | `(uid=u1001)` |
-| `PresentFilter` | Kiểm tra attribute tồn tại | `(mail=*)` |
-| `NotPresentFilter` | Kiểm tra attribute không có giá trị | `(!(mail=*))` |
-| `LikeFilter` | So sánh substring, cho phép wildcard `*` | `(cn=An*)` |
-| `WhitespaceWildcardsFilter` | Chuyển whitespace thành wildcard | `(cn=*An*Nguyen*)` |
-| `GreaterThanOrEqualsFilter` | So sánh lớn hơn hoặc bằng | `(createTimestamp>=...)` |
-| `LessThanOrEqualsFilter` | So sánh nhỏ hơn hoặc bằng | `(createTimestamp<=...)` |
-| `AndFilter` | Ghép mọi nhánh theo AND | `(&(A)(B))` |
-| `OrFilter` | Ghép các nhánh theo OR | `(|(A)(B))` |
-| `NotFilter` | Phủ định một filter | `(!(A))` |
-| `HardcodedFilter` | Chèn một đoạn filter viết sẵn | Chuỗi do developer kiểm soát |
+| `EqualsFilter` | Equality comparison | `(uid=u1001)` |
+| `PresentFilter` | Checks that attribute exists | `(mail=*)` |
+| `NotPresentFilter` | Checks that attribute has no value | `(!(mail=*))` |
+| `LikeFilter` | Substring match, allowing `*` wildcards | `(cn=An*)` |
+| `WhitespaceWildcardsFilter` | Converts whitespace into wildcards | `(cn=*An*Nguyen*)` |
+| `GreaterThanOrEqualsFilter` | Greater-than-or-equal comparison | `(createTimestamp>=...)` |
+| `LessThanOrEqualsFilter` | Less-than-or-equal comparison | `(createTimestamp<=...)` |
+| `AndFilter` | Combines all branches with AND | `(&(A)(B))` |
+| `OrFilter` | Combines branches with OR | `(|(A)(B))` |
+| `NotFilter` | Negates a single filter | `(!(A))` |
+| `HardcodedFilter` | Inserts a pre-written filter snippet | Developer-controlled string |
 
-Các lớp cụ thể có thể khác theo version Spring LDAP đang dùng. Hãy kiểm tra Javadoc của đúng dependency đã resolve trước khi sử dụng API mới hoặc API đã deprecated.
+Specific classes may vary across Spring LDAP versions. Check the Javadoc for your resolved dependency version before using new or deprecated APIs.
 
-## 4. Filter đơn: EqualsFilter
+## 4. Simple Filter: `EqualsFilter`
 
-`EqualsFilter` tạo điều kiện equality:
+`EqualsFilter` creates an equality condition:
 
 ```java
 import org.springframework.ldap.filter.EqualsFilter;
@@ -117,13 +117,13 @@ Filter uidFilter = new EqualsFilter("uid", "u1001");
 System.out.println(uidFilter.encode());
 ```
 
-Kết quả:
+Output:
 
 ```ldap
 (uid=u1001)
 ```
 
-Ví dụ tìm người theo UID và object class:
+Example matching a person by UID and object class:
 
 ```java
 Filter personFilter =
@@ -133,17 +133,17 @@ Filter uidFilter =
         new EqualsFilter("uid", "u1001");
 ```
 
-Không nên dùng tên thuộc tính Java như `commonName` nếu LDAP schema lưu attribute là `cn`. Tên attribute trong filter phải là tên LDAP thật, được server công bố trong schema.
+Do not use Java property names like `commonName` if the LDAP schema stores the attribute as `cn`. Attribute names in filters must be real LDAP names advertised in the server's schema.
 
-### Equality và attribute nhiều giá trị
+### Equality and Multi-Valued Attributes
 
-Nếu một entry có nhiều giá trị `mail`, filter `(mail=an@example.org)` khớp khi có ít nhất một giá trị phù hợp. Nó không có nghĩa tất cả giá trị đều bằng chuỗi đó.
+If an entry has multiple `mail` values, `(mail=an@example.org)` matches when at least one value matches. It does not require every value to equal that string.
 
-Cũng cần nhớ matching rule của LDAP server có thể không giống `String.equals()` trong Java. Việc so sánh có phân biệt hoa/thường, chuẩn hóa Unicode hay không phụ thuộc syntax/matching rule của attribute.
+Also remember that the LDAP server's matching rule may differ from Java's `String.equals()`. Case sensitivity and Unicode normalization depend on the attribute's syntax and matching rule.
 
-## 5. Kiểm tra attribute tồn tại và không tồn tại
+## 5. Checking Attribute Presence and Absence
 
-Dùng `PresentFilter` khi cần kiểm tra một attribute có ít nhất một giá trị:
+Use `PresentFilter` when checking whether an attribute has at least one value:
 
 ```java
 import org.springframework.ldap.filter.PresentFilter;
@@ -151,13 +151,13 @@ import org.springframework.ldap.filter.PresentFilter;
 Filter hasMail = new PresentFilter("mail");
 ```
 
-Kết quả:
+Output:
 
 ```ldap
 (mail=*)
 ```
 
-Dùng `NotPresentFilter` khi cần tìm entry chưa có giá trị cho attribute:
+Use `NotPresentFilter` when finding entries without any value for an attribute:
 
 ```java
 import org.springframework.ldap.filter.NotPresentFilter;
@@ -165,22 +165,22 @@ import org.springframework.ldap.filter.NotPresentFilter;
 Filter missingMail = new NotPresentFilter("mail");
 ```
 
-Kết quả:
+Output:
 
 ```ldap
 (!(mail=*))
 ```
 
-Không nhầm hai trường hợp:
+Do not confuse these two cases:
 
-- `(!(mail=blocked@example.org))`: entry không có giá trị mail khớp với giá trị bị chặn, hoặc không có giá trị nào khớp.
-- `(!(mail=*))`: entry không có giá trị `mail`.
+- `(!(mail=blocked@example.org))`: entry lacks a mail value matching the blocked address, or has no matching value.
+- `(!(mail=*))`: entry has no `mail` value.
 
-Nếu nghiệp vụ cần **có email và không phải email bị chặn**, phải kết hợp `PresentFilter` với `NotFilter(EqualsFilter)`, như phần 8.
+If business logic requires **has an email and it is not the blocked address**, combine `PresentFilter` with `NotFilter(EqualsFilter)`, as shown in section 8.
 
-## 6. Tạo nhóm AND bằng AndFilter
+## 6. Building AND Groups with `AndFilter`
 
-`AndFilter` yêu cầu **mọi nhánh con** đều khớp. Cách sử dụng:
+`AndFilter` requires **every child branch** to match. Usage:
 
 ```java
 import org.springframework.ldap.filter.AndFilter;
@@ -195,20 +195,20 @@ filter.and(new PresentFilter("mail"));
 System.out.println(filter.encode());
 ```
 
-Filter kết quả:
+Resulting filter:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(employeeStatus=active)(mail=*))
 ```
 
-Trong đó:
+Here:
 
-- `new AndFilter()` tạo một nhóm AND.
-- `and(Filter)` thêm một điều kiện con.
-- Có thể thêm nhiều nhánh vào cùng nhóm.
-- Mỗi nhánh có thể là filter đơn hoặc một nhóm logic lồng nhau.
+- `new AndFilter()` creates an AND group.
+- `and(Filter)` appends a child condition.
+- Multiple branches can be added to the same group.
+- Each branch can be a simple filter or a nested logic group.
 
-Ví dụ nghiệp vụ: tìm nhân viên đang active, có email và có mã nhân viên:
+Business example: find active employees who have an email and an employee number:
 
 ```java
 AndFilter activeEmployee = new AndFilter();
@@ -222,11 +222,11 @@ activeEmployee.and(
         new PresentFilter("mail"));
 ```
 
-**AND giúp biểu diễn điều kiện bắt buộc.** Nếu một nhánh bắt buộc không khớp, entry không xuất hiện trong kết quả.
+**AND expresses mandatory conditions.** If any required branch fails to match, the entry does not appear in the results.
 
-## 7. Tạo nhóm OR bằng OrFilter
+## 7. Building OR Groups with `OrFilter`
 
-`OrFilter` khớp nếu **ít nhất một nhánh con** khớp:
+`OrFilter` matches if **at least one child branch** matches:
 
 ```java
 import org.springframework.ldap.filter.OrFilter;
@@ -238,15 +238,15 @@ nameFilter.or(new EqualsFilter("givenName", "An"));
 System.out.println(nameFilter.encode());
 ```
 
-Kết quả:
+Output:
 
 ```ldap
 (|(sn=Nguyen)(givenName=An))
 ```
 
-Ví dụ này tìm entry có họ Nguyen hoặc tên An. Không phải cả hai điều kiện đều phải đúng.
+This example matches entries with surname Nguyen or given name An. Both conditions do not need to hold simultaneously.
 
-Có thể đưa nhiều lựa chọn vào OR:
+You can add multiple options to OR:
 
 ```java
 OrFilter loginFilter = new OrFilter();
@@ -256,11 +256,11 @@ loginFilter.or(new EqualsFilter(
         "userPrincipalName", "an@example.org"));
 ```
 
-Đây là cách hữu ích khi nhiều loại identifier hợp lệ được ánh xạ về cùng một principal. Tuy nhiên, nếu nhiều entry cùng khớp các nhánh khác nhau, ứng dụng phải kiểm tra số kết quả; **không lấy entry đầu tiên rồi giả định định danh duy nhất**.
+This is useful when several valid identifier types map to the same principal. However, if multiple entries match different branches, the application must verify result cardinality; **never grab the first entry and assume uniqueness**.
 
-## 8. Phủ định bằng NotFilter
+## 8. Negating with `NotFilter`
 
-`NotFilter` nhận một `Filter` và phủ định kết quả của nó:
+`NotFilter` takes a single `Filter` and negates its evaluation:
 
 ```java
 import org.springframework.ldap.filter.NotFilter;
@@ -271,13 +271,13 @@ Filter notDisabled = new NotFilter(
 System.out.println(notDisabled.encode());
 ```
 
-Kết quả:
+Output:
 
 ```ldap
 (!(employeeStatus=disabled))
 ```
 
-Một ví dụ khác: tìm người có mail và không dùng địa chỉ bị chặn:
+Another example: find people who have mail and are not using a blocked address:
 
 ```java
 AndFilter allowedMail = new AndFilter();
@@ -292,15 +292,15 @@ Filter:
 (&(mail=*)(!(mail=blocked@example.org)))
 ```
 
-Điều kiện presence rất quan trọng. Nếu chỉ viết NOT equality, entry không có attribute vẫn có thể khớp. Với attribute nhiều giá trị, equality có thể khớp nếu bất kỳ giá trị nào bằng chuỗi đã cho; phủ định sẽ loại entry nếu nhánh equality khớp.
+The presence condition is crucial. Writing only NOT equality can still match entries lacking the attribute. For multi-valued attributes, equality matches if any value equals the given string; negation excludes the entry if that equality branch matches.
 
-## 9. Lồng AND, OR và NOT thành cây filter
+## 9. Nesting AND, OR, and NOT into a Filter Tree
 
-Bài toán thực tế thường có dạng:
+A realistic requirement often takes this form:
 
-**(objectClass là inetOrgPerson) AND (sn là Nguyen OR givenName là An) AND (mail tồn tại) AND NOT (employeeStatus là disabled).**
+**(objectClass is inetOrgPerson) AND (sn is Nguyen OR givenName is An) AND (mail exists) AND NOT (employeeStatus is disabled).**
 
-Ta có thể dựng cây như sau:
+We can construct the tree as follows:
 
 ```java
 AndFilter root = new AndFilter();
@@ -320,7 +320,7 @@ root.and(new NotFilter(
 System.out.println(root.encode());
 ```
 
-Kết quả:
+Output:
 
 ```ldap
 (&(objectClass=inetOrgPerson)
@@ -329,32 +329,32 @@ Kết quả:
   (!(employeeStatus=disabled)))
 ```
 
-Đọc từ ngoài vào:
+Reading from the outside in:
 
-1. Root là AND, nên tất cả nhánh cấp cao phải đúng.
-2. Nhánh tên là OR, nên chỉ cần họ hoặc tên khớp.
-3. Nhánh mail yêu cầu attribute tồn tại.
-4. Nhánh NOT loại entry có trạng thái disabled.
+1. Root is AND, so every top-level branch must match.
+2. The name branch is OR, so only surname or given name needs to match.
+3. The mail branch requires the attribute to exist.
+4. The NOT branch excludes entries with disabled status.
 
-### So sánh hai cách đặt ngoặc
+### Comparing Two Parenthesizations
 
-Giả sử cần điều kiện `(A OR B) AND C`:
+Suppose you want `(A OR B) AND C`:
 
 ```ldap
 (&(|(A)(B))(C))
 ```
 
-Nếu viết thành `A OR (B AND C)`:
+If written as `A OR (B AND C)`:
 
 ```ldap
 (|(A)(&(B)(C)))
 ```
 
-Hai biểu thức cho kết quả khác nhau. Khi xây cây Filter, hãy tạo nhóm đúng theo yêu cầu nghiệp vụ thay vì thêm từng nhánh vào một root mà không kiểm tra ngoặc.
+The two expressions produce different results. When building a Filter tree, group nodes accurately per business rules rather than appending every branch to one root without checking parentheses.
 
-## 10. Tìm theo substring với LikeFilter
+## 10. Substring Searches with `LikeFilter`
 
-`LikeFilter` cho phép ký tự `*` hoạt động như wildcard trong giá trị filter:
+`LikeFilter` lets `*` act as a wildcard inside a filter value:
 
 ```java
 import org.springframework.ldap.filter.LikeFilter;
@@ -366,25 +366,25 @@ Filter nameContainsNguyen =
         new LikeFilter("cn", "*Nguyen*");
 ```
 
-Ví dụ filter:
+Example filters:
 
 ```ldap
 (cn=An*)
 (cn=*Nguyen*)
 ```
 
-Khác với `EqualsFilter`, `LikeFilter` giữ wildcard `*` có chủ đích. Vì vậy:
+Unlike `EqualsFilter`, `LikeFilter` intentionally preserves `*` wildcards. Therefore:
 
-- Dùng `EqualsFilter` cho tìm chính xác.
-- Dùng `LikeFilter` khi ứng dụng chủ động muốn tìm prefix/suffix/substring.
-- Nếu pattern đến từ người dùng, hãy validate hoặc giới hạn wildcard theo nghiệp vụ.
-- Không đưa chuỗi raw không đáng tin vào một pattern wildcard mà không xác định rõ semantics.
+- Use `EqualsFilter` for exact matches.
+- Use `LikeFilter` when the application explicitly wants prefix/suffix/substring matching.
+- If patterns come from users, validate or restrict wildcards per business rules.
+- Never pass untrusted raw strings into a wildcard pattern without defining clear semantics.
 
-Ví dụ: nếu API chỉ cho phép tìm prefix, ứng dụng có thể kiểm tra đầu vào không chứa wildcard do người dùng tự thêm, rồi tự nối wildcard ở cuối.
+For example, if an API only allows prefix searches, the application can verify the input contains no user-supplied wildcards and append `*` itself.
 
-## 11. Tìm tên gần đúng với WhitespaceWildcardsFilter
+## 11. Fuzzy Name Matching with `WhitespaceWildcardsFilter`
 
-`WhitespaceWildcardsFilter` tự chuyển khoảng trắng thành wildcard. Ví dụ:
+`WhitespaceWildcardsFilter` automatically converts whitespace into wildcards. Example:
 
 ```java
 import org.springframework.ldap.filter.WhitespaceWildcardsFilter;
@@ -393,24 +393,24 @@ Filter nameSearch =
         new WhitespaceWildcardsFilter("cn", "An Nguyen");
 ```
 
-Kết quả dạng:
+Output looks like:
 
 ```ldap
 (cn=*An*Nguyen*)
 ```
 
-Filter này hữu ích với ô tìm kiếm tên đầy đủ, nơi người dùng nhập nhiều từ nhưng không biết server lưu cách viết nào. Nó có thể tạo truy vấn rộng hơn equality, vì vậy cần giới hạn base/scope, số kết quả và thời gian.
+This filter helps in full-name search boxes where users type multiple words without knowing the exact server formatting. It can produce broader queries than equality, so constrain base/scope, count limit, and time limit.
 
-Không dùng filter tìm gần đúng làm định danh đăng nhập duy nhất. Tìm kiếm tên có thể trả nhiều entry; authentication phải định vị một DN duy nhất bằng thuộc tính login đã được quy định.
+Never use fuzzy name filters as unique login identifiers. Name searches can match multiple entries; authentication must locate a single DN via a designated login attribute.
 
-## 12. So sánh lớn hơn/nhỏ hơn
+## 12. Greater-Than / Less-Than Comparisons
 
-Spring LDAP cung cấp:
+Spring LDAP provides:
 
-- `GreaterThanOrEqualsFilter`: tạo điều kiện `>=`.
-- `LessThanOrEqualsFilter`: tạo điều kiện `<=`.
+- `GreaterThanOrEqualsFilter`: creates a `>=` condition.
+- `LessThanOrEqualsFilter`: creates a `<=` condition.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.ldap.filter.GreaterThanOrEqualsFilter;
@@ -423,7 +423,7 @@ Filter createdBefore = new LessThanOrEqualsFilter(
         "createTimestamp", "20261231235959Z");
 ```
 
-Kết hợp để tìm entry trong khoảng thời gian:
+Combine them to find entries within a time range:
 
 ```java
 AndFilter createdInYear = new AndFilter();
@@ -433,11 +433,11 @@ createdInYear.and(new LessThanOrEqualsFilter(
         "createTimestamp", "20261231235959Z"));
 ```
 
-Các phép so sánh phụ thuộc **ordering matching rule** của attribute. Đừng dùng chúng cho attribute có syntax/matching rule không hỗ trợ ordering. Định dạng timestamp ở ví dụ chỉ là minh họa; hãy dùng đúng syntax của attribute trên server đích. Với AD, OpenLDAP và schema tùy chỉnh, thuộc tính thời gian và định dạng có thể khác nhau.
+Ordering comparisons depend on the attribute's **ordering matching rule**. Do not use them on attributes whose syntax/matching rules lack ordering support. The timestamp format above is illustrative; match the attribute syntax of your target server. Across AD, OpenLDAP, and custom schemas, timestamp attributes and formats can differ.
 
-## 13. Dùng HardcodedFilter có kiểm soát
+## 13. Using `HardcodedFilter` Safely
 
-`HardcodedFilter` cho phép thêm một đoạn filter đã viết sẵn:
+`HardcodedFilter` lets you embed a pre-written filter fragment:
 
 ```java
 import org.springframework.ldap.filter.HardcodedFilter;
@@ -446,21 +446,21 @@ Filter objectClassFilter =
         new HardcodedFilter("(objectClass=inetOrgPerson)");
 ```
 
-Nó hữu ích khi cần giữ một mảnh cú pháp LDAP do developer kiểm soát hoặc tích hợp filter được định nghĩa tĩnh. Tuy nhiên, **HardcodedFilter không phải bộ escape cho giá trị đầu vào**.
+It is useful when preserving a developer-controlled LDAP syntax snippet or integrating statically defined filters. However, **`HardcodedFilter` is not an input value escaper**.
 
-Không làm như sau:
+Never do this:
 
 ```java
-// Không an toàn: raw user input được nối vào cú pháp filter.
+// Unsafe: raw user input is concatenated into filter syntax.
 Filter unsafe = new HardcodedFilter(
         "(uid=" + username + ")");
 ```
 
-Với giá trị động, dùng `EqualsFilter` hoặc các Filter class phù hợp để Spring LDAP xử lý encoding. Không dùng `HardcodedFilter` để đưa raw filter, tên attribute hoặc pattern từ HTTP request vào LDAP.
+For dynamic values, use `EqualsFilter` or appropriate Filter classes so Spring LDAP handles encoding. Never pass raw filters, attribute names, or patterns from HTTP requests into `HardcodedFilter`.
 
-## 14. Ghép các filter có điều kiện tùy chọn
+## 14. Assembling Filters with Optional Conditions
 
-Một màn hình có thể cho phép người dùng nhập họ, email hoặc trạng thái. Chỉ thêm nhánh khi tham số đã được cung cấp:
+A search screen may let users enter surname, email, or status. Add branches only when parameters are supplied:
 
 ```java
 public Filter buildPeopleFilter(
@@ -488,20 +488,20 @@ public Filter buildPeopleFilter(
 }
 ```
 
-Điểm cần chú ý:
+Key notes:
 
-- Điều kiện `objectClass` luôn có để giới hạn loại entry.
-- Các nhánh tùy chọn được thêm có kiểm tra input.
-- Giá trị được truyền qua constructor của filter cụ thể.
-- Không tạo nhánh rỗng hoặc một filter rộng hơn ý định.
-- Nên giới hạn số điều kiện và chiều dài input.
-- Nếu không có điều kiện nghiệp vụ nào ngoài `objectClass`, xác nhận đó là yêu cầu hợp lệ trước khi chạy search.
+- The `objectClass` condition is always included to restrict the entry type.
+- Optional branches are added only after checking inputs.
+- Values are passed via concrete filter constructors.
+- No empty branches or unintentionally broad filters are generated.
+- Bound the number of conditions and input lengths.
+- If no business criteria are provided beyond `objectClass`, confirm whether an unfiltered listing is valid before running the search.
 
-Trong code sản xuất, nên tách validation/allowlist ra một lớp riêng và có test cho từng tổ hợp tham số.
+In production code, separate validation/allowlists into a dedicated layer and test each parameter combination.
 
-## 15. Gắn Filter vào LdapQuery và thực thi bằng LdapTemplate
+## 15. Attaching a `Filter` to `LdapQuery` and Executing with `LdapTemplate`
 
-Filter object có thể được truyền vào `LdapQueryBuilder.filter(Filter)`. Cách này giữ riêng phần điều kiện và phần cấu hình search:
+Filter objects can be passed to `LdapQueryBuilder.filter(Filter)`. This keeps criteria separate from search configuration:
 
 ```java
 import java.util.List;
@@ -565,23 +565,23 @@ public final class DirectoryPeopleSearch {
 }
 ```
 
-Ví dụ minh họa cách tích hợp; service thực tế cần kiểm tra `surname` và `givenName` không rỗng trước khi dựng OR. Các điểm quan trọng:
+This example demonstrates integration; a production service must verify `surname` and `givenName` are non-blank before building the OR. Highlights:
 
-1. `root` mô tả điều kiện logic.
-2. `base("ou=people")` giới hạn nhánh tìm kiếm.
-3. `searchScope(SUBTREE)` cho phép tìm trong các OU con của nhánh đó.
-4. `countLimit` và `timeLimit` giới hạn search ở phía client request.
-5. `attributes(...)` chỉ yêu cầu field cần thiết.
-6. `filter(root)` gắn cây Filter vào query.
-7. `LdapTemplate` thực hiện truy vấn và mapper tạo DTO.
+1. `root` describes the logical criteria.
+2. `base("ou=people")` restricts the search branch.
+3. `searchScope(SUBTREE)` searches child OUs under that branch.
+4. `countLimit` and `timeLimit` bound the search on the client request side.
+5. `attributes(...)` requests only needed fields.
+6. `filter(root)` attaches the Filter tree to the query.
+7. `LdapTemplate` executes the query and the mapper builds DTOs.
 
-Không nhầm base DN với filter. Filter không thể giới hạn quyền đọc ngoài ACL và cũng không tự xử lý referral hoặc paging.
+Never confuse base DN with filter. A filter cannot enforce read permissions outside ACLs, nor does it handle referrals or paging on its own.
 
-## 16. Escaping và LDAP injection
+## 16. Escaping and LDAP Injection
 
-LDAP filter có các ký tự đặc biệt cần được encode trong giá trị assertion, thường gồm:
+LDAP filters have special characters that must be encoded in assertion values, typically:
 
-| Ký tự đầu vào | Dạng escape trong filter |
+| Input character | Escaped form in filter |
 |---|---|
 | `*` | `\2a` |
 | `(` | `\28` |
@@ -589,9 +589,9 @@ LDAP filter có các ký tự đặc biệt cần được encode trong giá tr�
 | `\` | `\5c` |
 | NUL | `\00` |
 
-Các lớp như `EqualsFilter` được thiết kế để xây filter từ attribute/value và encode giá trị theo quy tắc LDAP. Đây là lý do nên dùng filter object thay vì nối chuỗi.
+Classes such as `EqualsFilter` are designed to construct filters from attribute/value pairs and encode values according to LDAP rules. That is why you should use filter objects instead of string concatenation.
 
-Ví dụ:
+Example:
 
 ```java
 String userInput = "u1001*)(uid=*)";
@@ -600,11 +600,11 @@ Filter safe = new EqualsFilter("uid", userInput);
 System.out.println(safe.encode());
 ```
 
-Giá trị đầu vào được xem như **một giá trị UID duy nhất**, không được phép đóng ngoặc rồi thêm nhánh filter khác.
+The input is treated as **a single UID value**, unable to close parentheses or append extra filter branches.
 
-### Attribute name vẫn cần allowlist
+### Attribute Names Still Need an Allowlist
 
-Encoding giá trị không tự bảo vệ attribute name. Nếu client được gửi tên attribute tùy ý, hãy map một enum hoặc key API sang danh sách cố định:
+Value encoding does not protect attribute names. If clients can choose searchable fields, map an enum or API key to a fixed list:
 
 ```java
 public enum PersonSearchField {
@@ -624,33 +624,33 @@ public enum PersonSearchField {
 }
 ```
 
-Không nhận raw attribute description từ client. Tương tự, base DN và scope phải được ứng dụng kiểm soát.
+Never accept raw attribute descriptions from clients. Likewise, base DN and scope must be controlled by the application.
 
-### Wildcard có chủ đích
+### Intentional Wildcards
 
-`LikeFilter` và `WhitespaceWildcardsFilter` có semantics wildcard. Nếu nghiệp vụ cần ký tự `*` như dữ liệu literal, không dùng một filter wildcard mà không xác định cách encode riêng. Với exact match, ưu tiên `EqualsFilter`.
+`LikeFilter` and `WhitespaceWildcardsFilter` carry wildcard semantics. If business logic needs literal `*` characters, never use a wildcard filter without handling encoding explicitly. For exact matches, prefer `EqualsFilter`.
 
-## 17. Filter, schema và khác biệt directory server
+## 17. Filters, Schemas, and Directory Server Differences
 
-Một filter có cú pháp hợp lệ vẫn có thể không hoạt động như mong đợi nếu schema không phù hợp.
+A syntactically valid filter can still behave unexpectedly if the schema does not align.
 
-- `objectClass` và attribute name phải tồn tại trên server.
-- Attribute có thể có syntax single-valued hoặc multi-valued.
-- Equality, substring, ordering và approximate matching phụ thuộc matching rule.
-- Một server có thể không index attribute, khiến filter đúng nhưng rất chậm.
-- ACL có thể ẩn attribute hoặc entry khỏi bind identity.
-- Attribute operational có thể cần yêu cầu tường minh.
-- AD thường dùng các attribute như `sAMAccountName`/`userPrincipalName`; OpenLDAP có thể dùng `uid`/`inetOrgPerson`. Không lấy schema của một server làm mặc định cho mọi server.
+- `objectClass` and attribute names must exist on the server.
+- Attributes can have single-valued or multi-valued syntax.
+- Equality, substring, ordering, and approximate matching depend on matching rules.
+- A server may lack an index on an attribute, making a valid filter very slow.
+- ACLs can hide attributes or entries from the bind identity.
+- Operational attributes may need to be requested explicitly.
+- AD commonly uses attributes like `sAMAccountName`/`userPrincipalName`, whereas OpenLDAP often uses `uid`/`inetOrgPerson`. Never assume one server's schema applies everywhere.
 
-Với filter OR trên nhiều attribute, cần xác nhận tất cả attribute có thể tìm và matching rule tương ứng. Nếu một nhánh dùng attribute không tồn tại, kết quả có thể phụ thuộc server và schema.
+For OR filters across multiple attributes, verify that all attributes are searchable with compatible matching rules. If one branch references an unknown attribute, behavior can depend on the server and schema.
 
-**Filter đúng cú pháp không chứng minh dữ liệu đầy đủ.** Kết quả rỗng có thể do base/scope sai, ACL, referral, size/time limit hoặc thuộc tính không có.
+**A syntactically valid filter does not guarantee complete results.** Empty results can stem from wrong base/scope, ACLs, referrals, size/time limits, or missing attributes.
 
-## 18. Kiểm thử các lớp Filter
+## 18. Testing `Filter` Classes
 
-Nên kiểm tra cả **chuỗi encode**, **cấu trúc logic** và **kết quả thực tế**.
+Test the **encoded string**, **logical structure**, and **real directory outcomes**.
 
-### 18.1 Unit test encode
+### 18.1 Unit Testing Encoding
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -684,9 +684,9 @@ class DirectoryFilterTest {
 }
 ```
 
-Test này xác minh biểu thức filter được dựng đúng. Nó không chứng minh LDAP server trả đúng kết quả.
+This test verifies the filter expression is built correctly. It does not prove the LDAP server returns the expected entries.
 
-### 18.2 Test encoding ký tự đặc biệt
+### 18.2 Testing Special Character Encoding
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -710,79 +710,79 @@ class DirectoryFilterEncodingTest {
 }
 ```
 
-Kiểm tra encoding theo API/version đang dùng. Không kiểm tra bằng cách chỉ so sánh chuỗi con quá lỏng; nên assert toàn bộ encoded filter hoặc dùng test phù hợp với contract của dependency.
+Verify encoding against the API/version you use. Avoid overly loose substring checks; assert the full encoded filter or follow your dependency's exact contract.
 
-### 18.3 Integration test với LDAP test server
+### 18.3 Integration Testing with an LDAP Test Server
 
-Chuẩn bị entry:
+Prepare entries:
 
-| UID | Họ | Tên | Mail | Status |
+| UID | Surname | Given Name | Mail | Status |
 |---|---|---|---|---|
 | u1001 | Nguyen | An | an@example.org | active |
-| u1002 | Nguyen | Binh | Không có | active |
+| u1002 | Nguyen | Binh | Not present | active |
 | u1003 | Tran | An | tran@example.org | active |
 | u1004 | Le | Minh | minh@example.org | disabled |
 
-Kiểm thử:
+Tests:
 
-1. AND chỉ trả entry thỏa mọi nhánh.
-2. OR trả entry khớp ít nhất một nhánh.
-3. NOT loại entry khớp điều kiện bị phủ định.
-4. Present/NotPresent phân biệt attribute có/không có.
-5. Attribute nhiều giá trị được kiểm tra với semantics thực.
-6. LikeFilter và WhitespaceWildcardsFilter trả kết quả đúng với wildcard.
-7. Input chứa dấu sao, ngoặc, backslash và NUL không tạo nhánh filter mới.
-8. Base/scope không vượt OU được cho phép.
-9. Attribute allowlist từ chối tên không hỗ trợ.
-10. ACL, size/time limit và referral được xử lý theo policy.
+1. AND returns only entries satisfying every branch.
+2. OR returns entries matching at least one branch.
+3. NOT excludes entries matching the negated condition.
+4. Present/NotPresent distinguish present vs. absent attributes.
+5. Multi-valued attributes are tested with real semantics.
+6. `LikeFilter` and `WhitespaceWildcardsFilter` return accurate wildcard matches.
+7. Inputs with asterisks, parentheses, backslashes, and NUL do not inject new filter branches.
+8. Base/scope stays within permitted OUs.
+9. Attribute allowlist rejects unsupported field names.
+10. ACLs, size/time limits, and referrals are handled per policy.
 
-### 18.4 Test trên đúng loại server
+### 18.4 Testing Against the Target Server Type
 
-Mock hữu ích cho logic service nhưng không thay thế integration test. OpenLDAP, Active Directory và directory thương mại có thể khác về schema, matching rule, ACL, referral, index và giới hạn search. Chạy bộ test trên sản phẩm/phiên bản directory mục tiêu trước khi phát hành.
+Mocks are useful for service logic, but cannot replace integration tests. OpenLDAP, Active Directory, and commercial directories can differ in schemas, matching rules, ACLs, referrals, indexes, and search limits. Run your test suite against the target directory product and version before releasing.
 
-## 19. Lỗi thường gặp và cách khắc phục
+## 19. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nối chuỗi filter thủ công | Sai ngoặc, LDAP injection | Dùng Filter objects |
-| Thêm mọi điều kiện vào AndFilter | Mất ý nghĩa OR | Tạo OrFilter riêng rồi thêm vào nhóm cha |
-| Thiếu NotFilter wrapper | Phủ định sai nhánh | Bọc đúng filter cần phủ định |
-| Dùng NotFilter thay cho NotPresentFilter | Không kiểm tra đúng ý định attribute vắng mặt | Dùng NotPresentFilter hoặc NotFilter(PresentFilter) |
-| Dùng EqualsFilter cho wildcard | Wildcard bị encode thành dữ liệu | Dùng LikeFilter khi wildcard có chủ đích |
-| Dùng LikeFilter cho login chính xác | Tìm ra nhiều account | Dùng EqualsFilter |
-| Không kiểm tra attribute name | Truy vấn ngoài schema/allowlist | Map field API sang attribute cố định |
-| HardcodedFilter nhận user input | Không encode giá trị | Dùng EqualsFilter hoặc filter phù hợp |
-| Quên base/scope | Tìm quá rộng hoặc sai nhánh | Đặt search base/scope riêng trong LdapQuery |
-| Dùng gte/lte không có matching rule | Search lỗi hoặc không đúng kỳ vọng | Xác minh schema và matching rule |
-| Chỉ test encode | Chưa kiểm chứng server behavior | Bổ sung integration test |
-| Log filter nguyên văn | Có thể lộ PII hoặc giá trị nhạy cảm | Mask/redact trước khi log |
+| Manual filter string concatenation | Mismatched parentheses, LDAP injection | Use `Filter` objects |
+| Adding every condition to `AndFilter` | Loses OR semantics | Build a separate `OrFilter` before adding to parent |
+| Missing `NotFilter` wrapper | Negates the wrong branch | Wrap the exact filter to negate |
+| Using `NotFilter` instead of `NotPresentFilter` | Fails to express attribute absence accurately | Use `NotPresentFilter` or `NotFilter(PresentFilter)` |
+| Using `EqualsFilter` for wildcards | Wildcards get escaped as literal data | Use `LikeFilter` when wildcards are intentional |
+| Using `LikeFilter` for exact login lookup | Matches multiple accounts | Use `EqualsFilter` |
+| Failing to validate attribute names | Queries fields outside schema/allowlist | Map API fields to fixed attributes |
+| Passing user input to `HardcodedFilter` | Skips value encoding | Use `EqualsFilter` or appropriate filter classes |
+| Forgetting base/scope | Searches too broadly or in the wrong branch | Set search base/scope on `LdapQuery` |
+| Using `gte`/`lte` without ordering rule | Search fails or behaves unexpectedly | Verify schema and matching rules |
+| Testing only `encode()` | Server behavior remains unverified | Add integration tests |
+| Logging filters verbatim | Can expose PII or sensitive values | Mask/redact before logging |
 
-## 20. Bài tập thực hành
+## 20. Practice Exercise
 
-Một ứng dụng cần tìm nhân viên trong `ou=people` với điều kiện:
+An application needs to find employees in `ou=people` satisfying:
 
 - `objectClass=inetOrgPerson`.
-- Họ là Nguyen hoặc tên là An.
-- Có `mail`.
-- `employeeStatus` không phải disabled.
-- Chỉ trả `uid`, `cn` và `mail`.
+- Surname is Nguyen or given name is An.
+- Has `mail`.
+- `employeeStatus` is not disabled.
+- Return only `uid`, `cn`, and `mail`.
 
-Hãy làm theo các bước:
+Follow these steps:
 
-1. Tạo `AndFilter` làm root.
-2. Thêm `EqualsFilter` cho objectClass.
-3. Tạo `OrFilter` riêng cho surname và givenName.
-4. Thêm `PresentFilter("mail")`.
-5. Thêm `NotFilter(new EqualsFilter("employeeStatus", "disabled"))`.
-6. Encode filter và so sánh với biểu thức LDAP dự kiến.
-7. Gắn filter vào `LdapQueryBuilder` với base `ou=people`, scope `SUBTREE`.
-8. Đặt count/time limit và chỉ yêu cầu ba attribute.
-9. Chạy search qua `LdapTemplate` và map thành DTO.
-10. Kiểm tra entry thiếu mail, entry có nhiều mail, entry disabled và entry ở OU con.
-11. Thử input chứa ký tự đặc biệt và xác minh filter không bị thay đổi cấu trúc.
-12. Viết unit test cho cây filter và integration test cho kết quả server.
+1. Create an `AndFilter` as the root.
+2. Add an `EqualsFilter` for `objectClass`.
+3. Create a separate `OrFilter` for `surname` and `givenName`.
+4. Add `PresentFilter("mail")`.
+5. Add `NotFilter(new EqualsFilter("employeeStatus", "disabled"))`.
+6. Encode the filter and compare against the expected LDAP expression.
+7. Attach the filter to `LdapQueryBuilder` with base `ou=people` and scope `SUBTREE`.
+8. Configure count/time limits and request only the three attributes.
+9. Execute the search via `LdapTemplate` and map to a DTO.
+10. Test entries missing mail, having multiple emails, marked disabled, and living in child OUs.
+11. Test inputs containing special characters and verify the filter structure cannot be altered.
+12. Write unit tests for the filter tree and integration tests for server results.
 
-**Gợi ý code:**
+**Code hint:**
 
 ```java
 AndFilter root = new AndFilter();
@@ -806,26 +806,26 @@ LdapQuery request = query()
         .filter(root);
 ```
 
-Giá trị surname/givenName cần được validate trước khi dựng query. Không nhận raw filter hoặc base DN từ HTTP request.
+Validate `surname` and `givenName` before building the query. Never accept raw filters or base DNs from HTTP requests.
 
-## 21. Checklist và tổng kết
+## 21. Checklist and Summary
 
-Trước khi đưa Filter object vào service:
+Before shipping a `Filter` object to a service:
 
-- [ ] Chọn đúng lớp cho equality, presence, absence, substring và ordering.
-- [ ] Dùng `AndFilter`/`OrFilter` để biểu diễn nhóm logic rõ ràng.
-- [ ] Dùng `NotFilter` để phủ định đúng một nhánh; phân biệt với `NotPresentFilter`.
-- [ ] Tạo nhóm con trước khi thêm vào nhóm cha để giữ đúng ngoặc.
-- [ ] Dùng `encode()` để kiểm tra biểu thức, nhớ rằng encode không thực thi query.
-- [ ] Không đưa raw input vào `HardcodedFilter` hoặc chuỗi filter thủ công.
-- [ ] Dùng `LikeFilter`/`WhitespaceWildcardsFilter` khi wildcard là yêu cầu có chủ đích.
-- [ ] Allowlist tên attribute và kiểm soát base DN/scope.
-- [ ] Kiểm tra schema, matching rule, multi-valued attribute và ACL.
-- [ ] Đặt count/time limit, paging và xử lý referral/partial result theo nhu cầu.
-- [ ] Không log filter chứa dữ liệu cá nhân hoặc thông tin nhạy cảm.
-- [ ] Có unit test encode và integration test với đúng LDAP server.
+- [ ] Choose the right class for equality, presence, absence, substring, and ordering.
+- [ ] Use `AndFilter`/`OrFilter` to express logical groups clearly.
+- [ ] Use `NotFilter` to negate a single branch; distinguish from `NotPresentFilter`.
+- [ ] Build child groups before attaching to parent groups to preserve parentheses.
+- [ ] Use `encode()` to inspect expressions, remembering `encode()` does not run queries.
+- [ ] Never pass raw input into `HardcodedFilter` or manual filter strings.
+- [ ] Use `LikeFilter`/`WhitespaceWildcardsFilter` only when wildcards are intentional.
+- [ ] Allowlist attribute names and control base DN/scope.
+- [ ] Verify schema, matching rules, multi-valued attributes, and ACLs.
+- [ ] Set count/time limits, paging, and referral/partial-result handling as required.
+- [ ] Never log filters containing personal data or sensitive values.
+- [ ] Include encoding unit tests and integration tests against the right LDAP server.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP — Filter API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/filter/Filter.html).
 - [Spring LDAP — Filter package summary](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/filter/package-summary.html).
@@ -837,6 +837,6 @@ Trước khi đưa Filter object vào service:
 - [Spring LDAP — LikeFilter](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/filter/LikeFilter.html).
 - [RFC 4515 — LDAP Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515).
 
-Spring LDAP đã thay đổi một số API filter trong các phiên bản mới. Đặc biệt, các constructor/phương thức của `CompareFilter` có ghi deprecated từ Spring LDAP 3.3; khi tự tạo filter class riêng, cần dùng constructor mới nhận operator và giá trị đã encode theo Javadoc của đúng version. Với filter có sẵn, ưu tiên constructor public của lớp tương ứng và tránh gọi method deprecated.
+Spring LDAP has updated several filter APIs in recent versions. Specifically, `CompareFilter` constructors/methods were marked deprecated in Spring LDAP 3.3; when implementing custom filter classes, use the newer constructors accepting encoded operators and values per your exact version's Javadoc. For built-in filters, prefer the public constructors of each class and avoid deprecated methods.
 
-**Kết luận:** các lớp `Filter` biến LDAP filter thành cây đối tượng có thể ghép, kiểm tra và tái sử dụng. `AndFilter`, `OrFilter` và `NotFilter` giúp giữ đúng nhóm logic; các filter so sánh/presence thể hiện điều kiện trên attribute; `encode()` chuyển cây thành biểu thức LDAP. Khi kết hợp với base/scope rõ ràng, escaping đúng ngữ cảnh, allowlist attribute, schema/matching rule và integration test, ứng dụng Spring Data LDAP có thể xây các truy vấn phức tạp dễ đọc và an toàn hơn.
+**Conclusion:** `Filter` classes turn LDAP filters into composable, testable, and reusable object trees. `AndFilter`, `OrFilter`, and `NotFilter` preserve logical grouping; comparison and presence filters express attribute conditions; and `encode()` serializes the tree into an LDAP expression. Combined with explicit base/scope, context-appropriate escaping, attribute allowlists, verified schemas/matching rules, and integration tests, Spring Data LDAP applications can build complex queries more readably and safely.

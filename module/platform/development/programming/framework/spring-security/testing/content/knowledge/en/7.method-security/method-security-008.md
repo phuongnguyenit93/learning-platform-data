@@ -1,71 +1,71 @@
-# Quyền theo chủ sở hữu, bean hỗ trợ hoặc PermissionEvaluator
+# Ownership Permissions, Helper Beans, or PermissionEvaluator
 
-## 1. Từ role đến quyền trên từng đối tượng
+## 1. From Roles to Per-Object Permissions
 
-Trong chương **Bảo mật phương thức** của module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng spring-security-test trên ứng dụng Servlet và Reactive. Nhiều nghiệp vụ không thể quyết định chỉ bằng một role hoặc authority chung. Người dùng có thể được phép đọc tài liệu của mình nhưng không được đọc tài liệu của người khác; biên tập viên được sửa bài trong phạm vi được giao; quản trị viên có thể được phép truy cập rộng hơn theo chính sách đã xác định.
+In the **Method Security** chapter of the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive applications. Many business rules cannot be decided solely by a role or general authority. A user may be allowed to read their own documents but not someone else's; an editor may edit articles within an assigned scope; an administrator may have broader access according to a defined policy.
 
-Đây là **object-level authorization**: quyết định truy cập phụ thuộc vào đối tượng nghiệp vụ cụ thể, chẳng hạn chủ sở hữu, tenant, trạng thái hoặc ACL của tài liệu.
+This is **object-level authorization**: access decisions depend on the specific business object, such as the document's owner, tenant, state, or ACL.
 
-Spring Security hỗ trợ nhiều cách biểu đạt chính sách:
+Spring Security supports several ways to express these policies:
 
-- **Bean hỗ trợ trong SpEL**: gọi một method Java như @documentAccess.canRead(authentication, #documentId). Cách này linh hoạt, dễ viết unit test và phù hợp khi logic cần truy vấn dữ liệu hoặc nhiều điều kiện nghiệp vụ.
-- **PermissionEvaluator**: triển khai hai phương thức hasPermission để đánh giá quyền trên đối tượng đã có hoặc trên cặp ID + loại đối tượng. Sau khi đăng ký evaluator, annotation có thể dùng hasPermission(...).
-- **ACL module**: lựa chọn chuyên biệt khi hệ thống cần lưu và quản lý danh sách quyền trên từng đối tượng với mô hình ACL của Spring Security.
+- **Helper bean in SpEL**: call a Java method such as `@documentAccess.canRead(authentication, #documentId)`. This is flexible, easy to unit test, and well suited when logic needs data queries or multiple business conditions.
+- **`PermissionEvaluator`**: implement two `hasPermission` overloads to evaluate permissions on a loaded object or on an ID + target-type pair. Once registered, annotations can use `hasPermission(...)`.
+- **ACL module**: a specialized option when the system needs to store and manage per-object permission lists using Spring Security's ACL model.
 
-Bài học tập trung vào hai lựa chọn đầu tiên, sau đó giới thiệu vị trí của ACL. Sau bài này, bạn có thể:
+This lesson focuses on the first two options, then introduces where ACL fits. After this lesson, you will be able to:
 
-- Viết chính sách quyền sở hữu dựa trên Authentication và dữ liệu đáng tin cậy ở server.
-- Gọi bean hỗ trợ từ @PreAuthorize để giữ logic nghiệp vụ trong Java.
-- Triển khai PermissionEvaluator và hiểu hai overload của hasPermission.
-- Đăng ký evaluator vào DefaultMethodSecurityExpressionHandler.
-- Kiểm thử owner, non-owner, authority thiếu và quyền quản trị bằng @WithMockUser.
-- Kiểm chứng qua MockMvc và hiểu cách áp dụng tư duy tương tự trong WebFlux với biểu thức reactive trả Mono<Boolean>.
-- Tránh tin dữ liệu owner do client gửi, lọc quyền quá muộn hoặc dùng evaluator đồng bộ để gọi database blocking trong luồng Reactive.
+- Write ownership policies based on `Authentication` and trusted server-side data.
+- Invoke a helper bean from `@PreAuthorize` to keep business logic in Java.
+- Implement `PermissionEvaluator` and understand both overloads of `hasPermission`.
+- Register an evaluator on `DefaultMethodSecurityExpressionHandler`.
+- Test owner, non-owner, missing-authority, and admin access using `@WithMockUser`.
+- Verify over HTTP with `MockMvc` and apply the same mindset in WebFlux using a reactive expression returning `Mono<Boolean>`.
+- Avoid trusting client-sent owner data, filtering too late, or using a synchronous evaluator to run blocking database queries in a Reactive pipeline.
 
-> **Phạm vi phiên bản:** Ví dụ Servlet dùng Spring Security 6.5.x, Spring Boot 3.x và Java 17+. Cấu hình dựa trên @EnableMethodSecurity và MethodSecurityExpressionHandler. WebFlux dùng @EnableReactiveMethodSecurity và Reactor Context. PermissionEvaluator là API đồng bộ; phần Reactive minh họa bean hỗ trợ trả Mono<Boolean>, không chuyển một truy vấn blocking sang event loop.
+> **Version scope:** Servlet examples use Spring Security 6.5.x, Spring Boot 3.x, and Java 17+. Configuration is based on `@EnableMethodSecurity` and `MethodSecurityExpressionHandler`. WebFlux uses `@EnableReactiveMethodSecurity` and Reactor Context. `PermissionEvaluator` is a synchronous API; the Reactive section demonstrates a helper bean returning `Mono<Boolean>` rather than running blocking queries on the event loop.
 
-## 2. Chính sách quyền sở hữu trong ví dụ
+## 2. The Ownership Policy in This Example
 
-Ta dùng hai tài liệu mẫu:
+We use two sample documents:
 
-| ID | Chủ sở hữu | Authority cần có |
+| ID | Owner | Required authority |
 |---|---|---|
-| doc-1 | alice | document:read để đọc, document:write để sửa |
-| doc-2 | bob | document:read để đọc, document:write để sửa |
+| `doc-1` | `alice` | `document:read` to read, `document:write` to edit |
+| `doc-2` | `bob` | `document:read` to read, `document:write` to edit |
 
-Chính sách được chọn cho bài học:
+Policy chosen for this lesson:
 
-1. Người dùng thông thường chỉ đọc được tài liệu thuộc mình nếu có document:read.
-2. Người dùng thông thường chỉ sửa được tài liệu thuộc mình nếu có document:write.
-3. ROLE_ADMIN được đọc và sửa mọi tài liệu.
-4. Tài liệu không tồn tại, loại đối tượng không được hỗ trợ, quyền không được nhận diện hoặc authentication không hợp lệ đều bị từ chối.
+1. Regular users can only read documents they own if they hold `document:read`.
+2. Regular users can only edit documents they own if they hold `document:write`.
+3. `ROLE_ADMIN` can read and edit any document.
+4. Nonexistent documents, unsupported target types, unrecognized permissions, or invalid authentication are all denied.
 
-Đây là **quy tắc minh họa**, không phải mặc định của Spring Security. Ứng dụng thật phải xác định rõ role quản trị có được vượt qua điều kiện tenant/owner hay không. Nếu tenant isolation là ranh giới bắt buộc, ngay cả admin cũng có thể phải thuộc tenant tương ứng.
+These are **illustrative rules**, not Spring Security defaults. Real applications must explicitly determine whether admin roles can bypass tenant/owner rules. If tenant isolation is a strict boundary, even admins may need to belong to the corresponding tenant.
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Lời gọi service qua Spring proxy"] --> B["Lấy Authentication"]
-    B --> C{"Principal hợp lệ?"}
-    C -- "Không" --> X["Từ chối"]
-    C -- "Có" --> D["Tải tài liệu từ nguồn dữ liệu server"]
-    D --> E{"Tài liệu tồn tại và loại hợp lệ?"}
-    E -- "Không" --> X
-    E -- "Có" --> F{"ROLE_ADMIN?"}
-    F -- "Có" --> G["Cho phép READ/WRITE theo chính sách"]
-    F -- "Không" --> H{"Có phải owner?"}
-    H -- "Không" --> X
-    H -- "Có" --> I{"Có authority phù hợp?"}
-    I -- "Có" --> J["Cho phép"]
-    I -- "Không" --> X
+    A["Service call via Spring proxy"] --> B["Get Authentication"]
+    B --> C{"Valid principal?"}
+    C -- "No" --> X["Deny"]
+    C -- "Yes" --> D["Load document from server data source"]
+    D --> E{"Document exists and type valid?"}
+    E -- "No" --> X
+    E -- "Yes" --> F{"ROLE_ADMIN?"}
+    F -- "Yes" --> G["Allow READ/WRITE per policy"]
+    F -- "No" --> H{"Is owner?"}
+    H -- "No" --> X
+    H -- "Yes" --> I{"Has matching authority?"}
+    I -- "Yes" --> J["Allow"]
+    I -- "No" --> X
 ~~~
 
-**Không dùng owner do client tự khai** để quyết định quyền. Nếu request gửi JSON như { "id": "doc-1", "owner": "alice" }, người gọi có thể tự sửa owner thành tên của mình. Policy phải lấy chủ sở hữu từ repository hoặc ACL store phía server bằng ID của đối tượng.
+**Do not use a client-claimed owner** to make access decisions. If a request sends JSON like `{ "id": "doc-1", "owner": "alice" }`, the caller can alter `owner` to match their own name. Policies must load the owner from a server-side repository or ACL store using the object's ID.
 
-## 3. Chuẩn bị model và repository
+## 3. Preparing the Model and Repository
 
-Bật method security trong application context:
+Enable method security in the application context:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -77,7 +77,7 @@ public class MethodSecurityConfig {
 }
 ~~~
 
-Các biểu thức bên dưới tham chiếu tên tham số như #documentId và #document. Vì vậy, module chứa service cần được biên dịch với -parameters hoặc đặt tên tường minh bằng @P theo phiên bản Spring Security. Ví dụ Maven có thể bật:
+The expressions below reference parameter names like `#documentId` and `#document`. Therefore, the module containing the service must be compiled with `-parameters` or explicitly annotated with `@P` per your Spring Security version. For example, Maven can enable:
 
 ~~~xml
 <configuration>
@@ -85,7 +85,7 @@ Các biểu thức bên dưới tham chiếu tên tham số như #documentId và
 </configuration>
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -93,7 +93,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Ví dụ model JavaBean:
+JavaBean model example:
 
 ~~~java
 // Document.java
@@ -123,7 +123,7 @@ public class Document {
 }
 ~~~
 
-Repository giả lập dữ liệu phía server:
+Repository simulating server-side data:
 
 ~~~java
 // DocumentRepository.java
@@ -134,8 +134,8 @@ import org.springframework.stereotype.Repository;
 public class DocumentRepository {
 
     private final Map<String, Document> documents = Map.of(
-        "doc-1", new Document("doc-1", "alice", "Kế hoạch A"),
-        "doc-2", new Document("doc-2", "bob", "Kế hoạch B")
+        "doc-1", new Document("doc-1", "alice", "Plan A"),
+        "doc-2", new Document("doc-2", "bob", "Plan B")
     );
 
     public Document findById(String id) {
@@ -144,13 +144,13 @@ public class DocumentRepository {
 }
 ~~~
 
-Map chỉ để ví dụ tự chứa; ứng dụng thật sẽ dùng database hoặc dịch vụ lưu trữ. Repository trả null nếu ID không tồn tại. Các chính sách bên dưới đều từ chối giá trị null, tránh vô tình cấp quyền cho đối tượng không tìm thấy.
+The `Map` is only for a self-contained example; real applications use a database or storage service. The repository returns `null` if the ID does not exist. All policies below deny `null` values to avoid accidentally granting access to missing objects.
 
-## 4. Cách thứ nhất: bean hỗ trợ trong SpEL
+## 4. First Approach: Helper Bean in SpEL
 
-Spring Security cho phép gọi method của một bean Spring trong biểu thức. Đây thường là cách dễ tiếp cận nhất khi chính sách có logic Java, truy vấn repository, kiểm tra nhiều điều kiện hoặc cần tái sử dụng giữa các service.
+Spring Security allows calling methods on a Spring bean inside expressions. This is often the most approachable option when a policy contains Java logic, queries repositories, checks multiple conditions, or needs reuse across services.
 
-### 4.1. Tách logic quyền vào policy bean
+### 4.1. Extracting Permission Logic into a Policy Bean
 
 ~~~java
 // DocumentPermissionPolicy.java
@@ -228,9 +228,9 @@ public class DocumentPermissionPolicy {
 }
 ~~~
 
-Policy nhận Authentication, ID hoặc đối tượng, loại quyền và dữ liệu từ repository. Mọi trường hợp không nhận diện được đều trả false. Ví dụ dùng chuỗi READ/WRITE để dễ đọc; dự án lớn có thể thay bằng enum hoặc permission type riêng, đồng thời vẫn kiểm tra đầu vào không hỗ trợ.
+The policy receives `Authentication`, an ID or object, the permission type, and data from the repository. Any unrecognized case returns `false`. The example uses strings `READ`/`WRITE` for readability; larger projects may use an enum or dedicated permission type while still validating unsupported inputs.
 
-### 4.2. Bean có tên để gọi từ SpEL
+### 4.2. Named Bean to Invoke from SpEL
 
 ~~~java
 // DocumentAccess.java
@@ -261,7 +261,7 @@ public class DocumentAccess {
 }
 ~~~
 
-Dùng bean trong annotation:
+Using the bean in an annotation:
 
 ~~~java
 @PreAuthorize("@documentAccess.can(authentication, #documentId, 'READ')")
@@ -270,22 +270,22 @@ public Document readWithBean(String documentId) {
 }
 ~~~
 
-Tên documentAccess trong expression phải trùng tên bean. Tên tham số documentId phải được Spring discover theo cấu hình của dự án; có thể bật -parameters hoặc dùng @P theo phiên bản Spring Security.
+The name `documentAccess` in the expression must match the bean name. The parameter name `documentId` must be discovered by Spring per your project's configuration; enable `-parameters` or use `@P` according to your Spring Security version.
 
-### 4.3. Khi nào chọn bean hỗ trợ?
+### 4.3. When to Choose a Helper Bean?
 
-Bean hỗ trợ phù hợp khi:
+Helper beans fit well when:
 
-- Chính sách có nhiều nhánh điều kiện hoặc cần gọi nhiều repository.
-- Muốn kiểm thử policy như Java class độc lập, không cần chạy SpEL.
-- Cần tái sử dụng cùng một quyết định trong nhiều service hoặc nhiều loại annotation.
-- Muốn ghi log/audit có kiểm soát hoặc trả thêm thông tin nội bộ về quyết định.
+- The policy has multiple conditional branches or needs to call several repositories.
+- You want to unit test the policy as an independent Java class without running SpEL.
+- You need to reuse the same decision across multiple services or annotation types.
+- You want controlled logging/auditing or to return extra internal decision context.
 
-Không để bean policy trả true khi repository lỗi, không tìm thấy tài liệu hoặc loại quyền lạ. Nếu hệ thống cần phân biệt “không tồn tại” với “không được phép”, hãy thiết kế response/exception ở tầng service hoặc controller; đừng biến lỗi truy vấn thành cấp quyền.
+Never let a policy bean return `true` when the repository errors out, a document is not found, or an unfamiliar permission appears. If the system needs to distinguish "not found" from "forbidden," design the response/exception in the service or controller layer; do not turn lookup failures into granted access.
 
-## 5. Cách thứ hai: triển khai PermissionEvaluator
+## 5. Second Approach: Implementing `PermissionEvaluator`
 
-PermissionEvaluator là strategy được expression system gọi khi biểu thức dùng hasPermission. Nó có hai overload:
+`PermissionEvaluator` is the strategy called by the expression system when an expression uses `hasPermission`. It defines two overloads:
 
 ~~~java
 public interface PermissionEvaluator {
@@ -305,27 +305,27 @@ public interface PermissionEvaluator {
 }
 ~~~
 
-Hai overload tương ứng với hai kiểu biểu thức:
+The two overloads correspond to two expression forms:
 
 ~~~java
-// Khi đã có domain object:
+// When the domain object is already loaded:
 @PreAuthorize("hasPermission(#document, 'READ')")
 public Document readLoaded(Document document) {
     return document;
 }
 
-// Khi chỉ có ID và loại đối tượng:
+// When only ID and target type are available:
 @PreAuthorize("hasPermission(#documentId, 'Document', 'READ')")
 public Document readById(String documentId) {
     return repository.findById(documentId);
 }
 ~~~
 
-Dạng ID hữu ích khi caller chỉ có khóa đối tượng và evaluator cần tự tải dữ liệu để kiểm tra. Dạng object hữu ích khi đối tượng đã được tải từ nguồn tin cậy trước khi authorization được đánh giá.
+The ID form is useful when the caller only has an object key and the evaluator needs to load data to verify it. The object form is useful when the object has already been loaded from a trusted source before authorization is evaluated.
 
-**Cẩn trọng với overload nhận object:** không lấy một DTO do client gửi, tin các trường owner/tenant của nó rồi gọi hasPermission. Chỉ dùng đối tượng được tải hoặc xác minh từ server; nếu không, caller có thể tự dựng object giả để vượt qua kiểm tra.
+**Caution with the object overload:** do not take a client-supplied DTO, trust its `owner`/`tenant` fields, and pass it to `hasPermission`. Only pass objects loaded or verified server-side; otherwise, a caller can construct a fake object to bypass the check.
 
-### 5.1. Cài đặt cả hai overload
+### 5.1. Implementing Both Overloads
 
 ~~~java
 // DocumentPermissionEvaluator.java
@@ -399,15 +399,15 @@ public class DocumentPermissionEvaluator implements PermissionEvaluator {
 }
 ~~~
 
-Cài đặt này từ chối loại đối tượng khác Document, ID null, permission không được hỗ trợ, principal không hợp lệ, tài liệu không tồn tại và người không có quyền. Nó ủy quyền logic nghiệp vụ cho DocumentPermissionPolicy để bean SpEL và PermissionEvaluator dùng cùng một quy tắc.
+This implementation denies non-`Document` objects, `null` IDs, unsupported permissions, invalid principals, missing documents, and unauthorized callers. It delegates business logic to `DocumentPermissionPolicy` so the SpEL bean and `PermissionEvaluator` enforce the exact same rules.
 
-Không dùng permission.toString() để tự chấp nhận mọi object tùy ý. Chuyển đổi tường minh giúp chỉ các quyền được định nghĩa mới có thể đi qua policy.
+Do not call `permission.toString()` to accept arbitrary objects indiscriminately. Explicit conversion ensures only defined permissions pass through the policy.
 
-### 5.2. Đăng ký evaluator với MethodSecurityExpressionHandler
+### 5.2. Registering the Evaluator with `MethodSecurityExpressionHandler`
 
-Chỉ tạo một bean PermissionEvaluator chưa đủ để hasPermission tự động dùng nó. Phải gắn evaluator vào DefaultMethodSecurityExpressionHandler:
+Creating a `PermissionEvaluator` bean alone is not enough for `hasPermission` to automatically use it. You must attach the evaluator to `DefaultMethodSecurityExpressionHandler`:
 
-Nếu đã tạo class MethodSecurityConfig tối giản ở mục 3, hãy **thay nội dung class đó** bằng cấu hình dưới đây; không khai báo thêm một class trùng tên.
+If you already created the minimal `MethodSecurityConfig` class in section 3, **replace that class's contents** with the configuration below; do not declare a duplicate class with the same name.
 
 ~~~java
 // MethodSecurityConfig.java
@@ -435,13 +435,13 @@ public class MethodSecurityConfig {
 }
 ~~~
 
-Phương thức @Bean được khai báo static để Spring công bố expression handler trước khi khởi tạo các cấu hình nội bộ của method security. Đây là chi tiết cấu hình quan trọng trong mô hình @EnableMethodSecurity hiện đại.
+The `@Bean` method is declared `static` so Spring publishes the expression handler before initializing internal method security configurations. This is an important configuration detail in the modern `@EnableMethodSecurity` model.
 
-Nếu ứng dụng đã có MethodSecurityExpressionHandler để cấu hình RoleHierarchy, trust resolver hoặc một tùy chỉnh khác, hãy hợp nhất các thiết lập vào **một handler**. Không đăng ký nhiều bean cùng kiểu rồi giả định Spring sẽ tự ghép các cài đặt.
+If your application already defines a `MethodSecurityExpressionHandler` to configure `RoleHierarchy`, a trust resolver, or other customizations, merge the settings into **a single handler**. Do not register multiple beans of the same type assuming Spring will automatically combine their settings.
 
-Nếu không cấu hình evaluator riêng, Spring Security dùng evaluator mặc định từ chối mọi quyền cho hasPermission. Đây là hành vi an toàn; không nên giả định chỉ cần tạo một @Component implements PermissionEvaluator là đã thay thế được evaluator mặc định.
+Without a custom evaluator configured, Spring Security uses a default evaluator that denies all permissions for `hasPermission`. That is safe-by-default behavior; do not assume merely creating a `@Component implements PermissionEvaluator` replaces the default evaluator.
 
-### 5.3. Dùng hasPermission trong service
+### 5.3. Using `hasPermission` in a Service
 
 ~~~java
 // DocumentService.java
@@ -475,37 +475,37 @@ public class DocumentService {
         "hasPermission(#document, 'READ')"
     )
     public Document readLoadedDocument(Document document) {
-        // Chỉ gọi từ luồng nội bộ đã tải/kiểm tra object từ server.
+        // Call only from internal flows that loaded/verified the object from the server.
         return document;
     }
 }
 ~~~
 
-Hai phương thức đầu biểu đạt cùng chính sách nhưng khác điểm mở rộng. readWithBean gọi một bean được đặt tên trong SpEL; readWithPermissionEvaluator gọi strategy chung qua hasPermission. Phương thức readLoadedDocument minh họa overload nhận object và không nên phơi trực tiếp thành endpoint nhận DTO tùy ý.
+The first two methods express the same policy via different extension points. `readWithBean` invokes a named bean in SpEL; `readWithPermissionEvaluator` invokes the standard strategy via `hasPermission`. `readLoadedDocument` illustrates the object overload and should not be exposed directly as an endpoint accepting arbitrary DTOs.
 
-## 6. Chọn bean hỗ trợ hay PermissionEvaluator?
+## 6. Choosing a Helper Bean or `PermissionEvaluator`?
 
-| Tiêu chí | Bean hỗ trợ trong SpEL | PermissionEvaluator |
+| Criterion | Helper bean in SpEL | `PermissionEvaluator` |
 |---|---|---|
-| Cách gọi | @documentAccess.can(...) | hasPermission(...) |
-| Điểm mở rộng | Một bean Java bất kỳ | Strategy chuẩn của Spring Security |
-| Phù hợp | Chính sách nghiệp vụ riêng, nhiều điều kiện | Quyền trên domain object theo permission name |
-| Tái sử dụng | Có thể gọi từ nhiều annotation hoặc service | Có thể dùng ở các expression có hasPermission |
-| Cấu hình | Đăng ký bean và gọi từ SpEL | Cần cấu hình MethodSecurityExpressionHandler |
-| Test | Unit test bean và integration test method security | Unit test hai overload và integration test hasPermission |
-| Rủi ro thường gặp | Bean expression khó đọc nếu nhồi quá nhiều logic | Quên đăng ký evaluator hoặc xử lý sai targetType/permission |
+| Invocation syntax | `@documentAccess.can(...)` | `hasPermission(...)` |
+| Extension point | Any Java bean | Standard Spring Security strategy |
+| Best suited for | Custom business policies, multiple conditions | Domain object permissions by permission name |
+| Reusability | Callable from many annotations or services | Reusable across expressions using `hasPermission` |
+| Configuration | Register bean and invoke from SpEL | Requires configuring `MethodSecurityExpressionHandler` |
+| Testing | Unit test bean and integration test method security | Unit test both overloads and integration test `hasPermission` |
+| Common risk | SpEL expressions become hard to read if overloaded with logic | Forgetting to register evaluator or mishandling `targetType`/`permission` |
 
-**Chọn bean hỗ trợ** khi chính sách mang ngữ nghĩa nghiệp vụ cụ thể, ví dụ canApproveInvoice, canReadDocument hoặc belongsToTenant. Tên method làm biểu thức dễ đọc và class Java dễ kiểm thử.
+**Choose a helper bean** when policies carry specific business semantics, such as `canApproveInvoice`, `canReadDocument`, or `belongsToTenant`. Method names make expressions readable and Java classes are easy to test.
 
-**Chọn PermissionEvaluator** khi ứng dụng có mô hình quyền thống nhất trên nhiều domain object và muốn expression có dạng hasPermission(target, permission). Cách này đặc biệt phù hợp khi tích hợp Spring Security ACL hoặc một kho quyền riêng.
+**Choose `PermissionEvaluator`** when the application has a uniform permission model across many domain objects and wants expressions like `hasPermission(target, permission)`. This fits especially well when integrating Spring Security ACL or a dedicated permission store.
 
-Hai cách không loại trừ nhau. Ví dụ này cho cả hai cùng gọi DocumentPermissionPolicy để tránh tạo hai phiên bản logic khác nhau. Trong một dự án thực tế, hãy chọn một điểm gọi chính cho từng chính sách để người đọc biết nơi cần sửa khi yêu cầu quyền thay đổi.
+The two approaches are not mutually exclusive. This example has both call `DocumentPermissionPolicy` to avoid maintaining two divergent copies of the logic. In a real project, pick one primary call site per policy so readers know where to edit when permission rules change.
 
-## 7. Kiểm thử policy và method security với @WithMockUser
+## 7. Testing Policies and Method Security with `@WithMockUser`
 
-### 7.1. Kiểm thử trực tiếp policy bean
+### 7.1. Testing the Policy Bean Directly
 
-Vì DocumentPermissionPolicy là Java class, có thể unit test độc lập với SpEL. Ví dụ dùng TestingAuthenticationToken:
+Because `DocumentPermissionPolicy` is a plain Java class, it can be unit tested independently of SpEL. Example using `TestingAuthenticationToken`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -556,9 +556,9 @@ class DocumentPermissionPolicyTest {
 }
 ~~~
 
-TestingAuthenticationToken ở đây chỉ tạo Authentication cho unit test. Nó không kiểm tra password hoặc quá trình xác thực thật. Với các test method security ở mục tiếp theo, @WithMockUser sẽ thiết lập SecurityContext theo cơ chế Spring Security Test.
+`TestingAuthenticationToken` here merely constructs an `Authentication` for unit tests. It does not check passwords or real authentication flows. For the method security tests in the next section, `@WithMockUser` populates `SecurityContext` via Spring Security Test.
 
-### 7.2. Kiểm thử service thật qua Spring proxy
+### 7.2. Testing the Real Service Through the Spring Proxy
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -649,34 +649,34 @@ class DocumentObjectAuthorizationTest {
 }
 ~~~
 
-Các test trên cần @EnableMethodSecurity, DocumentPermissionEvaluator và MethodSecurityExpressionHandler đã được nạp trong Spring context. Chúng gọi DocumentService được inject, không tạo service bằng new; nhờ vậy method-security proxy thực sự đánh giá annotation.
+These tests require `@EnableMethodSecurity`, `DocumentPermissionEvaluator`, and `MethodSecurityExpressionHandler` to be loaded in the Spring context. They invoke the injected `DocumentService` rather than calling `new`; thus the method-security proxy genuinely evaluates the annotations.
 
-Các trường hợp được chứng minh:
+Cases proven:
 
-- Alice có document:read đọc doc-1 qua cả bean hỗ trợ và evaluator.
-- Bob có cùng authority nhưng không sở hữu doc-1 nên bị từ chối.
-- Alice có document:write nhưng thiếu document:read nên không thể đọc.
-- ROLE_ADMIN được phép đọc tài liệu của Bob theo quy tắc minh họa.
-- Overload nhận object cho phép Bob đọc object doc-2 của mình và từ chối Alice đọc cùng object.
+- Alice with `document:read` reads `doc-1` through both the helper bean and the evaluator.
+- Bob with the same authority does not own `doc-1` and is denied.
+- Alice with `document:write` but missing `document:read` cannot read.
+- `ROLE_ADMIN` is permitted to read Bob's document under the illustrative rules.
+- The object overload lets Bob read his own `doc-2` object and denies Alice from reading that same object.
 
-Nếu bỏ bean handler hoặc không đăng ký PermissionEvaluator, test dùng hasPermission phải thất bại; đây là negative test quan trọng để phát hiện cấu hình evaluator bị quên.
+If the handler bean is omitted or `PermissionEvaluator` is not registered, tests using `hasPermission` must fail; this is a vital negative check to catch a forgotten evaluator setup.
 
-### 7.3. Kiểm tra cả hai overload của evaluator
+### 7.3. Testing Both Overloads of the Evaluator
 
-Nên có unit test trực tiếp cho DocumentPermissionEvaluator để xác minh:
+Add direct unit tests for `DocumentPermissionEvaluator` to verify:
 
-- Object null bị từ chối.
-- Object không phải Document bị từ chối.
-- targetId null bị từ chối.
-- targetType khác Document bị từ chối.
-- Permission ngoài READ/WRITE bị từ chối.
-- Principal không phải owner và không có ROLE_ADMIN bị từ chối.
+- `null` objects are denied.
+- Non-`Document` objects are denied.
+- `null` `targetId` is denied.
+- `targetType` other than `Document` is denied.
+- Permissions outside `READ`/`WRITE` are denied.
+- Principals who are neither the owner nor `ROLE_ADMIN` are denied.
 
-Những ca này giúp tránh lỗi do biểu thức hoặc dữ liệu không hợp lệ. Không nên chỉ test happy path với admin, vì quyền quản trị có thể che khuất việc policy owner không hoạt động.
+These cases prevent bugs from invalid expressions or unexpected inputs. Do not test only the admin happy path, because admin privileges can mask a broken ownership check.
 
-## 8. Kiểm thử qua HTTP với MockMvc
+## 8. Testing Over HTTP with `MockMvc`
 
-Controller chỉ chuyển ID từ URL vào service. Service vẫn là nơi quyết định quyền theo chủ sở hữu.
+The controller simply passes the ID from the URL to the service. The service remains responsible for ownership-based authorization.
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -706,7 +706,7 @@ public class DocumentController {
 }
 ~~~
 
-Để cô lập method authorization trong bài thực hành, có thể cho request đi tới controller và dùng request post-processor để cung cấp principal giả lập:
+To isolate method authorization in this exercise, allow requests to reach the controller and use a request post-processor to supply a mock principal:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -728,7 +728,7 @@ public class DemoHttpSecurityConfig {
 }
 ~~~
 
-Test MockMvc với Spring Boot 3.x:
+`MockMvc` test with Spring Boot 3.x:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -778,22 +778,22 @@ class DocumentObjectAuthorizationHttpTest {
 }
 ~~~
 
-Các assertion trên giả định filter chain cho request qua controller, controller gọi service thật và method-security configuration được nạp. Cấu hình permitAll() toàn cục chỉ dùng để cô lập method security trong bài học; ứng dụng thật vẫn cần xác thực và quy tắc URL phù hợp. Nếu dùng form login, HTTP Basic hoặc bearer token, phản hồi khi chưa xác thực có thể khác.
+These assertions assume the filter chain lets requests reach the controller, the controller calls the real service, and method-security configuration is loaded. Global `permitAll()` is only for isolating method security in this lesson; real applications still need authentication and proper URL rules. With form login, HTTP Basic, or bearer tokens, unauthenticated responses may differ.
 
-Không dùng @WebMvcTest thay DocumentService bằng mock rồi kết luận PermissionEvaluator hoạt động. Test slice đó có thể chỉ chứng minh controller gọi mock. Để xác minh object-level authorization, hãy gọi service bean thật trong @SpringBootTest và dùng MockMvc như bước bổ sung cho đường request.
+Do not use `@WebMvcTest` with a mocked `DocumentService` and claim `PermissionEvaluator` works. Such a slice test only proves the controller calls the mock. To verify object-level authorization, invoke the real service bean in `@SpringBootTest` and use `MockMvc` as an additional check on the request path.
 
-## 9. ACL: khi cần quản lý quyền chi tiết trên từng đối tượng
+## 9. ACL: When Fine-Grained Per-Object Permissions Are Needed
 
-Nếu mỗi tài liệu có nhiều principal hoặc nhóm với quyền khác nhau, một chính sách owner + authority đơn giản có thể không còn đủ. Ví dụ:
+If each document has multiple principals or groups with different permissions, a simple owner + authority policy may no longer suffice. For example:
 
-- Alice được READ và WRITE doc-1.
-- Bob chỉ được READ doc-1.
-- Nhóm auditors được READ nhiều tài liệu.
-- Một số quyền được kế thừa từ container hoặc thư mục cha.
+- Alice can READ and WRITE `doc-1`.
+- Bob can only READ `doc-1`.
+- The `auditors` group can READ multiple documents.
+- Some permissions are inherited from a parent container or folder.
 
-Đây là bài toán phù hợp với **Access Control List (ACL)**. Spring Security ACL cung cấp mô hình lưu quan hệ giữa đối tượng, SID (principal hoặc authority) và permission. AclPermissionEvaluator triển khai PermissionEvaluator để biểu thức hasPermission sử dụng ACL store.
+This problem fits an **Access Control List (ACL)**. Spring Security ACL provides a model storing relationships among objects, SIDs (principals or authorities), and permissions. `AclPermissionEvaluator` implements `PermissionEvaluator` so `hasPermission` expressions query the ACL store.
 
-Ở mức cấu hình, evaluator ACL cũng được gắn vào MethodSecurityExpressionHandler:
+At the configuration level, the ACL evaluator is also attached to `MethodSecurityExpressionHandler`:
 
 ~~~java
 @EnableMethodSecurity
@@ -813,7 +813,7 @@ public class AclMethodSecurityConfig {
 }
 ~~~
 
-Sau đó service có thể viết:
+Then the service can be written as:
 
 ~~~java
 @PreAuthorize("hasPermission(#documentId, 'Document', 'READ')")
@@ -822,15 +822,15 @@ public Document read(String documentId) {
 }
 ~~~
 
-Trong trường hợp này, AclPermissionEvaluator tra quyền từ AclService và các cấu hình ACL tương ứng. Chỉ tạo evaluator mà chưa cấu hình ACL persistence, object identity, SID strategy, permission mapping và schema cần thiết thì chưa có một hệ thống ACL hoạt động hoàn chỉnh.
+In this case, `AclPermissionEvaluator` looks up permissions from `AclService` and the corresponding ACL setup. Merely creating the evaluator without configuring ACL persistence, object identities, SID strategies, permission mappings, and required schemas does not yield a working ACL system.
 
-Không cần đưa ACL vào một ứng dụng nhỏ chỉ có owner và hai quyền READ/WRITE. Bean policy hoặc PermissionEvaluator tùy chỉnh thường đơn giản hơn. Chọn ACL khi thực sự cần quản lý quan hệ quyền trên nhiều đối tượng ở mức dữ liệu.
+Do not introduce ACL into a small application that only needs ownership and two permissions (`READ`/`WRITE`). A policy bean or custom `PermissionEvaluator` is usually simpler. Choose ACL when you genuinely need data-level permission relationships across many objects.
 
-## 10. WebFlux: dùng policy bean trả Mono<Boolean>
+## 10. WebFlux: Using a Policy Bean Returning `Mono<Boolean>`
 
-PermissionEvaluator có hai method đồng bộ trả boolean. Nếu implementation gọi repository blocking, việc đó có thể chặn event loop trong ứng dụng Reactive. Vì vậy, không bê nguyên evaluator đồng bộ có truy vấn blocking sang WebFlux.
+`PermissionEvaluator` exposes two synchronous methods returning `boolean`. If an implementation calls a blocking repository, it can block the event loop in a Reactive application. Therefore, do not copy a synchronous evaluator with blocking queries directly into WebFlux.
 
-Spring Security Reactive hỗ trợ bean trong SpEL trả Mono<Boolean> để đưa quyết định authorization vào Reactor pipeline. Có thể lấy Authentication từ ReactiveSecurityContextHolder trong publisher:
+Spring Security Reactive supports beans in SpEL returning `Mono<Boolean>` to integrate authorization decisions into the Reactor pipeline. You can read `Authentication` from `ReactiveSecurityContextHolder` inside the publisher:
 
 ~~~java
 // ReactiveDocumentRepository.java
@@ -841,7 +841,7 @@ public interface ReactiveDocumentRepository {
 }
 ~~~
 
-Policy Reactive:
+Reactive policy:
 
 ~~~java
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -888,7 +888,7 @@ public class ReactiveDocumentAccess {
 }
 ~~~
 
-Service Reactive:
+Reactive service:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -911,7 +911,7 @@ public class ReactiveDocumentService {
 }
 ~~~
 
-Cấu hình WebFlux:
+WebFlux configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -936,9 +936,9 @@ public class ReactiveSecurityConfig {
 }
 ~~~
 
-Trong ví dụ, reactiveDocumentAccess trả Mono<Boolean>, và Spring Security Reactive đánh giá kết quả trong Reactor Context. Không gọi block() trong policy; hãy dùng Reactive Repository/WebClient và giữ toàn bộ đường dữ liệu ở dạng reactive.
+In the example, `reactiveDocumentAccess` returns `Mono<Boolean>`, and Spring Security Reactive evaluates the result within Reactor Context. Never call `block()` inside a policy; use a Reactive Repository/WebClient and keep the entire data flow reactive.
 
-Test WebTestClient cần controller WebFlux gọi ReactiveDocumentService.read(id), application context nạp cấu hình trên và test security configurer:
+The `WebTestClient` test requires a WebFlux controller calling `ReactiveDocumentService.read(id)`, an application context loading the configuration above, and the test security configurer:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -988,47 +988,46 @@ class ReactiveDocumentAuthorizationTest {
 }
 ~~~
 
-Đây là mẫu tích hợp: dự án cần có ReactiveDocumentController với GET /reactive/documents/{id}, repository reactive trả dữ liệu doc-1 thuộc alice và cấu hình WebFlux như trên. WebTestClient subscribe publisher nên quyết định authorization được quan sát. Với test service thuần, dùng StepVerifier và thiết lập Reactor SecurityContext tương ứng.
+This is an integration template: the project needs a `ReactiveDocumentController` with `GET /reactive/documents/{id}`, a reactive repository returning `doc-1` owned by `alice`, and the WebFlux configuration above. `WebTestClient` subscribes to the publisher so the authorization decision is observed. For pure service tests, use `StepVerifier` and populate the corresponding Reactor `SecurityContext`.
 
-**Giới hạn quan trọng:** PermissionEvaluator là API đồng bộ và không phải adapter tự động cho Reactive Repository. Trong WebFlux, dùng custom bean trả Mono<Boolean> như trên hoặc một ReactiveAuthorizationManager khi cần chính sách phức tạp hơn. Không gọi repository blocking từ SpEL để cố dùng lại evaluator Servlet.
+**Key limitation:** `PermissionEvaluator` is a synchronous API and is not an automatic adapter for a Reactive Repository. In WebFlux, use a custom bean returning `Mono<Boolean>` as shown above or a `ReactiveAuthorizationManager` when more complex policies are needed. Never call blocking repositories from SpEL just to reuse a Servlet evaluator.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 |---|---|---|
-| hasPermission luôn từ chối dù đã tạo @Component PermissionEvaluator. | Evaluator chưa được gắn vào MethodSecurityExpressionHandler. | Đăng ký DefaultMethodSecurityExpressionHandler và gọi setPermissionEvaluator. |
-| Spring không dùng expression handler tùy chỉnh. | Handler được công bố quá muộn hoặc có nhiều handler cạnh tranh. | Khai báo bean static; hợp nhất role hierarchy và evaluator vào một handler. |
-| Bean SpEL không tìm thấy. | Tên bean trong annotation không trùng tên component. | Dùng @Component("documentAccess") và gọi đúng @documentAccess. |
-| Owner có quyền vẫn bị từ chối. | Authentication.name khác owner hoặc authority không đúng chuỗi. | Kiểm tra username và GrantedAuthority trong test. |
-| Người không phải owner đọc được. | Policy tin owner do client gửi hoặc bỏ qua kiểm tra owner. | Tải owner từ repository server-side và viết test khác principal cùng authority. |
-| Permission lạ vẫn được cấp. | Evaluator chuyển mọi giá trị permission bằng toString hoặc default allow. | Chỉ chấp nhận READ/WRITE đã định nghĩa; mọi giá trị khác trả false. |
-| targetType khác vẫn được xử lý. | Evaluator không kiểm tra loại đối tượng. | So sánh targetType với type được hỗ trợ trước khi truy vấn. |
-| Đối tượng null gây lỗi SpEL. | Expression hoặc evaluator không xử lý null. | Từ chối null trong evaluator/policy; cân nhắc kiểm tra null rõ ràng trong expression. |
-| Admin vô tình vượt qua tenant boundary. | Quy tắc admin override được viết quá rộng. | Xác định rõ tenant là ranh giới bắt buộc hay admin có quyền toàn hệ thống; kiểm thử cả hai. |
-| Test service trực tiếp không thấy AccessDeniedException. | Tự tạo service bằng new hoặc gọi self-invocation bỏ qua proxy. | Inject bean từ Spring context và gọi qua bean proxy. |
-| MockMvc trả 403 nhưng policy không chạy. | Filter chain hoặc CSRF chặn request trước method. | Kết hợp test service trực tiếp với request HTTP; kiểm tra cấu hình URL/CSRF. |
-| WebFlux bị block hoặc mất authentication. | Policy gọi repository blocking hoặc lấy SecurityContext từ ThreadLocal Servlet. | Dùng Reactive Repository, ReactiveSecurityContextHolder và Mono<Boolean>. |
-| Dữ liệu không tồn tại lại được cho phép. | Policy coi lỗi lookup là allow hoặc không kiểm tra null. | Quy định fail closed cho ID/target không tìm thấy. |
+| `hasPermission` always denies even though a `@Component PermissionEvaluator` exists. | Evaluator was not attached to `MethodSecurityExpressionHandler`. | Register `DefaultMethodSecurityExpressionHandler` and call `setPermissionEvaluator`. |
+| Spring ignores the custom expression handler. | Handler was published too late or multiple competing handlers exist. | Declare the bean `static`; combine role hierarchy and evaluator into one handler. |
+| SpEL bean is not found. | Bean name in the annotation does not match the component name. | Use `@Component("documentAccess")` and invoke `@documentAccess`. |
+| Authorized owner is still denied. | `Authentication.name` differs from `owner`, or authority string does not match. | Check username and `GrantedAuthority` in tests. |
+| Non-owner can read. | Policy trusts client-sent owner or skips ownership checks. | Load owner from a server-side repository and write cross-principal tests with the same authority. |
+| Unrecognized permission is granted. | Evaluator converts arbitrary permission objects with `toString` or defaults to allow. | Accept only defined `READ`/`WRITE` values; return `false` for everything else. |
+| Wrong `targetType` is still processed. | Evaluator does not check object type. | Compare `targetType` against supported types before querying. |
+| `null` object causes SpEL error. | Expression or evaluator does not handle `null`. | Reject `null` inside the evaluator/policy; consider explicit null guards in expressions. |
+| Admin accidentally crosses tenant boundaries. | Admin override rule is written too broadly. | Clarify whether tenant is a strict boundary or admin has system-wide access; test both. |
+| Direct service test sees no `AccessDeniedException`. | Service created with `new` or self-invocation bypassed the proxy. | Inject the bean from Spring context and call via the proxied bean. |
+| `MockMvc` returns 403 without running the policy. | Filter chain or CSRF blocked the request before the method. | Pair direct service tests with HTTP requests; inspect URL/CSRF configuration. |
+| WebFlux blocks or loses authentication. | Policy calls a blocking repository or reads `SecurityContext` from Servlet `ThreadLocal`. | Use a Reactive Repository, `ReactiveSecurityContextHolder`, and `Mono<Boolean>`. |
+| Nonexistent data is permitted. | Policy treats lookup failure as allow or skips null checks. | Enforce fail-closed behavior for missing IDs/targets. |
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Practice Exercises and Completion Criteria
 
-1. Tạo DocumentRepository chứa doc-1 của Alice và doc-2 của Bob. Xây dựng DocumentPermissionPolicy với quyền READ/WRITE và quy tắc ROLE_ADMIN đã nêu.
-2. Tạo DocumentAccess bean, dùng @PreAuthorize("@documentAccess.can(authentication, #documentId, 'READ')"). Kiểm tra Alice được phép, Bob bị từ chối.
-3. Triển khai DocumentPermissionEvaluator với đủ hai overload: object đã tải và ID + targetType. Từ chối null, targetType không hỗ trợ và permission không hợp lệ.
-4. Đăng ký evaluator bằng MethodSecurityExpressionHandler static bean. Thử bỏ cấu hình để thấy hasPermission bị từ chối theo mặc định.
-5. Dùng @PreAuthorize("hasPermission(#documentId, 'Document', 'READ')") và kiểm tra kết quả tương đương bean hỗ trợ.
-6. Viết @SpringBootTest với @WithMockUser cho owner, non-owner, thiếu authority và ROLE_ADMIN. Gọi service bean thật để đi qua proxy.
-7. Dùng MockMvc kiểm tra 200 cho owner và 403 cho non-owner ở endpoint gọi service thật.
-8. Thử overload hasPermission(#document, 'READ') với object được repository tải từ server; không nhận object tùy ý từ client.
-9. Với WebFlux, tạo policy bean trả Mono<Boolean> lấy Authentication từ ReactiveSecurityContextHolder, rồi dùng WebTestClient mockUser để kiểm tra owner/non-owner.
-10. Nếu ứng dụng cần ACL theo từng principal/nhóm trên nhiều đối tượng, nghiên cứu AclPermissionEvaluator và AclService; xác định rõ schema, SID, permission mapping và cache trước khi triển khai.
+1. Create `DocumentRepository` containing `doc-1` for Alice and `doc-2` for Bob. Build `DocumentPermissionPolicy` with `READ`/`WRITE` permissions and the `ROLE_ADMIN` rule described above.
+2. Create the `DocumentAccess` bean and use `@PreAuthorize("@documentAccess.can(authentication, #documentId, 'READ')")`. Verify Alice is allowed and Bob is denied.
+3. Implement `DocumentPermissionEvaluator` with both overloads: loaded object and ID + `targetType`. Reject `null`, unsupported `targetType`, and invalid permissions.
+4. Register the evaluator via a `static` `MethodSecurityExpressionHandler` bean. Try removing the configuration to observe `hasPermission` denying by default.
+5. Use `@PreAuthorize("hasPermission(#documentId, 'Document', 'READ')")` and verify equivalent behavior to the helper bean.
+6. Write `@SpringBootTest` tests with `@WithMockUser` for owner, non-owner, missing authority, and `ROLE_ADMIN`. Call the real service bean so calls go through the proxy.
+7. Use `MockMvc` to verify 200 for the owner and 403 for a non-owner on endpoints calling the real service.
+8. Test the `hasPermission(#document, 'READ')` overload using an object loaded from the server-side repository; never accept arbitrary objects from clients.
+9. With WebFlux, create a policy bean returning `Mono<Boolean>` that reads `Authentication` from `ReactiveSecurityContextHolder`, then use `WebTestClient` with `mockUser` to test owner/non-owner cases.
+10. If your application requires per-principal/group ACLs across many objects, study `AclPermissionEvaluator` and `AclService`; clarify schema, SID, permission mapping, and caching before implementation.
 
-**Tiêu chí hoàn thành:** Bộ test phải chứng minh người sở hữu với authority đúng được phép, người khác có cùng authority bị từ chối, người thiếu authority bị từ chối và quyền quản trị tuân theo đúng phạm vi đã định. Cả bean hỗ trợ và PermissionEvaluator phải được kiểm tra qua Spring method-security proxy; test HTTP phải đi qua controller thật. Với Reactive, quyết định cần chạy trong Reactor Context bằng publisher không blocking.
+**Completion criteria:** The test suite must prove that an owner with the right authority is allowed, another user with the same authority is denied, an owner lacking the authority is denied, and admin privileges obey their defined scope. Both helper beans and `PermissionEvaluator` must be tested through the Spring method-security proxy; HTTP tests must go through the real controller. In Reactive, decisions must run inside Reactor Context using non-blocking publishers.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security 6.5 — Method Security](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/method-security.html)
 - [Spring Security 6.5.11 — PermissionEvaluator API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/access/PermissionEvaluator.html)
 - [Spring Security 6.5 — Domain Object Security (ACLs)](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/acls.html)
 - [Spring Security 6.5 — Reactive Method Security](https://docs.spring.io/spring-security/reference/6.5/reactive/authorization/method.html)
-

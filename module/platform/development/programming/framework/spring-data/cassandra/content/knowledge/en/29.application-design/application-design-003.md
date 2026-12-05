@@ -1,31 +1,31 @@
-# Ranh giới aggregate và ràng buộc trong một partition
+# Aggregate Boundaries and Constraints Within a Partition
 
-Trong thiết kế ứng dụng với **Spring Data Cassandra**, quyết định quan trọng không chỉ là ánh xạ Java entity vào bảng nào. Ta còn phải trả lời: **những trạng thái nào phải thay đổi nhất quán cùng nhau, ai có quyền quyết định một thay đổi hợp lệ, và dữ liệu được phân phối theo partition key nào?** Đây là điểm gặp nhau giữa khái niệm **aggregate** trong Domain-Driven Design (DDD) và mô hình phân tán của Apache Cassandra.
+When designing applications with **Spring Data Cassandra**, the crucial decision is not merely which table a Java entity maps to. We must also answer: **which states must change consistently together, who holds the authority to decide a valid transition, and which partition key distributes the data?** This is where the Domain-Driven Design (DDD) concept of an **aggregate** meets Apache Cassandra's distributed model.
 
-Một **aggregate** là nhóm đối tượng nghiệp vụ có một **ranh giới bất biến (invariant)**: bên ngoài chỉ được làm thay đổi trạng thái qua những thao tác được aggregate cho phép. Một **Cassandra partition** lại là phạm vi lưu trữ/định tuyến được xác định bởi partition key. Hai khái niệm liên quan, nhưng **không đồng nghĩa**. Đặt nhiều hàng cùng một partition không tự làm chúng trở thành một transaction có kiểm tra toàn bộ ràng buộc nghiệp vụ; chia aggregate qua nhiều partition cũng không có nghĩa Cassandra sẽ tự phối hợp cập nhật nguyên tử cho bạn.
+An **aggregate** is a cluster of domain objects sharing an **invariant boundary**: external callers may only mutate state through operations permitted by the aggregate. A **Cassandra partition**, by contrast, is a storage/routing scope determined by the partition key. The two concepts are related, yet **not synonymous**. Placing multiple rows in the same partition does not automatically turn them into a transaction enforcing every business constraint; splitting an aggregate across multiple partitions does not mean Cassandra will automatically coordinate atomic updates for you.
 
-Bài học thuộc chương **Thiết kế ứng dụng** của module `SPRING_DATA_CASSANDRA`: kết nối tư duy aggregate, entity mapping, repository, `CassandraTemplate`, `CqlTemplate` và CQL với **partition key, consistency, lightweight transaction (LWT), read model và hiệu năng**. Trọng tâm là chọn một **ranh giới ra quyết định** hợp lý cho nghiệp vụ và nhận diện nơi cần quy trình nhiều bước thay vì một lệnh ghi đơn giản.
+This lesson belongs to the **Application Design** chapter of the `SPRING_DATA_CASSANDRA` module: connecting aggregate thinking, entity mapping, repositories, `CassandraTemplate`, `CqlTemplate`, and CQL with **partition keys, consistency, lightweight transactions (LWT), read models, and performance**. The focus is on choosing a sound **decision boundary** for business rules and recognizing where multi-step workflows are needed instead of a single simple write.
 
-## 1. Aggregate khác partition ở điểm nào?
+## 1. How Does an Aggregate Differ from a Partition?
 
-| Góc nhìn | DDD aggregate | Cassandra partition |
+| Perspective | DDD Aggregate | Cassandra Partition |
 | --- | --- | --- |
-| Được định nghĩa bởi | Invariant và hành vi nghiệp vụ | **Partition key** trong CQL |
-| Mục tiêu | Giữ trạng thái nghiệp vụ hợp lệ qua các lệnh | Định tuyến, nhóm dữ liệu và hỗ trợ truy vấn hiệu quả |
-| Khái niệm “root” | Aggregate root kiểm soát mutation | Không có root DDD mặc định trong Cassandra |
-| Quy tắc đồng thời | Do thiết kế ứng dụng/giao thức cập nhật quyết định | Cassandra có các ngữ nghĩa ghi/đọc và LWT với phạm vi, giới hạn riêng |
-| Quan hệ nhiều đối tượng | Có thể gồm entities/value objects liên quan | Một partition có thể chứa nhiều clustering rows |
-| Giới hạn kích thước | Theo sự phức tạp và contention của nghiệp vụ | Còn bị giới hạn thực tế bởi partition size, hot spot, paging và compaction |
+| Defined by | Business invariants and behavior | **Partition key** in CQL |
+| Goal | Keep business state valid across commands | Routing, colocation, and efficient query support |
+| "Root" concept | Aggregate root controls mutations | No built-in DDD root concept in Cassandra |
+| Concurrency rules | Determined by application/update protocol design | Cassandra provides read/write semantics and LWT with specific scopes and limits |
+| Multi-object relationships | May contain related entities/value objects | A partition can hold multiple clustering rows |
+| Size limits | Bounded by business complexity and contention | Also bounded physically by partition size, hot spots, paging, and compaction |
 
-Một aggregate **không bắt buộc** được nhồi thành một row. Nhưng nếu invariant đòi hỏi so sánh/cập nhật trạng thái **nguyên tử**, kiến trúc Cassandra phải có **một điểm ra quyết định** có khả năng thực thi điều kiện đó, thay vì hy vọng các thao tác độc lập ở nhiều bảng luôn hoàn tất cùng lúc.
+An aggregate **does not have to** be crammed into a single row. However, if an invariant requires **atomically** comparing and updating state, the Cassandra architecture must establish a **single decision point** capable of enforcing that condition, rather than hoping independent writes across multiple tables always finish together.
 
-Ví dụ: “Một ghế của một suất diễn chỉ được một người giữ” là invariant. “Lấy 30 vé gần nhất của một người dùng” là access pattern. Hai nhu cầu có thể cần **hai bảng khác nhau**: một bảng quyết định quyền giữ ghế, một bảng phục vụ danh sách của người dùng.
+For example: "A seat for a showtime can be held by at most one person" is an invariant. "Fetch the 30 most recent tickets of a user" is an access pattern. Those two requirements may need **two different tables**: one table deciding seat reservation ownership, and another serving the user's listing.
 
-## 2. Partition key là ranh giới định tuyến, không phải chiếc khóa giao dịch tự động
+## 2. Partition Key Is a Routing Boundary, Not an Automatic Transaction Lock
 
-Cassandra phân phối các partition dựa trên token của **partition key**. Nếu biết đầy đủ key, coordinator xác định được các replica liên quan; nếu chỉ biết một số cột thường, Cassandra không thể mặc nhiên dùng đường đọc hiệu quả.
+Cassandra distributes partitions based on the token of the **partition key**. Given the full key, the coordinator locates the responsible replicas; given only regular columns, Cassandra cannot naturally use an efficient read path.
 
-Một bảng đọc theo đơn:
+An order-reading table:
 
 ```sql
 CREATE TABLE orders_by_tenant_day (
@@ -39,11 +39,11 @@ CREATE TABLE orders_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ```
 
-Trong bảng này:
+In this table:
 
-- `(tenant_id, order_day)` là **composite partition key**.
-- `(created_at, order_id)` là các **clustering columns**; những đơn trong cùng ngày/tenant có thể được đọc theo thứ tự.
-- Hai `order_id` khác nhau trong cùng partition **không trở thành một aggregate duy nhất** chỉ vì được đặt cạnh nhau trong storage.
+- `(tenant_id, order_day)` is the **composite partition key**.
+- `(created_at, order_id)` are the **clustering columns**; orders within the same day/tenant can be read in order.
+- Two distinct `order_id` rows inside the same partition **do not become a single aggregate** merely by sitting next to each other in storage.
 
 ```sql
 SELECT created_at, order_id, status_code, total_minor
@@ -53,32 +53,32 @@ WHERE tenant_id = ?
 LIMIT 30;
 ```
 
-Truy vấn hợp lệ và có đường đọc rõ ràng. Nhưng nếu nghiệp vụ yêu cầu **“không được bán quá 10 vé trong cùng ngày”**, việc đặt tất cả vé cùng partition **không tự bảo vệ ngưỡng 10**. Hai writer có thể cùng đọc tổng 9 rồi cùng thêm một vé. Cần **giao thức ra quyết định có điều kiện** hoặc kiến trúc điều phối khác.
+This query is valid and has a clear read path. Yet if a business rule states **"do not sell more than 10 tickets in the same day,"** placing all tickets in the same partition **does not automatically enforce the limit of 10**. Two writers can both read a total of 9 and both insert another ticket. You need a **conditional decision protocol** or another coordination architecture.
 
-### Một phân biệt cần nhớ
+### A Distinction Worth Remembering
 
-**Data locality** giúp truy vấn các row liên quan bằng cùng partition key. **Business atomicity** yêu cầu một thay đổi chỉ thành công nếu điều kiện nghiệp vụ đúng tại điểm ra quyết định. Cassandra cung cấp các công cụ như conditional write/LWT, nhưng bạn phải chủ động thiết kế **khóa và trạng thái được kiểm tra**.
+**Data locality** helps query related rows via the same partition key. **Business atomicity** requires a change to succeed only if the business condition holds at the decision point. Cassandra offers tools such as conditional writes/LWT, but you must actively design **the keys and state being checked**.
 
-## 3. Bắt đầu từ invariant, không từ danh sách entity
+## 3. Start from Invariants, Not Entity Lists
 
-Hãy lấy ứng dụng đặt chỗ làm ví dụ xuyên suốt:
+Let's use a booking application as our running example:
 
-> Với một tenant, một tài nguyên và một time slot UTC xác định, tại một thời điểm chỉ có **một claim hợp lệ** được quyền giữ hoặc xác nhận slot đó.
+> For a given tenant, resource, and UTC time slot, at any point in time at most **one valid claim** may hold or confirm that slot.
 
-Trước khi viết bảng, hãy làm rõ:
+Before writing tables, clarify:
 
-1. **Slot được định nghĩa thế nào?** Ví dụ `2026-11-25T10:00:00Z` là một khoảng 15 phút; mọi writer phải dùng cùng cách quy đổi thời gian.
-2. **Ràng buộc “một” áp dụng ở đâu?** Theo tenant/resource/slot, hay theo resource trên tất cả tenant?
-3. **Ai là chủ?** Một `owner_id` được xác thực và một token định danh lần giữ chỗ.
-4. **Trạng thái hợp lệ là gì?** `HELD`, `CONFIRMED`; khi nào được release?
-5. **Hết hạn xử lý thế nào?** Lease time, expiry worker, retry, clock skew.
-6. **Có thể đổi quyền giữ chỗ không?** Nếu có, stale request phải không thể xóa/confirm claim của thế hệ mới.
+1. **How is a slot defined?** For example, `2026-11-25T10:00:00Z` denotes a 15-minute window; every writer must normalize timestamps identically.
+2. **Where does the "at most one" constraint apply?** Per tenant/resource/slot, or per resource across all tenants?
+3. **Who is the owner?** An authenticated `owner_id` and a token identifying the hold attempt.
+4. **What are valid states?** `HELD`, `CONFIRMED`; when is release permitted?
+5. **How is expiration handled?** Lease duration, expiry worker, retries, clock skew.
+6. **Can hold ownership change hands?** If so, stale requests must not cancel/confirm a newer generation's claim.
 
-Mỗi câu trả lời ảnh hưởng **canonical key, câu điều kiện và mô hình dữ liệu**, không đơn thuần là annotation trên Java class.
+Each answer shapes **the canonical key, conditional predicate, and data model**, not just annotations on a Java class.
 
-## 4. Chọn một canonical row làm điểm quyết định
+## 4. Choose a Canonical Row as the Decision Point
 
-Đối với invariant “một claim cho một slot”, có thể sử dụng một bảng mà **mỗi slot tương ứng đúng một hàng**:
+For the invariant "one claim per slot," you can use a table where **each slot corresponds to exactly one row**:
 
 ```sql
 CREATE TABLE slot_claim_by_key (
@@ -95,25 +95,25 @@ CREATE TABLE slot_claim_by_key (
 );
 ```
 
-Toàn bộ `(tenant_id, resource_id, slot_start_utc)` vừa là **partition key ghép**, vừa là **full primary key** (không có clustering column). Hai lời gọi giữ cùng slot phải đến **đúng cùng khóa**. Nếu hai producer chuẩn hóa thời gian khác nhau — ví dụ một bên dùng 10:00, bên khác dùng 10:01 cho cùng khoảng 15 phút — chúng tạo **hai partition khác nhau**, và bất cứ LWT nào cũng không thể tự biết đó là cùng slot.
+The entire `(tenant_id, resource_id, slot_start_utc)` acts as both the **composite partition key** and the **full primary key** (no clustering columns). Two calls competing for the same slot must target **the exact same key**. If two producers normalize timestamps differently—for instance, one uses 10:00 and another uses 10:01 for the same 15-minute block—they hit **two different partitions**, and no LWT can deduce they refer to the same slot.
 
-`reservation_id` và `claim_token` **không nằm trong primary key** của bảng quyết định: nếu mỗi owner có khóa riêng, cả hai có thể tạo thành công claim cho cùng một tài nguyên.
+`reservation_id` and `claim_token` are **not in the primary key** of the decision table: if each owner had a separate key, both could successfully create claims for the same resource.
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 | --- | --- |
-| `tenant_id, resource_id, slot_start_utc` | Định danh **đơn vị tranh chấp** |
-| `reservation_id` | Liên kết tới quy trình đặt chỗ lớn hơn |
-| `owner_id` | Chủ sở hữu, phải được xác thực ở tầng ứng dụng |
-| `claim_token` | Phân biệt các **thế hệ giữ chỗ** trên cùng khóa |
-| `status_code` | Trạng thái của claim |
-| `held_until` | Deadline nghiệp vụ, không tự động thành điều kiện atomic dựa trên giờ hiện tại |
-| `version` | Phiên bản phục vụ CAS khi nghiệp vụ cần gia hạn hoặc thay đổi có điều kiện |
+| `tenant_id, resource_id, slot_start_utc` | Identifies **the unit of contention** |
+| `reservation_id` | Links to the broader reservation workflow |
+| `owner_id` | Holder; must be authenticated at the application layer |
+| `claim_token` | Distinguishes **claim generations** on the same key |
+| `status_code` | State of the claim |
+| `held_until` | Business deadline; not automatically an atomic wall-clock condition |
+| `version` | Version for CAS when the business needs conditional renewals or updates |
 
-**Tư duy thiết kế:** đặt **bằng chứng sở hữu slot** ở một canonical row, không dùng bảng danh sách hoặc secondary index làm nơi quyết định uniqueness.
+**Design mindset:** keep **proof of slot ownership** in one canonical row rather than using a listing table or secondary index as the uniqueness authority.
 
-## 5. Giữ slot bằng `INSERT IF NOT EXISTS`
+## 5. Claim a Slot Using `INSERT IF NOT EXISTS`
 
-Cách không an toàn là `SELECT` thấy slot trống rồi `repository.save(...)`: hai request có thể cùng đọc “trống” và cả hai đều gửi ghi. Cách phù hợp hơn là **conditional insert**:
+An unsafe approach is `SELECT` to check if the slot is empty and then `repository.save(...)`: two requests can both read "empty" and both issue writes. A better approach is a **conditional insert**:
 
 ```sql
 INSERT INTO slot_claim_by_key
@@ -124,13 +124,13 @@ VALUES (?, ?, ?, ?, ?, ?, 'HELD', ?, 1)
 IF NOT EXISTS;
 ```
 
-Đối với một canonical key, LWT sử dụng cơ chế đồng thuận để quyết định điều kiện `IF NOT EXISTS`. Ứng dụng phải đọc kết quả:
+For a canonical key, LWT uses consensus to evaluate the `IF NOT EXISTS` condition. The application must inspect the result:
 
-| Quan sát | Ý nghĩa | Hành động |
+| Observation | Meaning | Action |
 | --- | --- | --- |
-| `[applied] = true` | Claim mới đã được áp dụng | Tiếp tục workflow giữ chỗ |
-| `[applied] = false` | Hàng không còn thỏa điều kiện “chưa tồn tại” | Trả conflict hoặc đối soát idempotency |
-| Timeout/unavailable | **Không rõ kết quả cuối** | Không đoán thất bại; đọc/đối soát bằng token |
+| `[applied] = true` | New claim was applied | Proceed with the hold workflow |
+| `[applied] = false` | Row no longer satisfies "does not exist" | Return conflict or reconcile idempotency |
+| Timeout/unavailable | **Final outcome unknown** | Do not assume failure; read/reconcile by token |
 
 ```mermaid
 sequenceDiagram
@@ -141,21 +141,21 @@ sequenceDiagram
     B->>C: INSERT slot S IF NOT EXISTS, token B
     C-->>A: [applied] = true
     C-->>B: [applied] = false
-    Note over A,B: Kết quả minh họa một thứ tự hợp lệ
-    Note over C: Không dùng SELECT rồi save để tạo ràng buộc tương đương
+    Note over A,B: Outcome illustrates one valid ordering
+    Note over C: Never use SELECT then save to enforce equivalent constraints
 ```
 
-Trong tình huống thực, client nào thắng không được quyết định bởi thứ tự dòng trên biểu đồ. Điều quan trọng là **tất cả writer dùng cùng key và cùng giao thức conditional write**.
+In practice, which client wins is not determined by line order in the diagram. What matters is that **all writers use the exact same key and the same conditional write protocol**.
 
-### Không nhầm LWT với mọi thao tác Cassandra khác
+### Do Not Confuse LWT with Other Cassandra Operations
 
-Một `repository.save(...)` mặc định thường mang ngữ nghĩa **upsert**, không phải `IF NOT EXISTS`. Một `@Query` đặt tên khéo, index trên `resource_id` hay `LOCAL_QUORUM` cho cặp `SELECT`/`INSERT` cũng **không tự tạo** thao tác so sánh-và-ghi nguyên tử.
+A default `repository.save(...)` usually carries **upsert semantics**, not `IF NOT EXISTS`. A cleverly named `@Query`, an index on `resource_id`, or `LOCAL_QUORUM` on a `SELECT`/`INSERT` pair **does not automatically create** an atomic compare-and-set operation.
 
-## 6. Confirm, release và bảo vệ thế hệ claim
+## 6. Confirm, Release, and Protect Claim Generations
 
-Sau bước hold, service có thể phải xác nhận hoặc giải phóng slot. Cả hai đều cần tránh request cũ làm thay đổi claim mới.
+After holding, the service may need to confirm or release the slot. Both must prevent stale requests from altering a newer claim.
 
-### 6.1. Confirm khi đúng owner và token
+### 6.1. Confirm When Owner and Token Match
 
 ```sql
 UPDATE slot_claim_by_key
@@ -170,11 +170,11 @@ IF claim_token = ?
    AND version = 1;
 ```
 
-Ví dụ trên minh họa bước chuyển `version 1 → 2` khi một claim đang ở version 1. Trong ứng dụng thật, version hiện tại được đọc/tái xác minh và giá trị kế tiếp được tính có kiểm soát. Nó **không tự tăng** chỉ vì trường được đặt tên `version`.
+The example illustrates transitioning `version 1 → 2` when a claim is at version 1. In a real application, the current version is read/re-verified and the next value is computed deliberately. It **does not auto-increment** simply because the column is named `version`.
 
-Nếu LWT không áp dụng, service cần phân biệt claim đã được xác nhận bằng chính token cũ, claim của người khác, lease đã đổi hoặc một yêu cầu sai trạng thái. **Không tự động retry một update theo version cũ** vô hạn.
+If LWT is not applied, the service must distinguish an already-confirmed claim with the same token, another user's claim, a changed lease, or an invalid-state request. **Never blindly retry an update with a stale version** forever.
 
-### 6.2. Release bằng điều kiện
+### 6.2. Conditional Release
 
 ```sql
 DELETE FROM slot_claim_by_key
@@ -187,13 +187,13 @@ IF claim_token = ?
    AND version = ?;
 ```
 
-Nếu token/version không còn khớp, request release cũ không được phép xóa một lần giữ chỗ đã gia hạn hoặc được tạo lại. DELETE thông thường tạo tombstone; cần cân nhắc TTL, repair và compaction khi cùng key được claim/release liên tục.
+If the token/version no longer matches, a stale release request cannot delete a renewed or newly created hold. Regular DELETEs create tombstones; consider TTL, repair, and compaction when the same key is repeatedly claimed and released.
 
-**Lưu ý về thời gian:** kiểm tra `held_until` trong code rồi gọi LWT không phải một điều kiện atomic “chỉ confirm trước deadline” nếu đồng hồ tiến trong khoảng giữa hai bước. Muốn bảo vệ rule nghiêm ngặt, cần định nghĩa giao thức expiry/confirm, phiên bản lease và điểm ra quyết định, đồng thời kiểm thử race sát deadline.
+**Note on time:** checking `held_until` in code and then issuing an LWT is not an atomic "confirm only before deadline" condition if time advances between the two steps. To enforce strict expiry rules, define an expiry/confirm protocol, lease versions, and decision authority, and test races right around the deadline.
 
-## 7. Java Driver 4 trong ứng dụng Spring: LWT ở ranh giới service
+## 7. Java Driver 4 in Spring Apps: LWT at the Service Boundary
 
-Đối với thao tác cần kiểm soát `[applied]`, Java Driver 4 là một cách diễn tả rõ ràng. Giả sử `CqlSession` đã được Spring Boot cấu hình và dùng chung:
+For operations requiring `[applied]` inspection, Java Driver 4 expresses this clearly. Assume `CqlSession` is configured and shared by Spring Boot:
 
 ```java
 import java.time.Instant;
@@ -230,7 +230,7 @@ public final class SlotClaimGateway {
                 || reservationId == null || ownerId == null
                 || token == null || heldUntil == null
                 || !heldUntil.isAfter(key.startUtc())) {
-            throw new IllegalArgumentException("Thông tin claim không hợp lệ");
+            throw new IllegalArgumentException("Invalid claim details");
         }
 
         BoundStatement statement = claimStatement.bind(
@@ -245,15 +245,15 @@ public final class SlotClaimGateway {
 }
 ```
 
-**Đọc đoạn mã đúng phạm vi:** đây là gateway của **một thao tác LWT**. Phần xác thực `ownerId`, quy tắc slot UTC, độ chính xác thời gian, quyền tenant và trạng thái reservation phải được xử lý ở application/domain layer. `startUtc` nên được chuẩn hóa theo khung slot và độ chính xác lưu trữ CQL `timestamp` (millisecond).
+**Scope of this snippet:** this gateway wraps **one LWT operation**. Validating `ownerId`, UTC slot rules, timestamp precision, tenant permissions, and reservation state must happen in the application/domain layer. `startUtc` should be normalized to slot boundaries and CQL `timestamp` precision (milliseconds).
 
-`LOCAL_QUORUM` và `SERIAL` là **ví dụ lựa chọn consistency**, không phải mặc định bắt buộc. Topology/RF và chính sách multi-DC phải được phân tích riêng. `wasApplied() == false` là kết quả điều kiện; một exception do timeout vẫn có thể mang **unknown outcome**.
+`LOCAL_QUORUM` and `SERIAL` are **illustrative consistency choices**, not mandatory defaults. Topology/RF and multi-DC policies must be analyzed separately. `wasApplied() == false` is a conditional outcome; a timeout exception still carries an **unknown outcome**.
 
-**Không prepare statement ở mỗi request:** giữ `PreparedStatement` tái sử dụng. Không tự động đánh dấu toàn bộ conditional workflow là an toàn cho mọi retry bên ngoài, bởi những side effect khác như thu tiền hoặc ghi projection có thể không idempotent.
+**Do not prepare statements on every request:** reuse `PreparedStatement` instances. Never blindly mark an entire conditional workflow safe for arbitrary external retries, since downstream side effects such as charging payments or updating projections might not be idempotent.
 
-## 8. Entity mapping và repository không quyết định aggregate thay bạn
+## 8. Entity Mapping and Repositories Do Not Enforce Aggregates for You
 
-Entity dùng Spring Data có thể ánh xạ canonical key thành một `@PrimaryKeyClass`:
+A Spring Data entity can map the canonical key as a `@PrimaryKeyClass`:
 
 ```java
 import java.io.Serializable;
@@ -278,7 +278,7 @@ public class SlotClaimKey implements Serializable {
     private Instant startUtc;
 
     public SlotClaimKey() {}
-    // Cần bổ sung constructor, getter/setter, equals() và hashCode().
+    // Add constructors, getters/setters, equals(), and hashCode().
 }
 ```
 
@@ -313,17 +313,17 @@ public class SlotClaimRecord {
     private Long version;
 
     public SlotClaimRecord() {}
-    // Cần bổ sung constructor/getters/setters theo yêu cầu mapping.
+    // Add constructors and getters/setters as required by mapping.
 }
 ```
 
-Hai class chỉ là **khung ánh xạ**, cần hoàn thiện trước khi biên dịch/sử dụng. Có thể dùng `CassandraRepository<SlotClaimRecord, SlotClaimKey>` để tra cứu trạng thái, nhưng **không dùng `save(...)` thay cho conditional claim**.
+These two classes are **mapping skeletons** that must be completed before compiling/using. You may use `CassandraRepository<SlotClaimRecord, SlotClaimKey>` for state lookups, but **do not use `save(...)` in place of a conditional claim**.
 
-Với `CassandraTemplate` hoặc `CqlTemplate`, nguyên tắc tương tự: template đơn giản hóa API truy cập dữ liệu; muốn bảo vệ invariant phải phát đúng CQL có điều kiện hoặc API phiên bản framework hỗ trợ, rồi **kiểm tra kết quả**. Annotation mapping không tự biến một loạt writes thành transaction DDD.
+With `CassandraTemplate` or `CqlTemplate`, the same rule applies: templates simplify the data-access API; to protect invariants you must issue the right conditional CQL or framework-supported conditional API and **check the result**. Mapping annotations do not turn a sequence of writes into a DDD transaction.
 
-## 9. Cùng partition, nhiều row: lợi ích và giới hạn
+## 9. Same Partition, Multiple Rows: Benefits and Limits
 
-Giả sử một aggregate đơn hàng gồm nhiều item. Một bảng đọc các item:
+Suppose an order aggregate consists of multiple line items. A table for reading items:
 
 ```sql
 CREATE TABLE order_items_by_order (
@@ -337,7 +337,7 @@ CREATE TABLE order_items_by_order (
 );
 ```
 
-Toàn bộ item của một order có cùng partition key `(tenant_id, order_id)`. Đường đọc phù hợp:
+All items of an order share the partition key `(tenant_id, order_id)`. Appropriate read path:
 
 ```sql
 SELECT item_id, sku, quantity, price_minor
@@ -345,22 +345,22 @@ FROM order_items_by_order
 WHERE tenant_id = ? AND order_id = ?;
 ```
 
-Lợi ích: dữ liệu nhóm theo truy vấn “các item của một đơn”, có thể đọc theo một partition (với paging/limit theo nhu cầu). Nhưng các điều kiện như **“tổng giá trị đơn không vượt hạn mức”** hay **“chỉ thêm item khi đơn vẫn ở trạng thái DRAFT”** không xuất hiện tự động chỉ vì nhiều item cùng partition.
+Benefit: data is colocated for the query "items of an order," readable from one partition (with paging/limits as needed). However, constraints like **"order total must not exceed the cap"** or **"only add items while the order is still DRAFT"** do not appear automatically just because items share a partition.
 
-### Không nhầm atomic batch và kiểm tra invariant
+### Do Not Confuse Atomic Batches with Invariant Checks
 
-Một `BATCH` trong Cassandra là **cơ chế nhóm mutation** với ngữ nghĩa atomicity riêng của Cassandra; nó **không tương đương transaction quan hệ có isolation tùy ý**. Đặc biệt:
+A Cassandra `BATCH` is a **mutation-grouping mechanism** with Cassandra-specific atomicity semantics; it is **not equivalent to a relational transaction with arbitrary isolation**. Specifically:
 
-- Đặt hai `UPDATE` vào một batch **không tự kiểm tra** điều kiện `total + newPrice <= maxTotal`.
-- Đọc aggregate, tính tổng ở Java rồi ghi batch vẫn có thể **race** với writer khác.
-- Conditional batches có cú pháp và giới hạn theo phiên bản/partition; không giả định một batch có thể thực thi **mọi** điều kiện trên nhiều bảng/partition và giữ serializable isolation.
-- Batch trải nhiều partition có chi phí/độ trễ và **không phải một tối ưu hiệu năng chung**; nên dùng khi đúng semantics và phạm vi hỗ trợ.
+- Putting two `UPDATE`s in a batch **does not evaluate** `total + newPrice <= maxTotal`.
+- Reading the aggregate, computing the total in Java, and writing a batch can still **race** with another writer.
+- Conditional batches have syntax and scope limits by version/partition; do not assume a batch can enforce **arbitrary** conditions across multiple tables/partitions with serializable isolation.
+- Cross-partition batches incur coordinator/latency overhead and are **not a general performance optimization**; use them only when semantics and supported bounds match.
 
-Nếu invariant gắn với **một hàng canonical state**, hãy xem xét một hàng summary/guard được quản lý bằng version/LWT hoặc **một command processor duy nhất** theo aggregate ID. Các item/read model khác có thể được cập nhật sau quyết định, với retry/reconciliation.
+If an invariant binds to **one canonical state row**, consider a summary/guard row managed by version/LWT or a **single command processor** per aggregate ID. Other items/read models can be updated after the decision, with retries and reconciliation.
 
-## 10. Đặt guard cho aggregate và tách read model
+## 10. Guarding the Aggregate and Separating Read Models
 
-Một bảng canonical cho trạng thái tổng của đơn hàng:
+A canonical table for overall order state:
 
 ```sql
 CREATE TABLE order_guard_by_id (
@@ -373,7 +373,7 @@ CREATE TABLE order_guard_by_id (
 );
 ```
 
-Giả sử hàng hiện tại là `status_code='DRAFT', total_minor=1500, version=7`. Thêm một item giá trị 500 và cho phép tổng mới 2000 nếu domain đã xác thực giới hạn:
+Suppose the current row is `status_code='DRAFT', total_minor=1500, version=7`. Adding an item worth 500 brings the new total to 2000 once the domain verifies the cap:
 
 ```sql
 UPDATE order_guard_by_id
@@ -386,23 +386,23 @@ IF status_code = 'DRAFT'
    AND version = 7;
 ```
 
-Service đọc snapshot, tính toán với **kiểu số an toàn**, xác minh quy tắc nghiệp vụ và phát conditional update. Nếu `[applied] = false`, nó tải lại state hoặc trả conflict; không tự suy rằng mutation thứ hai thành công. Đây là **optimistic concurrency control** ở một canonical row. Khi một writer khác đã cập nhật version, một lệnh dùng version cũ không còn áp dụng.
+The Service reads the snapshot, computes using **safe numeric types**, validates business rules, and issues the conditional update. If `[applied] = false`, it reloads state or returns conflict; it never assumes the second mutation succeeded. This is **optimistic concurrency control** on a canonical row. Once another writer bumps the version, a command carrying the stale version fails to apply.
 
-**Nhưng:** lệnh này chỉ thay đổi `order_guard_by_id`. Nó **không tự thêm item** vào `order_items_by_order`. Hai bảng là hai đường lưu trữ riêng, dù cùng các cột tên `tenant_id/order_id`. Nếu hệ thống cần bảo đảm “đã cộng vào total thì nhất định có line item tương ứng”, cần thiết kế **workflow** bảo toàn bằng chứng command, idempotency và đối soát; không coi hai lệnh độc lập như một transaction duy nhất.
+**However:** this statement only mutates `order_guard_by_id`. It **does not automatically insert the item** into `order_items_by_order`. The two tables are separate storage structures even though they share `tenant_id/order_id` column names. If the system must guarantee "whenever total increases, the corresponding line item exists," you must design a **workflow** preserving command evidence, idempotency, and reconciliation—rather than treating two independent statements as one transaction.
 
-### Cách nghĩ có ích cho application layer
+### A Useful Application-Layer Mental Model
 
 1. **Aggregate command**: `AddItem(orderId, itemId, expectedVersion)`.
-2. **Quyết định**: kiểm tra aggregate ở canonical state, điều kiện và invariant.
-3. **Bằng chứng quyết định**: lưu command/event ID, version hoặc trạng thái đủ để retry/rebuild (tùy kiến trúc).
-4. **Projection**: cập nhật bảng `order_items_by_order`/feed phục vụ truy vấn.
-5. **Khôi phục**: khi một bước phụ thất bại, worker xử lý lại dựa trên sự thật bền vững, không cộng lặp mù.
+2. **Decision**: validate aggregate against canonical state, conditions, and invariants.
+3. **Decision record**: persist command/event ID, version, or sufficient state for retry/rebuild (per architecture).
+4. **Projection**: update `order_items_by_order`/query feed tables.
+5. **Recovery**: when a downstream step fails, workers resume from durable truth without blindly double-adding.
 
-Nếu ứng dụng cần **atomicity chặt giữa nhiều item và state** mà giải pháp trên không đáp ứng, có thể phải thay đổi **cấu trúc aggregate**, giới hạn số item trong một trạng thái nhỏ hoặc chọn một hệ lưu trữ/transaction phù hợp hơn. Đừng hứa tính nguyên tử không được hệ thống hỗ trợ.
+If the application demands **strict atomicity across multiple items and state** that this pattern cannot satisfy, you may need to reshape **the aggregate structure**, keep bounded items inside a small state, or choose a storage/transaction engine better suited to the requirement. Do not promise atomicity the underlying store cannot uphold.
 
-## 11. Bảng phục vụ đọc không nhất thiết là nơi quyết định invariant
+## 11. Read-Serving Tables Are Not Necessarily Where Invariants Are Enforced
 
-Ứng dụng thường cần thêm một feed “reservation gần nhất của một người”:
+Applications often need an additional feed such as "a user's recent reservations":
 
 ```sql
 CREATE TABLE reservations_by_owner_day (
@@ -431,194 +431,194 @@ WHERE tenant_id = ?
 LIMIT 20;
 ```
 
-**Hai bảng, hai hợp đồng:**
+**Two tables, two contracts:**
 
-| Bảng | Partition key | Điều nó phục vụ |
+| Table | Partition Key | What It Serves |
 | --- | --- | --- |
-| `slot_claim_by_key` | `(tenant_id,resource_id,slot_start_utc)` | Quyền claim **một slot** |
-| `reservations_by_owner_day` | `(tenant_id,owner_id,reservation_day)` | Danh sách reservation theo **owner/ngày** |
+| `slot_claim_by_key` | `(tenant_id,resource_id,slot_start_utc)` | Exclusive right to claim **one slot** |
+| `reservations_by_owner_day` | `(tenant_id,owner_id,reservation_day)` | Reservation list by **owner/day** |
 
-Một workflow hợp lý:
+A sound workflow:
 
 ```mermaid
 flowchart TB
-    API["POST /reservations/hold"] --> VALID["Chuẩn hóa slot, tenant, owner"]
-    VALID --> DEC["LWT trên slot_claim_by_key"]
+    API["POST /reservations/hold"] --> VALID["Normalize slot, tenant, owner"]
+    VALID --> DEC["LWT on slot_claim_by_key"]
     DEC --> AP{"[applied]?"}
-    AP -->|Có| EVENT["Ghi nhận quyết định / công việc projection"]
-    AP -->|Không| CONFLICT["Conflict hoặc retry cùng claim_token"]
-    AP -->|Timeout| UNKNOWN["Unknown outcome → đối soát"]
-    EVENT --> PROJ["Đồng bộ reservations_by_owner_day"]
+    AP -->|Yes| EVENT["Record decision / projection job"]
+    AP -->|No| CONFLICT["Conflict or retry with same claim_token"]
+    AP -->|Timeout| UNKNOWN["Unknown outcome → reconcile"]
+    EVENT --> PROJ["Sync reservations_by_owner_day"]
     PROJ --> FEED["GET /owners/.../reservations"]
-    EVENT --> REPAIR["Retry idempotent, reconciliation"]
+    EVENT --> REPAIR["Idempotent retry, reconciliation"]
 ```
 
-**Projection lag** có thể khiến feed chưa hiển thị reservation vừa giữ, dù canonical claim đã được áp dụng. API phải chọn semantics phù hợp: trả token/ID của claim ngay sau LWT thành công; nếu cần thông báo “đã lưu cả read model”, phải chờ/kiểm tra projection theo hợp đồng và chịu chi phí tương ứng.
+**Projection lag** may cause the feed not to display a newly held reservation immediately even though the canonical claim succeeded. The API must define clear semantics: return the claim token/ID right after the LWT succeeds; if callers require "also persisted to read model," wait/verify the projection per contract and budget for the latency cost.
 
-Đừng dùng `SELECT` trên `reservations_by_owner_day` để quyết định “slot còn trống không?”: bảng theo owner **không thể nhìn thấy đầy đủ các claim của owner khác** và không bảo vệ uniqueness.
+Never `SELECT` from `reservations_by_owner_day` to decide "is the slot free?": the owner-keyed table **cannot see claims by other owners** and cannot enforce uniqueness.
 
-## 12. Khi aggregate trải nhiều partition: saga và bù trừ
+## 12. When an Aggregate Spans Multiple Partitions: Sagas and Compensation
 
-Một reservation có thể bao gồm **ba slot** liên tiếp. Mỗi slot có một canonical partition khác nhau. Nếu ba lệnh `INSERT IF NOT EXISTS` lần lượt cho S1, S2, S3:
+One reservation might cover **three consecutive slots**. Each slot has its own canonical partition. Issuing three sequential `INSERT IF NOT EXISTS` statements for S1, S2, S3:
 
 ```text
-S1: claim thành công
-S2: claim thành công
-S3: đã có khách khác giữ → [applied] = false
+S1: claim succeeded
+S2: claim succeeded
+S3: already held by another customer → [applied] = false
 ```
 
-Đây là trạng thái **claim một phần**. Cassandra không cung cấp giao dịch ACID tùy ý để tự rollback S1/S2 sau kết quả S3. Có thể dùng **saga**:
+This is a **partial claim** state. Cassandra does not provide arbitrary ACID transactions to auto-rollback S1/S2 after S3 fails. You can use a **saga**:
 
-1. Tạo `reservation_id` và idempotency token ổn định cho toàn workflow.
-2. Chuẩn hóa, sắp xếp các slot theo thứ tự cố định; áp dụng LWT từng canonical key.
-3. Nếu toàn bộ thành công, chuyển reservation sang bước confirm/thanh toán theo giao thức nghiệp vụ.
-4. Nếu một slot xung đột, gửi **conditional release** cho những slot đã giữ với đúng claim token và version.
-5. Ghi log công việc bù trừ, retry có giới hạn, xử lý timeout chưa rõ kết quả và **đối soát** khi worker restart.
-6. Chỉ trả “đã hoàn tất rollback” khi các claim liên quan đã được kiểm chứng.
+1. Generate a stable `reservation_id` and idempotency token for the workflow.
+2. Canonicalize and sort slots in a deterministic order; execute LWT per canonical key.
+3. If all succeed, transition the reservation to confirmation/payment per business protocol.
+4. If any slot conflicts, send **conditional releases** for already-held slots matching the exact claim token and version.
+5. Log compensation tasks, perform bounded retries, handle unknown-outcome timeouts, and **reconcile** on worker restarts.
+6. Only report "rollback complete" once the affected claims are verified released.
 
-**Saga không tạo atomicity tức thời**: trong một khoảng thời gian có thể tồn tại vài slot đã giữ trong lúc phần còn lại chưa quyết định. Nếu sản phẩm không chấp nhận trạng thái trung gian đó, phải cân nhắc **gộp phạm vi ra quyết định** hoặc dùng transactional coordinator khác.
+**Sagas do not provide instantaneous atomicity**: briefly, some slots remain held while the rest are unresolved. If the product cannot tolerate that intermediate state, consider **widening the decision boundary** or using a different transactional coordinator.
 
-### Khoảng thời gian giao nhau không giống một khóa giống nhau
+### Overlapping Intervals Are Not the Same Key
 
-Hai booking `[10:00,11:00)` và `[10:30,11:30)` có **khác slot start**, nhưng giao nhau. Nếu key chỉ là `slot_start_utc` tùy ý, hai LWT có thể cùng `[applied]=true`. Cần **chuẩn hóa khoảng thành các slot cố định**, claim hết các slot liên quan hoặc thiết kế aggregate kiểm tra interval overlap. Không thể lấy uniqueness theo khóa đơn lẻ thay cho bất biến **không chồng lịch** mà không có bước mô hình hóa.
+Two bookings `[10:00,11:00)` and `[10:30,11:30)` have **different start times**, yet they overlap. If the key is only an arbitrary `slot_start_utc`, both LWTs can return `[applied]=true`. You must **quantize intervals into fixed canonical slots**, claim all covered slots, or design an aggregate that checks interval overlap. You cannot equate single-key uniqueness with a **non-overlapping interval** invariant without modeling it explicitly.
 
-## 13. Giữ aggregate nhỏ và giới hạn hot partition
+## 13. Keep Aggregates Small and Limit Hot Partitions
 
-Một thiết kế có vẻ tiện là đặt mọi bản ghi của tenant vào **một partition**, rồi cho rằng việc cập nhật/quản lý ràng buộc sẽ dễ dàng. Trong Cassandra, đây thường là quyết định rủi ro:
+A tempting shortcut is storing all records of a tenant in **one partition** and assuming constraint management becomes easy. In Cassandra, this is usually risky:
 
-- Một tenant lớn có thể tạo partition **không giới hạn**, làm tăng I/O, memory, compaction và latency.
-- Nhiều writer dồn vào cùng partition/key có thể gây **hot spot**, đặc biệt khi tranh chấp LWT.
-- Lấy “toàn bộ aggregate” có thể đòi đọc một lượng hàng rất lớn; cần paging và giới hạn.
-- TTL/delete cập nhật thường xuyên có thể tạo nhiều tombstone khiến đường đọc chậm.
-- Shard tùy tiện có thể **phá invariant** nếu hai writer cạnh tranh được đưa tới hai khóa khác nhau.
+- A large tenant can create an **unbounded partition**, driving up I/O, memory, compaction, and latency.
+- Many writers hitting the same partition/key create a **hot spot**, especially under LWT contention.
+- Fetching "the entire aggregate" may require reading huge numbers of rows, demanding paging and bounds.
+- Frequent TTL expirations/deletes generate tombstones that degrade read performance.
+- Arbitrary sharding can **break invariants** if competing writers route to different keys.
 
-| Lựa chọn | Lợi ích | Rủi ro/giới hạn |
+| Choice | Benefit | Risk / Limit |
 | --- | --- | --- |
-| Một canonical row cho một slot | LWT ra quyết định rõ cho một khóa | Hot key khi nhiều request giữ cùng slot |
-| Một partition cho item của một order | Dễ đọc item theo order | Order cực lớn làm partition rộng |
-| Bucket theo tenant/ngày cho feed | Giới hạn phạm vi đọc và retention | Truy vấn nhiều ngày cần hợp nhất nhiều partition |
-| Shard cho dữ liệu thống kê | Phân tán write load | Không phù hợp nếu cần uniqueness toàn cục trên key chưa có điều phối |
-| Một guard row + read models | Tách invariant và truy vấn | Projection có độ trễ và cần reconciliation |
+| One canonical row per slot | Clear LWT decision for one key | Hot key when many requests contend for the same slot |
+| One partition per order's items | Easy item reads per order | Huge orders create wide partitions |
+| Tenant/day buckets for feeds | Bounds read scope and retention | Multi-day queries require merging multiple partitions |
+| Sharding for statistics | Spreads write load | Unsuitable if global uniqueness is needed without coordination |
+| One guard row + read models | Separates invariants from queries | Projection lag and reconciliation overhead |
 
-Đo kích thước partition, số row, phân bố tenant, tốc độ ghi, p95/p99, tombstone và contention trước khi chọn bucket hoặc shard. **Đừng để một mong muốn “transaction trong partition” làm hỏng đường truy vấn và khả năng mở rộng.**
+Measure partition sizes, row counts, tenant skew, write rates, p95/p99 latency, tombstones, and contention before choosing buckets or shards. **Do not let a desire for "in-partition transactions" ruin query paths and scalability.**
 
-## 14. Consistency, timestamp và multi-DC không thay thế luật aggregate
+## 14. Consistency, Timestamps, and Multi-DC Do Not Replace Aggregate Rules
 
-**Read/write consistency** (ví dụ `LOCAL_ONE`, `LOCAL_QUORUM`) xác định điều kiện phản hồi replica, không tự buộc hai bước `SELECT rồi UPDATE` thành thao tác nguyên tử.
+**Read/write consistency** (e.g., `LOCAL_ONE`, `LOCAL_QUORUM`) governs replica acknowledgment thresholds; it does not turn a two-step `SELECT then UPDATE` into an atomic operation.
 
-**Write timestamp** và last-write-wins hòa giải các mutation cạnh tranh nhưng không biết **luật chuyển trạng thái** của aggregate. Một ghi đến sau theo thời gian thực có thể thua một ghi mang timestamp lớn hơn; tăng consistency không biến so sánh timestamp thành so sánh version nghiệp vụ.
+**Write timestamps** and last-write-wins reconcile concurrent mutations but know nothing about **aggregate state transitions**. A write arriving later in wall-clock time can lose to one with a higher timestamp; raising consistency does not turn timestamp comparison into business version checks.
 
-**Serial consistency** (`SERIAL`, `LOCAL_SERIAL`) là khái niệm khác, gắn với LWT. Nếu nhiều DC cùng có writer quyết định trên **một canonical key toàn cầu**, cần xem phạm vi serial consistency, topology, khả năng failover và thử các tình huống network partition. Không mặc định hai DC đều chọn `LOCAL_SERIAL` độc lập vẫn bảo đảm cùng một tổng thứ tự toàn hệ thống.
+**Serial consistency** (`SERIAL`, `LOCAL_SERIAL`) is a distinct concept tied to LWT. If multiple DCs host writers making decisions on **a single global canonical key**, examine serial consistency scope, topology, failover behavior, and network partition tests. Never assume two DCs independently using `LOCAL_SERIAL` still guarantee a single global total order.
 
-| Mong muốn | Công cụ/hợp đồng phù hợp hơn |
+| Requirement | Better-Suited Tool / Contract |
 | --- | --- |
-| Đọc feed mới nhất một tenant/ngày | Partition + clustering order đúng access pattern |
-| Không cho hai người claim cùng một slot | Một canonical key + LWT với giao thức thống nhất |
-| Không ghi đè version đơn hàng cũ | Optimistic concurrency trên state/guard row |
-| Nhiều slot phải cùng được giữ hoặc cùng giải phóng | Saga/compensation hoặc aggregate/transaction phù hợp |
-| Read-after-write giữa hai DC | Phân tích replication/routing/CL xuyên DC; không mặc định `LOCAL_QUORUM` đủ |
-| Quota/đếm chính xác từng request | Ledger/idempotency/conditional state, không chỉ counter `+1` |
+| Read latest feed for a tenant/day | Query-aligned partition + clustering order |
+| Prevent two users claiming the same slot | Canonical key + LWT with unified protocol |
+| Prevent overwriting stale order versions | Optimistic concurrency on a state/guard row |
+| Hold or release multiple slots together | Saga/compensation or suitable aggregate/transaction store |
+| Cross-DC read-after-write | Analyze cross-DC replication/routing/CL; never assume `LOCAL_QUORUM` suffices |
+| Exact per-request quota/counting | Ledger/idempotency/conditional state, not plain `+1` counters |
 
-## 15. Idempotency, timeout và trạng thái trung gian
+## 15. Idempotency, Timeouts, and Intermediate States
 
-Một LWT có thể **đã thành công** tại Cassandra nhưng HTTP response bị mất. Client retry cùng `claim_token`; `INSERT IF NOT EXISTS` trả `[applied]=false` vì row đã tồn tại. Nếu service tự động trả `409 Conflict`, nó có thể đang từ chối **chính claim vừa tạo**.
+An LWT may **have succeeded** in Cassandra while the HTTP response was lost. The client retries with the same `claim_token`; `INSERT IF NOT EXISTS` returns `[applied]=false` because the row already exists. If the service blindly returns `409 Conflict`, it may be rejecting **the caller's own valid claim**.
 
-Một cách xử lý:
+One way to handle this:
 
-1. Mỗi ý định giữ chỗ có **idempotency key/claim_token ổn định**.
-2. Sau `false` hoặc timeout, đọc **canonical row** với consistency thích hợp.
-3. Nếu owner/token/trạng thái phù hợp với ý định cũ, trả kết quả *đã được nhận* theo hợp đồng nghiệp vụ.
-4. Nếu token của người khác, trả conflict mà **không tiết lộ PII** của người đang giữ.
-5. Nếu vẫn không xác định, ghi nhận và đối soát; không tự thu tiền lại hay release một claim mới.
+1. Every hold intent carries a **stable idempotency key/`claim_token`**.
+2. After `false` or a timeout, read the **canonical row** with appropriate consistency.
+3. If owner/token/status match the original intent, return an *accepted/already held* result per the business contract.
+4. If the token belongs to someone else, return conflict **without leaking PII** of the current holder.
+5. If still indeterminate, record and reconcile; never double-charge or release a newer claim blindly.
 
-Quan trọng hơn, một workflow **LWT claim → ghi read model → tạo payment** có thể lỗi **giữa các bước**. Không có một phép read duy nhất đảm bảo tất cả side effect đã hoàn tất. Hãy lưu được **ý định/tiến độ**, tạo các bước **idempotent**, có timeout policy và reconciliation.
+More importantly, a **LWT claim → write read model → create payment** workflow can fail **between steps**. No single read guarantees all side effects succeeded. Persist **intent/progress**, make steps **idempotent**, and maintain timeout policies and reconciliation.
 
-## 16. Kiểm thử aggregate boundary bằng tình huống cạnh tranh
+## 16. Testing Aggregate Boundaries Under Contention
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What to Verify |
 | --- | --- |
-| Hai khách cùng claim **một full key** | Tối đa một claim được áp dụng thành công khi không có release |
-| Cùng claim gửi lại sau mất ACK | Token ổn định giúp nhận ra request của chính mình |
-| Hai service chuẩn hóa slot thành **hai key khác nhau** | Test phát hiện lỗi canonicalization trước khi chạy LWT |
-| Confirm cũ sau khi slot đã release/reclaim | CAS owner/token/version phải thất bại |
-| Gia hạn lease và expiry worker chạy đồng thời | Worker không xóa nhầm claim đã gia hạn |
-| Đặt 3 slot, slot thứ ba xung đột | Hai slot trước được giải phóng/đối soát theo saga |
-| Guard update thành công, ghi read model thất bại | Quy trình retry/rebuild projection không làm sai invariant |
-| Hai writer cập nhật tổng đơn cùng version | Chỉ một CAS áp dụng; writer còn lại thấy conflict/retry an toàn |
-| Replica/node lỗi hoặc mất ACK | Không suy ra timeout có nghĩa chưa ghi |
-| Hai writer ở các DC khác nhau | Phạm vi serial consistency và routing phù hợp invariant |
-| Một tenant có dữ liệu hàng triệu row | Partition size, paging, compaction và p99 nằm trong ngân sách |
+| Two clients claim **the exact same full key** | At most one claim succeeds without a release |
+| Same claim retried after lost ACK | Stable token identifies the caller's own claim |
+| Two services normalize slots into **different keys** | Tests catch canonicalization drift before LWT runs |
+| Stale confirm after slot released/reclaimed | Owner/token/version CAS must fail |
+| Lease renewal and expiry worker race | Worker does not mistakenly delete a renewed claim |
+| Book 3 slots, third slot conflicts | First two slots are released/reconciled per saga |
+| Guard update succeeds, read model write fails | Projection retry/rebuild preserves invariants |
+| Two writers update order total with same version | Only one CAS applies; other sees conflict/safe retry |
+| Replica/node failure or lost ACK | Never equate timeout with "not written" |
+| Two writers in different DCs | Serial consistency scope and routing uphold the invariant |
+| Tenant with millions of rows | Partition size, paging, compaction, and p99 stay within budget |
 
-Integration test một node không đủ để chứng minh hành vi quorum/failover của cluster RF lớn hơn 1. Cũng không thể dùng **mock `CassandraRepository`** để chứng minh semantics của Paxos, timestamp, replica hay query validity. Cần test trên Cassandra thật/phân phối phù hợp và fault injection trong môi trường cô lập; không làm gián đoạn production để thử.
+Single-node integration tests cannot prove quorum or failover behavior for clusters with RF greater than 1. Nor can **mocked `CassandraRepository` tests** prove Paxos semantics, timestamps, replica behavior, or query validity. Test against real/distributed Cassandra fixtures and fault injection in isolated environments; never disrupt production for testing.
 
-### Ví dụ kiểm tra response LWT
+### Example LWT Response Check
 
 ```java
 boolean applied = slotClaimGateway.tryClaim(
         key, reservationId, ownerId, claimToken, heldUntil);
 
 if (applied) {
-    // Đã có quyết định claim: tiếp tục bước ghi nhận/projection.
+    // Claim decided: proceed to record/projection steps.
 } else {
-    // Kiểm tra canonical row bằng owner/token để tách
-    // retry cùng yêu cầu khỏi xung đột thật.
+    // Inspect canonical row by owner/token to distinguish
+    // an idempotent retry from a genuine conflict.
 }
 ```
 
-Đoạn mã cố ý **không** tự nuốt exception: timeout phải đi qua đường xử lý unknown outcome, không thể ép thành `applied=false`.
+This code intentionally **does not** swallow exceptions: timeouts must enter unknown-outcome handling rather than being coerced to `applied=false`.
 
-## 17. Checklist thiết kế aggregate trên Cassandra
+## 17. Cassandra Aggregate Design Checklist
 
-1. **Viết invariant bằng câu nghiệp vụ.** Ai được giữ/đổi/xóa đối tượng, điều gì tuyệt đối không được vi phạm?
-2. **Xác định canonical key.** Mọi writer cạnh tranh có tới đúng một full primary key không?
-3. **Tách quyết định và hiển thị.** Bảng guard/claim nào có quyền quyết định; bảng feed/read model nào chỉ phục vụ query?
-4. **Chọn phạm vi update nguyên tử.** Một conditional row/LWT đủ không, hay cần aggregate lớn/saga/transaction khác?
-5. **Kiểm tra access patterns.** Partition/clustering key cho từng truy vấn có hợp lệ và giới hạn fan-out không?
-6. **Tránh giả định batch = transaction.** Review semantics, restrictions và isolation theo phiên bản Cassandra.
-7. **Thiết kế optimistic concurrency.** Version/token được kiểm tra trong chính mutation, không chỉ trước nó.
-8. **Quy định idempotency và unknown outcome.** Retry, timeout, cancel, confirm không được làm sai thế hệ claim.
-9. **Thiết kế TTL/lease/retention.** Có expiry worker, tombstone/repair và chuẩn thời gian UTC phù hợp.
-10. **Chọn serial/regular consistency đúng topology.** Đặc biệt kiểm thử multi-DC.
-11. **Giữ partition vừa phải.** Đo row count, hot key, bucket/shard và khả năng tăng trưởng.
-12. **Có reconciliation.** Khi projection hoặc bước phụ thất bại, nguồn sự thật nào cho phép sửa?
-13. **Kiểm thử các invariant dưới cạnh tranh.** Không chỉ gọi repository một lần trên local dev.
+1. **State the invariant in business terms.** Who can hold/modify/delete an object, and what must never be violated?
+2. **Define the canonical key.** Do all competing writers converge on one exact full primary key?
+3. **Separate decisions from display.** Which guard/claim table holds decision authority, and which feed/read-model tables only serve queries?
+4. **Choose atomic update scope.** Does a single conditional row/LWT suffice, or do you need a larger aggregate/saga/different transaction store?
+5. **Validate access patterns.** Are partition/clustering keys valid for every query with bounded fan-out?
+6. **Avoid assuming batch = transaction.** Review semantics, restrictions, and isolation for your Cassandra version.
+7. **Design optimistic concurrency.** Check version/token inside the mutation itself, not merely before it.
+8. **Specify idempotency and unknown outcomes.** Retries, timeouts, cancellations, and confirmations must never corrupt claim generations.
+9. **Design TTL/lease/retention.** Plan expiry workers, tombstone/repair impact, and consistent UTC time handling.
+10. **Match serial/regular consistency to topology.** Test multi-DC setups specifically.
+11. **Keep partitions moderate.** Measure row counts, hot keys, buckets/shards, and growth trajectories.
+12. **Include reconciliation.** When projections or downstream steps fail, which source of truth repairs them?
+13. **Test invariants under contention.** Do not rely on single-threaded local repository calls.
 
-## 18. Bài tập tình huống
+## 18. Scenario Exercises
 
-**Tình huống A — Cùng partition nhưng mất ràng buộc.** Một bảng `tickets_by_event` có toàn bộ vé trong partition của một sự kiện. Hai request cùng `SELECT COUNT(*)` thấy 99 vé, rồi mỗi bên thêm một vé; giới hạn là 100. Partition chung có tự ngăn quá bán không?
+**Scenario A — Same Partition, Lost Constraint.** A `tickets_by_event` table holds all tickets inside one event's partition. Two requests both run `SELECT COUNT(*)`, see 99 tickets, and each inserts one ticket; the cap is 100. Does sharing a partition prevent overselling?
 
-**Gợi ý:** Không. Read-then-write race vẫn tồn tại. Cần một canonical guard/state có conditional mutation hoặc bộ điều phối giữ invariant; chỉ nhóm row chung partition không tự tạo logic kiểm tra limit.
+**Hint:** No. The read-then-write race still exists. You need a canonical guard/state with conditional mutations or a coordinator enforcing the invariant; grouping rows in one partition does not enforce limits automatically.
 
-**Tình huống B — Primary key sai.** Bảng claim có `PRIMARY KEY ((event_id, seat_id, owner_id))`. Hai khách khác owner gửi `INSERT IF NOT EXISTS`. Có thể cả hai thành công không?
+**Scenario B — Wrong Primary Key.** A claim table uses `PRIMARY KEY ((event_id, seat_id, owner_id))`. Two different owners run `INSERT IF NOT EXISTS`. Can both succeed?
 
-**Gợi ý:** Có, vì đó là **hai full primary key khác nhau**. Owner phải là thuộc tính được kiểm tra, còn key phải định danh chính ghế/slot mà mọi claimant tranh chấp.
+**Hint:** Yes, because those are **two distinct full primary keys**. Owner must be a checked attribute, while the key must uniquely identify the seat/slot all claimants compete for.
 
-**Tình huống C — Batch đa bảng.** Service cập nhật `order_guard_by_id` và `order_items_by_order` trong một batch, rồi khẳng định điều kiện `total < limit` luôn được bảo vệ. Nhận định đúng không?
+**Scenario C — Multi-Table Batch.** A service updates `order_guard_by_id` and `order_items_by_order` in a batch and claims `total < limit` is always guaranteed. Is that claim accurate?
 
-**Gợi ý:** Không. Batch thông thường không tự đánh giá invariant hoặc cung cấp transaction quan hệ tùy ý. Cần CAS/conditional decision và cơ chế đảm bảo/đối soát bước ghi item.
+**Hint:** No. Normal batches do not evaluate business invariants or provide arbitrary relational transactions. You need CAS/conditional decisions and reliable/reconciled item-write steps.
 
-**Tình huống D — Retry của chính mình.** `INSERT IF NOT EXISTS` thành công nhưng mất ACK; retry cùng token trả `false`. API nên trả ngay `409` không?
+**Scenario D — Own Retry.** `INSERT IF NOT EXISTS` succeeds but the ACK is lost; retrying with the same token returns `false`. Should the API immediately return `409`?
 
-**Gợi ý:** Không nên mặc định. Đọc canonical state và kiểm tra token/owner để nhận ra retry cùng claim; nếu vẫn unknown, trả trạng thái cần đối soát theo hợp đồng.
+**Hint:** Not automatically. Read canonical state and inspect token/owner to recognize a retry of the same claim; if still unknown, return a reconciliation-pending status per contract.
 
-**Tình huống E — Ba slot, một slot xung đột.** Reservation giữ được S1, S2 rồi S3 thất bại. Chỉ cần gọi `DELETE S1`, `DELETE S2` không điều kiện là đủ?
+**Scenario E — Three Slots, One Conflict.** A reservation claims S1 and S2, then S3 fails. Is simply calling unconditional `DELETE S1` and `DELETE S2` sufficient?
 
-**Gợi ý:** Không. Nếu claim đã hết hạn và slot được người khác giữ lại, DELETE trễ có thể xóa nhầm. Cần conditional release theo đúng token/version và ghi nhận kết quả bù trừ.
+**Hint:** No. If a claim expired and someone else reclaimed the slot, a delayed DELETE could wipe out the new holder's claim. Use conditional releases matching token/version and log compensation outcomes.
 
-**Tình huống F — Feed chưa thấy claim.** LWT `slot_claim_by_key` trả `true`, nhưng `reservations_by_owner_day` chưa được cập nhật. Có nghĩa claim chưa thành công?
+**Scenario F — Feed Missing the Claim.** An LWT on `slot_claim_by_key` returns `true`, yet `reservations_by_owner_day` is not updated yet. Does that mean the claim failed?
 
-**Gợi ý:** Không. Bảng read model có thể cập nhật bất đồng bộ. Phân biệt nguồn quyết định với projection; thiết kế SLA và read-your-write cho API một cách rõ ràng.
+**Hint:** No. Read-model tables may update asynchronously. Separate the decision authority from projections; define API SLAs and read-your-write expectations explicitly.
 
-**Tình huống G — Hot partition.** Một tenant có 10 triệu order trong cùng partition. Developer muốn giữ nguyên vì “đơn thuộc cùng aggregate tenant”. Vấn đề là gì?
+**Scenario G — Hot Partition.** One tenant has 10 million orders in a single partition. A developer wants to keep it because "orders belong to the tenant aggregate." What is the problem?
 
-**Gợi ý:** Tenant không mặc nhiên là aggregate consistency boundary. Partition quá rộng làm đọc/ghi, compaction và latency tốn kém; cân nhắc partition theo query (ví dụ tenant/ngày) và canonical guards cho invariant thực sự.
+**Hint:** A tenant is not automatically a consistency aggregate boundary. Unbounded partitions make reads/writes, compaction, and latency expensive; partition by query (e.g., tenant/day) and use canonical guards for real invariants.
 
-**Tình huống H — Khoảng thời gian chồng lấn.** Hai request giữ `[10:00,11:00)` và `[10:30,11:30)`, mỗi request dùng start time làm key và LWT thành công. Vì sao ràng buộc không chồng lịch vẫn bị vi phạm?
+**Scenario H — Overlapping Time Intervals.** Two requests hold `[10:00,11:00)` and `[10:30,11:30)`, each using its start time as the key, and both LWTs succeed. Why was the non-overlap rule still violated?
 
-**Gợi ý:** Hai start times không phải cùng một key. Phải thiết kế chuẩn slot/tập khóa được bảo vệ hoặc aggregate điều phối so sánh overlap, không nhầm uniqueness theo khóa với bất biến trên khoảng.
+**Hint:** Different start times are different keys. You must quantize into canonical slots, guard the full set of keys, or coordinate overlap checks in an aggregate—never mistake single-key uniqueness for interval non-overlap.
 
-## Kết luận
+## Conclusion
 
-**Ranh giới aggregate** diễn tả nơi phải bảo vệ **bất biến nghiệp vụ**, còn **Cassandra partition** diễn tả nơi dữ liệu được nhóm và định tuyến theo khóa. Hai ranh giới cần phối hợp nhưng **không thể đánh đồng**: cùng partition không tự mang tính cô lập giao dịch của một aggregate DDD, còn nhiều partition không tự có transaction ACID. Với invariant theo một khóa, một **canonical row** cùng `IF NOT EXISTS`/LWT hoặc optimistic version là điểm quyết định rõ ràng; với nhiều khóa, cần xem xét **saga, bù trừ, idempotency và đối soát**.
+An **aggregate boundary** defines where **business invariants** must be protected, whereas a **Cassandra partition** defines where data is colocated and routed by key. The two boundaries must work together but **cannot be equated**: sharing a partition does not provide DDD transactional isolation, and spanning partitions does not provide ACID transactions. For single-key invariants, a **canonical row** with `IF NOT EXISTS`/LWT or optimistic versioning gives a clear decision point; across multiple keys, design **sagas, compensation, idempotency, and reconciliation**.
 
-Trong Spring Data Cassandra, hãy thiết kế theo trình tự **phát biểu invariant → chọn canonical key/partition → bảo vệ quyết định bằng conditional write phù hợp → tổ chức read models theo truy vấn → xử lý các bước phụ và timeout → giới hạn partition/hot key → kiểm thử dưới tranh chấp và sự cố replica**. Cách làm này giúp xây dựng ứng dụng vừa đúng với ràng buộc nghiệp vụ, vừa tôn trọng giới hạn hiệu năng và tính nhất quán của dữ liệu phân tán.
+In Spring Data Cassandra, design in sequence: **state the invariant → choose canonical keys/partitions → guard decisions with appropriate conditional writes → model read tables by query → handle downstream steps and timeouts → bound partitions/hot keys → test under contention and replica failures**. This produces applications that uphold business rules while respecting distributed storage performance and consistency boundaries.

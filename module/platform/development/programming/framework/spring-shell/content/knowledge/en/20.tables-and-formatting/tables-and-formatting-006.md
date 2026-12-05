@@ -1,12 +1,12 @@
-# TableBuilder và bộ kết xuất trong môđun bảng tương ứng phiên bản
+# TableBuilder and Renderers in the Version-Specific Table Module
 
-Spring Shell cung cấp môđun bảng để trình bày danh sách dữ liệu theo hàng và cột trong terminal. Thay vì tự nối chuỗi và căn khoảng trắng, ứng dụng tạo một `TableModel`, cấu hình `TableBuilder`, rồi để `Table` tính chiều rộng, xuống dòng, căn lề và vẽ đường viền.
+Spring Shell provides a table module to present lists of data in rows and columns in the terminal. Instead of concatenating strings and padding spaces manually, the application builds a `TableModel`, configures `TableBuilder`, and lets `Table` compute widths, wrap lines, align cells, and draw borders.
 
-Bài học tập trung vào API bảng của Spring Shell 3.1.x, đồng thời chỉ rõ package và cách trả kết quả khác nhau ở Spring Shell 4.0.4. Đây là điểm cần kiểm tra trước khi sao chép import hoặc ví dụ từ một phiên bản khác: các lớp có tên gần như giống nhau nhưng package đã thay đổi, và `Table` không còn được xử lý như kết quả tự thích ứng chiều rộng terminal theo cùng cách ở 3.x.
+This lesson focuses on the Spring Shell 3.1.x table API while clearly calling out how packages and result handling differ in Spring Shell 4.0.4. This is the first thing to verify before copying imports or examples from another version: classes have nearly identical names, yet their packages changed, and `Table` is no longer automatically adapted to terminal width in the same way as in 3.x.
 
-## 1. Khi nào nên dùng TableBuilder?
+## 1. When Should You Use TableBuilder?
 
-Một command thường trả về danh sách đối tượng. Ví dụ, command liệt kê dự án có thể cần hiển thị mã, tên, trạng thái và số tác vụ:
+A command often returns a list of objects. For example, a command listing projects might need to display ID, name, status, and task count:
 
 ~~~text
 ID     Project          Status     Tasks
@@ -15,45 +15,45 @@ ID     Project          Status     Tasks
 103    catalog-web      ACTIVE      8
 ~~~
 
-Nếu tự định dạng bằng `String.format()` hoặc nối dấu cách, ứng dụng phải tự xử lý:
+If formatting manually with `String.format()` or space padding, the application must handle:
 
-- Độ dài khác nhau của từng giá trị.
-- Cột có nội dung dài.
-- Terminal có chiều rộng thay đổi.
-- Nội dung chứa nhiều dòng.
-- Căn trái, căn giữa hoặc căn phải.
-- Đường viền giữa các ô.
-- Giá trị `null` và cách hiển thị số, ngày tháng.
+- Varying lengths of individual values.
+- Columns with long content.
+- Terminals with changing widths.
+- Multi-line cell content.
+- Left, center, or right alignment.
+- Borders between cells.
+- `null` values and formatting numbers or dates.
 
-`TableBuilder` cung cấp các chiến lược để giải quyết những việc này. Ứng dụng tập trung vào dữ liệu và quy tắc hiển thị, còn bảng chịu trách nhiệm bố trí nội dung theo chiều rộng được cung cấp.
+`TableBuilder` provides strategies to solve these problems. The application focuses on data and display rules, while the table handles laying out content within the provided width.
 
-## 2. Mô hình dữ liệu và bộ dựng bảng
+## 2. Data Model and Table Builder
 
-Trong Spring Shell 3.1.x, các API bảng thuộc package `org.springframework.shell.table`.
+In Spring Shell 3.1.x, the table APIs belong to the `org.springframework.shell.table` package.
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `TableModel` | Hợp đồng truy cập dữ liệu theo hàng và cột |
-| `ArrayTableModel` | Mô hình dựa trên mảng hai chiều |
-| `BeanListTableModel<T>` | Mô hình dựa trên danh sách Java bean |
-| `TableModelBuilder<T>` | Tạo mô hình bảng theo từng hàng và giá trị |
-| `TableBuilder` | Cấu hình đường viền và chiến lược hiển thị |
-| `Table` | Kết quả bảng đã được cấu hình, có thể render |
-| `CellMatcher` / `CellMatchers` | Chọn ô, hàng, cột hoặc kiểu dữ liệu để áp dụng cấu hình |
-| `Formatter` | Chuyển giá trị thành một hoặc nhiều dòng văn bản |
-| `SizeConstraints` | Quyết định chiều rộng tối thiểu và tối đa của ô |
-| `TextWrapper` | Ngắt hoặc xử lý văn bản theo chiều rộng ô |
-| `Aligner` | Căn lề nội dung theo chiều rộng và chiều cao ô |
+| `TableModel` | Contract for accessing data by row and column |
+| `ArrayTableModel` | Model backed by a two-dimensional array |
+| `BeanListTableModel<T>` | Model backed by a list of Java beans |
+| `TableModelBuilder<T>` | Builds a table model row by row and value by value |
+| `TableBuilder` | Configures borders and display strategies |
+| `Table` | Configured table result ready to render |
+| `CellMatcher` / `CellMatchers` | Selects cells, rows, columns, or data types for configuration |
+| `Formatter` | Converts a value into one or more lines of text |
+| `SizeConstraints` | Determines minimum and maximum cell widths |
+| `TextWrapper` | Wraps or processes text to fit cell width |
+| `Aligner` | Aligns content horizontally and vertically within a cell |
 
-Luồng tạo bảng:
+Table creation flow:
 
 ~~~mermaid
 flowchart TD
-    A["Dữ liệu ứng dụng"] --> B["TableModel"]
+    A["Application data"] --> B["TableModel"]
     B --> C["TableBuilder"]
-    C --> D["CellMatcher chọn vùng ô"]
+    C --> D["CellMatcher selects cell region"]
     D --> E["Formatter"]
     E --> F["SizeConstraints"]
     F --> G["TextWrapper"]
@@ -61,16 +61,16 @@ flowchart TD
     H --> I["BorderStyle"]
     I --> J["Table"]
     J --> K["render(totalAvailableWidth)"]
-    K --> L["Chuỗi bảng hiển thị"]
+    K --> L["Rendered table string"]
 ~~~
 
-`TableBuilder` mặc định sử dụng `toString()` để định dạng giá trị, chiến lược kích thước cố gắng dùng không gian khả dụng, ngắt dòng theo dấu cách và căn trái. Có thể thay đổi từng chiến lược cho một nhóm ô cụ thể bằng `CellMatcher`.
+By default, `TableBuilder` uses `toString()` to format values, a sizing strategy that tries to use available space, word wrapping on spaces, and left alignment. Each strategy can be overridden for a specific group of cells via `CellMatcher`.
 
-## 3. Tạo TableModel bằng TableModelBuilder
+## 3. Building a TableModel with TableModelBuilder
 
-`TableModelBuilder<T>` phù hợp khi dữ liệu đã được chuẩn bị thành các giá trị theo từng ô. Mỗi lần gọi `addRow()` bắt đầu một hàng mới; các lần gọi `addValue()` tiếp theo thêm giá trị vào hàng đó.
+`TableModelBuilder<T>` fits well when data is already prepared as cell-by-cell values. Each call to `addRow()` starts a new row; subsequent `addValue()` calls add values to that row.
 
-Ví dụ tạo bảng dự án:
+Example building a projects table:
 
 ~~~java
 import org.springframework.shell.table.TableModel;
@@ -100,13 +100,13 @@ TableModel model = new TableModelBuilder<String>()
         .build();
 ~~~
 
-Hàng đầu tiên là hàng tiêu đề. Khi sử dụng `addHeaderBorder()`, Spring Shell vẽ đường viền bao quanh bảng và phân cách hàng đầu tiên.
+The first row is the header row. When `addHeaderBorder()` is used, Spring Shell draws an outer border around the table and separates the first row.
 
-`TableModelBuilder` không tự hiểu tên thuộc tính của đối tượng. Ứng dụng cần quyết định thứ tự cột và chuyển mỗi giá trị sang kiểu phù hợp trước khi thêm vào mô hình.
+`TableModelBuilder` does not automatically inspect object property names. The application decides column order and converts each value to an appropriate type before adding it to the model.
 
-### 3.1. Tạo mô hình từ mảng hai chiều
+### 3.1. Building a Model from a 2D Array
 
-Nếu dữ liệu đã có sẵn trong mảng hai chiều, có thể dùng `ArrayTableModel`:
+If data is already in a two-dimensional array, you can use `ArrayTableModel`:
 
 ~~~java
 import org.springframework.shell.table.ArrayTableModel;
@@ -121,13 +121,13 @@ Object[][] rows = {
 TableModel model = new ArrayTableModel(rows);
 ~~~
 
-Mỗi phần tử mảng ngoài là một hàng; mỗi phần tử mảng trong là một ô. Các hàng nên có cùng số cột để tạo bảng dễ đọc và tránh dữ liệu thiếu cột.
+Each outer array element is a row; each inner array element is a cell. Rows should have the same number of columns to produce a readable table and avoid missing-column errors.
 
-`ArrayTableModel` thuận tiện cho dữ liệu nhỏ, cố định hoặc đã được chuyển đổi sẵn. Với dữ liệu được thu thập từng bước, `TableModelBuilder` thường dễ đọc hơn.
+`ArrayTableModel` is convenient for small, fixed, or pre-converted datasets. For incrementally collected data, `TableModelBuilder` is usually easier to read.
 
-### 3.2. Tạo mô hình từ danh sách Java bean
+### 3.2. Building a Model from a List of Java Beans
 
-Nếu dữ liệu là danh sách đối tượng có getter theo quy ước JavaBean, có thể dùng `BeanListTableModel`:
+If the data is a list of objects with JavaBean-style getters, you can use `BeanListTableModel`:
 
 ~~~java
 import java.util.List;
@@ -168,15 +168,15 @@ TableModel model = new BeanListTableModel<>(
         projects, "id", "name", "status");
 ~~~
 
-Danh sách tên thuộc tính xác định những cột được đưa vào bảng và thứ tự hiển thị. Cách này giảm mã ánh xạ khi dữ liệu đã là bean.
+The property name list determines which columns are included in the table and their display order. This reduces mapping boilerplate when data already consists of beans.
 
-Một constructor khác nhận `LinkedHashMap<String, Object>` để khai báo hàng tiêu đề. Dùng `LinkedHashMap` khi cần giữ thứ tự tiêu đề và ánh xạ rõ ràng tên cột với giá trị tương ứng.
+Another constructor accepts `LinkedHashMap<String, Object>` to define the header row. Use `LinkedHashMap` when you need to preserve header order and explicitly map column labels to property names.
 
-Không đưa toàn bộ thuộc tính của entity vào bảng theo mặc định nếu command chỉ cần một vài trường. Chọn rõ các cột sẽ giúp output ngắn, tránh vô tình hiển thị dữ liệu nội bộ và giảm chi phí định dạng.
+Do not include every entity property in the table by default if the command only needs a few fields. Selecting explicit columns keeps output concise, prevents accidentally exposing internal data, and reduces formatting overhead.
 
-## 4. Tạo bảng bằng TableBuilder
+## 4. Building Tables with TableBuilder
 
-Sau khi có `TableModel`, tạo bảng bằng `TableBuilder`:
+Once you have a `TableModel`, create a table with `TableBuilder`:
 
 ~~~java
 import org.springframework.shell.table.BorderStyle;
@@ -189,24 +189,24 @@ Table table = new TableBuilder(model)
         .build();
 ~~~
 
-`build()` trả về `Table`. Đường viền có thể được chọn tùy môi trường terminal:
+`build()` returns a `Table`. Border styles can be selected based on the terminal environment:
 
-| Phương thức | Kết quả |
+| Method | Result |
 |---|---|
-| `addOutlineBorder(style)` | Vẽ viền ngoài của toàn bảng |
-| `addHeaderBorder(style)` | Vẽ viền ngoài và phân cách hàng đầu |
-| `addFullBorder(style)` | Vẽ viền quanh từng ô |
-| `addHeaderAndVerticalsBorders(style)` | Vẽ viền ngoài, hàng đầu và đường dọc giữa cột |
-| `addInnerBorder(style)` | Vẽ đường ngang và dọc bên trong, không vẽ viền ngoài |
+| `addOutlineBorder(style)` | Draws only the outer border of the entire table |
+| `addHeaderBorder(style)` | Draws outer border and separates the first row |
+| `addFullBorder(style)` | Draws borders around every cell |
+| `addHeaderAndVerticalsBorders(style)` | Draws outer border, header separator, and vertical column dividers |
+| `addInnerBorder(style)` | Draws internal horizontal and vertical lines without an outer border |
 
-Một số `BorderStyle` phổ biến:
+Common `BorderStyle` options:
 
-- `oldschool`: dùng ký tự ASCII đơn giản như `|` và `-`, tương thích rộng.
-- `fancy_light`: dùng ký tự khung Unicode nét mảnh.
-- `fancy_double`: dùng ký tự khung Unicode nét đôi.
-- `air`: dùng khoảng trắng để tạo khoảng cách giữa các cột.
+- `oldschool`: uses plain ASCII characters such as `|` and `-` for broad compatibility.
+- `fancy_light`: uses light Unicode box-drawing characters.
+- `fancy_double`: uses double-line Unicode box-drawing characters.
+- `air`: uses whitespace to create spacing between columns.
 
-Ví dụ dùng viền đầy đủ:
+Example using full borders:
 
 ~~~java
 Table table = new TableBuilder(model)
@@ -214,25 +214,25 @@ Table table = new TableBuilder(model)
         .build();
 ~~~
 
-Nếu terminal hoặc font không hỗ trợ tốt ký tự khung Unicode, `oldschool` là lựa chọn an toàn. Nếu cần output dễ đọc trong log hoặc pipeline, viền ASCII thường ít gây vấn đề mã hóa hơn.
+If terminals or fonts do not reliably support Unicode box-drawing characters, `oldschool` is a safe choice. If output needs to be readable in logs or pipelines, ASCII borders generally cause fewer encoding issues.
 
-## 5. Chọn ô cần tùy biến bằng CellMatchers
+## 5. Selecting Cells to Customize with CellMatchers
 
-Không phải mọi ô đều cần cùng cách định dạng. Ví dụ, cột mã dự án có thể căn trái, cột số lượng căn phải, còn cột mô tả cần giới hạn chiều rộng.
+Not every cell needs the same formatting. For example, the project ID column can be left-aligned, the quantity column right-aligned, and the description column width-constrained.
 
-`CellMatchers` cung cấp các factory method:
+`CellMatchers` provides factory methods:
 
-| Matcher | Phạm vi |
+| Matcher | Scope |
 |---|---|
-| `table()` | Tất cả ô trong bảng |
-| `row(rowIndex)` | Tất cả ô trong một hàng |
-| `column(columnIndex)` | Tất cả ô trong một cột |
-| `at(rowIndex, columnIndex)` | Một ô cụ thể |
-| `ofType(clazz)` | Các ô có giá trị thuộc kiểu được chỉ định |
+| `table()` | All cells in the table |
+| `row(rowIndex)` | All cells in a row |
+| `column(columnIndex)` | All cells in a column |
+| `at(rowIndex, columnIndex)` | A specific cell |
+| `ofType(clazz)` | Cells whose values are instances of the specified type |
 
-Chỉ số hàng và cột dùng trong mô hình bắt đầu từ `0`. Nếu hàng đầu tiên là tiêu đề, hàng dữ liệu đầu tiên có chỉ số `1`.
+Row and column indices in the model start at `0`. If the first row is the header, the first data row has index `1`.
 
-Ví dụ căn phải cột số lượng:
+Example right-aligning the quantity column:
 
 ~~~java
 import org.springframework.shell.table.CellMatchers;
@@ -246,9 +246,9 @@ Table table = new TableBuilder(model)
         .build();
 ~~~
 
-`on(matcher)` trả về `TableBuilder.CellMatcherStub`. Sau khi thêm một hoặc nhiều chiến lược, gọi `and()` để quay lại builder và tiếp tục cấu hình.
+`on(matcher)` returns a `TableBuilder.CellMatcherStub`. After adding one or more strategies, call `and()` to return to the builder and continue configuration.
 
-Có thể áp dụng cấu hình cho một ô cụ thể:
+Configuration can also target a single cell:
 
 ~~~java
 Table table = new TableBuilder(model)
@@ -259,24 +259,24 @@ Table table = new TableBuilder(model)
         .build();
 ~~~
 
-Ví dụ này căn giữa ô ở hàng `1`, cột `2`. Hãy chọn matcher hẹp nhất đáp ứng yêu cầu để tránh làm thay đổi những cột không liên quan.
+This example centers the cell at row `1`, column `2`. Choose the narrowest matcher that meets your requirement to avoid altering unrelated columns.
 
-## 6. Bốn chiến lược định dạng nội dung
+## 6. Four Content Formatting Strategies
 
-Bảng thực hiện nhiều bước để chuyển giá trị thô thành nội dung có thể hiển thị. Hiểu từng bước giúp lựa chọn đúng API.
+The table executes several steps to turn raw values into displayable content. Understanding each step helps choose the right API.
 
-| Chiến lược | Trách nhiệm | API |
+| Strategy | Responsibility | API |
 |---|---|---|
-| Formatter | Chuyển giá trị thành dòng văn bản | `Formatter` |
-| Sizer | Xác định chiều rộng ô | `SizeConstraints` |
-| Wrapper | Ngắt hoặc xử lý dòng theo chiều rộng | `TextWrapper` |
-| Aligner | Căn nội dung trong vùng ô | `Aligner` |
+| Formatter | Converts a value into lines of text | `Formatter` |
+| Sizer | Determines cell width | `SizeConstraints` |
+| Wrapper | Wraps or processes lines to fit width | `TextWrapper` |
+| Aligner | Aligns content inside the cell bounds | `Aligner` |
 
 ### 6.1. Formatter
 
-`Formatter.format(Object)` trả về `String[]`, tức một giá trị có thể được biểu diễn thành một hoặc nhiều dòng. Formatter chỉ tạo biểu diễn văn bản ban đầu; wrapper và aligner vẫn có thể thay đổi cách hiển thị sau đó.
+`Formatter.format(Object)` returns `String[]`, meaning a value can be represented as one or more lines. The formatter only produces the initial text representation; wrappers and aligners can still modify how it renders afterward.
 
-Mặc định, `TableBuilder` dùng `toString()`. Có thể gắn formatter cho các ô theo kiểu dữ liệu:
+By default, `TableBuilder` uses `toString()`. You can attach formatters to cells by data type:
 
 ~~~java
 import java.math.BigDecimal;
@@ -299,24 +299,24 @@ Table table = new TableBuilder(model)
         .build();
 ~~~
 
-Ví dụ trên định dạng các ô chứa `BigDecimal` thành tiền tệ theo locale Hoa Kỳ. Trong ứng dụng thực tế, chọn locale theo yêu cầu sản phẩm và tránh định dạng số tiền bằng cách nối chuỗi thủ công.
+This example formats cells holding `BigDecimal` as US locale currency. In real applications, pick the locale according to product requirements and avoid formatting currency via manual string concatenation.
 
-`DefaultFormatter` là formatter mặc định, sử dụng `Object.toString()` và tách nội dung theo ký tự xuống dòng. `MapFormatter` chuyên xử lý cặp key-value, mỗi mapping được biểu diễn thành một dòng.
+`DefaultFormatter` is the default formatter, calling `Object.toString()` and splitting on newline characters. `MapFormatter` specializes in key-value pairs, rendering each mapping on its own line.
 
 ### 6.2. SizeConstraints
 
-Sizer quyết định chiều rộng tối thiểu và tối đa của một ô trong tổng chiều rộng bảng.
+The sizer decides the minimum and maximum width of a cell within the total table width.
 
-Một số lựa chọn:
+Options include:
 
-| Sizer | Hành vi |
+| Sizer | Behavior |
 |---|---|
-| `AutoSizeConstraints` | Ước lượng chiều rộng tối thiểu và tối đa, có thể tách theo khoảng trắng |
-| `AbsoluteWidthSizeConstraints(width)` | Ép chiều rộng cố định theo số ký tự |
-| `NoWrapSizeConstraints` | Dùng chiều dài dòng lớn nhất, không cố thu hẹp để wrap |
-| `KeyValueSizeConstraints` | Tính kích thước phù hợp cho hiển thị key-value |
+| `AutoSizeConstraints` | Estimates min and max widths, allowing splits on whitespace |
+| `AbsoluteWidthSizeConstraints(width)` | Enforces a fixed character width |
+| `NoWrapSizeConstraints` | Uses the longest line length without shrinking to wrap |
+| `KeyValueSizeConstraints` | Computes dimensions suited for key-value display |
 
-Ví dụ giới hạn cột mô tả ở 24 ký tự:
+Example capping the description column at 24 characters:
 
 ~~~java
 import org.springframework.shell.table.AbsoluteWidthSizeConstraints;
@@ -330,15 +330,15 @@ Table table = new TableBuilder(model)
         .build();
 ~~~
 
-Chiều rộng cố định giúp bảng ổn định, nhưng nội dung dài sẽ cần wrapper để hiển thị. Nếu dùng `NoWrapSizeConstraints`, cột có thể rộng hơn terminal và làm output tràn ngang.
+Fixed widths keep the table predictable, though long content will require a wrapper to display cleanly. With `NoWrapSizeConstraints`, a column can grow wider than the terminal and overflow horizontally.
 
 ### 6.3. TextWrapper
 
-Wrapper nhận nội dung đã được format và chiều rộng cột, sau đó trả về các dòng đã ngắt hoặc xử lý để vừa với ô.
+The wrapper takes formatted lines and the column width, then returns lines wrapped or processed to fit the cell.
 
-`DelimiterTextWrapper` hỗ trợ ngắt dòng theo ranh giới từ. `KeyValueTextWrapper` phối hợp với các chiến lược key-value để căn dấu phân cách.
+`DelimiterTextWrapper` supports wrapping at word boundaries. `KeyValueTextWrapper` works alongside key-value strategies to align delimiters.
 
-Ví dụ cấu hình wrapper theo cột:
+Example configuring a wrapper per column:
 
 ~~~java
 import org.springframework.shell.table.CellMatchers;
@@ -352,21 +352,21 @@ Table table = new TableBuilder(model)
         .build();
 ~~~
 
-Nên kiểm tra dữ liệu có chuỗi dài không chứa dấu cách, chẳng hạn URL hoặc mã định danh. Một wrapper ngắt theo từ có thể không chia được token dài theo cách mong muốn. Với những trường này, cân nhắc rút gọn nội dung hoặc cung cấp command xem chi tiết.
+Check whether data contains long strings without spaces, such as URLs or identifiers. A word-boundary wrapper may not split long tokens as desired. For those fields, consider truncating content or providing a detail command.
 
 ### 6.4. Aligner
 
-Aligner căn văn bản trong ô sau khi kích thước và chiều cao đã được xác định.
+The aligner positions text inside the cell after dimensions and heights are computed.
 
-`SimpleHorizontalAligner` hỗ trợ:
+`SimpleHorizontalAligner` supports:
 
 - `left`
 - `center`
 - `right`
 
-`SimpleVerticalAligner` hỗ trợ căn trên, giữa hoặc dưới.
+`SimpleVerticalAligner` supports top, middle, or bottom alignment.
 
-Ví dụ căn phải cột số và căn giữa tiêu đề:
+Example right-aligning the numeric column and centering headers:
 
 ~~~java
 import org.springframework.shell.table.CellMatchers;
@@ -383,11 +383,11 @@ Table table = new TableBuilder(model)
         .build();
 ~~~
 
-Trong bảng có hàng tiêu đề và nhiều kiểu dữ liệu, thường nên căn trái văn bản, căn phải số và dùng căn giữa có chọn lọc. Cách này giúp mắt so sánh giá trị theo cột nhanh hơn.
+In tables with a header row and mixed data types, it is usually best to left-align text, right-align numbers, and use center alignment selectively. This helps the eye compare values down columns more quickly.
 
-## 7. Kết hợp nhiều chiến lược trên một vùng ô
+## 7. Combining Multiple Strategies on a Cell Region
 
-Một `CellMatcherStub` có thể nhận nhiều chiến lược trước khi gọi `and()`:
+A `CellMatcherStub` can accept multiple strategies before calling `and()`:
 
 ~~~java
 Table table = new TableBuilder(model)
@@ -403,31 +403,31 @@ Table table = new TableBuilder(model)
         .build();
 ~~~
 
-Cấu hình này giới hạn cột mô tả, wrap nội dung theo từ và căn trái; cột số lượng được căn phải.
+This configuration constrains the description column, wraps text on word boundaries, and left-aligns it; the quantity column is right-aligned.
 
-Thứ tự tư duy khi thiết kế:
+Design order of thought:
 
-1. Chọn ô nào cần áp dụng cấu hình.
-2. Xác định cách chuyển dữ liệu thành văn bản.
-3. Chọn giới hạn chiều rộng.
-4. Chọn cách wrap hoặc crop.
-5. Chọn căn ngang và căn dọc.
-6. Chọn đường viền tổng thể.
+1. Choose which cells to configure.
+2. Decide how values convert to text.
+3. Choose width constraints.
+4. Choose how to wrap or crop.
+5. Choose horizontal and vertical alignment.
+6. Choose overall borders.
 
-Một formatter tạo chuỗi quá dài có thể làm sizer phải cấp nhiều không gian. Một wrapper ngắt theo khoảng trắng có thể không phù hợp với dữ liệu dạng mã. Hãy phối hợp các chiến lược dựa trên loại nội dung thật.
+A formatter producing overly long strings can force the sizer to allocate excessive space. A space-delimited wrapper may not fit code-like strings. Coordinate strategies based on the actual content type.
 
-## 8. Tùy biến đường viền
+## 8. Customizing Borders
 
-Ngoài các phương thức đường viền tổng thể, `TableBuilder` có `paintBorder(BorderStyle, int)` để áp dụng border theo một `BorderSpecification`.
+Besides convenience border methods, `TableBuilder` offers `paintBorder(BorderStyle, int)` to apply borders using a `BorderSpecification`.
 
-`BorderSpecification` định nghĩa các phần có thể vẽ:
+`BorderSpecification` defines drawable regions:
 
 - `TOP`, `BOTTOM`
 - `LEFT`, `RIGHT`
 - `INNER_VERTICAL`, `INNER_HORIZONTAL`
 - `OUTLINE`, `INNER`, `FULL`, `NONE`
 
-Ví dụ các phương thức tổng thể dễ đọc và thường đủ cho CLI:
+Readable convenience methods that are usually sufficient for CLIs:
 
 ~~~java
 Table headerOnly = new TableBuilder(model)
@@ -443,15 +443,15 @@ Table verticalColumns = new TableBuilder(model)
         .build();
 ~~~
 
-Không cần vẽ đường viền quanh từng ô nếu bảng chỉ có vài cột và người dùng cần đọc nhanh. `addHeaderBorder()` thường tạo phân cấp thị giác đủ rõ mà không làm output quá dày.
+There is no need to draw borders around every cell when a table has only a few columns and users want quick scanning. `addHeaderBorder()` usually gives clear visual hierarchy without making output overly dense.
 
-## 9. Cấu hình hiển thị Map dạng key-value
+## 9. Configuring Key-Value Map Display
 
-Khi dữ liệu là một `Map`, đôi khi không cần bảng nhiều cột mà cần danh sách key-value được căn theo dấu phân cách.
+When data is a `Map`, sometimes you do not want a multi-column table, but rather a key-value list aligned on a delimiter.
 
-`Tables.configureKeyValueRendering(builder, delimiter)` cài đặt formatter, sizer, wrapper và aligner phù hợp cho kiểu dữ liệu này.
+`Tables.configureKeyValueRendering(builder, delimiter)` installs a formatter, sizer, wrapper, and aligner suited to this data type.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -475,15 +475,15 @@ Table table = Tables.configureKeyValueRendering(builder, " = ")
         .build();
 ~~~
 
-Helper này phù hợp khi một ô chứa map và muốn trình bày các cặp key-value thành nhiều dòng. Với danh sách bản ghi có cùng schema, hãy dùng bảng nhiều cột thay vì ép dữ liệu thành map.
+This helper is convenient when a cell holds a map and you want to render key-value pairs across multiple lines. For a list of records sharing the same schema, use a multi-column table rather than forcing records into a map.
 
-## 10. Render bảng theo chiều rộng terminal trong Spring Shell 3.x
+## 10. Rendering Tables to Terminal Width in Spring Shell 3.x
 
-Trong Spring Shell 3.1.x, `Table` triển khai `TerminalSizeAware`. Interface này cho phép kết quả command tự render theo chiều rộng terminal mà Spring Shell cung cấp.
+In Spring Shell 3.1.x, `Table` implements `TerminalSizeAware`. This interface allows command results to automatically render to the terminal width provided by Spring Shell.
 
-`TerminalSizeAwareResultHandler` là result handler dành cho kiểu kết quả này. Nó lấy kích thước terminal và gọi `render(terminalWidth)` để in kết quả.
+`TerminalSizeAwareResultHandler` is the result handler for this return type. It reads the terminal size and calls `render(terminalWidth)` to print the output.
 
-Vì vậy, command annotation có thể trả trực tiếp `Table`:
+Therefore, an annotated command can return `Table` directly:
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -513,11 +513,11 @@ public class ProjectCommands {
 }
 ~~~
 
-Khi Spring Shell xử lý kết quả, `TerminalSizeAwareResultHandler` render bảng theo kích thước terminal hiện tại. Không cần gọi `toString()` hoặc tự in từng dòng trong command method.
+When Spring Shell processes the return value, `TerminalSizeAwareResultHandler` renders the table to the current terminal size. There is no need to call `toString()` or manually print lines inside the command method.
 
-### 10.1. Render thủ công để kiểm thử
+### 10.1. Manual Rendering for Testing
 
-Có thể gọi `render(width)` trực tiếp nếu muốn kiểm tra output hoặc cần dùng bảng bên ngoài shell:
+You can call `render(width)` directly to inspect output or use the table outside the shell:
 
 ~~~java
 Table table = new TableBuilder(model)
@@ -528,25 +528,25 @@ String rendered = table.render(80);
 System.out.println(rendered);
 ~~~
 
-Chiều rộng `80` là số cột ký tự dành cho bảng. Trong kiểm thử, dùng chiều rộng cố định giúp kết quả lặp lại giữa các máy.
+Width `80` is the character column budget for the table. In tests, using a fixed width keeps results reproducible across machines.
 
-## 11. Khác biệt API bảng giữa Spring Shell 3.x và 4.x
+## 11. Table API Differences Between Spring Shell 3.x and 4.x
 
-Đây là điểm quan trọng nhất khi dùng tài liệu hoặc ví dụ theo phiên bản.
+This is the most important point to keep in mind when consulting version-specific documentation or examples.
 
-| Thành phần | Spring Shell 3.1.x–3.3.x | Spring Shell 4.0.4 |
+| Component | Spring Shell 3.1.x–3.3.x | Spring Shell 4.0.4 |
 |---|---|---|
-| Package của bảng | `org.springframework.shell.table` | `org.springframework.shell.jline.tui.table` |
+| Table package | `org.springframework.shell.table` | `org.springframework.shell.jline.tui.table` |
 | `TableBuilder` | `org.springframework.shell.table.TableBuilder` | `org.springframework.shell.jline.tui.table.TableBuilder` |
 | `TableModel` | `org.springframework.shell.table.TableModel` | `org.springframework.shell.jline.tui.table.TableModel` |
 | `CellMatchers` | `org.springframework.shell.table.CellMatchers` | `org.springframework.shell.jline.tui.table.CellMatchers` |
 | `BorderStyle` | `org.springframework.shell.table.BorderStyle` | `org.springframework.shell.jline.tui.table.BorderStyle` |
-| Kết quả `Table` | Triển khai `TerminalSizeAware` | Có phương thức `render(int)` trả về `String`; không triển khai `TerminalSizeAware` |
-| Cách trả kết quả từ command | Có thể trả `Table` để shell tự render theo terminal | Thường gọi `table.render(width)` và trả chuỗi |
+| `Table` result type | Implements `TerminalSizeAware` | Provides `render(int)` returning `String`; does not implement `TerminalSizeAware` |
+| Returning results from commands | Can return `Table` for shell to render to terminal size | Typically calls `table.render(width)` and returns a string |
 
-Các chiến lược bảng vẫn có tên và mục đích tương tự, nhưng import phải khớp package của dependency đang dùng.
+Table strategies retain similar names and purposes, but imports must match the package of the dependency in use.
 
-### 11.1. Import trong Spring Shell 3.1.x
+### 11.1. Imports in Spring Shell 3.1.x
 
 ~~~java
 import org.springframework.shell.table.Table;
@@ -557,7 +557,7 @@ import org.springframework.shell.table.BorderStyle;
 import org.springframework.shell.table.CellMatchers;
 ~~~
 
-### 11.2. Import trong Spring Shell 4.0.4
+### 11.2. Imports in Spring Shell 4.0.4
 
 ~~~java
 import org.springframework.shell.jline.tui.table.Table;
@@ -568,13 +568,13 @@ import org.springframework.shell.jline.tui.table.BorderStyle;
 import org.springframework.shell.jline.tui.table.CellMatchers;
 ~~~
 
-Không giữ import `org.springframework.shell.table.*` khi chuyển sang Spring Shell 4.0.4. IDE có thể tự động import một package cùng tên từ dependency khác; hãy kiểm tra fully qualified class name trong file.
+Do not keep `org.springframework.shell.table.*` imports when migrating to Spring Shell 4.0.4. An IDE might auto-import a same-named package from another dependency; inspect the fully qualified class names in the file.
 
-### 11.3. Trả kết quả trong Spring Shell 4.0.4
+### 11.3. Returning Results in Spring Shell 4.0.4
 
-Trong Spring Shell 4.0.4, `Table.render(int totalAvailableWidth)` trả về chuỗi đã định dạng. `Table` trong package mới không còn triển khai `TerminalSizeAware` như `Table` của 3.1.x.
+In Spring Shell 4.0.4, `Table.render(int totalAvailableWidth)` returns the formatted string. `Table` in the new package no longer implements `TerminalSizeAware` as `Table` in 3.1.x did.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.shell.jline.tui.table.BorderStyle;
@@ -594,32 +594,32 @@ public String listProjects() {
 }
 ~~~
 
-Trong ví dụ này, chiều rộng được truyền rõ ràng. Nếu ứng dụng cần thích ứng theo terminal hiện tại, lấy chiều rộng từ terminal API mà ứng dụng đang sử dụng và cung cấp giá trị dự phòng khi không có terminal tương tác. Không giả định `Table` 4.x sẽ tự được result handler render theo chiều rộng như 3.x.
+In this example, the width is passed explicitly. If the application must adapt to the current terminal, obtain the width from the terminal API in use and supply a fallback when no interactive terminal is present. Do not assume `Table` in 4.x will automatically be rendered to terminal width by a result handler like in 3.x.
 
-Khi port code, giữ nguyên logic tạo model và cấu hình builder nếu API vẫn tương ứng; thay package import và điều chỉnh điểm trả kết quả theo hợp đồng của phiên bản mới.
+When porting code, preserve model-building and builder-configuration logic where the API corresponds; update package imports and adjust the return site to match the new version's contract.
 
-## 12. Chọn chiều rộng và xử lý nội dung dài
+## 12. Choosing Widths and Handling Long Content
 
-Một bảng đẹp trên terminal 120 cột có thể khó đọc trên terminal 60 cột. Khi thiết kế:
+A table that looks clean in a 120-column terminal can become unreadable in a 60-column terminal. When designing:
 
-- Giới hạn các cột mô tả dài.
-- Căn phải cột số.
-- Không hiển thị quá nhiều cột trong một command.
-- Rút gọn mã định danh dài nếu có command xem chi tiết.
-- Tránh dùng `NoWrapSizeConstraints` cho dữ liệu văn bản không giới hạn.
-- Chọn `oldschool` nếu môi trường terminal không bảo đảm Unicode box drawing.
+- Constrain wide description columns.
+- Right-align numeric columns.
+- Avoid displaying too many columns in one command.
+- Shorten long identifiers when a detail command exists.
+- Avoid `NoWrapSizeConstraints` for unbounded prose data.
+- Choose `oldschool` when the terminal environment does not guarantee Unicode box drawing.
 
-`AutoSizeConstraints` có thể ngắt theo dấu cách để tìm kích thước phù hợp. `AbsoluteWidthSizeConstraints` giúp cột có độ rộng ổn định. `NoWrapSizeConstraints` giữ nguyên dòng dài và có thể khiến bảng vượt quá chiều rộng terminal.
+`AutoSizeConstraints` can break on spaces to find a fitting width. `AbsoluteWidthSizeConstraints` gives columns a predictable width. `NoWrapSizeConstraints` preserves long lines and can push the table beyond terminal width.
 
-Nếu nội dung có URL, UUID hoặc chuỗi không có dấu cách, wrapper theo ranh giới từ có thể không chia dòng theo mong muốn. Hãy xử lý riêng trường dữ liệu đó, thay vì tăng toàn bộ chiều rộng bảng.
+If content includes URLs, UUIDs, or unspaced strings, word-boundary wrapping may not break lines as desired. Handle those fields specifically instead of widening the entire table.
 
-## 13. Bảng rỗng, giá trị null và dữ liệu lớn
+## 13. Empty Tables, Null Values, and Large Datasets
 
-Một số trường hợp cần được xử lý trước khi dựng bảng:
+Several edge cases should be handled before building a table:
 
-### 13.1. Danh sách rỗng
+### 13.1. Empty Lists
 
-Nếu không có bản ghi, có thể trả thông báo rõ ràng thay vì tạo bảng không có hàng dữ liệu. Nếu muốn command luôn trả về `Table` trong 3.x, hãy dựng một hàng thông báo:
+If there are zero records, you can return a clear message instead of creating a table with no data rows. If you want a 3.x command to always return a `Table`, build a single message row:
 
 ~~~java
 if (projects.isEmpty()) {
@@ -636,35 +636,35 @@ if (projects.isEmpty()) {
 }
 ~~~
 
-Bảng rỗng là quyết định giao diện; không nhất thiết phải dựng một model không có hàng.
+Empty-table presentation is a UI decision; you do not have to construct a model with zero data rows.
 
-### 13.2. Giá trị null
+### 13.2. Null Values
 
-`TableModel.getValue(row, column)` có thể trả về `null`. Cần quyết định cách hiển thị:
+`TableModel.getValue(row, column)` can return `null`. Decide how to display it:
 
-- Dùng dấu `-` cho giá trị không có.
-- Dùng `N/A` nếu dữ liệu chưa được áp dụng.
-- Dùng chuỗi rỗng nếu cột đã có tiêu đề và giá trị không quan trọng.
+- Use `-` for an absent value.
+- Use `N/A` when a field does not apply.
+- Use an empty string if the column already has a clear header and an absent value needs no marker.
 
-Có thể xử lý null trong dữ liệu view model trước khi đưa vào bảng hoặc dùng formatter riêng. Tránh để chuỗi `null` xuất hiện trong output nếu nó không có ý nghĩa với người dùng.
+You can normalize nulls in the view-model data before building the table or use a dedicated formatter. Avoid letting `"null"` appear in output when it is meaningless to users.
 
-### 13.3. Dữ liệu lớn
+### 13.3. Large Datasets
 
-Không nên dựng một bảng chứa hàng chục nghìn bản ghi chỉ để hiển thị trên terminal. Hãy cung cấp:
+Do not build a table containing tens of thousands of records just to print to the terminal. Provide:
 
-- Option lọc hoặc tìm kiếm.
-- Phân trang bằng `--page` và `--size`.
-- Giới hạn số dòng mặc định.
-- Command xem chi tiết theo ID.
-- Export CSV/JSON cho dữ liệu cần xử lý tự động.
+- Filtering or search options.
+- Pagination via `--page` and `--size`.
+- A default row limit.
+- A detail command by ID.
+- CSV/JSON export for data meant for automated processing.
 
-`TableModel` truy cập dữ liệu theo chỉ số hàng và cột; nó không tự thay thế phân trang ở tầng repository. Hãy lấy đúng tập dữ liệu cần hiển thị trước khi xây dựng model.
+`TableModel` accesses data by row and column index; it does not replace repository-level pagination. Fetch only the target slice of data before building the model.
 
-## 14. Kiểm thử bảng
+## 14. Testing Tables
 
-Nên kiểm thử model, cấu hình builder và kết quả render.
+Test the model, builder configuration, and rendered output.
 
-### 14.1. Kiểm thử render trực tiếp
+### 14.1. Testing Direct Rendering
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -702,65 +702,65 @@ class ProjectTableTests {
 }
 ~~~
 
-Kiểm thử này gọi `render(80)` trực tiếp nên không phụ thuộc terminal đang chạy rộng bao nhiêu cột.
+This test calls `render(80)` directly, so it does not depend on the running terminal's column width.
 
-### 14.2. Kiểm thử căn lề và wrap
+### 14.2. Testing Alignment and Wrapping
 
-Nên thêm các trường hợp:
+Also cover these cases:
 
-- Số lượng được căn phải.
-- Tiêu đề được hiển thị đúng.
-- Nội dung dài được wrap trong giới hạn đã đặt.
-- Giá trị `null` được thay bằng ký hiệu đã chọn.
-- Chuỗi Unicode và tiếng Việt hiển thị đúng trên terminal mục tiêu.
-- Bảng không vượt chiều rộng dự kiến khi dữ liệu có token dài.
+- Quantities are right-aligned.
+- Headers render accurately.
+- Long content wraps within configured bounds.
+- `null` values are replaced by the chosen placeholder.
+- Unicode and Vietnamese strings display properly on target terminals.
+- The table does not exceed expected width when data contains long tokens.
 
-Không nên kiểm tra toàn bộ chuỗi có đường viền nếu mục tiêu test chỉ là dữ liệu. Border glyph có thể khác giữa `oldschool` và `fancy_light`. Hãy kiểm tra nội dung và các đặc tính bố cục quan trọng.
+Do not assert the exact full bordered string if the test only checks data. Border glyphs differ between `oldschool` and `fancy_light`. Assert the content and key layout invariants instead.
 
-### 14.3. Kiểm thử tích hợp command
+### 14.3. Command Integration Testing
 
-Ngoài unit test cho `Table`, cần kiểm tra command trả kết quả đúng:
+Beyond unit tests for `Table`, verify that commands return the expected output:
 
-- Spring Shell 3.x: command trả `Table`; result handler nhận `TerminalSizeAware`.
-- Spring Shell 4.0.4: command trả chuỗi được tạo từ `table.render(width)`.
-- Kiểm tra command với danh sách rỗng.
-- Kiểm tra dữ liệu thực tế có cột dài và giá trị null.
-- Kiểm tra output trong interactive terminal và non-interactive runner nếu cả hai đều được hỗ trợ.
+- Spring Shell 3.x: command returns `Table`; result handler handles `TerminalSizeAware`.
+- Spring Shell 4.0.4: command returns the string produced by `table.render(width)`.
+- Test the command with an empty list.
+- Test realistic data with wide columns and null values.
+- Test output in both interactive terminal and non-interactive runner modes if both are supported.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Không biên dịch được `TableBuilder` | Import package của phiên bản khác | Dùng `org.springframework.shell.table` trong 3.x hoặc `org.springframework.shell.jline.tui.table` trong 4.0.4 |
-| Command in ra tên class `Table` | Kết quả không được xử lý theo `TerminalSizeAware` | Kiểm tra phiên bản và kiểu trả về; 4.0.4 gọi `render(width)` |
-| Cột số bị lệch | Mặc định mọi ô căn trái | Dùng `CellMatchers.column()` và `SimpleHorizontalAligner.right` |
-| Bảng vượt chiều rộng terminal | Cột không giới hạn hoặc dùng `NoWrapSizeConstraints` | Dùng `AutoSizeConstraints`, fixed width và wrapper |
-| Nội dung dài bị cắt hoặc khó đọc | Wrapper không phù hợp với kiểu dữ liệu | Chọn wrapper khác hoặc rút gọn dữ liệu |
-| Hàng tiêu đề không phân biệt | Model không có hàng đầu tiên làm header hoặc chưa dùng header border | Thêm hàng tiêu đề và `addHeaderBorder()` |
-| Một cấu hình ảnh hưởng cả bảng | Dùng `CellMatchers.table()` | Chọn `column`, `row`, `at` hoặc `ofType` |
-| Thứ tự cột không đúng | Danh sách property không được khai báo rõ | Chỉ định `propertyNames` hoặc xây model theo thứ tự |
-| Ký tự viền hiển thị lỗi | Terminal/font không hỗ trợ Unicode box drawing | Chọn `BorderStyle.oldschool` |
-| Output quá lớn | Đưa toàn bộ kết quả truy vấn vào bảng | Phân trang hoặc giới hạn dữ liệu |
-| Map hiển thị không căn | Chưa dùng formatter/sizer cho key-value | Dùng `Tables.configureKeyValueRendering()` |
+| `TableBuilder` fails to compile | Imported package from another version | Use `org.springframework.shell.table` in 3.x or `org.springframework.shell.jline.tui.table` in 4.0.4 |
+| Command prints `Table` class name | Return value not handled as `TerminalSizeAware` | Check version and return type; in 4.0.4 call `render(width)` |
+| Numeric column looks misaligned | All cells default to left alignment | Use `CellMatchers.column()` and `SimpleHorizontalAligner.right` |
+| Table exceeds terminal width | Unconstrained column or `NoWrapSizeConstraints` | Use `AutoSizeConstraints`, fixed width, and a wrapper |
+| Long content is cut off or hard to read | Wrapper does not match the data shape | Pick a different wrapper or truncate data |
+| Header row looks identical to data | Model lacks a first header row or header border is missing | Add a header row and call `addHeaderBorder()` |
+| One rule affects the whole table | Used `CellMatchers.table()` | Target `column`, `row`, `at`, or `ofType` |
+| Column order is wrong | Property list not explicitly declared | Specify `propertyNames` or build the model in order |
+| Border characters render as garbage | Terminal/font lacks Unicode box-drawing support | Choose `BorderStyle.oldschool` |
+| Output is too large | Putting full query results into the table | Paginate or limit rows |
+| Map displays unaligned | Missing key-value formatter/sizer | Use `Tables.configureKeyValueRendering()` |
 
-## 16. Bài thực hành: bảng danh sách dự án
+## 16. Practice Exercise: Project List Table
 
-Tạo command `project list` hiển thị các dự án dưới dạng bảng.
+Build a `project list` command that displays projects in a table.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo model với các cột `ID`, `Project`, `Status`, `Tasks`.
-2. Dùng `TableModelBuilder` hoặc `BeanListTableModel`.
-3. Dùng `TableBuilder` với `addHeaderBorder(BorderStyle.oldschool)`.
-4. Căn phải cột `Tasks`.
-5. Giới hạn chiều rộng cột `Project`.
-6. Wrap nội dung dài theo ranh giới từ.
-7. Xử lý danh sách rỗng bằng thông báo phù hợp.
-8. Kiểm thử `table.render(80)`.
-9. Tạo phiên bản 3.1.x trả `Table` trực tiếp.
-10. Tạo phiên bản 4.0.4 dùng package mới và trả `table.render(width)`.
+1. Create a model with columns `ID`, `Project`, `Status`, `Tasks`.
+2. Use `TableModelBuilder` or `BeanListTableModel`.
+3. Use `TableBuilder` with `addHeaderBorder(BorderStyle.oldschool)`.
+4. Right-align the `Tasks` column.
+5. Constrain the `Project` column width.
+6. Wrap long content on word boundaries.
+7. Handle an empty list with a clear message.
+8. Test `table.render(80)`.
+9. Create a 3.1.x version returning `Table` directly.
+10. Create a 4.0.4 version using the new package and returning `table.render(width)`.
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 +------+------------------+----------+-------+
@@ -772,34 +772,34 @@ Kết quả mong đợi:
 +------+------------------+----------+-------+
 ~~~
 
-Có thể thay `oldschool` bằng `fancy_light` để so sánh giao diện trên terminal hỗ trợ Unicode.
+You can swap `oldschool` for `fancy_light` to compare appearance on Unicode-capable terminals.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Xác định chính xác phiên bản Spring Shell.
-- [ ] Dùng đúng package của `TableBuilder`, `TableModel` và `Table`.
-- [ ] Chọn mô hình dữ liệu phù hợp: `ArrayTableModel`, `TableModelBuilder` hoặc `BeanListTableModel`.
-- [ ] Đặt hàng tiêu đề rõ ràng.
-- [ ] Chọn `CellMatcher` đủ hẹp cho từng tùy biến.
-- [ ] Định dạng số, ngày tháng và null theo quy tắc nhất quán.
-- [ ] Chọn sizer và wrapper cho cột có nội dung dài.
-- [ ] Căn phải số và căn trái văn bản.
-- [ ] Chọn border tương thích terminal.
-- [ ] Giới hạn số bản ghi hiển thị.
-- [ ] Kiểm tra bảng ở chiều rộng terminal hẹp.
-- [ ] Spring Shell 3.x: tận dụng `TerminalSizeAware` khi trả `Table`.
-- [ ] Spring Shell 4.0.4: gọi `render(width)` và trả chuỗi.
-- [ ] Có unit test cho render và integration test cho command.
+- [ ] Verify the exact Spring Shell version.
+- [ ] Use the matching package for `TableBuilder`, `TableModel`, and `Table`.
+- [ ] Pick the right data model: `ArrayTableModel`, `TableModelBuilder`, or `BeanListTableModel`.
+- [ ] Define a clear header row.
+- [ ] Choose a sufficiently narrow `CellMatcher` for each customization.
+- [ ] Format numbers, dates, and nulls consistently.
+- [ ] Configure a sizer and wrapper for columns with long content.
+- [ ] Right-align numbers and left-align text.
+- [ ] Pick a terminal-compatible border style.
+- [ ] Limit the number of displayed records.
+- [ ] Test the table at narrow terminal widths.
+- [ ] Spring Shell 3.x: leverage `TerminalSizeAware` when returning `Table`.
+- [ ] Spring Shell 4.0.4: call `render(width)` and return a string.
+- [ ] Include unit tests for rendering and integration tests for the command.
 
-## 18. Kết luận
+## 18. Conclusion
 
-`TableModel` mô tả dữ liệu theo hàng và cột; `TableBuilder` kết hợp formatter, sizing, wrapper, aligner và border để tạo `Table`. `CellMatchers` giúp áp dụng cấu hình đúng vùng ô, còn `Table.render(width)` cho phép kiểm thử hoặc render với chiều rộng xác định.
+`TableModel` describes data by rows and columns; `TableBuilder` combines formatters, sizing, wrappers, aligners, and borders to produce a `Table`. `CellMatchers` lets you target specific cell regions, while `Table.render(width)` lets you test or render within a given width.
 
-Trong Spring Shell 3.1.x, các lớp bảng thuộc `org.springframework.shell.table`; `Table` triển khai `TerminalSizeAware`, nên command có thể trả bảng để result handler render theo terminal. Trong Spring Shell 4.0.4, các lớp bảng chuyển sang `org.springframework.shell.jline.tui.table`; `Table.render(width)` trả chuỗi, vì vậy command cần gọi render với chiều rộng phù hợp.
+In Spring Shell 3.1.x, table classes live in `org.springframework.shell.table`; `Table` implements `TerminalSizeAware`, so a command can return the table for the result handler to render to terminal size. In Spring Shell 4.0.4, table classes moved to `org.springframework.shell.jline.tui.table`; `Table.render(width)` returns a string, so commands call render with an appropriate width.
 
-Hãy kiểm tra package và hợp đồng kết quả theo đúng phiên bản dependency. Khi dữ liệu được chọn rõ ràng, cột có chiều rộng hợp lý và output được kiểm thử ở terminal thực tế, bảng sẽ giúp command dễ đọc mà vẫn hoạt động ổn định trong các môi trường CLI khác nhau.
+Always verify the package and return-type contract for your dependency version. When data is well chosen, column widths are sensible, and output is tested in real terminals, tables make commands easy to scan while remaining reliable across CLI environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1 API: `TableBuilder`](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/TableBuilder.html)
 - [Spring Shell 3.1 API: `Table`](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/Table.html)
@@ -827,4 +827,3 @@ Hãy kiểm tra package và hợp đồng kết quả theo đúng phiên bản d
 - [Spring Shell 4.0.4 API: `BorderStyle`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/BorderStyle.html)
 - [Spring Shell 4.0.4 API: `SimpleHorizontalAligner`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/SimpleHorizontalAligner.html)
 - [Spring Shell 4.0.4 API: `Tables`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Tables.html)
-

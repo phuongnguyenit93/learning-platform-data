@@ -1,65 +1,65 @@
-# OpenZipkin Brave và Zipkin
+# OpenZipkin Brave and Zipkin
 
-## 1. Bối cảnh: từ Observation đến trace có thể xem được
+## 1. Context: From Observation to Viewable Traces
 
-Một ứng dụng Spring Boot theo kiến trúc modular monolith có thể gồm các **application module** như `orders`, `inventory` và `payments`. Khi một yêu cầu đặt hàng đi qua nhiều module, logs cho biết từng dòng xử lý, metrics cho biết tần suất và thời lượng tổng hợp, còn **distributed tracing** giúp xem một lần xử lý cụ thể đã đi qua những bước nào.
+A modular monolith Spring Boot application may consist of **application modules** such as `orders`, `inventory`, and `payments`. When an order placement request passes through multiple modules, logs show individual processing lines, metrics show aggregate frequency and duration, and **distributed tracing** lets you inspect the exact steps a specific execution traversed.
 
-Trong hệ sinh thái Spring, Micrometer Observation cung cấp mô hình quan sát chung. Để biến những observation đó thành trace và gửi tới giao diện truy vấn, có thể dùng **OpenZipkin Brave** làm tracer implementation và **Zipkin** làm trace backend.
+In the Spring ecosystem, Micrometer Observation provides a common observability model. To turn those observations into traces and ship them to a query UI, you can use **OpenZipkin Brave** as the tracer implementation and **Zipkin** as the trace backend.
 
-Bài **“OpenZipkin Brave và Zipkin”** thuộc chương **Micrometer tracing** trong học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Học phần sử dụng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot thông qua module graph, Actuator, event metrics, tracing và context propagation.
+This lesson, **"OpenZipkin Brave and Zipkin,"** belongs to the **Micrometer tracing** chapter in the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The module uses Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application through the module graph, Actuator, event metrics, tracing, and context propagation.
 
-Sau bài học, bạn sẽ có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt Micrometer Tracing, Brave, Zipkin Reporter và Zipkin Server.
-2. Chọn dependency phù hợp với dòng Spring Boot đang sử dụng.
-3. Khởi chạy Zipkin cục bộ và cấu hình ứng dụng gửi spans tới backend.
-4. Hiểu trace, span, trace ID, parent span và propagation headers.
-5. Dùng observation của Spring Boot và Spring Modulith để tạo spans.
-6. Truyền trace context qua HTTP client và các module trong ứng dụng.
-7. Đọc trace, đối chiếu với logs và module graph, xử lý lỗi khi không thấy dữ liệu.
-8. Kiểm thử tracing mà không vô tình gửi dữ liệu từ test tới backend bên ngoài.
+1. Distinguish between Micrometer Tracing, Brave, Zipkin Reporter, and Zipkin Server.
+2. Select dependencies appropriate for the Spring Boot line in use.
+3. Run Zipkin locally and configure the application to send spans to the backend.
+4. Understand traces, spans, trace IDs, parent spans, and propagation headers.
+5. Use Spring Boot and Spring Modulith observations to create spans.
+6. Propagate trace context across HTTP clients and modules inside the application.
+7. Read traces, cross-check them with logs and the module graph, and troubleshoot missing data.
+8. Test tracing without accidentally sending test data to external backends.
 
-> **Phạm vi:** Ví dụ dùng các API và cấu hình Spring Boot 4.2 hiện hành, đồng thời nêu riêng dependency/property của Spring Boot 3.5 khi có khác biệt. Hãy dùng BOM tương thích với phiên bản dự án; các ví dụ output là minh họa, chưa phải dữ liệu từ ứng dụng đang chạy.
+> **Scope:** Examples use current Spring Boot 4.2 APIs and configurations, while explicitly noting Spring Boot 3.5 dependencies/properties where they differ. Use a BOM compatible with your project version; sample outputs are illustrative and not data from a running application.
 
-## 2. Bốn thành phần cần phân biệt
+## 2. Four Components to Distinguish
 
-### 2.1. Micrometer Tracing: API chung của ứng dụng
+### 2.1. Micrometer Tracing: The Application's Common API
 
-Micrometer Tracing cung cấp một facade để ứng dụng Spring làm việc với trace/span mà không phải viết logic nghiệp vụ phụ thuộc trực tiếp vào một tracer cụ thể.
+Micrometer Tracing provides a facade so Spring applications can work with traces/spans without coupling business logic directly to a specific tracer.
 
-Trong Spring Boot, Micrometer Tracing kết nối với Micrometer Observation. Một observation có thể được xử lý bởi nhiều handler; tracing handler tạo span và metrics handler có thể ghi timer/counter tương ứng.
+In Spring Boot, Micrometer Tracing integrates with Micrometer Observation. A single observation can be handled by multiple handlers; a tracing handler creates a span, while a metrics handler can record a corresponding timer/counter.
 
-Nhờ lớp facade này, mã nghiệp vụ có thể dùng các khái niệm chung như `ObservationRegistry`, `Observation` và `Tracer`, trong khi phần triển khai tracer được chọn qua dependency và auto-configuration.
+Through this facade layer, business code can use common concepts such as `ObservationRegistry`, `Observation`, and `Tracer`, while the tracer implementation is chosen via dependencies and auto-configuration.
 
-### 2.2. OpenZipkin Brave: tracer implementation
+### 2.2. OpenZipkin Brave: The Tracer Implementation
 
-**Brave** là thư viện tracing thuộc dự án OpenZipkin. Nó quản lý các khái niệm như trace, span, sampling, propagation và các thao tác tạo span.
+**Brave** is the tracing library from the OpenZipkin project. It manages concepts such as traces, spans, sampling, propagation, and span-creation operations.
 
-Trong ứng dụng Spring Boot sử dụng Micrometer Tracing, `micrometer-tracing-bridge-brave` là cầu nối giữa Micrometer Observation/Tracing API và Brave. Cầu nối này cho phép các observation được chuyển thành hoạt động tracing của Brave.
+In a Spring Boot application using Micrometer Tracing, `micrometer-tracing-bridge-brave` serves as the bridge between the Micrometer Observation/Tracing API and Brave. This bridge enables observations to be translated into Brave tracing operations.
 
-Brave là **bộ máy tạo và quản lý trace trong tiến trình ứng dụng**. Brave không phải giao diện web để xem trace.
+Brave is the **in-process engine that creates and manages traces**. Brave is not a web UI for viewing traces.
 
-### 2.3. Zipkin Reporter: vận chuyển spans
+### 2.3. Zipkin Reporter: Transporting Spans
 
-Sau khi một span kết thúc và được chọn để xuất, ứng dụng cần một thành phần gửi dữ liệu tới backend. Với Brave, `zipkin-reporter-brave` cung cấp tích hợp reporter để chuyển spans sang định dạng Zipkin và gửi chúng qua HTTP tới Zipkin Server.
+Once a span finishes and is selected for export, the application needs a component to ship the data to the backend. With Brave, `zipkin-reporter-brave` provides reporter integration to convert spans to Zipkin format and send them over HTTP to Zipkin Server.
 
-Reporter chịu trách nhiệm xuất dữ liệu; nó không phải nơi lưu trữ và tìm kiếm trace.
+The reporter is responsible for exporting data; it is not where traces are stored and searched.
 
-### 2.4. Zipkin Server: nhận, lưu và hiển thị traces
+### 2.4. Zipkin Server: Receiving, Storing, and Displaying Traces
 
-**Zipkin** là hệ thống thu thập và truy vấn distributed traces. Server nhận spans từ các ứng dụng, lưu chúng theo storage backend được cấu hình và cung cấp giao diện để tìm trace.
+**Zipkin** is a system for collecting and querying distributed traces. The server receives spans from applications, stores them in a configured storage backend, and provides a UI to search traces.
 
-Khi chạy quickstart cục bộ, các địa chỉ mặc định thường dùng là:
+When running the local quickstart, commonly used default addresses are:
 
-| Thành phần | Địa chỉ |
+| Component | Address |
 | --- | --- |
 | Zipkin Web UI | `http://localhost:9411` |
 | Zipkin v2 span ingestion API | `http://localhost:9411/api/v2/spans` |
-| Ứng dụng Spring Boot mẫu | `http://localhost:8080` |
+| Sample Spring Boot application | `http://localhost:8080` |
 
-Đây là các địa chỉ mặc định cho môi trường local. Trong staging/production, địa chỉ phụ thuộc mạng, DNS, TLS, proxy và cấu hình triển khai.
+These are default addresses for local environments. In staging/production, addresses depend on networking, DNS, TLS, proxies, and deployment configuration.
 
-### 2.5. Luồng dữ liệu tổng thể
+### 2.5. Overall Data Flow
 
 ```mermaid
 flowchart LR
@@ -71,24 +71,24 @@ flowchart LR
     SERVER --> UI["Zipkin UI / Query"]
 ```
 
-Mỗi thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-- Ứng dụng hoặc instrumentation tạo observation.
-- Micrometer Tracing bridge chuyển observation sang Brave.
-- Brave quản lý trace/span và sampling.
-- Reporter gửi spans đã chọn.
-- Zipkin Server nhận và lưu dữ liệu.
-- Zipkin UI cho phép tìm và phân tích trace.
+- The application or instrumentation creates an observation.
+- The Micrometer Tracing bridge passes the observation to Brave.
+- Brave manages trace/span state and sampling.
+- The reporter ships selected spans.
+- Zipkin Server receives and stores the data.
+- The Zipkin UI lets you search and analyze traces.
 
-Nếu thiếu một mắt xích, ứng dụng vẫn có thể chạy bình thường nhưng trace không xuất hiện ở giao diện.
+If any link is missing, the application may still run normally, but traces will not appear in the UI.
 
-## 3. Trace, span và propagation
+## 3. Trace, Span, and Propagation
 
-### 3.1. Trace là toàn bộ một lần xử lý
+### 3.1. A Trace Is an Entire Execution
 
-Một **trace** đại diện cho một hành trình xử lý có liên quan. Trace thường có một trace ID chung và gồm nhiều spans.
+A **trace** represents a related execution journey. A trace typically shares one trace ID and consists of multiple spans.
 
-Ví dụ một yêu cầu đặt hàng:
+Example of an order placement request:
 
 ```text
 Trace: POST /orders
@@ -100,36 +100,36 @@ traceId = 4bf92f3577b34da6a3ce929d0e0e4736
         └── Span: payments.authorize
 ```
 
-Các span có thể bắt đầu/kết thúc ở những thời điểm khác nhau nhưng liên kết bằng quan hệ parent-child. Một trace có thể đi qua nhiều tiến trình hoặc dịch vụ nếu context được truyền qua ranh giới giao tiếp.
+Spans can start and finish at different times while remaining linked by parent-child relationships. A trace can span multiple processes or services if context is propagated across communication boundaries.
 
-### 3.2. Span mô tả một thao tác
+### 3.2. A Span Describes an Operation
 
-Một **span** là một đoạn công việc có thời điểm bắt đầu, thời điểm kết thúc và metadata. Một span thường có:
+A **span** is a segment of work with a start time, end time, and metadata. A span typically contains:
 
-| Thành phần | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `traceId` | ID chung để nhóm spans trong cùng trace |
-| `spanId` | ID duy nhất của span |
-| `parentId` | ID span cha, nếu có |
-| `name` | Tên thao tác, ví dụ `inventory.reserve` |
-| `kind` | Vai trò của span như server/client/internal |
-| `timestamp` | Thời điểm bắt đầu |
-| `duration` | Thời lượng thực thi |
-| `tags/attributes` | Metadata như module, method, status |
-| `events` | Sự kiện gắn với vòng đời span, nếu có |
+| `traceId` | Shared ID grouping spans within the same trace |
+| `spanId` | Unique ID of the span |
+| `parentId` | Parent span ID, if any |
+| `name` | Operation name, e.g., `inventory.reserve` |
+| `kind` | Span role such as server/client/internal |
+| `timestamp` | Start timestamp |
+| `duration` | Execution duration |
+| `tags/attributes` | Metadata such as module, method, status |
+| `events` | Events attached to the span lifecycle, if any |
 
-Trong modular monolith, một span có thể đại diện cho thao tác đi vào module `inventory` dù các module cùng chạy trong một JVM. Span module-entry là tín hiệu logic về ranh giới ứng dụng; nó không có nghĩa module đã trở thành một microservice riêng.
+In a modular monolith, a span can represent entering the `inventory` module even though all modules run inside the same JVM. A module-entry span is a logical signal about an application boundary; it does not mean the module has become a separate microservice.
 
-### 3.3. Parent-child thể hiện quan hệ xử lý
+### 3.3. Parent–Child Relationships Express Processing Flow
 
-Một span con thường được tạo khi một thao tác đang nằm trong scope của span cha. Khi đó:
+A child span is typically created when an operation runs inside the scope of a parent span. In that case:
 
-- Trace ID của span con thường trùng trace ID span cha.
-- Parent ID của span con tham chiếu span cha.
-- Thời gian của span con thường nằm trong khoảng thời gian của span cha.
-- Có thể có nhiều span con song song nếu xử lý bất đồng bộ.
+- The child span's trace ID usually matches the parent span's trace ID.
+- The child span's parent ID references the parent span.
+- The child span's time window usually falls within the parent span's time window.
+- Multiple child spans can run concurrently under asynchronous processing.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
@@ -138,32 +138,32 @@ flowchart TD
     B --> D["payments.authorize"]
 ```
 
-Sơ đồ chỉ minh họa cấu trúc. Thực tế thứ tự và parent-child phụ thuộc cách ứng dụng gọi service, executor, transaction và cơ chế propagation.
+The diagram only illustrates structure. Actual ordering and parent-child relationships depend on how the application invokes services, executors, transactions, and propagation mechanisms.
 
-### 3.4. Propagation là cách truyền ngữ cảnh qua mạng
+### 3.4. Propagation Is How Context Travels Over the Network
 
-Khi ứng dụng gọi một dịch vụ khác, trace context phải được truyền trong request headers. Dịch vụ nhận đọc context để tạo span con thuộc trace ban đầu.
+When an application calls another service, the trace context must be transmitted in request headers. The receiving service reads the context to create child spans belonging to the original trace.
 
-Hai định dạng phổ biến:
+Two common formats:
 
-- **W3C Trace Context:** thường dùng header `traceparent` và có thể có `tracestate`.
-- **B3:** định dạng do hệ sinh thái Zipkin phổ biến; có thể truyền bằng một header `b3` hoặc các header riêng như `X-B3-TraceId`, `X-B3-SpanId`, `X-B3-Sampled`.
+- **W3C Trace Context:** typically uses the `traceparent` header and optionally `tracestate`.
+- **B3:** a format popularized by the Zipkin ecosystem; can be transmitted as a single `b3` header or separate headers such as `X-B3-TraceId`, `X-B3-SpanId`, and `X-B3-Sampled`.
 
-Một request không có context hợp lệ có thể bắt đầu trace mới. Nếu hai dịch vụ không thống nhất định dạng consume/produce, trace có thể bị tách thành nhiều trace riêng.
+A request without valid context may start a new trace. If two services do not agree on consume/produce formats, the trace can split into separate traces.
 
-### 3.5. Baggage khác span tags
+### 3.5. Baggage Differs from Span Tags
 
-**Baggage** là các cặp key-value có thể truyền qua ranh giới dịch vụ để mang ngữ cảnh như tenant hoặc một mã phân loại phù hợp. Baggage không đồng nghĩa với trace ID hay span ID.
+**Baggage** consists of key-value pairs that can travel across service boundaries to carry context such as tenant or an appropriate classification code. Baggage is not the same as a trace ID or span ID.
 
-Không nên đưa dữ liệu nhạy cảm như access token, email, số thẻ hoặc payload cá nhân vào baggage. Nếu baggage được đưa thành span tags hoặc log MDC, dữ liệu sẽ xuất hiện rộng hơn trong hệ thống observability.
+You should not put sensitive data such as access tokens, emails, card numbers, or personal payloads into baggage. If baggage is copied into span tags or log MDC, that data will appear more broadly across observability systems.
 
-## 4. Chọn dependency theo phiên bản Spring Boot
+## 4. Choosing Dependencies by Spring Boot Version
 
-Cách khai báo Brave + Zipkin thay đổi theo dòng Spring Boot. Không trộn hai phương án bên dưới trong cùng một ứng dụng.
+How Brave + Zipkin are declared changes across Spring Boot lines. Do not mix the two options below in the same application.
 
-### 4.1. Spring Boot 4.2: dùng starter Zipkin
+### 4.1. Spring Boot 4.2: Using the Zipkin Starter
 
-Tài liệu Spring Boot 4.2 hiện hành cung cấp starter tích hợp OpenZipkin Brave với Zipkin:
+Current Spring Boot 4.2 documentation provides an integrated starter for OpenZipkin Brave and Zipkin:
 
 ```groovy
 dependencies {
@@ -171,11 +171,11 @@ dependencies {
 }
 ```
 
-Starter giúp đưa các thành phần tracing Brave/Zipkin và auto-configuration tương ứng vào classpath. Dự án vẫn cần dependency management của Spring Boot để quản lý phiên bản đồng bộ.
+The starter brings the Brave/Zipkin tracing components and matching auto-configuration onto the classpath. The project still relies on Spring Boot's dependency management to keep versions aligned.
 
-### 4.2. Spring Boot 3.5: khai báo bridge và reporter
+### 4.2. Spring Boot 3.5: Declaring Bridge and Reporter
 
-Với Spring Boot 3.5, tài liệu chính thức hướng dẫn khai báo các dependency:
+For Spring Boot 3.5, official documentation instructs declaring these dependencies:
 
 ```groovy
 dependencies {
@@ -186,66 +186,66 @@ dependencies {
 }
 ```
 
-- `spring-boot-starter-actuator` cung cấp nền tảng Actuator/Observation và auto-configuration cần thiết.
-- `micrometer-tracing-bridge-brave` kết nối Micrometer với Brave.
-- `zipkin-reporter-brave` gửi spans tới Zipkin.
+- `spring-boot-starter-actuator` provides the required Actuator/Observation foundation and auto-configuration.
+- `micrometer-tracing-bridge-brave` connects Micrometer to Brave.
+- `zipkin-reporter-brave` sends spans to Zipkin.
 
-Nếu ứng dụng không sử dụng Spring MVC hoặc Spring WebFlux, tài liệu Spring Boot 3.5 còn lưu ý cần bổ sung sender thích hợp, ví dụ `io.zipkin.reporter2:zipkin-sender-urlconnection`, theo cấu hình transport của dự án.
+If the application does not use Spring MVC or Spring WebFlux, Spring Boot 3.5 documentation also notes adding an appropriate sender, such as `io.zipkin.reporter2:zipkin-sender-urlconnection`, depending on your project's transport configuration.
 
-### 4.3. Bảng lựa chọn
+### 4.3. Selection Table
 
-| Spring Boot | Dependency chính | Ghi chú |
+| Spring Boot | Primary Dependencies | Notes |
 | --- | --- | --- |
-| 4.2 | `org.springframework.boot:spring-boot-starter-zipkin` | Starter Brave + Zipkin theo cách tổ chức Boot 4 |
-| 3.5 | `spring-boot-starter-actuator` + `micrometer-tracing-bridge-brave` + `zipkin-reporter-brave` | Khai báo rõ bridge và reporter |
-| 3.4 trở xuống | Theo tài liệu đúng minor version | Không sao chép dependency hoặc property từ Boot 4 một cách máy móc |
+| 4.2 | `org.springframework.boot:spring-boot-starter-zipkin` | Brave + Zipkin starter per Boot 4 organization |
+| 3.5 | `spring-boot-starter-actuator` + `micrometer-tracing-bridge-brave` + `zipkin-reporter-brave` | Explicit bridge and reporter declaration |
+| 3.4 and earlier | Follow the exact minor version docs | Do not blindly copy dependencies or properties from Boot 4 |
 
-**Chỉ chọn một tracer implementation** cho cấu hình này. Không đồng thời thêm bridge Brave và bridge OpenTelemetry nếu ứng dụng không có kiến trúc chủ ý hỗ trợ nhiều tracer; các auto-configuration có thể cạnh tranh hoặc tạo cấu hình khó chẩn đoán.
+**Choose only one tracer implementation** for this setup. Do not simultaneously add both the Brave bridge and the OpenTelemetry bridge unless the application intentionally supports multiple tracers; auto-configurations can compete or produce hard-to-diagnose setups.
 
-Nếu ứng dụng đã dùng `spring-modulith-starter-insight`, starter này cung cấp phần quan sát module của Spring Modulith; nó không thay thế việc chọn tracer bridge và Zipkin exporter tương thích với Spring Boot.
+If the application already uses `spring-modulith-starter-insight`, that starter provides Spring Modulith's module observability; it does not replace choosing a tracer bridge and Zipkin exporter compatible with Spring Boot.
 
-## 5. Chạy Zipkin Server cục bộ
+## 5. Running Zipkin Server Locally
 
-### 5.1. Dùng Docker
+### 5.1. Using Docker
 
-Cách nhanh để chạy Zipkin phục vụ học tập là dùng image chính thức:
+A quick way to run Zipkin for learning is using the official image:
 
 ```bash
 docker run -d --name zipkin -p 9411:9411 openzipkin/zipkin
 ```
 
-Sau khi container chạy, mở:
+Once the container is running, open:
 
 ```text
 http://localhost:9411
 ```
 
-Trang UI cho phép truy vấn traces đã nhận.
+The UI page lets you query received traces.
 
-### 5.2. Kiểm tra server sẵn sàng
+### 5.2. Checking Server Readiness
 
-Trước khi khởi động ứng dụng, kiểm tra UI hoặc endpoint health/diagnostic theo bản Zipkin đang dùng. Nếu cổng 9411 đã được một tiến trình khác sử dụng, cần đổi port mapping và cập nhật endpoint trong Spring Boot.
+Before starting the application, check the UI or health/diagnostic endpoint for the Zipkin version in use. If port 9411 is already used by another process, change the port mapping and update the endpoint in Spring Boot.
 
-Không nhầm **UI URL** với **ingestion API URL**. Ứng dụng gửi spans tới `/api/v2/spans`, còn người dùng mở UI ở root path.
+Do not confuse the **UI URL** with the **ingestion API URL**. The application sends spans to `/api/v2/spans`, while users open the UI at the root path.
 
-### 5.3. Dừng môi trường học tập
+### 5.3. Stopping the Learning Environment
 
 ```bash
 docker stop zipkin
 docker rm zipkin
 ```
 
-Các lệnh trên chỉ dành cho container có tên `zipkin` được tạo từ ví dụ. Không dùng tên container đang thuộc môi trường khác.
+These commands apply only to the container named `zipkin` created from the example. Do not use container names belonging to other environments.
 
-### 5.4. Quickstart không phải cấu hình lưu trữ production
+### 5.4. Quickstart Is Not a Production Storage Configuration
 
-Zipkin quickstart phù hợp để học và thử nghiệm. Production cần quyết định storage backend, retention, khả năng mở rộng, xác thực, TLS, backup và giám sát chính Zipkin. Không coi container quickstart với cấu hình mặc định là một nền tảng lưu trace lâu dài đã sẵn sàng.
+The Zipkin quickstart is suited for learning and experimentation. Production requires decisions around storage backends, retention, scalability, authentication, TLS, backups, and monitoring Zipkin itself. Do not treat a quickstart container with default configuration as a production-ready long-term trace store.
 
-## 6. Cấu hình Spring Boot gửi trace tới Zipkin
+## 6. Configuring Spring Boot to Send Traces to Zipkin
 
-### 6.1. Cấu hình cơ bản cho Spring Boot 4.2
+### 6.1. Basic Configuration for Spring Boot 4.2
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -263,18 +263,18 @@ management:
         read-timeout: 10s
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `spring.application.name` giúp nhận diện service trong trace backend.
-- `management.tracing.sampling.probability` quyết định xác suất một trace được chọn để xuất.
-- `management.tracing.export.zipkin.endpoint` là endpoint nhận spans của Zipkin.
-- Timeout kiểm soát thời gian kết nối và chờ phản hồi từ backend.
+- `spring.application.name` identifies the service in the trace backend.
+- `management.tracing.sampling.probability` determines the probability a trace is selected for export.
+- `management.tracing.export.zipkin.endpoint` is Zipkin's span ingestion endpoint.
+- Timeouts control connection and response wait times from the backend.
 
-Theo tài liệu Spring Boot 4.2, xác suất sampling mặc định là `0.1` (10%). Đặt `1.0` trong ví dụ giúp dễ quan sát mọi request trong môi trường học tập; không nên mặc định xuất 100% traces ở hệ thống production có lưu lượng lớn.
+Per Spring Boot 4.2 documentation, the default sampling probability is `0.1` (10%). Setting `1.0` in the example makes it easy to observe every request in a learning environment; you should not default to exporting 100% of traces in high-traffic production systems.
 
-### 6.2. Property namespace của Spring Boot 3.5
+### 6.2. Spring Boot 3.5 Property Namespace
 
-Với Spring Boot 3.5, cấu hình Zipkin dùng namespace `management.zipkin.tracing.*`:
+With Spring Boot 3.5, Zipkin configuration uses the `management.zipkin.tracing.*` namespace:
 
 ```yaml
 spring:
@@ -290,24 +290,24 @@ management:
       endpoint: http://localhost:9411/api/v2/spans
 ```
 
-**Đừng trộn** `management.tracing.export.zipkin.endpoint` của Boot 4.2 với `management.zipkin.tracing.endpoint` của Boot 3.5 trong cùng một cấu hình mà không xác minh phiên bản. Nếu property không được bind, ứng dụng có thể khởi động bình thường nhưng reporter vẫn gửi đến endpoint mặc định hoặc không gửi theo ý muốn.
+**Do not mix** Boot 4.2's `management.tracing.export.zipkin.endpoint` with Boot 3.5's `management.zipkin.tracing.endpoint` in the same configuration without verifying the version. If the property fails to bind, the application may start normally while the reporter sends to the default endpoint or fails to send as intended.
 
-### 6.3. Sampling trong môi trường phát triển và production
+### 6.3. Sampling in Development and Production Environments
 
-Sampling kiểm soát tỷ lệ trace được lưu/xuất. Ví dụ:
+Sampling controls the rate of traces stored/exported. Examples:
 
-| Probability | Ý nghĩa | Trường hợp phù hợp |
+| Probability | Meaning | Suitable Use Case |
 | ---: | --- | --- |
-| `0.0` | Không chọn trace nào | Tắt export trong môi trường không cần tracing |
-| `0.1` | Chọn khoảng 10% trace | Mặc định Spring Boot |
-| `0.25` | Chọn khoảng 25% trace | Kiểm tra tải vừa phải |
-| `1.0` | Chọn mọi trace | Local/staging có lưu lượng nhỏ hoặc điều tra ngắn hạn |
+| `0.0` | Select no traces | Disable export in environments not needing tracing |
+| `0.1` | Select roughly 10% of traces | Spring Boot default |
+| `0.25` | Select roughly 25% of traces | Moderate load testing |
+| `1.0` | Select all traces | Low-traffic local/staging or short-term investigation |
 
-Sampling không làm thay đổi logic nghiệp vụ. Tuy nhiên, khi xác suất nhỏ hơn 1.0, **không thấy một trace không có nghĩa request chưa chạy**. Dùng metrics và logs để đối chiếu với traces được lấy mẫu.
+Sampling does not alter business logic. However, when probability is less than 1.0, **not seeing a trace does not mean the request did not run**. Use metrics and logs alongside sampled traces.
 
-### 6.4. Tên service và phân biệt môi trường
+### 6.4. Service Names and Environment Separation
 
-Dùng service name có ý nghĩa và ổn định, ví dụ:
+Use a meaningful, stable service name, for example:
 
 ```yaml
 spring:
@@ -315,15 +315,15 @@ spring:
     name: shop-order-service
 ```
 
-Nếu nhiều môi trường dùng cùng Zipkin backend, cần phân biệt môi trường qua metadata/resource hoặc cách tổ chức backend phù hợp. Tránh đưa ID người dùng hoặc ID request vào service name vì nó không phải nhãn phân loại cho từng giao dịch.
+If multiple environments share the same Zipkin backend, separate environments using metadata/resources or an appropriate backend organization scheme. Avoid putting user IDs or request IDs into the service name, as it is not a per-transaction label.
 
-## 7. Tích hợp Micrometer Observation với Brave
+## 7. Integrating Micrometer Observation with Brave
 
-### 7.1. Observation handler tạo span
+### 7.1. Observation Handlers Create Spans
 
-Spring Boot tự động đăng ký `TracingAwareMeterObservationHandler` trên `ObservationRegistry` khi tracing được cấu hình. Handler này chuyển các observation đã hoàn tất thành spans thông qua tracer đang được chọn.
+Spring Boot automatically registers `TracingAwareMeterObservationHandler` on `ObservationRegistry` when tracing is configured. This handler converts completed observations into spans via the selected tracer.
 
-Luồng xử lý:
+Processing flow:
 
 ```mermaid
 flowchart TD
@@ -335,11 +335,11 @@ flowchart TD
     ZIP --> SERVER["Zipkin Server"]
 ```
 
-Không cần tự tạo Brave span cho mọi method nếu Spring Boot hoặc Spring Modulith đã instrument điểm đó. Việc instrument thủ công trùng với auto instrumentation có thể tạo spans lồng nhau không cần thiết.
+You do not need to manually create a Brave span for every method if Spring Boot or Spring Modulith already instruments that point. Manual instrumentation overlapping with auto-instrumentation can produce unnecessary nested spans.
 
-### 7.2. Tạo custom observation
+### 7.2. Creating Custom Observations
 
-Nếu cần quan sát một thao tác nghiệp vụ riêng, inject `ObservationRegistry`:
+When you need to observe a dedicated business operation, inject `ObservationRegistry`:
 
 ```java
 package com.example.shop.orders;
@@ -368,37 +368,37 @@ public class OrderConfirmationService {
     }
 
     private void performConfirmation() {
-        // Logic nghiệp vụ xác nhận đơn hàng.
+        // Order confirmation business logic.
     }
 }
 ```
 
-Tên observation `orders.confirm` và các low-cardinality values được định nghĩa bởi ứng dụng. Khi tracing handler hoạt động, observation có thể trở thành span và được xuất sang Zipkin.
+The observation name `orders.confirm` and low-cardinality values are defined by the application. When the tracing handler is active, the observation can become a span and be exported to Zipkin.
 
-Một observation cũng có thể tạo metric thông qua metrics handler. Nếu mục tiêu là **chỉ tạo span mà không tạo metric**, tài liệu Spring Boot hướng dẫn sử dụng API cấp thấp `Tracer` của Micrometer Tracing thay vì Observation.
+An observation can also produce a metric via a metrics handler. If the goal is **only to create a span without creating a metric**, Spring Boot documentation advises using Micrometer Tracing's lower-level `Tracer` API instead of Observation.
 
-### 7.3. Tránh high-cardinality values
+### 7.3. Avoiding High-Cardinality Values
 
-Không gắn các giá trị thay đổi theo từng request vào low-cardinality tags:
+Do not attach per-request varying values to low-cardinality tags:
 
 ```java
-// Tốt: tập giá trị hữu hạn
+// Good: finite set of values
 .lowCardinalityKeyValue("module", "orders")
 .lowCardinalityKeyValue("operation", "confirm")
 
-// Không nên đưa các ID duy nhất vào metric tags
+// Avoid putting unique IDs into metric tags
 // .lowCardinalityKeyValue("orderId", orderId.toString())
 ```
 
-Nếu cần tra một đơn cụ thể, dùng trace ID/log correlation hoặc metadata phù hợp trong trace theo chính sách dữ liệu. Không biến order ID, email, token hay thông tin thanh toán thành metric tags.
+If you need to look up a specific order, use trace ID/log correlation or appropriate metadata in traces under your data policy. Do not turn order IDs, emails, tokens, or payment details into metric tags.
 
-## 8. Brave và Zipkin trong ứng dụng Spring Modulith
+## 8. Brave and Zipkin in a Spring Modulith Application
 
-### 8.1. Module-entry spans
+### 8.1. Module-Entry Spans
 
-Spring Modulith Observability có thể instrument các Spring component thuộc **API được công bố của application module**. Khi lời gọi đi qua điểm được hỗ trợ, một module-entry observation/span có thể được tạo.
+Spring Modulith Observability can instrument Spring components belonging to an **application module's published API**. When a call passes through a supported entry point, a module-entry observation/span can be created.
 
-Ví dụ ứng dụng có ba module:
+Example application with three modules:
 
 ```text
 com.example.shop
@@ -411,43 +411,43 @@ com.example.shop
     └── PaymentManagement.java
 ```
 
-Khi `orders` gọi API của `inventory`, trace có thể có span cho bước đi vào module inventory. Nếu `payments` lắng nghe event của `orders`, span listener có thể được ghi nhận tùy cơ chế event listener và điểm instrumentation được hỗ trợ.
+When `orders` calls the `inventory` API, the trace can include a span for entering the inventory module. If `payments` listens to an event from `orders`, a listener span can be recorded depending on the event listener mechanism and supported instrumentation points.
 
-### 8.2. Metadata module trên span
+### 8.2. Module Metadata on Spans
 
-Module-entry spans của Spring Modulith có thể mang các metadata như:
+Spring Modulith module-entry spans can carry metadata such as:
 
-| Key | Ý nghĩa |
+| Key | Meaning |
 | --- | --- |
-| `module.identifier` | Technical identifier của application module |
-| `module.name` | Tên hiển thị module |
-| `module.invocation-type` | Loại tương tác, ví dụ bean hoặc event listener |
-| `module.method` | Phương thức được gọi |
+| `module.identifier` | Technical identifier of the application module |
+| `module.name` | Module display name |
+| `module.invocation-type` | Interaction type, e.g., bean or event listener |
+| `module.method` | Method invoked |
 
-Những tags này giúp đối chiếu trace với module graph được tạo từ mã nguồn hoặc endpoint `/actuator/modulith`.
+These tags help correlate traces with the module graph generated from source code or the `/actuator/modulith` endpoint.
 
-### 8.3. Module graph không phải trace
+### 8.3. The Module Graph Is Not a Trace
 
-Hai nguồn trả lời hai câu hỏi khác nhau:
+The two sources answer different questions:
 
-- **Module graph:** Module nào phụ thuộc module nào theo cấu trúc mã nguồn?
-- **Trace:** Một lần xử lý cụ thể đã đi qua những thao tác nào, thứ tự và thời lượng ra sao?
+- **Module graph:** Which module depends on which module according to source structure?
+- **Trace:** Which operations did a specific execution traverse, in what order, and with what duration?
 
-Ví dụ `payments → orders` có thể là dependency do listener của payments tham chiếu event type từ orders. Trong luồng runtime, event được phát từ orders rồi listener payments xử lý. Chiều dependency trong module graph không phải là sơ đồ thời gian của trace.
+For example, `payments → orders` may appear as a dependency because a payments listener references an event type from orders. At runtime, the event is published by orders and then handled by the payments listener. Dependency direction in the module graph is not a timeline diagram of a trace.
 
-### 8.4. Event metrics không phải spans
+### 8.4. Event Metrics Are Not Spans
 
-Spring Modulith còn có event publication counters như `module.events.published` và counter riêng cho từng event type. Counter ghi nhận số lần công bố event; spans ghi nhận hoạt động được instrument và thời lượng của thao tác.
+Spring Modulith also exposes event publication counters such as `module.events.published` and per-event-type counters. Counters record how many times an event was published; spans record instrumented execution and operation duration.
 
-Một counter tăng không chứng minh listener đã xử lý thành công. Muốn biết listener chạy ra sao, xem trace, logs, trạng thái event publication hoặc kết quả nghiệp vụ phù hợp.
+An incremented counter does not prove a listener succeeded. To know how a listener behaved, inspect traces, logs, event publication state, or appropriate business outcomes.
 
-## 9. Truyền trace qua HTTP
+## 9. Propagating Traces Over HTTP
 
-### 9.1. Dùng HTTP client builder do Spring Boot cấu hình
+### 9.1. Using Spring Boot Auto-Configured HTTP Client Builders
 
-Để tự động thêm propagation headers, hãy dùng builder được Spring Boot auto-configure.
+To automatically add propagation headers, use builders auto-configured by Spring Boot.
 
-Ví dụ với `RestClient`:
+Example with `RestClient`:
 
 ```java
 package com.example.shop.orders;
@@ -468,9 +468,9 @@ class InventoryClientConfiguration {
 }
 ```
 
-Khi builder được Spring Boot cấu hình tracing, client observation có thể tạo client span và chèn trace context vào request headers. Service nhận có thể tiếp tục trace nếu nó hỗ trợ propagation format tương ứng.
+When the builder is configured with tracing by Spring Boot, client observations can create client spans and inject trace context into request headers. The receiving service can continue the trace if it supports a matching propagation format.
 
-Với `WebClient`, cũng dùng `WebClient.Builder` được inject từ Spring:
+With `WebClient`, likewise use the `WebClient.Builder` injected from Spring:
 
 ```java
 @Bean
@@ -481,43 +481,43 @@ WebClient inventoryWebClient(WebClient.Builder builder) {
 }
 ```
 
-### 9.2. Vì sao tự tạo client có thể làm trace bị đứt?
+### 9.2. Why Constructing Clients Manually Can Break Traces
 
-Nếu dùng `RestClient.create(...)`, `new RestClient` theo cách tự khởi tạo hoặc `WebClient.create(...)` thay vì builder do Boot cấu hình, automatic trace propagation có thể không hoạt động.
+If you use `RestClient.create(...)`, manually instantiate `new RestClient`, or use `WebClient.create(...)` instead of a Boot-configured builder, automatic trace propagation may not work.
 
-Khi đó:
+When that happens:
 
-- Service gọi vẫn chạy bình thường.
-- Zipkin có thể hiển thị một trace riêng ở dịch vụ đích hoặc không có client span như mong đợi.
-- Trace ID không tiếp tục qua HTTP request.
-- Logs hai bên không có cùng correlation ID.
+- Service calls still succeed functionally.
+- Zipkin may display a separate trace at the target service or miss the expected client span.
+- The trace ID does not continue across the HTTP request.
+- Logs on the two sides do not share the same correlation ID.
 
-Khi cần tùy biến HTTP client, hãy tùy biến builder do Boot cung cấp để giữ instrumentation.
+When you need to customize an HTTP client, customize the Boot-provided builder so instrumentation stays intact.
 
-### 9.3. Kiểm tra propagation headers
+### 9.3. Inspecting Propagation Headers
 
-Với W3C Trace Context, request thường mang header:
+With W3C Trace Context, requests typically carry the header:
 
 ```text
 traceparent: 00-<trace-id>-<parent-span-id>-01
 ```
 
-Với B3, có thể dùng header đơn `b3` hoặc các header nhiều trường `X-B3-TraceId`, `X-B3-SpanId`, `X-B3-Sampled`.
+With B3, either a single `b3` header or multi-header fields `X-B3-TraceId`, `X-B3-SpanId`, and `X-B3-Sampled` may be used.
 
-Không nên log toàn bộ request headers trong production chỉ để kiểm tra trace. Có thể dùng test client, log chẩn đoán có giới hạn hoặc trace backend để xác nhận.
+Do not log all request headers in production just to verify tracing. You can use test clients, bounded diagnostic logs, or the trace backend for confirmation.
 
-## 10. Chọn propagation format và dùng baggage
+## 10. Choosing a Propagation Format and Using Baggage
 
-### 10.1. W3C và B3
+### 10.1. W3C and B3
 
-Spring Boot hỗ trợ các kiểu propagation như W3C, B3 và B3_MULTI. Trong Spring Boot 4.2, các property chi tiết gồm:
+Spring Boot supports propagation types such as W3C, B3, and B3_MULTI. In Spring Boot 4.2, detailed properties include:
 
-- `management.tracing.propagation.produce`: định dạng được ứng dụng tạo ra.
-- `management.tracing.propagation.consume`: định dạng được ứng dụng chấp nhận khi nhận request.
+- `management.tracing.propagation.produce`: the format produced by the application.
+- `management.tracing.propagation.consume`: the formats accepted when receiving requests.
 
-Mặc định của Spring Boot 4.2 là produce W3C, consume W3C, B3 và B3_MULTI. Đây là cấu hình giúp một ứng dụng nhận được trace context từ nhiều hệ thống khác nhau trong khi phát ra định dạng chuẩn.
+Spring Boot 4.2 defaults to producing W3C and consuming W3C, B3, and B3_MULTI. This configuration allows an application to accept trace contexts from diverse systems while emitting the standard format.
 
-Nếu tổ chức cần B3 làm định dạng gửi ra:
+If your organization requires B3 as the outbound format:
 
 ```yaml
 management:
@@ -531,13 +531,13 @@ management:
         - W3C
 ```
 
-Cấu hình phải thống nhất với các dịch vụ lân cận và phiên bản Spring Boot. Không thay đổi propagation type chỉ để làm trace hiển thị đẹp hơn; thay đổi này ảnh hưởng khả năng liên kết trace giữa các dịch vụ.
+Configuration must align with neighboring services and your Spring Boot version. Do not change propagation types merely to make traces look prettier; this affects trace linkage across services.
 
-### 10.2. Baggage với B3
+### 10.2. Baggage with B3
 
-Theo tài liệu Spring Boot, baggage không tự động được truyền qua mạng với B3 như cách W3C xử lý baggage. Nếu cần truyền các trường baggage từ xa, cấu hình `management.tracing.baggage.remote-fields`.
+According to Spring Boot documentation, baggage is not automatically propagated over the network with B3 the way W3C handles baggage. If you need to propagate baggage fields remotely, configure `management.tracing.baggage.remote-fields`.
 
-Ví dụ:
+Example:
 
 ```yaml
 management:
@@ -550,29 +550,29 @@ management:
           - tenant-id
 ```
 
-Cấu hình trên minh họa một field có thể được truyền qua mạng và đưa vào logging context. Chỉ chọn các field thật sự cần thiết, có giá trị giới hạn và không chứa bí mật/PII.
+The configuration above illustrates one field that can be propagated over the network and added to logging context. Select only truly necessary fields with bounded values and no secrets/PII.
 
-### 10.3. Baggage tags và cardinality
+### 10.3. Baggage Tags and Cardinality
 
-Có thể cấu hình baggage fields thành span tags bằng `management.tracing.baggage.tag-fields`. Tuy nhiên, một field được thêm vào span không có nghĩa nó nên được dùng làm metric tag.
+You can configure baggage fields to be added as span tags using `management.tracing.baggage.tag-fields`. However, adding a field to a span does not mean it should be used as a metric tag.
 
-Không đưa `orderId`, `userEmail`, access token hoặc dữ liệu nhạy cảm vào baggage. Baggage có thể lan qua nhiều dịch vụ và xuất hiện trong log/span; cần kiểm soát danh sách allowlist và quyền truy cập backend.
+Do not put `orderId`, `userEmail`, access tokens, or sensitive data into baggage. Baggage can spread across many services and appear in logs/spans; maintain strict allowlists and backend access controls.
 
-## 11. Correlation ID trong logs
+## 11. Correlation IDs in Logs
 
-### 11.1. Liên kết logs với trace
+### 11.1. Linking Logs with Traces
 
-Khi dùng Micrometer Tracing, Spring Boot tích hợp trace ID và span ID vào MDC. Log có thể hiển thị một correlation ID dạng:
+When using Micrometer Tracing, Spring Boot integrates trace ID and span ID into MDC. Logs can display a correlation ID such as:
 
 ```text
 [traceId-spanId] INFO ... OrderManagement - Order confirmed
 ```
 
-Nhờ đó, từ một dòng log có thể tìm trace tương ứng trong Zipkin. Một trace gồm nhiều spans nên span ID có thể thay đổi theo từng bước, trong khi trace ID giữ vai trò liên kết chung.
+This lets you jump from a log line to the corresponding trace in Zipkin. Because a trace has multiple spans, the span ID can change at each step while the trace ID acts as the shared link.
 
-### 11.2. Cấu hình correlation pattern
+### 11.2. Configuring the Correlation Pattern
 
-Có thể cấu hình Logback correlation pattern:
+You can configure the Logback correlation pattern:
 
 ```yaml
 logging:
@@ -580,47 +580,47 @@ logging:
     correlation: "[%X{traceId:-},%X{spanId:-}] "
 ```
 
-Ví dụ hiển thị trace ID và span ID. Tên MDC mặc định là `traceId` và `spanId`; nếu tùy chỉnh MDC keys thì correlation pattern phải tham chiếu đúng key.
+This example displays trace ID and span ID. Default MDC keys are `traceId` and `spanId`; if you customize MDC keys, the correlation pattern must reference the exact keys.
 
-### 11.3. Lưu ý riêng với Brave
+### 11.3. Special Note for Brave
 
-Tài liệu Spring Boot hiện hành lưu ý với Brave, MDC key names được áp dụng khi baggage được bật. Nếu đặt `management.tracing.baggage.enabled=false`, Brave không ghi trace/span IDs vào MDC theo cách mặc định đó; correlation ID trong log có thể không còn hoạt động.
+Current Spring Boot documentation notes that with Brave, MDC key names are applied when baggage is enabled. If you set `management.tracing.baggage.enabled=false`, Brave will not populate trace/span IDs into MDC in that default manner, and log correlation IDs may stop working.
 
-Khi logs không có ID, kiểm tra MDC configuration và baggage setting trước khi kết luận tracing bridge không tạo span.
+When logs lack IDs, check MDC configuration and baggage settings before concluding the tracing bridge failed to create spans.
 
-## 12. Sampling và giới hạn dữ liệu trace
+## 12. Sampling and Limiting Trace Data
 
-### 12.1. Sampling mặc định 10%
+### 12.1. Default 10% Sampling
 
-Spring Boot mặc định chỉ sample khoảng 10% request để tránh làm backend bị quá tải. Vì vậy, khi gửi 10 request trong môi trường mặc định, không đảm bảo Zipkin hiển thị đủ 10 traces.
+Spring Boot defaults to sampling roughly 10% of requests to avoid overloading the backend. Thus, when sending 10 requests under default settings, Zipkin is not guaranteed to show all 10 traces.
 
-Trong local hoặc một bài kiểm thử ngắn, có thể đặt probability là 1.0 để mọi trace được chọn. Trong production, chọn sampling phù hợp lưu lượng, chi phí và yêu cầu điều tra.
+Locally or during short tests, you can set probability to 1.0 so every trace is selected. In production, choose a sampling rate suited to traffic, cost, and investigation needs.
 
-### 12.2. Trace không phải log đầy đủ
+### 12.2. Traces Are Not Full Logs
 
-Tracing giúp quan sát cấu trúc và thời lượng của một luồng, nhưng không nên ghi mọi dữ liệu nghiệp vụ vào span. Giữ metadata gọn và có ý nghĩa:
+Tracing helps observe structure and duration of a flow, not record every piece of business data in spans. Keep metadata concise and meaningful:
 
-- Dùng tên span phản ánh operation ổn định.
-- Dùng low-cardinality attributes cho phân loại module/operation.
-- Chỉ thêm high-cardinality attributes khi thực sự cần điều tra và được phép.
-- Không ghi password, token, payment data, email hoặc payload nhạy cảm.
-- Giới hạn số attributes và độ dài chuỗi nếu nền tảng hỗ trợ.
+- Use span names reflecting stable operations.
+- Use low-cardinality attributes for module/operation grouping.
+- Add high-cardinality attributes only when genuinely needed for investigation and permitted.
+- Do not record passwords, tokens, payment data, emails, or sensitive payloads.
+- Limit attribute count and string lengths if supported by the platform.
 
-### 12.3. Sampling không giống context propagation
+### 12.3. Sampling Is Not Context Propagation
 
-Sampling quyết định trace có được ghi/xuất hay không. Propagation quyết định context có được truyền giữa các tiến trình hay không.
+Sampling decides whether a trace is recorded/exported. Propagation decides whether context is transferred between processes.
 
-Nếu trace ID bị đứt khi đi qua HTTP, cần kiểm tra client builder, headers và propagation formats. Nếu request chạy nhưng Zipkin không lưu trace, kiểm tra sampling, exporter và backend. Hai nhóm nguyên nhân khác nhau.
+If the trace ID breaks across HTTP, check client builders, headers, and propagation formats. If requests run but Zipkin does not store traces, check sampling, exporter, and backend. These are two different categories of root causes.
 
-## 13. Kiểm thử tracing
+## 13. Testing Tracing
 
-### 13.1. Kiểm tra unit và integration
+### 13.1. Unit and Integration Testing
 
-Unit test có thể kiểm tra logic tạo custom observation, tên operation hoặc tags. Nhưng để xác minh spans được tạo và gửi đi, cần integration test với tracing configuration phù hợp.
+Unit tests can verify custom observation logic, operation names, or tags. However, verifying that spans are created and exported requires integration tests with proper tracing configuration.
 
-Spring Boot 4.2 có test module `spring-boot-micrometer-tracing-test` và annotation `@AutoConfigureTracing`.
+Spring Boot 4.2 includes the `spring-boot-micrometer-tracing-test` test module and `@AutoConfigureTracing` annotation.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -628,7 +628,7 @@ dependencies {
 }
 ```
 
-Ví dụ test:
+Test example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -641,40 +641,40 @@ class OrderTracingIntegrationTests {
 
     @Test
     void applicationContextStartsWithTracingSupport() {
-        // Gọi một use case hoặc endpoint đã được instrument.
-        // Kiểm tra span qua test handler/exporter phù hợp.
+        // Invoke an instrumented use case or endpoint.
+        // Assert spans through a suitable test handler/exporter.
     }
 }
 ```
 
-Trong test slice, `@AutoConfigureTracing` cung cấp tracer no-op; không dùng test slice để khẳng định dữ liệu đã được gửi ra Zipkin. Với `@SpringBootTest`, các tracing components thực hiện export không được auto-configure mặc định; cần `@AutoConfigureTracing` nếu test phải dùng reporting components.
+In test slices, `@AutoConfigureTracing` provides a no-op tracer; do not use a test slice to assert data was sent to Zipkin. With `@SpringBootTest`, tracing components that perform export are not auto-configured by default; `@AutoConfigureTracing` is required if a test needs reporting components.
 
-Nếu test không được phép gửi dữ liệu ra backend bên ngoài, dùng cấu hình test phù hợp để tắt export hoặc thay exporter bằng test handler.
+If tests must not send data to an external backend, use test configuration to disable export or swap the exporter with a test handler.
 
-### 13.2. Không nhầm request của test harness với request ứng dụng
+### 13.2. Do Not Confuse Test Harness Requests with Application Requests
 
-Các `RestTestClient` hoặc `WebTestClient` được auto-configure trong test harness không được instrument như HTTP client nghiệp vụ. Chúng không tạo client metrics hoặc trở thành root trace của ứng dụng.
+Auto-configured `RestTestClient` or `WebTestClient` instances in a test harness are not instrumented as business HTTP clients. They do not generate client metrics or act as the application's root trace.
 
-Nếu cần kiểm tra ứng dụng xử lý một incoming trace context, gửi request với header đã biết, ví dụ W3C `traceparent`, rồi xác minh trace ID được tiếp nhận đúng.
+If you need to test how the application handles an incoming trace context, send a request with a known header, such as W3C `traceparent`, and assert that the trace ID is accepted properly.
 
-### 13.3. Những điều cần xác minh
+### 13.3. What to Verify
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 | --- | --- |
-| Observation được tạo | Handler/test probe nhận callback |
-| Tracing bridge hoạt động | Có span tương ứng từ Micrometer/Brave |
-| Parent-child đúng | Trace ID, span ID và parent ID |
-| Export hoạt động | Zipkin nhận span hoặc test exporter nhận dữ liệu |
-| Sampling phù hợp | Trace xuất hiện theo xác suất cấu hình |
-| Propagation hoạt động | Trace ID tiếp tục qua HTTP request |
-| Logs liên kết được | MDC có traceId/spanId và correlation pattern hiển thị |
-| Module instrumentation hoạt động | Span có module attributes từ Spring Modulith |
+| Observation created | Handler/test probe receives callback |
+| Tracing bridge active | Corresponding span from Micrometer/Brave |
+| Parent-child accurate | Trace ID, span ID, and parent ID |
+| Export works | Zipkin receives spans or test exporter captures data |
+| Sampling behaves as set | Traces appear at configured probability |
+| Propagation works | Trace ID continues across HTTP requests |
+| Logs correlate | MDC has `traceId`/`spanId` and correlation pattern renders |
+| Module instrumentation active | Span contains module attributes from Spring Modulith |
 
-## 14. Bài thực hành: Spring Modulith + Brave + Zipkin
+## 14. Hands-On Lab: Spring Modulith + Brave + Zipkin
 
-### 14.1. Bối cảnh
+### 14.1. Scenario
 
-Một ứng dụng cửa hàng có ba module:
+A shop application has three modules:
 
 ```text
 com.example.shop
@@ -687,26 +687,26 @@ com.example.shop
     └── PaymentListener.java
 ```
 
-Luồng nghiệp vụ:
+Business flow:
 
-1. HTTP request gọi `orders` để đặt hàng.
-2. `orders` gọi API của `inventory` để giữ hàng.
-3. `orders` phát `OrderPlaced`.
-4. `payments` nhận event và xử lý thanh toán.
-5. Tracing cần cho thấy các bước được instrument và Zipkin lưu được trace.
+1. An HTTP request invokes `orders` to place an order.
+2. `orders` calls the `inventory` API to reserve stock.
+3. `orders` publishes `OrderPlaced`.
+4. `payments` receives the event and processes payment.
+5. Tracing should show instrumented steps and Zipkin should store the trace.
 
-### 14.2. Chuẩn bị
+### 14.2. Preparation
 
-- Chọn đúng bộ dependency theo Spring Boot version.
-- Bật Spring Modulith Insight/Observability nếu muốn module-entry spans.
-- Chạy Zipkin bằng Docker.
-- Cấu hình endpoint Zipkin và sampling phù hợp môi trường thử nghiệm.
-- Bảo đảm các HTTP client dùng builder do Spring Boot auto-configure.
-- Xác nhận module API và module graph đúng trước khi phân tích trace.
+- Choose the right dependency set for your Spring Boot version.
+- Enable Spring Modulith Insight/Observability if module-entry spans are desired.
+- Run Zipkin via Docker.
+- Configure the Zipkin endpoint and sampling suitable for the test environment.
+- Ensure HTTP clients use Spring Boot auto-configured builders.
+- Verify the module API and module graph before analyzing traces.
 
-### 14.3. Tạo một request thử nghiệm
+### 14.3. Trigger a Test Request
 
-Gửi một request hợp lệ đến endpoint đặt hàng do ứng dụng cung cấp. Ví dụ lệnh minh họa nếu controller expose `POST /orders`:
+Send a valid request to the order endpoint exposed by the application. Illustrative command if the controller exposes `POST /orders`:
 
 ```bash
 curl -i -X POST http://localhost:8080/orders \
@@ -714,140 +714,140 @@ curl -i -X POST http://localhost:8080/orders \
   -d '{"sku":"SKU-100","quantity":1}'
 ```
 
-Đường dẫn và JSON body cần thay theo controller thực tế. Spring Modulith không tự tạo endpoint `POST /orders`; endpoint này là trách nhiệm của ứng dụng.
+Adjust the path and JSON body to match your actual controller. Spring Modulith does not generate the `POST /orders` endpoint automatically; that endpoint is the application's responsibility.
 
-### 14.4. Tìm trace trong Zipkin
+### 14.4. Find the Trace in Zipkin
 
-Mở `http://localhost:9411`, chọn service name `shop-service` và chạy truy vấn. Mở trace tương ứng để xem:
+Open `http://localhost:9411`, select service name `shop-service`, and run a query. Open the matching trace to inspect:
 
-- Span HTTP server.
-- Span module-entry của `orders` nếu instrumentation hỗ trợ.
-- Span của `inventory` khi gọi API module.
-- Span event listener `payments` nếu listener được instrument và context được truyền đúng.
-- Tags/attributes của module và thời lượng từng bước.
+- HTTP server span.
+- Module-entry span for `orders` if supported by instrumentation.
+- Span for `inventory` when calling the module API.
+- `payments` event listener span if the listener is instrumented and context propagated cleanly.
+- Module tags/attributes and duration per step.
 
-Không mặc định tất cả các bước phải nằm trong một trace nếu event listener được xử lý bất đồng bộ mà chưa có context propagation. Nếu trace bị tách, kiểm tra cơ chế async/executor và cấu hình propagation.
+Do not assume all steps must appear in a single trace if the event listener executes asynchronously without context propagation. If the trace splits, check the async/executor mechanism and propagation configuration.
 
-### 14.5. Đối chiếu với module graph
+### 14.5. Cross-Check with the Module Graph
 
-So sánh trace với cấu trúc ứng dụng:
+Compare the trace against the application structure:
 
-| Nguồn | Câu hỏi |
+| Source | Question |
 | --- | --- |
-| `/actuator/modulith` | Module nào tồn tại và phụ thuộc module nào? |
-| Module-entry spans | Những điểm vào module nào đã được instrument trong request này? |
-| HTTP/client spans | Request có đi qua dịch vụ ngoài nào không? |
-| Event publication metrics | Event đã được công bố bao nhiêu lần? |
-| Zipkin trace | Một lần xử lý đã diễn ra theo thứ tự và thời lượng nào? |
+| `/actuator/modulith` | Which modules exist and which modules do they depend on? |
+| Module-entry spans | Which module entry points were instrumented during this request? |
+| HTTP/client spans | Did the request call any external services? |
+| Event publication metrics | How many times was the event published? |
+| Zipkin trace | In what order and duration did one execution take place? |
 
-Module graph mô tả **cấu trúc phụ thuộc**; trace mô tả **một lần thực thi**. Không dùng một nguồn để thay thế nguồn còn lại.
+The module graph describes **dependency structure**; a trace describes **a single execution**. Do not substitute one for the other.
 
-## 15. Xử lý sự cố thường gặp
+## 15. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Steps |
 | --- | --- | --- |
-| Zipkin UI mở được nhưng không có trace | Ứng dụng chưa export, sampling loại trace hoặc chưa có observation | Dependency, sampling, exporter endpoint, code path |
-| Chỉ có HTTP span, không có module spans | Modulith observability chưa bật hoặc method không qua điểm instrument | Insight starter, API module, Spring bean/proxy |
-| Trace không hiển thị sau request | Mặc định chỉ sample 10% | Tăng sampling tạm thời trên local/staging |
-| Ứng dụng log lỗi gửi spans | Zipkin Server không chạy, endpoint sai, network/TLS lỗi | URL API, port 9411, logs reporter |
-| Span xuất hiện thành trace riêng | Propagation header không được gửi/đọc hoặc format không khớp | Client builder, B3/W3C consume/produce |
-| Chỉ thiếu client span | HTTP client tự tạo, không dùng builder auto-configure | Dùng `RestClient.Builder`/`WebClient.Builder` của Boot |
-| Không có correlation ID trong log | MDC/pattern/baggage cấu hình không phù hợp | `traceId`, `spanId`, `logging.pattern.correlation` |
-| Test không gửi trace | `@SpringBootTest` không auto-configure reporting components | `@AutoConfigureTracing` hoặc test exporter |
-| Span con không có parent trong async listener | Context propagation chưa được chuyển qua executor | TaskDecorator, async executor, event listener |
-| Trace có nhưng thiếu một số request | Sampling hoặc lỗi export | Sampling probability, exporter queue, backend health |
-| Nhiều spans lặp tên | Instrumentation tự động và custom observation chồng lấn | Kiểm tra observation sources và scope |
-| Baggage không tới dịch vụ đích khi dùng B3 | B3 baggage không tự truyền như W3C | `management.tracing.baggage.remote-fields` |
-| Zipkin không phân biệt được môi trường | Service/resource metadata chưa đủ rõ | Service name và cách tổ chức backend |
-| Trace quá nhiều và tốn tài nguyên | Sampling quá cao, span/attributes quá chi tiết | Giảm sampling, giới hạn spans và metadata |
+| Zipkin UI opens, but no traces appear | App is not exporting, sampling drops trace, or no observations exist | Dependencies, sampling, exporter endpoint, code paths |
+| HTTP span only, no module spans | Modulith observability disabled or method bypassed instrumentation | Insight starter, module API, Spring beans/proxies |
+| Trace missing after request | Default sampling is only 10% | Temporarily raise sampling locally/in staging |
+| App logs span export errors | Zipkin Server not running, wrong endpoint, network/TLS error | API URL, port 9411, reporter logs |
+| Span appears as separate trace | Propagation header not sent/read or format mismatch | Client builder, B3/W3C consume/produce |
+| Only client span is missing | HTTP client created manually without auto-configured builder | Use Boot's `RestClient.Builder`/`WebClient.Builder` |
+| No correlation ID in logs | Misconfigured MDC/pattern/baggage | `traceId`, `spanId`, `logging.pattern.correlation` |
+| Tests do not send traces | `@SpringBootTest` does not auto-configure reporting components | `@AutoConfigureTracing` or test exporter |
+| Child span lacks parent in async listener | Context propagation not forwarded across executor | `TaskDecorator`, async executor, event listener |
+| Traces appear, but some requests missing | Sampling or export failure | Sampling probability, exporter queue, backend health |
+| Multiple spans with duplicate names | Auto-instrumentation and custom observations overlap | Inspect observation sources and scopes |
+| Baggage does not reach target service under B3 | B3 baggage does not auto-propagate like W3C | `management.tracing.baggage.remote-fields` |
+| Zipkin cannot distinguish environments | Insufficient service/resource metadata | Service names and backend organization |
+| Too many traces consuming resources | Sampling too high, overly granular spans/attributes | Lower sampling, limit spans and metadata |
 
-### 15.1. Kiểm tra theo thứ tự
+### 15.1. Step-by-Step Inspection Order
 
-Khi không thấy trace, hãy lần theo từng lớp:
+When traces are missing, trace through each layer:
 
-1. **Ứng dụng có tạo observation không?** Kiểm tra HTTP instrumentation, custom observation hoặc module-entry instrumentation.
-2. **Observation có được chuyển thành span không?** Kiểm tra Micrometer Tracing bridge Brave và tracing handler.
-3. **Span có được sample không?** Kiểm tra `management.tracing.sampling.probability`.
-4. **Reporter có gửi được không?** Kiểm tra endpoint, timeout, logs và network.
-5. **Zipkin có nhận dữ liệu không?** Mở UI và kiểm tra service name/time range.
-6. **Query có đúng không?** Kiểm tra khoảng thời gian, service, operation và tags.
+1. **Does the app create observations?** Check HTTP instrumentation, custom observations, or module-entry instrumentation.
+2. **Are observations turned into spans?** Check the Micrometer Tracing Brave bridge and tracing handler.
+3. **Is the span sampled?** Check `management.tracing.sampling.probability`.
+4. **Can the reporter send?** Check endpoint, timeouts, logs, and network.
+5. **Did Zipkin receive the data?** Open the UI and check service name/time range.
+6. **Is the query right?** Check time range, service, operation, and tags.
 
-Không sửa code nghiệp vụ nếu nguyên nhân thực tế chỉ là sampling hoặc endpoint Zipkin sai.
+Do not modify business code when the real cause is simply sampling or a wrong Zipkin endpoint.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-### 16.1. Dependency và cấu hình
+### 16.1. Dependencies and Configuration
 
-- [ ] Chọn dependency Brave/Zipkin đúng dòng Spring Boot.
-- [ ] Chỉ bật một tracer bridge chủ đạo.
-- [ ] Cấu hình Zipkin endpoint đúng API path.
-- [ ] Xác nhận Zipkin Server nhận được request.
-- [ ] Chọn sampling probability phù hợp.
-- [ ] Kiểm tra service name có ý nghĩa.
-- [ ] Kiểm tra propagation formats với dịch vụ lân cận.
+- [ ] Selected Brave/Zipkin dependencies matching the Spring Boot line.
+- [ ] Enabled only one primary tracer bridge.
+- [ ] Configured Zipkin endpoint with the right API path.
+- [ ] Confirmed Zipkin Server receives requests.
+- [ ] Selected an appropriate sampling probability.
+- [ ] Checked for a meaningful service name.
+- [ ] Aligned propagation formats with neighboring services.
 
-### 16.2. Application instrumentation
+### 16.2. Application Instrumentation
 
-- [ ] Observation được tạo tại các điểm cần theo dõi.
-- [ ] Spring Modulith Insight được cấu hình nếu cần module-entry spans.
-- [ ] Custom spans không trùng với instrumentation tự động.
-- [ ] HTTP clients dùng builder auto-configured.
-- [ ] Async listeners có context propagation phù hợp.
-- [ ] Low-cardinality attributes được dùng cho phân nhóm.
-- [ ] Không ghi bí mật/PII vào spans hoặc baggage.
+- [ ] Observations are created at points needing tracking.
+- [ ] Spring Modulith Insight is configured if module-entry spans are needed.
+- [ ] Custom spans do not duplicate automatic instrumentation.
+- [ ] HTTP clients use auto-configured builders.
+- [ ] Async listeners have proper context propagation.
+- [ ] Low-cardinality attributes are used for grouping.
+- [ ] No secrets/PII are recorded in spans or baggage.
 
-### 16.3. Backend và vận hành
+### 16.3. Backend and Operations
 
-- [ ] Zipkin UI và ingestion endpoint hoạt động.
-- [ ] Trace có đủ spans cần thiết.
-- [ ] Logs liên kết được với trace ID/span ID.
-- [ ] Sampling và chi phí lưu trace được theo dõi.
-- [ ] Storage/retention phù hợp production.
-- [ ] Quyền truy cập Zipkin UI/API được kiểm soát.
-- [ ] Có hướng dẫn xử lý khi exporter hoặc backend gián đoạn.
+- [ ] Zipkin UI and ingestion endpoint are operational.
+- [ ] Traces contain the necessary spans.
+- [ ] Logs correlate with trace ID/span ID.
+- [ ] Sampling and trace storage costs are monitored.
+- [ ] Storage/retention are suitable for production.
+- [ ] Access to Zipkin UI/API is controlled.
+- [ ] Runbooks exist for exporter or backend outages.
 
-## 17. Những hiểu lầm cần tránh
+## 17. Misconceptions to Avoid
 
-1. **Brave và Zipkin là cùng một thư viện.** Brave là tracer; Zipkin là backend nhận/lưu/truy vấn trace.
-2. **Chỉ thêm dependency là mọi method đều có span.** Chỉ các hoạt động được instrument hoặc observation được tạo mới sinh span.
-3. **Không thấy trace nghĩa là request không chạy.** Sampling mặc định có thể loại phần lớn request.
-4. **Observation name và span name luôn giống nhau.** Contextual name và convention có thể làm span name khác tên kỹ thuật của observation.
-5. **Có trace ID nghĩa là propagation chắc chắn hoạt động xuyên mọi service.** Phải xác nhận headers được tạo, truyền và đọc đúng định dạng.
-6. **Dùng HTTP client nào cũng tự propagation.** Cần dùng builder được Spring Boot auto-configure.
-7. **Event publication counter tăng nghĩa listener thành công.** Counter chỉ đo việc công bố; listener outcome cần bằng chứng riêng.
-8. **Baggage có thể chứa mọi dữ liệu nghiệp vụ.** Baggage được truyền rộng, có thể xuất trong logs/traces và phải kiểm soát dữ liệu.
-9. **Sampling 100% luôn tốt hơn.** Nó hữu ích khi học/điều tra ngắn hạn, nhưng có thể làm backend quá tải trong production.
-10. **Test Spring Boot tự động gửi trace như production.** Reporting components không được auto-configure mặc định trong `@SpringBootTest`.
+1. **Brave and Zipkin are the same library.** Brave is the tracer; Zipkin is the backend receiving/storing/querying traces.
+2. **Simply adding dependencies gives every method a span.** Only instrumented operations or created observations produce spans.
+3. **No trace means the request didn't run.** Default sampling can drop most requests.
+4. **Observation name and span name are always identical.** Contextual names and conventions can make span names differ from the observation's technical name.
+5. **Having a trace ID means propagation definitely works across all services.** You must verify headers are produced, transmitted, and read in compatible formats.
+6. **Any HTTP client automatically propagates traces.** You must use builders auto-configured by Spring Boot.
+7. **An incremented event publication counter means the listener succeeded.** The counter only measures publishing; listener outcomes require separate evidence.
+8. **Baggage can hold any business data.** Baggage propagates broadly, can show up in logs/traces, and must be data-governed.
+9. **100% sampling is always better.** It helps for learning/short-term investigation, but can overload backends in production.
+10. **Spring Boot tests automatically export traces like production.** Reporting components are not auto-configured by default in `@SpringBootTest`.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. Micrometer Tracing, Brave, Zipkin Reporter và Zipkin Server khác nhau ở trách nhiệm nào?
-2. Tại sao Spring Boot dùng bridge giữa Observation API và Brave?
-3. Trace ID, span ID và parent ID liên kết các bước xử lý như thế nào?
-4. Zipkin UI và Zipkin v2 ingestion API khác nhau ở URL nào?
-5. Vì sao dependency của Spring Boot 3.5 khác Spring Boot 4.2?
-6. Sampling probability mặc định của Spring Boot là bao nhiêu? Khi nào nên dùng 1.0?
-7. Vì sao HTTP client phải được tạo từ builder auto-configured để tự propagation?
-8. W3C Trace Context và B3 khác nhau ở định dạng header nào?
-9. Baggage khác span tags và metric tags ra sao?
-10. Vì sao module graph và Zipkin trace không thể thay thế nhau?
-11. Khi nào một observation do Spring Modulith tạo có thể trở thành span?
-12. Nếu có HTTP span nhưng thiếu module-entry span, nên kiểm tra điều gì?
-13. Tại sao `@SpringBootTest` cần `@AutoConfigureTracing` khi muốn kiểm thử reporting?
-14. Làm thế nào để liên kết log với trace trong Spring Boot?
-15. Vì sao không nên đưa order ID, email hoặc access token vào baggage/metric tags?
-16. Khi listener chạy async và trace bị tách, cần kiểm tra executor/context propagation nào?
+1. How do Micrometer Tracing, Brave, Zipkin Reporter, and Zipkin Server differ in responsibility?
+2. Why does Spring Boot use a bridge between the Observation API and Brave?
+3. How do trace ID, span ID, and parent ID link processing steps?
+4. How do the Zipkin UI URL and Zipkin v2 ingestion API URL differ?
+5. Why do Spring Boot 3.5 dependencies differ from Spring Boot 4.2?
+6. What is Spring Boot's default sampling probability? When should you use 1.0?
+7. Why must HTTP clients be built from auto-configured builders for automatic propagation?
+8. What header formats distinguish W3C Trace Context and B3?
+9. How does baggage differ from span tags and metric tags?
+10. Why can't the module graph and Zipkin traces replace each other?
+11. When does an observation created by Spring Modulith become a span?
+12. If an HTTP span exists but module-entry spans are missing, what should you check?
+13. Why does `@SpringBootTest` need `@AutoConfigureTracing` when testing reporting?
+14. How do you correlate logs with traces in Spring Boot?
+15. Why shouldn't order IDs, emails, or access tokens be placed into baggage/metric tags?
+16. When an async listener runs and the trace splits, what executor/context propagation settings should you check?
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-- [Spring Boot — Tracing (current)](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Brave, Zipkin starter, sampling, propagation, logging correlation và custom observations.
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): dependency bridge-brave/reporter và property namespace của Boot 3.5.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): Zipkin endpoint, sampling, baggage và propagation properties.
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@AutoConfigureTracing` và tracing export trong tests.
-- [Spring Boot — AutoConfigureTracing API](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/micrometer/tracing/test/autoconfigure/AutoConfigureTracing.html): annotation test support cho tracing.
-- [OpenZipkin — Zipkin Quickstart](https://zipkin.io/pages/quickstart): chạy Zipkin bằng Docker, Java hoặc từ source.
-- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): API tracer, propagation, bridge và reporting.
-- [Micrometer Observation Reference](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API và handler.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, module spans và event metrics.
+- [Spring Boot — Tracing (current)](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Brave, Zipkin starter, sampling, propagation, logging correlation, and custom observations.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): `bridge-brave`/reporter dependencies and Boot 3.5 property namespace.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): Zipkin endpoint, sampling, baggage, and propagation properties.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@AutoConfigureTracing` and tracing export in tests.
+- [Spring Boot — AutoConfigureTracing API](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/micrometer/tracing/test/autoconfigure/AutoConfigureTracing.html): test support annotation for tracing.
+- [OpenZipkin — Zipkin Quickstart](https://zipkin.io/pages/quickstart): running Zipkin with Docker, Java, or from source.
+- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): tracer API, propagation, bridges, and reporting.
+- [Micrometer Observation Reference](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API and handlers.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, module spans, and event metrics.
 
-> **Ghi nhớ:** Micrometer Tracing là lớp API chung, **Brave** tạo và quản lý trace/span, **Zipkin Reporter** gửi spans, còn **Zipkin Server** nhận và hiển thị dữ liệu. Khi kết hợp với Spring Modulith, module-entry observations có thể trở thành spans để đối chiếu hành vi runtime với module graph. Hãy kiểm tra đúng dependency/property theo Spring Boot version, dùng sampling phù hợp, truyền context qua HTTP/async đúng cách và bảo vệ metadata trước khi đưa tracing vào production.
+> **Key takeaway:** Micrometer Tracing is the common API layer, **Brave** creates and manages traces/spans, **Zipkin Reporter** ships spans, and **Zipkin Server** receives and displays data. When combined with Spring Modulith, module-entry observations can become spans to cross-check runtime behavior against the module graph. Always verify the right dependencies/properties for your Spring Boot version, use appropriate sampling, propagate context properly across HTTP/async, and protect metadata before taking tracing to production.

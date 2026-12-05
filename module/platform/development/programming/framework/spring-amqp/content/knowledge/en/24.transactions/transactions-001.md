@@ -1,97 +1,97 @@
-# channelTransacted và giao dịch AMQP cục bộ
+# channelTransacted and Local AMQP Transactions
 
-Khi tích hợp RabbitMQ với **Spring AMQP**, một ứng dụng có thể cần gửi nhiều message có liên quan hoặc chỉ xác nhận (ACK) message đầu vào sau khi xử lý hoàn tất. Thuộc tính `channelTransacted` của `RabbitTemplate` và listener container cho phép Spring sử dụng **AMQP transactional channel**, thực hiện `tx.commit` hoặc `tx.rollback` khi kết thúc công việc.
+When integrating RabbitMQ with **Spring AMQP**, an application may need to send multiple related messages or acknowledge (ACK) an incoming message only after processing completes. The `channelTransacted` property on `RabbitTemplate` and the listener container allows Spring to use an **AMQP transactional channel**, executing `tx.commit` or `tx.rollback` when work finishes.
 
-Tuy nhiên, **giao dịch AMQP cục bộ không tương đương transaction ACID của cơ sở dữ liệu**. Nó hoạt động trên một AMQP channel, không tự bao trùm bảng SQL, các channel khác, tác vụ chạy ở thread khác, và RabbitMQ không bảo đảm tính nguyên tử tuyệt đối ngay cả khi sự cố broker xảy ra giữa `tx.commit`. Hiểu đúng phạm vi này giúp tránh mất message, ACK nhầm và xử lý nghiệp vụ trùng khi xây hệ thống bất đồng bộ đáng tin cậy.
+However, **local AMQP transactions are not equivalent to ACID database transactions**. They operate on a single AMQP channel, do not automatically cover SQL tables, other channels, or tasks running on different threads, and RabbitMQ does not guarantee absolute atomicity even if a broker failure occurs during `tx.commit`. Understanding this exact scope helps prevent message loss, mistaken ACKs, and duplicate business processing when building reliable asynchronous systems.
 
-Bài thuộc chương **Giao dịch** của module **SPRING_AMQP**: kết hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, cơ chế ACK/NACK, retry, dead-letter và các cách quan sát hành vi trong lúc thành công hoặc lỗi.
+This lesson belongs to the **Transactions** chapter of the **SPRING_AMQP** module: combining `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, ACK/NACK mechanisms, retries, dead-lettering, and ways to observe behavior during both success and failure.
 
-## 1. Giao dịch AMQP cục bộ là gì?
+## 1. What Is a Local AMQP Transaction?
 
-### 1.1. Một transaction gắn với một channel
+### 1.1. One Transaction Bound to One Channel
 
-AMQP 0-9-1 có nhóm lệnh `tx`:
+AMQP 0-9-1 provides the `tx` command class:
 
-| Lệnh | Ý nghĩa |
+| Command | Meaning |
 |---|---|
-| `tx.select` | Đưa **channel hiện tại** vào chế độ giao dịch. Broker phản hồi `tx.select-ok`. |
-| `basic.publish` | Publish message trên channel đó; hiệu ứng thuộc transaction cho đến lúc commit. |
-| `basic.ack`, `basic.reject` | Xác nhận hoặc từ chối delivery; RabbitMQ cho phép xử lý các thao tác này trong transaction. |
-| `tx.commit` | Yêu cầu broker commit các thao tác của transaction hiện tại; broker trả `tx.commit-ok`. |
-| `tx.rollback` | Hủy các thao tác chưa commit thuộc transaction hiện tại; broker trả `tx.rollback-ok`. |
+| `tx.select` | Places the **current channel** into transactional mode. The broker replies with `tx.select-ok`. |
+| `basic.publish` | Publishes a message on that channel; its effect belongs to the transaction until commit. |
+| `basic.ack`, `basic.reject` | Acknowledges or rejects a delivery; RabbitMQ allows handling these operations within a transaction. |
+| `tx.commit` | Requests the broker to commit the operations of the current transaction; the broker returns `tx.commit-ok`. |
+| `tx.rollback` | Discards uncommitted operations belonging to the current transaction; the broker returns `tx.rollback-ok`. |
 
-Sơ đồ một lượt gửi:
+Diagram of a send cycle:
 
 ```text
-Ứng dụng                       RabbitMQ
+Application                    RabbitMQ
     |                             |
     | ------- tx.select --------> |
     | <----- tx.select-ok ------- |
     |                             |
-    | ------ basic.publish -----> |  chưa coi như đã commit
+    | ------ basic.publish -----> |  not yet considered committed
     | ------ basic.publish -----> |
     |                             |
     | ------- tx.commit --------> |
     | <------ tx.commit-ok ------ |
     |                             |
-    |        transaction mới      |
+    |       new transaction       |
 ```
 
-Một channel đi vào tx mode vẫn giữ chế độ đó sau `tx.commit`; những thao tác tiếp theo thuộc transaction kế tiếp. Tương tự, `tx.rollback` kết thúc transaction đang có và channel tiếp tục ở chế độ giao dịch.
+Once a channel enters tx mode, it remains in that mode after `tx.commit`; subsequent operations belong to the next transaction. Similarly, `tx.rollback` ends the active transaction and the channel remains in transactional mode.
 
-**Phạm vi quan trọng:** transaction được tạo theo **channel**, không theo connection, exchange, queue hay toàn bộ ứng dụng. Hai channel trên cùng connection không mặc nhiên chia sẻ một transaction.
+**Important scope:** a transaction is created per **channel**, not per connection, exchange, queue, or entire application. Two channels on the same connection do not implicitly share a transaction.
 
-### 1.2. Giao dịch bao gồm và không bao gồm điều gì?
+### 1.2. What Does a Transaction Include and Exclude?
 
-| Hoạt động | Thuộc AMQP transaction? | Ghi chú |
+| Operation | Part of AMQP transaction? | Notes |
 |---|---|---|
-| Publish message bằng `basic.publish` | Có | Commit/rollback áp dụng trong phạm vi channel. |
-| ACK delivery bằng `basic.ack` | Có | Phần ACK được commit/rollback; việc broker đã gửi delivery là chuyện khác. |
-| Reject delivery bằng `basic.reject` | Có trong RabbitMQ hiện đại | Requeue/DLX vẫn phụ thuộc cờ reject và cấu hình broker. |
-| Nhận delivery hoặc `basic.get` | **Không** | Rollback không tự động “hoàn tác việc nhận”. |
-| Tạo/xóa exchange, queue, binding | **Không** | Khai báo topology phải được quản lý độc lập. |
-| Ghi SQL, gọi HTTP, ghi filesystem | **Không** | Đây là tài nguyên ngoài RabbitMQ channel. |
-| Publish từ channel khác | **Không** | Mỗi channel có transaction riêng. |
+| Publishing a message via `basic.publish` | Yes | Commit/rollback applies within the channel scope. |
+| ACKing a delivery via `basic.ack` | Yes | The ACK part is committed/rolled back; the fact that the broker already sent the delivery is separate. |
+| Rejecting a delivery via `basic.reject` | Yes in modern RabbitMQ | Requeue/DLX still depends on the reject flag and broker configuration. |
+| Receiving a delivery or `basic.get` | **No** | Rollback does not automatically "undo receiving." |
+| Creating/deleting exchanges, queues, bindings | **No** | Topology declarations must be managed independently. |
+| Writing SQL, calling HTTP, writing to the filesystem | **No** | These are resources outside the RabbitMQ channel. |
+| Publishing from another channel | **No** | Each channel has its own transaction. |
 
-Cần đặc biệt chú ý nhận message: một `tx.rollback` thuần AMQP **không tự requeue delivery vừa nhận**. Khi listener của Spring AMQP lỗi, framework kết hợp rollback với thao tác **reject/requeue** riêng dựa trên cấu hình container. Vì vậy không thể giải thích redelivery chỉ bằng câu “rollback thì message tự quay lại queue”.
+Pay special attention to receiving messages: a pure AMQP `tx.rollback` **does not automatically requeue a delivery just received**. When a Spring AMQP listener fails, the framework combines rollback with a separate **reject/requeue** operation based on the container configuration. Therefore, redelivery cannot be explained merely by saying "on rollback, the message goes back to the queue automatically."
 
-### 1.3. Mức bảo đảm thực tế của RabbitMQ
+### 1.3. Practical Guarantees of RabbitMQ
 
-RabbitMQ xem các AMQP transaction gần với cơ chế gom nhóm publish/ack hơn là một transaction ACID của database. Theo broker semantics:
+RabbitMQ treats AMQP transactions more like a mechanism for batching publishes/acks than an ACID database transaction. According to broker semantics:
 
-- `tx.commit-ok` đối với publish cho biết broker đã nhận trách nhiệm và hiệu ứng transaction đã có thể quan sát được.
-- Trong lúc broker gặp lỗi khi commit, RabbitMQ **không bảo đảm atomicity** theo nghĩa “tất cả hoặc không có gì”, kể cả khi publish tới một queue; khi ảnh hưởng nhiều queue, nguy cơ một phần hiệu ứng được ghi nhận càng đáng chú ý.
-- ACK đã nằm trong một transaction được commit vẫn không chứng minh nghiệp vụ ở consumer đích đã chạy, và sự cố broker về sau vẫn có thể dẫn tới redelivery.
-- Lỗi routing, exchange không tồn tại và thay đổi topology có những quy tắc độc lập; transaction không bảo đảm một message luôn đến queue mong muốn.
+- `tx.commit-ok` for a publish indicates that the broker has accepted responsibility and the effects of the transaction have become observable.
+- When the broker encounters an error during commit, RabbitMQ **does not guarantee atomicity** in an "all or nothing" sense, even when publishing to a single queue; when multiple queues are affected, the risk of partial effects being recorded is even more significant.
+- An ACK inside a committed transaction still does not prove that business logic in the target consumer has executed, and subsequent broker failures can still lead to redelivery.
+- Routing errors, missing exchanges, and topology changes follow independent rules; a transaction does not guarantee that a message will always reach the desired queue.
 
-Vì thế, có thể diễn giải **rollback khi ứng dụng ném exception** là kết quả *mong đợi trong điều kiện broker hoạt động bình thường*, không suy rộng thành cam kết tuyệt đối khi mất kết nối, broker crash hoặc nhiều tài nguyên cùng tham gia.
+Therefore, **rollback when the application throws an exception** should be understood as the *expected outcome under normal broker operating conditions*, not extrapolated into an absolute guarantee during connection loss, broker crashes, or multi-resource participation.
 
-## 2. channelTransacted trong Spring AMQP
+## 2. channelTransacted in Spring AMQP
 
-Spring hỗ trợ AMQP transaction trên hai thành phần thường dùng:
+Spring supports AMQP transactions on two commonly used components:
 
-- **`RabbitTemplate`:** `setChannelTransacted(true)` yêu cầu các thao tác gửi/nhận qua template dùng transactional channel. Nếu không có transaction Spring đang hoạt động, từng thao tác template thường tự hoàn tất bằng commit hoặc rollback.
-- **Listener container:** `setChannelTransacted(true)` khiến container dùng transactional channel trong quá trình tiêu thụ, ACK/reject và kết thúc xử lý listener.
+- **`RabbitTemplate`:** `setChannelTransacted(true)` instructs send/receive operations through the template to use a transactional channel. If no Spring transaction is active, individual template operations typically complete on their own with a commit or rollback.
+- **Listener container:** `setChannelTransacted(true)` causes the container to use a transactional channel during consumption, ACK/reject, and listener execution completion.
 
-Mặc định `channelTransacted` là **`false`**. Đặt thuộc tính này là quyết định cấu hình lúc khởi tạo component; việc một service method có `@Transactional` **không tự bật** AMQP transaction nếu `channelTransacted=false`.
+By default, `channelTransacted` is **`false`**. Setting this property is a component initialization configuration decision; having `@Transactional` on a service method **does not automatically enable** AMQP transactions if `channelTransacted=false`.
 
-### 2.1. Bảng so sánh
+### 2.1. Comparison Table
 
-| Thành phần | `channelTransacted=false` | `channelTransacted=true` |
+| Component | `channelTransacted=false` | `channelTransacted=true` |
 |---|---|---|
-| `RabbitTemplate` publish | Publish không dùng AMQP tx | Publish nằm trong AMQP tx; commit/rollback khi kết thúc giao dịch |
-| `RabbitTemplate` có nhiều lệnh liên tiếp | Các lệnh không nhóm trong một AMQP tx | **Chỉ nhóm được** khi cùng transactional context/channel; không mặc nhiên gộp mọi lời gọi |
-| Listener xử lý thành công | Container ACK theo ack mode, không có `tx.commit` | Container thực hiện ACK và commit theo vòng đời transaction |
-| Listener ném exception | Container reject/requeue theo chính sách lỗi | Container rollback và xử lý reject/requeue theo chính sách lỗi |
-| Spring DB transaction | Độc lập với thao tác AMQP | Có thể đồng bộ commit/rollback AMQP với transaction ngoài, nhưng **không phải XA** |
+| `RabbitTemplate` publish | Publishes without using an AMQP tx | Publish is inside an AMQP tx; committed/rolled back when the transaction ends |
+| `RabbitTemplate` with consecutive calls | Calls are not grouped into a single AMQP tx | **Only grouped** when sharing a transactional context/channel; calls are not implicitly merged |
+| Listener succeeds | Container ACKs per ack mode, without `tx.commit` | Container performs ACK and commit according to the transaction lifecycle |
+| Listener throws an exception | Container rejects/requeues per error policy | Container rolls back and handles reject/requeue per error policy |
+| Spring DB transaction | Independent of AMQP operations | Can synchronize AMQP commit/rollback with the outer transaction, but **is not XA** |
 
-**Một chi tiết dễ bỏ qua:** `channelTransacted=true` trên `RabbitTemplate` là điều kiện cần để có AMQP transaction, nhưng **chưa đủ** để hai lời gọi `convertAndSend(...)` ở hai dòng tự động có cùng transaction. Muốn nhóm nhiều thao tác một cách rõ ràng, cần đặt chúng trong transaction phù hợp, ví dụ `RabbitTransactionManager`.
+**An easily overlooked detail:** `channelTransacted=true` on `RabbitTemplate` is a necessary condition for an AMQP transaction, but **not sufficient** for two `convertAndSend(...)` calls on two lines to automatically share the same transaction. To explicitly group multiple operations, they must be placed inside an appropriate transaction, such as `RabbitTransactionManager`.
 
-## 3. Thực hành với RabbitTemplate: giao dịch publish cục bộ
+## 3. Hands-On with RabbitTemplate: Local Publish Transactions
 
-Ta xây ví dụ publish hai sự kiện về một đơn hàng. Cả hai cùng định tuyến tới một queue để quan sát dễ dàng. Những phần này sử dụng Spring Boot, Spring AMQP và Java; ví dụ giả định RabbitMQ đang chạy và ứng dụng có quyền khai báo topology.
+Let us build an example that publishes two events about an order. Both route to the same queue for easy observation. These sections use Spring Boot, Spring AMQP, and Java; the example assumes RabbitMQ is running and the application has permission to declare topology.
 
-### 3.1. Khai báo exchange, queue, binding và template
+### 3.1. Declaring the Exchange, Queue, Bindings, and Template
 
 ```java
 @Configuration
@@ -127,7 +127,7 @@ public class OrderPublishTxConfiguration {
 }
 ```
 
-Các import tiêu biểu:
+Typical imports:
 
 ```java
 import org.springframework.amqp.core.*;
@@ -138,11 +138,11 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 ```
 
-Ở đây `orders.events` là direct exchange, còn `orders.events.queue` là durable queue có hai binding. Khi triển khai, các bean khai báo topology và transaction nên được đặt trong cấu hình quản lý rõ ràng. **Khai báo exchange/queue/binding không thuộc AMQP transaction** và không tự bị rollback cùng một lệnh publish.
+Here `orders.events` is a direct exchange, and `orders.events.queue` is a durable queue with two bindings. In production deployments, beans declaring topology and transactions should be placed in clearly managed configuration. **Declaring exchanges/queues/bindings is not part of an AMQP transaction** and is not automatically rolled back alongside a publish command.
 
-`RabbitTransactionManager` sử dụng một `ConnectionFactory` RabbitMQ; template và manager phải tham chiếu cùng factory để template nhận đúng Rabbit channel gắn với transaction.
+`RabbitTransactionManager` uses a RabbitMQ `ConnectionFactory`; the template and the manager must reference the same factory so the template obtains the exact Rabbit channel bound to the transaction.
 
-### 3.2. Nhóm hai lần publish vào cùng một transaction
+### 3.2. Grouping Two Publishes into the Same Transaction
 
 ```java
 @Service
@@ -163,7 +163,7 @@ public class OrderEventPublisher {
                 "CREATED:" + orderId);
 
         if (failAfterFirstPublish) {
-            throw new IllegalStateException("Lỗi trước sự kiện thứ hai");
+            throw new IllegalStateException("Error before the second event");
         }
 
         txRabbitTemplate.convertAndSend(
@@ -174,7 +174,7 @@ public class OrderEventPublisher {
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -183,26 +183,26 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 ```
 
-`@Transactional(transactionManager = "rabbitTransactionManager")` yêu cầu Spring mở transaction bằng **RabbitTransactionManager**, để hai lệnh gửi qua `txRabbitTemplate` cùng tham gia một AMQP channel/transaction gắn với thread hiện tại.
+`@Transactional(transactionManager = "rabbitTransactionManager")` instructs Spring to open a transaction using **RabbitTransactionManager**, so the two send calls through `txRabbitTemplate` participate in the same AMQP channel/transaction bound to the current thread.
 
-Trong điều kiện hoạt động bình thường:
+Under normal operating conditions:
 
-- `publishPair("A001", false)`: hai lần publish được commit khi phương thức hoàn tất; queue đích nhận hai sự kiện.
-- `publishPair("A002", true)`: lệnh đầu đã gửi vào transaction nhưng phương thức ném exception; transaction được rollback; không kỳ vọng có `CREATED:A002` ở queue.
-- Một exception xảy ra **sau khi commit đã hoàn thành** không thể quay lại hủy transaction đó.
+- `publishPair("A001", false)`: both publishes are committed when the method completes; the target queue receives two events.
+- `publishPair("A002", true)`: the first command was sent into the transaction, but the method throws an exception; the transaction is rolled back; `CREATED:A002` is not expected to appear in the queue.
+- An exception occurring **after commit has completed** cannot go back and cancel that transaction.
 
-**Lưu ý khi gọi:** `@Transactional` dựa trên cơ chế proxy của Spring. Gọi `publishPair` từ bean khác qua Spring bean proxy; gọi `this.publishPair(...)` từ chính class thường bỏ qua transaction advice, khiến các lệnh template có thể trở thành các local transaction riêng.
+**Invocation note:** `@Transactional` relies on Spring's proxy mechanism. Call `publishPair` from another bean through the Spring bean proxy; calling `this.publishPair(...)` from within the same class typically bypasses the transaction advice, causing the template calls to become separate local transactions.
 
-### 3.3. Hai lần convertAndSend độc lập có cùng transaction không?
+### 3.3. Do Two Independent convertAndSend Calls Share a Transaction?
 
-Xét code **không** nằm trong `@Transactional`:
+Consider code **not** enclosed in `@Transactional`:
 
 ```java
 public void publishWithoutOuterTransaction(String orderId) {
     txRabbitTemplate.convertAndSend(
             "orders.events", "orders.created", "CREATED:" + orderId);
 
-    // Nếu ném lỗi ở đây, publish trên có thể đã commit.
+    // If an error is thrown here, the publish above may have already committed.
     validate(orderId);
 
     txRabbitTemplate.convertAndSend(
@@ -210,36 +210,36 @@ public void publishWithoutOuterTransaction(String orderId) {
 }
 ```
 
-Mỗi thao tác của `RabbitTemplate` có thể mở/commit một AMQP transaction cục bộ riêng. Nếu `validate` ném exception, sự kiện thứ nhất **có thể đã được gửi thành công**. Vì vậy, `setChannelTransacted(true)` không thay thế transaction boundary có chủ đích ở phương thức dịch vụ.
+Each `RabbitTemplate` operation may open and commit its own local AMQP transaction. If `validate` throws an exception, the first event **may already have been sent successfully**. Therefore, `setChannelTransacted(true)` is no substitute for an intentional transaction boundary on the service method.
 
-Một cách khác để kiểm soát phạm vi là `TransactionTemplate` với `RabbitTransactionManager`, phù hợp khi cần quyết định chương trình thay vì annotation. Nhưng ở cả hai phương án, transaction cục bộ vẫn chỉ bao trùm RabbitMQ resources, không có DB.
+Another way to control scope is `TransactionTemplate` with `RabbitTransactionManager`, which fits when programmatic control is needed instead of annotations. In either approach, however, a local transaction still covers only RabbitMQ resources, not the DB.
 
-## 4. channelTransacted trong @RabbitListener
+## 4. channelTransacted in @RabbitListener
 
-### 4.1. Vòng đời một delivery
+### 4.1. Lifecycle of a Delivery
 
-Listener container thường đặt acknowledgment mode là `AUTO`: framework ACK nếu listener thành công, hoặc reject/NACK nếu listener lỗi. Với `channelTransacted=true`, ACK/reject được xử lý cùng vòng đời AMQP transaction theo cơ chế của container.
+A listener container typically sets the acknowledgment mode to `AUTO`: the framework ACKs if the listener succeeds, or rejects/NACKs if the listener fails. With `channelTransacted=true`, ACK/reject is handled together with the AMQP transaction lifecycle according to the container's mechanism.
 
 ```text
 RabbitMQ                       Spring listener container
     |                                      |
     | -------- delivery M --------------> |
     |                                      v
-    |                                gọi @RabbitListener
+    |                               invoke @RabbitListener
     |                                    /       \
-    |                              thành công    exception
+    |                              success      exception
     |                                  |             |
     |                              ACK + commit   rollback
     |                                                |
     |                                           reject/requeue
     |                                                |
-    |                                     theo defaultRequeueRejected
-    |                                         và loại exception
+    |                                     per defaultRequeueRejected
+    |                                         and exception type
 ```
 
-Sơ đồ là mô tả logic: thứ tự lệnh ACK, rollback và reject do Spring container xử lý. **AMQP rollback một mình không tự đưa delivery đã nhận quay lại queue**; Spring phải chủ động giải quyết delivery lỗi bằng thao tác reject/requeue hoặc khi channel đóng.
+The diagram is a logical description: the order of ACK, rollback, and reject commands is managed by the Spring container. **AMQP rollback alone does not automatically return a received delivery to the queue**; Spring must explicitly resolve the failed delivery via a reject/requeue operation or when the channel closes.
 
-### 4.2. Ví dụ queue nguồn và dead-letter
+### 4.2. Source Queue and Dead-Letter Example
 
 ```java
 @Configuration
@@ -282,7 +282,7 @@ public class OrderConsumeTxConfiguration {
 }
 ```
 
-Các import tiêu biểu:
+Typical imports:
 
 ```java
 import org.springframework.amqp.core.*;
@@ -293,9 +293,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 ```
 
-Chỉ thị `setDefaultRequeueRejected(false)` là lựa chọn **cố ý cho bài thực hành**, khiến message không xử lý được đi tới DLX nếu topology hợp lệ. Giá trị mặc định thường là `true`; để nguyên có thể dẫn tới vòng lặp giao lại nếu không có retry/backoff. Hệ thống thực cần phân loại lỗi nghiệp vụ và lỗi hạ tầng, thiết kế retry có giới hạn.
+The `setDefaultRequeueRejected(false)` directive is an **intentional choice for the lab**, causing unprocessable messages to go to the DLX if the topology is valid. The default value is typically `true`; leaving it as-is can cause a redelivery loop if there is no retry/backoff. Production systems need to classify business errors versus infrastructure errors and design bounded retries.
 
-### 4.3. Listener có giao dịch AMQP cục bộ
+### 4.3. Listener with Local AMQP Transactions
 
 ```java
 @Component
@@ -306,65 +306,65 @@ public class OrderWorkListener {
             containerFactory = "txListenerFactory")
     public void process(String orderId) {
         if (orderId.isBlank()) {
-            throw new IllegalArgumentException("Mã đơn hàng rỗng");
+            throw new IllegalArgumentException("Order ID is blank");
         }
 
         if ("FAIL".equals(orderId)) {
-            throw new IllegalStateException("Mô phỏng lỗi xử lý");
+            throw new IllegalStateException("Simulated processing error");
         }
 
-        // Thay bằng logic xử lý đơn hàng thật.
+        // Replace with actual order processing logic.
         System.out.println("Processed order " + orderId);
     }
 }
 ```
 
-Import chính:
+Key imports:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 ```
 
-Gửi một message đến `orders.input` với routing key `orders.process`:
+Send a message to `orders.input` with routing key `orders.process`:
 
-| Message | Listener | Transaction của container | Kết quả mong đợi |
+| Message | Listener | Container Transaction | Expected Outcome |
 |---|---|---|---|
-| `"A001"` | Kết thúc bình thường | ACK và commit | Delivery rời `orders.work` |
-| `"FAIL"` | Ném exception | Rollback, xử lý reject với `requeue=false` | Broker dead-letter sang `orders.dead` nếu DLX hoạt động |
-| `""` | Ném lỗi kiểm tra đầu vào | Rollback, reject | Message lỗi có thể xuất hiện ở DLQ |
-| Message hợp lệ nhưng broker mất kết nối lúc commit | Đã chạy logic ứng dụng | Commit outcome có thể không chắc chắn | Có thể redelivery; cần idempotency |
+| `"A001"` | Completes normally | ACK and commit | Delivery leaves `orders.work` |
+| `"FAIL"` | Throws exception | Rollback, processes reject with `requeue=false` | Broker dead-letters to `orders.dead` if DLX is working |
+| `""` | Throws input validation error | Rollback, reject | Invalid message may appear in DLQ |
+| Valid message, but broker loses connection at commit | Application logic already ran | Commit outcome may be uncertain | Redelivery may occur; idempotency is required |
 
-Cần phân biệt rằng `println`, ghi database hoặc gọi HTTP **không được rollback** chỉ vì Rabbit transaction rollback. Ví dụ chỉ minh họa vòng đời message, chưa hiện thực chính sách retry cho tác vụ thực tế.
+Be careful to distinguish that `println`, database writes, or HTTP calls **are not rolled back** just because the Rabbit transaction rolls back. The example only illustrates message lifecycle and does not yet implement a retry policy for real workloads.
 
-### 4.4. Requeue và exception điều khiển
+### 4.4. Requeue and Controlling Exceptions
 
-Spring AMQP dựa trên chính sách container và loại exception để quyết định reject/requeue sau lỗi:
+Spring AMQP relies on container policy and exception type to decide reject/requeue after a failure:
 
-- `defaultRequeueRejected=true`: thông thường request requeue khi listener lỗi; với lỗi lặp liên tục có thể làm hệ thống nghẽn.
-- `defaultRequeueRejected=false`: thông thường reject không requeue; message có thể vào DLQ khi queue nguồn có DLX phù hợp.
-- `AmqpRejectAndDontRequeueException`: yêu cầu không requeue trong các trường hợp được container xử lý, hữu ích cho lỗi payload không hợp lệ.
-- `ImmediateRequeueAmqpException`: yêu cầu requeue ngay bất kể cấu hình mặc định trong đường xử lý thông thường.
+- `defaultRequeueRejected=true`: typically requests requeue when the listener fails; with recurring errors, this can congest the system.
+- `defaultRequeueRejected=false`: typically rejects without requeue; the message can enter the DLQ when the source queue has a suitable DLX.
+- `AmqpRejectAndDontRequeueException`: requests no requeue in cases handled by the container, useful for invalid payload errors.
+- `ImmediateRequeueAmqpException`: requests immediate requeue regardless of default configuration in the normal processing path.
 
-Giao dịch không thay thế retry. Khi cần delay/backoff, sử dụng retry interceptor, retry queue TTL/DLX hoặc cơ chế retry do ứng dụng điều phối, kèm giới hạn số lần và observability.
+Transactions do not replace retries. When delay/backoff is needed, use a retry interceptor, TTL/DLX retry queues, or application-orchestrated retry mechanisms, along with retry limits and observability.
 
-Không nên gọi `channel.basicAck(...)` bằng tay trong listener đang dùng `AUTO` mà không thay đổi thiết kế acknowledgment, bởi container cũng sẽ ACK/commit delivery. ACK trùng có thể làm channel đóng với lỗi giao thức.
+Do not manually call `channel.basicAck(...)` in a listener using `AUTO` without changing the acknowledgment design, because the container will also ACK/commit the delivery. Duplicate ACKs can cause the channel to close with a protocol error.
 
-## 5. RabbitTransactionManager khác gì với @Transactional của database?
+## 5. How Does RabbitTransactionManager Differ from Database @Transactional?
 
-Spring quản lý transaction thông qua `PlatformTransactionManager`, nhưng **manager nào được sử dụng** quyết định tài nguyên nào thực sự tham gia.
+Spring manages transactions through `PlatformTransactionManager`, but **which manager is used** determines which resources actually participate.
 
-| Cấu hình | Tài nguyên được quản lý | Điều không được bảo đảm |
+| Configuration | Managed Resource | What Is Not Guaranteed |
 |---|---|---|
-| `RabbitTransactionManager` + `@Transactional("rabbitTransactionManager")` | RabbitMQ channel dùng bởi Spring AMQP trên cùng factory/thread | Không tự quản lý JDBC hoặc HTTP |
-| `DataSourceTransactionManager` + `@Transactional("dataSourceTransactionManager")` | JDBC connection | Không tự tạo một AMQP transaction nếu `channelTransacted=false` |
-| DB transaction manager + `channelTransacted=true` | Có thể đồng bộ AMQP commit/rollback với transaction ngoài | **Không phải atomic commit/XA** giữa DB và RabbitMQ |
-| Không có manager ngoài, `RabbitTemplate.channelTransacted=true` | Local AMQP transaction cho thao tác template | Không tự nhóm nhiều phương thức hoặc nhiều thread |
-| Listener container `channelTransacted=true` | Transaction của channel tiêu thụ | Không bao trùm tác dụng phụ của mã nghiệp vụ ngoài broker |
+| `RabbitTransactionManager` + `@Transactional("rabbitTransactionManager")` | RabbitMQ channel used by Spring AMQP on the same factory/thread | Does not automatically manage JDBC or HTTP |
+| `DataSourceTransactionManager` + `@Transactional("dataSourceTransactionManager")` | JDBC connection | Does not automatically create an AMQP transaction if `channelTransacted=false` |
+| DB transaction manager + `channelTransacted=true` | Can synchronize AMQP commit/rollback with the outer transaction | **Not an atomic commit/XA** between DB and RabbitMQ |
+| No outer manager, `RabbitTemplate.channelTransacted=true` | Local AMQP transaction for the template operation | Does not automatically group across multiple methods or threads |
+| Listener container `channelTransacted=true` | Consuming channel's transaction | Does not cover side effects of business code outside the broker |
 
-### 5.1. Vì sao không được mặc định gọi đây là “transaction chung”?
+### 5.1. Why Shouldn't This Be Called a "Shared Transaction" by Default?
 
-Ví dụ một phương thức có cả cập nhật DB và publish:
+Consider a method that both updates a DB and publishes:
 
 ```java
 @Transactional(transactionManager = "dataSourceTransactionManager")
@@ -375,20 +375,20 @@ public void approveOrder(String orderId) {
 }
 ```
 
-Giả sử `txRabbitTemplate` đã bật `channelTransacted=true`, Spring có thể đồng bộ AMQP transaction với DB transaction của **thread hiện tại**. Một lỗi nghiệp vụ trước commit có thể khiến cả hai nhánh rollback. Song vẫn có **khoảng hở giữa các bước commit**:
+Assuming `txRabbitTemplate` has `channelTransacted=true` enabled, Spring can synchronize the AMQP transaction with the **current thread's** DB transaction. A business error before commit can cause both branches to roll back. However, there is still a **gap between the commit steps**:
 
-1. DB commit thành công.
-2. Spring tiến hành hoàn tất AMQP transaction.
-3. Broker hoặc kết nối lỗi trước khi AMQP commit được xác nhận.
-4. DB đã thay đổi, nhưng sự kiện có thể chưa xuất hiện hoặc trạng thái publish không chắc chắn.
+1. The DB commit succeeds.
+2. Spring proceeds to complete the AMQP transaction.
+3. The broker or connection fails before the AMQP commit is confirmed.
+4. The DB has changed, yet the event may not have appeared or the publish status is uncertain.
 
-Mô hình này được mô tả là **Best Efforts One Phase Commit**: cố gắng đồng bộ giao dịch, nhưng không có coordinator XA bảo đảm cả hai commit hoặc cùng rollback trong mọi tình huống. Nếu cần mức an toàn nghiệp vụ cao, hãy cân nhắc **transactional outbox**: ghi bản ghi nghiệp vụ và outbox trong **một DB transaction**, rồi worker riêng publish với confirm/returns và retry; consumer vẫn phải idempotent.
+This pattern is described as **Best Efforts One Phase Commit**: it attempts to synchronize transactions, but there is no XA coordinator guaranteeing both commit or both roll back in every scenario. If high business safety is needed, consider the **transactional outbox**: write the business record and the outbox record in **a single DB transaction**, then let a separate worker publish with confirms/returns and retries; consumers must still be idempotent.
 
-Một ví dụ phối hợp listener với DB còn cần chú ý riêng: khi đặt `PlatformTransactionManager` vào listener container, framework mở transaction ngoài cho việc xử lý delivery. Nếu DB rollback, AMQP transaction cũng được xử lý rollback; nhưng rủi ro sự cố ở giai đoạn commit cuối vẫn tồn tại.
+Another case when coordinating a listener with a DB requires special attention: when configuring a `PlatformTransactionManager` on the listener container, the framework opens an outer transaction for processing the delivery. If the DB rolls back, the AMQP transaction is also rolled back; however, the risk of failure during the final commit phase still exists.
 
-### 5.2. Phân biệt sync transaction với việc tạo thread mới
+### 5.2. Distinguishing Sync Transactions from Spawning New Threads
 
-Spring transaction thường được liên kết với thread hiện tại. Đoạn code sau **không** tự chuyển Rabbit transaction sang thread mới:
+Spring transactions are typically bound to the current thread. The following code **does not** automatically carry the Rabbit transaction to a new thread:
 
 ```java
 @Transactional(transactionManager = "rabbitTransactionManager")
@@ -399,41 +399,41 @@ public void publishAsync(String orderId) {
 }
 ```
 
-`CompletableFuture.runAsync` có thể thực thi sau khi transaction của thread gọi đã commit; thao tác gửi từ thread khác sẽ không đương nhiên nằm trong cùng transaction. Nếu cần atomic intent giữa tác vụ nền và nghiệp vụ, cần thiết kế boundary riêng hoặc outbox; tránh giả định transaction context tự được mang sang executor.
+`CompletableFuture.runAsync` may execute after the calling thread's transaction has committed; send operations from another thread will not implicitly participate in the same transaction. If atomic intent is needed between background tasks and business logic, design a separate boundary or an outbox; avoid assuming transaction context is automatically propagated to an executor.
 
-## 6. Những lựa chọn dễ bị nhầm
+## 6. Commonly Confused Choices
 
-### 6.1. AMQP transaction so với publisher confirms
+### 6.1. AMQP Transactions vs. Publisher Confirms
 
-| Tiêu chí | `channelTransacted=true` | Publisher confirms |
+| Criterion | `channelTransacted=true` | Publisher confirms |
 |---|---|---|
-| Mục đích | Phối hợp commit/rollback thao tác AMQP trên channel | Nhận xác nhận broker đã xử lý publish |
-| Cơ chế | `tx.select`, `tx.commit`, `tx.rollback` | `confirm.select` và các publish ACK/NACK |
-| Throughput | Thường thấp hơn; commit phải chờ round-trip | Thường phù hợp cho luồng publish thông lượng cao |
-| Điều khiển nhiều thao tác | Có thể nhóm trong một transaction context | Mỗi publish có kết quả xác nhận, ứng dụng quản lý trạng thái |
-| Có dùng đồng thời trên cùng channel? | **Không** | **Không** |
+| Purpose | Coordinates commit/rollback of AMQP operations on a channel | Receives broker acknowledgment that a publish was processed |
+| Mechanism | `tx.select`, `tx.commit`, `tx.rollback` | `confirm.select` and publish ACKs/NACKs |
+| Throughput | Typically lower; commit must wait for a round-trip | Typically suitable for high-throughput publish flows |
+| Multi-operation control | Can group inside one transaction context | Each publish has a confirm outcome; the application manages state |
+| Can both be used simultaneously on the same channel? | **No** | **No** |
 
-RabbitMQ không cho một channel vừa ở chế độ giao dịch vừa ở chế độ confirms. Đừng bật mọi cơ chế xác nhận rồi giả định chúng cùng hoạt động trên một channel. Nếu dùng publisher confirms, ứng dụng thường phối hợp persistent messages, durable queues, mandatory + returns cho trường hợp unroutable, retry và idempotency.
+RabbitMQ does not allow a single channel to be in both transactional mode and confirms mode at the same time. Do not enable every confirmation mechanism and assume they all work together on one channel. When using publisher confirms, applications typically combine persistent messages, durable queues, `mandatory` + returns for unroutable cases, retries, and idempotency.
 
-**Transaction không xác nhận rằng business consumer đã xử lý message**. Cả `tx.commit-ok` và publisher confirm đều phản ánh mức xử lý phía broker, không phải kết quả của nghiệp vụ ở bên nhận.
+**Transactions do not confirm that the business consumer has processed the message**. Both `tx.commit-ok` and publisher confirms reflect broker-side processing, not the outcome of business logic on the receiving side.
 
-### 6.2. Giao dịch so với durable message/queue
+### 6.2. Transactions vs. Durable Messages/Queues
 
-`channelTransacted` xử lý ranh giới commit/rollback, còn **durable queue**, **persistent message** và cơ chế lưu trữ của loại queue quyết định các khía cạnh độ bền khi broker restart. Tạo queue durable không làm mọi message trở thành persistent. Transaction cũng không thay thế cấu hình durability.
+`channelTransacted` handles commit/rollback boundaries, whereas **durable queues**, **persistent messages**, and queue storage mechanisms determine durability aspects across broker restarts. Creating a durable queue does not make every message persistent. Transactions do not replace durability configuration either.
 
-Nếu publish vào exchange mà không có binding đến queue nào, transaction có thể commit nhưng message vẫn **không vào queue đích**; cần kết hợp kiểm tra routing, `mandatory` và publisher returns ở các nhánh publish thích hợp.
+If you publish to an exchange with no binding to any queue, the transaction can commit while the message still **does not reach any target queue**; you must combine routing checks, `mandatory`, and publisher returns on appropriate publish paths.
 
-### 6.3. Rollback có luôn khiến message vào DLQ?
+### 6.3. Does Rollback Always Send a Message to the DLQ?
 
-Không. Có ba quyết định riêng:
+No. There are three separate decisions:
 
-1. Transaction của channel có commit hay rollback?
-2. Sau lỗi listener, Spring container reject với `requeue=true` hay `false`?
-3. Nếu reject không requeue, queue nguồn có DLX và binding đích đúng không?
+1. Does the channel transaction commit or roll back?
+2. After a listener error, does the Spring container reject with `requeue=true` or `false`?
+3. If rejected without requeue, does the source queue have a valid DLX and target binding?
 
-Nếu queue nguồn không cấu hình DLX, message bị reject không requeue có thể **bị loại bỏ**. Nếu requeue, message có thể bị xử lý lặp đi lặp lại. Nếu broker gặp sự cố ở commit, có thể xảy ra redelivery hoặc kết quả không chắc chắn ngay cả khi phần code Java đã hoàn thành.
+If the source queue has no DLX configured, a message rejected without requeue may **be discarded**. If requeued, the message may be processed repeatedly. If the broker encounters an error at commit, redelivery or uncertain outcomes may occur even after Java code has finished.
 
-### 6.4. Bắt exception rồi không ném tiếp
+### 6.4. Catching an Exception and Not Rethrowing It
 
 ```java
 @RabbitListener(queues = "orders.work", containerFactory = "txListenerFactory")
@@ -442,76 +442,75 @@ public void unsafeListener(String orderId) {
         processBusiness(orderId);
     } catch (Exception ex) {
         log.error("Cannot process {}", orderId, ex);
-        // Không ném tiếp!
+        // Not rethrown!
     }
 }
 ```
 
-Nếu method trở về bình thường, container có thể coi delivery là thành công và ACK/commit. Transaction **không tự biết** rằng nghiệp vụ thất bại nếu exception bị nuốt. Để message retry/DLQ, hãy ném exception theo thiết kế hoặc thực hiện xử lý lỗi có chủ đích rồi đảm bảo đã hoàn tất.
+If the method returns normally, the container may treat the delivery as successful and ACK/commit. The transaction **does not automatically know** that business logic failed if the exception is swallowed. To let the message retry or go to the DLQ, rethrow the exception by design or perform intentional error handling and ensure completion.
 
-### 6.5. Tốn chi phí hiệu năng
+### 6.5. Performance Overhead
 
-Transactions yêu cầu trao đổi với broker để hoàn tất commit/rollback; throughput thấp hơn so với publisher confirms khi cần gửi nhiều message. Đặt transaction rất lớn hoặc có I/O chậm sẽ giữ channel/tài nguyên lâu hơn. Nên đo latency publish, tốc độ commit, `messages_unacknowledged`, CPU/memory broker và redelivery trước khi áp dụng rộng.
+Transactions require round-trips with the broker to complete commit/rollback; throughput is lower than publisher confirms when sending many messages. Creating very large transactions or performing slow I/O inside them holds channels/resources longer. Measure publish latency, commit rate, `messages_unacknowledged`, broker CPU/memory, and redeliveries before adopting them broadly.
 
-## 7. Chọn giải pháp theo nhu cầu
+## 7. Choosing a Solution by Requirement
 
-| Nhu cầu | Giải pháp nên xem xét | Lý do |
+| Requirement | Solution to Consider | Reason |
 |---|---|---|
-| Gửi một số thao tác AMQP đồng bộ cần cùng ranh giới commit logic | `RabbitTransactionManager` và `RabbitTemplate.channelTransacted=true` | Dễ biểu đạt transaction boundary, trong giới hạn broker semantics |
-| ACK message sau khi listener chạy thành công | Listener với `AcknowledgeMode.AUTO`, cân nhắc `channelTransacted=true` | Container điều khiển acknowledgment và kết thúc giao dịch |
-| Publisher thông lượng cao cần biết broker đã nhận message | Publisher confirms + returns | Hiệu quả hơn AMQP transaction thường xuyên |
-| Chuyển message lỗi qua DLQ | NACK/reject phù hợp + DLX | Transaction không quyết định routing lỗi |
-| Cập nhật DB và bảo đảm sự kiện sẽ được phát sau commit | Transactional outbox + publisher confirms, retry | Xử lý khoảng hở giữa DB và RabbitMQ |
-| Gọi HTTP đồng thời với gửi RabbitMQ | Idempotency, compensation hoặc workflow/saga | AMQP transaction không rollback cuộc gọi HTTP |
-| Xử lý message trùng do redelivery | Business ID + deduplication/idempotency | Kết quả commit/ACK có thể không chắc chắn sau lỗi kết nối |
+| Send several synchronous AMQP operations needing a logical commit boundary | `RabbitTransactionManager` and `RabbitTemplate.channelTransacted=true` | Easy to express transaction boundaries, within broker semantics limits |
+| ACK a message after a listener runs successfully | Listener with `AcknowledgeMode.AUTO`, consider `channelTransacted=true` | Container controls acknowledgment and transaction completion |
+| High-throughput publisher needing to know the broker received the message | Publisher confirms + returns | More efficient than frequent AMQP transactions |
+| Route failed messages to a DLQ | Appropriate NACK/reject + DLX | Transactions do not decide error routing |
+| Update DB and guarantee events are emitted after commit | Transactional outbox + publisher confirms, retry | Handles the gap between DB and RabbitMQ |
+| Call HTTP alongside sending to RabbitMQ | Idempotency, compensation, or workflow/saga | AMQP transactions do not roll back HTTP calls |
+| Handle duplicate messages from redelivery | Business ID + deduplication/idempotency | Commit/ACK outcome may be uncertain after connection failure |
 
-Không cần bật transactions cho mọi nơi. Hãy chỉ rõ yêu cầu thật sự là **rollback ở cấp channel**, **xác nhận publish**, hay **tính nhất quán nghiệp vụ xuyên tài nguyên**.
+There is no need to enable transactions everywhere. Clarify whether the true requirement is **channel-level rollback**, **publish confirmation**, or **cross-resource business consistency**.
 
-## 8. Bài thực hành: quan sát commit, rollback và requeue
+## 8. Hands-On Lab: Observing Commit, Rollback, and Requeue
 
-Chuẩn bị RabbitMQ với các exchange/queue/binding như mục 3–4. Trên RabbitMQ Management UI, theo dõi số lượng `Ready`, `Unacked`, số message trong DLQ. Dùng message ID hoặc order ID riêng cho từng lần chạy.
+Prepare RabbitMQ with the exchanges/queues/bindings from sections 3–4. On the RabbitMQ Management UI, monitor `Ready`, `Unacked`, and message counts in the DLQ. Use a distinct message ID or order ID for each run.
 
-### 8.1. Thí nghiệm 1: nhóm hai publish
+### 8.1. Experiment 1: Grouping Two Publishes
 
-1. Gọi `publishPair("TX-OK", false)` qua một Spring bean khác. Xác nhận queue `orders.events.queue` nhận hai sự kiện.
-2. Gọi `publishPair("TX-FAIL", true)`. Kết quả mong đợi là method ném `IllegalStateException`; khi broker hoạt động bình thường, không có sự kiện `CREATED:TX-FAIL` được commit.
-3. Bỏ `@Transactional(transactionManager = "rabbitTransactionManager")` hoặc gọi phương thức nội bộ bỏ qua proxy; lặp lại `TX-FAIL` và đối chiếu. Trong trường hợp các lệnh template độc lập, sự kiện đầu có thể đã commit trước khi lỗi xảy ra.
-4. Ghi lại số message ở queue và stack trace của caller. Không tự suy rằng rollback đã xảy ra chỉ vì method Java ném exception.
+1. Call `publishPair("TX-OK", false)` from another Spring bean. Verify that the `orders.events.queue` queue receives two events.
+2. Call `publishPair("TX-FAIL", true)`. The expected outcome is that the method throws `IllegalStateException`; when the broker operates normally, no `CREATED:TX-FAIL` event is committed.
+3. Remove `@Transactional(transactionManager = "rabbitTransactionManager")` or invoke the method internally bypassing the proxy; repeat `TX-FAIL` and compare. When template calls are independent, the first event may have already committed before the error occurred.
+4. Record the message count in the queue and the caller's stack trace. Do not assume rollback happened merely because the Java method threw an exception.
 
-### 8.2. Thí nghiệm 2: listener lỗi và dead-letter
+### 8.2. Experiment 2: Failing Listener and Dead-Lettering
 
-1. Publish `"A001"` vào `orders.input` bằng routing key `orders.process`. Quan sát message được xử lý và ACK/commit.
-2. Publish `"FAIL"`; listener ném exception. Với `defaultRequeueRejected=false`, broker có thể chuyển message sang `orders.dead` vì queue nguồn có DLX.
-3. Thử đặt `defaultRequeueRejected=true` trong môi trường test và phát lại `"FAIL"`. Quan sát message có thể được giao lại nhiều lần; dừng thử nghiệm sớm để tránh vòng lặp nóng.
-4. Dùng một message có `messageId` cố định để thử giả lập xử lý trùng: handler idempotent phải bỏ qua ID đã hoàn thành.
+1. Publish `"A001"` to `orders.input` with routing key `orders.process`. Observe the message being processed and ACKed/committed.
+2. Publish `"FAIL"`; the listener throws an exception. With `defaultRequeueRejected=false`, the broker can move the message to `orders.dead` because the source queue has a DLX.
+3. Try setting `defaultRequeueRejected=true` in a test environment and replay `"FAIL"`. Observe that the message can be redelivered repeatedly; stop the experiment early to avoid a tight loop.
+4. Use a message with a fixed `messageId` to simulate duplicate processing: an idempotent handler must skip an ID that has already been completed.
 
-### 8.3. Thí nghiệm 3: sự khác nhau với DB
+### 8.3. Experiment 3: Difference from a DB
 
-Trong môi trường test, thực hiện một phương thức lưu đơn hàng vào DB rồi gửi RabbitMQ trong transaction đồng bộ. Kiểm tra hai nhánh thông thường: throw trước commit và không throw. Sau đó mô phỏng broker unavailable ở giai đoạn hoàn tất để hiểu khoảng hở nhất quán. Đây là lý do cần triển khai outbox cho nghiệp vụ không được mất sự kiện.
+In a test environment, run a method that saves an order to the DB and then sends to RabbitMQ in a synchronized transaction. Check the two normal branches: throwing before commit and not throwing. Then simulate the broker becoming unavailable during the completion phase to understand the consistency gap. This is why an outbox should be implemented for business flows that cannot afford to lose events.
 
-**Các dấu hiệu cần ghi lại:** transaction manager được chọn, listener/container factory đang sử dụng, có gọi bean qua proxy không, ACK/NACK, số message redelivered, đường DLX, publish confirm/return nếu có, và business ID.
+**Signals to record:** the chosen transaction manager, the listener/container factory in use, whether the bean was called through a proxy, ACK/NACK, redelivered message count, DLX path, publish confirm/return if applicable, and business ID.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. Khi bật `channelTransacted=true` trên `RabbitTemplate`, hai lần `convertAndSend` liên tiếp có tự thuộc cùng transaction không?
-2. `tx.rollback` thuần AMQP có tự requeue message đã được broker giao cho consumer không?
-3. Transaction AMQP bao gồm thao tác tạo exchange/queue hay cập nhật bảng SQL không?
-4. Vì sao `@Transactional(transactionManager = "rabbitTransactionManager")` không bảo đảm rollback thay đổi JDBC?
-5. Nếu DB đã commit nhưng RabbitMQ commit thất bại, mô hình đồng bộ transaction của Spring có bảo đảm all-or-nothing không?
-6. Có thể bật publisher confirms và `tx.select` trên cùng AMQP channel không?
-7. Vì sao message vẫn có thể được giao lại dù code listener từng chạy thành công?
+1. When `channelTransacted=true` is enabled on `RabbitTemplate`, do two consecutive `convertAndSend` calls automatically belong to the same transaction?
+2. Does a pure AMQP `tx.rollback` automatically requeue a message already delivered by the broker to a consumer?
+3. Does an AMQP transaction cover creating an exchange/queue or updating a SQL table?
+4. Why doesn't `@Transactional(transactionManager = "rabbitTransactionManager")` guarantee rollback of JDBC changes?
+5. If the DB has committed but RabbitMQ commit fails, does Spring's transaction synchronization model guarantee all-or-nothing?
+6. Can publisher confirms and `tx.select` be enabled on the same AMQP channel?
+7. Why can a message still be redelivered even though the listener code previously ran successfully?
 
-**Đáp án gợi ý:** (1) không; cần chung transaction context, (2) không, Spring xử lý reject/requeue riêng, (3) không, (4) manager chỉ quản lý RabbitMQ resource, (5) không, đó là Best Efforts One Phase Commit, (6) không, (7) ACK/commit chưa chắc được broker ghi nhận hoặc broker gặp sự cố khiến message được giao lại.
+**Suggested answers:** (1) No; a shared transaction context is required, (2) No, Spring handles reject/requeue separately, (3) No, (4) The manager only manages RabbitMQ resources, (5) No, that is Best Efforts One Phase Commit, (6) No, (7) The ACK/commit may not have been recorded by the broker or the broker encountered a failure causing the message to be redelivered.
 
-## 10. Tổng kết
+## 10. Summary
 
-`channelTransacted=true` làm cho `RabbitTemplate` và listener container dùng transactional AMQP channel. Nó cho phép **commit/rollback thao tác publish và ACK/reject trên channel**, đặc biệt khi kết hợp `RabbitTransactionManager` để xác định transaction boundary của một nhóm thao tác. Trong listener, Spring phải kết hợp rollback với cơ chế reject/requeue; **rollback AMQP không tự đưa delivery đã nhận về queue**.
+`channelTransacted=true` causes `RabbitTemplate` and the listener container to use a transactional AMQP channel. It allows **committing/rolling back publish and ACK/reject operations on a channel**, especially when combined with `RabbitTransactionManager` to define the transaction boundary of a group of operations. In a listener, Spring must pair rollback with a reject/requeue mechanism; **AMQP rollback does not automatically return received deliveries to the queue**.
 
-Giới hạn quan trọng nhất là phạm vi: **một channel RabbitMQ khác với một transaction nghiệp vụ toàn hệ thống**. AMQP transaction không bao trùm DB hay HTTP, không dùng chung channel confirm, và RabbitMQ không cung cấp atomicity ACID tuyệt đối khi có sự cố commit. Hãy dùng publisher confirms cho thông lượng cao, outbox cho tính nhất quán với database, DLX/retry để xử lý lỗi, cùng business ID/idempotency để chịu được redelivery.
+The most important limitation is scope: **a RabbitMQ channel is different from a system-wide business transaction**. AMQP transactions do not cover DBs or HTTP, do not share a channel with confirms, and RabbitMQ does not provide absolute ACID atomicity when a commit failure occurs. Use publisher confirms for high throughput, an outbox for consistency with the database, DLX/retries for error handling, and business IDs/idempotency to withstand redelivery.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AMQP Reference — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, Spring transaction synchronization, `RabbitTransactionManager` và rollback của received messages.
-- [RabbitMQ — Broker Semantics](https://www.rabbitmq.com/docs/semantics): phạm vi `tx`, atomicity và giới hạn trong lúc broker commit.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): tính khác biệt giữa consumer acknowledgments, publisher confirms và transactional channel.
-
+- [Spring AMQP Reference — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, Spring transaction synchronization, `RabbitTransactionManager`, and rollback of received messages.
+- [RabbitMQ — Broker Semantics](https://www.rabbitmq.com/docs/semantics): `tx` scope, atomicity, and limitations during broker commit.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): differences between consumer acknowledgments, publisher confirms, and transactional channels.

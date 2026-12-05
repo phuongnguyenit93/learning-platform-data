@@ -1,12 +1,12 @@
-# FanoutExchange và phát thông điệp đến nhiều queue
+# FanoutExchange and Broadcasting Messages to Multiple Queues
 
-Trong RabbitMQ, một sự kiện nghiệp vụ có thể cần được nhiều thành phần xử lý độc lập. Ví dụ, khi đơn hàng được tạo, dịch vụ **thanh toán** cần chuẩn bị hóa đơn, dịch vụ **thông báo** cần gửi email, còn dịch vụ **phân tích** cần cập nhật báo cáo. Producer không nên phải gửi ba lần đến ba queue bằng mã riêng. Ta có thể publish **một message đến fanout exchange** và để RabbitMQ phân phối bản sao của message vào từng queue đã binding với exchange đó.
+In RabbitMQ, a single business event may need to be processed independently by multiple components. For example, when an order is created, the **billing** service needs to prepare an invoice, the **notification** service needs to send an email, and the **analytics** service needs to update reports. The producer should not have to send three separate times to three queues in its own code. Instead, we can publish **one message to a fanout exchange** and let RabbitMQ distribute a copy of that message into every queue bound to that exchange.
 
-Bài học nằm trong chương **Định tuyến thông điệp** của module **SPRING_AMQP**, tập trung vào cách khai báo `FanoutExchange`, `Queue`, `Binding`, publish bằng `RabbitTemplate` và tiêu thụ bằng `@RabbitListener`. Bài cũng giải thích ranh giới của mô hình broadcast và những lưu ý về acknowledgement, retry, dead-letter, độ bền và quan sát hệ thống khi xây xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Message Routing** chapter of the **SPRING_AMQP** module, focusing on how to declare `FanoutExchange`, `Queue`, and `Binding`, publish with `RabbitTemplate`, and consume with `@RabbitListener`. It also explains the boundaries of the broadcast model along with considerations for acknowledgements, retries, dead-lettering, durability, and observability when building reliable asynchronous processing.
 
-## 1. Fanout exchange hoạt động như thế nào?
+## 1. How does a fanout exchange work?
 
-**Fanout exchange** chuyển một message đến **mọi queue đang được binding** với exchange tại thời điểm RabbitMQ định tuyến message. Nó **không xét routing key**. Mỗi queue được khớp nhận một bản sao độc lập để các consumer thuộc những queue khác nhau xử lý theo tiến độ riêng.
+A **fanout exchange** forwards a message to **every queue bound** to that exchange at the moment RabbitMQ routes the message. It **ignores the routing key**. Each matched queue receives an independent copy so consumers on different queues can process at their own pace.
 
 ```mermaid
 flowchart LR
@@ -19,50 +19,50 @@ flowchart LR
     Q3 --> C3["Analytics consumer"]
 ```
 
-Với sơ đồ trên:
+In the diagram above:
 
-1. Producer phát sự kiện `orders.created` đến exchange `orders.events.fanout`.
-2. RabbitMQ kiểm tra các binding của **exchange**; vì đây là fanout, mọi queue liên kết đều là đích nhận.
-3. Ba queue `orders.billing`, `orders.notification`, `orders.analytics` nhận message tương ứng.
-4. Mỗi consumer đọc **queue của mình**. Nếu consumer thông báo tạm ngừng hoạt động, các consumer khác vẫn có thể tiếp tục.
+1. The producer emits an `orders.created` event to the `orders.events.fanout` exchange.
+2. RabbitMQ inspects the **exchange's** bindings; because it is a fanout exchange, every linked queue is a destination.
+3. The three queues `orders.billing`, `orders.notification`, and `orders.analytics` receive their respective copies.
+4. Each consumer reads from **its own queue**. If the notification consumer goes offline temporarily, the other consumers can continue running.
 
-Fanout phù hợp với bài toán **một sự kiện có nhiều nhóm xử lý độc lập**. Nó không phải cách để chia công việc của một queue cho nhiều consumer: nhiều consumer đọc **cùng một queue** thường là mô hình competing consumers, tức mỗi delivery được giao cho một consumer tại một thời điểm.
+Fanout fits the problem of **one event having multiple independent processing groups**. It is not a way to split one queue's workload across multiple consumers: multiple consumers reading from the **same queue** is normally the competing consumers pattern, where each delivery is handed to one consumer at a time.
 
-### Các thành phần cần phân biệt
+### Components to distinguish
 
-| Khái niệm | Vai trò | Trong ví dụ |
+| Concept | Role | In this example |
 | --- | --- | --- |
-| **Producer** | Tạo sự kiện và gửi message | Order Service |
-| **Exchange** | Nhận message từ producer và định tuyến đến queue | `orders.events.fanout` |
-| **Queue** | Lưu message chờ consumer xử lý | `orders.billing`, `orders.notification`, `orders.analytics` |
-| **Binding** | Liên kết queue với exchange | Mỗi queue có một binding với fanout exchange |
-| **Routing key** | Thuộc tính publish mà một số exchange dùng để lựa chọn đích | **Bị bỏ qua bởi fanout exchange** |
-| **Consumer** | Nhận delivery từ queue và chạy nghiệp vụ | Các `@RabbitListener` tương ứng |
+| **Producer** | Creates events and sends messages | Order Service |
+| **Exchange** | Receives messages from producers and routes them to queues | `orders.events.fanout` |
+| **Queue** | Stores messages waiting for consumers to process | `orders.billing`, `orders.notification`, `orders.analytics` |
+| **Binding** | Links a queue to an exchange | Each queue has a binding to the fanout exchange |
+| **Routing key** | Publish attribute that some exchanges use to choose destinations | **Ignored by a fanout exchange** |
+| **Consumer** | Receives deliveries from a queue and runs business logic | The respective `@RabbitListener` handlers |
 
-### Fanout khác direct và topic ở đâu?
+### How does fanout differ from direct and topic?
 
-| Loại exchange | Điều kiện định tuyến | Khi phù hợp |
+| Exchange type | Routing condition | When appropriate |
 | --- | --- | --- |
-| `FanoutExchange` | Gửi tới tất cả queue được binding; không xét routing key | Broadcast sự kiện cho nhiều bộ phận |
-| `DirectExchange` | So sánh routing key của message và binding key theo kiểu khớp chính xác | Chọn queue cho từng loại tác vụ |
-| `TopicExchange` | So khớp mẫu binding key với routing key, như `orders.*` và `orders.#` | Có nhiều loại event và cần subscription theo chủ đề |
-| `HeadersExchange` | Định tuyến theo các thuộc tính header được quy định trong binding | Điều kiện dựa trên header |
+| `FanoutExchange` | Sends to all bound queues; ignores routing key | Broadcasting events to multiple departments/services |
+| `DirectExchange` | Compares message routing key and binding key by exact match | Selecting queues per task type |
+| `TopicExchange` | Matches binding key patterns against routing key, such as `orders.*` and `orders.#` | Multiple event types requiring topic-based subscriptions |
+| `HeadersExchange` | Routes based on header attributes specified in bindings | Header-driven routing conditions |
 
-Nếu cùng exchange có nhiều loại sự kiện `orders.created` và `orders.cancelled` mà mỗi nhóm cần lọc khác nhau **ở cấp RabbitMQ**, hãy cân nhắc `TopicExchange`. Fanout sẽ phát **cả hai** loại đến toàn bộ queue được binding. Consumer có thể tự lọc trong code, nhưng message đã vào queue và đã tạo thêm lưu lượng.
+If the same exchange carries multiple event types like `orders.created` and `orders.cancelled` and each group needs different filtering **at the RabbitMQ level**, consider `TopicExchange`. Fanout will deliver **both** types to all bound queues. Consumers can filter in code, but messages will still enter the queues and create extra traffic.
 
-## 2. Thiết lập project Spring Boot
+## 2. Setting up the Spring Boot project
 
-Một ứng dụng Spring Boot có thể dùng Spring AMQP thông qua starter, để Spring Boot quản lý các phiên bản thư viện tương thích:
+A Spring Boot application can use Spring AMQP through its starter, letting Spring Boot manage compatible library versions:
 
 ```xml
-<!-- pom.xml: dependency trong dự án đã có Spring Boot parent/BOM -->
+<!-- pom.xml: dependency in a project that already has Spring Boot parent/BOM -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-amqp</artifactId>
 </dependency>
 ```
 
-Ví dụ môi trường local có RabbitMQ chạy tại `localhost:5672`. Cấu hình `src/main/resources/application-local.yml`:
+Suppose a local environment has RabbitMQ running at `localhost:5672`. Configure `src/main/resources/application-local.yml`:
 
 ```yaml
 spring:
@@ -74,11 +74,11 @@ spring:
     virtual-host: orders_local
 ```
 
-Thông tin trên là **giá trị giả định cho broker thực hành**: user và vhost phải được tạo trước và có quyền với topology. Khi dùng RabbitMQ khác, thay bằng cấu hình thực tế. Không commit credentials production vào repository; dùng biến môi trường hoặc secret manager. Nếu ứng dụng chạy trong Docker container khác, `localhost` không tự trỏ tới container RabbitMQ.
+The values above are **placeholder values for a practice broker**: the user and vhost must be created beforehand and granted permissions for the topology. When using another RabbitMQ instance, replace them with real settings. Do not commit production credentials to a repository; use environment variables or a secret manager. If the app runs inside another Docker container, `localhost` will not point to the RabbitMQ container.
 
-## 3. Khai báo fanout exchange, queue và binding
+## 3. Declaring the fanout exchange, queues, and bindings
 
-Đây là bước quan trọng nhất: **tạo ba queue riêng biệt** và binding cả ba vào **cùng một** `FanoutExchange`. Ví dụ sử dụng các bean của Spring AMQP:
+This is the most important step: **create three separate queues** and bind all three to the **same** `FanoutExchange`. Example using Spring AMQP beans:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -140,20 +140,20 @@ public class OrderFanoutTopology {
 }
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `new FanoutExchange(EXCHANGE, true, false)`: exchange **durable**, không tự xóa. Exchange durable có khả năng tồn tại sau khi broker khởi động lại theo cơ chế lưu metadata của broker.
-- `QueueBuilder.durable(...)`: yêu cầu queue durable. **Queue durable không tự bảo đảm mọi message sống sót sau restart**; message còn phụ thuộc delivery mode, loại queue và cơ chế lưu của broker.
-- `BindingBuilder.bind(queue).to(exchange)`: tạo binding tới fanout exchange, **không có** `.with("routing.key")`. Đây là khác biệt so với direct hoặc topic.
-- `@Qualifier`: chỉ rõ queue được inject vào từng binding; nếu không có, ba bean `Queue` cùng kiểu có thể làm wiring mơ hồ.
+- `new FanoutExchange(EXCHANGE, true, false)`: a **durable**, non-auto-delete exchange. Durable exchanges survive broker restarts according to the broker's metadata persistence mechanism.
+- `QueueBuilder.durable(...)`: requests a durable queue. **A durable queue alone does not guarantee all messages survive restarts**; messages also depend on delivery mode, queue type, and broker storage mechanisms.
+- `BindingBuilder.bind(queue).to(exchange)`: creates a binding to a fanout exchange, **without** `.with("routing.key")`. This differs from direct or topic exchanges.
+- `@Qualifier`: explicitly specifies which queue to inject into each binding; without it, three `Queue` beans of the same type would cause ambiguous wiring.
 
-Khi Spring Boot tự cấu hình `RabbitAdmin` và kết nối broker thành công, các bean `Exchange`, `Queue`, `Binding` có thể được khai báo lên RabbitMQ. Việc khai báo thực tế còn phụ thuộc điều kiện auto-configuration và quyền của tài khoản AMQP. Trên production, cần phối hợp với topology do hạ tầng quản lý để tránh xung đột khai báo.
+When Spring Boot auto-configures `RabbitAdmin` and connects to the broker successfully, `Exchange`, `Queue`, and `Binding` beans can be declared on RabbitMQ. Actual declaration still depends on auto-configuration conditions and AMQP account permissions. In production, coordinate with infrastructure-managed topology to avoid declaration conflicts.
 
-**Không thay đổi tùy tiện thuộc tính của queue đã tồn tại.** Ví dụ, khai báo queue cùng tên nhưng khác `durable`, loại queue hoặc một số arguments có thể gây lỗi `PRECONDITION_FAILED`; cần có kế hoạch migration topology.
+**Do not arbitrarily alter attributes of an existing queue.** For example, declaring a queue with the same name but different `durable`, queue type, or certain arguments can trigger `PRECONDITION_FAILED`; plan topology migrations properly.
 
-## 4. Publisher: gửi một lần bằng RabbitTemplate
+## 4. Publisher: sending once with RabbitTemplate
 
-Producer chỉ cần biết tên exchange và nội dung sự kiện. Với fanout exchange, tham số routing key có thể để chuỗi rỗng:
+The producer only needs to know the exchange name and event content. With a fanout exchange, the routing key parameter can be left as an empty string:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -170,14 +170,14 @@ public class OrderEventPublisher {
     public void publishCreated(String eventJson) {
         rabbitTemplate.convertAndSend(
                 OrderFanoutTopology.EXCHANGE,
-                "", // FanoutExchange bỏ qua routing key
+                "", // FanoutExchange ignores routing key
                 eventJson
         );
     }
 }
 ```
 
-Ví dụ payload dạng JSON để minh họa:
+Sample JSON payload for illustration:
 
 ```json
 {
@@ -188,13 +188,13 @@ Ví dụ payload dạng JSON để minh họa:
 }
 ```
 
-Trong code publisher trên, `eventJson` là **chuỗi JSON**, nên với message converter dạng chuỗi thông dụng, consumer có thể nhận `String`. Nếu ứng dụng gửi trực tiếp DTO/record Java, hãy cấu hình JSON message converter và quy ước schema rõ ràng. Đừng giả định mọi converter biến POJO thành JSON tự động.
+In the publisher code above, `eventJson` is a **JSON string**, so with common string-capable message converters, consumers can receive a `String`. If the application sends Java DTOs/records directly, configure a JSON message converter and agree on an explicit schema. Do not assume every converter turns POJOs into JSON automatically.
 
-**Lưu ý quan trọng:** `convertAndSend(...)` hoàn thành không đồng nghĩa cả ba queue đã nhận message, càng không chứng minh cả ba consumer đã xử lý nghiệp vụ xong. Cần cấu hình publisher confirms/returns và quan sát broker nếu muốn biết kết quả publish/routing.
+**Important note:** `convertAndSend(...)` completing does not mean all three queues received the message, nor does it prove all three consumers finished processing business logic. Configure publisher confirms/returns and inspect the broker if you want to verify publish/routing outcomes.
 
-## 5. Consumer: mỗi nhóm đọc queue riêng
+## 5. Consumer: each group reads its own queue
 
-Để ba hệ thống xử lý cùng một sự kiện, mỗi nhóm sử dụng **queue riêng**, dù có thể chạy trong một ứng dụng demo:
+For three systems to process the same event, each group uses **its own queue**, even if they run within one demo application:
 
 ```java
 import org.slf4j.Logger;
@@ -209,8 +209,8 @@ public class BillingOrderListener {
 
     @RabbitListener(queues = OrderFanoutTopology.BILLING_QUEUE)
     public void onEvent(String message) {
-        log.info("Billing nhận event: {}", message);
-        // Tạo dữ liệu hóa đơn, bảo đảm xử lý trùng an toàn.
+        log.info("Billing received event: {}", message);
+        // Create invoice data, ensuring duplicate processing is safe.
     }
 }
 ```
@@ -228,8 +228,8 @@ public class NotificationOrderListener {
 
     @RabbitListener(queues = OrderFanoutTopology.NOTIFICATION_QUEUE)
     public void onEvent(String message) {
-        log.info("Notification nhận event: {}", message);
-        // Gửi thông báo theo logic nghiệp vụ.
+        log.info("Notification received event: {}", message);
+        // Send notification according to business logic.
     }
 }
 ```
@@ -247,21 +247,21 @@ public class AnalyticsOrderListener {
 
     @RabbitListener(queues = OrderFanoutTopology.ANALYTICS_QUEUE)
     public void onEvent(String message) {
-        log.info("Analytics nhận event: {}", message);
-        // Cập nhật dữ liệu báo cáo.
+        log.info("Analytics received event: {}", message);
+        // Update reporting data.
     }
 }
 ```
 
-Đây là ba class **độc lập**; trong hệ thống microservice, mỗi service thường chỉ đóng gói listener và cấu hình liên quan đến queue của mình. Tài nguyên exchange/queue/binding có thể được quản lý tập trung hoặc khai báo từ ứng dụng theo một quy ước thống nhất.
+These are three **independent** classes; in a microservices system, each service typically packages only the listener and configuration for its own queue. Exchange/queue/binding resources can be managed centrally or declared by applications under a consistent convention.
 
-Khi một sự kiện được publish, mỗi queue nhận một message tương ứng; từng listener xử lý delivery trên queue của mình. Nếu `BillingOrderListener` xử lý thất bại, điều đó **không khiến** message ở `orders.notification` hoặc `orders.analytics` tự động bị rollback.
+When an event is published, each queue receives a corresponding message; each listener processes deliveries from its own queue. If `BillingOrderListener` fails, that **does not automatically roll back** the messages in `orders.notification` or `orders.analytics`.
 
-## 6. Thực hành kiểm chứng broadcast
+## 6. Hands-on broadcast verification
 
-### 6.1. Gửi message thử trong profile local
+### 6.1. Sending a test message in the local profile
 
-Để tái hiện được với mã trên mà không cần thêm Spring Web, có thể tạo `ApplicationRunner` chỉ cho môi trường `local`:
+To reproduce this with the code above without adding Spring Web, you can create an `ApplicationRunner` restricted to the `local` profile:
 
 ```java
 import java.util.UUID;
@@ -289,113 +289,113 @@ public class FanoutDemoRunner implements ApplicationRunner {
 }
 ```
 
-Khởi chạy ứng dụng với Spring profile `local`. Runner gửi một message sau khi context khởi tạo; các listener nhận message khi kết nối tới broker và queue đã sẵn sàng. Nếu mạng hoặc RabbitMQ chưa sẵn sàng, lần publish từ runner có thể thất bại; đó là hành vi có ích để phát hiện lỗi trong demo, nhưng không nên dùng runner này để publish sự kiện nghiệp vụ khi production khởi động lại.
+Start the application with the `local` Spring profile. The runner sends one message after the context initializes; listeners receive the message once the broker connection and queues are ready. If the network or RabbitMQ is not ready yet, the runner's publish may fail; that is useful for catching errors in a demo, but you should not use such a runner to publish business events upon production restarts.
 
-### 6.2. Quan sát kết quả
+### 6.2. Observing the results
 
-Trong RabbitMQ Management UI, mở virtual host đã cấu hình, xem exchange `orders.events.fanout` và ba queue. Kiểm tra:
+In the RabbitMQ Management UI, open the configured virtual host and inspect the `orders.events.fanout` exchange and the three queues. Verify:
 
-1. Exchange có **type = fanout** và có binding đến cả ba queue.
-2. Cả ba listener đã kết nối tới queue tương ứng; các log `Billing nhận event`, `Notification nhận event`, `Analytics nhận event` có cùng `eventId`.
-3. Với listener đang chạy, message có thể được nhận nhanh nên chỉ số **Ready** trở về 0 gần như ngay lập tức. Không suy luận “không được route” chỉ vì queue đang trống.
-4. Thử **dừng riêng notification consumer**, tiếp tục publish một event khác: queue `orders.notification` có thể tích lũy message trong khi hai nhóm còn lại tiếp tục xử lý. Khi notification consumer chạy lại, nó đọc backlog theo cấu hình queue/consumer.
-5. Kiểm tra `Ready`, `Unacked`, tổng số consumer và tốc độ publish/deliver trên Management UI; khi test ack/retry, cố ý gây lỗi ở một listener để xem ảnh hưởng riêng của queue đó.
+1. The exchange has **type = fanout** and has bindings to all three queues.
+2. All three listeners are connected to their respective queues; the logs `Billing received event`, `Notification received event`, and `Analytics received event` share the same `eventId`.
+3. With running listeners, messages can be consumed quickly so **Ready** returns to 0 almost immediately. Do not infer "unrouted" simply because the queue looks empty.
+4. Try **stopping only the notification consumer**, then publish another event: `orders.notification` can accumulate messages while the other two groups keep processing. When the notification consumer starts again, it reads the backlog according to queue/consumer settings.
+5. Inspect `Ready`, `Unacked`, total consumer count, and publish/deliver rates in the Management UI; when testing ACK/retry, intentionally raise an error in one listener to observe the isolated impact on that queue.
 
-**Thí nghiệm routing key:** đổi `""` trong lời gọi publish thành `"orders.created"` hoặc `"unknown.key"`. Với cùng fanout exchange và cùng các binding, kết quả fanout **không đổi**, vì exchange không dùng routing key.
+**Routing key experiment:** change `""` in the publish call to `"orders.created"` or `"unknown.key"`. With the same fanout exchange and bindings, the fanout result **does not change**, because the exchange does not use the routing key.
 
-### 6.3. Trường hợp không có binding
+### 6.3. When no bindings exist
 
-Nếu lúc publish chưa có queue nào được binding, fanout exchange **không có đích để route**. Với cấu hình mặc định, message không đến queue nào và có thể bị loại bỏ; nếu bật cơ chế `mandatory`/publisher returns hoặc alternate exchange phù hợp, có thể quan sát/xử lý message không route được.
+If no queue is bound at publish time, the fanout exchange has **no destination to route to**. Under default configuration, the message reaches no queue and may be dropped; if `mandatory`/publisher returns or a suitable alternate exchange is enabled, you can observe or handle unroutable messages.
 
-**Fanout không lưu lịch sử để phát lại cho queue tạo sau.** Khi một service mới được triển khai, nó chỉ nhận message được route **sau khi binding queue đã tồn tại**, trừ khi hệ thống có một cơ chế replay khác được thiết kế riêng.
+**Fanout does not store history to replay to queues created later.** When a new service is deployed, it receives only messages routed **after its queue binding exists**, unless the system has a separately designed replay mechanism.
 
-## 7. Phân biệt broadcast giữa queue và nhân bản consumer
+## 7. Distinguishing broadcast across queues vs. scaling consumers
 
-Hai cấu hình trông gần giống nhưng có ý nghĩa rất khác:
+Two configurations look similar but have very different meanings:
 
-| Mô hình | Số queue | Hành vi điển hình | Mục đích |
+| Pattern | Queue count | Typical behavior | Purpose |
 | --- | --- | --- | --- |
-| Một fanout exchange binding tới **ba queue** | 3 | Mỗi queue nhận một bản message | Ba nhóm nghiệp vụ xử lý độc lập |
-| Một queue có **ba consumer** | 1 | Mỗi message từ queue được giao cho một consumer trong số các consumer cạnh tranh tại một thời điểm | Tăng throughput cho cùng một nhóm xử lý |
-| Một fanout exchange binding tới ba queue, **mỗi queue có nhiều consumer** | 3 | Mỗi nhóm nhận bản message riêng; các instance trong cùng nhóm chia tải nội bộ | Pub/sub và scale-out đồng thời |
+| One fanout exchange bound to **three queues** | 3 | Each queue receives a copy of the message | Three business groups processing independently |
+| One queue with **three consumers** | 1 | Each message from the queue is handed to one of the competing consumers at a time | Increasing throughput for a single processing group |
+| One fanout exchange bound to three queues, **each queue having multiple consumers** | 3 | Each group receives its own copy; instances within a group share load internally | Pub/sub and horizontal scale-out together |
 
-Giả sử ba replica của dịch vụ `billing` đều cần chia tải: hãy cho cả ba đọc **cùng** queue `orders.billing`. Nếu mỗi replica tự tạo một queue riêng và binding fanout, mỗi sự kiện sẽ được cả ba replica nhận, dễ gây tạo hóa đơn trùng.
+Suppose three replicas of the `billing` service all need to share load: have all three read from the **same** `orders.billing` queue. If each replica creates its own separate queue and binds it to the fanout exchange, every event will be received by all three replicas, easily causing duplicate invoices.
 
-Ngược lại, nếu `billing` và `notification` cùng đọc một queue, một message thường chỉ được giao cho một nhóm; điều này làm mất yêu cầu “cả hai nghiệp vụ đều phải nhận sự kiện”. Vì vậy, thiết kế số queue dựa trên **số nhóm xử lý độc lập**, không dựa trên số instance.
+Conversely, if `billing` and `notification` read from the same queue, a message will normally be delivered to only one of them, breaking the requirement that "both business domains must receive the event." Therefore, design the number of queues based on **the number of independent processing groups**, not the number of instances.
 
-## 8. Thiết kế tin cậy: fanout không tự bảo đảm xử lý thành công
+## 8. Reliable design: fanout does not guarantee successful processing
 
-### 8.1. Durability và sự tồn tại của queue
+### 8.1. Durability and queue existence
 
-Exchange và queue `durable` giúp topology tồn tại qua việc broker khởi động lại theo cơ chế hỗ trợ của broker. Để tăng tính bền của message, còn phải xem **message delivery mode**, loại queue (chẳng hạn quorum queue khi có yêu cầu HA), cơ chế lưu trữ và xác nhận publish.
+`durable` exchanges and queues help topology survive broker restarts according to broker support mechanisms. To improve message durability, you must also consider **message delivery mode**, queue type (such as quorum queues when HA is required), storage mechanisms, and publish confirmations.
 
-Fanout chỉ route đến **queue đã binding tại lúc publish**. Nếu một service bị tắt nhưng queue của service vẫn tồn tại, queue có thể giữ backlog; nếu queue đã bị xóa hoặc chưa tạo, không có nơi nhận bản sao tương ứng.
+Fanout only routes to **queues already bound at publish time**. If a service is stopped while its queue still exists, the queue can retain the backlog; if the queue was deleted or never created, there is nowhere to receive its copy.
 
-### 8.2. Publisher confirms và returns
+### 8.2. Publisher confirms and returns
 
-Spring AMQP/RabbitMQ có các cơ chế publisher confirms và returns, nhưng chúng trả lời **những câu hỏi khác nhau**:
+Spring AMQP/RabbitMQ provides publisher confirms and returns, but they answer **different questions**:
 
-- **Publisher confirm:** RabbitMQ xác nhận việc xử lý publish ở mức broker theo chế độ và loại tài nguyên liên quan; **không có nghĩa** tất cả consumer đã xử lý thành công.
-- **Publisher return:** Khi bật `mandatory` và trả về message không route được, producer có thể biết message không đến queue nào theo cơ chế routing đang sử dụng. Nó **không báo** rằng “một trong ba queue mong muốn bị thiếu” nếu message vẫn route tới các queue khác.
-- **Consumer ack:** Mỗi queue/delivery có xác nhận của consumer riêng. Ack của `billing` không phải ack của `notification` hay `analytics`.
+- **Publisher confirm:** RabbitMQ confirms broker-level processing of the publish according to the configured mode and resource type; it **does not mean** all consumers succeeded.
+- **Publisher return:** When `mandatory` is enabled and an unroutable message is returned, the producer can learn that the message reached no queue under the active routing rules. It **does not alert** that "one of the three expected queues was missing" as long as the message still routed to the other queues.
+- **Consumer ACK:** Each queue/delivery has its own consumer acknowledgement. An ACK from `billing` is not an ACK from `notification` or `analytics`.
 
-Nếu nghiệp vụ yêu cầu **bắt buộc cả ba nhóm luôn nhận sự kiện**, việc kiểm tra topology và số binding mong đợi phải là phần của quy trình triển khai/giám sát. Publisher confirm đơn lẻ không phải giấy chứng nhận fanout đã được tất cả nhóm nhận.
+If the business requires **all three groups to always receive the event**, validating topology and expected binding counts must be part of deployment/monitoring procedures. A single publisher confirm is not a certificate that every group received the fanout.
 
-### 8.3. Retry và dead-letter theo từng queue
+### 8.3. Per-queue retries and dead-lettering
 
-Một listener thất bại có thể được retry, requeue hoặc dead-letter tùy chế độ acknowledgement và error handler. Nếu lỗi lặp vô hạn, **requeue liên tục** khiến CPU và broker bị tải cao, đồng thời chiếm chỗ xử lý những message sau.
+A failing listener can be retried, requeued, or dead-lettered depending on acknowledgement mode and error handler. On infinite errors, **continuous requeuing** drives up CPU and broker load while blocking subsequent messages.
 
-Một cách thiết kế phổ biến là:
+A common design is:
 
 ```text
 orders.events.fanout
-  ├── orders.billing       -> lỗi billing       -> billing DLQ
-  ├── orders.notification  -> lỗi notification  -> notification DLQ
-  └── orders.analytics     -> lỗi analytics     -> analytics DLQ
+  ├── orders.billing       -> billing failure       -> billing DLQ
+  ├── orders.notification  -> notification failure  -> notification DLQ
+  └── orders.analytics     -> analytics failure     -> analytics DLQ
 ```
 
-Mỗi queue có thể có retry policy, DLX/DLQ và quy trình xử lý lỗi riêng. Nên đặt retry có giới hạn, phân biệt lỗi tạm thời với dữ liệu không hợp lệ, thêm cảnh báo theo độ sâu DLQ. Dead-letter exchange và dead-letter routing key được cấu hình tại queue/policy; **`FanoutExchange` ở đầu luồng không tự tạo hoặc kích hoạt DLQ**.
+Each queue can have its own retry policy, DLX/DLQ, and error-handling workflow. Use bounded retries, distinguish transient errors from invalid payloads, and alert on DLQ depth. Dead-letter exchanges and dead-letter routing keys are configured on the queue/policy; **the upstream `FanoutExchange` does not create or trigger DLQs on its own**.
 
-Trong thực tế, nên ưu tiên quy hoạch DLX và TTL qua chính sách RabbitMQ khi phù hợp để dễ vận hành. Nếu dùng arguments cố định trong lúc khai báo queue, việc thay đổi chính sách sau này có thể cần migration; không tùy tiện khai báo lại queue có tên cũ với arguments không tương thích.
+In practice, prefer planning DLX and TTL via RabbitMQ policies where appropriate for easier operations. If you use fixed arguments at queue declaration time, changing the policy later may require a migration; do not casually redeclare an existing queue name with incompatible arguments.
 
-### 8.4. Idempotency và transaction boundary
+### 8.4. Idempotency and transaction boundaries
 
-Đặc tính giao message thường cần được thiết kế theo hướng **có thể giao lại**. Ví dụ, `billing` đã ghi dữ liệu vào database nhưng chết trước khi ack; broker có thể giao lại event `orders.created`. Nếu listener luôn tạo thêm một hóa đơn mới, dữ liệu sẽ bị trùng.
+Message delivery characteristics generally require designing for **possible redelivery**. For example, `billing` wrote data to the database and crashed before ACKing; the broker may redeliver the `orders.created` event. If the listener blindly inserts a new invoice every time, data gets duplicated.
 
-Giải pháp thường là dùng `eventId` hoặc khóa nghiệp vụ phù hợp để thực hiện xử lý **idempotent** (lặp lại không tạo tác dụng phụ ngoài ý muốn). Nếu producer phải ghi DB và publish sự kiện như một nghiệp vụ nhất quán, hãy đánh giá transactional outbox thay vì giả định RabbitMQ transaction và database transaction tự động là một transaction phân tán.
+The typical solution is using `eventId` or a suitable business key to make processing **idempotent** (repeating it produces no unintended side effects). If the producer must write to a DB and publish an event as one consistent business action, evaluate the transactional outbox pattern instead of assuming a RabbitMQ transaction and a database transaction automatically form a distributed transaction.
 
-Lưu ý: ba queue xử lý **độc lập và không cùng một transaction**. Không có cơ chế mặc định nào bảo đảm rằng hoặc cả ba nhóm đều commit, hoặc cả ba cùng rollback khi một nhóm lỗi.
+Note: the three queues process **independently and not in a single transaction**. There is no built-in mechanism ensuring that either all three groups commit or all three roll back if one group fails.
 
-## 9. Những sai lầm hay gặp
+## 9. Common pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Chỉ một listener nhận message | Ba listener cùng đọc một queue hoặc chỉ một queue được binding | Kiểm tra topology và tên queue trong từng `@RabbitListener` |
-| Không thấy message trong queue | Consumer đã nhận ngay; hoặc exchange không có binding | Xem binding, logs, deliver rate, publish/return callbacks |
-| Đổi routing key nhưng message vẫn đến mọi queue | **Đúng hành vi fanout** | Dùng direct/topic khi cần lọc theo key |
-| Khởi động ứng dụng có lỗi `NOT_FOUND` | Exchange/queue không được tạo hoặc khai báo sai vhost | Kiểm tra quyền, vhost và trạng thái khai báo topology |
-| `PRECONDITION_FAILED` khi khai báo queue | Trùng tên queue nhưng cấu hình durable/type/arguments khác | So sánh tài nguyên hiện tại và thực hiện migration phù hợp |
-| Sau khi tăng replicas, nghiệp vụ bị chạy nhiều lần | Mỗi replica tự khai báo queue riêng rồi binding fanout | Dùng một queue chung cho cùng nhóm xử lý; áp dụng idempotency |
-| Một nhóm mất event được publish trước khi triển khai | Queue của nhóm chưa tồn tại hoặc chưa được binding tại thời điểm publish | Khởi tạo topology trước; thêm cơ chế replay nếu nghiệp vụ yêu cầu |
-| Một queue nhiều `Unacked` | Consumer đang xử lý chậm, bị lỗi hoặc cấu hình prefetch chưa hợp lý | Kiểm tra logs, processing time, prefetch, concurrency, retry và ack |
-| Một nhóm gặp lỗi và backlog tăng, hai nhóm khác bình thường | Các queue có tiến độ xử lý độc lập | Giám sát và xử lý queue/DLQ riêng theo từng nhóm |
+| Only one listener receives messages | All three listeners read the same queue, or only one queue is bound | Check topology and queue names in each `@RabbitListener` |
+| No messages visible in queues | Consumers consumed immediately, or exchange has no bindings | Check bindings, logs, deliver rate, and publish/return callbacks |
+| Changing routing key still delivers to all queues | **Expected fanout behavior** | Use direct/topic when key-based filtering is needed |
+| Application startup fails with `NOT_FOUND` | Exchange/queue not created or declared in wrong vhost | Check permissions, vhost, and topology declaration status |
+| `PRECONDITION_FAILED` when declaring queue | Queue name already exists with different durable/type/arguments | Compare existing broker resources and perform proper migration |
+| After scaling replicas, business logic runs multiple times | Each replica declares its own queue and binds to fanout | Share one queue per processing group; apply idempotency |
+| One group missed events published before deployment | The group's queue did not exist or was unbound at publish time | Provision topology first; add a replay mechanism if required by business |
+| One queue has many `Unacked` messages | Consumer is slow, failing, or prefetch is misconfigured | Inspect logs, processing time, prefetch, concurrency, retries, and ACKs |
+| One group fails and backlog grows while the other two look normal | Queues have independent processing progress | Monitor and handle queues/DLQs individually per group |
 
-## 10. Checklist vận dụng và bài tập mở rộng
+## 10. Usage checklist and extension exercises
 
-Khi hoàn thành thực hành, hãy tự xác minh:
+When you finish the hands-on lab, verify for yourself:
 
-- [ ] Đã tạo một `FanoutExchange` và ít nhất **hai queue khác tên**, mỗi queue có binding riêng.
-- [ ] Gửi một message bằng `RabbitTemplate.convertAndSend(exchange, "", payload)`; mỗi listener trên queue khác nhau nhận được sự kiện có cùng `eventId`.
-- [ ] Đã xác nhận thay routing key không thay đổi kết quả fanout.
-- [ ] Biết vì sao nhiều instance cùng đọc **một queue** khác với nhiều queue binding vào **một exchange**.
-- [ ] Đã xem được exchange, bindings, số consumer, message `Ready`/`Unacked` và tốc độ delivery bằng RabbitMQ Management UI.
-- [ ] Hiểu ranh giới của publisher confirms/returns, consumer acknowledgement, retry và dead-letter; không suy diễn một lần publish thành xử lý thành công ở mọi nhóm.
-- [ ] Biết cách bảo đảm consumer xử lý trùng an toàn, và không nhầm queue durable với cam kết mọi message tồn tại vĩnh viễn.
+- [ ] Created a `FanoutExchange` and at least **two differently named queues**, each with its own binding.
+- [ ] Sent a message using `RabbitTemplate.convertAndSend(exchange, "", payload)`; each listener on a different queue received the event with the same `eventId`.
+- [ ] Confirmed that changing the routing key does not alter fanout results.
+- [ ] Understand why multiple instances reading **one queue** differs from multiple queues bound to **one exchange**.
+- [ ] Inspected the exchange, bindings, consumer counts, `Ready`/`Unacked` messages, and delivery rates in the RabbitMQ Management UI.
+- [ ] Understand the boundaries of publisher confirms/returns, consumer acknowledgements, retries, and dead-lettering; never equate one publish with successful processing across all groups.
+- [ ] Know how to make consumer duplicate handling safe, and do not confuse a durable queue with a guarantee that every message persists forever.
 
-**Bài tập 1 – Thêm một nhóm độc lập:** Thêm `orders.search-index` vào cùng fanout exchange và một listener tạo chỉ mục tìm kiếm. Publish một sự kiện mới; quan sát cả bốn nhóm nhận cùng `eventId` mà không sửa code publisher.
+**Exercise 1 – Add an independent group:** Add `orders.search-index` to the same fanout exchange and a listener that builds a search index. Publish a new event; observe all four groups receiving the same `eventId` without changing producer code.
 
-**Bài tập 2 – Chia tải một nhóm:** Tạo hai consumer instance cùng đọc `orders.billing`, gửi nhiều sự kiện với các `eventId` khác nhau và quan sát việc phân phối delivery trong một queue. Sau đó so sánh với việc tạo hai queue `orders.billing-a` và `orders.billing-b` binding cùng fanout exchange.
+**Exercise 2 – Load-balance one group:** Start two consumer instances reading `orders.billing`, send multiple events with different `eventId` values, and observe delivery distribution within a single queue. Then compare that with creating two queues `orders.billing-a` and `orders.billing-b` bound to the same fanout exchange.
 
-**Bài tập 3 – Cô lập lỗi:** Cho riêng notification listener ném exception trong môi trường test; cấu hình retry có giới hạn và DLQ cho notification. Xác minh billing/analytics vẫn xử lý bình thường và message lỗi được quan sát qua notification DLQ.
+**Exercise 3 – Isolate failures:** Have only the notification listener throw an exception in a test environment; configure bounded retries and a DLQ for notification. Verify that billing/analytics continue processing normally and failed messages appear in the notification DLQ.
 
-**Ghi nhớ:** `FanoutExchange` thực hiện **broadcast từ một lần publish tới mọi queue đã binding**, **bỏ qua routing key**. Để nhiều nhóm nghiệp vụ nhận độc lập, hãy dùng **mỗi nhóm một queue**; để tăng throughput trong một nhóm, dùng **nhiều consumer trên cùng queue**. Định tuyến thành công mới chỉ là khởi đầu: hệ thống Spring AMQP đáng tin cậy còn cần xác nhận publish, quản lý ack, retry, dead-letter, idempotency và giám sát riêng cho từng luồng.
+**Takeaway:** `FanoutExchange` performs **broadcast from a single publish to every bound queue**, **ignoring the routing key**. To let multiple business groups receive independently, use **one queue per group**; to increase throughput within a group, use **multiple consumers on the same queue**. Successful routing is only the beginning: a reliable Spring AMQP system still requires publish confirmations, ACK management, retries, dead-lettering, idempotency, and per-stream monitoring.

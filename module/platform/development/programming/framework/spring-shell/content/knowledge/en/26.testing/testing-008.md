@@ -1,39 +1,39 @@
-# sendCommand và ShellScreen trong API kiểm thử 4.x
+# sendCommand and ShellScreen in the 4.x Testing API
 
-Khi kiểm thử một ứng dụng Spring Shell, cần xác nhận command có thể được phân tích, thực thi và tạo ra nội dung đúng như người dùng nhìn thấy. Spring Shell 4.x cung cấp **ShellTestClient** để gửi command bằng chuỗi hoặc mô phỏng dữ liệu nhập, và **ShellScreen** để giữ các dòng đầu ra sau khi command chạy xong. **ShellAssertions** bổ sung assertion chuyên biệt để kiểm tra nội dung màn hình.
+When testing a Spring Shell application, you need to verify that commands can be parsed, executed, and rendered with the exact content users see. Spring Shell 4.x provides **ShellTestClient** to send commands as strings or simulated inputs, and **ShellScreen** to capture the output lines once execution completes. **ShellAssertions** adds dedicated assertions to inspect screen content.
 
-Ba API này tạo thành một luồng kiểm thử gọn:
+Together, these three APIs form a streamlined testing workflow:
 
-1. Gọi **sendCommand(...)** để thực thi command trong test context.
-2. Nhận **ShellScreen** chứa các dòng hiển thị.
-3. Dùng **ShellAssertions.assertThat(screen).containsText(...)** hoặc đọc **screen.lines()** để xác nhận kết quả.
+1. Call **sendCommand(...)** to execute the command inside the test context.
+2. Receive a **ShellScreen** containing the rendered lines.
+3. Use **ShellAssertions.assertThat(screen).containsText(...)** or read **screen.lines()** to verify the result.
 
-API **sendCommand(ShellInputProvider)** có từ Spring Shell 4.0.2. Bài viết tập trung vào API 4.x, đặc biệt phiên bản 4.0.3. Khi nâng cấp từ 3.x, cần cập nhật cách mô phỏng phiên tương tác vì bộ test API đã được thiết kế lại.
+The **sendCommand(ShellInputProvider)** API was introduced in Spring Shell 4.0.2. This lesson focuses on the 4.x API, specifically version 4.0.3. When upgrading from 3.x, you must update how interactive sessions are simulated because the testing API was redesigned.
 
-## 1. Các thành phần kiểm thử chính
+## 1. Core Testing Components
 
-Các lớp kiểm thử nằm trong package **org.springframework.shell.test**; annotation cấu hình nằm trong **org.springframework.shell.test.autoconfigure**.
+The core testing classes reside in the **org.springframework.shell.test** package; configuration annotations live in **org.springframework.shell.test.autoconfigure**.
 
-| Thành phần | Package | Vai trò |
+| Component | Package | Role |
 | --- | --- | --- |
-| **ShellTestClient** | org.springframework.shell.test | Gửi command vào shell và nhận màn hình sau khi thực thi |
-| **ShellScreen** | org.springframework.shell.test | Record chứa danh sách dòng đầu ra |
-| **ShellAssertions** | org.springframework.shell.test | Điểm bắt đầu cho assertion trên màn hình |
-| **ShellScreenAssert** | org.springframework.shell.test | Assertion như containsText(...) |
-| **ShellInputProvider** | org.springframework.shell.test | Cung cấp trước input và password để mô phỏng câu trả lời |
-| **@ShellTest** | org.springframework.shell.test.autoconfigure | Thiết lập Spring test context cho kiểm thử shell |
-| **ShellTestClientAutoConfiguration** | org.springframework.shell.test.autoconfigure | Cung cấp các bean hỗ trợ client và command registry |
+| **ShellTestClient** | org.springframework.shell.test | Sends commands into the shell and returns the screen after execution |
+| **ShellScreen** | org.springframework.shell.test | Record holding the list of output lines |
+| **ShellAssertions** | org.springframework.shell.test | Entry point for screen assertions |
+| **ShellScreenAssert** | org.springframework.shell.test | Assertions such as containsText(...) |
+| **ShellInputProvider** | org.springframework.shell.test | Pre-supplies inputs and passwords to simulate interactive answers |
+| **@ShellTest** | org.springframework.shell.test.autoconfigure | Configures the Spring test context for shell testing |
+| **ShellTestClientAutoConfiguration** | org.springframework.shell.test.autoconfigure | Provides client support beans and command registry wiring |
 
-**@ShellTest** được meta-annotate với **@ExtendWith(SpringExtension.class)** và import **ShellTestClientAutoConfiguration**. Vì vậy, test dùng annotation này có thể inject **ShellTestClient** mà không cần tự tạo **CommandParser** hoặc **CommandRegistry**.
+**@ShellTest** is meta-annotated with **@ExtendWith(SpringExtension.class)** and imports **ShellTestClientAutoConfiguration**. Therefore, tests using this annotation can inject **ShellTestClient** without manually constructing **CommandParser** or **CommandRegistry**.
 
-## 2. Thêm dependency kiểm thử
+## 2. Adding Testing Dependencies
 
-Spring Shell tách API test và phần auto-configuration thành hai artifact:
+Spring Shell separates the testing API and auto-configuration into two artifacts:
 
-- **spring-shell-test**: chứa ShellTestClient, ShellScreen, ShellAssertions và ShellInputProvider.
-- **spring-shell-test-autoconfigure**: chứa @ShellTest và cấu hình bean hỗ trợ kiểm thử.
+- **spring-shell-test**: contains ShellTestClient, ShellScreen, ShellAssertions, and ShellInputProvider.
+- **spring-shell-test-autoconfigure**: contains @ShellTest and test helper bean auto-configuration.
 
-Nếu dự án dùng BOM **spring-shell-dependencies**, khai báo dependency theo version được BOM quản lý. Ví dụ Maven:
+If the project uses the **spring-shell-dependencies** BOM, declare the dependencies using BOM-managed versions. Maven example:
 
 ```xml
 <dependencyManagement>
@@ -62,15 +62,15 @@ Nếu dự án dùng BOM **spring-shell-dependencies**, khai báo dependency the
 </dependencies>
 ```
 
-Nếu không dùng BOM, cần khai báo cùng phiên bản tương thích cho hai artifact. Dự án Spring Shell 4.x tích hợp Spring Boot cần dùng dòng Spring Boot 4 và Spring Framework 7 tương ứng; không ghép test module 4.x vào ứng dụng Spring Boot 3.x.
+If you do not use the BOM, declare matching compatible versions for both artifacts. A Spring Shell 4.x project integrating with Spring Boot must use the corresponding Spring Boot 4 and Spring Framework 7 lines; never pair 4.x test modules with a Spring Boot 3.x application.
 
-Với Maven, các dependency kiểm thử thông thường như JUnit Jupiter, AssertJ và Spring Boot Test có thể được quản lý qua **spring-boot-starter-test** nếu ứng dụng đã dùng Spring Boot. Spring Shell test API dùng AssertJ cho **ShellAssertions**.
+With Maven, common test dependencies such as JUnit Jupiter, AssertJ, and Spring Boot Test can be managed through **spring-boot-starter-test** if the application already uses Spring Boot. The Spring Shell test API relies on AssertJ for **ShellAssertions**.
 
-## 3. Thiết lập test context bằng @ShellTest
+## 3. Setting Up the Test Context with @ShellTest
 
-**@ShellTest** tạo test context tập trung vào các thành phần Spring Shell. Dùng **@ContextConfiguration** để chỉ định ứng dụng hoặc cấu hình chứa command cần kiểm thử.
+**@ShellTest** creates a test context focused on Spring Shell components. Use **@ContextConfiguration** to specify the application or configuration containing the commands under test.
 
-Ví dụ ứng dụng có một command **hi**:
+Example application with a **hi** command:
 
 ```java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -79,14 +79,14 @@ import org.springframework.shell.core.command.annotation.Command;
 @SpringBootApplication
 public class ExampleShellApplication {
 
-    @Command(name = "hi", description = "Chào người dùng.")
+    @Command(name = "hi", description = "Greet the user.")
     public String hello() {
-        return "Xin chào từ Spring Shell";
+        return "Hello from Spring Shell";
     }
 }
 ```
 
-Test gửi command và kiểm tra nội dung:
+Test sending the command and asserting on its output:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -109,32 +109,32 @@ class ShellCommandTests {
         ShellScreen screen = client.sendCommand("hi");
 
         ShellAssertions.assertThat(screen)
-                .containsText("Xin chào từ Spring Shell");
+                .containsText("Hello from Spring Shell");
     }
 }
 ```
 
-Trong ví dụ, **@ShellTest** cung cấp test infrastructure, còn **@ContextConfiguration** đăng ký command từ **ExampleShellApplication**. **ShellTestClient** được inject từ Spring context; không cần khởi chạy một terminal tương tác thật.
+In this example, **@ShellTest** supplies the test infrastructure while **@ContextConfiguration** registers commands from **ExampleShellApplication**. **ShellTestClient** is injected from the Spring context without launching a real interactive terminal.
 
-Nếu command phụ thuộc service, hãy đưa service vào test context bằng cấu hình ứng dụng, **@Import** hoặc test configuration. Có thể thay service bằng fake hoặc mock để kiểm tra command độc lập với hệ thống bên ngoài. Mục tiêu của test shell là xác nhận đường đi từ câu lệnh đến nội dung đầu ra; logic nghiệp vụ phức tạp vẫn nên có unit test riêng.
+If a command depends on services, bring those services into the test context via application configuration, **@Import**, or a test configuration. You can replace services with fakes or mocks to test commands independently of external systems. Shell tests aim to verify the path from command input to rendered output; complex business logic still belongs in dedicated unit tests.
 
-## 4. Gửi command bằng sendCommand(String)
+## 4. Sending Commands with sendCommand(String)
 
-**ShellTestClient.sendCommand(String)** nhận chuỗi command thô, thực thi command và trả về **ShellScreen** sau khi chạy:
+**ShellTestClient.sendCommand(String)** accepts a raw command string, executes the command, and returns the resulting **ShellScreen**:
 
 ```java
 ShellScreen screen = client.sendCommand("hi");
 ```
 
-Chuỗi được đưa qua command parser và command registry của shell test context. Vì vậy, test này kiểm tra nhiều phần hơn việc gọi trực tiếp method Java:
+The string passes through the shell test context's command parser and command registry. As a result, this test verifies far more than calling a Java method directly:
 
-- Tên command được đăng ký đúng.
-- Cú pháp command được phân tích.
-- Argument và option được bind.
-- Command được thực thi.
-- Kết quả được chuyển thành nội dung trên shell screen.
+- The command name is registered accurately.
+- The command syntax is parsed.
+- Arguments and options are bound.
+- The command executes.
+- The result is rendered onto the shell screen.
 
-Ví dụ kiểm tra command có option:
+Example testing a command with an option:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -144,14 +144,14 @@ import org.springframework.shell.core.command.annotation.Option;
 @Component
 public class GreetingCommands {
 
-    @Command(name = "greet", description = "Chào theo tên.")
+    @Command(name = "greet", description = "Greet by name.")
     public String greet(@Option(longName = "name") String name) {
-        return "Xin chào, " + name;
+        return "Hello, " + name;
     }
 }
 ```
 
-Test gửi đúng cú pháp mà người dùng sẽ nhập:
+Test sending the exact syntax a user would type:
 
 ```java
 @Test
@@ -159,71 +159,71 @@ void bindsOptionAndDisplaysGreeting() throws Exception {
     ShellScreen screen = client.sendCommand("greet --name Ada");
 
     ShellAssertions.assertThat(screen)
-            .containsText("Xin chào, Ada");
+            .containsText("Hello, Ada");
 }
 ```
 
-Nên viết chuỗi command giống cách người dùng thật sẽ nhập, gồm tên command, option, argument và dấu nháy nếu giá trị có khoảng trắng. Điều này giúp phát hiện lỗi parser hoặc cấu hình option mà một unit test gọi thẳng method không thể phát hiện.
+Write command strings the way real users type them—including command names, options, arguments, and quotes when values contain spaces. This catches parser mistakes or option configuration bugs that direct method-call unit tests cannot see.
 
-Mỗi lần gọi **sendCommand(...)** trả về màn hình của lần thực thi đó. Có thể gọi client nhiều lần trong cùng test class để kiểm tra nhiều command khác nhau:
+Each call to **sendCommand(...)** returns the screen from that execution. You can call the client multiple times in the same test class to verify several commands:
 
 ```java
 ShellScreen help = client.sendCommand("help");
 ShellScreen greeting = client.sendCommand("hi");
 
 ShellAssertions.assertThat(help).containsText("AVAILABLE COMMANDS");
-ShellAssertions.assertThat(greeting).containsText("Xin chào từ Spring Shell");
+ShellAssertions.assertThat(greeting).containsText("Hello from Spring Shell");
 ```
 
-Đối với test có thay đổi trạng thái dùng chung, hãy chuẩn bị dữ liệu và dọn trạng thái giữa các test. Không dựa vào thứ tự chạy test để chia sẻ trạng thái shell.
+For tests mutating shared state, prepare clean fixtures and reset state between tests. Never rely on test execution order to share shell state.
 
-## 5. ShellScreen lưu đầu ra như thế nào?
+## 5. How ShellScreen Stores Output
 
-**ShellScreen** là một Java record với thành phần **lines** có kiểu **List<String>**. Nó đại diện cho nội dung màn hình shell được thu lại sau khi command thực thi:
+**ShellScreen** is a Java record with a **lines** component of type **List<String>**. It represents the shell screen contents captured after a command finishes:
 
 ```java
 public record ShellScreen(List<String> lines) {
 }
 ```
 
-Có thể đọc trực tiếp các dòng:
+You can inspect the lines directly:
 
 ```java
 ShellScreen screen = client.sendCommand("hi");
 List<String> lines = screen.lines();
 ```
 
-**lines()** hữu ích khi cần kiểm tra cấu trúc theo dòng, ví dụ tiêu đề, bảng hoặc một thông báo xuất hiện ở dòng cụ thể. Với assertion nội dung thông thường, nên dùng **ShellAssertions** vì helper này tìm văn bản trong toàn bộ màn hình.
+**lines()** is useful when verifying line-by-line structure, such as headers, tables, or a message appearing on a specific line. For general content assertions, prefer **ShellAssertions**, which searches text across the screen.
 
-Không nên dùng **screen.toString()** làm hợp đồng kiểm thử. **toString()** là cách Java biểu diễn record, không phải API định dạng nội dung terminal. Hãy dùng **lines()** hoặc **ShellAssertions.assertThat(screen)**.
+Avoid using **screen.toString()** as a test contract. **toString()** is Java's default record representation, not a terminal formatting API. Use **lines()** or **ShellAssertions.assertThat(screen)** instead.
 
-### Kiểm tra nội dung bằng ShellAssertions
+### Asserting Content with ShellAssertions
 
-**ShellAssertions.assertThat(screen)** trả về **ShellScreenAssert**, hiện cung cấp phương thức chuyên biệt **containsText(String)**:
+**ShellAssertions.assertThat(screen)** returns a **ShellScreenAssert**, which provides the dedicated **containsText(String)** method:
 
 ```java
 ShellAssertions.assertThat(screen)
-        .containsText("Xin chào");
+        .containsText("Hello");
 ```
 
-Phương thức này xác nhận đoạn văn bản có xuất hiện trong màn hình. Nó phù hợp khi output có thể chứa thêm lời nhắc, khoảng trắng hoặc nội dung phụ không liên quan đến mục tiêu của test.
+This method verifies that the given text appears somewhere on the screen. It works well when output includes extra prompts, padding spaces, or auxiliary text unrelated to the test's goal.
 
-### Kiểm tra dòng cụ thể bằng AssertJ
+### Asserting Specific Lines with AssertJ
 
-Khi cần xác nhận dòng hiển thị:
+When you need to verify individual displayed lines:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
 
 assertThat(screen.lines())
-        .anyMatch(line -> line.contains("Xin chào"));
+        .anyMatch(line -> line.contains("Hello"));
 ```
 
-Nếu thứ tự dòng là một phần quan trọng của giao diện, có thể so sánh danh sách dòng hoặc kiểm tra index. Tuy nhiên, chỉ nên kiểm tra toàn bộ snapshot khi định dạng đó là yêu cầu ổn định của sản phẩm. Các thay đổi nhỏ về căn lề, tiêu đề hoặc terminal width có thể khiến snapshot quá mong manh.
+If line order is an important UI contract, you can compare the list of lines or assert by index. However, reserve full snapshot comparisons for formats that represent a stable product requirement. Minor changes in padding, headings, or terminal width can make full snapshots brittle.
 
-## 6. Kiểm tra command không tồn tại
+## 6. Testing Unknown Commands
 
-Khi command không có trong registry, **sendCommand(...)** có thể ném **CommandNotFoundException**. Có thể kiểm tra trường hợp này bằng AssertJ:
+When a command does not exist in the registry, **sendCommand(...)** can throw **CommandNotFoundException**. You can test this scenario with AssertJ:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -236,15 +236,15 @@ void reportsUnknownCommand() {
 }
 ```
 
-Đây là một kiểm tra quan trọng khi ứng dụng có alias hoặc command được đăng ký có điều kiện. Nó giúp xác nhận tên command người dùng dự kiến đã thực sự có trong registry.
+This check is valuable when an application defines aliases or conditionally registered commands. It confirms that expected user-facing command names are actually present in the registry.
 
-Lưu ý phân biệt command không tồn tại với command tồn tại nhưng thất bại khi thực thi. Trường hợp thứ hai phụ thuộc vào cách exception resolver hoặc command xử lý lỗi được cấu hình. Hãy viết test theo hợp đồng lỗi của ứng dụng: lỗi được chuyển thành thông báo trên screen hay được ném ra khỏi **sendCommand(...)**.
+Be sure to distinguish a missing command from an existing command that fails during execution. The latter depends on how exception resolvers or command error handlers are configured. Write tests matching your application's error contract: whether failures render as messages on the screen or propagate out of **sendCommand(...)**.
 
-## 7. Cung cấp input cho command bằng ShellInputProvider
+## 7. Supplying Input to Commands with ShellInputProvider
 
-Một số command đọc dữ liệu sau khi đã được gọi, ví dụ yêu cầu tên người dùng, xác nhận hoặc mật khẩu. **sendCommand(String)** chỉ cung cấp chuỗi command; nó không tự tạo câu trả lời cho các lần đọc input tiếp theo.
+Some commands read data after invocation, such as prompting for a username, confirmation, or password. **sendCommand(String)** only passes the initial command string; it does not fabricate answers for subsequent input reads.
 
-**ShellInputProvider** giải quyết trường hợp này. Tạo provider bằng **providerFor(command)**, thêm các câu trả lời qua **withInput(...)**, thêm mật khẩu qua **withPassword(...)**, rồi gọi **build()**:
+**ShellInputProvider** solves this. Create a provider with **providerFor(command)**, add answers via **withInput(...)**, add passwords via **withPassword(...)**, and call **build()**:
 
 ```java
 import org.springframework.shell.test.ShellInputProvider;
@@ -257,13 +257,13 @@ ShellInputProvider inputProvider = ShellInputProvider
 ShellScreen screen = client.sendCommand(inputProvider);
 ```
 
-**sendCommand(ShellInputProvider)** gửi command, cung cấp các input/password đã khai báo cho những lần command đọc dữ liệu, rồi trả về **ShellScreen**.
+**sendCommand(ShellInputProvider)** submits the command, feeds the declared inputs and passwords as the command reads data, and returns the resulting **ShellScreen**.
 
-**ShellInputProvider** lưu riêng hai hàng đợi: **inputs** chứa chuỗi input thông thường và **passwords** chứa mật khẩu. Vì vậy, hãy dùng đúng phương thức tương ứng với cách command đọc dữ liệu. Không đưa password vào **withInput(...)** nếu command đang gọi API đọc password.
+**ShellInputProvider** maintains two separate queues: **inputs** for regular input strings and **passwords** for secrets. Always use the method matching how the command reads data. Do not pass a password into **withInput(...)** if the command invokes the password-reading API.
 
-### Ví dụ command đọc input
+### Example Command Reading Input
 
-Spring Shell 4.x cho phép định nghĩa command bằng **Command** API. Một command dùng **CommandContext** có thể đọc input từ **inputReader()**:
+Spring Shell 4.x lets you define commands using the **Command** API. A command receiving **CommandContext** can read input via **inputReader()**:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -278,11 +278,11 @@ public class InputCommandConfiguration {
 
     @Bean
     Command ask() {
-        return new AbstractCommand("ask", "Hỏi tên người dùng") {
+        return new AbstractCommand("ask", "Ask for the username") {
             @Override
             public ExitStatus doExecute(CommandContext commandContext) throws Exception {
                 String name = commandContext.inputReader().readInput();
-                commandContext.outputWriter().println("Bạn đã nhập: " + name);
+                commandContext.outputWriter().println("You entered: " + name);
                 return ExitStatus.OK;
             }
         };
@@ -290,7 +290,7 @@ public class InputCommandConfiguration {
 }
 ```
 
-Test mô phỏng câu trả lời:
+Test simulating the answer:
 
 ```java
 @Test
@@ -303,15 +303,15 @@ void suppliesUserInput() throws Exception {
     ShellScreen screen = client.sendCommand(input);
 
     ShellAssertions.assertThat(screen)
-            .containsText("Bạn đã nhập: Ada");
+            .containsText("You entered: Ada");
 }
 ```
 
-Đây là kiểm thử input theo luồng command thực tế. Nó xác nhận command gọi đúng input reader và xử lý câu trả lời nhận được.
+This tests input handling through the real command pipeline. It confirms the command invokes the input reader properly and processes the returned answer.
 
-### Cung cấp nhiều câu trả lời
+### Supplying Multiple Answers
 
-Nếu command đọc nhiều lần, truyền nhiều giá trị theo đúng thứ tự đọc:
+If a command reads input multiple times, pass values in the exact order they are read:
 
 ```java
 ShellInputProvider input = ShellInputProvider
@@ -320,11 +320,11 @@ ShellInputProvider input = ShellInputProvider
         .build();
 ```
 
-Các giá trị trong **withInput(...)** được đưa vào queue input. Hãy kiểm tra thứ tự đọc trong command để tránh câu trả lời bị gán nhầm trường. Nếu command thay đổi thứ tự prompt, test này sẽ giúp phát hiện sự không tương thích.
+Values passed to **withInput(...)** are queued in order. Check the read order inside the command so answers are not bound to the wrong prompts. If the command's prompt order changes later, this test immediately catches the mismatch.
 
-## 8. Mô phỏng password input
+## 8. Simulating Password Input
 
-Khi command yêu cầu password, dùng **withPassword(...)**:
+When a command requests a password, use **withPassword(...)**:
 
 ```java
 ShellInputProvider input = ShellInputProvider
@@ -336,16 +336,16 @@ ShellInputProvider input = ShellInputProvider
 ShellScreen screen = client.sendCommand(input);
 
 ShellAssertions.assertThat(screen)
-        .containsText("Đăng nhập thành công");
+        .containsText("Login successful");
 ```
 
-Trong ví dụ, **withInput("ada")** cung cấp tên tài khoản và **withPassword(...)** cung cấp câu trả lời cho thao tác đọc password. Test nên xác nhận kết quả nghiệp vụ như đăng nhập thành công hoặc thất bại; không xác nhận rằng mật khẩu được in ra screen.
+In this example, **withInput("ada")** supplies the account name and **withPassword(...)** supplies the answer for the password read. Tests should assert on the business outcome, such as login success or failure—never assert that the password itself is echoed to the screen.
 
-Không ghi password thật của người dùng hoặc bí mật môi trường vào test source. Dùng dữ liệu giả chỉ dành cho test, và tránh đưa password vào log khi assertion thất bại. **ShellInputProvider** là dữ liệu mô phỏng input; nó không phải kho bí mật và không mã hóa các giá trị được truyền vào.
+Never embed real user passwords or environment secrets in test sources. Use test-only dummy values, and avoid exposing passwords in logs if an assertion fails. **ShellInputProvider** simply simulates input; it is not a secret vault and does not encrypt the values passed to it.
 
-## 9. Kiểm tra nhiều command trong cùng test context
+## 9. Testing Multiple Commands in the Same Test Context
 
-**ShellTestClient** có thể được dùng để chạy nhiều command trong cùng test class. Ví dụ:
+**ShellTestClient** can execute multiple commands within the same test class. Example:
 
 ```java
 @Test
@@ -363,15 +363,15 @@ void verifiesSeveralCommands() throws Exception {
 }
 ```
 
-Cách này hữu ích để kiểm tra command registry của ứng dụng, tên command, mô tả help và nội dung kết quả. Mỗi lần gửi command đều nhận một **ShellScreen** riêng, nên assertion của command này không phụ thuộc vào nội dung của command trước.
+This pattern works well for verifying the application's command registry, command names, help descriptions, and output messages. Each invocation returns its own **ShellScreen**, so assertions on one command do not depend on the screen contents of the previous command.
 
-Nếu command dùng chung database hoặc bean có trạng thái, hãy tạo dữ liệu test cô lập và reset sau mỗi test. **ShellScreen** chỉ là snapshot đầu ra, không tự cách ly trạng thái nghiệp vụ.
+If commands share a database or stateful bean, isolate test data and reset state after each test. **ShellScreen** is only an output snapshot; it does not isolate business state automatically.
 
-## 10. Kiểm thử với đầy đủ Spring Boot application
+## 10. Testing with a Full Spring Boot Application
 
-**@ShellTest** phù hợp với test tập trung vào shell components. Khi cần kiểm tra quá trình khởi động ứng dụng Spring Boot và runner thực thi command, có thể dùng **@SpringBootTest** cùng **OutputCaptureExtension**.
+**@ShellTest** targets tests focused on shell components. When you need to verify Spring Boot application startup and how the runner executes commands, combine **@SpringBootTest** with **OutputCaptureExtension**.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -394,43 +394,43 @@ class ShellApplicationEndToEndTests {
 
     @Test
     void printsCommandOutput(CapturedOutput output) {
-        assertThat(output).contains("Xin chào từ Spring Shell");
+        assertThat(output).contains("Hello from Spring Shell");
     }
 }
 ```
 
-Ở đây, ứng dụng được khởi động qua main method với command **hi** truyền trong **args**. Thuộc tính **spring.shell.interactive.enabled=false** chọn runner non-interactive để test không chờ terminal input. **OutputCaptureExtension** thu stdout/stderr để kiểm tra nội dung.
+Here, the application boots through its main method with the **hi** command passed in **args**. The **spring.shell.interactive.enabled=false** property selects the non-interactive runner so the test does not block waiting for terminal input. **OutputCaptureExtension** captures stdout/stderr for verification.
 
-Phương pháp end-to-end hữu ích khi cần kiểm tra cấu hình khởi động, runner và cách ứng dụng thực thi command khi chạy như một process Spring Boot. Tuy nhiên, không tiện để chạy nhiều command khác nhau trong cùng test class vì command được truyền qua thuộc tính **args** lúc khởi tạo context. Với nhiều command, dùng **ShellTestClient.sendCommand(...)** thuận tiện hơn.
+This end-to-end approach is valuable for validating startup configuration, runner selection, and command execution as a Spring Boot process. However, it is inconvenient for testing many distinct commands in a single test class because commands are configured via **args** at context startup. For multiple commands, **ShellTestClient.sendCommand(...)** is much more practical.
 
-## 11. sendCommand và kiểm tra exit status
+## 11. sendCommand and Checking Exit Status
 
-**sendCommand(...)** trả về **ShellScreen**, tức nội dung hiển thị sau khi command chạy. **ShellScreen** chỉ chứa **lines**; nó không phải đối tượng **ExitStatus** và không cung cấp trực tiếp mã thoát của tiến trình JVM.
+**sendCommand(...)** returns a **ShellScreen**, representing displayed output after execution. **ShellScreen** holds only **lines**; it is not an **ExitStatus** object and does not directly expose the JVM process exit code.
 
-Vì vậy, cần chọn đúng cấp kiểm thử:
+Choose the right verification level accordingly:
 
-| Điều cần xác nhận | Cách kiểm thử phù hợp |
+| What to Verify | Appropriate Testing Approach |
 | --- | --- |
-| Command có được gọi đúng không? | ShellTestClient.sendCommand(...) |
-| Người dùng nhìn thấy thông báo nào? | ShellScreen và ShellAssertions |
-| Command có nhận input/password đúng không? | ShellInputProvider |
-| Command không tồn tại có được nhận diện không? | Kiểm tra CommandNotFoundException |
-| Command trả ExitStatus nào? | Kiểm tra lớp thực thi command hoặc lớp điều phối trả trạng thái |
-| Tiến trình ứng dụng kết thúc với mã nào? | Chạy ứng dụng trong process test riêng và kiểm tra process exit value |
+| Was the command invoked properly? | ShellTestClient.sendCommand(...) |
+| What message does the user see? | ShellScreen and ShellAssertions |
+| Does the command read inputs/passwords properly? | ShellInputProvider |
+| Are unknown commands detected? | Assert on CommandNotFoundException |
+| Which ExitStatus does the command return? | Test the command execution or dispatcher returning status |
+| With what code does the application process exit? | Run the app in a separate process test and check process exit value |
 
-Không suy ra exit code bằng cách tìm một chuỗi như ERROR trên màn hình. Thông báo có thể thay đổi, được dịch hoặc được ghi ra stderr mà không phản ánh chính xác trạng thái kết thúc của process.
+Do not infer an exit code by searching for a string like ERROR on the screen. Messages can change, be localized, or be written to stderr without accurately reflecting the process exit status.
 
-## 12. Xử lý exception trong test
+## 12. Handling Exceptions in Tests
 
-**ShellTestClient.sendCommand(...)** khai báo có thể ném **Exception** khi có lỗi trong quá trình thực thi. Tùy loại lỗi và cấu hình resolver, lỗi có thể:
+**ShellTestClient.sendCommand(...)** declares `throws Exception` for errors occurring during execution. Depending on the failure type and resolver configuration, an error may:
 
-- Được chuyển thành thông báo và xuất hiện trong **ShellScreen**.
-- Được ném ra khỏi lời gọi **sendCommand(...)**.
-- Được xử lý thành một kết quả lỗi theo quy ước command của ứng dụng.
+- Be converted into a message and rendered inside **ShellScreen**.
+- Propagate out of the **sendCommand(...)** call.
+- Be handled as an error result according to the application's command conventions.
 
-Với command không tồn tại, test có thể mong đợi **CommandNotFoundException**. Với lỗi nghiệp vụ, hãy xác định rõ resolver có chuyển exception thành thông báo hay để exception truyền ra. Không viết một assertion chung rằng mọi lỗi đều phải ném exception hoặc mọi lỗi đều phải xuất hiện trên màn hình.
+For missing commands, tests may expect **CommandNotFoundException**. For business errors, clarify whether a resolver translates exceptions into messages or lets exceptions propagate. Avoid writing a blanket assumption that all errors throw exceptions or that all errors render on screen.
 
-Ví dụ kiểm tra thông báo lỗi do resolver tạo:
+Example checking an error message produced by a resolver:
 
 ```java
 @Test
@@ -438,100 +438,100 @@ void displaysBusinessError() throws Exception {
     ShellScreen screen = client.sendCommand("project delete --id P404");
 
     ShellAssertions.assertThat(screen)
-            .containsText("Không tìm thấy dự án P404");
+            .containsText("Project P404 not found");
 }
 ```
 
-Nếu resolver của ứng dụng để exception truyền ra, hãy dùng **assertThatThrownBy(...)** và kiểm tra đúng loại exception. Không nên kiểm tra stack trace đầy đủ vì nội dung phụ thuộc môi trường, phiên bản và cấu hình logging.
+If your application's resolver lets exceptions propagate, use **assertThatThrownBy(...)** and assert on the expected exception type. Avoid asserting on full stack traces, which vary by environment, library versions, and logging configuration.
 
-## 13. Giới hạn của ShellScreen và cách viết assertion bền vững
+## 13. Limitations of ShellScreen and Writing Resilient Assertions
 
-**ShellScreen** ghi lại danh sách dòng mà test client nhận được sau command. Nó không phải bản ghi mọi thao tác bàn phím theo thời gian và cũng không phải một ảnh chụp đồ họa terminal có đầy đủ mọi trạng thái tương tác.
+**ShellScreen** records the lines received by the test client after a command finishes. It is not a chronological recording of every keypress, nor a full graphical terminal snapshot capturing every interactive state.
 
-Vì vậy:
+Therefore:
 
-- Dùng **containsText(...)** cho nội dung người dùng cần thấy.
-- Dùng **lines()** khi thứ tự hoặc cấu trúc dòng là yêu cầu.
-- Không kiểm tra **toString()** của record như output terminal.
-- Không khóa test vào khoảng trắng/căn lề nếu đó không phải hợp đồng giao diện.
-- Không dùng **ShellScreen** để suy ra process exit code.
-- Với giao diện terminal động hoặc TUI, kiểm thử logic điều hướng và view bằng test phù hợp cho view/event; **sendCommand** chủ yếu xác nhận kết quả command.
+- Use **containsText(...)** for content users must see.
+- Use **lines()** when line ordering or structure is an explicit requirement.
+- Never assert on the record's **toString()** as terminal output.
+- Avoid coupling tests to whitespace or alignment unless it is part of the UI contract.
+- Never use **ShellScreen** to infer a process exit code.
+- For dynamic terminal UIs or TUIs, test navigation and view logic using view/event-appropriate tests; **sendCommand** primarily verifies command outcomes.
 
-Nếu command in bảng, hãy kiểm tra tiêu đề cột và một vài giá trị quan trọng. Chỉ kiểm tra toàn bộ bảng theo snapshot khi format được quy định ổn định và terminal width của test được kiểm soát.
+When a command prints a table, verify column headers and key sample values. Only snapshot-test the full table when its layout is a stable contract and the test's terminal width is controlled.
 
-## 14. Khác biệt bộ test API giữa Spring Shell 3.x và 4.x
+## 14. Testing API Differences Between Spring Shell 3.x and 4.x
 
-Spring Shell 4.0 thiết kế lại test utilities. Không nên sao chép nguyên ví dụ 3.x rồi chỉ đổi version dependency.
+Spring Shell 4.0 redesigned the testing utilities. Do not copy 3.x examples verbatim and merely bump the dependency version.
 
-| Chủ đề | Spring Shell 3.x | Spring Shell 4.x |
+| Topic | Spring Shell 3.x | Spring Shell 4.x |
 | --- | --- | --- |
-| Mô phỏng phiên interactive | ShellTestClient.interactive().run() và session/write sequence trong tài liệu 3.x | Dùng sendCommand(...) cho command; cung cấp dữ liệu đọc bằng ShellInputProvider |
-| Gửi command | API client/session theo mô hình test 3.x | sendCommand(String) |
-| Cấp input/password | Mô phỏng session hoặc input theo API 3.x | sendCommand(ShellInputProvider) |
-| Kết quả | API session/screen theo mô hình 3.x | ShellScreen record có lines() |
-| Assertion | ShellAssertions và screen assertion | ShellAssertions.assertThat(screen).containsText(...) |
-| Cấu hình test | Các annotation và tiện ích test 3.x | @ShellTest từ spring-shell-test-autoconfigure |
+| Simulating interactive sessions | ShellTestClient.interactive().run() and session/write sequences in 3.x docs | Use sendCommand(...) for commands; supply read data via ShellInputProvider |
+| Sending commands | Session-based client API from 3.x test model | sendCommand(String) |
+| Supplying inputs/passwords | Session simulation or 3.x input mechanisms | sendCommand(ShellInputProvider) |
+| Results | Session/screen API from 3.x test model | ShellScreen record exposing lines() |
+| Assertions | ShellAssertions and screen assertions | ShellAssertions.assertThat(screen).containsText(...) |
+| Test configuration | 3.x test annotations and utilities | @ShellTest from spring-shell-test-autoconfigure |
 
-Migration guide 4.x nêu rõ một số test API/annotation cũ đã bị loại bỏ, gồm **ShellWriteSequence**, **ShellTypeExcludeFilter**, **SpringShellTestProperties**, **@AutoConfigureShell** và **@AutoConfigureShellTestClient**. **ShellInputProvider** cùng overload **sendCommand(ShellInputProvider)** được bổ sung từ 4.0.2.
+The 4.x migration guide explicitly notes several legacy test APIs and annotations that were removed, including **ShellWriteSequence**, **ShellTypeExcludeFilter**, **SpringShellTestProperties**, **@AutoConfigureShell**, and **@AutoConfigureShellTestClient**. **ShellInputProvider** and the **sendCommand(ShellInputProvider)** overload were introduced in 4.0.2.
 
-Khi nâng cấp:
+When upgrading:
 
-1. Thay dependency test theo bộ artifact 4.x.
-2. Chuyển test context sang **@ShellTest** và **@ContextConfiguration** phù hợp.
-3. Thay lời gọi session/write sequence cũ bằng **sendCommand(...)**.
-4. Dùng **ShellInputProvider** để mô phỏng input/password.
-5. Chuyển assertion sang **ShellScreen** và **ShellAssertions**.
-6. Tách test command output khỏi test process exit code hoặc test TUI tương tác.
+1. Switch test dependencies to the 4.x artifacts.
+2. Update test contexts to **@ShellTest** with appropriate **@ContextConfiguration**.
+3. Replace legacy session and write-sequence calls with **sendCommand(...)**.
+4. Use **ShellInputProvider** to simulate input and passwords.
+5. Update assertions to **ShellScreen** and **ShellAssertions**.
+6. Separate command output tests from process exit-code tests or interactive TUI tests.
 
-## 15. Tổ chức test theo tầng
+## 15. Organizing Tests by Layer
 
-Một bộ test CLI dễ bảo trì thường có nhiều tầng:
+A maintainable CLI test suite spans multiple layers:
 
-| Tầng | Mục tiêu | Công cụ |
+| Layer | Goal | Tools |
 | --- | --- | --- |
-| Unit test service | Quy tắc nghiệp vụ, validation và side effect | JUnit, Mockito hoặc fake |
-| Command test | Parsing, binding và output của command | @ShellTest, ShellTestClient, ShellScreen |
-| Input test | Prompt input và password | ShellInputProvider |
-| Application integration | Boot context, runner và command khởi động cùng ứng dụng | @SpringBootTest, OutputCaptureExtension |
-| Process test | Mã thoát JVM và hành vi process thực tế | Khởi chạy process test riêng |
+| Service unit tests | Business rules, validation, and side effects | JUnit, Mockito, or fakes |
+| Command tests | Parsing, binding, and command output | @ShellTest, ShellTestClient, ShellScreen |
+| Input tests | Input and password prompts | ShellInputProvider |
+| Application integration | Context boot, runner, and startup command execution | @SpringBootTest, OutputCaptureExtension |
+| Process tests | JVM exit codes and real process behavior | Separate process execution tests |
 
-Không nên dùng test shell để thay thế mọi unit test. Nếu service tính sai tổng tiền hoặc xóa nhầm dữ liệu, một test command chỉ xác nhận thông báo có chứa chữ thành công sẽ không phát hiện đầy đủ lỗi nghiệp vụ.
+Do not use shell tests to replace all unit tests. If a service miscalculates totals or deletes the wrong record, a command test merely checking for a success word will miss the underlying business defect.
 
-Ngược lại, test gọi trực tiếp method command không xác nhận parser đã bind option đúng hoặc command đã được đăng ký. **sendCommand(...)** bổ sung lớp kiểm thử tích hợp này với chi phí thấp hơn so với khởi chạy process thật.
+Conversely, tests calling command methods directly cannot confirm that the parser binds options accurately or that the command is registered. **sendCommand(...)** fills that integration gap at much lower cost than spawning a real OS process.
 
-## 16. Lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Không inject được ShellTestClient | Thiếu @ShellTest hoặc test auto-configuration dependency | Thêm spring-shell-test-autoconfigure và annotation |
-| Không tìm thấy ShellAssertions | Thiếu spring-shell-test | Thêm test API dependency |
-| Command không được tìm thấy | Command bean chưa nằm trong test context hoặc sai tên | Kiểm tra @ContextConfiguration và command registry |
-| sendCommand chờ input | Command đọc input nhưng test chỉ gửi chuỗi command | Dùng ShellInputProvider |
-| Password không được nhận | Đưa password vào withInput thay vì withPassword | Cấp dữ liệu đúng queue |
-| Assertion không ổn định | So sánh toàn bộ dòng có khoảng trắng hoặc định dạng thay đổi | Dùng containsText hoặc kiểm tra phần nội dung cần thiết |
-| Test nhiều command bị ảnh hưởng lẫn nhau | Dùng chung trạng thái nghiệp vụ hoặc dữ liệu không được reset | Cô lập dữ liệu và dọn trạng thái |
-| Test end-to-end treo | Shell vẫn chạy interactive runner và đợi input | Đặt spring.shell.interactive.enabled=false |
-| Dùng ví dụ test 3.x không biên dịch | API session/write sequence cũ đã thay đổi hoặc bị loại bỏ | Chuyển sang sendCommand và ShellInputProvider |
-| Dùng screen để kiểm tra exit code | Nhầm nội dung màn hình với trạng thái kết thúc process | Kiểm tra exit status/process ở đúng tầng |
+| Unable to inject ShellTestClient | Missing @ShellTest or test auto-configuration dependency | Add spring-shell-test-autoconfigure and the annotation |
+| ShellAssertions not found | Missing spring-shell-test | Add the core test API dependency |
+| Command not found | Command bean is outside the test context or misspelled | Check @ContextConfiguration and the command registry |
+| sendCommand blocks awaiting input | Command reads input while test passes only a command string | Use ShellInputProvider |
+| Password is not received | Password passed to withInput instead of withPassword | Feed the right queue |
+| Flaky assertions | Comparing full lines with variable spacing or formatting | Use containsText or assert on essential fragments |
+| Multiple commands interfere with one another | Shared stateful services or unreset test data | Isolate fixtures and clean up state |
+| End-to-end test hangs | Interactive runner remains active waiting for input | Set spring.shell.interactive.enabled=false |
+| 3.x test examples fail to compile | Legacy session/write sequence APIs changed or were removed | Migrate to sendCommand and ShellInputProvider |
+| Using screen to check exit codes | Confusing screen output with process termination status | Test exit status/process at the right layer |
 
-## 17. Checklist viết test bằng sendCommand và ShellScreen
+## 17. Checklist for Writing Tests with sendCommand and ShellScreen
 
-- Thêm spring-shell-test và spring-shell-test-autoconfigure vào test scope.
-- Dùng phiên bản dependency tương thích với Spring Shell 4.x và Spring Boot 4.
-- Khai báo @ShellTest và context chứa command.
-- Inject ShellTestClient từ Spring context.
-- Gửi command bằng sendCommand(String) với cú pháp giống người dùng thật.
-- Nhận ShellScreen và assert bằng ShellAssertions.
-- Dùng screen.lines() khi cần kiểm tra cấu trúc theo dòng.
-- Dùng ShellInputProvider khi command đọc input hoặc password.
-- Kiểm tra command không tồn tại và lỗi nghiệp vụ theo đúng exception resolver.
-- Không suy ra process exit code từ nội dung screen.
-- Dùng @SpringBootTest riêng khi cần kiểm tra runner và khởi động ứng dụng.
-- Tắt interactive mode trong test end-to-end không cần input.
-- Tách unit test nghiệp vụ khỏi test parser/output của shell.
-- Không dùng API test 3.x đã bị loại bỏ trong Spring Shell 4.x.
+- Add spring-shell-test and spring-shell-test-autoconfigure in test scope.
+- Use dependency versions compatible with Spring Shell 4.x and Spring Boot 4.
+- Annotate with @ShellTest and declare the context containing the commands.
+- Inject ShellTestClient from the Spring context.
+- Send commands via sendCommand(String) using real user-facing syntax.
+- Capture ShellScreen and assert using ShellAssertions.
+- Use screen.lines() when verifying line-by-line structure.
+- Use ShellInputProvider whenever a command reads input or passwords.
+- Test unknown commands and business errors matching the exception resolver.
+- Never infer process exit codes from screen text.
+- Use a separate @SpringBootTest when verifying the runner and application boot.
+- Disable interactive mode in end-to-end tests that do not require input.
+- Separate business unit tests from shell parsing/output tests.
+- Do not use removed 3.x test APIs in Spring Shell 4.x.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html)
 - [Spring Shell 4.0.3 — ShellTestClient API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellTestClient.html)

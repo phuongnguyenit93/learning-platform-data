@@ -1,46 +1,46 @@
-# Giới hạn của command availability và lệnh bị ẩn
+# Limitations of Command Availability and Hidden Commands
 
-Spring Shell có hai cơ chế thường được dùng để kiểm soát cách người dùng nhìn thấy và gọi command: **availability** và **hidden command**. Availability cho biết command đã đăng ký có thể thực thi trong trạng thái hiện tại hay không. Hidden command hạn chế việc command xuất hiện trong các kênh khám phá như trợ giúp và tự hoàn thành.
+Spring Shell provides two mechanisms commonly used to control how users see and invoke commands: **availability** and **hidden commands**. Availability indicates whether a registered command can execute in the current state. Hidden commands restrict a command from appearing on discovery surfaces such as help and completion.
 
-Hai cơ chế này cải thiện trải nghiệm CLI và giúp tổ chức command theo trạng thái hoặc mục đích sử dụng. Tuy nhiên, chúng không phải hàng rào bảo mật. Một command bị ẩn vẫn có thể được gọi nếu người dùng biết tên và option; một command đang available vẫn có thể bị gọi trong lúc quyền hoặc trạng thái nghiệp vụ vừa thay đổi. Quyền truy cập phải được kiểm tra ở service hoặc domain layer ngay khi thực hiện hành động.
+These two mechanisms improve the CLI experience and help organize commands by state or intended usage. However, they are not security boundaries. A hidden command can still be invoked if the user knows its name and options; an available command can still be invoked while permissions or business state have just changed. Access rights must be verified at the service or domain layer at the moment the action executes.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt command unavailable, command hidden và command không được đăng ký.
-- Giải thích phạm vi ảnh hưởng của Availability đối với việc thực thi command.
-- Khai báo command ẩn bằng annotation model và programmatic model phù hợp với phiên bản.
-- Biết những nơi hidden command không xuất hiện: help, completion và các bề mặt khám phá được hỗ trợ.
-- Giải thích vì sao hidden không bảo vệ command khỏi người biết tên lệnh.
-- Nhận biết giới hạn thời gian giữa kiểm tra availability và lúc thực thi.
-- Đặt authorization và kiểm tra nghiệp vụ ở đúng tầng.
-- Viết thông báo availability an toàn, không làm lộ thông tin nhạy cảm.
-- Kiểm thử riêng khả năng khám phá, khả năng thực thi và quyền truy cập.
+- Distinguish unavailable commands, hidden commands, and unregistered commands.
+- Explain the scope of Availability's impact on command execution.
+- Declare hidden commands using the annotation model and programmatic model appropriate for your version.
+- Know where hidden commands do not appear: help, completion, and supported discovery surfaces.
+- Explain why hiding a command does not protect it from someone who knows its name.
+- Recognize the timing gap between an availability check and execution.
+- Place authorization and business checks in the proper layer.
+- Write safe availability messages that do not leak sensitive information.
+- Test discoverability, executability, and access permissions separately.
 
-## 1. Ba trạng thái cần phân biệt
+## 1. Three states to distinguish
 
-Một command có thể ở một trong ba tình trạng sau:
+A command can be in one of three states:
 
-| Tình trạng | Ý nghĩa | Kết quả thường thấy |
+| State | Meaning | Typical outcome |
 |---|---|---|
-| Không được đăng ký | Runtime không có command tương ứng | Không tìm thấy command |
-| Đã đăng ký nhưng unavailable | Command tồn tại, điều kiện trạng thái hiện tại chưa thỏa | Khi gọi, shell từ chối và đưa ra lý do |
-| Đã đăng ký và hidden | Command tồn tại nhưng bị loại khỏi các bề mặt khám phá | Không xuất hiện trong help/completion theo hành vi hidden; vẫn có thể gọi nếu biết tên |
+| Unregistered | The runtime has no corresponding command | Command not found |
+| Registered but unavailable | The command exists, but current state conditions are not met | When invoked, the shell rejects it and states a reason |
+| Registered and hidden | The command exists but is excluded from discovery surfaces | Does not appear in help/completion per hidden behavior; can still be invoked if its name is known |
 
-Availability trả lời câu hỏi “command có thể chạy ngay bây giờ không?”. Thuộc tính hidden trả lời câu hỏi “command có nên được quảng bá trong danh sách và gợi ý không?”. Việc command không được đăng ký lại là vấn đề khác: runtime không có registration để phân giải.
+Availability answers the question “can this command run right now?”. The hidden attribute answers the question “should this command be advertised in listings and suggestions?”. Whether a command is unregistered is a different matter: the runtime has no registration to resolve.
 
-Ví dụ, một công cụ vận hành có:
+For example, an operations tool has:
 
-- server connect: thiết lập kết nối.
-- server download: chỉ hoạt động khi đã kết nối.
-- internal cache-reset: lệnh hỗ trợ nội bộ, không muốn đưa vào help công khai.
+- server connect: establishes a connection.
+- server download: works only once connected.
+- internal cache-reset: an internal support command that should not appear in public help.
 
-Khi chưa kết nối, server download vẫn có thể xuất hiện trong help cùng lý do chưa khả dụng. internal cache-reset có thể bị ẩn khỏi help và completion. Cả hai command vẫn đã được đăng ký trong ứng dụng.
+When disconnected, server download can still appear in help along with the reason it is unavailable. internal cache-reset can be hidden from help and completion. Both commands remain registered in the application.
 
-## 2. Giới hạn của command availability
+## 2. Limitations of command availability
 
-Spring Shell cung cấp Availability.available() và Availability.unavailable(reason). Availability provider đánh giá trạng thái command tại thời điểm được gọi:
+Spring Shell provides Availability.available() and Availability.unavailable(reason). An availability provider evaluates command state at the time it is called:
 
 ~~~java
 Availability availability = connected
@@ -48,23 +48,23 @@ Availability availability = connected
         : Availability.unavailable("you are not connected; run connect first");
 ~~~
 
-Nếu command unavailable, Spring Shell không cho command tiếp tục thực thi và thông báo lý do. Thông tin availability cũng được dùng trong trợ giúp tích hợp, giúp người dùng biết command tồn tại nhưng cần điều kiện nào trước khi chạy. [Command Availability — Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4-SNAPSHOT/commands/availability.html).
+If a command is unavailable, Spring Shell prevents it from continuing execution and reports the reason. Availability information is also used in built-in help, letting users see that the command exists and which prerequisites are required before running it. [Command Availability — Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4-SNAPSHOT/commands/availability.html).
 
-Availability hữu ích cho những điều kiện phụ thuộc trạng thái chung của ứng dụng:
+Availability is useful for conditions that depend on general application state:
 
-- Chưa có phiên kết nối tới máy chủ.
-- Chưa chọn workspace hoặc môi trường triển khai.
-- Một tác vụ độc quyền đang chạy.
-- Dữ liệu cấu hình bắt buộc chưa được nạp.
-- Dịch vụ phụ thuộc đang tạm thời không sẵn sàng.
+- No active server connection session exists.
+- No workspace or deployment environment has been selected.
+- An exclusive task is currently running.
+- Required configuration data has not been loaded yet.
+- A dependent service is temporarily unavailable.
 
-Tuy nhiên, availability chỉ là một quyết định tại thời điểm kiểm tra. Nó không bảo đảm trạng thái vẫn giữ nguyên khi command bắt đầu thực thi.
+However, availability is only a decision at check time. It does not guarantee that the state remains unchanged when the command begins executing.
 
-## 3. Availability không phải authorization
+## 3. Availability is not authorization
 
-Không dùng availability làm cơ chế phân quyền. Một provider có thể trả unavailable khi người dùng chưa đăng nhập, nhưng điều đó không thay thế việc kiểm tra quyền trong service. Command có thể được gọi từ nhiều nguồn hoặc trạng thái có thể thay đổi giữa lần kiểm tra và lần thực thi.
+Do not use availability as an authorization mechanism. A provider may return unavailable when a user has not signed in, but that does not replace permission checks inside the service. A command can be invoked from multiple sources, or state can change between check time and execution time.
 
-Ví dụ, availability provider kiểm tra người dùng đã đăng nhập:
+For example, an availability provider checks whether the user is signed in:
 
 ~~~java
 @Bean
@@ -75,7 +75,7 @@ AvailabilityProvider deleteAvailability(SessionState session) {
 }
 ~~~
 
-Đây là phản hồi hữu ích cho CLI. Nhưng service xóa khách hàng vẫn phải xác minh người dùng có quyền xóa khách hàng cụ thể:
+This provides helpful feedback for the CLI. Yet the customer deletion service must still verify that the user has permission to delete that specific customer:
 
 ~~~java
 @Service
@@ -101,63 +101,63 @@ public class CustomerService {
 }
 ~~~
 
-AuthorizationService đại diện cho cơ chế phân quyền của ứng dụng. Trong hệ thống thật, việc kiểm tra cần dựa trên danh tính đã xác thực, vai trò, phạm vi tài nguyên và chính sách hiện hành.
+AuthorizationService represents the application's authorization mechanism. In a real system, the check must rely on the authenticated identity, roles, resource scope, and active policies.
 
-Ngay cả khi availability đã kiểm tra quyền, service vẫn phải xác minh lại lúc thực thi. Đây là nguyên tắc bảo vệ mọi caller: CLI, REST API, scheduler hoặc thành phần nội bộ đều phải đi qua cùng quy tắc nghiệp vụ.
+Even when availability already checked permissions, the service must verify them again at execution time. This principle protects all callers: CLI, REST APIs, schedulers, or internal components must all go through the same business rules.
 
-## 4. Khoảng thời gian giữa kiểm tra và thực thi
+## 4. The time gap between checking and executing
 
-Một giới hạn quan trọng là trạng thái có thể thay đổi sau khi provider trả về available. Đây là tình huống thường được gọi là *time-of-check to time-of-use* (TOCTOU).
+An important limitation is that state can change after the provider returns available. This scenario is commonly known as *time-of-check to time-of-use* (TOCTOU).
 
 ~~~mermaid
 sequenceDiagram
     participant CLI as Spring Shell
     participant Provider as Availability provider
-    participant Service as Service nghiệp vụ
-    participant State as Trạng thái hệ thống
-    CLI->>Provider: Kiểm tra command
-    Provider->>State: Đọc trạng thái
+    participant Service as Business service
+    participant State as System state
+    CLI->>Provider: Check command
+    Provider->>State: Read state
     State-->>Provider: Available
     Provider-->>CLI: Availability.available()
-    Note over State: Trạng thái hoặc quyền thay đổi
-    CLI->>Service: Thực thi command
-    Service->>State: Kiểm tra lại quyền và điều kiện
-    State-->>Service: Không còn hợp lệ
-    Service-->>CLI: Từ chối thao tác
+    Note over State: State or permissions change
+    CLI->>Service: Execute command
+    Service->>State: Re-check permissions and preconditions
+    State-->>Service: No longer valid
+    Service-->>CLI: Reject operation
 ~~~
 
-Ví dụ, deploy được đánh giá là available khi môi trường đang mở. Ngay sau đó, quản trị viên khóa môi trường. Nếu command chỉ tin kết quả availability cũ, nó có thể triển khai vào môi trường đã bị khóa.
+For example, deploy is evaluated as available while the environment is unlocked. Immediately afterward, an administrator locks the environment. If the command only trusts the stale availability result, it could deploy into a locked environment.
 
-Để xử lý đúng:
+To handle this properly:
 
-1. Dùng availability để thông báo sớm cho người dùng.
-2. Kiểm tra lại quyền và trạng thái trong service ngay trước hành động.
-3. Dùng transaction, khóa hoặc cơ chế đồng bộ phù hợp nếu nhiều tiến trình có thể tranh chấp cùng tài nguyên.
-4. Xử lý trường hợp trạng thái thay đổi như một lỗi nghiệp vụ có thông báo an toàn.
+1. Use availability to give the user early feedback.
+2. Re-check permissions and state in the service immediately before the action.
+3. Use transactions, locks, or appropriate synchronization if multiple processes can contend for the same resource.
+4. Handle state changes as a business error with a safe message.
 
-Với thao tác nhạy cảm như xóa dữ liệu, thay đổi quyền, triển khai hoặc thanh toán, kiểm tra tại service là bắt buộc. Availability không thể bảo đảm tính nguyên tử cho hành động.
+For sensitive operations such as deleting data, changing permissions, deploying, or processing payments, service-layer checks are mandatory. Availability cannot guarantee atomicity for an action.
 
-## 5. Availability không nên thực hiện nghiệp vụ
+## 5. Availability should not execute business logic
 
-Availability provider có thể được gọi nhiều lần khi shell kiểm tra trạng thái command hoặc dựng thông tin trợ giúp. Vì vậy, provider cần nhanh, có thể gọi lặp lại và không tạo tác dụng phụ.
+An availability provider may be called repeatedly while the shell inspects command status or builds help output. Therefore, the provider must be fast, idempotent, and free of side effects.
 
-Nên:
+Do:
 
-- Đọc trạng thái từ session manager hoặc state service.
-- Dùng dữ liệu đã được theo dõi/cached nếu việc kiểm tra từ xa tốn thời gian.
-- Trả về reason ngắn, đủ để người dùng biết bước tiếp theo.
-- Đặt timeout nếu phải truy vấn một hệ thống bên ngoài.
-- Xử lý lỗi khi không xác định được trạng thái.
+- Read state from a session manager or state service.
+- Use tracked/cached data if remote checks are expensive.
+- Return a short reason, just enough for the user to know the next step.
+- Set a timeout if an external system must be queried.
+- Handle errors gracefully when state cannot be determined.
 
-Không nên:
+Do not:
 
-- Tự kết nối máy chủ trong availability provider.
-- Bắt đầu hoặc hủy một tác vụ.
-- Thay đổi cấu hình hay ghi database.
-- Thực hiện thao tác có thể bị lặp lại mỗi lần shell kiểm tra.
-- Để truy vấn mạng không giới hạn làm chậm help hoặc trải nghiệm CLI.
+- Connect to a server inside an availability provider.
+- Start or cancel a job.
+- Modify configuration or write to the database.
+- Perform operations that could repeat every time the shell checks availability.
+- Let unbounded network queries slow down help or the CLI experience.
 
-Ví dụ provider chỉ đọc trạng thái:
+Example of a read-only state provider:
 
 ~~~java
 @Bean
@@ -168,61 +168,61 @@ AvailabilityProvider exportAvailability(ExportState state) {
 }
 ~~~
 
-Service thực hiện export vẫn phải khóa hoặc kiểm tra trạng thái trong vùng thực thi an toàn. Hai tiến trình có thể cùng thấy isRunning() == false trước khi một tiến trình bắt đầu; chỉ provider không giải quyết được cuộc đua này.
+The service performing the export must still lock or verify state inside a safe execution boundary. Two processes could both observe isRunning() == false before one starts; a provider alone cannot solve that race condition.
 
-## 6. Lý do unavailable có thể làm lộ thông tin
+## 6. Unavailable reasons can leak information
 
-Reason được hiển thị cho người dùng khi command không khả dụng và có thể xuất hiện trong trợ giúp. Vì vậy, không đưa dữ liệu nhạy cảm hoặc chi tiết vận hành nội bộ vào chuỗi này.
+The reason is displayed to the user when a command is unavailable and may also appear in help. Therefore, never put sensitive data or internal operational details into this string.
 
-Không nên trả về:
+Do not return:
 
 ~~~text
 tenant acme is blocked by fraud rule FR-9281 for account 004812
 ~~~
 
-Thông báo an toàn hơn:
+Safer message:
 
 ~~~text
 this operation is currently unavailable; contact an administrator
 ~~~
 
-Nếu người dùng có thể tự khắc phục, nêu hành động phù hợp:
+If the user can resolve it themselves, state the appropriate action:
 
 ~~~text
 you must select an environment first
 ~~~
 
-Nếu cần chẩn đoán chi tiết, ghi thông tin vào log có kiểm soát và áp dụng chính sách bảo vệ log. Không hiển thị token, password, session identifier, chuỗi kết nối hoặc chi tiết quy tắc bảo mật cho mọi người dùng CLI.
+If detailed diagnostics are needed, record them in controlled logs protected by log access policies. Never expose tokens, passwords, session identifiers, connection strings, or security rule details to every CLI user.
 
-Với thông báo mặc định của Spring Shell 3.x, reason được nối sau từ “because”. Viết reason như một cụm bắt đầu bằng chữ thường và không có dấu chấm cuối để câu hiển thị tự nhiên. [Tài liệu Availability](https://docs.spring.io/spring-shell/reference/3.4-SNAPSHOT/commands/availability.html).
+With Spring Shell 3.x default messages, the reason is appended after the word “because”. Write the reason as a phrase starting with a lowercase letter and without a trailing period so the sentence reads naturally. [Availability documentation](https://docs.spring.io/spring-shell/reference/3.4-SNAPSHOT/commands/availability.html).
 
-## 7. Hidden command có tác dụng gì?
+## 7. What does a hidden command do?
 
-Hidden command là command đã đăng ký nhưng không được quảng bá trong các bề mặt khám phá. Tài liệu Spring Shell 3.x mô tả command hidden bị loại khỏi:
+A hidden command is a registered command that is not advertised on discovery surfaces. Spring Shell 3.x documentation states that a hidden command is excluded from:
 
-- Danh sách trong help.
-- Trang trợ giúp chi tiết của command; tra cứu command hidden được trả như command không xác định.
-- Completion tương tác.
+- Listings in help.
+- Detailed command help pages; looking up a hidden command is treated like an unknown command.
+- Interactive completion.
 - Bash completion.
 
-Tuy nhiên, người dùng vẫn có thể thực thi command nếu biết tên command và các option cần thiết. Đây là giới hạn quan trọng nhất: **ẩn command không đồng nghĩa vô hiệu hóa command**. [Hidden Command — Spring Shell 3.2](https://docs.spring.io/spring-shell/reference/3.2-SNAPSHOT/commands/hidden.html).
+However, users can still execute the command if they know the command name and required options. This is the most important limitation: **hiding a command does not mean disabling the command**. [Hidden Command — Spring Shell 3.2](https://docs.spring.io/spring-shell/reference/3.2-SNAPSHOT/commands/hidden.html).
 
-Hidden phù hợp khi:
+Hidden is appropriate when:
 
-- Command phục vụ chẩn đoán nội bộ và không muốn xuất hiện trong help thông thường.
-- Command hỗ trợ migration hoặc bảo trì, chỉ dùng trong quy trình có tài liệu riêng.
-- Command chưa sẵn sàng để quảng bá nhưng vẫn cần giữ trong ứng dụng thử nghiệm.
-- Command phụ trợ được gọi bởi script hoặc một quy trình khác đã biết tên.
+- A command is for internal diagnostics and should not appear in regular help.
+- A command supports migration or maintenance and is only used in separately documented runbooks.
+- A command is not ready to be advertised yet but still needs to remain in an experimental build.
+- An auxiliary command is invoked by scripts or another process that already knows its name.
 
-Hidden không phù hợp để bảo vệ thao tác quản trị, dữ liệu riêng tư hoặc chức năng chỉ dành cho một nhóm người dùng. Nếu một người dùng có thể gửi tên command trực tiếp, command vẫn có thể được gọi.
+Hidden is not appropriate for protecting administrative operations, private data, or features meant only for a subset of users. If a user can submit the command name directly, the command can still be invoked.
 
-## 8. Khai báo command ẩn trong Spring Shell 3.x
+## 8. Declaring hidden commands in Spring Shell 3.x
 
-### 8.1. Annotation model mới
+### 8.1. New annotation model
 
-Trong annotation model mới của Spring Shell 3.4, @Command có thuộc tính hidden. Thuộc tính này có thể đặt ở cấp lớp hoặc cấp phương thức; cấu hình cấp lớp được kế thừa bởi các command method bên trong và có thể được ghi đè ở cấp phương thức.
+In the new annotation model of Spring Shell 3.4, @Command has a hidden attribute. This attribute can be placed at the class level or method level; class-level configuration is inherited by command methods inside the class and can be overridden at the method level.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.shell.command.annotation.Command;
@@ -244,11 +244,11 @@ public class InternalCommands {
 }
 ~~~
 
-Trong ví dụ, command ở lớp này mặc định được đánh dấu hidden. cache reset đặt hidden = false để hiển thị lại theo metadata method-level. Cần kiểm tra kết quả thực tế bằng help và completion của phiên bản đang sử dụng.
+In this example, commands in this class are marked hidden by default. cache reset sets hidden = false to become visible again via method-level metadata. Verify the actual behavior using help and completion in the version you are running.
 
 ### 8.2. Programmatic model
 
-Với CommandRegistration, dùng .hidden() hoặc .hidden(boolean):
+With CommandRegistration, use .hidden() or .hidden(boolean):
 
 ~~~java
 @Bean
@@ -264,29 +264,29 @@ CommandRegistration internalStatus(
 }
 ~~~
 
-Có thể truyền cờ boolean:
+A boolean flag can be passed:
 
 ~~~java
 .hidden(true)
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 .hidden(false)
 ~~~
 
-API CommandRegistration.Builder của Spring Shell 3.4 cung cấp cả hidden() và hidden(boolean). [CommandRegistration.Builder API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/CommandRegistration.Builder.html).
+Spring Shell 3.4's CommandRegistration.Builder API provides both hidden() and hidden(boolean). [CommandRegistration.Builder API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/CommandRegistration.Builder.html).
 
-### 8.3. Mô hình annotation legacy
+### 8.3. Legacy annotation model
 
-Không nên mặc định rằng mọi phiên bản và mọi mô hình annotation đều có cùng khả năng khai báo hidden. Tài liệu hidden command của các bản Spring Shell 3.0–3.2 ghi nhận tính năng này không được hỗ trợ trong annotation-based configuration ở mô hình được tài liệu đó mô tả. Khi dùng @ShellMethod/@ShellOption legacy, hãy xác nhận API đúng minor version; nếu không có thuộc tính tương ứng, dùng programmatic registration hoặc một cách tổ chức command phù hợp.
+Do not assume that every version and every annotation model supports declaring hidden in the same way. The hidden command documentation for Spring Shell 3.0–3.2 notes that this feature was not supported in annotation-based configuration under the model described there. When using legacy @ShellMethod/@ShellOption, verify the API for your exact minor version; if the corresponding attribute does not exist, use programmatic registration or organize commands appropriately.
 
-## 9. Hidden command trong Spring Shell 4.x
+## 9. Hidden commands in Spring Shell 4.x
 
-Spring Shell 4.x tiếp tục có metadata hidden. Annotation org.springframework.shell.core.command.annotation.Command có thuộc tính hidden, còn interface Command cung cấp isHidden(). Programmatic builder cũng hỗ trợ .hidden(boolean).
+Spring Shell 4.x continues to support hidden metadata. The org.springframework.shell.core.command.annotation.Command annotation has a hidden attribute, and the Command interface provides isHidden(). The programmatic builder also supports .hidden(boolean).
 
-Ví dụ annotation model 4.x:
+Example 4.x annotation model:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Command;
@@ -302,7 +302,7 @@ public class InternalCommandsV4 {
 }
 ~~~
 
-Ví dụ programmatic model 4.x:
+Example 4.x programmatic model:
 
 ~~~java
 @Bean
@@ -319,193 +319,193 @@ Command internalDiagnostics() {
 }
 ~~~
 
-API 4.x xác nhận metadata hidden qua @Command(hidden = true) và Command.isHidden(). Vì chi tiết lọc của help, completion hoặc adapter có thể thay đổi theo minor version, hãy kiểm thử từng bề mặt trong phiên bản thực tế thay vì dựa hoàn toàn vào hành vi được mô tả cho 3.x. [Spring Shell 4.0.3 @Command API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html), [Spring Shell 4.0.3 Command API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html).
+The 4.x API confirms hidden metadata through @Command(hidden = true) and Command.isHidden(). Because filtering details in help, completion, or adapters may vary across minor versions, test each surface on your actual runtime version instead of relying solely on behavior documented for 3.x. [Spring Shell 4.0.3 @Command API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html), [Spring Shell 4.0.3 Command API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html).
 
-## 10. Availability và hidden có thể kết hợp nhưng không thay thế nhau
+## 10. Availability and hidden can be combined but do not replace each other
 
-Hai thuộc tính thể hiện hai chiều khác nhau:
+These two attributes represent two different dimensions:
 
-| Cấu hình | Khả năng khám phá | Khả năng thực thi |
+| Configuration | Discoverability | Executability |
 |---|---|---|
-| Visible + available | Có thể xuất hiện trong help/completion | Có thể chạy nếu các kiểm tra khác cho phép |
-| Visible + unavailable | Có thể xuất hiện cùng lý do chưa khả dụng | Bị từ chối bởi availability |
-| Hidden + available | Bị loại khỏi các bề mặt khám phá được hỗ trợ | Có thể chạy nếu biết tên và vượt qua các kiểm tra khác |
-| Hidden + unavailable | Bị ẩn khỏi khám phá; availability vẫn là điều kiện thực thi | Bị từ chối khi trạng thái chưa thỏa |
+| Visible + available | Can appear in help/completion | Can run if other checks allow |
+| Visible + unavailable | Can appear with the reason it is unavailable | Rejected by availability |
+| Hidden + available | Excluded from supported discovery surfaces | Can run if its name is known and other checks pass |
+| Hidden + unavailable | Hidden from discovery; availability remains an execution condition | Rejected when state conditions are not met |
 
-Ví dụ, command internal rebuild-index có thể bị ẩn vì chỉ dành cho runbook nội bộ. Nó cũng có thể unavailable khi hệ thống đang xử lý một đợt indexing khác. Ẩn command không làm cho trạng thái unavailable trở thành một cơ chế phân quyền; ngược lại, availability cũng không làm command biến mất khỏi danh sách khám phá.
+For example, an internal rebuild-index command may be hidden because it is meant only for internal runbooks. It can also be unavailable when the system is already running another indexing batch. Hiding a command does not turn unavailable state into an authorization mechanism; conversely, availability does not remove a command from discovery listings.
 
-Nếu kết hợp hai thuộc tính, hãy kiểm thử cả việc command có bị lọc khỏi help/completion và việc lời gọi trực tiếp có bị availability từ chối hay không. Không suy luận kết quả chỉ từ việc command không xuất hiện trong help.
+If you combine both attributes, test both that the command is filtered out of help/completion and that direct invocation is rejected by availability. Never infer execution protection solely from a command's absence in help.
 
-## 11. Khi nào nên ẩn, khi nào nên trả unavailable, khi nào nên gỡ đăng ký?
+## 11. When to hide, when to return unavailable, and when not to register?
 
-Chọn cơ chế theo mục đích thực tế:
+Choose the mechanism based on the actual requirement:
 
-| Nhu cầu | Cơ chế phù hợp | Lý do |
+| Requirement | Appropriate mechanism | Reason |
 |---|---|---|
-| Người dùng cần biết command có tồn tại nhưng cần kết nối trước | Availability | Help có thể giải thích điều kiện còn thiếu |
-| Command dành cho quy trình nội bộ và không muốn quảng bá | Hidden | Loại khỏi các bề mặt khám phá |
-| Chức năng không tồn tại trong bản triển khai này | Không đăng ký command | Runtime không cung cấp chức năng |
-| Chỉ quản trị viên được thực hiện thao tác | Authorization trong service | Kiểm tra danh tính và quyền tại thời điểm thực thi |
-| Tính năng được bật/tắt theo cấu hình triển khai | Conditional registration hoặc feature configuration | Không đăng ký chức năng khi deployment không hỗ trợ |
-| Command phụ thuộc dữ liệu/trạng thái thay đổi | Availability kết hợp kiểm tra service | Phản hồi sớm và bảo vệ lại khi thực thi |
+| Users need to know the command exists but must connect first | Availability | Help can explain the missing prerequisite |
+| Command is for internal procedures and should not be advertised | Hidden | Excludes it from discovery surfaces |
+| Feature does not exist in this deployment | Do not register the command | The runtime does not provide the functionality |
+| Only administrators may perform the operation | Authorization in the service | Verifies identity and permissions at execution time |
+| Feature is toggled by deployment configuration | Conditional registration or feature configuration | Does not register the feature when the deployment does not support it |
+| Command depends on mutable data/state | Availability combined with service checks | Provides early feedback and re-verifies at execution time |
 
-Không dùng hidden để thay thế feature flag nếu mục tiêu là loại bỏ hẳn chức năng khỏi bản triển khai. Không dùng unavailable để thay authorization. Không dùng việc không đăng ký command như cách phân quyền theo người dùng nếu command vẫn có thể được gọi qua service hoặc API khác.
+Do not use hidden as a substitute for a feature flag if the goal is to completely remove functionality from a deployment. Do not use unavailable as a substitute for authorization. Do not rely on skipping command registration as per-user authorization if the underlying operation can still be invoked through a service or another API.
 
-## 12. Các rủi ro khi xem hidden như biện pháp bảo mật
+## 12. Risks of treating hidden as a security measure
 
-Ẩn command chỉ giảm khả năng người dùng vô tình khám phá chức năng. Nó không bảo vệ khỏi những tình huống sau:
+Hiding a command only reduces the chance that users accidentally discover a feature. It does not protect against the following situations:
 
-- Người dùng biết tên command từ tài liệu nội bộ, log, script hoặc mã nguồn.
-- Người dùng thử các tên command phổ biến như admin, debug, internal hoặc reset.
-- Alias của command bị lộ qua một tài liệu hoặc một wrapper khác.
-- Command được gọi trực tiếp qua process arguments thay vì nhập trong prompt tương tác.
-- Một phiên bản hoặc adapter khác không lọc hidden giống cách mong đợi.
+- A user learns the command name from internal docs, logs, scripts, or source code.
+- A user probes common command names such as admin, debug, internal, or reset.
+- A command alias is exposed in another document or wrapper script.
+- The command is invoked directly via process arguments rather than typed into an interactive prompt.
+- Another version or adapter does not filter hidden commands the same way.
 
-Không nên đưa thông tin bí mật vào tên command với suy nghĩ rằng tên khó đoán sẽ bảo vệ thao tác. Cũng không nên dùng hidden để che một command có khả năng đọc/xóa dữ liệu mà không có authorization.
+Do not embed secrets in command names assuming an unguessable name will protect the operation. Likewise, do not use hidden to conceal a command capable of reading or deleting data without authorization.
 
-Nếu command thực sự nguy hiểm:
+If a command is genuinely dangerous:
 
-1. Xác thực danh tính người gọi.
-2. Kiểm tra quyền theo hành động và tài nguyên.
-3. Kiểm tra trạng thái nghiệp vụ tại thời điểm thực thi.
-4. Ghi audit event phù hợp.
-5. Giới hạn tác động và yêu cầu xác nhận bổ sung nếu quy trình cần.
+1. Authenticate the caller's identity.
+2. Check permissions by action and resource.
+3. Re-check business state at execution time.
+4. Record appropriate audit events.
+5. Limit impact and require additional confirmation if the workflow calls for it.
 
-Hidden có thể được dùng thêm để giữ help gọn, nhưng không thay thế các bước bảo vệ này.
+Hidden can be added on top to keep help tidy, but it never replaces these safeguards.
 
-## 13. Kiểm thử availability
+## 13. Testing availability
 
-Nên kiểm thử provider độc lập và kiểm thử qua command runtime.
+You should test the provider independently as well as through the command runtime.
 
-**Unit test provider** cần xác nhận:
+**Provider unit tests** should verify:
 
-- Khi điều kiện thỏa, provider trả Availability.available().
-- Khi điều kiện không thỏa, provider trả Availability.unavailable(reason) với lý do an toàn.
-- Sau khi state thay đổi, lần gọi provider tiếp theo phản ánh trạng thái mới.
-- Provider không thay đổi state hoặc thực hiện tác dụng phụ.
+- When conditions are met, the provider returns Availability.available().
+- When conditions are not met, the provider returns Availability.unavailable(reason) with a safe reason.
+- After state changes, the next provider call reflects the new state.
+- The provider does not mutate state or trigger side effects.
 
-**Integration test** cần xác nhận:
+**Integration tests** should verify:
 
-- Command available có thể tiếp tục thực thi.
-- Command unavailable bị từ chối trước khi target/service chạy.
-- Thông báo có reason phù hợp.
-- Help thể hiện trạng thái unavailable theo template.
-- Khi trạng thái thay đổi, command có thể trở nên available.
-- Service vẫn từ chối caller không có quyền dù provider trước đó trả available.
+- An available command can proceed with execution.
+- An unavailable command is rejected before the target/service runs.
+- The error message includes the appropriate reason.
+- Help reflects the unavailable state according to the template.
+- When state changes, the command becomes available.
+- The service still rejects an unauthorized caller even if the provider previously returned available.
 
-Ví dụ ma trận:
+Example test matrix:
 
-| Trạng thái | Lệnh | Kết quả mong đợi |
+| State | Command | Expected outcome |
 |---|---|---|
-| Chưa kết nối | download | Bị từ chối với lý do chưa kết nối |
-| Đã kết nối | download | Đi tiếp vào command |
-| Mất kết nối sau availability check | download | Service kiểm tra lại và từ chối an toàn |
-| Người dùng không có quyền | customer delete | Service từ chối dù command đang available |
-| Provider không đọc được trạng thái | Command phụ thuộc trạng thái | Áp dụng chính sách fail-closed hoặc fallback đã định nghĩa |
+| Disconnected | download | Rejected with disconnected reason |
+| Connected | download | Proceeds into the command |
+| Disconnected after availability check | download | Service re-checks and rejects safely |
+| Unauthorized user | customer delete | Service rejects even though command is available |
+| Provider cannot read state | State-dependent command | Applies defined fail-closed or fallback policy |
 
-Với hành động nhạy cảm, kiểm thử thêm hai lời gọi đồng thời để xác nhận transaction hoặc khóa nghiệp vụ ngăn thao tác trùng và tranh chấp.
+For sensitive actions, also test two concurrent invocations to verify that transactions or business locks prevent duplicate operations and race conditions.
 
-## 14. Kiểm thử hidden command
+## 14. Testing hidden commands
 
-Không chỉ xác nhận command biến mất khỏi help. Cần kiểm tra cả khả năng gọi trực tiếp để hiểu đúng giới hạn của metadata hidden.
+Do not only verify that the command disappears from help. Test direct invocation as well to confirm you understand the exact limits of hidden metadata.
 
-| Kiểm tra | Kết quả mong đợi theo hành vi hidden 3.x |
+| Check | Expected outcome under 3.x hidden behavior |
 |---|---|
-| help | Không liệt kê command hidden |
-| help <hidden-command> | Được xử lý như command không xác định |
-| Nhấn Tab tại command prefix | Không gợi ý command hidden |
-| Bash completion | Không gợi ý command hidden |
-| Gõ chính xác tên command cùng option hợp lệ | Command vẫn có thể được thực thi |
-| Gọi command hidden nhưng thiếu input bắt buộc | Parser/validation vẫn xử lý theo hợp đồng input |
-| Gọi command hidden và unavailable | Kiểm tra availability từ lời gọi trực tiếp; không dựa vào việc command bị ẩn |
+| help | Does not list the hidden command |
+| help <hidden-command> | Treated as an unknown command |
+| Pressing Tab at command prefix | Does not suggest the hidden command |
+| Bash completion | Does not suggest the hidden command |
+| Typing the exact command name with valid options | The command can still execute |
+| Invoking the hidden command without required input | Parser/validation still enforces the input contract |
+| Invoking a command that is both hidden and unavailable | Direct invocation checks availability; do not rely on the command being hidden |
 
-Với Spring Shell 4.x, API vẫn có metadata hidden/isHidden, nhưng cần chạy các kiểm thử trên với đúng phiên bản, runner và completion adapter của ứng dụng.
+With Spring Shell 4.x, the API still provides hidden/isHidden metadata, but you must run the checks above against your application's exact version, runner, and completion adapters.
 
-Nếu command hidden được dùng trong runbook, hãy kiểm thử chính câu lệnh trong runbook và quyền của tài khoản vận hành. Không coi việc không thấy command trong help là bằng chứng người dùng không thể gọi nó.
+If a hidden command is used in a runbook, test the exact command in the runbook and the permissions of the operator account. Never treat a command's absence from help as proof that users cannot invoke it.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-### Dùng Availability để phân quyền
+### Using Availability for authorization
 
-Provider có thể trả available trước khi quyền thay đổi hoặc khi caller khác gọi service. Đặt authorization ở service/domain layer và kiểm tra lại ngay khi thực hiện.
+The provider may return available before permissions change or when another caller invokes the service directly. Place authorization in the service/domain layer and re-check at execution time.
 
-### Ẩn command rồi nghĩ rằng không ai gọi được
+### Hiding a command and assuming nobody can call it
 
-Hidden chỉ ảnh hưởng khám phá. Người biết tên command và option vẫn có thể gọi. Bảo vệ thao tác bằng xác thực, authorization và kiểm tra nghiệp vụ.
+Hidden only affects discovery. Anyone who knows the command name and options can still invoke it. Protect operations with authentication, authorization, and business checks.
 
-### Nghĩ command unavailable sẽ biến mất khỏi help
+### Assuming an unavailable command disappears from help
 
-Unavailable và hidden là hai thuộc tính khác nhau. Spring Shell 3.4 dùng thông tin unavailable trong help để người dùng thấy command cùng lý do chưa chạy được.
+Unavailable and hidden are separate attributes. Spring Shell 3.4 includes unavailable information in help so users see the command along with why it cannot run yet.
 
-### Dùng reason chứa chi tiết nội bộ
+### Including internal details in the unavailable reason
 
-Reason có thể hiển thị cho người dùng. Chỉ cung cấp nguyên nhân ở mức cần thiết; log chi tiết theo chính sách riêng.
+The reason can be displayed to users. Provide only the necessary cause; log detailed diagnostics under separate log policies.
 
-### Provider truy vấn hệ thống chậm mỗi lần được gọi
+### Querying slow systems in a provider on every evaluation
 
-Availability có thể được đánh giá nhiều lần. Dùng state được theo dõi hoặc cache phù hợp, đặt timeout và giữ provider nhẹ.
+Availability can be evaluated many times. Use tracked state or an appropriate cache, enforce timeouts, and keep providers lightweight.
 
-### Chỉ kiểm thử help mà không thử gọi trực tiếp
+### Testing only help without testing direct invocation
 
-Một command ẩn có thể không xuất hiện trong help nhưng vẫn thực thi được. Hãy thử cả đường gọi trực tiếp và xác minh authorization.
+A hidden command may not appear in help yet still execute. Test direct invocation paths and verify authorization.
 
-### Giả định mọi annotation model đều hỗ trợ hidden như nhau
+### Assuming all annotation models support hidden identically
 
-Khả năng khai báo hidden khác nhau giữa legacy annotation và annotation model mới, cũng như giữa các minor version. Kiểm tra API thực tế hoặc dùng programmatic registration nếu phù hợp.
+Support for declaring hidden differs between the legacy annotation model and the new annotation model, as well as across minor versions. Check the actual API or use programmatic registration when appropriate.
 
-### Dùng trạng thái availability làm khóa đồng thời
+### Using availability state as a concurrency lock
 
-Hai tiến trình có thể cùng nhận available trước khi một tiến trình thay đổi state. Dùng transaction, lock hoặc cơ chế đồng bộ ở tầng nghiệp vụ để bảo vệ thao tác.
+Two processes can both receive available before one mutates state. Use transactions, locks, or synchronization in the business layer to protect operations.
 
-## 16. Checklist bảo mật và an toàn
+## 16. Security and safety checklist
 
-- [ ] Đã xác định command cần visible, hidden, unavailable hay không đăng ký.
-- [ ] Không dùng hidden làm cơ chế bảo vệ dữ liệu hoặc thao tác quản trị.
-- [ ] Không dùng availability thay authorization.
-- [ ] Service/domain layer kiểm tra danh tính và quyền tại thời điểm thực thi.
-- [ ] Điều kiện phụ thuộc trạng thái được kiểm tra lại trong service.
-- [ ] Thao tác cạnh tranh có transaction, lock hoặc cơ chế đồng bộ phù hợp.
-- [ ] Availability provider nhanh, có thể gọi lặp lại và không có tác dụng phụ.
-- [ ] Reason không tiết lộ token, password, session hoặc dữ liệu nhạy cảm.
-- [ ] Help và completion được kiểm tra để xác nhận hành vi hidden.
-- [ ] Đã thử gọi trực tiếp command hidden bằng tên chính xác.
-- [ ] Đã kiểm thử hidden kết hợp với unavailable nếu ứng dụng dùng cả hai.
-- [ ] Đã xác nhận API hidden theo đúng major/minor version.
-- [ ] Có audit log phù hợp cho thao tác quản trị hoặc thao tác nhạy cảm.
+- [ ] Decided whether each command should be visible, hidden, unavailable, or unregistered.
+- [ ] Do not use hidden as a mechanism to protect data or administrative operations.
+- [ ] Do not use availability as a substitute for authorization.
+- [ ] Service/domain layer verifies identity and permissions at execution time.
+- [ ] State-dependent preconditions are re-checked inside the service.
+- [ ] Concurrent operations use transactions, locks, or proper synchronization.
+- [ ] Availability providers are fast, repeatable, and side-effect-free.
+- [ ] Reasons never expose tokens, passwords, sessions, or sensitive data.
+- [ ] Help and completion are tested to confirm hidden behavior.
+- [ ] Direct invocation of hidden commands by exact name has been tested.
+- [ ] Combined hidden and unavailable behavior has been tested if both are used.
+- [ ] Hidden API support has been verified for the exact major/minor version.
+- [ ] Appropriate audit logging exists for administrative or sensitive actions.
 
-## 17. Tự kiểm tra
+## 17. Self-check
 
-**Câu 1.** Command unavailable khác command hidden như thế nào?
+**Question 1.** How does an unavailable command differ from a hidden command?
 
-**Gợi ý trả lời:** Unavailable là command đã đăng ký nhưng điều kiện hiện tại chưa cho phép thực thi; hidden là command không được quảng bá trong các bề mặt khám phá như help hoặc completion.
+**Suggested answer:** Unavailable means the command is registered, but current conditions do not allow execution; hidden means the command is not advertised on discovery surfaces such as help or completion.
 
-**Câu 2.** Người dùng có thể gọi command hidden nếu biết tên không?
+**Question 2.** Can a user invoke a hidden command if they know its name?
 
-**Gợi ý trả lời:** Có. Hidden không vô hiệu hóa command; người dùng biết tên và option vẫn có thể gọi nếu các điều kiện thực thi khác cho phép.
+**Suggested answer:** Yes. Hidden does not disable the command; users who know the name and options can still invoke it if other execution checks permit.
 
-**Câu 3.** Vì sao availability không thay thế authorization?
+**Question 3.** Why does availability not replace authorization?
 
-**Gợi ý trả lời:** Trạng thái có thể thay đổi sau lần kiểm tra và service có thể được gọi từ nhiều nguồn. Quyền phải được xác minh tại service/domain layer khi thực hiện hành động.
+**Suggested answer:** State can change after the check, and the service may be called from multiple entry points. Permissions must be verified in the service/domain layer when the action executes.
 
-**Câu 4.** Hidden command trong Spring Shell 3.x bị loại khỏi những bề mặt nào?
+**Question 4.** Which surfaces exclude hidden commands in Spring Shell 3.x?
 
-**Gợi ý trả lời:** Theo tài liệu 3.x, command bị loại khỏi help listing, trang help chi tiết, interactive completion và Bash completion.
+**Suggested answer:** According to 3.x documentation, hidden commands are excluded from the help listing, detailed help pages, interactive completion, and Bash completion.
 
-**Câu 5.** Nếu provider trả available nhưng quyền bị thu hồi ngay sau đó, service cần làm gì?
+**Question 5.** If a provider returns available but permissions are revoked immediately afterward, what must the service do?
 
-**Gợi ý trả lời:** Service phải kiểm tra lại authorization tại thời điểm thực thi và từ chối hành động nếu caller không còn quyền.
+**Suggested answer:** The service must re-check authorization at execution time and reject the action if the caller no longer has permission.
 
-**Câu 6.** Có nên gọi API từ xa không giới hạn thời gian trong availability provider không?
+**Question 6.** Should an availability provider call a remote API without a timeout?
 
-**Gợi ý trả lời:** Không. Provider có thể được gọi nhiều lần và làm chậm shell. Ưu tiên state đã theo dõi/cache, đặt timeout và không thực hiện tác dụng phụ.
+**Suggested answer:** No. The provider can be invoked repeatedly and slow down the shell. Prefer tracked/cached state, enforce timeouts, and avoid side effects.
 
-## Kết luận
+## Conclusion
 
-Availability và hidden giải quyết hai nhu cầu khác nhau. Availability cho biết command đã đăng ký có thể chạy trong trạng thái hiện tại hay không và cung cấp lý do khi bị khóa. Hidden giảm khả năng khám phá command bằng cách loại nó khỏi help và completion theo hành vi của phiên bản. Command hidden vẫn có thể được gọi nếu người dùng biết tên và option.
+Availability and hidden solve two different needs. Availability communicates whether a registered command can run in the current state and provides a reason when blocked. Hidden reduces command discoverability by removing it from help and completion according to version behavior. Hidden commands can still be invoked if a user knows the command name and options.
 
-Không dùng hai cơ chế này để thay thế xác thực hoặc phân quyền. Trạng thái có thể thay đổi sau khi availability được kiểm tra; command có thể được gọi từ nhiều đường khác nhau; người dùng có thể biết tên command ẩn. Hãy kiểm tra quyền và điều kiện nghiệp vụ trong service ngay khi thực thi, bảo vệ thao tác đồng thời bằng cơ chế phù hợp và giữ reason an toàn. Khi đó, metadata Spring Shell cải thiện trải nghiệm CLI mà không tạo cảm giác bảo mật sai.
+Do not use these two mechanisms to replace authentication or authorization. State can change after availability is checked; commands can be invoked from different paths; users can learn hidden command names. Verify permissions and business rules in the service at execution time, protect concurrent actions with proper locking, and keep availability reasons safe. Done properly, Spring Shell metadata improves the CLI experience without creating a false sense of security.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 — Command Availability](https://docs.spring.io/spring-shell/reference/3.4-SNAPSHOT/commands/availability.html)
 - [Spring Shell 3.2 — Hidden Command](https://docs.spring.io/spring-shell/reference/3.2-SNAPSHOT/commands/hidden.html)

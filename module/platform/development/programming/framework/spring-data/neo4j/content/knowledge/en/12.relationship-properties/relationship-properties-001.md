@@ -1,21 +1,21 @@
-# Khi nào cần `@RelationshipProperties`?
+# When Do You Need `@RelationshipProperties`?
 
-Trong Neo4j, relationship không chỉ nối hai node mà còn có thể mang các property mô tả chính mối liên kết đó. Ví dụ, một nhân viên thuộc một nhóm với vai trò `LEAD`, một diễn viên tham gia một bộ phim với vai diễn cụ thể, hoặc một đơn hàng chứa sản phẩm với số lượng và đơn giá tại thời điểm mua. Những dữ liệu này phụ thuộc vào từng liên kết, không phải thuộc tính cố định của riêng một đầu node.
+In Neo4j, a relationship not only connects two nodes, it can also carry properties that describe the link itself. For example, an employee belongs to a team with the `LEAD` role, an actor participates in a movie in a specific role, or an order contains a product with a quantity and unit price at the time of purchase. This data depends on each individual link, rather than being a fixed attribute of a single endpoint node alone.
 
-Khi ứng dụng dùng Spring Data Neo4j (SDN), `@RelationshipProperties` giúp ánh xạ một relationship có dữ liệu riêng thành một lớp Java. Lớp này chứa các property của relationship và một field `@TargetNode` trỏ đến node ở đầu kia. Annotation này hữu ích khi cần truy cập, tạo hoặc cập nhật dữ liệu trên mối liên kết cùng với entity.
+When an application uses Spring Data Neo4j (SDN), `@RelationshipProperties` maps a relationship that carries its own data into a Java class. This class contains the relationship's properties and a `@TargetNode` field pointing to the node at the other end. This annotation is useful when you need to access, create, or update data on the link alongside the entity.
 
-Không phải relationship nào cũng cần lớp riêng. Nếu relationship chỉ biểu diễn sự kết nối giữa hai node và không có property, ánh xạ trực tiếp đến entity đích thường đơn giản hơn. Nếu dữ liệu liên kết phát triển thành một khái niệm nghiệp vụ có định danh, vòng đời và các quan hệ riêng, hãy cân nhắc mô hình nó thành node trung gian.
+Not every relationship needs its own class. If a relationship only represents a connection between two nodes and has no properties, mapping directly to the target entity is usually simpler. If the link's data grows into a business concept with its own identity, lifecycle, and additional relationships, consider modeling it as an intermediate node.
 
-## 1. Bắt đầu từ câu hỏi: dữ liệu thuộc về ai?
+## 1. Start with the Question: Who Owns the Data?
 
-Giả sử hệ thống bán hàng có hai node `Order` và `Product`. Một sản phẩm có thể xuất hiện trong nhiều đơn hàng; mỗi đơn hàng có thể chứa nhiều sản phẩm. Các câu hỏi nghiệp vụ gồm:
+Suppose a sales system has two nodes: `Order` and `Product`. A product can appear in multiple orders; each order can contain multiple products. The business questions include:
 
-- Đơn hàng nào chứa sản phẩm này?
-- Trong một đơn hàng, sản phẩm có số lượng bao nhiêu?
-- Đơn giá tại thời điểm đặt hàng là bao nhiêu?
-- Có áp dụng mức giảm giá nào cho dòng hàng này không?
+- Which orders contain this product?
+- Within an order, what is the quantity of the product?
+- What was the unit price at the time the order was placed?
+- Was any discount applied to this order line?
 
-`quantity`, `unitPrice` và `discount` không mô tả bản thân `Product`, vì cùng một sản phẩm có thể được mua với số lượng và mức giá khác nhau trong các đơn hàng khác nhau. Chúng cũng không mô tả riêng `Order`, vì mỗi sản phẩm trong đơn hàng có thể có giá trị khác nhau. Chúng mô tả lần sản phẩm xuất hiện trong đơn hàng, tức relationship giữa `Order` và `Product`.
+`quantity`, `unitPrice`, and `discount` do not describe the `Product` itself, because the same product can be purchased in different quantities and at different prices across different orders. Nor do they describe the `Order` alone, because each product in the order can have different values. They describe that specific occurrence of the product in the order—that is, the relationship between `Order` and `Product`.
 
 ```cypher
 (:Order)-[:CONTAINS {
@@ -25,29 +25,29 @@ Giả sử hệ thống bán hàng có hai node `Order` và `Product`. Một s�
 }]->(:Product)
 ```
 
-Trong ví dụ, `CONTAINS` là relationship type, còn `quantity`, `unitPrice` và `discount` là relationship properties.
+In this example, `CONTAINS` is the relationship type, while `quantity`, `unitPrice`, and `discount` are relationship properties.
 
-Một quy tắc thực tế để quyết định vị trí dữ liệu:
+A practical rule of thumb for deciding where data belongs:
 
-| Câu hỏi | Nơi phù hợp |
+| Question | Appropriate Place |
 | --- | --- |
-| Giá niêm yết hiện tại của sản phẩm là bao nhiêu? | Property của node `Product` |
-| Giá sản phẩm được chốt trong đơn hàng này là bao nhiêu? | Property của relationship `CONTAINS` |
-| Tên và email của khách hàng là gì? | Property của node `Customer` |
-| Khách hàng giữ vai trò nào trong nhóm này? | Property của relationship `MEMBER_OF` |
-| Đơn hàng có trạng thái gì? | Property của node `Order` |
+| What is the product's current list price? | Property of the `Product` node |
+| What was the agreed product price in this order? | Property of the `CONTAINS` relationship |
+| What are the customer's name and email? | Property of the `Customer` node |
+| What role does the customer hold in this team? | Property of the `MEMBER_OF` relationship |
+| What is the status of the order? | Property of the `Order` node |
 
-Nếu dữ liệu thay đổi theo từng cặp node hoặc từng lần kết nối, hãy kiểm tra khả năng đó là relationship property trước khi đặt nó lên một trong hai node đầu mút.
+If data varies per node pair or per individual connection, check whether it is a relationship property before placing it on either endpoint node.
 
-## 2. Khi relationship không có property: ánh xạ trực tiếp
+## 2. When a Relationship Has No Properties: Direct Mapping
 
-Với liên kết đơn giản, không mang dữ liệu riêng, SDN có thể ánh xạ relationship trực tiếp thành entity đích. Ví dụ, một người có thể quản lý một nhóm và relationship chỉ cần thể hiện sự kết nối:
+For simple links that carry no data of their own, SDN can map the relationship directly to the target entity. For example, a person may manage a team, and the relationship only needs to express the connection:
 
 ```cypher
 (:Person)-[:MANAGES]->(:Team)
 ```
 
-Entity Java có thể khai báo:
+The Java entity can be declared as:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -65,15 +65,15 @@ public class Person {
 }
 ```
 
-Ở đây, field `team` nhận node `Team` ở đầu kia. Không cần tạo thêm một lớp chỉ để đại diện cho relationship nếu nó không có property hoặc hành vi cần quản lý riêng.
+Here, the `team` field receives the `Team` node at the other end. There is no need to create an extra class just to represent the relationship if it has no properties or behavior that needs separate management.
 
-Relationship có thể được ánh xạ dưới dạng một node đơn, collection hoặc kiểu collection khác tùy cardinality nghiệp vụ. Hãy chọn kiểu phù hợp với dữ liệu thực tế và cách ứng dụng sử dụng kết quả.
+A relationship can be mapped as a single node, a collection, or another collection type depending on business cardinality. Choose the type that matches the actual data and how the application consumes the result.
 
-## 3. Khi relationship có dữ liệu riêng: dùng `@RelationshipProperties`
+## 3. When a Relationship Has Its Own Data: Use `@RelationshipProperties`
 
-Khi relationship có một hoặc nhiều property cần đọc/ghi cùng entity, SDN cho phép khai báo lớp Java với `@RelationshipProperties`. Lớp này cần một field `@TargetNode` để xác định node ở đầu kia. Các field còn lại đại diện cho property của relationship.
+When a relationship has one or more properties that need to be read/written alongside the entity, SDN allows declaring a Java class with `@RelationshipProperties`. This class requires a `@TargetNode` field to identify the node at the other end. The remaining fields represent the properties of the relationship.
 
-Ví dụ, thành viên của nhóm có vai trò và ngày gia nhập riêng:
+For example, a team member has a specific role and join date:
 
 ```cypher
 (:Person)-[:MEMBER_OF {
@@ -83,7 +83,7 @@ Ví dụ, thành viên của nhóm có vai trò và ngày gia nhập riêng:
 }]->(:Team)
 ```
 
-Lớp relationship properties:
+The relationship properties class:
 
 ```java
 import java.time.LocalDate;
@@ -105,7 +105,7 @@ public class TeamMembership {
 }
 ```
 
-Entity nguồn khai báo relationship bằng lớp vừa tạo:
+The source entity declares the relationship using the newly created class:
 
 ```java
 import java.util.Set;
@@ -127,13 +127,13 @@ public class Person {
 }
 ```
 
-`TeamMembership` không phải node entity. Nó là mô hình Java cho relationship `MEMBER_OF`. Field `team` được đánh dấu `@TargetNode` để SDN biết node đích; `role`, `joinedAt` và `active` được ánh xạ thành property trên relationship.
+`TeamMembership` is not a node entity. It is the Java model for the `MEMBER_OF` relationship. The `team` field is annotated with `@TargetNode` so SDN knows the target node; `role`, `joinedAt`, and `active` are mapped to properties on the relationship.
 
-Khi duyệt `person.getMemberships()`, ứng dụng có thể lấy cả thông tin của nhóm và thông tin của lần tham gia nhóm. Nhờ vậy, dữ liệu liên kết được giữ đúng vị trí và không bị trộn vào node `Person` hoặc `Team`.
+When iterating through `person.getMemberships()`, the application can retrieve both the team information and the details of that team membership. This keeps link data in its proper place instead of mixing it into the `Person` or `Team` node.
 
-## 4. Ví dụ thực tế: dòng hàng trong đơn hàng
+## 4. Practical Example: Line Items in an Order
 
-Một ví dụ điển hình khác là relationship `CONTAINS` giữa `Order` và `Product`. Mỗi dòng hàng có thể lưu số lượng, đơn giá tại thời điểm mua và mức giảm giá:
+Another classic example is the `CONTAINS` relationship between `Order` and `Product`. Each line item can store the quantity, unit price at the time of purchase, and discount amount:
 
 ```java
 import java.math.BigDecimal;
@@ -155,7 +155,7 @@ public class OrderLine {
 }
 ```
 
-Node `Order` giữ danh sách các dòng hàng:
+The `Order` node holds the list of line items:
 
 ```java
 import java.util.List;
@@ -177,9 +177,9 @@ public class PurchaseOrder {
 }
 ```
 
-Khi lưu `PurchaseOrder` qua repository hoặc `Neo4jTemplate`, SDN sử dụng metadata relationship để lưu các liên kết và property tương ứng trong phạm vi aggregate được quản lý. Cần cấu hình mapping và transaction phù hợp với cách ứng dụng thay đổi graph; không nên giả định một thao tác lưu entity sẽ tự quản lý mọi node không thuộc aggregate đó.
+When saving `PurchaseOrder` through a repository or `Neo4jTemplate`, SDN uses relationship metadata to persist the links and corresponding properties within the managed aggregate boundary. Mapping and transaction boundaries must be configured appropriately for how the application mutates the graph; do not assume a single entity save operation will automatically manage every node outside that aggregate.
 
-Truy vấn tạo một dòng hàng trong Cypher:
+Cypher query to create an order line:
 
 ```cypher
 MATCH (o:Order {orderNumber: $orderNumber})
@@ -191,7 +191,7 @@ CREATE (o)-[:CONTAINS {
 }]->(p)
 ```
 
-Truy vấn đọc dữ liệu trên relationship:
+Cypher query to read data on the relationship:
 
 ```cypher
 MATCH (o:Order {orderNumber: $orderNumber})
@@ -203,7 +203,7 @@ RETURN p.sku AS sku,
        line.discount AS discount
 ```
 
-Tổng tiền của đơn có thể được tính từ property trên từng relationship:
+The order total can be calculated from the properties on each relationship:
 
 ```cypher
 MATCH (o:Order {orderNumber: $orderNumber})
@@ -212,21 +212,21 @@ RETURN sum(line.quantity * line.unitPrice - coalesce(line.discount, 0))
        AS total
 ```
 
-Ví dụ cho thấy relationship properties hữu ích không chỉ khi mapping Java mà cả khi lọc, sắp xếp và tính toán trực tiếp trong Cypher.
+This example shows that relationship properties are useful not only for Java mapping, but also for filtering, sorting, and computing directly in Cypher.
 
-## 5. Phân biệt relationship properties với node trung gian
+## 5. Distinguishing Relationship Properties from Intermediate Nodes
 
-Không phải cứ relationship có nhiều property là phải chuyển thành node. Cần xét liệu mối liên kết có thực sự trở thành một thực thể nghiệp vụ độc lập hay không.
+Just because a relationship has multiple properties does not automatically mean it should be converted into a node. You need to evaluate whether the link has truly become an independent business entity.
 
-| Tiêu chí | `@RelationshipProperties` | Node trung gian |
+| Criterion | `@RelationshipProperties` | Intermediate Node |
 | --- | --- | --- |
-| Ý nghĩa | Dữ liệu mô tả một liên kết giữa hai node | Một khái niệm nghiệp vụ có danh tính riêng |
-| Định danh | Không cần business ID riêng trong đa số trường hợp | Thường cần ID hoặc business key |
-| Vòng đời | Phụ thuộc vào liên kết và hai đầu node | Có thể tồn tại, thay đổi hoặc được tham chiếu độc lập |
-| Quan hệ tiếp theo | Chủ yếu nối hai node đầu mút | Có thể nối thêm nhiều loại node khác |
-| Ví dụ | Vai trò thành viên, số lượng trong dòng hàng | Hợp đồng thành viên, phiếu giao hàng, hồ sơ phân công |
+| Meaning | Data describing a single link between two nodes | A business concept with its own identity |
+| Identity | No separate business ID needed in most cases | Usually requires an ID or business key |
+| Lifecycle | Depends on the link and the two endpoint nodes | Can exist, change, or be referenced independently |
+| Further Relationships | Primarily connects the two endpoint nodes | Can connect to many other node types |
+| Examples | Member role, quantity in an order line | Membership contract, delivery note, assignment record |
 
-Ví dụ, nếu `MEMBER_OF` chỉ cần `role`, `joinedAt` và `active`, relationship properties là đủ. Nhưng nếu mỗi lần tham gia nhóm có mã hồ sơ, quy trình phê duyệt, lịch sử thay đổi, người phê duyệt và nhiều tài liệu đính kèm, `Membership` có thể là node riêng:
+For example, if `MEMBER_OF` only needs `role`, `joinedAt`, and `active`, relationship properties are sufficient. However, if each team membership has a record code, an approval workflow, a change history, an approver, and multiple attached documents, `Membership` can be a separate node:
 
 ```cypher
 (:Person)-[:HAS_MEMBERSHIP]->(:Membership)
@@ -234,13 +234,13 @@ Ví dụ, nếu `MEMBER_OF` chỉ cần `role`, `joinedAt` và `active`, relatio
 (:Membership)-[:APPROVED_BY]->(:Person)
 ```
 
-Trong trường hợp đó, `Membership` có thể được truy vấn, cập nhật và liên kết độc lập. Mô hình node trung gian giúp biểu diễn vòng đời và các quan hệ mở rộng của chính membership.
+In that case, `Membership` can be queried, updated, and linked independently. The intermediate node model helps express the lifecycle and extended relationships of the membership itself.
 
-Đừng chuyển relationship thành node chỉ để có chỗ đặt một vài field đơn giản. Mỗi node trung gian tạo thêm một bước duyệt và thêm một loại entity cần quản lý. Ngược lại, nếu một mối liên kết có định danh, vòng đời hoặc quan hệ riêng, giữ tất cả trong relationship properties sẽ làm mô hình khó mở rộng.
+Do not turn a relationship into a node just to hold a few simple fields. Each intermediate node adds an extra traversal step and another entity type to manage. Conversely, if a link has its own identity, lifecycle, or relationships, keeping everything in relationship properties will make the model hard to evolve.
 
-## 6. Relationship properties có thể xuất hiện nhiều lần giữa cùng hai node
+## 6. Relationship Properties Can Appear Multiple Times Between the Same Two Nodes
 
-Neo4j cho phép nhiều relationship cùng type giữa cùng một cặp node. Điều này hữu ích khi các liên kết đại diện cho những sự kiện khác nhau, ví dụ một người tham gia nhiều dự án theo từng giai đoạn hoặc cùng một sản phẩm xuất hiện ở nhiều dòng hàng của một đơn hàng.
+Neo4j allows multiple relationships of the same type between the same pair of nodes. This is useful when links represent distinct events—for example, a person participating in multiple projects across different phases, or the same product appearing on multiple line items of an order.
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -257,27 +257,27 @@ CREATE (p)-[:MEMBER_OF {
 }]->(t)
 ```
 
-Nếu cần lưu lịch sử nhiều giai đoạn, relationship properties có thể chứa `joinedAt`, `leftAt` hoặc `role` cho từng liên kết. Khi mapping vào Java, cần chọn collection có thể biểu diễn nhiều relationship, chẳng hạn `Set<TeamMembership>` hoặc `List<TeamMembership>`.
+If you need to store multi-phase history, relationship properties can contain `joinedAt`, `leftAt`, or `role` for each link. When mapping into Java, choose a collection that can represent multiple relationships, such as `Set<TeamMembership>` or `List<TeamMembership>`.
 
-Hãy xác định quy tắc nghiệp vụ về việc có cho phép hai liên kết trùng nhau hay không. Neo4j không tự áp đặt uniqueness cho relationship chỉ vì chúng có cùng type và cùng hai đầu node. Nếu chỉ được có một membership đang hoạt động, ứng dụng cần kiểm tra và bảo đảm quy tắc đó trong transaction hoặc bằng thiết kế dữ liệu phù hợp.
+Define the business rule for whether two duplicate links are allowed. Neo4j does not automatically enforce uniqueness on relationships simply because they share the same type and endpoint nodes. If only one active membership is allowed, the application must check and enforce that rule within a transaction or through appropriate data design.
 
-## 7. Các lưu ý khi ánh xạ bằng SDN
+## 7. Notes When Mapping with SDN
 
-**`@TargetNode` là bắt buộc cho lớp relationship properties.** Field này chỉ node ở đầu kia của relationship theo góc nhìn entity đang khai báo collection. Không dùng `@Node` trên lớp relationship properties như thể nó là một node entity độc lập.
+**`@TargetNode` is mandatory for a relationship properties class.** This field points to the node at the other end of the relationship from the perspective of the entity declaring the collection. Do not put `@Node` on a relationship properties class as if it were an independent node entity.
 
-**Đặt `@Relationship` trên field của entity nguồn.** Type phải khớp relationship type trong Neo4j; direction phải đúng theo hướng được lưu. Hướng mặc định là `OUTGOING`, vì vậy hãy khai báo rõ `INCOMING` nếu field được đặt ở đầu đích.
+**Place `@Relationship` on the source entity's field.** The type must match the relationship type in Neo4j; the direction must match the stored direction. The default direction is `OUTGOING`, so explicitly declare `INCOMING` if the field is placed on the target side.
 
-**Property trong lớp relationship properties phải là dữ liệu của liên kết.** Các field như `role`, `quantity`, `joinedAt` hoặc `unitPrice` là ví dụ phù hợp. Thông tin tên, mô tả hay trạng thái của node đích nên nằm trong entity node tương ứng.
+**Properties in a relationship properties class must be data belonging to the link.** Fields such as `role`, `quantity`, `joinedAt`, or `unitPrice` are appropriate examples. The target node's name, description, or status should reside in its corresponding node entity.
 
-**Chọn kiểu Java tương thích.** Dùng `BigDecimal` cho giá trị tiền trong domain Java nếu cần độ chính xác thập phân; dùng `LocalDate` cho ngày không có thời gian. Kiểm tra converter và kiểu property thực tế trong Neo4j.
+**Choose compatible Java types.** Use `BigDecimal` for monetary values in the Java domain when decimal precision is needed; use `LocalDate` for dates without a time component. Verify converters and the actual property types in Neo4j.
 
-**Không nhầm relationship ID với business ID.** Nếu dùng `@RelationshipId` trong phiên bản SDN của dự án, đó là định danh kỹ thuật do Neo4j quản lý cho relationship mapping. Nó không thay thế mã nghiệp vụ như `membershipNumber` hoặc `orderLineCode`. Nếu liên kết cần business key độc lập, cân nhắc mô hình node trung gian.
+**Do not confuse a relationship ID with a business ID.** If `@RelationshipId` is used in your project's SDN version, it is a technical identifier managed by Neo4j for relationship mapping. It does not replace a business code such as `membershipNumber` or `orderLineCode`. If the link needs an independent business key, consider an intermediate node model.
 
-**Chú ý cập nhật và xóa liên kết.** Khi lưu aggregate có collection relationship, SDN cần đối chiếu trạng thái entity với các liên kết được quản lý. Hãy đọc tài liệu phiên bản SDN đang dùng và kiểm thử trường hợp thêm, sửa, bỏ relationship để chắc chắn dữ liệu thay đổi đúng như mong muốn. Nếu có nhiều ứng dụng cùng ghi vào một graph, xác định rõ quyền sở hữu các relationship để tránh ghi đè thay đổi của hệ thống khác.
+**Pay attention to updating and deleting links.** When saving an aggregate with a relationship collection, SDN reconciles the entity state with the managed links. Read the documentation for the SDN version in use and test adding, updating, and removing relationships to ensure data changes as expected. If multiple applications write to the same graph, clearly define ownership of relationships to avoid overwriting changes from another system.
 
-## 8. Kiểm tra và truy vấn relationship properties
+## 8. Inspecting and Querying Relationship Properties
 
-Trước khi mapping, có thể khảo sát relationship và property đang tồn tại:
+Before mapping, you can inspect existing relationships and properties:
 
 ```cypher
 MATCH (source)-[r:MEMBER_OF]->(target)
@@ -287,9 +287,9 @@ RETURN source.personId AS personId,
 LIMIT 20
 ```
 
-Truy vấn này giúp xác nhận type, hướng và tên property. Nếu relationship lưu `joined_at` nhưng Java field là `joinedAt`, hãy khai báo alias mapping bằng `@Property("joined_at")` trên field tương ứng trong lớp relationship properties nếu schema yêu cầu tên khác.
+This query helps confirm the type, direction, and property names. If the relationship stores `joined_at` while the Java field is `joinedAt`, declare an alias mapping using `@Property("joined_at")` on the corresponding field in the relationship properties class if the schema requires a different name.
 
-Ví dụ lọc thành viên có vai trò lead:
+Example of filtering members with the lead role:
 
 ```cypher
 MATCH (p:Person)-[membership:MEMBER_OF]->(t:Team)
@@ -300,32 +300,32 @@ RETURN p.name AS personName,
 ORDER BY joinedAt DESC
 ```
 
-Với truy vấn cần kết quả tùy biến, có thể dùng `Neo4jClient` để ánh xạ record sang DTO. Khi cần entity graph, hãy trả về node và relationship đúng cấu trúc thay vì chỉ trả các scalar rồi kỳ vọng SDN dựng đầy đủ object.
+For queries needing custom results, `Neo4jClient` can be used to map records to DTOs. When you need an entity graph, return nodes and relationships with the proper structure rather than returning only scalars and expecting SDN to construct full objects.
 
-## 9. Lỗi thường gặp
+## 9. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Không đọc được property của relationship | Ánh xạ trực tiếp đến entity đích | Dùng `@RelationshipProperties` và `@TargetNode` |
-| Relationship collection luôn rỗng | Sai type hoặc direction | Kiểm tra mẫu Cypher `(source)-[r:TYPE]->(target)` |
-| Property xuất hiện trên sai node | Đặt dữ liệu phụ thuộc liên kết vào entity đầu mút | Chuyển sang lớp relationship properties |
-| Chỉ đọc được một liên kết trong khi có nhiều liên kết | Dùng field đơn thay vì collection hoặc mô hình cardinality không đúng | Chọn `Set`/`List` theo nghiệp vụ |
-| Không thể quản lý lịch sử liên kết phức tạp | Relationship đang gánh vòng đời của một thực thể độc lập | Tạo node trung gian có định danh |
-| Thay đổi collection làm mất cập nhật từ hệ thống khác | Nhiều ứng dụng cùng quản lý relationship nhưng không thống nhất quyền ghi | Xác định aggregate ownership và quy trình cập nhật |
-| Giá trị ngày/tiền bị sai kiểu | Kiểu Java và Neo4j không tương thích hoặc converter chưa cấu hình | Chọn kiểu domain và converter phù hợp |
+| Unable to read relationship properties | Mapped directly to the target entity | Use `@RelationshipProperties` and `@TargetNode` |
+| Relationship collection is always empty | Wrong type or direction | Check the Cypher pattern `(source)-[r:TYPE]->(target)` |
+| Properties appear on the wrong node | Link-dependent data placed on an endpoint entity | Move it to a relationship properties class |
+| Only one link is read when multiple exist | Using a single field instead of a collection or incorrect cardinality model | Choose `Set`/`List` according to business requirements |
+| Unable to manage complex link history | The relationship is carrying the lifecycle of an independent entity | Create an intermediate node with an identity |
+| Modifying the collection loses updates from another system | Multiple applications manage the relationship without agreed write ownership | Define aggregate ownership and an update process |
+| Date/monetary values have the wrong type | Incompatible Java and Neo4j types or unconfigured converter | Choose an appropriate domain type and converter |
 
-## 10. Quy trình quyết định
+## 10. Decision Process
 
-Khi thiết kế một liên kết, hãy đi theo các bước:
+When designing a link, follow these steps:
 
-1. Xác định hai node đầu mút và ý nghĩa relationship giữa chúng.
-2. Kiểm tra liên kết có dữ liệu riêng hay không.
-3. Nếu không có property, ánh xạ trực tiếp đến entity đích bằng `@Relationship`.
-4. Nếu có property phụ thuộc từng liên kết, tạo lớp `@RelationshipProperties` và đánh dấu node đích bằng `@TargetNode`.
-5. Nếu liên kết có business ID, vòng đời hoặc nhiều quan hệ riêng, cân nhắc chuyển nó thành node trung gian.
-6. Xác định cardinality, hướng, khả năng có nhiều relationship cùng type và quy tắc cập nhật/xóa.
-7. Kiểm tra mapping bằng truy vấn Cypher và các thao tác đọc/ghi trong transaction phù hợp.
+1. Identify the two endpoint nodes and the meaning of the relationship between them.
+2. Check whether the link carries its own data.
+3. If there are no properties, map directly to the target entity with `@Relationship`.
+4. If there are link-dependent properties, create a `@RelationshipProperties` class and mark the target node with `@TargetNode`.
+5. If the link has a business ID, lifecycle, or multiple own relationships, consider converting it into an intermediate node.
+6. Define cardinality, direction, whether multiple relationships of the same type are allowed, and update/delete rules.
+7. Verify the mapping with Cypher queries and read/write operations inside appropriate transactions.
 
-## Kết luận
+## Conclusion
 
-Dùng `@RelationshipProperties` khi một relationship cần mang dữ liệu riêng có ý nghĩa nghiệp vụ, chẳng hạn vai trò, thời điểm tham gia, số lượng hoặc đơn giá của một lần liên kết. Lớp này mô tả property của relationship và dùng `@TargetNode` để tham chiếu node ở đầu kia. Nếu liên kết không có dữ liệu riêng, ánh xạ trực tiếp bằng `@Relationship` đơn giản hơn; nếu liên kết trở thành thực thể có định danh và vòng đời độc lập, hãy dùng node trung gian. Quyết định đúng vị trí dữ liệu giúp graph rõ nghĩa và entity SDN dễ đọc, ghi, truy vấn.
+Use `@RelationshipProperties` when a relationship needs to carry its own business-meaningful data, such as a role, join timestamp, quantity, or unit price for a single link. This class describes the relationship's properties and uses `@TargetNode` to reference the node at the other end. If the link has no data of its own, direct mapping with `@Relationship` is simpler; if the link becomes an entity with an independent identity and lifecycle, use an intermediate node. Deciding the right place for data keeps the graph clear and makes SDN entities easy to read, write, and query.

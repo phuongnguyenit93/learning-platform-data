@@ -1,14 +1,14 @@
-# `@NotNull`, `@NotBlank`, `@Size` và dữ liệu bắt buộc
+# `@NotNull`, `@NotBlank`, `@Size`, and Required Data
 
-Một command cần xác định rõ dữ liệu nào người dùng bắt buộc phải cung cấp và dữ liệu nào có thể bỏ qua. Ví dụ, khi đăng ký khách hàng, mã khách hàng và tên hiển thị phải có giá trị; ghi chú có thể để trống nhưng không được vượt quá giới hạn độ dài. Spring Shell tích hợp Jakarta Bean Validation để kiểm tra các constraint đặt trên tham số command trước khi gọi phương thức xử lý.
+A command needs to clearly specify which data users must provide and which data may be omitted. For example, when registering a customer, the customer code and display name must have values; notes can be omitted, but must not exceed a length limit. Spring Shell integrates Jakarta Bean Validation to check constraints placed on command parameters before invoking the handler method.
 
-Ba annotation thường dùng là `@NotNull`, `@NotBlank` và `@Size`. Chúng kiểm tra những điều kiện khác nhau: một giá trị có tồn tại hay không, một chuỗi có nội dung thực hay không, và độ dài hoặc kích thước có nằm trong giới hạn hay không. Kết hợp đúng các constraint giúp command từ chối dữ liệu không hợp lệ ngay tại giao diện dòng lệnh và hiển thị lỗi gắn với option tương ứng.
+Three commonly used annotations are `@NotNull`, `@NotBlank`, and `@Size`. They check different conditions: whether a value exists, whether a string has actual non-whitespace content, and whether a length or size falls within bounds. Combining the right constraints allows a command to reject invalid data right at the command line interface and display errors tied to the corresponding option.
 
-Các ví dụ chính trong bài dùng annotation command của Spring Shell 4.x và package `jakarta.validation.constraints`. Spring Shell 3.4.x cũng tích hợp Bean Validation nhưng dùng mô hình khai báo command legacy như `@ShellMethod` và `@ShellOption`.
+The main examples in this lesson use Spring Shell 4.x command annotations and the `jakarta.validation.constraints` package. Spring Shell 3.4.x also integrates Bean Validation, though it uses the legacy command declaration model such as `@ShellMethod` and `@ShellOption`.
 
-## Chuẩn bị Bean Validation
+## Preparing Bean Validation
 
-Spring Shell cần Bean Validation API cùng một implementation để thực thi constraint. Trong ứng dụng Spring Boot, cách thông dụng là thêm `spring-boot-starter-validation`; starter này đưa Hibernate Validator và các thành phần cần thiết vào classpath.
+Spring Shell needs the Bean Validation API along with an implementation to evaluate constraints. In a Spring Boot application, the standard approach is adding `spring-boot-starter-validation`; this starter brings Hibernate Validator and the necessary components onto the classpath.
 
 Maven:
 
@@ -25,9 +25,9 @@ Gradle:
 implementation("org.springframework.boot:spring-boot-starter-validation")
 ```
 
-Để Spring Boot quản lý phiên bản dependency thông qua BOM hoặc dependency management của dự án. Nếu ứng dụng không dùng Spring Boot, cần khai báo Jakarta Validation API và một provider tương thích, chẳng hạn Hibernate Validator, đồng thời cấu hình tích hợp theo môi trường Spring đang dùng.
+Let Spring Boot manage the dependency version via the project's BOM or dependency management. If the application does not use Spring Boot, declare the Jakarta Validation API and a compatible provider such as Hibernate Validator, and configure the integration according to the Spring environment in use.
 
-Các annotation trong Jakarta Validation 3.x nằm trong package:
+Annotations in Jakarta Validation 3.x reside in the package:
 
 ```java
 import jakarta.validation.constraints.NotNull;
@@ -35,13 +35,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 ```
 
-Không trộn `javax.validation.constraints.*` của Bean Validation cũ với `jakarta.validation.constraints.*` trong ứng dụng Spring hiện đại. Hai package thuộc hai thế hệ API khác nhau và không thay thế trực tiếp cho nhau.
+Do not mix the older Bean Validation `javax.validation.constraints.*` with `jakarta.validation.constraints.*` in modern Spring applications. The two packages belong to different API generations and are not directly interchangeable.
 
-## Spring Shell kiểm tra constraint trên tham số command
+## Spring Shell Validates Constraints on Command Parameters
 
-Trong Spring Shell 4.x, constraint đặt trên tham số phương thức `@Command` được nhận diện và kiểm tra trước khi phương thức command thực thi. Nếu dữ liệu vi phạm, Spring Shell báo constraint không thỏa mãn và không gọi phần xử lý nghiệp vụ.
+In Spring Shell 4.x, constraints placed on `@Command` method parameters are recognized and evaluated before the command method executes. If the data violates a constraint, Spring Shell reports the unmet constraint and does not invoke the business logic handler.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 import jakarta.validation.constraints.Size;
@@ -59,130 +59,130 @@ public class AccountCommands {
         this.accountService = accountService;
     }
 
-    @Command(name = "account change-password", description = "Đổi mật khẩu")
+    @Command(name = "account change-password", description = "Change password")
     public String changePassword(
             @Option(longName = "password", required = true)
             @Size(min = 8, max = 40) String password) {
 
         accountService.changePassword(password);
-        return "Đã cập nhật mật khẩu.";
+        return "Password updated.";
     }
 }
 ```
 
-Nếu người dùng nhập mật khẩu ngắn hơn 8 ký tự hoặc dài hơn 40 ký tự, Spring Shell hiển thị lỗi validation trước khi gọi `changePassword(...)`. Khi viết command xử lý mật khẩu hoặc dữ liệu nhạy cảm, không đưa giá trị đầu vào vào thông báo thành công, log hay output terminal.
+If a user enters a password shorter than 8 characters or longer than 40 characters, Spring Shell displays a validation error before invoking `changePassword(...)`. When writing commands that handle passwords or sensitive data, do not include the input value in success messages, logs, or terminal output.
 
-Spring Shell 4.x tự kích hoạt việc kiểm tra constraint trên tham số command theo tích hợp của nó. Không cần thêm `@Validated` vào lớp command chỉ để kích hoạt chức năng này. `@Validated` thuộc cơ chế method validation AOP chung của Spring, thường dùng cho các service method; đây là một cơ chế riêng và cần cấu hình/proxy tương ứng.
+Spring Shell 4.x enables constraint checking on command parameters automatically through its built-in integration. You do not need to add `@Validated` to a command class solely to activate this behavior. `@Validated` belongs to Spring's general AOP method validation mechanism, typically used for service methods; it is a separate mechanism requiring corresponding proxy/configuration.
 
-## Phân biệt `required` của option và constraint validation
+## Distinguishing an Option's `required` from Validation Constraints
 
-Một option có thể được khai báo bắt buộc bằng `required = true`:
+An option can be declared as required using `required = true`:
 
 ```java
 @Option(longName = "code", required = true) String code
 ```
 
-Đây là quy tắc của cú pháp command. Parser yêu cầu người dùng cung cấp option `--code`; nếu bỏ qua, command không có đủ đầu vào để tiếp tục. Constraint Bean Validation kiểm tra giá trị sau khi parser đã phân tích và chuyển đổi dữ liệu.
+This is a command syntax rule. The parser requires the user to supply the `--code` option; if omitted, the command lacks sufficient input to proceed. Bean Validation constraints check the value after the parser has analyzed and converted the data.
 
-| Cơ chế | Kiểm tra điều gì? | Ví dụ lỗi |
+| Mechanism | What Does It Check? | Error Example |
 | --- | --- | --- |
-| `@Option(required = true)` | Người dùng có truyền option bắt buộc hay không | Bỏ `--code` |
-| `@NotNull` | Giá trị Java sau binding có khác `null` hay không | Tham số tham chiếu nhận `null` |
-| `@NotBlank` | Chuỗi có ít nhất một ký tự không phải khoảng trắng hay không | `--name "   "` |
-| `@Size` | Độ dài hoặc kích thước có nằm trong khoảng cho phép hay không | Tên dài hơn giới hạn |
+| `@Option(required = true)` | Whether the user passed the required option | Omitting `--code` |
+| `@NotNull` | Whether the bound Java value is non-`null` | Reference parameter receives `null` |
+| `@NotBlank` | Whether the string has at least one non-whitespace character | `--name "   "` |
+| `@Size` | Whether length or size is within the allowed range | Name exceeds the limit |
 
-Với dữ liệu bắt buộc trên giao diện CLI, nên dùng `required = true` để trợ giúp và parser thể hiện đúng hợp đồng nhập liệu. Dùng Bean Validation để kiểm tra nội dung thực tế. Có thể kết hợp hai cơ chế, ví dụ option bắt buộc đồng thời phải là chuỗi không trắng và có độ dài hợp lệ.
+For data required by the CLI interface, use `required = true` so help output and the parser accurately reflect the input contract. Use Bean Validation to validate the actual content. Both mechanisms can be combined—for example, a required option that must also be a non-blank string of valid length.
 
-Nếu dùng `@NotNull` trên một option không đánh dấu `required`, giá trị vắng mặt có thể được binding thành `null` và bị từ chối ở bước validation. Cách này vẫn kiểm tra được tính bắt buộc ở mức giá trị Java, nhưng metadata của option không thể hiện rõ rằng người dùng phải nhập nó. Với command cần thông báo thiếu option ngay từ cú pháp, hãy khai báo `required = true`.
+If you use `@NotNull` on an option not marked `required`, an omitted value may be bound as `null` and rejected at the validation step. This still enforces presence at the Java value level, but the option metadata does not clearly indicate that the user must provide it. For commands that should report a missing option at the syntax stage, declare `required = true`.
 
-## `@NotNull`: giá trị không được là `null`
+## `@NotNull`: Value Must Not Be `null`
 
-`@NotNull` áp dụng cho mọi kiểu dữ liệu. Constraint chỉ kiểm tra giá trị có phải `null` hay không; nó không kiểm tra chuỗi rỗng, khoảng trắng, số 0 hoặc collection rỗng.
+`@NotNull` applies to any data type. The constraint only checks whether a value is `null`; it does not reject empty strings, whitespace, numeric zero, or empty collections.
 
 ```java
-@Command(name = "report show", description = "Hiển thị báo cáo")
+@Command(name = "report show", description = "Show report")
 public String show(
         @Option(longName = "report-id") @NotNull Long reportId) {
     return reportService.describe(reportId);
 }
 ```
 
-Nếu option không được cung cấp và tham số `Long` nhận `null`, validation từ chối lời gọi. Nhưng `@NotNull` không thay thế việc kiểm tra dữ liệu có hợp lệ về mặt nghiệp vụ hay không. Giá trị `0` vẫn khác `null` và vượt qua `@NotNull`; nếu mã định danh phải là số dương, cần thêm constraint số hoặc quy tắc nghiệp vụ thích hợp.
+If the option is omitted and the `Long` parameter receives `null`, validation rejects the invocation. However, `@NotNull` does not replace checking whether the data is valid from a business standpoint. The value `0` is still non-null and passes `@NotNull`; if an identifier must be positive, add an appropriate numeric constraint or business rule.
 
-### `@NotNull` không đồng nghĩa với chuỗi có nội dung
+### `@NotNull` Does Not Mean a String Has Content
 
-Với tham số kiểu `String`, các giá trị sau đều thỏa `@NotNull`:
+For a `String` parameter, all of the following values pass `@NotNull`:
 
-| Giá trị | Kết quả `@NotNull` | Lý do |
+| Value | `@NotNull` Result | Reason |
 | --- | --- | --- |
-| `"Spring Shell"` | Hợp lệ | Khác `null` |
-| `""` | Hợp lệ | Chuỗi rỗng vẫn là một đối tượng |
-| `"   "` | Hợp lệ | Chuỗi chỉ có khoảng trắng vẫn khác `null` |
-| `null` | Không hợp lệ | Giá trị là `null` |
+| `"Spring Shell"` | Valid | Non-`null` |
+| `""` | Valid | An empty string is still an object |
+| `"   "` | Valid | A whitespace-only string is still non-`null` |
+| `null` | Invalid | Value is `null` |
 
-Vì vậy, khi kiểm tra tên, email hoặc nội dung người dùng nhập, `@NotNull` thường chưa đủ. Hãy dùng `@NotBlank` hoặc kết hợp constraint phù hợp với quy tắc của trường dữ liệu.
+Therefore, when validating names, emails, or user-entered text, `@NotNull` is usually insufficient. Use `@NotBlank` or combine constraints matching the field's rules.
 
-### Dùng wrapper type khi cần kiểm tra null
+### Use Wrapper Types When Null Checking Is Needed
 
-Kiểu primitive như `long`, `int` và `boolean` không thể chứa `null`. Đặt `@NotNull` trên primitive không giúp phát hiện option vắng mặt vì Java đã có một giá trị primitive sau binding. Khi cần phân biệt giá trị chưa được cung cấp với `0` hoặc `false`, hãy dùng wrapper như `Long`, `Integer` hoặc `Boolean`, hoặc đánh dấu option là bắt buộc.
+Primitive types such as `long`, `int`, and `boolean` cannot hold `null`. Placing `@NotNull` on a primitive does not detect an omitted option because Java already has a primitive value after binding. When you need to distinguish an unprovided value from `0` or `false`, use a wrapper type such as `Long`, `Integer`, or `Boolean`, or mark the option as required.
 
 ```java
 @Option(longName = "limit") @NotNull Integer limit
 ```
 
-Nếu `limit` bắt buộc theo cú pháp CLI, cách rõ ràng hơn là:
+If `limit` is required by the CLI syntax, a clearer declaration is:
 
 ```java
 @Option(longName = "limit", required = true) @NotNull Integer limit
 ```
 
-Trong ví dụ thứ hai, `required` kiểm tra việc người dùng có cung cấp option, còn `@NotNull` ghi nhận hợp đồng rằng giá trị Java không được null. Với một option đơn giản, hai kiểm tra có thể chồng lấp ở tình huống thiếu đầu vào; chọn cách khai báo theo mức rõ ràng mà API cần.
+In the second example, `required` checks whether the user supplied the option, while `@NotNull` documents the contract that the Java value must not be null. For a simple option, the two checks may overlap when input is missing; choose the declaration style matching the clarity your API requires.
 
-## `@NotBlank`: chuỗi phải có nội dung thực
+## `@NotBlank`: String Must Have Real Content
 
-`@NotBlank` chỉ áp dụng cho `CharSequence`, bao gồm `String`. Giá trị phải khác `null` và chứa ít nhất một ký tự không phải khoảng trắng. Do đó, constraint từ chối cả chuỗi rỗng lẫn chuỗi chỉ gồm dấu cách, tab hoặc ký tự whitespace được validator nhận diện.
+`@NotBlank` applies only to `CharSequence`, including `String`. The value must be non-`null` and contain at least one non-whitespace character. Consequently, the constraint rejects both empty strings and strings consisting solely of spaces, tabs, or whitespace characters recognized by the validator.
 
 ```java
-@Command(name = "customer rename", description = "Đổi tên khách hàng")
+@Command(name = "customer rename", description = "Rename customer")
 public String rename(
         @Option(longName = "code", required = true) @NotBlank String code,
         @Option(longName = "name", required = true) @NotBlank String name) {
 
     customerService.rename(code, name);
-    return "Đã cập nhật tên khách hàng.";
+    return "Customer name updated.";
 }
 ```
 
-Các giá trị của `name` được xử lý như sau:
+Values of `name` are evaluated as follows:
 
-| Đầu vào | Kết quả `@NotBlank` | Giải thích |
+| Input | `@NotBlank` Result | Explanation |
 | --- | --- | --- |
-| `"Nguyen Van An"` | Hợp lệ | Có ký tự chữ |
-| `" A "` | Hợp lệ | Có ký tự không phải whitespace |
-| `""` | Không hợp lệ | Không có ký tự |
-| `"     "` | Không hợp lệ | Chỉ có khoảng trắng |
-| `null` | Không hợp lệ | Không có giá trị |
+| `"Nguyen Van An"` | Valid | Contains letter characters |
+| `" A "` | Valid | Contains a non-whitespace character |
+| `""` | Invalid | Contains no characters |
+| `"     "` | Invalid | Contains only whitespace |
+| `null` | Invalid | No value |
 
-`@NotBlank` không tự động trim hoặc chuẩn hóa chuỗi. Nếu người dùng nhập `"  An  "`, phương thức vẫn nhận chuỗi có khoảng trắng ở hai đầu nếu parser không loại bỏ chúng. Hãy quyết định việc trim/normalize ở converter hoặc application service theo quy tắc dữ liệu của ứng dụng.
+`@NotBlank` does not automatically trim or normalize strings. If a user enters `"  An  "`, the method still receives the string with leading and trailing spaces unless the parser strips them. Decide whether to trim/normalize in a converter or application service according to the application's data rules.
 
-### Khi nào chọn `@NotBlank` thay cho `@NotNull`?
+### When to Choose `@NotBlank` Over `@NotNull`
 
-Với trường văn bản bắt buộc, `@NotBlank` thường phù hợp hơn vì nó bao gồm cả điều kiện không null và có nội dung. Không cần đặt cả `@NotNull` lẫn `@NotBlank` trên cùng một chuỗi chỉ để cấm null; hai constraint có phần kiểm tra trùng nhau.
+For required text fields, `@NotBlank` is generally more appropriate because it covers both non-null and non-empty-content conditions. There is no need to place both `@NotNull` and `@NotBlank` on the same string just to forbid null; the two constraints overlap.
 
-Với dữ liệu không phải chuỗi, chẳng hạn `Long`, `LocalDate` hoặc một value object, `@NotNull` là lựa chọn thích hợp hơn. `@NotBlank` không hỗ trợ các kiểu đó.
+For non-string data, such as `Long`, `LocalDate`, or a value object, `@NotNull` is the appropriate choice. `@NotBlank` does not support those types.
 
-## `@Size`: giới hạn độ dài hoặc kích thước
+## `@Size`: Limiting Length or Size
 
-`@Size` kiểm tra kích thước nằm trong khoảng bao gồm cả hai đầu mút `min` và `max`. Constraint hỗ trợ:
+`@Size` checks that size falls within an inclusive range defined by `min` and `max`. The constraint supports:
 
-- `CharSequence`: độ dài chuỗi.
-- `Collection`: số phần tử.
-- `Map`: số cặp khóa/giá trị.
-- Mảng: số phần tử.
+- `CharSequence`: string length.
+- `Collection`: number of elements.
+- `Map`: number of key/value entries.
+- Arrays: number of elements.
 
-Giá trị `null` được xem là hợp lệ đối với `@Size`. Vì vậy, nếu trường bắt buộc phải có giá trị và phải nằm trong giới hạn kích thước, cần kết hợp `@Size` với `@NotNull` hoặc `@NotBlank` tùy kiểu dữ liệu.
+A `null` value is considered valid by `@Size`. Thus, if a field must have a value and must fall within size bounds, combine `@Size` with `@NotNull` or `@NotBlank` depending on the data type.
 
-Ví dụ giới hạn tên hiển thị từ 2 đến 80 ký tự:
+Example limiting a display name to 2 through 80 characters:
 
 ```java
 @Option(longName = "display-name", required = true)
@@ -191,7 +191,7 @@ Ví dụ giới hạn tên hiển thị từ 2 đến 80 ký tự:
 String displayName
 ```
 
-Với trường ghi chú không bắt buộc, chỉ dùng giới hạn tối đa:
+For an optional note field, use only a maximum limit:
 
 ```java
 @Option(longName = "note")
@@ -199,30 +199,30 @@ Với trường ghi chú không bắt buộc, chỉ dùng giới hạn tối đa
 String note
 ```
 
-Nếu người dùng bỏ qua `--note` và tham số nhận `null`, `@Size` không báo lỗi. Nếu người dùng truyền một ghi chú dài hơn 250 ký tự, validation từ chối. Chuỗi rỗng có kích thước 0 và vẫn hợp lệ vì `min` mặc định là 0.
+If the user omits `--note` and the parameter receives `null`, `@Size` reports no error. If the user passes a note longer than 250 characters, validation rejects it. An empty string has size 0 and remains valid because `min` defaults to 0.
 
-### `@Size` không kiểm tra định dạng
+### `@Size` Does Not Validate Format
 
-`@Size(min = 8, max = 40)` chỉ kiểm tra số lượng ký tự của chuỗi. Nó không bảo đảm chuỗi có chữ hoa, chữ thường, chữ số, ký tự đặc biệt hoặc đúng cấu trúc email. Nếu cần các điều kiện đó, hãy kết hợp constraint phù hợp như `@Pattern`, `@Email` hoặc một custom constraint.
+`@Size(min = 8, max = 40)` only checks the number of characters in the string. It does not ensure the string has uppercase letters, lowercase letters, digits, special characters, or valid email structure. If those conditions are required, combine appropriate constraints such as `@Pattern`, `@Email`, or a custom constraint.
 
-Tương tự, `@Size` trên collection chỉ đếm phần tử; nó không kiểm tra từng phần tử có null hoặc có nội dung hợp lệ. Có thể kết hợp constraint phần tử với type-use annotation khi cần, ví dụ `List<@NotBlank String>` trong một DTO được validation.
+Similarly, `@Size` on a collection only counts elements; it does not check whether individual elements are null or contain valid content. Element constraints can be combined with type-use annotations when needed, such as `List<@NotBlank String>` inside a validated DTO.
 
-## Kết hợp ba constraint cho dữ liệu bắt buộc
+## Combining the Three Constraints for Required Data
 
-Hãy chọn constraint dựa trên ý nghĩa dữ liệu thay vì gắn cả ba annotation lên mọi tham số.
+Choose constraints based on data semantics rather than attaching all three annotations to every parameter.
 
-| Yêu cầu | Cách khai báo phù hợp | Ghi chú |
+| Requirement | Appropriate Declaration | Notes |
 | --- | --- | --- |
-| Một đối tượng tham chiếu không được null | `@NotNull Long id` | Áp dụng cho mọi kiểu, không kiểm tra giá trị 0 |
-| Chuỗi bắt buộc có nội dung | `@NotBlank String name` | Cấm null, rỗng và chỉ whitespace |
-| Chuỗi bắt buộc có nội dung và giới hạn độ dài | `@NotBlank @Size(min = 2, max = 80) String name` | Cấm trắng và giới hạn kích thước |
-| Chuỗi tùy chọn, nếu có thì không quá 250 ký tự | `@Size(max = 250) String note` | Null hợp lệ |
-| Collection bắt buộc có từ 1 đến 5 phần tử | `@NotNull @Size(min = 1, max = 5) List<?> values` | Cần kiểm tra thêm từng phần tử nếu cần |
-| Option phải được người dùng nhập | `@Option(required = true)` | Kiểm tra sự hiện diện ở parser |
+| A reference object must not be null | `@NotNull Long id` | Applies to any type, does not check for value 0 |
+| Required string with content | `@NotBlank String name` | Forbids null, empty, and whitespace-only |
+| Required string with content and length limits | `@NotBlank @Size(min = 2, max = 80) String name` | Forbids blank strings and enforces size limits |
+| Optional string, if present at most 250 chars | `@Size(max = 250) String note` | Null is valid |
+| Required collection with 1 to 5 elements | `@NotNull @Size(min = 1, max = 5) List<?> values` | Validate individual elements separately if needed |
+| Option must be entered by the user | `@Option(required = true)` | Checks presence in the parser |
 
-### Ví dụ hoàn chỉnh: đăng ký khách hàng
+### Complete Example: Customer Registration
 
-Command sau yêu cầu mã và tên, đồng thời cho phép ghi chú tùy chọn:
+The following command requires code and name while allowing an optional note:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -241,94 +241,94 @@ public class CustomerCommands {
         this.customerService = customerService;
     }
 
-    @Command(name = "customer register", description = "Đăng ký khách hàng")
+    @Command(name = "customer register", description = "Register a customer")
     public String register(
             @Option(longName = "code", required = true,
-                    description = "Mã khách hàng")
-            @NotBlank(message = "Mã khách hàng không được để trống")
+                    description = "Customer code")
+            @NotBlank(message = "Customer code must not be blank")
             @Size(min = 6, max = 20,
-                    message = "Mã khách hàng phải dài từ 6 đến 20 ký tự")
+                    message = "Customer code must be between 6 and 20 characters long")
             String code,
 
             @Option(longName = "name", required = true,
-                    description = "Tên hiển thị")
-            @NotBlank(message = "Tên khách hàng không được để trống")
+                    description = "Display name")
+            @NotBlank(message = "Customer name must not be blank")
             @Size(min = 2, max = 80,
-                    message = "Tên khách hàng phải dài từ 2 đến 80 ký tự")
+                    message = "Customer name must be between 2 and 80 characters long")
             String name,
 
-            @Option(longName = "note", description = "Ghi chú tùy chọn")
+            @Option(longName = "note", description = "Optional note")
             @Size(max = 250,
-                    message = "Ghi chú không được vượt quá 250 ký tự")
+                    message = "Note must not exceed 250 characters")
             String note) {
 
         customerService.register(code, name, note);
-        return "Đã đăng ký khách hàng " + code;
+        return "Registered customer " + code;
     }
 }
 ```
 
-Các cách gọi:
+Valid invocations:
 
 ```text
 customer register --code CUS-123456 --name "Nguyen Van An"
-customer register --code CUS-123456 --name "Nguyen Van An" --note "Khách hàng doanh nghiệp"
+customer register --code CUS-123456 --name "Nguyen Van An" --note "Enterprise customer"
 ```
 
-Các trường hợp bị từ chối:
+Rejected cases:
 
 ```text
-# Thiếu option bắt buộc
+# Missing required option
 customer register --name "Nguyen Van An"
 
-# Tên chỉ có khoảng trắng
+# Whitespace-only name
 customer register --code CUS-123456 --name "   "
 
-# Mã quá ngắn
+# Code too short
 customer register --code C1 --name "An"
 
-# Ghi chú vượt quá giới hạn
-customer register --code CUS-123456 --name "Nguyen Van An" --note "<nội dung dài hơn 250 ký tự>"
+# Note exceeds limit
+customer register --code CUS-123456 --name "Nguyen Van An" --note "<content longer than 250 characters>"
 ```
 
-Khi thiếu `--code`, parser báo option bắt buộc chưa được cung cấp. Khi option có mặt nhưng giá trị là chuỗi trắng hoặc sai kích thước, Bean Validation báo constraint tương ứng. Trong cả hai trường hợp, `customerService.register(...)` không được gọi.
+When `--code` is missing, the parser reports that a required option was not supplied. When the option is present but its value is a blank string or invalid length, Bean Validation reports the corresponding constraint. In both cases, `customerService.register(...)` is not called.
 
-## Thứ tự kiểm tra và cách đọc lỗi
+## Validation Order and Reading Errors
 
-Đối với command có annotation validation, luồng xử lý có thể hiểu như sau:
+For a command with validation annotations, the processing flow can be understood as follows:
 
 ```mermaid
 flowchart TD
-    A[Nhập command] --> B[Parser kiểm tra cú pháp và option required]
-    B --> C[Binding và chuyển đổi kiểu]
-    C --> D[Đánh giá Bean Validation constraints]
-    D --> E{Tất cả constraint hợp lệ?}
-    E -- Không --> F[Hiển thị lỗi gắn với tham số/option]
-    F --> G[Không gọi command method]
-    E -- Có --> H[Gọi command method]
-    H --> I[Gọi application service]
+    A[Enter command] --> B[Parser checks syntax and required options]
+    B --> C[Binding and type conversion]
+    C --> D[Evaluate Bean Validation constraints]
+    D --> E{All constraints valid?}
+    E -- No --> F[Display error tied to parameter/option]
+    F --> G[Do not invoke command method]
+    E -- Yes --> H[Invoke command method]
+    H --> I[Invoke application service]
 ```
 
-Ví dụ, nếu `--name` là option bắt buộc:
+For example, if `--name` is a required option:
 
-- Không truyền `--name`: lỗi cú pháp/required của parser.
-- Truyền `--name ""`: option có mặt, nhưng `@NotBlank` từ chối giá trị.
-- Truyền `--name "A"`: `@NotBlank` hợp lệ, nhưng `@Size(min = 2)` từ chối.
-- Truyền `--name "An"`: cả hai constraint hợp lệ.
+- Omitting `--name`: parser syntax/required error.
+- Passing `--name ""`: the option is present, but `@NotBlank` rejects the value.
+- Passing `--name "A"`: `@NotBlank` passes, but `@Size(min = 2)` rejects it.
+- Passing `--name "An"`: both constraints pass.
 
-Spring Shell hiển thị các constraint không thỏa mãn trước khi command thực thi. Tài liệu Spring Shell 4.0.4 minh họa lỗi validation theo tên option, thông điệp constraint và trạng thái `USAGE_ERROR`. Khi gọi từ script, hãy kiểm tra mã thoát của tiến trình thay vì chỉ tìm chuỗi lỗi trong output.
+Spring Shell displays unmet constraints before the command executes. Spring Shell 4.0.4 documentation illustrates validation errors with the option name, constraint message, and `USAGE_ERROR` status. When invoking from scripts, check the process exit code rather than only searching for error strings in the output.
 
-## Tùy chỉnh thông báo validation
+## Customizing Validation Messages
 
-Constraint hỗ trợ thuộc tính `message` để thay thông điệp mặc định:
+Constraints support a `message` attribute to replace the default message:
 
 ```java
-@NotBlank(message = "Vui lòng nhập tên khách hàng")
-@Size(max = 80, message = "Tên khách hàng không được dài quá 80 ký tự")
+@NotBlank(message = "Please enter customer name")
+@Size(max = 80, message = "Customer name must not exceed 80 characters")
 String name
 ```
 
-Thông báo nên nói rõ trường nào sai và người dùng cần điều chỉnh ra sao. Không đưa giá trị nhạy cảm vào thông báo. Với ứng dụng có nhiều ngôn ngữ, có thể dùng message key:
+Messages should clearly state which field is invalid and how the user needs to adjust it. Do not include sensitive values in messages. For multi-language applications, you can use message keys:
 
 ```java
 @NotBlank(message = "{customer.name.required}")
@@ -336,51 +336,51 @@ Thông báo nên nói rõ trường nào sai và người dùng cần điều ch
 String name
 ```
 
-Đặt nội dung tương ứng trong `ValidationMessages.properties` hoặc resource bundle được cấu hình cho Bean Validation:
+Place the corresponding entries in `ValidationMessages.properties` or a resource bundle configured for Bean Validation:
 
 ```properties
-customer.name.required=Vui lòng nhập tên khách hàng.
-customer.name.max-size=Tên khách hàng không được dài quá 80 ký tự.
+customer.name.required=Please enter customer name.
+customer.name.max-size=Customer name must not exceed 80 characters.
 ```
 
-Spring Boot có thể phối hợp `MessageSource` của ứng dụng khi phân giải thông điệp có tham số. Hãy kiểm thử message bundle với locale thực tế để bảo đảm thông báo mà người dùng CLI nhìn thấy đúng ngôn ngữ và định dạng.
+Spring Boot can integrate with the application's `MessageSource` when resolving parameterized messages. Test message bundles with real locales to ensure CLI users see messages in the expected language and format.
 
-## Validation trên command và validation trong nghiệp vụ
+## Command Validation vs. Business Logic Validation
 
-Constraint trên tham số command bảo vệ ranh giới đầu vào của CLI. Nó giúp người dùng sửa lỗi sớm, nhưng không thay thế quy tắc mà mọi kênh gọi đều phải tuân theo.
+Constraints on command parameters protect the CLI input boundary. They help users fix mistakes early, but do not replace rules that every invocation channel must obey.
 
-Ví dụ, `@Size(max = 80)` trên tên hiển thị là kiểm tra phù hợp ở giao diện. Nếu REST API hoặc một tiến trình nền cũng có thể tạo khách hàng, giới hạn tên vẫn cần được bảo vệ trong application/domain layer hoặc trên request dùng chung. Tương tự, `@NotNull` không chứng minh mã khách hàng tồn tại, và `@NotBlank` không chứng minh người gọi có quyền đăng ký khách hàng.
+For example, `@Size(max = 80)` on a display name is an appropriate interface check. If a REST API or background job can also create customers, the name limit still needs protection in the application/domain layer or on a shared request object. Similarly, `@NotNull` does not prove a customer code exists, and `@NotBlank` does not prove the caller has permission to register customers.
 
-Hãy phân chia trách nhiệm:
+Divide responsibilities clearly:
 
-- Parser và `required = true`: kiểm tra người dùng đã cung cấp option bắt buộc theo cú pháp chưa.
-- Bean Validation trên command parameter: kiểm tra null, chuỗi trắng và giới hạn kích thước trước khi gọi command method.
-- Application service/domain: kiểm tra quy tắc nghiệp vụ như mã đã tồn tại, quyền thực hiện, trạng thái tài khoản hoặc giới hạn theo dữ liệu hiện có.
+- Parser and `required = true`: check whether the user supplied required options according to syntax.
+- Bean Validation on command parameters: check nullability, blank strings, and size limits before invoking the command method.
+- Application service/domain: check business rules such as whether a code already exists, execution permissions, account status, or limits based on existing data.
 
-Với thao tác quan trọng, không dựa duy nhất vào validation ở command vì nghiệp vụ có thể được gọi từ adapter khác. Giữ các bất biến quan trọng trong lớp dùng chung của ứng dụng.
+For critical operations, do not rely solely on command-level validation because business logic may be called from other adapters. Keep critical invariants in the shared application layer.
 
-## Kiểm thử các constraint
+## Testing Constraints
 
-Kiểm thử nên xác minh cả giá trị biên và việc command không gọi nghiệp vụ khi dữ liệu không hợp lệ.
+Tests should verify both boundary values and that the command does not invoke business logic when data is invalid.
 
-| Constraint | Giá trị hợp lệ | Giá trị không hợp lệ |
+| Constraint | Valid Values | Invalid Values |
 | --- | --- | --- |
-| `@NotNull` | Một đối tượng khác null | `null` |
+| `@NotNull` | Any non-null object | `null` |
 | `@NotBlank` | `"An"`, `" Nguyen "` | `null`, `""`, `"   "` |
-| `@Size(min = 2, max = 5)` trên String | Độ dài 2, 3, 4 hoặc 5 | Độ dài 0, 1 hoặc lớn hơn 5 |
-| `@Size(max = 3)` trên Collection | 0 đến 3 phần tử | 4 phần tử trở lên |
-| `@Size(max = 3)` với giá trị null | Hợp lệ | Không có trường hợp null bị từ chối bởi riêng `@Size` |
+| `@Size(min = 2, max = 5)` on String | Length 2, 3, 4, or 5 | Length 0, 1, or greater than 5 |
+| `@Size(max = 3)` on Collection | 0 to 3 elements | 4 or more elements |
+| `@Size(max = 3)` with null value | Valid | No null case is rejected by `@Size` alone |
 
-Nên có unit test cho logic nghiệp vụ và kiểm thử tích hợp Spring Shell cho parser/validation. Một số trường hợp quan trọng:
+Include unit tests for business logic and Spring Shell integration tests for parsing/validation. Important test cases include:
 
-1. Bỏ option được đánh dấu `required = true` và xác minh parser từ chối.
-2. Truyền chuỗi rỗng và chuỗi chỉ có khoảng trắng cho tham số `@NotBlank`.
-3. Truyền chuỗi có độ dài đúng `min`, đúng `max`, ngắn hơn `min` và dài hơn `max`.
-4. Bỏ option tùy chọn có `@Size` và xác minh null được chấp nhận.
-5. Truyền giá trị null cho tham số `@NotNull` và xác minh validation thất bại.
-6. Dùng mock/spy để xác minh application service không được gọi khi parser hoặc validation từ chối đầu vào.
+1. Omit an option marked `required = true` and verify the parser rejects it.
+2. Pass an empty string and a whitespace-only string to a `@NotBlank` parameter.
+3. Pass strings of length equal to `min`, equal to `max`, shorter than `min`, and longer than `max`.
+4. Omit an optional `@Size` option and verify null is accepted.
+5. Pass null to a `@NotNull` parameter and verify validation fails.
+6. Use a mock/spy to verify the application service is not called when the parser or validation rejects input.
 
-Ví dụ unit test trực tiếp với `Validator`:
+Example unit test directly using `Validator`:
 
 ```java
 @Test
@@ -393,34 +393,34 @@ void rejectsBlankCustomerName() {
 }
 ```
 
-Ví dụ này giả định `CustomerInput` có constraint trên thuộc tính `name`. Với command method, cần thêm kiểm thử tích hợp thực thi command qua Spring Shell để xác minh annotation trên tham số thực sự được framework áp dụng.
+This example assumes `CustomerInput` has constraints on its `name` property. For command methods, also write integration tests that execute commands through Spring Shell to verify that parameter annotations are actually enforced by the framework.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| Dùng `@NotNull` để cấm chuỗi rỗng | Chuỗi rỗng khác null | Dùng `@NotBlank` |
-| Dùng `@Size` để bắt buộc có giá trị | `@Size` chấp nhận null | Kết hợp `@NotNull` hoặc `@NotBlank` |
-| Nghĩ `@NotBlank` tự trim chuỗi | Constraint chỉ kiểm tra, không chuẩn hóa giá trị | Trim/normalize ở converter hoặc application service |
-| Dùng `@NotBlank` trên `Long` | Constraint chỉ hỗ trợ `CharSequence` | Dùng `@NotNull` cho kiểu tham chiếu |
-| Dùng `@NotNull` trên primitive để phát hiện option thiếu | Primitive không thể null | Dùng wrapper hoặc `required = true` |
-| Chỉ dùng `@NotNull` mà không đánh dấu option bắt buộc | Trợ giúp không thể hiện rõ yêu cầu nhập | Dùng `@Option(required = true)` cho dữ liệu bắt buộc ở CLI |
-| Cho rằng constraint tự chạy khi thiếu provider | Annotation có thể chỉ còn là metadata nếu không có implementation | Thêm Bean Validation provider và kiểm thử tích hợp |
-| Chỉ kiểm tra ở command, bỏ qua nghiệp vụ | Adapter khác có thể bỏ qua quy tắc | Giữ bất biến trong application/domain layer |
+| Using `@NotNull` to forbid empty strings | An empty string is not null | Use `@NotBlank` |
+| Using `@Size` to require a value | `@Size` accepts null | Combine with `@NotNull` or `@NotBlank` |
+| Assuming `@NotBlank` trims strings automatically | The constraint only checks, it does not normalize values | Trim/normalize in a converter or application service |
+| Using `@NotBlank` on `Long` | The constraint only supports `CharSequence` | Use `@NotNull` for reference types |
+| Using `@NotNull` on primitives to detect missing options | Primitives cannot be null | Use a wrapper type or `required = true` |
+| Using `@NotNull` without marking the option required | Help output does not clearly show input is required | Use `@Option(required = true)` for CLI-required data |
+| Assuming constraints run without a provider | Annotations become mere metadata without an implementation | Add a Bean Validation provider and run integration tests |
+| Validating only in commands and skipping business rules | Other adapters can bypass the rules | Keep invariants in the application/domain layer |
 
-## Quy trình khai báo dữ liệu bắt buộc
+## Workflow for Declaring Required Data
 
-1. Xác định option nào người dùng phải nhập; đặt `required = true` để parser và trợ giúp thể hiện điều đó.
-2. Chọn kiểu Java phù hợp; dùng wrapper khi cần biểu diễn trạng thái null.
-3. Với chuỗi bắt buộc, dùng `@NotBlank`; với giá trị tham chiếu bắt buộc, dùng `@NotNull` khi cần kiểm tra null.
-4. Dùng `@Size` để giới hạn độ dài chuỗi, số phần tử collection, số cặp map hoặc độ dài mảng.
-5. Kết hợp constraint khi cần, ví dụ `@NotBlank @Size(min = 2, max = 80)`.
-6. Viết thông báo dễ hiểu, không làm lộ dữ liệu nhạy cảm.
-7. Kiểm thử trường hợp thiếu option, null, chuỗi trắng, giá trị biên và xác nhận nghiệp vụ không chạy khi validation thất bại.
+1. Identify which options users must provide; set `required = true` so the parser and help output reflect this.
+2. Choose appropriate Java types; use wrapper types when null needs to be represented.
+3. For required strings, use `@NotBlank`; for required reference values, use `@NotNull` when null checking is needed.
+4. Use `@Size` to limit string length, collection element count, map entry count, or array length.
+5. Combine constraints when needed, such as `@NotBlank @Size(min = 2, max = 80)`.
+6. Write clear messages without exposing sensitive data.
+7. Test missing options, null, blank strings, boundary values, and verify business logic does not run when validation fails.
 
-Khi hiểu rõ sự khác nhau giữa `required`, `@NotNull`, `@NotBlank` và `@Size`, command có thể mô tả chính xác dữ liệu đầu vào cần nhận. Parser đảm bảo cú pháp được cung cấp đầy đủ; Bean Validation kiểm tra giá trị đã bind; application service tiếp tục bảo vệ quy tắc nghiệp vụ của ứng dụng.
+When you clearly understand the differences between `required`, `@NotNull`, `@NotBlank`, and `@Size`, commands can accurately describe the input data they expect. The parser ensures required syntax is provided; Bean Validation checks bound values; and the application service continues to enforce application business rules.
 
-## Tài liệu tham khảo
+## References
 
 - [Option Validation – Spring Shell 4.0.4](https://docs.spring.io/spring-shell/reference/commands/validation.html)
 - [Validation – Spring Boot 4.x](https://docs.spring.io/spring-boot/reference/io/validation.html)

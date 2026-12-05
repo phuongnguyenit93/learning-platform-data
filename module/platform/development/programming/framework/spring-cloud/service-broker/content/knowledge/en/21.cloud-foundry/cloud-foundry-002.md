@@ -1,32 +1,32 @@
-# Triển khai broker và đăng ký bằng cf create-service-broker
+# Deploying a Broker and Registering with cf create-service-broker
 
-## Mục tiêu và bối cảnh
+## Goals and Context
 
-Cloud Foundry sử dụng Service Broker API để kết nối platform với các hệ thống cung cấp dịch vụ bên ngoài. Broker công bố catalog gồm service offering và plan; Cloud Controller đọc catalog, hiển thị dịch vụ trong marketplace và gọi broker khi người dùng tạo service instance, bind ứng dụng hoặc thu hồi dịch vụ.
+Cloud Foundry uses the Service Broker API to connect the platform with external service-providing systems. A broker publishes a catalog consisting of service offerings and plans; Cloud Controller reads the catalog, displays services in the marketplace, and calls the broker when users create service instances, bind applications, or reclaim services.
 
-Trong module Spring Cloud Service Broker, ứng dụng Spring triển khai các endpoint theo Open Service Broker API (OSB API). Để Cloud Foundry sử dụng được broker, người quản trị cần triển khai ứng dụng với một route có thể truy cập từ Cloud Controller, cấu hình xác thực, đăng ký broker bằng lệnh CLI và cấp quyền truy cập offering/plan cho các organization.
+In the Spring Cloud Service Broker module, the Spring application implements endpoints compliant with the Open Service Broker API (OSB API). For Cloud Foundry to use the broker, an administrator must deploy the application with a route reachable from Cloud Controller, configure authentication, register the broker using the CLI command, and grant offering/plan access to organizations.
 
-Bài học này tập trung vào quy trình triển khai và đăng ký broker bằng lệnh cf create-service-broker. Sau bài học, bạn có thể:
+This lesson focuses on the process of deploying and registering a broker using `cf create-service-broker`. After this lesson, you will be able to:
 
-- Chuẩn bị ứng dụng broker, route HTTPS và credentials.
-- Kiểm tra catalog mà broker công bố.
-- Đăng ký broker với Cloud Controller.
-- Phân biệt đăng ký broker với cấp quyền truy cập service offering.
-- Kiểm tra marketplace và tạo service instance.
-- Kiểm thử bind/unbind và theo dõi operation bất đồng bộ.
-- Cập nhật credentials, route và catalog an toàn.
-- Chẩn đoán lỗi kết nối, xác thực, catalog và lifecycle.
+- Prepare the broker application, HTTPS route, and credentials.
+- Verify the catalog published by the broker.
+- Register the broker with Cloud Controller.
+- Distinguish broker registration from granting access to a service offering.
+- Inspect the marketplace and create a service instance.
+- Test bind/unbind and monitor asynchronous operations.
+- Safely update credentials, routes, and the catalog.
+- Diagnose connectivity, authentication, catalog, and lifecycle errors.
 
-## 1. Kiến trúc tích hợp Cloud Foundry và service broker
+## 1. Cloud Foundry and Service Broker Integration Architecture
 
-Cloud Foundry không tự tạo database, queue hoặc bucket do broker quản lý. Cloud Controller điều phối request từ người dùng hoặc ứng dụng tới broker đã đăng ký.
+Cloud Foundry does not itself create databases, queues, or buckets managed by a broker. Cloud Controller orchestrates requests from users or applications to the registered broker.
 
 ~~~mermaid
 flowchart TD
     U[Developer / Operator] --> CLI[Cloud Foundry CLI]
     CLI --> CC[Cloud Controller]
     CC -->|GET /v2/catalog| B[Spring Cloud Service Broker]
-    B --> CAT[Catalog và Plans]
+    B --> CAT[Catalog and Plans]
     CC -->|Provision / Bind / Update / Deprovision| B
     B --> DB[(Broker Database)]
     B --> AD[Backend Adapter]
@@ -34,42 +34,42 @@ flowchart TD
     CLI -->|Marketplace / Service commands| CC
 ~~~
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Cloud Foundry CLI | Gửi lệnh quản trị và yêu cầu service tới Cloud Controller |
-| Cloud Controller | Lưu đăng ký broker, đọc catalog, quản lý service offering/plan access và điều phối lifecycle |
-| Service broker | Triển khai OSB API, xác thực platform, quản lý instance/binding và gọi backend |
-| Broker database | Lưu catalog identity, instance, binding, operation và resource reference |
-| Backend adapter | Tích hợp hệ thống thực tế như PostgreSQL, Redis, RabbitMQ hoặc cloud provider |
+| Cloud Foundry CLI | Sends administrative commands and service requests to Cloud Controller |
+| Cloud Controller | Stores broker registration, reads catalog, manages service offering/plan access, and orchestrates lifecycle |
+| Service broker | Implements the OSB API, authenticates the platform, manages instances/bindings, and calls backends |
+| Broker database | Stores catalog identity, instances, bindings, operations, and resource references |
+| Backend adapter | Integrates concrete systems such as PostgreSQL, Redis, RabbitMQ, or cloud providers |
 
-Luồng đăng ký không có nghĩa Cloud Foundry triển khai ứng dụng broker thay bạn. Trước tiên broker phải được deploy và có URL mà Cloud Controller truy cập được. Sau đó người quản trị mới đăng ký URL và credentials với Cloud Controller.
+The registration flow does not mean Cloud Foundry deploys the broker application for you. First the broker must be deployed and expose a URL reachable by Cloud Controller. Only then does the administrator register the URL and credentials with Cloud Controller.
 
-## 2. Chuẩn bị broker trước khi đăng ký
+## 2. Preparing the Broker Before Registration
 
-Trước khi chạy cf create-service-broker, cần hoàn tất các điều kiện sau:
+Before running `cf create-service-broker`, satisfy the following prerequisites:
 
-- Ứng dụng Spring Boot đã được build và deploy.
-- Broker có route ổn định, truy cập được từ mạng của Cloud Controller.
-- Endpoint catalog của OSB API trả về dữ liệu hợp lệ.
-- Broker yêu cầu xác thực theo cấu hình đã thống nhất với platform.
-- TLS certificate hợp lệ nếu sử dụng HTTPS.
-- Backend adapter và database đã được cấu hình.
-- Các ID service và plan ổn định qua những lần deploy.
-- Có log, health check và giám sát để vận hành.
+- The Spring Boot application is built and deployed.
+- The broker has a stable route reachable from Cloud Controller's network.
+- The OSB API catalog endpoint returns valid data.
+- The broker enforces authentication as agreed with the platform.
+- A valid TLS certificate is configured if using HTTPS.
+- The backend adapter and database are configured.
+- Service and plan IDs remain stable across deployments.
+- Logging, health checks, and monitoring are in place for operations.
 
-Ví dụ URL broker:
+Example broker URL:
 
 ~~~text
 https://service-broker.example.com
 ~~~
 
-Cloud Controller sẽ gọi các endpoint OSB API theo URL đã đăng ký, chẳng hạn /v2/catalog. Vì vậy, cần xác nhận base URL, route và path mapping khớp với ứng dụng. Không đăng ký URL của trang quản trị hoặc health endpoint thay cho API broker.
+Cloud Controller calls OSB API endpoints relative to the registered URL, such as `/v2/catalog`. Therefore, verify that the base URL, route, and path mapping match the application. Do not register an admin page or health endpoint URL instead of the broker API.
 
-### 2.1. Kiểm tra endpoint catalog
+### 2.1. Verifying the Catalog Endpoint
 
-Trước khi đăng ký, dùng một HTTP client để gọi catalog với credentials đã cấu hình:
+Before registering, use an HTTP client to call the catalog with the configured credentials:
 
 ~~~http
 GET /v2/catalog HTTP/1.1
@@ -79,7 +79,7 @@ X-Broker-API-Version: <supported-version>
 Accept: application/json
 ~~~
 
-Một catalog minh họa:
+An illustrative catalog:
 
 ~~~json
 {
@@ -101,37 +101,37 @@ Một catalog minh họa:
 }
 ~~~
 
-Các ID trong ví dụ là định danh minh họa. Khi triển khai thật, service ID và plan ID phải duy nhất, ổn định và không được tạo UUID mới mỗi lần ứng dụng khởi động. Cloud Controller lưu và tham chiếu các định danh này khi quản lý service offering và instance.
+The IDs in the example are illustrative identifiers. In a real deployment, service IDs and plan IDs must be unique, stable, and never generated as fresh UUIDs on every application startup. Cloud Controller stores and references these identifiers when managing service offerings and instances.
 
-Kiểm tra thêm:
+Check additionally:
 
-- name dễ hiểu và ổn định.
-- description mô tả đúng dịch vụ.
-- bindable phản ánh broker có hỗ trợ binding hay không.
-- Mỗi plan có ID và tên ổn định.
-- Plan metadata và capability phản ánh đúng chức năng thực tế.
-- Catalog không chứa credentials hoặc thông tin backend bí mật.
-- Endpoint trả đúng JSON và status code theo OSB API.
+- `name` is clear and stable.
+- `description` accurately describes the service.
+- `bindable` reflects whether the broker supports binding.
+- Each plan has a stable ID and name.
+- Plan metadata and capabilities accurately reflect actual functionality.
+- The catalog contains no credentials or secret backend details.
+- The endpoint returns proper JSON and status codes per the OSB API.
 
-### 2.2. Kiểm tra xác thực và TLS
+### 2.2. Verifying Authentication and TLS
 
-Nếu broker dùng HTTP Basic, Cloud Controller sẽ gửi credentials được cấu hình khi đăng ký trong các request tới broker. Broker cần kiểm tra chúng ở mọi endpoint được bảo vệ, không chỉ catalog.
+If the broker uses HTTP Basic auth, Cloud Controller sends the credentials configured during registration on requests to the broker. The broker must verify them on every protected endpoint, not just the catalog.
 
-Ưu tiên HTTPS với certificate hợp lệ. Tránh dùng HTTP không mã hóa trên mạng không tin cậy vì credentials broker có thể bị lộ. Nếu môi trường dùng CA nội bộ, cần bảo đảm Cloud Controller tin cậy certificate chain theo cấu hình platform.
+Prefer HTTPS with a valid certificate. Avoid unencrypted HTTP over untrusted networks because broker credentials can be exposed. If the environment uses an internal CA, ensure Cloud Controller trusts the certificate chain according to platform configuration.
 
-## 3. Chuẩn bị credentials cho broker
+## 3. Preparing Credentials for the Broker
 
-Cloud Foundry cần một cặp credentials để xác thực khi gọi broker. Đây là credentials giữa platform và broker, không phải credentials mà ứng dụng cuối dùng để kết nối PostgreSQL hoặc Redis.
+Cloud Foundry needs a credential pair to authenticate when calling the broker. These are credentials between the platform and the broker, not credentials that end applications use to connect to PostgreSQL or Redis.
 
-Nên tạo một tài khoản service riêng cho Cloud Controller:
+Create a dedicated service account for Cloud Controller:
 
-- Username dành riêng cho broker registration.
-- Password ngẫu nhiên đủ mạnh.
-- Quyền chỉ đủ để truy cập OSB API của broker.
-- Không dùng chung với tài khoản quản trị database hoặc tài khoản người dùng.
-- Có quy trình rotate và cập nhật credentials.
+- A username dedicated to broker registration.
+- A sufficiently strong random password.
+- Permissions limited to accessing the broker's OSB API.
+- Not shared with database admin accounts or user accounts.
+- A rotation and credential update procedure in place.
 
-Ví dụ biến môi trường minh họa cho ứng dụng Spring:
+Illustrative environment configuration example for a Spring application:
 
 ~~~yaml
 broker:
@@ -140,13 +140,13 @@ broker:
     password: BROKER_API_PASSWORD
 ~~~
 
-Đây là cấu hình ứng dụng do nhóm phát triển định nghĩa, không phải property mặc định bắt buộc của Spring Cloud Open Service Broker. Hãy nối nó với security configuration thực tế của project và cấp giá trị qua secret store hoặc cơ chế bảo mật của môi trường triển khai.
+This is an application configuration defined by the development team, not a mandatory default property of Spring Cloud Open Service Broker. Wire it to the project's actual security configuration and supply values through a secret store or the deployment environment's security mechanism.
 
-Không commit password vào Git, Docker image hoặc file manifest dùng chung. Nếu cần cập nhật credentials, phải phối hợp thay đổi ở broker và Cloud Controller để không tạo khoảng thời gian hai bên dùng giá trị khác nhau.
+Never commit passwords into Git, Docker images, or shared manifest files. When credentials need updating, coordinate changes on both the broker and Cloud Controller so there is no window where the two sides use different values.
 
-## 4. Đăng nhập và chọn API endpoint của Cloud Foundry
+## 4. Logging In and Targeting the Cloud Foundry API Endpoint
 
-Trước khi đăng ký broker, người vận hành cần đăng nhập vào đúng Cloud Foundry foundation và chọn organization/space phù hợp cho các bước kiểm thử.
+Before registering the broker, the operator must log in to the right Cloud Foundry foundation and target an appropriate organization/space for verification steps.
 
 ~~~bash
 cf api https://api.example-cf.com
@@ -154,131 +154,131 @@ cf login
 cf target -o platform-ops -s broker-validation
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- cf api chọn API endpoint của foundation.
-- cf login xác thực người vận hành.
-- cf target chọn organization và space cho các thao tác CLI phụ thuộc target.
+- `cf api` selects the foundation's API endpoint.
+- `cf login` authenticates the operator.
+- `cf target` selects the organization and space for target-dependent CLI operations.
 
-Đăng ký service broker là thao tác quản trị. Tài khoản CLI cần role phù hợp, thường là quyền administrator của foundation. Developer thông thường không thể tự đăng ký broker toàn cục.
+Registering a service broker is an administrative operation. The CLI account requires an appropriate role, typically foundation administrator privileges. Regular developers cannot register a global broker on their own.
 
-Kiểm tra target trước khi chạy lệnh quản trị để tránh thao tác nhầm foundation hoặc nhầm organization. Lệnh cf create-service-broker đăng ký broker ở phạm vi platform; việc cấp quyền sử dụng offering cho organization được thực hiện ở bước riêng.
+Verify the target before running administrative commands to avoid operating on the wrong foundation or organization. The `cf create-service-broker` command registers the broker at platform scope; granting an organization permission to use an offering is performed in a separate step.
 
-## 5. Đăng ký broker bằng cf create-service-broker
+## 5. Registering the Broker with cf create-service-broker
 
-Cú pháp CLI:
+CLI syntax:
 
 ~~~bash
 cf create-service-broker BROKER USERNAME PASSWORD URL
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 cf create-service-broker spring-cloud-broker broker-cf-user "<broker-password>" https://service-broker.example.com
 ~~~
 
-Các tham số:
+Parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| BROKER | Tên đăng ký broker trong Cloud Foundry |
-| USERNAME | Username Cloud Controller dùng khi gọi broker |
-| PASSWORD | Password tương ứng |
-| URL | Base URL của OSB API broker |
+| BROKER | The broker's registration name in Cloud Foundry |
+| USERNAME | Username Cloud Controller uses when calling the broker |
+| PASSWORD | Corresponding password |
+| URL | Base URL of the broker's OSB API |
 
-Tên đăng ký spring-cloud-broker là tên quản trị trong Cloud Foundry. Nó khác với tên service offering trong catalog, ví dụ managed-postgresql.
+The registration name `spring-cloud-broker` is an administrative name in Cloud Foundry. It differs from the service offering name in the catalog, such as `managed-postgresql`.
 
-Sau khi chạy lệnh thành công, Cloud Controller lưu đăng ký và có thể truy cập catalog của broker. CLI có thể hiển thị thông báo tạo broker thành công. Tuy nhiên, vẫn cần kiểm tra catalog và quyền truy cập service ở các bước tiếp theo.
+After the command succeeds, Cloud Controller saves the registration and can access the broker's catalog. The CLI may display a broker creation success message. However, you still need to check the catalog and service access in the subsequent steps.
 
-Không đưa password thật vào tài liệu, shell history dùng chung hoặc log CI. Khi chạy trong môi trường thật, dùng secret management hoặc cơ chế nhập credentials an toàn được CLI và môi trường hỗ trợ.
+Do not place real passwords in documentation, shared shell history, or CI logs. When running in a real environment, use secret management or secure credential entry mechanisms supported by the CLI and environment.
 
-### 5.1. Kiểm tra broker đã đăng ký
+### 5.1. Verifying the Registered Broker
 
-Dùng lệnh:
+Use the command:
 
 ~~~bash
 cf service-brokers
 ~~~
 
-Lệnh này liệt kê các broker đã đăng ký và giúp xác nhận tên broker xuất hiện trong danh sách. Đây là bước kiểm tra đăng ký ở cấp platform; nó chưa chứng minh người dùng trong organization đã nhìn thấy service offering.
+This command lists registered brokers and confirms the broker name appears in the list. This checks registration at platform level; it does not yet prove that users in an organization can see the service offering.
 
-Nếu broker không xuất hiện:
+If the broker does not appear:
 
-- Kiểm tra người dùng CLI có quyền administrator.
-- Kiểm tra lệnh đã chạy trên đúng foundation.
-- Đọc thông báo lỗi từ Cloud Controller.
-- Xác minh URL broker và credentials.
-- Kiểm tra route và TLS từ góc nhìn mạng của Cloud Controller.
+- Check that the CLI user has administrator privileges.
+- Check that the command ran against the right foundation.
+- Read error messages from Cloud Controller.
+- Verify the broker URL and credentials.
+- Check routing and TLS from Cloud Controller's network perspective.
 
-## 6. Cấp quyền truy cập service offering và plan
+## 6. Granting Access to Service Offerings and Plans
 
-Đăng ký broker và công bố service cho organization là hai việc khác nhau. Sau khi broker đăng ký thành công, Cloud Controller đọc catalog để biết offering và plan. Administrator vẫn cần enable service access cho organization hoặc phạm vi mong muốn.
+Registering a broker and exposing services to organizations are two separate actions. After the broker registers successfully, Cloud Controller reads the catalog to learn offerings and plans. An administrator still needs to enable service access for the desired organizations or scopes.
 
-Kiểm tra quyền hiện tại:
+Check current access:
 
 ~~~bash
 cf service-access
 ~~~
 
-Cấp quyền truy cập một service offering:
+Enable access for a service offering:
 
 ~~~bash
 cf enable-service-access managed-postgresql
 ~~~
 
-Nếu muốn chỉ cấp một plan:
+To enable only a single plan:
 
 ~~~bash
 cf enable-service-access managed-postgresql --plan standard
 ~~~
 
-Nếu chỉ cấp cho một organization:
+To enable only for a single organization:
 
 ~~~bash
 cf enable-service-access managed-postgresql --org product-team
 ~~~
 
-Có thể kết hợp các tùy chọn theo cú pháp của phiên bản CF CLI đang dùng. Hãy kiểm tra cf help enable-service-access trên CLI mục tiêu nếu phiên bản có khác biệt.
+Options can be combined according to the syntax of the CF CLI version in use. Check `cf help enable-service-access` on the target CLI if versions differ.
 
-Sau khi enable, developer trong phạm vi được cấp quyền có thể tìm service trong marketplace. Nếu offering hoặc plan chưa được enable, lệnh marketplace có thể không hiển thị dịch vụ đó cho organization hiện tại.
+After enabling, developers within the authorized scope can find the service in the marketplace. If an offering or plan has not been enabled, `cf marketplace` may not show that service for the current organization.
 
-### 6.1. Kiểm tra marketplace
+### 6.1. Inspecting the Marketplace
 
 ~~~bash
 cf marketplace
 ~~~
 
-Lệnh hiển thị các service offering mà user hiện tại được phép truy cập. Kiểm tra:
+This command shows the service offerings the current user is permitted to access. Verify:
 
-- Tên service đúng với catalog.
-- Description hiển thị đúng.
-- Các plan được enable xuất hiện.
-- Plan không được cấp quyền không xuất hiện trong phạm vi organization đó.
+- Service names match the catalog.
+- Descriptions display properly.
+- Enabled plans appear.
+- Plans without granted access do not appear in that organization's scope.
 
-Nếu broker đã đăng ký nhưng marketplace không có service, kiểm tra service access trước khi kết luận catalog bị lỗi.
+If the broker is registered but the marketplace shows no service, check service access before concluding the catalog is broken.
 
-## 7. Tạo service instance từ marketplace
+## 7. Creating a Service Instance from the Marketplace
 
-Sau khi offering và plan được enable, developer có thể tạo instance:
+Once the offering and plan are enabled, developers can create an instance:
 
 ~~~bash
 cf create-service managed-postgresql standard orders-db
 ~~~
 
-Trong đó:
+Where:
 
-- managed-postgresql là service offering name.
-- standard là plan name.
-- orders-db là tên instance trong Cloud Foundry.
+- `managed-postgresql` is the service offering name.
+- `standard` is the plan name.
+- `orders-db` is the instance name in Cloud Foundry.
 
-Nếu service hỗ trợ parameters, có thể truyền file JSON:
+If the service supports parameters, you can pass a JSON file:
 
 ~~~bash
 cf create-service managed-postgresql standard orders-db -c service-config.json
 ~~~
 
-Ví dụ file cấu hình:
+Example configuration file:
 
 ~~~json
 {
@@ -288,47 +288,47 @@ Ví dụ file cấu hình:
 }
 ~~~
 
-Broker cần validate parameters theo schema và policy của service/plan. Không tin dữ liệu từ file cấu hình là hợp lệ chỉ vì Cloud Foundry đã gửi request.
+The broker must validate parameters against the service/plan schema and policy. Never trust configuration file data as valid simply because Cloud Foundry sent the request.
 
-Cloud Controller gửi request provision tới broker. Nếu thao tác hoàn tất đồng bộ, broker trả response hoàn tất theo OSB API. Nếu broker yêu cầu async và client chấp nhận incomplete operation, broker có thể trả 202 cùng operation token; Cloud Controller sẽ theo dõi trạng thái qua last operation.
+Cloud Controller sends the provision request to the broker. If the operation finishes synchronously, the broker returns a completion response per the OSB API. If the broker requires async processing and the client accepts incomplete operations, the broker can return 202 with an operation token; Cloud Controller will track state via `last_operation`.
 
-### 7.1. Theo dõi quá trình tạo instance
+### 7.1. Monitoring Instance Creation
 
 ~~~bash
 cf service orders-db
 ~~~
 
-Lệnh hiển thị trạng thái service instance và thông tin operation theo khả năng của CLI/platform. Nếu provision bất đồng bộ, chờ cho đến khi Cloud Foundry báo instance đã được tạo thành công.
+This command shows the service instance status and operation details according to CLI/platform capabilities. If provisioning is asynchronous, wait until Cloud Foundry reports that the instance was created successfully.
 
-Nếu thất bại:
+If it fails:
 
-- Đọc thông báo từ CLI.
-- Kiểm tra operation record và broker logs.
-- Xác minh Cloud Controller có gọi được last_operation.
-- Kiểm tra backend resource đã được tạo một phần hay chưa.
-- Dùng reconciliation hoặc compensation để xử lý tài nguyên mồ côi.
+- Read the message from the CLI.
+- Inspect operation records and broker logs.
+- Verify whether Cloud Controller can reach `last_operation`.
+- Check whether backend resources were partially created.
+- Use reconciliation or compensation to handle orphaned resources.
 
-Không gửi lặp create-service chỉ vì operation vẫn đang chạy. Hãy theo dõi operation hiện tại trước.
+Do not repeatedly send `create-service` just because an operation is still running. Monitor the current operation first.
 
-## 8. Bind service với ứng dụng
+## 8. Binding the Service to an Application
 
-Nếu catalog khai báo service bindable, developer có thể bind instance cho application:
+If the catalog declares the service `bindable`, a developer can bind the instance to an application:
 
 ~~~bash
 cf bind-service orders-api orders-db
 ~~~
 
-Cloud Controller gửi request bind tới broker. Broker tạo hoặc cấp credentials riêng cho binding, ví dụ database username/password, URI hoặc token.
+Cloud Controller sends a bind request to the broker. The broker creates or issues dedicated credentials for the binding, such as a database username/password, URI, or token.
 
-Với Cloud Foundry, thông tin binding thường được cung cấp cho ứng dụng qua environment variable VCAP_SERVICES sau khi ứng dụng được restage hoặc restart theo cách platform yêu cầu.
+With Cloud Foundry, binding information is typically provided to the application via the `VCAP_SERVICES` environment variable after the application is restaged or restarted as required by the platform.
 
-Kiểm tra biến môi trường:
+Inspect environment variables:
 
 ~~~bash
 cf env orders-api
 ~~~
 
-Ví dụ cấu trúc minh họa của một entry trong VCAP_SERVICES:
+Illustrative example of an entry structure in `VCAP_SERVICES`:
 
 ~~~json
 {
@@ -347,182 +347,182 @@ Ví dụ cấu trúc minh họa của một entry trong VCAP_SERVICES:
 }
 ~~~
 
-Không đưa credentials thật vào log hoặc tài liệu. Ứng dụng nên đọc binding credentials từ VCAP_SERVICES hoặc cơ chế binding được platform hỗ trợ thay vì hardcode endpoint và password.
+Do not put real credentials in logs or documentation. Applications should read binding credentials from `VCAP_SERVICES` or a platform-supported binding mechanism instead of hardcoding endpoints and passwords.
 
-### 8.1. Kiểm thử unbind và deprovision
+### 8.1. Testing Unbind and Deprovision
 
-Khi ứng dụng không còn cần binding:
+When the application no longer needs the binding:
 
 ~~~bash
 cf unbind-service orders-api orders-db
 ~~~
 
-Broker phải thu hồi principal hoặc credentials của đúng binding. Unbind không được xóa service instance nếu còn consumer khác.
+The broker must revoke the principal or credentials for that exact binding. Unbind must not delete the service instance if other consumers remain.
 
-Khi không còn cần instance:
+When the instance is no longer needed:
 
 ~~~bash
 cf delete-service orders-db
 ~~~
 
-Cloud Controller gửi deprovision request tới broker. Broker thu hồi tài nguyên instance theo chính sách, xử lý bất đồng bộ nếu được hỗ trợ và giữ trạng thái đủ để retry/reconciliation.
+Cloud Controller sends a deprovision request to the broker. The broker reclaims instance resources per policy, handles async processing if supported, and keeps enough state for retries/reconciliation.
 
-## 9. Cập nhật thông tin broker
+## 9. Updating Broker Details
 
-Khi thay đổi route hoặc credentials, có thể cập nhật đăng ký bằng:
+When routes or credentials change, you can update the registration with:
 
 ~~~bash
 cf update-service-broker BROKER USERNAME PASSWORD URL
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 cf update-service-broker spring-cloud-broker broker-cf-user "<new-broker-password>" https://service-broker.example.com
 ~~~
 
-Quy trình rotate credentials an toàn:
+Safe credential rotation process:
 
-1. Tạo hoặc cấu hình credentials mới ở broker.
-2. Cho phép broker xác thực giá trị mới.
-3. Cập nhật đăng ký Cloud Foundry bằng cf update-service-broker.
-4. Kiểm tra catalog và một request an toàn.
-5. Thu hồi credentials cũ sau khi xác nhận Cloud Controller đã dùng cấu hình mới.
+1. Create or configure new credentials on the broker.
+2. Allow the broker to authenticate the new values.
+3. Update the Cloud Foundry registration using `cf update-service-broker`.
+4. Verify the catalog and a safe request.
+5. Revoke old credentials after confirming Cloud Controller is using the new configuration.
 
-Nếu thay URL, cần triển khai route mới và kiểm tra TLS/network trước khi cập nhật đăng ký. Tránh xóa route cũ trước khi Cloud Controller chuyển sang URL mới.
+If changing the URL, deploy the new route and verify TLS/networking before updating the registration. Avoid deleting the old route before Cloud Controller switches to the new URL.
 
-### 9.1. Thay đổi catalog
+### 9.1. Changing the Catalog
 
-Khi cập nhật catalog:
+When updating the catalog:
 
-- Giữ nguyên service ID và plan ID của offering/plan đã tồn tại.
-- Không đổi ID chỉ vì đổi description hoặc bổ sung metadata.
-- Chỉ công bố plan mới khi backend có thể provision và quản lý plan đó.
-- Không loại bỏ plan đang có instance hoạt động nếu chưa có kế hoạch migration.
-- Kiểm tra service access sau khi catalog thay đổi.
+- Preserve service IDs and plan IDs of existing offerings/plans.
+- Do not change IDs merely because a description changed or metadata was added.
+- Only publish a new plan when the backend can provision and manage it.
+- Do not remove a plan with active instances without a migration plan.
+- Verify service access after the catalog changes.
 
-Catalog là hợp đồng giữa broker và platform. Đổi ID có thể khiến Cloud Controller nhìn một offering/plan cũ thành một định danh khác và gây khó khăn cho lifecycle của instance hiện hữu.
+The catalog is a contract between the broker and the platform. Changing IDs can cause Cloud Controller to treat an existing offering/plan as a different identifier and disrupt the lifecycle of existing instances.
 
-## 10. Xóa hoặc ngừng cung cấp broker
+## 10. Deleting or Decommissioning a Broker
 
-Khi cần ngừng broker, hãy xác định trước các service instance và binding còn được quản lý. Việc xóa đăng ký broker không đồng nghĩa đã thu hồi tài nguyên backend.
+When decommissioning a broker, identify all remaining managed service instances and bindings beforehand. Deleting a broker registration does not mean backend resources have been reclaimed.
 
-Một quy trình ngừng cung cấp an toàn:
+A safe decommissioning process:
 
-1. Ngừng cấp quyền truy cập mới cho offering/plan theo policy.
-2. Thông báo và xử lý các instance đang hoạt động.
-3. Unbind consumer theo quy trình.
-4. Deprovision instance theo OSB API hoặc quy trình migration.
-5. Xác nhận backend resources đã được xử lý.
-6. Sau khi không còn phụ thuộc, administrator mới xóa đăng ký broker bằng lệnh CLI phù hợp.
+1. Disable new access grants for offerings/plans per policy.
+2. Notify and handle active instances.
+3. Unbind consumers according to procedure.
+4. Deprovision instances via the OSB API or a migration process.
+5. Confirm backend resources have been handled.
+6. Only when no dependencies remain does the administrator delete the broker registration using the appropriate CLI command.
 
-Lệnh quản trị:
+Administrative command:
 
 ~~~bash
 cf delete-service-broker spring-cloud-broker
 ~~~
 
-Hành vi cụ thể khi còn service instance hoặc offering phụ thuộc phiên bản Cloud Controller và CLI. Kiểm tra điều kiện platform trước khi thực hiện. Không dùng thao tác purge service offering như một cách dọn dẹp nhanh nếu chưa xác định rõ ảnh hưởng tới instance và dữ liệu đang tồn tại.
+Exact behavior when service instances or offerings still exist depends on the Cloud Controller and CLI versions. Check platform preconditions before proceeding. Do not use a purge service offering operation as a quick cleanup without clearly assessing the impact on existing instances and data.
 
-## 11. Bảo mật và kết nối mạng
+## 11. Security and Networking
 
-Broker cần được Cloud Controller truy cập, nhưng không nên mở quyền quản trị backend cho toàn bộ mạng platform.
+The broker must be reachable by Cloud Controller, yet it should not expose backend administrative privileges across the entire platform network.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng HTTPS với certificate hợp lệ.
-- Dùng credentials riêng cho mỗi broker registration.
-- Lưu password trong secret store hoặc cơ chế bảo mật tương đương.
-- Chỉ cho phép Cloud Controller và thành phần được ủy quyền gọi OSB API.
-- Không expose endpoint quản trị nội bộ ra route công khai.
-- Xác thực mọi request OSB được bảo vệ.
-- Kiểm tra tenant/ownership trước khi thay đổi instance hoặc binding.
-- Giới hạn quyền backend service account.
-- Ghi audit nhưng che credentials và parameters nhạy cảm.
+- Use HTTPS with valid certificates.
+- Use dedicated credentials per broker registration.
+- Store passwords in a secret store or equivalent security mechanism.
+- Allow only Cloud Controller and authorized components to call the OSB API.
+- Do not expose internal admin endpoints on public routes.
+- Authenticate every protected OSB request.
+- Verify tenant/ownership before modifying instances or bindings.
+- Restrict backend service account permissions.
+- Write audit logs while masking sensitive credentials and parameters.
 
-Nếu broker chạy trong Cloud Foundry, cần kiểm tra network policy, security group và routing để Cloud Controller có thể kết nối tới route broker. Không chỉ kiểm tra bằng cách gọi URL từ máy laptop của developer; đường mạng từ Cloud Controller có thể khác.
+If the broker runs inside Cloud Foundry, verify network policies, security groups, and routing so Cloud Controller can reach the broker route. Do not test only by calling the URL from a developer's laptop; the network path from Cloud Controller may differ.
 
-## 12. Chẩn đoán lỗi đăng ký và sử dụng broker
+## 12. Diagnosing Broker Registration and Usage Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| cf create-service-broker trả 401 | Broker credentials sai hoặc security config không khớp | Kiểm tra username/password và Basic Auth |
-| CLI báo không kết nối được broker | Route sai, DNS, TLS hoặc network | Kiểm tra URL từ môi trường Cloud Controller có thể truy cập |
-| Broker đăng ký nhưng catalog lỗi | JSON sai hoặc endpoint catalog lỗi | Gọi GET /v2/catalog và xem broker log |
-| cf service-brokers có broker nhưng marketplace không thấy service | Chưa enable service access hoặc catalog không có offering | Kiểm tra cf service-access và catalog |
-| Service hiển thị nhưng plan không tạo được | Plan metadata hoặc backend provisioning lỗi | Kiểm tra plan ID, parameters và provision logs |
-| cf create-service bị pending lâu | Worker/operation không hoàn tất hoặc last_operation lỗi | Kiểm tra operation, queue, worker và endpoint polling |
-| Bind thất bại | Service không bindable hoặc backend credential creation lỗi | Kiểm tra bindable, binding handler và backend adapter |
-| App không thấy credentials | Binding chưa hoàn tất hoặc app chưa restage/restart | Kiểm tra cf service, cf env và trạng thái app |
-| Unbind thành công nhưng credential vẫn dùng được | Backend principal chưa bị revoke | Kiểm tra revoke logic và resource ownership |
-| Update broker không thành công | URL/credentials mới không hợp lệ | Kiểm tra route và cấu hình broker trước khi rotate |
+| `cf create-service-broker` returns 401 | Wrong broker credentials or mismatched security config | Check username/password and Basic Auth |
+| CLI reports inability to reach broker | Wrong route, DNS, TLS, or network | Check the URL from an environment Cloud Controller can reach |
+| Broker registers but catalog fails | Invalid JSON or catalog endpoint error | Call `GET /v2/catalog` and inspect broker logs |
+| `cf service-brokers` shows broker but marketplace has no service | Service access not enabled or catalog has no offerings | Check `cf service-access` and the catalog |
+| Service appears but plan cannot be created | Plan metadata or backend provisioning error | Check plan ID, parameters, and provision logs |
+| `cf create-service` stays pending too long | Worker/operation stuck or `last_operation` error | Check operation, queue, worker, and polling endpoint |
+| Bind fails | Service is not `bindable` or backend credential creation error | Check `bindable`, binding handler, and backend adapter |
+| App does not see credentials | Binding incomplete or app not restaged/restarted | Check `cf service`, `cf env`, and app status |
+| Unbind succeeds but credentials still work | Backend principal not revoked | Check revoke logic and resource ownership |
+| Update broker fails | New URL/credentials invalid | Check route and broker configuration before rotating |
 
-### 12.1. Kiểm tra log và operation
+### 12.1. Checking Logs and Operations
 
-Nếu broker là ứng dụng Cloud Foundry, dùng CLI để xem log theo tên app broker:
+If the broker is a Cloud Foundry application, use the CLI to view logs by broker app name:
 
 ~~~bash
 cf logs spring-cloud-broker --recent
 ~~~
 
-Nếu broker chạy ở nền tảng khác, dùng hệ thống log/trace của môi trường đó. Tìm theo correlation ID, instance ID hoặc operation ID; không đưa password hoặc token vào truy vấn log.
+If the broker runs on another platform, use that environment's logging/tracing system. Search by correlation ID, instance ID, or operation ID; never put passwords or tokens into log queries.
 
-Với thao tác bất đồng bộ, kiểm tra:
+For asynchronous operations, verify:
 
-- Operation đã được ghi bền vững chưa?
-- Outbox event đã được publish chưa?
-- Worker có claim operation không?
-- Backend đã tạo hoặc xóa tài nguyên chưa?
-- Last operation trả state đúng chưa?
-- Có retry hoặc compensation đang chờ không?
+- Has the operation been durably persisted?
+- Was the outbox event published?
+- Did a worker claim the operation?
+- Did the backend create or delete the resource?
+- Does `last_operation` return the right state?
+- Are retries or compensations pending?
 
-## 13. Kiểm thử đăng ký trên môi trường không production
+## 13. Testing Registration in a Non-Production Environment
 
-Trước khi công bố broker cho organization thật, nên kiểm thử trong một foundation hoặc org thử nghiệm.
+Before exposing the broker to real organizations, test it in a sandbox foundation or org.
 
-Một checklist:
+A checklist:
 
-- [ ] Broker app đã deploy và route HTTPS hoạt động.
-- [ ] GET /v2/catalog trả catalog hợp lệ.
-- [ ] Cloud Controller xác thực được broker credentials.
-- [ ] cf create-service-broker thành công.
-- [ ] cf service-brokers liệt kê broker.
-- [ ] cf service-access hiển thị quyền phù hợp.
-- [ ] cf enable-service-access cho offering/plan dự kiến.
-- [ ] cf marketplace hiển thị đúng service và plan.
-- [ ] cf create-service tạo được instance.
-- [ ] cf service hiển thị trạng thái provision.
-- [ ] cf bind-service cấp credentials đúng consumer.
-- [ ] Ứng dụng đọc được binding credentials.
-- [ ] cf unbind-service thu hồi đúng principal.
-- [ ] cf delete-service deprovision đúng instance.
-- [ ] Request retry không tạo resource hoặc binding trùng.
-- [ ] Log và audit không chứa secrets.
+- [ ] Broker app is deployed and the HTTPS route works.
+- [ ] `GET /v2/catalog` returns a valid catalog.
+- [ ] Cloud Controller authenticates broker credentials.
+- [ ] `cf create-service-broker` succeeds.
+- [ ] `cf service-brokers` lists the broker.
+- [ ] `cf service-access` displays appropriate permissions.
+- [ ] `cf enable-service-access` enables the intended offering/plan.
+- [ ] `cf marketplace` displays the expected service and plan.
+- [ ] `cf create-service` creates an instance.
+- [ ] `cf service` shows provisioning status.
+- [ ] `cf bind-service` issues credentials to the right consumer.
+- [ ] Application can read binding credentials.
+- [ ] `cf unbind-service` revokes the exact principal.
+- [ ] `cf delete-service` properly deprovisions the instance.
+- [ ] Request retries do not create duplicate resources or bindings.
+- [ ] Logs and audits contain no secrets.
 
-Dùng dữ liệu thử nghiệm và backend resource riêng. Không kiểm thử deprovision bằng cách trỏ vào database đang phục vụ production.
+Use test data and dedicated backend resources. Never test deprovisioning by pointing at a database serving production.
 
-## 14. Quy trình triển khai hoàn chỉnh
+## 14. End-to-End Deployment Procedure
 
-Một quy trình có thể lặp lại cho mỗi lần triển khai broker:
+A repeatable procedure for every broker deployment:
 
-1. Build và deploy Spring Cloud Service Broker.
-2. Cấu hình route, TLS, credentials và backend connectivity.
-3. Kiểm tra health và GET /v2/catalog.
-4. Đăng nhập đúng Cloud Foundry foundation bằng tài khoản quản trị.
-5. Chạy cf create-service-broker với tên, credentials và base URL.
-6. Xác nhận bằng cf service-brokers.
-7. Kiểm tra catalog và service access.
-8. Chạy cf enable-service-access cho offering/plan và organization cần thiết.
-9. Xác nhận bằng cf marketplace.
-10. Tạo service instance thử nghiệm bằng cf create-service.
-11. Theo dõi bằng cf service.
-12. Bind ứng dụng, kiểm tra VCAP_SERVICES.
-13. Thử unbind, deprovision và request retry.
-14. Kiểm tra log, operation, audit và backend resource.
-15. Chỉ sau khi xác minh mới mở quyền cho các organization khác.
+1. Build and deploy the Spring Cloud Service Broker.
+2. Configure the route, TLS, credentials, and backend connectivity.
+3. Verify health and `GET /v2/catalog`.
+4. Log in to the right Cloud Foundry foundation with an admin account.
+5. Run `cf create-service-broker` with name, credentials, and base URL.
+6. Confirm with `cf service-brokers`.
+7. Inspect the catalog and service access.
+8. Run `cf enable-service-access` for the required offering/plan and organization.
+9. Confirm with `cf marketplace`.
+10. Create a test service instance with `cf create-service`.
+11. Monitor with `cf service`.
+12. Bind an application and inspect `VCAP_SERVICES`.
+13. Test unbind, deprovision, and request retries.
+14. Inspect logs, operations, audits, and backend resources.
+15. Only after verification open access to other organizations.
 
-## Kết luận
+## Conclusion
 
-Đăng ký service broker với Cloud Foundry là quá trình kết nối một endpoint OSB API đã triển khai với Cloud Controller. cf create-service-broker lưu tên đăng ký, credentials và base URL để platform gọi broker; cf enable-service-access quyết định organization nào được sử dụng offering và plan; cf marketplace giúp xác nhận dịch vụ đã hiển thị.
+Registering a service broker with Cloud Foundry is the process of connecting a deployed OSB API endpoint to Cloud Controller. `cf create-service-broker` stores the registration name, credentials, and base URL so the platform can call the broker; `cf enable-service-access` determines which organizations may use offerings and plans; `cf marketplace` confirms the service is visible.
 
-Trong Spring Cloud Service Broker, hãy bảo đảm catalog có ID ổn định, endpoint HTTPS truy cập được từ Cloud Controller, credentials được quản lý an toàn và các handler provision/bind/unbind/deprovision hoạt động đúng. Sau khi đăng ký, kiểm thử toàn bộ lifecycle từ marketplace đến backend và chuẩn bị quy trình rotate credentials, cập nhật catalog, giám sát operation và ngừng cung cấp broker an toàn.
+In Spring Cloud Service Broker, ensure the catalog has stable IDs, the HTTPS endpoint is reachable from Cloud Controller, credentials are managed securely, and provision/bind/unbind/deprovision handlers work properly. After registration, test the entire lifecycle from marketplace to backend and prepare procedures for rotating credentials, updating the catalog, monitoring operations, and safely decommissioning the broker.

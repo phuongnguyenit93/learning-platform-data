@@ -1,50 +1,50 @@
-# Giới thiệu tính năng tùy chọn theo năng lực thực tế của nền tảng
+# Introducing Optional Features Based on Actual Platform Capabilities
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Một service broker có thể triển khai nhiều tính năng: provision bất đồng bộ, update plan, binding, truy xuất thông tin instance, truy xuất binding, dashboard, context update hoặc các kiểu binding đặc thù như route forwarding và volume mount. Tuy nhiên, không phải platform nào cũng hỗ trợ tất cả các khả năng đó, và không phải backend provider nào cũng thực thi được chúng.
+A service broker may implement many features: asynchronous provisioning, plan updates, binding, service instance retrieval, binding retrieval, dashboards, context updates, or specialized binding types such as route forwarding and volume mounts. However, not every platform supports all of these capabilities, and not every backend provider can execute them.
 
-Trong Spring Cloud Service Broker, việc bật một tính năng phải dựa trên khả năng thực tế của cả chuỗi tích hợp: platform, giao thức OSB API, broker implementation, provider backend và quy trình vận hành. Nếu broker quảng bá một tính năng trong catalog nhưng không thực hiện được request tương ứng, platform có thể hiển thị lựa chọn sai hoặc tạo ra instance không thể quản lý. Nếu broker tắt một tính năng mà backend đã hỗ trợ, người dùng có thể không tận dụng được năng lực sẵn có.
+In Spring Cloud Service Broker, enabling a feature must be grounded in the actual capabilities across the entire integration chain: the platform, the OSB API protocol, the broker implementation, the provider backend, and operational procedures. If the broker advertises a feature in the catalog without being able to fulfill the corresponding request, the platform may present invalid choices or create unmanageable instances. Conversely, if the broker disables a feature the backend already supports, users miss out on available functionality.
 
-Bài học này trình bày cách giới thiệu tính năng tùy chọn theo năng lực thực tế của nền tảng. Trọng tâm là xây dựng capability matrix, công bố khả năng qua OSB catalog, quản lý feature flags, kiểm tra tương thích, rollout đồng nhất giữa các broker replica và bảo vệ tài nguyên đã tồn tại khi thay đổi cấu hình.
+This lesson explains how to introduce optional features according to actual platform capabilities. It focuses on building a capability matrix, advertising capabilities via the OSB catalog, managing feature flags, testing compatibility, rolling out consistently across broker replicas, and protecting existing resources when configuration changes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt năng lực của platform, broker và provider.
-- Xác định tính năng nào là khả năng chuẩn hóa trong OSB API và tính năng nào là mở rộng riêng.
-- Công bố bindable, plan_updateable, requires và các metadata/schema phù hợp.
-- Bật/tắt tính năng theo platform profile, service hoặc plan.
-- Tránh quảng bá tính năng khi thiếu worker, persistence, security hoặc backend support.
-- Triển khai feature flags an toàn và nhất quán giữa nhiều replica.
-- Giữ tương thích với instance và operation đang hoạt động khi thay đổi capability.
-- Kiểm thử catalog, request thực tế và hành vi khi platform không hỗ trợ tính năng.
+- Distinguish platform, broker, and provider capabilities.
+- Identify which features are standardized in the OSB API and which are custom extensions.
+- Publish `bindable`, `plan_updateable`, `requires`, and appropriate metadata/schemas.
+- Enable or disable features by platform profile, service, or plan.
+- Avoid advertising features when workers, persistence, security, or backend support are missing.
+- Roll out feature flags safely and consistently across multiple replicas.
+- Maintain compatibility with active instances and in-flight operations when capabilities change.
+- Test the catalog, real requests, and behavior when a platform does not support a feature.
 
-## 1. Tính năng tùy chọn là gì?
+## 1. What Is an Optional Feature?
 
-Tính năng tùy chọn là hành vi mà broker có thể cung cấp nhưng không phải mọi deployment hoặc mọi platform đều sử dụng được. Một số khả năng được OSB API mô tả trực tiếp; một số khác phụ thuộc vào tích hợp platform hoặc provider.
+An optional feature is behavior a broker can offer that not every deployment or platform can use. Some capabilities are described directly by the OSB API; others depend on platform or provider integrations.
 
-Ví dụ:
+Examples:
 
-- Broker có thể xử lý provision đồng bộ hoặc bất đồng bộ.
-- Một service có thể cho phép binding hoặc chỉ provision độc lập.
-- Một plan có thể cho phép update sang plan khác.
-- Platform có thể hỗ trợ route service hoặc volume mount binding.
-- Broker có thể cho phép truy xuất lại thông tin instance hoặc binding.
-- Provider có thể hỗ trợ maintenance version hoặc dashboard.
-- Một deployment có thể bật context update, trong khi deployment khác chưa có policy an toàn.
+- A broker may handle provisioning synchronously or asynchronously.
+- A service may allow bindings or only standalone provisioning.
+- A plan may allow updates to another plan.
+- A platform may support route services or volume mount bindings.
+- A broker may allow retrieving existing instance or binding details.
+- A provider may support maintenance versions or a dashboard.
+- One deployment may enable context updates, while another lacks a safe policy for them.
 
-Không nên coi danh sách feature flags nội bộ là bằng chứng platform có hỗ trợ. Một flag chỉ điều khiển code của broker; nó không tự thêm khả năng vào Cloud Foundry, Kubernetes, OSB client hoặc provider.
+Do not treat a list of internal feature flags as proof of platform support. A flag only controls broker code; it does not automatically add support to Cloud Foundry, Kubernetes, OSB clients, or providers.
 
-### 1.1. Năng lực phải tồn tại ở toàn bộ chuỗi
+### 1.1. Capability Must Exist Across the Entire Chain
 
-Một tính năng chỉ nên được quảng bá khi tất cả thành phần liên quan đều đáp ứng:
+A feature should be advertised only when all participating components support it:
 
-1. Platform có thể gửi và xử lý request hoặc metadata tương ứng.
-2. Phiên bản OSB API đang dùng định nghĩa được hành vi đó.
-3. Broker có handler và state management đúng.
-4. Provider backend có API hoặc cơ chế thực thi.
-5. Security, retry, audit và vận hành đã được chuẩn bị.
-6. Test xác nhận luồng thành công, lỗi và phục hồi.
+1. The platform can send and process the corresponding request or metadata.
+2. The OSB API version in use defines that behavior.
+3. The broker has proper handlers and state management.
+4. The provider backend has an API or execution mechanism.
+5. Security, retries, auditing, and operations are prepared.
+6. Tests verify success, failure, and recovery flows.
 
 ~~~mermaid
 flowchart TD
@@ -63,104 +63,104 @@ flowchart TD
     T -->|Fail| X
 ~~~
 
-Ví dụ broker có thể tạo database bằng API provider nhưng provider không hỗ trợ revoke credential riêng cho từng binding. Khi đó broker có thể hỗ trợ provision nhưng không nên khai báo service bindable cho tới khi có cách cấp và thu hồi binding an toàn.
+For example, a broker may be able to create a database via a provider API, yet the provider does not support revoking credentials individually per binding. In that case, the broker can support provisioning, but should not declare the service bindable until a safe way to issue and revoke bindings exists.
 
-### 1.2. Phân biệt khả năng, cấu hình và quyền sử dụng
+### 1.2. Distinguishing Capability, Configuration, and Entitlement
 
-Ba khái niệm cần được tách riêng:
+Three concepts must be kept separate:
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 |---|---|
-| Capability | Hệ thống có khả năng thực hiện hành vi này không? |
-| Configuration/feature flag | Deployment hoặc service có bật hành vi này không? |
-| Authorization/access | Caller hoặc tenant có được phép sử dụng hành vi đã bật không? |
+| Capability | Is the system capable of performing this behavior? |
+| Configuration/feature flag | Does the deployment or service enable this behavior? |
+| Authorization/access | Is the caller or tenant allowed to use the enabled behavior? |
 
-Một platform có thể hỗ trợ binding, broker cũng có implementation, nhưng administrator có thể tắt binding cho một plan. Ngược lại, một tenant không có quyền dùng plan không có nghĩa broker mất capability binding.
+A platform may support binding and the broker may have an implementation, yet an administrator may disable binding for a plan. Conversely, a tenant lacking permission to use a plan does not mean the broker lost its binding capability.
 
-## 2. Xây dựng capability matrix
+## 2. Building a Capability Matrix
 
-Trước khi công bố tính năng, lập bảng năng lực theo platform, broker và provider. Bảng này là tài liệu quyết định cấu hình, không chỉ là checklist triển khai.
+Before publishing a feature, build a capability table across platform, broker, and provider. This table serves as a configuration decision record, not just an implementation checklist.
 
-Ví dụ:
+Example:
 
-| Tính năng | Platform | Broker | Provider | Điều kiện bật |
+| Feature | Platform | Broker | Provider | Activation condition |
 |---|---|---|---|---|
-| Catalog và plan | Đọc OSB catalog | Có endpoint catalog | Không phụ thuộc trực tiếp | OSB version tương thích |
-| Provision | Gửi provision request | Có handler và persistence | Có API tạo resource | Đã test create và recovery |
-| Async operation | Hỗ trợ accepts_incomplete và polling | Có operation store, worker, last_operation | Có thể xử lý lâu hoặc async | Có retry/idempotency bền vững |
-| Binding | Có luồng bind | Có bind/unbind handler | Cấp/revoke credential | Credential lifecycle hoàn chỉnh |
-| Plan update | Hỗ trợ update OSB | Có validation/state transition | Có API thay đổi cấu hình | Có migration/compensation |
-| Route forwarding | Platform có route service integration | Có binding semantics tương ứng | Có route registration backend | Test route lifecycle |
-| Volume mount | Platform hỗ trợ kiểu binding cần thiết | Có metadata và handler tương ứng | Có volume/export capability | Kiểm tra bảo mật và mount lifecycle |
-| Binding retrieval | Platform có dùng retrieval endpoint | Lưu binding data an toàn | Có thể tái tạo hoặc truy xuất dữ liệu | Persistence và authorization phù hợp |
-| Dashboard | Platform có thể dùng dashboard URL | Công bố URL và auth flow | Có dashboard hoạt động | SSO/session bảo mật |
+| Catalog and plans | Reads OSB catalog | Has catalog endpoint | No direct dependency | Compatible OSB version |
+| Provision | Sends provision request | Has handler and persistence | Has resource creation API | Create and recovery tested |
+| Async operation | Supports accepts_incomplete and polling | Has operation store, worker, last_operation | Can handle long-running or async work | Durable retries/idempotency |
+| Binding | Has bind flow | Has bind/unbind handlers | Issues/revokes credentials | Complete credential lifecycle |
+| Plan update | Supports OSB update | Has validation/state transitions | Has config modification API | Migration/compensation exists |
+| Route forwarding | Platform has route service integration | Has corresponding binding semantics | Has route registration backend | Route lifecycle tested |
+| Volume mount | Platform supports required binding type | Has corresponding metadata and handlers | Has volume/export capability | Security and mount lifecycle tested |
+| Binding retrieval | Platform uses retrieval endpoint | Stores binding data securely | Can reconstruct or fetch data | Proper persistence and authorization |
+| Dashboard | Platform can use dashboard URL | Publishes URL and auth flow | Has working dashboard | Secure SSO/sessions |
 
-Capability matrix cần được quản lý theo từng deployment profile hoặc từng service/plan nếu khả năng khác nhau. Không gộp mọi platform thành một giá trị supportsAllFeatures=true.
+The capability matrix should be managed per deployment profile or per service/plan if capabilities vary. Do not collapse all platforms into a single `supportsAllFeatures=true` flag.
 
-### 2.1. Capability của platform
+### 2.1. Platform Capability
 
-Platform capability có thể khác theo sản phẩm, phiên bản, cấu hình và controller tích hợp.
+Platform capabilities can differ by product, version, configuration, and integration controller.
 
-Ví dụ:
+Examples:
 
-- Cloud Foundry có thể gọi OSB API và điều phối các lifecycle request theo phiên bản Cloud Controller đang chạy.
-- Kubernetes có thể dùng controller hoặc adapter khác nhau để gọi broker và đưa binding data vào workload.
-- Một tích hợp Kubernetes cũ có thể hỗ trợ một tập con tính năng hoặc không tương thích với Kubernetes version hiện tại.
-- Một platform có thể hỗ trợ OSB provision/bind nhưng không hỗ trợ một kiểu binding đặc thù.
+- Cloud Foundry can call the OSB API and coordinate lifecycle requests according to the running Cloud Controller version.
+- Kubernetes can use different controllers or adapters to call the broker and deliver binding data into workloads.
+- An older Kubernetes integration may support only a subset of features or be incompatible with the current Kubernetes version.
+- A platform may support OSB provision/bind while lacking support for a specialized binding type.
 
-Không suy luận capability chỉ từ header User-Agent, tên platform hoặc một giá trị context do caller gửi. Hãy dùng platform registration đã xác thực, phiên bản đã kiểm chứng và integration test với đúng controller đang triển khai.
+Do not infer capability solely from the User-Agent header, platform name, or a context value sent by the caller. Rely on verified platform registrations, validated versions, and integration tests against the exact deployed controller.
 
-### 2.2. Capability của broker
+### 2.2. Broker Capability
 
-Broker capability phải được chứng minh bởi implementation thực tế:
+Broker capability must be backed by actual implementation:
 
-- Endpoint và handler tồn tại.
-- State machine cho phép transition tương ứng.
-- Persistence lưu đủ dữ liệu để retry và phục hồi.
-- Idempotency ngăn side effect lặp.
-- Authorization kiểm tra đúng owner.
-- Error mapping phù hợp OSB API.
-- Worker hoặc scheduler có giới hạn và giám sát.
-- Test cover cả success, failure và restart.
+- Endpoints and handlers exist.
+- The state machine permits the corresponding transitions.
+- Persistence stores enough data for retries and recovery.
+- Idempotency prevents duplicate side effects.
+- Authorization checks the right owner.
+- Error mapping conforms to the OSB API.
+- Workers or schedulers are bounded and monitored.
+- Tests cover success, failure, and restarts.
 
-Chỉ thêm một boolean vào catalog không làm cho broker có khả năng đó.
+Adding a boolean to the catalog alone does not give the broker that capability.
 
-### 2.3. Capability của provider
+### 2.3. Provider Capability
 
-Provider có thể hỗ trợ một thao tác nhưng không hỗ trợ thao tác ngược lại. Ví dụ provider có thể tạo user nhưng không cho rotate password theo cách không gián đoạn; có thể tạo database nhưng không resize online; có thể cấp credential nhưng không có API thu hồi riêng cho từng binding.
+A provider may support an operation without supporting its inverse. For instance, a provider might create users without supporting non-disruptive password rotation, create databases without online resizing, or issue credentials without an API to revoke individual bindings.
 
-Cần mô tả rõ:
+Explicitly document:
 
-- API provider nào thực hiện feature.
-- Có hỗ trợ idempotency key hay không.
-- Có lookup resource theo request key không.
-- Có hỗ trợ rollback hoặc compensation không.
-- Thời gian thực thi và quota.
-- Hành vi khi timeout sau side effect.
-- Cách thu hồi quyền và dọn resource.
+- Which provider API executes the feature.
+- Whether idempotency keys are supported.
+- Whether resources can be looked up by request key.
+- Whether rollback or compensation is supported.
+- Execution duration and quotas.
+- Behavior when a timeout occurs after a side effect.
+- How permissions are revoked and resources cleaned up.
 
-## 3. Công bố khả năng qua OSB catalog
+## 3. Publishing Capabilities via the OSB Catalog
 
-OSB catalog là hợp đồng để platform biết service và plan nào có thể được sử dụng. Broker cần khai báo capability đúng với service hoặc plan thay vì chỉ mô tả bằng văn bản.
+The OSB catalog is the contract platforms use to know which services and plans are available. The broker must declare capabilities accurately on each service or plan rather than only describing them in prose.
 
-Một số trường tiêu biểu:
+Representative fields:
 
-| Trường catalog | Ý nghĩa |
+| Catalog field | Meaning |
 |---|---|
-| bindable | Service có hỗ trợ tạo binding hay không |
-| plan_updateable | Service có hỗ trợ thay đổi plan cho instance hay không |
-| requires | Các capability platform cần có để hỗ trợ kiểu binding tương ứng |
-| schemas | Schema parameters cho create, update hoặc binding |
-| dashboard_client | Thông tin dashboard client nếu được triển khai |
-| instances_retrievable | Khả năng truy xuất thông tin instance khi được hỗ trợ |
-| bindings_retrievable | Khả năng truy xuất thông tin binding khi được hỗ trợ |
-| allow_context_updates | Cho phép cập nhật context theo contract OSB API khi broker hỗ trợ |
+| bindable | Whether the service supports creating bindings |
+| plan_updateable | Whether the service supports changing an instance's plan |
+| requires | Platform capabilities needed to support the corresponding binding type |
+| schemas | Parameter schemas for create, update, or binding |
+| dashboard_client | Dashboard client info if implemented |
+| instances_retrievable | Ability to retrieve instance details when supported |
+| bindings_retrievable | Ability to retrieve binding details when supported |
+| allow_context_updates | Allows context updates per OSB API contract when supported |
 
-Các field và semantics phụ thuộc phiên bản OSB API. Hãy kiểm tra specification mà broker tuyên bố hỗ trợ và framework version đang dùng. Không tự tạo field tùy ý rồi mong platform hiểu như capability chuẩn.
+Exact fields and semantics depend on the OSB API version. Verify against the specification the broker claims to support and the framework version in use. Do not invent arbitrary fields expecting platforms to treat them as standard capabilities.
 
-### 3.1. Khai báo bindable
+### 3.1. Declaring bindable
 
-Nếu service hỗ trợ binding:
+If a service supports binding:
 
 ~~~json
 {
@@ -178,11 +178,11 @@ Nếu service hỗ trợ binding:
 }
 ~~~
 
-Nếu broker chưa thể tạo binding an toàn, khai báo bindable là false hoặc không công bố binding capability theo đúng catalog contract. Không để platform cho phép bind rồi mới phát hiện handler chưa được triển khai.
+If the broker cannot yet create bindings safely, declare bindable as false or omit binding capability according to the catalog contract. Never let the platform allow bind only to discover later that the handler is unimplemented.
 
-### 3.2. Khai báo plan update
+### 3.2. Declaring Plan Updates
 
-Khi service thực sự cho phép chuyển instance sang plan khác, catalog có thể khai báo plan_updateable theo OSB API version được hỗ trợ.
+When a service truly allows moving instances to another plan, the catalog can declare plan_updateable according to the supported OSB API version.
 
 ~~~json
 {
@@ -206,11 +206,11 @@ Khi service thực sự cho phép chuyển instance sang plan khác, catalog có
 }
 ~~~
 
-Giá trị true phải phản ánh việc broker có thể xử lý update theo contract, bao gồm validation, quota, transition và backend operation. Không đặt true chỉ vì catalog có nhiều plan.
+A `true` value must reflect that the broker can handle updates per contract, including validation, quotas, transitions, and backend operations. Never set it to `true` just because the catalog lists multiple plans.
 
-### 3.3. Khai báo platform requirements
+### 3.3. Declaring Platform Requirements
 
-Trường requires có thể mô tả capability platform cần có cho kiểu binding mà service yêu cầu. Các giá trị tiêu chuẩn thường được dùng cho những tích hợp như syslog_drain, route_forwarding hoặc volume_mount, theo OSB API version.
+The `requires` field can describe platform capabilities needed for the binding type requested by the service. Standard values are typically used for integrations such as `syslog_drain`, `route_forwarding`, or `volume_mount`, depending on the OSB API version.
 
 ~~~json
 {
@@ -231,48 +231,48 @@ Trường requires có thể mô tả capability platform cần có cho kiểu b
 }
 ~~~
 
-Ví dụ này chỉ nên được công bố nếu platform đích hỗ trợ route forwarding theo mô hình tương ứng và broker/provider thực hiện đầy đủ việc đăng ký, cập nhật và thu hồi route. Nếu platform không hỗ trợ requirement đó, không nên quảng bá service như thể có thể bind bình thường.
+This example should only be published if the target platform supports route forwarding under the corresponding model and the broker/provider fully implements route registration, updates, and revocation. If the platform does not support that requirement, do not advertise the service as normally bindable.
 
-### 3.4. Schema giúp platform và caller hiểu parameters
+### 3.4. Schemas Help Platforms and Callers Understand Parameters
 
-Plan có thể công bố schema cho parameters của service instance create/update hoặc service binding create khi phiên bản OSB API và framework hỗ trợ.
+Plans can publish parameter schemas for service instance create/update or service binding create when supported by the OSB API version and framework.
 
-Schema nên phản ánh:
+Schemas should reflect:
 
-- Field bắt buộc và optional.
-- Kiểu dữ liệu, miền giá trị và giới hạn.
-- Default đã được xác định.
-- Field nào chỉ được dùng khi feature tương ứng bật.
-- Quy tắc tương thích khi schema thay đổi.
+- Required and optional fields.
+- Data types, value domains, and bounds.
+- Defined defaults.
+- Which fields apply only when a corresponding feature is enabled.
+- Compatibility rules when schemas evolve.
 
-Không dùng schema như biện pháp bảo mật duy nhất. Broker vẫn phải validate request ở server vì client có thể bỏ qua schema hoặc gửi payload cũ.
+Do not rely on schemas as the sole security control. The broker must still validate requests server-side because clients may bypass schemas or send stale payloads.
 
-## 4. Phân loại feature theo phạm vi áp dụng
+## 4. Classifying Features by Scope of Applicability
 
-Không phải tính năng nào cũng bật/tắt ở cùng một cấp.
+Not every feature is toggled at the same level.
 
-| Phạm vi | Ví dụ | Nơi quyết định |
+| Scope | Example | Where decided |
 |---|---|---|
-| Deployment-wide | OSB API versions, async worker, provider integration | Cấu hình deployment |
-| Platform profile | Context mapping, route service, platform-specific binding | Profile của platform đã đăng ký |
-| Service-level | bindable, retrieval capability, requires | Service catalog |
-| Plan-level | Plan schema, maintenance metadata, giới hạn tài nguyên | Plan catalog và policy |
-| Tenant-level | Cho phép plan premium hoặc dashboard | Entitlement/authorization |
-| Instance-level | Feature snapshot, operation capability đã dùng | Instance record và lifecycle state |
+| Deployment-wide | OSB API versions, async workers, provider integration | Deployment configuration |
+| Platform profile | Context mapping, route services, platform-specific bindings | Registered platform profile |
+| Service-level | bindable, retrieval capabilities, requires | Service catalog |
+| Plan-level | Plan schemas, maintenance metadata, resource limits | Plan catalog and policy |
+| Tenant-level | Allowing premium plans or dashboard access | Entitlement/authorization |
+| Instance-level | Feature snapshot, applied operation capabilities | Instance record and lifecycle state |
 
-Ví dụ, async worker có thể là capability deployment-wide vì tất cả replica cùng dùng một queue. Nhưng một plan có thể không hỗ trợ update; một tenant có thể không được phép dùng plan premium. Những quyết định này phải được tách khỏi nhau.
+For example, an async worker might be a deployment-wide capability because all replicas share one queue. Yet one plan might not support updates, and one tenant might not be entitled to the premium plan. These decisions must remain decoupled.
 
-### 4.1. Không để caller tự bật capability
+### 4.1. Never Let Callers Self-Enable Capabilities
 
-Không chấp nhận một request body kiểu enableRouteForwarding=true như bằng chứng platform hỗ trợ route forwarding. Caller có thể gửi field tùy ý.
+Do not accept a request body field like `enableRouteForwarding=true` as proof that the platform supports route forwarding. Callers can send arbitrary fields.
 
-Broker phải xác định platform profile từ registration hoặc identity đã xác thực, sau đó kiểm tra feature policy. Request chỉ được phép sử dụng capability đã được broker công bố và platform profile cho phép.
+The broker must resolve the platform profile from registration or authenticated identity, then enforce feature policy. Requests may use only capabilities published by the broker and allowed by the platform profile.
 
-## 5. Thiết kế capability model trong ứng dụng Spring
+## 5. Designing a Capability Model in a Spring Application
 
-Nên gom khả năng thành một mô hình rõ ràng, thay vì rải nhiều điều kiện boolean trong controller và service.
+Group capabilities into an explicit model rather than scattering boolean conditions across controllers and services.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record BrokerCapabilities(
@@ -285,7 +285,7 @@ public record BrokerCapabilities(
 ) {}
 ~~~
 
-Một profile cho platform có thể chứa tập khả năng đã được kiểm chứng:
+A platform profile can hold the set of verified capabilities:
 
 ~~~java
 public record PlatformProfile(
@@ -297,11 +297,11 @@ public record PlatformProfile(
 ) {}
 ~~~
 
-Đây là mô hình nội bộ minh họa. Không đưa profile do caller tự khai báo vào trust boundary; profile phải được tạo từ registration, cấu hình được quản lý và compatibility test.
+This is an illustrative internal model. Never place caller-declared profiles inside the trust boundary; profiles must come from registration, managed configuration, and compatibility tests.
 
-### 5.1. Kết hợp các capability
+### 5.1. Combining Capabilities
 
-Một tính năng được bật khi các điều kiện liên quan đều đúng:
+A feature is enabled when all relevant conditions hold true:
 
 ~~~java
 public boolean canUseAsyncProvisioning(
@@ -315,11 +315,11 @@ public boolean canUseAsyncProvisioning(
 }
 ~~~
 
-Trong triển khai thật, ProviderCapabilities có thể là một interface hoặc policy riêng. Điều quan trọng là quyết định không dựa trên một flag duy nhất.
+In a real implementation, `ProviderCapabilities` may be a separate interface or policy. What matters is that the decision does not depend on a single flag.
 
-### 5.2. Cấu hình feature flags
+### 5.2. Configuring Feature Flags
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 broker:
@@ -332,13 +332,13 @@ broker:
     context-updates: false
 ~~~
 
-Đây là cấu hình do ứng dụng định nghĩa. Spring Boot không tự tạo các property này; cần bind bằng ConfigurationProperties, validate khi khởi động và expose một capability object immutable cho các service.
+This configuration is application-defined. Spring Boot does not create these properties automatically; bind them with `ConfigurationProperties`, validate at startup, and expose an immutable capability object to services.
 
-Nếu bật async-provisioning nhưng thiếu queue, worker hoặc operation persistence, ứng dụng nên fail startup hoặc từ chối quảng bá capability. Không chờ tới lúc request provision mới phát hiện worker chưa cấu hình.
+If `async-provisioning` is enabled while the queue, worker, or operation persistence is missing, the application should fail startup or refuse to advertise the capability. Never wait until a provision request arrives to discover an unconfigured worker.
 
-### 5.3. Tách catalog builder khỏi handler
+### 5.3. Separating the Catalog Builder from Handlers
 
-Catalog builder đọc capability đã được xác thực và tạo service catalog. Handler vẫn phải kiểm tra feature policy trước khi thực hiện request.
+The catalog builder reads validated capabilities and constructs the service catalog. Handlers must still check feature policy before executing requests.
 
 ~~~java
 public ServiceCatalog buildCatalog(BrokerCapabilities capabilities) {
@@ -353,25 +353,25 @@ public ServiceCatalog buildCatalog(BrokerCapabilities capabilities) {
 }
 ~~~
 
-Đây là pseudocode, không phải tên API builder bắt buộc của mọi phiên bản Spring Cloud Open Service Broker. Dùng model và builder thực tế của dependency trong project.
+This is pseudocode, not fixed builder API names for every version of Spring Cloud Open Service Broker. Use the actual models and builders from your project's dependency.
 
-Việc kiểm tra ở handler là cần thiết vì catalog có thể được cache, client có thể giữ catalog cũ hoặc request có thể được gửi trực tiếp. Catalog giúp discovery; server-side validation vẫn là lớp bảo vệ cuối cùng.
+Handler checks are essential because catalogs can be cached, clients may hold stale catalogs, or requests can be sent directly. The catalog assists discovery; server-side validation remains the final line of defense.
 
-## 6. Bật tính năng bất đồng bộ đúng điều kiện
+## 6. Enabling Asynchronous Features Under the Right Conditions
 
-Async operation hữu ích khi provision, update hoặc deprovision có thể kéo dài. Tuy nhiên, broker chỉ nên nhận request async khi có đủ:
+Async operations are useful when provision, update, or deprovision may take a long time. However, a broker should accept async requests only when it has:
 
-- Operation store bền vững.
-- Worker hoặc cơ chế thực thi nền.
-- Queue/outbox hoặc cách giao việc không mất.
-- Idempotency cho request và backend side effect.
-- Endpoint last_operation.
-- Retry, backoff và reconciliation.
-- Monitoring operation age và trạng thái stuck.
+- A durable operation store.
+- A worker or background execution mechanism.
+- A queue/outbox or lossless work handoff.
+- Idempotency for requests and backend side effects.
+- A `last_operation` endpoint.
+- Retries, backoff, and reconciliation.
+- Monitoring for operation age and stuck states.
 
-Trong OSB API, platform có thể gửi accepts_incomplete=true để cho biết nó chấp nhận xử lý bất đồng bộ. Broker không được giả định mọi platform hoặc mọi request đều chấp nhận async.
+In the OSB API, platforms can send `accepts_incomplete=true` to indicate they accept asynchronous execution. The broker must not assume every platform or request accepts async.
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -391,248 +391,248 @@ sequenceDiagram
     B-->>P: succeeded / in progress / failed
 ~~~
 
-Nếu platform không chấp nhận incomplete operation và broker không thể hoàn tất đồng bộ, broker phải trả response theo quy tắc OSB API, thường là 422 Unprocessable Entity với lỗi AsyncRequired. Không tự ý trả 202 nếu request không cho phép.
+If the platform does not accept incomplete operations and the broker cannot finish synchronously, the broker must return the response mandated by the OSB API rules, typically `422 Unprocessable Entity` with the `AsyncRequired` error. Never return `202` when the request does not permit it.
 
-### 6.1. Không bật async chỉ bằng catalog flag
+### 6.1. Do Not Enable Async via Catalog Flag Alone
 
-Async là hành vi runtime, không chỉ là metadata. Nếu worker không chạy hoặc queue không bền vững, catalog và endpoint có thể tuyên bố một khả năng không tồn tại.
+Async is runtime behavior, not mere metadata. If workers are not running or queues are not durable, the catalog and endpoints end up claiming a capability that does not exist.
 
-Test phải xác minh operation được ghi trước response 202, worker có thể tiếp tục sau restart và last_operation trả đúng trạng thái.
+Tests must verify that the operation is persisted before returning `202`, workers can resume after restarts, and `last_operation` returns accurate states.
 
-## 7. Bật binding và các kiểu binding tùy chọn
+## 7. Enabling Binding and Optional Binding Types
 
-Service có thể bindable nhưng từng kiểu binding vẫn phụ thuộc platform và provider. Hãy xác định rõ broker đang cấp credentials thông thường, route service, syslog drain hay volume mount.
+A service may be bindable, yet individual binding types still depend on the platform and provider. Clarify whether the broker issues regular credentials, route services, syslog drains, or volume mounts.
 
-### 7.1. Binding credentials thông thường
+### 7.1. Regular Credential Bindings
 
-Để bật binding, broker cần:
+To enable binding, the broker needs:
 
-- Handler bind và unbind.
-- Identity riêng cho binding.
-- Cấp credential theo consumer hoặc binding.
-- Lưu binding metadata an toàn.
-- Revoke quyền khi unbind.
-- Idempotency và recovery nếu provider timeout.
+- Bind and unbind handlers.
+- Distinct identities for bindings.
+- Per-consumer or per-binding credential issuance.
+- Secure storage of binding metadata.
+- Permission revocation on unbind.
+- Idempotency and recovery if the provider times out.
 
-Nếu backend chỉ có một shared credential và không thể revoke riêng từng consumer, cần đánh giá kỹ rủi ro trước khi công bố bindable.
+If the backend only has a single shared credential and cannot revoke per consumer, carefully evaluate the risk before advertising `bindable`.
 
-### 7.2. Route forwarding, syslog drain và volume mount
+### 7.2. Route Forwarding, Syslog Drain, and Volume Mount
 
-Các kiểu binding đặc thù cần platform capability và provider integration tương ứng. Chỉ thêm giá trị vào requires khi broker thật sự yêu cầu platform hỗ trợ kiểu đó.
+Specialized binding types require matching platform capabilities and provider integrations. Add values to `requires` only when the broker genuinely requires the platform to support that type.
 
-Ví dụ route forwarding cần lifecycle cho route registration; volume mount cần cơ chế an toàn để cung cấp volume/mount data; syslog drain cần endpoint và quy trình nhận log phù hợp. Các yêu cầu này khác nhau theo platform và phiên bản tích hợp.
+For instance, route forwarding requires a lifecycle for route registration; volume mount requires a secure mechanism to supply volume/mount data; syslog drain requires an appropriate log ingestion endpoint and process. These requirements vary by platform and integration version.
 
-Không suy ra platform hỗ trợ chỉ vì OSB API có tên requirement đó. Chạy integration test trên đúng Cloud Foundry foundation hoặc Kubernetes controller/adapter mà hệ thống sử dụng.
+Do not infer platform support merely because the OSB API defines that requirement name. Run integration tests on the exact Cloud Foundry foundation or Kubernetes controller/adapter your system uses.
 
-## 8. Tính năng update, retrieval và context updates
+## 8. Update, Retrieval, and Context Update Features
 
-### 8.1. Plan update
+### 8.1. Plan Updates
 
-Nếu service công bố plan updateable, broker cần hỗ trợ kiểm tra:
+If a service advertises plan updates (`plan_updateable`), the broker must handle checks for:
 
-- Plan nguồn và plan đích.
-- Parameters update có hợp lệ không.
-- Quota và entitlement của tenant.
-- Provider có hỗ trợ chuyển plan không.
-- Có cần migration hoặc restart resource không.
-- Operation có cần async không.
-- Có thể rollback/compensate nếu provider update một phần không.
+- Source plan and target plan.
+- Whether update parameters are valid.
+- Tenant quotas and entitlements.
+- Whether the provider supports plan transitions.
+- Whether resource migration or restart is needed.
+- Whether the operation must be async.
+- Whether partial provider updates can be rolled back/compensated.
 
-Không đổi plan_updateable thành true chỉ để làm plan mới xuất hiện. Catalog phải phản ánh khả năng update đã được kiểm thử.
+Do not set `plan_updateable` to `true` just to make a new plan appear. The catalog must reflect tested update capabilities.
 
-### 8.2. Instance và binding retrieval
+### 8.2. Instance and Binding Retrieval
 
-Các capability retrieval chỉ nên được công bố khi broker lưu đủ dữ liệu và có thể trả kết quả an toàn. Cần bảo đảm:
+Retrieval capabilities should be advertised only when the broker persists enough data and can return results safely. Ensure:
 
-- External ID và owner mapping còn tồn tại.
-- Credentials không bị trả cho caller không có quyền.
-- Response nhất quán với dữ liệu đã lưu.
-- Secret được mã hóa hoặc tham chiếu qua secret manager.
-- Việc retrieval không tạo side effect.
+- External ID and owner mappings still exist.
+- Credentials are never returned to unauthorized callers.
+- Responses are consistent with persisted data.
+- Secrets are encrypted or referenced via a secret manager.
+- Retrieval produces no side effects.
 
-Nếu broker không hỗ trợ retrieval, không tạo endpoint giả trả dữ liệu không đầy đủ chỉ để platform thấy request thành công.
+If the broker does not support retrieval, do not build a dummy endpoint returning incomplete data just so the platform sees a successful request.
 
-### 8.3. Context updates
+### 8.3. Context Updates
 
-Context có thể mang thông tin platform, organization, space hoặc consumer theo OSB API. Chỉ cho phép cập nhật context khi broker có quy tắc xác minh và migration dữ liệu rõ ràng.
+Context can carry platform, organization, space, or consumer metadata per the OSB API. Allow context updates only when the broker has clear validation and data migration rules.
 
-Không coi context mới là bằng chứng caller có quyền đổi owner. Các trường ownership quan trọng cần được kiểm tra theo identity đã xác thực và policy của broker.
+Never treat a new context as proof that the caller is authorized to change owners. Critical ownership fields must be verified against authenticated identity and broker policy.
 
-## 9. Rollout feature flags nhất quán giữa các replica
+## 9. Rolling Out Feature Flags Consistently Across Replicas
 
-Trong deployment nhiều pod, catalog và runtime behavior phải nhất quán. Nếu một replica quảng bá binding nhưng replica khác từ chối bind, platform sẽ gặp lỗi ngẫu nhiên tùy request được route tới đâu.
+In a multi-pod deployment, catalog and runtime behavior must be consistent. If one replica advertises binding while another rejects bind requests, the platform will suffer intermittent errors depending on which replica receives the request.
 
-Các nguyên tắc:
+Principles:
 
-- Lưu cấu hình capability ở nguồn tập trung hoặc phát hành cùng một version.
-- Validate config khi startup.
-- Tạo capability snapshot immutable cho mỗi release/profile.
-- Đồng bộ catalog cache giữa các replica.
-- Không bật feature trên một pod trước khi dependency đã sẵn sàng trên toàn deployment.
-- Có rollout stage và rollback plan.
-- Ghi version cấu hình/capability trong log và operation metadata.
+- Store capability configuration in a centralized source or release it together with one version.
+- Validate configuration at startup.
+- Create an immutable capability snapshot per release/profile.
+- Synchronize catalog caches across replicas.
+- Never enable a feature on one pod before dependencies are ready across the whole deployment.
+- Maintain rollout stages and a rollback plan.
+- Log configuration/capability versions in logs and operation metadata.
 
-### 9.1. Catalog revision
+### 9.1. Catalog Revision
 
-Có thể quản lý một catalog revision hoặc deployment configuration version nội bộ để xác định catalog nào đang được công bố.
+Manage an internal catalog revision or deployment configuration version to identify which catalog is currently published.
 
-Khi rollout:
+During rollout:
 
-1. Deploy code có handler và dependency nhưng feature vẫn tắt.
-2. Kiểm thử nội bộ trên staging.
-3. Bật feature trên một môi trường/tenant canary nếu mô hình cho phép.
-4. Xác nhận tất cả replica trả cùng catalog.
-5. Chạy contract và lifecycle tests.
-6. Mở rộng phạm vi.
-7. Theo dõi lỗi và rollback nếu cần.
+1. Deploy code with handlers and dependencies while the feature remains off.
+2. Test internally in staging.
+3. Enable the feature in a canary environment/tenant if the model permits.
+4. Confirm every replica returns the identical catalog.
+5. Run contract and lifecycle tests.
+6. Expand rollout scope.
+7. Monitor errors and roll back if needed.
 
-Không dùng random feature state theo request hoặc theo pod.
+Never randomize feature state per request or per pod.
 
-### 9.2. Giữ snapshot capability cho instance đang tồn tại
+### 9.2. Retaining Capability Snapshots for Existing Instances
 
-Một instance được tạo khi feature version A đang bật có thể cần được quản lý sau khi deployment chuyển sang version B.
+An instance created while feature version A was enabled may need management after the deployment moves to version B.
 
-Lưu các thông tin cần thiết:
+Store required details:
 
-- Service ID và plan ID tại thời điểm provision.
+- Service ID and plan ID at provision time.
 - Catalog/schema revision.
 - Feature/capability profile version.
-- Operation type và parameters đã chuẩn hóa.
-- Provider resource ID và binding identity.
+- Operation type and normalized parameters.
+- Provider resource ID and binding identity.
 
-Khi feature bị tắt cho instance mới, broker vẫn phải có đường xử lý deprovision, unbind và reconciliation cho instance cũ. Không xóa handler hoặc metadata cần để thu hồi tài nguyên hiện hữu.
+When a feature is turned off for new instances, the broker must still keep paths to handle deprovision, unbind, and reconciliation for old instances. Never delete handlers or metadata needed to reclaim existing resources.
 
-## 10. Tương thích ngược khi thay đổi capability
+## 10. Backward Compatibility When Capabilities Change
 
-Capability là một phần của hợp đồng với platform và consumer. Thay đổi cách quảng bá có thể ảnh hưởng đến catalog cache, marketplace và instance đang hoạt động.
+Capabilities are part of the contract with platforms and consumers. Changing what is advertised can affect catalog caches, marketplaces, and active instances.
 
-### 10.1. Thêm feature
+### 10.1. Adding a Feature
 
-Khi thêm tính năng:
+When adding a feature:
 
-1. Kiểm tra OSB API version hỗ trợ field/behavior.
-2. Deploy handler và backend integration.
-3. Bổ sung schema và metadata.
-4. Kiểm thử platform capability.
-5. Bật feature flag.
-6. Công bố catalog mới.
-7. Theo dõi request và operation.
+1. Verify the OSB API version supports the field/behavior.
+2. Deploy handlers and backend integration.
+3. Add schemas and metadata.
+4. Test platform capability.
+5. Enable the feature flag.
+6. Publish the updated catalog.
+7. Monitor requests and operations.
 
-Nếu feature cần thay đổi schema, hãy giữ default tương thích với request cũ.
+If the feature requires schema changes, keep defaults compatible with older requests.
 
-### 10.2. Tắt feature
+### 10.2. Disabling a Feature
 
-Tắt feature mới không đồng nghĩa được bỏ khả năng quản lý tài nguyên đã tạo bằng feature đó.
+Disabling a feature for new usage does not mean dropping support for managing resources already created with that feature.
 
-Ví dụ khi ngừng cho phép binding mới:
+For example, when disabling new bindings:
 
-- Không nhận binding mới nếu policy đã tắt.
-- Vẫn phải unbind binding hiện hữu.
-- Vẫn phải revoke credentials cũ.
-- Vẫn phải cho phép deprovision instance.
-- Giữ metadata để biết binding được tạo theo contract nào.
+- Reject new bindings if policy turns them off.
+- Still support unbinding existing bindings.
+- Still revoke old credentials.
+- Still allow deprovisioning the instance.
+- Keep metadata showing which contract created the binding.
 
-### 10.3. Loại bỏ plan hoặc metadata
+### 10.3. Removing Plans or Metadata
 
-Không xóa plan đang có instance hoạt động chỉ vì không muốn bán plan đó nữa. Có thể ngừng cấp quyền tạo mới hoặc đánh dấu plan không còn được cung cấp theo cơ chế platform hỗ trợ, trong khi vẫn giữ khả năng quản lý instance cũ.
+Do not delete a plan with active instances simply because you no longer want to sell it. You can stop granting access to new provisions or mark the plan unavailable using platform-supported mechanisms while preserving management of old instances.
 
-Service ID và plan ID cần ổn định. Thay ID có thể khiến platform không nhận diện được offering/plan cũ và gây khó khăn cho lifecycle.
+Service IDs and plan IDs must stay stable. Changing IDs can leave the platform unable to recognize old offerings/plans and break lifecycle management.
 
-## 11. Feature flags và entitlement không thay thế security
+## 11. Feature Flags and Entitlements Do Not Replace Security
 
-Feature flag quyết định code path nào được triển khai hoặc công bố. Entitlement quyết định tenant có được dùng feature/plan hay không. Authorization quyết định caller có quyền thực hiện hành động cụ thể hay không.
+Feature flags decide which code paths are enabled or advertised. Entitlements decide whether a tenant may use a feature/plan. Authorization decides whether a caller has permission to perform a specific action.
 
-Ví dụ:
+For example:
 
-- binding=true: broker có implementation binding.
-- Tenant A được phép dùng plan premium: entitlement.
-- Platform caller có quyền bind instance X: authorization.
-- Platform profile hỗ trợ route_forwarding: capability.
+- `binding=true`: the broker implements binding.
+- Tenant A is allowed to use the premium plan: entitlement.
+- Platform caller is authorized to bind instance X: authorization.
+- Platform profile supports `route_forwarding`: capability.
 
-Cả bốn điều kiện có thể cần đồng thời đúng. Không dùng feature flag để thay thế kiểm tra ownership hoặc role.
+All four conditions may need to hold simultaneously. Never use a feature flag to replace ownership or role checks.
 
-Khi feature bị tắt, request trực tiếp vẫn phải bị từ chối an toàn. Không dựa vào việc platform sẽ không gửi request vì catalog đã ẩn tính năng.
+When a feature is off, direct requests must still be rejected safely. Never rely on the platform refraining from sending requests simply because the catalog hid the feature.
 
-## 12. Kiểm thử capability và feature rollout
+## 12. Testing Capabilities and Feature Rollouts
 
-Một bộ test tốt cần xác minh catalog và runtime cùng phản ánh một capability profile.
+A solid test suite verifies that the catalog and runtime reflect the same capability profile.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Broker hỗ trợ binding và provider revoke được | Catalog bindable đúng; bind/unbind hoạt động |
-| Broker tắt binding | Catalog không quảng bá bindable; request bind trực tiếp bị từ chối |
-| Platform không hỗ trợ requirement | Service có requirement không được đưa vào phạm vi platform đó |
-| Async worker đầy đủ và platform chấp nhận incomplete | Broker trả 202 và last_operation theo dõi được |
-| Async bị tắt hoặc thiếu worker | Không quảng bá/nhận async như thể đã hỗ trợ |
-| Plan update bật | Catalog khai báo đúng; update validation và provider transition chạy |
-| Plan update tắt | Không cho phép chuyển plan mới; vẫn quản lý instance cũ |
-| Replica có config khác nhau | Test phát hiện catalog mismatch trước rollout |
-| Feature flag thay đổi khi operation đang chạy | Operation cũ hoàn tất theo snapshot/policy đã lưu |
-| Tenant không có entitlement | Không được sử dụng feature dù catalog chung có capability |
-| Caller không sở hữu instance | Request bị từ chối trước provider side effect |
-| OSB version ngoài range | Request bị từ chối theo protocol contract |
+| Broker supports binding and provider can revoke | Catalog `bindable` is accurate; bind/unbind work |
+| Broker disables binding | Catalog does not advertise `bindable`; direct bind requests are rejected |
+| Platform does not support requirement | Services with that requirement are excluded from that platform's scope |
+| Async worker is ready and platform accepts incomplete | Broker returns 202 and `last_operation` can be tracked |
+| Async is disabled or worker is missing | Async is not advertised/accepted as if supported |
+| Plan update enabled | Catalog declares it accurately; update validation and provider transition run |
+| Plan update disabled | Plan changes are blocked; old instances remain managed |
+| Replicas have mismatched config | Tests catch catalog mismatch before rollout |
+| Feature flag changes mid-operation | In-flight operations finish under stored snapshot/policy |
+| Tenant lacks entitlement | Cannot use feature even though shared catalog advertises capability |
+| Caller does not own instance | Request is rejected before provider side effects |
+| OSB version out of range | Request is rejected per protocol contract |
 
-### 12.1. Test catalog theo profile
+### 12.1. Profile-Based Catalog Tests
 
-Với mỗi profile:
+For each profile:
 
-- Gọi catalog.
-- Kiểm tra service/plan ID ổn định.
-- Kiểm tra bindable, plan_updateable, requires và schema.
-- Xác minh feature bị tắt không xuất hiện như capability được hỗ trợ.
-- So sánh catalog từ nhiều replica.
-- Kiểm tra OSB API version negotiation.
+- Fetch the catalog.
+- Verify stable service/plan IDs.
+- Verify `bindable`, `plan_updateable`, `requires`, and schemas.
+- Verify disabled features do not appear as supported capabilities.
+- Compare catalogs across multiple replicas.
+- Test OSB API version negotiation.
 
-### 12.2. Test runtime behavior
+### 12.2. Runtime Behavior Tests
 
-Không dừng ở việc so sánh JSON catalog. Hãy gửi request thực:
+Do not stop at comparing catalog JSON. Send real requests:
 
-- Bind khi bindable true.
-- Bind khi bindable false.
-- Update khi plan_updateable true và false.
-- Provision async có và không có accepts_incomplete=true.
-- Retrieval khi capability bật/tắt.
-- Deprovision instance được tạo từ catalog revision cũ.
-- Unbind binding được tạo trước khi feature bị tắt.
+- Bind when `bindable` is true.
+- Bind when `bindable` is false.
+- Update when `plan_updateable` is true and false.
+- Provision async with and without `accepts_incomplete=true`.
+- Retrieval when capability is enabled/disabled.
+- Deprovision an instance created under an old catalog revision.
+- Unbind a binding created before the feature was disabled.
 
-Kiểm tra database state, operation record, backend side effect và error response.
+Verify database state, operation records, backend side effects, and error responses.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-- **Bật feature theo suy đoán platform:** catalog quảng bá khả năng mà controller không hỗ trợ.
-- **Chỉ bật flag trong broker:** provider chưa có API hoặc chưa có quyền thực thi.
-- **Quảng bá bindable khi không thể revoke:** tạo credentials không có vòng đời an toàn.
-- **Quảng bá async khi thiếu worker/outbox:** operation có thể bị mất hoặc mắc kẹt.
-- **Công bố plan_updateable nhưng update chưa idempotent:** retry có thể thay đổi resource nhiều lần.
-- **Dùng User-Agent để xác định capability:** header không phải bằng chứng đáng tin cậy.
-- **Để mỗi replica có config riêng:** catalog và runtime không nhất quán.
-- **Tắt handler cùng lúc với feature mới:** instance cũ không thể unbind/deprovision.
-- **Đổi service/plan ID khi rollout:** phá mapping của instance hiện hữu.
-- **Dùng catalog làm lớp authorization duy nhất:** request trực tiếp vẫn có thể gọi endpoint.
-- **Cho tenant tự bật capability:** vượt qua policy platform và broker.
-- **Không version hóa schema/capability:** operation cũ bị diễn giải bằng quy tắc mới.
+- **Enabling features by guessing platform support:** catalog advertises capabilities the controller does not support.
+- **Flipping a flag in the broker alone:** provider lacks the API or permissions to execute.
+- **Advertising `bindable` when revocation is impossible:** creates credentials without a safe lifecycle.
+- **Advertising async without workers/outbox:** operations can be lost or get stuck.
+- **Advertising `plan_updateable` when updates are not idempotent:** retries can mutate resources repeatedly.
+- **Using User-Agent to infer capabilities:** header is not reliable proof.
+- **Giving each replica independent config:** catalog and runtime become inconsistent.
+- **Deleting handlers alongside disabling new features:** old instances cannot unbind/deprovision.
+- **Changing service/plan IDs during rollout:** breaks mappings for existing instances.
+- **Using the catalog as the only authorization layer:** direct requests can still hit endpoints.
+- **Letting tenants self-enable capabilities:** bypasses platform and broker policies.
+- **Not versioning schemas/capabilities:** old operations are interpreted under new rules.
 
-## 14. Quy trình giới thiệu một tính năng tùy chọn
+## 14. Workflow for Introducing an Optional Feature
 
-Khi muốn thêm một feature vào Spring Cloud Service Broker, hãy thực hiện:
+When adding a feature to Spring Cloud Service Broker, follow these steps:
 
-1. Mô tả hành vi và lý do cần feature.
-2. Xác định OSB API version và catalog field liên quan.
-3. Kiểm tra platform đích có hỗ trợ behavior đó.
-4. Kiểm tra provider API, quota và khả năng thu hồi.
-5. Xác định handler, state transition, persistence và idempotency.
-6. Định nghĩa capability model và feature flag theo đúng scope.
-7. Bổ sung schema/metadata và catalog builder.
-8. Thêm server-side validation và authorization.
-9. Viết contract, integration, failure và rollback tests.
-10. Deploy code ở trạng thái feature tắt.
-11. Bật canary và xác nhận catalog giống nhau trên các replica.
-12. Mở rộng rollout và theo dõi metrics.
-13. Lưu capability/schema revision cho instance và operation.
-14. Giữ đường lifecycle cho resource cũ nếu sau này tắt feature.
+1. Describe the behavior and why the feature is needed.
+2. Identify the relevant OSB API version and catalog fields.
+3. Verify the target platform supports that behavior.
+4. Check provider APIs, quotas, and revocation capabilities.
+5. Design handlers, state transitions, persistence, and idempotency.
+6. Define the capability model and feature flag at the right scope.
+7. Add schemas/metadata and update the catalog builder.
+8. Add server-side validation and authorization.
+9. Write contract, integration, failure, and rollback tests.
+10. Deploy code with the feature turned off.
+11. Enable on canary and confirm identical catalogs across replicas.
+12. Expand rollout and monitor metrics.
+13. Store capability/schema revisions for instances and operations.
+14. Preserve lifecycle paths for existing resources if the feature is later disabled.
 
-## Kết luận
+## Conclusion
 
-Tính năng tùy chọn chỉ nên được công bố khi platform, OSB API version, broker implementation, provider và quy trình vận hành đều hỗ trợ. Capability matrix giúp xác định giới hạn thật; catalog cho platform biết service có bindable, plan updateable hoặc yêu cầu binding nào; feature flags điều khiển rollout nội bộ; entitlement và authorization quyết định ai được sử dụng.
+Optional features should only be advertised when the platform, OSB API version, broker implementation, provider, and operational processes all support them. A capability matrix defines real boundaries; the catalog tells the platform whether a service is bindable, plan-updateable, or has binding requirements; feature flags control internal rollout; and entitlements and authorization decide who can use them.
 
-Trong Spring Cloud Service Broker, hãy kết hợp capability profile đã xác thực, catalog builder, server-side validation và cấu hình đồng nhất giữa các replica. Khi thêm hoặc tắt tính năng, giữ service/plan identity và metadata cần thiết cho instance cũ, đồng thời bảo đảm unbind, deprovision và reconciliation vẫn hoạt động. Cách làm này giúp broker công bố đúng năng lực, tránh hứa quá khả năng và nâng cấp từng bước mà không làm hỏng các service instance đang được sử dụng.
+In Spring Cloud Service Broker, combine verified capability profiles, catalog builders, server-side validation, and uniform configuration across replicas. When adding or disabling features, keep service/plan identities and metadata needed by old instances, while ensuring unbind, deprovision, and reconciliation keep working. This approach lets the broker advertise accurate capabilities, avoid overpromising, and upgrade incrementally without disrupting active service instances.

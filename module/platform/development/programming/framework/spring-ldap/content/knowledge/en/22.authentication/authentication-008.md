@@ -1,29 +1,29 @@
-# Phân biệt authentication với authorization trong Spring LDAP
+# Distinguishing Authentication from Authorization in Spring LDAP
 
-Một người dùng nhập đúng mật khẩu LDAP chưa chắc được phép xem báo cáo lương, quản lý tài khoản hoặc truy cập dữ liệu của người khác. Hai quyết định đó thuộc về hai lớp bảo mật khác nhau:
+A user who enters a valid LDAP password is not necessarily allowed to view salary reports, manage accounts, or access someone else's data. Those two decisions belong to two separate security layers:
 
-- **Authentication (xác thực):** xác định người truy cập là ai và có chứng minh được danh tính đó hay không.
-- **Authorization (phân quyền/ủy quyền truy cập):** quyết định danh tính đã xác thực được thực hiện hành động nào trên tài nguyên cụ thể.
+- **Authentication:** determines who the caller is and whether they can prove that identity.
+- **Authorization:** decides which actions an authenticated identity is permitted to perform on specific resources.
 
-Trong ứng dụng dùng **Spring LDAP**, xác thực thường dựa vào **LDAP bind**; thông tin về nhóm hoặc thuộc tính của directory có thể hỗ trợ phân quyền. Tuy nhiên, Spring LDAP là thư viện truy cập dịch vụ thư mục: nó không tự cấp quyền API, tạo session hoặc đưa role vào Spring Security chỉ vì LDAP bind thành công.
+In applications using **Spring LDAP**, authentication usually relies on **LDAP bind**; directory group membership or attributes can help inform authorization. However, Spring LDAP is a directory-access library: it does not automatically grant API permissions, create sessions, or populate Spring Security roles simply because an LDAP bind succeeded.
 
-Bài học thuộc chương **Authentication** của module **SPRING_LDAP**. Nội dung tập trung vào ranh giới giữa xác thực bằng `ContextSource`/`LdapTemplate`, truy vấn nhóm và quyền của LDAP server, sau đó liên hệ cách Spring Security bảo vệ ứng dụng.
+This lesson belongs to the **Authentication** chapter of the **SPRING_LDAP** module. It focuses on the boundary between authenticating with `ContextSource`/`LdapTemplate`, querying LDAP groups and server permissions, and how Spring Security protects the application.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa authentication và authorization qua ví dụ đăng nhập thực tế.
-2. Phân biệt **LDAP bind** với **LDAP Access Control List (ACL)** và quyền truy cập chức năng của ứng dụng.
-3. Hiểu vì sao search bằng tài khoản dịch vụ không chứng minh người dùng cuối có quyền tương ứng.
-4. Mô tả luồng tìm DN → user bind → đọc nhóm/quyền → kiểm tra truy cập tài nguyên.
-5. Sử dụng `LdapTemplate.authenticate(...)` cho việc kiểm tra mật khẩu và `LdapTemplate.search(...)` để tra cứu dữ liệu liên quan đến phân quyền.
-6. Nhận diện lỗi **privilege escalation**, **IDOR**, thông tin nhóm giả mạo, mật khẩu rỗng và phân quyền bị lỗi thời.
-7. Thiết kế kiểm thử để chứng minh cả “chưa xác thực” lẫn “đã xác thực nhưng thiếu quyền” đều bị chặn đúng cách.
+1. Explain the difference between authentication and authorization through a practical login example.
+2. Distinguish **LDAP bind** from **LDAP Access Control Lists (ACLs)** and application-level feature permissions.
+3. Understand why searching with a service account does not prove the end user holds the corresponding privileges.
+4. Describe the flow: find DN → user bind → read groups/permissions → check resource access.
+5. Use `LdapTemplate.authenticate(...)` for password verification and `LdapTemplate.search(...)` to look up authorization-related data.
+6. Recognize **privilege escalation**, **IDOR**, spoofed group claims, empty passwords, and stale permissions.
+7. Design tests proving that both "unauthenticated" and "authenticated but unauthorized" requests are blocked properly.
 
-## 2. Authentication trả lời “bạn là ai?”
+## 2. Authentication Answers "Who Are You?"
 
-Trong hệ thống LDAP, một người dùng thường có entry dạng:
+In an LDAP system, a user typically has an entry like:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -34,104 +34,104 @@ sn: Tran
 mail: lan@example.org
 ~~~
 
-Giả sử Lan đăng nhập vào ứng dụng bằng `uid=lan` và mật khẩu. Một luồng xác thực điển hình là:
+Suppose Lan logs into the application with `uid=lan` and a password. A typical authentication flow is:
 
-1. Backend nhận username và mật khẩu qua **HTTPS**.
-2. Dùng tài khoản dịch vụ LDAP có quyền search để tìm DN thực của entry `uid=lan`.
-3. Từ chối kết quả không tìm thấy hoặc định danh mơ hồ (nhiều entry cùng tên).
-4. Thử **user bind** tới LDAP bằng DN đã tìm và mật khẩu người dùng cung cấp, trên kết nối có TLS được xác minh.
-5. Nếu máy chủ chấp nhận bind theo chính sách của nó, coi bước **xác thực credential LDAP** là thành công.
-6. Tầng bảo mật ứng dụng tạo `Authentication`/principal và cơ chế duy trì phiên thích hợp sau khi kiểm tra thêm các điều kiện cần thiết.
+1. The backend receives the username and password over **HTTPS**.
+2. Uses an LDAP service account with search privileges to find the actual DN of `uid=lan`.
+3. Rejects not-found or ambiguous-identity results (multiple entries sharing the same name).
+4. Attempts a **user bind** to LDAP using the found DN and the user-supplied password, over a verified TLS connection.
+5. If the server accepts the bind under its policies, considers **LDAP credential authentication** successful.
+6. The application's security layer creates the `Authentication`/principal and an appropriate session mechanism after checking any additional required conditions.
 
-**LDAP bind thành công không đồng nghĩa với người dùng được phép gọi mọi API.** Nó chứng minh server chấp nhận thông tin xác thực cho danh tính đã bind. Backend vẫn phải thực hiện các bước còn lại để tạo phiên được quản lý và ra quyết định truy cập.
+**A successful LDAP bind does not mean the user is allowed to call every API.** It proves the server accepted the credentials for the bound identity. The backend must still perform the remaining steps to establish a managed session and make access decisions.
 
-### 2.1. Authentication có thể dựa vào gì?
+### 2.1. What Can Authentication Rely On?
 
-| Bằng chứng | Ví dụ | Vai trò |
+| Evidence | Example | Role |
 |---|---|---|
-| Mật khẩu | User bind bằng DN và password | Xác minh thông tin xác thực LDAP |
-| Chứng chỉ hoặc Kerberos | LDAP SASL hoặc cơ chế tích hợp riêng | Phương thức xác thực khác simple bind |
-| Phiên đăng nhập hợp lệ | Cookie phiên đã được backend cấp và xác minh | Duy trì danh tính giữa các HTTP request |
-| Access token hợp lệ | JWT được kiểm tra chữ ký, issuer, audience, expiry | Xác thực danh tính/ủy quyền dựa trên token theo thiết kế ứng dụng |
+| Password | User bind with DN and password | Verifies LDAP credentials |
+| Certificate or Kerberos | LDAP SASL or dedicated integration mechanism | Authentication method other than simple bind |
+| Valid login session | Session cookie issued and verified by the backend | Maintains identity across HTTP requests |
+| Valid access token | JWT verified for signature, issuer, audience, expiry | Token-based identity/delegation per application design |
 
-Lựa chọn phương thức xác thực nào còn tùy kiến trúc. Bài học dùng **simple bind qua TLS** làm ví dụ vì đây là kịch bản phổ biến của Spring LDAP.
+Which authentication method to choose depends on architecture. This lesson uses **simple bind over TLS** as the primary example because it is the most common Spring LDAP scenario.
 
-### 2.2. Tìm thấy entry không phải đã xác thực
+### 2.2. Finding an Entry Is Not Being Authenticated
 
-Nếu tìm thấy `uid=lan` bằng `LdapTemplate.search(...)`, ứng dụng chỉ biết entry tồn tại trong phạm vi và quyền tìm kiếm. Không được chấp nhận đăng nhập chỉ vì search có kết quả; người gửi request vẫn chưa chứng minh biết mật khẩu của Lan.
+If `uid=lan` is found using `LdapTemplate.search(...)`, the application only knows the entry exists within the search scope and permissions. Never allow login merely because a search returned a match; the caller has not yet proved they know Lan's password.
 
-Tương tự, bind thành công bằng `cn=svc-ldap-reader,ou=system,dc=example,dc=org` chỉ xác thực **tài khoản dịch vụ của backend**. Đó không phải phiên user bind của Lan.
+Similarly, binding successfully with `cn=svc-ldap-reader,ou=system,dc=example,dc=org` only authenticates the **backend's service account**. It is not Lan's user bind session.
 
-## 3. Authorization trả lời “bạn được làm gì?”
+## 3. Authorization Answers "What Are You Allowed to Do?"
 
-Sau khi ứng dụng đã xác thực Lan, các câu hỏi tiếp theo có thể là:
+Once the application has authenticated Lan, the next questions may be:
 
-- Lan có được phép mở trang báo cáo nhân sự không?
-- Lan có được xem **hồ sơ của chính mình** nhưng bị từ chối xem hồ sơ người khác không?
-- Lan có thuộc nhóm được quản lý tài khoản hay không?
-- Lan có được sửa entry LDAP ở nhánh `ou=people` hay chỉ đọc?
+- Is Lan allowed to open the HR reports page?
+- Is Lan allowed to view **her own profile** while being denied access to other employees' profiles?
+- Does Lan belong to a group authorized to manage accounts?
+- Is Lan allowed to modify LDAP entries in `ou=people`, or only read?
 
-Các câu hỏi này không thể trả lời chỉ từ kết quả **bind = success**.
+These questions cannot be answered solely from **bind = success**.
 
-Authorization thường sử dụng một hoặc nhiều dữ kiện:
+Authorization typically relies on one or more facts:
 
-| Dữ kiện | Cách dùng | Giới hạn |
+| Fact | Usage | Limitations |
 |---|---|---|
-| Nhóm LDAP | Map `cn=report-readers,...` thành quyền `REPORT_READ` | Schema nhóm và cách suy ra membership tùy server |
-| Thuộc tính tài khoản | `department`, `employeeType`, trạng thái | Thuộc tính có thể thay đổi, thiếu hoặc không đủ để quyết định |
-| Vai trò ứng dụng | `ROLE_ADMIN`, `ROLE_STAFF` | Phải map từ nguồn đáng tin cậy và cập nhật theo chính sách |
-| Chủ sở hữu tài nguyên | User A chỉ xem tài nguyên thuộc User A | Không thể xác định chỉ từ nhóm LDAP |
-| Chính sách nghiệp vụ | Người phê duyệt chỉ xử lý hồ sơ thuộc phòng ban | Cần thông tin và kiểm tra ở tầng service/domain |
+| LDAP groups | Map `cn=report-readers,...` to authority `REPORT_READ` | Group schema and membership resolution vary by server |
+| Account attributes | `department`, `employeeType`, status | Attributes can change, be missing, or be insufficient alone |
+| Application roles | `ROLE_ADMIN`, `ROLE_STAFF` | Must be mapped from trusted sources and updated per policy |
+| Resource ownership | User A can only view resources owned by User A | Cannot be determined from LDAP groups alone |
+| Business policies | Approvers only handle records in their own department | Requires domain data and checks in the service/domain layer |
 
-Ví dụ: Lan bind thành công nhưng không thuộc nhóm `report-readers`. Hệ thống nên xác nhận Lan đã đăng nhập, đồng thời **từ chối thao tác đọc báo cáo**. Đây là kết quả hoàn toàn bình thường: authentication thành công, authorization thất bại.
+For example: Lan binds successfully, yet does not belong to `report-readers`. The system should recognize Lan as logged in while **denying the report-reading operation**. This is completely normal: authentication succeeded, authorization failed.
 
-## 4. So sánh hai khái niệm
+## 4. Comparing the Two Concepts
 
-| Tiêu chí | Authentication | Authorization |
+| Criterion | Authentication | Authorization |
 |---|---|---|
-| Câu hỏi | Người dùng là ai? | Danh tính này có quyền làm việc được yêu cầu không? |
-| Dữ liệu thường dùng | Credential, danh tính LDAP, session/token | Nhóm, role, ACL, quyền tài nguyên, policy |
-| Ví dụ Spring LDAP | `LdapTemplate.authenticate(...)` | `LdapTemplate.search(...)` để tra nhóm hoặc thuộc tính |
-| Ví dụ Spring Security | `AuthenticationManager`, authentication provider | `authorizeHttpRequests`, `@PreAuthorize`, kiểm tra quyền ở tầng service |
-| Kết quả | Đã/không được xác thực | Được phép/bị từ chối hành động cụ thể |
-| Thời điểm | Đăng nhập hoặc xác minh credential/request | Mỗi lần truy cập tài nguyên cần bảo vệ |
-| Phụ thuộc vào | Cách xác minh credential | Chính sách cho danh tính và tài nguyên đang xét |
-| Sai lầm điển hình | Tìm thấy entry rồi cho đăng nhập | Bind thành công rồi cho phép tất cả thao tác |
+| Question | Who is the user? | Does this identity have permission for the requested action? |
+| Typical data used | Credentials, LDAP identity, session/token | Groups, roles, ACLs, resource permissions, policies |
+| Spring LDAP example | `LdapTemplate.authenticate(...)` | `LdapTemplate.search(...)` to look up groups or attributes |
+| Spring Security example | `AuthenticationManager`, authentication provider | `authorizeHttpRequests`, `@PreAuthorize`, service-layer permission checks |
+| Outcome | Authenticated / unauthenticated | Allowed / denied a specific action |
+| Timing | At login or per-request credential verification | Every time a protected resource is accessed |
+| Depends on | How credentials are verified | Policies for the identity and target resource |
+| Classic mistake | Finding an entry and treating it as logged in | Binding successfully and allowing all operations |
 
-Một cách diễn đạt dễ nhớ: **authentication xác định chủ thể; authorization kiểm tra quyền của chủ thể đối với hành động và tài nguyên**. Với một request cần đăng nhập, authentication thường được kiểm tra trước authorization. Tuy nhiên, hệ thống cũng có thể có tài nguyên công khai được phép truy cập ẩn danh.
+An easy way to remember: **authentication identifies the subject; authorization checks the subject's permissions on an action and resource**. For a request requiring login, authentication is normally evaluated before authorization. However, a system may also have public resources accessible anonymously.
 
-## 5. Hai lớp authorization trong hệ thống LDAP
+## 5. Two Authorization Layers in an LDAP System
 
-Khi tích hợp Spring LDAP, cần phân biệt **quyền trên chính máy chủ LDAP** với **quyền trong ứng dụng**. Chúng bảo vệ những loại tài nguyên khác nhau.
+When integrating Spring LDAP, distinguish **permissions on the LDAP server itself** from **permissions inside the application**. They protect different types of resources.
 
-### 5.1. LDAP ACL: ai được thao tác trên directory?
+### 5.1. LDAP ACLs: Who Can Operate on the Directory?
 
-LDAP server kiểm tra quyền đối với các thao tác như:
+The LDAP server checks permissions for operations such as:
 
-- Search một vùng trong cây thư mục.
-- Đọc/so sánh thuộc tính của entry.
-- Thêm, sửa, xóa hoặc đổi tên entry.
-- Xem cấu hình quản trị hoặc truy cập vùng nhạy cảm.
+- Searching a subtree of the directory tree.
+- Reading/comparing entry attributes.
+- Adding, modifying, deleting, or renaming entries.
+- Viewing administrative settings or accessing sensitive subtrees.
 
-Quyền này dựa trên **danh tính đã bind trên kết nối** và ACL/chính sách của máy chủ. Cú pháp ACL, khả năng kế thừa và quyền cụ thể khác nhau giữa OpenLDAP, Active Directory và các implementation khác.
+These permissions depend on the **identity bound on the connection** and the server's ACLs/policies. ACL syntax, inheritance, and specific permissions differ across OpenLDAP, Active Directory, and other implementations.
 
-Ví dụ:
+Example:
 
 ~~~text
 Service DN: cn=svc-ldap-reader,ou=system,dc=example,dc=org
-Allowed:    search/read uid, cn ở ou=people
-Denied:     modify/delete entry, read userPassword
+Allowed:    search/read uid, cn under ou=people
+Denied:     modify/delete entries, read userPassword
 
 User DN:    uid=lan,ou=people,dc=example,dc=org
-Allowed:    read một số thuộc tính theo ACL
-Denied:     sửa entry của người khác
+Allowed:    read selected attributes per ACL
+Denied:     modify other users' entries
 ~~~
 
-Nếu `LdapTemplate` dùng `ContextSource` đã cấu hình tài khoản dịch vụ, server áp ACL **của tài khoản dịch vụ** đối với các thao tác qua context đó. Không được ngầm cho rằng LDAP server sẽ tự áp ACL của người dùng cuối chỉ vì ứng dụng đã xác thực họ ở một bước khác.
+If `LdapTemplate` uses a `ContextSource` configured with a service account, the server enforces **the service account's ACLs** on operations sent through that context. Never assume the LDAP server will automatically apply the end user's ACLs just because the application authenticated them in another step.
 
-### 5.2. Application authorization: ai được gọi API?
+### 5.2. Application Authorization: Who Can Call APIs?
 
-Ứng dụng Spring có thể có API:
+A Spring application might expose APIs:
 
 ~~~text
 GET    /api/me
@@ -140,71 +140,71 @@ POST   /api/users
 GET    /api/users/{userId}
 ~~~
 
-Việc LDAP cho phép tài khoản dịch vụ **search** hoặc **modify** entry không có nghĩa người dùng trên giao diện được phép gọi tương ứng `/api/users`. Ứng dụng phải đặt chính sách authorization cho endpoint và kiểm tra quyền trong lớp nghiệp vụ.
+Just because LDAP lets the service account **search** or **modify** entries does not mean a UI user is allowed to call `/api/users`. The application must define authorization policies on endpoints and enforce checks in the business layer.
 
-| Request | Authentication | Authorization ở ứng dụng |
+| Request | Authentication | Application Authorization |
 |---|---|---|
-| Chưa đăng nhập → `GET /api/reports` | Chưa có danh tính hợp lệ | Từ chối |
-| Lan đã đăng nhập, chỉ có `PROFILE_READ` → `GET /api/reports` | Thành công | Từ chối vì thiếu `REPORT_READ` |
-| Lan đã đăng nhập, có `REPORT_READ` → `GET /api/reports` | Thành công | Cho phép nếu các điều kiện khác cũng đạt |
-| Lan đã đăng nhập → `GET /api/users/<id của người khác>` | Thành công | Cần kiểm tra quyền xem tài nguyên cụ thể, không dựa vào đăng nhập đơn thuần |
-| Tài khoản dịch vụ LDAP có quyền modify | Đây là danh tính backend → LDAP | Không cấp quyền sửa dữ liệu cho người dùng web vì lý do đó |
+| Unauthenticated → `GET /api/reports` | No valid identity | Denied |
+| Lan logged in, has only `PROFILE_READ` → `GET /api/reports` | Succeeded | Denied due to missing `REPORT_READ` |
+| Lan logged in, has `REPORT_READ` → `GET /api/reports` | Succeeded | Allowed if other conditions are also met |
+| Lan logged in → `GET /api/users/<another user's id>` | Succeeded | Must check access rights for that specific resource, not login alone |
+| LDAP service account has modify rights | That is the backend → LDAP identity | Never grant data-modification rights to web users for that reason |
 
-Với HTTP, phản hồi thường là **401 Unauthorized** khi request thiếu hoặc không có xác thực hợp lệ và cần authentication, còn **403 Forbidden** khi request đã xác thực nhưng bị từ chối quyền. Tùy loại ứng dụng, Spring Security và cơ chế entry point/access denied handler có thể làm thay đổi cách trình bày phản hồi.
+Over HTTP, the response is typically **401 Unauthorized** when a request lacks valid authentication where required, and **403 Forbidden** when an authenticated request is denied permission. Depending on application type, Spring Security and its entry point / access-denied handler configuration shape how responses are formatted.
 
-### 5.3. Rủi ro “confused deputy” với tài khoản dịch vụ
+### 5.3. The "Confused Deputy" Risk with Service Accounts
 
-Giả sử backend dùng `svc-ldap-reader` có quyền đọc mọi hồ sơ. Nếu API `GET /api/users/{id}` chỉ lấy tham số `id` rồi dùng tài khoản dịch vụ đọc LDAP, người dùng đã đăng nhập có thể thay `id` và đọc dữ liệu của người khác.
+Suppose the backend uses `svc-ldap-reader`, which has permission to read all profiles. If `GET /api/users/{id}` simply takes the `id` parameter and reads LDAP using the service account, a logged-in user could change `id` and read another person's data.
 
-LDAP server chỉ thấy **service DN có quyền đọc**, nên có thể chấp nhận search. Lỗi nằm ở **application authorization**, vì backend chưa kiểm tra người gọi được phép xem `id` đó hay không. Đây là dạng **Insecure Direct Object Reference (IDOR)** hoặc kiểm soát truy cập tới đối tượng không đầy đủ.
+The LDAP server only sees a **service DN allowed to read**, so it allows the search. The bug sits in **application authorization**, because the backend never checked whether the caller is allowed to view that `id`. This is a form of **Insecure Direct Object Reference (IDOR)** or broken object-level access control.
 
-Biện pháp: kiểm tra quyền ở tầng nghiệp vụ với **principal đã xác thực** và **định danh tài nguyên đích** trước khi chạy truy vấn bằng service account. Không tin ID, role hoặc username do client tự khai là bằng chứng phân quyền.
+Mitigation: verify permissions in the business layer using the **authenticated principal** and the **target resource identifier** before running queries with the service account. Never trust a client-supplied ID, role, or username as proof of authorization.
 
-## 6. Luồng xác thực rồi phân quyền hoàn chỉnh
+## 6. Complete Authentication-Then-Authorization Flow
 
-Một kiến trúc phổ biến là:
+A common architecture looks like this:
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant App as Spring Security và ứng dụng
+    actor U as User
+    participant App as Spring Security & Application
     participant Dir as LDAP server
-    U->>App: Username + password qua HTTPS
-    App->>Dir: Service bind và search user bằng filter an toàn
-    Dir-->>App: DN của tài khoản
-    App->>Dir: User bind bằng DN + password
-    alt User bind không hợp lệ
-        Dir-->>App: Từ chối xác thực
-        App-->>U: Đăng nhập thất bại
-    else User bind hợp lệ
-        Dir-->>App: Bind thành công
-        App->>Dir: Đọc nhóm/quyền bằng context được cấp phép
-        Dir-->>App: Dữ liệu membership
-        App->>App: Map nhóm thành authorities đáng tin cậy
-        App-->>U: Tạo phiên/token theo chính sách
-        U->>App: Gọi API được bảo vệ
-        App->>App: Kiểm tra authority và quyền tài nguyên
-        alt Đủ quyền
-            App-->>U: Trả tài nguyên
-        else Thiếu quyền
-            App-->>U: Từ chối truy cập
+    U->>App: Username + password over HTTPS
+    App->>Dir: Service bind and search user with safe filter
+    Dir-->>App: Account DN
+    App->>Dir: User bind with DN + password
+    alt Invalid user bind
+        Dir-->>App: Authentication rejected
+        App-->>U: Login failed
+    else Valid user bind
+        Dir-->>App: Bind succeeded
+        App->>Dir: Read groups/permissions with authorized context
+        Dir-->>App: Membership data
+        App->>App: Map groups to trusted authorities
+        App-->>U: Issue session/token per policy
+        U->>App: Call protected API
+        App->>App: Check authority and resource permissions
+        alt Sufficient permissions
+            App-->>U: Return resource
+        else Insufficient permissions
+            App-->>U: Access denied
         end
     end
 ~~~
 
-Ở mỗi bước, loại bằng chứng có mục đích riêng:
+At each step, each piece of evidence serves a distinct purpose:
 
-1. **Search** giải quyết bài toán tìm DN. Username phải đi qua LDAP filter builder an toàn, ví dụ `LdapQueryBuilder`, và kết quả cần duy nhất.
-2. **User bind** xác thực mật khẩu với máy chủ directory, không phải phép search/compare thuộc tính tùy ý.
-3. **Tra nhóm/quyền** dựa trên danh tính đã xác thực hoặc DN được liên kết chắc chắn với danh tính đó.
-4. **Map authorities** chuyển thông tin directory thành tên quyền mà ứng dụng hiểu, theo danh sách cho phép và chính sách tổ chức.
-5. **Kiểm tra API/resource** được áp dụng khi truy cập; cần cả chính sách dựa trên role và điều kiện của tài nguyên nếu nghiệp vụ yêu cầu.
+1. **Search** solves DN resolution. The username must pass through a safe LDAP filter builder such as `LdapQueryBuilder`, and the result must be unique.
+2. **User bind** verifies the password against the directory server—not an arbitrary attribute search/compare.
+3. **Group/permission lookup** uses the authenticated identity or the DN firmly tied to that identity.
+4. **Authority mapping** translates directory data into permission names the application understands, following an allowlist and organizational policy.
+5. **API/resource checks** run upon access; enforce both role-based policies and object-level conditions when required by business logic.
 
-Không nên xem quá trình đọc nhóm như bằng chứng thay thế cho user bind. Một người có thể thuộc nhóm quản trị mà không đăng nhập được vì mật khẩu sai, tài khoản bị khóa hoặc cơ chế xác thực từ chối.
+Never treat reading groups as a substitute for user bind. Someone might belong to an admin group yet fail to log in because of a wrong password, locked account, or authentication policy rejection.
 
-## 7. Ví dụ Spring LDAP: xác thực credential
+## 7. Spring LDAP Example: Credential Verification
 
-Trong Spring Boot, có thể cấu hình `ContextSource` mặc định dùng tài khoản dịch vụ để tìm entry:
+In Spring Boot, you can configure the default `ContextSource` with a service account for entry lookups:
 
 ~~~yaml
 spring:
@@ -215,7 +215,7 @@ spring:
     password: ${LDAP_READER_PASSWORD}
 ~~~
 
-Các giá trị trên là minh họa; mật khẩu phải lấy từ biến môi trường hoặc secret manager. Cần thiết lập truststore và kiểm tra certificate/hostname cho kết nối TLS. Ví dụ giả định ứng dụng đã cấu hình dependency Spring LDAP tương ứng và inject được `LdapTemplate`.
+The values above are illustrative; the password must come from environment variables or a secret manager. Configure a truststore and verify certificates/hostnames for TLS connections. This example assumes the application has the appropriate Spring LDAP dependency configured and can inject `LdapTemplate`.
 
 ~~~java
 import org.springframework.ldap.core.LdapTemplate;
@@ -244,25 +244,25 @@ public class LdapCredentialVerifier {
                 .where("objectClass").is("inetOrgPerson")
                 .and("uid").is(username);
 
-        // Search DN rồi bind để server kiểm tra mật khẩu người dùng.
+        // Search DN then bind so the server verifies the user's password.
         return ldapTemplate.authenticate(query, password);
     }
 }
 ~~~
 
-Ví dụ trên chỉ thực hiện phần **credential verification**:
+The example above performs **credential verification** only:
 
-- `base("ou=people")` tương đối với `spring.ldap.base=dc=example,dc=org`.
-- `where(...).is(username)` đặt username làm giá trị literal được escape an toàn theo LDAP filter.
-- `ldapTemplate.authenticate(query, password)` là thao tác xác thực theo query và user bind. Kết quả trả về không chứa role/quyền ứng dụng.
-- Phải xử lý tình huống cùng username khớp nhiều entry, dịch vụ LDAP lỗi và giới hạn truy cập trong kiến trúc thực tế. Ví dụ không tự triển khai toàn bộ xác thực của Spring Security.
-- Không đọc `userPassword` về ứng dụng để tự so sánh hash nếu LDAP server đã cung cấp cơ chế bind xác thực phù hợp.
+- `base("ou=people")` is relative to `spring.ldap.base=dc=example,dc=org`.
+- `where(...).is(username)` puts `username` in as a safely escaped literal value in the LDAP filter.
+- `ldapTemplate.authenticate(query, password)` performs query-based lookup and user bind authentication. The return value carries no application roles or permissions.
+- In a real architecture, handle duplicate matching entries for the same username, LDAP service errors, and access limits. This example does not implement full Spring Security authentication by itself.
+- Do not read `userPassword` into the application to compare hashes manually when the LDAP server provides an appropriate bind authentication mechanism.
 
-**Lưu ý:** Không viết HTTP controller theo kiểu “nếu `verify(...)` trả true thì mọi API đều được gọi”. Trong web app có Spring Security, cần tích hợp quy trình này vào authentication provider/manager phù hợp để tạo một `Authentication` hợp lệ và áp dụng authorization ở các điểm được bảo vệ.
+**Note:** Never write an HTTP controller that treats "`verify(...)` returned true" as granting access to all APIs. In a web app with Spring Security, integrate this flow into an appropriate authentication provider/manager to produce a valid `Authentication` and enforce authorization on protected endpoints.
 
-## 8. Ví dụ Spring LDAP: lấy quyền từ nhóm
+## 8. Spring LDAP Example: Deriving Permissions from Groups
 
-Sau khi người dùng được xác thực, ứng dụng có thể tra nhóm LDAP để suy ra quyền. Một mô hình thường gặp với OpenLDAP là nhóm dạng `groupOfNames` chứa thuộc tính `member` trỏ tới DN thành viên:
+After authenticating the user, the application can query LDAP groups to derive permissions. A common OpenLDAP pattern is a `groupOfNames` group with `member` attributes pointing to member DNs:
 
 ~~~ldif
 dn: cn=report-readers,ou=groups,dc=example,dc=org
@@ -271,9 +271,9 @@ cn: report-readers
 member: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Giả định tổ chức định nghĩa: thành viên của **đúng nhóm** `cn=report-readers,ou=groups,dc=example,dc=org` được cấp authority `REPORT_READ`. Không cho phép mọi nhóm có tên gần giống hoặc do người dùng tự nhập đều sinh ra quyền.
+Suppose the organization defines: members of the **exact group** `cn=report-readers,ou=groups,dc=example,dc=org` receive the `REPORT_READ` authority. Do not let arbitrary similarly named groups or client-supplied group strings grant permissions.
 
-Một cách tra membership với `LdapTemplate`:
+One way to look up membership with `LdapTemplate`:
 
 ~~~java
 import org.springframework.ldap.core.AttributesMapper;
@@ -292,8 +292,8 @@ public class LdapReportGroupLookup {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // authenticatedUserDn phải đến từ lookup LDAP đã xác thực,
-    // không được lấy nguyên vẹn từ request do client gửi.
+    // authenticatedUserDn must come from a verified LDAP lookup,
+    // never taken verbatim from a client-submitted request.
     public boolean belongsToReportReaders(String authenticatedUserDn) {
         if (authenticatedUserDn == null || authenticatedUserDn.isBlank()) {
             return false;
@@ -315,29 +315,29 @@ public class LdapReportGroupLookup {
 }
 ~~~
 
-**Điều kiện để dùng ví dụ đúng:**
+**Conditions for using this example safely:**
 
-1. `authenticatedUserDn` phải được xác định bằng tra cứu đáng tin cậy sau khi đã xác thực tài khoản tương ứng; không nhận một DN tùy ý do browser gửi lên.
-2. Search chỉ nhắm tới **một DN nhóm đã cấu hình cố định**, với scope `OBJECT`. Đây là ví dụ cho quyền `REPORT_READ`, không phải bộ phân giải toàn bộ nhóm trong hệ thống.
-3. Filter so sánh `member` với DN đã xác định, dựa trên cách biểu diễn nhóm `groupOfNames`; không tự giả định mọi LDAP server dùng cùng cấu trúc.
-4. Tài khoản dịch vụ phải có ACL cho phép tìm/đọc thông tin nhóm cần dùng. Nếu không đủ quyền hoặc LDAP lỗi, không được mặc nhiên cấp quyền.
-5. Kết quả `true` là **dữ kiện để map thành authority**; bản thân phương thức này không tạo `GrantedAuthority`, `SecurityContext` hay HTTP session.
+1. `authenticatedUserDn` must come from a trusted lookup after authenticating the corresponding account; never accept an arbitrary DN sent by the browser.
+2. The search targets **one statically configured group DN** with `OBJECT` scope. This is an example for `REPORT_READ`, not a full system-wide group resolver.
+3. The filter matches `member` against the resolved DN based on the `groupOfNames` representation; do not assume every LDAP server uses the same structure.
+4. The service account must have ACLs permitting search/read on the required group data. If permissions are missing or LDAP fails, never grant permissions by default.
+5. Returning `true` is **an input to authority mapping**; this method itself does not create a `GrantedAuthority`, `SecurityContext`, or HTTP session.
 
-Các hệ thống khác có thể dùng `groupOfUniqueNames/uniqueMember`, thuộc tính `memberOf`, nhóm lồng nhau, hoặc cơ chế riêng như Active Directory. Cần kiểm tra schema, matching rule, cách đồng bộ nhóm và cách giải quyết nested membership trước khi sử dụng trong production. Nếu không biết cách map hợp lệ, ứng dụng nên **từ chối quyền tương ứng** cho tới khi có dữ kiện đáng tin cậy.
+Other systems may use `groupOfUniqueNames/uniqueMember`, the `memberOf` attribute, nested groups, or server-specific mechanisms like Active Directory. Check schema, matching rules, group synchronization, and nested-membership resolution before deploying to production. If valid mapping cannot be determined, the application should **deny the corresponding permission** until reliable facts are available.
 
-### 8.1. Quy tắc map nhóm thành authority
+### 8.1. Rules for Mapping Groups to Authorities
 
-| Nhóm LDAP được xác minh | Authority trong Spring Security | Quyền ứng dụng |
+| Verified LDAP Group | Spring Security Authority | Application Permission |
 |---|---|---|
-| `cn=report-readers,ou=groups,dc=example,dc=org` | `REPORT_READ` | Xem báo cáo được cấp phép |
-| `cn=directory-support,ou=groups,dc=example,dc=org` | `USER_SUPPORT` | Chức năng hỗ trợ tài khoản theo phạm vi |
-| Không thuộc nhóm được khai báo | Không thêm quyền từ LDAP | Chỉ nhận các quyền mặc định nếu chính sách cho phép |
+| `cn=report-readers,ou=groups,dc=example,dc=org` | `REPORT_READ` | View authorized reports |
+| `cn=directory-support,ou=groups,dc=example,dc=org` | `USER_SUPPORT` | Scoped account support features |
+| Not in any declared group | No LDAP-derived privileges added | Only default permissions if policy allows |
 
-Đây chỉ là **mapping minh họa do ứng dụng định nghĩa**. Không nên tự biến mọi giá trị `cn` lấy từ directory thành role quản trị hoặc giữ nguyên chuỗi nhóm do client gửi lên. Phải có danh sách mapping được kiểm soát và kiểm tra quyền thực sự trên tài nguyên.
+This is solely an **illustrative application-defined mapping**. Never turn arbitrary `cn` values from the directory into admin roles or trust client-supplied group strings. Maintain a controlled mapping allowlist and enforce actual resource permissions.
 
-## 9. Spring Security thực thi authorization ở đâu?
+## 9. Where Does Spring Security Enforce Authorization?
 
-Spring Security có thể chặn request ở HTTP filter chain, tại phương thức service/controller hoặc cả hai. Ví dụ sau **giả định** authentication đã được tích hợp đúng và principal hiện tại có authorities lấy từ nguồn đáng tin cậy.
+Spring Security can intercept requests in the HTTP filter chain, at service/controller methods, or both. The following example **assumes** authentication is properly integrated and the current principal holds authorities from a trusted source.
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -348,12 +348,12 @@ public class ReportService {
 
     @PreAuthorize("hasAuthority('REPORT_READ')")
     public String readReport() {
-        return "Du lieu bao cao"; // Minh họa, không có dữ liệu thực.
+        return "Report data"; // Illustrative only, no real data.
     }
 }
 ~~~
 
-Để `@PreAuthorize` hoạt động, ứng dụng cần bật method security, chẳng hạn với Spring Security hỗ trợ `@EnableMethodSecurity`:
+For `@PreAuthorize` to work, enable method security—for example, with `@EnableMethodSecurity` in Spring Security:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -365,113 +365,113 @@ public class MethodSecurityConfiguration {
 }
 ~~~
 
-**Điểm thiết kế quan trọng:** Spring Security phải nhận một `Authentication` hợp lệ kèm authority `REPORT_READ` từ cơ chế tích hợp LDAP đã được kiểm chứng. Ví dụ `LdapCredentialVerifier.verify(...)` và `LdapReportGroupLookup.belongsToReportReaders(...)` chỉ là các thành phần chức năng; chúng chưa tự tạo `Authentication` cho Spring Security. Với ứng dụng sử dụng Spring Security LDAP, có thể cân nhắc bộ xác thực LDAP và thành phần nạp authorities phù hợp phiên bản, hoặc một integration tự triển khai có kiểm thử đầy đủ.
+**Key design point:** Spring Security must receive a valid `Authentication` containing the `REPORT_READ` authority from a verified LDAP integration mechanism. `LdapCredentialVerifier.verify(...)` and `LdapReportGroupLookup.belongsToReportReaders(...)` are only functional building blocks; they do not automatically construct an `Authentication` for Spring Security. In applications using Spring Security LDAP, consider the version-appropriate LDAP authenticator and authorities populator, or a thoroughly tested custom integration.
 
-Nếu cần chính sách **chủ sở hữu tài nguyên**, kiểm tra role chung vẫn chưa đủ:
+When a **resource ownership** policy is required, checking a general role alone is not enough:
 
 ~~~java
-// Mô tả quy tắc nghiệp vụ, không phải toàn bộ implementation.
-// Người dùng có PROFILE_READ chỉ được xem hồ sơ mình sở hữu;
-// người có USER_SUPPORT cần được giới hạn phạm vi theo chính sách.
+// Describes the business rule, not the full implementation.
+// Users with PROFILE_READ may only view profiles they own;
+// users with USER_SUPPORT must be scope-limited per policy.
 boolean mayReadProfile =
         authorities.contains("PROFILE_READ")
         && principalUserId.equals(requestedProfileOwnerId);
 ~~~
 
-Trong thực tế, nên thực hiện kiểm tra trên đối tượng tài nguyên thực sự và dữ liệu chủ sở hữu từ **nguồn đáng tin cậy ở backend**. Tránh so sánh hai chuỗi cùng lấy từ request rồi tưởng đã phân quyền.
+In practice, perform checks against the actual resource object and ownership data from a **trusted backend source**. Avoid comparing two strings both taken from the request and mistaking that for authorization.
 
-## 10. Các tình huống dễ nhầm lẫn
+## 10. Common Misconceptions
 
-### 10.1. “Bind đúng mật khẩu là được quyền admin”
+### 10.1. "Binding with the right password grants admin privileges"
 
-**Sai.** Bind chỉ xác thực danh tính. Nếu ứng dụng có role quản trị, role đó phải được cấp dựa trên chính sách và nguồn thông tin phân quyền tin cậy. Việc LDAP cho phép entry `uid=lan` bind không nói gì về quyền `USER_ADMIN` trong ứng dụng.
+**False.** Binding only authenticates identity. If the application has an administrative role, that role must be granted based on policy and trusted authorization data. LDAP letting `uid=lan` bind says nothing about `USER_ADMIN` privileges inside the application.
 
-### 10.2. “Service account LDAP có quyền sửa là người dùng cũng có quyền sửa”
+### 10.2. "If the LDAP service account can modify entries, the user can too"
 
-**Sai.** Backend có thể dùng một service account đủ quyền để thực hiện tác vụ theo yêu cầu hợp lệ. LDAP server xét ACL của service account, còn backend **phải tự xét** người dùng đang gọi API có được phép yêu cầu tác vụ đó hay không. Nên thu hẹp quyền service account và tránh dùng tài khoản quản trị toàn thư mục cho các nghiệp vụ thông thường.
+**False.** The backend may use a privileged service account to carry out legitimate requests. The LDAP server checks the service account's ACLs, while the backend **must independently verify** whether the user calling the API is allowed to request that operation. Narrow service account privileges and avoid using a directory-wide administrator account for routine business operations.
 
-### 10.3. “Nhìn thấy `memberOf` thì đã xác thực”
+### 10.3. "Seeing `memberOf` means the user is authenticated"
 
-**Sai.** Đọc được thuộc tính nhóm chỉ cho biết thông tin về entry. Không có chuyện thuộc tính `memberOf` tự chứng minh người gọi sở hữu tài khoản. Cần xác thực trước và liên kết chính xác danh tính đã xác thực với entry được tra nhóm.
+**False.** Reading a group attribute only reveals metadata about an entry. Nothing about `memberOf` proves the caller owns the account. Authenticate first and strictly link the authenticated identity to the entry queried for groups.
 
-### 10.4. “Không thấy nhóm nghĩa là chắc chắn người dùng không có nhóm”
+### 10.4. "No groups found definitely means the user has no groups"
 
-Không hẳn. Search có thể bị chặn bởi ACL, scope sai, schema khác hoặc chưa xét nhóm lồng nhau. Ứng dụng cần **không cấp quyền** khi không có bằng chứng đáng tin cậy; đồng thời phân biệt “không thuộc nhóm” với “lỗi truy vấn/quyền truy vấn” trong log và giám sát.
+Not necessarily. The search might have been blocked by ACLs, a wrong scope, a different schema, or unexpanded nested groups. The application must **deny permissions** when reliable evidence is missing, while distinguishing "not a group member" from "query/permission error" in logs and monitoring.
 
-### 10.5. “Đã kiểm tra role khi đăng nhập thì đủ”
+### 10.5. "Checking roles at login is always sufficient"
 
-Không phải lúc nào cũng đủ. Membership và policy có thể thay đổi sau khi session/token được cấp. Quyền đã lưu trong phiên hoặc JWT có thể bị **cũ** cho tới khi phiên hết hạn hoặc quyền được làm mới. Với hệ thống nhạy cảm, cân nhắc TTL ngắn, cơ chế thu hồi, cập nhật authority hoặc kiểm tra bổ sung khi thực hiện thao tác quan trọng.
+Not always. Membership and policies can change after a session/token is issued. Permissions stored in a session or JWT can become **stale** until the session expires or authorities refresh. For sensitive systems, consider short TTLs, revocation mechanisms, authority refresh, or extra checks before critical operations.
 
-### 10.6. “LDAP ACL thay thế hoàn toàn bảo mật ứng dụng”
+### 10.6. "LDAP ACLs completely replace application security"
 
-Không. LDAP ACL chỉ bảo vệ **thao tác LDAP thực sự đi tới server**, theo danh tính của connection. Ứng dụng có thể còn dữ liệu SQL, cache, file, API khác và quy tắc nghiệp vụ phức tạp; những tài nguyên này cần chính sách authorization tương ứng.
+No. LDAP ACLs only protect **actual LDAP operations sent to the server**, based on the connection's identity. The application may also manage SQL data, caches, files, other APIs, and complex business rules; those resources need their own authorization policies.
 
-## 11. Nguyên tắc an toàn cần áp dụng
+## 11. Security Principles to Apply
 
-1. **Authentication và authorization độc lập về quyết định.** Khi chưa có danh tính được xác thực, không cấp quyền yêu cầu đăng nhập; khi đã xác thực nhưng thiếu quyền, vẫn từ chối thao tác.
-2. **Dùng user bind để xác thực credential LDAP.** Không coi kết quả LDAP search hoặc service bind là xác thực của người dùng cuối.
-3. **Dùng LDAP filter builder để tìm user/nhóm.** Không nối dữ liệu request trực tiếp vào filter; dùng `LdapQueryBuilder`/`EqualsFilter` và giới hạn base/scope.
-4. **Giữ danh tính nhất quán.** Username, DN, principal và ánh xạ group phải gắn với cùng một tài khoản duy nhất, tránh nhầm giữa các OU hoặc miền.
-5. **Giới hạn quyền service account.** Chỉ cấp search/read cần thiết, không lạm dụng tài khoản admin LDAP để phục vụ endpoint thường ngày.
-6. **Thực thi authorization ở backend.** Kiểm tra trên API/service và trên tài nguyên thực; không coi nút bị ẩn ở frontend là kiểm soát quyền.
-7. **Áp dụng nguyên tắc fail closed.** Khi thiếu dữ liệu phân quyền, gặp lỗi tra nhóm hoặc kết quả mơ hồ, không tự động cấp quyền.
-8. **Bảo vệ kết nối và credential.** Dùng HTTPS phía client; dùng LDAPS/StartTLS có xác minh chứng chỉ giữa Spring và LDAP; từ chối password rỗng trước khi bind.
-9. **Kiểm soát vòng đời authority.** Định nghĩa lúc nạp quyền, thời điểm refresh và cách xử lý session/token khi nhóm đổi.
-10. **Ghi log phù hợp.** Theo dõi lỗi xác thực, quyền bị từ chối và lỗi directory riêng; không ghi mật khẩu, token, hash hoặc thông tin nhạy cảm không cần thiết.
+1. **Keep authentication and authorization decisions independent.** Without an authenticated identity, do not grant login-required access; when authenticated but lacking privileges, still deny the action.
+2. **Use user bind to verify LDAP credentials.** Never treat an LDAP search result or service bind as end-user authentication.
+3. **Use LDAP filter builders when searching for users/groups.** Never concatenate request input directly into filters; use `LdapQueryBuilder`/`EqualsFilter` and constrain base/scope.
+4. **Keep identities consistent.** Username, DN, principal, and group mappings must refer to the exact same unique account, avoiding confusion across OUs or domains.
+5. **Restrict service account permissions.** Grant only necessary search/read access; never abuse an LDAP admin account for routine endpoints.
+6. **Enforce authorization on the backend.** Check permissions at the API/service level and on actual resources; never treat a hidden frontend button as access control.
+7. **Apply fail-closed behavior.** When authorization data is missing, group lookup fails, or results are ambiguous, never grant privileges automatically.
+8. **Protect connections and credentials.** Use HTTPS on the client side; use LDAPS/StartTLS with certificate verification between Spring and LDAP; reject empty passwords before binding.
+9. **Control authority lifecycle.** Define when authorities are loaded, when they refresh, and how active sessions/tokens behave when group membership changes.
+10. **Log appropriately.** Monitor authentication failures, access denials, and directory errors separately; never log passwords, tokens, hashes, or unnecessary sensitive data.
 
-## 12. Thực hành phân biệt hai bước
+## 12. Practice: Separating the Two Steps
 
-Giả sử directory thử nghiệm có:
+Suppose the test directory contains:
 
 ~~~text
 dc=example,dc=org
 ├── ou=people
-│   ├── uid=lan       (mật khẩu đúng, thuộc report-readers)
-│   └── uid=minh      (mật khẩu đúng, không thuộc report-readers)
+│   ├── uid=lan       (correct password, member of report-readers)
+│   └── uid=minh      (correct password, not a member of report-readers)
 └── ou=groups
     └── cn=report-readers
 ~~~
 
-Ứng dụng có API `GET /api/reports` yêu cầu `REPORT_READ` và API `GET /api/me` cho người đã đăng nhập.
+The application exposes `GET /api/reports` requiring `REPORT_READ` and `GET /api/me` for logged-in users.
 
-**Bước 1 — Xác thực:** thử user bind bằng `uid=lan` với mật khẩu đúng và sai. Đảm bảo chỉ credential đúng mới được coi là xác thực thành công.
+**Step 1 — Authentication:** attempt user bind as `uid=lan` with correct and incorrect passwords. Ensure only valid credentials count as successful authentication.
 
-**Bước 2 — Ánh xạ quyền:** chỉ sau khi xác thực thành công, đọc nhóm tương ứng với DN đã xác định. Map đúng nhóm `report-readers` thành `REPORT_READ`.
+**Step 2 — Authority mapping:** only after successful authentication, read groups for the resolved DN. Map the exact `report-readers` group to `REPORT_READ`.
 
-**Bước 3 — Kiểm tra authorization:** cho Lan gọi `/api/reports` và cho Minh gọi cùng API. Cả hai có thể đăng nhập thành công, nhưng chỉ Lan được quyền báo cáo trong dữ liệu thử nghiệm đã mô tả.
+**Step 3 — Authorization checks:** have Lan call `/api/reports` and have Minh call the same API. Both can log in successfully, yet only Lan can access reports in the test dataset described.
 
-**Bước 4 — Kiểm tra trên tài nguyên:** thử đọc hồ sơ của một người khác dù đã đăng nhập. Bảo đảm kiểm tra chủ sở hữu hoặc quyền hỗ trợ cho tài nguyên đó.
+**Step 4 — Resource-level checks:** attempt to read another person's profile while logged in. Verify ownership or support-permission checks for that resource.
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test Matrix
 
-| Tình huống | Authentication | Authorization/kết quả kỳ vọng |
+| Scenario | Authentication | Expected Authorization / Outcome |
 |---|---|---|
-| Không có phiên/token hợp lệ, gọi API bảo vệ | Thất bại/chưa có | Từ chối; HTTP thường là `401` |
-| Lan nhập sai mật khẩu | Thất bại | Không cấp phiên/role dựa trên tài khoản Lan |
-| Lan nhập đúng mật khẩu, thuộc `report-readers` | Thành công | Có `REPORT_READ` theo mapping, cho xem báo cáo nếu thỏa policy khác |
-| Minh nhập đúng mật khẩu nhưng không thuộc nhóm | Thành công | Bị từ chối báo cáo, thường là `403` |
-| Lan nhập đúng mật khẩu nhưng cố đọc tài nguyên của người khác | Thành công | Từ chối nếu không có quyền trên đối tượng đó |
-| Client tự gửi header `X-Role: ADMIN` | Không đổi bằng chứng xác thực | Bỏ qua role tự khai; không tự cấp quyền |
-| Service bind LDAP thành công nhưng user bind sai | Người dùng thất bại | Không cấp quyền dù tài khoản dịch vụ tìm được entry |
-| Search nhóm bị từ chối do ACL hoặc LDAP offline | Có thể đã xác thực | Không cấp quyền dựa trên nhóm chưa xác minh; ghi nhận sự cố |
-| Có hai entry LDAP cùng `uid` | Danh tính mơ hồ | Không chọn entry bất kỳ để cấp quyền |
-| Mật khẩu rỗng | Chặn trước bind | Không tạo phiên |
-| Nhóm bị thu hồi khi session còn hiệu lực | Credential có thể vẫn hợp lệ | Quyền được cập nhật theo cơ chế refresh/thu hồi đã thiết kế |
-| Thử gọi API không được bảo vệ bởi annotation/filter | Có thể đã xác thực | Phải có kiểm tra quyền bổ sung; test phát hiện lỗ hổng |
+| No valid session/token calling protected API | Failed / absent | Denied; typically HTTP `401` |
+| Lan enters wrong password | Failed | No session/roles issued for Lan's account |
+| Lan enters right password, in `report-readers` | Succeeded | Receives `REPORT_READ` per mapping; allowed to view report if other policies pass |
+| Minh enters right password, not in group | Succeeded | Denied report access, typically `403` |
+| Lan enters right password, tries to read another user's resource | Succeeded | Denied if lacking permission on that object |
+| Client injects `X-Role: ADMIN` header | Does not alter authentication proof | Ignores self-asserted role; never grants privileges |
+| LDAP service bind succeeds, user bind fails | User failed | No permissions granted even though service account found entry |
+| Group search denied by ACL or LDAP offline | Possibly authenticated | Never grant permissions based on unverified groups; record incident |
+| Two LDAP entries share `uid` | Ambiguous identity | Never pick an arbitrary entry to grant permissions |
+| Empty password | Blocked before bind | No session created |
+| Group membership revoked while session is active | Credentials may still be valid | Permissions updated per designed refresh/revocation mechanism |
+| Calling an API unprotected by annotations/filters | Possibly authenticated | Must enforce additional permission checks; test catches the gap |
 
-Trong kiểm thử Spring Security, nên có cả test cho **người chưa đăng nhập**, **người đã đăng nhập nhưng thiếu authority** và **người đủ authority nhưng không sở hữu tài nguyên**. Tùy cấu hình bảo mật, dùng các bài test tích hợp HTTP hoặc method security phù hợp; không cần kết nối LDAP thật để kiểm tra toàn bộ điều kiện authorization nếu có principal và authorities giả lập đáng tin cậy trong test.
+In Spring Security tests, include test cases for **unauthenticated users**, **authenticated users lacking authority**, and **users with authority who do not own the resource**. Depending on your security configuration, use appropriate HTTP integration or method-security tests; you do not need a live LDAP connection to test all authorization rules if reliable mock principals and authorities are used in tests.
 
-### 12.2. Câu hỏi tự kiểm tra
+### 12.2. Self-Check Questions
 
-1. Nếu `LdapTemplate.authenticate(...)` trả `true`, người dùng có được quyền gọi `POST /api/users` ngay không?
-2. ACL của LDAP server đang xét danh tính nào khi `LdapTemplate` dùng tài khoản `svc-ldap-reader` để search?
-3. Nếu user bind sai nhưng search thấy entry thuộc nhóm `report-readers`, có được cấp `REPORT_READ` không?
-4. Hai người đều bind thành công nhưng chỉ một người thuộc `report-readers`. Vì sao kết quả mở báo cáo khác nhau?
-5. Vì sao kiểm tra `@PreAuthorize("hasAuthority('REPORT_READ')")` chưa chắc ngăn được việc đọc nhầm dữ liệu của người khác?
-6. Điều gì có thể xảy ra khi người dùng đã bị xóa khỏi nhóm nhưng token mang role cũ vẫn chưa hết hạn?
+1. If `LdapTemplate.authenticate(...)` returns `true`, is the user immediately permitted to call `POST /api/users`?
+2. Which identity do the LDAP server's ACLs evaluate when `LdapTemplate` uses `svc-ldap-reader` to search?
+3. If user bind fails, yet search sees the entry belongs to `report-readers`, should `REPORT_READ` be granted?
+4. Two users both bind successfully, yet only one belongs to `report-readers`. Why do their outcomes differ when opening reports?
+5. Why isn't `@PreAuthorize("hasAuthority('REPORT_READ')")` guaranteed to prevent reading another user's data by mistake?
+6. What can happen when a user is removed from a group while a token carrying the old role has not expired?
 
-**Gợi ý trả lời:** (1) Không; cần authorization cụ thể. (2) ACL xét service DN đã bind trên kết nối. (3) Không; chưa xác thực người dùng. (4) Khác nhau về quyền được map. (5) Cần kiểm tra tài nguyên và chủ sở hữu, ngoài role. (6) Quyền cũ có thể còn hiệu lực theo TTL/chính sách refresh và cần cơ chế thu hồi phù hợp.
+**Answer hints:** (1) No; specific authorization is required. (2) ACLs evaluate the service DN bound on the connection. (3) No; the user is not authenticated. (4) They differ in mapped authorities. (5) Resource and ownership checks are needed in addition to roles. (6) Old permissions may remain active per TTL/refresh policy and require an appropriate revocation mechanism.
 
-## Kết luận
+## Conclusion
 
-**Authentication** trong Spring LDAP thường xác minh danh tính bằng **user bind** sau khi tìm DN, còn **authorization** xác định những hành động và tài nguyên mà danh tính đó được phép truy cập. LDAP server tự áp ACL cho các thao tác LDAP theo danh tính đã bind, trong khi **ứng dụng Spring và Spring Security** phải kiểm tra quyền truy cập API và nghiệp vụ của người dùng cuối. Thiết kế đúng cần tách rõ service bind, user bind, group/authority mapping và kiểm tra quyền trên từng tài nguyên; kết quả đăng nhập thành công không tự động trao đặc quyền.
+**Authentication** in Spring LDAP typically verifies identity via **user bind** after resolving a DN, whereas **authorization** determines which actions and resources that identity is allowed to access. The LDAP server enforces ACLs on LDAP operations according to the bound connection identity, while the **Spring application and Spring Security** must enforce end-user API and business-level permissions. A sound design separates service bind, user bind, group/authority mapping, and per-resource access checks; a successful login never automatically confers privileges.

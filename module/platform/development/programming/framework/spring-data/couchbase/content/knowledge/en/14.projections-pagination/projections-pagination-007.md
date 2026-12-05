@@ -1,26 +1,26 @@
-# OFFSET và LIMIT khi số lượng dữ liệu tăng
+# OFFSET and LIMIT as Data Volume Grows
 
-Trong **Spring Data Couchbase**, truy vấn lấy một trang dữ liệu thường có dạng `LIMIT 20 OFFSET 0`. Cách này rõ ràng và thuận tiện cho bảng có nút “Trang trước / Trang sau”. Tuy nhiên, khi tập dữ liệu tăng lên hàng trăm nghìn hoặc hàng triệu document, một trang rất sâu như `LIMIT 20 OFFSET 1000000` có thể đắt hơn nhiều so với trang đầu, mặc dù kết quả chỉ có tối đa 20 hàng.
+In **Spring Data Couchbase**, a query fetching a page of data often looks like `LIMIT 20 OFFSET 0`. This is clear and convenient for tables with "Previous / Next Page" buttons. However, as the dataset grows to hundreds of thousands or millions of documents, a very deep page such as `LIMIT 20 OFFSET 1000000` can be far more expensive than the first page, even though the result contains at most 20 rows.
 
-Bài học thuộc chương **Chiếu và phân trang** của module **SPRING_DATA_COUCHBASE**, trong bối cảnh xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, index và reactive API. Ta sẽ phân biệt **số hàng trả về** với **số hàng mà hệ thống phải xét trước khi trả kết quả**, sau đó chọn kỹ thuật phù hợp cho phân trang sâu.
+This lesson belongs to the **Projections and Pagination** chapter of the **SPRING_DATA_COUCHBASE** module, in the context of building a Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, indexes, and reactive APIs. We will distinguish **the number of rows returned** from **the number of rows the system must examine before returning results**, and then pick the right technique for deep pagination.
 
-Các mục tiêu chính:
+Key objectives:
 
-1. Hiểu chính xác `LIMIT` và `OFFSET` vận hành trong một truy vấn SQL++ có `ORDER BY`.
-2. Ước lượng vì sao chi phí tăng theo độ sâu của trang và khi nào index giúp giảm chi phí.
-3. Kết hợp `Pageable`/`PageRequest` với repository Spring Data Couchbase mà không tạo câu SQL++ trùng clause.
-4. Dùng `EXPLAIN` và query profiling để xem các bước scan, sort, fetch và pagination pushdown.
-5. Chuyển từ offset sang keyset/cursor khi sản phẩm chỉ cần đọc tuần tự hoặc “Tải thêm”.
-6. Đảm bảo thứ tự có khóa phân xử, xử lý thay đổi đồng thời, `NULL`/`MISSING`, TTL và tính mới của index.
-7. Thiết kế giới hạn an toàn cho API, bài kiểm thử và chỉ số vận hành khi dữ liệu tăng.
+1. Understand precisely how `LIMIT` and `OFFSET` operate in a SQL++ query with `ORDER BY`.
+2. Estimate why cost grows with page depth and when indexes help reduce it.
+3. Combine `Pageable`/`PageRequest` with Spring Data Couchbase repositories without emitting duplicate SQL++ clauses.
+4. Use `EXPLAIN` and query profiling to inspect scan, sort, fetch, and pagination pushdown steps.
+5. Switch from offset to keyset/cursor pagination when the product only needs sequential reading or "Load more."
+6. Ensure ordering with a tiebreaker key, and handle concurrent changes, `NULL`/`MISSING`, TTL, and index freshness.
+7. Design safe API limits, test cases, and operational metrics as data grows.
 
-## 1. Một ví dụ thực tế
+## 1. A practical example
 
-Giả sử bucket `shop`, scope `crm`, collection `customers` chứa các document:
+Suppose bucket `shop`, scope `crm`, collection `customers` holds documents like:
 
 ~~~json
 {
-  "fullName": "Trần Minh",
+  "fullName": "Tran Minh",
   "email": "minh@example.test",
   "active": true,
   "createdAt": "2026-11-20T08:15:00.000Z",
@@ -28,7 +28,7 @@ Giả sử bucket `shop`, scope `crm`, collection `customers` chứa các docume
 }
 ~~~
 
-Document key là `customer::42`, được lưu trong metadata Couchbase. Màn hình quản trị muốn hiển thị tối đa 20 khách hàng đang hoạt động, theo thứ tự mới nhất trước:
+The document key is `customer::42`, stored in Couchbase metadata. An admin screen wants to display at most 20 active customers, newest first:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -42,31 +42,31 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT 20 OFFSET 0;
 ~~~
 
-`LIMIT 20` giới hạn số hàng được trả. `OFFSET 0` bỏ qua 0 hàng đứng đầu trong **kết quả đã được xác định thứ tự**. Với trang tiếp theo, ứng dụng tăng `OFFSET`.
+`LIMIT 20` caps how many rows are returned. `OFFSET 0` skips 0 leading rows in the **ordered result**. For subsequent pages, the application increases `OFFSET`.
 
-Ví dụ kích thước trang là 20:
+Example with page size 20:
 
-| Trang giao diện (tính từ 1) | Trang Spring Data (từ 0) | `OFFSET` | `LIMIT` |
+| UI page (1-based) | Spring Data page (0-based) | `OFFSET` | `LIMIT` |
 | ---: | ---: | ---: | ---: |
 | 1 | 0 | 0 | 20 |
 | 2 | 1 | 20 | 20 |
 | 11 | 10 | 200 | 20 |
-| 1.001 | 1.000 | 20.000 | 20 |
-| 50.001 | 50.000 | 1.000.000 | 20 |
+| 1,001 | 1,000 | 20,000 | 20 |
+| 50,001 | 50,000 | 1,000,000 | 20 |
 
-Công thức:
+Formula:
 
 \[
 \text{offset} = \text{pageNumber} \times \text{pageSize}
 \]
 
-Với `pageNumber` bằng 50.000 và `pageSize` bằng 20, offset là 1.000.000. API vẫn chỉ nhận 20 hàng, nhưng để chọn được chúng, truy vấn có thể phải đi qua rất nhiều hàng đứng trước.
+With `pageNumber` equal to 50,000 and `pageSize` equal to 20, the offset is 1,000,000. The API still receives only 20 rows, yet to pick them, the query may have to traverse many preceding rows.
 
-**Chú ý:** “Có thể phải xử lý `offset + limit` hàng” là cách hình dung chi phí thường gặp, **không phải khẳng định mọi câu SQL++ đều đọc nguyên vẹn từng document ở vùng bị bỏ qua**. Couchbase có thể sử dụng secondary index, đẩy `LIMIT/OFFSET` xuống Index Service hoặc tối ưu khác; số index entries quét, số body fetch và công việc sort phụ thuộc kế hoạch thực thi.
+**Note:** "May have to process `offset + limit` rows" is a common mental model of cost, **not a claim that every SQL++ query reads every skipped document in full**. Couchbase can use secondary indexes, push `LIMIT/OFFSET` down to the Index Service, or apply other optimizations; the number of scanned index entries, body fetches, and sort work depend on the execution plan.
 
-## 2. `LIMIT` và `OFFSET` thực sự làm gì?
+## 2. What do `LIMIT` and `OFFSET` actually do?
 
-Một query đơn giản:
+A simple query:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -77,36 +77,36 @@ ORDER BY c.fullName ASC, META(c).id ASC
 LIMIT 3 OFFSET 4;
 ~~~
 
-Giả sử kết quả của `WHERE` và `ORDER BY` là:
+Suppose the output of `WHERE` and `ORDER BY` is:
 
 ~~~text
-Vị trí 0: An    / customer::101
-Vị trí 1: An    / customer::102
-Vị trí 2: Bình  / customer::103
-Vị trí 3: Chi   / customer::104
-Vị trí 4: Dũng  / customer::105
-Vị trí 5: Hà    / customer::106
-Vị trí 6: Minh  / customer::107
-Vị trí 7: Nam   / customer::108
+Position 0: An    / customer::101
+Position 1: An    / customer::102
+Position 2: Binh  / customer::103
+Position 3: Chi   / customer::104
+Position 4: Dung  / customer::105
+Position 5: Ha    / customer::106
+Position 6: Minh  / customer::107
+Position 7: Nam   / customer::108
 ~~~
 
-Query bỏ qua bốn vị trí đầu và trả tối đa ba hàng tiếp theo:
+The query skips the first four positions and returns up to the next three rows:
 
 ~~~text
-Dũng / customer::105
-Hà   / customer::106
+Dung / customer::105
+Ha   / customer::106
 Minh / customer::107
 ~~~
 
-Ba điều cơ bản:
+Three fundamentals:
 
-- `WHERE` chọn hàng đủ điều kiện.
-- `ORDER BY` xác lập thứ tự dùng để cắt trang.
-- `OFFSET` bỏ qua phần đầu; `LIMIT` giới hạn phần được trả.
+- `WHERE` selects qualifying rows.
+- `ORDER BY` establishes the order used for slicing pages.
+- `OFFSET` skips the prefix; `LIMIT` caps what is returned.
 
-Trong kết quả cuối, `LIMIT 3` không có nghĩa mọi toán tử trước đó chỉ làm việc với ba hàng. Nếu query có `JOIN`, `UNNEST`, `GROUP BY`, `DISTINCT` hoặc sort cần tổng hợp, giới hạn kết quả cuối còn có thể xảy ra sau những bước xử lý đắt tiền.
+At the final output, `LIMIT 3` does not mean every preceding operator touched only three rows. If the query has `JOIN`, `UNNEST`, `GROUP BY`, `DISTINCT`, or a materializing sort, the final row limit can occur after expensive intermediate stages.
 
-### Không có `ORDER BY` thì sao?
+### What if there is no `ORDER BY`?
 
 ~~~sql
 SELECT META(c).id AS id
@@ -115,58 +115,58 @@ WHERE c.active = TRUE
 LIMIT 20 OFFSET 20;
 ~~~
 
-SQL++ **không cam kết thứ tự hàng** khi không có `ORDER BY`. Thứ tự quét index hoặc thực thi song song không phải thứ tự nghiệp vụ. Vì vậy không có cơ sở để nói trang 1 và trang 2 là hai lát cắt tiếp nhau của một dãy ổn định.
+SQL++ **makes no row-order guarantee** without `ORDER BY`. Index-scan order or parallel execution order is not a business ordering. Thus there is no basis to say page 1 and page 2 are two consecutive slices of a stable sequence.
 
-Ngay cả với `ORDER BY c.fullName`, nhiều document trùng tên vẫn có thứ tự không xác định giữa chúng. Nên thêm khóa phân xử duy nhất, chẳng hạn:
+Even with `ORDER BY c.fullName`, multiple documents sharing the same name have an unspecified order among themselves. Add a unique tiebreaker key, such as:
 
 ~~~sql
 ORDER BY c.fullName ASC, META(c).id ASC
 ~~~
 
-Đây là điều kiện quan trọng để phân trang lặp lại được khi tập dữ liệu không thay đổi. Nó **không ngăn được vị trí bị dịch khi dữ liệu thay đổi giữa hai lần đọc**.
+This is an essential condition for reproducible pagination when the dataset does not change. It **does not prevent positions from shifting when data mutates between two reads**.
 
-## 3. Vì sao trang sâu thường tốn hơn?
+## 3. Why are deep pages usually more expensive?
 
-Hình dung một bảng danh sách có 2 triệu khách hàng và thứ tự tìm kiếm cố định:
+Picture a list of 2 million customers with a fixed search order:
 
 ~~~text
-Trang đầu:
-  Bỏ qua 0 hàng  → lấy 20 hàng.
+First page:
+  Skip 0 rows         -> return 20 rows.
 
-Trang thứ 1.001:
-  Bỏ qua 20.000 hàng → lấy 20 hàng.
+Page 1,001:
+  Skip 20,000 rows    -> return 20 rows.
 
-Trang thứ 50.001:
-  Bỏ qua 1.000.000 hàng → lấy 20 hàng.
+Page 50,001:
+  Skip 1,000,000 rows -> return 20 rows.
 ~~~
 
-Ngay cả khi index đã sắp xếp theo trường cần tìm, hệ thống vẫn cần xác định vị trí bắt đầu chính xác trong thứ tự kết quả. Khi không có một cách seek trực tiếp đến khóa của hàng đầu tiên ở trang sâu, phần việc phải đi qua nhiều kết quả trước đó có thể tăng theo offset.
+Even when an index is already sorted by the target field, the system must still locate the exact starting position in the ordered result. Without a direct way to seek to the key of the first row on a deep page, the work of stepping past preceding results can scale with the offset.
 
-Chi phí cần phân biệt:
+Costs to distinguish:
 
-| Loại chi phí | Điều gì có thể xảy ra khi offset tăng? |
+| Cost type | What can happen as offset grows? |
 | --- | --- |
-| Index scan | Có thể phải duyệt nhiều index entries để bỏ qua các hàng đầu |
-| Sort | Phải xác lập thứ tự; nếu không được index hỗ trợ, có thể phát sinh operator sort đắt |
-| Document fetch | Có thể phải đọc body cho các row không được index bao phủ; số fetch tùy kế hoạch |
-| Query Service | Có thể phải xử lý nhiều hàng trung gian trước khi cắt kết quả |
-| Network | Payload cuối có thể vẫn chỉ 20 row; không phản ánh hết tài nguyên server đã dùng |
-| Latency | Có thể tăng với độ sâu trang, độ chọn lọc điều kiện và tải hệ thống |
-| COUNT | Nếu trả `Page<T>`, một query đếm tổng có thể phát sinh thêm; độc lập với chi phí OFFSET |
+| Index scan | May have to traverse many index entries to skip leading rows |
+| Sort | Must establish ordering; if not backed by index order, an expensive sort operator can occur |
+| Document fetch | May have to read bodies for rows not covered by the index; fetch count depends on the plan |
+| Query Service | May have to process many intermediate rows before slicing the result |
+| Network | Final payload may still be only 20 rows; it does not reflect all server resources spent |
+| Latency | Can increase with page depth, predicate selectivity, and system load |
+| COUNT | If returning `Page<T>`, an extra total-count query may run; independent of OFFSET cost |
 
-**Không đồng nhất** việc quét nhiều index entries với việc truyền nhiều document body về ứng dụng. Index-only/covering query có thể tránh phần fetch body, nhưng vẫn phải xét thứ tự và vị trí trang.
+**Do not equate** scanning many index entries with transferring many document bodies to the application. Index-only/covering queries can avoid body fetches, yet still evaluate ordering and page position.
 
-### Hai ví dụ để tránh kết luận sai
+### Two examples to avoid wrong conclusions
 
-**Trường hợp A:** Có secondary index phù hợp, query được index bao phủ, thứ tự cũng khớp index. Couchbase có thể xử lý phần lớn công việc ở Index Service và trả ít dữ liệu về Query Service. Tuy vậy, offset sâu vẫn có thể cần duyệt một vùng index lớn.
+**Case A:** There is a suitable secondary index, the query is covered by the index, and the ordering matches the index. Couchbase can handle most of the work in the Index Service and send little data to the Query Service. Even so, a deep offset may still need to walk a large span of the index.
 
-**Trường hợp B:** Query chọn nhiều field không có trong index, sắp xếp bằng biểu thức không phù hợp index và có join. Query Service có thể cần fetch/sort rất nhiều dữ liệu trung gian; offset sâu lúc này càng đắt.
+**Case B:** The query selects many unindexed fields, sorts by an expression mismatched with the index, and joins data. The Query Service may have to fetch and sort large intermediate datasets; deep offsets become much costlier.
 
-Số liệu thực tế phải lấy từ `EXPLAIN` và query profiling, không suy ra từ `LIMIT 20`.
+Actual numbers must come from `EXPLAIN` and query profiling, not be inferred from `LIMIT 20`.
 
-## 4. Phân trang qua Spring Data `Pageable`
+## 4. Pagination via Spring Data `Pageable`
 
-`Pageable` là yêu cầu phân trang của Spring Data; `PageRequest` là một hiện thực phổ biến:
+`Pageable` is Spring Data's pagination request; `PageRequest` is a common implementation:
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -181,9 +181,9 @@ Pageable request = PageRequest.of(
 );
 ~~~
 
-`PageRequest.of(10, 20, ...)` yêu cầu trang số 10 nếu đếm từ 0, tức trang thứ 11 trên giao diện, offset 200.
+`PageRequest.of(10, 20, ...)` requests zero-based page 10—meaning UI page 11, at offset 200.
 
-Các API thường dùng:
+Commonly used APIs:
 
 ~~~java
 int page = request.getPageNumber();   // 10
@@ -192,9 +192,9 @@ long offset = request.getOffset();     // 200L
 Sort sort = request.getSort();         // createdAt DESC, id ASC
 ~~~
 
-Kiểu `long` của `getOffset()` quan trọng: nếu tính offset bằng phép nhân trên hai số `int` trước, có thể tràn số. Tuy nhiên, ngay cả khi phép tính đúng, ứng dụng vẫn nên có giới hạn trang sâu theo nhu cầu nghiệp vụ.
+The `long` return type of `getOffset()` matters: computing an offset by multiplying two `int` values first can overflow. Even when the arithmetic is safe, the application should still enforce a deep-page limit aligned with business needs.
 
-### Entity và repository minh họa
+### Illustrative entity and repository
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -214,7 +214,7 @@ public class Customer {
     private boolean active;
     private String createdAt;
 
-    // Constructor và accessor phù hợp với mapping của dự án.
+    // Constructor and accessors matching project mapping.
 }
 ~~~
 
@@ -233,16 +233,16 @@ public interface CustomerRepository
 }
 ~~~
 
-Spring Data Couchbase có thể chuyển `Pageable` thành phân trang ở SQL++ trên các đường repository được hỗ trợ. Cần phân biệt:
+Spring Data Couchbase can translate `Pageable` into SQL++ pagination on supported repository paths. Distinguish:
 
-- `Page<Customer>` có metadata tổng như `getTotalElements()`, `getTotalPages()`; framework có thể phải chạy count query.
-- `Slice<Customer>` có `hasNext()` mà không cần tổng của cả tập, thường dựa trên việc lấy thêm một hàng.
-- **Cả Page và Slice đều không xóa chi phí offset** nếu điều hướng theo số trang sâu.
-- `Sort.by("id")` dùng tên property entity; khi `id` ánh xạ từ `@Id` sang document key, phải kiểm tra SQL++ sinh ra có thật sự dùng `META(c).id` hay không. Nếu không chắc, dùng custom SQL++ tường minh.
+- `Page<Customer>` includes total metadata such as `getTotalElements()` and `getTotalPages()`; the framework may need to run a count query.
+- `Slice<Customer>` provides `hasNext()` without needing a set-wide total, usually by fetching one extra row.
+- **Neither Page nor Slice eliminates offset cost** when navigating by deep page numbers.
+- `Sort.by("id")` uses the entity property name; when `id` maps via `@Id` to the document key, check whether the generated SQL++ actually uses `META(c).id`. If unsure, use explicit custom SQL++.
 
-### `@Query` với `Pageable`: tránh hai nguồn phân trang
+### `@Query` with `Pageable`: avoid two pagination sources
 
-Ví dụ query phục vụ entity:
+Entity query example:
 
 ~~~java
 import org.springframework.data.couchbase.repository.Query;
@@ -251,13 +251,13 @@ import org.springframework.data.couchbase.repository.Query;
 Page<Customer> findActiveCustomers(boolean active, Pageable pageable);
 ~~~
 
-Với inline query có tham số `Pageable`/`Sort`, Spring Data Couchbase có thể **tự thêm** `ORDER BY`, `LIMIT` và `OFFSET`. Không viết sẵn các clause đó rồi lại truyền `Pageable`, vì nguy cơ tạo query sai cú pháp do ghép clause hai lần.
+For inline queries with a `Pageable`/`Sort` parameter, Spring Data Couchbase can **append** `ORDER BY`, `LIMIT`, and `OFFSET` automatically. Do not hardcode those clauses and also pass `Pageable`, as appending clauses twice risks invalid query syntax.
 
-Nếu cần kiểm soát chính xác sort theo `META().id`, có thể dùng custom repository/SDK query và **tự quản lý phân trang hoàn toàn ở một nơi**, thay vì kỳ vọng `Sort` property bất kỳ sẽ map sang biểu thức SQL++ tùy ý.
+If you need precise control over sorting by `META().id`, use a custom repository/SDK query and **manage pagination completely in one place**, instead of expecting an arbitrary property in `Sort` to translate into an arbitrary SQL++ expression.
 
-## 5. SQL++ với tham số giới hạn và offset trong Java SDK
+## 5. SQL++ with limit and offset parameters in the Java SDK
 
-Với query tùy chỉnh, dùng tham số để truyền giá trị:
+For custom queries, use parameters to pass values:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -270,7 +270,7 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT $limit OFFSET $offset;
 ~~~
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -282,7 +282,7 @@ import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
 public record CustomerCard(String id, String fullName, String email) {}
 
-// Phương thức minh họa nằm trong service/custom repository có Cluster.
+// Illustrative method inside a service/custom repository holding Cluster.
 public List<CustomerCard> loadPage(
         Cluster cluster,
         String tenantId,
@@ -329,27 +329,27 @@ public List<CustomerCard> loadPage(
 }
 ~~~
 
-Chú ý các lựa chọn:
+Note the design choices:
 
-1. `size` được giới hạn để tránh một request trả hàng trăm nghìn document.
-2. `offset` được tính bằng kiểu `long` và có giới hạn sản phẩm minh họa là `10_000`. Đây là **chính sách ví dụ**, không phải giới hạn SQL++ hoặc Couchbase Server.
-3. `tenantId`, `limit`, `offset` được bind làm **giá trị**. Định danh bucket/scope/collection và biểu thức `ORDER BY` phải đến từ cấu hình/allowlist đáng tin cậy, không ghép input tùy ý vào câu SQL++.
-4. `SELECT` chỉ chọn ID, tên, email để giảm payload; document key lấy qua `META(c).id`.
-5. `createdAt` dùng để sắp xếp dù không nằm trong payload trả; cursor pagination sau này phải lấy được giá trị sort để tạo cursor.
-6. `rowsAsObject()` đúng vì result row của `SELECT ... AS ...` là JSON object. Với `SELECT RAW` trả scalar, phải chọn API giải mã khác.
+1. `size` is bounded to keep a single request from returning hundreds of thousands of documents.
+2. `offset` is computed as a `long` and has an illustrative product cap of `10_000`. That is an **example policy**, not a SQL++ or Couchbase Server limit.
+3. `tenantId`, `limit`, and `offset` are bound as **values**. Bucket/scope/collection identifiers and `ORDER BY` expressions must come from trusted configuration/allowlists, never concatenated from arbitrary user input into SQL++.
+4. `SELECT` picks only ID, name, and email to shrink the payload; the document key comes from `META(c).id`.
+5. `createdAt` is used for sorting even when omitted from the returned payload; later, cursor pagination must fetch sort values to build cursors.
+6. `rowsAsObject()` fits because result rows from `SELECT ... AS ...` are JSON objects. With `SELECT RAW` returning scalars, pick a scalar decoding API instead.
 
-Đoạn ví dụ tập trung vào một trang số. Khi tích hợp thực tế, cần kiểm soát timeout, lỗi server, quyền truy cập, tính nhất quán truy vấn và giám sát query.
+The snippet focuses on a single numbered page. In production integration, also manage timeouts, server errors, access control, query consistency, and query monitoring.
 
-## 6. Những điều index có thể tối ưu và không thể tự giải quyết
+## 6. What indexes can optimize and what they cannot solve alone
 
-Secondary index giúp Couchbase tìm document theo predicate và có thể hỗ trợ thứ tự. Ví dụ index ứng viên:
+Secondary indexes help Couchbase locate documents by predicate and can support ordering. Example candidate index:
 
 ~~~sql
 CREATE INDEX ix_customers_active_created
 ON `shop`.`crm`.`customers` (active, createdAt DESC);
 ~~~
 
-Với truy vấn:
+With the query:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -361,21 +361,21 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT 20 OFFSET 20000;
 ~~~
 
-Index trên là **ứng viên để đánh giá**, chưa bảo đảm toàn bộ query dùng index order hoặc covering index. Các field `fullName`, `email` không nằm trong danh sách khóa index đã khai báo; optimizer có thể cần `Fetch`. Thành phần thứ tự phụ `META(c).id DESC` và thứ tự trong index cũng ảnh hưởng việc optimizer có push down sort/pagination hay không.
+The index above is a **candidate to evaluate**, not a guarantee that the entire query uses index order or a covering index. `fullName` and `email` are not in the declared index key list; the optimizer may need a `Fetch`. The tiebreaker `META(c).id DESC` and index ordering also affect whether the optimizer pushes sort/pagination down.
 
-Nếu workload thực sự đòi hỏi tối ưu cùng một query, có thể cân nhắc index bao phủ thêm field trả về, nhưng điều đó tăng dung lượng và chi phí cập nhật index. Hãy dùng kế hoạch và phép đo trước khi quyết định.
+If the workload truly demands optimizing this exact query, you can consider a covering index adding the returned fields, though that increases storage and index-maintenance costs. Use execution plans and measurements before deciding.
 
 ### Pagination pushdown
 
-Couchbase có khả năng **đẩy** một số phép toán `LIMIT`, `OFFSET`, lọc hoặc sort vào Index Service khi điều kiện thích hợp. Điều này có thể làm giảm số row chuyển tới Query Service và các bước xử lý trung gian.
+Couchbase can **push down** certain `LIMIT`, `OFFSET`, filter, or sort operations to the Index Service when conditions align. This can reduce rows transferred to the Query Service and eliminate intermediate operators.
 
-Nhưng **không nên suy rằng có index là `OFFSET 1000000` lập tức rẻ**. Indexer vẫn phải xử lý việc định vị vùng sau offset theo cách mà kế hoạch đã chọn. Các điều kiện như `JOIN`, `DISTINCT`, index intersection, sort không theo index hoặc residual predicate có thể cản trở pushdown.
+However, **never assume having an index instantly makes `OFFSET 1000000` cheap**. The indexer must still locate the post-offset region according to the chosen plan. Features like `JOIN`, `DISTINCT`, index intersection, non-index sorts, or residual predicates can prevent pushdown.
 
-Vì vậy phải kiểm tra **query plan thực tế**, không chỉ xem `CREATE INDEX` hay giá trị `LIMIT`.
+Therefore, inspect the **actual query plan**, not just `CREATE INDEX` or the `LIMIT` value.
 
-## 7. Đọc `EXPLAIN` và query profile
+## 7. Reading `EXPLAIN` and query profiles
 
-Đo riêng truy vấn trang đầu và trang sâu:
+Measure the first page and a deep page separately:
 
 ~~~sql
 EXPLAIN
@@ -399,94 +399,94 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT 20 OFFSET 20000;
 ~~~
 
-Khi xem kế hoạch và profiling, hỏi:
+When inspecting the plan and profiling output, ask:
 
-- **Index scan:** index nào được chọn; có quét nhiều entries không?
-- **`Fetch`:** Query Engine có cần tải body document để lấy field hoặc xử lý predicate không?
-- **`Order`:** có phép sort tại Query Service hay thứ tự được cung cấp bởi index?
-- **`Limit`/`Offset`:** được xử lý ở operator nào; có bằng chứng pagination pushdown không?
-- **`covers`:** các biểu thức select/filter/order được index bao phủ đến đâu?
-- **Số hàng trung gian:** operator nào đọc/trả nhiều hàng, dù kết quả cuối chỉ có 20?
-- **Độ trễ:** `elapsedTime`, `executionTime` và thời gian từng operator (nếu profiling bật) tăng thế nào?
+- **Index scan:** which index is chosen; does it scan many entries?
+- **`Fetch`:** does the Query Engine need to load document bodies to read fields or evaluate predicates?
+- **`Order`:** is there a sort step in the Query Service, or does the index supply the order?
+- **`Limit`/`Offset`:** which operator handles them; is there evidence of pagination pushdown?
+- **`covers`:** to what extent does the index cover select/filter/order expressions?
+- **Intermediate row counts:** which operators read/emit many rows even though the final result has only 20?
+- **Latency:** how do `elapsedTime`, `executionTime`, and per-operator times (with profiling enabled) scale?
 
-Không nên đánh giá hiệu năng từ một lệnh `EXPLAIN` duy nhất. `EXPLAIN` mô tả kế hoạch dự kiến; query profiling và metrics trong workload mới cho biết **thời gian và số hàng thật**. Hãy lấy kết quả ở trang 0, trang 100, trang 1.000 và giới hạn sâu nhất sản phẩm cho phép, trên các bộ lọc có độ chọn lọc khác nhau.
+Do not judge performance from a single `EXPLAIN` command. `EXPLAIN` describes the planned strategy; query profiling and workload metrics reveal **actual times and row counts**. Gather measurements at page 0, page 100, page 1,000, and the deepest page the product permits, across filters of varying selectivity.
 
-### Bảng đo minh họa cần lập
+### Illustrative measurement table to build
 
-| Phép đo | Trang đầu | Trang giữa | Trang rất sâu |
+| Metric | First page | Middle page | Very deep page |
 | --- | --- | --- | --- |
 | `LIMIT` | 20 | 20 | 20 |
-| `OFFSET` | 0 | 2.000 | 200.000 |
-| Latency p50 / p95 | Đo thực tế | Đo thực tế | Đo thực tế |
-| Index entries quét | Đo thực tế | Đo thực tế | Đo thực tế |
-| Số row qua `Fetch`/`Order` | Đo thực tế | Đo thực tế | Đo thực tế |
-| Response bytes | Đo thực tế | Đo thực tế | Đo thực tế |
+| `OFFSET` | 0 | 2,000 | 200,000 |
+| p50 / p95 latency | Measure directly | Measure directly | Measure directly |
+| Index entries scanned | Measure directly | Measure directly | Measure directly |
+| Rows through `Fetch`/`Order` | Measure directly | Measure directly | Measure directly |
+| Response bytes | Measure directly | Measure directly | Measure directly |
 
-Không điền các số liệu hiệu năng ước đoán vào báo cáo như thể đó là benchmark thật: độ lớn dữ liệu, cấu hình index, hạ tầng và tải thay đổi kết quả đáng kể.
+Do not fill a report with guessed performance numbers as if they were real benchmarks: data size, index configuration, infrastructure, and concurrency change results dramatically.
 
-## 8. Một lỗi khác của OFFSET: trang bị trôi khi dữ liệu đổi
+## 8. Another OFFSET pitfall: page drift when data changes
 
-Giả sử `ORDER BY c.createdAt DESC, META(c).id DESC` tạo thứ tự rõ ràng, page size là 3:
+Suppose `ORDER BY c.createdAt DESC, META(c).id DESC` gives a clear order, with page size 3:
 
 ~~~text
-Ban đầu:
+Initially:
 A  B  C  D  E  F  G
 
-Client lấy trang 0 (OFFSET 0):
+Client fetches page 0 (OFFSET 0):
 A  B  C
 ~~~
 
-Giữa hai request, một document mới `X` được chèn vào đầu:
+Between two requests, a new document `X` is inserted at the front:
 
 ~~~text
-Sau khi chèn:
+After insertion:
 X  A  B  C  D  E  F  G
 
-Client lấy trang 1 (OFFSET 3):
+Client fetches page 1 (OFFSET 3):
 C  D  E
 ~~~
 
-`C` xuất hiện lần hai. Không có lỗi trong `ORDER BY` hoặc SQL++; vấn đề là vị trí tương đối đã thay đổi.
+`C` appears a second time. There is no bug in `ORDER BY` or SQL++; the issue is that relative positions shifted.
 
-Ngược lại, nếu một hàng ở trước offset bị xóa:
+Conversely, if a row before the offset is deleted:
 
 ~~~text
-Ban đầu:
+Initially:
 A  B  C  D  E  F  G
 
-Trang 0 đã lấy:
+Page 0 already fetched:
 A  B  C
 
-B bị xóa:
+B is deleted:
 A  C  D  E  F  G
 
-Trang 1 với OFFSET 3:
+Page 1 with OFFSET 3:
 E  F  G
 ~~~
 
-`D` bị bỏ qua mặc dù client chưa nhìn thấy nó.
+`D` is skipped even though the client never saw it.
 
-Thứ tự có khóa phân xử **chỉ ổn định khi so sánh trên cùng một tập kết quả**. Insert, delete, TTL hoặc update field sắp xếp vẫn có thể gây trùng/bỏ sót khi dùng offset giữa nhiều request.
+Ordering with a tiebreaker key is **stable only over an unchanging result set**. Inserts, deletes, TTL expirations, or updates to sort fields can still cause duplicates or omissions when using offsets across multiple requests.
 
-### Thay đổi field sắp xếp còn phức tạp hơn
+### Changing the sort field is even trickier
 
-Nếu sort theo `fullName` hoặc `score`, một document có thể chuyển từ phía sau offset lên phía trước (hoặc ngược lại) khi được cập nhật. Bởi vậy ngay cả keyset pagination cũng không tự bảo đảm mỗi document chỉ xuất hiện đúng một lần trong toàn phiên duyệt khi khóa sort thay đổi.
+If sorting by `fullName` or `score`, a document can move from behind an offset to ahead of it (or vice versa) when updated. Hence even keyset pagination cannot by itself guarantee each document appears exactly once across a traversal session if sort keys mutate.
 
-Trong hệ thống cần xử lý một tập document **bất biến theo snapshot**, phải có thiết kế riêng cho snapshot, lịch sử hoặc lô xử lý; `ORDER BY`/`OFFSET` không tạo bảo đảm đó.
+In systems that must process a **snapshot-immutable** set of documents, design specifically for snapshots, history tables, or batch jobs; `ORDER BY`/`OFFSET` does not provide that guarantee.
 
-## 9. Keyset pagination: di chuyển theo khóa, không theo số hàng bỏ qua
+## 9. Keyset pagination: moving by key instead of skipped row count
 
-Với UI “Tải thêm”, feed hoặc export theo lô, một lựa chọn là **keyset pagination** (*seek pagination*). Thay vì truyền `pageNumber` và `OFFSET`, client gửi giá trị của **hàng cuối đã thấy** làm cursor.
+For "Load more" UIs, feeds, or batch exports, an option is **keyset pagination** (*seek pagination*). Instead of passing `pageNumber` and `OFFSET`, the client sends values from the **last seen row** as a cursor.
 
-Chọn thứ tự dễ dự đoán:
+Choose a predictable order:
 
 ~~~sql
 ORDER BY c.createdAt DESC, META(c).id DESC
 ~~~
 
-Giả sử ứng dụng quy định `createdAt` luôn có mặt, là chuỗi ISO-8601 UTC chuẩn hóa, và không thay đổi sau khi tạo document. Đây là **ràng buộc dữ liệu do ứng dụng áp đặt** để cursor dễ so sánh; nếu document thiếu/null hoặc string không chuẩn, cần quy tắc riêng.
+Suppose the application enforces that `createdAt` is always present, is a normalized ISO-8601 UTC string, and never changes after document creation. That is an **application-enforced data constraint** making cursors easy to compare; if documents have missing/null values or inconsistent strings, define dedicated rules.
 
-### 9.1. Trang đầu
+### 9.1. First page
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -501,11 +501,11 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT 21;
 ~~~
 
-Giả sử page size 20: yêu cầu 21 hàng để có thể biết có hàng kế tiếp. Trả tối đa 20 hàng cho client; nếu có hàng thứ 21 thì `hasNext=true`.
+Suppose page size is 20: request 21 rows to determine whether a next row exists. Return at most 20 rows to the client; if row 21 exists, `hasNext=true`.
 
-**Cursor phải lấy từ hàng thứ 20 cuối cùng đã hiển thị**, không lấy từ hàng thứ 21 dùng để nhìn trước.
+**The cursor must be taken from the 20th displayed row**, not from the 21st look-ahead row.
 
-Ví dụ cursor logic:
+Logical cursor example:
 
 ~~~json
 {
@@ -514,9 +514,9 @@ Ví dụ cursor logic:
 }
 ~~~
 
-### 9.2. Trang tiếp theo
+### 9.2. Next page
 
-Vì cả hai khóa sort đều `DESC`, “đứng sau cursor” nghĩa là giá trị nhỏ hơn theo thứ tự so sánh:
+Because both sort keys are `DESC`, "after the cursor" means smaller values in comparison order:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -538,28 +538,28 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT 21;
 ~~~
 
-Điều kiện gồm hai nhánh:
+The predicate has two branches:
 
-1. Lấy những document có `createdAt` nhỏ hơn `afterCreatedAt`.
-2. Với cùng `createdAt`, chỉ lấy document có key nhỏ hơn `afterId`.
+1. Select documents with `createdAt` strictly less than `afterCreatedAt`.
+2. For equal `createdAt`, select only documents with keys less than `afterId`.
 
-Nếu thứ tự `ASC`, so sánh “sau cursor” thường là `>`. Với hỗn hợp `createdAt DESC, id ASC`, dấu cho thời gian là `<` còn dấu cho ID là `>`. **Dấu so sánh phải khớp từng hướng trong `ORDER BY`**.
+If ordering is `ASC`, "after cursor" is typically `>`. With a mix like `createdAt DESC, id ASC`, the timestamp uses `<` while the ID uses `>`. **Comparison operators must match each direction in `ORDER BY`**.
 
-### 9.3. Vì sao cursor cần khóa phụ?
+### 9.3. Why does the cursor need a tiebreaker key?
 
-Nếu cursor chỉ giữ `createdAt`, mọi document có cùng thời điểm tạo nhưng chưa được hiển thị có thể bị bỏ qua khi page break nằm giữa nhóm timestamp trùng nhau. Thêm `META(c).id` làm khóa phân xử duy nhất trong collection, đồng thời giữ đủ cặp khóa trong cursor.
+If the cursor stores only `createdAt`, any documents sharing that timestamp that have not yet been displayed can be skipped when a page boundary splits a group of identical timestamps. Adding `META(c).id` provides a unique tiebreaker within the collection, while carrying both keys in the cursor.
 
-Với query `JOIN`/`UNNEST` sinh nhiều row cho một document, document key có thể trùng giữa các row; lúc đó cần một khóa phân xử duy nhất cho **row kết quả**, không chỉ cho document nguồn.
+For `JOIN`/`UNNEST` queries emitting multiple rows per document, document keys can repeat across rows; in that case you need a unique tiebreaker for the **output row**, not just the source document.
 
-### 9.4. Keyset không phải lúc nào cũng nhanh
+### 9.4. Keyset is not always fast
 
-Query chứa `OR` và điều kiện range có thể được optimizer/index xử lý khác nhau. Một index được thiết kế cho `WHERE` và `ORDER BY` có thể giúp seek hiệu quả, nhưng cần `EXPLAIN` trên phiên bản Server đang sử dụng.
+Queries combining `OR` and range conditions can be handled differently by the optimizer and indexes. An index designed for `WHERE` and `ORDER BY` can enable efficient seeking, but verify with `EXPLAIN` on your target Server version.
 
-Keyset cũng không thuận tiện khi người dùng muốn nhảy trực tiếp đến trang 500 mà không có cursor của trang trước. Chọn kỹ thuật theo UX, index và đo đạc, không áp dụng như một khẩu hiệu “keyset luôn nhanh”.
+Keyset is also inconvenient when users want to jump directly to page 500 without a prior page's cursor. Pick the technique based on UX, indexes, and measurements rather than repeating "keyset is always fast" as a slogan.
 
-## 10. Ví dụ custom repository trả trang cursor
+## 10. Custom repository example returning cursor pages
 
-Để tránh làm mờ sự khác biệt giữa `Pageable` và cursor, có thể định nghĩa một hợp đồng riêng:
+To avoid blurring `Pageable` and cursors, define a dedicated contract:
 
 ~~~java
 import java.util.List;
@@ -576,7 +576,7 @@ public record CursorPage(
         CustomerCursor nextCursor) {}
 ~~~
 
-Đoạn service/custom repository minh họa:
+Illustrative service/custom repository method:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -600,7 +600,7 @@ public CursorPage loadCustomerFeed(
         throw new IllegalArgumentException("Invalid cursor");
     }
 
-    // Hai đoạn SQL++ do ứng dụng sở hữu, không nhận syntax từ client.
+    // Two SQL++ fragments owned by the application, accepting no syntax from the client.
     String cursorPredicate = after == null ? "" : """
         AND (
             c.createdAt < $afterCreatedAt
@@ -663,53 +663,53 @@ public CursorPage loadCustomerFeed(
 }
 ~~~
 
-Điểm đáng chú ý:
+Notable points:
 
-- Code không dùng `OFFSET`; nó chọn dữ liệu đứng sau cursor.
-- `size+1` giúp biết `hasNext` mà không cần `COUNT`.
-- Có `tenantId` trong cả trang đầu và trang sau để giữ cùng bộ lọc.
-- Các giá trị cursor được bind; không nối dữ liệu người dùng vào cú pháp SQL++.
-- `CursorPage` không hứa biết tổng số trang hay cho phép nhảy tới trang bất kỳ.
-- Cursor dùng lại với tenant/filter/sort khác là không hợp lệ; ở API thực tế nên đóng gói các thông tin đó vào token được xác thực hoặc kiểm tra khi nhận request.
-- Vì `createdAt` là string, ứng dụng phải quy định format UTC đồng nhất. Nếu có định dạng, múi giờ hoặc độ chính xác khác nhau, thứ tự chuỗi có thể không tương ứng thứ tự thời gian.
+- The code uses no `OFFSET`; it selects data strictly after the cursor.
+- `size+1` determines `hasNext` without a `COUNT`.
+- `tenantId` is enforced on both the first and subsequent pages to keep filters identical.
+- Cursor values are bound as parameters; user data is never concatenated into SQL++ syntax.
+- `CursorPage` makes no promise of knowing total page counts or jumping to arbitrary pages.
+- Reusing a cursor with a different tenant/filter/sort is invalid; in production APIs, package those attributes into a verified token or validate them on receipt.
+- Because `createdAt` is a string, the application must enforce a uniform UTC format. Mixed formats, timezones, or precisions can make string order diverge from chronological order.
 
-Ví dụ chỉ thể hiện cơ chế phân trang, chưa có validation nghiệp vụ đầy đủ, xử lý lỗi kết nối, consistency và chính sách retry. Những phần này cần bổ sung trong ứng dụng sản xuất.
+The example demonstrates only the pagination mechanism and omits full business validation, connection error handling, consistency, and retry policies. Add those in production applications.
 
-## 11. `NULL`, `MISSING` và phép so sánh cursor
+## 11. `NULL`, `MISSING`, and cursor comparisons
 
-Với Couchbase, một field có thể:
+In Couchbase, a field can:
 
-- Có giá trị cụ thể: `"2026-11-20T08:15:00.000Z"`.
-- Có mặt nhưng là `NULL`.
-- Không tồn tại trong body: `MISSING`.
+- Have a concrete value: `"2026-11-20T08:15:00.000Z"`.
+- Be present with `NULL`.
+- Be absent from the body: `MISSING`.
 
-`ORDER BY` có quy tắc xử lý các giá trị này; điều kiện range trong keyset cũng phải tương thích với thứ tự đó. Ví dụ:
+`ORDER BY` defines rules for these values; keyset range predicates must stay compatible with that ordering. For example:
 
 ~~~sql
 WHERE c.createdAt IS NOT MISSING
   AND c.createdAt IS NOT NULL
 ~~~
 
-Trong ví dụ này, ta cố ý chỉ duyệt document có timestamp hợp lệ. Nếu nghiệp vụ buộc phải hiển thị cả các document thiếu `createdAt`, cần thiết kế khóa sắp xếp chuẩn hóa hoặc nhiều nhánh cursor để không bỏ sót.
+In this example, we deliberately traverse only documents with valid timestamps. If business rules require displaying documents missing `createdAt` as well, design a normalized sort key or multi-branch cursor so none are dropped.
 
-Ngoài ra, JSON cho phép các kiểu dữ liệu khác nhau. Nếu có document lưu `createdAt` dạng số, có document lưu chuỗi ISO-8601, thứ tự SQL++ có thể không tương ứng với thứ tự thời gian nghiệp vụ. Hãy thống nhất kiểu lưu trữ và migration dữ liệu trước khi dựa vào keyset.
+Additionally, JSON permits mixed data types. If some documents store `createdAt` as a number and others as an ISO-8601 string, SQL++ comparison order may not match business chronological order. Standardize storage types and migrate data before relying on keyset pagination.
 
-Cần kiểm thử các giá trị biên:
+Test boundary cases carefully:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Hai document cùng `createdAt` | Khóa `META(c).id` phân xử đúng |
-| Timestamp thiếu | Document có bị loại theo chính sách không |
-| Timestamp `null` | Cursor có xử lý đúng hay bị lọt/mất |
-| Timestamp lưu sai kiểu | Query có thứ tự bất ngờ không |
-| Timestamp bị sửa sau khi hiển thị | Document có thể chuyển phía cursor và bị lặp/bỏ sót |
-| Cursor chứa khóa không còn tồn tại | Điều kiện theo giá trị sort vẫn có thể chạy; cần quy tắc API rõ |
+| Two documents with identical `createdAt` | `META(c).id` breaks ties properly |
+| Missing timestamp | Document excluded/included per policy |
+| `null` timestamp | Cursor handles it cleanly without leaking or dropping rows |
+| Wrongly typed timestamp | Does the query sort unexpectedly |
+| Timestamp edited after display | Document can shift past cursor and repeat/skip |
+| Cursor key no longer exists | Value-based range condition still runs; define clear API rules |
 
-Với tên người dùng/chuỗi có dấu tiếng Việt, thứ tự so sánh SQL++ có thể không giống collation ngôn ngữ mong muốn. Nếu sort theo tên có yêu cầu ngôn ngữ, nên có khóa sort chuẩn hóa và index phù hợp, không dùng tên hiển thị làm cursor khi quy tắc so sánh chưa được thống nhất.
+For usernames or Vietnamese accented strings, SQL++ comparison order may not match expected linguistic collation. If name sorting has linguistic requirements, create a normalized sort key and fitting index rather than using raw display names as cursors without agreed comparison rules.
 
-## 12. OFFSET, Slice, Page và chi phí COUNT là những việc riêng
+## 12. OFFSET, Slice, Page, and COUNT cost are separate concerns
 
-Giả sử API có giao diện chuyển trang bằng số:
+Suppose the API serves a numbered-page UI:
 
 ~~~java
 Page<Customer> page =
@@ -717,9 +717,9 @@ Page<Customer> page =
             PageRequest.of(250, 20, Sort.by("createdAt").descending()));
 ~~~
 
-`Page<T>` cung cấp `getTotalElements()` và `getTotalPages()`. Để có tổng số, Spring Data thường cần query `COUNT` hoặc có thể suy ra tổng trong một số tình huống. Truy vấn đếm theo bộ lọc có thể là phần đáng kể của độ trễ.
+`Page<T>` provides `getTotalElements()` and `getTotalPages()`. To compute the total, Spring Data typically needs a `COUNT` query, or may infer it in special cases. The filtered count query can account for a significant share of latency.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~java
 Slice<Customer> slice =
@@ -728,22 +728,22 @@ Slice<Customer> slice =
             PageRequest.of(250, 20, Sort.by("createdAt").descending()));
 ~~~
 
-`Slice<T>` chỉ cần nội dung và `hasNext()`, thường dùng look-ahead `pageSize + 1`. **Nhưng** vì vẫn có `PageRequest.of(250, 20, ...)`, query vẫn có thể dùng offset 5.000.
+`Slice<T>` needs only content and `hasNext()`, usually via `pageSize + 1` look-ahead. **However**, because `PageRequest.of(250, 20, ...)` is still passed, the query can still use an offset of 5,000.
 
-Chuyển `Page` sang `Slice` có thể giảm chi phí `COUNT`, **không tự chữa chi phí offset sâu**.
+Switching `Page` to `Slice` can reduce `COUNT` cost, **not automatically fix deep-offset cost**.
 
-| Thiết kế | Query dữ liệu | Query đếm | Phù hợp |
+| Design | Data query | Count query | Best fit |
 | --- | --- | --- | --- |
-| `Page<T>` + offset | `LIMIT/OFFSET` | Có thể cần | Bảng có tổng và điều hướng trang số |
-| `Slice<T>` + offset | Giới hạn kèm look-ahead | Thường không | Danh sách theo trang số không cần total |
-| Custom cursor + look-ahead | Range predicate theo khóa sort | Không cần cho `hasNext` | Feed, “Tải thêm”, duyệt tiếp |
-| Export theo lô với checkpoint | Range/cursor theo thứ tự cố định | Tùy nghiệp vụ | Job lớn, cần resume và kiểm soát tài nguyên |
+| `Page<T>` + offset | `LIMIT/OFFSET` | May be required | Tables with totals and numbered page jumps |
+| `Slice<T>` + offset | Bounded with look-ahead | Usually none | Numbered-page lists without totals |
+| Custom cursor + look-ahead | Range predicate on sort keys | Not needed for `hasNext` | Feeds, "Load more," sequential browsing |
+| Batch export with checkpoint | Range/cursor in fixed order | Business-dependent | Large jobs needing resume and resource bounds |
 
-Nếu UI chỉ có nút “Tải thêm”, hãy hỏi lại vì sao API phải tính tổng trên mọi request. Nếu UI cần nhảy đến trang 50 bất kỳ, offset có thể vẫn là lựa chọn hợp lý, kèm giới hạn và đo hiệu năng.
+If the UI only has a "Load more" button, ask why the API computes a total on every request. If the UI genuinely needs jumping to arbitrary page 50, offset may remain sensible when combined with bounds and performance measurement.
 
-## 13. Query đếm tổng khi dữ liệu lớn
+## 13. Total-count queries on large datasets
 
-Một count query có thể là:
+A count query might look like:
 
 ~~~sql
 SELECT COUNT(1) AS total
@@ -752,214 +752,214 @@ WHERE c.active = TRUE
   AND c.tenantId = $tenantId;
 ~~~
 
-`COUNT(1)` tính số hàng khớp bộ lọc, không phụ thuộc `LIMIT/OFFSET` của trang hiện tại. Nó có thể được index hỗ trợ, nhưng vẫn có chi phí quét hoặc aggregation tùy kế hoạch.
+`COUNT(1)` counts rows matching the filter, independent of the current page's `LIMIT`/`OFFSET`. It can be aided by indexes, yet still incurs scan or aggregation cost depending on the plan.
 
-Những vấn đề cần tránh:
+Pitfalls to avoid:
 
-1. **Count bỏ bộ lọc:** query dữ liệu có `tenantId`, `active`, type discriminator mà count không có → tổng sai và có nguy cơ lộ thông tin.
-2. **Đếm sau join khác số entity:** nếu query dùng `JOIN`/`UNNEST`/`DISTINCT`, phải xác định total mong muốn là số row kết quả hay số document duy nhất.
-3. **Count và data query khác thời điểm:** hai query độc lập không mặc nhiên cùng một snapshot.
-4. **Count trên mỗi lần scroll:** tạo thêm tải vô ích khi UI không hiển thị tổng.
-5. **Cache count không có chính sách:** số tổng có thể cũ; cần xác định TTL, key cache theo tenant/filter và độ chính xác chấp nhận được.
+1. **Count drops filters:** data query filters by `tenantId`, `active`, and type discriminator while count omits them -> wrong totals and potential data leakage.
+2. **Post-join count differs from entity count:** when using `JOIN`/`UNNEST`/`DISTINCT`, clarify whether the desired total is output rows or distinct documents.
+3. **Count and data queries run at different instants:** two independent queries do not form a snapshot by default.
+4. **Counting on every scroll:** wastes resources when the UI never displays a total.
+5. **Uncapped count caching:** totals become stale; define TTL, per-tenant/per-filter cache keys, and acceptable staleness.
 
-Một số tối ưu có thể cân nhắc:
+Optimizations to consider:
 
-- Dùng `Slice` hoặc cursor khi chỉ cần `hasNext`.
-- Tính tổng khi người dùng thật sự yêu cầu.
-- Cache tổng theo bộ lọc ổn định và thông báo độ cũ nếu cần.
-- Dùng giá trị ước lượng trong dashboard nếu nghiệp vụ chấp nhận, ghi rõ là **ước lượng**.
-- Thiết kế index cho count theo workload thật sau khi xem `EXPLAIN`.
+- Use `Slice` or cursors when only `hasNext` is needed.
+- Compute totals only when explicitly requested by the user.
+- Cache totals for stable filters and communicate staleness if needed.
+- Use approximate values on dashboards if accepted by the business, clearly labeled as **approximate**.
+- Design count indexes from real workloads after inspecting `EXPLAIN`.
 
-## 14. Scan consistency và dữ liệu vừa ghi
+## 14. Scan consistency and freshly written data
 
-Couchbase Query Service có các mức scan consistency. Truy vấn dùng secondary index có thể chưa phản ánh ngay mutation vừa xảy ra nếu chính sách consistency cho phép dữ liệu index chưa bắt kịp.
+The Couchbase Query Service has scan consistency levels. A query using a secondary index might not immediately reflect a just-executed mutation if the consistency policy permits index lag.
 
-Ví dụ luồng:
+Example sequence:
 
-1. Service thêm khách hàng mới.
-2. Service ngay lập tức query trang đầu với `ORDER BY createdAt DESC`.
-3. Tùy consistency, query có thể chưa thấy khách hàng vừa ghi.
+1. Service inserts a new customer.
+2. Service immediately queries the first page with `ORDER BY createdAt DESC`.
+3. Depending on consistency, the query may not yet see the newly written customer.
 
-Khi nghiệp vụ cần nhìn thấy thay đổi gần đây, cần chọn cơ chế scan consistency phù hợp (chẳng hạn `REQUEST_PLUS` trong những trường hợp yêu cầu), chấp nhận rằng độ trễ có thể tăng do chờ index cập nhật.
+When business rules require seeing recent changes, choose an appropriate scan consistency (such as `REQUEST_PLUS` when warranted), accepting higher latency while waiting for index catch-up.
 
-Điều này **không tạo một snapshot chung cho nhiều trang**. Một query ở 10:00 và query tiếp theo ở 10:02 vẫn có thể thấy các trạng thái dữ liệu khác nhau, dù mỗi query riêng lẻ tuân theo mức nhất quán yêu cầu.
+This **does not create a shared snapshot across multiple pages**. A query at 10:00 and the next query at 10:02 can still observe different data states even if each query individually honors the requested consistency.
 
-### TTL và xóa document
+### TTL and document deletions
 
-Nếu document có TTL và hết hạn giữa hai lần lấy trang, thứ tự tập kết quả sẽ thay đổi. Với offset, những hàng phía sau có thể bị nhảy qua; với cursor, hàng hết hạn đơn giản không còn được trả, nhưng toàn bộ lịch sử duyệt vẫn không được bảo đảm như snapshot.
+If documents carry TTL and expire between two page fetches, the result set shifts. With offsets, trailing rows can be skipped; with cursors, expired rows simply disappear, yet the overall traversal is still not guaranteed as a snapshot.
 
-### CAS và keyset là hai cơ chế khác nhau
+### CAS and keyset are two separate mechanisms
 
-CAS dùng optimistic concurrency cho **một document**, không phải token định vị trang hay timestamp toàn cục. Cursor keyset nên dựa trên **khóa sắp xếp và khóa phân xử**; không sắp xếp bằng CAS để mô phỏng “mới nhất” hoặc để kỳ vọng snapshot nhất quán.
+CAS provides optimistic concurrency for **a single document**, not a page-positioning token or global timestamp. Keyset cursors should rely on **sort keys and tiebreakers**; never sort by CAS to simulate "newest" or expect a consistent snapshot.
 
-Nếu trang có thao tác cập nhật từng hàng, có thể giữ version token riêng cho mutation, tách với cursor dùng cho phân trang.
+If a page supports per-row updates, keep a separate version token for mutations, distinct from the pagination cursor.
 
-## 15. Index pushdown không thay thế việc giới hạn API
+## 15. Index pushdown does not replace API limits
 
-Ngay cả khi query hiện tại đã nhanh trên 100.000 document, lượng dữ liệu có thể tăng gấp 10 hoặc 100 lần. Chính sách giới hạn trang nên được thiết kế từ đầu:
+Even if queries are currently fast at 100,000 documents, data volume can grow 10x or 100x. Establish page-limiting policies upfront:
 
-| Điều kiện | Chính sách API minh họa | Mục đích |
+| Condition | Illustrative API policy | Purpose |
 | --- | --- | --- |
-| `page < 0` | Trả lỗi validation | Tránh chỉ số vô nghĩa |
-| `size <= 0` | Trả lỗi validation | Tránh query không hữu ích |
-| `size > 100` | Từ chối hoặc giới hạn theo hợp đồng | Bảo vệ payload và tài nguyên |
-| `offset > 10000` | Yêu cầu dùng cursor hoặc tính năng export | Tránh offset quá sâu |
-| Sort field ngoài allowlist | Trả lỗi validation | Tránh SQL++ tùy ý và index scan ngoài dự kiến |
-| Cursor không hợp lệ | Trả lỗi, yêu cầu tải trang đầu | Tránh trộn thứ tự/filter |
-| Tenant không được phép | Không thực hiện query ngoài phạm vi | Bảo đảm phân quyền |
+| `page < 0` | Return validation error | Reject nonsensical indices |
+| `size <= 0` | Return validation error | Avoid useless queries |
+| `size > 100` | Reject or cap per contract | Protect payloads and resources |
+| `offset > 10000` | Require cursor or export feature | Prevent overly deep offsets |
+| Sort field outside allowlist | Return validation error | Prevent arbitrary SQL++ and unexpected index scans |
+| Invalid cursor | Return error, require loading page 1 | Prevent mixing sorts/filters |
+| Unauthorized tenant | Refuse out-of-scope query | Enforce access control |
 
-Các con số `100` và `10000` chỉ là ví dụ chính sách. Tổ chức cần quyết định theo nhu cầu UX, số liệu p95, tài nguyên Index/Query Service và lưu lượng request thực tế.
+The numbers `100` and `10000` are just policy examples. Teams must set limits based on UX needs, p95 metrics, Index/Query Service capacity, and real traffic.
 
-### Phân loại endpoint
+### Endpoint classification
 
-- **Danh sách tương tác:** thường có page size nhỏ và số trang giới hạn.
-- **Feed/infinite scroll:** cursor/keyset, không tính tổng nếu không cần.
-- **Export hàng triệu hàng:** job riêng, duyệt theo batch, checkpoint/resume, timeout và chính sách snapshot.
-- **Báo cáo tổng hợp:** aggregation riêng; không phân trang một danh sách chỉ để lấy tổng.
+- **Interactive lists:** typically small page sizes and capped page counts.
+- **Feeds/infinite scroll:** cursor/keyset, skip totals unless needed.
+- **Exporting millions of rows:** dedicated batch job with checkpoint/resume, timeouts, and snapshot policy.
+- **Aggregate reports:** dedicated aggregations; never paginate a list just to compute a total.
 
-Đừng dùng endpoint danh sách tương tác làm job export vô hạn với `page++`; điều đó dễ tạo offset rất sâu, timeout và dữ liệu trùng/bỏ sót.
+Do not turn an interactive list endpoint into an unbounded export job via `page++`; that quickly triggers deep offsets, timeouts, and duplicate/skipped rows.
 
-## 16. Reactive API có giúp OFFSET nhanh hơn không?
+## 16. Does the reactive API make OFFSET faster?
 
-Không tự động. Spring Data Couchbase và Couchbase Java SDK có reactive API, nhưng `LIMIT/OFFSET` vẫn được thực thi theo kế hoạch của Couchbase Server.
+Not automatically. Spring Data Couchbase and the Couchbase Java SDK provide reactive APIs, yet `LIMIT`/`OFFSET` still executes according to Couchbase Server's query plan.
 
-Reactive có thể giúp ứng dụng tránh giữ thread trong lúc chờ IO và xử lý các kết quả theo luồng, nhưng không làm `OFFSET 1000000` thành thao tác hằng số, cũng không miễn chi phí sort, index scan hoặc count.
+Reactive programming helps avoid blocking threads during IO and processes results as streams, but it does not make `OFFSET 1000000` constant-time, nor does it waive sorting, index-scan, or counting costs.
 
-Với WebFlux:
+With WebFlux:
 
-- Ưu tiên API query/reactive repository tương ứng phiên bản đang dùng.
-- Giới hạn số hàng mỗi query, không dựa vào backpressure để giải quyết một query không giới hạn kết quả.
-- Không gọi `block()` trên event-loop xử lý request.
-- Nếu dùng cursor, giữ cursor và sort nhất quán giữa các request reactive.
-- Ghi nhận timeout, cancellation và thời gian query thực tế ở phía Couchbase.
+- Prefer reactive query/repository APIs matching your Spring Data Couchbase version.
+- Bound rows per query rather than relying on backpressure to rescue an unbounded query.
+- Never call `block()` on a request-handling event loop.
+- When using cursors, preserve consistent cursors and sorts across reactive requests.
+- Track timeouts, cancellations, and actual Couchbase query duration.
 
-Nếu cần tổng và danh sách, chạy hai query reactive song song có thể giảm thời gian chờ tổng đối với một số workload, nhưng làm tăng truy vấn đồng thời và **không tạo snapshot nhất quán**. Đánh giá tải hệ thống trước khi chọn.
+If both a total and a list are needed, running two reactive queries concurrently can cut total wait time for some workloads, though it increases concurrent query load and **does not create a consistent snapshot**. Evaluate system capacity before adopting it.
 
-## 17. Những lỗi thường gặp khi dữ liệu tăng
+## 17. Common pitfalls as data grows
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Trang đầu nhanh, trang 5000 chậm | OFFSET sâu làm phát sinh nhiều scan/skip | Đo plan, giới hạn trang sâu, cân nhắc keyset |
-| Trang lúc nhanh lúc chậm | Tải hệ thống, index/sort, độ chọn lọc khác nhau | So sánh cùng workload và query profile |
-| Dữ liệu lặp giữa các trang | Insert trước offset hoặc sort chưa toàn phần | Thêm khóa phụ duy nhất; cân nhắc cursor |
-| Bỏ sót hàng sau xóa | OFFSET bị dịch vị trí | Dùng cursor hoặc thiết kế snapshot theo yêu cầu |
-| Trang không có `ORDER BY` | Thứ tự không được bảo đảm | Đặt thứ tự rõ ràng |
-| Cùng `createdAt` xuất hiện nhiều hàng | Timestamp không duy nhất | Phân xử bằng `META(c).id` |
-| Keyset bị mất hàng khi cùng timestamp | Cursor chỉ chứa timestamp | Giữ cả timestamp và document key |
-| Keyset sai với DESC | Điều kiện cursor dùng sai dấu | Khớp `<`/`>` với từng khóa sort |
-| Query trả 20 hàng nhưng server tốn nhiều IO | Không có covering index, sort/fetch đắt | `EXPLAIN`, profile và xem index |
-| Đổi từ Page sang Slice nhưng vẫn chậm | Slice vẫn dùng OFFSET | Xem cursor/keyset và index |
-| Count sai tổng | Predicate data/count khác nhau | Đồng bộ tenant, discriminator và filter |
-| Count rất chậm | Aggregation/index scan lớn | Trì hoãn/cache count khi UX cho phép |
-| SQL++ lỗi khi có `@Query` + `Pageable` | ORDER BY/LIMIT/OFFSET bị ghép trùng | Chỉ một nơi kiểm soát phân trang |
-| Trang vừa ghi không hiện record mới | Index scan consistency | Chọn consistency theo nghiệp vụ |
-| Dùng projection nhỏ rồi `save` | DTO không phải entity đầy đủ, có thể ghi thiếu | Tách read model và mutation theo CAS |
+| First page fast, page 5000 slow | Deep OFFSET triggers heavy scanning/skipping | Measure plan, cap deep pages, consider keyset |
+| Page speed erratic | Varying system load, index/sort, selectivity | Compare under identical workload and query profiles |
+| Duplicate items across pages | Insert before offset or non-total sort | Add unique tiebreaker; consider cursor |
+| Missing rows after deletion | OFFSET shifted positions | Use cursor or design required snapshot |
+| Page lacks `ORDER BY` | Order not guaranteed | Specify explicit ordering |
+| Many rows share `createdAt` | Timestamp is non-unique | Break ties with `META(c).id` |
+| Keyset drops rows sharing timestamp | Cursor stores only timestamp | Store both timestamp and document key |
+| Keyset breaks with DESC | Cursor condition uses wrong operator | Match `<`/`>` to each sort direction |
+| Query returns 20 rows yet uses heavy server IO | Non-covering index, costly sort/fetch | `EXPLAIN`, profile, and review indexes |
+| Switched Page to Slice yet still slow | Slice still uses OFFSET | Evaluate cursor/keyset and indexes |
+| Count total is wrong | Data and count predicates differ | Align tenant, discriminator, and filters |
+| Count is very slow | Large aggregation/index scan | Defer/cache count if UX allows |
+| SQL++ error with `@Query` + `Pageable` | Duplicate ORDER BY/LIMIT/OFFSET clauses | Let only one place control pagination |
+| Freshly written record missing on page | Index scan consistency | Choose consistency per business rules |
+| Saving a small projection | DTO is not a full entity, risks writing partial data | Separate read models from CAS-guarded mutations |
 
-### Tránh ba kết luận vội
+### Avoid three hasty conclusions
 
-**“Có LIMIT nên query rẻ.”** Sai vì LIMIT giới hạn output, không mặc nhiên giới hạn mọi công việc trước đó.
+**"It has LIMIT, so the query is cheap."** False—LIMIT caps output, not automatically all preceding work.
 
-**“Có index nên OFFSET sâu không thành vấn đề.”** Chưa đủ: cần kế hoạch cho đúng filter/order/projection và đo độ sâu thật.
+**"It has an index, so deep OFFSET is no problem."** Insufficient—you need a plan matching filter/order/projection and measurements at real depth.
 
-**“Dùng cursor nên dữ liệu không bao giờ lặp.”** Chưa đủ: cursor giảm rủi ro offset drift nhưng update trường sort, thay đổi filter và index consistency vẫn có thể làm tập kết quả biến động.
+**"Using a cursor means data never duplicates."** Insufficient—cursors reduce offset-drift risk, yet updates to sort fields, filter changes, and index consistency can still shift the result set.
 
-## 18. Cách benchmark hữu ích
+## 18. How to benchmark usefully
 
-Thử nghiệm phải gắn với workload thực tế, không chỉ một lần chạy query ở trang đầu.
+Testing must reflect realistic workloads, not a single run on page 1.
 
-### Chuẩn bị
+### Setup
 
-- Tập dữ liệu tăng theo các cỡ, ví dụ 10.000, 100.000 và 1.000.000 document.
-- Có trường hợp filter trả nhiều và ít kết quả.
-- Có dữ liệu trùng `createdAt` để kiểm tra khóa phân xử.
-- Có tenant khác nhau và field thiếu/null để đánh giá lọc, index và sort.
-- Duy trì cùng loại index và cấu hình consistency trong mỗi phép so sánh.
+- Datasets scaling across sizes, e.g., 10,000, 100,000, and 1,000,000 documents.
+- Filter cases returning many results and few results.
+- Records with duplicate `createdAt` values to test the tiebreaker.
+- Multiple tenants plus missing/`null` fields to evaluate filtering, indexes, and sorting.
+- Identical index definitions and consistency settings within each comparison.
 
-### Các phép thử
+### Tests
 
 1. `LIMIT 20 OFFSET 0`, `OFFSET 2000`, `OFFSET 20000`, `OFFSET 200000`.
-2. Cùng query với sort được index hỗ trợ và sort buộc Query Service xử lý thêm.
-3. Truy vấn có projection ba field và truy vấn trả body nhiều field.
-4. `Page` có count so với `Slice` không cần count.
-5. Offset so với cursor/keyset theo timestamp và ID.
-6. Query sau mutation với consistency phù hợp.
-7. 10, 50, 100 request đồng thời nếu sát lưu lượng dự kiến.
-8. Trường hợp insert/xóa/update/TTL giữa các lần lấy trang.
+2. Same query with index-backed sorting versus sorting forced in the Query Service.
+3. Three-field projection query versus full multi-field body query.
+4. `Page` with count versus `Slice` without count.
+5. Offset versus timestamp+ID cursor/keyset.
+6. Queries after mutations with appropriate consistency.
+7. 10, 50, 100 concurrent requests matching expected traffic.
+8. Inserts, deletes, updates, and TTL expirations occurring between page fetches.
 
-### Kết quả nên ghi
+### Metrics to record
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| p50, p95, p99 latency | Trải nghiệm thông thường và trường hợp chậm |
-| Rows returned | Số hàng trả về client |
-| Index entries scanned | Công việc phía index |
-| Documents fetched | Số body phải lấy từ Data Service nếu có |
-| Sort/Fetch operator time | Điểm nghẽn trong Query Service |
-| Query/count request count | Có chạy thêm COUNT không |
-| Response size | Payload thực sự |
-| Timeout/error rate | Rủi ro vận hành |
-| Correctness (duplicate/missing) | Độ đúng qua các trang có thay đổi đồng thời |
+| p50, p95, p99 latency | Typical experience and tail latency |
+| Rows returned | Rows sent to the client |
+| Index entries scanned | Work done on the index side |
+| Documents fetched | Bodies loaded from the Data Service if any |
+| Sort/Fetch operator time | Bottlenecks in the Query Service |
+| Query/count request count | Whether an extra COUNT executed |
+| Response size | Actual payload size |
+| Timeout/error rate | Operational risk |
+| Correctness (duplicate/missing) | Accuracy across pages under concurrent changes |
 
-Đo trên cùng predicate, thứ tự, dữ liệu và điều kiện tải. Không so offset query có `COUNT` với keyset query không count rồi kết luận mọi khác biệt đến từ `OFFSET`: cần tách từng yếu tố.
+Measure on identical predicates, ordering, data, and load conditions. Never compare an offset query *with* `COUNT` against a keyset query *without* count and attribute the entire difference to `OFFSET`: isolate each factor.
 
-## 19. Bài tập thực hành
+## 19. Hands-on exercise
 
-Thiết kế API danh sách khách hàng lớn với hai kiểu điều hướng.
+Design a large customer-list API supporting two navigation modes.
 
-**Nhánh A — Trang số**
+**Track A — Numbered pages**
 
 - `GET /customers?page=0&size=20&sort=createdAt,desc`.
-- Query SQL++ dùng `ORDER BY createdAt DESC, META(c).id DESC`.
-- Dùng `LIMIT/OFFSET`, giới hạn `size` và độ sâu.
-- Khi giao diện thực sự cần tổng, trả `Page` với logic count đúng bộ lọc.
-- Đo latency theo `OFFSET` tăng.
+- SQL++ query using `ORDER BY createdAt DESC, META(c).id DESC`.
+- Use `LIMIT`/`OFFSET`, bounding `size` and maximum depth.
+- When the UI genuinely needs totals, return `Page` with filter-aligned count logic.
+- Measure latency as `OFFSET` grows.
 
-**Nhánh B — “Tải thêm”**
+**Track B — "Load more"**
 
 - `GET /customers/feed?limit=20&cursor=...`.
-- Query đầu lấy tối đa 21 hàng; hiển thị 20 hàng.
-- Tạo cursor từ `createdAt` và document key của hàng cuối hiển thị.
-- Query sau dùng bộ so sánh `<` cho cả hai khóa `DESC`.
-- Trả `hasNext` mà không tính COUNT chỉ để phục vụ nút tải thêm.
-- Test cursor khi nhiều document có cùng `createdAt`.
+- First query fetches up to 21 rows; displays 20 rows.
+- Build the cursor from `createdAt` and the document key of the last displayed row.
+- Subsequent queries use `<` comparisons for both `DESC` keys.
+- Return `hasNext` without computing COUNT just for the load-more button.
+- Test cursor behavior when multiple documents share the same `createdAt`.
 
-Thêm các tình huống:
+Additional scenarios:
 
-1. Một document mới được chèn đầu danh sách giữa hai request; quan sát offset drift và kết quả cursor.
-2. Một document phía trước offset bị xóa; quan sát việc bỏ sót hàng.
-3. Một document đổi `createdAt`; giải thích vì sao keyset cũng không phải snapshot.
-4. Một document hết hạn TTL; phân tích thay đổi tập kết quả.
-5. Một client tăng `size` lên 100.000; xác minh API chặn request.
-6. Một sort field không có trong allowlist; xác minh không bị biến thành SQL++ tùy ý.
-7. Một truy vấn chỉ chọn ba field nhưng index không cover; dùng `EXPLAIN` xác định có `Fetch` không.
-8. Thử trang rất sâu với index ứng viên, đọc lại query profile để kết luận bằng số liệu.
+1. A new document is inserted at the top of the list between two requests; observe offset drift and cursor results.
+2. A document ahead of the offset is deleted; observe skipped rows.
+3. A document's `createdAt` changes; explain why keyset is also not a snapshot.
+4. A document expires via TTL; analyze how the result set changes.
+5. A client sets `size` to 100,000; verify the API blocks the request.
+6. A sort field outside the allowlist is sent; verify it is never turned into arbitrary SQL++.
+7. A query selects only three fields without a covering index; use `EXPLAIN` to check whether `Fetch` occurs.
+8. Test a very deep page against a candidate index and inspect the query profile to draw data-backed conclusions.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. `LIMIT 20 OFFSET 200000` có nhất thiết chỉ đọc 20 document không? Vì sao?
-2. `PageRequest.of(100, 50)` tạo offset bằng bao nhiêu?
-3. Tại sao `ORDER BY fullName` vẫn thiếu ổn định khi nhiều khách hàng cùng tên?
-4. Khác biệt giữa index scan, document fetch và payload trả về là gì?
-5. Khi nào Couchbase có thể đẩy `LIMIT/OFFSET` xuống Index Service?
-6. Vì sao index pushdown không đồng nghĩa mọi trang sâu đều nhanh?
-7. Khi có insert trước offset giữa hai request, bản ghi nào dễ bị lặp?
-8. Cursor theo `createdAt DESC, id DESC` cần so sánh dấu nào?
-9. Vì sao cursor phải giữ cả ID nếu `createdAt` không duy nhất?
-10. Vì sao `Slice` vẫn có thể chậm ở trang sâu?
-11. Vì sao query `COUNT` cần cùng predicate với query dữ liệu?
-12. Khi nào nên chuyển một yêu cầu export lớn sang batch job thay vì lặp `page++`?
+1. Does `LIMIT 20 OFFSET 200000` necessarily read only 20 documents? Why or why not?
+2. What offset does `PageRequest.of(100, 50)` produce?
+3. Why is `ORDER BY fullName` still unstable when multiple customers share a name?
+4. What is the difference between index scan, document fetch, and returned payload?
+5. When can Couchbase push `LIMIT`/`OFFSET` down to the Index Service?
+6. Why does index pushdown not mean every deep page is fast?
+7. When an insert occurs ahead of the offset between two requests, which record tends to repeat?
+8. For a cursor ordered by `createdAt DESC, id DESC`, which comparison operators are needed?
+9. Why must the cursor keep the ID as well when `createdAt` is not unique?
+10. Why can `Slice` still be slow on deep pages?
+11. Why must a `COUNT` query share the exact same predicates as the data query?
+12. When should a large export requirement move to a batch job instead of looping `page++`?
 
-## 20. Tài liệu chính thức để đối chiếu
+## 20. Official references
 
-- [Couchbase SQL++ — LIMIT Clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html): ý nghĩa giới hạn kết quả.
-- [Couchbase SQL++ — OFFSET Clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/offset.html): ý nghĩa bỏ qua hàng.
-- [Couchbase SQL++ — ORDER BY Clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html): thứ tự, ASC/DESC và xử lý NULL/MISSING.
-- [Couchbase Server — Index Pushdowns](https://docs.couchbase.com/server/current/indexes/index_pushdowns.html): điều kiện Query Service có thể đẩy order, offset và limit tới Index Service.
-- [Couchbase Server — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): phân tích kế hoạch và operator của SQL++.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): tham số truy vấn, result rows và consistency.
-- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository query, `Pageable` và inline `@Query`.
-- [Spring Data — Query Methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): `Page`, `Slice` và ý nghĩa metadata phân trang.
+- [Couchbase SQL++ — LIMIT Clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html): semantics of limiting results.
+- [Couchbase SQL++ — OFFSET Clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/offset.html): semantics of skipping rows.
+- [Couchbase SQL++ — ORDER BY Clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html): ordering, ASC/DESC, and `NULL`/`MISSING` handling.
+- [Couchbase Server — Index Pushdowns](https://docs.couchbase.com/server/current/indexes/index_pushdowns.html): conditions under which the Query Service can push order, offset, and limit to the Index Service.
+- [Couchbase Server — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): analyzing SQL++ plans and operators.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): query parameters, result rows, and consistency.
+- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository queries, `Pageable`, and inline `@Query`.
+- [Spring Data — Query Methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): `Page`, `Slice`, and pagination metadata semantics.
 
-Tài liệu và khả năng optimizer thay đổi theo phiên bản **Spring Data Couchbase, Couchbase Java SDK và Couchbase Server**. Hãy kiểm chứng hành vi `@Query`, index pushdown, cấu hình query và số liệu thực tế trên các phiên bản đang dùng trước khi quyết định chiến lược cho hệ thống sản xuất.
+Documentation and optimizer capabilities change across **Spring Data Couchbase, Couchbase Java SDK, and Couchbase Server** versions. Verify `@Query` behavior, index pushdown, query settings, and real metrics on the exact versions in use before finalizing a production strategy.
 
-> **Ghi nhớ:** `OFFSET` mô tả “bỏ qua bao nhiêu hàng”; khi dữ liệu tăng, phần **phải xét trước khi bỏ qua** có thể trở thành chi phí chính. `LIMIT` giữ output nhỏ nhưng không mặc nhiên khiến query nhẹ. Nếu sản phẩm chỉ cần đọc tiếp tuần tự, keyset/cursor theo bộ khóa sort ổn định thường đáng thử; nếu phải nhảy trang số, dùng offset với giới hạn độ sâu, index thích hợp và đo bằng `EXPLAIN`/profiling. Cả hai đều cần xử lý thay đổi đồng thời và consistency rõ ràng.
+> **Remember:** `OFFSET` states "how many rows to skip"; as data grows, **what must be examined before skipping** can become the dominant cost. `LIMIT` keeps output small without automatically making the query cheap. If the product only needs sequential reading, keyset/cursor pagination over a stable sort key tuple is usually worth trying; if numbered page jumps are required, use offset with depth bounds, suitable indexes, and `EXPLAIN`/profiling measurements. Both approaches still require handling concurrent changes and explicit consistency.

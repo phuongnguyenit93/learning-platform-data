@@ -1,65 +1,65 @@
-# Nguồn, phương thức hoặc header không được phép
+# Disallowed Origin, Method, or Header
 
-> **Chương:** CORS và header bảo vệ  
-> **Module:** SPRING_SECURITY_TESTING — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive.
+> **Chapter:** CORS and Security Headers  
+> **Module:** SPRING_SECURITY_TESTING — verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications.
 
-## 1. Bài toán: chứng minh chính sách thật sự từ chối
+## 1. The Problem: Proving the Policy Actually Denies
 
-Nhóm phát triển có frontend tại `https://app.example.vn` và API tại `https://api.example.vn`. API cần cho frontend đọc tài liệu và tạo tài liệu mới, nhưng không muốn JavaScript từ các website ngoài danh sách được phép truy cập phản hồi. Khi cấu hình CORS, việc kiểm tra **nguồn được phép** là chưa đủ: phải kiểm tra cả những trường hợp bị từ chối.
+A development team has a frontend at `https://app.example.vn` and an API at `https://api.example.vn`. The API needs to allow the frontend to read documents and create new ones, while preventing JavaScript on unlisted websites from accessing responses. When configuring CORS, testing **allowed origins** is not enough: you must also test the denied cases.
 
-Ba nhóm đầu vào cần kiểm thử riêng:
+Three input categories must be tested separately:
 
-1. **Nguồn không được phép:** giá trị `Origin` không nằm trong danh sách của API.
-2. **Phương thức không được phép:** preflight mang `Access-Control-Request-Method` ngoài danh sách phương thức đã cấu hình.
-3. **Header không được phép:** preflight mang `Access-Control-Request-Headers` chứa một hoặc nhiều tên header không được chính sách chấp thuận.
+1. **Disallowed origin:** an `Origin` value not in the API's allowlist.
+2. **Disallowed method:** a preflight carrying an `Access-Control-Request-Method` outside the configured list of methods.
+3. **Disallowed header:** a preflight carrying `Access-Control-Request-Headers` with one or more header names not approved by the policy.
 
-Ví dụ, `https://app.example.vn` được gọi `GET` và `POST` kèm `Authorization`/`Content-Type`; nhưng `https://evil.example.vn`, `DELETE` và `X-Admin-Override` đều phải bị từ chối.
+For example, `https://app.example.vn` is allowed to call `GET` and `POST` with `Authorization`/`Content-Type`; whereas `https://evil.example.vn`, `DELETE`, and `X-Admin-Override` must all be rejected.
 
-Trong module **SPRING_SECURITY_TESTING**, một ca kiểm thử CORS tốt cần chứng minh **cấu hình từ chối đúng** và vẫn phân biệt được lớp CORS với xác thực, phân quyền, CSRF, JWT/OAuth2/OIDC giả lập. Bài này hướng dẫn viết các ca kiểm thử âm (*negative tests*) bằng **MockMvc** cho Servlet và **WebTestClient** cho Reactive.
+In the **SPRING_SECURITY_TESTING** module, a good CORS test must prove that **the configuration rejects properly** while still distinguishing the CORS layer from authentication, authorization, CSRF, and mocked JWT/OAuth2/OIDC. This lesson guides you through writing negative tests using **MockMvc** for Servlet and **WebTestClient** for Reactive.
 
-Sau khi hoàn thành, bạn có thể:
+After completing it, you will be able to:
 
-- Xác định chính xác đầu vào nào làm một yêu cầu CORS bị từ chối.
-- Kiểm tra cả status và header của phản hồi, tránh suy luận từ riêng `401` hay `403`.
-- Tách lỗi cấu hình CORS khỏi lỗi xác thực, thiếu quyền hay CSRF.
-- Thiết kế bảng ca kiểm thử có một trường hợp hợp lệ làm đối chứng và các trường hợp không hợp lệ độc lập.
-- Nhận ra giới hạn của CORS: cơ chế này chủ yếu được **trình duyệt** thực thi và không thay thế bảo vệ endpoint ở phía server.
+- Pinpoint which input causes a CORS request to be rejected.
+- Assert both status codes and response headers, avoiding conclusions drawn from `401` or `403` alone.
+- Separate CORS configuration failures from authentication, missing authority, or CSRF failures.
+- Design a test table with one valid baseline case and independent invalid cases.
+- Recognize the limits of CORS: it is enforced primarily by **browsers** and does not replace server-side endpoint protection.
 
-## 2. Chính sách giả định để làm chuẩn đối chiếu
+## 2. Baseline Hypothetical Policy for Reference
 
-Mọi ví dụ dùng một chính sách xác định rõ ràng:
+Every example uses one clearly defined policy:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 | --- | --- |
-| Đường dẫn áp dụng | `/api/**` |
-| Origin được phép | `https://app.example.vn` |
-| Phương thức được phép | `GET`, `POST` |
-| Header yêu cầu được phép | `Authorization`, `Content-Type` |
-| Cho phép credential trong CORS | `true` |
-| Max age của preflight | 600 giây |
-| Endpoint ví dụ | `GET /api/documents` và `POST /api/documents` |
+| Applicable path | `/api/**` |
+| Allowed origin | `https://app.example.vn` |
+| Allowed methods | `GET`, `POST` |
+| Allowed request headers | `Authorization`, `Content-Type` |
+| Allow credentials in CORS | `true` |
+| Preflight max age | 600 seconds |
+| Sample endpoints | `GET /api/documents` and `POST /api/documents` |
 
-**Mục tiêu phép thử:** khi dữ liệu đầu vào nằm ngoài chính sách trên, server không được gửi những header CORS khiến trình duyệt coi yêu cầu là được cấp quyền.
+**Test objective:** when input falls outside the policy above, the server must not emit CORS headers that would lead a browser to treat the request as authorized.
 
-Phân biệt chính xác **origin** với một URL đầy đủ. Origin là `scheme://host[:port]`; path/query không thuộc origin. Với allowlist chỉ chứa `https://app.example.vn`:
+Distinguish an **origin** precisely from a full URL. An origin is `scheme://host[:port]`; path/query do not belong to the origin. With an allowlist containing only `https://app.example.vn`:
 
-| Origin trong yêu cầu | Kết luận | Lý do |
+| Origin in request | Conclusion | Reason |
 | --- | --- | --- |
-| `https://app.example.vn` | Được phép theo Origin | Khớp chính xác origin khai báo |
-| `http://app.example.vn` | Bị từ chối | Khác giao thức HTTP/HTTPS |
-| `https://app.example.vn:8443` | Bị từ chối | Khác cổng |
-| `https://other.example.vn` | Bị từ chối | Khác host |
-| `https://app.example.vn.evil.test` | Bị từ chối | Tên miền được thêm hậu tố, không phải host được phép |
-| `null` | Bị từ chối theo chính sách ví dụ | Origin dạng opaque không được cấp quyền |
-| Không có header `Origin` | Không phải CORS request | Không thể kết luận đây là một origin bị cấm |
+| `https://app.example.vn` | Allowed by Origin | Exact match to declared origin |
+| `http://app.example.vn` | Rejected | Different HTTP/HTTPS scheme |
+| `https://app.example.vn:8443` | Rejected | Different port |
+| `https://other.example.vn` | Rejected | Different host |
+| `https://app.example.vn.evil.test` | Rejected | Domain has a deceptive suffix, not the allowed host |
+| `null` | Rejected under sample policy | Opaque origin is not permitted |
+| Missing `Origin` header | Not a CORS request | Cannot conclude this is a forbidden origin |
 
-Một origin hợp lệ mới vượt qua được **bước kiểm tra nguồn**. Máy chủ còn phải xét phương thức và header theo loại request. Các giá trị `Host`, `Referer` hoặc đường dẫn của request không thay thế `Origin`.
+A valid origin only passes the **origin check**. The server still has to evaluate the method and headers depending on the request type. `Host`, `Referer`, or the request path do not substitute for `Origin`.
 
-## 3. Phân biệt hai nơi chính sách có thể từ chối
+## 3. Distinguishing the Two Places a Policy Can Reject
 
-### 3.1. Preflight: từ chối trước yêu cầu thật
+### 3.1. Preflight: rejection before the actual request
 
-Preflight là request `OPTIONS` mang cả `Origin` lẫn `Access-Control-Request-Method`; có thể mang thêm `Access-Control-Request-Headers`:
+A preflight is an `OPTIONS` request carrying both `Origin` and `Access-Control-Request-Method`; it may also carry `Access-Control-Request-Headers`:
 
 ~~~http
 OPTIONS /api/documents HTTP/1.1
@@ -69,7 +69,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ~~~
 
-Đây là một preflight **hợp lệ** theo policy của bài. Với cấu hình mặc định phù hợp ở Spring, phản hồi điển hình:
+This is a **valid** preflight under the lesson's policy. With an appropriate default Spring configuration, the typical response is:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -79,7 +79,7 @@ Access-Control-Allow-Headers: authorization,content-type
 Access-Control-Allow-Credentials: true
 ~~~
 
-Nếu thay riêng `Access-Control-Request-Method: POST` bằng `DELETE`, bộ xử lý CORS mặc định của Spring thường trả:
+If you replace only `Access-Control-Request-Method: POST` with `DELETE`, Spring's default CORS processor typically returns:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -87,55 +87,55 @@ HTTP/1.1 403 Forbidden
 Invalid CORS request
 ~~~
 
-Phản hồi từ chối không cấp `Access-Control-Allow-Origin` cho origin đang yêu cầu. Trình duyệt vì thế không tiếp tục gửi request thật sau preflight thất bại. **Không cần bearer token hoặc session cookie trên preflight** để thử xem policy cho phép hay không.
+The rejection response does not grant `Access-Control-Allow-Origin` to the requesting origin. Consequently, the browser will not proceed to send the actual request after a failed preflight. **No bearer token or session cookie is needed on a preflight** to test whether the policy allows it.
 
-Lưu ý `OPTIONS` một mình không đủ: nếu thiếu `Origin` hoặc `Access-Control-Request-Method`, bạn chưa tạo đúng preflight CORS. Test có thể đi vào nhánh xử lý hoàn toàn khác.
+Note that `OPTIONS` alone is insufficient: without `Origin` or `Access-Control-Request-Method`, you have not constructed a valid CORS preflight. The test may enter an entirely different processing branch.
 
-### 3.2. Yêu cầu thật: từ chối khi không có preflight hoặc client tự gửi
+### 3.2. Actual request: rejection when there is no preflight or a custom client sends directly
 
-Không phải mọi yêu cầu CORS đều có preflight. Ví dụ một GET đơn giản từ origin khác có thể được trình duyệt gửi ngay:
+Not every CORS request has a preflight. For instance, a simple `GET` from another origin can be sent immediately by the browser:
 
 ~~~http
 GET /api/documents HTTP/1.1
 Origin: https://evil.example.vn
 ~~~
 
-Với bộ lọc CORS mặc định của Spring, actual request CORS có origin không được phép thường nhận `403` mà chưa chạy logic nghiệp vụ. Tuy nhiên, **không được mặc định mọi CORS request bị cấm đều chưa tới server**: trình duyệt có thể đã gửi một *simple request* trước khi quyết định có cho JavaScript đọc phản hồi hay không. Những tác động của request thật ở hệ thống có thể đã xảy ra trong các cấu hình khác.
+With Spring's default CORS filter, a CORS actual request with a disallowed origin typically receives `403` without executing business logic. However, **do not assume every forbidden CORS request never reached the server**: the browser may already have sent a *simple request* before deciding whether to let JavaScript read the response. Side effects of an actual request on the system may already have occurred under other configurations.
 
-Điều này đặc biệt quan trọng với request dùng cookie:
+This is especially critical for cookie-based requests:
 
-- CORS kiểm soát khả năng truy cập xuyên origin ở phía trình duyệt, không bảo vệ endpoint trước client tùy ý.
-- Kiểm tra **CSRF** với các thao tác làm thay đổi trạng thái vẫn cần khi kiến trúc dùng cookie/session và có nguy cơ CSRF.
-- Xác thực và phân quyền phải chạy cho request thật theo yêu cầu nghiệp vụ; cấp quyền CORS không đồng nghĩa người dùng có quyền với dữ liệu.
+- CORS controls cross-origin access on the browser side; it does not protect endpoints against arbitrary clients.
+- **CSRF** checks for state-changing operations remain necessary when the architecture uses cookies/sessions and faces CSRF risk.
+- Authentication and authorization must run on the actual request per business requirements; granting CORS access does not mean the user is authorized to access the data.
 
-### 3.3. Luồng ra quyết định
+### 3.3. Decision flow
 
 ~~~mermaid
 flowchart TD
-    A["Request tới API"] --> B{"Có Origin?"}
-    B -- "Không" --> K["Không áp dụng kiểm tra CORS"]
-    B -- "Có" --> C{"Origin được phép?"}
-    C -- "Không" --> X["Từ chối CORS"]
-    C -- "Có" --> D{"Preflight?"}
-    D -- "Có" --> E{"Request-Method được phép?"}
-    E -- "Không" --> X
-    E -- "Có" --> F{"Requested headers được phép?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Trả header CORS cho preflight"]
-    D -- "Không" --> H{"Method của request thật được phép?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["CORS chấp thuận; xét authn/authz/CSRF"]
+    A["Request arrives at API"] --> B{"Has Origin?"}
+    B -- "No" --> K["Do not apply CORS check"]
+    B -- "Yes" --> C{"Origin allowed?"}
+    C -- "No" --> X["Reject CORS"]
+    C -- "Yes" --> D{"Preflight?"}
+    D -- "Yes" --> E{"Request-Method allowed?"}
+    E -- "No" --> X
+    E -- "Yes" --> F{"Requested headers allowed?"}
+    F -- "No" --> X
+    F -- "Yes" --> G["Return CORS headers for preflight"]
+    D -- "No" --> H{"Actual request method allowed?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["CORS approved; evaluate authn/authz/CSRF"]
     K --> I
-    I --> J["Phản hồi HTTP của ứng dụng"]
+    I --> J["Application HTTP response"]
 ~~~
 
-Sơ đồ trình bày luồng kiểm tra điển hình trong ứng dụng Spring đã tích hợp CORS với security filter. Với reverse proxy, gateway hoặc custom filter, thứ tự và mã trạng thái cụ thể có thể thay đổi.
+The diagram illustrates the typical check flow in a Spring application that integrates CORS with the security filter. With a reverse proxy, gateway, or custom filter, the exact order and status codes may vary.
 
-## 4. Ba nhóm ca kiểm thử âm
+## 4. Three Categories of Negative Test Cases
 
-### 4.1. Nguồn không được phép
+### 4.1. Disallowed origin
 
-Một test tốt thay **một yếu tố**: giữ `POST` và các header thuộc policy, chỉ đổi origin.
+A good test varies **one factor**: keep `POST` and the headers permitted by policy, changing only the origin.
 
 ~~~http
 OPTIONS /api/documents HTTP/1.1
@@ -144,15 +144,15 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ~~~
 
-**Kỳ vọng khi dùng Spring CORS mặc định:** thường `403 Forbidden`; không có `Access-Control-Allow-Origin` cấp quyền. Nếu origin lạ mà phản hồi vẫn mang `Access-Control-Allow-Origin: https://evil.example.vn` thì cần kiểm tra cấu hình quá rộng, chẳng hạn danh sách mẫu khớp ngoài ý muốn.
+**Expectation when using default Spring CORS:** typically `403 Forbidden`; no `Access-Control-Allow-Origin` granting permission. If the foreign origin still receives `Access-Control-Allow-Origin: https://evil.example.vn`, inspect overly permissive configuration such as an unintended matching pattern list.
 
-Các biến thể cần cân nhắc: HTTP thay vì HTTPS, cổng lạ, host có hậu tố đánh lừa và `Origin: null`. Thử cả origin được phép để bảo đảm test không báo sai rằng *mọi* origin đều bị chặn.
+Variants to consider: HTTP instead of HTTPS, an unexpected port, a host with a deceptive suffix, and `Origin: null`. Also test the allowed origin so your test suite does not falsely report that *all* origins are blocked.
 
-**Lưu ý về wildcard:** `allowedOrigins("*")` không được dùng với `allowCredentials(true)` theo cơ chế Spring CORS; nếu cần khớp có điều kiện, Spring hỗ trợ `allowedOriginPatterns`. Tuy nhiên, mẫu `https://*.example.vn` có thể cho phép các subdomain không mong muốn; hãy ưu tiên danh sách origin cụ thể khi có thể.
+**Note on wildcards:** `allowedOrigins("*")` cannot be used with `allowCredentials(true)` under Spring CORS; if conditional matching is required, Spring supports `allowedOriginPatterns`. However, a pattern like `https://*.example.vn` can permit unwanted subdomains; prefer an explicit list of origins whenever possible.
 
-### 4.2. Phương thức không được phép
+### 4.2. Disallowed method
 
-Khi preflight, **HTTP method là OPTIONS**, còn phương thức thật nằm trong `Access-Control-Request-Method`:
+During preflight, **the HTTP method is OPTIONS**, while the actual method resides in `Access-Control-Request-Method`:
 
 ~~~http
 OPTIONS /api/documents HTTP/1.1
@@ -160,13 +160,13 @@ Origin: https://app.example.vn
 Access-Control-Request-Method: DELETE
 ~~~
 
-Với `allowedMethods(GET, POST)`, `DELETE` bị từ chối. Đừng nhầm một test `OPTIONS /api/documents` có status `200` với bằng chứng `DELETE` được phép: phải gửi đúng `Access-Control-Request-Method`.
+With `allowedMethods(GET, POST)`, `DELETE` is rejected. Do not mistake an `OPTIONS /api/documents` test returning `200` for proof that `DELETE` is allowed: you must send the proper `Access-Control-Request-Method`.
 
-Cần thêm ca đối chứng `Request-Method: POST` để chứng minh cấu hình thực sự cho phép method dự kiến. Nếu policy thay đổi theo đường dẫn, kiểm tra đúng đường dẫn: `/api/public/**` và `/api/admin/**` có thể có phương thức được phép khác nhau.
+Include a `Request-Method: POST` control case to prove the configuration actually permits the intended method. If policy varies by path, test the exact path: `/api/public/**` and `/api/admin/**` may allow different methods.
 
-### 4.3. Header không được phép
+### 4.3. Disallowed header
 
-Giả sử policy chỉ cho tên header `Authorization` và `Content-Type`:
+Suppose the policy only permits header names `Authorization` and `Content-Type`:
 
 ~~~http
 OPTIONS /api/documents HTTP/1.1
@@ -175,34 +175,34 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,x-admin-override
 ~~~
 
-`Authorization` hợp lệ nhưng `X-Admin-Override` không hợp lệ. **Không được chấp nhận một phần danh sách**: bộ xử lý phải xác định tất cả header được yêu cầu có được cấp quyền hay không.
+`Authorization` is valid, but `X-Admin-Override` is not. **Partial list acceptance must not happen**: the processor must verify that all requested headers are permitted.
 
-Hai lỗi phổ biến khi viết test:
+Two common mistakes when writing tests:
 
-1. Gửi `X-Admin-Override: true` trực tiếp trên OPTIONS rồi quên `Access-Control-Request-Headers`. Bạn chưa mô phỏng đúng việc trình duyệt hỏi quyền gửi header này ở request thật.
-2. Kiểm tra tên header có đúng chữ hoa/thường. Tên HTTP header không phân biệt chữ hoa/thường, vì vậy hãy đối chiếu không phân biệt chữ hoa khi test nội dung `Access-Control-Allow-Headers`.
+1. Sending `X-Admin-Override: true` directly on OPTIONS and forgetting `Access-Control-Request-Headers`. You have not accurately simulated the browser asking permission to send that header on the actual request.
+2. Checking header names with case-sensitive matching. HTTP header names are case-insensitive, so compare case-insensitively when testing the contents of `Access-Control-Allow-Headers`.
 
-Header mà trình duyệt đưa vào `Access-Control-Request-Headers` là **tên**, không phải giá trị. Không đặt bearer token nguyên văn vào đây.
+What the browser places in `Access-Control-Request-Headers` is the **name**, not the value. Do not put the literal bearer token here.
 
-## 5. Điều gì được phép khẳng định từ kết quả?
+## 5. What Can Be Concluded from Results?
 
-| Quan sát trong test | Kết luận phù hợp | Điều chưa được chứng minh |
+| Observation in test | Appropriate conclusion | What is not yet proven |
 | --- | --- | --- |
-| Preflight `403`, không có `Allow-Origin` | Spring CORS đã từ chối request đang thử | Nguyên nhân chính xác nếu thay đổi nhiều yếu tố cùng lúc |
-| Preflight `200` nhưng thiếu `Allow-Headers` cần thiết | Chưa đáp ứng điều kiện cấp quyền của trình duyệt | Không thể coi request thật đã được phép |
-| Origin sai nhưng response có `Allow-Origin` đúng origin sai | Chính sách có khả năng quá rộng | Không suy ra endpoint không có xác thực |
-| GET thật từ origin đúng trả `401` | Có thể do không xác thực | Không thể kết luận CORS bị cấu hình sai |
-| POST thật từ origin đúng trả `403` | Có thể do quyền, CSRF hoặc CORS | Cần test riêng từng nguyên nhân |
-| Preflight `200`, POST thật `403` | Preflight được chấp thuận, request thật bị từ chối | Không mâu thuẫn: hai bước có vai trò khác |
-| `curl` đọc được body dù Origin sai | Client HTTP có thể đọc phản hồi theo cách riêng | Trình duyệt JavaScript chưa chắc đọc được body |
+| Preflight `403`, no `Allow-Origin` | Spring CORS rejected the tested request | The exact cause if multiple factors were changed at once |
+| Preflight `200` but missing required `Allow-Headers` | Browser permission criteria not met | Cannot treat the actual request as permitted |
+| Wrong origin yet response has matching `Allow-Origin` | Policy is likely overly permissive | Does not imply the endpoint lacks authentication |
+| Actual GET from valid origin returns `401` | Possibly unauthenticated | Cannot conclude CORS is misconfigured |
+| Actual POST from valid origin returns `403` | Could be authorization, CSRF, or CORS | Must test each cause separately |
+| Preflight `200`, actual POST `403` | Preflight approved, actual request denied | Not a contradiction: the two steps play different roles |
+| `curl` can read body despite wrong Origin | Non-browser HTTP client can read responses its own way | Cross-origin browser JavaScript may still be unable to read the body |
 
-Khi dùng **bộ xử lý CORS mặc định của Spring**, có thể kiểm tra chính xác `403` cho các negative test. Nếu ứng dụng dùng bộ lọc tùy biến, reverse proxy hoặc gateway khác, hãy định nghĩa lại status theo hợp đồng của hệ thống; tiêu chí quyết định vẫn là **không cấp quyền CORS ngoài policy**.
+When using **Spring's default CORS handler**, you can assert `403` accurately for negative tests. If the application uses a custom filter, reverse proxy, or different gateway, adjust the expected status to match the system contract; the decisive criterion remains **never granting CORS access outside the policy**.
 
-Không nên chỉ kiểm tra status: ở một số triển khai, HTTP `200` có thể vẫn là preflight **không hợp lệ đối với trình duyệt** nếu thiếu header CORS bắt buộc. Ngược lại, chỉ kiểm tra header vắng mặt chưa chứng minh lý do bị từ chối nằm ở policy thay vì cấu hình test không nạp filter.
+Do not assert only the status code: in some implementations, HTTP `200` can still be an **invalid preflight for the browser** if required CORS headers are missing. Conversely, checking only for header absence does not prove the rejection came from the policy rather than a test setup that failed to load the filter.
 
-## 6. Cấu hình Servlet mẫu để kiểm chứng
+## 6. Sample Servlet Configuration for Verification
 
-Đây là cấu hình Spring Security dành cho ứng dụng Servlet, với một nguồn gốc cấu hình CORS tường minh. Nó bảo vệ `/api/**` và xử lý preflight trước bước yêu cầu đăng nhập.
+This is a Spring Security configuration for a Servlet application, with a single explicit CORS configuration source. It protects `/api/**` and processes preflight before the step that requires authentication.
 
 ~~~java
 import java.util.List;
@@ -249,9 +249,9 @@ class ServletSecurityConfig {
 }
 ~~~
 
-Với `http.cors(...)`, preflight đi qua xử lý CORS thích hợp trước filter xác thực; nó không phải mang session hoặc JWT chỉ để hỏi policy. **`permitAll` cho OPTIONS không tự tạo header `Access-Control-Allow-*`** và không thay thế cấu hình CORS.
+With `http.cors(...)`, preflight goes through proper CORS handling before authentication filters; it does not have to carry a session or JWT just to query the policy. **`permitAll` on OPTIONS does not automatically generate `Access-Control-Allow-*` headers** and does not replace CORS configuration.
 
-Controller thử nghiệm tối giản:
+Minimal test controller:
 
 ~~~java
 import java.util.Map;
@@ -280,11 +280,11 @@ class DocumentsController {
 }
 ~~~
 
-Cấu hình giữ CSRF mặc định của Spring Security. Nhờ đó, bạn có thể xác minh POST thật vẫn cần token CSRF trong mô hình session/CSRF này, dù preflight hợp lệ.
+The configuration keeps Spring Security's default CSRF protection. This lets you verify that an actual POST still needs a CSRF token in this session/CSRF model, even when preflight succeeds.
 
-## 7. MockMvc: kiểm chứng các trường hợp bị từ chối
+## 7. MockMvc: Verifying Denied Cases
 
-Thêm dependency `spring-security-test` vào scope `test`. Với `@SpringBootTest` và `@AutoConfigureMockMvc`, phép thử chạy qua **security filter chain**. Ví dụ giả định các bean ở mục 6 thuộc ứng dụng được tải trong test.
+Add the `spring-security-test` dependency at `test` scope. With `@SpringBootTest` and `@AutoConfigureMockMvc`, tests execute through the **security filter chain**. The example assumes the beans from section 6 belong to the application loaded in the test.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -452,28 +452,28 @@ class ServletCorsDeniedTests {
 }
 ~~~
 
-### 7.1. Vì sao test đối chứng là bắt buộc?
+### 7.1. Why Is a Control Test Mandatory?
 
-Nếu cả `baselinePreflightHopLe` và test bị cấm đều trả `403`, có thể CORS chưa được bật hoặc policy không được nạp. Một tập kiểm thử chỉ có negative tests sẽ dễ **thành công giả**: hệ thống chặn tất cả chứ không thực sự phân biệt theo allowlist.
+If both `baselinePreflightHopLe` and the denied tests return `403`, CORS might not be enabled or the policy might not be loaded. A test suite containing only negative tests easily produces **false positives**: the system blocks everything rather than actually discriminating according to the allowlist.
 
-Vì vậy, phải có ít nhất một preflight hợp lệ kiểm tra đầy đủ:
+Therefore, there must be at least one valid preflight test that thoroughly verifies:
 
-- Status thành công.
-- `Access-Control-Allow-Origin` khớp chính xác.
-- `Access-Control-Allow-Methods` bao gồm phương thức dự kiến.
-- `Access-Control-Allow-Headers` bao gồm các tên header yêu cầu.
+- Success status.
+- Exact `Access-Control-Allow-Origin` match.
+- `Access-Control-Allow-Methods` includes the expected method.
+- `Access-Control-Allow-Headers` includes the requested header names.
 
-Trong test `requestThatTuOriginBiCamCungBiTuChoi`, `@WithMockUser` cố ý xác thực trước cho request thật. Bằng cách này, `403` khó bị nhầm với việc người dùng chưa đăng nhập. Test `originHopLeNhungChuaDangNhap` làm đối chứng ngược: origin được phép **không thay thế xác thực**.
+In `requestThatTuOriginBiCamCungBiTuChoi`, `@WithMockUser` intentionally authenticates the actual request beforehand. This prevents `403` from being confused with an unauthenticated user. `originHopLeNhungChuaDangNhap` serves as the opposite control: an allowed origin **does not replace authentication**.
 
-### 7.2. Không đưa danh tính giả lên preflight
+### 7.2. Do Not Put Mock Identities on Preflight
 
-Để bắt lỗi thứ tự bộ lọc, các test preflight ở trên **không dùng `@WithMockUser` và không gửi bearer token**. Preflight hợp lệ vẫn phải được chấp thuận.
+To catch filter ordering bugs, the preflight tests above **do not use `@WithMockUser` and do not send a bearer token**. A valid preflight must still be approved.
 
-`@WithMockUser` tạo `SecurityContext` phục vụ test, nhưng không kiểm chứng việc nhận token từ mạng. Nếu ứng dụng xác thực bằng JWT/OAuth2/OIDC, có thể dùng các tiện ích `jwt()`, `oauth2Login()`, `oidcLogin()` của `spring-security-test` cho **request thật**, và vẫn cần test CORS riêng. Những tiện ích này giả lập ngữ cảnh bảo mật, không thay thế kiểm chứng chữ ký JWT hoặc luồng đăng nhập thật.
+`@WithMockUser` populates `SecurityContext` for testing, but does not verify accepting tokens over the network. If the application authenticates via JWT/OAuth2/OIDC, you can use `spring-security-test` helpers like `jwt()`, `oauth2Login()`, and `oidcLogin()` for **actual requests**, while still testing CORS separately. Those helpers mock the security context and do not replace verifying JWT signatures or real login flows.
 
-## 8. WebFlux: cấu hình Reactive và kiểm thử WebTestClient
+## 8. WebFlux: Reactive Configuration and WebTestClient Testing
 
-Với WebFlux, sử dụng nguồn cấu hình CORS reactive và tích hợp qua `ServerHttpSecurity`:
+With WebFlux, use the reactive CORS configuration source and integrate it via `ServerHttpSecurity`:
 
 ~~~java
 import java.util.List;
@@ -521,9 +521,9 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-Nếu hệ thống sử dụng `CorsWebFilter` riêng, đặt filter trước security filter và tránh đăng ký hai policy khác nhau trên cùng request. Đối với test này, ví dụ dùng tích hợp của Spring Security WebFlux như ở trên.
+If the system uses a standalone `CorsWebFilter`, place the filter before the security filters and avoid registering two different policies on the same request. For this test, the example uses Spring Security WebFlux integration as shown above.
 
-Với ứng dụng WebFlux đã tải cấu hình trong ngữ cảnh Spring Boot:
+With the WebFlux application configuration loaded in the Spring Boot context:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -603,95 +603,95 @@ class ReactiveCorsDeniedTests {
 }
 ~~~
 
-`WebTestClient` kiểm tra phản hồi server; nó **không đóng vai trình duyệt để tự chặn JavaScript**. Hãy xác nhận rõ `Access-Control-Allow-Origin` bị loại bỏ khi từ chối và xuất hiện khi được phép.
+`WebTestClient` inspects server responses; it **does not act as a browser to block JavaScript itself**. Explicitly verify that `Access-Control-Allow-Origin` is absent when denied and present when allowed.
 
-Nếu tiếp tục test request thật với `mockJwt()` hoặc mock security context của WebFlux, phải liên kết test client với Spring Security theo cách phù hợp với loại test. Điều đó phục vụ kiểm thử phân quyền, không thay đổi nguyên tắc từ chối Origin/method/header.
+If you proceed to test actual requests with `mockJwt()` or a mocked WebFlux security context, you must bind the test client to Spring Security in a manner appropriate for the test type. That serves authorization testing and does not change the principle of rejecting Origin/method/header.
 
-## 9. Ma trận kiểm thử đủ mạnh
+## 9. A Robust Test Matrix
 
-Một bảng kiểm thử ngắn có thể dùng để rà soát phạm vi bảo vệ của chính sách:
+A short test table can be used to review the policy's protection coverage:
 
-| Mã ca | Origin | Request-Method | Request-Headers | Kỳ vọng |
+| Case ID | Origin | Request-Method | Request-Headers | Expectation |
 | --- | --- | --- | --- | --- |
-| OK-01 | `https://app.example.vn` | `POST` | `authorization,content-type` | Preflight được phép |
-| OK-02 | `https://app.example.vn` | `GET` | `authorization` | Preflight được phép |
-| DENY-O1 | `https://evil.example.vn` | `POST` | `authorization` | Từ chối Origin |
-| DENY-O2 | `http://app.example.vn` | `GET` | Không có | Từ chối do scheme |
-| DENY-O3 | `https://app.example.vn:8443` | `GET` | Không có | Từ chối do port |
-| DENY-O4 | `null` | `GET` | Không có | Từ chối opaque origin |
-| DENY-M1 | `https://app.example.vn` | `DELETE` | Không có | Từ chối phương thức |
-| DENY-M2 | `https://app.example.vn` | `PATCH` | `content-type` | Từ chối phương thức |
-| DENY-H1 | `https://app.example.vn` | `POST` | `x-admin-override` | Từ chối header |
-| DENY-H2 | `https://app.example.vn` | `POST` | `authorization,x-admin-override` | Từ chối khi có một header ngoài allowlist |
-| ACT-01 | `https://evil.example.vn` | GET thật | Không áp dụng | Actual request CORS bị từ chối theo Spring mặc định |
-| AUTH-01 | `https://app.example.vn` | GET thật | Không áp dụng | Không xác thực thì bị security chặn |
-| CSRF-01 | `https://app.example.vn` | POST thật | Không áp dụng | Có danh tính, thiếu CSRF → có thể `403` |
+| OK-01 | `https://app.example.vn` | `POST` | `authorization,content-type` | Preflight allowed |
+| OK-02 | `https://app.example.vn` | `GET` | `authorization` | Preflight allowed |
+| DENY-O1 | `https://evil.example.vn` | `POST` | `authorization` | Origin rejected |
+| DENY-O2 | `http://app.example.vn` | `GET` | None | Rejected due to scheme |
+| DENY-O3 | `https://app.example.vn:8443` | `GET` | None | Rejected due to port |
+| DENY-O4 | `null` | `GET` | None | Opaque origin rejected |
+| DENY-M1 | `https://app.example.vn` | `DELETE` | None | Method rejected |
+| DENY-M2 | `https://app.example.vn` | `PATCH` | `content-type` | Method rejected |
+| DENY-H1 | `https://app.example.vn` | `POST` | `x-admin-override` | Header rejected |
+| DENY-H2 | `https://app.example.vn` | `POST` | `authorization,x-admin-override` | Rejected when any header is outside allowlist |
+| ACT-01 | `https://evil.example.vn` | Actual GET | Not applicable | CORS actual request rejected per Spring default |
+| AUTH-01 | `https://app.example.vn` | Actual GET | Not applicable | Unauthenticated request blocked by security |
+| CSRF-01 | `https://app.example.vn` | Actual POST | Not applicable | Has identity, lacks CSRF -> may return `403` |
 
-Những ca mà policy từ chối cần sử dụng **cùng đường dẫn** và chỉ đổi yếu tố đang xét, tránh nhận một phản hồi `404` hay `405` từ routing rồi tưởng đó là kiểm soát CORS. Với preflight, không kiểm tra liệu controller có được gọi: Spring thường trả lời ngay ở tầng CORS filter.
+Cases rejected by policy must use **the same path** and vary only the factor under test, avoiding a routing `404` or `405` response that you might mistake for CORS enforcement. For preflight, do not assert that the controller was invoked: Spring typically responds directly in the CORS filter layer.
 
-### 9.1. Những điều không nên gộp vào cùng phép thử
+### 9.1. Things You Should Not Bundle into the Same Test
 
-- **Sai origin + sai method + header lạ**: chỉ biết bị từ chối, khó xác định điều kiện nào có tác dụng.
-- **Thiếu đăng nhập + origin bị cấm**: status `403` có thể làm bạn gán nhầm nguyên nhân.
-- **Không có `Origin`**: request này không đánh giá danh sách origin, nên không thể dùng làm ca negative về CORS.
-- **Header `Access-Control-Allow-Origin` vắng mặt**: phải đối chiếu với ca thành công để chứng minh filter CORS thực sự hoạt động.
-- **HTTP OPTIONS không có `Access-Control-Request-Method`**: không phải preflight đúng nghĩa; không chứng minh policy chặn POST/DELETE.
+- **Wrong origin + wrong method + unknown header**: you only learn it was rejected, making it hard to identify which condition took effect.
+- **Unauthenticated + forbidden origin**: a `403` status can lead you to misattribute the cause.
+- **Missing `Origin`**: this request does not evaluate the origin allowlist, so it cannot serve as a negative CORS test.
+- **Missing `Access-Control-Allow-Origin` header**: must be compared against a passing control case to prove the CORS filter actually ran.
+- **HTTP OPTIONS without `Access-Control-Request-Method`**: not a true preflight; does not prove the policy blocks POST/DELETE.
 
-## 10. Đối chiếu thực tế với curl và DevTools
+## 10. Real-World Cross-Checking with curl and DevTools
 
-Trên môi trường dev, có thể dùng `curl` để tạo các request CORS:
+In a dev environment, you can use `curl` to craft CORS requests:
 
 ~~~bash
-# Đối chứng hợp lệ
+# Valid control case
 curl -i -X OPTIONS 'http://localhost:8080/api/documents' \
   -H 'Origin: https://app.example.vn' \
   -H 'Access-Control-Request-Method: POST' \
   -H 'Access-Control-Request-Headers: authorization,content-type'
 
-# Nguồn bị cấm
+# Forbidden origin
 curl -i -X OPTIONS 'http://localhost:8080/api/documents' \
   -H 'Origin: https://evil.example.vn' \
   -H 'Access-Control-Request-Method: POST'
 
-# Phương thức bị cấm
+# Forbidden method
 curl -i -X OPTIONS 'http://localhost:8080/api/documents' \
   -H 'Origin: https://app.example.vn' \
   -H 'Access-Control-Request-Method: DELETE'
 
-# Header bị cấm
+# Forbidden header
 curl -i -X OPTIONS 'http://localhost:8080/api/documents' \
   -H 'Origin: https://app.example.vn' \
   -H 'Access-Control-Request-Method: POST' \
   -H 'Access-Control-Request-Headers: authorization,x-admin-override'
 ~~~
 
-So sánh status và các header `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`. Với đường dẫn này chưa triển khai ở dev, đổi URL cho đúng API nhưng giữ ý tưởng test nguyên vẹn.
+Compare the status and the `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, and `Access-Control-Allow-Headers` headers. If this path is not yet deployed in dev, swap the URL for the real API while keeping the test idea intact.
 
-**`curl` không thực thi CORS**. Ngay cả khi API trả body cho một HTTP client không thuộc trình duyệt, việc đó không chứng minh trang web khác origin có thể đọc body bằng JavaScript. Để xem hành vi trình duyệt, dùng Network tab: quan sát preflight `OPTIONS`, header yêu cầu và phản hồi, sau đó kiểm tra xem request thật có được gửi hay bị chặn.
+**`curl` does not enforce CORS**. Even if the API returns a body to a non-browser HTTP client, that does not prove a cross-origin web page can read the body with JavaScript. To observe browser behavior, use the Network tab: inspect the `OPTIONS` preflight, request and response headers, then check whether the actual request is sent or blocked.
 
-| Triệu chứng | Chỗ cần kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Preflight `401` | Security filter có yêu cầu đăng nhập trước khi xử lý CORS không? |
-| Preflight `403` dù origin đúng | Method, header, path hoặc policy của gateway có cho phép không? |
-| Preflight `200` nhưng trình duyệt vẫn báo lỗi | Có thiếu `Allow-Origin`, `Allow-Methods`, `Allow-Headers` hoặc credential phù hợp không? |
-| GET thật `401` dù CORS đúng | Kiểm tra xác thực; không nới chính sách origin để sửa lỗi đăng nhập |
-| POST thật `403` dù preflight đúng | Kiểm tra CSRF, authority/role và các rule khác |
-| Có origin lạ được chấp thuận | Kiểm tra `allowedOrigins`, `allowedOriginPatterns`, wildcard và policy ở proxy |
-| Phản hồi CORS lúc đúng lúc sai qua cache | Kiểm tra `Vary: Origin` và các thành phần `Vary` liên quan đến preflight |
+| Preflight `401` | Does a security filter require authentication before CORS is processed? |
+| Preflight `403` despite valid origin | Do the method, headers, path, or gateway policy allow it? |
+| Preflight `200` yet browser still reports error | Is `Allow-Origin`, `Allow-Methods`, `Allow-Headers`, or credentials missing/mismatched? |
+| Actual GET `401` despite valid CORS | Check authentication; do not loosen origin policy to fix a login issue |
+| Actual POST `403` despite valid preflight | Check CSRF, authority/role, and other rules |
+| Unknown origin gets approved | Check `allowedOrigins`, `allowedOriginPatterns`, wildcards, and proxy policies |
+| Intermittent CORS responses via cache | Check `Vary: Origin` and preflight-related `Vary` components |
 
-Khi kiểm tra cấu hình qua reverse proxy/CDN, nhớ rằng chính sách CORS ở gateway có thể khác với Spring. Trong test tích hợp tại application context, bạn xác minh quyết định của Spring; muốn khẳng định hành vi production, cần đối chiếu trên đường đi HTTP thật.
+When verifying configuration behind a reverse proxy/CDN, remember that the gateway's CORS policy may differ from Spring's. In an application-context integration test, you verify Spring's decision; to confirm production behavior, cross-check along the real HTTP path.
 
-## 11. Bài tập áp dụng và tiêu chí hoàn thành
+## 11. Applied Exercise and Completion Criteria
 
-**Tình huống:** Nhóm muốn chỉ frontend `https://app.example.vn` được gọi `GET`/`POST` trên `/api/documents`; chỉ `Authorization` và `Content-Type` là header do chính sách cho phép. Hệ thống dùng Spring Security để bảo vệ tài liệu.
+**Scenario:** The team wants only the `https://app.example.vn` frontend to call `GET`/`POST` on `/api/documents`; only `Authorization` and `Content-Type` are headers allowed by policy. The system uses Spring Security to protect documents.
 
-Hãy viết hoặc điều chỉnh bộ test của bạn để đáp ứng tất cả tiêu chí sau:
+Write or adjust your test suite to meet all of the following criteria:
 
-1. Có **ca đối chứng chấp thuận** preflight đúng origin, method và headers; kiểm tra cả status và những `Access-Control-Allow-*` có liên quan.
-2. Có ba test từ chối **độc lập**: origin lạ, phương thức `DELETE`, header `X-Admin-Override`. Mỗi test chỉ thay một điều kiện so với ca hợp lệ.
-3. Có test dùng **danh sách hai requested headers**, trong đó chỉ một header được cho phép; kết quả phải từ chối toàn bộ preflight.
-4. Có test request thật từ origin sai với danh tính hợp lệ giả lập và test request thật từ origin đúng mà chưa xác thực; giải thích được vì sao các kết quả có thể khác nhau.
-5. Có test xác nhận POST thật vẫn cần kiểm soát CSRF/quyền theo cấu hình ứng dụng, bất kể preflight được cho phép.
-6. Bộ test dùng **MockMvc** khi chạy Servlet hoặc **WebTestClient** khi chạy Reactive, và đi qua CORS/security filter chain thay vì chỉ gọi trực tiếp controller.
+1. Include a **valid preflight control case** with the proper origin, method, and headers; verify both status and relevant `Access-Control-Allow-*` headers.
+2. Include three **independent** denial tests: an unknown origin, the `DELETE` method, and the `X-Admin-Override` header. Each test changes only one condition relative to the valid case.
+3. Include a test using a **list of two requested headers**, where only one is allowed; the result must reject the entire preflight.
+4. Include a test for an actual request from a wrong origin with a mocked valid identity and a test for an actual request from the right origin while unauthenticated; explain why the results can differ.
+5. Include a test confirming that an actual POST still requires CSRF/authorization checks per application configuration, regardless of preflight approval.
+6. The suite uses **MockMvc** when running Servlet or **WebTestClient** when running Reactive, and executes through the CORS/security filter chain rather than calling the controller directly.
 
-**Điều cần ghi nhớ:** CORS kiểm tra **nguồn gọi, phương thức và tên header** theo chính sách dành cho trình duyệt. Khi bị từ chối, preflight không được cấp quyền; nhưng server vẫn phải bảo vệ request thật bằng xác thực, phân quyền, CSRF hoặc các biện pháp cần thiết của kiến trúc. Kiểm thử Spring Security đáng tin cậy luôn phân biệt kết luận **“nguồn bị CORS từ chối”** với **“người dùng không có quyền”**.
+**Key takeaway:** CORS checks the **calling origin, method, and header names** under a browser-oriented policy. When rejected, preflight is denied permission; however, the server must still protect actual requests with authentication, authorization, CSRF, or whatever measures the architecture requires. Reliable Spring Security testing always separates the conclusion **"origin rejected by CORS"** from **"user lacks permission"**.

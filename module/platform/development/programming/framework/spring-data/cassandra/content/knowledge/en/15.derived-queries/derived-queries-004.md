@@ -1,59 +1,59 @@
-# So sánh khoảng bằng GreaterThan, LessThan và Between
+# Range Comparisons with GreaterThan, LessThan, and Between
 
-## 1. Vì sao truy vấn theo khoảng cần hiểu Cassandra trước khi đặt tên method?
+## 1. Why Range Queries Require Understanding Cassandra Before Naming Methods
 
-Trong **Spring Data Cassandra**, Spring Data repository có thể phân tích tên phương thức truy vấn như `findByOccurredAtGreaterThan(...)` để suy ra điều kiện so sánh. Đây là tính năng **truy vấn dẫn xuất (derived queries)**: tên method mô tả điều kiện, còn framework xây truy vấn dựa trên metadata mapping.
+In **Spring Data Cassandra**, a Spring Data repository can parse query method names like `findByOccurredAtGreaterThan(...)` to derive comparison conditions. This is the **derived queries** feature: the method name describes the condition, while the framework builds the query based on mapping metadata.
 
-Tuy nhiên, Apache Cassandra **không phải** cơ sở dữ liệu quan hệ cho phép thêm tùy ý `WHERE price > ...`, `WHERE created_at BETWEEN ...` trên mọi bảng. Truy vấn có hiệu quả khi phù hợp với **partition key**, **clustering columns**, thứ tự khóa và những khả năng lập chỉ mục được lựa chọn có chủ đích. Derived query chỉ tạo cách biểu đạt; nó không tự sửa một mô hình bảng sai.
+However, Apache Cassandra is **not** a relational database that lets you arbitrarily add `WHERE price > ...` or `WHERE created_at BETWEEN ...` on any table. A query is efficient when it aligns with the **partition key**, **clustering columns**, key order, and intentionally chosen indexing capabilities. Derived queries only provide an expression syntax; they cannot fix an incorrect table model.
 
-Bài học này tập trung vào ba dạng so sánh:
+This lesson focuses on three comparison forms:
 
-- **`GreaterThan`** — lớn hơn một ngưỡng, về ý nghĩa là `>`.
-- **`LessThan`** — nhỏ hơn một ngưỡng, về ý nghĩa là `<`.
-- **`Between`** — nằm giữa hai mốc; cần **xác nhận chính xác quy tắc bao gồm/loại trừ hai đầu và khả năng hỗ trợ của phiên bản Spring Data Cassandra**.
+- **`GreaterThan`** — greater than a threshold, meaning `>`.
+- **`LessThan`** — less than a threshold, meaning `<`.
+- **`Between`** — between two bounds; you must **verify the exact inclusive/exclusive boundary rules and version support in Spring Data Cassandra**.
 
-Ta sẽ đặt các phép so sánh vào một truy vấn có **đủ partition key** và range trên **clustering column**, so sánh method derivation với câu CQL viết rõ bằng `@Query`, rồi xử lý phân trang, precision của `timestamp`, múi giờ và hiệu năng.
+We will place these comparisons inside a query that has **the full partition key** and a range on a **clustering column**, compare method derivation against explicit CQL written with `@Query`, and then handle pagination, `timestamp` precision, timezones, and performance.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định nơi `>`, `<` và khoảng hai đầu được phép sử dụng trong một bảng Cassandra cụ thể.
-2. Đặt tên repository method cho các so sánh một phía; nhận biết khi cần chuyển từ `Between` sang `@Query` có điều kiện tường minh.
-3. Phân biệt `>` với `>=`, `<` với `<=`, và khoảng **đóng** với khoảng **nửa mở**.
-4. Thiết kế phép đọc theo thời gian trong **một partition** hoặc nhiều bucket mà không dùng quét toàn bảng ngoài ý muốn.
-5. Kiểm thử đúng các ca ranh giới, múi giờ, mili giây, paging và CL.
+1. Identify where `>`, `<`, and two-sided intervals are allowed in a specific Cassandra table.
+2. Name repository methods for single-sided comparisons; recognize when to switch from `Between` to `@Query` with explicit conditions.
+3. Distinguish `>` from `>=`, `<` from `<=`, and **closed** intervals from **half-open** intervals.
+4. Design time-based reads within **a single partition** or across buckets without unintended full-table scans.
+5. Properly test boundary cases, timezones, milliseconds, paging, and consistency levels (CL).
 
-> **Phiên bản:** Ví dụ sử dụng phong cách Java Driver 4.x và Spring Data Cassandra tương thích với Spring Boot 3.x. Khả năng nhận diện/tạo CQL của từng keyword dẫn xuất (đặc biệt `Between`) và các overload repository có thể khác theo phiên bản. Khi cần hợp đồng khoảng chính xác, **`@Query` với các dấu toán tử cụ thể là ví dụ chính**; với method dẫn xuất, hãy xác minh query thực tế bằng integration test trên phiên bản đang dùng.
+> **Versioning:** Examples use Java Driver 4.x style and Spring Data Cassandra compatible with Spring Boot 3.x. Parsing/CQL generation for specific derived keywords (especially `Between`) and repository overloads can vary by version. When an exact range contract is needed, **`@Query` with explicit operators is the primary example**; for derived methods, verify the actual generated query with integration tests on your exact version.
 
-## 2. Đặt bài toán và thiết kế bảng theo truy vấn
+## 2. Problem Statement and Query-Driven Table Design
 
-### 2.1. Hai màn hình cần dữ liệu gì?
+### 2.1. What Data Do the Two Screens Need?
 
-Giả sử hệ thống lưu các sự kiện của một tenant:
+Suppose a system stores events for a tenant:
 
-- **Màn hình hoạt động gần đây:** lấy 50 sự kiện **sau** một mốc thời gian trong ngày.
-- **Màn hình lịch sử theo thời gian:** lấy các sự kiện từ 09:00 đến trước 11:00 của tenant đó trong ngày.
+- **Recent activity screen:** fetch 50 events **after** a timestamp on a given day.
+- **Time-range history screen:** fetch events from 09:00 to before 11:00 for that tenant on that day.
 
-Nếu ta có hàng triệu tenant, một phép quét toàn cluster chỉ để lọc `occurred_at` không phù hợp. Ta xây bảng theo truy vấn **tenant + ngày**, sắp xếp dữ liệu trong partition theo thời gian.
+If we have millions of tenants, a cluster-wide scan just to filter `occurred_at` is unsuitable. We build the table around the **tenant + day** query, ordering data inside each partition by time.
 
-Sơ đồ luồng:
+Flow diagram:
 
 ```mermaid
 flowchart LR
-    A["API: tenant + ngày + from/to"] --> B["Repository / CqlSession"]
+    A["API: tenant + day + from/to"] --> B["Repository / CqlSession"]
     B --> C["WHERE tenant_id = ?<br/>AND event_day = ?"]
-    C --> D["Partition đúng của tenant/ngày"]
+    C --> D["Target tenant/day partition"]
     D --> E["Clustering range<br/>occurred_at >= from<br/>AND occurred_at < to"]
-    E --> F["Các hàng trong khoảng<br/>theo clustering order"]
+    E --> F["Rows in range<br/>in clustering order"]
 ```
 
-Phần **equality trên partition key** giúp Cassandra xác định partition trước khi thực hiện so sánh range bên trong partition.
+The **equality part on the partition key** enables Cassandra to locate the partition before executing the range comparison inside it.
 
-### 2.2. CQL schema dùng xuyên suốt bài
+### 2.2. CQL Schema Used Throughout the Lesson
 
-Giả sử một Cassandra lab một node ở data center `dc1`:
+Assume a single-node Cassandra lab in data center `dc1`:
 
 ```sql
--- Replication factor 1 chỉ phục vụ lab một node.
+-- Replication factor 1 is solely for a single-node lab.
 CREATE KEYSPACE IF NOT EXISTS learning
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -74,23 +74,23 @@ CREATE TABLE IF NOT EXISTS learning.events_by_tenant_day (
 );
 ```
 
-Bảng này có:
+This table has:
 
-| Cột | Loại khóa | Ý nghĩa |
+| Column | Key Type | Meaning |
 | --- | --- | --- |
-| `tenant_id` | Partition key, vị trí 0 | Tenant cần truy vấn. |
-| `event_day` | Partition key, vị trí 1 | Bucket theo ngày nghiệp vụ. |
-| `occurred_at` | Clustering column, vị trí 0 | Thời điểm sự kiện; sắp xếp giảm dần trong partition. |
-| `event_id` | Clustering column, vị trí 1 | Định danh duy nhất khi nhiều sự kiện trùng thời điểm mili giây. |
-| `event_type`, `description` | Cột dữ liệu thường | Nội dung sự kiện; không phải đường range query chính. |
+| `tenant_id` | Partition key, position 0 | Target tenant to query. |
+| `event_day` | Partition key, position 1 | Business-day bucket. |
+| `occurred_at` | Clustering column, position 0 | Event timestamp; sorted descending within the partition. |
+| `event_id` | Clustering column, position 1 | Unique identifier when multiple events occur at the same millisecond. |
+| `event_type`, `description` | Regular data columns | Event payload; not the primary range query path. |
 
-**Primary key** là bộ `((tenant_id, event_day), occurred_at, event_id)`. Một sự kiện có thể được tìm theo **đủ khóa chính**, còn danh sách trong một ngày có thể đọc theo **hai thành phần partition key** và đặt range trên clustering column `occurred_at`.
+The **primary key** is `((tenant_id, event_day), occurred_at, event_id)`. A single event can be looked up by the **full primary key**, while a day's list can be read using **both partition key components** plus a range on the clustering column `occurred_at`.
 
-Nếu product cần “các sự kiện trong một tuần”, mô hình này phải thực hiện truy vấn nhiều partition/ngày rồi hợp nhất kết quả hoặc có bảng theo query pattern khác. Không có một phép `BETWEEN` trên `event_day` tự động làm tất cả các partition trở thành một phạm vi clustering liên tục.
+If the product needs "events for an entire week", this model must query multiple day partitions and merge results, or use another table tailored to that query pattern. There is no `BETWEEN` on `event_day` that automatically merges separate partitions into one contiguous clustering range.
 
-### 2.3. Seed dữ liệu rõ các đầu mốc
+### 2.3. Seeding Clear Boundary Data
 
-Để học về ranh giới, hãy dùng bốn mốc UTC và một tenant:
+To study boundaries, let us use four UTC timestamps and a single tenant:
 
 ```sql
 INSERT INTO learning.events_by_tenant_day
@@ -130,13 +130,13 @@ VALUES (
 );
 ```
 
-Khi đọc một partition không chỉ định `ORDER BY` khác, các hàng xuất hiện theo clustering order đã khai báo: **11:00 → 10:00 → 09:00 → 08:00**. Thứ tự trả về của nhiều partition **không** trở thành thứ tự toàn cục chỉ nhờ clustering order trong bảng.
+When reading one partition without specifying a different `ORDER BY`, rows appear in the declared clustering order: **11:00 → 10:00 → 09:00 → 08:00**. The return order across multiple partitions does **not** become globally sorted merely because of the table's clustering order.
 
-## 3. GreaterThan: giá trị lớn hơn một ngưỡng
+## 3. GreaterThan: Values Strictly Above a Threshold
 
-**`GreaterThan`** biểu đạt phép so sánh nghiêm ngặt: `occurred_at > threshold`. Bản ghi đúng **bằng** threshold không được chọn.
+**`GreaterThan`** expresses a strict comparison: `occurred_at > threshold`. Records exactly **equal** to the threshold are excluded.
 
-Ví dụ CQL:
+CQL example:
 
 ```sql
 SELECT tenant_id, event_day, occurred_at, event_id,
@@ -148,18 +148,18 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 100;
 ```
 
-Dữ liệu mẫu trả về **11:00 và 10:00**, không trả hàng **09:00**. Clustering order giảm dần nên nếu lấy danh sách mà không đổi order, các bản ghi muộn nhất thường xuất hiện trước.
+The sample dataset returns **11:00 and 10:00**, excluding **09:00**. Because clustering order is descending, if you fetch the list without changing order, later records typically appear first.
 
-So sánh hai toán tử:
+Comparing the two operators:
 
-| Điều kiện | Bao gồm chính mốc 09:00? | Kết quả từ dữ liệu mẫu |
+| Condition | Includes exact 09:00? | Result from sample data |
 | --- | --- | --- |
-| `occurred_at > 09:00` | Không | 11:00, 10:00 |
-| `occurred_at >= 09:00` | Có | 11:00, 10:00, 09:00 |
+| `occurred_at > 09:00` | No | 11:00, 10:00 |
+| `occurred_at >= 09:00` | Yes | 11:00, 10:00, 09:00 |
 
-Ở Spring Data, những suffix dẫn xuất phổ biến là `GreaterThan` và `GreaterThanEqual`. Tên phương thức phải thể hiện **property Java đã được mapping**, chứ không phải tên SQL với dấu gạch dưới.
+In Spring Data, common derived suffixes are `GreaterThan` and `GreaterThanEqual`. Method names must express **mapped Java properties**, not SQL names with underscores.
 
-Ví dụ theo entity ở phần 6:
+Example using the entity in Section 6:
 
 ```java
 List<EventRow> findByTenantIdAndEventDayAndOccurredAtGreaterThan(
@@ -171,13 +171,13 @@ List<EventRow> findByTenantIdAndEventDayAndOccurredAtGreaterThanEqual(
 );
 ```
 
-Đây là phương thức **truy vấn dẫn xuất**, không có implementation Java viết tay. Framework phân tích tên và ánh xạ `tenantId` sang `tenant_id`, `eventDay` sang `event_day`, `occurredAt` sang `occurred_at` theo annotation/schema.
+These are **derived query** methods with no hand-written Java implementation. The framework parses the names and maps `tenantId` to `tenant_id`, `eventDay` to `event_day`, and `occurredAt` to `occurred_at` per annotations/schema.
 
-**Cảnh báo:** Derived query chỉ hợp lệ nếu Cassandra cho phép predicate trên cột đó theo primary key/index thực tế. Không thể đổi thành `findByDescriptionGreaterThan(...)` rồi mặc định được Cassandra xử lý hiệu quả, bởi `description` ở bảng này là cột dữ liệu thường.
+**Warning:** A derived query is only valid if Cassandra permits the predicate on that column given the actual primary key or index. You cannot change it to `findByDescriptionGreaterThan(...)` and assume Cassandra handles it efficiently, since `description` is a regular column in this table.
 
-## 4. LessThan: giá trị nhỏ hơn một ngưỡng
+## 4. LessThan: Values Strictly Below a Threshold
 
-**`LessThan`** biểu đạt `occurred_at < threshold`. Hàng đúng bằng threshold không được chọn.
+**`LessThan`** expresses `occurred_at < threshold`. Rows exactly equal to the threshold are excluded.
 
 ```sql
 SELECT tenant_id, event_day, occurred_at, event_id,
@@ -189,14 +189,14 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 100;
 ```
 
-Với bốn hàng mẫu, kết quả là **09:00 và 08:00**, không có **10:00**.
+With our four sample rows, the result is **09:00 and 08:00**, excluding **10:00**.
 
-| Điều kiện | Bao gồm chính mốc 10:00? | Kết quả |
+| Condition | Includes exact 10:00? | Result |
 | --- | --- | --- |
-| `occurred_at < 10:00` | Không | 09:00, 08:00 |
-| `occurred_at <= 10:00` | Có | 10:00, 09:00, 08:00 |
+| `occurred_at < 10:00` | No | 09:00, 08:00 |
+| `occurred_at <= 10:00` | Yes | 10:00, 09:00, 08:00 |
 
-Phương thức dẫn xuất tương ứng (cần kiểm chứng keyword trên phiên bản Spring Data Cassandra thực tế):
+Corresponding derived methods (verify keyword support on your actual Spring Data Cassandra version):
 
 ```java
 List<EventRow> findByTenantIdAndEventDayAndOccurredAtLessThan(
@@ -208,31 +208,31 @@ List<EventRow> findByTenantIdAndEventDayAndOccurredAtLessThanEqual(
 );
 ```
 
-Một use case phổ biến là **đọc dữ liệu cũ hơn mốc người dùng đang xem**. Tuy nhiên, chỉ dùng `occurred_at < lastSeenTime` có thể **bỏ sót các sự kiện có cùng timestamp** với bản ghi cuối trang. Nếu hệ thống có nhiều hàng cùng mili giây, cursor phải tính đến **khóa clustering phụ** (`event_id`) hoặc dùng paging state của driver. Không giả định timestamp là khóa duy nhất.
+A common use case is **reading data older than what the user is currently viewing**. However, using only `occurred_at < lastSeenTime` can **skip events sharing the same timestamp** as the last row on the page. If your system can have multiple rows in the same millisecond, the cursor must account for the **secondary clustering key** (`event_id`) or use the driver's paging state. Never assume timestamps are unique.
 
-## 5. Between: ý nghĩa khoảng hai đầu và giới hạn của derived query
+## 5. Between: Two-Sided Interval Semantics and Derived Query Limits
 
-### 5.1. “Between” có thể bị hiểu theo nhiều quy ước
+### 5.1. "Between" Can Be Interpreted Under Multiple Conventions
 
-Trong nghiệp vụ, cụm “từ 09:00 đến 11:00” chưa nói rõ hai đầu có được tính không. Có ba kiểu thường gặp:
+In business requirements, the phrase "from 09:00 to 11:00" leaves ambiguity about whether endpoints are included. Three forms are common:
 
-| Kiểu khoảng | Điều kiện CQL tường minh | Với dữ liệu mẫu |
+| Interval Type | Explicit CQL Condition | With Sample Data |
 | --- | --- | --- |
-| **Đóng** `[09:00, 11:00]` | `occurred_at >= 09:00 AND occurred_at <= 11:00` | 11:00, 10:00, 09:00 |
-| **Mở** `(09:00, 11:00)` | `occurred_at > 09:00 AND occurred_at < 11:00` | 10:00 |
-| **Nửa mở** `[09:00, 11:00)` | `occurred_at >= 09:00 AND occurred_at < 11:00` | 10:00, 09:00 |
+| **Closed** `[09:00, 11:00]` | `occurred_at >= 09:00 AND occurred_at <= 11:00` | 11:00, 10:00, 09:00 |
+| **Open** `(09:00, 11:00)` | `occurred_at > 09:00 AND occurred_at < 11:00` | 10:00 |
+| **Half-open** `[09:00, 11:00)` | `occurred_at >= 09:00 AND occurred_at < 11:00` | 10:00, 09:00 |
 
-Ký hiệu khoảng là **hợp đồng nghiệp vụ**, không phải cú pháp CQL. Với tập dữ liệu thời gian, khoảng **nửa mở** `[from, to)` thường thuận tiện vì hai cửa sổ liền kề không cùng sở hữu sự kiện đúng tại mốc nối.
+Interval notation is a **business contract**, not CQL syntax. For time-series datasets, a **half-open** interval `[from, to)` is usually convenient because two adjacent windows never both claim an event right on the boundary.
 
-Ví dụ: cửa sổ thứ nhất `[09:00, 10:00)` và cửa sổ thứ hai `[10:00, 11:00)`. Sự kiện đúng `10:00` chỉ thuộc **cửa sổ thứ hai**, nên tổng hợp hai kết quả không bị đếm đôi.
+For example: the first window `[09:00, 10:00)` and the second window `[10:00, 11:00)`. An event at exactly `10:00` belongs solely to the **second window**, preventing double-counting when aggregating both results.
 
-### 5.2. Keyword Between trong repository
+### 5.2. The Between Keyword in Repositories
 
-Spring Data trong nhiều module có keyword `Between` cho phép mô tả hai ngưỡng; tên phương thức về mặt ý tưởng như sau:
+Spring Data in many modules offers a `Between` keyword to describe two bounds; conceptually the method name looks like:
 
 ```java
-// Ví dụ tên derived method; phải xác nhận hỗ trợ trong
-// Spring Data Cassandra/phiên bản dự án và kiểm tra CQL tạo ra.
+// Conceptual derived method name; must verify support in your
+// project's Spring Data Cassandra version and inspect generated CQL.
 List<EventRow> findByTenantIdAndEventDayAndOccurredAtBetween(
     UUID tenantId,
     LocalDate eventDay,
@@ -241,11 +241,11 @@ List<EventRow> findByTenantIdAndEventDayAndOccurredAtBetween(
 );
 ```
 
-**Không mặc định rằng một keyword `Between` có semantics giống nhau ở mọi Spring Data module.** Khả năng hỗ trợ trong Cassandra, việc framework chuyển thành các toán tử bất đẳng thức cụ thể và chính sách **bao gồm/loại trừ hai đầu** là chi tiết phụ thuộc phiên bản cần được xác nhận. Nếu repository parser từ chối keyword, tạo câu CQL không phù hợp, hoặc nghiệp vụ cần quy tắc chặt chẽ, hãy dùng `@Query` bên dưới.
+**Never assume a `Between` keyword shares identical semantics across all Spring Data modules.** Cassandra support, translation into specific inequality operators, and **endpoint inclusion/exclusion** policies are version-dependent details that must be verified. If the repository parser rejects the keyword, generates unsuitable CQL, or the business requires strict boundary rules, use `@Query` below.
 
-Đặc biệt, không viết `WHERE occurred_at BETWEEN ...` theo thói quen SQL rồi mặc định CQL của phiên bản Cassandra hiện tại hỗ trợ cú pháp đó. Cách an toàn để thể hiện yêu cầu là viết **hai điều kiện so sánh rõ ràng**.
+In particular, do not write `WHERE occurred_at BETWEEN ...` out of SQL habit and assume your current Cassandra version supports that CQL syntax. The safe way to express the requirement is writing **two explicit comparison conditions**.
 
-### 5.3. CQL minh bạch cho khoảng đóng
+### 5.3. Transparent CQL for Closed Intervals
 
 ```sql
 SELECT tenant_id, event_day, occurred_at, event_id,
@@ -258,9 +258,9 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 100;
 ```
 
-Đây là khoảng **đóng**. Nếu yêu cầu là đọc log trong khoảng mà hai mốc đều được tính, `>=` và `<=` thể hiện chính xác hợp đồng.
+This is a **closed** interval. If the requirement is to read logs in a range where both boundaries count, `>=` and `<=` express the contract accurately.
 
-### 5.4. CQL minh bạch cho khoảng nửa mở
+### 5.4. Transparent CQL for Half-Open Intervals
 
 ```sql
 SELECT tenant_id, event_day, occurred_at, event_id,
@@ -273,9 +273,9 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 100;
 ```
 
-Với dữ liệu mẫu, kết quả là **10:00 và 09:00**. Đây thường là lựa chọn dễ kiểm thử và hợp nhất khi phân chia các cửa sổ thời gian liên tiếp.
+With our sample data, the result is **10:00 and 09:00**. This is usually the easiest choice to test and merge when partitioning consecutive time windows.
 
-Một method repository có thể định nghĩa trực tiếp CQL:
+A repository method can declare the CQL directly:
 
 ```java
 @Query(
@@ -291,21 +291,21 @@ List<EventRow> findInHalfOpenWindow(
 );
 ```
 
-Đoạn này **không phải derived query**, vì đã chỉ rõ CQL bằng `@Query`. Đổi lại, ta không còn mơ hồ về toán tử và tính bao hàm.
+This snippet is **not a derived query**, because it explicitly states CQL via `@Query`. In return, all ambiguity around operators and inclusivity disappears.
 
-### 5.5. Trường hợp biên cần được định nghĩa
+### 5.5. Edge Cases to Define
 
-- Nếu `from == to`, khoảng nửa mở `[from, to)` là **rỗng**; nên trả danh sách rỗng ở tầng service thay vì làm một truy vấn vô ích.
-- Nếu `from > to`, coi là input không hợp lệ; đừng âm thầm đảo hai giá trị nếu nghiệp vụ không quy định như vậy.
-- Với khoảng đóng `[from, to]`, `from == to` có thể chọn hàng đúng bằng mốc nếu có.
-- Với dữ liệu có nhiều sự kiện cùng timestamp, điều kiện khoảng có thể trả nhiều hàng tại cùng một mốc; thứ tự phụ sẽ theo `event_id`.
-- Nếu kỳ vọng một phép so sánh tăng dần theo timestamp, nhớ rằng `CLUSTERING ORDER BY (occurred_at DESC, ...)` quyết định **thứ tự trình bày mặc định**, không đổi ý nghĩa `>` và `<`.
+- If `from == to`, the half-open interval `[from, to)` is **empty**; return an empty list at the service layer rather than issuing a pointless query.
+- If `from > to`, treat it as invalid input; do not silently swap the two values unless business rules explicitly specify doing so.
+- For a closed interval `[from, to]`, `from == to` can match rows at that exact timestamp if any exist.
+- When data has multiple events at the same timestamp, a range condition can return multiple rows at one timestamp; secondary ordering follows `event_id`.
+- If you expect ascending timestamp comparison, remember `CLUSTERING ORDER BY (occurred_at DESC, ...)` governs **default presentation order**, not the meaning of `>` and `<`.
 
-## 6. Entity mapping và repository hoàn chỉnh
+## 6. Complete Entity Mapping and Repository
 
-### 6.1. Entity ánh xạ đúng primary key
+### 6.1. Entity Mapping the Primary Key Properly
 
-Dưới đây là một entity minh họa Spring Data Cassandra, dùng **nhiều `@PrimaryKeyColumn` trên chính entity** để tên property Java phục vụ derived query dễ đọc. Trong thực tế, có thể thay bằng `@PrimaryKeyClass` và truy cập nested property nếu framework/thiết kế mong muốn; khi đó method name phải phản ánh đường property thực.
+Below is an illustrative Spring Data Cassandra entity using **multiple `@PrimaryKeyColumn` annotations directly on the entity** so Java property names for derived queries are easy to read. In practice, you can replace this with `@PrimaryKeyClass` and nested property paths if your design prefers; in that case, method names must reflect the actual property path.
 
 ```java
 package com.example.events.domain;
@@ -361,15 +361,15 @@ public class EventRow {
     protected EventRow() {
     }
 
-    // Bổ sung constructor, getters/setters và lifecycle phù hợp.
-    // Không dùng thay đổi các thành phần primary key như một update
-    // thuộc tính thông thường: đó là một định danh hàng khác.
+    // Add constructor, getters/setters, and lifecycle hooks as needed.
+    // Do not mutate primary key components as if updating regular
+    // fields: that represents a different row identity.
 }
 ```
 
-Bảng CQL cần **khớp** các annotation. `ordinal` của partition columns và clustering columns được xét trong từng nhóm khóa; `ordering` mô tả thứ tự của clustering column. Annotation không thể tự sửa bảng production khi ứng dụng dùng `schema-action: NONE`.
+The CQL table must **match** these annotations. The `ordinal` values for partition columns and clustering columns are scoped within each key group; `ordering` describes the clustering column direction. Annotations cannot automatically alter production tables when the app runs with `schema-action: NONE`.
 
-### 6.2. Repository method dẫn xuất và method khai báo CQL
+### 6.2. Derived Repository Methods and Explicit CQL Methods
 
 ```java
 package com.example.events.repository;
@@ -387,17 +387,17 @@ import com.example.events.domain.EventRow;
 
 public interface EventRepository extends CassandraRepository<EventRow, MapId> {
 
-    // Ý nghĩa: lớn hơn, không bao gồm mốc threshold.
+    // Semantics: strictly greater than, excluding threshold.
     List<EventRow> findByTenantIdAndEventDayAndOccurredAtGreaterThan(
         UUID tenantId, LocalDate eventDay, Instant threshold
     );
 
-    // Ý nghĩa: nhỏ hơn, không bao gồm mốc threshold.
+    // Semantics: strictly less than, excluding threshold.
     List<EventRow> findByTenantIdAndEventDayAndOccurredAtLessThan(
         UUID tenantId, LocalDate eventDay, Instant threshold
     );
 
-    // CQL tường minh cho khoảng nửa mở [from, to).
+    // Explicit CQL for half-open interval [from, to).
     @Query(
         "SELECT * FROM events_by_tenant_day " +
         "WHERE tenant_id = ?0 AND event_day = ?1 " +
@@ -410,7 +410,7 @@ public interface EventRepository extends CassandraRepository<EventRow, MapId> {
         Instant toExclusive
     );
 
-    // CQL tường minh cho khoảng đóng [from, to].
+    // Explicit CQL for closed interval [from, to].
     @Query(
         "SELECT * FROM events_by_tenant_day " +
         "WHERE tenant_id = ?0 AND event_day = ?1 " +
@@ -425,17 +425,17 @@ public interface EventRepository extends CassandraRepository<EventRow, MapId> {
 }
 ```
 
-Lưu ý:
+Notes:
 
-1. Hai method `GreaterThan`/`LessThan` dùng **derived query**; Spring Data phân tích từ khóa trên property `occurredAt`.
-2. Hai method `findWindow`/`findClosedWindow` dùng `@Query`, nhờ đó thể hiện rõ đầu mốc và đặt `LIMIT 100`.
-3. Cần kiểm tra **CQL thực sự được sinh** và tương thích với Spring Data Cassandra phiên bản dự án. Không mặc định mọi tên method thành công chỉ vì Java compiler chấp nhận khai báo interface.
-4. Các derived method trả `List` trong ví dụ đơn giản **không có `LIMIT` tường minh**; nếu partition có nhiều hàng, cần bổ sung chiến lược giới hạn/phân trang thay vì đưa nguyên danh sách lớn vào bộ nhớ.
-5. `MapId` ở đây diễn đạt ID đầy đủ của entity có nhiều `@PrimaryKeyColumn`; truy vấn danh sách theo ngày **không** cần đủ clustering columns vì nó không phải `findById`.
+1. Both `GreaterThan`/`LessThan` methods use **derived queries**; Spring Data parses the keywords against the `occurredAt` property.
+2. Both `findWindow`/`findClosedWindow` methods use `@Query`, making endpoints explicit and applying `LIMIT 100`.
+3. Verify the **actual generated CQL** and compatibility with your project's Spring Data Cassandra version. Never assume a method name works just because the Java compiler accepts the interface declaration.
+4. The derived methods returning `List` in this simple example **lack an explicit `LIMIT`**; if partitions can hold many rows, add limiting/paging strategies instead of loading a huge list into memory.
+5. `MapId` here represents the full ID of an entity with multiple `@PrimaryKeyColumn` fields; daily list queries do **not** need all clustering columns because they are not `findById`.
 
-### 6.3. Cấu hình Spring Boot kết nối đúng keyspace
+### 6.3. Configuring Spring Boot to Connect to the Right Keyspace
 
-Ví dụ với Spring Boot 3.x:
+Example with Spring Boot 3.x:
 
 ```yaml
 spring:
@@ -447,13 +447,13 @@ spring:
     schema-action: NONE
 ```
 
-Tên DC phải khớp data center thực tế mà Cassandra công bố, ví dụ `SELECT data_center FROM system.local;`. `127.0.0.1` phù hợp nếu app chạy trên host có port mapping; khi Spring Boot chạy ở container khác trong cùng Docker network, phải dùng hostname service Cassandra và cổng nội bộ.
+The DC name must match the actual datacenter advertised by Cassandra, e.g., `SELECT data_center FROM system.local;`. `127.0.0.1` works when the app runs on a host with port mapping; when Spring Boot runs in another container on the same Docker network, use the Cassandra service hostname and internal port.
 
-**Không trộn** các thuộc tính `spring.cassandra.*` của Boot 3.x với snippets đời cũ dùng `spring.data.cassandra.*` nếu chưa kiểm tra phiên bản. Nếu ứng dụng sử dụng `AbstractCassandraConfiguration` tùy biến, cần xác định bean `CqlSession` nào là nguồn cấu hình thực tế.
+**Do not mix** Boot 3.x `spring.cassandra.*` properties with older snippets using `spring.data.cassandra.*` without checking versions. If the application uses a custom `AbstractCassandraConfiguration`, verify which `CqlSession` bean is the active configuration source.
 
-## 7. Viết lớp service bảo vệ input và định nghĩa khoảng
+## 7. Writing a Service Layer to Guard Inputs and Define Intervals
 
-Một repository method đúng về CQL chưa đủ. Service nên kiểm tra đầu vào, ngăn request quét dữ liệu quá lớn, làm rõ khoảng cần đọc và chuyển zone sang instant trước khi query.
+A CQL-correct repository method is not enough. The service should validate inputs, prevent overly broad scans, clarify the target window, and convert zones to instants before querying.
 
 ```java
 package com.example.events.service;
@@ -486,12 +486,12 @@ public class EventHistoryService {
         if (tenantId == null || eventDay == null
                 || fromInclusive == null || toExclusive == null) {
             throw new IllegalArgumentException(
-                "Tenant, ngay va hai moc thoi gian la bat buoc");
+                "Tenant, date, and both timestamps are required");
         }
 
         if (fromInclusive.isAfter(toExclusive)) {
             throw new IllegalArgumentException(
-                "Moc bat dau phai nho hon hoac bang moc ket thuc");
+                "Start timestamp must be less than or equal to end timestamp");
         }
 
         if (fromInclusive.equals(toExclusive)) {
@@ -504,66 +504,66 @@ public class EventHistoryService {
 }
 ```
 
-Dù đã kiểm tra `from/to`, code trên vẫn chỉ **truy vấn một partition** `(tenantId, eventDay)` và giới hạn 100 hàng. Nếu client truyền khoảng vượt nhiều ngày, method này **không tự tìm các partition ngày khác**. API phải công bố phạm vi hợp lệ (ví dụ, cho phép `from/to` đều trong ngày đã chọn), hoặc có lớp điều phối chia ra nhiều ngày rồi truy vấn từng bucket.
+Even with `from/to` validation, the code above still **queries only one partition** `(tenantId, eventDay)` and caps results at 100 rows. If the client passes a range spanning multiple days, this method **does not automatically locate other day partitions**. The API must publish valid bounds (for example, requiring `from/to` to fall within the chosen day), or include an orchestration layer that splits across days and queries each bucket.
 
-Ngoài ra, để ngăn một ngày có hàng triệu sự kiện được đọc qua các request liên tiếp, cần giới hạn số trang, tốc độ, kích thước partition và kiểm soát backpressure. `LIMIT` giải quyết trần số hàng cho **một lần truy vấn**, không giải quyết mọi rủi ro khi hàng nghìn request song song.
+Furthermore, to prevent a day with millions of events from being drained via consecutive requests, cap page counts, rate-limit calls, bound partition sizes, and enforce backpressure. `LIMIT` caps rows for **a single query**, not all risks under thousands of concurrent requests.
 
-## 8. Các quy tắc CQL khi so sánh range
+## 8. CQL Rules for Range Comparisons
 
-### 8.1. Equality trên partition key là điều kiện nền
+### 8.1. Partition Key Equality Is the Baseline Condition
 
-Các query ở ví dụ đều có:
+All example queries contain:
 
 ```sql
 WHERE tenant_id = ? AND event_day = ?
 ```
 
-Đây là điều kiện quan trọng vì `tenant_id` và `event_day` **cùng tạo composite partition key**. Thiếu `event_day` đồng nghĩa chưa xác định đúng một partition. Không thể kỳ vọng mọi derived method có `OccurredAtGreaterThan` đều được Cassandra giải quyết hiệu quả khi không chỉ rõ tenant/ngày.
+This condition is critical because `tenant_id` and `event_day` **together form the composite partition key**. Omitting `event_day` means you have not identified a single partition. Do not expect every derived method with `OccurredAtGreaterThan` to execute efficiently in Cassandra without specifying both tenant and day.
 
-| Điều kiện | Phù hợp bảng ví dụ? | Lý do |
+| Condition | Fits Example Table? | Reason |
 | --- | --- | --- |
-| `tenant_id = ? AND event_day = ? AND occurred_at > ?` | Có | Đủ partition key; range trên clustering đầu tiên. |
-| `tenant_id = ? AND event_day = ? AND occurred_at < ?` | Có | Tương tự, range giới hạn theo thời gian trong partition. |
-| `tenant_id = ? AND event_day = ? AND occurred_at >= ? AND occurred_at < ?` | Có | Hai mốc trên cùng clustering column. |
-| `tenant_id = ? AND occurred_at > ?` | Không nên coi là query partition chuẩn | Thiếu `event_day`; không xác định được partition đầy đủ. |
-| `event_day > ?` | Không phải cách quét khoảng ngày tối ưu trên bảng này | `event_day` là một phần partition key, không phải clustering column có thể range toàn cluster tùy ý. |
-| `event_type > ?` | Không phù hợp mô hình đọc này | `event_type` là cột dữ liệu thường, không phải đường range query đã thiết kế. |
-| `tenant_id = ? AND event_day = ? AND event_id > ?` | Không đủ ngữ cảnh clustering | `event_id` đứng sau `occurred_at`; restriction phải tuân thủ thứ tự clustering key. |
+| `tenant_id = ? AND event_day = ? AND occurred_at > ?` | Yes | Full partition key; range on first clustering column. |
+| `tenant_id = ? AND event_day = ? AND occurred_at < ?` | Yes | Same, time-bounded range inside partition. |
+| `tenant_id = ? AND event_day = ? AND occurred_at >= ? AND occurred_at < ?` | Yes | Both bounds on the same clustering column. |
+| `tenant_id = ? AND occurred_at > ?` | Should not be treated as a standard partition query | Missing `event_day`; does not identify full partition. |
+| `event_day > ?` | Not an optimal date-range scan on this table | `event_day` is part of the partition key, not a clustering column supporting arbitrary cluster-wide ranges. |
+| `event_type > ?` | Unsuited to this read model | `event_type` is a regular column, not a designed range query path. |
+| `tenant_id = ? AND event_day = ? AND event_id > ?` | Insufficient clustering context | `event_id` follows `occurred_at`; restrictions must respect clustering key order. |
 
-**Derived query là cú pháp giúp viết Java gọn, không phải công cụ tạo index tự động**. Một method tên đẹp vẫn có thể gây `InvalidQueryException` hoặc scan tốn kém nếu không hợp schema.
+**Derived queries are syntax sugar for writing concise Java, not an automatic index builder**. A cleanly named method can still trigger `InvalidQueryException` or expensive scans if it does not fit the schema.
 
-### 8.2. Thứ tự clustering và truy vấn khoảng
+### 8.2. Clustering Order and Range Queries
 
-Bảng dùng:
+The table uses:
 
 ```sql
 WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)
 ```
 
-Điều này không làm `occurred_at > ?` đảo nghĩa. Phép so sánh vẫn dựa trên giá trị timestamp; **thứ tự các hàng được trả về** mới chịu ảnh hưởng clustering order. Muốn đổi thứ tự trả về bằng `ORDER BY`, Cassandra có những ràng buộc với thứ tự clustering và partition; cần kiểm thử query hợp lệ, không áp dụng tùy ý `ORDER BY event_type`.
+This does not invert the meaning of `occurred_at > ?`. Comparisons still evaluate timestamp values; **the order of returned rows** is what reflects clustering order. To alter returned ordering with `ORDER BY`, Cassandra enforces strict constraints tied to clustering order and partitions; always test valid queries rather than arbitrarily writing `ORDER BY event_type`.
 
-Các lưu ý:
+Notes:
 
-- Range trên **clustering column đầu tiên** là tình huống đơn giản và dễ kiểm soát nhất.
-- Các clustering column đứng sau có thể phải có điều kiện ràng buộc phù hợp ở cột đứng trước; không đặt range tùy ý trên một cột clustering bất kỳ rồi kỳ vọng hợp lệ.
-- `ALLOW FILTERING` có thể che lỗi thiết kế bằng cách đọc/lọc thêm dữ liệu, nhưng có thể tạo độ trễ tăng theo kích thước dữ liệu. Không dùng nó làm giải pháp mặc định để hỗ trợ method dẫn xuất.
+- A range on the **first clustering column** is the simplest and most controllable case.
+- Trailing clustering columns may require suitable constraints on preceding columns; do not put arbitrary ranges on an arbitrary clustering column and expect it to be valid.
+- `ALLOW FILTERING` can mask design flaws by reading and filtering extra data, yet it can cause latency to grow with data volume. Never rely on it as a default workaround for derived methods.
 
-### 8.3. Nhiều khoảng không biến thành một partition
+### 8.3. Multiple Days Do Not Merge into One Partition
 
-Nếu muốn tìm mọi event từ `2026-11-24T23:00:00Z` đến `2026-11-25T01:00:00Z`, khoảng thời gian trải qua hai ngày UTC. Nếu `event_day` được tính theo UTC, các hàng có thể nằm ở **hai partition** ngày 24 và 25. Không thể dùng `event_day = '2026-11-25'` rồi mong thấy hàng ngày 24.
+If you need all events from `2026-11-24T23:00:00Z` to `2026-11-25T01:00:00Z`, that interval spans two UTC days. If `event_day` is computed in UTC, rows reside across **two partitions**: day 24 and day 25. You cannot pass `event_day = '2026-11-25'` and expect to see rows from day 24.
 
-Hai phương án chính:
+Two main approaches:
 
-1. **Điều phối theo bucket**: xác định các ngày cần quét, gọi truy vấn range trên từng partition và hợp nhất kết quả theo timestamp, có giới hạn số ngày, số hàng và tài nguyên.
-2. **Bảng theo query pattern khác**: nếu ứng dụng liên tục cần đọc nhiều ngày và range rộng, cân nhắc mô hình partition khác hoặc bảng phụ để phục vụ truy vấn đó.
+1. **Bucket-level orchestration**: determine the days to read, run range queries on each partition, and merge results by timestamp while bounding day count, row count, and resources.
+2. **Table for another query pattern**: if the application continuously reads multi-day wide ranges, consider a different partition model or a dedicated secondary table serving that query.
 
-Tránh việc sinh một danh sách hàng nghìn partition theo ngày và thực hiện `SELECT` tuần tự trong một request HTTP. Cassandra phân tán nhưng không có nghĩa việc quét nhiều partition là miễn phí.
+Avoid generating thousands of daily partitions and firing sequential `SELECT` calls inside a single HTTP request. Distributed Cassandra does not make multi-partition scans free.
 
-## 9. Instant, LocalDate và độ chính xác mili giây
+## 9. Instant, LocalDate, and Millisecond Precision
 
-### 9.1. Timestamp CQL không giữ timezone
+### 9.1. CQL Timestamps Do Not Store Timezones
 
-CQL `timestamp` biểu diễn **một mốc thời gian tuyệt đối**, thường ở độ chính xác **mili giây**; Java Driver 4.x thường dùng `Instant`. Chuỗi có offset khác nhau nhưng trỏ tới cùng instant phải so sánh như nhau.
+CQL `timestamp` represents **an absolute instant in time**, typically at **millisecond** precision; Java Driver 4.x commonly maps it to `Instant`. Strings with different offsets pointing to the same instant compare identically.
 
 ```text
 2026-11-25T08:30:00+07:00
@@ -571,11 +571,11 @@ CQL `timestamp` biểu diễn **một mốc thời gian tuyệt đối**, thư�
 2026-11-25T01:30:00Z
 ```
 
-Khi thiết kế API, nên truyền timestamp ISO 8601 có `Z` hoặc offset rõ ràng. Đừng parse “08:30” thành instant bằng múi giờ mặc định của máy server; kết quả có thể thay đổi khi deploy container khác vùng.
+When designing APIs, pass ISO 8601 timestamps with `Z` or an explicit offset. Never parse `"08:30"` into an instant using the server machine's default timezone; results can shift when containers deploy in another region.
 
-### 9.2. Event day phải dùng cùng quy tắc bucket ở mọi writer
+### 9.2. Event Day Must Use the Same Bucketing Rule Across All Writers
 
-Ví dụ hệ thống lấy ngày nghiệp vụ ở Việt Nam:
+For example, a system using Vietnam business dates:
 
 ```java
 import java.time.Instant;
@@ -590,31 +590,31 @@ LocalDate eventDay =
 // eventDay = 2026-11-25
 ```
 
-Nếu một writer tính `event_day` theo UTC (24/11) còn query reader dùng ngày Việt Nam (25/11), dữ liệu nằm ở **partition khác** và range query sẽ thiếu hàng. Đây là lỗi mô hình dữ liệu, không sửa được bằng đổi `GreaterThan` thành `LessThan` hoặc tăng CL.
+If one writer computes `event_day` in UTC (Nov 24) while the query reader uses Vietnam time (Nov 25), data lands in **different partitions** and range queries will miss rows. This is a data modeling bug—it cannot be fixed by changing `GreaterThan` to `LessThan` or raising CL.
 
-Dữ liệu seed phần 2 dùng ngày và timestamp cùng ngày UTC để minh họa khoảng. Trong ứng dụng thực, cần **chọn và tài liệu hóa** zone được dùng cho partition key `event_day`, kể cả backfill dữ liệu cũ.
+The seed data in Section 2 uses UTC dates and timestamps on the same day to illustrate intervals. In real applications, **pick and document** the zone used for the `event_day` partition key, including for historical backfills.
 
-### 9.3. Độ chính xác timestamp và điểm biên
+### 9.3. Timestamp Precision and Boundary Points
 
-CQL `timestamp` lưu ở độ chính xác mili giây, còn `Instant` có thể chứa nano giây. Một mốc truy vấn như:
+CQL `timestamp` stores millisecond precision, whereas `Instant` can hold nanoseconds. A query bound like:
 
 ```java
 Instant threshold =
     Instant.parse("2026-11-25T09:00:00.000000500Z");
 ```
 
-có phần nhỏ hơn mili giây. Khi bind vào CQL timestamp, precision không thể được bảo toàn nguyên vẹn ở database. Với ranh giới `>`, `>=`, điều này có thể làm một hàng ở đúng mili giây bị bao gồm hoặc loại trừ khác kỳ vọng nếu ứng dụng dùng precision lớn hơn CQL.
+has sub-millisecond components. When bound to a CQL timestamp, that sub-millisecond precision cannot be preserved intact in the database. With `>` or `>=` bounds, a row at that exact millisecond may be included or excluded unexpectedly if the app relies on higher precision than CQL supports.
 
-Quy tắc đề xuất:
+Recommended rules:
 
-- Chuẩn hóa/validate mốc timestamp ở ranh giới API theo **mili giây** khi ứng dụng định nghĩa query theo Cassandra timestamp.
-- Không làm tròn tùy tiện nếu hợp đồng nghiệp vụ đòi hỏi **đúng sau** một instant có micro/nano giây: cần xác định cách chuyển sang mốc mili giây kế tiếp hay mốc tương đương theo nghĩa so sánh.
-- Có thêm `event_id` làm clustering column thứ hai để các sự kiện trùng timestamp mili giây vẫn là hàng khác nhau.
-- Test các ca **đúng bằng threshold**, **trước 1 ms**, **sau 1 ms** để khóa chặt hợp đồng.
+- Normalize/validate timestamp bounds at the API boundary to **milliseconds** when the app defines queries over Cassandra timestamps.
+- Do not truncate arbitrarily if business contracts require **strictly after** an instant with microseconds/nanoseconds: define whether to step to the next millisecond or the equivalent boundary per comparison semantics.
+- Include `event_id` as the second clustering column so events sharing the same millisecond remain distinct rows.
+- Test **exact threshold**, **-1 ms**, and **+1 ms** cases to lock down the contract.
 
-### 9.4. Dùng khoảng nửa mở cho ngày nghiệp vụ
+### 9.4. Using Half-Open Intervals for Business Days
 
-Nếu muốn lấy cả một ngày theo múi giờ, xác định hai mốc bằng `LocalDate` và `ZoneId`:
+To fetch an entire business day in a specific timezone, compute both bounds using `LocalDate` and `ZoneId`:
 
 ```java
 import java.time.Instant;
@@ -629,29 +629,29 @@ Instant end = day.plusDays(1).atStartOfDay(zone).toInstant();
 // [2026-11-24T17:00:00Z, 2026-11-25T17:00:00Z)
 ```
 
-Dùng `>= start` và `< end` bảo đảm sự kiện ở đúng ranh giới ngày sau **không** bị lấy vào ngày trước. Với zone có daylight saving time, một ngày có thể có 23 hoặc 25 giờ; không cộng cứng 24 giờ cho mọi `ZoneId`.
+Using `>= start` and `< end` ensures events at the exact start of the next day are **not** pulled into the previous day. In zones with daylight saving time, a day can last 23 or 25 hours; never hardcode +24 hours for all `ZoneId` values.
 
-Lưu ý: **range theo instant không thay thế partition key**. Vẫn phải chỉ định `event_day` tương ứng với cùng quy tắc bucket. Nếu schema tính ngày theo zone khác, phần chuẩn hóa cần được sửa ở tầng nghiệp vụ hoặc migration dữ liệu, không chỉ sửa query.
+Note: **an instant range does not replace the partition key**. You must still specify `event_day` matching the exact same bucketing rule. If the schema computes dates in a different zone, fix the normalization in business logic or data migration, not just in the query.
 
-## 10. Paging, LIMIT, cursor và hiệu năng
+## 10. Paging, LIMIT, Cursors, and Performance
 
-### 10.1. Truy vấn range vẫn có thể trả quá nhiều hàng
+### 10.1. Range Queries Can Still Return Too Many Rows
 
-Trong một partition lớn, `occurred_at > ?` có thể khớp hàng trăm nghìn sự kiện. Nếu repository trả `List<EventRow>` mà không giới hạn, ứng dụng có thể phải materialize rất nhiều đối tượng, fetch nhiều trang CQL và giữ chúng trong RAM.
+In a large partition, `occurred_at > ?` might match hundreds of thousands of events. If a repository returns an unbounded `List<EventRow>`, the app may materialize huge numbers of objects, fetch many CQL pages, and hold them all in RAM.
 
-Các biện pháp:
+Mitigations:
 
-- Chọn bucket có kích thước hợp lý; với tenant nhiều sự kiện, một ngày có thể vẫn là hot partition.
-- Đặt **giới hạn số hàng** có ý nghĩa cho API, ví dụ 100 hàng mỗi request, bằng `@Query` tường minh hoặc các khả năng limit của phiên bản repository phù hợp.
-- Sử dụng **driver page size/paging state** khi cần đọc tiếp, thay vì trả toàn bộ tập dữ liệu ngay.
-- Giới hạn số bucket/ngày được đọc trong một request và tổng lượng dữ liệu được hợp nhất.
-- Theo dõi p95/p99 latency, timeouts, số retry, partition size và các cảnh báo tombstone.
+- Pick appropriately sized buckets; for high-volume tenants, a single day can still become a hot partition.
+- Enforce a meaningful **row limit** on the API, such as 100 rows per request, via explicit `@Query` or version-appropriate repository limit features.
+- Use **driver page size / paging state** when reading further pages instead of returning the entire dataset at once.
+- Cap how many day buckets are read in one request and total merged payload size.
+- Monitor p95/p99 latency, timeouts, retry counts, partition sizes, and tombstone warnings.
 
-### 10.2. LIMIT khác page size
+### 10.2. LIMIT Differs from Page Size
 
-`LIMIT 100` nghĩa là câu query trả **tối đa 100 hàng**. Page size của Java Driver, ví dụ `setPageSize(25)`, điều khiển **một lần fetch có mục tiêu tối đa bao nhiêu hàng**, không giới hạn tổng query chỉ còn 25 hàng.
+`LIMIT 100` means the query returns **at most 100 rows**. Java Driver page size, such as `setPageSize(25)`, controls **how many rows one network fetch targets**, without capping the total query at 25 rows.
 
-Một ví dụ dùng Java Driver trực tiếp khi cần kiểm soát statement rõ ràng:
+An example using Java Driver directly when explicit statement control is required:
 
 ```java
 import java.time.Instant;
@@ -692,63 +692,63 @@ public final class EventRangeCqlReader {
 }
 ```
 
-Với Spring Data repository, việc dùng `@Query` hoặc derived query thường tiện lợi hơn cho logic CRUD/truy vấn ứng dụng; Java Driver trực tiếp phù hợp khi cần các tùy chỉnh statement, execution profile hoặc paging state ở mức thấp.
+With Spring Data repositories, `@Query` or derived queries are usually more convenient for application CRUD and queries; direct Java Driver usage fits when low-level control over statement options, execution profiles, or paging state is needed.
 
-### 10.3. Không dùng timestamp làm cursor duy nhất khi có các hàng bằng nhau
+### 10.3. Never Use Timestamp Alone as a Cursor When Ties Can Occur
 
-Nếu `occurred_at` có nhiều event cùng mili giây, chỉ dùng `occurred_at < lastSeenTimestamp` có thể làm mất các event còn lại ở cùng timestamp. Vấn đề này càng rõ khi clustering key gồm `(occurred_at, event_id)`.
+If `occurred_at` can have multiple events in the same millisecond, using only `occurred_at < lastSeenTimestamp` can drop the remaining events at that timestamp. This issue is especially clear when the clustering key is `(occurred_at, event_id)`.
 
-Các cách tiếp cận:
+Approaches:
 
-1. **Driver paging state** cho truy vấn có statement/bind values giữ nguyên, theo dõi vòng đời token và tính hợp lệ giữa các lần gọi.
-2. **Keyset cursor đầy đủ** theo clustering key khi đã thiết kế query và điều kiện so sánh tuple phù hợp với CQL/phiên bản Cassandra, kèm test ranh giới.
-3. **Thay đổi mô hình bucket/key** nếu pagination theo thời gian không đáp ứng volume hoặc yêu cầu thứ tự.
+1. **Driver paging state** for queries keeping identical statements and bind values, managing token lifecycles and validity between calls.
+2. **Full keyset cursor** along the clustering key when queries and tuple comparisons are designed to match CQL/Cassandra version support, accompanied by boundary tests.
+3. **Adjusting the bucket/key model** if time-based pagination cannot satisfy volume or ordering demands.
 
-Không biến raw paging state thành ID nghiệp vụ tồn tại vĩnh viễn. Nó có thể phụ thuộc cấu trúc truy vấn, dữ liệu và phiên bản driver. Dữ liệu đồng thời thay đổi cũng có thể khiến kinh nghiệm phân trang từ SQL quan hệ không áp dụng nguyên xi.
+Never turn raw paging state into a permanent business ID. It can depend on query structure, data state, and driver version. Concurrent data mutations also mean pagination patterns from relational SQL do not always carry over unchanged.
 
-## 11. Consistency level và các kết quả khó hiểu
+## 11. Consistency Levels and Surprising Results
 
-Cùng một câu range query có thể cho kết quả khác tại các thời điểm gần nhau khi có ghi đồng thời và nhiều replica. `GreaterThan`/`LessThan` chỉ là **điều kiện lọc**, còn sự tươi mới/khả dụng của dữ liệu phụ thuộc RF, CL, network và mô hình ghi.
+The exact same range query can return different results at closely spaced times under concurrent writes and multiple replicas. `GreaterThan`/`LessThan` are only **filter conditions**, while data freshness and availability depend on RF, CL, networking, and write patterns.
 
-| Tình huống | Cần hiểu đúng |
+| Situation | Accurate Mental Model |
 | --- | --- |
-| Ghi vừa thành công ở CL thấp, đọc lại ngay ở CL khác | Có thể đọc từ replica chưa thấy bản ghi mới; kiểm tra kết hợp read/write CL và yêu cầu nghiệp vụ. |
-| Đọc `LOCAL_QUORUM` trong RF local = 3 | Thường cần hai replica trong local DC phản hồi; có chi phí và tính khả dụng tương ứng. |
-| Query đúng nhưng một event sát biên không xuất hiện | Kiểm tra `>`/`>=`, `<`/`<=`, precision mili giây, bucket ngày và CL, không kết luận một nguyên nhân ngay. |
-| Câu range bị `ReadTimeout` | Có thể do partition lớn, nhiều tombstone, replica chậm hoặc CL; đổi comparator không tự xử lý. |
-| Retry đọc sau timeout | Đọc thường có thể thử lại theo chính sách phù hợp, nhưng phải giới hạn retry và tránh tạo bão tải khi cluster đang chậm. |
-| Dữ liệu có hai writer đồng thời | Cassandra hòa giải mutation theo timestamp và semantics của từng cột; không được mặc định kết quả là transaction tuyến tính toàn bộ cluster. |
+| Write succeeds at low CL, immediate read at different CL | Read may hit a replica that has not seen the write yet; verify read/write CL pairing and business requirements. |
+| Reading at `LOCAL_QUORUM` with local RF = 3 | Typically requires two replicas in the local DC to respond; carries corresponding latency and availability trade-offs. |
+| Valid query misses an event right near the boundary | Check `>`/`>=`, `<`/`<=`, millisecond precision, date bucket, and CL rather than jumping to one conclusion. |
+| Range query hits `ReadTimeout` | Can result from huge partitions, heavy tombstones, slow replicas, or CL; swapping comparators will not fix it. |
+| Retrying reads after timeout | Reads can usually be retried per an appropriate policy, but cap retries to avoid retry storms when the cluster is degraded. |
+| Data has two concurrent writers | Cassandra reconciles mutations by timestamp and column semantics; do not assume cluster-wide linearizable transactions. |
 
-Với **lab một node RF = 1**, các phép so sánh vẫn kiểm thử được, nhưng không thể dùng lab để chứng minh hành vi quorum khi mất một replica trong cluster RF = 3. `@Query` và derived method không có quyền thay thế topology/replication của keyspace.
+With a **single-node RF = 1 lab**, comparison operators can still be tested, yet a lab cannot validate quorum behavior when losing a replica in an RF = 3 cluster. `@Query` and derived methods cannot override keyspace topology or replication.
 
-## 12. Lỗi thường gặp khi dùng GreaterThan, LessThan và Between
+## 12. Common Mistakes with GreaterThan, LessThan, and Between
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Method dẫn xuất biên dịch nhưng startup báo parser/Unsupported keyword | Phiên bản Spring Data Cassandra không hỗ trợ keyword hoặc property path cần dùng. | Kiểm tra tài liệu/API của phiên bản; dùng `@Query` tường minh nếu thích hợp. |
-| Dùng `Between` nhưng kết quả hai đầu sai kỳ vọng | Không xác định khoảng đóng/mở; framework dùng semantics khác dự kiến. | Viết `>= ... AND < ...` hoặc `>= ... AND <= ...` theo hợp đồng, test đúng mốc. |
-| `InvalidQueryException` khi lọc `occurred_at` | Thiếu một phần partition key, sai thứ tự clustering restriction hoặc tên cột. | Đối chiếu CQL `PRIMARY KEY`, bảo đảm equality trên `tenant_id` và `event_day`. |
-| Query `event_day > ?` chạy không như SQL | `event_day` là một phần partition key, không phải clustering range trong bảng này. | Tính danh sách bucket cần đọc hoặc thiết kế bảng khác theo query pattern. |
-| `ALLOW FILTERING` làm query “chạy được” nhưng chậm | Cassandra phải lọc trên dữ liệu lớn thay vì định tuyến chính xác. | Thiết kế lại partition/index, kiểm tra query plan và volume. |
-| Bản ghi ở đúng timestamp không xuất hiện | Dùng `>`/`<` thay vì `>=`/`<=`, hoặc time precision. | Test mốc bằng nhau, lệch 1 ms và cách bind timestamp. |
-| Chỉ còn 1 trang đầu dữ liệu | Dùng page size như giới hạn tổng hoặc chưa theo paging state. | Phân biệt LIMIT và fetch page size; thực hiện phân trang đúng API. |
-| Kết quả trùng hoặc mất khi phân trang | Cursor chỉ chứa timestamp, không có clustering key phụ. | Dùng paging state hoặc cursor theo đủ thứ tự khóa có kiểm soát. |
-| Dữ liệu tối qua bị thiếu | Writer và reader tính `event_day` từ khác ZoneId. | Dùng cùng business zone và kiểm tra backfill/migration nếu đã sai partition. |
-| Query trả danh sách quá lớn | Derived finder chưa giới hạn hoặc partition quá rộng. | Thêm giới hạn, chia bucket, paging và theo dõi memory/latency. |
-| `ReadTimeout` khi đặt range rộng | Query nặng, tombstone, replica chậm hoặc CL không phù hợp. | Đo partition/query, quan sát cluster, đặt giới hạn và thiết kế bảng thích hợp. |
-| Hai ngày hoặc hai tenant trả kết quả lẫn nhau | Param order, bind values hoặc mapping thuộc tính sai. | Test thứ tự `?0`/`?1` và tên property/column với dữ liệu tách biệt. |
+| Derived method compiles, yet startup reports parser/Unsupported keyword | Spring Data Cassandra version does not support that keyword or property path. | Check version docs/API; use explicit `@Query` if appropriate. |
+| `Between` produces unexpected endpoint behavior | Ambiguous closed/open range; framework uses different semantics than expected. | Write `>= ... AND < ...` or `>= ... AND <= ...` per contract, test boundary points. |
+| `InvalidQueryException` when filtering `occurred_at` | Missing part of partition key, wrong clustering restriction order, or wrong column name. | Check CQL `PRIMARY KEY`, ensure equality on `tenant_id` and `event_day`. |
+| `event_day > ?` behaves nothing like SQL | `event_day` is part of the partition key, not a clustering range in this table. | Compute bucket list to read or design another table matching the query pattern. |
+| `ALLOW FILTERING` makes query "work" but slowly | Cassandra filters across broad data instead of routing cleanly. | Redesign partition/index, verify query plan and volume. |
+| Record at exact timestamp is missing | Used `>`/`<` instead of `>=`/`<=`, or timestamp precision mismatch. | Test equal timestamps, ±1 ms offsets, and timestamp binding. |
+| Only the first page of data returns | Treated page size as total cap or ignored paging state. | Separate LIMIT from fetch page size; implement proper paging API. |
+| Duplicate or skipped results during pagination | Cursor tracks only timestamp, omitting secondary clustering key. | Use paging state or full-key cursor in a controlled way. |
+| Last night's data is missing | Writer and reader derived `event_day` from different `ZoneId`s. | Standardize on one business zone and inspect backfill/migration if partitions were split. |
+| Query returns a massive list | Unbounded derived finder or overly wide partition. | Add limits, partition bucketing, paging, and monitor memory/latency. |
+| `ReadTimeout` on wide range | Heavy query, tombstones, slow replica, or unsuitable CL. | Profile partition/query, monitor cluster, enforce limits and proper table design. |
+| Two days or two tenants mix results | Wrong param order, bind values, or property mapping. | Verify `?0`/`?1` order and property/column names using isolated test data. |
 
-### Lựa chọn cách xử lý lỗi ở API
+### Choosing How to Handle Errors in the API
 
-Không nên biến mọi exception thành `List.of()`. Phải phân biệt **kết quả rỗng hợp lệ** với **CQL không hợp lệ**, **lỗi mapping**, **timeout** và **không đủ replica theo CL**. Nếu API nhận hai mốc không hợp lệ, trả lỗi validation rõ ràng; nếu truy vấn timeout, trả trạng thái theo SLA và kế hoạch retry/backoff, không giả định Cassandra không có dữ liệu.
+Never turn every exception into `List.of()`. Distinguish **a valid empty result** from **invalid CQL**, **mapping errors**, **timeouts**, and **insufficient replicas for CL**. When the API receives invalid bounds, return a clear validation error; when a query times out, return an SLA-aligned status and apply a retry/backoff plan rather than pretending Cassandra holds no data.
 
-## 13. Ma trận kiểm thử và bài thực hành
+## 13. Test Matrix and Hands-On Practice
 
-### 13.1. Các ca ranh giới bắt buộc
+### 13.1. Mandatory Boundary Cases
 
-Dùng dữ liệu seed có 08:00, 09:00, 10:00 và 11:00 UTC.
+Use seed data at 08:00, 09:00, 10:00, and 11:00 UTC.
 
-| Truy vấn | Kết quả mong đợi (giờ UTC) |
+| Query | Expected Result (UTC) |
 | --- | --- |
 | `occurred_at > 09:00` | 11:00, 10:00 |
 | `occurred_at >= 09:00` | 11:00, 10:00, 09:00 |
@@ -757,66 +757,66 @@ Dùng dữ liệu seed có 08:00, 09:00, 10:00 và 11:00 UTC.
 | `occurred_at > 09:00 AND occurred_at < 11:00` | 10:00 |
 | `occurred_at >= 09:00 AND occurred_at <= 11:00` | 11:00, 10:00, 09:00 |
 | `occurred_at >= 09:00 AND occurred_at < 11:00` | 10:00, 09:00 |
-| `[09:00, 09:00)` | Rỗng |
-| `[09:00, 09:00]` | Hàng đúng 09:00, nếu tồn tại |
+| `[09:00, 09:00)` | Empty |
+| `[09:00, 09:00]` | Row at exactly 09:00, if present |
 
-Test phải đối chiếu **nội dung + số hàng + ranh giới**, không chỉ kiểm tra repository trả về `List` không null.
+Tests must assert **contents + row count + boundaries**, not merely check that the repository returned a non-null `List`.
 
-### 13.2. Kiểm thử với dữ liệu và khóa khác
+### 13.2. Testing with Varied Data and Keys
 
-1. Thêm sự kiện của **tenant thứ hai** cùng ngày và cùng timestamp; xác nhận query tenant đầu tiên không lấy nhầm.
-2. Thêm sự kiện của tenant đầu tiên nhưng **event_day là ngày khác**; xác nhận query chỉ đọc ngày được truyền.
-3. Thêm hai sự kiện có cùng `occurred_at` nhưng khác `event_id`; xác nhận cả hai có thể cùng tồn tại trong partition.
-4. Chạy query `GreaterThan`, `LessThan` và `findWindow`; so sánh với CQL thủ công trên cùng dữ liệu và CL.
-5. Thử hai mốc `from == to` và `from > to` trong service, xác nhận behavior được định nghĩa rõ.
-6. Thử threshold ở `2026-11-25T09:00:00.001Z`, xác nhận không vô tình hiểu thành 09:00:00.000.
-7. Thử một instant gần 00:00 theo UTC và ngày nghiệp vụ `Asia/Ho_Chi_Minh`, xác nhận bucket dùng đúng zone.
-8. Tạo hơn 100 hàng trong một partition, xác nhận `findWindow` trả tối đa 100; đánh giá cần paging state nếu chức năng cho phép đọc tiếp.
-9. Cố ý khai báo một derived query thiếu `eventDay` trong một nhánh test, quan sát lỗi hoặc query không được phép; không đưa query đó vào production.
-10. Nếu dùng `Between` dẫn xuất trên phiên bản dự án, test chính xác hai đầu và so sánh CQL thực sự được thực thi; khi không được hỗ trợ, chuyển sang `@Query`.
+1. Insert events for a **second tenant** on the same day and timestamp; confirm querying the first tenant never leaks them.
+2. Insert events for the first tenant on a **different `event_day`**; confirm querying reads only the requested day.
+3. Insert two events sharing `occurred_at` with different `event_id` values; confirm both coexist in the partition.
+4. Run `GreaterThan`, `LessThan`, and `findWindow`; compare against manual CQL on the same data and CL.
+5. Test `from == to` and `from > to` in the service, verifying clearly defined behavior.
+6. Test a threshold at `2026-11-25T09:00:00.001Z`, verifying it is not accidentally treated as 09:00:00.000.
+7. Test an instant near 00:00 UTC with business date `Asia/Ho_Chi_Minh`, confirming bucketing uses the right zone.
+8. Insert over 100 rows in one partition, confirm `findWindow` returns at most 100; evaluate paging state if continuing reads are supported.
+9. Intentionally declare a derived query missing `eventDay` in an isolated test branch, observe the failure or disallowed query; never ship that query to production.
+10. If using derived `Between` on your project's version, test both endpoints accurately and inspect the executed CQL; if unsupported, switch to `@Query`.
 
-### 13.3. Câu hỏi tự đánh giá
+### 13.3. Self-Assessment Questions
 
-**1. Vì sao `findByOccurredAtGreaterThan` một mình có thể sai trong Cassandra?**
+**1. Why can `findByOccurredAtGreaterThan` alone fail in Cassandra?**
 
-Vì thiếu partition key `(tenant_id, event_day)`, nên Cassandra không thể định tuyến tới đúng một partition theo mô hình đã chọn. Query derivation không tự tạo index.
+Because it lacks the partition key `(tenant_id, event_day)`, so Cassandra cannot route directly to a single partition under the chosen model. Query derivation does not create indexes automatically.
 
-**2. Khi nào dùng khoảng nửa mở?**
+**2. When should you use a half-open interval?**
 
-Khi cần ghép các khoảng liên tiếp mà không đếm đôi hàng ở mốc tiếp giáp, nhất là với thời gian: `[from, to)` tương ứng `>= from` và `< to`.
+When chaining consecutive intervals without double-counting rows on shared boundaries, especially for timestamps: `[from, to)` corresponds to `>= from` and `< to`.
 
-**3. Vì sao không được mặc định `Between` luôn bao gồm hai đầu?**
+**3. Why should you not assume `Between` is always inclusive on both ends?**
 
-Vì tên keyword chưa đủ để chứng minh semantics do **Spring Data Cassandra phiên bản đang dùng** tạo ra. Cần kiểm tra hỗ trợ và truy vấn thực tế; `@Query` với toán tử rõ ràng loại bỏ nhầm lẫn này.
+Because a keyword name alone does not prove the semantics generated by **your specific Spring Data Cassandra version**. You must verify support and the actual query; `@Query` with explicit operators eliminates this ambiguity.
 
-**4. Tại sao `GreaterThan` vẫn có thể chậm khi đã có partition key?**
+**4. Why can `GreaterThan` still be slow even with the partition key provided?**
 
-Nếu partition quá lớn, chứa nhiều tombstone hoặc query khớp quá nhiều hàng, dù định tuyến đúng vẫn phải đọc và truyền nhiều dữ liệu. Cần giới hạn/paging, theo dõi tải và điều chỉnh bucket.
+If the partition is huge, holds many tombstones, or the query matches too many rows, even accurate routing still forces heavy reads and transfers. You need limits/paging, load monitoring, and adjusted bucketing.
 
-**5. Vì sao cursor chỉ có timestamp có thể bỏ sót hàng?**
+**5. Why can a timestamp-only cursor drop rows?**
 
-Vì nhiều hàng có thể cùng mili giây; clustering key thứ hai `event_id` phân biệt chúng. Chỉ dùng `occurred_at < last` có thể bỏ qua những hàng cùng timestamp chưa hiển thị.
+Because multiple rows can share the same millisecond; the second clustering key `event_id` distinguishes them. Using only `occurred_at < last` can skip unseen rows sharing that timestamp.
 
-**6. Consistency level có sửa được việc query dùng nhầm ngày không?**
+**6. Can consistency level fix queries hitting the wrong day?**
 
-Không. CL quyết định số phản hồi replica và ảnh hưởng khả năng đọc dữ liệu mới nhất, nhưng không sửa việc writer/reader tính `event_day` bằng các zone khác nhau và truy vấn nhầm partition.
+No. CL controls replica acknowledgments and affects reading the latest writes, yet it cannot fix writers and readers computing `event_day` in different zones and querying the wrong partition.
 
-## 14. Checklist khi review derived range query
+## 14. Checklist When Reviewing Derived Range Queries
 
-- [ ] Mẫu truy vấn được xác định trước khi thiết kế entity và repository.
-- [ ] `WHERE` có đủ các thành phần partition key khi đọc trong một partition.
-- [ ] Range áp dụng vào clustering column theo thứ tự khóa phù hợp; không dựa vào `ALLOW FILTERING`.
-- [ ] Tên property trong method dẫn xuất đúng với Java mapping; đã test CQL phát sinh.
-- [ ] Phân biệt nghiêm ngặt `GreaterThan` (`>`) với `GreaterThanEqual` (`>=`), `LessThan` (`<`) với `LessThanEqual` (`<=`).
-- [ ] Không suy luận mù về hỗ trợ/tính bao hàm của `Between`; nếu cần, dùng `@Query` rõ `>=`/`<` hoặc `<=`.
-- [ ] `from` và `to` được validate, định nghĩa rõ khoảng rỗng và thứ tự đầu mốc.
-- [ ] Các giá trị `Instant` được chuẩn hóa theo precision timestamp và truyền dưới dạng bind values.
-- [ ] Bucket ngày và timestamp dùng cùng quy tắc business zone khi ghi/đọc.
-- [ ] Có `LIMIT` và cơ chế paging thích hợp; không tải vô hạn vào `List`.
-- [ ] Khi phân trang theo thời gian, xử lý sự kiện trùng timestamp và clustering key phụ.
-- [ ] Test ít nhất các mốc đúng bằng threshold, lệch ±1 ms, hai tenant/ngày, nhiều trang và partition rỗng.
-- [ ] Đã xem xét RF/CL, retry và tình trạng replica nhưng không nhầm chúng với so sánh range.
-- [ ] Có quan sát latency, timeout, kích thước partition và tác động tombstone.
-- [ ] Các method/câu CQL chưa được xác minh trên phiên bản Spring Data/Cassandra thực tế phải được integration test trước triển khai.
+- [ ] Query patterns are identified before designing entities and repositories.
+- [ ] `WHERE` includes all partition key components when reading within a partition.
+- [ ] Ranges apply to clustering columns in valid key order; never rely on `ALLOW FILTERING`.
+- [ ] Property names in derived methods match Java mappings; generated CQL has been tested.
+- [ ] Strictly distinguish `GreaterThan` (`>`) from `GreaterThanEqual` (`>=`), and `LessThan` (`<`) from `LessThanEqual` (`<=`).
+- [ ] Never blindly assume `Between` support or endpoint inclusivity; when needed, use `@Query` with explicit `>=`/`<` or `<=`.
+- [ ] `from` and `to` are validated, with empty intervals and bound ordering clearly defined.
+- [ ] `Instant` values are normalized to timestamp precision and passed as bind parameters.
+- [ ] Day buckets and timestamps use the exact same business zone rules on both reads and writes.
+- [ ] `LIMIT` and appropriate paging are applied; never load unbounded results into a `List`.
+- [ ] Time-based pagination handles duplicate timestamps and secondary clustering keys.
+- [ ] Tests cover at least exact thresholds, ±1 ms offsets, two tenants/days, multiple pages, and empty partitions.
+- [ ] RF/CL, retries, and replica health are accounted for without confusing them with range comparisons.
+- [ ] Latency, timeouts, partition sizes, and tombstone impact are monitored.
+- [ ] Any method or CQL not yet verified on the actual Spring Data/Cassandra version must be integration-tested before release.
 
-**Kết luận:** `GreaterThan` và `LessThan` giúp diễn đạt trực tiếp so sánh một phía trong repository Spring Data Cassandra; `Between` diễn đạt ý tưởng hai mốc nhưng cần kiểm chứng khả năng hỗ trợ và ranh giới trên phiên bản sử dụng. Với API thời gian, `@Query` viết rõ `>= from AND < to` thường khiến hợp đồng dễ hiểu và dễ kiểm thử. Quan trọng hơn cả cú pháp là **đủ partition key, range đúng clustering column, kiểm soát timezone/precision, paging và hiệu năng phân tán**.
+**Conclusion:** `GreaterThan` and `LessThan` cleanly express single-sided comparisons in Spring Data Cassandra repositories; `Between` expresses a two-bound intent yet requires checking version support and endpoint boundaries. For time-window APIs, `@Query` explicitly stating `>= from AND < to` makes the contract clearer and easier to test. Even more important than syntax are **complete partition keys, ranges on valid clustering columns, timezone/precision control, paging, and distributed performance**.

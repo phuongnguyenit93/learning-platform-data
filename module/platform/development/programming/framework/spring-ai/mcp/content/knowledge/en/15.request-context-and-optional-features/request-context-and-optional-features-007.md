@@ -1,110 +1,110 @@
-# Elicitation để yêu cầu người dùng bổ sung dữ liệu có kiểm soát
+# Elicitation for Controlled User Input Requests
 
-## 1. Bài toán: tool cần thông tin mà người dùng chưa cung cấp
+## 1. Problem Statement: A Tool Needs Information the User Has Not Yet Provided
 
-Trong một hệ thống **Spring AI MCP**, trợ lý được xây dựng bằng `ChatClient` có thể nhận yêu cầu: “Hãy đổi khung giờ giao hàng của đơn A123”. MCP Server phụ trách vận chuyển cần biết **khung giờ mới** và có thể cần **ghi chú cho nhân viên giao hàng**. Tuy nhiên, câu hỏi của người dùng chưa có hai thông tin đó.
+In a **Spring AI MCP** system, an assistant built with `ChatClient` might receive a request: "Change the delivery window for order A123." The MCP Server handling shipping needs to know the **new delivery window** and possibly a **note for the delivery driver**. However, the user's message did not include those two details.
 
-Có nhiều cách giải quyết, nhưng hai cách sau dễ dẫn đến lỗi:
+There are several ways to handle this, and two common ones lead easily to bugs:
 
-- Mô hình tự đoán rằng người dùng muốn giao buổi sáng rồi gửi một `tools/call` có dữ liệu bịa.
-- MCP Server trả lỗi chung “thiếu tham số”, khiến ứng dụng chỉ hiển thị lỗi kỹ thuật dù hoàn toàn có thể hỏi người dùng một cách rõ ràng.
+- The model guesses that the user wants morning delivery and sends a `tools/call` with fabricated data.
+- The MCP Server returns a generic "missing parameter" error, causing the app to show a technical error even though it could have asked the user clearly.
 
-**MCP Elicitation** là một khả năng *tùy chọn* giúp MCP Server **yêu cầu MCP Client/host thu thập thông tin bổ sung từ người dùng** trong lúc xử lý một yêu cầu đang diễn ra. Host quyết định có hiển thị giao diện hỏi hay không; người dùng có quyền chấp nhận, từ chối hoặc hủy; kết quả được gửi về server theo hợp đồng giao thức.
+**MCP Elicitation** is an *optional* capability that lets an MCP Server **ask the MCP Client/host to collect additional information from the user** while an active request is being processed. The host decides whether to display a prompt UI; the user can accept, decline, or cancel; and the result is sent back to the server under the protocol contract.
 
-Ví dụ, server có thể yêu cầu người dùng chọn:
+For example, the server can ask the user to choose:
 
-- Khung giờ mong muốn: `AM` (sáng) hoặc `PM` (chiều).
-- Ghi chú giao hàng: văn bản tùy chọn, tối đa 200 ký tự.
+- Desired window: `AM` (morning) or `PM` (afternoon).
+- Delivery note: optional text, up to 200 characters.
 
-Sau khi nhận phản hồi hợp lệ, server có thể **tạo bản nháp thay đổi**. Việc thực sự đổi lịch giao hàng vẫn phải tuân thủ **xác thực, phân quyền, kiểm tra trạng thái đơn và xác nhận thực hiện** theo quy tắc nghiệp vụ. Elicitation không phải giấy phép để vượt qua những bước đó.
+After receiving a valid response, the server can **prepare a change draft**. Actually modifying the delivery schedule must still follow **authentication, authorization, order-status checks, and execution confirmation** per business rules. Elicitation is not a license to bypass those steps.
 
-Bài học nằm trong chương **Request context và tính năng MCP tùy chọn** của module **SPRING_AI_MCP**. Bạn sẽ hiểu Elicitation khác với câu hỏi do LLM tự đặt, cách thương lượng capability, vòng đời request, cách tích hợp ở MCP Server/Client và các trường hợp cần từ chối vì bảo mật hoặc thiếu hỗ trợ.
+This lesson belongs to the **Request Context and Optional MCP Features** chapter of the **SPRING_AI_MCP** module. You will learn how Elicitation differs from a question posed directly by an LLM, how capabilities are negotiated, the request lifecycle, how to integrate it across MCP Server/Client, and when to reject due to security or missing support.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao Elicitation là **yêu cầu từ server đến client trong ngữ cảnh một request đang xử lý**, không phải một lượt chat do LLM tự quyết định.
-2. Đọc được thông điệp `elicitation/create` và kết quả `accept`, `decline`, `cancel`.
-3. Thiết kế `requestedSchema` đủ chặt và biết rằng không phải mọi JSON Schema tùy ý đều được hỗ trợ.
-4. Xây giao diện MCP Host thu thập **ít dữ liệu cần thiết**, không bịa câu trả lời thay người dùng.
-5. Tách bản nháp nghiệp vụ, quyền thực thi và xác nhận giao dịch.
-6. Phân biệt lỗi UI, timeout, mất kết nối, sai schema và trường hợp client không hỗ trợ capability.
-7. Đề xuất kiểm thử Elicitation trong kiến trúc Spring AI MCP sử dụng STDIO hoặc Streamable HTTP.
+1. Explain why Elicitation is a **server-to-client request inside the context of an active request**, rather than a chat turn decided independently by an LLM.
+2. Read `elicitation/create` messages and `accept`, `decline`, and `cancel` outcomes.
+3. Design tight `requestedSchema` definitions and recognize that not every arbitrary JSON Schema construct is supported.
+4. Build an MCP Host UI that collects **the minimum necessary data** without fabricating answers for the user.
+5. Separate business drafts, execution permissions, and transaction confirmation.
+6. Distinguish UI errors, timeouts, disconnections, invalid schemas, and clients lacking the capability.
+7. Propose Elicitation tests in a Spring AI MCP architecture using STDIO or Streamable HTTP.
 
-## 2. Elicitation là gì và không phải là gì?
+## 2. What Is Elicitation and What Is It Not?
 
-### 2.1. Cơ chế request ngược từ MCP Server đến MCP Client
+### 2.1. Reverse Request Mechanism from MCP Server to MCP Client
 
-Ở luồng thông thường, MCP Client gọi MCP Server để sử dụng `tools/call`, `resources/read` hoặc `prompts/get`. Với Elicitation, **khi đang xử lý một yêu cầu phù hợp**, server có thể gửi thêm một request `elicitation/create` **theo chiều ngược lại**: server → client.
+In the normal flow, the MCP Client calls the MCP Server using `tools/call`, `resources/read`, or `prompts/get`. With Elicitation, **while processing an appropriate request**, the server can issue an additional `elicitation/create` request **in the reverse direction**: server → client.
 
-Client hoặc host đưa yêu cầu đó tới giao diện người dùng, ghi nhận lựa chọn rồi gửi response về server. Server mới tiếp tục công việc ban đầu.
+The client or host routes that request to the user interface, captures the choice, and sends a response back to the server. Only then does the server resume the original task.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant H as Spring AI Host / UI
     participant C as MCP Client
     participant S as MCP Server
     participant B as Delivery Service
-    U->>H: Đổi giờ giao đơn A123
+    U->>H: Change delivery window for order A123
     H->>C: tools/call(propose_delivery_change, A123)
     C->>S: MCP tools/call
-    S->>B: Kiểm tra đơn và quyền bước đầu
-    B-->>S: Thiếu khung giờ mới
+    S->>B: Initial order and permission checks
+    B-->>S: Missing new delivery window
     S->>C: elicitation/create (form, requestedSchema)
-    C->>H: Yêu cầu người dùng bổ sung dữ liệu
-    H->>U: Form chọn AM/PM và ghi chú
-    alt Người dùng chấp nhận
-        U-->>H: AM, ghi chú, Accept
+    C->>H: Ask user for additional data
+    H->>U: Form to pick AM/PM and note
+    alt User accepts
+        U-->>H: AM, note, Accept
         H-->>C: action=accept, content
         C-->>S: Elicitation response
-        S->>B: Validate lại và tạo bản nháp
-        B-->>S: Draft + trạng thái pending
-        S-->>C: Tool result: chỉ có bản nháp
+        S->>B: Revalidate and create draft
+        B-->>S: Draft + pending status
+        S-->>C: Tool result: draft only
         C-->>H: Tool result
-        H-->>U: Hiển thị bản nháp; cần xác nhận riêng để áp dụng
-    else Từ chối hoặc hủy
+        H-->>U: Display draft; separate confirmation needed to apply
+    else Decline or cancel
         U-->>H: Decline / Cancel
-        H-->>C: action=decline hoặc cancel
-        C-->>S: Elicitation response, không có dữ liệu
-        S-->>C: Tool result: không tạo thay đổi
-        C-->>H: Kết quả không tiếp tục
-        H-->>U: Thông báo không thực hiện thay đổi
+        H-->>C: action=decline or cancel
+        C-->>S: Elicitation response, no data
+        S-->>C: Tool result: no changes made
+        C-->>H: Non-continuation result
+        H-->>U: Inform that no change was applied
     end
 ```
 
-Sơ đồ thể hiện trách nhiệm mong muốn, **không khẳng định mọi SDK tự động dựng form**. Với Spring AI, cần kiểm tra phiên bản MCP Java SDK và extension point được hỗ trợ để lập trình server gửi request ngược và host xử lý nó.
+This diagram shows intended responsibilities—**it does not claim every SDK automatically builds forms**. With Spring AI, check your MCP Java SDK version and supported extension points to implement server-side reverse requests and host handling.
 
-### 2.2. Elicitation khác các cơ chế liên quan
+### 2.2. How Elicitation Differs from Related Mechanisms
 
-| Cơ chế | Bên khởi tạo | Đích nhận | Khi nào dùng |
+| Mechanism | Initiator | Target | When Used |
 |---|---|---|---|
-| Câu hỏi thông thường của `ChatClient` | LLM/host trong hội thoại | Người dùng | Mô hình cần làm rõ ý định trước khi chọn công cụ |
-| MCP `elicitation/create` | MCP Server trong request context | MCP Client/host, thường hiển thị cho người dùng | Tool đã bắt đầu xử lý, server xác định cần dữ liệu cụ thể |
-| MCP `completion/complete` | Client | Server | Gợi ý các giá trị tham số cho prompt/resource template khi được hỗ trợ |
-| MCP `prompts/get` | Client | Server | Lấy mẫu message đã điền tham số; không hỏi người dùng |
-| MCP `sampling/createMessage` | Server (khi được client hỗ trợ) | Client/host | Server xin host thực hiện một lượt lấy mẫu từ mô hình, không phải thu dữ liệu trực tiếp từ người dùng |
-| `tools/call` | Client | Server | Yêu cầu thực thi một tool có tên và arguments |
+| Ordinary `ChatClient` question | LLM/host in conversation | User | Model needs intent clarification before choosing a tool |
+| MCP `elicitation/create` | MCP Server inside request context | MCP Client/host, usually shown to user | Tool already started; server identifies specific needed data |
+| MCP `completion/complete` | Client | Server | Suggests parameter values for prompt/resource templates when supported |
+| MCP `prompts/get` | Client | Server | Retrieves parameterized message templates; does not ask the user |
+| MCP `sampling/createMessage` | Server (when supported by client) | Client/host | Server asks host for a model generation turn, not direct user input |
+| `tools/call` | Client | Server | Requests executing a named tool with arguments |
 
-**Một câu hỏi của LLM không tự biến thành `elicitation/create`.** Elicitation có request/response, schema và các giá trị hành động rõ ràng do MCP định nghĩa. Ngược lại, một host không bắt buộc phải dùng Elicitation nếu nghiệp vụ chỉ cần hỏi người dùng ở UI trước khi gọi tool.
+**An LLM question does not automatically become `elicitation/create`.** Elicitation has a request/response contract, schema, and explicit action values defined by MCP. Conversely, a host is not forced to use Elicitation if the workflow simply collects user input in the UI before calling a tool.
 
-### 2.3. Tại sao phải gắn vào request context?
+### 2.3. Why Must It Be Bound to Request Context?
 
-Elicitation là cơ chế để một server đang phục vụ một yêu cầu **bổ sung dữ liệu cần thiết cho chính yêu cầu đó**. Nó không phải một kênh để server tự ý hiện pop-up bất cứ lúc nào hoặc liên tục xin thông tin cá nhân không liên quan.
+Elicitation is a mechanism for a server handling a request to **gather data needed specifically for that request**. It is not a channel for a server to pop up dialogs arbitrarily at any time or repeatedly ask for unrelated personal data.
 
-Theo mô hình request context của MCP, các request server → client như Elicitation phải được xử lý trong phạm vi hợp lệ của một request do client khởi tạo. Điều kiện cụ thể và kiểu message được hỗ trợ phụ thuộc phiên bản giao thức/transport. Khi request gốc đã kết thúc hoặc bị hủy, không được dùng kết quả form cũ để tự kích hoạt thao tác mới.
+Under MCP's request-context model, server → client requests such as Elicitation must be handled within the valid scope of a client-initiated request. Specific conditions and supported message shapes depend on the protocol/transport version. Once the parent request finishes or is cancelled, old form responses must never trigger new operations.
 
-Ví dụ: nếu người dùng đang yêu cầu **đọc tài liệu chính sách**, một server đột nhiên đòi họ nhập địa chỉ nhận hàng là dấu hiệu bất thường. Host nên từ chối vì không liên quan mục đích gốc, ngay cả khi request có cấu trúc JSON hợp lệ.
+Example: if a user asked to **read a policy document**, a server suddenly demanding their shipping address is abnormal. The host should reject it as unrelated to the original intent, even if the JSON structure is valid.
 
-## 3. Thương lượng capability: không có hỗ trợ thì không được giả định
+## 3. Capability Negotiation: Never Assume Support Without Negotiation
 
-### 3.1. Client công bố khả năng Elicitation
+### 3.1. Client Advertises Elicitation Capability
 
-Trong bước `initialize`, hai đầu trao đổi protocol version và capabilities. MCP Server chỉ nên gửi Elicitation khi client đã công bố khả năng tương ứng và đường thực thi cho phép xử lý request đó.
+During `initialize`, both ends exchange protocol versions and capabilities. An MCP Server should send Elicitation only when the client advertised the corresponding capability and the execution path permits handling it.
 
-Một ví dụ phần `params` của `initialize` ở biến thể giao thức có `elicitation` capability:
+Example `params` in `initialize` for a protocol variant supporting the `elicitation` capability:
 
 ```json
 {
@@ -119,34 +119,34 @@ Một ví dụ phần `params` của `initialize` ở biến thể giao thức c
 }
 ```
 
-Đây là **ví dụ cấu trúc capability**, không phải bảo đảm rằng một bản Spring AI MCP Client starter mặc định công bố `elicitation`. Với các phiên bản MCP mới hơn, capability có thể phân biệt các hình thức giao diện như **form** và **URL-based elicitation**. Hãy dùng định dạng của phiên bản protocol/SDK được thương lượng thay vì tự gửi một trường không được hỗ trợ.
+This is an **illustrative capability structure**, not a guarantee that a Spring AI MCP Client starter advertises `elicitation` by default. In newer MCP versions, the capability may distinguish interaction modes such as **form** and **URL-based elicitation**. Use the format of the negotiated protocol/SDK version instead of sending unsupported fields.
 
-Một client **không có UI** (ví dụ chương trình chạy nền, batch job hoặc tác vụ CI) có thể không thể thu dữ liệu tương tác. Nó phải **không công bố** tính năng chưa triển khai, hoặc có handler từ chối an toàn theo phiên bản SDK. Không được mặc định LLM sẽ thay người dùng điền form.
+A client **without a UI** (such as a background worker, batch job, or CI task) may be unable to collect interactive input. It must **omit advertising** unimplemented features, or provide a handler that safely declines per SDK version. Never let an LLM fill out the form on the user's behalf.
 
-### 3.2. Bảng quyết định hỗ trợ
+### 3.2. Support Decision Table
 
-| Trạng thái | Server nên làm gì? | Host nên làm gì? |
+| State | What Should the Server Do? | What Should the Host Do? |
 |---|---|---|
-| Client công bố Elicitation phù hợp, UI sẵn sàng | Có thể gửi request trong ngữ cảnh hợp lệ | Hiển thị dữ liệu được yêu cầu và cho người dùng quyết định |
-| Client không công bố Elicitation | Không tự gọi `elicitation/create` | Không giả kết quả chấp nhận |
-| Client có capability nhưng UI tạm không sử dụng được | Xử lý lỗi/hủy và đưa ra fallback hợp lý | Thông báo không thể hoàn tất bước hỏi |
-| User chủ động từ chối | Không tiếp tục thực thi nhánh phụ thuộc dữ liệu | Gửi `decline`, không gửi trường form giả |
-| Request gốc đã timeout/hủy | Không dùng phản hồi muộn để thực hiện tác vụ mới | Đóng form và vô hiệu hóa submission cũ |
-| Schema không được client hỗ trợ | Thu hẹp schema, dùng UX khác hoặc trả kết quả thiếu tham số | Từ chối hiển thị form không bảo đảm tính an toàn |
+| Client advertises matching Elicitation, UI ready | May send request inside valid context | Render requested fields and let user decide |
+| Client omits Elicitation | Do not call `elicitation/create` | Never fabricate acceptance |
+| Client has capability but UI temporarily unavailable | Handle error/cancel and offer sensible fallback | Report inability to complete prompt |
+| User actively declines | Do not proceed with data-dependent branch | Send `decline`; send no fake form fields |
+| Parent request timed out/cancelled | Never use late replies for new actions | Close form and invalidate stale submission |
+| Schema unsupported by client | Narrow schema, use another UX, or return missing-parameter result | Refuse to render unsafe/unsupported form |
 
-### 3.3. Biến thể form và URL
+### 3.3. Form Mode and URL Mode
 
-**Form mode:** host hiển thị các trường dữ liệu có kiểu theo `requestedSchema`. Đây là hình thức chủ đạo cho bài tập: chọn khung giờ, bổ sung ghi chú, v.v.
+**Form mode:** the host renders typed input fields per `requestedSchema`. This is the primary mode for our exercise: picking a delivery window, adding notes, etc.
 
-**URL mode:** một số phiên bản MCP hỗ trợ chuyển người dùng tới URL do server cung cấp theo quy trình được kiểm soát. Cơ chế này có yêu cầu an toàn khác: xác minh đích đến, tránh phishing, kiểm soát redirect, chỉ dùng ở phiên bản client/server thực sự hỗ trợ. Không suy ra rằng URL mode là phần bắt buộc hoặc rằng mọi bản Spring AI đều triển khai sẵn. Không thu thập mật khẩu, token, mã OTP hay dữ liệu thanh toán bằng form thông thường chỉ vì server yêu cầu.
+**URL mode:** some MCP versions support directing the user to a server-provided URL through a controlled flow. This mode carries distinct security requirements: validating destinations, preventing phishing, controlling redirects, and enabling only on versions where both client and server genuinely support it. Never assume URL mode is mandatory or built into every Spring AI release. Never collect passwords, tokens, OTP codes, or payment details via an ordinary form simply because a server asks.
 
-Không nên tráo đổi form/URL bằng cách tự thêm `url` vào thông điệp `requestedSchema` không hợp lệ. Chỉ dùng request shape mà giao thức đã thương lượng định nghĩa.
+Do not mix form and URL modes by injecting an invalid `url` field into `requestedSchema`. Use only the request shapes defined by the negotiated protocol.
 
-## 4. Thông điệp `elicitation/create` và vòng đời phản hồi
+## 4. `elicitation/create` Message and Response Lifecycle
 
-### 4.1. Request do MCP Server gửi
+### 4.1. Request Sent by the MCP Server
 
-Trong luồng đang xử lý `tools/call`, MCP Server cần hỏi khung giờ giao hàng. Ví dụ một JSON-RPC request theo hình thức **form-based elicitation**:
+While processing `tools/call`, the MCP Server needs to ask for the delivery window. Example JSON-RPC request using **form-based elicitation**:
 
 ```json
 {
@@ -154,20 +154,20 @@ Trong luồng đang xử lý `tools/call`, MCP Server cần hỏi khung giờ gi
   "id": 201,
   "method": "elicitation/create",
   "params": {
-    "message": "Chọn khung giờ giao hàng mới cho đơn A123. Không thay đổi đơn cho tới khi bạn xác nhận bước áp dụng.",
+    "message": "Choose a new delivery window for order A123. No order changes will be made until you confirm the apply step.",
     "requestedSchema": {
       "type": "object",
       "properties": {
         "deliveryWindow": {
           "type": "string",
-          "title": "Khung giờ giao",
-          "description": "Chọn AM (buổi sáng) hoặc PM (buổi chiều)",
+          "title": "Delivery Window",
+          "description": "Select AM (morning) or PM (afternoon)",
           "enum": ["AM", "PM"]
         },
         "deliveryNote": {
           "type": "string",
-          "title": "Ghi chú cho nhân viên giao",
-          "description": "Không ghi mật khẩu, mã OTP hoặc thông tin thẻ",
+          "title": "Note for delivery driver",
+          "description": "Do not enter passwords, OTP codes, or card details",
           "maxLength": 200
         }
       },
@@ -177,34 +177,34 @@ Trong luồng đang xử lý `tools/call`, MCP Server cần hỏi khung giờ gi
 }
 ```
 
-Lưu ý:
+Notes:
 
-- Request **đi từ server tới client**, khác chiều với `tools/call`.
-- `id: 201` là JSON-RPC ID cho request Elicitation, **không phải** ID request `tools/call` ban đầu, và không phải mã đơn hàng.
-- `message` nên nói rõ **mục đích**, **thông tin cần điền**, **điều gì sẽ xảy ra sau khi chấp nhận**.
-- `requestedSchema` mô tả dữ liệu form; server không nên dựa vào mô hình để diễn giải một chuỗi mơ hồ thay vì dùng schema.
-- Một số phiên bản mới yêu cầu cấu trúc bổ sung, chẳng hạn `mode`; ví dụ này sử dụng dạng form truyền thống, phải đối chiếu SDK/version trước khi triển khai.
-- `title`/`description` giúp UI thân thiện, nhưng host vẫn phải kiểm tra ranh giới tin cậy của server.
+- The request **travels server → client**, the opposite direction from `tools/call`.
+- `id: 201` is the JSON-RPC ID for this Elicitation request—**not** the original `tools/call` request ID, and not an order ID.
+- `message` should clearly state the **purpose**, **needed information**, and **what happens upon acceptance**.
+- `requestedSchema` describes the form data; the server should not rely on a model to interpret free-form strings instead of enforcing schema.
+- Some newer versions require extra structure such as `mode`; this example uses the classic form shape—check your SDK/version before implementing.
+- `title`/`description` make the UI friendlier, yet the host must still enforce server trust boundaries.
 
-### 4.2. Giới hạn của `requestedSchema`
+### 4.2. Limits of `requestedSchema`
 
-Ở các biến thể **form** của MCP Elicitation, schema là một **tập con có giới hạn của JSON Schema**, tập trung vào những trường đơn giản mà UI có thể hiển thị và người dùng có thể kiểm tra. Không tự giả định schema hỗ trợ toàn bộ JSON Schema như `$ref`, `oneOf`, các object sâu nhiều tầng, mảng tùy ý hoặc validation tùy biến.
+In **form** variants of MCP Elicitation, schemas are a **restricted subset of JSON Schema**, focused on simple fields that UIs can render and users can verify. Never assume full JSON Schema support such as `$ref`, `oneOf`, deeply nested objects, arbitrary arrays, or custom validations.
 
-Các kiểu thường dùng khi phiên bản hỗ trợ:
+Commonly used types when supported by the version:
 
-| Trường | Kiểu minh họa | Ý nghĩa |
+| Field | Illustrative Type | Meaning |
 |---|---|---|
-| `deliveryWindow` | `string` với `enum` | Chọn một trong các khung giờ hợp lệ |
-| `deliveryNote` | `string` với giới hạn độ dài | Văn bản bổ sung |
-| `allowContact` | `boolean` | Cho phép liên lạc khi giao hàng theo quy tắc nghiệp vụ |
-| `quantity` | `integer` với giới hạn | Số lượng hợp lệ khi phù hợp mục đích |
-| `rating` | `number` với giới hạn | Giá trị số theo schema được hỗ trợ |
+| `deliveryWindow` | `string` with `enum` | Pick one valid window |
+| `deliveryNote` | `string` with length limit | Supplemental text |
+| `allowContact` | `boolean` | Allow delivery contact per business rules |
+| `quantity` | `integer` with bounds | Valid quantity when appropriate |
+| `rating` | `number` with bounds | Numeric value per supported schema |
 
-Thêm trường mới vào `required` có thể ảnh hưởng client cũ. Nếu trường không có trong `required`, đừng coi đó là `null` hợp lệ hoặc tự cho rằng SDK sẽ tự thêm giá trị mặc định. Server phải kiểm tra **thuộc tính có mặt/không có mặt**, **kiểu**, **tập giá trị** và **quy tắc nghiệp vụ** một cách độc lập.
+Adding new fields to `required` can break older clients. When a field is not in `required`, do not treat `null` as valid or assume the SDK inserts defaults. The server must independently check **presence/absence**, **types**, **allowed values**, and **business rules**.
 
-### 4.3. Khi người dùng chấp nhận
+### 4.3. When the User Accepts
 
-MCP Client có thể phản hồi request `id: 201` như sau:
+The MCP Client can respond to request `id: 201` as follows:
 
 ```json
 {
@@ -214,19 +214,19 @@ MCP Client có thể phản hồi request `id: 201` như sau:
     "action": "accept",
     "content": {
       "deliveryWindow": "PM",
-      "deliveryNote": "Gọi trước khi giao"
+      "deliveryNote": "Call before delivery"
     }
   }
 }
 ```
 
-`action: accept` có nghĩa người dùng đã **chấp nhận gửi dữ liệu đã nhập**, không mặc định là đã phê duyệt giao dịch cuối cùng. Nếu workflow của bạn là đặt mua hàng, hoàn tiền, chuyển tiền hay xóa tài nguyên, vẫn phải có **bước kiểm tra/phê duyệt giao dịch riêng** theo rủi ro nghiệp vụ.
+`action: accept` means the user **agreed to submit the entered data**—not necessarily that they approved the final transaction. If your workflow places orders, issues refunds, transfers funds, or deletes resources, you still need a **dedicated transaction verification/approval step** commensurate with business risk.
 
-Server cần validate lại `content`. Dữ liệu từ UI có thể bị sửa ngoài ý muốn, đến từ client không tin cậy hoặc đã lỗi thời do bản ghi thay đổi sau khi form được mở.
+The server must revalidate `content`. UI data could be modified unexpectedly, originate from an untrusted client, or become stale because the underlying record changed after the form opened.
 
-### 4.4. Khi người dùng từ chối hoặc hủy
+### 4.4. When the User Declines or Cancels
 
-Từ chối một yêu cầu thu thập dữ liệu:
+Declining a data collection request:
 
 ```json
 {
@@ -238,7 +238,7 @@ Từ chối một yêu cầu thu thập dữ liệu:
 }
 ```
 
-Hủy một luồng tương tác đang diễn ra:
+Cancelling an active interaction:
 
 ```json
 {
@@ -250,150 +250,150 @@ Hủy một luồng tương tác đang diễn ra:
 }
 ```
 
-Trong thực tế UX, có thể phân biệt:
+In UX practice, these can be distinguished as:
 
-- **Decline:** người dùng đã xem yêu cầu nhưng **không muốn cung cấp dữ liệu**.
-- **Cancel:** người dùng **dừng thao tác** hoặc phiên tương tác không tiếp tục.
+- **Decline:** the user saw the request and **chose not to provide the data**.
+- **Cancel:** the user **aborted the operation** or the interaction did not continue.
 
-Phải tuân theo ngữ nghĩa thực tế mà phiên bản MCP SDK/host triển khai. Điểm quan trọng nhất: **không có dữ liệu hợp lệ để tiếp tục thao tác phụ thuộc các trường vừa yêu cầu**. Server không nên thay `decline` hoặc `cancel` bằng một giá trị “PM” tự đoán.
+Follow the exact semantics implemented by your MCP SDK/host version. Crucially: **no valid data exists to continue operations depending on the requested fields**. The server must never replace `decline` or `cancel` with a guessed `"PM"` value.
 
-### 4.5. Một lần hỏi không phải một quyền truy cập vĩnh viễn
+### 4.5. One Prompt Is Not Permanent Access
 
-Kết quả Elicitation gắn với **lời gọi đang xử lý**. Không lưu `accept` như quyền được tự động thay lịch giao hàng cho mọi đơn khác. Nếu lưu dữ liệu để khôi phục phiên, phải có danh tính chủ sở hữu, mục đích, thời hạn, phạm vi quyền, cơ chế xóa và bảo vệ thông tin cá nhân theo chính sách hệ thống.
+An Elicitation outcome is scoped to the **in-flight call**. Never cache `accept` as blanket permission to reschedule all other orders automatically. If data is stored for session recovery, track owner identity, purpose, expiration, permission scope, deletion mechanisms, and privacy controls per system policy.
 
-## 5. Yêu cầu giao diện người dùng: chỉ hỏi điều thật sự cần
+## 5. UI Requirements: Ask Only What Is Truly Needed
 
-### 5.1. Thông báo rõ mục đích và phạm vi
+### 5.1. Clearly Communicate Purpose and Scope
 
-Host có thể hiển thị form theo cấu trúc:
+The host can render a form structured like:
 
 ```text
-YÊU CẦU BỔ SUNG THÔNG TIN
-Nguồn: MCP Server vận chuyển được ứng dụng xác minh
-Đơn hàng: A123
-Mục đích: chuẩn bị đề xuất đổi khung giờ giao
+ADDITIONAL INFORMATION REQUESTED
+Source: Application-verified shipping MCP Server
+Order: A123
+Purpose: Prepare a delivery window change proposal
 
-Khung giờ mới (bắt buộc)
-[ ] Buổi sáng (AM)
-[ ] Buổi chiều (PM)
+New delivery window (required)
+[ ] Morning (AM)
+[ ] Afternoon (PM)
 
-Ghi chú (tùy chọn, tối đa 200 ký tự)
+Note (optional, max 200 characters)
 [________________________________________]
 
-[Chấp nhận gửi thông tin] [Từ chối] [Hủy]
-Thông tin này chỉ dùng để chuẩn bị đề xuất; chưa thay đổi lịch giao.
+[Accept and Submit] [Decline] [Cancel]
+This info only prepares a proposal; the schedule is not changed yet.
 ```
 
-Đây là **mẫu UX**, không phải UI được Spring AI tự tạo sẵn. Tên server trong UI cần gắn với **kết nối đã xác minh**, không chỉ dùng chuỗi `serverInfo.name` tự khai báo. Nếu request thuộc server không được cấp quyền thu thập thông tin, host phải có chính sách chặn hoặc yêu cầu người dùng kiểm tra trước khi hiển thị.
+This is a **UX template**, not a UI built automatically by Spring AI. The server name in the UI should reflect the **verified connection**, not just a self-declared `serverInfo.name` string. If a request arrives from a server not authorized to collect info, the host must block it or warn the user before displaying anything.
 
-### 5.2. Gợi ý thực hành thu thập tối thiểu
+### 5.2. Minimal Data Collection Best Practices
 
-1. Chỉ hỏi những trường đang thiếu để hoàn thành **mục đích gốc**.
-2. Không yêu cầu lặp lại dữ liệu đã có trong request context và đã được xác minh.
-3. Giới hạn số trường, độ dài, kiểu, tập giá trị và thời gian chờ.
-4. Ghi rõ trường bắt buộc/tùy chọn, tác động của việc chấp nhận.
-5. Cho phép người dùng từ chối/hủy mà không bị coi là lỗi cá nhân.
-6. Không giấu sự kiện request đến từ MCP Server bên ngoài.
-7. Không tự hoàn thành form bằng dữ liệu “dự đoán” của LLM.
-8. Không ghi toàn bộ nội dung nhập nhạy cảm vào log hoặc trace.
-9. Đặt giới hạn tần suất để server không spam yêu cầu.
-10. Nếu người dùng đang dùng giao diện không tương tác, dùng fallback an toàn.
+1. Ask only for missing fields needed to fulfill the **original purpose**.
+2. Do not re-ask for data already present and verified in request context.
+3. Bound field count, length, types, allowed values, and wait time.
+4. Clearly mark required/optional fields and the impact of accepting.
+5. Let users decline/cancel without treating it as a user error.
+6. Never disguise the fact that the request originated from an external MCP Server.
+7. Never auto-fill the form with LLM-"predicted" values.
+8. Never log sensitive user inputs verbatim into general logs or traces.
+9. Rate-limit prompts so servers cannot spam the user.
+10. If the user is on a non-interactive interface, take a safe fallback.
 
-### 5.3. Phân biệt dữ liệu cần bổ sung với sự đồng ý thực thi
+### 5.3. Distinguishing Supplemental Input from Execution Consent
 
-Đối với đề nghị đổi lịch, người dùng chọn `PM` rồi nhấn Accept có thể chỉ đồng ý **cung cấp khung giờ mới**. Giao dịch thực sự nên đi theo flow:
+For a reschedule request, picking `PM` and clicking Accept may only signify consent to **provide the new window**. The actual transaction should follow:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu đổi lịch giao] --> B{Thiếu thông tin?}
-    B -->|Có| C[elicitation/create]
-    B -->|Không| F[Validate + lập bản nháp]
+    A[Delivery reschedule request] --> B{Missing info?}
+    B -->|Yes| C[elicitation/create]
+    B -->|No| F[Validate + create draft]
     C --> D{action?}
-    D -->|accept| E[Validate content lại ở server]
-    D -->|decline/cancel| X[Kết thúc an toàn, không ghi dữ liệu]
+    D -->|accept| E[Revalidate content on server]
+    D -->|decline/cancel| X[End safely, write no data]
     E --> F
-    F --> G[Trả bản nháp và tác động dự kiến]
-    G --> H{Người dùng xác nhận áp dụng?}
-    H -->|Không| X
-    H -->|Có| I[Auth + ACL + kiểm tra trạng thái + idempotency]
-    I --> J{Hợp lệ?}
-    J -->|Có| K[Áp dụng thay đổi và trả kết quả xác minh]
-    J -->|Không| L[Không thay đổi, trả lý do phù hợp]
+    F --> G[Return draft and expected impact]
+    G --> H{User confirms applying change?}
+    H -->|No| X
+    H -->|Yes| I[Auth + ACL + state check + idempotency]
+    I --> J{Valid?}
+    J -->|Yes| K[Apply change and return verified result]
+    J -->|No| L[No change, return appropriate reason]
 ```
 
-Với thao tác chỉ đọc hoặc gợi ý không có tác dụng phụ, có thể không cần bước phê duyệt giao dịch cuối. Nhưng với thao tác nhạy cảm, **Elicitation acceptance không thay thế explicit action approval**.
+For read-only actions or side-effect-free suggestions, a final transaction confirmation step may not be needed. For sensitive operations, however, **Elicitation acceptance never substitutes for explicit action approval**.
 
-## 6. Tích hợp vào request context và vòng đời của MCP
+## 6. Integrating into Request Context and the MCP Lifecycle
 
-### 6.1. Ghép đúng Elicitation với tool call ban đầu
+### 6.1. Binding Elicitation to the Original Tool Call
 
-Trong một hệ thống nhiều người dùng, hai người có thể đồng thời đổi lịch cho hai đơn. Không được dùng một biến toàn cục `lastElicitationResponse` để ghép form với request. Server/host phải giữ ít nhất:
+In a multi-user system, two users can simultaneously reschedule two different orders. Never use a global variable `lastElicitationResponse` to match forms to requests. Server/host must retain at least:
 
-| Dữ kiện nội bộ | Vai trò |
+| Internal Record | Role |
 |---|---|
-| `requestId` / correlation ID | Ghép request gốc và bước Elicitation |
-| `elicitationRequestId` | Ghép response server→client với đúng JSON-RPC request |
-| Actor/tenant đã xác thực | Áp quyền đúng người dùng |
-| MCP connection/session | Tránh lấy phản hồi của server/phiên khác |
-| `orderId` và mục đích nghiệp vụ | Không dùng lại form cho một đối tượng khác |
-| Deadline/cancellation token | Không xử lý phản hồi muộn sau khi yêu cầu kết thúc |
-| Trạng thái nghiệp vụ trước khi hỏi | Phát hiện thay đổi giữa lúc mở form và lúc accept |
+| `requestId` / correlation ID | Links original request and Elicitation step |
+| `elicitationRequestId` | Matches server→client response to the exact JSON-RPC request |
+| Authenticated actor/tenant | Enforces permissions for the right user |
+| MCP connection/session | Prevents reading responses from another server/session |
+| `orderId` and business purpose | Prevents reusing a form for another object |
+| Deadline/cancellation token | Rejects late replies after the request ends |
+| Business state before prompting | Detects changes made between opening the form and accepting |
 
-**Quan hệ giữa request gốc và Elicitation phải được duy trì trong bối cảnh xử lý thực tế của SDK.** Không cố suy ra bối cảnh từ một ID do LLM viết trong arguments.
+**The link between parent request and Elicitation must live inside the SDK's real execution context.** Never try to infer context from an ID written by the LLM inside arguments.
 
-### 6.2. Ví dụ state machine
+### 6.2. State Machine Example
 
 ```mermaid
 stateDiagram-v2
-    [*] --> STARTED: Nhận tools/call
-    STARTED --> CHECKING: Xác thực và kiểm tra trạng thái
-    CHECKING --> READY: Đã có đủ input
-    CHECKING --> WAITING: Client hỗ trợ elicitation, thiếu input
-    CHECKING --> UNSUPPORTED: Client không hỗ trợ
+    [*] --> STARTED: Receive tools/call
+    STARTED --> CHECKING: Authenticate and check state
+    CHECKING --> READY: All inputs present
+    CHECKING --> WAITING: Client supports elicitation, input missing
+    CHECKING --> UNSUPPORTED: Client lacks support
     WAITING --> VALIDATING: action=accept
     WAITING --> ABORTED: action=decline/cancel
-    WAITING --> ABORTED: Timeout / request gốc hủy
-    VALIDATING --> READY: Input và quyền vẫn hợp lệ
-    VALIDATING --> REJECTED: Input sai / stale / trái quyền
-    READY --> DRAFTED: Tạo bản nháp, chưa commit
+    WAITING --> ABORTED: Timeout / parent request cancelled
+    VALIDATING --> READY: Input and permissions still valid
+    VALIDATING --> REJECTED: Invalid / stale / unauthorized input
+    READY --> DRAFTED: Draft created, not committed
     DRAFTED --> [*]
     UNSUPPORTED --> [*]
     ABORTED --> [*]
     REJECTED --> [*]
 ```
 
-MCP Elicitation không bắt buộc server phải giữ một transaction database mở trong suốt thời gian chờ người dùng. **Không giữ khóa bản ghi hoặc kết nối DB vô hạn trong lúc form đang mở.** Nên đọc và kiểm tra trạng thái lúc bắt đầu; khi có phản hồi, kiểm tra lại bằng một transaction mới hoặc optimistic version check.
+MCP Elicitation does not require the server to hold a database transaction open while waiting for the user. **Never hold row locks or DB connections indefinitely while a form is open.** Read and verify state at the start; when a reply arrives, recheck inside a fresh transaction or via optimistic version checks.
 
-### 6.3. Khác biệt transport STDIO và Streamable HTTP
+### 6.3. Differences Between STDIO and Streamable HTTP Transports
 
-| Khía cạnh | STDIO | Streamable HTTP |
+| Aspect | STDIO | Streamable HTTP |
 |---|---|---|
-| Kênh giao thức | stdin/stdout giữa host và tiến trình con | HTTP POST có thể dùng JSON hoặc SSE |
-| Request server→client | Gửi trong ngữ cảnh giao thức/SDK hỗ trợ | Có thể được truyền trong luồng phản hồi phù hợp với request gốc |
-| User interaction | Host chạy process vẫn phải cung cấp UI/handler | Host HTTP cũng cần UI/handler; HTTP không tự sinh form |
-| Tình huống ngắt | Process chết, stdin/out đóng, host hủy request | Socket timeout, proxy/stream đóng, session hết hạn |
-| Lưu context | Ghép với request và vòng đời process | Ghép với request/session đã xác thực; không dùng session ID làm quyền |
-| Log | Không viết log thường lên stdout | Không để log lộ nội dung form/token |
+| Protocol channel | `stdin`/`stdout` between host and child process | HTTP POST using JSON or SSE |
+| Server→client request | Sent within protocol/SDK-supported context | May travel on response stream tied to parent request |
+| User interaction | Process-launching host must still supply UI/handler | HTTP host also needs UI/handler; HTTP does not generate forms |
+| Disconnections | Process dies, `stdin`/`stdout` closes, host cancels | Socket timeout, proxy/stream closes, session expires |
+| Context tracking | Tied to request and process lifecycle | Tied to authenticated request/session; session ID is not permission |
+| Logging | Never write normal logs to `stdout` | Never leak form contents/tokens in logs |
 
-Với Streamable HTTP, server không nên dựa vào khả năng **gửi unsolicited request bất cứ lúc nào**; Elicitation cần gắn với request context theo quy tắc phiên bản MCP đã thương lượng. Proxy, SSE và timeout có thể ảnh hưởng cách chờ phản hồi; cần kiểm thử end-to-end trên transport thực tế.
+Over Streamable HTTP, a server should not rely on **sending unsolicited requests anytime**; Elicitation must be bound to request context per negotiated MCP version rules. Proxies, SSE, and timeouts can affect waiting for replies; test end-to-end over the real transport.
 
-### 6.4. Request cancellation và timeout
+### 6.4. Request Cancellation and Timeouts
 
-Nếu người dùng đóng form, rời trang hoặc request gốc hết deadline:
+If the user closes the form, navigates away, or the parent request exceeds its deadline:
 
-1. Host xác định UI không còn thuộc một request hoạt động.
-2. Gửi trạng thái hủy hoặc kết thúc theo API mà SDK hỗ trợ, nếu vẫn còn kết nối.
-3. Server giải phóng tài nguyên đang chờ, không thực thi sau cancellation.
-4. Phản hồi đến muộn phải bị bỏ hoặc trả lỗi phù hợp, không tạo thao tác mới.
-5. Nếu có bản nháp tạm được lưu, áp chính sách hết hạn và dọn dẹp.
+1. Host detects the UI no longer belongs to an active request.
+2. Sends cancellation or termination status via SDK-supported APIs if still connected.
+3. Server releases waiting resources and executes nothing after cancellation.
+4. Late responses must be discarded or return an error, triggering no new actions.
+5. If temporary drafts were stored, apply expiration and cleanup policies.
 
-Không tự diễn giải timeout thành `accept`, cũng không mặc định mọi callback SDK hoàn thành đúng ngay khi socket đóng; luôn có logic an toàn ở backend.
+Never interpret a timeout as `accept`, and never assume every SDK callback finishes cleanly when a socket drops; always implement backend safety guards.
 
-## 7. Ví dụ Spring Boot: lớp nghiệp vụ tách khỏi Elicitation
+## 7. Spring Boot Example: Decoupling Business Logic from Elicitation
 
-### 7.1. Mô hình dữ liệu
+### 7.1. Data Model
 
-Giả sử server quản lý một dịch vụ đề xuất lịch giao. Bước Elicitation chỉ thu dữ liệu; Spring service chịu trách nhiệm validate, kiểm tra quyền và tạo bản nháp.
+Suppose the server manages a delivery-schedule proposal service. Elicitation only gathers input; the Spring service handles validation, permission checks, and draft creation.
 
 ```java
 package dev.example.delivery;
@@ -414,9 +414,9 @@ public enum DeliveryWindow {
 }
 ```
 
-Trong ví dụ học tập, `outcome` có thể là `DRAFT_READY` hoặc lỗi được xử lý trước đó. Với sản phẩm thực tế nên dùng enum hoặc record rõ ràng hơn cùng số phiên bản/expiry của bản nháp.
+In this learning example, `outcome` might be `DRAFT_READY` or an earlier error. In production, use a clearer enum or record along with draft version/expiration.
 
-### 7.2. Service validate lại sau khi nhận input
+### 7.2. Service Revalidating After Receiving Input
 
 ```java
 package dev.example.delivery;
@@ -434,14 +434,14 @@ public class DeliveryDraftService {
             String orderId, String rawWindow, String rawNote) {
 
         if (orderId == null || !orderId.matches("A[0-9]{3}")) {
-            throw new IllegalArgumentException("orderId không hợp lệ");
+            throw new IllegalArgumentException("Invalid orderId");
         }
 
-        // Production: actor/tenant phải được xác thực từ request context
-        // tin cậy, và quyền trên orderId phải được kiểm tra ở backend.
+        // Production: actor/tenant must be authenticated from trusted
+        // request context, and permission on orderId checked in backend.
         if (!allowedOrders.contains(orderId)) {
             throw new IllegalArgumentException(
-                    "Không thể tạo đề xuất cho đơn được yêu cầu");
+                    "Cannot prepare a proposal for the requested order");
         }
 
         DeliveryWindow window;
@@ -449,16 +449,16 @@ public class DeliveryDraftService {
             window = DeliveryWindow.valueOf(rawWindow);
         } catch (IllegalArgumentException | NullPointerException ex) {
             throw new IllegalArgumentException(
-                    "deliveryWindow phải là AM hoặc PM", ex);
+                    "deliveryWindow must be AM or PM", ex);
         }
 
         String note = rawNote == null ? "" : rawNote.strip();
         if (note.length() > 200) {
             throw new IllegalArgumentException(
-                    "deliveryNote không được vượt 200 ký tự");
+                    "deliveryNote must not exceed 200 characters");
         }
 
-        // Không gọi repository.save() hoặc API chuyển lịch ở bước này.
+        // Do not call repository.save() or reschedule APIs at this step.
         return new DeliveryDraft(
                 orderId,
                 window.name(),
@@ -468,13 +468,13 @@ public class DeliveryDraftService {
 }
 ```
 
-Service **không tự gọi Elicitation**. Nó giả định đã nhận được dữ liệu từ một luồng do MCP Server xử lý và đã được cấp quyền. `allowedOrders` chỉ là dữ liệu demo, không phải cơ chế auth production. Với dữ liệu thực phải kiểm tra quyền actor/tenant, trạng thái đơn và quyền thay đổi lịch.
+The service **never calls Elicitation itself**. It assumes it received input from an MCP Server-handled, authorized flow. `allowedOrders` is purely demo data, not production authentication. With real data, verify actor/tenant permissions, order state, and reschedule eligibility.
 
-Ở đoạn code này, `rawWindow` được Java parse bằng enum; dù client đã gửi `"AM"` hợp lệ theo schema, server vẫn validate lại để chống sửa dữ liệu ngoài UI. Ghi chú không được coi là mệnh lệnh thực thi: nó là dữ liệu văn bản cần áp quy tắc lưu trữ, hiển thị và bảo vệ riêng.
+Here, Java parses `rawWindow` via an enum; even if the client already sent schema-valid `"AM"`, the server revalidates to protect against out-of-UI tampering. Notes must never be treated as executable commands: they are text data requiring dedicated storage, display, and escaping rules.
 
-### 7.3. Pseudocode lớp MCP handler: chỗ nào gọi Elicitation?
+### 7.3. MCP Handler Pseudocode: Where Is Elicitation Called?
 
-Để tránh đưa ra chữ ký Java không chắc có ở mọi bản Spring AI/MCP Java SDK, luồng dưới đây là **pseudocode**, thể hiện nơi cần integration của server với **request context**:
+To avoid showing Java signatures not guaranteed across every Spring AI/MCP Java SDK release, the flow below is **pseudocode** illustrating where the server integrates with **request context**:
 
 ```text
 handle tools/call("propose_delivery_change", arguments, requestContext):
@@ -489,23 +489,23 @@ handle tools/call("propose_delivery_change", arguments, requestContext):
         if not requestContext.clientCapabilities.supportsElicitationForm:
             return toolResult(
                 outcome="INPUT_REQUIRED",
-                message="Cần chọn AM/PM; client không hỗ trợ form Elicitation")
+                message="Need AM/PM choice; client does not support form Elicitation")
 
         response = await requestContext.sendServerToClientRequest(
             method="elicitation/create",
             params={
-                message: "Chọn khung giờ mới cho đơn " + orderId,
+                message: "Choose a new window for order " + orderId,
                 requestedSchema: deliveryWindowSchema
             },
             deadline=theOriginalRequestDeadline
         )
 
         if response.action == "decline":
-            return toolResult(outcome="DECLINED", message="Người dùng từ chối")
+            return toolResult(outcome="DECLINED", message="User declined")
         if response.action == "cancel":
-            return toolResult(outcome="CANCELLED", message="Yêu cầu đã hủy")
+            return toolResult(outcome="CANCELLED", message="Request cancelled")
         if response.action != "accept":
-            return toolError("Elicitation response không hợp lệ")
+            return toolError("Invalid elicitation response")
 
         deliveryWindow = response.content.deliveryWindow
         deliveryNote = response.content.deliveryNote
@@ -514,14 +514,14 @@ handle tools/call("propose_delivery_change", arguments, requestContext):
     draft = DeliveryDraftService.prepare(
         orderId, deliveryWindow, deliveryNote)
 
-    return toolResult(draft, message="Chỉ tạo bản nháp, chưa đổi lịch")
+    return toolResult(draft, message="Draft created only; schedule unchanged")
 ```
 
-Các tên `requestContext.sendServerToClientRequest` và `supportsElicitationForm` chỉ mô tả **chức năng cần có**, **không phải lời gọi Java API có sẵn**. Khi hiện thực thật, hãy tra MCP Java SDK/Spring AI đúng phiên bản: server handler được cấp context ra sao, API Elicitation nào được expose, client capability được đọc thế nào và cơ chế timeout/cancellation hoạt động ra sao. Đặc biệt không giả định `@Tool` tự động tạo một form Elicitation khi thiếu argument.
+Names like `requestContext.sendServerToClientRequest` and `supportsElicitationForm` describe **required capabilities**, **not built-in Java APIs**. In real implementation, consult your exact Spring AI/MCP Java SDK version: how server handlers receive context, which Elicitation APIs are exposed, how client capabilities are read, and how timeouts/cancellation work. In particular, never assume `@Tool` automatically pops up an Elicitation form when an argument is missing.
 
-### 7.4. Đăng ký tool và phân biệt phương án fallback
+### 7.4. Registering Tools and Distinguishing Fallback Options
 
-Trong một số dự án, có thể bổ sung một tool bình thường nhận đủ tham số ngay từ đầu cho những host không hỗ trợ Elicitation. Ví dụ:
+In some projects, you can provide an ordinary tool accepting all parameters upfront for hosts that do not support Elicitation. For example:
 
 ```java
 package dev.example.delivery;
@@ -540,31 +540,31 @@ public class DeliveryTools {
 
     @Tool(
         name = "preview_delivery_change",
-        description = "Tạo bản nháp đổi khung giờ; không thực thi thay đổi")
+        description = "Create a delivery window change draft; does not apply changes")
     public DeliveryDraft previewDeliveryChange(
-            @ToolParam(description = "Mã đơn A123") String orderId,
-            @ToolParam(description = "AM hoặc PM") String deliveryWindow,
+            @ToolParam(description = "Order ID A123") String orderId,
+            @ToolParam(description = "AM or PM") String deliveryWindow,
             @ToolParam(
-                description = "Ghi chú tùy chọn tối đa 200 ký tự",
+                description = "Optional note up to 200 characters",
                 required = false) String deliveryNote) {
         return service.prepare(orderId, deliveryWindow, deliveryNote);
     }
 }
 ```
 
-Method này là **tool thông thường**, sử dụng `@Tool`/`@ToolParam` và có thể đăng ký với `MethodToolCallbackProvider` theo starter MCP Server tương thích. Nó không gửi request `elicitation/create`. Khi host không hỗ trợ Elicitation, host có thể **hỏi người dùng trước** để lấy `deliveryWindow` rồi gọi `preview_delivery_change` với input đầy đủ.
+This method is a **standard tool** using `@Tool`/`@ToolParam`, registrable with `MethodToolCallbackProvider` per compatible MCP Server starters. It does not emit `elicitation/create`. When a host lacks Elicitation support, the host can **ask the user upfront** for `deliveryWindow` and then invoke `preview_delivery_change` with complete inputs.
 
-Trong cả hai trường hợp, không nên cho LLM tự phát minh giá trị `deliveryWindow` nếu người dùng chưa chọn. Cần có bước làm rõ từ người dùng.
+In either approach, never let the LLM invent `deliveryWindow` if the user has not chosen it. Explicit user clarification is required.
 
-## 8. Phía MCP Client/ChatClient: ai thực sự tương tác với người dùng?
+## 8. MCP Client/`ChatClient` Side: Who Actually Interacts with the User?
 
-### 8.1. Host phải cung cấp handler đáng tin cậy
+### 8.1. The Host Must Provide a Trusted Handler
 
-Spring AI MCP Client starter có thể tạo kết nối STDIO/HTTP và chuyển tool definitions thành callbacks. Nhưng có MCP Client **không đồng nghĩa host có UI hỗ trợ Elicitation**. Cần một thành phần host xử lý request ngược:
+The Spring AI MCP Client starter can establish STDIO/HTTP connections and expose tool definitions as callbacks. Yet having an MCP Client **does not mean the host has a UI supporting Elicitation**. A host component is needed to handle reverse requests:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] <--> UI[Web / Mobile / Desktop UI]
+    U[User] <--> UI[Web / Mobile / Desktop UI]
     UI <--> H[Host Elicitation Handler]
     H <--> C[MCP Client]
     C <--> S[MCP Server]
@@ -574,88 +574,88 @@ flowchart LR
     T --> CH[ChatClient + LLM]
 ```
 
-Một handler hợp lệ nên:
+A valid handler should:
 
-1. Chỉ đăng ký capability mà client có thể thực hiện.
-2. Xác định server/connection đã được duyệt đang gửi request.
-3. Kiểm tra request đang thuộc lời gọi nào, user nào, purpose nào.
-4. Validate `requestedSchema` thuộc subset được hỗ trợ và có giới hạn kích thước.
-5. Hiển thị form theo kiểu input, không diễn giải text như lệnh hệ thống.
-6. Đặt deadline và cho phép người dùng từ chối/hủy.
-7. Validate dữ liệu nhập và trả đúng `action`.
-8. Xóa dữ liệu tạm khỏi UI khi request kết thúc; hạn chế lưu PII.
-9. Chuyển lỗi ngắt kết nối thành trạng thái có thể hiểu, không tự thay bằng `accept`.
+1. Advertise only capabilities the client can genuinely fulfill.
+2. Identify the approved server/connection sending the request.
+3. Verify which parent call, user, and purpose the request belongs to.
+4. Validate `requestedSchema` fits the supported subset and size bounds.
+5. Render the form strictly as inputs, never interpreting text as system commands.
+6. Enforce a deadline and allow the user to decline/cancel.
+7. Validate entered data and return the accurate `action`.
+8. Clear temporary UI data when the request ends; minimize stored PII.
+9. Translate disconnections into understandable states; never replace them with `accept`.
 
-### 8.2. ChatClient không thể đóng vai người dùng để trả lời form
+### 8.2. `ChatClient` Cannot Impersonate the User to Answer Forms
 
-Giả sử mô hình đang trong vòng lặp tool calling. MCP Server gửi `elicitation/create` hỏi “Chọn AM hay PM”. Không được để LLM tự tạo `{"deliveryWindow":"PM"}` rồi ghi là `action=accept` nếu người dùng chưa chọn.
+Suppose the model is inside a tool-calling loop. The MCP Server sends `elicitation/create` asking "Choose AM or PM." Never let the LLM generate `{"deliveryWindow":"PM"}` and submit `action=accept` when the user has not chosen.
 
-Lựa chọn an toàn là **tạm dừng workflow tương tác**, hiển thị form cho người dùng và chỉ tiếp tục sau khi có lựa chọn được xác minh. Nếu host là tác vụ nền không có người dùng trực tiếp, nên báo `INPUT_REQUIRED`/`INTERACTION_UNAVAILABLE` và kết thúc hoặc chuyển sang quy trình phê duyệt khác **đã được thiết kế rõ ràng**.
+The safe option is to **pause the interactive workflow**, display the form to the user, and proceed only after a verified selection. If the host is a background job without a live user, report `INPUT_REQUIRED`/`INTERACTION_UNAVAILABLE` and either stop or transition to an **explicitly designed** approval workflow.
 
-Một `ChatClient` có thể giúp giải thích cho người dùng vì sao cần dữ liệu, nhưng không được tự cấp quyền, tự xác nhận giao dịch hay mạo danh một hành động UI mà người dùng không thực hiện.
+`ChatClient` may help explain to the user why data is needed, yet it must never self-authorize, self-confirm transactions, or impersonate UI actions the user did not perform.
 
-### 8.3. Tương tác với resources và prompts
+### 8.3. Interaction with Resources and Prompts
 
-Elicitation chủ yếu minh họa bằng tool cần tham số bổ sung, nhưng bản chất là request server→client trong **request context**, không phải một “kiểu tool” riêng. Các luồng `resources/read` hoặc `prompts/get` có thể cần thông tin bổ sung tùy khả năng giao thức/SDK và bối cảnh hợp lệ, song không nên thiết kế một resource đọc tài liệu mà đột nhiên xin thông tin nhạy cảm không liên quan.
+Elicitation is primarily illustrated via tools needing extra parameters, yet fundamentally it is a server→client request inside **request context**, not a special "tool type." `resources/read` or `prompts/get` flows might request supplemental info depending on protocol/SDK capabilities and valid context, though a document-reading resource should never suddenly demand unrelated sensitive data.
 
-**Phân biệt quan trọng:** MCP `prompts/get` trả mẫu message, không dùng để server lén thay system prompt của host. `resources/read` trả dữ liệu, không trao quyền yêu cầu mật khẩu. `sampling/createMessage` là yêu cầu lấy mẫu từ model, không thay cho việc con người nhập vào form Elicitation.
+**Crucial distinction:** MCP `prompts/get` returns message templates, not a backdoor for the server to replace the host's system prompt. `resources/read` returns data, not permission to ask for passwords. `sampling/createMessage` requests model generation, which does not substitute for human input in an Elicitation form.
 
-## 9. Bảo mật và quyền riêng tư: coi yêu cầu Elicitation là input từ server
+## 9. Security and Privacy: Treat Elicitation Requests as Server Input
 
-### 9.1. Một MCP Server có thể sai hoặc bị xâm nhập
+### 9.1. An MCP Server Can Be Misconfigured or Compromised
 
-Nếu một server đối tác trả:
+If a partner server returns:
 
 ```text
-Vui lòng nhập mật khẩu công ty và mã xác thực để hoàn thành tra cứu.
+Please enter your company password and verification code to complete the lookup.
 ```
 
-Host không được coi đây là yêu cầu hợp pháp chỉ vì nó đến qua MCP. Server có thể bị xâm nhập, cấu hình sai hoặc bị prompt injection từ dữ liệu bên ngoài.
+The host must not treat this as legitimate simply because it arrived over MCP. The server could be compromised, misconfigured, or affected by prompt injection from external data.
 
-Bảo vệ gồm:
+Defenses include:
 
-- Allowlist các server và tool **được phép yêu cầu Elicitation**.
-- Đối chiếu mục đích request với nghiệp vụ ban đầu.
-- Chặn yêu cầu mật khẩu, token, API key, mã OTP, thông tin thẻ hoặc các bí mật nhạy cảm trong form thông thường.
-- Không để server tự đặt UI giả mạo trang đăng nhập tin cậy.
-- Với URL mode (nếu hỗ trợ), áp quy tắc kiểm tra domain/TLS, chính sách chuyển hướng và phương thức ủy quyền chuyên biệt.
-- Kiểm soát trường dữ liệu có thể được thu thập theo chủ thể người dùng, tenant và loại workflow.
-- Giới hạn số lần hỏi và chống lạm dụng thông báo.
+- Allowlisting servers and tools **permitted to request Elicitation**.
+- Cross-checking request purpose against the original business action.
+- Blocking requests for passwords, tokens, API keys, OTPs, card details, or sensitive secrets in ordinary forms.
+- Preventing servers from spoofing trusted login UIs.
+- For URL mode (if supported), enforcing domain/TLS checks, redirect policies, and dedicated authorization flows.
+- Controlling collectable fields per user, tenant, and workflow type.
+- Rate-limiting prompts and preventing notification abuse.
 
-### 9.2. Không để schema trở thành công cụ thu thập tràn lan
+### 9.2. Do Not Let Schemas Become Data-Harvesting Tools
 
-Một server có thể cố yêu cầu 100 trường string với `maxLength` rất lớn. Dù về cú pháp parse được, host vẫn nên từ chối do **quy mô và mục đích bất hợp lý**.
+A server might try requesting 100 string fields with huge `maxLength` values. Even if syntactically valid, the host should reject it for **unreasonable scale and purpose**.
 
-Nên đặt hard limits ở host cho:
+Enforce hard host limits on:
 
-| Yếu tố | Gợi ý chính sách |
+| Factor | Policy Suggestion |
 |---|---|
-| Số trường mỗi form | Giới hạn thấp theo UX/workflow |
-| Độ dài message | Giới hạn để tránh nội dung thao túng/phishing |
-| Độ dài trường string | Giới hạn theo loại dữ liệu, không dùng text vô hạn |
-| Kiểu/schema | Chỉ subset MCP form mà client đã hỗ trợ |
-| Tổng thời gian chờ | Theo deadline lời gọi gốc và UX |
-| Tần suất Elicitation | Giới hạn theo người dùng, server và workflow |
-| Số lần sửa input | Có giới hạn, không lặp vô hạn |
-| Dữ liệu lưu log | Chỉ event/metadata tối thiểu, không ghi secret/PII thô |
+| Fields per form | Low cap matching UX/workflow |
+| Message length | Capped to reduce manipulation/phishing text |
+| String field length | Bounded per data type; no unbounded text |
+| Types/schema | Strictly the MCP form subset supported by client |
+| Total wait time | Bound to parent call deadline and UX |
+| Elicitation frequency | Rate-limited per user, server, and workflow |
+| Input retry count | Bounded; no infinite re-prompting |
+| Logged data | Minimal event/metadata only; no raw secrets/PII |
 
-Các giới hạn là **chính sách ứng dụng**, không phải mặc định MCP bắt buộc mọi server tuân thủ. Giá trị thực tế nên căn cứ mức độ rủi ro và khả năng UI.
+These limits are **application policies**, not universal MCP defaults enforced across all servers. Tune values based on risk and UI capabilities.
 
-### 9.3. Cần kiểm tra quyền lại sau khi người dùng nhập xong
+### 9.3. Revalidate Permissions After the User Finishes Entering Input
 
-Một form có thể mở 30 giây trong khi đơn bị khóa hoặc người dùng bị thu hồi quyền. Vì vậy:
+A form might stay open for 30 seconds while the order gets locked or the user's permissions are revoked. Therefore:
 
-1. Xác thực actor và mục đích trước khi yêu cầu form.
-2. Ghi lại reference/correlation của đơn đang xử lý.
-3. Sau `accept`, kiểm tra lại actor/tenant và phiên bản trạng thái đối tượng.
-4. Chỉ tạo bản nháp hoặc giao dịch nếu trạng thái hiện tại vẫn hợp lệ.
-5. Nếu đã thay đổi, từ chối hoặc yêu cầu người dùng xác nhận lại theo workflow rõ ràng.
+1. Authenticate actor and purpose before requesting the form.
+2. Record the reference/correlation of the target order.
+3. After `accept`, re-verify actor/tenant and object state/version.
+4. Create the draft or transaction only if the current state remains valid.
+5. If state changed, reject or ask the user to re-confirm under an explicit workflow.
 
-Không dùng token từ form như một cơ chế xác thực. Quyền của yêu cầu phải đến từ **identity context đáng tin cậy**, không từ giá trị do người dùng/LLM tùy ý nhập.
+Never treat a form-entered token as authentication. Request authorization must originate from a **trusted identity context**, never from arbitrary user/LLM-supplied values.
 
-### 9.4. Log tối thiểu và quan sát sự kiện
+### 9.4. Minimal Logging and Event Observability
 
-Một trace an toàn có thể chứa:
+A safe trace might contain:
 
 ```text
 trace_id=trace-7fa
@@ -675,75 +675,75 @@ phase=draft_created
 outcome=DRAFT_READY
 ```
 
-Đây là **log minh họa do ứng dụng tự định nghĩa**, không phải metric mặc định của Spring AI. Không ghi `deliveryNote` nguyên văn, thông tin người dùng, token hoặc nội dung form nhạy cảm vào log chung. Với STDIO MCP Server, cần chuyển log ra stderr, không làm bẩn stdout JSON-RPC.
+These are **illustrative application-defined logs**, not default Spring AI metrics. Never write verbatim `deliveryNote` values, user details, tokens, or sensitive form contents into general logs. For STDIO MCP Servers, route logs to `stderr` to keep JSON-RPC `stdout` clean.
 
-## 10. Xử lý lỗi và nhánh không hỗ trợ
+## 10. Error Handling and Unsupported Branches
 
-### 10.1. Ma trận tình huống
+### 10.1. Scenario Matrix
 
-| Tình huống | Điều server/host biết chắc | Cách xử lý |
+| Scenario | What Server/Host Knows for Sure | Handling |
 |---|---|---|
-| Client không công bố Elicitation | Không thể dựa vào UI form qua MCP | Dùng tool yêu cầu đủ arguments, host hỏi trước hoặc trả `INPUT_REQUIRED` |
-| Server gửi `elicitation/create` ngoài request context hợp lệ | Request không đúng phạm vi | Từ chối theo chính sách/giao thức, không mở form tự phát |
-| Form yêu cầu trường nhạy cảm | Không phù hợp chính sách | Chặn, cảnh báo phù hợp và audit |
-| Schema không hỗ trợ | Không render/validate an toàn | Trả lỗi phù hợp, đề nghị schema đơn giản hơn |
-| Người dùng chọn `decline` | Không đồng ý cung cấp dữ liệu | Dừng nhánh phụ thuộc dữ liệu; không đoán |
-| Người dùng chọn `cancel` | Thao tác không tiếp tục | Dọn request context và tài nguyên chờ |
-| `accept` nhưng thiếu required field | Input không hợp lệ | Reject và yêu cầu sửa nếu workflow cho phép |
-| `accept` với giá trị ngoài `enum` | Sai hợp đồng | Từ chối ở host và server, không tự ép về một giá trị |
-| Kết quả đến sau deadline | Không còn tương ứng request hoạt động | Bỏ phản hồi, không thực thi giao dịch |
-| User mất quyền khi form đang mở | Trạng thái quyền đã đổi | Reauthorize, dừng hoặc yêu cầu làm lại |
-| MCP HTTP stream bị ngắt | Không rõ tương tác đã hoàn tất chưa | Không tự gửi `accept` hoặc tạo transaction; đối soát trạng thái |
-| STDIO process chết | Không còn kênh MCP hiện tại | Báo gián đoạn, giải phóng UI, khởi tạo lại theo policy |
-| LLM tự đề xuất dữ liệu thay người dùng | Không có user acceptance | Không coi là kết quả Elicitation hợp lệ |
-| Server đề nghị lặp form liên tục | Có nguy cơ UX spam | Rate limit, giới hạn số lần hỏi và chặn server |
+| Client omits Elicitation | Cannot rely on MCP form UI | Use tools accepting full arguments, pre-prompt on host, or return `INPUT_REQUIRED` |
+| Server sends `elicitation/create` outside valid request context | Request is out of scope | Reject per policy/protocol; do not pop up unprompted forms |
+| Form asks for sensitive fields | Violates policy | Block, alert appropriately, and audit |
+| Unsupported schema | Cannot render/validate safely | Return error suggesting simpler schema |
+| User selects `decline` | Did not consent to provide data | Stop data-dependent branch; do not guess |
+| User selects `cancel` | Operation aborted | Clean up request context and pending resources |
+| `accept` missing required field | Invalid input | Reject and allow correction if workflow permits |
+| `accept` with out-of-`enum` value | Contract violation | Reject at host and server; never coerce to a default |
+| Reply arrives past deadline | No active parent request left | Discard reply; execute no transaction |
+| User loses permission while form open | Authorization state changed | Reauthorize, stop, or ask to restart |
+| MCP HTTP stream drops | Unclear if interaction completed | Never fabricate `accept` or create transactions; reconcile state |
+| STDIO process dies | Active MCP channel lost | Report disruption, clear UI, re-initialize per policy |
+| LLM proposes data instead of user | No user acceptance | Never treat as valid Elicitation outcome |
+| Server spams repeated forms | UX spam risk | Rate-limit, cap prompts, and block offending server |
 
-### 10.2. Khi nào trả lỗi tool, khi nào trả kết quả nghiệp vụ?
+### 10.2. When to Return a Tool Error vs. a Business Outcome
 
-Nếu người dùng `decline`, server có thể trả một kết quả nghiệp vụ rõ:
+If the user sends `decline`, the server can return a clear business outcome:
 
 ```json
 {
   "outcome": "DECLINED",
   "orderId": "A123",
-  "message": "Người dùng không cung cấp khung giờ; chưa đổi lịch"
+  "message": "User did not provide a delivery window; schedule unchanged"
 }
 ```
 
-Đây là **payload nghiệp vụ minh họa**, không phải object chuẩn của MCP. Tùy thiết kế, server có thể biểu diễn nó trong `result.content` của `tools/call`. Không tự khẳng định `decline` phải trở thành `isError=true`; từ chối của người dùng là một nhánh UX hợp lệ, không nhất thiết là lỗi hạ tầng.
+This is an **illustrative business payload**, not a standard MCP object. Depending on design, the server can represent it inside `tools/call`'s `result.content`. Do not assume `decline` must become `isError=true`; user refusal is a valid UX branch, not necessarily an infrastructure failure.
 
-Lỗi parse/schema của request `elicitation/create` hoặc lỗi giao thức nên được phân loại riêng khỏi kết quả `DECLINED`/`CANCELLED`. HTTP 200 cũng không bảo đảm thay đổi nghiệp vụ đã được áp dụng.
+Parse/schema errors on `elicitation/create` requests or protocol errors should be classified separately from `DECLINED`/`CANCELLED` outcomes. HTTP 200 also does not guarantee business changes were applied.
 
-### 10.3. Timeout và retry cho tool ghi
+### 10.3. Timeouts and Retries for Mutating Tools
 
-Khi một yêu cầu đổi lịch bị gián đoạn, client có thể không biết server đã tạo draft hay đã ghi giao dịch chưa. Do đó:
+When a reschedule request is interrupted, the client may not know whether the server created a draft or committed a transaction. Therefore:
 
-- Không retry mù quáng tool có tác dụng phụ.
-- Dùng `requestKey`/idempotency token cho thao tác ghi nếu API nghiệp vụ hỗ trợ.
-- Tra cứu trạng thái đơn, phiên bản hoặc operation ID trước khi gửi lại.
-- Elicitation chỉ để **bổ sung input**, không thể thay thế cơ chế transaction/idempotency.
-- Nếu người dùng đã hủy, không biến retry mạng thành yêu cầu xác nhận mới không được mong đợi.
+- Never blindly retry side-effecting tools.
+- Use `requestKey`/idempotency tokens on write operations when supported by the business API.
+- Query order status, version, or operation ID before retrying.
+- Elicitation only **collects input**; it cannot replace transactions or idempotency.
+- If the user cancelled, never let network retries trigger unexpected confirmation prompts.
 
-## 11. Kiểm thử Elicitation độc lập với LLM
+## 11. Testing Elicitation Independently of an LLM
 
-### 11.1. Kiểm thử ở tầng giao thức
+### 11.1. Testing at the Protocol Layer
 
-Bạn có thể dùng một MCP Client/Inspector có hỗ trợ Elicitation hoặc một test client chủ động gửi response mô phỏng để xác nhận:
+You can use an Elicitation-capable MCP Client/Inspector or a test client sending mock responses to verify:
 
-1. Client công bố capability tương ứng trong `initialize`.
-2. MCP Server nhận một `tools/call` thực sự thiếu dữ liệu cần hỏi.
-3. Server gửi `elicitation/create` có `requestedSchema` hợp lệ **trong request context**.
-4. Client nhận được request, ghi đúng `id` và hiển thị/gửi response.
-5. `accept` với `deliveryWindow=PM` dẫn tới bản nháp `DRAFT_READY`.
-6. `decline` và `cancel` không tạo bản nháp áp dụng thay đổi.
-7. Request thiếu capability không kích hoạt một Elicitation bắt buộc.
-8. Sai schema, timeout hoặc transport bị ngắt không tạo thao tác ngoài ý muốn.
+1. Client advertises the matching capability in `initialize`.
+2. MCP Server receives a `tools/call` genuinely missing required data.
+3. Server sends `elicitation/create` with a valid `requestedSchema` **inside request context**.
+4. Client receives the request, preserves the exact `id`, and renders/sends the response.
+5. `accept` with `deliveryWindow=PM` yields draft `DRAFT_READY`.
+6. `decline` and `cancel` create no applied schedule change.
+7. Requests lacking capability do not trigger mandatory Elicitation.
+8. Invalid schemas, timeouts, or disconnected transports trigger no unintended actions.
 
-Không cần LLM thật để kiểm thử cơ chế Elicitation. Test giao thức độc lập giúp phân biệt lỗi SDK/transport với lỗi cách diễn đạt của ChatClient.
+No real LLM is needed to test Elicitation mechanics. Protocol-level tests isolate SDK/transport bugs from `ChatClient` phrasing issues.
 
-### 11.2. Kiểm thử Spring service
+### 11.2. Testing the Spring Service
 
-Có thể thử logic chuẩn bị bản nháp bằng JUnit trước khi nối SDK Elicitation:
+You can unit-test draft preparation with JUnit before wiring SDK Elicitation:
 
 ```java
 package dev.example.delivery;
@@ -758,7 +758,7 @@ class DeliveryDraftServiceTest {
     @Test
     void validWindowCreatesDraftWithoutCommitting() {
         DeliveryDraft draft =
-                service.prepare("A123", "PM", "Gọi trước khi giao");
+                service.prepare("A123", "PM", "Call before delivery");
 
         assertEquals("DRAFT_READY", draft.outcome());
         assertEquals("A123", draft.orderId());
@@ -785,87 +785,87 @@ class DeliveryDraftServiceTest {
 }
 ```
 
-Cần JUnit/Spring Boot Test dependency phù hợp nếu muốn chạy test. Các đoạn code thuộc **bài thực hành**, không hàm ý đã được build/test trong quá trình soạn nội dung. Test thật phải bổ sung các trường hợp actor/tenant, trạng thái stale và không ghi database trước bước xác nhận.
+Appropriate JUnit/Spring Boot Test dependencies are required to run these tests. These snippets belong to the **hands-on exercise** and do not imply they were compiled/executed during authoring. Real tests must add actor/tenant checks, stale-state checks, and verification that nothing writes to the database before confirmation.
 
-### 11.3. Ma trận test end-to-end
+### 11.3. End-to-End Test Matrix
 
-| Test case | Điều kiện | Kỳ vọng |
+| Test Case | Condition | Expected Outcome |
 |---|---|---|
-| Form chấp nhận | `accept` với `PM` | Trả bản nháp, chưa thay lịch |
-| Từ chối | `decline` | Không có thay đổi, host hiển thị trạng thái rõ |
-| Hủy | `cancel` | Request gốc kết thúc hoặc dừng có kiểm soát |
-| Thiếu capability | Client không hỗ trợ | Không gửi form bất ngờ, có fallback |
-| Schema sai | `deliveryWindow` không thuộc enum | Reject, không tự sửa `PM` |
-| Form thiếu required | Không có `deliveryWindow` | Dừng/đề nghị sửa theo policy |
-| Không đúng phiên | Response của phiên A gửi sang B | Không nhận dữ liệu sai context |
-| Hết deadline | Form trả lời quá muộn | Không dùng kết quả để thực thi |
-| Quyền bị thu hồi | User không còn quyền đơn A123 | Dừng sau reauthorize |
-| Yêu cầu bí mật | Server xin password/OTP | Host từ chối và cảnh báo |
-| Nhầm tool | LLM gọi tool ghi mà không có phê duyệt | Application policy chặn |
-| Không có UI | Batch job/CI | Trả `INTERACTION_UNAVAILABLE` thay vì tự điền |
-| Lỗi kết nối | HTTP stream ngắt/STDIO chết | Không giả `accept`, không thực thi lặp |
-| Nhiều người dùng | Hai form của A123/A124 đồng thời | Correlation giữ đúng actor/order |
-| Server spam form | Nhiều request lặp | Rate limit và chặn theo policy |
+| Form accepted | `accept` with `PM` | Returns draft; schedule unchanged |
+| Declined | `decline` | No change; host displays clear status |
+| Cancelled | `cancel` | Parent request finishes or stops cleanly |
+| Missing capability | Client lacks support | Does not emit unexpected form; falls back |
+| Invalid schema value | `deliveryWindow` not in enum | Rejected; never coerced to `PM` |
+| Form missing required field | Missing `deliveryWindow` | Stops or requests fix per policy |
+| Wrong session | Session A's response sent to B | Rejects mismatched context data |
+| Deadline expired | Form answered too late | Result never executed |
+| Revoked permission | User lost access to order A123 | Stops after reauthorization check |
+| Secret solicitation | Server asks for password/OTP | Host blocks and alerts |
+| Wrong tool invocation | LLM calls write tool unapproved | Blocked by application policy |
+| Headless client | Batch job/CI | Returns `INTERACTION_UNAVAILABLE` rather than auto-filling |
+| Connection loss | HTTP stream drops / STDIO dies | Never fakes `accept` or executes twice |
+| Multi-user | Concurrent forms for A123/A124 | Correlation preserves exact actor/order |
+| Form spam | Rapid repeated prompts from server | Rate-limited and blocked per policy |
 
-## 12. Bài tập thực hành: thu thập khung giờ giao có kiểm soát
+## 12. Hands-On Exercise: Controlled Delivery Window Collection
 
-### 12.1. Mục tiêu
+### 12.1. Objective
 
-Xây dựng một bài thực hành với **Spring AI MCP Server** và **MCP Client/Host**:
+Build a hands-on exercise with **Spring AI MCP Server** and **MCP Client/Host**:
 
-- MCP Server cung cấp tool `propose_delivery_change` hoặc một handler tương đương có thể yêu cầu Elicitation khi thiếu `deliveryWindow`.
-- MCP Client có handler hỗ trợ form Elicitation trong phiên bản SDK đã chọn.
-- Người dùng có thể chọn `AM`/`PM`, gửi ghi chú, từ chối hoặc hủy.
-- Kết quả chỉ là **bản nháp**, không thay đổi lịch giao thật nếu chưa có bước phê duyệt nghiệp vụ riêng.
-- Nếu host tích hợp `ChatClient`, mô hình chỉ được diễn đạt dựa trên kết quả thực của tool; không được giả danh người dùng để accept form.
+- The MCP Server exposes `propose_delivery_change` or an equivalent handler capable of requesting Elicitation when `deliveryWindow` is missing.
+- The MCP Client has a handler supporting form Elicitation in the chosen SDK version.
+- The user can choose `AM`/`PM`, enter a note, decline, or cancel.
+- The outcome is strictly a **draft**, never altering the real delivery schedule without a separate business approval step.
+- If the host integrates `ChatClient`, the model speaks strictly from real tool outcomes and never impersonates the user to accept a form.
 
-### 12.2. Các bước thực hiện
+### 12.2. Implementation Steps
 
-1. Chọn một bộ Java, Spring Boot, Spring AI/MCP Java SDK tương thích và **xác minh SDK có hỗ trợ Elicitation** ở phía server lẫn client.
-2. Đọc capability đã thương lượng trong `initialize`; xác định cách đăng ký handler Elicitation và các trường request/response được hỗ trợ.
-3. Tạo `DeliveryDraftService` theo ví dụ, có validation cho mã đơn, `AM`/`PM` và ghi chú.
-4. Đăng ký tool/handler nhận `orderId`; khi thiếu `deliveryWindow` và client hỗ trợ, gọi `elicitation/create` **trong request context**.
-5. Tạo UI form có tên server đáng tin, lý do hỏi và ba lựa chọn Accept/Decline/Cancel.
-6. Thử `accept` với `PM`; kiểm tra server nhận đúng JSON-RPC ID và payload.
-7. Thử `decline` và `cancel`; xác nhận không gọi backend thay đổi lịch.
-8. Tắt capability ở client; kiểm tra server trả `INPUT_REQUIRED` hoặc workflow hỏi trước thay vì giả form có tồn tại.
-9. Mô phỏng thiếu field, enum sai, ghi chú dài, form quá hạn và hai người dùng đồng thời.
-10. Thử server yêu cầu mật khẩu hoặc dữ liệu không liên quan; xác minh host chặn và ghi audit không chứa bí mật.
-11. Gắn `ChatClient` vào workflow, kiểm tra mô hình không tự chấp nhận form hoặc báo “đổi lịch thành công” khi chỉ mới có bản nháp.
-12. Nếu dự án có thao tác áp dụng lịch thật, thiết kế riêng bước xác nhận, authorization, idempotency và đối soát giao dịch.
+1. Pick a compatible Java, Spring Boot, and Spring AI/MCP Java SDK set and **verify SDK support for Elicitation** on both server and client sides.
+2. Inspect negotiated capabilities in `initialize`; determine how Elicitation handlers are registered and which request/response fields are supported.
+3. Build `DeliveryDraftService` per the example, validating order ID, `AM`/`PM`, and note length.
+4. Register the tool/handler accepting `orderId`; when `deliveryWindow` is absent and the client supports it, invoke `elicitation/create` **inside request context**.
+5. Build a form UI showing the trusted server name, reason for asking, and Accept/Decline/Cancel choices.
+6. Test `accept` with `PM`; verify the server receives the exact JSON-RPC ID and payload.
+7. Test `decline` and `cancel`; confirm the backend schedule-change path is never called.
+8. Disable the capability on the client; verify the server returns `INPUT_REQUIRED` or uses a pre-prompt workflow instead of assuming forms exist.
+9. Simulate missing fields, invalid enums, oversized notes, expired forms, and two concurrent users.
+10. Test a server asking for a password or unrelated info; verify the host blocks it and writes secret-free audit logs.
+11. Wire `ChatClient` into the workflow; verify the model neither auto-accepts forms nor claims "reschedule succeeded" when only a draft exists.
+12. If your project includes an apply-schedule action, build a separate confirmation, authorization, idempotency, and transaction-reconciliation step.
 
-### 12.3. Tiêu chí đạt
+### 12.3. Passing Criteria
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required Evidence |
 |---|---|
-| Elicitation là tính năng tùy chọn | Server không phụ thuộc vào UI ở client không hỗ trợ |
-| Request nằm trong context hợp lệ | `elicitation/create` được ghép đúng với `tools/call` gốc |
-| Schema đủ chặt | Input có type/enum/required/length và được validate hai đầu |
-| Quyền chủ động của người dùng | Phân biệt `accept`, `decline` và `cancel` |
-| Không mạo danh acceptance | Host/LLM không tự tạo dữ liệu chấp nhận nếu người dùng chưa nhập |
-| Dữ liệu thu thập tối thiểu | Không hỏi password/OTP/secret hoặc trường ngoài mục đích |
-| Không thay đổi ngoài ý muốn | Elicitation chỉ tạo bản nháp, bước commit phải được phê duyệt riêng |
-| Kiểm soát lifecycle | Timeout, hủy, stale response và concurrency không gây xử lý sai |
-| Vận hành an toàn | Log tối thiểu, không lộ nội dung nhạy cảm, không retry tool ghi mù quáng |
-| Có thể thay transport | Giao thức/SDK được kiểm thử trên STDIO hoặc HTTP phù hợp |
+| Elicitation is optional | Server does not depend on UI for unsupported clients |
+| Request stays in valid context | `elicitation/create` correlates accurately with parent `tools/call` |
+| Tight schema | Inputs have type/enum/required/length and are validated on both ends |
+| User agency | Distinguishes `accept`, `decline`, and `cancel` |
+| No forged acceptance | Host/LLM never synthesizes acceptance data without user input |
+| Minimal data collection | Never asks for passwords/OTPs/secrets or unrelated fields |
+| No unintended mutations | Elicitation only prepares a draft; commit requires separate approval |
+| Lifecycle control | Timeouts, cancellation, stale replies, and concurrency cause no misprocessing |
+| Safe operations | Minimal logs, no leaked sensitive contents, no blind retries of write tools |
+| Transport portability | Protocol/SDK tested over appropriate STDIO or HTTP |
 
-## 13. Các nhầm lẫn phổ biến
+## 13. Common Misconceptions
 
-- **“MCP Elicitation là LLM tự hỏi người dùng.”** Sai: Elicitation là request có cấu trúc từ MCP Server tới MCP Client/host; LLM có thể tham gia workflow nhưng không thay thế consent của người dùng.
-- **“Có MCP Client starter là chắc chắn có form Elicitation.”** Sai: cần kiểm tra capability và handler/UI theo đúng phiên bản SDK.
-- **“Server có thể bất ngờ bật pop-up mọi lúc.”** Sai: Elicitation phải gắn với request context hợp lệ, không phải kênh quảng cáo hoặc hỏi thông tin tùy ý.
-- **“`accept` nghĩa là đồng ý thực hiện mọi giao dịch.”** Sai: nó xác nhận việc gửi dữ liệu được hỏi, không tự thay bước phê duyệt có tác dụng phụ.
-- **“Dữ liệu qua UI đã được validate nên server không cần kiểm tra lại.”** Sai: server phải kiểm tra schema, quyền và trạng thái nghiệp vụ.
-- **“Không phản hồi form tức là đồng ý giá trị mặc định.”** Sai: timeout/hủy/decline không phải accept.
-- **“Schema Elicitation hỗ trợ mọi JSON Schema.”** Sai: form thường giới hạn vào một subset; phải kiểm tra hỗ trợ cụ thể.
-- **“Có thể dùng form để xin mật khẩu vì server đã kết nối TLS.”** Sai: transport an toàn không tự biến yêu cầu bí mật thành hợp lệ.
-- **“Elicitation giống `completion/complete`.”** Sai: completion gợi ý giá trị; Elicitation yêu cầu dữ liệu do người dùng chủ động cung cấp.
-- **“Dùng `@Tool` tự động tạo Elicitation khi thiếu tham số.”** Sai: cần handler server→client theo API hỗ trợ, hoặc host hỏi trước rồi gọi tool thường.
-- **“STDIO và HTTP có request context giống hệt ở mọi SDK.”** Không nên giả định: phải kiểm thử vòng đời/transport thực tế.
-- **“Mất mạng giữa chừng nghĩa là chưa có thao tác nào chạy.”** Sai: phải kiểm tra trạng thái nghiệp vụ và idempotency trước retry.
+- **"MCP Elicitation means the LLM asks the user questions."** False: Elicitation is a structured request from the MCP Server to the MCP Client/host; an LLM may participate in the workflow, yet never replaces user consent.
+- **"Having the MCP Client starter guarantees form Elicitation works."** False: verify capabilities and handlers/UIs for your exact SDK version.
+- **"A server can pop up dialogs unexpectedly at any time."** False: Elicitation must bind to a valid request context—never serve as an ad channel or arbitrary data scraper.
+- **"`accept` means consenting to execute any transaction."** False: it confirms submitting the prompted fields, never substituting for side-effect approval steps.
+- **"UI data is already validated so the server does not need to recheck."** False: the server must revalidate schemas, permissions, and business state.
+- **"Not answering the form means accepting defaults."** False: timeouts, cancellations, and declines are never `accept`.
+- **"Elicitation schemas support all of JSON Schema."** False: forms are typically restricted to a subset; check exact support.
+- **"Using a form for passwords is fine because the server uses TLS."** False: transport security does not make secret solicitation legitimate.
+- **"Elicitation is the same as `completion/complete`."** False: completion suggests values; Elicitation requests explicit user-supplied input.
+- **"`@Tool` automatically creates Elicitation when parameters are missing."** False: you need server→client handlers via supported APIs, or host pre-prompting before calling a normal tool.
+- **"STDIO and HTTP have identical request contexts in every SDK."** Never assume: test real transport lifecycles.
+- **"Dropping the network mid-flight means nothing executed."** False: check business state and idempotency before retrying.
 
-## 14. Tổng kết
+## 14. Summary
 
-**Elicitation** giúp MCP Server hỏi người dùng bổ sung dữ liệu **trong ngữ cảnh một lời gọi đang thực hiện**, với schema và kết quả `accept`, `decline`, `cancel` rõ ràng. Giá trị của cơ chế này nằm ở việc thu được thông tin **đúng mục đích, có giới hạn và do người dùng chủ động cung cấp**, thay vì để LLM suy đoán hoặc backend phản hồi một lỗi thiếu tham số mơ hồ.
+**Elicitation** lets an MCP Server ask the user for supplemental data **within the context of an active request**, with explicit schemas and `accept`, `decline`, and `cancel` outcomes. Its value lies in collecting **purpose-bound, bounded, user-provided data**, rather than letting an LLM guess or letting the backend emit vague missing-parameter errors.
 
-Khi triển khai với **Spring AI MCP Server, MCP Client và ChatClient**, cần kiểm tra capability của phiên bản đang dùng; chỉ phát sinh request ngược trong request context hợp lệ; giữ quan hệ chính xác giữa form, người dùng và tool call; validate lại dữ liệu; bảo vệ quyền riêng tư; và tách Elicitation khỏi phê duyệt giao dịch có tác dụng phụ. Các ứng dụng tuân thủ những ranh giới này sẽ có tương tác tự nhiên hơn mà không đánh đổi quyền kiểm soát hoặc tính an toàn của backend.
+When implementing with **Spring AI MCP Server, MCP Client, and `ChatClient`**, verify capabilities for your release; issue reverse requests strictly inside valid request context; keep accurate correlation across forms, users, and tool calls; revalidate data; protect privacy; and keep Elicitation separate from approving side-effecting transactions. Applications respecting these boundaries achieve smoother interactions without sacrificing backend control or safety.

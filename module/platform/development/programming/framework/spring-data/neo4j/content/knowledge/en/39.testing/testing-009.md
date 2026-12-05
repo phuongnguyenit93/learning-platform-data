@@ -1,26 +1,26 @@
-# Kiểm thử quan hệ động, thuộc tính quan hệ và nhiều relationship cùng cặp node
+# Testing Dynamic Relationships, Relationship Properties, and Multiple Relationships Between the Same Pair of Nodes
 
-Trong graph Neo4j, hai node có thể được nối bởi nhiều relationship. Các relationship đó có thể khác type, hoặc cùng type nhưng mang thuộc tính khác nhau. Spring Data Neo4j (SDN) còn hỗ trợ dynamic relationships, trong đó relationship type được lấy từ key của một `Map` thay vì cố định bằng `@Relationship`.
+In a Neo4j graph, two nodes can be connected by multiple relationships. Those relationships can have different types, or the same type while carrying different properties. Spring Data Neo4j (SDN) also supports dynamic relationships, where the relationship type comes from the key of a `Map` rather than being fixed with `@Relationship`.
 
-Những cấu trúc này cần được kiểm thử ở database thật tương thích với phiên bản Neo4j đang dùng. Unit test chỉ kiểm tra object Java không thể xác nhận SDN đã ghi đúng relationship type, giữ đủ relationship properties hay hydrate đúng nhiều cạnh cùng cặp node. Một integration test tốt cần ghi graph, đọc lại bằng repository, rồi đối chiếu trực tiếp cấu trúc graph bằng Cypher.
+These structures must be tested against a real database compatible with your target Neo4j version. Unit tests checking only Java objects cannot confirm that SDN writes the right relationship types, preserves relationship properties, or hydrates multiple edges between the same pair of nodes. A solid integration test needs to write the graph, read it back via the repository, and verify the graph structure directly using Cypher.
 
-## 1. Ba trường hợp cần phân biệt
+## 1. Three Cases to Distinguish
 
-Trước khi viết test, xác định loại relationship mà domain model cần biểu diễn:
+Before writing tests, determine what kind of relationship the domain model needs to represent:
 
-| Trường hợp | Ví dụ graph | Cách ánh xạ SDN |
+| Case | Graph Example | SDN Mapping Approach |
 |---|---|---|
-| Dynamic relationship type | Một Person `MENTORS` một Person khác; cùng node có thể có type `COLLABORATES_WITH` | `Map<String, Person>` hoặc `Map<Enum, Person>`; key là relationship type |
-| Relationship có thuộc tính | `CONNECTED_TO {channel: 'EMAIL', status: 'ACTIVE'}` | `@RelationshipProperties`, `@TargetNode` và `@RelationshipId` |
-| Nhiều relationship cùng type giữa cùng hai node | Hai cạnh `CONNECTED_TO` từ A đến B, một cạnh qua EMAIL và một cạnh qua CHAT | Collection các relationship-properties object, mỗi cạnh có ID nội bộ riêng |
+| Dynamic relationship type | One Person `MENTORS` another Person; the same node can also have type `COLLABORATES_WITH` | `Map<String, Person>` or `Map<Enum, Person>`; the key is the relationship type |
+| Relationship with properties | `CONNECTED_TO {channel: 'EMAIL', status: 'ACTIVE'}` | `@RelationshipProperties`, `@TargetNode`, and `@RelationshipId` |
+| Multiple relationships of the same type between the same two nodes | Two `CONNECTED_TO` edges from A to B, one via EMAIL and one via CHAT | Collection of relationship-properties objects, each edge with its own internal ID |
 
-Dynamic relationship type và relationship properties là hai cơ chế khác nhau. Dynamic relationship map chọn type bằng key và trỏ đến node đích. Khi cần các thuộc tính riêng trên từng cạnh, dùng `@RelationshipProperties` với relationship type được khai báo rõ ràng. Không nên biến một map dynamic thành nơi chứa metadata cạnh mà SDN không hỗ trợ.
+Dynamic relationship types and relationship properties are two distinct mechanisms. A dynamic relationship map selects the type by key and points to a target node. When each edge needs its own properties, use `@RelationshipProperties` with an explicitly declared relationship type. Do not turn a dynamic map into a container for edge metadata that SDN does not support.
 
-## 2. Mô hình domain cho bài kiểm thử
+## 2. Domain Model for Testing
 
-Ví dụ dùng `Person` làm node. Một người có thể có nhiều kết nối `CONNECTED_TO`; mỗi kết nối mang `channel` và `status`. Ngoài ra, người đó có hai dynamic relationship type như `MENTORS` và `COLLABORATES_WITH`.
+The example uses `Person` as the node. A person can have multiple `CONNECTED_TO` connections; each connection carries `channel` and `status`. In addition, the person has two dynamic relationship types such as `MENTORS` and `COLLABORATES_WITH`.
 
-### Node Person
+### Person Node
 
 ```java
 import java.util.ArrayList;
@@ -46,7 +46,7 @@ public class Person {
     @Relationship(type = "CONNECTED_TO", direction = Direction.OUTGOING)
     private List<Connection> connections = new ArrayList<>();
 
-    // Key của Map là relationship type động; không đặt @Relationship trên field này.
+    // Map keys represent dynamic relationship types; do not place @Relationship on this field.
     private Map<String, Person> dynamicRelationships = new HashMap<>();
 
     protected Person() {
@@ -71,11 +71,11 @@ public class Person {
 }
 ```
 
-SDN hỗ trợ dynamic relationships qua `Map<String, AnnotatedDomainClass>` hoặc `Map<Enum, AnnotatedDomainClass>`. Key được dùng làm relationship type, vì vậy không cấu hình `@Relationship(type = ...)` trên thuộc tính map. Ví dụ dùng `String` để các type có thể được cung cấp từ domain model; nếu tập type cố định, enum giúp hạn chế lỗi chính tả.
+SDN supports dynamic relationships via `Map<String, AnnotatedDomainClass>` or `Map<Enum, AnnotatedDomainClass>`. Keys serve as relationship types, so do not configure `@Relationship(type = ...)` on the map property. The example uses `String` so types can be provided by the domain model; if the set of types is fixed, an enum helps reduce typos.
 
-Map trên biểu diễn một node đích cho mỗi key. Nếu một relationship type cần nối đến nhiều node, hãy dùng collection relationship có type tĩnh hoặc một mô hình domain khác phù hợp, thay vì giả định map này tự biểu diễn danh sách đích.
+The map above represents one target node per key. If a relationship type must point to multiple nodes, use a collection relationship with a static type or another suitable domain design rather than assuming this map automatically represents a list of targets.
 
-### Relationship properties Connection
+### Connection Relationship Properties
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -114,7 +114,7 @@ public class Connection {
 }
 ```
 
-`@RelationshipProperties` đánh dấu class mô tả dữ liệu của cạnh. Class cần đúng một field `@TargetNode` để xác định node ở đầu kia và một field `@RelationshipId` để SDN nhận diện relationship nội bộ khi ghi. ID này do SDN/Neo4j quản lý; không dùng nó làm mã nghiệp vụ hoặc tự gán giá trị.
+`@RelationshipProperties` marks the class describing edge data. The class needs exactly one `@TargetNode` field identifying the node at the other end and one `@RelationshipId` field so SDN recognizes the internal relationship when writing. This ID is managed by SDN/Neo4j; do not use it as a business code or assign values to it manually.
 
 ### Repository
 
@@ -128,11 +128,11 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-## 3. Dựng Neo4j cho integration test
+## 3. Setting Up Neo4j for Integration Tests
 
-`@DataNeo4jTest` là test slice giúp cấu hình mapping context, repository, template, client và transaction manager của SDN. Annotation này không tự cung cấp database; test cần kết nối đến Neo4j Testcontainers hoặc Neo4j Test Harness.
+`@DataNeo4jTest` is the test slice that configures SDN's mapping context, repositories, templates, client, and transaction manager. This annotation does not provide a database on its own; tests must connect to Neo4j Testcontainers or Neo4j Test Harness.
 
-Ví dụ dùng Testcontainers và `@DynamicPropertySource`:
+Example using Testcontainers and `@DynamicPropertySource`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -173,13 +173,13 @@ class RelationshipMappingTest {
 }
 ```
 
-Với Spring Boot 4, `@DataNeo4jTest` thuộc package `org.springframework.boot.data.neo4j.test.autoconfigure` và module test Neo4j tương ứng. Với Spring Boot 3.x, package thường dùng là `org.springframework.boot.test.autoconfigure.data.neo4j.DataNeo4jTest`, được cung cấp qua `spring-boot-starter-test`. Hãy dùng đúng package và dependency theo major version của ứng dụng.
+With Spring Boot 4, `@DataNeo4jTest` belongs to package `org.springframework.boot.data.neo4j.test.autoconfigure` and the corresponding Neo4j test module. With Spring Boot 3.x, the standard package is `org.springframework.boot.test.autoconfigure.data.neo4j.DataNeo4jTest`, provided via `spring-boot-starter-test`. Use the exact package and dependencies matching your application's major version.
 
-Pin image Neo4j vào phiên bản phù hợp với SDN và môi trường production thay vì để tag trôi trong pipeline CI. Container giúp test chạy trên database thực, kiểm tra mapping và Cypher thay vì chỉ kiểm tra mock.
+Pin the Neo4j image to a version compatible with SDN and production instead of letting tags float in the CI pipeline. The container lets tests run against a real database, verifying mapping and Cypher instead of only verifying mocks.
 
-## 4. Kiểm thử ghi và đọc lại nhiều relationship cùng cặp node
+## 4. Testing Saving and Reloading Multiple Relationships Between the Same Pair of Nodes
 
-Các method test tiếp theo được đặt bên trong class `RelationshipMappingTest` ở mục cấu hình. Test đầu tiên tạo một node nguồn và một node đích. Sau đó gắn hai relationship cùng type `CONNECTED_TO` từ nguồn đến cùng node đích, nhưng mỗi cạnh có `channel` và `status` khác nhau.
+The following test methods belong inside the `RelationshipMappingTest` class from the configuration section. The first test creates a source node and a target node. It then attaches two relationships of the same type `CONNECTED_TO` from source to the same target node, each edge having different `channel` and `status` values.
 
 ```java
 @Test
@@ -209,11 +209,11 @@ void savesAndReloadsParallelRelationshipsWithDifferentProperties() {
 }
 ```
 
-Điểm cần xác nhận không chỉ là collection có hai phần tử. Test còn phải xác nhận hai relationship có ID nội bộ khác nhau và giữ đúng thuộc tính của từng cạnh. Nếu mapping chỉ còn một cạnh, hoặc cả hai cạnh có cùng metadata, lỗi có thể nằm ở cách model collection hoặc identity relationship.
+What needs confirmation is not merely that the collection has two elements. The test must also confirm that the two relationships have distinct internal IDs and retain each edge's own properties. If mapping leaves only one edge, or both edges share the same metadata, the bug likely lies in collection modeling or relationship identity.
 
-### Đối chiếu trực tiếp graph bằng Cypher
+### Verifying the Graph Directly with Cypher
 
-Repository round-trip kiểm tra cách SDN hydrate object. Để xác nhận database thật có hai cạnh, dùng `Neo4jClient` hoặc `Driver` đọc trực tiếp:
+Repository round-trip tests check how SDN hydrates objects. To verify the real database holds two edges, use `Neo4jClient` or `Driver` to read directly:
 
 ```java
 @Test
@@ -240,11 +240,11 @@ void graphContainsTwoConnectedToEdges() {
 }
 ```
 
-Đặt hai test trong cùng class hoặc dùng fixture chung để tạo dữ liệu trước khi query. Khi dùng test slice imperative, các thao tác trong test mặc định nằm trong transaction test và được rollback khi test kết thúc.
+Place both tests in the same class or use a shared fixture to create data before querying. When using the imperative test slice, operations inside a test run inside a test transaction by default and roll back when the test finishes.
 
-## 5. Kiểm thử dynamic relationship type
+## 5. Testing Dynamic Relationship Types
 
-Dynamic relationships dùng key của map làm type. Trong ví dụ, cùng một `source` có hai relationship type khác nhau cùng trỏ đến `target`:
+Dynamic relationships use map keys as relationship types. In this example, the same `source` has two different relationship types both pointing to `target`:
 
 ```java
 @Test
@@ -267,7 +267,7 @@ void savesAndReloadsDynamicRelationshipTypes() {
 }
 ```
 
-Để kiểm tra type thực tế trong database, truy vấn các relationship từ `source`:
+To verify the actual types in the database, query the relationships starting from `source`:
 
 ```java
 @Test
@@ -292,11 +292,11 @@ void dynamicMapKeysBecomeRelationshipTypes() {
 }
 ```
 
-Hai test này kiểm tra hai chiều: map được hydrate với đúng key, và key thực sự được ghi thành relationship type trong graph. Chỉ kiểm tra map sau khi save chưa đủ nếu test không đọc lại từ database.
+These two tests verify both directions: the map is hydrated with the right keys, and the keys are genuinely written as relationship types in the graph. Checking only the map right after saving is insufficient if the test never reads back from the database.
 
-## 6. Kiểm thử đồng thời dynamic relationships và relationship properties
+## 6. Testing Dynamic Relationships and Relationship Properties Together
 
-Một node có thể có cả dynamic relationship map và collection relationship-properties. Cần kiểm tra chúng không ghi đè lẫn nhau và mỗi cơ chế giữ đúng dữ liệu:
+A node can carry both a dynamic relationship map and a relationship-properties collection. Verify they do not overwrite each other and that each mechanism retains its own data:
 
 ```java
 @Test
@@ -318,11 +318,11 @@ void keepsDynamicTypesAndParallelRelationshipPropertiesTogether() {
 }
 ```
 
-Sau khi hydrate, có thể kiểm tra tổng số relationship và phân loại theo type bằng một truy vấn Cypher độc lập. Điều này giúp phát hiện trường hợp một collection được ghi đúng nhưng dynamic map làm mất hoặc thay đổi một phần graph.
+After hydration, you can check total relationship count and grouping by type with an independent Cypher query. This catches bugs where one collection writes properly yet the dynamic map drops or alters part of the graph.
 
-## 7. Kiểm tra cập nhật và xóa relationship có chọn lọc
+## 7. Testing Selective Relationship Updates and Deletions
 
-Relationship có thuộc tính thường thay đổi theo nghiệp vụ. Ví dụ, trạng thái kết nối chuyển từ `PENDING` sang `ACTIVE`. Khi cập nhật entity, hãy xác nhận SDN giữ nguyên relationship ID và các thuộc tính không liên quan:
+Relationships with properties often change through business workflows. For instance, a connection status transitions from `PENDING` to `ACTIVE`. When updating an entity, confirm SDN preserves the relationship ID and unrelated properties:
 
 ```java
 @Test
@@ -363,11 +363,11 @@ void updatesOneRelationshipWithoutLosingTheOther() {
 }
 ```
 
-Khi xóa một phần tử khỏi collection relationship, SDN có thể xóa relationship tương ứng khi lưu aggregate. Hãy viết test riêng để xác nhận cạnh cần xóa biến mất, cạnh còn lại vẫn tồn tại và dynamic relationships không bị ảnh hưởng. Đừng chỉ assert collection trong object trước khi gọi `save()`.
+When removing an item from a relationship collection, SDN can delete the corresponding relationship when saving the aggregate. Write a separate test confirming the removed edge disappears, the remaining edge stays intact, and dynamic relationships are unaffected. Do not assert only the in-memory collection before calling `save()`.
 
-## 8. Tạo fixture bằng Cypher để kiểm tra chiều đọc
+## 8. Creating Fixtures via Cypher to Test the Read Path
 
-Đôi khi cần xác nhận SDN có thể hydrate graph đã được tạo bởi một ứng dụng khác hoặc bằng Cypher trực tiếp. Dùng `Neo4jClient` tạo hai cạnh cùng type, cùng cặp node nhưng khác thuộc tính:
+Sometimes you need to verify that SDN can hydrate a graph created by another application or directly via Cypher. Use `Neo4jClient` to create two edges of the same type between the same pair of nodes with different properties:
 
 ```cypher
 MERGE (source:Person {name: 'source'})
@@ -376,12 +376,12 @@ CREATE (source)-[:CONNECTED_TO {channel: 'EMAIL', status: 'ACTIVE'}]->(target)
 CREATE (source)-[:CONNECTED_TO {channel: 'CHAT', status: 'PENDING'}]->(target);
 ```
 
-Sau đó tải `source` bằng repository và kiểm tra `connections` có đủ hai relationship properties. Cách này tách riêng hai khả năng:
+Then load `source` via the repository and check that `connections` contains both relationship-properties objects. This separates two capabilities:
 
-- Mapping ghi: object Java được lưu thành đúng graph.
-- Mapping đọc: graph có sẵn được hydrate thành đúng object Java.
+- Write mapping: Java objects are persisted into the right graph.
+- Read mapping: an existing graph is hydrated into the right Java objects.
 
-Ví dụ test chiều đọc:
+Read-path test example:
 
 ```java
 @Test
@@ -401,15 +401,15 @@ void mapsParallelRelationshipsCreatedDirectlyByCypher() {
 }
 ```
 
-Nếu test chỉ dùng repository save rồi đọc lại, cùng một sai lầm trong mapping có thể xuất hiện ở cả hai chiều và khó nhận ra. Fixture Cypher độc lập giúp kiểm tra chiều đọc rõ hơn.
+If tests only save through the repository and read back, the same mapping mistake can appear in both directions and go unnoticed. Independent Cypher fixtures test the read direction more clearly.
 
-Khi tạo fixture trực tiếp, chú ý test transaction. Nếu `@DataNeo4jTest` đang mở transaction, fixture và repository query trong cùng test thường nhìn thấy dữ liệu của nhau. Không mở một session/transaction Driver độc lập rồi giả định nó chia sẻ transaction của Spring.
+When creating fixtures directly, pay attention to test transactions. When `@DataNeo4jTest` has an open transaction, fixtures and repository queries inside the same test usually see each other's data. Do not open an independent Driver session/transaction and assume it shares Spring's transaction.
 
-## 9. Kiểm tra hướng relationship
+## 9. Verifying Relationship Direction
 
-SDN mặc định ánh xạ relationship theo `OUTGOING` nếu không khai báo direction. Với `INCOMING`, field trên entity biểu diễn relationship đi từ node kia vào node hiện tại. Test nên tạo graph theo hướng cụ thể và xác nhận query mapping không đảo chiều.
+SDN defaults relationship mapping to `OUTGOING` when no direction is specified. With `INCOMING`, the field on the entity represents relationships going from the other node into the current node. Tests should create graphs with explicit direction and verify query mapping does not invert the direction.
 
-Ví dụ Cypher:
+Cypher example:
 
 ```cypher
 MATCH (source:Person {name: 'source'})
@@ -417,59 +417,59 @@ CREATE (target:Person {name: 'target'})
 CREATE (source)-[:FOLLOWS]->(target);
 ```
 
-Nếu entity `Person` khai báo `@Relationship(type = "FOLLOWS", direction = Direction.OUTGOING)`, field của `source` phải chứa `target`. Nếu khai báo `INCOMING`, field tương ứng trên `target` mới biểu diễn `source`.
+If the `Person` entity declares `@Relationship(type = "FOLLOWS", direction = Direction.OUTGOING)`, `source`'s field must contain `target`. If declared `INCOMING`, the corresponding field on `target` represents `source`.
 
-Không khai báo cùng một relationship hai chiều trên cả hai entity chỉ vì muốn truy cập thuận tiện. SDN có thể mở rộng truy vấn qua toàn bộ graph được mô hình hóa và hydrate nhiều node hơn dự kiến. Dùng projection hoặc custom query khi chỉ cần một góc nhìn hẹp.
+Do not declare the same relationship bidirectionally on both entities merely for convenient navigation. SDN can expand queries across the entire modeled graph and hydrate far more nodes than expected. Use projections or custom queries when only a narrow view is needed.
 
-## 10. Lưu ý về transaction và test slice
+## 10. Notes on Transactions and the Test Slice
 
-`@DataNeo4jTest` mặc định tạo transaction imperative cho test và rollback khi test kết thúc. Điều này giúp test độc lập mà không cần xóa dữ liệu sau mỗi method. Tuy nhiên:
+`@DataNeo4jTest` creates an imperative test transaction by default and rolls back when the test finishes. This keeps tests independent without deleting data after each method. However:
 
-- Transaction của test là imperative. Nó không chứng minh reactive transaction behavior.
-- Reactive repository/service không được bao bọc bởi test transaction imperative như mong đợi; cần dùng `TransactionalOperator` hoặc test setup riêng cho reactive flow.
-- Nếu cần kiểm tra hành vi sau commit hoặc tương tác qua HTTP server chạy ở thread khác, transaction của test không tự rollback transaction trên server.
-- Nếu tắt transaction test bằng `Propagation.NOT_SUPPORTED`, phải tự dọn dữ liệu hoặc dùng database/container riêng cho test.
+- The test transaction is imperative. It does not prove reactive transaction behavior.
+- Reactive repositories/services are not wrapped by the imperative test transaction as expected; use `TransactionalOperator` or a dedicated reactive setup for reactive flows.
+- If you need to test post-commit behavior or interactions through an HTTP server running on another thread, the test's transaction will not automatically roll back transactions committed on the server.
+- If you disable the test transaction via `Propagation.NOT_SUPPORTED`, you must clean up data yourself or use a dedicated database/container for tests.
 
-Với test chạy song song, dùng tên hoặc ID duy nhất cho fixture để các method không cạnh tranh cùng node. Không dựa vào thứ tự thực thi test. Nếu test thay đổi schema hoặc dùng database riêng, quản lý lifecycle database rõ ràng thay vì dùng chung state không kiểm soát.
+For parallel tests, use unique names or IDs for fixtures so methods do not contend over the same nodes. Never rely on test execution order. If tests alter schema or use separate databases, manage database lifecycle explicitly instead of sharing uncontrolled state.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng `Map<String, Person>` rồi đặt thêm `@Relationship(type = ...)` | Xung đột với cơ chế dynamic type lấy từ map key | Không cấu hình `@Relationship` trên dynamic map |
-| Dùng dynamic map khi cần metadata riêng cho từng cạnh | Không biểu diễn được relationship properties theo mô hình mong muốn | Dùng `@RelationshipProperties` với type tĩnh |
-| Thiếu `@TargetNode` | SDN không biết node ở đầu kia của relationship | Đánh dấu đúng một target field |
-| Thiếu `@RelationshipId` trong relationship-properties class | SDN không thể nhận diện cạnh an toàn khi ghi và có thể lỗi mapping | Khai báo field ID nội bộ theo yêu cầu SDN |
-| Dùng một relationship object cho nhiều cạnh | Các cạnh có thể bị đồng nhất hoặc mất metadata riêng | Tạo một object relationship-properties cho mỗi cạnh |
-| Chỉ assert số phần tử collection | Có thể bỏ sót metadata hoặc relationship type sai | Assert ID, property, target và đối chiếu bằng Cypher |
-| Chỉ test bằng mock repository | Không kiểm tra mapping thực tế hoặc Cypher | Dùng Neo4j Testcontainers/Test Harness |
-| Tạo fixture bằng session độc lập rồi đọc trong transaction khác | Test có thể không nhìn thấy dữ liệu chưa commit | Dùng cùng transaction/client hoặc commit fixture trước khi đọc |
-| Test reactive với transaction imperative của `@DataNeo4jTest` | Kết quả rollback/commit không phản ánh reactive transaction | Dùng `TransactionalOperator` và test reactive riêng |
-| Khai báo relationship hai chiều không cần thiết | Truy vấn hydrate có thể mở rộng quá lớn | Chọn một aggregate direction hoặc dùng projection |
-| Chỉ kiểm tra object trước `save()` | Chưa chứng minh dữ liệu đã được ghi đúng | Save, reload và assert graph trực tiếp |
+| Using `Map<String, Person>` and also placing `@Relationship(type = ...)` | Conflicts with the dynamic type mechanism taken from map keys | Do not configure `@Relationship` on dynamic maps |
+| Using a dynamic map when per-edge metadata is needed | Cannot represent relationship properties as intended | Use `@RelationshipProperties` with a static type |
+| Missing `@TargetNode` | SDN does not know the node at the other end of the relationship | Annotate exactly one target field |
+| Missing `@RelationshipId` in relationship-properties class | SDN cannot safely identify edges on write and mapping may fail | Declare the internal ID field required by SDN |
+| Reusing one relationship object for multiple edges | Edges may be merged or lose distinct metadata | Create a separate relationship-properties object for each edge |
+| Asserting only collection size | Can miss wrong metadata or wrong relationship types | Assert IDs, properties, targets, and cross-check with Cypher |
+| Testing only with mocked repositories | Does not test real mapping or Cypher | Use Neo4j Testcontainers/Test Harness |
+| Creating fixtures in an independent session and reading in another transaction | Test might not see uncommitted data | Use the same transaction/client or commit fixtures before reading |
+| Testing reactive code with `@DataNeo4jTest`'s imperative transaction | Rollback/commit outcomes do not reflect reactive transactions | Use `TransactionalOperator` and dedicated reactive tests |
+| Declaring unnecessary bidirectional relationships | Hydration queries can expand too widely | Pick one aggregate direction or use projections |
+| Inspecting objects only before `save()` | Does not prove data was persisted properly | Save, reload, and assert the graph directly |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-Xây dựng graph mạng lưới cộng tác:
+Build a collaboration network graph:
 
-1. Tạo hai node `Person` là `source` và `target`.
-2. Thêm hai relationship `CONNECTED_TO` cùng nối `source` đến `target`, với `channel` lần lượt là `EMAIL` và `CHAT`.
-3. Thêm hai dynamic relationship type `MENTORS` và `COLLABORATES_WITH` cùng trỏ đến `target`.
-4. Lưu graph qua repository, tải lại và xác nhận hai relationship properties cùng hai dynamic map key được khôi phục.
-5. Dùng Cypher đếm riêng số cạnh `CONNECTED_TO` và lấy danh sách relationship type động.
-6. Cập nhật `status` của một cạnh và xác nhận cạnh còn lại không đổi.
-7. Xóa một cạnh khỏi collection, lưu lại và xác nhận chỉ cạnh đó bị xóa.
-8. Tạo fixture bằng Cypher trước, sau đó kiểm tra SDN hydrate được hai cạnh cùng type.
-9. Chạy test với Testcontainers và xác nhận database được dọn sau test theo transaction lifecycle.
-10. Viết một test riêng cho reactive repository nếu ứng dụng có reactive stack.
+1. Create two `Person` nodes, `source` and `target`.
+2. Add two `CONNECTED_TO` relationships both linking `source` to `target`, with `channel` set to `EMAIL` and `CHAT` respectively.
+3. Add two dynamic relationship types `MENTORS` and `COLLABORATES_WITH` both pointing to `target`.
+4. Save the graph through the repository, reload it, and confirm both relationship-properties objects and both dynamic map keys are restored.
+5. Use Cypher to count `CONNECTED_TO` edges specifically and retrieve the list of dynamic relationship types.
+6. Update `status` on one edge and verify the other edge remains unchanged.
+7. Remove one edge from the collection, save, and verify only that edge was removed.
+8. Create fixtures via Cypher beforehand, then verify SDN hydrates two edges of the same type.
+9. Run the tests with Testcontainers and confirm the database is cleaned after each test by the transaction lifecycle.
+10. Write a separate test for a reactive repository if the application includes a reactive stack.
 
-Sau bài tập, hãy giải thích được khác biệt giữa dynamic relationship map và relationship properties, vai trò của `@RelationshipId`, cách SDN phân biệt nhiều cạnh cùng cặp node và vì sao cần kết hợp repository assertion với Cypher assertion.
+After the exercise, explain the difference between a dynamic relationship map and relationship properties, the role of `@RelationshipId`, how SDN distinguishes multiple edges between the same pair of nodes, and why repository assertions should be combined with Cypher assertions.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử relationship cần xác nhận cả object mapping lẫn cấu trúc graph thực tế. Dynamic relationships dùng key của `Map<String, Person>` hoặc `Map<Enum, Person>` làm relationship type; relationship có metadata dùng `@RelationshipProperties`, `@TargetNode` và `@RelationshipId`. Khi nhiều relationship cùng type nối cùng một cặp node, tạo một relationship-properties object riêng cho từng cạnh và kiểm tra ID cùng thuộc tính sau round-trip. Dùng `@DataNeo4jTest` kết hợp Neo4j Testcontainers hoặc Test Harness, đọc lại bằng repository và đối chiếu bằng Cypher để phát hiện lỗi ở cả chiều ghi lẫn chiều đọc.
+Testing relationships must verify both object mapping and actual graph structure. Dynamic relationships use keys of `Map<String, Person>` or `Map<Enum, Person>` as relationship types; relationships carrying metadata use `@RelationshipProperties`, `@TargetNode`, and `@RelationshipId`. When multiple relationships of the same type connect the same pair of nodes, create a separate relationship-properties object for each edge and verify both IDs and properties after round-trip. Use `@DataNeo4jTest` paired with Neo4j Testcontainers or Test Harness, reload through the repository, and cross-check with Cypher to catch bugs in both write and read paths.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Metadata-based Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 - [Spring Data Neo4j – RelationshipProperties API](https://docs.spring.io/spring-data/neo4j/docs/current/api/org/springframework/data/neo4j/core/schema/RelationshipProperties.html)

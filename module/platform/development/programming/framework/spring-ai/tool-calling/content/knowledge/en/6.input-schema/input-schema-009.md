@@ -1,33 +1,33 @@
-# Phân biệt ràng buộc schema với kiểm tra dữ liệu lúc thực thi
+# Distinguishing Schema Constraints from Runtime Data Validation
 
-Trong Spring AI tool calling, input schema mô tả dữ liệu mà mô hình cần gửi khi yêu cầu gọi một công cụ. Schema giúp mô hình hiểu tên trường, kiểu dữ liệu, trường bắt buộc và một số giới hạn về định dạng hoặc giá trị. Tuy nhiên, một đối số phù hợp với schema vẫn có thể sai nghiệp vụ, không tồn tại hoặc vượt quá quyền của người dùng.
+In Spring AI tool calling, the input schema describes the data a model needs to send when requesting a tool invocation. The schema helps the model understand field names, data types, required fields, and certain format or value constraints. However, an argument that satisfies the schema can still be invalid under business rules, reference a nonexistent record, or exceed the user's permissions.
 
-Vì vậy, cần phân biệt hai trách nhiệm:
+Therefore, distinguish two responsibilities:
 
-- **Ràng buộc schema** mô tả hợp đồng đầu vào để mô hình tạo yêu cầu gọi có cấu trúc phù hợp.
-- **Kiểm tra lúc thực thi** xác minh dữ liệu thực tế, quy tắc nghiệp vụ và quyền truy cập trước khi ứng dụng thực hiện thao tác.
+- **Schema constraints** describe the input contract so the model produces well-structured call requests.
+- **Runtime validation** verifies real data, business rules, and access permissions before the application performs the operation.
 
-Schema là lớp hướng dẫn và ràng buộc hình dạng dữ liệu. Ứng dụng vẫn phải kiểm tra dữ liệu tại ranh giới thực thi trước khi gọi dịch vụ nghiệp vụ.
+The schema is a guidance and data-shape layer. The application must still validate data at the execution boundary before calling business services.
 
-## 1. Hai lớp kiểm soát khác nhau
+## 1. Two Distinct Layers of Control
 
-Giả sử ứng dụng có tool tra cứu tồn kho theo mã SKU. Schema yêu cầu mô hình gửi một chuỗi có dạng mã SKU. Mô hình gửi **SKU-100**; dữ liệu này có thể đúng kiểu và đúng định dạng, nhưng sản phẩm có thể không tồn tại, không thuộc tenant hiện tại hoặc người dùng không được phép xem.
+Suppose an application has a tool to look up inventory by SKU code. The schema asks the model to send a string formatted as a SKU. The model sends **SKU-100**; this value may have the right type and format, yet the product might not exist, might belong to a different tenant, or the user might lack permission to view it.
 
-| Câu hỏi | Schema đầu vào | Kiểm tra lúc thực thi |
+| Question | Input Schema | Runtime Validation |
 | --- | --- | --- |
-| Trường nào cần gửi? | Mô tả bằng **required** | Kiểm tra dữ liệu thực nhận có thiếu không |
-| Giá trị có đúng kiểu? | Khai báo **type** | Kiểm tra sau khi parse/bind |
-| Chuỗi có đúng định dạng? | Có thể mô tả bằng **pattern** | Kiểm tra theo quy tắc thực tế |
-| Số lượng có nằm trong giới hạn? | Có thể mô tả **minimum**, **maximum** | Kiểm tra giới hạn nghiệp vụ hiện hành |
-| SKU có tồn tại? | Schema không thể xác minh dữ liệu lưu trữ | Service tra cứu nguồn dữ liệu |
-| Người dùng có quyền xem SKU? | Schema không xác định danh tính đáng tin cậy | Ứng dụng xác thực và phân quyền |
-| Kết quả có còn hợp lệ tại thời điểm xử lý? | Schema không biết trạng thái hệ thống | Service kiểm tra trạng thái hiện tại |
+| Which fields must be sent? | Described via **required** | Checks whether received data is missing fields |
+| Is the value the right type? | Declared via **type** | Verified after parsing/binding |
+| Does the string match the format? | Can be described with **pattern** | Validated against actual rules |
+| Is the quantity within limits? | Can describe **minimum**, **maximum** | Enforced against active business limits |
+| Does the SKU exist? | Schema cannot verify stored data | Service queries the data source |
+| Is the user authorized to view the SKU? | Schema does not establish trusted identity | Application authenticates and authorizes |
+| Is the result still valid at processing time? | Schema has no visibility into system state | Service verifies current state |
 
-Ví dụ, **SKU-100** có thể hợp lệ về cú pháp nhưng không tồn tại trong kho. **SKU-101** có thể tồn tại nhưng thuộc một tenant khác. Cả hai trường hợp đều cần được xử lý ở phía ứng dụng.
+For example, **SKU-100** may be syntactically valid yet not exist in inventory. **SKU-101** may exist yet belong to another tenant. Both cases must be handled on the application side.
 
-## 2. Schema đầu vào mô tả điều gì?
+## 2. What Does the Input Schema Describe?
 
-Schema thường được biểu diễn bằng JSON Schema. Một schema cho tool tra cứu tồn kho có thể trông như sau:
+Schemas are commonly represented with JSON Schema. A schema for an inventory lookup tool might look like this:
 
 ~~~json
 {
@@ -35,14 +35,14 @@ Schema thường được biểu diễn bằng JSON Schema. Một schema cho too
   "properties": {
     "sku": {
       "type": "string",
-      "description": "Mã SKU, ví dụ SKU-100",
+      "description": "SKU code, e.g. SKU-100",
       "minLength": 7,
       "maxLength": 16,
       "pattern": "^SKU-[A-Z0-9]+$"
     },
     "includeWarehouse": {
       "type": "boolean",
-      "description": "Có bao gồm tên kho trong kết quả hay không"
+      "description": "Whether to include warehouse names in the result"
     }
   },
   "required": ["sku"],
@@ -50,22 +50,22 @@ Schema thường được biểu diễn bằng JSON Schema. Một schema cho too
 }
 ~~~
 
-Các thành phần có ý nghĩa:
+Meaning of the components:
 
-- **type** xác định kiểu dữ liệu của object hoặc thuộc tính.
-- **properties** liệt kê các trường hợp lệ của object.
-- **description** giải thích ý nghĩa của trường để mô hình tạo giá trị phù hợp.
-- **required** liệt kê tên những trường bắt buộc phải có trong object.
-- **minLength**, **maxLength**, **minimum**, **maximum**, **minItems** và **maxItems** mô tả một số giới hạn cơ bản.
-- **pattern** mô tả mẫu chuỗi bằng biểu thức chính quy.
-- **enum** giới hạn giá trị vào một tập lựa chọn đã biết.
-- **additionalProperties: false** yêu cầu object không có thuộc tính ngoài danh sách được khai báo, nếu bộ xử lý schema hỗ trợ ràng buộc này.
+- **type** specifies the data type of the object or property.
+- **properties** lists valid fields of the object.
+- **description** explains a field's meaning so the model produces appropriate values.
+- **required** lists the names of fields that must be present in the object.
+- **minLength**, **maxLength**, **minimum**, **maximum**, **minItems**, and **maxItems** express basic bounds.
+- **pattern** describes a string pattern via regular expression.
+- **enum** restricts values to a known set of choices.
+- **additionalProperties: false** requires the object to contain no properties outside the declared list, if the schema processor enforces that constraint.
 
-Schema trên giúp mô hình hiểu rằng **sku** là chuỗi bắt buộc, có định dạng bắt đầu bằng **SKU-**, còn **includeWarehouse** là boolean tùy chọn. Nó không xác minh SKU có trong cơ sở dữ liệu hay người dùng có quyền xem kho tương ứng.
+The schema above tells the model that **sku** is a required string formatted starting with **SKU-**, while **includeWarehouse** is an optional boolean. It does not verify that the SKU exists in the database or that the user has permission to inspect that warehouse.
 
-### required không có nghĩa là không được null
+### required Does Not Mean Non-Null
 
-Trong JSON Schema, **required** yêu cầu thuộc tính phải xuất hiện trong object. Điều đó khác với việc thuộc tính phải có giá trị khác null. Ví dụ, một trường có thể xuất hiện với giá trị null nếu schema cho phép kiểu null.
+In JSON Schema, **required** requires the property to appear in the object. That is distinct from requiring the property to have a non-null value. For instance, a field can appear with a null value if the schema allows the null type.
 
 ~~~json
 {
@@ -79,11 +79,11 @@ Trong JSON Schema, **required** yêu cầu thuộc tính phải xuất hiện tr
 }
 ~~~
 
-Trong ví dụ này, **note** bắt buộc phải xuất hiện nhưng giá trị null vẫn được chấp nhận. Nếu trường tùy chọn và không xuất hiện, ứng dụng cần quy định giá trị mặc định. Nếu trường xuất hiện với null, ứng dụng cần xử lý riêng theo hợp đồng dữ liệu. Không nên mặc định xem thiếu trường và null là cùng một tình huống.
+In this example, **note** must be present, yet a null value is still accepted. If a field is optional and omitted, the application must define a default. If a field appears with null, the application must handle it explicitly per the data contract. Do not treat an omitted field and null as identical by default.
 
-### enum, pattern và format
+### enum, pattern, and format
 
-**enum** hữu ích khi trường chỉ nhận một số lựa chọn đã biết, chẳng hạn:
+**enum** is useful when a field accepts only a known set of options, for instance:
 
 ~~~json
 {
@@ -92,11 +92,11 @@ Trong ví dụ này, **note** bắt buộc phải xuất hiện nhưng giá tr�
 }
 ~~~
 
-**pattern** phù hợp với chuỗi có quy ước hình dạng như SKU, mã bưu chính hoặc mã tham chiếu. **format** có thể mô tả ngữ nghĩa của giá trị như **date**, **date-time** hoặc **email**. Tuy nhiên, mức độ thực thi format phụ thuộc vào bộ kiểm tra JSON Schema và cấu hình của nó; nhiều hệ thống xem format là annotation hoặc hint. Không dùng format như bằng chứng duy nhất rằng một giá trị đã được xác thực.
+**pattern** suits strings with structural conventions such as SKUs, postal codes, or reference codes. **format** can express semantic formats such as **date**, **date-time**, or **email**. However, how strictly format is enforced depends on the JSON Schema validator and its configuration; many systems treat format as an annotation or hint. Never treat format as sole proof that a value has been validated.
 
-## 3. Spring AI đưa schema vào tool definition như thế nào?
+## 3. How Spring AI Embeds Schemas into Tool Definitions
 
-Với tool khai báo bằng phương thức, Spring AI có thể tạo input schema từ kiểu tham số, chữ ký phương thức và metadata annotation. Ví dụ:
+For method-declared tools, Spring AI can generate the input schema from parameter types, the method signature, and annotation metadata. Example:
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -114,14 +114,14 @@ public class InventoryTools {
 
     @Tool(
         name = "lookup_inventory",
-        description = "Tra cứu tồn kho theo mã SKU. Công cụ chỉ đọc dữ liệu."
+        description = "Look up inventory by SKU code. Read-only tool."
     )
     public String lookupInventory(
             @ToolParam(
-                description = "Mã SKU cần tra cứu, ví dụ SKU-100"
+                description = "SKU code to look up, e.g. SKU-100"
             ) String sku,
             @ToolParam(
-                description = "Có bao gồm tên kho hay không",
+                description = "Whether to include warehouse names",
                 required = false
             ) Boolean includeWarehouse) {
 
@@ -130,78 +130,78 @@ public class InventoryTools {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Kiểu **String** của **sku** được dùng để mô tả một giá trị chuỗi.
-- Kiểu **Boolean** của **includeWarehouse** được dùng để mô tả giá trị boolean.
-- **@ToolParam** cung cấp mô tả và cho phép đánh dấu tham số không bắt buộc.
-- **@Tool** cung cấp tên và mô tả mục đích của công cụ.
+- The **String** type of **sku** is used to describe a string value.
+- The **Boolean** type of **includeWarehouse** is used to describe a boolean value.
+- **@ToolParam** provides descriptions and marks optional parameters.
+- **@Tool** provides the tool's name and purpose description.
 
-**@ToolParam** không phải một bộ kiểm tra nghiệp vụ tổng quát. Các thuộc tính của annotation này phục vụ metadata tham số mà Spring AI dùng để tạo tool definition. Không nên suy ra rằng mọi annotation Bean Validation trên tham số sẽ tự động được chuyển thành JSON Schema hoặc tự động được thực thi khi callback chạy.
+**@ToolParam** is not a general-purpose business validator. Its attributes supply parameter metadata that Spring AI uses to construct the tool definition. Do not assume that every Bean Validation annotation on a parameter automatically turns into JSON Schema or runs automatically when the callback executes.
 
-Nếu cần kiểm soát chi tiết hơn đối với schema, ứng dụng có thể cung cấp schema tường minh trong **ToolDefinition**, hoặc cấu hình kiểu đầu vào/schema cho callback tương ứng. API cụ thể và khả năng sinh schema phụ thuộc phiên bản Spring AI. Dù schema được sinh tự động hay khai báo thủ công, ứng dụng vẫn cần xác thực dữ liệu ở runtime.
+When finer control over the schema is needed, the application can supply an explicit schema in **ToolDefinition**, or configure the input type/schema on the corresponding callback. Exact APIs and schema generation capabilities depend on the Spring AI version. Whether generated automatically or declared manually, the application must still validate data at runtime.
 
-## 4. Vì sao schema không đủ để bảo vệ ứng dụng?
+## 4. Why Schema Alone Cannot Protect the Application
 
-Có một số giới hạn cơ bản:
+There are several fundamental limitations:
 
-1. **Mô hình có thể tạo dữ liệu không đúng.** Schema giúp định hướng nhưng không phải mọi provider hoặc chế độ gọi tool đều thực thi mọi keyword theo cùng một cách.
-2. **Schema không truy vấn được trạng thái nghiệp vụ.** Nó không biết SKU có tồn tại, số lượng hiện tại là bao nhiêu hoặc đơn hàng đã bị hủy chưa.
-3. **Schema không xác thực danh tính.** Một trường **userId** hoặc **tenantId** do mô hình gửi vẫn là dữ liệu đầu vào không đáng tin cậy.
-4. **Schema không thay thế kiểm tra quyền.** Giá trị có cấu trúc hợp lệ vẫn có thể trỏ đến tài nguyên người dùng không được phép truy cập.
-5. **Trạng thái có thể thay đổi sau khi tạo tool call.** Một mặt hàng còn hàng khi mô hình tạo yêu cầu nhưng đã hết hàng khi service thực thi.
-6. **Schema không thay thế kiểm soát tác động phụ.** Một yêu cầu hợp lệ về kiểu dữ liệu vẫn có thể là hành động không được phép trong luồng hiện tại.
+1. **The model can still generate bad data.** Schemas guide generation, yet not all providers or tool-calling modes enforce every keyword identically.
+2. **Schemas cannot query business state.** They do not know whether a SKU exists, what current stock is, or whether an order has been cancelled.
+3. **Schemas do not authenticate identity.** A **userId** or **tenantId** sent by the model remains untrusted input data.
+4. **Schemas do not replace authorization checks.** A structurally valid value can still point to a resource the user is not permitted to access.
+5. **State can change after the tool call is generated.** An item may be in stock when the model generates the request and out of stock when the service executes.
+6. **Schemas do not replace side-effect controls.** A type-valid request can still represent an action disallowed in the current workflow.
 
-Ngay cả khi provider hỗ trợ chế độ strict hoặc constrained tool schema, ứng dụng vẫn phải xác minh đầu vào, quyền và trạng thái nghiệp vụ trước khi thực hiện. Cơ chế strict có thể giảm lỗi về cấu trúc, nhưng không thể xác nhận một sự kiện trong database hoặc quyết định người dùng có quyền trên tài nguyên.
+Even when a provider supports strict mode or constrained tool schemas, the application must still verify inputs, permissions, and business state before execution. Strict mode reduces structural errors, yet it cannot verify a database fact or decide whether a user is authorized on a resource.
 
-## 5. Quy trình kiểm tra tại runtime
+## 5. Runtime Validation Workflow
 
-Một quy trình thực thi an toàn có thể chia thành các bước:
+A safe execution workflow can be broken into stages:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận tool call] --> B[Parse và bind đối số]
-    B --> C{Dữ liệu đúng cấu trúc?}
-    C -->|Không| X[Trả lỗi đầu vào an toàn]
-    C -->|Có| D[Kiểm tra định dạng và giới hạn]
-    D --> E{Đầu vào hợp lệ?}
-    E -->|Không| X
-    E -->|Có| F[Lấy danh tính và context tin cậy]
-    F --> G{Có quyền trên tài nguyên?}
-    G -->|Không| Y[Từ chối truy cập]
-    G -->|Có| H[Kiểm tra quy tắc nghiệp vụ]
-    H --> I{Nghiệp vụ cho phép?}
-    I -->|Không| Z[Trả kết quả nghiệp vụ phù hợp]
-    I -->|Có| J[Thực thi service]
-    J --> K[Giới hạn và chuẩn hóa kết quả]
-    K --> L[Trả tool result]
+    A[Receive tool call] --> B[Parse and bind arguments]
+    B --> C{Structurally valid?}
+    C -->|No| X[Return safe input error]
+    C -->|Yes| D[Validate format and bounds]
+    D --> E{Inputs valid?}
+    E -->|No| X
+    E -->|Yes| F[Get trusted identity and context]
+    F --> G{Authorized on resource?}
+    G -->|No| Y[Deny access]
+    G -->|Yes| H[Check business rules]
+    H --> I{Allowed by business rules?}
+    I -->|No| Z[Return appropriate business result]
+    I -->|Yes| J[Execute service]
+    J --> K[Limit and normalize result]
+    K --> L[Return tool result]
 ~~~
 
-### Bước 1: Parse và bind
+### Step 1: Parse and Bind
 
-Đối số JSON cần được parse thành kiểu dữ liệu mà callback hoặc phương thức tool mong đợi. JSON sai cú pháp, kiểu không thể chuyển đổi hoặc trường bắt buộc bị thiếu có thể làm thất bại ngay ở bước này.
+JSON arguments must be parsed into the data types expected by the callback or tool method. Malformed JSON, unconvertible types, or missing required fields can fail immediately at this step.
 
-Ứng dụng cần xử lý các lỗi binding một cách có kiểm soát. Không nên giả định mọi chuỗi đều chuyển được thành số, ngày hoặc enum. Nếu một giá trị không parse được, không gọi dịch vụ nghiệp vụ với giá trị mặc định tùy tiện.
+The application must handle binding failures in a controlled way. Never assume every string can convert into a number, date, or enum. If a value fails to parse, do not invoke the business service with an arbitrary fallback.
 
-### Bước 2: Kiểm tra cấu trúc và định dạng
+### Step 2: Validate Structure and Format
 
-Kiểm tra null, chuỗi rỗng, độ dài, biểu thức chính quy, giới hạn số và các quan hệ giữa trường. Một số ràng buộc có thể lặp lại từ schema bằng Bean Validation hoặc validator riêng. Việc lặp lại là có chủ đích: schema giúp mô hình tạo đầu vào; validator ở server xác nhận dữ liệu thực nhận.
+Check for nulls, empty strings, lengths, regular expressions, numeric bounds, and cross-field relationships. Some constraints may intentionally mirror the schema via Bean Validation or custom validators. That duplication is deliberate: the schema helps the model produce inputs; the server-side validator verifies the actual payload received.
 
-### Bước 3: Xác thực và phân quyền
+### Step 3: Authentication and Authorization
 
-Lấy danh tính người dùng từ cơ chế xác thực của ứng dụng. Kiểm tra quyền trên tài nguyên cụ thể và phạm vi tenant trước khi truy vấn hoặc thay đổi dữ liệu. Không lấy quyền từ mô tả tool hoặc trường do mô hình tự chọn.
+Obtain user identity from the application's authentication mechanism. Verify permissions on the specific resource and tenant scope before querying or mutating data. Never derive permissions from tool descriptions or model-selected fields.
 
-### Bước 4: Kiểm tra quy tắc nghiệp vụ
+### Step 4: Validate Business Rules
 
-Xác minh các điều kiện phụ thuộc dữ liệu và trạng thái hiện tại, ví dụ sản phẩm còn tồn tại, ngày kết thúc không trước ngày bắt đầu, số lượng có thể bán đủ đáp ứng yêu cầu hoặc bản ghi vẫn ở trạng thái cho phép xử lý.
+Verify conditions depending on persisted data and current state, such as product existence, end date not before start date, sufficient sellable stock, or whether the record is in an actionable state.
 
-### Bước 5: Thực thi và chuẩn hóa kết quả
+### Step 5: Execute and Normalize the Result
 
-Chỉ sau các bước kiểm tra mới gọi service nghiệp vụ. Kết quả gửi lại mô hình cần ngắn gọn, đúng dữ kiện và không chứa dữ liệu nhạy cảm hoặc chi tiết nội bộ không cần thiết.
+Invoke the business service only after these checks pass. The result sent back to the model should be concise, factual, and free of sensitive data or unnecessary internal details.
 
-## 6. Ví dụ kiểm tra dữ liệu bằng Bean Validation
+## 6. Example of Data Validation Using Bean Validation
 
-Giả sử SKU phải có dạng **SKU-** theo sau bởi 3 đến 12 ký tự chữ in hoa hoặc chữ số. Có thể mô tả quy tắc bằng một record đầu vào:
+Suppose a SKU must follow **SKU-** followed by 3 to 12 uppercase letters or digits. You can express the rules using an input record:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -216,7 +216,7 @@ public record SkuQuery(
 ) {}
 ~~~
 
-Sau đó dùng **jakarta.validation.Validator** một cách tường minh trong lớp tool hoặc service:
+Then invoke **jakarta.validation.Validator** explicitly in the tool or service class:
 
 ~~~java
 import jakarta.validation.ConstraintViolation;
@@ -237,15 +237,15 @@ public class InventoryTools {
         this.validator = validator;
     }
 
-    @Tool(description = "Tra cứu tồn kho theo mã SKU.")
+    @Tool(description = "Look up inventory by SKU code.")
     public String lookupInventory(
-            @ToolParam(description = "Mã SKU, ví dụ SKU-100") String sku) {
+            @ToolParam(description = "SKU code, e.g. SKU-100") String sku) {
 
         Set<ConstraintViolation<SkuQuery>> violations =
             validator.validate(new SkuQuery(sku));
 
         if (!violations.isEmpty()) {
-            return "Mã SKU không hợp lệ. Hãy cung cấp mã theo dạng SKU-100.";
+            return "Invalid SKU code. Please provide a code formatted like SKU-100.";
         }
 
         return inventoryQueryService.lookup(sku);
@@ -253,24 +253,24 @@ public class InventoryTools {
 }
 ~~~
 
-Ở đây, validator được gọi rõ ràng. Ứng dụng cần có một Bean Validation provider trên classpath để Spring cung cấp bean **Validator**; với Spring Boot, có thể dùng starter validation phù hợp với phiên bản dự án. Việc đặt annotation **@NotBlank**, **@Size** hoặc **@Pattern** trên một record không có nghĩa Spring AI tự động chạy Bean Validation khi gọi tool. Nếu muốn dùng method validation của Spring, cần cấu hình đúng bean, proxy và cơ chế validation; với luồng tool, hãy kiểm tra rõ rằng bước validation thực sự được thực thi. Không nên dựa vào giả định.
+Here, the validator is called explicitly. The application needs a Bean Validation provider on the classpath so Spring supplies a **Validator** bean; with Spring Boot, use the validation starter matching your project version. Placing **@NotBlank**, **@Size**, or **@Pattern** on a record does not mean Spring AI automatically triggers Bean Validation during tool calls. If you want to use Spring method validation, configure the proper beans, proxies, and validation setup; for tool flows, explicitly verify that the validation step actually runs. Never rely on assumptions.
 
-Thông báo trả về được giới hạn ở thông tin cần để người dùng sửa đầu vào. Không trả toàn bộ **ConstraintViolation**, tên lớp nội bộ hoặc stack trace cho mô hình nếu những chi tiết đó không cần thiết.
+The returned message is limited to what is needed for the caller to fix the input. Do not leak full **ConstraintViolation** objects, internal class names, or stack traces to the model when those details are unnecessary.
 
-## 7. Kiểm tra quy tắc nghiệp vụ và quyền truy cập
+## 7. Validating Business Rules and Access Permissions
 
-Đầu vào hợp lệ về cú pháp chưa đảm bảo nghiệp vụ cho phép. Ví dụ, **SKU-100** có thể hợp lệ theo regex nhưng không có trong kho. Service cần truy vấn trạng thái thực tế và trả kết quả tương ứng.
+Syntactically valid input does not guarantee business validity. For example, **SKU-100** may pass regex validation yet not exist in inventory. The service must query actual state and return the corresponding outcome.
 
-Với dữ liệu nhiều tenant, tenant ID cần đến từ context đáng tin cậy do ứng dụng cung cấp:
+For multi-tenant data, the tenant ID must come from trusted application-supplied context:
 
 ~~~java
 import org.springframework.ai.chat.model.ToolContext;
 
 @Tool(
-    description = "Tra cứu tồn kho của một SKU trong tenant hiện tại."
+    description = "Look up inventory of a SKU in the current tenant."
 )
 public String lookupInventory(
-        @ToolParam(description = "Mã SKU cần tra cứu") String sku,
+        @ToolParam(description = "SKU code to look up") String sku,
         ToolContext toolContext) {
 
     String tenantId =
@@ -280,7 +280,7 @@ public String lookupInventory(
 }
 ~~~
 
-Ứng dụng cung cấp context từ phiên đăng nhập đã xác thực:
+The application populates the context from the authenticated login session:
 
 ~~~java
 import java.util.Map;
@@ -293,84 +293,84 @@ return chatClient.prompt()
     .content();
 ~~~
 
-**tenantId** trong ví dụ không phải một trường trong schema đầu vào của mô hình. Ứng dụng lấy nó từ danh tính đã xác thực và truyền vào lần thực thi. Service vẫn phải kiểm tra quyền trên SKU và tenant theo chính sách thực tế. Không dùng **ToolContext** như bằng chứng tự thân rằng dữ liệu đã được xác thực; độ tin cậy phụ thuộc vào nơi ứng dụng lấy và cách ứng dụng tạo context.
+In this example, **tenantId** is not a field in the model's input schema. The application extracts it from the authenticated identity and passes it into execution. The service must still verify permissions on the SKU and tenant under active policies. Never treat **ToolContext** as self-proving that data is authenticated; trustworthiness depends on where the application retrieves values and how it constructs the context.
 
-**ToolContext** là tham số ngữ cảnh đặc biệt do Spring AI chuyển cho phương thức tool; nó không phải một trường nghiệp vụ để mô hình tạo trong JSON arguments. Schema của ví dụ này vẫn chỉ cần mô tả **sku**.
+**ToolContext** is a special context parameter passed by Spring AI into the tool method; it is not a business field for the model to populate in JSON arguments. The schema in this example still only needs to describe **sku**.
 
-## 8. Thiếu trường, null và giá trị mặc định
+## 8. Missing Fields, Null, and Default Values
 
-Đối với trường tùy chọn, cần quy định rõ hành vi khi:
+For optional fields, define clear behavior when:
 
-- Trường không xuất hiện trong JSON.
-- Trường xuất hiện với giá trị null.
-- Trường xuất hiện với chuỗi rỗng hoặc giá trị mặc định.
-- Trường có kiểu sai hoặc giá trị ngoài tập cho phép.
+- The field does not appear in JSON.
+- The field appears with value `null`.
+- The field appears with an empty string or a default value.
+- The field has the wrong type or an out-of-set value.
 
-Ví dụ, **includeWarehouse** không bắt buộc có thể được mặc định là **false** khi bị bỏ qua. Nếu trường xuất hiện với **null**, ứng dụng cần quyết định có chấp nhận null hay từ chối. Đừng vô tình chuyển null thành false nếu điều đó làm mất ý nghĩa của dữ liệu.
+For instance, an optional **includeWarehouse** flag can default to **false** when omitted. If the field appears as **null**, the application must decide whether to accept null or reject it. Avoid accidentally converting null into false if doing so distorts data semantics.
 
-Với trường bắt buộc, schema nên đánh dấu **required** và runtime vẫn kiểm tra null/blank theo quy tắc của ứng dụng. Khi một trường được tạo từ dữ liệu nội bộ như tenant ID, user ID hoặc role, không nên đưa nó thành trường do mô hình cung cấp.
+For required fields, the schema should mark them **required** and runtime code must still check null/blank per application rules. When a field comes from internal data such as tenant ID, user ID, or role, never expose it as a model-supplied field.
 
-## 9. Xử lý lỗi validation
+## 9. Handling Validation Errors
 
-Không phải lỗi nào cũng nên được xử lý giống nhau. Nên phân biệt:
+Not all errors should be handled identically. Distinguish:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling Approach |
 | --- | --- | --- |
-| Parse/binding | JSON sai, chuỗi không chuyển được sang số | Từ chối đối số, không gọi service |
-| Cấu trúc/định dạng | SKU rỗng, sai pattern, số âm | Trả hướng dẫn sửa đầu vào |
-| Nghiệp vụ | SKU không tồn tại, kho không có hàng | Trả kết quả nghiệp vụ rõ ràng |
-| Phân quyền | Người dùng không có quyền xem tenant hoặc sản phẩm | Từ chối truy cập, không tiết lộ dữ liệu |
-| Hạ tầng | Database hoặc API kho bị lỗi | Ghi nhận lỗi kỹ thuật và xử lý theo chính sách retry/fallback |
+| Parse/binding | Malformed JSON, unparseable number string | Reject arguments, do not call service |
+| Structure/format | Blank SKU, pattern mismatch, negative number | Return guidance to fix input |
+| Business | SKU does not exist, warehouse out of stock | Return clear business outcome |
+| Authorization | User lacks permission for tenant or product | Deny access without leaking data |
+| Infrastructure | Database or inventory API error | Log technical error and apply retry/fallback policy |
 
-Không biến lỗi database thành thông báo “SKU không tồn tại”. Điều đó làm mô hình và người dùng hiểu sai trạng thái thực tế. Cũng không gửi exception thô, stack trace, câu SQL hoặc thông tin cấu hình nội bộ vào tool result. Hãy dùng lớp xử lý lỗi của ứng dụng hoặc cơ chế xử lý lỗi tool đã cấu hình trong Spring AI để chuyển lỗi thành thông tin an toàn và phù hợp.
+Never turn a database error into "SKU does not exist." Doing so misleads both the model and the user about the real state. Likewise, never return raw exceptions, stack traces, SQL queries, or internal configuration details in a tool result. Use an application error handler or Spring AI's configured tool error handling to translate failures into safe, appropriate responses.
 
-## 10. Khác biệt giữa schema provider và validator của ứng dụng
+## 10. Differences Between Provider Schemas and Application Validators
 
-Tool definition được gửi đến provider/model dưới dạng hợp đồng. Provider có thể hỗ trợ một tập con JSON Schema, có cách diễn giải riêng cho một số keyword hoặc cung cấp chế độ strict riêng. Vì thế:
+The tool definition is sent to the provider/model as a contract. A provider may support only a subset of JSON Schema, interpret certain keywords differently, or offer its own strict mode. Therefore:
 
-- Không giả định mọi provider hỗ trợ toàn bộ JSON Schema.
-- Kiểm tra schema thực tế được gửi đi khi đổi model/provider.
-- Giữ schema đơn giản, dễ sinh và dễ hiểu nếu không cần ràng buộc phức tạp.
-- Kiểm tra hành vi với phiên bản Spring AI và model đang triển khai.
-- Duy trì validation ở server kể cả khi provider báo đã tuân thủ schema.
+- Do not assume all providers support full JSON Schema.
+- Inspect the actual outgoing schema when switching models or providers.
+- Keep schemas simple, easy to generate, and easy to read unless complex constraints are required.
+- Verify behavior with the exact Spring AI version and model deployed.
+- Keep server-side validation active even when a provider claims schema compliance.
 
-JSON Schema validator và Bean Validation cũng có mục tiêu khác nhau. JSON Schema mô tả cấu trúc tài liệu JSON; Bean Validation kiểm tra object Java sau khi bind. Chúng có thể diễn đạt một số quy tắc giống nhau, nhưng không thay thế nhau hoàn toàn. Quy tắc nghiệp vụ và phân quyền thường cần service hoặc policy riêng.
+JSON Schema validators and Bean Validation also serve different goals. JSON Schema describes JSON document structure; Bean Validation checks Java objects after binding. They may express overlapping rules, yet neither fully replaces the other. Business rules and authorization usually require dedicated services or policies.
 
-## 11. Ma trận kiểm thử
+## 11. Test Matrix
 
-Nên kiểm tra schema, validation và quyền theo các nhóm độc lập:
+Test schemas, validation, and authorization independently:
 
-| Trường hợp | Kiểm tra schema/binding | Kiểm tra runtime | Kết quả mong đợi |
+| Case | Schema/Binding Check | Runtime Check | Expected Result |
 | --- | --- | --- | --- |
-| SKU đúng định dạng và tồn tại | Đối số có trường **sku** dạng string | Service tìm thấy bản ghi và xác minh quyền | Trả thông tin tồn kho |
-| SKU sai pattern | Schema mô tả pattern | Validator từ chối giá trị thực nhận | Không gọi service |
-| SKU rỗng | Mô tả chuỗi bắt buộc | **@NotBlank** hoặc validator từ chối | Trả hướng dẫn sửa đầu vào |
-| SKU đúng dạng nhưng không tồn tại | Schema vẫn hợp lệ | Service tra cứu không thấy | Trả kết quả không tìm thấy |
-| SKU thuộc tenant khác | Schema vẫn hợp lệ | Policy từ chối truy cập | Không tiết lộ dữ liệu |
-| Trường tùy chọn bị bỏ qua | Binding nhận giá trị vắng mặt | Áp dụng default đã quy định | Hành vi nhất quán |
-| Dịch vụ kho bị lỗi | Schema vẫn hợp lệ | Service phát sinh lỗi hạ tầng | Xử lý lỗi kỹ thuật, không giả thành dữ liệu không tồn tại |
+| Valid format and existing SKU | Arguments have string **sku** field | Service finds record and verifies access | Returns inventory details |
+| SKU fails pattern | Schema describes pattern | Validator rejects actual value received | Service is not called |
+| Blank SKU | Describes required string | **@NotBlank** or validator rejects | Returns input correction guidance |
+| Valid format but nonexistent SKU | Schema remains valid | Service lookup finds nothing | Returns not-found result |
+| SKU belongs to another tenant | Schema remains valid | Policy denies access | Does not leak data |
+| Optional field omitted | Binding receives absent state | Configured default applied | Consistent behavior |
+| Inventory service fails | Schema remains valid | Service raises infrastructure error | Handled as technical failure, never faked as missing data |
 
-Unit test nên kiểm tra validator và service được gọi đúng hoặc không được gọi. Integration test nên kiểm tra callback nhận đối số, context được truyền, quyền được xác minh và kết quả được đưa về hội thoại. Contract test có thể kiểm tra schema đã công bố để phát hiện thay đổi ngoài ý muốn khi refactor chữ ký phương thức.
+Unit tests should verify that validators and services are invoked—or skipped—as expected. Integration tests should verify that the callback receives arguments, context is forwarded, permissions are checked, and results return to the conversation. Contract tests can check published schemas to catch accidental shifts when refactoring method signatures.
 
-## 12. Checklist khi thiết kế tool input
+## 12. Tool Input Design Checklist
 
-- Schema có tên trường rõ ràng và kiểu dữ liệu phù hợp.
-- Trường bắt buộc, tùy chọn và null được phân biệt.
-- Mô tả có định dạng, đơn vị và ví dụ khi cần.
-- Enum, pattern và giới hạn chỉ được dùng khi phản ánh quy tắc thực tế.
-- Không đưa user ID, tenant ID, role hoặc bí mật thành dữ liệu mô hình tự quyết định.
-- Runtime validation chạy trước khi gọi service.
-- Service kiểm tra sự tồn tại, trạng thái và quy tắc nghiệp vụ hiện hành.
-- Authorization kiểm tra quyền trên tài nguyên cụ thể.
-- Lỗi được phân loại và chuyển thành thông tin an toàn.
-- Tool result chỉ chứa dữ liệu cần thiết.
-- Có kiểm thử cho cả đầu vào hợp lệ, sai cấu trúc, sai nghiệp vụ, thiếu quyền và lỗi hạ tầng.
+- Schema has clear field names and appropriate data types.
+- Required, optional, and null states are clearly distinguished.
+- Descriptions include formats, units, and examples where helpful.
+- Enums, patterns, and bounds are used only when they reflect real rules.
+- User IDs, tenant IDs, roles, and secrets are never exposed as model-decided inputs.
+- Runtime validation executes before calling services.
+- Services check existence, state, and active business rules.
+- Authorization checks permissions on specific resources.
+- Errors are categorized and converted into safe responses.
+- Tool results include only necessary data.
+- Tests cover valid inputs, structural errors, business errors, unauthorized access, and infrastructure failures.
 
-## Ghi nhớ
+## Key Takeaways
 
-Schema đầu vào giúp mô hình hiểu hình dạng dữ liệu cần gửi và giảm các lỗi về cấu trúc. Nó không thể xác minh dữ liệu có tồn tại, còn hợp lệ theo trạng thái hiện tại hoặc thuộc phạm vi người dùng được phép truy cập. Trong Spring AI, hãy xem input schema là hợp đồng giữa mô hình và ứng dụng; parse, validate, kiểm tra quyền và quy tắc nghiệp vụ tại runtime trước khi gọi service. Đây là ranh giới bảo vệ thực tế của hệ thống.
+The input schema helps the model understand the expected shape of outgoing data and reduces structural errors. It cannot verify whether data exists, remains valid under current state, or falls within the user's permitted scope. In Spring AI, treat the input schema as a contract between model and application; parse, validate, authorize, and check business rules at runtime before calling services. That is the real protective boundary of your system.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [JSON Schema — Understanding JSON Schema](https://json-schema.org/understanding-json-schema/)

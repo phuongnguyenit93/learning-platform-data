@@ -1,44 +1,44 @@
-# Failover, lỗi tạm thời và retry theo phạm vi được hỗ trợ
+# Failover, Transient Errors, and Supported Retry Scopes
 
-Trong Neo4j cluster, một máy chủ có thể tạm thời mất kết nối, vai trò primary có thể thay đổi và routing table của driver có thể cần được làm mới. Neo4j Java Driver hỗ trợ routing và retry, nhưng phạm vi retry phụ thuộc cách chạy query. Managed transaction qua `Session.executeRead()` hoặc `Session.executeWrite()` có thể chạy lại toàn bộ transaction callback khi gặp lỗi được xem là tạm thời. Transaction do Spring Data Neo4j (SDN) quản lý qua `@Transactional` là transaction native được Spring mở và điều khiển; nó không tự động có cơ chế chạy lại toàn bộ method như managed transaction callback của Driver.
+In a Neo4j cluster, a server may temporarily lose connectivity, the primary role may change, and the driver's routing table may need to be refreshed. The Neo4j Java Driver supports routing and retries, though the retry scope depends on how queries are executed. Managed transactions via `Session.executeRead()` or `Session.executeWrite()` can re-run the entire transaction callback when encountering an error classified as transient. Transactions managed by Spring Data Neo4j (SDN) via `@Transactional` are native transactions opened and controlled by Spring; they do not automatically include a mechanism to re-run the entire method like the Driver's managed transaction callbacks.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ta dùng `Person`, `Movie` và `ACTED_IN` để hiểu routing/failover, phân loại lỗi, giới hạn retry của Driver và SDN, thiết kế thao tác idempotent, quản lý bookmark và kiểm thử khi cluster chuyển primary.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer through node entities, relationships, repositories, and Cypher. We use `Person`, `Movie`, and `ACTED_IN` to understand routing/failover, error classification, retry limits of the Driver and SDN, designing idempotent operations, managing bookmarks, and testing during cluster primary transitions.
 
-## 1. Failover trong Neo4j cluster là gì?
+## 1. What Is Failover in a Neo4j Cluster?
 
-Neo4j cluster có nhiều thành viên với vai trò khác nhau. Trong kiến trúc causal clustering, primary xử lý ghi và có thể phục vụ đọc; secondary/read replica phục vụ đọc. Khi một primary gặp sự cố, cluster bầu hoặc chuyển sang primary khác theo cơ chế của Neo4j. Client cần cập nhật thông tin routing và gửi transaction tiếp theo tới thành viên phù hợp.
+A Neo4j cluster has multiple members with different roles. In causal clustering architecture, the primary handles writes and can serve reads; secondaries/read replicas serve reads. When a primary experiences a failure, the cluster elects or switches to another primary according to Neo4j's cluster mechanism. Clients need to refresh routing information and send subsequent transactions to the appropriate member.
 
-Failover không có nghĩa mọi request đang chạy đều hoàn tất mà không lỗi. Một query đang truyền dữ liệu hoặc một transaction đang mở có thể mất kết nối giữa chừng. Driver có thể khám phá lại cluster và retry trong những phạm vi được hỗ trợ; nếu lỗi kéo dài hoặc không đủ điều kiện retry, ứng dụng vẫn nhận exception.
+Failover does not mean every in-flight request completes without error. A query transferring data or an open transaction can lose its connection mid-flight. The driver can re-discover the cluster and retry within supported scopes; if errors persist or are ineligible for retry, the application still receives an exception.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Spring Data Neo4j] --> B[Neo4j Java Driver]
+    A[Spring Data Neo4j Application] --> B[Neo4j Java Driver]
     B --> C[Routing table]
     C --> D[Primary]
     C --> E[Read replica]
     D --> F[Neo4j cluster]
     E --> F
-    D -->|Primary lỗi / chuyển vai trò| G[Cluster cập nhật topology]
+    D -->|Primary failure / role change| G[Cluster updates topology]
     G --> C
-    C --> H[Driver làm mới route và chọn thành viên khả dụng]
-    H --> D2[Primary mới]
+    C --> H[Driver refreshes routes and selects available member]
+    H --> D2[New primary]
 ```
 
-Driver xử lý kết nối và routing; ứng dụng quyết định transaction nào có thể được chạy lại an toàn. Đây là hai lớp phối hợp với nhau, nhưng không phải mọi lỗi mạng đều được giải quyết tự động.
+The driver handles connections and routing; the application decides which transactions can be safely retried. These are two coordinating layers, yet not every network failure is resolved automatically.
 
-## 2. Dùng routing URI cho cluster
+## 2. Using a Routing URI for a Cluster
 
-Driver phân biệt hai nhóm URI quan trọng:
+The driver distinguishes two important URI groups:
 
-| URI | Hành vi |
+| URI | Behavior |
 |---|---|
-| `neo4j://` | Routing driver; lấy routing table và định tuyến read/write tới thành viên phù hợp |
-| `neo4j+s://` | Routing driver với TLS và chứng chỉ do CA tin cậy ký; thường dùng với Aura |
-| `neo4j+ssc://` | Routing driver với TLS chấp nhận chứng chỉ tự ký |
-| `bolt://` | Kết nối trực tiếp tới một host; không dùng routing table của cluster |
-| `bolt+s://`, `bolt+ssc://` | Kết nối trực tiếp có TLS, không dùng routing table của cluster |
+| `neo4j://` | Routing driver; fetches routing table and routes reads/writes to the appropriate member |
+| `neo4j+s://` | Routing driver with TLS and certificates signed by a trusted CA; commonly used with Aura |
+| `neo4j+ssc://` | Routing driver with TLS accepting self-signed certificates |
+| `bolt://` | Direct connection to a single host; does not use the cluster routing table |
+| `bolt+s://`, `bolt+ssc://` | Direct connection with TLS, does not use the cluster routing table |
 
-Với ứng dụng cần cluster routing, cấu hình Spring Boot có thể dùng seed URI:
+For applications needing cluster routing, Spring Boot configuration can use a seed URI:
 
 ```properties
 spring.neo4j.uri=neo4j://neo4j-router.example.com:7687
@@ -46,28 +46,28 @@ spring.neo4j.authentication.username=app_user
 spring.neo4j.authentication.password=${NEO4J_PASSWORD}
 ```
 
-Với Aura, URI thường có dạng `neo4j+s://<instance-id>.databases.neo4j.io`. URI thực tế, chứng chỉ và cổng phải theo cấu hình do quản trị viên hoặc nhà cung cấp database cấp.
+With Aura, the URI typically takes the form `neo4j+s://<instance-id>.databases.neo4j.io`. The actual URI, certificate, and port must follow the configuration provided by the administrator or database provider.
 
-`neo4j://` là điểm vào để driver khám phá cluster. Sau khi nhận routing table, driver có thể kết nối tới các địa chỉ được cluster quảng bá. Những địa chỉ đó phải phân giải DNS và truy cập được từ môi trường chạy ứng dụng. Nếu primary đổi vai trò nhưng các địa chỉ quảng bá không thể truy cập, failover vẫn có thể thất bại.
+`neo4j://` is the entry point for the driver to discover the cluster. After receiving the routing table, the driver can connect to the addresses advertised by the cluster. Those addresses must resolve via DNS and be reachable from the environment running the application. If the primary changes role but the advertised addresses are unreachable, failover can still fail.
 
-Không dùng `bolt://` tới một node bất kỳ rồi mong driver tự tìm primary mới. Với URI direct, driver tiếp tục nhắm vào host được chỉ định. `bolt://` phù hợp khi chủ động muốn kết nối một instance cụ thể; cluster-aware application thường cần routing URI.
+Do not use `bolt://` to point to an arbitrary node and expect the driver to automatically find a new primary. With a direct URI, the driver keeps targeting the specified host. `bolt://` is suitable when intentionally connecting to a specific instance; cluster-aware applications typically need a routing URI.
 
-## 3. Driver khám phá và làm mới routing table
+## 3. How the Driver Discovers and Refreshes the Routing Table
 
-Khi tạo `Driver`, ứng dụng cung cấp một địa chỉ seed. Driver lấy routing table từ cluster, lưu thông tin router/reader/writer và định tuyến session dựa trên access mode. Routing table được làm mới định kỳ hoặc khi thông tin hiện tại không còn sử dụng được.
+When creating a `Driver`, the application provides a seed address. The driver retrieves the routing table from the cluster, stores router/reader/writer information, and routes sessions based on access mode. The routing table is refreshed periodically or when current information becomes unusable.
 
-- Read transaction có thể được gửi tới reader phù hợp.
-- Write transaction được gửi tới primary.
-- Khi một địa chỉ không còn khả dụng, driver có thể thử thành viên khác sau khi cập nhật thông tin routing.
-- Khi toàn bộ router đã biết đều lỗi, driver phải quay lại seed URI để khám phá lại; seed và DNS cần có độ sẵn sàng phù hợp.
+- Read transactions can be sent to an appropriate reader.
+- Write transactions are sent to the primary.
+- When an address becomes unavailable, the driver can try another member after updating routing information.
+- When all known routers fail, the driver falls back to the seed URI to re-discover; the seed and DNS must have adequate availability.
 
-Nếu cluster cung cấp nhiều seed qua DNS với nhiều bản ghi A/AAAA, driver có thể dùng các địa chỉ đó khi khởi tạo. Khi các địa chỉ thành viên không được DNS quảng bá hoặc cần ánh xạ đặc biệt, có thể cấu hình `ServerAddressResolver` cho địa chỉ khởi tạo. Resolver phía client không thể sửa các địa chỉ thành viên mà cluster quảng bá trong routing table; quản trị viên vẫn phải cấu hình advertised address chính xác.
+If the cluster provides multiple seeds via DNS with multiple A/AAAA records, the driver can use those addresses on initialization. When member addresses are not advertised via DNS or require custom mapping, a `ServerAddressResolver` can be configured for the initial address. A client-side resolver cannot fix member addresses advertised by the cluster in the routing table; administrators must still configure advertised addresses properly.
 
-Driver nên được tạo một lần và dùng chung trong application context. `Driver` thread-safe và quản lý connection pool; không tạo một Driver mới cho mỗi request hoặc mỗi lần retry. Session không phải đối tượng dùng chung đồng thời giữa các luồng.
+The `Driver` should be created once and shared across the application context. `Driver` is thread-safe and manages the connection pool; do not create a new `Driver` per request or per retry. A `Session` is not an object to be shared concurrently across threads.
 
-## 4. Read-only transaction giúp cluster phân tải
+## 4. Read-Only Transactions Help the Cluster Distribute Load
 
-Trong cluster, phân biệt thao tác đọc và ghi có ảnh hưởng trực tiếp tới routing. SDN không phân tích Cypher để tự kết luận mọi query chỉ đọc hay có ghi; mặc định an toàn là coi thao tác là write. Hãy đánh dấu các luồng đọc bằng `@Transactional(readOnly = true)`:
+In a cluster, distinguishing read and write operations directly affects routing. SDN does not parse Cypher to automatically conclude whether every query is read-only or writes; the safe default is to treat operations as writes. Mark read flows with `@Transactional(readOnly = true)`:
 
 ```java
 @Service
@@ -86,7 +86,7 @@ public class PersonQueryService {
 }
 ```
 
-Các phương thức đọc CRUD dựng sẵn như `findById`, `findAll`, `findAllById` và một số phương thức tồn tại được SDN đánh dấu read-only mặc định. Query method tự khai báo hoặc `@Query` cần được đánh dấu tường minh nếu chỉ đọc:
+Built-in CRUD read methods such as `findById`, `findAll`, `findAllById`, and certain existence methods are marked read-only by SDN by default. User-declared query methods or `@Query` methods must be explicitly marked if they only read:
 
 ```java
 @Transactional(readOnly = true)
@@ -98,7 +98,7 @@ Các phương thức đọc CRUD dựng sẵn như `findById`, `findAll`, `findA
 List<Person> findActors(String title);
 ```
 
-Với method ghi, dùng transaction thông thường:
+For write methods, use a regular transaction:
 
 ```java
 @Transactional
@@ -110,45 +110,45 @@ public Person rename(String personId, String newName) {
 }
 ```
 
-Đánh dấu read-only đúng giúp driver định tuyến đọc tới read replica khi cluster hỗ trợ. `readOnly` không phải cơ chế phân quyền; quyền ghi vẫn do tài khoản Neo4j và authorization quyết định.
+Marking read-only properly enables the driver to route reads to read replicas when the cluster supports it. `readOnly` is not an authorization mechanism; write permissions are still governed by Neo4j accounts and authorization.
 
-## 5. Phân loại lỗi trước khi quyết định retry
+## 5. Classifying Errors Before Deciding to Retry
 
-Không phải mọi exception đều là lỗi tạm thời. Hãy phân biệt nhóm có thể tự hồi phục với lỗi do code, dữ liệu hoặc cấu hình:
+Not every exception is a transient error. Distinguish recoverable errors from errors caused by code, data, or configuration:
 
-| Lỗi/nhóm lỗi | Ý nghĩa thường gặp | Hướng xử lý |
+| Error/error group | Common meaning | Resolution |
 |---|---|---|
-| `ServiceUnavailableException` | Driver không thể giao tiếp với cluster | Kiểm tra mạng/topology; retry trong giới hạn nếu transaction có thể chạy lại |
-| `SessionExpiredException` | Session không còn đáp ứng điều kiện đã cấp, ví dụ kết nối hoặc route hết hiệu lực | Bỏ session cũ; tạo transaction/session mới |
-| `TransientException` | Server báo lỗi tạm thời, có thể thử lại sau | Có thể retry nếu thao tác an toàn và còn ngân sách thời gian |
-| `DiscoveryException` | Gặp lỗi khi lấy routing table từ một server | Có thể phục hồi khi cluster đang thay đổi; xem nguyên nhân và log topology |
-| `FatalDiscoveryException` | Không thể lấy routing table hợp lệ, ví dụ database không tồn tại hoặc topology không thể khám phá | Sửa cấu hình/database/advertised address; retry liên tục không giải quyết nguyên nhân cố định |
-| `AuthenticationException` | Sai thông tin xác thực | Sửa credentials hoặc auth provider; không retry mù quáng |
-| `AuthorizationExpiredException` | Thông tin xác thực/ủy quyền đã hết hạn | Làm mới token qua auth provider; lỗi thiếu quyền cố định cần sửa authorization, không retry |
-| `ClientException` | Query hoặc thao tác client không hợp lệ, ví dụ cú pháp Cypher hoặc tham số | Sửa code/query; không retry |
-| Constraint violation | Dữ liệu vi phạm uniqueness/existence hoặc quy tắc schema | Sửa dữ liệu hoặc xử lý xung đột nghiệp vụ; không retry cùng input |
+| `ServiceUnavailableException` | Driver cannot communicate with the cluster | Check network/topology; retry within limits if the transaction can be re-run |
+| `SessionExpiredException` | Session can no longer fulfill given conditions, e.g., connection or route invalidated | Discard old session; create a new transaction/session |
+| `TransientException` | Server reports a temporary error, safe to retry later | Can retry if the operation is safe and within time budget |
+| `DiscoveryException` | Error encountered while retrieving routing table from a server | May recover while cluster is changing; check cause and topology logs |
+| `FatalDiscoveryException` | Unable to obtain a valid routing table, e.g., database does not exist or topology cannot be discovered | Fix configuration/database/advertised address; endless retries will not fix a permanent cause |
+| `AuthenticationException` | Invalid authentication credentials | Fix credentials or auth provider; do not retry blindly |
+| `AuthorizationExpiredException` | Authentication/authorization credentials have expired | Refresh token via auth provider; permanent missing permissions require fixing authorization, not retrying |
+| `ClientException` | Invalid query or client operation, e.g., Cypher syntax or parameters | Fix code/query; do not retry |
+| Constraint violation | Data violates uniqueness/existence or schema rules | Fix data or handle business conflict; do not retry with the same input |
 
-Neo4j Java Driver cung cấp `Neo4jException.code()` để nhận diện mã lỗi ổn định hơn nội dung message. Không viết logic retry dựa trên chuỗi thông báo lỗi vì message có thể thay đổi theo phiên bản hoặc ngôn ngữ.
+The Neo4j Java Driver provides `Neo4jException.code()` for identifying error codes more reliably than message text. Do not write retry logic based on error message strings, as messages can vary by version or language.
 
-`RetryableException` là marker interface cho lỗi mà một lần thử tiếp theo có thể thành công. SDN cũng cung cấp `RetryExceptionPredicate` để xác định các throwable có thể retry an toàn, dùng được với các thư viện như Resilience4j. Predicate này không có nghĩa mọi lỗi kết nối đều chắc chắn sẽ hồi phục; vẫn cần giới hạn số lần thử và thời gian chờ.
+`RetryableException` is a marker interface for errors where a subsequent attempt may succeed. SDN also provides `RetryExceptionPredicate` to identify throwables that can be safely retried, usable with libraries like Resilience4j. This predicate does not mean every connection error will definitely recover; you still need to bound retry attempts and wait times.
 
-## 6. Ba phạm vi retry khác nhau của Java Driver
+## 6. Three Different Retry Scopes in the Java Driver
 
-Đây là phần quan trọng nhất khi kết hợp Spring với Neo4j. Các kiểu chạy query không có cùng bảo đảm retry:
+This is the most important part when combining Spring with Neo4j. Different ways of running queries do not share the same retry guarantees:
 
-| Cách chạy | Retry tích hợp | Phạm vi |
+| Execution style | Built-in retry | Scope |
 |---|---|---|
-| Managed transaction `Session.executeRead()` / `executeWrite()` | Có | Driver có thể chạy lại toàn bộ transaction callback khi gặp lỗi được phân loại transient |
-| Explicit transaction `Session.beginTransaction()` | Không có managed callback retry | Ứng dụng điều khiển transaction; exception retryable chỉ cho biết thao tác có thể thành công nếu thử lại, không tự chạy lại toàn bộ đơn vị công việc |
-| Auto-commit `Session.run()` / `SimpleQueryRunner.run()` | Giới hạn theo phiên bản | Từ Java Driver 6.1, chỉ retry một lần cho một số lỗi server đánh dấu idempotent, ví dụ admission-control errors |
+| Managed transaction `Session.executeRead()` / `executeWrite()` | Yes | The driver can re-run the entire transaction callback on errors classified as transient |
+| Explicit transaction `Session.beginTransaction()` | No managed callback retry | The application controls the transaction; a retryable exception only indicates retrying might succeed, without auto-rerunning the entire unit of work |
+| Auto-commit `Session.run()` / `SimpleQueryRunner.run()` | Version-limited | Since Java Driver 6.1, retries once only for certain server errors marked idempotent, e.g., admission-control errors |
 
-Managed transaction phù hợp với một đơn vị công việc gồm nhiều câu Cypher cần commit/rollback cùng nhau và muốn Driver quản lý retry. Khi callback được chạy lại, các câu query của lần thử cũ thuộc transaction đã rollback; callback mới chạy trong transaction mới.
+Managed transactions fit a unit of work consisting of multiple Cypher statements that must commit/roll back together and where the Driver should manage retries. When the callback is re-run, queries from the prior attempt belong to a rolled-back transaction; the new callback executes in a fresh transaction.
 
-Auto-commit retry là cơ chế hẹp. Nó không tương đương với retry toàn bộ transaction callback, và không phải cơ chế retry tổng quát cho mọi `ServiceUnavailableException` hoặc mọi lỗi mạng. Không dựa vào nó để bảo đảm một quy trình nhiều bước được chạy lại nguyên tử.
+Auto-commit retry is a narrow mechanism. It is not equivalent to retrying an entire transaction callback, nor is it a general retry mechanism for every `ServiceUnavailableException` or every network error. Do not rely on it to ensure a multi-step workflow is retried atomically.
 
-## 7. Managed transaction tự retry toàn callback
+## 7. Managed Transactions Automatically Retry the Entire Callback
 
-Ví dụ dùng Java Driver trực tiếp:
+Example using the Java Driver directly:
 
 ```java
 import java.util.Map;
@@ -184,7 +184,7 @@ public final class DriverManagedWriteExample {
 }
 ```
 
-Tạo `Driver` một lần ở cấu hình ứng dụng và inject vào lớp dùng nó. Nếu cần đặt retry budget riêng cho Driver, cấu hình `Config` khi tạo bean:
+Create the `Driver` once in application configuration and inject it into classes that use it. If you need a custom retry budget for the Driver, configure `Config` when creating the bean:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -201,23 +201,23 @@ Config config = Config.builder()
 Driver driver = GraphDatabase.driver(uri, AuthTokens.basic(username, password), config);
 ```
 
-Trong ứng dụng Spring Boot dùng SDN, hãy cấu hình Driver bean mà SDN đang sử dụng; không tạo thêm Driver thứ hai chỉ để chạy ví dụ managed transaction. Đoạn code managed transaction vẫn là luồng Driver độc lập và không được đặt bên trong một method đang dùng `@Transactional` của SDN.
+In a Spring Boot application using SDN, configure the `Driver` bean that SDN uses; do not create a second `Driver` solely to run managed transaction examples. The managed transaction snippet remains an independent Driver flow and must not be placed inside a method already using SDN's `@Transactional`.
 
-`executeWrite()` là managed transaction. Driver có thể gọi callback nhiều lần trong giới hạn retry time khi lỗi được xem là transient. `withMaxTransactionRetryTime` đặt ngân sách retry tối đa; Java Driver hiện hành mặc định 30 giây. Nếu hết ngân sách mà lỗi vẫn còn, exception được trả về caller.
+`executeWrite()` is a managed transaction. The driver may invoke the callback multiple times within the retry time limit when errors are classified as transient. `withMaxTransactionRetryTime` sets the maximum retry budget; current Java Driver defaults to 30 seconds. If the budget expires while errors persist, the exception is returned to the caller.
 
-Ví dụ này minh họa Driver API độc lập. Trong một service SDN đang dùng `@Transactional`, không mở thêm `Driver`/`Session` riêng như ví dụ này để ghi cùng nghiệp vụ, vì transaction đó sẽ không tham gia transaction Spring hiện tại.
+This example illustrates the standalone Driver API. Inside an SDN service already using `@Transactional`, do not open a separate `Driver`/`Session` like this example to write to the same business operation, because that transaction will not participate in the active Spring transaction.
 
-## 8. Vì sao transaction callback phải idempotent?
+## 8. Why Must Transaction Callbacks Be Idempotent?
 
-Vì managed transaction callback có thể được gọi nhiều lần, code bên trong phải cho cùng kết quả nghiệp vụ khi được thực hiện lại với cùng input. Một số nguyên tắc:
+Because a managed transaction callback can be invoked multiple times, the code inside must produce the same business result when re-executed with the same input. Several principles:
 
-- Không thay đổi biến global hoặc state dùng chung trong callback.
-- Không gửi email, gọi API thanh toán, publish message hoặc ghi file trực tiếp từ callback.
-- Tạo ID của command/request ở bên ngoài callback rồi truyền vào như input ổn định.
-- Dùng business key cùng uniqueness constraint và `MERGE` để tránh tạo node trùng.
-- Tránh phép cộng dồn không có idempotency key nếu callback có thể chạy lại.
+- Do not mutate global variables or shared state inside the callback.
+- Do not send emails, call payment APIs, publish messages, or write files directly from the callback.
+- Generate command/request IDs outside the callback and pass them in as stable inputs.
+- Use a business key together with a uniqueness constraint and `MERGE` to avoid creating duplicate nodes.
+- Avoid un-keyed increments without an idempotency key if the callback can re-run.
 
-Ví dụ `MERGE` theo business key:
+Example `MERGE` by business key:
 
 ```cypher
 MERGE (p:Person {personId: $personId})
@@ -225,9 +225,9 @@ ON CREATE SET p.name = $name
 RETURN p.personId AS personId;
 ```
 
-Nếu `Person.personId` có uniqueness constraint và `personId` không đổi giữa các lần thử, query tìm lại cùng một node. Nếu dùng `CREATE` không có khóa nhận diện, callback được chạy lại có thể tạo nhiều node trùng về mặt nghiệp vụ.
+If `Person.personId` has a uniqueness constraint and `personId` stays constant across attempts, the query finds the same node again. Using `CREATE` without an identifying key can cause a re-run callback to create multiple duplicate nodes from a business perspective.
 
-Với một command cần ghi nhận đúng một lần, dùng idempotency key:
+For a command that must be recorded exactly once, use an idempotency key:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -238,40 +238,40 @@ MERGE (c)-[:AFFECTS]->(p)
 RETURN c.commandId AS commandId;
 ```
 
-`commandId` phải được tạo một lần ở ngoài transaction callback và giữ nguyên cho mọi lần thử. Cần uniqueness constraint trên `Command.commandId` để database bảo vệ khóa này khi có nhiều request đồng thời.
+`commandId` must be generated once outside the transaction callback and remain unchanged across all attempts. A uniqueness constraint on `Command.commandId` is required so the database enforces this key under concurrent requests.
 
-Đặc biệt, nếu kết nối đứt ngay quanh thời điểm commit, client có thể không biết server đã commit hay chưa. Không tự suy luận rằng timeout đồng nghĩa transaction rollback. Gửi lại cùng `commandId` và đọc trạng thái command giúp xác định kết quả mà không tạo một nghiệp vụ mới ngoài ý muốn.
+In particular, if the connection drops right around commit time, the client may not know whether the server committed or not. Do not assume a timeout means the transaction rolled back. Resending the same `commandId` and reading the command status determines the outcome without creating an unintended duplicate business action.
 
-## 9. Không đặt side effect bên ngoài database trong callback
+## 9. Do Not Place External Side Effects Inside the Callback
 
-Đoạn code sau nguy hiểm:
+The following code is dangerous:
 
 ```java
 session.executeWrite(tx -> {
     tx.run("MERGE (p:Person {personId: $id})", Map.of("id", personId));
-    emailClient.sendWelcomeEmail(personId); // Không nên đặt ở đây.
+    emailClient.sendWelcomeEmail(personId); // Should not be placed here.
     return personId;
 });
 ```
 
-Nếu transaction callback được gọi lại, email có thể gửi nhiều lần dù graph chỉ commit một lần. Cũng không nên gọi một dịch vụ thanh toán bên ngoài trong callback rồi giả định transaction Neo4j có thể rollback giao dịch thanh toán.
+If the transaction callback is invoked again, the email may be sent multiple times even though the graph only commits once. Likewise, do not call an external payment service inside the callback assuming the Neo4j transaction can roll back the payment transaction.
 
-Một cách thiết kế phổ biến là transactional outbox:
+A common design pattern is the transactional outbox:
 
-1. Trong cùng transaction Neo4j, ghi thay đổi domain và một node/event outbox có `eventId` ổn định.
-2. Sau khi transaction commit, một worker đọc event chưa gửi.
-3. Worker gửi event tới hệ thống ngoài bằng idempotency key.
-4. Worker đánh dấu event đã xử lý hoặc lưu trạng thái giao nhận.
+1. Within the same Neo4j transaction, write domain changes and an outbox node/event with a stable `eventId`.
+2. After the transaction commits, a worker reads unsent events.
+3. The worker sends the event to the external system using an idempotency key.
+4. The worker marks the event as processed or stores delivery status.
 
-Outbox không tự làm cho hệ thống ngoài có exactly-once delivery; consumer vẫn cần idempotency để xử lý message có thể được giao lại.
+An outbox does not by itself give external systems exactly-once delivery; consumers still need idempotency to handle messages that may be redelivered.
 
-## 10. Retry trong Spring Data Neo4j với @Transactional
+## 10. Retries in Spring Data Neo4j with @Transactional
 
-SDN tích hợp Java Driver qua `Neo4jClient` và `Neo4jTransactionManager`. Transaction manager đồng bộ một cặp native Neo4j session/transaction với transaction Spring. Khi method service dùng `@Transactional`, Spring mở transaction native và điều khiển commit/rollback.
+SDN integrates the Java Driver through `Neo4jClient` and `Neo4jTransactionManager`. The transaction manager synchronizes a native Neo4j session/transaction pair with the Spring transaction. When a service method uses `@Transactional`, Spring opens a native transaction and controls commit/rollback.
 
-Đây là explicit transaction do Spring quản lý. Nó không tương đương với `Session.executeWrite(callback)` của Driver, vì Spring transaction manager không nhận callback nghiệp vụ để Driver tự chạy lại toàn bộ method. Vì vậy, `@Transactional` tự nó không có nghĩa là service method sẽ tự retry khi cluster failover.
+This is a Spring-managed explicit transaction. It is not equivalent to the Driver's `Session.executeWrite(callback)`, because the Spring transaction manager does not hand a business callback to the Driver to automatically re-run the whole method. Therefore, `@Transactional` by itself does not mean a service method will automatically retry during cluster failover.
 
-Ví dụ service SDN:
+SDN service example:
 
 ```java
 @Service
@@ -294,15 +294,15 @@ public class PersonWriter {
 }
 ```
 
-Nếu transaction gặp lỗi kết nối, Spring sẽ rollback hoặc kết thúc transaction theo trạng thái driver. Không nên bắt lỗi rồi chạy lại `save()` bên trong cùng transaction/session đã lỗi. Nếu nghiệp vụ cho phép retry, hãy bắt đầu một transaction mới cho toàn bộ use case.
+If the transaction encounters a connection error, Spring rolls back or terminates the transaction according to driver state. Do not catch the error and re-run `save()` inside the same failed transaction/session. If business rules allow retrying, start a new transaction for the entire use case.
 
-## 11. Đặt application retry bên ngoài transaction boundary
+## 11. Placing Application Retries Outside the Transaction Boundary
 
-Với imperative SDN, có thể dùng một retry facade không có `@Transactional`, gọi một bean khác có method `@Transactional`. Mỗi lần gọi method qua Spring proxy sẽ mở một transaction mới.
+With imperative SDN, you can use a non-`@Transactional` retry facade that calls another bean with a `@Transactional` method. Each method call through the Spring proxy opens a new transaction.
 
-Ví dụ với Resilience4j:
+Example with Resilience4j:
 
-Đoạn code này cần dependency `resilience4j-retry`; SDN cung cấp `RetryExceptionPredicate`, nhưng không tự thêm Resilience4j vào ứng dụng.
+This snippet requires the `resilience4j-retry` dependency; SDN provides `RetryExceptionPredicate`, though it does not automatically add Resilience4j to the application.
 
 ```java
 import java.time.Duration;
@@ -339,15 +339,15 @@ public class RetryingPersonFacade {
 }
 ```
 
-`RetryExceptionPredicate` của SDN xác định throwable có thể retry an toàn. Facade này không mở transaction; mỗi lần thử gọi `PersonWriter.renameOnce()` qua bean proxy để Spring mở một transaction mới. Chỉ retry những lỗi mà predicate cho phép và giới hạn số lần thử.
+SDN's `RetryExceptionPredicate` identifies throwables that can be safely retried. This facade opens no transaction; each attempt invokes `PersonWriter.renameOnce()` through the bean proxy so Spring opens a new transaction. Only retry errors permitted by the predicate and limit the number of attempts.
 
-Với Resilience4j, `maxAttempts(3)` tính cả lần gọi đầu tiên, tức tối đa ba lần gọi method.
+With Resilience4j, `maxAttempts(3)` includes the initial call, meaning at most three method invocations.
 
-Không đặt `@Transactional` lên `RetryingPersonFacade.rename()`. Nếu facade đã mở transaction ngoài, các lần gọi bên trong có thể tham gia cùng transaction đó thay vì nhận transaction mới cho mỗi lần thử. Cũng cần bảo đảm method `renameOnce()` được gọi qua bean Spring khác, không phải self-invocation trong cùng class.
+Do not place `@Transactional` on `RetryingPersonFacade.rename()`. If the facade already opened an outer transaction, inner calls might join that same transaction instead of getting a fresh transaction per attempt. Also ensure `renameOnce()` is called through another Spring bean, not via self-invocation inside the same class.
 
-## 12. Retry với reactive service
+## 12. Retries with Reactive Services
 
-Trong reactive SDN, `@Transactional` quản lý transaction theo Reactor context. Để retry toàn bộ use case bằng transaction mới, đặt `retryWhen` ở lớp gọi bên ngoài transactional service:
+In reactive SDN, `@Transactional` manages transactions via the Reactor context. To retry the entire use case with a fresh transaction, place `retryWhen` in a caller layer outside the transactional service:
 
 ```java
 import java.time.Duration;
@@ -399,17 +399,17 @@ public class ReactiveRetryingPersonFacade {
 }
 ```
 
-Facade reactive không có `@Transactional`; mỗi subscription thử lại đăng ký lại publisher transactional từ bean `ReactivePersonWriter`, để transaction boundary được tạo lại. Không đặt `retryWhen` bên trong method transactional sau khi đã mở transaction nếu mục tiêu là chạy lại toàn bộ nghiệp vụ trong transaction mới.
+The reactive facade has no `@Transactional`; each retry subscription re-subscribes to the transactional publisher from the `ReactivePersonWriter` bean so the transaction boundary is recreated. Do not place `retryWhen` inside the transactional method after the transaction has already opened if the goal is to re-run the entire operation in a new transaction.
 
-Với Reactor `Retry.backoff(2, ...)`, giá trị `2` là số lần retry sau subscription đầu tiên, tức tối đa ba subscription. Hãy chú ý sự khác biệt cách đếm này khi chuyển cấu hình giữa Resilience4j và Reactor.
+With Reactor's `Retry.backoff(2, ...)`, the value `2` is the number of retries after the first subscription, meaning up to three subscriptions total. Pay attention to this counting difference when translating configurations between Resilience4j and Reactor.
 
-Không gọi `.subscribe()` hoặc `.block()` trong service. Publisher được trả về caller để Spring và Reactor quản lý subscription, cancellation và transaction context. Nếu dùng một reactive transaction callback trực tiếp từ Driver (`ReactiveSession.executeWrite`), Driver có cơ chế retry callback riêng; không trộn cơ chế đó với `ReactiveNeo4jTransactionManager` của SDN trong cùng một đơn vị công việc.
+Do not call `.subscribe()` or `.block()` inside the service. Return the publisher to the caller so Spring and Reactor manage subscription, cancellation, and transaction context. If using a reactive transaction callback directly from the Driver (`ReactiveSession.executeWrite`), the Driver has its own callback retry mechanism; do not mix that mechanism with SDN's `ReactiveNeo4jTransactionManager` within the same unit of work.
 
-## 13. Giới hạn auto-commit retry từ Driver
+## 13. Limits of Auto-Commit Retries from the Driver
 
-Từ Java Driver 6.1, các lệnh auto-commit chạy qua `Session.run()` có thể được retry một lần nếu server trả lỗi được đánh dấu idempotent. Tại thời điểm tài liệu Driver 6.3, nhóm này bao gồm admission-control errors: lỗi server xác nhận thao tác chưa làm thay đổi database và có thể thử lại an toàn.
+Since Java Driver 6.1, auto-commit statements run via `Session.run()` can be retried once if the server returns an error marked idempotent. As of Driver 6.3 documentation, this group includes admission-control errors: errors where the server confirms the operation has not modified the database and can be safely retried.
 
-Mặc định auto-commit retry được bật; có thể tắt ở driver config:
+Auto-commit retries are enabled by default; they can be disabled in driver config:
 
 ```java
 Config config = Config.builder()
@@ -417,45 +417,45 @@ Config config = Config.builder()
     .build();
 ```
 
-Hoặc cấu hình theo session bằng `withAutoCommitRetriesMode(...)`. Đây là retry một lần cho một nhóm lỗi hẹp, không phải retry nhiều lần cho mọi lỗi transient. Nếu dùng SDN `Neo4jClient` ngoài Spring transaction, query chạy theo auto-commit semantics; hành vi retry giới hạn này phụ thuộc phiên bản Java Driver và cấu hình session/driver.
+Or configured per session using `withAutoCommitRetriesMode(...)`. This is a single retry for a narrow group of errors, not multi-attempt retrying for all transient errors. When using SDN's `Neo4jClient` outside a Spring transaction, queries execute with auto-commit semantics; this limited retry behavior depends on the Java Driver version and session/driver configuration.
 
-Không dựa vào auto-commit retry để bảo đảm một quy trình nhiều câu Cypher được thực hiện nguyên tử. Khi nhiều thao tác phải thành công cùng nhau, dùng transaction boundary phù hợp.
+Do not rely on auto-commit retries to ensure a multi-statement Cypher workflow executes atomically. When multiple operations must succeed together, use an appropriate transaction boundary.
 
-## 14. Bookmark giúp đọc nhất quán sau ghi
+## 14. Bookmarks Help Ensure Consistent Reads After Writes
 
-Bookmark là token biểu diễn trạng thái đã được commit của database. Khi transaction tiếp theo dùng bookmark, Neo4j bảo đảm nó không chạy trước khi trạng thái được bookmark đại diện đã được thiết lập trên thành viên xử lý truy vấn.
+A bookmark is a token representing a committed state of the database. When a subsequent transaction uses a bookmark, Neo4j guarantees it does not run before the state represented by the bookmark is established on the member processing the query.
 
-Bookmark giải quyết causal consistency giữa các transaction; nó không phải retry token, không kích hoạt failover và không tự sửa một transaction bị lỗi.
+Bookmarks solve causal consistency between transactions; they are not retry tokens, do not trigger failover, and do not automatically repair a failed transaction.
 
-Ví dụ luồng ghi rồi đọc trong cluster:
+Example of a write-then-read flow in a cluster:
 
 ```mermaid
 sequenceDiagram
-    participant A as Transaction ghi
+    participant A as Write transaction
     participant B as Bookmark
-    participant C as Transaction đọc
+    participant C as Read transaction
     participant P as Primary
     participant R as Read replica
     A->>P: MERGE Person
     P-->>A: COMMIT
-    A->>B: Cập nhật bookmark
-    C->>B: Lấy bookmark gần nhất
-    C->>R: MATCH Person (session kèm bookmark)
-    R->>P: Chờ áp dụng trạng thái tương ứng nếu cần
-    R-->>C: Trả kết quả nhất quán nhân quả
+    A->>B: Update bookmark
+    C->>B: Fetch latest bookmark
+    C->>R: MATCH Person (session with bookmark)
+    R->>P: Wait for corresponding state to be applied if needed
+    R-->>C: Return causally consistent result
 ```
 
-Trong cùng session, Driver tự nối bookmark giữa các transaction. Với nhiều session hoặc transaction chạy độc lập, cần dùng chung bookmark manager hoặc truyền bookmark phù hợp nếu yêu cầu transaction sau nhìn thấy thay đổi của transaction trước. Việc chờ bookmark có thể tăng độ trễ, vì vậy chỉ cần dùng khi nghiệp vụ yêu cầu causal consistency giữa các transaction độc lập.
+Within the same session, the Driver automatically chains bookmarks between transactions. With multiple independent sessions or transactions, share a bookmark manager or pass appropriate bookmarks when a subsequent transaction must see changes from a prior transaction. Waiting on bookmarks can increase latency, so use them only when business logic requires causal consistency between independent transactions.
 
-## 15. Bookmark management trong Spring Data Neo4j
+## 15. Bookmark Management in Spring Data Neo4j
 
-SDN tự quản lý bookmark cho các transaction imperative và reactive. Trong cùng thread hoặc cùng reactive stream chạy tuần tự, transaction sau có thể đọc dữ liệu mà transaction trước vừa ghi mà không cần cấu hình bổ sung.
+SDN automatically manages bookmarks for both imperative and reactive transactions. Within sequential execution on the same thread or the same reactive stream, a later transaction can read data just written by the preceding transaction with no extra configuration.
 
-Không nên thay bookmark manager mặc định bằng `Neo4jBookmarkManager.noop()` trong cluster nếu ứng dụng cần đọc nhất quán sau ghi. No-op manager bỏ bookmark, có nguy cơ stale read trên read replica.
+Do not replace the default bookmark manager with `Neo4jBookmarkManager.noop()` in a cluster if the application needs consistent reads after writes. The no-op manager drops bookmarks, risking stale reads on read replicas.
 
-Nếu cần lấy bookmark mới nhất hoặc seed transaction manager từ một nguồn ngoài, SDN cung cấp `Neo4jBookmarksUpdatedEvent` và `Neo4jBookmarkManager`. Đây là nhu cầu nâng cao; ứng dụng thông thường nên giữ cấu hình mặc định.
+If you need to retrieve the latest bookmarks or seed the transaction manager from an external source, SDN provides `Neo4jBookmarksUpdatedEvent` and `Neo4jBookmarkManager`. This is an advanced need; standard applications should keep the default configuration.
 
-Ví dụ lắng nghe bookmark được cập nhật sau khi transaction commit:
+Example of listening for updated bookmarks after a transaction commits:
 
 ```java
 import org.springframework.context.ApplicationListener;
@@ -469,101 +469,101 @@ public class BookmarkCapture
     @Override
     public void onApplicationEvent(Neo4jBookmarksUpdatedEvent event) {
         var latestBookmarks = event.getBookmarks();
-        // Lưu hoặc chuyển bookmark theo nhu cầu tích hợp của ứng dụng.
+        // Save or forward bookmarks according to the application's integration needs.
     }
 }
 ```
 
-Nếu tự lưu bookmark để chuyển giữa service hoặc tiến trình, phải quản lý thread-safety, database tương ứng và vòng đời bookmark. Không chia sẻ bookmark của database này cho database khác.
+If persisting bookmarks yourself to transfer across services or processes, manage thread safety, the corresponding database, and bookmark lifecycle. Do not share bookmarks from one database with another database.
 
-## 16. Backoff, retry budget và tránh retry storm
+## 16. Backoff, Retry Budgets, and Avoiding Retry Storms
 
-Retry có thể làm hệ thống phục hồi tốt hơn, nhưng retry quá nhiều trong lúc cluster đang quá tải sẽ làm tình trạng xấu hơn. Một chính sách hợp lý cần có:
+Retries can make a system more resilient, yet excessive retrying while a cluster is overloaded makes things worse. A sound policy needs:
 
-- **Số lần thử tối đa:** giới hạn số lần chạy lại ở application layer.
-- **Backoff:** tăng thời gian chờ giữa các lần thử để giảm tải tức thời.
-- **Jitter:** thêm độ ngẫu nhiên để nhiều instance không retry cùng một nhịp.
-- **Retry budget:** tổng thời gian retry phải nằm trong timeout của request hoặc job.
-- **Một lớp retry chính:** tránh lồng retry của Driver, Resilience4j, HTTP client và message consumer mà không tính tổng số lần thử.
-- **Observability:** log mã lỗi, attempt, thời gian chờ, database và trạng thái routing khi có thể.
+- **Maximum attempts:** limit the number of retries at the application layer.
+- **Backoff:** increase wait intervals between attempts to reduce instantaneous load.
+- **Jitter:** add randomness so multiple instances do not retry in lockstep.
+- **Retry budget:** total retry duration must fit within the request or job timeout.
+- **One primary retry layer:** avoid nesting retries across Driver, Resilience4j, HTTP clients, and message consumers without accounting for total attempt count.
+- **Observability:** log error codes, attempt counts, wait durations, database, and routing status where possible.
 
-Driver managed transaction có `maxTransactionRetryTime` riêng, mặc định 30 giây trong Java Driver hiện hành. Nếu ứng dụng thêm retry facade, cần tính tổng ngân sách sao cho không vượt timeout request và không khiến người dùng phải chờ quá lâu.
+Driver managed transactions have their own `maxTransactionRetryTime`, defaulting to 30 seconds in current Java Driver releases. If the application adds a retry facade, calculate the total budget so it does not exceed request timeouts or make users wait too long.
 
-Không retry các lỗi cú pháp, authentication, authorization, constraint violation hoặc validation. Những lỗi đó cần sửa query, credentials, quyền hoặc dữ liệu đầu vào.
+Do not retry syntax, authentication, authorization, constraint violation, or validation errors. Those errors require fixing queries, credentials, permissions, or input data.
 
-## 17. Kiểm tra failover và retry trong môi trường thử nghiệm
+## 17. Testing Failover and Retries in a Test Environment
 
-Unit test với một Neo4j instance đơn không đủ chứng minh failover của cluster. Nên có integration test hoặc môi trường staging có topology tương tự production:
+Unit tests against a single Neo4j instance are not enough to prove cluster failover. Have integration tests or a staging environment with a topology resembling production:
 
-1. Kết nối bằng routing URI `neo4j://` hoặc URI TLS tương ứng.
-2. Xác nhận Driver khám phá được router, reader và writer.
-3. Ghi một `Person` với business key ổn định.
-4. Đọc lại trong cùng transaction/session để kiểm tra dữ liệu.
-5. Chạy nhiều request đọc/ghi khi mô phỏng primary failover hoặc một member tạm thời không khả dụng.
-6. Xác nhận lỗi transient được retry trong phạm vi được hỗ trợ; lỗi cố định vẫn được trả về.
-7. Kiểm tra không có node/relationship trùng khi callback được chạy lại.
-8. Chạy một transaction độc lập sau ghi và xác nhận bookmark giữ causal consistency.
-9. Kiểm tra log để phân biệt retry của Driver, retry của application và request cuối cùng thất bại.
+1. Connect using a `neo4j://` routing URI or the corresponding TLS URI.
+2. Verify the Driver discovers routers, readers, and writers.
+3. Write a `Person` with a stable business key.
+4. Read back within the same transaction/session to verify data.
+5. Run concurrent read/write requests while simulating primary failover or a member becoming temporarily unavailable.
+6. Confirm transient errors are retried within supported scopes while permanent errors are still returned.
+7. Verify no duplicate nodes/relationships are created when callbacks re-run.
+8. Run an independent transaction after a write and verify bookmarks preserve causal consistency.
+9. Inspect logs to distinguish Driver retries, application retries, and final failed requests.
 
-Không dùng việc `driver.verifyConnectivity()` thành công tại thời điểm startup làm bằng chứng rằng cluster sẽ luôn sẵn sàng. Health check chỉ phản ánh trạng thái tại thời điểm kiểm tra.
+Do not treat a successful `driver.verifyConnectivity()` at startup as proof that the cluster will stay available forever. A health check only reflects state at the moment of the check.
 
-## 18. Lỗi thường gặp
+## 18. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Dùng `bolt://` nhưng kỳ vọng driver tự failover | URI kết nối trực tiếp tới một host | Dùng routing URI `neo4j://` hoặc URI TLS tương ứng |
-| Địa chỉ advertised của cluster không truy cập được | Driver nhận routing table nhưng không kết nối được các member | Sửa DNS/firewall và advertised address phía cluster |
-| Nghĩ `@Transactional` tự retry toàn service | SDN transaction manager dùng explicit native transaction | Đặt retry facade bên ngoài transactional bean để mỗi lần thử mở transaction mới |
-| Retry một query trong transaction đã hết hạn | Session/transaction cũ không còn dùng được | Rollback/kết thúc transaction và thử lại toàn bộ unit of work trong transaction mới |
-| Callback managed transaction gửi email hoặc gọi API | Driver có thể gọi callback nhiều lần | Dùng outbox và idempotency key |
-| Dùng `CREATE` trong callback có thể chạy lại | Mỗi lần thử có thể tạo node mới | Dùng business key, uniqueness constraint và `MERGE` |
-| Retry tất cả `Neo4jException` | Lỗi cú pháp, quyền và constraint không tự hồi phục | Dùng mã lỗi hoặc `RetryExceptionPredicate` để lọc lỗi an toàn |
-| Retry vô hạn hoặc không backoff | Tạo retry storm và giữ request quá lâu | Giới hạn attempt/time, backoff và jitter |
-| Retry lồng nhiều tầng | Số lần thử thực tế tăng theo cấp số nhân | Chọn một lớp retry chính và tính tổng ngân sách |
-| Dùng `Neo4jBookmarkManager.noop()` trong cluster | Transaction sau có thể đọc stale data | Giữ bookmark manager mặc định khi cần causal consistency |
-| Chạy song song nhiều transaction nhưng mong tự thấy kết quả của nhau | Bookmark mặc định không tự nối các session độc lập | Chia sẻ bookmark manager hoặc truyền bookmark |
-| Ghi query đọc nhưng không đánh dấu read-only | Driver mặc định routing write | Dùng `@Transactional(readOnly = true)` cho query chỉ đọc |
+| Using `bolt://` expecting automatic driver failover | URI connects directly to a single host | Use a `neo4j://` routing URI or corresponding TLS URI |
+| Cluster advertised addresses are unreachable | Driver receives routing table but cannot connect to members | Fix DNS/firewall and cluster-side advertised addresses |
+| Assuming `@Transactional` auto-retries the whole service | SDN transaction manager uses explicit native transactions | Place a retry facade outside the transactional bean so each attempt opens a new transaction |
+| Retrying a query inside an expired transaction | Old session/transaction is no longer usable | Roll back/close the transaction and retry the entire unit of work in a new transaction |
+| Managed transaction callback sends emails or calls APIs | Driver may invoke the callback multiple times | Use an outbox and idempotency keys |
+| Using `CREATE` inside a retryable callback | Each attempt may create a new node | Use business keys, uniqueness constraints, and `MERGE` |
+| Retrying all `Neo4jException`s | Syntax, permission, and constraint errors do not self-recover | Filter safely with error codes or `RetryExceptionPredicate` |
+| Infinite retries or no backoff | Creates retry storms and holds requests too long | Limit attempts/time, apply backoff, and add jitter |
+| Multi-layer nested retries | Actual attempt count grows exponentially | Pick one primary retry layer and account for the total budget |
+| Using `Neo4jBookmarkManager.noop()` in a cluster | Subsequent transactions may read stale data | Keep the default bookmark manager when causal consistency is needed |
+| Running multiple parallel transactions expecting auto-visibility | Default bookmarks do not auto-chain independent sessions | Share a bookmark manager or pass bookmarks |
+| Writing a read query without marking read-only | Driver defaults to write routing | Use `@Transactional(readOnly = true)` for read-only queries |
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-- Dùng routing URI phù hợp với cluster; không dùng direct Bolt URI nếu cần routing.
-- Bảo đảm seed, DNS và advertised addresses có thể truy cập từ ứng dụng.
-- Dùng một `Driver` thread-safe dùng chung toàn ứng dụng.
-- Đánh dấu query đọc bằng `@Transactional(readOnly = true)` để hỗ trợ read routing.
-- Phân biệt managed transaction, explicit transaction và auto-commit.
-- Không giả định SDN `@Transactional` tự chạy lại toàn bộ method.
-- Dùng `RetryExceptionPredicate` hoặc mã lỗi Driver để lọc lỗi retry an toàn.
-- Đặt application retry bên ngoài transaction boundary để mỗi lần thử có transaction mới.
-- Thiết kế callback/command idempotent với business key và uniqueness constraint.
-- Đưa side effect ngoài database ra khỏi transaction callback; cân nhắc outbox.
-- Giới hạn attempt, backoff, jitter và tổng retry budget.
-- Giữ bookmark manager mặc định nếu cần causal consistency trong cluster.
-- Chỉ dùng bookmark thủ công khi phải nối các session/transaction độc lập.
-- Kiểm thử failover trên cluster hoặc staging có topology tương tự production.
-- Theo dõi error code, attempt count, thời gian retry và trạng thái member.
+- Use a routing URI matching the cluster; do not use a direct Bolt URI when routing is needed.
+- Ensure seeds, DNS, and advertised addresses are reachable from the application.
+- Share one thread-safe `Driver` across the application.
+- Mark read queries with `@Transactional(readOnly = true)` to support read routing.
+- Distinguish managed transactions, explicit transactions, and auto-commit.
+- Do not assume SDN `@Transactional` automatically re-runs the entire method.
+- Use `RetryExceptionPredicate` or Driver error codes to filter safely retryable errors.
+- Place application retries outside the transaction boundary so every attempt gets a new transaction.
+- Design idempotent callbacks/commands with business keys and uniqueness constraints.
+- Move external side effects out of transaction callbacks; consider an outbox.
+- Bound attempts, backoff, jitter, and total retry budget.
+- Keep the default bookmark manager if causal consistency is needed in a cluster.
+- Only use manual bookmarks when linking independent sessions/transactions.
+- Test failover on a cluster or staging environment with production-like topology.
+- Monitor error codes, attempt counts, retry durations, and member status.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-1. Cấu hình `spring.neo4j.uri` bằng `neo4j://` và giải thích khác biệt với `bolt://`.
-2. Dùng `Session.executeWrite()` để upsert `Person` theo `personId`; xác định phần callback nào có thể được chạy lại.
-3. Thay `CREATE` bằng `MERGE` và thêm uniqueness constraint để bảo đảm idempotency.
-4. Cấu hình `withMaxTransactionRetryTime` và quan sát hành vi khi cluster tạm thời không khả dụng.
-5. Phân biệt `ServiceUnavailableException`, `SessionExpiredException`, `TransientException` và `ClientException`.
-6. Thử một lệnh auto-commit với Driver 6.1+ và kiểm tra giới hạn one-shot retry cho lỗi idempotent.
-7. Viết service SDN `@Transactional` và chứng minh method không tự retry toàn bộ khi lỗi transient.
-8. Tạo retry facade bên ngoài transactional bean; xác nhận mỗi attempt dùng transaction mới.
-9. Với reactive SDN, đặt `retryWhen` ở facade bên ngoài service `@Transactional` và xác nhận publisher được subscribe lại với transaction mới.
-10. Tạo command có `commandId` ổn định; cố ý mô phỏng callback chạy lại và xác nhận chỉ có một node command.
-11. Chuyển side effect email sang outbox và viết consumer idempotent.
-12. Ghi dữ liệu ở transaction A rồi đọc ở transaction B trên session khác; thử có và không có bookmark.
-13. Mô phỏng primary failover trên cluster thử nghiệm và quan sát routing table/exception/retry.
-14. Đánh giá retry budget khi kết hợp Driver retry với application retry để tránh vượt timeout request.
+1. Configure `spring.neo4j.uri` with `neo4j://` and explain how it differs from `bolt://`.
+2. Use `Session.executeWrite()` to upsert a `Person` by `personId`; identify which part of the callback may be re-executed.
+3. Replace `CREATE` with `MERGE` and add a uniqueness constraint to guarantee idempotency.
+4. Configure `withMaxTransactionRetryTime` and observe behavior when the cluster is temporarily unavailable.
+5. Distinguish `ServiceUnavailableException`, `SessionExpiredException`, `TransientException`, and `ClientException`.
+6. Try an auto-commit statement with Driver 6.1+ and examine the one-shot retry limit for idempotent errors.
+7. Write an SDN `@Transactional` service and demonstrate that the method does not automatically retry as a whole on transient errors.
+8. Create a retry facade outside the transactional bean; verify each attempt uses a new transaction.
+9. With reactive SDN, place `retryWhen` in a facade outside the `@Transactional` service and confirm the publisher re-subscribes with a new transaction.
+10. Create a command with a stable `commandId`; intentionally simulate callback re-execution and confirm only one command node exists.
+11. Move an email side effect to an outbox and write an idempotent consumer.
+12. Write data in transaction A and read it in transaction B on a different session; test with and without bookmarks.
+13. Simulate primary failover on a test cluster and observe routing table/exceptions/retries.
+14. Evaluate the retry budget when combining Driver retries with application retries to avoid exceeding request timeouts.
 
-Khi hoàn thành, bạn cần phân biệt routing/failover của Driver với retry transaction, biết phạm vi retry tích hợp của managed transaction và auto-commit, và hiểu rằng SDN `@Transactional` cần một retry boundary bên ngoài nếu muốn chạy lại toàn bộ use case. Bookmark giúp bảo đảm đọc nhân quả giữa các transaction; idempotency giúp việc chạy lại không tạo tác dụng phụ trùng lặp.
+Once finished, you should be able to distinguish Driver routing/failover from transaction retries, know the built-in retry scopes of managed transactions and auto-commit, and understand that SDN `@Transactional` needs an outer retry boundary to re-run an entire use case. Bookmarks help guarantee causal reads across transactions; idempotency ensures retries do not create duplicate side effects.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j — Neo4jClient và transaction integration](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
+- [Spring Data Neo4j — Neo4jClient and transaction integration](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
 - [Spring Data Neo4j — FAQ: Using a Neo4j cluster instance](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j — Neo4jTransactionManager API 8.1.x](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/transaction/Neo4jTransactionManager.html)
 - [Spring Data Neo4j — RetryExceptionPredicate API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/support/RetryExceptionPredicate.html)

@@ -1,16 +1,16 @@
-# Tái sử dụng hành vi chung bằng giao diện cơ sở và @NoRepositoryBean
+# Reusing Common Behavior with Base Interfaces and @NoRepositoryBean
 
-Khi một ứng dụng Spring Data KeyValue có nhiều repository, các thao tác chung như tìm entity bắt buộc phải tồn tại, kiểm tra dữ liệu trước khi xóa hoặc chuẩn hóa cách xử lý ID thường được lặp lại. Có thể gom hợp đồng và hành vi dùng chung vào một **giao diện repository cơ sở** để các repository cụ thể kế thừa.
+When a Spring Data KeyValue application has multiple repositories, common operations such as finding a required entity, validating data before deletion, or standardizing ID handling are often repeated. You can consolidate shared contracts and behavior into a **base repository interface** for concrete repositories to extend.
 
-Annotation `@NoRepositoryBean` cho Spring Data biết rằng giao diện cơ sở chỉ là nền tảng để kế thừa, không phải một repository cụ thể cần tạo proxy riêng. Nhờ đó, `BaseKeyValueRepository<T, ID>` có thể giữ generic type `T` và `ID`, còn `CustomerRepository` hoặc `OrderRepository` cung cấp kiểu entity và ID thực tế.
+The `@NoRepositoryBean` annotation tells Spring Data that the base interface is only a foundation for inheritance, not a concrete repository that needs its own proxy. As a result, `BaseKeyValueRepository<T, ID>` can retain generic types `T` and `ID`, while `CustomerRepository` or `OrderRepository` supplies the actual entity and ID types.
 
-Với Spring Data KeyValue, giao diện cơ sở nên kế thừa `KeyValueRepository<T, ID>` để giữ đúng abstraction của module. Hành vi đơn giản có thể triển khai bằng default method. Hành vi cần truy vấn riêng hoặc phụ thuộc adapter có thể được tách thành repository fragment hay custom base implementation theo extension point mà repository factory hỗ trợ.
+With Spring Data KeyValue, the base interface should extend `KeyValueRepository<T, ID>` to preserve the module's abstraction. Simple behavior can be implemented with default methods. Behavior requiring specialized queries or adapter dependencies can be extracted into a repository fragment or a custom base implementation according to the extension points supported by the repository factory.
 
-## 1. Vì sao cần giao diện repository cơ sở?
+## 1. Why Do We Need a Base Repository Interface?
 
-Giả sử ứng dụng có CustomerRepository, OrderRepository và ProductRepository. Mỗi repository đều cần một phương thức lấy entity theo ID và báo lỗi nghiệp vụ nếu không tìm thấy.
+Suppose an application has CustomerRepository, OrderRepository, and ProductRepository. Each repository needs a method to fetch an entity by ID and throw a business exception if it is not found.
 
-Nếu mỗi service tự viết:
+If every service writes this itself:
 
 ```java
 Customer customer = customerRepository.findById(id)
@@ -22,20 +22,20 @@ Order order = orderRepository.findById(id)
         .orElseThrow(() -> new EntityNotFoundException(id));
 ```
 
-thì quy tắc xử lý bị lặp lại. Khi muốn thay đổi exception, log hoặc quy ước thông báo, phải sửa nhiều nơi.
+then the handling rule is duplicated. Whenever you want to change the exception, logging, or message convention, you must edit many places.
 
-Ta có thể tạo giao diện cơ sở generic chứa hành vi này một lần. Repository cụ thể kế thừa nó và nhận đúng kiểu entity cùng kiểu ID.
+You can create a generic base interface containing this behavior once. Concrete repositories extend it and receive the proper entity and ID types.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `KeyValueRepository<T, ID>` | Hợp đồng repository chung của Spring Data KeyValue |
-| `BaseKeyValueRepository<T, ID>` | Hợp đồng và default behavior dùng chung của ứng dụng |
-| `@NoRepositoryBean` | Ngăn Spring Data tạo repository proxy trực tiếp cho giao diện cơ sở |
-| `CustomerRepository` | Repository cụ thể với `Customer` và `String` |
-| Repository fragment | Bổ sung hành vi riêng hoặc phức tạp cho một nhóm repository |
-| Custom repository base class | Thay đổi implementation cơ sở nếu repository factory hỗ trợ cấu hình đó |
+| `KeyValueRepository<T, ID>` | Spring Data KeyValue's standard repository contract |
+| `BaseKeyValueRepository<T, ID>` | Shared application contract and default behavior |
+| `@NoRepositoryBean` | Prevents Spring Data from creating a repository proxy directly for the base interface |
+| `CustomerRepository` | Concrete repository with `Customer` and `String` |
+| Repository fragment | Adds specialized or complex behavior for a group of repositories |
+| Custom repository base class | Replaces the base implementation if the repository factory supports that configuration |
 
-Luồng kế thừa có thể hình dung như sau:
+The inheritance flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -46,9 +46,9 @@ flowchart TD
     A --> B --> C --> D
 ```
 
-## 2. @NoRepositoryBean ngăn tạo repository cho giao diện trung gian
+## 2. @NoRepositoryBean Prevents Creating a Repository for Intermediate Interfaces
 
-Một giao diện repository generic thường chưa xác định kiểu entity và kiểu ID cuối cùng:
+A generic repository interface usually does not yet specify concrete entity and ID types:
 
 ```java
 public interface BaseKeyValueRepository<T, ID>
@@ -56,15 +56,15 @@ public interface BaseKeyValueRepository<T, ID>
 }
 ```
 
-Nếu Spring Data coi giao diện này là repository cụ thể, nó sẽ không có đủ thông tin để tạo một repository proxy với domain type xác định. `@NoRepositoryBean` đánh dấu giao diện đó là một tầng trung gian để repository khác kế thừa.
+If Spring Data treated this interface as a concrete repository, it would not have enough information to create a repository proxy with a fixed domain type. `@NoRepositoryBean` marks that interface as an intermediate layer for other repositories to extend.
 
-Annotation thuộc package:
+The annotation belongs to the package:
 
 ```java
 import org.springframework.data.repository.NoRepositoryBean;
 ```
 
-Ví dụ đầy đủ:
+Complete example:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -76,15 +76,15 @@ public interface BaseKeyValueRepository<T, ID>
 }
 ```
 
-`@NoRepositoryBean` không tắt repository scanning cho toàn bộ package và cũng không làm repository con ngừng hoạt động. Nó chỉ nói rằng chính giao diện được đánh dấu không phải một repository bean cần khởi tạo.
+`@NoRepositoryBean` does not disable repository scanning for the entire package and does not stop child repositories from working. It only states that the annotated interface itself is not a repository bean to instantiate.
 
-Các repository cụ thể vẫn được phát hiện khi nằm trong package được cấu hình scan và kế thừa giao diện cơ sở.
+Concrete repositories are still discovered when they reside in the configured scan package and extend the base interface.
 
-## 3. Tạo default method để tái sử dụng hành vi chung
+## 3. Creating Default Methods to Reuse Common Behavior
 
-Spring Data repository có thể sử dụng default method của Java interface. Đây là cách đơn giản để thêm hành vi dùng chung mà không cần viết một implementation class riêng.
+Spring Data repositories can use Java interface default methods. This is a straightforward way to add shared behavior without writing a separate implementation class.
 
-Ví dụ định nghĩa exception của ứng dụng:
+Example defining an application exception:
 
 ```java
 public class EntityNotFoundException extends RuntimeException {
@@ -95,7 +95,7 @@ public class EntityNotFoundException extends RuntimeException {
 }
 ```
 
-Giao diện cơ sở cung cấp phương thức lấy entity bắt buộc phải tồn tại:
+The base interface provides a method to retrieve a required entity:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -113,21 +113,21 @@ public interface BaseKeyValueRepository<T, ID>
 }
 ```
 
-Phương thức `findById(ID)` được kế thừa từ repository contract và trả về `Optional<T>`. Default method chuyển trường hợp rỗng thành exception nghiệp vụ thống nhất.
+The `findById(ID)` method is inherited from the repository contract and returns `Optional<T>`. The default method turns an empty result into a consistent business exception.
 
-Ưu điểm của cách làm này:
+Advantages of this approach:
 
-- Chỉ định nghĩa hành vi một lần.
-- Không cần lặp lại implementation cho từng entity.
-- Giữ nguyên kiểu generic của entity và ID.
-- Có thể dùng lại trong nhiều repository cụ thể.
-- Không truy cập trực tiếp vào adapter hoặc chi tiết lưu trữ.
+- Define the behavior only once.
+- No need to repeat implementations per entity.
+- Preserves the generic types of the entity and ID.
+- Reusable across multiple concrete repositories.
+- Does not directly access the adapter or storage internals.
 
-Default method phù hợp với logic điều phối đơn giản dựa trên các phương thức repository đã có. Nếu logic cần truy vấn đặc thù, transaction, nhiều dependency hoặc thao tác adapter cấp thấp, nên chuyển sang fragment hoặc implementation chuyên biệt.
+Default methods fit simple orchestration logic built on existing repository methods. If the logic needs specialized queries, transactions, multiple dependencies, or low-level adapter operations, move it to a fragment or dedicated implementation.
 
-## 4. Repository cụ thể kế thừa giao diện cơ sở
+## 4. Concrete Repositories Extending the Base Interface
 
-Giả sử entity Customer được ánh xạ vào keyspace customers và sử dụng ID kiểu String:
+Suppose the Customer entity is mapped to the customers keyspace and uses a String ID:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -165,7 +165,7 @@ public class Customer {
 }
 ```
 
-Repository cụ thể chỉ cần khai báo kiểu:
+The concrete repository only needs to declare the types:
 
 ```java
 public interface CustomerRepository
@@ -173,7 +173,7 @@ public interface CustomerRepository
 }
 ```
 
-Với Order dùng ID kiểu UUID:
+For Order using a UUID ID:
 
 ```java
 import java.util.UUID;
@@ -183,13 +183,13 @@ public interface OrderRepository
 }
 ```
 
-Spring Data suy ra domain type và ID type từ repository cụ thể. Giao diện cơ sở không cần tạo một proxy riêng cho `T` và `ID`.
+Spring Data infers the domain type and ID type from the concrete repository. The base interface does not need a separate proxy created for `T` and `ID`.
 
-Cần bảo đảm kiểu ID trong generic khớp với property được đánh dấu `@Id` trên entity. Keyspace là metadata của entity; giao diện cơ sở không cần khai báo lại keyspace cho từng repository.
+Ensure the ID type in the generic parameter matches the property annotated with `@Id` on the entity. The keyspace is entity metadata; the base interface does not need to redeclare the keyspace for each repository.
 
-## 5. Bật Map repositories và sử dụng repository kế thừa
+## 5. Enabling Map Repositories and Using Inherited Repositories
 
-Với ứng dụng học tập dùng Map adapter, có thể bật Map repositories:
+For a learning application using the Map adapter, you can enable Map repositories:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -203,9 +203,9 @@ public class KeyValueRepositoryConfiguration {
 }
 ```
 
-Package scan cần chứa CustomerRepository, OrderRepository và các repository cụ thể khác. Không cần tạo repository interface cho BaseKeyValueRepository; annotation `@NoRepositoryBean` đã thể hiện rằng đây là giao diện nền.
+The scan package must include CustomerRepository, OrderRepository, and other concrete repositories. There is no need to register a repository interface for BaseKeyValueRepository; the `@NoRepositoryBean` annotation already marks it as a base interface.
 
-Service có thể dùng phương thức chung:
+Services can use the shared method:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -225,35 +225,35 @@ public class CustomerService {
 }
 ```
 
-Service không cần lặp lại logic Optional và exception. Quy tắc chung được đặt ở một vị trí và mọi repository kế thừa đều sử dụng cùng cách xử lý.
+The service does not need to repeat Optional and exception handling. The shared rule lives in one place, and every inheriting repository uses the same behavior.
 
-Ví dụ này dùng Map repositories. Nếu chuyển sang backend khác, cần dùng module tích hợp hoặc repository infrastructure phù hợp. Giao diện cơ sở có thể tiếp tục được tái sử dụng nếu backend cung cấp contract tương thích, nhưng adapter và khả năng truy vấn vẫn phụ thuộc store cụ thể.
+This example uses Map repositories. If switching to another backend, use the appropriate integration module or repository infrastructure. The base interface can still be reused if the backend provides a compatible contract, though the adapter and querying capabilities still depend on the specific store.
 
-## 6. Khi nào dùng default method, fragment hay custom base class?
+## 6. When to Use Default Methods, Fragments, or Custom Base Classes?
 
-Không phải mọi hành vi chung đều nên đặt trong một default method. Hãy chọn extension point theo mức độ phức tạp.
+Not all shared behavior belongs in a default method. Choose the extension point based on complexity.
 
-| Cách mở rộng | Phù hợp khi | Đặc điểm |
+| Extension approach | Best suited when | Characteristics |
 |---|---|---|
-| Default method trong base interface | Logic ngắn, dùng các repository method đã có | Không cần implementation class |
-| Repository fragment | Hành vi bổ sung có dependency hoặc logic riêng | Có interface và implementation được composition vào repository |
-| Custom repository base class | Muốn thay đổi implementation nền cho nhiều repository | Phụ thuộc factory và cấu hình của module |
-| Service dùng chung | Logic thuộc nghiệp vụ, không phải trách nhiệm truy cập dữ liệu | Repository giữ API lưu trữ, service điều phối nghiệp vụ |
+| Default method in base interface | Short logic using existing repository methods | No implementation class needed |
+| Repository fragment | Additional behavior has dependencies or specialized logic | Has an interface and implementation composed into the repository |
+| Custom repository base class | You want to change the base implementation for many repositories | Depends on the module's factory and configuration |
+| Shared service | Logic is business-level, not data access responsibility | Repository keeps storage API, service orchestrates business logic |
 
-Quy tắc thực tế:
+Practical guidelines:
 
-- Dùng default method cho helper dùng chung như getRequiredById.
-- Dùng fragment cho tìm kiếm hoặc thao tác riêng cần KeyValueOperations.
-- Dùng custom base class khi cần thay đổi behavior nền của nhiều repository và module hỗ trợ cấu hình.
-- Dùng service khi hành vi phối hợp nhiều repository hoặc chứa quy tắc nghiệp vụ.
+- Use a default method for shared helpers like getRequiredById.
+- Use a fragment for specialized searches or operations requiring KeyValueOperations.
+- Use a custom base class when you need to change base behavior across many repositories and the module supports configuring it.
+- Use a service when behavior coordinates multiple repositories or contains business rules.
 
-Không nên đưa mọi logic vào một giao diện cơ sở generic. Một base interface quá lớn sẽ khiến repository đơn giản phải mang theo nhiều method không cần thiết.
+Avoid putting all logic into a single generic base interface. An overly large base interface forces simple repositories to carry many unnecessary methods.
 
-## 7. Bổ sung hành vi riêng bằng repository fragment
+## 7. Adding Specialized Behavior with Repository Fragments
 
-Repository fragment cho phép kết hợp nhiều interface và implementation vào một repository cụ thể. Đây là cách phù hợp khi một nhóm repository cần hành vi mở rộng không nằm trong contract CRUD chung.
+Repository fragments allow composing multiple interfaces and implementations into a concrete repository. This fits when a group of repositories needs extended behavior outside the standard CRUD contract.
 
-Ví dụ Customer cần một thao tác tìm kiếm riêng:
+For example, Customer needs a specialized lookup operation:
 
 ```java
 import java.util.List;
@@ -264,7 +264,7 @@ public interface CustomerRepositoryExtras {
 }
 ```
 
-Implementation fragment:
+Fragment implementation:
 
 ```java
 import java.util.List;
@@ -286,7 +286,7 @@ public class CustomerRepositoryExtrasImpl
 }
 ```
 
-Repository kết hợp base interface và fragment:
+The repository combines the base interface and the fragment:
 
 ```java
 public interface CustomerRepository
@@ -295,13 +295,13 @@ public interface CustomerRepository
 }
 ```
 
-Spring Data composition ghép implementation fragment vào repository proxy theo quy tắc đặt tên và cấu hình discovery. Với postfix mặc định phổ biến là `Impl`, implementation của `CustomerRepositoryExtras` được đặt tên `CustomerRepositoryExtrasImpl`. Nếu dự án tùy chỉnh repository implementation postfix hoặc package scan, cần bảo đảm fragment được phát hiện đúng.
+Spring Data composition wires the fragment implementation into the repository proxy according to naming conventions and discovery configuration. With the common default postfix `Impl`, the implementation of `CustomerRepositoryExtras` is named `CustomerRepositoryExtrasImpl`. If the project customizes the repository implementation postfix or package scanning, make sure the fragment is discovered properly.
 
-Ví dụ này ủy quyền phần tìm kiếm cho CustomerReviewService để minh họa composition. Trong ứng dụng thực tế, fragment có thể inject KeyValueOperations hoặc một query service chuyên biệt để thực hiện truy vấn. Không nên giả định mọi cú pháp query hoặc khả năng index đều giống nhau giữa các adapter.
+This example delegates the lookup to CustomerReviewService to illustrate composition. In real applications, the fragment can inject KeyValueOperations or a dedicated query service to execute queries. Do not assume that query syntax or indexing capabilities are identical across adapters.
 
-## 8. Tái sử dụng default method với nhiều kiểu ID
+## 8. Reusing Default Methods Across Multiple ID Types
 
-Generic base interface giúp không phụ thuộc vào một kiểu ID cụ thể:
+A generic base interface avoids tying behavior to a specific ID type:
 
 ```java
 @NoRepositoryBean
@@ -320,19 +320,19 @@ public interface BaseKeyValueRepository<T, ID>
 }
 ```
 
-Cùng method có thể hoạt động với:
+The same method works with:
 
-- CustomerRepository dùng String.
-- OrderRepository dùng UUID.
-- ProductRepository dùng Long.
+- CustomerRepository using String.
+- OrderRepository using UUID.
+- ProductRepository using Long.
 
-Base interface không cần chuyển ID thành String để truy vấn. Việc chuyển đổi ID sang dạng khóa vật lý là trách nhiệm của mapping/adapter/backend tương ứng.
+The base interface does not need to convert the ID to a String to query. Converting the ID to a physical key representation is the responsibility of the corresponding mapping/adapter/backend.
 
-Tuy nhiên, generic ID không có nghĩa mọi kiểu Java đều được mọi backend hỗ trợ. Khi dùng backend ngoài Map, hãy xác minh khả năng serialize và chuyển đổi ID.
+However, a generic ID does not mean every Java type is supported by every backend. When using a backend other than Map, verify ID serialization and conversion support.
 
-## 9. Không đặt @NoRepositoryBean trên repository cụ thể
+## 9. Do Not Put @NoRepositoryBean on Concrete Repositories
 
-Chỉ đánh dấu các giao diện trung gian chưa phải repository cụ thể. Ví dụ đúng:
+Annotate only intermediate interfaces that are not concrete repositories. Correct example:
 
 ```java
 @NoRepositoryBean
@@ -345,32 +345,32 @@ public interface CustomerRepository
 }
 ```
 
-Không đánh dấu CustomerRepository bằng `@NoRepositoryBean` nếu muốn Spring Data tạo repository bean cho nó. Nếu đánh dấu nhầm, Spring Data sẽ bỏ qua việc tạo proxy cho repository đó; khi inject CustomerRepository, ứng dụng có thể không tìm thấy bean.
+Do not annotate CustomerRepository with `@NoRepositoryBean` if you want Spring Data to create a repository bean for it. If misannotated, Spring Data skips creating a proxy for that repository; when injecting CustomerRepository, the application may fail to find the bean.
 
-Nếu có nhiều tầng kế thừa, mọi interface trung gian chưa phải repository cụ thể đều nên được đánh dấu thích hợp. Chỉ tầng cuối cùng xác định domain type và ID mới là repository được khởi tạo.
+If there are multiple inheritance levels, every intermediate interface that is not a concrete repository should be annotated appropriately. Only the final level that specifies the domain type and ID is instantiated as a repository.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Spring cố tạo repository cho kiểu generic T | Thiếu @NoRepositoryBean trên base interface | Đánh dấu interface trung gian |
-| Không inject được CustomerRepository | Repository cụ thể bị đánh dấu @NoRepositoryBean hoặc nằm ngoài package scan | Bỏ annotation khỏi repository cụ thể và kiểm tra basePackages |
-| Sai kiểu ID | Generic ID không khớp property @Id | Đồng bộ kiểu ID của entity và repository |
-| Default method không chạy như mong đợi | Method không phải default hoặc bị khai báo trùng với query method | Kiểm tra chữ ký và implementation |
-| Fragment không được phát hiện | Sai tên implementation, package hoặc postfix | Kiểm tra quy tắc discovery của fragment |
-| Bean dependency bị thiếu trong fragment | Implementation cần service nhưng service chưa được đăng ký | Đăng ký bean và kiểm tra constructor injection |
-| Base interface chứa quá nhiều method | Trộn behavior không liên quan vào một abstraction | Tách fragment hoặc service theo trách nhiệm |
-| Dùng JPA repository cho KeyValue | Chọn sai module repository | Kế thừa KeyValueRepository |
-| Nghĩ @NoRepositoryBean bật Map adapter | Nhầm annotation marker với cấu hình storage | Bật repository infrastructure bằng cấu hình phù hợp |
+| Spring tries to create a repository for generic type T | Missing @NoRepositoryBean on base interface | Annotate the intermediate interface |
+| Cannot inject CustomerRepository | Concrete repository annotated with @NoRepositoryBean or outside scan package | Remove the annotation from the concrete repository and check basePackages |
+| ID type mismatch | Generic ID does not match @Id property | Align the entity and repository ID types |
+| Default method does not run as expected | Method is not default or collides with a query method declaration | Check the signature and implementation |
+| Fragment is not discovered | Wrong implementation name, package, or postfix | Check fragment discovery rules |
+| Missing bean dependency in fragment | Implementation requires a service that is not registered | Register the bean and check constructor injection |
+| Base interface has too many methods | Unrelated behaviors mixed into one abstraction | Split fragments or services by responsibility |
+| Using a JPA repository for KeyValue | Wrong repository module chosen | Extend KeyValueRepository |
+| Thinking @NoRepositoryBean enables the Map adapter | Confusing marker annotation with storage configuration | Enable repository infrastructure with appropriate configuration |
 
-## 11. Kiểm thử giao diện cơ sở và repository cụ thể
+## 11. Testing the Base Interface and Concrete Repositories
 
-Nên kiểm tra hai tầng riêng:
+Two layers should be tested separately:
 
-1. Default method thực hiện đúng quy tắc dùng chung.
-2. Repository cụ thể được Spring tạo bean và gọi được method kế thừa.
+1. Default methods enforce the shared rules properly.
+2. Concrete repositories get created as Spring beans and inherited methods can be invoked.
 
-Ví dụ test default behavior:
+Example testing default behavior:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -414,46 +414,46 @@ class BaseKeyValueRepositoryBehaviorTest {
 }
 ```
 
-Đây là ví dụ minh họa; test cần static import mock và các matcher Mockito được sử dụng. Vì default method gọi phương thức repository thông qua instance, mock framework phải hỗ trợ gọi default method theo cấu hình test. Có thể dùng repository integration test nếu muốn xác minh hành vi trên proxy thật.
+This is an illustrative example; the test requires static imports for Mockito's `mock` and matchers used. Because the default method calls repository methods through the instance, the mocking framework must support invoking default methods under the test configuration. You can use a repository integration test if you want to verify behavior on a real proxy.
 
-Test tích hợp với Map repositories nên kiểm tra:
+Integration tests with Map repositories should verify:
 
-- Spring tạo CustomerRepository bean.
-- Repository kế thừa BaseKeyValueRepository thành công.
-- save() và findById() hoạt động.
-- getRequiredById() trả entity khi có ID.
-- getRequiredById() ném exception khi không có ID.
-- Một repository khác với kiểu ID khác vẫn dùng được base interface.
-- BaseKeyValueRepository không được tạo thành bean repository riêng.
+- Spring creates the CustomerRepository bean.
+- The repository successfully extends BaseKeyValueRepository.
+- save() and findById() work.
+- getRequiredById() returns the entity when the ID exists.
+- getRequiredById() throws an exception when the ID does not exist.
+- Another repository with a different ID type can also use the base interface.
+- BaseKeyValueRepository is not created as a standalone repository bean.
 
-Không nên chỉ kiểm tra context khởi động. Một test gọi trực tiếp method kế thừa sẽ xác nhận composition và default behavior thực sự hoạt động.
+Do not check only that the context starts up. A test invoking the inherited method directly confirms that composition and default behavior actually work.
 
-## 12. Giới hạn và lưu ý với Map adapter
+## 12. Limitations and Notes with the Map Adapter
 
-Giao diện cơ sở chỉ tái sử dụng API và behavior ở tầng repository. Nó không thay đổi khả năng lưu trữ của adapter.
+A base interface only reuses API and behavior at the repository layer. It does not alter the adapter's storage capabilities.
 
-Khi dùng MapKeyValueAdapter:
+When using MapKeyValueAdapter:
 
-- Dữ liệu nằm trong bộ nhớ của JVM.
-- Dữ liệu mất khi tiến trình kết thúc.
-- Các instance ứng dụng không tự chia sẻ cùng một Map.
-- Không có unique constraint hoặc transaction bền vững chỉ vì repository có base interface.
-- Retry, concurrency và tính duy nhất vẫn phụ thuộc adapter và thiết kế ứng dụng.
+- Data resides in JVM memory.
+- Data is lost when the process terminates.
+- Application instances do not automatically share the same Map.
+- Having a base interface does not provide unique constraints or durable transactions.
+- Retries, concurrency, and uniqueness still depend on the adapter and application design.
 
-Nếu base method thực hiện chuỗi find rồi save, nó không tự trở thành thao tác nguyên tử. Khi cần bảo vệ cập nhật đồng thời hoặc tạo bản ghi duy nhất, phải dùng primitive mà backend thực sự hỗ trợ.
+If a base method performs a find-then-save sequence, it does not automatically become an atomic operation. When you need to protect concurrent updates or create unique records, you must use primitives actually supported by the backend.
 
-## 13. Quy trình xây dựng base repository
+## 13. Workflow for Building a Base Repository
 
-1. Liệt kê các hành vi thực sự được nhiều repository sử dụng.
-2. Xác định hành vi nào có thể viết bằng default method.
-3. Tạo BaseKeyValueRepository<T, ID> kế thừa KeyValueRepository<T, ID>.
-4. Đánh dấu interface cơ sở bằng @NoRepositoryBean.
-5. Đặt default method có tên rõ nghĩa và giữ hợp đồng exception nhất quán.
-6. Cho repository cụ thể kế thừa base interface và cung cấp entity type cùng ID type.
-7. Bật đúng repository infrastructure, ví dụ @EnableMapRepositories khi dùng Map adapter.
-8. Tách behavior cần dependency hoặc query đặc thù thành repository fragment.
-9. Chỉ dùng custom base class khi factory của module hỗ trợ và đã xác minh cấu hình.
-10. Kiểm thử default method, repository proxy, package scan và nhiều kiểu ID.
-11. Đánh giá riêng concurrency, transaction và durability của adapter/backend.
+1. List behaviors genuinely used by multiple repositories.
+2. Identify which behaviors can be written as default methods.
+3. Create BaseKeyValueRepository<T, ID> extending KeyValueRepository<T, ID>.
+4. Annotate the base interface with @NoRepositoryBean.
+5. Give default methods clear names and keep a consistent exception contract.
+6. Have concrete repositories extend the base interface and supply entity and ID types.
+7. Enable the appropriate repository infrastructure, such as @EnableMapRepositories when using the Map adapter.
+8. Extract behaviors needing dependencies or specialized queries into repository fragments.
+9. Use a custom base class only when supported by the module's factory and with verified configuration.
+10. Test default methods, repository proxies, package scanning, and multiple ID types.
+11. Separately evaluate concurrency, transaction, and durability guarantees of the adapter/backend.
 
-`@NoRepositoryBean` là thành phần quan trọng khi tạo tầng repository generic trong Spring Data. Nó giúp giữ giao diện cơ sở ở vai trò hợp đồng kế thừa, còn các repository cụ thể cung cấp domain type và ID type để Spring tạo proxy. Kết hợp default method cho hành vi đơn giản và repository fragment cho phần mở rộng phức tạp giúp tái sử dụng code mà vẫn giữ rõ ranh giới giữa repository, nghiệp vụ và adapter lưu trữ.
+`@NoRepositoryBean` is an essential building block when creating a generic repository layer in Spring Data. It keeps the base interface in the role of an inheritance contract, while concrete repositories supply the domain type and ID type so Spring can build proxies. Combining default methods for simple behavior and repository fragments for complex extensions enables code reuse while keeping clear boundaries between repositories, business logic, and storage adapters.

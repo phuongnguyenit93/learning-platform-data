@@ -1,70 +1,70 @@
-# Tách bước chuẩn bị, kiểm tra và thực hiện hành động
+# Separating Preparation, Validation, and Execution of Actions
 
-Khi mô hình ngôn ngữ gọi một tool, đó là **đề xuất của mô hình**. Việc thực thi vẫn thuộc ứng dụng Spring AI và các dịch vụ nghiệp vụ phía sau. Sự phân biệt này đặc biệt quan trọng với những tool có tác động thật: hủy đơn hàng, hoàn tiền, chuyển khoản, gửi email, thay đổi quyền truy cập hoặc xóa dữ liệu. Một câu nói như “Hãy hủy đơn ORD-742” không nên biến ngay thành lệnh ghi vào hệ thống.
+When a language model invokes a tool, it is **a proposal from the model**. Execution still belongs to the Spring AI application and the backing business services. This distinction is especially critical for tools with real-world impact: canceling orders, issuing refunds, transferring funds, sending emails, changing access permissions, or deleting data. A request like "Please cancel order ORD-742" should not immediately turn into a write command against the system.
 
-Một cách thiết kế an toàn là tách quy trình thành **chuẩn bị (prepare) → kiểm tra (validate) → thực hiện (execute)**. Bước chuẩn bị tạo một phương án có thể xem xét; bước kiểm tra quyết định phương án có hợp lệ, có được phép và có cần người xác nhận hay không; chỉ bước thực hiện mới tạo ra tác động nghiệp vụ. Đây là kiến trúc do ứng dụng sở hữu, không phải ba API bắt buộc của Spring AI.
+A safe design separates the workflow into **prepare → validate → execute**. Preparation builds a reviewable plan; validation determines whether the plan is valid, authorized, and requires human confirmation; only execution produces business side effects. This architecture is owned by the application, not three mandatory Spring AI APIs.
 
-Bài học sử dụng ví dụ hủy đơn hàng để minh họa. Cùng nguyên tắc áp dụng cho các tool được khai báo bằng `@Tool`, `FunctionToolCallback`, `ToolCallback` hoặc được phân giải động. Trong mọi trường hợp, `ToolContext`, kiểm tra quyền, điều phối nhiều lượt gọi, xử lý lỗi và kiểm thử đều góp phần giữ ranh giới giữa mô hình và dịch vụ nghiệp vụ.
+This lesson uses order cancellation as an illustrative example. The same principles apply to tools declared with `@Tool`, `FunctionToolCallback`, `ToolCallback`, or dynamically resolved tools. In all cases, `ToolContext`, authorization checks, multi-turn orchestration, error handling, and testing help preserve the boundary between the model and business services.
 
-## 1. Vì sao không thực thi ngay khi mô hình yêu cầu?
+## 1. Why Not Execute Immediately When the Model Requests It?
 
-Mô hình có thể hiểu sai yêu cầu, đưa ra arguments thiếu dữ liệu, sử dụng thông tin cũ hoặc bị ảnh hưởng bởi nội dung không đáng tin cậy trong tài liệu, website hay kết quả tool. Ngay cả khi yêu cầu chính xác, tài nguyên có thể đã thay đổi kể từ lần đọc trước.
+The model can misunderstand a request, supply incomplete arguments, rely on stale information, or be influenced by untrusted content in documents, websites, or tool results. Even when the request is accurate, the underlying resource may have changed since the last read.
 
-Ví dụ người dùng nói: “Kiểm tra đơn ORD-742, nếu chưa giao thì giúp tôi hủy”. Mô hình có thể đề xuất `cancelOrder("ORD-742")`. Nhưng ứng dụng vẫn cần biết:
+For example, a user says: "Check order ORD-742; if it hasn't shipped yet, cancel it for me." The model might propose `cancelOrder("ORD-742")`. Yet the application still needs to know:
 
-- Đơn có thuộc người dùng và tenant đang đăng nhập không?
-- Đơn đang ở trạng thái có thể hủy hay đã được bàn giao cho đơn vị vận chuyển?
-- Hủy đơn có kéo theo hoàn tiền, giải phóng tồn kho hoặc gửi thông báo không?
-- Người dùng đã nhìn thấy tác động thực tế và xác nhận chưa?
-- Yêu cầu này đã được xử lý trước đó hay đang được xử lý từ một request khác?
+- Does the order belong to the currently authenticated user and tenant?
+- Is the order still in a cancelable state, or has it already been handed off to the carrier?
+- Does canceling trigger a refund, inventory release, or customer notifications?
+- Has the user seen the actual impact and confirmed it?
+- Was this request already processed earlier or currently being processed by another request?
 
-Nếu một callback thực thi trước khi những câu hỏi ấy được giải quyết, hệ thống có nguy cơ thực hiện sai hành động hoặc thực hiện trùng. Chỉ đưa hướng dẫn “hãy hỏi lại người dùng” vào system prompt không đủ: prompt không thay thế kiểm tra ở backend.
+If a callback executes before those questions are resolved, the system risks performing the wrong action or executing it twice. Simply instructing "ask the user first" in a system prompt is insufficient: prompts do not replace backend checks.
 
-## 2. Ba giai đoạn và ranh giới trách nhiệm
+## 2. Three Phases and Responsibility Boundaries
 
-| Giai đoạn | Mục tiêu | Dữ liệu đầu vào đáng tin cậy | Kết quả | Được tạo side effect nghiệp vụ? |
+| Phase | Goal | Trusted Inputs | Output | Allowed to Create Business Side Effects? |
 | --- | --- | --- | --- | --- |
-| **Prepare** | Chuẩn hóa đề xuất, đọc trạng thái, lập bản xem trước | Arguments đã parse; actor/tenant từ ứng dụng | Draft/action plan có ID, nội dung, version, hạn dùng | Không đối với hệ thống đích; có thể ghi bản nháp nội bộ |
-| **Validate** | Kiểm tra schema, quyền, quy tắc miền, phiên bản và yêu cầu xác nhận | Draft lưu ở server, actor đã xác thực, trạng thái nghiệp vụ mới nhất | Allow, deny, stale hoặc awaiting approval | Không thực thi hành động đã đề xuất |
-| **Execute** | Cam kết hành động sau khi có đủ điều kiện | Draft/approval hợp lệ, idempotency key, trạng thái được khóa/đối chiếu lại | Kết quả bền vững, event/outbox, audit | Có; chỉ tại đây |
+| **Prepare** | Normalize proposal, read state, build preview | Parsed arguments; actor/tenant from application | Draft/action plan with ID, details, version, expiration | No for target systems; may persist an internal draft |
+| **Validate** | Check schema, permissions, domain rules, version, and confirmation requirement | Server-stored draft, authenticated actor, latest business state | Allow, deny, stale, or awaiting approval | Does not execute the proposed action |
+| **Execute** | Commit the action once all conditions are satisfied | Valid draft/approval, idempotency key, locked/re-verified state | Durable outcome, event/outbox, audit | Yes; only here |
 
-Trong hệ thống có tác động bên ngoài, prepare và validate nên được xem là **tiền điều kiện**; chỉ execute mới được thực hiện thay đổi cuối cùng. Nếu chuẩn bị cần ghi một draft vào cơ sở dữ liệu nội bộ, đó là dữ liệu điều phối, không có nghĩa đơn hàng đã bị hủy.
+In systems with external impact, prepare and validate should be treated as **preconditions**; only execute performs the final state change. If preparation persists a draft in an internal database table, that is orchestration data—it does not mean the order has been canceled.
 
 ```mermaid
 flowchart TD
-    A[Người dùng nêu ý định] --> B[Mô hình đề xuất tool call]
-    B --> C[Prepare: parse, normalize, tạo draft]
-    C --> D[Đọc trạng thái và dựng preview]
-    D --> E[Validate: schema, quyền, trạng thái, policy]
-    E --> F{Hợp lệ?}
-    F -- Không --> G[Từ chối / yêu cầu sửa đề xuất]
-    F -- Có --> H{Cần người xác nhận?}
-    H -- Có --> I[Hiển thị nội dung và tác động]
-    I --> J{Người có quyền đồng ý?}
-    J -- Không --> K[Đóng draft, không thực thi]
-    J -- Có --> L[Chuyển trạng thái đã phê duyệt]
-    H -- Không --> L
-    L --> M[Execute: recheck trong transaction]
-    M --> N{Điều kiện còn đúng?}
-    N -- Không --> O[Stale/conflict, cần chuẩn bị lại]
-    N -- Có --> P[Cam kết thay đổi và outbox]
-    P --> Q[Trả kết quả và ghi audit]
+    A[User states intent] --> B[Model proposes tool call]
+    B --> C[Prepare: parse, normalize, create draft]
+    C --> D[Read state and build preview]
+    D --> E[Validate: schema, permissions, state, policy]
+    E --> F{Valid?}
+    F -- No --> G[Reject / ask to revise proposal]
+    F -- Yes --> H{Human confirmation required?}
+    H -- Yes --> I[Display details and impact]
+    I --> J{Authorized user agrees?}
+    J -- No --> K[Close draft, do not execute]
+    J -- Yes --> L[Transition to approved state]
+    H -- No --> L
+    L --> M[Execute: recheck inside transaction]
+    M --> N{Conditions still hold?}
+    N -- No --> O[Stale/conflict, requires re-preparation]
+    N -- Yes --> P[Commit changes and outbox]
+    P --> Q[Return result and record audit]
 ```
 
-Trong sơ đồ, mọi nhánh từ chối hoặc hết hạn dừng trước bước cam kết. Đường tự động không cần xác nhận chỉ phù hợp khi chính sách nghiệp vụ cho phép; việc mô hình tự tin không phải căn cứ để bỏ bước xác nhận.
+In this flow, every rejection or expiration branch stops before commit. An automated path without confirmation is appropriate only when business policy permits it; model confidence is never grounds to skip confirmation.
 
-## 3. Một draft đủ tin cậy cần mang gì?
+## 3. What Must a Trustworthy Draft Carry?
 
-Một action plan là **bản mô tả thao tác dự kiến**, không phải bằng chứng được phép thực thi. Nên lưu bản gốc ở server; client chỉ tham chiếu bằng `draftId`.
+An action plan is a **description of the intended operation**, not proof of permission to execute. Store the canonical copy on the server; the client references it only by `draftId`.
 
-Ví dụ draft hủy đơn:
+Example order cancellation draft:
 
 ```json
 {
   "draftId": "dft_8Qk2",
   "actionType": "CANCEL_ORDER",
   "orderId": "ORD-742",
-  "reason": "Khách hàng yêu cầu hủy trước khi giao",
+  "reason": "Customer requested cancellation before shipping",
   "orderVersion": 18,
   "estimatedImpact": {
     "inventoryRelease": true,
@@ -76,24 +76,24 @@ Ví dụ draft hủy đơn:
 }
 ```
 
-Đây là dữ liệu minh họa. Server cần lưu thêm các trường nội bộ như chủ sở hữu, tenant, người tạo, session/conversation, policy version, hash của nội dung được xác nhận, timestamps và audit metadata; không cần đưa toàn bộ trường nhạy cảm cho mô hình hoặc giao diện.
+This is illustrative data. The server must also store internal fields such as owner, tenant, creator, session/conversation, policy version, hash of confirmed content, timestamps, and audit metadata; there is no need to expose all sensitive fields to the model or UI.
 
-| Trường | Vì sao cần |
+| Field | Why It Is Needed |
 | --- | --- |
-| `draftId` | ID server phát hành để tra cứu phương án, không phải ID do model tự tạo |
-| `actionType` | Chỉ rõ loại side effect, giúp chọn rule và callback cho phép |
-| Arguments chuẩn hóa | Mục tiêu chính xác: đơn, lý do, số tiền hoặc người nhận |
-| `resourceVersion` | Phát hiện tài nguyên đã thay đổi từ lúc chuẩn bị |
-| Impact summary | Cơ sở hiển thị cho người xác nhận |
-| Owner/tenant | Ngăn dùng draft của tài khoản khác |
-| Expiry/status | Ngăn draft cũ được thực thi quá hạn hoặc nhiều lần |
-| Approval fingerprint | Gắn sự đồng ý với đúng nội dung đã xem |
+| `draftId` | Server-issued ID to look up the plan, not a model-generated ID |
+| `actionType` | Identifies the side-effect type, selecting rules and allowed callbacks |
+| Normalized arguments | Exact target: order, reason, amount, or recipient |
+| `resourceVersion` | Detects whether the resource changed since preparation |
+| Impact summary | Basis displayed to the approver |
+| Owner/tenant | Prevents another account from using the draft |
+| Expiry/status | Prevents stale drafts from executing past expiration or multiple times |
+| Approval fingerprint | Binds consent to the exact content reviewed |
 
-Không nên tạo draft chỉ bằng một đoạn văn do model viết rồi dùng chính đoạn văn đó để ra lệnh thực thi. Hãy chuẩn hóa arguments thành kiểu dữ liệu có cấu trúc, lưu phương án ở server và dựng preview từ dữ liệu đã xác minh.
+Do not create a draft solely as a paragraph written by the model and then use that prose to trigger execution. Normalize arguments into structured types, persist the plan server-side, and construct the preview from verified data.
 
-## 4. Prepare: cho model đề xuất và tạo bản xem trước
+## 4. Prepare: Let the Model Propose and Build a Preview
 
-Trong Spring AI, có thể công bố một tool chỉ dùng để chuẩn bị. Tool này được phép đọc thông tin, tính tác động dự kiến và tạo draft, nhưng không gọi thao tác hủy thật.
+In Spring AI, you can expose a tool dedicated solely to preparation. This tool is permitted to read information, estimate impact, and create a draft, without invoking the real cancellation operation.
 
 ```java
 import org.springframework.ai.chat.model.ToolContext;
@@ -122,7 +122,7 @@ class CancellationPreparationTools {
         this.actorResolver = actorResolver;
     }
 
-    @Tool(description = "Chuẩn bị bản xem trước để hủy đơn hàng; chưa hủy đơn")
+    @Tool(description = "Prepare a preview for canceling an order; does not cancel yet")
     public CancellationPreview prepareCancellation(
             CancelOrderRequest request,
             ToolContext toolContext) {
@@ -133,33 +133,33 @@ class CancellationPreparationTools {
 }
 ```
 
-`CancellationDraftService`, `ActorResolver`, `AuthenticatedActor` và các record nghiệp vụ là thành phần do ứng dụng định nghĩa. `ToolContext` do ứng dụng cung cấp, không phải trường do mô hình điền trong JSON schema. `ActorResolver` phải từ chối nếu thiếu actor/tenant đã xác thực; không chấp nhận `userId` trong arguments để thay cho actor.
+`CancellationDraftService`, `ActorResolver`, `AuthenticatedActor`, and the business records are application-defined components. `ToolContext` is supplied by the application, not a field filled by the model in the JSON schema. `ActorResolver` must reject requests missing an authenticated actor/tenant; never accept a `userId` inside arguments as a substitute for the actor.
 
-Service `prepare(...)` có thể làm các việc sau theo thứ tự: kiểm tra cú pháp arguments, chuẩn hóa mã đơn, đọc thông tin tài nguyên theo quyền của actor, tính tác động dự kiến, tạo draft có TTL và trả một preview an toàn. **Không** gọi `orderService.cancel(...)`, hoàn tiền, gửi email hay phát sự kiện nghiệp vụ khi chỉ mới prepare.
+The `prepare(...)` service can perform these steps in order: validate argument syntax, normalize the order ID, read resource details under the actor's permissions, compute estimated impact, create a draft with a TTL, and return a safe preview. **Do not** call `orderService.cancel(...)`, issue refunds, send emails, or emit business events during preparation.
 
-### Prepare có được ghi dữ liệu không?
+### Should Prepare Write Data?
 
-Có thể lưu draft trong một bảng điều phối để hỗ trợ xác nhận sau nhiều request HTTP hoặc sau khi ứng dụng restart. Ghi draft khác với side effect của hành động cuối. Dù vậy, cần giới hạn số draft được tạo, TTL, quota và dọn bản nháp hết hạn để tránh mô hình gọi tool chuẩn bị liên tục gây tăng tải.
+Persisting a draft in an orchestration table helps support confirmation across multiple HTTP requests or across application restarts. Writing a draft differs from the final action's business side effects. Even so, enforce draft creation limits, TTLs, quotas, and cleanup for expired drafts so repeated model calls to the preparation tool cannot cause overload.
 
-Một preview cũng có thể được tính hoàn toàn trong bộ nhớ khi quy trình diễn ra trong một request ngắn. Với luồng có human approval, lưu bền vững ở server giúp xử lý restart, retry và audit tốt hơn.
+A preview can also be computed purely in memory when the workflow occurs within a single short request. For flows with human approval, durable server-side storage handles restarts, retries, and auditing much better.
 
-## 5. Validate: kiểm tra nhiều lớp trước khi cho phép thực hiện
+## 5. Validate: Multi-Layer Checks Before Allowing Execution
 
-Validation nên diễn ra ít nhất hai lần: lần đầu khi lập hoặc xem draft; lần thứ hai ngay trước khi tạo side effect. Lần đầu giúp hiển thị được phương án hợp lệ; lần sau xử lý tài nguyên và policy có thể đã thay đổi.
+Validation should happen at least twice: first when creating or viewing the draft, and second immediately before creating side effects. The first pass ensures a valid plan is presented; the second handles resources and policies that may have changed in the meantime.
 
-| Lớp kiểm tra | Ví dụ với hủy đơn | Nếu thất bại |
+| Validation Layer | Order Cancellation Example | On Failure |
 | --- | --- | --- |
-| Input/schema | `orderId` không rỗng; lý do đúng độ dài và định dạng | Trả lỗi đầu vào, không tạo side effect |
-| Resource ownership | Đơn thuộc principal/tenant đã xác thực | Từ chối, không tiết lộ trạng thái đơn ngoài quyền |
-| Authorization | Role hiện tại được phép hủy đơn | Từ chối và audit |
-| Business state | Đơn còn trạng thái có thể hủy | Đánh dấu `STALE` hoặc `STATE_CONFLICT` |
-| Policy/risk | Ngưỡng tiền, loại hàng, quy trình hoàn tiền | Yêu cầu phê duyệt phù hợp hoặc từ chối |
-| Human confirmation | Người có thẩm quyền đã xác nhận đúng preview | Đợi xác nhận hoặc từ chối |
-| Concurrency/expiry | Draft chưa hết hạn, chưa dùng và resource version khớp | Ngăn chạy, yêu cầu chuẩn bị lại |
+| Input/schema | `orderId` non-empty; reason meets length and format rules | Return input error, no side effects |
+| Resource ownership | Order belongs to the authenticated principal/tenant | Reject without leaking out-of-scope order state |
+| Authorization | Current role is permitted to cancel orders | Reject and audit |
+| Business state | Order is still in a cancelable state | Mark `STALE` or `STATE_CONFLICT` |
+| Policy/risk | Monetary threshold, item category, refund workflow | Require appropriate approval or reject |
+| Human confirmation | Authorized person confirmed the exact preview | Wait for confirmation or reject |
+| Concurrency/expiry | Draft is unexpired, unused, and resource version matches | Block execution, require re-preparation |
 
-Kiểm tra schema chỉ xác minh dữ liệu có hình dạng hợp lệ; nó không chứng minh người dùng có quyền hoặc tài nguyên đủ điều kiện. Ngay cả `@Tool(description = "Chỉ dành cho quản trị viên")` cũng không thay thế authorization ở service.
+Schema validation only verifies that data has a valid shape; it does not prove the user is authorized or the resource is eligible. Even `@Tool(description = "Admin only")` does not replace service-level authorization.
 
-Ví dụ rule nghiệp vụ trong application service:
+Example business rules inside an application service:
 
 ```java
 public ValidationOutcome validateCancellation(
@@ -170,13 +170,13 @@ public ValidationOutcome validateCancellation(
     authorizationService.assertMayReadAndCancel(actor, order);
 
     if (draft.isExpired()) {
-        return ValidationOutcome.stale("Bản chuẩn bị đã hết hạn.");
+        return ValidationOutcome.stale("Preparation draft has expired.");
     }
     if (order.version() != draft.orderVersion()) {
-        return ValidationOutcome.stale("Đơn hàng đã thay đổi. Hãy kiểm tra lại.");
+        return ValidationOutcome.stale("Order has changed. Please check again.");
     }
     if (!order.isCancelable()) {
-        return ValidationOutcome.denied("Trạng thái hiện tại không cho phép hủy.");
+        return ValidationOutcome.denied("Current status does not allow cancellation.");
     }
     if (cancellationPolicy.requiresApproval(actor, order)) {
         return ValidationOutcome.awaitingApproval();
@@ -186,55 +186,55 @@ public ValidationOutcome validateCancellation(
 }
 ```
 
-`ValidationOutcome`, `CancellationDraft` và `Order` là kiểu ví dụ của ứng dụng. Khi dùng trong production, kiểm tra quyền và state phải được lặp lại ở transaction thực thi; kết quả `allowed()` không trở thành giấy phép vô thời hạn.
+`ValidationOutcome`, `CancellationDraft`, and `Order` are illustrative application types. In production, permission and state checks must be repeated inside the execution transaction; an `allowed()` outcome never becomes an indefinite permit.
 
-## 6. Gắn xác nhận của người dùng với chính xác phương án
+## 6. Bind User Confirmation to the Exact Plan
 
-Màn hình xác nhận cần hiển thị bản preview do backend xây dựng, chẳng hạn:
+The confirmation screen must display the preview constructed by the backend, for example:
 
-> **Bạn có muốn hủy đơn ORD-742 không?** Đơn hiện đang chờ đóng gói. Nếu xác nhận, trạng thái đơn sẽ chuyển sang đã hủy, số hàng được giải phóng và khách hàng có thể nhận thông báo. Thao tác không thể khôi phục trực tiếp sau khi được ghi nhận.
+> **Do you want to cancel order ORD-742?** The order is currently awaiting packing. If confirmed, the order status will change to canceled, reserved stock will be released, and the customer may receive a notification. This action cannot be directly undone once recorded.
 
-Một nút “Đồng ý” chỉ có ý nghĩa nếu backend biết người dùng đã xem **hành động nào**. Approval cần gắn với `draftId`, loại hành động, arguments chuẩn hóa, resource version, actor/tenant, phiên bản chính sách, thời hạn và nội dung impact preview quan trọng.
+An "Approve" button is meaningful only if the backend knows **which action** the user viewed. Approval must be bound to `draftId`, action type, normalized arguments, resource version, actor/tenant, policy version, expiration, and key impact-preview details.
 
-Tránh quy trình: model đề xuất số tiền A → UI hiển thị A → client gửi lại số tiền B kèm `approved: true` → backend thực thi B. Sau khi preview đã được xác nhận, không cho sửa arguments rồi tái sử dụng approval cũ. Muốn thay nội dung, tạo draft mới và xác nhận lại.
+Avoid this flow: model proposes amount A → UI displays A → client submits amount B with `approved: true` → backend executes B. Once a preview has been confirmed, disallow editing arguments and reusing the old approval. To change details, create a new draft and confirm again.
 
-Có thể tính hash từ bản chuẩn hóa có thứ tự ổn định (action type + resource + normalized arguments + version + impact chính). Backend tạo hash; client không có quyền chọn lại nội dung được hash. Hash chỉ giúp phát hiện thay đổi nội dung, không thay thế kiểm tra chữ ký, định danh hoặc quyền phê duyệt.
+You can compute a hash over a canonical representation with stable ordering (action type + resource + normalized arguments + version + key impacts). The backend computes the hash; the client has no authority to choose what gets hashed. Hashing only detects content tampering—it does not replace signature, identity, or approver permission checks.
 
-### Phân biệt đồng ý của người dùng với quyền thực thi
+### Distinguishing User Consent from Execution Permission
 
-Một người không có quyền hủy đơn không thể có quyền chỉ bằng cách nhấn “Đồng ý”. Tương tự, người từng có quyền có thể bị thu hồi quyền trong lúc draft chờ xác nhận. Backend phải xác thực người quyết định và kiểm tra quyền thực thi lại ngay trước side effect.
+Someone without permission to cancel an order cannot gain permission simply by clicking "Approve". Likewise, someone who previously had permission may have it revoked while the draft awaits confirmation. The backend must authenticate the decision maker and re-check execution permissions immediately before any side effect.
 
-## 7. Quản lý trạng thái draft như một state machine
+## 7. Manage Draft State as a State Machine
 
-Quy trình nên có trạng thái bền vững, có transition hợp lệ và ghi rõ ai được thực hiện transition đó:
+The workflow should maintain durable states, valid transitions, and clear rules on who may trigger each transition:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PREPARED: prepare
-    PREPARED --> AWAITING_APPROVAL: validation đạt và cần xác nhận
-    PREPARED --> APPROVED: policy cho tự động
-    PREPARED --> REJECTED: policy từ chối
-    AWAITING_APPROVAL --> APPROVED: approver hợp lệ đồng ý
-    AWAITING_APPROVAL --> REJECTED: từ chối
-    AWAITING_APPROVAL --> EXPIRED: quá hạn
+    PREPARED --> AWAITING_APPROVAL: validation passed and confirmation needed
+    PREPARED --> APPROVED: policy allows automatic approval
+    PREPARED --> REJECTED: policy rejects
+    AWAITING_APPROVAL --> APPROVED: valid approver confirms
+    AWAITING_APPROVAL --> REJECTED: denied
+    AWAITING_APPROVAL --> EXPIRED: timed out
     APPROVED --> EXECUTING: atomic claim
-    APPROVED --> STALE: revalidation không đạt
-    EXECUTING --> SUCCEEDED: commit hoàn tất
-    EXECUTING --> FAILED: lỗi được phân loại
-    EXECUTING --> UNKNOWN: không xác định kết quả ngoại hệ
-    UNKNOWN --> SUCCEEDED: reconciliation xác nhận đã xong
-    UNKNOWN --> FAILED: reconciliation xác nhận chưa thực hiện
+    APPROVED --> STALE: revalidation failed
+    EXECUTING --> SUCCEEDED: commit completed
+    EXECUTING --> FAILED: classified failure
+    EXECUTING --> UNKNOWN: external outcome undetermined
+    UNKNOWN --> SUCCEEDED: reconciliation confirms completed
+    UNKNOWN --> FAILED: reconciliation confirms not executed
 ```
 
-Trạng thái `APPROVED` khác `SUCCEEDED`: phê duyệt chỉ là điều kiện để thực thi, chưa phải bằng chứng đã hủy đơn. Các trạng thái `EXPIRED`, `REJECTED`, `STALE` không được đưa ngược về `APPROVED` bằng một request cũ. Nếu cần thực hiện lại, chuẩn bị một draft mới.
+`APPROVED` differs from `SUCCEEDED`: approval is merely a precondition for execution, not proof that the order was canceled. Terminal states `EXPIRED`, `REJECTED`, and `STALE` must not transition back to `APPROVED` via an old request. To try again, prepare a new draft.
 
-Không chỉ giữ trạng thái này trong hội thoại của mô hình. Nội dung chat có thể bị cắt ngữ cảnh, sửa prompt hoặc được tổng hợp; nguồn trạng thái có thẩm quyền phải là hệ thống dữ liệu nghiệp vụ của ứng dụng.
+Do not store this state solely in the model's conversation history. Chat context can be truncated, modified via prompt injection, or summarized; the authoritative source of state must be the application's business data store.
 
-## 8. Execute: revalidate và cam kết thay đổi trong transaction
+## 8. Execute: Revalidate and Commit Changes in a Transaction
 
-Một bản kiểm tra hợp lệ ở thời điểm chuẩn bị có thể không còn đúng vài giây sau. Ví dụ nhân viên kho chuyển đơn từ `PENDING` sang `SHIPPED` trong lúc người dùng đọc màn hình xác nhận. Đây là lỗi **time of check to time of use (TOCTOU)**.
+A check that passed during preparation may no longer hold seconds later. For example, a warehouse worker moves an order from `PENDING` to `SHIPPED` while the user is reading the confirmation screen. This is a **time of check to time of use (TOCTOU)** bug.
 
-Vì vậy, execute cần đọc lại resource và kiểm tra điều kiện trong phạm vi đồng bộ hóa phù hợp: lock dữ liệu, optimistic locking hoặc một câu lệnh update có điều kiện. Chỉ sau khi điều kiện vẫn đúng mới cam kết tác động.
+Therefore, execute must re-read the resource and verify conditions under appropriate synchronization: database row locking, optimistic locking, or a conditional update statement. Commit the effect only if conditions still hold.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -271,8 +271,8 @@ class CancellationExecutionService {
         CancellationDraft draft = drafts.lockById(draftId);
         guard.assertOwnedByActor(draft, actor);
 
-        // Chỉ kiểm tra replay sau khi đã xác minh quyền trên draft.
-        // claimOrReplay dùng unique key và transaction để chống hai request cùng chạy.
+        // Check replay only after verifying ownership on the draft.
+        // claimOrReplay uses a unique key and transaction to prevent concurrent execution.
         IdempotencyClaim claim = idempotency.claimOrReplay(
                 actor.tenantId(), draftId, idempotencyKey);
         if (claim.isCompleted()) {
@@ -289,7 +289,7 @@ class CancellationExecutionService {
         order.cancel(draft.reason());
         drafts.markSucceeded(draftId);
 
-        // Notification/ERP ngoài transaction được phát từ outbox sau commit.
+        // External Notification/ERP events are dispatched from the outbox after commit.
         outbox.addOrderCancelledEvent(order.id(), draftId);
 
         CancellationReceipt receipt = new CancellationReceipt(order.id(), "CANCELLED");
@@ -299,38 +299,38 @@ class CancellationExecutionService {
 }
 ```
 
-Đoạn code là khung giải thích, không phải một implementation biên dịch độc lập: `IdempotencyStore`, `CancellationGuard`, repository, entity và cách lock là thành phần do ứng dụng định nghĩa. Điểm quan trọng là **quyền, trạng thái, nội dung approval và idempotency đều được kiểm tra lại trước khi ghi**, trong cùng ranh giới transaction đối với thay đổi dữ liệu cục bộ. Quyền truy cập draft được kiểm tra trước cả nhánh trả receipt do retry để không làm lộ kết quả của người khác.
+This code is an explanatory skeleton, not a standalone compilable implementation: `IdempotencyStore`, `CancellationGuard`, repositories, entities, and locking strategies are defined by your application. The key point is that **permissions, state, approval content, and idempotency are all re-checked before writing**, within the same transaction boundary for local data changes. Draft access permission is checked even before the retry-receipt branch so another user's outcome is never leaked.
 
-Với JPA, có thể dùng pessimistic lock khi tải phù hợp; với optimistic locking, dùng `@Version` và xử lý xung đột; hoặc câu `UPDATE orders SET status = ... WHERE id = ? AND version = ? AND status = ?` rồi kiểm tra số dòng cập nhật. Không chỉ kiểm tra `isCancelable()` bên ngoài transaction rồi gọi `save()` không điều kiện.
+With JPA, you can use a pessimistic lock when loading if appropriate; with optimistic locking, use `@Version` and handle conflicts; or execute `UPDATE orders SET status = ... WHERE id = ? AND version = ? AND status = ?` and check the updated row count. Never check `isCancelable()` outside a transaction and then issue an unconditional `save()`.
 
-### Nếu thao tác gọi API bên ngoài thì sao?
+### What If the Operation Calls an External API?
 
-Không nên giữ transaction database mở trong khi chờ HTTP tới đối tác. Có thể ghi trạng thái cục bộ và sự kiện outbox trong cùng transaction, sau đó worker giao sự kiện cho đối tác. Nếu đối tác có hỗ trợ idempotency key, truyền một key ổn định để gửi lại an toàn sau lỗi mạng. Nếu trạng thái bên ngoài không chắc chắn, đánh dấu `UNKNOWN`/`PENDING_RECONCILIATION` và tra cứu lại trước khi retry.
+Do not hold a database transaction open while waiting on an HTTP call to a partner. Persist local state and an outbox event in the same transaction, then let a worker deliver the event to the partner. If the partner supports an idempotency key, send a stable key for safe retries after network errors. If the external state is uncertain, mark `UNKNOWN`/`PENDING_RECONCILIATION` and query status before retrying.
 
-Không hứa “exactly once” chỉ nhờ một retry hoặc một transaction cục bộ. Kết quả thường cần kết hợp unique constraint, idempotent consumer, outbox và đối soát thực tế.
+Never promise "exactly once" solely from a retry or a local transaction. Achieving that behavior typically requires combining unique constraints, idempotent consumers, an outbox, and real reconciliation.
 
-## 9. Chống thực thi trùng bằng idempotency key
+## 9. Prevent Duplicate Execution with an Idempotency Key
 
-Hai sự kiện thường gây thực thi trùng: người dùng nhấn xác nhận hai lần và ứng dụng retry sau timeout mà không biết lần trước có thành công không. Do đó execute phải idempotent theo định danh hành động, không chỉ theo request HTTP.
+Two events commonly cause duplicate execution: a user clicking confirm twice, and the application retrying after a timeout without knowing whether the first attempt succeeded. Therefore, execution must be idempotent by action identity, not just by HTTP request.
 
-Thiết kế key có thể là `tenantId + actionType + draftId`, hoặc một key client phát hành nhưng được backend ràng buộc vào draft/actor rồi lưu với unique constraint. Nếu dùng header `Idempotency-Key`, phải kiểm tra cùng key không được áp cho payload khác.
+The key design can be `tenantId + actionType + draftId`, or a client-issued key bound server-side to the draft/actor and enforced with a unique constraint. If using an `Idempotency-Key` header, verify the same key cannot be applied to a different payload.
 
-| Tình huống | Hành vi mong muốn |
+| Situation | Desired Behavior |
 | --- | --- |
-| Request đầu tiên, draft hợp lệ | Atomic claim rồi thực thi |
-| Retry cùng key, thao tác đã thành công | Trả receipt đã lưu, không làm lại side effect |
-| Hai request cùng key đến đồng thời | Chỉ một request claim; request còn lại chờ hoặc nhận trạng thái đang xử lý |
-| Cùng key nhưng draft/payload khác | Từ chối xung đột idempotency |
-| Timeout sau khi gửi lệnh đối tác | Tra cứu trạng thái bằng action/key, không gửi lặp vô điều kiện |
-| Draft đã hết hạn hoặc đã dùng | Từ chối hoặc trả lại kết quả cũ đúng quyền |
+| First request, valid draft | Atomic claim then execute |
+| Retry with same key, action already succeeded | Return stored receipt, do not repeat side effect |
+| Two requests with same key arrive concurrently | Only one claims; the other waits or receives in-progress status |
+| Same key with different draft/payload | Reject with idempotency conflict |
+| Timeout after sending partner command | Query status by action/key; do not blindly resend |
+| Draft expired or already consumed | Reject or return prior result if authorized |
 
-Tool-call ID do model/provider cấp chỉ là định danh trong một response hội thoại. Nó có thể không tồn tại, bị trùng hoặc thay đổi khi model sinh lại lời gọi. Không dùng tool-call ID làm idempotency key duy nhất cho side effect nghiệp vụ; hãy dùng định danh action do backend tạo.
+The tool-call ID provided by the model/provider is only an identifier within one conversational response. It may be absent, duplicated, or change if the model regenerates the call. Never use a tool-call ID as the sole idempotency key for business side effects; use a backend-issued action identifier.
 
-## 10. Tích hợp với Spring AI: chỉ công bố tool chuẩn bị
+## 10. Integrating with Spring AI: Expose Only the Preparation Tool
 
-Đường triển khai dễ kiểm soát nhất cho thao tác nhạy cảm là cho model gọi `prepareCancellation`, còn bước execute chỉ nằm trong application service hoặc HTTP endpoint được bảo vệ. Với thiết kế đó, model không có một tool tên `executeCancellation` để tự gọi trước khi người dùng đồng ý.
+The easiest path to control for sensitive operations is letting the model call `prepareCancellation`, while execution resides exclusively in a protected application service or HTTP endpoint. With that design, the model has no `executeCancellation` tool to invoke before the user agrees.
 
-Ví dụ request xử lý xác nhận tại backend:
+Example confirmation handler on the backend:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -368,13 +368,13 @@ class CancellationApprovalController {
 }
 ```
 
-Ứng dụng cần xác minh CSRF theo kiểu xác thực đang dùng, quyền của approver, TTL, trạng thái draft, fingerprint và điều kiện nghiệp vụ trước khi service thực thi. Đoạn code trên thể hiện ranh giới HTTP/application; `confirmAndExecute` phải triển khai các kiểm tra đó trước khi gọi `executeApproved`. Đừng chỉ dựa vào `@PostMapping` hoặc sự hiện diện của một `approvalFingerprint` như bằng chứng người dùng đã được xác thực.
+The application must verify CSRF protection according to its auth scheme, approver permissions, TTL, draft status, fingerprint, and business preconditions before the service executes. The snippet above shows the HTTP/application boundary; `confirmAndExecute` must implement those checks before calling `executeApproved`. Never treat `@PostMapping` or the mere presence of an `approvalFingerprint` as proof of user authentication.
 
-Người dùng có thể yêu cầu sửa phương án sau khi xem preview. Khi đó backend nên tạo draft mới. Không dùng lại draft đã xác nhận rồi thay `reason`, `orderId`, số tiền hoặc đối tượng nhận.
+A user may ask to adjust the plan after seeing the preview. In that case, the backend should create a new draft. Do not reuse a confirmed draft and swap `reason`, `orderId`, amount, or recipient.
 
-## 11. Phương án khác: Tool Call Confirmation có sẵn từ Spring AI 2.1.0
+## 11. Alternative: Built-in Tool Call Confirmation from Spring AI 2.1.0
 
-Nếu ứng dụng muốn model trực tiếp đề nghị tool thực thi nhưng vẫn có một chặng xác nhận trước khi chạy, Spring AI 2.1.0 cung cấp `@Tool(requiresConfirmation = true)` và `ToolCallConfirmationPolicy`.
+If the application wants the model to propose an execution tool directly while keeping a confirmation gate before running, Spring AI 2.1.0 provides `@Tool(requiresConfirmation = true)` and `ToolCallConfirmationPolicy`.
 
 ```java
 import org.springframework.ai.chat.model.ToolContext;
@@ -393,7 +393,7 @@ class CancellationExecutionTools {
     }
 
     @Tool(
-            description = "Yêu cầu thực hiện hủy một draft đã chuẩn bị và hợp lệ",
+            description = "Request execution to cancel a prepared and valid draft",
             requiresConfirmation = true)
     CancellationReceipt executeCancellation(
             String draftId,
@@ -405,9 +405,9 @@ class CancellationExecutionTools {
 }
 ```
 
-Tool này vẫn phải kiểm tra draft đã được phê duyệt, quyền, version, expiry và idempotency bên trong service. `requiresConfirmation` là lớp chặn để hỏi người dùng, không thay thế giai đoạn validate. `executeApprovedDraft` là phương thức nghiệp vụ do ứng dụng định nghĩa; service phải dùng action ID của draft làm cơ sở cho khóa chống lặp và lưu approval state ở server thay vì tin vào arguments của model.
+This tool must still verify inside the service that the draft is approved, authorized, matches version, is unexpired, and satisfies idempotency. `requiresConfirmation` is a pause gate to ask the user; it does not replace validation. `executeApprovedDraft` is an application-defined business method; the service must use the draft's action ID for deduplication and persist approval state server-side instead of trusting model arguments.
 
-Khi `ToolCallingManager` gặp một call cần xác nhận, **toàn bộ batch tool calls của response đó tạm dừng trước khi bất kỳ call nào chạy**. `ToolCallingAdvisor` trả response có metadata chờ quyết định; ứng dụng phải lưu prompt/reply ở nơi client không thể chỉnh sửa và thu thập quyết định cho từng call.
+When `ToolCallingManager` encounters a call requiring confirmation, **the entire batch of tool calls in that response pauses before any call executes**. `ToolCallingAdvisor` returns a response with pending-decision metadata; the application must store the prompt/reply where the client cannot tamper with it and collect decisions for every call.
 
 ```java
 import java.util.List;
@@ -415,102 +415,102 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.model.tool.ToolCallDecisions;
 
 ChatResponse reply = chatClient.prompt()
-        .user("Chuẩn bị hủy đơn ORD-742 và xin xác nhận")
+        .user("Prepare to cancel order ORD-742 and ask for confirmation")
         .call()
         .chatResponse();
 
 List<String> awaitingKeys = ToolCallDecisions.awaitingDecision(reply);
 if (!awaitingKeys.isEmpty()) {
-    // Lưu response nguyên bản ở server và hiển thị thông tin cần xác nhận.
+    // Save the original response server-side and display details for confirmation.
 }
 ```
 
-Sau khi xác thực approver, backend lưu quyết định vào draft (bao gồm chuyển sang `APPROVED` khi phù hợp) bằng một state transition có kiểm soát. Tiếp đó, backend tạo `ToolCallDecision.allow(key)` hoặc `deny(key, message)` cho **mọi** call của response, rồi resume bằng `ToolCallingManager.executeToolCalls(savedPrompt, savedReply, decisions)`. Không chỉ gửi quyết định cho những call trong `awaitingKeys`; Spring AI yêu cầu mỗi call có một decision. Khi deny, tool không chạy và deny message được đưa cho model như tool result, nên phải dùng thông báo an toàn. Phê duyệt do framework thu thập cần được đối chiếu với trạng thái draft ở server trước khi callback thực thi.
+After authenticating the approver, the backend persists the decision to the draft (including transitioning to `APPROVED` when appropriate) via a controlled state transition. Next, the backend creates `ToolCallDecision.allow(key)` or `deny(key, message)` for **every** call in the response, then resumes via `ToolCallingManager.executeToolCalls(savedPrompt, savedReply, decisions)`. Do not supply decisions only for calls in `awaitingKeys`; Spring AI requires a decision per call. On deny, the tool does not run and the deny message is fed back to the model as a tool result, so always use safe messages. Framework-collected approvals must be reconciled against server-side draft state before the callback runs.
 
-`ToolCallConfirmationPolicy` chỉ nhận tool call và metadata, không có principal/tenant hay toàn bộ trạng thái nghiệp vụ. Các bước phân quyền, ownership và revalidation vẫn phải ở ứng dụng. Spring AI cũng không tự xác thực người phê duyệt hoặc ngăn replay; ứng dụng phải lưu trạng thái phê duyệt và idempotency.
+`ToolCallConfirmationPolicy` only receives the tool call and metadata, without principal/tenant or full business state. Authorization, ownership, and revalidation still belong in the application. Nor does Spring AI automatically authenticate the approver or prevent replay; the application must store approval state and idempotency.
 
-**Lưu ý phiên bản:** cơ chế confirmation tích hợp ở trên có từ Spring AI **2.1.0**. Với Spring AI 1.x hoặc 2.0.x, phải tự đặt approval gate trong application/manual tool loop; không copy `ToolCallDecisions` và `requiresConfirmation` vào phiên bản chưa hỗ trợ.
+**Version note:** the built-in confirmation mechanism above is available starting in Spring AI **2.1.0**. For Spring AI 1.x or 2.0.x, place the approval gate in your application/manual tool loop; do not copy `ToolCallDecisions` and `requiresConfirmation` into unsupported versions.
 
-## 12. Tương tác giữa nhiều tool call và nhiều vòng model
+## 12. Interaction Between Multiple Tool Calls and Multiple Model Turns
 
-Một lượt model có thể gọi cả tool đọc trạng thái và tool đề nghị hủy. Không mặc định các call trong một response được phép chạy theo thứ tự mà người viết mong muốn. Với Spring AI 2.1.0, nếu bất kỳ call nào cần confirmation thì cả batch tạm dừng. Sau khi resume, các call được allow thực thi và kết quả quay lại model để suy luận tiếp.
+One model turn may invoke both a status-reading tool and a cancellation proposal tool. Never assume calls inside one response execute in the order the author expects. In Spring AI 2.1.0, if any call requires confirmation, the whole batch pauses. After resuming, allowed calls execute and results return to the model for further reasoning.
 
-Khi dùng chiến lược prepare → validate → execute, nên tách những hành động có phụ thuộc dữ liệu thành các bước rõ ràng: model gọi `prepare...`, nhận preview/draft ID, người dùng xác nhận, backend execute, model nhận receipt. Nếu model cố đưa cả prepare và execute trong một batch, execute phải từ chối vì draft/approval hợp lệ chưa tồn tại.
+When using the prepare → validate → execute strategy, separate data-dependent actions into explicit steps: the model calls `prepare...`, receives the preview/draft ID, the user confirms, the backend executes, and the model receives the receipt. If the model tries to emit both prepare and execute in the same batch, execute must reject because no valid draft/approval exists yet.
 
-Nếu tự điều khiển loop bằng `ChatModel` và `ToolCallingManager`, ứng dụng cần giữ đúng `AssistantMessage` có tool calls và `ToolResponseMessage` có kết quả gắn với từng tool-call ID. Một lần tạm dừng không cho phép xóa hoặc sửa arguments trong paused reply để thay ý định. Phần lịch sử của các vòng trước cần được lưu trong conversation store hoặc session memory phù hợp để model tiếp tục đúng ngữ cảnh.
+If managing the loop manually with `ChatModel` and `ToolCallingManager`, the application must preserve the exact `AssistantMessage` containing tool calls and the `ToolResponseMessage` mapping results to each tool-call ID. A pause must not allow deleting or editing arguments inside the paused reply to alter intent. Prior turn history must be kept in an appropriate conversation store or session memory so the model resumes with accurate context.
 
-Không dùng một công cụ tổng quát như `executeSql(String sql)` hoặc `callUrl(String url)` để thay thế hệ thống quyền riêng cho các hành động nghiệp vụ. Định nghĩa các tool cụ thể giúp xây dựng validation và audit rõ ràng hơn.
+Do not expose a generic tool like `executeSql(String sql)` or `callUrl(String url)` in place of dedicated, permissioned tools for business actions. Defining specific tools makes validation and auditing much clearer.
 
-## 13. Thiết kế lỗi và khả năng phục hồi theo từng giai đoạn
+## 13. Designing Errors and Recovery by Phase
 
-Lỗi của từng giai đoạn cần được phân loại để frontend, model và người vận hành biết nên làm gì:
+Errors from each phase must be classified so the frontend, model, and operators know how to proceed:
 
-| Code | Giai đoạn thường gặp | Ý nghĩa | Cách tiếp tục |
+| Code | Common Phase | Meaning | How to Proceed |
 | --- | --- | --- | --- |
-| `INVALID_ARGUMENT` | Prepare | Arguments thiếu hoặc sai | Yêu cầu sửa đầu vào |
-| `RESOURCE_NOT_FOUND` | Prepare/validate | Không tìm thấy trong phạm vi được phép | Kiểm tra ID, không dò dữ liệu ngoài quyền |
-| `ACCESS_DENIED` | Validate/execute | Actor không có quyền | Dừng, ghi audit |
-| `APPROVAL_REQUIRED` | Validate | Chưa có phê duyệt hợp lệ | Hiển thị preview, chờ quyết định |
-| `DRAFT_EXPIRED` | Validate/execute | Draft quá hạn | Chuẩn bị draft mới |
-| `STALE_PLAN` | Execute | Resource/version/impact thay đổi | Đọc lại và xác nhận phương án mới |
-| `ALREADY_EXECUTED` | Execute | Cùng action đã được thực thi | Trả receipt trước đó nếu cùng idempotency key |
-| `DEPENDENCY_TIMEOUT` | Execute | Chưa xác định kết quả phía ngoài | Reconciliation trước retry |
-| `INTERNAL_ERROR` | Bất kỳ | Lỗi hệ thống ngoài dự kiến | Thông báo an toàn, log nội bộ |
+| `INVALID_ARGUMENT` | Prepare | Missing or invalid arguments | Ask to fix inputs |
+| `RESOURCE_NOT_FOUND` | Prepare/validate | Not found within permitted scope | Check ID; do not probe out-of-scope data |
+| `ACCESS_DENIED` | Validate/execute | Actor lacks permission | Stop and audit |
+| `APPROVAL_REQUIRED` | Validate | No valid approval yet | Show preview, await decision |
+| `DRAFT_EXPIRED` | Validate/execute | Draft past expiration | Prepare a new draft |
+| `STALE_PLAN` | Execute | Resource/version/impact changed | Re-read and confirm updated plan |
+| `ALREADY_EXECUTED` | Execute | Same action already executed | Return prior receipt if same idempotency key |
+| `DEPENDENCY_TIMEOUT` | Execute | External outcome unknown | Reconcile before retrying |
+| `INTERNAL_ERROR` | Any | Unexpected system failure | Safe message, internal log |
 
-Model-facing message chỉ nên chứa code, mô tả nghiệp vụ đã lọc và `nextAction`; không chứa SQL, stack trace, secrets, tài khoản nội bộ hoặc thông tin kiểm soát quyền. Với lỗi an ninh, đôi khi nên trả thông báo chung thay vì tiết lộ tài nguyên có tồn tại hay không.
+Model-facing messages should only contain code, sanitized business description, and `nextAction`; omit SQL, stack traces, secrets, internal accounts, or authorization details. For security errors, sometimes return a generic message rather than disclosing whether a resource exists.
 
-Một timeout ở bước prepare có thể thử lại theo policy vì chưa có tác động cuối. Timeout sau khi execute bắt đầu **không chứng minh hành động thất bại**; phải tra cứu bằng action ID hoặc idempotency key trước khi lặp lại thao tác ghi.
+A timeout during prepare can be retried according to policy since no final side effect occurred. A timeout after execute begins **does not prove the action failed**; query by action ID or idempotency key before repeating a write operation.
 
-## 14. Tác động đến trải nghiệm người dùng
+## 14. User Experience Impact
 
-Tách giai đoạn cũng giúp UI rõ ràng hơn: người dùng thấy “Đang kiểm tra đơn hàng” → “Đã chuẩn bị phương án hủy” → “Chờ xác nhận” → “Đang thực hiện” → “Đã hủy” hoặc “Không thể hủy vì trạng thái đã thay đổi”. Không hiển thị “Đã hủy thành công” ngay khi model trả một lời hứa hoặc khi draft chuyển sang `APPROVED`.
+Separating phases also makes the UI clearer: users see "Checking order" → "Cancellation plan prepared" → "Awaiting confirmation" → "Executing" → "Canceled" or "Cannot cancel because status changed". Never display "Successfully canceled" just because the model made a promise or when the draft transitions to `APPROVED`.
 
-Một preview nên hiển thị: tên hành động, đối tượng tác động, tình trạng hiện tại, thay đổi sẽ xảy ra, tác động tới thanh toán/thông báo, khả năng hoàn tác, hạn xác nhận và trường hợp cần chờ đối soát. Nếu kết quả bên ngoài vẫn đang chờ, UI hiển thị trạng thái `PENDING`/`UNKNOWN` thay vì thành công giả.
+A preview should show: action name, target object, current state, changes that will occur, payment/notification effects, reversibility, confirmation deadline, and cases requiring reconciliation. If an external outcome is still pending, the UI displays `PENDING`/`UNKNOWN` rather than fake success.
 
-Hạn chế số bước xác nhận không cần thiết với hành động chỉ đọc, nhưng giữ xác nhận rõ ràng cho thao tác không thể hoàn tác hoặc có tác động lớn. Chính sách phải dựa trên mức rủi ro của nghiệp vụ và vai trò người dùng, không dựa vào mức tự tin của mô hình.
+Avoid unnecessary confirmation steps for read-only actions, while keeping explicit confirmation for irreversible or high-impact operations. Policies must be grounded in business risk and user roles, not model confidence.
 
-## 15. Các bẫy triển khai thường gặp
+## 15. Common Implementation Pitfalls
 
-| Bẫy | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Model được truy cập trực tiếp tool thực thi không có gate | Có thể ghi dữ liệu khi chưa kiểm tra | Chỉ expose prepare hoặc dùng confirmation + service guard |
-| Đặt authorization trong prompt | Có thể bị bỏ qua hoặc prompt injection | Kiểm tra quyền trong backend |
-| Dùng `approved=true` từ JSON của model | Model tự tạo bằng chứng phê duyệt | Approval phải do server lưu sau hành động người thật |
-| Validate một lần khi preview | Điều kiện thay đổi giữa check và execute | Revalidate trong transaction, dùng version/lock |
-| Dùng `draftId` làm quyền truy cập duy nhất | ID bị đoán/rò có thể bị dùng sai | Kiểm tra actor, tenant, expiry và status |
-| Thực thi HTTP ngoài rồi mới ghi idempotency | Crash giữa hai bước có thể gây gửi trùng | Atomic claim, outbox, idempotency phía đối tác |
-| Dùng tool-call ID làm key duy nhất | Model có thể sinh ID khác khi retry | Action ID server phát hành, unique constraint |
-| Đổi arguments sau xác nhận | Người dùng đồng ý một hành động nhưng chạy hành động khác | Bind approval vào bản canonical, tạo draft mới khi sửa |
-| Nuốt lỗi timeout và trả success | Mô hình/UI báo sai trạng thái | Phân biệt `SUCCEEDED`, `FAILED`, `UNKNOWN` |
-| Chỉ kiểm thử happy path | Lỗi replay/race/expired không được phát hiện | Test theo state machine và concurrency |
+| Model has direct access to ungated execution tool | May write data without checks | Expose only prepare, or use confirmation + service guard |
+| Putting authorization in the prompt | Can be bypassed or prompt-injected | Enforce permissions in backend |
+| Trusting `approved=true` from model JSON | Model fabricates approval proof | Approval must be server-persisted from real user action |
+| Validating only once at preview | Conditions change between check and execute | Revalidate inside transaction using version/locks |
+| Using `draftId` as sole access credential | Guessed or leaked IDs can be abused | Verify actor, tenant, expiry, and status |
+| Running external HTTP call before recording idempotency | Crash between steps causes duplicate sends | Atomic claim, outbox, partner-side idempotency |
+| Using tool-call ID as unique key | Model may generate a new ID on retry | Server-issued action ID with unique constraint |
+| Modifying arguments after confirmation | User approved one action while another executes | Bind approval to canonical data; new draft on edit |
+| Swallowing timeout errors and returning success | Model/UI reports wrong status | Distinguish `SUCCEEDED`, `FAILED`, `UNKNOWN` |
+| Testing only the happy path | Replay/race/expiry bugs go undetected | Test against state machine and concurrency |
 
-## 16. Kiểm thử từ đề xuất đến side effect
+## 16. Testing from Proposal to Side Effect
 
-Test đúng luồng cần chứng minh callback thực hiện side effect không chạy trước khi toàn bộ policy và approval hợp lệ. Có thể mock model/tool response, service và repository; kiểm thử bằng fake clock và concurrency primitives thay vì `Thread.sleep()` tùy tiện.
+End-to-end tests must prove side-effecting callbacks never execute before all policies and approvals are valid. You can mock model/tool responses, services, and repositories; test with a fake clock and concurrency primitives instead of arbitrary `Thread.sleep()` calls.
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Model đề nghị hủy khi chưa có draft | Không thực hiện, yêu cầu prepare |
-| Prepare hợp lệ | Có preview và draft, `orderService.cancel` chưa được gọi |
-| Input/schema sai | Không lưu action có thể execute |
-| Actor khác tenant | Không xem và không xác nhận được draft |
-| Policy từ chối | Draft chuyển rejected, side effect bằng 0 |
-| Người dùng chưa xác nhận | Chỉ có trạng thái waiting, không execute |
-| Người dùng xác nhận đúng preview | Tiếp tục đúng action đã lưu |
-| Preview bị sửa hoặc fingerprint lệch | Từ chối, yêu cầu chuẩn bị lại |
-| Đơn thay đổi sau preview | Trả `STALE_PLAN`, không hủy |
-| Hai request confirm song song | Chỉ một request claim, một side effect |
-| Retry cùng idempotency key | Nhận receipt cũ, không tăng số lần hủy |
-| Timeout từ đối tác | Trạng thái pending/unknown, có reconciliation |
-| 2.1.0 tool call chờ confirmation | Không call nào trong batch được thực thi trước quyết định |
-| Batch có allow và deny | Đúng một decision mỗi call; call deny không chạy |
-| Memory/session tiếp tục sau pause | Tool results khớp tool-call IDs, không thiếu lịch sử |
+| Model proposes cancel without a draft | Does not execute; requires prepare |
+| Valid prepare | Preview and draft created; `orderService.cancel` not yet called |
+| Invalid input/schema | No executable action persisted |
+| Cross-tenant actor | Cannot view or confirm draft |
+| Policy rejects | Draft moves to rejected; zero side effects |
+| User has not confirmed | Stays waiting; no execution |
+| User confirms exact preview | Proceeds with the exact persisted action |
+| Tampered preview or mismatched fingerprint | Rejects; requires re-preparation |
+| Order changed after preview | Returns `STALE_PLAN`; does not cancel |
+| Two concurrent confirm requests | Only one claims; one side effect |
+| Retry with same idempotency key | Returns saved receipt; cancellation count stays 1 |
+| Partner timeout | Pending/unknown state with reconciliation |
+| 2.1.0 tool call awaiting confirmation | No call in the batch runs before decision |
+| Batch with allow and deny | Exactly one decision per call; denied call does not run |
+| Memory/session resumes after pause | Tool results match tool-call IDs with intact history |
 
-Ví dụ assertion ở cấp service:
+Example service-level assertion:
 
 ```java
 CancellationPreview preview = preparationTools.prepareCancellation(
-        new CancelOrderRequest("ORD-742", "Khách yêu cầu"),
+        new CancelOrderRequest("ORD-742", "Customer request"),
         trustedToolContext);
 
 verify(outbox, never()).addOrderCancelledEvent(anyString(), anyString());
@@ -521,41 +521,41 @@ CancellationReceipt receipt = approvalService.confirmAndExecute(
 assertThat(receipt.status()).isEqualTo("CANCELLED");
 verify(outbox, times(1)).addOrderCancelledEvent(eq("ORD-742"), eq(preview.draftId()));
 
-// Retry cùng key phải trả receipt đã lưu.
+// Retry with the same key must return the stored receipt.
 approvalService.confirmAndExecute(
         preview.draftId(), verifiedFingerprint, authenticatedActor, "idem-742");
 verify(outbox, times(1)).addOrderCancelledEvent(eq("ORD-742"), eq(preview.draftId()));
 ```
 
-Đoạn test minh họa ý định kiểm chứng: `outbox` là mock của `OutboxRepository`, cho thấy chưa có sự kiện hủy đơn ở prepare và chỉ có một sự kiện sau retry. Cần điều chỉnh fixture, collaborator và transaction theo implementation thực tế, đồng thời kiểm tra trạng thái đơn đã thay đổi. Với persistence thật, bổ sung integration test cho unique constraint, optimistic locking, hai request đồng thời, outbox và crash/retry.
+This test illustrates verification intent: `outbox` is a mock of `OutboxRepository`, showing no cancellation event during prepare and only one event after retry. Adapt fixtures, collaborators, and transactions to your real implementation while verifying order state transitions. With real persistence, add integration tests for unique constraints, optimistic locking, two concurrent requests, outbox delivery, and crash/retry behavior.
 
-## 17. Checklist thiết kế một tool có tác động nghiệp vụ
+## 17. Checklist for Designing Business-Impactful Tools
 
-- [ ] Phân biệt tool chỉ đọc/prepare với hành động có side effect cuối.
-- [ ] Chuẩn hóa arguments thành DTO có schema và validation rõ ràng.
-- [ ] Lấy actor/tenant từ security context/`ToolContext` được ứng dụng cấp, không từ model.
-- [ ] Lập preview phản ánh resource và tác động đã được kiểm tra; lưu draft ở server.
-- [ ] Gắn draft với owner, resource version, expiry, policy version và fingerprint.
-- [ ] Áp dụng kiểm tra quyền, ownership, trạng thái miền và mức rủi ro.
-- [ ] Nếu cần người xác nhận, lưu approval state bền vững và buộc approval đúng nội dung.
-- [ ] Không cho chỉnh sửa arguments sau xác nhận; thay đổi phải tạo draft mới.
-- [ ] Revalidate các tiền điều kiện trong transaction ngay trước side effect.
-- [ ] Dùng optimistic/pessimistic lock hoặc conditional update để tránh TOCTOU.
-- [ ] Dùng idempotency key server-bound, unique constraint và receipt được lưu.
-- [ ] Dùng outbox/reconciliation cho tác động sang hệ thống bên ngoài.
-- [ ] Phân biệt PREPARED, APPROVED, EXECUTING, SUCCEEDED, FAILED, UNKNOWN.
-- [ ] Nếu dùng Spring AI 2.1.0 confirmation, kiểm tra approver và resume đúng toàn bộ batch.
-- [ ] Giữ audit có ai đề xuất, ai phê duyệt, action nào, lúc nào và kết quả nào.
-- [ ] Test denied, stale, expired, replay, concurrency, timeout và partial failure.
+- [ ] Distinguish read-only/prepare tools from actions with final side effects.
+- [ ] Normalize arguments into DTOs with explicit schemas and validation.
+- [ ] Read actor/tenant from application-supplied security context/`ToolContext`, never from the model.
+- [ ] Build previews reflecting verified resources and impacts; store drafts server-side.
+- [ ] Bind drafts to owner, resource version, expiry, policy version, and fingerprint.
+- [ ] Enforce permissions, ownership, domain state, and risk checks.
+- [ ] When human confirmation is needed, persist approval state durably and bind approval to exact content.
+- [ ] Disallow editing arguments after confirmation; changes must create a new draft.
+- [ ] Revalidate preconditions inside a transaction immediately before side effects.
+- [ ] Use optimistic/pessimistic locking or conditional updates to prevent TOCTOU.
+- [ ] Use server-bound idempotency keys, unique constraints, and stored receipts.
+- [ ] Use outbox/reconciliation for effects sent to external systems.
+- [ ] Distinguish `PREPARED`, `APPROVED`, `EXECUTING`, `SUCCEEDED`, `FAILED`, `UNKNOWN`.
+- [ ] When using Spring AI 2.1.0 confirmation, verify the approver and properly resume the entire batch.
+- [ ] Maintain audits recording who proposed, who approved, which action, when, and what outcome.
+- [ ] Test denied, stale, expired, replay, concurrency, timeout, and partial-failure paths.
 
-Tách chuẩn bị, kiểm tra và thực hiện giúp hệ thống giữ mô hình ở vai trò đề xuất, còn quyền quyết định và side effect thuộc về ứng dụng. Một draft có thể hiển thị rõ tác động cho người dùng; validation áp dụng quyền và quy tắc miền; execute dùng dữ liệu còn mới, approval hợp lệ, transaction và idempotency để cam kết. Đây là nền tảng để xây dựng tool calling Spring AI an toàn với những dịch vụ nghiệp vụ có hậu quả thực tế.
+Separating preparation, validation, and execution keeps the model in the proposer role while decision authority and side effects stay inside the application. A draft clearly surfaces impacts to the user; validation enforces permissions and domain rules; execution commits using fresh data, valid approval, transactions, and idempotency. This forms the foundation for building safe Spring AI tool calling with real-world business consequences.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI — Tool Call Confirmation (từ 2.1.0)](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
+- [Spring AI — Tool Call Confirmation (since 2.1.0)](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
 - [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
-- [Spring AI — ChatModel Tool Calling và manual loop](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
+- [Spring AI — ChatModel Tool Calling and manual loop](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
 - [Spring AI — ToolCallDecisions API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/tool/ToolCallDecisions.html)
 - [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html)
 - [Spring Data JPA — Locking](https://docs.spring.io/spring-data/jpa/reference/jpa/locking.html)

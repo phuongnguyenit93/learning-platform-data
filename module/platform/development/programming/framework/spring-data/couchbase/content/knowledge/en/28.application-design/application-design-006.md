@@ -1,16 +1,16 @@
-# Ràng buộc duy nhất trong nghiệp vụ và chiến lược theo khóa
+# Business Uniqueness Constraints and Key-Based Strategies
 
-## 1. Vấn đề: một trường “không được trùng” không tự trở thành ràng buộc dữ liệu
+## 1. The Problem: A "Must Not Duplicate" Field Does Not Automatically Become a Data Constraint
 
-Một cửa hàng dùng Couchbase để lưu tài khoản khách hàng, sản phẩm, đơn hàng và mã giảm giá. Đội sản phẩm đưa ra những quy tắc:
+A store uses Couchbase to store customer accounts, products, orders, and promo codes. The product team specifies these rules:
 
-- Một **mã SKU** chỉ được xuất hiện một lần **trong mỗi cửa hàng**.
-- Một **email đã chuẩn hóa** chỉ được gắn với một tài khoản đang hoạt động **trong một tenant**, nhưng hai tenant có thể dùng cùng email.
-- Mỗi **mã đơn do đối tác gửi** phải duy nhất trong phạm vi `(tenantId, partnerId)`; retry cùng lệnh không tạo đơn thứ hai.
-- Một **số hóa đơn pháp lý** không được tái sử dụng theo phạm vi được quy định, kể cả sau khi hóa đơn bị hủy.
-- Một **mã khuyến mãi** có thể duy nhất toàn hệ thống, không chỉ ở một collection.
+- A **SKU code** may appear only once **per store**.
+- A **normalized email** may belong to only one active account **within a tenant**, though two tenants can share the same email.
+- Each **partner-submitted order reference** must be unique within `(tenantId, partnerId)`; retrying the same command must not create a second order.
+- A **legal invoice number** must not be reused within its regulated scope, even after the invoice is voided.
+- A **promo code** may be globally unique across the system, not merely within a single collection.
 
-Nếu chỉ viết:
+If you only write:
 
 ```java
 if (repository.findByTenantIdAndSku(tenantId, sku).isEmpty()) {
@@ -18,29 +18,29 @@ if (repository.findByTenantIdAndSku(tenantId, sku).isEmpty()) {
 }
 ```
 
-thì hai request đồng thời có thể cùng đọc kết quả rỗng và cùng ghi **hai document với hai ID khác nhau**. Một secondary index hoặc `SELECT COUNT(*)` giúp tìm dữ liệu trùng, nhưng không biến bước kiểm tra–ghi thành một phép nguyên tử.
+two concurrent requests can both read an empty result and both write **two documents with two different IDs**. A secondary index or `SELECT COUNT(*)` helps find duplicates, yet it never turns check-then-write into an atomic operation.
 
-Trong chương **Thiết kế ứng dụng** của **SPRING_DATA_COUCHBASE**, bài này tập trung vào **ràng buộc duy nhất trong nghiệp vụ** và cách thiết kế **document key/unique guard** để bảo vệ chúng. Phạm vi module gồm document mapping, repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, secondary index, TTL, CAS, giao dịch và lựa chọn API reactive; mỗi khả năng chỉ hữu ích khi đặt đúng trách nhiệm.
+In the **Application Design** chapter of **SPRING_DATA_COUCHBASE**, this lesson focuses on **business uniqueness constraints** and designing **document keys / unique guards** to enforce them. The module scope includes document mapping, repositories, `CouchbaseTemplate`, SQL++, buckets/scopes/collections, secondary indexes, TTL, CAS, transactions, and reactive APIs; each capability only helps when placed in the right responsibility boundary.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **định danh document duy nhất** với **thuộc tính nghiệp vụ duy nhất**.
-2. Xác định rõ scope của uniqueness: toàn hệ thống, theo tenant, theo tổ chức, theo collection hoặc theo thời gian/trạng thái.
-3. Chọn **khóa theo nghiệp vụ** (natural/composite key) hay **khóa đại diện ổn định + unique guard document**.
-4. Chuẩn hóa đầu vào và mã hóa composite key sao cho không va chạm do nối chuỗi mơ hồ, sai Unicode hoặc vượt giới hạn ID.
-5. Dùng KV `insert` để claim key nguyên tử, dùng CAS cho cập nhật và transaction khi phải ghi cả entity lẫn guard.
-6. Đổi/xóa khóa duy nhất mà không tạo khoảng thời gian cho phép hai owner chiếm cùng giá trị.
-7. Xử lý retry, commit ambiguity, TTL, tenant isolation, reactive và kiểm thử cạnh tranh.
+1. Distinguish **unique document identity** from **unique business attributes**.
+2. Define exact uniqueness scope: system-wide, per tenant, per organization, per collection, or bounded by time/status.
+3. Choose between **business-derived keys** (natural/composite keys) and **stable surrogate keys + unique guard documents**.
+4. Normalize inputs and encode composite keys to avoid collisions from ambiguous concatenation, Unicode issues, or ID size limits.
+5. Use KV `insert` to claim keys atomically, CAS for updates, and transactions when both entity and guard must commit together.
+6. Rename or release unique keys without creating a race window where two owners claim the same value.
+7. Handle retries, commit ambiguity, TTL, tenant isolation, reactive flows, and concurrency testing.
 
-> **Phạm vi kỹ thuật:** Ví dụ sử dụng Java 17+, Couchbase Java SDK 3.x, Spring Data Couchbase theo BOM tương thích với Spring Boot và Couchbase Server có hỗ trợ tính năng được dùng. Code block là minh họa từng trách nhiệm, không phải một dự án hoàn chỉnh; phải xác minh transaction, exception translation và mapping ở phiên bản đang triển khai.
+> **Technical scope:** Examples use Java 17+, Couchbase Java SDK 3.x, Spring Data Couchbase via a Spring Boot-compatible BOM, and Couchbase Server supporting the features shown. Code blocks illustrate individual responsibilities rather than a complete runnable project; verify transactions, exception translation, and mapping in your actual deployment versions.
 
-## 2. Có những loại “duy nhất” nào?
+## 2. What Kinds of "Uniqueness" Exist?
 
-### 2.1. Document ID là duy nhất trong **collection**
+### 2.1. Document IDs Are Unique Within a **Collection**
 
-Couchbase lưu document theo cặp **key/value**; mỗi key **chỉ được phép xuất hiện một lần trong collection đó**. Hai collection khác nhau có thể cùng chứa document key `product::SKU-42` mà không vi phạm ràng buộc ở Data Service.
+Couchbase stores documents as **key/value** pairs; each key **may appear only once within that collection**. Two different collections can both hold document key `product::SKU-42` without violating any Data Service constraint.
 
 ```text
 bucket shop
@@ -48,106 +48,106 @@ bucket shop
     ├── collection products
     │   └── key "product::SKU-42"
     └── collection product_snapshots
-        └── key "product::SKU-42"   ← hợp lệ vì collection khác
+        └── key "product::SKU-42"   ← valid because it is a different collection
 ```
 
-Key là **bất biến**: muốn thay key phải tạo document mới với key mới rồi điều phối xóa/chuyển tham chiếu từ key cũ; không có lệnh “đổi tên key tại chỗ” làm thay mọi khóa ngoại của ứng dụng.
+Keys are **immutable**: changing a key requires creating a document under the new key and coordinating deletion/migration of references from the old key; there is no "rename key in place" command that automatically updates application foreign keys.
 
-Theo tài liệu Couchbase Server hiện hành, document key thường có giới hạn **246 byte** trong các collection thông thường; `_default` collection có ngoại lệ tương thích **250 byte** khi dùng một số đường truy cập legacy. **Đơn vị là byte UTF-8, không phải số ký tự Java**. Để thiết kế đa collection nhất quán, nên giới hạn key trong **246 byte**, kể cả khi môi trường riêng cho phép dài hơn.
+Per current Couchbase Server documentation, document keys are generally capped at **246 bytes** in user collections; the `_default` collection carries a **250-byte** legacy compatibility exception on certain access paths. **The unit is UTF-8 bytes, not Java characters.** For consistent multi-collection design, keep keys within **246 bytes**, even if a specific environment allows slightly more.
 
-### 2.2. Secondary index không tự cưỡng chế uniqueness của thuộc tính
+### 2.2. Secondary Indexes Do Not Enforce Attribute Uniqueness
 
-Ví dụ index:
+Example index:
 
 ```sql
 CREATE INDEX ix_products_tenant_sku
 ON `shop`.`sales`.`products`(tenant_id, sku);
 ```
 
-Index giúp `WHERE tenant_id = $tenant AND sku = $sku` tìm nhanh hơn. Nó **không phải** một SQL `UNIQUE CONSTRAINT` như ở một số RDBMS và không ngăn hai document ID khác nhau cùng có `tenant_id="store-01", sku="SKU-42"`.
+This index accelerates `WHERE tenant_id = $tenant AND sku = $sku`. It is **not** a SQL `UNIQUE CONSTRAINT` like in some RDBMSs, and it does not prevent two distinct document IDs from both having `tenant_id="store-01", sku="SKU-42"`.
 
-Vì vậy, yêu cầu “chỉ một SKU trong tenant” phải được biểu diễn bằng **một document key có thể claim nguyên tử** hoặc một **guard key** gắn với giá trị SKU đã chuẩn hóa.
+Therefore, a "unique SKU per tenant" requirement must be expressed via **an atomically claimable document key** or a **guard key** bound to the normalized SKU value.
 
-### 2.3. Hợp đồng uniqueness phải nói đủ phạm vi
+### 2.3. Uniqueness Contracts Must State Full Scope
 
-| Quy tắc | Scope đề xuất | Có được tái sử dụng sau xóa? | Thay đổi được không? |
+| Rule | Suggested scope | Reusable after delete? | Mutable? |
 | --- | --- | --- | --- |
-| SKU | `(tenantId, normalizedSku)` | Theo policy sản phẩm | Có thể đổi mã |
-| Email đăng nhập | `(tenantId, normalizedEmail)` | Theo chính sách tài khoản và recovery | Có thể đổi |
-| Username cộng đồng | Có thể toàn hệ thống | Thường giữ một thời gian chống giả mạo | Có thể đổi |
-| External order reference | `(tenantId, partnerId, externalOrderId)` | Thường không tái sử dụng trong dedupe window | Thường bất biến |
-| Mã giảm giá công khai | `(campaignId, code)` hoặc toàn hệ thống | Theo campaign policy | Thường bất biến |
-| Số hóa đơn pháp lý | Phạm vi tổ chức/kỳ/loại theo luật | Nhiều trường hợp **không** được tái sử dụng | Không sửa trực tiếp |
+| SKU | `(tenantId, normalizedSku)` | Per product policy | Can rename code |
+| Login email | `(tenantId, normalizedEmail)` | Per account & recovery policy | Can change |
+| Community username | Often system-wide | Typically held temporarily against impersonation | Can change |
+| External order reference | `(tenantId, partnerId, externalOrderId)` | Usually not reused within dedupe window | Usually immutable |
+| Public promo code | `(campaignId, code)` or global | Per campaign policy | Usually immutable |
+| Legal invoice number | Organization/period/series per law | Often **never** reused | Not directly editable |
 
-Đừng mã hóa quy tắc “unique theo tenant” thành một key **toàn cục** nếu hai tenant có quyền dùng cùng SKU. Ngược lại, một username cần duy nhất toàn hệ thống không thể được bảo vệ bằng guard key chứa tenant nếu mọi tenant được phép sở hữu cùng username.
+Never encode a "unique per tenant" rule as a **global** key if two tenants are allowed to use the same SKU. Conversely, a globally unique username cannot be enforced with a tenant-scoped guard key if every tenant is permitted to claim the same username.
 
-Các câu hỏi phải được xác nhận trước khi viết repository:
+Questions to confirm before writing the repository:
 
-1. “Duy nhất” áp dụng với **tất cả document** hay chỉ những bản ghi có `status=ACTIVE`?
-2. Giá trị `NULL`/`MISSING` có được phép ở nhiều document hay là lỗi validation?
-3. Chuỗi `SKU-42` và `sku-42` có được xem là cùng khóa? Có bỏ khoảng trắng đầu/cuối không?
-4. Có được đổi giá trị sau khi tạo? Nếu đổi, ai quản lý khóa cũ?
-5. Một lệnh retry sau timeout có được nhận diện cùng ý định không?
-6. Có yêu cầu giữ quyền sở hữu khóa sau xóa/hủy hoặc sau khi TTL hết hạn không?
+1. Does uniqueness apply to **all documents** or only those with `status=ACTIVE`?
+2. Are `NULL`/`MISSING` values permitted across multiple documents or rejected as validation errors?
+3. Are `"SKU-42"` and `"sku-42"` treated as identical? Should leading/trailing whitespace be trimmed?
+4. Can the value change after creation? If so, who manages releasing the old key?
+5. Must a retry after a timeout recognize the same intent?
+6. Must key ownership remain reserved after deletion/cancellation or TTL expiration?
 
-## 3. Ba cách bảo vệ một ràng buộc duy nhất
+## 3. Three Ways to Enforce a Uniqueness Constraint
 
-| Cách | Cơ chế | Khi phù hợp | Giới hạn |
+| Approach | Mechanism | When suitable | Limitations |
 | --- | --- | --- | --- |
-| **A. Natural/composite document key** | Key được tính từ các trường nghiệp vụ, `insert` fail nếu tồn tại | Giá trị unique chính là định danh ổn định của aggregate | Đổi giá trị dẫn đến đổi key |
-| **B. Surrogate entity key + unique guard** | Entity có ID riêng, guard key tính từ giá trị unique, claim bằng `insert` | Email/SKU có thể đổi, entity được tham chiếu ổn định | Cần đồng bộ guard và entity |
-| **C. Chỉ query trước khi ghi** | `SELECT`/`findBy...` rồi `save` | Chỉ có ích như validation/UX gợi ý trước khi submit | **Không đảm bảo** tính duy nhất dưới concurrency |
+| **A. Natural/composite document key** | Key derived from business fields; `insert` fails if present | The unique value is already the aggregate's stable identity | Changing the value changes the key |
+| **B. Surrogate entity key + unique guard** | Entity has its own ID; guard key derived from unique value, claimed via `insert` | Email/SKU can change while entity references stay stable | Guard and entity must stay synchronized |
+| **C. Query-before-write only** | `SELECT`/`findBy...` then `save` | Helpful only as pre-submit validation/UX hint | **Does not guarantee** uniqueness under concurrency |
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TB
     CMD["Create/rename command"]
-    CHECK{"Unique value thuộc ID bất biến?"}
+    CHECK{"Does unique value belong to immutable ID?"}
     A["A: primary ID = normalized business key"]
     B["B: surrogate ID + unique guard"]
     I["KV insert-if-absent"]
-    TX["Transaction entity + guard"]
-    BAD["SELECT trước rồi SAVE (không an toàn)"]
+    TX["Entity + guard transaction"]
+    BAD["SELECT then SAVE (unsafe)"]
     CMD --> CHECK
-    CHECK -->|Có| A --> I
-    CHECK -->|Không| B --> TX
-    CMD -. "chỉ giúp UX" .-> BAD
+    CHECK -->|Yes| A --> I
+    CHECK -->|No| B --> TX
+    CMD -. "UX hint only" .-> BAD
 ```
 
-Quy tắc thực dụng: **nếu có thể biểu diễn toàn bộ ràng buộc trong một document ID ổn định, hãy cân nhắc dùng KV `insert` trước khi tăng độ phức tạp**. Khi ID cần giữ ổn định nhưng trường unique có thể đổi, dùng guard kèm transaction/hợp đồng phục hồi rõ ràng.
+Pragmatic rule: **if the entire constraint fits inside one stable document ID, prefer KV `insert` before adding complexity.** When IDs must stay stable while unique attributes can change, use a guard with transactions and clear recovery contracts.
 
-## 4. Thiết kế key: namespace, scope, chuẩn hóa và giới hạn byte
+## 4. Key Design: Namespaces, Scope, Normalization, and Byte Limits
 
-### 4.1. Đừng ghép chuỗi không có quy tắc
+### 4.1. Never Concatenate Strings Without Rules
 
-Giả sử một composite key dùng `tenantId` và `externalOrderId`. Ghép trực tiếp:
+Suppose a composite key uses `tenantId` and `externalOrderId`. Naive concatenation:
 
 ```text
 tenant="ab"  + ref="c"  → "abc"
 tenant="a"   + ref="bc" → "abc"
 ```
 
-Đặt dấu `::` giúp đọc log nhưng **không đủ chống nhập nhằng** nếu chính giá trị đầu vào được phép chứa `::`. Các cách đáng tin hơn:
+Adding `::` improves log readability, yet **fails to eliminate ambiguity** if input values themselves can contain `::`. Safer approaches:
 
-- Giới hạn format từng thành phần bằng whitelist chặt.
-- Dùng **length prefix** cho từng thành phần (`2:ab1:c` khác `1:a2:bc`).
-- Mã hóa bộ thành phần chuẩn hóa theo canonical binary/text encoding rồi băm mạnh (SHA-256); lưu các thành phần gốc trong document để kiểm tra.
+- Enforce strict character allowlists per component.
+- Use **length prefixes** per component (`2:ab1:c` differs from `1:a2:bc`).
+- Encode normalized components using canonical binary/text framing and apply a strong hash (SHA-256), while storing raw components inside the document for verification.
 
-### 4.2. Chuẩn hóa là **quy tắc nghiệp vụ**, không phải một `trim().toLowerCase()` tùy tiện
+### 4.2. Normalization Is a **Business Rule**, Not an Arbitrary `trim().toLowerCase()`
 
-| Dữ liệu | Chuẩn hóa khả dĩ | Quyết định bắt buộc |
+| Data | Possible normalization | Mandatory decision |
 | --- | --- | --- |
-| SKU | `trim`, uppercase `Locale.ROOT`, quy tắc ký tự ASCII | SKU có phân biệt hoa–thường không? |
-| Username | Unicode normalization và case folding có kiểm soát | Có cho phép Unicode/confusables không? |
-| Email | Trim, chuẩn hóa domain, chính sách xử lý local-part | **Không** mặc định bỏ dấu `.` hoặc phần `+tag` cho mọi provider |
-| Điện thoại | Chuẩn hóa E.164 bằng thư viện phù hợp | Region và số chưa xác minh được xử lý thế nào? |
-| Mã đối tác | Theo format/contract của chính đối tác | Phân biệt case hay giữ nguyên byte? |
-| Số hóa đơn | Ghép organization + series + year + sequence | “Duy nhất trong kỳ” hay vĩnh viễn? |
+| SKU | `trim`, `Locale.ROOT` uppercase, ASCII rules | Are SKUs case-sensitive? |
+| Username | Controlled Unicode normalization and case folding | Are Unicode / confusable characters allowed? |
+| Email | Trim, domain normalization, local-part policy | **Never** blindly strip `.` or `+tag` for all providers |
+| Phone number | E.164 normalization via dedicated library | How are regions and unverified numbers handled? |
+| Partner code | Per partner's exact format/contract | Case-sensitive or preserve raw bytes? |
+| Invoice number | Organization + series + year + sequence | Unique within period or forever? |
 
-Điều đặc biệt dễ sai với email: phần domain không phân biệt hoa–thường, nhưng chính sách xử lý **local-part** phụ thuộc hệ thống nghiệp vụ/provider. Đừng tự xóa dấu chấm, dấu cộng hoặc lowercase mọi email rồi coi đó là tiêu chuẩn chung; hãy viết và version hóa **canonicalization policy** của chính sản phẩm.
+Email is notoriously error-prone: domains are case-insensitive, while **local-part** rules depend on the business/provider. Do not strip dots, plus-tags, or lowercase every email and call it a universal standard; document and version your product's own **canonicalization policy**.
 
-### 4.3. Ví dụ key builder Java 17
+### 4.3. Java 17 Key Builder Example
 
 ```java
 package com.example.shop.identity;
@@ -164,14 +164,14 @@ public final class BusinessKeys {
 
     public static String canonicalSku(String value) {
         if (value == null) {
-            throw new IllegalArgumentException("Thiếu SKU");
+            throw new IllegalArgumentException("Missing SKU");
         }
         String sku = Normalizer.normalize(
                 value.trim(), Normalizer.Form.NFC)
                 .toUpperCase(Locale.ROOT);
 
         if (!sku.matches("[A-Z0-9][A-Z0-9_-]{0,63}")) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         return sku;
     }
@@ -182,7 +182,7 @@ public final class BusinessKeys {
                 + frame(tenantId)
                 + frame(canonicalSku(rawSku));
 
-        // Digest cố định độ dài, tránh đưa SKU/tenant thô vào key.
+        // Fixed-length digest avoids putting raw SKU/tenant into the key.
         return checkedKey("product::" + sha256(material));
     }
 
@@ -190,9 +190,9 @@ public final class BusinessKeys {
             String tenantId, String canonicalEmail) {
         requireTenant(tenantId);
         if (canonicalEmail == null || canonicalEmail.isBlank()) {
-            throw new IllegalArgumentException("Thiếu email chuẩn hóa");
+            throw new IllegalArgumentException("Missing canonical email");
         }
-        // Canonical email do một policy riêng đã kiểm chứng tạo ra.
+        // Canonical email is produced by a separate tested policy.
         return checkedKey("uniq::email-v1::" + sha256(
                 frame("email-v1") + frame(tenantId)
                         + frame(canonicalEmail)));
@@ -204,13 +204,13 @@ public final class BusinessKeys {
 
     private static void requireTenant(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalArgumentException("Tenant không hợp lệ");
+            throw new IllegalArgumentException("Invalid tenant");
         }
     }
 
     private static String checkedKey(String key) {
         if (key.getBytes(StandardCharsets.UTF_8).length > 246) {
-            throw new IllegalArgumentException("Key vượt 246 byte");
+            throw new IllegalArgumentException("Key exceeds 246 bytes");
         }
         return key;
     }
@@ -227,15 +227,15 @@ public final class BusinessKeys {
 }
 ```
 
-Đây là **policy minh họa**: SKU bị giới hạn ASCII và không phân biệt hoa–thường, nhưng nhiều hệ thống có SKU Unicode hoặc phân biệt case. `emailGuardKey` chỉ nhận **email đã canonicalize** từ một component được version hóa độc lập; nó cố ý không bịa một quy tắc chuẩn email duy nhất cho mọi sản phẩm.
+This is an **illustrative policy**: SKUs are constrained to ASCII and case-insensitive, whereas many systems support Unicode or case-sensitive SKUs. `emailGuardKey` accepts only an **already-canonicalized email** from an independently versioned component; it intentionally avoids inventing a one-size-fits-all email rule.
 
-Vì output digest có chiều dài cố định, key không vượt giới hạn do giá trị đầu vào dài (nhưng **vẫn phải giới hạn độ dài input** để chống lạm dụng CPU/memory). SHA-256 có xác suất va chạm cực nhỏ nhưng không tạo một phép chứng minh toán học tuyệt đối: guard body phải giữ **canonical value + scope**, khi lookup luôn so lại, không chỉ tin vào hash. Nếu giá trị có entropy thấp và cần giảm rủi ro suy đoán ngoại tuyến, có thể dùng HMAC có secret quản trị an toàn; **hash không phải authorization**.
+Because digests have fixed length, keys will not exceed size limits due to long inputs (though you must **still cap input lengths** to prevent CPU/memory abuse). SHA-256 collision probability is vanishingly small, yet not a mathematical impossibility: guard bodies must retain **canonical value + scope** so lookups verify exact matches instead of trusting the hash blindly. For low-entropy values where offline guessing is a concern, use HMAC with a securely managed secret; **hashing is not authorization**.
 
-**Chú ý về version hóa:** thêm `sku-v1`/`email-v1` vào key giúp biểu diễn policy canonicalization cụ thể. Nếu sau này đổi policy, không được chỉ chuyển sang `v2` và quên bảo vệ những giá trị đã được claim theo v1; cần migration/dual-check/dual-claim có kiểm thử cạnh tranh.
+**Versioning note:** embedding `sku-v1`/`email-v1` in keys captures the specific canonicalization policy. If policy changes later, never switch straight to `v2` and forget values already claimed under v1; use migrations or dual-check/dual-claim tested under concurrency.
 
-## 5. Chiến lược A: business key chính là document ID
+## 5. Strategy A: The Business Key Is the Document ID
 
-Khi SKU bất biến trong vòng đời sản phẩm, ràng buộc `(tenantId, normalizedSku)` có thể được thực thi trực tiếp bằng **một document ID xác định**:
+When SKUs are immutable over a product's lifetime, `(tenantId, normalizedSku)` can be enforced directly with a **deterministic document ID**:
 
 ```text
 tenant = store-01
@@ -245,9 +245,9 @@ sku canonical = "SKU-42"
 key = product::<sha256(frame(tenant) + frame(SKU-42))>
 ```
 
-Hai request tạo cùng tenant + SKU sẽ đi tới **cùng document key**, bất kể do pod nào xử lý. Khác tenant sẽ tạo key khác. Quan trọng nhất là chọn **`insert` thay vì `upsert`**.
+Two requests creating the same tenant + SKU target **the exact same document key**, regardless of which pod handles them. Different tenants produce different keys. Most critically, choose **`insert` instead of `upsert`**.
 
-### 5.1. SDK Java: claim duy nhất bằng insert-if-absent
+### 5.1. Java SDK: Claim Uniquely via Insert-If-Absent
 
 ```java
 package com.example.shop.products.persistence;
@@ -284,7 +284,7 @@ public final class ProductCreationAdapter {
             products.insert(id, body);
             return id;
         } catch (DocumentExistsException alreadyExists) {
-            // Rất có thể là một SKU đã có. Không tự coi là retry.
+            // Very likely an existing SKU. Never blindly assume retry.
             JsonObject current = products.get(id).contentAsObject();
             if (!trustedTenantId.equals(
                         current.getString("tenant_id"))
@@ -293,8 +293,8 @@ public final class ProductCreationAdapter {
             }
             if (requestFingerprint.equals(
                     current.getString("creation_fingerprint"))) {
-                // Chỉ replay nếu API còn xác minh đúng actor/command
-                // và hợp đồng tạo cho phép trả kết quả lần đầu.
+                // Replay only if the API also verifies actor/command
+                // and creation policy permits returning the initial result.
                 return id;
             }
             throw new DuplicateSkuException(sku);
@@ -303,15 +303,15 @@ public final class ProductCreationAdapter {
 }
 ```
 
-`DuplicateSkuException` và `CorruptedBusinessKeyException` là exception ứng dụng, phải tự định nghĩa. Đoạn ví dụ giả định `requestFingerprint` đã được tạo từ ý định create chuẩn hóa, `name` được validate và tenant được xác thực ở application layer. Trước khi replay, production còn phải kiểm tra **actor/authorization**; cùng SKU và fingerprint chưa nhất thiết chứng minh cùng người đang retry.
+`DuplicateSkuException` and `CorruptedBusinessKeyException` are application exceptions you must define. This snippet assumes `requestFingerprint` was computed from the normalized create intent, `name` was validated, and the tenant was authenticated at the application layer. Before replaying in production, also verify **actor/authorization**; matching SKU and fingerprint alone do not prove the same caller is retrying.
 
-**Tính nguyên tử:** `products.insert(id,body)` là một thao tác KV trên key đó. Khi hai request cùng thực hiện, chỉ một request có thể tạo document với key đang trống; request còn lại sẽ gặp duplicate key. Đây là điểm khác căn bản với `findBySku(...)` rồi `save(new UUID())`.
+**Atomicity:** `products.insert(id, body)` is a single KV operation on that key. When two requests race, only one can create the document for the vacant key; the loser receives duplicate-key failure. That is fundamentally different from `findBySku(...)` followed by `save(new UUID())`.
 
-**Lỗi mạng:** `DocumentExistsException` là tình huống rõ về key đã tồn tại tại thời điểm insert; nhưng timeout không được tự chuyển thành “đã thất bại”. Trong trường hợp outcome chưa rõ, tra cứu bằng **cùng key** rồi kiểm tra canonical value/fingerprint và retry có giới hạn. Nếu document vừa bị xóa sau timeout, phải có chính sách tombstone/receipt để phân biệt lệnh cũ với tạo mới.
+**Network errors:** `DocumentExistsException` clearly reports that the key existed at insert time; however, timeouts must never be treated as "definitely failed." On unknown outcomes, look up **the same key**, check canonical value/fingerprint, and use bounded retries. If the document could be deleted right after a timeout, use tombstones/receipts to tell stale retries apart from new creates.
 
-### 5.2. Spring Data Couchbase: entity mapping và insert-only
+### 5.2. Spring Data Couchbase: Entity Mapping and Insert-Only
 
-Với Spring Data, entity có thể là:
+With Spring Data, the entity can look like:
 
 ```java
 package com.example.shop.products.persistence;
@@ -340,7 +340,7 @@ public class ProductDocument {
     private Long version;
 
     public ProductDocument() {}
-    // Getters/setters/constructor nghiệp vụ trong file thật.
+    // Business getters/setters/constructors in real files.
 }
 ```
 
@@ -349,13 +349,13 @@ import org.springframework.data.couchbase.repository.CouchbaseRepository;
 
 public interface ProductRepository
         extends CouchbaseRepository<ProductDocument, String> {
-    // Derived query phục vụ tìm kiếm, không cưỡng chế uniqueness.
+    // Derived queries serve searches, not uniqueness enforcement.
 }
 ```
 
-`@Id` là document key được application tính từ canonical SKU; `@Version` là Couchbase CAS metadata, dùng phát hiện ghi đè ở những lần update sau. Nếu mục đích là **chỉ tạo**, không nên suy luận rằng mọi `repository.save` luôn có ngữ nghĩa insert-only, đặc biệt khi entity state detection/version thay đổi theo phiên bản.
+`@Id` holds the document key computed by the application from canonical SKU; `@Version` holds Couchbase CAS metadata to catch overwrites on later updates. When the goal is **create-only**, never assume `repository.save` always behaves as insert-only, especially as entity state detection and `@Version` handling vary across releases.
 
-Spring Data Couchbase có fluent Template API dùng cho mục đích tạo mới:
+Spring Data Couchbase provides a fluent Template API for explicit creation:
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -365,36 +365,36 @@ ProductDocument persisted = template
         .one(newProductDocument);
 ```
 
-Đặt `newProductDocument.id` thành **key đã chuẩn hóa** trước khi insert, và kiểm tra exception translation khi key trùng trên release Spring Data/SDK thực tế. Đường tạo mới **không** nên dùng `upsertById`/ghi đè chỉ để “không bị lỗi duplicate”.
+Set `newProductDocument.id` to the **normalized key** before inserting, and verify duplicate-key exception translation in your actual Spring Data/SDK release. The creation path should **never** use `upsertById`/overwrite merely "to avoid duplicate errors."
 
-### 5.3. Khi nào natural key là lựa chọn tồi?
+### 5.3. When Is a Natural Key a Poor Choice?
 
-Nếu SKU có thể được đổi từ `SKU-42` thành `SKU-0042`, nhưng giỏ hàng, đơn hàng lịch sử và API đang tham chiếu document key chứa SKU, việc đổi mã sẽ thành **di chuyển tài nguyên**. Dù Couchbase có transaction để tạo key mới/xóa key cũ, mọi tham chiếu bên ngoài và event history **không tự được chuyển**.
+If a SKU can be renamed from `SKU-42` to `SKU-0042` while shopping carts, historical orders, and APIs reference the SKU-derived document key, renaming becomes **resource migration**. Even if a Couchbase transaction creates the new key and removes the old key, external references and event histories **do not update automatically**.
 
-Các vấn đề:
+Problems:
 
-- Đổi business field kéo theo đổi document key, cache key, event subject, URL.
-- Alias cũ có thể phải tồn tại để hỗ trợ migration và redirect.
-- Các quan hệ/foreign references chứa ID cũ không thể tự cập nhật nguyên tử nếu phân tán ở nhiều hệ thống.
-- Mã nghiệp vụ có thể được tái sử dụng sau xóa, trong khi lịch sử cần ID vĩnh viễn.
+- Changing a business field alters document keys, cache keys, event subjects, and URLs.
+- Legacy aliases may have to remain for migrations and redirects.
+- Foreign references carrying old IDs cannot update atomically across distributed systems.
+- Business codes may be reused after deletion while history demands permanent IDs.
 
-**Nếu một thuộc tính được phép đổi, nên cân nhắc surrogate ID bất biến cho aggregate và dùng guard để cưỡng chế uniqueness riêng.**
+**If an attribute is allowed to change, prefer an immutable surrogate ID for the aggregate and enforce uniqueness via a separate guard.**
 
-## 6. Chiến lược B: surrogate ID + unique guard document
+## 6. Strategy B: Surrogate ID + Unique Guard Document
 
-Giả sử khách hàng có `customerId` do server tạo, không đổi suốt vòng đời:
+Suppose customers have a server-assigned `customerId` that never changes over their lifecycle:
 
 ```text
-customer ID (ổn định): customer::store-01::b725...
-email hiện hành:       customer42@example.com
+customer ID (stable): customer::store-01::b725...
+current email:        customer42@example.com
 ```
 
-Yêu cầu nghiệp vụ: một email chuẩn hóa chỉ gắn với **một tài khoản ACTIVE trong tenant**. Email có thể đổi, nhưng customer ID và các tham chiếu từ Order/Payment phải giữ nguyên.
+Business requirement: a normalized email may belong to only **one ACTIVE account per tenant**. Emails can change, while `customerId` and references from Orders/Payments stay intact.
 
-Ta tách:
+We separate:
 
-1. **Customer document:** nguồn sự thật về khách hàng, ID ổn định.
-2. **Unique guard document:** một key duy nhất cho `(tenantId, canonicalEmail)`, chỉ ra owner `customerId`.
+1. **Customer document:** source of truth for the customer, with a stable ID.
+2. **Unique guard document:** a unique key for `(tenantId, canonicalEmail)`, pointing to owner `customerId`.
 
 ```mermaid
 flowchart LR
@@ -414,7 +414,7 @@ flowchart LR
     TX --> CC
 ```
 
-Ví dụ body guard:
+Example guard body:
 
 ```json
 {
@@ -428,27 +428,27 @@ Ví dụ body guard:
 }
 ```
 
-Vì **mỗi canonical email ánh xạ đến đúng một guard key**, việc **insert-only guard** biến tranh chấp nghiệp vụ thành tranh chấp document key nguyên tử. Phải lưu guard vào **một collection được xác định rõ**, ví dụ `shop.sales.unique_guards`; nếu hai service cùng ràng buộc global email nhưng lại ghi guard vào **hai collection khác nhau**, chúng có thể cùng claim và vẫn vi phạm uniqueness toàn hệ thống.
+Because **each canonical email maps to exactly one guard key**, **insert-only guards** convert a business race into an atomic document-key race. Store guards in a **single designated collection**, such as `shop.sales.unique_guards`; if two services enforce a global email rule while writing guards into **two different collections**, both can claim the key and violate global uniqueness.
 
-### 6.1. Vì sao cần transaction giữa guard và entity?
+### 6.1. Why Do Guard and Entity Need a Transaction?
 
-Nếu ghi rời:
-
-```text
-T1: INSERT guard(email -> customerId)      thành công
-T2: process crash                          (chưa có Customer)
-```
-
-email bị **giữ chỗ ma** (orphan guard): người dùng khác không thể đăng ký, còn `owner_id` không trỏ tới customer nào. Đảo thứ tự:
+If written separately:
 
 ```text
-T1: INSERT customer(UUID)                  thành công
-T2: process crash                          (chưa có guard)
+T1: INSERT guard(email -> customerId)      succeeds
+T2: process crash                          (no Customer yet)
 ```
 
-thì có customer không được bảo vệ uniqueness; một request khác có thể claim cùng email và tạo thêm customer. Nếu yêu cầu cả hai luôn có hoặc cùng không có, **giao dịch đa document** là lựa chọn phù hợp khi chúng ở cùng quyền sở hữu/cluster Couchbase.
+the email is **ghost-reserved** (orphan guard): nobody else can register it, yet `owner_id` points to a nonexistent customer. Reversing the order:
 
-### 6.2. Mẫu SDK transaction cho Customer + EmailGuard
+```text
+T1: INSERT customer(UUID)                  succeeds
+T2: process crash                          (no guard yet)
+```
+
+leaves an unprotected customer; another request can claim the same email and create a second customer. When both must always exist together or not at all, a **multi-document transaction** fits well if both reside under the same ownership and Couchbase cluster.
+
+### 6.2. SDK Transaction Pattern for Customer + EmailGuard
 
 ```java
 package com.example.shop.customers.persistence;
@@ -481,9 +481,9 @@ public final class UniqueEmailCustomerStore {
         String guardId = BusinessKeys.emailGuardKey(
                 trustedTenantId, canonicalEmail);
 
-        // stableCustomerId và claimCommandId phải cố định qua retry.
-        // Quyền tenant/actor, email verification, fingerprint
-        // và định dạng customerId được application kiểm tra trước.
+        // stableCustomerId and claimCommandId must remain fixed across retries.
+        // Tenant/actor permissions, email verification, fingerprint,
+        // and customerId format are validated by the application beforehand.
         try {
             cluster.transactions().run(ctx -> {
                 JsonObject guard = JsonObject.create()
@@ -504,31 +504,31 @@ public final class UniqueEmailCustomerStore {
                 ctx.insert(customers, stableCustomerId, customer);
             });
         } catch (TransactionCommitAmbiguousException ambiguous) {
-            // Commit có thể đã thành công: kiểm tra outcome theo
+            // Commit may have succeeded: inspect outcome using
             // stableCustomerId + guardId + claimCommandId.
             throw new RegistrationOutcomeUnknownException(ambiguous);
         } catch (TransactionFailedException failed) {
-            // Không gán tất cả lỗi thành "email trùng".
-            // Đối chiếu guard hiện có, phân biệt duplicate,
-            // xung đột, lỗi quyền, timeout hoặc lỗi hạ tầng.
+            // Never classify every failure as "duplicate email."
+            // Inspect existing guard to distinguish duplicate,
+            // conflict, authorization error, timeout, or infra error.
             throw new RegistrationAttemptFailedException(failed);
         }
     }
 }
 ```
 
-`RegistrationOutcomeUnknownException` và `RegistrationAttemptFailedException` là exception ứng dụng. Mẫu này chỉ trình bày **phần DB mutation trong transaction**, không phải toàn bộ workflow đăng ký: application còn cần xử lý idempotency, xác minh email, thông báo, xác thực quyền và phục hồi sau ambiguous outcome.
+`RegistrationOutcomeUnknownException` and `RegistrationAttemptFailedException` are application exceptions. This pattern shows only **the transactional DB mutations**, not the entire signup workflow: the application still handles idempotency, email verification, notifications, authorization, and ambiguous-outcome recovery.
 
-Các điểm không thể bỏ qua:
+Non-negotiable rules:
 
-- **`ctx.insert`** dùng key guard đã chuẩn hóa, không phải `collection.upsert` ghi đè owner hiện hữu.
-- **Hai `ctx.insert` cùng transaction**: tránh orphan guard/customer khi transaction commit/abort đúng cách.
-- **Định danh và data snapshot ổn định ngoài callback**: callback có thể được SDK retry; không sinh ID mới, gửi email hay gọi payment trong lambda.
-- **Validation ngoài transaction không đủ để chặn race**: chính `ctx.insert(uniqueGuards,guardId,...)` là điểm tranh chấp quyết định.
-- **Khi transaction thất bại**, phải phân loại: guard tồn tại và thuộc owner khác → uniqueness conflict; guard đã thuộc đúng owner/command → có thể là retry; lỗi hạ tầng/ambiguous → kiểm tra, không bịa response success/failure.
-- **Couchbase transaction chỉ nguyên tử hóa các mutation Couchbase có tham gia**, không biến lệnh gọi email provider hoặc identity service bên ngoài thành transaction chung.
+- **`ctx.insert`** uses the normalized guard key, never `collection.upsert` overwriting an existing owner.
+- **Both `ctx.insert` calls in one transaction** prevent orphan guards or unguarded customers when transactions commit or abort properly.
+- **Stable IDs and snapshots prepared outside the callback**: the SDK may retry callbacks; never generate fresh IDs, send emails, or charge payments inside the lambda.
+- **Pre-transaction validation does not stop races**: `ctx.insert(uniqueGuards, guardId, ...)` is the true arbitration point.
+- **On transaction failure**, classify carefully: guard exists for another owner → uniqueness conflict; guard already belongs to this owner/command → likely retry; infra/ambiguous error → inspect rather than inventing success/failure responses.
+- **Couchbase transactions atomize only enlisted Couchbase mutations**—they never turn external email providers or identity services into part of the transaction.
 
-### 6.3. Tình huống hai pod cùng claim email
+### 6.3. Scenario: Two Pods Claiming the Same Email Simultaneously
 
 ```mermaid
 sequenceDiagram
@@ -537,43 +537,43 @@ sequenceDiagram
     participant DB as Couchbase
     A->>DB: Transaction A: INSERT guard(email E)
     B->>DB: Transaction B: INSERT guard(email E)
-    Note over DB: Cùng guard key trong cùng collection
-    DB-->>A: Một transaction có thể commit
-    DB-->>B: Transaction còn lại conflict/abort/retry
+    Note over DB: Same guard key in the same collection
+    DB-->>A: One transaction may commit
+    DB-->>B: Other transaction conflicts/aborts/retries
     A->>DB: Customer A + Guard A committed
-    B->>DB: Lookup guard E, xác minh owner/command
-    DB-->>B: E đã thuộc Customer A
+    B->>DB: Look up guard E, verify owner/command
+    DB-->>B: E already belongs to Customer A
 ```
 
-Không giả định pod A luôn thắng; thứ tự chỉ minh họa. **Bất biến cần kiểm thử** là: *không có hai customer ACTIVE cùng canonical email trong tenant*, bất kể nhiều pod cùng thực thi. Nếu một request retry của cùng command, receipt/claimCommandId giúp phân biệt với một khách hàng **khác** đang chọn cùng email.
+Do not assume pod A always wins; the sequence is illustrative. **The invariant to test** is: *no two ACTIVE customers share the same canonical email within a tenant*, regardless of how many pods run concurrently. If a request is a retry of the same command, receipts/`claimCommandId` distinguish it from a **different** customer choosing the same email.
 
-## 7. Đổi khóa nghiệp vụ: claim mới, cập nhật entity, release cũ
+## 7. Changing a Business Key: Claim New, Update Entity, Release Old
 
-Đổi email không chỉ là cập nhật `customer.email`. Nếu vẫn giữ guard của email cũ và chưa giữ guard của email mới, thì:
+Changing an email is not merely updating `customer.email`. Leaving the old email's guard behind or failing to claim the new email's guard causes bugs:
 
-- Email cũ bị khóa dù owner đã bỏ dùng.
-- Email mới có thể được một customer khác claim đồng thời.
-- Một SQL++ query có thể thấy email mới ở hai customer trong khi guard chỉ trỏ tới một owner.
+- The old email stays locked even though the owner abandoned it.
+- Another customer can claim the new email concurrently.
+- A SQL++ query could see the new email on two customers while the guard points to only one owner.
 
-Với chính sách **email duy nhất trong nhóm ACTIVE và được tái sử dụng ngay khi owner rời khỏi giá trị cũ**, ba bước phải cùng một ranh giới nguyên tử:
+Under a policy where **emails are unique among ACTIVE accounts and immediately reusable once released**, three steps belong in one atomic boundary:
 
 ```text
-Transaction đổi email:
+Email-change transaction:
   1. INSERT guard(newCanonicalEmail -> sameCustomerId)
   2. REPLACE customer.email = newCanonicalEmail
-  3. REMOVE guard(oldCanonicalEmail) [sau khi xác nhận owner]
+  3. REMOVE guard(oldCanonicalEmail) [after verifying owner]
 
 Commit:
-  Customer chỉ có email mới.
-  Guard mới thuộc customer.
-  Guard cũ được giải phóng theo đúng policy.
+  Customer holds only the new email.
+  New guard belongs to the customer.
+  Old guard is released per policy.
 ```
 
-Nếu không cho tái sử dụng email cũ ngay, **không REMOVE old guard**: thay vào đó đổi guard thành **tombstone/reserved** với thời hạn rõ ràng và giữ cơ chế insert-only từ chối claim cho đến khi được giải phóng an toàn.
+If old emails must not be immediately reusable, **do not REMOVE the old guard**: instead transition it to a **tombstone/reserved** state with an explicit deadline, keeping insert-only guards blocking new claims until safely released.
 
-### 7.1. Mẫu đổi email bằng transaction SDK
+### 7.1. SDK Transaction Pattern for Changing Email
 
-Đây là phần persistence của một lệnh `ChangeCustomerEmail` đã được Service xác thực quyền, kiểm tra ownership, chốt `expectedOldEmail`/new canonical email và cấp một `commandId` ổn định.
+This is the persistence layer of a `ChangeCustomerEmail` command after the Service has verified authorization, ownership, `expectedOldEmail`, the new canonical email, and a stable `commandId`.
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -609,7 +609,7 @@ public void changeEmail(
             throw new StaleEmailChangeException();
         }
         if (newCanonicalEmail.equals(actualOldEmail)) {
-            return; // Cùng canonical email: không tạo guard mới.
+            return; // Same canonical email: no new guard needed.
         }
 
         String oldGuardId = BusinessKeys.emailGuardKey(
@@ -640,67 +640,67 @@ public void changeEmail(
         current.put("email", newCanonicalEmail);
         ctx.replace(customer, current);
 
-        // Chỉ được xóa nếu policy cho tái sử dụng email cũ ngay.
+        // Remove only if policy permits immediate reuse of the old email.
         ctx.remove(oldGuard);
     });
 }
 ```
 
-Các exception domain `StaleEmailChangeException` và `UniqueGuardInvariantViolationException` do ứng dụng định nghĩa. Mẫu này **chưa bọc** `TransactionCommitAmbiguousException`/reconciliation để tập trung vào trình tự mutation; production phải xử lý giống mục 6, theo **cùng customerId và commandId**, không thử lại với ID mới.
+`StaleEmailChangeException` and `UniqueGuardInvariantViolationException` are application-defined domain exceptions. This snippet **omits** `TransactionCommitAmbiguousException`/reconciliation wrapping to focus on mutation ordering; production must handle it as in section 6 using **the same `customerId` and `commandId`**, never retrying with a new ID.
 
-**Tại sao có `expectedOldEmail`?** Nếu user A và B cùng gửi hai lệnh đổi email khác nhau, cả hai không thể được áp lại tuần tự chỉ vì SDK retry transaction. Một lệnh cũ phải bị từ chối khi email hiện hành không còn đúng state mà client đã dựa vào. Bên cạnh kiểm tra này, **transaction/CAS** ngăn hai mutation tranh chấp commit như thể không có xung đột.
+**Why include `expectedOldEmail`?** If users A and B submit two conflicting email-change commands, both must not apply sequentially just because the SDK retries transactions. Stale commands must be rejected once the current email no longer matches what the client observed. Alongside this check, **transactions/CAS** prevent concurrent mutations from committing as if no conflict existed.
 
-**Quan trọng:** phiên bản transaction/SDK có quy tắc riêng khi callback ném exception và retry. Không “bắt rồi nuốt” lỗi nghiệp vụ trong lambda, không thực hiện API call ngoài Couchbase trong lambda và không tạo `commandId` mới ở mỗi attempt.
+**Important:** each transaction/SDK version has specific rules when callbacks throw exceptions and retry. Never catch and swallow business errors inside the lambda, never call external APIs inside the lambda, and never generate a fresh `commandId` per attempt.
 
-### 7.2. Khi có nhiều ràng buộc unique trên một aggregate
+### 7.2. Multiple Uniqueness Constraints on One Aggregate
 
-Giả sử Customer phải có cả **email** và **username** duy nhất trong tenant:
+Suppose a Customer must have both a unique **email** and a unique **username** within the tenant:
 
 ```text
-Transaction tạo Customer:
+Customer creation transaction:
   INSERT guard(email-v1, tenant, canonicalEmail)
   INSERT guard(username-v1, tenant, canonicalUsername)
   INSERT customer(customerId)
 ```
 
-Nếu username bị trùng, transaction phải rollback luôn guard email; không để email bị giữ chỗ nhưng customer chưa tồn tại. Khi đổi username, chỉ thay guard username và customer, không động vào guard email nếu nó không đổi.
+If the username collides, the transaction must roll back the email guard as well; never leave an email reserved when no customer exists. When renaming only the username, update only the username guard and customer without touching the unchanged email guard.
 
-**Đừng cho một “helper” riêng tự commit từng guard** bên trong một use case cần all-or-nothing. Có thể tạo `UniqueKeyService`/factory để sinh và validate key, nhưng transaction boundary phải do application owner phối hợp và persistence adapter hỗ trợ.
+**Never let a separate "helper" commit each guard independently** inside an all-or-nothing use case. A `UniqueKeyService`/factory can build and validate keys, while the transaction boundary stays coordinated by the application owner and persistence adapter.
 
-### 7.3. Thay key nếu aggregate ID chính là business key
+### 7.3. Changing Keys When the Aggregate ID Is the Business Key
 
-Đôi khi mô hình A ở mục 5 đã được triển khai, SKU trở thành `ProductDocument.@Id`. Khi SKU đổi, cần:
+Sometimes Strategy A from section 5 was adopted and SKU became `ProductDocument.@Id`. When a SKU must change:
 
-1. Claim key mới bằng insert-only.
-2. Sao chép/migrate nội dung theo schema đã được xác thực, có CAS/version thích hợp.
-3. Giải phóng hoặc giữ redirect/tombstone key cũ theo policy.
-4. Cập nhật các **tham chiếu** trong hệ thống ngoài giao dịch/collection một cách có kiểm soát.
+1. Claim the new key via insert-only.
+2. Copy/migrate validated contents with appropriate CAS/versioning.
+3. Release or retain a redirect/tombstone at the old key per policy.
+4. Update external **references** outside the transaction/collection in a controlled manner.
 
-Một transaction Couchbase có thể làm nguyên tử bước tạo key mới/xóa key cũ trong cùng phạm vi được hỗ trợ, nhưng không tự sửa URL bookmark, event history hay dữ liệu ở một microservice khác. Nếu rename là thao tác thường xuyên, **ID đại diện ổn định + guard** thường đơn giản và an toàn hơn.
+A Couchbase transaction can atomically create the new key and delete the old key within supported scope, yet it will not update bookmarked URLs, event histories, or data in another microservice. If renames occur regularly, **stable surrogate IDs + guards** are generally simpler and safer.
 
-## 8. Xóa, ngưng hoạt động, tái sử dụng khóa và tombstone
+## 8. Deletion, Deactivation, Key Reuse, and Tombstones
 
-“Xóa tài khoản” không nhất thiết có nghĩa “email có thể được đăng ký lại ngay”. Cần một **chính sách ownership theo vòng đời**.
+"Deleting an account" does not automatically mean "that email can be re-registered immediately." You need a **lifecycle ownership policy**.
 
-| Chính sách uniqueness | Khi entity bị xóa/ngưng | Hành vi guard |
+| Uniqueness policy | When entity is deleted/deactivated | Guard behavior |
 | --- | --- | --- |
-| Unique chỉ với ACTIVE, được tái sử dụng ngay | Deactivate/delete entity và release key **nguyên tử** | Xóa guard hoặc chuyển trạng thái theo cơ chế tái claim an toàn |
-| Unique với ACTIVE, giữ 30 ngày chống giả mạo | Không cho owner mới dùng key trong 30 ngày | Tombstone/RESERVED, dọn sau retention |
-| Unique vĩnh viễn (một mã pháp lý) | Không được dùng lại key dù entity bị hủy | Giữ guard/tombstone lâu dài theo policy |
-| Unique trong một kỳ tài chính | Key có cả kỳ/năm/series | Guard thuộc scope kỳ; kỳ khác có thể dùng cùng số |
-| Unique gắn với bản ghi hết TTL | Cần biết có cho tái sử dụng sau expiry không | Không để guard/owner lệch vòng đời |
+| Unique among ACTIVE, immediately reusable | Deactivate/delete entity and release key **atomically** | Remove guard or transition state with safe reclaim |
+| Unique among ACTIVE, held 30 days against impersonation | Block new owners for 30 days | Tombstone/RESERVED, purge after retention |
+| Permanently unique (e.g., legal ID) | Key must never be reused even if voided | Keep guard/tombstone long-term per policy |
+| Unique per fiscal period | Key includes period/year/series | Guard scoped to period; other periods can reuse number |
+| Unique tied to TTL-expiring record | Decide whether post-expiry reuse is allowed | Prevent guard/owner lifecycle skew |
 
-### 8.1. Xóa guard trước hay xóa entity trước đều có vấn đề nếu không nguyên tử
+### 8.1. Deleting Guard First or Entity First Is Broken Without Atomicity
 
-**Xóa guard trước:** Customer vẫn ACTIVE với email cũ trong một khoảng thời gian; request khác có thể claim email và tạo Customer thứ hai.
+**Delete guard first:** Customer remains ACTIVE with the old email briefly; another request can claim that email and create a second Customer.
 
-**Xóa entity trước:** Email vẫn bị giữ bởi guard mồ côi nếu process chết sau khi xóa entity.
+**Delete entity first:** the email remains locked by an orphan guard if the process crashes right after deleting the entity.
 
-Với yêu cầu nhất quán mạnh trên hai document, đặt `delete/soft-delete Customer` và `remove/replace guard` trong **cùng transaction**. Khi xóa guard, phải đọc và xác nhận `owner_id` khớp; không cho một delete command đến muộn xóa guard đã được **owner mới claim lại**.
+When strong consistency across both documents is required, put `delete/soft-delete Customer` and `remove/replace guard` inside **one transaction**. Before removing a guard, read and verify `owner_id` matches; never let a delayed delete command delete a guard already **reclaimed by a new owner**.
 
-### 8.2. Tombstone phải có ngữ nghĩa rõ
+### 8.2. Tombstones Must Have Explicit Semantics
 
-Một guard giữ chỗ sau khi ngưng hoạt động:
+A guard holding a reservation after deactivation:
 
 ```json
 {
@@ -715,44 +715,44 @@ Một guard giữ chỗ sau khi ngưng hoạt động:
 }
 ```
 
-`released_at_ms` và `reuse_after_ms` ở đây là **thời điểm nghiệp vụ**, không phải metadata TTL của Couchbase. Worker có thể quét và giải phóng các guard đủ điều kiện sau deadline, dùng CAS/transaction để bảo đảm không xóa một guard đã được claim lại giữa lúc đọc và ghi.
+`released_at_ms` and `reuse_after_ms` are **business timestamps**, not Couchbase TTL metadata. A worker can scan and release eligible guards past the deadline using CAS/transactions so it never deletes a guard reclaimed between read and write.
 
-**TTL không tự thực hiện lệnh nghiệp vụ “release unique key”.** TTL xóa document theo chính sách expiry. Nếu yêu cầu audit, quyền tái sử dụng, đối soát ID cũ hoặc chống ABA, cần giữ tombstone/receipt đủ lâu và có quy trình dọn an toàn, thay vì coi expiry là một transaction callback.
+**TTL does not execute a business "release unique key" command.** TTL removes documents per expiration rules. If auditability, reuse windows, old-ID reconciliation, or ABA protection matter, keep tombstones/receipts long enough with a safe cleanup workflow rather than treating expiry as a transaction callback.
 
-### 8.3. Nguy cơ ABA khi giải phóng rồi claim lại
-
-```text
-T0: Guard E thuộc Customer A.
-T1: A đổi email, guard E được release.
-T2: Customer B claim guard E.
-T3: Retry delete/rename cũ của A cố xóa guard E.
-T4: Nếu xóa theo key mà không kiểm tra owner → B mất bảo vệ!
-```
-
-Phòng tránh:
-
-- **Luôn xác minh owner và generation/claim ID** của guard trước khi release.
-- Dùng CAS/transaction cho đọc–kiểm tra–ghi/xóa; không chỉ `collection.remove(guardKey)` mù quáng.
-- Một command retry phải mang **commandId** và có receipt hoặc precondition để không trở thành lệnh mới.
-- Nếu business không muốn reuse, giữ tombstone/guard và không cho insert key mới.
-- Nếu policy cho reuse, chứng minh rằng cleanup worker không thể xóa guard thế hệ mới sau khi job cũ bị delay.
-
-### 8.4. TTL của entity và guard phải được thiết kế cùng nhau
-
-Một sai lầm phổ biến là đặt **guard TTL ngắn hơn tuổi thọ entity**. Guard hết hạn trong khi Customer vẫn ACTIVE; user khác đăng ký cùng email, hai Customer cùng ACTIVE.
-
-Điều kiện an toàn tối thiểu:
+### 8.3. ABA Risk When Releasing and Reclaiming
 
 ```text
-Trong mọi thời điểm Customer ACTIVE với unique email E:
-    Guard(E) phải tồn tại và owner_id phải trỏ đến Customer đó.
+T0: Guard E belongs to Customer A.
+T1: A changes email; guard E is released.
+T2: Customer B claims guard E.
+T3: A stale delete/rename retry for A tries to delete guard E.
+T4: Deleting by key without checking owner → B loses protection!
 ```
 
-Nếu Customer có TTL vì mục đích dữ liệu tạm thời, phải thiết kế quy trình gỡ/giải phóng guard phù hợp, kể cả khi job cleanup bị chậm hoặc bị retry. Không để hai document có TTL độc lập rồi giả định chúng sẽ hết hạn đúng một thời điểm. Với dữ liệu quan trọng, cân nhắc không dùng TTL tự động cho guard ACTIVE; dùng command chuyển trạng thái có transaction và chỉ dọn guard sau khi hoàn tất.
+Prevention:
 
-## 9. “Kiểm tra trước bằng SQL++” vì sao không đủ?
+- **Always verify owner and generation/claim ID** on the guard before releasing it.
+- Use CAS/transactions for read–check–write/delete; never call `collection.remove(guardKey)` blindly.
+- Retried commands should carry **`commandId`** with receipts or preconditions so stale retries never act like fresh commands.
+- If business rules forbid reuse, retain tombstones/guards and block fresh inserts.
+- If reuse is allowed, prove delayed cleanup workers cannot delete a newer owner's guard.
 
-Giả sử dùng hai document Customer có key UUID khác nhau:
+### 8.4. Entity and Guard TTLs Must Be Designed Together
+
+A common mistake is setting **guard TTL shorter than entity lifetime**. The guard expires while Customer stays ACTIVE; a second user registers the same email, leaving two ACTIVE customers.
+
+Minimum safety condition:
+
+```text
+At all times while Customer is ACTIVE with unique email E:
+    Guard(E) must exist and owner_id must point to that Customer.
+```
+
+If temporary entities use TTL, design a matching guard cleanup/release workflow that remains safe even if cleanup jobs lag or retry. Never give two documents independent TTLs and assume they expire at the exact same instant. For critical records, avoid automatic TTL on ACTIVE guards; use transactional state transitions and clean up guards only afterward.
+
+## 9. Why "Check with SQL++ First" Is Not Enough
+
+Suppose two Customer documents use different UUID keys:
 
 ```mermaid
 sequenceDiagram
@@ -766,14 +766,14 @@ sequenceDiagram
     B->>KV: INSERT customer::UUID-B (email=E)
     KV-->>A: Success
     KV-->>B: Success
-    Note over A,B: Hai ID khác nhau, cả hai đều thành công!
+    Note over A,B: Two different IDs, both succeed!
 ```
 
-Ngay cả nếu cả hai câu SELECT đều có **index mới nhất**, race **check-then-act** vẫn tồn tại. SQL++ scan consistency `REQUEST_PLUS` giúp truy vấn index bắt kịp các mutation được xác nhận đến thời điểm query bắt đầu; nó **không biến** câu SELECT và một KV insert sau đó thành một phép so sánh–ghi nguyên tử.
+Even if both `SELECT` statements see the **freshest index**, the **check-then-act** race still remains. SQL++ `REQUEST_PLUS` scan consistency ensures the index catches up to mutations committed up to query start; it **does not combine** a `SELECT` and a subsequent KV insert into an atomic compare-and-write.
 
-### 9.1. Query phục vụ tìm kiếm, guard phục vụ enforcement
+### 9.1. Queries Serve Search; Guards Serve Enforcement
 
-Ví dụ query để hiển thị một customer theo email:
+Example query to display a customer by email:
 
 ```sql
 SELECT META(c).id AS documentId,
@@ -783,7 +783,7 @@ WHERE c.tenant_id = $tenantId
   AND c.email = $canonicalEmail;
 ```
 
-Index hỗ trợ truy vấn đó:
+Supporting index:
 
 ```sql
 CREATE INDEX ix_customers_tenant_email
@@ -792,11 +792,11 @@ ON `shop`.`sales`.`customers`(
 );
 ```
 
-Index giúp query nhanh hơn và hữu ích để **phát hiện dữ liệu legacy trùng**; nó không thay việc **insert-if-absent vào guard key**. Nếu `Customer.email` có thể là `MISSING`/`NULL`, phải xác định liệu có lọc riêng hay không; không để một giá trị thiếu được mặc định là email hợp lệ và tạo một guard chung cho tất cả.
+Indexes speed up queries and help **detect legacy duplicates**; they do not replace **insert-if-absent on guard keys**. If `Customer.email` can be `MISSING`/`NULL`, decide explicitly whether to filter it out—never treat missing values as a shared valid email claiming one common guard for everyone.
 
-### 9.2. Key lookup thường không cần secondary index
+### 9.2. Key Lookups Usually Do Not Need a Secondary Index
 
-Khi biết email đã chuẩn hóa:
+When the normalized email is known:
 
 ```java
 String guardId = BusinessKeys.emailGuardKey(
@@ -806,11 +806,11 @@ JsonObject guard = uniqueGuards.get(guardId).contentAsObject();
 String ownerId = guard.getString("owner_id");
 ```
 
-Truy cập guard bằng **KV key** không cần tạo index trên `canonical_email` để tìm đúng một guard. Một query index vẫn có ích cho dashboard/quét các guard theo trạng thái hoặc tenant nhưng **không nên dùng SQL++ SELECT để claim uniqueness**.
+Accessing a guard by **KV key** needs no index on `canonical_email` to look up one guard. Secondary indexes remain helpful for operational dashboards or scanning guards by state/tenant, yet **never use SQL++ SELECT to claim uniqueness**.
 
-### 9.3. Truy vấn “phát hiện trùng” dùng trong migration, không phải khóa nghiệp vụ
+### 9.3. "Duplicate Detection" Queries Are for Migrations, Not Business Locks
 
-Một câu SQL++ để điều tra dữ liệu cũ:
+A SQL++ query to audit legacy data:
 
 ```sql
 SELECT c.tenant_id,
@@ -824,13 +824,13 @@ GROUP BY c.tenant_id, c.email
 HAVING COUNT(1) > 1;
 ```
 
-Điều kiện trên nhóm theo **giá trị email đang lưu**. Nếu business so email không phân biệt case, báo cáo phải nhóm theo **canonical value đã áp dụng policy**; dùng `LOWER(email)` tùy tiện có thể không tương đương policy của Java, đặc biệt với Unicode. Một migration an toàn nên có field `canonical_email` được tạo bởi cùng canonicalizer, sau đó dùng query để kiểm tra.
+This groups by the **stored raw email**. If business logic treats email case-insensitively, reports must group by the **policy-canonicalized value**; ad hoc `LOWER(email)` may diverge from Java canonicalization, especially with Unicode. A safe migration populates `canonical_email` using the exact canonicalizer first and audits against that field.
 
-Tính nhất quán của index cũng quan trọng khi chạy kiểm kê dữ liệu. Không dùng một kết quả “không có trùng” từ index chưa bắt kịp toàn bộ mutation làm bằng chứng rằng có thể bật uniqueness mới mà không có race.
+Index consistency also matters during audits. Never treat a "zero duplicates" query result from a lagging index as proof that enforcing new uniqueness rules has no races.
 
-## 10. Ranh giới ứng dụng: Service, guard coordinator và Repository
+## 10. Application Boundaries: Service, Guard Coordinator, and Repository
 
-Một thiết kế rõ trách nhiệm:
+A clean separation of responsibilities:
 
 ```mermaid
 flowchart LR
@@ -851,16 +851,16 @@ flowchart LR
     ADAPTER --> GUARD
 ```
 
-| Thành phần | Trách nhiệm | Tránh |
+| Component | Responsibility | Avoid |
 | --- | --- | --- |
-| Controller | DTO, `@Valid`, status 201/409/202, request ID | Tự ghép document key và gọi `Cluster` |
-| Application Service | Tenant/actor authorization, canonicalization, idempotency policy, workflow đổi/xóa | Bỏ qua key conflict rồi tạo UUID mới |
-| Domain aggregate | Quy tắc ACTIVE/DELETED, email đổi được không, invariants | Biết `QueryCriteria` hoặc JSON path |
-| `CustomerRegistrationPort` | Hợp đồng `claimEmailAndCreate`, `changeEmail`, `releaseEmail` | Trả `JsonObject` raw cho HTTP |
-| Couchbase adapter | Key builder, KV `insert`, transaction, CAS, guard mapping | Tự quyết định actor nào được sửa account |
-| Read repository/query adapter | Tìm kiếm khách hàng, phân trang, SQL++/index | Cưỡng chế uniqueness bằng query trước save |
+| Controller | DTOs, `@Valid`, 201/409/202 statuses, request ID | Building document keys or calling `Cluster` |
+| Application Service | Tenant/actor authorization, canonicalization, idempotency policy, rename/delete workflows | Ignoring key conflicts by generating a new UUID |
+| Domain aggregate | ACTIVE/DELETED rules, whether email can change, invariants | Knowing `QueryCriteria` or JSON paths |
+| `CustomerRegistrationPort` | Contracts `claimEmailAndCreate`, `changeEmail`, `releaseEmail` | Returning raw `JsonObject` to HTTP |
+| Couchbase adapter | Key builder, KV `insert`, transactions, CAS, guard mapping | Deciding which actor may edit an account |
+| Read repository / query adapter | Customer search, pagination, SQL++/indexes | Enforcing uniqueness by querying before save |
 
-Một kiểu command application:
+An application command type:
 
 ```java
 package com.example.shop.customers.application;
@@ -873,9 +873,9 @@ public record RegisterCustomerCommand(
 ) {}
 ```
 
-`trustedTenantId` và `actorId` trong command phải xuất phát từ **principal/identity đã xác thực**; không tự tin những field được gửi trong JSON body. Service chuẩn hóa `rawEmail` theo policy rồi truyền `canonicalEmail`, `customerId` và `commandId` ổn định xuống adapter.
+`trustedTenantId` and `actorId` in the command must come from an **authenticated principal/identity**; never trust fields supplied in the JSON body. The Service canonicalizes `rawEmail` per policy and passes `canonicalEmail`, stable `customerId`, and `commandId` to the adapter.
 
-### 10.1. Port có ngữ nghĩa nghiệp vụ, không mô tả thao tác SQL
+### 10.1. Ports Express Business Semantics, Not SQL Operations
 
 ```java
 public interface CustomerRegistrationPort {
@@ -890,43 +890,43 @@ public interface CustomerRegistrationPort {
 }
 ```
 
-`RegistrationResult`, `AuthorizedRegistration` và `AuthorizedEmailChange` là **kiểu application do dự án định nghĩa**. `AuthorizedEmailChange` cần mang precondition (customer hiện có, email kỳ vọng/version, command ID). Adapter thực thi guard/transaction còn Service bảo vệ workflow và ranh giới quyền.
+`RegistrationResult`, `AuthorizedRegistration`, and `AuthorizedEmailChange` are **project-defined application types**. `AuthorizedEmailChange` carries preconditions (existing customer, expected email/version, command ID). The adapter executes guards and transactions while the Service protects workflows and authorization boundaries.
 
-Nếu ứng dụng nhỏ, có thể gọi `CouchbaseTemplate`/repository trực tiếp trong Service, nhưng vẫn phải có **một đường ghi chính thức** cho ràng buộc email. Không cho user profile service, admin API và data import mỗi nơi ghi `CustomerDocument.email` theo cách riêng.
+In small apps, calling `CouchbaseTemplate`/repositories directly from the Service is fine, provided there is still **one official write path** for the email constraint. Never let a profile service, admin API, and data importer each write `CustomerDocument.email` independently.
 
-### 10.2. Khi chỉ có một aggregate/document
+### 10.2. When Only One Aggregate/Document Exists
 
-Nếu natural key là document ID, Spring Data repository và `CouchbaseTemplate.insertById` đã đủ cho create-only. Dùng transaction chỉ vì “unique” trong **một document** thường tăng chi phí không cần thiết.
+If the natural key is the document ID, Spring Data repositories and `CouchbaseTemplate.insertById` suffice for create-only operations. Using a transaction solely for "uniqueness" within **a single document** adds unnecessary overhead.
 
-Ngược lại, khi Customer và guard là **hai document**, chỉ đặt `@Transactional` trên method mà không kiểm tra transaction manager và các thao tác có tham gia thực sự là rủi ro. Phải khóa phiên bản Spring Data, cấu hình đúng `CouchbaseTransactionManager`/operator nếu dùng Spring transaction và **thử rollback giữa hai mutation**.
+Conversely, when Customer and guard are **two documents**, putting `@Transactional` on a method without verifying the transaction manager and participating operations is risky. Pin your Spring Data version, configure `CouchbaseTransactionManager`/operators properly if using Spring transactions, and **test rollbacks mid-flight between both mutations**.
 
-### 10.3. Có nhiều service/cluster khác nhau thì sao?
+### 10.3. What About Multiple Services or Clusters?
 
-Một guard collection trong cùng cluster có thể đóng vai trò **nguồn sở hữu uniqueness** cho nhiều loại entity của ứng dụng, miễn mọi writer đều **đi qua cùng owner/transaction boundary**. Nhưng nếu tenant A và B ở hai cluster độc lập, một `unique_guards` trên từng cluster **không thể tự đảm bảo uniqueness toàn cầu**.
+One guard collection in a cluster can serve as the **uniqueness authority** across multiple entity types, provided all writers **pass through the same owner/transaction boundary**. However, if tenant A resides on cluster X and tenant B on cluster Y, separate `unique_guards` collections per cluster **cannot enforce global uniqueness**.
 
-Khi yêu cầu “username duy nhất trên mọi cluster”, cần một **authority chung**: một service registry với keyspace/transaction nhất quán được chọn, hoặc một hệ thống lưu trữ khác có khả năng cưỡng chế global uniqueness phù hợp. Không đồng nhất tên collection giữa cluster với một ràng buộc duy nhất phân tán.
+When a "globally unique username across all clusters" rule exists, you need a **single shared authority**: a registry service with a consistent keyspace/transaction boundary, or another store suited for global uniqueness. Never equate identical collection names across clusters with a distributed unique constraint.
 
-Tương tự, nếu service Customer sở hữu email nhưng service Billing cũng tự ghi guard email trong database riêng, ràng buộc đã bị tách làm hai. Hãy đặt **write ownership** của uniqueness ở một nơi và cung cấp command/API có policy rõ ràng.
+Similarly, if the Customer service owns emails while Billing also writes email guards in its own database, enforcement is split. Place **write ownership** for uniqueness in one place and expose clear command APIs.
 
-## 11. Lũy đẳng và lỗi commit chưa rõ
+## 11. Idempotency and Ambiguous Commit Errors
 
-Ngay cả khi chỉ một request có thể giữ một unique guard, ứng dụng vẫn phải xử lý **retry của cùng lệnh** khác với **một người mới tranh chấp giá trị**.
+Even when only one request can win a unique guard, the application must distinguish **a retry of the same command** from **a new claimant racing for the value**.
 
-### 11.1. Ba tình huống cùng guard key
+### 11.1. Scenarios Sharing the Same Guard Key
 
-| Trường hợp | Guard đang thuộc | Incoming command | Hành vi |
+| Case | Current guard owner | Incoming command | Behavior |
 | --- | --- | --- | --- |
-| Đăng ký mới, chưa có guard | Không ai | A claim email E | Thử insert-only/transaction |
-| Retry cùng command A sau timeout | Customer A / command A | A claim lại E | Tra receipt/guard/entity, replay kết quả đã xác nhận |
-| Customer B chọn email E | Customer A | B claim E | Trả `DuplicateEmail`/409, không ghi Customer B |
-| Customer A đổi email nhưng guard E đã được B claim | Customer B | Retry đổi/xóa cũ của A | **Không** được xóa/ghi đè guard của B |
-| Guard E tồn tại nhưng owner thiếu | Orphan do bug/legacy | Claim mới | Không tự chiếm bằng upsert; chuyển sang recovery có kiểm soát |
+| New registration, no guard yet | Nobody | A claims email E | Attempt insert-only / transaction |
+| Retry of same command A after timeout | Customer A / command A | A claims E again | Check receipt/guard/entity, replay confirmed result |
+| Customer B chooses email E | Customer A | B claims E | Return `DuplicateEmail`/409; do not create Customer B |
+| Customer A changed email and B claimed E | Customer B | Stale rename/delete retry from A | **Never** delete or overwrite B's guard |
+| Guard E exists without an owner | Orphan from bug/legacy | New claim | Never overwrite with upsert; route to controlled recovery |
 
-**Duplicate key không có nghĩa cùng request.** Chỉ sau khi kiểm tra tenant, canonical value, owner, command ID, payload fingerprint và authorization mới quyết định replay hay conflict. Trong hệ thống có xử lý payment hoặc outbox, một guard đã tồn tại chưa chứng minh toàn bộ workflow đã hoàn tất.
+**Duplicate key does not automatically mean "same request."** Only after checking tenant, canonical value, owner, command ID, payload fingerprint, and authorization can you decide between replay and conflict. In workflows involving payments or outbox events, an existing guard alone does not prove the entire workflow finished.
 
-### 11.2. Dùng command receipt khi cần replay đúng kết quả
+### 11.2. Use Command Receipts When Exact Replay Is Required
 
-Một receipt theo `(tenant, actor, operation, idempotencyKey)` có thể lưu:
+A receipt keyed by `(tenant, actor, operation, idempotencyKey)` can store:
 
 ```json
 {
@@ -944,126 +944,126 @@ Một receipt theo `(tenant, actor, operation, idempotencyKey)` có thể lưu:
 }
 ```
 
-Đối với workflow đòi **Customer + Guard + Receipt + Outbox** cùng tồn tại hoặc cùng không tồn tại, có thể đặt cả bốn trong một Couchbase transaction khi phù hợp server/configuration. Không để một status `SUCCEEDED` được lưu trước khi tạo entity thực sự commit.
+When a workflow requires **Customer + Guard + Receipt + Outbox** to exist together or not at all, enlist all four in one Couchbase transaction where server/config supports it. Never persist `SUCCEEDED` before the entity creation actually commits.
 
-Với đăng ký tài khoản cần gửi email xác minh, ghi `VerificationRequested` vào **outbox** trong transaction; gửi email thực sau commit. Outbox worker có thể publish lặp; consumer/provider cần event ID/deduplication, không gửi email từ callback transaction có thể bị retry.
+When account signup must send a verification email, write `VerificationRequested` to the **outbox** inside the transaction and dispatch the email after commit. Outbox workers may deliver at least once; consumers/providers need event IDs/deduplication rather than sending emails inside retryable transaction callbacks.
 
-### 11.3. Commit ambiguity
+### 11.3. Commit Ambiguity
 
 ```text
-T0: Transaction bắt đầu claim guard + tạo Customer.
-T1: Server có thể đã hoàn tất commit.
-T2: Kết nối lỗi trước khi caller biết kết quả cuối.
-T3: Caller thấy timeout/TransactionCommitAmbiguousException.
+T0: Transaction begins claiming guard + creating Customer.
+T1: Server may have completed the commit.
+T2: Connection drops before caller learns the final outcome.
+T3: Caller sees timeout / TransactionCommitAmbiguousException.
 ```
 
-Không suy ra “giao dịch đã rollback”, cũng không sinh customerId mới rồi gọi lại toàn bộ workflow. Dùng **cùng guard key, stableCustomerId, commandId**, đọc lại state được commit bằng con đường phù hợp, kiểm tra owner/fingerprint và trả `PENDING/UNKNOWN` nếu chưa có bằng chứng.
+Do not assume "the transaction rolled back," and do not generate a fresh `customerId` and rerun the whole workflow. Use **the exact same guard key, `stableCustomerId`, and `commandId`**, read committed state through an appropriate lookup path, verify owner/fingerprint, and return `PENDING/UNKNOWN` if proof is still unavailable.
 
-Một lần KV `get` không thấy Customer trong khi transaction đang ở trạng thái ambiguous **không phải bằng chứng tuyệt đối** rằng commit sẽ không diễn ra. Cần bounded reconciliation, theo dõi tình trạng giao dịch/cleanup và không xóa guard có thể còn thuộc một attempt chưa kết thúc.
+A single KV `get` missing Customer while a transaction is ambiguous **is not absolute proof** that commit won't finalize. Run bounded reconciliation, monitor transaction/cleanup health, and never delete a guard that may belong to an in-flight attempt.
 
-### 11.4. Claim ngoài transaction cần lease/fencing và quy trình phục hồi
+### 11.4. Non-Transactional Claims Require Leases/Fencing and Recovery
 
-Đôi khi hệ thống cũ không dùng được multi-document transaction. Một lựa chọn có đánh đổi:
+Sometimes legacy setups cannot use multi-document transactions. A trade-off alternative:
 
 ```text
 INSERT guard(E, state=PENDING, owner=A, lease=fencing-42)
 INSERT Customer A
-CAS UPDATE guard(E, state=ACTIVE) nếu owner/fencing còn đúng
+CAS UPDATE guard(E, state=ACTIVE) if owner/fencing still match
 ```
 
-Với cách này, vẫn có cửa sổ lỗi **guard mồ côi** hoặc Customer không nhất quán. Cần:
+This leaves a window for **orphan guards** or inconsistent Customers. You need:
 
-- Lease có thời hạn, **fencing token/generation** để worker cũ không ghi sau worker mới.
-- Recovery worker đọc guard + Customer/receipt và đối soát trước khi giải phóng.
-- Từ chối claim mới khi guard PENDING chưa được xử lý an toàn.
-- Idempotency của từng bước và giới hạn retry.
-- Test process crash ở mỗi bước, test đồng thời nhiều worker.
+- Bounded leases plus **fencing tokens/generations** so stalled old workers cannot write past newer ones.
+- A recovery worker that inspects guard + Customer/receipt and reconciles before releasing.
+- Rejection of new claims while a `PENDING` guard awaits safe resolution.
+- Step-level idempotency and retry limits.
+- Crash testing at every step and multi-worker concurrency tests.
 
-**Không xem lease + TTL là tương đương ACID.** Nếu ràng buộc duy nhất bắt buộc phải đúng ngay mọi lúc, ưu tiên thiết kế một-document-key hoặc transaction thật thay vì tự tạo distributed lock thiếu fencing.
+**Never treat lease + TTL as equivalent to ACID.** If uniqueness must hold strictly at all times, prefer single-document keys or real transactions instead of rolling your own lock without fencing.
 
-## 12. Dữ liệu lịch sử và migration từ “query trước khi save” sang unique guard
+## 12. Historical Data and Migrating from "Query-Before-Save" to Unique Guards
 
-Một hệ thống đã có hàng triệu Customer được tạo bằng UUID, trong đó không có guard. Nếu chỉ triển khai code mới `ctx.insert(guard,newEmail)`, tưởng là an toàn nhưng dữ liệu cũ có thể đã chứa email đó **mà không có guard**. Người mới vẫn claim được email của Customer cũ.
+Suppose a system already has millions of UUID-keyed Customers without guards. Simply deploying new `ctx.insert(guard, newEmail)` code looks safe, yet legacy data already holds that email **with no guard**. New signups can still claim an existing customer's email.
 
-Đây là lỗi **migration cửa sổ trống**, không phải lỗi transaction.
+This is a **migration gap bug**, not a transaction bug.
 
-### 12.1. Quy trình chuyển đổi an toàn
+### 12.1. Safe Migration Sequence
 
-| Giai đoạn | Công việc | Tiêu chí dừng/tiếp tục |
+| Phase | Work | Go / No-go criteria |
 | --- | --- | --- |
-| **0. Xác định policy** | Scope, canonicalization version, ACTIVE/DELETED, quyền tái sử dụng | Product và security owner xác nhận |
-| **1. Kiểm kê** | Quét dữ liệu cũ, tính canonical value, thống kê trùng và field thiếu | Có danh sách xung đột để xử lý |
-| **2. Đóng cửa sổ race** | Tạm **ngăn create/rename** liên quan uniqueness hoặc dùng giao thức bridge được chứng minh an toàn | Không writer cũ nào còn ghi “bỏ qua guard” |
-| **3. Resolve duplicate** | Chọn chủ sở hữu hợp lệ, merge/đổi giá trị/đưa vào quarantine theo policy | Mỗi canonical key có tối đa một owner |
-| **4. Backfill guard** | Tạo guard insert-only cho từng entity đang giữ quyền, theo key canonical | Không có mismatch owner và không bỏ sót |
-| **5. Verify** | Đối soát chiều Customer → Guard và Guard → Customer | Tập dữ liệu phù hợp invariant |
-| **6. Enable new write path** | Bật transaction create/rename/delete theo guard, mở lại chức năng | Không writer legacy nào bypass |
-| **7. Cleanup** | Giữ metrics, sửa index, xóa code check-then-save cũ | Regression tests/concurrency PASS |
+| **0. Define policy** | Scope, canonicalization version, ACTIVE/DELETED rules, reuse rules | Signed off by product and security owners |
+| **1. Audit** | Scan legacy data, compute canonical values, report duplicates and missing fields | Complete conflict list ready for remediation |
+| **2. Close race window** | Temporarily **pause creates/renames** touching uniqueness, or use a proven bridge gate | Zero legacy writers bypassing guards |
+| **3. Resolve duplicates** | Pick rightful owners, merge/rename/quarantine per policy | At most one owner per canonical key |
+| **4. Backfill guards** | Insert-only guards for each entitled entity by canonical key | Zero owner mismatches or omissions |
+| **5. Verify** | Reconcile both Customer → Guard and Guard → Customer | Dataset satisfies invariant |
+| **6. Enable new write path** | Enable guard-based transactional creates/renames/deletes and reopen traffic | Zero legacy bypasses |
+| **7. Cleanup** | Keep metrics, update indexes, delete old check-then-save code | Regression and concurrency tests pass |
 
-**Cực kỳ quan trọng:** nếu không thể tạm ngưng writer, cần một giao thức chuyển tiếp **chặn claim email chưa được backfill** (ví dụ một authority/gate theo canonical key) và đảm bảo **mọi** writer mới/cũ cùng tuân thủ. Chỉ bật dual-write ở một số instance trong lúc instance cũ vẫn chạy `findByEmail + save(UUID)` **không tạo bảo đảm uniqueness**.
+**Crucial:** if writers cannot pause, you need a transition protocol that **blocks claiming un-backfilled emails** (e.g., a canonical-key gate/authority) obeyed by **all** old and new writers. Turning on dual-writes on some instances while older instances still run `findByEmail + save(UUID)` **provides zero uniqueness guarantee**.
 
-Trong thời gian backfill, phải xử lý chính sách **`MISSING` vs `NULL`**. Nếu email là optional, một Customer thiếu email không nên chiếm cùng một guard key “null” với tất cả Customer khác. Nếu email bắt buộc, document thiếu giá trị phải được đưa vào remediation trước khi tuyên bố migration thành công.
+During backfill, define **`MISSING` vs. `NULL`** policy explicitly. If email is optional, customers lacking an email must not all fight over a shared `"null"` guard key. If email is required, remediate missing values before declaring migration complete.
 
-### 12.2. Đọc, đối soát và lỗi backfill
+### 12.2. Reading, Reconciling, and Backfill Errors
 
-Với mỗi Customer đang ACTIVE:
+For each ACTIVE Customer:
 
 ```text
 canonical = normalize(customer.email, policyVersion=1)
 guardKey = emailGuardKey(customer.tenantId, canonical)
 
 INSERT guard(guardKey -> customerId)
-    - Nếu success: ghi nhận đã backfill
-    - Nếu duplicate cùng owner/canonical: idempotent, bỏ qua
-    - Nếu duplicate owner khác: conflict cần giải quyết dữ liệu
-    - Nếu timeout: lookup + reconcile, không mặc định fail
+    - If succeeds: record backfilled
+    - If duplicate with same owner/canonical: idempotent, skip
+    - If duplicate with different owner: data conflict requiring resolution
+    - If timeout: lookup + reconcile; never blindly mark failed
 ```
 
-Nếu vẫn có mutation được phép trong thời gian backfill, cần dùng CAS/transaction phù hợp để không tạo guard cho email **đã bị đổi** giữa lúc đọc Customer và lúc insert. Một snapshot export cũ không phải trạng thái hiện tại; phải so version/timestamp hoặc dùng một giai đoạn write freeze rõ ràng.
+If mutations continue during backfill, use CAS/transactions so you never create a guard for an email **that changed** between reading Customer and inserting the guard. A stale export snapshot is not live state; compare versions/timestamps or use a clean write freeze.
 
-**Không xóa guard khi thấy Customer “không tồn tại” qua SQL++ index chưa bắt kịp**. Cần lookup theo key nguồn phù hợp, xem trạng thái transaction và áp dụng chính sách recovery/retention.
+**Never delete a guard just because a lagging SQL++ index says the Customer "does not exist."** Check the source key directly, inspect transaction state, and follow recovery/retention policies.
 
-### 12.3. Đổi canonicalization policy là một migration dữ liệu
+### 12.3. Changing Canonicalization Policy Is a Data Migration
 
-Giả sử `v1` phân biệt hoa–thường, còn `v2` không phân biệt:
+Suppose `v1` was case-sensitive while `v2` is case-insensitive:
 
 ```text
-v1: "User-42" khác "user-42"
-v2: cả hai đều thành "USER-42"
+v1: "User-42" != "user-42"
+v2: both normalize to "USER-42"
 ```
 
-Hai record đang hợp lệ ở v1 có thể **trở thành trùng ở v2**. Không chỉ đổi `canonicalSku()` hoặc tiền tố key sang `sku-v2`, rồi cho v2 tạo guard riêng song song với v1. Những writer cũ có thể tiếp tục claim key v1 trong khi writer mới claim key v2 cùng một giá trị ngữ nghĩa.
+Two valid `v1` records can **collide under `v2`**. Never just change `canonicalSku()` or bump the prefix to `sku-v2` and let `v2` write guards alongside `v1`. Old writers will keep claiming `v1` keys while new writers claim `v2` keys for the same semantic value.
 
-Cần:
+You need:
 
-1. Phân tích tập **va chạm theo policy mới** trước deploy.
-2. Giải quyết owner của mỗi nhóm va chạm theo policy.
-3. Thiết kế giai đoạn dual-read/dual-claim hoặc write freeze có một authority chung.
-4. Chuyển các document/guard có CAS, command ID và rollback plan.
-5. Khi tất cả writer hiểu v2, bỏ dần v1 và kiểm tra không có guard orphan.
+1. Pre-deployment analysis of **collisions under the new policy**.
+2. Policy-driven owner resolution for every colliding pair.
+3. A dual-read/dual-claim phase or write freeze backed by a shared authority.
+4. CAS-guarded migrations of documents/guards with command IDs and rollback plans.
+5. Removal of `v1` only once all writers speak `v2` and orphan checks pass.
 
-Với hệ thống polyglot (Java, Go, Node.js...), chuẩn hóa ký tự, mã hóa composite key và cách tính hash phải được định nghĩa **theo byte** trong shared contract. `String.length()` của Java đếm UTF-16 code units; nếu ngôn ngữ khác dùng số code points/UTF-8 bytes, hai service có thể sinh **hai guard key khác nhau**. Quy định canonical encoding bằng UTF-8 cùng **length prefix theo byte** hoặc một format canonical phổ quát, rồi tạo cross-language test vectors trước khi phối hợp nhiều writer.
+In polyglot systems (Java, Go, Node.js, etc.), character normalization, composite framing, and hashing must be specified **in UTF-8 bytes** in a shared contract. Java's `String.length()` counts UTF-16 code units; if another language counts code points or UTF-8 bytes, two services will derive **two different guard keys**. Standardize canonical encoding in UTF-8 with **byte-length prefixes** or a universal canonical format, and build cross-language test vectors before running mixed writers.
 
-### 12.4. Restore từ backup cũng phải restore invariant
+### 12.4. Backup Restores Must Also Restore the Invariant
 
-Nếu chỉ restore collection `customers` nhưng không restore `unique_guards`, hệ thống có Customer hợp lệ nhưng email chưa được claim. Nếu chỉ restore guards mà không restore Customer, các key có thể bị giữ chỗ mồ côi.
+Restoring `customers` without `unique_guards` leaves valid Customers with unclaimed emails. Restoring guards without Customers leaves orphan locks.
 
-Một runbook recovery cần:
+A recovery runbook needs:
 
-- Restore entity và guard/receipt cùng một điểm nhất quán, hoặc đóng create/rename cho đến khi đối soát và backfill guard hoàn tất.
-- Rebuild secondary indexes nếu cần nhưng **không dùng index như thay thế guard**.
-- Đối soát cả hai chiều key → owner và owner → key.
-- Chạy integration test duplicate-concurrent trước khi mở lại lưu lượng.
-- Ghi audit và khả năng hoàn tác nếu restore/migration đụng trạng thái nghiệp vụ nhạy cảm.
+- Point-in-time consistent restore of entities and guards/receipts together, or blocking creates/renames until reconciliation and guard backfill finish.
+- Rebuilding secondary indexes if needed, **never using indexes to replace guards**.
+- Bidirectional reconciliation: key → owner and owner → key.
+- Running concurrent-duplicate integration tests before reopening traffic.
+- Audit logging and rollback hooks when restores/migrations touch sensitive business state.
 
-## 13. Reactive API: tính duy nhất vẫn nằm ở key nguyên tử
+## 13. Reactive APIs: Uniqueness Still Lives in Atomic Keys
 
-WebFlux hay Reactor **không thay đổi quy tắc uniqueness**. Điểm quyết định vẫn là một `insert` duy nhất theo canonical key hoặc một transaction claim guard + entity.
+WebFlux and Reactor **do not change uniqueness rules**. Arbitration still happens at a single `insert` on a canonical key or a transaction claiming guard + entity.
 
-### 13.1. Fragment reactive không đủ nếu chỉ dùng `findByEmail`
+### 13.1. A Reactive Fragment Using Only `findByEmail` Is Still Insufficient
 
 ```java
-// KHÔNG ĐỦ: race check-then-act vẫn tồn tại.
+// INSUFFICIENT: check-then-act race still exists.
 return reactiveCustomerRepository
         .findByTenantIdAndEmail(tenant, email)
         .hasElement()
@@ -1072,9 +1072,9 @@ return reactiveCustomerRepository
                 : reactiveCustomerRepository.save(newCustomer));
 ```
 
-Hai subscription độc lập vẫn có thể cùng thấy không tồn tại và tạo hai UUID. Không sửa bằng `synchronized` ở một JVM vì hệ thống có thể chạy nhiều pod.
+Two concurrent subscriptions can both observe empty results and write two UUIDs. Do not fix it with JVM `synchronized`, because multiple pods still race.
 
-### 13.2. Reactive transaction dùng cùng guard key ổn định
+### 13.2. Reactive Transaction Using the Same Stable Guard Key
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -1091,7 +1091,7 @@ public Mono<?> createUniqueCustomerReactive(
         String trustedTenantId,
         String canonicalEmail) {
 
-    // guardId, customerId, tenant, email đã được chốt trước khi subscribe.
+    // guardId, customerId, tenant, and email are locked before subscription.
     return Mono.defer(() ->
         cluster.reactive().transactions().run(ctx ->
             ctx.insert(uniqueGuards, guardId,
@@ -1109,25 +1109,25 @@ public Mono<?> createUniqueCustomerReactive(
 }
 ```
 
-Đây là **khung reactive cho transaction** của SDK, chưa bao gồm payload fingerprint, actor authorization, error mapping hay reconciliation; bổ sung chúng trước khi dùng production. `ReactiveCollection` được lấy từ collection cùng scope, ví dụ `scope.collection("unique_guards").reactive()`. Dữ liệu `JsonObject` được tạo **mới trong callback** để hạn chế trạng thái mutable bị chia sẻ khi SDK retry attempt.
+This is a **reactive SDK transaction skeleton**; it omits payload fingerprinting, actor authorization, error mapping, and reconciliation—add those before production use. Obtain `ReactiveCollection` from the matching scope, e.g., `scope.collection("unique_guards").reactive()`. Construct fresh `JsonObject` instances **inside the callback** to avoid sharing mutable state across SDK retry attempts.
 
-**Không gọi `.block()` trong request path reactive.** Khi transaction có thể retry callback, không phát email hoặc thanh toán bên trong lambda; ghi outbox trong transaction rồi publish sau commit. Với lỗi transaction ambiguous, không `retryWhen` vô điều kiện rồi sinh Customer ID mới; phải tra guard/customer/receipt bằng **ID ổn định**.
+**Never call `.block()` on reactive request paths.** Since transactions can retry callbacks, never send emails or charge payments inside the lambda; write to an outbox in the transaction and publish after commit. On ambiguous transaction errors, never blindly `retryWhen` and mint a new Customer ID; inspect guard/customer/receipt using **stable IDs**.
 
-### 13.3. Kiểm thử hai subscription
+### 13.3. Testing Two Concurrent Subscriptions
 
-Với cùng `guardId` nhưng hai `stableCustomerId` khác nhau:
+Using the same `guardId` and two distinct `stableCustomerId`s:
 
-- Chạy hai luồng create đồng thời, mỗi luồng dùng publisher/command riêng.
-- Kết quả cuối không được có hai Customer ACTIVE sở hữu cùng canonical email.
-- Subscription lại **cùng command** sau timeout phải có receipt/reconciliation, không tạo owner mới.
-- `StepVerifier` kiểm tra success/error/terminal signal nhưng **không thay thế integration test transaction** trên Couchbase thật.
-- Test rằng `JsonObject` và các biến mutable không bị reuse giữa nhiều subscribe theo cách làm thay đổi guard body ngoài ý muốn.
+- Run two create flows concurrently, each with its own publisher/command.
+- Final state must never contain two ACTIVE Customers sharing the same canonical email.
+- Re-subscribing **the same command** after a timeout must hit receipt/reconciliation rather than creating a new owner.
+- `StepVerifier` checks emission/error/termination signals, yet **does not replace real Couchbase transaction integration tests**.
+- Verify that mutable `JsonObject`s or state are never shared across subscriptions in ways that corrupt guard bodies.
 
-## 14. Kiểm thử ràng buộc unique và chiến lược key
+## 14. Testing Uniqueness Constraints and Key Strategies
 
-Một bài test chỉ kiểm tra `repository.findByTenantIdAndEmail` trả một record **không chứng minh uniqueness**. Cần kiểm tra key builder, race giữa nhiều writer, transaction atomicity, release/migration và error recovery.
+A test checking only that `repository.findByTenantIdAndEmail` returns one record **does not prove uniqueness**. Test the key builder, concurrent writer races, transaction atomicity, releases/migrations, and error recovery.
 
-### 14.1. Unit test key normalization và phạm vi
+### 14.1. Unit Tests for Key Normalization and Scope
 
 ```java
 import static org.assertj.core.api.Assertions.*;
@@ -1155,271 +1155,271 @@ void invalidSkuFailsBeforeDatabaseCall() {
 }
 ```
 
-Các method trên được đặt bên trong class JUnit `BusinessKeysTest` với import `BusinessKeys`. Bổ sung test format Unicode, `Locale.ROOT`, hai thành phần composite có delimiter giống nhau và đặc biệt **test vector đa ngôn ngữ** nếu có nhiều writer.
+Place these methods inside a JUnit class `BusinessKeysTest` importing `BusinessKeys`. Add tests for Unicode normalization, `Locale.ROOT`, composite pairs containing identical delimiters, and **cross-language test vectors** when multiple runtimes write keys.
 
-### 14.2. Integration test hai request cùng guard
+### 14.2. Integration Test: Two Requests Racing on the Same Guard
 
-Với Couchbase thật, tạo hai command khác nhau:
+Against real Couchbase, construct two distinct commands:
 
 ```text
 Command A: tenant=it-T, email=e@example.com, customerId=A
 Command B: tenant=it-T, email=e@example.com, customerId=B
 
-Chạy hai request cùng thời điểm (barrier):
+Run both requests simultaneously (barrier):
   A -> transaction INSERT guard E, Customer A
   B -> transaction INSERT guard E, Customer B
 
-Assert sau khi mọi transaction attempt đã được phân giải:
-  Guard(E).owner_id ∈ {A,B}
-  Chỉ Customer tương ứng với owner tồn tại ở trạng thái ACTIVE
-  Customer còn lại không có (nếu transaction abort)
-  Không có hai Customer ACTIVE với cùng canonical email
+Assert after all transaction attempts resolve:
+  Guard(E).owner_id ∈ {A, B}
+  Only the Customer matching the owner exists in ACTIVE state
+  The other Customer does not exist (if transaction aborted)
+  Zero pairs of ACTIVE Customers share the same canonical email
 ```
 
-Test nên dùng **hai connection/client/concurrent tasks thực sự** hoặc hai pod, không chỉ hai lời gọi chạy tuần tự. Một transient conflict có thể khiến một attempt cần retry có giới hạn; assertion quan trọng là **không bao giờ có hai owner thành công** và cuối cùng guard khớp entity, chứ không bắt buộc một trong hai thread luôn là người thắng được chọn trước.
+Tests should use **two real concurrent tasks/connections/clients** or two pods, not sequential calls. Transient conflicts may trigger bounded retries; the crucial assertion is **never having two winning owners** and ensuring guard and entity match afterward, not forcing a predetermined thread to win.
 
-### 14.3. Failure injection để phát hiện transaction giả
+### 14.3. Failure Injection to Catch Fake Transactions
 
-| Điểm lỗi | Cách tạo | Kỳ vọng |
+| Failure point | How to simulate | Expectation |
 | --- | --- | --- |
-| Sau khi claim guard, trước khi tạo Customer | Ném exception trong transaction test | Không có guard mồ côi, không có Customer mới |
-| Guard đã thuộc owner khác | Cố tạo với email trùng | Không tạo Customer thứ hai |
-| Transaction commit ambiguous | Giả lập lỗi mạng ở commit | Reconcile; không tự tạo ID mới |
-| Hai rename tranh chấp cùng Customer | Hai `expectedOldEmail` giống nhau | Một được commit; lệnh cũ còn lại conflict/re-evaluate |
-| Rename đến email đã được claim | Claim key mới bị duplicate | Email cũ và guard cũ **không đổi** |
-| Xóa Customer nhưng cleanup chậm | Giả lập crash sau bước đầu trong thiết kế không transaction | Recovery phát hiện trạng thái lệch |
-| Retry xóa guard sau khi owner mới claim | Stale cleanup command | Không xóa guard của owner mới |
-| Guard có TTL quá ngắn | Tạo Customer ACTIVE rồi đợi guard hết hạn | Test phát hiện nguy cơ tạo trùng; sửa retention |
-| Query index chưa bắt kịp | Ghi KV rồi SQL++ `NOT_BOUNDED` | Không dùng kết quả rỗng để claim uniqueness |
-| Key normalization v1/v2 khác nhau | Chạy hai writer policy khác | Test/bridge chặn duplicate |
-| Cross-tenant | Cùng email hai tenant | Hai guard key khác nếu policy tenant-scoped |
-| Cross-collection/global | Cùng email hai collection | Nếu policy global, cả hai phải dùng cùng authority guard |
+| After claiming guard, before creating Customer | Throw exception inside test transaction | Zero orphan guards, zero new Customers |
+| Guard already owned by another | Attempt create with duplicate email | Second Customer never created |
+| Ambiguous transaction commit | Simulate network failure on commit | Reconcile; never mint a new ID |
+| Two competing renames on same Customer | Same `expectedOldEmail` on both | One commits; stale command conflicts / re-evaluates |
+| Rename to already-claimed email | New key claim hits duplicate | Old email and old guard **remain unchanged** |
+| Customer deleted but cleanup lags | Simulate crash after step 1 in non-transactional design | Recovery detects inconsistent state |
+| Stale delete retries after new owner claims | Delayed stale cleanup command | Never deletes new owner's guard |
+| Guard TTL too short | Create ACTIVE Customer, wait past guard expiry | Test exposes duplicate risk; fix retention |
+| Lagging query index | KV write then `NOT_BOUNDED` SQL++ | Empty result never used to claim uniqueness |
+| Divergent v1/v2 key normalization | Run mixed-policy writers | Tests/bridge block duplicates |
+| Cross-tenant | Same email in two tenants | Two distinct guard keys if tenant-scoped |
+| Cross-collection / global | Same email across two collections | If global policy, both must use one shared guard authority |
 
-**Đọc để khẳng định sau failure:** với guard/Customer hãy đọc bằng KV theo các key ổn định, không dựa riêng vào SQL++ query theo secondary index vừa cập nhật. Sau đó có thể chạy query với consistency phù hợp để kiểm tra dữ liệu bảng báo cáo.
+**Post-failure verification:** read guards and Customers directly via KV using stable keys rather than relying solely on SQL++ secondary indexes. Afterward, run index queries with matching consistency to verify reporting views.
 
-### 14.4. Test xử lý duplicate theo owner/fingerprint
+### 14.4. Testing Duplicate Handling by Owner and Fingerprint
 
-| Guard lookup | Command đang xử lý | Kết quả phù hợp |
+| Guard lookup | Incoming command | Appropriate outcome |
 | --- | --- | --- |
-| Không có guard, không có entity | Command mới | Claim bằng insert/transaction |
-| Guard cùng owner, cùng command ID | Retry đúng lệnh | Replay receipt/success đã xác minh |
-| Guard cùng owner nhưng command ID khác | Yêu cầu thay đổi/hành động mới | Xem state machine/permission, không mặc định thành công |
-| Guard owner khác | Claim mới | Conflict, không sửa owner |
-| Guard cùng hash key nhưng canonical value khác | Va chạm dữ liệu/hash/bug | Không replay; quarantine/alert |
-| Guard tồn tại nhưng Customer không có | Mồ côi/transaction chưa phân giải | Recovery, không upsert đè guard |
-| Customer tồn tại nhưng guard không có | Migration/bug/TTL mismatch | Khóa write path và sửa invariant trước khi cho claim mới |
+| No guard, no entity | New command | Claim via insert/transaction |
+| Guard with same owner, same command ID | Retry of exact command | Replay verified receipt/success |
+| Guard with same owner, different command ID | New edit/action request | Check state machine and permissions; never assume success |
+| Guard with different owner | New claim | Conflict; do not alter owner |
+| Guard with matching hash key, different canonical value | Data/hash collision or bug | Never replay; quarantine and alert |
+| Guard exists without Customer | Orphan or unresolved transaction | Run recovery; never overwrite guard with upsert |
+| Customer exists without guard | Migration/bug/TTL mismatch | Halt write path and repair invariant before new claims |
 
-Với hệ thống nhiều tenant, test cả trường hợp attacker đoán guard ID/Customer ID. Không trả email/owner của người khác trong message “đã có email”, nếu việc tiết lộ tài khoản tồn tại bị chính sách bảo mật hạn chế; API có thể dùng thông điệp chung và audit nội bộ.
+In multi-tenant systems, also test an attacker guessing guard IDs or Customer IDs. Never return another user's email/owner inside a "duplicate email" error if security policy forbids account enumeration; return generic messaging externally and audit internally.
 
-## 15. Vận hành: contention, index, bảo mật và quan sát
+## 15. Operations: Contention, Indexes, Security, and Observability
 
-### 15.1. Một guard “nóng” có phải vấn đề không?
+### 15.1. Is a "Hot" Guard a Problem?
 
-Nếu hàng trăm request cùng cố đăng ký một username phổ biến, tất cả nhắm **cùng guard key**. Điều này là **đúng về mặt enforcement**: chỉ một owner có thể thắng. Nhưng lưu lượng tranh chấp cao có thể gây retry transaction, CAS conflict, latency và áp lực Data Service.
+If hundreds of requests race to register a popular username, all target **the same guard key**. That is **correct for enforcement**: only one owner can win. However, heavy contention can raise transaction retries, CAS conflicts, latency, and Data Service load.
 
-Một số cách giảm chi phí mà **không phá invariant**:
+Ways to reduce overhead **without breaking invariants**:
 
-- Validate/canonicalize sớm, rate-limit theo actor/tenant/IP với chính sách công bằng.
-- Nếu guard đã ACTIVE, trả conflict đã xác minh thay vì tiếp tục thử transaction mới vô hạn.
-- Với workflow có contention, dùng backoff/jitter có trần và circuit breaker hợp lý.
-- Dùng một **single logical owner/queue theo canonical key** cho workload cực nóng, nhưng vẫn để guard insert/CAS làm điểm bảo vệ cuối.
-- Đặt guard keys đủ phân tán theo hash, đo key distribution và throughput theo thực tế; không giả định chỉ có prefix giống nhau là sẽ vào một node duy nhất.
+- Validate and canonicalize early; rate-limit fairly by actor/tenant/IP.
+- If the guard is already ACTIVE, return a verified conflict instead of endlessly launching new transactions.
+- Use bounded backoff/jitter and circuit breakers on contended workflows.
+- Route extreme hot keys through a **single logical owner/queue per canonical key**, while still keeping guard insert/CAS as the final safety net.
+- Ensure guard keys hash across partitions well and measure actual key distribution and throughput; never assume identical prefixes automatically collapse to one node.
 
-**Không** giải quyết contention bằng cách thêm hậu tố random vào guard key:
+**Never** resolve contention by appending a random suffix to guard keys:
 
 ```text
-SAI:
+WRONG:
 uniq::email::<digest>::random-1
 uniq::email::<digest>::random-2
 ```
 
-Hai caller sẽ tạo hai guard khác nhau và uniqueness mất hiệu lực. Muốn phân vùng tải, cần **một authority duy nhất cho mỗi canonical value**; không được nhân bản điểm cưỡng chế cho cùng một giá trị mà thiếu cơ chế đồng bộ mạnh.
+Two callers will create two distinct guards, breaking uniqueness completely. Load partitioning still requires **one single authority per canonical value**; never replicate the enforcement point for one value without strong synchronization.
 
-### 15.2. Thông số đo lường tối thiểu
+### 15.2. Minimum Observability Metrics
 
-| Metric / alert | Ý nghĩa |
+| Metric / alert | Meaning |
 | --- | --- |
-| `unique.claim.success` | Số giá trị unique mới được claim |
-| `unique.claim.conflict` | Giá trị đã có owner khác |
-| `unique.claim.retry_same_command` | Replay hợp lệ sau timeout |
-| `unique.claim.unknown_outcome` | Giao dịch có kết quả chưa xác nhận |
-| `unique.guard.orphan_count` | Guard không trỏ tới owner hợp lệ |
-| `unique.owner.missing_guard` | Entity ACTIVE nhưng không có guard |
-| `unique.rename.transaction_abort` | Đổi khóa bị abort do tranh chấp/lỗi |
-| `unique.cleanup.stale_attempt` | Worker cũ cố xóa guard đã đổi owner |
-| `unique.canonicalization.version` | Writer đang dùng policy/key format nào |
-| `unique.transaction.latency_p95/p99` | Chi phí transaction, contention |
-| `unique.migration.progress` | Tỷ lệ entity đã có guard hợp lệ |
-| `unique.guard.release_backlog` | Tombstone quá hạn chưa xử lý |
+| `unique.claim.success` | Count of newly claimed unique values |
+| `unique.claim.conflict` | Value already held by another owner |
+| `unique.claim.retry_same_command` | Valid replay after timeout |
+| `unique.claim.unknown_outcome` | Transactions ending with unconfirmed outcome |
+| `unique.guard.orphan_count` | Guards pointing to no valid owner |
+| `unique.owner.missing_guard` | ACTIVE entities lacking a guard |
+| `unique.rename.transaction_abort` | Renames aborted by contention or errors |
+| `unique.cleanup.stale_attempt` | Stale worker trying to delete a reassigned guard |
+| `unique.canonicalization.version` | Active policy/key format version per writer |
+| `unique.transaction.latency_p95/p99` | Transaction cost and contention latency |
+| `unique.migration.progress` | Percentage of entities backed by valid guards |
+| `unique.guard.release_backlog` | Overdue tombstones awaiting cleanup |
 
-Không gắn raw email/username vào **metric label** vì dễ tạo cardinality rất lớn và rò thông tin cá nhân. Dùng loại unique, tenant/region được phép, canonicalization version, lỗi đã phân loại và correlation ID ẩn danh.
+Never put raw emails or usernames in **metric labels**, which explodes cardinality and leaks PII. Use uniqueness kind, allowed tenant/region, canonicalization version, categorized error codes, and anonymized correlation IDs.
 
-### 15.3. Runbook khi phát hiện duplicate thật
+### 15.3. Runbook When Real Duplicates Are Discovered
 
-1. **Tạm ngưng đường ghi** có thể làm trùng nhiều hơn nếu invariant đang bị vi phạm.
-2. Xác định canonicalization version, tenant scope và **cùng collection guard** đang được mọi writer dùng hay không.
-3. Đọc entity và guard bằng KV key; nếu cần query SQL++, dùng scan consistency phù hợp và đối chiếu key thực tế.
-4. Phân biệt duplicate do **legacy writer bypass**, migration chưa hoàn tất, policy v1/v2 bất đồng, guard TTL hết sớm, hoặc thao tác release sai owner.
-5. Chọn owner hợp lệ qua policy nghiệp vụ/authorization, không dùng `MIN(id)`/timestamp ngẫu nhiên để tự động tước quyền tài khoản.
-6. Sửa entity + guard bằng transaction/CAS, ghi audit; không xóa dữ liệu đang được người khác tham chiếu mà không có kế hoạch.
-7. Bổ sung regression test tương ứng và chỉ mở lại write path sau khi đối soát toàn tập dữ liệu liên quan.
+1. **Pause the affected write path** if ongoing writes could worsen invariant violations.
+2. Verify canonicalization versions, tenant scopes, and whether **all writers share the same guard collection**.
+3. Inspect entities and guards via KV keys; if querying SQL++, choose proper scan consistency and verify actual document keys.
+4. Diagnose root cause: **legacy writer bypass**, incomplete migration, v1/v2 policy mismatch, premature guard TTL expiry, or buggy owner release.
+5. Select the legitimate owner via business/authorization policy—never strip an account using arbitrary `MIN(id)` or timestamps.
+6. Repair entities + guards atomically via transactions/CAS with audit logs; never delete records referenced elsewhere without a plan.
+7. Add regression tests and reopen the write path only after reconciling the entire affected dataset.
 
-### 15.4. Quyền truy cập, dữ liệu cá nhân và audit
+### 15.4. Access Control, Personal Data, and Auditing
 
-- `canonical_email` trong guard là **dữ liệu cá nhân**; áp dụng RBAC tối thiểu, encryption/retention và quy tắc truy cập tương ứng.
-- Băm email trong document key giúp không lộ trực tiếp địa chỉ qua key, nhưng SHA-256 không bảo vệ khỏi **dictionary attack** khi email/username dễ đoán. Nếu bảo mật key đặc biệt quan trọng, dùng HMAC với key quản trị bí mật và chiến lược xoay key.
-- Không cho caller nhập bất kỳ `tenantId`, `ownerId`, `guardKey` rồi mặc định đó là một lệnh hợp lệ. Server tính key từ identity và canonicalizer được kiểm soát.
-- Với admin migration, dùng quyền riêng, dry-run, audit và phương thức khôi phục. Không mở endpoint “force release any guard” cho người dùng cuối.
-- Không log nguyên nội dung `JsonObject` chứa email/token hoặc thông tin nhạy cảm trong exception handler.
+- `canonical_email` inside a guard is **personal data**; enforce least-privilege RBAC, encryption/retention, and data-access policies.
+- Hashing emails in document keys hides addresses in keys, yet plain SHA-256 does not stop **dictionary attacks** on predictable emails/usernames. Where key confidentiality matters strongly, use HMAC with secret management and rotation.
+- Never accept arbitrary `tenantId`, `ownerId`, or `guardKey` from callers as valid commands. The server derives keys from verified identity and controlled canonicalizers.
+- Admin migrations require privileged roles, dry runs, audits, and recovery procedures. Never expose a "force release any guard" endpoint to end users.
+- Never log full `JsonObject` payloads containing emails, tokens, or sensitive details in exception handlers.
 
-## 16. Troubleshooting theo triệu chứng
+## 16. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước điều tra |
+| Symptom | Likely cause | Investigation steps |
 | --- | --- | --- |
-| Hai customer cùng email vẫn được tạo | Dùng `findByEmail` rồi `save(UUID)`; mỗi writer tạo guard khác collection/key; guard TTL hết | So canonical key, collection, transaction và writer đang chạy |
-| Cùng email khác hoa–thường tạo hai guard | Canonicalization không thống nhất | Log policy version an toàn; test `canonicalEmail` và key vector |
-| User không đăng ký được dù query Customer không thấy email | Guard orphan, tombstone hoặc index lag | KV `get(guardId)`; kiểm tra owner/lease/state |
-| `DocumentExistsException` sau request timeout | Lệnh đầu có thể đã insert thành công | Reconcile fingerprint/owner/command; không tự tạo ID mới |
-| Transaction abort nhưng một Customer tồn tại | Có bước `collection.insert` chạy **ngoài ctx** hoặc data legacy | Rà toàn bộ mutation path, audit và raw KV |
-| Rename trả thành công nhưng email cũ vẫn bị khóa | Old guard chưa release; policy cố ý reserve; cleanup lỗi | Đọc old/new guard, kiểm tra transaction vs retention |
-| Retry delete xóa guard của owner mới | Không check owner/generation/CAS | Bổ sung fencing/precondition và test ABA |
-| `@Version` không ngăn hai email trùng | CAS chỉ bảo vệ **từng document** | Dùng guard key hoặc natural ID, không chỉ version |
-| Trùng chỉ xuất hiện sau deploy mới | Key builder v1/v2 khác nhau, old writer bypass | So policy/build rollout; kiểm tra migration gate |
-| SQL++ `COUNT=0` nhưng guard đã có | Index không bắt kịp, query khác scope/type filter | Tra KV guard, kiểm tra scan consistency và index |
-| Guard key bị lỗi độ dài | Đưa thẳng composite value dài/Unicode vào key | Đếm UTF-8 bytes; canonical encoding + digest |
-| Lượng transaction retry tăng mạnh | Hot unique value, quá nhiều concurrent claims | Rate limit/backoff, đo p95/p99, tránh retry mù quáng |
-| Reactive vẫn tạo hai bản ghi | `findBy...` trước `save(UUID)` hoặc multiple subscriptions | Dùng atomic insert/transaction với key ổn định |
-| Sau restore mất toàn bộ guard | Backup/recovery không gồm guard collection | Đóng write, đối soát/backfill trước mở lại |
+| Two customers with the same email still get created | `findByEmail` + `save(UUID)`; writers target different guard collections/keys; guard TTL expired | Compare canonical keys, collections, transactions, and active writer builds |
+| Same email in different casing creates two guards | Inconsistent canonicalization | Safely log policy versions; test `canonicalEmail` and key vectors |
+| User cannot register even though Customer query shows no email | Orphan guard, tombstone, or index lag | KV `get(guardId)`; inspect owner, lease, and state |
+| `DocumentExistsException` after request timeout | Initial insert may have succeeded | Reconcile fingerprint/owner/command; never invent a new ID |
+| Transaction aborted yet a Customer exists | `collection.insert` ran **outside `ctx`**, or legacy data | Audit all mutation paths and raw KV docs |
+| Rename succeeds yet old email stays locked | Old guard unreleased, intentional retention reserve, or cleanup failure | Inspect old/new guards; check transaction vs. retention policy |
+| Retried delete wipes new owner's guard | Missing owner/generation/CAS check | Add fencing/preconditions and ABA tests |
+| `@Version` fails to stop duplicate emails | CAS protects only **single documents** | Use guard keys or natural IDs, not version alone |
+| Duplicates start appearing right after deploy | v1/v2 key builders diverged or old writer bypassed | Audit rollout versions and migration gates |
+| SQL++ `COUNT=0` while guard already exists | Lagging index, mismatched scope or type filter | Read guard via KV; check scan consistency and indexes |
+| Guard key length error | Long/Unicode composite values placed raw in key | Measure UTF-8 bytes; use canonical encoding + digest |
+| Transaction retry spike | Hot unique value, excessive concurrent claims | Rate-limit/backoff, inspect p95/p99, avoid blind retries |
+| Reactive path still creates two records | `findBy...` before `save(UUID)` or multiple subscriptions | Switch to atomic insert/transaction with stable keys |
+| All guards vanish after restore | Backup/recovery omitted the guard collection | Pause writes, reconcile, and backfill before reopening |
 
-**Thứ tự chẩn đoán thực dụng:** xác nhận chính sách uniqueness → canonicalization/key bytes → scope/collection → đúng atomic insert hoặc transaction → owner/fingerprint → TTL/tombstone → migration/version → secondary index/read consistency. Đừng khởi đầu bằng cách tạo thêm index khi nguyên nhân là hai request ghi vào hai key khác nhau.
+**Pragmatic diagnostic order:** confirm uniqueness policy → canonicalization/key bytes → scope/collection → atomic insert or transaction → owner/fingerprint → TTL/tombstones → migration/version → secondary indexes/read consistency. Never start by adding another index when two requests are writing to two different keys.
 
-## 17. Checklist quyết định trước khi merge
+## 17. Pre-Merge Decision Checklist
 
-### 17.1. Business contract
+### 17.1. Business Contract
 
-1. Uniqueness có **phạm vi rõ**: toàn cluster, toàn hệ thống, theo tenant, theo tổ chức/kỳ, theo trạng thái?
-2. Optional `NULL`/`MISSING`, email chưa xác minh, account DELETED và tombstone đã có policy?
-3. Giá trị có được đổi hoặc tái sử dụng không? Nếu có, thời hạn reserve/anti-ABA là gì?
-4. Có quy tắc canonical hóa/format, version và cách xử lý Unicode/case/whitespace?
-5. Nếu ứng dụng đa ngôn ngữ lập trình, key encoding/test vectors có giống nhau theo UTF-8 bytes?
+1. Does uniqueness have a **clear scope**: cluster-wide, system-wide, per tenant, per org/period, or by state?
+2. Are policies defined for optional `NULL`/`MISSING`, unverified emails, DELETED accounts, and tombstones?
+3. Can values be renamed or reused? If so, what are the reserve/anti-ABA lifetimes?
+4. Are canonicalization/formatting rules, versions, and Unicode/case/whitespace handling specified?
+5. In polyglot systems, do key encodings and test vectors match byte-for-byte in UTF-8?
 
-### 17.2. Khóa và lưu trữ
+### 17.2. Keys and Storage
 
-1. Natural document ID hay surrogate ID + guard đã được chọn **theo vòng đời aggregate**, không chỉ để ít code?
-2. Guard key ánh xạ một–một với giá trị canonical và được ghi trong **đúng một authority collection**?
-3. Document ID nằm trong giới hạn byte phù hợp, không ghép mơ hồ và không nhận raw client key?
-4. Create-only dùng `insert` (SDK hoặc Template), không `upsert` ghi đè?
-5. Update dùng CAS/`@Version` khi cần; không coi CAS là unique constraint xuyên document?
-6. Rename/delete kiểm tra guard owner/generation rồi update/release **cùng transaction** nếu invariant yêu cầu?
-7. Guard ACTIVE không hết TTL trước entity; tombstone/receipt retention bao phủ retry/reuse policy?
+1. Was natural ID vs. surrogate ID + guard chosen **by aggregate lifecycle**, not merely fewer lines of code?
+2. Does every guard key map 1:1 to a canonical value in **one single authority collection**?
+3. Are document IDs within byte limits, free of delimiter ambiguity, and never sourced raw from clients?
+4. Do create-only paths use `insert` (SDK or Template) rather than overwriting with `upsert`?
+5. Do updates use CAS/`@Version` properly without mistaking CAS for a cross-document unique constraint?
+6. Do renames/deletes verify guard owner/generation and update/release **in the same transaction** when invariants demand it?
+7. Are ACTIVE guards prevented from expiring before entities, and do tombstone/receipt retentions cover retry/reuse windows?
 
-### 17.3. Transaction và concurrency
+### 17.3. Transactions and Concurrency
 
-1. Mọi mutation cần all-or-nothing (entity, guard, receipt, outbox) đều thực sự **tham gia transaction**?
-2. SDK callback không sinh ID mới, gọi external side effect hoặc dùng mutable payload dùng chung thiếu kiểm soát?
-3. Có handler commit ambiguous, bounded reconciliation và không sinh owner khác khi retry?
-4. Duplicate key được phân biệt **cùng command/same owner** với **business conflict/different owner**?
-5. Test hai pod/threads cùng claim một canonical key; chỉ một owner hợp lệ sau commit?
-6. Test abort giữa các bước, rename tranh chấp, cleanup stale, TTL và ABA?
+1. Do all mutations needing all-or-nothing atomicity (entity, guard, receipt, outbox) genuinely **enlist in the transaction**?
+2. Are SDK callbacks free of fresh random IDs, external side effects, and uncontrolled shared mutable payloads?
+3. Are commit ambiguity handlers, bounded reconciliation, and stable-ID retries in place?
+4. Do duplicate-key handlers distinguish **same command / same owner** from **business conflict / different owner**?
+5. Are two pods/threads tested claiming the exact same canonical key concurrently, leaving only one valid owner?
+6. Are mid-step aborts, racing renames, stale cleanups, TTL expirations, and ABA scenarios tested?
 
-### 17.4. Production readiness
+### 17.4. Production Readiness
 
-1. Writer cũ bị chặn không bypass guard trong migration/rollout?
-2. Legacy duplicates đã được phát hiện/giải quyết trước khi bật enforcement?
-3. Query/index dùng để tìm kiếm/kiểm kê, không để “đảm bảo unique” bằng check-then-insert?
-4. Có metrics orphan guard/missing guard, conflict, unknown outcome, transaction retry và release backlog?
-5. Backup/restore bao gồm entity/guard/receipt tương ứng và runbook đối soát?
-6. RBAC, privacy, audit, rate limit và chính sách không tiết lộ tài khoản qua API được áp dụng?
+1. Are legacy writers blocked from bypassing guards during rollout/migration?
+2. Were legacy duplicates audited and resolved before enabling enforcement?
+3. Are queries/indexes reserved for search and audits rather than check-then-insert "uniqueness"?
+4. Are metrics active for orphan/missing guards, conflicts, unknown outcomes, transaction retries, and release backlogs?
+5. Do backup/restore runbooks cover entities, guards, receipts, and post-restore reconciliation?
+6. Are RBAC, privacy, auditing, rate limits, and anti-enumeration API responses enforced?
 
-## 18. Bài tập tự luyện
+## 18. Practice Exercises
 
-### Bài 1 — Xác định phạm vi
+### Exercise 1 — Defining Scope
 
-Một hệ thống có 100 tenant. Mỗi tenant được phép có sản phẩm `SKU-42`, nhưng không được có **hai** sản phẩm cùng SKU trong **một** tenant. Hãy viết tuple xác định uniqueness, key format và phương thức KV dùng để tạo.
+A system serves 100 tenants. Each tenant may have product `SKU-42`, but no **single** tenant may have **two** products with the same SKU. Write the uniqueness tuple, key format, and KV method used for creation.
 
-**Đáp án gợi ý:** `(trustedTenantId, canonicalSku)`; key xác định như `product::<digest(tenant,sku)>` trong cùng collection products; `insert` tạo nếu vắng, trùng key phải kiểm tra owner/fingerprint trước khi trả lỗi/replay.
+**Suggested answer:** `(trustedTenantId, canonicalSku)`; deterministic key like `product::<digest(tenant,sku)>` in the same products collection; `insert` creates if absent, and key collisions check owner/fingerprint before returning an error or replaying.
 
-### Bài 2 — Race của `exists`
+### Exercise 2 — The `exists` Race
 
-Hai request cùng gọi `findByTenantIdAndEmail` nhận rỗng rồi `save` Customer với UUID khác nhau. Vì sao `REQUEST_PLUS` hoặc index `(tenant_id,email)` vẫn chưa chứng minh an toàn? Vẽ lại luồng với guard `insert`.
+Two requests call `findByTenantIdAndEmail`, see empty results, and `save` Customers under different UUIDs. Why do `REQUEST_PLUS` or an index `(tenant_id, email)` still fail to guarantee safety? Sketch the guard-`insert` flow instead.
 
-**Đáp án:** query và mutation vẫn là hai bước riêng; cả hai có thể cùng thấy rỗng trước khi ai ghi. Atomic insert cùng guard key là điểm duy nhất có thể phân xử ai claim giá trị.
+**Answer:** query and mutation remain two separate steps; both requests can observe empty results before either writes. Atomic insert on a shared guard key is the only arbitration point deciding who wins the claim.
 
-### Bài 3 — Hai composite key va chạm khi nối chuỗi
+### Exercise 3 — Concatenation Collision on Composite Keys
 
-Cho `(tenant="ab", ref="c")` và `(tenant="a", ref="bc")`. Chỉ ra lỗi khi nối chuỗi trần, sau đó viết cách length-prefix và băm. Kiểm tra thêm case khi một component có dấu `::`.
+Given `(tenant="ab", ref="c")` and `(tenant="a", ref="bc")`, demonstrate the bug with naive string concatenation, then write length-prefixed framing and hashing. Also test when a component contains `::`.
 
-**Gợi ý:** `2:ab1:c` khác `1:a2:bc`. Với nhiều ngôn ngữ lập trình, quy ước prefix dựa theo **byte UTF-8** thay vì số UTF-16 units riêng của Java.
+**Hint:** `2:ab1:c` differs from `1:a2:bc`. Across multiple programming languages, base prefix lengths on **UTF-8 bytes** rather than Java-specific UTF-16 units.
 
-### Bài 4 — Natural key hay surrogate ID?
+### Exercise 4 — Natural Key or Surrogate ID?
 
-Với `Product.sku` bất biến nhưng `Customer.email` có thể đổi và được hàng nghìn đơn hàng tham chiếu, bạn sẽ đặt `@Id` như thế nào? Vì sao đổi `email` không nên kéo theo đổi `Customer.@Id`?
+Given immutable `Product.sku` versus mutable `Customer.email` referenced by thousands of orders, how would you design `@Id` for each? Why should renaming `email` not change `Customer.@Id`?
 
-### Bài 5 — Transaction tạo Customer
+### Exercise 5 — Customer Creation Transaction
 
-Mô tả ba mutation: `Customer`, `EmailGuard`, `CommandReceipt`. Nếu process chết sau khi ghi guard nhưng chưa ghi Customer, trạng thái sai là gì? Hãy thay ba lệnh KV rời bằng một SDK transaction với `ctx.insert` và mô tả rollback.
+Describe three mutations: `Customer`, `EmailGuard`, and `CommandReceipt`. If the process crashes after writing the guard but before writing Customer, what broken state results? Replace the three separate KV calls with one SDK transaction using `ctx.insert` and describe rollback.
 
-**Đáp án gợi ý:** guard orphan giữ email mà Customer chưa tồn tại; transaction all-or-nothing hoặc một workflow recovery/fencing phức tạp là bắt buộc nếu không thể transaction hóa.
+**Suggested answer:** an orphan guard locks the email without a Customer; an all-or-nothing transaction—or complex fencing/recovery workflow if transactions are unavailable—is required.
 
-### Bài 6 — Đổi email có tranh chấp
+### Exercise 6 — Contested Email Change
 
-Customer A đang có `a@example.com`; request đổi thành `b@example.com` trong khi Customer B cũng đăng ký `b@example.com`. Viết thứ tự claim mới/update Customer/release cũ. Kỳ vọng nếu claim mới bị duplicate?
+Customer A currently holds `a@example.com` and requests changing to `b@example.com` while Customer B also registers `b@example.com`. Write the order of claiming new / updating Customer / releasing old. What happens if claiming the new guard hits a duplicate?
 
-**Đáp án:** transaction phải abort toàn bộ lệnh đổi của A; Customer A và guard `a@example.com` giữ nguyên, không release trước khi claim thành công.
+**Answer:** the transaction must abort A's entire change; Customer A and guard `a@example.com` remain untouched, never releasing the old guard before the new claim succeeds.
 
-### Bài 7 — Xóa và tái sử dụng
+### Exercise 7 — Deletion and Reuse
 
-Email `e@example.com` được Customer A release, Customer B claim lại. Cleanup worker cũ của A đến sau và gọi `remove(guardKey)`. Lỗi gì xảy ra? Bổ sung kiểm tra owner/generation và CAS.
+Email `e@example.com` is released by Customer A and reclaimed by Customer B. A's delayed cleanup worker later calls `remove(guardKey)`. What bug occurs? Add owner/generation checks and CAS.
 
-### Bài 8 — TTL
+### Exercise 8 — TTL
 
-Customer ACTIVE giữ 3 năm nhưng guard email được đặt TTL 30 ngày. Tại sao có thể xuất hiện hai Customer cùng email? Hãy thiết kế retention cho guard ACTIVE, tombstone và idempotency receipt độc lập.
+ACTIVE Customers are retained for 3 years, yet email guards have a 30-day TTL. How can two Customers end up with the same email? Design independent retentions for ACTIVE guards, tombstones, and idempotency receipts.
 
-**Đáp án gợi ý:** guard bị xóa trước khi entity ngưng hoạt động, người mới claim được key; TTL dọn dữ liệu phải phù hợp vòng đời owner và không thay release command.
+**Suggested answer:** the guard expires while the entity stays active, letting a newcomer claim the key; cleanup TTLs must match owner lifecycles and never replace explicit release commands.
 
-### Bài 9 — Thay canonicalization v1 thành v2
+### Exercise 9 — Changing Canonicalization from v1 to v2
 
-`v1` phân biệt case, `v2` không. Có hai Customer với email chỉ khác chữ hoa. Trình bày kế hoạch xử lý conflict, đóng write race, backfill guard, chuyển writer và cleanup key v1.
+`v1` is case-sensitive while `v2` is case-insensitive. Two Customers exist whose emails differ only by case. Outline the plan for conflict resolution, closing write races, guard backfill, writer cutover, and `v1` key cleanup.
 
-### Bài 10 — Global username trên nhiều cluster
+### Exercise 10 — Global Username Across Multiple Clusters
 
-Tenant A nằm ở cluster X, tenant B ở cluster Y; product yêu cầu **username duy nhất toàn hệ thống**. Hai collection tên `unique_guards` trên X/Y có đủ không? Đề xuất một authority chung và giao thức claim/reconcile.
+Tenant A lives on cluster X and tenant B on cluster Y; the product requires **globally unique usernames across the entire platform**. Do two `unique_guards` collections on X and Y suffice? Propose a shared authority and claim/reconciliation protocol.
 
-**Đáp án:** không; uniqueness của Couchbase key nằm trong một collection và không tự đồng bộ xuyên cluster. Cần registry/service/transaction owner có nguồn sự thật chung cho tất cả writer.
+**Answer:** no; Couchbase key uniqueness is scoped to a single collection and does not synchronize across clusters automatically. You need a shared registry/service/transaction owner acting as the single source of truth for all writers.
 
-### Bài 11 — Reactive
+### Exercise 11 — Reactive
 
-Viết `Mono` tạo Customer/Guard bằng reactive transaction API. Vì sao `findByEmail(...).switchIfEmpty(save(new UUID()))` vẫn có race? Khi publisher bị subscribe lại, cần giữ ổn định ID/command/fingerprint như thế nào?
+Write a `Mono` creating Customer/Guard with the reactive transaction API. Why does `findByEmail(...).switchIfEmpty(save(new UUID()))` still race? When a publisher re-subscribes, how must IDs, commands, and fingerprints stay stable?
 
-### Bài 12 — Test concurrency và fault injection
+### Exercise 12 — Concurrency and Fault-Injection Tests
 
-Thiết kế integration test với hai request claim cùng key, một request đến sau khi transaction trả ambiguous và một cleanup stale sau delete. Liệt kê assertion trên Guard, Customer, Receipt và state; vì sao chỉ assert `COUNT(*)=1` trên SQL++ ngay sau mutation chưa đủ?
+Design an integration test with two requests racing on the same key, a request arriving after an ambiguous transaction outcome, and a stale cleanup after deletion. List assertions on Guard, Customer, Receipt, and state; why is asserting `COUNT(*)=1` via SQL++ right after mutation insufficient?
 
-**Gợi ý:** đọc trực tiếp từng key KV và kiểm tra owner/command; xác minh count sau khi index hội tụ với consistency đã chọn, đồng thời không bỏ sót orphan/missing guard.
+**Hint:** read each KV key directly and verify owner/command; check counts after index convergence at the chosen consistency while ensuring zero orphan or missing guards.
 
-## 19. Tổng kết
+## 19. Summary
 
-Trong Spring Data Couchbase, **duy nhất của document key** và **duy nhất của thuộc tính nghiệp vụ** không phải một khái niệm. Key chỉ duy nhất **trong collection**; secondary index giúp tìm kiếm nhưng không thay cho một ràng buộc uniqueness được cưỡng chế khi ghi. Hãy xác định scope, canonicalization và vòng đời trước khi chọn API.
+In Spring Data Couchbase, **document key uniqueness** and **business attribute uniqueness** are not the same concept. Keys are unique only **within a collection**; secondary indexes speed up lookups but never replace write-time uniqueness enforcement. Define scope, canonicalization, and lifecycle before picking APIs.
 
-- Nếu thuộc tính unique cũng là định danh bất biến của aggregate, dùng **document key xác định + KV `insert`** có thể là cách đơn giản nhất.
-- Nếu aggregate có ID ổn định còn thuộc tính unique thay đổi được, dùng **unique guard document** ánh xạ canonical value → owner và **transaction** để tạo/đổi/xóa entity cùng guard.
-- Với retry, kiểm tra **tenant, owner, command ID và fingerprint**; duplicate key không tự đồng nghĩa retry hợp lệ.
-- Khi đổi/xóa, kiểm soát CAS, tombstone, TTL và nguy cơ ABA; không xóa guard của owner mới bằng cleanup cũ.
-- Khi migration, không để writer cũ bypass và không để giá trị đã tồn tại từ legacy được claim như mới; kiểm tra policy v1/v2.
-- Dùng SQL++/index cho khám phá, báo cáo và migration; dùng **KV/transaction trên key xác định** làm điểm cưỡng chế duy nhất.
+- If the unique attribute is also the aggregate's immutable identity, **deterministic document keys + KV `insert`** may be the simplest solution.
+- If the aggregate needs a stable ID while the unique attribute can change, use a **unique guard document** mapping canonical value → owner, plus **transactions** to create, rename, or delete entity and guard together.
+- On retries, verify **tenant, owner, command ID, and fingerprint**; a duplicate key does not automatically mean a valid retry.
+- On renames/deletions, control CAS, tombstones, TTLs, and ABA hazards; never let stale cleanups delete a new owner's guard.
+- During migrations, prevent legacy writers from bypassing guards and backfill existing values before claiming uniqueness; handle v1/v2 policy shifts carefully.
+- Use SQL++/indexes for discovery, reporting, and migrations; use **KV/transactions on deterministic keys** as the single point of enforcement.
 
-Một thiết kế tốt phải chứng minh được invariant **dưới hai request thực sự đồng thời**, **sau crash ở giữa quy trình** và **khi retry sau commit chưa rõ kết quả** — không chỉ chạy thành công trong một test tuần tự.
+A sound design proves its invariants **under truly concurrent requests**, **after mid-workflow crashes**, and **on retries following ambiguous commits**—not merely in sequential tests.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official Reference Documentation
 
-- [Couchbase Server — Data, Items, Keys and Values](https://docs.couchbase.com/server/current/learn/data/data.html): phạm vi duy nhất của key theo collection, tính bất biến và giới hạn byte.
-- [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert` vs `upsert`, `DocumentExistsException`, `get`, `replace`, CAS và expiry.
-- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `ctx.insert/get/replace/remove`, callback retry và transaction boundaries.
-- [Couchbase Java SDK — Transaction Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html): staged mutation, atomic commit, cleanup và visibility.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Field`, `@Version`/CAS và document converter.
-- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): thao tác insert/update và `CouchbaseTemplate`.
-- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): `@Transactional` và transaction manager/operator theo phiên bản.
-- [Spring Data Couchbase — Repository Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository CRUD và derived query.
-- [Couchbase Server — Indexes](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): vai trò của primary/secondary index trong Query Service.
-- [Couchbase Server — Create Secondary Index](https://docs.couchbase.com/server/current/guides/create-index.html): cấu trúc index phục vụ truy vấn, không phải uniqueness enforcement.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): tham số hóa, scan consistency và truy vấn phục vụ kiểm kê.
+- [Couchbase Server — Data, Items, Keys and Values](https://docs.couchbase.com/server/current/learn/data/data.html): collection-level key uniqueness, immutability, and byte limits.
+- [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert` vs. `upsert`, `DocumentExistsException`, `get`, `replace`, CAS, and expiry.
+- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `ctx.insert/get/replace/remove`, callback retries, and transaction boundaries.
+- [Couchbase Java SDK — Transaction Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html): staged mutations, atomic commits, cleanup, and visibility.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Field`, `@Version`/CAS, and document converters.
+- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity insert/update operations and `CouchbaseTemplate`.
+- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): `@Transactional` and version-specific transaction managers/operators.
+- [Spring Data Couchbase — Repository Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository CRUD and derived queries.
+- [Couchbase Server — Indexes](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): role of primary/secondary indexes in the Query Service.
+- [Couchbase Server — Create Secondary Index](https://docs.couchbase.com/server/current/guides/create-index.html): index structure for queries, not uniqueness enforcement.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): parameterization, scan consistency, and audit queries.

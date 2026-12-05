@@ -1,21 +1,21 @@
-# Giữ ranh giới giữa nghiệp vụ, repository và chi tiết adapter
+# Keeping Boundaries Between Business Logic, Repositories, and Adapter Details
 
-Trong Spring Data KeyValue, repository là ranh giới để tầng nghiệp vụ làm việc với tập hợp đối tượng miền; adapter là thành phần hạ tầng thực hiện việc đọc và ghi vào kho lưu trữ. Một thiết kế dễ bảo trì giữ quy tắc nghiệp vụ trong entity hoặc service, giữ các thao tác truy cập dữ liệu trong repository, và giữ chi tiết của Map, Redis hay backend khác ở tầng adapter.
+In Spring Data KeyValue, a repository is the boundary through which the business layer works with collections of domain objects; the adapter is the infrastructure component that performs reads and writes against the store. A maintainable design keeps business rules inside entities or services, keeps data-access operations inside repositories, and keeps Map, Redis, or other backend details at the adapter layer.
 
-Khi repository cơ bản chưa đủ, Spring Data cho phép mở rộng repository bằng custom fragment. Fragment giúp thêm truy vấn hoặc thao tác lưu trữ đặc thù mà không buộc service biết cách query engine hay adapter thực hiện chúng. Service tiếp tục gọi một API theo ngôn ngữ miền; repository implementation phối hợp với KeyValueOperations để làm việc với store.
+When a basic repository is not enough, Spring Data allows extending the repository with a custom fragment. Fragments let you add specialized queries or storage operations without forcing services to know how the query engine or adapter executes them. Services continue calling an API in the domain language; the repository implementation coordinates with KeyValueOperations to work with the store.
 
-## 1. Vì sao cần giữ ranh giới?
+## 1. Why Keep Boundaries Clear?
 
-Hãy xem một yêu cầu nghiệp vụ: tạo sản phẩm mới, từ chối mã đã được sử dụng, và cung cấp danh sách sản phẩm đang hoạt động theo thứ tự tên.
+Consider a business requirement: create a new product, reject an already-used code, and provide a list of active products ordered by name.
 
-Nếu controller hoặc service tự thao tác với Map, code nghiệp vụ phải biết tên keyspace, kiểu Map, cách tạo key, cách kiểm tra trùng và cách duyệt dữ liệu. Khi chuyển sang adapter khác, nhiều nơi trong ứng dụng sẽ phải thay đổi.
+If a controller or service manipulates the Map directly, business code must know the keyspace name, Map type, key generation, duplicate checks, and iteration strategy. When switching to another adapter, many places across the application must change.
 
-Nếu service gọi trực tiếp MapKeyValueAdapter, nó lại phụ thuộc vào một implementation cụ thể. Nếu repository chứa luôn quy tắc như “sản phẩm ngừng kinh doanh không được kích hoạt lại”, repository sẽ trộn quy tắc miền với persistence.
+If the service calls MapKeyValueAdapter directly, it couples to a concrete implementation. If the repository also holds rules like "a discontinued product cannot be reactivated," the repository mixes domain rules with persistence.
 
-Một phân lớp rõ ràng có thể biểu diễn như sau:
+A clear layering can be illustrated as follows:
 
 ~~~text
-HTTP / giao diện / message consumer
+HTTP / UI / message consumer
               |
               v
        ProductController
@@ -36,26 +36,26 @@ HTTP / giao diện / message consumer
                 KeyValueAdapter
                        |
                        v
-               Map / backend khác
+               Map / other backend
 ~~~
 
-Mỗi tầng trả lời một câu hỏi khác nhau:
+Each layer answers a distinct question:
 
-| Tầng | Câu hỏi mà tầng đó giải quyết | Ví dụ |
+| Layer | Question that layer resolves | Example |
 |---|---|---|
-| Entity / mô hình miền | Đối tượng hợp lệ và chuyển trạng thái ra sao? | Product.activate() |
-| Service / use case | Cần phối hợp những bước nào để hoàn thành nghiệp vụ? | Tìm sản phẩm, kích hoạt, lưu lại |
-| Repository | Ứng dụng cần đọc hoặc ghi những tập hợp dữ liệu nào? | add(), findActiveProducts() |
-| Template / mapping | ID, keyspace và query được chuyển thành thao tác persistence thế nào? | KeyValueOperations |
-| Adapter | Thao tác được thực hiện trên backend cụ thể ra sao? | MapKeyValueAdapter |
+| Entity / domain model | How is an object valid and how does it transition state? | Product.activate() |
+| Service / use case | Which steps must be coordinated to complete the business task? | Find product, activate, save |
+| Repository | Which collections of data does the application need to read or write? | add(), findActiveProducts() |
+| Template / mapping | How are IDs, keyspaces, and queries translated into persistence operations? | KeyValueOperations |
+| Adapter | How are operations executed on the specific backend? | MapKeyValueAdapter |
 
-Không phải dự án nào cũng cần một interface riêng cho từng tầng. Điều quan trọng là phụ thuộc phải hướng về abstraction có ý nghĩa với tầng đang sử dụng, và các quyết định thuộc backend không rò rỉ vào logic nghiệp vụ.
+Not every project needs a separate interface for every layer. What matters is that dependencies point toward abstractions meaningful to the consuming layer, and backend decisions do not leak into business logic.
 
-## 2. Entity giữ trạng thái và bất biến của đối tượng
+## 2. Entities Hold State and Object Invariants
 
-Entity biểu diễn một đối tượng miền có định danh. Nó có thể cung cấp phương thức để bảo vệ các chuyển trạng thái hợp lệ. Những quy tắc chỉ phụ thuộc vào trạng thái của chính đối tượng thường phù hợp với entity.
+An entity represents a domain object with identity. It can expose methods to protect valid state transitions. Rules that depend only on the object's own state generally belong on the entity.
 
-Ví dụ, sản phẩm có ID, tên và trạng thái hoạt động:
+For example, a product has an ID, name, and active status:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -110,15 +110,15 @@ public class Product {
 }
 ~~~
 
-Ở đây, entity giữ trạng thái và cung cấp hành vi thay đổi trạng thái. Nếu quy tắc kích hoạt phức tạp hơn, chẳng hạn sản phẩm phải có giá hoặc phải qua kiểm duyệt, có thể đặt kiểm tra tương ứng trong domain method hoặc một domain policy.
+Here, the entity holds state and exposes behavior to change state. If activation rules are more complex—such as requiring the product to have a price or pass review—corresponding checks can live in the domain method or a domain policy.
 
-Entity không cần biết dữ liệu đang được giữ trong Map hay backend từ xa. Annotation @Id và @KeySpace cung cấp metadata cho Spring Data mapping; chúng không yêu cầu entity phụ thuộc vào MapKeyValueAdapter.
+The entity does not need to know whether data is stored in a Map or a remote backend. The @Id and @KeySpace annotations provide metadata for Spring Data mapping; they do not require the entity to depend on MapKeyValueAdapter.
 
-## 3. Service điều phối use case
+## 3. Services Orchestrate Use Cases
 
-Service thực hiện một hành động nghiệp vụ bằng cách phối hợp entity, repository và các thành phần cần thiết khác. Service không nên tự lấy Map, ghép keyspace hoặc viết query theo cú pháp của adapter.
+A service executes a business action by coordinating entities, repositories, and other necessary components. A service should not fetch a Map directly, assemble keyspaces, or write queries in adapter-specific syntax.
 
-Ví dụ, service tạo và kích hoạt sản phẩm:
+For example, a service that creates and activates products:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -161,15 +161,15 @@ public class ProductService {
 }
 ~~~
 
-ProductAlreadyExistsException và ProductNotFoundException là các ngoại lệ nghiệp vụ do ứng dụng định nghĩa. Service chuyển kết quả persistence thành kết quả có ý nghĩa với use case: tạo sản phẩm, báo xung đột ID, hoặc báo không tìm thấy sản phẩm.
+ProductAlreadyExistsException and ProductNotFoundException are application-defined business exceptions. The service translates persistence outcomes into outcomes meaningful to the use case: creating a product, reporting an ID conflict, or reporting a missing product.
 
-Trong ví dụ này, service biết repository có thao tác add và findActiveProducts, nhưng không biết add được thực hiện bằng KeyValueTemplate.insert hay một lệnh của backend. Đó là chi tiết của repository implementation.
+In this example, the service knows the repository has add and findActiveProducts operations, without knowing whether add is implemented via KeyValueTemplate.insert or a backend command. That is a detail of the repository implementation.
 
-Nếu một quy tắc cần phối hợp nhiều entity hoặc nhiều repository, service thường là nơi điều phối. Nếu quy tắc chỉ kiểm tra trạng thái nội tại của một entity, ưu tiên đặt hành vi trong entity để mọi caller đều phải tuân theo cùng một bất biến.
+When a rule requires coordinating multiple entities or multiple repositories, the service is usually where orchestration lives. When a rule checks only the internal state of a single entity, prefer placing the behavior on the entity so every caller respects the same invariant.
 
-## 4. Repository là abstraction theo ngôn ngữ miền
+## 4. Repositories Are Abstractions in the Domain Language
 
-Repository cung cấp một giao diện giống tập hợp đối tượng miền. Với Spring Data KeyValue, repository cơ bản có thể kế thừa KeyValueRepository:
+A repository provides a collection-like interface for domain objects. With Spring Data KeyValue, a base repository can extend KeyValueRepository:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -181,23 +181,23 @@ public interface ProductRepository
 }
 ~~~
 
-KeyValueRepository cung cấp các thao tác CRUD, đếm, kiểm tra tồn tại và những phương thức đọc có hỗ trợ sorting/paging theo API của Spring Data. Generic đầu tiên là kiểu entity; generic thứ hai là kiểu ID, cần khớp với thuộc tính @Id.
+KeyValueRepository provides CRUD operations, counting, existence checks, and read methods supporting sorting/paging per Spring Data's API. The first generic parameter is the entity type; the second is the ID type, which must match the @Id property.
 
-Tên repository nên phản ánh tập hợp miền mà nó quản lý. Service gọi products.findById(...) hoặc products.findActiveProducts(), thay vì tự yêu cầu “lấy Map tên products rồi đọc khóa P-100”.
+Repository names should reflect the domain collection they manage. Services call products.findById(...) or products.findActiveProducts(), rather than asking to "get the Map named products and read key P-100."
 
-Một repository interface có thể kết hợp:
+A repository interface can combine:
 
-- Các thao tác chung được kế thừa từ KeyValueRepository.
-- Query method được suy ra từ tên method khi phù hợp.
-- Custom repository fragment cho truy vấn hoặc thao tác đặc thù.
+- Common operations inherited from KeyValueRepository.
+- Query methods derived from method names when appropriate.
+- Custom repository fragments for specialized queries or operations.
 
-Không cần tạo custom implementation chỉ để bọc lại một phương thức CRUD đã có. Hãy mở rộng khi repository cần một truy vấn hoặc thao tác có ý nghĩa và không được diễn đạt gọn bằng API hiện có.
+There is no need to write a custom implementation just to wrap an existing CRUD method. Extend when the repository needs a meaningful query or operation not cleanly expressed by the existing API.
 
-## 5. Mở rộng repository bằng custom fragment
+## 5. Extending a Repository with a Custom Fragment
 
-Spring Data hỗ trợ composition: repository interface kế thừa một hoặc nhiều fragment interface, và Spring ghép implementation tương ứng vào repository proxy.
+Spring Data supports composition: a repository interface extends one or more fragment interfaces, and Spring composes the corresponding implementations into the repository proxy.
 
-Tạo fragment interface:
+Create the fragment interface:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -212,7 +212,7 @@ public interface ProductRepositoryCustom {
 }
 ~~~
 
-Repository chính kết hợp fragment với KeyValueRepository:
+The main repository combines the fragment with KeyValueRepository:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -224,7 +224,7 @@ public interface ProductRepository
 }
 ~~~
 
-Implementation của fragment có thể dùng KeyValueOperations:
+The fragment implementation can use KeyValueOperations:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -270,59 +270,59 @@ public class ProductRepositoryCustomImpl
 }
 ~~~
 
-Fragment implementation này có hai trách nhiệm persistence:
+This fragment implementation has two persistence responsibilities:
 
-- add dùng insert của KeyValueOperations, do đó một ID đã tồn tại trong cùng keyspace có thể tạo DuplicateKeyException.
-- findActiveProducts tạo KeyValueQuery, sắp xếp theo name rồi id, và chuyển Iterable thành List để phù hợp hợp đồng fragment.
+- add uses KeyValueOperations's insert, so an existing ID in the same keyspace can trigger DuplicateKeyException.
+- findActiveProducts builds a KeyValueQuery, sorts by name then id, and converts the Iterable into a List to satisfy the fragment contract.
 
-Tên implementation mặc định được ghép từ tên fragment interface với hậu tố Impl. Vì vậy, ProductRepositoryCustom thường được ghép với ProductRepositoryCustomImpl. Implementation cần nằm trong phạm vi package được repository scanning phát hiện; hậu tố có thể được cấu hình nếu dự án dùng quy ước khác.
+The default implementation name combines the fragment interface name with the Impl suffix. Thus, ProductRepositoryCustom is normally paired with ProductRepositoryCustomImpl. The implementation must lie within the package scope discovered by repository scanning; the suffix can be configured if the project uses another convention.
 
-Đây là custom fragment theo cơ chế composition hiện đại của Spring Data. Với repository cũ dùng một lớp implementation gắn trực tiếp với tên repository, cần kiểm tra quy ước discovery của phiên bản và cấu hình dự án trước khi áp dụng.
+This is a custom fragment using Spring Data's modern composition mechanism. For legacy repositories using a single implementation class bound directly to the repository name, check the discovery conventions of your version and project configuration before applying.
 
-## 6. Vì sao implementation dùng KeyValueOperations?
+## 6. Why Does the Implementation Use KeyValueOperations?
 
-KeyValueOperations là abstraction thao tác KeyValue mà KeyValueTemplate hiện thực. Nó cung cấp các phương thức như insert, update, findById, find, count, exists, delete và truy vấn theo kiểu miền.
+KeyValueOperations is the KeyValue operations abstraction implemented by KeyValueTemplate. It provides methods such as insert, update, findById, find, count, exists, delete, and domain-typed queries.
 
-Khi custom fragment dùng KeyValueOperations:
+When a custom fragment uses KeyValueOperations:
 
-- Mapping context tiếp tục chịu trách nhiệm xác định ID và keyspace.
-- Query được biểu diễn bằng API của Spring Data KeyValue.
-- Repository implementation không cần biết MapKeyValueAdapter hoặc cấu trúc Map lồng nhau.
-- Có thể thay adapter mà ít ảnh hưởng tới service và repository contract, nếu adapter mới hỗ trợ semantics mà ứng dụng sử dụng.
+- The mapping context remains responsible for resolving IDs and keyspaces.
+- Queries are expressed using Spring Data KeyValue's API.
+- The repository implementation does not need to know MapKeyValueAdapter or nested Map structures.
+- The adapter can be swapped with minimal impact on services and repository contracts, provided the new adapter supports the semantics the application uses.
 
-Một repository implementation không nên truy cập trực tiếp MapKeyValueAdapter chỉ vì ứng dụng hiện tại đang dùng Map. Làm vậy biến chi tiết cấu hình hiện tại thành phụ thuộc của repository.
+A repository implementation should not access MapKeyValueAdapter directly just because the application currently uses a Map. Doing so turns a current configuration detail into a repository dependency.
 
-Truy cập trực tiếp KeyValueAdapter chỉ nên xuất hiện trong một thành phần hạ tầng thực sự cần thao tác nằm ngoài API KeyValueOperations, và thành phần đó phải được cô lập sau một abstraction phù hợp. Đừng để controller hoặc domain service nhận adapter làm dependency.
+Direct access to KeyValueAdapter should appear only in an infrastructure component that truly needs operations outside the KeyValueOperations API, and that component must be isolated behind an appropriate abstraction. Never let controllers or domain services take the adapter as a dependency.
 
-## 7. Đặt quy tắc ở đúng tầng
+## 7. Placing Rules in the Right Layer
 
-Một cách quyết định nhanh là xem quy tắc cần dữ liệu hoặc kiến thức nào:
+A quick way to decide is to check what data or knowledge the rule needs:
 
-| Quy tắc hoặc thao tác | Nơi phù hợp | Lý do |
+| Rule or operation | Appropriate place | Reason |
 |---|---|---|
-| Tên sản phẩm không được rỗng | Entity / value object | Bất biến của dữ liệu miền |
-| Sản phẩm ngừng kinh doanh không thể kích hoạt | Entity hoặc domain policy | Quy tắc chuyển trạng thái |
-| Tạo sản phẩm rồi ghi vào kho | Service + repository | Use case phối hợp miền và persistence |
-| Tìm sản phẩm theo ID | Repository | Truy cập dữ liệu theo định danh |
-| Tìm sản phẩm đang hoạt động, sắp xếp theo tên | Repository query/custom fragment | Truy vấn thuộc tập hợp dữ liệu |
-| Một request cần cập nhật nhiều entity | Service | Điều phối nhiều đối tượng và repository |
-| Chọn collection/prefix vật lý | Adapter | Chi tiết backend |
-| Chuyển object thành document hoặc bytes | Converter/adapter | Chi tiết lưu trữ và biểu diễn |
-| Dùng lệnh atomic riêng của backend | Adapter-specific port ở hạ tầng | Khả năng không có trong abstraction chung |
+| Product name must not be blank | Entity / value object | Invariant of domain data |
+| Discontinued product cannot be activated | Entity or domain policy | State transition rule |
+| Create product and write to store | Service + repository | Use case coordinating domain and persistence |
+| Find product by ID | Repository | Data access by identifier |
+| Find active products, sorted by name | Repository query/custom fragment | Query over a collection of data |
+| Single request updates multiple entities | Service | Coordinates multiple objects and repositories |
+| Choose physical collection/prefix | Adapter | Backend detail |
+| Convert object to document or bytes | Converter/adapter | Storage and representation detail |
+| Use backend-specific atomic command | Adapter-specific port in infrastructure | Capability absent from general abstraction |
 
-Không có quy tắc máy móc rằng mọi method chứa chữ “business” phải nằm trong service. Hãy xem nơi nào sở hữu dữ liệu và nơi nào có đủ thông tin để bảo vệ bất biến. Một entity có thể tự bảo vệ trạng thái; service phối hợp nhiều entity; repository truy xuất tập hợp.
+There is no mechanical rule that every method containing the word "business" must live in a service. Look at where the data is owned and where enough information exists to guard invariants. An entity can protect its own state; a service coordinates multiple entities; a repository retrieves collections.
 
-## 8. Không để chi tiết adapter rò rỉ qua repository contract
+## 8. Do Not Let Adapter Details Leak Through the Repository Contract
 
-Một repository contract tốt thường trả về entity, value object, Optional hoặc collection có ý nghĩa với ứng dụng. Tránh để service phụ thuộc vào các kiểu chỉ tồn tại vì backend hiện tại:
+A good repository contract returns entities, value objects, Optionals, or collections meaningful to the application. Avoid letting services depend on types that exist only because of the current backend:
 
-- Map hoặc ConcurrentHashMap.
+- Map or ConcurrentHashMap.
 - KeySpaceStore.
-- Map.Entry hoặc cấu trúc lưu trữ nội bộ.
-- Cursor hoặc handle kết nối riêng của backend.
-- Tên collection, table, prefix hoặc namespace vật lý.
+- Map.Entry or internal storage structures.
+- Backend-specific cursors or connection handles.
+- Physical collection, table, prefix, or namespace names.
 
-Ví dụ không nên:
+Bad example:
 
 ~~~java
 public interface ProductRepository {
@@ -331,9 +331,9 @@ public interface ProductRepository {
 }
 ~~~
 
-Method này buộc caller hiểu cấu trúc vật lý của Map adapter. Nếu thay adapter bằng một kho từ xa, contract không còn phù hợp.
+This method forces callers to understand the physical structure of the Map adapter. If the adapter is replaced with a remote store, the contract no longer fits.
 
-Thay vào đó, cung cấp thao tác theo miền:
+Instead, expose domain-oriented operations:
 
 ~~~java
 public interface ProductRepository {
@@ -344,13 +344,13 @@ public interface ProductRepository {
 }
 ~~~
 
-Repository có thể dùng Map, KeyValueTemplate hoặc backend khác bên trong; caller chỉ nhận dữ liệu miền.
+The repository may use a Map, KeyValueTemplate, or another backend internally; callers receive only domain data.
 
-## 9. Khi abstraction chung không đủ cho thao tác atomic
+## 9. When General Abstractions Are Insufficient for Atomic Operations
 
-Có những yêu cầu mà API repository/template chung không diễn đạt đầy đủ, ví dụ “chỉ ghi sản phẩm nếu ID chưa tồn tại và thao tác kiểm tra cùng ghi phải nguyên tử trên backend”. Chuỗi exists rồi insert không tự bảo đảm nguyên tử khi có nhiều request đồng thời.
+Some requirements cannot be fully expressed by the general repository/template API—for example, "write the product only if the ID does not yet exist, and both check and write must be atomic on the backend." An exists-then-insert sequence does not guarantee atomicity under concurrent requests.
 
-Nếu backend cung cấp một primitive atomic riêng, không nên đưa MapKeyValueAdapter hoặc client Redis trực tiếp vào ProductService. Hãy định nghĩa một port theo khả năng mà use case cần:
+If the backend provides a dedicated atomic primitive, do not inject MapKeyValueAdapter or a Redis client directly into ProductService. Define a port representing the capability the use case requires:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -361,7 +361,7 @@ public interface ProductAtomicWriter {
 }
 ~~~
 
-Một implementation hạ tầng có thể dùng lệnh atomic của backend hiện tại:
+An infrastructure implementation can use the current backend's atomic command:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -377,7 +377,7 @@ public class BackendProductAtomicWriter implements ProductAtomicWriter {
 
     @Override
     public boolean insertIfAbsent(Product product) {
-        // Chuyển Product sang định dạng backend và gọi primitive atomic.
+        // Convert Product to the backend format and invoke the atomic primitive.
         return client.putIfAbsent(
                 "products",
                 product.getId(),
@@ -387,22 +387,22 @@ public class BackendProductAtomicWriter implements ProductAtomicWriter {
 }
 ~~~
 
-BackendClient và putIfAbsent trong ví dụ là abstraction giả định, không phải API Spring Data KeyValue. Implementation thật phải dùng primitive được backend bảo đảm là atomic và phải xác định cách serialize, keyspace cùng ID.
+BackendClient and putIfAbsent in the example are hypothetical abstractions, not Spring Data KeyValue APIs. A real implementation must use a primitive guaranteed atomic by the backend and must define serialization, keyspace, and ID handling.
 
-Service có thể phụ thuộc vào ProductAtomicWriter nếu atomic insert là yêu cầu của use case. Tầng nghiệp vụ chỉ thấy khả năng “thêm nếu chưa tồn tại”; nó không biết lệnh vật lý hoặc thư viện client. Nếu chuyển backend, thay implementation của port và giữ contract nghiệp vụ ổn định.
+The service can depend on ProductAtomicWriter when atomic insert is a use case requirement. The business layer sees only the "insert if absent" capability; it knows nothing of physical commands or client libraries. When switching backends, swap the port implementation while keeping the business contract stable.
 
-Không nên giả định MapKeyValueAdapter mặc định cung cấp primitive insert-if-absent nguyên tử chỉ vì Map mặc định là ConcurrentHashMap. Một chuỗi kiểm tra và ghi gồm nhiều lời gọi vẫn có thể gặp race condition.
+Do not assume MapKeyValueAdapter provides an atomic insert-if-absent primitive by default merely because its default Map is ConcurrentHashMap. A check-and-write sequence spanning multiple calls can still encounter race conditions.
 
-## 10. Phân biệt custom query với business orchestration
+## 10. Distinguishing Custom Queries from Business Orchestration
 
-Custom repository fragment phù hợp với truy vấn cần truy cập dữ liệu theo một cách riêng. Ví dụ:
+Custom repository fragments fit queries that need to access data in a specific way. For example:
 
-- Lọc sản phẩm đang hoạt động.
-- Sắp xếp theo nhiều thuộc tính.
-- Tìm dữ liệu theo một property path.
-- Kết hợp các thao tác đọc/ghi ở tầng persistence thành một API repository rõ ràng.
+- Filtering active products.
+- Sorting by multiple properties.
+- Looking up data by a property path.
+- Combining persistence-layer read/write operations into a clean repository API.
 
-Service phù hợp với luồng công việc có nhiều bước:
+Services fit multi-step workflows:
 
 ~~~java
 public Product publish(String id) {
@@ -419,17 +419,17 @@ public Product publish(String id) {
 }
 ~~~
 
-Đoạn service này điều phối đọc sản phẩm, chuyển trạng thái, lưu lại, ghi audit và gửi thông báo. Repository không nên nhận trách nhiệm gửi thông báo hoặc quyết định chính sách phát hành.
+This service snippet coordinates loading the product, transitioning its state, saving it, recording an audit entry, and sending notifications. The repository should not take responsibility for sending notifications or deciding publishing policy.
 
-Ngược lại, nếu một custom query cần lấy tập bản ghi theo điều kiện, việc đưa toàn bộ logic query vào service sẽ khiến service phụ thuộc vào cú pháp SpEL, Sort hoặc chi tiết query engine. Hãy đóng gói truy vấn ở repository.
+Conversely, if a custom query needs to fetch a set of records by condition, putting all query logic in the service couples the service to SpEL syntax, Sort, or query engine details. Encapsulate the query inside the repository.
 
-## 11. Ranh giới transaction và giới hạn của Map adapter
+## 11. Transaction Boundaries and Map Adapter Limitations
 
-Service thường là nơi xác định ranh giới use case và transaction nếu hệ thống lưu trữ hỗ trợ transaction. Tuy nhiên, việc đặt @Transactional trên service không tự tạo transaction cho mọi adapter KeyValue.
+Services are usually where use case boundaries—and transaction boundaries if the storage system supports transactions—are defined. However, placing @Transactional on a service does not automatically create transactions for every KeyValue adapter.
 
-MapKeyValueAdapter lưu object trong bộ nhớ tiến trình. Nó không tự cung cấp transaction bền vững, rollback nhiều thao tác, replication hoặc khôi phục dữ liệu sau khi JVM dừng. Nếu use case cần bảo đảm nguyên tử giữa nhiều thao tác, phải xác minh khả năng của adapter và transaction manager đang cấu hình.
+MapKeyValueAdapter stores objects in process memory. It does not inherently provide durable transactions, multi-operation rollback, replication, or data recovery after JVM shutdown. If a use case requires atomicity across multiple operations, verify the capabilities of the configured adapter and transaction manager.
 
-Ví dụ, service gọi:
+For example, the service calls:
 
 ~~~java
 public void transferCategory(String sourceId, String targetId) {
@@ -444,23 +444,23 @@ public void transferCategory(String sourceId, String targetId) {
 }
 ~~~
 
-Hai lời gọi save không tự trở thành một thao tác nguyên tử chỉ vì chúng nằm trong cùng một method service. Nếu lần ghi thứ hai thất bại sau lần ghi thứ nhất, trạng thái có thể chỉ được cập nhật một phần, trừ khi adapter và transaction manager cung cấp bảo đảm tương ứng.
+Two save calls do not become an atomic operation merely because they sit in the same service method. If the second write fails after the first succeeds, state may be only partially updated unless the adapter and transaction manager provide corresponding guarantees.
 
-Ranh giới tầng giúp đặt transaction đúng nơi, nhưng không thay thế khả năng transaction thực tế của backend.
+Layer boundaries help place transactions in the right spot, but they do not substitute for actual backend transaction capabilities.
 
-## 12. Kiểm thử từng ranh giới riêng
+## 12. Testing Each Boundary Independently
 
-Tách tầng giúp kiểm thử dễ hơn vì mỗi test có một mục tiêu:
+Separating layers makes testing easier because each test has a single focus:
 
-| Loại kiểm thử | Thành phần chính | Điều cần xác nhận |
+| Test type | Primary component | What to verify |
 |---|---|---|
-| Unit test entity | Product | Bất biến và chuyển trạng thái |
-| Unit test service | ProductService + fake/mock repository | Use case gọi đúng thao tác và xử lý kết quả |
-| Repository integration test | ProductRepository + Map adapter | Query, mapping, insert/update và keyspace hoạt động đúng |
-| Adapter contract test | Adapter cụ thể | Hợp đồng put/get/delete/find/count được giữ đúng |
-| Application integration test | Spring context | Repository fragment được phát hiện và ghép vào proxy |
+| Entity unit test | Product | Invariants and state transitions |
+| Service unit test | ProductService + fake/mock repository | Use case calls the right operations and handles outcomes |
+| Repository integration test | ProductRepository + Map adapter | Queries, mapping, insert/update, and keyspaces work properly |
+| Adapter contract test | Specific adapter | Put/get/delete/find/count contract is upheld |
+| Application integration test | Spring context | Repository fragment is discovered and composed into the proxy |
 
-### Unit test cho entity
+### Entity Unit Test
 
 ~~~java
 @Test
@@ -473,9 +473,9 @@ void activateChangesProductState() {
 }
 ~~~
 
-Test này không cần khởi tạo Spring hoặc Map adapter vì chỉ kiểm tra hành vi của entity.
+This test does not need to start Spring or the Map adapter because it tests only entity behavior.
 
-### Unit test cho service
+### Service Unit Test
 
 ~~~java
 @Test
@@ -491,9 +491,9 @@ void activateLoadsChangesAndSavesProduct() {
 }
 ~~~
 
-Test này tập trung vào use case. Nó không cần biết repository implementation gọi KeyValueTemplate hay adapter nào.
+This test focuses on the use case. It does not need to know whether the repository implementation calls KeyValueTemplate or which adapter is used.
 
-### Integration test cho custom fragment
+### Custom Fragment Integration Test
 
 ~~~java
 @SpringBootTest
@@ -527,68 +527,68 @@ class ProductRepositoryIntegrationTest {
 }
 ~~~
 
-Test này xác nhận Spring phát hiện fragment implementation, query active == true được thực thi, và Sort theo name rồi id được áp dụng. Nó kiểm tra integration với Map adapter đang cấu hình, không chứng minh backend khác có cùng hiệu năng hoặc semantics.
+This test verifies that Spring discovers the fragment implementation, executes the active == true query, and applies the Sort by name then id. It tests integration with the configured Map adapter; it does not prove that another backend shares the same performance or semantics.
 
-Nếu repository fragment không được phát hiện, kiểm tra package của fragment interface, implementation name, repository scan base package và hậu tố implementation đang cấu hình. Đừng khắc phục bằng cách chuyển logic query sang service; đó là lỗi discovery của repository infrastructure.
+If a repository fragment is not discovered, check the fragment interface's package, implementation name, repository scan base package, and configured implementation suffix. Do not work around it by moving query logic into the service; that is a repository infrastructure discovery issue.
 
-## 13. Những dấu hiệu ranh giới đang bị phá vỡ
+## 13. Signs That Boundaries Are Breaking Down
 
-### Service phụ thuộc trực tiếp vào MapKeyValueAdapter
+### Service Depends Directly on MapKeyValueAdapter
 
-Service đang biết backend cụ thể. Thay adapter sẽ kéo theo thay đổi use case. Chuyển thao tác về repository hoặc một port có ý nghĩa nghiệp vụ.
+The service knows about a concrete backend. Swapping adapters will force changes to use cases. Move the operation into a repository or a business-meaningful port.
 
-### Service tự ghép keyspace và ID
+### Service Assembles Keyspaces and IDs Manually
 
-Service đang đảm nhận việc mapping lưu trữ. Để repository/template xác định keyspace và ID từ metadata entity.
+The service is taking over storage mapping. Let the repository/template determine keyspaces and IDs from entity metadata.
 
-### Repository thực hiện quy tắc nghiệp vụ nhiều bước
+### Repository Executes Multi-Step Business Rules
 
-Repository đang làm cả vai trò service. Đưa orchestration lên service; giữ repository tập trung vào truy vấn và persistence.
+The repository is taking over the service role. Move orchestration up into the service; keep the repository focused on querying and persistence.
 
-### Repository trả về Map hoặc cursor backend
+### Repository Returns a Map or Backend Cursor
 
-Contract đang rò rỉ chi tiết lưu trữ. Trả về entity, value object hoặc kiểu kết quả có ý nghĩa với caller.
+The contract is leaking storage details. Return entities, value objects, or result types meaningful to callers.
 
-### Service tự viết SpEL cho từng use case
+### Service Writes SpEL Directly for Each Use Case
 
-Service đang biết query engine. Đóng gói biểu thức và Sort trong repository method có tên theo miền.
+The service knows about the query engine. Encapsulate the expression and Sort inside a domain-named repository method.
 
-### Custom fragment chỉ bọc lại CRUD có sẵn
+### Custom Fragment Merely Wraps Existing CRUD
 
-Implementation mới không thêm hành vi hoặc abstraction có giá trị. Dùng API kế thừa từ KeyValueRepository trực tiếp.
+The new implementation adds no meaningful behavior or abstraction. Use the API inherited from KeyValueRepository directly.
 
-### Giả định mọi adapter có transaction và độ bền giống nhau
+### Assuming All Adapters Share Identical Transactions and Durability
 
-Abstraction chuẩn hóa API, không đồng nghĩa chuẩn hóa mọi bảo đảm vận hành. Xác minh transaction, atomicity, durability và consistency của backend cụ thể.
+Abstractions standardize APIs, not all operational guarantees. Verify transaction, atomicity, durability, and consistency behavior for your specific backend.
 
-## 14. Checklist khi mở rộng repository
+## 14. Checklist When Extending a Repository
 
-- [ ] Repository contract dùng tên và kiểu dữ liệu có ý nghĩa với miền.
-- [ ] CRUD cơ bản được kế thừa từ KeyValueRepository khi phù hợp.
-- [ ] Custom fragment chỉ bổ sung truy vấn hoặc thao tác persistence thực sự cần thiết.
-- [ ] Fragment implementation được đặt đúng package và theo quy ước discovery.
-- [ ] Repository implementation dùng KeyValueOperations thay vì phụ thuộc MapKeyValueAdapter khi không cần API đặc thù.
-- [ ] Entity bảo vệ bất biến và chuyển trạng thái nội tại.
-- [ ] Service điều phối use case và xử lý kết quả persistence.
-- [ ] Chi tiết keyspace, Map, prefix, collection và cursor không rò rỉ vào service.
-- [ ] Nếu cần atomic primitive riêng, có port hạ tầng được cô lập với domain/service.
-- [ ] Transaction và durability được xác minh theo adapter thực tế.
-- [ ] Có unit test cho entity/service và integration test cho repository fragment.
+- [ ] Repository contract uses domain-meaningful names and types.
+- [ ] Basic CRUD is inherited from KeyValueRepository when appropriate.
+- [ ] Custom fragments add only genuinely needed queries or persistence operations.
+- [ ] Fragment implementations are placed in the right package and follow discovery conventions.
+- [ ] Repository implementations use KeyValueOperations rather than depending on MapKeyValueAdapter when no adapter-specific API is required.
+- [ ] Entities protect invariants and internal state transitions.
+- [ ] Services orchestrate use cases and handle persistence results.
+- [ ] Keyspace, Map, prefix, collection, and cursor details do not leak into services.
+- [ ] When a dedicated atomic primitive is required, an infrastructure port is isolated from domain/service layers.
+- [ ] Transactions and durability are verified against the actual adapter.
+- [ ] Unit tests exist for entities/services and integration tests exist for repository fragments.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-1. Vì sao ProductService nên phụ thuộc ProductRepository thay vì MapKeyValueAdapter?
-2. Quy tắc “tên sản phẩm không được rỗng” nên được bảo vệ ở entity, service hay repository? Vì sao?
-3. Khi nào nên tạo custom repository fragment thay vì viết query trong service?
-4. Spring Data ghép fragment interface với implementation theo quy ước nào?
-5. Vì sao KeyValueOperations là dependency phù hợp hơn MapKeyValueAdapter trong một custom repository implementation dùng API KeyValue chung?
-6. Nếu backend có lệnh atomic insert-if-absent nhưng KeyValueOperations không biểu diễn được, nên tổ chức dependency thế nào?
-7. Vì sao @Transactional trên service không tự bảo đảm rollback khi dùng MapKeyValueAdapter?
-8. Test nào nên xác nhận repository fragment được Spring phát hiện và ghép vào repository proxy?
+1. Why should ProductService depend on ProductRepository instead of MapKeyValueAdapter?
+2. Should the rule "product name must not be blank" be enforced in the entity, service, or repository? Why?
+3. When should you create a custom repository fragment instead of writing the query in a service?
+4. By what convention does Spring Data pair a fragment interface with its implementation?
+5. Why is KeyValueOperations a better dependency than MapKeyValueAdapter in a custom repository implementation using general KeyValue APIs?
+6. If the backend has an atomic insert-if-absent command that KeyValueOperations cannot express, how should the dependency be structured?
+7. Why does @Transactional on a service not automatically guarantee rollback when using MapKeyValueAdapter?
+8. Which test verifies that Spring discovers a repository fragment and composes it into the repository proxy?
 
-**Gợi ý:** Với mỗi hành động, hãy lần theo dependency từ service xuống repository và adapter. Nếu service phải biết Map, tên keyspace, SpEL hoặc client backend, hãy xem có thể chuyển trách nhiệm đó xuống abstraction phù hợp hơn hay không.
+**Hint:** For each action, trace dependencies from the service down to the repository and adapter. If the service has to know about Maps, keyspace names, SpEL, or backend clients, check whether that responsibility can move down behind a more suitable abstraction.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Commons – Custom Repository Implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html)
 - [Spring Data KeyValue – KeyValueRepository API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/repository/KeyValueRepository.html)

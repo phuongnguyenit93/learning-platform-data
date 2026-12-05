@@ -1,51 +1,51 @@
-# Predicate xác định trạng thái mong đợi trong Spring Modulith
+# Predicates for Expected State in Spring Modulith
 
-## 1. Vì sao phải xác định đúng trạng thái mong đợi?
+## 1. Why Must the Expected State Be Defined Precisely?
 
-Trong Spring Modulith, một module có thể phát sự kiện để module khác tiếp tục công việc. Ví dụ, `payments` công bố `PaymentCaptured` còn `orders` nhận sự kiện và đổi trạng thái đơn hàng từ `AWAITING_PAYMENT` sang `PAID`. Nếu listener xử lý bất đồng bộ hoặc sau khi transaction được commit, trạng thái chưa chắc đã thay đổi ngay khi lệnh phát sự kiện trả về.
+In Spring Modulith, one module may publish an event for another module to continue processing. For instance, `payments` publishes `PaymentCaptured` while `orders` receives the event and transitions the order status from `AWAITING_PAYMENT` to `PAID`. If the listener handles it asynchronously or after the transaction commits, the state may not have changed yet when the event-publishing call returns.
 
-`Scenario` trong `org.springframework.modulith.test` hỗ trợ kiểm thử luồng này. Sau khi kích hoạt hành vi, `andWaitForStateChange(...)` đọc lại một trạng thái có thể quan sát và **chờ đến khi điều kiện mong đợi trở thành đúng**. Điều kiện đó được biểu diễn bằng `Predicate` của Java.
+`Scenario` in `org.springframework.modulith.test` supports testing such flows. After triggering behavior, `andWaitForStateChange(...)` re-reads an observable state and **waits until the expected condition becomes true**. That condition is expressed using a Java `Predicate`.
 
-Một bài test tốt phải trả lời chính xác: **Thay đổi nào chứng minh nghiệp vụ đã hoàn tất?** Đơn hàng đã tồn tại? Đã nhận event? Đã có trạng thái bất kỳ? Hay đã trở thành `PAID` với đầy đủ dữ liệu thanh toán? Những điều kiện này không tương đương.
+A good test must answer precisely: **Which change proves the business process has finished?** Does the order exist? Was the event received? Does it have any status? Or has it become `PAID` with complete payment data? These conditions are not equivalent.
 
-Đây là chủ đề *State change* thuộc học phần `SPRING_MODULITH_VERIFICATION_TESTING`: rèn luyện kiểm thử `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu và tích hợp, kết hợp kiểm chứng ranh giới module bằng `ApplicationModules` để ngăn hồi quy trong CI.
+This is the *State change* topic in the `SPRING_MODULITH_VERIFICATION_TESTING` module: practicing `@ApplicationModuleTest`, event, database, and integration testing, combined with module boundary verification using `ApplicationModules` to prevent regressions in CI.
 
-**Mục tiêu:** sau bài này, bạn có thể thiết kế `Predicate` đúng về mặt nghiệp vụ; phân biệt điều kiện chờ với assertion; xử lý `Optional`, `null`, enum, số đếm và trạng thái tổng hợp; nhận diện điều kiện quá rộng/quá hẹp; và viết test ổn định khi event hoặc database xử lý bất đồng bộ.
+**Objectives:** after this lesson, you will be able to design business-accurate `Predicate`s; distinguish wait conditions from assertions; handle `Optional`, `null`, enums, counts, and composite states; recognize overly broad or overly narrow conditions; and write reliable tests when events or databases process asynchronously.
 
-## 2. Vị trí của `Predicate` trong một scenario
+## 2. Where `Predicate` Fits in a Scenario
 
-Luồng tổng quát:
+General flow:
 
 ```java
 scenario.publish(new DomainEvent(...))
         .andWaitForStateChange(
                 () -> stateReader.read(...),
-                state -> /* trạng thái mong đợi đã đạt? */)
-        .andVerify(state -> /* assertion trên kết quả đạt điều kiện */);
+                state -> /* has the expected state been reached? */)
+        .andVerify(state -> /* assertion on the satisfied result */);
 ```
 
-Trong đó:
+Where:
 
-| Phần | Ý nghĩa | Quy tắc thiết kế |
+| Part | Meaning | Design rule |
 | --- | --- | --- |
-| `publish(...)` hoặc `stimulate(...)` | Kích hoạt hành vi cần kiểm thử. | Sử dụng đường giao tiếp thực của module khi có thể. |
-| `Supplier<S>` | Tải trạng thái đang quan sát ở mỗi lượt chờ. | Chỉ đọc, có thể gọi lại; không giữ entity cũ hoặc gây side effect. |
-| `Predicate<? super S>` | Trả `true` khi trạng thái đã đạt tiêu chí kết thúc. | Mô tả chính xác đích nghiệp vụ, không chỉ kiểm tra object tồn tại. |
-| `andVerify(...)` | Xác minh giá trị đã được chấp nhận. | Tạo assertion rõ ràng; không thay thế điều kiện chờ. |
+| `publish(...)` or `stimulate(...)` | Triggers the behavior under test. | Use the module's actual communication path whenever possible. |
+| `Supplier<S>` | Loads the observed state on each wait iteration. | Read-only, repeatable; never retain stale entities or cause side effects. |
+| `Predicate<? super S>` | Returns `true` when the state meets the completion criteria. | Describe the exact business goal, not merely object existence. |
+| `andVerify(...)` | Verifies the accepted value. | Write clear assertions; never substitute for the wait condition. |
 
 ```mermaid
 flowchart TD
-    A["Test phát event / kích hoạt service"] --> B["Listener hoặc service xử lý"]
-    A --> C["Supplier đọc trạng thái mới"]
+    A["Test publishes event / triggers service"] --> B["Listener or service processes"]
+    A --> C["Supplier reads fresh state"]
     B --> D[("Database / read model")]
     C --> D
     D --> E{"Predicate(state)"}
-    E -->|"false: chưa đạt"| C
-    E -->|"true: đã đạt"| F["andVerify(state)"]
-    E -->|"quá hạn chờ"| G["Test thất bại do timeout"]
+    E -->|"false: not yet reached"| C
+    E -->|"true: reached"| F["andVerify(state)"]
+    E -->|"wait limit exceeded"| G["Test fails due to timeout"]
 ```
 
-`Predicate<S>` là một functional interface của Java:
+`Predicate<S>` is a Java functional interface:
 
 ```java
 import java.util.function.Predicate;
@@ -55,37 +55,37 @@ Predicate<OrderStatus> paid = status -> status == OrderStatus.PAID;
 boolean reached = paid.test(OrderStatus.PAID); // true
 ```
 
-Với `Scenario`, việc trả `false` có nghĩa là **chưa hoàn tất, tiếp tục chờ khi còn thời gian**; `true` có nghĩa là **đủ điều kiện để chuyển sang bước xác minh**. Một exception bên trong predicate không phải tín hiệu “chưa đạt” an toàn: nó có thể khiến kịch bản thất bại. Hãy viết predicate chịu được các trạng thái trung gian hợp lệ như `null` hoặc `Optional.empty()`.
+With `Scenario`, returning `false` means **not yet complete, keep waiting while time remains**; `true` means **ready to proceed to verification**. Throwing an exception inside a predicate is not a safe "not yet reached" signal: it can fail the scenario immediately. Write predicates that tolerate valid intermediate states such as `null` or `Optional.empty()`.
 
-## 3. Điều kiện *có dữ liệu* khác với điều kiện *đúng dữ liệu*
+## 3. *Has Data* vs. *Has the Right Data*
 
-Giả sử truy vấn `OrderQueries.statusOf(id)` trả về `Optional<OrderStatus>`. Ngay trước khi thanh toán, truy vấn đã có `Optional.of(AWAITING_PAYMENT)`. Điều kiện “có giá trị” sẽ thành công tức thì dù đơn hàng vẫn chưa được thanh toán.
+Suppose the query `OrderQueries.statusOf(id)` returns `Optional<OrderStatus>`. Right before payment, the query already returns `Optional.of(AWAITING_PAYMENT)`. A "has a value" condition succeeds immediately even though the order is still unpaid.
 
-So sánh:
+Compare:
 
 ```java
-// Sai mục tiêu: chỉ xác nhận đơn hàng đã có trong kho dữ liệu.
+// Wrong target: only confirms the order already exists in storage.
 state -> state.isPresent()
 
-// Đúng mục tiêu: đơn hàng đã chuyển sang trạng thái PAID.
+// Right target: the order has transitioned to the PAID status.
 state -> state.filter(s -> s == OrderStatus.PAID).isPresent()
 ```
 
-Overload chỉ nhận `Supplier` của `andWaitForStateChange` dùng một tiêu chí mặc định; không nên dựa vào tiêu chí đó nếu cần kiểm tra **giá trị bên trong**. Các tình huống dưới đây cho thấy vì sao predicate riêng an toàn hơn:
+The `Supplier`-only overload of `andWaitForStateChange` uses a default criterion; do not rely on it when you need to inspect the **inner value**. The cases below show why a custom predicate is safer:
 
-| Trạng thái được đọc | Có thể bị hiểu là đã có kết quả? | Predicate phản ánh yêu cầu nghiệp vụ |
+| Observed state | Could be mistaken for having a result? | Predicate reflecting business intent |
 | --- | --- | --- |
-| `Optional.of(AWAITING_PAYMENT)` | `Optional` đã có phần tử. | `v -> v.filter(s -> s == PAID).isPresent()` |
-| `Order` không `null` nhưng `status = NEW` | Aggregate đã tồn tại. | `o -> o != null && o.getStatus() == PAID` |
-| Số đếm `0` | Giá trị `Integer`/`Long` không `null`. | `n -> n >= expectedCount` nếu được phép nhiều hơn ngưỡng. |
-| DTO có `success = false` | DTO đã được trả về. | `result -> result != null && result.success()` |
-| `Optional.empty()` | Không có bản ghi. | Kiểm tra `Optional` và nội dung khi bản ghi xuất hiện. |
+| `Optional.of(AWAITING_PAYMENT)` | `Optional` already holds an element. | `v -> v.filter(s -> s == PAID).isPresent()` |
+| Non-`null` `Order` with `status = NEW` | Aggregate already exists. | `o -> o != null && o.getStatus() == PAID` |
+| Count `0` | `Integer`/`Long` value is non-`null`. | `n -> n >= expectedCount` if exceeding the threshold is allowed. |
+| DTO with `success = false` | DTO was returned. | `result -> result != null && result.success()` |
+| `Optional.empty()` | No record exists yet. | Check `Optional` and its content once the record appears. |
 
-**Nguyên tắc:** hãy định nghĩa điều kiện hoàn tất bằng **biến đổi nghiệp vụ có thể quan sát**, thay vì đặc điểm kỹ thuật của giá trị trả về (`non-null`, `isPresent`, collection không rỗng).
+**Principle:** define the completion condition via an **observable business transformation**, rather than technical traits of the return value (`non-null`, `isPresent`, non-empty collection).
 
-## 4. Ví dụ đầy đủ: chờ đơn hàng chuyển sang `PAID`
+## 4. Complete Example: Waiting for an Order to Become `PAID`
 
-Ví dụ giả định hệ thống có `OrderStatus`, sự kiện `PaymentCaptured`, cổng truy vấn `OrderQueries` và fixture `OrderFixture`. Đây là các class nghiệp vụ do ứng dụng cung cấp, không phải API dựng sẵn của Spring Modulith. `OrderFixture.createAwaitingPaymentAndCommit()` tạo đơn hàng và **commit** trạng thái ban đầu trước khi sự kiện được phát.
+The example assumes the system has `OrderStatus`, a `PaymentCaptured` event, an `OrderQueries` query port, and an `OrderFixture`. These are application-provided domain classes, not built-in Spring Modulith APIs. `OrderFixture.createAwaitingPaymentAndCommit()` creates the order and **commits** its initial state before the event is published.
 
 ```java
 import java.util.Optional;
@@ -102,9 +102,9 @@ public interface OrderQueries {
 }
 ```
 
-Các khai báo `public` ở ví dụ được đặt trong **các file Java riêng** khi đưa vào dự án. Listener và fixture là thành phần do ứng dụng triển khai.
+Each `public` declaration in the example belongs in **its own Java file** in a real project. Listeners and fixtures are application-implemented components.
 
-Bài test tích hợp của module `orders`:
+Integration test for the `orders` module:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -126,7 +126,7 @@ class OrderStatePredicateTests {
     void capturedPaymentMakesOrderPaid(Scenario scenario) {
         UUID id = fixture.createAwaitingPaymentAndCommit();
 
-        // Fixture xác nhận điểm xuất phát của bài test.
+        // Fixture confirms the test's starting point.
         assertThat(orderQueries.statusOf(id))
                 .contains(OrderStatus.AWAITING_PAYMENT);
 
@@ -142,57 +142,57 @@ class OrderStatePredicateTests {
 }
 ```
 
-Trình tự khi chạy:
+Execution sequence:
 
-1. `OrderFixture` tạo đơn hàng `AWAITING_PAYMENT`; assertion đầu tiên xác minh dữ liệu đầu vào.
-2. `Scenario.publish(...)` gửi sự kiện làm *stimulus*; listener xử lý và cập nhật trạng thái nếu được bootstrap trong test context.
-3. `Supplier` đọc `orderQueries.statusOf(id)` khi cần. `Optional.of(AWAITING_PAYMENT)` khiến predicate trả `false`; lúc chưa có record, `Optional.empty()` cũng trả `false`.
-4. Khi đọc thấy `Optional.of(PAID)`, predicate trả `true`. Kịch bản chuyển sang `andVerify(...)` với kết quả đã được chấp nhận.
-5. Nếu trạng thái đích không xuất hiện trong thời gian chờ, test thất bại vì timeout; test không tự coi `PAYMENT_FAILED` là thành công.
+1. `OrderFixture` creates an `AWAITING_PAYMENT` order; the first assertion verifies the input data.
+2. `Scenario.publish(...)` dispatches the event as the *stimulus*; the listener processes it and updates the state if bootstrapped in the test context.
+3. `Supplier` reads `orderQueries.statusOf(id)` as needed. `Optional.of(AWAITING_PAYMENT)` makes the predicate return `false`; before a record exists, `Optional.empty()` also returns `false`.
+4. Once `Optional.of(PAID)` is read, the predicate returns `true`. The scenario proceeds to `andVerify(...)` with the accepted result.
+5. If the target state does not appear within the wait duration, the test fails with a timeout; it will never mistakenly treat `PAYMENT_FAILED` as success.
 
-> Chú ý phạm vi: một `@ApplicationModuleTest` không mặc nhiên bootstrap mọi module trong toàn ứng dụng. Nếu listener xử lý sự kiện nằm ở module khác, cần cấu hình dependencies/bootstrap mode phù hợp hoặc đặt kịch bản tại cấp kiểm thử tích hợp rộng hơn. Một predicate đúng không thể bù cho một listener vắng mặt trong test context.
+> Scope note: an `@ApplicationModuleTest` does not automatically bootstrap every module across the entire application. If the event listener lives in another module, configure the appropriate dependencies/bootstrap mode or place the scenario at a broader integration-test level. A correct predicate cannot compensate for a listener missing from the test context.
 
-### 4.1. Vì sao không đặt assertion vào predicate?
+### 4.1. Why Not Put Assertions Inside the Predicate?
 
-Tránh cách làm:
+Avoid doing this:
 
 ```java
-// Không phù hợp: assertion có thể ném lỗi ngay ở lượt đọc đầu.
+// Unsuitable: the assertion may throw on the very first read.
 current -> {
     assertThat(current).contains(OrderStatus.PAID);
     return true;
 }
 ```
 
-Khi state vẫn là `AWAITING_PAYMENT`, assertion ném exception trước khi scenario được quyền chờ thêm. Điều kiện chờ nên là **một boolean rõ ràng**, còn `andVerify(...)` dành cho assertion báo kết quả cuối.
+While the state is still `AWAITING_PAYMENT`, the assertion throws an exception before the scenario is allowed to keep waiting. The wait condition should be **a clean boolean**, while `andVerify(...)` is meant for assertions reporting the final outcome.
 
-## 5. Thiết kế predicate theo từng loại state
+## 5. Designing Predicates by State Type
 
-### 5.1. `Optional<T>`: vừa có giá trị, vừa đúng giá trị
+### 5.1. `Optional<T>`: Both Present and Matching the Target Value
 
-Một `Optional` có thể rỗng khi entity chưa xuất hiện hoặc có giá trị trung gian. Viết predicate theo cấu trúc `filter(...).isPresent()` giúp xử lý cả hai tình huống:
+An `Optional` may be empty before the entity appears, or hold an intermediate value. Writing the predicate with `filter(...).isPresent()` handles both cases:
 
 ```java
 // Optional<OrderStatus>
 state -> state.filter(s -> s == OrderStatus.PAID).isPresent()
 
-// Optional<OrderSummary>; giả định OrderSummary có paid() và receiptId().
+// Optional<OrderSummary>; assumes OrderSummary has paid() and receiptId().
 summary -> summary.filter(s -> s.paid() && s.receiptId() != null)
                   .isPresent()
 ```
 
-Điều kiện trên giả định chính `Supplier` không trả `null` thay cho `Optional`. Nếu API có thể trả `null`, hãy sửa hợp đồng nguồn đọc để trả `Optional.empty()`, hoặc phòng vệ tường minh trước khi dùng `filter`.
+This assumes `Supplier` itself never returns `null` instead of an `Optional`. If an API can return `null`, fix the reader contract to return `Optional.empty()`, or guard explicitly before calling `filter`.
 
-### 5.2. Enum và trạng thái kết thúc
+### 5.2. Enums and Terminal States
 
-Với enum, so sánh bằng `==` vừa trực tiếp vừa an toàn khi biến có thể `null`:
+For enums, `==` comparison is both direct and safe when the variable might be `null`:
 
 ```java
-// Supplier trả OrderStatus hoặc null.
+// Supplier returns OrderStatus or null.
 status -> status == OrderStatus.PAID
 ```
 
-Nếu muốn test dừng sớm khi nghiệp vụ đạt **một trong các trạng thái kết thúc** (`PAID` hoặc `PAYMENT_FAILED`) và sau đó phân biệt kết quả thành công/thất bại:
+If you want the test to stop early when the workflow reaches **one of the terminal states** (`PAID` or `PAYMENT_FAILED`) and then distinguish success from failure:
 
 ```java
 scenario.publish(new PaymentCaptured(id, "TX-205"))
@@ -205,11 +205,11 @@ scenario.publish(new PaymentCaptured(id, "TX-205"))
                 assertThat(state).contains(OrderStatus.PAID));
 ```
 
-Với cách này, `PAYMENT_FAILED` làm điều kiện **dừng chờ** thành công nhưng assertion sau đó **thất bại ngay** vì kỳ vọng là `PAID`. Đây là kỹ thuật hữu ích khi trạng thái thất bại là terminal state và không thể chuyển tiếp sang thành công trong kịch bản. Nếu nghiệp vụ cho phép phục hồi từ trạng thái lỗi, phải thiết kế điều kiện phù hợp với luồng thực thay vì tự coi lỗi là cuối cùng.
+With this approach, `PAYMENT_FAILED` satisfies the **stop-waiting** condition, but the subsequent assertion **fails immediately** because `PAID` was expected. This is useful when the failure state is a terminal state and cannot transition further to success in the scenario. If the business process allows recovery from the failure state, design the condition to match the actual flow instead of assuming failure is final.
 
-### 5.3. Số đếm, ngưỡng và điều kiện chính xác
+### 5.3. Counts, Thresholds, and Exact Conditions
 
-Với tiến trình import 100 bản ghi:
+For an import process of 100 records:
 
 ```java
 scenario.publish(new ImportRequested(batchId))
@@ -219,11 +219,11 @@ scenario.publish(new ImportRequested(batchId))
         .andVerify(count -> assertThat(count).isGreaterThanOrEqualTo(100));
 ```
 
-`>= 100` phù hợp nếu nghiệp vụ chỉ yêu cầu đạt tối thiểu 100 đơn vị công việc. Nếu số phần tử **bắt buộc bằng chính xác** 100, hãy dùng `count -> count == 100`, kết hợp kiểm tra invariant riêng để phát hiện ghi thừa. Đừng dùng `count > 0` khi yêu cầu là *toàn bộ batch hoàn tất*: điều kiện đó chỉ chứng minh một phần công việc đã xong.
+`>= 100` is suitable when the business rule only requires reaching at least 100 units of work. If the element count **must equal exactly** 100, use `count -> count == 100`, paired with an invariant check to detect over-writes. Do not use `count > 0` when the requirement is *the entire batch completed*: that condition only proves part of the work finished.
 
-### 5.4. Aggregate hoặc DTO với nhiều điều kiện `AND`
+### 5.4. Aggregates or DTOs with Multiple `AND` Conditions
 
-Trạng thái `PAID` có thể chưa đủ nếu không có mã giao dịch và thời điểm thanh toán. Tốt nhất dùng một snapshot đọc nhất quán qua public query API:
+The `PAID` status alone may be insufficient without a transaction ID and payment timestamp. It is best to read a consistent snapshot through a public query API:
 
 ```java
 import java.time.Instant;
@@ -252,52 +252,52 @@ scenario.publish(new PaymentCaptured(id, "TX-206"))
         });
 ```
 
-Ở đây ví dụ giả định `OrderQueries` còn khai báo `Optional<PaymentView> paymentViewOf(UUID id)`. Cách đọc snapshot cho phép kiểm tra nhiều thuộc tính **của cùng một kết quả**, tránh ghép một trạng thái mới với một trường cũ từ hai query không đồng bộ. Khi API trả về aggregate JPA, mỗi lượt poll cũng cần tải trạng thái hiện tại thay vì giữ tham chiếu entity trước sự kiện.
+Here the example assumes `OrderQueries` also declares `Optional<PaymentView> paymentViewOf(UUID id)`. Reading a snapshot lets you verify multiple properties **of the same result**, avoiding mixing a new status with an old field across two unsynchronized queries. When an API returns a JPA aggregate, each poll must also load current state rather than holding a pre-event entity reference.
 
-### 5.5. Điều kiện `OR`, collection và tính tương quan
+### 5.5. `OR` Conditions, Collections, and Correlation
 
-`OR` phù hợp khi nhiều trạng thái là kết quả có thể chấp nhận, ví dụ `SHIPPED` **hoặc** `PICKED_UP`. Với collection, phải xác định `anyMatch` hay `allMatch` tùy nghiệp vụ:
+`OR` fits when multiple states are acceptable outcomes, such as `SHIPPED` **or** `PICKED_UP`. With collections, decide between `anyMatch` and `allMatch` according to the domain rule:
 
 ```java
-// Chỉ cần một item đã được giao.
+// Only one item needs to be delivered.
 items -> items != null && items.stream().anyMatch(ItemStatus::delivered)
 
-// Tất cả item phải được giao, và batch không được rỗng.
+// All items must be delivered, and the batch must not be empty.
 items -> items != null && !items.isEmpty()
         && items.stream().allMatch(ItemStatus::delivered)
 ```
 
-Không bỏ điều kiện `!items.isEmpty()` nếu danh sách rỗng không được coi là hoàn tất: `Stream.allMatch(...)` trả `true` cho stream rỗng theo logic toán học.
+Do not omit `!items.isEmpty()` if an empty list does not count as complete: `Stream.allMatch(...)` returns `true` for an empty stream by vacuous truth.
 
-Quan trọng hơn, `Predicate` phải kiểm tra **đúng thực thể của kịch bản**. Nếu đợi tổng số đơn hàng có trạng thái `PAID` trên toàn hệ thống tăng lên, một test khác có thể khiến điều kiện đúng. Query nên lọc bằng `orderId`, `batchId` hoặc correlation ID riêng cho mỗi lần chạy.
+More importantly, `Predicate` must inspect **the exact entity belonging to the scenario**. If you wait for the system-wide count of `PAID` orders to increase, another test could trigger the condition. Queries should filter by `orderId`, `batchId`, or a per-run correlation ID.
 
-## 6. Những tính chất của một predicate đáng tin cậy
+## 6. Properties of a Reliable Predicate
 
-| Tính chất | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 | --- | --- | --- |
-| **Đúng mục tiêu** | `true` phản ánh yêu cầu nghiệp vụ, không phản ánh sự hiện diện kỹ thuật. | `status == PAID`, không phải `order != null`. |
-| **An toàn khi chưa có dữ liệu** | `null`, `Optional.empty()`, bản ghi trung gian đều cho `false` khi thích hợp. | `result != null && result.isComplete()`. |
-| **Thuần túy** | Không ghi DB, phát event, gọi nghiệp vụ có side effect hay sửa biến của test. | `snapshot -> snapshot.done()`. |
-| **Có thể đánh giá nhiều lần** | Cùng một state cho cùng kết quả; không phụ thuộc thời điểm, số lần poll hay random. | So sánh dữ liệu, không tăng bộ đếm trong lambda. |
-| **Rõ phạm vi** | Gắn với ID và context của hành vi đã kích hoạt. | `statusOf(orderId)` thay vì `findLatestPaidOrder()`. |
-| **Không vượt ranh giới module** | Kiểm chứng qua API được module sở hữu cho phép dùng. | `OrderQueries`, không import repository nội bộ của module khác. |
+| **On-target** | `true` reflects the business requirement, not technical presence. | `status == PAID`, not `order != null`. |
+| **Safe before data arrives** | `null`, `Optional.empty()`, intermediate records yield `false` appropriately. | `result != null && result.isComplete()`. |
+| **Pure** | Does not write DB, publish events, invoke side-effecting logic, or mutate test variables. | `snapshot -> snapshot.done()`. |
+| **Idempotent / repeatable** | The same state yields the same result; independent of timing, poll count, or randomness. | Compare data; never increment a counter inside the lambda. |
+| **Scoped** | Tied to the ID and context of the triggered behavior. | `statusOf(orderId)` rather than `findLatestPaidOrder()`. |
+| **Respects module boundaries** | Verified through an API permitted by the owning module. | `OrderQueries`, not importing another module's internal repository. |
 
-### 6.1. Tránh side effect trong `Supplier` và `Predicate`
+### 6.1. Avoiding Side Effects in `Supplier` and `Predicate`
 
 ```java
-// Không tốt: mỗi lượt poll lại tự cập nhật nghiệp vụ.
+// Bad: each poll mutates domain state itself.
 () -> {
     orderService.markPaid(id);
     return orderQueries.statusOf(id);
 }
 
-// Không tốt: predicate sửa dữ liệu mà chính nó kiểm tra.
+// Bad: predicate modifies the very data it checks.
 state -> {
     auditRepository.markVerified(id);
     return state.filter(s -> s == OrderStatus.PAID).isPresent();
 }
 
-// Tốt: Supplier chỉ đọc; Predicate chỉ đánh giá.
+// Good: Supplier only reads; Predicate only evaluates.
 scenario.publish(new PaymentCaptured(id, "TX-209"))
         .andWaitForStateChange(
                 () -> orderQueries.statusOf(id),
@@ -305,19 +305,19 @@ scenario.publish(new PaymentCaptured(id, "TX-209"))
         .andVerify(state -> assertThat(state).contains(OrderStatus.PAID));
 ```
 
-Ở ví dụ cuối, hai biểu thức lambda chỉ làm nhiệm vụ đọc và đánh giá, nên có thể chạy lặp lại trong quá trình chờ. Tác động phụ có thể làm thay đổi trình tự event, che lỗi production và khiến bài test khó lặp lại.
+In the final example, both lambdas only read and evaluate, so they can execute repeatedly while waiting. Side effects can alter event ordering, mask production bugs, and make tests non-reproducible.
 
-### 6.2. Không giữ entity cũ trong lambda
+### 6.2. Do Not Retain Stale Entities in Lambdas
 
 ```java
-// Có nguy cơ sai: `existing` có thể là JPA entity đã tải trước event.
+// Risky: `existing` may be a JPA entity loaded before the event.
 Order existing = orderRepository.findById(id).orElseThrow();
 
 scenario.publish(new PaymentCaptured(id, "TX-207"))
         .andWaitForStateChange(existing::isPaid, paid -> paid);
 ```
 
-Hãy tải lại state mỗi khi `Supplier` được gọi:
+Reload state every time `Supplier` is invoked:
 
 ```java
 scenario.publish(new PaymentCaptured(id, "TX-207"))
@@ -327,23 +327,23 @@ scenario.publish(new PaymentCaptured(id, "TX-207"))
         .andVerify(order -> assertThat(order).isPresent());
 ```
 
-Đây là ví dụ dùng repository **bên trong module sở hữu aggregate**. Nếu test ở module khác, nên dùng public query service thay vì phụ thuộc trực tiếp vào repository nội bộ. Ngay cả khi gọi lại `findById`, persistence context của JPA có thể trả entity được cache trong transaction test kéo dài; khi đó cần thiết kế cách đọc lại dữ liệu đã commit bằng projection hoặc transaction/persistence context phù hợp.
+This example uses a repository **inside the module owning the aggregate**. If the test lives in another module, use a public query service instead of depending directly on an internal repository. Even when re-invoking `findById`, JPA's persistence context may return a cached entity within a long-lived test transaction; in that case, design a way to re-read committed data using a projection or an appropriate transaction/persistence context.
 
-## 7. `Predicate`, `andVerify` và vấn đề đúng ở một thời điểm
+## 7. `Predicate`, `andVerify`, and the Point-in-Time Question
 
-Ba câu hỏi cần phân biệt:
+Distinguish three questions:
 
-1. **Khi nào ngừng chờ?** Do `Predicate` quyết định.
-2. **Khi ngừng chờ, có đạt kỳ vọng của test không?** Do assertion trong `andVerify` quyết định.
-3. **Trạng thái có giữ đúng về sau không?** Một lần predicate trả `true` **chưa chứng minh** trạng thái đó bền vững.
+1. **When to stop waiting?** Decided by `Predicate`.
+2. **Once waiting stops, are the test expectations met?** Decided by the assertions in `andVerify`.
+3. **Does the state remain valid afterward?** A single `true` from the predicate **does not prove** the state is durable.
 
-Ví dụ một lỗi làm đơn hàng chuyển thoáng qua `PAID` rồi quay về `AWAITING_PAYMENT`: bài test chỉ đợi `status == PAID` có thể pass ngay khi thấy giá trị trung gian. Nếu yêu cầu là trạng thái cuối cùng ổn định, hãy xác định một dấu hiệu hoàn tất bền vững (ví dụ có transaction reference đã commit, outbox confirmation hoặc trạng thái terminal), đồng thời kiểm tra thêm quy tắc bất biến ở bài test phù hợp. Đừng mặc định `andWaitForStateChange` xác nhận trạng thái ổn định trong một khoảng thời gian.
+For example, suppose a bug transitions an order briefly to `PAID` and then back to `AWAITING_PAYMENT`: a test waiting only for `status == PAID` can pass as soon as it sees the transient value. If a stable final state is required, identify a durable completion marker (such as a committed transaction reference, outbox confirmation, or terminal status), and also test invariants in an appropriate test. Do not assume `andWaitForStateChange` verifies state stability over a period of time.
 
-Với hệ thống bất đồng bộ, trạng thái phải được đọc qua một nguồn **có thể thấy commit**. Một entity đang được quản lý trong persistence context cũ, transaction isolation giữ snapshot, cache, hoặc read replica trễ có thể khiến predicate mãi nhận `false`. Timeout là dấu hiệu cần điều tra nguồn quan sát và listener; việc tăng thời gian chờ không sửa được lỗi ngữ nghĩa.
+In asynchronous systems, state must be read from a source that **can observe commits**. An entity managed in an old persistence context, snapshot-holding transaction isolation, caching, or read-replica lag can cause the predicate to keep returning `false`. A timeout is a signal to investigate the observation source and listener; increasing the wait duration will not fix a semantic bug.
 
-## 8. Cấu hình timeout và xử lý trạng thái lỗi
+## 8. Timeout Configuration and Handling Error States
 
-Predicate chính xác cần kết hợp thời gian chờ hữu hạn. Có thể định cấu hình giới hạn trước khi chọn điều kiện thay đổi trạng thái:
+An accurate predicate should be paired with a bounded wait duration. You can configure the limit before specifying the state-change condition:
 
 ```java
 import java.time.Duration;
@@ -356,38 +356,38 @@ scenario.publish(new PaymentCaptured(id, "TX-208"))
         .andVerify(state -> assertThat(state).contains(OrderStatus.PAID));
 ```
 
-`5` giây chỉ là giá trị minh họa, cần chọn theo môi trường thực tế và SLA của bài test. Kịch bản trả `false` liên tục đến hết giới hạn sẽ timeout. Nếu predicate ném exception do lỗi lập trình (`NullPointerException`, lazy load ngoài transaction...), hãy sửa lỗi đó; không che bằng `Thread.sleep(...)`.
+`5` seconds is only illustrative and should be chosen based on the actual environment and test SLA. A scenario returning `false` continuously until the limit expires will time out. If a predicate throws an exception due to a programming error (`NullPointerException`, lazy loading outside a transaction, etc.), fix that bug; do not mask it with `Thread.sleep(...)`.
 
-Một vài trường hợp lỗi cần chiến lược khác nhau:
+Different error cases require different strategies:
 
-| Trạng thái quan sát | Thiết kế phù hợp | Lý do |
+| Observed state | Suitable design | Reason |
 | --- | --- | --- |
-| `PENDING` hợp lệ rồi chuyển `PAID`. | Chờ `status == PAID`. | `PENDING` là trạng thái trung gian. |
-| Có terminal state `FAILED` bên cạnh `PAID`. | Chờ một trong hai terminal state, assertion chỉ chấp nhận `PAID`. | Báo thất bại sớm thay vì chờ vô ích đến timeout. |
-| Có thể retry từ `FAILED` sang `PAID`. | Chờ theo trạng thái hoàn tất cuối của quy trình retry. | Không dừng quá sớm ở lỗi tạm thời. |
-| Kết quả là bộ đếm tăng. | Chọn `>= target` hoặc `== target` theo invariant. | Điều kiện khác nhau dẫn tới ý nghĩa test khác nhau. |
-| Hệ thống đọc qua cache/read model. | Chờ trên đúng API của consumer hoặc nguồn commit theo mục đích test. | Tránh false negative do đọc sai lớp dữ liệu. |
+| Valid `PENDING` transitioning to `PAID`. | Wait for `status == PAID`. | `PENDING` is an intermediate state. |
+| Terminal `FAILED` state alongside `PAID`. | Wait for either terminal state; assertion accepts only `PAID`. | Fails fast instead of waiting pointlessly until timeout. |
+| Retries possible from `FAILED` to `PAID`. | Wait for the final completion state of the retry workflow. | Avoids stopping prematurely on a transient failure. |
+| Result is an increasing counter. | Choose `>= target` or `== target` per the invariant. | Different conditions yield different test semantics. |
+| System reads via cache/read model. | Wait on the right consumer API or committed source per test goal. | Prevents false negatives from reading the wrong data layer. |
 
-## 9. Chẩn đoán predicate quá rộng, quá hẹp và không ổn định
+## 9. Diagnosing Overly Broad, Overly Narrow, and Flaky Predicates
 
-| Hiện tượng | Khả năng xảy ra | Cách khắc phục |
+| Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Scenario thoát khỏi chờ ngay nhưng `andVerify` thất bại. | Predicate quá rộng (`isPresent`, non-null, `count > 0`). | Kiểm tra chính xác enum/field/threshold mong đợi. |
-| Timeout dù event listener đã ghi dữ liệu. | Supplier đọc entity cũ, sai ID, cache hoặc transaction không thấy commit. | Đối chiếu DB và kết quả supplier; sửa cách đọc trạng thái. |
-| Timeout khi state đã là `PAYMENT_FAILED`. | Predicate chỉ cho phép `PAID` mà lỗi là terminal. | Cân nhắc chờ mọi terminal state rồi assert kết quả mong đợi. |
-| Test pass dù chỉ xử lý một phần. | `anyMatch` hoặc `count > 0` được dùng thay yêu cầu toàn bộ. | Dùng `allMatch` có kiểm tra collection không rỗng hoặc so sánh số đếm đúng. |
-| CI pass/fail không ổn định. | Dữ liệu giữa test trùng nhau, timing, read model trễ. | ID riêng, fixture commit rõ ràng, timeout phù hợp và cô lập test. |
-| Predicate lỗi `NullPointerException`. | Giá trị chưa có hoặc DTO chứa field null. | Xử lý trạng thái chưa sẵn sàng bằng điều kiện an toàn. |
+| Scenario exits wait immediately, then `andVerify` fails. | Predicate is too broad (`isPresent`, non-null, `count > 0`). | Check the exact expected enum/field/threshold. |
+| Timeout even though event listener wrote data. | Supplier reads stale entity, wrong ID, cache, or transaction misses commit. | Compare DB and supplier output; fix the state reading path. |
+| Timeout when state is already `PAYMENT_FAILED`. | Predicate only allows `PAID` while failure is terminal. | Consider waiting for any terminal state, then asserting expected outcome. |
+| Test passes despite only partial processing. | `anyMatch` or `count > 0` used instead of full completion. | Use `allMatch` with a non-empty collection check, or exact count comparison. |
+| CI passes/fails intermittently. | Overlapping test data across tests, timing, read-model lag. | Unique IDs, explicitly committed fixtures, proper timeouts, and test isolation. |
+| Predicate fails with `NullPointerException`. | Value not yet present or DTO contains null fields. | Handle unready state with null-safe conditions. |
 
-Khi debug một bài test timeout, thu thập ba thông tin: `orderId` hoặc correlation ID của kịch bản, trạng thái cuối cùng supplier trả về và log xử lý/commit của listener. Nếu trạng thái trong DB khác kết quả supplier, vấn đề thường nằm ở lớp truy vấn/transaction. Nếu cả hai đều không đổi, kiểm tra event, handler và các điều kiện nghiệp vụ.
+When debugging a timed-out test, collect three pieces of information: the scenario's `orderId` or correlation ID, the last state returned by the supplier, and listener processing/commit logs. If the DB state differs from the supplier's result, the issue usually lies in the query/transaction layer. If neither changed, inspect the event, handler, and business conditions.
 
-## 10. Kết hợp quality gate và kiểm chứng kiến trúc
+## 10. Combining Quality Gates and Architectural Verification
 
-Trong Spring Modulith, tính đúng đắn của test state change không đủ để bảo đảm ranh giới kiến trúc. Một predicate có thể hoàn toàn đúng nhưng test vẫn phụ thuộc vào repository `internal` của module khác. Vì vậy, quy trình kiểm chứng nên có cả:
+In Spring Modulith, correct state-change tests alone are not enough to guarantee architectural boundaries. A predicate can be completely accurate while the test still depends on another module's `internal` repository. Therefore, the verification pipeline should include both:
 
-- **Kiểm chứng cấu trúc:** `ApplicationModules.of(MySpringBootApplication.class).verify()` để phát hiện phụ thuộc module trái quy tắc. Khi dự án dùng `@ApplicationModule(allowedDependencies = ...)` hoặc `@NamedInterface`, các khai báo đó giúp định nghĩa API phụ thuộc được phép.
-- **Kiểm chứng hành vi:** `@ApplicationModuleTest` với `Scenario`, `Predicate` và assertion trên state có thể quan sát sau event.
-- **Kiểm chứng tích hợp:** cấu hình database, transaction, listener và read model phù hợp để state supplier đọc được kết quả thật.
+- **Structural verification:** `ApplicationModules.of(MySpringBootApplication.class).verify()` to catch rule-violating module dependencies. When a project uses `@ApplicationModule(allowedDependencies = ...)` or `@NamedInterface`, those declarations define the allowed dependency APIs.
+- **Behavioral verification:** `@ApplicationModuleTest` with `Scenario`, `Predicate`, and assertions on state observable after events.
+- **Integration verification:** proper configuration of database, transactions, listeners, and read models so the state supplier reads real outcomes.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -402,27 +402,27 @@ class ModuleArchitectureTest {
 }
 ```
 
-`MySpringBootApplication` là tên minh họa; thay bằng class cấu hình ứng dụng thật. Đưa test kiến trúc và các test trạng thái vào task kiểm thử được CI chạy ở pull request. Với dự án Gradle, lệnh thường là `./gradlew test` nếu test đã được cấu hình trong task; không mặc định mọi test tích hợp đều nằm trong task này khi dự án dùng test suite riêng.
+`MySpringBootApplication` is an illustrative name; replace it with the real application configuration class. Include both architecture tests and state tests in the test task run by CI on pull requests. For Gradle projects, the command is typically `./gradlew test` if tests are configured in that task; do not assume every integration test is included in that task when a project uses a separate test suite.
 
-## 11. Bài thực hành
+## 11. Practice Exercises
 
-**Bài A — tránh điều kiện `isPresent`:** Tạo đơn hàng `AWAITING_PAYMENT` rồi phát `PaymentCaptured`. Viết hai predicate: `(1) current -> current.isPresent()` và `(2) current -> current.filter(s -> s == PAID).isPresent()`. Quan sát vì sao điều kiện thứ nhất có thể dừng ngay. Sau đó chạy lại với điều kiện thứ hai.
+**Exercise A — Avoiding `isPresent`:** Create an `AWAITING_PAYMENT` order and publish `PaymentCaptured`. Write two predicates: `(1) current -> current.isPresent()` and `(2) current -> current.filter(s -> s == PAID).isPresent()`. Observe why the first can stop immediately. Then re-run with the second.
 
-**Bài B — trạng thái thành công và thất bại:** Giả lập luồng có `PAID`, `PAYMENT_FAILED` là trạng thái cuối. Thiết kế predicate dừng khi gặp một trong hai, nhưng assertion chỉ chấp nhận `PAID`. Giải thích việc báo lỗi sớm cải thiện chẩn đoán thế nào.
+**Exercise B — Success and failure states:** Simulate a flow where `PAID` and `PAYMENT_FAILED` are terminal states. Design a predicate that stops upon encountering either, while the assertion accepts only `PAID`. Explain how failing fast improves diagnostics.
 
-**Bài C — nhiều bất biến:** Cho `PaymentView` chứa `status`, `transactionId` và `paidAt`. Tạo fixture lỗi chỉ đổi `status = PAID` mà thiếu `paidAt`; viết predicate sao cho **không** coi là hoàn tất. Chọn query/projection hoặc aggregate để đọc các thuộc tính trong cùng một snapshot.
+**Exercise C — Multiple invariants:** Given a `PaymentView` containing `status`, `transactionId`, and `paidAt`. Create a buggy fixture that sets `status = PAID` without `paidAt`; write a predicate that **does not** consider it complete. Choose a query/projection or aggregate to read those properties in a single snapshot.
 
-**Bài D — quy tắc toàn bộ:** Một batch cần hoàn tất chính xác `N` item. So sánh `anyMatch`, `allMatch` và `completedCount == N`; thử collection rỗng để quan sát kết quả bất ngờ của `allMatch` nếu thiếu điều kiện không rỗng.
+**Exercise D — All-items rule:** A batch must complete exactly `N` items. Compare `anyMatch`, `allMatch`, and `completedCount == N`; test an empty collection to observe the surprising behavior of `allMatch` when a non-empty check is missing.
 
-**Tiêu chí đạt:** predicate diễn tả trạng thái cuối đúng nghiệp vụ, chịu được trạng thái trung gian, không side effect, dùng đúng ID, đọc dữ liệu đã commit; assertion rõ ràng và CI phát hiện được hồi quy hành vi lẫn vi phạm ranh giới module.
+**Passing criteria:** predicates express the domain-accurate final state, tolerate intermediate states, have no side effects, use the right ID, and read committed data; assertions are clear, and CI catches both behavioral regressions and module boundary violations.
 
-## 12. Ghi nhớ và tài liệu tham khảo
+## 12. Takeaways and References
 
-Trong `Scenario.andWaitForStateChange(...)`, **predicate là định nghĩa chính thức của điều kiện “đã đạt trạng thái mong đợi”**. Viết điều kiện quá rộng làm test qua sớm; quá hẹp làm timeout dù nghiệp vụ đã kết thúc; phụ thuộc vào state cũ làm test chập chờn. Hãy bắt đầu từ hợp đồng nghiệp vụ, thiết kế nguồn đọc quan sát được, rồi chuyển yêu cầu thành một boolean thuần túy và có thể kiểm thử.
+In `Scenario.andWaitForStateChange(...)`, **the predicate is the formal definition of "reached the expected state"**. Making it too broad lets tests pass early; too narrow causes timeouts even after work finishes; depending on stale state makes tests flaky. Start from the domain contract, design an observable read source, and translate the requirement into a pure, testable boolean.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith Reference – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): sử dụng `@ApplicationModuleTest`, `Scenario` và chờ state change.
-- [Spring Modulith Javadoc – `Scenario.When`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): các overload `andWaitForStateChange(...)`, `forStateChange(...)` và cấu hình chờ.
-- [Spring Modulith Reference – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm chứng quan hệ phụ thuộc giữa module.
-- [Java SE – `Predicate<T>`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/Predicate.html): hợp đồng functional interface và các phép kết hợp `and`, `or`, `negate`.
+- [Spring Modulith Reference – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): using `@ApplicationModuleTest`, `Scenario`, and waiting for state changes.
+- [Spring Modulith Javadoc – `Scenario.When`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andWaitForStateChange(...)`, `forStateChange(...)` overloads, and wait configuration.
+- [Spring Modulith Reference – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): verifying dependency relationships between modules.
+- [Java SE – `Predicate<T>`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/Predicate.html): functional interface contract and `and`, `or`, `negate` combinators.

@@ -1,79 +1,79 @@
-# Phân biệt cấu hình và API giữa các protocol
+# Distinguishing Configuration and APIs Across Protocols
 
-## 1. Vì sao cần phân biệt protocol khi tích hợp RabbitMQ?
+## 1. Why Must You Distinguish Protocols When Integrating RabbitMQ?
 
-RabbitMQ có thể phục vụ nhiều kiểu client và giao thức nhắn tin. Tuy nhiên, từ việc **cùng kết nối đến RabbitMQ** không thể suy ra rằng các client dùng cùng cách thiết lập kết nối, cùng cấu trúc message hay cùng API xác nhận đã xử lý. Đặc biệt, tên **AMQP 0-9-1** và **AMQP 1.0** dễ tạo cảm giác đây là hai bản cập nhật nhỏ của một giao thức; trên thực tế, chúng có mô hình và wire protocol khác nhau.
+RabbitMQ can serve multiple client types and messaging protocols. However, **connecting to the same RabbitMQ broker** does not mean clients use the same connection setup, message structure, or processing-acknowledgment APIs. In particular, the names **AMQP 0-9-1** and **AMQP 1.0** easily give the impression of two minor updates to one protocol; in reality, they have different models and wire protocols.
 
-Trong module **SPRING_AMQP**, luồng học tập chính là tích hợp RabbitMQ bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding để định tuyến message; sau đó triển khai acknowledgement, retry, dead-letter, transaction và quan sát hệ thống. Những API và thuật ngữ này gắn trực tiếp với **cách Spring AMQP làm việc với AMQP 0-9-1**. Khi chuyển sang protocol khác, cần đối chiếu lại cả thư viện, cấu hình lẫn ngữ nghĩa xử lý message.
+In the **SPRING_AMQP** module, the main learning path integrates RabbitMQ using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings to route messages, then implements acknowledgments, retries, dead-lettering, transactions, and observability. Those APIs and terms tie directly to **how Spring AMQP works with AMQP 0-9-1**. When switching to another protocol, you must re-verify libraries, configuration, and message-processing semantics alike.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chỉ ra sự khác nhau giữa **phiên bản thư viện**, **phiên bản broker** và **phiên bản protocol**.
-- Nhận biết khi nào dùng Spring AMQP với AMQP 0-9-1, AMQP 1.0 client, RabbitMQ Streams, MQTT hoặc STOMP.
-- So sánh các khái niệm connection, session/channel, exchange, queue, stream, topic, settlement/ack và offset.
-- Phân biệt cấu hình Spring Boot `spring.rabbitmq.*` với cấu hình của các client dùng protocol khác.
-- Biết điều gì phải thay đổi khi chuyển API publish/consume, retry, dead-letter, confirm hoặc transaction.
-- Thiết kế thử nghiệm tối thiểu để tránh nhầm “kết nối thành công” với “định tuyến và xác nhận thành công”.
+- Point out the difference between **library version**, **broker version**, and **protocol version**.
+- Recognize when to use Spring AMQP with AMQP 0-9-1, an AMQP 1.0 client, RabbitMQ Streams, MQTT, or STOMP.
+- Compare the concepts of connection, session/channel, exchange, queue, stream, topic, settlement/ack, and offset.
+- Distinguish Spring Boot's `spring.rabbitmq.*` configuration from configurations for clients using other protocols.
+- Know what must change when switching publish/consume APIs, retries, dead-lettering, confirms, or transactions.
+- Design minimal verification tests to avoid confusing "connection succeeded" with "routing and confirmation succeeded".
 
-## 2. Ba loại phiên bản phải được nhìn riêng
+## 2. Three Kinds of Versions That Must Be Viewed Separately
 
-| Loại | Ví dụ | Chi phối điều gì? |
+| Kind | Examples | What Does It Govern? |
 | --- | --- | --- |
-| **Protocol / wire version** | AMQP **0-9-1**, AMQP **1.0**, MQTT 3.1.1/5.0, STOMP 1.2, RabbitMQ Stream protocol | Format frame/gói tin, bắt tay, lệnh gửi/nhận, ngữ nghĩa ack/settlement và khả năng tương tác giữa các client |
-| **Thư viện client và framework** | RabbitMQ Java client, Spring AMQP/Spring Rabbit, RabbitMQ Stream Java client, Qpid JMS, Spring Integration MQTT/STOMP | Class, annotation, callback, cấu hình, cơ chế kết nối/recovery và cách framework trừu tượng hóa protocol |
-| **Phiên bản broker / plugin** | RabbitMQ server và các thành phần hỗ trợ protocol được bật | Protocol nào broker tiếp nhận, cách ánh xạ destination, tính năng khả dụng, giới hạn và cơ chế tương thích |
+| **Protocol / wire version** | AMQP **0-9-1**, AMQP **1.0**, MQTT 3.1.1/5.0, STOMP 1.2, RabbitMQ Stream protocol | Frame/packet format, handshake, send/receive commands, ack/settlement semantics, and client interoperability |
+| **Client library and framework** | RabbitMQ Java client, Spring AMQP/Spring Rabbit, RabbitMQ Stream Java client, Qpid JMS, Spring Integration MQTT/STOMP | Classes, annotations, callbacks, configuration, connection/recovery mechanics, and how the framework abstracts the protocol |
+| **Broker / plugin version** | RabbitMQ server and enabled protocol-support components | Which protocols the broker accepts, how destinations map, available features, limits, and compatibility mechanisms |
 
-Ví dụ: nâng **Spring AMQP 3.x lên 4.x** (nếu có trong stack của dự án) là thay đổi phiên bản **framework**; điều này **không tự động biến** `RabbitTemplate` thành AMQP 1.0 client. Tương tự, nâng RabbitMQ server không đồng nghĩa ứng dụng đang gửi frame AMQP 1.0. Muốn biết protocol thực tế, phải xem **loại client**, **listener phía broker** và **cấu hình kết nối**.
+For example: upgrading **Spring AMQP 3.x to 4.x** (when applicable in your stack) is a **framework** version change; it **does not automatically turn** `RabbitTemplate` into an AMQP 1.0 client. Likewise, upgrading the RabbitMQ server does not mean your application is sending AMQP 1.0 frames. To know the actual protocol, inspect **the client type**, **the broker-side listener**, and **the connection configuration**.
 
-Một địa chỉ có dạng `amqp://...` hoặc cổng TCP phổ biến cũng **không đủ** để kết luận client đang dùng AMQP 0-9-1 hay 1.0. Hai giao thức có thể dùng kiểu URI tương tự nhưng **khác protocol header và hệ lệnh**. Hãy xác định rõ sản phẩm client và tài liệu version đang sử dụng.
+An `amqp://...` address or common TCP port is also **insufficient** to conclude whether a client uses AMQP 0-9-1 or 1.0. Two protocols may share similar URI syntax while **differing in protocol headers and command sets**. Always identify the exact client library and versioned documentation in use.
 
-## 3. Bức tranh các protocol thường gặp
+## 3. Overview of Common Protocols
 
-### 3.1. So sánh nhanh
+### 3.1. Quick Comparison
 
-| Protocol | Mô hình giao tiếp nổi bật | Tầng client/API thường dùng | Destination và vị trí của message |
+| Protocol | Prominent Communication Model | Typical Client/API Layer | Destination and Message Location |
 | --- | --- | --- | --- |
-| **AMQP 0-9-1** | Connection chứa nhiều channel; publisher gửi đến exchange, exchange route qua binding | Spring AMQP: `RabbitTemplate`, `@RabbitListener`; RabbitMQ Java client | **Exchange + routing key → queue**; consumer nhận từ queue |
-| **AMQP 1.0** | Connection, session, link sender/receiver; cơ chế delivery settlement và credit | Client AMQP 1.0 chuyên dụng hoặc JMS provider dùng AMQP 1.0 (ví dụ Qpid JMS) | **Address/node/link** theo mô hình 1.0 và cách broker triển khai |
-| **RabbitMQ Streams** | Append-only log, consumer theo offset, khả năng đọc lại dữ liệu | RabbitMQ Stream client; tích hợp Spring Rabbit Stream khi stack hỗ trợ | **Stream + offset**; retention/segment thay vì xóa từng message khi ack như queue truyền thống |
-| **MQTT** | Publish/subscribe theo topic, phiên client và QoS | MQTT client (ví dụ Eclipse Paho), Spring Integration MQTT nếu cần | **Topic** theo phân cấp và wildcard MQTT; cách bridge vào RabbitMQ tùy adapter/plugin |
-| **STOMP** | Protocol dạng frame với `SEND`, `SUBSCRIBE`, `ACK` và destination | STOMP client hoặc Spring WebSocket/STOMP/Spring Integration STOMP | **Destination string**; ý nghĩa `/queue/...`, `/topic/...` tùy broker/relay/plugin |
+| **AMQP 0-9-1** | Connection holds multiple channels; publisher sends to an exchange, which routes via bindings | Spring AMQP: `RabbitTemplate`, `@RabbitListener`; RabbitMQ Java client | **Exchange + routing key → queue**; consumer reads from queue |
+| **AMQP 1.0** | Connection, session, sender/receiver links; delivery settlement and credit | Dedicated AMQP 1.0 client or AMQP 1.0 JMS provider (e.g., Qpid JMS) | **Address/node/link** per the 1.0 model and broker mapping |
+| **RabbitMQ Streams** | Append-only log, offset-based consumers, data replay capability | RabbitMQ Stream client; Spring Rabbit Stream integration when supported by stack | **Stream + offset**; retention/segments instead of per-message deletion on ack like traditional queues |
+| **MQTT** | Topic-based publish/subscribe, client sessions, and QoS | MQTT client (e.g., Eclipse Paho), Spring Integration MQTT if needed | Hierarchical **Topic** with MQTT wildcards; RabbitMQ bridging depends on adapter/plugin |
+| **STOMP** | Text-frame protocol with `SEND`, `SUBSCRIBE`, `ACK`, and destination | STOMP client or Spring WebSocket/STOMP/Spring Integration STOMP | **Destination string**; meaning of `/queue/...`, `/topic/...` depends on broker/relay/plugin |
 
-**Phân biệt quan trọng:** cùng một RabbitMQ deployment có thể phục vụ nhiều protocol nếu phần hỗ trợ tương ứng được bật. Điều này **không khiến** Spring AMQP tự hiểu API của MQTT/STOMP/AMQP 1.0, hoặc khiến một message tự động có semantics tương đương trên mọi protocol.
+**Important distinction:** the same RabbitMQ deployment can serve multiple protocols if the corresponding support is enabled. That **does not make** Spring AMQP understand MQTT/STOMP/AMQP 1.0 APIs, nor does it give a single message identical semantics across all protocols.
 
-### 3.2. Hai luồng có hình thức tương tự nhưng mô hình khác
+### 3.2. Two Flows That Look Similar Yet Follow Different Models
 
 ```mermaid
 flowchart TB
-    subgraph A["AMQP 0-9-1: routing theo topology"]
+    subgraph A["AMQP 0-9-1: topology-based routing"]
         A1["RabbitTemplate / basic.publish"] --> A2["Exchange"]
         A2 -->|"routing key + binding"| A3["Queue"]
         A3 --> A4["@RabbitListener / basic.consume"]
     end
-    subgraph B["RabbitMQ Streams: đọc theo offset"]
+    subgraph B["RabbitMQ Streams: offset-based reading"]
         B1["Stream producer"] --> B2["Stream: append-only log"]
         B2 --> B3["Consumer 1 / offset 120"]
         B2 --> B4["Consumer 2 / offset 85"]
     end
 ```
 
-Trong sơ đồ trên, queue AMQP 0-9-1 và stream có thể cùng chứa thông điệp nghiệp vụ “đơn hàng đã tạo”, nhưng cách tiêu thụ, lưu trữ và phát lại là khác nhau.
+In the diagram above, an AMQP 0-9-1 queue and a stream may both hold an "order created" business message, yet consumption, storage, and replay behave differently.
 
-## 4. AMQP 0-9-1 trong Spring AMQP: cấu hình và API tiêu chuẩn
+## 4. AMQP 0-9-1 in Spring AMQP: Standard Configuration and APIs
 
-Đây là đường tích hợp trọng tâm của module. Ở tầng Spring Boot, dependency phổ biến là:
+This is the module's core integration path. At the Spring Boot level, the common dependency is:
 
 ```xml
-<!-- Maven: phiên bản được Spring Boot BOM quản lý -->
+<!-- Maven: version managed by the Spring Boot BOM -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-amqp</artifactId>
 </dependency>
 ```
 
-Starter cung cấp cơ sở cho `spring-rabbit` và RabbitMQ Java client. Khi dùng Spring Boot dependency management, nên để BOM quản lý những phiên bản tương thích, trừ khi có lý do kỹ thuật rõ ràng để override và đã kiểm chứng.
+The starter brings in `spring-rabbit` and the RabbitMQ Java client. When using Spring Boot dependency management, let the BOM manage compatible versions unless you have a clear, verified technical reason to override.
 
-### 4.1. Mẫu application.yml của AMQP 0-9-1
+### 4.1. Sample `application.yml` for AMQP 0-9-1
 
 ```yaml
 spring:
@@ -96,18 +96,18 @@ spring:
         concurrency: 2
 ```
 
-Đặc điểm của cấu hình này:
+Characteristics of this configuration:
 
-- `host`, `port`, `username`, `password` và `virtual-host` thiết lập connection của **RabbitMQ AMQP client**. Tài khoản `guest` thường chỉ được phép kết nối từ localhost theo cấu hình mặc định RabbitMQ; dùng tài khoản riêng khi triển khai từ xa.
-- `requested-heartbeat` là đề xuất về heartbeat AMQP 0-9-1, được thương lượng với broker; nó không phải mức timeout của từng lần publish.
-- `publisher-confirm-type: correlated` bật cơ chế publisher confirm với correlation data ở Spring AMQP; `publisher-returns` và `template.mandatory` hỗ trợ quan sát message không định tuyến đến queue phù hợp.
-- `listener.simple.acknowledge-mode: auto` nghĩa là **container Spring AMQP tự gửi ack sau khi xử lý thành công**. Nó khác chế độ `autoAck/noAck` cấp RabbitMQ client, nơi delivery được xem là đã xác nhận lúc gửi.
-- `prefetch` là số lượng delivery chưa ack có thể được cấp trước cho consumer; không có cùng ngữ nghĩa với link credit của AMQP 1.0 hay QoS level của MQTT.
-- Đây là cấu hình **AMQP 0-9-1 thông qua Spring Rabbit**; không thể sao chép nguyên các khóa này sang MQTT, STOMP hay client AMQP 1.0 và mong chúng có tác dụng.
+- `host`, `port`, `username`, `password`, and `virtual-host` configure the **RabbitMQ AMQP client** connection. By default, RabbitMQ normally restricts `guest` to localhost connections; use dedicated accounts for remote deployments.
+- `requested-heartbeat` proposes the AMQP 0-9-1 heartbeat negotiated with the broker; it is not a per-publish timeout.
+- `publisher-confirm-type: correlated` enables publisher confirms with correlation data in Spring AMQP; `publisher-returns` and `template.mandatory` help detect messages unroutable to any matching queue.
+- `listener.simple.acknowledge-mode: auto` means **the Spring AMQP container automatically sends ack after successful processing**. It differs from RabbitMQ client-level `autoAck/noAck`, where deliveries are considered acknowledged upon dispatch.
+- `prefetch` caps unacknowledged deliveries pre-sent to a consumer; its semantics differ from AMQP 1.0 link credits or MQTT QoS levels.
+- This is **AMQP 0-9-1 via Spring Rabbit** configuration; you cannot copy these keys into MQTT, STOMP, or an AMQP 1.0 client and expect them to take effect.
 
-Port `5672` là cổng AMQP TCP thông dụng của RabbitMQ, còn `5671` thường được dùng cho AMQP qua TLS nếu broker cấu hình listener tương ứng. **Port là thông tin endpoint**, không phải chứng minh mọi protocol có chung API.
+Port `5672` is RabbitMQ's standard AMQP TCP port, while `5671` is commonly used for AMQP over TLS when the broker enables a matching listener. **A port is endpoint metadata**, not proof that every protocol shares the same API.
 
-### 4.2. Topology qua exchange, queue, binding
+### 4.2. Topology via Exchange, Queue, and Binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -144,9 +144,9 @@ class OrderAmqpConfig {
 }
 ```
 
-`TopicExchange`, `Queue`, `Binding` là **khái niệm topology của AMQP 0-9-1 và Spring AMQP**. Không nên thay thẳng ba lớp này vào ứng dụng MQTT, STOMP hoặc AMQP 1.0 nếu chưa biết broker ánh xạ destination theo cách nào.
+`TopicExchange`, `Queue`, and `Binding` are **topology concepts of AMQP 0-9-1 and Spring AMQP**. Do not drop these three classes into an MQTT, STOMP, or AMQP 1.0 application without knowing how the broker maps destinations.
 
-### 4.3. Publish và consume bằng API Spring AMQP
+### 4.3. Publishing and Consuming with Spring AMQP APIs
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -170,46 +170,46 @@ class OrderMessaging {
 
     @RabbitListener(queues = OrderAmqpConfig.QUEUE)
     void consumeOrderCreated(String orderId) {
-        // Logic nghiệp vụ cần idempotent nếu message được giao lại.
+        // Business logic must be idempotent in case the message is redelivered.
         System.out.println("Order: " + orderId);
     }
 }
 ```
 
-Ở chiều gửi, `RabbitTemplate` dùng `basic.publish` trên channel AMQP 0-9-1. Ở chiều nhận, listener container đăng ký consumer trên queue và quản lý ack/nack. Việc lệnh `convertAndSend` trả về không tự chứng minh message đã được lưu vào đúng queue; muốn xác minh broker đã chấp nhận publish, cần publisher confirm; muốn phát hiện không có queue được định tuyến đến, cần mandatory publish và return callback.
+On the sending side, `RabbitTemplate` uses `basic.publish` on an AMQP 0-9-1 channel. On the receiving side, the listener container registers a consumer on the queue and manages ack/nack. `convertAndSend` returning does not prove the message landed in the expected queue; verifying broker acceptance requires publisher confirms, and detecting unrouted messages requires mandatory publishing and a return callback.
 
-Một số API định danh rất đặc trưng cho AMQP 0-9-1:
+Several APIs and primitives are distinctly characteristic of AMQP 0-9-1:
 
-| Mục đích | API/khái niệm |
+| Purpose | API / Concept |
 | --- | --- |
-| Gửi message | `RabbitTemplate.convertAndSend(exchange, routingKey, payload)`; Java client `basicPublish` |
-| Đăng ký nhận | `@RabbitListener(queues = "...")`; Java client `basicConsume` |
-| Manual ack | `Channel.basicAck(deliveryTag, false)` hoặc `basicNack` trên chính channel nhận |
-| Điều tiết message chưa ack | `basic.qos` / `prefetch` |
-| Xác nhận publish | `confirm.select` / publisher confirms; Spring `publisher-confirm-type` |
-| Không route được | Mandatory flag + `basic.return`; Spring returns callback |
-| Dead-letter queue | Chính sách hoặc `x-dead-letter-exchange` và binding |
-| Transaction AMQP | `tx.select`, `tx.commit`, `tx.rollback` trên channel, với giới hạn riêng |
+| Send message | `RabbitTemplate.convertAndSend(exchange, routingKey, payload)`; Java client `basicPublish` |
+| Subscribe to receive | `@RabbitListener(queues = "...")`; Java client `basicConsume` |
+| Manual ack | `Channel.basicAck(deliveryTag, false)` or `basicNack` on the receiving channel |
+| Throttle unacked messages | `basic.qos` / `prefetch` |
+| Confirm publish | `confirm.select` / publisher confirms; Spring `publisher-confirm-type` |
+| Unroutable handling | Mandatory flag + `basic.return`; Spring returns callback |
+| Dead-letter queue | Policy or `x-dead-letter-exchange` and binding |
+| AMQP transaction | `tx.select`, `tx.commit`, `tx.rollback` on channel, with its own limitations |
 
-Không được nhầm **publisher confirm** với **consumer ack**: confirm nói về publish ở phía broker, còn ack nói về delivery đã được consumer xử lý/nhận trách nhiệm theo chính sách ứng dụng.
+Never confuse **publisher confirm** with **consumer ack**: confirms report broker acceptance of a publish, whereas acks report consumer processing/responsibility for a delivery per application policy.
 
-## 5. AMQP 1.0: cùng tên AMQP, khác mô hình và API
+## 5. AMQP 1.0: Same AMQP Name, Different Model and API
 
-AMQP 1.0 là một giao thức độc lập so với AMQP 0-9-1. Mô hình của AMQP 1.0 xoay quanh **connection → session → link**. Sender và receiver hoạt động trên link; delivery sử dụng **settlement** và các outcome. **Credit-based flow control** điều tiết lượng delivery có thể truyền.
+AMQP 1.0 is an independent protocol from AMQP 0-9-1. Its model centers on **connection → session → link**. Senders and receivers operate over links; deliveries use **settlement** and outcomes. **Credit-based flow control** regulates how many deliveries may flow.
 
-| AMQP 0-9-1 | AMQP 1.0 | Ghi chú khi di chuyển |
+| AMQP 0-9-1 | AMQP 1.0 | Migration Notes |
 | --- | --- | --- |
-| Connection + **channel** | Connection + **session** + **link** | Không có tương đương một-một về vòng đời và thread safety |
-| `basic.publish(exchange, routingKey)` | Sender link gửi message đến **address/node** | Cách address ánh xạ lên queue/exchange do broker định nghĩa |
-| `basic.consume(queue)` | Receiver link nhận từ **source address** | Phải cấu hình source/target link phù hợp |
-| `basic.ack` / `basic.nack` trên delivery tag | Delivery **settlement** với outcome | Không chuyển cơ học delivery tag hoặc mã ack |
-| `basic.qos` / prefetch | **Link credit** | Hai cơ chế có mục tiêu flow control nhưng ngữ nghĩa và API khác |
-| Publisher confirm | Outcome/settlement theo AMQP 1.0 client | Phải kiểm tra khi nào client coi gửi thành công |
-| Spring `RabbitTemplate` / `@RabbitListener` | API AMQP 1.0 hoặc JMS adapter phù hợp | Khác thư viện, annotation và configuration |
+| Connection + **channel** | Connection + **session** + **link** | No 1:1 equivalence in lifecycle or thread safety |
+| `basic.publish(exchange, routingKey)` | Sender link sends message to an **address/node** | How addresses map to queues/exchanges is broker-defined |
+| `basic.consume(queue)` | Receiver link consumes from a **source address** | Must configure proper source/target link properties |
+| `basic.ack` / `basic.nack` on delivery tag | Delivery **settlement** with outcome | Do not mechanically translate delivery tags or ack codes |
+| `basic.qos` / prefetch | **Link credit** | Both serve flow control, but semantics and APIs differ |
+| Publisher confirm | Outcome/settlement per the AMQP 1.0 client | Verify when the client considers a send successful |
+| Spring `RabbitTemplate` / `@RabbitListener` | Appropriate AMQP 1.0 API or JMS adapter | Different libraries, annotations, and configuration |
 
-Một số AMQP 1.0 client có API native sender/receiver; một cách tích hợp khác là dùng **JMS provider chạy trên AMQP 1.0** (ví dụ Qpid JMS). Khi đó code Java có thể dùng `JmsTemplate` hoặc `@JmsListener` với `ConnectionFactory` theo chuẩn JMS. **JMS là API Java, không phải tên của wire protocol**; cần kiểm tra provider thực sự chạy AMQP 1.0 và broker hỗ trợ các chức năng JMS cần dùng.
+Some AMQP 1.0 clients expose native sender/receiver APIs; another option is using a **JMS provider running over AMQP 1.0** (such as Qpid JMS), letting Java code use `JmsTemplate` or `@JmsListener` with a JMS `ConnectionFactory`. **JMS is a Java API, not a wire protocol name**; verify the provider actually speaks AMQP 1.0 and the broker supports the required JMS features.
 
-Mô hình sau chỉ là **pseudocode khái niệm, không phải Java API của một thư viện cụ thể**:
+The following is **conceptual pseudocode, not the Java API of any specific library**:
 
 ```text
 connection = amqp10Client.connect(endpoint, credentials)
@@ -218,7 +218,7 @@ sender = session.openSender(targetAddress)
 
 delivery = sender.send(message)
 outcome = delivery.awaitSettlement()
-check(outcome)  // Accepted, Rejected, Released... theo client/broker
+check(outcome)  // Accepted, Rejected, Released... per client/broker
 
 receiver = session.openReceiver(sourceAddress)
 receiver.grantCredit(50)
@@ -228,23 +228,23 @@ handle(message)
 receiver.settle(message, accepted)
 ```
 
-Tên method thực tế phụ thuộc thư viện. Một client dùng AMQP 1.0 sẽ có cách mở session/link, quản lý link credit, settlement/recovery và cấu hình TLS/credentials của chính nó; không suy diễn từ `spring.rabbitmq.listener.simple.*`.
+Actual method names depend on the library. An AMQP 1.0 client has its own way to open sessions/links, manage link credit, handle settlement/recovery, and configure TLS/credentials; do not extrapolate from `spring.rabbitmq.listener.simple.*`.
 
-**Cấu hình broker phải được xác nhận:** RabbitMQ hỗ trợ AMQP 1.0 theo khả năng của phiên bản và thành phần cấu hình tương ứng. Không được giả định mọi bản cài RabbitMQ đều lắng nghe/cho phép AMQP 1.0 giống AMQP 0-9-1. Việc AMQP 1.0 và AMQP 0-9-1 có thể sử dụng cổng AMQP quen thuộc không có nghĩa một client 0-9-1 tự “nâng cấp” thành 1.0.
+**Broker configuration must be verified:** RabbitMQ supports AMQP 1.0 according to its version capabilities and configuration. Never assume every RabbitMQ installation listens for or permits AMQP 1.0 identically to AMQP 0-9-1. Sharing the standard AMQP port does not mean a 0-9-1 client silently "upgrades" to 1.0.
 
-## 6. RabbitMQ Streams: thay queue acknowledgment bằng mô hình offset
+## 6. RabbitMQ Streams: Replacing Queue Acknowledgments with Offsets
 
-RabbitMQ Streams cung cấp cách lưu trữ và tiêu thụ kiểu log: producer append bản ghi, consumer đọc theo vị trí (**offset**), dữ liệu được duy trì theo chính sách retention. Một message có thể được các consumer đọc lại ở những vị trí khác nhau; consumer không xóa bản ghi chỉ bằng cách ack như queue AMQP 0-9-1.
+RabbitMQ Streams provides log-style storage and consumption: producers append records, consumers read by position (**offset**), and data persists according to retention policies. Different consumers can replay the same message from different positions; consumers do not delete records merely by acking as in AMQP 0-9-1 queues.
 
-Các yếu tố điển hình:
+Key aspects:
 
-- **Protocol/client**: RabbitMQ Stream Java client hoặc module tích hợp Spring Rabbit Stream phù hợp với phiên bản đang dùng (có `RabbitStreamTemplate` trong hệ sinh thái Spring AMQP). Không dùng `RabbitTemplate.convertAndSend(exchange, routingKey, ...)` để gửi trực tiếp theo native Stream protocol.
-- **Endpoint**: RabbitMQ Stream protocol thường có listener riêng, cổng phổ biến `5552` cho kết nối thông thường; kiểm tra cổng/TLS cụ thể của broker.
-- **Destination**: stream được khai báo và producer gửi vào stream; consumer đọc từ offset, có thể bắt đầu từ earliest/latest/stored offset tùy cấu hình API.
-- **Khôi phục**: theo dõi offset và khả năng replay; xử lý trùng, tính thứ tự và retained data cần được thiết kế.
-- **Throughput**: phù hợp kịch bản lưu lượng cao, cần đọc lại hoặc fan-out theo nhóm consumer; không mặc nhiên thay thế mọi use case queue.
+- **Protocol/client**: RabbitMQ Stream Java client or matching Spring Rabbit Stream module (`RabbitStreamTemplate` in the Spring AMQP ecosystem). Do not use `RabbitTemplate.convertAndSend(exchange, routingKey, ...)` to send over the native Stream protocol.
+- **Endpoint**: the RabbitMQ Stream protocol normally uses its own listener, commonly port `5552` for plain connections; verify the broker's exact port/TLS setup.
+- **Destination**: declare a stream and publish into it; consumers read from an offset, starting at earliest/latest/stored offset depending on API configuration.
+- **Recovery**: offset tracking and replay capability; deduplication, ordering, and data retention must be designed intentionally.
+- **Throughput**: suited for high-volume streams, replay, or multi-group fan-out; does not automatically replace every queue use case.
 
-Minh họa **pseudocode**, tránh nhầm với method chuẩn của một phiên bản thư viện:
+Illustrative **pseudocode**—do not confuse with a specific library version's methods:
 
 ```text
 streamClient = connectToStreamEndpoint(...)
@@ -260,39 +260,39 @@ for each record:
     persistProcessingPosition(record.offset)
 ```
 
-Giữa các phiên bản thư viện, tên API, chiến lược tracking offset và cơ chế subscription có thể khác. Ngay cả khi dùng `RabbitStreamTemplate` hay container dành cho stream, không được áp dụng máy móc cấu hình `spring.rabbitmq.listener.simple.prefetch`, chính sách `basicAck`, DLX/TTL hoặc transaction của queue AMQP 0-9-1 lên stream.
+Across library versions, API names, offset tracking strategies, and subscription mechanics can vary. Even when using `RabbitStreamTemplate` or a stream container, never mechanically apply AMQP 0-9-1 settings like `spring.rabbitmq.listener.simple.prefetch`, `basicAck` policies, DLX/TTL, or channel transactions to a stream.
 
-**Lưu ý về terminology:** RabbitMQ có thể có queue kiểu “stream” được mô tả trong các ngữ cảnh quản trị, nhưng **Stream protocol / native stream client** là con đường truy cập khác với việc dùng Spring AMQP 0-9-1 cho queue thông thường. Để dùng tính năng nào, cần chọn đúng broker capability và client API của tính năng đó.
+**Note on terminology:** RabbitMQ has queues of type "stream" in management contexts, yet the **Stream protocol / native stream client** is a distinct access path from using Spring AMQP 0-9-1 on standard queues. Pick the broker capability and client API matching the features you need.
 
-## 7. MQTT: topic và QoS khác exchange/routing key và ack
+## 7. MQTT: Topics and QoS Differ from Exchanges/Routing Keys and Acks
 
-MQTT thường dùng cho IoT, thiết bị di động hoặc client cần gói tin nhỏ và publish/subscribe theo **topic**. Nếu RabbitMQ có MQTT listener/plugin thích hợp, client MQTT kết nối theo protocol MQTT (cổng quen thuộc `1883`, TLS thường `8883`; phụ thuộc cấu hình môi trường).
+MQTT is commonly used for IoT, mobile clients, or lightweight **topic**-based publish/subscribe. If RabbitMQ runs a suitable MQTT listener/plugin, MQTT clients connect using the MQTT protocol (commonly port `1883`, or `8883` for TLS, depending on environment config).
 
-| Khái niệm MQTT | Ý nghĩa | Khác biệt với Spring AMQP |
+| MQTT Concept | Meaning | Difference from Spring AMQP |
 | --- | --- | --- |
-| `topic` như `orders/created` | Tên topic dạng phân cấp; subscription có thể dùng `+`, `#` | Không phải AMQP routing key `orders.created` với `*`, `#` theo topic exchange |
-| QoS 0 | At most once trên luồng MQTT liên quan | Không tương đương publisher confirm AMQP |
-| QoS 1 | At least once ở phạm vi giao thức tương ứng; có thể có duplicate | Không phải `basicAck` của consumer Spring AMQP |
-| QoS 2 | Quy trình MQTT để tránh duplicate delivery trên một luồng giao thức được quy định | Không đảm bảo “exactly once” xuyên DB, mạng, bridge và toàn hệ thống |
-| Session/client identifier | Quản lý phiên MQTT, subscription và trạng thái liên quan | Không thay thế AMQP vhost/channel/consumer tag |
+| `topic` like `orders/created` | Hierarchical topic name; subscriptions can use `+`, `#` | Not an AMQP `orders.created` routing key with `*`, `#` on a topic exchange |
+| QoS 0 | At most once over the relevant MQTT hop | Not equivalent to AMQP publisher confirms |
+| QoS 1 | At least once within the protocol scope; duplicates possible | Not Spring AMQP consumer `basicAck` |
+| QoS 2 | MQTT handshake to avoid duplicate delivery on a defined protocol hop | Does not guarantee "exactly once" across DBs, networks, bridges, and the full system |
+| Session/client identifier | Manages MQTT sessions, subscriptions, and related state | Does not replace AMQP vhosts/channels/consumer tags |
 
-Ví dụ topic MQTT:
+MQTT topic example:
 
 ```text
-Publisher MQTT:
+MQTT Publisher:
   publish(topic="orders/created", payload="{...}", qos=1)
 
-Subscriber MQTT:
+MQTT Subscriber:
   subscribe(topic="orders/+", qos=1)
 ```
 
-Đây là pseudocode; với Java có thể dùng MQTT client phù hợp như Eclipse Paho, hoặc tích hợp qua **Spring Integration MQTT**. Cấu hình sẽ thuộc adapter/client MQTT (broker URI, client ID, subscriptions, QoS, session settings...), **không phải** cấu hình cho `RabbitTemplate`.
+This is pseudocode; in Java you might use an MQTT client such as Eclipse Paho or integrate via **Spring Integration MQTT**. Configuration belongs to the MQTT client/adapter (broker URI, client ID, subscriptions, QoS, session settings, etc.), **not** `RabbitTemplate`.
 
-Khi tích hợp MQTT với RabbitMQ, cách ánh xạ topic MQTT vào tài nguyên AMQP phụ thuộc cơ chế MQTT broker/bridge/plugin đang dùng. Không suy diễn rằng topic `orders/created` tự động tương ứng exchange `orders.events` và routing key `orders.created`, hoặc QoS MQTT có thể dùng thay cho publisher confirm AMQP.
+When integrating MQTT with RabbitMQ, how MQTT topics map to AMQP resources depends on the active MQTT plugin/bridge. Never assume topic `orders/created` automatically corresponds to exchange `orders.events` and routing key `orders.created`, or that MQTT QoS substitutes for AMQP publisher confirms.
 
-## 8. STOMP: frame, destination và ACK
+## 8. STOMP: Frames, Destinations, and ACK
 
-STOMP là protocol dạng text frame, hay gặp khi ứng dụng tích hợp WebSocket hoặc các broker hỗ trợ STOMP. Các lệnh thường thấy là `CONNECT`, `SEND`, `SUBSCRIBE`, `ACK`, `NACK` và `DISCONNECT`. Một frame tối giản có thể có dạng:
+STOMP is a text-frame protocol commonly seen in WebSocket integrations or STOMP-capable brokers. Typical commands include `CONNECT`, `SEND`, `SUBSCRIBE`, `ACK`, `NACK`, and `DISCONNECT`. A minimal frame looks like:
 
 ```text
 SEND
@@ -303,167 +303,167 @@ order-123
 ^@
 ```
 
-`^@` trong ví dụ trên đại diện ký tự kết thúc frame NUL, không phải hai ký tự literal `^` và `@` trong gói tin thực tế. Tên destination và cách chuyển thành tài nguyên broker phụ thuộc cấu hình STOMP broker hoặc relay.
+`^@` above represents the NUL frame-terminator byte, not the literal characters `^` and `@` on the wire. Destination names and how they map to broker resources depend on the STOMP broker or relay configuration.
 
-Những khác biệt chính:
+Key differences:
 
-- STOMP client cấu hình **STOMP endpoint**, credentials, subscription id và các headers như `ack`/`destination`. Cổng điển hình có thể là `61613` cho TCP STOMP nếu broker bật listener tương ứng.
-- `ACK` hoặc `NACK` của STOMP có cách định danh và phạm vi theo version/subscription. Không thể gọi `Channel.basicAck` trên delivery từ STOMP.
-- Trong Spring, **Spring WebSocket + STOMP** dùng các API như `@MessageMapping` và `SimpMessagingTemplate` cho messaging qua STOMP; **Spring Integration STOMP** là một khả năng tích hợp khác. Các API đó không đồng nghĩa `@RabbitListener` hoặc `RabbitTemplate`.
-- Với cấu hình broker relay, ứng dụng Spring có thể nhận/gửi STOMP qua một relay kết nối đến RabbitMQ; lúc đó WebSocket client, relay và RabbitMQ có vòng đời và cơ chế báo lỗi riêng.
+- STOMP clients configure a **STOMP endpoint**, credentials, subscription IDs, and headers like `ack`/`destination`. A typical TCP STOMP port is `61613` when enabled on the broker.
+- STOMP `ACK` or `NACK` uses version- and subscription-specific identifiers and scopes. You cannot call `Channel.basicAck` on a STOMP delivery.
+- In Spring, **Spring WebSocket + STOMP** uses APIs like `@MessageMapping` and `SimpMessagingTemplate` for STOMP messaging; **Spring Integration STOMP** is another option. Those APIs are not `@RabbitListener` or `RabbitTemplate`.
+- With a broker relay configuration, a Spring app can relay STOMP over a connection to RabbitMQ; WebSocket clients, the relay, and RabbitMQ each have separate lifecycles and error reporting.
 
-Đừng giả định mọi destination `/topic/...` trên STOMP có hành vi persistence, durable queue, dead-letter, publisher confirm như AMQP 0-9-1. Phải kiểm tra mapping và các header/chính sách do broker STOMP triển khai.
+Do not assume every `/topic/...` destination in STOMP has AMQP 0-9-1 persistence, durable queues, dead-lettering, or publisher confirms. Verify the mapping and headers/policies implemented by the STOMP broker.
 
-## 9. Bảng đối chiếu cấu hình, API và độ tin cậy
+## 9. Comparison Matrix: Configuration, APIs, and Reliability
 
-### 9.1. Một nhu cầu nghiệp vụ, nhiều cơ chế
+### 9.1. One Business Need, Multiple Mechanisms
 
-| Nhu cầu | AMQP 0-9-1 + Spring AMQP | AMQP 1.0 | RabbitMQ Streams | MQTT / STOMP |
+| Need | AMQP 0-9-1 + Spring AMQP | AMQP 1.0 | RabbitMQ Streams | MQTT / STOMP |
 | --- | --- | --- | --- | --- |
-| Mở kết nối | `CachingConnectionFactory`, TCP/vhost, channel cache | Connection/session/link client AMQP 1.0 | Stream Environment/client, stream listener | Client/adapter protocol tương ứng |
-| Gửi sự kiện | `RabbitTemplate.convertAndSend` | Sender link / JMS provider API | Stream producer append | MQTT publish(topic) / STOMP SEND(destination) |
-| Nhận sự kiện | `@RabbitListener(queues=...)` | Receiver link / JMS listener | Consumer đọc theo offset | MQTT subscribe / STOMP SUBSCRIBE |
-| Định tuyến | Exchange, routing key, binding | Address/link + broker routing | Stream name + offset | Topic MQTT / destination STOMP |
-| Xác nhận xử lý | Consumer `basic.ack`, `basic.nack` | Settlement/outcomes | Theo dõi offset, cơ chế tracking | MQTT QoS / STOMP ACK |
-| Xác nhận gửi | Publisher confirms + returns nếu cần | Delivery outcome/settlement hoặc semantics JMS provider | Publish confirmation/callback của stream client | MQTT QoS handshake / receipt STOMP nếu được hỗ trợ |
-| Retry | Client retry, requeue, delayed retry, DLX theo thiết kế | Retry + broker features tương ứng | Replay/reprocess theo offset hoặc stream khác | Client/reconnect/bridge/broker behavior tùy giao thức |
-| Dead-letter | DLX, DLQ, chính sách queue | Tùy broker và client/binding 1.0 | Không áp dụng cơ học DLX queue; thường cần luồng xử lý riêng | Tùy broker/bridge, không suy từ MQTT/STOMP ACK |
-| Transaction | `tx.select/commit/rollback` trên channel (và các giới hạn) | Tùy transaction support thực tế của client/broker/JMS | Không dùng transaction channel 0-9-1 | Không được suy diễn từ QoS hoặc STOMP ACK |
-| Quan sát | Connections, channels, consumers, ready/unacked, confirms | Sessions, links, credit, unsettled deliveries | Offsets, lag, retention, producer/consumer | Client sessions, QoS states, subscriptions, receipts |
+| Open connection | `CachingConnectionFactory`, TCP/vhost, channel cache | AMQP 1.0 client connection/session/link | Stream `Environment`/client, stream listener | Protocol-specific client/adapter |
+| Send event | `RabbitTemplate.convertAndSend` | Sender link / JMS provider API | Stream producer append | MQTT `publish(topic)` / STOMP `SEND(destination)` |
+| Receive event | `@RabbitListener(queues=...)` | Receiver link / JMS listener | Offset-based consumer | MQTT `subscribe` / STOMP `SUBSCRIBE` |
+| Routing | Exchange, routing key, binding | Address/link + broker routing | Stream name + offset | MQTT topic / STOMP destination |
+| Processing confirmation | Consumer `basic.ack`, `basic.nack` | Settlement/outcomes | Offset tracking mechanism | MQTT QoS / STOMP `ACK` |
+| Send confirmation | Publisher confirms + returns if needed | Delivery outcome/settlement or JMS provider semantics | Stream client publish confirmation/callback | MQTT QoS handshake / STOMP receipt if supported |
+| Retry | Client retry, requeue, delayed retry, DLX by design | Retries + matching broker features | Offset replay/reprocess or separate stream | Client/reconnect/bridge/broker behavior per protocol |
+| Dead-letter | DLX, DLQ, queue policies | Depends on broker and 1.0 client/binding | No mechanical queue DLX; usually needs a separate error flow | Broker/bridge-dependent; cannot infer from MQTT/STOMP ACK |
+| Transaction | `tx.select/commit/rollback` on channel (with limits) | Depends on actual client/broker/JMS transaction support | Does not use 0-9-1 channel transactions | Cannot be inferred from QoS or STOMP ACK |
+| Observability | Connections, channels, consumers, ready/unacked, confirms | Sessions, links, credit, unsettled deliveries | Offsets, lag, retention, producer/consumer | Client sessions, QoS states, subscriptions, receipts |
 
-Các hàng ở bảng là **bản đồ chọn đúng khái niệm**, không phải lời hứa rằng mọi broker và mọi client đều triển khai đầy đủ một tính năng.
+Table rows serve as a **conceptual selection map**, not a promise that every broker and client implements every feature fully.
 
-### 9.2. “ACK” có thể nói về các tầng khác nhau
+### 9.2. "ACK" Can Refer to Different Layers
 
 ```mermaid
 flowchart LR
-    P["Ứng dụng tạo event"] -->|"publish"| B["Broker"]
+    P["App creates event"] -->|"publish"| B["Broker"]
     B -->|"delivery"| C["Consumer"]
     B -.->|"publisher confirm / delivery outcome"| P
     C -.->|"consumer ack / settlement / offset tracking"| B
 ```
 
-- **Producer-side acknowledgement** giúp biết trạng thái gửi theo semantics của protocol/client. Đối với AMQP 0-9-1, confirm từ broker vẫn không chứng minh business consumer đã xử lý xong.
-- **Consumer-side acknowledgement/settlement** thể hiện client đã tiếp nhận trách nhiệm cho một delivery theo protocol. Không đồng nghĩa transaction cơ sở dữ liệu đã commit trừ khi ứng dụng phối hợp rõ ràng.
-- **Offset tracking** của stream ghi nhận vị trí đã đọc/xử lý theo chiến lược consumer. Nó không làm cho bản ghi tự biến mất khỏi stream ngay lập tức.
-- **MQTT QoS handshake** giới hạn phạm vi bảo đảm ở tuyến MQTT tương ứng. Không đảm bảo thông điệp chỉ được xử lý đúng một lần trong database phía sau.
-- **STOMP receipt** (nếu client/broker hỗ trợ yêu cầu và trả receipt) cũng không thay thế xác nhận nghiệp vụ từ một consumer downstream.
+- **Producer-side acknowledgment** reports send status per protocol/client semantics. In AMQP 0-9-1, broker confirms still do not prove a business consumer finished processing.
+- **Consumer-side acknowledgment/settlement** indicates the client accepted protocol-level responsibility for a delivery. It does not mean a database transaction committed unless the app explicitly coordinates both.
+- **Stream offset tracking** records read/processed position per consumer strategy. It does not make records disappear immediately from the stream.
+- **MQTT QoS handshake** bounds guarantees to that MQTT leg. It does not guarantee a message executes exactly once in a downstream database.
+- **STOMP receipt** (if client/broker support requesting and returning receipts) likewise does not replace business confirmation from a downstream consumer.
 
-### 9.3. Sự khác nhau khi xảy ra lỗi mạng
+### 9.3. Differences Under Network Failures
 
-Với AMQP 0-9-1, mất connection kéo theo các channel không hợp lệ, consumer chưa ack có thể nhận lại delivery sau phục hồi. Ở AMQP 1.0, cần quản lý trạng thái unsettled delivery và link recovery theo khả năng của client/broker. Với Streams, consumer reconnect và chọn lại vị trí đọc; sai chiến lược commit/tracking offset có thể gây đọc lại hoặc bỏ sót. MQTT và STOMP còn phụ thuộc session, subscriptions, QoS/ack mode và bridge/relay.
+In AMQP 0-9-1, dropping a connection invalidates channels, and unacked consumer deliveries may be redelivered after recovery. In AMQP 1.0, unsettled deliveries and link recovery must be managed per client/broker capabilities. With Streams, consumers reconnect and resume from a chosen offset; a flawed offset commit/tracking strategy can cause duplicate reads or skipped records. MQTT and STOMP also depend on sessions, subscriptions, QoS/ack modes, and relays/bridges.
 
-**Quy tắc chung:** reconnect khôi phục kết nối truyền thông nhưng không tự giải quyết tình huống “đã commit nghiệp vụ, chưa gửi ack”. Bất kể protocol, thiết kế **idempotency**, định danh sự kiện và chiến lược retry phù hợp mới xử lý được duplicate và kết quả không chắc chắn.
+**General rule:** reconnecting restores transport connectivity, not the "business committed, ack not sent" gap. Regardless of protocol, **idempotency**, event identifiers, and sound retry strategies are what handle duplicates and uncertain outcomes.
 
-## 10. Quản lý phiên bản thư viện và khả năng tương thích
+## 10. Library Version Management and Compatibility
 
-### 10.1. Những module cần nhận diện trong dependency graph
+### 10.1. Modules to Identify in the Dependency Graph
 
-| Công nghệ chọn dùng | Thành phần Java thường gặp | Hành động kiểm tra trước khi tích hợp |
+| Chosen Technology | Common Java Components | Pre-Integration Checks |
 | --- | --- | --- |
-| RabbitMQ AMQP 0-9-1 + Spring | `spring-boot-starter-amqp`, `spring-rabbit`, RabbitMQ Java client | Kiểm tra Spring Boot ↔ Spring AMQP ↔ RabbitMQ client; xem API deprecation và property tương ứng |
-| AMQP 1.0 | AMQP 1.0 Java client, hoặc Qpid JMS và Spring JMS nếu dùng JMS | Kiểm tra protocol 1.0 ở broker; address/link, settlement, SASL/TLS, JMS feature support |
-| RabbitMQ Streams | RabbitMQ Stream Java client, `spring-rabbit-stream` nếu có trong stack | Kiểm tra phiên bản client, broker stream listener, retention và offset tracking |
-| MQTT | MQTT Java client hoặc Spring Integration MQTT | Kiểm tra MQTT version 3.1.1/5, client-ID, QoS, retained messages và mapping broker |
-| STOMP | STOMP client, Spring Messaging/WebSocket hoặc Spring Integration STOMP | Kiểm tra phiên bản STOMP, relay, destination semantics và subscription ack mode |
+| RabbitMQ AMQP 0-9-1 + Spring | `spring-boot-starter-amqp`, `spring-rabbit`, RabbitMQ Java client | Check Spring Boot ↔ Spring AMQP ↔ RabbitMQ client; check API deprecations and properties |
+| AMQP 1.0 | AMQP 1.0 Java client, or Qpid JMS and Spring JMS if using JMS | Verify broker 1.0 support; addresses/links, settlement, SASL/TLS, JMS feature support |
+| RabbitMQ Streams | RabbitMQ Stream Java client, `spring-rabbit-stream` if in stack | Check client version, broker stream listener, retention, and offset tracking |
+| MQTT | MQTT Java client or Spring Integration MQTT | Check MQTT 3.1.1/5, client ID, QoS, retained messages, and broker mapping |
+| STOMP | STOMP client, Spring Messaging/WebSocket, or Spring Integration STOMP | Check STOMP version, relay, destination semantics, and subscription ack mode |
 
-Đường dẫn package không thể hoán đổi: `org.springframework.amqp.rabbit.*` gắn với Spring Rabbit, `jakarta.jms.*` gắn với JMS API, còn MQTT/Stream client định nghĩa API khác. Khi copy ví dụ từ bài viết Internet, cần kiểm tra import và phiên bản dependency thay vì sửa lỗi compile bằng cách đổi tên class tùy ý.
+Package paths are not interchangeable: `org.springframework.amqp.rabbit.*` belongs to Spring Rabbit, `jakarta.jms.*` belongs to the JMS API, and MQTT/Stream clients define their own APIs. When adapting online examples, inspect imports and dependency versions rather than renaming classes arbitrarily to silence compile errors.
 
-### 10.2. Tại sao không nên ghép version bằng suy đoán?
+### 10.2. Why You Should Not Guess Version Pairings
 
-Các nhóm phiên bản có tốc độ phát hành và yêu cầu runtime khác nhau. Một bản Spring Boot mới có thể thay đổi Java baseline, phiên bản Spring Framework, dependency management và cấu hình mặc định; broker nâng cấp cũng có thể thay đổi chính sách plugin/protocol. Do đó:
+Each version group evolves at its own pace with distinct runtime requirements. A newer Spring Boot release can change the Java baseline, Spring Framework version, managed dependencies, and defaults; broker upgrades can alter plugin/protocol policies. Therefore:
 
-1. Chọn **Spring Boot release** đang dùng và để BOM quản lý nhóm Spring AMQP khi có thể.
-2. Xác định **protocol thực** của từng kết nối, không dựa trên tên “AMQP” chung.
-3. Kiểm tra **broker capabilities, plugin/listener và chính sách bảo mật** tương ứng phiên bản triển khai.
-4. Đọc **migration notes/release notes** khi nâng cấp major version; kiểm tra deprecated/removed API và property.
-5. Thực hiện **integration test trên phiên bản broker mục tiêu** với publish → route → consume → ack, lỗi mạng và recovery; unit test mock một `RabbitTemplate` không kiểm chứng tương thích giao thức.
-6. Ghi rõ sơ đồ client/protocol/broker version trong tài liệu triển khai để tránh người vận hành dùng sai endpoint.
+1. Pick the **Spring Boot release** in use and let the BOM manage Spring AMQP dependencies whenever possible.
+2. Identify the **actual protocol** per connection instead of relying on the umbrella word "AMQP".
+3. Verify **broker capabilities, plugins/listeners, and security policies** for the target deployment version.
+4. Read **migration notes/release notes** on major upgrades; check deprecated/removed APIs and properties.
+5. Run **integration tests against the target broker version** covering publish → route → consume → ack, network faults, and recovery; unit tests mocking `RabbitTemplate` do not verify protocol compatibility.
+6. Document client/protocol/broker versions clearly in deployment docs so operators do not point clients at the wrong endpoint.
 
-Không nên đưa ra quy tắc “RabbitMQ X luôn tương thích Spring AMQP Y” nếu chưa đối chiếu ma trận tương thích chính thức của những phiên bản dự án thật sự sử dụng.
+Never state a rule like "RabbitMQ X is always compatible with Spring AMQP Y" without consulting the official compatibility documentation for the exact versions your project uses.
 
-### 10.3. Mẫu inventory phiên bản cho dự án
+### 10.3. Sample Project Version Inventory
 
 ```text
 Service                 : order-service
-Spring Boot             : <version đang dùng>
-Spring AMQP             : <version do BOM quản lý>
+Spring Boot             : <version in use>
+Spring AMQP             : <BOM-managed version>
 RabbitMQ Java client    : <resolved version>
 RabbitMQ broker         : <server version>
 Wire protocol           : AMQP 0-9-1
 Endpoint                : rabbitmq.internal:5672
 Topology                : orders.events -> orders.created -> billing.orders
-Publish guarantee       : confirms + returns + outbox nếu cần
+Publish guarantee       : confirms + returns + outbox if needed
 Consume guarantee       : manual/AUTO ack, idempotent consumer
-Broker feature/plugins  : <thực tế đang bật>
+Broker feature/plugins  : <actually enabled>
 ```
 
-Đây là bảng mẫu để nhóm dự án điền **giá trị quan sát được** khi triển khai, không phải bảng version đã được xác minh cho một môi trường cụ thể.
+This template is for project teams to fill in **observed values** during deployment, not a pre-verified version table for any specific environment.
 
-## 11. Kịch bản chuyển đổi protocol: cần đổi gì?
+## 11. Protocol Migration Scenarios: What Must Change?
 
-Giả sử dịch vụ thanh toán ban đầu xử lý event bằng `RabbitTemplate` và `@RabbitListener`. Nhóm phát triển nhận yêu cầu đẩy sự kiện sang nhiều thiết bị IoT hoặc cho phép phân tích lại toàn bộ lịch sử sự kiện.
+Suppose a billing service originally handles events with `RabbitTemplate` and `@RabbitListener`. The team receives a requirement to push events to IoT devices or enable full historical event replay.
 
-### Kịch bản A: AMQP 0-9-1 → MQTT cho thiết bị
+### Scenario A: AMQP 0-9-1 → MQTT for Devices
 
-- **Vẫn giữ nghiệp vụ** tạo event và schema payload nhưng phải xây publisher/subscriber MQTT hoặc bridge/adapter.
-- **Đổi API**: gửi vào topic MQTT, chọn QoS, client ID, subscription và xử lý reconnect.
-- **Đổi routing contract**: document topic namespace, wildcard và ánh xạ từ exchange/routing key nếu tích hợp hai giao thức.
-- **Đổi cách kiểm chứng**: kiểm tra QoS, duplicate, session persistence và đường đi qua bridge; không dùng publisher confirm 0-9-1 làm bằng chứng đã đến từng thiết bị.
-- **Giữ idempotency** vì MQTT QoS 1 hoặc mất mạng vẫn có thể khiến event được xử lý lặp.
+- **Keep business logic** generating events and payload schemas, but build MQTT publishers/subscribers or a bridge/adapter.
+- **Change APIs**: publish to MQTT topics, choose QoS, client IDs, subscriptions, and reconnection handling.
+- **Change routing contracts**: document topic namespaces, wildcards, and exchange/routing-key mappings if bridging both protocols.
+- **Change verification**: test QoS, duplicates, session persistence, and bridge traversal; do not use 0-9-1 publisher confirms as proof an event reached every device.
+- **Preserve idempotency** because MQTT QoS 1 or network drops can still trigger duplicate processing.
 
-### Kịch bản B: AMQP 0-9-1 → RabbitMQ Streams cho replay
+### Scenario B: AMQP 0-9-1 → RabbitMQ Streams for Replay
 
-- **Đổi destination** từ exchange/queue sang stream và producer/consumer API tương ứng.
-- **Đổi consumer state** từ ack delivery sang quản lý offset, checkpoint và chính sách phát lại.
-- **Đổi retention**: kiểm tra thời gian/kích thước giữ dữ liệu và sức chứa broker; không áp dụng cơ học TTL/DLX của queue.
-- **Đổi metric**: theo dõi consumer offset, lag và tốc độ append/đọc bên cạnh lỗi publish.
-- **Giữ event ID/sequence nghiệp vụ** để phát lại mà không tạo tác dụng phụ trùng.
+- **Change destinations** from exchanges/queues to streams and the corresponding producer/consumer APIs.
+- **Change consumer state** from delivery acks to offset management, checkpoints, and replay policies.
+- **Change retention**: size retention time/disk limits and broker capacity; do not apply classic queue TTL/DLX mechanically.
+- **Change metrics**: monitor consumer offsets, lag, and append/read throughput alongside publish errors.
+- **Keep business event IDs/sequences** so replays do not trigger duplicate side effects.
 
-### Kịch bản C: AMQP 0-9-1 → AMQP 1.0 để tích hợp hệ thống khác
+### Scenario C: AMQP 0-9-1 → AMQP 1.0 for Cross-System Integration
 
-- **Đổi client và abstractions**: lựa chọn API native AMQP 1.0 hoặc JMS provider hợp lệ.
-- **Đổi mapping destination** sang mô hình source/target address mà broker nhận diện.
-- **Đổi ack/flow control** sang settlement và credit; kiểm tra outcome của sender/receiver.
-- **Kiểm tra broker** chấp nhận AMQP 1.0 trên endpoint đã chọn và chức năng cần dùng được hỗ trợ.
-- **Kiểm tra lại transaction, retry và error recovery** vì không thể tự động chuyển `basic.ack`, publisher confirm hay `x-dead-letter-exchange`.
+- **Change client and abstractions**: select a native AMQP 1.0 API or a valid JMS provider.
+- **Change destination mapping** to the source/target address model recognized by the broker.
+- **Change ack/flow control** to settlement and credit; inspect sender/receiver outcomes.
+- **Verify the broker** accepts AMQP 1.0 on the chosen endpoint and supports required capabilities.
+- **Re-verify transactions, retries, and error recovery** because `basic.ack`, publisher confirms, and `x-dead-letter-exchange` do not carry over automatically.
 
-Nếu chỉ **nâng phiên bản Spring Boot/Spring AMQP** mà vẫn giữ AMQP 0-9-1, hãy tập trung vào compatibility/deprecations/test contract; chưa có lý do để chuyển sang MQTT, STOMP hoặc AMQP 1.0.
+If you are only **upgrading Spring Boot/Spring AMQP** while staying on AMQP 0-9-1, focus on compatibility, deprecations, and contract tests; there is no need to switch to MQTT, STOMP, or AMQP 1.0.
 
-## 12. Ví dụ kiểm thử phân biệt cấu hình và API
+## 12. Test Examples to Distinguish Configuration and APIs
 
-Có thể xây một bài lab cô lập với ba ứng dụng: API Spring AMQP 0-9-1 publish đơn hàng, một client MQTT gửi trạng thái thiết bị, và một stream consumer phân tích lịch sử (chỉ khi broker và plugin/listener hỗ trợ). Dùng các event ID khác nhau và ghi log kèm protocol.
+You can build an isolated lab with three apps: a Spring AMQP 0-9-1 app publishing orders, an MQTT client sending device status, and a stream consumer analyzing history (only when the broker and plugins/listeners support them). Use distinct event IDs and log the protocol alongside each event.
 
-| Kiểm thử | Hành động | Kỳ vọng kiểm chứng |
+| Test | Action | Verification Expectation |
 | --- | --- | --- |
-| 0-9-1 route thành công | `RabbitTemplate.convertAndSend` với exchange và routing key đã binding | Queue nhận message, listener xử lý, confirm/return thể hiện đúng hành vi |
-| 0-9-1 route thất bại | Gửi đến exchange tồn tại nhưng không có binding khớp; dùng mandatory | Quan sát return (nếu thiết lập đúng), phân biệt với confirm của publish |
-| MQTT topic match | Publish `orders/created` và subscribe `orders/+` | Kiểm chứng wildcard/topic và QoS qua MQTT client; không yêu cầu tạo Java `TopicExchange` trong MQTT publisher |
-| Stream replay | Đọc từ offset đã lưu rồi đọc lại từ offset cũ | Cùng record có thể được đọc lại; cần deduplicate ở nghiệp vụ |
-| Mất kết nối | Dừng mạng/broker trong lab rồi khôi phục | Quan sát hành vi client theo từng protocol và xác định message nào có thể bị gửi/nhận lại |
-| Sử dụng sai endpoint | Cấu hình client một protocol đến listener chỉ nhận protocol khác | Lỗi protocol handshake hoặc không kết nối; chứng minh việc cùng host/port không bảo đảm tương thích |
+| 0-9-1 successful route | `RabbitTemplate.convertAndSend` with bound exchange and routing key | Queue receives message, listener handles it, confirm/return reflect expected behavior |
+| 0-9-1 failed route | Send to an existing exchange with no matching binding; enable mandatory | Observe return (when configured properly), distinct from publish confirm |
+| MQTT topic match | Publish `orders/created` and subscribe `orders/+` | Verify wildcard/topic matching and QoS via MQTT client; no Java `TopicExchange` needed in MQTT publisher |
+| Stream replay | Read from stored offset, then re-read from an earlier offset | Same record can be re-read; business layer must deduplicate |
+| Connection loss | Drop network/broker in lab, then recover | Observe per-protocol client behavior and identify which messages may be redelivered/resent |
+| Wrong endpoint | Point a client of one protocol to a listener accepting only another | Protocol handshake failure or refused connection; proves matching host/port does not guarantee compatibility |
 
-Các thí nghiệm phải chạy trên broker test, không gây ngắt kết nối hoặc thay đổi topology trên môi trường production.
+Run experiments on a test broker, never disconnecting or altering topology in production.
 
-### Checklist chọn công nghệ
+### Technology Selection Checklist
 
-Trước khi viết code, trả lời các câu hỏi:
+Before writing code, answer these questions:
 
-1. Client hiện dùng **wire protocol nào**, hay chỉ mới biết broker là “RabbitMQ”?
-2. Thư viện trong dự án cung cấp **API gì**: `RabbitTemplate`, sender link, stream producer, MQTT publish hay STOMP SEND?
-3. Đích gửi là **exchange + routing key + queue**, **address**, **stream + offset**, **topic**, hay **destination**?
-4. Điều gì được coi là “gửi thành công” và “xử lý thành công” trong protocol này?
-5. Nếu disconnect sau lúc commit DB nhưng trước khi xác nhận, message có thể được xử lý lại không? Ai chịu trách nhiệm chống trùng?
-6. Broker có bật listener/plugin tương ứng, giới hạn tài nguyên và bảo mật phù hợp không?
-7. Phiên bản client/framework/broker nào đang được cài thật; chức năng cần dùng đã được integration test chưa?
+1. Which **wire protocol** does the client actually use, beyond simply knowing the broker is "RabbitMQ"?
+2. Which **API** does the project library provide: `RabbitTemplate`, sender links, stream producers, MQTT publish, or STOMP `SEND`?
+3. Is the destination **exchange + routing key + queue**, **address**, **stream + offset**, **topic**, or **destination**?
+4. What counts as "sent successfully" and "processed successfully" in this protocol?
+5. If a disconnect happens after DB commit and before acknowledgment, can the message be reprocessed? Who owns deduplication?
+6. Does the broker have the required listener/plugin enabled, along with proper resource limits and security?
+7. Which exact client/framework/broker versions are installed, and have all required capabilities been integration-tested?
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. Vì sao không thể kết luận `RabbitTemplate` sử dụng AMQP 1.0 chỉ vì Spring AMQP có phiên bản thư viện mới hơn?
-2. `basic.ack`, delivery settlement, MQTT QoS 1 và stream offset tracking đều liên quan đến độ tin cậy. Điểm khác biệt về **phạm vi bảo đảm** của chúng là gì?
-3. Một đội chuyển từ AMQP 0-9-1 sang RabbitMQ Streams để có replay. Những thay đổi tối thiểu về producer API, consumer state, retention và metric là gì?
-4. Vì sao khi cấu hình STOMP relay đến RabbitMQ không nên mặc định mọi `/topic/...` tương đương một `TopicExchange`?
-5. Nếu client AMQP 0-9-1 báo protocol handshake failure khi kết nối đến endpoint dùng cho protocol khác, nên kiểm tra những lớp cấu hình nào trước khi thử đổi credentials?
-6. Tại sao publisher confirm hoặc MQTT QoS không đủ để chứng minh một giao dịch thanh toán downstream đã thành công và chỉ chạy đúng một lần?
+1. Why can you not conclude `RabbitTemplate` uses AMQP 1.0 just because Spring AMQP has a newer library version?
+2. `basic.ack`, delivery settlement, MQTT QoS 1, and stream offset tracking all relate to reliability. How do their **guarantee scopes** differ?
+3. A team moves from AMQP 0-9-1 to RabbitMQ Streams to gain replay. What are the minimum changes needed for producer APIs, consumer state, retention, and metrics?
+4. When configuring a STOMP relay to RabbitMQ, why should you not assume every `/topic/...` equals a `TopicExchange`?
+5. If an AMQP 0-9-1 client reports a protocol handshake failure when connecting to an endpoint meant for another protocol, which configuration layers should you check before changing credentials?
+6. Why are publisher confirms or MQTT QoS alone insufficient to prove a downstream payment transaction succeeded and ran exactly once?
 
-**Ghi nhớ:** **protocol** quyết định cách trao đổi frame và xác nhận; **client/framework** quyết định class, API và property cấu hình; **broker/plugin** quyết định endpoint và chức năng thực sự được triển khai. Với bài học Spring AMQP dùng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding, hãy mặc định phân tích theo **AMQP 0-9-1** trừ khi dự án xác định rõ đang sử dụng giao thức hoặc client khác. Khi đổi protocol, phải đánh giá lại routing, acknowledgement, retry, dead-letter, transaction và cách quan sát hệ thống từ đầu theo đúng semantics của lựa chọn mới.
+**Key takeaway:** **the protocol** governs frame exchange and acknowledgments; **the client/framework** governs classes, APIs, and configuration properties; **the broker/plugin** governs endpoints and actually deployed capabilities. For Spring AMQP lessons using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings, assume **AMQP 0-9-1** by default unless the project explicitly specifies another protocol or client. Whenever switching protocols, re-evaluate routing, acknowledgments, retries, dead-lettering, transactions, and observability from first principles under the new choice's exact semantics.

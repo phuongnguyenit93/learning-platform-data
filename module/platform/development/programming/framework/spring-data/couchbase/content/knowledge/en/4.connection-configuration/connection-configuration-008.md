@@ -1,25 +1,25 @@
-# Thời gian chờ kết nối, thao tác Key-Value và truy vấn
+# Connection, Key-Value, and Query Timeouts
 
-## 1. Vì sao cần phân biệt các loại thời gian chờ?
+## 1. Why Distinguish Different Timeout Types?
 
-Trong **Spring Data Couchbase**, cùng một ứng dụng có thể gặp ba tình huống: không bootstrap được cluster khi khởi động, đọc document theo ID bị chậm, hoặc truy vấn SQL++ không hoàn tất. Cả ba có thể xuất hiện dưới tên *timeout*, nhưng phạm vi của chúng khác nhau. Nếu điều chỉnh nhầm, ứng dụng chỉ chờ lâu hơn mà không giải quyết nguyên nhân.
+In **Spring Data Couchbase**, the same application can encounter three situations: failing to bootstrap the cluster at startup, slow document reads by ID, or incomplete SQL++ queries. All three can surface as a *timeout*, yet their scopes differ. Adjusting the wrong one only makes the application wait longer without resolving the cause.
 
-Bài học thuộc chương **Cấu hình kết nối** của module **SPRING_DATA_COUCHBASE**. Nắm vững timeout giúp xây dựng tầng dữ liệu dựa trên document mapping, repository, `CouchbaseTemplate` và SQL++, đồng thời chuẩn bị cho lựa chọn chỉ mục, TTL, CAS, giao dịch và API reactive theo yêu cầu hiệu năng, nhất quán, vận hành.
+This lesson belongs to the **Connection Configuration** chapter of the **SPRING_DATA_COUCHBASE** module. Mastering timeouts helps build a data layer based on document mapping, repositories, `CouchbaseTemplate`, and SQL++, while preparing for decisions on indexes, TTL, CAS, transactions, and reactive APIs according to performance, consistency, and operational requirements.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **connect timeout**, **Key-Value (KV) timeout** và **query timeout**.
-- Cấu hình timeout qua Spring Boot và Couchbase Java SDK.
-- Đặt giới hạn riêng cho một phép đọc KV hoặc một truy vấn SQL++.
-- Thiết kế ngân sách thời gian cho toàn bộ HTTP request, gồm retry và xử lý kết quả.
-- Phân biệt timeout với lỗi DNS, TLS, RBAC, bucket/collection hoặc thiếu index.
-- Hiểu vì sao một thao tác **ghi bị timeout không đồng nghĩa chắc chắn chưa được ghi**, tránh retry tạo lỗi dữ liệu.
+- Explain **connect timeout**, **Key-Value (KV) timeout**, and **query timeout**.
+- Configure timeouts through Spring Boot and the Couchbase Java SDK.
+- Set a per-operation limit for a KV read or a SQL++ query.
+- Design a time budget for an entire HTTP request, including retries and result handling.
+- Distinguish timeouts from DNS, TLS, RBAC, bucket/collection, or missing-index errors.
+- Understand why a **timed-out write does not guarantee the write was not applied**, avoiding retries that corrupt data.
 
-Các ví dụ dùng **Spring Boot 3.x** cùng Spring Data Couchbase và Couchbase Java SDK 3.x tương thích. Cấu hình nâng cao, giá trị mặc định và API có thể khác theo phiên bản; luôn đối chiếu configuration metadata của phiên bản triển khai.
+The examples use **Spring Boot 3.x** with compatible Spring Data Couchbase and Couchbase Java SDK 3.x. Advanced configurations, defaults, and APIs can vary by version; always consult the configuration metadata of the deployed version.
 
-## 2. Ba đồng hồ thời gian ở ba tầng khác nhau
+## 2. Three Timers at Three Different Layers
 
-Giả sử ứng dụng quản lý sản phẩm truy cập keyspace:
+Suppose a product management application accesses the keyspace:
 
 ~~~text
 Couchbase Cluster
@@ -28,14 +28,14 @@ Couchbase Cluster
         └── Collection: products
 ~~~
 
-Một request đi qua các tầng logic:
+A request passes through logical layers:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP / Service"] --> B["Spring Data Repository hoặc CouchbaseTemplate"]
+    A["HTTP / Service"] --> B["Spring Data Repository or CouchbaseTemplate"]
     B --> C["Couchbase Java SDK"]
-    C --> D{"Nhóm thao tác?"}
-    D --> E["Bootstrap / Kết nối<br/>connect timeout"]
+    C --> D{"Operation group?"}
+    D --> E["Bootstrap / Connection<br/>connect timeout"]
     D --> F["KV: get, upsert, remove<br/>KV timeout"]
     D --> G["SQL++: SELECT, JOIN<br/>query timeout"]
     E --> H["Cluster / topology"]
@@ -43,37 +43,37 @@ flowchart TD
     G --> J["Query / Index service"]
 ~~~
 
-| Loại | Phạm vi | Khi nào liên quan? | Ví dụ |
+| Type | Scope | When Involved? | Example |
 | --- | --- | --- | --- |
-| Connect | Thiết lập kết nối, bootstrap SDK tới cluster | Mở client/thiết lập liên lạc và topology | Không kết nối được seed node |
-| KV | Thao tác đọc/ghi bằng document key | `get`, `exists`, `insert`, `upsert`, `replace`, `remove` | `repository.findById(id)` chờ quá lâu |
-| Query | Request SQL++ | Truy vấn thuộc tính, tổng hợp, join | `findBySku(...)` hoặc `cluster.query(...)` chờ quá lâu |
+| Connect | Establishing connection, SDK bootstrap to cluster | Opening client/communication and topology | Cannot reach seed node |
+| KV | Read/write operations by document key | `get`, `exists`, `insert`, `upsert`, `replace`, `remove` | `repository.findById(id)` waits too long |
+| Query | SQL++ request | Attribute queries, aggregations, joins | `findBySku(...)` or `cluster.query(...)` waits too long |
 
-**Không đánh đồng ba timeout.** Tăng `connect` không làm SQL++ chạy nhanh hơn. Tăng `kv` không giải quyết câu Query thiếu index. Tăng `query` không sửa mật khẩu sai hay endpoint TLS không truy cập được.
+**Do not equate the three timeouts.** Increasing `connect` does not make SQL++ run faster. Increasing `kv` does not fix a Query missing an index. Increasing `query` does not fix a wrong password or unreachable TLS endpoint.
 
-### 2.1. Timeout không phải thời gian thực thi cố định
+### 2.1. A Timeout Is Not a Fixed Execution Time
 
-Một cấu hình `kv: 2s` không có nghĩa mọi KV request phải chờ đủ hai giây; một request lành mạnh có thể hoàn tất sau vài mili giây. Đây là ngân sách thời gian của loại thao tác tương ứng. Khi giới hạn hết, SDK phát sinh lỗi dù ứng dụng có thể chưa biết kết quả cuối cùng ở phía server.
+Configuring `kv: 2s` does not mean every KV request waits a full two seconds; a healthy request can finish in a few milliseconds. It is the time budget for that category of operations. When the limit expires, the SDK raises an error even though the application may not know the final outcome on the server side.
 
-Thời gian quan sát được có thể bao gồm nhiều giai đoạn như chờ điều phối, truyền qua mạng, thử lại và xử lý dịch vụ. Vì thế cần đọc **error context** và metrics, không chỉ nhìn tên exception.
+Observed latency can include multiple stages such as dispatch queuing, network transit, internal retries, and service execution. Therefore, inspect the **error context** and metrics rather than looking only at the exception class name.
 
-### 2.2. Deadline của HTTP request là giới hạn khác
+### 2.2. An HTTP Request Deadline Is a Separate Limit
 
-Một API có thể đọc KV, chạy một query rồi trả response. Nếu gateway đặt giới hạn toàn request là 3 giây, bạn phải xét toàn bộ chuỗi thực thi:
+An API endpoint might perform a KV read, run a query, and return a response. If the gateway enforces a 3-second deadline for the whole request, you must account for the entire execution chain:
 
 ~~~text
-HTTP request budget: 3.0 giây (chỉ minh họa)
-├── Xử lý và kiểm tra đầu vào: 0.2 s
-├── KV read budget:            0.5 s
-├── SQL++ budget:              1.5 s
-└── Serialize / mạng / dự phòng: 0.8 s
+HTTP request budget: 3.0 seconds (illustrative only)
+├── Input processing and validation: 0.2 s
+├── KV read budget:                  0.5 s
+├── SQL++ budget:                    1.5 s
+└── Serialization / network / buffer: 0.8 s
 ~~~
 
-Các con số trên là ví dụ cách phân bổ **time budget**, không phải SLA tiêu chuẩn. Nếu có retry hoặc nhiều thao tác nối tiếp, cần tính ngân sách bổ sung; nếu tác vụ song song, cần tính theo đường găng. Việc chọn timeout phải phù hợp thời gian đáp ứng tổng.
+The numbers above illustrate **time budget** allocation, not a standard SLA. If there are retries or multiple sequential operations, include extra budget; if tasks run in parallel, budget along the critical path. Timeout choices must fit total response time.
 
-## 3. Cấu hình thời gian chờ qua Spring Boot
+## 3. Configuring Timeouts via Spring Boot
 
-Với Spring Boot, dependency đồng bộ thông dụng:
+With Spring Boot, the common synchronous dependency is:
 
 ~~~xml
 <dependency>
@@ -82,7 +82,7 @@ Với Spring Boot, dependency đồng bộ thông dụng:
 </dependency>
 ~~~
 
-Ví dụ `src/main/resources/application.yml`:
+Example `src/main/resources/application.yml`:
 
 ~~~yaml
 spring:
@@ -104,23 +104,23 @@ spring:
       bucket-name: "${COUCHBASE_BUCKET:inventory}"
 ~~~
 
-Ba thuộc tính cần nhớ:
+Three properties to remember:
 
-| Property | Chức năng | Giá trị ví dụ |
+| Property | Function | Example Value |
 | --- | --- | --- |
-| `spring.couchbase.env.timeouts.connect` | Ngân sách connect/thiết lập kết nối SDK | `10s` |
-| `spring.couchbase.env.timeouts.kv` | Ngân sách mặc định cho thao tác KV thông thường | `2s` |
-| `spring.couchbase.env.timeouts.query` | Ngân sách mặc định cho request Query/SQL++ | `8s` |
+| `spring.couchbase.env.timeouts.connect` | SDK connect/connection setup budget | `10s` |
+| `spring.couchbase.env.timeouts.kv` | Default budget for standard KV operations | `2s` |
+| `spring.couchbase.env.timeouts.query` | Default budget for Query/SQL++ requests | `8s` |
 
-Các property `spring.couchbase.connection-string` và `spring.couchbase.username/password` xác định cluster và danh tính truy cập; `spring.data.couchbase.bucket-name` chọn bucket mặc định cho Spring Data. Chúng không cùng loại với timeout.
+`spring.couchbase.connection-string` and `spring.couchbase.username/password` specify the cluster and access identity; `spring.data.couchbase.bucket-name` selects the default bucket for Spring Data. They are not the same category as timeouts.
 
-**Về giá trị:** `10s`, `2s` và `8s` chỉ là ví dụ cho bài học. Không sao chép chúng vào production nếu chưa đo độ trễ tải thực tế, kỳ vọng nghiệp vụ và giới hạn từ gateway hoặc hệ thống phụ thuộc.
+**About values:** `10s`, `2s`, and `8s` are only lesson examples. Do not copy them into production without measuring real load latency, business expectations, and limits from gateways or downstream dependencies.
 
-### 3.1. Đơn vị thời gian và nguồn cấu hình
+### 3.1. Time Units and Configuration Sources
 
-Spring Boot hỗ trợ cấu hình thời gian với đơn vị tường minh như `500ms`, `2s` và `1m` cho những property kiểu `Duration`. Nên ghi rõ đơn vị thay vì một số trần không thể hiện ý nghĩa.
+Spring Boot supports explicit units such as `500ms`, `2s`, and `1m` for `Duration` properties. Write explicit units instead of bare numbers whose units are ambiguous.
 
-Đưa timeout ra biến môi trường:
+Externalizing timeouts to environment variables:
 
 ~~~yaml
 spring:
@@ -132,46 +132,46 @@ spring:
         query: "${COUCHBASE_QUERY_TIMEOUT:8s}"
 ~~~
 
-`COUCHBASE_CONNECT_TIMEOUT`, `COUCHBASE_KV_TIMEOUT` và `COUCHBASE_QUERY_TIMEOUT` là **tên biến do ví dụ ứng dụng đặt ra**, được tham chiếu bằng placeholder. Kiểm tra active profile và thứ tự ưu tiên property sources nếu runtime dùng giá trị khác với YAML.
+`COUCHBASE_CONNECT_TIMEOUT`, `COUCHBASE_KV_TIMEOUT`, and `COUCHBASE_QUERY_TIMEOUT` are **variable names chosen by the example application**, referenced via placeholders. Check the active profile and property source precedence if runtime uses values different from YAML.
 
-Không log toàn bộ environment để gỡ lỗi timeout: môi trường có thể chứa cả mật khẩu và secret.
+Never log the entire environment to debug timeouts: environment variables may contain passwords and secrets.
 
-### 3.2. Timeout cho durable KV
+### 3.2. Timeout for Durable KV
 
-Một mutation có yêu cầu durability thường phải chờ điều kiện xác nhận mạnh hơn thao tác KV thông thường. Couchbase SDK có khái niệm `kvDurableTimeout` dành cho nhóm này. Một số phiên bản Spring Boot hỗ trợ property tương ứng trong nhóm `spring.couchbase.env.timeouts`; tên property cụ thể cần được xác minh qua metadata của phiên bản.
+A mutation with durability requirements typically waits for stronger confirmation conditions than a standard KV operation. The Couchbase SDK has the `kvDurableTimeout` concept for this group. Some Spring Boot versions support a corresponding property under `spring.couchbase.env.timeouts`; verify the exact property name in your version's metadata.
 
-**Không mặc định** rằng thao tác KV đọc và durable write nên sử dụng cùng time budget, nhưng cũng không nên tự bịa tên YAML khi chưa kiểm tra API đang chạy.
+**Do not assume** KV reads and durable writes should share the same time budget, and do not guess YAML property names without checking the running API.
 
-## 4. Connect timeout: bootstrap và khả năng truy cập cluster
+## 4. Connect Timeout: Bootstrap and Cluster Reachability
 
-Connection string có thể có một hoặc nhiều seed nodes:
+The connection string can list one or more seed nodes:
 
 ~~~text
-# Local, không TLS
+# Local, without TLS
 couchbase://127.0.0.1
 
-# Hai seed nodes nội bộ
+# Two internal seed nodes
 couchbase://cb-node-a.internal,cb-node-b.internal
 
 # TLS
 couchbases://cb.example.internal
 ~~~
 
-SDK liên hệ seed node, nhận topology và sử dụng địa chỉ node/dịch vụ phù hợp cho các thao tác tiếp theo. Một seed node có thể reachable nhưng những địa chỉ được cluster quảng bá lại không truy cập được từ môi trường Kubernetes, Docker hoặc mạng private/public của ứng dụng.
+The SDK contacts a seed node, retrieves the topology, and uses the appropriate node/service addresses for subsequent operations. One seed node may be reachable while the addresses advertised by the cluster are unreachable from the application's Kubernetes, Docker, or private/public network environment.
 
-Những nguyên nhân phổ biến:
+Common causes:
 
-1. DNS không phân giải được hoặc endpoint sai.
-2. Network policy, firewall, route hoặc cổng dịch vụ bị chặn.
-3. Cluster quảng bá địa chỉ private không truy cập được từ application container.
-4. TLS handshake hoặc xác minh chứng chỉ/hostname thất bại.
-5. Cluster bị quá tải hoặc chưa sẵn sàng khi ứng dụng khởi động.
+1. DNS does not resolve or the endpoint is wrong.
+2. Network policy, firewall, routing, or service ports are blocked.
+3. The cluster advertises private addresses unreachable from the application container.
+4. TLS handshake or certificate/hostname verification fails.
+5. The cluster is overloaded or not yet ready when the application starts.
 
-**Tăng `connect: 30s` không sửa DNS, firewall hay trust chain.** Với production không vô hiệu hóa kiểm tra chứng chỉ để vượt qua lỗi TLS.
+**Increasing `connect: 30s` will not fix DNS, firewalls, or trust chains.** In production, never disable certificate verification to bypass TLS errors.
 
-### 4.1. Client được tạo chưa chứng minh sẵn sàng đọc/ghi
+### 4.1. Creating a Client Does Not Prove Read/Write Readiness
 
-Ví dụ SDK:
+SDK example:
 
 ~~~java
 import java.time.Duration;
@@ -181,9 +181,9 @@ Bucket bucket = cluster.bucket("inventory");
 bucket.waitUntilReady(Duration.ofSeconds(10));
 ~~~
 
-`waitUntilReady` kiểm tra mức readiness của bucket theo điều kiện SDK; nó không thay thế kiểm tra quyền trên collection `catalog.products` và không xác minh Query service/index. Một ứng dụng có thể tạo Spring context thành công nhưng chỉ phát sinh lỗi khi thực hiện I/O đầu tiên.
+`waitUntilReady` checks bucket readiness according to SDK conditions; it does not replace checking permissions on `catalog.products` and does not verify the Query service/indexes. An application can build the Spring context cleanly yet only throw errors on the first I/O call.
 
-Kiểm thử truy cập KV theo document ID giúp tách lỗi Data service khỏi lỗi SQL++:
+Testing KV access by document ID helps separate Data service errors from SQL++ errors:
 
 ~~~java
 boolean present = bucket.scope("catalog")
@@ -191,25 +191,25 @@ boolean present = bucket.scope("catalog")
         .exists("probe::missing")
         .exists();
 
-// false là kết quả hợp lệ khi key không tồn tại.
+// false is a valid result when the key does not exist.
 ~~~
 
-Phép thử trên không ghi dữ liệu; nó chỉ có giá trị khi keyspace tồn tại và user được quyền KV.
+This test does not write data; it succeeds only when the keyspace exists and the user has KV permissions.
 
-## 5. KV timeout: thao tác theo document ID
+## 5. KV Timeout: Operations by Document ID
 
-Couchbase KV API thao tác trực tiếp trên document key. Khi Spring Data repository đọc bằng `findById`, đường truy cập thường là KV; khi truy vấn bằng `findBySku`, đường truy cập thường là SQL++.
+The Couchbase KV API operates directly on document keys. When a Spring Data repository reads via `findById`, the access path is usually KV; when querying via `findBySku`, the path is usually SQL++.
 
-| Thao tác KV | Mục đích | Lưu ý |
+| KV Operation | Purpose | Note |
 | --- | --- | --- |
-| `get(id)` | Lấy document bằng ID | Không cần secondary index |
-| `exists(id)` | Kiểm tra ID tồn tại | Hữu ích cho smoke test |
-| `insert(id, content)` | Tạo document mới | Thất bại nếu ID đã tồn tại |
-| `upsert(id, content)` | Tạo hoặc thay toàn bộ nội dung | Cân nhắc ngữ nghĩa ghi đè |
-| `replace(id, content)` | Sửa document đã có | Có thể kết hợp CAS |
-| `remove(id)` | Xóa theo ID | Timeout ghi/xóa có thể cần đối soát |
+| `get(id)` | Retrieve document by ID | No secondary index needed |
+| `exists(id)` | Check if ID exists | Useful for smoke tests |
+| `insert(id, content)` | Create a new document | Fails if ID already exists |
+| `upsert(id, content)` | Create or replace entire content | Mind overwrite semantics |
+| `replace(id, content)` | Update an existing document | Can be combined with CAS |
+| `remove(id)` | Delete by ID | Write/delete timeouts may require reconciliation |
 
-Với cấu hình:
+With configuration:
 
 ~~~yaml
 spring:
@@ -219,31 +219,31 @@ spring:
         kv: 2s
 ~~~
 
-SDK có ngân sách mặc định cho KV thông thường theo phạm vi hỗ trợ của phiên bản. Nếu một nghiệp vụ cần giới hạn riêng, Couchbase Java SDK có thể đặt timeout trên *operation options*:
+The SDK has a default budget for standard KV within the version's supported scope. If a specific business flow needs a custom limit, the Couchbase Java SDK lets you set a timeout on *operation options*:
 
 ~~~java
 import java.time.Duration;
 import com.couchbase.client.java.kv.GetOptions;
 import com.couchbase.client.java.kv.GetResult;
 
-// products là com.couchbase.client.java.Collection đã chọn.
+// products is the selected com.couchbase.client.java.Collection.
 GetResult result = products.get(
         "product::SKU-001",
         GetOptions.getOptions().timeout(Duration.ofMillis(800))
 );
 ~~~
 
-Ví dụ này chỉ thay giới hạn của **một lần `get`**. Nó không đổi `kv` mặc định cho toàn cluster, cũng không tự thay giới hạn của mọi phương thức Spring Data repository.
+This example only changes the limit of **one `get` call**. It does not change the cluster-wide default `kv` timeout, nor does it automatically alter the limits of every Spring Data repository method.
 
-### 5.1. Vì sao KV có thể timeout dù không chạy SQL++?
+### 5.1. Why Can KV Time Out Even Without Running SQL++?
 
-Các lý do đáng điều tra gồm Data service hoặc node chậm, request bị xếp hàng, mạng không ổn định, chuyển đổi topology, số lượng thao tác đồng thời quá lớn hoặc timeout đặt quá thấp so với phân bố độ trễ. Không cần tạo secondary index để `get(id)` hoạt động.
+Reasons worth investigating include a slow Data service or node, queued requests, unstable networking, topology transitions, excessive concurrency, or a timeout set too low for the latency distribution. Creating a secondary index is not required for `get(id)` to work.
 
-Nếu tăng timeout mà tỷ lệ lỗi vẫn cao, tiếp tục kiểm tra tải cluster, hàng đợi, các retry đã xảy ra và điều kiện mạng. Tăng ngân sách có thể làm request chờ lâu hơn nhưng không tăng năng lực xử lý của Data service.
+If raising the timeout still yields high error rates, inspect cluster load, queues, retries occurring underneath, and network conditions. A larger budget lets requests wait longer, but does not increase Data service capacity.
 
-### 5.2. Mutation có durability cần ngân sách riêng
+### 5.2. Durable Mutations Need Their Own Budget
 
-Ví dụ upsert yêu cầu durability:
+Example upsert requiring durability:
 
 ~~~java
 import java.time.Duration;
@@ -260,11 +260,11 @@ products.upsert(
 );
 ~~~
 
-`DurabilityLevel.MAJORITY` yêu cầu ngữ nghĩa xác nhận khác với thao tác không thiết lập durability. Ngưỡng 5 giây chỉ minh họa cách đặt timeout trên một mutation. Thao tác thực tế phụ thuộc trạng thái cluster và các ràng buộc durability; không nên mặc định durable write nhanh bằng KV read.
+`DurabilityLevel.MAJORITY` requires stricter confirmation semantics than an operation without durability. The 5-second threshold only illustrates setting a timeout on a single mutation. Actual execution depends on cluster state and durability constraints; never assume durable writes are as fast as KV reads.
 
-## 6. Query timeout: truy vấn SQL++ và chỉ mục
+## 6. Query Timeout: SQL++ Queries and Indexes
 
-Trong Spring Data Couchbase, query theo thuộc tính thường được thực hiện thông qua Query service. Ví dụ:
+In Spring Data Couchbase, attribute-based queries normally run through the Query service. Example:
 
 ~~~sql
 SELECT p.sku, p.name
@@ -272,16 +272,16 @@ FROM `inventory`.`catalog`.`products` AS p
 WHERE p.sku = "SKU-001";
 ~~~
 
-Thao tác này không giống `products.get("product::SKU-001")`. SQL++ cần quyền Query service và index thích hợp trên đúng keyspace. Index minh họa:
+This operation is unlike `products.get("product::SKU-001")`. SQL++ requires Query service permissions and a suitable index on the exact keyspace. Illustrative index:
 
 ~~~sql
 CREATE INDEX ix_products_sku
 ON `inventory`.`catalog`.`products`(`sku`);
 ~~~
 
-Index nên được tạo và duy trì qua quy trình migration/hạ tầng có tài khoản đủ quyền, không tự động tạo bằng account nghiệp vụ ở mỗi startup.
+Indexes should be created and maintained via migration/infrastructure workflows with an appropriately privileged account, not created automatically by the business account on every startup.
 
-### 6.1. Đặt timeout cho SQL++ qua Boot
+### 6.1. Setting SQL++ Timeout via Boot
 
 ~~~yaml
 spring:
@@ -291,11 +291,11 @@ spring:
         query: 8s
 ~~~
 
-Query timeout là ngân sách của **request SQL++**, không phải giới hạn kết nối TCP. Query có thể chậm do index không phù hợp, quét nhiều document, sort/join lớn, consistency mạnh, Query service quá tải hoặc mạng.
+Query timeout is the budget of a **SQL++ request**, not a TCP connection limit. Queries can be slow due to unsuitable indexes, scanning too many documents, large sorts/joins, strong consistency, an overloaded Query service, or networking.
 
-Khi gặp query timeout, nên kiểm tra execution plan, tài nguyên server và độ chọn lọc index trước khi nới `query`.
+When encountering query timeouts, inspect the execution plan, server resources, and index selectivity before relaxing `query`.
 
-### 6.2. Override timeout cho một SQL++ query bằng SDK
+### 6.2. Overriding Timeout for One SQL++ Query via SDK
 
 ~~~java
 import java.time.Duration;
@@ -318,11 +318,11 @@ QueryResult result = cluster.query(
 );
 ~~~
 
-`$sku` là named parameter của SQL++, giúp tách dữ liệu đầu vào khỏi cú pháp truy vấn. `QueryOptions.timeout` giới hạn riêng request đó theo API SDK.
+`$sku` is a SQL++ named parameter, separating input data from query syntax. `QueryOptions.timeout` limits that specific request per the SDK API.
 
-Khi dùng `CouchbaseRepository` hoặc `CouchbaseTemplate`, lựa chọn per-query options phụ thuộc API Spring Data ở phiên bản đang chạy. Không đặt một annotation chưa được Spring Data hỗ trợ và kỳ vọng nó tự thay timeout.
+When using `CouchbaseRepository` or `CouchbaseTemplate`, per-query options depend on the Spring Data API in the running version. Do not invent an annotation unsupported by Spring Data expecting it to adjust timeouts automatically.
 
-### 6.3. Kiểm tra chỉ mục và kế hoạch truy vấn
+### 6.3. Inspecting Indexes and Query Plans
 
 ~~~sql
 EXPLAIN
@@ -332,32 +332,32 @@ WHERE p.sku = "SKU-001"
 LIMIT 20;
 ~~~
 
-Hãy kiểm tra:
+Check:
 
-- Truy vấn có nhắm đúng bucket/scope/collection và index phù hợp không?
-- Query có sử dụng index mong đợi hay quét quá nhiều document?
-- Có join, sort, group hoặc payload trả về không cần thiết?
-- Query service có đủ tài nguyên hay đang quá tải?
-- Scan consistency có yêu cầu chờ index cập nhật không?
-- Sau tối ưu, độ trễ p95/p99 có phù hợp SLA chưa?
+- Does the query target the right bucket/scope/collection and a suitable index?
+- Does the query use the expected index or scan too many documents?
+- Are there unnecessary joins, sorts, groupings, or oversized payloads returned?
+- Does the Query service have sufficient resources or is it overloaded?
+- Does scan consistency require waiting for index updates?
+- After optimization, do p95/p99 latencies meet the SLA?
 
-**Thao tác `findById` chạy thành công không chứng minh SQL++ sẽ chạy được.** Hai đường đi có thể sử dụng các dịch vụ, quyền và index khác nhau.
+**A successful `findById` does not prove SQL++ will succeed.** The two paths may rely on different services, permissions, and indexes.
 
-## 7. Timeout và tính nhất quán sau ghi
+## 7. Timeouts and Read-After-Write Consistency
 
-Một KV mutation thành công và một SQL++ query nhìn thấy dữ liệu mới ngay lập tức **không hoàn toàn cùng một cam kết**. Dịch vụ Query và chỉ mục có cơ chế cập nhật riêng. Một mức scan consistency yêu cầu khả năng quan sát dữ liệu mới hơn có thể phát sinh thêm thời gian chờ.
+A successful KV mutation and a SQL++ query immediately seeing the new data **are not governed by the exact same guarantee**. The Query service and indexes have their own update pipelines. A scan consistency level demanding fresher data visibility can incur extra waiting time.
 
-| Trường hợp | Hạ tầng chính | Ý nghĩa với budget |
+| Scenario | Primary Infrastructure | Budget Implication |
 | --- | --- | --- |
-| `get(id)` sau khi biết document key | KV / Data service | Không cần SQL++ index |
-| `SELECT ... WHERE sku = ...` | Query + Index service | Cần index và Query budget |
-| SQL++ yêu cầu mức nhất quán mạnh hơn | Query và thời gian index bắt kịp | Có thể dùng thêm ngân sách Query |
+| `get(id)` given a known document key | KV / Data service | No SQL++ index needed |
+| `SELECT ... WHERE sku = ...` | Query + Index services | Needs an index and Query budget |
+| SQL++ requiring stronger consistency | Query and index catch-up time | May consume additional Query budget |
 
-Nếu truy vấn không thấy document mới hoặc timeout do chờ index, không sửa bằng `connect: 30s`. Xác nhận yêu cầu read-your-own-write, chọn scan consistency theo nghiệp vụ và đo latency thực tế. Những nghiệp vụ giao dịch có deadline và điều kiện riêng, không thể được thiết kế chỉ bằng ba property cơ bản.
+If a query misses a newly written document or times out waiting on an index, do not try fixing it with `connect: 30s`. Verify read-your-own-write requirements, select scan consistency per business needs, and measure real latency. Transactional workflows have their own deadlines and requirements and cannot be designed solely around three basic properties.
 
-## 8. Cấu hình timeout bằng SDK `ClusterEnvironment`
+## 8. Configuring Timeouts via SDK `ClusterEnvironment`
 
-Khi không dùng Boot auto-configuration, có thể tạo SDK environment trực tiếp:
+When not using Boot auto-configuration, you can construct the SDK environment directly:
 
 ~~~java
 import java.time.Duration;
@@ -375,7 +375,7 @@ ClusterEnvironment environment = ClusterEnvironment.builder()
         .build();
 ~~~
 
-Tạo SDK client dùng environment này:
+Create the SDK client using this environment:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -388,11 +388,11 @@ Cluster cluster = Cluster.connect(
 );
 ~~~
 
-Nếu bạn **tự tạo** environment và cluster trong một ứng dụng SDK độc lập, phải đóng cluster trước rồi mới shutdown environment khi không còn thao tác nào sử dụng:
+If you **create** the environment and cluster yourself in a standalone SDK program, disconnect the cluster first and then shut down the environment once no operations remain:
 
 ~~~java
 try {
-    // Sử dụng SDK client.
+    // Use the SDK client.
 } finally {
     try {
         cluster.disconnect();
@@ -402,18 +402,18 @@ try {
 }
 ~~~
 
-Đoạn đóng trên giả định cả hai đối tượng đã được khởi tạo thành công; chương trình thực tế cần xử lý cả lỗi lúc tạo client. Với Spring Boot, ưu tiên dùng `spring.couchbase.env.timeouts.*` và bean được container quản lý. Đừng tạo thêm `ClusterEnvironment` hoặc `Cluster` mới chỉ để thay timeout, vì repository có thể dùng một client khác và phát sinh vấn đề vòng đời/bean.
+The closing block above assumes both objects initialized cleanly; real programs must also handle errors during client creation. With Spring Boot, prefer `spring.couchbase.env.timeouts.*` and container-managed beans. Do not spin up a new `ClusterEnvironment` or `Cluster` just to change a timeout, as repositories may end up using a different client and introduce lifecycle/bean issues.
 
-**Durable KV:** `kvDurableTimeout` trong SDK là ranh giới riêng cho yêu cầu durability. Đối với YAML Spring Boot, kiểm tra chính xác nhóm property và tên được phiên bản hỗ trợ thay vì suy luận tên property từ Java method.
+**Durable KV:** `kvDurableTimeout` in the SDK is a separate boundary for durability requests. For Spring Boot YAML, verify the exact property group and name supported by your version instead of guessing property names from Java method names.
 
-## 9. Một mutation timeout có thể đã được áp dụng
+## 9. A Timed-Out Mutation May Already Have Been Applied
 
-Đây là điểm quan trọng nhất khi kết hợp timeout với tính nhất quán dữ liệu. Với `upsert`, `replace` hoặc `remove`, có tình huống request tới được Couchbase Server nhưng response bị trễ hoặc mất. SDK có thể không chắc liệu server đã áp dụng thao tác.
+This is the most critical point when combining timeouts with data consistency. For `upsert`, `replace`, or `remove`, a request can reach Couchbase Server while the response is delayed or lost. The SDK cannot be certain whether the server applied the operation.
 
-Hai loại lỗi đáng biết:
+Two error types worth knowing:
 
-- `UnambiguousTimeoutException`: SDK có thể xác định tình trạng timeout theo hướng không mơ hồ về khả năng thực thi theo hợp đồng lỗi.
-- `AmbiguousTimeoutException`: SDK **không xác định chắc chắn** mutation đã được áp dụng hay chưa.
+- `UnambiguousTimeoutException`: the SDK can determine the timeout state unambiguously regarding execution likelihood per the error contract.
+- `AmbiguousTimeoutException`: the SDK **cannot confirm with certainty** whether the mutation was applied or not.
 
 ~~~mermaid
 sequenceDiagram
@@ -422,57 +422,57 @@ sequenceDiagram
     participant DB as Couchbase Server
     App->>SDK: upsert(order::123)
     SDK->>DB: mutation
-    DB->>DB: Có thể đã ghi dữ liệu
-    Note over DB,SDK: Response chậm hoặc mất
+    DB->>DB: Data may already be written
+    Note over DB,SDK: Response delayed or lost
     SDK-->>App: AmbiguousTimeoutException
-    Note over App,DB: Không được kết luận mutation chắc chắn thất bại
+    Note over App,DB: Must not conclude the mutation definitely failed
 ~~~
 
-Vì thế:
+Therefore:
 
-1. **Đọc** thường có thể retry với giới hạn nếu thao tác và hoàn cảnh phù hợp.
-2. **Ghi** phải xét idempotency theo nghiệp vụ. Upsert cùng key/content có thể khác bản chất với tăng tồn kho, trừ tiền hay tạo đơn hàng mới bằng ID mới.
-3. Khi kết quả ghi mơ hồ, nên đối soát trạng thái qua document key/idempotency key trước khi quyết định thử lại.
-4. **CAS** hoặc Spring Data `@Version` giúp bảo vệ cập nhật cạnh tranh, nhưng không biến mọi mutation thành an toàn để retry mù.
-5. Timeout không phải cơ chế rollback một mutation đã được xử lý.
+1. **Reads** can generally be retried within bounds if the operation and context permit.
+2. **Writes** must consider business idempotency. Upserting the same key/content differs fundamentally from decrementing inventory, deducting funds, or creating a new order with a fresh ID.
+3. When a write outcome is ambiguous, reconcile state via the document key/idempotency key before deciding to retry.
+4. **CAS** or Spring Data `@Version` protects concurrent updates, but does not make every mutation safe for blind retries.
+5. A timeout is not a rollback mechanism for a mutation already processed.
 
-TTL điều khiển thời hạn tồn tại document; giao dịch có thời hạn, ngữ nghĩa commit/rollback và yêu cầu riêng. Không dùng KV timeout để đại diện tất cả các loại thời gian này.
+TTL controls document expiration; transactions have their own timeouts, commit/rollback semantics, and requirements. Do not use KV timeout to stand in for all of these timing concepts.
 
-## 10. Timeout, retry và deadline tổng phải phối hợp
+## 10. Timeouts, Retries, and Overall Deadlines Must Align
 
-Một HTTP request có nhiều giới hạn:
+An HTTP request involves multiple limits:
 
 ~~~text
-Client gọi HTTP
+HTTP calling client
 └── Gateway / API deadline
     └── Service logic
         ├── KV call (SDK KV timeout)
         ├── SQL++ call (SDK Query timeout)
-        └── Retry / xử lý nghiệp vụ
+        └── Retry / business processing
 ~~~
 
-Nếu SDK timeout dài hơn deadline HTTP, client có thể đã bỏ cuộc nhưng thao tác còn đang chạy. Nếu timeout quá ngắn, request bình thường có thể thất bại khi tải tăng nhẹ.
+If the SDK timeout exceeds the HTTP deadline, the client may give up while the database operation is still running. If the timeout is too short, normal requests may fail under minor load spikes.
 
-| Lớp | Giá trị minh họa | Cách suy nghĩ |
+| Layer | Illustrative Value | How to Reason |
 | --- | --- | --- |
-| API deadline | 3 s | Phải bao phủ toàn bộ công việc và phản hồi |
-| KV read timeout | 800 ms | Theo p95/p99 và ngân sách nghiệp vụ |
-| Query timeout | 1.5 s | Sau khi đã có index/plan phù hợp |
-| Retry | Có giới hạn | Tính trong ngân sách tổng; xét idempotency |
-| Connect timeout | 10 s | Chủ yếu liên quan lifecycle/client startup |
+| API deadline | 3 s | Must cover all work and returning the response |
+| KV read timeout | 800 ms | Based on p95/p99 and business budget |
+| Query timeout | 1.5 s | After a proper index/plan is in place |
+| Retry | Bounded | Counted inside the total budget; check idempotency |
+| Connect timeout | 10 s | Primarily tied to client startup/lifecycle |
 
-Các ngưỡng trên chỉ để minh họa cách phân bổ. Khi đặt time budget thực tế, hãy tính cả queueing, network, serialization, các lần retry, thao tác nối tiếp và yêu cầu SLA.
+These thresholds only illustrate allocation thinking. When setting real time budgets, include queuing, network, serialization, retry attempts, sequential calls, and SLA requirements.
 
-**Không mở một `Cluster.connect(...)` cho mỗi request để “làm mới” ngân sách timeout.** SDK client và Spring Data factory được thiết kế cho việc dùng chung. Nếu cần đặt giới hạn riêng, hãy dùng operation options hoặc ranh giới xử lý ở service.
+**Do not open a `Cluster.connect(...)` per request to "refresh" timeout budgets.** SDK clients and Spring Data factories are designed for sharing. If per-call limits are needed, use operation options or service-level boundaries.
 
-## 11. Reactive: SDK timeout khác Reactor timeout
+## 11. Reactive: SDK Timeout vs. Reactor Timeout
 
-Spring Data Couchbase hỗ trợ `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate`, trong khi SDK cung cấp API reactive. Có hai lớp thời gian chờ:
+Spring Data Couchbase supports `ReactiveCouchbaseRepository` and `ReactiveCouchbaseTemplate`, while the SDK offers reactive APIs. There are two layers of timeouts:
 
-- **SDK timeout**: cho thao tác Couchbase cụ thể.
-- **Reactor `timeout(...)`**: cho pipeline reactive ở tầng ứng dụng, có thể bao trùm nhiều công việc.
+- **SDK timeout**: for the specific Couchbase operation.
+- **Reactor `timeout(...)`**: for the application-layer reactive pipeline, which may span multiple steps.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.Duration;
@@ -488,65 +488,65 @@ Mono<GetResult> lookup = products.reactive()
         .timeout(Duration.ofSeconds(1));
 ~~~
 
-Ở đây SDK get có budget 900 ms, pipeline Reactor có giới hạn 1 giây. Operator nào kết thúc trước ảnh hưởng lỗi quan sát. `timeout` hoặc cancel subscription **không bảo đảm một mutation chưa được server thực thi**.
+Here the SDK get has a 900 ms budget, and the Reactor pipeline has a 1-second limit. Whichever expires first shapes the observed error. `timeout` or cancelling a subscription **does not guarantee a mutation was not executed by the server**.
 
-Trong WebFlux, tránh `block()` trên event loop. Nếu thêm `retryWhen`, đừng quên tổng ngân sách và phân biệt read idempotent với mutation có kết quả mơ hồ. Reactive không tạo index hay tự tối ưu SQL++.
+In WebFlux, avoid calling `block()` on event-loop threads. When adding `retryWhen`, remember the total budget and distinguish idempotent reads from mutations with ambiguous outcomes. Reactive does not create indexes or optimize SQL++ automatically.
 
-## 12. Chẩn đoán timeout theo đường đi
+## 12. Diagnosing Timeouts Along the Execution Path
 
 ~~~mermaid
 flowchart TD
-    A["Timeout trong ứng dụng"] --> B{"Nhóm thao tác nào?"}
-    B -- "Connect" --> C["DNS, mạng, TLS, topology<br/>connect budget"]
+    A["Timeout in application"] --> B{"Which operation group?"}
+    B -- "Connect" --> C["DNS, network, TLS, topology<br/>connect budget"]
     B -- "KV" --> D["Data service, queue, node,<br/>KV / durable KV budget"]
     B -- "SQL++" --> E["Query service, index,<br/>plan, consistency, query budget"]
-    C --> F["Đọc error context và metrics"]
+    C --> F["Inspect error context and metrics"]
     D --> F
     E --> F
-    F --> G{"Mutation có kết quả mơ hồ?"}
-    G -- "Có" --> H["Đối soát trạng thái, idempotency,<br/>CAS; tránh retry mù"]
-    G -- "Không" --> I["Sửa nguyên nhân gốc,<br/>đo lại budget"]
+    F --> G{"Ambiguous mutation outcome?"}
+    G -- "Yes" --> H["Reconcile state, idempotency,<br/>CAS; avoid blind retries"]
+    G -- "No" --> I["Fix root cause,<br/>re-measure budget"]
 ~~~
 
-| Triệu chứng | Nên kiểm tra | Không nên làm đầu tiên |
+| Symptom | What to Check | What Not to Do First |
 | --- | --- | --- |
-| Timeout lúc bootstrap | Connection string, DNS, TLS, firewall, topology | Tạo index mới |
-| `get(id)` timeout | Data service, queue, network, `kv` | Tăng `query` |
-| Durable upsert timeout | Durability level, trạng thái cluster, ngân sách ghi | Coi như chắc chắn chưa ghi |
-| `findById` chạy nhưng `findBySku` timeout | Query service, index đúng keyspace, plan, consistency | Tăng `connect` |
-| Chậm dưới tải lớn | Concurrency, p95/p99, node metrics, retry | Tăng mọi timeout đồng loạt |
-| HTTP deadline hết trước SDK | Tổng time budget, luồng hủy/retry | Mở client mới mỗi request |
-| Mutation timeout rồi vẫn có dữ liệu | Ambiguous timeout, trạng thái document | Retry không kiểm tra |
+| Timeout during bootstrap | Connection string, DNS, TLS, firewall, topology | Create a new index |
+| `get(id)` times out | Data service, queues, network, `kv` | Increase `query` |
+| Durable upsert times out | Durability level, cluster state, write budget | Assume it definitely did not write |
+| `findById` works, `findBySku` times out | Query service, index on right keyspace, plan, consistency | Increase `connect` |
+| Slow under heavy load | Concurrency, p95/p99, node metrics, retries | Raise all timeouts across the board |
+| HTTP deadline expires before SDK | Total time budget, cancellation/retry flow | Open a new client per request |
+| Mutation timed out yet data changed | Ambiguous timeout, document state | Retry without checking |
 
-### 12.1. Dữ liệu cần theo dõi
+### 12.1. Data to Monitor
 
-Nên ghi lại nhóm thao tác, thời gian thực tế, giới hạn được dùng, số lần retry, thông tin request context/error, bucket/scope/collection (không chứa bí mật), tỷ lệ lỗi và độ trễ P50/P95/P99 theo loại operation. Với query, nên thêm thông tin execution plan và trạng thái index khi điều tra.
+Record the operation category, actual duration, configured limit, retry count, request/error context, bucket/scope/collection (without secrets), error rate, and P50/P95/P99 latencies per operation type. For queries, also capture the execution plan and index state during investigation.
 
-Không log username/password, query parameters nhạy cảm hoặc toàn bộ nội dung document người dùng. Đặc biệt tránh dump mọi biến môi trường.
+Never log username/password, sensitive query parameters, or full user document contents. Especially avoid dumping all environment variables.
 
-### 12.2. Đặt giả thuyết rồi đo lại
+### 12.2. Hypothesize, Then Re-Measure
 
-Nếu `findBySku` timeout:
+If `findBySku` times out:
 
-1. Xác minh `findById` hoạt động trên đúng bucket/collection.
-2. Kiểm tra Query service, RBAC và index.
-3. Phân tích `EXPLAIN` và mức độ chọn lọc index.
-4. Đo độ trễ ở tải thấp và khi tải thực tế.
-5. Mới điều chỉnh `query` nếu ngân sách không phù hợp với truy vấn đã tối ưu.
+1. Verify `findById` works on the right bucket/collection.
+2. Check the Query service, RBAC, and indexes.
+3. Analyze `EXPLAIN` and index selectivity.
+4. Measure latency under low load and realistic load.
+5. Only adjust `query` if the budget does not fit an already optimized query.
 
-Nếu `get(id)` timeout, không giải quyết bằng primary index: KV lookup theo ID không cần secondary index SQL++.
+If `get(id)` times out, do not fix it with a primary index: KV lookup by ID does not require a SQL++ secondary index.
 
-## 13. Kịch bản triển khai: ba API trên một client dùng chung
+## 13. Deployment Scenario: Three APIs Sharing One Client
 
-Giả sử inventory service có:
+Suppose an inventory service exposes:
 
-| Endpoint | Hành vi | Timeout liên quan nhất |
+| Endpoint | Behavior | Most Relevant Timeout |
 | --- | --- | --- |
-| `GET /products/{id}` | KV read theo ID | KV timeout |
-| `GET /products?sku=...` | SQL++ theo thuộc tính | Query timeout |
-| `PUT /products/{id}` | Mutation, có thể durability/CAS | KV hoặc durable KV budget; kết quả ghi |
+| `GET /products/{id}` | KV read by ID | KV timeout |
+| `GET /products?sku=...` | SQL++ by attribute | Query timeout |
+| `PUT /products/{id}` | Mutation, possibly durability/CAS | KV or durable KV budget; write outcome |
 
-Một cấu hình ban đầu:
+An initial configuration:
 
 ~~~yaml
 spring:
@@ -564,40 +564,39 @@ spring:
       bucket-name: inventory
 ~~~
 
-Giả sử dưới tải `GET /products/{id}` ổn định nhưng query tìm theo SKU thường vượt 8 giây: cần xem index `ix_products_sku`, plan và tài nguyên Query service. Không có lý do trực tiếp để tăng connect hay KV.
+Suppose under load `GET /products/{id}` stays stable while the SKU search query frequently exceeds 8 seconds: inspect index `ix_products_sku`, the query plan, and Query service resources. There is no direct reason to raise connect or KV timeouts.
 
-Nếu `PUT` gặp `AmbiguousTimeoutException`, phải tránh kết luận dữ liệu chưa ghi. Dùng document key ổn định, đối soát kết quả, thiết kế idempotency và CAS khi thích hợp.
+If `PUT` encounters `AmbiguousTimeoutException`, avoid concluding the data was not written. Use stable document keys, reconcile outcomes, and design idempotency and CAS where appropriate.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Ứng dụng đơn hàng có bucket `orders`, scope `sales`, collection `order_documents`, mục tiêu API không quá 4 giây. Khi thử tải:
+An order application uses bucket `orders`, scope `sales`, and collection `order_documents`, with an API target of under 4 seconds. Under load testing:
 
-- `findById` thường kết thúc dưới 100 ms.
-- Truy vấn SQL++ theo `customerId` đôi khi mất 9 giây.
-- Mutation có durability trả timeout, nhưng sau đó đọc lại thấy document đã đổi.
-- Instance mới trong container đôi khi không bootstrap được cluster.
+- `findById` typically finishes in under 100 ms.
+- A SQL++ query by `customerId` occasionally takes 9 seconds.
+- A durable mutation returns a timeout, yet reading afterward shows the document changed.
+- New container instances occasionally fail to bootstrap the cluster.
 
-Hãy thực hiện:
+Carry out the following:
 
-1. Phân loại bốn hiện tượng theo connect, KV, durable KV hoặc SQL++.
-2. Viết cấu hình YAML có `connect`, `kv`, `query` với đơn vị thời gian.
-3. Kiểm tra DNS, network, TLS và topology của container mới trước khi tăng connect budget.
-4. Kiểm tra index trên keyspace `orders.sales.order_documents` và query plan trước khi tăng query budget.
-5. Giải thích vì sao phải đối soát mutation và xây dựng idempotency/CAS thay vì retry ngay.
-6. So sánh deadline 4 giây với ngân sách các thao tác bên trong; nếu query không thể đạt SLA, cân nhắc tối ưu hoặc thiết kế xử lý khác.
+1. Classify the four symptoms into connect, KV, durable KV, or SQL++.
+2. Write YAML configuration containing `connect`, `kv`, and `query` with explicit time units.
+3. Check DNS, networking, TLS, and topology for new containers before raising the connect budget.
+4. Check the index on keyspace `orders.sales.order_documents` and the query plan before raising the query budget.
+5. Explain why you must reconcile the mutation and build idempotency/CAS instead of retrying immediately.
+6. Compare the 4-second deadline against internal operation budgets; if the query cannot meet the SLA, consider optimization or an alternative processing design.
 
-Index minh họa:
+Illustrative index:
 
 ~~~sql
 CREATE INDEX ix_order_customer
 ON `orders`.`sales`.`order_documents`(`customerId`);
 ~~~
 
-**Đáp án định hướng:** vấn đề bootstrap thuộc tầng connect; `findById` thuộc KV; query theo `customerId` thuộc Query; durable mutation có rủi ro kết quả mơ hồ. Index và query plan liên quan SQL++, còn HTTP deadline phải bao phủ tổng thời gian thao tác và xử lý. Timeout chỉ nên điều chỉnh sau khi đã tìm và đo nguyên nhân gốc.
+**Guided answer:** bootstrap issues belong to the connect layer; `findById` belongs to KV; querying by `customerId` belongs to Query; durable mutations carry ambiguous-outcome risk. Indexes and query plans relate to SQL++, while the HTTP deadline must cover total operation and processing time. Timeouts should only be tuned after finding and measuring the root cause.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Connect timeout** giới hạn giai đoạn kết nối SDK, **KV timeout** liên quan thao tác theo document ID, **query timeout** liên quan SQL++ qua Query service. Với Spring Boot, những cấu hình này thường nằm dưới `spring.couchbase.env.timeouts.*`; `spring.data.couchbase.bucket-name` vẫn chỉ xác định bucket mặc định.
+**Connect timeout** bounds the SDK connection stage, **KV timeout** applies to operations by document ID, and **query timeout** applies to SQL++ via the Query service. With Spring Boot, these settings typically reside under `spring.couchbase.env.timeouts.*`; `spring.data.couchbase.bucket-name` still only sets the default bucket.
 
-Một chiến lược timeout vận hành tốt phải kết hợp client dùng chung, chỉ mục SQL++ phù hợp, tính nhất quán sau ghi, deadline tổng, metrics, retry có giới hạn và xử lý mutation có kết quả mơ hồ. Khi hiểu những ranh giới này, bạn có thể thiết kế repository, `CouchbaseTemplate`, TTL, CAS, giao dịch và reactive API hiệu quả mà không đánh đổi tính đúng đắn dữ liệu để lấy một timeout lớn hơn.
-
+An effective operational timeout strategy combines a shared client, appropriate SQL++ indexes, read-after-write consistency awareness, end-to-end deadlines, metrics, bounded retries, and safe handling of ambiguous mutation outcomes. Understanding these boundaries lets you design repositories, `CouchbaseTemplate`, TTL, CAS, transactions, and reactive APIs effectively without trading data correctness for a larger timeout.

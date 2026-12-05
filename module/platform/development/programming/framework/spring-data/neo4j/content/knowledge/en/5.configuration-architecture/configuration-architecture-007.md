@@ -1,59 +1,59 @@
-# Phân biệt phạm vi cấu hình driver với phạm vi cấu hình SDN
+# Distinguishing Driver Configuration Scope from SDN Configuration Scope
 
-Spring Data Neo4j (SDN) xây dựng tầng dữ liệu đồ thị trên Neo4j Java Driver. Hai thành phần này liên quan chặt chẽ nhưng đảm nhiệm hai phạm vi cấu hình khác nhau. Driver quản lý việc kết nối và giao tiếp với Neo4j Server; SDN dùng Driver để ánh xạ node và relationship thành entity, cung cấp repository, truy vấn và tích hợp transaction với Spring.
+Spring Data Neo4j (SDN) builds the graph data layer on top of the Neo4j Java Driver. These two components are closely related but own different configuration scopes. The Driver manages connectivity and communication with the Neo4j Server; SDN uses the Driver to map nodes and relationships to entities, provide repositories, run queries, and integrate transactions with Spring.
 
-Nếu đặt một tùy chọn ở sai tầng, ứng dụng có thể khởi động nhưng vẫn không kết nối được database, hoặc kết nối thành công nhưng mapping và repository hoạt động không như mong đợi. Bài học này giúp xác định cấu hình nào thuộc Driver, cấu hình nào thuộc SDN, cách Spring Boot tự động tạo các thành phần và khi nào cần tùy chỉnh thủ công.
+If you place an option at the wrong layer, the application may start yet fail to reach the database, or connect successfully while mapping and repositories behave unexpectedly. This lesson helps you identify which settings belong to the Driver and which belong to SDN, how Spring Boot creates components automatically, and when manual customization is needed.
 
-## 1. Kiến trúc từ ứng dụng đến Neo4j Server
+## 1. Architecture from Application to Neo4j Server
 
-Một ứng dụng dùng SDN thường có luồng xử lý như sau:
+An application using SDN typically follows this processing flow:
 
 ~~~mermaid
 flowchart TD
-    A["Service và nghiệp vụ ứng dụng"] --> B["Spring Data Neo4j"]
+    A["Service and application business logic"] --> B["Spring Data Neo4j"]
     B --> C["Repository / Neo4jTemplate / Neo4jClient"]
     C --> D["Neo4j Java Driver"]
     D --> E["Bolt / TLS / Connection Pool"]
-    E --> F["Neo4j Server và Database"]
+    E --> F["Neo4j Server and Database"]
 ~~~
 
-Có thể chia trách nhiệm cấu hình thành hai lớp:
+Configuration responsibilities can be divided into two layers:
 
-| Phạm vi | Thành phần chịu trách nhiệm | Ví dụ cấu hình |
+| Scope | Responsible Component | Configuration Examples |
 | --- | --- | --- |
-| Kết nối và giao tiếp | Neo4j Java Driver | URI, xác thực, TLS, pool, timeout, retry |
-| Ánh xạ và truy cập dữ liệu | Spring Data Neo4j | entity mapping, repository scan, custom conversions, database mặc định, transaction integration |
+| Connectivity and transport | Neo4j Java Driver | URI, authentication, TLS, pool, timeouts, retries |
+| Mapping and data access | Spring Data Neo4j | entity mapping, repository scanning, custom conversions, default database, transaction integration |
 
-Driver không biết entity Java nào tương ứng với nhãn node nào. SDN không tự triển khai giao thức Bolt hay quản lý socket và connection pool; SDN sử dụng Driver để thực hiện các thao tác đó.
+The Driver has no knowledge of which Java entity corresponds to which node label. SDN does not implement the Bolt protocol or manage sockets and connection pools itself; SDN delegates those responsibilities to the Driver.
 
-## 2. Phạm vi cấu hình của Neo4j Java Driver
+## 2. Neo4j Java Driver Configuration Scope
 
-Driver là lớp giao tiếp cấp thấp giữa ứng dụng và Neo4j Server. Một đối tượng Driver quản lý kết nối, pool kết nối và việc tạo session để gửi lệnh đến server. Trong ứng dụng Spring, thông thường nên dùng một Driver dùng chung trong suốt vòng đời ứng dụng; tạo Driver mới cho từng request sẽ làm tăng chi phí khởi tạo và quản lý pool.
+The Driver is the low-level communication layer between the application and Neo4j Server. A Driver instance manages connections, the connection pool, and session creation to send statements to the server. In a Spring application, you should normally use a single shared Driver for the lifetime of the application; creating a new Driver per request incurs pool initialization and management overhead.
 
-Các nhóm cấu hình thường thuộc Driver gồm:
+Configuration groups that typically belong to the Driver include:
 
-- **URI và chế độ kết nối:** địa chỉ máy chủ, cổng và lựa chọn kết nối trực tiếp hay routing.
-- **Xác thực:** token hoặc thông tin xác thực dùng để đăng nhập Neo4j.
-- **Mã hóa kết nối:** TLS và cách xác minh chứng chỉ máy chủ.
-- **Connection pool:** số kết nối tối đa, thời gian chờ lấy connection và thời gian sống của connection.
-- **Timeout và retry:** giới hạn thời gian thiết lập kết nối hoặc thời gian driver thử lại một số giao dịch tạm thời.
-- **Quan sát vận hành:** logging, metrics và phát hiện session bị rò rỉ nếu bật các tùy chọn tương ứng.
+- **URI and connection mode:** server address, port, and choosing direct vs. routed connections.
+- **Authentication:** tokens or credentials used to log in to Neo4j.
+- **Connection encryption:** TLS and server certificate verification strategy.
+- **Connection pool:** maximum pool size, connection acquisition timeout, and connection lifetime.
+- **Timeouts and retries:** connection establishment limits or how long the driver retries transient transactions.
+- **Operational observability:** logging, metrics, and leaked-session detection when corresponding options are enabled.
 
-Ví dụ URI thường gặp:
+Common URI examples:
 
-| URI scheme | Ý nghĩa khái quát |
+| URI Scheme | General Meaning |
 | --- | --- |
-| `bolt://` | Kết nối Bolt trực tiếp, không bật TLS theo scheme này |
-| `neo4j://` | Kết nối có routing, phù hợp khi topology Neo4j hỗ trợ routing |
-| `bolt+s://` | Bolt trực tiếp với TLS và xác minh chứng chỉ CA |
-| `neo4j+s://` | Routing với TLS và xác minh chứng chỉ CA |
-| `bolt+ssc://` hoặc `neo4j+ssc://` | TLS với chứng chỉ tự ký được chấp nhận theo cấu hình scheme |
+| `bolt://` | Direct Bolt connection without TLS enabled by the scheme |
+| `neo4j://` | Routed connection, suited for Neo4j topologies supporting routing |
+| `bolt+s://` | Direct Bolt with TLS and CA certificate verification |
+| `neo4j+s://` | Routed connection with TLS and CA certificate verification |
+| `bolt+ssc://` or `neo4j+ssc://` | TLS accepting self-signed certificates according to the scheme configuration |
 
-Hãy chọn URI theo topology và chính sách bảo mật của môi trường. Trong production, ưu tiên kết nối mã hóa có xác minh chứng chỉ hợp lệ; không dùng scheme chấp nhận chứng chỉ tự ký một cách tùy tiện.
+Choose the URI according to your topology and environment security policy. In production, prefer encrypted connections with valid certificate verification; do not casually use schemes that accept self-signed certificates.
 
-## 3. Khai báo cấu hình Driver bằng Spring Boot
+## 3. Declaring Driver Configuration with Spring Boot
 
-Khi sử dụng `spring-boot-starter-data-neo4j`, Spring Boot có thể tự cấu hình Driver từ các thuộc tính ứng dụng. Ví dụ `application.yml` cho môi trường phát triển:
+When using `spring-boot-starter-data-neo4j`, Spring Boot can auto-configure the Driver from application properties. Example `application.yml` for development:
 
 ~~~yaml
 spring:
@@ -64,24 +64,24 @@ spring:
       password: ${NEO4J_PASSWORD}
 ~~~
 
-Trong ví dụ này, `spring.neo4j.uri` và `spring.neo4j.authentication` cung cấp thông tin để tạo kết nối. Mật khẩu được lấy từ biến môi trường thay vì ghi trực tiếp vào file cấu hình được commit.
+In this example, `spring.neo4j.uri` and `spring.neo4j.authentication` supply the connection details. The password is read from an environment variable instead of being hardcoded in committed configuration files.
 
-Một số thuộc tính pool và timeout cũng thuộc nhóm `spring.neo4j`. Tên thuộc tính chi tiết có thể thay đổi theo phiên bản Spring Boot, vì vậy hãy đối chiếu metadata cấu hình và tài liệu của đúng phiên bản dự án trước khi thêm các giá trị như kích thước pool, thời gian chờ lấy connection hoặc thời gian retry.
+Several pool and timeout properties also reside under `spring.neo4j`. Exact property names can vary across Spring Boot versions, so verify the configuration metadata and documentation for your project's exact version before adding values such as pool size, connection acquisition timeout, or retry duration.
 
-Đối với môi trường khác nhau, có thể đặt URI và thông tin xác thực qua biến môi trường hoặc cấu hình profile. Ví dụ, máy phát triển có thể dùng `bolt://localhost:7687`, trong khi môi trường triển khai dùng URI do cụm Neo4j cung cấp. Không nên dùng chung một mật khẩu trong source code cho mọi môi trường.
+Across different environments, supply URIs and credentials via environment variables or profile configurations. For instance, a developer workstation can use `bolt://localhost:7687`, while a deployed environment uses the URI provided by the Neo4j cluster. Avoid sharing a single password in source code across all environments.
 
-## 4. Phạm vi cấu hình của Spring Data Neo4j
+## 4. Spring Data Neo4j Configuration Scope
 
-SDN hoạt động ở tầng persistence của ứng dụng. Nó sử dụng Driver nhưng bổ sung những khái niệm mà Driver không quản lý:
+SDN operates at the application's persistence layer. It uses the Driver while adding concepts the Driver does not manage:
 
-- **Mapping context:** xác định cách SDN nhận diện và ánh xạ các lớp `@Node`, thuộc tính và `@Relationship`.
-- **Repository:** tạo implementation cho các interface kế thừa `Neo4jRepository` và phát hiện các phương thức truy vấn.
-- **Neo4jClient và Neo4jTemplate:** cung cấp API làm việc với Cypher và thao tác dữ liệu ở mức thấp hơn repository.
-- **Custom conversions:** chuyển đổi giữa kiểu dữ liệu Java và kiểu dữ liệu mà Neo4j lưu trữ.
-- **Transaction integration:** kết nối thao tác SDN với cơ chế transaction của Spring.
-- **Database mặc định và phạm vi quét:** chọn database cho thao tác SDN và package chứa repository hoặc entity.
+- **Mapping context:** determines how SDN discovers and maps `@Node` classes, properties, and `@Relationship` fields.
+- **Repositories:** generates implementations for interfaces extending `Neo4jRepository` and discovers query methods.
+- **Neo4jClient and Neo4jTemplate:** provide lower-level Cypher execution and data manipulation APIs below repositories.
+- **Custom conversions:** converts between Java types and types stored by Neo4j.
+- **Transaction integration:** integrates SDN operations with Spring's transaction management.
+- **Default database and scan scopes:** selects the database for SDN operations and the packages containing repositories or entities.
 
-Ví dụ, ứng dụng có thể chỉ định database mặc định cho SDN bằng thuộc tính `spring.data.neo4j.database` nếu phiên bản Spring Boot đang dùng hỗ trợ thuộc tính này:
+For example, an application can specify the default database for SDN using `spring.data.neo4j.database` if the Spring Boot version in use supports this property:
 
 ~~~yaml
 spring:
@@ -90,11 +90,11 @@ spring:
       database: graphdb
 ~~~
 
-Thuộc tính database này chọn database mà tầng SDN sử dụng mặc định. Nó không thay thế URI hay thông tin xác thực của Driver. Tài khoản kết nối vẫn cần có quyền truy cập database được chọn.
+This database property selects the default database targeted by the SDN layer. It does not replace the Driver's URI or authentication credentials. The connecting account must still have permission to access the selected database.
 
-### 4.1. Entity mapping
+### 4.1. Entity Mapping
 
-Các annotation như `@Node`, `@Id`, `@Relationship` thuộc mô hình dữ liệu mà SDN ánh xạ. Chúng mô tả nhãn node, định danh và quan hệ giữa entity. Ví dụ:
+Annotations such as `@Node`, `@Id`, and `@Relationship` belong to the data model mapped by SDN. They describe node labels, identifiers, and relationships between entities. For example:
 
 ~~~java
 @Node("Person")
@@ -109,11 +109,11 @@ public class Person {
 }
 ~~~
 
-Các annotation này không cấu hình địa chỉ server, TLS hay connection pool. Nếu mapping sai, kết nối Driver vẫn có thể hoạt động bình thường; vấn đề nằm ở mô hình hoặc cấu hình SDN.
+These annotations do not configure server addresses, TLS, or connection pools. If mapping is wrong, the Driver connection can still succeed normally; the issue lies in the domain model or SDN configuration.
 
-### 4.2. Repository và phạm vi quét
+### 4.2. Repositories and Scan Scope
 
-Spring Boot thường tự phát hiện repository trong package của ứng dụng theo quy ước auto-configuration. Chỉ khi repository nằm ngoài package mặc định hoặc cần kiểm soát phạm vi rõ ràng, mới cần khai báo cấu hình quét riêng, ví dụ:
+Spring Boot usually discovers repositories automatically within the application's package following auto-configuration conventions. Only when repositories live outside the default package or require explicit scope control do you need dedicated scan configuration, for example:
 
 ~~~java
 @Configuration
@@ -122,19 +122,19 @@ public class Neo4jRepositoryConfiguration {
 }
 ~~~
 
-Không khai báo thêm cấu hình quét một cách máy móc nếu Spring Boot đã phát hiện repository đúng. Cấu hình quét trùng hoặc đặt sai package có thể làm repository không được khởi tạo như dự kiến.
+Do not mechanically add extra scan configuration if Spring Boot already discovers repositories properly. Duplicate scan configs or misconfigured packages can prevent repositories from being initialized as expected.
 
-### 4.3. Custom conversions và mapping
+### 4.3. Custom Conversions and Mapping
 
-Khi domain model dùng kiểu Java riêng, chẳng hạn `Money`, `Coordinate` hoặc kiểu value object, SDN có thể cần converter để chuyển đổi kiểu đó thành giá trị mà Neo4j hỗ trợ và ngược lại. Đây là tùy chỉnh mapping của SDN, không phải tùy chọn connection pool của Driver.
+When the domain model uses custom Java types—such as `Money`, `Coordinate`, or value objects—SDN may require converters to translate those types into Neo4j-supported values and back. This is an SDN mapping customization, not a Driver connection pool option.
 
-Hãy đăng ký converter theo cơ chế `Neo4jConversions` của phiên bản SDN đang dùng. Converter đọc và ghi cần nhất quán: giá trị ghi vào Neo4j phải có thể được đọc lại thành kiểu Java tương ứng. Nên có kiểm thử cho cả hai chiều chuyển đổi và dữ liệu cũ nếu schema đã tồn tại.
+Register converters via the `Neo4jConversions` mechanism of your SDN version. Read and write converters must be consistent: values written to Neo4j must be readable back as the corresponding Java type. Write tests covering both conversion directions and legacy data if a schema already exists.
 
-## 5. Transaction: Driver và SDN đảm nhiệm phần nào?
+## 5. Transactions: Which Part Do Driver and SDN Handle?
 
-Driver cung cấp session và transaction ở mức giao tiếp với Neo4j. SDN tích hợp các thao tác repository, template và client với transaction management của Spring. Trong ứng dụng Spring Boot, transaction manager Neo4j thường được auto-configure cùng các thành phần persistence.
+The Driver provides sessions and transactions at the Neo4j communication level. SDN integrates repository, template, and client operations with Spring transaction management. In a Spring Boot application, the Neo4j transaction manager is typically auto-configured alongside the persistence components.
 
-Ví dụ, một use case có thể cập nhật quan hệ và ghi thêm một bản ghi nghiệp vụ trong cùng transaction:
+For instance, a use case can update a relationship and write another business record within the same transaction:
 
 ~~~java
 @Service
@@ -149,18 +149,18 @@ public class FollowService {
     @Transactional
     public void follow(String followerId, String targetId) {
         personRepository.createFollow(followerId, targetId);
-        // Các thao tác SDN khác trong cùng transaction có thể đặt tại đây.
+        // Other SDN operations in the same transaction can be placed here.
     }
 }
 ~~~
 
-`@Transactional` là cơ chế transaction ở tầng Spring/SDN. Các thiết lập retry của Driver không thay thế ranh giới transaction của nghiệp vụ. Tương tự, việc gọi nhiều phương thức repository không tự động có nghĩa chúng luôn thuộc cùng một transaction nếu không có transaction boundary phù hợp.
+`@Transactional` is a transaction mechanism at the Spring/SDN layer. Driver retry settings do not replace business transaction boundaries. Likewise, calling multiple repository methods does not automatically mean they belong to the same transaction without an enclosing transaction boundary.
 
-Với thao tác chỉ đọc, có thể dùng `@Transactional(readOnly = true)` khi phù hợp với use case. Đây là metadata transaction cho Spring; không nên coi nó là cơ chế phân quyền ở Neo4j.
+For read-only operations, you can use `@Transactional(readOnly = true)` when appropriate for the use case. This is transaction metadata for Spring; do not treat it as an authorization mechanism in Neo4j.
 
-## 6. Tùy chỉnh Driver khi cấu hình mặc định chưa đủ
+## 6. Customizing the Driver When Defaults Are Not Enough
 
-Nếu cần điều chỉnh sâu connection pool hoặc timeout, có thể tạo Driver bean tùy chỉnh. Ví dụ minh họa phần cấu hình Driver:
+If you need deep tuning of the connection pool or timeouts, you can define a custom Driver bean. Example illustrating Driver configuration:
 
 ~~~java
 Config driverConfig = Config.builder()
@@ -176,62 +176,62 @@ Driver driver = GraphDatabase.driver(
 );
 ~~~
 
-Các giá trị trên chỉ là ví dụ để minh họa những tùy chọn thuộc Driver; cần chọn con số dựa trên tải thực tế, giới hạn kết nối của Neo4j Server và phiên bản Driver. Không nên tăng pool vô hạn vì mỗi kết nối tiêu thụ tài nguyên ở cả client và server.
+These values are only examples illustrating Driver-level options; choose numbers based on actual workload, Neo4j Server connection limits, and Driver version. Do not increase pool size unboundedly, since every connection consumes resources on both client and server.
 
-Khi tự khai báo một bean `Driver`, auto-configuration của Spring Boot thường sẽ lùi lại vì đã có bean cùng kiểu. Khi đó, ứng dụng phải tự bảo đảm URI, authentication, TLS và các tùy chọn cần thiết đã được chuyển vào Driver tùy chỉnh. Tránh tạo hai Driver bean độc lập nếu toàn bộ SDN và phần truy cập thủ công không có chủ đích dùng các kết nối khác nhau.
+When declaring a custom `Driver` bean, Spring Boot auto-configuration backs off because a bean of that type already exists. In that case, the application must ensure the URI, authentication, TLS, and required options are passed into the custom Driver. Avoid creating two independent Driver beans unless SDN and manual access intentionally target different connections.
 
-Driver nên được quản lý theo vòng đời ứng dụng và đóng khi ứng dụng dừng. Không tạo rồi đóng Driver ở mỗi phương thức service. Session là tài nguyên ngắn hạn hơn và nên được quản lý trong phạm vi thao tác hoặc transaction.
+The Driver should be managed for the application lifecycle and closed when the application stops. Do not create and close a Driver inside each service method. Sessions are shorter-lived resources and should be scoped to an operation or transaction.
 
-## 7. Chọn đúng tầng khi xử lý một yêu cầu cấu hình
+## 7. Choosing the Right Layer for a Configuration Requirement
 
-| Yêu cầu | Nơi cấu hình phù hợp |
+| Requirement | Appropriate Place to Configure |
 | --- | --- |
-| Đổi địa chỉ Neo4j Server | Driver / `spring.neo4j.uri` |
-| Đổi username hoặc password | Driver authentication / `spring.neo4j.authentication` |
-| Bật TLS hoặc chọn scheme kết nối | URI và cấu hình bảo mật của Driver |
-| Điều chỉnh số kết nối đồng thời | Driver connection pool |
-| Đổi database mặc định của thao tác SDN | SDN / `spring.data.neo4j.database` |
-| Đổi package chứa repository | SDN repository scanning |
-| Chuyển đổi kiểu domain riêng | SDN custom conversions |
-| Điều chỉnh cách ánh xạ node và relationship | SDN mapping và entity annotations |
-| Bao nhiều thao tác repository trong một nghiệp vụ | Spring transaction management tích hợp SDN |
+| Change Neo4j Server address | Driver / `spring.neo4j.uri` |
+| Change username or password | Driver authentication / `spring.neo4j.authentication` |
+| Enable TLS or choose connection scheme | Driver URI and security configuration |
+| Tune number of concurrent connections | Driver connection pool |
+| Change default database for SDN operations | SDN / `spring.data.neo4j.database` |
+| Change package containing repositories | SDN repository scanning |
+| Convert custom domain types | SDN custom conversions |
+| Adjust how nodes and relationships are mapped | SDN mapping and entity annotations |
+| Wrap multiple repository operations in one business unit | Spring transaction management integrated with SDN |
 
-Một cách kiểm tra nhanh là tự hỏi yêu cầu đó liên quan đến việc thiết lập kết nối đến server hay cách ứng dụng biểu diễn và thao tác dữ liệu. Nếu là kết nối, bắt đầu từ Driver. Nếu là entity, repository, mapping hoặc transaction trong ứng dụng Spring, bắt đầu từ SDN và Spring.
+A quick sanity check is to ask whether the requirement relates to establishing a connection to the server or how the application represents and manipulates data. If it is connectivity, start with the Driver. If it is entities, repositories, mapping, or transactions in a Spring application, start with SDN and Spring.
 
-## 8. Các lỗi cấu hình thường gặp
+## 8. Common Configuration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Ứng dụng không kết nối được server | URI, cổng, TLS hoặc authentication sai | Kiểm tra `spring.neo4j.*`, scheme URI và log Driver |
-| Kết nối thành công nhưng truy vấn báo không có database | Tên database mặc định hoặc quyền tài khoản chưa đúng | Kiểm tra `spring.data.neo4j.database` và quyền của user Neo4j |
-| Repository không được tạo | Package repository nằm ngoài phạm vi scan hoặc cấu hình enable không đúng | Kiểm tra package ứng dụng và `@EnableNeo4jRepositories` |
-| Entity không được ánh xạ như mong đợi | Sai `@Node`, `@Id`, `@Relationship` hoặc custom conversion | Kiểm tra mapping model và dữ liệu trả về |
-| Pool cạn hoặc request chờ lâu | Pool quá nhỏ, session không được đóng hoặc tải vượt khả năng server | Xem metrics/log, cấu hình pool và vòng đời session |
-| Transaction không bao trùm các thao tác | Thiếu transaction manager hoặc gọi qua ranh giới proxy không phù hợp | Kiểm tra cấu hình transaction và vị trí `@Transactional` |
-| Có hai kết nối với cấu hình khác nhau | Tạo Driver bean tùy chỉnh đồng thời với cấu hình tự động không có chủ đích | Kiểm tra số lượng bean Driver và nơi khởi tạo |
+| Application cannot connect to server | Wrong URI, port, TLS, or authentication | Check `spring.neo4j.*`, URI scheme, and Driver logs |
+| Connection succeeds but queries report missing database | Wrong default database name or insufficient account privileges | Check `spring.data.neo4j.database` and Neo4j user permissions |
+| Repositories are not created | Repository package is outside scan scope or enable config is misconfigured | Check application packages and `@EnableNeo4jRepositories` |
+| Entities are not mapped as expected | Incorrect `@Node`, `@Id`, `@Relationship`, or custom conversion | Check the mapping model and returned data |
+| Pool exhausted or requests wait a long time | Pool too small, sessions not closed, or load exceeds server capacity | Inspect metrics/logs, pool configuration, and session lifecycle |
+| Transaction does not span operations | Missing transaction manager or calls bypassing proxy boundaries | Check transaction configuration and `@Transactional` placement |
+| Two connections exist with different configs | Unintentionally defining a custom Driver bean alongside auto-configuration | Check number of Driver beans and where they are created |
 
-Không xử lý mọi lỗi bằng cách tăng connection pool hoặc timeout. Trước tiên hãy xác định lỗi nằm ở kết nối, quyền truy cập database, mapping, repository hay transaction. Điều chỉnh đúng tầng giúp tránh che giấu nguyên nhân và giữ cấu hình dễ vận hành.
+Do not treat every error by blindly increasing connection pool sizes or timeouts. First determine whether the error lies in connectivity, database permissions, mapping, repositories, or transactions. Adjusting the right layer prevents masking root causes and keeps configuration maintainable.
 
-## 9. Quy trình xác minh cấu hình
+## 9. Configuration Verification Workflow
 
-Sau khi thay đổi cấu hình, có thể kiểm tra theo thứ tự sau:
+After changing configuration, verify in the following order:
 
-1. **Xác minh Driver:** kiểm tra URI và authentication của môi trường; có thể gọi `driver.verifyConnectivity()` trong một bước health check hoặc kiểm thử tích hợp phù hợp.
-2. **Xác minh database:** xác nhận user có quyền truy cập database mặc định đã chọn.
-3. **Xác minh SDN mapping:** đọc hoặc lưu thử một entity đơn giản có `@Node` và định danh hợp lệ.
-4. **Xác minh repository:** gọi một phương thức repository hoặc một truy vấn Cypher có tham số.
-5. **Xác minh transaction:** thử một use case gồm nhiều thao tác ghi và kiểm tra rollback khi có lỗi trong transaction.
-6. **Quan sát tài nguyên:** theo dõi số connection, thời gian chờ pool, thời gian truy vấn và log khi chạy dưới tải dự kiến.
+1. **Verify the Driver:** check environment URI and authentication; you can call `driver.verifyConnectivity()` in a health check step or appropriate integration test.
+2. **Verify the database:** confirm the user has access privileges for the selected default database.
+3. **Verify SDN mapping:** try reading or saving a simple entity with `@Node` and a valid identifier.
+4. **Verify repositories:** invoke a repository method or a parameterized Cypher query.
+5. **Verify transactions:** test a use case with multiple write operations and verify rollback on an error inside the transaction.
+6. **Observe resources:** monitor connection count, pool wait time, query duration, and logs under expected load.
 
-Kiểm tra Driver thành công chỉ xác nhận lớp kết nối có thể giao tiếp với server. Nó chưa chứng minh mapping entity, repository scan hay transaction của SDN đã đúng. Ngược lại, nếu repository không hoạt động, không nên kết luận ngay rằng Driver bị lỗi khi kết nối đã được xác minh.
+A successful Driver check only proves that the transport layer can talk to the server. It does not prove that SDN entity mapping, repository scanning, or transactions are configured properly. Conversely, if a repository fails to work after connectivity is verified, do not immediately conclude that the Driver is broken.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. Nêu ba ví dụ cấu hình thuộc Neo4j Java Driver và giải thích lý do.
-2. Vì sao `spring.neo4j.uri` và `spring.data.neo4j.database` thuộc hai phạm vi khác nhau?
-3. Một ứng dụng kết nối thành công nhưng repository không được tạo. Bạn sẽ kiểm tra những thành phần SDN nào?
-4. Khi nào cần tạo Driver bean tùy chỉnh? Điều gì cần được kiểm tra khi auto-configuration lùi lại?
-5. Giải thích vai trò của `@Transactional` trong use case gọi nhiều phương thức repository.
-6. Vì sao tăng connection pool không phải cách xử lý mặc định cho mọi lỗi timeout?
+1. List three configuration examples belonging to the Neo4j Java Driver and explain why.
+2. Why do `spring.neo4j.uri` and `spring.data.neo4j.database` belong to two different scopes?
+3. An application connects successfully, but repositories are not created. Which SDN components will you inspect?
+4. When is a custom Driver bean needed? What must be verified when auto-configuration backs off?
+5. Explain the role of `@Transactional` in a use case calling multiple repository methods.
+6. Why is increasing the connection pool not a default fix for every timeout error?
 
-Khi hoàn thành bài học, bạn cần xác định được cấu hình nào điều khiển kết nối Driver và cấu hình nào điều khiển mapping, repository, database mặc định và transaction của SDN. Sự phân tách này giúp cấu hình Spring Data Neo4j rõ ràng, dễ kiểm tra và phù hợp với từng môi trường triển khai.
+After completing this lesson, you should be able to identify which configuration controls Driver connectivity and which controls SDN mapping, repositories, default database, and transactions. This separation keeps Spring Data Neo4j configuration clear, easy to verify, and tailored to each deployment environment.

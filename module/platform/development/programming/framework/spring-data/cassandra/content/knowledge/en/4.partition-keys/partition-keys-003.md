@@ -1,16 +1,16 @@
-# Thứ tự clustering và phạm vi sắp xếp trong partition
+# Clustering order and sort scope within a partition
 
-Trong **Apache Cassandra**, các hàng được phân phối theo **partition key**. Bên trong mỗi partition, các hàng được tổ chức theo thứ tự của **clustering columns**. Vì vậy, việc chọn clustering key không chỉ giúp định danh một hàng mà còn quyết định **những danh sách có thể đọc theo thứ tự nào, trên phạm vi dữ liệu nào và bằng câu CQL nào**.
+In **Apache Cassandra**, rows are distributed by the **partition key**. Inside each partition, rows are organized in the order of the **clustering columns**. Therefore, choosing clustering keys does not only identify a row—it also determines **which lists can be read in what order, over what data scope, and with which CQL queries**.
 
-Khi dùng **Spring Data Cassandra**, ta có thể ánh xạ khóa bằng annotation, đọc qua repository hoặc `CassandraTemplate`, và điều khiển truy vấn CQL. Tuy nhiên, dù dùng API Java nào, Cassandra vẫn áp dụng giới hạn của partition key, clustering order và dạng truy vấn. Hiểu giới hạn đó là nền tảng để thiết kế bảng theo truy vấn, chọn partition key, phân trang và kiểm soát hiệu năng trong cơ sở dữ liệu phân tán.
+When using **Spring Data Cassandra**, you can map keys with annotations, read via repositories or `CassandraTemplate`, and control CQL queries. However, regardless of which Java API you use, Cassandra still enforces the constraints of partition keys, clustering order, and query shapes. Understanding those constraints is the foundation for query-driven table design, choosing partition keys, pagination, and performance control in a distributed database.
 
-Bài học thuộc chương **Khóa và phân vùng**, tập trung vào câu hỏi: *Vì sao một lệnh `ORDER BY` chạy tốt trên các hàng của một khách hàng trong một ngày, nhưng không thể được dùng như phép sắp xếp tùy ý trên toàn cluster?*
+This lesson belongs to the **Keys and Partitioning** chapter and focuses on the question: *Why does an `ORDER BY` clause work well on rows for one customer on one day, yet cannot be used as an arbitrary sort across the entire cluster?*
 
-## 1. Phân biệt partition key, clustering key và thứ tự kết quả
+## 1. Distinguishing partition key, clustering key, and result order
 
-Xét yêu cầu: “Hiển thị 20 sự kiện mới nhất của một tài khoản trong một ngày, với thứ tự ổn định để tải tiếp”.
+Consider the requirement: "Display the 20 latest events for an account on a given day, with a stable order for loading more."
 
-Một thiết kế ứng viên:
+A candidate design:
 
 ```sql
 CREATE TABLE events_by_account_day (
@@ -32,23 +32,23 @@ CREATE TABLE events_by_account_day (
 );
 ```
 
-Các thành phần có nhiệm vụ khác nhau:
+Each component has a distinct responsibility:
 
-| Thành phần | Trong ví dụ | Nhiệm vụ |
+| Component | In the example | Role |
 | --- | --- | --- |
-| Composite **partition key** | `(tenant_id, account_id, bucket_day)` | Chọn một partition chứa sự kiện của một tài khoản trong một ngày |
-| Clustering column thứ nhất | `event_time` | Thứ tự ưu tiên theo thời điểm sự kiện |
-| Clustering column thứ hai | `event_id` | Phân biệt sự kiện trùng thời gian và tạo thứ tự xác định |
-| Regular columns | `event_type`, `summary` | Dữ liệu đọc ra; không tự tạo đường lọc hoặc sắp xếp tối ưu |
-| `CLUSTERING ORDER BY` | `event_time DESC, event_id DESC` | Khai báo hướng thứ tự clustering mặc định trong partition |
+| Composite **partition key** | `(tenant_id, account_id, bucket_day)` | Selects a partition containing events for one account on one day |
+| First clustering column | `event_time` | Primary ordering by event timestamp |
+| Second clustering column | `event_id` | Distinguishes concurrent events and provides a deterministic order |
+| Regular columns | `event_type`, `summary` | Payload data read out; does not automatically create optimal filter or sort paths |
+| `CLUSTERING ORDER BY` | `event_time DESC, event_id DESC` | Declares the default clustering order direction inside a partition |
 
-Khóa chính ở đây là tổ hợp **toàn bộ partition key và các clustering columns**. Hai sự kiện có cùng `tenant_id`, `account_id`, `bucket_day`, `event_time` vẫn có thể tồn tại nếu `event_id` khác nhau.
+The primary key here is the combination of **the entire partition key and all clustering columns**. Two events with the same `tenant_id`, `account_id`, `bucket_day`, and `event_time` can still coexist if `event_id` differs.
 
-Một partition được xác định khi biết **đầy đủ** các thành phần partition key. Cassandra băm partition key để định vị nhóm replica; mỗi replica lưu các hàng của partition theo thứ tự clustering. Việc phân phối replica, replication factor hoặc consistency level không biến thứ tự clustering thành thứ tự toàn cluster.
+A partition is identified when **all** partition key components are known. Cassandra hashes the partition key to locate the replica group; each replica stores the partition's rows in clustering order. Replica distribution, replication factor, or consistency level does not turn clustering order into cluster-wide order.
 
-### Hình dung dữ liệu trong một partition
+### Visualizing data inside a partition
 
-Giả sử cùng một `tenant_id`, `account_id` và `bucket_day = '2026-11-25'`:
+Suppose the same `tenant_id`, `account_id`, and `bucket_day = '2026-11-25'`:
 
 ```text
 Partition: (tenant_01, account_07, 2026-11-25)
@@ -61,15 +61,15 @@ event_time               event_id    event_type
 2026-11-25 08:40:00Z     4...        LOGOUT
 ```
 
-Đây là sơ đồ minh họa logic: `event_time` giảm dần; khi bằng nhau, `event_id` quyết định thứ tự tiếp theo. Không nên diễn giải thành cam kết về thứ tự vật lý giữa các replica hoặc thứ tự trên toàn bộ cluster.
+This is a logical illustration: `event_time` descends; when equal, `event_id` decides the subsequent order. It should not be interpreted as a guarantee about physical ordering across replicas or global cluster-wide order.
 
-## 2. Clustering order là thứ tự *trong partition*
+## 2. Clustering order is order *within a partition*
 
-Hãy xem bảng được chia thành nhiều partition:
+Look at how a table is split into multiple partitions:
 
 ```mermaid
 flowchart TB
-    Q["Đọc sự kiện theo tenant + account + ngày"]
+    Q["Read events by tenant + account + day"]
     PK["Partition key"]
     P1["Partition A: account_07, 2026-11-25"]
     P2["Partition B: account_07, 2026-11-24"]
@@ -86,21 +86,21 @@ flowchart TB
     P3 --> A3
 ```
 
-Mỗi partition có chuỗi clustering riêng. Cassandra không duy trì một “danh sách sự kiện mới nhất của mọi tài khoản, mọi ngày” trên các partition này.
+Each partition has its own clustering sequence. Cassandra does not maintain a single "list of latest events across all accounts and all days" across these partitions.
 
-Từ đó có ba hệ quả:
+Three consequences follow:
 
-1. **Đọc trong một partition** có thể khai thác thứ tự clustering mà không cần tải toàn bộ rồi sắp trong bộ nhớ.
-2. **Đọc nhiều partition** cần có quy tắc điều phối/ghép kết quả nếu UI muốn một danh sách sắp xếp toàn cục.
-3. **Đổi partition key** có thể làm thay đổi hoàn toàn bài toán sắp xếp, ngay cả khi các clustering columns giống hệt nhau.
+1. **Reading within one partition** can exploit clustering order without loading everything and sorting in memory.
+2. **Reading across multiple partitions** requires orchestration/merging rules if the UI expects a globally sorted list.
+3. **Changing the partition key** can completely alter the sorting problem, even when the clustering columns stay identical.
 
-Ví dụ, bảng theo tài khoản và ngày phù hợp với danh sách sự kiện trong ngày. Nó không mặc nhiên hỗ trợ “20 sự kiện mới nhất của cả tenant” hoặc “mọi sự kiện của tài khoản trong cả năm” bằng một truy vấn `ORDER BY` duy nhất.
+For example, a table keyed by account and day fits a daily event list. It does not automatically support "20 latest events across the entire tenant" or "all events for an account across the entire year" with a single `ORDER BY` query.
 
-## 3. Thứ tự mặc định: ASC, DESC và thứ tự ghép nhiều cột
+## 3. Default order: ASC, DESC, and multi-column composite order
 
-### Khi không khai báo `CLUSTERING ORDER BY`
+### When `CLUSTERING ORDER BY` is omitted
 
-Nếu tạo bảng:
+If you create a table:
 
 ```sql
 CREATE TABLE demo_events_asc (
@@ -112,26 +112,26 @@ CREATE TABLE demo_events_asc (
 );
 ```
 
-Cassandra dùng **ASC** làm hướng clustering mặc định cho các clustering columns. Trong một partition, hàng có `event_time` nhỏ hơn đứng trước; các hàng có `event_time` bằng nhau được phân biệt theo `event_id`.
+Cassandra uses **ASC** as the default clustering direction for clustering columns. Inside a partition, rows with smaller `event_time` come first; rows with equal `event_time` are distinguished by `event_id`.
 
-### Khi cần mới nhất trước
+### When newest-first is needed
 
-Với bảng `events_by_account_day`, hai clustering columns được khai báo:
+In the `events_by_account_day` table, two clustering columns are declared:
 
 ```sql
 WITH CLUSTERING ORDER BY (event_time DESC, event_id DESC);
 ```
 
-Dữ liệu của *mỗi partition* được duy trì theo thứ tự lexicographic của các clustering columns với hướng đã khai báo. Có thể hình dung quy tắc so sánh:
+The data in *each partition* is maintained in lexicographic order of the clustering columns with their declared directions. You can think of the comparison rule as:
 
-1. So sánh `event_time`; giá trị lớn hơn đứng trước vì `DESC`.
-2. Nếu `event_time` bằng nhau, so sánh `event_id`; giá trị lớn hơn đứng trước vì `DESC`.
+1. Compare `event_time`; larger values come first because of `DESC`.
+2. If `event_time` values are equal, compare `event_id`; larger values come first because of `DESC`.
 
-Do đó `event_id` là **tie-breaker** để những sự kiện trùng timestamp vẫn có thứ tự xác định. Không nên chỉ dùng `event_time` làm khóa clustering nếu nghiệp vụ cho phép nhiều sự kiện cùng thời điểm: các thao tác ghi có cùng toàn bộ primary key sẽ cùng nhắm tới một hàng logic.
+Thus `event_id` acts as a **tie-breaker** so events sharing the same timestamp still have a deterministic order. Do not use `event_time` alone as the clustering key if business logic allows multiple events at the same instant: writes with the same full primary key will target the same logical row.
 
-### Hướng hỗn hợp là một lựa chọn schema có chủ đích
+### Mixed directions are an intentional schema choice
 
-Cassandra cho phép khai báo hướng trên từng clustering column, ví dụ:
+Cassandra allows declaring the direction per clustering column, for example:
 
 ```sql
 CREATE TABLE leaderboard_by_group (
@@ -143,13 +143,13 @@ CREATE TABLE leaderboard_by_group (
 ) WITH CLUSTERING ORDER BY (score DESC, player_id ASC);
 ```
 
-Bảng này phục vụ thứ tự điểm giảm dần, sau đó ID tăng dần trong **một nhóm**. Khi truy vấn bằng `ORDER BY`, không thể giả định mọi tổ hợp ASC/DESC đều được chấp nhận. Cassandra giới hạn thứ tự truy vấn theo schema: thông thường thứ tự được khai báo hoặc **thứ tự đảo ngược toàn bộ** trên các clustering columns tương ứng, cùng các ràng buộc CQL khác. Muốn sắp theo một thứ tự tùy ý, thường phải thiết kế read model riêng.
+This table serves descending score order, followed by ascending player ID within **one group**. When querying with `ORDER BY`, do not assume every combination of ASC/DESC is accepted. Cassandra restricts query ordering to the schema: typically the declared order or the **exact full reverse order** across the corresponding clustering columns, along with other CQL constraints. If you need to sort by an arbitrary order, you usually need to design a separate read model.
 
-> Không phải cứ có cột `score` là có thể chạy `ORDER BY score` trên bất kỳ bảng nào. Cột ấy phải nằm đúng vị trí trong cấu trúc clustering của đường đọc.
+> Simply having a `score` column does not mean you can run `ORDER BY score` on any table. That column must sit in the right position within the clustering structure of the read path.
 
-## 4. Khi nào có thể dùng `ORDER BY` trong CQL?
+## 4. When can `ORDER BY` be used in CQL?
 
-Với bảng `events_by_account_day`, truy vấn tiêu biểu:
+With `events_by_account_day`, a typical query is:
 
 ```sql
 SELECT event_time, event_id, event_type, summary
@@ -161,9 +161,9 @@ ORDER BY event_time DESC, event_id DESC
 LIMIT 20;
 ```
 
-Câu truy vấn đã **xác định đầy đủ partition key** bằng equality, đồng thời dùng thứ tự tương ứng với clustering schema. Cassandra có thể đọc trực tiếp phần đầu chuỗi clustering của partition đó.
+The query **fully specifies the partition key** using equality while matching the clustering schema order. Cassandra can read directly from the head of that partition's clustering sequence.
 
-Với bảng đã khai báo `DESC, DESC`, cũng có thể đọc theo chiều ngược lại:
+With a table declared `DESC, DESC`, you can also read in the reverse direction:
 
 ```sql
 SELECT event_time, event_id, event_type
@@ -175,32 +175,32 @@ ORDER BY event_time ASC, event_id ASC
 LIMIT 20;
 ```
 
-Đọc đảo chiều có thể được phục vụ bằng cách quét ngược thứ tự clustering. Dù hợp lệ, chi phí thực tế của các chiều đọc có thể khác nhau tùy dữ liệu, phiên bản và workload; nên đo với đường truy vấn quan trọng.
+Reverse reads can be served by scanning the clustering order backward. Even when valid, the actual cost of different read directions can vary depending on data, version, and workload; benchmark critical read paths.
 
-### Quy tắc thực hành
+### Practical rules
 
-- **Chỉ định rõ partition** là trường hợp đơn giản, dễ dự đoán và dễ tối ưu nhất cho truy vấn có `ORDER BY`.
-- `ORDER BY` của Cassandra gắn với **clustering columns**, không phải tùy chọn sắp xếp arbitrary như SQL quan hệ.
-- Các cột xuất hiện trong `ORDER BY` và chiều của chúng phải phù hợp **thứ tự clustering và các quy tắc CQL** của bảng.
-- Một số dạng `IN` hoặc hạn chế trên partition key có quy tắc riêng theo phiên bản Cassandra; không nên dùng chúng để giả định có thứ tự toàn cục giữa nhiều partition.
-- `LIMIT 20` giới hạn số hàng trả về cho câu truy vấn; nó không làm một truy vấn quét nhiều partition trở thành một truy vấn có thứ tự toàn cục.
+- **Specifying the exact partition** is the simplest, most predictable, and most optimizable case for queries with `ORDER BY`.
+- Cassandra's `ORDER BY` is tied to **clustering columns**, not an arbitrary sort option like relational SQL.
+- The columns appearing in `ORDER BY` and their directions must conform to the table's **clustering order and CQL rules**.
+- Certain forms of `IN` or partition key restrictions have version-specific rules in Cassandra; do not use them to assume a global order across multiple partitions.
+- `LIMIT 20` bounds the number of rows returned for the query; it does not turn a multi-partition scan into a globally ordered query.
 
-### Ví dụ sai hoặc không phù hợp
+### Invalid or unsuitable examples
 
-**Sai mục tiêu 1 — thiếu partition key đầy đủ:**
+**Wrong target 1 — missing full partition key:**
 
 ```sql
--- Không thể dùng như truy vấn "20 sự kiện mới nhất toàn hệ thống"
+-- Cannot be used as a "20 latest events system-wide" query
 SELECT *
 FROM events_by_account_day
 ORDER BY event_time DESC
 LIMIT 20;
 ```
 
-**Sai mục tiêu 2 — sắp trên regular column:**
+**Wrong target 2 — sorting on a regular column:**
 
 ```sql
--- event_type không phải clustering column của bảng này
+-- event_type is not a clustering column of this table
 SELECT *
 FROM events_by_account_day
 WHERE tenant_id = 11111111-1111-1111-1111-111111111111
@@ -209,10 +209,10 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 ORDER BY event_type ASC;
 ```
 
-**Sai mục tiêu 3 — trộn chiều tùy ý:**
+**Wrong target 3 — mixing directions arbitrarily:**
 
 ```sql
--- Không khớp thứ tự DESC/DESC và cũng không đảo ngược cả hai chiều
+-- Matches neither DESC/DESC nor the reversal of both directions
 SELECT *
 FROM events_by_account_day
 WHERE tenant_id = 11111111-1111-1111-1111-111111111111
@@ -221,11 +221,11 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 ORDER BY event_time DESC, event_id ASC;
 ```
 
-Các ví dụ này cho thấy cùng tên cột nhưng **đường truy cập** khác nhau sẽ cần thiết kế bảng hoặc luồng xử lý khác. `ALLOW FILTERING` không bổ sung khả năng sắp xếp tổng quát cho bảng.
+These examples show that the same column names with different **access paths** require a different table design or processing flow. `ALLOW FILTERING` does not add general-purpose sorting capabilities to a table.
 
-## 5. Điều kiện equality và range trên clustering columns
+## 5. Equality and range conditions on clustering columns
 
-Thứ tự clustering còn giúp đọc một **khoảng liên tục trong partition**. Ví dụ, trong ngày 25/11 chỉ lấy sự kiện từ 09:00 đến trước 10:00:
+Clustering order also enables reading a **contiguous slice within a partition**. For example, on Nov 25, fetch only events from 09:00 until before 10:00:
 
 ```sql
 SELECT event_time, event_id, event_type
@@ -238,18 +238,18 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 100;
 ```
 
-Cassandra tìm partition bằng ba trường equality, sau đó quét khoảng `event_time` cần thiết trong thứ tự clustering. **Chiều DESC của schema không đổi ý nghĩa toán học của dấu `>=` hoặc `<`**: điều kiện vẫn so sánh giá trị timestamp thông thường.
+Cassandra locates the partition using the three equality fields, then scans the required `event_time` range in clustering order. **The `DESC` direction in the schema does not invert the mathematical meaning of `>=` or `<`**: conditions still compare timestamp values normally.
 
-### Nguyên tắc tiền tố (prefix) của clustering key
+### Prefix rule for clustering keys
 
-Với khóa clustering `(event_time, event_id)`:
+With the clustering key `(event_time, event_id)`:
 
-- Có thể dùng range cho `event_time` vì đó là clustering column đầu tiên.
-- Nếu muốn ràng buộc `event_id` như cột clustering độc lập, thông thường cần ràng buộc thích hợp cho những clustering columns đứng trước. Trong ví dụ đơn giản, đó là `event_time = ...` rồi mới lọc `event_id`.
-- Khi đã dùng range trên clustering column trước, không thể tùy ý nối mọi filter trên cột sau như một chỉ mục đa chiều. Một số kiểu **tuple restriction** có quy tắc riêng; phải đối chiếu với schema và phiên bản CQL.
-- `event_type` là regular column, không nằm trên trục clustering; dùng nó làm điều kiện sẽ cần một đường truy cập khác hoặc cơ chế index phù hợp, không phải “range miễn phí”.
+- You can use a range on `event_time` because it is the first clustering column.
+- If you want to constrain `event_id` as an independent clustering column, you normally need appropriate constraints on preceding clustering columns. In the simple case, that means `event_time = ...` before filtering `event_id`.
+- Once a range is used on an earlier clustering column, you cannot arbitrarily chain filters on later columns like a multi-dimensional index. Certain **tuple restriction** forms have their own rules; verify against your schema and CQL version.
+- `event_type` is a regular column, not on the clustering axis; using it as a condition requires a different access path or an appropriate index mechanism, not a "free range".
 
-Ví dụ equality trên cột trước, range trên cột sau:
+Example of equality on the first column and range on the next:
 
 ```sql
 SELECT event_time, event_id, event_type
@@ -261,116 +261,116 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND event_id > 00000000-0000-0000-0000-000000000010;
 ```
 
-Yêu cầu “lọc tất cả sự kiện có `event_id` lớn hơn X trong một ngày, bất kể thời gian” không nên được hiểu là truy vấn hiệu quả chỉ vì `event_id` có trong primary key. Nó là clustering column **đứng sau** `event_time`.
+A requirement to "filter all events with `event_id` greater than X in a day, regardless of time" should not be assumed efficient just because `event_id` is in the primary key. It is a clustering column **after** `event_time`.
 
-### Sơ đồ khả năng đọc theo clustering key
+### Diagram of readability along the clustering key
 
 ```mermaid
 flowchart LR
     P["Equality: tenant_id + account_id + bucket_day"]
     C1["Clustering 1: event_time"]
     C2["Clustering 2: event_id"]
-    R["Các hàng matching trong partition"]
+    R["Matching rows in partition"]
     P --> C1
-    C1 -->|"equality / range theo luật CQL"| C2
+    C1 -->|"equality / range per CQL rules"| C2
     C2 --> R
 ```
 
-Sơ đồ mô tả thứ tự khóa, không có nghĩa mọi điều kiện trên cột thứ hai đều hợp lệ khi cột thứ nhất chỉ có range.
+The diagram depicts key ordering; it does not mean every condition on the second column is valid when the first column only has a range condition.
 
-## 6. Điều gì xảy ra nếu đổi thứ tự các clustering columns?
+## 6. What happens if you change the order of clustering columns?
 
-So sánh hai schema ứng viên:
+Compare two candidate schemas:
 
-**Thiết kế A — mới nhất trước trong một tài khoản/ngày:**
+**Design A — newest first within an account/day:**
 
 ```sql
 PRIMARY KEY ((tenant_id, account_id, bucket_day), event_time, event_id)
--- ưu tiên truy vấn theo khoảng thời gian và thứ tự thời gian
+-- prioritizes time-range queries and chronological ordering
 ```
 
-**Thiết kế B — phân nhóm loại sự kiện trước thời gian:**
+**Design B — group by event type before time:**
 
 ```sql
 PRIMARY KEY ((tenant_id, account_id, bucket_day), event_type, event_time, event_id)
--- ưu tiên truy vấn theo loại sự kiện rồi tới thời gian
+-- prioritizes queries by event type, then time
 ```
 
-Với thiết kế B, dữ liệu được nhóm theo `event_type` trước, rồi mới sắp theo thời gian **trong từng nhóm loại**. Bảng này có thể phục vụ truy vấn với `event_type = 'LOGIN'`, nhưng không tự tạo một dòng thời gian duy nhất trộn mọi loại sự kiện theo `event_time`.
+In Design B, data is grouped by `event_type` first, and then ordered by time **within each type group**. This table can serve queries with `event_type = 'LOGIN'`, but it does not automatically produce a single timeline mixing all event types ordered by `event_time`.
 
-| Nhu cầu | Thiết kế A | Thiết kế B |
+| Need | Design A | Design B |
 | --- | --- | --- |
-| 20 sự kiện mới nhất, mọi loại | Tự nhiên | Không có trục thời gian chung đứng đầu |
-| 20 sự kiện `LOGIN` mới nhất | Không có đường lọc `event_type` trực tiếp | Tốt nếu filter loại là bắt buộc |
-| Sự kiện trong khoảng thời gian bất kỳ | Tốt trong partition | Cần ràng buộc loại phù hợp để đọc theo trục thời gian |
-| Dòng thời gian được phân nhóm theo loại | Có thể cần xử lý ứng dụng | Gần với thứ tự khóa hơn |
+| 20 latest events, any type | Natural | No shared time axis at the front |
+| 20 latest `LOGIN` events | No direct `event_type` filter path | Good if type filter is mandatory |
+| Events in an arbitrary time window | Good within partition | Requires appropriate type constraint to read along the time axis |
+| Timeline grouped by event type | May require application processing | Closer to key order |
 
-Không tồn tại một thứ tự clustering duy nhất tối ưu cho mọi kết hợp filter và sort. Cassandra thường chấp nhận **nhiều bảng được thiết kế theo mẫu đọc**; cái giá là phải cập nhật nhiều read model khi dữ liệu thay đổi.
+There is no single clustering order that is optimal for every combination of filters and sorts. Cassandra commonly embraces **multiple tables designed around read patterns**; the trade-off is updating multiple read models when data changes.
 
-## 7. Composite partition key khác composite clustering key
+## 7. Composite partition key vs. composite clustering key
 
-Hai cách viết thường gây nhầm lẫn:
+Two easily confused declarations:
 
 ```sql
--- tenant_id và account_id cùng nằm trong partition key
+-- tenant_id and account_id are both in the partition key
 PRIMARY KEY ((tenant_id, account_id), event_time, event_id)
 ```
 
 ```sql
--- tenant_id là partition key; account_id là clustering column
+-- tenant_id is the partition key; account_id is a clustering column
 PRIMARY KEY (tenant_id, account_id, event_time, event_id)
 ```
 
-Với dạng thứ nhất, mỗi cặp tenant–account có một partition độc lập; sự kiện của tài khoản này không nằm cùng partition với tài khoản khác chỉ vì cùng tenant.
+In the first form, each tenant–account pair has an independent partition; one account's events do not share a partition with another account just because they share a tenant.
 
-Với dạng thứ hai, **toàn bộ tenant** được gom vào một partition logic, còn `account_id` là cột clustering đầu tiên. Điều đó có thể khiến partition rất lớn hoặc nóng nếu tenant có nhiều tài khoản và sự kiện. Đồng thời, truy vấn “mới nhất trong toàn tenant” vẫn không được giải quyết chỉ bằng `event_time` vì các hàng trước hết được nhóm theo `account_id`.
+In the second form, the **entire tenant** is grouped into one logical partition, and `account_id` is the first clustering column. That can create a very large or hot partition if a tenant has many accounts and events. Meanwhile, a "latest across the whole tenant" query still is not solved by `event_time` alone because rows are grouped first by `account_id`.
 
-Do vậy, hãy phân biệt:
+Therefore, distinguish:
 
-- **Dấu ngoặc kép `((...))` ở composite partition key**: quyết định dữ liệu nào được gom vào cùng partition.
-- **Thứ tự các cột sau partition key**: quyết định thứ tự dữ liệu *trong* partition đó.
+- **Double parentheses `((...))` in a composite partition key**: decides which data is grouped into the same partition.
+- **Order of columns after the partition key**: decides how data is ordered *inside* that partition.
 
-Thiết kế clustering đúng nhưng partition key sai vẫn có thể dẫn đến độ trễ cao, hot partition hoặc truy vấn không phù hợp.
+Getting clustering right while picking the wrong partition key can still lead to high latency, hot partitions, or unsuitable queries.
 
-## 8. Partition size, bucket và giới hạn của sắp xếp
+## 8. Partition size, bucketing, and sorting limits
 
-Nếu tất cả sự kiện của một tài khoản được lưu trong một partition không giới hạn thời gian:
+If all events for an account are stored in one partition without time bounds:
 
 ```sql
 PRIMARY KEY ((tenant_id, account_id), event_time, event_id)
 ```
 
-thì đọc 20 sự kiện mới nhất có vẻ thuận tiện. Nhưng sau nhiều năm, một tài khoản hoạt động mạnh có thể tạo partition quá lớn và gây vấn đề về lưu trữ, compaction, repair và truy vấn.
+reading the 20 latest events may seem convenient. Over several years, however, a highly active account can create an oversized partition and cause issues with storage, compaction, repair, and queries.
 
-Thêm `bucket_day` vào partition key giúp chia lịch sử theo ngày:
+Adding `bucket_day` to the partition key splits history by day:
 
 ```sql
 PRIMARY KEY ((tenant_id, account_id, bucket_day), event_time, event_id)
 ```
 
-Đánh đổi:
+Trade-offs:
 
-1. **Mỗi ngày là một partition khác nhau**.
-2. Danh sách “20 sự kiện mới nhất trong ngày” vẫn đơn giản.
-3. Danh sách “20 sự kiện mới nhất của tháng” cần tìm theo nhiều bucket hoặc có read model phù hợp khác.
-4. Các bucket vẫn có thể nóng nếu một tài khoản tạo lưu lượng cao trong một ngày; cần xem histogram/số liệu thực tế để quyết định bucket ngày, giờ hoặc cách chia khác.
+1. **Each day is a separate partition**.
+2. Listing the "20 latest events in a day" remains straightforward.
+3. Listing the "20 latest events of the month" requires querying across multiple buckets or having another suitable read model.
+4. Buckets can still run hot if one account generates high traffic in a single day; examine histograms/real metrics to decide between daily buckets, hourly buckets, or other splitting strategies.
 
-### Không có `ORDER BY` toàn cục giữa các bucket
+### No global `ORDER BY` across buckets
 
-Giả sử ta cần đọc hai ngày:
+Suppose we need to read two days:
 
 ```text
 Partition 2026-11-25: 09:30, 09:12, 08:40, ...
 Partition 2026-11-24: 23:50, 22:00, 18:10, ...
 ```
 
-Hai chuỗi riêng đã sắp xếp, nhưng Cassandra không tự biến chúng thành một chuỗi chung bằng một `ORDER BY` áp vào mọi partition. Ứng dụng phải biết cần quét bucket nào, giữ giới hạn cho từng lần đọc và nối/merge theo thứ tự nghiệp vụ. Với bucket là ngày liên tiếp và truy vấn giảm dần theo thời gian, có thể đọc hết ngày mới rồi mới sang ngày cũ. Với nhiều nguồn có thể chồng lấn thời gian, cần thuật toán merge có thứ tự rõ ràng.
+The two individual sequences are already sorted, yet Cassandra does not automatically combine them into one sequence using an `ORDER BY` across all partitions. The application must know which buckets to scan, bound each read, and merge/concatenate according to business order. With consecutive daily buckets and descending time queries, you can exhaust the newer day before moving to the older day. With multiple sources that may overlap in time, an explicit ordered merge algorithm is required.
 
-Đừng nhầm **`IN` trên partition key** với việc có sắp xếp toàn cục an toàn, rẻ và có thể mở rộng. Hiệu năng và quy tắc `ORDER BY` khi truy cập nhiều partition có các giới hạn riêng.
+Do not confuse **`IN` on the partition key** with safe, cheap, scalable global sorting. Performance and `ORDER BY` rules when touching multiple partitions have specific limitations.
 
-## 9. Phân trang theo thứ tự clustering
+## 9. Pagination in clustering order
 
-Tình huống phổ biến: API trả 20 sự kiện mới nhất, sau đó người dùng nhấn “Xem thêm”.
+A common scenario: an API returns the 20 latest events, and the user clicks "Load more".
 
 ```sql
 SELECT event_time, event_id, event_type, summary
@@ -381,36 +381,36 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-`LIMIT 20` không tương đương `OFFSET 0 LIMIT 20` của một số hệ SQL; Cassandra không thiết kế pagination kiểu bỏ qua N hàng tùy ý.
+`LIMIT 20` is not equivalent to `OFFSET 0 LIMIT 20` in some SQL engines; Cassandra is not designed for pagination by arbitrarily skipping N rows.
 
-Có hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-| Khái niệm | Mục đích | Lưu ý |
+| Concept | Purpose | Notes |
 | --- | --- | --- |
-| **Driver paging state** | Tiếp tục cùng truy vấn tại vị trí driver đã đọc đến | Token opaque; giữ đúng query, tham số và cấu hình liên quan; không tự giải mã |
-| **Application cursor** | Đánh dấu vị trí nghiệp vụ, ví dụ `(bucket_day, event_time, event_id)` | Ứng dụng tự định nghĩa điều kiện tiếp theo và xử lý dữ liệu thay đổi giữa các lần đọc |
+| **Driver paging state** | Continue the same query from where the driver left off | Opaque token; keep the exact query, parameters, and relevant settings; do not decode it manually |
+| **Application cursor** | Mark a business position, e.g. `(bucket_day, event_time, event_id)` | The application defines the next boundary condition and handles data changes between reads |
 
-Driver paging thuận tiện khi người dùng tải lần lượt các trang của **cùng một truy vấn**. Token phân trang cần được ràng buộc an toàn với cùng user/tenant/filter và không được coi là quyền truy cập dữ liệu.
+Driver paging is convenient when a user steps sequentially through pages of **the same query**. The paging token should be securely bound to the same user/tenant/filters and must not be treated as a data access permission.
 
-Với cursor nghiệp vụ dựa trên clustering key, phải xem xét cách xây dựng điều kiện biên chính xác, đặc biệt khi có **hai clustering columns**, chiều DESC và dữ liệu mới tiếp tục được chèn. Không thể chỉ dùng `event_time < last_event_time` nếu có nhiều sự kiện cùng thời điểm: có thể bỏ sót những sự kiện còn lại với cùng timestamp.
+For a business cursor based on clustering keys, carefully construct the boundary condition, especially with **two clustering columns**, `DESC` direction, and newly arriving writes. You cannot just use `event_time < last_event_time` if multiple events share the same timestamp: you could skip remaining events with that timestamp.
 
-### Đổi phạm vi hoặc thứ tự phải đổi cursor
+### Changing scope or order requires changing the cursor
 
-Khi người dùng chuyển từ:
+When a user switches from:
 
-- ngày 25/11 sang ngày 24/11;
-- thứ tự mới nhất sang cũ nhất;
-- mọi sự kiện sang chỉ sự kiện thanh toán;
+- Nov 25 to Nov 24;
+- newest-first to oldest-first;
+- all events to payment events only;
 
-thì đó là một truy vấn hoặc read model khác. Không tiếp tục dùng paging state của truy vấn cũ; cũng không thể giả định một cursor trên clustering key cũ có ý nghĩa cho bộ lọc/sort mới.
+that becomes a different query or read model. Do not reuse the old query's paging state; nor can you assume a cursor on the old clustering key makes sense for the new filter/sort.
 
-### Dữ liệu thay đổi khi phân trang
+### Data mutations during pagination
 
-Nếu có sự kiện mới chèn vào đầu danh sách sau khi người dùng tải trang đầu, các trang sau không tự trở thành “snapshot cố định”. Nếu có yêu cầu không lặp, không sót hoặc ảnh chụp tại một thời điểm, cần thiết kế hợp đồng paging rõ ràng và thử nghiệm với ghi đồng thời.
+If new events are inserted at the top of the list after the user loads the first page, subsequent pages do not automatically become a "frozen snapshot". If strict no-duplicates, no-gaps, or point-in-time snapshot guarantees are required, design an explicit paging contract and test under concurrent writes.
 
-## 10. Ánh xạ clustering order trong Spring Data Cassandra
+## 10. Mapping clustering order in Spring Data Cassandra
 
-Spring Data Cassandra cho phép biểu diễn composite key và thứ tự clustering bằng annotation trên khóa entity. Ví dụ dưới đây minh họa cấu trúc mapping dùng trong **Spring Data Cassandra**; getters/setters và constructor có thể thêm theo quy ước dự án.
+Spring Data Cassandra allows representing composite keys and clustering order via annotations on the entity key. The example below illustrates the mapping structure used in **Spring Data Cassandra**; getters/setters and constructors can be added per project conventions.
 
 ```java
 import java.io.Serializable;
@@ -448,11 +448,11 @@ public class EventKey implements Serializable {
         ordering = Ordering.DESCENDING)
     private UUID eventId;
 
-    // Constructor, getter/setter và equals/hashCode phù hợp với dự án.
+    // Constructor, getters/setters, and equals/hashCode matching project conventions.
 }
 ```
 
-Entity chứa primary key:
+Entity containing the primary key:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -471,21 +471,21 @@ public class EventByAccountDay {
     @Column("summary")
     private String summary;
 
-    // Constructor và getter/setter phù hợp với dự án.
+    // Constructor and getters/setters matching project conventions.
 }
 ```
 
-Trong mapping:
+In the mapping:
 
-- Các trường `PrimaryKeyType.PARTITIONED` hợp thành **partition key** theo ordinal.
-- Các trường `PrimaryKeyType.CLUSTERED` là **clustering columns** theo thứ tự ordinal.
-- `Ordering.DESCENDING` nêu hướng clustering mong muốn cho mỗi cột.
-- Java entity phải nhất quán với **schema CQL thực tế**. Annotation Java không phải cơ chế tự động đổi thứ tự clustering của một bảng Cassandra đã tồn tại.
-- Nếu tạo bảng bằng migration/script, hãy xem schema trong Cassandra là nguồn xác nhận cấu trúc đã triển khai.
+- Fields with `PrimaryKeyType.PARTITIONED` make up the **partition key** in ordinal order.
+- Fields with `PrimaryKeyType.CLUSTERED` are **clustering columns** in ordinal order.
+- `Ordering.DESCENDING` specifies the desired clustering direction for each column.
+- The Java entity must match the **actual CQL schema**. Java annotations are not a mechanism to automatically alter the clustering order of an existing Cassandra table.
+- If tables are created via migrations/scripts, treat the schema in Cassandra as the source of truth for the deployed structure.
 
-**Lưu ý triển khai:** Đoạn mapping tập trung vào annotation; để sử dụng trực tiếp trong ứng dụng, cần bổ sung constructor, accessor, `equals/hashCode` phù hợp và cấu hình Spring Data theo phiên bản dự án. Với tên property/annotation hoặc cơ chế schema generation, luôn kiểm tra phiên bản Spring Data Cassandra và Cassandra driver đang chạy.
+**Implementation note:** The mapping snippet focuses on annotations; for direct use in an application, add constructors, accessors, proper `equals/hashCode`, and Spring Data configuration matching your project version. For property/annotation names or schema generation behavior, always check the exact Spring Data Cassandra and Cassandra driver versions in use.
 
-### Repository thể hiện đường đọc phù hợp
+### Repository expressing the matching read path
 
 ```java
 import java.time.LocalDate;
@@ -515,57 +515,57 @@ public interface EventByAccountDayRepository
 }
 ```
 
-Vì bảng đã khai báo clustering `DESC, DESC` nên query đơn giản này khai thác thứ tự mặc định khi đọc các hàng trong partition. Một repository có tên dạng `findByEventTypeOrderByEventTimeDesc(...)` nhưng **không có partition key** sẽ không trở thành truy vấn tốt chỉ vì được viết bằng cú pháp Java hợp lệ.
+Because the table declares `DESC, DESC` clustering, this simple query leverages the default order when reading rows in the partition. A repository method named like `findByEventTypeOrderByEventTimeDesc(...)` **without the partition key** will not become a good query merely because it is valid Java syntax.
 
-Khi ứng dụng cần tùy chỉnh paging, statement hoặc query options, có thể dùng `CassandraTemplate` hoặc khả năng của driver phù hợp. Dù chọn cách nào, CQL sau cùng phải tuân theo partition key và clustering order đã định nghĩa.
+When the application needs custom paging, statements, or query options, you can use `CassandraTemplate` or appropriate driver capabilities. Either way, the resulting CQL must obey the defined partition key and clustering order.
 
-### Không nhầm `Sort` của framework với `ORDER BY` tùy ý
+### Do not confuse framework `Sort` with arbitrary `ORDER BY`
 
-Một API nhận trường sort do client truyền, ví dụ `sort=summary,asc`, có thể là trải nghiệm phổ biến với SQL database. Với Cassandra, không nên chuyển trực tiếp mọi trường đó thành một `ORDER BY`. Hãy công bố một **tập sort options được hỗ trợ** dựa trên bảng CQL thực tế; những lựa chọn còn lại cần read model hoặc bộ máy khác.
+An API accepting a client-supplied sort field, such as `sort=summary,asc`, may be a common experience with SQL databases. With Cassandra, do not directly translate any arbitrary field into an `ORDER BY`. Publish a **supported set of sort options** backed by actual CQL tables; remaining options require another read model or engine.
 
-Nếu UI thật sự đòi nhiều thứ tự khác nhau trên cùng dữ liệu, cần cân nhắc chi phí duy trì nhiều bảng đối chiếu với nhu cầu sản phẩm, thay vì mở API sort tự do rồi xử lý lỗi truy vấn lúc chạy.
+If the UI genuinely requires many different sort orders over the same data, weigh the cost of maintaining multiple tables against product needs rather than exposing an open-ended sort API and handling query failures at runtime.
 
-## 11. Thứ tự clustering và consistency là hai quyết định khác nhau
+## 11. Clustering order and consistency are two separate decisions
 
-Giả sử một keyspace có RF = 3 và truy vấn sự kiện chạy với `LOCAL_QUORUM`. Cassandra yêu cầu quorum replica cục bộ phản hồi theo consistency policy; **clustering order vẫn là thứ tự của các hàng trong partition**.
+Suppose a keyspace has RF = 3 and the event query runs with `LOCAL_QUORUM`. Cassandra requires a local replica quorum to respond per the consistency policy; **clustering order remains the order of rows within a partition**.
 
-- **Partition key**: xác định partition và nơi lưu replica.
-- **Clustering columns/order**: xác định thứ tự và phạm vi đọc *trong partition*.
-- **Consistency level**: xác định điều kiện xác nhận của request khi tương tác với replica.
-- **Paging**: xác định cách trả kết quả nhiều trang, không đổi khóa hoặc consistency.
+- **Partition key**: determines the partition and where replicas live.
+- **Clustering columns/order**: determines the ordering and read range *within a partition*.
+- **Consistency level**: determines the acknowledgment condition for a request when interacting with replicas.
+- **Paging**: determines how multi-page results are returned without changing keys or consistency.
 
-Kết quả được sắp đúng theo clustering key không bảo đảm rằng mọi DC đang có dữ liệu mới nhất tại đúng thời điểm đó. Đối với các yêu cầu quan trọng, phải chọn CL phù hợp và hiểu độ trễ hội tụ của cluster. Ngược lại, tăng CL không giúp `ORDER BY summary` trở thành truy vấn hợp lệ.
+Results sorted properly by clustering key do not guarantee that every DC holds the latest data at that exact instant. For critical requirements, choose the appropriate CL and understand cluster convergence latency. Conversely, raising CL does not make `ORDER BY summary` a valid query.
 
-## 12. Đánh giá hiệu năng của một truy vấn có thứ tự
+## 12. Evaluating performance of an ordered query
 
-“Có thể chạy” và “chạy tốt ở quy mô thật” là hai mức khác nhau. Với bảng theo tài khoản/ngày, hãy xem:
+"Can run" and "runs well at real scale" are two different levels. For an account/day table, check:
 
-| Câu hỏi | Ý nghĩa với hiệu năng |
+| Question | Performance implication |
 | --- | --- |
-| Có equality đầy đủ trên partition key không? | Tránh truy vấn quá nhiều partition |
-| Clustering order có khớp thứ tự màn hình không? | Hạn chế xử lý sort ngoài database |
-| Kết quả có thể bị giới hạn bằng `LIMIT`/page size không? | Giảm dữ liệu và bộ nhớ ở mỗi lần đọc |
-| Số hàng/partition tăng thế nào? | Phát hiện partition lớn |
-| Có một số tài khoản quá “nóng” không? | Phát hiện lệch tải theo token/partition |
-| Truy vấn có đọc đảo chiều thường xuyên không? | Cần đo latency thực cho workload đó |
-| Có phải đọc/merge nhiều bucket không? | Tăng số request và độ phức tạp cursor |
-| Có phải đồng bộ nhiều read model không? | Tăng số write và rủi ro lệch dữ liệu |
+| Is there full equality on the partition key? | Avoids querying too many partitions |
+| Does clustering order match screen order? | Minimizes out-of-database sorting |
+| Can results be bounded via `LIMIT`/page size? | Reduces data and memory per read |
+| How does rows/partition grow? | Detects large partitions |
+| Are some accounts overly "hot"? | Detects token/partition load skew |
+| Does the query frequently read in reverse order? | Requires measuring actual latency for that workload |
+| Must multiple buckets be read and merged? | Increases request count and cursor complexity |
+| Must multiple read models be synchronized? | Increases write amplification and divergence risk |
 
-Một quy trình kiểm tra thực tế:
+A practical verification process:
 
-1. Viết **mẫu đọc thật**: đầu vào, sort, filter, page size.
-2. Viết câu CQL trên schema ứng viên, không chỉ repository method.
-3. Kiểm tra query hợp lệ trên phiên bản Cassandra sẽ dùng.
-4. Thử với nhiều kích thước partition và tải đồng thời; ghi lại p95/p99, read timeout, kích thước dữ liệu trả về và mức tải node.
-5. Điều chỉnh khóa/bucket hoặc thêm read model nếu không đáp ứng yêu cầu.
+1. Write down **real read patterns**: inputs, sort, filters, page size.
+2. Write the CQL query against the candidate schema, not just a repository method.
+3. Verify query validity on the target Cassandra version.
+4. Test across varying partition sizes and concurrent load; record p95/p99, read timeouts, returned payload sizes, and node load.
+5. Adjust keys/buckets or add read models if requirements are not met.
 
-Không dùng `ALLOW FILTERING` như cách thay thế cho việc thiết kế clustering key; nó không cung cấp cơ chế sort phân tán tổng quát.
+Do not use `ALLOW FILTERING` as a substitute for designing clustering keys; it does not provide a general-purpose distributed sorting mechanism.
 
-## 13. Các mẫu thiết kế điển hình
+## 13. Typical design patterns
 
-### Mẫu A — nhật ký theo thiết bị
+### Pattern A — device logs
 
-**Yêu cầu:** xem bản ghi nhiệt độ của một thiết bị trong một ngày, mới nhất trước.
+**Requirement:** view temperature readings for a device on a given day, newest first.
 
 ```sql
 CREATE TABLE readings_by_device_day (
@@ -578,11 +578,11 @@ CREATE TABLE readings_by_device_day (
 ) WITH CLUSTERING ORDER BY (recorded_at DESC, reading_id DESC);
 ```
 
-Ưu điểm: dùng equality `device_id`/`bucket_day`, range trên `recorded_at` và đọc phần đầu partition hiệu quả. Giới hạn: không thể lấy “100 nhiệt độ cao nhất của mọi thiết bị” bằng `ORDER BY temperature` trên bảng này.
+Strengths: uses `device_id`/`bucket_day` equality, ranges on `recorded_at`, and reads the head of the partition efficiently. Limitation: cannot fetch "top 100 highest temperatures across all devices" with `ORDER BY temperature` on this table.
 
-### Mẫu B — lịch sử phiên bản của một tài liệu
+### Pattern B — document version history
 
-**Yêu cầu:** phiên bản mới nhất theo thời gian của một tài liệu.
+**Requirement:** latest version over time for a document.
 
 ```sql
 CREATE TABLE versions_by_document (
@@ -594,11 +594,11 @@ CREATE TABLE versions_by_document (
 ) WITH CLUSTERING ORDER BY (version_no DESC);
 ```
 
-`version_no` là clustering column; truy vấn đúng partition với `LIMIT 1` cho bản ghi có version lớn nhất. Đây là ví dụ cho thấy thứ tự clustering không nhất thiết theo thời gian: nó phải theo **khóa sắp xếp nghiệp vụ**. Cần bảo đảm việc cấp version number không va chạm khi có ghi đồng thời.
+`version_no` is the clustering column; querying the exact partition with `LIMIT 1` yields the record with the highest version. This example shows that clustering order does not have to be chronological: it should follow the **business sort key**. Ensure version number assignment does not collide under concurrent writes.
 
-### Mẫu C — bảng xếp hạng theo nhóm
+### Pattern C — group leaderboard
 
-**Yêu cầu:** 50 người chơi có điểm cao nhất của một giải/nhóm.
+**Requirement:** top 50 highest-scoring players in a tournament/group.
 
 ```sql
 CREATE TABLE scores_by_group (
@@ -610,27 +610,27 @@ CREATE TABLE scores_by_group (
 ) WITH CLUSTERING ORDER BY (score DESC, player_id ASC);
 ```
 
-Bảng phục vụ xếp hạng **trong một group**. Khi `score` đổi, khóa clustering cũng đổi, nghĩa là quy trình cập nhật phải xóa bản ghi ở khóa cũ và ghi bản ghi ở khóa mới, có tính đến idempotency và tính nhất quán. Nếu mọi người chơi chung một group quá lớn/nóng, phải xem lại mô hình và khối lượng.
+This table serves rankings **within a single group**. When `score` changes, the clustering key also changes, meaning the update workflow must delete the record at the old key and write the record at the new key, accounting for idempotency and consistency. If all players share one oversized/hot group, revisit the model and volume.
 
-## 14. Sai lầm thường gặp
+## 14. Common misconceptions
 
-| Hiểu sai | Hệ quả | Cách hiểu đúng |
+| Misconception | Consequence | Correct understanding |
 | --- | --- | --- |
-| “Có `CLUSTERING ORDER BY` nghĩa là sắp toàn cluster.” | Thiết kế API lấy top N toàn hệ thống sai | Thứ tự clustering chỉ nằm **trong từng partition** |
-| “Mọi cột trong bảng đều có thể đưa vào `ORDER BY`.” | CQL bị từ chối hoặc phải xử lý sort lớn ngoài DB | `ORDER BY` bị giới hạn bởi clustering schema |
-| “`ORDER BY` có thể đảo từng cột độc lập.” | Tổ hợp chiều không hợp lệ | Chọn thứ tự đã khai báo hoặc thứ tự đảo phù hợp |
-| “Hai clustering columns có thể filter tùy ý, không quan tâm thứ tự.” | Query sai hoặc không hiệu quả | Xem nguyên tắc prefix và range |
-| “Dùng cùng tên cột nhưng đổi partition key không ảnh hưởng gì.” | Dữ liệu bị gom vào partition quá lớn | Partition key quyết định phạm vi được sắp |
-| “`LIMIT 20` là đủ để tạo trang 2.” | Không có vị trí để tải tiếp | Dùng paging state hoặc cursor nghiệp vụ |
-| “ASC/DESC quyết định dữ liệu mới hay cũ.” | Nhầm ý nghĩa thứ tự với sự tồn tại dữ liệu | Đây là thứ tự hiển thị; freshness còn phụ thuộc ghi, CL và replica |
-| “Spring Data hỗ trợ `Sort` nên Cassandra hỗ trợ mọi kiểu sort.” | Gặp lỗi runtime hoặc truy vấn không phù hợp | Thiết kế sort options theo khả năng CQL |
-| “Đọc qua nhiều ngày rồi `ORDER BY` sẽ có danh sách tháng đã sắp.” | Hiển thị thứ tự sai | Thiết kế merge và cursor nhiều bucket |
+| "Having `CLUSTERING ORDER BY` means cluster-wide sorting." | Broken API design for system-wide top N | Clustering order exists **only within each partition** |
+| "Any column in the table can be put in `ORDER BY`." | CQL rejected or large external sort needed | `ORDER BY` is constrained by the clustering schema |
+| "`ORDER BY` can flip each column independently." | Invalid direction combination | Choose the declared order or its exact full reversal |
+| "Two clustering columns can be filtered arbitrarily regardless of order." | Invalid or inefficient query | Follow prefix and range rules |
+| "Using the same column names while changing the partition key changes nothing." | Data gets dumped into an oversized partition | The partition key determines the scope being sorted |
+| "`LIMIT 20` is enough to build page 2." | No position to resume from | Use paging state or a business cursor |
+| "ASC/DESC determines whether data is fresh or stale." | Confusing sort order with data freshness | It is display order; freshness still depends on writes, CL, and replicas |
+| "Spring Data supports `Sort`, so Cassandra supports every sort." | Runtime errors or unsuitable queries | Design sort options around CQL capabilities |
+| "Reading across days then `ORDER BY` produces a sorted monthly list." | Incorrect display order | Design multi-bucket merging and cursors |
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-### Bài 1 — xác định partition và thứ tự
+### Exercise 1 — identify partition and order
 
-Cho bảng:
+Given the table:
 
 ```sql
 CREATE TABLE comments_by_post (
@@ -643,53 +643,53 @@ CREATE TABLE comments_by_post (
 ) WITH CLUSTERING ORDER BY (created_at DESC, comment_id ASC);
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Có thể lấy 10 bình luận mới nhất của **một post** không?
-2. Có thể lấy 10 bình luận mới nhất **trên toàn bộ hệ thống** bằng một `ORDER BY created_at DESC` không?
-3. Với schema này, thứ tự hợp lệ đảo ngược cả hai clustering columns là gì?
-4. Hai bình luận cùng `created_at` được sắp theo tiêu chí nào?
+1. Can you fetch the 10 latest comments of **a single post**?
+2. Can you fetch the 10 latest comments **across the entire system** with a single `ORDER BY created_at DESC`?
+3. With this schema, what is the valid reverse order reversing both clustering columns?
+4. How are two comments with the same `created_at` ordered?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answers</summary>
 
-1. Có, dùng `WHERE post_id = ... LIMIT 10` trong đúng partition.
-2. Không. Các post thuộc các partition khác nhau và không có thứ tự clustering toàn hệ thống.
-3. `ORDER BY created_at ASC, comment_id DESC` là thứ tự đảo tương ứng.
-4. Theo `comment_id ASC` khi `created_at` bằng nhau.
+1. Yes, using `WHERE post_id = ... LIMIT 10` within the exact partition.
+2. No. Posts belong to different partitions and there is no system-wide clustering order.
+3. `ORDER BY created_at ASC, comment_id DESC` is the corresponding reverse order.
+4. By `comment_id ASC` when `created_at` is equal.
 
 </details>
 
-### Bài 2 — đánh giá filter và sort
+### Exercise 2 — evaluate filters and sorts
 
-Với bảng `events_by_account_day` ở đầu bài, đánh giá các yêu cầu:
+For the `events_by_account_day` table from the beginning of the lesson, evaluate these requirements:
 
-| Mẫu đọc | Có phù hợp với schema hiện tại? | Vì sao? |
+| Read pattern | Fits the current schema? | Why? |
 | --- | --- | --- |
-| Xem 20 sự kiện mới nhất của một tài khoản trong ngày | ... | ... |
-| Xem sự kiện của một tài khoản trong ngày từ 08:00 tới 10:00 | ... | ... |
-| Xem tất cả sự kiện `LOGIN` của mọi tài khoản trong tenant | ... | ... |
-| Sắp sự kiện của một tài khoản trong ngày theo `summary ASC` | ... | ... |
+| View 20 latest events for an account in a day | ... | ... |
+| View events for an account in a day from 08:00 to 10:00 | ... | ... |
+| View all `LOGIN` events across all accounts in a tenant | ... | ... |
+| Sort events for an account in a day by `summary ASC` | ... | ... |
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answers</summary>
 
-- Hai yêu cầu đầu phù hợp vì có partition key đầy đủ và dùng clustering `event_time`.
-- Yêu cầu thứ ba cần một đường truy cập/read model khác hoặc hệ thống chỉ mục phù hợp sau khi phân tích dữ liệu.
-- Yêu cầu thứ tư không được hỗ trợ bằng clustering order hiện tại; `summary` là regular column.
+- The first two requirements fit because the full partition key is known and the `event_time` clustering column is used.
+- The third requirement needs another access path/read model or a suitable indexing system after analyzing the data.
+- The fourth requirement is not supported by the current clustering order; `summary` is a regular column.
 
 </details>
 
-### Bài 3 — chọn thứ tự khóa
+### Exercise 3 — choose key order
 
-Bài toán: hệ thống quản lý giao việc, màn hình hiển thị các task của một nhóm có `status = 'OPEN'`, theo mức độ ưu tiên giảm dần, sau đó thời gian tạo tăng dần.
+Problem: a task management system displays tasks for a team with `status = 'OPEN'`, sorted by descending priority, then ascending creation time.
 
-Hãy đề xuất partition key và clustering columns, đồng thời cho biết điều gì xảy ra khi task đổi trạng thái hoặc độ ưu tiên.
+Propose a partition key and clustering columns, and explain what happens when a task changes status or priority.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answers</summary>
 
-Một read model ứng viên:
+A candidate read model:
 
 ```sql
 CREATE TABLE tasks_by_group_status (
@@ -707,23 +707,23 @@ CREATE TABLE tasks_by_group_status (
 );
 ```
 
-Truy vấn đúng `group_id` và `status` sẽ đọc theo `priority DESC` rồi `created_at ASC`. Nếu task chuyển trạng thái hoặc độ ưu tiên đổi, khóa của hàng trong read model đổi; phải xử lý xóa bản cũ/ghi bản mới và kiểm soát nhất quán. Với nhóm quá lớn, cần bổ sung chiến lược chia partition hoặc giới hạn nghiệp vụ.
+Querying with exact `group_id` and `status` reads in `priority DESC`, then `created_at ASC` order. If a task transitions status or changes priority, the row's key in the read model changes; you must handle deleting the old entry/writing the new entry and managing consistency. For very large teams, add a partition splitting strategy or business limits.
 
 </details>
 
-## 16. Checklist thiết kế trước khi viết repository
+## 16. Design checklist before writing a repository
 
-- [ ] Đã xác định mẫu đọc cụ thể và partition key được cung cấp trong mỗi request.
-- [ ] Đã phân biệt **các trường partition key** với **thứ tự clustering columns**.
-- [ ] Đã chọn chiều ASC/DESC đúng với nhu cầu đọc phổ biến nhất.
-- [ ] Đã thêm tie-breaker nếu có khả năng trùng giá trị khóa sắp xếp.
-- [ ] Đã kiểm tra các yêu cầu range theo thứ tự clustering columns.
-- [ ] Đã xác nhận các trường sort/filter tùy chọn thực sự được schema hỗ trợ.
-- [ ] Đã xác định ranh giới partition/bucket và trường hợp cần ghép nhiều kết quả.
-- [ ] Đã có giải pháp paging state/cursor cho danh sách dài.
-- [ ] Đã cân nhắc kích thước partition, hot partition, độ trễ và tác động của ghi đồng thời.
-- [ ] Đã kiểm tra entity mapping, annotation về clustering order và câu CQL thực tế của Spring Data Cassandra.
-- [ ] Đã tách yêu cầu về tính nhất quán replica khỏi yêu cầu về thứ tự dữ liệu.
-- [ ] Đã thử truy vấn với dữ liệu gần tải thật và giới hạn CQL của phiên bản đang sử dụng.
+- [ ] Identified the specific read pattern and confirmed the partition key is supplied in every request.
+- [ ] Distinguished **partition key fields** from **clustering column order**.
+- [ ] Chosen ASC/DESC directions matching the most common read pattern.
+- [ ] Added a tie-breaker if sort key values can collide.
+- [ ] Verified range requirements against clustering column order.
+- [ ] Confirmed optional sort/filter fields are actually supported by the schema.
+- [ ] Defined partition/bucket boundaries and cases requiring multi-result merging.
+- [ ] Prepared a paging state/cursor solution for long lists.
+- [ ] Considered partition size, hot partitions, latency, and concurrent write impact.
+- [ ] Verified entity mapping, clustering order annotations, and actual CQL emitted/executed by Spring Data Cassandra.
+- [ ] Separated replica consistency requirements from data ordering requirements.
+- [ ] Tested queries with near-production data volumes and the CQL constraints of the target version.
 
-**Kết luận cần nhớ:** Partition key trả lời câu hỏi *“sắp xếp trong tập dữ liệu nào?”*; clustering columns trả lời *“các hàng trong tập đó được sắp theo trục nào?”*; `CLUSTERING ORDER BY` trả lời *“chiều mặc định của trục đó là gì?”*. Khi phạm vi truy vấn vượt một partition, ứng dụng phải có thiết kế đọc/ghép dữ liệu phù hợp. Khi yêu cầu sort vượt thứ tự clustering, cần điều chỉnh read model thay vì giả định repository có thể tự tạo một phép sắp xếp phân tán.
+**Key takeaway:** The partition key answers *"within which data set are we sorting?"*; clustering columns answer *"along which axis are rows in that set ordered?"*; `CLUSTERING ORDER BY` answers *"what is the default direction along that axis?"*. When query scope crosses a single partition, the application must have a proper read/merge design. When sort requirements exceed clustering order, adjust the read model instead of assuming a repository can synthesize a distributed sort.

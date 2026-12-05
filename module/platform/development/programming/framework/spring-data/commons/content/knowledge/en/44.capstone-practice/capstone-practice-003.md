@@ -1,39 +1,39 @@
-# Triển khai CRUD chọn lọc và giao diện cơ sở
+# Implementing Selective CRUD and Base Interfaces
 
-## 1. Mục tiêu bài thực hành
+## 1. Practice Objectives
 
-Trong ứng dụng quản lý học tập, không phải repository nào cũng nên cung cấp toàn bộ thao tác CRUD. Khóa học có thể được tạo, đọc và chỉnh sửa nhưng không được xóa trực tiếp. Danh mục khóa học có thể chỉ được đọc bởi ứng dụng hiện tại, còn việc cập nhật thuộc một quy trình quản trị riêng.
+In a learning management application, not every repository should expose all CRUD operations. Courses might be created, read, and edited, but never deleted directly. Course categories might be read-only in the current application, while updates belong to a separate administrative workflow.
 
-Bài thực hành sử dụng các abstraction của Spring Data Commons để xây dựng hợp đồng phù hợp với các nhu cầu đó:
+This practice uses Spring Data Commons abstractions to build contracts suited to those needs:
 
-- Tạo interface nền chỉ có các thao tác đọc theo ID.
-- Mở rộng thêm `save` cho nhóm repository được phép ghi.
-- Dùng `@NoRepositoryBean` cho interface generic dùng chung.
-- Thêm derived query, phân trang và projection tại repository cụ thể.
-- Kiểm chứng cả bề mặt API và hành vi trên store.
+- Create a base interface with only read-by-ID operations.
+- Extend it with `save` for repositories permitted to write.
+- Use `@NoRepositoryBean` for shared generic interfaces.
+- Add derived queries, pagination, and projections on concrete repositories.
+- Verify both the API surface and actual store behavior.
 
-Phần thiết kế interface dùng abstraction Commons. Phần model và integration minh họa chọn **Spring Data JPA** để có một đường thực thi cụ thể. Khi áp dụng vào module khác, cần thay mapping, cấu hình và kiểm tra khả năng hỗ trợ tương ứng.
+The interface design uses Commons abstractions. The illustrative model and integration choose **Spring Data JPA** to provide a concrete execution path. When applying this to another module, replace the mappings and configuration and verify corresponding feature support.
 
-## 2. Chốt yêu cầu trước khi chọn interface cha
+## 2. Finalizing Requirements Before Choosing Parent Interfaces
 
-### 2.1. Hợp đồng mong muốn
+### 2.1. Desired Contracts
 
-| Repository | Cho phép | Không công khai trong hợp đồng này |
+| Repository | Allowed | Not exposed in this contract |
 | --- | --- | --- |
-| Khóa học | Đọc theo ID, kiểm tra ID, lưu mới/cập nhật, tìm theo mã, liệt kê có giới hạn | Xóa, xóa tất cả, lưu hàng loạt, đọc toàn bộ không giới hạn |
-| Danh mục | Đọc theo ID, kiểm tra ID, đọc danh mục đang bật | Lưu và mọi thao tác xóa |
+| Course | Read by ID, check ID existence, save new/updated, find by code, bounded listing | Delete, delete all, bulk save, unbounded read-all |
+| Category | Read by ID, check ID existence, read enabled categories | Save and all delete operations |
 
-Với khóa học, “CRUD chọn lọc” ở đây là chọn các khả năng tạo/đọc/cập nhật cần thiết, còn xóa được thay bằng hành vi nghiệp vụ lưu trữ khóa học. Không bắt buộc một repository phải công khai đủ bốn nhóm thao tác chỉ vì nó truy cập dữ liệu.
+For courses, "selective CRUD" here means picking only the required create/read/update capabilities, while deletion is replaced by a business operation to archive the course. A repository is not required to expose all four operation groups just because it accesses data.
 
-Giới hạn interface giúp người viết code không vô tình gọi thao tác ngoài hợp đồng. Nó không thay thế authorization, quyền truy cập database hoặc ràng buộc dữ liệu. Một thành phần khác có quyền dùng `EntityManager` hay repository khác vẫn có thể ghi/xóa nếu thiết kế hệ thống cho phép.
+Restricting the interface helps callers avoid accidentally invoking out-of-contract operations. It does not replace authorization, database permissions, or data constraints. Another component allowed to use `EntityManager` or a different repository could still write or delete if the system design permits it.
 
-### 2.2. Vì sao không kế thừa `CrudRepository` rồi bỏ qua method không dùng?
+### 2.2. Why Not Extend `CrudRepository` and Ignore Unused Methods?
 
-Khi kế thừa `CrudRepository`, các method CRUD đã trở thành một phần của API kế thừa. Không khai báo lại `deleteAll()` trong interface con không làm method đó biến mất.
+When extending `CrudRepository`, its CRUD methods become part of the inherited API. Omitting `deleteAll()` from the child interface does not make that method disappear.
 
-Override rồi ném `UnsupportedOperationException` cũng vẫn để method hiện diện và dời lỗi tới runtime. Nếu yêu cầu là không cho consumer gọi thao tác đó qua interface, nên thiết kế interface hẹp ngay từ đầu.
+Overriding it to throw `UnsupportedOperationException` still leaves the method visible and defers errors until runtime. If the requirement is to prevent consumers from calling that operation through the interface, design a narrow interface from the start.
 
-## 3. Tạo interface đọc nền
+## 3. Creating the Base Read Interface
 
 ```java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -50,19 +50,19 @@ public interface ReadByIdRepository<T, ID> extends Repository<T, ID> {
 }
 ```
 
-`Repository<T, ID>` là interface đánh dấu. Nó cho biết domain type cùng ID type mà không mang theo toàn bộ method của `CrudRepository`.
+`Repository<T, ID>` is a marker interface. It declares the domain type and ID type without pulling in all methods of `CrudRepository`.
 
-Hai method được sao chép theo hợp đồng CRUD quen thuộc. Với module hỗ trợ các thao tác cơ sở tương ứng, Spring Data có thể nối chúng tới implementation cơ sở của repository. Ứng dụng không cần tự viết một lớp tìm theo ID cho từng entity chỉ vì không kế thừa toàn bộ CRUD interface.
+The two methods are copied following the familiar CRUD contract. In modules supporting these core operations, Spring Data can wire them to the repository's base implementation. The application does not need to write a custom lookup-by-ID implementation per entity just because it does not extend the full CRUD interface.
 
-`findById` làm việc với định danh được mapping của entity. Không suy ra nó luôn là một derived query thông thường dựa trên field có tên Java `id`.
+`findById` works with the entity's mapped identifier. Do not assume it is always a regular derived query based on a Java field literally named `id`.
 
-### Vai trò của `@NoRepositoryBean`
+### Role of `@NoRepositoryBean`
 
-Interface nền chưa chốt domain type và ID type. Annotation cho biết Spring Data không nên tạo nó thành một repository cụ thể.
+The base interface has not fixed concrete domain and ID types. This annotation tells Spring Data not to create a concrete repository bean for it.
 
-Annotation này không tạo implementation riêng, không chọn store và không áp đặt quyền chỉ đọc tại database. Repository cụ thể vẫn cần được factory của module phát hiện và tạo bean.
+This annotation does not create a custom implementation, select a store, or enforce read-only permissions at the database level. Concrete repositories still need to be discovered and instantiated as beans by the module's factory.
 
-## 4. Mở rộng thêm khả năng lưu
+## 4. Extending with Save Capability
 
 ```java
 @NoRepositoryBean
@@ -73,11 +73,11 @@ public interface SaveByIdRepository<T, ID>
 }
 ```
 
-Chữ ký generic của `save` giữ hợp đồng nhận một subtype của domain type và trả lại kiểu tương ứng. Đây là cách sao chép có chủ đích một phần API cơ sở.
+The generic signature of `save` preserves the contract of accepting a subtype of the domain type and returning the corresponding type. This is an intentional selective copy of a core API method.
 
-Không tự thêm `delete`, `saveAll` hoặc `findAll` vào interface nền chỉ vì một repository tương lai có thể cần. Những khả năng dùng chung nên phản ánh nhu cầu đã xác định, tránh khiến mọi consumer nhận quyền thao tác rộng hơn.
+Do not preemptively add `delete`, `saveAll`, or `findAll` to the base interface just because some future repository might need them. Shared capabilities should reflect confirmed requirements, avoiding granting every consumer broader access than intended.
 
-Sơ đồ kế thừa:
+Inheritance diagram:
 
 ```text
 Repository<T, ID>
@@ -87,11 +87,11 @@ Repository<T, ID>
         -> CategoryRepository
 ```
 
-Hai interface nền được đánh dấu `@NoRepositoryBean`. Hai repository cụ thể sẽ chốt kiểu và được tạo bean khi cấu hình store phù hợp.
+The two base interfaces are annotated with `@NoRepositoryBean`. The two concrete repositories fix the types and are instantiated as beans when the store is properly configured.
 
-## 5. Mô hình khóa học minh họa bằng JPA
+## 5. Illustrating the Course Model with JPA
 
-### 5.1. Trạng thái nghiệp vụ
+### 5.1. Business Status
 
 ```java
 public enum CourseStatus {
@@ -100,7 +100,7 @@ public enum CourseStatus {
 }
 ```
 
-Trong phạm vi bài, khóa học mới ở trạng thái nháp. Khi không tiếp tục sử dụng, ứng dụng chuyển sang `ARCHIVED` thay vì công khai thao tác xóa trực tiếp.
+Within this exercise's scope, new courses start in draft status. When no longer active, the application transitions them to `ARCHIVED` instead of exposing direct deletion.
 
 ### 5.2. Entity
 
@@ -147,16 +147,16 @@ public class Course {
     }
 
     public Course(String code, String title) {
-        this.code = required(code, "Mã khóa học");
-        this.title = required(title, "Tên khóa học");
+        this.code = required(code, "Course code");
+        this.title = required(title, "Course title");
         this.status = CourseStatus.DRAFT;
     }
 
     public void rename(String title) {
         if (status == CourseStatus.ARCHIVED) {
-            throw new IllegalStateException("Khóa học đã được lưu trữ");
+            throw new IllegalStateException("Course is already archived");
         }
-        this.title = required(title, "Tên khóa học");
+        this.title = required(title, "Course title");
     }
 
     public void archive() {
@@ -165,7 +165,7 @@ public class Course {
 
     private static String required(String value, String label) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(label + " không được rỗng");
+            throw new IllegalArgumentException(label + " must not be blank");
         }
         return value.strip();
     }
@@ -192,17 +192,17 @@ public class Course {
 }
 ```
 
-Ví dụ dùng Jakarta Persistence và Java có các API chuỗi tương ứng. Chiến lược sinh ID phải được cơ sở dữ liệu/provider hỗ trợ trong môi trường thực hành.
+This example uses Jakarta Persistence and Java with its standard string APIs. The ID generation strategy must be supported by the database/provider in the practice environment.
 
-`@Version` trong ví dụ là annotation của JPA. Không thay nó bằng một annotation có cùng tên đơn giản từ module khác rồi mặc định semantics giữ nguyên.
+`@Version` in the example is the JPA annotation. Do not swap it with a similarly named annotation from another module and assume the exact same semantics apply.
 
-Unique constraint mô tả yêu cầu mã không trùng. Khi dùng migration quản lý schema, cần tạo ràng buộc tương ứng trong schema thực tế; không mặc định annotation luôn tự thay đổi database đang chạy.
+The unique constraint expresses the non-duplicate code requirement. When managing schema with migrations, create the corresponding constraint in the real schema; do not assume Java annotations always modify a live database automatically.
 
-Quy tắc mã ở đây giữ nguyên hoa thường sau khi bỏ khoảng trắng hai đầu. Nếu nghiệp vụ muốn không phân biệt hoa thường, cần định nghĩa chuẩn hóa và ràng buộc datastore phù hợp, thay vì chỉ thay một query thành `IgnoreCase`.
+The code rule here preserves casing after trimming leading and trailing whitespace. If the business requires case-insensitive uniqueness, define normalization and an appropriate datastore constraint rather than merely changing one query to `IgnoreCase`.
 
-## 6. Repository cụ thể và projection danh sách
+## 6. Concrete Repository and List Projection
 
-### 6.1. Projection cho màn hình danh sách
+### 6.1. Projection for List Screens
 
 ```java
 public interface CourseSummary {
@@ -213,7 +213,7 @@ public interface CourseSummary {
 }
 ```
 
-### 6.2. Repository khóa học
+### 6.2. Course Repository
 
 ```java
 public interface CourseRepository
@@ -230,19 +230,19 @@ public interface CourseRepository
 }
 ```
 
-Các import thông dụng được lược bỏ. Trong ví dụ JPA này, `findByCode`, `existsByCode` và `findByStatus` là các query method theo thuộc tính Java của `Course`.
+Common imports are omitted. In this JPA example, `findByCode`, `existsByCode`, and `findByStatus` are query methods matching Java properties of `Course`.
 
-Tên field Java là `code` dù cột lưu trữ được đặt tên `course_code`. Derived query không được viết theo tên cột SQL.
+The Java field name is `code` even though the storage column is named `course_code`. Derived queries must not be written using SQL column names.
 
-`Slice` phù hợp với yêu cầu danh sách chỉ cần biết còn phần tiếp hay không. Nếu sản phẩm cần tổng chính xác, có thể chọn `Page` cùng chi phí và cách kiểm chứng tương ứng. Không đổi kiểu chỉ để tránh một query đếm khi tổng vẫn thuộc hợp đồng.
+`Slice` fits a list requirement that only needs to know whether more items follow. If the product needs an exact total count, choose `Page` along with its corresponding cost and verification. Do not switch types just to avoid a count query when totals remain part of the contract.
 
-Không có `findAll()` không giới hạn trong interface. Consumer muốn liệt kê khóa học phải đi qua query đã được thiết kế cho nhu cầu danh sách.
+There is no unbounded `findAll()` on the interface. Consumers wanting to list courses must use queries designed for list requirements.
 
-Projection cũng cần được kiểm chứng trên query và module thực tế. Việc khai báo một interface projection không tự cam kết mọi store sẽ đọc đúng số field hoặc tạo cùng hình dạng query.
+Projections must also be verified against real queries and modules. Declaring a projection interface does not guarantee every store reads the exact subset of fields or produces the same query shape.
 
-## 7. Repository chỉ đọc cho danh mục
+## 7. Read-Only Repository for Categories
 
-Một model JPA đơn giản:
+A simple JPA model:
 
 ```java
 @Entity
@@ -287,15 +287,15 @@ public interface CategoryRepository
 }
 ```
 
-Repository danh mục không nhận `save` vì không kế thừa interface nền có ghi. Việc khởi tạo dữ liệu danh mục có thể thuộc migration, quy trình quản trị hoặc fixture test riêng.
+The category repository does not accept `save` because it does not extend the write-capable base interface. Seeding category data can belong to migrations, an administrative workflow, or separate test fixtures.
 
-Danh sách trong ví dụ giả định tập danh mục nhỏ và có giới hạn nghiệp vụ hợp lý. Nếu tập đó tăng lớn, cần đổi hợp đồng truy vấn để có giới hạn/phân trang thay vì coi mọi method trả `List` là phù hợp vô thời hạn.
+The list in this example assumes the category set is small and reasonably bounded by business rules. If that dataset grows large, update the query contract to enforce limits/pagination rather than treating any `List`-returning method as indefinitely safe.
 
-“Chỉ đọc” ở đây là bề mặt repository. Trong JPA, đối tượng được quản lý có thể tham gia cơ chế dirty checking nếu bị thay đổi trong một phạm vi ghi phù hợp. Không dùng việc thiếu method `save` làm ranh giới bảo mật duy nhất.
+"Read-only" here refers to the repository surface. In JPA, managed objects can still participate in dirty checking if mutated inside an appropriate write transaction. Do not treat the absence of a `save` method as the sole security boundary.
 
-## 8. Service công khai lệnh nghiệp vụ thay vì thao tác tùy ý
+## 8. Service Exposing Business Commands Instead of Arbitrary Operations
 
-### 8.1. DTO tại biên ứng dụng
+### 8.1. DTOs at the Application Boundary
 
 ```java
 public record CourseDetail(
@@ -325,9 +325,9 @@ public record CourseListItem(
 }
 ```
 
-Các DTO chỉ giữ giá trị cần trả, tránh buộc tầng bên ngoài phụ thuộc trực tiếp vào entity và tài nguyên persistence. Ví dụ không đưa version vào response được chụp trước flush; nếu API cần version để phát hiện chỉnh sửa từ client cũ, phải thiết kế riêng mốc lấy version và hợp đồng cập nhật.
+DTOs hold only the values to return, avoiding coupling outer layers directly to entities and persistence resources. For example, `version` is not included in a response captured before flush; if an API needs `version` to detect edits from stale clients, explicitly design when `version` is read and the update contract.
 
-### 8.2. Tạo, đổi tên và lưu trữ
+### 8.2. Create, Rename, and Archive
 
 ```java
 @Service
@@ -369,7 +369,7 @@ public class CourseService {
     public Slice<CourseListItem> list(
             CourseStatus status, int page, int size) {
         if (status == null || page < 0 || size < 1 || size > 100) {
-            throw new IllegalArgumentException("Bộ lọc hoặc phân trang sai");
+            throw new IllegalArgumentException("Invalid filter or pagination parameters");
         }
 
         Pageable pageable = PageRequest.of(
@@ -393,39 +393,39 @@ public class CourseService {
     private Course requiredCourse(Long id) {
         return courses.findById(id)
             .orElseThrow(() ->
-                new IllegalArgumentException("Không tìm thấy khóa học"));
+                new IllegalArgumentException("Course not found"));
     }
 }
 ```
 
-Ví dụ dùng transaction của Spring Framework, giả định service được gọi qua proxy và transaction manager JPA phù hợp. Các import được lược bỏ.
+This example uses Spring Framework transactions, assuming the service is invoked through a proxy and an appropriate JPA transaction manager. Imports are omitted.
 
-Với JPA, thay đổi entity đã được quản lý có thể được ghi qua dirty checking. Ví dụ vẫn gọi `save` để thể hiện hợp đồng ghi mà bài đang thực hành, đồng thời sử dụng đối tượng trả về thay vì mặc định mọi implementation đều trả chính tham chiếu đầu vào.
+With JPA, changes to a managed entity can be persisted via dirty checking. The example still calls `save` to demonstrate the write contract being practiced, and uses the returned object rather than assuming every implementation returns the exact input reference.
 
-Transaction ghi có thể chỉ bộc lộ một số lỗi ở flush hoặc commit. Caller cần xử lý kết quả của cả ranh giới giao dịch, không coi việc chạy qua dòng `save()` là bằng chứng commit thành công.
+A write transaction may surface certain errors only at flush or commit time. Callers must handle the outcome of the entire transaction boundary, not treat passing the `save()` line as proof of a successful commit.
 
-Service không có method xóa. Lệnh `archive` mô tả ý định nghiệp vụ và thay đổi trạng thái có kiểm soát. Authorization cần được áp dụng tại biên phù hợp trong ứng dụng thực tế.
+The service has no delete method. The `archive` command expresses business intent and performs a controlled state transition. Authorization should be enforced at the appropriate boundary in a real application.
 
-## 9. Ràng buộc và kiểm tra tồn tại có vai trò khác nhau
+## 9. Constraints and Existence Checks Have Different Roles
 
-`existsByCode` có thể dùng để phản hồi sớm theo trải nghiệm sản phẩm. Tuy nhiên, chuỗi kiểm tra rồi lưu vẫn có khoảng cạnh tranh:
+`existsByCode` can be used for early feedback in the user experience. However, a check-then-save sequence still has a race window:
 
 ```text
-A kiểm tra mã -> chưa có
-B kiểm tra mã -> chưa có
-A tạo khóa học
-B cũng tạo khóa học
+A checks code -> not found
+B checks code -> not found
+A creates course
+B also creates course
 ```
 
-Ràng buộc duy nhất tại datastore vẫn cần bảo vệ yêu cầu không trùng mã. Nếu ánh xạ lỗi thành thông báo nghiệp vụ, cần phân biệt đúng ràng buộc gây lỗi, không biến mọi lỗi ghi thành “mã đã tồn tại”.
+A unique constraint in the datastore is still required to enforce code uniqueness. When translating errors into business messages, accurately distinguish which constraint failed rather than turning every write error into "code already exists".
 
-Tương tự, `existsById` rồi `findById` không bảo đảm dữ liệu giữ nguyên giữa hai thao tác và có thể tạo thêm truy cập. Khi cần đối tượng để sửa, đọc một lần bằng `findById` rồi xử lý trường hợp không có thường rõ hơn.
+Similarly, `existsById` followed by `findById` does not guarantee data stays unchanged between calls and incurs an extra round-trip. When you need the object to modify it, reading once with `findById` and handling absence is usually cleaner.
 
-Version hỗ trợ phát hiện cập nhật cạnh tranh theo cơ chế JPA. Nó không tự giải quyết request lặp hoặc mọi bất biến trên nhiều bản ghi. Không thêm retry vô điều kiện cho mọi lỗi chỉ vì entity có version.
+`Version` helps detect concurrent updates under JPA's mechanism. It does not automatically resolve duplicate requests or cross-record invariants. Do not add unconditional retries for every error just because an entity has a version.
 
-## 10. Cấu hình repository và model cho store đã chọn
+## 10. Configuring Repositories and Models for the Chosen Store
 
-Một cấu hình minh họa trong Spring Boot dùng JPA:
+An illustrative Spring Boot configuration using JPA:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -440,35 +440,35 @@ class LearningRepositoryConfiguration {
 }
 ```
 
-Class cấu hình phải được nạp bằng scan hoặc import. `@EntityScan` là hỗ trợ của Spring Boot; package import cần phù hợp với phiên bản ứng dụng. Datasource, provider và các bean hạ tầng cũng phải được cấu hình.
+The configuration class must be loaded via scanning or import. `@EntityScan` is provided by Spring Boot; the package import must match the application version. Datasource, provider, and infrastructure beans must also be configured.
 
-Các repository cụ thể không được gắn trực tiếp `@NoRepositoryBean`. Hai interface nền có annotation đó để tránh tạo bean generic không hoàn chỉnh.
+Concrete repositories must not be annotated directly with `@NoRepositoryBean`. The two base interfaces carry that annotation to prevent instantiating incomplete generic beans.
 
-Không cần thêm `@Repository` vào từng interface chỉ để Spring Data có thể tạo implementation khi repository scanning đã được cấu hình đúng.
+You do not need to add `@Repository` to each interface just for Spring Data to create an implementation when repository scanning is configured properly.
 
-### Khi ứng dụng có nhiều store
+### When the Application Uses Multiple Stores
 
-Các interface nền chỉ kế thừa `Repository` chung, nên không tự chọn JPA, MongoDB hay một module khác. Nếu nhiều repository factory cùng xuất hiện, cần giới hạn package, mapping và cấu hình để mỗi repository thuộc đúng store.
+The base interfaces extend only the common `Repository`, so they do not automatically pick JPA, MongoDB, or another module. If multiple repository factories are present, restrict packages, mappings, and configurations so each repository belongs to the right store.
 
-Trong ví dụ JPA, annotation `@Entity` và phạm vi `@EnableJpaRepositories` là các tín hiệu có liên quan. Nếu chuyển sang document store, cần thiết kế mapping cùng factory tương ứng, không giữ nguyên annotation JPA rồi kỳ vọng chỉ đổi dependency là đủ.
+In the JPA example, `@Entity` and the `@EnableJpaRepositories` scope are the relevant signals. If migrating to a document store, design the corresponding mapping and factory rather than keeping JPA annotations and expecting swapping dependencies alone to suffice.
 
-Hợp đồng chọn lọc có thể dùng lại về mặt ý định, nhưng hỗ trợ derived query, projection, transaction, auditing và version phải được xác nhận theo module thực tế.
+Selective contracts can be reused in intent, but support for derived queries, projections, transactions, auditing, and versioning must be confirmed for the actual module.
 
-## 11. Kiểm chứng bề mặt API
+## 11. Verifying the API Surface
 
-Những lời gọi sau không thuộc hợp đồng vừa thiết kế:
+The following calls do not belong to the designed contract:
 
 ```java
-// Các dòng minh họa lỗi biên dịch; không đưa vào source test cần compile.
+// Lines illustrating compilation errors; do not include in test sources that need to compile.
 courseRepository.deleteAll();
 courseRepository.saveAll(courses);
 courseRepository.findAll();
 categoryRepository.save(category);
 ```
 
-Mục tiêu là lỗi được phát hiện khi consumer cố gọi qua interface đó, thay vì chỉ thất bại lúc chạy.
+The goal is for errors to be caught when a consumer tries to invoke them through that interface, rather than failing only at runtime.
 
-Có thể bổ sung một test hợp đồng API để giữ danh sách method cấm:
+You can add an API contract test to guard the forbidden method list:
 
 ```java
 @Test
@@ -487,21 +487,21 @@ void doesNotExposeUnboundedOrDestructiveMethods() {
 }
 ```
 
-Ví dụ dùng JUnit Jupiter và AssertJ, lược bỏ import. Test này bảo vệ yêu cầu cụ thể về bề mặt API. Nó không chứng minh quyền datastore, query hay transaction, nên cần các test hành vi bổ sung.
+This example uses JUnit Jupiter and AssertJ, with imports omitted. This test protects a specific requirement on the API surface. It does not prove datastore permissions, queries, or transactions, so additional behavioral tests are needed.
 
-Nếu sau này có nhu cầu batch có kiểm soát, không nên sửa test cho qua rồi thêm mọi method vào base interface. Hãy xác định repository hoặc capability nào thực sự cần mở rộng và giới hạn của nó.
+If controlled batching is needed later, do not weaken the test and dump every method into the base interface. Identify which repository or capability genuinely needs expansion and define its bounds.
 
-## 12. Integration test các method được sao chép và query bổ sung
+## 12. Integration Testing Copied Methods and Additional Queries
 
-### 12.1. Lưu rồi đọc lại bằng interface chọn lọc
+### 12.1. Saving and Re-Reading Through the Selective Interface
 
-Trong một test JPA có repository thật, `EntityManager` và transaction test phù hợp:
+In a JPA test with a real repository, `EntityManager`, and appropriate test transaction:
 
 ```java
 @Test
 void savesAndReadsCourseThroughSelectiveContract() {
     Course saved = courses.save(
-        new Course("JAVA-101", "Java nền tảng")
+        new Course("JAVA-101", "Java Fundamentals")
     );
     Long id = saved.getId();
 
@@ -515,13 +515,13 @@ void savesAndReadsCourseThroughSelectiveContract() {
 }
 ```
 
-Ví dụ dùng assertion của AssertJ, giả định test harness đã cấu hình bean và schema. Flush/clear giúp không chỉ quan sát đối tượng vẫn còn trong persistence context. Kỹ thuật này thuộc JPA, không áp nguyên xi cho mọi store.
+This example uses AssertJ assertions and assumes the test harness has configured beans and schema. Flushing/clearing prevents merely observing an object still cached in the persistence context. This technique belongs to JPA and does not apply verbatim to every store.
 
-Test cần xác nhận thêm `existsById` với ID có và không có dữ liệu. Với `findById`, kiểm tra trường hợp rỗng theo hợp đồng thay vì tự chuyển nó thành một entity mặc định.
+Tests should also verify `existsById` for both present and absent IDs. For `findById`, assert empty results per the contract rather than converting absence into a default entity.
 
-### 12.2. Fixture danh mục không cần thêm `save` vào repository
+### 12.2. Category Fixtures Without Adding `save` to the Repository
 
-Dữ liệu test có thể được chuẩn bị bằng hạ tầng fixture riêng:
+Test data can be prepared using separate fixture infrastructure:
 
 ```java
 @Test
@@ -537,82 +537,82 @@ void readsOnlyEnabledCategories() {
 }
 ```
 
-Việc test dùng `EntityManager` để chuẩn bị dữ liệu không buộc ứng dụng mở method `save` cho `CategoryRepository`. Cần phân biệt quyền của test fixture với hợp đồng repository dành cho consumer.
+Using `EntityManager` in tests to seed data does not force the application to expose `save` on `CategoryRepository`. Distinguish test fixture privileges from the repository contract intended for consumers.
 
-### 12.3. Phân trang và projection cần dữ liệu đối chứng
+### 12.3. Pagination and Projections Require Control Data
 
-Chuẩn bị nhiều khóa học hơn kích thước một slice, có cả trạng thái nháp và lưu trữ. Thêm ít nhất hai khóa học trùng tiêu đề nhưng khác ID để kiểm tra tiêu chí phá hòa.
+Seed more courses than one slice size, including both draft and archived statuses. Add at least two courses with identical titles but different IDs to verify the tie-breaker criterion.
 
-Kiểm tra chính xác:
+Verify carefully:
 
-- Chỉ có trạng thái được yêu cầu.
-- Các field projection đúng giá trị.
-- Thứ tự theo `title`, rồi `id`.
-- Slice có đúng giới hạn và `hasNext` đúng khi còn dữ liệu.
-- Duyệt phần tiếp không bỏ sót hoặc lặp do thiếu thứ tự ổn định trong tập dữ liệu kiểm thử.
+- Only the requested status is returned.
+- Projection fields hold exact values.
+- Ordering follows `title`, then `id`.
+- The slice respects the exact limit and `hasNext` is accurate when more data remains.
+- Navigating to the next slice neither skips nor duplicates items due to unstable ordering in the test dataset.
 
-Thứ tự ổn định không tự tạo snapshot khi dữ liệu được ghi đồng thời. Nếu bài toán cần bảo đảm mạnh hơn khi duyệt nhiều trang, phải xác định thêm semantics đọc và chiến lược phân trang phù hợp.
+Stable ordering does not automatically create a snapshot when data is written concurrently. If a problem requires stronger guarantees across multi-page traversal, specify additional read semantics and an appropriate pagination strategy.
 
-## 13. Test service và các tình huống lỗi
+## 13. Testing the Service and Error Scenarios
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| Tạo khóa học hợp lệ | Có ID và đọc lại được qua repository |
-| Tạo mã trùng | Store bảo vệ uniqueness; lỗi được xử lý đúng tại ranh giới phù hợp |
-| Đổi tên khóa học nháp | Lưu tên mới theo quy tắc |
-| Đổi tên khóa học đã lưu trữ | Từ chối theo nghiệp vụ |
-| Tìm ID không tồn tại | Repository trả rỗng; service áp dụng chính sách lỗi đã chọn |
-| Page âm hoặc size ngoài giới hạn | Service từ chối trước truy vấn |
-| Hai cập nhật cạnh tranh | Version được kiểm chứng theo provider và transaction thực tế |
-| Interface nền trong scan | Không tạo bean generic độc lập |
+| Create valid course | Receives an ID and can be re-read via repository |
+| Create duplicate code | Store enforces uniqueness; error handled at appropriate boundary |
+| Rename draft course | Saves new title per rules |
+| Rename archived course | Rejected per business rules |
+| Lookup non-existent ID | Repository returns empty; service applies chosen error policy |
+| Negative page or out-of-range size | Service rejects before querying |
+| Two concurrent updates | Version checked via actual provider and transaction |
+| Base interfaces in scan | Do not produce standalone generic beans |
 
-Unit test service với mock có thể xác nhận logic điều phối, nhưng không chứng minh `save` sao chép được nối đúng base implementation. Integration test mới kiểm tra factory, mapping và query của module.
+Service unit tests with mocks can verify orchestration logic, but do not prove the copied `save` is wired to the right base implementation. Integration tests are what verify the module's factory, mappings, and queries.
 
-Khi kiểm tra lỗi uniqueness hoặc version trong JPA, đưa flush/commit vào phạm vi quan sát. Không cố định một loại exception của mọi đường thao tác nếu chúng đi qua cơ chế dịch lỗi khác nhau.
+When testing uniqueness or version errors in JPA, include flush/commit in the observation scope. Do not hardcode a single exception type across all operation paths if they go through different exception translation mechanisms.
 
-Nếu thêm auditing trong phần mở rộng, cần bật auditing và nguồn actor/time phù hợp. Không mặc định chỉ thêm annotation vào entity là metadata sẽ xuất hiện ở mọi đường ghi.
+If adding auditing as an extension, enable auditing and configure an appropriate actor/time provider. Do not assume adding annotations to the entity alone guarantees metadata appears on every write path.
 
-## 14. Tổ chức giao diện theo capability khi dự án phát triển
+## 14. Organizing Interfaces by Capability as the Project Grows
 
-Thiết kế ban đầu có hai capability rõ: đọc theo ID và lưu. Khi nhu cầu tăng, có thể thêm interface riêng cho một nhóm hợp đồng có ý nghĩa, thay vì tạo một base repository chứa mọi thao tác từng được yêu cầu.
+The initial design has two clear capabilities: read-by-ID and save. As needs grow, you can introduce dedicated interfaces for meaningful contract groups rather than creating one base repository containing every operation ever requested.
 
-Ví dụ một capability liệt kê có bộ lọc hoặc một fragment cho nghiệp vụ truy vấn phức tạp cần được đặt tên theo trách nhiệm cụ thể. Không dùng một method tùy chỉnh cùng tên CRUD rồi mặc định framework sẽ nối nó tới implementation cơ sở.
+For instance, a filtered listing capability or a fragment for complex query logic should be named after its specific responsibility. Do not declare a custom method with the same name as a CRUD method and assume the framework wires it to the base implementation.
 
-Nếu cần custom fragment, kiểm tra interface được kế thừa, implementation được phát hiện và thứ tự ưu tiên khi có chữ ký trùng. Nếu chỉ cần method CRUD tiêu chuẩn đã được module hỗ trợ, sao chép đúng chữ ký vào interface chọn lọc thường đơn giản hơn tự viết implementation.
+If a custom fragment is needed, verify the inherited interface, discovered implementation, and resolution precedence when signatures overlap. If you only need standard CRUD methods already supported by the module, copying the exact signature into a selective interface is usually simpler than writing a custom implementation.
 
-Không để interface ghi rộng trở thành dependency của một thành phần chỉ cần đọc. Consumer có thể được thiết kế quanh một application port hẹp hơn khi cần giới hạn trách nhiệm ở tầng nghiệp vụ. Repository abstraction và application port có vai trò khác nhau, dù đều là interface Java.
+Do not let a broad write interface become a dependency of a component that only needs reads. Consumers can be designed around a narrower application port when responsibilities need to be restricted at the business layer. Repository abstractions and application ports serve different roles, even though both are Java interfaces.
 
-## 15. Điều kiện hoàn thành bài thực hành
+## 15. Practice Completion Criteria
 
-Bài thực hành đạt mục tiêu khi có thể chứng minh:
+The practice achieves its objectives when you can demonstrate:
 
-1. Hai interface nền chỉ công khai đúng các method đã chọn và được đánh dấu `@NoRepositoryBean`.
-2. `CourseRepository` có đọc/lưu cùng các query bổ sung, không kế thừa API xóa hoặc đọc toàn bộ ngoài ý định.
-3. `CategoryRepository` không công khai method ghi.
-4. Repository proxy thật thực hiện được các thao tác cơ sở đã sao chép.
-5. Projection và slice trả đúng dữ liệu, thứ tự và giới hạn.
-6. Service thể hiện hành vi tạo, đổi tên và lưu trữ bằng các lệnh rõ ràng.
-7. Uniqueness, version và lỗi tại transaction được kiểm chứng theo store.
-8. Cấu hình scan không tạo interface nền thành bean và không gắn repository vào nhầm store.
+1. Both base interfaces expose only the chosen methods and are annotated with `@NoRepositoryBean`.
+2. `CourseRepository` provides read/save plus additional queries without inheriting unintended delete or read-all APIs.
+3. `CategoryRepository` exposes no write methods.
+4. Real repository proxies execute the copied base operations.
+5. Projections and slices return accurate data, ordering, and bounds.
+6. The service demonstrates create, rename, and archive behaviors via explicit commands.
+7. Uniqueness, versioning, and transaction errors are verified against the store.
+8. Scanning configuration does not instantiate base interfaces as beans and does not bind repositories to the wrong store.
 
-Các điều kiện này là tiêu chí thực hành cho người triển khai. Chúng tách bằng chứng về API khỏi bằng chứng về dữ liệu và cấu hình, giúp đánh giá kết quả cụ thể thay vì chỉ nhìn số interface đã tạo.
+These criteria serve as practical guidelines for the implementer. They separate API-surface evidence from data and configuration evidence, helping evaluate concrete results rather than counting how many interfaces were created.
 
-## 16. Bài tập mở rộng
+## 16. Extension Exercise
 
-Một nhóm mới cần tra cứu khóa học theo ví dụ và một tác vụ quản trị cần lưu theo lô. Không phải mọi service đều được dùng hai khả năng đó.
+A new team needs to search courses by example, and an administrative task needs batch saving. Not every service should be granted those two capabilities.
 
-Hãy đề xuất:
+Propose:
 
-- Khả năng nào thuộc repository cụ thể, khả năng nào nên thành capability riêng.
-- Có cần công khai `QueryByExampleExecutor` hay một API nghiệp vụ hẹp hơn không.
-- Store mục tiêu hỗ trợ matcher, projection và kiểu kết quả nào.
-- Batch operation cần giữ những quy tắc validation, version, callback và auditing nào.
-- Consumer nào được nhận interface mới và test nào bảo vệ bề mặt API.
+- Which capabilities belong on a concrete repository and which should become separate capability interfaces.
+- Whether `QueryByExampleExecutor` should be exposed or a narrower business API is better.
+- Which matchers, projections, and result types the target store supports.
+- Which validation, versioning, callback, and auditing rules batch operations must preserve.
+- Which consumers may receive the new interface and which tests guard the API surface.
 
-Không thêm cả query by example và `saveAll` vào interface nền chung chỉ vì có một consumer cần. Quyết định mở rộng phải đi từ hợp đồng sử dụng và khả năng của store.
+Do not add both Query by Example and `saveAll` to the shared base interface just because one consumer needs them. Extension decisions must follow usage contracts and store capabilities.
 
-## 17. Điểm cần nhớ
+## 17. Key Takeaways
 
-CRUD chọn lọc bắt đầu từ `Repository` đánh dấu, rồi sao chép đúng những chữ ký cơ sở ứng dụng cần. Interface nền dùng `@NoRepositoryBean`; repository cụ thể chốt domain/ID và bổ sung query phù hợp.
+Selective CRUD starts from the marker `Repository`, copying only the exact base signatures the application requires. Base interfaces use `@NoRepositoryBean`; concrete repositories fix domain/ID types and add appropriate queries.
 
-Bề mặt API hẹp giúp biểu đạt trách nhiệm, còn tính đúng của mapping, transaction, version, projection và ràng buộc vẫn cần được kiểm chứng theo module cùng datastore. Một repository không công khai method xóa là một quyết định thiết kế API; các bảo đảm về quyền và dữ liệu vẫn cần cơ chế tương ứng ở những tầng liên quan.
+A narrow API surface clarifies responsibilities, while correctness of mappings, transactions, versioning, projections, and constraints still requires verification against the module and datastore. A repository omitting delete methods is an API design decision; permission and data guarantees still require appropriate mechanisms at the relevant layers.

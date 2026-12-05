@@ -1,44 +1,44 @@
-# Nhận diện HTTPS để ghi HSTS và cookie đúng
+# Detecting HTTPS to write HSTS and cookies accurately
 
-> **Chương:** Proxy và nguồn gốc  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — triển khai phòng vệ HTTP và trình duyệt trong Spring Security, gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session trên cả Servlet lẫn Reactive.  
-> **Chủ đề:** Khi TLS kết thúc ở reverse proxy hoặc load balancer, **trình duyệt truy cập HTTPS nhưng backend có thể nhận HTTP**. Ứng dụng phải nhận diện đúng HTTPS công khai để phát HSTS, tạo URL/redirect và ghi session cookie phù hợp, song không được tin `X-Forwarded-Proto` từ nguồn không được ủy quyền.
+> **Chapter:** Proxy and origins  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — implementing HTTP and browser defenses in Spring Security, including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and sessions on both Servlet and Reactive.  
+> **Topic:** When TLS terminates at a reverse proxy or load balancer, **the browser accesses HTTPS while the backend may receive HTTP**. The application must accurately detect public HTTPS to emit HSTS, build URLs/redirects, and write appropriate session cookies, while never trusting `X-Forwarded-Proto` from unauthorized sources.
 
-## 1. Mục tiêu học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **HTTPS của kết nối client → edge**, **HTTP/TLS của hop edge → Spring** và thuộc tính secure của request mà framework nhìn thấy.
-2. Giải thích vì sao Spring Security có thể **không phát `Strict-Transport-Security`** khi backend thấy HTTP dù browser đang dùng HTTPS.
-3. Cấu hình forwarded scheme bằng trusted proxy và lựa chọn cách xử lý của Servlet `ForwardedHeaderFilter`, container-native hoặc Reactive `ForwardedHeaderTransformer`.
-4. Viết cấu hình HSTS rõ ràng, hiểu `max-age`, `includeSubDomains`, `preload`, rủi ro rollout và vì sao HSTS **chỉ hữu hiệu khi browser nhận qua HTTPS hợp lệ**.
-5. Phân biệt việc tự nhận diện `isSecure()` với việc chủ động đặt `Secure`, `HttpOnly`, `SameSite`, `Domain` và `Path` trên **session cookie**.
-6. Cấu hình session cookie trong Spring Boot cho **Servlet** và **WebFlux/Reactive**, cân nhắc Spring Session và cookie CSRF.
-7. Chẩn đoán redirect HTTP↔HTTPS, OAuth2 callback sai, browser không gửi cookie và CSRF 403 khi TLS termination/prefix rewrite thay đổi.
-8. Xây dựng bộ kiểm thử gồm **Servlet/Reactive tests**, kiểm tra `Set-Cookie`/HSTS ở public endpoint và **negative test chống giả mạo forwarded header** qua edge.
-9. Đánh giá ranh giới HSTS/CORS/CSRF/session mà không dùng một biện pháp thay thế sai mục đích cho biện pháp khác.
+1. Distinguish **HTTPS of the client → edge connection**, **HTTP/TLS of the edge → Spring hop**, and the request's secure state observed by the framework.
+2. Explain why Spring Security may **omit `Strict-Transport-Security`** when the backend sees HTTP even though the browser uses HTTPS.
+3. Configure forwarded schemes via a trusted proxy and choose handling for Servlet `ForwardedHeaderFilter`, container-native, or Reactive `ForwardedHeaderTransformer`.
+4. Write explicit HSTS configurations, understanding `max-age`, `includeSubDomains`, `preload`, rollout risks, and why HSTS **only works when browsers receive it over valid HTTPS**.
+5. Distinguish automatic `isSecure()` detection from explicitly setting `Secure`, `HttpOnly`, `SameSite`, `Domain`, and `Path` on **session cookies**.
+6. Configure session cookies in Spring Boot for **Servlet** and **WebFlux/Reactive**, considering Spring Session and CSRF cookies.
+7. Diagnose HTTP↔HTTPS redirects, wrong OAuth2 callbacks, browsers withholding cookies, and CSRF 403s when TLS termination/prefix rewrites change.
+8. Build test suites covering **Servlet/Reactive tests**, checking `Set-Cookie`/HSTS on public endpoints, and **negative tests against forwarded-header spoofing** through the edge.
+9. Evaluate boundaries across HSTS/CORS/CSRF/sessions without substituting one mechanism inappropriately for another.
 
-**Thông điệp chính:** HSTS và session-cookie policy là **hai kết quả phản hồi khác nhau**. Forwarded scheme giúp ứng dụng biết public HTTPS; nhưng **cờ `Secure` vẫn phải được kiểm chứng trong `Set-Cookie`**, và HSTS phải được kiểm chứng trong **response HTTPS mà trình duyệt thật sự nhận**.
+**Key takeaway:** HSTS and session-cookie policies are **two distinct response outcomes**. Forwarded schemes help the app know about public HTTPS; however, the **`Secure` flag must still be verified in `Set-Cookie`**, and HSTS must be verified in the **HTTPS response the browser actually receives**.
 
-## 2. Một request, hai góc nhìn về HTTPS
+## 2. One request, two perspectives on HTTPS
 
-Giả sử người dùng mở:
+Suppose a user opens:
 
 ```text
 https://account.example.test/app/settings
 ```
 
-Hệ thống triển khai:
+System deployment:
 
 ```mermaid
 flowchart LR
-    U["Browser\nHTTPS :443\naccount.example.test"] -->|"TLS hợp lệ"| E["Edge/LB\nkết thúc TLS"]
-    E -->|"HTTP riêng :8080"| W["Spring Boot\nServlet hoặc WebFlux"]
+    U["Browser\nHTTPS :443\naccount.example.test"] -->|"Valid TLS"| E["Edge/LB\nTLS termination"]
+    E -->|"Private HTTP :8080"| W["Spring Boot\nServlet or WebFlux"]
     W -->|"Set-Cookie / HSTS / redirect"| E
     E -->|"HTTPS response"| U
 ```
 
-Tại browser, kết nối tới edge là HTTPS. Nhưng backend có thể quan sát:
+At the browser, the connection to the edge is HTTPS. Yet the backend may observe:
 
 ```text
 scheme       = http
@@ -48,23 +48,23 @@ isSecure     = false   (Servlet)
 URI.scheme   = http    (WebFlux)
 ```
 
-Điều này hợp lệ ở kiến trúc TLS termination; **không tự suy** rằng phải triển khai TLS lần hai trên mọi hop. Tuy nhiên, metadata sai tại Java có thể ảnh hưởng:
+This is valid in TLS-termination architectures; **do not assume** TLS must be deployed twice across every hop. However, inaccurate metadata in Java can impact:
 
-- `Location` redirect về `http://app.internal:8080/login`.
-- Spring Security không ghi HSTS ở vị trí mong muốn vì nó không nhận diện request là HTTPS.
-- Một số cơ chế tạo session cookie tự động không gắn `Secure` vì tin request là HTTP.
-- OAuth2/OIDC redirect URI thiếu `https` hoặc sai host/port.
-- `Set-Cookie: ...; Path=/` không phù hợp public prefix `/app`.
-- Browser gửi POST thiếu session cookie/CSRF token sau redirect → 302/401/403 khó giải thích.
+- `Location` redirecting to `http://app.internal:8080/login`.
+- Spring Security omitting HSTS where expected because it does not recognize the request as HTTPS.
+- Some session cookie creators omitting `Secure` because they believe the request is HTTP.
+- OAuth2/OIDC redirect URIs missing `https` or using the wrong host/port.
+- `Set-Cookie: ...; Path=/` mismatched against public prefix `/app`.
+- Browsers sending POSTs without session cookies/CSRF tokens after redirects → confusing 302/401/403 responses.
 
-**Phải tách hai câu hỏi:**
+**Two questions must be separated:**
 
-1. Browser có **thực sự** đang kết nối HTTPS hợp lệ tới domain public không? → Edge/TLS/hostname/certificate chịu trách nhiệm.
-2. Spring có **quan sát đúng public scheme** để tạo header, cookie và URL không? → Trusted forwarded metadata hoặc cấu hình canonical URL/response policy.
+1. Is the browser **truly** connecting over valid HTTPS to the public domain? → Edge/TLS/hostname/certificate own this.
+2. Does Spring **observe the right public scheme** to construct headers, cookies, and URLs? → Trusted forwarded metadata or canonical URL/response policy configuration.
 
-### 2.1. Backend không tự biết giao thức của hop ngoài
+### 2.1. The backend does not automatically know the outer hop's protocol
 
-Ví dụ trusted edge có thể gửi:
+For example, a trusted edge may send:
 
 ```http
 GET /settings HTTP/1.1
@@ -75,133 +75,133 @@ X-Forwarded-Port: 443
 X-Forwarded-Prefix: /app
 ```
 
-Sau khi Spring được cấu hình xử lý forwarding **qua hạ tầng đáng tin**, request có thể phản ánh public scheme và host cho việc tạo URL. Nhưng nếu client Internet tự gửi `X-Forwarded-Proto: https` rồi đi thẳng tới backend, **không có bảo đảm TLS public nào**.
+Once Spring is configured to process forwarding **through trusted infrastructure**, the request can reflect the public scheme and host for URL construction. Yet if an Internet client sends `X-Forwarded-Proto: https` straight to the backend, **there is no public TLS guarantee**.
 
-### 2.2. “TLS ở edge” và “Secure cookie” không đồng nghĩa
+### 2.2. "TLS at the edge" and "Secure cookie" are not synonymous
 
-Một session cookie có `Secure` là **chính sách browser gửi cookie**; nó không cho biết backend có trực tiếp dùng TLS. Hệ thống có thể dùng:
+A `Secure` session cookie is a **browser cookie-sending policy**; it does not indicate whether the backend itself speaks TLS. A system can issue:
 
 ```http
 Set-Cookie: JSESSIONID=<opaque-session-id>; Path=/app; Secure; HttpOnly; SameSite=Lax
 ```
 
-ngay khi upstream edge → Spring là HTTP nội bộ, miễn là browser nhận response qua HTTPS public.
+even when edge → Spring uses internal HTTP, provided the browser receives the response over public HTTPS.
 
-Ngược lại, một cookie **không có `Secure`** có thể bị browser gửi qua HTTP trong những hoàn cảnh mà HTTP vẫn truy cập được; HSTS đã được ghi nhớ có thể giảm rủi ro nhưng **không thay yêu cầu đánh dấu `Secure` cho cookie xác thực**.
+Conversely, a cookie **lacking `Secure`** can be sent by browsers over HTTP whenever HTTP remains reachable; cached HSTS reduces risk yet **does not replace marking auth cookies `Secure`**.
 
-## 3. Ba trạng thái HTTPS cần theo dõi độc lập
+## 3. Three HTTPS states to monitor independently
 
-| Trạng thái | Nơi kiểm chứng | Điều nó trả lời |
+| State | Where verified | What it answers |
 |---|---|---|
-| **TLS public đã xác thực** | Edge, TLS listener, chứng chỉ, vhost/SNI | Browser có kết nối an toàn tới public hostname? |
-| **HTTPS được phản ánh ở Spring request** | `isSecure()`/scheme Servlet, URI scheme WebFlux | Framework đang tin request là public HTTPS? |
-| **HTTPS policy trên response** | HSTS, `Set-Cookie: Secure`, redirect Location | Browser sẽ lưu rule HSTS và gửi cookie đúng không? |
+| **Verified public TLS** | Edge, TLS listener, certificate, vhost/SNI | Is the browser securely connected to the public hostname? |
+| **HTTPS reflected in Spring request** | Servlet `isSecure()`/scheme, WebFlux URI scheme | Does the framework believe the request is public HTTPS? |
+| **HTTPS policy on response** | HSTS, `Set-Cookie: Secure`, Location redirects | Will the browser store HSTS rules and send cookies properly? |
 
-Một request có thể đạt trạng thái 1 nhưng không đạt 2 vì thiếu forwarding strategy. Một request có thể biểu hiện trạng thái 2 do **header giả**, dù trạng thái 1 không được xác minh. Trạng thái 3 lại phụ thuộc từng header writer/cookie serializer/session repository, nên không tự bảo đảm chỉ vì 2 đúng.
+A request can satisfy state 1 without state 2 due to a missing forwarding strategy. A request can exhibit state 2 due to **spoofed headers** while state 1 was never verified. State 3 depends on individual header writers/cookie serializers/session repositories, so it is not guaranteed merely because state 2 looks right.
 
-### 3.1. Bảng sự cố điển hình
+### 3.1. Classic failure table
 
-| Browser → edge | Edge → backend | Spring thấy | HSTS từ Spring | Session cookie tự động |
+| Browser → edge | Edge → backend | Spring sees | HSTS from Spring | Automatic session cookie |
 |---|---|---|---|---|
-| HTTPS hợp lệ | HTTP | HTTP nếu không forwarding | Có thể không được ghi | Có nguy cơ thiếu `Secure` nếu phụ thuộc request |
-| HTTPS hợp lệ | HTTP | HTTPS do trusted forwarding | Có thể được ghi theo chain/policy | Có thể tự đánh dấu `Secure` nếu serializer dựa secure-state |
-| HTTPS hợp lệ | HTTP | HTTP nhưng edge sở hữu HSTS | Edge có thể ghi HSTS | Vẫn cần cấu hình cookie riêng |
-| HTTP public (không chấp nhận ở login) | HTTP | HTTPS vì header giả | Kết luận secure-state **không đáng tin** | Cookie/redirect có thể bị thao túng |
-| HTTPS hợp lệ | HTTPS tới backend | HTTPS trực tiếp hoặc qua forwarding phù hợp | Có thể được ghi | Kiểm tra cookie vẫn bắt buộc |
+| Valid HTTPS | HTTP | HTTP without forwarding | Likely omitted | Risk of missing `Secure` if request-dependent |
+| Valid HTTPS | HTTP | HTTPS via trusted forwarding | Can be emitted per chain/policy | Can auto-mark `Secure` if serializer checks secure-state |
+| Valid HTTPS | HTTP | HTTP while edge owns HSTS | Edge emits HSTS | Still requires explicit cookie config |
+| Public HTTP (disallowed on login) | HTTP | HTTPS due to forged header | Secure-state conclusion **untrusted** | Cookies/redirects can be manipulated |
+| Valid HTTPS | HTTPS to backend | Direct HTTPS or via matching forwarding | Can be emitted | Cookie verification still mandatory |
 
-**Không dùng HSTS hay cờ Secure làm phép đo duy nhất để chứng minh TLS public đã được triển khai đúng.** Cần cả kiểm tra certificate/hostname, network route và response thực.
+**Never use HSTS or the Secure flag as sole proof that public TLS is properly deployed.** Verify certificates/hostnames, network routes, and real responses together.
 
-## 4. HSTS là gì và được browser áp dụng như thế nào?
+## 4. What is HSTS and how do browsers enforce it?
 
-HTTP Strict Transport Security (HSTS), theo RFC 6797, cho phép server khai báo rằng browser nên dùng HTTPS khi truy cập hostname đó trong một khoảng thời gian.
+HTTP Strict Transport Security (HSTS), per RFC 6797, lets a server declare that browsers should use HTTPS when accessing that hostname for a specified duration.
 
-Ví dụ:
+Example:
 
 ```http
 Strict-Transport-Security: max-age=86400
 ```
 
-Browser nhận được header **trên kết nối HTTPS hợp lệ** sẽ lưu chính sách cho hostname tương ứng. Sau đó, nếu người dùng nhập URL HTTP cho hostname đã ghi nhớ, browser có thể nâng cấp request sang HTTPS **trước khi phát HTTP request ra mạng**.
+Browsers receiving the header **over a valid HTTPS connection** cache the policy for that hostname. Afterward, if a user enters an HTTP URL for that cached hostname, the browser upgrades the request to HTTPS **before sending any HTTP request over the network**.
 
-### 4.1. HSTS bảo vệ điều gì?
+### 4.1. What does HSTS protect against?
 
-HSTS giảm khả năng kẻ tấn công can thiệp vào lần truy cập **HTTP sau khi chính sách đã được ghi nhớ**. Nó bổ sung cho redirect HTTP→HTTPS, vì redirect 301/302 chỉ diễn ra **sau một request HTTP ban đầu** nếu browser chưa có HSTS policy.
+HSTS reduces an attacker's ability to tamper with **subsequent HTTP visits after the policy is cached**. It complements HTTP→HTTPS redirects, because 301/302 redirects occur only **after an initial HTTP request** if the browser lacks an HSTS policy.
 
-HSTS **không**:
+HSTS does **not**:
 
-- Mã hóa kết nối edge → backend nếu hop đó dùng HTTP.
-- Chứng minh `X-Forwarded-Proto` đáng tin.
-- Thay chứng chỉ TLS hợp lệ và quản trị certificate.
-- Xác thực principal, session hoặc JWT.
-- Ngăn CSRF; browser vẫn có thể gửi cookie tự động trong những tình huống phù hợp.
-- Tự thiết lập `Secure`, `HttpOnly` hay `SameSite` cho cookie.
-- Thay CSP, CORS, HTTP firewall hoặc authorization.
-- Bảo vệ đầy đủ lần HTTP đầu tiên nếu browser chưa biết chính sách và domain chưa được preload.
+- Encrypt the edge → backend connection if that hop uses HTTP.
+- Prove `X-Forwarded-Proto` is trustworthy.
+- Replace valid TLS certificates and certificate management.
+- Authenticate principals, sessions, or JWTs.
+- Prevent CSRF; browsers still attach cookies automatically under matching conditions.
+- Automatically set `Secure`, `HttpOnly`, or `SameSite` on cookies.
+- Replace CSP, CORS, HTTP firewalls, or authorization.
+- Fully protect the very first HTTP visit if the browser has no cached policy and the domain is not preloaded.
 
-### 4.2. Các directive quan trọng
+### 4.2. Key directives
 
-| Directive | Ví dụ | Ý nghĩa |
+| Directive | Example | Meaning |
 |---|---|---|
-| `max-age` | `max-age=86400` | Thời gian (giây) browser ghi nhớ policy |
-| `includeSubDomains` | Có hoặc không | Mở rộng policy từ hostname hiện tại tới các subdomain |
-| `preload` | Có hoặc không | Dấu hiệu dùng trong quá trình xin preload; **chỉ ghi directive không làm domain tự được đưa vào danh sách preload** |
+| `max-age` | `max-age=86400` | Duration (seconds) the browser caches the policy |
+| `includeSubDomains` | Present or omitted | Extends policy from current hostname to all subdomains |
+| `preload` | Present or omitted | Signal used during preload submission; **writing the directive alone does not add the domain to preload lists** |
 
-Ví dụ production đã được phê duyệt đầy đủ:
+Fully approved production example:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-**Rủi ro của `includeSubDomains`:** Nếu `example.test` phát HSTS kèm directive này, browser có thể buộc HTTPS đối với `legacy.example.test`. Nếu một subdomain còn phụ thuộc HTTP, chính sách có thể làm hỏng luồng đó. Phải kiểm kê toàn bộ subdomains trước khi bật.
+**Risk of `includeSubDomains`:** If `example.test` emits HSTS with this directive, browsers force HTTPS for `legacy.example.test` as well. If any subdomain still depends on HTTP, the policy breaks it. Inventory all subdomains before enabling.
 
-### 4.3. `preload` là quyết định quản trị domain, không phải mặc định an toàn cho mọi app
+### 4.3. `preload` is a domain governance decision, not a universal safe default
 
-Preload liên quan chương trình danh sách host có HSTS policy cài sẵn trong browser; điều kiện và quy trình thay đổi có thể kéo dài.
+Preloading enrolls hosts in browser-embedded HSTS lists; requirements and removal processes can be lengthy.
 
-- Chỉ dùng khi tổ chức kiểm soát hostname/domain và mọi subdomain liên quan đã sẵn sàng HTTPS theo yêu cầu chương trình.
-- Kiểm tra tiêu chí hiện hành tại [hstspreload.org](https://hstspreload.org/).
-- Không bật `preload=true` chỉ vì ví dụ tài liệu cấu hình có nó.
-- Gỡ preload có thể cần quá trình riêng, không chỉ gửi `max-age=0` rồi coi hoàn tất.
+- Use only when the organization controls the hostname/domain and all related subdomains satisfy program HTTPS criteria.
+- Check current criteria at [hstspreload.org](https://hstspreload.org/).
+- Never enable `preload=true` merely because a documentation snippet shows it.
+- Removing preload status requires a separate process, not just sending `max-age=0`.
 
-Bài này dùng `preload(false)` trong ví dụ để minh họa **rollout có chủ đích**, không tuyên bố mặc định của mọi phiên bản Spring Security giống nhau.
+This lesson uses `preload(false)` in examples to model **intentional rollout**, without claiming all Spring Security versions share the same defaults.
 
-### 4.4. HSTS chỉ được browser chấp nhận qua HTTPS hợp lệ
+### 4.4. HSTS is accepted by browsers only over valid HTTPS
 
-Một response HTTP không an toàn có thể chứa text:
+An insecure HTTP response may contain the text:
 
 ```http
 HTTP/1.1 200 OK
 Strict-Transport-Security: max-age=31536000
 ```
 
-Browser tuân thủ HSTS **không thiết lập chính sách từ header nhận qua HTTP không bảo mật**. Đó là lý do Spring Security chủ động chỉ ghi HSTS trên request được nhận diện là HTTPS theo cơ chế của nó.
+HSTS-compliant browsers **ignore HSTS headers received over insecure HTTP**. That is why Spring Security intentionally writes HSTS only on requests recognized as HTTPS by its mechanism.
 
-Với response HTTPS có chứng chỉ không đáng tin, không nên giả định browser sẽ ghi nhớ HSTS. Hãy xác nhận bằng trình duyệt thực, hostname hợp lệ và TLS chain được tin.
+For HTTPS responses with untrusted certificates, do not assume browsers cache HSTS. Verify with a real browser, valid hostname, and trusted TLS chain.
 
-### 4.5. HSTS có phạm vi host, không phải path
+### 4.5. HSTS is host-scoped, not path-scoped
 
-HSTS gắn với **hostname**, không với riêng `/login`, `/admin` hay `/app`; nó cũng không tạo cơ chế riêng theo port TCP. Cần cẩn thận nếu hostname có ứng dụng cũ hoặc dịch vụ trên cổng không mặc định.
+HSTS binds to a **hostname**, not to `/login`, `/admin`, or `/app` individually; nor does it create separate rules per TCP port. Be cautious if the hostname hosts legacy apps or services on non-default ports.
 
-**Không dùng HSTS để ép người dùng đi đúng path hoặc để thay việc cấu hình HTTPS ở reverse proxy.**
+**Never use HSTS to force users onto specific paths or replace HTTPS setup at the reverse proxy.**
 
-### 4.6. Rollout max-age tăng dần
+### 4.6. Gradual max-age rollout
 
-Một phương án triển khai:
+A phased rollout approach:
 
-1. Thử HTTPS redirect và HSTS ở staging trên host test.
-2. Production bắt đầu bằng `max-age=300` hoặc `86400` với hostname đã xác minh.
-3. Giám sát redirect/SSO, certificate renewal, subdomains và lỗi mixed content.
-4. Tăng thời gian lên `max-age=604800` rồi `31536000` khi phù hợp chính sách.
-5. Cân nhắc `includeSubDomains` và `preload` **sau khi** đánh giá toàn bộ domain.
-6. Có kế hoạch khắc phục lỗi certificate/HTTPS trong suốt thời gian policy được browser ghi nhớ.
+1. Test HTTPS redirects and HSTS in staging on a test host.
+2. Start production with `max-age=300` or `86400` on verified hostnames.
+3. Monitor redirects/SSO, certificate renewals, subdomains, and mixed-content errors.
+4. Increase duration to `max-age=604800` and then `31536000` per policy.
+5. Consider `includeSubDomains` and `preload` **after** auditing the entire domain.
+6. Maintain a recovery plan for certificate/HTTPS outages throughout the cached policy window.
 
-Các giá trị này là **lộ trình minh họa**, không phải yêu cầu phải thực hiện đúng các khoảng thời gian trên.
+These durations are an **illustrative roadmap**, not mandatory exact intervals.
 
-## 5. Spring Security Servlet: khi nào ghi HSTS?
+## 5. Spring Security Servlet: when is HSTS written?
 
-Trong Servlet, Spring Security có HSTS header writer; hành vi thông dụng là chỉ thêm HSTS khi request được coi là secure. Nếu TLS kết thúc ở proxy, `HttpServletRequest.isSecure()` phải phản ánh đúng request public HTTPS **bằng metadata đáng tin** trước khi header writer kiểm tra.
+In Servlet, Spring Security includes an HSTS header writer; standard behavior adds HSTS only when the request is considered secure. When TLS terminates at a proxy, `HttpServletRequest.isSecure()` must reflect public HTTPS **via trusted metadata** before the header writer checks.
 
-### 5.1. Cấu hình một `SecurityFilterChain` có HSTS rõ ràng
+### 5.1. Configuring a `SecurityFilterChain` with explicit HSTS
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -222,54 +222,54 @@ SecurityFilterChain browserSecurity(HttpSecurity http) throws Exception {
                 .preload(false)
                 .maxAgeInSeconds(86400)));
 
-    // Không disable CSRF trên browser/session chain.
+    // Do not disable CSRF on the browser/session chain.
     return http.build();
 }
 ```
 
-Ví dụ có `max-age` ngắn để mô tả policy được quyết định; production cần thời hạn đã qua review. Bật `includeSubDomains(false)` tránh áp toàn bộ subdomains trong bài tập.
+The example uses a short `max-age` to illustrate an intentional policy; production requires a reviewed duration. Setting `includeSubDomains(false)` avoids applying across all subdomains in exercises.
 
-**Phải hiểu giới hạn:** Header writer không biến một HTTP request thành HTTPS; nó chỉ xử lý response của request theo security chain. Nếu request public HTTPS vẫn bị Spring nhận diện HTTP, HSTS có thể không được ghi ở backend.
+**Understand the limit:** The header writer does not turn an HTTP request into HTTPS; it writes headers on the chain's response. If a public HTTPS request is still seen as HTTP by Spring, HSTS may be omitted at the backend.
 
-### 5.2. Không nên ghi HSTS thủ công vô điều kiện trong controller
+### 5.2. Never write HSTS unconditionally inside controllers
 
-Một phản ví dụ:
+An anti-pattern:
 
 ```java
-// KHÔNG nên coi đây là cách chữa trust boundary:
+// DO NOT treat this as a fix for a broken trust boundary:
 response.setHeader(
     "Strict-Transport-Security",
     "max-age=31536000; includeSubDomains");
 ```
 
-Nếu mọi controller tự thêm header, chúng có thể gây khác biệt policy/đúp header và khó kiểm tra khi lỗi HTTPS detection. Đặc biệt, **header trên HTTP response không được browser nhận làm HSTS policy**.
+If controllers add headers ad hoc, policies diverge, headers duplicate, and HTTPS detection bugs hide. Crucially, **the header on an HTTP response is ignored by browsers for HSTS**.
 
-Chọn **một tầng sở hữu HSTS** (edge hoặc Spring Security), dùng một policy thống nhất và test response mà browser thật sự nhận.
+Designate **one layer owning HSTS** (edge or Spring Security), enforce one unified policy, and test the actual browser-received response.
 
-### 5.3. Nhiều security chains: HSTS có chạy ở chain đã chọn không?
+### 5.3. Multiple security chains: does HSTS run in the selected chain?
 
 ```text
 GET /app/api/web/orders
-   -> proxy rewrite /api/web/orders
-   -> Spring Security chọn SecurityFilterChain đầu tiên khớp
-   -> headers writer thuộc chain đã chọn
+   -> proxy rewrites to /api/web/orders
+   -> Spring Security picks the first matching SecurityFilterChain
+   -> headers writer belongs to the selected chain
 ```
 
-HSTS có thể không xuất hiện nếu:
+HSTS may be absent if:
 
-- Request bypass Spring Security vì bị `web.ignoring()` hoặc đường bypass tương đương.
-- Chain được chọn đã vô hiệu hóa `headers`/HSTS.
-- Filter chạy theo flow bất thường trước khi header writer được áp dụng.
-- Scheme của request không được nhận diện là secure.
-- Header chỉ được phát tại edge chứ không phải ở backend.
+- The request bypasses Spring Security via `web.ignoring()` or an equivalent bypass.
+- The selected chain disabled `headers`/HSTS.
+- A filter exits abnormally before the header writer runs.
+- The request's scheme is not recognized as secure.
+- The header is emitted only at the edge rather than the backend.
 
-Một 403/404/302 không tự nói lên HSTS có chạy hay không; **đọc header thực và xác định tầng phát**.
+A 403/404/302 alone does not tell whether HSTS ran; **inspect actual headers and confirm the emitting layer**.
 
-## 6. Spring Security Reactive: HSTS với `ServerHttpSecurity`
+## 6. Spring Security Reactive: HSTS with `ServerHttpSecurity`
 
-Trong WebFlux, Spring Security có header writer cho HSTS; request được quan sát qua `ServerHttpRequest`/`ServerWebExchange`. Khi TLS kết thúc tại edge, URI scheme phải được khôi phục theo trusted forwarding nếu backend chịu trách nhiệm phát HSTS.
+In WebFlux, Spring Security provides an HSTS header writer; requests are observed via `ServerHttpRequest`/`ServerWebExchange`. When TLS terminates at the edge, the URI scheme must be restored via trusted forwarding if the backend emits HSTS.
 
-### 6.1. Ví dụ `SecurityWebFilterChain`
+### 6.1. `SecurityWebFilterChain` example
 
 ```java
 import java.time.Duration;
@@ -290,48 +290,48 @@ SecurityWebFilterChain browserSecurity(ServerHttpSecurity http) {
                 .includeSubdomains(false)
                 .preload(false)
                 .maxAge(Duration.ofDays(1))))
-        // CSRF giữ mặc định trên browser/session chain.
+        // Keep CSRF enabled by default on browser/session chain.
         .build();
 }
 ```
 
-Tên API khác Servlet: Reactive dùng `headers.hsts(...)` và `Duration` cho `maxAge`; Servlet dùng `httpStrictTransportSecurity(...)`, `maxAgeInSeconds(...)`. Không sao chép một cách máy móc giữa hai stack.
+API names differ from Servlet: Reactive uses `headers.hsts(...)` and `Duration` for `maxAge`; Servlet uses `httpStrictTransportSecurity(...)` and `maxAgeInSeconds(...)`. Do not copy APIs mechanically between stacks.
 
-### 6.2. `ForwardedHeaderTransformer` không phải security filter
+### 6.2. `ForwardedHeaderTransformer` is not a security filter
 
-Spring WebFlux có `ForwardedHeaderTransformer` để cập nhật cách `ServerHttpRequest` được diễn giải từ metadata proxy. Nó chạy ở hạ tầng xử lý request của WebFlux, **không** phải `SecurityWebFilterChain`:
+Spring WebFlux provides `ForwardedHeaderTransformer` to update how `ServerHttpRequest` is interpreted from proxy metadata. It runs in WebFlux's request-processing infrastructure, **not** inside `SecurityWebFilterChain`:
 
 ```java
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.server.adapter.ForwardedHeaderTransformer;
 
-// Chỉ khai báo khi Boot/framework chưa đăng ký transformer phù hợp.
+// Declare only when Boot/framework has not already registered a matching transformer.
 @Bean
 ForwardedHeaderTransformer forwardedHeaderTransformer() {
     return new ForwardedHeaderTransformer();
 }
 ```
 
-Nếu Boot đã tự cấu hình forwarding strategy `framework`, không đăng ký thêm transformer thứ hai. Và transformer **không chứng minh proxy đáng tin**, nên mọi giá trị từ Internet phải được strip/overwrite ở edge trước.
+If Boot already auto-configured the `framework` forwarding strategy, do not register a duplicate transformer. And the transformer **does not prove the proxy is trusted**, so Internet-supplied values must still be stripped/overwritten at the edge first.
 
-## 7. Cấu hình forwarded scheme theo phiên bản Spring Boot
+## 7. Configuring forwarded scheme by Spring Boot version
 
-Tên property phụ thuộc version; vì vậy kiểm tra version runtime **trước** khi triển khai.
+Property names depend on version; therefore check runtime versions **before** deployment.
 
 ### 7.1. Spring Boot 2.2–4.1
 
 ```yaml
-# Boot 2.2–4.1, Servlet hoặc WebFlux theo web stack đã chọn.
+# Boot 2.2–4.1, Servlet or WebFlux per chosen web stack.
 server:
   forward-headers-strategy: framework
 ```
 
-`framework` dùng xử lý của Spring Framework (Servlet `ForwardedHeaderFilter`; WebFlux `ForwardedHeaderTransformer`). Có thể chọn `native` khi web server hỗ trợ contract của proxy và trust config phù hợp.
+`framework` uses Spring Framework handling (Servlet `ForwardedHeaderFilter`; WebFlux `ForwardedHeaderTransformer`). You may choose `native` when the web server supports the proxy's contract and trust config fits.
 
 ### 7.2. Spring Boot 4.2
 
 ```yaml
-# Spring Boot 4.2: namespace mới.
+# Spring Boot 4.2: new namespace.
 server:
   request:
     header:
@@ -339,9 +339,9 @@ server:
         strategy: framework
 ```
 
-Nếu dùng native/server-level strategy ở 4.2, giá trị là `web-server` thay cho `native`. Đừng để đồng thời `server.forward-headers-strategy` cũ và `server.request.header.forwarded.strategy` mới: release notes Boot 4.2 nêu trường hợp này gây **lỗi khởi động**.
+When using the native/server-level strategy in 4.2, the value is `web-server` instead of `native`. Never keep both old `server.forward-headers-strategy` and new `server.request.header.forwarded.strategy`: Boot 4.2 release notes state this causes **startup failure**.
 
-Nếu proxy strip prefix `/app` và bạn cần framework xử lý nó, Boot 4.2 mặc định bỏ qua `X-Forwarded-Prefix`; phải bật có chủ đích:
+If the proxy strips prefix `/app` and you need the framework to process it, Boot 4.2 ignores `X-Forwarded-Prefix` by default; enable it intentionally:
 
 ```yaml
 server:
@@ -352,25 +352,25 @@ server:
         use-prefix: true
 ```
 
-**Trong bài này, HTTPS detection chỉ cần proto, nhưng cookie `Path`, OAuth redirect và URL public có thể phụ thuộc prefix.** Đừng bỏ qua prefix khi thiết kế test end-to-end.
+**In this lesson, HTTPS detection only needs proto, yet cookie `Path`, OAuth redirects, and public URLs may depend on prefix.** Do not overlook prefixes when designing end-to-end tests.
 
-### 7.3. Khi nào chọn `native`/`web-server`?
+### 7.3. When to choose `native`/`web-server`?
 
-Dùng web-server/native nếu server (Tomcat, Jetty, Reactor Netty...) hỗ trợ đầy đủ metadata và trusted proxy model bạn cần. Ví dụ Tomcat có `RemoteIpValve` với cấu hình proxy, còn WebFlux trên Reactor Netty có cách xử lý khác.
+Use `web-server`/`native` if the server (Tomcat, Jetty, Reactor Netty...) fully supports the metadata and trusted-proxy model you need. For instance, Tomcat has `RemoteIpValve` with proxy config, while WebFlux on Reactor Netty behaves differently.
 
-Đừng giả định mọi server đều hiểu `X-Forwarded-Prefix` hoặc RFC `Forwarded` giống nhau. Nếu cần capabilities server không có, chọn `framework` theo version và test.
+Never assume every server treats `X-Forwarded-Prefix` or RFC `Forwarded` identically. When you need capabilities the server lacks, pick `framework` per version and test.
 
-### 7.4. `none` không giải quyết tất cả
+### 7.4. `none` does not solve everything
 
-`none` tắt việc Boot chủ động áp forwarded strategy nhưng không bảo đảm custom filters/server config khác sẽ không tin header. Khi public URL cố định, ứng dụng có thể dùng canonical base URL cho link, trong khi HSTS được quản lý tại TLS edge và session cookie đặt `Secure` tường minh.
+`none` turns off Boot's active forwarded strategy, yet does not guarantee other custom filters/server configs stop reading headers. When the public URL is fixed, the app can use a canonical base URL for links, while HSTS is managed at the TLS edge and session cookies set `Secure` explicitly.
 
-Tuy nhiên, **không** nên xem đó là giải pháp cho ứng dụng còn cần request-aware redirect/callback hoặc host-based routing, trừ khi đã test toàn bộ flow.
+However, do **not** treat that as a solution if the app still needs request-aware redirects/callbacks or host-based routing, unless the entire flow is tested.
 
-## 8. Ranh giới tin cậy cho `X-Forwarded-Proto`
+## 8. Trust boundary for `X-Forwarded-Proto`
 
-### 8.1. Đừng để client tuyên bố “tôi đã dùng HTTPS”
+### 8.1. Never let clients declare "I used HTTPS"
 
-Client Internet có thể cố gửi:
+An Internet client can try sending:
 
 ```http
 GET /login HTTP/1.1
@@ -380,74 +380,74 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: account.example.test
 ```
 
-Nếu backend reachable trực tiếp hoặc proxy chuyển header nguyên trạng, `isSecure()`/URI scheme có thể trở thành HTTPS **do header giả**. HSTS header writer hoặc serializer dựa secure-state từ đó có thể xử lý response sai với kết nối public thực tế.
+If the backend is directly reachable or the proxy passes headers verbatim, `isSecure()`/URI scheme can become HTTPS **from a forged header**. The HSTS header writer or secure-state-dependent serializers may then handle responses inconsistently with the true public connection.
 
-**Nguyên tắc:** HTTPS public phải được **TLS edge xác nhận** bằng listener/connection, rồi edge **ghi đè** forwarding scheme; Java chỉ tin metadata sau trusted hop.
+**Principle:** Public HTTPS must be **verified by the TLS edge** via its listener/connection, then the edge **overwrites** the forwarding scheme; Java trusts metadata only after a trusted hop.
 
-### 8.2. Sơ đồ phòng vệ
+### 8.2. Defense diagram
 
 ```mermaid
 flowchart TD
-    C["Client Internet không đáng tin"] --> E["Edge xác minh TLS / Host / SNI"]
-    E --> A["Strip Forwarded và X-Forwarded-* từ client"]
-    A --> B["Tạo proto=https, host, port canonical"]
-    B --> N["Backend chỉ cho trusted proxy kết nối"]
+    C["Untrusted Internet client"] --> E["Edge verifies TLS / Host / SNI"]
+    E --> A["Strip Forwarded and X-Forwarded-* from client"]
+    A --> B["Emit canonical proto=https, host, port"]
+    B --> N["Backend accepts connections only from trusted proxies"]
     N --> F["Spring forwarded strategy"]
     F --> S["Spring Security HTTPS/HSTS + session cookie policy"]
-    C -. "Direct backend phải bị chặn" .-> N
+    C -. "Direct backend access must be blocked" .-> N
 ```
 
-Kiểm tra cả:
+Verify all of the following:
 
-1. Edge phục vụ HTTPS hợp lệ cho public hostname.
-2. Edge từ chối/redirect HTTP ở public boundary theo chính sách; không gửi credential ở kênh không bảo mật.
-3. Edge strip hoặc overwrite **cả** RFC `Forwarded` và họ `X-Forwarded-*`.
-4. Backend không cho Internet truy cập trực tiếp; chỉ proxy/service identity được phép.
-5. Nếu có CDN/LB/ingress nhiều hop, từng hop phân định nguồn authoritative của proto/host/port.
-6. Spring không sử dụng raw header từ một consumer khác (custom filter) trước trust boundary.
-7. Không có sự mâu thuẫn kiểu `Forwarded: proto=http` nhưng `X-Forwarded-Proto=https` được các lớp diễn giải khác nhau.
+1. Edge serves valid HTTPS for the public hostname.
+2. Edge rejects/redirects HTTP at the public boundary per policy; never transmit credentials over insecure channels.
+3. Edge strips or overwrites **both** RFC `Forwarded` and the `X-Forwarded-*` family.
+4. Backend blocks direct Internet access; only trusted proxies/service identities are permitted.
+5. With multi-hop CDN/LB/ingress, each hop clarifies the authoritative source of proto/host/port.
+6. Spring never reads raw headers in another consumer (custom filter) ahead of the trust boundary.
+7. No conflicts like `Forwarded: proto=http` alongside `X-Forwarded-Proto=https` interpreted differently across layers.
 
-### 8.3. IP client khác HTTPS detection
+### 8.3. Client IP differs from HTTPS detection
 
-`X-Forwarded-For` là vấn đề **client IP**, không phải bằng chứng TLS. Không đọc `X-Forwarded-For: 127.0.0.1` rồi coi request là trusted hoặc bỏ qua CSRF.
+`X-Forwarded-For` is a **client IP** concern, not TLS proof. Never read `X-Forwarded-For: 127.0.0.1` to treat a request as trusted or skip CSRF.
 
-Nếu cần IP allowlist/rate limit, phải xác định IP bằng trusted-hop policy từ peer đã xác minh. IP không thay authentication, user identity hoặc quyền.
+Where IP allowlists/rate limits are needed, resolve IPs via a trusted-hop policy from verified peers. IP never replaces authentication, user identity, or authorization.
 
-## 9. Edge sở hữu HSTS hay Spring Security sở hữu HSTS?
+## 9. Should the edge own HSTS or should Spring Security own HSTS?
 
-Hai phương án đều có thể đúng. Quan trọng là **một chính sách rõ và test response public**.
+Both options can be valid. What matters is **one clear policy and testing the public response**.
 
-| Tiêu chí | HSTS ở TLS edge | HSTS ở Spring Security |
+| Criterion | HSTS at TLS edge | HSTS in Spring Security |
 |---|---|---|
-| Nhận diện HTTPS | Edge biết TLS public trực tiếp | Phụ thuộc request scheme đã được khôi phục đáng tin |
-| Bao phủ response edge tạo ra | Có thể gồm redirect/error từ edge theo cấu hình | Chỉ response qua Spring Security chain |
-| Điều phối nhiều microservices | Tập trung trên virtual host | Có thể khác theo từng application/chain |
-| Rủi ro | Sai vhost/inheritance, áp `includeSubDomains` quá rộng | Thiếu trusted forwarding, chain không chạy, HSTS vắng |
-| Kiểm thử | Browser-facing headers ở mọi route quan trọng | Filter chain + browser-facing headers |
-| Thích hợp | Edge tổ chức sở hữu TLS/domain policy | App sở hữu riêng public host/policy và có trusted HTTPS awareness |
+| HTTPS detection | Edge knows public TLS directly | Relies on reliably restored request scheme |
+| Covers edge-generated responses | Can include edge redirects/errors per config | Only responses traversing Spring Security chains |
+| Multi-microservice coordination | Centralized at the virtual host | May vary across apps/chains |
+| Risks | Wrong vhost/inheritance, overly broad `includeSubDomains` | Missing trusted forwarding, chain skipped, HSTS absent |
+| Testing | Browser-facing headers on all key routes | Filter chain + browser-facing headers |
+| Best fit | Organization edge owns TLS/domain policy | App owns its public host/policy with trusted HTTPS awareness |
 
-### 9.1. Ví dụ Nginx sở hữu HSTS
+### 9.1. Example: Nginx owning HSTS
 
-Đây là đoạn **minh họa** cho vhost HTTPS đã được cấu hình TLS hợp lệ:
+This is an **illustrative** snippet for an HTTPS vhost already configured with valid TLS:
 
 ```nginx
 server {
     listen 443 ssl;
     server_name account.example.test;
 
-    # Chứng chỉ và TLS policy được cấu hình ngoài đoạn mẫu.
+    # Certificates and TLS policy configured outside this snippet.
 
-    # Stage policy ngắn để kiểm tra trước rollout dài hạn.
+    # Short staging policy to verify before long-term rollout.
     add_header Strict-Transport-Security "max-age=86400" always;
 
     location /app/ {
         proxy_pass http://account.internal:8080/;
         proxy_set_header Host account.example.test;
 
-        # Bỏ RFC Forwarded do client tự gửi.
+        # Drop client-sent RFC Forwarded.
         proxy_set_header Forwarded "";
 
-        # Ghi đè X-* theo public connection/vhost đáng tin.
+        # Overwrite X-* from trusted public connection/vhost.
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Host account.example.test;
         proxy_set_header X-Forwarded-Port 443;
@@ -457,78 +457,78 @@ server {
 }
 ```
 
-**Cần bổ sung trong production:** Default vhost từ chối host lạ, certificate management, security groups/NetworkPolicy, HTTP→HTTPS redirect, logging và xử lý nhiều hop.
+**Must add for production:** Default vhost rejecting unknown hosts, certificate management, security groups/NetworkPolicies, HTTP→HTTPS redirects, logging, and multi-hop handling.
 
-Những điểm cần review:
+Items to review:
 
-- `always` có tác dụng với một số response lỗi/redirect theo Nginx; kiểm tra cấu hình thực và header inheritance khi các `location` khác dùng `add_header`.
-- Không phát HSTS mâu thuẫn tại edge **và** backend. Nếu backend còn phát HSTS, xác định owner và loại/chuẩn hóa bản sao khi cần, không phụ thuộc browser chọn một trong hai.
-- Nginx chỉ nhận trực tiếp Internet trong ví dụ; nếu đứng sau CDN, `$remote_addr` có thể là IP CDN, cần trusted real-IP setup.
-- Không chỉ định `includeSubDomains`/`preload` ở ví dụ khi chưa rà soát domain.
+- `always` applies to certain error/redirect responses in Nginx; verify actual config and header inheritance when inner `location` blocks also use `add_header`.
+- Never emit conflicting HSTS at both edge **and** backend. If the backend also emits HSTS, pick one owner and remove/normalize duplicates rather than relying on the browser picking one.
+- Nginx faces the Internet directly only in this example; behind a CDN, `$remote_addr` becomes the CDN IP, requiring trusted real-IP config.
+- Do not add `includeSubDomains`/`preload` in examples without auditing domains first.
 
-### 9.2. Nếu Spring sở hữu HSTS
+### 9.2. If Spring owns HSTS
 
-- Edge phải xuất metadata proto/host/port đã được xác minh.
-- Spring Boot config phải phù hợp version/stack.
-- HSTS header writer phải hoạt động trong chain được chọn.
-- Response HTTPS bên ngoài phải chứa header **một lần theo policy**.
-- Proxy không được xóa header không chủ đích hoặc ghi đè khác.
-- Test cả login redirect, public pages, lỗi 403/404 và các routes không chạy cùng security chain.
+- Edge must emit verified proto/host/port metadata.
+- Spring Boot config must match version/stack.
+- The HSTS header writer must execute in the selected chain.
+- External HTTPS responses must contain the header **once per policy**.
+- Proxies must not strip or override the header unintentionally.
+- Test login redirects, public pages, 403/404 errors, and routes served outside the main security chain.
 
-### 9.3. HSTS trên HTTP redirect?
+### 9.3. HSTS on HTTP redirects?
 
-Đối với public HTTP listener, ưu tiên redirect tới HTTPS an toàn và không coi header HSTS trên chính HTTP response là đủ. Một browser không ghi nhớ HSTS từ HTTP response không đáng tin.
+On public HTTP listeners, prioritize redirecting safely to HTTPS and never rely on an HSTS header on the HTTP response itself. Browsers ignore HSTS received over untrusted HTTP responses.
 
-Nếu redirect HTTP→HTTPS có `Location: https://account.example.test/app`, sau khi browser theo redirect và nhận HTTPS response, header HSTS ở HTTPS response mới có ý nghĩa.
+When the HTTP→HTTPS redirect returns `Location: https://account.example.test/app`, only the HSTS header on the subsequent HTTPS response takes effect after the browser follows the redirect.
 
-## 10. `Secure` cookie: quyết định phản hồi riêng với HSTS
+## 10. `Secure` cookies: a response decision separate from HSTS
 
-### 10.1. Các thuộc tính cookie phục vụ vai trò khác nhau
+### 10.1. Cookie attributes serve distinct roles
 
-| Thuộc tính | Tác dụng | Không bảo đảm |
+| Attribute | Effect | Does not guarantee |
 |---|---|---|
-| `Secure` | Browser chỉ gửi cookie qua HTTPS (theo browser rules) | Không chống CSRF/XSS; không chứng minh backend dùng TLS |
-| `HttpOnly` | JS không thể đọc cookie trực tiếp qua `document.cookie` | Không ngăn browser tự gửi cookie; không chống CSRF |
-| `SameSite=Lax` | Hạn chế nhiều request cross-site; còn một số bối cảnh điều hướng an toàn | Không thay CSRF token |
-| `SameSite=Strict` | Hạn chế cross-site mạnh hơn | Có thể ảnh hưởng login/email/deep-link workflows |
-| `SameSite=None` | Cho phép gửi cookie trong ngữ cảnh cross-site thích hợp | Cần `Secure`; third-party cookie policies vẫn áp dụng |
-| `Domain` | Có thể mở phạm vi cookie sang subdomains | Không phải ranh giới authorization |
-| `Path` | Giới hạn URL path mà browser gửi cookie | Không phải cơ chế phân quyền/isolated security boundary |
-| `Max-Age`/`Expires` | Thời gian tồn tại cookie | Không thay server-side session expiry |
-| `Partitioned` | Hỗ trợ ngữ cảnh cookie phân vùng ở browser tương thích | Không tự hợp thức hóa CORS, CSRF hay tracking policy |
+| `Secure` | Browser sends cookie only over HTTPS (per browser rules) | Does not block CSRF/XSS; does not prove backend uses TLS |
+| `HttpOnly` | JS cannot read cookie directly via `document.cookie` | Does not stop browser auto-sending cookies; does not stop CSRF |
+| `SameSite=Lax` | Restricts many cross-site requests; permits select safe navigations | Does not replace CSRF tokens |
+| `SameSite=Strict` | Stronger cross-site restriction | May break login/email/deep-link workflows |
+| `SameSite=None` | Allows sending cookies in eligible cross-site contexts | Requires `Secure`; third-party cookie policies still apply |
+| `Domain` | Can widen cookie scope to subdomains | Not an authorization boundary |
+| `Path` | Limits URL paths where browsers send the cookie | Not an authorization/isolation security boundary |
+| `Max-Age`/`Expires` | Cookie lifetime | Does not replace server-side session expiry |
+| `Partitioned` | Supports partitioned cookie jars in compatible browsers | Does not validate CORS, CSRF, or tracking policies |
 
-Cookie không scope theo **port** như origin. Nhưng redirect từ HTTPS 8443 sang 443 có thể làm thay đổi origin/cách gọi API và khiến CORS, OAuth callback hoặc session flow bị lỗi.
+Cookies are not scoped by **port** like origins. Yet redirecting from HTTPS 8443 to 443 changes origin/API calls and can break CORS, OAuth callbacks, or session flows.
 
-### 10.2. Cookie session thông thường
+### 10.2. Typical session cookie
 
-Ví dụ `Set-Cookie` bên ngoài:
+Example external `Set-Cookie`:
 
 ```http
 Set-Cookie: JSESSIONID=<opaque-value>; Path=/app; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đây là **cookie xác thực/session**, nên `HttpOnly` thông thường là lựa chọn đúng. `Path=/app` chỉ phù hợp khi browser truy cập session app dưới public `/app`; nếu backend hoặc các URL login/callback công khai nằm ngoài prefix đó, cookie có thể không được gửi nơi cần.
+This is an **auth/session cookie**, so `HttpOnly` is usually right. `Path=/app` fits only when browsers access the session app under public `/app`; if the backend or public login/callback URLs sit outside that prefix, cookies may be withheld where needed.
 
-Một WebFlux session cookie có thể mang tên `SESSION` thay vì `JSESSIONID`. Tên thực tế phụ thuộc web stack/session integration/configuration; **test cookie app tạo ra**, không hardcode một tên cho mọi Spring service.
+A WebFlux session cookie may be named `SESSION` instead of `JSESSIONID`. Actual names depend on web stack/session integration/config; **verify the cookie emitted by your app**, rather than hardcoding one name across all Spring services.
 
-### 10.3. Cookie CSRF và session cookie không giống nhau
+### 10.3. CSRF cookies and session cookies are not the same
 
-Một số SPA dùng **cookie chứa CSRF token** để JavaScript đọc rồi gửi token lên header như `X-CSRF-TOKEN`. Cookie này có thể cần `HttpOnly=false` **có chủ đích**; nó **không phải cookie chứa session secret**.
+Some SPAs use a **CSRF token cookie** readable by JavaScript to send back in a header like `X-CSRF-TOKEN`. That cookie may require `HttpOnly=false` **by design**; it is **not a session-secret cookie**.
 
-Không áp quy tắc “mọi cookie đều phải HttpOnly” một cách máy móc:
+Do not apply a blanket "all cookies must be HttpOnly" rule mechanically:
 
-- Session/auth cookie → `HttpOnly=true` thông thường, `Secure=true` trên HTTPS public.
-- Cookie CSRF cho SPA → tùy repository và frontend contract, có thể cho JS đọc; vẫn cân nhắc `Secure`, `SameSite`/Path đúng.
-- Cookie analytics/đặc thù → chính sách riêng; không tự khẳng định cookie nào cũng dùng chung domain/path.
+- Session/auth cookies → `HttpOnly=true` normally, `Secure=true` on public HTTPS.
+- SPA CSRF cookies → per repository and frontend contract, JS-readable if needed; still enforce `Secure` and proper `SameSite`/Path.
+- Analytics/custom cookies → separate policy; never assume every cookie shares the same domain/path.
 
-CSRF cookie có thể lộ cho JS khi ứng dụng có XSS; vì vậy CSP, input sanitization và XSS defenses vẫn quan trọng. `SameSite` là phòng vệ bổ sung, không thay token cho unsafe browser-cookie requests.
+A CSRF cookie can be exposed to JS if the app suffers XSS; thus CSP, input sanitization, and XSS defenses remain vital. `SameSite` is supplemental and does not replace tokens for unsafe browser-cookie requests.
 
-## 11. Spring Boot Servlet: cấu hình session cookie rõ ràng
+## 11. Spring Boot Servlet: explicit session cookie config
 
-Với ứng dụng MVC/Servlet mà public traffic chỉ có HTTPS, có thể cấu hình rõ:
+For an MVC/Servlet app whose public traffic is HTTPS-only, configure explicitly:
 
 ```yaml
-# Ví dụ Boot Servlet sử dụng session cookie, public URL HTTPS.
+# Boot Servlet example using session cookies with HTTPS public URL.
 server:
   servlet:
     session:
@@ -539,29 +539,29 @@ server:
         path: /app
 ```
 
-Các property phổ biến trong Spring Boot được tài liệu hóa gồm:
+Documented Spring Boot properties commonly include:
 
 - `server.servlet.session.cookie.secure`
 - `server.servlet.session.cookie.http-only`
 - `server.servlet.session.cookie.same-site`
 - `server.servlet.session.cookie.path`
-- `server.servlet.session.cookie.domain` (chỉ đặt nếu thật sự cần)
+- `server.servlet.session.cookie.domain` (set only when genuinely needed)
 
-**Chú ý:** Đây là policy cho **session cookie** do tích hợp session/container tương ứng quản lý. Nó không tự động đặt mọi cookie do handler hoặc thư viện tùy chỉnh phát.
+**Note:** This sets policy for **session cookies** managed by the session integration/container. It does not automatically configure every cookie issued by custom handlers or libraries.
 
-### 11.1. Tại sao nên khai báo `secure: true` tường minh?
+### 11.1. Why declare `secure: true` explicitly?
 
-Nếu public entry bắt buộc HTTPS và backend dùng HTTP sau trusted edge, session cookie có thể được tạo dựa trên `request.isSecure()` ở một số serializer. Nếu request không được khôi phục đúng, cookie có thể thiếu `Secure`.
+If public entry mandates HTTPS while the backend speaks HTTP behind a trusted edge, some serializers derive session cookie flags from `request.isSecure()`. If requests are not properly restored, cookies may omit `Secure`.
 
-Đặt `secure: true` tường minh là một lớp phòng vệ, **không thay** forwarded strategy bởi URL/redirect/HSTS vẫn có thể cần biết HTTPS public.
+Explicitly setting `secure: true` adds a safeguard; it **does not replace** a forwarding strategy because URLs/redirects/HSTS still need public HTTPS awareness.
 
-**Không đặt `secure: false` trong production** chỉ để browser gửi cookie ở HTTP local/staging. Có thể có profile development riêng, nhưng phải bảo đảm production policies được test độc lập.
+**Never set `secure: false` in production** just to make browsers send cookies over local/staging HTTP. Use separate dev profiles while ensuring production policies are tested independently.
 
-### 11.2. Nếu ứng dụng dùng Spring Session
+### 11.2. If the app uses Spring Session
 
-Với `Spring Session`, có thể có `DefaultCookieSerializer` hoặc cấu hình riêng cho session repository. Tài liệu Spring Session cho biết khi không đặt `useSecureCookie` tường minh, hành vi serializer có thể dựa vào `HttpServletRequest.isSecure()`.
+With `Spring Session`, a `DefaultCookieSerializer` or session repository config may exist. Spring Session docs note that when `useSecureCookie` is unset explicitly, serializer behavior may depend on `HttpServletRequest.isSecure()`.
 
-Ví dụ khi **chủ động quản lý serializer**:
+Example when **explicitly managing the serializer**:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -580,31 +580,31 @@ CookieSerializer cookieSerializer() {
 }
 ```
 
-Ví dụ này dành cho **Servlet Spring Session**; khi đã khai báo bean serializer tùy chỉnh, cần kiểm tra tương tác với Spring Boot session cookie properties và tránh hai nơi cấu hình mâu thuẫn. Nếu app không dùng Spring Session, không thêm dependency/bean chỉ để thiết lập `Secure`.
+This example targets **Servlet Spring Session**; when declaring a custom serializer bean, inspect interactions with Spring Boot session cookie properties to avoid conflicting configurations. If the app does not use Spring Session, do not add dependencies/beans merely to set `Secure`.
 
-### 11.3. `Domain`: mặc định host-only thường có lợi
+### 11.3. `Domain`: defaulting to host-only is usually safer
 
-Nếu không khai báo `Domain`, browser thường giữ cookie ở hostname đã phát nó theo host-only cookie semantics. Đây là lựa chọn tốt hơn việc phát `Domain=.example.test` cho cả hệ sinh thái khi không cần share cookie giữa subdomains.
+Omitting `Domain` tells browsers to scope the cookie strictly to the issuing hostname under host-only cookie semantics. This is safer than emitting `Domain=.example.test` across an entire domain ecosystem when subdomain sharing is unnecessary.
 
-Một cookie bao phủ nhiều subdomains có thể bị tác động bởi ứng dụng/subdomain kém an toàn hơn. Không mở rộng `Domain` để “sửa” một lỗi reverse proxy sai host trước khi xác định nguyên nhân.
+A cookie spanning multiple subdomains can be affected by weaker apps/subdomains. Never widen `Domain` to "fix" a reverse-proxy host bug without finding the root cause.
 
-### 11.4. Cookie prefix `__Host-` và `__Secure-`
+### 11.4. `__Host-` and `__Secure-` cookie prefixes
 
-Browser hiện đại hỗ trợ một số prefix với yêu cầu đặc biệt:
+Modern browsers enforce special rules for these prefixes:
 
-- `__Secure-`: cần cookie được đặt qua nguồn an toàn và có `Secure`.
-- `__Host-`: cần `Secure`, **không có `Domain`**, **`Path=/`**, và được đặt từ nguồn an toàn.
+- `__Secure-`: requires the cookie to be set from a secure origin and carry `Secure`.
+- `__Host-`: requires `Secure`, **no `Domain`**, **`Path=/`**, and a secure origin.
 
-Do đó, nếu public app chạy dưới `/app` và bạn quyết định đặt cookie `Path=/app`, **không thể đồng thời dùng `__Host-...` một cách hợp lệ**. Muốn dùng prefix đó, phải đánh giá việc cookie có `Path=/` và bảo vệ thêm bằng route/session policy.
+Consequently, if a public app runs under `/app` and you set `Path=/app`, you **cannot validly use `__Host-...` at the same time**. To use that prefix, evaluate using `Path=/` alongside additional route/session isolation policies.
 
-Không đổi cookie name sang prefix chỉ để đẹp cấu hình mà không kiểm tra browser thực sự chấp nhận cookie.
+Never rename cookies with prefixes just for appearances without verifying browser acceptance.
 
-## 12. Spring Boot Reactive: cấu hình WebSession cookie
+## 12. Spring Boot Reactive: configuring WebSession cookies
 
-Với WebFlux, Spring Boot có nhóm property riêng:
+For WebFlux, Spring Boot provides a separate property group:
 
 ```yaml
-# Ví dụ Boot WebFlux/Reactive; public URL HTTPS.
+# Boot WebFlux/Reactive example; public URL is HTTPS.
 server:
   reactive:
     session:
@@ -615,7 +615,7 @@ server:
         path: /app
 ```
 
-Các tên property khác với Servlet:
+Property names differ from Servlet:
 
 | Servlet | Reactive |
 |---|---|
@@ -625,11 +625,11 @@ Các tên property khác với Servlet:
 | `server.servlet.session.cookie.path` | `server.reactive.session.cookie.path` |
 | `server.servlet.session.cookie.domain` | `server.reactive.session.cookie.domain` |
 
-**Đừng bê property Servlet sang WebFlux rồi giả định nó đã có tác dụng**. Kiểm tra `Set-Cookie` được phát trong app thực tế.
+**Never paste Servlet properties into WebFlux assuming they take effect.** Inspect `Set-Cookie` emitted by the running app.
 
 ### 12.1. Spring Session WebFlux: `CookieWebSessionIdResolver`
 
-Nếu dùng Spring Session hoặc muốn tùy chỉnh WebFlux cookie sâu hơn, có thể cấu hình `WebSessionIdResolver` tương ứng:
+When using Spring Session or customizing WebFlux cookies further, configure the corresponding `WebSessionIdResolver`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -650,110 +650,110 @@ WebSessionIdResolver webSessionIdResolver() {
 }
 ```
 
-**Điều kiện áp dụng:** Chỉ thêm bean khi ứng dụng **muốn sở hữu chính sách cookie** và đã hiểu cách auto-configuration/session integration của stack/version xử lý resolver. Không đồng thời có hai cấu hình mâu thuẫn rồi trông chờ vào thứ tự ngẫu nhiên.
+**Applicability condition:** Add this bean only when the app **wants direct ownership of cookie policy** and understands how the stack/version's auto-configuration/session integration handles resolvers. Never leave two conflicting configurations hoping random bean order picks the right one.
 
-### 12.2. Reactve session cookie khác cookie CSRF
+### 12.2. Reactive session cookies differ from CSRF cookies
 
-Nếu SPA dùng `CookieServerCsrfTokenRepository`, cookie CSRF có thể được cấp theo policy riêng. Đừng kết luận `server.reactive.session.cookie.secure=true` cũng tự đặt `Secure`/`Path` cho mọi cookie do CSRF repository hoặc controller tạo.
+If an SPA uses `CookieServerCsrfTokenRepository`, the CSRF cookie may follow its own policy. Never assume `server.reactive.session.cookie.secure=true` sets `Secure`/`Path` on cookies issued by CSRF repositories or controllers.
 
-Cần test riêng:
+Test separately:
 
-- WebSession cookie xác thực.
-- Cookie CSRF nếu có.
-- Header `X-CSRF-TOKEN` hoặc tên custom mà frontend gửi.
-- Token repository request handler/lifecycle đúng Spring Security version.
+- Authentication WebSession cookie.
+- CSRF cookie if used.
+- `X-CSRF-TOKEN` or custom header sent by frontend.
+- Token repository request handler/lifecycle matching the active Spring Security version.
 
-## 13. Public prefix, redirect và cookie Path
+## 13. Public prefixes, redirects, and cookie Path
 
-Ví dụ:
+Example:
 
 ```text
 Browser: https://account.example.test/app/profile
 Proxy:   /app/profile -> backend /profile
 ```
 
-Browser chỉ gửi cookie có `Path=/app` cho các đường phù hợp. Vì vậy:
+Browsers send a cookie with `Path=/app` only on matching paths. Thus:
 
-- `Set-Cookie: ...; Path=/app` sẽ được browser gửi khi gọi `/app/profile`.
-- `Set-Cookie: ...; Path=/internal` **không** được gửi cho `/app/profile`.
-- `Path=/` có phạm vi rộng hơn; nếu dùng, cần cân nhắc các ứng dụng khác cùng hostname.
-- Cookie Path **không phải cơ chế security isolation** đủ để tách những ứng dụng không tin cậy trên cùng domain.
-- Logout phải xóa cookie với **cùng name/path/domain phù hợp** nếu không browser có thể giữ phiên cũ.
+- `Set-Cookie: ...; Path=/app` is sent by the browser when calling `/app/profile`.
+- `Set-Cookie: ...; Path=/internal` is **not** sent for `/app/profile`.
+- `Path=/` has broader scope; if used, evaluate sibling apps sharing the hostname.
+- Cookie `Path` is **not a security isolation mechanism** strong enough to isolate untrusted apps on the same domain.
+- Logout must clear cookies using **matching name/path/domain**, otherwise browsers retain stale sessions.
 
-### 13.1. `X-Forwarded-Prefix` không tự cấu hình mọi cookie
+### 13.1. `X-Forwarded-Prefix` does not configure all cookies automatically
 
-Forwarded prefix giúp một số URI/redirect builder nhìn thấy public path. Nhưng `Set-Cookie` có Path đúng hay không còn tùy session manager/container, Spring Session serializer, configuration và flow.
+Forwarded prefixes help URI/redirect builders observe the public path. Whether `Set-Cookie` carries the right `Path` still depends on the session manager/container, Spring Session serializer, configuration, and flow.
 
-**Với Boot 4.2:** `X-Forwarded-Prefix` bị bỏ qua mặc định trừ khi bật `server.request.header.forwarded.use-prefix=true` cùng chiến lược được hỗ trợ. Ngay cả khi bật, vẫn kiểm thử `Set-Cookie: Path=...` thực; đừng mặc định prefix biến cookie path thành `/app`.
+**In Boot 4.2:** `X-Forwarded-Prefix` is ignored by default unless `server.request.header.forwarded.use-prefix=true` is enabled with a supported strategy. Even when enabled, verify actual `Set-Cookie: Path=...`; never assume the prefix automatically updates cookie paths to `/app`.
 
-### 13.2. OAuth2/OIDC callback và cookie phiên
+### 13.2. OAuth2/OIDC callbacks and session cookies
 
-Trong login OAuth2, redirect URI có thể được tính từ `{baseUrl}`. Nếu backend thấy HTTP nội bộ, có thể sinh URI sai:
+In OAuth2 login, redirect URIs can be computed from `{baseUrl}`. If the backend sees internal HTTP, it can generate the wrong URI:
 
 ```text
 http://app.internal:8080/login/oauth2/code/oidc
 ```
 
-Trong khi IdP yêu cầu:
+While the IdP requires:
 
 ```text
 https://account.example.test/app/login/oauth2/code/oidc
 ```
 
-Song song, session/correlation cookie dùng để giữ state giữa request login và callback phải được browser gửi lại theo đúng `Domain`, `Path`, `Secure` và `SameSite`. Với identity provider redirects cross-site, `SameSite=Strict` có thể phá một số luồng; `Lax` thường phù hợp top-level safe navigations, nhưng cần **test đúng login flow của dự án**.
+Meanwhile, session/correlation cookies holding state between login initiation and callback must be returned by the browser under valid `Domain`, `Path`, `Secure`, and `SameSite`. Across cross-site IdP redirects, `SameSite=Strict` can break flows; `Lax` typically supports safe top-level navigations, yet always **test your project's exact login flow**.
 
-Không nới redirect URI allowlist ở IdP hoặc tắt state/nonce vì proxy sai. Sửa public URL và cookie policy đúng nơi.
+Never loosen IdP redirect URI allowlists or drop state/nonce to work around proxy bugs. Fix public URLs and cookie policies at the root.
 
-## 14. Phối hợp HTTPS, CORS và CSRF
+## 14. Coordinating HTTPS, CORS, and CSRF
 
-### 14.1. HTTPS không bảo vệ CSRF
+### 14.1. HTTPS does not protect against CSRF
 
-HSTS và `Secure` bảo vệ vận chuyển theo mục tiêu của chúng. Nhưng khi browser dùng session cookie, trình duyệt có thể **tự gắn cookie** vào request do trang khác khởi tạo trong những điều kiện phù hợp.
+HSTS and `Secure` protect transport per their goals. Yet when browsers use session cookies, they can **automatically attach cookies** to requests initiated by other pages under matching conditions.
 
-Vì vậy:
+Therefore:
 
-- `POST /api/web/orders` dùng session cookie → cần CSRF token theo policy.
-- `PATCH /api/web/profile` dùng JWT **trong cookie** → vẫn cần đánh giá CSRF.
-- `POST /api/m2m/orders` chỉ nhận Bearer header, không cookie fallback → có thể tách chain không CSRF.
-- Webhook có chữ ký HMAC → chỉ miễn CSRF hẹp với verifier/anti-replay riêng.
-- `permitAll` cho route **không tự** miễn kiểm tra CSRF.
+- `POST /api/web/orders` using session cookies → requires CSRF tokens per policy.
+- `PATCH /api/web/profile` using JWT **in a cookie** → still requires CSRF evaluation.
+- `POST /api/m2m/orders` accepting only Bearer headers, no cookie fallback → can live in a CSRF-off chain.
+- Webhooks with HMAC signatures → narrow CSRF exemption with dedicated verifier/anti-replay.
+- `permitAll` on a route does **not** exempt CSRF checks automatically.
 
-**Không tắt CSRF khi browser POST 403 sau thay đổi proxy.** Điều tra session cookie, token repository, request path, header và chain trước.
+**Never disable CSRF when browser POSTs return 403 after a proxy change.** Inspect session cookies, token repositories, request paths, headers, and chains first.
 
-### 14.2. `SameSite=None; Secure` và CORS credentials
+### 14.2. `SameSite=None; Secure` and CORS credentials
 
-Một SPA ở `https://app.example.test` gọi API `https://api.example.test` là **cross-origin** vì hostname khác, dù có thể cùng site. Nếu triển khai mô hình cookie cross-origin:
+An SPA at `https://app.example.test` calling API `https://api.example.test` is **cross-origin** due to different hostnames, even if same-site. When implementing cross-origin cookies:
 
-- CORS phải cho phép **origin frontend cụ thể**, methods/headers phù hợp.
-- Nếu dùng credentials, response phải có allow-credentials theo policy và không dùng wildcard origin thiếu kiểm soát.
-- Frontend phải gửi credentials đúng cấu hình browser API.
-- Nếu cookie cần được gửi trong **ngữ cảnh cross-site**, `SameSite=None; Secure` thường là yêu cầu browser; chính sách third-party cookies có thể còn chặn.
-- **Same-site** và **same-origin** là hai khái niệm khác; không đặt `SameSite=None` chỉ vì hai subdomains khác origin nếu không cần.
-- CORS **không** thay CSRF vì cross-site request vẫn có thể xảy ra dù script không được đọc response.
+- CORS must allow the **specific frontend origin** and matching methods/headers.
+- With credentials, responses must enable allow-credentials per policy and avoid uncontrolled wildcard origins.
+- Frontend must send credentials via browser APIs explicitly.
+- If cookies must be sent in **cross-site contexts**, `SameSite=None; Secure` is normally required by browsers; third-party cookie policies may still restrict it.
+- **Same-site** and **same-origin** are distinct; never set `SameSite=None` unnecessarily just because two subdomains differ in origin.
+- CORS does **not** replace CSRF because cross-site requests can still execute even when scripts cannot read responses.
 
-### 14.3. `Origin` không phải `X-Forwarded-Host`
+### 14.3. `Origin` is not `X-Forwarded-Host`
 
-`Origin: https://app.example.test` mô tả nguồn của browser request; `X-Forwarded-Host: api.example.test` mô tả host đích theo proxy. Không tự cho phép CORS dựa trên host đích được lấy từ header forwarding.
+`Origin: https://app.example.test` describes the browser request's source; `X-Forwarded-Host: api.example.test` describes the target host per proxy. Never allow CORS dynamically from the forwarding target host.
 
-Nếu redirect sai `https://api.example.test:8443` thành `https://api.example.test`, đó còn là **đổi origin theo port**, có thể dẫn đến lỗi CORS. Sửa HTTPS/port/url generation, không mở CORS wildcard.
+If a broken redirect turns `https://api.example.test:8443` into `https://api.example.test`, that is also a **port-based origin change** causing CORS failures. Fix HTTPS/port/URL generation rather than opening wildcard CORS.
 
-### 14.4. HTTP firewall, CSP và HTTPS
+### 14.4. HTTP firewall, CSP, and HTTPS
 
-`StrictHttpFirewall` ở Servlet có thể chặn path/method/encoding bất thường nhưng **không xác minh** forwarded scheme. CSP có thể giới hạn `connect-src`, `form-action` và tải script theo origin, song **không sửa sai HSTS, session cookie hoặc trust boundary**.
+`StrictHttpFirewall` in Servlet blocks unusual paths/methods/encodings yet **does not verify** forwarded schemes. CSP restricts `connect-src`, `form-action`, and script loading by origin, yet **does not fix wrong HSTS, session cookies, or trust boundaries**.
 
-Đặt từng lớp đúng nhiệm vụ: TLS/HSTS, cookie policy, CSRF token, CORS allowlist, CSP/XSS defenses, request firewall và authentication/authorization.
+Keep each layer in its role: TLS/HSTS, cookie policy, CSRF tokens, CORS allowlists, CSP/XSS defenses, request firewalls, and authentication/authorization.
 
-## 15. Kiểm thử Servlet: từ `isSecure()` tới `Set-Cookie` và HSTS
+## 15. Servlet testing: from `isSecure()` to `Set-Cookie` and HSTS
 
-Cần tách ba nhóm test:
+Separate three test groups:
 
-1. **Spring interpretation:** Sau trusted forwarded processing, `getScheme()`/`isSecure()` có đúng không?
-2. **Spring Security/session response:** HSTS, cookie `Secure` và security chain có ghi như dự kiến không?
-3. **Edge/network:** Client Internet có thể giả header hoặc bypass proxy không?
+1. **Spring interpretation:** After trusted forwarded processing, are `getScheme()`/`isSecure()` accurate?
+2. **Spring Security/session response:** Are HSTS, `Secure` cookies, and security chains emitted as expected?
+3. **Edge/network:** Can Internet clients spoof headers or bypass the proxy?
 
-Một MockMvc tự gắn `X-Forwarded-Proto` chỉ trả lời được 1 và một phần 2; **không** chứng minh 3.
+A MockMvc test injecting `X-Forwarded-Proto` answers only 1 and part of 2; it does **not** prove 3.
 
-### 15.1. Controller probe chỉ dành cho test
+### 15.1. Test-only probe controller
 
 ```java
 import java.util.Map;
@@ -774,9 +774,9 @@ class HttpsProbeController {
 }
 ```
 
-Probe chỉ nên tồn tại ở test profile hoặc chịu bảo vệ thích hợp; đừng public các chẩn đoán hạ tầng nhạy cảm trong production.
+Keep probes strictly in test profiles or properly guarded; never expose sensitive infra diagnostics publicly in production.
 
-### 15.2. Tích hợp Spring Boot + Spring Security bằng MockMvc
+### 15.2. Integrating Spring Boot + Spring Security with MockMvc
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -820,16 +820,16 @@ class ServletHttpsHeaderIT {
 }
 ```
 
-**Giả định:** Test dùng Spring Boot version còn hỗ trợ property cũ, controller probe được nạp, endpoint được `permitAll`, HSTS header writer bật và MockMvc sử dụng filter chain/auto-config của ứng dụng. Với **Boot 4.2**, đổi sang `server.request.header.forwarded.strategy=framework`.
+**Assumptions:** The test uses a Spring Boot version still supporting the old property, loads the probe controller, marks the endpoint `permitAll`, enables the HSTS header writer, and runs MockMvc with the app's filter chain/auto-config. For **Boot 4.2**, switch to `server.request.header.forwarded.strategy=framework`.
 
-**Giới hạn:** Test tự đưa trusted-looking header vào request. Nó kiểm tra *cách Spring xử lý*, **không** xác nhận edge đã strip dữ liệu giả. Test cookie cần route thực sự tạo session cookie, vì một GET vô trạng thái có thể không phát `Set-Cookie`.
+**Limitation:** The test injects trusted-looking headers into the request. It verifies *how Spring behaves*, **not** whether the edge strips forged input. Cookie tests require a route that actually creates a session cookie, as a stateless GET may emit no `Set-Cookie`.
 
-### 15.3. Kiểm thử một response thực sự tạo session
+### 15.3. Testing a response that actually creates a session
 
-Trong test có login flow/session thực, assert:
+In a test with a real login flow/session, assert:
 
 ```java
-// Mã kiểm tra minh họa khi response thực sự có session cookie:
+// Illustrative check when a response actually issues a session cookie:
 mvc.perform(get("/__test/session-start")
         .header("X-Forwarded-Proto", "https")
         .header("X-Forwarded-Host", "account.example.test"))
@@ -840,26 +840,26 @@ mvc.perform(get("/__test/session-start")
         "Set-Cookie", containsString("HttpOnly")));
 ```
 
-Cần có `/__test/session-start` **thực sự tạo session** trong fixture; đây không phải snippet đầy đủ tự chạy độc lập. Nếu response có **nhiều Set-Cookie headers**, đừng chỉ so một chuỗi rồi coi cookie nào cũng Secure: cần phân tích từng header theo **cookie name** và so policy từng loại. Một cookie CSRF cho SPA có thể khác session cookie.
+A `/__test/session-start` endpoint **actually creating a session** must exist in the fixture; this is not a standalone runnable snippet. When responses emit **multiple `Set-Cookie` headers**, never match a single string assuming every cookie is Secure: inspect each header by **cookie name** against its own policy. An SPA CSRF cookie differs from a session cookie.
 
-### 15.4. Kiểm tra header writer trên mọi chain
+### 15.4. Checking header writers across all chains
 
-Bổ sung test cho:
+Add tests for:
 
-- Route public/`permitAll`.
-- Route authenticated.
-- `302` tới login.
-- `403` CSRF từ chối.
-- `404` handler không tồn tại, nếu response đi qua chain.
-- Những path static resources được xử lý riêng.
+- Public/`permitAll` routes.
+- Authenticated routes.
+- `302` to login.
+- `403` CSRF rejections.
+- `404` non-existent handlers, when responses pass through the chain.
+- Separately handled static resource paths.
 
-Mục tiêu là biết **response nào** do Spring Security phát header, response nào do edge tạo, và không vô tình bỏ headers khi dùng `web.ignoring()`.
+The goal is verifying **which responses** receive Spring Security headers, which come from the edge, and avoiding accidental header omission via `web.ignoring()`.
 
-## 16. Kiểm thử Reactive: `WebTestClient` và WebSession cookie
+## 16. Reactive testing: `WebTestClient` and WebSession cookies
 
-Reactive dùng `ServerHttpRequest`/`ServerWebExchange`; test bằng `WebTestClient` cần có transformer và security chain thực.
+Reactive uses `ServerHttpRequest`/`ServerWebExchange`; testing with `WebTestClient` requires the real transformer and security chain.
 
-### 16.1. Controller probe ở WebFlux
+### 16.1. Probe controller in WebFlux
 
 ```java
 import java.util.Map;
@@ -880,7 +880,7 @@ class ReactiveHttpsProbe {
 }
 ```
 
-### 16.2. `WebTestClient` với trusted-looking forwarded scheme
+### 16.2. `WebTestClient` with trusted-looking forwarded scheme
 
 ```java
 webTestClient.get()
@@ -893,7 +893,7 @@ webTestClient.get()
     .jsonPath("$.scheme").isEqualTo("https");
 ```
 
-Để test HSTS trên cùng request, dùng một response assertion riêng:
+To test HSTS on the same request, use a separate response assertion:
 
 ```java
 webTestClient.get()
@@ -905,43 +905,43 @@ webTestClient.get()
     .expectHeader().exists("Strict-Transport-Security");
 ```
 
-**Điều kiện:** Application test đang chạy WebFlux `framework` forwarding/`ForwardedHeaderTransformer`, `SecurityWebFilterChain` có HSTS, và `/__test/ping` được phép. Một `WebTestClient.bindToController` không khởi tạo cùng pipeline với server thật; cần integration test đúng stack khi muốn chứng minh Boot auto-configuration.
+**Conditions:** The test app runs WebFlux `framework` forwarding/`ForwardedHeaderTransformer`, `SecurityWebFilterChain` includes HSTS, and `/__test/ping` is permitted. `WebTestClient.bindToController` does not assemble the full server pipeline; use a full-stack integration test to verify Boot auto-configuration.
 
-### 16.3. Test WebSession cookie
+### 16.3. Testing WebSession cookies
 
-Nếu một reactive handler/session login tạo `Set-Cookie: SESSION=...`, kiểm tra:
+When a reactive handler/login session issues `Set-Cookie: SESSION=...`, verify:
 
-- Cookie xác thực có `Secure` và `HttpOnly` đúng.
-- `SameSite` phù hợp luồng browser.
-- `Path` tương ứng public URL.
-- Browser gửi lại cookie sau redirect.
-- Cookie CSRF (nếu có) được đánh giá riêng.
-- WebSession bị invalidated khi logout và cookie xóa theo đúng name/path/domain.
+- Auth cookie carries accurate `Secure` and `HttpOnly`.
+- `SameSite` matches browser flow.
+- `Path` aligns with the public URL.
+- Browser sends the cookie back after redirects.
+- CSRF cookie (if present) is evaluated separately.
+- WebSession is invalidated on logout and the cookie cleared with matching name/path/domain.
 
-Không đánh giá từ URL response nội bộ `http://reactive.internal:8080` nếu browser thực dùng `https://account.example.test`. Cần một test **qua public proxy** để biết browser có nhận và gửi cookie đúng không.
+Do not judge from internal response URL `http://reactive.internal:8080` when browsers actually hit `https://account.example.test`. Run a test **through the public proxy** to verify browser cookie acceptance and return.
 
-## 17. Kiểm thử public edge: bằng chứng cuối cùng
+## 17. Testing the public edge: final proof
 
-Các thao tác sau chỉ dành cho staging/hạ tầng do dự án sở hữu và cho phép kiểm thử.
+The following actions apply strictly to staging/infrastructure owned and authorized for testing by your project.
 
-### 17.1. Positive — kết nối HTTPS hợp lệ
+### 17.1. Positive — valid HTTPS connection
 
 ```bash
 curl -i 'https://account.example.test/app/login'
 ```
 
-Kiểm tra:
+Verify:
 
-- TLS/hostname/certificate hợp lệ (không mặc định dùng `-k`).
-- HSTS xuất hiện trên response HTTPS do tầng đã được chỉ định sở hữu, nếu policy đã bật.
-- `Set-Cookie` của session được ghi khi endpoint/login flow tạo session và có `Secure`/`HttpOnly`.
-- Redirect dùng HTTPS public host, port, path; không chứa `app.internal:8080`.
-- HSTS policy không áp nhầm `includeSubDomains`/`preload`.
-- Nếu có gateway cache, không làm mất/set sai headers nhạy cảm.
+- Valid TLS/hostname/certificate (do not default to `-k`).
+- HSTS appears on HTTPS responses from the designated owning layer if policy is enabled.
+- Session `Set-Cookie` is written when the endpoint/login flow creates a session and carries `Secure`/`HttpOnly`.
+- Redirects use public HTTPS host, port, and path; no `app.internal:8080` leaked.
+- HSTS policy does not apply `includeSubDomains`/`preload` erroneously.
+- Any gateway caches do not strip or mis-cache sensitive headers.
 
-Một request `GET /login` có thể không tạo session cookie; khi đó hãy kiểm tra **login flow thực** hoặc test fixture sinh session.
+A `GET /login` request might not create a session cookie; test a **real login flow** or session-creating test fixture in that case.
 
-### 17.2. Negative — client giả `X-Forwarded-Proto`
+### 17.2. Negative — client spoofs `X-Forwarded-Proto`
 
 ```bash
 curl -i \
@@ -952,135 +952,135 @@ curl -i \
   'https://account.example.test/app/login'
 ```
 
-Kỳ vọng theo chính sách:
+Expectations per policy:
 
-- Edge **từ chối** request có header đáng ngờ **hoặc ghi đè** bằng metadata authoritative.
-- Không redirect tới `attacker.example` hay `http://app.internal`.
-- HSTS trên public HTTPS không bị biến mất chỉ vì proto giả được client gửi (nếu edge/Spring sở hữu policy này).
-- Cookie session vẫn theo HTTPS public policy, không hạ cờ `Secure`.
-- Không dùng XFF/Host giả để cấp quyền.
+- Edge **rejects** requests with suspicious headers **or overwrites** with authoritative metadata.
+- No redirects to `attacker.example` or `http://app.internal`.
+- HSTS on public HTTPS does not vanish because the client sent a fake proto (when edge/Spring owns this policy).
+- Session cookies still honor public HTTPS policy without dropping `Secure`.
+- Forged XFF/Host never grants privileges.
 
-### 17.3. Negative — giả HTTPS khi public entry là HTTP
+### 17.3. Negative — spoofing HTTPS when public entry is HTTP
 
-Nếu có HTTP listener để chuyển sang HTTPS, client có thể gửi:
+If an HTTP listener exists to redirect to HTTPS, a client can send:
 
 ```http
 X-Forwarded-Proto: https
 ```
 
-HTTP listener **không được** để header này khiến request bỏ qua redirect/HTTPS enforcement trước khi edge xác minh TLS. Test nên chứng minh edge hành xử theo **kết nối thực**, không theo header client tự khai.
+The HTTP listener **must not** let this header bypass HTTPS redirect/enforcement before the edge verifies TLS. Tests should prove the edge acts on the **actual connection**, not client-declared headers.
 
-Không phát credential hoặc session cookie nhạy cảm trên HTTP chỉ vì header báo `https`.
+Never emit credentials or sensitive session cookies over HTTP merely because a header claims `https`.
 
-### 17.4. Chặn direct-origin bypass
+### 17.4. Blocking direct-origin bypass
 
-Nếu một client bên ngoài có thể gọi thẳng `http://app.internal:8080` rồi đặt `X-Forwarded-Proto=https`, trust boundary đã thất bại dù Nginx public config có vẻ đúng.
+If an external client can hit `http://app.internal:8080` directly with `X-Forwarded-Proto=https`, the trust boundary fails even if the public Nginx config looks spotless.
 
-Dùng network policy/security group/service identity/mTLS để giới hạn kết nối tới backend, và test từ một nguồn không được ủy quyền trong môi trường kiểm soát.
+Use network policies/security groups/service identities/mTLS to restrict backend connections, and test from an unauthorized source in a controlled environment.
 
-### 17.5. HSTS không dễ kiểm chứng bằng curl duy nhất
+### 17.5. HSTS cannot be fully verified with curl alone
 
-`curl -I` chỉ trả về headers của một HEAD request, không chứng minh browser đã **ghi nhớ HSTS** hay sau đó tự nâng cấp request. Để kiểm tra browser policy:
+`curl -I` only prints headers of a HEAD request; it does not prove the browser **cached HSTS** or auto-upgrades later requests. To verify browser policy:
 
-1. Truy cập domain HTTPS với chứng chỉ hợp lệ.
-2. Xem response headers và chính sách HSTS của browser.
-3. Trong profile test sạch, thử truy cập hostname qua HTTP sau khi nhận policy; quan sát browser nâng cấp theo kỳ vọng.
-4. Tránh reset HSTS/preload trên domain production thật chỉ để thử nghiệm.
-5. Với preload, cần kiểm tra tình trạng domain và quy trình quản trị riêng.
+1. Visit the HTTPS domain with a valid certificate.
+2. Inspect response headers and the browser's HSTS policy store.
+3. In a clean test profile, try visiting the hostname over HTTP after receiving the policy; observe the browser upgrading as expected.
+4. Avoid resetting HSTS/preload state on real production domains solely for testing.
+5. For preload, verify domain eligibility and separate governance processes.
 
-Cũng cần test response từ edge cho redirects/errors nếu yêu cầu bảo vệ tất cả browser-facing flows.
+Also verify edge responses on redirects/errors when protecting all browser-facing flows.
 
-## 18. Ma trận kiểm thử hồi quy
+## 18. Regression test matrix
 
-| Kịch bản | Tầng cần kiểm tra | Kết quả kỳ vọng |
+| Scenario | Layer to inspect | Expected outcome |
 |---|---|---|
-| Browser HTTPS → proxy HTTP → Servlet | Edge + Spring | `isSecure() == true` sau trusted forwarding nếu framework cần |
-| Browser HTTPS → proxy HTTP → WebFlux | Edge + WebFlux | URI scheme public HTTPS |
-| Spring Security phát HSTS trên HTTPS | Security chain/edge | `Strict-Transport-Security` theo policy |
-| Spring nhận HTTP không forwarding | Framework test | Không mù quáng phát HSTS theo scheme giả |
-| Edge sở hữu HSTS | Proxy test | Header nhất quán trên HTTPS response cần bao phủ |
-| Public HTTP redirect sang HTTPS | Edge | Không bị `X-Forwarded-Proto` do client giả phá |
-| Cookie auth được tạo trên HTTPS public | Session/login | `Secure`/`HttpOnly` theo policy |
-| WebFlux WebSession cookie | Reactive session | Cờ cookie đúng; không dùng nhầm Servlet props |
-| Spring Session custom serializer | Servlet session | Không bị cấu hình cookie ở hai nơi mâu thuẫn |
-| SPA cookie CSRF | CSRF repository | Phân biệt HttpOnly của token cookie và auth cookie |
-| `SameSite=None` | Browser | Có `Secure` và luồng browser thực được phép |
-| Public prefix `/app` | Proxy + app | Cookie Path/redirect không thiếu/lặp prefix |
-| OAuth2 callback qua proxy | IdP + browser | URI, state/session cookie đúng |
-| Session logout | Browser | Cookie bị xóa đúng name/path/domain |
-| CORS preflight | Edge + CORS | Origin/method/header/credentials đúng |
-| Browser POST thiếu CSRF | Security integration | Bị từ chối, không có side effect |
-| Browser POST CSRF hợp lệ | Security integration | Đi qua CSRF, tiếp tục authz/nghiệp vụ |
-| Bearer-only API với cookie-only | Security integration | Không fallback sang cookie |
-| Client giả proto/host | Edge negative test | Bị strip/overwrite/từ chối |
-| Direct backend từ Internet | Network negative test | Bị chặn |
-| HSTS includeSubDomains | Browser/domain inventory | Không phá subdomain chưa hỗ trợ HTTPS |
-| HSTS preload | Domain governance | Không bật trước khi được phê duyệt |
-| Cổng HTTPS 8443 | Redirect/browser | Không mất port khi tạo Location |
-| Thay Boot 4.1 → 4.2 | Config + e2e | Đúng property/behavior prefix và HSTS/cookie |
+| Browser HTTPS → HTTP proxy → Servlet | Edge + Spring | `isSecure() == true` after trusted forwarding if needed by framework |
+| Browser HTTPS → HTTP proxy → WebFlux | Edge + WebFlux | URI scheme is public HTTPS |
+| Spring Security emits HSTS on HTTPS | Security chain/edge | `Strict-Transport-Security` per policy |
+| Spring receives plain HTTP without forwarding | Framework test | Does not blindly emit HSTS from fake scheme |
+| Edge owns HSTS | Proxy test | Consistent header across covered HTTPS responses |
+| Public HTTP redirects to HTTPS | Edge | Not defeated by client-spoofed `X-Forwarded-Proto` |
+| Auth cookie created on public HTTPS | Session/login | `Secure`/`HttpOnly` per policy |
+| WebFlux WebSession cookie | Reactive session | Accurate cookie flags; no accidental Servlet props |
+| Spring Session custom serializer | Servlet session | No conflicting cookie configs in two places |
+| SPA CSRF cookie | CSRF repository | Distinguish HttpOnly of token cookie vs. auth cookie |
+| `SameSite=None` | Browser | Carries `Secure` and matches allowed browser flow |
+| Public prefix `/app` | Proxy + app | Cookie Path/redirects neither drop nor duplicate prefix |
+| OAuth2 callback via proxy | IdP + browser | Accurate URI, state/session cookies |
+| Session logout | Browser | Cookie cleared with matching name/path/domain |
+| CORS preflight | Edge + CORS | Accurate origin/method/header/credentials |
+| Browser POST missing CSRF | Security integration | Rejected, no side effects |
+| Browser POST valid CSRF | Security integration | Passes CSRF, proceeds to authz/business logic |
+| Bearer-only API with cookie-only | Security integration | No cookie fallback |
+| Client spoofs proto/host | Edge negative test | Stripped/overwritten/rejected |
+| Direct backend from Internet | Network negative test | Blocked |
+| HSTS includeSubDomains | Browser/domain inventory | Does not break subdomains lacking HTTPS |
+| HSTS preload | Domain governance | Not enabled before formal approval |
+| HTTPS port 8443 | Redirects/browser | Port preserved when generating Location |
+| Boot 4.1 → 4.2 upgrade | Config + e2e | Accurate properties/prefix behavior and HSTS/cookies |
 
-**Không dùng status 200, 302 hoặc 403 như bằng chứng duy nhất.** Cần đọc `Location`, `Strict-Transport-Security`, `Set-Cookie`, selected chain, request secure-state và side effects.
+**Never use status 200, 302, or 403 as sole proof.** Inspect `Location`, `Strict-Transport-Security`, `Set-Cookie`, selected chain, request secure-state, and side effects.
 
-## 19. Chẩn đoán theo triệu chứng
+## 19. Symptom-based diagnosis
 
-### 19.1. HTTPS public nhưng response không có HSTS
+### 19.1. Public HTTPS yet response lacks HSTS
 
-**Khả năng:**
+**Likely causes:**
 
-- Backend thấy HTTP, forwarding strategy chưa chạy hoặc `X-Forwarded-Proto` bị ghi đè thành HTTP bởi hop cuối.
-- HSTS writer bị tắt/chain được chọn không có security headers.
-- Route bị bỏ qua Spring Security.
-- Edge mới là owner HSTS nhưng chưa cấu hình cho vhost/response này.
-- Header bị proxy/gateway xóa hoặc override.
+- Backend sees HTTP, forwarding strategy isn't running, or `X-Forwarded-Proto` was overwritten to HTTP by the last hop.
+- HSTS writer disabled or selected chain omits security headers.
+- Route bypassed Spring Security.
+- Edge owns HSTS yet lacks config for this vhost/response.
+- Header stripped or overridden by a proxy/gateway.
 
-**Cách kiểm tra:** So public HTTPS response, servlet `isSecure()` hoặc WebFlux URI scheme, config `framework/native` và source của HSTS. Đừng “fix” bằng phát header mọi nơi không cần policy.
+**How to verify:** Compare public HTTPS response, servlet `isSecure()` or WebFlux URI scheme, `framework/native` config, and HSTS owner. Never "fix" by emitting headers everywhere without policy.
 
-### 19.2. HSTS có nhưng cookie thiếu `Secure`
+### 19.2. HSTS present yet cookie lacks `Secure`
 
-HSTS và cookie là **hai bộ xử lý khác nhau**. Session serializer/container có thể dựa vào secure-state hoặc dùng config explicit khác. Kiểm tra:
+HSTS and cookies are handled by **two separate mechanisms**. Session serializers/containers may rely on secure-state or explicit configs. Check:
 
-- `server.servlet.session.cookie.secure` hay `server.reactive.session.cookie.secure` theo stack.
-- Spring Session `DefaultCookieSerializer`/`WebSessionIdResolver` nếu được dùng.
-- Có custom controller/federation library tự tạo cookie?
-- Cookie có thật là auth cookie, hay là cookie CSRF/analytics?
+- `server.servlet.session.cookie.secure` vs. `server.reactive.session.cookie.secure` per stack.
+- Spring Session `DefaultCookieSerializer`/`WebSessionIdResolver` if used.
+- Any custom controller/federation library issuing cookies?
+- Is the cookie truly an auth cookie, or a CSRF/analytics cookie?
 
-Không kết luận “HSTS bật thì session cookie chắc chắn Secure”.
+Never conclude "HSTS is on so session cookies must be Secure".
 
-### 19.3. Cookie Secure có nhưng browser không gửi lại
+### 19.3. `Secure` cookie exists yet browser does not send it back
 
-Có thể do `Path`, `Domain`, `SameSite`, public host/port/redirect, cross-site credentials, browser third-party cookie policy hoặc cookie bị ghi đè cùng tên. Kiểm tra **Storage/Cookies** trong browser developer tools và request tiếp theo.
+Check `Path`, `Domain`, `SameSite`, public host/port/redirects, cross-site credentials, browser third-party cookie rules, or another cookie overwriting the same name. Inspect **Storage/Cookies** in browser developer tools and subsequent requests.
 
-Nếu frontend chạy `http://localhost` để phát triển, `Secure` có các ngoại lệ/phân biệt theo browser và host; không dùng local behavior làm bằng chứng production.
+If frontend dev runs on `http://localhost`, `Secure` has browser- and host-specific exceptions; never treat local behavior as production proof.
 
-### 19.4. Login redirect tới HTTP hoặc lặp HTTPS↔HTTP
+### 19.4. Login redirects to HTTP or loops HTTPS↔HTTP
 
-Edge terminate TLS nhưng Spring thấy backend HTTP, hoặc app/edge cùng redirect theo những điều kiện mâu thuẫn. Kiểm tra `X-Forwarded-Proto` authoritative, request secure-state, Spring Security HTTPS config và redirect rules của edge.
+Edge terminates TLS while Spring sees internal HTTP, or app and edge redirect under conflicting conditions. Check authoritative `X-Forwarded-Proto`, request secure-state, Spring Security HTTPS config, and edge redirect rules.
 
-Không tắt HTTPS enforcement chỉ để ngắt loop, và không đặt XFP từ raw client header.
+Never disable HTTPS enforcement just to break a loop, and never populate XFP from raw client headers.
 
-### 19.5. HSTS phá một subdomain cũ
+### 19.5. HSTS breaks a legacy subdomain
 
-Có thể `includeSubDomains` đã được bật ở parent hostname/domain quá sớm. Hãy kiểm tra host đã phát policy, thời hạn `max-age` và khả năng phục vụ HTTPS của subdomain. Cân nhắc kế hoạch khôi phục TLS cho subdomain và quản trị HSTS/preload; việc gỡ header không lập tức xóa policy đã được browser ghi nhớ.
+`includeSubDomains` may have been enabled on the parent hostname/domain too early. Check which host emitted the policy, its `max-age`, and HTTPS readiness on the subdomain. Plan TLS restoration for that subdomain and manage HSTS/preload carefully; removing the header does not immediately clear browser caches.
 
-### 19.6. OAuth callback không khớp hoặc session mất giữa login và callback
+### 19.6. OAuth callback mismatches or session lost between login and callback
 
-Kiểm tra external scheme/host/port/prefix, callback đăng ký tại IdP, cookie `Path`/`SameSite`/`Secure`, `state`/`nonce` và login redirect. Không nới IdP redirect allowlist hoặc bỏ state để che vấn đề proxy.
+Check external scheme/host/port/prefix, IdP-registered callback, cookie `Path`/`SameSite`/`Secure`, `state`/`nonce`, and login redirects. Never widen IdP redirect allowlists or drop state to mask proxy bugs.
 
-### 19.7. 403 CSRF sau khi bật Secure cookie hoặc thay prefix
+### 19.7. 403 CSRF after enabling Secure cookies or changing prefix
 
-Cookie có thể không được browser gửi nữa vì public URL thực không phải HTTPS, path sai hoặc cross-site context bị hạn chế. CSRF token có thể không cùng phiên hoặc không được gửi đúng header. Kiểm tra request/cookie/token và selected chain, không tắt CSRF.
+Browsers may withhold cookies if the actual public URL isn't HTTPS, Path mismatches, or cross-site rules block it. CSRF tokens may mismatch the session or header name. Inspect requests/cookies/tokens and the selected chain; never disable CSRF.
 
-### 19.8. Header HSTS xuất hiện hai lần với giá trị khác nhau
+### 19.8. HSTS header appears twice with different values
 
-Có thể edge và Spring Security cùng phát HSTS hoặc nhiều proxy layers ghi header. Chọn **một owner**, loại mâu thuẫn và test response cuối. Không mong browser tự giải quyết chính sách khác nhau một cách an toàn.
+Both edge and Spring Security may emit HSTS, or multiple proxy layers write headers. Pick **one owner**, eliminate conflicts, and test the final response. Never expect browsers to resolve conflicting policies safely.
 
-### 19.9. Boot 4.2 sau nâng cấp mất public prefix
+### 19.9. Boot 4.2 loses public prefix after upgrade
 
-Từ Boot 4.2, `X-Forwarded-Prefix` mặc định không được áp nếu chưa bật `server.request.header.forwarded.use-prefix=true`. Kiểm tra strategy/name config mới, khả năng server hỗ trợ prefix và URI/redirect/path/cookie thực. Không chữa bằng nối `/app` trong từng controller một cách tùy tiện.
+From Boot 4.2, `X-Forwarded-Prefix` is ignored by default unless `server.request.header.forwarded.use-prefix=true` is enabled. Verify the new strategy/naming config and server prefix support, plus real URIs/redirects/paths/cookies. Never patch around it by concatenating `/app` ad hoc in controllers.
 
-## 20. Bài tập tình huống thực hành
+## 20. Practical case study
 
-Một nền tảng đào tạo dùng:
+A training platform uses:
 
 ```text
 Browser → https://academy.example.test:9443/portal/
@@ -1089,7 +1089,7 @@ Browser → https://academy.example.test:9443/portal/
         → Spring Boot WebFlux :8080
 ```
 
-CDN kết thúc TLS, ingress gửi:
+CDN terminates TLS, ingress sends:
 
 ```http
 X-Forwarded-Proto: http
@@ -1098,89 +1098,89 @@ X-Forwarded-Port: 9443
 X-Forwarded-Prefix: /portal
 ```
 
-Ingress ghi `proto=http` vì **hop ingress → backend** dùng HTTP. Spring Security WebFlux sở hữu HSTS và session cookie được tạo theo policy mặc định phụ thuộc request scheme. Sau nâng cấp Boot 4.1 → 4.2, team vẫn dùng property cũ và không bật `use-prefix`.
+Ingress writes `proto=http` because the **ingress → backend hop** uses HTTP. Spring Security WebFlux owns HSTS, and session cookies follow default policy depending on request scheme. After upgrading Boot 4.1 → 4.2, the team kept the old property and omitted `use-prefix`.
 
-Triệu chứng:
+Symptoms:
 
-- Browser truy cập HTTPS nhưng không thấy HSTS.
-- Session cookie phát ra không có `Secure`; một số browser/session flows không ổn định.
-- OAuth2 redirect URI thiếu port/prefix.
-- SPA POST nhận 403, developer muốn tắt CSRF.
-- Một request tự gửi `X-Forwarded-Proto: https` qua đường bypass backend làm controller quan sát scheme HTTPS.
+- Browsers visit HTTPS yet receive no HSTS.
+- Issued session cookies omit `Secure`; some browser/session flows fail intermittently.
+- OAuth2 redirect URIs lack port/prefix.
+- SPA POSTs receive 403, and a developer wants to disable CSRF.
+- A request sending `X-Forwarded-Proto: https` via a backend bypass makes controllers see HTTPS.
 
-### 20.1. Câu hỏi
+### 20.1. Questions
 
-1. Điểm nào sai trong việc xác định HTTPS public?
-2. HSTS nên do edge hay Spring sở hữu trong hệ thống này?
-3. Cách đặt cookie Secure có thể độc lập request scheme không?
-4. Boot 4.2 cần cấu hình forwarded property và prefix thế nào?
-5. Có nên dùng `SameSite=None` cho mọi cookie hoặc tắt CSRF để chữa 403 không?
-6. Bộ kiểm thử nào chứng minh sửa lỗi đã đạt?
+1. What is wrong with public HTTPS detection?
+2. Should the edge or Spring own HSTS in this system?
+3. Can `Secure` on cookies be set independently of request scheme?
+4. How must Boot 4.2 configure forwarded properties and prefixes?
+5. Should `SameSite=None` be applied to all cookies or CSRF disabled to fix the 403?
+6. Which test suite proves the fixes are complete?
 
-### 20.2. Phân tích tham khảo
+### 20.2. Reference analysis
 
-1. Ingress đã **ghi đè HTTPS public từ CDN thành HTTP nội bộ**. Nó chỉ nên giữ external scheme từ CDN **nếu kết nối CDN/LB đáng tin**; nguồn ngoài trusted chain phải được từ chối hoặc canonicalize lại ở edge.
-2. Cả hai có thể hợp lệ: edge nếu muốn kiểm soát HSTS tập trung, hoặc Spring nếu forwarded HTTPS đáng tin đã được xác lập. **Không phát hai policy mâu thuẫn**. Test tại public response.
-3. Có. Trong WebFlux, `server.reactive.session.cookie.secure=true` giúp đặt cờ Secure tường minh cho WebSession cookie tương ứng, trong khi HSTS và redirect vẫn cần đúng HTTPS detection. Với Spring Session/custom resolver phải đánh giá nơi thực sự ghi cookie.
-4. Dùng property mới `server.request.header.forwarded.strategy=framework` và khi có prefix hợp lệ `server.request.header.forwarded.use-prefix=true`; xóa property cũ, kiểm tra support của server và test URI/Path/callback.
-5. Không. `SameSite=None` chỉ khi cookie cần ngữ cảnh cross-site, đồng thời yêu cầu `Secure` và CORS/credentials policy. CSRF vẫn cần cho browser-session unsafe methods. Điều tra cookie/CSRF token/selected chain, không giảm lớp bảo vệ.
-6. Test TLS certificate và HTTP→HTTPS edge redirect; HSTS public, session `Set-Cookie` Secure/HttpOnly/Path/SameSite; OAuth callback; HSTS không mâu thuẫn; WebFlux transformer; CSRF thiếu/đúng; CORS preflight; direct-origin bypass và forwarded-proto spoofing.
+1. Ingress **overwrote CDN public HTTPS with internal HTTP**. It should preserve the CDN external scheme **only when the CDN/LB connection is trusted**; sources outside the trusted chain must be rejected or re-canonicalized at the edge.
+2. Either can be valid: edge for centralized HSTS control, or Spring once trusted forwarded HTTPS is established. **Never emit two conflicting policies.** Verify on public responses.
+3. Yes. In WebFlux, `server.reactive.session.cookie.secure=true` explicitly marks WebSession cookies `Secure`, while HSTS and redirects still require accurate HTTPS detection. For Spring Session/custom resolvers, inspect wherever cookies are actually written.
+4. Use new property `server.request.header.forwarded.strategy=framework` and, with a valid prefix, `server.request.header.forwarded.use-prefix=true`; delete the old property, verify server support, and test URIs/Paths/callbacks.
+5. No. `SameSite=None` is only when cookies need cross-site contexts and requires `Secure` plus matching CORS/credentials policy. CSRF stays mandatory for browser-session unsafe methods. Investigate cookies/CSRF tokens/selected chain rather than lowering defenses.
+6. Test TLS certificates and HTTP→HTTPS edge redirects; public HSTS, session `Set-Cookie` Secure/HttpOnly/Path/SameSite; OAuth callbacks; non-conflicting HSTS; WebFlux transformer; missing/valid CSRF; CORS preflight; direct-origin bypass and forwarded-proto spoofing.
 
-**Kết luận tình huống:** Một metadata `proto` sai có thể tạo **nhiều triệu chứng khác nhau**, nhưng cách sửa an toàn phải giải quyết ranh giới tin cậy ở proxy, chọn đúng chiến lược forwarding và cấu hình cookie/HSTS phù hợp, không tắt bảo vệ browser.
+**Case takeaway:** A single wrong `proto` metadata value can cause **many different symptoms**, yet a safe fix must address the proxy trust boundary, pick the right forwarding strategy, and configure cookies/HSTS properly—never disabling browser protections.
 
-## 21. Checklist trước khi triển khai
+## 21. Pre-deployment checklist
 
-- [ ] Đã ghi **public HTTPS URL** và **backend HTTP/TLS URL** riêng, rõ chỗ TLS termination.
-- [ ] Có hostname/certificate/chain TLS hợp lệ ở public edge.
-- [ ] Chỉ trusted edge/CDN/LB được phép khai báo public scheme/host/port.
-- [ ] Edge strip/overwrite `Forwarded` và `X-Forwarded-*` do client Internet tự gửi.
-- [ ] Backend không public trực tiếp hoặc được bảo vệ bằng service identity/mTLS/network policy tương đương.
-- [ ] Không tin `X-Forwarded-Proto=https` chỉ vì client đã gửi header.
-- [ ] Multi-hop không ghi đè HTTPS public thành HTTP do hop cuối.
-- [ ] Spring Boot forwarding strategy đúng phiên bản; Servlet và WebFlux xử lý bằng component đúng stack.
-- [ ] Nếu dùng Boot 4.2, không giữ trùng property cũ/mới và bật `use-prefix` khi cần.
-- [ ] `isSecure()` Servlet/URI scheme WebFlux đúng với public HTTPS **sau trusted forwarding**.
-- [ ] HSTS có **một owner rõ ràng**, edge hoặc Spring Security; response public không mâu thuẫn.
-- [ ] HSTS chỉ được xem là có hiệu lực khi browser nhận qua HTTPS hợp lệ.
-- [ ] `max-age` được rollout có kiểm soát, không bật thời hạn dài trước kiểm thử.
-- [ ] `includeSubDomains` chỉ bật sau rà soát tất cả subdomains liên quan.
-- [ ] `preload` chỉ bật sau khi domain governance và tiêu chí browser preload được đáp ứng.
-- [ ] Đã kiểm thử HSTS trên login redirect, public page, response errors và chain khác nếu cần.
-- [ ] Session cookie Servlet dùng `server.servlet.session.cookie.*` đúng policy.
-- [ ] Session cookie WebFlux dùng `server.reactive.session.cookie.*` hoặc resolver phù hợp.
-- [ ] Nếu dùng Spring Session, không có cấu hình serializer mâu thuẫn với Boot.
-- [ ] Session/auth cookie có `Secure` và `HttpOnly` khi public HTTPS.
-- [ ] `SameSite` đúng login/federation/cross-site flow; `None` có `Secure` và test browser.
-- [ ] `Domain` không mở rộng sang subdomains vô cớ; `Path` phù hợp public prefix và logout.
-- [ ] `__Host-` cookie prefix, nếu dùng, đáp ứng `Path=/`, không `Domain` và `Secure`.
-- [ ] Cookie CSRF cho SPA được đánh giá riêng, không nhầm với session secret cookie.
-- [ ] Login/redirect/OAuth2 callback có đúng public scheme/host/port/prefix.
-- [ ] Session cookies thực sự được browser gửi lại sau redirect và đăng nhập.
-- [ ] Browser POST dùng cookie vẫn yêu cầu CSRF token; không tắt CSRF do lỗi cookie/proxy.
-- [ ] Bearer-only chain không có cookie fallback và có regression test.
-- [ ] CORS allowlist dựa vào `Origin` caller, không dựa vào forwarded host.
-- [ ] CSP, HTTP firewall, HSTS, cookie và CSRF được test đúng vai trò riêng.
-- [ ] MockMvc/WebTestClient đã test request semantics cùng HSTS header writer ở stack thực.
-- [ ] Có integration test **tạo session thực** và kiểm tra từng `Set-Cookie`, không chỉ status 200.
-- [ ] Có edge negative test proto/host spoofing và network direct-origin bypass.
-- [ ] Không suy browser đã ghi nhớ HSTS chỉ từ `curl -I`.
-- [ ] Có test staging với public port không mặc định và prefix nếu hệ thống dùng.
-- [ ] Log không chứa raw session ID, token, cookie, CSRF token hoặc OAuth secrets.
-- [ ] Sau đổi CDN/ingress, Boot/server version, host/port/prefix hoặc TLS topology phải chạy lại ma trận test.
+- [ ] **Public HTTPS URL** and **backend HTTP/TLS URL** are documented separately, showing TLS termination.
+- [ ] Valid TLS hostname/certificate/chain exists at the public edge.
+- [ ] Only trusted edge/CDN/LB may assert public scheme/host/port.
+- [ ] Edge strips/overwrites Internet client-sent `Forwarded` and `X-Forwarded-*`.
+- [ ] Backend is not directly public or is protected by equivalent service identity/mTLS/network policies.
+- [ ] Never trust `X-Forwarded-Proto=https` merely because a client sent the header.
+- [ ] Multi-hop setups do not overwrite public HTTPS to HTTP at the last hop.
+- [ ] Spring Boot forwarding strategy matches version; Servlet and WebFlux use stack-appropriate components.
+- [ ] On Boot 4.2, old/new properties are never duplicated and `use-prefix` is enabled when required.
+- [ ] Servlet `isSecure()`/WebFlux URI scheme matches public HTTPS **after trusted forwarding**.
+- [ ] HSTS has **one clear owner**, either edge or Spring Security; public responses never conflict.
+- [ ] HSTS is considered effective only when browsers receive it over valid HTTPS.
+- [ ] `max-age` is rolled out gradually without enabling long durations before testing.
+- [ ] `includeSubDomains` is enabled only after auditing all related subdomains.
+- [ ] `preload` is enabled only after domain governance and browser preload criteria are satisfied.
+- [ ] HSTS is tested across login redirects, public pages, error responses, and alternate chains if applicable.
+- [ ] Servlet session cookies use `server.servlet.session.cookie.*` per policy.
+- [ ] WebFlux session cookies use `server.reactive.session.cookie.*` or an appropriate resolver.
+- [ ] When using Spring Session, serializer configs do not conflict with Boot settings.
+- [ ] Session/auth cookies carry `Secure` and `HttpOnly` over public HTTPS.
+- [ ] `SameSite` fits login/federation/cross-site flows; `None` carries `Secure` and is browser-tested.
+- [ ] `Domain` is not widened to subdomains needlessly; `Path` aligns with public prefixes and logout.
+- [ ] `__Host-` cookie prefix, if used, satisfies `Path=/`, no `Domain`, and `Secure`.
+- [ ] SPA CSRF cookies are evaluated separately without confusing them with session-secret cookies.
+- [ ] Login/redirect/OAuth2 callbacks carry accurate public scheme/host/port/prefix.
+- [ ] Session cookies are confirmed sent back by browsers after redirects and login.
+- [ ] Cookie-using browser POSTs retain CSRF tokens; CSRF is never disabled due to cookie/proxy bugs.
+- [ ] Bearer-only chains have no cookie fallback and have regression tests.
+- [ ] CORS allowlists rely on caller `Origin`, never forwarded hosts.
+- [ ] CSP, HTTP firewall, HSTS, cookies, and CSRF are tested in their distinct roles.
+- [ ] MockMvc/WebTestClient tested request semantics alongside HSTS header writers on the real stack.
+- [ ] Integration tests **create real sessions** and inspect each `Set-Cookie`, not just status 200.
+- [ ] Edge negative tests cover proto/host spoofing and network direct-origin bypass.
+- [ ] Never assume browsers cached HSTS from `curl -I` alone.
+- [ ] Staging tests cover non-default public ports and prefixes if used by the system.
+- [ ] Logs omit raw session IDs, tokens, cookies, CSRF tokens, and OAuth secrets.
+- [ ] Regression matrix re-runs whenever CDN/ingress, Boot/server versions, host/port/prefix, or TLS topology change.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official references
 
-Các tài liệu nên đối chiếu với **Spring Boot/Spring Security version đang chạy**, đặc biệt khi nâng cấp Servlet/Reactive stack:
+Cross-check documentation against the **running Spring Boot/Spring Security version**, especially when upgrading Servlet/Reactive stacks:
 
-1. [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): giải thích HSTS và điều kiện HTTPS.
-2. [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): cấu hình `httpStrictTransportSecurity`.
-3. [Spring Security — WebFlux Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): cấu hình `ServerHttpSecurity.headers().hsts(...)`.
-4. [Spring Boot — Embedded Web Servers](https://docs.spring.io/spring-boot/how-to/webserver.html): cấu hình trusted forwarded headers và proxy.
+1. [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): explains HSTS and HTTPS conditions.
+2. [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): configuring `httpStrictTransportSecurity`.
+3. [Spring Security — WebFlux Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): configuring `ServerHttpSecurity.headers().hsts(...)`.
+4. [Spring Boot — Embedded Web Servers](https://docs.spring.io/spring-boot/how-to/webserver.html): configuring trusted forwarded headers and proxies.
 5. [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `server.servlet.session.cookie.*`, `server.reactive.session.cookie.*`.
-6. [Spring Session — Common Configurations](https://docs.spring.io/spring-session/reference/configuration/common.html): Servlet `DefaultCookieSerializer` và Reactive `CookieWebSessionIdResolver`.
-7. [Spring Framework — WebFlux Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html): nguyên tắc reset forwarded headers ở trust boundary.
-8. [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): browser semantics HSTS.
-9. [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path` và cookie prefixes.
-10. [HSTS Preload](https://hstspreload.org/): tiêu chí và quy trình preload hiện hành.
+6. [Spring Session — Common Configurations](https://docs.spring.io/spring-session/reference/configuration/common.html): Servlet `DefaultCookieSerializer` and Reactive `CookieWebSessionIdResolver`.
+7. [Spring Framework — WebFlux Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html): principles for resetting forwarded headers at trust boundaries.
+8. [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): HSTS browser semantics.
+9. [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, and cookie prefixes.
+10. [HSTS Preload](https://hstspreload.org/): current preload criteria and submission process.
 
-**Ghi nhớ:** Khi backend nằm sau TLS-terminating proxy, **HTTP ở hop nội bộ không có nghĩa browser đã dùng HTTP**. Muốn Spring Security ghi HSTS đúng, phải **nhận diện public HTTPS từ proxy đáng tin** hoặc để TLS edge sở hữu header. Muốn session cookie an toàn, cần **kiểm chứng `Secure`/`HttpOnly`/`SameSite`/`Path` trong `Set-Cookie` mà browser nhận** — và có thể đặt `Secure` tường minh cho Servlet hoặc WebFlux session cookie. Đừng tin `X-Forwarded-Proto` client tự khai, đừng bỏ CSRF vì cookie/redirect sai, và luôn kiểm thử **proxy + Spring Security + browser** như một chuỗi hoàn chỉnh.
+**Remember:** Behind a TLS-terminating proxy, **HTTP on the internal hop does not mean the browser used HTTP**. For Spring Security to emit HSTS properly, it must **detect public HTTPS from a trusted proxy**, or let the TLS edge own the header. To keep session cookies secure, **verify `Secure`/`HttpOnly`/`SameSite`/`Path` in the `Set-Cookie` received by browsers**—and consider setting `Secure` explicitly for Servlet or WebFlux session cookies. Never trust client-declared `X-Forwarded-Proto`, never drop CSRF for broken cookies/redirects, and always test **proxy + Spring Security + browser** as one end-to-end chain.

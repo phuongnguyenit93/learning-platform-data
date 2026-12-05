@@ -1,142 +1,142 @@
-# Circuit breaker, giới hạn đồng thời và cơ chế dự phòng ở lớp ứng dụng
+# Circuit Breakers, Concurrency Limits, and Application-Layer Fallbacks
 
-Một ứng dụng Spring Boot tích hợp mô hình AI thường gọi dịch vụ bên ngoài qua mạng. Provider có thể chậm, giới hạn tốc độ, tạm ngừng hoặc trả lỗi trong lúc ứng dụng đang có nhiều request đồng thời. Nếu mọi request tiếp tục gọi một dịch vụ đang lỗi, thread, connection, bộ nhớ và ngân sách token của ứng dụng có thể bị tiêu hao nhanh chóng.
+A Spring Boot application integrating AI models frequently calls external services over the network. Providers can slow down, enforce rate limits, pause temporarily, or return errors while the application serves many concurrent requests. If every request keeps calling a failing service, the application's threads, connections, memory, and token budget can be exhausted rapidly.
 
-Ở lớp ứng dụng, có thể kết hợp ba cơ chế để kiểm soát tình huống này: **circuit breaker** ngừng gọi tạm thời một provider có dấu hiệu lỗi; **bulkhead** giới hạn số request được phép chạy đồng thời; **fallback** chọn kết quả dự phòng phù hợp khi đường gọi chính không thể phục vụ. Với Spring AI, các cơ chế này thường được áp dụng quanh service gọi `ChatClient` hoặc `ChatModel`, bằng Resilience4j và cấu hình Spring Boot.
+At the application layer, three mechanisms can work together to control this situation: a **circuit breaker** temporarily stops calling a provider showing signs of failure; a **bulkhead** caps the number of requests allowed to execute concurrently; and a **fallback** selects an appropriate backup outcome when the primary route cannot serve. With Spring AI, these mechanisms are typically wrapped around services calling `ChatClient` or `ChatModel`, using Resilience4j and Spring Boot configuration.
 
-Các cơ chế cần phối hợp với timeout, retry, rate limit, phân loại lỗi và kiểm soát side effect. Một fallback không được che giấu lỗi bảo mật hoặc làm suy yếu quy tắc nghiệp vụ chỉ để trả về một chuỗi thành công.
+These mechanisms must coordinate with timeouts, retries, rate limits, error classification, and side-effect controls. A fallback must never hide security failures or weaken business rules merely to return a success string.
 
-## 1. Vì sao cần bảo vệ lời gọi mô hình AI?
+## 1. Why Protect AI Model Calls?
 
-Một request AI có thể tồn tại lâu hơn một request CRUD thông thường. Thời gian xử lý gồm truyền prompt, chờ provider, suy luận, gọi tool, truy xuất tài liệu và truyền nội dung trả về. Nếu provider chậm, request của người dùng có thể giữ thread và connection trong thời gian dài.
+An AI request can stay open much longer than a typical CRUD request. Processing spans sending the prompt, waiting for the provider, inference, tool calls, document retrieval, and streaming response delivery. If a provider slows down, user requests can tie up threads and connections for extended periods.
 
-Ví dụ, API hỗ trợ khách hàng nhận 100 request mỗi giây. Provider chính bắt đầu phản hồi chậm từ 2 giây lên 20 giây. Nếu ứng dụng tiếp tục nhận tất cả request, số request đang chờ tăng lên, thread pool bị chiếm, hàng đợi phình to và các API khác trong cùng service cũng có thể bị ảnh hưởng.
+For example, suppose a customer support API receives 100 requests per second. The primary provider's response time degrades from 2 seconds to 20 seconds. If the application keeps accepting every request, pending requests pile up, the thread pool saturates, queues balloon, and other APIs in the same service can also degrade.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Provider trả `429 Too Many Requests` vì vượt giới hạn RPM hoặc TPM.
-- Provider trả `5xx`, timeout hoặc lỗi kết nối.
-- Một model cụ thể chậm bất thường dù provider vẫn hoạt động.
-- Nhiều người dùng cùng gửi yêu cầu dài, làm cạn connection hoặc thread.
-- Model chính gặp sự cố nhưng có model dự phòng đáp ứng cùng hợp đồng nghiệp vụ.
-- Một số tác vụ không thể trả lời ngay và cần dùng cache, hàng đợi hoặc người xử lý.
+- Provider returns `429 Too Many Requests` due to exceeding RPM or TPM limits.
+- Provider returns `5xx`, timeouts, or connection errors.
+- One specific model becomes unusually slow even while the provider remains up.
+- Many users send long prompts simultaneously, exhausting connections or threads.
+- The primary model experiences an outage, while a backup model satisfies the same business contract.
+- Some tasks cannot be answered immediately and require cache, a queue, or human handling.
 
-Nếu không có cơ chế bảo vệ, một lỗi bên ngoài có thể lan thành lỗi toàn ứng dụng. Circuit breaker, bulkhead và fallback giúp giới hạn phạm vi ảnh hưởng, nhưng mỗi cơ chế giải quyết một vấn đề riêng.
+Without protective mechanisms, an external failure can cascade into an application-wide outage. Circuit breakers, bulkheads, and fallbacks contain the blast radius, with each mechanism solving a distinct problem.
 
-## 2. Phân biệt các cơ chế bảo vệ
+## 2. Distinguishing Protective Mechanisms
 
-| Cơ chế | Câu hỏi nó trả lời | Hành vi chính |
+| Mechanism | Question It Answers | Primary Behavior |
 |---|---|---|
-| Timeout | Một request được phép chờ bao lâu? | Hủy hoặc kết thúc chờ khi vượt thời gian cho phép |
-| Retry | Có nên thử lại một lỗi tạm thời? | Gọi lại có giới hạn, thường kèm backoff |
-| Circuit breaker | Provider có đang lỗi đủ nhiều để tạm ngừng gọi? | Mở mạch và từ chối các lời gọi mới trong một khoảng thời gian |
-| Bulkhead | Bao nhiêu request được chạy đồng thời? | Giới hạn concurrency và từ chối hoặc chờ khi hết permit |
-| Rate limiter | Bao nhiêu request được gửi trong một khoảng thời gian? | Cấp permit theo chu kỳ hoặc quota |
-| Fallback | Nếu đường chính không phục vụ được thì ứng dụng trả gì? | Chọn provider phụ, cache, kết quả suy giảm an toàn hoặc trạng thái chờ |
+| Timeout | How long may a single request wait? | Cancels or stops waiting once the allowed duration elapses |
+| Retry | Should a transient error be re-attempted? | Bounded re-invocation, usually with backoff |
+| Circuit breaker | Is the provider failing enough to pause calling it? | Opens the circuit and rejects new calls for a period |
+| Bulkhead | How many requests may run concurrently? | Caps concurrency and rejects or waits when permits run out |
+| Rate limiter | How many requests may be sent within a time window? | Grants permits per period or quota |
+| Fallback | If the primary path cannot serve, what should the app return? | Picks a secondary provider, cache, safe degraded response, or pending state |
 
-Không dùng một cơ chế để thay thế cơ chế khác. Circuit breaker không giới hạn số request đang chạy đồng thời. Bulkhead không tự phát hiện provider lỗi. Rate limiter giới hạn tốc độ theo thời gian, không nhất thiết giới hạn số lời gọi đang chạy. Fallback cũng không sửa được nguyên nhân khiến provider gặp sự cố.
+Do not use one mechanism as a substitute for another. A circuit breaker does not cap concurrent in-flight requests. A bulkhead does not automatically detect provider errors. A rate limiter throttles rate over time, not necessarily concurrent in-flight executions. And a fallback does not fix why the provider is failing.
 
-## 3. Circuit breaker hoạt động như thế nào?
+## 3. How Does a Circuit Breaker Work?
 
-Circuit breaker của Resilience4j có ba trạng thái hoạt động chính:
+Resilience4j's circuit breaker has three primary operational states:
 
-| Trạng thái | Ý nghĩa | Hành vi |
+| State | Meaning | Behavior |
 |---|---|---|
-| `CLOSED` | Provider đang được xem là hoạt động bình thường | Cho phép request đi qua và ghi nhận kết quả |
-| `OPEN` | Tỷ lệ lỗi hoặc lời gọi chậm vượt ngưỡng | Từ chối lời gọi mới ngay, thường ném `CallNotPermittedException` |
-| `HALF_OPEN` | Đã hết thời gian chờ sau khi mở mạch | Chỉ cho một số ít request thăm dò đi qua để kiểm tra phục hồi |
+| `CLOSED` | Provider is considered healthy | Allows requests through and records outcomes |
+| `OPEN` | Failure rate or slow call rate exceeded threshold | Rejects new calls immediately, typically throwing `CallNotPermittedException` |
+| `HALF_OPEN` | Wait duration after opening has elapsed | Lets a small number of probe requests through to test recovery |
 
-Nếu các request thăm dò trong `HALF_OPEN` đạt yêu cầu, circuit breaker trở lại `CLOSED`. Nếu lỗi hoặc chậm tiếp tục vượt ngưỡng, nó trở lại `OPEN`.
+If the probe requests in `HALF_OPEN` meet the criteria, the circuit breaker returns to `CLOSED`. If failures or slow calls still exceed thresholds, it returns to `OPEN`.
 
 ```mermaid
 stateDiagram-v2
     [*] --> CLOSED
-    CLOSED --> OPEN: Tỷ lệ lỗi hoặc lời gọi chậm vượt ngưỡng
-    OPEN --> HALF_OPEN: Hết thời gian chờ
-    HALF_OPEN --> CLOSED: Các request thăm dò thành công
-    HALF_OPEN --> OPEN: Request thăm dò tiếp tục lỗi
+    CLOSED --> OPEN: Error rate or slow call rate exceeds threshold
+    OPEN --> HALF_OPEN: Wait duration expires
+    HALF_OPEN --> CLOSED: Probe requests succeed
+    HALF_OPEN --> OPEN: Probe requests continue to fail
 ```
 
-Resilience4j có thêm các trạng thái đặc biệt như `METRICS_ONLY`, `DISABLED` và `FORCED_OPEN`, hữu ích cho quan sát hoặc vận hành có chủ đích.
+Resilience4j also offers special states such as `METRICS_ONLY`, `DISABLED`, and `FORCED_OPEN`, useful for observation or intentional operational control.
 
-### 3.1. Sliding window và ngưỡng mở mạch
+### 3.1. Sliding Window and Opening Thresholds
 
-Circuit breaker ghi nhận kết quả theo cửa sổ trượt:
+A circuit breaker records outcomes over a sliding window:
 
-- **Count-based:** xem xét N lời gọi gần nhất.
-- **Time-based:** xem xét kết quả trong N giây gần nhất.
+- **Count-based:** evaluates the most recent N calls.
+- **Time-based:** evaluates outcomes over the most recent N seconds.
 
-Chỉ khi có đủ `minimumNumberOfCalls`, circuit breaker mới tính tỷ lệ lỗi hoặc tỷ lệ lời gọi chậm. Ví dụ, với `minimumNumberOfCalls: 10`, chín lỗi đầu tiên chưa đủ để tính tỷ lệ và mở mạch.
+Only after accumulating at least `minimumNumberOfCalls` does the circuit breaker compute the failure rate or slow call rate. For instance, with `minimumNumberOfCalls: 10`, the first nine failures are not yet enough to compute the rate and open the circuit.
 
-Các tham số thường dùng:
+Commonly used parameters:
 
-| Thuộc tính | Tác dụng |
+| Property | Effect |
 |---|---|
-| `slidingWindowType` | Chọn cửa sổ theo số lượng hoặc thời gian |
-| `slidingWindowSize` | Số lời gọi hoặc số giây được xem xét |
-| `minimumNumberOfCalls` | Số lời gọi tối thiểu trước khi đánh giá tỷ lệ |
-| `failureRateThreshold` | Ngưỡng phần trăm lỗi để mở mạch |
-| `slowCallRateThreshold` | Ngưỡng phần trăm lời gọi chậm để mở mạch |
-| `slowCallDurationThreshold` | Thời gian từ đó một lời gọi được xem là chậm |
-| `waitDurationInOpenState` | Thời gian giữ mạch ở trạng thái `OPEN` |
-| `permittedNumberOfCallsInHalfOpenState` | Số request thăm dò được phép ở `HALF_OPEN` |
+| `slidingWindowType` | Chooses count-based or time-based window |
+| `slidingWindowSize` | Number of calls or seconds evaluated |
+| `minimumNumberOfCalls` | Minimum calls required before evaluating rates |
+| `failureRateThreshold` | Failure percentage threshold to open the circuit |
+| `slowCallRateThreshold` | Slow-call percentage threshold to open the circuit |
+| `slowCallDurationThreshold` | Duration beyond which a call is counted as slow |
+| `waitDurationInOpenState` | How long the circuit remains in `OPEN` state |
+| `permittedNumberOfCallsInHalfOpenState` | Number of probe requests allowed in `HALF_OPEN` |
 
-Circuit breaker có thể mở vì tỷ lệ lỗi cao hoặc vì tỷ lệ lời gọi chậm cao. Điều này hữu ích khi provider chưa trả lỗi nhưng đã phản hồi chậm đến mức làm ảnh hưởng trải nghiệm và tài nguyên ứng dụng.
+A circuit breaker can open due to either a high failure rate or a high slow-call rate. This helps when a provider has not yet returned errors but responds so slowly that user experience and application resources degrade.
 
-### 3.2. Lỗi nào nên được tính vào circuit breaker?
+### 3.2. Which Errors Should Count Toward the Circuit Breaker?
 
-Mặc định, Resilience4j xem exception là lỗi. Ứng dụng cần phân biệt lỗi provider với lỗi nghiệp vụ:
+By default, Resilience4j treats exceptions as failures. Applications must separate provider failures from business errors:
 
-- Có thể tính là lỗi provider: timeout mạng, lỗi kết nối, `5xx`, hoặc lỗi tạm thời đã được adapter chuyển thành exception riêng.
-- Thường không nên tính là lỗi provider: dữ liệu đầu vào không hợp lệ, người dùng không có quyền, policy từ chối hoặc lỗi validation nghiệp vụ.
-- `BulkheadFullException` là tín hiệu ứng dụng đang chủ động từ chối tải vì hết permit; thường không nên tính nó như một lần provider thất bại.
+- Should count as provider failures: network timeouts, connection errors, `5xx`, or transient failures mapped by the adapter into dedicated exceptions.
+- Should generally not count as provider failures: invalid input data, unauthorized users, policy refusals, or business validation errors.
+- `BulkheadFullException` signals the application is actively shedding load due to exhausted permits; it should usually not count as a provider failure.
 
-Có thể cấu hình `ignoreExceptions` để các exception không ảnh hưởng đến tỷ lệ thành công/thất bại. Nếu dùng `recordExceptions`, lưu ý rằng các exception không nằm trong danh sách có thể được tính là thành công trừ khi được ignore. Vì vậy, chỉ dùng whitelist khi đã xác định đầy đủ các loại exception của adapter.
+You can configure `ignoreExceptions` so certain exceptions do not affect success/failure ratios. If using `recordExceptions`, note that unlisted exceptions may be counted as successes unless ignored. Therefore, use a whitelist only when all adapter exception types are thoroughly identified.
 
-## 4. Bulkhead: giới hạn số request đồng thời
+## 4. Bulkhead: Limiting Concurrent Requests
 
-Bulkhead chia tài nguyên thành các vùng độc lập để một nhóm request không chiếm hết tài nguyên của nhóm khác. Với AI provider, bulkhead giới hạn số lời gọi đang chạy đồng thời tới một model hoặc endpoint.
+A bulkhead partitions resources into independent pools so one group of requests cannot starve another. For AI providers, a bulkhead caps concurrent in-flight calls to a model or endpoint.
 
-Resilience4j cung cấp hai loại chính:
+Resilience4j provides two main types:
 
-| Loại | Cách hoạt động | Phù hợp với |
+| Type | How It Works | Best Suited For |
 |---|---|---|
-| Semaphore bulkhead | Cấp một số permit cố định; lời gọi vượt giới hạn bị từ chối hoặc chờ tối đa `maxWaitDuration` | Lời gọi đồng bộ hoặc luồng đã được quản lý bởi runtime |
-| Thread-pool bulkhead | Chạy tác vụ trên thread pool riêng với hàng đợi có giới hạn | Tách biệt tác vụ blocking/async khỏi thread xử lý request chính |
+| Semaphore bulkhead | Grants a fixed number of permits; excess calls are rejected or wait up to `maxWaitDuration` | Synchronous calls or flows already managed by the runtime |
+| Thread-pool bulkhead | Runs tasks on a dedicated thread pool with a bounded queue | Isolating blocking/async tasks from main request-handling threads |
 
-Ví dụ, `maxConcurrentCalls: 8` nghĩa là tối đa tám lời gọi đồng thời trong một instance bulkhead của tiến trình. Khi không còn permit, lời gọi mới có thể nhận `BulkheadFullException` nếu `maxWaitDuration` bằng 0.
+For example, `maxConcurrentCalls: 8` permits at most eight concurrent calls in one bulkhead instance within the process. When no permits remain, new calls may receive `BulkheadFullException` if `maxWaitDuration` is 0.
 
-Bulkhead là giới hạn theo instance trong bộ nhớ của mỗi JVM. Nếu ứng dụng chạy bốn pod và mỗi pod có tám permit, tổng số lời gọi có thể đồng thời lên đến khoảng 32. Nếu cần giới hạn toàn bộ hệ thống theo quota của một tài khoản provider, cần thêm rate limit hoặc cơ chế điều phối phân tán.
+A bulkhead is an in-memory per-instance limit for each JVM. If the application runs four pods with eight permits each, total concurrent calls can reach roughly 32. If you need cluster-wide limits matching a single provider account's quota, add a rate limiter or distributed coordination mechanism.
 
-Không đặt `maxConcurrentCalls` chỉ dựa trên số thread có sẵn. Cần xem giới hạn đồng thời của provider, connection pool, thời gian phản hồi, kích thước prompt, chi phí và mức tải của các endpoint khác.
+Do not set `maxConcurrentCalls` solely from available thread counts. Account for provider concurrency limits, connection pools, response latency, prompt sizes, cost, and load from other endpoints.
 
-## 5. Rate limiter, timeout và retry phối hợp với circuit breaker
+## 5. Coordinating Rate Limiters, Timeouts, and Retries with Circuit Breakers
 
-### 5.1. Rate limiter không phải bulkhead
+### 5.1. A Rate Limiter Is Not a Bulkhead
 
-Rate limiter kiểm soát số lần gọi được phép trong một khoảng thời gian. Ví dụ, `limitForPeriod: 20` và `limitRefreshPeriod: 1s` cho phép tối đa 20 permit mỗi giây theo chu kỳ cấu hình. Nó không bảo đảm chỉ có 20 request đang chạy cùng lúc; nếu mỗi request mất nhiều giây, số request đồng thời vẫn có thể cao.
+A rate limiter governs how many calls are permitted within a time window. For example, `limitForPeriod: 20` and `limitRefreshPeriod: 1s` allows up to 20 permits per second per refresh cycle. It does not guarantee at most 20 requests are running simultaneously; if each request takes several seconds, concurrent requests can still accumulate.
 
-Dùng rate limiter khi provider công bố quota RPM/TPM hoặc ứng dụng cần chia quota giữa người dùng/tenant. Đặt thêm bulkhead để giới hạn concurrency.
+Use a rate limiter when a provider publishes RPM/TPM quotas or when the application must partition quota across users/tenants. Add a bulkhead to cap concurrency.
 
-### 5.2. Timeout phải đặt ở HTTP client hoặc tầng async phù hợp
+### 5.2. Timeouts Must Be Set on the HTTP Client or Appropriate Async Layer
 
-Circuit breaker có thể ghi nhận một lời gọi chậm, nhưng bản thân nó không tự dừng lời gọi đang chạy. Cần cấu hình connect timeout và response/read timeout ở HTTP client dùng bởi Spring AI provider.
+A circuit breaker can record a slow call, but it cannot abort an in-flight call on its own. Configure connect timeouts and response/read timeouts on the HTTP client used by the Spring AI provider.
 
-`TimeLimiter` của Resilience4j phù hợp với `CompletionStage`/`CompletableFuture` và các luồng bất đồng bộ được hỗ trợ. Với Reactor, có thể dùng timeout operator. Không giả định bọc một lời gọi đồng bộ đang block bằng `TimeLimiter` sẽ tự dừng được thao tác mạng bên dưới.
+Resilience4j's `TimeLimiter` suits `CompletionStage`/`CompletableFuture` and supported asynchronous flows. With Reactor, use the `timeout` operator. Never assume wrapping a blocking synchronous call with `TimeLimiter` will automatically abort the underlying network operation.
 
-Timeout cần tương thích với thời gian xử lý hợp lệ của tác vụ. Một request phân tích dài có thể cần thời gian khác một tác vụ phân loại ngắn. Nên đặt timeout theo profile tác vụ và giới hạn tổng thời gian request.
+Timeouts must align with valid task processing times. A long analysis request requires different bounds than a short classification task. Configure timeouts by task profile and bound total request duration.
 
-### 5.3. Retry chỉ dành cho lỗi tạm thời
+### 5.3. Retries Are Only for Transient Failures
 
-Retry có thể hữu ích khi gặp timeout ngắn, lỗi mạng hoặc `5xx` tạm thời. Không retry vô hạn và không retry lỗi không thể tự hết như `400`, `401`, `403`, lỗi schema cố định hoặc policy từ chối.
+Retries can help on brief timeouts, network glitches, or transient `5xx` errors. Never retry indefinitely, and never retry non-self-healing errors such as `400`, `401`, `403`, deterministic schema errors, or policy refusals.
 
-Với `429`, kiểm tra `Retry-After` hoặc quota reset của provider nếu có. Thử lại ngay lập tức có thể làm tình hình tệ hơn. Dùng exponential backoff, jitter và giới hạn số lần thử.
+For `429`, check `Retry-After` or provider quota reset hints when available. Retrying immediately can worsen the situation. Use exponential backoff, jitter, and attempt caps.
 
-`maxAttempts: 2` của Resilience4j bao gồm lần gọi ban đầu và một lần thử lại. Nếu mỗi tầng trong hệ thống đều tự retry, số request thực tế có thể nhân lên; cần tính tổng retry budget giữa gateway, SDK, HTTP client và service.
+Resilience4j's `maxAttempts: 2` includes the initial call plus one retry. If every layer in the system retries independently, actual requests can multiply; budget total retries across the gateway, SDK, HTTP client, and service.
 
-### 5.4. Thứ tự các resilience aspects
+### 5.4. Ordering of Resilience Aspects
 
-Khi dùng annotation Resilience4j, thứ tự mặc định của các aspect là:
+When using Resilience4j annotations, the default aspect order is:
 
 ```text
 Retry(
@@ -150,11 +150,11 @@ Retry(
 )
 ```
 
-Với thứ tự này, retry nằm ngoài circuit breaker nên mỗi lần thử đi qua circuit breaker. Nếu cần thứ tự khác, có thể cấu hình aspect order hoặc dùng functional composition. Khi nhiều annotation cùng áp dụng lên một method, cần hiểu rõ aspect nào nhìn thấy exception hoặc fallback của aspect nào.
+With this ordering, retry sits outside the circuit breaker, so each attempt passes through the circuit breaker. If a different order is needed, configure aspect order or use functional composition. When multiple annotations apply to one method, understand clearly which aspect sees the exceptions or fallbacks of another.
 
-## 6. Thêm Resilience4j vào Spring Boot
+## 6. Adding Resilience4j to Spring Boot
 
-Với ứng dụng Spring Boot 3, starter Resilience4j cung cấp annotation và AOP aspect cho `@CircuitBreaker`, `@Bulkhead`, `@Retry`, `@RateLimiter` và `@TimeLimiter`.
+For Spring Boot 3 applications, the Resilience4j starter provides annotations and AOP aspects for `@CircuitBreaker`, `@Bulkhead`, `@Retry`, `@RateLimiter`, and `@TimeLimiter`.
 
 Maven:
 
@@ -183,11 +183,11 @@ dependencies {
 }
 ```
 
-Ví dụ dùng Spring Boot 3. Với phiên bản Spring Boot khác, chọn starter Resilience4j tương thích và quản lý version bằng BOM hoặc dependency management của dự án; không trộn các dòng starter khác major.
+These examples target Spring Boot 3. For other Spring Boot versions, pick the compatible Resilience4j starter and manage versions via your project's BOM or dependency management; do not mix starters across different major lines.
 
-## 7. Cấu hình circuit breaker và bulkhead
+## 7. Configuring Circuit Breakers and Bulkheads
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 resilience4j:
@@ -235,13 +235,13 @@ resilience4j:
         timeoutDuration: 0
 ```
 
-Các con số chỉ là điểm bắt đầu minh họa. Cần điều chỉnh theo latency thực tế, quota provider, thời gian xử lý từng tác vụ và tải của ứng dụng. `ignoreExceptions` dùng các exception nghiệp vụ do ứng dụng định nghĩa; adapter cần chuyển lỗi provider sang kiểu exception rõ ràng để chính sách retry và circuit breaker có thể phân loại đúng.
+These numbers are illustrative starting points. Tune them based on actual latency, provider quotas, task processing times, and application load. `ignoreExceptions` uses application-defined business exceptions; the adapter must translate provider errors into explicit exception types so retry and circuit breaker policies classify accurately.
 
-Nếu không cần rate limiting tại method này, có thể bỏ hẳn cấu hình `ratelimiter`. Không thêm `@RateLimiter` chỉ vì đã có block cấu hình.
+If rate limiting is unnecessary on this method, omit the `ratelimiter` configuration block completely. Do not add `@RateLimiter` merely because a config block exists.
 
-## 8. Áp dụng annotation cho lời gọi ChatClient
+## 8. Applying Annotations to ChatClient Calls
 
-Nên đặt resilience ở gateway chịu trách nhiệm gọi provider. Ví dụ:
+Place resilience on the gateway responsible for calling the provider. Example:
 
 ```java
 import io.github.resilience4j.bulkhead.annotation.Bulkhead;
@@ -274,17 +274,17 @@ public class PrimaryAiGateway {
         }
         catch (ResourceAccessException ex) {
             throw new TransientAiProviderException(
-                    "Không thể kết nối provider AI chính", ex);
+                    "Unable to reach the primary AI provider", ex);
         }
     }
 }
 ```
 
-`TransientAiProviderException`, `InvalidAiRequestException` và `AiPolicyRejectedException` là các exception do ứng dụng định nghĩa. Trong dự án dùng WebClient, cần chuyển các lỗi kết nối tương ứng của WebClient sang nhóm exception nội bộ phù hợp. Không chuyển mọi exception thành lỗi tạm thời; lỗi xác thực, request hoặc policy phải giữ nguyên loại để không bị retry nhầm.
+`TransientAiProviderException`, `InvalidAiRequestException`, and `AiPolicyRejectedException` are application-defined exceptions. In projects using WebClient, translate the corresponding WebClient connection errors into the appropriate internal exception group. Do not turn every exception into a transient error; authentication, request, and policy errors must retain their types so they are not mistakenly retried.
 
-`@Retry` chỉ thử lại `TransientAiProviderException` theo cấu hình trên. `@CircuitBreaker` ghi nhận lỗi và lời gọi chậm; `@Bulkhead` giới hạn số lời gọi đồng thời. Để annotation có hiệu lực, method phải được gọi qua Spring proxy, thường là từ một bean khác. Gọi method được annotate từ method khác trong cùng instance (self-invocation) sẽ bỏ qua proxy AOP.
+`@Retry` only retries `TransientAiProviderException` per the configuration above. `@CircuitBreaker` records failures and slow calls; `@Bulkhead` caps concurrent calls. For annotations to take effect, the method must be invoked through a Spring proxy, typically from another bean. Calling an annotated method from another method on the same instance (self-invocation) bypasses the AOP proxy.
 
-Các exception ứng dụng trong ví dụ có thể khai báo như sau:
+The application exceptions in the example can be declared as follows:
 
 ```java
 public class TransientAiProviderException extends RuntimeException {
@@ -310,35 +310,35 @@ public class AiPolicyRejectedException extends RuntimeException {
 }
 ```
 
-Đặt mỗi class `public` trong file riêng theo quy tắc Java. Adapter provider cần chuyển các lỗi kết nối tạm thời sang `TransientAiProviderException`; lỗi request và policy phải được ánh xạ sang loại riêng hoặc giữ nguyên để không bị retry.
+Place each `public` class in its own file per Java rules. The provider adapter should map temporary connection errors to `TransientAiProviderException`; request and policy errors must be mapped to separate types or preserved so they are not retried.
 
-## 9. Cơ chế dự phòng ở lớp ứng dụng
+## 9. Application-Layer Fallback Mechanisms
 
-Fallback là quyết định nghiệp vụ: khi provider chính không thể phục vụ, ứng dụng sẽ dùng nguồn nào hoặc trả trạng thái gì? Các lựa chọn phổ biến:
+Fallback is a business decision: when the primary provider cannot serve, which source or status should the application return? Common options:
 
-1. **Provider phụ:** gọi model khác đã được kiểm thử và được phép xử lý cùng loại dữ liệu.
-2. **Cache:** trả kết quả cũ còn hiệu lực nếu cache key bao gồm tenant, dữ liệu nguồn, phiên bản prompt/model và thời hạn.
-3. **Kết quả suy giảm an toàn:** trả thông báo trạng thái hoặc nội dung xác định, không giả vờ đã có kết quả AI.
-4. **Hàng đợi/xử lý sau:** nhận yêu cầu, trả mã theo dõi và xử lý khi provider phục hồi.
-5. **Chuyển người xử lý:** dùng khi tác vụ ảnh hưởng đến quyền lợi, tiền, tuân thủ hoặc dữ liệu quan trọng.
+1. **Secondary provider:** call another model that has been tested and authorized to process the same data classification.
+2. **Cache:** return a valid cached result if the cache key includes tenant, source data, prompt/model version, and TTL.
+3. **Safe degraded result:** return a status message or deterministic content without pretending an AI result was produced.
+4. **Queue/deferred processing:** accept the request, return a tracking ID, and process once the provider recovers.
+5. **Human escalation:** use when the task affects entitlements, money, compliance, or critical data.
 
-Không phải mọi lỗi đều nên kích hoạt fallback:
+Not every error should trigger a fallback:
 
-| Lỗi | Có nên fallback? | Lý do |
+| Error | Should Fallback? | Reason |
 |---|---|---|
-| Circuit breaker đang `OPEN` | Có thể | Provider chính đã bị tạm ngừng theo ngưỡng lỗi/chậm |
-| Bulkhead hết permit | Có thể | Hệ thống đang chủ động giới hạn tải; có thể dùng queue hoặc provider khác nếu còn capacity |
-| Timeout/5xx sau retry budget | Có thể | Lỗi tạm thời có thể được phục vụ bởi provider phụ |
-| 429 | Tùy policy | Có thể chờ `Retry-After`, xếp hàng hoặc dùng provider khác nếu quota/dữ liệu cho phép |
-| 400 hoặc options không hợp lệ | Không | Provider phụ có thể gặp cùng lỗi request |
-| 401/403 | Thường không | Cần sửa credential hoặc quyền; fallback có thể che lỗi cấu hình hoặc vượt kiểm soát |
-| Policy refusal/filtered | Không | Không chuyển provider để né quyết định an toàn |
-| Người dùng không có quyền | Không | Đây là quyết định authorization của backend |
-| Structured output không hợp lệ | Dùng repair có giới hạn hoặc xử lý nghiệp vụ riêng | Không nên coi đây là lỗi mạng và chuyển model liên tục |
+| Circuit breaker is `OPEN` | Possibly | Primary provider was temporarily paused due to failure/slowness thresholds |
+| Bulkhead permits exhausted | Possibly | System is actively shedding load; may use a queue or another provider if capacity exists |
+| Timeout/5xx after retry budget | Possibly | Transient failure that a secondary provider might serve |
+| 429 | Policy-dependent | May wait for `Retry-After`, queue, or use another provider if quota/data policies allow |
+| 400 or invalid options | No | Secondary provider will likely hit the same request error |
+| 401/403 | Usually no | Must fix credentials or permissions; fallback could mask config errors or bypass controls |
+| Policy refusal/filtered | No | Do not switch providers to evade safety decisions |
+| User lacks permission | No | This is a backend authorization decision |
+| Invalid structured output | Use bounded repair or dedicated business handling | Should not be treated as a network error to hop models continuously |
 
-### 9.1. Orchestrator gọi provider chính và dự phòng
+### 9.1. Orchestrator Calling Primary and Backup Providers
 
-Đặt gateway chính ở bean riêng để resilience annotation chạy qua proxy. Orchestrator ở bean khác sẽ phân loại exception và quyết định fallback:
+Place the primary gateway in its own bean so resilience annotations run through the proxy. An orchestrator in another bean classifies exceptions and decides fallbacks:
 
 ```java
 import io.github.resilience4j.bulkhead.BulkheadFullException;
@@ -370,8 +370,8 @@ public class AiAnswerService {
 
             return secondaryChatClient.prompt()
                     .system("""
-                            Trả lời theo cùng chính sách nghiệp vụ của hệ thống.
-                            Nếu không đủ dữ liệu, hãy nêu rõ phần chưa xác định.
+                            Answer according to the system's same business policy.
+                            If data is insufficient, clearly state what remains undetermined.
                             """)
                     .user(question)
                     .call()
@@ -381,31 +381,31 @@ public class AiAnswerService {
 }
 ```
 
-Đoạn mã minh họa fallback sang một `ChatClient` phụ đã được cấu hình trong Spring. Trong ứng dụng thực tế, client phụ cũng cần circuit breaker, bulkhead, timeout và giới hạn riêng; không để fallback gọi ngược về provider chính hoặc tạo vòng fallback vô hạn. Nếu provider phụ lỗi, hãy để lỗi được chuyển thành trạng thái `503 Service Unavailable`, thông báo chờ hoặc workflow xử lý sau.
+This snippet demonstrates falling back to a secondary `ChatClient` configured in Spring. In a real application, the secondary client also needs its own circuit breaker, bulkhead, timeout, and limits; never let a fallback call back into the primary provider or create an infinite fallback loop. If the secondary provider also fails, translate the failure into `503 Service Unavailable`, a wait notice, or a deferred processing workflow.
 
-Ví dụ chỉ fallback cho ba nhóm exception đã liệt kê. Không bắt `Exception` chung vì như vậy có thể fallback cả lỗi validation, authorization hoặc policy. Nếu ứng dụng dùng cache hoặc queue, hãy đặt chúng trong `FallbackService` riêng để có thể kiểm thử và quan sát độc lập.
+The example falls back only for the three listed exception types. Never catch generic `Exception`, as that would trigger fallback on validation, authorization, or policy errors. If the application uses a cache or queue, isolate them in a dedicated `FallbackService` so they can be tested and observed independently.
 
-### 9.2. Fallback không được làm mất hợp đồng nghiệp vụ
+### 9.2. Fallbacks Must Not Break the Business Contract
 
-Provider phụ cần đáp ứng các điều kiện tối thiểu:
+A secondary provider must meet minimum requirements:
 
-- Hỗ trợ capability cần thiết của tác vụ, chẳng hạn JSON schema, tool calling hoặc image input.
-- Nhận cùng schema đầu ra hoặc có adapter chuyển đổi sang DTO chung.
-- Áp dụng cùng system policy, validation và kiểm soát dữ liệu.
-- Được phép xử lý dữ liệu theo region, retention và hợp đồng đã chọn.
-- Có capacity riêng để không bị quá tải khi provider chính gặp sự cố.
+- Supports required task capabilities such as JSON schema, tool calling, or image input.
+- Accepts the same output schema or has an adapter translating to the shared DTO.
+- Enforces the same system policies, validation, and data controls.
+- Permitted to process data under the chosen region, retention, and agreement.
+- Has dedicated capacity so it does not get overwhelmed during a primary provider outage.
 
-Không dùng provider phụ có mức bảo vệ thấp hơn chỉ để tăng tỷ lệ trả lời thành công. Không coi kết quả model phụ là đã xác minh; vẫn phải parse, validate và kiểm tra nghiệp vụ như kết quả từ model chính.
+Never use a secondary provider with weaker safeguards merely to boost success rates. Never treat secondary model output as pre-verified; still parse, validate, and apply business checks just like the primary model's output.
 
-### 9.3. Không retry side effect
+### 9.3. Never Retry Side Effects
 
-Một lần gọi model có thể kích hoạt tool hoặc quy trình phía sau. Nếu retry toàn bộ workflow, tool có thể được thực thi nhiều lần, ví dụ tạo đơn, gửi email, hoàn tiền hoặc cập nhật trạng thái.
+A model call can trigger downstream tools or workflows. Retrying an entire workflow can execute tools multiple times, such as creating orders, sending emails, issuing refunds, or updating state.
 
-Tách bước sinh đề xuất khỏi bước thực hiện hành động. Dùng idempotency key, transaction và kiểm tra quyền ở backend. Chỉ thực hiện side effect sau khi kết quả đã qua validation và bước xác nhận cần thiết. Circuit breaker và retry không thay thế idempotency.
+Separate proposal generation from action execution. Enforce idempotency keys, transactions, and permission checks on the backend. Execute side effects only after results pass validation and required confirmations. Circuit breakers and retries do not replace idempotency.
 
-## 10. Dùng Bulkhead và CircuitBreaker với streaming/reactive
+## 10. Using Bulkheads and CircuitBreakers with Streaming/Reactive
 
-Với `ChatClient.stream()` hoặc `StreamingChatModel`, request trả về `Flux`. Nếu ứng dụng dùng WebFlux, có thể thêm dependency `resilience4j-reactor` để dùng operator reactive thay cho việc block luồng.
+With `ChatClient.stream()` or `StreamingChatModel`, requests return a `Flux`. If the application uses WebFlux, add the `resilience4j-reactor` dependency to use reactive operators instead of blocking threads.
 
 Gradle:
 
@@ -415,7 +415,7 @@ dependencies {
 }
 ```
 
-Ví dụ dùng operator:
+Example using operators:
 
 ```java
 import io.github.resilience4j.bulkhead.Bulkhead;
@@ -438,15 +438,15 @@ public Flux<String> streamAnswer(
 }
 ```
 
-`chatClient`, `circuitBreaker` và `bulkhead` được inject hoặc lấy từ registry đã cấu hình. Thứ tự operator có ý nghĩa: trong ví dụ, circuit breaker bao quanh publisher đã áp dụng bulkhead. Hãy chọn thứ tự theo cách muốn ghi nhận lỗi và giới hạn tài nguyên. Khi dùng reactive operator, lỗi có thể xuất hiện khi subscriber tiêu thụ stream; cần đặt fallback bằng các operator reactive như `onErrorResume` và chỉ xử lý đúng loại exception.
+`chatClient`, `circuitBreaker`, and `bulkhead` are injected or retrieved from a configured registry. Operator order matters: in this example, the circuit breaker wraps the publisher already governed by the bulkhead. Choose the ordering matching how you want errors recorded and resources bounded. When using reactive operators, errors can surface while the subscriber consumes the stream; configure fallbacks via reactive operators like `onErrorResume` and handle only the right exception types.
 
-Không gọi `.block()` trong WebFlux request path chỉ để áp dụng annotation đồng bộ. Với stream, cần kiểm thử cancel khi client ngắt kết nối, backpressure, timeout và trường hợp provider phát một phần nội dung rồi lỗi. Nếu đã gửi một số chunk cho client, fallback không thể âm thầm thay toàn bộ stream bằng câu trả lời khác mà không tạo nội dung lặp hoặc thay đổi thứ tự.
+Never call `.block()` inside a WebFlux request path merely to apply synchronous annotations. For streams, test cancellation when clients disconnect, backpressure, timeouts, and cases where the provider emits partial content before failing. Once some chunks have been sent to the client, a fallback cannot silently replace the whole stream with a different answer without duplicating content or scrambling order.
 
-## 11. Circuit breaker không phải là timeout
+## 11. A Circuit Breaker Is Not a Timeout
 
-Circuit breaker ghi nhận duration và có thể mở mạch khi tỷ lệ lời gọi chậm vượt ngưỡng. Nó không hủy một lời gọi đang chờ provider. Hãy cấu hình timeout ở tầng HTTP client mà starter Spring AI đang sử dụng.
+A circuit breaker tracks duration and can open when slow calls exceed a threshold. It does not cancel an in-flight call waiting on a provider. Configure timeouts at the HTTP client layer used by the Spring AI starter.
 
-Với tác vụ bất đồng bộ dùng `CompletableFuture`, có thể cân nhắc `TimeLimiter` cùng thread-pool bulkhead. Với Reactor, dùng timeout operator:
+For async tasks using `CompletableFuture`, consider `TimeLimiter` paired with a thread-pool bulkhead. With Reactor, use the `timeout` operator:
 
 ```java
 import java.time.Duration;
@@ -458,40 +458,40 @@ return chatClient.prompt()
         .timeout(Duration.ofSeconds(30));
 ```
 
-Ví dụ 30 giây chỉ minh họa. Tác vụ dài cần timeout lớn hơn và có thể cần trả job ID để client theo dõi thay vì giữ kết nối HTTP mở quá lâu.
+The 30-second example is illustrative. Long tasks need larger timeouts and may need to return a job ID for client polling rather than holding an HTTP connection open too long.
 
-Đặt timeout ở nhiều tầng sao cho hợp lý: connect timeout, response timeout, tổng deadline của ứng dụng và timeout phía client. Tổng thời gian retry cùng backoff phải nằm trong deadline mà người dùng chấp nhận.
+Layer timeouts coherently: connect timeout, response timeout, overall application deadline, and client-side timeout. Total retry plus backoff durations must fit inside the deadline users can tolerate.
 
-## 12. Cô lập theo provider và loại tác vụ
+## 12. Isolating by Provider and Task Type
 
-Không nên dùng một circuit breaker và bulkhead chung cho mọi model. Một provider chậm không nên làm ngừng một provider khác đang hoạt động bình thường.
+Do not share one circuit breaker and bulkhead across all models. One slow provider should not halt another healthy provider.
 
-Có thể tạo instance riêng:
+Create separate instances:
 
-| Instance | Dùng cho |
+| Instance | Used For |
 |---|---|
-| `aiPrimary` | Model chính cho hội thoại |
-| `aiSecondary` | Provider phụ |
-| `aiEmbedding` | API embedding |
-| `aiSpeech` | Text-to-Speech hoặc Speech-to-Text |
-| `aiBatchAnalysis` | Tác vụ phân tích dài, không tương tác trực tiếp |
+| `aiPrimary` | Primary conversational model |
+| `aiSecondary` | Secondary provider |
+| `aiEmbedding` | Embedding API |
+| `aiSpeech` | Text-to-Speech or Speech-to-Text |
+| `aiBatchAnalysis` | Long-running, non-interactive analysis tasks |
 
-Ngoài provider, có thể tách bulkhead theo nhóm tác vụ nếu chúng có đặc tính tài nguyên khác nhau. Ví dụ, phân loại ngắn có thể có concurrency cao; phân tích tài liệu dài nên có concurrency thấp và hàng đợi riêng.
+Beyond providers, partition bulkheads by task group when resource profiles differ. For instance, short classifications can allow higher concurrency; long document analyses should have lower concurrency and a dedicated queue.
 
-Tên instance phải có số lượng hữu hạn và được quản lý bởi cấu hình. Không tạo circuit breaker động cho từng user ID hoặc từng request vì sẽ tạo quá nhiều instance, tăng bộ nhớ và làm metric khó kiểm soát.
+Instance names must be finite and configuration-managed. Never create dynamic circuit breakers per user ID or per request, as that spawns excessive instances, inflates memory, and makes metrics unmanageable.
 
-## 13. Observability và vận hành
+## 13. Observability and Operations
 
-Khi dùng Resilience4j với Spring Boot Actuator, có thể quan sát health indicator và metric của circuit breaker, bulkhead, retry và rate limiter. Các metric hữu ích gồm:
+When using Resilience4j with Spring Boot Actuator, you can observe health indicators and metrics for circuit breakers, bulkheads, retries, and rate limiters. Useful metrics include:
 
-- Trạng thái circuit breaker: `CLOSED`, `OPEN`, `HALF_OPEN`.
-- Số lời gọi thành công, thất bại, chậm và bị từ chối.
-- Tỷ lệ lỗi và slow-call rate theo cửa sổ.
-- Số permit bulkhead đang dùng, còn trống và số lần bị từ chối.
-- Số lần retry, số lần fallback và provider được chọn.
-- Latency p50/p95, timeout, 429/5xx và chi phí token.
+- Circuit breaker states: `CLOSED`, `OPEN`, `HALF_OPEN`.
+- Counts of successful, failed, slow, and rejected calls.
+- Failure rate and slow-call rate per sliding window.
+- Bulkhead permits in use, available permits, and rejections.
+- Retry counts, fallback counts, and selected provider.
+- p50/p95 latency, timeouts, 429/5xx counts, and token costs.
 
-Ví dụ bật health indicator và chỉ expose endpoint cần thiết:
+Example enabling health indicators and exposing only necessary endpoints:
 
 ```yaml
 management:
@@ -501,17 +501,17 @@ management:
         include: health,metrics
 ```
 
-Không expose toàn bộ Actuator endpoint ra Internet. Bảo vệ endpoint quản trị bằng authentication và network policy. Cũng không dùng circuit breaker health indicator làm liveness probe duy nhất: khi provider ngoài bị lỗi, ứng dụng vẫn có thể đang sống và phục vụ các chức năng không phụ thuộc provider đó. Phân biệt readiness, liveness và trạng thái phụ thuộc bên ngoài.
+Never expose all Actuator endpoints to the public Internet. Protect administrative endpoints with authentication and network policies. Also, do not use a circuit breaker health indicator as the sole liveness probe: when an external provider fails, the application is still alive and can serve features independent of that provider. Separate readiness, liveness, and external dependency status.
 
-Log nên có correlation ID, provider ID, model ID, tên resilience instance, trạng thái circuit breaker và loại exception. Không ghi API key, toàn bộ prompt, response hoặc dữ liệu cá nhân nếu không có mục đích và quyền lưu rõ ràng.
+Logs should include correlation ID, provider ID, model ID, resilience instance name, circuit breaker state, and exception type. Do not log API keys, full prompts, responses, or personal data without an explicit purpose and retention authorization.
 
-## 14. Kiểm thử circuit breaker, bulkhead và fallback
+## 14. Testing Circuit Breakers, Bulkheads, and Fallbacks
 
-Không nên chỉ kiểm thử đường thành công. Dùng model giả hoặc HTTP stub để mô phỏng các trạng thái lỗi.
+Do not test only the happy path. Use fake models or HTTP stubs to simulate failure states.
 
-### 14.1. Kiểm thử trạng thái circuit breaker
+### 14.1. Testing Circuit Breaker States
 
-Có thể tạo circuit breaker riêng trong unit test:
+You can instantiate an isolated circuit breaker in unit tests:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -542,7 +542,7 @@ class AiCircuitBreakerTest {
                 });
             }
             catch (TransientAiProviderException ignored) {
-                // Test chủ động tạo lỗi provider.
+                // Test intentionally triggers a provider failure.
             }
         }
 
@@ -552,62 +552,62 @@ class AiCircuitBreakerTest {
 }
 ```
 
-Với bốn lời gọi đều thất bại, failure rate là 100%, vượt ngưỡng 50% sau khi đủ bốn mẫu. Test này không gọi provider thật.
+With four failing calls, the failure rate hits 100%, exceeding the 50% threshold once four samples are recorded. This test makes no real provider calls.
 
-### 14.2. Kiểm thử bulkhead
+### 14.2. Testing Bulkheads
 
-Kiểm thử concurrency bằng một tác vụ giữ permit trong khi tác vụ thứ hai được gọi. Với `maxConcurrentCalls: 1` và `maxWaitDuration: 0`, lời gọi thứ hai phải bị từ chối bằng `BulkheadFullException`. Cần giải phóng latch trong `finally` để test không treo nếu assertion thất bại.
+Test concurrency by having one task hold a permit while a second task invokes the method. With `maxConcurrentCalls: 1` and `maxWaitDuration: 0`, the second call must be rejected with `BulkheadFullException`. Release latches in a `finally` block so the test never hangs if an assertion fails.
 
-### 14.3. Kiểm thử fallback và phân loại lỗi
+### 14.3. Testing Fallbacks and Error Classification
 
-Các trường hợp tối thiểu:
+Minimum test cases:
 
-- Provider chính thành công: không gọi provider phụ.
-- Circuit breaker mở: không gọi provider chính, gọi fallback theo policy.
-- Bulkhead hết permit: trả kết quả cache/queue hoặc provider phụ theo capacity.
-- Timeout/5xx tạm thời: retry đúng số lần rồi mới fallback.
-- 400, 401, 403 hoặc policy refusal: không tự động fallback sang model khác.
-- Provider phụ cũng lỗi: trả trạng thái unavailable hoặc chuyển xử lý sau, không lặp vô hạn.
-- Client hủy stream: subscription được cancel và tài nguyên được giải phóng.
-- Tool hoặc side effect: retry không tạo giao dịch hay thông báo trùng.
+- Primary provider succeeds: secondary provider is never called.
+- Circuit breaker open: primary provider is skipped, fallback executes per policy.
+- Bulkhead permits exhausted: returns cached/queued result or calls secondary provider based on capacity.
+- Transient timeout/5xx: retries exact configured count before falling back.
+- 400, 401, 403, or policy refusal: does not automatically fall back to another model.
+- Secondary provider also fails: returns unavailable status or defers processing without infinite loops.
+- Client cancels stream: subscription cancels and resources are released.
+- Tools or side effects: retries do not create duplicate transactions or notifications.
 
-Kiểm tra số lần gọi từng gateway, trạng thái circuit breaker, response HTTP và log/metric. Với integration test, dùng WireMock hoặc MockWebServer để giả lập latency, HTTP status và `Retry-After`.
+Verify call counts per gateway, circuit breaker state, HTTP responses, and logs/metrics. For integration tests, use WireMock or MockWebServer to simulate latency, HTTP statuses, and `Retry-After`.
 
-## 15. Lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ circuit breaker tự giới hạn concurrency | Nhiều request vẫn có thể chạy đồng thời khi mạch đóng | Dùng bulkhead riêng |
-| Dùng bulkhead như rate limiter | Có thể vượt quota RPM/TPM dù concurrency thấp | Kết hợp rate limiter theo quota |
-| Ghi mọi exception là lỗi provider | Request sai hoặc policy refusal làm circuit breaker mở oan | Phân loại exception và cấu hình ignore/record |
-| Retry mọi lỗi | Tăng tải và lặp lại lỗi không thể tự hết | Chỉ retry lỗi tạm thời, số lần nhỏ |
-| Fallback cho mọi exception | Có thể né policy hoặc che lỗi credential | Chỉ fallback với nhóm lỗi được phép |
-| Dùng provider phụ không cùng capability | Output khác schema hoặc không xử lý được modality | Kiểm tra capability profile trước khi route |
-| Một bulkhead chung cho mọi model | Một tác vụ dài chiếm hết permit của tác vụ ngắn | Cô lập theo provider và loại tác vụ |
-| Quên self-invocation của AOP | Annotation không được áp dụng | Gọi method qua Spring bean proxy khác |
-| Không tính tổng retry budget | Nhiều tầng retry nhân số lần gọi | Chỉ định một tầng sở hữu retry và đặt deadline tổng |
-| Trả fallback giả như câu trả lời thật | Người dùng tin rằng kết quả đã được xác minh | Trả trạng thái suy giảm, cache có provenance hoặc yêu cầu người duyệt |
-| Coi health indicator OPEN là ứng dụng chết | Orchestrator có thể restart service liên tục | Tách readiness/liveness khỏi trạng thái provider |
+| Thinking a circuit breaker caps concurrency | Many requests can still run simultaneously while closed | Use a dedicated bulkhead |
+| Using a bulkhead as a rate limiter | RPM/TPM quotas can still be exceeded even at low concurrency | Pair with a quota-based rate limiter |
+| Recording every exception as a provider error | Bad requests or policy refusals trip the breaker unfairly | Classify exceptions and configure ignore/record lists |
+| Retrying every error | Amplifies load and repeats unrecoverable errors | Retry only transient errors, with small attempt caps |
+| Falling back on every exception | Can evade policies or mask credential errors | Fall back only for permitted error groups |
+| Using a secondary provider with mismatched capabilities | Schema differs or modality cannot be processed | Verify capability profiles before routing |
+| One shared bulkhead across all models | One long-running task starves permits for short tasks | Isolate by provider and task type |
+| Forgetting AOP self-invocation | Annotations are never applied | Invoke methods via another Spring bean proxy |
+| Ignoring total retry budget | Multi-layer retries multiply call counts | Designate one retry owner and enforce an overall deadline |
+| Returning fake fallback as a real answer | Users believe the output was verified | Return degraded status, provenance-tagged cache, or require human review |
+| Treating an OPEN health indicator as app death | Orchestrator may keep restarting the service | Separate readiness/liveness from external provider status |
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Đã xác định provider/model nào cần circuit breaker riêng.
-- [ ] Đã chọn sliding window, minimum calls và failure/slow-call threshold theo dữ liệu thực tế.
-- [ ] Đã phân loại exception provider, request, authorization và policy.
-- [ ] Đã cấu hình timeout ở HTTP client hoặc reactive pipeline.
-- [ ] Đã đặt bulkhead theo concurrency/quota và kiểm tra capacity toàn cụm.
-- [ ] Đã tách rate limiter khỏi bulkhead.
-- [ ] Đã giới hạn retry, backoff và tổng deadline.
-- [ ] Đã kiểm tra thứ tự resilience aspects khi dùng nhiều annotation.
-- [ ] Đã thiết kế fallback cho từng loại lỗi và không fallback để né policy.
-- [ ] Đã kiểm tra provider phụ có cùng schema, capability và quyền xử lý dữ liệu.
-- [ ] Đã dùng Spring proxy đúng cách, tránh self-invocation.
-- [ ] Đã bảo vệ tool call và side effect bằng validation/idempotency.
-- [ ] Đã kiểm thử trạng thái OPEN/HALF_OPEN, bulkhead full và provider phụ lỗi.
-- [ ] Đã theo dõi metric, log, latency và chi phí mà không lộ dữ liệu nhạy cảm.
-- [ ] Đã tách health, readiness và liveness cho dịch vụ phụ thuộc provider bên ngoài.
+- [ ] Identified which providers/models require separate circuit breakers.
+- [ ] Chose sliding window, minimum calls, and failure/slow-call thresholds from real traffic data.
+- [ ] Classified provider, request, authorization, and policy exceptions.
+- [ ] Configured timeouts in the HTTP client or reactive pipeline.
+- [ ] Configured bulkheads per concurrency/quota and verified cluster-wide capacity.
+- [ ] Separated rate limiters from bulkheads.
+- [ ] Bounded retries, backoff, and overall deadlines.
+- [ ] Verified resilience aspect ordering when stacking multiple annotations.
+- [ ] Designed per-error fallbacks and avoided falling back to bypass policies.
+- [ ] Verified secondary providers share schema, capabilities, and data handling permissions.
+- [ ] Used Spring proxies properly, avoiding self-invocation.
+- [ ] Protected tool calls and side effects with validation/idempotency.
+- [ ] Tested `OPEN`/`HALF_OPEN` states, full bulkheads, and secondary provider failures.
+- [ ] Monitored metrics, logs, latency, and cost without exposing sensitive data.
+- [ ] Separated health, readiness, and liveness for services depending on external providers.
 
-## Tài liệu tham khảo
+## References
 
 - [Resilience4j – CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker)
 - [Resilience4j – Getting Started with Spring Boot 3](https://resilience4j.readme.io/docs/getting-started-3)
@@ -616,6 +616,6 @@ Kiểm tra số lần gọi từng gateway, trạng thái circuit breaker, respo
 - [Spring AI Reference – ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring Boot Reference – Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html)
 
-## Kết luận
+## Conclusion
 
-Trong ứng dụng Spring AI, hãy đặt circuit breaker, bulkhead và fallback quanh gateway gọi provider ở lớp ứng dụng. Circuit breaker ngừng gọi tạm thời khi tỷ lệ lỗi hoặc lời gọi chậm vượt ngưỡng; bulkhead giới hạn số lời gọi đồng thời; fallback chọn provider phụ, cache, queue hoặc trạng thái suy giảm an toàn. Kết hợp chúng với timeout, retry và rate limiter theo đúng vai trò, phân loại lỗi trước khi retry/fallback và chỉ thực hiện side effect sau khi kết quả đã được xác minh. Các giới hạn và chính sách phải được kiểm thử trên từng provider, model và loại tác vụ trước khi đưa vào production.
+In Spring AI applications, place circuit breakers, bulkheads, and fallbacks around the application-layer gateway that calls the provider. A circuit breaker pauses calls temporarily when failure or slow-call rates cross thresholds; a bulkhead caps concurrent calls; a fallback chooses a secondary provider, cache, queue, or safe degraded state. Combine them with timeouts, retries, and rate limiters in their proper roles, classify errors before retrying or falling back, and execute side effects only after results are verified. Limits and policies must be tested across each provider, model, and task type before deploying to production.

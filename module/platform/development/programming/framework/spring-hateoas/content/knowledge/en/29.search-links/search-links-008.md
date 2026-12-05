@@ -1,40 +1,40 @@
-# Kết quả rỗng
+# Empty Results
 
-## Mục tiêu
+## Objectives
 
-Một endpoint tìm kiếm có thể nhận filter hợp lệ nhưng không tìm thấy bản ghi nào phù hợp. Trong REST API dùng Spring HATEOAS, response rỗng vẫn cần mô tả collection, link quay lại truy vấn hiện tại và khả năng bắt đầu một truy vấn mới. Client nhờ đó tiếp tục khám phá API thay vì nhận một response không có thông tin điều hướng.
+A search endpoint can receive valid filters yet find no matching records. In a REST API built with Spring HATEOAS, an empty response still needs to describe the collection, provide a link back to the current query, and expose the ability to initiate a new query. That way, clients can continue navigating the API rather than receiving a response stripped of navigation metadata.
 
-Spring HATEOAS cung cấp CollectionModel và PagedModel để biểu diễn collection, kể cả khi collection không có phần tử. Khi không có phần tử, Java type erasure khiến framework không thể suy ra kiểu phần tử từ nội dung collection. Cần khai báo fallback type để HAL có thể xác định embedded relation và để RepresentationModelProcessor tìm đúng processor.
+Spring HATEOAS provides `CollectionModel` and `PagedModel` to represent collections, even when a collection contains zero elements. When there are no elements, Java type erasure prevents the framework from inferring the element type from the collection contents. You must declare a fallback type so HAL can determine the embedded relation and `RepresentationModelProcessor` can locate matching processors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tìm kiếm không có kết quả với trang được yêu cầu nằm ngoài phạm vi.
-- Trả collection rỗng với HTTP 200 và hypermedia links.
-- Giữ embedded relation ổn định bằng CollectionModel.empty(Class) hoặc withFallbackType(...).
-- Dùng PagedResourcesAssembler.toEmptyModel(...) cho trang không có content.
-- Duy trì self link và search link ngay cả khi không có kết quả.
-- Hiểu vì sao processor không được áp dụng mặc định cho CollectionModel rỗng.
-- Kiểm thử response HAL của truy vấn không có kết quả.
+- Distinguish a search with no results from a requested page that is out of range.
+- Return an empty collection with HTTP 200 and hypermedia links.
+- Keep the embedded relation stable using `CollectionModel.empty(Class)` or `withFallbackType(...)`.
+- Use `PagedResourcesAssembler.toEmptyModel(...)` for pages with no content.
+- Preserve `self` and `search` links even when there are no results.
+- Understand why processors are not invoked by default for empty `CollectionModel` instances.
+- Test the HAL response of a query returning zero results.
 
-## Kết quả rỗng vẫn là một collection resource
+## Empty results are still a collection resource
 
-Giả sử client tìm các đơn hàng đã lưu trữ:
+Suppose a client searches for archived orders:
 
 ~~~http
 GET /api/orders?status=ARCHIVED
 Accept: application/hal+json
 ~~~
 
-Filter hợp lệ, endpoint hoạt động bình thường, nhưng không có đơn hàng nào có trạng thái ARCHIVED. Đây là một kết quả tìm kiếm rỗng, không phải lỗi định tuyến hay một item resource không tồn tại.
+The filter is valid and the endpoint works normally, yet no orders have the `ARCHIVED` status. This is an empty search result, not a routing error or a missing item resource.
 
-Với endpoint collection, nên trả HTTP 200 OK cùng representation của collection rỗng. Response có thể chứa:
+For a collection endpoint, return HTTP 200 OK with an empty collection representation. The response can contain:
 
-- Một embedded collection rỗng để client biết tập kết quả có kiểu tài nguyên nào.
-- Link self trỏ tới chính truy vấn đã thực hiện, bao gồm filter hiện tại.
-- Link search để client bắt đầu một truy vấn khác.
-- Metadata phân trang nếu endpoint hỗ trợ pagination.
+- An empty embedded collection so clients know which resource type the result set holds.
+- A `self` link pointing to the executed query, including active filters.
+- A `search` link so clients can initiate another query.
+- Pagination metadata if the endpoint supports pagination.
 
-Ví dụ HAL:
+HAL example:
 
 ~~~json
 {
@@ -53,35 +53,35 @@ Ví dụ HAL:
 }
 ~~~
 
-Client có thể đọc self để biết truy vấn nào vừa được thực hiện và dùng search để cung cấp filter khác. Việc không có item không làm mất khả năng điều hướng.
+The client can inspect `self` to see which query was executed and use `search` to supply different filters. Having zero items does not eliminate navigation capabilities.
 
-Không nên trả 404 Not Found chỉ vì collection tìm kiếm không có phần tử. 404 phù hợp khi client yêu cầu một tài nguyên cụ thể không tồn tại, ví dụ GET /api/orders/{id}. Không nên dùng 204 No Content nếu client cần nhận links hoặc metadata, vì status 204 không có response body.
+Do not return `404 Not Found` just because a search collection has no elements. `404` is appropriate when a client requests a specific nonexistent resource, such as `GET /api/orders/{id}`. Do not use `204 No Content` if clients need to receive links or metadata, because status `204` carries no response body.
 
-## Phân biệt ba tình huống
+## Distinguishing three scenarios
 
-Một response có content rỗng có thể xuất phát từ những nguyên nhân khác nhau:
+A response with empty content can arise from different causes:
 
-| Tình huống | Content | Metadata | Cách xử lý |
+| Scenario | Content | Metadata | Handling |
 |---|---:|---|---|
-| Filter hợp lệ nhưng không có bản ghi phù hợp | Rỗng | totalElements = 0, totalPages = 0 | Trả collection rỗng, giữ search/self links. |
-| Có kết quả nhưng client yêu cầu page vượt phạm vi | Rỗng | totalElements > 0, totalPages > 0 | Giữ metadata thật, cung cấp links để quay về trang hợp lệ. |
-| Filter hoặc tham số không hợp lệ | Không thực hiện truy vấn hợp lệ | Không phải kết quả tìm kiếm | Trả lỗi 400 theo hợp đồng validation. |
+| Valid filter with no matching records | Empty | totalElements = 0, totalPages = 0 | Return an empty collection and preserve search/self links. |
+| Results exist, but client requested an out-of-range page | Empty | totalElements > 0, totalPages > 0 | Preserve real metadata and provide links back to valid pages. |
+| Invalid filter or parameter | No valid query executed | Not a search result | Return a 400 error per the validation contract. |
 
-Ví dụ, database có 42 đơn hàng phù hợp với filter và size là 20. API có 3 trang. Nếu client yêu cầu page=8, content trang hiện tại rỗng nhưng totalElements vẫn là 42 và totalPages vẫn là 3. Client cần quay về first hoặc last thay vì nghĩ rằng filter không tìm thấy dữ liệu.
+For example, the database contains 42 orders matching the filter and `size` is 20. The API has 3 pages. If the client requests `page=8`, the current page's content is empty, while `totalElements` remains 42 and `totalPages` remains 3. The client needs to navigate back to `first` or `last` instead of assuming the filter matched no data.
 
-Với một item resource, tình huống khác hẳn:
+For an item resource, the situation is completely different:
 
 ~~~http
 GET /api/orders/does-not-exist
 ~~~
 
-Nếu ID không tồn tại, controller có thể trả 404. Đừng trộn ngữ nghĩa “không tìm thấy item” với “tìm kiếm collection không có kết quả”.
+If the ID does not exist, the controller can return `404`. Do not mix "item not found" semantics with "collection search returned no results".
 
-## Khai báo relation cho collection rỗng
+## Declaring relations for empty collections
 
-Khi collection có phần tử, Spring HATEOAS có thể xem kiểu của phần tử để xác định relation trong HAL. Khi collection rỗng, runtime chỉ nhìn thấy một CollectionModel không có item. Do Java type erasure, framework không thể tự biết CollectionModel đó chứa kiểu nào.
+When a collection has elements, Spring HATEOAS can inspect the element type to determine the HAL relation. When the collection is empty, the runtime sees only a `CollectionModel` without items. Due to Java type erasure, the framework cannot automatically know which type that `CollectionModel` holds.
 
-Hãy khai báo relation ổn định trên kiểu representation:
+Declare stable relations on the representation type:
 
 ~~~java
 import java.util.UUID;
@@ -93,9 +93,9 @@ public record OrderSummary(UUID id, String status) {
 }
 ~~~
 
-Annotation @Relation xác định relation cho item là order và collection là orders. Tên orders sẽ được dùng làm key trong _embedded.
+The `@Relation` annotation defines the item relation as `order` and the collection relation as `orders`. The name `orders` will be used as the key under `_embedded`.
 
-Tạo collection rỗng với fallback type:
+Create an empty collection with a fallback type:
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -104,7 +104,7 @@ CollectionModel<OrderSummary> empty =
         CollectionModel.empty(OrderSummary.class);
 ~~~
 
-Hoặc nếu model được tạo từ kết quả truy vấn:
+Or if the model is created from query results:
 
 ~~~java
 CollectionModel<OrderSummary> model =
@@ -112,11 +112,11 @@ CollectionModel<OrderSummary> model =
                 .withFallbackType(OrderSummary.class);
 ~~~
 
-Hai cách trên cung cấp kiểu dự phòng để serializer và hạ tầng hypermedia biết relation collection ngay cả khi results rỗng. Nếu không có @Relation, LinkRelationProvider dùng quy tắc mặc định hoặc pluralization được cấu hình; với hợp đồng công khai, nên khai báo relation rõ ràng để tên embedded không phụ thuộc tên class.
+Both approaches supply a fallback type so the serializer and hypermedia infrastructure know the collection relation even when `results` is empty. Without `@Relation`, `LinkRelationProvider` falls back to default rules or configured pluralization; for public contracts, declare relations explicitly so embedded keys do not depend on class names.
 
-## Giữ self và search links khi không có kết quả
+## Preserving self and search links when results are empty
 
-Link self mô tả truy vấn hiện tại. Link search mô tả nơi client có thể bắt đầu một truy vấn khác. Với search endpoint có query parameters, có thể dùng URI template để công bố các tham số mà client được phép truyền:
+The `self` link describes the current query. The `search` link describes where clients can start another query. For a search endpoint accepting query parameters, you can use a URI template to advertise the parameters clients are allowed to send:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -127,9 +127,9 @@ Link searchLink = Link.of(
         IanaLinkRelations.SEARCH);
 ~~~
 
-Link relation search là relation chuẩn IANA. URI template có các biến status và customerName; client có thể mở rộng template bằng những giá trị tìm kiếm mới mà không phải tự đoán cấu trúc endpoint.
+The `search` link relation is a standard IANA relation. The URI template contains the `status` and `customerName` variables; clients can expand the template with new search values without guessing the endpoint structure.
 
-Ví dụ controller trả CollectionModel:
+Example controller returning `CollectionModel`:
 
 ~~~java
 import java.util.List;
@@ -176,13 +176,13 @@ class OrderController {
 }
 ~~~
 
-ServletUriComponentsBuilder.fromCurrentRequest() lấy URI của request hiện tại, bao gồm query parameters đã gửi, để tạo self link. Search link là URI template cho một truy vấn mới. Nếu results rỗng, fallback type vẫn giữ relation orders trong HAL.
+`ServletUriComponentsBuilder.fromCurrentRequest()` captures the current request URI, including submitted query parameters, to build the `self` link. The `search` link is a URI template for a new query. Even if `results` is empty, the fallback type preserves the `orders` relation in HAL.
 
-Không tạo search link chỉ khi results có phần tử. Search link là khả năng của collection endpoint, không phụ thuộc kết quả truy vấn hiện tại. Cũng không nên thay self bằng search: self trỏ tới truy vấn đã chạy, còn search mô tả cách khởi tạo truy vấn mới.
+Do not add the `search` link only when `results` has elements. The `search` link is a capability of the collection endpoint, independent of the current query's results. Nor should you replace `self` with `search`: `self` points to the query that was run, whereas `search` describes how to initiate a new query.
 
-## CollectionModel.empty và RepresentationModelProcessor
+## CollectionModel.empty and RepresentationModelProcessor
 
-Một processor có thể bổ sung links dùng chung cho collection:
+A processor can attach shared links to a collection:
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -210,17 +210,17 @@ class OrderSearchProcessor
 }
 ~~~
 
-Có một chi tiết quan trọng: Spring HATEOAS không gọi RepresentationModelProcessor cho CollectionModel rỗng theo mặc định. Hạ tầng cần phân tích generic type để chọn processor, nhưng collection rỗng không có item để suy ra kiểu do Java type erasure.
+There is an important detail: Spring HATEOAS does not invoke `RepresentationModelProcessor` for empty `CollectionModel` instances by default. The infrastructure needs to inspect the generic type to match processors, yet an empty collection has no items from which to infer the type due to Java type erasure.
 
-Vì vậy, nếu muốn processor hoạt động với collection rỗng, hãy tạo model bằng CollectionModel.empty(OrderSummary.class) hoặc gọi withFallbackType(OrderSummary.class). Cách tạo fallback type ở ví dụ controller trước cũng bảo đảm processor có đủ thông tin kiểu.
+Therefore, if you want processors to run for empty collections, create the model with `CollectionModel.empty(OrderSummary.class)` or call `withFallbackType(OrderSummary.class)`. Setting the fallback type in the earlier controller example also ensures processors have sufficient type information.
 
-Nếu chỉ cần thêm links tại endpoint này, có thể thêm trực tiếp vào model như ví dụ controller. Processor phù hợp khi cùng một chính sách link áp dụng cho nhiều endpoint trả cùng kiểu collection.
+If you only need to add links at this single endpoint, you can attach them directly to the model as shown in the controller example. Processors are suited when a shared link policy applies across multiple endpoints returning the same collection type.
 
-## Kết quả rỗng có phân trang
+## Paginated empty results
 
-Khi endpoint hỗ trợ pagination, repository trả Page<T>. Page có thể rỗng vì filter không khớp hoặc vì page number vượt phạm vi. PagedResourcesAssembler chuyển Page thành PagedModel, nhưng khi content rỗng cần khai báo kiểu phần tử để tạo embedded collection relation.
+When an endpoint supports pagination, the repository returns `Page<T>`. A page can be empty either because no records matched the filter or because the page number is out of range. `PagedResourcesAssembler` converts `Page` into `PagedModel`, but when content is empty you must specify the element type to generate the embedded collection relation.
 
-Với một Page không có content, dùng toEmptyModel:
+For a `Page` with no content, use `toEmptyModel`:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -264,9 +264,9 @@ PagedModel<?> search(
 }
 ~~~
 
-toEmptyModel(Page, Class) tạo PagedModel với embedded wrapper rỗng cho kiểu phần tử được cung cấp. PagedResourcesAssembler vẫn sử dụng metadata của Page và cơ chế tạo pagination links. Ví dụ bổ sung self link nếu model chưa có relation đó, sau đó luôn bổ sung search link.
+`toEmptyModel(Page, Class)` creates a `PagedModel` with an empty embedded wrapper for the given element type. `PagedResourcesAssembler` still uses the `Page` metadata and its pagination link generation mechanism. The example adds a `self` link if the model does not already have that relation, then always adds the `search` link.
 
-Với filter hợp lệ không có kết quả, metadata có thể có dạng:
+For a valid filter with zero results, the metadata can look like:
 
 ~~~json
 {
@@ -291,13 +291,13 @@ Với filter hợp lệ không có kết quả, metadata có thể có dạng:
 }
 ~~~
 
-Không giả định mọi relation phân trang đều xuất hiện khi kết quả rỗng. Links first, prev, next và last phụ thuộc metadata hiện tại cùng chính sách của PagedResourcesAssembler. Hãy kiểm tra những links thực sự có ý nghĩa cho trạng thái trang, đồng thời giữ search link để client có thể thay đổi filter.
+Do not assume every pagination relation appears when results are empty. The `first`, `prev`, `next`, and `last` links depend on current metadata and `PagedResourcesAssembler` policies. Verify which links make sense for the page state while preserving the `search` link so clients can adjust filters.
 
-## Collection embedded rỗng trong một HAL document
+## Empty embedded collections inside a HAL document
 
-CollectionModel dùng khi collection là representation chính của endpoint. Nếu danh sách rỗng chỉ là một phần dữ liệu được nhúng trong một resource khác, dùng HalModelBuilder.
+`CollectionModel` is used when the collection is the primary representation of the endpoint. If an empty list is merely embedded data inside another resource, use `HalModelBuilder`.
 
-Ví dụ một đơn hàng có collection dòng hàng rỗng:
+Example of an order containing an empty line-items collection:
 
 ~~~java
 import java.util.Collections;
@@ -317,9 +317,9 @@ var document = HalModelBuilder.halModelOf(orderSummary)
         .build();
 ~~~
 
-Truyền OrderLineSummary.class giúp Spring HATEOAS xác định relation collection dù danh sách không có phần tử. Nếu gọi embed(collection) mà không cung cấp kiểu hoặc relation, builder không thể suy ra relation từ một collection rỗng và có thể bỏ trường tương ứng khỏi _embedded.
+Passing `OrderLineSummary.class` lets Spring HATEOAS resolve the collection relation even though the list has zero elements. If you call `embed(collection)` without supplying a type or relation, the builder cannot infer the relation from an empty collection and may omit the field from `_embedded`.
 
-Có thể truyền LinkRelation tường minh thay cho kiểu:
+You can pass an explicit `LinkRelation` instead of a class:
 
 ~~~java
 import java.util.Collections;
@@ -332,11 +332,11 @@ var document = HalModelBuilder.emptyHalModel()
         .build();
 ~~~
 
-Kết quả có key orderLines với mảng rỗng. Cách này hữu ích khi relation được quyết định theo ngữ cảnh document thay vì kiểu Java.
+The result has an `orderLines` key with an empty array. This approach is useful when the relation is determined by the document context rather than a Java type.
 
-## Kiểm thử kết quả tìm kiếm rỗng
+## Testing empty search results
 
-MockMvc nên kiểm tra status, media type, embedded relation và links:
+`MockMvc` tests should assert status, media type, embedded relation, and links:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -360,7 +360,7 @@ mockMvc.perform(get("/api/orders")
         .andExpect(jsonPath("$._links.search.templated").value(true));
 ~~~
 
-Với endpoint phân trang, kiểm tra metadata:
+For a paginated endpoint, verify metadata:
 
 ~~~java
 mockMvc.perform(get("/api/orders")
@@ -376,38 +376,38 @@ mockMvc.perform(get("/api/orders")
         .andExpect(jsonPath("$._links.search.href").exists());
 ~~~
 
-Nên có thêm test cho trang vượt phạm vi: content rỗng nhưng totalElements vẫn lớn hơn 0 và totalPages vẫn phản ánh tổng số kết quả. Test này bảo vệ khỏi việc nhầm một trang rỗng với một truy vấn không có kết quả.
+Add a test for an out-of-range page: content is empty, yet `totalElements` remains greater than 0 and `totalPages` still reflects the total result count. This test prevents confusing an empty page with a query that matched zero records.
 
-Nếu dùng RepresentationModelProcessor, tạo cả test với CollectionModel rỗng có fallback type và xác minh link processor đã được thêm. Nếu bỏ fallback type, processor có thể không được gọi dù model có generic type ở khai báo biến.
+If you use a `RepresentationModelProcessor`, add a test with an empty `CollectionModel` configured with a fallback type and verify that the processor's link was added. Without a fallback type, the processor may not be invoked even though the variable declaration carries a generic type.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-- **Trả 404 khi collection tìm kiếm rỗng:** 404 dành cho tài nguyên cụ thể không tồn tại; collection không có kết quả vẫn có thể trả 200.
-- **Trả 204 và làm mất hypermedia:** client không nhận được self, search hoặc page metadata.
-- **Dùng CollectionModel.empty() không có fallback type:** serializer hoặc processor không xác định được kiểu phần tử và embedded relation.
-- **Không khai báo relation ổn định:** key trong _embedded có thể phụ thuộc tên class hoặc pluralization mặc định.
-- **Chỉ thêm search link khi có kết quả:** client mất khả năng thay đổi filter đúng lúc cần tìm lại.
-- **Nhầm self với search:** self đại diện truy vấn hiện tại; search là URI hoặc URI template để thực hiện truy vấn.
-- **Coi trang ngoài phạm vi là không có kết quả:** kiểm tra totalElements và totalPages trước khi diễn giải content rỗng.
-- **Mong processor chạy trên collection rỗng mà không fallback type:** cung cấp fallback type khi tạo CollectionModel.
-- **Tự tạo embedded key bằng cách đoán tên:** dùng @Relation hoặc LinkRelationProvider để giữ relation đúng hợp đồng.
-- **Kiểm thử chỉ status 200:** cần kiểm tra embedded array, relation, links và page metadata.
+- **Returning 404 when a search collection is empty:** 404 is for specific nonexistent resources; a collection with no matches should still return 200.
+- **Returning 204 and losing hypermedia:** clients do not receive `self`, `search`, or page metadata.
+- **Using CollectionModel.empty() without a fallback type:** serializers or processors cannot determine the element type or embedded relation.
+- **Not declaring stable relations:** keys under `_embedded` may depend on class names or default pluralization.
+- **Adding the search link only when results exist:** clients lose the ability to adjust filters right when they need to search again.
+- **Confusing self with search:** `self` represents the current query; `search` is the URI or URI template to run a query.
+- **Treating an out-of-range page as zero results:** check `totalElements` and `totalPages` before interpreting empty content.
+- **Expecting processors to run on empty collections without a fallback type:** supply a fallback type when constructing `CollectionModel`.
+- **Creating embedded keys by guessing names:** use `@Relation` or `LinkRelationProvider` to keep relations aligned with the contract.
+- **Testing only status 200:** assert embedded arrays, relations, links, and page metadata.
 
-## Quy trình xử lý kết quả rỗng
+## Workflow for handling empty results
 
-1. Xác định đây là collection không có kết quả, trang ngoài phạm vi hay request filter không hợp lệ.
-2. Với collection search hợp lệ, trả HTTP 200 cùng CollectionModel hoặc PagedModel.
-3. Khai báo item/collection relation ổn định bằng @Relation hoặc LinkRelationProvider.
-4. Cung cấp fallback type cho collection rỗng bằng CollectionModel.empty(Class) hoặc withFallbackType(...).
-5. Với Page rỗng, dùng PagedResourcesAssembler.toEmptyModel(page, type).
-6. Giữ self link cho truy vấn hiện tại và search link cho truy vấn mới.
-7. Kiểm thử cả trường hợp không có kết quả, trang ngoài phạm vi và filter sai.
+1. Determine whether the case is a collection with no matches, an out-of-range page, or an invalid filter request.
+2. For a valid collection search, return HTTP 200 with `CollectionModel` or `PagedModel`.
+3. Declare stable item/collection relations using `@Relation` or `LinkRelationProvider`.
+4. Supply a fallback type for empty collections via `CollectionModel.empty(Class)` or `withFallbackType(...)`.
+5. For an empty `Page`, use `PagedResourcesAssembler.toEmptyModel(page, type)`.
+6. Preserve the `self` link for the current query and the `search` link for new queries.
+7. Test zero-result searches, out-of-range pages, and invalid filters.
 
-Kết quả rỗng vẫn là một trạng thái có ý nghĩa của collection resource. Khi Spring HATEOAS giữ được kiểu phần tử, relation, search link và page metadata, client có thể hiểu rằng truy vấn đã hợp lệ nhưng chưa tìm thấy item nào, đồng thời tiếp tục khám phá hoặc thay đổi điều kiện tìm kiếm.
+An empty result is still a meaningful state of a collection resource. When Spring HATEOAS preserves the element type, relations, search link, and page metadata, clients understand that the query was valid even though no items matched, and can continue exploring or refining search criteria.
 
-## Tài liệu tham khảo
+## References
 
-- Spring HATEOAS Reference Documentation, Collection resource representation model và empty collection models: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models.collection-resource
+- Spring HATEOAS Reference Documentation, Collection resource representation model and empty collection models: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models.collection-resource
 - Spring HATEOAS Reference Documentation, Processing empty collection models: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.representation-model-processors.empty-collection-models
 - Spring HATEOAS API, CollectionModel: https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/CollectionModel.html
 - Spring Data API, PagedResourcesAssembler: https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedResourcesAssembler.html

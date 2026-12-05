@@ -1,178 +1,178 @@
-# Chọn WebMVC hoặc WebFlux theo tải và thư viện nghiệp vụ
+# Choosing WebMVC or WebFlux Based on Load and Business Libraries
 
-## Bối cảnh và mục tiêu
+## Context and Goal
 
-Trong **Spring AI MCP**, một ứng dụng có thể đóng vai trò **MCP Server** để công bố tools, resources và prompts, hoặc **MCP Client** để gọi chúng từ `ChatClient`. Khi cần công bố MCP qua HTTP, Spring AI thường cung cấp các starter cho cả **Spring WebMVC** và **Spring WebFlux**. Chọn sai mô hình thực thi có thể làm tăng độ trễ, cạn luồng xử lý, gây quá tải connection pool hoặc tạo ra một ứng dụng “reactive” trên giấy nhưng vẫn chặn luồng ở mọi thao tác nghiệp vụ.
+In **Spring AI MCP**, an application can act as an **MCP Server** exposing tools, resources, and prompts, or an **MCP Client** invoking them from `ChatClient`. When exposing MCP over HTTP, Spring AI typically provides starters for both **Spring WebMVC** and **Spring WebFlux**. Choosing the wrong execution model can inflate latency, exhaust worker threads, overload connection pools, or create an application that looks "reactive" on paper yet blocks threads on every business operation.
 
-Bài này thuộc chương **Lựa chọn transport và mô hình thực thi**, tập trung vào câu hỏi: **nên chọn WebMVC hay WebFlux dựa trên tải thực tế và hệ sinh thái thư viện nghiệp vụ?**
+This lesson belongs to the **Choosing Transports and Execution Models** chapter and centers on one question: **should you choose WebMVC or WebFlux based on actual workload and your business library ecosystem?**
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt **transport MCP**, **web stack** và **mô hình thực thi đồng bộ/bất đồng bộ**.
-2. Đánh giá thư viện nghiệp vụ (JPA/JDBC, R2DBC, REST client, SDK của bên thứ ba) trước khi chọn stack.
-3. Thiết kế MCP Server và MCP Client tương ứng với WebMVC hoặc WebFlux.
-4. Nhận biết ảnh hưởng của số lời gọi đồng thời, thời gian đợi I/O, streaming, timeout và pool tài nguyên.
-5. Thử tải và giải thích được lựa chọn kỹ thuật bằng số đo, đồng thời giữ kiểm soát quyền truy cập cho từng lời gọi tool.
+1. Distinguish **MCP transport**, **web stack**, and **synchronous/asynchronous execution model**.
+2. Audit business libraries (JPA/JDBC, R2DBC, REST clients, third-party SDKs) before picking a stack.
+3. Design an MCP Server and MCP Client tailored to WebMVC or WebFlux.
+4. Recognize the impact of concurrent calls, I/O wait times, streaming, timeouts, and resource pools.
+5. Run load tests and justify architectural choices with measurements while preserving per-tool-call access control.
 
-> **Lưu ý phiên bản:** Spring AI, MCP Java SDK, Spring Boot và đặc tả MCP phát triển theo những chu kỳ riêng. Các tên starter, property và API dưới đây thể hiện cấu trúc thường gặp trong họ `spring-ai-starter-mcp-*`; cần kiểm tra phiên bản đang sử dụng trước khi sao chép cấu hình. Bài học minh họa nguyên lý chọn kiến trúc; không xem một kết quả đo tải cụ thể hoặc một tên property là đúng cho mọi môi trường.
+> **Version note:** Spring AI, the MCP Java SDK, Spring Boot, and the MCP specification evolve on separate release cycles. Starter names, properties, and APIs shown below reflect common patterns in the `spring-ai-starter-mcp-*` family; verify them against your active version before copying configurations. This lesson illustrates architectural selection principles; do not treat any specific benchmark number or property name as universally valid across all environments.
 
-## 1. Trước tiên, tách ba quyết định khác nhau
+## 1. First, Separate Three Different Decisions
 
-Một dự án thường nhầm **WebFlux = bất đồng bộ = Streamable HTTP** hoặc **WebMVC = đồng bộ = STDIO**. Thực tế, đây là các trục lựa chọn khác nhau.
+Projects often conflate **WebFlux = asynchronous = Streamable HTTP** or **WebMVC = synchronous = STDIO**. In reality, these are distinct decision axes.
 
-| Trục quyết định | Các phương án | Câu hỏi cần trả lời |
+| Decision Axis | Options | Question to Answer |
 | --- | --- | --- |
-| **Transport MCP** | STDIO, Streamable HTTP; HTTP+SSE đời cũ khi cần tương thích | Client và server trao đổi thông điệp MCP qua kênh nào? |
-| **Web application stack** | Spring WebMVC, Spring WebFlux | Ứng dụng xử lý kết nối/request HTTP theo mô hình nào? |
-| **Execution API** | API đồng bộ, reactive (`Mono`/`Flux`), async callback theo SDK | Lời gọi và nghiệp vụ trả kết quả, chờ I/O, truyền lỗi thế nào? |
-| **Thư viện dữ liệu/tích hợp** | JDBC/JPA, R2DBC, `RestClient`, `WebClient`, vendor SDK | Những phần quan trọng thực sự **blocking** hay **non-blocking**? |
+| **MCP Transport** | STDIO, Streamable HTTP; legacy HTTP+SSE when needed for compatibility | Over which channel do Client and Server exchange MCP messages? |
+| **Web application stack** | Spring WebMVC, Spring WebFlux | How does the application process HTTP connections and requests? |
+| **Execution API** | Synchronous API, reactive (`Mono`/`Flux`), SDK async callbacks | How do tool calls and business logic return results, await I/O, and propagate errors? |
+| **Data/integration libraries** | JDBC/JPA, R2DBC, `RestClient`, `WebClient`, vendor SDKs | Are the critical path components genuinely **blocking** or **non-blocking**? |
 
-Một MCP Server dùng **Streamable HTTP** có thể chạy trên **WebMVC** hoặc **WebFlux**, tùy starter/phiên bản hỗ trợ. **STDIO** dùng stdin/stdout của tiến trình, nên việc so sánh WebMVC với WebFlux gần như không phải trọng tâm của bản thân kênh STDIO. Chọn `server.type: ASYNC` (nếu phiên bản có property này) cũng không làm các thư viện JDBC tự trở thành non-blocking.
+An MCP Server using **Streamable HTTP** can run on either **WebMVC** or **WebFlux**, depending on starter/version support. **STDIO** uses process stdin/stdout, so comparing WebMVC vs. WebFlux is largely irrelevant to the STDIO channel itself. Likewise, setting `server.type: ASYNC` (if your version has that property) does not magically turn JDBC libraries non-blocking.
 
 ~~~mermaid
 flowchart LR
-    User["Người dùng"] --> Chat["Ứng dụng ChatClient"]
+    User["User"] --> Chat["ChatClient Application"]
     Chat --> Client["Spring AI MCP Client"]
     Client --> Transport{"MCP transport"}
-    Transport -->|STDIO| Proc["MCP Server tiến trình con"]
+    Transport -->|STDIO| Proc["Child-process MCP Server"]
     Transport -->|Streamable HTTP| Stack{"HTTP web stack"}
     Stack --> MVC["Spring WebMVC"]
     Stack --> Flux["Spring WebFlux"]
     MVC --> Business["Business tools"]
     Flux --> Business
-    Business --> Downstream{"Thư viện nghiệp vụ"}
-    Downstream --> Blocking["JDBC/JPA/SDK blocking"]
-    Downstream --> Reactive["R2DBC/WebClient/reactive SDK"]
+    Business --> Downstream{"Business libraries"}
+    Downstream --> Blocking["Blocking JDBC/JPA/SDKs"]
+    Downstream --> Reactive["R2DBC/WebClient/reactive SDKs"]
 ~~~
 
-**Điểm mấu chốt:** Độ chịu tải không đến từ nhãn “reactive” mà từ toàn bộ đường đi: HTTP ingress → MCP dispatcher → tool handler → service → database/API bên ngoài → trả kết quả về model.
+**Key takeaway:** Load capacity comes not from a "reactive" label, but from the entire end-to-end path: HTTP ingress → MCP dispatcher → tool handler → service → database/external API → response back to the model.
 
-## 2. WebMVC và WebFlux vận hành ra sao?
+## 2. How Do WebMVC and WebFlux Operate?
 
-### 2.1. WebMVC: mô hình Servlet quen thuộc
+### 2.1. WebMVC: The Familiar Servlet Model
 
-Spring WebMVC thường chạy trên Servlet container như Tomcat. Với một request xử lý đồng bộ, container cấp một luồng xử lý; nếu tool gọi JDBC và chờ 400 ms, luồng đó có thể phải chờ cho đến khi I/O hoàn tất. Mô hình này thuận tiện khi business service, thư viện xác thực hoặc kho dữ liệu đều cung cấp API blocking.
+Spring WebMVC typically runs on a Servlet container such as Tomcat. For a synchronously handled request, the container assigns a worker thread; if a tool executes JDBC and waits 400 ms, that thread may remain occupied until I/O finishes. This model works smoothly when business services, auth libraries, and data stores expose blocking APIs.
 
-Ưu điểm thực tế:
+Practical advantages:
 
-- Dễ tích hợp hệ sinh thái **Spring MVC, Spring Security Servlet, Spring Data JPA, JDBC, Hibernate** và các SDK đồng bộ.
-- Dễ theo dõi luồng gọi tuần tự, đặt transaction và xử lý ngoại lệ với code imperative.
-- Đơn giản hơn khi nhóm phát triển và monitoring hiện hữu đã chuẩn hóa trên Servlet.
-- Có thể xử lý nhiều request hiệu quả bằng cách điều chỉnh thread pools, timeout, connection pools và — khi điều kiện phiên bản phù hợp — **virtual threads**.
+- Seamless integration with **Spring MVC, Servlet Spring Security, Spring Data JPA, JDBC, Hibernate**, and synchronous SDKs.
+- Easy-to-follow sequential call flows, transaction boundaries, and imperative exception handling.
+- Lower friction when the team and existing monitoring are already standardized on Servlet stacks.
+- Handles high request volumes effectively by tuning thread pools, timeouts, connection pools, and—on compatible versions—**virtual threads**.
 
-Giới hạn cần tính đến: request chờ I/O dài có thể giữ luồng đồng thời; số lượng luồng lớn làm tăng chi phí điều phối và bộ nhớ. Dù WebMVC có các cơ chế Servlet async/streaming, không nên suy ra mọi handler MVC luôn giữ một luồng suốt vòng đời, cũng không nên coi WebMVC không thể streaming.
+Limitations to factor in: requests waiting on long I/O can tie up concurrent threads; large thread counts increase scheduling overhead and memory footprint. While WebMVC supports Servlet async/streaming mechanisms, neither assume every MVC handler blocks a thread for its entire lifetime nor assume WebMVC cannot stream.
 
-### 2.2. WebFlux: mô hình reactive và event loop
+### 2.2. WebFlux: The Reactive and Event-Loop Model
 
-Spring WebFlux hỗ trợ mô hình reactive, thường triển khai với Reactor Netty. Các luồng event loop điều phối I/O mà không cần một luồng chờ riêng cho từng socket/request, trong khi `Mono` và `Flux` biểu diễn kết quả có thể đến trong tương lai hoặc một chuỗi kết quả.
+Spring WebFlux supports a reactive programming model, typically running on Reactor Netty. Event-loop threads multiplex I/O without dedicating a blocked thread per socket or request, while `Mono` and `Flux` represent future single values or streams of items.
 
-Ưu điểm nổi bật khi đường đi **thực sự non-blocking**:
+Standout advantages when the path is **genuinely non-blocking**:
 
-- Giữ mức sử dụng luồng thấp hơn cho nhiều kết nối đang chờ mạng.
-- Hợp với workflow gọi nhiều HTTP service/database reactive và các kết nối streaming kéo dài.
-- Reactor cung cấp các toán tử xử lý timeout, composition, cancellation và backpressure trong pipeline.
-- Hợp với tổ chức đã dùng WebClient, R2DBC hoặc các service/reactive SDK nhất quán.
+- Keeps thread count low across many connections waiting on network I/O.
+- Suits workflows calling multiple reactive HTTP services or reactive databases and holding long-lived streaming connections.
+- Reactor provides operators for timeouts, composition, cancellation, and backpressure across the pipeline.
+- Aligns well with teams already standardized on `WebClient`, R2DBC, and reactive service/SDK stacks.
 
-Rủi ro chính: **blocking trên event loop**. Một `repository.findById(...)` JDBC, `Thread.sleep(...)`, `.block()` hoặc SDK đồng bộ chạy trực tiếp trên event loop có thể làm nhiều request khác cùng bị chậm.
+Primary risk: **blocking the event loop**. A JDBC `repository.findById(...)`, `Thread.sleep(...)`, `.block()`, or synchronous SDK executed directly on an event-loop thread can stall many unrelated requests simultaneously.
 
 ~~~mermaid
 flowchart TD
     Request["HTTP MCP request"] --> Choice{"Business I/O"}
-    Choice -->|JDBC/JPA blocking| MVC["WebMVC + imperative service"]
-    Choice -->|Reactive end-to-end| WF["WebFlux + reactive service"]
-    Choice -->|Thư viện hỗn hợp| Hybrid["Đo tải / cô lập blocking / cân nhắc WebMVC"]
-    Hybrid --> DBPool["Giới hạn pool và concurrency"]
-    MVC --> Measure["Benchmark đường đi MCP thực"]
+    Choice -->|Blocking JDBC/JPA| MVC["WebMVC + imperative service"]
+    Choice -->|End-to-end reactive| WF["WebFlux + reactive service"]
+    Choice -->|Mixed libraries| Hybrid["Load test / isolate blocking / consider WebMVC"]
+    Hybrid --> DBPool["Limit pools and concurrency"]
+    MVC --> Measure["Benchmark the real MCP path"]
     WF --> Measure
     DBPool --> Measure
 ~~~
 
-WebFlux không đảm bảo sẽ nhanh hơn WebMVC ở request đơn lẻ. Trong workload CPU-bound, blocking DB-heavy hoặc ít kết nối đồng thời, lợi ích thường nhỏ và độ phức tạp có thể tăng.
+WebFlux does not guarantee lower latency than WebMVC for an individual request. For CPU-bound, blocking DB-heavy, or low-concurrency workloads, gains are often small while complexity increases.
 
-### 2.3. So sánh theo đặc tính
+### 2.3. Feature-by-Feature Comparison
 
-| Tiêu chí | WebMVC | WebFlux |
+| Criterion | WebMVC | WebFlux |
 | --- | --- | --- |
-| Cách viết nghiệp vụ chủ đạo | Imperative, method trả giá trị trực tiếp | Reactive với `Mono`/`Flux` |
-| Threading thường gặp | Servlet worker threads; có hỗ trợ xử lý async | Event loop cho I/O và các scheduler khi cần |
-| Tích hợp JPA/JDBC blocking | Tự nhiên | Phải cô lập blocking; vẫn bị giới hạn connection pool |
-| Tích hợp `WebClient`, R2DBC | Có thể dùng một số API reactive ngay cả từ MVC | Phù hợp với pipeline non-blocking xuyên suốt |
-| Streaming/long-lived HTTP | Làm được, cần quản trị async/thread và resources | Tự nhiên với publisher và backpressure phù hợp |
-| Mức phức tạp với nhóm code imperative | Thường thấp hơn | Có thêm Reactor, context/cancellation/error handling |
-| Tiềm năng ở tải I/O đồng thời cao | Có thể mở rộng bằng tuning/virtual threads | Thường thuận lợi nếu end-to-end non-blocking |
-| Phù hợp use case | Business service hiện hữu dùng MVC/JPA/SDK blocking | Gateway/aggregator nhiều kết nối I/O và SDK reactive |
+| Dominant business style | Imperative; methods return values directly | Reactive with `Mono`/`Flux` |
+| Typical threading | Servlet worker threads; async processing supported | Event loop for I/O plus schedulers where needed |
+| Blocking JPA/JDBC integration | Natural | Must isolate blocking calls; still constrained by connection pool |
+| `WebClient`, R2DBC integration | Can invoke some reactive APIs from MVC | Natural fit for end-to-end non-blocking pipelines |
+| Streaming / long-lived HTTP | Possible with proper async/thread/resource management | Natural fit with compatible publishers and backpressure |
+| Complexity for imperative teams | Generally lower | Adds Reactor, context propagation, cancellation, error signals |
+| Potential at high concurrent I/O | Scales via tuning / virtual threads | Typically advantageous when end-to-end non-blocking |
+| Best-fit use cases | Existing business services on MVC/JPA/blocking SDKs | Gateways/aggregators with many concurrent I/O links and reactive SDKs |
 
-Không chọn bằng khẩu hiệu “WebFlux cho production, WebMVC cho demo”. **Cả hai có thể chạy production** nếu được đánh giá với workload và thư viện thực tế.
+Never pick by slogan ("WebFlux for production, WebMVC for demos"). **Both are production-ready** when evaluated against real workloads and libraries.
 
-## 3. Đọc tải để chọn: concurrency quan trọng hơn một con số RPS
+## 3. Reading Load to Decide: Concurrency Matters More Than Raw RPS
 
-MCP Server không chỉ trả HTTP response thông thường. Một lần `tools/call` có thể phải chờ database, gọi API nội bộ, yêu cầu phê duyệt hoặc truy vấn nhiều nguồn. Những lần chờ này quyết định số request đồng thời và độ dài hàng đợi.
+An MCP Server does more than return trivial HTTP responses. A single `tools/call` may wait on a database, call internal APIs, await approval, or query multiple sources. Those wait times dictate concurrency and queue depth.
 
-Theo định luật Little ở hệ thống ổn định:
+By Little's Law in a stable system:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số request trung bình đang trong hệ thống, bao gồm request chạy và chờ;
-- \(\lambda\): thông lượng hoàn tất trung bình, request/giây;
-- \(W\): thời gian trung bình một request ở trong hệ thống, tính theo giây.
+- \(L\): average number of requests in the system (both executing and waiting);
+- \(\lambda\): average completion throughput, in requests/second;
+- \(W\): average time a request spends in the system, in seconds.
 
-Ví dụ, nếu service đạt **150 tool calls/giây** và trung bình mỗi lời gọi ở trong hệ thống **0,4 giây**, sẽ có khoảng **60 lời gọi đồng thời** trong hệ thống ở trạng thái ổn định. Nếu API phụ trợ chậm hơn, lượng request đang chờ sẽ tăng dù số request/giây từ client không đổi.
+For example, if a service completes **150 tool calls/second** and each call spends an average of **0.4 seconds** in the system, there will be roughly **60 concurrent calls** in flight at steady state. If a downstream API slows down, in-flight concurrency rises even if the client request rate stays unchanged.
 
-**Đây là quan hệ của giá trị trung bình**, không được dùng trực tiếp p95/p99 latency để khẳng định concurrency trung bình. Để sizing, còn phải đo burst, phân phối latency, giới hạn thread và connection pool.
+**This relationship holds for averages**—never plug p95/p99 latency directly into Little's Law to compute average concurrency. For capacity sizing, also measure bursts, latency distributions, thread limits, and connection pools.
 
-### 3.1. Chú ý nút nghẽn phía dưới
+### 3.1. Watch Downstream Bottlenecks
 
-Giả sử `get_order_status` đọc dữ liệu từ PostgreSQL qua JPA và dùng connection pool tối đa 20 kết nối. Cho dù một MCP Server WebFlux xử lý hàng nghìn HTTP socket cùng lúc, số truy vấn DB thực thi đồng thời vẫn bị giới hạn bởi pool, SQL và khả năng của PostgreSQL. Nếu hàng trăm lời gọi cùng chờ một pool 20 kết nối, đổi web stack không loại bỏ hàng đợi tại database.
+Suppose `get_order_status` reads from PostgreSQL via JPA using a connection pool capped at 20 connections. Even if a WebFlux MCP Server handles thousands of HTTP sockets concurrently, concurrent database queries remain bounded by that 20-connection pool, SQL performance, and PostgreSQL capacity. If hundreds of calls queue for 20 connections, changing the web stack will not eliminate database queueing.
 
-Một số giới hạn cần đo độc lập:
+Limits to measure independently:
 
-| Tài nguyên | Dấu hiệu quá tải | Hướng xử lý |
+| Resource | Overload Signal | Mitigation Direction |
 | --- | --- | --- |
-| Servlet thread pool | Active threads gần tối đa, queue tăng | Đo thời gian chờ I/O; tuning threads/timeout hoặc thay execution model khi có cơ sở |
-| Reactor Netty event loop | Event-loop latency tăng; throughput tụt khi có blocking | Tìm `.block()`/JDBC/SDK blocking trên event loop và sửa luồng thực thi |
-| JDBC/R2DBC connection pool | Acquire latency, pending acquisitions, timeout tăng | Tối ưu SQL, pool, concurrency và năng lực DB |
-| Downstream HTTP | p95/p99 tăng, nhiều timeout, rate limit | Timeout hợp lý, bulkhead, cache, giới hạn đồng thời |
-| CPU/model inference | CPU hoặc quota model đạt trần | Giảm công việc CPU, scale tài nguyên, kiểm soát quota |
-| Memory / GC | Heap, allocation, GC pause tăng | Tối ưu buffering, object lifetime, streaming và queue |
+| Servlet thread pool | Active threads near max, growing queue | Measure I/O wait time; tune threads/timeouts or revisit execution model with evidence |
+| Reactor Netty event loop | Rising event-loop latency; throughput drops under blocking | Hunt down `.block()`/JDBC/blocking SDKs on the event loop and fix execution flow |
+| JDBC/R2DBC connection pool | Rising acquire latency, pending acquisitions, timeouts | Optimize SQL, pool sizing, concurrency caps, and DB capacity |
+| Downstream HTTP | Rising p95/p99, frequent timeouts, rate limits | Tune timeouts, bulkheads, caching, and concurrency limits |
+| CPU / model inference | CPU or model quota saturated | Reduce CPU work, scale resources, enforce quotas |
+| Memory / GC | Rising heap, allocations, GC pauses | Optimize buffering, object lifetimes, streaming, and queues |
 
-### 3.2. Khi nào một kết nối streaming dài làm thay đổi lựa chọn?
+### 3.2. When Do Long-Lived Streaming Connections Change the Choice?
 
-Transport **Streamable HTTP** có thể truyền response dạng stream khi hợp đồng và phiên bản hỗ trợ. Một client có thể mở nhiều luồng đang chờ dữ liệu. WebFlux có lợi thế khi phần còn lại của pipeline là reactive và nhu cầu giữ nhiều kết nối chờ I/O là lớn. Tuy nhiên, **streaming HTTP không đồng nghĩa chạy tool nghiệp vụ non-blocking**: nếu handler cuối cùng phải chờ một API blocking, điểm nghẽn vẫn tồn tại.
+The **Streamable HTTP** transport can stream responses when supported by the contract and version. A single client may hold multiple streams awaiting data. WebFlux shines when the rest of the pipeline is reactive and many connections wait on I/O simultaneously. However, **HTTP streaming does not automatically make business tool execution non-blocking**: if the underlying handler blocks on a synchronous API, the bottleneck stays.
 
-Quan sát cả vòng đời: số stream đang mở, thời gian giữ session, thời gian từ khi tool bắt đầu đến nội dung đầu tiên, client disconnect/cancel và cách gateway xử lý idle timeout.
+Observe the full lifecycle: open stream counts, session hold times, time to first chunk after tool start, client disconnects/cancellations, and gateway idle-timeout behavior.
 
-## 4. Kiểm kê thư viện nghiệp vụ trước khi quyết định
+## 4. Audit Business Libraries Before Deciding
 
-Trước khi thay web stack, lập bảng các thành phần **trên đường đi thực tế của tool**. Một dự án có thể dùng WebFlux ở controller nhưng gọi SDK đồng bộ ở tầng nghiệp vụ; khi đó throughput vẫn bị chi phối bởi phần blocking.
+Before switching web stacks, inventory every component **on the actual tool execution path**. A project can run WebFlux in the controller layer while calling a synchronous SDK in the business layer; throughput remains governed by the blocking part.
 
-| Thư viện/thành phần | Đặc điểm điển hình | Lựa chọn hợp lý |
+| Library / Component | Typical Characteristic | Reasonable Choice |
 | --- | --- | --- |
-| Spring Data JPA/Hibernate | JDBC và transaction đồng bộ | **WebMVC** thường đơn giản hơn |
-| Spring JDBC / `JdbcTemplate` | Blocking | WebMVC; hoặc cô lập khỏi event loop nếu bắt buộc dùng WebFlux |
-| R2DBC / reactive repository | API non-blocking nếu driver và đường đi hỗ trợ | WebFlux thuận lợi |
-| `RestTemplate`, `RestClient` | HTTP request blocking | WebMVC hoặc cô lập blocking |
-| `WebClient` | API reactive | Kết hợp tốt với WebFlux; WebMVC vẫn có thể sử dụng |
-| Vendor SDK chỉ có method đồng bộ | Thường blocking; phải đọc API thực tế | Không gọi trực tiếp trên event loop |
-| Vendor SDK có async API | Có thể sử dụng callback/future/non-blocking; cần xác minh implementation | Chọn theo SDK, không suy từ chữ “Async” |
-| Spring Security Servlet | Context dựa nhiều vào request/thread model | Hợp với MVC; cần chuyển cách quản trị context nếu sang WebFlux |
-| Spring Security reactive | Reactor context, reactive authorization | Hợp với WebFlux, cần bảo toàn context khi đổi scheduler |
-| LLM/model client | Phụ thuộc provider và API gọi/stream | Kiểm tra thực tế API của Spring AI/model starter |
+| Spring Data JPA / Hibernate | Blocking JDBC and synchronous transactions | **WebMVC** is usually simpler |
+| Spring JDBC / `JdbcTemplate` | Blocking | WebMVC; or isolate off the event loop if WebFlux is mandatory |
+| R2DBC / reactive repositories | Non-blocking API when driver and path support it | Favors WebFlux |
+| `RestTemplate`, `RestClient` | Blocking HTTP requests | WebMVC or isolate blocking calls |
+| `WebClient` | Reactive API | Pairs well with WebFlux; still usable from WebMVC |
+| Vendor SDK with sync-only methods | Typically blocking; inspect actual implementation | Never invoke directly on the event loop |
+| Vendor SDK with async API | May use callbacks/futures/non-blocking; verify internals | Decide from SDK behavior, not the word "Async" |
+| Servlet Spring Security | Request/thread-bound context model | Fits MVC; requires context rework if moving to WebFlux |
+| Reactive Spring Security | Reactor context, reactive authorization | Fits WebFlux; preserve context across schedulers |
+| LLM / model client | Depends on provider and call/stream API | Check actual Spring AI / model starter APIs |
 
-**Quy tắc quyết định đầu tiên:** Nếu phần lớn nghiệp vụ dùng JPA/JDBC và REST client đồng bộ, **ưu tiên WebMVC**; chỉ chuyển WebFlux khi có phép đo cho thấy lợi ích đáng kể và đã giải quyết mọi điểm blocking chính. Nếu use case chủ yếu proxy/aggregate nhiều nguồn reactive với lượng kết nối chờ I/O lớn, **WebFlux là ứng viên hợp lý**.
+**First rule of thumb:** If most business logic relies on JPA/JDBC and synchronous REST clients, **start with WebMVC**; switch to WebFlux only when measurements prove substantial gain and every major blocking point has been addressed. If your use case mostly proxies or aggregates reactive sources with high concurrent I/O wait, **WebFlux is a strong candidate**.
 
-### 4.1. Sự khác nhau giữa concurrency và parallelism
+### 4.1. Difference Between Concurrency and Parallelism
 
-**Concurrency** nghĩa là nhiều lời gọi có thể được quản lý xen kẽ khi chờ I/O; **parallelism** nghĩa là nhiều tác vụ thực sự cùng chiếm CPU ở các lõi khác nhau. WebFlux giúp tổ chức concurrency trên ít luồng hơn trong đường đi non-blocking. Nó không tự làm phép biến đổi CPU trong tool trở nên nhanh hoặc thực thi song song hơn.
+**Concurrency** means interleaving multiple in-flight operations while awaiting I/O; **parallelism** means executing multiple CPU tasks simultaneously across cores. WebFlux improves concurrency with fewer threads along non-blocking paths. It does not make CPU-heavy computation inside a tool run faster or execute in parallel by itself.
 
-Với tool tính toán tốn CPU, cần tối ưu thuật toán và dùng executor/scheduler phù hợp; tránh đẩy tính toán nặng vào event loop. Với tool chờ database, cần tối ưu query và pool trước khi tăng concurrency không giới hạn.
+For CPU-intensive tools, optimize algorithms and assign dedicated executors/schedulers; keep heavy computation off the event loop. For DB-bound tools, optimize queries and pools before scaling concurrency endlessly.
 
-## 5. Tổ chức Spring AI MCP Server cho WebMVC
+## 5. Structuring a Spring AI MCP Server for WebMVC
 
-Giả sử `orders-mcp` công bố một tool xem trạng thái đơn hàng với Spring Data JPA. Chọn starter WebMVC tương ứng với phiên bản Spring AI đang dùng:
+Suppose `orders-mcp` exposes an order-status tool backed by Spring Data JPA. Choose the WebMVC starter matching your Spring AI version:
 
 ~~~xml
 <dependency>
@@ -181,7 +181,7 @@ Giả sử `orders-mcp` công bố một tool xem trạng thái đơn hàng vớ
 </dependency>
 ~~~
 
-Ứng dụng Spring Boot có thể cấu hình (minh họa cho nhánh Spring AI hỗ trợ Streamable HTTP):
+The Spring Boot application can be configured as follows (illustrative for Spring AI branches supporting Streamable HTTP):
 
 ~~~yaml
 server:
@@ -202,9 +202,9 @@ spring:
           tool: true
 ~~~
 
-Tùy bản Spring AI, key `protocol`, `capabilities.tool`, endpoint HTTP và enum có thể khác. Cần kiểm tra rằng **`initialize`** và **`tools/list`** hoạt động trên endpoint đúng, thay vì chỉ thấy Spring Boot khởi động thành công.
+Depending on the Spring AI version, the `protocol` key, `capabilities.tool`, HTTP endpoint path, and enum names may differ. Verify that **`initialize`** and **`tools/list`** succeed on the actual endpoint rather than assuming Spring Boot startup equals a working MCP Server.
 
-Một tool đơn giản, minh họa kiểm tra quyền ở service:
+A simple tool illustrating service-level authorization checks:
 
 ~~~java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -224,9 +224,9 @@ class OrderTools {
         this.service = service;
     }
 
-    @Tool(description = "Tra cứu trạng thái đơn được phép xem")
+    @Tool(description = "Look up status of an order the user is authorized to view")
     public String getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId) {
+            @ToolParam(description = "Order ID") String orderId) {
         return service.getVisibleStatus(orderId);
     }
 }
@@ -242,13 +242,13 @@ class McpToolsConfiguration {
 }
 ~~~
 
-**`OrderQueryService` là service nghiệp vụ tự triển khai**, yêu cầu truy cập danh tính đã xác thực của **lời gọi MCP hiện tại**, sau đó kiểm scope, tenant và quyền trên `orderId`. Không suy rằng công cụ được công bố thì mọi người có quyền gọi. Các lớp business, security và repository thực tế sẽ bổ sung trong dự án.
+**`OrderQueryService` is a custom business service**, which must read the verified identity of the **current MCP caller** and enforce scopes, tenant isolation, and permissions on `orderId`. Never assume every user is permitted to invoke an advertised tool. Real business, security, and repository classes belong in your application codebase.
 
-WebMVC phù hợp với cách triển khai đồng bộ ở ví dụ này vì request đi vào tool, kiểm quyền, rồi truy vấn JPA. Điểm cần kiểm tra là cấu hình timeout, kích thước thread pool, pool kết nối DB và việc giải phóng tài nguyên khi request thất bại.
+WebMVC suits this synchronous implementation cleanly because a request enters the tool, checks authorization, and executes JPA. Key items to verify are timeouts, worker thread pool sizing, DB connection pool limits, and resource cleanup on failed requests.
 
-### 5.1. Virtual threads là lựa chọn trung gian, không phải phương thuốc chung
+### 5.1. Virtual Threads Are a Middle Ground, Not a Cure-All
 
-Trong **Spring Boot 3.2+ với Java 21+ và runtime tương thích**, cấu hình:
+On **Spring Boot 3.2+ with Java 21+ and compatible runtimes**, enabling:
 
 ~~~yaml
 spring:
@@ -257,20 +257,20 @@ spring:
       enabled: true
 ~~~
 
-có thể khiến các thành phần được Spring Boot quản lý sử dụng **virtual threads** ở những chỗ được hỗ trợ. Điều này có thể giảm chi phí duy trì nhiều luồng chờ I/O và giúp ứng dụng imperative phục vụ nhiều request hơn trong một số workload.
+allows Spring Boot-managed components to use **virtual threads** where supported. This can lower the cost of holding many I/O-waiting threads and help imperative applications handle higher concurrency on suitable workloads.
 
-Tuy nhiên:
+However:
 
-- Virtual threads **không tăng** số connection DB hoặc quota API; giới hạn downstream vẫn còn.
-- Các trường hợp pinning, native code, synchronized section và cấu hình container có thể ảnh hưởng hiệu quả thực tế.
-- Phải kiểm tra framework version và benchmark cả latency, memory, throughput, không chỉ số lượng threads.
-- Không thay thiết kế timeout, bulkhead, permission check hoặc transactional boundary bằng một flag.
+- Virtual threads **do not increase** database connection counts or external API quotas; downstream limits remain.
+- Carrier-thread pinning, native calls, `synchronized` blocks, and container settings can affect real-world gains.
+- Verify framework compatibility and benchmark latency, memory, and throughput—not just thread counts.
+- Never substitute a single flag for proper timeouts, bulkheads, permission checks, and transaction boundaries.
 
-Nếu nhóm có hệ sinh thái JPA blocking nhưng cần tăng số request đang chờ I/O, WebMVC + virtual threads có thể đáng thử trước khi viết lại toàn bộ business service thành reactive.
+If your team relies on a blocking JPA stack yet needs higher concurrent I/O wait capacity, WebMVC + virtual threads is worth benchmarking before rewriting business logic into reactive pipelines.
 
-## 6. Tổ chức Spring AI MCP Server cho WebFlux
+## 6. Structuring a Spring AI MCP Server for WebFlux
 
-Với một server chủ yếu gọi reactive HTTP API hoặc reactive DB, dùng starter WebFlux **nếu phiên bản Spring AI được chọn hỗ trợ**:
+For a server primarily calling reactive HTTP APIs or reactive databases, use the WebFlux starter **if supported by your chosen Spring AI version**:
 
 ~~~xml
 <dependency>
@@ -279,7 +279,7 @@ Với một server chủ yếu gọi reactive HTTP API hoặc reactive DB, dùng
 </dependency>
 ~~~
 
-Ví dụ cấu hình cùng ý định MCP:
+Illustrative configuration with matching MCP intent:
 
 ~~~yaml
 server:
@@ -300,9 +300,9 @@ spring:
           tool: true
 ~~~
 
-**Không có quy tắc “WebFlux thì bắt buộc type ASYNC” ở mọi phiên bản**. Cách đăng ký MCP tool và mapping giữa callback đồng bộ/bất đồng bộ là chi tiết của Spring AI MCP starter và SDK đang dùng. Property chỉ minh họa ý định; bạn phải xác minh constructor/provider/handler thực tế hỗ trợ reactive return type trước khi công bố tool.
+**There is no universal rule saying "WebFlux mandates type ASYNC" across every release.** How MCP tools register and how sync/async callbacks map depend on your Spring AI MCP starter and SDK. Properties only show intent; verify that your actual builder/provider/handler supports reactive return types before exposing tools.
 
-Đối với **business service**, có thể sử dụng `WebClient` để không chặn luồng khi gọi một API downstream:
+In the **business service**, `WebClient` avoids blocking threads when calling a downstream API:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -329,11 +329,11 @@ class ReactiveOrderGateway {
 }
 ~~~
 
-`OrderStatus` là DTO tự định nghĩa; `http://orders-internal` chỉ là URL minh họa. **Đây là lớp business reactive, chưa phải MCP tool callback hoàn chỉnh.** Khi kết nối vào MCP Server, dùng cơ chế async/reactive tool registration của **đúng phiên bản** SDK, đồng thời thêm chính sách xác thực/ủy quyền trong pipeline. Không mặc định rằng `@Tool` trả `Mono<OrderStatus>` được mọi adapter serialize/subscribe chính xác: cần đối chiếu API thực tế.
+`OrderStatus` is a custom DTO; `http://orders-internal` is an illustrative URL. **This is the reactive business layer, not a complete MCP tool callback.** When wiring it into an MCP Server, use the async/reactive tool registration API of your **exact SDK version**, and enforce authentication/authorization within the reactive pipeline. Never assume `@Tool` returning `Mono<OrderStatus>` is automatically serialized and subscribed by every adapter: verify the actual API.
 
-### 6.1. Nếu không thể thay ngay thư viện blocking
+### 6.1. If Blocking Libraries Cannot Be Replaced Immediately
 
-Đôi khi WebFlux là yêu cầu nền tảng nhưng một đoạn truy vấn vẫn dùng JDBC. Không được chạy JDBC trực tiếp trên event loop. Có thể **cô lập đoạn blocking** lên scheduler phù hợp như sau:
+Sometimes WebFlux is mandated at the platform layer while one query still uses JDBC. Never run JDBC directly on the event loop. You can **offload the blocking call** onto a dedicated scheduler:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -353,44 +353,44 @@ class LegacyOrderAdapter {
 }
 ~~~
 
-`BlockingOrderRepository` và `OrderStatus` là các type minh họa. `boundedElastic()` giúp tránh chặn event loop bằng cách phân luồng blocking tới pool riêng; **nó không làm truy vấn JDBC trở thành non-blocking**. Số lượng blocking tasks đồng thời vẫn phải bị giới hạn theo pool kết nối, quota downstream và timeout. Nếu hầu hết code dùng kiểu adapter này, WebMVC có thể hợp lý hơn.
+`BlockingOrderRepository` and `OrderStatus` are illustrative types. `boundedElastic()` prevents blocking the event loop by offloading blocking work to a separate pool; **it does not turn the JDBC query non-blocking**. Concurrent blocking tasks must still be bounded according to connection pools, downstream quotas, and timeouts. If most of your codebase relies on adapters like this, WebMVC is often the saner choice.
 
-Nếu code cũ dựa vào Spring Security `ThreadLocal` hoặc transaction context, việc chuyển sang `boundedElastic` cần đánh giá cách **truyền ngữ cảnh bảo mật và transaction**. Không lấy sai principal hoặc chia sẻ security context giữa những lời gọi concurrent.
+If legacy code relies on Spring Security `ThreadLocal` or thread-bound transaction contexts, switching to `boundedElastic` requires verifying how **security and transaction contexts propagate**. Never read the wrong principal or leak security context between concurrent calls.
 
-### 6.2. Backpressure không có nghĩa downstream vô hạn
+### 6.2. Backpressure Does Not Mean Infinite Downstream Capacity
 
-Reactive Streams có cơ chế **backpressure** giữa publisher/subscriber tương thích. Tuy nhiên, chỉ vì source code dùng `Flux` không có nghĩa một HTTP service, JDBC adapter hay đối tác bên ngoài sẽ tuân theo backpressure của bạn. Với MCP tool:
+Reactive Streams define **backpressure** between compliant publishers and subscribers. However, simply returning `Flux` in source code does not mean an external HTTP service, JDBC adapter, or partner API honors your backpressure. For MCP tools:
 
-- Giới hạn số request đang gọi downstream (concurrency limit/bulkhead).
-- Đặt timeout, giới hạn số item và kích thước response; tránh buffer toàn bộ dữ liệu lớn.
-- Xử lý cancellation khi client đóng kết nối, nhưng không mặc nhiên tin rằng nghiệp vụ có side effect đã bị rollback.
-- Nếu gửi các chunk qua HTTP, đảm bảo gateway/proxy không buffering hoặc ngắt kết nối bất ngờ.
+- Cap concurrent downstream requests (concurrency limits / bulkheads).
+- Configure timeouts, item caps, and response size limits; avoid buffering huge payloads in memory.
+- Handle cancellation when clients disconnect, without assuming side-effecting business operations rolled back automatically.
+- When streaming chunks over HTTP, verify gateways and proxies do not buffer responses or drop connections unexpectedly.
 
-## 7. MCP Client và ChatClient có cần dùng cùng web stack không?
+## 7. Do MCP Client and ChatClient Need the Same Web Stack?
 
-**Không nhất thiết.** MCP Client là thành phần ứng dụng gọi ra bên ngoài; một `support-assistant` viết bằng WebMVC vẫn có thể kết nối tới MCP Server WebFlux qua transport HTTP phù hợp. Chiều ngược lại cũng đúng. Hợp đồng MCP qua JSON-RPC và transport chính là ranh giới giữa hai tiến trình.
+**Not necessarily.** An MCP Client is an outbound component; a `support-assistant` built with WebMVC can seamlessly connect to a WebFlux MCP Server over a compatible HTTP transport. The reverse is equally true. The MCP contract over JSON-RPC and the transport forms the boundary between the two processes.
 
 ~~~mermaid
 flowchart LR
-    MVCApp["Assistant WebMVC"] --> MCPClient1["MCP Client"]
-    FluxApp["Assistant WebFlux"] --> MCPClient2["MCP Client"]
-    MCPClient1 -->|Streamable HTTP| MCPServer["MCP Server WebMVC hoặc WebFlux"]
+    MVCApp["WebMVC Assistant"] --> MCPClient1["MCP Client"]
+    FluxApp["WebFlux Assistant"] --> MCPClient2["MCP Client"]
+    MCPClient1 -->|Streamable HTTP| MCPServer["WebMVC or WebFlux MCP Server"]
     MCPClient2 -->|Streamable HTTP| MCPServer
 ~~~
 
-Khi chọn starter MCP Client, hãy xem cấu hình và transport client được **bản Spring AI** hỗ trợ. Các họ artifact thường gặp gồm:
+When choosing an MCP Client starter, check which client setups and transports your **Spring AI release** supports. Common artifact families include:
 
 ~~~xml
-<!-- Ứng dụng sử dụng MCP Client: chọn starter phù hợp với stack/phiên bản. -->
+<!-- Application using MCP Client: choose the starter matching your stack/version. -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-mcp-client</artifactId>
 </dependency>
 ~~~
 
-Một số phiên bản còn có starter `spring-ai-starter-mcp-client-webflux`. Không nên thêm cả hai starter trùng chức năng nếu không có lý do và không hiểu auto-configuration mà chúng tạo ra. Đừng chọn dựa trên tên WebFlux của server từ xa: hãy chọn theo **môi trường và API của chính ứng dụng client**.
+Some releases also publish `spring-ai-starter-mcp-client-webflux`. Do not include duplicate starters simultaneously without knowing the auto-configurations they activate. Do not pick a client starter based on whether the remote server uses WebFlux: choose based on **your client application's own runtime and API**.
 
-Ví dụ kết nối MCP Client Streamable HTTP (thuộc tính phụ thuộc bản starter):
+Example Streamable HTTP MCP Client connection (exact keys depend on starter version):
 
 ~~~yaml
 spring:
@@ -406,11 +406,11 @@ spring:
               url: ${MCP_ORDERS_URL:http://localhost:8090}
 ~~~
 
-URL ở đây là **đích HTTP của MCP Server**; kiểm tra đường dẫn endpoint như `/mcp` và cách starter hiểu base URL so với full URL. Đừng coi HTTP 200 tại `/` là handshake thành công. Trong production nên dùng biến môi trường bắt buộc thay vì fallback `localhost`.
+The URL here is the **MCP Server's HTTP target**; check the endpoint path such as `/mcp` and whether the starter expects a base URL or full URL. Never treat HTTP 200 at `/` as a successful handshake. In production, require an explicit environment variable instead of falling back to `localhost`.
 
-### 7.1. Gắn tool vào ChatClient
+### 7.1. Attaching Tools to ChatClient
 
-Khi phiên bản Spring AI cung cấp `ToolCallbackProvider` từ MCP Client:
+When your Spring AI version exposes a `ToolCallbackProvider` from the MCP Client:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -431,186 +431,186 @@ class ChatConfiguration {
 }
 ~~~
 
-Ví dụ giả định đã có **một provider MCP** phù hợp trong context. Nếu có nhiều provider hoặc Spring AI bản khác expose adapter riêng, dùng qualifier/aggregation được hỗ trợ. Model có thể chọn tool, nhưng **MCP Server** vẫn phải xác thực và phân quyền ở từng `tools/call`. Không truyền toàn bộ tool nhạy cảm cho mọi người dùng rồi trông chờ prompt sẽ bảo vệ.
+This assumes a single suitable **MCP provider** bean in the application context. If multiple providers exist or another Spring AI release exposes distinct adapters, use supported qualifiers or aggregation. The model may propose tool calls, but the **MCP Server** must still authenticate and authorize every `tools/call`. Never expose all sensitive tools to every user and rely on the prompt for protection.
 
-WebMVC/WebFlux của server không quyết định model có gọi tool được hay không. Phải kiểm tra đủ ba chặng: `initialize` → `tools/list` → `tools/call`.
+Whether the server runs WebMVC or WebFlux does not determine whether the model can call a tool. Verify all three phases: `initialize` → `tools/list` → `tools/call`.
 
-## 8. Bảo mật và ngữ cảnh khi xử lý đồng thời
+## 8. Security and Context Under Concurrency
 
-Khi nhiều user gọi cùng một MCP Server, hiệu năng không thể tách rời **isolation**. Chọn WebFlux mà truyền sai context có thể khiến tool đọc dữ liệu người khác; chọn WebMVC mà tái sử dụng mutable state trong singleton bean cũng có vấn đề tương tự.
+When multiple users call the same MCP Server concurrently, performance cannot be separated from **isolation**. Picking WebFlux with broken context propagation can cause a tool to read another user's data; picking WebMVC while sharing mutable state in a singleton bean creates the same bug.
 
-### 8.1. Khác biệt quan trọng của security context
+### 8.1. Crucial Differences in Security Context
 
-| Vấn đề | WebMVC | WebFlux |
+| Aspect | WebMVC | WebFlux |
 | --- | --- | --- |
-| Spring Security context phổ biến | Servlet request, `SecurityContextHolder` theo thread | Context qua Reactor/reactive security |
-| Khi code đổi thread | Phải chủ động bảo toàn principal/context theo cơ chế tin cậy | Phải bảo toàn Reactor context qua scheduler/async boundaries |
-| Khi chạy công cụ MCP | Lấy principal của request vừa nhận và kiểm scope/resource | Lấy principal trong pipeline/reactive context và kiểm scope/resource |
-| Rủi ro | ThreadLocal bị truyền sai/xóa sai khi custom executor | Mất context khi bridge imperative hoặc subscribe thủ công |
+| Typical Spring Security context | Servlet request, thread-bound `SecurityContextHolder` | Reactor Context / reactive security |
+| Across thread switches | Must explicitly propagate principal/context via trusted wrappers | Must preserve Reactor Context across schedulers/async boundaries |
+| Inside MCP tool execution | Extract principal from incoming request and check scope/resource | Extract principal from reactive pipeline/context and check scope/resource |
+| Common pitfall | Stale or missing `ThreadLocal` on custom executors | Lost context when bridging imperative calls or subscribing manually |
 
-Các phiên bản MCP SDK/starter có thể dispatch callback ở thread/executor khác nơi HTTP request được xác thực. Vì vậy, **không giả định `SecurityContextHolder.getContext()` luôn có actor đúng bên trong mọi tool callback**. Thiết kế một cơ chế truyền request context đáng tin cậy, có kiểm thử qua transport thật; tránh đặt principal toàn cục trong singleton bean hoặc tin vào tham số `userId` do model điền.
+MCP SDK/starter implementations may dispatch tool callbacks on a different thread or executor than the one that authenticated the HTTP request. Therefore, **never assume `SecurityContextHolder.getContext()` always holds the right actor inside every tool callback**. Design reliable request-context propagation tested over the real transport; never store a global principal in a singleton bean or trust a model-supplied `userId` argument.
 
-Quy trình server nên bao gồm:
+Server-side flow should include:
 
-1. Xác thực HTTP token hoặc identity của kết nối bằng cơ chế phù hợp transport.
-2. Gắn actor/tenant vào request context đáng tin cậy.
-3. Tại tool call, xác định lại quyền với **tool, resource ID và trạng thái nghiệp vụ cụ thể**.
-4. Chặn request vượt quyền trước khi gọi database hoặc tác dụng phụ.
-5. Ghi audit có request ID, loại tool và outcome; không log raw bearer token hay payload nhạy cảm.
+1. Authenticate the HTTP token or connection identity via transport-appropriate mechanisms.
+2. Bind actor and tenant into a trusted request context.
+3. On each tool call, re-verify permissions against **the specific tool, resource ID, and business state**.
+4. Reject unauthorized calls before touching databases or triggering side effects.
+5. Write audit logs with request ID, tool name, and outcome; never log raw bearer tokens or sensitive payloads.
 
-Với STDIO, mô hình trust khác HTTP: tiến trình client quản lý server con, nên cần kiểm soát command, filesystem access, môi trường tiến trình và việc chia sẻ server giữa user.
+For STDIO, the trust model differs from HTTP: the client process manages the child server process, so control the executable command, filesystem access, process environment, and whether servers are shared across users.
 
-### 8.2. Timeout, retry và cancellation
+### 8.2. Timeouts, Retries, and Cancellation
 
-Một tool `get_order_status` là lời gọi đọc có thể cho phép retry có giới hạn. Tool `approve_refund` có side effect không nên retry mù sau timeout vì phía server có thể đã hoàn thành nhưng client chưa nhận kết quả.
+A read tool like `get_order_status` may safely allow bounded retries. A side-effecting tool like `approve_refund` must never be blindly retried after a timeout because the server may have completed the action before the client received the response.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **HTTP/transport error**: ví dụ connection refused, HTTP 401/403, gateway timeout.
-- **JSON-RPC error**: ví dụ `-32601 Method not found`, lỗi parse hoặc invalid params theo protocol.
-- **Tool execution error**: server xử lý `tools/call` nhưng trả kết quả lỗi nghiệp vụ, có thể biểu diễn bằng `isError: true` theo MCP.
+- **HTTP/transport errors**: e.g., connection refused, HTTP 401/403, gateway timeout.
+- **JSON-RPC errors**: e.g., `-32601 Method not found`, parse errors, or protocol invalid params.
+- **Tool execution errors**: the server ran `tools/call` and returned a business failure, typically flagged with `isError: true` in MCP.
 
-Các lớp lỗi này cần log/metric/chiến lược retry khác nhau. WebFlux có cancellation signal không đồng nghĩa transaction hoặc API bên ngoài đã bị hủy; WebMVC cũng cần xử lý client disconnect và resource cleanup.
+Each error class requires distinct logging, metrics, and retry strategies. A WebFlux cancellation signal does not automatically roll back a database transaction or external API call; WebMVC must likewise handle client disconnects and clean up resources.
 
-## 9. Đo tải để chứng minh lựa chọn
+## 9. Load Testing to Prove Your Choice
 
-Một quyết định có thể kiểm chứng nên dựa trên **kịch bản thật**, không chỉ “hello world” hoặc benchmark HTTP endpoint rỗng.
+A defensible decision should rest on **realistic scenarios**, not a "hello world" endpoint or empty HTTP benchmarks.
 
-### 9.1. Định nghĩa workload MCP
+### 9.1. Defining an MCP Workload
 
-Giả sử một trợ lý AI gọi server có ba công cụ:
+Suppose an AI assistant invokes a server with three tools:
 
-| Tool | Đường đi nghiệp vụ | Tải cần mô phỏng |
+| Tool | Business Path | Workload to Simulate |
 | --- | --- | --- |
-| `get_order_status` | Một truy vấn DB và kiểm quyền | Nhiều lời gọi ngắn, burst đồng thời |
-| `search_orders` | DB + API tìm kiếm | Độ trễ biến động, có phân trang và giới hạn kích thước |
-| `export_order_report` | CPU + DB + tác vụ dài | Ít lời gọi hơn nhưng thời gian giữ tài nguyên lâu |
+| `get_order_status` | Single DB query + permission check | High volume of short calls, concurrent bursts |
+| `search_orders` | DB + search API | Variable latency, pagination, payload caps |
+| `export_order_report` | CPU + DB + long-running task | Lower call rate, longer resource hold times |
 
-Chạy cùng một bộ dữ liệu, cấu hình xác thực, timeout, connection pool và giới hạn downstream cho cả hai biến thể. Nếu bản WebFlux được viết lại dùng R2DBC còn WebMVC vẫn dùng JDBC/SQL khác hẳn, phép đo phản ánh nhiều thay đổi đồng thời; cần mô tả rõ để không kết luận sai nguyên nhân.
+Run both variants against the same dataset, auth setup, timeouts, connection pools, and downstream limits. If the WebFlux variant is rewritten with R2DBC while WebMVC still uses JDBC with different SQL, the benchmark measures multiple simultaneous changes; document them clearly to avoid misattributing causes.
 
-### 9.2. Những số đo thực sự có ý nghĩa
+### 9.2. Metrics That Actually Matter
 
-- **Throughput** hoàn tất: requests/giây và tool calls/giây, tỷ lệ thành công.
-- **Latency**: p50, p95, p99 và thời gian chờ phía downstream.
-- **Concurrency**: active requests, active streams, số tool đang thực thi, hàng đợi.
-- **CPU, heap, GC**, số luồng và event-loop lag/blocked event loop.
-- **DB/API pools**: số connection đang dùng, thời gian chờ lấy connection, quota/throttling.
-- **Timeout, cancellation, lỗi HTTP/JSON-RPC/tool**, tỷ lệ retry và tác dụng phụ bị lặp.
-- **Bảo mật**: request không có quyền luôn bị từ chối, không rò dữ liệu chéo tenant khi concurrency cao.
+- **Completed throughput:** requests/sec and tool calls/sec, along with success rate.
+- **Latency:** p50, p95, p99, and downstream wait durations.
+- **Concurrency:** active requests, active streams, executing tools, queue depths.
+- **CPU, heap, GC,** thread counts, and event-loop lag / blocked event-loop warnings.
+- **DB/API pools:** active connections, acquire wait time, downstream quotas/throttling.
+- **Timeouts, cancellations, HTTP/JSON-RPC/tool errors,** retry rates, and duplicate side effects.
+- **Security:** unauthorized requests consistently rejected with zero cross-tenant leakage under high concurrency.
 
-Chạy tăng tải theo từng mức, đủ lâu để thấy steady state và giai đoạn burst; quan sát độ trễ khi tải tiến gần saturation. Một kết quả p95 đẹp ở 10 request/giây không đủ để chứng minh chọn stack tốt hơn ở 500 request/giây.
+Ramp load in stages long enough to observe steady state and burst behavior; watch latency curves as load approaches saturation. A clean p95 at 10 req/s proves nothing about stack behavior at 500 req/s.
 
-### 9.3. Ma trận kiểm thử tối thiểu
+### 9.3. Minimum Test Matrix
 
-| Tình huống | WebMVC cần quan sát | WebFlux cần quan sát |
+| Scenario | What to Observe on WebMVC | What to Observe on WebFlux |
 | --- | --- | --- |
-| 10–50 concurrent calls ngắn | Thread utilization, DB latency | Event loop, DB/API latency |
-| Nhiều request chờ HTTP chậm | Servlet threads/virtual threads, queue | Event-loop responsiveness, publisher timeout |
-| JDBC blocking | Connection pool và request threads | Bảo đảm JDBC không chạy trên event loop |
-| Nhiều stream kéo dài | Async Servlet/resource cleanup | Backpressure, cancel, memory buffering |
-| Downstream bị lỗi/timeout | Hàng đợi và thread release | Cancellation, queue, scheduler behavior |
-| Burst có yêu cầu trái quyền | Không trả dữ liệu sai user/tenant | Không mất Reactor security context |
-| Client đóng giữa chừng | Không rò tài nguyên, nhận biết trạng thái tool | Publisher cancellation, side effect được kiểm soát |
-| Hai tool đồng thời | Pool, contention, transaction | Concurrency limit, event-loop và scheduler |
+| 10–50 short concurrent calls | Thread utilization, DB latency | Event loop, DB/API latency |
+| Many calls awaiting slow HTTP | Servlet/virtual threads, queue depth | Event-loop responsiveness, publisher timeouts |
+| Blocking JDBC calls | Connection pool and request threads | Verify JDBC never executes on the event loop |
+| Many long-lived streams | Async Servlet / resource cleanup | Backpressure, cancellation, memory buffering |
+| Downstream errors/timeouts | Queues and thread release | Cancellation, queues, scheduler behavior |
+| Burst containing unauthorized calls | Never returns another user/tenant's data | Never drops Reactor security context |
+| Client disconnects mid-call | No resource leaks; clear tool state | Publisher cancellation; controlled side effects |
+| Two tools invoked concurrently | Pools, contention, transactions | Concurrency caps, event loop, schedulers |
 
-Không cần chạy cả hai phiên bản production chỉ để có số liệu đẹp. Nếu dự án đã dùng MVC/JPA và tải còn xa giới hạn, hãy benchmark để có baseline và tối ưu nút nghẽn thật. Chuyển stack khi kết quả kinh tế/kỹ thuật đủ rõ.
+You do not need to run two production implementations just for pretty charts. If your project already uses MVC/JPA and load is well below limits, benchmark to establish a baseline and tune real bottlenecks. Switch stacks only when technical and economic evidence clearly justifies it.
 
-## 10. Quy trình ra quyết định cho một dự án
+## 10. Project Decision Process
 
-### 10.1. Ma trận chọn nhanh
+### 10.1. Quick Selection Matrix
 
-| Điều kiện thực tế | Hướng ưu tiên | Vì sao |
+| Real-World Condition | Preferred Direction | Why |
 | --- | --- | --- |
-| Công cụ chủ yếu gọi JPA/JDBC, Hibernate, SDK đồng bộ | **WebMVC** | Code imperative rõ ràng; ít bridge blocking |
-| Rất nhiều kết nối chờ HTTP/reactive DB, có SDK non-blocking xuyên suốt | **WebFlux** | Hiệu quả concurrency khi I/O non-blocking |
-| Nhóm quen MVC, throughput vừa phải, vận hành ổn định | **WebMVC** | Độ phức tạp thấp, năng lực đội ngũ phù hợp |
-| Nhiều luồng response streaming kéo dài, pipeline reactive | **WebFlux** đáng thử | Tận dụng publisher/cancellation/backpressure |
-| WebFlux nhưng phần lớn tool lại gọi JDBC đồng bộ | **Cân nhắc trở lại MVC** | Cô lập blocking chỉ xử lý triệu chứng |
-| Đang dùng Java 21+ và nhiều request chờ I/O blocking | **Benchmark MVC + virtual threads** | Có thể cải thiện mật độ xử lý mà không viết lại business |
-| CPU-bound/SQL là nút nghẽn | **Đo và tối ưu nút nghẽn trước** | Đổi web stack ít giải quyết giới hạn CPU/DB |
-| Cần STDIO MCP Server thuần túy | **Không chọn MVC/Flux chỉ vì STDIO** | Transport qua tiến trình, không dựa vào HTTP web stack |
+| Tools primarily call JPA/JDBC, Hibernate, sync SDKs | **WebMVC** | Clear imperative code; fewer blocking bridges |
+| Many connections awaiting HTTP/reactive DB with end-to-end non-blocking SDKs | **WebFlux** | High concurrency efficiency under non-blocking I/O |
+| Team experienced in MVC, moderate throughput, stable ops | **WebMVC** | Lower complexity, strong team alignment |
+| Many long-lived streaming responses in a reactive pipeline | **WebFlux** worth evaluating | Leverages publishers, cancellation, and backpressure |
+| WebFlux app where most tools call blocking JDBC | **Consider moving back to MVC** | Offloading blocking only treats the symptom |
+| Java 21+ with many calls waiting on blocking I/O | **Benchmark MVC + virtual threads** | Can boost concurrency density without rewriting business code |
+| CPU-bound work or SQL is the bottleneck | **Measure and fix the bottleneck first** | Switching web stacks rarely fixes CPU or DB limits |
+| Pure STDIO MCP Server | **Do not choose MVC/WebFlux for STDIO** | Process-pipe transport does not rely on an HTTP web stack |
 
-### 10.2. Cây quyết định
+### 10.2. Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng cần phục vụ MCP qua HTTP?"] -->|Không: STDIO| Z["Chọn starter STDIO và kiểu callback"]
-    A -->|Có| B{"Đường đi nghiệp vụ chủ yếu non-blocking?"}
-    B -->|Không: JDBC/JPA/SDK sync| C["Ưu tiên WebMVC"]
-    B -->|Có: WebClient/R2DBC| D{"Nhiều kết nối I/O hoặc streaming?"}
-    D -->|Có| E["Thử WebFlux"]
-    D -->|Ít| F["MVC hoặc WebFlux đều khả thi"]
-    C --> G["Đo thread, DB pool, p95, throughput"]
+    A["Must the app serve MCP over HTTP?"] -->|No: STDIO| Z["Pick STDIO starter and callback style"]
+    A -->|Yes| B{"Is the business path mostly non-blocking?"}
+    B -->|No: sync JDBC/JPA/SDKs| C["Prefer WebMVC"]
+    B -->|Yes: WebClient/R2DBC| D{"High I/O concurrency or streaming?"}
+    D -->|Yes| E["Evaluate WebFlux"]
+    D -->|Low| F["Either MVC or WebFlux is viable"]
+    C --> G["Measure threads, DB pool, p95, throughput"]
     E --> G
     F --> G
-    G --> H{"Đạt SLO dưới tải và lỗi?"}
-    H -->|Có| I["Giữ kiến trúc đã đo đạt"]
-    H -->|Không| J["Tối ưu bottleneck, retry/bulkhead rồi đo lại"]
+    G --> H{"Meets SLO under load and errors?"}
+    H -->|Yes| I["Keep the measured architecture"]
+    H -->|No| J["Fix bottlenecks, retries/bulkheads, then re-measure"]
 ~~~
 
-**SLO** (Service Level Objective) phải do ứng dụng đặt, ví dụ p95 của tool dưới ngưỡng mong muốn khi có một số lời gọi đồng thời xác định, tỷ lệ lỗi dưới ngưỡng cho phép và không truy cập dữ liệu trái tenant. Không lấy một con số RPS bất kỳ làm tiêu chuẩn chung cho mọi dịch vụ MCP.
+**SLOs** (Service Level Objectives) must be defined by the application—for example, tool p95 under a target threshold at a stated concurrency, error rate below budget, and zero cross-tenant data access. Never adopt an arbitrary RPS target as a universal standard for every MCP service.
 
-## 11. Bài thực hành: cùng một tool, hai phương án
+## 11. Practice Exercise: Same Tool, Two Approaches
 
-**Bài toán:** Xây dựng MCP Server `orders-mcp` công bố `get_order_status(orderId)`, được gọi bởi một trợ lý Spring AI có `ChatClient`. Hệ thống có dữ liệu nhiều tenant, mỗi request phải được xác thực và kiểm tra quyền trước khi đọc đơn.
+**Problem:** Build an `orders-mcp` MCP Server exposing `get_order_status(orderId)`, invoked by a Spring AI assistant with `ChatClient`. The system holds multi-tenant data; every request must be authenticated and authorized before reading an order.
 
-### Phương án A — WebMVC + JPA
+### Option A — WebMVC + JPA
 
-1. Chọn starter MCP Server WebMVC phù hợp bản Spring AI; cấu hình Streamable HTTP và `type: SYNC` nếu supported.
-2. Đăng ký tool qua `@Tool`/`ToolCallbackProvider`, gọi service đồng bộ truy vấn JPA.
-3. Kiểm tra `orderId` và principal/tenant ngay trong business service.
-4. Thiết lập pool/timeout và đo active threads, DB connection wait và p95 khi tăng concurrent calls.
-5. Trên Java 21+ và bản Spring Boot hỗ trợ, thử thêm virtual threads như một biến thể độc lập.
+1. Pick the WebMVC MCP Server starter matching your Spring AI version; configure Streamable HTTP and `type: SYNC` if supported.
+2. Register the tool via `@Tool`/`ToolCallbackProvider`, calling a synchronous service that queries JPA.
+3. Validate `orderId` and principal/tenant inside the business service.
+4. Configure pools/timeouts and measure active threads, DB connection wait times, and p95 as concurrency ramps up.
+5. On Java 21+ and a compatible Spring Boot release, test virtual threads as an isolated variant.
 
-### Phương án B — WebFlux + reactive downstream
+### Option B — WebFlux + Reactive Downstream
 
-1. Chọn starter MCP Server WebFlux phù hợp bản Spring AI và xác minh API registration của async/reactive tools.
-2. Tạo service non-blocking dùng `WebClient` hoặc R2DBC; không gọi `.block()` trong pipeline/event loop.
-3. Truyền principal/request context đúng khi chuyển scheduler; kiểm tra quyền tenant tại lúc gọi tool.
-4. Đo event-loop latency, publisher cancellation, concurrency, connection pool, p95 và memory.
-5. Nếu buộc dùng JDBC, cô lập bằng bounded scheduler, giới hạn concurrency và đo riêng chi phí bridge.
+1. Pick the WebFlux MCP Server starter matching your Spring AI version and verify the async/reactive tool registration API.
+2. Build a non-blocking service using `WebClient` or R2DBC; never call `.block()` inside the pipeline or event loop.
+3. Propagate principal/request context cleanly across schedulers; enforce tenant authorization at tool invocation time.
+4. Measure event-loop latency, publisher cancellation, concurrency, connection pools, p95, and memory.
+5. If JDBC is unavoidable, isolate it on a bounded scheduler, cap concurrency, and measure bridging overhead explicitly.
 
-### Kiểm thử chung
+### Shared Test Suite
 
-Cho cả hai phương án, chạy cùng bộ test:
+Run the exact same suite against both options:
 
 ~~~text
-TC1: initialize -> server capabilities khớp phiên bản MCP.
-TC2: tools/list -> xuất hiện get_order_status cùng inputSchema.
-TC3: reader(tenant A) gọi ORD-A1 -> thành công.
-TC4: reader(tenant A) gọi ORD-B1 -> bị từ chối ở server.
-TC5: thu hồi scope sau tools/list -> tools/call sau đó bị từ chối.
-TC6: 100 calls đồng thời -> không rò tenant; đo p50/p95/p99.
-TC7: downstream latency tăng -> timeout/backpressure/queue được kiểm soát.
-TC8: client disconnect -> không rò kết nối/tác vụ; side effect rõ trạng thái.
-TC9: MCP Client dùng ChatClient nhận tool result và không bịa dữ liệu khi tool lỗi.
+TC1: initialize -> server capabilities match MCP version.
+TC2: tools/list -> get_order_status appears with expected inputSchema.
+TC3: reader(tenant A) calls ORD-A1 -> succeeds.
+TC4: reader(tenant A) calls ORD-B1 -> rejected by server.
+TC5: revoke scope after tools/list -> subsequent tools/call is rejected.
+TC6: 100 concurrent calls -> zero tenant leakage; measure p50/p95/p99.
+TC7: downstream latency spikes -> timeouts/backpressure/queues stay bounded.
+TC8: client disconnects -> no leaked connections/tasks; side effects remain explicit.
+TC9: MCP Client with ChatClient receives tool results and never fabricates data on tool failure.
 ~~~
 
-Kịch bản `TC6` chỉ là **mức tải khởi đầu minh họa**; nâng hoặc hạ mức concurrent calls theo năng lực môi trường và mục tiêu SLO, tránh quá tải tài nguyên được chia sẻ.
+`TC6` is merely an **illustrative starting load**; scale concurrent calls up or down to match your environment capacity and SLO goals without overloading shared resources.
 
-### Báo cáo quyết định đề xuất
+### Decision Report Template
 
-Điền bảng sau bằng số đo thực tế sau khi thử nghiệm:
+Fill in this table with actual measurements after running your tests:
 
-| Tiêu chí | WebMVC | WebFlux | Nhận xét |
+| Criterion | WebMVC | WebFlux | Notes |
 | --- | --- | --- | --- |
-| p95 `tools/call` ở tải mục tiêu | Đo | Đo | Có đạt SLO không? |
-| Throughput hoàn tất | Đo | Đo | Có lỗi/timeout nào bị bỏ qua không? |
-| CPU, memory, active threads | Đo | Đo | Tài nguyên tăng theo tải thế nào? |
-| DB pool wait / HTTP downstream | Đo | Đo | Nút nghẽn thật nằm ở đâu? |
-| Công sức sửa thư viện nghiệp vụ | Ước lượng | Ước lượng | Có phải thay JPA/SDK không? |
-| Khả năng bảo toàn security context | Kiểm thử | Kiểm thử | Principal đúng với từng request? |
-| Độ phức tạp vận hành | Đánh giá | Đánh giá | Nhóm có đủ công cụ debug không? |
+| p95 `tools/call` at target load | Measure | Measure | Does it meet the SLO? |
+| Completed throughput | Measure | Measure | Were any errors/timeouts ignored? |
+| CPU, memory, active threads | Measure | Measure | How do resources scale with load? |
+| DB pool wait / downstream HTTP | Measure | Measure | Where is the real bottleneck? |
+| Effort to adapt business libraries | Estimate | Estimate | Would JPA/SDKs need replacement? |
+| Security context preservation | Test | Test | Does principal stay accurate per request? |
+| Operational complexity | Assess | Assess | Does the team have adequate debugging tools? |
 
-**Tiêu chí hoàn thành:** Kết luận chọn WebMVC hay WebFlux có căn cứ từ **thư viện nghiệp vụ và số đo**, MCP Client gọi được tool qua đúng transport, dữ liệu không rò tenant và hệ thống xử lý được timeout/lỗi thực tế.
+**Completion criterion:** Your recommendation between WebMVC and WebFlux is backed by **business library analysis and measurements**, the MCP Client calls tools over the proper transport, zero cross-tenant data leaks occur, and the system handles real timeouts and failures cleanly.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **WebMVC/WebFlux là mô hình xử lý HTTP; STDIO/Streamable HTTP là transport MCP; SYNC/ASYNC là mô hình API/execution.** Chúng không thay thế lẫn nhau.
-- **Chọn theo đoạn code chậm nhất trên đường đi nghiệp vụ.** Với JPA/JDBC/SDK blocking, WebMVC thường là điểm xuất phát tốt. Với non-blocking end-to-end và nhiều kết nối I/O chờ, WebFlux đáng cân nhắc.
-- WebFlux **không biến API blocking thành non-blocking**. `boundedElastic()` chỉ cô lập blocking và vẫn cần giới hạn pool/concurrency.
-- WebMVC hỗ trợ async/streaming; virtual threads có thể hữu ích khi điều kiện runtime phù hợp, nhưng không tăng năng lực database.
-- Đo **p95/p99, throughput, queue, CPU, DB pool, event-loop lag và tỷ lệ lỗi** trên chính đường đi `tools/call`; kiểm thử người dùng trái quyền dưới tải.
-- `ChatClient` có thể dùng công cụ từ MCP Client bất kể web stack của MCP Server; **quyền thực thi vẫn phải được kiểm ở server cho từng request**.
+- **WebMVC/WebFlux is the HTTP processing model; STDIO/Streamable HTTP is the MCP transport; SYNC/ASYNC is the API/execution model.** They are not interchangeable.
+- **Choose based on the slowest segment on your business path.** With blocking JPA/JDBC/SDKs, WebMVC is usually the right starting point. With end-to-end non-blocking I/O and many concurrent waiting connections, WebFlux deserves serious evaluation.
+- WebFlux **does not turn blocking APIs non-blocking**. `boundedElastic()` only isolates blocking work and still requires pool and concurrency caps.
+- WebMVC supports async/streaming; virtual threads can help on compatible runtimes, though they do not expand database capacity.
+- Measure **p95/p99, throughput, queues, CPU, DB pools, event-loop lag, and error rates** along the real `tools/call` path; test unauthorized callers under load.
+- `ChatClient` can consume tools from an MCP Client regardless of the MCP Server's web stack; **execution permissions must still be enforced server-side on every request**.
 
-**Tài liệu để đối chiếu đúng phiên bản:** Spring AI MCP Reference: https://docs.spring.io/spring-ai/reference/api/mcp.html; Spring Framework Web on Servlet Stack và Reactive Stack: https://docs.spring.io/spring-framework/reference/web.html; MCP Specification: https://modelcontextprotocol.io/specification. Kiểm tra tài liệu release tương ứng trước khi sử dụng các tên starter, property hoặc tool callback API trong dự án thực tế.
+**Version reference docs:** Spring AI MCP Reference: https://docs.spring.io/spring-ai/reference/api/mcp.html; Spring Framework Web on Servlet Stack and Reactive Stack: https://docs.spring.io/spring-framework/reference/web.html; MCP Specification: https://modelcontextprotocol.io/specification. Always consult the documentation for your exact release before using starter names, properties, or tool callback APIs in production.

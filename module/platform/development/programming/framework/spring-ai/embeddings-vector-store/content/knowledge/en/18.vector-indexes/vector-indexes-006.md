@@ -1,213 +1,213 @@
-# Lượng tử hóa vector và đánh đổi giữa dung lượng với độ chính xác
+# Vector quantization and the trade-off between footprint and accuracy
 
-EmbeddingModel thường tạo vector dưới dạng số thực 32-bit (FP32). Khi kho dữ liệu có hàng triệu vector, phần vector và chỉ mục tìm kiếm có thể chiếm nhiều RAM, dung lượng đĩa và băng thông đọc. Lượng tử hóa (quantization) giảm số bit dùng để biểu diễn mỗi thành phần, nhờ đó giảm bộ nhớ và có thể tăng tốc so sánh.
+`EmbeddingModel` typically outputs vectors as 32-bit floating-point numbers (FP32). When a repository holds millions of vectors, the vector data and search indexes can consume substantial RAM, disk space, and read bandwidth. Quantization reduces the number of bits used to represent each component, shrinking memory usage and potentially speeding up comparisons.
 
-Đổi lại, vector sau lượng tử hóa chỉ xấp xỉ vector gốc. Khoảng cách và thứ hạng tài liệu có thể thay đổi, làm giảm Recall@k hoặc khiến một số kết quả liên quan bị bỏ sót. Bài học này trình bày các kiểu lượng tử hóa thường gặp, cách ước lượng dung lượng, cơ chế lấy ứng viên và xếp hạng lại, cùng cách cấu hình theo backend khi dùng Spring AI VectorStore.
+In return, quantized vectors only approximate the original vectors. Distances and document rankings can shift, lowering Recall@k or causing some relevant results to be missed. This lesson covers common quantization types, footprint estimation, candidate retrieval and rescoring mechanisms, and backend-specific configuration when using Spring AI `VectorStore`.
 
-## 1. Lượng tử hóa vector là gì?
+## 1. What is vector quantization?
 
-EmbeddingModel tạo ra vector gồm nhiều thành phần số thực. Ví dụ vector bốn chiều:
+`EmbeddingModel` produces vectors composed of floating-point components. For example, a four-dimensional vector:
 
 ~~~text
 [0.1274, -0.5831, 0.0318, 0.7442]
 ~~~
 
-Với FP32, mỗi thành phần thường chiếm 32 bit, tức 4 byte. Lượng tử hóa ánh xạ các giá trị này sang một biểu diễn ít bit hơn, chẳng hạn FP16, INT8 hoặc một bit cho mỗi chiều.
+With FP32, each component takes 32 bits, or 4 bytes. Quantization maps these values into a representation with fewer bits, such as FP16, INT8, or a single bit per dimension.
 
-Quy trình tổng quát:
+General workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Embedding FP32"] --> B["Bộ lượng tử hóa"]
-    B --> C["Vector nén"]
-    C --> D["Index và tìm kiếm gần đúng"]
-    D --> E["Danh sách ứng viên"]
-    E --> F["Xếp hạng lại bằng vector gốc nếu có"]
-    F --> G["Top-k kết quả"]
+    A["FP32 Embedding"] --> B["Quantizer"]
+    B --> C["Compressed vector"]
+    C --> D["Index and approximate search"]
+    D --> E["Candidate list"]
+    E --> F["Rerank with original vectors if available"]
+    F --> G["Top-k results"]
 ~~~
 
-Lượng tử hóa có thể giảm kích thước vector lưu trữ và chi phí đọc dữ liệu. Nó không tự làm giảm số chiều embedding: vector 1536 chiều vẫn có 1536 vị trí, nhưng mỗi vị trí dùng ít bit hơn hoặc được mã hóa bằng một mã ngắn.
+Quantization reduces stored vector size and data-reading cost. It does not reduce embedding dimensionality: a 1536-dimensional vector still has 1536 positions, but each position uses fewer bits or is encoded via a short code.
 
-Cần phân biệt ba việc:
+Distinguish three concepts:
 
-- **Quantization:** giảm số bit biểu diễn mỗi thành phần hoặc mã hóa các nhóm chiều bằng codebook.
-- **Dimensionality reduction:** giảm số chiều vector, ví dụ PCA hoặc model tạo embedding có ít chiều hơn.
-- **ANN indexing:** tổ chức cấu trúc tìm kiếm gần đúng như HNSW hoặc IVF để tránh so sánh toàn bộ vector.
+- **Quantization:** reducing bits per component or encoding groups of dimensions using a codebook.
+- **Dimensionality reduction:** lowering the number of vector dimensions, such as PCA or an embedding model outputting fewer dimensions.
+- **ANN indexing:** organizing an approximate search structure like HNSW or IVF to avoid comparing against every vector.
 
-Một hệ thống có thể kết hợp cả ba, nhưng chúng giải quyết những vấn đề khác nhau và cần được đánh giá riêng.
+A system can combine all three, but they solve different problems and must be evaluated independently.
 
-## 2. Ước lượng dung lượng vector
+## 2. Estimating vector footprint
 
-Với N vector, mỗi vector có D chiều và mỗi chiều dùng B byte, dung lượng thô xấp xỉ:
+With N vectors, D dimensions per vector, and B bytes per dimension, approximate raw size is:
 
 \[
 S = N \times D \times B
 \]
 
-Với biểu diễn một bit cho mỗi chiều:
+For a one-bit-per-dimension representation:
 
 \[
 S_{bit} = N \times \left\lceil \frac{D}{8} \right\rceil
 \]
 
-Ví dụ một triệu vector, mỗi vector có 1536 chiều:
+For example, one million vectors, each with 1536 dimensions:
 
-| Biểu diễn | Số bit mỗi chiều | Dung lượng thô xấp xỉ | So với FP32 |
+| Representation | Bits per dimension | Approximate raw size | Relative to FP32 |
 |---|---:|---:|---:|
-| FP32 | 32 bit | 6,144 GB (5.72 GiB) | 1× |
-| FP16 | 16 bit | 3,072 GB (2.86 GiB) | 2× nhỏ hơn |
-| INT8 | 8 bit | 1,536 GB (1.43 GiB) | 4× nhỏ hơn |
-| Binary | 1 bit | 192 MB (183 MiB) | 32× nhỏ hơn |
+| FP32 | 32 bits | 6.144 GB (5.72 GiB) | 1× |
+| FP16 | 16 bits | 3.072 GB (2.86 GiB) | 2× smaller |
+| INT8 | 8 bits | 1.536 GB (1.43 GiB) | 4× smaller |
+| Binary | 1 bit | 192 MB (183 MiB) | 32× smaller |
 
-Các con số chỉ tính phần vector thô, chưa gồm metadata, payload, ID, cấu trúc HNSW/IVF, codebook, allocator overhead, bản sao và replication. Dung lượng thực tế của database hoặc index vì vậy không giảm đúng theo tỷ lệ trong bảng.
+These figures cover raw vectors only, excluding metadata, payloads, IDs, HNSW/IVF structures, codebooks, allocator overhead, backups, and replication. Actual database or index size therefore will not shrink by the exact table ratios.
 
-Một số backend giữ cả vector gốc lẫn vector lượng tử hóa để có thể xếp hạng lại. Khi đó, dung lượng tổng sẽ bao gồm cả hai biểu diễn. Lợi ích có thể nằm ở việc giảm lượng dữ liệu phải nạp vào RAM hoặc đọc khi tìm kiếm, thay vì giảm toàn bộ dung lượng lưu trữ theo tỷ lệ tối đa.
+Some backends retain both original vectors and quantized vectors to enable reranking. Total storage then includes both representations. The benefit may lie in reducing what must stay resident in RAM or be read during search, rather than shrinking total storage by the theoretical maximum ratio.
 
-## 3. Các phương pháp lượng tử hóa phổ biến
+## 3. Common quantization methods
 
-### Giảm độ chính xác dấu phẩy động: FP32 sang FP16
+### Floating-point precision reduction: FP32 to FP16
 
-FP16 dùng 16 bit để biểu diễn mỗi thành phần thay vì 32 bit. Vector vẫn giữ cùng số chiều, nhưng độ chính xác số học thấp hơn.
+FP16 uses 16 bits to represent each component instead of 32 bits. Vectors keep the same dimensionality, with lower numerical precision.
 
-Ưu điểm:
+Advantages:
 
-- Dễ hiểu và thường ít làm thay đổi hình học vector hơn các dạng lượng tử hóa mạnh.
-- Dung lượng thành phần vector giảm một nửa.
-- Có thể được hỗ trợ trực tiếp bởi kiểu dữ liệu hoặc index của backend.
+- Simple to understand and usually alters vector geometry less than aggressive quantization.
+- Cuts vector component storage in half.
+- May be natively supported by backend data types or indexes.
 
-Hạn chế:
+Limitations:
 
-- Vẫn cần 2 byte cho mỗi chiều.
-- Giá trị rất lớn, rất nhỏ hoặc phân bố đặc biệt có thể bị làm tròn hoặc tràn phạm vi.
-- Không phải mọi vector store hay mọi đường truy vấn đều hỗ trợ FP16 như nhau.
+- Still requires 2 bytes per dimension.
+- Very large, very small, or specially distributed values may suffer rounding or range overflow.
+- Not every vector store or query path supports FP16 identically.
 
-Trong pgvector, kiểu `halfvec` lưu vector half-precision. Có thể tạo index trên biểu thức ép kiểu sang `halfvec` để tìm kiếm ở độ chính xác thấp hơn, trong khi vẫn giữ cột vector gốc. Xem [pgvector — Half-Precision Vectors](https://github.com/pgvector/pgvector#half-precision-vectors).
+In pgvector, the `halfvec` type stores half-precision vectors. You can create an expression index casting to `halfvec` to search at lower precision while retaining the original vector column. See [pgvector — Half-Precision Vectors](https://github.com/pgvector/pgvector#half-precision-vectors).
 
-### Scalar quantization: FP32 sang INT8
+### Scalar quantization: FP32 to INT8
 
-Scalar quantization lượng tử hóa từng thành phần riêng lẻ. Thay vì giữ số thực 32-bit, hệ thống ánh xạ giá trị sang một số nguyên 8-bit, thường dựa trên scale và offset hoặc các ngưỡng được ước lượng từ phân bố dữ liệu.
+Scalar quantization quantizes each component individually. Instead of keeping 32-bit floats, the system maps values to 8-bit integers, typically using scale and offset or thresholds estimated from the data distribution.
 
-Một giá trị liên tục được ánh xạ vào một trong các mức rời rạc:
+A continuous value is mapped to one of the discrete levels:
 
 ~~~text
-Giá trị FP32  ->  lượng tử hóa  ->  mã INT8/UINT8
-  0.1274                            143
- -0.5831                             21
-  0.0318                            132
-  0.7442                            255
+FP32 value   ->  quantization  ->  INT8/UINT8 code
+  0.1274                           143
+ -0.5831                            21
+  0.0318                           132
+  0.7442                           255
 ~~~
 
-Các số trong ví dụ chỉ minh họa việc ánh xạ; chúng không phải kết quả của một bộ scale/offset cụ thể.
+The numbers in this example merely illustrate mapping; they are not computed from a specific scale/offset pair.
 
-Scalar INT8 thường giảm phần vector thô khoảng 4 lần so với FP32. Sai số phụ thuộc vào cách chọn miền lượng tử hóa, phân bố thành phần vector và outlier. Nếu miền giá trị bị chi phối bởi một số outlier, các giá trị còn lại có thể bị dồn vào ít mức lượng tử hóa hơn.
+Scalar INT8 typically shrinks raw vectors by roughly 4× compared to FP32. Error depends on how the quantization range is chosen, component distributions, and outliers. If the value range is dominated by a few outliers, the remaining values get squeezed into fewer quantization levels.
 
-Qdrant hỗ trợ scalar quantization với INT8. Tham số `quantile` có thể loại một phần giá trị cực đoan khỏi miền dùng để lượng tử hóa; cần thử nghiệm trên chính phân bố embedding của collection. Xem [Qdrant — Scalar Quantization](https://qdrant.tech/documentation/quantization/).
+Qdrant supports scalar quantization with INT8. The `quantile` parameter can exclude a fraction of extreme values from the quantization range; test it on your collection's actual embedding distribution. See [Qdrant — Scalar Quantization](https://qdrant.tech/documentation/quantization/).
 
-### Binary quantization: một bit cho mỗi chiều
+### Binary quantization: one bit per dimension
 
-Binary quantization ánh xạ mỗi thành phần thành một bit, thường dựa trên dấu của giá trị:
+Binary quantization maps each component to a single bit, usually based on the sign of the value:
 
 ~~~text
 FP32:   [ 0.42, -0.18, 0.05, -0.71, 0.33 ]
 Binary: [   1,     0,    1,     0,    1   ]
 ~~~
 
-Mỗi chiều chỉ cần một bit, nên phần vector thô nhỏ hơn FP32 khoảng 32 lần. Khoảng cách giữa các mã nhị phân có thể được tính bằng Hamming distance, tức số bit khác nhau.
+Each dimension needs only one bit, making raw vectors roughly 32× smaller than FP32. Distance between binary codes can be computed using Hamming distance, the count of differing bits.
 
-Binary quantization rất tiết kiệm nhưng làm mất thông tin về độ lớn. Hai giá trị 0.01 và 4.0 đều có thể trở thành bit 1; hai giá trị -0.01 và -4.0 đều có thể thành bit 0. Những thành phần gần 0 đặc biệt nhạy với nhiễu dấu.
+Binary quantization is highly compact but discards magnitude information. Both 0.01 and 4.0 may become bit 1; both -0.01 and -4.0 may become bit 0. Components near 0 are particularly sensitive to sign noise.
 
-Phương pháp này thường phù hợp hơn với vector có số chiều cao và phân bố được căn giữa phù hợp. Không nên bật binary quantization chỉ vì tỷ lệ nén 32× hấp dẫn; phải đo Recall@k và kiểm tra nhu cầu xếp hạng lại.
+This method generally works better for high-dimensional vectors with well-centered distributions. Never enable binary quantization solely for the appealing 32× compression ratio; measure Recall@k and assess whether reranking is required.
 
 ### Product quantization (PQ)
 
-Product quantization chia vector thành nhiều subvectors. Mỗi subvector được đại diện bằng mã của một centroid trong codebook đã học từ dữ liệu.
+Product quantization splits a vector into multiple subvectors. Each subvector is represented by the code of a centroid in a codebook learned from data.
 
-Ví dụ vector 8 chiều được chia thành bốn nhóm, mỗi nhóm hai chiều:
+For example, an 8-dimensional vector split into four groups of two dimensions each:
 
 ~~~text
-Vector gốc:
+Original vector:
 [x1, x2 | x3, x4 | x5, x6 | x7, x8]
 
-Mỗi nhóm -> tìm centroid gần nhất -> lưu mã centroid
+Each group -> find nearest centroid -> store centroid code
 
-Mã lưu:
+Stored codes:
 [c17 | c03 | c91 | c22]
 ~~~
 
-Thay vì lưu toàn bộ số thực, hệ thống lưu các mã ngắn. Codebook chứa các centroid được dùng để giải mã gần đúng hoặc tính khoảng cách xấp xỉ.
+Instead of storing all floating-point numbers, the system stores short codes. The codebook holds centroids used to approximately decode or estimate distances.
 
-Ưu điểm:
+Advantages:
 
-- Có thể đạt tỷ lệ nén cao hơn scalar quantization.
-- Phù hợp khi số lượng vector lớn và bộ nhớ là giới hạn chính.
-- Có thể tính khoảng cách gần đúng bằng bảng tra cứu.
+- Can achieve higher compression ratios than scalar quantization.
+- Fits very large vector counts where memory is the primary bottleneck.
+- Can estimate distances rapidly via lookup tables.
 
-Hạn chế:
+Limitations:
 
-- Cần huấn luyện hoặc xây codebook từ mẫu dữ liệu.
-- Chất lượng phụ thuộc vào việc mẫu huấn luyện đại diện cho dữ liệu thật.
-- Mã hóa và tính khoảng cách phức tạp hơn.
-- Sai số có thể lớn hơn FP16 hoặc INT8, đặc biệt khi dữ liệu thay đổi so với phân bố lúc huấn luyện.
+- Requires training or building a codebook from a data sample.
+- Quality depends on whether the training sample represents real data.
+- Encoding and distance computation are more complex.
+- Approximation error can exceed FP16 or INT8, especially if incoming data drifts from the training distribution.
 
-Qdrant và Milvus đều có các lựa chọn Product Quantization. Milvus mô tả PQ theo cách chia vector thành subvectors và mã hóa bằng codebook; một số index hỗ trợ refiner FP32 để xếp hạng lại ứng viên bằng vector độ chính xác cao. Xem [Milvus — Index Explained](https://milvus.io/docs/index-explained.md).
+Both Qdrant and Milvus provide Product Quantization options. Milvus describes PQ by splitting vectors into subvectors and encoding via codebooks; some indexes support an FP32 refiner to rerank candidates using higher-precision vectors. See [Milvus — Index Explained](https://milvus.io/docs/index-explained.md).
 
-## 4. Đánh đổi giữa dung lượng, tốc độ và chất lượng
+## 4. Trade-offs between size, speed, and quality
 
-Lượng tử hóa không chỉ ảnh hưởng kích thước dữ liệu. Nó còn ảnh hưởng đến số lần đọc đĩa, khả năng giữ vector trong RAM, tốc độ tính khoảng cách và thứ hạng kết quả.
+Quantization affects more than data size. It also affects disk reads, RAM residency, distance computation speed, and result ranking.
 
-| Phương pháp | Mức nén thô thường gặp | Mức mất thông tin | Khi nên thử |
+| Method | Typical raw compression | Information loss | When to test |
 |---|---:|---|---|
-| FP16 | 2× | Thấp đến vừa, tùy dữ liệu | Muốn giảm bộ nhớ với thay đổi nhỏ |
-| Scalar INT8 | 4× | Thường thấp đến vừa | Cần giảm RAM và tăng tốc so sánh |
-| Binary 1-bit | 32× | Cao hơn | Vector nhiều chiều, có thể oversample và rescore |
-| Product Quantization | Phụ thuộc codebook, có thể rất cao | Phụ thuộc dữ liệu và cấu hình | Bộ nhớ là giới hạn chính, chấp nhận tinh chỉnh |
+| FP16 | 2× | Low to moderate, data-dependent | Want memory savings with minimal change |
+| Scalar INT8 | 4× | Typically low to moderate | Need lower RAM and faster comparisons |
+| Binary 1-bit | 32× | Higher | High-dimensional vectors with oversampling and rescoring |
+| Product Quantization | Codebook-dependent, can be very high | Data- and config-dependent | Memory is the primary constraint and tuning is acceptable |
 
-Đây là định hướng thử nghiệm, không phải bảo đảm chất lượng. Cùng một phương pháp có thể cho kết quả khác nhau giữa hai embedding model, hai ngôn ngữ hoặc hai tập dữ liệu.
+These are experimentation guidelines, not quality guarantees. The same method can behave differently across two embedding models, two languages, or two datasets.
 
-Ngoài độ chính xác, cần đo:
+In addition to accuracy, measure:
 
-- Recall@k so với tìm kiếm chính xác trên vector gốc.
-- Precision@k, MRR hoặc nDCG nếu có nhãn liên quan.
-- Latency p50/p95 và throughput.
-- RAM thực tế của vector và index.
-- Dung lượng đĩa, thời gian xây index và thời gian cập nhật.
-- Chi phí đọc vector gốc khi rescore.
-- Mức tăng số ứng viên cần lấy để bù sai số lượng tử hóa.
+- Recall@k relative to exact search on original vectors.
+- Precision@k, MRR, or nDCG when relevance labels exist.
+- p50/p95 latency and throughput.
+- Actual RAM footprint of vectors and indexes.
+- Disk space, index build time, and update time.
+- Cost of reading original vectors during rescoring.
+- Increase in candidate count needed to offset quantization error.
 
-## 5. Oversampling và reranking để khôi phục chất lượng
+## 5. Oversampling and reranking to recover quality
 
-Một cách phổ biến để hạn chế mất recall là dùng vector lượng tử hóa để lấy nhiều ứng viên hơn top-k cần trả về, sau đó tính lại khoảng cách bằng vector gốc.
+A common way to limit recall loss is to use quantized vectors to fetch more candidates than the final top-k, then recompute distances using original vectors.
 
-Ví dụ ứng dụng cần 10 kết quả:
+For example, if the application needs 10 results:
 
-1. Tìm kiếm trên biểu diễn lượng tử hóa và lấy 50 ứng viên.
-2. Đọc vector FP32 gốc của 50 ứng viên.
-3. Tính lại cosine similarity hoặc distance theo metric chính.
-4. Sắp xếp lại và trả về 10 kết quả đầu.
+1. Search over the quantized representation and retrieve 50 candidates.
+2. Read the original FP32 vectors for those 50 candidates.
+3. Recompute cosine similarity or distance using the primary metric.
+4. Re-sort and return the top 10 results.
 
 ~~~mermaid
 flowchart TD
-    A["Query vector"] --> B["ANN trên vector lượng tử hóa"]
-    B --> C["50 ứng viên"]
-    C --> D["Đọc vector FP32 gốc"]
-    D --> E["Tính lại khoảng cách chính xác"]
-    E --> F["Sắp xếp lại"]
+    A["Query vector"] --> B["ANN on quantized vectors"]
+    B --> C["50 candidates"]
+    C --> D["Read original FP32 vectors"]
+    D --> E["Recompute exact distance"]
+    E --> F["Re-sort"]
     F --> G["Top 10"]
 ~~~
 
-Hệ số oversampling là tỷ lệ giữa số ứng viên lấy ở bước đầu và số kết quả cuối cùng. Nếu top-k là 10 và oversampling là 5×, hệ thống lấy 50 ứng viên trước khi rerank.
+The oversampling factor is the ratio between initial candidates fetched and final results returned. If top-k is 10 and oversampling is 5×, the system pulls 50 candidates before reranking.
 
-Oversampling quá thấp có thể bỏ lỡ tài liệu liên quan ngay từ vòng đầu; reranking không thể khôi phục ứng viên chưa được chọn. Oversampling quá cao tăng số lần đọc vector gốc và chi phí tính lại khoảng cách. Cần thử nhiều mức trên tập validation.
+Too little oversampling can drop relevant documents in the first pass; reranking cannot recover a candidate that was never retrieved. Excessive oversampling increases reads of original vectors and recomputation cost. Test several levels on a validation set.
 
-Qdrant hỗ trợ `rescore` để đánh giá lại ứng viên bằng vector gốc và `oversampling` để điều chỉnh số lượng ứng viên ban đầu. Tùy chọn cụ thể phụ thuộc phiên bản Qdrant và phương thức truy vấn. Xem [Qdrant — Quantization Search Parameters](https://qdrant.tech/documentation/quantization/).
+Qdrant supports `rescore` to re-evaluate candidates using original vectors and `oversampling` to adjust the initial candidate count. Specific options depend on Qdrant version and query method. See [Qdrant — Quantization Search Parameters](https://qdrant.tech/documentation/quantization/).
 
-## 6. Ví dụ với pgvector: halfvec và binary quantization
+## 6. Examples with pgvector: halfvec and binary quantization
 
-Spring AI PgVectorStore cung cấp API `VectorStore` để thêm Document và tìm kiếm. Các kiểu lưu trữ hoặc index lượng tử hóa là khả năng native của pgvector; không có một thuộc tính chung của `VectorStore` để bật mọi dạng quantization cho tất cả backend.
+Spring AI `PgVectorStore` provides the `VectorStore` API to add `Document`s and search. Quantized storage types or indexes are native pgvector capabilities; there is no single unified `VectorStore` property to enable every quantization mode across all backends.
 
-### Tìm kiếm trên halfvec
+### Searching over halfvec
 
-Giả sử bảng vẫn lưu embedding gốc ở kiểu `vector(1536)`. Có thể tạo HNSW index trên biểu thức ép kiểu sang `halfvec`:
+Suppose the table still stores original embeddings as `vector(1536)`. You can create an HNSW index on an expression casting to `halfvec`:
 
 ~~~sql
 CREATE INDEX items_embedding_half_hnsw
@@ -215,7 +215,7 @@ ON items
 USING hnsw ((embedding::halfvec(1536)) halfvec_cosine_ops);
 ~~~
 
-Truy vấn lấy ứng viên theo half precision:
+Querying candidates in half precision:
 
 ~~~sql
 SELECT id, embedding
@@ -224,7 +224,7 @@ ORDER BY embedding::halfvec(1536) <=> CAST(:query_vector AS halfvec(1536))
 LIMIT 50;
 ~~~
 
-Sau đó có thể xếp hạng lại bằng cột `embedding` gốc:
+You can then rerank using the original `embedding` column:
 
 ~~~sql
 SELECT id
@@ -239,11 +239,11 @@ ORDER BY embedding <=> CAST(:query_vector AS vector(1536))
 LIMIT 10;
 ~~~
 
-Tên bảng, cột, kiểu dữ liệu và cú pháp cast cần khớp schema thực tế. Nếu ứng dụng dùng cosine distance, operator class của index cũng phải tương ứng với cosine.
+Table names, columns, data types, and cast syntax must match your actual schema. If the application uses cosine distance, the index operator class must also correspond to cosine.
 
-### Tìm kiếm bằng binary quantization
+### Searching with binary quantization
 
-pgvector có hàm `binary_quantize` và kiểu `bit`. Có thể tạo expression index dùng Hamming distance:
+pgvector provides the `binary_quantize` function and `bit` type. You can create an expression index using Hamming distance:
 
 ~~~sql
 CREATE INDEX items_embedding_binary_hnsw
@@ -253,7 +253,7 @@ USING hnsw (
 );
 ~~~
 
-Lấy ứng viên theo biểu diễn nhị phân:
+Fetching candidates using binary representation:
 
 ~~~sql
 SELECT id, embedding
@@ -265,7 +265,7 @@ ORDER BY
 LIMIT 50;
 ~~~
 
-Rerank ứng viên bằng vector gốc:
+Reranking candidates with original vectors:
 
 ~~~sql
 SELECT id
@@ -282,15 +282,15 @@ ORDER BY embedding <=> CAST(:query_vector AS vector(1536))
 LIMIT 10;
 ~~~
 
-Ví dụ minh họa mẫu truy vấn hai giai đoạn. Cần kiểm tra phiên bản pgvector, operator class và kế hoạch thực thi bằng `EXPLAIN (ANALYZE, BUFFERS)` trên database thật. Xem [pgvector — Binary Quantization](https://github.com/pgvector/pgvector#binary-quantization).
+These examples illustrate the two-stage query pattern. Verify your pgvector version, operator classes, and execution plans with `EXPLAIN (ANALYZE, BUFFERS)` on a real database. See [pgvector — Binary Quantization](https://github.com/pgvector/pgvector#binary-quantization).
 
-Với Spring AI, có thể dùng `PgVectorStore.getNativeClient()` để tiếp cận `JdbcTemplate` cho các truy vấn hoặc cấu hình native mà abstraction chung chưa biểu diễn. Hãy giữ phần SQL đặc thù trong repository hoặc adapter riêng; không rải truy vấn native vào mọi service nghiệp vụ.
+With Spring AI, you can use `PgVectorStore.getNativeClient()` to access `JdbcTemplate` for native queries or settings not expressed by the generic abstraction. Keep backend-specific SQL isolated in a dedicated repository or adapter; avoid scattering native queries across business services.
 
-## 7. Ví dụ với Qdrant và Milvus
+## 7. Examples with Qdrant and Milvus
 
 ### Qdrant
 
-Qdrant cấu hình quantization ở cấp collection hoặc named vector. Ví dụ cấu hình scalar INT8 theo dạng payload API:
+Qdrant configures quantization at the collection or named-vector level. Example scalar INT8 configuration in API payload format:
 
 ~~~json
 {
@@ -304,119 +304,119 @@ Qdrant cấu hình quantization ở cấp collection hoặc named vector. Ví d�
 }
 ~~~
 
-Đây là phần cấu hình quantization minh họa; khi tạo hoặc cập nhật collection, cần ghép nó với vector size, distance và cấu trúc collection đang dùng. Giá trị hỗ trợ và cách cập nhật phụ thuộc phiên bản Qdrant.
+This is an illustrative quantization snippet; when creating or updating a collection, combine it with your vector size, distance metric, and collection structure. Supported values and update behavior depend on your Qdrant version.
 
-Có thể bật binary hoặc product quantization nếu workload phù hợp. Qdrant giữ vector lượng tử hóa song song với vector gốc theo cấu hình của nó, cho phép dùng biểu diễn nén để tìm ứng viên và vector gốc để rescore.
+You can enable binary or product quantization if suited to your workload. Qdrant maintains quantized vectors alongside original vectors per its configuration, allowing compressed representations for candidate search and original vectors for rescoring.
 
-Với Spring AI, nên tạo collection bằng native Qdrant API với cấu hình quantization mong muốn trước, rồi cấu hình `QdrantVectorStore` kết nối collection đó. Không dựa vào `initialize-schema` của adapter để tự suy ra quantization: adapter generic chỉ khởi tạo cấu trúc cơ bản mà nó hỗ trợ. Có thể dùng native client của QdrantVectorStore cho thao tác riêng của backend. Tham khảo [Spring AI — Qdrant](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html) và [Qdrant — Quantization](https://qdrant.tech/documentation/quantization/).
+With Spring AI, create the collection via the native Qdrant API with the desired quantization settings first, then configure `QdrantVectorStore` to connect to that collection. Do not rely on the adapter's `initialize-schema` to infer quantization: the generic adapter only initializes basic structures it supports. You can use `QdrantVectorStore`'s native client for backend-specific operations. See [Spring AI — Qdrant](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html) and [Qdrant — Quantization](https://qdrant.tech/documentation/quantization/).
 
 ### Milvus
 
-Milvus cung cấp nhiều kiểu index và phương pháp nén như scalar quantization (ví dụ SQ8) và product quantization. SQ8 biểu diễn mỗi chiều bằng một byte, giảm phần vector thô khoảng 75% so với FP32. PQ chia vector thành subvectors và lưu mã codebook, có thể nén mạnh hơn nhưng độ chính xác phụ thuộc dữ liệu và cấu hình.
+Milvus offers multiple index types and compression techniques such as scalar quantization (e.g., SQ8) and product quantization. SQ8 represents each dimension in one byte, cutting raw vectors by roughly 75% relative to FP32. PQ divides vectors into subvectors and stores codebook IDs, achieving stronger compression while accuracy depends on data and configuration.
 
-Một số index Milvus hỗ trợ refiner để tính lại khoảng cách của ứng viên bằng FP32. Đây là cùng nguyên tắc lấy ứng viên rẻ hơn rồi xếp hạng lại bằng biểu diễn chính xác hơn.
+Some Milvus indexes support a refiner to recompute candidate distances in FP32. This follows the same principle of cheap candidate generation followed by higher-precision reranking.
 
-Khi dùng Spring AI MilvusVectorStore, hãy tạo schema/index theo khả năng của phiên bản Milvus trước khi kết nối nếu cấu hình quantization không nằm trong abstraction của adapter. Đọc native API và tài liệu index của phiên bản Milvus đang triển khai; không sao chép tham số index giữa các phiên bản khác nhau. Tham khảo [Milvus — Index Explained](https://milvus.io/docs/index-explained.md).
+When using Spring AI `MilvusVectorStore`, create schemas and indexes according to your Milvus version's capabilities before connecting if quantization settings fall outside the adapter's abstraction. Read the native API and index docs for your deployed Milvus version; never copy index parameters across different versions. See [Milvus — Index Explained](https://milvus.io/docs/index-explained.md).
 
-## 8. Ranh giới giữa Spring AI VectorStore và native quantization
+## 8. Boundary between Spring AI VectorStore and native quantization
 
-`VectorStore` giúp ứng dụng dùng chung các thao tác như thêm Document, xóa và similarity search. Các lựa chọn lượng tử hóa thường nằm ở cấu hình collection, index hoặc kiểu cột của từng backend.
+`VectorStore` gives applications common operations like adding `Document`s, deleting, and similarity search. Quantization choices typically live in each backend's collection, index, or column configuration.
 
-| Lớp | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| EmbeddingModel | Tạo vector đầu vào, quyết định số chiều và không gian embedding |
-| Spring AI VectorStore | Ghi Document, tạo embedding theo adapter và tìm kiếm qua API chung |
-| Backend native configuration | Chọn kiểu vector nén, quantization, index và rescoring |
-| Retrieval evaluation | Đo recall, latency, dung lượng và hiệu quả sau cấu hình |
+| EmbeddingModel | Produces input vectors, defines dimensionality and embedding space |
+| Spring AI VectorStore | Writes Documents, embeds via adapter, and searches through a common API |
+| Backend native configuration | Selects compressed vector types, quantization, indexes, and rescoring |
+| Retrieval evaluation | Measures recall, latency, footprint, and post-config effectiveness |
 
-Một trình tự tích hợp hợp lý:
+A sensible integration sequence:
 
-1. Chọn model embedding và cố định dimensions.
-2. Tạo collection/table/index bằng native API với cấu hình quantization.
-3. Cấu hình Spring AI adapter trỏ đến đúng collection hoặc bảng.
-4. Nạp dữ liệu và kiểm tra vector được lưu đúng số chiều.
-5. Chạy tìm kiếm qua VectorStore và xác minh backend có sử dụng index/quantization dự kiến.
-6. Nếu cần oversampling hoặc rescore native, tạo một adapter/repository riêng cho đường truy vấn đó.
-7. Đánh giá chất lượng và chi phí trước khi bật cho toàn bộ traffic.
+1. Select the embedding model and fix dimensions.
+2. Create the collection/table/index using the native API with quantization configured.
+3. Point the Spring AI adapter to that collection or table.
+4. Load data and verify vectors are stored with the expected dimensionality.
+5. Run searches through `VectorStore` and confirm the backend uses the expected index/quantization.
+6. If native oversampling or rescoring is needed, build a dedicated adapter/repository for that query path.
+7. Evaluate quality and cost before rolling out to full traffic.
 
-Không giả định `spring.ai.vectorstore.*` có một property `quantization` dùng chung cho pgvector, Qdrant và Milvus. Mỗi backend có mô hình dữ liệu, cấu hình index và khả năng native khác nhau.
+Do not assume `spring.ai.vectorstore.*` has a universal `quantization` property shared across pgvector, Qdrant, and Milvus. Each backend has distinct data models, index settings, and native capabilities.
 
-## 9. Chọn phương pháp theo workload
+## 9. Selecting a method by workload
 
-| Đặc điểm workload | Phương án nên thử đầu tiên | Lý do |
+| Workload characteristic | First option to test | Reason |
 |---|---|---|
-| Corpus vừa, ưu tiên độ chính xác | FP32 | Giữ biểu diễn gốc làm baseline |
-| RAM hạn chế, cần thay đổi ít | FP16/halfvec | Giảm khoảng một nửa dung lượng vector |
-| Corpus lớn, cần cân bằng | Scalar INT8 | Giảm khoảng 4× phần vector thô |
-| Hàng chục triệu vector, vector nhiều chiều | Binary hoặc PQ | Giảm mạnh bộ nhớ, cần benchmark kỹ |
-| Cần recall cao sau nén mạnh | Quantized ANN + oversampling + reranking | Vector nén lấy ứng viên, vector gốc xếp hạng lại |
-| Tập dữ liệu thay đổi liên tục | Phương pháp ít phụ thuộc huấn luyện codebook hoặc quy trình retrain rõ ràng | Hạn chế codebook không còn đại diện |
+| Medium corpus, accuracy prioritized | FP32 | Keeps original representation as baseline |
+| Constrained RAM, minimal disruption | FP16/halfvec | Cuts vector footprint roughly in half |
+| Large corpus, balanced trade-off | Scalar INT8 | Cuts raw vectors roughly 4× |
+| Tens of millions of vectors, high dimensions | Binary or PQ | Dramatic memory reduction; requires thorough benchmarking |
+| High recall needed after heavy compression | Quantized ANN + oversampling + reranking | Compressed vectors fetch candidates, original vectors rerank |
+| Continuously shifting dataset | Method less reliant on codebook training or with clear retrain flow | Avoids stale codebooks |
 
-Không chọn chỉ dựa vào dung lượng. Nếu dữ liệu nhỏ đến mức FP32 vẫn nằm vừa RAM, chi phí vận hành và độ phức tạp của quantization có thể lớn hơn lợi ích.
+Never choose solely on storage size. If data is small enough that FP32 fits comfortably in RAM, quantization's operational cost and complexity can outweigh its benefits.
 
-## 10. Đánh giá chất lượng trước và sau lượng tử hóa
+## 10. Evaluating quality before and after quantization
 
-Cần có baseline dùng vector gốc và một tập truy vấn có nhãn liên quan. Giữ nguyên model, chunking, metadata filter và metric khi so sánh các cấu hình quantization.
+Establish a baseline using original vectors and a labeled query set. Hold the model, chunking, metadata filters, and metric constant when comparing quantization settings.
 
-Quy trình benchmark:
+Benchmark workflow:
 
-1. Tạo tập tài liệu và truy vấn đại diện cho workload.
-2. Chạy exact search trên vector FP32 để tạo ground truth top-k.
-3. Tạo cấu hình FP16, INT8, binary hoặc PQ trong collection/index thử nghiệm riêng.
-4. Chạy ANN với cùng tập truy vấn, cùng metric và cùng top-k.
-5. Đo Recall@k so với ground truth, đồng thời đo Precision@k, MRR hoặc nDCG nếu có relevance labels.
-6. Thử nhiều mức oversampling và bật/tắt reranking bằng vector gốc.
-7. Ghi RAM, dung lượng đĩa, index build time, latency p50/p95 và throughput.
-8. Chọn cấu hình đáp ứng SLO chất lượng và độ trễ, sau đó kiểm thử lại trên tập test độc lập.
+1. Assemble a representative set of documents and queries for your workload.
+2. Run exact search on FP32 vectors to produce top-k ground truth.
+3. Build FP16, INT8, binary, or PQ setups in separate test collections/indexes.
+4. Run ANN with the same query set, metric, and top-k.
+5. Measure Recall@k against ground truth, plus Precision@k, MRR, or nDCG if relevance labels exist.
+6. Test multiple oversampling factors and toggle reranking with original vectors.
+7. Record RAM, disk size, index build time, p50/p95 latency, and throughput.
+8. Select a configuration meeting quality and latency SLOs, then validate on an independent test split.
 
-Bảng kết quả nên ghi:
+Results table should record:
 
-| Cấu hình | Recall@10 | p95 latency | RAM index | Disk | Ghi chú |
+| Configuration | Recall@10 | p95 latency | Index RAM | Disk | Notes |
 |---|---:|---:|---:|---:|---|
-| FP32 + HNSW | Baseline | Đo thực tế | Đo thực tế | Đo thực tế | Mốc so sánh |
-| FP16 + HNSW | Đo | Đo | Đo | Đo | Kiểm tra sai số làm tròn |
-| INT8 + ANN | Đo | Đo | Đo | Đo | Thử quantile/calibration |
-| Binary + rerank | Đo | Đo | Đo | Đo | Thử oversampling |
-| PQ + refiner | Đo | Đo | Đo | Đo | Đo thêm chi phí codebook |
+| FP32 + HNSW | Baseline | Measure | Measure | Measure | Reference mark |
+| FP16 + HNSW | Measure | Measure | Measure | Measure | Check rounding error |
+| INT8 + ANN | Measure | Measure | Measure | Measure | Test quantile/calibration |
+| Binary + rerank | Measure | Measure | Measure | Measure | Test oversampling |
+| PQ + refiner | Measure | Measure | Measure | Measure | Include codebook overhead |
 
-Không dùng số benchmark từ tài liệu nhà cung cấp như cam kết cho dữ liệu của ứng dụng. Kết quả phụ thuộc model, phân bố vector, ngôn ngữ, metric, kích thước corpus và phần cứng.
+Never treat benchmark numbers from vendor documentation as guarantees for your application's data. Results depend on model, vector distribution, language, metric, corpus size, and hardware.
 
-## 11. Những lỗi thường gặp
+## 11. Common mistakes
 
-**Chỉ nhìn tỷ lệ nén.** Giảm 32× dung lượng vector không có ích nếu Recall@k giảm quá mức hoặc rescore làm p95 latency vượt SLO. Đo đồng thời chất lượng, RAM, disk và latency.
+**Looking only at compression ratio.** A 32× vector size reduction is useless if Recall@k collapses or rescoring pushes p95 latency past your SLO. Measure quality, RAM, disk, and latency together.
 
-**Bỏ vector gốc quá sớm.** Khi cần reranking, vector gốc là nguồn để khôi phục thứ hạng. Hãy xác định có giữ original vectors hay không trước khi chọn chế độ lưu trữ.
+**Dropping original vectors too early.** When reranking is needed, original vectors are what restore ranking accuracy. Decide whether to keep original vectors before selecting storage modes.
 
-**Không oversample đủ.** Nếu vòng đầu chỉ lấy đúng top-k, một số tài liệu liên quan có thể bị loại do sai số lượng tử hóa. Thử lấy nhiều ứng viên hơn rồi rerank.
+**Insufficient oversampling.** If the first pass fetches only exact top-k, relevant documents can be dropped due to quantization error. Fetch more candidates and rerank.
 
-**Dùng binary cho vector có phân bố không phù hợp.** Giá trị gần 0 dễ đổi dấu và mất thông tin độ lớn. Kiểm tra phân bố từng chiều và đánh giá trên dữ liệu thật.
+**Using binary on poorly distributed vectors.** Values near 0 easily flip signs and lose magnitude information. Inspect per-dimension distributions and evaluate on real data.
 
-**Không cập nhật codebook sau khi dữ liệu thay đổi.** Product quantization phụ thuộc dữ liệu dùng để huấn luyện codebook. Nếu phân bố vector thay đổi, cần đánh giá và huấn luyện lại theo quy trình của backend.
+**Failing to update codebooks after data shifts.** Product quantization depends on the data used to train the codebook. If vector distribution shifts, re-evaluate and retrain following your backend's workflow.
 
-**Nhầm quantization với giảm số chiều.** Quantization thay đổi độ chính xác biểu diễn; giảm chiều thay đổi kích thước không gian embedding. Hai thay đổi có ảnh hưởng khác nhau và có thể yêu cầu tái tạo index.
+**Confusing quantization with dimensionality reduction.** Quantization changes representation precision; dimensionality reduction changes embedding space size. Both have distinct impacts and may require rebuilding indexes.
 
-**Giữ threshold cũ sau khi nén.** Điểm khoảng cách có thể thay đổi. Hiệu chỉnh lại similarity threshold và top-k trên validation set.
+**Keeping old thresholds after compression.** Distance scores can shift. Recalibrate similarity thresholds and top-k on a validation set.
 
-**Cho rằng Spring AI có một cấu hình chung cho mọi backend.** Quantization thường là tính năng native. Kiểm tra adapter, collection/index và phiên bản backend trước khi triển khai.
+**Assuming Spring AI has one shared config for every backend.** Quantization is usually a native feature. Check adapters, collections/indexes, and backend versions before deployment.
 
-## 12. Checklist trước khi bật quantization
+## 12. Checklist before enabling quantization
 
-- [ ] Đã có baseline FP32 và tập truy vấn có nhãn hoặc ground truth.
-- [ ] Đã xác định mục tiêu chính: giảm RAM, giảm disk, tăng throughput hay giảm chi phí.
-- [ ] Đã chọn kiểu quantization phù hợp với phân bố vector và metric.
-- [ ] Đã tính dung lượng vector thô và overhead của index/metadata.
-- [ ] Đã xác định có giữ vector gốc để reranking hay không.
-- [ ] Đã thử oversampling và rescore trên dữ liệu thực tế.
-- [ ] Đã đo Recall@k, Precision@k, MRR hoặc nDCG.
-- [ ] Đã đo RAM, disk, build time, latency p50/p95 và throughput.
-- [ ] Đã kiểm tra quantization ở native backend và khả năng adapter Spring AI.
-- [ ] Đã hiệu chỉnh lại similarity threshold sau khi thay đổi biểu diễn.
-- [ ] Có kế hoạch reindex, rollback và theo dõi sau triển khai.
-- [ ] Đã kiểm thử trên tập test độc lập trước khi chuyển traffic production.
+- [ ] FP32 baseline and labeled or ground-truth query set are ready.
+- [ ] Primary objective is clear: reduce RAM, reduce disk, boost throughput, or cut cost.
+- [ ] Quantization method matches vector distribution and metric.
+- [ ] Raw vector footprint and index/metadata overhead are estimated.
+- [ ] Decision made on whether original vectors are retained for reranking.
+- [ ] Oversampling and rescoring tested on realistic data.
+- [ ] Recall@k, Precision@k, MRR, or nDCG measured.
+- [ ] RAM, disk, build time, p50/p95 latency, and throughput measured.
+- [ ] Quantization verified on native backend and Spring AI adapter capabilities checked.
+- [ ] Similarity thresholds recalibrated after representation change.
+- [ ] Reindexing, rollback, and post-deploy monitoring plan in place.
+- [ ] Tested on an independent test split before shifting production traffic.
 
-Lượng tử hóa giúp kho vector mở rộng tốt hơn khi RAM, dung lượng đĩa hoặc tốc độ đọc trở thành giới hạn. FP16 và INT8 thường là điểm bắt đầu ít rủi ro hơn; binary và product quantization có thể tiết kiệm nhiều hơn nhưng cần kiểm tra kỹ phân bố dữ liệu và chất lượng truy xuất. Với yêu cầu recall cao, hãy kết hợp lấy ứng viên bằng biểu diễn nén với xếp hạng lại bằng vector gốc. Trong Spring AI, quản lý phần lượng tử hóa ở đúng lớp native của backend, còn `VectorStore` giữ vai trò API truy xuất chung.
+Quantization helps vector stores scale better when RAM, disk capacity, or read speed becomes the bottleneck. FP16 and INT8 are generally lower-risk starting points; binary and product quantization can save more space but require careful inspection of data distributions and retrieval quality. For high-recall requirements, combine candidate generation on compressed representations with reranking on original vectors. In Spring AI, manage quantization at the backend's native layer while keeping `VectorStore` as your common retrieval API.
 
-## Tài liệu tham khảo
+## References
 
 - [pgvector — Half-Precision Vectors](https://github.com/pgvector/pgvector#half-precision-vectors)
 - [pgvector — Binary Quantization](https://github.com/pgvector/pgvector#binary-quantization)

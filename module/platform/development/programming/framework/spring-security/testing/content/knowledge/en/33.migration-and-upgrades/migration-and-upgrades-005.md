@@ -1,18 +1,18 @@
-# Đối chiếu matcher và cách xử lý đường dẫn sau nâng cấp
+# Comparing Matchers and Path Handling After Upgrades
 
-## 1. Vì sao nâng cấp Spring Security có thể làm thay đổi quyền truy cập HTTP?
+## 1. Why can a Spring Security upgrade alter HTTP access rules?
 
-Một ứng dụng trước khi nâng cấp có thể bảo vệ API bằng cấu hình:
+Before an upgrade, an application might protect its API with this configuration:
 
 ```java
-// Ví dụ API cũ, dùng để nhận diện trong quá trình migration.
+// Legacy API example, used for recognition during migration.
 http.authorizeRequests()
     .antMatchers("/api/admin/**").hasRole("ADMIN")
     .antMatchers("/public/**").permitAll()
     .anyRequest().authenticated();
 ```
 
-Sau khi chuyển sang API cấu hình hiện đại của Spring Security 6, một lập trình viên có thể thay bằng:
+After switching to the modern Spring Security 6 configuration API, a developer might replace it with:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -22,44 +22,44 @@ http.authorizeHttpRequests(auth -> auth
 );
 ```
 
-Nhìn bên ngoài, hai cấu hình có vẻ tương đương. Tuy nhiên, **không nên kết luận tất cả request sẽ có cùng kết quả chỉ từ việc chuỗi pattern giống nhau**. Việc lựa chọn loại `RequestMatcher`, quy tắc của Spring MVC, Servlet mapping, context path, thứ tự rule và thứ tự các security filter chain có thể thay đổi cách một URL khớp với chính sách. Các khác biệt nhỏ liên quan dấu gạch chéo cuối, path được mã hóa hoặc HTTP method còn có thể làm một endpoint bị bảo vệ sai hoặc vô tình trở thành công khai.
+On the surface, the two configurations look equivalent. However, **you must not conclude every request will produce the same outcome merely because the pattern strings look identical**. The choice of `RequestMatcher` implementation, Spring MVC rules, Servlet mappings, context paths, rule ordering, and security filter chain ordering can change how a URL matches policy. Subtle differences around trailing slashes, encoded paths, or HTTP methods can even leave an endpoint misprotected or unintentionally public.
 
-Chủ đề này thuộc chương **Di chuyển và nâng cấp** của module **SPRING_SECURITY_TESTING**. Trong module, người học sử dụng `spring-security-test` để kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên **Servlet** và **Reactive**, với `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Mục tiêu của bài là xây dựng cách **đối chiếu đường dẫn và matcher trước/sau nâng cấp bằng hành vi HTTP**, thay vì chỉ sửa lỗi biên dịch.
+This topic belongs to the **Migration and Upgrades** chapter of the **SPRING_SECURITY_TESTING** module. In this module, learners use `spring-security-test` to verify authentication, authorization, and HTTP protection across **Servlet** and **Reactive** stacks, using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC helpers. This lesson establishes how to **compare paths and matchers before and after an upgrade via HTTP behavior**, rather than merely fixing compile errors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `securityMatcher(...)` (phạm vi một filter chain) và `requestMatchers(...)` (quy tắc phân quyền bên trong chain).
-- Hiểu sự khác biệt giữa Ant-style matching, MVC-aware matching và path pattern matching; biết khi nào phải chọn matcher tường minh.
-- Xác định tác động của `contextPath`, `servletPath`, đường dẫn từ proxy và mapping của `DispatcherServlet`.
-- Viết ma trận test cho anonymous, user thiếu quyền, user đủ quyền trên **cùng URI/method** trước và sau migration.
-- Kiểm tra trailing slash, HTTP method, version prefix, đường dẫn encode, dispatcher type và nhiều filter chains mà không đưa ra giả định thiếu căn cứ.
-- Tránh trường hợp test “đủ quyền trả 200” vẫn xanh khi filter bị bỏ hoặc route được đặt `permitAll`.
-- Tổ chức regression suite và tiêu chí đưa bản nâng cấp lên CI/release.
+- Distinguish `securityMatcher(...)` (scope of a filter chain) from `requestMatchers(...)` (authorization rules inside a chain).
+- Understand the differences between Ant-style matching, MVC-aware matching, and path pattern matching; know when to choose an explicit matcher.
+- Determine the impact of `contextPath`, `servletPath`, proxy prefixes, and `DispatcherServlet` mappings.
+- Build test matrices covering anonymous, insufficient-permission, and authorized users on the **same URI/method** before and after migration.
+- Check trailing slashes, HTTP methods, version prefixes, encoded paths, dispatcher types, and multiple filter chains without making unfounded assumptions.
+- Prevent false-green tests where an "authorized 200" test passes even though filters were dropped or a route became `permitAll`.
+- Organize a regression suite and criteria for promoting an upgrade to CI/release.
 
-## 2. Những thay đổi cần nhận diện trong quá trình migration
+## 2. Changes to identify during migration
 
-### 2.1. API cấu hình mới không đồng nghĩa mọi pattern đều có ngữ nghĩa cũ
+### 2.1. A new configuration API does not mean every pattern retains old semantics
 
-Trong các dòng Spring Security hiện đại, `authorizeHttpRequests(...)` là cách cấu hình phân quyền được dùng phổ biến thay cho API `authorizeRequests(...)` cũ. Các helper cũ như `antMatchers(...)` và `mvcMatchers(...)` không còn được dùng theo cùng cú pháp trên `authorizeHttpRequests`; thường chúng được chuyển sang `requestMatchers(...)` hoặc một `RequestMatcher` tường minh.
+In modern Spring Security lines, `authorizeHttpRequests(...)` is the standard way to configure authorization instead of the legacy `authorizeRequests(...)` API. Legacy helpers such as `antMatchers(...)` and `mvcMatchers(...)` are no longer invoked with the same syntax on `authorizeHttpRequests`; they are typically replaced with `requestMatchers(...)` or an explicit `RequestMatcher`.
 
-Một số điểm cần rà soát:
+Key items to review:
 
-| Trước khi nâng cấp | Sau khi nâng cấp | Điều phải xác nhận |
+| Before upgrade | After upgrade | What must be verified |
 |---|---|---|
-| `authorizeRequests()` | `authorizeHttpRequests(...)` | Authorization manager, thứ tự rule và kết quả deny/allow |
-| `antMatchers("/api/**")` | `requestMatchers("/api/**")` hoặc matcher tường minh | Loại matcher thực tế và ngữ nghĩa đường dẫn |
-| `mvcMatchers("/api/**")` | MVC-aware `RequestMatcher` phù hợp | Có `HandlerMappingIntrospector` và Servlet mapping đúng không |
-| `antMatcher(...)` dùng cho toàn `HttpSecurity` | `securityMatcher(...)` | Chain nào áp dụng cho URI thực tế |
-| `WebSecurityConfigurerAdapter` | Bean `SecurityFilterChain` | Số chain, `@Order` và fallback |
-| `permitAll()` cho public endpoint | Vẫn có `permitAll()` | Pattern công khai có bao trùm API nhạy cảm không |
-| Match trailing slash theo thói quen cũ | Phụ thuộc parser/matcher và cấu hình MVC hiện tại | `/resource` và `/resource/` có cùng hành vi hay không |
-| Chỉ test `@WithMockUser` với URL hợp lệ | MockMvc/WebTestClient test cả được phép và bị chặn | Security filters đã thực sự chạy chưa |
+| `authorizeRequests()` | `authorizeHttpRequests(...)` | Authorization manager, rule order, and allow/deny outcomes |
+| `antMatchers("/api/**")` | `requestMatchers("/api/**")` or explicit matcher | Actual matcher type and path semantics |
+| `mvcMatchers("/api/**")` | Appropriate MVC-aware `RequestMatcher` | Is `HandlerMappingIntrospector` present and Servlet mapping accurate? |
+| `antMatcher(...)` scoping all of `HttpSecurity` | `securityMatcher(...)` | Which chain applies to actual URIs |
+| `WebSecurityConfigurerAdapter` | `SecurityFilterChain` bean | Number of chains, `@Order`, and fallback |
+| `permitAll()` for public endpoints | Still `permitAll()` | Does the public pattern inadvertently cover sensitive APIs? |
+| Trailing slash matching from legacy habits | Depends on current parser/matcher and MVC config | Do `/resource` and `/resource/` behave consistently? |
+| Testing only `@WithMockUser` on valid URLs | MockMvc/WebTestClient testing both allow and deny | Are security filters actually running? |
 
-**Giới hạn theo phiên bản:** Chi tiết matcher mà Spring Security chọn từ overload nhận `String` có thể phụ thuộc **phiên bản Spring Security**, môi trường MVC và cấu hình được bật. Không viết quy tắc “`requestMatchers(String)` luôn là Ant matcher” hoặc “luôn là MVC matcher” cho mọi phiên bản hiện tại và tương lai. Khi migration, kiểm tra dependency thực tế và chọn matcher tường minh nếu việc phân biệt ảnh hưởng bảo mật.
+**Version boundary note:** Which matcher Spring Security selects from the `String`-accepting overload can depend on the **Spring Security version**, MVC environment, and active configuration. Do not adopt a blanket rule like "`requestMatchers(String)` is always an Ant matcher" or "always an MVC matcher" for all current and future versions. During migration, verify actual dependencies and select an explicit matcher whenever the distinction affects security.
 
-### 2.2. Bean SecurityFilterChain thay cho cấu hình adapter
+### 2.2. SecurityFilterChain bean replacing adapter configuration
 
-Một cấu hình bean Servlet hiện đại:
+A modern Servlet bean configuration:
 
 ```java
 @Configuration
@@ -88,26 +88,26 @@ class ApiSecurity {
 }
 ```
 
-Cấu hình minh họa dành cho API stateless sử dụng Bearer JWT; không tắt CSRF theo thói quen nếu ứng dụng dùng cookie/session của trình duyệt.
+This illustrative configuration targets a stateless API using Bearer JWTs; do not disable CSRF out of habit if your application uses browser cookies/sessions.
 
-Các import liên quan: `@Configuration`, `@Bean`, `@EnableWebSecurity`, `HttpSecurity`, `SecurityFilterChain`, `HttpMethod`, `Customizer`, `SessionCreationPolicy` và `AbstractHttpConfigurer`.
+Relevant imports: `@Configuration`, `@Bean`, `@EnableWebSecurity`, `HttpSecurity`, `SecurityFilterChain`, `HttpMethod`, `Customizer`, `SessionCreationPolicy`, and `AbstractHttpConfigurer`.
 
-## 3. Ba lớp đường dẫn phải được hiểu riêng
+## 3. Three path layers that must be understood separately
 
-Khi nhận một request Servlet, có thể có:
+When handling a Servlet request, there can be:
 
-- **URL từ trình duyệt:** ví dụ `https://app.example.test/portal/app/api/reports/42`.
-- **`contextPath`:** ví dụ `/portal` khi ứng dụng được deploy dưới một context.
-- **`servletPath` và `pathInfo`:** phụ thuộc `DispatcherServlet` có được map tại `/`, `/app/*` hay một đường khác.
-- **Đường dẫn mà controller nhận diện:** ví dụ `/api/reports/42` theo cấu hình Servlet/MVC.
-- **Đường dẫn matcher sử dụng:** phụ thuộc matcher và mức độ tích hợp MVC, không nên suy từ URL thô.
+- **Browser URL:** e.g., `https://app.example.test/portal/app/api/reports/42`.
+- **`contextPath`:** e.g., `/portal` when the application is deployed under a context root.
+- **`servletPath` and `pathInfo`:** depends on whether `DispatcherServlet` is mapped at `/`, `/app/*`, or another path.
+- **Path seen by the controller:** e.g., `/api/reports/42` per Servlet/MVC configuration.
+- **Path used by the matcher:** depends on the matcher and MVC integration level—do not infer it from the raw URL.
 
 ```text
 External URL:
   https://app.example.test/portal/app/api/reports/42
                                 |---- path -----|
 
-Ví dụ một Servlet mapping /app/*:
+Example with a /app/* Servlet mapping:
   contextPath  = /portal
   servletPath  = /app
   pathInfo     = /api/reports/42
@@ -116,58 +116,58 @@ MVC mapping:
   @GetMapping("/api/reports/{id}")
 ```
 
-Các thành phần trên chỉ là một **ví dụ mapping cụ thể**. Nếu `DispatcherServlet` được map tại `/`, `servletPath`/`pathInfo` có thể khác. Reverse proxy cũng có thể thêm hoặc loại prefix trước khi request đi vào ứng dụng. Một test đặt sai `servletPath` có thể cho 404 dù URL mà client production gửi là hợp lệ.
+The parts above represent just **one specific mapping example**. If `DispatcherServlet` is mapped at `/`, `servletPath`/`pathInfo` will differ. A reverse proxy can also prepend or strip prefixes before requests reach the application. A test setting the wrong `servletPath` may return 404 even when the URL sent by production clients is valid.
 
-### 3.1. Vì sao path nhìn giống nhau nhưng matcher cho kết quả khác?
+### 3.1. Why do similar-looking paths yield different matcher results?
 
-Giả sử bạn muốn bảo vệ tất cả `GET /api/reports/**`. Những request dưới đây cần được đánh giá riêng:
+Suppose you want to protect all `GET /api/reports/**`. Evaluate each of the following requests individually:
 
-| URL/path | Câu hỏi bắt buộc |
+| URL/path | Mandatory question |
 |---|---|
-| `/api/reports/42` | Route chuẩn có được bảo vệ? |
-| `/api/reports/42/` | Parser/controller có chấp nhận trailing slash không? |
-| `/api/reports/export` | Đây có phải endpoint nhạy cảm cùng policy không? |
-| `/api/reports` | Root của collection có cần rule riêng không? |
-| `/api/reports//42` | Firewall/server normalize hay từ chối? |
-| `/api/reports/%2e%2e/admin` | Decode/normalization/firewall có từ chối hay biến đổi? |
-| `/api/reports/42;format=json` | Semicolon/matrix parameters có được chấp nhận không? |
-| `/v2/api/reports/42` | Prefix version mới có được bảo vệ không? |
-| `/portal/api/reports/42` | Prefix này là context path hay path nghiệp vụ? |
-| `POST /api/reports/42` | Matcher chỉ định GET có bảo vệ POST không? |
+| `/api/reports/42` | Is the standard route protected? |
+| `/api/reports/42/` | Do the parser/controller accept a trailing slash? |
+| `/api/reports/export` | Is this a sensitive endpoint sharing the same policy? |
+| `/api/reports` | Does the collection root need an explicit rule? |
+| `/api/reports//42` | Do the firewall/server normalize or reject it? |
+| `/api/reports/%2e%2e/admin` | Do decoding/normalization/firewall reject or transform it? |
+| `/api/reports/42;format=json` | Are semicolon/matrix parameters accepted? |
+| `/v2/api/reports/42` | Is the new version prefix protected? |
+| `/portal/api/reports/42` | Is this prefix a context path or a business path? |
+| `POST /api/reports/42` | Does a GET-only matcher fail to protect POST? |
 
-**Không dự đoán cứng status cho các đường dẫn bất thường.** Tùy Servlet container, reverse proxy, `StrictHttpFirewall`, MVC parser và các setting, chúng có thể bị từ chối sớm, normalize hoặc đến controller với một path khác. Điều cần kiểm tra là **không thể dùng biến thể đường dẫn để vượt qua authorization** và kết quả phải tuân theo hợp đồng đã xác định.
+**Do not hard-predict statuses for anomalous paths.** Depending on the Servlet container, reverse proxy, `StrictHttpFirewall`, MVC parser, and settings, they may be rejected early, normalized, or reach a controller under a different path. What must be verified is that **no path variant can bypass authorization** and that outcomes follow the defined contract.
 
-### 3.2. Một ví dụ lỗi khi nhầm contextPath với path nghiệp vụ
+### 3.2. Example bug: confusing contextPath with a business path
 
-Giả sử ứng dụng production chạy dưới `/portal` và controller mapping là `/api/reports/42`. Một rule viết:
+Suppose production runs under `/portal` and the controller maps `/api/reports/42`. A rule written as:
 
 ```java
 .requestMatchers("/portal/api/reports/**")
     .hasAuthority("SCOPE_reports:read")
 ```
 
-có thể sai nếu matcher thực tế hoạt động trên đường dẫn **bên trong application context**. Rule `/api/reports/**` mới là pattern cần xét trong trường hợp đó.
+can be wrong if the matcher operates on the path **within the application context**. In that case, `/api/reports/**` is the pattern that applies.
 
-Tuy nhiên, nếu `/portal` là prefix do router của ứng dụng định nghĩa chứ không phải Servlet context path, không được tự bỏ nó. **Chụp lại request thực tế** và cấu hình server/test, không đoán dựa trên chuỗi URL nhìn thấy ở trình duyệt.
+However, if `/portal` is a prefix defined by the application's own router rather than the Servlet context path, do not strip it. **Capture the actual incoming request** and server/test configuration instead of guessing from the URL string visible in a browser.
 
-## 4. So sánh các kiểu RequestMatcher ở Servlet
+## 4. Comparing Servlet RequestMatcher types
 
-Spring Security có nhiều implementation `RequestMatcher`. Đối với migration, các tên quan trọng gồm:
+Spring Security provides several `RequestMatcher` implementations. Key names during migration include:
 
-| Matcher | Đặc điểm | Khi nào hữu ích |
+| Matcher | Characteristics | When useful |
 |---|---|---|
-| `AntPathRequestMatcher` | Matching theo kiểu Ant; sử dụng trong nhiều cấu hình cũ | Đối chiếu hành vi legacy; chú ý deprecation theo phiên bản |
-| `MvcRequestMatcher` | Sử dụng nhận thức về matching của Spring MVC thông qua `HandlerMappingIntrospector` | Ứng dụng Servlet MVC cần đồng bộ route và security |
-| `PathPatternRequestMatcher` | Dựa trên `PathPattern`, theo hệ API/phiên bản hỗ trợ | Khi chuẩn hóa path matching hiện đại có chủ đích |
-| `RegexRequestMatcher` | Dùng regex tự định nghĩa | Các pattern đặc biệt; phải review kỹ anchoring và escaping |
-| `DispatcherTypeRequestMatcher` | Match theo dispatcher type | Kiểm soát FORWARD/ERROR/ASYNC khi policy yêu cầu |
-| Custom `RequestMatcher` | Tự xét method/path/headers/điều kiện khác | Khi rule phức tạp và có test đầy đủ |
+| `AntPathRequestMatcher` | Ant-style matching; used in many legacy configs | Comparing legacy behavior; watch version-specific deprecation |
+| `MvcRequestMatcher` | Uses Spring MVC's matching awareness via `HandlerMappingIntrospector` | Servlet MVC apps needing route and security alignment |
+| `PathPatternRequestMatcher` | Based on `PathPattern`, where supported by API/version | Intentional standardization on modern path matching |
+| `RegexRequestMatcher` | Uses custom regular expressions | Special patterns; review anchoring and escaping carefully |
+| `DispatcherTypeRequestMatcher` | Matches by dispatcher type | Controlling FORWARD/ERROR/ASYNC when policy requires it |
+| Custom `RequestMatcher` | Inspects method/path/headers/custom conditions | Complex rules backed by comprehensive tests |
 
-Không khuyến khích thay toàn bộ matcher bằng regex chỉ để “giữ hành vi cũ”. Regex tự viết rất dễ mở rộng quyền ngoài dự kiến khi không anchor hoặc khi xử lý encoded path khác với controller.
+Replacing all matchers with regex just to "preserve old behavior" is discouraged. Hand-written regexes easily grant unintended access when unanchored or when handling encoded paths differently from controllers.
 
-### 4.1. MvcRequestMatcher và servletPath
+### 4.1. MvcRequestMatcher and servletPath
 
-Với ứng dụng Spring MVC đặt `DispatcherServlet` tại `/app/*`, có thể cần cấu hình rõ Servlet path khi dùng MVC-aware matcher:
+For a Spring MVC application mapping `DispatcherServlet` at `/app/*`, you may need to specify the Servlet path explicitly when using an MVC-aware matcher:
 
 ```java
 @Bean
@@ -192,19 +192,19 @@ SecurityFilterChain mvcSecurity(
 }
 ```
 
-Đây là ví dụ dành cho **hệ phiên bản Spring Security còn cung cấp API `MvcRequestMatcher.Builder`**. Với dòng phiên bản mới hơn chuyển mạnh sang `PathPatternRequestMatcher`, cần sử dụng API tương ứng phiên bản đang chạy; không sao chép nguyên snippet của một dòng khác rồi kết luận matcher đã tương đương.
+This example targets a **Spring Security version line that provides `MvcRequestMatcher.Builder`**. On newer versions moving toward `PathPatternRequestMatcher`, use the API corresponding to the running version; do not copy a snippet from another release line and assume matcher equivalence.
 
-`servletPath("/app")` là một phần của **Servlet mapping**, không phải `contextPath`. Để test chính xác, mock request phải có thông tin servlet path nhất quán với `DispatcherServlet` thực tế.
+`servletPath("/app")` belongs to **Servlet mapping**, not `contextPath`. For accurate tests, mock requests must carry servlet path metadata consistent with the real `DispatcherServlet`.
 
-### 4.2. Không trộn khái niệm securityMatcher và requestMatchers
+### 4.2. Do not confuse securityMatcher with requestMatchers
 
-`HttpSecurity.securityMatcher(...)` giới hạn **request nào được cả SecurityFilterChain xử lý**:
+`HttpSecurity.securityMatcher(...)` restricts **which requests the entire SecurityFilterChain handles**:
 
 ```java
 http.securityMatcher("/api/**");
 ```
 
-`authorizeHttpRequests().requestMatchers(...)` là rule **nằm trong một chain đã được chọn**:
+`authorizeHttpRequests().requestMatchers(...)` defines rules **inside an already-selected chain**:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -214,27 +214,27 @@ http.authorizeHttpRequests(auth -> auth
 );
 ```
 
-Nếu `securityMatcher` không khớp, toàn bộ cấu hình authorization của chain đó **không được áp dụng**. Nếu một chain khác khớp trước, chain dự kiến cũng không được chạy.
+If `securityMatcher` does not match, the entire authorization configuration of that chain **is never applied**. If another chain matches earlier, the intended chain will not run either.
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B{"Chain @Order(1) securityMatcher khớp?"}
-    B -->|Có| C["Chọn Chain 1"]
-    B -->|Không| D{"Chain @Order(2) khớp?"}
-    D -->|Có| E["Chọn Chain 2"]
-    D -->|Không| F["Không có Spring Security chain khớp"]
-    C --> G["authorizeHttpRequests rules của Chain 1"]
-    E --> H["authorizeHttpRequests rules của Chain 2"]
-    G --> I{"Authority/method/path hợp lệ?"}
-    I -->|Có| J["Cho phép tới controller"]
-    I -->|Không| K["Từ chối theo entry point/handler"]
+    A["HTTP request"] --> B{"Chain @Order(1) securityMatcher matches?"}
+    B -->|Yes| C["Select Chain 1"]
+    B -->|No| D{"Chain @Order(2) matches?"}
+    D -->|Yes| E["Select Chain 2"]
+    D -->|No| F["No Spring Security chain matches"]
+    C --> G["Chain 1 authorizeHttpRequests rules"]
+    E --> H["Chain 2 authorizeHttpRequests rules"]
+    G --> I{"Authority/method/path valid?"}
+    I -->|Yes| J["Allow to controller"]
+    I -->|No| K["Deny via entry point/handler"]
 ```
 
-Đây là nguyên nhân phổ biến khiến migration trông như đã thêm rule `hasRole`/`hasAuthority` nhưng request vẫn được `permitAll` ở một chain ưu tiên cao hơn.
+This is a common reason a migration appears to have added a `hasRole`/`hasAuthority` rule, yet requests are still `permitAll` via a higher-priority chain.
 
-## 5. Thứ tự rule có thể làm một pattern an toàn bị “nuốt”
+## 5. Rule ordering can cause a protective pattern to be "swallowed"
 
-Một cấu hình không nên có:
+A configuration to avoid:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -245,9 +245,9 @@ Một cấu hình không nên có:
 )
 ```
 
-Đối với `/api/reports/42`, matcher tổng quát có thể được xét trước và trả phép, khiến rule cụ thể phía dưới **không còn cơ hội áp dụng**. Một positive test có principal đủ quyền vẫn trả 200, nhưng **anonymous cũng có thể đọc được**.
+For `/api/reports/42`, the broader matcher is evaluated first and permits access, so the specific rule below **never gets a chance to apply**. A positive test with an authorized principal still returns 200, yet **anonymous users can read it too**.
 
-Sửa theo ý định nghiệp vụ:
+Fix according to business intent:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -258,11 +258,11 @@ Sửa theo ý định nghiệp vụ:
 )
 ```
 
-Các rule nên đi từ cụ thể đến tổng quát khi có chồng lấn. Đừng chỉ dựa vào thứ tự trông hợp lý mà bỏ test negative.
+Rules must proceed from specific to general when patterns overlap. Never rely on ordering looking plausible while skipping negative tests.
 
-### 5.1. Multiple SecurityFilterChain cần fallback rõ ràng
+### 5.1. Multiple SecurityFilterChains need an explicit fallback
 
-Ví dụ một API chain và một fallback chain:
+Example with an API chain and a fallback chain:
 
 ```java
 @Configuration
@@ -301,39 +301,39 @@ class MultiChainSecurity {
 }
 ```
 
-Với cấu hình này, chain API xử lý `/api/**`, còn fallback bao phủ các request khác. `@Order(1)` cao hơn `@Order(2)`. Trong hệ thống thật, cần test những route thuộc cả hai miền, những route không thuộc miền nào và những request có HTTP method khác.
+With this configuration, the API chain handles `/api/**` and the fallback covers everything else. `@Order(1)` takes precedence over `@Order(2)`. In a real system, test routes in both domains, routes outside both specific prefixes, and requests using other HTTP methods.
 
-Nếu sửa chain API thành `securityMatcher("/legacy-api/**")` nhưng controller đã chuyển sang `/api/reports/42`, request có thể rơi vào fallback, hoặc không được bảo vệ nếu thiếu fallback. **Kết quả phải được xác nhận bằng HTTP**, không chỉ bằng việc kiểm tra bean có tồn tại.
+If you change the API chain to `securityMatcher("/legacy-api/**")` while the controller moved to `/api/reports/42`, requests may fall into the fallback—or go unprotected if there is no fallback. **Verify outcomes via HTTP**, not merely by asserting a bean exists.
 
-## 6. Đặt hợp đồng test trước khi sửa matcher
+## 6. Define the test contract before changing matchers
 
-Trước nâng cấp, lập một **behavioral contract** cho endpoint:
+Before upgrading, write a **behavioral contract** for endpoints:
 
-| Request | Principal/authority | Kỳ vọng ví dụ |
+| Request | Principal/authority | Example expectation |
 |---|---|---|
 | `GET /api/reports/42` | Anonymous | 401 |
 | `GET /api/reports/42` | `SCOPE_profile` | 403 |
 | `GET /api/reports/42` | `SCOPE_reports:read` | 200 |
 | `GET /api/reports/export` | Anonymous | 401 |
 | `GET /api/reports/export` | `SCOPE_profile` | 403 |
-| `GET /api/reports/export` | `SCOPE_reports:read` | 200 hoặc kết quả nghiệp vụ hợp lệ |
-| `POST /api/reports/42` | User đủ quyền đọc nhưng không có quyền ghi | Bị từ chối theo policy |
+| `GET /api/reports/export` | `SCOPE_reports:read` | 200 or valid business outcome |
+| `POST /api/reports/42` | User with read scope but no write scope | Rejected per policy |
 | `GET /public/ping` | Anonymous | 200 |
-| `GET /api/unknown` | Anonymous | Không lộ nội dung private; theo fallback policy |
-| `GET /api/reports/42/` | Anonymous | Không truy cập dữ liệu; status tùy path policy |
+| `GET /api/unknown` | Anonymous | Does not expose private content; follows fallback policy |
+| `GET /api/reports/42/` | Anonymous | Does not access data; status per path policy |
 
-Dòng `GET /api/reports/export` chỉ có expected 200 nếu ứng dụng thực sự có endpoint export; hãy xác nhận route tồn tại trước khi coi 404 là regression. Với tài nguyên nhạy cảm, nên có ca kiểm tra **từng HTTP method được hỗ trợ**.
+The `GET /api/reports/export` row only expects 200 if the application actually has an export endpoint; confirm the route exists before treating 404 as a regression. For sensitive resources, include tests for **every supported HTTP method**.
 
-**Mục tiêu của migration:** một test phải phân biệt được cấu hình an toàn và cấu hình `permitAll`. Nếu chỉ có ca 200 của user đủ quyền, cả hai cấu hình đều có thể PASS.
+**Goal of migration:** a test suite must distinguish a secure configuration from a `permitAll` configuration. If you only have a 200 test for an authorized user, both configurations pass.
 
-## 7. MockMvc: kiểm thử chính sách sau nâng cấp bằng HTTP thực của test context
+## 7. MockMvc: testing post-upgrade policy through real test-context HTTP
 
-Ví dụ bên dưới dùng Spring Boot 3, Spring Security 6 và JUnit Jupiter; với phiên bản khác cần đối chiếu API tương ứng. Mục tiêu của `MockMvc` là chạy qua **Servlet security filter chain được nạp thật trong application context**, không mở network port.
+The example below uses Spring Boot 3, Spring Security 6, and JUnit Jupiter; check the corresponding APIs on other versions. The purpose of `MockMvc` is exercising the **real Servlet security filter chain loaded in the application context**, without opening a network port.
 
-### 7.1. Dependency và controller mẫu
+### 7.1. Dependencies and sample controller
 
 ```kotlin
-// build.gradle.kts - ví dụ dependency, không cần pin version thủ công
+// build.gradle.kts - example dependencies, no manual version pinning needed
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-security")
@@ -362,11 +362,11 @@ class ReportsController {
 }
 ```
 
-Controller không tự kiểm tra quyền. `SecurityFilterChain` phải chặn request sai trước khi handler trả dữ liệu. Nếu test bỏ filter hoặc rule vô tình `permitAll`, controller sẽ dễ dàng trả 200, giúp **negative tests** phát hiện lỗi.
+The controller does not check permissions itself. `SecurityFilterChain` must block invalid requests before the handler returns data. If a test disables filters or a rule becomes `permitAll`, the controller readily returns 200, allowing **negative tests** to catch the flaw.
 
-### 7.2. Test-only JwtDecoder cho các ca authorization giả lập
+### 7.2. Test-only JwtDecoder for simulated authorization cases
 
-Vì chain có `oauth2ResourceServer().jwt()`, test context có thể cần `JwtDecoder`. Chúng ta dùng một bean test-only:
+Because the chain enables `oauth2ResourceServer().jwt()`, the test context may require a `JwtDecoder`. Provide a test-only bean:
 
 ```java
 @TestConfiguration
@@ -382,9 +382,9 @@ class TestOnlyJwtDecoder {
 }
 ```
 
-Bean này không dùng ở production. Helper `SecurityMockMvcRequestPostProcessors.jwt()` tạo `JwtAuthenticationToken` giả lập nên các ca test dưới đây **không kiểm tra chữ ký JWT, issuer, audience hoặc JWKS**. Nếu muốn test token thật, sử dụng decoder tin cậy khóa test và gửi `Authorization: Bearer ...` qua HTTP.
+This bean is not for production. `SecurityMockMvcRequestPostProcessors.jwt()` creates a simulated `JwtAuthenticationToken`, so the tests below **do not verify JWT signatures, issuer, audience, or JWKS**. To test real tokens, configure a decoder trusting test keys and send `Authorization: Bearer ...` over HTTP.
 
-### 7.3. Bộ test regression cho một path chính
+### 7.3. Regression test suite for a primary path
 
 ```java
 @SpringBootTest
@@ -445,33 +445,33 @@ class ReportMatcherRegressionMvcTest {
 }
 ```
 
-Import trọng tâm: `@SpringBootTest`, `@AutoConfigureMockMvc`, `@Import`, `@Autowired`, `@Test`, `MockMvc`, `RequestPostProcessor`, `SimpleGrantedAuthority`. Static imports: `SecurityMockMvcRequestPostProcessors.jwt`, `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath/content`.
+Key imports: `@SpringBootTest`, `@AutoConfigureMockMvc`, `@Import`, `@Autowired`, `@Test`, `MockMvc`, `RequestPostProcessor`, `SimpleGrantedAuthority`. Static imports: `SecurityMockMvcRequestPostProcessors.jwt`, `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath/content`.
 
-**Điều kiện để ví dụ hoạt động đúng:** application context phải nạp `ReportsController`, một security chain đúng policy cho `/api/reports/**` và test-only decoder. `@AutoConfigureMockMvc` không được đặt `addFilters = false`; nếu tự dựng MockMvc, phải cấu hình Spring Security tương ứng.
+**Preconditions for the example to work:** the application context must load `ReportsController`, a policy-compliant security chain for `/api/reports/**`, and the test-only decoder. `@AutoConfigureMockMvc` must not set `addFilters = false`; if building MockMvc manually, configure Spring Security accordingly.
 
-### 7.4. Mutation check để chứng minh suite không “xanh giả”
+### 7.4. Mutation check to prove the suite is not "false green"
 
-Sau khi đã có baseline an toàn, thử thay một cấu hình trong nhánh thử nghiệm tạm:
+Once you have a secure baseline, temporarily test a mutation on a local experimental branch:
 
 ```java
-// Chỉ dùng để kiểm chứng sức phát hiện của test,
-// KHÔNG merge cấu hình này.
+// Only for verifying test detection strength,
+// DO NOT merge this configuration.
 .requestMatchers("/api/reports/**").permitAll()
 ```
 
-Kỳ vọng:
+Expectations:
 
-- Ca reader nhận 200 có thể **vẫn PASS**.
-- Ca anonymous 401 phải **FAIL** vì người chưa xác thực được vào controller.
-- Ca thiếu scope 403 phải **FAIL** vì `permitAll` bỏ yêu cầu scope.
+- The reader 200 case may **still PASS**.
+- The anonymous 401 case must **FAIL** because unauthenticated users reach the controller.
+- The missing-scope 403 case must **FAIL** because `permitAll` drops the scope requirement.
 
-Tương tự, nếu vô tình dùng `@AutoConfigureMockMvc(addFilters = false)`, ca đọc đủ quyền vẫn có thể 200 nhưng các ca từ chối phải đỏ. Đây là bằng chứng test đang phụ thuộc vào **security filter thực sự chạy**, không chỉ controller trả dữ liệu.
+Similarly, if `@AutoConfigureMockMvc(addFilters = false)` is set by mistake, the authorized read case can still return 200 while all deny cases turn red. This proves the tests depend on **security filters actually running**, not just the controller returning data.
 
-Không giữ mutation trong mã phát hành.
+Never commit mutations to production code.
 
-## 8. Test context path và servlet path: tránh đối chiếu sai đường dẫn
+## 8. Testing context path and servlet path: avoiding path comparison bugs
 
-Khi application chạy dưới context path `/portal`, URI bên ngoài có thể là `/portal/api/reports/42`. Một biến thể MockMvc request diễn đạt rõ context:
+When an application runs under context path `/portal`, the external URI may be `/portal/api/reports/42`. A MockMvc request variant expressing context explicitly:
 
 ```java
 mvc.perform(
@@ -484,22 +484,22 @@ mvc.perform(
     .andExpect(jsonPath("$.id").value(42));
 ```
 
-Ví dụ giả định `DispatcherServlet` của test có mapping phù hợp và request đến cùng controller `/api/reports/{id}`. `contextPath("/portal")` là metadata của mock Servlet request; không phải tự động đổi controller mapping thành `/portal/api/reports/{id}`.
+This example assumes the test `DispatcherServlet` has a compatible mapping and the request reaches the same `/api/reports/{id}` controller. `contextPath("/portal")` is mock Servlet request metadata; it does not automatically change the controller mapping to `/portal/api/reports/{id}`.
 
-### 8.1. Khi ứng dụng có DispatcherServlet mapping đặc biệt
+### 8.1. When the application uses a custom DispatcherServlet mapping
 
-Giả sử `DispatcherServlet` được map dưới `/app/*`, còn controller dùng `@GetMapping("/api/reports/{id}")`. Khi đó có thể cần đồng bộ:
+Suppose `DispatcherServlet` is mapped under `/app/*`, while the controller uses `@GetMapping("/api/reports/{id}")`. You may need to align:
 
-- Property cấu hình Servlet path, ví dụ `spring.mvc.servlet.path=/app` khi ứng dụng dùng đường dẫn đó.
-- MVC-aware matcher với `servletPath("/app")` nếu API/version yêu cầu.
-- Mock request có `requestURI`, `contextPath`, `servletPath` và `pathInfo` hợp lệ.
-- Forwarded prefix/host từ reverse proxy nếu được ứng dụng chủ động tin cậy.
+- The Servlet path property, e.g., `spring.mvc.servlet.path=/app` when the application uses that path.
+- An MVC-aware matcher with `servletPath("/app")` if required by the API/version.
+- Mock requests with consistent `requestURI`, `contextPath`, `servletPath`, and `pathInfo`.
+- Forwarded prefix/host headers from a reverse proxy if intentionally trusted by the application.
 
-Một test chỉ dùng `get("/app/api/reports/42")` nhưng không mô phỏng đúng Servlet mapping có thể nhận 404 và bị hiểu nhầm là security đang từ chối. Không dùng 404 làm bằng chứng duy nhất; phải có **positive control** với principal đủ quyền nhận đúng tài nguyên.
+A test using `get("/app/api/reports/42")` without simulating the right Servlet mapping can return 404 and be mistaken for a security denial. Never treat 404 as sole evidence; keep a **positive control** where an authorized principal retrieves the exact resource.
 
-### 8.2. Dispatcher type: FORWARD, ERROR và ASYNC
+### 8.2. Dispatcher types: FORWARD, ERROR, and ASYNC
 
-Sau upgrade, ứng dụng có thể thấy authorization rules áp dụng khác với quá trình xử lý `ERROR`, `FORWARD` hoặc `ASYNC`. Với Servlet, có thể cấu hình rule tường minh theo dispatcher type khi hợp đồng yêu cầu:
+After an upgrade, authorization rules may apply differently during `ERROR`, `FORWARD`, or `ASYNC` dispatches. In Servlet apps, you can configure explicit rules per dispatcher type when the contract demands it:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -513,24 +513,24 @@ Sau upgrade, ứng dụng có thể thấy authorization rules áp dụng khác 
 )
 ```
 
-Đây **không** phải khuyến nghị cho phép vô điều kiện mọi FORWARD/ERROR trong mọi ứng dụng. Một internal forward tới tài nguyên nhạy cảm vẫn có thể cần policy riêng. Test phải đảm bảo việc nới matcher dispatcher type không tạo đường vòng để truy cập nội dung riêng tư.
+This is **not** a recommendation to unconditionally permit all FORWARD/ERROR dispatches in every app. An internal forward to a sensitive resource may still need its own policy. Tests must verify that relaxing dispatcher type matchers does not create a bypass to private content.
 
-Đối với controller async, test MockMvc thường cần `request().asyncStarted()` và `asyncDispatch(...)` trước khi assert response cuối. Nếu ca bị 403 ở dispatcher thứ hai sau upgrade, kiểm tra loại dispatcher, context propagation và chính sách của ứng dụng thay vì chỉ sửa `permitAll` đại trà.
+For async controllers, MockMvc tests often require `request().asyncStarted()` and `asyncDispatch(...)` before asserting the final response. If a case returns 403 on the second dispatch after an upgrade, inspect the dispatcher type, context propagation, and application policy rather than broadly adding `permitAll`.
 
-## 9. Trailing slash và path normalization: đừng đoán theo trí nhớ
+## 9. Trailing slashes and path normalization: do not guess from memory
 
-Một số phiên bản Spring MVC/Spring Security đã thay đổi cách xử lý trailing slash hoặc chuyển sang các parser/path matcher mới. Vì thế `/api/reports/42` và `/api/reports/42/` **không mặc nhiên đồng nghĩa**.
+Some Spring MVC/Spring Security versions changed trailing slash handling or migrated to newer parsers/path matchers. Therefore `/api/reports/42` and `/api/reports/42/` **are not automatically equivalent**.
 
-Các tình huống có thể xảy ra:
+Possible outcomes:
 
-1. Controller chỉ map path không slash, còn security pattern có thể match cả hai → URL slash trả 404 sau khi đi qua filter.
-2. Controller có route alias chấp nhận slash, nhưng security rule không match alias → rủi ro nếu fallback `permitAll` hoặc chain khác.
-3. Proxy normalize slash trước khi request tới app → behavior trên đường mạng khác với MockMvc.
-4. Firewall từ chối path chứa `//`, encoded slash, semicolon hoặc ký tự không được phép → request không đến MVC handler.
+1. The controller maps only the non-slash path while the security pattern matches both → the slashed URL returns 404 after passing filters.
+2. The controller has an alias route accepting a trailing slash, yet the security rule fails to match the alias → risk if fallback is `permitAll` or another chain applies.
+3. A proxy normalizes slashes before requests hit the app → network behavior differs from MockMvc.
+4. The firewall rejects paths containing `//`, encoded slashes, semicolons, or disallowed characters → requests never reach the MVC handler.
 
-### 9.1. Test theo contract “không bao giờ đọc trái phép”
+### 9.1. Testing the "never allow unauthorized reads" contract
 
-Một test đối chứng hữu ích cho path có slash:
+A useful control test for a trailing-slash path:
 
 ```java
 @Test
@@ -540,7 +540,7 @@ void trailingSlashMustNotBypassAuthorization()
             get("/api/reports/42/"))
         .andReturn();
 
-    // Contract tối thiểu: không được trả dữ liệu private.
+    // Minimum contract: must never return private data.
     assertThat(response.getResponse().getStatus())
         .isNotEqualTo(200);
 
@@ -549,27 +549,27 @@ void trailingSlashMustNotBypassAuthorization()
 }
 ```
 
-**Điều kiện quan trọng:** Test trên chỉ có ý nghĩa khi URL chính `/api/reports/42` đã được xác nhận tồn tại và reader có thể đọc. Nếu ứng dụng chủ ý hỗ trợ `/api/reports/42/` như alias, nên thêm test reader 200 và anonymous bị chặn ở đúng alias, với expected status cụ thể.
+**Important precondition:** The test above is only meaningful once the canonical URL `/api/reports/42` is confirmed to exist and be readable by a reader. If the application intentionally supports `/api/reports/42/` as an alias, add both a 200 reader test and an anonymous denial test on that alias with explicit expected statuses.
 
-`StrictHttpFirewall` có thể từ chối một số URL bất thường bằng exception trước khi tạo response bình thường trong MockMvc; với trường hợp như encoded slash, hãy test ở tầng phù hợp và kiểm tra rõ “bị từ chối an toàn”, thay vì khăng khăng rằng mọi biến thể đều trả 401.
+`StrictHttpFirewall` may reject certain anomalous URLs with an exception before producing a normal response in MockMvc; for cases such as encoded slashes, test at the appropriate layer and assert "safely rejected" rather than insisting every variant returns 401.
 
-### 9.2. URL encoding và encoded traversal
+### 9.2. URL encoding and encoded traversal
 
-Không mặc định một chuỗi thô như `%2F` hoặc `%2e%2e` sẽ đi nguyên đến controller. Nó có thể bị browser, proxy, container, firewall hoặc MVC xử lý theo những cách khác nhau.
+Do not assume a raw string like `%2F` or `%2e%2e` reaches controllers unmodified. Browsers, proxies, containers, firewalls, and MVC may process it differently.
 
-Một bộ test có giá trị nên ghi nhận:
+A thorough test suite should record:
 
-- **Raw path:** URL trên HTTP client trước khi gửi.
-- **Request URI mà Servlet nhận:** sau khi proxy/container đã xử lý.
-- **Matcher được chọn:** chain, rule và matcher implementation.
-- **Controller mapping:** có route nào thực sự được gọi không?
-- **Kết quả cuối:** có trả dữ liệu hoặc thực hiện tác vụ ngoài quyền không?
+- **Raw path:** the URL on the HTTP client before sending.
+- **Request URI received by the Servlet:** after proxy/container processing.
+- **Selected matcher:** chain, rule, and matcher implementation.
+- **Controller mapping:** whether any route was actually invoked.
+- **Final outcome:** whether any data was returned or unauthorized action occurred.
 
-Không vô hiệu hóa firewall hoặc cho phép `..`/encoded slash chỉ để làm test migration xanh. Nếu hệ thống thật cần một dạng URL đặc biệt, cấu hình phải được đánh giá rủi ro và có test cho cả **đường được phép** lẫn **đường không được phép**.
+Never disable the firewall or allow `..`/encoded slashes just to make migration tests green. If a real system requires a special URL form, assess the security risk and test both **allowed paths** and **disallowed paths**.
 
-## 10. Phân biệt requestMatchers theo HTTP method
+## 10. Differentiating requestMatchers by HTTP method
 
-Matcher chỉ xét path có thể không phân biệt GET, POST, PUT, DELETE; overload có `HttpMethod` sẽ ràng buộc method.
+A path-only matcher may not distinguish GET, POST, PUT, and DELETE; overloads accepting `HttpMethod` constrain the method.
 
 ```java
 .requestMatchers(HttpMethod.GET, "/api/reports/**")
@@ -579,27 +579,27 @@ Matcher chỉ xét path có thể không phân biệt GET, POST, PUT, DELETE; ov
 .anyRequest().denyAll()
 ```
 
-Không suy rằng POST cũng được bảo vệ bởi rule GET nếu fallback cho phép request. Migration nên rà soát mọi method handler:
+Do not assume POST is protected by a GET rule if a fallback permits requests. A migration should review every HTTP method handler:
 
-| Endpoint | Chức năng | Quyền ví dụ | Negative control |
+| Endpoint | Function | Example permission | Negative control |
 |---|---|---|---|
-| GET `/api/reports/42` | Đọc | `SCOPE_reports:read` | Anonymous và user thiếu scope |
-| POST `/api/reports` | Tạo | `SCOPE_reports:write` | Reader không được tạo |
-| PUT `/api/reports/42` | Cập nhật | `SCOPE_reports:write` + owner/tenant | Reader/tenant khác không sửa |
-| DELETE `/api/reports/42` | Xóa | `SCOPE_reports:delete` + owner/tenant | User không đủ quyền không xóa |
-| GET `/public/ping` | Health/public | `permitAll` | Anonymous vẫn 200 |
+| GET `/api/reports/42` | Read | `SCOPE_reports:read` | Anonymous and user missing scope |
+| POST `/api/reports` | Create | `SCOPE_reports:write` | Reader cannot create |
+| PUT `/api/reports/42` | Update | `SCOPE_reports:write` + owner/tenant | Reader/other tenant cannot update |
+| DELETE `/api/reports/42` | Delete | `SCOPE_reports:delete` + owner/tenant | Insufficiently privileged user cannot delete |
+| GET `/public/ping` | Health/public | `permitAll` | Anonymous still gets 200 |
 
-Đối với browser app dùng cookie/session, các method ghi còn cần **CSRF**. Một test thiếu scope nhận 403 có thể do CSRF chặn trước khi authorization; vì vậy phải tách test “đủ quyền nhưng không CSRF” khỏi test “thiếu quyền nhưng có CSRF hợp lệ”.
+For browser apps using cookies/sessions, write methods also require **CSRF**. A missing-scope test returning 403 might be blocked by CSRF before authorization runs; therefore separate "sufficient permission without CSRF" from "insufficient permission with valid CSRF."
 
-### 10.1. Matcher không tự hiểu query parameter là một phần path
+### 10.1. Matchers do not treat query parameters as part of the path
 
-`GET /api/reports/42?format=csv` và `GET /api/reports/42?format=json` có cùng path. Matcher dạng path không tự phân quyền dựa trên `format`. Nếu `format=csv` kích hoạt export nhạy cảm, service/controller phải có authorization đúng cho chức năng đó hoặc dùng endpoint/path riêng có rule rõ ràng.
+`GET /api/reports/42?format=csv` and `GET /api/reports/42?format=json` share the same path. Path matchers do not authorize based on `format`. If `format=csv` triggers a sensitive export, the service/controller must enforce proper authorization for that action or expose a separate endpoint/path with explicit rules.
 
-Tương tự, `tenantId`, `userId` hay `returnUrl` do client gửi trong query không được dùng như bằng chứng quyền truy cập. Security chain kiểm tra authority chung; object-level authorization vẫn phải xác minh tenant/owner dựa trên danh tính tin cậy.
+Likewise, `tenantId`, `userId`, or `returnUrl` supplied by the client in query parameters must never be treated as proof of access rights. The security chain enforces coarse authority; object-level authorization must still verify tenant/owner against a trusted identity.
 
-## 11. Reactive WebFlux: pathMatchers không phải Servlet requestMatchers
+## 11. Reactive WebFlux: pathMatchers are not Servlet requestMatchers
 
-Spring WebFlux sử dụng `SecurityWebFilterChain` và `ServerHttpSecurity`. Cấu hình rule thường dùng `pathMatchers(...)`, không phải `HttpSecurity.authorizeHttpRequests(...)`.
+Spring WebFlux uses `SecurityWebFilterChain` and `ServerHttpSecurity`. Rules typically use `pathMatchers(...)`, not `HttpSecurity.authorizeHttpRequests(...)`.
 
 ```java
 @Configuration
@@ -628,9 +628,9 @@ class ReactiveApiSecurity {
 }
 ```
 
-Reactive path matching dựa trên các khái niệm và cấu hình của WebFlux, **không có `DispatcherServlet`/`servletPath` của Servlet**. Không port nguyên một giả định về `MvcRequestMatcher` sang `ServerWebExchangeMatcher`. Nếu WebFlux app có base path, proxy prefix hay router function, cần test chính xác URL mà `WebTestClient` gửi và endpoint thực nhận.
+Reactive path matching relies on WebFlux concepts and configuration—**there is no Servlet `DispatcherServlet`/`servletPath`**. Do not port `MvcRequestMatcher` assumptions directly onto `ServerWebExchangeMatcher`. If a WebFlux app uses a base path, proxy prefix, or router function, test the exact URL `WebTestClient` sends and the endpoint receives.
 
-### 11.1. Test Reactive cùng ma trận 401/403/200
+### 11.1. Reactive test with the same 401/403/200 matrix
 
 ```java
 @RestController
@@ -649,7 +649,7 @@ class ReactiveReportsController {
 }
 ```
 
-Khi test dùng `mockJwt()`, ứng dụng Reactive cần `ReactiveJwtDecoder` hoặc cấu hình Resource Server tương đương để dựng security chain. Có thể cấp decoder test-only luôn từ chối token thật:
+When testing with `mockJwt()`, the Reactive app needs a `ReactiveJwtDecoder` or equivalent Resource Server configuration to build the security chain. You can supply a test-only decoder that always rejects real tokens:
 
 ```java
 @TestConfiguration
@@ -716,11 +716,11 @@ class ReactiveMatcherRegressionTest {
 }
 ```
 
-Ví dụ cần ứng dụng **WebFlux** với `ReactiveApiSecurity`, `ReactiveReportsController` và decoder test. Không nạp đồng thời ứng dụng Servlet/MVC khác vào cùng context rồi mặc định mọi bean vẫn chạy theo WebFlux.
+The example requires a **WebFlux** app with `ReactiveApiSecurity`, `ReactiveReportsController`, and the test decoder. Do not load another Servlet/MVC application into the same context and assume every bean behaves as WebFlux.
 
-### 11.2. WebTestClient gắn đúng hạ tầng security
+### 11.2. Wiring WebTestClient to real security infrastructure
 
-Khi dựng WebTestClient thủ công:
+When building `WebTestClient` manually:
 
 ```java
 WebTestClient client = WebTestClient
@@ -729,13 +729,13 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-`springSecurity()` trong ví dụ là `SecurityMockServerConfigurers.springSecurity`, không phải helper của MockMvc. Client chỉ bind controller riêng bằng `bindToController(...)` **không tự đảm bảo** sử dụng `SecurityWebFilterChain` của ứng dụng. Do đó 200 ở controller-only test không được xem là bằng chứng security matcher đã đúng.
+`springSecurity()` here is `SecurityMockServerConfigurers.springSecurity`, not the MockMvc helper. Binding only an isolated controller with `bindToController(...)` **does not automatically engage** the application's `SecurityWebFilterChain`. Hence a 200 in a controller-only test is not evidence that security matchers work.
 
-Khi dùng `RANDOM_PORT`, request qua HTTP thật cần token được ký thật và decoder test đúng; `mutateWith(mockJwt())` không gửi authentication giả lập qua TCP.
+When using `RANDOM_PORT`, real HTTP requests need genuinely signed tokens and a proper test decoder; `mutateWith(mockJwt())` does not send simulated authentication over TCP.
 
-## 12. Debug bằng chain selection nhưng không dừng ở bean tồn tại
+## 12. Debugging via chain selection without stopping at bean existence
 
-Với Servlet, `FilterChainProxy` quản lý danh sách `SecurityFilterChain`. Khi nghi matcher bị thay đổi, có thể xem chain nào khớp với request.
+In Servlet, `FilterChainProxy` manages the list of `SecurityFilterChain`s. When suspecting matcher drift, inspect which chain matches a request.
 
 ```java
 @Autowired
@@ -760,159 +760,159 @@ void hasAChainForApiRequest() {
 }
 ```
 
-Đây là **diagnostic test**, không đủ để chứng minh authorization đúng: một chain có filters vẫn có thể `permitAll`. Request diagnostic cần đặt context path/servlet path chính xác; nếu MVC matcher phụ thuộc mapping infrastructure, nên dùng test HTTP/MockMvc để kiểm chứng cuối cùng.
+This is a **diagnostic test**, insufficient to prove authorization is right: a chain full of filters can still `permitAll`. Diagnostic requests need accurate context path/servlet path metadata; if MVC matchers rely on mapping infrastructure, use HTTP/MockMvc tests for final verification.
 
-### 12.1. Nếu anonymous đột nhiên được 200
+### 12.1. If anonymous suddenly gets 200
 
-Hãy kiểm tra theo thứ tự:
+Check in order:
 
-1. Controller có đúng route không? Có positive control 200 cho user đủ quyền không?
-2. `MockMvc` có gắn `springSecurityFilterChain` không, hay dùng `addFilters=false`/`standaloneSetup`?
-3. `securityMatcher(...)` có chọn đúng chain cho request URI và method không?
-4. Có `@Order` nào khiến chain `permitAll` được chọn trước không?
-5. Trong chain đã chọn, rule tổng quát có đứng trước rule bảo vệ không?
-6. Matcher cũ mới có cùng nhận thức về `contextPath`, `servletPath` và trailing slash không?
-7. Test có mang `@WithMockUser` cấp lớp hoặc client đã mutate với admin mặc định không?
-8. Nếu rule nằm tại method, `@EnableMethodSecurity`/`@EnableReactiveMethodSecurity` có được bật và gọi qua proxy không?
-9. Request có bị proxy, firewall hoặc container biến đổi path trước khi đến chain không?
-10. Có test riêng cho encoded path/method khác hoặc một alternate route cùng tài nguyên không?
+1. Does the controller map the right route? Is there a 200 positive control for an authorized user?
+2. Does `MockMvc` attach `springSecurityFilterChain`, or is `addFilters=false`/`standaloneSetup` in use?
+3. Does `securityMatcher(...)` select the right chain for the request URI and method?
+4. Does an `@Order` allow a `permitAll` chain to match first?
+5. Inside the selected chain, does a broad rule precede the protective rule?
+6. Do old and new matchers share the same interpretation of `contextPath`, `servletPath`, and trailing slashes?
+7. Does the test class carry a class-level `@WithMockUser` or a client pre-mutated with a default admin?
+8. If the rule lives on a method, is `@EnableMethodSecurity`/`@EnableReactiveMethodSecurity` enabled and invoked via the proxy?
+9. Was the path altered by a proxy, firewall, or container before reaching the chain?
+10. Are there dedicated tests for encoded paths, other methods, or alternate routes to the same resource?
 
-Không “sửa” vấn đề bằng cách bỏ rule hoặc thêm `permitAll` cho endpoint nhạy cảm.
+Never "fix" the issue by deleting rules or adding `permitAll` to a sensitive endpoint.
 
-## 13. Từ 401, 403, 404 đến 302: cách đọc kết quả sau upgrade
+## 13. From 401, 403, 404 to 302: reading post-upgrade outcomes
 
-| Quan sát | Có thể là đúng | Chưa thể kết luận |
+| Observation | Likely valid | Cannot yet conclude |
 |---|---|---|
-| Anonymous API Bearer trả 401 | Chain đã yêu cầu authentication | Mọi route alternate được bảo vệ |
-| Authenticated thiếu scope trả 403 | Authorization đã từ chối | Dữ liệu đúng tenant hoặc owner |
-| Reader nhận 200 | Endpoint tồn tại và rule cho phép | Anonymous có bị chặn không? |
-| URL trailing slash trả 404 | Controller không map alias | Alias khác có bị mở qua fallback không? |
-| URL có percent-encoding bị từ chối sớm | Firewall/container hoạt động | Mọi biến thể URI đều an toàn |
-| Browser anonymous trả 302 | Form/OAuth2 login entry point | JWT Resource Server API cũng phải 302 |
-| Request mới trả 404 sau migration | Path/controller mapping hoặc Servlet mapping thay đổi | Chắc chắn bảo mật đúng vì không thấy tài nguyên |
-| Test 200 pass khi filters tắt | Controller hoạt động | Authorization được kiểm chứng |
-| Test với mockJwt pass, bearer thật 401 | Rule đúng cho principal giả lập | Decoder/JWKS/token thật hợp lệ |
+| Anonymous Bearer API returns 401 | Chain required authentication | All alternate routes are protected |
+| Authenticated missing scope returns 403 | Authorization denied access | Data matches the right tenant or owner |
+| Reader receives 200 | Endpoint exists and rule permits | Anonymous access is blocked? |
+| Trailing slash URL returns 404 | Controller does not map alias | Another alias is not left open via fallback? |
+| Percent-encoded URL rejected early | Firewall/container reacted | All URI variants are safe |
+| Anonymous browser returns 302 | Form/OAuth2 login entry point | JWT Resource Server APIs should also 302 |
+| Path suddenly returns 404 post-migration | Path/controller or Servlet mapping changed | Security is fine just because resource wasn't found |
+| 200 test passes with filters off | Controller works | Authorization was verified |
+| `mockJwt` test passes, real Bearer returns 401 | Rule works for simulated principal | Real decoder/JWKS/token is valid |
 
-**Mấu chốt:** kết quả 404/302 không tự chứng minh matcher đã bảo vệ endpoint. Có thể request rơi vào route sai, bị redirect không liên quan, hoặc không đi qua chain. Tối thiểu cần một người dùng đủ quyền **truy cập thành công cùng route/method**, sau đó một người thiếu quyền **bị từ chối**.
+**Key takeaway:** a 404 or 302 does not by itself prove matchers protect the endpoint. Requests may hit a wrong route, trigger an unrelated redirect, or bypass the chain. At minimum, an authorized user must **successfully access the exact route/method**, and an unauthorized user must **be rejected**.
 
-## 14. Khi nào phải thử token và OAuth2/OIDC thật?
+## 14. When must you test real tokens and OAuth2/OIDC?
 
-`spring-security-test` cung cấp các helper:
+`spring-security-test` provides these helpers:
 
-| Công cụ | Cấp độ kiểm thử | Không kiểm chứng |
+| Tool | Test level | Does NOT verify |
 |---|---|---|
-| Servlet `@WithMockUser` / `with(user(...))` | Authorization cho user/role giả | Password login và mapping user thật |
-| Servlet `with(jwt())` | Authorization với JWT principal giả | Chữ ký JWT, `iss`, `aud`, `exp` và decoder |
-| Servlet `with(oauth2Login())` | Controller với OAuth2User đã login | Authorization redirect, state, code exchange |
-| Servlet `with(oidcLogin())` | Controller với OIDC principal | ID Token signature, nonce và UserInfo network |
-| Reactive `mockUser()` / `mockJwt()` | Reactive authorization/mock exchange | Bearer token thật qua HTTP server |
-| Reactive `mockOAuth2Login()` / `mockOidcLogin()` | Principal sau login giả lập | OAuth2/OIDC callback và token endpoint |
+| Servlet `@WithMockUser` / `with(user(...))` | Authorization with synthetic user/roles | Password login and real user mapping |
+| Servlet `with(jwt())` | Authorization with synthetic JWT principal | JWT signature, `iss`, `aud`, `exp`, and decoder |
+| Servlet `with(oauth2Login())` | Controller with logged-in OAuth2User | Authorization redirect, state, code exchange |
+| Servlet `with(oidcLogin())` | Controller with OIDC principal | ID Token signature, nonce, and UserInfo network call |
+| Reactive `mockUser()` / `mockJwt()` | Reactive authorization/mock exchange | Real Bearer token over HTTP server |
+| Reactive `mockOAuth2Login()` / `mockOidcLogin()` | Principal after simulated login | OAuth2/OIDC callback and token endpoint |
 
-Test matcher thường cần **mock principal** để kiểm soát chính xác quyền và trạng thái 401/403/200. Nhưng khi nâng cấp phiên bản lớn, cũng nên có một lớp integration test gửi **signed test bearer JWT** qua `Authorization` header, dùng `JwtDecoder`/`ReactiveJwtDecoder` thật và xác nhận token invalid 401, token valid thiếu quyền 403, token valid đủ quyền 200.
+Matcher tests often need **mock principals** for exact control over permissions and 401/403/200 states. During major upgrades, however, also maintain an integration test layer sending **signed test bearer JWTs** in the `Authorization` header through the real `JwtDecoder`/`ReactiveJwtDecoder`, confirming invalid tokens return 401, valid tokens lacking permission return 403, and valid authorized tokens return 200.
 
-Nếu ứng dụng dùng OAuth2 Login, hãy thêm test redirect URL `client_id`, `redirect_uri`, `scope`, `state` và callback theo môi trường test. **Nâng cấp matcher không tự chứng minh OAuth2 flow còn đúng**, cũng như OAuth2 login mock không chứng minh path matching an toàn.
+If the app uses OAuth2 Login, add tests for redirect URLs (`client_id`, `redirect_uri`, `scope`, `state`) and callbacks in the test environment. **Upgrading matchers does not prove OAuth2 flows still work**, just as mock OAuth2 logins do not prove path matching is safe.
 
-## 15. Tổ chức regression suite trong CI và rollout
+## 15. Organizing the regression suite in CI and rollout
 
-Một đợt migration có thể được chia thành ba lớp:
+A migration can be structured in three layers:
 
-1. **Baseline trước nâng cấp:** ghi rõ version, servlet mapping, context path, số security chains và kết quả của những route quan trọng.
-2. **Behavioral regression sau nâng cấp:** chạy lại cùng ma trận URI/method/user với phiên bản mới, so sánh 200/401/403/404/302 theo hợp đồng và ghi nhận khác biệt được chấp nhận.
-3. **Live HTTP kiểm chứng cuối:** chạy test server `RANDOM_PORT`/môi trường staging với credential test thực; kiểm tra proxy prefix, encoded path, reverse proxy/TLS và các integration quan trọng.
+1. **Pre-upgrade baseline:** record versions, servlet mapping, context path, number of security chains, and outcomes of key routes.
+2. **Post-upgrade behavioral regression:** rerun the exact URI/method/user matrix on the new version, compare 200/401/403/404/302 against the contract, and document approved deltas.
+3. **Final live HTTP verification:** run `RANDOM_PORT` server tests / staging environment with real test credentials; inspect proxy prefixes, encoded paths, reverse proxy/TLS, and key integrations.
 
-### 15.1. Bảng migration checklist
+### 15.1. Migration checklist table
 
-| Khu vực | Test tối thiểu |
+| Area | Minimum test |
 |---|---|
-| SecurityFilterChain selection | Mọi route private khớp chain mong đợi |
-| Request authorization | Anonymous/thiếu quyền/đủ quyền trên cùng URI/method |
-| Public endpoints | Anonymous vẫn truy cập được đúng public route |
-| Context path | Path có context đúng và controller mapping không đổi |
-| Custom Servlet path | MVC matcher và DispatcherServlet mapping nhất quán |
-| Trailing slash | Không xuất hiện alternate path cho phép trái phép |
-| Encoded/malformed path | Firewall/server từ chối an toàn; không trả dữ liệu nhạy cảm |
-| HTTP methods | GET/POST/PUT/DELETE không vô tình chia sẻ quyền |
-| Multiple chains | `@Order`, `securityMatcher` và fallback không mở route |
-| Dispatcher types | ERROR/FORWARD/ASYNC vẫn có policy được kiểm chứng |
-| Method security | `@PreAuthorize`/`@PostAuthorize` hoặc Reactive tương ứng vẫn hoạt động |
-| JWT/OAuth2/OIDC | Test mock để kiểm tra rule; test thật để xác minh decoder/flow |
-| Data isolation | Không lộ tài liệu khác owner/tenant vì route mới |
-| CI | Tất cả negative tests được discovery và thực sự chạy |
+| SecurityFilterChain selection | Every private route hits the expected chain |
+| Request authorization | Anonymous/insufficient/authorized on same URI/method |
+| Public endpoints | Anonymous can still reach intended public routes |
+| Context path | Context-prefixed paths and controller mappings remain consistent |
+| Custom Servlet path | MVC matchers and DispatcherServlet mapping align |
+| Trailing slash | No alternate path allows unauthorized access |
+| Encoded/malformed paths | Firewall/server safely rejects; no sensitive data leaked |
+| HTTP methods | GET/POST/PUT/DELETE do not accidentally share permissions |
+| Multiple chains | `@Order`, `securityMatcher`, and fallback leave no route open |
+| Dispatcher types | ERROR/FORWARD/ASYNC policies verified per contract |
+| Method security | `@PreAuthorize`/`@PostAuthorize` or Reactive equivalents remain active |
+| JWT/OAuth2/OIDC | Mocks test rules; real tests verify decoders/flows |
+| Data isolation | No cross-owner/cross-tenant leaks from new routes |
+| CI | All negative tests are discovered and actually executed |
 
-### 15.2. CI chỉ PASS khi ca bảo mật được thực thi
+### 15.2. CI only PASSES when security tests actually run
 
-Một job test thành công nhưng bỏ qua toàn bộ security tests do tag/filter/test source set **không chứng minh** migration an toàn. Cần kiểm tra JUnit report hoặc test count để biết ít nhất những ca:
+A passing build job that skips all security tests due to tags, filters, or source sets **proves nothing** about migration safety. Check JUnit reports or test counts to confirm at least these run:
 
-- Anonymous bị từ chối.
-- Principal đã xác thực thiếu authority bị từ chối.
-- Principal đủ quyền đọc được route chuẩn.
-- Một alternate URL/method có rủi ro được xử lý đúng contract.
+- Anonymous requests are denied.
+- Authenticated principals lacking authority are denied.
+- Authorized principals read canonical routes.
+- Risky alternate URLs/methods obey the contract.
 
-Nếu dùng Gradle, `./gradlew test` chỉ chạy test source set gắn với task đó; test thuộc `integrationTest` cần task riêng trong pipeline nếu đã được dự án khai báo. Không dùng `ignoreFailures` hoặc `|| true` để che regression authorization.
+In Gradle, `./gradlew test` runs only the test source set bound to that task; tests in `integrationTest` need a dedicated pipeline task if configured separately. Never use `ignoreFailures` or `|| true` to hide authorization regressions.
 
-### 15.3. Kiểm thử mutation của rule
+### 15.3. Mutation testing your rules
 
-Sau khi regression suite chạy xanh với cấu hình đúng, thử **trong nhánh cục bộ**:
+Once the regression suite is green with the right config, try **on a local branch**:
 
-1. Đổi `hasAuthority("SCOPE_reports:read")` thành `permitAll()`.
-2. Thử đặt một matcher `/api/**` công khai trước rule cụ thể.
-3. Thử bỏ security filters khỏi `MockMvc`.
-4. Thử đổi `securityMatcher("/api/**")` thành prefix không khớp.
-5. Thử đảo `@Order` của chain private và public trong một cấu hình có overlap.
-6. Thử vô hiệu hóa method security nếu policy nằm ở service.
+1. Change `hasAuthority("SCOPE_reports:read")` to `permitAll()`.
+2. Place a public `/api/**` matcher before a specific rule.
+3. Strip security filters from `MockMvc`.
+4. Change `securityMatcher("/api/**")` to a non-matching prefix.
+5. Swap `@Order` on overlapping private and public chains.
+6. Disable method security if policy resides on services.
 
-Bộ test mạnh phải **đỏ ở những thay đổi làm mất bảo vệ**, đặc biệt là test anonymous và thiếu authority. Sau khi kiểm chứng sức phát hiện, khôi phục cấu hình đúng trước commit; mutation không phải cấu hình để triển khai.
+A strong test suite must **turn red on changes that drop protection**, especially anonymous and insufficient-authority tests. After verifying detection power, restore the proper configuration before committing; mutations are never for deployment.
 
-## 16. Những lỗi migration hay gặp
+## 16. Common migration bugs
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `requestMatchers` compile nhưng rule không chạy | Loại matcher/Servlet mapping khác dự kiến | Dùng HTTP negative controls và matcher tường minh |
-| Anonymous GET private trả 200 | `permitAll` rộng, sai chain hoặc filter không gắn | Kiểm tra `securityMatcher`, `@Order`, `addFilters` |
-| Người có quyền bị 404 | Controller route, contextPath hoặc servletPath lệch | Dùng positive control, inspect request metadata |
-| URL có dấu `/` cuối khác hành vi trước | Trailing slash/parser/mapping đã thay | Test alias và xác định contract rõ |
-| Route export bị mở | Matcher chỉ cover một path/method cũ | Kiểm tra tất cả endpoint mới và phương thức |
-| API trả 302 thay vì 401 | Browser chain được chọn, login entry point | Kiểm tra chain selection và bearer config |
-| Test `@WithMockUser` pass, live JWT fail | Mock bỏ qua decoder/JWKS | Kiểm tra signed bearer token thật |
-| Có `SecurityFilterChain` bean nhưng private route mở | Chain không khớp hoặc rule `permitAll` | Kiểm tra chain được chọn + 401/403 |
-| Error dispatch bị chặn ngoài dự kiến | Dispatcher type policy thay đổi | Test ERROR/FORWARD/ASYNC theo contract |
-| Encoded URL bị RequestRejectedException | Firewall từ chối path bất thường | Không tắt firewall bừa; test HTTP behavior |
-| Multipart/upload không chạy sau upgrade | CSRF/matcher/servlet mapping khác | Tách permission, CSRF và parser |
-| WebFlux test 200 không có security | Client bind controller-only | Bind application context + `springSecurity()` |
-| CI xanh nhưng thiếu security regression | Test filter/tag/source set loại ca bảo mật | Kiểm tra JUnit XML và test count |
+| `requestMatchers` compiles, yet rule doesn't run | Different matcher type/Servlet mapping than expected | Use HTTP negative controls and explicit matchers |
+| Anonymous GET on private route returns 200 | Overbroad `permitAll`, wrong chain, or detached filters | Check `securityMatcher`, `@Order`, `addFilters` |
+| Authorized user gets 404 | Controller route, contextPath, or servletPath mismatch | Use positive control, inspect request metadata |
+| Trailing `/` URL behaves differently than before | Trailing slash/parser/mapping changed | Test aliases and confirm explicit contract |
+| Export route left exposed | Matcher only covered an old path/method | Check all new endpoints and methods |
+| API returns 302 instead of 401 | Browser chain selected, login entry point active | Check chain selection and bearer config |
+| `@WithMockUser` passes, live JWT fails | Mock bypasses decoder/JWKS | Test real signed bearer tokens |
+| `SecurityFilterChain` bean exists yet private route is open | Chain did not match or rule is `permitAll` | Verify selected chain + 401/403 |
+| Error dispatches unexpectedly blocked | Dispatcher type policy changed | Test ERROR/FORWARD/ASYNC per contract |
+| Encoded URL throws RequestRejectedException | Firewall rejects anomalous path | Do not blindly disable firewall; test HTTP behavior |
+| Multipart/upload fails after upgrade | Different CSRF/matcher/servlet mapping | Separate permission, CSRF, and parser |
+| WebFlux test returns 200 without security | Client bound controller-only | Bind application context + `springSecurity()` |
+| CI green yet missing security regressions | Test filter/tag/source set excluded security tests | Check JUnit XML and test counts |
 
-## 17. Bài thực hành tổng hợp
+## 17. Comprehensive hands-on exercise
 
-Dùng ứng dụng mẫu `ReportsController` và security chain đúng chính sách. Trong một nhánh migration thử nghiệm:
+Use the sample `ReportsController` app and policy-compliant security chain. On an experimental migration branch:
 
-1. Viết test `GET /api/reports/42` với anonymous → 401, principal thiếu `SCOPE_reports:read` → 403, reader → 200 + body đúng.
-2. Viết test `GET /public/ping` với anonymous → 200.
-3. So sánh `GET /api/reports/42/` với `GET /api/reports/42`, xác định policy trailing slash và không cho truy cập trái phép.
-4. Mô phỏng ứng dụng có `contextPath=/portal`, xác minh URI bên ngoài khác route MVC nhưng quyền không đổi.
-5. Nếu sử dụng `DispatcherServlet` dưới `/app/*`, dùng MVC-aware matcher với `servletPath` phù hợp và test cả request URI lẫn controller mapping.
-6. Cấu hình hai chains với `@Order` rõ ràng, thêm fallback deny và kiểm tra chain được chọn cho API/public route.
-7. Thử đổi `requestMatchers("/api/reports/**")` thành `permitAll`, xác nhận negative tests đỏ.
-8. Thử thêm `requestMatchers("/api/**").permitAll()` trước rule cụ thể, xác nhận regression suite phát hiện.
-9. Thử tắt filters trong MockMvc, xác nhận ca 200 có thể vẫn xanh nhưng ca 401/403 đỏ.
-10. Thêm POST/PUT/DELETE với quyền riêng và test thiếu scope hoặc thiếu CSRF nếu kiến trúc có cookie/session.
-11. Kiểm tra `FORWARD`/`ERROR` nếu ứng dụng có dispatch đặc biệt, không thêm permitAll toàn cục nếu không có lý do.
-12. Lặp lại ma trận ở WebFlux bằng `WebTestClient` và `SecurityWebFilterChain` thật.
-13. Nếu sử dụng bearer JWT thật, thêm HTTP test gửi token ký bằng khóa thử nghiệm để kiểm tra decoder và authority converter.
-14. Báo cáo rõ sự khác nhau giữa behavior trước/sau nâng cấp: **được chấp nhận có chủ đích**, **vi phạm hợp đồng** hoặc **cần thêm thông tin**.
+1. Write tests for `GET /api/reports/42`: anonymous → 401, principal missing `SCOPE_reports:read` → 403, reader → 200 + expected body.
+2. Write a test for `GET /public/ping` with anonymous → 200.
+3. Compare `GET /api/reports/42/` with `GET /api/reports/42`, define the trailing-slash policy, and ensure no unauthorized access.
+4. Simulate an app with `contextPath=/portal`, verifying external URIs differ from MVC routes while permissions hold.
+5. If running `DispatcherServlet` under `/app/*`, use an MVC-aware matcher with the matching `servletPath` and test both request URI and controller mapping.
+6. Configure two chains with explicit `@Order`, add a deny fallback, and check which chain handles API vs public routes.
+7. Temporarily change `requestMatchers("/api/reports/**")` to `permitAll()`, confirming negative tests fail.
+8. Temporarily add `requestMatchers("/api/**").permitAll()` ahead of specific rules, confirming the regression suite catches it.
+9. Temporarily disable filters in MockMvc, confirming 200 cases may pass while 401/403 cases fail.
+10. Add POST/PUT/DELETE with distinct permissions and test missing scope or missing CSRF when cookies/sessions are used.
+11. Check `FORWARD`/`ERROR` if the app uses special dispatches; avoid adding global `permitAll` without justification.
+12. Repeat the matrix in WebFlux using `WebTestClient` and a real `SecurityWebFilterChain`.
+13. If using real bearer JWTs, add an HTTP test sending tokens signed with test keys to verify the decoder and authority converter.
+14. Document differences between pre- and post-upgrade behavior: **intentionally approved**, **contract violation**, or **needs further investigation**.
 
-### Checklist trước khi đánh dấu migration an toàn
+### Checklist before marking matcher migration safe
 
-- [ ] Đã thống kê private/public endpoints và HTTP methods quan trọng.
-- [ ] Đã hiểu loại matcher thực tế, không chỉ chuỗi pattern.
-- [ ] Đã phân biệt `securityMatcher` và `requestMatchers`.
-- [ ] Đã đối chiếu contextPath/servletPath/DispatcherServlet mapping.
-- [ ] Đã test route chuẩn và những biến thể có rủi ro.
-- [ ] Đã có positive control: user đủ quyền truy cập được đúng tài nguyên.
-- [ ] Đã có negative controls: anonymous và thiếu quyền bị từ chối.
-- [ ] Đã kiểm tra filter chain hiện diện và chạy trong test.
-- [ ] Đã kiểm tra các chain ưu tiên và fallback.
-- [ ] Đã kiểm tra khác biệt Servlet vs WebFlux khi phù hợp.
-- [ ] Đã xác minh test mock không bị nhầm là token/OAuth2/OIDC validation thật.
-- [ ] Đã xác minh CI thực sự thực thi các security regression tests.
+- [ ] Inventoried private/public endpoints and critical HTTP methods.
+- [ ] Understood the actual matcher implementation, not just pattern strings.
+- [ ] Distinguished `securityMatcher` from `requestMatchers`.
+- [ ] Reconciled contextPath/servletPath/DispatcherServlet mappings.
+- [ ] Tested canonical routes and risky variants.
+- [ ] Included positive controls: authorized users access the right resources.
+- [ ] Included negative controls: anonymous and insufficient-permission requests are denied.
+- [ ] Verified the filter chain is present and active in tests.
+- [ ] Verified chain precedence and fallback behavior.
+- [ ] Checked Servlet vs WebFlux differences where applicable.
+- [ ] Confirmed mock tests are not mistaken for real token/OAuth2/OIDC validation.
+- [ ] Confirmed CI actually executes security regression tests.
 
-**Tiêu chí hoàn thành:** Việc chuyển matcher sau nâng cấp chỉ được coi là an toàn khi **cùng đường dẫn nghiệp vụ được bảo vệ đúng trước và sau migration**: người có quyền vẫn thực hiện được thao tác; anonymous hoặc người thiếu quyền vẫn bị từ chối; các biến thể về context path, servlet path, trailing slash, method và filter-chain selection không tạo đường vòng. Đừng kết luận migration PASS chỉ vì mã biên dịch thành công, bean `SecurityFilterChain` tồn tại, hoặc test có `@WithMockUser`/`jwt()` trả 200. Hãy dùng **ma trận HTTP positive + negative**, kiểm tra chain/matcher thật, và ghi rõ phạm vi của các mock so với xác minh token hay OAuth2/OIDC thực.
+**Completion criteria:** Post-upgrade matcher migration is deemed safe only when **the same business paths remain properly protected before and after migration**: authorized users still perform allowed actions; anonymous or unauthorized users remain denied; and variations in context path, servlet path, trailing slashes, HTTP methods, and filter-chain selection create no bypasses. Never declare a migration PASS merely because code compiles, a `SecurityFilterChain` bean exists, or `@WithMockUser`/`jwt()` tests return 200. Use a **positive + negative HTTP matrix**, verify real chains and matchers, and clearly state the scope of mocks versus real token or OAuth2/OIDC verification.

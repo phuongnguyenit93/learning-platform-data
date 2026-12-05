@@ -1,36 +1,36 @@
-# Tạo PageRequest và đọc Page qua repository
+# Creating PageRequest and Reading Page via Repository
 
-Phân trang giúp ứng dụng chỉ lấy một phần kết quả trong mỗi lần truy vấn thay vì trả về toàn bộ dữ liệu. Trong Spring Data, `PageRequest` là một cách tạo đối tượng `Pageable` để mô tả số trang, kích thước trang và thứ tự sắp xếp; `Page<T>` biểu diễn nội dung trang cùng metadata như tổng số phần tử và tổng số trang.
+Pagination lets an application retrieve only a subset of results per query instead of returning the entire dataset. In Spring Data, `PageRequest` is a way to create a `Pageable` object describing page number, page size, and sort order; `Page<T>` represents the page content along with metadata such as total elements and total pages.
 
-Trong `SPRING_DATA_KEY_VALUE`, Repository nhận `Pageable` để chuyển yêu cầu phân trang xuống hạ tầng KeyValue. Cách adapter thực thi giới hạn, offset, sort và đếm tổng số kết quả phụ thuộc vào query engine và backend. Vì vậy, cần phân biệt API phân trang của Spring Data với bảo đảm về hiệu năng hoặc khả năng phân trang vật lý của một adapter cụ thể.
+In `SPRING_DATA_KEY_VALUE`, a Repository accepts `Pageable` to pass pagination requests down to the KeyValue infrastructure. How the adapter executes limits, offsets, sorting, and total result counting depends on the query engine and backend. Therefore, distinguish Spring Data's pagination API from performance guarantees or physical pagination capabilities of a specific adapter.
 
-## 1. Phân trang hoạt động theo trang và kích thước
+## 1. Pagination Works by Page and Size
 
-Một yêu cầu phân trang thường có hai thông tin cơ bản:
+A pagination request typically has two basic pieces of information:
 
-- **Page number:** số thứ tự trang. Spring Data dùng chỉ số bắt đầu từ `0`, vì vậy trang đầu tiên là trang `0`.
-- **Page size:** số phần tử tối đa trong một trang. Giá trị này phải lớn hơn `0`.
+- **Page number:** the page index. Spring Data uses zero-based indexing, so the first page is page `0`.
+- **Page size:** the maximum number of elements in a page. This value must be greater than `0`.
 
-Ví dụ, nếu kích thước trang là 20:
+For example, if the page size is 20:
 
-| Page number | Vị trí bắt đầu theo offset | Phần tử tối đa |
+| Page number | Starting offset position | Maximum elements |
 |---:|---:|---:|
 | 0 | 0 | 20 |
 | 1 | 20 | 20 |
 | 2 | 40 | 20 |
 | 3 | 60 | 20 |
 
-Offset được tính theo công thức:
+Offset is calculated using the formula:
 
 \[
 \text{offset} = \text{pageNumber} \times \text{pageSize}
 \]
 
-Với `pageNumber = 2` và `pageSize = 20`, truy vấn bắt đầu từ vị trí offset 40. Đây là cách diễn giải logic của phân trang; adapter có thể chuyển offset/limit thành cơ chế riêng của backend hoặc xử lý ở tầng ứng dụng.
+With `pageNumber = 2` and `pageSize = 20`, the query starts at offset 40. This is the logical interpretation of pagination; the adapter may translate offset/limit into a backend-specific mechanism or handle it at the application layer.
 
-## 2. Tạo `PageRequest`
+## 2. Creating a `PageRequest`
 
-`PageRequest` là implementation của interface `Pageable`. Có thể tạo một yêu cầu phân trang cơ bản bằng `PageRequest.of(pageNumber, pageSize)`:
+`PageRequest` is an implementation of the `Pageable` interface. You can create a basic pagination request using `PageRequest.of(pageNumber, pageSize)`:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -39,9 +39,9 @@ import org.springframework.data.domain.Pageable;
 Pageable pageable = PageRequest.of(0, 20);
 ```
 
-Đoạn mã yêu cầu trang đầu tiên với tối đa 20 phần tử. `PageRequest.of` kiểm tra tham số: số trang không được âm và kích thước trang phải lớn hơn 0. Nếu truyền giá trị không hợp lệ, phương thức sẽ ném `IllegalArgumentException`.
+This snippet requests the first page with up to 20 elements. `PageRequest.of` validates parameters: page number must be non-negative and page size must be greater than 0. If invalid values are passed, the method throws `IllegalArgumentException`.
 
-Có thể tạo trang tiếp theo bằng cách thay số trang:
+You can create subsequent pages by changing the page number:
 
 ```java
 Pageable firstPage = PageRequest.of(0, 20);
@@ -49,7 +49,7 @@ Pageable secondPage = PageRequest.of(1, 20);
 Pageable thirdPage = PageRequest.of(2, 20);
 ```
 
-Hoặc dùng các phương thức trên `Pageable` để chuyển trạng thái:
+Or use navigation methods on `Pageable`:
 
 ```java
 Pageable pageable = PageRequest.of(0, 20);
@@ -59,11 +59,11 @@ Pageable previous = pageable.previousOrFirst();
 Pageable first = pageable.first();
 ```
 
-Những phương thức này tạo ra đối tượng `Pageable` tương ứng với trang mới, giữ lại kích thước và thông tin sort của yêu cầu ban đầu.
+These methods create a `Pageable` object corresponding to the new page while preserving the size and sort information of the original request.
 
-## 3. Kết hợp `PageRequest` với `Sort`
+## 3. Combining `PageRequest` with `Sort`
 
-Phân trang thường cần thứ tự ổn định để tránh một bản ghi xuất hiện ở nhiều trang hoặc bị bỏ qua khi các giá trị sort bằng nhau. `PageRequest.of` có overload nhận thêm `Sort`:
+Pagination usually requires a stable order to prevent a record from appearing on multiple pages or being skipped when sort values tie. `PageRequest.of` has an overload that accepts `Sort`:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -78,9 +78,9 @@ Sort sort = Sort.by(
 Pageable pageable = PageRequest.of(0, 20, sort);
 ```
 
-Ví dụ sắp xếp theo `createdAt` giảm dần, sau đó theo `id` tăng dần. ID được thêm làm tiêu chí phân định khi nhiều bản ghi có cùng thời điểm tạo. Một thứ tự có tiêu chí phân định giúp kết quả ổn định hơn giữa các lần truy vấn.
+This example sorts by `createdAt` descending, then by `id` ascending. ID is added as a tie-breaker criterion when multiple records share the same creation timestamp. Ordering with a tie-breaker produces more stable results across queries.
 
-Có thể tạo `PageRequest` với thứ tự khác cho cùng một Repository method:
+You can create `PageRequest` instances with different orders for the same Repository method:
 
 ```java
 Pageable newestFirst = PageRequest.of(
@@ -96,11 +96,11 @@ Pageable nameAscending = PageRequest.of(
 );
 ```
 
-Property được dùng trong `Sort` phải tương ứng với thuộc tính mà mapping/query engine nhận diện. Không nên chuyển trực tiếp tên cột tùy ý từ request của người dùng vào `Sort`; hãy kiểm tra property theo whitelist và xác nhận adapter hỗ trợ trường đó.
+Properties used in `Sort` must correspond to properties recognized by the mapping/query engine. Do not pass arbitrary column names directly from user requests into `Sort`; validate properties against a whitelist and confirm that the adapter supports the field.
 
-## 4. Khai báo Repository nhận `Pageable`
+## 4. Declaring a Repository Accepting `Pageable`
 
-Một query method có thể nhận tham số `Pageable` và trả về `Page<T>`:
+A query method can accept a `Pageable` parameter and return `Page<T>`:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -117,9 +117,9 @@ public interface CustomerRepository
 }
 ```
 
-`Customer` và `CustomerStatus` là kiểu domain do ứng dụng định nghĩa. Khi gọi phương thức, Repository nhận điều kiện `status` cùng thông tin phân trang. Spring Data phân tích query method và chuyển yêu cầu xuống hạ tầng repository tương ứng.
+`Customer` and `CustomerStatus` are domain types defined by the application. When the method is called, the Repository receives the `status` criterion along with pagination details. Spring Data parses the query method and delegates the request down to the corresponding repository infrastructure.
 
-Ví dụ gọi Repository:
+Example Repository invocation:
 
 ```java
 Pageable pageable = PageRequest.of(0, 20);
@@ -130,11 +130,11 @@ Page<Customer> page = customerRepository.findByStatus(
 );
 ```
 
-Lời gọi này yêu cầu tối đa 20 khách hàng có trạng thái `ACTIVE` ở trang đầu. Cấu hình Repository và query execution của adapter phải hỗ trợ tham số `Pageable` cho query method đó. Nếu adapter hoặc repository factory không hỗ trợ paging theo cách yêu cầu, cần chọn query/API khác hoặc bổ sung implementation phù hợp.
+This call requests up to 20 customers with status `ACTIVE` on the first page. The Repository configuration and the adapter's query execution must support the `Pageable` parameter for that query method. If the adapter or repository factory does not support paging as requested, choose another query/API or add a suitable implementation.
 
-## 5. Đọc nội dung và metadata từ `Page<T>`
+## 5. Reading Content and Metadata from `Page<T>`
 
-`Page<T>` không chỉ chứa danh sách phần tử. Nó còn cung cấp thông tin để giao diện hiển thị điều hướng trang:
+`Page<T>` does not only contain the list of elements. It also provides information for the UI to render page navigation:
 
 ```java
 Page<Customer> page = customerRepository.findByStatus(
@@ -152,27 +152,27 @@ boolean hasNext = page.hasNext();
 boolean hasPrevious = page.hasPrevious();
 ```
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getContent()` | Danh sách phần tử của trang hiện tại |
-| `getNumber()` | Số trang hiện tại, bắt đầu từ 0 |
-| `getSize()` | Kích thước trang được yêu cầu |
-| `getNumberOfElements()` | Số phần tử thực tế trong trang hiện tại |
-| `getTotalElements()` | Tổng số phần tử phù hợp với điều kiện truy vấn |
-| `getTotalPages()` | Tổng số trang theo tổng số phần tử và page size |
-| `hasNext()` | Có trang tiếp theo hay không |
-| `hasPrevious()` | Có trang trước hay không |
-| `isFirst()` / `isLast()` | Trang hiện tại có phải trang đầu/cuối không |
-| `getSort()` | Thông tin sắp xếp gắn với trang |
-| `getPageable()` | Thông tin `Pageable` đã dùng để tạo trang |
+| `getContent()` | List of elements on the current page |
+| `getNumber()` | Current page number, starting from 0 |
+| `getSize()` | Requested page size |
+| `getNumberOfElements()` | Actual number of elements on the current page |
+| `getTotalElements()` | Total number of elements matching the query criteria |
+| `getTotalPages()` | Total number of pages based on total elements and page size |
+| `hasNext()` | Whether a next page exists |
+| `hasPrevious()` | Whether a previous page exists |
+| `isFirst()` / `isLast()` | Whether the current page is the first/last page |
+| `getSort()` | Sort information attached to the page |
+| `getPageable()` | The `Pageable` information used to create the page |
 
-`getNumberOfElements()` có thể nhỏ hơn `getSize()` ở trang cuối hoặc khi không còn đủ dữ liệu. Một trang rỗng có thể xuất hiện nếu caller yêu cầu page number vượt quá phạm vi dữ liệu; không nên giả định trang rỗng luôn có nghĩa điều kiện lọc không có bản ghi.
+`getNumberOfElements()` can be smaller than `getSize()` on the last page or when insufficient data remains. An empty page can occur if the caller requests a page number beyond the data range; do not assume an empty page always means the filter matched zero records.
 
-## 6. Tạo phản hồi cho API từ `Page`
+## 6. Building an API Response from `Page`
 
-Một service có thể chuyển `Page<Customer>` thành DTO phản hồi cho API. Ví dụ:
+A service can convert `Page<Customer>` into an API response DTO. For example:
 
 ```java
 import java.util.List;
@@ -189,7 +189,7 @@ public record CustomerPageResponse(
 }
 ```
 
-Service chuyển đổi nội dung và giữ metadata:
+The service maps the content and preserves metadata:
 
 ```java
 import java.util.List;
@@ -230,13 +230,13 @@ public CustomerPageResponse searchActiveCustomers(
 }
 ```
 
-`CustomerDto.from` là phương thức chuyển đổi do ứng dụng định nghĩa. Việc trả metadata riêng giúp client biết tổng số kết quả và quyết định có hiển thị nút trang tiếp theo hay không. Với dữ liệu lớn hoặc nhạy cảm, chỉ nên đưa các trường cần thiết vào DTO.
+`CustomerDto.from` is an application-defined conversion method. Returning explicit metadata lets clients know the total result count and decide whether to show a next-page button. For large or sensitive data, include only necessary fields in the DTO.
 
-## 7. Kiểm tra page number và page size từ request
+## 7. Validating Page Number and Page Size from Requests
 
-Không nên đưa trực tiếp mọi giá trị `page` và `size` từ HTTP request vào `PageRequest`. Page number âm hoặc size bằng 0 sẽ bị từ chối; page size quá lớn có thể tạo truy vấn tốn tài nguyên.
+Do not pass raw `page` and `size` values from HTTP requests directly into `PageRequest`. Negative page numbers or zero sizes will be rejected; overly large page sizes can trigger resource-heavy queries.
 
-Ví dụ kiểm tra giới hạn:
+Example bounds checking:
 
 ```java
 private static final int DEFAULT_PAGE_SIZE = 20;
@@ -259,74 +259,73 @@ public Pageable createPageable(int page, int size) {
 }
 ```
 
-Ví dụ này dùng page number bắt đầu từ 0, thay size không hợp lệ bằng mặc định và giới hạn tối đa 100 phần tử. Chính sách xử lý size không hợp lệ có thể là trả HTTP 400 thay vì tự chuẩn hóa; hãy chọn một quy ước nhất quán cho API. Cũng cần whitelist thuộc tính sort và hướng sắp xếp nếu client được phép chọn thứ tự.
+This example uses zero-based page numbers, substitutes a default for non-positive sizes, and caps at 100 elements. The policy for invalid sizes may alternatively be returning HTTP 400 rather than normalizing automatically; pick a consistent convention for your API. Also whitelist sort properties and directions if clients are allowed to choose ordering.
 
-## 8. Page, Slice và danh sách thông thường
+## 8. Page, Slice, and Plain Lists
 
-`Page<T>` cung cấp tổng số phần tử và tổng số trang. Để tạo các thông tin này, hạ tầng thường cần xác định tổng số kết quả phù hợp với query, có thể phát sinh thêm công việc đếm.
+`Page<T>` provides total element count and total page count. To produce this information, the infrastructure typically needs to determine the total number of results matching the query, which may incur extra counting work.
 
-`Slice<T>` tập trung vào nội dung trang hiện tại và thông tin có trang tiếp theo hay không. Nó không yêu cầu tổng số phần tử và tổng số trang. Nếu giao diện chỉ cần nút “Tiếp theo”, `Slice` có thể phù hợp hơn khi repository/adapter hỗ trợ.
+`Slice<T>` focuses on the current page content and whether a next page exists. It does not require total element count or total page count. If the UI only needs a "Next" button, `Slice` may be a better fit when supported by the repository/adapter.
 
-| Kiểu kết quả | Nội dung | Metadata tổng số | Khi phù hợp |
+| Return Type | Content | Total Metadata | When Suitable |
 |---|---|---|---|
-| `List<T>` | Danh sách kết quả | Không có metadata trang | Tập dữ liệu nhỏ hoặc không cần phân trang |
-| `Slice<T>` | Một lát dữ liệu | Không yêu cầu tổng số trang/phần tử | Chỉ cần biết có trang tiếp theo |
-| `Page<T>` | Một trang dữ liệu | Có tổng số phần tử và tổng số trang | Giao diện cần hiển thị số trang hoặc tổng kết quả |
+| `List<T>` | List of results | No page metadata | Small datasets or no pagination needed |
+| `Slice<T>` | A slice of data | No total pages/elements required | Only need to know if a next page exists |
+| `Page<T>` | A page of data | Includes total elements and total pages | UI needs to display page numbers or total count |
 
-Không nên chọn `Page` chỉ vì muốn giới hạn số phần tử. Nếu không cần tổng số, hãy đánh giá `Slice` hoặc query có giới hạn để tránh chi phí đếm không cần thiết.
+Do not choose `Page` merely to limit the number of elements. If total counts are unnecessary, evaluate `Slice` or a bounded query to avoid unnecessary counting cost.
 
-## 9. Giới hạn phân trang theo offset và dữ liệu thay đổi
+## 9. Offset Pagination Limitations and Changing Data
 
-`PageRequest` biểu diễn phân trang theo page number và page size, thường tương ứng với offset/limit. Cách này dễ hiểu và phù hợp với nhiều màn hình quản trị. Tuy nhiên, khi dữ liệu thay đổi giữa hai request, offset có thể làm kết quả dịch chuyển.
+`PageRequest` represents pagination by page number and page size, typically corresponding to offset/limit. This approach is straightforward and suits many admin screens. However, when data changes between two requests, offsets can cause results to shift.
 
-Ví dụ:
+For example:
 
-1. Request đầu đọc trang 0 với 20 phần tử.
-2. Trước khi client đọc trang 1, một bản ghi mới được thêm vào đầu danh sách đã sắp xếp.
-3. Request trang 1 dùng offset 20; một phần tử từng nằm cuối trang 0 có thể bị lặp ở trang 1.
+1. The first request reads page 0 with 20 elements.
+2. Before the client reads page 1, a new record is inserted at the beginning of the sorted list.
+3. The page 1 request uses offset 20; an element that was previously at the end of page 0 may repeat on page 1.
 
-Ngược lại, nếu một bản ghi trước offset bị xóa, một phần tử có thể bị bỏ qua. Sort ổn định giúp tránh thứ tự không xác định khi giá trị bằng nhau, nhưng không loại bỏ hoàn toàn sự dịch chuyển do dữ liệu thay đổi.
+Conversely, if a record before the offset is deleted, an element may be skipped. Stable sorting prevents non-deterministic ordering on tied values, but does not completely eliminate shifts caused by changing data.
 
-Với luồng dữ liệu thay đổi liên tục hoặc tập dữ liệu rất lớn, hãy cân nhắc cursor/keyset pagination nếu backend và repository hỗ trợ. Keyset pagination dùng giá trị của bản ghi cuối trang trước làm điểm tiếp tục, thay vì bỏ qua một số lượng phần tử lớn theo offset. Đây là chiến lược khác với `PageRequest` truyền thống và cần query có thứ tự cùng điều kiện tiếp tục phù hợp.
+For continuously changing data streams or very large datasets, consider cursor/keyset pagination if supported by the backend and repository. Keyset pagination uses the values of the last record on the previous page as a continuation point, instead of skipping a large number of elements by offset. This is a different strategy from traditional `PageRequest` and requires queries with matching ordering and continuation predicates.
 
-## 10. Chi phí và khả năng hỗ trợ của KeyValue adapter
+## 10. Cost and Support of KeyValue Adapters
 
-`Pageable` và `Page` là abstraction ở tầng Spring Data. Chúng không đảm bảo adapter thực hiện phân trang ở backend. Một số implementation có thể đẩy sort, offset và limit xuống backend; implementation khác có thể phải đọc nhiều value, lọc, sắp xếp rồi cắt trang trong bộ nhớ.
+`Pageable` and `Page` are abstractions at the Spring Data layer. They do not guarantee that the adapter performs pagination in the backend. Some implementations can push sort, offset, and limit down to the backend; others may have to read many values, filter, sort, and then slice the page in memory.
 
-Với `MapKeyValueAdapter`, dữ liệu nằm trong Map của tiến trình. Cần đánh giá số lượng value trong keyspace, chi phí quét và sắp xếp, cũng như chi phí tính tổng số kết quả. Không nên suy ra Map có index theo các thuộc tính entity hoặc hỗ trợ phân trang hiệu quả cho tập dữ liệu lớn.
+With `MapKeyValueAdapter`, data lives in an in-process Map. You need to evaluate the number of values in the keyspace, scanning and sorting cost, as well as total count computation cost. Do not assume Map has indexes on entity properties or supports efficient pagination for large datasets.
 
-Trước khi dựa vào phân trang trong production, hãy xác minh:
+Before relying on pagination in production, verify:
 
-- Repository factory và query execution hỗ trợ `Pageable` cho method đang dùng.
-- Adapter xử lý sort, offset và limit ở tầng nào.
-- Cách tính total count có tạo thêm lượt đọc hoặc scan hay không.
-- Sort có tiêu chí phân định ổn định, ví dụ ID, hay không.
-- Hành vi khi page number vượt quá tổng số trang.
-- Kết quả có thể dịch chuyển thế nào khi dữ liệu thay đổi giữa các request.
+- The repository factory and query execution support `Pageable` for the method in use.
+- Which layer the adapter handles sort, offset, and limit at.
+- Whether calculating the total count causes additional reads or scans.
+- Whether the sort includes a stable tie-breaker criterion, such as ID.
+- Behavior when the page number exceeds the total number of pages.
+- How results may shift when data changes between requests.
 
-## 11. Kiểm thử `PageRequest` và `Page`
+## 11. Testing `PageRequest` and `Page`
 
-Nên kiểm thử cả cách tạo yêu cầu và kết quả trả về từ repository:
+Test both request construction and the results returned from the repository:
 
-1. Page number bắt đầu từ 0; `PageRequest.of(0, size)` trả yêu cầu trang đầu.
-2. Page number âm và page size không dương bị từ chối hoặc được xử lý theo chính sách service.
-3. Page size không vượt quá giới hạn API đã đặt.
-4. `Sort` được truyền đúng và có tiêu chí phân định khi cần.
-5. `Page.getContent()` chứa đúng các phần tử thuộc trang.
-6. `getTotalElements()` và `getTotalPages()` khớp dữ liệu phù hợp với query.
-7. `hasNext()`, `hasPrevious()`, `isFirst()` và `isLast()` phản ánh đúng vị trí trang.
-8. Trang cuối có thể chứa ít hơn page size; trang vượt phạm vi có thể rỗng.
-9. Integration test xác minh adapter thực thi paging và count đúng như ứng dụng mong đợi.
+1. Page numbers start at 0; `PageRequest.of(0, size)` creates a request for the first page.
+2. Negative page numbers and non-positive page sizes are rejected or handled per service policy.
+3. Page size does not exceed the configured API limit.
+4. `Sort` is passed properly and includes a tie-breaker when needed.
+5. `Page.getContent()` contains the exact elements belonging to the page.
+6. `getTotalElements()` and `getTotalPages()` match the data qualifying for the query.
+7. `hasNext()`, `hasPrevious()`, `isFirst()`, and `isLast()` accurately reflect page position.
+8. The last page can contain fewer items than page size; out-of-range pages can be empty.
+9. Integration tests verify that the adapter executes paging and counting as expected by the application.
 
-Unit test có thể kiểm tra service tạo `PageRequest` và chuyển metadata thành DTO. Chỉ integration test với adapter/backend thực tế mới xác minh cách query được phân trang, sắp xếp và đếm.
+Unit tests can verify how the service creates `PageRequest` and maps metadata to DTOs. Only integration tests with the actual adapter/backend can verify how queries are paginated, sorted, and counted.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `PageRequest` là implementation của `Pageable`, tạo yêu cầu phân trang theo page number bắt đầu từ 0 và page size lớn hơn 0.
-- Có thể truyền `Sort` vào `PageRequest.of` để xác định thứ tự; thêm ID làm tiêu chí cuối giúp kết quả ổn định khi các trường chính bằng nhau.
-- Repository method nhận `Pageable` và trả `Page<T>` nếu repository infrastructure cùng adapter hỗ trợ kiểu thực thi đó.
-- `Page.getContent()` lấy dữ liệu trang; các phương thức `getTotalElements`, `getTotalPages`, `hasNext` và `hasPrevious` cung cấp metadata điều hướng.
-- `Page` có thông tin tổng số, có thể tốn thêm công việc đếm; `Slice` phù hợp khi chỉ cần biết có trang tiếp theo.
-- Phân trang offset có thể dịch chuyển khi dữ liệu thay đổi giữa các request; sort ổn định không loại bỏ hoàn toàn vấn đề này.
-- `Pageable` không đảm bảo adapter phân trang hiệu quả ở backend. Cần kiểm tra query execution, sort, count và chi phí quét của adapter cụ thể.
-
+- `PageRequest` is an implementation of `Pageable`, creating pagination requests with zero-based page numbers and page sizes greater than 0.
+- `Sort` can be passed to `PageRequest.of` to define ordering; adding ID as the final criterion keeps results stable when primary fields tie.
+- Repository methods accept `Pageable` and return `Page<T>` if the repository infrastructure and adapter support that execution mode.
+- `Page.getContent()` retrieves page data; methods like `getTotalElements`, `getTotalPages`, `hasNext`, and `hasPrevious` provide navigation metadata.
+- `Page` includes total count information, which may require extra counting work; `Slice` is suitable when you only need to know if a next page exists.
+- Offset pagination can shift when data changes between requests; stable sorting does not completely eliminate this issue.
+- `Pageable` does not guarantee efficient backend pagination by the adapter. Verify query execution, sorting, counting, and scanning costs for the specific adapter.

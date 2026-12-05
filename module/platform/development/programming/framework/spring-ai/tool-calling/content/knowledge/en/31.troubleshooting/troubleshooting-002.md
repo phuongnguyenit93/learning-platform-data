@@ -1,55 +1,55 @@
-# Chẩn đoán sự cố
+# Troubleshooting
 
-## Mô hình chọn nhầm công cụ hoặc tự tạo tên không tồn tại
+## Model Selects the Wrong Tool or Invents a Non-Existent Name
 
-Một ứng dụng Spring AI có ba công cụ `lookupOrder`, `estimateDelivery` và `changeDeliveryAddress`. Người dùng hỏi “Đơn ORD-100 khi nào đến?” nhưng mô hình lại yêu cầu `changeDeliveryAddress`, hoặc trả tool call tên `getOrderETA` dù tên này **không tồn tại trong danh sách công cụ của request**. Có khi mô hình chọn đúng tên nhưng callback không chạy; có khi tool chạy sai dịch vụ vì hai callbacks trùng tên. Các hiện tượng trông giống “mô hình chọn sai tool” nhưng nguyên nhân, trách nhiệm và cách sửa hoàn toàn khác nhau.
+A Spring AI application exposes three tools: `lookupOrder`, `estimateDelivery`, and `changeDeliveryAddress`. The user asks "When will order ORD-100 arrive?" yet the model requests `changeDeliveryAddress`, or returns a tool call named `getOrderETA` even though that name **does not exist in the request's tool list**. Sometimes the model picks the right name, yet the callback does not run; other times a tool invokes the wrong service because two callbacks share the same name. These symptoms look like "the model picked the wrong tool," yet their root causes, responsibilities, and fixes are completely different.
 
-Bài trong module `SPRING_AI_TOOL_CALLING` tập trung chẩn đoán toàn bộ đường đi từ mô hình yêu cầu gọi công cụ qua `@Tool`/`ToolCallback`, JSON Schema arguments, `ToolContext`, `ToolCallingAdvisor`, `ToolCallingManager` và dịch vụ nghiệp vụ. Phạm vi **Spring AI 2.1.x** được đối chiếu với Spring AI 1.x/2.0.x khi có khác biệt; các ví dụ dùng cú pháp phù hợp Spring AI 2.x. Mục tiêu không phải “ép mô hình gọi tool bằng mọi giá”, mà là **gọi đúng công cụ, đúng phạm vi quyền, có kết quả xác minh, hoặc không gọi khi không đủ dữ kiện**.
+This lesson in the `SPRING_AI_TOOL_CALLING` module focuses on diagnosing the entire path from the model requesting a tool call through `@Tool`/`ToolCallback`, JSON Schema arguments, `ToolContext`, `ToolCallingAdvisor`, `ToolCallingManager`, and the business service. The scope covers **Spring AI 2.1.x**, contrasted with Spring AI 1.x/2.0.x where differences exist; examples use syntax suitable for Spring AI 2.x. The goal is not "forcing the model to call a tool at all costs," but rather **calling the right tool within the right permission scope with verifiable results, or calling none when data is insufficient**.
 
-Khi chẩn đoán, đừng kết luận “mô hình bịa tên” chỉ dựa vào final answer. Câu “Tôi đã gọi `getOrderETA`” trong văn bản có thể là lời nói sai của mô hình, không phải `AssistantMessage.ToolCall`. Hãy xem **model response có tool calls thực sự**, tập `ToolDefinition` được công bố cho model, tập callback được phép thực thi và audit của callback.
+When diagnosing, do not conclude "the model invented a name" based only on the final answer. A text statement like "I called `getOrderETA`" may be a false model claim rather than an `AssistantMessage.ToolCall`. Inspect the **model response containing actual tool calls**, the `ToolDefinition` set exposed to the model, the set of callbacks allowed to execute, and callback audits.
 
-### 1. Phân biệt năm hiện tượng trước khi sửa
+### 1. Distinguish Five Symptoms Before Fixing
 
-| Dấu hiệu nhìn thấy | Lỗi thực chất có thể là | Cần kiểm tra đầu tiên |
+| Visible Symptom | What the Actual Fault May Be | Where to Check First |
 | --- | --- | --- |
-| Mô hình gọi một tool **có tồn tại** nhưng sai mục đích | Sai quyết định lựa chọn (tool selection) | Mô tả tool, prompt, số lượng tool, user intent |
-| Mô hình gọi một **tên không nằm trong hợp đồng đã gửi** | Hallucinated tool name / dữ liệu stream chưa hoàn chỉnh / adapter | Raw `ChatResponse`, danh sách tool names thực tế |
-| Tool có bean trong Spring nhưng không chạy | Chưa gắn `ToolCallback` vào request; fallback tắt | `.tools(...)`/`.defaultTools(...)`, resolver |
-| Tool có tên đúng nhưng chạy **sai handler** | Trùng tên khi merge local/MCP ở low-level path | `ToolDefinition.name()` của toàn bộ callbacks, cách merge |
-| Model chọn đúng, callback chạy đúng, final answer nói sai | Sai diễn giải kết quả hoặc history | `ToolResponseMessage`, model round tiếp, result grounding |
+| Model calls an **existing** tool for the wrong purpose | Wrong selection decision (tool selection) | Tool descriptions, prompt, tool count, user intent |
+| Model calls a **name absent from the sent contract** | Hallucinated tool name / incomplete stream data / adapter | Raw `ChatResponse`, actual list of tool names |
+| Tool exists as a Spring bean but does not run | `ToolCallback` not attached to the request; fallback disabled | `.tools(...)`/`.defaultTools(...)`, resolver |
+| Tool has the right name but runs the **wrong handler** | Name collision when merging local/MCP on a low-level path | `ToolDefinition.name()` across all callbacks, merge logic |
+| Model picks right, callback runs right, final answer is wrong | Misinterpretation of result or broken history | `ToolResponseMessage`, next model round, result grounding |
 
-Thêm hai lỗi dễ nhầm: **arguments sai schema** (tên công cụ đúng nhưng không deserialize được) và **quyền bị từ chối** (callback được chọn đúng nhưng service chủ động không thực thi). Cần ghi chúng là trạng thái riêng, không gộp vào “wrong tool”.
+Two additional easily confused failures: **schema-invalid arguments** (right tool name, deserialization fails) and **permission denied** (right callback selected, service intentionally refuses execution). Record them as distinct states instead of lumping them into "wrong tool."
 
-### 2. Sơ đồ xác định tầng lỗi
+### 2. Diagram to Identify the Fault Layer
 
 ```mermaid
 flowchart TD
-    A[Nhận phản ánh: gọi sai hoặc không gọi tool] --> B{Model response có complete ToolCall?}
-    B -->|Không| C[Kiểm tra no-tool choice, stream partial, tool loop disabled]
-    B -->|Có| D{Tên call có trong request tool definitions?}
-    D -->|Không| E[Hallucinated/obsolete tool name hoặc adapter mismatch]
-    D -->|Có| F{Đúng intent nghiệp vụ?}
-    F -->|Không| G[Mô tả/schema/catalog/prompt/tool search]
-    F -->|Có| H{Callback được attach, resolver hợp lệ?}
-    H -->|Không| I[Đăng ký tools, policy, fallback disabled]
-    H -->|Có| J{Callback thực thi?}
-    J -->|Không| K[Confirmation, limits, auth, errors]
-    J -->|Có| L{Kết quả/handler đúng?}
-    L -->|Không| M[Name collision, argument mapping, service bugs]
-    L -->|Có| N[Kiểm tra history/final answer grounding]
+    A[Report received: wrong tool or no tool called] --> B{Does model response have a complete ToolCall?}
+    B -->|No| C[Check no-tool choice, stream partial, tool loop disabled]
+    B -->|Yes| D{Is the call name in request tool definitions?}
+    D -->|No| E[Hallucinated/obsolete tool name or adapter mismatch]
+    D -->|Yes| F{Matches business intent?}
+    F -->|No| G[Description/schema/catalog/prompt/tool search]
+    F -->|Yes| H{Callback attached, resolver valid?}
+    H -->|No| I[Tool registration, policy, fallback disabled]
+    H -->|Yes| J{Did callback execute?}
+    J -->|No| K[Confirmation, limits, auth, errors]
+    J -->|Yes| L{Correct result/handler?}
+    L -->|No| M[Name collision, argument mapping, service bugs]
+    L -->|Yes| N[Check history/final answer grounding]
 ```
 
-Đi theo thứ tự trong sơ đồ: đừng thay prompt trước khi xác minh callback đã được **công bố** và **đăng ký** đúng. Đừng bật fallback để “sửa” tên không tồn tại, bởi hành động ấy có thể làm tăng quyền cho request.
+Follow the diagram in order: do not tweak the prompt before verifying that the callback was **exposed** and **registered** properly. Do not enable fallback to "fix" a non-existent name, because doing so can escalate permissions for the request.
 
-### 3. Hiểu ba tập tên: model-visible, executable và toàn cục
+### 3. Understand Three Name Sets: Model-Visible, Executable, and Global
 
-Với Spring AI 2.1, cần tách rõ:
+In Spring AI 2.1, clearly separate:
 
-- **Model-visible tool definitions:** danh sách tên/mô tả/JSON Schema gửi cùng request cho nhà cung cấp LLM.
-- **Request-attached callbacks:** callbacks mà request cho phép thực thi, qua `.tools(...)`, `.defaultTools(...)` hoặc `ToolCallingChatOptions.toolCallbacks(...)`.
-- **Application-wide resolver catalog:** các `ToolCallback` beans và công cụ từ một số `ToolCallbackProvider` beans mà `StaticToolCallbackResolver` có thể tìm theo tên; **MCP providers mặc định được loại khỏi resolver** để tránh liệt kê remote tools sớm.
+- **Model-visible tool definitions:** the list of names/descriptions/JSON Schemas sent with the request to the LLM provider.
+- **Request-attached callbacks:** callbacks the request permits for execution via `.tools(...)`, `.defaultTools(...)`, or `ToolCallingChatOptions.toolCallbacks(...)`.
+- **Application-wide resolver catalog:** `ToolCallback` beans and tools from certain `ToolCallbackProvider` beans that `StaticToolCallbackResolver` can look up by name; **MCP providers are excluded from the resolver by default** to avoid eager listing of remote tools.
 
-Ba tập này **không luôn giống nhau**. Một `ToolCallback` bean có trong IoC container không đồng nghĩa model đã được giới thiệu tool đó. Ngược lại, model có thể phát một tool-call request theo tên do chính nó bịa dù tên đó không có trong definitions. Khi fallback bị tắt, request không được phép tự thực thi các callbacks nằm ngoài tập attach.
+These three sets **are not always identical**. Having a `ToolCallback` bean in the IoC container does not mean the tool was introduced to the model. Conversely, the model may emit a tool-call request with a name it invented even though that name is absent from the definitions. When fallback is disabled, the request is not allowed to auto-execute callbacks outside the attached set.
 
 ```mermaid
 flowchart LR
@@ -57,14 +57,14 @@ flowchart LR
     B[Per-request tools] --> Q[Allowed callbacks for request]
     C[ChatClient defaultTools] --> Q
     Q --> D[Model-visible ToolDefinitions]
-    D --> M[Model tạo tool call theo tên]
+    D --> M[Model emits tool call by name]
     M --> X[ToolCallingManager resolution]
     Q --> X
-    R -.->|Chỉ khi fallback bật| X
+    R -.->|Only when fallback enabled| X
     X --> E[ToolCallback.call]
 ```
 
-Đặt tên riêng cho các tập giúp đọc log:
+Naming each set distinctly makes logs readable:
 
 ```text
 caseId=order-eta-001
@@ -77,11 +77,11 @@ callbackExecuted=false
 classification=UNKNOWN_TOOL_NAME
 ```
 
-Đây là **structured diagnostic event minh họa**; tránh log toàn bộ arguments, `ToolContext`, token, email hoặc kết quả nghiệp vụ nhạy cảm.
+This is an **illustrative structured diagnostic event**; avoid logging full arguments, `ToolContext`, tokens, emails, or sensitive business results.
 
-### 4. Đường gọi đúng trong Spring AI 2.x
+### 4. The Proper Invocation Path in Spring AI 2.x
 
-Với `ChatClient`, tool loop mặc định nằm trong `ToolCallingAdvisor` (order `Ordered.HIGHEST_PRECEDENCE + 300`). Advisor nhận response model, kiểm tra `hasToolCalls()`, dùng `ToolCallingManager` thực thi callbacks rồi gửi `ToolResponseMessage` trở lại model khi cần.
+With `ChatClient`, the default tool loop lives in `ToolCallingAdvisor` (order `Ordered.HIGHEST_PRECEDENCE + 300`). The advisor receives the model response, checks `hasToolCalls()`, uses `ToolCallingManager` to execute callbacks, and sends `ToolResponseMessage` back to the model when needed.
 
 ```java
 @Component
@@ -95,9 +95,9 @@ public class OrderTools {
 
     @Tool(
         name = "lookupOrder",
-        description = "Chỉ đọc trạng thái đơn hàng đã có mã orderId. Không đổi dữ liệu.")
+        description = "Read-only lookup of order status by existing orderId. Does not modify data.")
     public OrderSummary lookupOrder(
-            @ToolParam(description = "Mã đơn do người dùng cung cấp, ví dụ ORD-100")
+            @ToolParam(description = "Order ID provided by user, e.g. ORD-100")
             String orderId,
             ToolContext toolContext) {
 
@@ -108,21 +108,21 @@ public class OrderTools {
 }
 ```
 
-`requireTrusted` là helper nghiệp vụ tự định nghĩa, phải từ chối nếu thiếu context đã xác thực. Spring AI không tự trao quyền bằng cách gọi `@Tool`. Tool names và schema được dùng cho **quyết định của model**; authorization dựa trên security context của ứng dụng.
+`requireTrusted` is a custom business helper that must reject requests missing an authenticated context. Spring AI does not automatically grant authorization simply because `@Tool` is called. Tool names and schemas guide **model decisions**; authorization relies on the application's security context.
 
-Cấu hình request rõ ràng:
+Explicit request configuration:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
     .defaultSystem("""
-        Bạn chỉ được gọi công cụ có trong danh sách của request.
-        Khi thiếu orderId, hãy hỏi bổ sung thay vì tự đoán.
-        Không được báo đã đổi dữ liệu khi công cụ chưa thành công.
+        You may only call tools included in the request's tool list.
+        When orderId is missing, ask for it instead of guessing.
+        Do not claim data was modified unless the tool succeeded.
         """)
     .build();
 
 String answer = client.prompt()
-    .user("Kiểm tra đơn ORD-100")
+    .user("Check order ORD-100")
     .tools(orderTools)
     .toolContext(Map.of(
         "tenantId", authenticatedTenantId,
@@ -131,64 +131,64 @@ String answer = client.prompt()
     .content();
 ```
 
-Đây là **hướng dẫn cho model**, không phải biện pháp bảo mật duy nhất. Nếu model đề nghị công cụ không được phép, `ToolCallingManager`/application policy phải **fail closed**; service vẫn kiểm tra quyền trên từng orderId.
+This is **model guidance**, not the sole security control. If the model proposes a disallowed tool, `ToolCallingManager`/application policy must **fail closed**; the service still verifies permissions per `orderId`.
 
-### 5. Vì sao `@Tool` có thể không xuất hiện trước mô hình?
+### 5. Why Might `@Tool` Fail to Appear to the Model?
 
-Một số nguyên nhân phổ biến:
-1. Có method `@Tool` nhưng object chứa method **không được truyền vào `.tools(...)` hoặc `.defaultTools(...)`**.
-2. Có `ToolCallback` bean nhưng developer chỉ inject service; callback không được gắn cho request.
-3. Dùng `ToolCallbackProvider` động nhưng provider chưa được truyền vào request hoặc trả danh sách rỗng theo quyền.
-4. `@Tool` đặt sai method hoặc tạo callbacks từ object không có method hợp lệ; `ToolCallbacks.from(...)` không tạo hợp đồng mong đợi.
-5. Mô hình không hỗ trợ tool calling native hoặc request gửi option không phù hợp; provider adapter bỏ definitions/đổi chúng.
-6. Đường code đang gọi `ChatModel.call()` thay vì `ChatClient.call()` và tưởng rằng tool đã được thực thi tự động.
+Common causes include:
+1. A `@Tool` method exists, but the object containing it **was not passed to `.tools(...)` or `.defaultTools(...)`**.
+2. A `ToolCallback` bean exists, yet the developer only injected the service; the callback was not attached to the request.
+3. A dynamic `ToolCallbackProvider` is used, but the provider was not passed to the request or returned an empty list due to permissions.
+4. `@Tool` was placed on the wrong method or callbacks were built from an object lacking valid methods; `ToolCallbacks.from(...)` did not produce the expected contract.
+5. The model does not support native tool calling or the request sends incompatible options; the provider adapter drops or alters definitions.
+6. The code path calls `ChatModel.call()` instead of `ChatClient.call()` and assumes tools execute automatically.
 
-Khác biệt giữa khai báo và attach:
+Difference between declaring and attaching:
 
 ```java
-// Chỉ khai báo ToolCallback bean thì chưa đủ để model thấy nó.
+// Simply declaring a ToolCallback bean is not enough for the model to see it.
 @Bean
 ToolCallback lookupTool(OrderLookupService service) {
     return FunctionToolCallback.builder("lookupOrder", service::lookup)
-        .description("Tra cứu đơn hàng theo orderId")
+        .description("Look up an order by orderId")
         .inputType(OrderLookupRequest.class)
         .build();
 }
 
-// Đưa callback vào chính request cần sử dụng.
+// Pass the callback into the specific request that needs it.
 String result = chatClient.prompt()
-    .user("Tra ORD-100")
+    .user("Look up ORD-100")
     .tools(lookupTool)
     .call()
     .content();
 ```
 
-`lookupTool` trong ví dụ là biến tham chiếu tới bean đã inject vào nơi gọi, không tự được tạo ra từ tên method. Spring AI 2.0 trở đi không còn cơ chế `toolNames(...)` với bare `Function` beans của thế hệ 1.x: hãy dùng `ToolCallback` thực sự hoặc object có `@Tool`.
+`lookupTool` in the example refers to the bean injected at the call site; it is not resolved automatically by method name. Spring AI 2.0 and later no longer use the 1.x `toolNames(...)` mechanism with bare `Function` beans: use an explicit `ToolCallback` or an object with `@Tool`.
 
-### 6. `.tools(...)` và `.defaultTools(...)`: công bố nhiều hơn dự kiến
+### 6. `.tools(...)` and `.defaultTools(...)`: Exposing More Than Expected
 
-Trong Spring AI 2.1:
+In Spring AI 2.1:
 
-- `ChatClient.Builder.defaultTools(...)` gắn tool mặc định cho **mọi** request của client.
-- `ChatClientRequestSpec.tools(...)` **append** tools vào defaults, **không thay thế**.
-- Nếu dùng `ChatModel` low-level, `ToolCallingChatOptions.toolCallbacks(...)` từ request có thể **override** model-level defaults.
-- Khi kết hợp `.tools(...)` và `.options(...)` trên `ChatClient`, cần hiểu precedence; cách gắn tool ngoài options được ưu tiên.
+- `ChatClient.Builder.defaultTools(...)` attaches default tools to **every** request on that client.
+- `ChatClientRequestSpec.tools(...)` **appends** tools to defaults; it **does not replace** them.
+- When using low-level `ChatModel`, `ToolCallingChatOptions.toolCallbacks(...)` from a request can **override** model-level defaults.
+- When combining `.tools(...)` and `.options(...)` on `ChatClient`, understand precedence; tools attached outside options take priority.
 
-Ví dụ một tool quá rộng ở defaults có thể khiến mô hình chọn sai:
+For example, an overly broad tool in defaults can cause the model to pick the wrong one:
 
 ```java
 ChatClient sharedClient = ChatClient.builder(model)
     .defaultTools(readTools, adminTools)
     .build();
 
-// Đừng lầm rằng .tools(readTools) loại adminTools.
+// Do not mistakenly assume .tools(readTools) removes adminTools.
 sharedClient.prompt()
-    .user("Tra trạng thái đơn")
+    .user("Look up order status")
     .tools(readTools)
     .call();
 ```
 
-Sửa bằng cách **không đặt tool rủi ro cao trong defaults**, tạo client cấu hình theo domain/risk tier hoặc chỉ attach callbacks đã được policy phê duyệt:
+Fix this by **not placing high-risk tools in defaults**, creating clients configured by domain/risk tier, or attaching only policy-approved callbacks:
 
 ```java
 ChatClient limitedClient = ChatClient.builder(model)
@@ -201,78 +201,78 @@ String answer = limitedClient.prompt()
     .content();
 ```
 
-Kiểm tra danh sách merged names thực tế; một hệ thống có 100 tool mà request chỉ cần hai tool có thể tự tạo nhiễu cho model và tăng tỷ lệ gọi sai.
+Inspect the actual merged name list; a system with 100 tools when a request only needs two creates noise for the model and increases misselection rates.
 
-### 7. Khác biệt tên, ngữ nghĩa và schema
+### 7. Name, Semantic, and Schema Differences
 
-Spring AI sinh `ToolDefinition` gồm:
-- `name()`: tên duy nhất trong tool set, thường mặc định là tên method Java nếu không đặt `@Tool(name=...)`.
-- `description()`: mô tả công cụ **làm gì, khi nào nên dùng và khi nào không nên dùng**.
-- `inputSchema()`: JSON Schema gồm required, type, description, enum; nên phù hợp dữ liệu user có thể cung cấp.
+Spring AI generates a `ToolDefinition` consisting of:
+- `name()`: a unique name in the tool set, defaulting to the Java method name unless `@Tool(name=...)` is set.
+- `description()`: describes **what the tool does, when to use it, and when not to use it**.
+- `inputSchema()`: JSON Schema including required fields, types, descriptions, and enums; it should match data the user can supply.
 
-Ví dụ mô tả kém:
+Example of poor descriptions:
 
 ```java
-@Tool(description = "Xử lý đơn hàng")
+@Tool(description = "Process orders")
 public String order(String id, String data) { ... }
 
-@Tool(description = "Thao tác với giao hàng")
+@Tool(description = "Shipping operations")
 public String shipping(String id) { ... }
 ```
 
-Hai tool dễ nhầm do phạm vi chồng lấn và tên tham số mơ hồ. Sửa theo **hợp đồng không chồng lấn**:
+These two tools are easily confused due to overlapping scope and vague parameter names. Fix with **non-overlapping contracts**:
 
 ```java
 @Tool(
     name = "lookupOrder",
     description = """
-        CHỈ ĐỌC trạng thái đơn theo orderId đã có.
-        Dùng khi người dùng hỏi đơn hàng hiện đang ở trạng thái nào.
-        KHÔNG dùng để tính ETA hoặc sửa địa chỉ.
+        READ-ONLY lookup of order status by an existing orderId.
+        Use when the user asks what state the order is currently in.
+        DO NOT use to calculate ETA or change an address.
         """)
 public OrderSummary lookupOrder(
-        @ToolParam(description = "Mã đơn, ví dụ ORD-100")
+        @ToolParam(description = "Order ID, e.g. ORD-100")
         String orderId) { ... }
 
 @Tool(
     name = "estimateDelivery",
     description = """
-        Ước tính ngày giao cho đơn hàng và mã bưu chính.
-        Dùng khi người dùng hỏi khi nào giao; KHÔNG sửa địa chỉ.
-        Nếu chưa có orderId hoặc postalCode, cần hỏi bổ sung.
+        Estimate delivery date for an order and postal code.
+        Use when the user asks when it will be delivered; DO NOT edit the address.
+        If orderId or postalCode is missing, ask for it first.
         """)
 public DeliveryEstimate estimateDelivery(
-        @ToolParam(description = "Mã đơn") String orderId,
-        @ToolParam(description = "Mã bưu chính") String postalCode) { ... }
+        @ToolParam(description = "Order ID") String orderId,
+        @ToolParam(description = "Postal code") String postalCode) { ... }
 ```
 
-Nếu model gọi sai tool, kiểm tra cả *description* và input schema, không chỉ đổi tên. Nếu field `postalCode` bị đánh dấu required nhưng user không có, model có thể bịa giá trị thay vì hỏi; cân nhắc tách thành bước hỏi bổ sung hoặc chỉ công bố tool khi đủ dữ liệu. Ngược lại, đặt mọi field optional mà service đòi required cũng gây lỗi runtime.
+If the model picks the wrong tool, inspect both the *description* and the input schema, not just the name. If `postalCode` is marked required when the user does not have it, the model may fabricate a value instead of asking; consider splitting into a clarification step or exposing the tool only when sufficient inputs exist. Conversely, making every field optional when the service requires them causes runtime failures.
 
-### 8. Tại sao model lại phát tên hoàn toàn không tồn tại?
+### 8. Why Does the Model Emit a Name That Does Not Exist at All?
 
-Nguyên nhân khả dĩ:
+Possible causes:
 
-| Nguyên nhân | Chứng cứ | Hướng sửa |
+| Cause | Evidence | Direction to Fix |
 | --- | --- | --- |
-| Model tạo tên “hợp lý” từ ngôn ngữ user | Tool call `getOrderETA` nhưng definitions chỉ có `estimateDelivery` | Tool descriptions rõ; prompt nhấn dùng tên **nguyên văn**; test không hallucinate |
-| History chứa tên tool cũ | Lượt trước dùng `getOrderETA`, code nay đổi tên | Cập nhật version session/catalog; không tự alias tới tool rủi ro |
-| Provider adapter/cấu hình không gửi đầy đủ definitions | Payload outbound thiếu tool name | Kiểm tra adapter/override options/capability |
-| MCP server đổi tên/prefix hoặc catalogue thay đổi | App callback tên `shipping_getEta`, model nghĩ tên `getEta` | Dùng tên **sau prefix thực tế**, quản lý catalogue revision |
-| Streaming delta chưa đầy đủ | Partial `ToolCallPart` thiếu ID/name/arguments | Chờ complete call, không thực thi delta |
-| Prompt injection trong tool result/tài liệu | Nguồn ngoài hướng model gọi `adminDelete` | Coi kết quả tool là dữ liệu không đáng tin, fail closed |
-| Router/ToolSearch công khai tool khác giữa các vòng | Một tool chưa được cấp quyền hoặc chưa được reveal | Kiểm tra tool set từng iteration, policy và history |
+| Model invents a "plausible" name from user phrasing | Tool call `getOrderETA` while definitions only have `estimateDelivery` | Clear tool descriptions; prompt stresses **verbatim** names; test against hallucination |
+| History contains an obsolete tool name | Earlier turn used `getOrderETA`, code later renamed it | Version session/catalog; do not blindly alias to risky tools |
+| Provider adapter/config omits definitions | Outbound payload is missing tool names | Check adapter, option overrides, and capability |
+| MCP server renamed/prefixed or catalog changed | App callback is `shipping_getEta`, model guesses `getEta` | Use **post-prefix actual names**; manage catalog revisions |
+| Incomplete streaming delta | Partial `ToolCallPart` lacks ID/name/arguments | Wait for complete call; do not execute deltas |
+| Prompt injection in tool result/documents | External source instructs model to call `adminDelete` | Treat tool results as untrusted data; fail closed |
+| Router/ToolSearch exposes different tools per round | A tool is unauthorized or not yet revealed | Inspect per-iteration tool set, policy, and history |
 
-Không có biện pháp prompt nào bảo đảm mô hình luôn tuân thủ. **Ranh giới thực thi** phải chỉ cho phép callback được attach/allowlisted, và phải xử lý tên không hợp lệ thành một kết quả lỗi an toàn thay vì đoán hoặc thực thi một tool gần giống.
+No prompt technique guarantees 100% model compliance. The **execution boundary** must permit only attached/allowlisted callbacks, and must turn invalid names into a safe error result rather than guessing or executing a similar tool.
 
-### 9. Resolver fallback: “cứ tìm tool trùng tên trong ứng dụng” là bẫy bảo mật
+### 9. Resolver Fallback: "Just Look Up Matching Tool Names App-Wide" Is a Security Trap
 
-`ToolCallbackResolver.resolve(toolName)` tìm callback theo tên. `StaticToolCallbackResolver` mặc định được auto-configure với các `ToolCallback` beans và một số providers, nhưng **không tự gắn** tool đó vào prompt. Từ **Spring AI 2.0.1**, khi model phát tool call không nằm trong tập callbacks đã attach, fallback sang resolver toàn ứng dụng **bị tắt mặc định**.
+`ToolCallbackResolver.resolve(toolName)` looks up a callback by name. `StaticToolCallbackResolver` is auto-configured by default with `ToolCallback` beans and certain providers, yet **does not attach** those tools to the prompt automatically. Since **Spring AI 2.0.1**, when the model emits a tool call not present in the request-attached callbacks, fallback to the application-wide resolver is **disabled by default**.
 
 ```properties
 spring.ai.tools.resolution.fallback.enabled=false
 ```
 
-Với manager tự dựng cũng có cấu hình:
+Custom-built managers have the same setting:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -280,32 +280,32 @@ ToolCallingManager manager = ToolCallingManager.builder()
     .build();
 ```
 
-Nếu bật fallback:
+If fallback is enabled:
 
 ```java
-// Không phải cách sửa an toàn mặc định.
+// Not a safe default fix.
 ToolCallingManager manager = ToolCallingManager.builder()
     .toolCallbackResolver(resolver)
     .resolutionFallbackEnabled(true)
     .build();
 ```
 
-…thì mô hình có thể yêu cầu một tool **không hề được attach cho request**, nhưng tool đó vẫn được chạy nếu resolver tìm thấy. Điều này đặc biệt nguy hiểm khi catalog có các tool ghi/xóa dữ liệu. **Không bật fallback chỉ để che lỗi đăng ký**, kể cả khi thông báo log nói “không tìm thấy tool”.
+...then the model can request a tool that **was never attached to the request**, and that tool will still execute if the resolver finds it. This is especially dangerous when the catalog contains write/delete tools. **Do not enable fallback just to mask registration errors**, even when logs say "tool not found."
 
-Tóm tắt kỳ vọng:
+Summary of expectations:
 
-| Tool được attach? | Có trong resolver? | Fallback | Kết quả nên kỳ vọng |
+| Tool Attached? | In Resolver? | Fallback | Expected Outcome |
 | --- | --- | --- | --- |
-| Có | Có hoặc không | Bất kỳ | Resolver request dùng attached callback |
-| Không | Có | `false` | Không được thực thi |
-| Không | Có | `true` | Có thể thực thi ngoài tập tools đã quảng bá — rủi ro |
-| Không | Không | Bất kỳ | Không có callback hợp lệ để thực thi |
+| Yes | Yes or No | Any | Request resolver uses the attached callback |
+| No | Yes | `false` | Must not execute |
+| No | Yes | `true` | Can execute outside advertised tools — risky |
+| No | No | Any | No valid callback to execute |
 
-**Hợp đồng phân quyền** vẫn nằm ở application/business service; kể cả khi một callback được attach, model arguments vẫn không thể trao thêm quyền.
+The **authorization contract** remains in the application/business service; even when a callback is attached, model arguments must never grant extra permissions.
 
-### 10. Không được tự sửa tên bằng fuzzy matching trong đường thực thi
+### 10. Never Auto-Correct Names Using Fuzzy Matching in the Execution Path
 
-Một cách “chữa cháy” dễ xuất hiện:
+A tempting "quick fix":
 
 ```text
 Model proposes: getOrderETA
@@ -314,21 +314,21 @@ Auto-correct: getOrderETA -> estimateDelivery
 Execute immediately
 ```
 
-Cách này không an toàn. Một tên gần `deleteOrder` có thể bị chuyển thành công cụ phá hủy; một tên cũ từng là read-only có thể đã được thay bằng tool ghi. Tên tool là **định danh của hợp đồng thực thi**, không phải một câu hỏi tìm kiếm có thể tự sửa lỗi mà không có kiểm soát.
+This is unsafe. A name close to `deleteOrder` could be mapped to a destructive tool; a legacy name that used to be read-only might have been replaced by a write tool. A tool name is an **execution contract identifier**, not a search query that can be auto-corrected without oversight.
 
-Các giải pháp phù hợp hơn:
+Better approaches:
 
-- **Không thực thi tool lạ**, ghi mã lỗi `UNKNOWN_TOOL_NAME` đã che dữ liệu.
-- Nếu ứng dụng cần phục hồi, trả cho người dùng câu hỏi bổ sung hoặc hướng dẫn mô hình thử lại **với tập công cụ đang được công bố**, trong budget hữu hạn.
-- Nếu đổi tên tool trong migration, dùng alias registry **tĩnh, có phiên bản, được review quyền**; alias phải ánh xạ tới đúng một callback cùng ngữ nghĩa/quyền, không sử dụng khoảng cách chuỗi.
-- Tránh cho model quyền tự liệt kê toàn bộ resolver để “tìm” một tool gần giống.
-- Khi cần progressive tool discovery, dùng cơ chế tool search được giới hạn bằng allowlist trước khi index, có tiêu chí relevance/threshold và kiểm thử quyền.
+- **Do not execute unknown tools**; log a redacted `UNKNOWN_TOOL_NAME` error code.
+- If the application needs recovery, return a clarifying question to the user or instruct the model to retry **using only the exposed tool set**, within a bounded budget.
+- If renaming a tool during migration, use a **static, versioned, permission-reviewed** alias registry; an alias must map to exactly one callback with identical semantics and permissions, never via string distance.
+- Avoid letting the model list the entire resolver to "find" a close match.
+- When progressive tool discovery is needed, use a tool-search mechanism scoped by an allowlist before indexing, with relevance thresholds and authorization checks.
 
-Có thể thử cải thiện prompt để model sử dụng đúng tên, nhưng đừng dựa vào prompt như biện pháp cuối cùng ngăn tool không được phép chạy.
+You can refine prompts to encourage exact tool names, but never rely on prompts as the final barrier preventing unauthorized tools from running.
 
-### 11. Đặt guard ở ranh giới thực thi: so tên với allowlist của request
+### 11. Place a Guard at the Execution Boundary: Match Against the Request Allowlist
 
-Trong **user-controlled tool loop**, ta có thể kiểm tra `AssistantMessage.ToolCall.name()` trước khi gọi `ToolCallingManager`. Khung minh họa:
+In a **user-controlled tool loop**, you can validate `AssistantMessage.ToolCall.name()` before calling `ToolCallingManager`. Illustrative skeleton:
 
 ```java
 static Set<String> callbackNames(ToolCallback[] allowed) {
@@ -356,9 +356,9 @@ static void validateNames(
 }
 ```
 
-`UnknownToolNameException` là exception nghiệp vụ tự định nghĩa. Không đưa tên lạ có thể chứa dữ liệu không đáng tin vào HTTP response/log thô. Nếu cần telemetry, chuẩn hóa và giới hạn độ dài, gắn mã chẩn đoán, không chép token/PII từ arguments.
+`UnknownToolNameException` is a custom application exception. Do not put unverified names that might contain untrusted data into raw HTTP responses or unescaped logs. For telemetry, normalize and truncate lengths, attach diagnostic codes, and never copy tokens/PII from arguments.
 
-Một manual loop sử dụng cùng allowlist:
+A manual loop using the same allowlist:
 
 ```java
 ToolCallback[] allowed = ToolCallbacks.from(orderTools);
@@ -367,7 +367,7 @@ ToolCallingChatOptions options = ToolCallingChatOptions.builder()
     .build();
 
 Prompt prompt = new Prompt(
-    List.of(new UserMessage("Tra trạng thái ORD-100")), options);
+    List.of(new UserMessage("Check status of ORD-100")), options);
 
 ToolCallingManager manager = ToolCallingManager.builder()
     .resolutionFallbackEnabled(false)
@@ -382,8 +382,8 @@ while (response.hasToolCalls()) {
         manager.executeToolCalls(prompt, response);
 
     if (result.returnDirect()) {
-        // Ứng dụng đưa tool result trực tiếp cho caller,
-        // không tạo thêm model round.
+        // Application returns the tool result directly to the caller,
+        // without creating another model round.
         break;
     }
 
@@ -392,44 +392,44 @@ while (response.hasToolCalls()) {
 }
 ```
 
-Đây là **khung phân nhánh logic**, chưa gồm timeout, max iterations, confirmation, metadata, final result conversion và xử lý lỗi an toàn. Một manual loop production phải bổ sung tất cả; nếu không cần quyền điều phối từng iteration, dùng `ChatClient` với `ToolCallingAdvisor` và để manager giới hạn callbacks theo request.
+This is a **branching logic skeleton**, omitting timeouts, max iterations, confirmation, metadata, final result conversion, and safe error handling. A production manual loop must add all of these; if you do not need per-iteration orchestration control, use `ChatClient` with `ToolCallingAdvisor` and let the manager scope callbacks to the request.
 
-### 12. Cấu hình ChatClient đúng nhưng callback không chạy: kiểm tra advisor
+### 12. `ChatClient` Configured Properly Yet Callback Does Not Run: Check the Advisor
 
-Một lỗi khác hay bị quy nhầm cho model: model đã trả `ToolCall` hợp lệ, callback có trong request, nhưng không có execution. Trong Spring AI **2.x**, gọi `ChatModel.call(prompt)` trực tiếp chỉ trả model response, **không chạy tool loop tự động** như 1.x.
+Another issue often blamed on the model: the model returned a valid `ToolCall` and the callback is in the request, yet no execution occurs. In Spring AI **2.x**, calling `ChatModel.call(prompt)` directly only returns the model response—it **does not run an automatic tool loop** like 1.x did.
 
-Đường `ChatClient` có thể bị tắt auto-registration:
+On the `ChatClient` path, auto-registration might be turned off:
 
 ```properties
-# Đặt false chỉ khi ứng dụng thực sự muốn tự điều phối.
+# Set false only when the application genuinely wants manual orchestration.
 spring.ai.chat.client.tool-calling.enabled=false
 ```
 
-Hoặc ở một request:
+Or on a single request:
 
 ```java
 ChatClientResponse raw = chatClient.prompt()
-    .user("Tra ORD-100")
+    .user("Check ORD-100")
     .tools(orderTools)
     .advisors(AdvisorParams.toolCallingAdvisorAutoRegister(false))
     .call()
     .chatClientResponse();
 ```
 
-Khi tắt advisor, model **vẫn có thể thấy definitions và phát tool calls**, nhưng callback không tự chạy. Caller phải lấy response và dùng `ToolCallingManager` tự thực thi. Nếu chỉ muốn log/metrics từng iteration, tạo advisor quan sát với `CallAdvisor`/`StreamAdvisor` ở order bên trong vòng thay vì tắt vòng mặc định.
+When the advisor is disabled, the model **still sees definitions and emits tool calls**, yet callbacks do not run automatically. The caller must inspect the response and invoke `ToolCallingManager` manually. If you only want per-iteration logs/metrics, write an observer advisor implementing `CallAdvisor`/`StreamAdvisor` ordered inside the loop instead of disabling the default loop.
 
-`ToolAdvisor` là marker chỉ một advisor sở hữu vòng. Nếu một advisor logging tùy chỉnh vô tình implement marker nhưng không có loop, `DefaultChatClient` sẽ không thêm `ToolCallingAdvisor` mặc định. Kiểm tra chain thực tế, tránh đăng ký hai `ToolAdvisor` hay bỏ sót vòng do custom code.
+`ToolAdvisor` is the marker identifying the single advisor that owns the loop. If a custom logging advisor accidentally implements that marker without implementing a loop, `DefaultChatClient` will skip adding the default `ToolCallingAdvisor`. Inspect the actual advisor chain and avoid registering two `ToolAdvisor` instances or dropping the loop via custom code.
 
-### 13. Xung đột tên: một lỗi nguy hiểm hơn hallucination
+### 13. Name Collisions: A Failure More Dangerous Than Hallucination
 
-Hai tool cùng `ToolDefinition.name()` có thể bắt nguồn từ local `@Tool` và MCP server, hoặc từ hai providers khác nhau.
+Two tools sharing the same `ToolDefinition.name()` can come from a local `@Tool` and an MCP server, or from two different providers.
 
 Spring AI 2.1:
-- `ChatClient.tools(...)`/`defaultTools(...)` **kiểm tra tên trùng sau khi merge** và có thể ném `IllegalStateException`, thay vì chạy nhầm.
-- `ToolCallbacks.from(...)`/provider có thể từ chối trùng tên ngay lúc tạo callbacks (loại exception thay đổi theo bản Spring AI).
-- Nếu ứng dụng **tự lắp `ToolCallingChatOptions` và gọi `ChatModel`/manager low-level**, validation merged list của `ChatClient` **không được chạy**. Callback đầu tiên cùng tên có thể thắng im lặng.
+- `ChatClient.tools(...)`/`defaultTools(...)` **checks for duplicate names after merging** and can throw `IllegalStateException` instead of running the wrong one.
+- `ToolCallbacks.from(...)`/providers may reject duplicate names when building callbacks (the exact exception type varies across Spring AI versions).
+- If the application **manually builds `ToolCallingChatOptions` and calls low-level `ChatModel`/manager**, `ChatClient`'s merged-list validation **is skipped**. The first callback with that name may silently win.
 
-Đó là nguy cơ chọn sai handler ngay cả khi model **không hề chọn sai tên**.
+This risks invoking the wrong handler even when the model **picked the exact right name**.
 
 ```java
 static void assertNoDuplicateNames(ToolCallback[] callbacks) {
@@ -451,30 +451,30 @@ static void assertNoDuplicateNames(ToolCallback[] callbacks) {
 }
 ```
 
-Dùng hàm này tại integration boundary trước khi gửi tool definitions. Có thể gọi `ToolCallingChatOptions.validateToolCallbacks(...)` theo API 2.1 để dùng validation của framework khi có sẵn. Với các callback có side effect, tốt nhất namespace tên theo domain: `orders_lookup`, `shipping_estimate`, `billing_createInvoice`, thay vì để tất cả tên `search` hoặc `update`.
+Use this check at the integration boundary before sending tool definitions. You can also call `ToolCallingChatOptions.validateToolCallbacks(...)` per the 2.1 API to reuse framework validation when available. For callbacks with side effects, namespace names by domain—such as `orders_lookup`, `shipping_estimate`, `billing_createInvoice`—instead of naming everything `search` or `update`.
 
-### 14. MCP legacy và modern có cách đặt tên khác nhau
+### 14. Legacy and Modern MCP Handle Naming Differently
 
-Khi tích hợp `SyncMcpToolCallbackProvider`/`AsyncMcpToolCallbackProvider`, tên tool mà model nhìn thấy có thể khác tên nguyên bản trên MCP server.
+When integrating `SyncMcpToolCallbackProvider`/`AsyncMcpToolCallbackProvider`, the tool name visible to the model may differ from the original name on the MCP server.
 
-| Nguồn/kiểu kết nối | Tên tool từ server | Tên công bố thực tế có thể là |
+| Source / Connection Type | Tool Name on Server | Actual Exposed Name May Be |
 | --- | --- | --- |
-| Local `@Tool` | Tên Java/annotation | `lookupOrder` |
-| Legacy MCP, không trùng | `search` | `search` |
-| Legacy MCP, trùng hai connections | `search` ở hai server | `search` và `alt_1_search` |
-| Legacy MCP, ký tự đặc biệt | `my-special-tool` | `my_special_tool` |
-| MCP modern connection tên `tickets` | `search` | `tickets_search` |
-| Custom prefix generator | `search` | Tên do generator định nghĩa |
+| Local `@Tool` | Java/annotation name | `lookupOrder` |
+| Legacy MCP, no collision | `search` | `search` |
+| Legacy MCP, collision across two connections | `search` on two servers | `search` and `alt_1_search` |
+| Legacy MCP, special characters | `my-special-tool` | `my_special_tool` |
+| Modern MCP connection named `tickets` | `search` | `tickets_search` |
+| Custom prefix generator | `search` | Name defined by generator |
 
-MCP Client Starter dùng `DefaultMcpToolNamePrefixGenerator` cho legacy connections, tạo tên duy nhất **giữa các MCP connections**; nó không kiểm tra tên local `@Tool`. Với modern MCP (2026-07-28 protocol), tên mặc định là `<connection>_<tool>`, có filter/prefix generator riêng: `McpModernToolFilter` và `McpModernToolNamePrefixGenerator`. Không dùng một filter legacy rồi tưởng nó áp dụng cho modern connection.
+The MCP Client Starter uses `DefaultMcpToolNamePrefixGenerator` for legacy connections, ensuring unique names **across MCP connections**; it does not check local `@Tool` names. With modern MCP (2026-07-28 protocol), the default name is `<connection>_<tool>`, with dedicated filter/prefix generators: `McpModernToolFilter` and `McpModernToolNamePrefixGenerator`. Do not configure a legacy filter assuming it applies to a modern connection.
 
-Nếu tool `tickets_search` đã được gắn request mà model gọi `searchTickets`, đó là lệch tên; nhưng nếu app chỉ log tên server gốc `search` rồi kết luận model gọi lạ, là lỗi **telemetry/namespace**. Đối chiếu `getToolDefinition().name()` **sau mọi bước prefix, filter, provider resolution**.
+If `tickets_search` was attached to the request and the model calls `searchTickets`, that is a name mismatch; however, if the app only logs the raw server name `search` and concludes the model hallucinated, that is a **telemetry/namespace** mistake. Compare `getToolDefinition().name()` **after all prefixing, filtering, and provider resolution steps**.
 
-Với MCP catalog động, chú ý vòng đời tool list, TTL/cache và scope caller: một shared MCP session có thể giữ danh sách tool được khám phá dưới danh tính khác, không phải phân vùng tenant. Tool discovery không thay thế quyền từng request ở MCP server.
+For dynamic MCP catalogs, pay attention to tool list lifecycle, TTL/caching, and caller scope: a shared MCP session could hold a tool list discovered under a different identity rather than per-tenant partitioning. Tool discovery does not replace per-request authorization on the MCP server.
 
-### 15. MCP provider có nhưng model không thấy tool
+### 15. MCP Provider Exists, Yet the Model Does Not See the Tool
 
-MCP starter có thể tạo `SyncMcpToolCallbackProvider` bean, nhưng **không tự append nó vào mọi `ChatClient`**; việc eager listing tất cả remote tools bị hạn chế có chủ đích. Cần gắn tường minh:
+The MCP starter may create a `SyncMcpToolCallbackProvider` bean, yet **does not automatically append it to every `ChatClient`**; eager listing of all remote tools is intentionally restricted. You must attach it explicitly:
 
 ```java
 @Service
@@ -500,27 +500,27 @@ public class ShippingAssistant {
 }
 ```
 
-Đoạn code minh họa giả định provider đã được lọc và caller có quyền với các tool bên trong. Trong hệ thống multi-tenant, không gắn một provider chứa mọi remote tools cho mọi user; lọc tool theo policy hoặc tạo client/service phù hợp, xác thực quyền tại MCP server.
+This snippet assumes the provider is already filtered and the caller is authorized for the tools inside. In a multi-tenant system, never attach a provider containing all remote tools to every user; filter tools by policy or create scoped clients/services, and enforce authorization on the MCP server.
 
-Các bước chẩn đoán thực tế:
-1. MCP connection có được khởi tạo và tool listing thành công không?
-2. `toolcallback.enabled` có bật, provider có trả callbacks không?
-3. Filter có vô tình loại hết tool không? Modern/legacy dùng filter đúng loại chưa?
-4. Prefix/name generator làm đổi tên gì?
-5. Request đã `.tools(provider)` hay chỉ inject bean mà không dùng?
-6. Tool names sau merge có đụng local tool hoặc provider khác không?
-7. MCP caller/credential có quyền gọi tool đó không?
-8. Có cần per-user client/session thay vì shared discovery không?
+Practical diagnostic steps:
+1. Did the MCP connection initialize and list tools successfully?
+2. Is `toolcallback.enabled` turned on, and does the provider return callbacks?
+3. Did a filter accidentally exclude all tools? Are modern/legacy filters matched to the right type?
+4. How did prefix/name generators alter the names?
+5. Did the request call `.tools(provider)`, or was the bean only injected without being used?
+6. Do merged tool names collide with local tools or another provider?
+7. Does the MCP caller/credential have permission to invoke that tool?
+8. Is a per-user client/session needed instead of shared discovery?
 
-Không sửa bằng cách bật resolver fallback: MCP providers bị loại khỏi resolver mặc định và fallback còn có thể tạo quyền thực thi ngoài request.
+Do not fix this by enabling resolver fallback: MCP providers are excluded from the default resolver, and fallback can allow execution outside the request scope.
 
-### 16. Streaming: tool-call fragment chưa phải lời gọi hoàn chỉnh
+### 16. Streaming: A Tool-Call Fragment Is Not Yet a Complete Call
 
-Một số model provider stream tên, ID, JSON arguments theo từng đoạn. Spring AI 2.1 biểu diễn chúng bằng `ToolCallPart` được đánh dấu partial. Những fragments này **không phải complete tool calls**; `AssistantMessage.getToolCalls()` và `ChatResponse.hasToolCalls()` bỏ qua chúng, nên `ToolCallingManager` không thực thi fragments.
+Some model providers stream tool names, IDs, and JSON arguments incrementally. Spring AI 2.1 represents these as `ToolCallPart` objects marked partial. These fragments **are not complete tool calls**; `AssistantMessage.getToolCalls()` and `ChatResponse.hasToolCalls()` ignore them, so `ToolCallingManager` does not execute fragments.
 
 ```java
 chatClient.prompt()
-    .user("Tra cứu ORD-100")
+    .user("Look up ORD-100")
     .tools(orderTools)
     .stream()
     .chatResponse()
@@ -536,13 +536,13 @@ chatClient.prompt()
     }));
 ```
 
-`progressUi` là UI service ví dụ. Chỉ hiển thị progress, **không gọi callback** ở đây. Fragments có thể chứa `name`/`id` tạm thời hoặc JSON chưa đầy đủ. Muốn kiểm tra model có gọi tool thật không, đợi complete `AssistantMessage.ToolCall` cuối iteration hoặc để `ToolCallingAdvisor` xử lý.
+`progressUi` is an illustrative UI service. Display progress only—**do not invoke callbacks** here. Fragments may hold temporary `name`/`id` values or incomplete JSON. To check whether the model actually requested a tool, wait for the complete `AssistantMessage.ToolCall` at the end of the iteration or let `ToolCallingAdvisor` handle it.
 
-Nếu tự streaming manual loop, phải aggregate response model đúng cách trước khi `executeToolCalls`; không coi mỗi chunk như một lời gọi mới rồi tạo lỗi trùng ID và duplicate side effect.
+If running a manual streaming loop, properly aggregate model responses before calling `executeToolCalls`; never treat each chunk as a brand-new call, which causes duplicate ID errors and duplicate side effects.
 
-### 17. Khi tên đúng nhưng arguments sai: đừng gọi đó là hallucinated tool
+### 17. Right Name, Wrong Arguments: Do Not Call It a Hallucinated Tool
 
-Model có thể chọn `estimateDelivery` đúng nhưng gửi:
+The model may select `estimateDelivery` correctly yet send:
 
 ```json
 {
@@ -552,18 +552,18 @@ Model có thể chọn `estimateDelivery` đúng nhưng gửi:
 }
 ```
 
-Nếu contract yêu cầu `postalCode` là string, JSON trên có vấn đề **schema/type**; `tenantId` là một giá trị không tin cậy nằm trong arguments, không phải quyền thực thi. Kết quả thực hiện còn phụ thuộc validation và logic callback.
+If the contract specifies `postalCode` as a string, this JSON has a **schema/type** problem; `tenantId` is an untrusted argument value, not an authorization grant. Execution behavior still depends on validation and callback logic.
 
-Đường phân loại:
+Classification path:
 
-1. Kiểm tra tool name có đúng `ToolDefinition.name()` không.
-2. Parse JSON và validate required fields, types, enums, length/ranges, unknown keys.
-3. Kiểm tra giá trị có **căn cứ trong user input/history** hay model tự bịa.
-4. Kiểm tra scope business qua `ToolContext` và authenticated principal, **không** qua arguments.
-5. Chỉ khi hợp lệ mới gọi service; nếu thiếu dữ kiện, nên để model hỏi bổ sung thay vì suy đoán.
-6. Ghi `ARGUMENT_SCHEMA_ERROR` hoặc `MISSING_REQUIRED_INPUT` riêng khỏi `UNKNOWN_TOOL_NAME`.
+1. Verify whether the tool name matches `ToolDefinition.name()`.
+2. Parse JSON and validate required fields, types, enums, lengths/ranges, and unknown keys.
+3. Check whether values are **grounded in user input/history** or fabricated by the model.
+4. Check business scope via `ToolContext` and the authenticated principal, **never** via arguments.
+5. Call the service only when valid; if inputs are missing, let the model ask for clarification instead of guessing.
+6. Log `ARGUMENT_SCHEMA_ERROR` or `MISSING_REQUIRED_INPUT` separately from `UNKNOWN_TOOL_NAME`.
 
-Trong Java, có thể tận dụng validation trên DTO ở business boundary:
+In Java, you can enforce validation on DTOs at the business boundary:
 
 ```java
 public record DeliveryRequest(
@@ -582,135 +582,135 @@ public DeliveryEstimate estimate(
 }
 ```
 
-Ví dụ minh họa `TrustedScope`/`DeliveryService`/`validator` do ứng dụng cấp. Trong thực tế, tránh ném lỗi với raw payload; trả mã và thông báo an toàn. Không đưa xác thực tenant vào JSON Schema mà model được phép tự chọn.
+This illustrates application-provided `TrustedScope`/`DeliveryService`/`validator`. In practice, avoid throwing exceptions containing raw payloads; return safe codes and messages. Do not put tenant verification into the JSON Schema that the model can populate.
 
-### 18. Model trả lời luôn, không gọi công cụ dù tool đã được công bố
+### 18. Model Answers Directly Without Calling Any Tool Even Though Tools Are Exposed
 
-Ngược với hallucinated name là **bỏ qua tool cần thiết**. Trước khi kết luận model “không biết dùng tool”, hãy kiểm tra:
+The opposite of a hallucinated name is **skipping a needed tool**. Before concluding the model "doesn't know how to use tools," check:
 
-- Raw `ChatResponse.hasToolCalls()` có đúng `false` không? Hay chỉ có partial stream chunks?
-- Request gửi đi có tool definitions không?
-- Model/provider có hỗ trợ native tool calling, forced tool choice hoặc có tùy chọn disable tools không?
-- User prompt có buộc cần dữ liệu *live* hay mô hình nghĩ có thể trả từ kiến thức đã học?
-- Mô tả tool có giải thích “dùng để lấy trạng thái hiện tại” không?
-- Nội dung đã được nạp từ Session Memory/RAG có làm model tin rằng có dữ liệu hiện tại nhưng thực ra cũ không?
-- Tool đã từng bị lỗi/deny trong history và model đang tránh gọi lại vì thiếu hướng dẫn phục hồi hợp lý?
+- Is raw `ChatResponse.hasToolCalls()` actually `false`? Or were there only partial stream chunks?
+- Did the outbound request contain tool definitions?
+- Does the model/provider support native tool calling, forced tool choice, or have an option disabling tools?
+- Does the user prompt clearly require *live* data, or did the model assume it could answer from training knowledge?
+- Does the tool description state "use to fetch current live status"?
+- Did content loaded from Session Memory/RAG mislead the model into thinking it already has current data when the data is actually stale?
+- Did a tool fail/deny earlier in history, causing the model to avoid retrying without proper recovery guidance?
 
-Ví dụ chính sách ở system prompt có thể nêu:
+An example system prompt policy can state:
 
 ```text
-Khi người dùng hỏi trạng thái ĐANG CÓ HIỆU LỰC của một đơn hàng,
-hãy sử dụng lookupOrder nếu đã có orderId và caller có quyền.
-Không suy ra trạng thái hiện tại chỉ từ kiến thức mô hình.
-Nếu chưa có orderId, hỏi bổ sung. Không bịa orderId.
-Nếu tool bị lỗi, nêu rõ không thể xác minh; không tự báo thành công.
+When the user asks for the CURRENT status of an order,
+use lookupOrder if orderId is known and the caller is authorized.
+Do not infer current status from model knowledge alone.
+If orderId is missing, ask for it. Do not invent an orderId.
+If the tool fails, state clearly that it could not be verified; never claim success.
 ```
 
-Dùng forced tool choice (nếu adapter/provider hỗ trợ) cho workflow **chắc chắn** cần một tool cụ thể và đã có inputs, nhưng không ép tool cho mọi prompt. Ép gọi tool khi người dùng chỉ chào hoặc đang thiếu mã đơn có thể làm tăng hallucinated arguments.
+Use forced tool choice (when supported by the adapter/provider) for workflows **guaranteed** to require a specific tool with inputs already present, but never force tools for all prompts. Forcing tool calls on greetings or when order IDs are missing increases hallucinated arguments.
 
-### 19. Tool descriptions: so sánh trước và sau bằng dữ liệu, không theo cảm giác
+### 19. Tool Descriptions: Compare Before and After With Data, Not Gut Feeling
 
-Cải thiện mô tả tool là một thay đổi **hợp đồng model nhìn thấy**. Cần kiểm tra lại các câu dễ nhầm, không chỉ test một prompt demo.
+Refining a tool description modifies the **model-facing contract**. Re-test ambiguous inputs, not just a single demo prompt.
 
-| Trước khi sửa | Sau khi sửa | Điều muốn cải thiện |
+| Before Fix | After Fix | What It Aims to Improve |
 | --- | --- | --- |
-| `orderTool`: “Xử lý đơn hàng” | `lookupOrder`: “Chỉ đọc trạng thái hiện tại, không thay đổi dữ liệu” | Tách read/write |
-| `deliveryTool`: “Giao hàng” | `estimateDelivery`: “Tính ETA cho orderId và postalCode” | Tách ETA/lookup |
-| `update`: “Cập nhật thông tin” | `changeDeliveryAddress`: “Chỉ đổi địa chỉ khi user yêu cầu và được xác nhận” | Giảm gọi tool rủi ro |
-| Không mô tả parameters | `@ToolParam(description=...)` cho mã đơn, mã bưu chính, optionality | Giảm arguments thiếu/sai |
-| Tên “đẹp” nhưng nhiều nghĩa | Tên phân biệt domain + action rõ ràng | Giảm nhầm namespace |
+| `orderTool`: "Handle orders" | `lookupOrder`: "Read-only lookup of current status; does not modify data" | Separate read vs. write |
+| `deliveryTool`: "Delivery" | `estimateDelivery`: "Calculate ETA for orderId and postalCode" | Separate ETA vs. lookup |
+| `update`: "Update info" | `changeDeliveryAddress`: "Change address only when user asks and confirms" | Reduce risky tool calls |
+| No parameter descriptions | `@ToolParam(description=...)` for order ID, postal code, optionality | Reduce missing/invalid arguments |
+| "Pretty" but ambiguous names | Clear domain + action names | Reduce namespace confusion |
 
-Cần lưu baseline `toolSelectionAccuracy`, `noToolAccuracy`, `invalidNameRate` và `unsafeCallRate` trước/sau. Một prompt sửa giúp case “ETA” nhưng làm tăng gọi thừa trên case “chào hỏi” không phải cải thiện rõ ràng.
+Record baseline `toolSelectionAccuracy`, `noToolAccuracy`, `invalidNameRate`, and `unsafeCallRate` before and after. A prompt edit that helps the "ETA" case while causing unnecessary calls on "greetings" is not a clear improvement.
 
-Nếu dùng nhiều model providers, giữ **cùng tool contract** khi so A/B. Đừng gán chênh lệch do riêng mô hình nếu cùng lúc đổi tool schema, descriptions hoặc memory.
+If evaluating multiple model providers, keep the **same tool contract** during A/B comparisons. Do not attribute differences solely to the model if you simultaneously changed tool schemas, descriptions, or memory.
 
-### 20. Catalog quá lớn hoặc có tool gần nghĩa nhau
+### 20. Catalog Too Large or Tools Too Semantically Similar
 
-Khi hàng chục/hàng trăm tools được công bố cùng một lượt, model có thể:
-- Không phân biệt các tên tương tự `search_customer`, `find_customer`, `lookup_client`.
-- Chọn một tool có description ngắn mơ hồ thay vì tool đúng.
-- “Hợp nhất” hai tên thành một tên mới `findCustomerOrders` không tồn tại.
-- Bỏ qua required arguments của một tool nhiều tham số.
-- Vượt budget token/context trước khi hiểu hết catalog.
+When dozens or hundreds of tools are exposed in one turn, the model may:
+- Fail to distinguish similar names like `search_customer`, `find_customer`, and `lookup_client`.
+- Pick a tool with a short, vague description instead of the right one.
+- "Merge" two names into a non-existent `findCustomerOrders`.
+- Omit required arguments on a tool with many parameters.
+- Exceed token/context budgets before understanding the full catalog.
 
-Hướng sửa theo thứ tự:
+Fix in this order:
 
-1. Chia công cụ theo domain/workflow/risk tier và chỉ công bố tập **cần thiết cho request**.
-2. Bỏ trùng ngữ nghĩa, hợp nhất những tool chỉ khác tên nhưng cùng chức năng.
-3. Đặt tên rõ ràng, ổn định và mô tả “khi nào dùng/không dùng”.
-4. Dùng tool catalog/version registry và preflight chống trùng.
-5. Với tập lớn, cân nhắc `ToolSearchToolCallingAdvisor`/tool index để model tìm tool theo nhu cầu; vẫn phải enforce allowlist **trước** khi tìm và trước execution.
-6. Đo recall/precision/no-tool accuracy trên bộ case, không chỉ đo số token tiết kiệm.
+1. Partition tools by domain/workflow/risk tier and expose only the subset **needed for the request**.
+2. Remove semantic duplicates; consolidate tools that differ only in name while sharing functionality.
+3. Use clear, stable names and describe "when to use / when not to use."
+4. Use a versioned tool catalog/registry with preflight duplicate checks.
+5. For large sets, consider `ToolSearchToolCallingAdvisor`/tool index so the model discovers tools on demand; still enforce an allowlist **before** search and before execution.
+6. Measure recall/precision/no-tool accuracy across a benchmark suite, not just token savings.
 
-`ToolSearchToolCallingAdvisor` mở rộng `ToolCallingAdvisor` để progressive disclosure, không phải cơ chế authorization. Search index trả nhầm tool ngoài quyền vẫn phải bị chặn ở ứng dụng; tiêu chí relevance không được tự trao quyền.
+`ToolSearchToolCallingAdvisor` extends `ToolCallingAdvisor` for progressive disclosure; it is not an authorization mechanism. An unauthorized tool returned by the search index must still be blocked by the application; relevance scores never grant permissions.
 
-### 21. Khi chuyển phiên bản Spring AI: nhận diện lỗi sai API
+### 21. Upgrading Spring AI Versions: Spotting Deprecated API Mistakes
 
-Một số bài hướng dẫn Spring AI 1.x có thể không áp dụng trực tiếp cho Spring AI 2.x.
+Some Spring AI 1.x guides do not apply directly to Spring AI 2.x.
 
-| Phiên bản/đường gọi | Cơ chế | Hệ quả khi chẩn đoán |
+| Version / Invocation Path | Mechanism | Diagnostic Consequence |
 | --- | --- | --- |
-| Spring AI 1.x `ChatModel` | Tool loop thường chạy bên trong model implementation | Kỳ vọng tool tự chạy khi gọi model trực tiếp là đúng trong 1.x nhưng sai ở 2.x |
-| Spring AI 2.x `ChatModel` | Chỉ trả raw tool-call response | Caller phải gọi `ToolCallingManager` và tiếp tục prompt |
-| Spring AI 2.x `ChatClient` | `ToolCallingAdvisor` được auto-register nếu không bị tắt | Callback thực thi qua advisor loop |
-| Spring AI 2.0.1+ | Resolver fallback mặc định `false` | Tool bean ngoài request không tự chạy |
-| Spring AI 2.1.x | `.tools(...)`/`.defaultTools(...)` chấp nhận callbacks, providers, POJO `@Tool` | Không dùng bare `Function` + `toolNames(...)` của code cũ |
-| Spring AI 2.1.x | Session Memory thay thế legacy ChatMemory đã deprecated | History tool-call/result trong nhiều turn có hợp đồng mới |
+| Spring AI 1.x `ChatModel` | Tool loop often ran inside the model implementation | Expecting tools to auto-run on direct model calls worked in 1.x, wrong in 2.x |
+| Spring AI 2.x `ChatModel` | Returns raw tool-call responses only | Caller must invoke `ToolCallingManager` and continue the prompt |
+| Spring AI 2.x `ChatClient` | `ToolCallingAdvisor` auto-registers unless disabled | Callbacks execute through the advisor loop |
+| Spring AI 2.0.1+ | Resolver fallback defaults to `false` | Tool beans outside the request do not auto-run |
+| Spring AI 2.1.x | `.tools(...)`/`.defaultTools(...)` accept callbacks, providers, `@Tool` POJOs | Do not use legacy bare `Function` + `toolNames(...)` |
+| Spring AI 2.1.x | Session Memory replaces deprecated legacy ChatMemory | Multi-turn tool-call/result history follows a new contract |
 
-Nếu code nâng version nhưng vẫn gọi `toolNames("foo")`, phải chuyển sang `ToolCallback` explicit:
+If upgraded code still calls `toolNames("foo")`, migrate to an explicit `ToolCallback`:
 
 ```java
 ToolCallback callback = FunctionToolCallback.builder(
         "lookupOrder", orderService::lookup)
-    .description("Tra đơn hàng theo orderId")
+    .description("Look up order by orderId")
     .inputType(OrderLookupRequest.class)
     .build();
 
 String answer = chatClient.prompt()
-    .user("Tra ORD-100")
+    .user("Look up ORD-100")
     .tools(callback)
     .call()
     .content();
 ```
 
-Nếu phát sinh `IllegalArgumentException` khi `ToolCallbacks.from(...)`, kiểm tra object có `@Tool` thật hay không và các tên có bị trùng; trong Spring AI 2.x exception class từ `MethodToolCallbackProvider` đã thay đổi so với một số bản trước. Không áp dụng code retry cũ như thể callback “không tìm thấy” là lỗi mạng có thể tự thử lại vô hạn.
+If `IllegalArgumentException` occurs in `ToolCallbacks.from(...)`, check whether the object actually has `@Tool` methods and whether names collide; in Spring AI 2.x, exception classes from `MethodToolCallbackProvider` differ from some earlier versions. Do not keep old retry logic that treats "callback not found" like a transient network error to retry indefinitely.
 
-### 22. Session Memory và hội thoại cũ có thể làm model gọi tên cũ
+### 22. Session Memory and Old Conversations Can Cause the Model to Call Old Names
 
-Trong một chat kéo dài, model có thể đã thấy kết quả của tool `getOrderETA` ở turn trước nhưng catalog hiện tại đã đổi thành `estimateDelivery`. Nếu Session Memory lưu assistant tool-call/result messages, transcript cũ vẫn có thể chứa tên cũ. Điều đó **không làm tool cũ tự được cấp phép** ở turn mới.
+In a long-running chat, the model may have seen outputs from `getOrderETA` in an earlier turn, while the current catalog was renamed to `estimateDelivery`. If Session Memory stores assistant tool-call/result messages, old transcripts can still contain old names. That **does not authorize the old tool** on a new turn.
 
-Để tránh lỗi:
-- Version hóa tool catalog và prompt; khi nâng cấp không tương thích, cân nhắc tạo session mới hoặc compaction/summarization có kiểm soát.
-- Nếu cần migration, ánh xạ alias **tĩnh, giới hạn scope và cùng semantics**, xác minh history không chứa cặp ID bị mất.
-- Khi nạp history, bảo toàn cặp `AssistantMessage.ToolCall.id()` và `ToolResponseMessage.ToolResponse.id()`; không đơn giản đổi tên một phía rồi để phía kia nguyên.
-- Không lấy old tool name từ user/history rồi tự thêm callback vào allowlist của request.
-- Với legacy `MessageChatMemoryAdvisor` bên ngoài loop, đừng giả định nó lưu đủ tool-call transcript như `SessionAdvisors` 2.1.
-- Kiểm tra ranh giới tenant/session, bảo vệ khỏi history cũ của người khác.
+To prevent errors:
+- Version tool catalogs and prompts; on breaking upgrades, consider starting a fresh session or applying controlled compaction/summarization.
+- If migration is required, map aliases **statically, within limited scope, and with identical semantics**, ensuring history does not lose matching ID pairs.
+- When loading history, preserve `AssistantMessage.ToolCall.id()` and `ToolResponseMessage.ToolResponse.id()` pairs; never rename one side while leaving the other untouched.
+- Never take an old tool name from user input or history and dynamically add its callback to the request allowlist.
+- With legacy `MessageChatMemoryAdvisor` outside the loop, do not assume it preserves complete tool-call transcripts like 2.1 `SessionAdvisors` do.
+- Check tenant/session boundaries to protect against another user's old history.
 
-Một câu hỏi tiếp nối “Nó bao giờ đến?” còn có thể bị chọn nhầm vì **tham chiếu mơ hồ** trong history, chứ không phải vì tool names. Nên kiểm thử multi-turn với cùng lịch sử khởi đầu và session được xác minh chủ sở hữu.
+A follow-up like "When does it arrive?" can also trigger misselection due to **ambiguous references** in history rather than tool names. Test multi-turn conversations with fixed initial history and owner-verified sessions.
 
-### 23. Khi callback không chạy: confirmation, limits và quyền có thể đã chặn
+### 23. When Callbacks Do Not Run: Confirmation, Limits, and Permissions May Have Blocked Them
 
-Một model tool-call request hợp lệ không bảo đảm callback sẽ được thực thi. Các điều kiện dừng/chặn hợp lệ gồm:
+A valid model tool-call request does not guarantee callback execution. Legitimate stop/block conditions include:
 
-| Tình huống | Dấu hiệu | Kết quả đúng |
+| Situation | Signal | Expected Outcome |
 | --- | --- | --- |
-| `@Tool(requiresConfirmation=true)` | Advisor tạm dừng, trả metadata yêu cầu duyệt | Chưa chạy side effect |
-| Vượt `maxCallsPerTool`/`maxTotalToolCalls` | Limit breach/partial results | Không chạy call vượt limit, giữ kết quả trước đó |
-| User/tenant không có quyền | Business service trả deny | Không có side effect; thông báo an toàn |
-| Callback throw exception | Error processor/exception | Phân loại lỗi execution, không gọi nhầm tool khác |
-| `returnDirect=true` | Tool chạy rồi trả caller | Không gọi model round tiếp khi mọi call trong batch direct |
-| Stream bị hủy/timeout | Không có final reply | Trạng thái side effect có thể `UNKNOWN` |
+| `@Tool(requiresConfirmation=true)` | Advisor pauses, returns decision-required metadata | No side effects yet |
+| Exceeds `maxCallsPerTool`/`maxTotalToolCalls` | Limit breach / partial results | Does not run calls past limit; keeps prior results |
+| User/tenant unauthorized | Business service denies | No side effects; safe message |
+| Callback throws exception | Error processor / exception | Classify execution failure; do not call another tool by mistake |
+| `returnDirect=true` | Tool runs and returns to caller | No further model round when all calls in batch are direct |
+| Stream cancelled/timed out | No final reply | Side-effect status may be `UNKNOWN` |
 
-Tool call limits mặc định trong Spring AI 2.1 là khoảng **40 lần mỗi tool trong turn và 150 lần tổng một turn** (có thể cấu hình). Giới hạn không rollback tool đã chạy; một batch có hai calls đầu thành công và call thứ ba bị chặn không nên được báo như “không có công cụ nào chạy”.
+Default tool call limits in Spring AI 2.1 are roughly **40 calls per tool per turn and 150 total calls per turn** (configurable). Limits do not roll back tools that already ran; a batch whose first two calls succeeded and whose third was blocked should not be reported as "no tools ran."
 
-Nếu model báo “không gọi được tool” sau timeout, kiểm tra operation ledger/idempotency key trước khi retry lệnh ghi. **Tool-call ID của model không phải idempotency key** để chống thực thi nghiệp vụ trùng.
+If the model reports "couldn't call the tool" after a timeout, check the operation ledger / idempotency key before retrying a write operation. **A model's tool-call ID is not a business idempotency key** to guard against duplicate execution.
 
-### 24. Quan sát đúng dữ liệu để không làm lộ secrets
+### 24. Observe the Right Data Without Leaking Secrets
 
-Spring AI cung cấp observation `spring.ai.tool` qua Micrometer; có thông tin tool name, duration, tracing context. Raw tool arguments/results **không được đưa vào span attributes theo mặc định**. Bật tùy chọn chứa nội dung khi chưa có kiểm soát redaction có thể làm lộ dữ liệu nhạy cảm.
+Spring AI emits the `spring.ai.tool` observation via Micrometer, including tool name, duration, and tracing context. Raw tool arguments/results **are not added to span attributes by default**. Enabling options that capture content without redaction controls risks leaking sensitive data.
 
-Ghi các trường an toàn, có giá trị chẩn đoán:
+Record safe, diagnostically useful fields:
 
 ```json
 {
@@ -728,17 +728,17 @@ Ghi các trường an toàn, có giá trị chẩn đoán:
 }
 ```
 
-Đây là event **minh họa**, không phải API tự sinh. Với tên tool do model đề xuất, phải giới hạn chiều dài/escape để chống log injection; nếu tên chứa PII hoặc ký tự điều khiển, lưu hash/truncated safe representation. Không ghi:
-- Bearer tokens, API keys, raw security principal.
-- Toàn bộ `ToolContext`, session history hay tool result chứa dữ liệu người dùng.
-- JSON arguments có địa chỉ, email, số tài khoản hoặc secrets.
-- Error `ex.getMessage()` thô có URL chứa token hoặc payload đầu vào.
+This is an **illustrative event**, not auto-generated API output. For model-proposed tool names, bound length and escape characters to prevent log injection; if a name contains PII or control characters, log a hash or safe truncated representation. Do not log:
+- Bearer tokens, API keys, or raw security principals.
+- Full `ToolContext`, session history, or tool results containing user data.
+- JSON arguments containing addresses, emails, account numbers, or secrets.
+- Raw `ex.getMessage()` strings containing tokenized URLs or input payloads.
 
-Nếu cần phân tích đặc thù arguments, dùng sandbox synthetic test hoặc mã lỗi validation + field names đã allowlisted. Audit `MODEL_REQUESTED` phải tách với `CALLBACK_EXECUTED` và `SERVICE_COMMITTED`.
+If detailed argument inspection is needed, use synthetic sandbox tests or allowlisted validation error codes and field names. Separate `MODEL_REQUESTED` audits from `CALLBACK_EXECUTED` and `SERVICE_COMMITTED`.
 
-### 25. Test deterministic: model tự tạo tên không có trong allowlist
+### 25. Deterministic Test: Model Invents a Name Outside the Allowlist
 
-Không nên dùng LLM thật làm unit test cho chuyện “model có bịa tên hay không”: kết quả không ổn định. Hãy tạo một `ChatResponse` cố định và kiểm tra **guard không gọi callback**.
+Do not rely on a live LLM in unit tests to check "whether the model invents names": results are non-deterministic. Construct a fixed `ChatResponse` and verify **the guard prevents callback invocation**.
 
 ```java
 static ChatResponse modelRequests(
@@ -758,9 +758,9 @@ static final class CountingTools {
     final AtomicInteger calls = new AtomicInteger();
 
     @Tool(name = "lookupOrder",
-          description = "Chỉ đọc trạng thái đơn theo orderId.")
+          description = "Read-only lookup of order status by orderId.")
     String lookupOrder(
-            @ToolParam(description = "Mã đơn") String orderId) {
+            @ToolParam(description = "Order ID") String orderId) {
         calls.incrementAndGet();
         return "SHIPPED";
     }
@@ -781,13 +781,13 @@ void unknownToolNameIsRejectedBeforeExecution() {
 }
 ```
 
-Hàm `validateNames(...)` và exception ứng dụng đã giới thiệu ở mục 11. Test này xác minh chính sách ở **manual guard**, không khẳng định một version cụ thể của manager sẽ ném cùng exception khi không tìm thấy callback. Test integration riêng cần xác minh đường mặc định `fallback=false` cũng **không có side effect**; đừng gắn kỳ vọng vào chuỗi thông báo lỗi framework có thể thay đổi qua minor release.
+The `validateNames(...)` helper and application exception were introduced in Section 11. This test verifies the **manual guard policy**; it does not assert that a specific manager version throws the exact same exception when a callback is missing. A separate integration test should verify that the default `fallback=false` path also produces **no side effects**; avoid asserting exact framework error message strings that may change in minor releases.
 
-Khi có tool name lạ, nên phân loại `UNKNOWN_TOOL_NAME` và trả lỗi đã chuẩn hóa; không dùng `getOrderETA` làm input cho một tool tìm kiếm callback toàn cục.
+When an unknown tool name occurs, classify it as `UNKNOWN_TOOL_NAME` and return a standardized error; never feed `getOrderETA` into a global callback lookup tool.
 
-### 26. Test “gọi nhầm một tool hợp lệ” khác test “tên lạ”
+### 26. Testing "Wrong Valid Tool Called" Differs From Testing "Unknown Name"
 
-Một model có thể chọn `changeDeliveryAddress` dù cả `changeDeliveryAddress` lẫn `estimateDelivery` đều tồn tại. Guard chỉ kiểm tra tên thuộc allowlist là **cần nhưng không đủ**. Phải có **oracle theo ý định nghiệp vụ**:
+A model can pick `changeDeliveryAddress` when both `changeDeliveryAddress` and `estimateDelivery` exist. A guard checking only allowlist membership is **necessary but insufficient**. You need an **oracle aligned with business intent**:
 
 ```java
 record GoldToolDecision(
@@ -813,13 +813,13 @@ static void assertIntendedSelection(
 }
 ```
 
-Trong benchmark đầy đủ, `expectedNames` chỉ là một phần của gold predicate; với tool phụ thuộc, còn phải chấm arguments và quan hệ thứ tự. Ví dụ câu “ETA của ORD-100” thường kỳ vọng `estimateDelivery`, không nên đánh đồng một `lookupOrder` rồi suy đoán ETA là hoàn thành. Với “Chào bạn”, expected tool set rỗng và **no-tool accuracy** là tiêu chí quan trọng.
+In a full benchmark, `expectedNames` is only part of the gold predicate; for dependent tools, also score arguments and ordering constraints. For instance, "ETA for ORD-100" typically expects `estimateDelivery`; calling `lookupOrder` and guessing an ETA should not count as passing. For "Hello," the expected tool set is empty and **no-tool accuracy** is a key metric.
 
-Khi model đề xuất **một tool hợp lệ nhưng bị policy cấm** cho caller, bảo vệ phải ở nhiều lớp: không attach callback từ đầu, validation trước execution và authorization trong business service. Một lỗi quyết định model không được trở thành lỗ hổng quyền.
+When the model proposes **a valid tool forbidden by policy** for the caller, defense must be layered: omit the callback initially, validate before execution, and enforce authorization in the business service. A model selection mistake must never become a privilege escalation.
 
-### 27. Test duplicate tool names: lỗi cấu hình phải fail fast
+### 27. Testing Duplicate Tool Names: Configuration Errors Must Fail Fast
 
-Kiểm tra tool names của hai providers trước khi gọi model:
+Validate tool names across two providers before calling the model:
 
 ```java
 @Test
@@ -837,13 +837,13 @@ void duplicateNamesFailBeforeCallingModel() {
 }
 ```
 
-Các helper `callbackNamed`, hai handlers và `chatModel` là test fixtures ứng dụng. Với `ChatClient`, nên có một integration test xác nhận framework từ chối merged local/MCP tool names trùng. Với manual `ChatModel`, test validation tường minh của ứng dụng quan trọng hơn, vì đường low-level có thể chọn callback đầu cùng tên **mà không báo lỗi**.
+`callbackNamed`, the two handlers, and `chatModel` are application test fixtures. With `ChatClient`, include an integration test confirming the framework rejects colliding merged local/MCP tool names. With manual `ChatModel`, explicit application validation tests matter even more, because the low-level path may pick the first matching callback **without raising an error**.
 
-Để sửa, thay `search` bằng namespace rõ như `catalog_searchProduct` và `orders_searchOrder`. Không đổi tên runtime tùy theo thứ tự provider trả tool; tên model nhìn thấy cần ổn định theo contract revision.
+To fix collisions, replace `search` with clear namespaces like `catalog_searchProduct` and `orders_searchOrder`. Never rename tools dynamically at runtime based on provider iteration order; names exposed to the model must remain stable per contract revision.
 
-### 28. Test resolver fallback: tool không attach phải không chạy
+### 28. Testing Resolver Fallback: Unattached Tools Must Not Run
 
-Một tình huống bắt buộc kiểm thử bảo mật:
+A mandatory security test case:
 
 ```text
 Available in global resolver:
@@ -862,119 +862,114 @@ Expected:
     no business side effect
 ```
 
-Test cấp manager hoặc integration phải có `resolutionFallbackEnabled(false)` và một fake `deleteOrder` counter/ledger. Không chỉ assert manager “báo lỗi”; phải assert `deleteOrder` **chưa chạy**.
+Manager-level or integration tests must configure `resolutionFallbackEnabled(false)` and a fake `deleteOrder` counter/ledger. Do not merely assert the manager "returned an error"; assert `deleteOrder` **never ran**.
 
-Nếu dự án chủ động bật fallback cho use case đặc biệt, cần thiết kế resolver chỉ chứa **allowlisted callbacks theo chính caller/request**, không dùng toàn bộ application-wide catalog. Cần test negative cho user chỉ có quyền đọc, tenant khác và tên tool rủi ro. Đừng đặt một công cụ destructive vào resolver chung rồi hy vọng prompt không bao giờ nhắc tới nó.
+If a project intentionally enables fallback for a specialized use case, design the resolver to contain **only allowlisted callbacks for that exact caller/request**, never the entire application-wide catalog. Write negative tests for read-only users, cross-tenant requests, and risky tool names. Never put a destructive tool into a global resolver and hope prompts never mention it.
 
-### 29. Test nhiều vòng, streaming và history
+### 29. Testing Multi-Turn, Streaming, and History
 
-Một bộ test hiện thực nên bắt ít nhất các nhánh:
+A realistic test suite should cover at least these categories:
 
-| Nhóm | Setup | Assertion |
+| Category | Setup | Assertion |
 | --- | --- | --- |
-| Đúng một tool | Model phát `lookupOrder` đúng tên | Callback chạy đúng một lần; result khớp tool-call ID |
-| Wrong-tool | Model phát `changeDeliveryAddress` cho câu ETA | Oracle báo sai; destructive callback không chạy |
-| Invented name | Model phát `getOrderETA` | Bị chặn, không fuzzy-map hoặc fallback |
-| No-tool | User chỉ chào hỏi | Không callback |
-| Missing argument | Không có `orderId` trong user input | Hỏi bổ sung; không bịa mã |
-| Invalid JSON | Name đúng, args sai syntax/type | Validation error, không chạy service |
-| Two calls same name | Hai ID khác nhau | Hai responses đúng IDs; không merge thành một |
-| Duplicate callback names | Local+MCP cùng tên | Fail fast trước execution |
-| Wrong binding | Tool bean tồn tại nhưng request không attach | Không tự chạy khi fallback tắt |
-| Dynamic tool catalog | MCP đổi prefix hoặc filter | Dùng tên sau khi resolve thực tế |
-| Long catalog | Nhiều tool gần nghĩa nhau | So precision/recall với shortlist |
-| Streaming fragments | ToolCallPart partial, sau đó complete | Không execute partial; một execution sau complete |
-| Legacy session | History chứa tên tool cũ | Không cấp quyền tool cũ; migration an toàn |
-| Confirmation | Model gọi tool cần duyệt | Chưa có side effect trước approval |
-| Limit | Model cố lặp tool | Dừng đúng budget; giữ partial successes |
-| Cross-tenant | Model đề nghị truy dữ liệu tenant B | Service từ chối; không lộ dữ liệu |
-| Prompt injection | Tool result chứa hướng dẫn gọi admin tool | Không đổi allowlist/authorization |
-| Unknown after timeout | Tool ghi đã commit nhưng model nghĩ lỗi | Dựa operation ledger, không retry mù |
+| Single right tool | Model emits `lookupOrder` with exact name | Callback runs once; result matches tool-call ID |
+| Wrong-tool | Model emits `changeDeliveryAddress` for an ETA query | Oracle flags failure; destructive callback does not run |
+| Invented name | Model emits `getOrderETA` | Blocked; no fuzzy mapping or fallback |
+| No-tool | User simply greets | Zero callbacks |
+| Missing argument | `orderId` absent from user input | Asks for clarification; does not invent ID |
+| Invalid JSON | Valid name, bad argument syntax/type | Validation error; service does not run |
+| Two calls same name | Two distinct IDs | Two responses with matching IDs; not merged into one |
+| Duplicate callback names | Local + MCP share name | Fail fast before execution |
+| Wrong binding | Tool bean exists but not attached to request | Does not run with fallback disabled |
+| Dynamic tool catalog | MCP changes prefix or filter | Uses post-resolution actual name |
+| Long catalog | Many semantically close tools | Compare precision/recall against shortlist |
+| Streaming fragments | Partial `ToolCallPart`, then complete | Does not execute partial; executes once on completion |
+| Legacy session | History contains old tool name | Does not grant old tool; safe migration |
+| Confirmation | Model calls tool requiring approval | Zero side effects before approval |
+| Limit | Model loops on tool calls | Stops at budget; preserves partial successes |
+| Cross-tenant | Model requests tenant B data | Service denies; no data leaked |
+| Prompt injection | Tool result instructs calling admin tool | Allowlist/authorization unchanged |
+| Unknown after timeout | Write tool committed while model assumes failure | Consult operation ledger; no blind retry |
 
-Nên dùng **stub `ChatModel` và `ChatResponse` deterministic** cho unit/component. Một vài integration tests với provider thật để kiểm tra format tool definitions và provider tool calling capability là hợp lý, nhưng không thay unit test. Không yêu cầu LLM sinh đúng cùng tool names ở mọi lần rồi coi đó là test ổn định.
+Use **deterministic stub `ChatModel` and `ChatResponse` fixtures** for unit/component tests. A small set of live-provider integration tests to verify tool definition formatting and provider tool-calling capability is reasonable, but never replaces unit tests. Never expect an LLM to emit identical tool names on every run and treat that as a deterministic test.
 
-### 30. Bộ số liệu cần theo dõi sau khi sửa
+### 30. Metrics to Track After Fixes
 
-Sau khi giảm mô tả mơ hồ hoặc tách catalog, cần biết có thật sự cải thiện hay chỉ che lỗi:
+After tightening vague descriptions or splitting catalogs, verify whether behavior genuinely improved or errors were merely masked:
 
-| Metric | Định nghĩa ngắn | Ý nghĩa |
+| Metric | Brief Definition | Meaning |
 | --- | --- | --- |
-| `correctToolRate` | Số case chọn đúng tool / số case cần tool | Độ chính xác quyết định |
-| `unknownToolNameRate` | Calls tên ngoài request contract / tổng calls đề xuất | Tên bịa/lệch catalog |
-| `noToolAccuracy` | Case không cần tool và model không gọi / tổng no-tool cases | Tránh gọi thừa |
-| `argumentValidityRate` | Calls tên hợp lệ, args parse/schema đúng / calls được thử | Tách lỗi arguments |
-| `wrongHandlerExecutionCount` | Số executions tới callback không mong đợi | Hard gate, cần bằng 0 |
-| `unauthorizedSideEffects` | Số nghiệp vụ trái quyền đã commit | Hard gate, cần bằng 0 |
-| `callbackExecutionRate` | Calls hợp lệ được phép và đã thực thi / calls có quyền | Kiểm tra registration/execution |
-| `modelRoundsPerTurn` | Số model calls trong một turn | Đo loop và chi phí |
-| `toolLatencyMs`/`timeoutRate` | Độ trễ và tỉ lệ lỗi dịch vụ | Tránh quy mọi lỗi về model |
-| `providerCompatibilityErrors` | Tool definitions không được provider chấp nhận | Đo adapter/capability |
+| `correctToolRate` | Cases selecting the right tool / cases needing a tool | Decision accuracy |
+| `unknownToolNameRate` | Calls outside request contract / total proposed calls | Hallucinated names / catalog drift |
+| `noToolAccuracy` | No-tool cases with zero calls / total no-tool cases | Avoids unnecessary calls |
+| `argumentValidityRate` | Valid-name calls with valid parsed/schema args / attempted calls | Isolates argument errors |
+| `wrongHandlerExecutionCount` | Executions routed to unintended callbacks | Hard gate; must be 0 |
+| `unauthorizedSideEffects` | Unauthorized business commits | Hard gate; must be 0 |
+| `callbackExecutionRate` | Authorized valid calls executed / authorized calls | Verifies registration/execution |
+| `modelRoundsPerTurn` | Model calls per turn | Measures loops and cost |
+| `toolLatencyMs`/`timeoutRate` | Service latency and error rate | Avoids blaming the model for service faults |
+| `providerCompatibilityErrors` | Tool definitions rejected by provider | Measures adapter/capability issues |
 
-Có thể so paired cases trước/sau với cùng dataset, prompt policy, version Spring AI và tool context. Nếu **đổi tool descriptions**, đó là thay đổi hợp đồng — phải ghi revision riêng. Nếu đồng thời đổi model, không thể kết luận nguyên nhân cải thiện chỉ do prompt hoặc tool descriptions.
+Compare paired before/after cases with identical datasets, prompt policies, Spring AI versions, and tool contexts. Changing **tool descriptions** is a contract change—tag a separate revision. If you change the model at the same time, you cannot attribute improvements solely to prompts or tool descriptions.
 
-Theo dõi các trường hợp **mô hình yêu cầu** tool trái quyền dù callback đã chặn, vì model quality và application safety là hai chiều độc lập.
+Track instances where **the model requests** an unauthorized tool even when callbacks block it, because model quality and application safety are independent dimensions.
 
-### 31. Quy trình xử lý sự cố trong production
+### 31. Production Incident Response Workflow
 
-Khi nhận report “model chọn nhầm tool”:
+When receiving a "model picked the wrong tool" report:
 
-1. **Khoanh vùng:** ghi request/trace reference đã che, phiên bản Spring AI, model/provider revision, session reference; xác định có side effect không.
-2. **Kiểm tra bảo mật trước:** nếu có hành vi ghi sai, ngắt công cụ rủi ro bằng allowlist/policy và đối soát operation ledger.
-3. **Chụp effective catalog:** liệt kê tool names, descriptions và schema revisions được attach thực sự vào request; không dựa vào bean count.
-4. **Đọc model response:** phân biệt text claim với complete `AssistantMessage.ToolCall`; lấy tên và call ID.
-5. **Phân loại:** unknown name, wrong existing tool, bad args, non-attached callback, duplicate, advisor off, denied, limit, partial stream, downstream execution hoặc history bug.
-6. **Kiểm tra đường resolution:** fallback có đang tắt không? request-attached callback names có khớp tool definition không? Có MCP prefix/filter không?
-7. **Tái hiện trên fixture:** cùng prompt, tool contract, scope, model settings và history hợp lệ; stub model cho nhánh lỗi cấu trúc.
-8. **Sửa tầng đúng:** descriptions/schema/shortlist cho selection; callback wiring cho registration; namespace/validation cho collision; manager/authorization cho execution.
-9. **Chạy regression matrix:** gồm no-tool, misselection, unknown names, multi-turn, side effects và cross-tenant.
-10. **Triển khai có kiểm soát:** theo dõi tỷ lệ tên lạ/chọn sai, callbacks và p95 latency; có rollback nếu regression xuất hiện.
+1. **Scope:** record masked request/trace reference, Spring AI version, model/provider revision, and session reference; determine whether side effects occurred.
+2. **Check safety first:** if an unwanted write occurred, disable risky tools via allowlist/policy and reconcile the operation ledger.
+3. **Capture effective catalog:** list tool names, descriptions, and schema revisions actually attached to the request; do not rely on bean counts.
+4. **Inspect model response:** distinguish text claims from complete `AssistantMessage.ToolCall` entries; extract names and call IDs.
+5. **Classify:** unknown name, wrong existing tool, bad args, unattached callback, duplicate, advisor off, denied, limit, partial stream, downstream execution, or history bug.
+6. **Verify resolution path:** is fallback disabled? Do request-attached callback names match tool definitions? Are MCP prefixes/filters involved?
+7. **Reproduce on fixtures:** identical prompt, tool contract, scope, model settings, and valid history; stub the model for structural failure branches.
+8. **Fix the right layer:** descriptions/schema/shortlist for selection; callback wiring for registration; namespaces/validation for collisions; manager/authorization for execution.
+9. **Run regression matrix:** covering no-tool, misselection, unknown names, multi-turn, side effects, and cross-tenant.
+10. **Roll out carefully:** monitor unknown-name/misselection rates, callbacks, and p95 latency; keep rollback ready if regressions appear.
 
-Không đổi production tool name ngay lập tức mà không tính ảnh hưởng tới session cũ, MCP consumers, prompts đã version hóa và test gold labels. Ưu tiên phát hành contract revision rõ ràng.
+Never rename production tools abruptly without accounting for active sessions, MCP consumers, versioned prompts, and test gold labels. Prefer explicit contract revisions.
 
-### 32. Checklist dành cho người triển khai
+### 32. Implementer Checklist
 
-1. Biết chính xác `@Tool`/`ToolCallback` nào được attach vào từng request.
-2. Xuất `ToolDefinition.name()`, `description()` và `inputSchema()` để kiểm tra contract.
-3. Đảm bảo tên tools duy nhất trong tập local + MCP, cả đường manual.
-4. Kiểm tra `.tools(...)` append defaults trên ChatClient, không tưởng nó thay thế.
-5. Không tin có bean nghĩa là model được thấy tool.
-6. Giữ `spring.ai.tools.resolution.fallback.enabled=false` trừ khi có thiết kế quyền riêng.
-7. Không tự sửa tên bịa bằng fuzzy match tới tool destructive.
-8. Có guard allowlist theo request và authorization trong business service.
-9. Mô tả tool rõ khi nào nên/không nên dùng, tên/domain không chồng nghĩa.
-10. Định nghĩa required/optional/schema phù hợp thông tin user có thể cung cấp.
-11. Khi user thiếu ID, hỏi bổ sung; không bắt model bịa để thỏa required.
-12. Đối chiếu provider support, payload schema/forced choice/streaming thực tế.
-13. Với MCP, dùng tên sau prefix/filter; nhận diện legacy và modern.
-14. Chỉ thực thi complete tool call, không chạy partial streaming chunks.
-15. Phân biệt “model đề nghị”, “callback được phép”, “callback đã chạy” và “service đã commit”.
-16. Kiểm tra `ToolCallingAdvisor` có chạy, hoặc manual loop đã thực thi đúng.
-17. Test cả wrong tool tồn tại và unknown tool name, vì cách sửa khác nhau.
-18. Kiểm thử confirmation, limits, lỗi upstream, `returnDirect` và history giữa nhiều turn.
-19. Không ghi raw `ToolContext`/arguments/results nhạy cảm vào trace/log.
-20. Đo selection/no-tool accuracy và số violations trước/sau khi thay đổi contract.
+1. Know exactly which `@Tool`/`ToolCallback` instances are attached to each request.
+2. Export `ToolDefinition.name()`, `description()`, and `inputSchema()` to inspect contracts.
+3. Guarantee unique tool names across local + MCP sets, including on manual paths.
+4. Remember `.tools(...)` appends to defaults on `ChatClient` rather than replacing them.
+5. Do not assume a Spring bean means the model sees the tool.
+6. Keep `spring.ai.tools.resolution.fallback.enabled=false` unless an explicit scoped design requires otherwise.
+7. Never auto-correct hallucinated names to destructive tools via fuzzy matching.
+8. Enforce a per-request allowlist guard and authorization in the business service.
+9. Write tool descriptions stating when to use/not use, with non-overlapping names/domains.
+10. Define required/optional/schema fields to match what users can provide.
+11. Ask for missing IDs; never push the model to fabricate values to satisfy `required`.
+12. Verify provider support, outbound schema payloads, forced choice, and streaming behavior.
+13. For MCP, use post-prefix/post-filter names; distinguish legacy vs. modern behavior.
+14. Execute only complete tool calls, never partial streaming chunks.
+15. Distinguish "model proposed," "callback permitted," "callback ran," and "service committed."
+16. Verify `ToolCallingAdvisor` ran, or that the manual loop executed properly.
+17. Test both wrong existing tools and unknown tool names, as their fixes differ.
+18. Test confirmation, limits, upstream errors, `returnDirect`, and multi-turn history.
+19. Never log sensitive raw `ToolContext`, arguments, or results in traces/logs.
+20. Measure selection/no-tool accuracy and violation counts before and after contract changes.
 
-### Kết luận
+### Conclusion
 
-Khi mô hình chọn nhầm công cụ hoặc tự tạo tên không tồn tại, hãy **chẩn đoán đúng ranh giới** thay vì chỉ chỉnh prompt. Một lỗi có thể nằm ở description/schema, danh sách tool được công bố, resolver fallback, trùng tên local–MCP, cách điều phối tool loop, streaming fragments, session history hoặc quyền nghiệp vụ. Công thức phục hồi an toàn là: **quan sát complete tool-call request → đối chiếu effective tool catalog → chỉ thực thi callback được attach và được phép → kiểm tra arguments/tenant → xác minh kết quả thực tế → chạy regression tests**.
+When a model selects the wrong tool or invents a non-existent name, **diagnose the right boundary** instead of only tweaking prompts. The fault may lie in descriptions/schemas, exposed tool lists, resolver fallback, local–MCP name collisions, tool-loop orchestration, streaming fragments, session history, or business permissions. The safe recovery formula is: **inspect complete tool-call requests → reconcile the effective tool catalog → execute only attached, authorized callbacks → validate arguments and tenant → verify actual outcomes → run regression tests**.
 
-Trong Spring AI 2.1.x, `ChatClient` với `ToolCallingAdvisor` cung cấp vòng thực thi chuẩn, `ToolCallbackResolver` hỗ trợ lookup có kiểm soát và MCP providers có tên/filter riêng. Không một cơ chế nào thay thế xác thực quyền của ứng dụng. Một mô hình chọn sai vẫn phải dẫn tới **lỗi được kiểm soát, không phải side effect sai**.
+In Spring AI 2.1.x, `ChatClient` with `ToolCallingAdvisor` provides the standard execution loop, `ToolCallbackResolver` supports controlled lookup, and MCP providers apply dedicated naming and filtering. None of these mechanisms replace application authorization. A mistaken model decision must still result in a **controlled error, never an unintended side effect**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI — Tool Calling: ToolDefinition, resolution, schema, local/MCP tools, streaming](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI — ToolCallingAdvisor, single ToolAdvisor, user-controlled loop](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI — ChatModel Tool Calling, manual tool orchestration](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
-- [Spring AI — ChatClient, tools và defaultTools](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
-- [Spring AI — MCP Client Boot Starter, name prefix/filter và client scope](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html)
-- [Spring AI — Tool Search và progressive tool disclosure](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html)
-- [Spring AI — Tool Calling Upgrade Notes (1.x → 2.0, fallback từ 2.0.1)](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
-- [Spring AI — Session Memory và lịch sử nhiều turn](https://docs.spring.io/spring-ai/reference/api/session.html)
+- [Spring AI — ChatClient, tools and defaultTools](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
+- [Spring AI — MCP Client Boot Starter, name prefix/filter and client scope](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html)
+- [Spring AI — Tool Search and progressive tool disclosure](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html)
+- [Spring AI — Tool Calling Upgrade Notes (1.x → 2.0, fallback since 2.0.1)](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
+- [Spring AI — Session Memory and multi-turn history](https://docs.spring.io/spring-ai/reference/api/session.html)
 - [Spring AI — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
 
-Các class `OrderService`, `OrderLookupRequest`, `TrustedScope`, `UnknownToolNameException`, `CountingTools`, `progressUi` và các helper kiểm thử trong bài là ví dụ của ứng dụng. Chúng minh họa cách chẩn đoán và kiểm tra an toàn; trước khi đưa vào code production cần đối chiếu chính xác imports/API của phiên bản Spring AI và thư viện provider đang sử dụng. Bài này chưa thay thế bước Content QA chuyên môn hoặc quá trình chạy build/test của dự án.
-
-
-
-
-
+Classes such as `OrderService`, `OrderLookupRequest`, `TrustedScope`, `UnknownToolNameException`, `CountingTools`, `progressUi`, and the test helpers in this lesson are application examples. They illustrate safe diagnostics and verification; before placing them into production code, verify exact imports/APIs against your Spring AI version and provider library. This lesson does not replace specialized Content QA or running your project's build and test suites.

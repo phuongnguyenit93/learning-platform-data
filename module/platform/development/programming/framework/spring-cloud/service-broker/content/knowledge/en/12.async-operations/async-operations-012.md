@@ -1,48 +1,48 @@
-# Xung đột giữa thao tác đang chạy với yêu cầu cập nhật hoặc xóa mới
+# Conflicts Between In-Progress Operations and New Update or Delete Requests
 
-Trong Open Service Broker API (OSB API), provision, update và deprovision có thể mất nhiều thời gian. Khi platform cho phép xử lý bất đồng bộ bằng `accepts_incomplete=true`, broker tiếp nhận yêu cầu, trả `202 Accepted` và tiếp tục làm việc qua worker. Trong khoảng thời gian đó, platform hoặc người vận hành có thể gửi một yêu cầu thay đổi khác cho cùng service instance, chẳng hạn một PATCH update mới hoặc DELETE deprovision.
+In the Open Service Broker API (OSB API), provision, update, and deprovision can take a long time. When the platform permits asynchronous processing with `accepts_incomplete=true`, the broker accepts the request, returns `202 Accepted`, and continues working via a worker. During that window, the platform or an operator may send another mutating request for the same service instance, such as a new PATCH update or a DELETE deprovision.
 
-Nếu hai thao tác thay đổi tài nguyên chạy đồng thời, chúng có thể ghi đè cấu hình, xóa tài nguyên mà thao tác trước đang sử dụng hoặc làm trạng thái database broker lệch với hạ tầng. Vì vậy, Spring Cloud Service Broker cần có quy tắc điều phối theo từng service instance: xác định thao tác nào được phép chạy đồng thời, từ chối xung đột đúng hợp đồng OSB API, giữ operation đang chạy có thể truy vấn và bảo đảm worker cũ không commit kết quả sau khi quyền xử lý đã hết hiệu lực.
+If two resource-modifying operations run concurrently, they can overwrite configuration, delete resources that the prior operation is actively using, or make the broker database diverge from infrastructure. Therefore, Spring Cloud Service Broker needs coordination rules per service instance: define which operations may run concurrently, reject conflicts per the OSB API contract, keep the running operation queryable, and ensure stale workers cannot commit results after losing execution ownership.
 
-## 1. Vì sao thao tác đang chạy tạo ra xung đột?
+## 1. Why do in-progress operations cause conflicts?
 
-Giả sử service instance `db-prod-17` đang được chuyển từ plan `standard` sang `high-availability`. Worker đang tăng số replica và đồng bộ dữ liệu. Trong lúc đó, platform gửi thêm một request PATCH để đổi storage hoặc gửi DELETE để thu hồi database.
+Suppose service instance `db-prod-17` is migrating from plan `standard` to `high-availability`. The worker is scaling up replicas and syncing data. Meanwhile, the platform sends another PATCH request to resize storage or a DELETE to deprovision the database.
 
-Một số hậu quả có thể xảy ra nếu broker chạy cả hai thao tác:
+Several consequences can happen if the broker runs both operations:
 
-- Update thứ hai đọc cấu hình cũ rồi ghi đè một phần thay đổi của update thứ nhất.
-- Deprovision xóa database trong khi worker update vẫn đang tạo replica hoặc di chuyển dữ liệu.
-- Worker update ghi `READY` sau khi worker deprovision đã đánh dấu instance `DEPROVISIONED`.
-- Hai worker cùng gọi provider và tạo ra hai tài nguyên hoặc hai lần migration.
-- `last_operation` trả trạng thái của một operation, trong khi platform đang theo dõi một thao tác khác.
-- Broker lưu plan mới nhưng provider vẫn ở cấu hình cũ, hoặc ngược lại.
+- The second update reads old configuration and overwrites part of the first update's changes.
+- Deprovision deletes the database while the update worker is still creating replicas or migrating data.
+- The update worker writes `READY` after the deprovision worker already marked the instance `DEPROVISIONED`.
+- Two workers call the provider concurrently and create duplicate resources or conflicting migrations.
+- `last_operation` returns one operation's status while the platform is tracking a different operation.
+- The broker records the new plan while the provider remains on the old configuration, or vice versa.
 
-Xung đột không chỉ xảy ra khi hai request đến đúng cùng thời điểm. Một operation bất đồng bộ có thể chạy hàng phút; mọi request mới trong khoảng thời gian đó đều cần được kiểm tra với trạng thái instance và operation hiện tại.
+Conflicts do not happen only when two requests arrive at the exact same millisecond. An asynchronous operation can run for minutes; every new request during that window must be checked against the current instance and operation state.
 
-## 2. Các thao tác nào có thể xung đột?
+## 2. Which operations can conflict?
 
-Broker nên phân biệt thao tác đọc với thao tác thay đổi trạng thái. `GET last_operation` cần đọc tiến độ và thường có thể thực hiện trong lúc operation chạy. Provision, update, deprovision và một số binding/unbinding có thể tác động đến cùng tài nguyên, nên cần được điều phối.
+The broker should distinguish read operations from state-mutating operations. `GET last_operation` only reads progress and can normally execute while an operation is running. Provision, update, deprovision, and some bind/unbind requests may touch the same resource and must be coordinated.
 
-| Operation đang chạy | Request mới | Rủi ro chính | Chính sách thường phù hợp |
+| Running operation | Incoming request | Primary risk | Typical appropriate policy |
 |---|---|---|---|
-| `PROVISION` | `UPDATE` | Instance chưa sẵn sàng để thay đổi | Từ chối conflict hoặc yêu cầu chờ provision kết thúc |
-| `PROVISION` | `DEPROVISION` | Xóa tài nguyên đang được tạo | Từ chối conflict; nếu hỗ trợ hủy provision thì phải có quy trình cancel/compensation riêng |
-| `UPDATE` | `UPDATE` khác | Hai cấu hình đích cạnh tranh | Từ chối update mới khi operation cũ còn chạy |
-| `UPDATE` | `DEPROVISION` | Xóa tài nguyên trong lúc migration/resize | Từ chối conflict; chỉ deprovision sau khi update kết thúc hoặc được xử lý theo quy trình điều phối riêng |
-| `DEPROVISION` | `UPDATE` | Cập nhật tài nguyên đang bị thu hồi | Từ chối update |
-| `DEPROVISION` | `DEPROVISION` lặp | Có thể là retry của cùng ý định xóa | Nhận diện cùng ý định và xử lý idempotent; request mâu thuẫn phải conflict |
-| `UPDATE` | `GET last_operation` | Không làm thay đổi tài nguyên | Cho phép đọc nếu caller có quyền |
-| `UPDATE` | `BIND` hoặc `UNBIND` | Có thể đổi endpoint, credential hoặc principal | Cho phép nếu độc lập; serialize nếu thay đổi ảnh hưởng binding |
+| `PROVISION` | `UPDATE` | Instance is not ready for changes yet | Reject with conflict or require waiting for provision to finish |
+| `PROVISION` | `DEPROVISION` | Deleting a resource currently being created | Reject with conflict; if cancelling provision is supported, use a dedicated cancel/compensation workflow |
+| `UPDATE` | Another `UPDATE` | Two competing target configurations | Reject the new update while the old operation is still running |
+| `UPDATE` | `DEPROVISION` | Deleting resource during migration/resize | Reject with conflict; allow deprovision only after update finishes or via a dedicated coordination workflow |
+| `DEPROVISION` | `UPDATE` | Updating a resource being deprovisioned | Reject the update |
+| `DEPROVISION` | Repeated `DEPROVISION` | May be a retry of the same deletion intent | Recognize identical intent and handle idempotently; conflicting requests must conflict |
+| `UPDATE` | `GET last_operation` | Does not modify resources | Allow read if caller is authorized |
+| `UPDATE` | `BIND` or `UNBIND` | May alter endpoints, credentials, or principals | Allow if independent; serialize if the change affects bindings |
 
-Đây là chính sách điều phối gợi ý. Broker cần xác định rõ những thao tác nào ảnh hưởng cùng tài nguyên provider. Không nên khóa mọi thao tác đọc hoặc mọi binding một cách máy móc nếu chúng không xung đột với update đang chạy.
+This is a suggested coordination policy. The broker must clearly identify which operations affect the same provider resources. Avoid mechanically blocking every read or every binding if they do not conflict with the running update.
 
-## 3. Quy tắc OSB API khi có operation chưa hoàn tất
+## 3. OSB API rules when an incomplete operation exists
 
-### 3.1. `accepts_incomplete` chỉ cho phép thao tác hiện tại chạy async
+### 3.1. `accepts_incomplete` only authorizes the current operation to run async
 
-Platform có thể gửi `accepts_incomplete=true` trên request provision, update hoặc deprovision để cho phép broker tiếp nhận thao tác bất đồng bộ. Query parameter này không phải quyền cho phép broker chạy nhiều thao tác thay đổi cùng một instance đồng thời.
+The platform can send `accepts_incomplete=true` on provision, update, or deprovision requests to allow the broker to accept an asynchronous operation. This query parameter is not permission for the broker to run multiple concurrent mutations on the same instance.
 
-Ví dụ request update:
+Example update request:
 
 ```http
 PATCH /v2/service_instances/db-prod-17?accepts_incomplete=true HTTP/1.1
@@ -58,11 +58,11 @@ X-Broker-API-Version: 2.17
 }
 ```
 
-Nếu broker chấp nhận xử lý nền, broker trả `202 Accepted` và có thể cung cấp `operation` để platform polling. Khi operation còn `in progress`, một PATCH hoặc DELETE mới phải được kiểm tra theo chính sách concurrency của broker trước khi được tiếp nhận.
+If the broker accepts background processing, it returns `202 Accepted` and may provide `operation` for the platform to poll. While the operation remains `in progress`, a new PATCH or DELETE must be checked against the broker's concurrency policy before acceptance.
 
-### 3.2. Trả lỗi conflict cho yêu cầu thay đổi không tương thích
+### 3.2. Returning conflict errors for incompatible mutation requests
 
-Nếu một operation đang thay đổi service instance và request mới không thể chạy an toàn cùng lúc, broker có thể từ chối bằng `409 Conflict` với mã lỗi `ConcurrencyError` theo quy ước lỗi OSB API:
+If an operation is currently mutating the service instance and the new request cannot run safely alongside it, the broker can reject it with `409 Conflict` and error code `ConcurrencyError` per OSB API error conventions:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -74,71 +74,71 @@ Content-Type: application/json
 }
 ```
 
-Response không được làm thay đổi operation hiện tại. Broker giữ operation cũ và cho phép platform tiếp tục truy vấn `last_operation`. Mô tả lỗi nên ngắn gọn, không tiết lộ chi tiết hạ tầng hoặc dữ liệu nhạy cảm.
+The response must not alter the currently running operation. The broker retains the existing operation and lets the platform continue querying `last_operation`. The error description should be concise and never reveal infrastructure details or sensitive data.
 
-`409 Conflict` khác với `422 AsyncRequired`:
+`409 Conflict` differs from `422 AsyncRequired`:
 
-- `409 Conflict` cho biết trạng thái hiện tại của instance không cho phép request mới thực hiện lúc này, ví dụ một operation khác đang chạy.
-- `422 Unprocessable Entity` với `AsyncRequired` cho biết broker cần xử lý request hiện tại theo cách bất đồng bộ nhưng platform chưa cho phép bằng `accepts_incomplete=true`.
+- `409 Conflict` indicates the instance's current state does not permit the new request right now—for instance, another operation is running.
+- `422 Unprocessable Entity` with `AsyncRequired` indicates the broker needs to process the current request asynchronously, but the platform did not allow it via `accepts_incomplete=true`.
 
-Không dùng `AsyncRequired` để biểu diễn mọi trường hợp instance đang bận. Cũng không trả `202` chỉ để né xung đột nếu broker chưa có cơ chế tuần tự hóa và lưu operation mới một cách bền vững.
+Do not use `AsyncRequired` to represent every case where an instance is busy. Nor should you return `202` just to avoid conflict if the broker lacks a mechanism to serialize and durably persist the new operation.
 
-### 3.3. Operation ID và request identity có vai trò khác nhau
+### 3.3. Operation ID and request identity play different roles
 
-`operation` trong response async định danh công việc nghiệp vụ mà platform cần theo dõi. `X-Broker-API-Request-Identity` định danh một lượt gọi HTTP để đối chiếu log nếu platform hỗ trợ header đó. Request mới bị conflict có thể có request identity riêng, trong khi operation cũ vẫn giữ nguyên operation ID.
+`operation` in an async response identifies the business job the platform needs to track. `X-Broker-API-Request-Identity` identifies a single HTTP call for log correlation if the platform supports that header. A conflicting new request may have its own request identity while the existing operation keeps its original operation ID.
 
-Không ghi đè operation ID đang chạy bằng request identity của request mới. Cũng không dùng request identity làm khóa concurrency hoặc idempotency, vì mỗi lần retry có thể mang một request identity khác.
+Never overwrite an active operation ID with the incoming request's request identity. Nor should request identity be used as a concurrency or idempotency key, because each retry may carry a different request identity.
 
-## 4. Mô hình trạng thái và quy tắc chuyển trạng thái
+## 4. State model and state transition rules
 
-Broker nên duy trì trạng thái instance riêng biệt với trạng thái operation. Trạng thái instance mô tả khả năng thao tác lên tài nguyên; trạng thái operation mô tả tiến trình của một yêu cầu cụ thể.
+The broker should maintain instance state separately from operation state. Instance state describes what operations the resource currently permits; operation state describes the progress of a specific request.
 
-Ví dụ trạng thái nội bộ của instance:
+Example internal instance states:
 
-| Trạng thái instance | Ý nghĩa | Mutation được phép |
+| Instance state | Meaning | Permitted mutations |
 |---|---|---|
-| `PROVISIONING` | Đang tạo tài nguyên | Chặn update/deprovision cạnh tranh |
-| `READY` | Tài nguyên sẵn sàng | Có thể nhận update hoặc deprovision nếu không có operation khác |
-| `UPDATING` | Đang thay đổi cấu hình/plan | Chặn update hoặc deprovision mới |
-| `DEPROVISIONING` | Đang thu hồi tài nguyên | Chặn update, bind mới và các mutation không tương thích |
-| `RECONCILIATION_REQUIRED` | Kết quả hạ tầng chưa rõ hoặc cần phục hồi | Chặn mutation cho đến khi xác định trạng thái |
-| `DEPROVISIONED` | Tài nguyên đã được thu hồi | Không nhận update/bind; xử lý DELETE lặp theo chính sách idempotency |
+| `PROVISIONING` | Creating resources | Block competing update/deprovision |
+| `READY` | Resource is ready | Can accept update or deprovision if no other operation is active |
+| `UPDATING` | Changing configuration/plan | Block new update or deprovision |
+| `DEPROVISIONING` | Releasing resources | Block updates, new bindings, and incompatible mutations |
+| `RECONCILIATION_REQUIRED` | Infrastructure outcome unclear or recovery needed | Block mutations until state is resolved |
+| `DEPROVISIONED` | Resources have been released | Reject update/bind; handle repeated DELETE per idempotency policy |
 
-Các trạng thái này là mô hình nội bộ, không phải giá trị state mà OSB `last_operation` trả về. Operation có thể dùng các trạng thái như `ACCEPTED`, `QUEUED`, `RUNNING`, `RETRY_WAIT`, `SUCCEEDED`, `FAILED` và `CANCELLED` nếu broker có hỗ trợ hủy.
+These states belong to an internal model, not the state values returned by OSB `last_operation`. Operations can use states like `ACCEPTED`, `QUEUED`, `RUNNING`, `RETRY_WAIT`, `SUCCEEDED`, `FAILED`, and `CANCELLED` if the broker supports cancellation.
 
-Luồng chuyển trạng thái điển hình:
+Typical state transition flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> READY
-    READY --> UPDATING: nhận PATCH hợp lệ
-    UPDATING --> READY: update thành công
-    UPDATING --> READY: rollback hoàn tất
-    UPDATING --> RECONCILIATION_REQUIRED: kết quả chưa xác định
-    RECONCILIATION_REQUIRED --> READY: đối soát xác nhận trạng thái
-    READY --> DEPROVISIONING: nhận DELETE hợp lệ
-    DEPROVISIONING --> DEPROVISIONED: provider xác nhận đã xóa
+    READY --> UPDATING: valid PATCH received
+    UPDATING --> READY: update succeeded
+    UPDATING --> READY: rollback completed
+    UPDATING --> RECONCILIATION_REQUIRED: indeterminate outcome
+    RECONCILIATION_REQUIRED --> READY: reconciliation confirms state
+    READY --> DEPROVISIONING: valid DELETE received
+    DEPROVISIONING --> DEPROVISIONED: provider confirms deletion
     DEPROVISIONING --> RECONCILIATION_REQUIRED: timeout / provider outage
-    RECONCILIATION_REQUIRED --> DEPROVISIONING: tiếp tục thu hồi
+    RECONCILIATION_REQUIRED --> DEPROVISIONING: resume deprovisioning
 ```
 
-Không chuyển instance về `READY` chỉ vì worker kết thúc hoặc exception đã được bắt. Chỉ chuyển trạng thái khi provider và dữ liệu broker đã nhất quán hoặc rollback đã hoàn tất.
+Never transition the instance back to `READY` simply because a worker finished or an exception was caught. Transition state only once the provider and broker data are consistent or rollback has completed.
 
-## 5. Kiểm tra và claim quyền thay đổi instance một cách nguyên tử
+## 5. Checking and claiming instance mutation rights atomically
 
-Kiểm tra kiểu `if (instance.getState() == READY)` rồi sau đó tạo operation là không đủ nếu nhiều request có thể chạy trên nhiều thread hoặc nhiều replica broker. Hai request có thể cùng đọc `READY`, cùng vượt qua kiểm tra và cùng bắt đầu công việc.
+A check such as `if (instance.getState() == READY)` followed by creating an operation is insufficient when requests can run across multiple threads or broker replicas. Two requests can both read `READY`, both pass the check, and both start work.
 
-Việc kiểm tra trạng thái và claim quyền thay đổi phải là một thao tác nguyên tử ở tầng lưu trữ. Một request chỉ được tạo operation nếu đồng thời thỏa mãn:
+Checking state and claiming mutation ownership must be an atomic operation at the storage layer. A request may create an operation only if all of the following hold simultaneously:
 
-- Instance tồn tại trong đúng platform scope.
-- Trạng thái instance cho phép operation mới.
-- Không có operation mutation khác đang hoạt động trên instance.
-- Version instance chưa thay đổi trong lúc kiểm tra.
-- Request phù hợp với service, plan và chính sách hiện tại.
+- The instance exists in the right platform scope.
+- The instance state permits the new operation.
+- No other mutating operation is active on the instance.
+- The instance version has not changed during evaluation.
+- The request aligns with the current service, plan, and policies.
 
-### 5.1. Optimistic locking với version
+### 5.1. Optimistic locking with version
 
-Có thể dùng trường `version` trên service instance. Khi request bắt đầu, broker đọc version hiện tại. Việc chuyển `READY` sang `UPDATING` chỉ thành công nếu version vẫn bằng giá trị vừa đọc:
+You can use a `version` column on the service instance. When a request begins, the broker reads the current version. Transitioning `READY` to `UPDATING` succeeds only if the version still matches the read value:
 
 ```sql
 UPDATE service_instance
@@ -151,9 +151,9 @@ WHERE platform_instance_id = :platform_instance_id
   AND version = :expected_version;
 ```
 
-Nếu số dòng cập nhật bằng `1`, request đã claim được instance. Nếu bằng `0`, instance đã thay đổi hoặc request khác đã claim trước; broker phải đọc lại trạng thái và trả conflict phù hợp.
+If the updated row count is `1`, the request claimed the instance. If it is `0`, the instance changed or another request claimed it first; the broker must re-read state and return an appropriate conflict.
 
-Với JPA, có thể dùng `@Version`:
+With JPA, `@Version` can be used:
 
 ```java
 @Entity
@@ -170,13 +170,13 @@ public class ServiceInstanceEntity {
 }
 ```
 
-Optimistic locking phát hiện ghi đồng thời khi commit. Cần bắt `OptimisticLockException` hoặc lỗi tương ứng và ánh xạ thành lỗi concurrency, không để lộ stack trace cho platform.
+Optimistic locking detects concurrent writes at commit time. Catch `OptimisticLockException` or its equivalent and map it to a concurrency error without leaking stack traces to the platform.
 
-### 5.2. Ràng buộc chỉ một operation mutation đang hoạt động
+### 5.2. Constraint for a single active mutating operation
 
-Một cách khác là dùng bảng operation và unique constraint phù hợp để chỉ cho phép một operation đang hoạt động cho mỗi service instance. Với database hỗ trợ partial/filtered index, có thể tạo unique index trên khóa instance với điều kiện state thuộc tập active. Nếu database không hỗ trợ, có thể dùng transaction với row lock trên instance trước khi kiểm tra operation và tạo operation mới.
+Another approach uses the operation table and an appropriate unique constraint allowing only one active operation per service instance. On databases supporting partial/filtered indexes, you can create a unique index on the instance key filtered to active states. If the database does not support it, run a transaction with a row lock on the instance before checking active operations and inserting a new operation.
 
-Ví dụ logic transaction:
+Example transaction logic:
 
 ```text
 BEGIN
@@ -189,96 +189,96 @@ BEGIN
 COMMIT
 ```
 
-Operation, trạng thái instance và outbox phải được commit cùng nhau trước khi trả `202 Accepted`. Nhờ đó, không có khoảng trống trong đó broker đã trả lời platform nhưng chưa lưu công việc cần thực hiện.
+The operation, instance state, and outbox must commit together before returning `202 Accepted`. That way, there is no gap where the broker answered the platform without persisting the pending work.
 
-### 5.3. Không dùng khóa trong bộ nhớ làm cơ chế duy nhất
+### 5.3. Never rely on in-memory locks as the sole mechanism
 
-`synchronized`, `ReentrantLock` hoặc `ConcurrentHashMap` chỉ bảo vệ một JVM. Khi broker chạy nhiều replica, request update có thể vào pod A còn DELETE vào pod B; hai khóa trong bộ nhớ không chia sẻ trạng thái.
+`synchronized`, `ReentrantLock`, or `ConcurrentHashMap` only protect a single JVM. When the broker runs multiple replicas, an update request may hit pod A while DELETE hits pod B; in-memory locks share no state between them.
 
-Hãy dùng database transaction, unique constraint, distributed lock có lease hoặc cơ chế điều phối bền vững. Nếu dùng distributed lock, cần có fencing token hoặc version để worker cũ không thể ghi kết quả sau khi lease đã hết hạn và worker mới đã tiếp quản.
+Use database transactions, unique constraints, lease-backed distributed locks, or durable coordination mechanisms. When using a distributed lock, pair it with a fencing token or version so a stale worker cannot write results after its lease expired and a new worker took over.
 
-## 6. Xử lý request mới trong từng tình huống
+## 6. Handling incoming requests in each scenario
 
-### 6.1. Update mới khi update cũ đang chạy
+### 6.1. New update while an old update is running
 
-Nếu request mới khác với update đang chạy, broker nên trả `409 Conflict` và giữ nguyên operation hiện tại. Platform có thể tiếp tục polling `last_operation`, sau khi operation hoàn tất mới gửi request mới.
+If the new request differs from the running update, the broker should return `409 Conflict` and preserve the current operation. The platform can keep polling `last_operation` and resend the new request once the active operation completes.
 
-Ví dụ:
+Example:
 
-1. PATCH A yêu cầu tăng storage từ 50 GB lên 100 GB và được tiếp nhận async.
-2. Instance chuyển sang `UPDATING`; operation A ở `RUNNING`.
-3. PATCH B yêu cầu chuyển plan sang `high-availability` đến trong lúc A đang chạy.
-4. Broker phát hiện active operation A và trả `409 ConcurrencyError` cho B.
-5. PATCH A hoàn tất; instance trở lại `READY`.
-6. Platform gửi lại PATCH B với trạng thái và version mới.
+1. PATCH A requests expanding storage from 50 GB to 100 GB and is accepted asynchronously.
+2. The instance transitions to `UPDATING`; operation A is `RUNNING`.
+3. PATCH B requests upgrading the plan to `high-availability` while A is running.
+4. The broker detects active operation A and returns `409 ConcurrencyError` to B.
+5. PATCH A completes; the instance returns to `READY`.
+6. The platform resends PATCH B against the updated state and version.
 
-Không nên tự gộp PATCH B vào PATCH A trừ khi broker có cơ chế hợp nhất request, xác định thứ tự và đảm bảo kết quả theo hợp đồng rõ ràng. Việc âm thầm thay đổi target parameters của operation đang chạy khiến platform khó biết yêu cầu nào đã được thực hiện.
+Do not silently merge PATCH B into PATCH A unless the broker has an explicit request-merging mechanism, deterministic ordering, and clear contractual guarantees. Silently altering target parameters of an active operation makes it unclear to the platform which request took effect.
 
-### 6.2. Delete mới khi update đang chạy
+### 6.2. New delete while an update is running
 
-DELETE có tính phá hủy cao hơn update. Nếu update đang thực hiện migration hoặc resize, broker không nên xóa tài nguyên đồng thời. Trả `409 Conflict` giúp platform biết instance đang được thay đổi và cần chờ operation hoàn tất.
+DELETE is more destructive than an update. If an update is executing a migration or resize, the broker should not delete the resource concurrently. Returning `409 Conflict` tells the platform the instance is being modified and must wait for the active operation to complete.
 
-Sau khi update thành công, platform có thể gửi DELETE mới. Nếu update thất bại, broker cần xác định trạng thái tài nguyên và hoàn tất rollback hoặc reconciliation trước khi cho phép deprovision. Nếu provider đã thay đổi một phần tài nguyên, deprovision cần sử dụng resource reference thực tế chứ không dựa trên giả định cấu hình cũ vẫn còn nguyên.
+After the update succeeds, the platform can submit a new DELETE. If the update fails, the broker must determine resource state and complete rollback or reconciliation before permitting deprovision. If the provider partially altered resources, deprovisioning must use the actual resource references rather than assuming the old configuration remains intact.
 
-### 6.3. Update mới khi deprovision đang chạy
+### 6.3. New update while deprovision is running
 
-Khi instance đã ở `DEPROVISIONING`, broker từ chối PATCH mới. Việc update không thể được xem là hợp lệ vì resource đang được thu hồi và có thể đã bị xóa một phần. Broker không được tạo lại database hoặc tự động đảo ngược deprovision chỉ vì nhận request update.
+Once an instance is `DEPROVISIONING`, the broker rejects new PATCH requests. An update cannot be considered valid because the resource is being torn down and may already be partially deleted. The broker must not recreate the database or automatically reverse deprovisioning merely because an update request arrived.
 
-### 6.4. Delete lặp khi deprovision đang chạy
+### 6.4. Repeated delete while deprovision is running
 
-Hai DELETE giống nhau có thể là retry của cùng một ý định thu hồi, chẳng hạn platform không nhận được response `202` đầu tiên. Broker nên nhận diện cùng instance, cùng service/plan và cùng ý định deprovision. Nếu operation hiện tại chính là operation tương ứng, broker có thể áp dụng chính sách idempotent của mình để không tạo công việc xóa cạnh tranh hoặc gửi lại provider call không an toàn.
+Two identical DELETE requests may be a retry of the same teardown intent—for example, if the platform missed the first `202` response. The broker should recognize matching instance, matching service/plan, and matching deprovision intent. If the active operation matches that intent, the broker can apply its idempotency policy to avoid launching competing deletion jobs or issuing unsafe duplicate provider calls.
 
-Nếu request DELETE lặp có thông tin mâu thuẫn, instance thuộc platform khác hoặc resource mapping không khớp, broker phải kiểm tra và từ chối theo hợp đồng. Không được coi mọi DELETE trên cùng instance là giống nhau chỉ vì method HTTP giống nhau.
+If a repeated DELETE carries conflicting information, belongs to a different platform, or mismatches resource mappings, the broker must inspect and reject it per contract. Never treat all DELETEs on the same instance as identical solely because the HTTP method matches.
 
-### 6.5. Binding trong lúc update hoặc deprovision
+### 6.5. Bindings during update or deprovision
 
-Binding có thể độc lập với một số update, ví dụ update metadata nội bộ không làm thay đổi endpoint. Nhưng nếu update xoay credential, đổi hostname, chuyển database hoặc thay route endpoint, binding mới và GET binding có thể trả dữ liệu không nhất quán. Broker cần xác định dependency của từng operation:
+Bindings may be independent of certain updates—for example, updating internal metadata that does not alter endpoints. However, if an update rotates credentials, changes hostnames, migrates databases, or alters route endpoints, new bindings and GET binding calls can return inconsistent data. The broker must define per-operation dependencies:
 
-- Chặn binding mới khi endpoint hoặc credential đang thay đổi.
-- Cho phép GET read-only nếu dữ liệu binding vẫn nhất quán và không bị thu hồi.
-- Chặn binding mới và retrieve credentials khi instance đã `DEPROVISIONING`.
-- Điều phối unbind trước hoặc trong deprovision theo chính sách cleanup.
+- Block new bindings while endpoints or credentials are changing.
+- Allow read-only GET if binding data remains consistent and unrevoked.
+- Block new bindings and credential retrieval once the instance is `DEPROVISIONING`.
+- Coordinate unbinding before or during deprovisioning per cleanup policy.
 
-## 7. `last_operation` khi có request xung đột
+## 7. `last_operation` when conflicting requests occur
 
-Khi một operation được chấp nhận async, platform sử dụng `operation` trong response để truy vấn `last_operation`:
+When an operation is accepted asynchronously, the platform uses `operation` from the response to query `last_operation`:
 
 ```http
 GET /v2/service_instances/db-prod-17/last_operation?service_id=postgresql-service-v1&plan_id=postgresql-high-availability-v1&operation=update-2026-000145 HTTP/1.1
 X-Broker-API-Version: 2.17
 ```
 
-Broker trả một trong các state OSB:
+The broker returns one of the OSB states:
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `in progress` | Operation vẫn đang chạy, chờ retry hoặc chờ provider hoàn tất |
-| `succeeded` | Operation đã hoàn tất thành công |
-| `failed` | Operation đã kết thúc thất bại |
+| `in progress` | Operation is still running, awaiting retry, or waiting on provider completion |
+| `succeeded` | Operation completed successfully |
+| `failed` | Operation ended in failure |
 
-Khi request mới bị conflict:
+When a new request hits a conflict:
 
-- Không thay đổi operation ID đang chạy.
-- Không ghi operation bị từ chối như một operation đã được chấp nhận.
-- Giữ cho `last_operation` truy vấn operation cũ trả đúng trạng thái.
-- Ghi log request bị conflict với request identity riêng nếu có, cùng ID của operation đang chiếm instance.
-- Mô tả lỗi có thể hướng dẫn platform polling operation hiện tại rồi retry, nhưng không tiết lộ dữ liệu nội bộ.
+- Do not alter the running operation ID.
+- Do not record the rejected request as an accepted operation.
+- Ensure `last_operation` queries for the existing operation still return accurate status.
+- Log the conflicted request with its own request identity if present, alongside the ID of the operation holding the instance.
+- Error descriptions may advise the platform to poll the current operation and retry afterward, without exposing internal data.
 
-Broker nên lưu lịch sử operation thay vì chỉ giữ một hàng trạng thái có thể bị ghi đè. Có thể đánh dấu một operation là active trên instance và giữ các operation hoàn tất để audit. Khi platform gửi `operation` cụ thể, broker phải trả trạng thái đúng operation đó trong phạm vi service instance.
+The broker should retain operation history rather than keeping a single mutable status row that can be overwritten. You can mark one operation as active on the instance while keeping completed operations for auditing. When the platform passes a specific `operation`, the broker must return the state of that exact operation within the service instance scope.
 
-## 8. Worker cũ, lease hết hạn và fencing token
+## 8. Stale workers, expired leases, and fencing tokens
 
-Trong hệ thống nhiều worker, một worker có thể bị treo hoặc mất kết nối nhưng vẫn tiếp tục chạy sau khi lease đã hết hạn. Một worker khác có thể đã claim operation và bắt đầu xử lý. Nếu worker cũ vẫn được phép commit, nó có thể ghi đè kết quả mới hoặc chuyển instance từ `DEPROVISIONED` về `READY`.
+In a multi-worker system, a worker may freeze or lose connectivity and then resume running after its lease expired. Another worker may have already claimed the operation and started processing. If the stale worker is still allowed to commit, it could overwrite newer results or flip an instance from `DEPROVISIONED` back to `READY`.
 
-Để ngăn điều này, mỗi lần claim operation có thể tăng `fencing_token` hoặc `generation`:
+To prevent this, each operation claim can increment a `fencing_token` or `generation`:
 
-1. Worker A claim operation với token `41`.
-2. Worker A bị treo; lease hết hạn.
-3. Worker B claim lại operation với token `42`.
-4. Worker B hoàn tất và commit kết quả với token `42`.
-5. Worker A hoạt động trở lại nhưng mọi cập nhật của token `41` bị từ chối.
+1. Worker A claims the operation with token `41`.
+2. Worker A hangs; its lease expires.
+3. Worker B reclaims the operation with token `42`.
+4. Worker B finishes and commits results with token `42`.
+5. Worker A wakes up, yet every update carrying token `41` is rejected.
 
-Ví dụ cập nhật có điều kiện:
+Example conditional update:
 
 ```sql
 UPDATE service_operation
@@ -288,22 +288,22 @@ WHERE operation_id = :operation_id
   AND state = 'RUNNING';
 ```
 
-Nếu không có dòng nào được cập nhật, worker không còn quyền commit. Nếu provider đã nhận side effect từ worker cũ, broker cần reconciliation và idempotency ở provider để xác định trạng thái thật. Fencing token bảo vệ database broker; nó không tự ngăn một API provider bên ngoài thực hiện lệnh đã gửi.
+If zero rows are updated, the worker no longer holds commit authority. If the provider already accepted side effects from the old worker, the broker needs reconciliation and provider-side idempotency to determine true state. Fencing tokens protect the broker database; they do not by themselves stop an external provider API from executing a command already sent.
 
-## 9. Triển khai điều phối trong Spring
+## 9. Implementing coordination in Spring
 
-Một kiến trúc Spring có thể tách các thành phần:
+A Spring architecture can separate components:
 
-- `ServiceInstanceOperationCoordinator`: điều phối mutation và quy tắc xung đột.
-- `ServiceInstanceRepository`: lưu trạng thái instance, version và phạm vi platform.
-- `ServiceOperationRepository`: lưu operation đang chạy và lịch sử.
-- `OutboxRepository`: ghi sự kiện để worker nhận việc sau commit.
-- `OperationWorker`: thực hiện provision/update/deprovision.
-- `LastOperationService`: ánh xạ operation sang response OSB.
+- `ServiceInstanceOperationCoordinator`: coordinates mutations and conflict rules.
+- `ServiceInstanceRepository`: stores instance state, version, and platform scope.
+- `ServiceOperationRepository`: stores running operations and history.
+- `OutboxRepository`: writes events for workers to pick up after commit.
+- `OperationWorker`: executes provision/update/deprovision.
+- `LastOperationService`: maps operations to OSB responses.
 
-### 9.1. Claim instance trong transaction
+### 9.1. Claiming the instance in a transaction
 
-Ví dụ domain code minh họa:
+Illustrative domain code example:
 
 ```java
 @Service
@@ -331,13 +331,13 @@ public class ServiceInstanceOperationCoordinator {
 
         if (instance.getState() != InstanceState.READY) {
             throw new ConcurrencyErrorException(
-                    "Service instance đang có thao tác thay đổi trạng thái");
+                    "Service instance already has a state-changing operation in progress");
         }
 
         if (operations.existsActiveMutation(
                 command.platformInstanceId(), command.serviceInstanceId())) {
             throw new ConcurrencyErrorException(
-                    "Một operation khác đang chạy trên service instance");
+                    "Another operation is already running on the service instance");
         }
 
         String operationId = UUID.randomUUID().toString();
@@ -349,11 +349,11 @@ public class ServiceInstanceOperationCoordinator {
 }
 ```
 
-Đây là pseudocode kiến trúc. `findForUpdate` cần dùng row-level lock hoặc cơ chế tương đương. Kiểm tra active operation và chuyển trạng thái instance phải nằm trong cùng transaction. Cần có unique constraint hoặc kiểm soát version để bảo vệ cả trường hợp hai request đi qua các node khác nhau.
+This is architectural pseudocode. `findForUpdate` must use row-level locking or an equivalent mechanism. Checking active operations and transitioning instance state must occur within the same transaction. Add a unique constraint or version check to protect even when two requests enter through different nodes.
 
-### 9.2. Ánh xạ conflict sang response OSB
+### 9.2. Mapping conflicts to OSB responses
 
-Adapter OSB bắt `ConcurrencyErrorException` và trả `409 Conflict` với error code phù hợp. Không được để exception bị ánh xạ thành `500 Internal Server Error` nếu đây là tình huống xung đột đã được dự kiến.
+The OSB adapter catches `ConcurrencyErrorException` and returns `409 Conflict` with the appropriate error code. Never allow the exception to map to `500 Internal Server Error` when it is an expected conflict scenario.
 
 ```java
 @RestControllerAdvice
@@ -371,85 +371,85 @@ public class BrokerExceptionHandler {
 }
 ```
 
-Đoạn code chỉ minh họa ánh xạ lỗi. Khi dùng controller và exception mapper có sẵn của Spring Cloud Open Service Broker, nên dùng cơ chế lỗi của framework để response đúng schema và không tạo handler trùng lặp.
+This snippet only illustrates error mapping. When using Spring Cloud Open Service Broker's built-in controllers and exception mapper, use the framework's error mechanism so responses match the schema without creating duplicate handlers.
 
-### 9.3. Worker chỉ commit khi còn quyền xử lý
+### 9.3. Workers commit only while holding valid ownership
 
-Worker cần claim operation, lấy fencing token/version, gọi provider ngoài transaction và commit kết quả bằng điều kiện token. Nếu lease đã hết hạn hoặc operation đã bị thay thế, worker không được tự ý ghi `READY` hoặc `DEPROVISIONED`. Hãy ghi nhận kết quả bên ngoài và để reconciliation cập nhật trạng thái sau khi kiểm tra operation hiện hành.
+Workers must claim the operation, acquire a fencing token/version, call the provider outside the transaction, and commit results conditioned on the token. If the lease expired or the operation was superseded, the worker must not arbitrarily write `READY` or `DEPROVISIONED`. Record the external outcome and let reconciliation update state after checking the current operation.
 
-Không giữ database transaction mở trong lúc gọi API provider kéo dài. Transaction dài có thể giữ row lock, gây deadlock hoặc làm request mới chờ quá lâu. Dùng transaction ngắn để claim, transaction khác để commit kết quả và lease có thời hạn cho worker.
+Never hold a database transaction open across a long provider API call. Long transactions hold row locks, cause deadlocks, or stall incoming requests. Use short transactions to claim, a separate transaction to commit results, and time-bounded leases for workers.
 
-## 10. Idempotency và nhận diện request lặp
+## 10. Idempotency and detecting repeated requests
 
-Concurrency control ngăn hai mutation khác nhau chạy đồng thời. Idempotency xử lý trường hợp cùng một ý định được gửi lại do timeout hoặc mất response. Hai cơ chế liên quan nhưng không thay thế nhau.
+Concurrency control prevents two distinct mutations from running simultaneously. Idempotency handles the same intent being resent due to timeouts or lost responses. The two mechanisms are related but do not replace each other.
 
-Broker nên lưu fingerprint của request nghiệp vụ sau khi chuẩn hóa, gồm các field có ảnh hưởng đến kết quả như operation type, service ID, plan ID và parameters. Khi request lặp đến:
+The broker should store a fingerprint of the normalized business request, covering fields that affect the outcome such as operation type, service ID, plan ID, and parameters. When a repeated request arrives:
 
-- Nếu fingerprint khớp với operation đang chạy, broker có thể nhận diện đây là retry của cùng ý định và xử lý theo chính sách idempotency đã định nghĩa.
-- Nếu fingerprint khác với operation đang chạy trên cùng instance, trả `409 Conflict`.
-- Nếu operation đã hoàn tất và instance đã ở trạng thái đích, không gọi provider lại một cách không cần thiết.
-- Nếu request lặp có dữ liệu mâu thuẫn, không trả lại kết quả cũ như thể request mới đã được thực hiện.
+- If the fingerprint matches the running operation, the broker can recognize it as a retry of the same intent and handle it per its defined idempotency policy.
+- If the fingerprint differs from the running operation on the same instance, return `409 Conflict`.
+- If the operation already completed and the instance is in the target state, do not unnecessarily call the provider again.
+- If a repeated request carries conflicting data, never return the old result as though the new request had executed.
 
-Với DELETE lặp, có thể gắn cùng một deletion intent với operation hiện tại. Với PATCH khác nhau, không nên tự coi là cùng operation chỉ vì cùng service instance. Không dùng header request identity làm fingerprint vì nó định danh transport request, không nhất thiết định danh ý định nghiệp vụ.
+For repeated DELETEs, you can associate the same deletion intent with the current operation. For differing PATCH requests, never assume they are the same operation merely because the service instance matches. Never use the request identity header as a fingerprint because it identifies the transport request, not necessarily the business intent.
 
-## 11. Retry sau khi operation hoàn tất hoặc thất bại
+## 11. Retrying after an operation completes or fails
 
-Khi platform nhận `409 ConcurrencyError`, platform có thể polling operation đang chạy bằng `last_operation`. Sau khi operation cũ kết thúc, platform gửi lại request mới. Broker cần kiểm tra trạng thái instance mới nhất và validate lại toàn bộ request; không sử dụng kết quả validation từ trước khi conflict.
+When the platform receives `409 ConcurrencyError`, it can poll the running operation using `last_operation`. Once the prior operation finishes, the platform resends the new request. The broker must check the latest instance state and re-validate the entire request; never reuse validation results from before the conflict.
 
-Nếu operation cũ `succeeded`, request mới có thể hợp lệ trên cấu hình mới. Nếu operation cũ `failed`, broker phải xác định instance đã rollback hoàn toàn hay đang cần reconciliation. Khi trạng thái chưa rõ, giữ `RECONCILIATION_REQUIRED` và tiếp tục từ chối mutation mới cho đến khi provider và database nhất quán.
+If the prior operation `succeeded`, the new request may now be valid against the new configuration. If the prior operation `failed`, the broker must determine whether the instance rolled back cleanly or requires reconciliation. When state is uncertain, keep `RECONCILIATION_REQUIRED` and continue rejecting new mutations until the provider and database match.
 
-Nếu operation cũ bị retry tự động, request mới vẫn phải conflict trong khi operation còn active. Không tạo một operation thứ hai chỉ vì worker đang chờ `next_retry_at`; trạng thái `RETRY_WAIT` vẫn chiếm quyền thay đổi instance.
+If the prior operation is being automatically retried, new requests must still conflict while the operation remains active. Never spawn a second operation simply because the worker is waiting for `next_retry_at`; the `RETRY_WAIT` state still holds mutation ownership over the instance.
 
-## 12. Quan sát và audit xung đột
+## 12. Observing and auditing conflicts
 
-Log và metric nên giúp đội vận hành biết operation nào đang giữ instance, request nào bị từ chối và worker nào đang xử lý. Các trường hữu ích:
+Logs and metrics should show operators which operation holds an instance, which requests were rejected, and which worker is executing. Useful fields:
 
 - `platform_instance_id`, `service_instance_id`.
 - `active_operation_id`, `active_operation_type`.
-- `incoming_operation_type` và request identity nếu có.
-- Instance version, worker fencing token và lease expiry.
-- Thời điểm operation bắt đầu, lần cập nhật gần nhất và `next_retry_at`.
-- Error code `ConcurrencyError` và số lần request bị conflict.
+- `incoming_operation_type` and request identity, if available.
+- Instance version, worker fencing token, and lease expiry.
+- Operation start time, last update time, and `next_retry_at`.
+- `ConcurrencyError` error code and count of conflicted requests.
 
-Không đưa credential, parameters nhạy cảm hoặc payload đầy đủ vào log. Với metric, tránh dùng service instance ID hoặc operation ID làm label có cardinality cao; dùng log/trace cho định danh chi tiết và metric tổng hợp theo operation type, platform type, kết quả và nhóm lỗi.
+Do not log credentials, sensitive parameters, or full payloads. For metrics, avoid using service instance ID or operation ID as high-cardinality labels; use logs/traces for detailed identifiers and aggregate metrics by operation type, platform type, outcome, and error category.
 
-Một dashboard vận hành có thể hiển thị instance đang `UPDATING` hoặc `DEPROVISIONING`, operation ID hiện tại, thời gian đã chạy, lần retry tiếp theo và liên kết đến log. Người vận hành chỉ được force cancel hoặc giải phóng lock khi đã kiểm tra trạng thái provider và có quy trình audit.
+An operational dashboard can display instances currently `UPDATING` or `DEPROVISIONING`, current operation ID, elapsed runtime, next retry time, and links to logs. Operators should force-cancel or release locks only after checking provider state and following an audited procedure.
 
-## 13. Kiểm thử xung đột giữa operation và request mới
+## 13. Testing conflicts between operations and incoming requests
 
-Các kiểm thử tích hợp cần mô phỏng request đồng thời, worker nhiều replica và lỗi giữa các bước:
+Integration tests must simulate concurrent requests, multi-replica workers, and mid-step failures:
 
-1. PATCH thứ nhất được tiếp nhận async; PATCH thứ hai khác parameters đến trong lúc operation đầu chạy phải nhận `409 ConcurrencyError`.
-2. DELETE đến trong lúc update đang chạy phải conflict và không gọi provider deprovision.
-3. PATCH đến trong lúc deprovision đang chạy phải bị từ chối.
-4. GET `last_operation` vẫn trả trạng thái của operation đã được chấp nhận sau khi request mới bị conflict.
-5. Request lặp cùng ý định được xử lý idempotent và không tạo operation/provider side effect trùng.
-6. Request mới có fingerprint khác bị conflict dù cùng service instance.
-7. Hai request đồng thời đến hai replica broker chỉ có một request claim được instance.
-8. Optimistic locking phát hiện version cũ và không ghi đè trạng thái mới.
-9. Operation ở `RETRY_WAIT` vẫn giữ quyền mutation; request mới không chạy song song.
-10. Worker A mất lease, worker B tiếp quản; worker A không thể commit bằng fencing token cũ.
-11. Worker dừng sau khi provider thực hiện side effect; retry/reconciliation xác định trạng thái thật trước khi cho phép mutation tiếp theo.
-12. Update thất bại nhưng rollback hoàn tất thì instance trở lại `READY`; rollback thất bại thì instance chuyển `RECONCILIATION_REQUIRED`.
-13. DELETE lặp trong lúc deprovision có thể nhận diện cùng deletion intent; không tạo hai luồng xóa cạnh tranh.
-14. Conflict response không làm thay đổi operation cũ và không tiết lộ thông tin nhạy cảm.
-15. Khi operation hoàn tất, request mới được validate lại và có thể được chấp nhận theo trạng thái mới.
+1. First PATCH is accepted asynchronously; a second PATCH with different parameters arriving while the first runs must receive `409 ConcurrencyError`.
+2. DELETE arriving while an update is running must conflict and must not invoke provider deprovision.
+3. PATCH arriving while deprovision is running must be rejected.
+4. GET `last_operation` still returns the accepted operation's status after a new request hits a conflict.
+5. Repeated requests with the same intent are handled idempotently without creating duplicate operations or provider side effects.
+6. New requests with a different fingerprint conflict even on the same service instance.
+7. Two simultaneous requests hitting two broker replicas result in at most one claiming the instance.
+8. Optimistic locking detects stale versions and prevents overwriting newer state.
+9. Operations in `RETRY_WAIT` still hold mutation ownership; new requests do not run in parallel.
+10. Worker A loses its lease, worker B takes over; worker A cannot commit with its stale fencing token.
+11. Worker stops after the provider performs side effects; retry/reconciliation determines true state before permitting subsequent mutations.
+12. Failed update with completed rollback returns instance to `READY`; failed rollback transitions instance to `RECONCILIATION_REQUIRED`.
+13. Repeated DELETE during deprovisioning recognizes identical deletion intent without launching two competing teardown flows.
+14. Conflict responses do not alter the prior operation and disclose no sensitive information.
+15. Once the operation completes, a new request is re-validated and can be accepted against the new state.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common mistakes and fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm tra state trong Java rồi mới insert operation | Hai replica có thể cùng vượt qua kiểm tra | Claim instance và tạo operation nguyên tử trong database |
-| Cho PATCH và DELETE chạy đồng thời | Tài nguyên bị thay đổi và xóa cùng lúc | Một mutation active trên mỗi instance hoặc dependency lock rõ ràng |
-| Trả `202` cho mọi request mới | Có nhiều operation cạnh tranh và khó xác định kết quả | Chỉ nhận operation khi instance được claim thành công |
-| Dùng `accepts_incomplete` như quyền chạy song song | Hiểu sai ý nghĩa async | Dùng nó chỉ để xác định platform có chấp nhận operation chưa hoàn tất |
-| Trả `500` cho conflict đã dự kiến | Platform không biết cần chờ và retry | Trả `409 Conflict`/`ConcurrencyError` theo hợp đồng |
-| Ghi đè operation ID cũ bằng operation mới | Platform không theo dõi được công việc ban đầu | Giữ lịch sử operation và active operation riêng |
-| Dùng khóa JVM trong hệ thống nhiều replica | Request ở node khác không thấy lock | Dùng database hoặc distributed coordination có fencing |
-| Worker cũ commit sau khi lease hết hạn | Trạng thái instance bị ghi đè | Dùng fencing token/version và điều kiện commit |
-| Coi `RETRY_WAIT` là không còn operation active | Request mới chạy trong lúc worker sắp retry | Giữ quyền mutation cho đến khi operation terminal |
-| Mở khóa khi provider chưa rõ kết quả | Operation mới tác động lên resource không xác định | Reconciliation trước khi cho phép mutation mới |
+| Checking state only in Java before inserting operation | Two replicas can both pass the check | Claim the instance and create the operation atomically in the database |
+| Letting PATCH and DELETE run concurrently | Resource is modified and deleted simultaneously | One active mutation per instance or explicit dependency locking |
+| Returning `202` for every new request | Multiple competing operations with unclear outcomes | Accept an operation only when the instance is successfully claimed |
+| Treating `accepts_incomplete` as permission for parallel execution | Misunderstands async semantics | Use it solely to determine whether the platform accepts incomplete operations |
+| Returning `500` for expected conflicts | Platform does not know to wait and retry | Return `409 Conflict`/`ConcurrencyError` per contract |
+| Overwriting old operation ID with new operation | Platform loses track of the initial work | Keep operation history and active operation separate |
+| Using JVM locks in a multi-replica deployment | Requests on other nodes do not see the lock | Use database or distributed coordination with fencing |
+| Stale worker commits after lease expires | Instance state gets overwritten | Use fencing tokens/versions and conditional commits |
+| Treating `RETRY_WAIT` as no active operation | New request runs while worker is about to retry | Retain mutation ownership until the operation is terminal |
+| Unlocking when provider outcome is unknown | New operation acts on an indeterminate resource | Reconcile before permitting new mutations |
 
-## 15. Kết luận
+## 15. Conclusion
 
-Khi một service instance đang có provision, update hoặc deprovision bất đồng bộ, broker phải kiểm soát mọi request thay đổi mới theo trạng thái operation hiện tại. Một chính sách an toàn là chỉ cho phép một mutation xung đột hoạt động trên mỗi instance, từ chối request mới bằng `409 Conflict`/`ConcurrencyError`, giữ operation cũ cho `last_operation` và yêu cầu platform gửi lại sau khi trạng thái đã ổn định. Trong Spring Cloud Service Broker, hãy thực hiện claim nguyên tử bằng transaction, version hoặc unique constraint; lưu operation và outbox bền vững; dùng lease/fencing token cho worker; và phân biệt concurrency control với idempotency. Nhờ vậy, update và deprovision không ghi đè hoặc phá hủy công việc đang chạy, kể cả khi broker có nhiều replica hoặc worker phải retry sau sự cố.
+When a service instance has an active asynchronous provision, update, or deprovision operation, the broker must gate every new mutating request against the current operation state. A safe policy allows only one conflicting active mutation per instance, rejects new requests with `409 Conflict`/`ConcurrencyError`, preserves the existing operation for `last_operation`, and asks the platform to retry once state stabilizes. In Spring Cloud Service Broker, perform atomic claims via transactions, versions, or unique constraints; persist operations and outboxes durably; enforce worker leases and fencing tokens; and keep concurrency control distinct from idempotency. That way, updates and deprovisions never overwrite or destroy active work, even across multiple broker replicas or worker crash recoveries.

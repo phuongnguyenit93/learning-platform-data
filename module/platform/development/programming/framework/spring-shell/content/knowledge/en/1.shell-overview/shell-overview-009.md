@@ -1,67 +1,67 @@
-# Những tính năng framework hỗ trợ và phần ứng dụng phải tự thiết kế
+# Features Provided by the Framework vs. What the Application Must Design
 
-Spring Shell cung cấp hạ tầng để xây dựng giao diện dòng lệnh cho ứng dụng Spring. Framework đảm nhận nhiều công việc lặp lại của một CLI: khởi tạo shell, nhận và phân tích lệnh, ánh xạ đối số vào tham số, chuyển đổi kiểu dữ liệu, hiển thị trợ giúp, gợi ý lệnh và làm việc với terminal. Ứng dụng vẫn phải quyết định người dùng được phép làm gì, mỗi lệnh có ý nghĩa nghiệp vụ ra sao, dữ liệu được lưu thế nào và kết quả nào được xem là thành công.
+Spring Shell provides the infrastructure for building a command-line interface for a Spring application. The framework handles many repetitive CLI tasks: initializing the shell, receiving and parsing commands, mapping arguments to parameters, converting data types, displaying help, providing command suggestions, and interacting with the terminal. The application still must decide what users are allowed to do, what each command means in the business domain, how data is persisted, and what outcomes count as success.
 
-Hiểu đúng ranh giới này giúp command handler gọn, quy tắc nghiệp vụ có thể tái sử dụng và CLI hoạt động ổn định trong cả phiên tương tác lẫn quy trình tự động.
+Understanding this boundary keeps command handlers concise, makes business rules reusable, and ensures the CLI operates reliably in both interactive sessions and automated workflows.
 
-## 1. Ranh giới trách nhiệm nhìn từ luồng thực thi
+## 1. Responsibility boundaries from the execution flow perspective
 
-Một lệnh thường đi qua các lớp sau:
+A command typically flows through the following layers:
 
 ```text
-Người dùng hoặc script
+User or script
         |
         v
-Terminal và shell runtime             Spring Shell
+Terminal and shell runtime            Spring Shell
         |
         v
-Phân tích cú pháp, tìm command,
-chuyển đổi tham số                    Spring Shell
+Syntax parsing, command lookup,
+parameter conversion                  Spring Shell
         |
         v
-Command handler / CLI adapter         Mã ứng dụng
+Command handler / CLI adapter         Application code
         |
         v
-Application service / use case        Mã ứng dụng
+Application service / use case        Application code
         |
         v
-Domain, repository, hệ thống ngoài    Mã ứng dụng
+Domain, repository, external systems  Application code
         |
         v
-Kết quả và mã thoát                   Ứng dụng + cấu hình runtime
+Output and exit code                  Application + runtime config
 ```
 
-Spring Shell xử lý cách một yêu cầu CLI được tiếp nhận và chuyển đến command. Ứng dụng định nghĩa ý nghĩa của yêu cầu đó. Command handler là điểm nối giữa hai phía: nó nhận dữ liệu đã được framework phân tích, gọi use case phù hợp và chuyển kết quả thành dạng người dùng CLI có thể hiểu.
+Spring Shell handles how a CLI request is received and dispatched to a command. The application defines what that request means. The command handler is the bridge between the two sides: it receives data parsed by the framework, invokes the appropriate use case, and formats the result into something CLI users can understand.
 
-| Mối quan tâm | Spring Shell hỗ trợ | Ứng dụng phải thiết kế |
+| Concern | Provided by Spring Shell | Designed by the application |
 |---|---|---|
-| Khởi động shell | Tích hợp với hệ sinh thái Spring, quản lý bean và runtime của shell | Cấu hình ứng dụng, profile, dependency và cách triển khai |
-| Khai báo command | Cơ chế đăng ký, định tuyến và metadata của command | Tên lệnh, nhóm lệnh, mô tả và hành vi cụ thể |
-| Đối số và option | Phân tích cú pháp, binding tham số, giá trị mặc định và chuyển đổi kiểu có hỗ trợ | Hợp đồng đầu vào, kiểu miền riêng và ý nghĩa của từng tham số |
-| Validation | Các điểm tích hợp để kiểm tra tham số và validation framework | Quy tắc nghiệp vụ, kiểm tra liên trường và thông báo dễ hiểu |
-| Help và completion | Trợ giúp dựa trên metadata, cơ chế mở rộng gợi ý | Nội dung hướng dẫn và các giá trị gợi ý có ý nghĩa với nghiệp vụ |
-| Tương tác terminal | API làm việc với terminal, prompt và thành phần hiển thị | Trình tự hỏi đáp, xác nhận, hủy và phương án chạy tự động |
-| Output | Cơ chế trả kết quả và các tiện ích trình bày | Nội dung, định dạng, hợp đồng đầu ra và mức độ ổn định |
-| Lỗi và mã thoát | Cơ chế thực thi, báo lỗi và điểm mở rộng xử lý kết quả | Phân loại lỗi nghiệp vụ, thông điệp, mã thoát và chính sách retry |
-| Dữ liệu và bảo mật | Tích hợp Spring để ứng dụng kết nối các thành phần cần thiết | Phân quyền, xác thực, giao dịch, lưu trữ và bảo vệ dữ liệu |
+| Shell startup | Integration with the Spring ecosystem, bean management, and shell runtime | Application configuration, profiles, dependencies, and deployment model |
+| Command declaration | Registration, routing, and command metadata mechanisms | Command names, groups, descriptions, and specific behaviors |
+| Arguments and options | Syntax parsing, parameter binding, default values, and built-in type conversion | Input contracts, custom domain types, and the semantics of each parameter |
+| Validation | Integration hooks for parameter checks and validation frameworks | Business rules, cross-field checks, and clear error messages |
+| Help and completion | Metadata-driven help and extensible suggestion mechanisms | Helpful guidance text and domain-meaningful suggested values |
+| Terminal interaction | APIs for terminal I/O, prompts, and UI components | Question-and-answer flows, confirmations, cancellation, and automated fallbacks |
+| Output | Result-return mechanisms and presentation utilities | Content, formatting, output contracts, and stability guarantees |
+| Errors and exit codes | Execution pipeline, error reporting, and result-handling extension points | Business error classification, messaging, exit codes, and retry policies |
+| Data and security | Spring integration for connecting required components | Authorization, authentication, transactions, persistence, and data protection |
 
-Ranh giới trong bảng là ranh giới về trách nhiệm. Ứng dụng có thể cấu hình hoặc mở rộng nhiều cơ chế của Spring Shell, nhưng việc có một extension point không có nghĩa framework tự quyết định chính sách nghiệp vụ thay cho ứng dụng.
+The boundary in the table is one of responsibility. An application can configure or customize many Spring Shell mechanisms, yet having an extension point does not mean the framework decides business policy on behalf of the application.
 
-## 2. Những phần Spring Shell cung cấp
+## 2. What Spring Shell provides
 
-### 2.1. Shell runtime và tích hợp Spring
+### 2.1. Shell runtime and Spring integration
 
-Spring Shell cung cấp môi trường để ứng dụng nhận lệnh và làm việc với terminal. Khi dùng cùng Spring Boot, ứng dụng có thể tận dụng dependency injection, cấu hình bên ngoài, profile và vòng đời bean của Spring.
+Spring Shell provides the environment for the application to accept commands and work with the terminal. When used alongside Spring Boot, the application can leverage Spring's dependency injection, externalized configuration, profiles, and bean lifecycle.
 
-Nhờ đó, command handler có thể nhận các service qua constructor injection. Handler không cần tự tạo kết nối cơ sở dữ liệu hoặc khởi tạo lại các thành phần dùng chung.
+As a result, command handlers can receive services via constructor injection. Handlers do not need to open database connections manually or re-initialize shared components.
 
-Framework cung cấp cơ chế chạy shell; ứng dụng vẫn quyết định cấu hình nào được nạp, service nào được đăng ký và môi trường nào được phép thực hiện một thao tác.
+The framework provides the shell execution engine; the application still decides which configuration is loaded, which services are registered, and which environments are allowed to run an operation.
 
-### 2.2. Đăng ký và định tuyến command
+### 2.2. Command registration and routing
 
-Spring Shell hỗ trợ khai báo command bằng annotation hoặc cơ chế đăng ký theo API của phiên bản đang dùng. Metadata có thể mô tả tên lệnh, mô tả, tham số và cách người dùng gọi command. Một số phiên bản còn có API đăng ký command theo hướng lập trình.
+Spring Shell supports declaring commands via annotations or programmatic registration APIs depending on the version in use. Metadata can describe command names, descriptions, parameters, and how users invoke the command. Some versions also offer a programmatic command registration API.
 
-Ví dụ dưới đây minh họa phong cách annotation phổ biến trong các phiên bản Spring Shell hiện đại:
+The example below illustrates the annotation style common in modern Spring Shell versions:
 
 ```java
 @ShellComponent
@@ -75,142 +75,142 @@ class ProjectCommands {
 
     @Command(
         command = "project create",
-        description = "Tạo project mới"
+        description = "Create a new project"
     )
     String create(@Option(longNames = "name") String name) {
         Project project = projectService.create(name);
-        return "Đã tạo project: " + project.name();
+        return "Created project: " + project.name();
     }
 }
 ```
 
-Khi người dùng gọi `project create --name demo`, shell tìm command tương ứng và chuyển giá trị của option vào tham số `name`. Handler sau đó được gọi.
+When the user invokes `project create --name demo`, the shell locates the matching command and passes the option value into the `name` parameter. The handler is then invoked.
 
-Framework giúp định tuyến lệnh và binding tham số. Ứng dụng phải chọn tên lệnh dễ hiểu, quy định option nào bắt buộc, giá trị mặc định là gì và thao tác tạo project phải tuân theo quy tắc nào.
+The framework handles command routing and parameter binding. The application must choose clear command names, decide which options are required, set default values, and enforce the rules for creating a project.
 
-> API khai báo command thay đổi theo dòng phiên bản. Một số dự án cũ dùng `@ShellMethod` và `@ShellOption`; dự án mới có thể dùng `@Command`, `@Option` và `@Argument`. Hãy dùng nhất quán API mà phiên bản Spring Shell của dự án hỗ trợ, tránh trộn ví dụ từ các phiên bản khác nhau.
+> Command declaration APIs vary across version lines. Some older projects use `@ShellMethod` and `@ShellOption`; newer projects may use `@Command`, `@Option`, and `@Argument`. Consistently use the API supported by your project's Spring Shell version and avoid mixing examples from different versions.
 
-### 2.3. Phân tích cú pháp và chuyển đổi kiểu
+### 2.3. Syntax parsing and type conversion
 
-Người dùng nhập dữ liệu dưới dạng văn bản. Shell cần phân biệt tên command, option, argument và giá trị đi kèm; sau đó chuyển dữ liệu sang kiểu tham số mà handler yêu cầu.
+Users enter data as text. The shell must distinguish command names, options, arguments, and associated values, then convert the data into the parameter types expected by the handler.
 
-Ví dụ, tham số kiểu số có thể được chuyển từ chuỗi thành số nguyên; một giá trị tương ứng với enum có thể được ánh xạ thành hằng enum. Cơ chế chuyển đổi của Spring giúp giảm việc tự gọi `parseInt`, tách chuỗi hoặc kiểm tra kiểu trong mọi command.
+For example, a numeric parameter can be converted from a string to an integer; a value matching an enum can be mapped to an enum constant. Spring's conversion infrastructure reduces the need to manually call `parseInt`, split strings, or check types in every command.
 
-Khi kiểu dữ liệu thuộc miền nghiệp vụ, ứng dụng có thể bổ sung converter phù hợp. Chẳng hạn, một mã project có thể cần được chuyển thành đối tượng `ProjectId`. Converter chỉ nên chịu trách nhiệm chuyển biểu diễn đầu vào thành kiểu đích. Việc mã đó có tồn tại, người dùng có quyền truy cập hay project có đang ở trạng thái cho phép thao tác hay không vẫn thuộc về lớp nghiệp vụ.
+When a data type belongs to the business domain, the application can register an appropriate converter. For example, a project code might need to be converted into a `ProjectId` object. A converter should only be responsible for converting the input representation into the target type. Whether that code exists, whether the user has access, or whether the project is in a state that permits the operation still belongs to the business layer.
 
-Chuyển đổi kiểu và validation cũng là hai việc khác nhau:
+Type conversion and validation are also two separate concerns:
 
-- Chuyển đổi trả lời: “Văn bản này có thể trở thành kiểu dữ liệu được yêu cầu không?”
-- Validation trả lời: “Giá trị đã chuyển đổi có thỏa điều kiện được phép không?”
+- Conversion answers: "Can this text become the requested data type?"
+- Validation answers: "Does the converted value satisfy the allowed constraints?"
 
-Ví dụ, `"abc"` không thể chuyển thành số nguyên; còn `-3` có thể chuyển thành số nguyên nhưng không hợp lệ nếu số lượng phải lớn hơn hoặc bằng 0.
+For example, `"abc"` cannot be converted into an integer; whereas `-3` converts cleanly to an integer yet is invalid if the quantity must be greater than or equal to 0.
 
-### 2.4. Validation ở mức tham số
+### 2.4. Parameter-level validation
 
-Spring Shell cung cấp cơ chế khai báo ràng buộc và có thể tích hợp với các cơ chế validation của Spring hoặc Jakarta Bean Validation khi ứng dụng cấu hình dependency và kích hoạt tương ứng.
+Spring Shell provides mechanisms to declare constraints and can integrate with Spring validation or Jakarta Bean Validation when the application configures the corresponding dependencies and enables them.
 
-Các kiểm tra như tham số bắt buộc, kiểu dữ liệu, giới hạn số hoặc chuỗi có thể được thực hiện tại biên nhận lệnh. Tuy nhiên, không nên chỉ kiểm tra quy tắc nghiệp vụ ở command handler. Một quy tắc như “tên project phải duy nhất” cần được bảo vệ trong use case hoặc domain service để mọi nơi gọi nghiệp vụ đều tuân theo, kể cả khi thao tác không xuất phát từ CLI.
+Checks such as required parameters, data types, and numeric or string bounds can be performed at the command boundary. However, business rules should not be checked solely in the command handler. A rule such as "project names must be unique" must be enforced in the use case or domain service so every caller of the business logic obeys it, even when the operation does not originate from the CLI.
 
-Có thể chia validation thành ba lớp:
+Validation can be divided into three layers:
 
-1. **Cú pháp đầu vào:** command có nhận đủ option bắt buộc không, giá trị có chuyển đổi được không.
-2. **Ràng buộc dữ liệu:** chuỗi không rỗng, số nằm trong giới hạn, ngày có định dạng và miền giá trị hợp lệ.
-3. **Quy tắc nghiệp vụ:** project đã tồn tại chưa, trạng thái hiện tại có cho phép xóa không, người gọi có quyền thực hiện thao tác không.
+1. **Input syntax:** whether the command received all required options and whether values can be converted.
+2. **Data constraints:** non-empty strings, numbers within bounds, dates with valid format and range.
+3. **Business rules:** whether the project already exists, whether the current state allows deletion, and whether the caller has permission to perform the action.
 
-Spring Shell và các thư viện tích hợp hỗ trợ lớp đầu; ứng dụng khai báo và phối hợp các kiểm tra phù hợp cho cả ba lớp.
+Spring Shell and integrated libraries assist with the first layer; the application declares and coordinates appropriate checks across all three layers.
 
-### 2.5. Help và tự hoàn thành
+### 2.5. Help and auto-completion
 
-Metadata của command giúp Spring Shell xây dựng trợ giúp và mô tả cách gọi lệnh. Người dùng có thể khám phá các command và tham số thay vì phải ghi nhớ toàn bộ cú pháp. Cơ chế completion có thể gợi ý tên command, option hoặc giá trị thông qua các provider và điểm mở rộng tương ứng.
+Command metadata enables Spring Shell to generate help and describe how to invoke commands. Users can discover commands and parameters instead of memorizing the entire syntax. The completion mechanism can suggest command names, options, or values through the corresponding providers and extension points.
 
-Framework cung cấp cơ chế hiển thị và truy vấn gợi ý. Ứng dụng cần cung cấp nội dung có ích: mô tả rõ tác động của lệnh, ví dụ sử dụng, các giá trị hợp lệ và nguồn dữ liệu để gợi ý những giá trị thuộc miền nghiệp vụ.
+The framework provides the display and suggestion-query mechanisms. The application must supply useful content: clear descriptions of command impact, usage examples, valid values, and data sources for suggesting domain-specific values.
 
-Ví dụ, shell có thể hỗ trợ hoàn thành tên option `--status`; ứng dụng phải xác định các trạng thái hợp lệ như `ACTIVE`, `ARCHIVED` hoặc `SUSPENDED`. Nếu completion cần đọc dữ liệu từ hệ thống bên ngoài, ứng dụng cũng phải cân nhắc quyền truy cập, độ trễ và cách xử lý khi nguồn dữ liệu không khả dụng.
+For example, the shell can assist in completing the `--status` option name; the application must define the valid statuses such as `ACTIVE`, `ARCHIVED`, or `SUSPENDED`. If completion reads data from an external system, the application must also consider access permissions, latency, and how to behave when the data source is unavailable.
 
-### 2.6. Tương tác với terminal
+### 2.6. Terminal interaction
 
-Spring Shell cung cấp các abstraction và thành phần hỗ trợ tương tác trên terminal, chẳng hạn nhập dữ liệu, hiển thị thông tin, định dạng bảng hoặc thể hiện tiến trình. Những tiện ích này giúp ứng dụng không phải tự xử lý mọi chi tiết điều khiển terminal.
+Spring Shell provides abstractions and components to support terminal interaction, such as prompting for input, displaying information, formatting tables, or showing progress. These utilities spare the application from handling every low-level terminal control detail manually.
 
-Ứng dụng vẫn quyết định trải nghiệm của từng use case:
+The application still decides the experience for each use case:
 
-- Khi nào cần hỏi thêm thông tin?
-- Khi nào cần yêu cầu xác nhận trước thao tác nguy hiểm?
-- Người dùng có thể hủy ở bước nào?
-- Nếu chạy trong môi trường không có terminal tương tác thì hành vi thay thế là gì?
-- Thông tin nào được hiển thị và thông tin nào phải được che đi?
+- When should more information be requested?
+- When should confirmation be required before a dangerous operation?
+- At which step can the user cancel?
+- When running in an environment without an interactive terminal, what is the fallback behavior?
+- What information is displayed and what must be masked?
 
-Một prompt xác nhận không nên là điều kiện duy nhất bảo vệ thao tác nguy hiểm. Use case vẫn cần kiểm tra quyền và trạng thái dữ liệu ở phía nghiệp vụ.
+A confirmation prompt should not be the sole guard protecting a dangerous operation. The use case still needs to check permissions and data state on the business side.
 
-### 2.7. Chạy tương tác và chạy tự động
+### 2.7. Interactive and automated execution
 
-Spring Shell hướng đến việc xây dựng shell tương tác, đồng thời hỗ trợ các cách thực thi command không cần người dùng nhập từng lệnh tại prompt. Tùy phiên bản và cấu hình, ứng dụng có thể được gọi với command từ tham số khởi chạy hoặc tích hợp luồng lệnh/script.
+Spring Shell is geared toward building interactive shells while also supporting ways to execute commands without a user typing each command at a prompt. Depending on the version and configuration, the application can be invoked with commands from startup arguments or integrate command/script streams.
 
-Khả năng thực thi command không tự làm cho một quy trình trở nên an toàn để tự động hóa. Ứng dụng phải xác định rõ:
+Being able to execute commands does not automatically make a workflow safe to automate. The application must clearly define:
 
-- Lệnh có yêu cầu prompt hay có thể nhận mọi dữ liệu qua option?
-- Giá trị mặc định có an toàn khi không có người giám sát không?
-- Output có ổn định để script đọc được không?
-- Lệnh có thể chạy lặp lại mà gây tạo dữ liệu trùng hoặc tác động ngoài ý muốn không?
-- Lỗi có được phản ánh bằng mã thoát khác 0 không?
+- Does the command require interactive prompts, or can it accept all inputs via options?
+- Are default values safe when no human is supervising?
+- Is output stable enough for scripts to parse?
+- Can re-running the command repeatedly create duplicate data or unintended side effects?
+- Are errors reflected via a non-zero exit code?
 
-Một command tốt nên tách phần nhập liệu khỏi use case. Nhờ vậy, cùng một use case có thể được gọi từ prompt, từ command không tương tác hoặc từ một thành phần khác trong ứng dụng.
+A well-designed command separates input collection from the use case. That way, the same use case can be invoked from an interactive prompt, a non-interactive command, or another component inside the application.
 
-### 2.8. Trả kết quả và xử lý lỗi
+### 2.8. Returning results and error handling
 
-Spring Shell cung cấp cơ chế để command trả kết quả và để runtime hiển thị hoặc xử lý kết quả đó. Ứng dụng có thể sử dụng các thành phần trình bày phù hợp với terminal và mở rộng cách xử lý kết quả khi cần.
+Spring Shell provides mechanisms for commands to return results and for the runtime to display or process them. Applications can use terminal-friendly presentation components and customize result handling as needed.
 
-Framework không thể tự biết một lỗi có ý nghĩa gì đối với người dùng. Ví dụ, lỗi kết nối cơ sở dữ liệu, project không tồn tại và người dùng không có quyền là ba tình huống khác nhau. Ứng dụng cần phân loại lỗi, chọn thông điệp phù hợp và quyết định mã thoát cho từng nhóm kết quả.
+The framework cannot know on its own what an error means to the user. For example, a database connection failure, a nonexistent project, and missing user permissions are three distinct situations. The application needs to classify errors, pick appropriate messages, and determine exit codes for each outcome category.
 
-## 3. Những phần ứng dụng phải tự thiết kế
+## 3. What the application must design itself
 
-### 3.1. Mô hình nghiệp vụ và use case
+### 3.1. Business model and use cases
 
-Đây là trách nhiệm quan trọng nhất của ứng dụng. Spring Shell không định nghĩa project, đơn hàng, tài khoản hay quy trình của sản phẩm. Framework cũng không quyết định điều kiện nào cho phép tạo, sửa, xóa hoặc chuyển trạng thái một đối tượng.
+This is the application's most important responsibility. Spring Shell does not define projects, orders, accounts, or product workflows. Nor does the framework decide the conditions under which an entity can be created, modified, deleted, or transitioned across states.
 
-Nên để command handler đóng vai trò adapter mỏng:
+Keep command handlers acting as thin adapters:
 
-1. Nhận tham số từ shell.
-2. Chuyển tham số sang kiểu đầu vào của use case nếu cần.
-3. Gọi application service.
-4. Chuyển kết quả hoặc lỗi thành phản hồi CLI.
+1. Receive parameters from the shell.
+2. Convert parameters to use-case input types if needed.
+3. Call the application service.
+4. Translate the result or error into a CLI response.
 
-Quy tắc nghiệp vụ nên nằm trong application service hoặc domain model. Khi đó, cùng một use case có thể được dùng từ REST API, tác vụ nền, kiểm thử hoặc một giao diện khác mà không phụ thuộc vào Spring Shell.
+Business rules should reside in application services or domain models. That allows the same use case to be called from a REST API, background jobs, tests, or another interface without depending on Spring Shell.
 
-### 3.2. Hợp đồng lệnh và trải nghiệm người dùng
+### 3.2. Command contract and user experience
 
-Ứng dụng phải thiết kế command như một giao diện công khai. Tên lệnh, option, argument, alias và giá trị mặc định cần nhất quán. Các thao tác có tác động lớn nên có cách gọi dễ nhận biết và yêu cầu xác nhận phù hợp.
+The application must design commands like a public interface. Command names, options, arguments, aliases, and default values should be consistent. High-impact operations should have clear naming and require appropriate confirmation.
 
-Ví dụ, `project delete --id 42` cần làm rõ project nào sẽ bị xóa, việc xóa có thể khôi phục không và có cần xác nhận hay không. Chỉ thêm một prompt không đủ nếu command còn được chạy trong script. Ứng dụng phải định nghĩa một cách truyền xác nhận rõ ràng hoặc một chính sách an toàn cho môi trường tự động.
+For example, `project delete --id 42` needs to clarify which project will be deleted, whether deletion is recoverable, and whether confirmation is required. Adding only an interactive prompt is insufficient if the command also runs in scripts. The application must define an explicit confirmation flag or a safety policy for automated environments.
 
-### 3.3. Quy tắc nghiệp vụ và thông báo lỗi
+### 3.3. Business rules and error messages
 
-Ứng dụng cần xác định lỗi nào có thể sửa bằng cách nhập lại, lỗi nào do trạng thái dữ liệu, lỗi nào do quyền và lỗi nào do hạ tầng. Thông báo nên nói rõ điều gì đã xảy ra và người dùng có thể làm gì tiếp theo, đồng thời tránh tiết lộ thông tin nhạy cảm.
+The application needs to determine which errors can be fixed by re-entering input, which stem from data state, which stem from permissions, and which stem from infrastructure. Messages should clearly explain what happened and what the user can do next while avoiding exposure of sensitive information.
 
-Không nên để thông báo lỗi phụ thuộc hoàn toàn vào tên exception hoặc stack trace. Stack trace hữu ích cho log chẩn đoán; người dùng CLI thường cần một thông báo ngắn, có ngữ cảnh và có thể hành động.
+Do not let error messages rely entirely on exception names or stack traces. Stack traces are valuable for diagnostic logs; CLI users usually need a short, contextual, actionable message.
 
-### 3.4. Dữ liệu, giao dịch và bảo mật
+### 3.4. Data, transactions, and security
 
-Ứng dụng chịu trách nhiệm kết nối repository, API và hệ thống bên ngoài; quản lý giao dịch; kiểm tra quyền; bảo vệ bí mật; và xác định hành vi khi thao tác thất bại giữa chừng.
+The application is responsible for connecting repositories, APIs, and external systems; managing transactions; enforcing permissions; protecting secrets; and defining behavior when an operation fails partway through.
 
-Việc command đã được đăng ký không có nghĩa mọi người dùng đều được phép gọi command đó. Ẩn command khỏi help hoặc completion cũng không thay thế cho kiểm tra phân quyền tại use case hoặc service bảo mật.
+Having a command registered does not mean every user is authorized to invoke it. Hiding a command from help or completion is also no substitute for authorization checks in the use case or security layer.
 
-### 3.5. Hợp đồng output và mã thoát
+### 3.5. Output contract and exit codes
 
-Output có thể phục vụ hai nhóm người đọc: con người và chương trình khác. Với người dùng trực tiếp, bảng, màu sắc và thông điệp có thể giúp đọc nhanh. Với script, output cần dự đoán được và ít thay đổi ngoài ý muốn.
+Output can serve two audiences: humans and other programs. For human users, tables, colors, and prose messages aid quick reading. For scripts, output must be predictable and avoid unexpected changes.
 
-Ứng dụng nên quyết định:
+The application should decide:
 
-- Kết quả thành công hiển thị những trường nào?
-- Kết quả rỗng được biểu diễn thế nào?
-- Có cần hỗ trợ định dạng máy đọc như JSON hoặc CSV không?
-- Lỗi được ghi ra đâu và có lẫn với dữ liệu đầu ra hay không?
-- Mã thoát nào đại diện cho thành công, lỗi đầu vào, lỗi nghiệp vụ hoặc lỗi hệ thống?
+- Which fields appear in a successful result?
+- How are empty results represented?
+- Should machine-readable formats such as JSON or CSV be supported?
+- Where are errors written, and are they kept separate from output data?
+- Which exit codes represent success, input errors, business errors, or system errors?
 
-Không nên dùng nội dung câu thông báo làm giao thức duy nhất để script xác định thành công. Mã thoát và định dạng output được thiết kế rõ ràng sẽ đáng tin cậy hơn.
+Do not use prose message wording as the sole protocol for scripts to determine success. Clearly designed exit codes and output formats are far more reliable.
 
-## 4. Ví dụ: chia command adapter và nghiệp vụ
+## 4. Example: separating the command adapter from business logic
 
-Giả sử ứng dụng cần tạo project mới. Service chịu trách nhiệm kiểm tra quy tắc và lưu dữ liệu:
+Suppose the application needs to create a new project. The service is responsible for validating rules and persisting data:
 
 ```java
 @Service
@@ -238,7 +238,7 @@ class ProjectService {
 }
 ```
 
-Command handler tập trung vào giao diện CLI:
+The command handler focuses on the CLI interface:
 
 ```java
 @ShellComponent
@@ -252,84 +252,83 @@ class ProjectCommands {
 
     @Command(
         command = "project create",
-        description = "Tạo project mới"
+        description = "Create a new project"
     )
     String create(@Option(longNames = "name") String name) {
         Project project = projectService.create(name);
-        return "Đã tạo project: " + project.name();
+        return "Created project: " + project.name();
     }
 }
 ```
 
-Trong ví dụ này, Spring Shell giúp nhận lệnh và binding option `--name`. Command handler chuyển yêu cầu đến service. Service chuẩn hóa tên, kiểm tra tên rỗng, kiểm tra trùng và lưu project. Các exception minh họa cần được ứng dụng định nghĩa và ánh xạ sang thông báo phù hợp.
+In this example, Spring Shell receives the command and binds the `--name` option. The command handler forwards the request to the service. The service normalizes the name, checks for blank input, checks for duplicates, and saves the project. The illustrative exceptions must be defined by the application and mapped to appropriate messages.
 
-Nếu sau này ứng dụng bổ sung REST API để tạo project, API có thể gọi cùng `ProjectService`. Quy tắc tạo project vẫn được áp dụng mà không phải sao chép vào controller hoặc command handler.
+If the application later adds a REST API to create projects, the API can call the same `ProjectService`. Project creation rules remain enforced without duplicating them in controllers or command handlers.
 
-## 5. Theo dõi một lần thực thi
+## 5. Tracing a single execution
 
-Với lệnh:
+Given the command:
 
 ```bash
 project create --name "Learning Platform"
 ```
 
-luồng xử lý có thể được đọc theo các bước:
+the processing flow can be read step by step:
 
-1. Shell runtime nhận dòng lệnh từ terminal.
-2. Parser nhận diện command `project create` và option `--name`.
-3. Framework chuyển giá trị option thành tham số của handler.
-4. Command handler gọi `ProjectService.create(...)`.
-5. Service kiểm tra quy tắc nghiệp vụ và gọi repository.
-6. Handler nhận kết quả, tạo phản hồi CLI.
-7. Runtime hiển thị kết quả; ứng dụng xác định cách phản ánh lỗi và mã thoát nếu có.
+1. The shell runtime receives the command line from the terminal.
+2. The parser identifies the `project create` command and the `--name` option.
+3. The framework passes the option value into the handler parameter.
+4. The command handler calls `ProjectService.create(...)`.
+5. The service validates business rules and calls the repository.
+6. The handler receives the result and produces the CLI response.
+7. The runtime displays the result; the application determines how errors and exit codes are reflected if any occur.
 
-Điểm cần giữ rõ là parser không kiểm tra project đã tồn tại; repository không quyết định cách hiển thị thông báo; terminal không quyết định người dùng có quyền tạo project. Mỗi lớp có một trách nhiệm riêng và trao đổi qua hợp đồng rõ ràng.
+The key distinction is that the parser does not check whether the project already exists; the repository does not decide how messages are displayed; and the terminal does not decide whether the user is allowed to create a project. Each layer has a single responsibility and communicates through clear contracts.
 
-## 6. Những lỗi thiết kế thường gặp
+## 6. Common design mistakes
 
-**Đặt toàn bộ nghiệp vụ trong command handler.** Ban đầu cách này có vẻ nhanh, nhưng logic khó tái sử dụng và khó kiểm thử khi ứng dụng có thêm giao diện khác. Hãy giữ handler mỏng và chuyển quy tắc vào use case.
+**Putting all business logic in the command handler.** This may seem fast initially, yet the logic becomes hard to reuse and test once the application gains another interface. Keep handlers thin and move rules into use cases.
 
-**Chỉ validation ở đầu vào CLI.** Một lệnh có thể được gọi từ nhiều điểm khác nhau. Quy tắc quan trọng phải được bảo vệ trong lớp nghiệp vụ; validation ở CLI chủ yếu giúp phản hồi sớm và cải thiện trải nghiệm nhập liệu.
+**Validating only at CLI input.** A command's logic may be invoked from multiple entry points. Critical rules must be protected inside the business layer; CLI-level validation primarily gives early feedback and improves the input experience.
 
-**Cho rằng có help là người dùng sẽ hiểu nghiệp vụ.** Help chỉ trình bày metadata và hướng dẫn do ứng dụng cung cấp. Mô tả cần nêu tác động, điều kiện và ví dụ đủ rõ.
+**Assuming help text makes users understand business rules.** Help only presents metadata and guidance provided by the application. Descriptions must state impacts, preconditions, and examples clearly.
 
-**Bắt buộc prompt trong mọi trường hợp.** Prompt có thể làm quy trình script bị treo hoặc không thể tự động hóa. Hãy tách dữ liệu đầu vào khỏi tương tác và định nghĩa hành vi khi không có terminal tương tác.
+**Requiring interactive prompts in every situation.** Prompts can hang scripted workflows or prevent automation. Separate input data from interactive prompting and define behavior when no interactive terminal is present.
 
-**Dùng thông báo hiển thị làm tín hiệu máy đọc.** Câu chữ có thể thay đổi theo ngôn ngữ hoặc phiên bản. Script nên dựa vào mã thoát và định dạng output đã công bố.
+**Using displayed messages as machine-readable signals.** Wording can change across languages or versions. Scripts should rely on documented exit codes and published output formats.
 
-**Xem việc ẩn command là bảo mật.** Help và completion là tiện ích khám phá. Phân quyền phải được kiểm tra tại lớp nghiệp vụ hoặc lớp bảo mật phù hợp.
+**Treating hidden commands as security.** Help and completion are discovery conveniences. Authorization must be enforced in the business layer or an appropriate security layer.
 
-**Để command handler tự quản lý trạng thái dài hạn.** Bean Spring thường có vòng đời dài. Trạng thái của một lần chạy lệnh không nên vô tình lưu trong field dùng chung của command bean; hãy truyền dữ liệu theo lời gọi hoặc dùng thành phần quản lý trạng thái có chủ đích.
+**Letting command handlers hold long-lived state.** Spring beans typically have long lifetimes. State from a single command execution should not accidentally be stored in shared fields of a command bean; pass data per invocation or use an intentional state-management component.
 
-## 7. Cách quyết định đặt logic ở đâu
+## 7. How to decide where logic belongs
 
-Khi thêm một chức năng, hãy tự hỏi câu hỏi sau:
+When adding a feature, ask the following questions:
 
-| Câu hỏi | Vị trí phù hợp |
+| Question | Appropriate location |
 |---|---|
-| Chuỗi lệnh được phân tích và tham số được binding thế nào? | Cơ chế Spring Shell |
-| Tên command, option và cách người dùng gọi là gì? | Command adapter của ứng dụng |
-| Giá trị văn bản chuyển thành kiểu miền ra sao? | Converter ở biên CLI hoặc lớp ánh xạ |
-| Giá trị có hợp lệ theo quy tắc sản phẩm không? | Validation và domain/application service |
-| Người dùng có quyền thực hiện thao tác không? | Lớp bảo mật và use case |
-| Dữ liệu được đọc, ghi và giao dịch thế nào? | Repository và application service |
-| Kết quả cần hiển thị ra terminal ra sao? | Command adapter hoặc lớp trình bày |
-| Script nhận biết thành công và thất bại thế nào? | Hợp đồng output và mã thoát của ứng dụng |
+| How is the command string parsed and how are parameters bound? | Spring Shell mechanisms |
+| What are the command name, options, and user invocation syntax? | The application's command adapter |
+| How is a text value converted into a domain type? | Converter at the CLI boundary or mapping layer |
+| Is the value valid according to product rules? | Validation and domain/application service |
+| Is the user authorized to perform the operation? | Security layer and use case |
+| How is data read, written, and transacted? | Repository and application service |
+| How should results be displayed to the terminal? | Command adapter or presentation layer |
+| How do scripts distinguish success and failure? | Application output and exit-code contract |
 
-Một quy tắc thực tế: nếu logic vẫn phải đúng khi gọi use case từ một giao diện khác, logic đó không nên chỉ nằm trong command handler. Nếu logic chỉ liên quan đến cú pháp hoặc cách tương tác với terminal, nó thường thuộc lớp adapter CLI hoặc cơ chế của Spring Shell.
+A practical rule of thumb: if the logic must still hold when invoking the use case from another interface, it should not live solely in the command handler. If the logic only concerns command syntax or terminal interaction, it usually belongs in the CLI adapter layer or Spring Shell mechanisms.
 
-## 8. Checklist khi xây dựng command
+## 8. Checklist when building a command
 
-- [ ] Command có tên, mô tả và ví dụ đủ rõ.
-- [ ] Option và argument có kiểu, tính bắt buộc và giá trị mặc định hợp lý.
-- [ ] Lỗi cú pháp và lỗi chuyển đổi được phản hồi dễ hiểu.
-- [ ] Quy tắc nghiệp vụ được kiểm tra trong use case hoặc domain.
-- [ ] Command handler không chứa quy trình nghiệp vụ dài.
-- [ ] Completion chỉ đưa ra giá trị phù hợp và không làm lộ dữ liệu người dùng không được phép xem.
-- [ ] Các thao tác nguy hiểm có chính sách xác nhận và kiểm tra quyền.
-- [ ] Command có hành vi xác định khi chạy không tương tác hoặc trong script.
-- [ ] Output và mã thoát đủ ổn định cho tự động hóa.
-- [ ] Có kiểm thử cho use case, command adapter và các tình huống lỗi quan trọng.
+- [ ] The command has a clear name, description, and examples.
+- [ ] Options and arguments have appropriate types, requiredness, and default values.
+- [ ] Syntax errors and conversion errors return understandable feedback.
+- [ ] Business rules are enforced inside the use case or domain.
+- [ ] The command handler does not contain lengthy business workflows.
+- [ ] Completion only suggests valid values and does not leak data the user is not authorized to see.
+- [ ] Dangerous operations have a confirmation policy and authorization checks.
+- [ ] The command behaves deterministically when run non-interactively or in scripts.
+- [ ] Output and exit codes are stable enough for automation.
+- [ ] Tests cover the use case, command adapter, and critical failure scenarios.
 
-Spring Shell giúp ứng dụng tập trung vào việc thiết kế một giao diện dòng lệnh nhất quán bằng cách cung cấp runtime, parser, command registration, help, completion và tiện ích terminal. Chất lượng của CLI vẫn phụ thuộc vào cách ứng dụng tổ chức use case, bảo vệ quy tắc nghiệp vụ, xử lý lỗi và công bố hợp đồng đầu vào/đầu ra. Giữ ranh giới rõ ràng giúp CLI dễ mở rộng, dễ kiểm thử và có thể phục vụ cả người dùng tương tác lẫn hệ thống tự động.
-
+Spring Shell helps an application focus on designing a consistent command-line interface by providing the runtime, parser, command registration, help, completion, and terminal utilities. The quality of the CLI still depends on how the application organizes use cases, protects business rules, handles errors, and publishes input/output contracts. Keeping clear boundaries makes the CLI easier to extend, test, and serve both interactive users and automated systems.

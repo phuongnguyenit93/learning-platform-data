@@ -1,61 +1,61 @@
-# Nâng cấp Spring AI và kiểm tra tương thích API, cấu hình
+# Upgrading Spring AI and Verifying API and Configuration Compatibility
 
-Nâng cấp Spring AI không chỉ là đổi số phiên bản dependency. Một bản nâng cấp có thể đồng thời thay đổi yêu cầu Java và Spring Boot, tên starter, package Java, API model, options, advisors, tool calling và cấu hình provider. Ứng dụng có thể biên dịch thành công nhưng vẫn gửi request sai endpoint, dùng model mặc định khác, ánh xạ metadata không đầy đủ hoặc thay đổi hành vi khi chạy production.
+Upgrading Spring AI is not simply changing a dependency version number. An upgrade can simultaneously change Java and Spring Boot requirements, starter names, Java packages, model APIs, options, advisors, tool calling, and provider configuration. An application may compile cleanly yet still send requests to the wrong endpoint, use a different default model, map metadata incompletely, or change behavior in production.
 
-Trong module **SPRING_AI_CORE**, ứng dụng Spring Boot dùng các abstraction như **ChatModel**, **ChatClient**, **Prompt** và **ChatResponse** để tích hợp mô hình AI. Quy trình nâng cấp cần xác định phiên bản đích và ma trận tương thích trước, quản lý dependency theo một release train, rà soát API cùng cấu hình provider, rồi kiểm tra từ compile đến hành vi thực tế. Sau đó triển khai theo từng giai đoạn có telemetry và phương án rollback.
+In the **SPRING_AI_CORE** module, Spring Boot applications use abstractions such as **ChatModel**, **ChatClient**, **Prompt**, and **ChatResponse** to integrate AI models. An upgrade workflow should establish the target version and compatibility matrix first, manage dependencies under a single release train, audit APIs and provider configuration, and verify everything from compilation through live behavior. Then deploy incrementally with telemetry and a rollback plan.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Lập ma trận tương thích giữa JDK, Spring Boot, Spring AI và provider integration.
-- Quản lý phiên bản Spring AI nhất quán bằng BOM trong Maven hoặc Gradle.
-- Nhận diện thay đổi có thể ảnh hưởng đến ChatModel, ChatClient, Prompt, ChatResponse, tool calling và structured output.
-- Rà soát starter artifact, package, model options và configuration properties.
-- Kiểm tra auto-configuration, bean wiring, secret và profile môi trường.
-- Xây dựng unit, context, adapter contract, integration và regression test.
-- So sánh chất lượng, latency, token usage và chi phí trước/sau nâng cấp.
-- Triển khai canary, theo dõi và rollback khi có regression.
+- Build a compatibility matrix across JDK, Spring Boot, Spring AI, and provider integrations.
+- Manage Spring AI versions consistently using a BOM in Maven or Gradle.
+- Identify changes that can affect ChatModel, ChatClient, Prompt, ChatResponse, tool calling, and structured output.
+- Audit starter artifacts, packages, model options, and configuration properties.
+- Verify auto-configuration, bean wiring, secrets, and environment profiles.
+- Build unit, context, adapter contract, integration, and regression tests.
+- Compare quality, latency, token usage, and cost before and after upgrading.
+- Execute a canary rollout, monitor, and roll back when regressions occur.
 
-## 1. Vì sao nâng cấp cần kiểm tra nhiều lớp?
+## 1. Why Does an Upgrade Require Multi-Layer Verification?
 
-Spring AI nằm giữa ứng dụng Spring Boot và API của nhà cung cấp mô hình. Một thay đổi ở một lớp có thể ảnh hưởng đến các lớp còn lại.
+Spring AI sits between the Spring Boot application and the model provider's API. A change at one layer can affect the remaining layers.
 
-| Lớp | Thành phần cần kiểm tra | Rủi ro khi nâng cấp |
+| Layer | Components to check | Upgrade risks |
 | --- | --- | --- |
-| Java | JDK, compiler target, runtime image | Dependency mới yêu cầu Java cao hơn hoặc bytecode không tương thích |
-| Spring Boot | BOM, auto-configuration, property binding | Release Spring AI đích không tương thích với Boot đang dùng |
-| Spring AI core | ChatModel, ChatClient, Prompt, ChatResponse, converter, advisor | Method signature, package hoặc kiểu dữ liệu thay đổi |
-| Provider integration | Starter, SDK, HTTP client, model options | Artifact hoặc property đổi tên; request mapping thay đổi |
-| Model/provider API | Model ID, endpoint, tool schema, media, metadata | Request bị từ chối hoặc kết quả khác trước |
-| Ứng dụng | Prompt, DTO, retry, security, metrics, persistence | Output parse khác, tool gọi lặp hoặc usage/latency tăng |
+| Java | JDK, compiler target, runtime image | New dependency requires a higher Java version or incompatible bytecode |
+| Spring Boot | BOM, auto-configuration, property binding | Target Spring AI release is incompatible with the active Boot version |
+| Spring AI core | ChatModel, ChatClient, Prompt, ChatResponse, converters, advisors | Method signatures, packages, or data types change |
+| Provider integration | Starters, SDKs, HTTP clients, model options | Artifacts or properties renamed; request mapping changes |
+| Model/provider API | Model ID, endpoint, tool schemas, media, metadata | Requests rejected or outputs differ from before |
+| Application | Prompts, DTOs, retries, security, metrics, persistence | Outputs parse differently, tools loop, or usage/latency increases |
 
-Hãy xem nâng cấp là thay đổi hợp đồng giữa các lớp. Mục tiêu không chỉ là giữ ứng dụng khởi động được, mà còn bảo đảm model được chọn đúng, request gửi đến đúng endpoint, dữ liệu được chuyển đổi đúng và kết quả vẫn đáp ứng yêu cầu nghiệp vụ.
+Treat an upgrade as a contract change across layers. The goal is not merely keeping the application bootable, but ensuring the right model is selected, requests hit the right endpoint, data converts properly, and results still meet business requirements.
 
-## 2. Kiểm kê hệ thống và lập ma trận tương thích
+## 2. Inventorying the System and Building a Compatibility Matrix
 
-Trước khi sửa dependency, ghi lại phiên bản hiện tại và phiên bản đích. Trong ứng dụng nhiều module, kiểm tra cả cấu hình ở root build và module chứa provider integration.
+Before editing dependencies, record the current versions and target versions. In multi-module applications, check both root build configuration and modules containing provider integrations.
 
-| Thành phần | Nội dung cần ghi nhận | Nguồn xác minh |
+| Component | What to record | Verification source |
 | --- | --- | --- |
-| JDK | Phiên bản dùng khi build và runtime | Build toolchain, container image |
-| Spring Boot | Plugin/BOM và dependency management hiện tại | Spring Boot release notes |
-| Spring Framework | Phiên bản được Boot quản lý | Spring Boot dependency management |
-| Spring AI | BOM/release train hiện tại và đích | Spring AI compatibility matrix, release notes |
-| Provider starter | Artifact và version đang dùng | Provider integration reference |
-| Provider SDK/HTTP client | Version được resolve thực tế | Dependency tree |
-| Model/API | Model ID, endpoint, API version, region | Tài liệu provider và contract test |
-| Tính năng | Chat, tools, structured output, streaming, media, embeddings | Code và test hiện có |
+| JDK | Versions used for build and runtime | Build toolchain, container image |
+| Spring Boot | Current plugin/BOM and dependency management | Spring Boot release notes |
+| Spring Framework | Version managed by Boot | Spring Boot dependency management |
+| Spring AI | Current and target BOM/release train | Spring AI compatibility matrix, release notes |
+| Provider starter | Active artifact and version | Provider integration reference |
+| Provider SDK/HTTP client | Actual resolved version | Dependency tree |
+| Model/API | Model ID, endpoint, API version, region | Provider documentation and contract tests |
+| Features | Chat, tools, structured output, streaming, media, embeddings | Existing code and tests |
 
-Xác minh release đích hỗ trợ JDK và Spring Boot đang dùng. Nếu release train không hỗ trợ Boot hiện tại, cần nâng Boot theo một bước có kiểm soát hoặc chọn Spring AI release tương thích. Không suy ra tương thích chỉ vì Maven hoặc Gradle resolve dependency thành công.
+Verify that the target release supports your active JDK and Spring Boot versions. If the release train does not support the current Boot version, upgrade Boot in a controlled step or pick a compatible Spring AI release. Never infer compatibility simply because Maven or Gradle resolves dependencies successfully.
 
-Ghi cả plugin build và dependency transitive. Tránh để mỗi module trong một ứng dụng tự khai báo một version Spring AI khác nhau. Với mỗi provider, ghi rõ endpoint, model/deployment, credential source, region và capability cần thiết.
+Record both build plugins and transitive dependencies. Avoid letting individual modules inside one application declare different Spring AI versions. For each provider, record the endpoint, model/deployment, credential source, region, and required capabilities.
 
-## 3. Quản lý phiên bản bằng Spring AI BOM
+## 3. Managing Versions with the Spring AI BOM
 
-Spring AI phát hành BOM để quản lý version nhất quán giữa core và provider integrations. Dùng BOM giúp tránh việc module core và starter provider bị kéo từ các release train khác nhau.
+Spring AI publishes a BOM to keep versions consistent across core and provider integrations. Using the BOM prevents core modules and provider starters from being pulled from different release trains.
 
 ### 3.1. Maven
 
-Ví dụ khai báo BOM trong dependency management:
+Example BOM declaration in dependency management:
 
 ~~~xml
 <properties>
@@ -75,13 +75,13 @@ Ví dụ khai báo BOM trong dependency management:
 </dependencyManagement>
 ~~~
 
-Thay **SPRING_AI_RELEASE** bằng một release đã xác minh tương thích với JDK và Spring Boot của dự án. Sau khi import BOM, khai báo starter theo đúng artifact ID của release train đó và thường không cần gắn version riêng cho từng artifact do BOM quản lý.
+Replace **SPRING_AI_RELEASE** with a release verified to be compatible with your project's JDK and Spring Boot. After importing the BOM, declare starters using the exact artifact IDs of that release train and typically omit individual versions for BOM-managed artifacts.
 
-Không tự pin một version khác cho module core hoặc provider SDK nếu release train đã quản lý chúng, trừ khi migration guide yêu cầu override cụ thể. Override dependency transitive có thể tạo lỗi runtime dù compile thành công.
+Do not manually pin a different version for a core module or provider SDK already managed by the release train unless the migration guide explicitly requires an override. Overriding transitive dependencies can cause runtime errors even when compilation succeeds.
 
 ### 3.2. Gradle
 
-Với Gradle Kotlin DSL, có thể import BOM qua platform:
+With Gradle Kotlin DSL, you can import the BOM via `platform`:
 
 ~~~kotlin
 dependencies {
@@ -90,126 +90,126 @@ dependencies {
 }
 ~~~
 
-Khai báo springAiVersion trong version catalog hoặc cấu hình tập trung. Artifact **spring-ai-starter-model-openai** minh họa quy ước starter ở các dòng phát hành mới; dòng cũ có thể dùng artifact khác. Luôn xác minh artifact ID trong tài liệu của release đích.
+Declare `springAiVersion` in a version catalog or centralized configuration. The artifact **spring-ai-starter-model-openai** illustrates the starter naming convention in newer release lines; older lines may use different artifacts. Always verify artifact IDs in the target release's documentation.
 
-### 3.3. Kiểm tra dependency đã resolve
+### 3.3. Inspecting Resolved Dependencies
 
-Sau khi đổi BOM, kiểm tra dependency tree:
+After changing the BOM, inspect the dependency tree:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.springframework.ai
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Có thể dùng dependencyInsight để tìm dependency kéo một version cụ thể. Chú ý:
+You can use `dependencyInsight` to locate which dependency pulls a specific version. Watch out for:
 
-- Nhiều version Spring AI core hoặc module cùng nhóm.
-- Provider SDK bị override bởi dependency trực tiếp.
-- Hai starter cùng tạo một loại auto-configuration ngoài dự kiến.
-- Spring Framework hoặc Spring Boot bị ép version ngoài BOM.
-- HTTP/JSON library bị nâng hoặc hạ ngoài kế hoạch.
-- Test runtime và application runtime dùng các API khác version.
+- Multiple versions of Spring AI core or modules in the same group.
+- Provider SDKs overridden by direct dependencies.
+- Two starters unexpectedly producing the same kind of auto-configuration.
+- Spring Framework or Spring Boot versions forced outside the BOM.
+- HTTP/JSON libraries upgraded or downgraded unintentionally.
+- Test runtime and application runtime using different API versions.
 
-Lưu kết quả trước và sau nâng cấp để review. Không giải quyết xung đột bằng cách ép mọi dependency lên phiên bản mới nhất; cần xác định module nào được BOM quản lý và chỉ override khi có căn cứ tương thích.
+Save outputs before and after upgrading for review. Never resolve conflicts by forcing every dependency to the latest version; identify which modules are BOM-managed and override only with compatibility justification.
 
-## 4. Đọc release notes và migration guide
+## 4. Reading Release Notes and Migration Guides
 
-Không cần rà mọi tính năng Spring AI nếu ứng dụng chỉ dùng một phần nhỏ. Trước hết, lập danh sách API và capability đang thực sự được sử dụng:
+You do not need to audit every Spring AI feature if your application uses only a subset. First, list the APIs and capabilities actually in use:
 
-- ChatModel.call(Prompt) và/hoặc ChatModel.stream(Prompt).
-- ChatClient builder, default system prompt, advisors và fluent request API.
-- Prompt, message roles, UserMessage, AssistantMessage và Media.
-- ChatResponse, generation, metadata, finish reason và usage.
-- Model options, sampling parameters và model selection.
-- PromptTemplate, output converters và entity conversion.
-- Tool calling, @Tool, @ToolParam và tool execution callbacks.
-- Embedding, vector store, document reader hoặc RAG nếu có.
-- Streaming, observation, tracing và metrics.
-- Provider-specific properties, HTTP client và retry behavior.
+- ChatModel.call(Prompt) and/or ChatModel.stream(Prompt).
+- ChatClient builder, default system prompts, advisors, and fluent request API.
+- Prompt, message roles, UserMessage, AssistantMessage, and Media.
+- ChatResponse, generation, metadata, finish reason, and usage.
+- Model options, sampling parameters, and model selection.
+- PromptTemplate, output converters, and entity conversion.
+- Tool calling, @Tool, @ToolParam, and tool execution callbacks.
+- Embeddings, vector stores, document readers, or RAG if used.
+- Streaming, observation, tracing, and metrics.
+- Provider-specific properties, HTTP clients, and retry behavior.
 
-Với mỗi mục, ghi API đang dùng, API thay thế nếu có, thay đổi hành vi và test cần chạy.
+For each item, record the current API, replacement API if any, behavioral changes, and tests to run.
 
-| Loại thay đổi | Điều cần tìm trong migration guide |
+| Change category | What to look for in the migration guide |
 | --- | --- |
-| API removed/deprecated | Method cũ còn tồn tại không, khi nào bị loại bỏ và API thay thế |
-| Package/class moved | Import mới, module chứa class và dependency cần thiết |
-| Signature changed | Kiểu tham số, kiểu trả về, generic type và exception |
-| Default changed | Model mặc định, timeout, options, retry hoặc serialization |
-| Behavior changed | Tool call, finish reason, usage, content mapping hoặc streaming |
-| Configuration changed | Property prefix, tên field, kiểu dữ liệu và precedence |
-| Starter changed | Artifact ID, auto-configuration và dependency transitive |
-| Capability changed | Model/API hỗ trợ modality, structured output hoặc tool calling |
+| API removed/deprecated | Whether the old method still exists, when it is removed, and its replacement |
+| Package/class moved | New import, owning module, and required dependencies |
+| Signature changed | Parameter types, return types, generic types, and exceptions |
+| Default changed | Default model, timeouts, options, retries, or serialization |
+| Behavior changed | Tool calls, finish reasons, usage, content mapping, or streaming |
+| Configuration changed | Property prefixes, field names, data types, and precedence |
+| Starter changed | Artifact IDs, auto-configuration, and transitive dependencies |
+| Capability changed | Model/API support for modalities, structured output, or tool calling |
 
-Tìm các annotation @Deprecated, compiler warning, import cũ, constructor/builder thay đổi, property không còn được bind và test fixture theo signature cũ. Nếu nâng qua nhiều release, đọc các migration note trung gian có ảnh hưởng đến API đang sử dụng. Đừng chỉ tìm method bị xóa: thay đổi default hoặc mapping có thể gây regression mà không tạo compile error.
+Look for `@Deprecated` annotations, compiler warnings, old imports, changed constructors/builders, properties no longer bound, and test fixtures relying on old signatures. If upgrading across multiple releases, read intermediate migration notes affecting the APIs you use. Never look only for removed methods: changed defaults or mappings can cause regressions without any compile error.
 
-## 5. Rà soát API cốt lõi của Spring AI
+## 5. Auditing Core Spring AI APIs
 
-| API | Vai trò | Điểm cần xác minh |
+| API | Role | What to verify |
 | --- | --- | --- |
-| ChatModel | Gọi chat model ở mức abstraction | Signature call/stream, model options và response metadata |
-| ChatClient | API fluent xây dựng lời gọi chat | Builder, default prompt, advisors, tools và response spec |
-| Prompt | Mang message và options của request | Constructor, message collection và cách truyền options |
-| ChatResponse | Kết quả model gồm generation và metadata | Output, usage, finish reason và response metadata |
-| Message/UserMessage | Biểu diễn message và nội dung người dùng | Role, media, constructor và serialization |
-| ChatOptions | Tùy chọn sinh nội dung | Generic options và provider-specific options |
-| ToolCallback | Cầu nối thực thi tool | Annotation, schema, callback provider và tool result |
-| Advisors/ChatMemory | Bổ sung hành vi quanh lời gọi chat | Thứ tự advisor, API memory và repository configuration |
+| ChatModel | Abstraction-level chat model invocation | `call`/`stream` signatures, model options, and response metadata |
+| ChatClient | Fluent API for building chat calls | Builder, default prompts, advisors, tools, and response spec |
+| Prompt | Carries request messages and options | Constructors, message collections, and how options are passed |
+| ChatResponse | Model result with generations and metadata | Output, usage, finish reason, and response metadata |
+| Message/UserMessage | Represents messages and user content | Role, media, constructors, and serialization |
+| ChatOptions | Generation options | Generic options and provider-specific options |
+| ToolCallback | Bridge for tool execution | Annotations, schemas, callback providers, and tool results |
+| Advisors/ChatMemory | Adds behavior around chat calls | Advisor ordering, memory API, and repository configuration |
 
-Ví dụ một lời gọi cấp cao:
+Example high-level calls:
 
 ~~~java
 ChatResponse response = chatModel.call(prompt);
 
 String answer = chatClient.prompt()
-        .user("Giải thích dependency injection trong Spring.")
+        .user("Explain dependency injection in Spring.")
         .call()
         .content();
 ~~~
 
-Đây là ví dụ khái niệm; xác minh method, package và cách khởi tạo theo phiên bản đích. Kiểm tra cả code gọi API lẫn test fixture tạo ChatResponse, Generation và Message. Nếu ứng dụng dùng ChatModel trực tiếp, rà cách tạo Prompt và đọc ChatResponse. Nếu dùng ChatClient, kiểm tra builder defaults và request-level options.
+This is a conceptual example; verify methods, packages, and initialization for the target version. Check both API-calling code and test fixtures constructing `ChatResponse`, `Generation`, and `Message`. If the application uses `ChatModel` directly, review how `Prompt` is created and `ChatResponse` is read. If using `ChatClient`, verify builder defaults and request-level options.
 
-### 5.1. Model options không dùng thay thế tùy tiện giữa provider
+### 5.1. Model Options Are Not Arbitrarily Interchangeable Across Providers
 
-Provider có thể khác tên tham số, miền giá trị hoặc cách diễn giải temperature, top-p, token limit, stop sequence và response format. Không dùng một ChatOptions của provider A cho model/provider B nếu integration không hỗ trợ kiểu đó.
+Providers may differ in parameter names, value ranges, or how they interpret temperature, top-p, token limits, stop sequences, and response formats. Never pass provider A's `ChatOptions` to model/provider B unless the integration supports that type.
 
-Giữ cấu hình model-specific gần bean ChatModel tương ứng. Ưu tiên immutable configuration hoặc tạo options theo request; không sửa object options dùng chung trước mỗi request vì request đồng thời có thể ảnh hưởng lẫn nhau. Kiểm tra default value vì provider hoặc Spring AI có thể thay đổi mặc định sau nâng cấp.
+Keep model-specific configuration close to the corresponding `ChatModel` bean. Prefer immutable configuration or per-request option creation; never mutate a shared options object before each request because concurrent requests can interfere with each other. Check default values because providers or Spring AI may change defaults after an upgrade.
 
-## 6. Kiểm tra provider starter, endpoint và auto-configuration
+## 6. Checking Provider Starters, Endpoints, and Auto-Configuration
 
-Mỗi provider integration có thể có starter artifact, configuration prefix, SDK và capability riêng. Xác minh:
+Each provider integration may have its own starter artifact, configuration prefix, SDK, and capabilities. Verify:
 
-- Artifact ID hiện tại và artifact ID của release đích.
-- Auto-configuration class/condition và bean được tạo.
-- Tên property, kiểu property và giá trị mặc định.
-- Model ID, endpoint/base URL, API version và region.
-- Cách truyền credential, organization/project và deployment.
-- Timeout, connection pool, retry và HTTP client.
-- Hỗ trợ image/audio/video/document, structured output và tool calling.
+- Current artifact ID and target release artifact ID.
+- Auto-configuration classes/conditions and registered beans.
+- Property names, property types, and default values.
+- Model ID, endpoint/base URL, API version, and region.
+- How credentials, organization/project, and deployments are passed.
+- Timeouts, connection pools, retries, and HTTP client.
+- Support for image/audio/video/document, structured output, and tool calling.
 
-Một số dòng Spring AI cũ dùng artifact theo dạng spring-ai-openai-spring-boot-starter; các dòng mới chuyển sang quy ước spring-ai-starter-model-openai. Đây là ví dụ về thay đổi tên starter, không phải quy tắc bảo đảm cho mọi provider hoặc mọi release.
+Some older Spring AI lines used artifacts like `spring-ai-openai-spring-boot-starter`; newer lines switched to the `spring-ai-starter-model-openai` convention. This is an example of a starter rename, not a guaranteed rule for every provider or release.
 
-Không suy ra đổi tên starter đồng nghĩa property cũng đổi tên theo cùng quy tắc. Artifact naming và configuration property là hai hợp đồng độc lập. Kiểm tra reference của provider integration đúng phiên bản.
+Do not infer that a starter rename means properties were renamed by the same rule. Artifact naming and configuration properties are independent contracts. Check the provider integration reference for the exact version.
 
-Sau nâng cấp, kiểm tra bean wiring:
+After upgrading, inspect bean wiring:
 
-- ChatModel nào được tạo và bean nào là primary.
-- Nhiều provider có tạo nhiều bean cùng kiểu không.
-- ChatClient.Builder có nhận đúng model mặc định không.
-- Các @Qualifier còn trỏ đúng bean.
-- Advisor, ChatMemory, ToolCallbackProvider và vector store có được khởi tạo không.
-- Bean thủ công có khiến auto-configuration back off ngoài ý muốn không.
-- Profile test, staging và production có nạp đúng property không.
+- Which `ChatModel` beans are created and which bean is primary.
+- Whether multiple providers create multiple beans of the same type.
+- Whether `ChatClient.Builder` receives the right default model.
+- Whether `@Qualifier` annotations still point to the intended beans.
+- Whether Advisors, `ChatMemory`, `ToolCallbackProvider`, and vector stores initialize properly.
+- Whether manual beans inadvertently cause auto-configuration to back off.
+- Whether test, staging, and production profiles load the expected properties.
 
-Với ứng dụng nhiều model, đặt tên bean rõ ràng và inject bằng @Qualifier. Không dựa vào thứ tự auto-configuration hoặc một bean mặc định không được xác định.
+In multi-model applications, assign explicit bean names and inject via `@Qualifier`. Never rely on auto-configuration ordering or an unspecified default bean.
 
-## 7. Rà soát property binding, profile và secret
+## 7. Auditing Property Binding, Profiles, and Secrets
 
-Provider starter thường dùng prefix riêng trong application.yml. Ví dụ cấu hình OpenAI theo một dòng starter mới có thể có dạng:
+Provider starters typically use distinct prefixes in `application.yml`. An example OpenAI configuration in a newer starter line might look like:
 
 ~~~yaml
 spring:
@@ -221,21 +221,21 @@ spring:
           model: OPENAI_CHAT_MODEL
 ~~~
 
-Các giá trị trên là placeholder minh họa, không phải secret hoặc model ID dùng trực tiếp. Prefix, tên property và vị trí options có thể thay đổi giữa release hoặc loại model. Đối chiếu property reference của starter đích và xác minh bằng context test.
+The values above are illustrative placeholders, not live secrets or model IDs. Prefixes, property names, and option locations can change across releases or model types. Cross-check the target starter's property reference and verify with context tests.
 
-Rà soát các nhóm cấu hình:
+Audit these configuration groups:
 
-- API key, endpoint/base URL và deployment/model ID.
-- Chat options như temperature, token limit, response format và stop sequences.
-- Embedding, image, audio và transcription/speech options nếu ứng dụng dùng.
-- Connection timeout, response timeout, proxy và connection pool.
-- Retry, backoff, rate limit và quota handling.
-- Advisor, ChatMemory, vector store và tool callback.
-- Observability, tracing và property liên quan nội dung nhạy cảm.
+- API keys, endpoints/base URLs, and deployment/model IDs.
+- Chat options such as temperature, token limits, response formats, and stop sequences.
+- Embedding, image, audio, and transcription/speech options if used.
+- Connection timeouts, response timeouts, proxies, and connection pools.
+- Retries, backoff, rate limits, and quota handling.
+- Advisors, `ChatMemory`, vector stores, and tool callbacks.
+- Observability, tracing, and sensitive-content properties.
 
-Property cũ có thể bị bỏ qua trong khi ứng dụng vẫn khởi động và dùng default ngoài dự kiến. Xác minh model và endpoint thực tế sau binding.
+Deprecated or removed properties may be silently ignored while the application still starts using unexpected defaults. Verify the actual model and endpoint after binding.
 
-Có thể gom cấu hình riêng của ứng dụng bằng ConfigurationProperties để xác thực policy nội bộ:
+You can group application-owned configuration with `@ConfigurationProperties` to validate internal policies:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -252,86 +252,86 @@ public record AiApplicationProperties(
 ) {}
 ~~~
 
-Đây là cấu hình do ứng dụng định nghĩa, không phải property chuẩn của Spring AI. Đăng ký configuration properties bằng scanning hoặc EnableConfigurationProperties và thêm Bean Validation implementation. Việc validate app.ai không thay thế kiểm tra property của provider starter; cần kiểm tra cả hai lớp.
+This is application-defined configuration, not standard Spring AI properties. Register configuration properties with scanning or `EnableConfigurationProperties` and include a Bean Validation implementation. Validating `app.ai` does not replace checking provider starter properties; both layers must be verified.
 
-Tách cấu hình theo môi trường:
+Separate configuration by environment:
 
-| Môi trường | Cấu hình phù hợp |
+| Environment | Appropriate configuration |
 | --- | --- |
-| Local development | Model cục bộ hoặc credential developer có quyền giới hạn |
-| Automated test | Secret riêng cho test, quota nhỏ và model cố định |
-| Staging | Endpoint/model gần production nhưng dùng dữ liệu thử nghiệm |
-| Production | Secret manager, endpoint được phê duyệt, quota và policy vận hành đầy đủ |
+| Local development | Local model or developer credentials with restricted permissions |
+| Automated tests | Dedicated test secrets, small quotas, and fixed models |
+| Staging | Near-production endpoint/model using test data |
+| Production | Secret manager, approved endpoints, quotas, and full operational policies |
 
-Không commit API key vào YAML, Docker image hoặc file build. Khi đổi property name, cập nhật manifest, Helm values, Kubernetes Secret reference và CI variables cùng lúc. Không bật debug configuration theo cách làm lộ secret qua log hoặc Actuator endpoint không được bảo vệ.
+Never commit API keys into YAML, Docker images, or build files. When property names change, update manifests, Helm values, Kubernetes Secret references, and CI variables together. Never enable debug configuration in a way that leaks secrets into logs or unprotected Actuator endpoints.
 
-## 8. Kiểm tra các tính năng phụ thuộc API
+## 8. Checking API-Dependent Features
 
-### 8.1. Tool calling và advisors
+### 8.1. Tool Calling and Advisors
 
-Với tool calling, xác minh annotation/package, cách đăng ký tool, tool name, description và parameter schema. Kiểm tra arguments được parse đúng kiểu, tool callback được gọi đúng số lần, tool result trở lại hội thoại đúng role/type và provider/model đích còn hỗ trợ tool calling.
+For tool calling, verify annotations/packages, tool registration, tool names, descriptions, and parameter schemas. Verify arguments parse into the right types, tool callbacks execute the expected number of times, tool results return to the conversation with the right role/type, and the target provider/model still supports tool calling.
 
-Tool có side effect vẫn phải được bảo vệ bằng authorization, idempotency và audit. Một thay đổi adapter có thể làm tool schema hoặc chu kỳ thực thi khác trước dù code vẫn biên dịch.
+Tools with side effects must still be protected by authorization, idempotency, and auditing. An adapter change can alter tool schemas or execution cycles even when code still compiles.
 
-Với advisors, kiểm tra thứ tự thực thi, context key/type, memory/retrieval tenant filter và cách exception được truyền. Đảm bảo advisor không vô tình ghi log nội dung nhạy cảm.
+For advisors, verify execution order, context keys/types, memory/retrieval tenant filters, and exception propagation. Ensure advisors do not inadvertently log sensitive content.
 
-### 8.2. Structured output và PromptTemplate
+### 8.2. Structured Output and PromptTemplate
 
-Structured output phụ thuộc schema, provider capability, output converter, JSON parser và validation của ứng dụng. Kiểm tra:
+Structured output depends on schemas, provider capabilities, output converters, JSON parsers, and application validation. Verify:
 
-- API entity(...) hoặc converter đang sử dụng.
-- Package và constructor của output converter.
-- Cách schema/format instructions được tạo.
-- JSON Schema keyword mà provider hỗ trợ.
-- Jackson configuration, enum mapping, date/time và numeric coercion.
-- Trường optional, nullable và required có giữ cùng semantics không.
-- Bean Validation và domain validation có tiếp tục chạy sau conversion không.
+- The `entity(...)` API or converter in use.
+- Package and constructor of the output converter.
+- How schema/format instructions are generated.
+- Which JSON Schema keywords the provider supports.
+- Jackson configuration, enum mapping, date/time handling, and numeric coercion.
+- Whether optional, nullable, and required fields retain the same semantics.
+- Whether Bean Validation and domain validation continue running after conversion.
 
-Với PromptTemplate, kiểm tra placeholder syntax, renderer, delimiter và cách xử lý biến thiếu/null. Nếu template có JSON literal hoặc code snippet chứa dấu ngoặc, xác minh renderer không diễn giải nhầm thành placeholder. Giữ test cho quote, backslash, newline, Unicode và nội dung người dùng cung cấp.
+For `PromptTemplate`, verify placeholder syntax, renderers, delimiters, and handling of missing/null variables. If templates contain JSON literals or code snippets with braces, verify the renderer does not misinterpret them as placeholders. Keep tests for quotes, backslashes, newlines, Unicode, and user-supplied content.
 
-Không coi việc entity(MyDto.class) trả object là bằng chứng object hợp lệ. Parse/conversion và validation là hai giai đoạn khác nhau. Kiểm tra malformed JSON, missing field, enum lạ, giá trị ngoài miền và domain invariant.
+Do not treat `entity(MyDto.class)` returning an object as proof the object is valid. Parsing/conversion and validation are two separate stages. Test malformed JSON, missing fields, unknown enums, out-of-range values, and domain invariants.
 
-### 8.3. Streaming và metadata
+### 8.3. Streaming and Metadata
 
-Streaming cần được kiểm tra riêng với request đồng bộ:
+Streaming must be tested separately from synchronous requests:
 
-- Kiểu trả về của stream() và generic type.
-- Nội dung phát ra là token, text chunk hay ChatResponse delta.
-- Metadata được phát trong chunk hay chỉ ở event cuối.
-- Finish reason có được cung cấp và ánh xạ không.
-- Cancellation có truyền đến HTTP client/provider không.
-- Error sau một số chunk được xử lý ra sao.
-- Client disconnect có hủy subscriber không.
-- Proxy/gateway có buffer response không.
+- Return type and generic type of `stream()`.
+- Whether emitted items are tokens, text chunks, or `ChatResponse` deltas.
+- Whether metadata arrives in chunks or only on the final event.
+- Whether finish reasons are provided and mapped.
+- Whether cancellation propagates to the HTTP client/provider.
+- How errors after partial chunks are handled.
+- Whether client disconnects cancel the subscriber.
+- Whether proxies/gateways buffer responses.
 
-Nếu ứng dụng đo TTFT/TTFC, xác minh đúng sự kiện được đo sau nâng cấp. “First chunk” không nhất thiết tương đương token đầu tiên. Đo riêng model stream completion và HTTP/client completion.
+If the application measures TTFT/TTFC, verify the exact event measured after upgrading. "First chunk" does not necessarily equal the first token. Measure model stream completion and HTTP/client completion separately.
 
-Với ChatResponse metadata, kiểm tra usage, finish reason, model ID và response ID. Nếu provider không còn trả một trường, ghi unavailable/unknown theo hợp đồng telemetry thay vì tự gán default khiến dashboard hiểu nhầm.
+For `ChatResponse` metadata, check usage, finish reason, model ID, and response ID. If a provider stops returning a field, record unavailable/unknown per the telemetry contract rather than assigning misleading defaults on dashboards.
 
-### 8.4. Media và các capability khác
+### 8.4. Media and Other Capabilities
 
-Nếu dùng image, audio, video hoặc document input, kiểm tra MIME type, serialization, giới hạn payload và capability của đúng model/provider. Không suy ra model mới hỗ trợ modality chỉ vì abstraction Spring AI không đổi. Với embeddings và vector store, xác minh embedding model/version, vector dimension, distance metric và tính tương thích với index hiện tại.
+If using image, audio, video, or document inputs, verify MIME types, serialization, payload limits, and capabilities of the exact model/provider. Never assume a new model supports a modality simply because the Spring AI abstraction did not change. For embeddings and vector stores, verify the embedding model/version, vector dimensions, distance metrics, and compatibility with existing indexes.
 
-## 9. Xây dựng bộ kiểm thử sau nâng cấp
+## 9. Building the Post-Upgrade Test Suite
 
-Nên phân tầng kiểm thử để phát hiện lỗi sớm và không phụ thuộc hoàn toàn vào provider thật.
+Layer tests to catch issues early without relying entirely on live providers.
 
-| Tầng test | Phạm vi | Mục tiêu |
+| Test layer | Scope | Goal |
 | --- | --- | --- |
-| Dependency resolution | BOM, starter và provider SDK | Không có version conflict ngoài chủ đích |
-| Compile/API test | Main source và test source | Phát hiện method, package hoặc signature đã đổi |
-| Unit test | Prompt factory, options mapping, policy, converter, exception mapping | Xác minh logic ứng dụng độc lập provider |
-| Configuration/context test | Application context, profile và properties | Xác minh bean, property binding và auto-configuration |
-| Adapter contract test | HTTP mock server hoặc provider test endpoint | Xác minh path, headers, payload, response và error mapping |
-| Provider smoke test | Model/provider thật hoặc model local | Xác nhận capability và hành vi thực tế |
-| Regression/evaluation | Tập prompt, tool, DTO và media đại diện | So sánh chất lượng, finish reason, usage và lỗi |
-| Load/performance test | Workload tương đương trước/sau | Đo latency, concurrency, throughput và chi phí |
+| Dependency resolution | BOM, starters, and provider SDKs | No unintended version conflicts |
+| Compile/API tests | Main source and test source | Detect changed methods, packages, or signatures |
+| Unit tests | Prompt factories, options mapping, policies, converters, exception mapping | Verify application logic independently of providers |
+| Configuration/context tests | Application context, profiles, and properties | Verify beans, property binding, and auto-configuration |
+| Adapter contract tests | HTTP mock server or provider test endpoint | Verify paths, headers, payloads, responses, and error mapping |
+| Provider smoke tests | Real model/provider or local model | Confirm real capabilities and runtime behavior |
+| Regression/evaluation | Representative prompts, tools, DTOs, and media | Compare quality, finish reasons, usage, and errors |
+| Load/performance tests | Equivalent before/after workload | Measure latency, concurrency, throughput, and cost |
 
-Không dùng integration test với model thật cho mọi trường hợp unit. Mock/HTTP stub phù hợp để kiểm tra mapping, timeout, status code và retry; provider thật cần thiết để xác nhận capability và API contract thực tế.
+Do not use live-model integration tests for unit-level cases. Mocks/HTTP stubs are ideal for testing mapping, timeouts, status codes, and retries; live providers are needed to verify real capabilities and API contracts.
 
-### 9.1. Kiểm tra cấu hình bằng Spring Boot test
+### 9.1. Testing Configuration with Spring Boot Tests
 
-Một context test có thể xác minh bean và cấu hình nội bộ được tạo đúng:
+A context test can verify beans and internal configuration are created properly:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -361,130 +361,130 @@ class AiConfigurationTest {
 }
 ~~~
 
-Ví dụ kiểm tra property do ứng dụng định nghĩa. Nếu context cần provider bean nhưng test không gọi mạng, dùng mock/disabled auto-configuration hoặc cấu hình test provider phù hợp. Không đặt API key production trong test. Bổ sung test khi thiếu property bắt buộc hoặc giá trị nằm ngoài miền cho phép.
+This example tests application-defined properties. If the context requires provider beans without making network calls, use mocks/disabled auto-configuration or an appropriate test provider configuration. Never put production API keys into tests. Add tests for missing required properties and out-of-range values.
 
-### 9.2. Kiểm tra provider adapter bằng HTTP mock
+### 9.2. Testing Provider Adapters with HTTP Mocks
 
-Dùng MockWebServer, WireMock hoặc HTTP test server phù hợp để xác minh:
+Use `MockWebServer`, WireMock, or a suitable HTTP test server to verify:
 
-- URL/path và HTTP method.
-- Header xác thực và content type, không in secret trong assertion output.
-- Model name và model options.
-- Message roles, tool schema và media payload.
-- Cách parse content, usage, finish reason và response ID.
-- Mapping lỗi 400, 401, 403, 429, 5xx và timeout.
-- Retry/Retry-After và cancellation behavior nếu adapter hỗ trợ.
+- URL/path and HTTP method.
+- Auth headers and content types, without printing secrets in assertion output.
+- Model name and model options.
+- Message roles, tool schemas, and media payloads.
+- Parsing of content, usage, finish reason, and response ID.
+- Mapping of 400, 401, 403, 429, 5xx errors, and timeouts.
+- Retry/`Retry-After` and cancellation behavior if supported by the adapter.
 
-Mock server giúp test xác định và không tốn token. Nó chỉ chứng minh ứng dụng gửi/đọc đúng hợp đồng mà test định nghĩa, không chứng minh provider thật vẫn chấp nhận payload. Cần một số smoke test có kiểm soát với endpoint thật trước rollout.
+Mock servers keep tests deterministic and cost zero tokens. They prove only that the application sends/reads the contract defined by the test—not that the real provider still accepts the payload. Controlled smoke tests against the real endpoint remain necessary before rollout.
 
-## 10. Provider smoke test và đánh giá regression
+## 10. Provider Smoke Tests and Regression Evaluation
 
-Provider smoke test nên dùng credential riêng, model ID cố định, prompt ngắn và giới hạn output. Kiểm tra request được chấp nhận, response có nội dung và metadata cần thiết. Nếu dùng model local, xác minh server đang chạy, base URL đúng và model đã được tải.
+Provider smoke tests should use dedicated credentials, a fixed model ID, short prompts, and capped output. Verify requests are accepted and responses contain expected content and metadata. If using a local model, verify the server is running, the base URL is accurate, and the model is loaded.
 
-Cùng một prompt có thể cho kết quả khác sau nâng cấp vì model, API defaults, serializer, prompt rendering hoặc provider behavior thay đổi. So sánh:
+The same prompt can yield different outputs after upgrading because models, API defaults, serializers, prompt rendering, or provider behavior changed. Compare:
 
-- Tỷ lệ response hợp lệ và conversion failure.
-- Finish reason như stop, length, refusal/content filter hoặc tool call.
+- Valid response rate and conversion failure rate.
+- Finish reasons such as stop, length, refusal/content filter, or tool call.
 - Structured output schema validation pass rate.
-- Tool selection accuracy, arguments validity và số lần thực thi.
-- TTFT, total completion latency và HTTP end-to-end latency.
-- Input/output token usage và chi phí ước tính.
-- Rate limit, timeout, retry và provider error rate.
-- Kết quả trên các ngôn ngữ, modality và nhóm tác vụ đại diện.
+- Tool selection accuracy, argument validity, and invocation counts.
+- TTFT, total completion latency, and end-to-end HTTP latency.
+- Input/output token usage and estimated cost.
+- Rate limits, timeouts, retries, and provider error rates.
+- Results across representative languages, modalities, and task groups.
 
-Dùng tập prompt cố định có tiêu chí đánh giá, nhưng không yêu cầu output giống hệt từng ký tự. Có thể chạy nhiều lần cho tác vụ biến thiên cao và đánh giá theo schema, rubric, nguồn tham chiếu và điều kiện nghiệp vụ. Tách dữ liệu phát triển khỏi holdout set nếu dùng kết quả để quyết định rollout.
+Use a fixed prompt set with evaluation criteria rather than expecting character-for-character identical output. Run multiple trials for high-variance tasks and evaluate against schemas, rubrics, reference sources, and business rules. Keep development data separate from holdout sets when using results for rollout decisions.
 
-Test provider thật cần quota và ngân sách giới hạn. Nếu thiếu secret, báo test chưa chạy hoặc chưa được cấu hình; không đánh dấu toàn bộ integration suite là pass.
+Real-provider tests need bounded quotas and budgets. When secrets are absent, report tests as skipped/unconfigured; never report the whole integration suite as passing.
 
-## 11. Triển khai theo giai đoạn và rollback
+## 11. Phased Rollout and Rollback
 
-Một quy trình nâng cấp thực tế:
+A practical upgrade sequence:
 
-1. **Inventory:** ghi lại JDK, Spring Boot, Spring AI BOM, starter, model ID, property và API đang dùng.
-2. **Compatibility check:** xác minh release đích hỗ trợ JDK/Boot và provider integration cần thiết.
-3. **Migration review:** liệt kê breaking changes, deprecation, property rename, starter rename và default change.
-4. **Dependency update:** đổi BOM ở một nơi và bỏ version override không cần thiết.
-5. **API migration:** cập nhật import, signature, constructor, options và tool/structured output integration.
-6. **Configuration migration:** chuyển property theo tài liệu, kiểm tra profile và secret mapping.
-7. **Verification:** chạy compile, unit, context, adapter contract, integration và regression test.
-8. **Comparison:** đối chiếu latency, usage, quality, finish reason và error rate.
-9. **Canary rollout:** triển khai cho một phần traffic hoặc môi trường giới hạn, theo dõi dashboard và log.
-10. **Expand or rollback:** mở rộng khi đạt tiêu chí; quay về artifact/config trước nếu có regression nghiêm trọng.
+1. **Inventory:** record active JDK, Spring Boot, Spring AI BOM, starters, model IDs, properties, and APIs.
+2. **Compatibility check:** verify the target release supports required JDK/Boot versions and provider integrations.
+3. **Migration review:** list breaking changes, deprecations, property renames, starter renames, and default changes.
+4. **Dependency update:** update the BOM in one place and remove unnecessary version overrides.
+5. **API migration:** update imports, signatures, constructors, options, and tool/structured output integrations.
+6. **Configuration migration:** update properties per documentation and verify profiles and secret mappings.
+7. **Verification:** run compile, unit, context, adapter contract, integration, and regression tests.
+8. **Comparison:** compare latency, usage, quality, finish reasons, and error rates.
+9. **Canary rollout:** deploy to a slice of traffic or limited environment and watch dashboards and logs.
+10. **Expand or rollback:** expand once criteria are met; revert to the previous artifact/config if severe regressions occur.
 
-Giữ bản ghi commit, BOM version, provider model và config version của mỗi lần triển khai để xác định thay đổi gây ra sự cố.
+Keep a record of the commit, BOM version, provider model, and config version for every deployment to pinpoint changes causing incidents.
 
-### 11.1. Chuẩn bị rollback
+### 11.1. Preparing for Rollback
 
-Rollback không chỉ là đổi lại dependency version. Cần xem xét:
+Rollback is not merely reverting a dependency version. Examine:
 
-- Artifact và cấu hình của phiên bản ứng dụng trước đó còn sẵn sàng không.
-- Property mới có còn được phiên bản cũ hiểu không.
-- DTO/schema hoặc dữ liệu đã lưu có thay đổi format không.
-- Prompt/template version có được ghi nhận để tái xử lý không.
-- Model ID hoặc provider endpoint có bị thay đổi không.
-- Tool side effect đã thực hiện có cần bù trừ không.
-- Metric/log format có tương thích dashboard cũ không.
-- Cache key có bao gồm model/config version để tránh dùng kết quả không tương thích không.
+- Whether artifacts and configs of the prior application version remain available.
+- Whether new properties are still understood by the old version.
+- Whether DTOs/schemas or persisted data changed formats.
+- Whether prompt/template versions were recorded for reprocessing.
+- Whether model IDs or provider endpoints changed.
+- Whether already-executed tool side effects require compensation.
+- Whether metric/log formats remain compatible with existing dashboards.
+- Whether cache keys include model/config versions to prevent serving incompatible results.
 
-Với thay đổi schema lưu trữ, dùng migration có kế hoạch và bảo đảm phiên bản cũ/mới không ghi dữ liệu gây lỗi cho nhau trong giai đoạn rollout. Không rollback mù quáng nếu đã thực hiện side effect hoặc thay đổi dữ liệu không tương thích; kiểm tra trạng thái và cơ chế bù trừ theo domain.
+For storage schema changes, use planned migrations and ensure old and new versions cannot corrupt each other's data during rollout. Never roll back blindly if side effects or incompatible data changes already occurred; check state and domain-level compensation mechanisms.
 
-### 11.2. Theo dõi sau khi phát hành
+### 11.2. Post-Release Monitoring
 
-So sánh với baseline trước phát hành:
+Compare against the pre-release baseline:
 
-- Tỷ lệ request thành công và lỗi theo provider/model.
-- p50/p95/p99 latency và time to first token.
-- Token input/output và chi phí ước lượng.
-- Tỷ lệ structured output parse/validation thành công.
-- Tỷ lệ tool call lỗi, moderation block/review và context overflow.
-- Chất lượng câu trả lời theo rubric và tỷ lệ cần human review.
-- Lỗi property binding, timeout, rate limit hoặc connection pool.
+- Request success and error rates by provider/model.
+- p50/p95/p99 latency and time to first token.
+- Input/output tokens and estimated costs.
+- Structured output parse/validation success rates.
+- Tool call failures, moderation blocks/reviews, and context overflows.
+- Rubric-based answer quality and human-review escalation rates.
+- Property binding errors, timeouts, rate limits, or connection pool issues.
 
-Đặt ngưỡng rollback/canary stop trước khi triển khai. Nếu chất lượng giảm dù latency tốt hơn, không tự coi đó là nâng cấp thành công; quyết định phải dựa trên SLA và yêu cầu nghiệp vụ.
+Define rollback/canary-stop thresholds before deploying. If quality drops even when latency improves, never automatically treat the upgrade as successful; base decisions on SLAs and business requirements.
 
-## 12. Chẩn đoán lỗi thường gặp sau nâng cấp
+## 12. Diagnosing Common Post-Upgrade Failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Không tìm thấy class/method khi compile | Package hoặc API thay đổi, dependency module thiếu | Đọc migration guide và kiểm tra artifact chứa API |
-| Ứng dụng không có ChatModel bean | Starter sai artifact, auto-configuration condition không thỏa hoặc property thiếu | Kiểm tra dependency tree, condition report và cấu hình provider |
-| Model mặc định khác trước | Default model/property precedence thay đổi | Cấu hình model tường minh và kiểm tra request gửi đi |
-| Provider trả 400 | Payload, endpoint, API version hoặc options mapping thay đổi | So sánh request contract bằng mock/trace đã che dữ liệu |
-| Structured output parse lỗi tăng | Converter/schema/serializer hoặc model behavior thay đổi | Kiểm tra response an toàn, finish reason và validation metrics |
-| Tool không được gọi hoặc gọi sai | Tool schema/annotation/callback mapping thay đổi | Kiểm tra tool definitions và integration contract |
-| Property cũ bị bỏ qua | Prefix/tên property hoặc type binding thay đổi | Chuyển property theo reference release đích và viết context test |
-| Latency hoặc chi phí tăng | Model/default options, retry, token usage hoặc HTTP client thay đổi | So sánh model/options/usage và từng attempt trước/sau |
-| Streaming không kết thúc như mong đợi | Publisher semantics, metadata hoặc cancellation thay đổi | Test complete/error/cancel và kiểm tra client/proxy |
-| Dependency conflict runtime | BOM bị trộn hoặc SDK bị override | Dùng một release train và kiểm tra dependency tree |
+| Class/method not found at compile time | Package or API changed, missing module dependency | Read migration guide and check artifact containing the API |
+| Application missing `ChatModel` bean | Wrong starter artifact, unmet auto-config condition, or missing property | Inspect dependency tree, condition report, and provider config |
+| Default model differs from before | Default model or property precedence changed | Configure model explicitly and inspect outbound requests |
+| Provider returns 400 | Payload, endpoint, API version, or options mapping changed | Compare request contract using mocks/redacted traces |
+| Structured output parse errors spike | Converter/schema/serializer or model behavior changed | Inspect responses safely, finish reasons, and validation metrics |
+| Tools not called or called incorrectly | Tool schema/annotation/callback mapping changed | Check tool definitions and integration contracts |
+| Old properties ignored | Property prefix/name or type binding changed | Migrate properties per target release reference and write context tests |
+| Latency or cost increases | Model/default options, retries, token usage, or HTTP client changed | Compare model/options/usage and per-attempt metrics before/after |
+| Streaming does not terminate as expected | Publisher semantics, metadata, or cancellation changed | Test complete/error/cancel and check clients/proxies |
+| Runtime dependency conflicts | Mixed BOMs or overridden SDKs | Use a single release train and inspect the dependency tree |
 
-## 13. Checklist nâng cấp Spring AI
+## 13. Spring AI Upgrade Checklist
 
-- [ ] Đã ghi lại JDK, Spring Boot, Spring AI và provider starter hiện tại.
-- [ ] Phiên bản đích tương thích theo release notes/migration guide.
-- [ ] BOM Spring AI được quản lý tập trung và không trộn release train.
-- [ ] Dependency tree không có version conflict ngoài kế hoạch.
-- [ ] Starter artifact và auto-configuration đã được xác minh.
-- [ ] API ChatModel, ChatClient, Prompt và ChatResponse đã được rà soát.
-- [ ] Tool calling, advisors và structured output đã có test hồi quy.
-- [ ] PromptTemplate, converter và DTO validation vẫn đúng.
-- [ ] Provider property, model ID, endpoint, region và API version được xác minh.
-- [ ] Secret vẫn được inject server-side và không xuất hiện trong log.
-- [ ] Timeout, retry, rate limit và cancellation có hành vi đúng.
-- [ ] Usage, finish reason, latency và chi phí được so sánh trước/sau.
-- [ ] Có unit, context, adapter contract và integration test.
-- [ ] Có canary rollout, tiêu chí dừng và kế hoạch rollback.
-- [ ] Schema, cache và tool side effect đã được xem xét cho rollback.
+- [ ] Recorded current JDK, Spring Boot, Spring AI, and provider starters.
+- [ ] Confirmed target version compatibility via release notes/migration guide.
+- [ ] Managed the Spring AI BOM centrally without mixing release trains.
+- [ ] Verified dependency tree has no unintended version conflicts.
+- [ ] Verified starter artifacts and auto-configuration.
+- [ ] Audited `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse` APIs.
+- [ ] Regression-tested tool calling, advisors, and structured output.
+- [ ] Verified `PromptTemplate`, converters, and DTO validation still pass.
+- [ ] Verified provider properties, model IDs, endpoints, regions, and API versions.
+- [ ] Confirmed secrets remain server-side injected and absent from logs.
+- [ ] Verified timeout, retry, rate-limit, and cancellation behavior.
+- [ ] Compared usage, finish reasons, latency, and cost before/after.
+- [ ] Executed unit, context, adapter contract, and integration tests.
+- [ ] Established canary rollout, stop criteria, and a rollback plan.
+- [ ] Accounted for schemas, caches, and tool side effects in rollback planning.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao cần kiểm tra ma trận JDK, Spring Boot và Spring AI trước khi nâng cấp?
-2. Spring AI BOM giúp tránh vấn đề dependency nào?
-3. Vì sao tên starter và property có thể thay đổi độc lập?
-4. Những API cốt lõi nào cần rà soát sau khi nâng cấp?
-5. Vì sao ChatOptions của các provider không nên dùng thay thế tùy tiện?
-6. Làm thế nào phát hiện property cũ không còn được bind?
-7. Vì sao cần cả context test, adapter contract test và provider smoke test?
-8. Những chỉ số nào giúp phát hiện regression về chất lượng, latency và chi phí?
-9. Vì sao cần canary, theo dõi baseline và chuẩn bị rollback?
+1. Why must you check the JDK, Spring Boot, and Spring AI matrix before upgrading?
+2. Which dependency problems does the Spring AI BOM prevent?
+3. Why can starter names and configuration properties change independently?
+4. Which core APIs should be audited after an upgrade?
+5. Why should `ChatOptions` from different providers not be swapped arbitrarily?
+6. How do you detect when an old property is no longer being bound?
+7. Why are context tests, adapter contract tests, and provider smoke tests all necessary?
+8. Which metrics help detect regressions in quality, latency, and cost?
+9. Why are canary rollouts, baseline monitoring, and rollback preparation necessary?
 
-Nâng cấp Spring AI an toàn cần đồng bộ nền tảng Java/Spring Boot, BOM, core, provider starter và cấu hình. Hãy đọc migration guide của đúng release, kiểm tra bean wiring cùng request/response mapping, chạy test theo từng tầng rồi triển khai có kiểm soát. Compile thành công chỉ là một cổng; tương thích vận hành và chất lượng model cần được xác minh riêng.
+Upgrading Spring AI safely requires aligning the Java/Spring Boot foundation, BOM, core modules, provider starters, and configuration. Read the migration guide for the exact release, verify bean wiring and request/response mappings, run layered tests, and deploy under controlled rollout. A clean compile is only one gate; operational compatibility and model quality must be verified independently.

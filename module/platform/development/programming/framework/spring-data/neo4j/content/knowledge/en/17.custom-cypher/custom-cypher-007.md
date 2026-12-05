@@ -1,55 +1,55 @@
-# Named query và vị trí cấu hình theo phiên bản
+# Named Queries and Configuration Locations Across Versions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích named query trong Spring Data Neo4j (SDN) là gì và được tra cứu ở tầng nào.
-- Tổ chức câu lệnh Cypher trong file `.properties` thay vì viết trực tiếp trong repository.
-- Đặt đúng tên khóa theo entity và tên phương thức repository.
-- Cấu hình vị trí file named query bằng `namedQueriesLocation` ở các phiên bản SDN phù hợp.
-- Phân biệt named query của Spring Data với `@Query`, derived query và các cơ chế named query của JPA.
+- Explain what a named query in Spring Data Neo4j (SDN) is and at which layer it is looked up.
+- Organize Cypher statements in a `.properties` file instead of writing them directly in the repository.
+- Name keys correctly according to the entity and repository method name.
+- Configure the named query file location using `namedQueriesLocation` across the appropriate SDN versions.
+- Distinguish Spring Data named queries from `@Query`, derived queries, and JPA named query mechanisms.
 
-## 1. Named query là gì?
+## 1. What Is a Named Query?
 
-Khi một phương thức repository cần thực hiện truy vấn Cypher, SDN có thể lấy câu truy vấn từ nhiều nơi. Cách thường gặp là viết trực tiếp bằng annotation `@Query` hoặc để Spring Data suy ra truy vấn từ tên phương thức. Một lựa chọn khác là lưu câu Cypher trong file properties của ứng dụng và để repository tham chiếu đến nó thông qua tên phương thức. Cách này được gọi là *named query*.
+When a repository method needs to execute a Cypher query, SDN can obtain the query from several sources. Common approaches are writing it directly with the `@Query` annotation or letting Spring Data derive the query from the method name. Another option is storing Cypher statements in an application properties file and letting the repository reference them by method name. This approach is called a *named query*.
 
-Ví dụ, repository có phương thức:
+For example, a repository has the method:
 
 ```java
 Optional<Person> findByEmail(@Param("email") String email);
 ```
 
-Thay vì viết Cypher trong annotation, ứng dụng khai báo truy vấn trong file `neo4j-named-queries.properties`:
+Instead of writing Cypher inside an annotation, the application declares the query in the `neo4j-named-queries.properties` file:
 
 ```properties
 Person.findByEmail=MATCH (p:Person {email: $email}) RETURN p
 ```
 
-Khi phương thức được gọi, Spring Data tìm named query tương ứng và thực thi Cypher với tham số được truyền vào.
+When the method is called, Spring Data looks up the corresponding named query and executes the Cypher with the passed parameters.
 
-Named query trong SDN là cơ chế tra cứu truy vấn của Spring Data ở phía ứng dụng. Câu Cypher được đóng gói trong tài nguyên của ứng dụng và gửi đến Neo4j khi repository thực thi. Việc khai báo này không tạo một đối tượng truy vấn có tên bên trong máy chủ Neo4j, cũng không phải stored procedure.
+A named query in SDN is an application-side query lookup mechanism in Spring Data. The Cypher statement is packaged inside the application's resources and sent to Neo4j when the repository executes. Declaring one does not create a named query object inside the Neo4j server, nor is it a stored procedure.
 
-## 2. Quy tắc đặt tên khóa named query
+## 2. Named Query Key Naming Rules
 
-Quy tắc thông dụng của Spring Data là:
+The standard Spring Data convention is:
 
 ```text
-<Tên đơn giản của entity>.<Tên phương thức repository>=<Câu truy vấn>
+<Simple entity name>.<Repository method name>=<Query>
 ```
 
-Ví dụ:
+For example:
 
-| Thành phần | Giá trị |
+| Element | Value |
 | --- | --- |
-| Entity Java | `Person` |
+| Java Entity | `Person` |
 | Repository | `PersonRepository` |
-| Phương thức | `findFriendsByPersonId` |
-| Khóa trong properties | `Person.findFriendsByPersonId` |
+| Method | `findFriendsByPersonId` |
+| Key in properties | `Person.findFriendsByPersonId` |
 
-Tên entity trong khóa là tên lớp Java quản lý bởi repository, không phải tên interface repository. Nếu lớp `Person` được khai báo `@Node("People")`, khóa vẫn bắt đầu bằng `Person.` vì tên khóa dựa trên domain type.
+The entity name in the key is the simple name of the Java class managed by the repository, not the repository interface name. Even if the `Person` class is annotated with `@Node("People")`, the key still starts with `Person.` because the key name is based on the domain type.
 
-Tên phương thức phải khớp chính xác với phương thức trong repository, bao gồm chữ hoa và chữ thường. Ví dụ:
+The method name must match the method in the repository exactly, including uppercase and lowercase letters. For example:
 
 ```java
 public interface PersonRepository
@@ -59,19 +59,19 @@ public interface PersonRepository
 }
 ```
 
-Khóa tương ứng là `Person.findFriendsByPersonId`, không phải `PersonRepository.findFriendsByPersonId`.
+The corresponding key is `Person.findFriendsByPersonId`, not `PersonRepository.findFriendsByPersonId`.
 
-## 3. Vị trí file named query
+## 3. Named Query File Location
 
-Named query được lưu trong file Java Properties nằm trên classpath của ứng dụng. Vị trí mặc định được dùng phổ biến trong tài liệu SDN là:
+Named queries are stored in a Java Properties file on the application's classpath. The default location commonly used in SDN documentation is:
 
 ```text
 src/main/resources/META-INF/neo4j-named-queries.properties
 ```
 
-Sau khi build, file phải được đóng gói vào JAR tại đường dẫn tài nguyên tương ứng để Spring có thể đọc khi khởi tạo repository.
+After building, the file must be packaged into the JAR at the corresponding resource path so Spring can read it during repository initialization.
 
-Ví dụ cấu trúc dự án:
+Example project structure:
 
 ```text
 src/
@@ -85,11 +85,11 @@ src/
             └── neo4j-named-queries.properties
 ```
 
-Không đặt file này trong thư mục mã Java, không tạo nó trong Neo4j Browser và không nhầm nó với file cấu hình máy chủ Neo4j. Đây là tài nguyên cấu hình của ứng dụng Spring.
+Do not place this file inside the Java source directory, do not create it in Neo4j Browser, and do not confuse it with a Neo4j server configuration file. It is a Spring application configuration resource.
 
-### 3.1. Khai báo nhiều named query
+### 3.1. Declaring Multiple Named Queries
 
-Một file properties có thể chứa nhiều truy vấn cho nhiều entity:
+A single properties file can hold multiple queries for multiple entities:
 
 ```properties
 Person.findByEmail=MATCH (p:Person {email: $email}) RETURN p
@@ -97,37 +97,37 @@ Person.findFriendsByPersonId=MATCH (p:Person {personId: $personId})-[:KNOWS]->(f
 Movie.findByTitle=MATCH (m:Movie {title: $title}) RETURN m
 ```
 
-Mỗi dòng là một cặp khóa và giá trị:
+Each line is a key-value pair:
 
-- Phần bên trái dấu `=` là khóa tra cứu.
-- Phần bên phải là câu Cypher.
-- Các tham số như `$email`, `$personId` và `$title` được bind từ tham số phương thức repository.
+- The left side of `=` is the lookup key.
+- The right side is the Cypher statement.
+- Parameters such as `$email`, `$personId`, and `$title` are bound from repository method parameters.
 
-Vì đây là cú pháp Java Properties, nội dung một thuộc tính thường được viết trên một dòng. Nếu cần xuống dòng để dễ đọc, có thể dùng dấu gạch chéo ngược `\` ở cuối dòng theo quy tắc nối dòng của file properties. Hãy kiểm tra ký tự escape khi truy vấn có dấu gạch chéo hoặc ký tự đặc biệt.
+Because this uses Java Properties syntax, a property's content is typically written on a single line. If you need line breaks for readability, you can use a trailing backslash `\` following properties file line-continuation rules. Check escape characters whenever a query contains backslashes or special characters.
 
-## 4. Cấu hình namedQueriesLocation theo phiên bản
+## 4. Configuring `namedQueriesLocation` Across Versions
 
-Cơ chế named query được duy trì qua nhiều thế hệ SDN, nhưng cách cấu hình và API repository thay đổi theo kiến trúc của từng phiên bản.
+The named query mechanism has been preserved across multiple generations of SDN, while configuration details and repository APIs evolved with each version's architecture.
 
-| Phiên bản SDN | Cách tổ chức | Điểm cần chú ý |
+| SDN Version | Organization | Points to Note |
 | --- | --- | --- |
-| SDN 5.x và các thế hệ OGM trước đó | Tài liệu phiên bản này hướng dẫn file `META-INF/neo4j-named-queries.properties` với khóa dạng `Entity.methodName` | Dùng tài liệu đúng phiên bản vì API mapping và cách bind tham số có thể khác các bản mới |
-| SDN 6.x | Kiến trúc dựa trên Neo4j Java Driver; cấu hình repository có thuộc tính `namedQueriesLocation` | Cypher dùng cú pháp tham số hiện đại như `$email`; có thể chỉ định tài nguyên named query trong annotation |
-| SDN 7.x và 8.x | Tiếp tục hỗ trợ vị trí named query thông qua `namedQueriesLocation` trên cấu hình repository | Kiểm tra Javadoc của đúng phiên bản đang dùng; nếu muốn tránh phụ thuộc vị trí mặc định, hãy cấu hình đường dẫn tường minh |
+| SDN 5.x and earlier OGM generations | Documentation for these versions guides using `META-INF/neo4j-named-queries.properties` with `Entity.methodName` keys | Refer to exact version documentation since mapping APIs and parameter binding may differ from newer releases |
+| SDN 6.x | Architecture based on the Neo4j Java Driver; repository configuration provides the `namedQueriesLocation` attribute | Cypher uses modern parameter syntax like `$email`; named query resources can be specified on the annotation |
+| SDN 7.x and 8.x | Continues supporting named query location via `namedQueriesLocation` on repository configuration | Check the Javadoc of the exact version in use; to avoid relying on default locations, configure the path explicitly |
 
-Từ SDN 6, annotation cấu hình repository thuộc package:
+Starting in SDN 6, the repository configuration annotation belongs to the package:
 
 ```java
 org.springframework.data.neo4j.repository.config.EnableNeo4jRepositories
 ```
 
-Annotation này cung cấp thuộc tính `namedQueriesLocation` để chỉ định vị trí file properties. Với ứng dụng reactive, annotation tương ứng là `EnableReactiveNeo4jRepositories`, cũng có thuộc tính cấu hình vị trí named query.
+This annotation provides the `namedQueriesLocation` attribute to specify the properties file location. For reactive applications, the corresponding annotation is `EnableReactiveNeo4jRepositories`, which also has the attribute for configuring the named query location.
 
-Một chi tiết cần kiểm tra khi nâng cấp: Javadoc được sinh cho một số bản SDN 8.x mô tả đường dẫn mặc định bằng chuỗi `META-INFO/neo4j-named-queries.properties`, trong khi tài liệu các thế hệ trước và quy ước tài nguyên Java dùng `META-INF`. Để tránh phụ thuộc vào sự khác biệt trong mô tả mặc định giữa các phiên bản, hãy chỉ định rõ vị trí file bằng `namedQueriesLocation` và đặt tài nguyên đúng cùng đường dẫn đó.
+One detail to check when upgrading: generated Javadoc for some SDN 8.x releases describes the default path as `META-INFO/neo4j-named-queries.properties`, whereas earlier documentation and standard Java resource conventions use `META-INF`. To avoid depending on discrepancies in default descriptions across versions, specify the file location explicitly via `namedQueriesLocation` and place the resource at that exact path.
 
-## 5. Cấu hình vị trí file trong SDN 6.x, 7.x và 8.x
+## 5. Configuring the File Location in SDN 6.x, 7.x, and 8.x
 
-Nếu ứng dụng tự khai báo cấu hình repository, có thể đặt đường dẫn rõ ràng bằng `namedQueriesLocation`:
+If the application declares repository configuration explicitly, you can set the path clearly using `namedQueriesLocation`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -143,13 +143,13 @@ public class Neo4jRepositoryConfiguration {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `basePackages` chỉ định package chứa repository cần quét.
-- `namedQueriesLocation` chỉ định tài nguyên properties trên classpath.
-- Tiền tố `classpath:` yêu cầu Spring tìm file trong tài nguyên được đóng gói cùng ứng dụng.
+- `basePackages` specifies the packages containing repositories to scan.
+- `namedQueriesLocation` specifies the properties resource on the classpath.
+- The `classpath:` prefix tells Spring to locate the file among resources packaged with the application.
 
-Nếu muốn đặt file ở vị trí khác, ví dụ `src/main/resources/queries/graph-queries.properties`, hãy cấu hình đúng vị trí tương ứng:
+If you want to place the file elsewhere, such as `src/main/resources/queries/graph-queries.properties`, configure the corresponding path:
 
 ```java
 @EnableNeo4jRepositories(
@@ -158,13 +158,13 @@ Nếu muốn đặt file ở vị trí khác, ví dụ `src/main/resources/queri
 )
 ```
 
-Khi dùng Spring Boot với cơ chế tự động quét repository, không cần thêm annotation cấu hình chỉ để bật repository nếu ứng dụng đã được cấu hình tự động. Tuy nhiên, khi muốn đổi vị trí named query khỏi mặc định, hãy cung cấp cấu hình repository tường minh và bảo đảm không đăng ký trùng hai nhóm repository.
+When using Spring Boot's automatic repository scanning, you do not need to add a configuration annotation merely to enable repositories if auto-configuration is already active. However, when changing the named query location away from the default, provide explicit repository configuration and ensure you do not register duplicate repository groups.
 
-Với ứng dụng reactive, dùng annotation `@EnableReactiveNeo4jRepositories` trong package `org.springframework.data.neo4j.repository.config` và khai báo thuộc tính `namedQueriesLocation` tương tự.
+For reactive applications, use `@EnableReactiveNeo4jRepositories` in package `org.springframework.data.neo4j.repository.config` and declare the `namedQueriesLocation` attribute similarly.
 
-## 6. Ví dụ hoàn chỉnh: repository và file properties
+## 6. Complete Example: Repository and Properties File
 
-Giả sử entity:
+Suppose the entity is:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -226,7 +226,7 @@ Person.findByEmail=MATCH (p:Person {email: $email}) RETURN p
 Person.findFriendsByPersonId=MATCH (p:Person {personId: $personId})-[:KNOWS]->(friend:Person) RETURN friend ORDER BY friend.name
 ```
 
-Khi service gọi:
+When the service calls:
 
 ```java
 Person person = personRepository.findByEmail("an@example.com")
@@ -236,27 +236,27 @@ List<Person> friends =
     personRepository.findFriendsByPersonId(person.getPersonId());
 ```
 
-Spring Data tra cứu named query dựa trên entity và tên phương thức, bind giá trị tham số rồi thực thi Cypher. Kết quả node được SDN ánh xạ thành entity `Person` theo kiểu trả về của repository.
+Spring Data looks up the named query based on the entity and method name, binds parameter values, and executes the Cypher. Returned nodes are mapped by SDN into `Person` entities according to the repository return type.
 
-Trong ví dụ, `@Param` làm rõ tên tham số được dùng trong Cypher. Đây là cách an toàn khi muốn tránh phụ thuộc vào việc compiler có lưu tên tham số Java hay không.
+In the example, `@Param` makes the parameter name used in Cypher explicit. This is a safe practice to avoid depending on whether the compiler retains Java parameter names.
 
-## 7. Named query, @Query và derived query khác nhau thế nào?
+## 7. How Do Named Queries, @Query, and Derived Queries Differ?
 
-Ba cách này đều có thể phục vụ truy vấn repository, nhưng phù hợp với nhu cầu khác nhau.
+All three approaches can serve repository queries, but they suit different needs.
 
-| Cách khai báo | Vị trí câu truy vấn | Khi phù hợp |
+| Declaration Style | Query Location | When Appropriate |
 | --- | --- | --- |
-| Derived query | Suy ra từ tên phương thức | Điều kiện đơn giản, có thể diễn đạt rõ bằng tên method |
-| `@Query` | Ngay trên phương thức repository | Cypher ngắn hoặc muốn đọc method và truy vấn tại cùng một nơi |
-| Named query | File properties riêng trên classpath | Cypher dài, muốn tách câu truy vấn khỏi interface hoặc quản lý tập trung |
+| Derived query | Inferred from method name | Simple conditions that can be expressed clearly via method names |
+| `@Query` | Directly on the repository method | Short Cypher or when keeping method and query together is preferred |
+| Named query | Separate properties file on classpath | Long Cypher, wanting to separate queries from interfaces or manage them centrally |
 
-Ví dụ derived query:
+Derived query example:
 
 ```java
 List<Person> findByName(String name);
 ```
 
-Ví dụ dùng `@Query`:
+`@Query` example:
 
 ```java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -269,41 +269,41 @@ import org.springframework.data.repository.query.Param;
 Optional<Person> findPersonByName(@Param("name") String name);
 ```
 
-Ví dụ named query:
+Named query example:
 
 ```properties
 Person.findPersonByName=MATCH (p:Person {name: $name}) RETURN p
 ```
 
-Nếu truy vấn ngắn và chỉ phục vụ một phương thức, `@Query` thường dễ theo dõi vì câu lệnh nằm ngay tại nơi khai báo API repository. Nếu nhiều câu Cypher dài hoặc cần tách tài nguyên truy vấn khỏi mã Java, named query giúp repository gọn hơn.
+If a query is short and serves only one method, `@Query` is usually easier to follow because the statement sits right alongside the repository API declaration. If there are many long Cypher statements or a need to separate query resources from Java code, named queries keep repositories cleaner.
 
-Named query không thay thế custom repository implementation. Khi truy vấn cần xây dựng động theo nhiều nhánh nghiệp vụ, thao tác nhiều bước hoặc xử lý kết quả đặc biệt, có thể dùng `Neo4jClient`, `Neo4jTemplate` hoặc custom repository implementation.
+Named queries do not replace custom repository implementations. When a query needs to be built dynamically across multiple business branches, involves multi-step operations, or requires special result handling, you can use `Neo4jClient`, `Neo4jTemplate`, or a custom repository implementation.
 
-## 8. Cách Spring Data chọn truy vấn
+## 8. How Spring Data Selects Queries
 
-Spring Data repository infrastructure hỗ trợ chiến lược tra cứu truy vấn. Chiến lược phổ biến `CREATE_IF_NOT_FOUND` ưu tiên tìm truy vấn đã khai báo trước; nếu không có, framework mới thử tạo truy vấn từ tên phương thức.
+The Spring Data repository infrastructure supports query lookup strategies. The common `CREATE_IF_NOT_FOUND` strategy looks for a declared query first; only if none is found does the framework attempt to derive a query from the method name.
 
-Điều này có nghĩa một phương thức có thể có tên giống derived query nhưng vẫn được thực thi bằng Cypher trong named query file nếu khóa tương ứng tồn tại.
+This means a method can have a name resembling a derived query yet still execute the Cypher from the named queries file if the matching key exists.
 
-Ví dụ:
+For example:
 
 ```java
 Optional<Person> findByEmail(String email);
 ```
 
-Nếu file có:
+If the file contains:
 
 ```properties
 Person.findByEmail=MATCH (p:Person {email: $email}) RETURN p
 ```
 
-truy vấn đã khai báo được sử dụng thay cho truy vấn suy ra từ tên phương thức theo cơ chế lookup mặc định.
+the declared query is used instead of the query derived from the method name under the default lookup mechanism.
 
-Trong SDN 8.x, Javadoc của `@EnableNeo4jRepositories` tập trung vào các thuộc tính cấu hình repository và có `namedQueriesLocation`; không nên sao chép máy móc ví dụ `queryLookupStrategy` từ module Spring Data khác nếu annotation của phiên bản SDN đang dùng không có thuộc tính đó. Hãy đối chiếu API đúng phiên bản trước khi thêm cấu hình.
+In SDN 8.x, the Javadoc for `@EnableNeo4jRepositories` focuses on repository configuration attributes and includes `namedQueriesLocation`; do not blindly copy `queryLookupStrategy` examples from another Spring Data module if your SDN version's annotation lacks that attribute. Verify the exact version's API before adding configuration.
 
-## 9. Tham số trong named query
+## 9. Parameters in Named Queries
 
-Named query sử dụng cùng nguyên tắc bind tham số như Cypher trong `@Query`. Với cú pháp Cypher hiện đại, tham số được viết bằng ký hiệu `$`:
+Named queries follow the same parameter binding principles as Cypher in `@Query`. With modern Cypher syntax, parameters are written with the `$` prefix:
 
 ```properties
 Person.findByStatus=MATCH (p:Person {status: $status}) RETURN p
@@ -315,61 +315,61 @@ Repository:
 List<Person> findByStatus(@Param("status") String status);
 ```
 
-Tên trong `@Param("status")` phải khớp với `$status` trong câu Cypher. Không ghép giá trị đầu vào vào chuỗi query bằng nối chuỗi Java. Bind tham số giúp tái sử dụng truy vấn và giảm nguy cơ injection từ dữ liệu đầu vào.
+The name in `@Param("status")` must match `$status` in the Cypher statement. Do not concatenate input values into query strings using Java string concatenation. Parameter binding enables query reuse and reduces injection risks from input data.
 
-Nếu dự án dựa vào tên tham số Java thay vì `@Param`, hãy bảo đảm build có lưu thông tin tên tham số bằng tùy chọn compiler phù hợp. Khai báo `@Param` tường minh thường dễ đọc và ít phụ thuộc cấu hình build hơn.
+If the project relies on Java parameter names instead of `@Param`, ensure the build preserves parameter name metadata using the appropriate compiler option. Declaring `@Param` explicitly is usually easier to read and less dependent on build configuration.
 
-## 10. Những lỗi thường gặp khi cấu hình named query
+## 10. Common Mistakes When Configuring Named Queries
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 | --- | --- | --- |
-| Repository không tìm thấy named query | Khóa không khớp tên entity hoặc method | Kiểm tra dạng `Entity.methodName` |
-| Đặt khóa theo tên repository | Nhầm domain type với repository interface | Dùng tên lớp entity Java |
-| File không được nạp | File nằm ngoài classpath hoặc sai đường dẫn | Đặt trong `src/main/resources` và kiểm tra `namedQueriesLocation` |
-| Dùng `META-INFO` thay cho `META-INF` | Nhầm lẫn do mô tả mặc định ở một số Javadoc | Chỉ định rõ vị trí tài nguyên và đặt file đúng đường dẫn |
-| Cypher báo thiếu tham số | Tên `$param` không khớp `@Param` | Đồng bộ tên hai phía |
-| Named query không được sử dụng | Phương thức có khai báo truy vấn khác hoặc khóa không được tìm thấy | Kiểm tra `@Query`, tên khóa và cấu hình lookup |
-| Properties bị tách thành nhiều dòng sai | Dùng xuống dòng không theo quy tắc Java Properties | Viết một dòng hoặc nối dòng bằng `\` đúng cú pháp |
-| Dùng cú pháp tham số Cypher cũ | Sao chép truy vấn từ ví dụ Neo4j rất cũ | Với Neo4j hiện đại, dùng `$parameter` |
+| Repository cannot find named query | Key does not match entity or method name | Verify the `Entity.methodName` format |
+| Key uses repository name | Confusing domain type with repository interface | Use the Java entity class name |
+| File is not loaded | File is outside the classpath or at the wrong path | Place inside `src/main/resources` and verify `namedQueriesLocation` |
+| Using `META-INFO` instead of `META-INF` | Confusion from default descriptions in some Javadocs | Specify the resource location explicitly and place the file at that exact path |
+| Cypher reports missing parameter | `$param` name does not match `@Param` | Synchronize names on both sides |
+| Named query is not used | Method declares another query or key is not found | Check `@Query`, key name, and lookup configuration |
+| Properties split incorrectly across lines | Line breaks not following Java Properties rules | Write on one line or continue lines properly with `\` |
+| Using legacy Cypher parameter syntax | Copying queries from very old Neo4j examples | In modern Neo4j, use `$parameter` |
 
-## 11. Quy trình kiểm tra khi named query không hoạt động
+## 11. Checklist When a Named Query Does Not Work
 
-Khi gọi repository nhưng truy vấn không được lấy từ file properties, hãy kiểm tra lần lượt:
+When calling a repository method and the query is not picked up from the properties file, check in order:
 
-1. Xác nhận phương thức repository quản lý đúng entity mong muốn.
-2. Tạo khóa bằng tên lớp entity đơn giản và tên phương thức chính xác.
-3. Kiểm tra file có nằm trong classpath của ứng dụng sau khi build hay không.
-4. Kiểm tra vị trí file mặc định hoặc giá trị `namedQueriesLocation` đã cấu hình.
-5. Đối chiếu từng tham số `$name` trong Cypher với `@Param("name")`.
-6. Kiểm tra phương thức có khai báo `@Query` hoặc cơ chế truy vấn khác khiến named query không được chọn.
-7. Kiểm tra cú pháp Cypher độc lập trong Neo4j Browser với cùng cấu trúc dữ liệu và tham số mẫu.
-8. Kiểm tra log khởi tạo repository để tìm lỗi đọc properties hoặc lỗi phân tích truy vấn.
+1. Confirm the repository manages the intended entity type.
+2. Construct the key using the simple entity class name and exact method name.
+3. Verify the file is present on the application classpath after building.
+4. Check the default file location or the configured `namedQueriesLocation` value.
+5. Match every `$name` parameter in Cypher against `@Param("name")`.
+6. Check whether the method declares `@Query` or another query mechanism that takes precedence over the named query.
+7. Test the Cypher syntax independently in Neo4j Browser with the same data structure and sample parameters.
+8. Inspect repository initialization logs for properties loading errors or query parsing failures.
 
-Khi nâng cấp SDN, hãy xác minh package annotation, vị trí tài nguyên và cách bind tham số theo tài liệu của phiên bản đích. Không lấy ví dụ từ SDN 5.x rồi áp dụng nguyên xi cho SDN 6.x trở lên, vì các phiên bản này có thay đổi kiến trúc driver và mapping.
+When upgrading SDN, verify annotation packages, resource locations, and parameter binding rules against the target version's documentation. Do not take examples from SDN 5.x and apply them verbatim to SDN 6.x or later, as those versions introduced driver and mapping architecture changes.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Named query của SDN được lưu ở tầng ứng dụng hay trong Neo4j server?
-2. Khóa `Person.findByEmail` được tạo từ tên entity hay tên repository?
-3. File named query mặc định thường được đặt ở thư mục nào trong classpath?
-4. Thuộc tính `namedQueriesLocation` của `@EnableNeo4jRepositories` dùng để làm gì?
-5. Từ SDN 6 trở đi, vì sao cần đối chiếu package và API cấu hình theo phiên bản?
-6. Tên tham số trong `@Param` cần khớp với phần nào của Cypher?
-7. Khi nào nên chọn named query thay cho `@Query`?
-8. Vì sao không nên nhầm named query của SDN với `@NamedQuery` của JPA?
-9. Nếu named query không được tìm thấy, cần kiểm tra những thành phần nào trước?
+1. Are SDN named queries stored at the application layer or inside the Neo4j server?
+2. Is the key `Person.findByEmail` formed from the entity name or the repository name?
+3. Which directory on the classpath typically holds the default named queries file?
+4. What is the `namedQueriesLocation` attribute on `@EnableNeo4jRepositories` used for?
+5. From SDN 6 onward, why is it necessary to check configuration packages and APIs by version?
+6. Which part of Cypher must the parameter name in `@Param` match?
+7. When should you choose a named query instead of `@Query`?
+8. Why should SDN named queries not be confused with JPA's `@NamedQuery`?
+9. If a named query cannot be found, which components should you check first?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – EnableNeo4jRepositories API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/config/EnableNeo4jRepositories.html)
 - [Spring Data Neo4j – Defining Query Methods](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-methods-details.html)
 - [Spring Data Neo4j 5.3 – Reference Documentation](https://docs.spring.io/spring-data/neo4j/docs/5.3.6.RELEASE/reference/html/)
 - [Spring Data Neo4j 6.0 – Reference Documentation](https://docs.spring.io/spring-data/neo4j/docs/6.0.1/reference/html/)
 
-## Kết luận
+## Conclusion
 
-Named query cho phép tách câu Cypher khỏi repository interface bằng cách lưu truy vấn trong file properties trên classpath. Khóa truy vấn được đặt theo tên đơn giản của entity và tên phương thức repository, còn tham số được bind từ các đối số phương thức.
+Named queries let you separate Cypher statements from repository interfaces by storing queries in a properties file on the classpath. Query keys follow the simple entity name and repository method name, while parameters are bound from method arguments.
 
-Với SDN 5.x, tài liệu phiên bản hướng dẫn file `META-INF/neo4j-named-queries.properties`. Từ SDN 6.x, cấu hình repository có thuộc tính `namedQueriesLocation`; SDN 7.x và 8.x tiếp tục hỗ trợ cơ chế này. Khi nâng cấp, hãy kiểm tra API của đúng phiên bản và chỉ định rõ đường dẫn tài nguyên để tránh nhầm lẫn về vị trí mặc định.
+In SDN 5.x, version documentation specifies `META-INF/neo4j-named-queries.properties`. Starting in SDN 6.x, repository configuration includes the `namedQueriesLocation` attribute; SDN 7.x and 8.x continue supporting this mechanism. When upgrading, check the exact version's API and declare resource paths explicitly to avoid confusion over default locations.
 
-Chọn named query khi cần quản lý tập Cypher dài hoặc tách truy vấn khỏi mã Java. Với truy vấn ngắn, `@Query` thường dễ đọc hơn; với điều kiện đơn giản, derived query vẫn là lựa chọn gọn. Dù chọn cách nào, hãy đặt tên khóa chính xác, bind tham số rõ ràng và kiểm tra file properties được đóng gói cùng ứng dụng.
+Choose named queries when managing large sets of long Cypher statements or separating queries from Java code. For short queries, `@Query` is usually easier to read; for simple conditions, derived queries remain concise. Whichever approach you pick, name keys accurately, bind parameters explicitly, and verify the properties file is packaged with the application.

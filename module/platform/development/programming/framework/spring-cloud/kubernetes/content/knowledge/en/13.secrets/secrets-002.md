@@ -1,48 +1,48 @@
-# Phân biệt mã hóa base64 với mã hóa bảo mật
+# Distinguishing Base64 Encoding from Cryptographic Encryption
 
-## Mục tiêu và phạm vi
+## Scope and Objectives
 
-Trong chương **Secret** của module **SPRING_CLOUD_KUBERNETES**, điều đầu tiên cần hiểu là: **giá trị được biểu diễn bằng base64 chưa được bảo vệ bằng mã hóa mật mã**. Người có chuỗi base64 có thể khôi phục dữ liệu gốc mà không cần một khóa bí mật.
+In the **Secret** chapter of the **SPRING_CLOUD_KUBERNETES** module, the first thing to understand is: **a Base64-encoded value is not protected by cryptographic encryption**. Anyone holding a Base64 string can recover the original data without needing a secret key.
 
-Bài học phân biệt encoding với encryption, giải thích ý nghĩa của `data` và `stringData`, rồi nối các khái niệm này với cách ứng dụng Spring nhận Secret. Tình huống xuyên suốt là ứng dụng `partner-demo` cần một API key lấy từ Secret `partner-credentials` trong namespace `learning`.
+This lesson distinguishes encoding from encryption, explains the meaning of `data` and `stringData`, and connects these concepts to how a Spring application receives Secrets. The running scenario is a `partner-demo` application that needs an API key obtained from the `partner-credentials` Secret in the `learning` namespace.
 
-Mọi credential xuất hiện trong ví dụ đều là dữ liệu giả phục vụ học tập. Bài tập không cần đọc hay hiển thị giá trị Secret thực tế, cũng không cần bổ sung DiscoveryClient, Spring Cloud LoadBalancer hoặc Configuration Watcher để thực hiện phép biểu diễn base64.
+All credentials appearing in the examples are dummy data for learning purposes. The exercise does not require reading or displaying real Secret values, nor does it require adding `DiscoveryClient`, Spring Cloud LoadBalancer, or Configuration Watcher to demonstrate Base64 representation.
 
-## 1. Hai nghĩa khác nhau của từ “mã hóa”
+## 1. Two Different Meanings Often Conflated
 
-Trong tiếng Việt, “mã hóa” thường được dùng cho cả hai khái niệm, dễ làm người đọc hiểu sai mức độ bảo vệ:
+In common usage (such as in Vietnamese, where both are called “mã hóa”), a single term is often used for both concepts, easily causing readers to misunderstand the level of protection:
 
-| Khái niệm | Mục đích | Cần khóa bí mật để đảo ngược? | Ví dụ |
+| Concept | Purpose | Requires a secret key to reverse? | Example |
 | --- | --- | --- | --- |
-| Encoding, ở đây là base64 | Biểu diễn một dãy byte bằng ký tự thuận tiện cho lưu trữ hoặc truyền tải | Không | Biểu diễn trường byte trong JSON/YAML |
-| Encryption, mã hóa mật mã | Chuyển bản rõ thành bản mã để bảo vệ tính bí mật theo thiết kế mật mã | Cần vật liệu khóa giải mã phù hợp | Mã hóa dữ liệu lưu trữ hoặc mã hóa trong một kênh TLS |
+| Encoding, here Base64 | Represent a byte sequence using characters convenient for storage or transport | No | Representing byte fields in JSON/YAML |
+| Encryption (cryptographic) | Transform plaintext into ciphertext to protect confidentiality according to cryptographic design | Requires appropriate decryption key material | Encrypting data at rest or encrypting within a TLS channel |
 
-Base64 làm thay đổi cách dữ liệu được viết ra, không quyết định ai được phép hiểu nội dung. RFC 4648 định nghĩa nó như một dạng biểu diễn dữ liệu bằng bảng ký tự; cơ chế này không có khóa giữ bí mật. [Đặc tả Base64 trong RFC 4648](https://www.rfc-editor.org/rfc/rfc4648.html).
+Base64 changes how data is written; it does not decide who is allowed to understand the content. RFC 4648 defines it as a character-alphabet data representation; this mechanism has no secret key. [Base64 specification in RFC 4648](https://www.rfc-editor.org/rfc/rfc4648.html).
 
-Ngược lại, encryption sử dụng thuật toán mật mã và khóa để chuyển plaintext thành ciphertext. Hiệu quả bảo vệ còn phụ thuộc lựa chọn thuật toán, cách dùng, quản lý khóa và quyền truy cập. Không phải cứ gọi một hàm có tên “encrypt” là đã có một hệ thống quản lý Secret an toàn. [Định nghĩa encryption của NIST](https://csrc.nist.gov/glossary/term/encryption).
+In contrast, encryption uses a cryptographic algorithm and key to transform plaintext into ciphertext. Protection effectiveness also depends on algorithm choice, mode of use, key management, and access control. Simply calling a function named “encrypt” does not automatically give you a secure Secret management system. [NIST definition of encryption](https://csrc.nist.gov/glossary/term/encryption).
 
-Hai luồng có thể hình dung như sau:
+The two flows can be visualized as follows:
 
 ```text
 Encoding:
-byte gốc -> Base64Encode -> chuỗi base64 -> Base64Decode -> byte gốc
+original bytes -> Base64Encode -> base64 string -> Base64Decode -> original bytes
 
-Encryption rồi biểu diễn bản mã:
-plaintext -> Encrypt bằng khóa -> ciphertext dạng byte
-          -> Base64Encode -> chuỗi bản mã có thể lưu trong văn bản
+Encryption followed by ciphertext representation:
+plaintext -> Encrypt with key -> ciphertext bytes
+          -> Base64Encode -> ciphertext string storable in text
 ```
 
-Trong luồng thứ hai, sau khi Base64Decode, kết quả vẫn là ciphertext. Phải có cơ chế giải mã mật mã phù hợp mới thu được plaintext. Nhìn hình dạng chuỗi base64 không thể kết luận nó chứa bản rõ được biểu diễn hay bản mã được biểu diễn.
+In the second flow, after `Base64Decode`, the result is still ciphertext. An appropriate cryptographic decryption mechanism is required to obtain the plaintext. Looking at the shape of a Base64 string cannot tell you whether it contains encoded plaintext or encoded ciphertext.
 
-### Những điều base64 không cung cấp
+### What Base64 Does Not Provide
 
-Base64 không cung cấp tính bí mật, không chứng minh nguồn gửi và không bảo đảm dữ liệu chưa bị sửa. Người có khả năng sửa chuỗi có thể thay nó bằng base64 của một dữ liệu khác. Việc kiểm tra chuỗi đúng cú pháp chỉ xác nhận định dạng có thể được giải mã.
+Base64 does not provide confidentiality, does not prove the sender's identity, and does not guarantee that data has not been modified. Anyone able to modify the string can replace it with the Base64 representation of different data. Validating that a string is syntactically valid only confirms that the format can be decoded.
 
-Mã hóa mật mã cũng không tự giải quyết toàn bộ xác thực và toàn vẹn trong mọi chế độ sử dụng. Cần cơ chế được thiết kế phù hợp với thuộc tính bảo mật cần đạt; không thay một lớp phân quyền hoặc kiểm tra nguồn gốc bằng việc làm chuỗi khó đọc hơn.
+Cryptographic encryption also does not automatically solve all authentication and integrity concerns in every mode of use. You need mechanisms designed for the target security properties; do not substitute an authorization layer or origin check by simply making a string harder to read.
 
-## 2. Quan sát trực tiếp bằng dữ liệu giả
+## 2. Direct Observation with Dummy Data
 
-Chuỗi giả `demo-password` có biểu diễn base64 là:
+The dummy string `demo-password` has the Base64 representation:
 
 ```text
 demo-password
@@ -51,7 +51,7 @@ demo-password
 ZGVtby1wYXNzd29yZA==
 ```
 
-Trên PowerShell, có thể minh họa phép chuyển đổi ngay trong bộ nhớ:
+In PowerShell, you can demonstrate the conversion directly in memory:
 
 ```powershell
 $demoPlaintext = 'demo-password'
@@ -68,7 +68,7 @@ $demoDecodedText = [System.Text.Encoding]::UTF8.GetString($demoDecodedBytes)
 }
 ```
 
-Kết quả tương ứng:
+The corresponding output:
 
 ```text
 Base64           : ZGVtby1wYXNzd29yZA==
@@ -76,19 +76,19 @@ Decoded          : demo-password
 RoundTripMatches : True
 ```
 
-Không có bước nhập khóa giải mã. Điều kiện duy nhất để khôi phục là có chuỗi base64 và bộ giải mã tuân theo định dạng.
+There is no decryption key input step. The only requirement for recovery is having the Base64 string and a format-compliant decoder.
 
-Đoạn mã dùng UTF-8 để biến văn bản thành byte trước khi encode, rồi dùng cùng encoding khi dựng lại văn bản. Với dữ liệu nhị phân, kết quả giải mã là byte; không bắt buộc byte đó phải là chuỗi UTF-8 hợp lệ.
+The snippet uses UTF-8 to turn text into bytes before encoding, then uses the same encoding to reconstruct the text. For binary data, the decoded result is bytes; those bytes do not have to be a valid UTF-8 string.
 
-Khi tạo dữ liệu từ công cụ dòng lệnh, cần chú ý newline có thể là một phần của byte đầu vào. Base64 của `demo-password` và base64 của `demo-password` có thêm newline là hai chuỗi khác nhau. Nếu credential bị sai vì newline, đó là lỗi dữ liệu đầu vào, không phải một lớp bảo mật bổ sung.
+When generating data from command-line tools, be careful that a trailing newline may become part of the input bytes. The Base64 of `demo-password` and the Base64 of `demo-password` with an added newline are two different strings. If a credential fails because of a newline, that is an input data error, not an extra security layer.
 
-Cũng không tăng độ mạnh của credential bằng cách encode hai lần. Ai có dữ liệu vẫn có thể decode hai lần; điều thay đổi chỉ là số bước chuyển đổi và khả năng ứng dụng dùng nhầm giá trị.
+Nor do you increase a credential's strength by encoding it twice. Anyone with the data can still decode it twice; all that changes is the number of conversion steps and the chance the application uses the wrong value.
 
-## 3. Ý nghĩa của data và stringData trong Kubernetes Secret
+## 3. Meaning of `data` and `stringData` in a Kubernetes Secret
 
-### Dùng data: chuẩn bị biểu diễn base64
+### Using `data`: Preparing Base64 Representation
 
-Manifest dùng đúng chuỗi giả ở mục 2:
+Manifest using the exact dummy string from section 2:
 
 ```yaml
 apiVersion: v1
@@ -101,13 +101,13 @@ data:
   partner.api-key: ZGVtby1wYXNzd29yZA==
 ```
 
-`data` trong biểu diễn Secret JSON/YAML chứa các chuỗi base64 cho giá trị byte. Kiểu `Opaque` cho biết đây là Secret với dữ liệu do người dùng định nghĩa; tên kiểu này không có nghĩa dữ liệu đã qua một thuật toán encryption.
+`data` in the JSON/YAML Secret representation holds Base64 strings for byte values. The `Opaque` type indicates this is a Secret with user-defined data; that type name does not mean the data has passed through an encryption algorithm.
 
-Tên khóa `partner.api-key` là tên mục dữ liệu, không phải khóa mật mã để giải mã giá trị bên phải.
+The key name `partner.api-key` is a data entry name, not a cryptographic key for decrypting the value on the right.
 
-### Dùng stringData: cung cấp chuỗi đầu vào trực tiếp
+### Using `stringData`: Providing String Input Directly
 
-Manifest thay thế cho cùng dữ liệu:
+Alternative manifest for the same data:
 
 ```yaml
 apiVersion: v1
@@ -120,86 +120,86 @@ stringData:
   partner.api-key: "demo-password"
 ```
 
-`stringData` thuận tiện khi tạo hoặc cập nhật Secret bằng văn bản. Kubernetes hợp nhất giá trị này vào `data`; nếu cùng một tên khóa xuất hiện trong cả hai trường, giá trị từ `stringData` được ưu tiên. Đổi từ `stringData` sang `data` không thêm bảo vệ mật mã. [Quy tắc dữ liệu của Kubernetes Secret](https://kubernetes.io/docs/concepts/configuration/secret/#constraints-on-secret-names-and-data).
+`stringData` is convenient when creating or updating a Secret using plain text. Kubernetes merges these values into `data`; if the same key name appears in both fields, the value from `stringData` takes precedence. Switching from `stringData` to `data` adds no cryptographic protection. [Kubernetes Secret data rules](https://kubernetes.io/docs/concepts/configuration/secret/#constraints-on-secret-names-and-data).
 
-Hai manifest trên là hai cách cung cấp cùng byte credential, không phải hai tầng cần áp dụng nối tiếp. Không encode trước rồi đưa chuỗi đã encode vào `stringData` nếu ứng dụng cần nhận credential gốc.
+The two manifests above are two ways of providing the same credential bytes, not two layers to apply in sequence. Do not pre-encode and then pass the encoded string into `stringData` if the application expects the original credential.
 
-Khi đọc lại bằng API, dữ liệu thường xuất hiện trong trường `data` với biểu diễn base64. Điều đó không chứng minh ciphertext đang được lưu ở tầng storage. Ngược lại, việc API vẫn trả base64 cũng không chứng minh encryption at rest đang bị tắt: API là một giao diện logic, không phải bản sao nguyên trạng của byte lưu trong etcd.
+When read back via the API, data typically appears in the `data` field with Base64 representation. That does not prove ciphertext is stored at the storage layer. Conversely, the API returning Base64 also does not prove encryption at rest is disabled: the API is a logical interface, not a verbatim copy of bytes stored in etcd.
 
-### Secret có ích gì nếu base64 không bảo mật?
+### How Is a Secret Useful if Base64 Is Not Secure?
 
-Secret là loại tài nguyên chuyên dụng cho dữ liệu nhạy cảm, có cách tham chiếu vào workload, phạm vi quyền và khả năng kết hợp với chính sách bảo vệ của cluster. Giá trị của Secret nằm ở cách hệ thống quản lý và cung cấp dữ liệu, không nằm ở việc người đọc phải thêm một thao tác decode.
+Secret is a dedicated resource type for sensitive data, with specific ways to reference it in workloads, permission scoping, and the ability to integrate with cluster protection policies. Secret's value lies in how the system manages and delivers data, not in forcing readers to perform one extra decode operation.
 
-Đưa thông tin nhạy cảm vào Secret thay vì ConfigMap là lựa chọn về ngữ nghĩa và quản trị. Nó vẫn cần đi cùng kiểm soát truy cập, bảo vệ storage, bảo vệ kênh truyền và cách sử dụng trong ứng dụng.
+Putting sensitive information into a Secret rather than a ConfigMap is a semantic and governance choice. It still must be paired with access control, storage protection, transport protection, and proper in-application usage.
 
-## 4. Base64 nằm ở đâu trong vòng đời Secret?
+## 4. Where Does Base64 Sit in the Secret Lifecycle?
 
 ```mermaid
 flowchart TD
-    A[Nguồn credential và công cụ triển khai] -->|Kênh truyền được bảo vệ| B[Kubernetes API server]
-    B --> C[Storage với chính sách encryption at rest của cluster]
-    B -->|Request được xác thực và phân quyền| D[Kubernetes client hoặc kubelet]
-    D --> E[Giá trị ứng dụng được phép sử dụng]
-    E --> F[Bean và client nghiệp vụ trong Spring]
+    A[Credential source and deployment tooling] -->|Protected transport channel| B[Kubernetes API server]
+    B --> C[Storage with cluster encryption at rest policy]
+    B -->|Authenticated and authorized request| D[Kubernetes client or kubelet]
+    D --> E[Value the application is permitted to use]
+    E --> F[Beans and business clients in Spring]
 ```
 
-Biểu diễn base64 của `data` không thay thế các lớp bảo vệ trong sơ đồ. Cần xét từng vị trí mà dữ liệu xuất hiện:
+The Base64 representation of `data` does not replace the protection layers in the diagram. Each location where data appears must be examined:
 
-| Vị trí | Base64 tự bảo vệ được không? | Lớp bảo vệ cần xét |
+| Location | Does Base64 protect it on its own? | Protection Layer to Consider |
 | --- | --- | --- |
-| Manifest, kho Git, artifact CI/CD | Không | Quyền truy cập và phương án quản lý Secret trong quy trình triển khai |
-| Đường truyền tới API server | Không | TLS, kiểm tra chứng chỉ và danh tính đầu cuối |
-| Dữ liệu lưu trữ của control plane | Không | Encryption at rest, quản lý khóa và quyền truy cập storage |
-| Request đọc Secret qua API | Không | Xác thực và RBAC |
-| File hoặc biến môi trường trong container | Không | Phạm vi cung cấp dữ liệu và quyền truy cập tiến trình/container |
-| Log, response, trace hoặc dump của ứng dụng | Không | Giới hạn dữ liệu ghi ra và quyền truy cập hệ thống quan sát |
+| Manifests, Git repos, CI/CD artifacts | No | Access permissions and Secret management approach in the deployment pipeline |
+| Transport path to the API server | No | TLS, certificate validation, and endpoint identity |
+| Control plane storage data | No | Encryption at rest, key management, and storage access permissions |
+| API requests reading Secrets | No | Authentication and RBAC |
+| Files or environment variables in containers | No | Data delivery scope and process/container access permissions |
+| Application logs, responses, traces, or dumps | No | Limiting output data and access permissions to observability systems |
 
-TLS bảo vệ dữ liệu trong kênh truyền tương ứng; thành phần ở đầu cuối có quyền xử lý vẫn nhận dữ liệu dùng được. Encryption at rest bảo vệ ở tầng lưu trữ được cấu hình; nó không tước quyền đọc logic của một chủ thể được API cho phép.
+TLS protects data on the corresponding transport channel; an authorized endpoint component still receives usable data. Encryption at rest protects at the configured storage layer; it does not revoke the logical read permission of a subject authorized by the API.
 
-### Encryption at rest cần được xác nhận riêng
+### Encryption at Rest Must Be Verified Separately
 
-Kubernetes mô tả Secret mặc định chưa được mã hóa ở storage nền etcd nếu chưa có bảo vệ tương ứng. Không lấy điều này để suy đoán mọi cluster cụ thể đều có cùng cấu hình: môi trường được quản lý có thể đã bật cơ chế riêng. [Đặc tính lưu trữ mặc định của Secret](https://kubernetes.io/docs/concepts/configuration/secret/).
+Kubernetes documents that Secrets are unencrypted by default in the underlying etcd storage unless corresponding protection is configured. Do not use this to assume every specific cluster has the same configuration: managed environments may have their own mechanisms enabled. [Default Secret storage characteristics](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Để xác nhận một cluster bảo vệ Secret khi lưu, người quản trị cần kiểm tra cấu hình mã hóa áp dụng cho tài nguyên, provider đang dùng để ghi, chính sách khóa và tình trạng chuyển đổi dữ liệu cũ. Provider `identity` không cung cấp mã hóa; chỉ thấy có tham số cấu hình encryption chưa đủ chứng minh các bản ghi cũ đều đã được chuyển đổi. [Encryption at rest trong Kubernetes](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/).
+To confirm that a cluster protects Secrets at rest, an administrator must check the encryption configuration applied to the resource, the provider used for writes, key policies, and the migration status of existing data. The `identity` provider offers no encryption; merely seeing an encryption flag configured does not prove all old records have been converted. [Encryption at rest in Kubernetes](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/).
 
-Với KMS hoặc cơ chế envelope encryption, vẫn cần xác định ai được sử dụng khóa, khả năng khôi phục và quy trình luân chuyển khóa. Không đưa khóa giải mã cạnh ciphertext rồi coi việc dùng một thuật toán mạnh đã giải quyết vấn đề quản lý khóa.
+With KMS or envelope encryption mechanisms, you still need to determine who is permitted to use the key, recovery capabilities, and key rotation procedures. Do not place the decryption key next to the ciphertext and assume using a strong algorithm has solved key management.
 
-Bài này không yêu cầu thay cấu hình control plane hay trực tiếp đọc dữ liệu etcd. Mục tiêu là biết loại bằng chứng nào liên quan đến encryption, thay vì nhìn vào một chuỗi base64 rồi kết luận.
+This lesson does not require changing control plane configuration or directly reading etcd data. The goal is to know what kind of evidence relates to encryption, rather than looking at a Base64 string and jumping to conclusions.
 
-## 5. Phân quyền quyết định ai có thể lấy dữ liệu dùng được
+## 5. Authorization Determines Who Can Obtain Usable Data
 
-Một người hoặc ServiceAccount được phép đọc Secret qua API có thể nhận dữ liệu và khôi phục byte gốc. Việc storage đã mã hóa không ngăn request được cấp quyền này; API server xử lý phần lưu trữ trước khi phục vụ giao diện đọc.
+A user or ServiceAccount permitted to read a Secret via the API can retrieve the data and recover the original bytes. Encrypted storage does not block this authorized request; the API server handles storage decryption before serving the read interface.
 
-Quyền `list` Secret cũng không chỉ cho biết danh sách tên. Nó có thể trả về nội dung các Secret trong phạm vi được phép, nên cần đánh giá tác động tương tự việc đọc dữ liệu. Khả năng tạo hoặc sửa workload để gắn Secret cũng tạo một đường tiếp cận gián tiếp. [Phân quyền và sử dụng Secret theo phạm vi cần thiết](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+The `list` permission on Secrets also does not merely return a list of names. It can return the contents of Secrets within the permitted scope, so its impact must be assessed similarly to reading the data. The ability to create or modify workloads to attach a Secret also creates an indirect access path. [Authorization and scoping Secret usage](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-Một số tình huống điển hình:
+Some typical scenarios:
 
-| Tình huống | Kết luận phù hợp |
+| Scenario | Appropriate Conclusion |
 | --- | --- |
-| Một bản Secret YAML có `data` bị chia sẻ ra ngoài | Người nhận có thể decode; cần xử lý như dữ liệu nhạy cảm bị lộ |
-| Một chủ thể có quyền API đọc Secret | Encryption at rest không thay thế việc giới hạn quyền này |
-| Storage đã mã hóa nhưng khóa giải mã cũng bị lấy | Khả năng bảo vệ phải được đánh giá lại theo phạm vi khóa và dữ liệu bị lộ |
-| Container bị kiểm soát và đọc được credential của chính nó | Base64 hoặc storage encryption không bảo vệ khỏi việc dữ liệu bị lấy ở thời điểm sử dụng |
-| Log chỉ thay credential bằng chuỗi base64 | Log vẫn chứa dữ liệu có thể khôi phục dễ dàng |
+| A Secret YAML containing `data` is shared externally | Recipients can decode it; handle as exposed sensitive data |
+| A subject has API permission to read Secrets | Encryption at rest does not replace restricting this permission |
+| Storage is encrypted but the decryption key is also obtained | Protection must be reassessed based on the scope of compromised keys and data |
+| A container is compromised and its own credentials are read | Base64 or storage encryption does not protect against data being taken at time of use |
+| Logs merely replace a credential with its Base64 string | Logs still contain easily recoverable data |
 
-Các lớp bảo vệ không loại trừ nhau. Storage encryption hữu ích với những đường truy cập liên quan đến storage; RBAC hữu ích với request API; kiểm soát ứng dụng hạn chế những gì dữ liệu có thể bị ghi ra sau khi đã được cấp cho ứng dụng.
+Protection layers are not mutually exclusive. Storage encryption helps with storage-related access paths; RBAC helps with API requests; application controls limit what data can be written out after being delivered to the application.
 
-## 6. Spring nhận giá trị nào từ Secret?
+## 6. What Value Does Spring Receive from a Secret?
 
-Ứng dụng Spring thường cần credential ở dạng sử dụng được để gửi tới hệ thống đối tác. Cần biết lớp nào đã chuyển biểu diễn `data` thành byte hoặc chuỗi, tránh tự decode thêm lần nữa.
+A Spring application typically needs the credential in usable form to send to a partner system. You must know which layer has already converted the `data` representation into bytes or strings, avoiding decoding it a second time.
 
-| Đường cung cấp | Ứng dụng thường nhận | Có tự decode base64 của Secret thêm lần nữa không? |
+| Delivery Path | What the Application Typically Receives | Should you Base64-decode the Secret again? |
 | --- | --- | --- |
-| Secret được gắn thành file | Nội dung byte của mục dữ liệu | Không, nếu credential gốc không được thiết kế là base64 |
-| `secretKeyRef` cung cấp biến môi trường | Giá trị được Kubernetes cung cấp cho biến | Không chỉ vì nguồn là Secret |
-| Spring Cloud Kubernetes Secrets PropertySource | Thuộc tính đã qua lớp xử lý dữ liệu Secret | Không chỉ vì API JSON/YAML biểu diễn `data` bằng base64 |
-| Tự dùng HTTP lấy JSON Secret thô | Các chuỗi biểu diễn trong trường `data` | Cần xử lý lớp biểu diễn ở đúng ranh giới này |
+| Secret mounted as files | Byte contents of the data entry | No, unless the original credential itself was designed as Base64 |
+| `secretKeyRef` providing environment variables | Value Kubernetes supplies to the variable | Not just because the source is a Secret |
+| Spring Cloud Kubernetes Secrets PropertySource | Properties already processed by the Secret data layer | Not just because the JSON/YAML API represents `data` as Base64 |
+| Manually calling HTTP to fetch raw Secret JSON | Encoded strings inside the `data` field | Representation decoding must happen at this exact boundary |
 
-Từ “thường” ở đây phân biệt credential gốc với định dạng do hệ thống đối tác quy định. Nếu đối tác yêu cầu một token có cấu trúc riêng, ứng dụng vẫn phải tuân theo cấu trúc đó; không tự cắt bớt một lớp chỉ vì chuỗi trông giống base64.
+The word “typically” here distinguishes the original credential from formats dictated by the partner system. If a partner requires a token with a specific structure, the application must still follow that structure; do not strip a layer simply because a string looks like Base64.
 
-### Ví dụ chọn volume và configtree
+### Example Choosing Volume and `configtree`
 
-Giả sử ứng dụng Spring Boot đã có bộ đọc cấu hình và Secret ở mục 3 đã tồn tại. Phần liên quan trong Pod template:
+Suppose the Spring Boot application already has configuration reading enabled and the Secret from section 3 exists. Relevant section in the Pod template:
 
 ```yaml
 spec:
@@ -224,15 +224,15 @@ spec:
             path: partner.api-key
 ```
 
-Đoạn trên là phần Pod spec để ghép vào Deployment cùng namespace `learning`, không phải một manifest hoàn chỉnh. Image cần được thay bằng ứng dụng thực tế. Nội dung file `/etc/partner-secrets/partner.api-key` trong bài là chuỗi giả `demo-password`, không phải chuỗi `ZGVtby1wYXNzd29yZA==`.
+The snippet above is a Pod spec fragment to embed into a Deployment in the same `learning` namespace, not a complete manifest. The image must be replaced with the actual application image. The content of `/etc/partner-secrets/partner.api-key` in this lesson is the dummy string `demo-password`, not `ZGVtby1wYXNzd29yZA==`.
 
-`configtree:` đưa tên file thành tên thuộc tính và nội dung thành giá trị. Java đọc thuộc tính `partner.api-key`; không cần starter Kubernetes config chỉ để đọc cây file này. [Configuration trees của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.configtrees).
+`configtree:` maps the file name to the property name and the file contents to the property value. Java reads the `partner.api-key` property; no Kubernetes config starter is needed just to read this file tree. [Spring Boot Configuration Trees](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.configtrees).
 
-Việc cung cấp volume do hạ tầng Kubernetes thực hiện, khác với request đọc Secret do Java gửi bằng Kubernetes client. Không cần cấp quyền API đọc Secret cho Java chỉ để đọc file đã được gắn. Trong ví dụ chỉ đọc file, không tự động gắn token ServiceAccount; nếu workload còn có nhu cầu gọi API khác, cần đánh giá danh tính và quyền theo nhu cầu đó.
+Volume provisioning is performed by Kubernetes infrastructure, which is different from Secret read requests sent by Java using a Kubernetes client. Java does not need API read permission on Secrets just to read mounted files. In this file-reading-only example, the ServiceAccount token is not automatically mounted; if the workload also needs to call another API, evaluate identity and permissions according to that need.
 
-### Một component giữ credential mà không đưa nó vào log
+### A Component Holding Credentials Without Logging Them
 
-Ví dụ tối thiểu trong ứng dụng có component scanning:
+Minimal example in an application with component scanning:
 
 ```java
 package com.example.partner;
@@ -264,66 +264,66 @@ public final class PartnerCredentials {
 }
 ```
 
-Client nghiệp vụ lấy `apiKey()` để thực hiện công việc được phép. Không trả object này qua endpoint, không ghi giá trị accessor vào log và không biến `toString()` thành cách hiển thị credential.
+The business client calls `apiKey()` to perform authorized work. Do not return this object from endpoints, do not log the accessor value, and do not turn `toString()` into a way to display credentials.
 
-Việc override `toString()` chỉ giảm một đường lộ dữ liệu; nó không mã hóa trường trong bộ nhớ, không ngăn debugger đọc trường và không kiểm soát mọi serializer. Nếu dùng record hoặc công cụ tự sinh phương thức, cần kiểm tra những phương thức nào có thể đưa dữ liệu nhạy cảm ra ngoài.
+Overriding `toString()` only reduces one data leak path; it does not encrypt the field in memory, does not prevent debuggers from reading the field, and does not control every serializer. If using a `record` or code-generating tools, inspect which methods could expose sensitive data.
 
-### Khi chọn Spring Cloud Kubernetes Secrets PropertySource
+### When Choosing Spring Cloud Kubernetes Secrets PropertySource
 
-Nếu ứng dụng thực sự cần đọc Secret qua API, phải có starter và cấu hình đúng phiên bản, bật tính năng đọc API một cách chủ động, rồi cấp quyền phù hợp. Tài liệu nhánh 3.3 mô tả `spring.cloud.kubernetes.secrets.enable-api` mặc định tắt và có tùy chọn sanitize dữ liệu Secret cho một số endpoint Actuator. Đây là kiểm soát cách truy cập/hiển thị, không phải thuật toán encryption cho credential. [Secrets PropertySource của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
+If the application genuinely needs to read Secrets via the API, it must have the right starter and version configuration, explicitly enable API reading, and then be granted appropriate permissions. The 3.3 branch documentation describes `spring.cloud.kubernetes.secrets.enable-api` as disabled by default and provides options to sanitize Secret data for certain Actuator endpoints. These are access/display controls, not an encryption algorithm for credentials. [Spring Cloud Kubernetes Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
 
-Các endpoint `env` và `configprops` có cơ chế sanitization riêng của Actuator. Cần cấu hình exposure và truy cập phù hợp; việc một endpoint đã che dữ liệu không bảo đảm log tùy chỉnh hoặc endpoint tự viết cũng được che. [Endpoint và sanitization của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+The `env` and `configprops` endpoints have Actuator's own sanitization mechanisms. Exposure and access must be configured appropriately; having one endpoint mask data does not guarantee custom logs or custom endpoints are also masked. [Spring Boot Endpoints and Sanitization](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
-## 7. Kiểm chứng mà không phơi bày credential thật
+## 7. Verifying Without Exposing Real Credentials
 
-Với phép minh họa base64 ở mục 2, dùng dữ liệu giả và quan sát cả hai chiều là đủ để thấy encoding không đòi khóa.
+For the Base64 demonstration in section 2, using dummy data and observing both directions is enough to show that encoding requires no key.
 
-Với Secret thực tế trong môi trường được phép quản trị, câu hỏi kiểm tra nên gắn với hành vi cần xác nhận:
+For real Secrets in an authorized administrative environment, verification checks should tie to the behavior to be confirmed:
 
-| Cần xác nhận | Bằng chứng phù hợp | Điều không chứng minh được |
+| What to Confirm | Appropriate Evidence | What It Does Not Prove |
 | --- | --- | --- |
-| Resource tồn tại và đúng loại | Tên, namespace, type | Credential đúng hoặc đã được mã hóa khi lưu |
-| Ứng dụng có thuộc tính bắt buộc | Kiểm tra sự hiện diện và validation không kèm giá trị | Credential được đối tác chấp nhận |
-| Credential còn sử dụng được | Một thao tác xác thực được phép với đối tác | Mọi đường log và dump đều an toàn |
-| Quyền API được giới hạn | Chính sách và kiểm tra quyền đúng danh tính/phạm vi | Storage đã có encryption |
-| Dữ liệu storage được bảo vệ | Cấu hình provider, quản lý khóa và bằng chứng chuyển đổi dữ liệu | API không thể trả dữ liệu cho chủ thể được cấp quyền |
+| Resource exists and has the right type | Name, namespace, type | That the credential is valid or encrypted at rest |
+| Application has the required property | Presence check and validation without values | That the credential is accepted by the partner |
+| Credential is still usable | An authorized authentication operation with the partner | That all log and dump paths are safe |
+| API permissions are restricted | Policies and permission checks for exact identity/scope | That storage has encryption |
+| Storage data is protected | Provider configuration, key management, and data migration evidence | That the API cannot return data to an authorized subject |
 
-Ví dụ lệnh chỉ hiển thị tên và loại của Secret mẫu:
+Example command displaying only the name and type of the sample Secret:
 
 ```powershell
 kubectl get secret partner-credentials -n learning -o custom-columns=NAME:.metadata.name,TYPE:.type
 ```
 
-Không cần dùng `kubectl get secret -o yaml` rồi copy giá trị vào công cụ giải mã trực tuyến để xác nhận một Secret đang tồn tại. Đối với dữ liệu thật, cả chuỗi base64 đầu vào của công cụ cũng là dữ liệu cần bảo vệ.
+There is no need to run `kubectl get secret -o yaml` and paste the value into an online decoding tool just to verify a Secret exists. For real data, even the Base64 input string pasted into a tool is data that needs protection.
 
-Tránh ghi credential, bản base64 hoặc hash không được thiết kế cho mục đích kiểm chứng vào log. Một fingerprint tùy tiện của credential có thể tạo thêm đường so sánh hoặc đoán giá trị; dấu hiệu kiểm tra nên phản ánh trạng thái sử dụng thay vì công bố một phép biến đổi của bí mật.
+Avoid writing credentials, Base64 strings, or hashes not designed for verification into logs. An ad-hoc fingerprint of a credential can create an additional path for comparison or guessing values; diagnostic indicators should reflect usage status rather than publishing a transformation of the secret.
 
-Health/readiness của Pod giúp điều phối vận hành theo health group đã thiết lập. Nó không mặc định chứng minh encryption at rest đã bật, Secret chưa bị lộ hoặc thông tin xác thực còn hợp lệ với hệ thống đối tác.
+Pod health/readiness helps orchestrate operations according to configured health groups. By default, it does not prove encryption at rest is enabled, that a Secret has not been leaked, or that credentials are still valid with the partner system.
 
-## 8. Những nhầm lẫn cần sửa ngay từ thiết kế
+## 8. Misconceptions to Fix Right from Design
 
-| Nhận định | Cách hiểu đúng |
+| Statement | Correct Understanding |
 | --- | --- |
-| “Không nhìn thấy mật khẩu nên đã mã hóa an toàn” | Hình dạng chuỗi không chứng minh tính bí mật; base64 khôi phục được không cần khóa. |
-| “Secret type Opaque tự chọn thuật toán mã hóa” | Opaque là loại dữ liệu do người dùng định nghĩa, không phải tên thuật toán. |
-| “Đổi stringData thành data là đủ để commit” | Cả hai vẫn biểu diễn cùng thông tin; cần phương án quản lý Secret của quy trình triển khai. |
-| “Bật encryption at rest thì cấp list Secret cũng không sao” | API phục vụ dữ liệu logic cho chủ thể được phép; quyền list vẫn có tác động đến nội dung. |
-| “Đã dùng TLS thì bản lưu trong Git cũng được bảo vệ” | TLS bảo vệ kênh truyền tương ứng, không bảo vệ một bản sao nằm ngoài kênh đó. |
-| “Ứng dụng cần decode thêm vì dữ liệu đến từ Secret” | Phải xác định ranh giới đã chuyển biểu diễn; volume và PropertySource thường đã cung cấp giá trị dùng được. |
-| “Băm credential là một cách mã hóa để đọc lại sau” | Hash không phải encryption có thể giải mã; nó không thay thế credential cần dùng để xác thực ra ngoài. |
-| “Xóa dòng trong commit mới nhất là thu hồi được bí mật” | Các bản sao hoặc lịch sử có thể còn tồn tại; cần xử lý việc credential đã bị lộ. |
+| “I can’t read the password, so it’s securely encrypted” | String appearance does not prove confidentiality; Base64 is reversible without a key. |
+| “Secret type Opaque automatically selects an encryption algorithm” | Opaque is a user-defined data type, not an algorithm name. |
+| “Changing `stringData` to `data` is safe enough to commit” | Both still represent the same information; you need a Secret management approach for the deployment pipeline. |
+| “With encryption at rest enabled, granting `list` on Secrets is fine” | The API serves logical data to authorized subjects; `list` permission still exposes contents. |
+| “Since TLS is used, the copy stored in Git is also protected” | TLS protects the corresponding transport channel, not a copy residing outside that channel. |
+| “The application needs to decode again because the data came from a Secret” | Identify the boundary where representation was converted; volumes and PropertySource usually already deliver usable values. |
+| “Hashing a credential is a way to encrypt it for reading back later” | A hash is not decryptable encryption; it does not replace a credential needed for external authentication. |
+| “Deleting the line in the latest commit revokes the secret” | Copies or history may still exist; you must handle the credential as compromised. |
 
-Hash có ích trong những thiết kế xác minh một chiều phù hợp, nhưng ứng dụng cần gửi API key tới đối tác thường cần chính API key đó. Đổi credential thành một hash không được đối tác hỗ trợ sẽ làm thay đổi giao thức xác thực, không tự bảo vệ được quy trình hiện tại.
+Hashing is useful in appropriate one-way verification designs, but an application that must send an API key to a partner typically needs that API key itself. Turning the credential into a hash unsupported by the partner alters the authentication protocol rather than protecting the existing workflow.
 
-## 9. Cập nhật Secret và luân chuyển credential
+## 9. Updating Secrets and Rotating Credentials
 
-Thay chuỗi base64 của cùng byte gốc không tạo credential mới. Tương tự, đổi khóa mã hóa storage không tự thay API key tại hệ thống đối tác. Cần phân biệt:
+Changing the Base64 string of the same original bytes does not create a new credential. Similarly, rotating the storage encryption key does not automatically change the API key at the partner system. Distinguish:
 
-- Luân chuyển khóa encryption: thay vật liệu khóa bảo vệ dữ liệu được mã hóa theo cơ chế lưu trữ.
-- Luân chuyển credential: cấp một credential mới tại hệ thống xác thực, chuyển ứng dụng sang dùng nó và thu hồi credential cũ theo quy trình.
+- Encryption key rotation: replacing the key material protecting encrypted data according to the storage mechanism.
+- Credential rotation: issuing a new credential at the authentication system, switching the application to use it, and revoking the old credential according to procedure.
 
-Sau khi cập nhật Secret, file volume có thể được cập nhật sau độ trễ, nhưng component Java giữ `apiKey` từ lúc khởi tạo vẫn giữ giá trị cũ. Biến môi trường của container đang chạy cũng không tự thay theo Secret. Cần lựa chọn restart hoặc cơ chế cập nhật động có kiểm chứng; không coi việc cập nhật Kubernetes object là đã hoàn tất việc chuyển credential ở mọi client đang chạy. [Cách Secret được cung cấp và cập nhật trong Pod](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
+After updating a Secret, volume files may update after a delay, but a Java component holding `apiKey` from startup still keeps the old value. Environment variables of a running container also do not update automatically when the Secret changes. Choose a restart or a verified dynamic update mechanism; do not treat updating the Kubernetes object as having completed credential rollover across all running clients. [How Secrets are delivered and updated in a Pod](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
 
-Nếu một bản credential đã bị chia sẻ dưới dạng base64, phạm vi xử lý phải tương đương việc bản rõ bị chia sẻ. Chuyển chuỗi sang một dạng biểu diễn khác không thu hồi quyền sử dụng credential cũ. Quy trình khắc phục cần xét nơi nhận bản sao, việc cấp lại/thu hồi và khả năng còn tiến trình dùng giá trị cũ.
+If a credential has been shared in Base64 form, the incident response scope must match sharing plaintext. Converting a string to another representation does not revoke usage rights of the old credential. Remediation must cover where copies went, re-issuance/revocation, and the possibility that processes are still using the old value.
 
-Điều cần xác định khi làm việc với Secret là byte nào đang được biểu diễn, lớp nào thực hiện encryption, khóa được quản lý ở đâu và danh tính nào được nhận dữ liệu dùng được. Base64 trả lời câu hỏi về biểu diễn; những lớp bảo vệ còn lại quyết định dữ liệu nhạy cảm được bảo vệ trong triển khai Spring trên Kubernetes như thế nào.
+When working with Secrets, what must be established is which bytes are being represented, which layer performs encryption, where keys are managed, and which identities are authorized to receive usable data. Base64 answers the question of representation; the remaining protection layers determine how sensitive data is protected in a Spring deployment on Kubernetes.

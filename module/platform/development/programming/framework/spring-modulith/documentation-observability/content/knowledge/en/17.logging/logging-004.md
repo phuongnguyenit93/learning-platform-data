@@ -1,29 +1,29 @@
 # logging.pattern.correlation
 
-Trong ứng dụng Spring Boot có tracing, log cần cho biết **dòng log này thuộc request hoặc thao tác nào**. Một request có thể đi qua module `order`, gọi API của `inventory` rồi phát application event để `billing` xử lý. Nhiều lớp và nhiều thread cùng ghi log; nếu mỗi dòng chỉ có timestamp, level và logger name, việc tìm các dòng thuộc cùng một lần thực thi sẽ khó khăn.
+In a Spring Boot application with tracing, logs need to show **which request or operation a log line belongs to**. A single request may traverse the `order` module, invoke an `inventory` API, and publish an application event for `billing` to process. Multiple classes and multiple threads write logs concurrently; if each line only contains a timestamp, level, and logger name, finding all lines belonging to the same execution becomes difficult.
 
-Spring Boot hỗ trợ **correlation ID** trong log thông qua Micrometer Tracing và MDC. Thuộc tính `logging.pattern.correlation` cho phép tùy chỉnh phần prefix được dùng để liên kết log với trace/span. Ta có thể giữ định dạng mặc định, hoặc đưa tên ứng dụng, `traceId`, `spanId` và business correlation ID vào cùng một cụm dễ tìm.
+Spring Boot supports **correlation IDs** in logs through Micrometer Tracing and MDC. The `logging.pattern.correlation` property lets you customize the prefix used to link logs with traces/spans. You can keep the default format, or place the application name, `traceId`, `spanId`, and a business correlation ID into one easily searchable cluster.
 
-Bài học thuộc chương **Logging** của module `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Nội dung đặt `logging.pattern.correlation` trong bối cảnh Spring Modulith: cùng một ứng dụng có nhiều application module, một trace có thể bao gồm nhiều module spans, event listener có thể chạy bất đồng bộ, và log chỉ tương quan đúng khi context được truyền tới đúng nơi thực thi.
+This lesson belongs to the **Logging** chapter of the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` module. It places `logging.pattern.correlation` in the context of Spring Modulith: a single application has multiple application modules, a trace may span multiple module spans, event listeners may run asynchronously, and logs correlate properly only when context is propagated to the actual execution site.
 
-> **Phạm vi phiên bản:** Ví dụ chính dùng Spring Boot 3.5.x với Logback mặc định. Spring Boot 4.2.x còn cho phép tùy chỉnh tên MDC keys của trace/span bằng `management.tracing.mdc.trace-id-key` và `management.tracing.mdc.span-id-key`. Hãy kiểm tra đúng phiên bản và logging backend của dự án trước khi copy pattern.
+> **Version Scope:** Primary examples target Spring Boot 3.5.x with default Logback. Spring Boot 4.2.x also allows customizing the MDC key names for trace/span via `management.tracing.mdc.trace-id-key` and `management.tracing.mdc.span-id-key`. Verify your project's exact version and logging backend before copying patterns.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích correlation ID, `traceId`, `spanId` và MDC khác nhau thế nào.
-2. Hiểu vì sao Spring Boot có thể tự thêm correlation ID khi Micrometer Tracing hoạt động.
-3. Cấu hình `logging.pattern.correlation` trong `application.yml` hoặc `application.properties`.
-4. Đọc cú pháp Logback `%X{...}`, Spring placeholder và khoảng trắng cuối pattern.
-5. Tránh ghi trùng application name hoặc trace/span IDs trong log pattern.
-6. Phân biệt trace correlation với business correlation ID và request ID.
-7. Hiểu ảnh hưởng của context propagation tới log trong `@Async` và `@ApplicationModuleListener`.
-8. Kiểm tra log ở các application module và chẩn đoán khi correlation ID bị thiếu.
+1. Explain how correlation ID, `traceId`, `spanId`, and MDC differ.
+2. Understand why Spring Boot can automatically add correlation IDs when Micrometer Tracing is active.
+3. Configure `logging.pattern.correlation` in `application.yml` or `application.properties`.
+4. Read Logback `%X{...}` syntax, Spring placeholders, and trailing whitespace in patterns.
+5. Avoid duplicating the application name or trace/span IDs in log patterns.
+6. Distinguish trace correlation from business correlation IDs and request IDs.
+7. Understand the impact of context propagation on logs in `@Async` and `@ApplicationModuleListener`.
+8. Inspect logs across application modules and diagnose missing correlation IDs.
 
-## 2. Correlation ID giải quyết vấn đề gì?
+## 2. What Problem Does a Correlation ID Solve?
 
-Một request tạo đơn có thể sinh nhiều log:
+An order creation request may produce multiple logs:
 
 ~~~text
 INFO  OrderController       - Received order request
@@ -33,59 +33,59 @@ INFO  OrderService          - Order saved
 INFO  BillingEventListener  - Preparing invoice
 ~~~
 
-Nếu hệ thống có hàng trăm request đồng thời, những dòng trên dễ bị xen kẽ. Correlation ID thêm thông tin liên kết vào mỗi log, giúp lọc các dòng thuộc cùng một lần thực thi.
+If the system handles hundreds of concurrent requests, these lines easily interleave. A correlation ID attaches linking information to each log, allowing you to filter lines belonging to the same execution.
 
-Khi Micrometer Tracing hoạt động, Spring Boot mặc định đưa correlation ID vào log. Correlation ID mặc định được xây dựng từ hai giá trị trong **Mapped Diagnostic Context (MDC)**:
+When Micrometer Tracing is active, Spring Boot puts a correlation ID into logs by default. The default correlation ID is constructed from two values in the **Mapped Diagnostic Context (MDC)**:
 
-- `traceId`: định danh của toàn trace; giữ nguyên qua các spans thuộc trace đó.
-- `spanId`: định danh của span hiện tại; thay đổi khi execution chuyển sang span khác.
+- `traceId`: identifier of the entire trace; remains constant across spans within that trace.
+- `spanId`: identifier of the current span; changes as execution enters a different span.
 
-Ví dụ:
+Example:
 
 ~~~text
 [803B448A0489F84084905D3093480352-3425F23BB2432450]
 ~~~
 
-Phần trước dấu gạch ngang là trace ID, phần sau là span ID. Khi request đi từ module `order` sang module `inventory`, trace ID thường giữ nguyên nếu context được duy trì, trong khi span ID có thể đổi theo span đang hoạt động.
+The part before the hyphen is the trace ID, and the part after is the span ID. When a request moves from the `order` module to the `inventory` module, the trace ID usually stays the same if context is maintained, whereas the span ID can change according to the active span.
 
-| Khái niệm | Phạm vi | Mục đích |
+| Concept | Scope | Purpose |
 | --- | --- | --- |
-| **Trace ID** | Toàn bộ trace | Tìm các spans thuộc cùng luồng thực thi phân tán |
-| **Span ID** | Một span | Xác định thao tác cụ thể trong trace |
-| **Correlation ID mặc định của Boot** | Một cặp trace/span trong log | Hiển thị trace ID và span ID để điều tra |
-| **Business correlation ID** | Một quy trình nghiệp vụ kéo dài qua nhiều request/event | Nối các bước nghiệp vụ, kể cả retry hoặc trace mới |
-| **Request ID** | Một HTTP request | Xác định request tại một boundary cụ thể |
-| **Event ID** | Một event/publication | Đối soát và chống xử lý trùng theo nghiệp vụ |
+| **Trace ID** | Entire trace | Find spans belonging to the same distributed execution flow |
+| **Span ID** | One span | Identify a specific operation within the trace |
+| **Boot default Correlation ID** | A trace/span pair in logs | Display trace ID and span ID for investigation |
+| **Business correlation ID** | A business workflow spanning multiple requests/events | Connect business steps, including retries or new traces |
+| **Request ID** | One HTTP request | Identify a request at a specific boundary |
+| **Event ID** | One event/publication | Reconcile and prevent duplicate processing at the business level |
 
-**Correlation ID không nhất thiết là một định danh nghiệp vụ duy nhất.** Correlation ID mặc định của Spring Boot chứa cả span ID nên có thể thay đổi trong cùng trace. Nếu muốn nối một đơn hàng qua nhiều request và nhiều lần retry, cần thêm business correlation ID hoặc order/event ID phù hợp.
+**A correlation ID is not necessarily a single business identifier.** Spring Boot's default correlation ID includes the span ID and therefore can change within the same trace. If you want to connect an order across multiple requests and retries, you need an appropriate business correlation ID or order/event ID.
 
-## 3. MDC và cách Spring Boot tạo correlation ID
+## 3. MDC and How Spring Boot Builds Correlation IDs
 
-MDC là vùng key–value mà logging framework có thể đưa vào log line. Với Logback và SLF4J, một giá trị MDC được đọc trong pattern bằng `%X{key}`.
+MDC is a key–value area that the logging framework can insert into log lines. With Logback and SLF4J, an MDC value is read in a pattern using `%X{key}`.
 
-Ví dụ, khi MDC có:
+For example, when MDC contains:
 
 ~~~text
 traceId = 803B448A0489F84084905D3093480352
 spanId  = 3425F23BB2432450
 ~~~
 
-Pattern Logback:
+The Logback pattern:
 
 ~~~text
 %X{traceId:-}
 %X{spanId:-}
 ~~~
 
-sẽ in các giá trị tương ứng. Cú pháp `:-` trong `%X{traceId:-}` là fallback của conversion word Logback khi MDC key chưa có. Nó khác cú pháp Spring placeholder `$spring.application.name:$`.
+prints the corresponding values. The `:-` syntax in `%X{traceId:-}` is a Logback conversion word fallback when the MDC key is absent. It differs from the Spring placeholder syntax `$spring.application.name:$`.
 
-Spring Boot/Micrometer Tracing đưa trace/span IDs vào MDC khi span hiện hành hoạt động. `logging.pattern.correlation` chỉ quyết định **hiển thị các giá trị đã có**. Nếu MDC không có `traceId` hoặc `spanId`, pattern không thể tự tạo chúng.
+Spring Boot/Micrometer Tracing places trace/span IDs into MDC when a current span is active. `logging.pattern.correlation` only controls **displaying values that already exist**. If MDC does not contain `traceId` or `spanId`, the pattern cannot generate them on its own.
 
-Khi ứng dụng sử dụng Micrometer Tracing, Spring Boot mặc định thêm correlation ID vào log. Nếu chỉ cần định dạng mặc định, thường **không cần tự cấu hình** `logging.pattern.correlation`.
+When an application uses Micrometer Tracing, Spring Boot adds the correlation ID to logs by default. If you only need the default format, you usually **do not need to configure** `logging.pattern.correlation` manually.
 
-Để có MDC trace/span IDs, ứng dụng cần Spring Boot Actuator, tracer implementation phù hợp (ví dụ Micrometer Tracing bridge cho OpenTelemetry hoặc Brave), instrumentation tạo span và context được duy trì trên thread hoặc reactive pipeline.
+To get MDC trace/span IDs, the application needs Spring Boot Actuator, a suitable tracer implementation (such as a Micrometer Tracing bridge for OpenTelemetry or Brave), instrumentation that creates spans, and context maintained across threads or reactive pipelines.
 
-Dependency minh họa cho Spring Boot 3.5.x và OpenTelemetry:
+Illustrative dependencies for Spring Boot 3.5.x and OpenTelemetry:
 
 ~~~xml
 <dependencies>
@@ -100,11 +100,11 @@ Dependency minh họa cho Spring Boot 3.5.x và OpenTelemetry:
 </dependencies>
 ~~~
 
-Nếu cần xuất trace ra backend, bổ sung exporter tương ứng, ví dụ `opentelemetry-exporter-otlp`. Tuy nhiên, **exporter không phải điều kiện để correlation ID xuất hiện trong log cục bộ**; việc tạo span và cập nhật MDC mới là điều cần thiết cho phần này.
+If you need to export traces to a backend, add the matching exporter, such as `opentelemetry-exporter-otlp`. However, **an exporter is not required for correlation IDs to appear in local logs**; span creation and MDC updates are what matter here.
 
-## 4. Cấu hình logging.pattern.correlation
+## 4. Configuring logging.pattern.correlation
 
-Giả sử ứng dụng có tên `shop-application`. Cấu hình sau đưa application name, trace ID và span ID vào một prefix:
+Suppose an application is named `shop-application`. The following configuration places the application name, trace ID, and span ID into one prefix:
 
 ~~~yaml
 spring:
@@ -117,18 +117,18 @@ logging:
   include-application-name: false
 ~~~
 
-Trong `application.yml` thực tế, Spring placeholder phải có dạng `${spring.application.name:}` để lấy tên ứng dụng và dùng chuỗi rỗng nếu property chưa được đặt.
+In a real `application.yml`, the Spring placeholder must take the form `${spring.application.name:}` to read the application name and fall back to an empty string if the property is unset.
 
-| Thành phần | Chức năng |
+| Component | Function |
 | --- | --- |
-| `[ ... ]` | Bao correlation prefix trong ngoặc vuông |
-| Spring placeholder cho application name | Lấy tên ứng dụng; nếu không có property thì dùng chuỗi rỗng |
-| `%X{traceId:-}` | Đọc `traceId` từ MDC; để trống nếu chưa có |
-| `%X{spanId:-}` | Đọc `spanId` từ MDC; để trống nếu chưa có |
-| Dấu cách cuối chuỗi | Tách correlation prefix khỏi logger name |
-| `logging.include-application-name: false` | Tránh tên ứng dụng bị in hai lần |
+| `[ ... ]` | Wraps the correlation prefix in square brackets |
+| Spring placeholder for application name | Reads the application name; uses an empty string if the property is absent |
+| `%X{traceId:-}` | Reads `traceId` from MDC; leaves empty if absent |
+| `%X{spanId:-}` | Reads `spanId` from MDC; leaves empty if absent |
+| Trailing space | Separates the correlation prefix from the logger name |
+| `logging.include-application-name: false` | Prevents the application name from being printed twice |
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
 2026-11-27T10:12:40.123+07:00 INFO
@@ -136,27 +136,27 @@ Kết quả minh họa:
 com.example.shop.order.OrderService - Order saved
 ~~~
 
-Nếu không có span hiện hành, hai MDC values có thể rỗng:
+If there is no current span, both MDC values can be empty:
 
 ~~~text
 [shop-application,,] com.example.shop.health.HealthIndicator - Health check
 ~~~
 
-Điều đó không nhất thiết là lỗi: log có thể được ghi lúc startup, shutdown hoặc từ tác vụ không nằm trong trace.
+That is not necessarily an error: the log may have been written during startup, shutdown, or from a task outside any trace.
 
-### Vì sao có khoảng trắng cuối?
+### Why Is There a Trailing Space?
 
-Spring Boot dùng correlation pattern như một phần trong log format. Pattern được nối với logger name ở phía sau. Nếu thiếu dấu cách cuối, log có thể dính liền:
+Spring Boot uses the correlation pattern as part of the log format. The pattern is concatenated directly before the logger name. Without the trailing space, logs can run together:
 
 ~~~text
 [shop-application,traceId,spanId]com.example.shop.order.OrderService
 ~~~
 
-Vì vậy, mẫu chính thức đặt một dấu cách sau dấu `]`.
+Therefore, the official pattern puts a space after `]`.
 
-## 5. Cấu hình bằng application.properties
+## 5. Configuring via application.properties
 
-Nếu dự án dùng properties thay cho YAML:
+If the project uses properties instead of YAML:
 
 ~~~properties
 spring.application.name=shop-application
@@ -164,22 +164,22 @@ logging.pattern.correlation=[${spring.application.name:},%X{traceId:-},%X{spanId
 logging.include-application-name=false
 ~~~
 
-Trong file properties, giữ nguyên Spring placeholder `${spring.application.name:}`. Giữ dấu cách cuối sau dấu `]` để logger name không dính vào prefix. Kiểm tra editor hoặc formatter không tự trim khoảng trắng cuối dòng.
+In a properties file, keep the Spring placeholder `${spring.application.name:}` intact. Keep the trailing space after `]` so the logger name does not run into the prefix. Check that your editor or formatter does not automatically trim trailing spaces on lines.
 
-Không đổi Spring placeholder thành cú pháp placeholder của Logback. Spring placeholder dùng dấu `:` làm delimiter cho giá trị mặc định; `%X{...}` là conversion word của logging pattern.
+Do not change the Spring placeholder into Logback placeholder syntax. Spring placeholders use `:` as the delimiter for a default value; `%X{...}` is a logging pattern conversion word.
 
-## 6. Chọn format phù hợp cho ứng dụng mô-đun
+## 6. Choosing an Appropriate Format for a Modular Application
 
-Một format tốt nên hỗ trợ người vận hành nhanh chóng trả lời log thuộc ứng dụng nào, trace nào, span nào, module/package nào và business correlation ID nào liên kết các bước event/retry.
+A good format should help operators quickly answer which application, which trace, which span, which module/package, and which business correlation ID links event/retry steps.
 
-| Format | Ví dụ | Phù hợp khi |
+| Format | Example | Suitable When |
 | --- | --- | --- |
-| Mặc định Boot | `[traceId-spanId]` | Chỉ cần tìm log trong trace |
-| Có application name | `[shop-application,traceId,spanId]` | Gom log từ nhiều ứng dụng/backend |
-| Thêm business correlation | `[shop-application,traceId,spanId,businessId]` | Một quy trình nghiệp vụ đi qua nhiều trace/event |
-| Chỉ trace ID | `[traceId]` | Muốn nhóm mọi span/log của cùng trace |
+| Boot default | `[traceId-spanId]` | Only need to find logs within a trace |
+| With application name | `[shop-application,traceId,spanId]` | Aggregating logs from multiple applications/backends |
+| Adding business correlation | `[shop-application,traceId,spanId,businessId]` | A business workflow spans multiple traces/events |
+| Trace ID only | `[traceId]` | Want to group all spans/logs of the same trace |
 
-Ví dụ format có business correlation ID:
+Example format with a business correlation ID:
 
 ~~~yaml
 logging:
@@ -188,20 +188,20 @@ logging:
   include-application-name: false
 ~~~
 
-`businessCorrelationId` là MDC key do ứng dụng tự đưa vào. Spring Boot **không tự tạo** business correlation ID này chỉ vì nó xuất hiện trong pattern.
+`businessCorrelationId` is an MDC key populated by the application itself. Spring Boot **does not automatically generate** this business correlation ID simply because it appears in the pattern.
 
-Trong modular monolith, logger name/package có thể cho biết module phát log:
+In a modular monolith, the logger name/package can indicate which module emitted the log:
 
 ~~~text
 [shop-application,trace-A,span-O] com.example.shop.order.OrderService - Validating order
 [shop-application,trace-A,span-I] com.example.shop.inventory.InventoryService - Checking stock
 ~~~
 
-Đây là ví dụ minh họa: trace ID giữ nguyên, span ID thay đổi khi thao tác đi vào span khác. Logger name cho biết lớp/module phát log; không cần đặt `service.name` khác nhau cho mỗi application module nếu chúng cùng một tiến trình.
+This is an illustrative example: the trace ID stays constant while the span ID changes when execution enters another span. The logger name identifies the class/module logging; there is no need to assign a different `service.name` per application module if they share one process.
 
-## 7. Tùy chỉnh MDC key trong Spring Boot 4.2.x
+## 7. Customizing MDC Keys in Spring Boot 4.2.x
 
-Spring Boot 4.2.x cho phép đổi tên MDC keys mà Micrometer Tracing dùng để ghi trace ID và span ID:
+Spring Boot 4.2.x allows renaming the MDC keys that Micrometer Tracing uses to record trace ID and span ID:
 
 ~~~yaml
 management:
@@ -211,7 +211,7 @@ management:
       span-id-key: span_id
 ~~~
 
-Khi dùng tên mới, correlation format mặc định của Boot sẽ theo các key này. Nếu tự đặt `logging.pattern.correlation`, phải tham chiếu đúng key:
+When using new names, Boot's default correlation format follows these keys. If you configure `logging.pattern.correlation` manually, it must reference the exact keys:
 
 ~~~yaml
 logging:
@@ -220,15 +220,15 @@ logging:
   include-application-name: false
 ~~~
 
-Nếu pattern vẫn dùng `%X{traceId:-}` và `%X{spanId:-}` trong khi MDC đã đổi sang `trace_id`/`span_id`, các trường có thể trống.
+If the pattern still uses `%X{traceId:-}` and `%X{spanId:-}` while MDC has switched to `trace_id`/`span_id`, those fields can be blank.
 
-**Lưu ý với Brave:** theo tài liệu Spring Boot hiện hành, cấu hình MDC keys của Brave chỉ được áp dụng khi baggage được bật. Nếu `management.tracing.baggage.enabled=false` làm Brave không ghi trace/span IDs vào MDC, correlation ID trong log cũng không còn hoạt động như mong đợi. Hãy xác minh tracer implementation trước khi đổi cấu hình.
+**Note for Brave:** per current Spring Boot documentation, Brave MDC key settings are only applied when baggage is enabled. If `management.tracing.baggage.enabled=false` stops Brave from writing trace/span IDs to MDC, log correlation will also stop working as expected. Verify your tracer implementation before changing this configuration.
 
-Không áp dụng các property đổi tên MDC của Boot 4.2 cho dự án Boot 3.5 nếu phiên bản đó chưa hỗ trợ. Với Boot 3.5, nên dùng key mặc định `traceId` và `spanId`.
+Do not apply Boot 4.2 MDC key renaming properties to a Boot 3.5 project if that version does not support them. For Boot 3.5, stick to the default keys `traceId` and `spanId`.
 
-## 8. Correlation pattern không thay thế context propagation
+## 8. Correlation Pattern Does Not Replace Context Propagation
 
-`logging.pattern.correlation` chỉ đọc giá trị hiện có trong MDC. Để log ở thread khác vẫn có trace/span IDs, **context phải được truyền tới thread đó**.
+`logging.pattern.correlation` only reads values currently present in MDC. For logs on another thread to carry trace/span IDs, **the context must be propagated to that thread**.
 
 ~~~mermaid
 flowchart LR
@@ -236,13 +236,13 @@ flowchart LR
     traceId=A, spanId=H"] --> Submit["Submit async task"]
     Submit --> Worker["Worker thread"]
     Worker --> Listener["Application event listener"]
-    Missing["Không có propagation"] -.-> Worker
+    Missing["No propagation"] -.-> Worker
     Propagated["Capture / restore context"] -.-> Worker
 ~~~
 
-Với `@Async` hoặc `AsyncTaskExecutor`, Spring Boot khuyến nghị đăng ký `ContextPropagatingTaskDecorator` trên executor để observation context được truyền qua thread switch. Nếu listener của Spring Modulith dùng executor không có decorator, log trong listener có thể thiếu trace ID hoặc không nằm cùng trace với request gốc.
+With `@Async` or `AsyncTaskExecutor`, Spring Boot recommends registering `ContextPropagatingTaskDecorator` on the executor so observation context is propagated across thread switches. If a Spring Modulith listener runs on an executor without the decorator, logs in the listener may lack a trace ID or not belong to the original request's trace.
 
-Ví dụ cấu hình executor:
+Executor configuration example:
 
 ~~~java
 package com.example.shop.config;
@@ -275,22 +275,22 @@ class AsyncLoggingConfiguration {
 }
 ~~~
 
-Phải xác minh listener thực sự dùng executor này. Nếu ứng dụng có executor riêng hoặc cấu hình lựa chọn executor tùy chỉnh, chỉ khai báo decorator bean chưa đủ.
+You must confirm the listener actually uses this executor. If the application has another executor or custom executor selection configuration, merely declaring a decorator bean is not enough.
 
-Với `@ApplicationModuleListener`, listener được xử lý bất đồng bộ theo transaction lifecycle của Spring Modulith. Khi listener chạy sau commit, request gốc có thể đã trả response. Nếu context propagation hoạt động, log listener có thể tiếp tục dùng trace context được capture; nếu publication được retry sau khi ứng dụng restart, context gốc có thể không còn và lần xử lý mới có thể có trace mới.
+With `@ApplicationModuleListener`, the listener executes asynchronously according to Spring Modulith's transaction lifecycle. When the listener runs after commit, the original request may have already returned a response. If context propagation works, the listener's logs can continue using the captured trace context; if the publication is retried after an application restart, the original context may no longer exist and the new execution may start a new trace.
 
-Vì vậy:
+Therefore:
 
-- Log không có trace ID không chứng minh event chưa được xử lý.
-- Trace ID mới ở lần retry không nhất thiết là lỗi.
-- Dùng event ID/business correlation ID để liên kết nghiệp vụ qua retry.
-- Kiểm tra publication state, consumer metrics và dữ liệu nghiệp vụ riêng; correlation ID không chứng minh listener thành công.
+- A log without a trace ID does not prove the event was not processed.
+- A new trace ID on a retry is not necessarily an error.
+- Use event ID/business correlation ID to link business steps across retries.
+- Check publication state, consumer metrics, and business data separately; a correlation ID does not prove the listener succeeded.
 
-## 9. Business correlation ID và request ID
+## 9. Business Correlation ID and Request ID
 
-Trong một số quy trình, trace ID không đủ để nối tất cả log. Một đơn hàng có thể được tạo hôm nay, xử lý thanh toán sau vài phút, retry qua message broker và phát thông báo vào ngày hôm sau. Những lần thực thi đó có thể có **nhiều trace IDs**.
+In some workflows, a trace ID is not enough to connect all logs. An order may be created today, processed for payment a few minutes later, retried via a message broker, and trigger a notification the next day. Those executions can have **multiple trace IDs**.
 
-Một business correlation ID có thể liên kết các bước nghiệp vụ dài hạn:
+A business correlation ID can link long-running business steps:
 
 ~~~text
 businessCorrelationId = order-flow-2026-0042
@@ -301,15 +301,15 @@ Trace C: inventory retry
 Trace D: notification delivery
 ~~~
 
-Nếu muốn thêm business correlation ID vào log, ứng dụng cần:
+To add a business correlation ID to logs, the application needs to:
 
-1. Sinh hoặc xác nhận ID tại boundary tin cậy.
-2. Validate chiều dài và bộ ký tự nếu ID đến từ request header.
-3. Đưa ID vào event payload khi consumer cần dùng sau commit.
-4. Đặt MDC value trong đúng scope thực thi.
-5. Xóa/khôi phục MDC sau khi xử lý để thread pool không rò ID sang task kế tiếp.
+1. Generate or validate the ID at a trusted boundary.
+2. Validate length and character set if the ID comes from a request header.
+3. Include the ID in the event payload when consumers need it after commit.
+4. Set the MDC value within the exact execution scope.
+5. Clear/restore MDC after processing so the thread pool does not leak the ID to the next task.
 
-Ví dụ filter minh họa:
+Illustrative filter example:
 
 ~~~java
 package com.example.shop.logging;
@@ -355,17 +355,17 @@ class BusinessCorrelationFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Đây là ví dụ cho HTTP request; trong production, chỉ chấp nhận correlation ID từ proxy/gateway đáng tin cậy nếu hệ thống có chính sách như vậy. Với event listener, MDC cần được thiết lập theo event payload và dọn sau xử lý. Không giả định filter HTTP sẽ chạy lại cho listener bất đồng bộ.
+This is an example for HTTP requests; in production, accept correlation IDs only from trusted proxies/gateways if your system has such a policy. For event listeners, MDC must be set from the event payload and cleared after handling. Do not assume an HTTP filter will re-run for an asynchronous listener.
 
-**Không đưa request ID, tenant ID, order ID hoặc email vào metric labels chỉ vì đã có chúng trong log.** Logs có thể hỗ trợ điều tra theo ID, còn metrics cần các nhãn có cardinality được kiểm soát. Dữ liệu cá nhân trong log vẫn cần phân quyền, masking và retention phù hợp.
+**Do not put request IDs, tenant IDs, order IDs, or emails into metric labels simply because they are in logs.** Logs support ID-based investigation, whereas metrics require controlled-cardinality labels. Personal data in logs still requires proper authorization, masking, and retention.
 
-## 10. Custom logging configuration
+## 10. Custom Logging Configuration
 
-Nếu dùng logging configuration mặc định của Spring Boot, `logging.pattern.correlation` được dùng trong appender pattern tương ứng.
+When using Spring Boot's default logging configuration, `logging.pattern.correlation` is used in the corresponding appender pattern.
 
-Nếu ứng dụng có `logback-spring.xml` hoặc `log4j2-spring.xml` riêng, pattern của appender có thể do file đó kiểm soát. Spring Boot cung cấp logging system property `LOG_CORRELATION_PATTERN` để cấu hình native logging có thể tham chiếu.
+If the application has its own `logback-spring.xml` or `log4j2-spring.xml`, appender patterns may be controlled by that file. Spring Boot provides the `LOG_CORRELATION_PATTERN` logging system property so native logging configurations can reference it.
 
-Ví dụ Logback tối giản:
+Minimal Logback example:
 
 ~~~xml
 <configuration>
@@ -381,15 +381,15 @@ Ví dụ Logback tối giản:
 </configuration>
 ~~~
 
-Trong `logback-spring.xml`, dùng cú pháp property của Logback `${LOG_CORRELATION_PATTERN}`. Với custom config, kiểm tra appender thực tế có dùng property này hay không; chỉ đặt property trong YAML chưa chắc thay đổi một pattern đã được hardcode trong file logging.
+In `logback-spring.xml`, use the Logback property syntax `${LOG_CORRELATION_PATTERN}`. With custom configs, verify the actual appender uses this property; simply setting the property in YAML may not change a pattern hardcoded inside the logging file.
 
-### Logback và Log4j2
+### Logback and Log4j2
 
-`%X{...}` là cú pháp thường thấy trong pattern Logback và được dùng trong ví dụ chính thức của Spring Boot cho `logging.pattern.correlation`. Nếu ứng dụng dùng Log4j2 hoặc structured JSON logging, cần kiểm tra pattern/encoder tương ứng và bảo đảm MDC fields được serialize. Không sao chép nguyên conversion words của Logback vào mọi logging backend.
+`%X{...}` is common syntax in Logback patterns and is used in Spring Boot's official examples for `logging.pattern.correlation`. If the application uses Log4j2 or structured JSON logging, check the corresponding pattern/encoder and ensure MDC fields are serialized. Do not copy Logback conversion words verbatim across every logging backend.
 
-### Structured logging
+### Structured Logging
 
-Nếu log xuất dưới dạng JSON, correlation fields có thể được biểu diễn thành các field riêng như:
+If logs are emitted as JSON, correlation fields can be represented as dedicated fields such as:
 
 ~~~json
 {
@@ -402,107 +402,107 @@ Nếu log xuất dưới dạng JSON, correlation fields có thể được bi�
 }
 ~~~
 
-JSON trên chỉ là cấu trúc minh họa. Khi dùng structured logging, hãy xác nhận encoder có xuất MDC/trace fields theo tên và schema mong muốn. `logging.pattern.correlation` là property về **pattern**, không tự bảo đảm mọi structured encoder tạo field JSON tương ứng.
+The JSON above is an illustrative structure. When using structured logging, verify the encoder outputs MDC/trace fields with the expected names and schema. `logging.pattern.correlation` is a **pattern** property and does not automatically ensure every structured encoder produces matching JSON fields.
 
-## 11. Bảo mật và chất lượng correlation IDs
+## 11. Security and Quality Controls for Correlation IDs
 
-Correlation ID giúp điều tra nhưng cũng có thể bị lạm dụng nếu lấy trực tiếp từ input không tin cậy:
+Correlation IDs assist investigation, yet can be abused if taken directly from untrusted input:
 
-- **Header injection/log forging:** ID chứa ký tự xuống dòng hoặc control characters có thể làm giả nhiều log entries.
-- **Thông tin nhạy cảm:** không dùng email, số điện thoại, access token hoặc dữ liệu cá nhân làm correlation ID.
-- **ID quá dài:** có thể làm log phình to và tăng chi phí tìm kiếm.
-- **Giả mạo nguồn:** client có thể gửi ID giống một request khác nếu hệ thống tin tưởng header mà không có chính sách gateway.
-- **Cross-tenant exposure:** dashboard/log query cần phân quyền; correlation ID không phải security boundary.
+- **Header injection/log forging:** IDs containing newline or control characters can forge multiple log entries.
+- **Sensitive information:** do not use emails, phone numbers, access tokens, or personal data as correlation IDs.
+- **Overly long IDs:** can bloat logs and increase search costs.
+- **Source spoofing:** clients could send an ID matching another request if the system trusts headers without gateway policies.
+- **Cross-tenant exposure:** dashboards/log queries require access control; a correlation ID is not a security boundary.
 
-Hãy giới hạn độ dài và ký tự, xác định ai được phép tạo ID, đặt retention phù hợp và không dùng correlation ID để cấp quyền truy cập. Trace ID cũng là metadata vận hành; không xem nó như secret hoặc token xác thực.
+Enforce length and character limits, define who is permitted to generate IDs, set appropriate retention, and never use correlation IDs to grant access. A trace ID is also operational metadata; do not treat it as a secret or authentication token.
 
-## 12. Kiểm tra sau khi ứng dụng khởi động
+## 12. Verifying After Application Startup
 
-Một ứng dụng chạy được chưa đủ chứng minh correlation pattern hoạt động. Kiểm tra lần lượt:
+An application starting up is not enough to prove the correlation pattern works. Check step by step:
 
-1. Xác nhận Actuator, Micrometer Tracing bridge và instrumentation tạo span.
-2. Gửi request tới endpoint có HTTP observation, sau đó xem log ứng dụng.
-3. Thực hiện request có luồng `order → inventory` và so sánh trace ID/span ID ở hai module.
-4. Phát application event để listener chạy trên executor; kiểm tra MDC và context propagation.
-5. Nếu có exporter, lấy trace ID từ log và tìm trace trong backend.
+1. Confirm Actuator, the Micrometer Tracing bridge, and instrumentation create spans.
+2. Send a request to an endpoint with HTTP observation, then inspect application logs.
+3. Execute a request flowing through `order → inventory` and compare trace ID/span ID across both modules.
+4. Publish an application event so a listener runs on an executor; check MDC and context propagation.
+5. If an exporter is configured, take the trace ID from logs and look up the trace in the backend.
 
-Ví dụ gọi endpoint:
+Example endpoint call:
 
 ~~~bash
 curl -i http://localhost:8080/orders
 ~~~
 
-Đường dẫn chỉ là ví dụ; dùng endpoint thực tế của dự án. Kết quả mong đợi là log trong request có correlation prefix chứa trace/span IDs.
+This path is an example; use your project's actual endpoint. Expected output is that logs during the request carry the correlation prefix containing trace/span IDs.
 
-Nếu module spans được instrument, span ID có thể khác nhau trong khi trace ID giữ nguyên. Nếu không có module span, logger name vẫn giúp xác định lớp phát log; cần kiểm tra instrumentation riêng nếu mục tiêu là có module-level spans.
+If module spans are instrumented, the span ID may differ while the trace ID stays constant. If there are no module spans, the logger name still helps identify the logging class; check instrumentation separately if module-level spans are your goal.
 
-Sampling ảnh hưởng việc trace được export tới backend; log MDC có thể được tạo trong scope span ngay cả khi trace không xuất hiện trong backend do sampling. Vì vậy, không kết luận pattern sai chỉ từ việc backend không có trace.
+Sampling affects whether traces are exported to the backend; log MDC can be populated inside a span scope even if the trace does not appear in the backend due to sampling. Therefore, do not conclude the pattern is broken solely because the backend lacks the trace.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Log không có correlation prefix | Không dùng Micrometer Tracing hoặc pattern custom không được áp dụng | Kiểm tra bridge, MDC và logging config |
-| Có prefix nhưng trace/span rỗng | Log được ghi ngoài span hoặc MDC không được populate | Kiểm tra instrumentation và active context |
-| Tên ứng dụng bị lặp hai lần | Đã đưa app name vào pattern nhưng vẫn bật include application name | Đặt `logging.include-application-name=false` |
-| Logger name dính ngay sau dấu `]` | Thiếu khoảng trắng cuối pattern | Thêm một dấu cách sau dấu đóng |
-| Đổi MDC key nhưng log trống | Custom pattern vẫn dùng tên key cũ | Cập nhật `%X{...}` theo key mới |
-| Log HTTP có ID, listener không có | Context propagation qua executor chưa bật | Kiểm tra TaskDecorator/executor thực tế |
-| Listener có trace ID khác | Listener chạy trong trace mới hoặc retry sau restart | Dùng business correlation/event ID và kiểm tra context lifecycle |
-| Pattern hoạt động ở console nhưng không ở file | Console/file appender có pattern riêng | Kiểm tra cả `logging.pattern.file` và native appender |
-| YAML đã đổi nhưng log không đổi | Custom `logback-spring.xml`/Log4j2 config đang kiểm soát pattern | Dùng `LOG_CORRELATION_PATTERN` hoặc cập nhật pattern native |
-| Trace có trong log nhưng không có backend | Sampling, exporter hoặc Collector/backend lỗi | Kiểm tra đường xuất trace độc lập |
-| Log JSON không có correlation field | Encoder không serialize MDC hoặc schema không ánh xạ field | Kiểm tra structured logging encoder |
-| Log chứa ID do client gửi tùy ý | Header không được validate hoặc tin cậy sai nguồn | Validate, giới hạn ký tự/độ dài và đặt chính sách gateway |
+| Logs lack correlation prefix | Micrometer Tracing not used or custom pattern not applied | Check bridge, MDC, and logging config |
+| Prefix present but trace/span empty | Logged outside a span or MDC not populated | Check instrumentation and active context |
+| Application name printed twice | App name included in pattern while include-application-name is still enabled | Set `logging.include-application-name=false` |
+| Logger name stuck right after `]` | Missing trailing space in pattern | Add a space after the closing bracket |
+| Changed MDC key but logs blank | Custom pattern still uses old key names | Update `%X{...}` to match new keys |
+| HTTP logs have IDs, listener logs do not | Context propagation across executor not enabled | Check TaskDecorator/actual executor |
+| Listener has a different trace ID | Listener runs in a new trace or retries after restart | Use business correlation/event ID and check context lifecycle |
+| Pattern works in console but not in file | Console/file appenders have separate patterns | Check both `logging.pattern.file` and native appenders |
+| YAML changed but logs did not change | Custom `logback-spring.xml`/Log4j2 config controls the pattern | Use `LOG_CORRELATION_PATTERN` or update native pattern |
+| Trace in logs but missing in backend | Sampling, exporter, or Collector/backend error | Check the trace export pipeline independently |
+| JSON logs lack correlation fields | Encoder does not serialize MDC or schema does not map fields | Check structured logging encoder |
+| Logs contain arbitrary client-sent IDs | Header unvalidated or wrong source trusted | Validate, restrict characters/length, and enforce gateway policy |
 
-## 14. Bài thực hành
+## 14. Hands-On Exercise
 
-Chuẩn bị ứng dụng Spring Boot có module `order` và `inventory`, Actuator, Micrometer Tracing bridge và logging backend mặc định Logback.
+Prepare a Spring Boot application with modules `order` and `inventory`, Actuator, a Micrometer Tracing bridge, and default Logback logging.
 
-1. **Tạo baseline:** chạy ứng dụng với cấu hình mặc định, gửi request và tìm correlation ID mặc định trong log.
-2. **Tùy chỉnh pattern:** đặt `logging.pattern.correlation` để thêm `spring.application.name`, `traceId` và `spanId`; tắt application name mặc định để tránh lặp.
-3. **Kiểm tra whitespace:** cố ý bỏ dấu cách cuối, quan sát logger name dính vào correlation prefix, rồi khôi phục.
-4. **Gọi nhiều module:** gửi request qua `order → inventory` và so sánh trace ID/span ID trong log.
-5. **Thêm business correlation ID:** đặt MDC key trong HTTP filter, thêm vào pattern, và bảo đảm MDC được xóa sau request.
-6. **Kiểm tra event listener:** phát `OrderPlaced` và xem log của `inventory` listener; xác minh executor có context propagation.
-7. **Thử mất context:** dùng executor thử nghiệm không có decorator, quan sát correlation fields bị thiếu hoặc trace bị tách; bật propagation và so sánh.
-8. **Kiểm tra custom logging config:** nếu dự án có `logback-spring.xml`, xác minh appender dùng `LOG_CORRELATION_PATTERN`.
-9. **Kiểm tra bảo mật:** gửi header correlation ID có ký tự không hợp lệ/độ dài quá mức; xác nhận ID được thay thế hoặc từ chối theo policy.
-10. **Đối chiếu backend:** lấy trace ID từ log và tìm trace trong backend nếu exporter được cấu hình.
+1. **Create a baseline:** run the application with default settings, send a request, and find the default correlation ID in logs.
+2. **Customize the pattern:** set `logging.pattern.correlation` to add `spring.application.name`, `traceId`, and `spanId`; disable the default application name to avoid duplication.
+3. **Test whitespace:** intentionally remove the trailing space, observe the logger name running into the correlation prefix, then restore it.
+4. **Call across modules:** send a request through `order → inventory` and compare trace ID/span ID in logs.
+5. **Add a business correlation ID:** set an MDC key in an HTTP filter, add it to the pattern, and ensure MDC is cleared after the request.
+6. **Test an event listener:** publish `OrderPlaced` and inspect the `inventory` listener logs; verify the executor has context propagation.
+7. **Test lost context:** use a test executor without a decorator, observe missing correlation fields or split traces; enable propagation and compare.
+8. **Check custom logging config:** if the project has `logback-spring.xml`, verify the appender uses `LOG_CORRELATION_PATTERN`.
+9. **Test security:** send a correlation ID header with invalid characters/excessive length; verify the ID is replaced or rejected per policy.
+10. **Cross-reference backend:** take the trace ID from logs and look up the trace in the backend if an exporter is configured.
 
-Mẫu ghi kết quả:
+Result recording template:
 
-| Kịch bản | Log có correlation ID? | Trace ID | Span ID | Business ID | Kết luận |
+| Scenario | Log Has Correlation ID? | Trace ID | Span ID | Business ID | Conclusion |
 | --- | --- | --- | --- | --- | --- |
-| HTTP request bình thường | … | … | … | … | … |
-| Gọi qua `order → inventory` | … | … | … | … | … |
-| Listener async có propagation | … | … | … | … | … |
-| Listener async không propagation | … | … | … | … | … |
-| Event retry sau restart | … | … | … | … | … |
+| Normal HTTP request | … | … | … | … | … |
+| Call across `order → inventory` | … | … | … | … | … |
+| Async listener with propagation | … | … | … | … | … |
+| Async listener without propagation | … | … | … | … | … |
+| Event retry after restart | … | … | … | … | … |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Spring Boot lấy correlation ID mặc định từ những MDC keys nào?
-2. Vì sao `traceId` giữ nguyên trong một trace nhưng `spanId` có thể đổi giữa module logs?
-3. `logging.pattern.correlation` có tự tạo trace hay chỉ định dạng giá trị MDC?
-4. Vì sao mẫu Logback có dấu cách cuối?
-5. Khi thêm application name vào correlation pattern, tại sao cần xem xét `logging.include-application-name`?
-6. Khác nhau giữa trace ID và business correlation ID là gì?
-7. Tại sao listener async có thể không ghi được trace ID dù HTTP request ban đầu có correlation ID?
-8. Trong Spring Boot 4.2, đổi MDC key sang `trace_id` mà pattern vẫn đọc `traceId` sẽ có kết quả gì?
-9. Khi dùng custom `logback-spring.xml`, vì sao đổi YAML có thể chưa đủ?
-10. Có nên dùng tenant ID hoặc order ID làm metric tag chỉ vì đã thêm chúng vào log không?
+1. Which MDC keys does Spring Boot use for its default correlation ID?
+2. Why does `traceId` stay the same within a trace while `spanId` can change across module logs?
+3. Does `logging.pattern.correlation` create traces or merely format MDC values?
+4. Why does the Logback pattern have a trailing space?
+5. When adding the application name to the correlation pattern, why must you check `logging.include-application-name`?
+6. What is the difference between a trace ID and a business correlation ID?
+7. Why might an async listener fail to log a trace ID even though the initial HTTP request had a correlation ID?
+8. In Spring Boot 4.2, what happens if you change the MDC key to `trace_id` while the pattern still reads `traceId`?
+9. When using a custom `logback-spring.xml`, why might changing YAML alone not be enough?
+10. Should you use a tenant ID or order ID as a metric tag just because you added them to logs?
 
-## 15. Tổng kết
+## 15. Summary
 
-`logging.pattern.correlation` là cách tùy chỉnh **phần correlation prefix trong log**, thường dựa trên `traceId` và `spanId` do Micrometer Tracing đặt vào MDC. Spring Boot đã có correlation ID mặc định khi tracing hoạt động; chỉ cần custom pattern khi muốn thêm application name, đổi cách hiển thị hoặc đưa business correlation ID do ứng dụng quản lý vào log.
+`logging.pattern.correlation` is how you customize the **correlation prefix in logs**, typically built from `traceId` and `spanId` placed into MDC by Micrometer Tracing. Spring Boot already provides a default correlation ID when tracing is active; you only need a custom pattern when you want to add the application name, change formatting, or include an application-managed business correlation ID in logs.
 
-Trong ứng dụng Spring Modulith, correlation prefix giúp nối log giữa các application module và hỗ trợ tìm trace tương ứng. Tuy nhiên, pattern không tạo trace, không xuất trace tới backend và không tự truyền context qua thread. Với event listener bất đồng bộ, cần cấu hình context propagation cho executor và mang business metadata cần thiết trong event payload. Kiểm tra MDC, logger/appender pattern, trace backend và kết quả nghiệp vụ riêng sẽ giúp phân biệt **log được liên kết**, **trace được thu thập** và **event thực sự được xử lý thành công**.
+In a Spring Modulith application, the correlation prefix helps link logs across application modules and locate the corresponding trace. However, the pattern does not create traces, export traces to a backend, or automatically propagate context across threads. For asynchronous event listeners, configure context propagation on the executor and carry required business metadata in the event payload. Checking MDC, logger/appender patterns, the trace backend, and business outcomes separately helps distinguish **correlated logs**, **collected traces**, and **actually succeeded event processing**.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot 3.5 — Tracing: Logging Correlation IDs](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html).
-- [Spring Boot 4.2 — Tracing: Logging Correlation IDs và MDC keys](https://docs.spring.io/spring-boot/reference/actuator/tracing.html).
+- [Spring Boot 4.2 — Tracing: Logging Correlation IDs and MDC keys](https://docs.spring.io/spring-boot/reference/actuator/tracing.html).
 - [Spring Boot 3.5 — Logging](https://docs.spring.io/spring-boot/3.5/reference/features/logging.html).
 - [Spring Boot 3.5 API — LoggingSystemProperty](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/logging/LoggingSystemProperty.html).
 - [Spring Boot 3.5 — Context Propagation](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html).

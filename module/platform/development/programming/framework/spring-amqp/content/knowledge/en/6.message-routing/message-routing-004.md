@@ -1,23 +1,23 @@
-# HeadersExchange và điều kiện x-match
+# HeadersExchange and the x-match Condition
 
-Trong **Spring AMQP**, `DirectExchange` định tuyến theo routing key chính xác, `TopicExchange` sử dụng mẫu routing key, còn **`HeadersExchange` chọn queue dựa trên thuộc tính (headers) của AMQP message**. Cách này hữu ích khi một thông điệp cần được phân loại đồng thời theo nhiều tiêu chí, chẳng hạn định dạng tài liệu, quốc gia, mức ưu tiên hoặc nhóm khách hàng. Tham số **`x-match`** trong binding quyết định các điều kiện cần khớp **tất cả (`all`)** hay chỉ cần khớp **ít nhất một (`any`)**.
+In **Spring AMQP**, `DirectExchange` routes by exact routing key, `TopicExchange` uses routing key patterns, and **`HeadersExchange` selects queues based on AMQP message properties (headers)**. This is useful when a message must be classified simultaneously by multiple criteria, such as document format, country, priority level, or customer tier. The **`x-match`** binding argument determines whether conditions must match **all (`all`)** or **at least one (`any`)**.
 
-Bài thuộc chương **Định tuyến thông điệp** của module **SPRING_AMQP**. Bạn sẽ khai báo exchange, queue và binding, gửi message qua `RabbitTemplate`, nhận bằng `@RabbitListener`, dự đoán đường đi và quan sát kết quả. Phần cuối liên hệ định tuyến với xác nhận giao nhận, retry, dead-letter, giao dịch và giám sát để tránh hiểu sai mức độ tin cậy của hệ thống bất đồng bộ.
+This lesson belongs to the **Message Routing** chapter of the **SPRING_AMQP** module. You will declare the exchange, queues, and bindings, send messages via `RabbitTemplate`, receive them with `@RabbitListener`, predict the paths, and observe the results. The final sections connect routing with delivery confirmations, retries, dead-lettering, transactions, and monitoring to avoid misinterpreting the reliability guarantees of an asynchronous system.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích việc `HeadersExchange` đọc **AMQP message headers** thay vì routing key hoặc nội dung JSON.
-- Phân biệt ý nghĩa của binding argument **`x-match: all`** và **`x-match: any`**.
-- Khai báo hai dạng binding bằng `BindingBuilder` trong Spring AMQP.
-- Dùng `RabbitTemplate.convertAndSend` để gửi message có headers và dùng `@RabbitListener` xử lý từ các queue.
-- Xác định khi nào một message tới không queue nào, một queue hoặc nhiều queue.
-- Chẩn đoán sai tên header, thiếu header, sai kiểu giá trị, sai vhost và lỗi không định tuyến được.
+- Explain that `HeadersExchange` inspects **AMQP message headers** rather than the routing key or JSON body content.
+- Distinguish the meaning of the binding arguments **`x-match: all`** and **`x-match: any`**.
+- Declare both binding forms using `BindingBuilder` in Spring AMQP.
+- Use `RabbitTemplate.convertAndSend` to send messages with headers and `@RabbitListener` to consume from queues.
+- Determine when a message reaches zero queues, one queue, or multiple queues.
+- Diagnose mismatched header names, missing headers, mismatched value types, wrong vhosts, and unroutable message errors.
 
-## 2. Các thành phần tham gia định tuyến theo headers
+## 2. Components involved in header-based routing
 
-AMQP message có **body** (nội dung) và **properties** (thuộc tính). Trong properties có bảng **headers** gồm các cặp tên–giá trị do producer gắn khi gửi. Ví dụ:
+An AMQP message has a **body** (payload) and **properties**. Inside properties is a **headers** table consisting of key–value pairs attached by the producer when sending. For example:
 
 ~~~text
 Body: "ORD-1001"
@@ -29,7 +29,7 @@ Message properties:
     customerTier = "VIP"
 ~~~
 
-Các headers này **không phải trường trong JSON body**. Nếu body chứa chuỗi JSON với trường `country` nhưng phần AMQP headers không có `country`, broker không tự phân tích body để khớp điều kiện của `HeadersExchange`.
+These headers are **not fields inside a JSON body**. If the body contains a JSON string with a `country` field, but the AMQP headers do not contain `country`, the broker will not parse the body to evaluate `HeadersExchange` conditions.
 
 ~~~mermaid
 flowchart LR
@@ -37,25 +37,25 @@ flowchart LR
     E -->|"x-match=all<br/>format=pdf AND country=VN"| Q1["orders.pdf-vn"]
     E -->|"x-match=any<br/>priority=HIGH OR customerTier=VIP"| Q2["orders.important"]
     Q1 --> L1["@RabbitListener PDF"]
-    Q2 --> L2["@RabbitListener quan trọng"]
+    Q2 --> L2["@RabbitListener important"]
 ~~~
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Producer** | Gửi body và headers vào exchange qua `RabbitTemplate` |
-| **Headers exchange** | So khớp headers của message với các binding |
-| **Binding** | Liên kết exchange đến queue kèm điều kiện header |
-| **`x-match`** | Binding argument xác định chế độ so khớp `all` hoặc `any` |
-| **Queue** | Chứa bản sao message được định tuyến đến nó |
-| **Consumer** | Đọc và xử lý message từ queue, thường qua `@RabbitListener` |
+| **Producer** | Sends body and headers to an exchange via `RabbitTemplate` |
+| **Headers exchange** | Matches message headers against bindings |
+| **Binding** | Links an exchange to a queue with header conditions |
+| **`x-match`** | Binding argument specifying `all` or `any` matching mode |
+| **Queue** | Holds copies of messages routed to it |
+| **Consumer** | Reads and processes messages from a queue, typically via `@RabbitListener` |
 
-**Hai điều rất quan trọng:** thứ nhất, **`x-match` nằm trong binding**, không phải header producer bắt buộc gửi. Thứ hai, **routing key bị bỏ qua khi định tuyến bằng headers exchange**; đổi routing key không làm thay đổi kết quả nếu headers và binding giữ nguyên.
+**Two critical points:** first, **`x-match` belongs in the binding**, not as a header the producer is forced to send. Second, **the routing key is ignored when routing with a headers exchange**; changing the routing key does not alter the result if headers and bindings stay the same.
 
-## 3. Cơ chế `x-match`: `all` so với `any`
+## 3. How `x-match` works: `all` vs. `any`
 
-### 3.1. `x-match: all` — mọi điều kiện đều đúng
+### 3.1. `x-match: all` — every condition must be true
 
-Giả sử binding của queue `orders.pdf-vn` là:
+Suppose the binding for queue `orders.pdf-vn` is:
 
 ~~~yaml
 x-match: all
@@ -63,24 +63,24 @@ format: pdf
 country: VN
 ~~~
 
-Điều kiện tương đương biểu thức:
+The equivalent expression is:
 
 ~~~text
 match = (headers["format"] == "pdf")
     AND (headers["country"] == "VN")
 ~~~
 
-| Headers của message | Khớp `all`? | Vì sao |
+| Message headers | Matches `all`? | Why |
 |---|---|---|
-| `format=pdf`, `country=VN` | Có | Cả hai đều đúng |
-| `format=pdf`, `country=SG` | Không | Sai `country` |
-| `format=pdf`, thiếu `country` | Không | Thiếu một điều kiện |
-| `format=png`, `country=VN` | Không | Sai `format` |
-| `format=pdf`, `country=VN`, `source=web` | Có | Header thêm không ảnh hưởng hai điều kiện đã khớp |
+| `format=pdf`, `country=VN` | Yes | Both are true |
+| `format=pdf`, `country=SG` | No | Wrong `country` |
+| `format=pdf`, missing `country` | No | Missing one condition |
+| `format=png`, `country=VN` | No | Wrong `format` |
+| `format=pdf`, `country=VN`, `source=web` | Yes | Extra headers do not affect the two matched conditions |
 
-### 3.2. `x-match: any` — ít nhất một điều kiện đúng
+### 3.2. `x-match: any` — at least one condition is true
 
-Giả sử binding của queue `orders.important` là:
+Suppose the binding for queue `orders.important` is:
 
 ~~~yaml
 x-match: any
@@ -88,35 +88,35 @@ priority: HIGH
 customerTier: VIP
 ~~~
 
-Biểu thức tương ứng:
+The corresponding expression is:
 
 ~~~text
 match = (headers["priority"] == "HIGH")
      OR (headers["customerTier"] == "VIP")
 ~~~
 
-| Headers của message | Khớp `any`? | Vì sao |
+| Message headers | Matches `any`? | Why |
 |---|---|---|
-| `priority=HIGH`, `customerTier=STANDARD` | Có | Điều kiện thứ nhất đúng |
-| `priority=LOW`, `customerTier=VIP` | Có | Điều kiện thứ hai đúng |
-| `priority=HIGH`, `customerTier=VIP` | Có | Cả hai đều đúng |
-| `priority=LOW`, `customerTier=STANDARD` | Không | Không điều kiện nào đúng |
-| Thiếu cả hai header | Không | Không có điều kiện được đáp ứng |
+| `priority=HIGH`, `customerTier=STANDARD` | Yes | First condition is true |
+| `priority=LOW`, `customerTier=VIP` | Yes | Second condition is true |
+| `priority=HIGH`, `customerTier=VIP` | Yes | Both are true |
+| `priority=LOW`, `customerTier=STANDARD` | No | Neither condition is true |
+| Missing both headers | No | No condition is satisfied |
 
-### 3.3. So khớp giá trị và sự tồn tại
+### 3.3. Matching values and existence
 
-- **Tên header phải đúng:** `customerTier` và `customer_tier` là hai khóa khác nhau. Đặt quy ước tên từ đầu để producer và consumer thống nhất.
-- **Giá trị phải tương thích về nội dung và kiểu:** chuỗi `"10"` không nên coi là tương đương số `10`; `"VIP"` và `"vip"` khác nhau. Khi nhiều ngôn ngữ cùng publish, cần chuẩn hóa kiểu AMQP field table.
-- **Header thiếu không thỏa phép so khớp bằng giá trị.** Kiểm tra header *có tồn tại* là loại điều kiện riêng; Spring AMQP cũng hỗ trợ cách khai báo như `where("region").exists()`.
-- **Không so sánh dữ liệu trong body:** `HeadersExchange` không tự đọc `order.country` trong JSON.
-- **Không biểu diễn phép lớn hơn, regex hay điều kiện JSON phức tạp** bằng `all`/`any`; những quy tắc đó nên đặt trong ứng dụng hoặc dùng một mô hình định tuyến phù hợp hơn.
-- **Tránh dùng tiền tố `x-` cho headers nghiệp vụ** khi chưa nắm quy ước của broker. `x-match` là khóa điều khiển dành cho binding.
+- **Header names must match:** `customerTier` and `customer_tier` are two different keys. Establish naming conventions upfront so producers and consumers stay aligned.
+- **Values must be compatible in content and type:** the string `"10"` should not be assumed equal to the integer `10`; `"VIP"` and `"vip"` differ. When multiple languages publish, standardize AMQP field table types.
+- **A missing header does not satisfy a value equality check.** Checking whether a header *exists* is a separate condition type; Spring AMQP also supports declarations such as `where("region").exists()`.
+- **No comparison against body fields:** `HeadersExchange` does not read `order.country` inside JSON payloads.
+- **No greater-than, regex, or complex JSON rules** can be expressed with `all`/`any`; place such rules in application code or choose a more suitable routing model.
+- **Avoid the `x-` prefix for business headers** unless you understand the broker's conventions. `x-match` is a reserved control key for bindings.
 
-Với logic như `(A AND B) OR (C AND D)`, bạn có thể tạo hai **binding `all`** từ cùng exchange đến cùng queue. Các binding được xét độc lập; chỉ cần một binding khớp là queue nhận message. Nếu cả hai cùng khớp, một lần publish vẫn chỉ sinh **một bản sao cho queue đó**.
+For logic like `(A AND B) OR (C AND D)`, you can create two **`all` bindings** from the same exchange to the same queue. Bindings are evaluated independently; as long as one binding matches, the queue receives the message. If both match, a single publish still produces only **one copy for that queue**.
 
-## 4. Ví dụ Spring AMQP: phân loại đơn hàng
+## 4. Spring AMQP example: classifying orders
 
-Ví dụ dùng ứng dụng Spring Boot đã kết nối RabbitMQ. Với dự án Maven quản lý dependency qua Spring Boot, cần starter:
+This example uses a Spring Boot application connected to RabbitMQ. For a Maven project managing dependencies via Spring Boot, add the starter:
 
 ~~~xml
 <dependency>
@@ -125,7 +125,7 @@ Ví dụ dùng ứng dụng Spring Boot đã kết nối RabbitMQ. Với dự á
 </dependency>
 ~~~
 
-Cấu hình minh họa trong `application.yml`:
+Sample configuration in `application.yml`:
 
 ~~~yaml
 spring:
@@ -139,14 +139,14 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-Thay thông tin xác thực bằng môi trường của bạn. RabbitMQ phải đang chạy; tài khoản cần quyền khai báo, gửi và nhận trên đúng vhost. Ví dụ không yêu cầu cấu hình JSON converter vì body là một chuỗi.
+Replace credentials with those for your environment. RabbitMQ must be running, and the account needs permissions to declare, publish, and consume on the target vhost. This example does not require configuring a JSON converter because the body is a plain string.
 
-### 4.1. Khai báo exchange, queue và binding
+### 4.1. Declaring exchange, queues, and bindings
 
-Yêu cầu:
+Requirements:
 
-- Queue **`orders.pdf-vn`** chỉ nhận đơn có `format=pdf` **và** `country=VN`.
-- Queue **`orders.important`** nhận đơn có `priority=HIGH` **hoặc** `customerTier=VIP`.
+- Queue **`orders.pdf-vn`** receives only orders with `format=pdf` **and** `country=VN`.
+- Queue **`orders.important`** receives orders with `priority=HIGH` **or** `customerTier=VIP`.
 
 ~~~java
 import java.util.Map;
@@ -197,7 +197,7 @@ public class OrderHeadersConfig {
 }
 ~~~
 
-Hai lời gọi `whereAll(...).match()` và `whereAny(...).match()` tạo bindings có ý nghĩa:
+The two calls `whereAll(...).match()` and `whereAny(...).match()` create bindings meaning:
 
 ~~~text
 Exchange orders.by-header, type=headers
@@ -208,9 +208,9 @@ Exchange orders.by-header, type=headers
      binding arguments: x-match=any, priority=HIGH, customerTier=VIP
 ~~~
 
-`QueueBuilder.durable(...)` tạo queue durable. `HeadersExchange(..., true, false)` tạo exchange durable và không tự xóa. Spring AMQP có thể khai báo các bean này lên broker thông qua `RabbitAdmin` khi ứng dụng kết nối. Nếu broker đã có exchange cùng tên nhưng **khác loại** (ví dụ direct), việc khai báo sẽ thất bại; cần kiểm tra cấu hình hạ tầng trước.
+`QueueBuilder.durable(...)` creates durable queues. `HeadersExchange(..., true, false)` creates a durable, non-auto-delete exchange. Spring AMQP can declare these beans on the broker via `RabbitAdmin` when the application connects. If the broker already has an exchange with the same name but a **different type** (for example, direct), declaration will fail; check infrastructure configuration first.
 
-### 4.2. Producer gửi headers bằng `RabbitTemplate`
+### 4.2. Producer sending headers with `RabbitTemplate`
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -231,7 +231,7 @@ public class OrderHeadersPublisher {
                         String customerTier) {
         rabbitTemplate.convertAndSend(
                 "orders.by-header",
-                "", // Routing key không dùng để định tuyến headers exchange.
+                "", // Routing key is not used for headers exchange routing.
                 orderId,
                 message -> {
                     var props = message.getMessageProperties();
@@ -245,9 +245,9 @@ public class OrderHeadersPublisher {
 }
 ~~~
 
-`convertAndSend(exchange, routingKey, body, messagePostProcessor)` chuyển body thành AMQP message rồi cho phép bổ sung các headers trước khi publish. Ở đây `""` chỉ là routing key rỗng minh họa. Thay nó bằng một chuỗi khác **không làm thay đổi kết quả định tuyến của headers exchange**.
+`convertAndSend(exchange, routingKey, body, messagePostProcessor)` converts the body into an AMQP message and then allows enriching headers before publishing. Here `""` is just an illustrative empty routing key. Replacing it with another string **does not change the headers exchange routing outcome**.
 
-Để phát bốn message mẫu, có thể dùng `CommandLineRunner` **chỉ trong môi trường lab**:
+To publish four sample messages, you can use a `CommandLineRunner` **in a lab environment only**:
 
 ~~~java
 import org.springframework.boot.CommandLineRunner;
@@ -269,9 +269,9 @@ public class OrderHeadersDemoRunner {
 }
 ~~~
 
-Vì runner gửi khi ứng dụng khởi động, mỗi lần restart sẽ phát lại các message đó. Khi hết thực hành cần bỏ hoặc tắt runner, thay bằng tác vụ publish theo hành động nghiệp vụ thật.
+Because the runner sends on application startup, every restart re-publishes those messages. Once you finish practicing, remove or disable the runner and replace it with publishing triggered by real business actions.
 
-### 4.3. Consumer nhận từ hai queue
+### 4.3. Consumers reading from the two queues
 
 ~~~java
 import org.slf4j.Logger;
@@ -300,35 +300,35 @@ public class OrderHeadersListeners {
 }
 ~~~
 
-Hai listener xử lý hai luồng công việc độc lập. Trong chế độ `acknowledge-mode: auto` của **Spring AMQP listener container**, thông thường message được ack sau khi phương thức listener chạy thành công. **Đây không phải** chế độ RabbitMQ broker auto-ack ngay khi giao message; nếu listener ném exception, hành vi reject/requeue/retry cần kiểm tra cấu hình.
+The two listeners handle two independent workflows. In **Spring AMQP listener container's** `acknowledge-mode: auto`, messages are normally acknowledged after the listener method returns successfully. **This is not** the RabbitMQ broker's immediate auto-ack on delivery; if a listener throws an exception, check configuration for reject/requeue/retry behavior.
 
-## 5. Bảng kết quả định tuyến
+## 5. Routing result table
 
-Với các binding đã cấu hình:
+With the configured bindings:
 
 | Message | format | country | priority | customerTier | `orders.pdf-vn` (`all`) | `orders.important` (`any`) |
 |---|---|---|---|---|---|---|
-| ORD-1001 | pdf | VN | LOW | STANDARD | **Có** | Không |
-| ORD-1002 | json | VN | HIGH | STANDARD | Không | **Có** |
-| ORD-1003 | pdf | VN | HIGH | VIP | **Có** | **Có** |
-| ORD-1004 | pdf | SG | LOW | STANDARD | Không | Không |
-| ORD-1005 | pdf | VN | LOW | VIP | **Có** | **Có** |
-| ORD-1006 | pdf | vn | LOW | STANDARD | Không | Không |
+| ORD-1001 | pdf | VN | LOW | STANDARD | **Yes** | No |
+| ORD-1002 | json | VN | HIGH | STANDARD | No | **Yes** |
+| ORD-1003 | pdf | VN | HIGH | VIP | **Yes** | **Yes** |
+| ORD-1004 | pdf | SG | LOW | STANDARD | No | No |
+| ORD-1005 | pdf | VN | LOW | VIP | **Yes** | **Yes** |
+| ORD-1006 | pdf | vn | LOW | STANDARD | No | No |
 
-Giải thích:
+Explanation:
 
-1. **ORD-1001:** đúng `format=pdf` **và** `country=VN`, nên tới queue PDF-VN.
-2. **ORD-1002:** không phải PDF nhưng có `priority=HIGH`, nên tới queue quan trọng.
-3. **ORD-1003:** thỏa cả `all` và `any`, nên **mỗi queue** nhận một bản sao.
-4. **ORD-1004:** sai điều kiện `country` và không có HIGH/VIP, nên không tới hai queue trên.
-5. **ORD-1005:** `priority=LOW` nhưng `customerTier=VIP` vẫn đủ cho `any`.
-6. **ORD-1006:** `"vn"` khác `"VN"`, cần chuẩn hóa giá trị nếu nghiệp vụ không phân biệt chữ hoa/chữ thường.
+1. **ORD-1001:** satisfies `format=pdf` **and** `country=VN`, so it goes to the PDF-VN queue.
+2. **ORD-1002:** not a PDF, but has `priority=HIGH`, so it goes to the important queue.
+3. **ORD-1003:** satisfies both `all` and `any`, so **each queue** receives a copy.
+4. **ORD-1004:** fails the `country` condition and is neither HIGH nor VIP, so it goes to neither queue.
+5. **ORD-1005:** `priority=LOW`, yet `customerTier=VIP` is enough for `any`.
+6. **ORD-1006:** `"vn"` differs from `"VN"`; normalize values if business rules are case-insensitive.
 
-**Phân biệt hai kiểu nhân bản:** hai **queue khác nhau** có binding cùng khớp thì mỗi queue nhận một bản sao. Hai **consumer dùng chung một queue** thường chia nhau message, không phải consumer nào cũng nhận từng message. Hai **binding cùng trỏ vào một queue** cùng khớp cũng không khiến một message bị nhân đôi trong queue đó.
+**Distinguish two duplication cases:** when two **different queues** have matching bindings, each queue gets a copy. When two **consumers share one queue**, they typically split messages rather than each consumer getting every message. When two **bindings point to the same queue** and both match, the message is still not duplicated inside that queue.
 
-## 6. Kết hợp nhiều điều kiện phức tạp
+## 6. Combining multiple complex conditions
 
-Giả sử cần queue `orders.special` nhận đơn:
+Suppose you need a queue `orders.special` to receive orders matching:
 
 ~~~text
 (format=pdf AND country=VN)
@@ -336,7 +336,7 @@ Giả sử cần queue `orders.special` nhận đơn:
 (priority=HIGH AND customerTier=VIP)
 ~~~
 
-Không thể biểu diễn nguyên vẹn phép toán trên bằng một binding `x-match=any` vì `any` là OR giữa **từng** điều kiện. Thay vào đó, tạo **hai binding `all` cùng trỏ đến `orders.special`**:
+You cannot express that exact expression with a single `x-match=any` binding because `any` ORs **individual** conditions. Instead, create **two `all` bindings both pointing to `orders.special`**:
 
 ~~~java
 @Bean
@@ -356,110 +356,110 @@ Binding specialForHighVip(Queue specialQueue, HeadersExchange orderHeadersExchan
 }
 ~~~
 
-Trong ví dụ mở rộng, cần khai báo thêm bean `specialQueue` tương ứng, như `QueueBuilder.durable("orders.special").build()`. Việc một message khớp cả hai binding không tạo hai bản sao trong cùng queue.
+In this extended example, you also need to declare the corresponding `specialQueue` bean, such as `QueueBuilder.durable("orders.special").build()`. A message matching both bindings does not create two copies in the same queue.
 
-Nếu cần điều kiện phức tạp hơn (so sánh số học, tham chiếu dữ liệu DB, hoặc các nhóm AND/OR lồng sâu), hãy xem xét lọc ở tầng ứng dụng hoặc thiết kế lại message contract, thay vì biến exchange thành một bộ máy quy tắc nghiệp vụ.
+If you need even more complex conditions (numeric comparisons, DB lookups, or deeply nested AND/OR groups), consider filtering at the application layer or redesigning the message contract rather than turning the exchange into a business rules engine.
 
-## 7. Quan sát trên RabbitMQ Management
+## 7. Observing in RabbitMQ Management
 
-Với RabbitMQ Management plugin đã bật (thường truy cập ở `http://localhost:15672`), có thể kiểm chứng như sau:
+With the RabbitMQ Management plugin enabled (usually accessible at `http://localhost:15672`), you can verify as follows:
 
-1. Khởi động RabbitMQ và Spring Boot; đảm bảo ứng dụng khai báo các queue, exchange và binding thành công.
-2. Mở **Exchanges → orders.by-header**; xác nhận loại exchange là **headers**.
-3. Trong phần bindings, kiểm tra `orders.pdf-vn` có `x-match=all`, `format=pdf`, `country=VN`; còn `orders.important` có `x-match=any`, `priority=HIGH`, `customerTier=VIP`.
-4. Mở **Queues and Streams** (hoặc **Queues**) để xem hai queue. Khi consumer hoạt động, thông điệp có thể được xử lý và ack trước khi giao diện kịp refresh.
-5. Đọc log của hai listener khi runner gửi bốn message. Kết quả kỳ vọng: 1001 xuất hiện ở PDF_VN; 1002 ở IMPORTANT; 1003 ở cả hai; 1004 không xuất hiện ở hai listener.
-6. Nếu cần nhìn số message đang chờ, hãy dừng **consumer** nhưng giữ **producer và RabbitMQ** hoạt động, gửi lại message, rồi xem chỉ số Ready của từng queue. Với ứng dụng mẫu dùng chung runner/listener, cần tách thành hai ứng dụng hoặc điều khiển listener riêng; tắt toàn bộ ứng dụng đồng thời tắt cả producer.
+1. Start RabbitMQ and Spring Boot; ensure the application declares the queues, exchange, and bindings cleanly.
+2. Open **Exchanges → orders.by-header**; verify the exchange type is **headers**.
+3. Under bindings, verify `orders.pdf-vn` has `x-match=all`, `format=pdf`, `country=VN`; and `orders.important` has `x-match=any`, `priority=HIGH`, `customerTier=VIP`.
+4. Open **Queues and Streams** (or **Queues**) to inspect both queues. While consumers are active, messages may be processed and ACKed before the UI refreshes.
+5. Read the logs of both listeners when the runner sends the four messages. Expected result: 1001 appears in PDF_VN; 1002 in IMPORTANT; 1003 in both; 1004 in neither listener.
+6. If you want to observe queued message counts, stop the **consumers** while keeping the **producer and RabbitMQ** running, re-send messages, and watch the Ready counter on each queue. With a sample app sharing runner and listeners, split them into two apps or toggle listener containers separately; stopping the entire app also stops the producer.
 
-| Chỉ số | Ý nghĩa trong queue |
+| Metric | Meaning in a queue |
 |---|---|
-| **Ready** | Message đang chờ giao cho consumer |
-| **Unacked** | Message đã giao nhưng broker chưa nhận ack |
-| **Total** | Tổng Ready và Unacked tại thời điểm thống kê |
-| **Consumers** | Số consumer đang đăng ký với queue |
+| **Ready** | Messages waiting to be delivered to a consumer |
+| **Unacked** | Messages delivered but not yet acknowledged to the broker |
+| **Total** | Sum of Ready and Unacked at the time of inspection |
+| **Consumers** | Number of consumers currently registered on the queue |
 
-Management không lưu lại tất cả message từng được xử lý; message đã ack thường không còn trong queue. Chức năng **Get messages** có thể làm thay đổi trạng thái/ack message tùy thiết lập, nên ưu tiên xem số liệu và log khi chỉ cần quan sát.
+Management does not retain history of every processed message; ACKed messages generally leave the queue. The **Get messages** action can alter message state or ACK them depending on options, so prefer metrics and logs when you only want to observe.
 
-## 8. Các lỗi thường gặp
+## 8. Common errors
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng xử lý |
+| Symptom | Likely cause | How to resolve |
 |---|---|---|
-| Không message nào được định tuyến | Headers của message không khớp binding | Xem lại tất cả cặp key/value và `x-match` |
-| `all` luôn sai dù một header đúng | Còn điều kiện khác sai hoặc thiếu | Kiểm tra **toàn bộ** headers bắt buộc |
-| `any` cho phép quá nhiều message | Một điều kiện đã đúng là đủ | Cân nhắc `all` hoặc chỉnh lại thiết kế binding |
-| Đổi routing key nhưng không thay kết quả | HeadersExchange bỏ qua routing key | Đổi headers hoặc chọn direct/topic exchange phù hợp |
-| Body JSON chứa trường cần lọc nhưng queue không nhận | Thiếu AMQP header tương ứng | Đặt headers qua `MessagePostProcessor` hoặc converter tương ứng |
-| Có dữ liệu giống nhau nhưng vẫn không khớp | Chữ hoa/thường, kiểu số/chuỗi, mã hóa khác | Chuẩn hóa schema header, log giá trị và kiểu thực tế |
-| Exchange/queue không được khai báo | Thiếu quyền, sai vhost, tên trùng nhưng loại exchange khác | Xem log startup và Management, kiểm tra resource trên đúng vhost |
-| Queue có Ready nhưng không được xử lý | Không có consumer hoặc listener gặp lỗi | Kiểm tra Consumers, Connections, log và listener config |
-| Message đến cả hai queue nhưng nghiệp vụ một bên chưa hoàn tất | Hai consumer xử lý độc lập | Theo dõi trạng thái xử lý từng nhánh, retry/DLQ khi cần |
+| No messages are routed | Message headers do not match bindings | Review all key/value pairs and `x-match` |
+| `all` always fails even though one header matches | Another condition is wrong or missing | Check **every** required header |
+| `any` lets too many messages through | A single matching condition suffices | Consider `all` or adjust the binding design |
+| Changing routing key produces no change | HeadersExchange ignores the routing key | Change headers or switch to a suitable direct/topic exchange |
+| JSON body has the target field, yet queue receives nothing | Missing corresponding AMQP header | Set headers via `MessagePostProcessor` or a suitable converter |
+| Values look identical, yet still fail to match | Casing, numeric vs. string type, or encoding mismatch | Standardize header schema; log actual values and types |
+| Exchange/queue is not declared | Missing permissions, wrong vhost, or name collision with different exchange type | Check startup logs and Management UI; verify resources on the right vhost |
+| Queue has Ready messages, yet nothing is consumed | No consumers or listener throwing errors | Check Consumers, Connections, logs, and listener config |
+| Message reaches both queues, yet one side's business logic fails | The two consumers process independently | Track processing state per branch; add retry/DLQ where needed |
 
-### Message không định tuyến được
+### Unroutable messages
 
-Nếu không có binding nào phù hợp và không cấu hình cách định tuyến khác, message có thể bị broker loại như **unroutable**. `RabbitTemplate.convertAndSend(...)` kết thúc không lỗi **không chứng minh** message đã vào queue mong muốn.
+If no binding matches and no fallback routing is configured, the message may be dropped by the broker as **unroutable**. `RabbitTemplate.convertAndSend(...)` finishing without an error **does not prove** the message entered the target queue.
 
-- **Publisher confirms**: xác nhận broker xử lý publication theo cơ chế confirm; không chứng minh consumer đã hoàn tất nghiệp vụ.
-- **Mandatory + publisher returns**: cho producer nhận biết các message không định tuyến được trong tình huống phù hợp.
-- **Consumer ack**: xác nhận việc giao message ở phía tiêu thụ theo cấu hình; không thể thay thế kết quả nghiệp vụ được ghi bền vững.
+- **Publisher confirms**: confirm that the broker processed the publication under the confirm mechanism; they do not prove consumers completed business logic.
+- **Mandatory + publisher returns**: notify the producer of unroutable messages when applicable.
+- **Consumer ack**: confirms message delivery on the consumer side per configuration; cannot substitute for durable business state updates.
 
-Đừng nhầm ba tín hiệu này thành một bảo đảm duy nhất.
+Do not conflate these three signals into a single end-to-end guarantee.
 
-## 9. Định tuyến và độ tin cậy của xử lý bất đồng bộ
+## 9. Routing and reliability in asynchronous processing
 
-`HeadersExchange` **chỉ giải quyết việc chọn đích**. Hệ thống Spring AMQP cần thiết kế thêm:
+`HeadersExchange` **only solves destination selection**. A Spring AMQP system still needs to design:
 
-- **Durability / persistence:** exchange và queue durable, cơ chế lưu message bền vững, thiết lập broker phù hợp. Durable queue một mình không đảm bảo không mất mọi message.
-- **Retry có giới hạn:** xử lý lỗi tạm thời của consumer mà không tạo vòng requeue vô hạn.
-- **Dead-letter (DLX/DLQ):** chuyển message không xử lý được đến luồng điều tra thích hợp; đây là một topology riêng, không tự xuất hiện khi khai báo headers exchange.
-- **Idempotency:** consumer cần chịu được giao lại message. Dùng `eventId` hoặc khóa nghiệp vụ để tránh xử lý trùng.
-- **Giao dịch:** ghi database và publish message không tự thành một giao dịch nguyên tử; mô hình **transactional outbox** thường hữu ích.
-- **Quan sát:** theo dõi publish confirms/returns, Ready/Unacked, consumer rate, DLQ, log có `eventId` và correlation ID.
+- **Durability / persistence:** durable exchanges and queues, persistent message storage, and proper broker settings. A durable queue alone does not guarantee zero message loss.
+- **Bounded retries:** handle transient consumer failures without creating infinite requeue loops.
+- **Dead-lettering (DLX/DLQ):** route unprocessable messages to a dedicated investigation stream; this is a separate topology and does not appear automatically when declaring a headers exchange.
+- **Idempotency:** consumers must tolerate message redelivery. Use `eventId` or a business key to prevent duplicate processing.
+- **Transactions:** database writes and message publishing do not automatically form an atomic transaction; the **transactional outbox** pattern is often helpful.
+- **Observability:** monitor publish confirms/returns, Ready/Unacked counts, consumer rates, DLQs, and logs carrying `eventId` and correlation IDs.
 
-Ví dụ một message được định tuyến tới hai queue: consumer PDF hoàn tất, consumer xử lý ưu tiên gặp lỗi. Việc exchange làm đúng nhiệm vụ **không đồng nghĩa toàn bộ nghiệp vụ đã thành công**. Trạng thái cuối cùng cần được theo dõi theo từng nhánh và có cách thử lại hoặc xử lý bù phù hợp.
+For example, suppose a message routes to both queues: the PDF consumer succeeds while the priority consumer fails. The exchange doing its job **does not mean the overall business workflow succeeded**. Final status must be tracked per branch with appropriate retry or compensation mechanisms.
 
-## 10. So sánh lựa chọn exchange
+## 10. Comparing exchange choices
 
-| Loại exchange | Điều kiện định tuyến | Khi nên cân nhắc |
+| Exchange type | Routing condition | When to consider |
 |---|---|---|
-| **DirectExchange** | Routing key chính xác | Một loại sự kiện hoặc tác vụ gắn một key rõ ràng |
-| **TopicExchange** | Routing key theo mẫu `*`, `#` | Cấu trúc tên sự kiện phân cấp như `order.created.eu` |
-| **FanoutExchange** | Không lọc theo routing key/headers | Phát cùng sự kiện cho mọi queue bind |
-| **HeadersExchange** | So khớp AMQP headers theo `all` hoặc `any` | Phân loại theo nhiều metadata độc lập |
+| **DirectExchange** | Exact routing key | One event or task type tied to an explicit key |
+| **TopicExchange** | Routing key patterns with `*`, `#` | Hierarchical event naming such as `order.created.eu` |
+| **FanoutExchange** | No filtering by routing key or headers | Broadcasting the same event to all bound queues |
+| **HeadersExchange** | Matching AMQP headers with `all` or `any` | Classifying across multiple independent metadata attributes |
 
-Nếu chỉ có một key đơn giản, direct hoặc topic exchange thường dễ theo dõi hơn. Chọn headers exchange khi thông tin phục vụ định tuyến **đã tồn tại ở dạng metadata**, có quy ước tên/kiểu nhất quán và các quy tắc AND/OR đơn giản phản ánh đúng nhu cầu nghiệp vụ.
+If a single simple key suffices, a direct or topic exchange is usually easier to trace. Choose a headers exchange when routing information **already exists as metadata**, follows consistent naming and typing conventions, and maps cleanly to simple AND/OR business rules.
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-Cho hai binding:
+Given two bindings:
 
 ~~~text
 orders.pdf-vn    : all(format=pdf, country=VN)
 orders.important : any(priority=HIGH, customerTier=VIP)
 ~~~
 
-**Câu 1.** Message có `format=pdf`, `country=VN`, `priority=LOW`, `customerTier=VIP` đi đến queue nào?
+**Question 1.** Where does a message with `format=pdf`, `country=VN`, `priority=LOW`, `customerTier=VIP` go?
 
-**Đáp án:** cả hai queue. Binding `all` đúng vì format/country đều khớp; binding `any` đúng nhờ VIP.
+**Answer:** both queues. The `all` binding matches because both format and country match; the `any` binding matches because of VIP.
 
-**Câu 2.** Message có `format=pdf` và `priority=HIGH` nhưng **thiếu country** đi đến queue nào?
+**Question 2.** Where does a message with `format=pdf` and `priority=HIGH`, but **missing country**, go?
 
-**Đáp án:** chỉ `orders.important`. Binding `all` không thỏa vì thiếu `country=VN`; binding `any` thỏa nhờ HIGH.
+**Answer:** only `orders.important`. The `all` binding fails because `country=VN` is missing; the `any` binding succeeds because of HIGH.
 
-**Câu 3.** Thêm `country=VN` vào JSON body nhưng không thêm AMQP header `country` có làm binding `all` khớp không?
+**Question 3.** Does adding `country=VN` inside the JSON body without adding the AMQP header `country` make the `all` binding match?
 
-**Đáp án:** không. HeadersExchange đọc message headers, không đọc field trong body.
+**Answer:** no. HeadersExchange reads message headers, not fields inside the body.
 
-**Câu 4.** Một message khớp cả hai queue có nghĩa cả hai listener đã xử lý nghiệp vụ thành công?
+**Question 4.** If a message matches both queues, does that mean both listeners completed business processing successfully?
 
-**Đáp án:** không. Định tuyến tới queue, consumer ack và hoàn tất nghiệp vụ là các mốc khác nhau.
+**Answer:** no. Routing to a queue, consumer ACK, and business completion are separate milestones.
 
-**Câu 5.** Tại sao thay routing key thành `orders.pdf` không khiến message thiếu header đi vào `orders.pdf-vn`?
+**Question 5.** Why does changing the routing key to `orders.pdf` not send a header-missing message into `orders.pdf-vn`?
 
-**Đáp án:** headers exchange bỏ qua routing key khi chọn queue; phải khớp binding headers.
+**Answer:** a headers exchange ignores the routing key when choosing queues; the binding headers must match.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- **`HeadersExchange`** định tuyến theo bảng **AMQP headers** và binding arguments, không đọc body JSON và không xét routing key.
-- **`x-match: all` = AND**, **`x-match: any` = OR** trên các điều kiện header. Trong Spring AMQP tương ứng với `whereAll(...).match()` và `whereAny(...).match()`.
-- Một message có thể tới nhiều queue nếu nhiều binding khớp; nhiều consumer trên cùng queue thường chia nhau message.
-- Định tuyến đúng là một bước của hệ thống đáng tin cậy; vẫn phải thiết kế confirms/returns, ack, retry/DLQ, idempotency, giao dịch và quan sát.
+- **`HeadersExchange`** routes based on the **AMQP headers** table and binding arguments, without reading the JSON body or inspecting the routing key.
+- **`x-match: all` = AND**, **`x-match: any` = OR** across header conditions. In Spring AMQP, these correspond to `whereAll(...).match()` and `whereAny(...).match()`.
+- A single message can reach multiple queues if multiple bindings match; multiple consumers on the same queue generally share messages among themselves.
+- Correct routing is only one step in a reliable system; you still need to design confirms/returns, ACKs, retries/DLQs, idempotency, transactions, and observability.

@@ -1,61 +1,61 @@
-# Định tuyến lỗi
+# Error routing
 
-## Mục tiêu
+## Objectives
 
-Trong ứng dụng Spring Modulith, một application event có thể được nhiều module lắng nghe. Mỗi listener thực hiện một phần công việc riêng và có thể thất bại vì những nguyên nhân khác nhau. Nếu mọi exception đều đi qua cùng một nhánh xử lý, hệ thống khó phân biệt lỗi cần thử lại, dữ liệu cần cách ly, kết quả nghiệp vụ bị từ chối hay sự cố cần người vận hành can thiệp.
+In a Spring Modulith application, a single application event can be listened to by multiple modules. Each listener performs its own piece of work and can fail for different reasons. If every exception takes the same handling branch, the system struggles to distinguish errors that should be retried, payloads that need quarantine, rejected business outcomes, or incidents requiring operator intervention.
 
-**Định tuyến lỗi** là việc chọn đúng luồng xử lý tiếp theo dựa trên ngữ cảnh của lần giao sự kiện và loại lỗi. Một lỗi timeout có thể được đưa vào lịch retry; payload không hợp lệ cần vào vùng cách ly; một điều kiện nghiệp vụ có thể tạo event kết quả hoặc kích hoạt compensation; lỗi chưa xác định cần được ghi nhận và cảnh báo.
+**Error routing** is the practice of selecting the appropriate next handling path based on the context of the event delivery attempt and the error type. A timeout error can be scheduled for retry; an invalid payload needs quarantine; a business rule rejection may produce a result event or trigger compensation; an unclassified error needs to be recorded and alerted on.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt định tuyến application event bình thường với định tuyến lỗi sau khi listener thất bại.
-- Xây dựng ngữ cảnh lỗi có đủ event ID, listener, loại lỗi, attempt và correlation ID.
-- Chọn tuyến retry, quarantine/dead-letter, business rejection hoặc compensation.
-- Phối hợp tuyến lỗi với Spring Modulith Event Publication Registry mà không tạo hai cơ chế retry cạnh tranh.
-- Thiết kế handler idempotent, tránh vòng lặp lỗi và kiểm thử từng tuyến.
+- Distinguish normal application event routing from error routing after a listener fails.
+- Build a failure context containing event ID, listener, error category, attempt count, and correlation ID.
+- Choose between retry, quarantine/dead-letter, business rejection, or compensation routes.
+- Coordinate error routes with the Spring Modulith Event Publication Registry without creating competing retry mechanisms.
+- Design idempotent handlers, prevent error loops, and test each route.
 
-## 1. Định tuyến lỗi giải quyết vấn đề gì?
+## 1. What problem does error routing solve?
 
-Giả sử module Đơn hàng phát `OrderPlaced`. Module Kho giữ hàng, module Thanh toán khởi tạo thu tiền và module Thông báo gửi email. Cùng một event có thể được các listener xử lý độc lập. Khi một listener lỗi, hệ thống cần biết chính xác listener nào gặp vấn đề và phần công việc nào cần tiếp tục.
+Suppose the Orders module publishes `OrderPlaced`. The Inventory module reserves stock, the Payment module initiates payment collection, and the Notification module sends an email. The same event can be handled independently by each listener. When one listener fails, the system needs to know exactly which listener encountered a problem and which work should continue.
 
-Ví dụ:
+For example:
 
-- Module Kho timeout khi truy cập database. Có thể thử lại sau một khoảng chờ.
-- Listener Thanh toán nhận mã tiền tệ không được hỗ trợ. Gửi lại cùng payload không giúp ích; cần cách ly và sửa hợp đồng/dữ liệu.
-- Module Thông báo không gửi được email vì địa chỉ sai. Có thể ghi nhận thông báo không gửi được và đưa vào quy trình cập nhật địa chỉ, thay vì chặn các listener khác.
-- Module Kho xác định sản phẩm đã hết hàng. Đây có thể là kết quả nghiệp vụ hợp lệ dẫn tới hủy đơn hoặc chọn sản phẩm thay thế, không phải lỗi hạ tầng cần retry vô hạn.
+- The Inventory module times out accessing the database. It can be retried after a delay.
+- The Payment listener receives an unsupported currency code. Resending the same payload will not help; it needs quarantine and contract/data remediation.
+- The Notification module fails to send an email due to an invalid address. It can record the undelivered notification and route into an address-update workflow instead of blocking other listeners.
+- The Inventory module determines the product is out of stock. This may be a valid business outcome leading to order cancellation or product substitution, rather than an infrastructure error to retry infinitely.
 
-Định tuyến lỗi giúp hệ thống đưa mỗi trường hợp tới đúng nơi chịu trách nhiệm. Tuyến xử lý cần giữ được ngữ cảnh của event gốc để có thể điều tra, retry, replay hoặc bù trừ.
+Error routing sends each case to the right responsible handler. The route must retain the context of the original event so operators or workflows can investigate, retry, replay, or compensate.
 
-### Phân biệt event routing và error routing
+### Distinguishing event routing and error routing
 
-Event routing bình thường quyết định listener hoặc đích tích hợp nào nhận một event. Ví dụ, `OrderPlaced` được module Kho và module Thanh toán lắng nghe; một integration event có thể được gửi tới destination tương ứng.
+Normal event routing decides which listeners or integration targets receive an event. For example, `OrderPlaced` is listened to by the Inventory and Payment modules; an integration event can be forwarded to its corresponding destination.
 
-Error routing chỉ diễn ra sau khi một lần xử lý thất bại. Nó quyết định cách xử lý failure của một cặp event/listener cụ thể. Một `OrderPlaced` có thể được module Kho xử lý thành công nhưng listener Thông báo thất bại. Khi đó chỉ publication của listener Thông báo cần đi theo tuyến lỗi; không nên xem toàn bộ event như một giao dịch thất bại chung.
+Error routing occurs only after a processing attempt fails. It decides how to handle the failure of a specific event/listener pair. One `OrderPlaced` event may be processed successfully by Inventory while the Notification listener fails. In that case, only the Notification listener's publication should follow the error route; the entire event should not be treated as a single failed transaction.
 
-Spring application events thường được phân phối tới các listener phù hợp với kiểu event và điều kiện đăng ký. Định tuyến lỗi là chính sách ứng dụng xây dựng quanh kết quả xử lý của từng listener; không có một annotation Spring Modulith chung tự động quyết định mọi loại lỗi phải đi tới retry queue, dead-letter hay compensation.
+Spring application events are normally dispatched to listeners matching the event type and registration conditions. Error routing is an application policy built around each listener's outcome; there is no single universal Spring Modulith annotation that automatically decides whether any error goes to a retry queue, dead-letter queue, or compensation.
 
-## 2. Phân loại lỗi và chọn tuyến
+## 2. Classifying errors and selecting routes
 
-Trước khi định tuyến, hãy phân loại lỗi dựa trên nguyên nhân và khả năng khắc phục. Bảng sau là một chính sách khởi đầu; từng module có thể điều chỉnh theo SLO và quy tắc nghiệp vụ.
+Before routing, classify errors by root cause and recoverability. The following table provides a starting policy; each module can adjust it according to its SLOs and business rules.
 
-| Nhóm lỗi | Ví dụ | Tuyến đề xuất |
+| Error category | Examples | Recommended route |
 | --- | --- | --- |
-| Tạm thời (transient) | Timeout, connection reset, deadlock, HTTP 503. | Retry có backoff; giữ publication chưa hoàn tất cho tới khi xử lý thành công hoặc hết ngân sách. |
-| Không thể retry với cùng payload | Payload sai schema, thiếu định danh bắt buộc, phiên bản event không hỗ trợ. | Quarantine hoặc dead-letter kèm lý do và dữ liệu phục vụ điều tra. |
-| Từ chối nghiệp vụ | Đơn đã hủy, sản phẩm hết hàng, hạn mức không đủ. | Ghi kết quả nghiệp vụ và phát event/command tiếp theo nếu quy trình yêu cầu. |
-| Dependency kéo dài | Broker hoặc hệ thống ngoài ngừng hoạt động quá thời hạn xử lý. | Circuit breaker, retry có giới hạn, cảnh báo; sau đó quarantine chờ quyết định. |
-| Không xác định | Exception mới, lỗi code hoặc lỗi chưa có bộ phân loại. | Retry có giới hạn, ghi đầy đủ context và chuyển hàng chờ xem xét khi vượt ngưỡng. |
+| Transient | Timeouts, connection resets, deadlocks, HTTP 503. | Retry with backoff; keep the publication incomplete until it succeeds or exhausts its budget. |
+| Non-retryable with same payload | Malformed schema, missing required ID, unsupported event version. | Quarantine or dead-letter with reason and data for investigation. |
+| Business rejection | Order already cancelled, out of stock, insufficient credit limit. | Record the business outcome and emit a follow-up event/command if the workflow requires it. |
+| Prolonged dependency outage | Broker or external system stays down beyond the processing deadline. | Circuit breaker, bounded retry, alert; then quarantine awaiting decision. |
+| Unknown | New exception, code bug, or unclassified failure. | Bounded retry, log full context, and move to a review queue once threshold is exceeded. |
 
-Không nên chỉ phân loại bằng tên lớp exception hoặc mã HTTP. Một `IllegalStateException` có thể chỉ ra bug cần điều tra; một phản hồi HTTP 409 có thể là xung đột có thể giải quyết bằng cách tải lại trạng thái; HTTP 404 có thể là dữ liệu tham chiếu sai hoặc tài nguyên chưa được tạo kịp. Ý nghĩa phụ thuộc hợp đồng của dependency và nghiệp vụ.
+Avoid classifying strictly by exception class name or HTTP status code. An `IllegalStateException` might indicate a bug requiring investigation; an HTTP 409 response might be a conflict resolvable by reloading state; an HTTP 404 might be bad reference data or a resource not yet created. Meaning depends on the dependency contract and domain rules.
 
-Hãy tạo các loại lỗi có ngữ nghĩa rõ ràng, ví dụ `TransientEventException`, `NonRetryableEventException`, `BusinessRejectionException`. Nếu không thể xác định nguyên nhân, dùng nhóm `UNKNOWN` và một chính sách an toàn có giới hạn. Tránh mặc định mọi exception đều là lỗi tạm thời hoặc mọi lỗi sau lần thử thứ ba đều là lỗi dữ liệu vĩnh viễn.
+Define exceptions or categories with clear semantics, such as `TransientEventException`, `NonRetryableEventException`, and `BusinessRejectionException`. When the cause cannot be determined, assign `UNKNOWN` with a safe bounded policy. Avoid defaulting every exception to transient or treating every error after three attempts as a permanent data error.
 
-## 3. Ngữ cảnh lỗi cần được giữ lại
+## 3. Failure context to preserve
 
-Một tuyến lỗi không nên chỉ nhận một chuỗi thông báo exception. Nó cần một envelope chứa đủ dữ liệu để chọn chính sách, tìm publication gốc và quan sát quá trình phục hồi.
+An error route should not receive only an exception message string. It needs an envelope holding enough information to select a policy, locate the original publication, and observe recovery.
 
-Ví dụ cấu trúc khái niệm:
+Example conceptual structure:
 
 ```java
 public record EventFailureContext(
@@ -82,86 +82,86 @@ public enum FailureCategory {
 }
 ```
 
-Ý nghĩa của các trường:
+Meaning of the fields:
 
-- `eventId`: định danh ổn định của event gốc, dùng để liên kết các lần thử và chống xử lý trùng.
-- `eventType`: loại event và phiên bản hợp đồng nếu có.
-- `listenerId`: module/listener chịu trách nhiệm cho lần xử lý thất bại.
-- `aggregateId`: đối tượng nghiệp vụ liên quan, hữu ích khi điều tra thứ tự event.
-- `correlationId`, `causationId`: liên kết event với request hoặc event đã gây ra nó.
-- `attempt`: số lần xử lý theo một quy ước thống nhất; cần xác định lần đầu là 1 hay 0.
-- `category`, `errorCode`: dữ liệu để chọn tuyến và thống kê.
-- `payloadReference`: tham chiếu tới payload được lưu bền vững; không nhất thiết nhúng toàn bộ payload vào log hoặc error envelope.
+- `eventId`: stable identifier of the original event, used to correlate attempts and prevent duplicate processing.
+- `eventType`: event type and contract version if applicable.
+- `listenerId`: module/listener responsible for the failed processing attempt.
+- `aggregateId`: related business entity, helpful when investigating event ordering.
+- `correlationId`, `causationId`: links the event to the originating request or causing event.
+- `attempt`: processing attempt count following a consistent convention; decide whether the first attempt is 1 or 0.
+- `category`, `errorCode`: data used for route selection and metrics.
+- `payloadReference`: reference to the durably stored payload; embedding the entire payload in logs or error envelopes is not always necessary.
 
-Không nên phụ thuộc vào tên class Java đã serialize để xác định loại event. Dùng event type ổn định và version schema giúp consumer khác phiên bản vẫn hiểu hợp đồng. Không đưa mật khẩu, token, dữ liệu thanh toán hoặc toàn bộ dữ liệu cá nhân vào failure context; chỉ giữ dữ liệu cần thiết và tuân thủ chính sách truy cập/retention.
+Do not rely on serialized Java class names to identify event types. Using stable event types and schema versions enables consumers on different versions to still understand the contract. Never put passwords, tokens, payment credentials, or full personal data into the failure context; keep only necessary fields and follow access/retention policies.
 
-## 4. Mô hình các tuyến lỗi
+## 4. Modeling error routes
 
-Một mô hình dễ vận hành là phân tuyến theo category và policy thay vì viết một chuỗi `if/else` rải rác trong từng listener.
+An operationally maintainable pattern is routing by category and policy rather than scattering `if/else` chains inside every listener.
 
 ```mermaid
 flowchart TD
-    A[Listener xử lý application event] --> B{Có lỗi?}
-    B -->|Không| C[Publication hoàn tất]
-    B -->|Có| D[Tạo EventFailureContext]
-    D --> E{Phân loại lỗi}
-    E -->|Transient| F[Retry theo backoff]
+    A[Listener processes application event] --> B{Error occurred?}
+    B -->|No| C[Publication completed]
+    B -->|Yes| D[Build EventFailureContext]
+    D --> E{Classify error}
+    E -->|Transient| F[Retry with backoff]
     E -->|Non-retryable| G[Quarantine / Dead-letter]
-    E -->|Business rejection| H[Ghi kết quả nghiệp vụ]
-    E -->|Unknown| I[Retry có giới hạn và cảnh báo]
-    F --> J{Thành công?}
-    J -->|Có| C
-    J -->|Không, hết ngân sách| G
-    H --> K[Event kết quả / Compensation nếu cần]
-    G --> L[Điều tra, sửa nguyên nhân, replay có kiểm soát]
+    E -->|Business rejection| H[Record business outcome]
+    E -->|Unknown| I[Bounded retry and alert]
+    F --> J{Succeeded?}
+    J -->|Yes| C
+    J -->|No, budget exhausted| G
+    H --> K[Result event / Compensation if needed]
+    G --> L[Investigate, fix root cause, controlled replay]
     I --> J
 ```
 
-### Tuyến retry
+### Retry route
 
-Tuyến retry dành cho lỗi có khả năng tự phục hồi. Mỗi lần thử cần có delay, giới hạn số lần hoặc deadline. Exponential backoff kết hợp jitter giúp giảm việc nhiều worker cùng gọi dependency ngay sau một sự cố:
+The retry route is for recoverable errors. Each retry requires a delay, an attempt cap, or a deadline. Exponential backoff combined with jitter prevents many workers from hammering a dependency simultaneously right after an outage:
 
 \[
   delay_n = \min(delay_{max}, delay_{base} \times 2^{n-1}) + jitter
 \]
 
-Khi retry thành công, listener hoàn tất và publication được đánh dấu hoàn tất theo cơ chế registry. Khi hết ngân sách, event được chuyển sang quarantine hoặc hàng chờ xử lý thủ công với lý do `RETRY_EXHAUSTED`/`DEADLINE_EXCEEDED`.
+When a retry succeeds, the listener completes and the publication is marked completed per the registry mechanism. When the budget is exhausted, the event moves to quarantine or a manual handling queue with reason `RETRY_EXHAUSTED` or `DEADLINE_EXCEEDED`.
 
-Chỉ nên có một nơi làm chủ ngân sách retry chính. Nếu Event Publication Registry resubmit publication, đồng thời một scheduler riêng cũng gửi lại cùng event và HTTP client có retry nội bộ, số lần gọi thực tế có thể nhân lên. Hãy thống nhất tầng nào chịu trách nhiệm retry, tầng nào chỉ retry request kỹ thuật ngắn hạn và cách tính attempt tổng.
+Only one layer should own the primary retry budget. If the Event Publication Registry resubmits a publication while a separate scheduler also re-dispatches the same event and an HTTP client performs internal retries, actual call counts multiply. Agree on which layer owns retries, which layer only handles brief technical request retries, and how total attempts are counted.
 
-### Tuyến quarantine hoặc dead-letter
+### Quarantine or dead-letter route
 
-Quarantine giữ event không thể tiếp tục xử lý tự động, cùng failure context, payload/reference, lịch sử attempt và nguyên nhân. Dead-letter queue (DLQ) thường là khái niệm ở tầng messaging broker, còn quarantine có thể là kho dữ liệu do ứng dụng quản lý. Chúng có mục đích gần nhau nhưng không đồng nhất:
+Quarantine holds events that cannot proceed automatically, along with their failure context, payload/reference, attempt history, and root cause. A dead-letter queue (DLQ) is typically a messaging-broker concept, whereas a quarantine can be an application-managed store. Their goals overlap but are not identical:
 
-| Cơ chế | Phạm vi | Cần lưu ý |
+| Mechanism | Scope | Things to note |
 | --- | --- | --- |
-| Quarantine trong ứng dụng | Lưu event/listener thất bại và quyết định xử lý. | Có thể gắn với Event Publication Registry và quy trình vận hành nội bộ. |
-| Dead-letter queue | Lưu message bị broker/consumer chuyển sang đích lỗi theo cấu hình transport. | Cần theo dõi queue, quyền truy cập, retention và quy trình replay theo broker. |
+| Application quarantine | Stores failed event/listener records and handling decisions. | Can integrate directly with the Event Publication Registry and internal ops workflows. |
+| Dead-letter queue | Stores messages routed by the broker/consumer to an error destination per transport config. | Requires monitoring queues, permissions, retention, and broker-specific replay procedures. |
 
-Không gửi message vào DLQ rồi xóa publication gốc nếu chưa có xác nhận rằng message lỗi đã được lưu bền vững và có thể truy xuất. Việc chuyển tuyến cần có idempotency key để nếu worker chết sau khi ghi DLQ nhưng trước khi cập nhật trạng thái, lần chạy lại không tạo nhiều bản sao không kiểm soát.
+Do not push a message to a DLQ and mark/delete the original publication before confirming the error message was durably persisted and remains retrievable. Route transitions need an idempotency key so that if a worker crashes after writing to the DLQ but before updating state, re-execution does not create uncontrolled duplicates.
 
-### Tuyến business rejection
+### Business rejection route
 
-Một điều kiện nghiệp vụ bị từ chối có thể là kết quả hợp lệ. Ví dụ, module Kho trả về `InventoryUnavailable`; module Đơn hàng quyết định hủy đơn hoặc yêu cầu người dùng chọn sản phẩm khác. Hãy biểu diễn điều này bằng kết quả hoặc event nghiệp vụ có tên rõ ràng, thay vì biến nó thành exception kỹ thuật rồi retry.
+A rejected business condition can be a valid outcome. For example, the Inventory module returns `InventoryUnavailable`; the Orders module decides to cancel the order or ask the customer to choose a substitute item. Express this as an explicit business result or event rather than throwing a technical exception and retrying.
 
-Nếu việc từ chối làm cho các bước trước đó cần được hoàn tác, định tuyến sang quy trình compensation. Compensation là hành động nghiệp vụ mới, có ID và trạng thái riêng; không phải thao tác xóa event lỗi.
+If the rejection means earlier steps must be undone, route to a compensation workflow. Compensation is a new business action with its own ID and state; it is not deleting the failed event.
 
-### Tuyến lỗi chưa xác định
+### Unknown error route
 
-Lỗi chưa phân loại nên được ghi đầy đủ context, retry trong giới hạn an toàn và phát cảnh báo khi vượt ngưỡng. Đây là nhóm cần chú ý vì có thể chứa bug mới hoặc thay đổi hợp đồng ngoài dự kiến. Không tự động bỏ qua để bảo vệ thông lượng; event phải còn khả năng điều tra và phục hồi.
+Unclassified errors should be logged with full context, retried within a safe bound, and alerted on once thresholds are breached. This category demands attention because it may hide a new bug or an unexpected contract change. Never silently drop unknown errors to protect throughput; events must remain inspectable and recoverable.
 
-## 5. Tích hợp với Spring Modulith Event Publication Registry
+## 5. Integrating with the Spring Modulith Event Publication Registry
 
-Spring Modulith Event Publication Registry theo dõi publication của application event tới các listener được quản lý. Registry lưu dấu vết publication và việc listener hoàn tất; publication chưa hoàn tất có thể được tìm và resubmit theo cơ chế ứng dụng cấu hình.
+The Spring Modulith Event Publication Registry tracks publications of application events to managed listeners. The registry records publications and listener completion; incomplete publications can be queried and resubmitted via application-configured mechanisms.
 
-Định tuyến lỗi cần xác định rõ quan hệ giữa registry và failure handler:
+Error routing must make the relationship between the registry and the failure handler explicit:
 
-1. Nếu lỗi tạm thời, listener để exception truyền ra. Publication chưa hoàn tất để chính sách retry/resubmission có thể thử lại.
-2. Nếu lỗi không thể retry và ứng dụng chọn quarantine, listener chỉ kết thúc sau khi failure record đã được lưu bền vững. Registry có thể ghi nhận listener hoàn tất vì trách nhiệm của listener đã được chuyển giao cho quy trình quarantine.
-3. Failure record vẫn phải thể hiện event bị lỗi. Trạng thái publication hoàn tất không có nghĩa nghiệp vụ thành công.
-4. Nếu lưu failure record thất bại, exception cần được truyền ra để publication còn cơ hội phục hồi; không được nuốt lỗi lưu trữ.
+1. For transient errors, the listener lets the exception propagate. The publication remains incomplete so retry/resubmission policies can re-attempt it.
+2. For non-retryable errors where the application chooses quarantine, the listener finishes only after the failure record has been durably persisted. The registry can record the listener as complete because responsibility has been handed off to the quarantine workflow.
+3. The failure record must still reflect that the event failed. A completed publication status does not imply business success.
+4. If persisting the failure record fails, the exception must propagate so the publication retains a chance to recover; never swallow storage errors.
 
-Ví dụ dưới đây minh họa một tuyến lỗi do ứng dụng định nghĩa. Các interface `FailureClassifier`, `EventFailureRouter` và `FailureRecorder` là abstraction của ứng dụng, không phải API có sẵn của Spring Modulith.
+The example below illustrates an application-defined error route. The interfaces `FailureClassifier`, `EventFailureRouter`, and `FailureRecorder` are application abstractions, not built-in Spring Modulith APIs.
 
 ```java
 @Component
@@ -192,14 +192,14 @@ class InventoryOnOrderPlaced {
             if (route == FailureRoute.RETRY) {
                 throw exception;
             }
-            // QUARANTINE hoặc BUSINESS_REJECTION chỉ được trả về
-            // sau khi đã lưu kết quả bền vững.
+            // QUARANTINE or BUSINESS_REJECTION is only returned
+            // after persisting the outcome durably.
         }
     }
 }
 ```
 
-Một router có thể chọn tuyến theo category:
+A router can pick routes by category:
 
 ```java
 public enum FailureRoute {
@@ -238,91 +238,91 @@ class EventFailureRouter {
 }
 ```
 
-Đây là ví dụ khung để diễn giải quyết định routing; triển khai thật cần định nghĩa cách tính attempt, tạo context, transaction và cách xử lý exception theo phiên bản Java/Spring đang dùng. Với lỗi `UNKNOWN`, chính sách thực tế thường phải retry có giới hạn thay vì ném exception vô hạn. Khi hết ngân sách, router chuyển sang quarantine với category/lý do `RETRY_EXHAUSTED`.
+This is a skeleton example illustrating routing decisions; a production implementation must define attempt counting, context creation, transaction handling, and exception handling for the Java/Spring version in use. For `UNKNOWN` errors, practical policies normally enforce bounded retries rather than throwing indefinitely. Once the budget is exhausted, the router moves to quarantine with category/reason `RETRY_EXHAUSTED`.
 
-### Ranh giới transaction khi ghi failure record
+### Transaction boundaries when persisting failure records
 
-Failure record phải bền vững trước khi listener kết thúc theo tuyến quarantine. Nếu việc ghi record tham gia cùng transaction đang bị rollback do exception, record có thể bị rollback theo và registry không có bằng chứng rằng lỗi đã được chuyển giao.
+A failure record must be durable before the listener returns on the quarantine route. If persisting the record participates in a transaction that rolls back due to an exception, the record may roll back too and the registry will have no proof that the failure was handed off.
 
-Một cách thiết kế là dùng một service ghi failure record trong transaction riêng, chẳng hạn `REQUIRES_NEW`, sau khi đã xác định listener sẽ xử lý lỗi theo tuyến quarantine. Cần kiểm tra proxy/transaction boundary để bảo đảm transaction riêng thực sự được mở. Nếu transaction ghi record thất bại, exception phải thoát ra ngoài. Không dùng `REQUIRES_NEW` một cách máy móc cho mọi side effect; phải hiểu rõ thứ tự commit và nguy cơ record lỗi được ghi trong khi transaction nghiệp vụ ban đầu rollback.
+One design uses a dedicated service that writes the failure record in a separate transaction, such as `REQUIRES_NEW`, once the listener decides to handle the error via quarantine. Verify proxy/transaction boundaries to ensure a fresh transaction actually opens. If the failure-record transaction fails, the exception must propagate out. Never apply `REQUIRES_NEW` mechanically to every side effect; understand commit ordering and the risk of writing an error record while the original business transaction rolls back.
 
-`@ApplicationModuleListener` thường chạy bất đồng bộ và sau commit theo semantics của annotation trong Spring Modulith. Vì vậy, listener cần được thiết kế theo transaction boundary thực tế; không giả định nó chạy đồng bộ trong transaction của publisher. Event Publication Registry nên dùng persistence phù hợp khi cần khôi phục sau restart. API resubmission và cách lọc publication incomplete phụ thuộc phiên bản; hãy kiểm tra đúng phiên bản thư viện của ứng dụng khi cấu hình.
+`@ApplicationModuleListener` normally executes asynchronously and after commit according to its Spring Modulith semantics. Design listeners around their actual transaction boundary rather than assuming they run synchronously inside the publisher's transaction. Configure persistent storage for the Event Publication Registry when recovery across restarts is needed. Resubmission APIs and incomplete-publication filtering depend on the library version; check the exact Spring Modulith version used by your application when configuring.
 
-## 6. Thiết kế policy theo event và listener
+## 6. Designing policies per event and listener
 
-Không phải mọi listener đều nên dùng cùng một chính sách. Gửi email có thể chấp nhận trễ vài giờ; giữ hàng có thể cần hoàn thành trong vài phút; cập nhật sổ cái có yêu cầu kiểm soát và audit nghiêm ngặt hơn.
+Not every listener should share the same policy. Sending an email may tolerate hours of delay; reserving stock may need to finish within minutes; updating a ledger carries stricter controls and audit requirements.
 
-Một policy có thể được xác định theo các thuộc tính:
+A policy can be keyed by attributes such as:
 
-- Event type và schema version.
-- Listener/module nhận event.
-- Failure category và error code.
-- Ngân sách retry, backoff và deadline.
-- Tuyến terminal khi hết ngân sách.
-- Nhóm sở hữu và mức độ cảnh báo.
+- Event type and schema version.
+- Receiving listener/module.
+- Failure category and error code.
+- Retry budget, backoff, and deadline.
+- Terminal route when the budget is exhausted.
+- Owning team and alert severity.
 
-Ví dụ bảng policy:
+Example policy table:
 
-| Event/listener | Lỗi | Policy |
+| Event/listener | Failure | Policy |
 | --- | --- | --- |
-| `OrderPlaced` / Inventory | Database timeout | Retry ngắn, sau đó quarantine và cảnh báo đội Kho. |
-| `OrderPlaced` / Notification | Email provider unavailable | Retry dài hơn; không chặn listener Kho/Thanh toán. |
-| `OrderPlaced` / Payment | Currency unsupported | Quarantine, cảnh báo ưu tiên cao và yêu cầu xử lý hợp đồng/dữ liệu. |
-| `InventoryUnavailable` / Order | Tồn kho không đủ | Xử lý như business rejection; quyết định hủy hoặc thay thế theo nghiệp vụ. |
+| `OrderPlaced` / Inventory | Database timeout | Short retry, then quarantine and alert the Inventory team. |
+| `OrderPlaced` / Notification | Email provider unavailable | Longer retry; do not block Inventory/Payment listeners. |
+| `OrderPlaced` / Payment | Currency unsupported | Quarantine, high-priority alert, require contract/data fix. |
+| `InventoryUnavailable` / Order | Insufficient stock | Handle as business rejection; decide cancellation or substitution per business rules. |
 
-Policy nên được quản lý tập trung hoặc khai báo rõ ràng theo module, có version và có kiểm thử. Tránh để tên listener hoặc tên exception tự động biến thành tên queue; route key cần ổn định, có thể quan sát và không làm lộ thông tin nội bộ.
+Policies should be managed centrally or declared explicitly per module, versioned, and tested. Avoid turning listener names or exception names into queue names automatically; route keys must be stable, observable, and avoid leaking internal details.
 
-## 7. Ngăn vòng lặp và xử lý duplicate
+## 7. Preventing loops and handling duplicates
 
-Một hệ thống định tuyến lỗi có thể tự tạo thêm event, ví dụ `EventProcessingFailed`. Nếu listener xử lý event lỗi cũng thất bại rồi lại phát một `EventProcessingFailed` mới, hệ thống tạo vòng lặp vô hạn.
+An error-routing system can emit secondary events, such as `EventProcessingFailed`. If the listener handling that failure event also fails and emits a new `EventProcessingFailed`, the system enters an infinite loop.
 
-Để tránh vòng lặp:
+To prevent loops:
 
-- Không dùng cùng listener/handler đang lỗi để xử lý event thông báo lỗi của chính nó.
-- Giới hạn số tầng định tuyến; khi error handler thất bại, ghi log/metric tối thiểu và chuyển sang cơ chế dự phòng phù hợp.
-- Gắn `causationId` trỏ về event gốc và giữ `correlationId` xuyên suốt quy trình.
-- Đánh dấu event loại failure notification để tránh router áp dụng lại cùng policy.
-- Có idempotency key ổn định cho thao tác ghi quarantine, gửi DLQ và phát thông báo.
+- Never use the same failing listener/handler to process its own failure-notification events.
+- Cap routing depth; when an error handler itself fails, emit minimal logs/metrics and fall back to a safe mechanism.
+- Attach `causationId` pointing to the original event and preserve `correlationId` throughout the workflow.
+- Tag failure-notification event types so routers do not apply the same error policy recursively.
+- Use stable idempotency keys for quarantine writes, DLQ sends, and notification publishing.
 
-Một lỗi có thể được xử lý nhiều lần do retry hoặc crash. Failure recorder nên upsert theo khóa như `(event_id, listener_id)`; bảng attempt riêng lưu lịch sử nếu cần. Khi chuyển sang DLQ, dùng event ID gốc làm khóa deduplication nếu broker hỗ trợ. Consumer nhận thông báo lỗi cũng cần idempotent.
+A failure can be processed multiple times due to retries or crashes. The failure recorder should upsert by a key like `(event_id, listener_id)`, with a separate attempts table storing history if needed. When forwarding to a DLQ, use the original event ID as a deduplication key if supported by the broker. Consumers receiving failure notifications must also be idempotent.
 
-Nếu nhiều listener cùng nhận một application event, trạng thái và attempt phải gắn với từng listener. Listener Kho hoàn tất không có nghĩa listener Thanh toán hoàn tất. Không đặt một cờ `event.failed=true` toàn cục nếu nó làm mất trạng thái riêng của từng publication.
+When multiple listeners receive the same application event, status and attempt counts must be tracked per listener. The Inventory listener finishing does not imply the Payment listener finished. Do not set a global `event.failed=true` flag if it erases per-publication state.
 
-## 8. Quan sát và vận hành các tuyến lỗi
+## 8. Observing and operating error routes
 
-Định tuyến lỗi cần cho người vận hành biết event đang nằm ở tuyến nào và vì sao. Nên theo dõi:
+Error routing must show operators which route an event is in and why. Track:
 
-- Số lượng và tuổi event ở từng tuyến: retry pending, quarantine, DLQ, business rejection và compensation.
-- Tỷ lệ lỗi theo event type, listener, module, failure category và error code.
-- Attempt trung bình/tối đa, retry success rate và thời gian từ lỗi đầu đến phục hồi.
-- Số publication incomplete trong Event Publication Registry và tuổi publication lâu nhất.
-- Số lần chuyển tuyến thất bại, số failure record không ghi được và số duplicate bị loại.
-- Số event đang chờ người xử lý, thời gian quarantine đến resolution và tỷ lệ replay thành công.
+- Event counts and age in each route: retry pending, quarantine, DLQ, business rejection, and compensation.
+- Error rates by event type, listener, module, failure category, and error code.
+- Average/max attempts, retry success rate, and time from initial failure to recovery.
+- Incomplete publication count in the Event Publication Registry and age of the oldest publication.
+- Failed route transitions, failed failure-record writes, and deduplicated duplicates.
+- Events awaiting human intervention, time from quarantine to resolution, and replay success rate.
 
-Log/trace nên chứa `event_id`, `listener_id`, `aggregate_id`, `correlation_id`, `causation_id`, `attempt`, `failure_category` và route đã chọn. Tránh log toàn bộ payload hoặc secret. Dashboard nên cho phép đi từ event ID tới publication registry, failure record, lịch sử retry và kết quả cuối cùng.
+Logs and traces should include `event_id`, `listener_id`, `aggregate_id`, `correlation_id`, `causation_id`, `attempt`, `failure_category`, and the selected route. Avoid logging full payloads or secrets. Dashboards should let operators navigate from event ID to publication registry, failure record, retry history, and final outcome.
 
-Đặt cảnh báo theo tác động nghiệp vụ: tuổi event chờ giữ hàng vượt deadline, publication thanh toán chưa hoàn tất, DLQ tăng đột biến hoặc quarantine không được xử lý trong thời gian cam kết. Chỉ nhìn tổng số lỗi có thể bỏ qua một nhóm nhỏ event quan trọng đang bị kẹt.
+Set alerts by business impact: age of a stock-reservation event breaching its deadline, incomplete payment publications, sudden DLQ spikes, or quarantined items unresolved past SLA. Looking only at aggregate error totals can hide a small batch of critical stuck events.
 
-Quy trình vận hành cần nêu rõ ai chịu trách nhiệm cho từng route, khi nào được replay, khi nào cần compensation và ai có quyền bỏ qua event. Mỗi quyết định thủ công phải có lý do và dấu vết audit. Payload và failure context cần retention phù hợp với nhu cầu điều tra, quyền riêng tư và dung lượng lưu trữ.
+Operational runbooks should specify who owns each route, when replay is permitted, when compensation is needed, and who is authorized to discard an event. Every manual decision needs a recorded reason and audit trail. Payloads and failure contexts need retention policies matching investigative needs, privacy rules, and storage capacity.
 
-## 9. Kiểm thử định tuyến lỗi
+## 9. Testing error routing
 
-Kiểm thử nên xác nhận cả route được chọn và trạng thái publication/failure record sau cùng.
+Tests should verify both the selected route and the final state of publications and failure records.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Listener thành công | Không tạo failure record; publication hoàn tất. |
-| Lỗi transient | Chọn tuyến retry; exception được truyền để cơ chế retry nhận biết. |
-| Lỗi non-retryable | Quarantine được ghi bền vững; không tiếp tục retry tự động theo cùng policy. |
-| Business rejection | Ghi kết quả nghiệp vụ hoặc phát event kết quả đúng một lần. |
-| Failure recorder không ghi được | Listener không nuốt lỗi; publication có thể được phục hồi. |
-| Retry hết ngân sách | Chuyển quarantine với lý do `RETRY_EXHAUSTED` và cảnh báo phù hợp. |
-| Hai listener cùng nhận event | Trạng thái publication và failure được theo dõi độc lập. |
-| Error notification thất bại | Không tạo vòng lặp thông báo lỗi vô hạn. |
-| DLQ ghi thành công nhưng worker dừng trước khi cập nhật trạng thái | Lần chạy lại không tạo duplicate không kiểm soát. |
-| Replay sau khi khắc phục | Event gốc được xử lý lại theo chính sách mới; lịch sử cũ còn nguyên. |
+| Listener succeeds | No failure record created; publication completes. |
+| Transient failure | Retry route chosen; exception propagates so retry mechanism detects it. |
+| Non-retryable failure | Quarantine is durably persisted; no further automatic retries under the same policy. |
+| Business rejection | Business outcome recorded or result event published exactly once. |
+| Failure recorder cannot persist | Listener does not swallow error; publication remains recoverable. |
+| Retry budget exhausted | Moves to quarantine with `RETRY_EXHAUSTED` and appropriate alert. |
+| Two listeners receive same event | Publication and failure states are tracked independently. |
+| Error notification fails | Does not create an infinite error-notification loop. |
+| DLQ write succeeds but worker dies before state update | Re-execution does not create uncontrolled duplicates. |
+| Replay after fix | Original event is reprocessed under updated policy; prior history stays intact. |
 
-Ví dụ unit test cho policy router:
+Example unit tests for the policy router:
 
 ```java
 @Test
@@ -346,32 +346,32 @@ void persistsNonRetryableFailureBeforeReturningQuarantine() {
 }
 ```
 
-Unit test kiểm tra lựa chọn policy; integration test cần kiểm tra transaction, registry và tính bền vững. Với listener `@ApplicationModuleListener`, chú ý rằng listener chạy bất đồng bộ và sau commit; test gắn transaction rollback mặc định có thể không kích hoạt listener như kỳ vọng. Hãy dùng transaction commit rõ ràng hoặc gọi publisher/service từ một transaction độc lập. Kiểm thử resubmission bằng đúng cấu hình registry của ứng dụng để chắc chắn publication đã quarantine không bị retry ngoài ý muốn.
+Unit tests verify policy selection; integration tests must verify transactions, the registry, and durability. With `@ApplicationModuleListener`, note that listeners run asynchronously and after commit; tests defaulting to transactional rollback may not trigger the listener as expected. Use explicit transaction commits or invoke the publisher/service from an independent transaction. Test resubmission using the application's actual registry configuration to confirm quarantined publications are not retried unintentionally.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng một tuyến chung cho mọi exception | Lỗi dữ liệu bị retry vô hạn hoặc lỗi tạm thời bị bỏ qua. | Phân loại lỗi và khai báo policy theo listener. |
-| Coi toàn bộ application event thất bại khi một listener lỗi | Các listener đã hoàn tất bị xử lý lại không cần thiết. | Theo dõi publication theo từng listener. |
-| Đồng thời retry bằng registry và scheduler riêng | Tăng số lần giao, duplicate và tải dependency. | Chọn một nơi làm chủ retry; phối hợp attempt/deadline. |
-| Nuốt exception sau khi ghi log | Registry có thể ghi nhận listener hoàn tất dù chưa có xử lý bền vững. | Chỉ kết thúc khi đã hoàn tất hoặc bàn giao bền vững; nếu không, ném lỗi. |
-| Error handler phát lại event lỗi của chính nó | Tạo vòng lặp error notification. | Tách handler, giới hạn routing depth và dùng fallback. |
-| Chuyển DLQ nhưng không giữ ID gốc | Khó deduplicate và truy vết. | Giữ event ID, correlation ID và causation ID. |
-| Quarantine không có người sở hữu | Event lỗi tồn đọng mà không ai giải quyết. | Gắn owner, SLA, dashboard và quy trình replay. |
+| Using one generic route for every exception | Data errors retry infinitely or transient errors get dropped. | Classify errors and declare policies per listener. |
+| Treating the whole application event as failed when one listener fails | Already completed listeners get re-executed unnecessarily. | Track publications per individual listener. |
+| Retrying via both the registry and a separate scheduler | Multiplies deliveries, duplicates, and downstream load. | Designate one retry owner; coordinate attempts/deadlines. |
+| Swallowing exceptions after logging | Registry may mark the listener complete despite no durable handling. | Return normally only after completion or durable handoff; otherwise throw. |
+| Error handler re-emits its own error events | Creates an error-notification loop. | Separate handlers, cap routing depth, and use a fallback. |
+| Forwarding to DLQ without preserving original IDs | Difficult to deduplicate and trace. | Preserve event ID, correlation ID, and causation ID. |
+| Unowned quarantine | Failed events pile up with nobody resolving them. | Assign owners, SLAs, dashboards, and replay runbooks. |
 
-## 11. Quy trình áp dụng
+## 11. Adoption workflow
 
-Khi triển khai định tuyến lỗi cho một module Spring Modulith:
+When implementing error routing for a Spring Modulith module:
 
-1. Liệt kê event và listener; xác định side effect, deadline và mức độ quan trọng của từng listener.
-2. Định nghĩa FailureContext có event ID, listener ID, attempt, category, error code và correlation metadata.
-3. Phân loại lỗi và lập policy cho retry, quarantine/DLQ, business rejection và compensation.
-4. Chọn cơ chế retry chính; xác định cách phối hợp với Event Publication Registry và resubmission.
-5. Bảo đảm việc ghi failure record hoặc DLQ là bền vững và idempotent trước khi kết thúc listener theo tuyến terminal.
-6. Tách trạng thái publication khỏi trạng thái failure và trạng thái compensation.
-7. Ngăn vòng lặp error notification, kiểm soát duplicate và giữ thứ tự khi nghiệp vụ yêu cầu.
-8. Kiểm thử từng route, transaction boundary, retry exhaustion, replay và nhiều listener.
-9. Thiết lập dashboard, cảnh báo, owner, retention và audit cho các quyết định vận hành.
+1. Inventory events and listeners; identify side effects, deadlines, and criticality of each listener.
+2. Define a FailureContext with event ID, listener ID, attempt count, category, error code, and correlation metadata.
+3. Classify errors and define policies for retry, quarantine/DLQ, business rejection, and compensation.
+4. Choose the primary retry mechanism; define how it coordinates with the Event Publication Registry and resubmission.
+5. Ensure writing failure records or sending to DLQ is durable and idempotent before returning from a listener on a terminal route.
+6. Separate publication status from failure status and compensation status.
+7. Prevent error-notification loops, control duplicates, and preserve ordering when business rules require it.
+8. Test every route, transaction boundary, retry exhaustion, replay, and multi-listener case.
+9. Establish dashboards, alerts, owners, retention, and audit logging for operational decisions.
 
-Định tuyến lỗi giúp mỗi lần xử lý event đi tới một con đường phục hồi phù hợp với nguyên nhân và trách nhiệm của listener. Khi kết hợp policy rõ ràng với Event Publication Registry, trạng thái bền vững và khả năng quan sát, các module Spring Modulith có thể tiếp tục giao tiếp qua application events mà vẫn xử lý được lỗi theo cách có thể giải thích và phục hồi.
+Error routing directs every failed event execution onto a recovery path suited to its root cause and the listener's responsibility. When clear policies are combined with the Event Publication Registry, durable state, and observability, Spring Modulith modules can continue communicating via application events while handling failures in an explainable and recoverable way.

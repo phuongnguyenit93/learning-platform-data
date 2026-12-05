@@ -1,68 +1,68 @@
-# JobInstance và JobExecution: danh tính, lượt chạy và restart trong Spring Batch
+# JobInstance and JobExecution: Identity, Runs, and Restarts in Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, ta mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning hoặc xử lý phân tán. Dù dùng kiến trúc nào, vận hành an toàn vẫn bắt đầu từ việc phân biệt hai khái niệm nền tảng của chương **Restartability**:
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, we scale Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, or distributed processing. Regardless of the architecture, safe operations still begin by distinguishing two foundational concepts from the **Restartability** chapter:
 
-- **`JobInstance`**: một **lần xử lý logic** của một định nghĩa job, được nhận diện bằng **tên job và bộ JobParameters có thuộc tính identifying**.
-- **`JobExecution`**: một **lần cố gắng thực thi** JobInstance đó; một JobInstance có thể có nhiều JobExecution khi thất bại, dừng rồi restart.
+- **`JobInstance`**: a **single logical processing run** of a job definition, identified by **job name and identifying JobParameters**.
+- **`JobExecution`**: a **single attempt to execute** that JobInstance; one JobInstance can have multiple JobExecutions across failures, stops, and restarts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Trả lời chính xác “job hôm nay” là JobInstance nào và lần restart là JobExecution thứ mấy.
-2. Chọn identifying/non-identifying `JobParameters` mà không vô tình tạo JobInstance mới hoặc tái sử dụng sai kết quả.
-3. Giải thích `BatchStatus`, `ExitStatus`, `StepExecution`, `ExecutionContext` và cách `JobRepository` ghi lịch sử thực thi.
-4. Viết Java DSL Spring Batch 5.2.x để launch một job, restart sau lỗi và ngăn chạy lại JobInstance đã hoàn tất.
-5. Phân biệt **restart**, **rerun/reprocess**, **retry** và **RunIdIncrementer**.
-6. Chẩn đoán sự cố ở local/multi-threaded/partitioned/remote job qua metadata, business key và các khoảng lỗi ở ranh giới commit.
-7. Kiểm thử danh tính, restart, idempotency và xung đột khi nhiều job chạy đồng thời.
+1. Answer accurately which JobInstance "today's job" is and which JobExecution attempt a restart represents.
+2. Choose identifying vs. non-identifying `JobParameters` without accidentally creating new JobInstances or reusing stale results incorrectly.
+3. Explain `BatchStatus`, `ExitStatus`, `StepExecution`, `ExecutionContext`, and how `JobRepository` records execution history.
+4. Write Spring Batch 5.2.x Java DSL to launch a job, restart after failure, and prevent re-running an already-completed JobInstance.
+5. Distinguish **restart**, **rerun/reprocess**, **retry**, and **`RunIdIncrementer`**.
+6. Diagnose incidents in local/multi-threaded/partitioned/remote jobs via metadata, business keys, and commit-boundary failure windows.
+7. Test identity, restarts, idempotency, and contention when multiple jobs run concurrently.
 
-> **Phiên bản:** Bài viết dựa trên Spring Batch **5.2.x**, Spring Framework 6.x và Java 17+. API, schema JobRepository hoặc thuật ngữ ở phiên bản khác cần được đối chiếu với tài liệu tương ứng. Ví dụ Java/SQL bên dưới là các mảnh cấu hình minh họa, cần import và hạ tầng phù hợp để chạy trong ứng dụng thật.
+> **Version:** This article targets Spring Batch **5.2.x**, Spring Framework 6.x, and Java 17+. APIs, JobRepository schemas, or terminology in other versions should be checked against their respective docs. Java/SQL snippets below are illustrative configuration fragments requiring appropriate imports and infrastructure to run in a real application.
 
-## 1. Mô hình quan hệ: một JobInstance, nhiều JobExecution
+## 1. Relationship Model: One JobInstance, Multiple JobExecutions
 
-Một bean `Job` là **định nghĩa công việc**, không phải lịch sử chạy. Cùng định nghĩa đó có thể xử lý nhiều ngày dữ liệu, nhiều snapshot hoặc nhiều tenant; mỗi bộ identifying parameters tương ứng một **JobInstance**.
+A `Job` bean is a **job definition**, not an execution record. The same definition can process many dates of data, snapshots, or tenants; each set of identifying parameters corresponds to one **JobInstance**.
 
 ```mermaid
 flowchart TB
     D["Job definition: settlementJob"] --> I1["JobInstance A<br/>businessDate=2026-11-25<br/>datasetVersion=v1"]
     D --> I2["JobInstance B<br/>businessDate=2026-11-26<br/>datasetVersion=v1"]
     I1 --> E11["JobExecution #101<br/>FAILED"]
-    I1 --> E12["JobExecution #102<br/>COMPLETED sau restart"]
+    I1 --> E12["JobExecution #102<br/>COMPLETED after restart"]
     I2 --> E21["JobExecution #201<br/>COMPLETED"]
     E11 --> S11["StepExecution import #1"]
     E12 --> S12["StepExecution import #2"]
     E21 --> S21["StepExecution import #3"]
 ```
 
-Số `#101`, `#102` trong sơ đồ chỉ là ID giả định. ID thực tế do repository cấp, không phải cách bạn tự nhận diện một tập dữ liệu nghiệp vụ.
+Numbers `#101` and `#102` in the diagram are illustrative IDs only. Real IDs are assigned by the repository, not how you should identify a business dataset.
 
-Một cách nhớ hữu ích:
+A helpful mental checklist:
 
-| Khái niệm | Trả lời câu hỏi | Tồn tại qua restart? |
+| Concept | Question It Answers | Survives Across Restart? |
 | --- | --- | --- |
-| **`Job`** | Định nghĩa xử lý gồm những step/flow nào? | Có, do application cấu hình |
-| **`JobInstance`** | Đây là lần xử lý logic nào của Job đó? | **Có** khi restart cùng identifying parameters |
-| **`JobExecution`** | Đây là lần thực thi thứ mấy của JobInstance? | **Mỗi lần launch/restart là một bản ghi khác** |
-| **`StepExecution`** | Một step được thực thi ra sao trong một JobExecution? | Lần chạy lại step có StepExecution mới và metadata riêng |
-| **`JobParameters`** | Đầu vào và thành phần nhận diện JobInstance là gì? | Được gắn vào mỗi JobExecution |
-| **`ExecutionContext`** | Reader/step/job cần nhớ trạng thái nào để tiếp tục? | Có, khi được persist và phục hồi đúng |
-| **`JobRepository`** | Lưu metadata nhận diện và lịch sử ở đâu? | Phải bền vững nếu cần restart |
+| **`Job`** | Which steps/flow make up the processing definition? | Yes, configured by the application |
+| **`JobInstance`** | Which logical run of that Job is this? | **Yes** when restarting with matching identifying parameters |
+| **`JobExecution`** | Which execution attempt of the JobInstance is this? | **Each launch/restart creates a distinct record** |
+| **`StepExecution`** | How did a step execute inside a JobExecution? | A rerun of the step gets a new StepExecution and metadata |
+| **`JobParameters`** | What are the inputs and JobInstance-identifying components? | Attached to each JobExecution |
+| **`ExecutionContext`** | What state must readers/steps/jobs remember to resume? | Yes, when properly persisted and restored |
+| **`JobRepository`** | Where are identity metadata and history stored? | Must be persistent if restarts are needed |
 
-**Điểm then chốt:** Không nói “restart một JobExecution cũ cho chạy lại chính bản ghi đó”. Framework tạo một **JobExecution mới** cho **cùng JobInstance**, dùng metadata/checkpoint của execution trước khi phù hợp.
+**Key point:** Do not say "restart an old JobExecution to rerun that same record." The framework creates a **new JobExecution** for **the same JobInstance**, using metadata/checkpoints from the prior execution when appropriate.
 
-## 2. Công thức nhận diện JobInstance
+## 2. The JobInstance Identity Formula
 
-Về mặt logic:
+Logically:
 
 ```text
 JobInstance identity
     = jobName + identifying JobParameters
 ```
 
-Trong đó **jobName** là tên của `Job` trong Spring Batch, còn **identifying JobParameters** là những tham số được đánh dấu `identifying=true`. Các tham số khác vẫn được truyền vào job nhưng không tham gia tạo danh tính JobInstance.
+Where **jobName** is the Spring Batch `Job` name, and **identifying JobParameters** are parameters marked `identifying=true`. Other parameters are still passed into the job but do not participate in forming JobInstance identity.
 
-### Ví dụ ba lần launch
+### Three-Launch Example
 
 ```text
 Job name = settlementJob
@@ -83,11 +83,11 @@ C:
   traceId = "request-c"          non-identifying
 ```
 
-- **A và B:** Cùng JobInstance, vì `traceId` không identifying. Nếu A đã COMPLETED, B không thể launch như một JobInstance mới chỉ bằng cách đổi traceId.
-- **A và C:** Hai JobInstance khác nhau, vì `datasetVersion` identifying đã thay đổi. Chúng có thể chạy cùng thời điểm nếu hạ tầng cho phép, nên bảng đích vẫn cần business isolation.
-- Nếu A `FAILED`, B **có thể tạo một JobExecution tiếp theo** của cùng JobInstance khi job restartable. Nhưng thay `traceId` không được dùng để âm thầm thay đổi nghiệp vụ khi restart.
+- **A and B:** Same JobInstance, because `traceId` is non-identifying. If A is already `COMPLETED`, B cannot be launched as a new JobInstance merely by changing `traceId`.
+- **A and C:** Two distinct JobInstances, because the identifying `datasetVersion` changed. They can run at the same time if infrastructure allows, so target tables still need business isolation.
+- If A `FAILED`, B **can create a subsequent JobExecution** for the same JobInstance when the job is restartable. However, changing `traceId` must never be used to silently alter business logic on restart.
 
-### Java: tạo identifying và non-identifying parameters
+### Java: Creating Identifying and Non-Identifying Parameters
 
 ```java
 JobParameters params = new JobParametersBuilder()
@@ -98,29 +98,29 @@ JobParameters params = new JobParametersBuilder()
         .toJobParameters();
 ```
 
-`JobParametersBuilder.addString(key, value, identifying)` cho phép chỉ rõ thuộc tính này. Nếu dùng overload không truyền boolean, tham số thường mặc định là **identifying**.
+`JobParametersBuilder.addString(key, value, identifying)` lets you specify this explicitly. Calling the overload without the boolean typically defaults the parameter to **identifying**.
 
-Không nên đặt toàn bộ thông số vào non-identifying chỉ để “ít tạo JobInstance”: khi các giá trị thực sự quyết định tập dữ liệu hoặc logic xử lý thay đổi, checkpoint cũ có thể được áp lên input khác.
+Do not mark every parameter non-identifying just to "create fewer JobInstances": when values that genuinely determine the dataset or processing logic change, an old checkpoint could be applied to different inputs.
 
-### Tham số nào nên identifying?
+### Which Parameters Should Be Identifying?
 
-| Tham số | Khuyến nghị ban đầu | Giải thích |
+| Parameter | Initial Recommendation | Explanation |
 | --- | --- | --- |
-| `businessDate` / kỳ hạch toán | Identifying | Quyết định phạm vi dữ liệu |
-| `tenantId` / chủ thể xử lý | Identifying nếu mỗi tenant là một job logic | Tránh hai tenant vô tình dùng cùng JobInstance |
-| `snapshotId` / datasetVersion | Identifying | Quy định tập dữ liệu cố định qua restart |
-| `pipelineVersion` có làm thay đổi output hợp đồng | Cân nhắc identifying hoặc versioned reprocess | Không dùng checkpoint cũ với logic mới không tương thích |
-| `runKey` là khóa dữ liệu nghiệp vụ ổn định | Thường identifying | Giúp nối input/đích trong toàn bộ các lần restart |
-| `traceId` / request correlation | Non-identifying | Chỉ phục vụ quan sát |
-| `operator` / tên người yêu cầu | Non-identifying nếu không ảnh hưởng logic | Không nên tách JobInstance chỉ vì người kích hoạt khác |
-| `debug` | Cẩn thận | Nếu ảnh hưởng nghiệp vụ/skip policy, không nên thay tùy tiện khi restart |
-| `run.id` của `RunIdIncrementer` | Thường identifying | Cố ý tạo JobInstance mới, **không phải restart** |
+| `businessDate` / accounting period | Identifying | Defines the data scope |
+| `tenantId` / processing entity | Identifying if each tenant is a logical job | Prevents two tenants from accidentally sharing a JobInstance |
+| `snapshotId` / datasetVersion | Identifying | Pins a fixed dataset across restarts |
+| `pipelineVersion` changing output contract | Consider identifying or versioned reprocess | Avoid applying old checkpoints to incompatible logic |
+| `runKey` as stable business data key | Usually identifying | Links inputs/outputs across all restart attempts |
+| `traceId` / request correlation | Non-identifying | Observability only |
+| `operator` / requester name | Non-identifying if it does not affect logic | Do not split JobInstances just because a different operator triggered it |
+| `debug` | Use caution | If it alters business behavior/skip policies, never change arbitrarily on restart |
+| `run.id` from `RunIdIncrementer` | Usually identifying | Intentionally creates a new JobInstance, **not a restart** |
 
-**Quy tắc thực hành:** Identifying parameters trả lời “đây có phải cùng một đơn vị công việc nghiệp vụ và cùng tập dữ liệu không?”. Non-identifying parameters chỉ nên là metadata vận hành an toàn khi khác nhau giữa các execution.
+**Rule of thumb:** Identifying parameters answer "is this the same logical unit of business work and dataset?" Non-identifying parameters should only be operational metadata safe to vary across executions.
 
-## 3. Phân biệt JobInstance, JobExecution và StepExecution qua ví dụ
+## 3. Distinguishing JobInstance, JobExecution, and StepExecution by Example
 
-Giả sử job `settlementJob` có hai step chạy lần lượt:
+Suppose `settlementJob` has two sequential steps:
 
 ```text
 settlementJob (Job definition)
@@ -130,20 +130,20 @@ settlementJob (Job definition)
     +-- publishReport (tasklet step)
 ```
 
-Lần đầu:
+First run:
 
-1. `JobExecution #41` được tạo cho JobInstance `(settlementJob, 2026-11-25, v1)`.
-2. `importPayments` xử lý được 4/6 payment rồi lỗi: step `FAILED` và JobExecution `FAILED`.
-3. Các chunk đã commit vẫn nằm trong DB; checkpoint được persist theo StepExecution/ItemStream.
+1. `JobExecution #41` is created for JobInstance `(settlementJob, 2026-11-25, v1)`.
+2. `importPayments` processes 4/6 payments then fails: step `FAILED` and JobExecution `FAILED`.
+3. Committed chunks remain in the DB; checkpoints are persisted per StepExecution/ItemStream.
 
-Lần restart:
+Restart run:
 
-1. Spring Batch tạo **`JobExecution #42`** nhưng vẫn thuộc **JobInstance cũ**.
-2. Step `importPayments` có StepExecution mới và tiếp tục theo checkpoint nếu reader/step hỗ trợ.
-3. Khi import hoàn tất, `publishReport` chạy theo flow.
-4. Nếu JobExecution #42 `COMPLETED`, JobInstance đó đã hoàn tất.
+1. Spring Batch creates **`JobExecution #42`**, still under **the old JobInstance**.
+2. Step `importPayments` gets a new StepExecution and resumes from its checkpoint if the reader/step supports it.
+3. Once import finishes, `publishReport` runs per the flow.
+4. If JobExecution #42 ends `COMPLETED`, that JobInstance is done.
 
-Một kịch bản khác: import đã `COMPLETED` nhưng `publishReport` `FAILED`. Khi restart, Spring Batch **thường bỏ qua step import đã hoàn tất** và chạy lại phần chưa hoàn tất, trừ khi được cấu hình `allowStartIfComplete(true)` hoặc flow/policy đặc biệt thay đổi hành vi.
+Another scenario: import was `COMPLETED` while `publishReport` `FAILED`. On restart, Spring Batch **typically skips the already-completed import step** and reruns the incomplete portion, unless `allowStartIfComplete(true)` or special flow/policy configuration changes that behavior.
 
 ```mermaid
 flowchart TD
@@ -152,27 +152,27 @@ flowchart TD
     E1 --> A1["importPayments FAILED"]
     E2 --> A2["importPayments COMPLETED (restart)"]
     E2 --> B2["publishReport COMPLETED"]
-    A1 -. "checkpoint đã persist" .-> A2
+    A1 -. "persisted checkpoint" .-> A2
 ```
 
-**Mỗi `StepExecution` không phải một JobInstance mới**. Trong local partitioning, một manager `PartitionStep` còn tạo nhiều worker StepExecution con, tất cả vẫn nằm trong JobInstance logic của job.
+**Each `StepExecution` is not a new JobInstance**. In local partitioning, a manager `PartitionStep` also creates multiple child worker StepExecutions, all still belonging to the job's single logical JobInstance.
 
-## 4. JobRepository lưu gì?
+## 4. What Does JobRepository Store?
 
-`JobRepository` là thành phần trung tâm cho trạng thái và restart. Trong triển khai dùng relational database chuẩn, các bảng metadata quan trọng gồm:
+`JobRepository` is the central store for state and restarts. In standard relational database setups, key metadata tables include:
 
-| Bảng | Nội dung chính |
+| Table | Primary Contents |
 | --- | --- |
-| `BATCH_JOB_INSTANCE` | `JOB_INSTANCE_ID`, `JOB_NAME` và `JOB_KEY` đại diện identifying parameters |
-| `BATCH_JOB_EXECUTION` | Mỗi lần thực thi: `JOB_EXECUTION_ID`, `JOB_INSTANCE_ID`, trạng thái, thời gian, exit code |
-| `BATCH_JOB_EXECUTION_PARAMS` | Các JobParameters của từng JobExecution, type/value và cờ `IDENTIFYING` |
-| `BATCH_JOB_EXECUTION_CONTEXT` | ExecutionContext phạm vi job |
-| `BATCH_STEP_EXECUTION` | StepExecution, trạng thái, read/write/skip/commit/rollback counts |
-| `BATCH_STEP_EXECUTION_CONTEXT` | State checkpoint theo StepExecution |
+| `BATCH_JOB_INSTANCE` | `JOB_INSTANCE_ID`, `JOB_NAME`, and `JOB_KEY` representing identifying parameters |
+| `BATCH_JOB_EXECUTION` | Each execution attempt: `JOB_EXECUTION_ID`, `JOB_INSTANCE_ID`, status, timestamps, exit code |
+| `BATCH_JOB_EXECUTION_PARAMS` | JobParameters of each JobExecution, type/value, and `IDENTIFYING` flag |
+| `BATCH_JOB_EXECUTION_CONTEXT` | Job-scoped ExecutionContext |
+| `BATCH_STEP_EXECUTION` | StepExecution, status, read/write/skip/commit/rollback counts |
+| `BATCH_STEP_EXECUTION_CONTEXT` | Checkpoint state per StepExecution |
 
-`JOB_KEY` là giá trị framework tạo từ identifying parameters, **không phải business key tự đặt**. Không tự tính hoặc update `JOB_KEY` bằng SQL để “sửa” JobInstance.
+`JOB_KEY` is a framework-generated hash from identifying parameters, **not a custom business key**. Never compute or update `JOB_KEY` via SQL to "fix" a JobInstance.
 
-### SQL: xem lịch sử các execution của một instance
+### SQL: Inspecting Execution History of an Instance
 
 ```sql
 SELECT ji.JOB_INSTANCE_ID,
@@ -190,9 +190,9 @@ WHERE ji.JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY je.JOB_EXECUTION_ID;
 ```
 
-Với ví dụ trước, truy vấn sẽ cho hai hàng tương ứng `JobExecution #41 FAILED` và `#42 COMPLETED` của cùng JobInstance.
+In our earlier example, this query returns two rows corresponding to `JobExecution #41 FAILED` and `#42 COMPLETED` for the same JobInstance.
 
-### SQL: xem identifying parameters của một lần thực thi
+### SQL: Inspecting Identifying Parameters of an Execution
 
 ```sql
 SELECT p.PARAMETER_NAME,
@@ -204,9 +204,9 @@ WHERE p.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY p.PARAMETER_NAME;
 ```
 
-Các tên cột trên phù hợp schema chuẩn Spring Batch 5.x. Với version khác, migration/schema tùy chỉnh hoặc vendor DB, cần kiểm tra schema thật. Không sửa các hàng này thủ công khi job đã được tạo.
+These column names match the standard Spring Batch 5.x schema. For other versions, custom migrations/schemas, or specific DB vendors, check the actual schema. Never manually edit these rows once a job has been created.
 
-### SQL: xem các step và khoản việc đã commit
+### SQL: Inspecting Steps and Committed Work
 
 ```sql
 SELECT se.JOB_EXECUTION_ID,
@@ -224,51 +224,51 @@ WHERE je.JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY se.JOB_EXECUTION_ID, se.STEP_EXECUTION_ID;
 ```
 
-**Không cộng bừa `READ_COUNT`/`WRITE_COUNT` của mọi StepExecution** trong một JobInstance để suy ra số item nghiệp vụ duy nhất: retry/restart/partitioning có thể tạo nhiều lượt xử lý, writer có thể upsert hoặc skip. Đối soát phải dựa vào kết quả đã commit theo business key.
+**Never blindly sum `READ_COUNT`/`WRITE_COUNT` across all StepExecutions** of a JobInstance to infer unique business items: retries/restarts/partitioning can create multiple processing attempts, and writers may upsert or skip. Reconciliation must rely on committed outputs by business key.
 
-## 5. BatchStatus và ExitStatus: giống nhau không?
+## 5. BatchStatus vs. ExitStatus: Are They the Same?
 
-Không. Hai khái niệm có vai trò khác nhau:
+No. The two concepts serve different roles:
 
-- **`BatchStatus`:** Trạng thái thực thi kỹ thuật của JobExecution/StepExecution, ví dụ `STARTING`, `STARTED`, `STOPPING`, `STOPPED`, `FAILED`, `COMPLETED`, `ABANDONED`, `UNKNOWN`.
-- **`ExitStatus`:** Kết quả logic/flow của step/job (exit code và optional description), ví dụ `COMPLETED`, `FAILED` hoặc một mã do ứng dụng đặt như `COMPLETED_WITH_WARNINGS`.
+- **`BatchStatus`:** Technical execution status of a JobExecution/StepExecution, e.g., `STARTING`, `STARTED`, `STOPPING`, `STOPPED`, `FAILED`, `COMPLETED`, `ABANDONED`, `UNKNOWN`.
+- **`ExitStatus`:** Logical/flow outcome of a step/job (exit code and optional description), e.g., `COMPLETED`, `FAILED`, or a custom code like `COMPLETED_WITH_WARNINGS`.
 
-`ExitStatus` có thể được dùng trong flow transitions. Không suy ra **JobInstance đã hoàn thành** chỉ bằng một chuỗi exit code tùy chỉnh; phải xem `BatchStatus` và lịch sử trong JobRepository.
+`ExitStatus` can drive flow transitions. Never infer **that a JobInstance is complete** from a custom exit code string alone; always inspect `BatchStatus` and history in JobRepository.
 
-### Các trạng thái quan trọng với restart
+### Statuses Important for Restarts
 
-| BatchStatus | Ý nghĩa thường gặp | Khi muốn tiếp tục |
+| BatchStatus | Typical Meaning | When You Want to Resume |
 | --- | --- | --- |
-| `STARTING` | Metadata đã tạo, execution chuẩn bị bắt đầu | Theo dõi tiến trình, không tạo execution trùng |
-| `STARTED` | Job/step đang chạy | Không restart cùng JobInstance khi đang chạy bình thường |
-| `STOPPING` | Có yêu cầu stop, chưa dừng hoàn toàn | Chờ xác nhận dừng |
-| `STOPPED` | Đã dừng có kiểm soát | Có thể restart nếu job/policy cho phép |
-| `FAILED` | Thực thi thất bại | Có thể restart sau khi xử lý lỗi, nếu job restartable |
-| `COMPLETED` | Thực thi thành công theo flow | JobInstance hoàn tất; launch cùng identity sẽ bị từ chối mặc định |
-| `ABANDONED` | Được đánh dấu bỏ qua, không tiếp tục execution đó | Không tự restart step/instance bị abandoned theo cách thông thường |
-| `UNKNOWN` | Không xác định rõ trạng thái | Phải điều tra; không đoán có thể restart an toàn |
+| `STARTING` | Metadata created, execution about to start | Monitor progress; do not create a competing execution |
+| `STARTED` | Job/step currently running | Do not restart the same JobInstance while running normally |
+| `STOPPING` | Stop requested, not yet fully stopped | Wait for stop confirmation |
+| `STOPPED` | Stopped in a controlled manner | Can restart if job/policy allows |
+| `FAILED` | Execution failed | Can restart after fixing the error, if job is restartable |
+| `COMPLETED` | Completed successfully per flow | JobInstance finished; launching same identity is rejected by default |
+| `ABANDONED` | Marked abandoned; that execution will not continue | Do not normally auto-restart abandoned steps/instances |
+| `UNKNOWN` | Status unclear | Must investigate; never guess it is safe to restart |
 
-Nếu **process bị kill** hoặc máy mất điện, JobExecution trong repository có thể vẫn là `STARTED` thay vì tự chuyển thành `FAILED`. Không chạy SQL `UPDATE BATCH_JOB_EXECUTION SET STATUS='FAILED'` theo thói quen: cần kiểm tra process/worker/broker/DB thực sự đã dừng và dùng quy trình phục hồi được tổ chức cho hệ thống.
+If a **process is killed** or loses power, JobExecution in the repository may stay `STARTED` instead of flipping to `FAILED`. Never habitually run `UPDATE BATCH_JOB_EXECUTION SET STATUS='FAILED'`: verify that processes/workers/brokers/DB have truly stopped and use an established recovery procedure for your system.
 
-### Mối quan hệ trạng thái job và step
+### Relationship Between Job Status and Step Status
 
-Một step có thể `COMPLETED` nhưng job `FAILED` vì một step khác thất bại. Ngược lại, một flow có chính sách chuyển hướng hoặc xử lý lỗi được cấu hình có thể tạo `ExitStatus` theo yêu cầu nghiệp vụ; không khái quát rằng một lỗi bất kỳ luôn làm toàn job FAILED. Cần đọc flow definition và cả `BatchStatus`/`ExitStatus`.
+A step can be `COMPLETED` while the job is `FAILED` because another step failed. Conversely, a flow configured with custom error routing or transitions can emit a business-specific `ExitStatus`; do not generalize that any error always leaves the whole job `FAILED`. Read both the flow definition and `BatchStatus`/`ExitStatus`.
 
-## 6. Launch mới, restart, reprocess và retry khác nhau ra sao?
+## 6. How New Launch, Restart, Reprocess, and Retry Differ
 
-| Hành động | Có tạo JobInstance mới? | Có JobExecution mới? | Dữ liệu xử lý |
+| Action | Creates New JobInstance? | Creates New JobExecution? | Data Processed |
 | --- | --- | --- | --- |
-| Launch lần đầu với identity chưa tồn tại | Có | Có | Bắt đầu đơn vị công việc mới |
-| Restart sau JobExecution FAILED/STOPPED đủ điều kiện | **Không** | **Có** | Tiếp tục cùng đơn vị công việc qua metadata/checkpoint |
-| Launch lại cùng identity khi instance đã COMPLETED | Không | Thông thường bị từ chối | Không coi là một lần chạy mới |
-| Tạo identifying params khác để reprocess | **Có** | Có | Một lần xử lý logic khác; cần bảo vệ output |
-| Retry item/chunk bên trong một JobExecution | Không | Không | Thử lại thao tác trong cùng execution |
-| Broker redelivery trong remote chunking | Không tự động | Không tự động | Message/item có thể tới worker nhiều lần |
-| `RunIdIncrementer` tạo run.id kế tiếp | **Có** khi run.id identifying thay đổi | Có | Một JobInstance mới, không phải restart |
+| First launch with unseen identity | Yes | Yes | Starts a new unit of work |
+| Restart after eligible FAILED/STOPPED JobExecution | **No** | **Yes** | Resumes the same unit of work via metadata/checkpoints |
+| Relaunch same identity when instance is COMPLETED | No | Normally rejected | Not treated as a new run |
+| Supply different identifying params to reprocess | **Yes** | Yes | Another logical processing run; must protect outputs |
+| Item/chunk retry inside a JobExecution | No | No | Retries operation within the same execution |
+| Broker redelivery in remote chunking | Not automatically | Not automatically | Message/item may reach worker multiple times |
+| `RunIdIncrementer` generates next run.id | **Yes** when identifying run.id changes | Yes | A new JobInstance, not a restart |
 
-### Vì sao `RunIdIncrementer` không phải “nút restart”?
+### Why `RunIdIncrementer` Is Not a "Restart Button"
 
-`RunIdIncrementer` tạo giá trị tham số `run.id` tăng dần cho lần chạy **kế tiếp**. Khi `run.id` là identifying (cách dùng mặc định thường gặp), mỗi giá trị mới làm thay đổi danh tính JobInstance. Điều này hữu ích khi có lịch chạy mới cần xử lý lại/đánh dấu kỳ mới, **không dùng để khôi phục checkpoint của JobInstance đã FAILED**.
+`RunIdIncrementer` generates an incrementing `run.id` parameter for the **next** run. When `run.id` is identifying (the common default), every new value changes JobInstance identity. This is useful when a new scheduled run needs to reprocess or mark a new cycle, **not for recovering checkpoints of a FAILED JobInstance**.
 
 ```java
 @Bean
@@ -280,13 +280,13 @@ Job scheduledImportJob(JobRepository repository, Step importStep) {
 }
 ```
 
-Nếu một job chạy ngày D bị lỗi và bạn tạo `run.id=42` thay cho `run.id=41`, framework sẽ nhận đó là một JobInstance khác nếu cả hai là identifying. Snapshot, output business key và side effect có thể bị xử lý lại từ đầu; đó là **reprocess**, không phải restart.
+If day D's job fails and you supply `run.id=42` instead of `run.id=41`, the framework treats it as a different JobInstance when both are identifying. Snapshots, output business keys, and side effects may be reprocessed from scratch; that is a **reprocess**, not a restart.
 
-## 7. Java DSL: một Job và Step có thể restart
+## 7. Java DSL: A Restartable Job and Step
 
-Ví dụ Spring Batch 5.2.x: đọc `payment_snapshot` của một `snapshotId`, tính amount rồi ghi `processed_payment`. Run key được giữ nguyên giữa các JobExecution của cùng JobInstance.
+Spring Batch 5.2.x example: read `payment_snapshot` for a `snapshotId`, compute amounts, and write `processed_payment`. The run key stays constant across JobExecutions of the same JobInstance.
 
-### 7.1. Mô hình dữ liệu và khóa duy nhất
+### 7.1. Data Model and Unique Key
 
 ```java
 public record Payment(long id, BigDecimal amount) {}
@@ -297,7 +297,7 @@ public record ProcessedPayment(
         BigDecimal netAmount) {}
 ```
 
-Ví dụ PostgreSQL:
+PostgreSQL schema example:
 
 ```sql
 CREATE TABLE payment_snapshot (
@@ -315,9 +315,9 @@ CREATE TABLE processed_payment (
 );
 ```
 
-`payment_snapshot` phải thực sự được cố định theo snapshot trước khi job chạy; nếu cập nhật source sau failure, cùng checkpoint có thể đọc dữ liệu khác.
+`payment_snapshot` must genuinely be frozen for that snapshot before the job runs; if the source is updated after failure, the same checkpoint can read different data.
 
-### 7.2. Reader dùng identifying JobParameter
+### 7.2. Reader Using an Identifying JobParameter
 
 ```java
 @Bean("paymentReader")
@@ -343,9 +343,9 @@ JdbcPagingItemReader<Payment> paymentReader(
 }
 ```
 
-`@StepScope` bind tham số tại thời điểm thực thi step; `name` và `saveState(true)` giúp reader lưu checkpoint trong `StepExecutionContext`. `payment_id` phải là sort key duy nhất bên trong snapshot và được index phù hợp.
+`@StepScope` binds parameters at step execution time; `name` and `saveState(true)` enable the reader to save checkpoints in `StepExecutionContext`. `payment_id` must be a unique sort key within the snapshot and properly indexed.
 
-### 7.3. Processor stateless và writer idempotent
+### 7.3. Stateless Processor and Idempotent Writer
 
 ```java
 @Bean("paymentProcessor")
@@ -353,7 +353,7 @@ JdbcPagingItemReader<Payment> paymentReader(
 ItemProcessor<Payment, ProcessedPayment> paymentProcessor(
         @Value("#{jobParameters['runKey']}") String runKey) {
 
-    BigDecimal factor = new BigDecimal("0.98"); // Chỉ để minh họa.
+    BigDecimal factor = new BigDecimal("0.98"); // Illustrative only.
     return input -> new ProcessedPayment(
             runKey,
             input.id(),
@@ -386,9 +386,9 @@ JdbcBatchItemWriter<ProcessedPayment> paymentWriter(
 }
 ```
 
-Unique key hỗ trợ retry/restart không tạo hàng trùng. Tuy vậy, upsert có thể **ghi đè giá trị** nếu cùng payment ID mang amount thay đổi; cần snapshot đúng và version policy rõ ràng. Nếu gọi API hoặc phát message ngoài transaction, writer DB idempotent không tự bảo vệ side effect đó.
+The unique key prevents retries/restarts from creating duplicate rows. Still, an upsert can **overwrite values** if the same payment ID carries a changed amount; ensure immutable snapshots and clear versioning policies. For API calls or messages outside transactions, an idempotent DB writer does not automatically guard those side effects.
 
-### 7.4. Step và Job
+### 7.4. Step and Job
 
 ```java
 @Bean("importPaymentsStep")
@@ -421,9 +421,9 @@ Job settlementJob(
 }
 ```
 
-Không cần `TaskExecutor` cho baseline này: đây là chunk-oriented step tuần tự, giúp chứng minh semantics restart trước khi tăng concurrency. Bean `Step` không đặt `@StepScope`; scope dành cho reader/processor cần late binding.
+No `TaskExecutor` is needed for this baseline: it is a sequential chunk-oriented step to prove restart semantics before introducing concurrency. The `Step` bean is not `@StepScope`; that scope belongs on readers/processors needing late binding.
 
-### 7.5. Launch một JobInstance cụ thể
+### 7.5. Launching a Specific JobInstance
 
 ```java
 @Service
@@ -456,22 +456,22 @@ public class SettlementLauncher {
 }
 ```
 
-`JobLauncher.run(job, params)` thực hiện launch theo trạng thái JobRepository; nếu chạy đồng bộ, lời gọi có thể trả về sau khi job kết thúc, còn nếu cấu hình task executor bất đồng bộ, có thể trả về khi execution đang chạy. **Không suy ra status trả về luôn là COMPLETED.**
+`JobLauncher.run(job, params)` launches according to JobRepository state; if synchronous, the call returns after the job finishes, whereas with an asynchronous task executor, it may return while the execution is still running. **Never assume the returned status is always COMPLETED.**
 
-Các tình huống điển hình:
+Typical outcomes:
 
-- Identity chưa tồn tại: tạo JobInstance và JobExecution đầu.
-- Identity đã tồn tại với execution FAILED và job restartable: tạo JobExecution tiếp theo của cùng instance.
-- Identity đã COMPLETED: ném `JobInstanceAlreadyCompleteException`.
-- Đang có execution chạy của cùng instance: `JobExecutionAlreadyRunningException` hoặc lỗi theo repository/lifecycle.
-- Tham số thiếu hoặc sai validation: `JobParametersInvalidException` nếu job có validator.
-- Job không restartable: `JobRestartException` khi cố restart.
+- Identity does not exist yet: creates the JobInstance and its first JobExecution.
+- Identity exists with a `FAILED` execution and restartable job: creates the next JobExecution for the same instance.
+- Identity already `COMPLETED`: throws `JobInstanceAlreadyCompleteException`.
+- Another execution of the same instance is currently running: `JobExecutionAlreadyRunningException` or repository/lifecycle error.
+- Missing or invalid parameters: `JobParametersInvalidException` if the job defines a validator.
+- Job is non-restartable: `JobRestartException` when attempting a restart.
 
-Các exception cụ thể phụ thuộc thời điểm và JobRepository implementation; khi xử lý lỗi, kiểm tra loại lỗi thực tế thay vì chỉ so sánh chuỗi message.
+Exact exceptions depend on timing and the JobRepository implementation; in error handling, check actual exception types rather than matching message strings.
 
-## 8. Dùng JobOperator để restart đúng execution
+## 8. Using `JobOperator` to Restart the Right Execution
 
-`JobOperator` cung cấp các thao tác vận hành: start, restart, stop và truy vấn metadata (tùy API/phiên bản). Ở Spring Batch 5.2.x, có thể yêu cầu restart từ ID của **JobExecution thất bại**:
+`JobOperator` provides operational actions: start, restart, stop, and metadata queries (depending on API/version). In Spring Batch 5.2.x, you can request a restart from the **failed JobExecution's ID**:
 
 ```java
 @Service
@@ -489,49 +489,49 @@ public class SettlementOperations {
 }
 ```
 
-Phương thức `restart(long executionId)` tạo **một JobExecution mới** cho JobInstance của execution được chỉ định nếu đủ điều kiện; ID đầu vào là `JobExecutionId`, **không phải JobInstanceId**.
+`restart(long executionId)` creates **a new JobExecution** for the specified execution's JobInstance if eligible; the input ID is `JobExecutionId`, **not JobInstanceId**.
 
-**Không tự truyền một `run.id` khác để “restart”**. Nếu cần reprocess một ngày đã hoàn tất, thiết kế versioned JobInstance mới và cách xử lý output thay vì ép framework bỏ qua bảo vệ.
+**Never pass a different `run.id` to "restart"**. If you need to reprocess an already-completed date, design a new versioned JobInstance and output strategy rather than forcing the framework to bypass protections.
 
-### Tình huống process chết khi trạng thái vẫn STARTED
+### Scenario: Process Killed While Status Is Still `STARTED`
 
-Nếu manager/JVM bị kill, metadata có thể còn status `STARTED` trong DB dù không còn tiến trình. Đặc biệt với remote workers, worker cũ có thể vẫn tiếp tục ghi. Cần runbook:
+If the manager/JVM is killed, metadata may stay in `STARTED` status in the DB even with no live process. Especially with remote workers, old workers might still be writing. Follow a runbook:
 
-1. Xác minh tiến trình manager/worker và broker in-flight đã dừng/được drain.
-2. Truy metadata JobExecution, StepExecution, ExitStatus và logs.
-3. Đối soát business sink theo runKey.
-4. Thực hiện quy trình recovery được tổ chức chấp nhận và hỗ trợ bởi hạ tầng/framework.
-5. Chỉ sau đó mới restart hoặc reprocess theo danh tính phù hợp.
+1. Verify manager/worker processes and broker in-flight messages have stopped/drained.
+2. Query JobExecution, StepExecution, ExitStatus metadata, and logs.
+3. Reconcile the business sink by `runKey`.
+4. Follow the organization-approved recovery workflow supported by your infrastructure/framework.
+5. Only then restart or reprocess with the proper identity.
 
-Không chuyển `STARTED` thành `FAILED` bằng SQL tùy tiện khi chưa xác minh an toàn; việc này có thể tạo hai execution cùng tác động lên một tập dữ liệu.
+Never arbitrarily flip `STARTED` to `FAILED` via SQL before verifying safety; doing so can allow two executions to mutate the same dataset concurrently.
 
-## 9. JobExecution và StepExecution khi restart: có phải mọi step đều chạy lại?
+## 9. JobExecution and StepExecution on Restart: Do All Steps Rerun?
 
-Không. Spring Batch dùng metadata của JobInstance để quyết định step nào đã hoàn tất hoặc cần chạy tiếp.
+No. Spring Batch uses JobInstance metadata to determine which steps have already completed or need to run.
 
-Giả sử job có ba step:
+Suppose a job has three steps:
 
 ```text
 prepareSnapshot -> processPayments -> publishSummary
 ```
 
-Lần chạy đầu:
+First run:
 
-| Step | Trạng thái JobExecution #71 | Giải thích |
+| Step | JobExecution #71 Status | Explanation |
 | --- | --- | --- |
-| `prepareSnapshot` | COMPLETED | Tập snapshot đã tạo và lưu |
-| `processPayments` | FAILED | Đã commit 5 chunk rồi lỗi ở chunk tiếp theo |
-| `publishSummary` | Chưa chạy | Phụ thuộc step trước thành công |
+| `prepareSnapshot` | COMPLETED | Snapshot dataset created and persisted |
+| `processPayments` | FAILED | Committed 5 chunks then failed on the next chunk |
+| `publishSummary` | Not yet run | Depends on previous step succeeding |
 
-Lần restart:
+Restart run:
 
-| Step | Kỳ vọng JobExecution #72 | Giải thích |
+| Step | Expected JobExecution #72 | Explanation |
 | --- | --- | --- |
-| `prepareSnapshot` | **Bỏ qua theo mặc định** nếu đã hoàn tất | Không tạo lại input snapshot bất chợt |
-| `processPayments` | **Chạy lại/tiếp tục** | Reader `ExecutionContext` phục hồi checkpoint |
-| `publishSummary` | Chạy khi process thành công | Xuất số liệu đã hoàn tất |
+| `prepareSnapshot` | **Skipped by default** if already complete | Does not unexpectedly regenerate input snapshot |
+| `processPayments` | **Reruns/resumes** | Reader `ExecutionContext` restores checkpoint |
+| `publishSummary` | Runs once processing succeeds | Publishes finalized figures |
 
-Có thể cấu hình `allowStartIfComplete(true)` nếu cố ý muốn step đã hoàn tất chạy lại khi restart. Dùng thận trọng: nếu step tạo snapshot mới hoặc gửi notification, chạy lại có thể phá tính nhất quán.
+You can configure `allowStartIfComplete(true)` if you intentionally want a completed step to rerun on restart. Use sparingly: if a step generates a new snapshot or sends notifications, rerunning it can break consistency.
 
 ```java
 new StepBuilder("prepareSnapshot", repository)
@@ -540,28 +540,28 @@ new StepBuilder("prepareSnapshot", repository)
         .build();
 ```
 
-Với một job instance đã COMPLETED, `allowStartIfComplete(true)` **không biến launch lần nữa cùng identifying params thành lần chạy mới**; nó chỉ ảnh hưởng cách xử lý step khi **job có thể restart hợp lệ**.
+For an already-`COMPLETED` job instance, `allowStartIfComplete(true)` **does not turn a relaunch with the same identifying params into a new run**; it only governs step handling during a **valid restart**.
 
-### ExecutionContext và checkpoint
+### ExecutionContext and Checkpoints
 
-`StepExecutionContext` lưu trạng thái reader/writer per step và thường được persist tại commit point. `JobExecutionContext` dùng cho trạng thái cấp job và handoff giữa các step, thường persist ở ranh giới step.
+`StepExecutionContext` stores per-step reader/writer state and is typically persisted at commit points. `JobExecutionContext` holds job-level state and inter-step handoffs, typically persisted at step boundaries.
 
-`ItemStream.open(context)` có thể đọc state từ lần StepExecution trước; `ItemStream.update(context)` ghi tiến độ trước commit. Khi chunk rollback, checkpoint bền vững không nên bị coi là đã tiến lên chỉ vì biến reader in-memory thay đổi.
+`ItemStream.open(context)` can read state from a previous StepExecution; `ItemStream.update(context)` writes progress before commit. When a chunk rolls back, persisted checkpoints must not be treated as having advanced simply because in-memory reader variables moved.
 
-Đặc biệt:
+Specifically:
 
-- **`readCount` không phải số row đích mới.**
-- **`writeCount` không chứng minh đúng một lần ghi business side effect.**
-- **`ExecutionContext` không phải transaction phân tán.**
-- **`JobExecutionId` thay đổi sau restart**, vì thế không nên làm idempotency key duy nhất.
+- **`readCount` is not the count of new destination rows.**
+- **`writeCount` does not prove exactly-once business side effects.**
+- **`ExecutionContext` is not a distributed transaction.**
+- **`JobExecutionId` changes across restarts**, so it must not serve as the sole idempotency key.
 
-## 10. Kịch bản test: FAILED → restart → COMPLETED
+## 10. Test Scenario: `FAILED` → Restart → `COMPLETED`
 
-Để chứng minh danh tính và restart, dùng Spring Batch Test/JUnit 5 với JobRepository trên database test bền qua **hai lần launch**.
+To prove identity and restarts, use Spring Batch Test/JUnit 5 with a JobRepository on a test database that persists across **two launches**.
 
-### 10.1. Fixture mẫu
+### 10.1. Sample Fixture
 
-Bảng `payment_snapshot` chứa 6 ID: `10, 20, 30, 40, 50, 60`, cùng `snapshotId="test-v1"`. Dùng `chunk(2)`. Writer được bọc bởi một decorator **fail once** trước khi delegate ghi chunk chứa ID 30.
+`payment_snapshot` contains 6 IDs: `10, 20, 30, 40, 50, 60`, all with `snapshotId="test-v1"`. Use `chunk(2)`. Wrap the writer in a **fail-once** decorator before delegating the chunk containing ID 30.
 
 ```java
 public final class FailOnceWriter
@@ -593,9 +593,9 @@ public final class FailOnceWriter
 }
 ```
 
-Đây là **fixture cần được nối vào bean writer trong test profile**; chỉ định nghĩa class không khiến Spring tự dùng nó. `AtomicBoolean` giữ nguyên instance giữa hai lần launch trong một test. Không dùng decorator gây lỗi ở môi trường production.
+This is a **fixture to wire into the writer bean in a test profile**; merely defining the class does not make Spring use it. `AtomicBoolean` keeps the same instance across both launches in one test. Never include a fault-injecting decorator in production.
 
-### 10.2. Assertions về JobInstance và JobExecution
+### 10.2. Assertions on JobInstance and JobExecution
 
 ```java
 @Test
@@ -626,11 +626,11 @@ void failedRunRestartsSameJobInstance() throws Exception {
 }
 ```
 
-Test ở đây là **skeleton minh họa**, phải đặt trong class `@SpringBatchTest`/`@SpringBootTest` có `JobLauncherTestUtils`, `JdbcTemplate`, test database/schema và decorator đã được inject. Các giá trị đếm kỳ vọng phụ thuộc chính xác fault injector được ném **trước khi ghi chunk thứ hai**, transaction cùng DataSource và checkpoint hợp lệ.
+This test is an **illustrative skeleton** to place inside a `@SpringBatchTest`/`@SpringBootTest` class with `JobLauncherTestUtils`, `JdbcTemplate`, a test database/schema, and the wired decorator. Expected counts depend strictly on the fault injector throwing **before writing the second chunk**, transactions sharing the same DataSource, and valid checkpoints.
 
-**Kiểm tra mạnh hơn:** Truy hai hàng `BATCH_JOB_EXECUTION` có cùng `JOB_INSTANCE_ID` và khác `JOB_EXECUTION_ID`. Điều này xác nhận bản chất restart thay vì chỉ nhìn JobStatus.
+**Stronger verification:** Query both `BATCH_JOB_EXECUTION` rows sharing the same `JOB_INSTANCE_ID` with distinct `JOB_EXECUTION_ID` values. This proves restart behavior rather than looking only at JobStatus.
 
-### 10.3. Đã COMPLETED thì không launch cùng identity như một lần mới
+### 10.3. Once `COMPLETED`, Do Not Relaunch Same Identity as a New Run
 
 ```java
 @Test
@@ -657,30 +657,30 @@ void completedInstanceIsNotStartedAgain() throws Exception {
 }
 ```
 
-Bằng cách chỉ đổi non-identifying `traceId`, job vẫn thuộc cùng JobInstance đã hoàn tất. Nếu thay `runKey` hoặc `snapshotId` identifying, test sẽ tạo JobInstance khác và không kiểm tra đúng điều muốn chứng minh.
+By changing only the non-identifying `traceId`, the job still resolves to the same completed JobInstance. Changing identifying `runKey` or `snapshotId` would create another JobInstance and fail to test what is intended.
 
-### 10.4. Trường hợp cần kiểm thử thêm
+### 10.4. Additional Cases to Test
 
-| Test | Điều chứng minh |
+| Test | What It Proves |
 | --- | --- |
-| Hai JobExecution có cùng identifying params và status FAILED → COMPLETED | Restart cùng JobInstance |
-| Non-identifying `traceId` đổi nhưng identity không đổi | Phân biệt tham số định danh và vận hành |
-| Identifying `snapshotId` đổi | Tạo JobInstance mới, không dùng checkpoint cũ |
-| JobInstance đã COMPLETED | Launch cùng identity bị từ chối |
-| Cùng identity có execution STARTED | Repository không cho chạy chồng bất hợp pháp |
-| Step A COMPLETED, step B FAILED | Restart không chạy lại step A mặc định |
-| `allowStartIfComplete(true)` | Step đã COMPLETED có thể chạy lại trong một restart hợp lệ |
-| `restartable(false)` | Job không cho restart dù execution FAILED |
-| Writer lỗi trước/sau DB commit | Context và business output có thể chênh, cần idempotency |
-| JVM kill khi status STARTED | Cần quy trình kiểm tra/recovery, không tự launch vô điều kiện |
+| Two JobExecutions with same identifying params and `FAILED` → `COMPLETED` | Restarting the same JobInstance |
+| Non-identifying `traceId` changes without changing identity | Separating identifying vs. operational parameters |
+| Identifying `snapshotId` changes | Creates a new JobInstance without reusing old checkpoints |
+| JobInstance already `COMPLETED` | Launching same identity is rejected |
+| Same identity already has a `STARTED` execution | Repository blocks illegal overlapping run |
+| Step A `COMPLETED`, step B `FAILED` | Restart skips step A by default |
+| `allowStartIfComplete(true)` | Completed step can rerun within a valid restart |
+| `restartable(false)` | Job forbids restart despite `FAILED` execution |
+| Writer fails before/after DB commit | Context and business outputs can diverge; requires idempotency |
+| JVM kill leaving `STARTED` status | Requires inspection/recovery procedure, not unconditional relaunch |
 
-### 10.5. Dọn metadata test, không dọn production
+### 10.5. Clean Test Metadata, Never Production
 
-`JobRepositoryTestUtils.removeJobExecutions()` hữu ích để cô lập test nhưng **chỉ được dùng với test database**. Khi viết test restart, không xóa repository **giữa lần FAILED và lần launch thứ hai**; làm vậy sẽ xóa chính lịch sử cần xác minh.
+`JobRepositoryTestUtils.removeJobExecutions()` helps isolate tests, yet **must only be used against test databases**. When writing a restart test, never wipe the repository **between the `FAILED` run and the second launch**; doing so deletes the very history you need to verify.
 
-## 11. Idempotency phải bám business run, không bám execution attempt
+## 11. Idempotency Must Anchor on Business Run, Not Execution Attempt
 
-Giả sử một JobInstance chạy ngày 2026-11-25 và có hai JobExecution:
+Suppose a JobInstance runs for 2026-11-25 with two JobExecutions:
 
 ```text
 JobInstance 900
@@ -692,105 +692,105 @@ JobExecution 901: FAILED
 JobExecution 902: COMPLETED
 ```
 
-Nếu writer dùng unique key `(jobExecutionId, paymentId)`, mỗi lần restart sẽ có **jobExecutionId mới** và có thể ghi một hàng trùng payment. Dùng một business key không đổi qua restart, ví dụ `(runKey, paymentId)` hoặc `(tenantId, snapshotId, paymentId, operationVersion)` phù hợp nghiệp vụ.
+If the writer uses unique key `(jobExecutionId, paymentId)`, every restart gets a **new `jobExecutionId`** and can insert a duplicate payment row. Use a business key invariant across restarts, such as `(runKey, paymentId)` or `(tenantId, snapshotId, paymentId, operationVersion)` matching business semantics.
 
-### Tại sao cần phân biệt khóa job và khóa đích?
+### Why Distinguish Job Keys from Destination Keys?
 
-- `JOB_INSTANCE_ID` do JobRepository quản lý, có thể không tồn tại/không ổn định nếu di chuyển repository giữa môi trường hoặc cần reprocess độc lập.
-- `runKey` do nghiệp vụ định nghĩa để nhận diện một lần xử lý logic và được đưa vào output.
-- `paymentId` phân biệt item bên trong run; thêm `operation`/`version` khi một item có thể được xử lý nhiều lần theo các quy tắc khác nhau.
-- `JobExecutionId` chỉ nên dùng để audit/trace **lần cố gắng**; không phải khóa chống duplicate duy nhất.
+- `JOB_INSTANCE_ID` is managed by JobRepository and may not exist or remain portable if moving repositories across environments or running independent reprocesses.
+- `runKey` is business-defined to identify one logical processing run and is persisted in output.
+- `paymentId` distinguishes items within the run; add `operation`/`version` when an item can be processed multiple times under distinct rules.
+- `JobExecutionId` should only audit/trace **individual attempts**, never act as the sole deduplication key.
 
-Một hệ thống có thể dùng `JobInstanceId` làm correlation nội bộ trong cùng repository, nhưng nên tránh biến nó thành business key duy nhất của side effect ở hệ thống ngoài khi chưa có hợp đồng tích hợp chặt chẽ.
+A system may use `JobInstanceId` for internal correlation within the same repository, yet should avoid turning it into the sole business key for external side effects without a strict integration contract.
 
-### Failure window khi commit
+### Commit-Boundary Failure Windows
 
-Nếu DB nghiệp vụ commit nhưng JobRepository chưa persist checkpoint, job restart có thể đọc lại item. Ngược lại, nếu metadata tiến lên nhưng side effect ngoài transaction thất bại, job có thể bỏ sót side effect. Một process đơn thuần không bảo đảm transaction nguyên tử qua nhiều resource.
+If the business DB commits before JobRepository persists the checkpoint, a restart may re-read items. Conversely, if metadata advances while an out-of-transaction side effect fails, the job may miss that side effect. A single process does not guarantee atomic transactions across multiple resources.
 
-| Trường hợp | Rủi ro | Chiến lược |
+| Case | Risk | Strategy |
 | --- | --- | --- |
-| Ghi DB cùng transaction với checkpoint/metadata thích hợp | Tính nhất quán thuận lợi hơn | Kiểm tra transaction manager đúng |
-| Ghi DB khác transaction manager | Hai commit có thể lệch nhau | Idempotency và đối soát |
-| Gửi API ngay trong processor | Retry có thể gọi nhiều lần | Idempotency key/outbox |
-| Gửi message qua broker | Redelivery và mất reply | Inbox/outbox, correlation, retry giới hạn |
-| Writer ghi file append | Replay có thể nhân đôi dòng | File per-run/partition, temp + atomic publish hoặc manifest |
+| DB write in same transaction as checkpoint/metadata | Better consistency | Verify transaction manager configuration |
+| DB write in a different transaction manager | Two commits can diverge | Idempotency and reconciliation |
+| Calling an external API inside processor | Retries may invoke it multiple times | Idempotency keys/outbox |
+| Publishing messages via broker | Redeliveries and lost replies | Inbox/outbox, correlation, bounded retries |
+| Writer appending to files | Replays can duplicate lines | Per-run/partition files, temp + atomic publish, or manifests |
 
-**JobExecution COMPLETED không đủ chứng minh “exactly-once” cho mọi side effect**. Đối soát doanh nghiệp vẫn phải dựa trên output commit và ràng buộc nghiệp vụ.
+**A `COMPLETED` JobExecution does not prove "exactly-once" for all side effects**. Business reconciliation must still rely on committed outputs and business constraints.
 
-## 12. JobInstance trong các kiến trúc mở rộng
+## 12. JobInstance in Scaled Architectures
 
-### 12.1. Multi-threaded step
+### 12.1. Multi-Threaded Step
 
-Các chunk được xử lý qua `TaskExecutor` trong **cùng một StepExecution** của một JobExecution. Khi restart, JobInstance vẫn giống, JobExecution mới, nhưng reader/writer cần thật sự thread-safe và checkpoint phải chịu được thứ tự chunk commit khác nhau. Một cursor tuyến tính không tự mô tả đầy đủ những chunk hoàn tất không liên tiếp.
+Chunks run via a `TaskExecutor` inside **one single StepExecution** of one JobExecution. On restart, the JobInstance stays the same and the JobExecution is new, but readers/writers must be genuinely thread-safe and checkpoints must handle out-of-order chunk commits. A linear cursor alone cannot accurately describe non-contiguous committed chunks.
 
-Không dùng `@StepScope` như bằng chứng “mỗi thread một reader”: scope gắn với **StepExecution**, không phải mỗi chunk thread.
+Never cite `@StepScope` as proof of "one reader per thread": the scope binds to **StepExecution**, not individual chunk threads.
 
-### 12.2. Parallel steps
+### 12.2. Parallel Steps
 
-Hai flow độc lập trong cùng JobExecution có hai StepExecution khác nhau, nhưng chung JobInstance và có thể chia sẻ singleton application bean/JobExecutionContext. Nếu một flow thành công còn flow kia lỗi, khi restart framework phải dựa vào step/flow metadata. Đừng dùng một bộ đếm mutable trong singleton để “gộp” output giữa các flow.
+Two independent flows inside one JobExecution have two separate StepExecutions, yet share one JobInstance and may share singleton application beans or `JobExecutionContext`. If one flow succeeds and the other fails, restarts rely on step/flow metadata. Never use a mutable counter inside a singleton to "merge" outputs across parallel flows.
 
-Nếu cần tổng hợp kết quả, đặt aggregation step sau barrier/join, đọc dữ liệu đã commit từ staging theo runKey.
+To aggregate results, place an aggregation step after a barrier/join reading committed data from staging by `runKey`.
 
-### 12.3. Local partitioning
+### 12.3. Local Partitioning
 
-Manager `PartitionStep` chia thành nhiều worker `StepExecution` con. Tất cả thuộc JobExecution tương ứng và JobInstance logic hiện tại. Khi restart:
+The manager `PartitionStep` spawns multiple child worker `StepExecution` instances. All belong to the current JobExecution and logical JobInstance. On restart:
 
-- Giữ tên worker step, tên partition và bounds ổn định.
-- Worker đã COMPLETED có thể được framework bỏ qua theo metadata.
-- Worker FAILED cần resume đúng `StepExecutionContext`.
-- Không thay `gridSize`/logic partitioner làm map partition cũ sang dữ liệu khác nếu chưa có kế hoạch.
+- Keep worker step names, partition names, and bounds stable.
+- Already-`COMPLETED` workers can be skipped by the framework per metadata.
+- `FAILED` workers must resume their corresponding `StepExecutionContext`.
+- Never change `gridSize`/partitioner logic in ways that remap old partitions to different data without a plan.
 
-**Không có một JobInstance riêng cho từng partition**. Nếu mỗi worker chạy một job độc lập với parameters riêng, đó là thiết kế khác cần điều phối riêng.
+**There is no separate JobInstance per partition**. If each worker runs an independent job with its own parameters, that is a different architecture requiring separate orchestration.
 
-### 12.4. Remote partitioning
+### 12.4. Remote Partitioning
 
-Remote worker thực thi StepExecution của partition ở các JVM khác, dùng metadata JobRepository nhất quán. Manager timeout **không có nghĩa worker cũ đã ngừng**. Trước khi restart JobInstance, cần kiểm tra các worker in-flight, transactional sink và idempotency để tránh hai execution cùng ghi một vùng dữ liệu.
+Remote workers execute partition StepExecutions in other JVMs using consistent JobRepository metadata. A manager timeout **does not mean old workers have stopped**. Before restarting the JobInstance, check in-flight workers, transactional sinks, and idempotency to avoid two executions writing to the same data slice concurrently.
 
-### 12.5. Remote chunking
+### 12.5. Remote Chunking
 
-Manager giữ reader và JobExecution/StepExecution, gửi chunk tới worker qua broker. Worker có thể đã commit business data nhưng reply về manager bị mất. Restart **cùng JobInstance** có thể phát lại một phần item/chunk; idempotency per-item và đối soát là bắt buộc khi side effect ở xa.
+The manager owns the reader and JobExecution/StepExecution, sending chunks to workers over a broker. A worker may commit business data while its reply to the manager is lost. Restarting **the same JobInstance** can replay some items/chunks; per-item idempotency and reconciliation are mandatory for remote side effects.
 
-Trong mô hình này, `JobExecutionId` có thể thay đổi khi manager restart, nên không dùng nó làm business dedupe key duy nhất trên worker.
+In this model, `JobExecutionId` can change when the manager restarts, so never use it as the sole business deduplication key on workers.
 
-## 13. Nhiều JobInstance chạy đồng thời: tránh dữ liệu chồng chéo
+## 13. Concurrent JobInstances: Avoiding Data Collisions
 
-`JobRepository` quản lý danh tính và trạng thái JobInstance; nó không tự bảo vệ mọi dữ liệu nghiệp vụ. Hai JobInstance khác identifying parameters **có thể chạy đồng thời** và vẫn ghi vào cùng một bảng/tài khoản/file.
+`JobRepository` manages JobInstance identity and status; it does not automatically isolate all business data. Two JobInstances with different identifying parameters **can run concurrently** and still write to the same table, account, or file.
 
-Ví dụ:
+For example:
 
 - Instance A: `businessDate=2026-11-25, datasetVersion=v1`.
 - Instance B: `businessDate=2026-11-25, datasetVersion=v2`.
 
-Nếu cả hai cùng ghi bảng `settlement_summary` chỉ có khóa `businessDate`, một instance có thể ghi đè summary của instance kia. Cần chính sách version/routing, unique key theo runKey hoặc lock nghiệp vụ xác định version nào được phép publish.
+If both write to a `settlement_summary` table keyed only by `businessDate`, one instance can overwrite the other's summary. You need versioning/routing policies, unique keys per `runKey`, or business locks determining which version may publish.
 
-### Ma trận quyết định concurrency
+### Concurrency Decision Matrix
 
-| Tình huống | Nguy cơ | Biện pháp |
+| Situation | Risk | Mitigation |
 | --- | --- | --- |
-| Hai JobInstance khác ngày, output có key theo ngày | Thường ít chồng lấn | Vẫn audit shared resources và transaction |
-| Hai JobInstance cùng ngày, khác snapshot version | Ghi đè kết quả, publish sai phiên bản | Staging theo runKey/version; publish với CAS/lock |
-| Hai launch cùng identifying params khi một execution đang chạy | Xung đột vòng đời | Dựa vào JobRepository để từ chối; scheduler retry hợp lý |
-| Broker gửi lại item của execution cũ | Duplicate side effect | Idempotency per business key |
-| Hai process sử dụng cùng job name nhưng khác code version | Metadata/checkpoint có thể không tương thích | Versioning/migration và deploy coordination |
-| Nhiều scheduler đồng thời trigger cùng đơn vị logic | Race ở thời điểm launch | Bảo vệ bằng JobRepository + scheduler lock thích hợp |
+| Two JobInstances for different dates, date-keyed outputs | Usually minimal overlap | Still audit shared resources and transactions |
+| Two JobInstances for same date, different snapshot versions | Overwriting results, publishing wrong version | Stage by `runKey`/version; publish with CAS/locks |
+| Two launches with same identifying params while one is running | Lifecycle conflict | Rely on JobRepository rejection; sensible scheduler retries |
+| Broker redelivers items from an old execution | Duplicate side effects | Per-business-key idempotency |
+| Two processes sharing job name with different code versions | Incompatible metadata/checkpoints | Versioning/migrations and deployment coordination |
+| Multiple schedulers triggering the same logical unit simultaneously | Launch race | Protect with JobRepository + proper scheduler locks |
 
-**Không** coi việc “JobRepository không cho hai JobExecution đang chạy của cùng JobInstance” là bảo đảm dữ liệu không bị xử lý đồng thời bởi **hai JobInstance khác**.
+**Never** mistake "JobRepository blocks two concurrent JobExecutions of the same JobInstance" for a guarantee that data cannot be processed concurrently by **two different JobInstances**.
 
-## 14. Runbook xử lý sự cố
+## 14. Incident Handling Runbook
 
-Khi nhận cảnh báo một job không chạy được hoặc restart không thành công:
+When alerted that a job failed or cannot restart:
 
-1. **Xác định JobInstance:** lấy `jobName`, toàn bộ identifying params, `JOB_INSTANCE_ID`. Tránh hỏi chỉ “job nào chạy hôm nay?” mà không có snapshot/version.
-2. **Xem lịch sử executions:** truy `BATCH_JOB_EXECUTION` xem lần cuối `COMPLETED`, `FAILED`, `STOPPED` hay `STARTED` bất thường.
-3. **Xem step/partition:** truy `BATCH_STEP_EXECUTION` cùng JobInstance để xác định step nào đã commit, lỗi ở đâu và còn công việc chưa hoàn tất.
-4. **Đánh giá context:** xem reader checkpoint, tên step, snapshot, sort key và phiên bản code. Không sửa metadata SQL bừa bãi.
-5. **Kiểm tra in-flight:** với remote/parallel, xác nhận không còn worker/process cũ tác động lên cùng business key.
-6. **Kiểm tra business sink:** đối chiếu nguồn và output theo runKey; đừng coi writeCount là số hàng chắc chắn đã insert.
-7. **Chọn hành động:** restart cùng JobInstance nếu đủ điều kiện; nếu instance đã COMPLETED nhưng cần sửa dữ liệu, tạo reprocess versioned có chủ đích.
-8. **Xác minh sau thực thi:** status, row coverage, checksum/tổng theo business dimension, duplicate/skip và downstream publish.
-9. **Ghi audit:** ai restart, từ JobExecutionId nào, tại sao, dùng snapshot nào, kết quả reconciliation ra sao.
+1. **Identify the JobInstance:** gather `jobName`, all identifying params, and `JOB_INSTANCE_ID`. Avoid asking only "which job ran today?" without snapshot/version.
+2. **Inspect execution history:** query `BATCH_JOB_EXECUTION` to see whether the last run was `COMPLETED`, `FAILED`, `STOPPED`, or anomalously `STARTED`.
+3. **Inspect steps/partitions:** query `BATCH_STEP_EXECUTION` for the JobInstance to see which steps committed, where failures occurred, and what work remains.
+4. **Evaluate context:** inspect reader checkpoints, step names, snapshots, sort keys, and code versions. Never edit metadata SQL haphazardly.
+5. **Check in-flight work:** in remote/parallel setups, confirm no old workers/processes are still mutating the same business keys.
+6. **Inspect business sink:** reconcile source and output by `runKey`; never treat `writeCount` as confirmed inserted rows.
+7. **Pick the action:** restart the same JobInstance if eligible; if already `COMPLETED` yet data fixes are needed, create an intentional versioned reprocess.
+8. **Verify post-execution:** statuses, row coverage, checksums/business totals, duplicates/skips, and downstream publishing.
+9. **Record audit trail:** who restarted, from which `JobExecutionId`, why, using which snapshot, and reconciliation results.
 
-### SQL đối soát tập dữ liệu
+### Dataset Reconciliation SQL
 
 ```sql
 SELECT s.payment_id
@@ -803,97 +803,97 @@ WHERE s.snapshot_id = :snapshotId
 ORDER BY s.payment_id;
 ```
 
-Sau khi job COMPLETED, query phải trả **0 hàng** nếu hợp đồng nghiệp vụ yêu cầu một output cho mọi item nguồn. Nếu processor lọc/skip item hợp lệ, thêm predicate chính xác vào query; nếu nhiều tenant/operation version, mở rộng join key.
+Once the job is `COMPLETED`, this query must return **0 rows** if the business contract expects one output per source item. If the processor legitimately filters/skips items, include the exact predicates in the query; for multiple tenants or operation versions, expand the join keys.
 
-### Metadata retention
+### Metadata Retention
 
-Không xóa bừa `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION` hoặc execution context của một job đang FAILED nếu vẫn muốn **restart theo Spring Batch**. Dọn repository theo retention policy phải phân biệt job hoàn tất lâu ngày với job có thể còn cần restart, và lưu bằng chứng audit/đối soát phù hợp.
+Never blindly delete `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION`, or execution contexts of a `FAILED` job if you still want **Spring Batch restarts**. Retention cleanup must distinguish long-completed jobs from jobs that may still need restarting, while preserving proper audit and reconciliation evidence.
 
-## 15. Hiệu năng và quan sát
+## 15. Performance and Observability
 
-Trong workload dữ liệu lớn, JobRepository ghi nhiều metadata; chia quá nhỏ hoặc commit quá thường xuyên có thể tạo overhead đáng kể.
+In large data workloads, JobRepository writes substantial metadata; overly small chunks or over-frequent commits can introduce noticeable overhead.
 
-Theo dõi:
+Monitor:
 
-- Tổng số **JobInstance** mới theo kỳ/snapshot/tenant.
-- Số **JobExecution** trên mỗi instance; instance có nhiều lần FAILED/restart là tín hiệu cần điều tra.
-- `BatchStatus`/`ExitStatus` và time-to-recovery sau failure.
-- StepExecution read/write/skip/filter, commit/rollback, duration, partition skew.
-- Metadata DB query/commit latency, pool active/pending, lock wait và dung lượng context.
-- Business coverage, số duplicate/upsert conflict và số item phải replay.
-- Worker active/queue/broker lag và timeout trong mô hình multi-threaded/remote.
+- Count of new **JobInstances** per period/snapshot/tenant.
+- Count of **JobExecutions** per instance; instances with repeated `FAILED`/restarts signal trouble needing investigation.
+- `BatchStatus`/`ExitStatus` and post-failure time-to-recovery.
+- `StepExecution` read/write/skip/filter, commit/rollback, duration, and partition skew.
+- Metadata DB query/commit latency, active/pending pool usage, lock waits, and context payload size.
+- Business coverage, duplicate/upsert conflict counts, and replayed item counts.
+- Active workers, queue/broker lag, and timeouts in multi-threaded/remote models.
 
-### Hai chỉ số có ý nghĩa khác nhau
+### Two Metrics with Distinct Meanings
 
 ```text
 new_job_instances_per_day
-    = số đơn vị công việc logic mới
+    = number of new logical units of work
 
 executions_per_job_instance
-    = số lần phải thử chạy một đơn vị công việc
+    = number of attempts needed to run one unit of work
 ```
 
-Nếu executions-per-instance tăng, có thể do job thường xuyên thất bại, retry vận hành quá nhiều hoặc launch trùng. Không tăng thread/pool vô điều kiện trước khi xác định lỗi DB, checkpoint, business data, listener và hạ tầng.
+If executions-per-instance rises, jobs may be failing often, operations may be over-retrying, or launches may be colliding. Never blindly enlarge threads/pools before diagnosing DB errors, checkpoints, business data, listeners, and infrastructure.
 
-Với benchmark, hãy so throughput và SLA trên **JobInstance được xử lý hoàn chỉnh**, không chỉ nhìn số JobExecution được launch hoặc số chunk worker bắt đầu.
+When benchmarking, measure throughput and SLAs across **fully completed JobInstances**, not just launched JobExecutions or started worker chunks.
 
-## 16. Những hiểu nhầm thường gặp
+## 16. Common Misconceptions
 
-| Phát biểu | Kết luận |
+| Statement | Verdict |
 | --- | --- |
-| “`JobInstance` là một lần JVM khởi động.” | **Sai.** Một JobInstance có thể trải qua nhiều JVM và JobExecution khi restart. |
-| “`JobExecutionId` giữ nguyên sau restart.” | **Sai.** Mỗi execution attempt có ID mới. |
-| “Đổi non-identifying `traceId` là có JobInstance mới.” | **Sai.** Tham số này không tham gia identity. |
-| “`RunIdIncrementer` dùng để khôi phục checkpoint.” | **Sai.** Nó thường tạo identifying run.id mới, tương ứng instance mới. |
-| “Instance đã COMPLETED có thể launch lại với đúng identity.” | **Sai theo semantics mặc định.** Framework từ chối. |
-| “`StepExecution` có thể là một worker partition.” | **Đúng.** Nhưng nó vẫn thuộc JobExecution/JobInstance của job, không tự là JobInstance riêng. |
-| “JobExecution FAILED thì mọi transaction đã rollback.” | **Sai.** Các chunk/partition đã commit có thể vẫn tồn tại. |
-| “`JobRepository` ngăn mọi duplicate side effect.” | **Sai.** Cần unique constraint/idempotency ở business sink. |
-| “JobExecution STARTED sau process crash nghĩa là job vẫn chạy.” | **Không đủ kết luận.** Cần kiểm tra tiến trình thực và metadata. |
-| “`allowStartIfComplete(true)` cho phép launch JobInstance đã COMPLETED.” | **Sai.** Nó điều khiển step khi có một restart hợp lệ. |
-| “Hai JobInstance khác version luôn an toàn khi chạy đồng thời.” | **Sai.** Họ có thể ghi cùng business key/file. |
+| "`JobInstance` is a single JVM startup." | **False.** One JobInstance can span multiple JVMs and JobExecutions across restarts. |
+| "`JobExecutionId` stays the same after restart." | **False.** Every execution attempt gets a new ID. |
+| "Changing non-identifying `traceId` creates a new JobInstance." | **False.** That parameter does not participate in identity. |
+| "`RunIdIncrementer` is used to restore checkpoints." | **False.** It usually creates a new identifying `run.id`, meaning a new instance. |
+| "A `COMPLETED` instance can be relaunched with the exact same identity." | **False under default semantics.** The framework rejects it. |
+| "A `StepExecution` can represent a worker partition." | **True.** Yet it still belongs to the job's JobExecution/JobInstance, not its own JobInstance. |
+| "If JobExecution `FAILED`, all transactions rolled back." | **False.** Committed chunks/partitions may still persist. |
+| "`JobRepository` prevents all duplicate side effects." | **False.** Unique constraints/idempotency are required at the business sink. |
+| "JobExecution `STARTED` after a process crash means the job is still running." | **Insufficient to conclude.** Inspect actual processes and metadata. |
+| "`allowStartIfComplete(true)` lets you launch an already-`COMPLETED` JobInstance." | **False.** It only governs step behavior during a valid restart. |
+| "Two JobInstances with different versions are always safe concurrently." | **False.** They might write to the same business keys/files. |
 
-## 17. Checklist trước production
+## 17. Pre-Production Checklist
 
-- [ ] Job name ổn định và JobParameters phân loại identifying/non-identifying theo nghiệp vụ rõ ràng.
-- [ ] Những giá trị xác định input như tenant, snapshot, business date hoặc version được nhận diện đúng.
-- [ ] Không dùng `JobExecutionId` hoặc message ID làm khóa idempotency duy nhất qua restart.
-- [ ] Reader có snapshot ổn định, unique sort key, tên stream ổn định và checkpoint hỗ trợ restart.
-- [ ] Writer có transaction/unique key/upsert/outbox phù hợp; business runKey được giữ nguyên trong các attempts.
-- [ ] Đã kiểm thử cùng identity: FAILED → JobExecution mới → COMPLETED trong **cùng JobInstance**.
-- [ ] Đã kiểm thử instance COMPLETED không launch lại và non-identifying param không tạo instance mới.
-- [ ] Step đã COMPLETED được bỏ qua theo mặc định khi restart, trừ khi `allowStartIfComplete` được cấu hình có chủ đích.
-- [ ] Có runbook cho process chết khi repository còn STARTED/UNKNOWN và remote worker còn in-flight.
-- [ ] Không dùng `RunIdIncrementer` làm phương án né lỗi restart.
-- [ ] Mọi JobInstance chạy đồng thời có cách cô lập business output, snapshot/version và publish.
-- [ ] Có SQL/metrics kiểm tra tất cả JobExecution của một JobInstance và kết quả business theo runKey.
-- [ ] Metadata retention bảo đảm các JobInstance còn cần restart không bị xóa.
-- [ ] Benchmark đo thời gian end-to-end, recovery và resource contention, không chỉ số thread hoặc launches.
+- [ ] Job name is stable and JobParameters clearly separate identifying vs. non-identifying per business rules.
+- [ ] Values determining inputs—tenant, snapshot, business date, or version—are accurately marked identifying.
+- [ ] Never use `JobExecutionId` or message IDs as the sole idempotency key across restarts.
+- [ ] Readers use stable snapshots, unique sort keys, stable stream names, and restart-ready checkpoints.
+- [ ] Writers have proper transactions/unique keys/upserts/outboxes; business `runKey` stays constant across attempts.
+- [ ] Tested same identity: `FAILED` → new JobExecution → `COMPLETED` within **the same JobInstance**.
+- [ ] Tested that a `COMPLETED` instance rejects relaunch and non-identifying params do not create new instances.
+- [ ] `COMPLETED` steps are skipped by default on restart unless `allowStartIfComplete` is intentionally configured.
+- [ ] Runbook exists for processes dying with `STARTED/UNKNOWN` status and in-flight remote workers.
+- [ ] `RunIdIncrementer` is not abused to work around restart errors.
+- [ ] Any concurrent JobInstances isolate business outputs, snapshots/versions, and publishing.
+- [ ] SQL/metrics inspect all JobExecutions of a JobInstance and business outcomes by `runKey`.
+- [ ] Metadata retention protects JobInstances that may still require restarts.
+- [ ] Benchmarks measure end-to-end duration, recovery, and resource contention—not just thread or launch counts.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-**1. Hai lần launch cùng job name, businessDate và snapshotId (đều identifying) nhưng traceId khác nhau là mấy JobInstance?** Một JobInstance. Nếu lần đầu FAILED, lần sau có thể là JobExecution restart; nếu lần đầu COMPLETED, lần sau bị từ chối theo semantics mặc định.
+**1. Two launches have the same job name, businessDate, and snapshotId (both identifying) but different traceId values. How many JobInstances is that?** One JobInstance. If the first failed, the second can be a restart JobExecution; if the first completed, the second is rejected under default semantics.
 
-**2. Sau restart, JobExecutionId có được tái sử dụng không?** Không. Spring Batch tạo JobExecution mới; StepExecution của những bước chạy lại cũng mới.
+**2. After a restart, is `JobExecutionId` reused?** No. Spring Batch creates a new JobExecution; StepExecutions for rerun steps are also new.
 
-**3. Tại sao không dùng `jobExecutionId` làm unique key của writer?** Vì ID đổi sau restart; cùng payment có thể được ghi lại dưới ID execution khác.
+**3. Why shouldn't `jobExecutionId` be the writer's unique key?** Because the ID changes on restart; the same payment could be written again under a different execution ID.
 
-**4. `RunIdIncrementer` và `JobOperator.restart` giải quyết cùng mục tiêu không?** Không. `RunIdIncrementer` dùng cho instance mới; `restart` hướng tới một JobInstance cũ chưa hoàn tất đủ điều kiện.
+**4. Do `RunIdIncrementer` and `JobOperator.restart` serve the same goal?** No. `RunIdIncrementer` targets a new instance; `restart` targets an eligible incomplete existing JobInstance.
 
-**5. Nếu JobExecution FAILED sau 9/10 chunk đã commit, bảng nghiệp vụ có trống không?** Không nhất thiết. Các chunk đã commit vẫn tồn tại; restart phải kiểm tra checkpoint và idempotency.
+**5. If a JobExecution `FAILED` after 9/10 chunks committed, are business tables empty?** Not necessarily. Committed chunks persist; restarts must account for checkpoints and idempotency.
 
-**6. Với partitioning, mỗi worker là một JobInstance?** Không. Mỗi partition có thể là StepExecution con; tất cả thuộc job logic do manager điều phối.
+**6. With partitioning, is each worker a separate JobInstance?** No. Each partition can be a child StepExecution; all belong to the logical job orchestrated by the manager.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — The Domain Language of Batch](https://docs.spring.io/spring-batch/reference/5.2/domain.html): định nghĩa `JobInstance`, `JobExecution`, `StepExecution`, `JobParameters` và `ExecutionContext`.
-- [Spring Batch 5.2 — Configuring and Running a Job](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html): JobBuilder, restartability và định nghĩa job.
-- [Spring Batch 5.2 — Running a Job](https://docs.spring.io/spring-batch/reference/5.2/job/running.html): JobLauncher, JobOperator, JobParameters và vòng đời launch.
-- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `allowStartIfComplete`, `startLimit`, reader checkpoint.
-- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest` và `JobLauncherTestUtils`.
-- [Spring Batch 5.2 API — JobInstance](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/JobInstance.html): danh tính instance.
-- [Spring Batch 5.2 API — JobExecution](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/JobExecution.html): mỗi lần thực thi, status, metadata.
-- [Spring Batch 5.2 API — JobParametersBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/JobParametersBuilder.html): đánh dấu identifying params.
-- [Spring Batch 5.2 API — JobOperator](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): operations như restart/stop.
+- [Spring Batch 5.2 — The Domain Language of Batch](https://docs.spring.io/spring-batch/reference/5.2/domain.html): definitions of `JobInstance`, `JobExecution`, `StepExecution`, `JobParameters`, and `ExecutionContext`.
+- [Spring Batch 5.2 — Configuring and Running a Job](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html): JobBuilder, restartability, and job configuration.
+- [Spring Batch 5.2 — Running a Job](https://docs.spring.io/spring-batch/reference/5.2/job/running.html): JobLauncher, JobOperator, JobParameters, and launch lifecycles.
+- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `allowStartIfComplete`, `startLimit`, and reader checkpoints.
+- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest` and `JobLauncherTestUtils`.
+- [Spring Batch 5.2 API — JobInstance](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/JobInstance.html): instance identity.
+- [Spring Batch 5.2 API — JobExecution](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/JobExecution.html): execution attempts, status, and metadata.
+- [Spring Batch 5.2 API — JobParametersBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/JobParametersBuilder.html): marking identifying params.
+- [Spring Batch 5.2 API — JobOperator](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): operations such as restart and stop.
 
-**Điều cần nhớ:** **`JobInstance` xác định *công việc logic nào*; `JobExecution` xác định *lần thử thực thi nào*.** Restart sau failure tạo **JobExecution mới của cùng JobInstance**, nên identifying JobParameters, snapshot và business runKey phải ổn định. Đổi `run.id` để launch lại là tạo instance mới, không phải resume. Khi workload được mở rộng sang nhiều thread, partition hoặc worker phân tán, hãy luôn phối hợp **JobRepository + checkpoint + idempotent business sink + đối soát** để một JobInstance có thể hoàn tất đúng sau nhiều lần thử.
+**Key takeaway:** **`JobInstance` defines *which logical unit of work*; `JobExecution` defines *which execution attempt*.** Restarting after a failure creates a **new JobExecution of the same JobInstance**, so identifying JobParameters, snapshots, and business `runKey` must stay stable. Changing `run.id` to relaunch creates a new instance rather than resuming. When scaling workloads across multiple threads, partitions, or distributed workers, always combine **JobRepository + checkpoints + idempotent business sinks + reconciliation** so a JobInstance can complete accurately across multiple attempts.

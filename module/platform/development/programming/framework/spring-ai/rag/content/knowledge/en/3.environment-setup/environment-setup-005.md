@@ -1,48 +1,48 @@
-# Cấu hình thông tin xác thực, endpoint và profile bên ngoài mã nguồn
+# Configuring Credentials, Endpoints, and Profiles Outside Source Code
 
-## Vì sao phải tách cấu hình khỏi mã nguồn?
+## Why Separate Configuration from Source Code?
 
-Ứng dụng Spring AI RAG thường kết nối đến nhiều dịch vụ: mô hình chat, mô hình embedding, vector store, cơ sở dữ liệu metadata và các nguồn tài liệu. Mỗi môi trường phát triển, kiểm thử và production có thể sử dụng endpoint, model, tài khoản hoặc quyền truy cập khác nhau.
+A Spring AI RAG application typically connects to multiple services: a chat model, an embedding model, a vector store, a metadata database, and document sources. Each environment—development, testing, and production—may use different endpoints, models, accounts, or access permissions.
 
-Nếu ghi trực tiếp API key, mật khẩu, URL nội bộ hay tên model vào mã nguồn, mỗi lần đổi môi trường có thể buộc phải sửa và đóng gói lại ứng dụng. Thông tin nhạy cảm cũng dễ bị đưa vào Git, log, bản build hoặc ảnh container. Khi một khóa bị lộ, việc thu hồi và xác định nơi đã sử dụng khóa đó sẽ khó khăn hơn.
+If you hardcode API keys, passwords, internal URLs, or model names directly into source code, every environment change may force you to modify and repackage the application. Sensitive information can also easily leak into Git, logs, build artifacts, or container images. When a key is exposed, revoking it and identifying where it was used becomes much harder.
 
-Spring Boot hỗ trợ **externalized configuration**: ứng dụng đọc cấu hình từ nhiều nguồn bên ngoài như file cấu hình, biến môi trường, tham số dòng lệnh và hệ thống quản lý bí mật. Spring AI sử dụng cơ chế cấu hình của Spring Boot để nhận thông tin xác thực, endpoint và tùy chọn cho các mô hình hoặc vector store.
+Spring Boot supports **externalized configuration**: the application reads settings from multiple external sources such as configuration files, environment variables, command-line arguments, and secret management systems. Spring AI leverages Spring Boot's configuration mechanism to receive credentials, endpoints, and options for models or vector stores.
 
-Mục tiêu là để cùng một artifact ứng dụng có thể chạy ở nhiều môi trường bằng cấu hình được cấp tại thời điểm triển khai. Với module **SPRING_AI_RAG**, cách tổ chức này giúp thay endpoint, model và thông tin kết nối mà không phải đưa bí mật vào mã nguồn, đồng thời tạo nền tảng để quản lý quyền truy cập, quan sát pipeline và kiểm soát chi phí.
+The goal is for the exact same application artifact to run across multiple environments using configuration supplied at deployment time. For the **SPRING_AI_RAG** module, this organization lets you switch endpoints, models, and connection details without putting secrets into source code, while laying the groundwork for managing access control, pipeline observability, and cost control.
 
-## Những loại cấu hình cần quản lý
+## Types of Configuration to Manage
 
-Nên phân biệt cấu hình vận hành thông thường với thông tin xác thực.
+Routine operational configuration should be distinguished from credentials.
 
-| Loại cấu hình | Ví dụ | Đặc điểm |
+| Configuration Type | Examples | Characteristics |
 |---|---|---|
-| Thông tin xác thực | API key, mật khẩu database, token truy cập | Bí mật, cần giới hạn người và tiến trình được đọc |
-| Endpoint | URL dịch vụ chat, embedding, vector store, database | Có thể thay đổi theo môi trường; cần xác định nguồn tin cậy |
-| Profile | dev, test, staging, prod | Chọn nhóm cấu hình phù hợp khi khởi động |
-| Tùy chọn mô hình | Tên model, timeout, giới hạn token, tham số sinh | Có thể thay đổi theo năng lực và ngân sách của môi trường |
-| Cấu hình RAG | Top K, ngưỡng tương đồng, giới hạn context | Nên được đánh giá và điều chỉnh theo chất lượng truy xuất |
+| Credentials | API keys, database passwords, access tokens | Secret; must restrict which users and processes can read them |
+| Endpoints | URLs for chat, embedding, vector store, database services | Can vary by environment; must verify trusted sources |
+| Profiles | dev, test, staging, prod | Select the appropriate configuration group at startup |
+| Model options | Model name, timeout, token limits, generation parameters | Can vary by environment capacity and budget |
+| RAG settings | Top K, similarity threshold, context limits | Should be evaluated and tuned based on retrieval quality |
 
-Một ứng dụng có thể sử dụng nhiều credential riêng biệt. Ví dụ, API key cho chat model không nhất thiết có quyền gọi embedding model; tài khoản vector store cũng nên có quyền tối thiểu trên schema hoặc collection mà ứng dụng cần dùng. Không nên dùng một khóa quản trị chung cho tất cả dịch vụ.
+An application may use multiple separate credentials. For instance, an API key for the chat model does not necessarily need permission to call the embedding model; a vector store account should also have minimal privileges on the schema or collection the application uses. Avoid using one shared admin key across all services.
 
-## Spring Boot đọc cấu hình từ đâu?
+## Where Does Spring Boot Read Configuration From?
 
-Spring Boot tổng hợp thuộc tính từ nhiều nguồn. Những nguồn thường dùng trong ứng dụng là:
+Spring Boot aggregates properties from multiple sources. Commonly used sources in an application include:
 
-- **File cấu hình đóng gói:** application.yml cung cấp giá trị mặc định không nhạy cảm.
-- **File cấu hình bên ngoài:** application-dev.yml, application-prod.yml hoặc file ở thư mục cấu hình do môi trường triển khai quản lý.
-- **Biến môi trường:** nhận endpoint, profile và bí mật được nền tảng triển khai cấp cho tiến trình.
-- **Tham số dòng lệnh:** ghi đè một số thuộc tính cho một lần chạy hoặc một tác vụ cụ thể.
-- **Nguồn bí mật chuyên dụng:** secret manager, kho bí mật của nền tảng container hoặc file được mount với quyền đọc giới hạn.
+- **Packaged configuration files:** application.yml provides non-sensitive default values.
+- **External configuration files:** application-dev.yml, application-prod.yml, or files in a configuration directory managed by the deployment environment.
+- **Environment variables:** supply endpoints, profiles, and secrets injected into the process by the deployment platform.
+- **Command-line arguments:** override specific properties for a single run or specific task.
+- **Dedicated secret sources:** secret managers, container platform secret stores, or mounted files with restricted read permissions.
 
-Các nguồn cấu hình có độ ưu tiên khác nhau. Thông thường, tham số dòng lệnh có thể ghi đè giá trị từ file cấu hình; biến môi trường cũng có thể cung cấp giá trị thay thế cho file. Cần xem thứ tự ưu tiên chính xác của phiên bản Spring Boot và loại nguồn cấu hình đang sử dụng nếu một thuộc tính được khai báo ở nhiều nơi.
+Configuration sources have different precedence levels. Typically, command-line arguments override values from configuration files; environment variables can also override file values. Consult the exact precedence order for your Spring Boot version and configuration source types whenever a property is declared in multiple places.
 
-Spring Boot hỗ trợ relaxed binding để ánh xạ tên thuộc tính giữa dạng YAML, system property và biến môi trường. Với thuộc tính dạng placeholder, ứng dụng có thể tham chiếu tên biến môi trường do nhóm triển khai quy ước, chẳng hạn OPENAI_API_KEY, mà không cần ghi giá trị bí mật vào file.
+Spring Boot supports relaxed binding to map property names across YAML, system properties, and environment variables. With placeholder properties, the application can reference environment variable names standardized by the deployment team, such as OPENAI_API_KEY, without writing secret values into files.
 
-Lưu ý: Spring Boot không tự động nạp mọi file có tên .env theo cách một số công cụ JavaScript thực hiện. Nếu chọn dùng file .env, cần có cơ chế rõ ràng để đưa giá trị vào môi trường của tiến trình hoặc tích hợp một thư viện phù hợp; không nên giả định file đó sẽ tự được đọc.
+Note: Spring Boot does not automatically load every file named .env the way some JavaScript tools do. If you choose to use a .env file, you must have an explicit mechanism to inject its values into the process environment or integrate an appropriate library; do not assume the file will be read automatically.
 
-## Khai báo placeholder trong application.yml
+## Declaring Placeholders in application.yml
 
-Có thể giữ cấu trúc cấu hình trong application.yml và yêu cầu giá trị nhạy cảm đến từ biến môi trường. Ví dụ sau sử dụng tích hợp OpenAI của Spring AI; namespace và tên thuộc tính cần đối chiếu với phiên bản Spring AI và provider mà dự án đang dùng.
+You can keep the configuration structure in application.yml and require sensitive values to come from environment variables. The following example uses Spring AI's OpenAI integration; verify namespaces and property names against the Spring AI version and provider your project uses.
 
 ~~~yaml
 spring:
@@ -53,36 +53,36 @@ spring:
       chat:
         options:
           model: ${OPENAI_CHAT_MODEL}
-  # Ví dụ cho ứng dụng dùng JDBC database; cấu hình vector store khác tùy provider.
+  # Example for an application using a JDBC database; vector store settings differ by provider.
   datasource:
     url: ${VECTOR_DB_JDBC_URL}
     username: ${VECTOR_DB_USERNAME}
     password: ${VECTOR_DB_PASSWORD}
 ~~~
 
-Trong cấu hình trên:
+In the configuration above:
 
-- OPENAI_API_KEY là khóa xác thực do môi trường cấp.
-- OPENAI_BASE_URL xác định endpoint của dịch vụ mô hình. Giá trị mặc định minh họa là endpoint dịch vụ OpenAI; khi dùng máy chủ tương thích API hoặc gateway nội bộ, hãy đặt URL phù hợp.
-- OPENAI_CHAT_MODEL xác định model mà ứng dụng sẽ gọi.
-- Các biến VECTOR_DB_* cung cấp thông tin kết nối database dùng cho vector store hoặc dữ liệu liên quan.
+- OPENAI_API_KEY is the authentication key provided by the environment.
+- OPENAI_BASE_URL specifies the model service endpoint. The default value shown is the OpenAI service endpoint; when using an API-compatible server or internal gateway, set the appropriate URL.
+- OPENAI_CHAT_MODEL specifies the model the application will call.
+- The VECTOR_DB_* variables provide database connection details for the vector store or related data.
 
-Cú pháp placeholder có dạng ${TEN_BIEN:gia-tri-mac-dinh}. Phần sau dấu hai chấm là giá trị mặc định nếu biến chưa được đặt. Với credential, thường nên bỏ giá trị mặc định để ứng dụng thất bại sớm khi thiếu cấu hình. Không đặt API key giả hoặc mật khẩu mặc định trong file đóng gói để làm cho ứng dụng khởi động thành công.
+Placeholder syntax takes the form ${VAR_NAME:default-value}. The part after the colon is the default value if the variable is unset. For credentials, it is generally best to omit default values so the application fails fast when configuration is missing. Do not put fake API keys or default passwords into packaged files just to make the application start up.
 
-Endpoint cần thuộc miền hoặc mạng đã được tổ chức cho phép. Khi kết nối qua mạng, ưu tiên HTTPS và xác thực chứng thư đúng cách. Không cho phép người dùng cuối truyền URL tùy ý để thay đổi endpoint của model hoặc retriever; cách làm đó có thể tạo lỗ hổng SSRF hoặc khiến dữ liệu được gửi đến dịch vụ ngoài dự kiến.
+Endpoints must belong to domains or networks approved by your organization. When connecting over the network, prefer HTTPS and verify certificates properly. Never allow end users to pass arbitrary URLs to override model or retriever endpoints; doing so can introduce SSRF vulnerabilities or cause data to be sent to unintended services.
 
-## Cấp biến môi trường khi chạy ứng dụng
+## Supplying Environment Variables When Running the Application
 
-Biến môi trường được tiến trình kế thừa từ môi trường khởi chạy. Đây là cách thuận tiện cho phát triển cục bộ, container và nền tảng triển khai.
+Environment variables are inherited by the process from its launch environment. This is a convenient approach for local development, containers, and deployment platforms.
 
-### Trên Windows PowerShell
+### On Windows PowerShell
 
-Có thể đặt biến trong cửa sổ PowerShell hiện tại trước khi chạy ứng dụng:
+You can set variables in the current PowerShell window before running the application:
 
 ~~~powershell
-$env:OPENAI_API_KEY = "<api-key-do-nha-cung-cap-cap>"
+$env:OPENAI_API_KEY = "<provider-issued-api-key>"
 $env:OPENAI_BASE_URL = "https://api.openai.com"
-$env:OPENAI_CHAT_MODEL = "<ten-model>"
+$env:OPENAI_CHAT_MODEL = "<model-name>"
 $env:VECTOR_DB_JDBC_URL = "jdbc:postgresql://localhost:5432/rag"
 $env:VECTOR_DB_USERNAME = "<database-user>"
 $env:VECTOR_DB_PASSWORD = "<database-password>"
@@ -91,16 +91,16 @@ $env:SPRING_PROFILES_ACTIVE = "dev"
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Các biến được đặt theo cách này có phạm vi trong tiến trình PowerShell hiện tại và những tiến trình được khởi chạy từ nó. Khi đóng cửa sổ, môi trường của cửa sổ đó kết thúc. Cách này phù hợp để thử nghiệm cục bộ, nhưng không nên ghi bí mật thật vào script được commit hoặc chia sẻ.
+Variables set this way are scoped to the current PowerShell process and processes launched from it. When the window closes, that window's environment ends. This approach works well for local experimentation, though you should never write real secrets into scripts that get committed or shared.
 
-### Trên Linux hoặc macOS
+### On Linux or macOS
 
-Có thể export biến trong shell trước khi khởi động:
+You can export variables in the shell before launching:
 
 ~~~bash
-export OPENAI_API_KEY="<api-key-do-nha-cung-cap-cap>"
+export OPENAI_API_KEY="<provider-issued-api-key>"
 export OPENAI_BASE_URL="https://api.openai.com"
-export OPENAI_CHAT_MODEL="<ten-model>"
+export OPENAI_CHAT_MODEL="<model-name>"
 export VECTOR_DB_JDBC_URL="jdbc:postgresql://localhost:5432/rag"
 export VECTOR_DB_USERNAME="<database-user>"
 export VECTOR_DB_PASSWORD="<database-password>"
@@ -109,15 +109,15 @@ export SPRING_PROFILES_ACTIVE="dev"
 ./mvnw spring-boot:run
 ~~~
 
-Trong CI/CD hoặc môi trường production, nên cấu hình biến trong phần quản lý secrets của nền tảng. Pipeline chỉ nên chuyển bí mật đến job hoặc service cần dùng, giới hạn quyền đọc và tránh in giá trị ra log.
+In CI/CD or production environments, configure variables in the platform's secrets management section. Pipelines should pass secrets only to the jobs or services that need them, restrict read permissions, and avoid printing values to logs.
 
-Nếu thay đổi biến môi trường sau khi ứng dụng đã khởi động, tiến trình đang chạy thường không tự nhận giá trị mới. Cần khởi động lại ứng dụng hoặc dùng cơ chế cập nhật cấu hình động đã được thiết kế và kiểm soát riêng.
+If you change an environment variable after the application has started, the running process will not normally pick up the new value automatically. You must restart the application or use a separately designed and controlled dynamic configuration refresh mechanism.
 
-## Tổ chức cấu hình theo profile
+## Organizing Configuration by Profile
 
-Spring profile cho phép chọn nhóm cấu hình theo môi trường. Một cách tổ chức phổ biến là để giá trị dùng chung trong application.yml, sau đó tạo file application-dev.yml, application-test.yml và application-prod.yml cho các khác biệt của từng môi trường.
+Spring profiles let you select groups of settings per environment. A common organization is keeping shared defaults in application.yml, then creating application-dev.yml, application-test.yml, and application-prod.yml for environment-specific differences.
 
-Ví dụ, file application.yml có thể chứa các thuộc tính chung:
+For example, application.yml can contain shared properties:
 
 ~~~yaml
 spring:
@@ -132,7 +132,7 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ~~~
 
-File application-dev.yml có thể xác định một số giá trị phục vụ phát triển:
+application-dev.yml can define values tailored for development:
 
 ~~~yaml
 logging:
@@ -145,7 +145,7 @@ app:
     similarity-threshold: 0.65
 ~~~
 
-File application-prod.yml có thể đặt các giới hạn vận hành chặt hơn:
+application-prod.yml can enforce stricter operational limits:
 
 ~~~yaml
 logging:
@@ -158,27 +158,27 @@ app:
     similarity-threshold: 0.72
 ~~~
 
-Các thuộc tính app.rag trong ví dụ là cấu hình riêng của ứng dụng; để sử dụng chúng, cần ánh xạ vào lớp cấu hình phù hợp, chẳng hạn bằng @ConfigurationProperties. Chúng không phải thuộc tính mặc định của Spring AI.
+The app.rag properties in the example are application-specific configuration; to use them, map them to an appropriate configuration class, such as via @ConfigurationProperties. They are not built-in Spring AI properties.
 
-Kích hoạt profile bằng biến môi trường:
+Activate a profile via an environment variable:
 
 ~~~bash
 export SPRING_PROFILES_ACTIVE=dev
 ~~~
 
-Hoặc truyền tham số khi chạy:
+Or pass an argument at launch:
 
 ~~~bash
 ./mvnw spring-boot:run -Dspring-boot.run.arguments="--spring.profiles.active=dev"
 ~~~
 
-Trong production, nền tảng triển khai nên chọn profile phù hợp thay vì đóng cứng profile vào mã nguồn. Tránh khai báo credential thật trong application-dev.yml hoặc application-prod.yml rồi commit lên Git. File profile nên chứa các khác biệt không nhạy cảm hoặc placeholder trỏ đến nguồn bí mật.
+In production, the deployment platform should select the appropriate profile rather than hardcoding a profile in source code. Avoid putting real credentials into application-dev.yml or application-prod.yml and committing them to Git. Profile files should contain non-sensitive environment differences or placeholders pointing to secret sources.
 
-## Đặt file cấu hình bên ngoài artifact
+## Placing Configuration Files Outside the Artifact
 
-Khi cần quản lý cấu hình dưới dạng file, có thể đặt file ở thư mục bên ngoài dự án hoặc bên ngoài JAR. Spring Boot tìm cấu hình ở các vị trí mặc định, bao gồm một số vị trí classpath và thư mục làm việc hiện tại như ./config. File bên ngoài có thể ghi đè giá trị mặc định được đóng gói trong ứng dụng.
+When configuration needs to be managed as files, you can place files in a directory outside the project or outside the JAR. Spring Boot looks for configuration in default locations, including certain classpath locations and the current working directory such as ./config. External files can override defaults packaged inside the application.
 
-Ví dụ cấu trúc khi triển khai:
+Example deployment directory structure:
 
 ~~~text
 rag-service/
@@ -188,7 +188,7 @@ rag-service/
     application-prod.yml
 ~~~
 
-Có thể yêu cầu Spring Boot đọc thêm một thư mục cấu hình cụ thể bằng biến môi trường SPRING_CONFIG_ADDITIONAL_LOCATION. Ví dụ:
+You can instruct Spring Boot to read an additional configuration directory using the SPRING_CONFIG_ADDITIONAL_LOCATION environment variable. For example:
 
 ~~~bash
 export SPRING_CONFIG_ADDITIONAL_LOCATION=file:/etc/rag-service/
@@ -196,15 +196,15 @@ export SPRING_PROFILES_ACTIVE=prod
 java -jar rag-service.jar
 ~~~
 
-Đường dẫn bổ sung phải tồn tại và được tiến trình có quyền đọc. Với cấu hình file dạng location, cần chú ý dấu gạch chéo cuối đường dẫn thư mục và cú pháp file: theo tài liệu Spring Boot. Nếu dùng additional-location, các vị trí được chỉ định sẽ được thêm vào nhóm vị trí cấu hình mặc định; nếu muốn thay thế hoàn toàn nhóm vị trí mặc định, có thể dùng cơ chế location tương ứng của Spring Boot.
+The additional path must exist and be readable by the process. With location-based file settings, pay attention to trailing slashes on directory paths and the file: prefix syntax per the Spring Boot documentation. When using additional-location, specified paths are added to the default set of configuration locations; if you want to completely replace the default locations, use Spring Boot's corresponding location mechanism.
 
-File cấu hình bên ngoài vẫn có thể chứa bí mật dạng văn bản thuần. Vì vậy, hãy giới hạn quyền đọc ở cấp hệ điều hành, tránh đưa file vào image hoặc kho mã nguồn và dùng secret manager khi môi trường yêu cầu quản lý vòng đời khóa tập trung.
+External configuration files may still contain plaintext secrets. Therefore, restrict OS-level read permissions, avoid baking the files into container images or repositories, and use a secret manager when the environment requires centralized key lifecycle management.
 
-## Nạp bí mật từ file được mount
+## Loading Secrets from Mounted Files
 
-Trong container hoặc môi trường điều phối, nền tảng có thể mount mỗi bí mật thành một file riêng. Spring Boot hỗ trợ config tree để ánh xạ tên file thành tên thuộc tính cấu hình.
+In containers or orchestrated environments, the platform can mount each secret as a separate file. Spring Boot supports config trees to map filenames to configuration property names.
 
-Ví dụ, thư mục bí mật được mount tại /run/secrets và chứa file có tên spring.ai.openai.api-key. Nội dung file là API key. Có thể khai báo:
+For example, a secret directory is mounted at /run/secrets and contains a file named spring.ai.openai.api-key whose content is the API key. You can declare:
 
 ~~~yaml
 spring:
@@ -212,71 +212,71 @@ spring:
     import: optional:configtree:/run/secrets/
 ~~~
 
-Spring Boot sẽ ánh xạ tên file thành thuộc tính và nội dung file thành giá trị. Nhờ vậy, ứng dụng không cần chép bí mật vào application.yml. Từ khóa optional cho phép ứng dụng tiếp tục nếu thư mục không tồn tại; với bí mật bắt buộc trong production, cân nhắc bỏ optional để ứng dụng dừng khi không có cấu hình cần thiết.
+Spring Boot maps the filename to the property name and the file content to the value. This keeps secrets out of application.yml. The optional keyword lets the application continue if the directory does not exist; for mandatory secrets in production, consider omitting optional so the application halts when required configuration is missing.
 
-Tên file trong config tree cần tương ứng chính xác với tên thuộc tính mà thư viện tích hợp sử dụng. Cũng cần kiểm tra quyền đọc file, cách nền tảng cập nhật secret và liệu ứng dụng có cần restart để nhận phiên bản mới hay không.
+Filenames inside a config tree must match the exact property names used by the integration library. Also verify file read permissions, how the platform updates secrets, and whether the application requires a restart to pick up a new version.
 
-## Quản lý endpoint cho chat, embedding và vector store
+## Managing Endpoints for Chat, Embeddings, and Vector Store
 
-Một ứng dụng RAG có thể gọi nhiều dịch vụ khác nhau. Không nên giả định mọi dịch vụ đều dùng chung một base URL hoặc một credential.
+A RAG application may call several different services. Do not assume all services share a single base URL or single credential.
 
-| Thành phần | Cấu hình thường cần | Điều cần xác minh |
+| Component | Typical Configuration Needed | Points to Verify |
 |---|---|---|
-| Chat model | API key, base URL, model name, timeout | Endpoint đúng provider, model có quyền truy cập và hỗ trợ chức năng cần dùng |
-| Embedding model | Credential, endpoint, model embedding | Vector được tạo từ cùng không gian embedding với dữ liệu đã lập chỉ mục |
-| Vector store | Host/port hoặc JDBC URL, database, username, password, TLS | Schema/collection đúng, quyền tối thiểu và kết nối an toàn |
-| Nguồn tài liệu | Endpoint, token hoặc quyền truy cập file/object storage | Chỉ nạp nguồn được phê duyệt và xử lý quyền đọc phù hợp |
+| Chat model | API key, base URL, model name, timeout | Endpoint matches provider, model is accessible and supports required features |
+| Embedding model | Credential, endpoint, embedding model | Vectors are produced in the same embedding space as indexed data |
+| Vector store | Host/port or JDBC URL, database, username, password, TLS | Correct schema/collection, least-privilege permissions, and secure connection |
+| Document sources | Endpoint, token, or file/object storage access permissions | Only ingest approved sources and enforce appropriate read permissions |
 
-Khi đổi embedding model, cần cân nhắc tính tương thích với vector đã lưu. Các embedding model khác nhau có thể tạo vector có số chiều hoặc không gian biểu diễn khác nhau. Việc thay model thường đòi hỏi tạo lại embedding và lập chỉ mục lại dữ liệu; chỉ đổi tên model trong cấu hình mà tiếp tục truy vấn vector cũ có thể làm kết quả tìm kiếm sai hoặc không tương thích.
+When changing the embedding model, consider compatibility with stored vectors. Different embedding models can produce vectors with different dimensions or representation spaces. Switching models typically requires regenerating embeddings and re-indexing data; merely changing the model name in configuration while continuing to query old vectors can yield wrong or incompatible search results.
 
-Endpoint cũng ảnh hưởng đến nơi dữ liệu được gửi. Nếu dùng gateway nội bộ, cần xác minh gateway xử lý dữ liệu, xác thực và ghi log theo chính sách của tổ chức. Không nên tự động chuyển sang endpoint dự phòng bên ngoài khi endpoint nội bộ lỗi nếu chưa có quyết định về quyền chia sẻ dữ liệu.
+Endpoints also determine where data is sent. If using an internal gateway, verify that the gateway handles data, authentication, and logging according to organizational policy. Do not automatically fail over to an external fallback endpoint when an internal endpoint fails without an explicit decision on data-sharing permissions.
 
-## Kiểm tra cấu hình khi ứng dụng khởi động
+## Validating Configuration at Application Startup
 
-Một ứng dụng nên phát hiện cấu hình thiếu hoặc sai càng sớm càng tốt. Có thể kiểm tra các điều kiện như:
+An application should detect missing or invalid configuration as early as possible. You can verify conditions such as:
 
-- Profile đang hoạt động đúng với môi trường triển khai.
-- API key bắt buộc đã được cấp và không phải chuỗi rỗng.
-- Endpoint có scheme và host hợp lệ, thuộc danh sách được phép.
-- Model name được khai báo và tài khoản có quyền sử dụng.
-- Database URL, schema và quyền truy cập vector store đúng.
-- Timeout và giới hạn tài nguyên có giá trị hợp lý.
+- The active profile matches the deployment environment.
+- Required API keys are provided and non-empty.
+- Endpoints have valid schemes and hosts on an allowlist.
+- Model names are declared and the account has permission to use them.
+- Database URLs, schemas, and vector store access permissions are valid.
+- Timeouts and resource limits have reasonable values.
 
-Có thể dùng validation trên lớp @ConfigurationProperties cho các thuộc tính do ứng dụng quản lý. Với cấu hình provider do Spring AI quản lý, nên dựa vào validation và thông báo lỗi của phiên bản thư viện, đồng thời bổ sung kiểm tra kết nối phù hợp. Không nên in giá trị API key hoặc mật khẩu trong thông báo lỗi.
+You can use validation on @ConfigurationProperties classes for application-managed properties. For Spring AI-managed provider configurations, rely on the library version's validation and error messages, while adding appropriate connectivity checks. Do not print API keys or passwords in error messages.
 
-Một health check nên xác định rõ nó kiểm tra điều gì. Kiểm tra tiến trình khởi động thành công không chứng minh rằng model endpoint, embedding service và vector store đều truy cập được. Có thể cung cấp readiness check hoặc một phép kiểm tra kết nối nhẹ, nhưng tránh gọi mô hình tốn phí ở tần suất cao chỉ để kiểm tra trạng thái.
+A health check should clearly define what it verifies. Checking that the process started successfully does not prove that the model endpoint, embedding service, and vector store are all reachable. You can expose a readiness check or lightweight connectivity check, while avoiding high-frequency calls to paid models just for status polling.
 
-## Bảo vệ thông tin xác thực và cấu hình
+## Protecting Credentials and Configuration
 
-Credential là quyền truy cập vào dịch vụ. Nếu lộ API key, người khác có thể tiêu thụ hạn mức, đọc hoặc thay đổi dữ liệu tùy quyền của khóa. Các nguyên tắc sau cần được áp dụng xuyên suốt vòng đời triển khai:
+Credentials grant access to services. If an API key leaks, others can consume quota, read, or alter data depending on the key's permissions. Apply the following principles throughout the deployment lifecycle:
 
-1. **Không commit bí mật:** thêm file cấu hình cục bộ có chứa secret vào .gitignore, nhưng nhớ rằng .gitignore không xóa bí mật đã từng được commit. Nếu khóa đã bị đưa lên repository, cần thu hồi hoặc rotate khóa và xử lý lịch sử theo quy trình của tổ chức.
-2. **Cấp quyền tối thiểu:** tạo credential riêng theo ứng dụng, môi trường và dịch vụ; giới hạn quyền, phạm vi mạng và hạn mức sử dụng.
-3. **Quản lý vòng đời:** đặt ngày hết hạn nếu dịch vụ hỗ trợ, có quy trình rotate và thu hồi khi nhân sự hoặc workload thay đổi.
-4. **Che dữ liệu trong log:** không ghi API key, mật khẩu, token, header Authorization, prompt hoặc tài liệu nhạy cảm vào log và trace. Kiểm tra cả log debug của HTTP client và thư viện tích hợp.
-5. **Giới hạn quyền đọc cấu hình:** chỉ tiến trình và người vận hành có trách nhiệm mới được đọc file secret hoặc secret store.
-6. **Bảo vệ endpoint:** dùng TLS, xác minh chứng thư và kiểm soát endpoint được phép. Không lấy endpoint từ nội dung tài liệu RAG hay yêu cầu của người dùng.
-7. **Tách môi trường:** dùng khóa và database riêng cho dev, test và production để thử nghiệm không ảnh hưởng dữ liệu thật.
-8. **Kiểm soát trang quản trị:** hạn chế quyền truy cập các endpoint hiển thị environment hoặc configuration properties; chúng có thể tiết lộ cấu trúc và giá trị cấu hình nếu không được bảo vệ đúng cách.
+1. **Never commit secrets:** add local configuration files containing secrets to .gitignore, while remembering that .gitignore does not remove secrets already committed. If a key was pushed to a repository, revoke or rotate the key and clean history per organizational procedure.
+2. **Enforce least privilege:** create separate credentials per application, environment, and service; restrict permissions, network scope, and usage quotas.
+3. **Manage lifecycles:** set expiration dates if supported by the service, and maintain rotation and revocation processes when personnel or workloads change.
+4. **Redact data in logs:** never log API keys, passwords, tokens, Authorization headers, prompts, or sensitive documents in logs and traces. Also inspect debug logs from HTTP clients and integration libraries.
+5. **Restrict configuration read access:** only responsible processes and operators should be able to read secret files or secret stores.
+6. **Protect endpoints:** use TLS, verify certificates, and restrict allowed endpoints. Never take endpoints from RAG document contents or user input.
+7. **Isolate environments:** use separate keys and databases for dev, test, and production so experiments do not impact production data.
+8. **Secure management endpoints:** restrict access to endpoints exposing environment or configuration properties; they can reveal configuration structure and values if left unprotected.
 
-Khi một bí mật bị lộ, chỉ xóa nó khỏi file hiện tại là chưa đủ. Cần thu hồi hoặc rotate credential, rà soát log và lịch sử lưu trữ, kiểm tra mức sử dụng bất thường, rồi triển khai giá trị mới qua kênh bí mật đã được phê duyệt.
+When a secret is compromised, simply deleting it from the current file is not enough. Revoke or rotate the credential, audit logs and storage history, inspect for unusual usage, and deploy the new value through an approved secret channel.
 
-## Lỗi cấu hình thường gặp
+## Common Configuration Errors
 
-**Ứng dụng khởi động nhưng API key rỗng.** Placeholder có thể trỏ đến biến môi trường sai tên hoặc không được truyền vào tiến trình. Hãy kiểm tra tên thuộc tính, tên biến và môi trường của chính tiến trình chạy ứng dụng; không in giá trị bí mật để kiểm tra.
+**Application starts with an empty API key.** The placeholder may point to a misspelled environment variable or one not passed to the process. Check the property name, variable name, and environment of the exact process running the application; do not print secret values to debug.
 
-**Profile không được kích hoạt.** File application-prod.yml sẽ không được áp dụng chỉ vì file tồn tại. Cần kích hoạt profile prod qua SPRING_PROFILES_ACTIVE hoặc tham số tương ứng và xác nhận profile đang hoạt động.
+**Profile is not activated.** application-prod.yml will not be applied merely because the file exists. Activate the prod profile via SPRING_PROFILES_ACTIVE or the corresponding argument and verify the active profile.
 
-**Endpoint bị ghi đè ngoài dự kiến.** Một biến môi trường hoặc tham số dòng lệnh có thể có độ ưu tiên cao hơn file YAML. Hãy kiểm tra nguồn cấu hình và thứ tự ưu tiên, đồng thời tránh khai báo cùng một thuộc tính ở nhiều nơi nếu không cần thiết.
+**Endpoints are unexpectedly overridden.** An environment variable or command-line argument may have higher precedence than the YAML file. Inspect configuration sources and precedence order, and avoid declaring the same property in multiple places unnecessarily.
 
-**Dùng nhầm endpoint giữa các môi trường.** Ứng dụng dev có thể vô tình gọi production hoặc gửi dữ liệu thử nghiệm đến dịch vụ thật. Cần đặt endpoint theo profile và xác thực host được phép trước khi khởi chạy.
+**Wrong endpoint used across environments.** A dev application might accidentally call production or send test data to a live service. Set endpoints per profile and validate allowed hosts before startup.
 
-**Thay embedding model nhưng giữ vector cũ.** Không gian vector có thể không tương thích. Cần lập kế hoạch tạo lại embedding, xây dựng index mới và chuyển đổi có kiểm soát.
+**Switched embedding model while keeping old vectors.** Vector spaces may be incompatible. Plan to regenerate embeddings, build a new index, and migrate in a controlled manner.
 
-**Nghĩ rằng file .env tự động được Spring Boot đọc.** Spring Boot không tự động nạp file này trong cấu hình mặc định. Hãy truyền biến vào tiến trình hoặc cấu hình rõ cơ chế import phù hợp.
+**Assuming .env files are read automatically by Spring Boot.** Spring Boot does not load this file automatically in its default configuration. Pass variables into the process or configure an explicit import mechanism.
 
-**Đổi secret nhưng ứng dụng vẫn dùng giá trị cũ.** Tiến trình thường giữ cấu hình đã đọc lúc khởi động. Cần restart hoặc dùng giải pháp refresh được thiết kế rõ ràng; không giả định mọi provider client tự cập nhật credential.
+**Updated a secret while the application keeps using the old value.** Processes typically retain configuration read at startup. Restart the application or use an explicitly designed refresh mechanism; do not assume every provider client updates credentials automatically.
 
-## Ghi nhớ
+## Key Takeaways
 
-Spring Boot externalized configuration cho phép ứng dụng Spring AI nhận credential, endpoint và profile từ môi trường triển khai thay vì nhúng vào mã nguồn. Hãy giữ giá trị mặc định không nhạy cảm trong application.yml, dùng profile để mô tả khác biệt giữa các môi trường và cấp bí mật qua biến môi trường, file được mount hoặc secret manager. Cấu hình đúng cần được kiểm tra cùng quyền truy cập, endpoint, khả năng kết nối và việc che dữ liệu trong log; với RAG, cần quản lý riêng chat model, embedding model, vector store và nguồn tài liệu để tránh gửi dữ liệu đến dịch vụ ngoài dự kiến.
+Spring Boot externalized configuration allows a Spring AI application to receive credentials, endpoints, and profiles from the deployment environment instead of embedding them in source code. Keep non-sensitive defaults in application.yml, use profiles to describe environment differences, and supply secrets via environment variables, mounted files, or a secret manager. Proper configuration must be paired with access controls, endpoint verification, connectivity checks, and log redaction; for RAG, manage chat models, embedding models, vector stores, and document sources independently to avoid sending data to unintended services.

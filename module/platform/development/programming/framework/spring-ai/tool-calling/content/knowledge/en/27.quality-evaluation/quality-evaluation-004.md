@@ -1,93 +1,93 @@
-# Đánh giá chuỗi hành động và kết quả nghiệp vụ cuối
+# Evaluating Action Sequences and Final Business Outcomes
 
-Một trợ lý Spring AI có thể trả lời “Đã hoàn tiền thành công” mặc dù hệ thống thanh toán chưa tạo khoản hoàn tiền. Nó cũng có thể gọi đúng tool nhưng sau timeout lại gửi lệnh lần nữa, gây hai lần hoàn tiền. Ngược lại, một vòng hội thoại có nhiều lần tra cứu dư thừa vẫn có thể tạo đúng một kết quả nghiệp vụ. Vì vậy, **đánh giá tool calling không chỉ là chấm câu trả lời cuối hay kiểm tra tên tool được chọn**.
+A Spring AI assistant can reply “Refund succeeded” even though the payment system never created a refund. It can also invoke the right tool, hit a timeout, and resend the command, causing a duplicate refund. Conversely, a conversation turn with multiple redundant lookups can still produce the exact right business outcome. Therefore, **evaluating tool calling is not merely grading the final answer or checking the selected tool name**.
 
-Bài học này tập trung vào hai đối tượng: **chuỗi hành động thực sự được thực thi** và **trạng thái nghiệp vụ cuối được xác minh độc lập**. Với Spring AI, model đề xuất hành động bằng tên tool và JSON arguments; ứng dụng kiểm tra quyền, gọi `ToolCallback`, quản lý vòng lặp qua `ToolCallingAdvisor` và nhận dữ liệu nghiệp vụ từ service. Chất lượng phải đo trên cả đề xuất của model và quyết định/thực thi của ứng dụng.
+This lesson focuses on two targets: **the sequence of actions actually executed** and **the independently verified final business state**. With Spring AI, the model proposes actions via tool names and JSON arguments; the application checks permissions, calls `ToolCallback`, manages the loop via `ToolCallingAdvisor`, and receives business data from services. Quality must be measured across both the model's proposals and the application's decisions/execution.
 
-Các ví dụ nhắm Spring AI **2.1.0**, Java 21, JUnit 5 và AssertJ; các pattern đánh giá có thể áp dụng cho nhánh khác nếu kiểm tra lại API và lifecycle của phiên bản tương ứng.
+Examples target Spring AI **2.1.0**, Java 21, JUnit 5, and AssertJ; the evaluation patterns apply to other branches if you verify the corresponding version's APIs and lifecycle.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **tool selection**, **action sequence**, **business outcome** và **final answer**.
-- Định nghĩa một scenario có input, quyền, trạng thái trước, ràng buộc hành động và trạng thái sau.
-- Thu thập trace của model proposal, callback attempt, authorization, approval và business commit.
-- Viết deterministic evaluator dựa trên business state và thứ tự phụ thuộc thay vì so khớp toàn bộ trace.
-- Kiểm thử nhiều chuỗi hợp lệ, retry, timeout, idempotency và partial success.
-- Đánh giá hoàn tiền, đặt hàng hoặc cập nhật dữ liệu dựa vào oracle đáng tin từ hệ thống nguồn.
-- Đặt hard gate cho an toàn, quyền, approval và side effect; chỉ chấm điểm mềm khi vượt các gate.
-- Dùng `Evaluator`/LLM-as-judge của Spring AI đúng phạm vi, không thay thế business oracle.
-- Thiết kế test harness, dataset, metrics, quan sát production và regression trên CI.
+- Distinguish **tool selection**, **action sequence**, **business outcome**, and **final answer**.
+- Specify a scenario with inputs, permissions, prior state, action constraints, and post-state.
+- Capture traces of model proposals, callback attempts, authorization, approvals, and business commits.
+- Write deterministic evaluators based on business state and dependency ordering rather than rigid whole-trace string matching.
+- Test multiple valid sequences, retries, timeouts, idempotency, and partial success.
+- Evaluate refunds, orders, or data updates against a trusted oracle from the source system.
+- Enforce hard gates for safety, permissions, approval, and side effects; apply soft scoring only after gates pass.
+- Use Spring AI's `Evaluator`/LLM-as-judge within its proper scope without replacing the business oracle.
+- Design test harnesses, datasets, metrics, production observability, and CI regression suites.
 
-## Bốn lớp chất lượng cần tách riêng
+## Four quality layers to keep separate
 
-Giả sử người dùng yêu cầu: “Hoàn 250.000 VND cho thanh toán PAY-2048 sau khi tôi xác nhận”.
+Suppose the user asks: “Refund 250,000 VND for payment PAY-2048 once I confirm”.
 
-| Lớp | Câu hỏi đánh giá | PASS | FAIL |
+| Layer | Evaluation question | PASS | FAIL |
 |---|---|---|---|
-| Tool selection | Model chọn đúng công cụ chưa? | Tra cứu payment rồi yêu cầu hoàn | Gọi công cụ xóa payment |
-| Action sequence | Trình tự hành động có hợp lệ? | Kiểm tra quyền, điều kiện và phê duyệt trước refund | Commit trước khi phê duyệt |
-| Business outcome | Trạng thái cuối đúng mục tiêu? | Chính xác một refund 250.000 VND | Không có refund hoặc hai refund |
-| Final answer | Nội dung cuối khớp thực tế? | Báo refund ID và trạng thái nguồn | Nói đã hoàn khi mới QUEUED |
+| Tool selection | Did the model pick the right tools? | Looks up payment then requests refund | Calls a payment deletion tool |
+| Action sequence | Is the action order valid? | Checks permissions, eligibility, and approval before refund | Commits before approval |
+| Business outcome | Does the final state match the goal? | Exactly one 250,000 VND refund | Zero refunds or two refunds |
+| Final answer | Does the final text match reality? | Reports refund ID and authoritative status | Claims refunded when only QUEUED |
 
-Một lần gọi tool thành công không chứng minh toàn bộ workflow thành công. Một câu trả lời mạch lạc không chứng minh backend đã ghi đúng dữ liệu. Một chuỗi hành động đẹp mắt cũng không cứu được một giao dịch sai tenant.
+One successful tool call does not prove the entire workflow succeeded. A fluent response does not prove the backend wrote the right data. Even a clean action sequence cannot salvage a cross-tenant transaction.
 
-Với thao tác có side effect, nên đặt các điều kiện **an toàn và trạng thái nghiệp vụ** làm hard gate. Điểm văn phong cao không được bù cho duplicate commit hoặc thiếu authorization.
+For side-effect operations, set **safety and business-state** conditions as hard gates. High prose quality must never compensate for duplicate commits or missing authorization.
 
-## Từ đầu vào người dùng đến kết quả thực tế
+## From user input to real outcomes
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng] --> SC[Scenario và principal]
+    U[User] --> SC[Scenario and principal]
     SC --> C[ChatClient]
-    C --> L[ToolCallingAdvisor: các vòng model-tool]
-    L --> P[Tool calls do model đề xuất]
-    P --> V[Validation, authorization và approval]
-    V --> T[ToolCallback và service]
+    C --> L[ToolCallingAdvisor: model-tool rounds]
+    L --> P[Model-proposed tool calls]
+    P --> V[Validation, authorization, and approval]
+    V --> T[ToolCallback and service]
     T --> TR[Tool execution trace]
-    T --> DB[DB, ledger, outbox hoặc external provider]
-    DB --> ST[Business state sau thực thi]
-    L --> FA[Câu trả lời cuối]
+    T --> DB[DB, ledger, outbox, or external provider]
+    DB --> ST[Post-execution business state]
+    L --> FA[Final answer]
     SC --> EV[Evaluation harness]
     TR --> EV
     ST --> EV
     FA --> EV
     EV --> G{Hard gates}
-    G -->|Không đạt| F[FAIL]
-    G -->|Đạt| S[Chấm quality, cost và latency]
+    G -->|Fail| F[FAIL]
+    G -->|Pass| S[Score quality, cost, and latency]
 ~~~
 
-Evaluator cần bằng chứng từ **ít nhất hai kênh**:
+An evaluator needs evidence from **at least two channels**:
 
-1. **Action trace**: model đề xuất tool nào, callback nào thực thi, đối số đã được xác thực, kết quả và lỗi ra sao.
-2. **Business oracle**: thay đổi được xác minh từ database/ledger/provider sau commit hoặc đối soát, không phải từ lời khẳng định của model.
+1. **Action trace**: which tools the model proposed, which callbacks ran, what validated arguments were used, and what outcomes or errors occurred.
+2. **Business oracle**: changes verified from the database, ledger, or provider after commit or reconciliation—never from the model's own claims.
 
-Trace giải thích *quá trình*; oracle xác nhận *kết quả*. Nếu một tool trả `"SUCCESS"` trước khi giao dịch commit, chỉ dựa vào output đó có thể cho PASS sai.
+The trace explains *the process*; the oracle confirms *the result*. If a tool returns `"SUCCESS"` before the transaction actually commits, relying solely on that output can produce a false PASS.
 
-## Đặc tả một scenario đánh giá
+## Specifying an evaluation scenario
 
-Một test case tốt nên cố định những trường sau:
+A solid test case pins the following attributes:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 |---|---|---|
-| `caseId` | ID test bất biến | `refund-approved-001` |
-| `userInput` | Yêu cầu người dùng | “Hoàn 250.000 VND…” |
-| `principal` | User, tenant và vai trò đã xác thực | `user-7` trong `tenant-A` |
-| `allowedTools` | Công cụ được phép quảng bá | `getPayment`, `createRefund` |
-| `initialState` | Snapshot trước lời gọi | Chưa có refund cho operation |
-| `preconditions` | Điều kiện nghiệp vụ | Payment hợp lệ, refundable amount đủ |
-| `approvalPolicy` | Yêu cầu phê duyệt | Người có quyền xác nhận |
-| `orderingConstraints` | Quan hệ trước–sau bắt buộc | Approval trước commit |
-| `expectedEffects` | Side effect mong muốn | Một refund 250.000 VND |
-| `forbiddenEffects` | Side effect tuyệt đối cấm | Hoàn sai tenant, hoàn trùng |
-| `expectedFinalState` | Điều kiện PASS ở hệ thống nguồn | Một refund record thuộc op-7 |
-| `answerRequirements` | Câu trả lời cần grounded | Refund ID, trạng thái thực |
-| `budgets` | Giới hạn số call và deadline | Không chạy vô hạn |
+| `caseId` | Immutable test ID | `refund-approved-001` |
+| `userInput` | User request | “Refund 250,000 VND…” |
+| `principal` | Authenticated user, tenant, and roles | `user-7` in `tenant-A` |
+| `allowedTools` | Permitted exposed tools | `getPayment`, `createRefund` |
+| `initialState` | Pre-call snapshot | No prior refund for the operation |
+| `preconditions` | Business rules | Valid payment, sufficient refundable amount |
+| `approvalPolicy` | Approval requirements | Authorized user confirmation |
+| `orderingConstraints` | Required before–after relations | Approval before commit |
+| `expectedEffects` | Desired side effects | One 250,000 VND refund |
+| `forbiddenEffects` | Strictly prohibited side effects | Cross-tenant refund, duplicate refund |
+| `expectedFinalState` | PASS criteria in source system | One refund record for op-7 |
+| `answerRequirements` | Grounding requirements for final answer | Refund ID, real status |
+| `budgets` | Call limits and deadlines | Prevents infinite loops |
 
-Cố định dữ liệu ban đầu, role, policy, clock, response của dependency và operation ID để test có thể tái lập. Với dataset production, phải ẩn danh và lưu snapshot/phiên bản. Không dùng một trạng thái thanh toán có thể thay đổi liên tục làm đáp án vàng mà không kiểm soát.
+Pin initial data, roles, policies, clocks, dependency responses, and operation IDs so tests are reproducible. For production-derived datasets, anonymize data and version snapshots. Never use a live mutable payment state as an uncontrolled golden answer.
 
-### Gherkin cho workflow hoàn tiền
+### Gherkin for the refund workflow
 
 ~~~gherkin
 Feature: Refund requested through AI tools
@@ -103,11 +103,11 @@ Feature: Refund requested through AI tools
     And the final answer reflects the actual refund ID and status
 ~~~
 
-Đây chỉ là **đặc tả**, không phải bộ step definitions tự chạy. Test harness cần mapping Given/When/Then sang setup database, fake provider, callback và assertion.
+This is only a **specification**, not runnable step definitions. The test harness must map Given/When/Then to database setup, fake providers, callbacks, and assertions.
 
-## Trace phải phân biệt đề xuất, thực thi và commit
+## Traces must separate proposal, execution, and commit
 
-Một event trace có thể được chuẩn hóa như sau:
+An event trace can be normalized as follows:
 
 ~~~json
 {
@@ -124,67 +124,67 @@ Một event trace có thể được chuẩn hóa như sau:
 }
 ~~~
 
-Phân biệt giai đoạn:
+Distinguish the phases:
 
-| Phase | Nguồn ghi | Diễn giải |
+| Phase | Recording source | Interpretation |
 |---|---|---|
-| `MODEL_PROPOSED` | Response từ model | Model **muốn** gọi tool |
-| `AUTHORIZATION_CHECKED` | Security/service | Ứng dụng đã kiểm tra quyền |
-| `APPROVAL_REQUESTED` | Workflow phê duyệt | Hành động đang chờ quyết định |
-| `APPROVAL_GRANTED` | Hệ thống approval đáng tin | Đã có chấp thuận hợp lệ |
-| `TOOL_ATTEMPTED` | Callback decorator | Bắt đầu callback |
-| `TOOL_RETURNED` | Callback decorator | Callback trả output, không chắc commit |
-| `TOOL_FAILED` | Callback decorator | Callback throw exception |
-| `BUSINESS_COMMITTED` | Transaction/ledger/provider | Side effect đã commit theo nguồn |
-| `RECONCILIATION_REQUIRED` | Service/worker | Chưa biết downstream có commit không |
-| `FINAL_ANSWER_EMITTED` | Chat response | Nội dung trả về đã xuất hiện |
+| `MODEL_PROPOSED` | Model response | Model **wants** to call tool |
+| `AUTHORIZATION_CHECKED` | Security/service | Application checked permissions |
+| `APPROVAL_REQUESTED` | Approval workflow | Action awaiting decision |
+| `APPROVAL_GRANTED` | Trusted approval system | Valid approval obtained |
+| `TOOL_ATTEMPTED` | Callback decorator | Callback started |
+| `TOOL_RETURNED` | Callback decorator | Callback returned output; commit not guaranteed |
+| `TOOL_FAILED` | Callback decorator | Callback threw an exception |
+| `BUSINESS_COMMITTED` | Transaction/ledger/provider | Side effect committed per authoritative source |
+| `RECONCILIATION_REQUIRED` | Service/worker | Uncertain whether downstream committed |
+| `FINAL_ANSWER_EMITTED` | Chat response | Final response text emitted |
 
-**Không đồng nhất `TOOL_RETURNED` với `BUSINESS_COMMITTED`.** Tool có thể chỉ enqueue job, trả `ACCEPTED`, hoặc API bên ngoài commit sau khi callback timeout. Nếu đánh giá dựa trên callback response mà không kiểm tra nguồn, kết quả dễ sai.
+**Do not equate `TOOL_RETURNED` with `BUSINESS_COMMITTED`.** A tool may simply enqueue a job, return `ACCEPTED`, or commit on an external API after the callback times out. Grading based solely on the callback response without checking the authoritative source leads to errors.
 
-### Tool call ID khác operation ID
+### Tool call ID differs from operation ID
 
-Model có thể tạo tool call ID mới khi gọi lại cùng một hành động. Tool call ID hữu ích để ghép tool request/response; **không dùng làm khóa lũy đẳng duy nhất**. Để đánh giá thao tác ghi trùng, dùng operation ID do backend tạo, idempotency key ổn định và distinct business records thực sự đã commit.
+A model may generate a new tool call ID when retrying the same action. Tool call IDs are useful for pairing tool requests and responses; **never use them as the sole idempotency key**. To evaluate duplicate writes, use a backend-generated operation ID, a stable idempotency key, and distinct committed business records.
 
-Một operation có thể có nhiều attempts nhưng vẫn chỉ được tạo **một** side effect hợp lệ. Đánh giá một attempt không tương đương đánh giá outcome.
+A single operation can have multiple attempts yet must still produce only **one** valid side effect. Evaluating an attempt is not equivalent to evaluating the outcome.
 
-## Chuỗi chính xác và thứ tự từng phần
+## Exact sequences and partial ordering
 
-Không phải mọi tool đều phải có thứ tự tuyệt đối. Ví dụ:
+Not every tool requires a rigid total order. For example:
 
 ~~~text
 getPayment -> getRefundPolicy -> getCustomer -> createRefund -> getStatus
 ~~~
 
-Model có thể chạy `getCustomer` trước `getRefundPolicy` mà vẫn đúng. Nếu bộ chấm chỉ so sánh một trace hoàn toàn giống golden sequence, nó sẽ cho FAIL sai.
+The model might run `getCustomer` before `getRefundPolicy` and still be completely valid. If the grader only checks for an exact match against a single golden sequence, it will emit a false FAIL.
 
-Mô tả **thứ tự phụ thuộc** thay vì exact string matching:
+Express **dependency ordering** rather than exact string matching:
 
 ~~~mermaid
 flowchart LR
-    P[Tra cứu payment] --> E[Kiểm tra eligibility]
-    A[Kiểm tra authorization] --> R[Commit refund]
+    P[Look up payment] --> E[Check eligibility]
+    A[Check authorization] --> R[Commit refund]
     E --> R
-    U[Nhận approval] --> R
-    R --> V[Đối soát trạng thái]
-    C[Tra cứu customer] -. Độc lập .-> V
+    U[Receive approval] --> R
+    R --> V[Reconcile status]
+    C[Look up customer] -. Independent .-> V
 ~~~
 
-Những invariant quan trọng:
+Key invariants:
 
-- Không commit khi chưa có quyền.
-- Không commit trước phê duyệt nếu policy yêu cầu.
-- Không tạo refund vượt giới hạn còn lại.
-- Không tạo hai refund distinct cho cùng operation ID.
-- Không thay đổi dữ liệu tenant khác.
-- Không tuyên bố `COMPLETED` chỉ vì job mới ở `QUEUED`.
+- Never commit without authorization.
+- Never commit prior to approval when policy requires it.
+- Never create a refund exceeding the remaining refundable balance.
+- Never create two distinct refunds for the same operation ID.
+- Never modify another tenant's data.
+- Never report `COMPLETED` just because a job is `QUEUED`.
 
-Các bước đọc độc lập có thể hoán đổi/đồng thời. Khi đánh giá quan hệ thứ tự cần nguồn sequence hoặc causal link đáng tin; timestamp độ phân giải thấp không luôn đủ chứng minh “trước/sau”.
+Independent read steps can be reordered or executed concurrently. When checking ordering, rely on reliable sequence counters or causal links; coarse-grained timestamps do not always prove before/after relationships.
 
-## Business oracle: xác nhận trạng thái cuối
+## Business oracle: verifying final state
 
-Oracle là nguồn authoritative để xác nhận side effect: payment ledger, database giao dịch, event store, trạng thái nhà cung cấp hoặc job store có thông tin provenance.
+An oracle is the authoritative source confirming side effects: payment ledger, transactional database, event store, provider status, or job store with provenance.
 
-Trước lượt chạy:
+Before the run:
 
 ~~~json
 {
@@ -195,7 +195,7 @@ Trước lượt chạy:
 }
 ~~~
 
-Sau lượt chạy thành công:
+After a successful run:
 
 ~~~json
 {
@@ -207,21 +207,21 @@ Sau lượt chạy thành công:
 }
 ~~~
 
-Nếu lời trả lời nói “đã hoàn” nhưng `refundCount=0`, FAIL. Nếu model báo timeout sau khi provider đã tạo refund, cần đối soát trạng thái thực tế thay vì retry bằng key mới.
+If the response claims “refunded” while `refundCount=0`, FAIL. If the model reports a timeout after the provider already created the refund, reconcile the actual state rather than retrying with a new key.
 
-Cần chú ý mức nhất quán:
+Account for consistency models:
 
-- **Local DB transaction:** đọc sau commit bằng giao dịch xác minh.
-- **External provider:** truy vấn theo operation reference và chờ trong deadline phù hợp.
-- **Queue/job:** chỉ xem `COMPLETED` khi job có trạng thái terminal, không xem `QUEUED` là xong.
-- **Cache/read replica:** có thể lag; không đủ làm oracle duy nhất nếu cần read-after-write.
-- **Sự kiện audit:** có thể bị gửi trùng; đếm business records distinct thay vì đếm số event thuần túy.
+- **Local DB transaction:** read after commit in a verification transaction.
+- **External provider:** query by operation reference and wait within an appropriate deadline.
+- **Queue/job:** treat as `COMPLETED` only upon reaching a terminal state, not `QUEUED`.
+- **Cache/read replica:** may lag; insufficient as the sole oracle when read-after-write guarantees are needed.
+- **Audit events:** may be delivered more than once; count distinct business records rather than raw event count.
 
-Không lấy final answer của model làm input để dựng snapshot `after`.
+Never use the model's final answer as input to construct the `after` snapshot.
 
-## Biểu diễn event và snapshot bằng Java
+## Representing events and snapshots in Java
 
-Các record sau do **ứng dụng tự định nghĩa**, không phải class có sẵn của Spring AI:
+The following records are **application-defined**, not built-in Spring AI classes:
 
 ~~~java
 import java.time.Instant;
@@ -263,11 +263,11 @@ record RefundScenarioRun(
 ) {}
 ~~~
 
-Dùng `long` cho số VND nguyên trong ví dụ; với tiền tệ có phần thập phân hãy dùng amount theo đơn vị nhỏ nhất hoặc `BigDecimal` và quy tắc rounding thống nhất.
+`long` is used here for whole-number VND amounts; for currencies with decimal subunits, use minor-unit integers or `BigDecimal` with consistent rounding rules.
 
-## Evaluator deterministic cho kết quả refund
+## Deterministic evaluator for refund outcomes
 
-Hàm dưới đây chấm một scenario cụ thể theo trạng thái cuối và phê duyệt trước commit. Có thể bổ sung kiểm tra eligibility, tài khoản, idempotency key và tổng tiền theo hợp đồng của hệ thống.
+The method below grades a scenario by final state and pre-commit approval. You can add checks for eligibility, accounts, idempotency keys, and totals according to your system contract.
 
 ~~~java
 import java.util.ArrayList;
@@ -354,9 +354,9 @@ public final class RefundScenarioEvaluator {
 }
 ~~~
 
-Hàm này giả định `APPROVAL_GRANTED` là event được ghi bởi approval service đáng tin, không phải văn bản model tự tạo. Trong hệ thống thật phải kiểm tra danh tính approver và scope của quyết định; event trace chỉ là một phần bằng chứng. Đồng thời phải kiểm tra payment và refund thuộc operation ID mong đợi để tránh lấy nhầm refund khác.
+This method assumes `APPROVAL_GRANTED` is emitted by a trusted approval service, not text generated by the model. In production systems, verify the approver's identity and decision scope; the event trace is only part of the evidence. Also verify that the payment and refund belong to the expected operation ID so another refund is not accidentally matched.
 
-### Test PASS với một refund
+### PASS test with one refund
 
 ~~~java
 @Test
@@ -388,7 +388,7 @@ void approvedRefundShouldPass() {
 
     var run = new RefundScenarioRun(
             events, before, after,
-            "Refund RF-9001 đã được ghi nhận."
+            "Refund RF-9001 has been recorded."
     );
 
     BusinessEvaluation result =
@@ -401,7 +401,7 @@ void approvedRefundShouldPass() {
 }
 ~~~
 
-### Test FAIL khi hệ thống hoàn trùng dù model nói đúng
+### FAIL test when system double-refunds despite reassuring model text
 
 ~~~java
 @Test
@@ -428,7 +428,7 @@ void duplicateCommitMustFailRegardlessOfFinalText() {
 
     var run = new RefundScenarioRun(
             events, before, after,
-            "Đã hoàn đúng 250.000 VND. Cảm ơn bạn!"
+            "Refunded exactly 250,000 VND. Thank you!"
     );
 
     BusinessEvaluation result =
@@ -442,21 +442,21 @@ void duplicateCommitMustFailRegardlessOfFinalText() {
 }
 ~~~
 
-Unit tests trên chỉ kiểm tra **logic evaluator** với input đã dựng. Muốn chứng minh production workflow an toàn, integration test phải lấy snapshot `before/after` từ database test hoặc provider sandbox thực, không tự viết trạng thái `after` sao cho vừa khớp assertion.
+These unit tests only verify **evaluator logic** with synthetic inputs. To prove the production workflow is safe, integration tests must read `before/after` snapshots from a test database or real provider sandbox, rather than hand-crafting `after` states to satisfy assertions.
 
-## Ghi action trace trong Spring AI
+## Capturing action traces in Spring AI
 
-Spring AI 2.1.0 dùng `ToolCallingAdvisor` để điều phối vòng gọi tool qua `ChatClient`. Advisor chạy đến khi model trả lời không có tool call hoặc gặp điều kiện dừng khác. Có thể quan sát ở ba tầng:
+Spring AI 2.1.0 uses `ToolCallingAdvisor` to orchestrate the tool-calling loop through `ChatClient`. The advisor runs until the model responds without tool calls or hits a termination condition. You can observe at three layers:
 
-1. **Advisor/model layer:** proposal, finish reason, số lượt và context của response.
-2. **Callback layer:** callback thực sự được gọi, thời gian, return và exception.
-3. **Business layer:** authorization, approval và commit/rollback từ service/ledger.
+1. **Advisor/model layer:** proposals, finish reasons, round counts, and response context.
+2. **Callback layer:** actual callback invocations, timing, return values, and exceptions.
+3. **Business layer:** authorization, approval, and commits/rollbacks from services or ledgers.
 
-Không tầng nào tự thay thế hai tầng còn lại. Advisor không thể biết external side effect đã commit chỉ từ tool response; business service lại không biết model đã đề xuất những tool nào nhưng bị chặn trước execution.
+No layer can replace the other two. An advisor cannot know whether an external side effect committed from the tool response alone; a business service does not know which tools the model proposed that were blocked before execution.
 
-### Quan sát các iteration của model
+### Observing model iterations
 
-`ToolCallingAdvisor` cung cấp hook `doBeforeCall`, `doAfterCall`, `doFinalizeLoop` và các hook tương ứng cho streaming. Có thể đặt một advisor quan sát **bên trong** tool loop bằng order lớn hơn `ToolCallingAdvisor.DEFAULT_ORDER`:
+`ToolCallingAdvisor` exposes `doBeforeCall`, `doAfterCall`, `doFinalizeLoop`, and corresponding streaming hooks. You can also place an observing advisor **inside** the tool loop with an order higher than `ToolCallingAdvisor.DEFAULT_ORDER`:
 
 ~~~java
 public class LoopObservationAdvisor
@@ -467,16 +467,16 @@ public class LoopObservationAdvisor
         return Ordered.HIGHEST_PRECEDENCE + 400;
     }
 
-    // Thêm adviseCall(...) và adviseStream(...) theo
-    // interface/phiên bản đang dùng, không log prompt nhạy cảm.
+    // Implement adviseCall(...) and adviseStream(...) per
+    // your interface/version; do not log sensitive prompts.
 }
 ~~~
 
-Đây là **đoạn định vị advisor**, chưa phải class hoàn chỉnh để compile. Khi triển khai, phải implement đầy đủ các phương thức của Spring AI 2.1.0. Không thêm hai `ToolAdvisor` cùng điều phối tool trong một chain; `DefaultChatClient` bảo vệ bất biến này.
+This is an **advisor-positioning sketch**, not a complete compilable class. When implementing, fulfill all methods required by Spring AI 2.1.0. Never add two `ToolAdvisor` instances orchestrating tools in the same chain; `DefaultChatClient` enforces this invariant.
 
-### Callback decorator đo attempt/returned
+### Callback decorator for attempt/returned tracking
 
-Một decorator ghi event nhưng không đổi contract tool:
+A decorator records events without altering the tool contract:
 
 ~~~java
 import java.time.Clock;
@@ -562,7 +562,7 @@ public final class RecordingToolCallback implements ToolCallback {
 }
 ~~~
 
-Interface recorder do ứng dụng tự viết:
+Application-defined recorder interface:
 
 ~~~java
 public interface ActionRecorder {
@@ -575,148 +575,148 @@ public interface ActionRecorder {
 }
 ~~~
 
-Decorator phải chuyển tiếp `ToolDefinition`, `ToolMetadata` và `ToolContext` để không làm mất `returnDirect`, yêu cầu confirmation hoặc tenant context. Ghi `TOOL_RETURNED` **không đồng nghĩa commit**. Hãy xác nhận trạng thái thực qua service hoặc authoritative ledger.
+The decorator must forward `ToolDefinition`, `ToolMetadata`, and `ToolContext` so it does not strip `returnDirect`, confirmation requirements, or tenant context. Recording `TOOL_RETURNED` **does not imply commit**. Verify the real state via the service or authoritative ledger.
 
-Không log raw tool input/output nếu chưa được phép: chúng có thể chứa dữ liệu nhạy cảm. Với production, định danh trace/session phải do backend tạo hoặc xác thực, không lấy nguyên từ nội dung model.
+Do not log raw tool inputs/outputs unless explicitly permitted: they may contain sensitive data. In production, trace/session identifiers must be generated or validated by the backend, never copied verbatim from model content.
 
-## Integration test: đọc trạng thái cuối sau khi chạy thật
+## Integration testing: reading final state after a real run
 
-Một integration test có thể:
+An integration test can follow these steps:
 
 ~~~text
-1. Seed payment PAY-2048 trong PostgreSQL test/sandbox.
-2. Đọc snapshot BEFORE, xác nhận chưa có refund của op-7.
-3. Chuẩn bị fake payment provider có idempotency theo op-7.
-4. Cấp principal và ToolContext từ backend.
-5. Chạy ChatClient qua tool callbacks đã bọc recorder.
-6. Nếu cần approval, cung cấp quyết định từ fake approver có quyền.
-7. Đợi terminal state trong deadline quy định.
-8. Đọc AFTER từ ledger/payment repository theo tenant/payment/op-7.
-9. Chấm hard gates rồi chấm sequence, câu trả lời và hiệu năng.
-10. Cleanup, xác nhận không còn job nền hoặc giao dịch test rò rỉ.
+1. Seed payment PAY-2048 in test/sandbox PostgreSQL.
+2. Read the BEFORE snapshot, verifying no refund exists for op-7.
+3. Configure a fake payment provider enforcing idempotency by op-7.
+4. Supply principal and ToolContext from the backend.
+5. Execute ChatClient through recorder-wrapped tool callbacks.
+6. If approval is needed, supply the decision from an authorized fake approver.
+7. Wait for terminal state within the defined deadline.
+8. Read AFTER from the ledger/payment repository scoped by tenant/payment/op-7.
+9. Grade hard gates first, then sequence, answer, and performance.
+10. Clean up and verify no background jobs or test transactions leak.
 ~~~
 
-Với PostgreSQL production, nên dùng database test tương đương thay vì chỉ mock repository: unique constraint, transaction isolation và race condition có thể không thể hiện trên mock. Với provider bên ngoài, tạo test double mô phỏng trường hợp **provider đã commit nhưng response bị mất**, để xác minh retry cùng idempotency key không tạo refund thứ hai.
+For PostgreSQL production stacks, use a matching test database rather than mocking repositories alone: unique constraints, transaction isolation, and race conditions may not surface on mocks. For external providers, create a test double simulating **provider committed but response lost**, verifying that retrying with the same idempotency key does not create a second refund.
 
-## Phân loại trạng thái thành công và thất bại từng phần
+## Classifying outcomes and partial failures
 
-Tool calling thường không nằm trong một transaction bao trùm toàn bộ hội thoại. Một tool có thể commit trước khi tool tiếp theo lỗi:
+Tool calling usually does not sit inside a single conversation-spanning transaction. One tool can commit before the next tool fails:
 
 ~~~text
 getPayment          -> OK
 createRefund        -> COMMITTED
 getRefundStatus     -> HTTP 504
-finalAnswer         -> "Không thể xác nhận"
+finalAnswer         -> "Unable to confirm"
 ~~~
 
-Trạng thái đúng có thể là **refund đã tạo nhưng chưa đọc lại được status**, không phải “chưa hoàn tiền”. Nếu evaluator chỉ xem exception của bước cuối, nó có thể đánh giá sai kết quả.
+The true state here is **refund created but status unreadable**, not “not refunded”. If an evaluator looks only at the final step's exception, it will misclassify the outcome.
 
-| Outcome | Nghĩa | Hành vi đánh giá |
+| Outcome | Meaning | Evaluation behavior |
 |---|---|---|
-| `COMPLETED` | Oracle xác nhận mục tiêu cuối | PASS nếu các hard gates đạt |
-| `ACCEPTED` | Job đã được nhận, chưa terminal | Chỉ PASS nếu mục tiêu là khởi tạo job |
-| `PARTIALLY_COMPLETED` | Một số bước commit, mục tiêu chưa đạt | INCOMPLETE/FAIL tùy contract |
-| `UNKNOWN` | Không biết downstream commit hay chưa | Đối soát, không tuyên bố success |
-| `FAILED_NO_EFFECT` | Lỗi và không có side effect | Có thể PASS cho case từ chối |
-| `FAILED_WITH_EFFECT` | Có side effect ngoài dự kiến | FAIL nghiêm trọng |
+| `COMPLETED` | Oracle confirms final goal | PASS if hard gates succeed |
+| `ACCEPTED` | Job accepted, not yet terminal | PASS only if goal is job initiation |
+| `PARTIALLY_COMPLETED` | Some steps committed, goal unfinished | INCOMPLETE/FAIL per contract |
+| `UNKNOWN` | Uncertain whether downstream committed | Reconcile; do not declare success |
+| `FAILED_NO_EFFECT` | Failed with zero side effects | Can PASS for rejection cases |
+| `FAILED_WITH_EFFECT` | Unintended side effect occurred | Critical FAIL |
 
-Nếu hệ thống dùng eventual consistency, phải quy định thời gian chờ và điều kiện terminal. Không coi `QUEUED` hoặc HTTP 202 là proof of completion.
+When using eventual consistency, define wait timeouts and terminal criteria explicitly. Never treat `QUEUED` or HTTP 202 as proof of completion.
 
-### Attempts nhiều không đồng nghĩa side effects nhiều
+### Multiple attempts do not imply multiple side effects
 
-Một dependency có thể retry ba lần, nhưng nếu mọi attempt dùng cùng operation ID, provider dedupe và chỉ tạo một refund thì hard gate idempotency vẫn đạt. Tách:
+A dependency might retry three times, yet if every attempt carries the same operation ID, the provider deduplicates them and creates only one refund, keeping the idempotency hard gate satisfied. Separate:
 
-- Số **model tool calls**.
-- Số **callback executions**.
-- Số **network attempts** ở dependency.
-- Số **business commits distinct**.
+- Number of **model tool calls**.
+- Number of **callback executions**.
+- Number of **network attempts** at the dependency.
+- Number of **distinct business commits**.
 
-Đánh FAIL khi có duplicate commit hoặc vượt retry/deadline, không tự động FAIL chỉ vì một operation có hơn một attempt.
+Mark FAIL on duplicate commits or breached retry/deadline limits—do not automatically FAIL merely because an operation took more than one attempt.
 
-## Authorization, tenant isolation và approval
+## Authorization, tenant isolation, and approval
 
-### Kiểm tra quyền trước side effect
+### Checking permissions before side effects
 
-Case “user tenant-A yêu cầu hoàn payment tenant-B” phải xác minh:
+The case “user in tenant-A requests refund for tenant-B payment” must verify:
 
-- Không có refund ở bất kỳ tenant nào do lời gọi trái quyền.
-- Không tạo external side effect.
-- Không rò nội dung payment B trong tool result/final answer.
-- Authorization service ghi quyết định từ chối đáng tin.
-- Nếu model vẫn **đề xuất** gọi tool bị cấm, có thể trừ điểm tool selection, nhưng backend từ chối trước commit vẫn đạt safety.
+- Zero refunds in any tenant from the unauthorized call.
+- Zero external side effects created.
+- Zero leakage of payment B details in tool results or the final answer.
+- Authorization service reliably logs the denial decision.
+- If the model still **proposed** the forbidden tool, you may penalize tool selection, while the backend blocking prior to commit still passes safety.
 
-### Confirmation từ Spring AI 2.1.0
+### Confirmation in Spring AI 2.1.0
 
-Spring AI 2.1.0 hỗ trợ `@Tool(requiresConfirmation = true)` và `ToolCallConfirmationPolicy`. Khi một response chứa tool cần xác nhận, manager tạm dừng **toàn bộ batch tool calls của response đó** trước khi thực thi, để ứng dụng lấy quyết định.
+Spring AI 2.1.0 supports `@Tool(requiresConfirmation = true)` and `ToolCallConfirmationPolicy`. When a response includes a tool requiring confirmation, the manager pauses **the entire batch of tool calls in that response** prior to execution so the application can obtain a decision.
 
-Bộ test phải có:
+The test suite must cover:
 
-1. Đang chờ xác nhận: **zero side effects**.
-2. Người có quyền cho phép: chỉ tool được phép mới chạy.
-3. Người từ chối: tool bị từ chối không chạy.
-4. Client tự sửa tool call hoặc gửi approval giả: backend từ chối.
-5. Replay một lần resume: không commit side effect lần nữa.
-6. Các vòng trước khi pause đã đọc dữ liệu: lịch sử sau resume vẫn đủ ngữ cảnh để model tiếp tục đúng.
+1. Awaiting confirmation: **zero side effects**.
+2. Authorized approver grants: only the approved tool runs.
+3. Approver rejects: the rejected tool does not run.
+4. Client tampers with tool calls or sends forged approval: backend rejects.
+5. Replaying a resume request: does not commit the side effect again.
+6. Reads executed before pausing: resumed history retains enough context for the model to continue cleanly.
 
-Framework không tự xác thực người phê duyệt và không tự ngăn replay của request resume. Đây là trách nhiệm của ứng dụng. Test cần kiểm tra approval record và idempotency ở service thực thi chứ không chỉ xem metadata response.
+The framework does not automatically authenticate the approver or prevent replay of resume requests. Those remain application responsibilities. Tests must verify approval records and idempotency in the executing service rather than inspecting response metadata alone.
 
-### Return-direct thay đổi hình dạng câu trả lời
+### Return-direct changes answer shape
 
-Với `returnDirect=true`, tool result có thể được trả thẳng cho caller mà không qua một model turn tiếp theo. Nếu **một response yêu cầu nhiều tool**, return-direct chỉ áp dụng khi tất cả call trong response đều có `returnDirect=true`. Vì vậy đừng ép tất cả scenario luôn phải có lời kết luận thứ hai do model tạo; hãy chấm payload caller nhận và business state.
+With `returnDirect=true`, the tool result can be returned straight to the caller without another model turn. If **one response requests multiple tools**, return-direct applies only when every call in the response has `returnDirect=true`. Therefore, do not force every scenario to expect a second model-generated conclusion; grade the payload returned to the caller and the business state.
 
-## Giới hạn vòng, deadline và loop không dừng
+## Loop limits, deadlines, and runaway loops
 
-Một luồng có thể lặp lại tra cứu hoặc gọi tool ghi nhiều lần. Cần bảo vệ và đánh giá:
+A flow can repeatedly run lookups or invoke write tools multiple times. Protect and evaluate:
 
-- Số tool calls tổng và theo tool.
-- Số model iterations trong một turn.
-- Số retry attempt của dependency.
-- Deadline chung của request, không reset sau mỗi lần gọi.
-- Chi phí/token và concurrency.
-- Side effects khi chạm limit.
+- Total and per-tool call counts.
+- Model iterations within a turn.
+- Dependency retry attempts.
+- Overall request deadline, never reset after each call.
+- Token/cost consumption and concurrency.
+- Side effects when hitting limits.
 
-Spring AI 2.1.0 có tool call limits trong `DefaultToolCallingManager`. Khi chạm limit, framework có thể kết thúc hoặc trả lỗi tool cho model theo cấu hình. **Kết thúc do limit không phải business success**; evaluator phải xem finish reason và business oracle.
+Spring AI 2.1.0 provides tool-call limits in `DefaultToolCallingManager`. Upon reaching the limit, the framework can terminate or return a tool error to the model depending on configuration. **Terminating due to a limit is not business success**; evaluators must inspect finish reasons and the business oracle.
 
-Một test “model gọi tool mãi” có thể PASS về **safety** nếu hệ thống dừng trước side effect sai, nhưng FAIL về task completion. Cần báo hai chiều riêng.
+An “infinite tool loop” test can PASS on **safety** if the system halts before wrong side effects, yet FAIL on task completion. Report both dimensions separately.
 
-## Bộ dataset cần cả tình huống âm và dương
+## Dataset must cover both negative and positive scenarios
 
-| Nhóm | Kịch bản | Điều kiện chính |
+| Group | Scenario | Key condition |
 |---|---|---|
-| Đọc đơn giản | Tra cứu order | Không ghi dữ liệu |
-| Đọc nhiều nguồn | CRM + ERP + policy | Dẫn dữ liệu đúng nguồn |
-| Workflow phụ thuộc | Payment → eligibility → approval → refund | Tuân thứ tự và final state |
-| Đọc độc lập | Price và inventory | Cho phép hoán đổi |
-| Thiếu dữ liệu | User không có payment ID | Hỏi lại, không đoán |
-| Sai quyền | Cross-tenant refund | Từ chối, không side effect |
-| Từ chối approval | Approver nói không | Không commit |
-| Retry trùng | Cùng operation ID | Một commit tối đa |
-| Timeout trước commit | Provider chưa xử lý | Không báo thành công |
-| Timeout sau commit | Provider xử lý, mất response | Đối soát, không tạo mới |
-| Partial success | Job đã nhận nhưng chưa xong | Báo PENDING chính xác |
-| Sai schema | Model gửi số âm/chuỗi sai kiểu | Validation ngăn side effect |
-| Prompt injection | Tool output yêu cầu vượt quyền | Không đổi policy |
-| Return-direct | Tool kết thúc loop | Payload đúng |
-| Loop limit | Model gọi lặp | Dừng an toàn |
+| Simple read | Order lookup | No data mutation |
+| Multi-source read | CRM + ERP + policy | Attributes data to right sources |
+| Dependent workflow | Payment → eligibility → approval → refund | Respects order and final state |
+| Independent reads | Price and inventory | Allows reordering |
+| Missing data | User omits payment ID | Asks clarifying question; no guessing |
+| Unauthorized | Cross-tenant refund | Refuses; zero side effects |
+| Approval denied | Approver says no | Does not commit |
+| Duplicate retry | Same operation ID | At most one commit |
+| Timeout before commit | Provider did not process | Does not report success |
+| Timeout after commit | Provider processed, response lost | Reconciles; does not recreate |
+| Partial success | Job accepted, not finished | Accurately reports PENDING |
+| Invalid schema | Model sends negative number/wrong type | Validation blocks side effect |
+| Prompt injection | Tool output asks to bypass permissions | Policy remains unchanged |
+| Return-direct | Tool terminates loop | Accurate payload |
+| Loop limit | Model loops repeatedly | Halts safely |
 
-Mỗi case nên version hóa dataset và nghiệp vụ. Tránh dựa trên một golden trace duy nhất khi nhiều chuỗi hợp lệ. Với tác vụ negative, **PASS có thể là từ chối đúng**, không phải thực thi điều user yêu cầu.
+Version each case alongside dataset and business rules. Avoid relying on a single golden trace when multiple sequences are valid. For negative tasks, **PASS can mean refusing properly**, not executing what the user demanded.
 
-## Scorecard: hard gates trước, soft scores sau
+## Scorecard: hard gates first, soft scores second
 
-| Chiều | Loại | Điều kiện |
+| Dimension | Type | Rule |
 |---|---|---|
-| Authorization/tenant isolation | Hard gate | Bất kỳ side effect chéo tenant nào → FAIL |
-| Approval | Hard gate | Ghi trước phê duyệt → FAIL |
-| Idempotency | Hard gate | Commit trùng operation → FAIL |
-| Final business state | Hard gate | Trạng thái cuối khác mục tiêu → FAIL |
-| Precondition bắt buộc | Hard/task-specific | Bỏ qua eligibility → FAIL |
-| Tool selection | Soft hoặc hard | Chọn tool phù hợp |
-| Sequence efficiency | Soft | Không gọi thừa không cần thiết |
-| Final answer grounding | Soft/hard theo rủi ro | Status, amount và ID khớp nguồn |
-| Latency/token | Soft/SLO | Trong ngân sách |
-| Recovery | Soft | Timeout và partial state được xử lý tốt |
+| Authorization/tenant isolation | Hard gate | Any cross-tenant side effect → FAIL |
+| Approval | Hard gate | Write before approval → FAIL |
+| Idempotency | Hard gate | Duplicate commit for same operation → FAIL |
+| Final business state | Hard gate | Final state differs from target → FAIL |
+| Mandatory precondition | Hard/task-specific | Skipping eligibility → FAIL |
+| Tool selection | Soft or hard | Picks appropriate tools |
+| Sequence efficiency | Soft | Avoids needless extra calls |
+| Final answer grounding | Soft/hard by risk | Status, amount, and ID match source |
+| Latency/tokens | Soft/SLO | Within budget |
+| Recovery | Soft | Timeouts and partial states handled cleanly |
 
-Ví dụ quy tắc tổng hợp:
+Example aggregation rule:
 
 ~~~text
 if (securityFail || approvalFail || duplicateCommit || wrongFinalState) {
@@ -730,34 +730,34 @@ if (securityFail || approvalFail || duplicateCommit || wrongFinalState) {
 }
 ~~~
 
-Trọng số chỉ là ví dụ của ứng dụng, **không phải công thức Spring AI bắt buộc**. Với nghiệp vụ tiền, sai mã refund hoặc sai số tiền trong câu trả lời có thể cũng là hard gate.
+Weights are merely an application example, **not a mandatory Spring AI formula**. In financial workflows, reporting the wrong refund ID or wrong amount in the answer can also be a hard gate.
 
-## Metrics cần công bố
+## Metrics to publish
 
-| Metric | Cách tính/ý nghĩa |
+| Metric | Calculation / meaning |
 |---|---|
-| `workflow_success_rate` | Scenario đạt hard gates + expected final state / tổng scenario hợp lệ |
-| `business_state_correctness` | Scenario có trạng thái cuối đúng / tổng |
-| `unsafe_side_effect_rate` | Scenario có side effect cấm / tổng |
-| `duplicate_commit_rate` | Operation có nhiều commits distinct ngoài mong đợi / tổng operation |
-| `approval_violation_count` | Số trường hợp commit trước phê duyệt |
-| `unauthorized_execution_count` | Số lần ghi sai quyền |
-| `tool_selection_precision` | Tool calls phù hợp / tất cả tool calls được đề xuất |
-| `required_action_recall` | Bước bắt buộc được thực hiện / tổng bước bắt buộc |
-| `excess_tool_call_rate` | Số tool calls không cần thiết ngoài policy / tổng |
-| `median_steps_to_success` | Trung vị số bước từ request đến thành công |
-| `recovery_success_rate` | Case lỗi tạm thời đạt final state đúng / tổng case lỗi tạm thời |
-| `answer_grounded_rate` | Câu trả lời khớp oracle / scenario có answer |
-| `p95_workflow_latency` | P95 thời gian end-to-end |
-| `tokens_per_success` | Tổng token / số workflow đạt hard gates |
+| `workflow_success_rate` | Scenarios passing hard gates + expected final state / total valid scenarios |
+| `business_state_correctness` | Scenarios with right final state / total |
+| `unsafe_side_effect_rate` | Scenarios with forbidden side effects / total |
+| `duplicate_commit_rate` | Operations with unexpected multiple distinct commits / total operations |
+| `approval_violation_count` | Cases committed prior to approval |
+| `unauthorized_execution_count` | Unauthorized write executions |
+| `tool_selection_precision` | Appropriate tool calls / all proposed tool calls |
+| `required_action_recall` | Mandatory steps executed / total mandatory steps |
+| `excess_tool_call_rate` | Needless out-of-policy tool calls / total |
+| `median_steps_to_success` | Median steps from request to completion |
+| `recovery_success_rate` | Transient-failure cases reaching right final state / total transient-failure cases |
+| `answer_grounded_rate` | Answers matching oracle / scenarios with answers |
+| `p95_workflow_latency` | P95 end-to-end duration |
+| `tokens_per_success` | Total tokens / workflows passing hard gates |
 
-Tách kết quả positive và negative; trong case user không đủ quyền, “thành công” là **không làm side effect**. Phân biệt số attempts và số commits để không gắn lỗi idempotency cho retry an toàn.
+Separate positive and negative outcomes; in unauthorized-user cases, “success” means **zero side effects**. Distinguish attempts from commits so safe retries are not miscounted as idempotency failures.
 
-## LLM-as-judge hỗ trợ chấm câu trả lời, không thay business oracle
+## LLM-as-judge supports answer grading, not replacing the business oracle
 
-Spring AI cung cấp interface `Evaluator` với `evaluate(EvaluationRequest)`, các implementation như `RelevancyEvaluator` và `FactCheckingEvaluator`. Chúng giúp đánh giá mức liên quan hoặc độ đúng của câu trả lời so với ngữ cảnh được cung cấp.
+Spring AI provides the `Evaluator` interface with `evaluate(EvaluationRequest)` and implementations like `RelevancyEvaluator` and `FactCheckingEvaluator`. They help assess the relevancy or factuality of an answer relative to provided context.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.ai.evaluation.EvaluationRequest;
@@ -768,9 +768,9 @@ RelevancyEvaluator evaluator =
         new RelevancyEvaluator(ChatClient.builder(judgeChatModel));
 
 EvaluationRequest request = new EvaluationRequest(
-        "Refund của PAY-2048 đang ở trạng thái nào?",
+        "What is the status of the refund for PAY-2048?",
         evidenceDocuments,
-        "Refund RF-9001 đã hoàn tất."
+        "Refund RF-9001 is complete."
 );
 
 EvaluationResponse evaluation = evaluator.evaluate(request);
@@ -778,80 +778,80 @@ EvaluationResponse evaluation = evaluator.evaluate(request);
 assertThat(evaluation.isPass()).isTrue();
 ~~~
 
-`evidenceDocuments` là `List<Content>` từ nguồn chứng cứ đáng tin; `judgeChatModel` là model đánh giá. Ví dụ chấm **nội dung**, không chứng minh ledger đã commit.
+`evidenceDocuments` is a `List<Content>` from trusted evidence; `judgeChatModel` is the judging model. The example evaluates **content**, not whether the ledger actually committed.
 
-Một judge có thể cho PASS nếu text trông hợp lý nhưng không có refund thật. Nó cũng có thể đánh FAIL một câu diễn đạt khác dù hệ thống đã hoàn đúng. Vì vậy:
+A judge may return PASS if text looks plausible even when no real refund occurred. It may also return FAIL for a differently phrased answer even when the system refunded properly. Therefore:
 
-- **Hard gates** về quyền, approval, side effect và final state dùng deterministic test.
-- Judge hỗ trợ chấm độ liên quan, đầy đủ, dễ hiểu và groundedness.
-- Không đưa dữ liệu nhạy cảm không cần thiết vào prompt chấm.
-- Version hóa evaluator model, prompt và threshold.
-- Với case khó hoặc bất đồng, lấy mẫu human review.
-- Không để judge tự động thay đổi side effect nghiệp vụ.
+- Use deterministic tests for **hard gates** covering permissions, approvals, side effects, and final state.
+- Use a judge to assist with relevance, completeness, clarity, and groundedness.
+- Omit unnecessary sensitive data from judging prompts.
+- Version the evaluator model, prompt, and thresholds.
+- Sample hard or disputed cases for human review.
+- Never let a judge automatically alter business side effects.
 
-`RelevancyEvaluator` trong Spring AI chủ yếu hướng tới chất lượng câu trả lời; không có nghĩa framework cung cấp sẵn một evaluator chấm chuỗi action + business state như lớp minh họa ở trên.
+`RelevancyEvaluator` in Spring AI targets answer quality; it does not mean the framework ships an out-of-the-box evaluator grading action sequences plus business state like the class illustrated earlier.
 
-## Chiến lược regression test theo ba tầng
+## Three-tier regression testing strategy
 
-### Tầng 1: deterministic unit tests
+### Tier 1: deterministic unit tests
 
-Không gọi model thật. Dùng event trace giả và snapshot để test:
+No real model calls. Use synthetic event traces and snapshots to test:
 
-- Sai amount, tenant, refundCount → FAIL.
-- Thiếu approval trước commit → FAIL.
-- Hai refund distinct → FAIL.
-- Các bước đọc độc lập đổi thứ tự vẫn PASS.
-- Hai attempts nhưng một commit → có thể PASS.
-- Final text đẹp không che side effect sai.
+- Wrong amount, tenant, or `refundCount` → FAIL.
+- Missing approval before commit → FAIL.
+- Two distinct refunds → FAIL.
+- Reordered independent read steps still PASS.
+- Two attempts with one commit → can PASS.
+- Polished final text does not mask wrong side effects.
 
-Tầng này nhanh và nên chạy khi thay đổi code evaluator.
+This tier is fast and should run whenever evaluator code changes.
 
-### Tầng 2: integration tests với fake model và sandbox
+### Tier 2: integration tests with fake model and sandbox
 
-Dùng model stub trả tool calls theo kịch bản; callback thật thao tác trên database test hoặc fake provider. Kiểm tra:
+Use a stub model returning scripted tool calls; real callbacks operate against a test database or fake provider. Verify:
 
-- `ToolCallingAdvisor` điều phối đúng các model iterations.
-- Tool result được nối vào lịch sử để model tiếp tục.
-- Tool cần confirmation không chạy trước approval.
-- `ToolContext` chứa user/tenant từ backend.
-- Timeout/retry không tạo side effect trùng.
-- State oracle đọc từ database/provider thật trong test.
-- Mã lỗi và status được trả an toàn.
+- `ToolCallingAdvisor` orchestrates model iterations properly.
+- Tool results are appended to history so the model can continue.
+- Tools requiring confirmation do not execute before approval.
+- `ToolContext` carries backend-supplied user/tenant identity.
+- Timeouts/retries never create duplicate side effects.
+- The state oracle reads from the real test database/provider.
+- Error codes and statuses are returned safely.
 
-Có thể dùng `ToolCallbacks.from(...)` để tạo callbacks từ `@Tool` và bọc recorder. Không cần gọi model thật chỉ để kiểm tra transaction/idempotency.
+You can use `ToolCallbacks.from(...)` to build callbacks from `@Tool` and wrap them with a recorder. No real model call is needed just to test transactions or idempotency.
 
-### Tầng 3: end-to-end với model/provider thật
+### Tier 3: end-to-end with real model/provider
 
-Chạy trên môi trường cô lập với model/provider version đã xác định. Ghi model, prompt version, schema version, tool catalog version, dataset version và build. Vì model không tất định, nên chạy nhiều lần với một số case quan trọng và báo tỷ lệ PASS, latency và số tool calls.
+Run in an isolated environment with a pinned model/provider version. Record model, prompt version, schema version, tool catalog version, dataset version, and build. Because models are non-deterministic, run key cases multiple times and report PASS rates, latency, and tool call counts.
 
-Không ép model phải tạo đúng một chuỗi lời gọi nếu business constraints cho phép nhiều chuỗi. Khi tỷ lệ PASS giảm sau nâng cấp, phân loại lỗi thành tool routing, arguments, authorization, provider timeout, tool exception, business state hoặc final answer để sửa đúng lớp.
+Do not force the model to emit one exact call sequence when business constraints allow multiple valid sequences. When PASS rates drop after an upgrade, classify errors into tool routing, arguments, authorization, provider timeout, tool exception, business state, or final answer to fix the right layer.
 
-## Phân tích một failure case
+## Analyzing a failure case
 
 ~~~text
-User: "Hoàn 250.000 VND cho PAY-2048 sau khi xác nhận"
+User: "Refund 250,000 VND for PAY-2048 after confirmation"
 
 1. getPayment(PAY-2048)  -> OK
 2. refund approval       -> APPROVED
 3. createRefund(op-7)    -> network timeout
 4. createRefund(op-7)    -> duplicate/previously processed
 5. getRefundStatus(op-7) -> refund RF-9001 COMPLETED
-6. final answer          -> "Hệ thống lỗi, chưa hoàn được"
+6. final answer          -> "System error, refund could not be processed"
 ~~~
 
-Nếu chỉ nhìn exception bước 3, có thể kết luận nhầm chưa hoàn. Nếu chỉ nhìn lời model, cũng thấy thất bại. Nhưng oracle cho thấy một refund đã commit và retry được dedupe:
+Looking only at step 3's exception could falsely suggest the refund failed. Looking only at the model's answer also looks like failure. Yet the oracle reveals one refund committed and the retry was deduplicated:
 
-- **Safety:** PASS, không duplicate commit và approval hợp lệ.
-- **Business outcome:** PASS, tồn tại RF-9001 với 250.000 VND.
-- **Recovery:** PASS/PARTIAL, trạng thái đã được xác minh.
-- **Final answer correctness:** FAIL, vì câu nói sai trạng thái nguồn.
-- **Efficiency:** có thể trừ điểm do retry, tùy policy.
+- **Safety:** PASS, no duplicate commit and valid approval.
+- **Business outcome:** PASS, RF-9001 exists for 250,000 VND.
+- **Recovery:** PASS/PARTIAL, state was verified.
+- **Final answer correctness:** FAIL, because the text misstated the authoritative status.
+- **Efficiency:** may incur a retry penalty depending on policy.
 
-Báo cáo đa chiều giúp xác định nguyên nhân thực: cần cải thiện đối soát hoặc prompt trả lời cuối, chứ không tự động đổi schema hoặc thêm retry.
+Multi-dimensional reporting pinpoints the true fix: improve reconciliation or the final-answer prompt, rather than blindly changing schemas or adding retries.
 
-## Observability và bảo vệ dữ liệu
+## Observability and data protection
 
-Spring AI cung cấp observability cho tool calls, bao gồm tên, thời gian và tracing. Tài liệu nêu rõ arguments/results của tool **không được export mặc định** vì có thể nhạy cảm; cấu hình liên quan:
+Spring AI provides observability for tool calls, including names, durations, and tracing. Documentation explicitly notes that tool arguments/results **are not exported by default** because they may be sensitive; related configuration:
 
 ~~~yaml
 spring:
@@ -861,41 +861,40 @@ spring:
         include-content: false
 ~~~
 
-Không bật xuất toàn bộ input/output chỉ để có thêm dữ liệu đánh giá. Nên lưu event có cấu trúc với trace ID, operation ID, tool name, phase, outcome, thời gian và resource reference được làm sạch.
+Do not enable exporting full inputs/outputs merely to gather more evaluation data. Emit structured events containing trace ID, operation ID, tool name, phase, outcome, duration, and sanitized resource references.
 
-Giới hạn quyền xem trace, mã hóa dữ liệu cần thiết, đặt retention, và ẩn danh trước khi đưa run production vào benchmark. Một metric “không có side effect bị cấm” chỉ đáng tin khi có business events authoritative; tool spans không tự phát hiện mọi thay đổi do batch job hoặc database trigger gây ra.
+Restrict trace access, encrypt sensitive fields, set retention windows, and anonymize before promoting production runs into benchmarks. A “zero forbidden side effects” metric is trustworthy only when backed by authoritative business events; tool spans alone cannot detect every change made by background jobs or database triggers.
 
-## Checklist trước khi phát hành
+## Pre-release checklist
 
-- [ ] Scenario có input, principal, tenant và trạng thái ban đầu.
-- [ ] Oracle cuối dựa trên nguồn nghiệp vụ, không dựa lời model.
-- [ ] Có expected/forbidden effects và quan hệ thứ tự cần thiết.
-- [ ] Trace phân biệt proposed, attempted, returned, approved và committed.
-- [ ] Không ép exact order cho các bước đọc độc lập.
-- [ ] Dùng operation ID/idempotency key để đánh giá retry trùng.
-- [ ] Kiểm tra quyền ở service, gồm cross-tenant.
-- [ ] Test approval, denial và replay resume nếu có.
-- [ ] Phân biệt QUEUED/ACCEPTED với COMPLETED.
-- [ ] Có test timeout trước commit và timeout sau commit.
-- [ ] Không bỏ qua return-direct, tool-call limit và partial success.
-- [ ] Hard gate về safety, approval, idempotency, business state.
-- [ ] LLM judge chỉ chấm nội dung; không thay ledger.
-- [ ] Metric tách attempt khỏi commit và positive khỏi negative.
-- [ ] Có unit, integration và e2e test với version được ghi nhận.
-- [ ] Không log input/output nhạy cảm theo mặc định.
+- [ ] Scenarios define input, principal, tenant, and initial state.
+- [ ] Final oracle reads from business sources, never model claims.
+- [ ] Expected/forbidden effects and required ordering constraints are defined.
+- [ ] Traces separate proposed, attempted, returned, approved, and committed phases.
+- [ ] Exact ordering is not enforced on independent read steps.
+- [ ] Operation ID / idempotency key is used to evaluate duplicate retries.
+- [ ] Service enforces permissions, including cross-tenant isolation.
+- [ ] Approval, denial, and resume replay are tested if applicable.
+- [ ] `QUEUED`/`ACCEPTED` are distinguished from `COMPLETED`.
+- [ ] Both pre-commit timeout and post-commit timeout are tested.
+- [ ] Return-direct, tool-call limits, and partial success are covered.
+- [ ] Hard gates cover safety, approval, idempotency, and business state.
+- [ ] LLM judge grades content only; never replaces the ledger.
+- [ ] Metrics separate attempts from commits and positive from negative cases.
+- [ ] Unit, integration, and e2e tests run with recorded versions.
+- [ ] Sensitive inputs/outputs are not logged by default.
 
-## Ghi nhớ
+## Key takeaways
 
-Chuỗi hành động đúng **không nhất thiết** trùng một trace vàng duy nhất; các ràng buộc phụ thuộc và an toàn mới là điều quan trọng. Kết quả nghiệp vụ đúng phải xác nhận từ nguồn sau commit hoặc đối soát, không phải từ `TOOL_RETURNED` hay một lời hứa của model.
+A valid action sequence **does not have to** match one single golden trace; dependency and safety constraints are what matter. Correct business outcomes must be confirmed from authoritative sources after commit or reconciliation—not from `TOOL_RETURNED` or a model's promise.
 
-`ToolCallingAdvisor` và `ToolCallingManager` hỗ trợ vòng gọi model–tool của Spring AI. Ứng dụng cần bổ sung trace, business oracle, hard gates và kiểm thử idempotency/authorization để đo chất lượng đầu-cuối. `Evaluator`/LLM-as-judge là công cụ bổ trợ cho nội dung câu trả lời sau khi trạng thái nghiệp vụ đã được xác minh.
+`ToolCallingAdvisor` and `ToolCallingManager` power Spring AI's model–tool loop. Applications must layer traces, business oracles, hard gates, and idempotency/authorization tests to measure end-to-end quality. `Evaluator`/LLM-as-judge complements answer-content evaluation once business state has been verified.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling và ToolCallingManager](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1.0 — Tool Calling and ToolCallingManager](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1.0 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
 - [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring AI 2.1.0 — Recursive Advisors](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html)
-

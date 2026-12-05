@@ -1,42 +1,42 @@
-# Shutdown graceful trong container khi triển khai Spring Batch
+# Graceful Shutdown in Containers for Spring Batch Deployments
 
-Một Spring Batch Job có thể chạy hàng phút hoặc hàng giờ để xử lý hàng triệu bản ghi. Nếu container bị dừng đúng lúc đang ghi dữ liệu, việc khởi động lại không chỉ là vấn đề chạy lại ứng dụng: hệ thống phải xác định chunk nào đã commit, trạng thái nào đã lưu trong `JobRepository` và liệu tác vụ mới có ghi trùng hay bỏ sót dữ liệu không. Bởi vậy, **graceful shutdown** là một phần của thiết kế xử lý dữ liệu an toàn, đặc biệt khi mở rộng bằng multi-threaded steps, parallel steps, partitioning và worker phân tán.
+A Spring Batch Job can run for minutes or hours processing millions of records. If a container is stopped right while writing data, restarting is not merely re-running the app: the system must determine which chunks committed, what state is persisted in `JobRepository`, and whether a new run could duplicate or skip records. Therefore, **graceful shutdown** is part of safe data-processing design—especially when scaling with multi-threaded steps, parallel steps, partitioning, and distributed workers.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, thuộc chương **Triển khai**, bài học này hướng dẫn cách phối hợp vòng đời container với cơ chế stop/restart của Spring Batch, lựa chọn thời gian chờ hợp lý và kiểm tra khả năng phục hồi bằng tình huống thực tế.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, within the **Deployment** chapter, this lesson explains how to coordinate container lifecycles with Spring Batch's stop/restart mechanisms, choose sensible wait budgets, and validate recovery through realistic test scenarios.
 
-## 1. Graceful shutdown có nghĩa là gì?
+## 1. What does graceful shutdown mean?
 
-Graceful shutdown là quá trình nhận tín hiệu dừng, **ngừng nhận thêm công việc**, cho các công việc đang xử lý hoàn tất tại điểm an toàn, lưu trạng thái cần thiết và thoát tiến trình trong khoảng thời gian cho phép.
+Graceful shutdown is the process of receiving a stop signal, **halting intake of new work**, letting in-flight tasks finish at a safe boundary, persisting required state, and exiting within the allotted time window.
 
-Với Spring Batch, một lần dừng an toàn thường cần:
+For Spring Batch, a safe stop typically requires:
 
-1. Dừng nhận thêm partition, chunk hoặc message mới từ nguồn công việc.
-2. Yêu cầu những `JobExecution`/`StepExecution` đang chạy chuyển sang trạng thái dừng theo cơ chế của Spring Batch.
-3. Để transaction đang thực hiện hoàn tất hoặc rollback đúng cách; ghi nhận checkpoint cho dữ liệu đã commit.
-4. Quan sát trạng thái cuối trong `JobRepository`, log và metrics.
-5. Đóng tài nguyên trước khi container hết thời gian chờ; nếu cần tiếp tục, restart có kiểm soát dựa trên metadata bền vững.
+1. Stopping intake of new partitions, chunks, or messages from the work source.
+2. Requesting active `JobExecution`/`StepExecution` instances to transition to a stopped state via Spring Batch mechanisms.
+3. Letting in-flight transactions commit or roll back cleanly; persisting checkpoints for committed data.
+4. Observing terminal status in `JobRepository`, logs, and metrics.
+5. Closing resources before the container grace period expires; if continuation is needed, restarting cleanly from durable metadata.
 
-**Không đồng nhất graceful shutdown với `Thread.interrupt()` hay việc đóng JVM.** Tín hiệu dừng tiến trình là khởi đầu của quy trình, còn kết quả an toàn phụ thuộc vào logic Spring Batch, transaction, reader/writer và tài nguyên bên ngoài.
+**Never equate graceful shutdown with `Thread.interrupt()` or closing the JVM.** The termination signal starts the process, while a safe outcome depends on Spring Batch logic, transactions, readers/writers, and external resources.
 
-| Kịch bản | Hệ quả thường gặp | Có bảo đảm graceful không? |
+| Scenario | Typical outcome | Is graceful guaranteed? |
 |---|---|---|
-| Kubernetes gửi `SIGTERM` và cho thời gian chờ | Ứng dụng có cơ hội dừng có kiểm soát | Có thể, nếu ứng dụng xử lý shutdown và còn đủ thời gian |
-| Người vận hành yêu cầu `JobOperator.stop(executionId)` | Spring Batch nhận yêu cầu stop; Job dừng ở điểm phù hợp | Có thể, nếu logic Step/Tasklet phản hồi yêu cầu |
-| Container bị `SIGKILL` sau khi hết grace period | Tiến trình bị kết thúc lập tức | Không |
-| Container bị OOMKilled | Tiến trình có thể bị kết thúc mà không chạy callback shutdown | Không |
-| Node mất nguồn hoặc runtime gặp lỗi nặng | Tiến trình ngừng đột ngột | Không |
-| Job đã chạy xong bình thường | Job kết thúc với trạng thái hoàn tất theo logic nghiệp vụ | Không phải tình huống shutdown giữa chừng |
+| Kubernetes sends `SIGTERM` with a grace period | App gets a chance to shut down cleanly | Possibly, if the app handles shutdown and time suffices |
+| Operator invokes `JobOperator.stop(executionId)` | Spring Batch records stop request; Job stops at a safe boundary | Possibly, if Step/Tasklet logic honors stop requests |
+| Container receives `SIGKILL` after grace expires | Process is killed immediately | No |
+| Container is OOMKilled | Process may die without running shutdown callbacks | No |
+| Node loses power or runtime crashes hard | Process stops abruptly | No |
+| Job completes normally | Job finishes with terminal status per business logic | Not a mid-run shutdown scenario |
 
-Thiết kế tốt phải **chịu được cả dừng graceful lẫn dừng đột ngột**. Graceful shutdown làm giảm số công việc phải phục hồi, nhưng không thể thay thế thiết kế restart-safe.
+A sound design must **survive both graceful stops and abrupt kills**. Graceful shutdown reduces how much work needs recovery, yet never replaces restart-safe design.
 
-## 2. Điều gì xảy ra khi Kubernetes dừng Pod?
+## 2. What happens when Kubernetes stops a Pod?
 
-Khi một Pod bị xóa, scale down, eviction theo cách cho phép grace period hoặc được thay thế trong quá trình rollout, kubelet thường thực hiện chuỗi hành động:
+When a Pod is deleted, scaled down, gracefully evicted, or replaced during a rollout, kubelet normally executes this sequence:
 
-1. Pod bước vào quá trình kết thúc; grace-period countdown bắt đầu.
-2. Nếu container có lifecycle hook `preStop`, kubelet chạy hook đó trong khoảng thời gian grace period.
-3. Container runtime gửi tín hiệu kết thúc, thường là `SIGTERM`, đến tiến trình chính của container.
-4. Ứng dụng có thời gian đóng hoặc hoàn tất tác vụ; khi hết thời gian chờ, runtime có thể cưỡng bức kết thúc bằng `SIGKILL`.
+1. The Pod enters termination; the grace-period countdown begins.
+2. If the container defines a `preStop` lifecycle hook, kubelet runs it within the grace period.
+3. The container runtime sends a termination signal, typically `SIGTERM`, to the container's main process.
+4. The app gets time to close or finish work; once the deadline expires, the runtime can force-kill via `SIGKILL`.
 
 ```mermaid
 sequenceDiagram
@@ -45,29 +45,29 @@ sequenceDiagram
     participant B as Spring Batch
     participant R as JobRepository/DB
 
-    K->>K: Bắt đầu grace period
-    opt Có preStop
+    K->>K: Start grace period
+    opt preStop defined
         K->>A: preStop hook
     end
-    K->>A: SIGTERM đến PID 1
-    A->>B: Yêu cầu stop/drain
-    B->>B: Hoàn tất hoặc rollback công việc đang chạy
-    B->>R: Ghi checkpoint và trạng thái
-    R-->>B: Xác nhận
-    B-->>A: Hoàn tất dừng (khi đủ thời gian)
-    A-->>K: Tiến trình thoát
-    opt Hết grace period khi tiến trình chưa thoát
+    K->>A: SIGTERM to PID 1
+    A->>B: Request stop/drain
+    B->>B: Finish or roll back in-flight work
+    B->>R: Persist checkpoint and status
+    R-->>B: Confirm
+    B-->>A: Finish stop (if time suffices)
+    A-->>K: Process exits
+    opt Grace period expires before process exits
         K->>A: SIGKILL
     end
 ```
 
-Thời gian trong `preStop` **được tính vào cùng ngân sách grace period**. Một hook chỉ `sleep 60` trong Pod có `terminationGracePeriodSeconds: 60` có thể tiêu hết thời gian cần cho Spring Batch hoàn tất chunk. Không dùng `preStop` như một phép trì hoãn vô điều kiện.
+Time spent in `preStop` **counts against the same grace-period budget**. A `sleep 60` hook in a Pod with `terminationGracePeriodSeconds: 60` can burn the entire window Spring Batch needed to finish a chunk. Never use `preStop` as an unconditional delay.
 
-### PID 1 và tín hiệu của JVM
+### PID 1 and JVM signals
 
-Trong container, tín hiệu thường đến **PID 1**. Nếu entrypoint là shell script khởi chạy `java` như tiến trình con mà không chuyển tiếp tín hiệu, JVM có thể không nhận `SIGTERM` đúng lúc.
+In containers, signals go to **PID 1**. If the entrypoint is a shell script launching `java` as a child process without forwarding signals, the JVM may never receive `SIGTERM` in time.
 
-Ưu tiên cách khởi chạy Java trực tiếp:
+Prefer invoking Java directly:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -76,7 +76,7 @@ COPY target/batch-app.jar /app/batch-app.jar
 ENTRYPOINT ["java", "-jar", "/app/batch-app.jar"]
 ```
 
-Nếu cần shell wrapper, hãy chuyển quyền điều khiển bằng `exec`:
+If a shell wrapper is required, replace the shell process using `exec`:
 
 ```sh
 #!/bin/sh
@@ -84,30 +84,30 @@ set -eu
 exec java -jar /app/batch-app.jar
 ```
 
-Khi dùng Spring Boot, shutdown hook của ứng dụng thường đóng `ApplicationContext` khi JVM nhận tín hiệu kết thúc bình thường. Đây là điểm thích hợp để **yêu cầu Spring Batch dừng**. Tuy nhiên, việc đóng context hay bật graceful shutdown của web server **không tự động bảo đảm** rằng một Step đang xử lý dữ liệu đã checkpoint xong.
+With Spring Boot, the application shutdown hook normally closes `ApplicationContext` when the JVM receives a normal termination signal. That is a natural hook to **request Spring Batch to stop**. Still, closing the context or enabling web-server graceful shutdown **does not automatically guarantee** a data-processing Step has finished checkpointing.
 
-## 3. Phân biệt graceful shutdown của Spring Boot và stop của Spring Batch
+## 3. Distinguishing Spring Boot graceful shutdown from Spring Batch stop
 
-Ba cơ chế sau giải quyết những việc khác nhau:
+These three mechanisms solve different problems:
 
-| Cơ chế | Vai trò | Giới hạn |
+| Mechanism | Role | Limitation |
 |---|---|---|
-| Kubernetes `terminationGracePeriodSeconds` | Cho tiến trình một khoảng thời gian trước khi cưỡng bức kết thúc | Không biết chunk đang chạy đến đâu |
-| Spring Boot `server.shutdown=graceful` | Cho web server ngừng nhận request mới và hoàn tất request hiện có | Không thay thế giao thức dừng của Job/Step |
-| Spring Batch `JobOperator.stop(executionId)` | Yêu cầu một JobExecution đang chạy dừng lại | Là yêu cầu **bất đồng bộ**; không có nghĩa Job đã `STOPPED` khi phương thức trả về |
+| Kubernetes `terminationGracePeriodSeconds` | Gives the process a window before forced termination | Unaware of where chunks stand |
+| Spring Boot `server.shutdown=graceful` | Stops the web server from taking new HTTP requests and drains active ones | Does not replace Job/Step stop protocols |
+| Spring Batch `JobOperator.stop(executionId)` | Requests an active `JobExecution` to stop | **Asynchronous** request; does not mean the Job is already `STOPPED` when the call returns |
 
-Một số điều cần nhớ:
+Key points to remember:
 
-- Khi được yêu cầu stop, Spring Batch ghi nhận ý định dừng và các Step hợp tác với cơ chế stop ở điểm kiểm tra phù hợp. Trong chunk-oriented processing, việc dừng thường có thể diễn ra **sau khi chunk đang chạy hoàn tất**; thời điểm cụ thể phụ thuộc reader, processor, writer và kiểu Step.
-- Tasklet chạy một vòng lặp dài, gọi API không có timeout hoặc bị kẹt I/O có thể không phản hồi stop trong grace period. Logic Tasklet dài cần chủ động kiểm tra tín hiệu dừng hoặc chia công việc thành các đơn vị có checkpoint.
-- `stop()` không tương đương `kill()`, không hoàn tác những commit đã hoàn thành, và không đảm bảo giao dịch ngoài database chính tự rollback.
-- Trạng thái trung gian có thể là `STOPPING` trước khi Job kết thúc thành `STOPPED`. Nếu tiến trình bị giết quá sớm, trạng thái trong repository có thể vẫn là `STARTED`/`STOPPING` hoặc chưa phản ánh đúng trạng thái hệ thống.
+- When asked to stop, Spring Batch records the stop intent and cooperative Steps honor it at safe checkpoints. In chunk-oriented processing, stopping usually occurs **after the current chunk completes**; exact behavior depends on reader, processor, writer, and Step type.
+- A Tasklet running a tight `while` loop, calling APIs without timeouts, or blocked on I/O may ignore stop requests until the grace period expires. Long Tasklet logic must poll stop signals or break work into checkpointed units.
+- `stop()` is not `kill()`, does not undo already-committed chunks, and does not automatically roll back external non-DB transactions.
+- An intermediate status may be `STOPPING` before reaching `STOPPED`. If the process is killed too early, repository metadata may stay `STARTED`/`STOPPING` or lag behind actual state.
 
-Trong môi trường web có kết hợp API quản trị Job, `server.shutdown=graceful` có thể hữu ích, nhưng vẫn cần thiết kế riêng để ngừng nhận công việc batch và phối hợp với JobRepository.
+In web apps hosting Job admin APIs, `server.shutdown=graceful` helps, yet you still need explicit logic to stop batch intake and coordinate with `JobRepository`.
 
-## 4. Cấu hình Kubernetes Job có grace period
+## 4. Configuring a Kubernetes Job with a grace period
 
-Ví dụ một Kubernetes Job thực thi workload dữ liệu hữu hạn:
+Example Kubernetes Job executing a finite data workload:
 
 ```yaml
 apiVersion: batch/v1
@@ -139,43 +139,43 @@ spec:
               memory: "2Gi"
 ```
 
-Trong ví dụ, Kubernetes cho container một khoảng chờ danh nghĩa **120 giây** khi Pod bị kết thúc theo quy trình thông thường. Giá trị này không phải một lệnh yêu cầu Spring Batch dừng: ứng dụng vẫn cần xử lý sự kiện shutdown và phối hợp với JobRepository.
+Here Kubernetes gives the container a nominal **120-second** window during normal Pod termination. This value does not command Spring Batch to stop: the application must still handle the shutdown event and coordinate with `JobRepository`.
 
-`backoffLimit: 1` điều chỉnh cơ chế retry của **Kubernetes Job controller**. Nó không tương đương `retryLimit` của Spring Batch, cũng không tự thực hiện restart đúng ngữ nghĩa của `JobInstance`. Nếu Pod mới được tạo nhưng tham số Job thay đổi tùy tiện, hệ thống có thể chạy một instance mới thay vì tiếp tục execution cũ.
+`backoffLimit: 1` controls the **Kubernetes Job controller's** retry policy. It is neither Spring Batch's `retryLimit` nor a semantic `JobInstance` restart. If a replacement Pod launches with altered Job parameters, the system may create a brand-new instance instead of resuming the interrupted execution.
 
-**Lưu ý cực kỳ quan trọng:** Nếu Spring Batch đã dừng với `BatchStatus.STOPPED` nhưng tiến trình Java lại trả exit code `0`, Kubernetes có thể coi Pod/Job là **thành công**, mặc dù dữ liệu chưa được xử lý hết. Ngược lại, exit code khác `0` có thể khiến Job controller tạo Pod để retry. Cần có cơ chế ánh xạ kết quả Batch sang exit code và chiến lược restart phù hợp với loại workload; kiểm thử hành vi này trước khi triển khai.
+**Critical note:** If Spring Batch stops with `BatchStatus.STOPPED` while the Java process returns exit code `0`, Kubernetes may mark the Pod/Job **Succeeded** even though data remains unprocessed. Conversely, a non-zero exit code can prompt the Job controller to spawn a retry Pod. Design explicit Batch-status-to-exit-code mapping and restart orchestration suited to your workload, and test it before deploying.
 
-### Chọn `terminationGracePeriodSeconds` dựa trên số đo
+### Sizing `terminationGracePeriodSeconds` from measurements
 
-Một công thức suy nghĩ thực tế:
+A practical budgeting formula:
 
 ```text
-T_grace >= T_phát_hiện
-         + T_dừng_nhận_việc
-         + T_chunk_đang_chạy_tệ_nhất_hợp_lý
-         + T_commit_và_checkpoint
-         + T_đóng_tài_nguyên
-         + T_dự_phòng
+T_grace >= T_detection
+         + T_stop_intake
+         + T_reasonable_worst_in_flight_chunk
+         + T_commit_and_checkpoint
+         + T_close_resources
+         + T_buffer
 ```
 
-Ví dụ với số đo đại diện:
+Example with representative measurements:
 
-| Thành phần | Ngân sách giả định |
+| Component | Assumed budget |
 |---|---:|
-| Nhận tín hiệu và ngừng nhận việc mới | 5 giây |
-| Hoàn tất chunk đang chạy, bao gồm I/O | 50 giây |
-| Commit và ghi checkpoint | 10 giây |
-| Đóng tài nguyên/logging | 10 giây |
-| Dự phòng cho jitter và preStop (nếu có) | 25 giây |
-| **Tổng tối thiểu để cân nhắc** | **100 giây** |
+| Signal detection and stopping new intake | 5 seconds |
+| Finishing active chunk, including I/O | 50 seconds |
+| Commit and checkpoint persistence | 10 seconds |
+| Closing resources/logging | 10 seconds |
+| Buffer for jitter and `preStop` (if used) | 25 seconds |
+| **Minimum total to consider** | **100 seconds** |
 
-Có thể thử `terminationGracePeriodSeconds: 120`, dành khoảng **80–90 giây** cho logic drain trong ứng dụng và phần còn lại cho đóng context, log và biến động. Các con số chỉ có giá trị minh họa; phải đo p95/p99 của chunk, timeout giao tiếp database/API và thời gian stop khi chạy nhiều worker.
+You might trial `terminationGracePeriodSeconds: 120`, budgeting **80–90 seconds** for application draining and the rest for context closing, logs, and variance. Numbers are illustrative only; measure p95/p99 chunk durations, DB/API timeouts, and multi-worker stop times.
 
-Đặt grace period quá ngắn dễ dẫn đến SIGKILL giữa transaction; quá dài có thể làm Pod cũ tồn tại lâu, giữ kết nối hay lock và làm chậm rollout. Một HTTP request có timeout dài hơn grace period hoặc một chunk không có giới hạn thời gian là dấu hiệu cần sửa kiến trúc xử lý.
+Too short a grace period risks `SIGKILL` mid-transaction; too long keeps old Pods lingering, holding connections or locks and slowing rollouts. An HTTP request with a timeout longer than the grace period or an unbounded chunk signals an architectural flaw to fix.
 
-## 5. Ví dụ phối hợp shutdown với `JobOperator.stop`
+## 5. Coordinating shutdown with `JobOperator.stop`
 
-Đoạn code sau minh họa cách nhận `ContextClosedEvent` của Spring, gửi yêu cầu stop đến các execution của **một Job đã biết tên** và chờ tối đa 75 giây để quan sát trạng thái cuối. Mục tiêu là chỉ ra vị trí tích hợp; dự án thực tế cần gắn với cơ chế quản lý JobExecution, logging và exit code của chính ứng dụng.
+The snippet below illustrates listening for Spring's `ContextClosedEvent`, sending stop requests to active executions of **a known Job name**, and waiting up to 75 seconds for terminal states. Its goal is to show the integration hook; production apps must connect it to their own `JobExecution` ownership tracking, logging, and exit-code management.
 
 ```java
 import java.util.List;
@@ -219,7 +219,7 @@ public class BatchShutdownCoordinator {
 
         for (Long id : ids) {
             try {
-                jobOperator.stop(id); // Gửi yêu cầu, chưa phải đã dừng xong
+                jobOperator.stop(id); // Sends stop request; does not mean already stopped
             } catch (Exception ex) {
                 LOG.log(Level.WARNING, "Cannot stop execution " + id, ex);
             }
@@ -251,116 +251,116 @@ public class BatchShutdownCoordinator {
 }
 ```
 
-Để ví dụ hoạt động đúng ý định:
+For this example to work as intended:
 
-- `orderImportJob` phải là đúng tên Job trong `JobRepository`, và `JobOperator`/`JobExplorer` phải được cấu hình để truy cập chung metadata bền vững.
-- Ví dụ giả định **một Pod sở hữu Job duy nhất mang tên này**. Trong hệ thống nhiều Pod dùng chung `JobRepository`, `findRunningJobExecutions(JOB_NAME)` có thể trả về cả execution thuộc Pod khác; phải theo dõi **ID execution thực sự do tiến trình hiện tại sở hữu** trước khi gửi stop, tránh vô tình dừng công việc của Pod khác.
-- Listener chạy khi context đóng theo shutdown thông thường; nó **không chạy được** khi tiến trình bị `SIGKILL`, bị OOMKilled hoặc node mất nguồn.
-- Thời gian đợi 75 giây phải **ngắn hơn** ngân sách `terminationGracePeriodSeconds` để còn thời gian đóng tài nguyên. Listener có thể phát hiện thất bại, nhưng không đảm bảo toàn bộ hệ thống đã dừng trước SIGKILL.
-- Nếu Job có execution phân tán trên nhiều worker, chỉ stop manager chưa chắc đã drain mọi worker. Worker cần giao thức ngừng nhận việc, hoàn tất hoặc rollback in-flight và báo lại trạng thái.
-- Việc chờ trạng thái phải có timeout; không nên chờ vô hạn trong shutdown hook.
-- Ví dụ không tự điều phối exit code và không điều khiển riêng pool/queue của worker. Phải bổ sung theo kiến trúc triển khai cụ thể.
+- `orderImportJob` must match the exact Job name in `JobRepository`, and `JobOperator`/`JobExplorer` must share the persistent metadata store.
+- The snippet assumes **one Pod owns the sole running Job with this name**. In multi-Pod deployments sharing `JobRepository`, `findRunningJobExecutions(JOB_NAME)` returns executions belonging to other Pods too; track **which execution IDs this process actually owns** before calling stop so you never stop another Pod's job.
+- The listener runs during normal context shutdown; it **cannot run** on `SIGKILL`, OOMKilled, or node power loss.
+- The 75-second wait must be **shorter** than `terminationGracePeriodSeconds` to leave time for resource cleanup. The listener can detect timeouts, yet cannot guarantee the whole system stopped before `SIGKILL`.
+- If a Job fans out to remote workers, stopping only the manager does not drain every worker. Workers need their own intake-stop, in-flight finish/rollback, and status-reporting protocols.
+- Status polling must always be bounded by a timeout; never wait indefinitely inside a shutdown hook.
+- The snippet does not manage exit codes or worker pools/queues directly; add those per your deployment architecture.
 
-Với hệ thống lớn, có thể dùng component quản lý lifecycle riêng (chẳng hạn `SmartLifecycle`) để điều phối thứ tự dừng scheduler/consumer, Batch Job và hạ tầng dữ liệu. Nếu dùng Spring Boot, `spring.lifecycle.timeout-per-shutdown-phase` điều chỉnh thời gian chờ của các phase lifecycle nhưng **không tự nới** grace period của Kubernetes hoặc làm mọi Step dừng ngay lập tức.
+In larger systems, a dedicated lifecycle bean (such as `SmartLifecycle`) can order shutdown across schedulers/consumers, Batch Jobs, and data infrastructure. In Spring Boot, `spring.lifecycle.timeout-per-shutdown-phase` governs lifecycle phase waits, yet **does not extend** Kubernetes' grace period or force Steps to stop instantaneously.
 
-## 6. Điểm an toàn của chunk, transaction và checkpoint
+## 6. Safe points across chunks, transactions, and checkpoints
 
-Trong chunk-oriented processing, một chunk thường được đọc, xử lý, ghi và commit trong một transaction. Sau khi commit thành công, Spring Batch cập nhật metadata/`ExecutionContext` theo cơ chế Step và các `ItemStream` tham gia. Khi yêu cầu stop đến giữa chunk, mục tiêu là cho chunk hiện tại kết thúc an toàn rồi ghi nhận trạng thái; khi crash xảy ra, transaction chưa commit thường được rollback nếu tài nguyên giao dịch hỗ trợ.
+In chunk-oriented processing, a chunk is typically read, processed, written, and committed in one transaction. After commit succeeds, Spring Batch updates metadata/`ExecutionContext` per the Step and participating `ItemStream`s. When a stop arrives mid-chunk, the goal is letting the active chunk finish cleanly and persisting status; on a crash, uncommitted transactions typically roll back if the transactional resource supports it.
 
 ```mermaid
 flowchart TD
-    A[Nhận SIGTERM và yêu cầu stop] --> B{Chunk đang chạy?}
-    B -->|Không| E[Hoàn tất stop và lưu trạng thái]
-    B -->|Có| C[Tiếp tục xử lý trong giới hạn cho phép]
-    C --> D{Commit thành công?}
-    D -->|Có| E
-    D -->|Không| F[Rollback và phục hồi theo checkpoint]
-    E --> G[Job STOPPED nếu dừng thành công]
-    F --> H[Kiểm tra FAILED hoặc trạng thái cần xử lý]
+    A[Receive SIGTERM and stop request] --> B{Chunk running?}
+    B -->|No| E[Finish stop and persist status]
+    B -->|Yes| C[Continue processing within allowed limit]
+    C --> D{Commit succeeded?}
+    D -->|Yes| E
+    D -->|No| F[Roll back and recover from checkpoint]
+    E --> G[Job STOPPED if stop completed cleanly]
+    F --> H[Inspect FAILED or recovery-needed state]
 ```
 
-Phải phân biệt **transaction commit** và **side effect ngoài transaction**:
+Distinguish **transaction commits** from **out-of-transaction side effects**:
 
-| Hành động | Điều kiện khi bị dừng | Cách thiết kế an toàn |
+| Action | Behavior on stop | Safe design |
 |---|---|---|
-| Ghi vào DB dưới transaction phù hợp | Chưa commit thường có thể rollback | Dùng transaction manager đúng; không ghi vượt phạm vi commit |
-| Gọi HTTP API tạo đơn hàng | API có thể hoàn tất dù DB metadata chưa commit | Dùng idempotency key và cơ chế đối soát |
-| Publish message lên broker | Message có thể được gửi trước khi checkpoint hoàn tất | Dùng outbox hoặc cơ chế giao nhận/ack phù hợp |
-| Ghi file tạm | File có thể còn dang dở sau crash | Ghi file tạm theo tên riêng rồi publish bằng thao tác chuyển trạng thái có kiểm soát |
-| Đọc theo cursor không lưu vị trí | Restart có thể đọc lại từ đầu hoặc bỏ sót | `ItemStream`/checkpoint, keyset hoặc partition idempotent |
+| DB write inside proper transaction | Uncommitted writes usually roll back | Use proper transaction manager; keep writes inside commit scope |
+| HTTP API call creating an order | API call may succeed while DB metadata hasn't committed | Use idempotency keys and reconciliation |
+| Publishing messages to a broker | Message may dispatch before checkpoint persists | Use outbox or proper delivery/ACK mechanics |
+| Writing temporary files | Partial file may linger after crash | Write to unique temp paths, then publish via controlled state transition |
+| Reading via unpositioned cursor | Restart may reread from start or skip items | Use `ItemStream`/checkpoints, keysets, or idempotent partitions |
 
-Với multi-threaded step, trạng thái reader và vị trí checkpoint có thể khó tương ứng với thứ tự thực thi của các thread. Không mặc định rằng chỉ cần bật `saveState=true` là restart an toàn khi nhiều thread cùng đọc. Thiết kế phù hợp thường cần phân vùng dữ liệu độc lập, reader thread-safe và writer chống trùng.
+In multi-threaded steps, reader state and checkpoint positions rarely align cleanly with thread execution order. Never assume setting `saveState=true` makes multi-threaded reading restart-safe. Safe designs usually require independent data partitioning, thread-safe readers, and duplicate-safe writers.
 
-### Tasklet dài và thao tác có thể bị kẹt
+### Long Tasklets and blocking operations
 
-Một Tasklet tự viết có vòng `while` kéo dài hoặc một lệnh I/O chặn vô hạn sẽ làm yêu cầu stop phản hồi chậm. Cần chia tác vụ thành đơn vị ngắn, có timeout, rồi trả điều khiển cho Spring Batch kiểm tra tín hiệu dừng giữa các lần lặp:
+A custom `Tasklet` running a long `while` loop or unbounded blocking I/O reacts slowly to stop requests. Break work into short, bounded units with timeouts, returning control so Spring Batch can check stop flags between iterations:
 
 ```java
 @Override
 public RepeatStatus execute(
         StepContribution contribution, ChunkContext chunkContext) {
-    processOneBoundedUnit(); // Có timeout, không giữ kết nối vô hạn
+    processOneBoundedUnit(); // Bounded by timeout; never holds connections indefinitely
     return RepeatStatus.CONTINUABLE;
 }
 ```
 
-Đây là phác thảo phần thân một `Tasklet` (các import, bean và transaction configuration được lược bỏ). `CONTINUABLE` yêu cầu framework gọi lại ở lượt tiếp theo; mỗi lượt cần đủ ngắn để cơ chế stop có cơ hội được kiểm tra. Khi triển khai, logic dừng phải thống nhất với Spring Batch framework; không được trả `FINISHED` rồi tự đánh dấu `COMPLETED` chỉ vì có yêu cầu stop. Ưu tiên đưa tác vụ dài thành các lần gọi có thời hạn, cập nhật state và cho framework quản lý trạng thái Step.
+This is a body sketch for a `Tasklet` (imports, bean definitions, and transaction configs omitted). `CONTINUABLE` tells the framework to invoke `execute` again; each pass must stay short enough for stop checks to run promptly. Stopping logic must align with Spring Batch—never return `FINISHED` and mark `COMPLETED` merely because a stop was requested. Prefer splitting long tasks into bounded invocations, updating state, and letting the framework manage Step status.
 
-## 7. Khác biệt giữa các mô hình scaling
+## 7. Differences across scaling models
 
-Graceful shutdown phải phản ánh cách xử lý song song mà hệ thống sử dụng.
+Graceful shutdown must reflect how the system parallelizes work.
 
-| Mô hình | Công việc cần drain | Rủi ro thường gặp |
+| Model | Work to drain | Common risk |
 |---|---|---|
-| Single-threaded step | Chunk hoặc Tasklet đang chạy | Chunk quá lâu, DB timeout vượt grace period |
-| Multi-threaded step | Nhiều chunk đồng thời trong một JVM | Worker thread vẫn đang ghi khi context bắt đầu đóng; reader/writer không thread-safe |
-| Parallel steps | Nhiều StepExecution trong cùng Job | Một Step dừng sớm, Step còn lại đang giữ transaction/lock |
-| Local partitioning | Nhiều worker step trong cùng Pod | Các partition chưa kịp cập nhật metadata trước khi Pod chết |
-| Remote partitioning | Manager và worker nằm ở các Pod khác nhau | Manager dừng trước khi nhận kết quả; worker tiếp tục xử lý hoặc mất phản hồi |
-| Remote chunking | Message broker và consumer nắm các chunk | Message được ack trước khi commit, gửi trùng hoặc bỏ sót chunk khi consumer chết |
+| Single-threaded step | Active chunk or Tasklet | Overlong chunk or DB timeout exceeding grace period |
+| Multi-threaded step | Concurrent chunks in one JVM | Worker threads still writing as context closes; non-thread-safe reader/writer |
+| Parallel steps | Multiple `StepExecution`s in one Job | One Step stops early while another still holds transactions/locks |
+| Local partitioning | Multiple worker steps in one Pod | Partitions fail to flush metadata before Pod dies |
+| Remote partitioning | Manager and workers on separate Pods | Manager exits before receiving results; workers keep running or lose reply path |
+| Remote chunking | Message broker and chunk consumers | Message ACKed pre-commit, duplicated, or dropped when consumer dies |
 
-Với worker phân tán, một quy trình hợp lý là:
+For distributed workers, a sound sequence is:
 
-1. Chuyển worker sang trạng thái **draining** và dừng nhận nhiệm vụ mới (từ scheduler, partition manager hoặc message consumer).
-2. Cho số nhiệm vụ đang xử lý hoàn tất theo transaction hoặc rollback an toàn.
-3. Xác nhận kết quả và checkpoint đúng giao thức broker/JobRepository.
-4. Trả lại nhiệm vụ chưa hoàn tất để worker khác xử lý nếu mô hình có cơ chế redelivery.
-5. Cho Pod thoát, đồng thời manager duy trì trạng thái điều phối nhất quán.
+1. Transition the worker to **draining** and halt new work intake (from scheduler, partition manager, or message consumer).
+2. Let in-flight tasks finish within their transactions or roll back cleanly.
+3. Confirm results and checkpoints per broker/`JobRepository` contracts.
+4. Release unfinished tasks for another worker if redelivery is supported.
+5. Exit the Pod while the manager maintains consistent orchestration state.
 
-Đối với broker, thời điểm ack, commit và khả năng phát lại phụ thuộc Kafka, RabbitMQ, JMS hoặc công nghệ thực tế. Không thể tuyên bố exactly-once end-to-end chỉ dựa trên việc stop consumer trước khi exit. Chống ghi trùng ở writer/DB vẫn cần thiết.
+For brokers, ACK timing, commits, and redelivery depend on Kafka, RabbitMQ, JMS, or your exact technology. You cannot claim end-to-end exactly-once merely by stopping consumers before exit. Writer/DB deduplication remains essential.
 
-Trong mọi mô hình, **shutdown giữa chừng không được tự tạo ra công việc trùng**. Phạm vi partition, định danh JobInstance, cách lưu checkpoint và quy tắc retry phải nhất quán khi số Pod thay đổi.
+Across every model, **mid-run shutdown must never generate duplicate work**. Partition ranges, `JobInstance` identity, checkpointing, and retry rules must remain consistent as Pod counts change.
 
-## 8. Restart sau khi dừng graceful hoặc crash
+## 8. Restarting after a graceful stop or crash
 
-Spring Batch dùng `JobRepository` lưu thông tin `JobInstance`, `JobExecution`, `StepExecution` và `ExecutionContext`. Đây là nền tảng để xác định công việc đã commit, phát hiện run chưa kết thúc và tiếp tục ở điểm có thể khôi phục.
+Spring Batch uses `JobRepository` to store `JobInstance`, `JobExecution`, `StepExecution`, and `ExecutionContext`. This provides the foundation to identify committed work, detect unfinished runs, and resume from recoverable points.
 
-Một số trạng thái cần phân biệt:
+Key statuses to distinguish:
 
-- **`COMPLETED`:** Job/Step đã hoàn thành theo logic tương ứng. Thông thường không restart cùng `JobInstance` đã hoàn tất.
-- **`STOPPING`:** Yêu cầu dừng đã được ghi nhận nhưng tiến trình vẫn có thể còn xử lý.
-- **`STOPPED`:** Dừng theo cơ chế Spring Batch đã hoàn tất và metadata được cập nhật.
-- **`FAILED`:** Lần thực thi thất bại; có thể restart nếu Job restartable, state phù hợp và lỗi đã được xử lý.
-- **`STARTED` còn sót sau crash:** Cần xác nhận tiến trình cũ thực sự không còn chạy. Metadata có thể chưa được cập nhật do kết thúc đột ngột, không được tự ý chạy song song một JobInstance trùng và ghi dữ liệu trùng.
-- **`UNKNOWN`:** Trạng thái không đủ chắc chắn; cần điều tra trước khi quyết định restart.
+- **`COMPLETED`:** Job/Step finished per business logic. Normally the same `JobInstance` cannot be restarted.
+- **`STOPPING`:** Stop request recorded, though the process may still be winding down.
+- **`STOPPED`:** Spring Batch-controlled stop finished and metadata updated.
+- **`FAILED`:** Execution failed; restartable if the Job is restartable, state is valid, and root causes are fixed.
+- **`STARTED` lingering after crash:** Must confirm the old process truly stopped. Metadata lagged due to abrupt termination—never launch a concurrent duplicate `JobInstance` that writes duplicate data.
+- **`UNKNOWN`:** Outcome uncertain; investigate before deciding to restart.
 
-Nguyên tắc khôi phục:
+Recovery principles:
 
-1. Dùng repository bền vững và truy cập được bởi tiến trình mới; tránh dựa vào database in-memory trong Pod nếu yêu cầu restart.
-2. Đảm bảo **JobParameters định danh** được bảo toàn để biết đang restart JobInstance nào. Tạo `run.id` mới thường sinh instance mới, không tự động resume instance bị dừng.
-3. Khi một execution ở trạng thái cho phép restart, có thể dùng `JobOperator.restart(executionId)` hoặc cơ chế launcher tương ứng, sau khi xác nhận điều kiện an toàn.
-4. Khi Job metadata vẫn mang trạng thái running vì crash, không tự sửa SQL trực tiếp như một thao tác chuẩn. Phải xác minh Pod/worker cũ đã dừng, transaction và side effect đã rõ, rồi áp dụng quy trình recovery đã được kiểm thử.
-5. Thiết kế writer idempotent và phát hiện bản ghi đã xử lý, vì ngay cả hệ thống có checkpoint tốt vẫn có cửa sổ lỗi giữa side effect và metadata commit.
+1. Use a persistent `JobRepository` reachable by new processes; never rely on an in-Pod in-memory database when restarts are required.
+2. Preserve **identifying `JobParameters`** so Spring Batch knows which `JobInstance` to restart. Generating a new `run.id` creates a new instance rather than resuming the stopped one.
+3. Once an execution is in a restartable state, invoke `JobOperator.restart(executionId)` or the launcher mechanism after verifying safety preconditions.
+4. When metadata stays running due to a crash, never treat direct SQL edits as routine. Verify old Pods/workers stopped, inspect transactions and side effects, and run a tested recovery procedure.
+5. Design idempotent writers and duplicate detection, because even well-checkpointed systems have a failure window between side effects and metadata commits.
 
-### Kubernetes thành công không đồng nghĩa Batch đã thành công
+### Kubernetes success does not equal Batch success
 
-Kubernetes đánh giá trạng thái container theo exit code và Job controller. Spring Batch đánh giá logic nghiệp vụ bằng `BatchStatus`/`ExitStatus`. Hai hệ thống có thể bất đồng nếu ứng dụng chỉ thoát Java mà không phản ánh status Batch.
+Kubernetes judges container state via exit codes and the Job controller. Spring Batch judges business completion via `BatchStatus`/`ExitStatus`. The two can disagree if Java exits without reflecting Batch status.
 
-Ví dụ một Pod nhận SIGTERM, gửi stop thành công, Spring Batch chuyển sang `STOPPED` và Java exit 0. Job controller có thể đánh dấu Pod succeeded, khiến pipeline nghĩ toàn bộ dữ liệu đã hoàn tất. Điều này cần được giải quyết ở tầng **exit-code mapping và orchestration**: quyết định rõ trường hợp stop do rollout, hủy có chủ đích hay lỗi phải trả mã nào và retry theo quy tắc nào. Không nên chữa bằng cách cho Kubernetes retry vô hạn.
+For instance, a Pod receives `SIGTERM`, executes stop cleanly, Spring Batch enters `STOPPED`, and Java exits 0. The Job controller marks the Pod succeeded, misleading pipelines into assuming all data finished. Resolve this via **exit-code mapping and orchestration**: explicitly decide which exit codes and retry policies apply to rollout stops, deliberate cancellations, and errors. Never rely on infinite Kubernetes retries.
 
-## 9. Quan sát và xử lý sự cố
+## 9. Observing and troubleshooting
 
-Khi kiểm tra một lần shutdown, cần xem **ba nguồn thông tin** cùng lúc: trạng thái Pod/container, log ứng dụng và metadata Spring Batch.
+When inspecting a shutdown event, check **three sources** together: Pod/container status, application logs, and Spring Batch metadata.
 
 ```bash
 kubectl get pod -n batch -l app=order-import -o wide
@@ -369,68 +369,68 @@ kubectl logs -n batch <pod-name> -c worker --timestamps
 kubectl get job -n batch order-import-20261126 -o yaml
 ```
 
-Trong môi trường kiểm thử có thể dùng `kubectl delete pod -n batch <pod-name>` để tạo tình huống Pod bị dừng và quan sát hành vi. Với Kubernetes Job, controller có thể tạo Pod thay thế theo chính sách retry; chỉ làm thử nghiệm này trên môi trường và dữ liệu dùng để kiểm thử.
+In test environments, `kubectl delete pod -n batch <pod-name>` can simulate Pod termination to observe behavior. For Kubernetes Jobs, the controller may spawn a replacement Pod per retry policy; run this test only in non-production environments with test data.
 
-Những tín hiệu nên đo:
+Signals to measure:
 
-- Thời gian từ nhận SIGTERM đến khi ngừng nhận việc, thời gian drain, thời gian Spring Batch chuyển từ `STOPPING` sang `STOPPED`.
-- Số chunk/partition đang xử lý khi dừng; thời gian transaction dài nhất, số rollback, retry và lỗi I/O.
-- Status của JobExecution/StepExecution trước và sau shutdown; thay đổi ExecutionContext và số item read/write/commit.
-- Số message in-flight, unacked hoặc redelivered ở broker; độ trễ checkpoint.
-- Pod termination reason, exit code, OOMKilled, số lần retry của Kubernetes Job và sự kiện grace period.
-- Sau restart: tổng số bản ghi đầu ra, số bản ghi trùng, số bản ghi bị thiếu và thời gian hoàn tất.
+- Time from `SIGTERM` to halting intake, drain duration, and time for Spring Batch to transition `STOPPING` → `STOPPED`.
+- Active chunks/partitions at stop time; longest transaction duration, rollback count, retries, and I/O errors.
+- `JobExecution`/`StepExecution` status before and after shutdown; `ExecutionContext` updates and read/write/commit counts.
+- In-flight, unacked, or redelivered broker messages; checkpoint latency.
+- Pod termination reason, exit code, OOMKilled events, Kubernetes Job retry count, and grace-period events.
+- Post-restart: total output records, duplicate records, missing records, and total completion time.
 
-| Hiện tượng | Cần kiểm tra | Cách khắc phục điển hình |
+| Symptom | What to check | Typical fix |
 |---|---|---|
-| Pod bị kill trước khi Job dừng | Grace period không đủ; `preStop` quá dài; chunk/I/O không có timeout | Đo thời gian drain, tối ưu chunk, đặt timeout và tăng grace period có cơ sở |
-| SIGTERM không xuất hiện trong log JVM | PID 1 là shell wrapper, tín hiệu không đến Java, shutdown hook không chạy | Khởi chạy Java trực tiếp hoặc dùng `exec` trong entrypoint |
-| `JobOperator.stop()` đã trả về nhưng Job vẫn chạy | Stop là bất đồng bộ; Step dài hoặc đang kẹt I/O | Theo dõi trạng thái thực, chia Tasklet nhỏ hơn và giới hạn thời gian I/O |
-| Spring Batch `STOPPED` nhưng Kubernetes Job `Complete` | Tiến trình thoát mã 0 dù chưa xử lý hết dữ liệu | Thiết kế ánh xạ Batch status sang exit code và orchestration |
-| Retry đọc lại hoặc ghi trùng dữ liệu | Checkpoint không bền vững, side effect ngoài transaction, JobParameters thay đổi | Idempotency, outbox, checkpoint, giữ định danh JobInstance ổn định |
-| Metadata `STARTED` sau khi Pod đã mất | Bị kill đột ngột trước lúc cập nhật repository | Kiểm tra không có execution cũ, đối soát dữ liệu và thực hiện recovery có kiểm soát |
-| Remote worker còn xử lý sau khi manager dừng | Thiếu giao thức drain hoặc timeout điều phối phân tán | Dừng nhận task, đồng bộ trạng thái partition và cơ chế redelivery an toàn |
+| Pod killed before Job stops | Insufficient grace period; overly long `preStop`; unbounded chunk/I/O | Measure drain time, tune chunks, add timeouts, and size grace period with evidence |
+| `SIGTERM` absent from JVM logs | Shell wrapper is PID 1; signal never reaches Java; shutdown hook skipped | Launch Java directly or use `exec` in entrypoint |
+| `JobOperator.stop()` returns while Job keeps running | Stop is asynchronous; long Step or stuck I/O | Monitor real status, split Tasklets smaller, bound I/O timeouts |
+| Spring Batch `STOPPED` yet Kubernetes Job `Complete` | Process exited 0 despite incomplete data | Map Batch status to exit codes and orchestration logic |
+| Retry rereads or duplicates data | Ephemeral checkpoints, non-transactional side effects, altered `JobParameters` | Enforce idempotency, outboxes, checkpoints, stable `JobInstance` identity |
+| Metadata stuck `STARTED` after Pod vanished | Hard-killed before updating repository | Confirm no stale execution remains, reconcile data, run controlled recovery |
+| Remote workers keep running after manager stops | Missing distributed drain protocol or coordination timeout | Halt task intake, sync partition states, enforce safe redelivery |
 
-Không nên coi việc không thấy exception trong log là bằng chứng shutdown đã thành công. Khi Pod bị SIGKILL/OOMKill, log cuối có thể chưa flush; chỉ có đối chiếu JobRepository và kết quả dữ liệu mới chứng minh được khả năng phục hồi.
+Never treat absence of exceptions in logs as proof shutdown succeeded. When Pods hit `SIGKILL`/`OOMKilled`, final logs may not flush; only reconciling `JobRepository` and output data proves recoverability.
 
-## 10. Thực hành kiểm thử graceful shutdown
+## 10. Hands-on graceful shutdown testing
 
-**Bài toán:** Một Job nhập 5 triệu đơn hàng, xử lý theo chunk 500 bản ghi, có thể triển khai dưới dạng một Pod hoặc chia remote partition. Mỗi chunk mất 3–12 giây; ở cuối Job có một số chunk chậm hơn do truy vấn database và gọi API.
+**Scenario:** A Job imports 5 million orders in 500-record chunks, deployable as one Pod or remote partitions. Each chunk takes 3–12 seconds; near the end of the Job, several chunks run slower due to database queries and API calls.
 
-### Thiết lập
+### Setup
 
-Tạo dữ liệu thử có khóa định danh ổn định; writer ghi theo khóa duy nhất hoặc có cơ chế idempotent. Dùng `JobRepository` bền vững và log đầy đủ số item đã commit. Cấu hình graceful shutdown 120 giây và giới hạn thời gian I/O sao cho chuỗi xử lý đang chạy có khả năng kết thúc trong khoảng chờ.
+Generate test data with stable identifying keys; writers write by unique key or idempotent logic. Use a persistent `JobRepository` and log committed item counts. Configure a 120-second graceful shutdown and bound I/O timeouts so active processing units can finish within the window.
 
-### Kịch bản kiểm thử
+### Test cases
 
-1. **Dừng giữa chunk:** Chạy Job, gửi SIGTERM khi writer đang làm việc, xem transaction hoàn thành hay rollback và trạng thái Job/Step sau dừng.
-2. **Dừng giữa nhiều worker:** Khởi chạy nhiều partition, cho một Pod worker kết thúc trong khi các Pod khác vẫn chạy. Kiểm tra task chưa hoàn tất được quản lý lại đúng giao thức.
-3. **Grace period ngắn:** Trên môi trường thử nghiệm, cấu hình thời gian chờ nhỏ hơn thời gian xử lý một chunk và quan sát trường hợp bị SIGKILL.
-4. **Restart:** Khôi phục execution theo đúng JobInstance sau khi đã xác nhận worker cũ dừng; so sánh dữ liệu đích với tập kỳ vọng.
-5. **I/O treo:** Mô phỏng DB/API chậm vượt ngưỡng thông thường; kiểm tra timeout và bounded drain.
-6. **Đánh giá kết quả:** Đo thời gian drain, exit code, trạng thái repository và số bản ghi được ghi đúng một lần theo quy tắc nghiệp vụ.
+1. **Stop mid-chunk:** Run the Job, send `SIGTERM` while the writer is active, and verify whether the transaction commits or rolls back and check Job/Step status afterward.
+2. **Stop mid-run across multiple workers:** Start multiple partitions, terminate one worker Pod while others stay running, and verify unfinished tasks are reassigned per protocol.
+3. **Short grace period:** In a test environment, set the grace period shorter than one chunk's duration and observe `SIGKILL` behavior.
+4. **Restart:** Resume the execution on the exact `JobInstance` after confirming the old worker stopped; compare target data against expected records.
+5. **Hung I/O:** Simulate DB/API latency beyond normal limits; test timeouts and bounded draining.
+6. **Evaluate outcomes:** Measure drain duration, exit codes, repository state, and exact once-per-business-rule record counts.
 
-Ví dụ tiêu chí kiểm thử có thể áp dụng:
+Example acceptance criteria:
 
-| Tiêu chí | Kết quả mong đợi |
+| Criterion | Expected result |
 |---|---|
-| Graceful stop trong 120 giây | Không còn tác vụ in-flight sau khi tiến trình thoát; metadata trạng thái rõ ràng |
-| Giao dịch đang commit | Không có dữ liệu bán phần ngoài phạm vi đã thiết kế |
-| Bị SIGKILL ở điểm bất kỳ | Quy trình recovery có thể nhận diện và xử lý an toàn, không dựa vào shutdown hook |
-| Restart cùng JobInstance | Không ghi trùng đơn hàng và không thiếu bản ghi |
-| Worker phân tán dừng | Partition chưa hoàn tất được điều phối lại đúng quy tắc |
-| Kubernetes Job kết thúc | Trạng thái Kubernetes phù hợp với trạng thái xử lý dữ liệu thực tế |
+| Graceful stop within 120 seconds | Zero in-flight tasks after exit; clear metadata status |
+| In-flight committing transaction | No partial data outside designed transaction boundaries |
+| `SIGKILL` at arbitrary point | Recovery detects and handles cleanly without relying on shutdown hooks |
+| Restart same `JobInstance` | Zero duplicate orders and zero missing records |
+| Distributed worker stops | Unfinished partitions reassigned per protocol |
+| Kubernetes Job completion | Kubernetes status aligns with actual data-processing outcome |
 
-## 11. Checklist trước production
+## 11. Pre-production checklist
 
-1. Xác nhận tín hiệu `SIGTERM` đến JVM PID 1 và shutdown hook được bật trong cách khởi chạy thật.
-2. Xác định nơi dừng nhận công việc mới và nơi gửi `JobOperator.stop` cho các execution đang chạy.
-3. Tính grace period từ chunk/transaction/I/O timeout và chừa thời gian đóng tài nguyên; không để `preStop` chiếm hết ngân sách.
-4. Kiểm tra mọi Step/Tasklet có điểm kiểm tra dừng phù hợp; tránh I/O hoặc vòng lặp chặn vô hạn.
-5. Dùng JobRepository bền vững và ExecutionContext đúng; bảo toàn JobParameters định danh khi restart.
-6. Xác minh reader/writer thread safety, tính idempotent và redelivery/ack của các worker phân tán.
-7. Kiểm thử cả graceful stop, SIGKILL và OOMKill vì không tình huống nào bảo đảm callback luôn chạy.
-8. Ánh xạ BatchStatus sang exit code và kiểm tra cách Kubernetes Job controller retry, báo thành công hoặc báo lỗi.
-9. Theo dõi Pod termination, Batch status, checkpoint và dữ liệu đầu ra bằng cùng hệ thống quan sát.
-10. Viết runbook phục hồi khi metadata còn `STARTED`/`UNKNOWN` sau crash; không tự sửa trạng thái khi chưa loại trừ worker cũ còn sống.
+1. Confirmed `SIGTERM` reaches JVM PID 1 and shutdown hooks execute under the real launch command.
+2. Defined where new work intake halts and where `JobOperator.stop` is dispatched for active executions.
+3. Sized grace period from chunk/transaction/I/O timeouts with cleanup headroom; `preStop` does not exhaust the budget.
+4. Audited all Steps/Tasklets for responsive stop checkpoints; eliminated unbounded loops or I/O.
+5. Configured persistent `JobRepository` and `ExecutionContext`; preserved identifying `JobParameters` across restarts.
+6. Verified reader/writer thread safety, idempotency, and distributed worker redelivery/ACKs.
+7. Tested graceful stops, `SIGKILL`, and `OOMKilled`, since no environment guarantees callbacks always run.
+8. Mapped `BatchStatus` to exit codes and verified how the Kubernetes Job controller retries or reports success/failure.
+9. Monitored Pod termination, Batch statuses, checkpoints, and output data in unified observability dashboards.
+10. Documented recovery runbooks for `STARTED`/`UNKNOWN` metadata post-crash; never edit states before ruling out live old workers.
 
-Graceful shutdown chỉ thật sự thành công khi **kết quả dữ liệu có thể kiểm chứng và công việc chưa hoàn tất có thể tiếp tục an toàn**. Với Spring Batch chạy trong container, cần xem việc xử lý SIGTERM, transaction boundary, JobRepository, retry/restart và lifecycle của worker như một quy trình vận hành thống nhất.
+Graceful shutdown succeeds only when **output data is verifiable and unfinished work resumes safely**. For containerized Spring Batch, treat `SIGTERM` handling, transaction boundaries, `JobRepository`, retry/restart, and worker lifecycles as one unified operational workflow.

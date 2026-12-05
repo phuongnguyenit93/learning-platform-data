@@ -1,8 +1,8 @@
-# In relation ra JSON
+# Serializing Relations to JSON
 
-Trong Spring HATEOAS, **LinkRelation** biểu diễn ý nghĩa của một liên kết hypermedia, chẳng hạn **self**, **next**, **orders** hoặc một quan hệ nghiệp vụ do API định nghĩa. Khi một **Link** được serialize theo HAL JSON, relation thường trở thành **tên thuộc tính bên trong object _links**. Giá trị của thuộc tính đó là object mô tả link, trong đó có **href** và có thể có thêm metadata.
+In Spring HATEOAS, `LinkRelation` represents the semantics of a hypermedia link, such as `self`, `next`, `orders`, or a domain-specific relationship defined by the API. When a `Link` is serialized as HAL JSON, the relation typically becomes a **property name inside the `_links` object**. The value of that property is the link object containing `href` and optionally additional metadata.
 
-Ví dụ, relation **self** không xuất hiện dưới dạng một trường **rel: self** trong object link HAL. Thay vào đó, nó được dùng làm key:
+For example, the `self` relation does not appear as a `"rel": "self"` field inside a HAL link object. Instead, it is used as the key:
 
 ~~~json
 {
@@ -17,27 +17,27 @@ Ví dụ, relation **self** không xuất hiện dưới dạng một trường 
 }
 ~~~
 
-Client đọc tên relation để hiểu mục đích của liên kết và đọc **href** để biết URI đích. Vì vậy, relation là một phần quan trọng của hợp đồng hypermedia: đổi tên relation có thể ảnh hưởng đến client ngay cả khi URL đích vẫn giữ nguyên.
+Clients read the relation name to understand the link's purpose and read `href` to find the target URI. Therefore, relations are a vital part of the hypermedia contract: renaming a relation can break clients even when the target URL remains unchanged.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích LinkRelation và mối quan hệ giữa relation với Link.
-- Đọc cách relation được biểu diễn thành key trong _links của HAL JSON.
-- Tạo link bằng relation chuẩn IANA và relation mở rộng.
-- Hiểu cách nhiều link cùng relation được serialize.
-- Phân biệt relation của _links với relation dùng cho _embedded.
-- Tạo và kiểm thử JSON hypermedia bằng Spring HATEOAS.
+- Explain `LinkRelation` and the relationship between a relation and a `Link`.
+- Read how relations are serialized as keys in `_links` in HAL JSON.
+- Create links using IANA standard relations and extension relations.
+- Understand how multiple links sharing a relation are serialized.
+- Distinguish `_links` relations from relations used in `_embedded`.
+- Generate and test hypermedia JSON with Spring HATEOAS.
 
-## LinkRelation và Link
+## LinkRelation and Link
 
-Một link hypermedia có ít nhất hai thành phần khái niệm:
+A hypermedia link has at least two conceptual components:
 
-- **Target:** URI mà client có thể truy cập, thường được lưu trong thuộc tính href.
-- **Relation:** ý nghĩa của mối quan hệ giữa tài nguyên hiện tại và target, ví dụ chính tài nguyên (self), trang kế tiếp (next) hoặc collection (orders).
+- **Target:** the URI the client can access, typically stored in the `href` property.
+- **Relation:** the semantics of the relationship between the current resource and the target, such as the resource itself (`self`), the next page (`next`), or a collection (`orders`).
 
-Trong Spring HATEOAS, Link mô tả liên kết; LinkRelation là value object đại diện cho quan hệ của liên kết đó. Link.getRel() trả về một LinkRelation, còn LinkRelation.value() trả về chuỗi relation.
+In Spring HATEOAS, `Link` describes the link; `LinkRelation` is the value object representing that link's relation. `Link.getRel()` returns a `LinkRelation`, while `LinkRelation.value()` returns the relation string.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -50,21 +50,21 @@ String relationName = link.getRel().value(); // "self"
 String target = link.getHref();              // "/orders/42"
 ~~~
 
-Relation không phải HTTP method và cũng không phải URI đích. self không có nghĩa là GET; nó chỉ mô tả liên kết trỏ đến tài nguyên hiện tại. Method và dữ liệu gửi đi phải được xác định bằng ngữ nghĩa HTTP và hợp đồng tương tác tương ứng, chẳng hạn affordance hoặc form.
+A relation is neither an HTTP method nor a target URI. `self` does not mean GET; it only indicates that the link points to the current resource. The HTTP method and request payload must be defined by HTTP semantics and the corresponding interaction contract, such as affordances or forms.
 
-### Vì sao relation quan trọng?
+### Why Do Relations Matter?
 
-Nếu client chỉ nhận một danh sách URL không có relation, client khó biết mỗi URL dùng để làm gì. Relation tạo ngữ nghĩa cho link để client có thể chọn đúng đích theo mục tiêu nghiệp vụ.
+If a client only receives a list of URLs without relations, it cannot easily tell what each URL is for. Relations give links semantic meaning so clients can select the right target according to their business goal.
 
-Ví dụ, client có thể tìm relation orders để mở collection, payment để đi đến thông tin thanh toán, hoặc next để lấy trang kế tiếp. Client không cần dựa vào thứ tự xuất hiện của các link hay tự suy đoán URL từ path hiện tại.
+For example, a client can look for the `orders` relation to open the collection, `payment` to reach payment details, or `next` to fetch the next page. The client does not need to rely on link ordering or guess URLs from the current path.
 
-Relation nên có semantics ổn định. Nếu API đổi tên relation payment thành pay-order nhưng client vẫn tìm payment, client có thể không còn khám phá được liên kết dù href vẫn hoạt động. Khi cần thay đổi semantics, hãy định nghĩa relation mới, tài liệu hóa và có chiến lược chuyển đổi.
+Relations should have stable semantics. If an API renames `payment` to `pay-order` while a client still looks for `payment`, the client can no longer discover the link even if the `href` still works. When semantics must change, define a new relation, document it, and provide a transition strategy.
 
-## Relation xuất hiện ở đâu trong HAL JSON?
+## Where Do Relations Appear in HAL JSON?
 
-HAL JSON dùng _links để biểu diễn các liên kết của tài nguyên. Mỗi relation là một key trong object _links; giá trị là object link hoặc mảng các object link nếu có nhiều liên kết cùng relation.
+HAL JSON uses `_links` to represent a resource's links. Each relation is a key in the `_links` object; the value is either a link object or an array of link objects if there are multiple links for the same relation.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -84,14 +84,14 @@ Ví dụ:
 }
 ~~~
 
-Trong response này:
+In this response:
 
-- self là relation của link đến chính đơn hàng.
-- collection là relation đến tập hợp chứa đơn hàng.
-- payment là relation nghiệp vụ đến tài nguyên hoặc điểm tương tác thanh toán.
-- href của mỗi link là URI đích.
+- `self` is the relation of the link to the order itself.
+- `collection` is the relation to the collection containing the order.
+- `payment` is a business relation pointing to the payment resource or interaction endpoint.
+- Each link's `href` is the target URI.
 
-HAL không cần lặp lại tên relation bên trong từng object link vì relation đã được thể hiện bằng key của _links. Vì vậy, cấu trúc sau không phải cách biểu diễn HAL thông thường:
+HAL does not need to repeat the relation name inside each link object because the relation is already expressed as the key in `_links`. Therefore, the following structure is not standard HAL representation:
 
 ~~~json
 {
@@ -104,7 +104,7 @@ HAL không cần lặp lại tên relation bên trong từng object link vì rel
 }
 ~~~
 
-Với HAL, hãy đặt relation ở tên key:
+In HAL, place the relation as the key name:
 
 ~~~json
 {
@@ -116,25 +116,25 @@ Với HAL, hãy đặt relation ở tên key:
 }
 ~~~
 
-Định dạng JSON cụ thể phụ thuộc media type. Cách biểu diễn key relation nói trên là quy ước của HAL JSON (application/hal+json), không phải quy tắc chung cho mọi JSON API hoặc mọi media type hypermedia.
+The exact JSON layout depends on the media type. Using relations as keys in `_links` is the convention of HAL JSON (`application/hal+json`), not a universal rule across all JSON APIs or all hypermedia media types.
 
-## Tạo relation chuẩn với IanaLinkRelations
+## Creating Standard Relations with IanaLinkRelations
 
-IANA duy trì registry các link relation chuẩn. Những relation đã đăng ký có semantics được công bố, giúp client và server dùng chung cách hiểu.
+IANA maintains a registry of standard link relations. Registered relations have published semantics, enabling clients and servers to share a common understanding.
 
-Spring HATEOAS cung cấp IanaLinkRelations với các hằng số cho các relation phổ biến, chẳng hạn:
+Spring HATEOAS provides `IanaLinkRelations` with constants for common relations, such as:
 
-| Hằng số Spring HATEOAS | Relation | Ý nghĩa |
+| Spring HATEOAS Constant | Relation | Meaning |
 | --- | --- | --- |
-| SELF | self | Tài nguyên hiện tại |
-| NEXT | next | Tài nguyên hoặc trang tiếp theo |
-| PREV | prev | Tài nguyên hoặc trang trước |
-| FIRST | first | Trang đầu tiên |
-| LAST | last | Trang cuối cùng |
-| COLLECTION | collection | Collection chứa item |
-| ITEM | item | Một item trong collection |
+| SELF | self | The current resource |
+| NEXT | next | Next resource or page |
+| PREV | prev | Previous resource or page |
+| FIRST | first | First page |
+| LAST | last | Last page |
+| COLLECTION | collection | Collection containing the item |
+| ITEM | item | An item in the collection |
 
-Có thể dùng hằng số thay cho chuỗi literal để tránh gõ sai relation:
+You can use constants instead of string literals to avoid typos in relation names:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -144,7 +144,7 @@ Link self = Link.of("/orders/42").withRel(IanaLinkRelations.SELF);
 Link next = Link.of("/orders?page=1").withRel(IanaLinkRelations.NEXT);
 ~~~
 
-Với link được tạo từ controller, có thể dùng relation chuẩn hoặc relation dạng chuỗi:
+For links built from controllers, you can use standard relations or string-based relations:
 
 ~~~java
 return EntityModel.of(order,
@@ -153,15 +153,15 @@ return EntityModel.of(order,
         .withRel(IanaLinkRelations.COLLECTION));
 ~~~
 
-withSelfRel() là cách viết tiện dụng cho relation self. Dùng hằng số relation giúp mã dễ đọc và giảm sự không nhất quán giữa các controller.
+`withSelfRel()` is a convenient shorthand for the `self` relation. Using relation constants improves readability and reduces inconsistencies across controllers.
 
-Không nên chọn một relation chuẩn chỉ vì tên có vẻ gần với nghiệp vụ. Hãy đọc semantics đã đăng ký và chỉ dùng khi ý nghĩa của link thực sự phù hợp.
+Do not pick a standard relation merely because its name sounds close to your domain concept. Read the registered semantics and use it only when the link's meaning truly fits.
 
-## Relation mở rộng cho nghiệp vụ riêng
+## Extension Relations for Custom Business Logic
 
-API có thể cần các quan hệ không nằm trong registry IANA, ví dụ payment, cancel, invoice hoặc approve. Spring HATEOAS cho phép tạo relation bằng LinkRelation.of(...) hoặc truyền chuỗi vào withRel(...).
+An API may need relationships outside the IANA registry, such as `payment`, `cancel`, `invoice`, or `approve`. Spring HATEOAS lets you create relations with `LinkRelation.of(...)` or pass strings directly to `withRel(...)`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.hateoas.LinkRelation;
@@ -172,9 +172,9 @@ Link payLink = Link.of("/orders/42/payment")
     .withRel(payRelation);
 ~~~
 
-Với relation mở rộng, nên dùng URI tuyệt đối do tổ chức kiểm soát, ví dụ https://api.example.com/rels/pay. URI relation định danh semantics và có thể trỏ đến tài liệu giải thích ý nghĩa, điều kiện khả dụng và cách sử dụng relation. URI relation không nhất thiết là endpoint để thực hiện request.
+For extension relations, use an absolute URI controlled by your organization, such as `https://api.example.com/rels/pay`. The URI relation identifies semantics and can point to documentation explaining its meaning, availability conditions, and usage. The URI relation does not have to be the endpoint where requests are sent.
 
-Khi serialize HAL, relation URI trở thành key trong _links:
+When serialized to HAL, the URI relation becomes a key inside `_links`:
 
 ~~~json
 {
@@ -186,27 +186,27 @@ Khi serialize HAL, relation URI trở thành key trong _links:
 }
 ~~~
 
-Đừng dùng một relation tùy chỉnh cho nhiều ý nghĩa khác nhau. Nếu pay có semantics “bắt đầu thanh toán”, không nên đổi nó thành “xem lịch sử thanh toán” ở phiên bản sau. Hãy định nghĩa relation khác nếu mục đích thay đổi.
+Never reuse one custom relation for multiple different meanings. If `pay` means "initiate payment", do not change it to mean "view payment history" in a later version. Define a distinct relation when the purpose changes.
 
-### Tên ngắn và URI relation
+### Short Names vs. URI Relations
 
-Tên ngắn như payment dễ đọc trong JSON, nhưng semantics có thể chỉ được hiểu bởi client biết trước quy ước của API. URI relation giúp định danh toàn cục và có thể dẫn đến tài liệu mô tả.
+Short names like `payment` are easy to read in JSON, though their semantics may only be understood by clients that know the API's conventions beforehand. URI relations provide global identification and can link to descriptive documentation.
 
-| Dạng relation | Ví dụ | Khi phù hợp |
+| Relation Form | Example | When Appropriate |
 | --- | --- | --- |
-| Relation chuẩn | self, next, collection | Khi semantics trùng với relation đã đăng ký |
-| Tên ngắn riêng | payment, cancel | API nội bộ có quy ước và tài liệu rõ ràng |
-| URI relation | https://api.example.com/rels/pay | API công khai hoặc cần định danh semantics mở rộng ổn định |
+| Standard relation | self, next, collection | When semantics match a registered relation |
+| Custom short name | payment, cancel | Internal APIs with clear conventions and documentation |
+| URI relation | https://api.example.com/rels/pay | Public APIs or when stable, interoperable extension semantics are needed |
 
-Trong một API, hãy chọn quy ước nhất quán và công bố semantics để client không phải đoán.
+Within an API, choose a consistent convention and document semantics so clients never have to guess.
 
-## Nhiều link cùng relation được serialize như thế nào?
+## How Are Multiple Links with the Same Relation Serialized?
 
-Một tài nguyên có thể có nhiều link cùng relation. Ví dụ, một tài nguyên có thể có nhiều link item đến các bản ghi liên quan hoặc nhiều link alternate cho các biến thể biểu diễn.
+A resource can have multiple links with the same relation. For example, a resource might have multiple `item` links to related records or multiple `alternate` links for representation variants.
 
-Trong HAL, nếu một relation chỉ có một link, giá trị thường là một object. Nếu relation có nhiều link, giá trị được biểu diễn thành mảng các object link.
+In HAL, if a relation has only one link, the value is typically an object. If a relation has multiple links, the value is represented as an array of link objects.
 
-Một link:
+Single link:
 
 ~~~json
 {
@@ -218,7 +218,7 @@ Một link:
 }
 ~~~
 
-Nhiều link cùng relation:
+Multiple links with the same relation:
 
 ~~~json
 {
@@ -227,21 +227,21 @@ Nhiều link cùng relation:
       {
         "href": "/orders/42",
         "type": "application/hal+json",
-        "title": "Biểu diễn HAL"
+        "title": "HAL representation"
       },
       {
         "href": "/orders/42.xml",
         "type": "application/xml",
-        "title": "Biểu diễn XML"
+        "title": "XML representation"
       }
     ]
   }
 }
 ~~~
 
-Client nên xử lý cả hai dạng: object khi chỉ có một link và array khi có nhiều link. Không nên giả định giá trị của mọi relation luôn là một object duy nhất. Thứ tự key của JSON object không có ý nghĩa hợp đồng; với array, thứ tự có thể được giữ trong response nhưng client vẫn nên chọn link theo metadata và mục đích thay vì dựa vào vị trí cố định.
+Clients should handle both forms: a single object when there is one link and an array when there are multiple links. Never assume every relation value is always a single object. Key order in a JSON object carries no contract meaning; for arrays, ordering may be preserved in responses, yet clients should still select links by metadata and intent rather than fixed index positions.
 
-Trong Java, có thể thêm nhiều Link cùng relation vào một representation:
+In Java, you can add multiple `Link` instances with the same relation to a representation:
 
 ~~~java
 EntityModel<OrderResponse> model = EntityModel.of(order,
@@ -250,24 +250,24 @@ EntityModel<OrderResponse> model = EntityModel.of(order,
     Link.of("/orders/42?view=full").withRel("alternate"));
 ~~~
 
-Khi serialize HAL, hai link alternate được gom dưới cùng relation. Hãy dùng nhiều link cùng relation khi chúng có cùng ý nghĩa nhưng khác URI hoặc metadata, chẳng hạn khác định dạng biểu diễn hoặc ngôn ngữ.
+When serialized to HAL, the two `alternate` links are grouped under the same relation. Use multiple links with the same relation when they share the same relationship semantics but differ in URI or metadata, such as representation format or language.
 
-## Metadata bổ sung trong object link
+## Additional Metadata in Link Objects
 
-Relation xác định loại quan hệ; object link cung cấp URI và có thể kèm metadata. HAL hỗ trợ một số thuộc tính link phổ biến:
+The relation identifies the relationship type; the link object provides the URI and can include metadata. HAL supports several common link properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| href | URI đích của link |
-| templated | Cho biết href là URI template cần thay biến |
-| type | Media type dự kiến của đích |
-| deprecation | URI mô tả thông tin về việc link bị deprecated |
-| name | Tên phân biệt một link khi có nhiều link cùng relation |
-| profile | URI profile mô tả thêm semantics của đích |
-| title | Nhãn dễ đọc cho người dùng |
-| hreflang | Ngôn ngữ của tài nguyên đích |
+| href | Target URI of the link |
+| templated | Indicates that `href` is a URI template requiring variable expansion |
+| type | Expected media type of the target |
+| deprecation | URI pointing to information about the link being deprecated |
+| name | Name distinguishing a link when multiple links share the same relation |
+| profile | Profile URI describing additional semantics of the target |
+| title | Human-readable label |
+| hreflang | Language of the target resource |
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -275,20 +275,20 @@ Ví dụ:
     "alternate": {
       "href": "/orders/42.xml",
       "type": "application/xml",
-      "title": "Đơn hàng dạng XML",
-      "hreflang": "vi"
+      "title": "Order in XML",
+      "hreflang": "en"
     }
   }
 }
 ~~~
 
-title không thay thế relation. title là nhãn hiển thị; relation là semantics mà client dùng để hiểu liên kết. Tương tự, type mô tả media type của đích chứ không phải HTTP method để gọi đích đó.
+`title` does not replace the relation. `title` is a display label; the relation is the semantic identifier clients use to understand the link. Likewise, `type` describes the target's media type, not the HTTP method used to call it.
 
-Spring HATEOAS cho phép bổ sung metadata cho Link thông qua các phương thức fluent như withTitle(...), withType(...), withHreflang(...), withName(...) hoặc các phương thức tương ứng trong phiên bản thư viện đang sử dụng.
+Spring HATEOAS lets you add metadata to a `Link` through fluent methods such as `withTitle(...)`, `withType(...)`, `withHreflang(...)`, `withName(...)`, or corresponding methods in your library version.
 
-## LinkRelation trong Spring HATEOAS và controller
+## LinkRelation in Spring HATEOAS and Controllers
 
-Khi tạo model trong controller, relation được gắn vào link. Ví dụ:
+When constructing models in a controller, relations are attached to links. Example:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -309,9 +309,9 @@ EntityModel<OrderResponse> one(@PathVariable Long id) {
 }
 ~~~
 
-Trong response HAL, relation chuẩn self và collection trở thành key trong _links. Đường dẫn được tạo từ mapping controller; relation được chọn trong mã ứng dụng.
+In the HAL response, the standard `self` and `collection` relations become keys inside `_links`. Paths are generated from controller mappings; relations are chosen in application code.
 
-Với hành động nghiệp vụ, có thể tạo relation mở rộng:
+For domain actions, you can create extension relations:
 
 ~~~java
 if (order.status() == OrderStatus.PENDING_PAYMENT) {
@@ -321,16 +321,16 @@ if (order.status() == OrderStatus.PENDING_PAYMENT) {
 }
 ~~~
 
-Link chỉ nên xuất hiện khi hành động được công bố trong trạng thái hiện tại. Tuy nhiên, server vẫn phải kiểm tra quyền và trạng thái khi request thực sự đến; client có thể giữ link cũ hoặc tự gửi request.
+A link should only appear when the action is advertised in the current state. However, the server must still validate permissions and state when the actual request arrives; clients might hold onto stale links or send requests directly.
 
-## Relation của tài nguyên nhúng trong _embedded
+## Relations of Embedded Resources in _embedded
 
-HAL có hai khu vực thường gặp:
+HAL has two commonly used link/resource sections:
 
-- _links: các liên kết điều hướng đến tài nguyên khác.
-- _embedded: biểu diễn các tài nguyên được nhúng trong response hiện tại.
+- `_links`: navigation links pointing to other resources.
+- `_embedded`: representations of resources embedded in the current response.
 
-Relation cũng được dùng làm key trong _embedded, nhưng mục đích là đặt tên cho loại tài nguyên nhúng. Ví dụ:
+Relations are also used as keys inside `_embedded`, though their purpose there is to name the embedded resource type. Example:
 
 ~~~json
 {
@@ -346,9 +346,9 @@ Relation cũng được dùng làm key trong _embedded, nhưng mục đích là 
 }
 ~~~
 
-Ở đây orders là relation dùng để đặt tên collection nhúng; self là relation của link đến collection. Không nên nhầm hai vai trò này dù cả hai đều dùng key có ý nghĩa relation.
+Here `orders` is the relation used to name the embedded collection; `self` is the relation of the link to the collection. Do not confuse these two roles even though both use relation-named keys.
 
-Spring HATEOAS có LinkRelationProvider để xác định relation cho loại representation, đặc biệt khi tạo tên relation cho collection được nhúng. Có thể tùy chỉnh relation của model bằng annotation @Relation:
+Spring HATEOAS includes `LinkRelationProvider` to determine relations for representation types, particularly when generating relation names for embedded collections. You can customize a model's relations using the `@Relation` annotation:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -363,15 +363,15 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-value xác định relation cho một item; collectionRelation xác định relation cho collection các item đó. Khi ứng dụng serialize collection model, relation provider có thể dùng cấu hình này để đặt tên key trong _embedded. Điều này giúp tránh tên relation tự động không phù hợp với hợp đồng công khai.
+`value` specifies the relation for a single item; `collectionRelation` specifies the relation for a collection of those items. When the application serializes a collection model, the relation provider can use this configuration to name the key inside `_embedded`. This avoids auto-generated relation names that do not match the public contract.
 
-Với collection rỗng, serializer không có item thực tế để suy luận loại representation. Khi cần giữ relation nhúng ổn định, có thể cung cấp fallback type cho CollectionModel và kiểm thử response rỗng.
+For empty collections, the serializer has no actual items from which to infer the representation type. When you need to keep embedded relations consistent, you can supply a fallback type to `CollectionModel` and test empty responses.
 
-## Kiểm thử relation trong JSON
+## Testing Relations in JSON
 
-Kiểm thử hypermedia nên xác minh relation và URI cùng nhau. Chỉ kiểm tra href có tồn tại là chưa đủ vì link có thể bị gắn nhầm relation hoặc relation quan trọng bị đổi tên.
+Hypermedia tests should verify both the relation and the URI together. Checking only that `href` exists is insufficient because a link might carry the wrong relation or an important relation might be renamed.
 
-Ví dụ với Spring MVC Test:
+Example with Spring MVC Test:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -405,48 +405,48 @@ class OrderLinkRelationTest {
 }
 ~~~
 
-Test giả định đơn hàng 42 tồn tại và controller công bố self cùng collection. Với relation mở rộng dạng URI, JSONPath cần trích key tương ứng, ví dụ:
+This test assumes order 42 exists and the controller publishes `self` and `collection`. For URI-based extension relations, the JSONPath must quote the corresponding key, for example:
 
 ~~~java
 jsonPath("$._links['https://api.example.com/rels/pay'].href").exists()
 ~~~
 
-Khi có nhiều link cùng relation, kiểm tra cấu trúc array và số link:
+When there are multiple links with the same relation, verify the array structure and link count:
 
 ~~~java
 jsonPath("$._links.alternate.length()").value(2)
 ~~~
 
-Test trên giả định response có đúng hai link alternate. Với collection nhúng, kiểm tra relation trong _embedded, ví dụ jsonPath("$._embedded.orders").isArray().
+The test above assumes the response has exactly two `alternate` links. For embedded collections, check the relation inside `_embedded`, such as `jsonPath("$._embedded.orders").isArray()`.
 
-Các trường hợp nên kiểm thử:
+Cases that should be tested:
 
-1. Relation chuẩn được serialize đúng key trong _links.
-2. Relation mở rộng được serialize đúng, bao gồm URI relation nếu API dùng dạng đó.
-3. href trỏ đến đúng URI tương ứng với relation.
-4. Nhiều link cùng relation được biểu diễn thành array và client xử lý được.
-5. Relation nghiệp vụ chỉ xuất hiện khi hành động khả dụng.
-6. Relation collection trong _embedded giữ ổn định khi có và không có item.
-7. Media type là HAL JSON khi client yêu cầu application/hal+json.
+1. Standard relations are serialized under the right keys in `_links`.
+2. Extension relations are serialized properly, including URI relations if used by the API.
+3. `href` points to the right URI corresponding to the relation.
+4. Multiple links with the same relation are represented as an array and handled properly by clients.
+5. Business relations only appear when the action is available.
+6. Collection relations inside `_embedded` stay stable both with and without items.
+7. The media type is HAL JSON when the client requests `application/hal+json`.
 
-## Những sai lầm thường gặp
+## Common Pitfalls
 
-**Tìm rel như một trường trong object link HAL.** HAL dùng relation làm key bên trong _links; object link chứa href và metadata.
+**Looking for `rel` as a field inside a HAL link object.** HAL uses the relation as the key inside `_links`; the link object holds `href` and metadata.
 
-**Nhầm relation với href.** Relation trả lời “liên kết có ý nghĩa gì?”, còn href trả lời “đích ở đâu?”. Cả hai đều cần thiết.
+**Confusing relation with `href`.** The relation answers "what does the link mean?", while `href` answers "where is the target?". Both are necessary.
 
-**Nhầm relation với HTTP method.** self, payment hoặc next không tự xác định request phải dùng GET, POST hay DELETE. Method cần được mô tả bởi semantics HTTP và affordance/form nếu client cần thông tin thao tác.
+**Confusing relation with HTTP method.** `self`, `payment`, or `next` do not specify whether requests use GET, POST, or DELETE. Methods must be described by HTTP semantics and affordances/forms when clients need operation details.
 
-**Dùng tên relation tùy ý mà không tài liệu hóa.** Client không thể hiểu semantics nếu server thay đổi hoặc không công bố ý nghĩa relation. Dùng IANA relation khi phù hợp; với relation mở rộng, định nghĩa và giữ ổn định semantics.
+**Using arbitrary relation names without documentation.** Clients cannot understand semantics if the server changes or fails to publish relation meanings. Use IANA relations when appropriate; for extension relations, define and stabilize semantics.
 
-**Giả định một relation luôn có một link.** HAL cho phép một relation có nhiều link và biểu diễn giá trị đó thành array. Client nên xử lý cả object và array.
+**Assuming a relation always has a single link.** HAL allows a relation to have multiple links and represents that value as an array. Clients should handle both object and array forms.
 
-**Nhầm _links với _embedded.** _links công bố liên kết; _embedded chứa biểu diễn tài nguyên được nhúng. Relation là key ở cả hai nơi nhưng có vai trò khác nhau.
+**Confusing `_links` with `_embedded`.** `_links` publishes navigation links; `_embedded` contains embedded resource representations. Relations act as keys in both places but serve different roles.
 
-**Đổi relation mà không xem xét tương thích.** Client thường tìm relation theo semantics. Đổi tên relation có thể phá luồng điều hướng dù endpoint cũ vẫn hoạt động.
+**Renaming relations without considering compatibility.** Clients rely on semantic relations. Renaming a relation can break navigation flows even if old endpoints still work.
 
-## Kết luận
+## Conclusion
 
-LinkRelation là tên có ngữ nghĩa của mối quan hệ giữa tài nguyên hiện tại và một đích liên kết. Trong HAL JSON, relation được serialize thành key trong _links; giá trị là object link hoặc array nếu có nhiều link cùng relation. href chỉ ra URI đích, còn các metadata như type, title và hreflang bổ sung thông tin về link.
+`LinkRelation` is the semantic name of the relationship between the current resource and a link target. In HAL JSON, the relation is serialized as a key inside `_links`; the value is a link object or an array when multiple links share the same relation. `href` indicates the target URI, while metadata such as `type`, `title`, and `hreflang` provide supplemental link information.
 
-Trong Spring HATEOAS, hãy ưu tiên IanaLinkRelations cho relation chuẩn, dùng LinkRelation.of(...) hoặc relation URI được tài liệu hóa cho nghiệp vụ riêng, và cấu hình relation provider khi cần kiểm soát tên resource trong _embedded. Kiểm thử cả relation lẫn URI trong response để giữ hợp đồng hypermedia ổn định và giúp client điều hướng đúng.
+In Spring HATEOAS, prefer `IanaLinkRelations` for standard relations, use `LinkRelation.of(...)` or documented URI relations for custom domain needs, and configure a relation provider when controlling resource names inside `_embedded`. Test both relations and URIs in responses to keep your hypermedia contract stable and help clients navigate accurately.

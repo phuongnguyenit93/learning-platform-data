@@ -1,52 +1,52 @@
-# Cô lập event publication registry trong kiểm thử Spring Modulith
+# Isolating the Event Publication Registry in Spring Modulith Testing
 
-## 1. Vì sao registry khiến các module test ảnh hưởng lẫn nhau?
+## 1. Why Does the Registry Cause Module Tests to Affect Each Other?
 
-Spring Modulith có thể sử dụng **Event Publication Registry** để ghi nhận những lần công bố application event cần được theo dõi cho các listener tương ứng. Khi được cấu hình với cơ chế lưu trữ bền vững, thông tin publication có thể **tồn tại lâu hơn một test method, một Spring `ApplicationContext` hoặc một lần chạy ứng dụng**.
+Spring Modulith can use the **Event Publication Registry** to record application event publications that need to be tracked for their corresponding listeners. When configured with durable storage, publication records can **outlive a single test method, a Spring `ApplicationContext`, or an application run**.
 
-Đây là tính năng quan trọng cho độ tin cậy của luồng sự kiện, nhưng cũng là một nguồn **rò rỉ trạng thái giữa các bài test**.
+This is an important feature for event-flow reliability, but it is also a source of **state leakage between tests**.
 
-Hình dung bài test A công bố `PaymentCaptured`. Listener `orders` cố ý ném exception để kiểm tra lỗi; một publication vẫn ở trạng thái **chưa hoàn tất** theo cơ chế registry. Bài test B khởi động lại ứng dụng với cùng database để kiểm tra một đơn hàng khác. Nếu cấu hình có cơ chế xử lý lại các publication tồn đọng, event từ A có thể được xử lý trong khi B đang chạy.
+Imagine test A publishes `PaymentCaptured`. The `orders` listener intentionally throws an exception to test failure handling; a publication remains **incomplete** in the registry. Test B restarts the application against the same database to test a different order. If the configuration includes a mechanism to reprocess outstanding publications, the event from A may be processed while B is running.
 
-Khi đó B có thể:
+When that happens, B may:
 
-- Nhận thêm event không do chính mình tạo.
-- Thấy bản ghi hoặc side effect bất ngờ.
-- Bị lỗi unique constraint hay lock do publication cũ.
-- Pass giả nếu chỉ đếm số event/đơn hàng chung.
-- Timeout ngẫu nhiên vì listener, executor hoặc database đang xử lý công việc của test trước.
+- Receive extra events it did not create.
+- Observe unexpected records or side effects.
+- Hit unique constraint or lock errors caused by the old publication.
+- Pass falsely if it only counts total events or orders.
+- Time out randomly because listeners, executors, or the database are busy processing work from the previous test.
 
-**Cô lập event publication registry** là bảo đảm mỗi kịch bản biết được **publication nào thuộc nó, đối tượng listener nào phải xử lý, trạng thái publication trước/sau stimulus là gì, và khi nào được dọn hoặc tái phát có chủ đích**.
+**Isolating the event publication registry** ensures that each scenario knows **which publications belong to it, which listener targets must handle them, what the publication state is before and after the stimulus, and when cleanup or intentional replay happens**.
 
-Bài này thuộc chương *Test isolation* của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Phạm vi học phần là kiểm chứng ranh giới ứng dụng với `ApplicationModules` và các quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử event, database, tích hợp, cùng quality gate CI để ngăn sai phụ thuộc và hồi quy.
+This lesson belongs to the *Test isolation* chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` unit. The unit covers verifying application boundaries with `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent invalid dependencies and regressions.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **event được publish**, **publication được registry theo dõi**, **listener hoàn tất** và **state nghiệp vụ quan sát được**.
-2. Nhận diện phạm vi lưu trữ và vòng đời của registry trong các module/integration tests.
-3. Dùng correlation ID và listener target để cô lập các publication thuộc đúng scenario.
-4. Thiết kế fixture, transaction và test probe có khả năng kiểm chứng trạng thái incomplete/completed mà không phụ thuộc thứ tự test.
-5. Test lỗi, khởi động lại, resubmission/replay và idempotency trong một môi trường được cô lập có chủ đích.
-6. Kết hợp kiểm thử registry với `Scenario`, public query API, xác minh `ApplicationModules.verify()` và CI.
+1. Distinguish **published event**, **registry-tracked publication**, **completed listener**, and **observable business state**.
+2. Identify the storage scope and lifecycle of the registry in module/integration tests.
+3. Use correlation IDs and listener targets to isolate publications belonging to the right scenario.
+4. Design fixtures, transactions, and test probes capable of verifying incomplete/completed states without test-order dependency.
+5. Test failures, restarts, resubmission/replay, and idempotency in an intentionally isolated environment.
+6. Combine registry testing with `Scenario`, public query APIs, `ApplicationModules.verify()`, and CI.
 
-## 2. Registry theo dõi điều gì?
+## 2. What Does the Registry Track?
 
-Một application event có thể có **nhiều listener**. Khi cơ chế registry của Spring Modulith được bật và listener đủ điều kiện để được theo dõi, hệ thống cần biết publication của event tới **từng listener/target** đã được xử lý thành công hay chưa.
+An application event can have **multiple listeners**. When Spring Modulith's registry mechanism is enabled and a listener is eligible for tracking, the system needs to know whether the event publication to **each listener/target** has been handled successfully.
 
-Hãy phân biệt bốn khái niệm:
+Distinguish these four concepts:
 
-| Khái niệm | Bằng chứng | Không nên suy luận |
+| Concept | Evidence | Do Not Infer |
 | --- | --- | --- |
-| **Publish event** | `ApplicationEventPublisher.publishEvent(event)` được gọi; trong test có thể thu event bằng `PublishedEvents`. | Listener đã chạy xong hoặc state đã commit. |
-| **Registered publication** | Registry lưu thông tin publication theo event/target và transaction liên quan. | Tất cả target đã nhận hoặc hoàn tất. |
-| **Publication completed** | Registry đánh dấu hoặc lưu nhận việc target hoàn tất theo cơ chế và cấu hình hiện tại. | Mọi downstream, broker, projection và read replica đều đã hội tụ. |
-| **Business state visible** | Public query API trả đúng trạng thái/invariant sau xử lý. | Registry không còn publication chưa hoàn tất hoặc event không thể bị replay. |
+| **Published event** | `ApplicationEventPublisher.publishEvent(event)` was called; in tests, events can be captured with `PublishedEvents`. | That listeners have finished or state has committed. |
+| **Registered publication** | The registry stores publication info per event/target and associated transaction. | That all targets have received or completed it. |
+| **Publication completed** | The registry marks or records target completion according to the current mechanism and configuration. | That all downstreams, brokers, projections, and read replicas have converged. |
+| **Business state visible** | Public query APIs return the expected post-processing state/invariant. | That the registry has no incomplete publications left or that the event cannot be replayed. |
 
-Các thuật ngữ *incomplete*, *outstanding*, *completed* và cách lưu/giữ/xóa bản ghi có thể khác nhau theo phiên bản Spring Modulith và provider registry. Vì vậy, test cần kiểm tra **hợp đồng quan sát được** và cấu hình retention, không giả định mọi provider đều có bảng, cột hay bộ enum trạng thái y hệt nhau.
+Terms like *incomplete*, *outstanding*, *completed*, and how records are stored/retained/deleted can vary by Spring Modulith version and registry provider. Therefore, tests should check the **observable contract** and retention configuration rather than assuming every provider has identical tables, columns, or status enum sets.
 
-### 2.1. Một event có thể tạo nhiều publication
+### 2.1. One Event Can Create Multiple Publications
 
-Ví dụ module `payments` công bố `PaymentCaptured`, hai module khác nhau cùng nhận:
+For example, the `payments` module publishes `PaymentCaptured`, and two different modules receive it:
 
 ```mermaid
 flowchart LR
@@ -55,45 +55,45 @@ flowchart LR
     R --> P2["Target analytics listener"]
     P1 --> O["orders: PAID"]
     P2 --> A["analytics: payment projection"]
-    P1 --> C1["Publication orders hoàn tất"]
-    P2 --> C2["Publication analytics hoàn tất / còn pending"]
+    P1 --> C1["Publication orders completed"]
+    P2 --> C2["Publication analytics completed / still pending"]
 ```
 
-Nếu `orders` xử lý xong nhưng `analytics` thất bại, **không được kết luận toàn bộ event đã xử lý hết chỉ vì order đã `PAID`**. Một test registry cần xác định *target nào* đang được kiểm chứng, thay vì chỉ hỏi “có record cho event không”.
+If `orders` finishes processing while `analytics` fails, **you must not conclude the entire event was fully processed just because the order is `PAID`**. A registry test must specify *which target* is being verified, instead of merely asking "is there a record for this event?"
 
-Thông thường có thể nghĩ đến identity quan sát gồm:
+Typically, observable identity can be thought of as:
 
 ```text
 Business correlation:
     eventId / transactionId / orderId
 
 Publication target:
-    listener identifier hoặc target identifier
+    listener identifier or target identifier
 
 Publication lifecycle:
-    registered -> xử lý -> completed
-                   |
-                   +-> incomplete khi chưa xác nhận hoàn tất
-                         -> có thể resubmit theo cấu hình
+    registered -> processing -> completed
+                    |
+                    +-> incomplete if completion is not confirmed
+                          -> may be resubmitted per configuration
 ```
 
-Sơ đồ trên là **mô hình khái niệm**, không phải state machine công khai cố định của mọi implementation. Ví dụ, một provider có thể lưu completed publication để audit, provider khác hoặc chính sách retention có thể xóa chúng sau khi hoàn tất.
+The diagram above is a **conceptual model**, not a fixed public state machine for every implementation. For instance, one provider may retain completed publications for auditing, while another provider or retention policy may delete them after completion.
 
-### 2.2. Registry không tự biến event thành exactly-once
+### 2.2. The Registry Does Not Automatically Make Events Exactly-Once
 
-Registry giúp theo dõi và hỗ trợ khả năng xử lý lại những publication chưa hoàn tất. Nhưng nó **không loại trừ** việc listener nhận cùng event nhiều lần, đặc biệt khi handler đã commit business data rồi gặp lỗi trước khi đánh dấu publication hoàn tất.
+The registry helps track and support reprocessing of incomplete publications. However, it **does not eliminate** the possibility of a listener receiving the same event multiple times, especially if a handler committed business data and then failed before marking the publication completed.
 
-Vì thế:
+Therefore:
 
-- Publication tracking là **hạ tầng tin cậy cho delivery/processing**.
-- Idempotency và unique constraint bảo vệ **business side effect**.
-- Test cần kiểm tra cả hai nếu hợp đồng yêu cầu “không ghi hai lần”.
+- Publication tracking is **delivery/processing reliability infrastructure**.
+- Idempotency and unique constraints protect **business side effects**.
+- Tests must verify both if the contract requires "never write twice."
 
-Một bài test chỉ thấy publication đã complete có thể bỏ sót duplicate receipt; một bài test chỉ thấy trạng thái `PAID` có thể bỏ sót publication còn pending.
+A test that only sees the publication completed can miss a duplicate receipt; a test that only sees `PAID` can miss a publication that is still pending.
 
-## 3. Ranh giới transaction quyết định registry có gì
+## 3. Transaction Boundaries Determine What Lives in the Registry
 
-Với một listener có tracking phù hợp và một registry bền vững, một luồng có thể được hình dung như sau:
+With a properly tracked listener and a durable registry, a flow can be visualized as follows:
 
 ```mermaid
 sequenceDiagram
@@ -105,74 +105,74 @@ sequenceDiagram
     participant Read as Read API
 
     Test->>Tx: Publish PaymentCaptured
-    Tx->>Reg: Ghi publication cho target phù hợp
+    Tx->>Reg: Record publication for matching targets
     Tx->>Tx: COMMIT publisher
-    Tx-->>L: Dispatch sau commit
-    L->>DB: Update order trong transaction riêng
+    Tx-->>L: Dispatch after commit
+    L->>DB: Update order in separate transaction
     L->>DB: COMMIT business state
-    L->>Reg: Đánh dấu publication completed
-    Test->>Read: Poll theo orderId
-    Read->>DB: SELECT snapshot mới
+    L->>Reg: Mark publication completed
+    Test->>Read: Poll by orderId
+    Read->>DB: SELECT fresh snapshot
     DB-->>Read: PAID
 ```
 
-Đây là **luồng mô tả ý nghĩa**, không phải cam kết thứ tự mọi thao tác registry ở tất cả phiên bản, loại listener và transaction manager. Điểm cần bảo vệ là publication được ghi/hoàn tất trong những **ranh giới giao dịch có chủ đích**, và test không nhầm lẫn thời điểm ghi publication với thời điểm state nghiệp vụ đã visible.
+This is a **conceptual illustrative flow**, not a guarantee of exact ordering across all registry operations in every version, listener type, and transaction manager. What matters is that publications are recorded/completed within **intentional transaction boundaries**, and tests do not confuse when a publication is recorded with when business state becomes visible.
 
-### 3.1. Nếu publisher rollback?
+### 3.1. What If the Publisher Rolls Back?
 
-Khi event được phát bên trong transaction rồi transaction đó rollback, listener `@TransactionalEventListener(phase = AFTER_COMMIT)` thường **không chạy**. Với registry transactionally integrated, publication liên quan được ghi trong transaction đã rollback cũng không trở thành một publication durable đã commit theo đường xử lý đó.
+When an event is published inside a transaction that later rolls back, a `@TransactionalEventListener(phase = AFTER_COMMIT)` listener generally **does not run**. With a transactionally integrated registry, the associated publication written inside the rolled-back transaction also does not become a committed durable publication along that path.
 
-Không viết test đòi tìm một publication incomplete sau khi transaction publish chưa hề commit, trừ khi đang chủ động kiểm tra một cơ chế tracking ngoài transaction có hợp đồng khác.
+Do not write a test expecting an incomplete publication after a publishing transaction never committed, unless you are deliberately testing an out-of-transaction tracking mechanism with a different contract.
 
-### 3.2. Nếu listener ghi xong nhưng chưa đánh dấu complete?
+### 3.2. What If the Listener Finishes Writing but Has Not Marked Completion?
 
-Một failure window quan trọng:
+A critical failure window:
 
-1. Listener nhận event.
-2. Listener ghi business data và transaction ghi **commit thành công**.
-3. Một lỗi xảy ra trước hoặc trong bước ghi nhận completion.
-4. Registry vẫn ghi publication chưa hoàn tất.
-5. Resubmission/restart có thể đưa **cùng event** tới listener lần nữa.
+1. The listener receives the event.
+2. The listener writes business data and the write transaction **commits successfully**.
+3. An error occurs before or during the completion-marking step.
+4. The registry still shows the publication as incomplete.
+5. Resubmission/restart may deliver the **same event** to the listener again.
 
-Đây là kịch bản cần **idempotency** ở cấp domain hoặc persistence. Việc thấy order đã `PAID` không đủ để tuyên bố publication hoàn tất; ngược lại, thấy incomplete không chứng minh transaction nghiệp vụ chưa commit.
+This is a scenario requiring **idempotency** at the domain or persistence level. Seeing the order as `PAID` is not enough to declare the publication completed; conversely, seeing an incomplete publication does not prove the business transaction failed to commit.
 
-### 3.3. Tại sao `@Transactional` trên test dễ làm sai giả định?
+### 3.3. Why `@Transactional` on a Test Easily Breaks Assumptions
 
-Với `@Transactional` ở test method, Spring Test thường rollback transaction của method khi kết thúc. Nếu test phát event trong transaction đó mà không commit, listener after-commit chưa chắc được gọi và publication durable có thể không xuất hiện.
+With `@Transactional` on a test method, Spring Test normally rolls back the method's transaction when it ends. If the test publishes an event inside that transaction without committing, after-commit listeners may not be invoked and durable publications may not appear.
 
-Nếu fixture `saveAndFlush(...)` mà transaction vẫn mở, listener ở thread khác cũng có thể không thấy dữ liệu đầu vào. Hãy thiết kế **transaction commit thật**, đặc biệt cho test muốn quan sát registry persistence/restart.
+If the fixture calls `saveAndFlush(...)` while the transaction stays open, a listener on another thread may also fail to see the input data. Design **real committed transactions**, especially for tests that observe registry persistence or restarts.
 
-## 4. Những tầng isolation phải quản lý đồng thời
+## 4. Isolation Layers That Must Be Managed Together
 
-| Tầng | Có thể được chia sẻ giữa tests? | Cách cô lập |
+| Layer | Can It Be Shared Across Tests? | How to Isolate |
 | --- | --- | --- |
-| **Spring `ApplicationContext`** | Có, do TestContext cache. | Test configuration bất biến, reset bean state khi phù hợp, `@DirtiesContext` khi cần. |
-| **Registry storage** | Có, nếu cùng database/schema/provider. | Event key riêng, namespace/schema/container riêng hoặc cleanup có chủ đích. |
-| **Business database** | Có, dù context khác nhau. | Fixture theo business ID riêng, transaction commit rõ, cleanup sau xử lý. |
-| **Async executor/listener task** | Có, task có thể sống lâu hơn test. | Tín hiệu hoàn tất; không dọn dữ liệu khi handler còn chạy. |
-| **Resubmission scheduler/startup policy** | Có, có thể chạy lại publication cũ. | Bật/tắt rõ theo mục tiêu, môi trường cô lập, không dùng chung dữ liệu test khác. |
-| **Broker/read model bên ngoài** | Có, nếu integration test kết nối chung. | Consumer group/topic hoặc container riêng; reset theo scope. |
-| **Public API và dependency graph** | Có, module test có thể load bean ngoài ý định. | Chọn `@ApplicationModuleTest` scope và xác minh `ApplicationModules.verify()`. |
+| **Spring `ApplicationContext`** | Yes, due to TestContext caching. | Immutable test config, reset bean state where appropriate, `@DirtiesContext` when needed. |
+| **Registry storage** | Yes, if sharing the same database/schema/provider. | Distinct event keys, dedicated namespaces/schemas/containers, or intentional cleanup. |
+| **Business database** | Yes, even across different contexts. | Fixtures with distinct business IDs, explicit transaction commits, post-processing cleanup. |
+| **Async executors/listener tasks** | Yes, tasks may outlive a test. | Completion signals; never clean data while handlers are still running. |
+| **Resubmission schedulers/startup policies** | Yes, can re-run old publications. | Enable/disable explicitly per goal, isolate environment, do not share data from other tests. |
+| **External brokers/read models** | Yes, if integration tests share connections. | Dedicated consumer groups/topics or containers; reset by scope. |
+| **Public API and dependency graph** | Yes, module tests may load unintended beans. | Choose `@ApplicationModuleTest` scope and verify with `ApplicationModules.verify()`. |
 
-**`@DirtiesContext` không xóa registry table đã commit.** Tương tự, Testcontainers cung cấp database/broker thực nhưng **không reset từng test method** nếu container được dùng lại. Cần kiểm soát lifecycle storage riêng với lifecycle Spring context.
+**`@DirtiesContext` does not wipe committed registry tables.** Likewise, Testcontainers provides real databases/brokers, but **does not reset per test method** if a container is reused. Manage storage lifecycles separately from Spring context lifecycles.
 
-### 4.1. Lỗi kinh điển: context khác, registry vẫn chung
+### 4.1. Classic Mistake: Different Contexts, Still Sharing a Registry
 
 ```text
 Test A: ApplicationContext A ──> DataSource ──┐
-                                              ├──> Registry DB dùng chung
+                                              ├──> Shared Registry DB
 Test B: ApplicationContext B ──> DataSource ──┘
 
-A để lại incomplete publication cho event E1.
-B tạo context mới nhưng DB còn E1.
-Resubmission B có thể xử lý E1 ngoài dự định.
+A leaves an incomplete publication for event E1.
+B starts a fresh context, but the DB still contains E1.
+B's resubmission may process E1 unexpectedly.
 ```
 
-Muốn cô lập B, phải giải quyết **dữ liệu E1 và chính sách resubmission**, không chỉ khởi động lại các bean.
+To isolate B, you must address **E1's data and the resubmission policy**, not merely restart the beans.
 
-## 5. Mỗi scenario cần correlation ID riêng và đúng target
+## 5. Every Scenario Needs Its Own Correlation ID and Exact Target
 
-Trong bài test event-driven, nên tạo ít nhất một **ID bất biến** cho stimulus:
+In an event-driven test, generate at least one **immutable ID** for the stimulus:
 
 ```java
 import java.util.UUID;
@@ -182,7 +182,7 @@ UUID orderId = UUID.randomUUID();
 String transactionId = "CAPTURE-" + eventId;
 ```
 
-Trong business event, mang đủ correlation data để khớp chính xác:
+In the business event, carry enough correlation data to match accurately:
 
 ```java
 // File: com/example/shop/payments/events/PaymentCaptured.java
@@ -196,65 +196,65 @@ public record PaymentCaptured(
         String transactionId) {}
 ```
 
-Có hai lớp định danh:
+There are two layers of identity:
 
-- **Business correlation:** `eventId` xác định event logical, `orderId` xác định aggregate, `transactionId` hỗ trợ idempotency nghiệp vụ.
-- **Listener target:** phân biệt publication tới `orders` và publication tới `analytics`, kể cả khi chúng thuộc cùng event.
+- **Business correlation:** `eventId` identifies the logical event, `orderId` identifies the aggregate, and `transactionId` supports business idempotency.
+- **Listener target:** distinguishes the publication to `orders` from the publication to `analytics`, even when both belong to the same event.
 
-Registry provider có thể tạo **publication ID nội bộ** riêng, không nhất thiết trùng `eventId`. Không viết assertion nhầm chúng thành cùng một ID. Correlation ID do ứng dụng thiết kế giúp lọc publication đúng scenario; cách truy vấn event payload và target phụ thuộc API/provider thực tế.
+A registry provider may generate its own **internal publication ID**, which does not necessarily match `eventId`. Do not write assertions confusing them as the same ID. Application-designed correlation IDs help filter publications for the right scenario; how event payloads and targets are queried depends on the actual API/provider.
 
-### 5.1. Một bẫy khi chỉ đếm registry rows
+### 5.1. A Trap When Counting Registry Rows
 
-Đoạn logic sau không đáng tin khi registry dùng chung:
+The following assertion is unreliable when a registry is shared:
 
 ```java
 assertThat(probe.countIncomplete()).isEqualTo(1);
 ```
 
-Nếu test trước để lại publication, số lượng tổng thể không còn phản ánh event hiện tại. Thậm chí một event có nhiều listener cũng có thể tạo nhiều publication hợp lệ.
+If an earlier test left a publication behind, the overall count no longer reflects the current event. Furthermore, a single event with multiple listeners can legitimately produce multiple publications.
 
-Đúng hơn:
+Better:
 
 ```java
 assertThat(probe.forEventAndTarget(eventId, targetIdentifier))
         .satisfies(records -> {
-            // Kiểm tra publication của đúng event, đúng listener.
-            // Có thể cần đối chiếu trạng thái theo retention policy.
+            // Check publications for the right event and right listener.
+            // May need to cross-check status against retention policy.
         });
 ```
 
-`probe` và `forEventAndTarget(...)` ở đây là **test-support API minh họa**, không phải phương thức chắc chắn có trên Spring Modulith registry. Muốn dùng thật, phải triển khai probe phù hợp với provider đang cấu hình.
+Here `probe` and `forEventAndTarget(...)` are **illustrative test-support APIs**, not methods guaranteed to exist on Spring Modulith's registry. To use this for real, implement a probe matching your configured provider.
 
-### 5.2. Một scenario kiểm tra replay cố ý dùng lại ID
+### 5.2. A Replay Test Scenario Intentionally Reuses IDs
 
-Quy tắc ID riêng áp dụng **giữa các scenario độc lập**. Trong một scenario kiểm chứng idempotency, việc phát lại **cùng eventId/transactionId** là có chủ đích. Cần ghi rõ mục tiêu:
+The distinct-ID rule applies **across independent scenarios**. Within a single scenario verifying idempotency, replaying the **same `eventId`/`transactionId`** is intentional. State the goal explicitly:
 
 ```text
 Scenario A: eventId = E1; orderId = O1
 Scenario B: eventId = E2; orderId = O2
 Scenario replay:
-    lần 1: eventId = E3; orderId = O3
-    lần 2: eventId = E3; orderId = O3  (cố ý lặp)
+    attempt 1: eventId = E3; orderId = O3
+    attempt 2: eventId = E3; orderId = O3  (intentionally repeated)
 ```
 
-Không đổi `eventId` giữa hai lần replay rồi gọi đó là duplicate test.
+Do not change `eventId` between two replay attempts and call it a duplicate test.
 
-## 6. Chọn chiến lược cô lập registry theo cấp test
+## 6. Choosing a Registry Isolation Strategy by Test Level
 
-| Loại test | Mục tiêu | Registry phù hợp |
+| Test Type | Goal | Appropriate Registry Setup |
 | --- | --- | --- |
-| **Unit test domain** | Xác minh `Order.markPaid(...)` và invariant. | Không cần registry; dùng object thuần Java. |
-| **Producer publication test** | Đúng event type/payload được phát. | `PublishedEvents` thường đủ; không nhất thiết cần persistence registry. |
-| **Consumer module test** | Listener phản ứng và state đổi đúng. | `Scenario` + public read API; registry chỉ cần nếu đó là hợp đồng đang test. |
-| **Registry persistence integration test** | Publication được ghi, completed/incomplete theo cơ chế. | Bật provider registry thật, database/schema có khả năng cô lập. |
-| **Resubmission/restart test** | Incomplete publication tồn tại qua restart và được xử lý lại. | Hai pha context/app, **giữ riêng dữ liệu registry qua restart**, cô lập khỏi test khác. |
-| **E2E qua broker** | Event tới downstream và state hội tụ. | Registry cùng broker thật/test container, IDs/namespace riêng. |
+| **Domain unit test** | Verify `Order.markPaid(...)` and invariants. | No registry needed; pure Java objects. |
+| **Producer publication test** | Right event type/payload is emitted. | `PublishedEvents` is usually sufficient; persistence registry not necessarily needed. |
+| **Consumer module test** | Listener reacts and state changes properly. | `Scenario` + public read API; registry only needed if that is the contract under test. |
+| **Registry persistence integration test** | Publications are stored and marked completed/incomplete per mechanism. | Enable real registry provider with an isolatable database/schema. |
+| **Resubmission/restart test** | Incomplete publications survive restarts and are reprocessed. | Two context/app phases, **preserving registry data across restart**, isolated from other tests. |
+| **E2E via broker** | Events reach downstreams and state converges. | Registry with real/container broker, dedicated IDs/namespaces. |
 
-**Không bắt mọi bài `@ApplicationModuleTest` phải khởi động registry persistence thật.** Một module test chuyên kiểm chứng trạng thái sau event có thể không cần xem chi tiết registry. Ngược lại, nếu yêu cầu là độ bền publication sau lỗi/restart, một fake chỉ lưu event trong bộ nhớ là chưa đủ.
+**Do not force every `@ApplicationModuleTest` to boot real registry persistence.** A module test focused on verifying post-event state may not need registry internals. Conversely, if the requirement is publication durability across errors/restarts, an in-memory fake storing events is insufficient.
 
-### 6.1. `PublishedEvents` không phải publication registry
+### 6.1. `PublishedEvents` Is Not the Publication Registry
 
-`PublishedEvents` trong Spring Modulith test hỗ trợ quan sát **application events được publish trong test**, còn Event Publication Registry theo dõi **publication/lifecycle của listener phù hợp** khi được bật. Ví dụ:
+`PublishedEvents` in Spring Modulith tests helps observe **application events published during a test**, whereas the Event Publication Registry tracks **publications/lifecycles of eligible listeners** when enabled. Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -264,7 +264,7 @@ import org.springframework.modulith.test.PublishedEvents;
 
 @Test
 void producerPublishesTheEvent(PublishedEvents events) {
-    // Gọi use case thực sự phát PaymentCaptured.
+    // Invoke the use case that actually publishes PaymentCaptured.
     paymentApplicationService.capturePayment(orderId, transactionId);
 
     assertThat(events.ofType(PaymentCaptured.class)
@@ -273,18 +273,18 @@ void producerPublishesTheEvent(PublishedEvents events) {
 }
 ```
 
-Đây là **trích đoạn test**: `paymentApplicationService`, `orderId` và `transactionId` phải được fixture/setup cung cấp, đồng thời test phải được bootstrap bằng cấu hình test tương thích để inject `PublishedEvents`. Nó kiểm chứng publication của producer, **không** chứng minh listener đã hoàn tất hoặc registry không còn incomplete publication.
+This is a **test snippet**: `paymentApplicationService`, `orderId`, and `transactionId` must be supplied by fixtures/setup, and the test must be bootstrapped with a compatible test configuration to inject `PublishedEvents`. It verifies producer publication; it **does not** prove listeners completed or that the registry has no incomplete publications left.
 
-Tách riêng test registry nếu cần kiểm chứng tracking và resubmission.
+Separate registry tests when you need to verify tracking and resubmission.
 
-## 7. Thiết kế test probe cho registry: quan sát có giới hạn và đúng provider
+## 7. Designing a Test Probe for the Registry: Bounded and Provider-Accurate Observation
 
-Không nên buộc public API nghiệp vụ của `orders` phơi bày bảng registry hoặc entity hạ tầng. Một **test-only adapter** có thể quan sát registry theo provider được chọn, phục vụ integration test và không trở thành dependency production giữa module.
+Do not force `orders`'s business public API to expose registry tables or infrastructure entities. A **test-only adapter** can inspect the registry for the chosen provider to support integration tests without becoming a production dependency between modules.
 
-Ví dụ hợp đồng test-support:
+Example test-support contract:
 
 ```java
-// Các kiểu sau nằm ở source set test, không phải Spring Modulith API.
+// These types live in the test source set, not Spring Modulith API.
 import java.util.List;
 import java.util.UUID;
 
@@ -310,31 +310,31 @@ interface PublicationProbe {
 }
 ```
 
-Đây là **mô hình quan sát của test**, không khẳng định Spring Modulith cung cấp enum hoặc interface tương ứng. Adapter cần ánh xạ dữ liệu phù hợp với registry backend và **chính sách retention**. Nếu provider xóa publication completed, `COMPLETED` có thể không còn bản ghi cho probe đọc: test phải chọn một dấu hiệu completed khác hoặc kiểm tra **không còn outstanding** sau khi đã có điểm đồng bộ chứng minh handler xử lý xong.
+This is a **test observation model**, without claiming Spring Modulith ships a matching enum or interface. The adapter must map data according to the registry backend and **retention policy**. If the provider deletes completed publications, `COMPLETED` may leave no row for the probe to read: the test must pick another completion signal or check that **no outstanding records remain** after a synchronization point proves the handler finished.
 
-Một thiết kế test-support tốt cần:
+A good test-support design should be:
 
-1. **Read-only** đối với phép query thông thường; không mutate registry trong predicate.
-2. Lọc theo `eventId` **và** target khi kiểm tra một listener.
-3. Tránh phụ thuộc cứng vào tên bảng/cột nội bộ trừ khi test chính xác adapter persistence đó.
-4. Phân biệt “không tìm thấy publication” với “publication đã hoàn tất và bị xóa”.
-5. Có khả năng cung cấp bằng chứng lỗi: event, target, trạng thái/cùng thời điểm, không lộ dữ liệu nhạy cảm.
-6. Được triển khai trong phạm vi hạ tầng kiểm thử có quyền truy cập phù hợp, không vượt ownership module nghiệp vụ.
+1. **Read-only** for ordinary queries; never mutate the registry inside predicates.
+2. Filtered by both `eventId` **and** target when checking one listener.
+3. Free from hard dependencies on internal table/column names unless explicitly testing that persistence adapter.
+4. Able to distinguish "publication not found" from "publication completed and deleted."
+5. Capable of supplying failure evidence: event, target, timestamps/status, without leaking sensitive data.
+6. Implemented within test infrastructure with appropriate access, without violating business module ownership.
 
-### 7.1. Không kiểm tra completed ngay bằng một truy vấn duy nhất
+### 7.1. Do Not Check Completion Immediately with a Single Query
 
-Nếu listener và registry xử lý bất đồng bộ, sau khi state trở thành `PAID`, bước ghi dấu completion có thể vẫn đang tiến hành. Một assertion ngay lập tức:
+If listeners and the registry operate asynchronously, even after business state turns `PAID`, the completion-marking step may still be in flight. An immediate assertion:
 
 ```java
 assertThat(probe.forEvent(eventId))
         .allMatch(p -> p.lifecycle() == PublicationLifecycle.COMPLETED);
 ```
 
-có thể sai hoặc thậm chí **pass trên danh sách rỗng**. Hãy dùng điều kiện chờ và kiểm tra sự tồn tại/thông tin target theo retention policy. Khi provider không giữ completed records, hãy kết hợp bằng chứng handler đã hoàn tất với việc publication không còn outstanding.
+can be wrong or even **pass on an empty list**. Use a waiting condition and verify the existence/info of the target according to the retention policy. When the provider does not retain completed records, combine proof that the handler finished with the absence of outstanding publications.
 
-## 8. Fixture transaction: publication chỉ đáng kiểm tra sau commit thích hợp
+## 8. Fixture Transactions: Publications Are Only Worth Checking After Proper Commit
 
-Một helper dành riêng cho integration test có thể phát event **trong transaction mới đã commit** để bảo đảm kích hoạt ngữ nghĩa after-commit:
+A helper dedicated to integration tests can publish an event **inside a new committed transaction** to ensure after-commit semantics are triggered:
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -362,28 +362,28 @@ final class CommittedEventDriver {
 }
 ```
 
-Đây là class **test-support minh họa**, cần được đăng ký vào test context bằng `@TestConfiguration`/`@Import` hoặc cách hợp lệ khác. `TransactionTemplate` với `REQUIRES_NEW` tạo transaction độc lập; khi callback thành công, commit xảy ra trước khi helper trả về.
+This is an **illustrative test-support** class that must be registered in the test context via `@TestConfiguration`/`@Import` or another valid mechanism. `TransactionTemplate` with `REQUIRES_NEW` starts an independent transaction; when the callback succeeds, commit occurs before the helper returns.
 
-**Giới hạn rất quan trọng:** helper này chỉ kiểm chứng việc publish của chính nó, **không** chứng minh production use case thật công bố event đúng lúc. Với bài end-to-end, nên gọi application service thật trong transaction và kiểm tra registry/event/state sau đó.
+**Crucial limitation:** this helper only verifies its own publication; it **does not** prove the real production use case publishes the event at the right time. For end-to-end tests, invoke the real application service inside a transaction and inspect the registry/events/state afterward.
 
-Nếu hệ thống dùng nhiều transaction manager hoặc registry lưu ở DataSource khác, cần chọn đúng manager và hiểu khả năng đồng bộ commit. Không giả định một transaction manager đơn lẻ điều phối atomically nhiều database hoặc external broker.
+If the system uses multiple transaction managers or stores the registry in a different DataSource, choose the right manager and understand commit synchronization capabilities. Do not assume a single transaction manager atomically coordinates multiple databases or an external broker.
 
-### 8.1. Không dùng rollback test để giả lập registry được dọn
+### 8.1. Do Not Use Test Rollback to Pretend the Registry Is Cleaned
 
-Một test `@Transactional` có thể rollback test-managed transaction khi kết thúc, nhưng:
+A `@Transactional` test may roll back the test-managed transaction when it finishes, but:
 
-- Fixture `REQUIRES_NEW` có thể đã commit độc lập.
-- Listener async có thể dùng transaction riêng.
-- Registry publication đã commit ở transaction khác có thể vẫn tồn tại.
-- Broker hoặc process bên ngoài không bị rollback cùng database transaction test.
+- A `REQUIRES_NEW` fixture may have already committed independently.
+- Async listeners may use their own transactions.
+- Registry publications committed in other transactions may still exist.
+- External brokers or processes are not rolled back alongside the test database transaction.
 
-Vì vậy, chiến lược cô lập registry phải tính tới **các commit riêng và side effect của listener**, không trông chờ một rollback tổng thể.
+Therefore, a registry isolation strategy must account for **separate commits and listener side effects**, instead of relying on an overall rollback.
 
-## 9. Ví dụ module test: cô lập event và state của chính scenario
+## 9. Module Test Example: Isolating the Scenario's Own Event and State
 
-Đây là test thuộc module `orders`, nhận event công khai của `payments` và xác minh trạng thái đơn hàng bằng API. Trong dự án thật, `OrderFixture` phải tự tạo một đơn hàng mới và commit trước khi event được xử lý.
+This test belongs to the `orders` module, receives `payments`'s public event, and verifies order status through an API. In a real project, `OrderFixture` must create a fresh order and commit before the event is processed.
 
-Các kiểu nghiệp vụ minh họa:
+Illustrative domain types:
 
 ```java
 // File: com/example/shop/orders/OrderStatus.java
@@ -417,7 +417,7 @@ public interface OrderFixture {
 }
 ```
 
-Một test với `Scenario`:
+A test using `Scenario`:
 
 ```java
 package com.example.shop.orders;
@@ -460,35 +460,35 @@ class IsolatedPaymentEventTests {
 }
 ```
 
-`PaymentCaptured` là record công khai đã khai báo ở mục 5, cần import đúng package. `OrderFixture` là test helper **do dự án triển khai**, có thể được đưa vào context bằng test configuration. Listener, repository và query adapter phải được bootstrap trong module test.
+`PaymentCaptured` is the public record declared in Section 5 and must be imported from the proper package. `OrderFixture` is a **project-implemented** test helper that can be supplied to the context via test configuration. The listener, repository, and query adapter must be bootstrapped in the module test.
 
-Test này bảo vệ **state contract**, không tự chứng minh registry có record completed. Để kiểm thử registry:
+This test protects the **state contract**; it does not by itself prove the registry holds a completed record. To test the registry:
 
-- Bật implementation registry phù hợp trong test integration context.
-- Bảo đảm listener đủ điều kiện để publication được tracking.
-- Gắn `eventId` riêng cho stimulus và ghi nhận listener target.
-- Dùng test probe/provider API để xác nhận những publication thuộc test, theo đúng retention policy.
-- Dùng một test riêng cho failure/resubmission, không trộn retry tự động không kiểm soát vào happy-path state test.
+- Enable the appropriate registry implementation in the integration test context.
+- Ensure the listener is eligible for publication tracking.
+- Attach a distinct `eventId` to the stimulus and record the listener target.
+- Use a test probe/provider API to verify publications belonging to the test, respecting the retention policy.
+- Use a separate test for failure/resubmission, without mixing uncontrolled automatic retries into happy-path state tests.
 
-### 9.1. Tại sao `@ApplicationModuleTest` có thể không thấy registry?
+### 9.1. Why Might `@ApplicationModuleTest` Not See the Registry?
 
-Module test chỉ bootstrap phạm vi module và hạ tầng mà cấu hình test cho phép. Nếu test không có registry persistence dependency/configuration, nó có thể kiểm chứng listener và state nhưng **không** kiểm chứng được durability của registry.
+A module test only bootstraps the module scope and infrastructure permitted by the test configuration. If the test lacks registry persistence dependencies/configuration, it can verify listeners and state but **cannot** verify registry durability.
 
-Ngược lại, nếu mục tiêu là registry được lưu bền và sống qua restart, một integration test có **provider registry thật + database thật** là hợp lý hơn. Không mở rộng bừa `@ApplicationModuleTest` đến tất cả module chỉ vì muốn thấy một bean hạ tầng; hãy thiết kế test đúng trách nhiệm.
+Conversely, when the goal is persistent registry storage surviving restarts, an integration test with **a real registry provider + real database** is more appropriate. Do not indiscriminately expand `@ApplicationModuleTest` to all modules just to get an infrastructure bean; design tests by responsibility.
 
-## 10. Viết test incomplete publication một cách có kiểm soát
+## 10. Writing Controlled Incomplete-Publication Tests
 
-Muốn chứng minh registry giữ publication chưa hoàn tất khi listener lỗi, cần một failure path **có thể lặp lại**:
+To prove that the registry retains an incomplete publication when a listener fails, you need a **repeatable** failure path:
 
-1. Dùng một registry database/schema/namespace cô lập.
-2. Tạo event ID mới và baseline không có publication tương ứng.
-3. Kích hoạt listener có khả năng **fail có chủ đích** sau khi publication được đăng ký, trước completion.
-4. Chờ **sự kiện fail hoặc trạng thái incomplete** theo điểm đồng bộ đáng tin; không đọc ngay sau `publishEvent(...)` rồi kết luận.
-5. Xác nhận publication incomplete của **đúng event và listener**.
-6. Đảm bảo retry tự động/startup resubmission không làm thay đổi state trước khi assertion kết thúc, hoặc cấu hình thử nghiệm để chủ động kiểm soát retry.
-7. Cleanup/trả lại cấu hình sau khi background work liên quan đã dừng.
+1. Use an isolated registry database/schema/namespace.
+2. Generate a fresh event ID and verify a baseline with no matching publication.
+3. Trigger a listener capable of **deliberately failing** after the publication is registered and before completion.
+4. Wait for the **failure signal or incomplete status** via a reliable synchronization point; do not read immediately after `publishEvent(...)` and conclude.
+5. Confirm the incomplete publication for the **exact event and listener**.
+6. Ensure automatic retries/startup resubmission do not alter state before assertions finish, or configure the test to control retries explicitly.
+7. Clean up / restore configuration only after related background work has stopped.
 
-Ví dụ đặc tả test (pseudocode, không phải API Spring Modulith có sẵn):
+Example test specification (pseudocode, not a built-in Spring Modulith API):
 
 ```text
 eventId = new random UUID
@@ -511,40 +511,40 @@ disable automatic retry during this assertion, or synchronize it explicitly
 release failure injection and clean up only after work is quiescent
 ```
 
-**Tại sao không cung cấp câu SQL cố định?** Bảng/cột, serialized event payload, completion record và API quản trị registry phụ thuộc implementation/version. Một câu `DELETE FROM ...` viết cho JDBC provider không thể mặc nhiên áp dụng cho JPA hoặc provider khác. Test probe nên bọc chính provider được chọn, theo cách test infrastructure có thể kiểm soát.
+**Why not provide fixed SQL statements?** Tables/columns, serialized event payloads, completion records, and registry management APIs depend on implementation/version. A `DELETE FROM ...` written for a JDBC provider cannot be assumed to work for JPA or other providers. A test probe should wrap the chosen provider in a way the test infrastructure controls.
 
-### 10.1. Failing listener phải fail đúng nơi cần kiểm tra
+### 10.1. A Failing Listener Must Fail at the Right Place
 
-Nếu cố ý ném exception **trước khi publication được ghi/commit**, không có lý do chắc chắn registry đã có publication incomplete. Nếu ném exception trong một listener không thuộc cơ chế tracking, registry cũng có thể không ghi gì. Nếu listener lỗi nhưng framework bắt/nuốt lỗi, test cần hiểu completion criteria của phiên bản đang dùng.
+If you intentionally throw an exception **before the publication is written/committed**, there is no guarantee the registry has an incomplete publication. If you throw inside a listener not covered by tracking, the registry may also record nothing. If a listener fails but the framework catches/swallows the exception, the test must understand the completion criteria of the version in use.
 
-Hãy ghi rõ **failure point** và quan sát được ít nhất hai dấu hiệu độc lập: event đã được công bố theo đường transaction hợp lệ, và listener target đã thực sự đi qua failure path.
+Document the **failure point** explicitly and observe at least two independent signals: the event was published along a valid transaction path, and the listener target actually went through the failure path.
 
-## 11. Completed publication: retention là một phần hợp đồng test
+## 11. Completed Publications: Retention Is Part of the Test Contract
 
-Không phải test nào cũng được phép kiểm tra “có một completed row”. Cơ chế lưu giữ/loại bỏ completed publication được quyết định bởi provider và chính sách cleanup của dự án.
+Not every test is allowed to assert "there is a completed row." Retention or removal of completed publications is governed by the provider and the project's cleanup policy.
 
-| Trường hợp | Assertion đáng tin hơn |
+| Case | More Reliable Assertion |
 | --- | --- |
-| Provider giữ completed publication có thể query. | Chờ đúng target được đánh dấu completed theo API/provider. |
-| Provider xóa hoặc purge completed publication. | Chờ listener xử lý xong và không còn incomplete publication cho event-target; không nhầm “không tìm thấy” với “chưa từng publish”. |
-| Event có hai listener. | Kiểm tra trạng thái của từng target riêng biệt. |
-| Handler cập nhật state nhưng completion mark chậm. | Chờ registry completion bằng điều kiện riêng; state `PAID` chưa đủ. |
-| Listener chuyển tiếp đến downstream async. | Publication completion không tự chứng minh downstream đã cập nhật; test riêng state downstream. |
+| Provider retains queryable completed publications. | Wait for the specific target to be marked completed per provider/API. |
+| Provider deletes or purges completed publications. | Wait for the listener to finish and verify no incomplete publication remains for the event-target; do not confuse "not found" with "never published." |
+| Event has two listeners. | Inspect the status of each target separately. |
+| Handler updates state, but completion marking lags. | Wait for registry completion via a separate condition; `PAID` state alone is not enough. |
+| Listener forwards to an async downstream. | Publication completion does not prove downstream updated; test downstream state separately. |
 
-Khi cần bằng chứng “đã từng được đăng ký” và registry không giữ completed publication, kết hợp một observation hook/test instrumentation ở giai đoạn registration với assertion outcome, hoặc dùng test provider/policy cho phép audit. Không biến absence của row thành bằng chứng duy nhất rằng toàn bộ vòng đời thành công.
+When you need proof that an event "was registered" and the registry does not retain completed publications, combine a registration-phase observation hook/test instrumentation with outcome assertions, or use a test provider/policy supporting auditing. Do not make the absence of a row the sole proof that the entire lifecycle succeeded.
 
-### 11.1. Predicate không được gây side effect
+### 11.1. Predicates Must Not Cause Side Effects
 
-Trong `Scenario.andWaitForStateChange(...)` hoặc một awaiter dành cho registry, supplier phải **chỉ đọc**. Không gọi `resubmitIncompletePublications()`, `delete(...)` hay `publishEvent(...)` trong predicate, vì nó có thể được gọi nhiều lần, gây duplicate event và làm test tự thay đổi đối tượng kiểm chứng.
+In `Scenario.andWaitForStateChange(...)` or a registry awaiter, the supplier must be **read-only**. Never call `resubmitIncompletePublications()`, `delete(...)`, or `publishEvent(...)` inside a predicate, as it may be invoked repeatedly, causing duplicate events and mutating the very system under test.
 
-## 12. Test resubmission/restart: chủ động giữ state giữa hai pha
+## 12. Resubmission/Restart Tests: Intentionally Preserving State Across Two Phases
 
-Điểm khó: một bài test isolation thông thường muốn **không giữ registry data** giữa test A/B; nhưng bài test **restart recovery** lại **cố ý giữ registry data qua hai lần khởi động**. Không phải mâu thuẫn; đó là hai phạm vi:
+The subtlety: a normal isolated test wants **no registry data retained** between test A and test B; however, a **restart recovery** test **intentionally preserves registry data across two startups**. This is not a contradiction; these are two distinct scopes:
 
-- **Giữa các integration tests độc lập:** dữ liệu registry phải tách hoặc được dọn.
-- **Giữa hai pha của cùng recovery test:** incomplete publication cần được giữ trong **database dành riêng cho chính test đó**.
+- **Between independent integration tests:** registry data must be separated or cleaned.
+- **Between two phases of the same recovery test:** the incomplete publication must persist inside a **database dedicated to that test**.
 
-Một quy trình hai pha:
+A two-phase flow:
 
 ```mermaid
 sequenceDiagram
@@ -554,112 +554,112 @@ sequenceDiagram
     participant C2 as App context phase 2
     participant B as Business DB
 
-    T->>C1: Start với listener bị fail có kiểm soát
+    T->>C1: Start with controlled failing listener
     C1->>R: Commit incomplete publication E9/target T1
     T->>R: Verify E9/T1 incomplete
-    T->>C1: Stop context; không xóa registry
-    T->>C2: Start context mới cùng registry DB
-    C2->>R: Resubmit E9 theo cấu hình recovery
-    C2->>B: Listener xử lý idempotently
-    C2->>R: Mark completion theo provider policy
-    T->>B: Verify side effect đúng 1 lần
-    T->>R: Verify không còn incomplete E9/T1
-    T->>C2: Stop và dọn môi trường cô lập
+    T->>C1: Stop context; do not delete registry
+    T->>C2: Start new context on same registry DB
+    C2->>R: Resubmit E9 per recovery config
+    C2->>B: Listener handles idempotently
+    C2->>R: Mark completion per provider policy
+    T->>B: Verify side effect happened exactly once
+    T->>R: Verify no incomplete E9/T1 remains
+    T->>C2: Stop and clean up isolated environment
 ```
 
-Cần dùng **cơ chế resubmission thực sự được dự án cấu hình**; không tự giả định startup của mọi ứng dụng luôn resubmit pending publications. Nếu ứng dụng dùng scheduler/operational endpoint để xử lý lại, recovery test phải gọi hoặc kích hoạt đúng con đường đó.
+Use the **actual resubmission mechanism configured by the project**; do not assume startup of every application always resubmits pending publications. If the application uses a scheduler or operational endpoint for reprocessing, the recovery test must invoke or trigger that exact path.
 
-### 12.1. Những rủi ro của test restart
+### 12.1. Risks in Restart Tests
 
-- Spring TestContext cache có thể giữ bean/DataSource cũ; một cách test restart cần kiểm soát lifecycle thực sự.
-- Dữ liệu registry có thể bị dọn bởi script cleanup giữa pha 1 và pha 2.
-- Listener có thể xử lý ngay ở pha 2 trước khi test cài đặt probe/observer.
-- Nếu dùng container riêng mà container bị hủy sau pha 1, publication durable cũng biến mất.
-- Nếu pha 2 được chạy trong database dùng chung các test khác, replay có thể đụng dữ liệu ngoại lai.
-- Nếu listener đã commit business state ở pha 1 rồi chỉ fail bước completion, pha 2 phải bảo toàn **idempotency**.
+- Spring TestContext cache may keep old beans/DataSources; a restart test must manage real context lifecycles.
+- Registry data may be wiped by a cleanup script between phase 1 and phase 2.
+- The listener might process immediately in phase 2 before the test installs probes/observers.
+- If a dedicated container is destroyed after phase 1, durable publications vanish too.
+- If phase 2 runs against a database shared with other tests, replay can collide with foreign data.
+- If the listener already committed business state in phase 1 and failed only at completion, phase 2 must preserve **idempotency**.
 
-Test recovery đáng tin nên dùng database/schema/container dành riêng cho test, cho phép giữ đúng state qua restart **trong cùng scenario**, sau đó giải phóng toàn bộ môi trường test khi kết thúc.
+A reliable recovery test should use a dedicated database/schema/container for that test, allowing state to survive restart **within the same scenario**, and then tear down the entire test environment upon completion.
 
-## 13. Cleanup registry: dọn đúng phạm vi, đúng thời điểm
+## 13. Registry Cleanup: Right Scope, Right Time
 
-Một anti-pattern nguy hiểm là cho mọi integration test chạy:
+A dangerous anti-pattern is running this in every integration test:
 
 ```sql
--- Anti-pattern nếu nhiều test hoặc service đang dùng chung registry:
+-- Anti-pattern if multiple tests or services share the registry:
 DELETE FROM some_event_publication_table;
 ```
 
-Đây là SQL *minh họa sai*, không phải tên bảng thật. Nếu các test chạy song song hoặc resubmission worker đang hoạt động, xóa toàn bộ publication có thể làm mất bằng chứng, gây race hoặc phá công việc của test khác.
+This is *illustrative bad SQL*, not a real table name. If tests run in parallel or a resubmission worker is active, deleting all publications can destroy evidence, cause races, or break other tests' work.
 
-Một chiến lược cleanup an toàn có thứ tự:
+An ordered, safe cleanup strategy:
 
-1. **Xác định ownership:** database/schema/tenant/namespace có thuộc riêng test này không?
-2. **Ngăn phát thêm công việc:** dừng stimulus mới và đồng bộ các handler/retry worker liên quan.
-3. **Đợi quiescence:** không còn task đang có thể truy cập publication của scenario trong phạm vi dọn.
-4. **Dọn theo scope:** event ID/target nếu API/provider cho phép; hoặc hủy toàn bộ schema/container **riêng** của test.
-5. **Dọn business side effects:** order, receipt, ledger, outbox/read model theo quan hệ dữ liệu hợp lệ.
-6. **Xác minh hậu điều kiện:** dữ liệu của scenario không còn gây ảnh hưởng; nếu chưa chắc, giữ môi trường riêng phục vụ chẩn đoán thay vì xóa bừa.
-7. **Ghi lỗi cleanup:** không lặng lẽ bỏ qua vấn đề publication pending.
+1. **Establish ownership:** does this database/schema/tenant/namespace belong exclusively to this test?
+2. **Stop further work:** halt new stimuli and synchronize related handlers/retry workers.
+3. **Wait for quiescence:** ensure no tasks can still access the scenario's publications within the cleanup scope.
+4. **Clean by scope:** by event ID/target if the provider/API allows; or destroy the test's **dedicated** schema/container.
+5. **Clean business side effects:** orders, receipts, ledgers, outboxes/read models respecting data relationships.
+6. **Verify post-conditions:** scenario data can no longer interfere; if uncertain, keep the isolated environment for diagnosis instead of blindly deleting.
+7. **Log cleanup failures:** do not silently ignore pending-publication issues.
 
-### 13.1. Một số phương án cô lập
+### 13.1. Isolation Options
 
-| Phương án | Ưu điểm | Hạn chế |
+| Option | Pros | Limitations |
 | --- | --- | --- |
-| Event ID riêng + probe lọc theo target | Ít chi phí; dễ chạy nhiều test trên DB chung. | Không tự ngăn resubmission cũ hoặc side effect chia sẻ. |
-| Cleanup có chọn lọc | Phù hợp khi provider cho phép và task đã dừng. | Cần hiểu backend và lifecycle; dễ race nếu chạy sớm. |
-| Schema/database riêng theo test class | Tách durable registry mạnh hơn, thuận lợi cho recovery test. | Cần migrations/transaction manager/schema config riêng. |
-| Testcontainers riêng | Có thể kiểm thử provider thật trong môi trường cô lập. | Tốn thời gian tạo container; phải kiểm soát context cache. |
-| Fake/in-memory test registry | Nhanh, dễ unit test hành vi cơ bản. | Không chứng minh durability, restart hoặc SQL constraints. |
-| `@DirtiesContext` | Làm mới bean graph khi context bị nhiễm. | Không xóa durable registry data trong database ngoài. |
+| Distinct event ID + target-filtered probe | Low overhead; easy to run many tests on a shared DB. | Does not prevent old resubmissions or shared side effects by itself. |
+| Selective cleanup | Works well when provider allows it and tasks have stopped. | Requires understanding backend and lifecycle; race-prone if run too early. |
+| Dedicated schema/database per test class | Stronger durable registry separation; great for recovery tests. | Requires separate migrations/transaction manager/schema config. |
+| Dedicated Testcontainers | Tests the real provider in an isolated environment. | Container startup cost; must manage context cache. |
+| Fake/in-memory test registry | Fast, easy to unit-test basic behavior. | Does not prove durability, restarts, or SQL constraints. |
+| `@DirtiesContext` | Refreshes bean graph when context is polluted. | Does not wipe durable registry data in an external database. |
 
-### 13.2. `@Sql` không tự quyết định publication đã hoàn tất
+### 13.2. `@Sql` Does Not Decide Whether a Publication Is Completed
 
-Có thể dùng `@Sql` để setup/cleanup DB trong một môi trường test cô lập, nhưng phải biết transaction mode của script và lifecycle của listener. Một script chạy ở `AFTER_TEST_METHOD` có thể xóa dữ liệu **trước khi worker async/retry thật sự kết thúc**, nếu test chưa có điểm đồng bộ.
+`@Sql` can set up/clean up DB state in an isolated test environment, but you must know the script's transaction mode and listener lifecycle. A script running at `AFTER_TEST_METHOD` can delete data **before async/retry workers actually finish**, if the test lacks a synchronization point.
 
-Vì vậy, đừng gắn một script `TRUNCATE` toàn registry vào mọi method chỉ để test pass nhanh. Nếu cần reset triệt để, dùng môi trường riêng và kết thúc các worker trước khi reset.
+Therefore, do not attach a registry-wide `TRUNCATE` script to every method just to make tests pass quickly. When a thorough reset is needed, use a dedicated environment and stop workers before resetting.
 
-## 14. Cô lập test chạy song song
+## 14. Isolating Parallel Tests
 
-Khi JUnit chạy parallel, hai test dùng cùng registry database có thể tranh nhau:
+When JUnit runs in parallel, two tests sharing a registry database can contend over:
 
-- Event publication của listener cùng target.
-- Unique constraint hoặc sequence trong registry backend.
-- DataSource connection pool và lock.
-- Startup resubmission job quét toàn bộ outstanding publications.
-- Global cleanup script xóa bản ghi của test khác.
-- Shared fake listener hay application cache trong context được reuse.
+- Event publications for listeners with the same target.
+- Unique constraints or sequences in the registry backend.
+- DataSource connection pools and locks.
+- Startup resubmission jobs scanning all outstanding publications.
+- Global cleanup scripts deleting records belonging to another test.
+- Shared fake listeners or application caches in a reused context.
 
-**Chỉ tạo `eventId` riêng chưa đủ** nếu có worker resubmit **mọi** outstanding publication trong cùng database. Dữ liệu hoàn toàn khác ID vẫn có thể bị xử lý ngoài dự kiến khi listener toàn cục chạy.
+**Generating distinct `eventId` values alone is not enough** if a worker resubmits **all** outstanding publications in the same database. Data with completely different IDs can still be processed unexpectedly when a global listener runs.
 
-Chiến lược thực tế:
+Practical strategies:
 
-1. Tách registry provider storage theo schema/database/container khi bài test điều khiển resubmission.
-2. Với test chỉ đọc/tracking, có thể dùng ID riêng và cleanup có chọn lọc nếu không có worker nền quét cross-test.
-3. Chạy tuần tự các test đụng cùng scheduler/global registry mà không thể cô lập.
-4. Dùng correlation ID trong event, listener logs và test report để truy vết.
-5. Bảo đảm business data được cô lập: ID order, payment reference, SKU/ledger key đều riêng.
-6. Không cấu hình job CI khác cùng dùng một shared registry database có dữ liệu thật hoặc dữ liệu của suite khác.
+1. Partition registry provider storage by schema/database/container when tests control resubmission.
+2. For read/tracking-only tests, distinct IDs and selective cleanup can work if no background worker scans cross-test.
+3. Run tests sequentially if they touch the same scheduler/global registry and cannot be isolated.
+4. Include correlation IDs in events, listener logs, and test reports for tracing.
+5. Ensure business data is isolated: order IDs, payment references, SKUs/ledger keys must all be distinct.
+6. Never configure different CI jobs to share one registry database containing live data or another suite's data.
 
-Một bài test pass tuần tự nhưng fail khi parallel là tín hiệu cần kiểm tra **nguồn lực dùng chung**, không phải mặc định tăng timeout.
+A test that passes sequentially but fails in parallel is a signal to check **shared resources**, not to blindly raise timeouts.
 
-## 15. State của registry khác state nghiệp vụ
+## 15. Registry State Differs from Business State
 
-Một test registry hoàn tất **không** tự chứng minh order đã `PAID` nếu listener chỉ gửi task đến một hàng đợi khác. Tương tự, `PAID` không chứng minh publication đã được đánh dấu complete. Hai nguồn đọc cần được kiểm chứng theo đúng mục tiêu.
+A test showing a completed registry record **does not** automatically prove the order is `PAID` if the listener merely enqueued work onto another queue. Similarly, `PAID` does not prove the publication was marked completed. Both read sources must be checked according to the actual goal.
 
-| Event/registry observation | Business state observation | Cách hiểu |
+| Event/Registry Observation | Business State Observation | Interpretation |
 | --- | --- | --- |
-| Published event đúng | State vẫn `AWAITING_PAYMENT` | Producer pass; consumer có thể chưa xử lý. |
-| Registry incomplete | State vẫn `AWAITING_PAYMENT` | Có thể listener thất bại trước commit hoặc chưa chạy. |
-| Registry incomplete | State `PAID` | Có thể business commit đã xảy ra nhưng completion chưa ghi; cần idempotency khi replay. |
-| Registry completed | State `PAID` | Listener/outcome có thể phù hợp, nhưng vẫn đối chiếu ID/invariant. |
-| Registry completed | Read model vẫn cũ | Có thể projection cập nhật chậm hoặc completion chỉ bao phủ một bước. |
-| Không có publication record | State `PAID` | Có thể completed đã bị purge, event không được tracking, hoặc state đổi theo đường khác. |
+| Expected published event | State still `AWAITING_PAYMENT` | Producer passed; consumer may not have processed yet. |
+| Registry incomplete | State still `AWAITING_PAYMENT` | Listener may have failed before commit or not run yet. |
+| Registry incomplete | State `PAID` | Business commit likely happened, but completion was not recorded; idempotency needed on replay. |
+| Registry completed | State `PAID` | Listener/outcome likely succeeded, still cross-check ID/invariants. |
+| Registry completed | Read model still stale | Projection may lag or completion only covers one step. |
+| No publication record | State `PAID` | Completed record may have been purged, event untracked, or state changed via another path. |
 
-Chú ý: nếu có **nhiều listener** cho một event, trạng thái registry phải đọc theo target; không thể lấy kết luận của listener `orders` để áp dụng cho listener `analytics`.
+Note: if there are **multiple listeners** for one event, registry status must be read per target; do not apply conclusions from the `orders` listener to the `analytics` listener.
 
-### 15.1. Test state qua public API, không qua registry table
+### 15.1. Test Business State via Public API, Not Registry Tables
 
-Khi muốn chứng minh trạng thái cuối, nên đọc API của module sở hữu dữ liệu:
+To prove final business state, read from the API of the module that owns the data:
 
 ```java
 scenario.publish(event)
@@ -671,16 +671,16 @@ scenario.publish(event)
                 assertThat(status).contains(OrderStatus.PAID));
 ```
 
-Đây là mẫu `Scenario` cần có biến/bean được fixture/test cung cấp. Registry probe chỉ phục vụ test infrastructure, không phải đường truy cập business state của consumer.
+This `Scenario` pattern requires variables/beans provided by the fixture/test. The registry probe serves only test infrastructure, not as a path to access consumer business state.
 
-## 16. Ranh giới Modulith khi test registry
+## 16. Modulith Boundaries When Testing the Registry
 
-Có hai loại phụ thuộc cần giữ tách biệt:
+Two kinds of dependencies must remain separated:
 
-- **Business module dependency:** `orders` được phép sử dụng event contract `payments.events`, không import `payments.internal.PaymentRepository`.
-- **Test infrastructure dependency:** registry probe/driver có thể hiểu persistence provider trong source set test/integration, nhưng không biến bảng registry thành public API sản xuất của module nghiệp vụ.
+- **Business module dependency:** `orders` is allowed to use the `payments.events` contract, without importing `payments.internal.PaymentRepository`.
+- **Test infrastructure dependency:** registry probes/drivers may know about the persistence provider in test/integration source sets, without turning registry tables into a production public API of a business module.
 
-Nếu event contract nằm trong package con, có thể công bố qua named interface:
+If an event contract resides in a sub-package, it can be exposed via a named interface:
 
 ```java
 // File: com/example/shop/payments/events/package-info.java
@@ -688,7 +688,7 @@ Nếu event contract nằm trong package con, có thể công bố qua named int
 package com.example.shop.payments.events;
 ```
 
-Một module nhận có thể giới hạn dependency:
+A receiving module can restrict its dependencies:
 
 ```java
 // File: com/example/shop/orders/package-info.java
@@ -697,9 +697,9 @@ Một module nhận có thể giới hạn dependency:
 package com.example.shop.orders;
 ```
 
-Cấu hình ví dụ phải khớp tên module/named interface thực trong ứng dụng. Không mở rộng dependency production chỉ để một test có thể truy cập registry implementation.
+Example configurations must match actual module and named interface names in the application. Do not widen production dependencies just so a test can access a registry implementation.
 
-Kiểm chứng kiến trúc:
+Architecture verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -714,106 +714,106 @@ class ModulithBoundaryTests {
 }
 ```
 
-`ShopApplication` là Spring Boot application class giả định. `ApplicationModules.verify()` giúp phát hiện dependency ngoài API/allowed dependencies; nó không kiểm chứng registry không còn pending. Ngược lại, một registry sạch không chứng minh dependency graph đúng.
+`ShopApplication` is a hypothetical Spring Boot application class. `ApplicationModules.verify()` catches dependencies outside allowed APIs/dependencies; it does not verify that the registry has no pending entries. Conversely, a clean registry does not prove the dependency graph is valid.
 
-## 17. Chẩn đoán test registry không ổn định
+## 17. Diagnosing Unstable Registry Tests
 
-| Triệu chứng | Nguyên nhân có thể | Bước xác minh tiếp |
+| Symptom | Possible Cause | Next Verification Step |
 | --- | --- | --- |
-| Test B nhận event của A. | A để lại incomplete publication, B bật resubmission. | Đối chiếu event ID, registry storage và policy startup. |
-| Event xuất hiện trong `PublishedEvents` nhưng không có registry record. | Listener không được tracking, provider chưa bật, transaction rollback hoặc completed đã purge. | Kiểm tra configuration và đường event/transaction đúng. |
-| Registry còn incomplete, order đã `PAID`. | Completion mark thất bại/trễ hoặc target khác chưa xong. | Lọc theo target, kiểm tra commit và idempotency. |
-| Test “all completed” pass trên danh sách rỗng. | Predicate `allMatch` đúng với collection rỗng. | Assert tồn tại bản ghi/kết quả tương ứng trước khi kiểm tra. |
-| Test incomplete pass rồi fail ngẫu nhiên. | Retry tự động làm publication chuyển trạng thái trước assertion. | Kiểm soát retry hoặc dùng synchronization xác định. |
-| `@DirtiesContext` rồi vẫn thấy publication cũ. | Registry lưu bền ở database không bị reset. | Cô lập DB/schema hoặc cleanup theo scope. |
-| Test restart không tìm được publication. | DB/container đã bị dọn giữa hai pha; publisher rollback. | Kiểm tra storage lifecycle và commit. |
-| Handler xử lý duplicate tạo hai receipt. | Thiếu idempotency/unique constraint hoặc race. | Test business side effect sau replay completion. |
-| Test fail khi parallel. | Shared registry cleanup, scheduler, lock, connection pool. | Cô lập provider storage hoặc chạy tuần tự nhóm test. |
-| Test timeout nhưng registry completed. | Query consumer stale/read replica/target khác hoặc predicate sai. | Kiểm tra public read API, ID, isolation và workflow thực. |
+| Test B receives A's event. | A left an incomplete publication; B enabled resubmission. | Compare event IDs, registry storage, and startup policies. |
+| Event appears in `PublishedEvents` but no registry record exists. | Listener not tracked, provider disabled, tx rolled back, or completed purged. | Check configuration and the exact event/tx path. |
+| Registry still incomplete while order is `PAID`. | Completion marking failed/lagged, or another target is unfinished. | Filter by target, verify commits and idempotency. |
+| "All completed" test passes on empty list. | `allMatch` predicate returns true on an empty collection. | Assert matching records/results exist before checking predicates. |
+| Incomplete test passes then fails randomly. | Automatic retry transitions publication status before assertions. | Control retries or use deterministic synchronization. |
+| Old publications still seen after `@DirtiesContext`. | Durable registry in external database was not reset. | Isolate DB/schema or clean up by scope. |
+| Restart test cannot find publication. | DB/container wiped between phases; publisher rolled back. | Check storage lifecycle and commit. |
+| Handler processing duplicate creates two receipts. | Missing idempotency/unique constraint or race condition. | Test business side effects after replay completion. |
+| Test fails in parallel runs. | Shared registry cleanup, schedulers, locks, connection pool. | Isolate provider storage or serialize the test group. |
+| Test times out even though registry shows completed. | Stale consumer query/read replica/wrong target or wrong predicate. | Inspect public read API, IDs, isolation, and actual workflow. |
 
-Để chẩn đoán, ghi lại test name, `eventId`, `orderId`, target identifier, thời điểm registration, thời điểm listener bắt đầu/commit/complete, registry status cuối và business state cuối. Không log payload nhạy cảm hoặc payment data thật trong test report.
+For diagnosis, record test name, `eventId`, `orderId`, target identifier, registration timestamp, listener start/commit/completion times, final registry status, and final business state. Avoid logging sensitive payloads or real payment data in test reports.
 
-### 17.1. Phân loại lỗi trước khi sửa
+### 17.1. Classify the Failure Before Fixing
 
-1. **Không ghi publication:** kiểm tra tracking được bật, listener target đủ điều kiện, transaction publish và provider.
-2. **Có publication nhưng listener chưa xử lý:** kiểm tra dispatch, async executor, startup/retry policy.
-3. **Listener chạy nhưng không commit:** kiểm tra business exception/transaction rollback.
-4. **Business commit nhưng registry incomplete:** kiểm tra completion recording và idempotency khi replay.
-5. **Registry completed nhưng consumer thấy state cũ:** kiểm tra read model, isolation, cache/replica và target.
-6. **Test bị nhiễm event của test khác:** kiểm tra registry storage, background worker và cleanup.
-7. **Chỉ CI lỗi:** kiểm tra parallelism, DB scope, timeout và lifecycle container/context.
+1. **Publication not recorded:** verify tracking is enabled, listener target is eligible, publisher transaction commits, and provider setup is active.
+2. **Publication exists, listener has not run:** check dispatch, async executor, and startup/retry policies.
+3. **Listener ran but did not commit:** check business exceptions/transaction rollbacks.
+4. **Business committed, registry incomplete:** check completion recording and idempotency on replay.
+5. **Registry completed, consumer sees stale state:** check read models, isolation, caches/replicas, and targets.
+6. **Test polluted by another test's events:** check registry storage, background workers, and cleanup.
+7. **Fails only in CI:** check parallelism, DB scope, timeouts, and container/context lifecycles.
 
-Không dùng `Thread.sleep(...)` để chữa tất cả trường hợp. Cần **điểm chờ theo trạng thái hoặc tín hiệu hoàn tất**, với timeout hữu hạn và thông báo lỗi có correlation ID.
+Do not use `Thread.sleep(...)` as a universal fix. You need **state-based wait points or completion signals**, with finite timeouts and failure messages including correlation IDs.
 
-## 18. Quality gate trong CI
+## 18. Quality Gate in CI
 
-Một pipeline kiểm thử event-driven Spring Modulith nên phân tầng:
+An event-driven Spring Modulith test pipeline should be layered:
 
-1. **Architecture verification:** chạy `ApplicationModules.of(...).verify()` để phát hiện phụ thuộc sai.
-2. **Producer publication tests:** dùng `PublishedEvents` kiểm tra event type/payload.
-3. **Consumer module tests:** dùng `@ApplicationModuleTest`/`Scenario` kiểm chứng event gây state change đúng.
-4. **Registry integration tests:** bật registry thật, database/schema cô lập, kiểm tra incomplete/completed theo retention policy.
-5. **Recovery tests:** một số kịch bản restart/resubmission, cố ý giữ registry giữa hai pha cùng test và kiểm chứng idempotency.
-6. **Isolation checks:** chạy test riêng, trong full suite và song song ở nhóm an toàn; tránh data/worker cross-test.
-7. **Failure evidence:** timeout, state sai, publication sai target hoặc dependency violation phải làm CI fail với log đủ chẩn đoán.
+1. **Architecture verification:** run `ApplicationModules.of(...).verify()` to catch invalid dependencies.
+2. **Producer publication tests:** use `PublishedEvents` to check event types/payloads.
+3. **Consumer module tests:** use `@ApplicationModuleTest`/`Scenario` to verify events cause the right state changes.
+4. **Registry integration tests:** enable real registry, isolated database/schema, and check incomplete/completed behavior per retention policy.
+5. **Recovery tests:** a few restart/resubmission scenarios that intentionally preserve registry state across two phases of the same test and verify idempotency.
+6. **Isolation checks:** run tests standalone, in the full suite, and in parallel for safe groups; prevent cross-test data/workers.
+7. **Failure evidence:** timeouts, wrong state, wrong target publications, or dependency violations must fail CI with diagnostic logs.
 
-Lệnh minh họa với dự án Gradle đã cấu hình JUnit tests trong task `test`:
+Illustrative command for a Gradle project with JUnit tests configured in the `test` task:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu integration/recovery tests nằm trong task riêng, CI phải chạy các task tương ứng. Không mặc định `test` bao phủ test restart hoặc provider DB thật.
+If integration/recovery tests live in separate tasks, CI must run those corresponding tasks too. Do not assume `test` covers restart tests or real DB provider tests.
 
-### 18.1. Checklist trước khi merge
+### 18.1. Pre-Merge Checklist
 
-- [ ] Test biết registry provider và retention policy đang dùng.
-- [ ] Event ID, business ID và listener target được xác định rõ.
-- [ ] Đã kiểm tra baseline: không có publication phù hợp từ trước.
-- [ ] Publisher transaction đã commit đúng khi test cần publication durable.
-- [ ] Test phân biệt completed của **từng target** với state nghiệp vụ.
-- [ ] Retry/resubmission được bật/tắt theo mục tiêu và có điểm đồng bộ.
-- [ ] Không dùng `allMatch` trên tập rỗng để khẳng định mọi publication complete.
-- [ ] Không purge toàn bộ registry dùng chung trong test parallel.
-- [ ] Cleanup chỉ chạy sau khi handler/retry worker cần thiết đã hoàn tất.
-- [ ] Test restart giữ registry qua hai pha nhưng cô lập khỏi test khác.
-- [ ] Listener có idempotency cho duplicate delivery.
-- [ ] CI có cả kiểm chứng kiến trúc, state và registry khi thích hợp.
+- [ ] Does the test know which registry provider and retention policy are active?
+- [ ] Are event ID, business ID, and listener target clearly defined?
+- [ ] Was the baseline checked: no matching pre-existing publications?
+- [ ] Did the publisher transaction commit properly when the test needs durable publications?
+- [ ] Does the test distinguish **per-target** completion from business state?
+- [ ] Are retries/resubmission enabled/disabled per goal with a synchronization point?
+- [ ] Is `allMatch` on an empty collection avoided when asserting all publications completed?
+- [ ] Does parallel testing avoid purging the entire shared registry?
+- [ ] Does cleanup run only after necessary handlers/retry workers have finished?
+- [ ] Do restart tests preserve the registry across both phases while staying isolated from other tests?
+- [ ] Are listeners idempotent for duplicate delivery?
+- [ ] Does CI verify architecture, state, and registry where appropriate?
 
-## 19. Bài tập thực hành
+## 19. Hands-on Exercises
 
-**Bài A — publication khác event capture:** viết producer test dùng `PublishedEvents` cho `PaymentCaptured`. Sau đó xác định vì sao test này không chứng minh registry có incomplete/completed publication. Thêm ghi nhận target theo registry provider test.
+**Exercise A — Publication vs. event capture:** Write a producer test using `PublishedEvents` for `PaymentCaptured`. Then explain why this test does not prove the registry holds incomplete/completed publications. Add target tracking for the test registry provider.
 
-**Bài B — nhiều listener:** tạo hai listener đủ điều kiện theo dõi cùng loại event, trong đó một listener xử lý xong còn listener kia thất bại có chủ đích. Xác minh trạng thái publication **theo từng target**, không chỉ đếm tổng event.
+**Exercise B — Multiple listeners:** Create two eligible tracked listeners for the same event type, where one succeeds and the other intentionally fails. Verify publication status **per target**, not just total event count.
 
-**Bài C — test bị nhiễm registry:** dùng hai test chung database cô lập dành cho bài tập; test đầu để incomplete publication, test sau bật resubmission. Quan sát sự can thiệp, rồi sửa bằng database/schema riêng hoặc điều khiển resubmission có chủ đích.
+**Exercise C — Test polluted by registry:** Run two tests sharing an exercise-isolated database; let the first leave an incomplete publication and the second enable resubmission. Observe the interference, then fix it with dedicated databases/schemas or intentional resubmission control.
 
-**Bài D — transaction rollback:** phát event bên trong transaction bị rollback, so sánh việc event đã gọi `publishEvent(...)` với dữ liệu registry durable và callback `AFTER_COMMIT`. Sau đó publish trong một committed transaction và kiểm tra lại.
+**Exercise D — Transaction rollback:** Publish an event inside a rolled-back transaction, comparing the `publishEvent(...)` call against durable registry data and `AFTER_COMMIT` callbacks. Then publish inside a committed transaction and re-check.
 
-**Bài E — completion retention:** thay đổi chính sách lưu completed publication trong môi trường test phù hợp. Viết assertion không phụ thuộc cứng vào việc luôn còn completed row, nhưng vẫn có bằng chứng listener đã xử lý xong.
+**Exercise E — Completion retention:** Change the completed-publication retention policy in a suitable test environment. Write assertions that do not hard-depend on a completed row always remaining, while still proving the listener finished processing.
 
-**Bài F — restart recovery:** trong một database riêng, cố ý để publication incomplete ở pha 1; restart context/app với handler hoạt động, kích hoạt resubmission theo cơ chế dự án. Kiểm tra incomplete được giải quyết và business side effect không bị nhân đôi.
+**Exercise F — Restart recovery:** In a dedicated database, intentionally leave an incomplete publication in phase 1; restart the context/app with an active handler and trigger resubmission via the project's mechanism. Verify the incomplete entry is resolved and business side effects are not duplicated.
 
-**Bài G — idempotency dưới lỗi giữa commit/completion:** mô phỏng listener đã ghi thành công nhưng completion bị gián đoạn. Khi replay, dùng transaction ID/unique constraint để ngăn tạo receipt hoặc ledger entry thứ hai.
+**Exercise G — Idempotency under failure between commit and completion:** Simulate a listener that commits successfully while completion marking is interrupted. On replay, use transaction IDs/unique constraints to prevent creating a second receipt or ledger entry.
 
-**Bài H — cleanup và parallel:** chạy hai kịch bản registry cùng provider storage, rồi thử cleanup toàn bộ registry khi một listener còn chạy trong môi trường học tập cô lập. Quan sát race; sửa bằng lifecycle synchronization và cleanup theo scope hoặc database riêng.
+**Exercise H — Cleanup and parallelism:** Run two registry scenarios against the same provider storage, then attempt a registry-wide cleanup while a listener is still running in an isolated learning environment. Observe the race; fix it with lifecycle synchronization and scoped cleanup or separate databases.
 
-**Bài I — kiến trúc + CI:** chạy `ApplicationModules.verify()` cùng producer, consumer và registry tests. Thử import một repository `internal` của module khác trong nhánh bài tập, xác minh gate chặn; sau đó hoàn nguyên.
+**Exercise I — Architecture + CI:** Run `ApplicationModules.verify()` alongside producer, consumer, and registry tests. Attempt importing another module's `internal` repository on an exercise branch, verify the gate blocks it, then revert.
 
-**Tiêu chí đạt:** người học có thể giải thích event publication registry độc lập với business state, cô lập ID/target/storage, bảo đảm transaction commit, kiểm soát retry/restart/cleanup, xử lý duplicate theo idempotency và duy trì quality gate kiến trúc.
+**Completion criteria:** Learners can explain how the event publication registry is independent of business state, isolate IDs/targets/storage, ensure transaction commits, control retries/restarts/cleanup, handle duplicates idempotently, and maintain architecture quality gates.
 
-## 20. Ghi nhớ và tài liệu tham khảo
+## 20. Key Takeaways and References
 
-**Event Publication Registry là một nguồn trạng thái bền vững của hạ tầng kiểm thử**, không chỉ là bộ sưu tập event tạm trong memory. Một test module đáng tin cần xem publication thuộc event nào, được gửi tới listener nào, còn outstanding hay đã complete theo provider policy, và có bị xử lý lại ngoài ý định hay không.
+**The Event Publication Registry is a durable state source in test infrastructure**, not just a transient in-memory collection of events. A trustworthy module test needs to track which event a publication belongs to, which listener target it goes to, whether it is outstanding or completed under provider policy, and whether it might be reprocessed unexpectedly.
 
-Cách tiếp cận hiệu quả là: **mỗi scenario có correlation ID riêng, fixture/transaction commit rõ, registry storage được cô lập theo scope phù hợp, reader/probe không gây side effect, cleanup sau khi worker đã dừng, recovery test giữ state qua restart có chủ đích và listener có idempotency**. Kết hợp kiểm chứng này với `Scenario`, public API, `ApplicationModules.verify()` và CI sẽ bảo vệ cả độ tin cậy event lẫn ranh giới Spring Modulith.
+An effective approach is: **each scenario has its own correlation IDs, explicit fixture/transaction commits, registry storage isolated at the right scope, side-effect-free readers/probes, cleanup after workers stop, recovery tests preserving state intentionally across restarts, and idempotent listeners**. Combining these checks with `Scenario`, public APIs, `ApplicationModules.verify()`, and CI protects both event reliability and Spring Modulith boundaries.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication, registry, completion và resubmission.
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents` và `Scenario`.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và public dependency boundaries.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): pha `AFTER_COMMIT`, `@TransactionalEventListener` và rollback.
-- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): `REQUIRES_NEW` và transaction độc lập.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): Spring TestContext cache và lifecycle.
-- [Testcontainers for Java](https://java.testcontainers.org/): database/broker cô lập cho kiểm thử registry và recovery.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication, registry, completion, and resubmission.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, and `Scenario`.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and public dependency boundaries.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `AFTER_COMMIT` phase, `@TransactionalEventListener`, and rollbacks.
+- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): `REQUIRES_NEW` and independent transactions.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): Spring TestContext cache and lifecycle.
+- [Testcontainers for Java](https://java.testcontainers.org/): isolated databases/brokers for registry and recovery testing.

@@ -1,70 +1,70 @@
-# SpEL, property placeholder và định danh endpoint
+# SpEL, Property Placeholders, and Endpoint Identifiers
 
-## 1. Bối cảnh: một listener cần biết đọc queue nào và được quản lý ra sao
+## 1. Context: How a Listener Knows Which Queue to Read and How It Is Managed
 
-Trong **SPRING_AMQP**, `@RabbitListener` giúp biến một phương thức Java thành nơi nhận message từ RabbitMQ. Ứng dụng có thể dùng `RabbitTemplate` để publish sự kiện qua exchange, queue và binding; phía nhận cấu hình một listener container để đọc queue, chuyển đổi body, gọi handler, xử lý ACK/NACK, retry hoặc dead-letter.
+In **SPRING_AMQP**, `@RabbitListener` turns a Java method into a receiver of messages from RabbitMQ. An application can use `RabbitTemplate` to publish events through exchanges, queues, and bindings; the receiving side configures a listener container to read a queue, convert the body, invoke the handler, and manage ACK/NACK, retries, or dead-lettering.
 
-Vấn đề xuất hiện khi cùng một ứng dụng chạy ở nhiều môi trường:
+Issues arise when the same application runs across multiple environments:
 
-- Local dùng queue `billing.orders.local`, còn production dùng `billing.orders`.
-- Một queue được khai báo bằng Spring bean; tên queue được đặt trong configuration thay vì chuỗi cứng.
-- Người vận hành cần **dừng hoặc khởi động lại một listener cụ thể** mà không tác động các listener khác.
-- Log, metrics và các thao tác qua `RabbitListenerEndpointRegistry` cần **định danh endpoint ổn định**.
-- Một số thuộc tính listener như tên queue, concurrency, auto-startup cần lấy từ cấu hình.
+- Local uses queue `billing.orders.local`, while production uses `billing.orders`.
+- A queue is declared as a Spring bean; its name lives in configuration instead of hardcoded strings.
+- Operators need to **stop or restart a specific listener** without affecting other listeners.
+- Logs, metrics, and operations via `RabbitListenerEndpointRegistry` require **stable endpoint identifiers**.
+- Listener attributes such as queue name, concurrency, and auto-startup must come from configuration.
 
-Spring hỗ trợ ba công cụ bổ sung cho nhau:
+Spring provides three complementary tools:
 
-1. **Property placeholder** — cú pháp `${...}`: lấy giá trị từ Spring `Environment` như `application.yml`, environment variables hoặc hệ thống cấu hình đã tích hợp.
-2. **SpEL (Spring Expression Language)** — cú pháp `#{...}`: đánh giá biểu thức để truy cập Spring bean, property hoặc tính toán một giá trị phù hợp.
-3. **Endpoint ID (`@RabbitListener.id`)**: định danh một listener endpoint được tạo từ annotation để registry quản lý container tương ứng.
+1. **Property placeholder** — `${...}` syntax: retrieves values from the Spring `Environment` such as `application.yml`, environment variables, or an integrated configuration server.
+2. **SpEL (Spring Expression Language)** — `#{...}` syntax: evaluates expressions to access Spring beans, properties, or compute an appropriate value.
+3. **Endpoint ID (`@RabbitListener.id`)**: identifies an annotation-driven listener endpoint so the registry can manage its container.
 
-Bài này thuộc chương **Listener khai báo**. Sau bài, bạn có thể:
+This lesson belongs to the **Declarative Listeners** chapter. After this lesson, you will be able to:
 
-- Phân biệt chính xác `${...}` với `#{...}` và khi nào nên dùng từng cách.
-- Cấu hình `@RabbitListener(queues = ...)` bằng external properties hoặc SpEL tham chiếu bean `Queue`.
-- Đặt `id` rõ ràng, ổn định và duy nhất cho listener endpoint.
-- Sử dụng `RabbitListenerEndpointRegistry` để tìm, dừng và khởi động listener theo ID.
-- Phân biệt `queues`, `queuesToDeclare` và `bindings` cùng vai trò của `RabbitAdmin`.
-- Tránh hiểu nhầm biểu thức annotation là cơ chế định tuyến động **cho từng message**.
-- Chẩn đoán startup failure, sai queue/vhost, trùng endpoint ID, lỗi binding và lỗi consumer.
+- Accurately distinguish `${...}` from `#{...}` and know when to use each.
+- Configure `@RabbitListener(queues = ...)` using external properties or SpEL referencing a `Queue` bean.
+- Assign clear, stable, unique `id` values to listener endpoints.
+- Use `RabbitListenerEndpointRegistry` to look up, stop, and start listeners by ID.
+- Distinguish `queues`, `queuesToDeclare`, and `bindings`, along with the role of `RabbitAdmin`.
+- Avoid mistaking annotation expressions for **per-message** dynamic routing.
+- Diagnose startup failures, wrong queues/vhosts, duplicate endpoint IDs, binding errors, and consumer failures.
 
-## 2. Phân biệt property placeholder và SpEL
+## 2. Distinguishing Property Placeholders and SpEL
 
-### 2.1. Bảng so sánh nhanh
+### 2.1. Quick Comparison Table
 
-| Tiêu chí | Property placeholder `${...}` | SpEL `#{...}` |
+| Criterion | Property Placeholder `${...}` | SpEL `#{...}` |
 | --- | --- | --- |
-| Nguồn dữ liệu phổ biến | Spring `Environment` / configuration property | Spring BeanFactory, bean và biểu thức |
-| Mục đích | Đưa giá trị cấu hình vào annotation | Truy xuất thuộc tính bean hoặc tính giá trị |
-| Ví dụ | `${app.messaging.billing.queue}` | `#{@billingQueue.name}` |
-| Có thể có default? | Có: `${app.messaging.billing.queue:billing.orders}` | Có biểu thức điều kiện/tính toán theo SpEL |
-| Kết quả dùng làm tên queue | Giá trị chuỗi cấu hình | Giá trị biểu thức trả về được Spring chuyển thành tên queue |
-| Thời điểm với `@RabbitListener` | Khi Spring xử lý/đăng ký annotation | Khi Spring xử lý/đăng ký annotation |
-| Tự thay đổi sau khi app đã chạy? | Không mặc định | Không mặc định |
-| Rủi ro điển hình | Thiếu key, gõ nhầm property, trỏ queue sai | Thiếu bean, expression sai, nhầm kiểu trả về, phụ thuộc ngầm |
+| Typical data source | Spring `Environment` / configuration properties | Spring `BeanFactory`, beans, and expressions |
+| Purpose | Inject config values into annotations | Access bean properties or compute values |
+| Example | `${app.messaging.billing.queue}` | `#{@billingQueue.name}` |
+| Can specify a default? | Yes: `${app.messaging.billing.queue:billing.orders}` | Supports conditional/computed SpEL expressions |
+| Resulting queue name | Configured string value | Evaluated return value converted to queue name |
+| Evaluation time with `@RabbitListener` | When Spring processes/registers the annotation | When Spring processes/registers the annotation |
+| Auto-updates after app starts? | Not by default | Not by default |
+| Typical risks | Missing key, typo in property, pointing to wrong queue | Missing bean, bad expression, wrong return type, hidden dependencies |
 
-Hai cú pháp này không tương đương. `${...}` không phải Java string interpolation trong annotation: Spring phải phân giải nó khi tạo bean và đăng ký listener. `#{...}` không phải một chuỗi ngẫu nhiên gửi cho RabbitMQ; Spring đánh giá biểu thức trước khi listener container sử dụng giá trị.
+These two syntaxes are not equivalent. `${...}` is not Java string interpolation in an annotation: Spring must resolve it when creating beans and registering listeners. `#{...}` is not a literal string sent to RabbitMQ; Spring evaluates the expression before the listener container uses the value.
 
-### 2.2. Luồng phân giải khi ứng dụng khởi động
+### 2.2. Resolution Flow at Application Startup
 
 ```mermaid
 flowchart LR
-    YAML["application.yml / Environment"] --> P["Giải placeholder ${...}"]
-    BEAN["Spring bean Queue / config"] --> S["Đánh giá SpEL #{...}"]
-    P --> A["Đăng ký @RabbitListener endpoint"]
+    YAML["application.yml / Environment"] --> P["Resolve placeholder ${...}"]
+    BEAN["Spring bean Queue / config"] --> S["Evaluate SpEL #{...}"]
+    P --> A["Register @RabbitListener endpoint"]
     S --> A
     A --> R["RabbitListenerEndpointRegistry"]
     R --> C["Listener container"]
     C --> B["RabbitMQ queue"]
 ```
 
-Đây là sơ đồ khái niệm: thời điểm resolution và các bước nội bộ phụ thuộc phiên bản Spring AMQP, nhưng điều quan trọng là **giá trị được giải quyết khi cấu hình endpoint được xử lý**, không phải mỗi khi RabbitMQ giao một delivery.
+This is a conceptual diagram: exact resolution timing and internal steps depend on the Spring AMQP version, yet the key point is that **values are resolved when endpoint configuration is processed**, not each time RabbitMQ delivers a message.
 
-Nếu sửa file `application.yml` hoặc biến môi trường sau khi container đã khởi tạo, bạn **không thể mặc định** listener sẽ bỏ queue cũ để tự chuyển sang queue mới. Việc thay đổi runtime cần cơ chế quản lý container, cập nhật queue/subscription hoặc tái khởi tạo cấu hình có chủ đích.
+If you edit `application.yml` or an environment variable after the container has initialized, you **cannot assume** the listener will drop its old queue and automatically switch to the new one. Runtime changes require container management, subscription updates, or intentional reconfiguration.
 
-## 3. Property placeholder trong @RabbitListener
+## 3. Property Placeholders in `@RabbitListener`
 
-### 3.1. Ví dụ dùng tên queue từ application.yml
+### 3.1. Example Using Queue Names from `application.yml`
 
 ```yaml
 app:
@@ -84,9 +84,9 @@ spring:
     virtual-host: ${RABBITMQ_VHOST:/}
 ```
 
-`${RABBITMQ_HOST:localhost}` trong YAML là placeholder Spring cho biến môi trường với default `localhost`. Các key `app.messaging.*` là ví dụ thuộc **cấu hình do ứng dụng tự định nghĩa**, còn `spring.rabbitmq.*` là namespace của Spring Boot.
+`${RABBITMQ_HOST:localhost}` in YAML is a Spring placeholder for an environment variable with a default of `localhost`. Keys under `app.messaging.*` are examples of **application-defined configuration**, whereas `spring.rabbitmq.*` is Spring Boot's namespace.
 
-Một listener:
+A listener:
 
 ```java
 package example.messaging;
@@ -103,24 +103,24 @@ public class BillingOrderListener {
             concurrency = "${app.messaging.billing.concurrency:2}",
             autoStartup = "${app.messaging.billing.auto-startup:true}")
     public void handleCreated(String orderId) {
-        // Ví dụ đơn giản; xử lý nghiệp vụ thật cần idempotency.
+        // Simple example; real business processing requires idempotency.
         System.out.println("Process order " + orderId);
     }
 }
 ```
 
-Sau khi giải cấu hình như trên:
+After resolving the configuration above:
 
-- Endpoint ID được đăng ký là `billing-orders-listener`.
-- Listener subscribe queue `billing.orders`.
-- Thuộc tính concurrency yêu cầu số consumer tương ứng theo container factory đang dùng.
-- `autoStartup=true` cho phép container khởi động tự động theo lifecycle.
+- The registered endpoint ID is `billing-orders-listener`.
+- The listener subscribes to queue `billing.orders`.
+- The `concurrency` attribute requests the corresponding consumer count according to the active container factory.
+- `autoStartup=true` lets the container start automatically with the application lifecycle.
 
-**Lưu ý:** `concurrency` có ý nghĩa tùy loại listener container. Với `SimpleRabbitListenerContainerFactory`, chuỗi dạng `"2-4"` có thể biểu diễn khoảng concurrent consumers; `DirectRabbitListenerContainerFactory` có cách tổ chức consumer khác. Một ví dụ dùng `"2"` dễ hiểu hơn khi chưa chọn loại factory và phiên bản cụ thể.
+**Note:** `concurrency` behaves according to the listener container type. With `SimpleRabbitListenerContainerFactory`, a string like `"2-4"` expresses a concurrent consumer range; `DirectRabbitListenerContainerFactory` structures consumers differently. Using `"2"` is clearer when not targeting a specific factory type and version.
 
-### 3.2. Khi nào dùng giá trị mặc định?
+### 3.2. When Should You Use Default Values?
 
-Cú pháp:
+Syntax:
 
 ```java
 @RabbitListener(
@@ -128,9 +128,9 @@ Cú pháp:
         id = "${app.messaging.billing.listener-id:billing-orders-listener}")
 ```
 
-Kết quả vẫn phụ thuộc cấu hình môi trường. Default giúp chạy thử nhanh, nhưng **default tên queue production** có thể nguy hiểm: nếu sai property key ở staging, app có thể âm thầm kết nối đến một queue không mong muốn. Với queue nghiệp vụ quan trọng, nên cân nhắc **bắt buộc có cấu hình**, kiểm tra vhost và đích kết nối trước khi nhận message.
+The outcome still depends on environment config. Defaults speed up local testing, yet **defaulting to production queue names** can be dangerous: if a property key is misspelled in staging, the app might silently connect to an unintended queue. For critical business queues, consider **requiring configuration explicitly** and verifying the vhost and destination before consuming messages.
 
-Ví dụ:
+Example:
 
 ```java
 @RabbitListener(
@@ -138,24 +138,24 @@ Ví dụ:
         queues = "${app.messaging.billing.queue}")
 ```
 
-Nếu thiếu property cần thiết, ứng dụng thường lỗi trong giai đoạn tạo context/đăng ký listener, giúp phát hiện cấu hình sai sớm. Tên lỗi và thời điểm chính xác phụ thuộc cấu hình xử lý placeholder của Spring.
+If a required property is missing, the app typically fails during context creation/listener registration, catching misconfigurations early. The exact exception name and timing depend on Spring's placeholder resolution settings.
 
-### 3.3. Các nguồn của cùng một property
+### 3.3. Multiple Sources for the Same Property
 
-`app.messaging.billing.queue` có thể đến từ:
+`app.messaging.billing.queue` can come from:
 
-- `application.yml` hay một profile như `application-prod.yml`.
-- Environment variable, thường theo quy tắc tên tương ứng của Spring Boot cho configuration properties.
-- Hệ thống quản lý cấu hình hoặc secrets được Spring tích hợp.
-- Test properties do test framework cung cấp.
+- `application.yml` or a profile file such as `application-prod.yml`.
+- Environment variables, normally following Spring Boot's relaxed binding rules for configuration properties.
+- A configuration management system or secret store integrated with Spring.
+- Test properties supplied by the test framework.
 
-**Precedence** khi nhiều nguồn cùng đặt một key phụ thuộc thứ tự `PropertySource` của Spring Boot/configuration. Không giả định file trong repository luôn có ưu tiên cao nhất khi container production còn nhận environment overrides.
+**Precedence** when multiple sources set the same key follows Spring Boot/configuration `PropertySource` ordering. Never assume a file checked into the repository always wins when production containers also inject environment overrides.
 
-## 4. SpEL tham chiếu bean Queue
+## 4. SpEL Referencing a `Queue` Bean
 
-### 4.1. Vì sao cần SpEL khi đã có placeholder?
+### 4.1. Why Use SpEL When Placeholders Already Exist?
 
-Nếu bạn khai báo một queue bằng bean Spring, tên thật có thể được cấu hình tập trung trong bean đó. Thay vì ghi lại tên queue trong listener, có thể tham chiếu bean:
+If you declare a queue as a Spring bean, its actual name can be configured centrally inside that bean. Instead of repeating the queue name in the listener, you can reference the bean:
 
 ```java
 package example.messaging;
@@ -176,7 +176,7 @@ public class BillingQueueConfig {
 }
 ```
 
-Sau đó, listener:
+Then, the listener:
 
 ```java
 package example.messaging;
@@ -196,24 +196,24 @@ public class BillingQueueBeanListener {
 }
 ```
 
-`#{@billingQueue.name}` nghĩa là:
+`#{@billingQueue.name}` means:
 
-1. `@billingQueue`: lấy Spring bean tên `billingQueue`.
-2. `.name`: đọc property `name`, tương ứng với tên queue.
-3. Đưa giá trị thu được vào cấu hình `queues` của listener.
+1. `@billingQueue`: look up the Spring bean named `billingQueue`.
+2. `.name`: read its `name` property, corresponding to the queue name.
+3. Supply the resulting value to the listener's `queues` configuration.
 
-Nếu queue bean được tạo với tên `billing.orders`, listener trỏ đúng queue này.
+If the queue bean is built with name `billing.orders`, the listener points directly to that queue.
 
-**Chỉ dùng một trong hai listener ví dụ ở mục 3 và mục 4 trong cùng ứng dụng demo**, vì cả hai đặt endpoint ID giống nhau. Hai phương án minh họa cách cấu hình, không phải hai consumer cần chạy đồng thời trên cùng queue.
+**Only use one of the two example listeners from Section 3 and Section 4 in the same demo app**, since both declare the same endpoint ID. The two approaches illustrate configuration alternatives, not two consumers meant to run simultaneously on the same queue.
 
-### 4.2. Khi nào biểu thức SpEL có ích?
+### 4.2. When Are SpEL Expressions Useful?
 
-- Một bean `Queue` được định nghĩa và tái sử dụng cho topology.
-- Một bean cấu hình chứa tên của nhiều queue, đã kiểm tra hợp lệ.
-- Tên queue có được từ logic khởi tạo phù hợp, ví dụ dựa trên môi trường hoặc tenant được xác định lúc startup.
-- Bạn cần tránh lặp lại chuỗi tên tài nguyên giữa `@Bean Queue` và `@RabbitListener`.
+- A `Queue` bean is defined and reused across topology definitions.
+- A configuration bean holds validated names for multiple queues.
+- Queue names come from appropriate startup logic, such as environment- or tenant-based naming resolved at startup.
+- You want to avoid duplicating resource name strings between `@Bean Queue` and `@RabbitListener`.
 
-Ví dụ với bean tra cứu:
+Example with a lookup bean:
 
 ```java
 package example.messaging;
@@ -241,42 +241,42 @@ public class QueueCatalog {
         id = "billing-orders-listener",
         queues = "#{@queueCatalog.billingName}")
 public void handle(String orderId) {
-    // Đọc từ queue đã được cấu hình trong bean.
+    // Reads from the queue configured in the bean.
 }
 ```
 
-Bean ở đây chỉ trả về **tên queue**, không tạo queue trên broker. Nếu cần topology thật, vẫn phải khai báo queue/exchange/binding bằng `RabbitAdmin`, IaC hoặc công cụ quản trị phù hợp.
+The bean here only returns the **queue name**; it does not create the queue on the broker. If real topology is needed, declare the queue/exchange/binding via `RabbitAdmin`, IaC, or an appropriate management tool.
 
-### 4.3. Tránh lạm dụng biểu thức quá phức tạp
+### 4.3. Avoid Overusing Complex Expressions
 
-SpEL hỗ trợ cú pháp biểu thức, truy cập property và gọi method, nhưng trong annotation listener nên ưu tiên một giá trị dễ đọc. Tránh:
+SpEL supports full expression syntax, property access, and method calls, yet listener annotations should favor simple, readable values. Avoid:
 
-- Logic nhiều nhánh quyết định queue theo trạng thái runtime thay đổi liên tục.
-- Gọi API mạng hoặc database từ bean method được SpEL sử dụng trong lúc startup.
-- Biểu thức tạo tên queue không có convention, khó tái hiện ở môi trường khác.
-- Giả định expression sẽ được đánh giá lại khi có **mỗi message**.
-- Biểu thức dùng cấu hình đầu vào không tin cậy để điều khiển topology của broker.
+- Multi-branch logic deciding queues based on continuously changing runtime state.
+- Network or database calls inside bean methods invoked by SpEL during startup.
+- Non-conventional queue-name expressions that are hard to reproduce across environments.
+- Assuming expressions are re-evaluated on **every message**.
+- Expressions using untrusted input to drive broker topology.
 
-Nếu cần lắng nghe hàng trăm queue có lifecycle động, hãy cân nhắc quản lý containers/endpoint registration bằng API Spring phù hợp thay vì nhồi mọi trường hợp vào một chuỗi SpEL duy nhất.
+If you must listen to hundreds of dynamically lifecycled queues, manage containers/endpoint registrations via Spring APIs instead of cramming everything into a single SpEL string.
 
-## 5. Property placeholder kết hợp SpEL
+## 5. Combining Property Placeholders and SpEL
 
-Hai cơ chế có thể xuất hiện trong cùng một annotation, nhưng cần hiểu **nguồn giá trị** và **thời điểm phân giải**.
+Both mechanisms can appear inside the same annotation, provided you understand the **value source** and **resolution timing**.
 
-Ví dụ độc lập:
+Standalone example:
 
 ```java
 @RabbitListener(
         id = "${app.messaging.billing.listener-id}",
         queues = "#{@billingQueue.name}")
 public void handle(String orderId) {
-    // ID lấy từ Environment; queue lấy từ Spring bean.
+    // ID comes from Environment; queue comes from Spring bean.
 }
 ```
 
-Cách này thường rõ ràng: endpoint ID thuộc cấu hình vận hành, còn tên queue lấy từ bean khai báo topology.
+This separation is often clean: the endpoint ID belongs to operational config, while the queue name comes from the topology-declaring bean.
 
-Một biểu thức trộn cú pháp như:
+A mixed-syntax expression like:
 
 ```java
 @RabbitListener(
@@ -284,33 +284,33 @@ Một biểu thức trộn cú pháp như:
         id = "${app.messaging.billing.listener-id}")
 ```
 
-có thể được Spring phân giải khi cấu hình được xử lý, nhưng nó khó đọc và dễ lỗi dấu ngoặc/quotes hơn. Hãy ưu tiên **cấu hình tên hoàn chỉnh** `app.messaging.billing.queue` hoặc **bean chuyên trách tính tên**. Cú pháp trộn chỉ nên dùng khi có lý do thực tế và có integration test theo version Spring đang dùng.
+can be resolved by Spring during configuration processing, but it is harder to read and more error-prone with quotes/braces. Prefer configuring the **complete name** `app.messaging.billing.queue` or a **dedicated naming bean**. Only mix syntaxes when there is a practical need backed by an integration test on your Spring version.
 
-### 5.1. Phân biệt chuỗi cấu hình với giá trị Java
+### 5.1. Distinguishing Config Strings from Java Values
 
-Những ví dụ sau khác nhau:
+These forms differ:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 | --- | --- |
-| `queues = "billing.orders"` | Chuỗi literal, không cần resolution |
-| `queues = "${app.messaging.billing.queue}"` | Tên queue từ property |
-| `queues = "#{@billingQueue.name}"` | Tên queue từ Spring bean |
-| `id = "billing-orders-listener"` | Endpoint ID literal |
-| `id = "${app.messaging.billing.listener-id}"` | Endpoint ID từ property |
-| `queues = "#{T(java.lang.Math).random()}"` | Biểu thức cho giá trị ngẫu nhiên; **không phù hợp** để đặt queue name ổn định |
+| `queues = "billing.orders"` | Literal string, no resolution needed |
+| `queues = "${app.messaging.billing.queue}"` | Queue name from property |
+| `queues = "#{@billingQueue.name}"` | Queue name from Spring bean |
+| `id = "billing-orders-listener"` | Literal endpoint ID |
+| `id = "${app.messaging.billing.listener-id}"` | Endpoint ID from property |
+| `queues = "#{T(java.lang.Math).random()}"` | Expression yielding a random value; **unsuitable** for stable queue names |
 
-Có thể có tính năng SpEL cho nhiều thuộc tính khác của listener, nhưng kiểu dữ liệu và khả năng được hỗ trợ phụ thuộc annotation attribute/API. Hãy ưu tiên các cách đặt `queues`/`id` thông dụng và xem lại phiên bản khi dùng biểu thức phức tạp.
+SpEL may be supported on several other listener attributes, though accepted data types and support depend on the annotation attribute/API. Favor standard `queues`/`id` patterns and check your version's docs before writing complex expressions.
 
-## 6. Định danh endpoint: @RabbitListener.id là gì?
+## 6. Endpoint Identifier: What Is `@RabbitListener.id`?
 
-Khi Spring xử lý `@RabbitListener`, nó tạo endpoint và listener container tương ứng. **`id` là định danh của endpoint**, giúp registry tìm container và thao tác lifecycle. Nó **không phải**:
+When Spring processes `@RabbitListener`, it creates an endpoint and an associated listener container. **`id` is the endpoint's identifier**, allowing the registry to look up the container and control its lifecycle. It is **not**:
 
-- Tên queue trên RabbitMQ.
-- Exchange hoặc routing key.
-- Message ID của event.
-- Consumer delivery tag.
-- Correlation ID cho publisher confirms.
-- Một bảo đảm về số consumer hoặc thứ tự message.
+- A RabbitMQ queue name.
+- An exchange or routing key.
+- An event's message ID.
+- A consumer delivery tag.
+- A correlation ID for publisher confirms.
+- A guarantee of consumer count or message ordering.
 
 ```mermaid
 flowchart TD
@@ -321,22 +321,22 @@ flowchart TD
     EX["orders.events exchange"] -->|"orders.created binding"| Q
 ```
 
-### 6.1. Lựa chọn endpoint ID
+### 6.1. Choosing an Endpoint ID
 
-Endpoint ID tốt nên:
+A good endpoint ID should be:
 
-1. **Duy nhất** trong phạm vi registry/application context đang đăng ký listener.
-2. **Ổn định** qua mỗi lần restart và rollout của cùng vai trò.
-3. **Có ý nghĩa nghiệp vụ**, ví dụ `billing-orders-created` thay vì `listener1`.
-4. **Không chứa bí mật hoặc thông tin cá nhân**.
-5. **Dễ tìm trong logs, metrics và runbook**.
-6. **Không phụ thuộc vào số instance** nếu chỉ cần quản lý container **trong từng instance**.
+1. **Unique** within the registry/application context registering the listener.
+2. **Stable** across restarts and rollouts of the same role.
+3. **Business-meaningful**, such as `billing-orders-created` instead of `listener1`.
+4. **Free of secrets or personal data**.
+5. **Easy to find in logs, metrics, and runbooks**.
+6. **Independent of instance count** when you only need to manage containers **per instance**.
 
-Ví dụ: ba pod Billing Service đều có endpoint ID `billing-orders-created`. Điều này có thể hợp lệ vì chúng ở **ba application context khác nhau**. Mỗi pod có registry riêng; gọi stop qua registry của pod A **không tự dừng** listener trên pod B hay C.
+For example, three Billing Service pods can all share endpoint ID `billing-orders-created`. That is valid because they run in **three separate application contexts**. Each pod has its own registry; calling stop via pod A's registry **does not stop** listeners on pods B or C.
 
-### 6.2. Không đặt trùng ID giữa hai listener trong cùng ứng dụng
+### 6.2. Avoid Duplicate IDs Across Two Listeners in the Same App
 
-Phản ví dụ:
+Anti-example:
 
 ```java
 @Component
@@ -350,17 +350,17 @@ public class DuplicateIds {
 }
 ```
 
-Hai endpoint cùng `id` có nguy cơ đăng ký xung đột; tùy Spring AMQP version, application context có thể fail khi khởi tạo. **Không dùng chung ID để biểu thị rằng hai consumer cùng một nhóm**. Nếu thực sự có hai endpoint khác chức năng, hãy dùng hai ID riêng; muốn quản lý một nhóm có chủ đích, xem tính năng group hoặc xây registry-control service.
+Two endpoints with the same `id` risk registration conflicts; depending on the Spring AMQP version, application context startup may fail. **Never reuse an ID to indicate two consumers belong to the same group**. When two endpoints serve distinct functions, give them distinct IDs; to manage a group intentionally, inspect group features or build a registry-control service.
 
-### 6.3. Không nhầm ID với group
+### 6.3. Do Not Confuse `id` with `group`
 
-Một số cấu hình `@RabbitListener` hỗ trợ thuộc tính `group` để nhóm các listener containers. Tuy vậy, `id` vẫn là định danh **một endpoint**; group không biến tất cả listener thành một endpoint và không thay thế việc đặt ID riêng. Cơ chế đăng ký bean/collection cho group thay đổi theo phiên bản API, nên cần kiểm tra trong version dự án nếu muốn điều khiển cả nhóm.
+Some `@RabbitListener` configurations support a `group` attribute to group listener containers. Still, `id` remains the identifier of **one endpoint**; `group` does not merge listeners into a single endpoint or replace unique IDs. How group beans/collections are registered varies across API versions, so check your project's version if you plan to control whole groups.
 
-## 7. RabbitListenerEndpointRegistry: tìm và điều khiển container theo ID
+## 7. `RabbitListenerEndpointRegistry`: Finding and Controlling Containers by ID
 
-Spring AMQP cung cấp `RabbitListenerEndpointRegistry` để truy cập các containers được tạo từ listener endpoints khai báo bằng annotation. Chúng thường **không được đăng ký như Spring bean độc lập** theo cách ứng dụng tự tạo một `SimpleMessageListenerContainer`, vì thế việc tra cứu qua registry là cách phù hợp.
+Spring AMQP provides `RabbitListenerEndpointRegistry` to access containers created for annotation-driven listener endpoints. They are typically **not registered as standalone Spring beans** the way a manually declared `SimpleMessageListenerContainer` is, so looking them up via the registry is the right approach.
 
-### 7.1. Ví dụ dừng/khởi động một listener
+### 7.1. Example: Stopping and Starting a Listener
 
 ```java
 package example.messaging;
@@ -380,7 +380,7 @@ public class ListenerControlService {
     public boolean stopBilling() {
         var container = registry.getListenerContainer("billing-orders-listener");
         if (container == null) {
-            return false; // Sai ID hoặc endpoint chưa được đăng ký.
+            return false; // Wrong ID or endpoint not registered yet.
         }
         container.stop();
         return true;
@@ -402,13 +402,13 @@ public class ListenerControlService {
 }
 ```
 
-Code chỉ là service nội bộ minh họa **API quản lý lifecycle**. Trong production, không expose `startBilling()/stopBilling()` qua endpoint HTTP công khai nếu không có xác thực, phân quyền và audit. Dừng container có thể không lập tức làm mọi delivery đang xử lý biến mất; cần xem semantics stop/shutdown, acknowledgement và retry đang dùng.
+This code is only an internal service demonstrating the **lifecycle management API**. In production, never expose `startBilling()/stopBilling()` over a public HTTP endpoint without authentication, authorization, and auditing. Stopping a container may not make in-flight deliveries disappear instantaneously; review the stop/shutdown, acknowledgement, and retry semantics in use.
 
-**Ý nghĩa của `start()/stop()`:** điều khiển listener container tương ứng trong **application process hiện tại**. Nó không tạm dừng queue broker, không thay đổi binding và không ngừng các consumer của service instance khác.
+**Meaning of `start()/stop()`:** controls the corresponding listener container inside the **current application process**. It does not pause the broker queue, alter bindings, or stop consumers on other service instances.
 
-### 7.2. ID lấy từ property khi quản lý registry
+### 7.2. Reading the ID from a Property When Managing the Registry
 
-Nếu annotation lấy ID từ `${app.messaging.billing.listener-id}`, phần điều khiển cũng nên lấy **cùng nguồn cấu hình** thay vì viết lại chuỗi:
+If the annotation pulls its ID from `${app.messaging.billing.listener-id}`, the control service should read from the **same configuration source** instead of hardcoding the string again:
 
 ```java
 package example.messaging;
@@ -436,28 +436,28 @@ public class ConfiguredListenerControl {
 }
 ```
 
-Không nên đổi giá trị ID bất chợt giữa listener declaration và service điều khiển. Nếu chúng tham chiếu hai property khác nhau hoặc một bên có default khác, registry lookup có thể trả `null` dù container vẫn đang chạy.
+Avoid letting the listener declaration and control service diverge on IDs. If they read different properties or define conflicting defaults, registry lookup returns `null` even while the container is running.
 
-### 7.3. ID ổn định giúp gì cho vận hành?
+### 7.3. How Do Stable IDs Help Operations?
 
-- Runbook có thể nói rõ “kiểm tra listener `billing-orders-listener` tại pod X”.
-- Có thể gắn tên endpoint vào log hoặc hệ thống quan sát **do ứng dụng chủ động cấu hình**.
-- Có thể điều khiển `autoStartup=false` rồi start sau khi dependency sẵn sàng.
-- Có thể viết health/readiness check theo ID, nhưng cần xem **container running** và broker connectivity/consumer state; một boolean không thay thế kiểm tra end-to-end.
+- Runbooks can state clearly: "Inspect listener `billing-orders-listener` on pod X."
+- Endpoint names can be attached to logs or observability systems **explicitly configured by the app**.
+- You can set `autoStartup=false` and start the listener only after dependencies are ready.
+- Health/readiness checks can query by ID, though you must inspect both **container running** and broker connectivity/consumer state; a single boolean does not replace end-to-end checks.
 
-**Không giả định** chỉ cần đặt `id` thì Spring tự tạo một metric/trace đầy đủ hoặc đăng ký RabbitMQ consumer tag bằng đúng ID. Cách đặt tag và meter phụ thuộc container factory, Observation/Micrometer và cấu hình/version.
+**Do not assume** merely setting `id` causes Spring to automatically emit full metrics/traces or register RabbitMQ consumer tags matching that exact ID. Tag naming and meters depend on container factories, Observation/Micrometer, and your version/configuration.
 
-## 8. Phân biệt queues, queuesToDeclare và bindings
+## 8. Distinguishing `queues`, `queuesToDeclare`, and `bindings`
 
-Một lỗi phổ biến là đặt `queues = "billing.orders"` rồi mặc định rằng Spring sẽ tạo đầy đủ queue, exchange và binding. Ba thuộc tính có ý nghĩa khác nhau.
+A common mistake is writing `queues = "billing.orders"` and assuming Spring will automatically create the queue, exchange, and binding. These three attributes have distinct meanings.
 
-| Thuộc tính @RabbitListener | Mục đích | Trách nhiệm khai báo |
+| `@RabbitListener` Attribute | Purpose | Declaration Responsibility |
 | --- | --- | --- |
-| `queues` | Chỉ định **tên queue để lắng nghe** | Bản thân một chuỗi queue name không mô tả exchange/binding. Tài nguyên cần tồn tại hoặc được quản lý ngoài annotation |
-| `queuesToDeclare` | Chỉ định queue cần được khai báo bằng annotation `@Queue` | Cho phép framework/admin khai báo queue; không tự biểu diễn binding tới custom exchange |
-| `bindings` | Mô tả `@QueueBinding` kết hợp queue, exchange, binding key | Framework/admin có thể khai báo topology tương ứng nếu cấu hình và quyền cho phép |
+| `queues` | Specifies **queue names to listen to** | A queue name string alone does not describe exchanges/bindings. Resources must already exist or be managed outside the annotation |
+| `queuesToDeclare` | Specifies queues to be declared via `@Queue` | Lets the framework/admin declare the queue; does not describe bindings to a custom exchange |
+| `bindings` | Describes `@QueueBinding` combining queue, exchange, and binding key | Framework/admin can declare the corresponding topology if configuration and permissions allow |
 
-### 8.1. Cách A: topology bằng @Bean, listener chỉ tham chiếu queue
+### 8.1. Approach A: Topology via `@Bean`, Listener References the Queue Only
 
 ```java
 package example.messaging;
@@ -508,22 +508,22 @@ app:
       listener-id: billing-orders-listener
 ```
 
-Và listener:
+And the listener:
 
 ```java
 @RabbitListener(
         id = "${app.messaging.billing.listener-id}",
         queues = "#{@billingOrdersQueue.name}")
 public void handle(String orderId) {
-    // Nhận các event đã định tuyến đến bean Queue tương ứng.
+    // Receives events routed to the corresponding Queue bean.
 }
 ```
 
-**Đây là một ví dụ độc lập** thay thế những lớp cấu hình/listener trước, không nên copy tất cả cùng lúc gây trùng ID hoặc khai báo queue trùng kiểu. `RabbitAdmin` tự khai báo (khi được cấu hình phù hợp) có thể dùng các bean `Queue`, `Exchange`, `Binding` để tạo topology. Việc bean tồn tại không bảo đảm broker đã chấp nhận khai báo: credentials, vhost, quyền configure và compatibility của resource vẫn cần kiểm tra.
+**This is a standalone example** replacing the earlier configuration/listener classes—do not copy all of them at once and cause duplicate IDs or conflicting queue declarations. Auto-declaring `RabbitAdmin` (when appropriately configured) uses `Queue`, `Exchange`, and `Binding` beans to create topology. Having the beans does not guarantee the broker accepted the declarations: credentials, vhost, configure permissions, and resource compatibility must still be verified.
 
-### 8.2. Cách B: khai báo binding ngay trong @RabbitListener
+### 8.2. Approach B: Declaring Bindings Directly in `@RabbitListener`
 
-Khi muốn giữ topology gần listener:
+When you want topology kept close to the listener:
 
 ```java
 package example.messaging;
@@ -555,11 +555,11 @@ public class AnnotationDefinedBillingListener {
 }
 ```
 
-Ở đây `org.springframework.amqp.rabbit.annotation.Queue` là **annotation** khai báo, khác với lớp `org.springframework.amqp.core.Queue` dùng trong `@Bean`. `@QueueBinding` mô tả queue, exchange và routing key.
+Here `org.springframework.amqp.rabbit.annotation.Queue` is a declaration **annotation**, distinct from the `org.springframework.amqp.core.Queue` class used in `@Bean`. `@QueueBinding` describes the queue, exchange, and routing key.
 
-Khi copy ví dụ, phải chọn **cách A hoặc B** làm nguồn quản lý topology để tránh các định nghĩa cùng tên nhưng khác durability, arguments hoặc exchange type. Với production, có thể dùng IaC/policy làm nguồn khai báo thay vì tự tạo topology từ consumer.
+When copying these examples, pick **Approach A or B** as your single source of topology management to avoid duplicate definitions with conflicting durability, arguments, or exchange types. In production, IaC/policies may serve as the declaration source instead of creating topology from consumers.
 
-### 8.3. Cách C: queuesToDeclare chỉ để tạo queue
+### 8.3. Approach C: `queuesToDeclare` Only Creates the Queue
 
 ```java
 @RabbitListener(
@@ -568,15 +568,15 @@ Khi copy ví dụ, phải chọn **cách A hoặc B** làm nguồn quản lý to
                 value = "${app.messaging.billing.queue}",
                 durable = "true"))
 public void handle(String body) {
-    // Queue được mô tả; vẫn cần route/binding phù hợp nếu publish qua custom exchange.
+    // Queue is described; still needs an appropriate route/binding if publishing via a custom exchange.
 }
 ```
 
-Đoạn này **không tự bind** queue vào `orders.events` bằng key `orders.created`. Nếu producer dùng `RabbitTemplate.convertAndSend("orders.events", "orders.created", ...)`, bạn phải tạo exchange/binding riêng. Không được xem “listener đã start” là bằng chứng event sẽ tới.
+This snippet **does not automatically bind** the queue to `orders.events` with key `orders.created`. If the producer calls `RabbitTemplate.convertAndSend("orders.events", "orders.created", ...)`, you must create the exchange/binding separately. Never treat "listener started" as proof that events will arrive.
 
-## 9. Ví dụ kết hợp hoàn chỉnh với publisher và listener
+## 9. Complete Combined Example with Publisher and Listener
 
-Chọn **cách A** ở mục 8 cho topology và một listener nhận String. Một publisher:
+Choose **Approach A** from Section 8 for topology and a listener accepting `String`. A publisher:
 
 ```java
 package example.messaging;
@@ -606,7 +606,7 @@ public class OrdersPublisher {
 }
 ```
 
-Một listener với ID và queue name đã cấu hình:
+A listener with configured ID and queue name:
 
 ```java
 package example.messaging;
@@ -621,7 +621,7 @@ public class OrdersBillingConsumer {
             id = "${app.messaging.billing.listener-id}",
             queues = "#{@billingOrdersQueue.name}")
     public void receive(String orderId) {
-        // Consumer thật phải kiểm tra event ID và xử lý idempotent.
+        // Real consumers must check event ID and process idempotently.
         System.out.println("Billing received: " + orderId);
     }
 }
@@ -635,27 +635,27 @@ sequenceDiagram
     participant C as billing-orders-listener
     participant R as RabbitListenerEndpointRegistry
     P->>X: RabbitTemplate.convertAndSend("orders.created", orderId)
-    X->>Q: Định tuyến theo binding
+    X->>Q: Route via binding
     Q->>C: Delivery
     C->>C: Business handler
-    C-->>Q: Container ACK nếu xử lý thành công
-    R->>C: Tra cứu bằng endpoint ID để start/stop
+    C-->>Q: Container ACK if processing succeeds
+    R->>C: Lookup by endpoint ID to start/stop
 ```
 
-Các vấn đề liên quan:
+Related concerns:
 
-- **Định tuyến:** property routing key của publisher phải khớp binding; listener ID không tham gia exchange routing.
-- **Chuyển đổi dữ liệu:** payload ở đây là `String`, converter mặc định thường là `SimpleMessageConverter`. Nếu dùng JSON DTO, phải thống nhất converter/contract.
-- **Publisher confirms/returns:** cần cấu hình riêng nếu muốn biết broker ACK/NACK hoặc message không route được; việc listener được đăng ký không tự bật những cơ chế đó.
-- **Consumer ACK/NACK:** listener container quyết định dựa trên ack mode. `AUTO` của Spring ack sau handler hoàn thành không có lỗi; exception có thể dẫn đến requeue/reject theo chính sách.
-- **Retry/DLX:** cần khai báo dead-letter exchange, queue và cơ chế error handling nếu muốn đưa message lỗi sang DLQ; SpEL hoặc ID không tự làm việc này.
-- **Transaction:** cùng một listener có thể gọi service `@Transactional`, nhưng ID không tạo distributed ACID giữa RabbitMQ và DB.
+- **Routing:** the publisher's routing key property must match the binding; the listener ID takes no part in exchange routing.
+- **Data conversion:** the payload here is `String`, where the default converter is usually `SimpleMessageConverter`. When using JSON DTOs, align converters and contracts.
+- **Publisher confirms/returns:** must be configured separately to know whether the broker ACKed/NACKed or failed to route a message; registering a listener does not enable them.
+- **Consumer ACK/NACK:** decided by the listener container based on ack mode. Spring `AUTO` acks after the handler finishes without error; exceptions trigger requeue/reject per policy.
+- **Retry/DLX:** require declaring dead-letter exchanges, queues, and error handling to move failed messages to a DLQ; SpEL or IDs do not do this automatically.
+- **Transactions:** a listener can invoke a `@Transactional` service, yet an endpoint ID does not create distributed ACID across RabbitMQ and the DB.
 
-## 10. Trạng thái lifecycle: autoStartup, start, stop và chạy nhiều instance
+## 10. Lifecycle States: `autoStartup`, `start`, `stop`, and Running Multiple Instances
 
-### 10.1. autoStartup không phải thuộc tính của queue
+### 10.1. `autoStartup` Is Not a Queue Property
 
-Có thể cấu hình:
+You can configure:
 
 ```yaml
 app:
@@ -672,61 +672,61 @@ app:
         queues = "${app.messaging.billing.queue}",
         autoStartup = "${app.messaging.billing.auto-startup:false}")
 public void handle(String orderId) {
-    // Chưa consume tự động nếu autoStartup=false.
+    // Does not consume automatically when autoStartup=false.
 }
 ```
 
-Khi container không tự start, **queue vẫn tồn tại** nếu đã được khai báo ở broker; producer vẫn có thể gửi message đến queue đó và backlog sẽ tăng. Sau khi dependency sẵn sàng, quản trị viên hoặc app có thể gọi `RabbitListenerEndpointRegistry.getListenerContainer(id).start()` trong điều kiện phù hợp.
+When a container does not auto-start, **the queue still exists** if declared on the broker; producers can keep sending messages to it and backlog grows. Once dependencies are ready, an operator or the app can invoke `RabbitListenerEndpointRegistry.getListenerContainer(id).start()` under appropriate controls.
 
-Đây là việc điều khiển **consumer container**, không phải bật/tắt exchange hay policy của RabbitMQ.
+This controls the **consumer container**, not whether a RabbitMQ exchange or policy is enabled.
 
-### 10.2. Concurrency và tính cạnh tranh trên queue
+### 10.2. Concurrency and Competition on a Queue
 
-Nếu có nhiều consumer cùng đọc **một queue**, RabbitMQ thường phân phối các delivery giữa chúng theo cơ chế competing consumers. Tăng concurrency có thể cải thiện throughput khi handler đủ độc lập, nhưng không tạo mỗi consumer một bản message riêng.
+When multiple consumers read from **the same queue**, RabbitMQ distributes deliveries among them as competing consumers. Increasing concurrency improves throughput when handlers are independent enough, without giving each consumer its own copy of every message.
 
-- **Một queue, nhiều consumer:** các consumer chia nhau message.
-- **Nhiều queue bind cùng exchange/routing key:** mỗi queue có thể nhận một bản được định tuyến; thích hợp cho các chức năng Billing và Inventory độc lập.
-- **Một endpoint ID trên ba pod:** mỗi pod có container riêng; chúng vẫn cùng cạnh tranh đọc queue nếu trỏ cùng queue.
+- **One queue, multiple consumers:** consumers split the messages.
+- **Multiple queues bound to the same exchange/routing key:** each queue receives a routed copy; ideal for independent functions like Billing and Inventory.
+- **Same endpoint ID across three pods:** each pod runs its own container; they still compete on the queue if pointing to the same queue.
 
-Nếu nghiệp vụ yêu cầu thứ tự nghiêm ngặt, cần xem publisher ordering, number of consumers, prefetch, redelivery và cách xử lý transaction. Đặt `id` duy nhất không bảo đảm thứ tự xử lý.
+If business logic demands strict ordering, inspect publisher ordering, consumer counts, prefetch, redeliveries, and transaction handling. A unique `id` does not guarantee processing order.
 
-### 10.3. Thay tên queue khi đang vận hành
+### 10.3. Changing Queue Names in Operation
 
-Giả sử đổi cấu hình từ `billing.orders` thành `billing.orders.v2`. Khi restart với cấu hình mới:
+Suppose you change config from `billing.orders` to `billing.orders.v2`. After restarting with the new config:
 
-1. Bean/annotation listener có thể trỏ queue mới.
-2. Queue/binding mới phải tồn tại và đúng arguments.
-3. Message còn trong queue cũ **không tự chuyển sang queue mới**.
-4. Những instance chạy phiên bản cũ có thể vẫn consume queue cũ.
-5. Phải có kế hoạch migration: tạo queue/binding mới, rollout publisher/consumer, xử lý backlog, chuyển metric/alert, rồi dọn resource cũ an toàn.
+1. The listener bean/annotation points to the new queue.
+2. The new queue and binding must exist with valid arguments.
+3. Messages still sitting in the old queue **do not move automatically to the new queue**.
+4. Instances running the older version may still consume from the old queue.
+5. You need a migration plan: create the new queue/binding, roll out publisher/consumer, drain the backlog, update metrics/alerts, and safely retire old resources.
 
-Không giả định refresh một property sẽ tự cập nhật listener/container đã chạy mà không có lifecycle operation rõ ràng.
+Never assume refreshing a property automatically switches an already-running listener/container without an explicit lifecycle operation.
 
-## 11. Lỗi điển hình và cách chẩn đoán
+## 11. Typical Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra / sửa |
+| Symptom | Possible Cause | How to Check / Fix |
 | --- | --- | --- |
-| App fail khi xử lý `${app.messaging.billing.queue}` | Thiếu property hoặc sai tên key | Kiểm tra profile, Environment và config; cân nhắc validate key bắt buộc |
-| SpEL lỗi `@billingOrdersQueue` không tồn tại | Bean chưa được scan/import hoặc tên bean khác | Kiểm tra `@Configuration`/`@Bean`, tên bean và expression |
-| SpEL trả về tên sai | Bean cấu hình trả nhầm queue/vhost hoặc method trả giá trị không hợp lệ | Log tên đã resolve lúc startup; unit test queue bean và annotation |
-| Registry trả `null` | Sai endpoint ID, annotation chưa đăng ký, khác application context | Kiểm tra `@RabbitListener.id` thực tế, startup logs, registry và profile |
-| Duplicate listener endpoint ID | Hai annotation dùng cùng ID trong một context | Đặt ID riêng cho từng endpoint hoặc khai báo group rõ |
-| Listener start nhưng không nhận message | Publisher route sai exchange/key, queue/binding không tồn tại hoặc đang xem nhầm vhost | Xem RabbitMQ bindings, publisher returns, queue metrics và consumer count |
-| Queue missing khi listener khởi động | `queues` chỉ tham chiếu tên; tài nguyên không được khai báo hoặc admin thiếu quyền | Tạo queue/topology đúng, kiểm tra RabbitAdmin/vhost/credentials |
-| `PRECONDITION_FAILED` khi tạo queue | Queue đã tồn tại với durable/arguments khác | Lập kế hoạch migration; không xóa queue production để sửa nhanh |
-| Listener có ID nhưng consumer count bằng 0 | Container chưa start, connection lỗi, quyền read thiếu hoặc init chưa xong | Kiểm tra registry.isRunning, broker logs, connections/channels và listener logs |
-| Đổi property nhưng listener vẫn nghe queue cũ | Expression đã resolve khi endpoint khởi tạo | Tái cấu hình/restart có kiểm soát; không kỳ vọng runtime hot-switch |
-| Dừng listener trên một pod nhưng queue vẫn được tiêu thụ | Instance khác có consumer riêng | Kiểm tra toàn bộ service instances và RabbitMQ consumer count |
-| Conversion exception trước handler | Body/contentType không khớp method argument | Kiểm tra MessageConverter, headers, error handler, retry và DLQ |
-| Listener lặp vô hạn với message lỗi | Requeue/retry không có giới hạn | Thiết kế bounded retry, nack/reject và DLX/DLQ |
+| App fails resolving `${app.messaging.billing.queue}` | Missing property or wrong key name | Check profiles, Environment, and config; consider validating required keys |
+| SpEL error: `@billingOrdersQueue` not found | Bean not scanned/imported or bean name differs | Check `@Configuration`/`@Bean`, bean name, and expression |
+| SpEL returns the wrong name | Config bean returned wrong queue/vhost or invalid value | Log resolved name at startup; unit test queue bean and annotation |
+| Registry returns `null` | Wrong endpoint ID, annotation not registered, or different context | Check actual `@RabbitListener.id`, startup logs, registry, and active profile |
+| Duplicate listener endpoint ID | Two annotations use the same ID in one context | Give each endpoint a unique ID or configure explicit groups |
+| Listener starts but receives no messages | Publisher routes to wrong exchange/key, missing queue/binding, or wrong vhost | Inspect RabbitMQ bindings, publisher returns, queue metrics, and consumer count |
+| Queue missing on listener startup | `queues` only references a name; resource undeclared or admin lacks permissions | Create queue/topology properly; check `RabbitAdmin`/vhost/credentials |
+| `PRECONDITION_FAILED` when creating queue | Queue already exists with different durability/arguments | Plan a migration; never delete production queues as a quick fix |
+| Listener has an ID, but consumer count is 0 | Container not started, connection failed, missing read permission, or incomplete init | Check `registry.isRunning`, broker logs, connections/channels, and listener logs |
+| Changed property, but listener still reads old queue | Expression resolved at endpoint initialization | Reconfigure/restart in a controlled way; do not expect runtime hot-switching |
+| Stopped listener on one pod, yet queue still drains | Other instances run their own consumers | Check all service instances and RabbitMQ consumer count |
+| Conversion exception before handler | Body/contentType mismatches method parameter | Check `MessageConverter`, headers, error handler, retry, and DLQ |
+| Listener loops endlessly on failing message | Unbounded requeue/retry | Design bounded retries, nack/reject, and DLX/DLQ |
 
-**Hai chẩn đoán cần tách riêng:** (1) endpoint có đăng ký và container đang chạy không? (2) message có thực sự được publisher định tuyến đến queue và được xử lý không? `RabbitListenerEndpointRegistry` chủ yếu giúp câu (1); RabbitMQ Management metrics và publisher/consumer telemetry giúp câu (2).
+**Separate two diagnostics:** (1) is the endpoint registered and its container running? (2) are messages actually routed to the queue by the publisher and processed? `RabbitListenerEndpointRegistry` mainly answers (1); RabbitMQ Management metrics and publisher/consumer telemetry answer (2).
 
-## 12. Kiểm thử cấu hình endpoint
+## 12. Testing Endpoint Configuration
 
-### 12.1. Test registry để xác minh ID đã đăng ký
+### 12.1. Registry Test to Verify Registered ID
 
-Trong integration test có Spring Boot context và cấu hình RabbitMQ phù hợp:
+In an integration test with a Spring Boot context and matching RabbitMQ config:
 
 ```java
 package example.messaging;
@@ -754,65 +754,65 @@ class ListenerRegistrationTest {
 }
 ```
 
-Test này chứng minh **container được đăng ký với ID**; nó không tự chứng minh queue đang tồn tại, exchange binding đúng hoặc publisher/consumer end-to-end hoạt động. Spring Boot context có thể cần RabbitMQ local/test tương ứng nếu container auto-start khi test khởi động.
+This test proves **the container is registered under that ID**; it does not prove the queue exists, exchange bindings are right, or end-to-end messaging works. The Spring Boot context may need a local/test RabbitMQ instance if containers auto-start during test boot.
 
-### 12.2. Test bằng RabbitMQ thật
+### 12.2. Testing Against Real RabbitMQ
 
-Một integration test end-to-end nên:
+An end-to-end integration test should:
 
-1. Khởi động broker local/test (ví dụ RabbitMQ chạy trong môi trường kiểm thử của dự án).
-2. Dùng `application-test.yml` để đặt queue/exchange/routing key và listener ID riêng cho test.
-3. Khởi động context, kiểm tra `registry.getListenerContainer(testListenerId) != null`.
-4. Kiểm tra topology có queue và binding chính xác trên broker.
-5. Gọi `RabbitTemplate.convertAndSend` với routing key đã cấu hình.
-6. Chờ listener nhận và ghi dấu event (latch/repository test) thay vì chỉ đọc số message tức thời.
-7. Dừng container qua registry, publish thêm event rồi quan sát backlog khi không có consumer khác; start lại và xác minh tiếp tục xử lý.
-8. Tạo cấu hình sai queue hoặc thiếu binding **chỉ trong lab**, kiểm tra log/returns và cơ chế error handling.
+1. Start a local/test broker (e.g., RabbitMQ running in the project's test environment).
+2. Use `application-test.yml` to isolate queue/exchange/routing key and listener ID for tests.
+3. Boot the context and verify `registry.getListenerContainer(testListenerId) != null`.
+4. Confirm the topology has the exact queue and binding on the broker.
+5. Call `RabbitTemplate.convertAndSend` with the configured routing key.
+6. Wait for the listener to receive and record the event (via latch/test repository) rather than polling instantaneous message counts.
+7. Stop the container via the registry, publish another event, and observe backlog accumulating with no other consumers; start it back up and verify processing resumes.
+8. Test a misconfigured queue or missing binding **in the lab only**, inspecting logs/returns and error handling.
 
-### 12.3. Kiểm tra fail-fast ở môi trường sai cấu hình
+### 12.3. Fail-Fast Checks for Misconfigured Environments
 
-Các case nên thử:
+Cases worth testing:
 
-| Case | Điều kiện | Kết quả mong muốn |
+| Case | Condition | Expected Result |
 | --- | --- | --- |
-| Thiếu `app.messaging.billing.queue` | Không có default | Startup báo thiếu config/không thể đăng ký listener |
-| Sai tên bean trong SpEL | `#{@unknownQueue.name}` | Startup không thể resolve expression |
-| Hai listener dùng cùng ID | Trùng `id` trong một context | Phát hiện xung đột, không silently quản lý nhầm |
-| Queue tồn tại nhưng chưa bind vào exchange | Listener vẫn có thể subscribe queue | Publisher event không đến queue nếu route không có binding |
-| `autoStartup=false` | Endpoint được đăng ký | Registry có container nhưng ban đầu chưa running |
-| Đổi config queue sau khi app đã chạy | Không recreate container | Listener không được kỳ vọng tự chuyển queue |
-| Dừng một trong hai pod | Một pod stop container | Pod còn lại vẫn có thể consume cùng queue |
+| Missing `app.messaging.billing.queue` | No default | Startup fails with missing config / cannot register listener |
+| Wrong bean name in SpEL | `#{@unknownQueue.name}` | Startup fails to resolve expression |
+| Two listeners share the same ID | Duplicate `id` in one context | Conflict detected rather than silently mismanaging containers |
+| Queue exists without exchange binding | Listener can still subscribe to queue | Publisher events never reach the queue without a matching binding |
+| `autoStartup=false` | Endpoint is registered | Registry holds container, initially not running |
+| Queue config edited after startup | Container not recreated | Listener is not expected to switch queues automatically |
+| One of two pods stopped | One pod stops its container | Remaining pod continues consuming the same queue |
 
-## 13. Checklist thiết kế listener có thể vận hành
+## 13. Checklist for Operable Listener Design
 
-- [ ] Tên queue/exchange/routing key có một nguồn cấu hình rõ ràng cho từng môi trường.
-- [ ] `${...}` dùng cho external properties, `#{...}` dùng khi thật sự cần lấy giá trị từ bean/biểu thức.
-- [ ] Không viết SpEL phức tạp chỉ để nối vài chuỗi tên queue; ưu tiên bean/config dễ đọc.
-- [ ] Mỗi `@RabbitListener` có `id` duy nhất, ổn định và giàu ý nghĩa.
-- [ ] Mọi code tra cứu `RabbitListenerEndpointRegistry` dùng chính ID sau resolution.
-- [ ] Phân biệt `queues` với `queuesToDeclare` và `bindings`; không cho rằng tên queue tự tạo toàn topology.
-- [ ] Có kế hoạch quản lý RabbitAdmin, quyền configure/read, vhost và resource migration.
-- [ ] `autoStartup`, concurrency, prefetch và ack mode phù hợp công suất consumer.
-- [ ] Đã xác định khi nào được phép start/stop listener và cách bảo vệ API điều khiển.
-- [ ] Không hiểu container running đồng nghĩa message được route hoặc xử lý thành công.
-- [ ] Có publisher confirms/returns, consumer error handling, retry và DLQ theo yêu cầu nghiệp vụ.
-- [ ] Handler cần idempotency vì message có thể được redeliver khi mất connection hoặc ACK.
-- [ ] Có log/metrics theo listener ID, queue, pod/instance và trạng thái broker.
-- [ ] Đã test cấu hình theo profile, endpoint registration và giao nhận message với RabbitMQ thật.
+- [ ] Queue/exchange/routing key names have one clear configuration source per environment.
+- [ ] `${...}` is used for external properties; `#{...}` only when retrieving values from beans/expressions is truly needed.
+- [ ] Avoid convoluted SpEL just to concatenate queue name strings; favor readable beans/config.
+- [ ] Every `@RabbitListener` has a unique, stable, meaningful `id`.
+- [ ] All code querying `RabbitListenerEndpointRegistry` uses the exact resolved ID.
+- [ ] Distinguish `queues` from `queuesToDeclare` and `bindings`; never assume a queue name creates the entire topology.
+- [ ] Plan `RabbitAdmin`, configure/read permissions, vhosts, and resource migrations.
+- [ ] `autoStartup`, concurrency, prefetch, and ack mode fit consumer capacity.
+- [ ] Define when starting/stopping listeners is permitted and secure control APIs.
+- [ ] Never equate a running container with messages being routed or processed successfully.
+- [ ] Configure publisher confirms/returns, consumer error handling, retries, and DLQs per business needs.
+- [ ] Handlers enforce idempotency because messages can redeliver after connection or ACK loss.
+- [ ] Emit logs/metrics tagged by listener ID, queue, pod/instance, and broker state.
+- [ ] Test profile configurations, endpoint registration, and message flow against real RabbitMQ.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. `queues = "${app.messaging.billing.queue}"` và `queues = "#{@billingQueue.name}"` khác nhau ở nguồn giá trị và cách phân giải thế nào?
-2. Nếu sửa `application.yml` mà không restart/tái cấu hình listener, listener có tự chuyển sang queue khác không?
-3. Vì sao một endpoint ID ổn định hữu ích cho `RabbitListenerEndpointRegistry`, runbook và observability?
-4. Một ứng dụng có hai method `@RabbitListener(id = "billing-worker")`. Rủi ro là gì và cách sửa?
-5. Khi nào nên dùng `queuesToDeclare`, khi nào nên dùng `bindings = @QueueBinding(...)`?
-6. Vì sao `queues = "billing.orders"` không đảm bảo exchange `orders.events` có binding `orders.created` đến queue đó?
-7. Registry trả `null` cho một ID: bạn sẽ phân biệt sai property, thiếu bean/annotation và sai context thế nào?
-8. `autoStartup=false` có xóa queue hoặc ngăn publisher gửi message vào queue không?
-9. Cùng một endpoint ID xuất hiện trên ba pod có nhất thiết là xung đột không? Vì sao `stop()` trên một pod không dừng hai pod còn lại?
-10. Nếu tăng concurrency lên 4, mỗi consumer có nhận bản sao của mọi message trong cùng queue không?
-11. Một consumer đang chạy bình thường nhưng chưa nhận event. Bạn sẽ kiểm tra endpoint registry hay exchange/binding trước, và vì sao?
-12. Khi đổi tên queue sang `billing.orders.v2`, làm thế nào để không làm mất backlog còn ở queue cũ?
+1. How do `queues = "${app.messaging.billing.queue}"` and `queues = "#{@billingQueue.name}"` differ in value source and resolution?
+2. If you edit `application.yml` without restarting/reconfiguring the listener, does the listener automatically switch to another queue?
+3. Why is a stable endpoint ID useful for `RabbitListenerEndpointRegistry`, runbooks, and observability?
+4. An app has two `@RabbitListener(id = "billing-worker")` methods. What is the risk, and how do you fix it?
+5. When should you use `queuesToDeclare`, and when should you use `bindings = @QueueBinding(...)`?
+6. Why doesn't `queues = "billing.orders"` guarantee exchange `orders.events` has an `orders.created` binding to that queue?
+7. The registry returns `null` for an ID: how do you distinguish a wrong property, a missing bean/annotation, and a wrong context?
+8. Does `autoStartup=false` delete the queue or stop publishers from sending messages to it?
+9. Is the same endpoint ID appearing on three pods necessarily a conflict? Why doesn't `stop()` on one pod stop the other two?
+10. If you raise concurrency to 4, does each consumer get a copy of every message in the same queue?
+11. A consumer is running normally yet receives no events. Should you inspect the endpoint registry or exchanges/bindings first, and why?
+12. When renaming a queue to `billing.orders.v2`, how do you avoid losing backlog remaining in the old queue?
 
-**Ghi nhớ:** Trong `@RabbitListener`, **`${...}` lấy cấu hình**, **`#{...}` đánh giá SpEL** và **`id` định danh endpoint để quản lý container qua `RabbitListenerEndpointRegistry`**. Chúng giúp khai báo listener linh hoạt, nhất quán và dễ vận hành, nhưng không thay thế topology exchange/queue/binding, publisher confirms/returns, consumer ACK/NACK, retry, dead-letter hoặc xử lý idempotent. Hãy kiểm chứng cả đăng ký endpoint lẫn đường đi message thực tế trước khi đưa ứng dụng Spring AMQP vào production.
+**Key takeaway:** In `@RabbitListener`, **`${...}` reads configuration**, **`#{...}` evaluates SpEL**, and **`id` identifies the endpoint so containers can be managed via `RabbitListenerEndpointRegistry`**. They make listener declarations flexible, consistent, and operable, yet they do not replace exchange/queue/binding topology, publisher confirms/returns, consumer ACK/NACK, retries, dead-lettering, or idempotent processing. Verify both endpoint registration and actual message paths before deploying a Spring AMQP application to production.

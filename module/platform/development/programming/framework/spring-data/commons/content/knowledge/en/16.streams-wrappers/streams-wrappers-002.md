@@ -1,12 +1,12 @@
-# Đóng Stream bằng try-with-resources
+# Closing a Stream with try-with-resources
 
-## 1. Vì sao một luồng truy vấn cần được đóng?
+## 1. Why Does a Query Stream Need to Be Closed?
 
-Trong Spring Data, một query method có thể trả về `Stream<T>` để ứng dụng tiêu thụ kết quả theo một pipeline Java. Tùy mô-đun kho dữ liệu và cách triển khai truy vấn, luồng có thể gắn với cursor, kết quả JDBC, session hoặc tài nguyên truy cập dữ liệu khác. Vòng đời của các tài nguyên đó có thể kéo dài sau khi phương thức repository đã trả về.
+In Spring Data, a query method can return `Stream<T>` so the application can consume results via a Java pipeline. Depending on the data store module and query implementation, the stream may be bound to a cursor, JDBC result, session, or other data access resource. The lifecycle of those resources can outlive the repository method's return.
 
-Vì vậy, việc nhận được một đối tượng `Stream` chưa có nghĩa là truy vấn đã hoàn tất về mặt quản lý tài nguyên. Người gọi phải xác định nơi tiêu thụ và nơi đóng luồng.
+Therefore, receiving a `Stream` object does not mean the query is finished in terms of resource management. The caller must define where the stream is consumed and where it is closed.
 
-Mẫu sử dụng cơ bản là:
+The basic usage pattern is:
 
 ```java
 try (Stream<PurchaseOrder> orders = repository.findByStatus(status)) {
@@ -14,35 +14,35 @@ try (Stream<PurchaseOrder> orders = repository.findByStatus(status)) {
 }
 ```
 
-`try-with-resources` bảo đảm gọi `close()` khi rời khối `try` trong luồng thực thi Java thông thường, kể cả khi xử lý ném exception hoặc kết thúc sớm. Đây là bảo đảm về vòng đời tài nguyên; nó không tự bảo đảm dữ liệu được xử lý đúng một lần.
+`try-with-resources` guarantees that `close()` is called when exiting the `try` block in normal Java execution flow, including when processing throws an exception or terminates early. This is a resource lifecycle guarantee; it does not by itself guarantee exactly-once data processing.
 
-Trong phạm vi **SPRING_DATA_COMMONS**, `Stream` là kiểu của Java được tích hợp vào abstraction repository. Commons không áp đặt rằng mọi kho dữ liệu đều hỗ trợ query method trả `Stream`, cũng không áp đặt cách driver lấy dữ liệu. Các ví dụ dưới đây giả định mô-đun và phiên bản sử dụng có hỗ trợ kiểu kết quả đó.
+Within the scope of **SPRING_DATA_COMMONS**, `Stream` is a Java type integrated into the repository abstraction. Commons does not mandate that every data store support query methods returning `Stream`, nor does it mandate how the driver fetches data. The examples below assume the module and version in use support that return type.
 
-## 2. Hiểu đúng hợp đồng của Stream
+## 2. Understanding the Stream Contract Properly
 
-`java.util.stream.Stream<T>` kế thừa `BaseStream`, và `BaseStream` kế thừa `AutoCloseable`. Vì vậy một `Stream` có thể được khai báo trong danh sách tài nguyên của `try-with-resources`.
+`java.util.stream.Stream<T>` extends `BaseStream`, and `BaseStream` extends `AutoCloseable`. Therefore, a `Stream` can be declared in the resource list of `try-with-resources`.
 
-Có hai trách nhiệm khác nhau:
+There are two distinct responsibilities:
 
-| Trách nhiệm | Ví dụ | Tác dụng |
+| Responsibility | Example | Effect |
 | --- | --- | --- |
-| Tiêu thụ pipeline | `forEach`, `count`, `collect`, `findFirst` | Yêu cầu pipeline thực hiện phép tính hoặc lấy kết quả |
-| Đóng pipeline | `close()` | Chạy các close handler được gắn với luồng và giải phóng tài nguyên theo triển khai |
+| Consuming the pipeline | `forEach`, `count`, `collect`, `findFirst` | Triggers the pipeline to perform computation or retrieve results |
+| Closing the pipeline | `close()` | Runs close handlers attached to the stream and releases resources per implementation |
 
-Một terminal operation **không tự gọi `close()`**. Tiêu thụ hết phần tử cũng không thay thế việc đóng luồng theo hợp đồng của API.
+A terminal operation **does not automatically call `close()`**. Consuming all elements also does not replace closing the stream per the API contract.
 
-Điều này dễ bị bỏ qua khi đã quen với các luồng tạo từ dữ liệu trong bộ nhớ:
+This is easy to overlook when accustomed to streams created from in-memory data:
 
 ```java
 List<String> names = Arrays.asList("An", "Bình", "Chi");
 long count = names.stream().filter(name -> name.length() > 2).count();
 ```
 
-Luồng từ một `List` thông thường không giữ cursor cơ sở dữ liệu cần đóng. Nhưng cùng một kiểu khai báo `Stream<T>` có thể đại diện cho kết quả truy vấn đang giữ tài nguyên. Không suy ra cách quản lý tài nguyên chỉ từ tên phương thức terminal.
+A stream from a regular `List` does not hold a database cursor that needs closing. Yet the exact same type declaration `Stream<T>` can represent a query result holding resources. Do not infer resource management behavior solely from a terminal method's name.
 
-Với luồng kết quả do repository cung cấp, nên đặt vòng đời rõ ràng bằng `try-with-resources` ngay tại nơi nhận và tiêu thụ luồng.
+For a result stream provided by a repository, establish an explicit lifecycle with `try-with-resources` right where the stream is received and consumed.
 
-## 3. Cú pháp và thứ tự thực thi
+## 3. Syntax and Execution Order
 
 ```java
 import java.util.stream.Stream;
@@ -53,21 +53,21 @@ try (Stream<PurchaseOrder> orders = repository.findByStatus(status)) {
 }
 ```
 
-Các bước diễn ra theo thứ tự:
+The steps occur in this order:
 
-1. Gọi repository để lấy luồng.
-2. Nếu lấy luồng thành công, đăng ký nó làm tài nguyên của khối `try`.
-3. Thực hiện pipeline trong thân khối.
-4. Gọi `orders.close()` khi rời khối.
-5. Tiếp tục thực thi sau khối, hoặc truyền exception ra ngoài.
+1. Call the repository to obtain the stream.
+2. If obtaining the stream succeeds, register it as a resource of the `try` block.
+3. Execute the pipeline in the block body.
+4. Call `orders.close()` when leaving the block.
+5. Continue execution after the block, or propagate any exception outward.
 
-Nếu chính lời gọi repository ném exception trước khi trả về luồng, chưa có tài nguyên `orders` được khởi tạo thành công để khối `try` đóng. Việc giải phóng những tài nguyên mà repository đã mở nhưng chưa chuyển giao thuộc trách nhiệm của triển khai đó.
+If the repository call itself throws an exception before returning the stream, no `orders` resource has been successfully initialized for the `try` block to close. Releasing any resources that the repository opened before handing them over is the responsibility of that implementation.
 
-`try-with-resources` có từ Java 7; Stream API có từ Java 8. Cách khai báo tài nguyên ngay trong ngoặc như trên dùng được với Stream từ Java 8. Các phiên bản Java mới hơn còn cho phép tham chiếu biến tài nguyên đã khai báo, nếu biến đáp ứng yêu cầu final hoặc effectively final. Dù dùng cú pháp nào, điều quan trọng vẫn là phạm vi sống của luồng.
+`try-with-resources` has been available since Java 7; the Stream API since Java 8. Declaring the resource directly in parentheses as shown above works with `Stream` from Java 8 onward. Newer Java versions also allow referencing an already-declared resource variable if it is final or effectively final. Regardless of syntax, what matters is the lifetime scope of the stream.
 
-### 3.1. Pipeline trung gian vẫn thuộc cùng vòng đời
+### 3.1. Intermediate Pipelines Belong to the Same Lifecycle
 
-Các bước như `filter`, `map` và `peek` tạo pipeline nhưng chưa phải thao tác terminal:
+Steps like `filter`, `map`, and `peek` construct the pipeline and are not terminal operations:
 
 ```java
 try (Stream<PurchaseOrder> orders = repository.findByStatus(status)) {
@@ -77,21 +77,21 @@ try (Stream<PurchaseOrder> orders = repository.findByStatus(status)) {
 }
 ```
 
-Đóng luồng gốc đã đăng ký trong `try` sẽ đóng pipeline liên quan theo hợp đồng của Stream. Không cần khai báo từng kết quả của `filter` hoặc `map` thành một tài nguyên riêng chỉ để đóng lặp lại.
+Closing the root stream registered in `try` closes the associated pipeline per the Stream contract. There is no need to declare each result of `filter` or `map` as a separate resource just to close it repeatedly.
 
-Nếu pipeline tạo ra một luồng độc lập khác hoặc mở thêm một tài nguyên bên ngoài, tài nguyên mới đó vẫn cần hợp đồng sở hữu riêng. Không giả định rằng mọi tài nguyên được mở bên trong lambda đều tự động thuộc vòng đời của luồng gốc.
+If the pipeline creates another independent stream or opens an additional external resource, that new resource still needs its own ownership contract. Do not assume that every resource opened inside a lambda automatically belongs to the root stream's lifecycle.
 
-## 4. Ví dụ repository và service có phạm vi transaction rõ ràng
+## 4. Repository and Service Example with Clear Transaction Scope
 
-Giả sử ứng dụng có kiểu dữ liệu `PurchaseOrder` đã được mapping bởi mô-đun kho dữ liệu, với ba thuộc tính:
+Suppose the application has a `PurchaseOrder` data type mapped by the data store module, with three properties:
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Property | Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh đã được cấp cho đơn hàng được truy vấn |
-| `status` | `String` | Trạng thái, ví dụ `PENDING` |
-| `createdAt` | `Instant` | Thời điểm tạo đơn hàng |
+| `id` | `Long` | Identifier assigned to the queried order |
+| `status` | `String` | Status, for example `PENDING` |
+| `createdAt` | `Instant` | Order creation timestamp |
 
-Repository sử dụng một derived query có thứ tự rõ ràng:
+The repository uses a derived query with explicit ordering:
 
 ```java
 import java.time.Instant;
@@ -109,9 +109,9 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Đây là hợp đồng repository minh họa. Entity mapping, dependency và khả năng thực thi query dạng stream phải được cấu hình theo mô-đun cụ thể. Tên phương thức không làm cho một mô-đun vốn không hỗ trợ streaming tự có khả năng đó.
+This is an illustrative repository contract. Entity mapping, dependencies, and stream query execution capability must be configured per module. A method name does not give streaming capability to a module that does not support it.
 
-Service tiêu thụ toàn bộ luồng trong một lời gọi đồng bộ:
+The service consumes the entire stream in a synchronous call:
 
 ```java
 import java.time.Instant;
@@ -147,57 +147,57 @@ public class PendingOrderReader {
 }
 ```
 
-Ví dụ giả định các đơn hàng đã lưu có `id` khác `null`. `mapToLong` tạo pipeline `LongStream`, còn luồng gốc vẫn là tài nguyên được đóng ở cuối khối.
+The example assumes persisted orders have a non-null `id`. `mapToLong` creates a `LongStream` pipeline, while the root stream remains the resource closed at the end of the block.
 
-Với cách quản lý transaction thông thường qua Spring proxy, lời gọi phải đi qua bean proxy có cấu hình transaction hoạt động. Khi đó phạm vi xử lý mong muốn là:
+With standard transaction management via Spring proxies, the call must go through a bean proxy with active transaction configuration. The intended processing scope is then:
 
 ```text
-Bắt đầu transaction
-  Lấy Stream từ repository
-    Duyệt kết quả
-    Gọi consumer đồng bộ
-  Đóng Stream khi rời try
-Kết thúc phương thức service
-Hoàn tất transaction
+Begin transaction
+  Obtain Stream from repository
+    Iterate results
+    Invoke consumer synchronously
+  Close Stream on exiting try
+End service method
+Complete transaction
 ```
 
-`try-with-resources` và transaction giải quyết hai vấn đề liên quan nhưng khác nhau. Khối `try` quản lý vòng đời luồng; transaction cung cấp ngữ cảnh truy cập dữ liệu cần thiết theo mô-đun. Một số mô-đun hoặc dạng truy vấn streaming yêu cầu transaction còn hoạt động trong lúc duyệt.
+`try-with-resources` and transactions solve two related but distinct problems. The `try` block manages the stream lifecycle; the transaction provides the data access context required by the module. Some modules or streaming query forms require an active transaction during traversal.
 
-`readOnly = true` thể hiện ý định đọc và có thể được hạ tầng dùng để tối ưu theo triển khai. Nó không tự cung cấp snapshot bất biến, không tự giới hạn bộ nhớ, cũng không tự tạo cơ chế cursor ở phía driver.
+`readOnly = true` expresses read-only intent and may be used by the infrastructure for implementation-specific optimizations. It does not by itself provide an immutable snapshot, bound memory, or enable driver-side cursoring.
 
-Không mặc định rằng việc một phương thức nằm cùng lớp với phương thức có annotation đã kích hoạt transaction. Trong mô hình Spring proxy thông thường, self-invocation có thể không đi qua transaction interceptor.
+Do not assume that a method being in the same class as an annotated method activates a transaction. In the standard Spring proxy model, self-invocation may bypass the transaction interceptor.
 
-### 4.1. Đóng Stream chưa chắc trả connection về pool ngay
+### 4.1. Closing a Stream Does Not Necessarily Return the Connection to the Pool Immediately
 
-Việc đóng luồng có thể giải phóng cursor hoặc tài nguyên kết quả truy vấn. Tuy nhiên, connection có thể vẫn gắn với transaction và chỉ được trả về pool khi transaction kết thúc.
+Closing the stream may release the cursor or query result resources. However, the connection may remain bound to the transaction and only return to the pool when the transaction completes.
 
-Vì thế không diễn giải `close()` thành lời hứa rằng mọi tài nguyên liên quan đến toàn bộ transaction đều biến mất ngay tại cuối khối `try`. Cần phân biệt vòng đời kết quả truy vấn với vòng đời transaction và connection.
+Therefore, do not interpret `close()` as a promise that all resources tied to the entire transaction disappear immediately at the end of the `try` block. Distinguish the query result lifecycle from the transaction and connection lifecycle.
 
-## 5. Terminal operation không thay cho close
+## 5. Terminal Operations Do Not Replace close
 
-Các mẫu sau đều cần vòng đời tài nguyên rõ ràng nếu nguồn là luồng truy vấn:
+All of the following patterns require an explicit resource lifecycle if the source is a query stream:
 
-| Pipeline | Tính chất tiêu thụ | Có tự đóng Stream không? |
+| Pipeline | Consumption behavior | Automatically closes Stream? |
 | --- | --- | --- |
-| `forEach(...)` | Thường duyệt toàn bộ | Không |
-| `count()` | Tính kết quả theo pipeline | Không |
-| `collect(...)` | Gom kết quả | Không |
-| `findFirst()` | Có thể kết thúc sớm | Không |
-| `anyMatch(...)` | Có thể kết thúc sớm | Không |
-| `limit(10).collect(...)` | Chỉ cần một phần kết quả | Không |
+| `forEach(...)` | Typically iterates all elements | No |
+| `count()` | Computes result via pipeline | No |
+| `collect(...)` | Collects results | No |
+| `findFirst()` | Can terminate early | No |
+| `anyMatch(...)` | Can terminate early | No |
+| `limit(10).collect(...)` | Needs only part of the results | No |
 
-Ở các phiên bản Java có `Stream.toList()`, quy tắc tương tự vẫn áp dụng: lấy được `List` không có nghĩa là terminal operation đã gọi `close()` cho luồng nguồn.
+In Java versions that have `Stream.toList()`, the same rule applies: obtaining a `List` does not mean the terminal operation called `close()` on the source stream.
 
-Một ví dụ dễ gây hiểu lầm:
+A misleading example:
 
 ```java
-// Thiếu phạm vi đóng luồng nguồn.
+// Missing close scope for the source stream.
 List<Long> ids = repository.findByStatus("PENDING")
         .map(PurchaseOrder::getId)
         .collect(Collectors.toList());
 ```
 
-Cách viết có quản lý tài nguyên:
+Resource-managed version:
 
 ```java
 import java.util.List;
@@ -212,17 +212,17 @@ try (Stream<PurchaseOrder> orders = repository.findByStatus("PENDING")) {
 }
 ```
 
-Các đoạn dùng `findByStatus` giả định repository có thêm khai báo tương ứng:
+Snippets using `findByStatus` assume the repository also has the corresponding declaration:
 
 ```java
 Stream<PurchaseOrder> findByStatus(String status);
 ```
 
-Gom toàn bộ dữ liệu vào `List` vẫn tiêu thụ bộ nhớ theo số kết quả. `try-with-resources` khắc phục vòng đời tài nguyên, không biến việc gom dữ liệu thành thao tác có bộ nhớ hằng số.
+Collecting all data into a `List` still consumes memory proportional to the result count. `try-with-resources` fixes the resource lifecycle; it does not turn data collection into a constant-memory operation.
 
-## 6. Kết thúc sớm vẫn phải đóng luồng
+## 6. Early Termination Still Requires Closing the Stream
 
-Giả sử chỉ cần biết có đơn hàng phù hợp hay không:
+Suppose you only need to know whether any matching order exists:
 
 ```java
 @Transactional(readOnly = true)
@@ -235,26 +235,26 @@ public boolean hasExportableOrder() {
 }
 ```
 
-`anyMatch` có thể ngừng khi tìm thấy phần tử đầu tiên thỏa điều kiện. Lệnh `return` vẫn làm chương trình rời khối tài nguyên, nên `close()` được gọi trước khi phương thức thực sự trả kết quả.
+`anyMatch` can stop as soon as it finds the first matching element. The `return` statement still exits the resource block, so `close()` is called before the method actually returns the result.
 
-Tương tự, `findFirst`, `limit`, `break` trong vòng lặp duyệt iterator, hoặc exception từ handler đều không phải lý do bỏ qua bước đóng luồng.
+Similarly, `findFirst`, `limit`, `break` in an iterator loop, or an exception from a handler are never reasons to skip closing the stream.
 
-Một điểm cần nhớ: `return` chỉ hoàn tất bình thường nếu quá trình đóng tài nguyên cũng hoàn tất bình thường. Nếu `close()` ném exception trong khi thân khối không có lỗi, exception đóng tài nguyên có thể khiến lời gọi thất bại thay vì trả giá trị như dự kiến.
+One point to remember: `return` only completes normally if resource closing also completes normally. If `close()` throws an exception when the block body had no error, the close exception can cause the call to fail instead of returning the expected value.
 
-Những ví dụ dùng `isExportable()` giả định đây là phương thức nghiệp vụ của `PurchaseOrder`. Nếu điều kiện có thể diễn đạt tốt trong truy vấn và chỉ cần kiểm tra tồn tại, hãy cân nhắc query `exists…By` được mô-đun hỗ trợ để tránh tải dữ liệu không cần thiết.
+Examples using `isExportable()` assume it is a domain method on `PurchaseOrder`. If the condition can be well expressed in a query and only an existence check is needed, consider a module-supported `exists…By` query to avoid loading unnecessary data.
 
-## 7. Exception trong xử lý và exception khi đóng
+## 7. Exceptions During Processing vs. Exceptions During Closing
 
-Có ba trường hợp cần phân biệt:
+Three cases must be distinguished:
 
-| Thân khối `try` | `close()` | Kết quả |
+| `try` block body | `close()` | Outcome |
 | --- | --- | --- |
-| Thành công | Thành công | Tiếp tục bình thường |
-| Ném exception | Thành công | Exception từ thân khối được truyền ra |
-| Thành công | Ném exception | Exception khi đóng được truyền ra |
-| Ném exception | Cũng ném exception | Exception từ thân khối là lỗi chính; lỗi đóng được gắn dạng suppressed |
+| Succeeds | Succeeds | Continues normally |
+| Throws exception | Succeeds | Exception from the block body is propagated |
+| Succeeds | Throws exception | Exception from closing is propagated |
+| Throws exception | Also throws exception | Exception from the block body is primary; close error is attached as suppressed |
 
-Ví dụ thuần Java sau minh họa quy tắc, không mở kết nối cơ sở dữ liệu:
+The following plain Java example illustrates the rule without opening a database connection:
 
 ```java
 import java.util.stream.Stream;
@@ -279,38 +279,38 @@ try (Stream<Integer> numbers = Stream.of(1, 2, 3)
 }
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 processing failed
 suppressed: close failed
 ```
 
-Khối `catch` ở đây chỉ dùng để quan sát quy tắc exception. Trong mã ứng dụng, cần xử lý hoặc truyền lỗi theo hợp đồng của tác vụ. Không biến lỗi xử lý hoặc lỗi đóng tài nguyên thành một kết quả thành công ngầm.
+The `catch` block here is only for observing the exception rule. In application code, handle or propagate errors according to the task's contract. Do not turn processing or resource-closing errors into a silent success.
 
-Cũng không nên chỉ nhìn lỗi đóng rồi kết luận đó là nguyên nhân đầu tiên khiến tác vụ thất bại. Khi chẩn đoán, hãy xem cả exception chính, nguyên nhân bên trong và các exception bị suppressed.
+Nor should you look only at a close error and conclude it was the initial cause of the task failure. When diagnosing, inspect the primary exception, underlying causes, and suppressed exceptions.
 
-### 7.1. Vì sao không chỉ dùng finally thủ công?
+### 7.1. Why Not Just Use a Manual finally?
 
-Có thể quản lý tài nguyên bằng `try/finally`, nhưng rất dễ quên trường hợp luồng chưa khởi tạo hoặc làm exception từ `close()` che mất exception xử lý ban đầu.
+Resources can be managed with `try/finally`, but it is very easy to forget the case where the stream was not initialized or to let an exception from `close()` mask the original processing exception.
 
-Với tài nguyên hỗ trợ `AutoCloseable`, `try-with-resources` thể hiện ý định trực tiếp và áp dụng quy tắc suppressed exception chuẩn của Java. Thông thường không cần thêm một lời gọi `close()` trong `finally` bên ngoài khối tài nguyên nữa.
+For resources supporting `AutoCloseable`, `try-with-resources` expresses intent directly and applies Java's standard suppressed exception rules. Usually, there is no need for an extra `close()` call in a `finally` outside the resource block.
 
-## 8. Xác định rõ ai sở hữu luồng
+## 8. Explicitly Define Who Owns the Stream
 
-Một quy ước dễ áp dụng là: nơi nhận luồng từ repository và quyết định toàn bộ quá trình tiêu thụ sẽ chịu trách nhiệm đóng nó. Nếu API chuyển quyền sở hữu sang bên gọi, phải thể hiện rõ hợp đồng đó.
+An easy-to-follow convention is: whichever component receives the stream from the repository and controls the entire consumption process is responsible for closing it. If an API transfers ownership to the caller, that contract must be made explicit.
 
-| Tình huống | Trách nhiệm cần xác định |
+| Scenario | Responsibility to define |
 | --- | --- |
-| Service tự lấy và duyệt Stream | Service đóng trong cùng phạm vi xử lý |
-| Helper chỉ nhận Stream để thực hiện một bước đồng bộ | Bên tạo vẫn quản lý, trừ khi hợp đồng nói helper nhận quyền sở hữu |
-| API trả Stream cho caller | Caller phải đóng, và tài nguyên nền phải còn hợp lệ cho đến lúc tiêu thụ |
-| Chuyển Stream thành Iterator | Vẫn phải giữ và đóng Stream sở hữu tài nguyên |
-| Trả dữ liệu độc lập đã materialize | Đóng nguồn trước khi trả; cân nhắc dung lượng và lazy association |
+| Service fetches and traverses the Stream itself | Service closes within the same processing scope |
+| Helper receives a Stream only for a synchronous step | Creator still manages closing, unless the contract states the helper takes ownership |
+| API returns a Stream to the caller | Caller must close it, and underlying resources must remain valid until consumption |
+| Converting a Stream to an Iterator | Must still retain and close the resource-owning Stream |
+| Returning materialized independent data | Close the source before returning; consider payload size and lazy associations |
 
-### 8.1. Không trả luồng đã bị đóng
+### 8.1. Do Not Return an Already-Closed Stream
 
-Mẫu sai:
+Incorrect pattern:
 
 ```java
 public Stream<PurchaseOrder> openPending() {
@@ -321,13 +321,13 @@ public Stream<PurchaseOrder> openPending() {
 }
 ```
 
-Khi phương thức trả về, khối `try` đã đóng `orders`. Người gọi nhận một luồng có vòng đời đã kết thúc. Trả `orders.filter(...)` hoặc `orders.map(...)` từ cùng khối cũng không kéo dài vòng đời nguồn.
+When the method returns, the `try` block has already closed `orders`. The caller receives a stream whose lifecycle has ended. Returning `orders.filter(...)` or `orders.map(...)` from the same block does not extend the source's lifecycle either.
 
-Nếu muốn service kiểm soát tài nguyên, hãy tiêu thụ kết quả trong service và trả về một kết quả độc lập như số lượng, tổng hợp hoặc DTO đã được chuẩn bị đầy đủ.
+If you want the service to control resources, consume the results inside the service and return an independent result such as a count, aggregate, or fully prepared DTOs.
 
-### 8.2. Không để transaction kết thúc trước khi duyệt
+### 8.2. Do Not Let the Transaction End Before Traversal
 
-Mẫu dễ sai trong mô hình transaction qua proxy thông thường:
+Error-prone pattern in the standard proxy transaction model:
 
 ```java
 @Transactional(readOnly = true)
@@ -336,11 +336,11 @@ public Stream<PurchaseOrder> openPending() {
 }
 ```
 
-Với lời gọi thông thường không có transaction bao ngoài còn sống, phạm vi transaction của phương thức có thể kết thúc khi phương thức trả về. Caller bắt đầu duyệt sau đó có thể gặp tài nguyên không còn hợp lệ.
+For a normal call without a live outer transaction, the method's transaction scope may end when the method returns. A caller starting traversal afterward may encounter invalid resources.
 
-Ngay cả khi caller dùng `try-with-resources`, việc đóng đúng ở caller cũng không khôi phục một transaction đã kết thúc. Cần đặt cả bước lấy luồng, duyệt và đóng trong một phạm vi truy cập dữ liệu phù hợp, như service đồng bộ ở ví dụ trước.
+Even if the caller uses `try-with-resources`, closing properly in the caller does not revive an already-ended transaction. Put stream acquisition, traversal, and closing within an appropriate data access scope, such as the synchronous service in the earlier example.
 
-### 8.3. Iterator không thay thế hợp đồng đóng nguồn
+### 8.3. An Iterator Does Not Replace the Source Closing Contract
 
 ```java
 import java.util.Iterator;
@@ -360,13 +360,13 @@ try (Stream<PurchaseOrder> orders = repository.findByStatus("PENDING")) {
 }
 ```
 
-`handle` và `shouldStop` là các hàm nghiệp vụ minh họa. Sau `break`, luồng vẫn được đóng khi rời khối. Nếu chỉ giữ `Iterator` và đánh mất tham chiếu tới Stream, caller có thể không còn cách rõ ràng để đóng tài nguyên nguồn.
+`handle` and `shouldStop` are illustrative business methods. After `break`, the stream is still closed when exiting the block. If you keep only the `Iterator` and lose the reference to the Stream, the caller may no longer have a clear way to close the source resource.
 
-## 9. Khi có nhiều tài nguyên
+## 9. When There Are Multiple Resources
 
-Tài nguyên trong `try-with-resources` được khởi tạo từ trái sang phải và đóng theo thứ tự ngược lại.
+Resources in `try-with-resources` are initialized from left to right and closed in reverse order.
 
-Ví dụ xuất mỗi định danh thành một dòng văn bản:
+Example exporting each identifier as a line of text:
 
 ```java
 import java.io.BufferedWriter;
@@ -394,133 +394,133 @@ public void writePendingIds(Path output) throws IOException {
 }
 ```
 
-Trong ví dụ, `writer` được mở trước, `orders` được mở sau. Khi kết thúc, `orders` được đóng trước rồi mới đến `writer`. Nếu bước mở luồng thất bại sau khi writer đã mở thành công, writer vẫn được đóng.
+In the example, `writer` is opened first and `orders` is opened second. Upon exit, `orders` is closed first and then `writer`. If opening the stream fails after `writer` was successfully opened, `writer` is still closed.
 
-Đây là minh họa thứ tự vòng đời tài nguyên. Việc ghi file thành công, transaction thành công và một job xuất dữ liệu hoàn tất là những trạng thái riêng. Nếu xử lý thất bại giữa chừng, file có thể chứa dữ liệu chưa đầy đủ; đóng tài nguyên không tự xóa file hoặc khôi phục các hiệu ứng đã xảy ra.
+This illustrates resource lifecycle ordering. Succeeding at file writing, transaction completion, and an export job are separate states. If processing fails partway through, the file may contain incomplete data; closing resources does not automatically delete the file or undo side effects that have already occurred.
 
-Tương tự, `try-with-resources` không thay đổi chính sách rollback của Spring đối với checked exception như `IOException`. Nếu nghiệp vụ có thao tác ghi dữ liệu cần rollback, chính sách transaction phải được thiết kế riêng.
+Similarly, `try-with-resources` does not alter Spring's rollback policy for checked exceptions like `IOException`. If the business logic has write operations requiring rollback, the transaction policy must be designed accordingly.
 
-## 10. Không nhầm Stream với Streamable và wrapper
+## 10. Do Not Confuse Stream with Streamable and Wrappers
 
-Trong chương về luồng và wrapper, tên kiểu có thể gần nhau nhưng hợp đồng khác nhau:
+In the chapter on streams and wrappers, type names can sound similar while having different contracts:
 
-| Kiểu hoặc nguồn | Điểm cần nhớ |
+| Type or source | Key point to remember |
 | --- | --- |
-| `Stream<T>` từ repository hỗ trợ streaming | Tiêu thụ một lần; quản lý việc đóng và phạm vi tài nguyên |
-| `collection.stream()` | Nguồn trong bộ nhớ thông thường không giữ cursor cơ sở dữ liệu |
-| `Streamable<T>` của Spring Data Commons | Abstraction để duyệt và kết hợp dữ liệu; không phải một Stream đang mở |
-| Wrapper tùy chỉnh quanh `Streamable` | Phải hiểu hợp đồng của wrapper; tên wrapper không quyết định vòng đời tài nguyên |
+| `Stream<T>` from a streaming-capable repository | Single-use; manage closing and resource scope |
+| `collection.stream()` | Normal in-memory source holding no database cursor |
+| Spring Data Commons `Streamable<T>` | Abstraction for iterating and combining data; not an open Stream |
+| Custom wrapper around `Streamable` | Must understand the wrapper's contract; a wrapper name does not dictate resource lifecycle |
 
-`Streamable` không phải `AutoCloseable` chỉ vì có phương thức `stream()`. Không đặt một đối tượng `Streamable` thông thường vào danh sách tài nguyên và mong Java tự biết đóng cursor phía dưới.
+`Streamable` is not `AutoCloseable` merely because it has a `stream()` method. Do not put a regular `Streamable` object into a resource list expecting Java to automatically close an underlying cursor.
 
-Ngược lại, bọc một `Stream` đang mở thành `Iterable` hoặc một wrapper khác không tự chuyển giao hay kết thúc nghĩa vụ đóng nguồn. Nếu thiết kế wrapper nắm tài nguyên, wrapper cần một hợp đồng sở hữu và đóng rõ ràng, thay vì che mất tham chiếu tới tài nguyên thật.
+Conversely, wrapping an open `Stream` into an `Iterable` or another wrapper does not automatically transfer or terminate the obligation to close the source. If you design a resource-holding wrapper, the wrapper needs an explicit ownership and close contract rather than hiding the reference to the real resource.
 
-Bài học này tập trung vào query method trả trực tiếp `Stream<T>`. Các kiểu reactive có hợp đồng subscription, cancellation và quản lý tài nguyên riêng; không áp dụng cú pháp đóng Stream của Java một cách máy móc cho chúng.
+This lesson focuses on query methods returning `Stream<T>` directly. Reactive types have their own subscription, cancellation, and resource management contracts; do not mechanically apply Java's Stream closing syntax to them.
 
-## 11. Các giới hạn mà try-with-resources không giải quyết
+## 11. Limitations That try-with-resources Does Not Solve
 
-### 11.1. Không bảo đảm dữ liệu được lấy từng hàng từ server
+### 11.1. Does Not Guarantee Data Is Fetched Row by Row from the Server
 
-`Stream<T>` mô tả cách ứng dụng xử lý dữ liệu bằng pipeline. Driver hoặc mô-đun có thể cần cấu hình fetch size, cursor hoặc transaction để lấy dữ liệu từng đợt; một số triển khai có thể vẫn materialize dữ liệu trước.
+`Stream<T>` describes how the application processes data via a pipeline. The driver or module may require fetch size, cursor, or transaction configuration to retrieve data in batches; some implementations may still materialize data upfront.
 
-Vì vậy cần phân biệt ba câu hỏi: API có trả Stream không, hạ tầng có đọc theo đợt không, và ứng dụng có giữ lại toàn bộ kết quả không. Đóng đúng luồng chỉ trực tiếp giải quyết vòng đời tài nguyên.
+Therefore, distinguish three questions: does the API return a Stream, does the infrastructure read incrementally, and does the application retain all results? Properly closing the stream directly addresses only the resource lifecycle.
 
-### 11.2. Không giới hạn bộ nhớ của mọi pipeline
+### 11.2. Does Not Bound Memory for Every Pipeline
 
-Các thao tác như `collect(toList())`, `sorted()` hoặc việc đưa mọi phần tử vào một collection bên ngoài có thể giữ nhiều dữ liệu. Với entity được quản lý, persistence context của một số mô-đun cũng có thể làm bộ nhớ tăng theo quá trình duyệt.
+Operations like `collect(toList())`, `sorted()`, or adding every element to an external collection can retain large amounts of data. With managed entities, some modules' persistence contexts can also cause memory to grow during traversal.
 
-Khi xử lý tập rất lớn, cần đánh giá cả pipeline, kiểu kết quả, ngữ cảnh quản lý entity và chiến lược lấy dữ liệu. Nếu phù hợp và được kho dữ liệu hỗ trợ, phân trang hoặc scrolling theo từng cửa sổ có thể cho phạm vi xử lý dễ kiểm soát hơn.
+When processing very large datasets, evaluate the pipeline, result type, entity management context, and fetching strategy. When appropriate and supported by the data store, paging or windowed scrolling can provide a more controllable processing scope.
 
-### 11.3. Không làm Stream truy cập dữ liệu an toàn khi chạy song song
+### 11.3. Does Not Make Data-Access Streams Safe for Parallel Execution
 
-Không tự thêm `.parallel()` để tăng tốc một luồng đang đọc qua cursor hoặc session. Những tài nguyên đó thường có ràng buộc thread, và ngữ cảnh transaction kiểu thread-bound không tự được truyền sang các worker thread của parallel stream.
+Do not casually add `.parallel()` to speed up a stream reading via a cursor or session. Those resources typically have thread affinity constraints, and thread-bound transaction contexts do not automatically propagate to parallel stream worker threads.
 
-Nếu cần xử lý song song, hãy tách chiến lược đọc, chia công việc và transaction của từng đơn vị xử lý theo khả năng kho dữ liệu. Đóng luồng đúng vẫn cần thiết nhưng không làm mất các ràng buộc này.
+If parallel processing is required, separate the reading strategy, work partitioning, and per-unit transactions according to the data store's capabilities. Proper stream closing is still required, but it does not eliminate these constraints.
 
-### 11.4. Không cho phép công việc bất đồng bộ dùng nguồn sau khi đóng
+### 11.4. Does Not Allow Asynchronous Work to Use the Source After Closing
 
-Một callback đồng bộ có thể gửi task vào executor rồi trả về ngay. Khi vòng `forEach` và khối `try` kết thúc, Stream bị đóng nhưng task nền có thể còn chạy.
+A synchronous callback might submit a task to an executor and return immediately. When the `forEach` loop and `try` block finish, the Stream is closed while the background task may still be running.
 
-Không để task nền tiếp tục đọc iterator, luồng nguồn hoặc lazy association phụ thuộc vào session đã kết thúc. Nếu cần xử lý sau đó, hãy chuyển giao dữ liệu độc lập với phạm vi tài nguyên và thiết kế transaction ở nơi xử lý phù hợp.
+Do not let background tasks continue reading the iterator, source stream, or lazy associations dependent on an ended session. If later processing is needed, hand over data independent of the resource scope and design transactions appropriately in the processing unit.
 
-### 11.5. Không tạo bảo đảm xử lý đúng một lần
+### 11.5. Does Not Provide Exactly-Once Processing Guarantees
 
-Nếu đã gửi một phần dữ liệu đến hệ thống ngoài rồi mới gặp lỗi, việc đóng Stream không hoàn tác những lần gửi đã thành công. Lần chạy lại vẫn cần chính sách idempotency, checkpoint hoặc chống trùng theo yêu cầu tác vụ.
+If part of the data has been sent to an external system before an error occurs, closing the Stream does not undo successful sends. Retries still require idempotency, checkpoints, or deduplication policies per task requirements.
 
-Luồng được đóng sạch sẽ là điều kiện vận hành tốt; nó không đồng nghĩa toàn bộ nghiệp vụ đã hoàn thành.
+A cleanly closed stream is good operational hygiene; it does not mean the entire business operation succeeded.
 
-## 12. Dấu hiệu và cách kiểm tra lỗi vòng đời
+## 12. Symptoms and Diagnosis of Lifecycle Bugs
 
-| Hiện tượng | Khả năng cần xem xét | Cách kiểm tra |
+| Symptom | Possibilities to investigate | How to inspect |
 | --- | --- | --- |
-| Số connection bận tăng sau nhiều lần gọi | Luồng truy vấn chưa đóng, transaction kéo dài hoặc rò rỉ ở nơi khác | Kiểm tra phạm vi `try`, transaction và metric pool |
-| Có kết quả lúc ít dữ liệu nhưng lỗi khi duyệt lâu | Tài nguyên nền hết hiệu lực, timeout hoặc phạm vi transaction sai | Đối chiếu thời điểm mở, duyệt, đóng và kết thúc transaction |
-| Lỗi khi duyệt Stream do service trả về | Stream đã đóng hoặc transaction đã kết thúc trước khi tiêu thụ | Xem ranh giới phương thức và nơi caller duyệt |
-| Đọc một phần bằng `findFirst` rồi tài nguyên vẫn bị giữ | Kết thúc sớm nhưng thiếu `close()` | Đặt nguồn trong `try-with-resources` |
-| Có lỗi chính và lỗi suppressed | Xử lý thất bại đồng thời đóng tài nguyên cũng thất bại | Đọc đủ exception chain và suppressed exceptions |
-| Heap tăng dù đã đóng Stream | Pipeline tích lũy dữ liệu hoặc persistence context tăng | Quan sát đối tượng được giữ trong lúc xử lý |
-| Thêm `.parallel()` rồi phát sinh lỗi khó lặp lại | Vi phạm hợp đồng thread hoặc transaction | Trở lại cách đọc tuần tự và kiểm tra thiết kế song song |
+| Busy connection count rises after multiple calls | Unclosed query streams, long transactions, or leaks elsewhere | Check `try` scopes, transactions, and pool metrics |
+| Works on small data but fails on slow traversal | Underlying resource expired, timed out, or wrong transaction scope | Compare open, traversal, close, and transaction end timestamps |
+| Error when iterating a Stream returned by a service | Stream already closed or transaction ended before consumption | Check method boundaries and where the caller iterates |
+| Reading partially with `findFirst` leaves resources held | Early termination without `close()` | Place the source inside `try-with-resources` |
+| Both primary error and suppressed error appear | Processing failed while closing resources also failed | Read the full exception chain and suppressed exceptions |
+| Heap grows even though the Stream was closed | Pipeline accumulates data or persistence context grows | Inspect objects retained during processing |
+| Adding `.parallel()` causes hard-to-reproduce errors | Thread or transaction contract violation | Revert to sequential reading and review parallel design |
 
-Không kết luận mọi vấn đề connection đều do thiếu `close()`. Cần quan sát tài nguyên thực tế, thời gian transaction và khả năng driver. Đặc biệt, một luồng đã đóng vẫn có thể nằm trong transaction chưa hoàn tất.
+Do not conclude every connection issue is caused by a missing `close()`. Observe actual resources, transaction durations, and driver behavior. In particular, an already-closed stream may still sit inside an unfinished transaction.
 
-## 13. Các ca kiểm chứng nên có khi tích hợp thực tế
+## 13. Verification Cases for Real Integration
 
-Những tình huống sau giúp kiểm tra thiết kế vòng đời:
+The following scenarios help verify lifecycle design:
 
-1. **Kết quả rỗng:** khối xử lý không gọi handler nhưng vẫn đóng luồng.
-2. **Duyệt toàn bộ:** đóng nguồn sau phần tử cuối và hoàn tất phương thức bình thường.
-3. **Kết thúc sớm:** dùng `findFirst`, `anyMatch` hoặc `break` mà vẫn đóng nguồn.
-4. **Handler ném exception:** không bỏ qua bước đóng; lỗi chính vẫn được truyền theo hợp đồng.
-5. **Đóng nguồn thất bại:** tác vụ không bị báo thành công ngầm; quan sát được lỗi đóng.
-6. **Cả xử lý lẫn đóng cùng thất bại:** lỗi đóng xuất hiện trong suppressed exceptions.
-7. **Lời gọi qua Spring proxy:** transaction còn hiệu lực trong lúc tiêu thụ nếu mô-đun yêu cầu.
-8. **Nhiều lần gọi liên tiếp:** tài nguyên không tăng vô hạn sau các lượt thành công và thất bại.
-9. **Tập dữ liệu lớn:** kiểm tra cả bộ nhớ, thời gian giữ connection và cách driver lấy dữ liệu.
+1. **Empty result:** the processing block does not invoke the handler yet still closes the stream.
+2. **Full traversal:** closes the source after the last element and completes the method normally.
+3. **Early termination:** uses `findFirst`, `anyMatch`, or `break` while still closing the source.
+4. **Handler throws exception:** does not skip closing; the primary error still propagates per contract.
+5. **Source close fails:** task is not silently reported as successful; the close error is observable.
+6. **Both processing and closing fail:** close error appears in suppressed exceptions.
+7. **Call through Spring proxy:** transaction remains active during consumption if required by the module.
+8. **Multiple consecutive calls:** resources do not grow unboundedly across both successful and failed runs.
+9. **Large dataset:** verify memory, connection hold time, and how the driver fetches data.
 
-Một Stream thuần Java có `onClose` phù hợp để minh họa việc thoát scope có gọi close handler. Nó không chứng minh cursor hoặc connection thật được quản lý đúng bởi một mô-đun kho dữ liệu.
+A plain Java Stream with `onClose` is useful for demonstrating that exiting scope invokes close handlers. It does not prove that a real cursor or connection is properly managed by a data store module.
 
-Muốn kiểm tra đặc tính truy cập dữ liệu thực tế, cần ca tích hợp với mô-đun, driver và cấu hình transaction đang dùng. Thời điểm connection về pool phải được đánh giá theo ranh giới transaction, không chỉ theo thời điểm đóng Stream.
+To verify actual data access characteristics, write integration tests with the module, driver, and transaction configuration in use. Connection return-to-pool timing must be evaluated against transaction boundaries, not just Stream close timing.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-### A. Đã collect xong thì còn phải đóng không?
+### A. If It's Already Collected, Must It Still Be Closed?
 
-Một service gọi query trả Stream rồi `collect(toList())`, không giữ tham chiếu tới Stream và không có `try-with-resources`.
+A service calls a Stream-returning query and runs `collect(toList())`, keeping no reference to the Stream and using no `try-with-resources`.
 
-Hãy chỉ ra hai trách nhiệm bị nhầm lẫn và viết lại phạm vi xử lý. Sau khi sửa việc đóng nguồn, giải thích vì sao bộ nhớ vẫn có thể tăng theo số phần tử.
+Identify the two confused responsibilities and rewrite the processing scope. After fixing source closing, explain why memory can still grow with the element count.
 
-### B. Chỉ cần phần tử đầu
+### B. Only Need the First Element
 
-Một tác vụ dùng `findFirst()` trên luồng truy vấn. Người viết cho rằng vì chỉ đọc một phần tử nên không đáng lo về tài nguyên.
+A task uses `findFirst()` on a query stream. The author assumes that because only one element is read, resources are not a concern.
 
-Giải thích vì sao dừng sớm vẫn cần đóng nguồn và cách đặt `return` an toàn trong khối tài nguyên.
+Explain why early stopping still requires closing the source and how to place `return` safely inside a resource block.
 
-### C. Service trả Stream ra ngoài
+### C. Service Returns Stream Outward
 
-Phương thức có `@Transactional(readOnly = true)` trả trực tiếp Stream; controller bắt đầu duyệt sau khi service trả về.
+A method annotated with `@Transactional(readOnly = true)` directly returns a Stream; the controller starts iterating after the service returns.
 
-Xác định ranh giới transaction cần kiểm tra. Đề xuất cách để service giữ quyền sở hữu luồng và trả kết quả độc lập hoặc xử lý qua callback đồng bộ.
+Identify the transaction boundary to inspect. Propose how to keep stream ownership inside the service and return independent results or process via a synchronous callback.
 
-### D. Đóng trong finally
+### D. Closing in finally
 
-Handler ném lỗi nghiệp vụ, sau đó lời gọi `close()` thủ công trong `finally` cũng ném lỗi.
+A handler throws a business error, and then a manual `close()` call in `finally` also throws an error.
 
-Phân tích nguy cơ che mất lỗi đầu tiên. Nêu quy tắc exception tương ứng khi dùng `try-with-resources`.
+Analyze the risk of masking the initial error. State the corresponding exception rule when using `try-with-resources`.
 
-### E. Stream đóng rồi nhưng connection vẫn bận
+### E. Stream Closed Yet Connection Still Busy
 
-Trong một transaction dài, ứng dụng đóng Stream sau một khối đọc nhỏ nhưng vẫn tiếp tục làm việc trước khi phương thức kết thúc.
+Inside a long transaction, the application closes a Stream after a small read block but continues doing work before the method finishes.
 
-Giải thích vì sao chưa thể kết luận `close()` thất bại. Phân biệt tài nguyên kết quả truy vấn với connection gắn transaction.
+Explain why you cannot yet conclude `close()` failed. Distinguish query result resources from a transaction-bound connection.
 
-### F. Gửi công việc sang executor
+### F. Submitting Work to an Executor
 
-Trong `forEach`, chương trình gửi các entity vào executor rồi kết thúc khối `try`. Task nền sau đó đọc một lazy association.
+Inside `forEach`, the program submits entities to an executor and exits the `try` block. A background task later reads a lazy association.
 
-Xác định dữ liệu hoặc tài nguyên nào đã vượt khỏi phạm vi hợp lệ. Đề xuất cách chuyển giao dữ liệu độc lập và đặt transaction theo yêu cầu của từng đơn vị xử lý.
+Identify which data or resources have escaped their valid scope. Propose how to transfer independent data and establish transactions per processing unit's requirements.
 
-## 15. Quy tắc thực hành
+## 15. Practical Rule
 
-Khi query method trả `Stream<T>`, hãy đặt việc lấy luồng, tiêu thụ và đóng trong một phạm vi có người sở hữu rõ ràng. Dùng `try-with-resources` ngay tại phạm vi đó, duy trì transaction phù hợp với mô-đun trong suốt lúc đọc và tránh để pipeline hoặc iterator thoát ra ngoài.
+When a query method returns `Stream<T>`, place stream acquisition, consumption, and closing within a scope with a clear owner. Use `try-with-resources` right in that scope, maintain a module-appropriate transaction throughout reading, and avoid letting the pipeline or iterator escape outward.
 
-Luôn tách biệt bốn việc: terminal operation yêu cầu tính kết quả, `close()` kết thúc vòng đời luồng, transaction quản lý ngữ cảnh truy cập dữ liệu, còn nghiệp vụ quyết định thế nào là hoàn thành và thử lại an toàn.
+Always separate four concerns: terminal operations trigger result computation, `close()` ends the stream lifecycle, transactions manage the data access context, and business logic defines what constitutes completion and safe retry.

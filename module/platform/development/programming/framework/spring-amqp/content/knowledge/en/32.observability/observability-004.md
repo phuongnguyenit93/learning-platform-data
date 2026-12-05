@@ -1,39 +1,39 @@
-# Micrometer Observation và tracing theo phiên bản hỗ trợ
+# Micrometer Observation and Tracing by Supported Version
 
-Ứng dụng xử lý message với Spring AMQP thường có đường đi **HTTP/API → `RabbitTemplate` → exchange → queue → `@RabbitListener` → database**. Khi xảy ra độ trễ hoặc message lỗi, việc chỉ nhìn log `"Received order"` không đủ để trả lời: publish có chậm không, listener xử lý bao lâu, event có bị redelivery không và đoạn nào của cùng một yêu cầu đã thất bại?
+Applications processing messages with Spring AMQP typically follow the path **HTTP/API → `RabbitTemplate` → exchange → queue → `@RabbitListener` → database**. When latency spikes or a message fails, looking only at a `"Received order"` log cannot answer: was publishing slow, how long did the listener take, was the event redelivered, and which segment of the same request failed?
 
-**Micrometer Observation** giúp mô tả một thao tác dưới dạng *observation* rồi chuyển nó thành **metric**, **trace/span** hoặc cả hai, tùy các handler và thư viện có trong ứng dụng. Trong Spring AMQP, việc bật Observation trên **publisher** và **listener container** giúp theo dõi hai đầu của một giao tiếp RabbitMQ mà không phải tự viết logic tạo span cho mọi message.
+**Micrometer Observation** describes an operation as an *observation* and turns it into a **metric**, a **trace/span**, or both, depending on the handlers and libraries configured in the application. In Spring AMQP, enabling Observation on the **publisher** and **listener container** lets you trace both ends of a RabbitMQ exchange without writing manual span-creation code for every message.
 
-Bài học thuộc chương **Quan sát hệ thống** của module **SPRING_AMQP**, tập trung vào tích hợp Micrometer, distributed tracing và tương quan dữ liệu qua `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, ACK/NACK, retry và dead-letter. Một điểm quan trọng là **tính năng thay đổi theo phiên bản Spring AMQP và Spring Boot**: API Observation hiện đại không có trên mọi bản cũ, tên metric cũng khác với Timer legacy.
+This lesson belongs to the **Observability** chapter of the **SPRING_AMQP** module and focuses on Micrometer integration, distributed tracing, and correlation across `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, ACK/NACK, retries, and dead-lettering. One crucial point is that **capabilities change across Spring AMQP and Spring Boot versions**: modern Observation APIs do not exist on older releases, and metric names also differ from legacy Timers.
 
-> **Phạm vi:** Phần chính trình bày Spring AMQP **3.0+** với RabbitMQ **AMQP 0-9-1** và `@RabbitListener` không-batch. Các phần về Streams, reply và Spring Boot 4.x có ghi rõ mốc phiên bản. Mã tham chiếu dùng Spring AMQP 3.2 / Spring Boot 3.5, Java 17+, trừ khi được chú thích khác.
+> **Scope:** The main text covers Spring AMQP **3.0+** with RabbitMQ **AMQP 0-9-1** and non-batch `@RabbitListener`. Sections on Streams, replies, and Spring Boot 4.x state exact version milestones. Reference code targets Spring AMQP 3.2 / Spring Boot 3.5, Java 17+, unless noted otherwise.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Micrometer Timer cũ**, **Micrometer Observation**, **metrics**, **distributed tracing** và **RabbitMQ broker metrics**.
-2. Xác định các mốc Spring AMQP **2.2**, **3.0**, **3.0.5** và **4.2** liên quan tới khả năng quan sát.
-3. Bật `observationEnabled` đúng chỗ trên `RabbitTemplate` và `SimpleRabbitListenerContainerFactory` / `DirectRabbitListenerContainerFactory`.
-4. Cấu hình Spring Boot để đưa observation tới Prometheus và trace tới backend OpenTelemetry/Zipkin.
-5. Giải thích cơ chế propagation: context được ghi vào **message headers** lúc publish và phục hồi khi listener nhận.
-6. Đọc đúng các metric `spring.rabbit.listener`, `spring.rabbit.template`, phân biệt với `spring.rabbitmq.listener` legacy.
-7. Thêm tag qua `RabbitListenerObservationConvention` / `RabbitTemplateObservationConvention` mà không gây nổ số series.
-8. Hiểu các giới hạn của batch listener, asynchronous processing, retry, dead-letter và request–reply.
-9. Thiết kế dashboard và tình huống thử nghiệm tìm nguyên nhân lỗi/độ trễ qua nhiều dịch vụ.
+1. Distinguish **legacy Micrometer Timers**, **Micrometer Observation**, **metrics**, **distributed tracing**, and **RabbitMQ broker metrics**.
+2. Identify the Spring AMQP **2.2**, **3.0**, **3.0.5**, and **4.2** milestones related to observability.
+3. Enable `observationEnabled` in the right places on `RabbitTemplate` and `SimpleRabbitListenerContainerFactory` / `DirectRabbitListenerContainerFactory`.
+4. Configure Spring Boot to send observations to Prometheus and traces to an OpenTelemetry/Zipkin backend.
+5. Explain context propagation: context is written into **message headers** on publish and restored when the listener receives the message.
+6. Read `spring.rabbit.listener` and `spring.rabbit.template` metrics properly and distinguish them from legacy `spring.rabbitmq.listener`.
+7. Add tags via `RabbitListenerObservationConvention` / `RabbitTemplateObservationConvention` without causing a series explosion.
+8. Understand the limits of batch listeners, asynchronous processing, retries, dead-lettering, and request–reply.
+9. Design dashboards and test scenarios to isolate failure or latency root causes across multiple services.
 
-## 2. Bốn lớp quan sát nên phân biệt
+## 2. Four Observability Layers to Distinguish
 
-| Lớp | Công cụ tiêu biểu | Trả lời câu hỏi nào? |
+| Layer | Typical tools | What question does it answer? |
 | --- | --- | --- |
-| **Application logs** | SLF4J, Logback, MDC | Event nào được xử lý, ID nghiệp vụ, exception, quyết định retry? |
-| **Application metrics** | Micrometer, Prometheus, Grafana | Listener tốn bao lâu, tỷ lệ lỗi, throughput và xu hướng p95/p99? |
-| **Distributed traces** | Micrometer Tracing, OpenTelemetry/Brave, Jaeger/Tempo/Zipkin | Một request đi qua publisher, RabbitMQ, consumer và database như thế nào? |
-| **Broker metrics** | RabbitMQ Management / Prometheus plugin | Queue depth, messages ready/unacked, consumer count, publish/deliver/ACK rate, channel/connection? |
+| **Application logs** | SLF4J, Logback, MDC | Which event was processed, business IDs, exceptions, retry decisions? |
+| **Application metrics** | Micrometer, Prometheus, Grafana | How long do listeners take, error rates, throughput, and p95/p99 trends? |
+| **Distributed traces** | Micrometer Tracing, OpenTelemetry/Brave, Jaeger/Tempo/Zipkin | How did a request flow through publisher, RabbitMQ, consumer, and database? |
+| **Broker metrics** | RabbitMQ Management / Prometheus plugin | Queue depth, messages ready/unacked, consumer count, publish/deliver/ACK rates, channels/connections? |
 
-**Observation** là API tích hợp. Khi được start/stop, nó có thể sinh timer cho hệ thống metrics và một span cho tracing. **Observation không tự động là một distributed trace đã được export**: phải có `ObservationRegistry`, observation handlers, tracer bridge, exporter, sampling và backend thực tế.
+**Observation** is an integration API. When started and stopped, it can emit a timer for the metrics system and a span for tracing. **An Observation is not automatically an exported distributed trace**: you must have an `ObservationRegistry`, observation handlers, a tracer bridge, an exporter, sampling, and an actual backend.
 
-**Broker metrics không tự được bao phủ bởi Observation của Spring.** Ví dụ trace cho biết listener xử lý một message trong 180 ms; nó **không** tự cho biết message đó đã đợi 30 giây trong queue trước khi được broker giao. Muốn phân tích độ trễ end-to-end cần kết hợp timestamp nghiệp vụ, metrics queue và trace.
+**Broker metrics are not automatically covered by Spring Observation.** For example, a trace tells you a listener processed a message in 180 ms; it **does not** tell you that the message waited 30 seconds in the queue before broker delivery. Analyzing end-to-end latency requires combining business timestamps, queue metrics, and traces.
 
 ```mermaid
 flowchart LR
@@ -47,25 +47,25 @@ flowchart LR
     Q -. "Extract trace context" .-> CONS
 ```
 
-Producer và consumer có thể là hai JVM khác nhau. **Trace context** liên kết chúng dù mã listener chạy trên thread/host khác; nhưng broker vẫn quản lý delivery độc lập với việc ghi trace.
+Producer and consumer can live in two separate JVMs. **Trace context** links them even though listener code runs on a different thread or host; however, the broker still handles delivery independently of trace recording.
 
-## 3. Bảng mốc phiên bản cần nhớ
+## 3. Version Milestones to Remember
 
-| Phiên bản Spring AMQP | Khả năng liên quan | Ý nghĩa triển khai |
+| Spring AMQP version | Relevant capability | Implementation impact |
 | --- | --- | --- |
-| **Trước 2.2** | Chưa có tự động Micrometer listener Timer như các bản sau. | Quan sát chủ yếu qua logging, listener events và instrumentation riêng. |
-| **2.2+** | Listener containers có **Micrometer Timer legacy** khi Micrometer và `MeterRegistry` phù hợp hiện diện. | Metric chính là `spring.rabbitmq.listener`. Đây **không phải** cơ chế Observation/trace propagation 3.0. |
-| **3.0+** | **Micrometer Observation** cho `RabbitTemplate` và listener containers AMQP 0-9-1. | Bật `observationEnabled` ở template và container/factory; hỗ trợ metrics lẫn tracing khi cấu hình đủ. |
-| **3.0.5+** | Observation cho `RabbitStreamTemplate` và stream listener container. | Có conventions/metric riêng `spring.rabbit.stream.*`; không áp dụng y hệt công tắc của RabbitTemplate. |
-| **3.2+** | Sender context tách rõ **exchange** và **routingKey** trong các convention/semantic attributes. | Không đoán tag từ ví dụ 3.0 cũ; đối chiếu Javadoc/metric của bản đang chạy. |
-| **4.0 / 4.1** | Tiếp tục Micrometer Observation cho nhánh Rabbit đã hỗ trợ; có thêm các module AMQP 1.0 riêng. | Không mặc định `RabbitAmqpTemplate` hoặc generic `AmqpClient` dùng đúng các API/cấu hình Observation của `RabbitTemplate` 0-9-1. |
-| **4.2+** | **Listener reply message** có observation PRODUCER riêng khi đã bật Observation. | Reply span là con của listener CONSUMER span; trace context (ví dụ `traceparent`) được truyền sang reply. |
+| **Before 2.2** | No automatic Micrometer listener Timer like later versions. | Observability relies mainly on logging, listener events, and custom instrumentation. |
+| **2.2+** | Listener containers provide a **legacy Micrometer Timer** when Micrometer and a suitable `MeterRegistry` are present. | Main metric is `spring.rabbitmq.listener`. This is **not** the 3.0 Observation/trace propagation mechanism. |
+| **3.0+** | **Micrometer Observation** for `RabbitTemplate` and AMQP 0-9-1 listener containers. | Enable `observationEnabled` on template and container/factory; supports both metrics and tracing when fully configured. |
+| **3.0.5+** | Observation for `RabbitStreamTemplate` and stream listener containers. | Uses dedicated `spring.rabbit.stream.*` conventions/metrics; does not share the exact `RabbitTemplate` switches. |
+| **3.2+** | Sender context cleanly separates **exchange** and **routingKey** in conventions/semantic attributes. | Do not guess tags from old 3.0 examples; check Javadoc/metrics of your running version. |
+| **4.0 / 4.1** | Continues Micrometer Observation for supported Rabbit modules; introduces separate AMQP 1.0 modules. | Do not assume `RabbitAmqpTemplate` or generic `AmqpClient` uses the exact AMQP 0-9-1 `RabbitTemplate` Observation APIs/config. |
+| **4.2+** | **Listener reply messages** get their own PRODUCER observation when Observation is enabled. | The reply span is a child of the listener CONSUMER span; trace context (e.g., `traceparent`) is propagated onto the reply. |
 
-**Hai hệ version phải phân biệt:** bảng trên là **Spring AMQP**, không phải RabbitMQ broker. Spring Boot quản lý phiên bản Spring AMQP theo BOM; một ứng dụng dùng Boot 3.x và một ứng dụng Boot 4.x có dependency tracing và property khác nhau.
+**Distinguish two versioning schemes:** the table above is **Spring AMQP**, not RabbitMQ broker versions. Spring Boot manages the Spring AMQP version via its BOM; a Boot 3.x app and a Boot 4.x app have different tracing dependencies and properties.
 
-### 3.1 Micrometer Timer legacy từ 2.2
+### 3.1 Legacy Micrometer Timer Since 2.2
 
-Khi có một `MeterRegistry` được chọn (ví dụ một registry bean hoặc một bean `@Primary`), listener container có thể tự đăng ký Timer legacy:
+When a `MeterRegistry` is selected (for instance a single registry bean or a `@Primary` bean), a listener container can register a legacy Timer automatically:
 
 ```text
 spring.rabbitmq.listener
@@ -75,30 +75,30 @@ spring.rabbitmq.listener
   exception  = none | ...
 ```
 
-Với listener thông thường, thường có các Timer ghi nhận kết quả success/failure. Nếu muốn tắt loại Timer này ở bản có hỗ trợ, dùng `micrometerEnabled=false` trên container/factory.
+For standard listeners, Timers typically record success/failure outcomes. To disable this Timer in supported versions, set `micrometerEnabled=false` on the container/factory.
 
-**Đừng nhầm:** tên cũ có `rabbitmq` ở giữa, còn Observation hiện đại dùng `spring.rabbit.listener`. Việc upgrade và bật `observationEnabled` có thể làm dashboard truy vấn metric cũ không thấy dữ liệu mới.
+**Do not confuse:** the legacy name has `rabbitmq` in the middle, whereas modern Observation uses `spring.rabbit.listener`. Upgrading and enabling `observationEnabled` can leave dashboards querying the old metric with no new data.
 
-### 3.2 Observation từ 3.0 không tự bật
+### 3.2 Observation Since 3.0 Is Not Enabled Automatically
 
-Spring AMQP 3.0+ hỗ trợ API, nhưng **mặc định Observation không được bật** chỉ vì đã thêm `spring-boot-starter-actuator`. Trên từng component, `observationEnabled` phải được đặt thành `true` hoặc được cấu hình qua property Spring Boot tương thích.
+Spring AMQP 3.0+ provides the API, yet **Observation is not turned on by default** merely by adding `spring-boot-starter-actuator`. On each component, `observationEnabled` must be set to `true` or configured via compatible Spring Boot properties.
 
-Tài liệu Spring AMQP nói rõ: khi bật Observation, **Micrometer Timer legacy của component sẽ bị vô hiệu hóa**, vì metric/timer lúc này được quản lý qua Observation. Đừng kỳ vọng đồng thời có hai Timer legacy và Observation cho cùng một listener.
+Spring AMQP documentation states explicitly: when Observation is enabled, **the component's legacy Micrometer Timer is disabled**, because metrics/timers are now managed through Observation. Do not expect both a legacy Timer and Observation simultaneously for the same listener.
 
-### 3.3 Những trường hợp đặc biệt
+### 3.3 Special Cases
 
-- **RabbitMQ Streams:** Observation của stream template/container bắt đầu từ **3.0.5**, với classes/conventions riêng.
-- **Batch listener containers:** tài liệu Spring AMQP hiện ghi rõ **không tạo Observation cho batch listener container**, do cách gắn nhiều message/trace vào một batch không rõ ràng. Dù đặt `observationEnabled=true`, đừng mặc định sẽ có một span cho từng message trong `List<Message>`.
-- **Request–reply:** từ **4.2** mới có observation PRODUCER tự động cho reply của listener như mô tả trong tài liệu. Ở bản cũ, có thể cần instrumentation bổ sung nếu muốn span reply tách biệt.
-- **Module AMQP 1.0:** Spring AMQP 4.x có nhánh RabbitMQ-specific và generic riêng. Xác nhận API Micrometer của chính client/container đã chọn, không dùng ví dụ AMQP 0-9-1 như một bảo đảm chung.
+- **RabbitMQ Streams:** Stream template/container Observation starts in **3.0.5**, with its own classes and conventions.
+- **Batch listener containers:** Spring AMQP documentation currently notes that **Observations are not created for batch listener containers**, because associating multiple messages/traces with one batch is ambiguous. Even if `observationEnabled=true`, do not assume one span per message in `List<Message>`.
+- **Request–reply:** Automatic PRODUCER observation for listener replies is documented starting in **4.2**. On earlier versions, custom instrumentation may be needed for a separate reply span.
+- **AMQP 1.0 modules:** Spring AMQP 4.x includes separate RabbitMQ-specific and generic branches. Verify the Micrometer API of your chosen client/container instead of treating AMQP 0-9-1 examples as universal guarantees.
 
-## 4. Bật Observation cho RabbitTemplate và @RabbitListener
+## 4. Enabling Observation on RabbitTemplate and @RabbitListener
 
-Với một ứng dụng Java cấu hình thủ công, cần bật riêng **đầu publish** và **đầu consume**.
+In a manually configured Java application, enable Observation separately on the **publish side** and the **consume side**.
 
-### 4.1 Topology ví dụ: orders
+### 4.1 Example Topology: orders
 
-Dùng exchange trực tiếp `orders.events.x`, routing key `orders.created` và queue `orders.created.q`:
+Use direct exchange `orders.events.x`, routing key `orders.created`, and queue `orders.created.q`:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -137,9 +137,9 @@ public class OrderTopology {
 }
 ```
 
-Queue durable giúp giữ topology qua restart; còn độ tin cậy dữ liệu cần thêm persistent message, publisher confirms và chiến lược ACK/idempotency phù hợp. **Bật tracing không làm delivery trở nên bền vững.**
+A durable queue preserves topology across restarts; data reliability still requires persistent messages, publisher confirms, and proper ACK/idempotency strategies. **Enabling tracing does not make delivery durable.**
 
-### 4.2 Tạo RabbitTemplate có Observation
+### 4.2 Creating an Observed RabbitTemplate
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -161,11 +161,11 @@ public class ObservedPublisherConfig {
 }
 ```
 
-Từ Spring AMQP **3.0**, `RabbitTemplate.setObservationEnabled(true)` cho phép framework tạo observation cho thao tác gửi. Khi có tracing bridge và propagator phù hợp, instrumentation có thể đưa tracing context vào header của message được publish.
+Starting in Spring AMQP **3.0**, `RabbitTemplate.setObservationEnabled(true)` lets the framework create an observation for send operations. When a tracing bridge and propagator are configured, instrumentation injects tracing context into published message headers.
 
-**Chú ý:** đây là bean do ví dụ tự tạo, **không dùng đồng thời** với một RabbitTemplate auto-configured không có Observation nếu bạn vô tình inject bean khác. Với Spring Boot, cách đơn giản hơn là bật property ở mục 5 thay vì thay toàn bộ bean.
+**Note:** this is a user-defined bean—**do not use it alongside** an un-observed auto-configured `RabbitTemplate` if you might accidentally inject the other bean. With Spring Boot, it is simpler to enable the properties in Section 5 rather than replacing the bean wholesale.
 
-### 4.3 Bật ở SimpleRabbitListenerContainerFactory
+### 4.3 Enabling on SimpleRabbitListenerContainerFactory
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -194,9 +194,9 @@ public class ObservedConsumerConfig {
 }
 ```
 
-Nếu dùng `@RabbitListener`, phải bật `setObservationEnabled(true)` trên **factory mà annotation thực sự tham chiếu**. Chỉ bật ở một container khác không tạo Observation cho listener này.
+When using `@RabbitListener`, you must call `setObservationEnabled(true)` on **the exact factory referenced by the annotation**. Enabling it on another container does not create Observations for this listener.
 
-Ví dụ listener:
+Example listener:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -220,11 +220,11 @@ public class OrdersListener {
 }
 ```
 
-`OrdersService` là service nghiệp vụ do ứng dụng tự triển khai, nhận JSON và xử lý idempotent. Dùng listener `String` để minh họa thay vì giả định có converter JSON sang DTO. Với `AcknowledgeMode.AUTO`, listener thành công mới dẫn đến container ACK theo hợp đồng, còn lỗi đi vào chính sách xử lý retry/reject của container.
+`OrdersService` is an application-implemented business service that accepts JSON and processes it idempotently. A `String` listener is used for illustration rather than assuming a JSON-to-DTO converter. Under `AcknowledgeMode.AUTO`, listener completion triggers container ACK by contract, whereas errors follow the container's retry/reject policy.
 
-### 4.4 DirectRabbitListenerContainerFactory cũng hỗ trợ
+### 4.4 DirectRabbitListenerContainerFactory Is Supported Too
 
-Nếu dùng **DMLC**, đặt cùng công tắc trên `DirectRabbitListenerContainerFactory`:
+If using **DMLC**, set the same switch on `DirectRabbitListenerContainerFactory`:
 
 ```java
 import org.springframework.amqp.rabbit.config.DirectRabbitListenerContainerFactory;
@@ -243,11 +243,11 @@ DirectRabbitListenerContainerFactory observedDirectFactory(
 }
 ```
 
-SMLC dùng `concurrentConsumers` còn DMLC dùng `consumersPerQueue`, nhưng **cả hai đều có thể bật Observation từ Spring AMQP 3.0**. Hai ví dụ là lựa chọn thay thế, không cần cho hai listener cạnh tranh cùng queue chỉ để có traces.
+SMLC uses `concurrentConsumers` while DMLC uses `consumersPerQueue`, but **both support Observation starting in Spring AMQP 3.0**. The two examples are alternatives; do not attach two competing listeners to the same queue just to get traces.
 
-## 5. Cấu hình Spring Boot không cần thay bean
+## 5. Spring Boot Configuration Without Replacing Beans
 
-Với Spring Boot dòng **3.2–3.5** và hệ AMQP tương thích, có các property trực tiếp cho template và container. Ví dụ:
+For Spring Boot **3.2–3.5** and compatible AMQP releases, direct properties exist for templates and containers. Example:
 
 ```yaml
 spring:
@@ -271,56 +271,56 @@ management:
         include: health,info,metrics,prometheus
 ```
 
-Giải thích:
+Explanation:
 
-- `spring.rabbitmq.template.observation-enabled=true` bật Observation cho **RabbitTemplate được Boot auto-configure**.
-- `spring.rabbitmq.listener.simple.observation-enabled=true` bật Observation cho factory SMLC do Boot cấu hình. Nếu `listener.type=direct`, dùng `spring.rabbitmq.listener.direct.observation-enabled=true`.
-- Property được mô tả cho listener stream là `spring.rabbitmq.listener.stream.observation-enabled` trên nhánh Boot có tích hợp Streams.
-- `management.tracing.sampling.probability=1.0` dùng cho **môi trường thử nghiệm** để thấy mọi trace. Trong production chọn tỷ lệ sampling theo tải, chi phí và yêu cầu điều tra.
-- Endpoint `/actuator/prometheus` chỉ có khi thư viện Prometheus registry được cài và endpoint được expose; cấu hình này **không** tự cài thư viện xuất metrics.
+- `spring.rabbitmq.template.observation-enabled=true` enables Observation on the **Boot auto-configured `RabbitTemplate`**.
+- `spring.rabbitmq.listener.simple.observation-enabled=true` enables Observation on the Boot-configured SMLC factory. If `listener.type=direct`, use `spring.rabbitmq.listener.direct.observation-enabled=true`.
+- The property documented for stream listeners is `spring.rabbitmq.listener.stream.observation-enabled` on Boot releases with Streams integration.
+- `management.tracing.sampling.probability=1.0` is for **test environments** so every trace is visible. In production, choose a sampling rate suited to load, cost, and investigation needs.
+- `/actuator/prometheus` is only active when the Prometheus registry library is installed and the endpoint is exposed; this configuration does **not** install metrics export libraries automatically.
 
-Nếu đang tạo **custom factory** và annotation chỉ rõ `containerFactory="observedListenerFactory"`, những Boot property áp cho **factory mặc định** không tự sửa toàn bộ custom factory. Đảm bảo custom factory tự bật Observation và dùng đúng `ObservationRegistry` do application context cung cấp.
+If you define a **custom factory** and reference `containerFactory="observedListenerFactory"`, Boot properties targeting the **default factory** do not automatically reconfigure every custom factory. Ensure the custom factory enables Observation itself and uses the `ObservationRegistry` provided by the application context.
 
-### 5.1 Dependency cho Spring Boot 3.5 và OpenTelemetry/OTLP
+### 5.1 Dependencies for Spring Boot 3.5 and OpenTelemetry/OTLP
 
-Một ví dụ Gradle với dependency versions do Spring Boot BOM quản lý:
+A Gradle example with dependency versions managed by the Spring Boot BOM:
 
 ```gradle
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-amqp")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
 
-    // Metrics về Prometheus:
+    // Metrics to Prometheus:
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 
     // Tracing Micrometer -> OpenTelemetry:
     implementation("io.micrometer:micrometer-tracing-bridge-otel")
 
-    // Export traces bằng OTLP tới Collector/Tempo/Jaeger tương thích:
+    // Export traces via OTLP to a compatible Collector/Tempo/Jaeger:
     runtimeOnly("io.opentelemetry:opentelemetry-exporter-otlp")
 }
 ```
 
-Cần cấu hình endpoint OTLP phù hợp với backend; ở Boot 3.5, xem nhóm property `management.otlp.tracing.*`. Nếu chưa có Collector hoặc exporter đang lỗi, instrumentation vẫn có thể tạo Observation nhưng **trace có thể không xuất hiện trên giao diện quan sát**.
+Configure the OTLP endpoint matching your backend; on Boot 3.5, see `management.otlp.tracing.*` properties. Without a running Collector or if the exporter fails, instrumentation may still create Observations locally, yet **traces will not appear in your observability UI**.
 
-**Trên Spring Boot 4.0+**, tên starter/tracing auto-configuration thay đổi. Tài liệu Boot 4 giới thiệu **`org.springframework.boot:spring-boot-starter-opentelemetry`** để cấu hình OpenTelemetry + OTLP thuận tiện, với properties nhóm `management.opentelemetry.tracing.export.otlp.*`. Không trộn máy móc các artifact và tên property của Boot 3.5 với Boot 4 trong cùng ví dụ.
+**On Spring Boot 4.0+**, starter and tracing auto-configuration names change. Boot 4 documentation introduces **`org.springframework.boot:spring-boot-starter-opentelemetry`** for streamlined OpenTelemetry + OTLP setup, with properties under `management.opentelemetry.tracing.export.otlp.*`. Do not blindly mix Boot 3.5 and Boot 4 artifacts and property names in the same configuration.
 
-### 5.2 Cơ chế ObservationRegistry
+### 5.2 How `ObservationRegistry` Works
 
-Spring Boot Actuator thường auto-configure một `ObservationRegistry` cùng các handler cần thiết. Framework dùng registry đó để thu nhận và xử lý Observation.
+Spring Boot Actuator typically auto-configures an `ObservationRegistry` along with the required handlers. The framework uses that registry to capture and process Observations.
 
-Ở ứng dụng thuần Spring không dùng Boot, có thể tạo một `ObservationRegistry` bằng API Micrometer, nhưng **chỉ tạo registry rỗng không tự có tracing**. Muốn ghi metrics/traces cần đăng ký `MeterObservationHandler`, `TracingObservationHandler` hoặc dùng auto-configuration thích hợp và exporter. Vì thế trong phần thực hành, ưu tiên cấu hình Actuator và tracing bridge thay vì tự ráp từng handler.
+In plain Spring applications without Boot, you can create an `ObservationRegistry` via the Micrometer API, but **an empty registry alone does not produce tracing**. To record metrics/traces you must register `MeterObservationHandler`, `TracingObservationHandler`, or use proper auto-configuration and an exporter. Therefore, in practice, prefer configuring Actuator and a tracing bridge rather than assembling handlers manually.
 
-## 6. Distributed tracing đi qua RabbitMQ như thế nào?
+## 6. How Does Distributed Tracing Travel Through RabbitMQ?
 
-Một trace có thể đi qua nhiều JVM nhờ **propagator** ghi và đọc context bằng message headers. Với publisher/consumer Observation được bật và tracer bridge tương thích:
+A trace can cross multiple JVMs thanks to a **propagator** writing and reading context via message headers. With publisher/consumer Observation enabled and a compatible tracer bridge:
 
-1. API nhận HTTP request có observation/span hiện hành.
-2. `RabbitTemplate` tạo **send/producer observation**, lấy context hiện hành và inject các giá trị propagation vào message headers trước khi publish.
-3. RabbitMQ định tuyến bản message; broker **không cần hiểu ý nghĩa trace ID**.
-4. Listener container nhận message, extract context từ headers rồi tạo **receive/consumer observation**, nối vào trace hoặc thiết lập liên hệ theo convention của tracing bridge.
-5. Business service có thể tạo các child observations/spans khi thực thi DB hoặc HTTP downstream.
-6. Khi listener hoàn tất, span kết thúc, còn ACK được xử lý theo listener/container contract.
+1. The API receives an HTTP request with an active observation/span.
+2. `RabbitTemplate` creates a **send/producer observation**, reads the active context, and injects propagation values into message headers before publishing.
+3. RabbitMQ routes the message; the broker **does not need to understand trace IDs**.
+4. The listener container receives the message, extracts context from headers, and creates a **receive/consumer observation**, linking it into the trace or establishing relationships per the tracing bridge conventions.
+5. The business service can create child observations/spans when executing DB or downstream HTTP calls.
+6. When the listener finishes, the span closes and ACK is handled per the listener/container contract.
 
 ```mermaid
 sequenceDiagram
@@ -336,99 +336,99 @@ sequenceDiagram
     Note over CON: CONSUMER span / extract context
     CON->>DB: Business transaction
     DB-->>CON: Commit result
-    CON->>RMQ: ACK khi listener hoàn tất
+    CON->>RMQ: ACK when listener finishes
 ```
 
-**Không mặc định header luôn phải mang đúng tên `traceparent`.** Với W3C Trace Context, một header thường là `traceparent`; với B3 hoặc propagator khác, tên header có thể là `b3` hoặc nhóm headers khác. Cấu hình ở cả producer và consumer phải tương thích. Chọn một chuẩn propagation cho hệ thống và kiểm tra bằng message test.
+**Do not assume the header must always be named `traceparent`.** With W3C Trace Context, a header is typically `traceparent`; with B3 or another propagator, the header may be `b3` or a different header group. Configuration on both producer and consumer must match. Standardize on one propagation format across the system and verify with a test message.
 
-### 6.1 Trace ID khác event ID và correlation ID
+### 6.1 Trace ID Differs from Event ID and Correlation ID
 
-| ID | Mục đích chính | Có nên dùng làm khóa idempotency? |
+| ID | Primary purpose | Should it be used as an idempotency key? |
 | --- | --- | --- |
-| **Trace ID** | Ghép nhiều spans thành một hành trình phân tán. | **Không.** Một trace có thể chứa nhiều event, sampling/replay khác nhau. |
-| **Span ID** | Định danh một thao tác đo thời gian trong trace. | **Không.** Mỗi lần chạy lại có thể tạo span mới. |
-| **Event ID** | Định danh một sự kiện nghiệp vụ ổn định qua re-delivery/re-publish. | **Có**, nếu producer cam kết stable ID và business contract. |
-| **Correlation ID** | Ghép request/reply hoặc tương quan luồng nghiệp vụ. | Tùy hợp đồng; không mặc nhiên ổn định làm khóa chống trùng. |
-| **Delivery tag** | Xác nhận message trên một AMQP channel. | **Không.** Không tồn tại như business ID toàn cục. |
+| **Trace ID** | Joins multiple spans into one distributed journey. | **No.** One trace can span multiple events, with differing sampling/replay behavior. |
+| **Span ID** | Identifies a single timed operation within a trace. | **No.** Each retry/replay can generate a new span. |
+| **Event ID** | Identifies a business event stably across redelivery/republish. | **Yes**, if the producer guarantees a stable ID and business contract. |
+| **Correlation ID** | Correlates request/reply or business flows. | Depends on contract; not guaranteed stable enough as a dedup key by default. |
+| **Delivery tag** | Acknowledges a message on a single AMQP channel. | **No.** Does not exist as a global business ID. |
 
-Nếu một event được retry hai lần, bạn có thể thấy **nhiều consumer spans**. Đó là điều bình thường khi có at-least-once delivery; không suy ra có hai business effects thành công. Để biết idempotency hoạt động, theo dõi marker DB hoặc metric `duplicate_skipped_total` của ứng dụng.
+If an event is retried twice, you may see **multiple consumer spans**. That is expected under at-least-once delivery; do not infer two successful business effects. To confirm idempotency worked, inspect DB markers or your application's `duplicate_skipped_total` metric.
 
-### 6.2 Nếu chỉ thấy span producer hoặc chỉ thấy span consumer
+### 6.2 When You See Only the Producer Span or Only the Consumer Span
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Publisher đã bật Observation nhưng listener factory **chưa** bật, hoặc ngược lại.
-- Có bridge/exporter ở một service nhưng service còn lại chưa cài.
-- Tracer/sampling đang bỏ qua một span; tỷ lệ mẫu dưới 100%.
-- Consumer nhận message do publisher ngoài Spring AMQP tạo, **không** có headers tracing hoặc dùng propagator khác.
-- Custom message post-processor, retry/DLX tooling hoặc bridge đã sửa/xóa headers propagation.
-- Listener thực tế chạy trên factory không phải factory đã bật Observation.
-- Thread nhảy sang executor/reactive pipeline mà **context không được propagate**, tạo trace bị tách.
-- Endpoint exporter/Collector đang lỗi, nên span được tạo nhưng không xuất đi.
+- Publisher enabled Observation while the listener factory **did not**, or vice versa.
+- One service has a bridge/exporter configured while the other does not.
+- Tracer/sampling dropped a span; sampling probability is below 100%.
+- The consumer received a message from a non-Spring-AMQP publisher **without** tracing headers or using a different propagator.
+- A custom message post-processor, retry/DLX tool, or bridge modified/stripped propagation headers.
+- The listener is actually running on a different factory from the one with Observation enabled.
+- Execution hopped to an executor/reactive pipeline where **context was not propagated**, splitting the trace.
+- The exporter/Collector endpoint is failing, so spans are created locally but never exported.
 
-Khi điều tra, kiểm tra **headers thật của message test**, runtime bean configurations, giá trị sampling, log của tracing exporter và trace backend trước khi sửa mã business.
+When investigating, check **actual headers of a test message**, runtime bean configurations, sampling values, tracing exporter logs, and the trace backend before altering business code.
 
-## 7. Đọc metric đúng: Timer cũ và Observation metric
+## 7. Reading Metrics Properly: Legacy Timers vs. Observation Metrics
 
-Khi bật Observation trên nhánh AMQP 0-9-1, Spring AMQP cung cấp tên instrument như sau:
+When Observation is enabled on the AMQP 0-9-1 branch, Spring AMQP exposes these instrument names:
 
-| Instrument | Tên | Loại | Cần đọc thế nào? |
+| Instrument | Name | Type | How to read it |
 | --- | --- | --- | --- |
-| **Listener Observation timer** | `spring.rabbit.listener` | Timer | Độ dài một lần nhận/xử lý listener có Observation. |
-| **Listener active** | `spring.rabbit.listener.active` | Long task timer | Theo dõi thao tác đang hoạt động. |
-| **Template Observation timer** | `spring.rabbit.template` | Timer | Thời gian thao tác `RabbitTemplate` được instrument. |
-| **Template active** | `spring.rabbit.template.active` | Long task timer | Theo dõi thao tác template đang hoạt động. |
-| **Listener Timer legacy** | `spring.rabbitmq.listener` | Timer | Metric của listener khi dùng Micrometer timer cũ, không phải Observation. |
+| **Listener Observation timer** | `spring.rabbit.listener` | Timer | Duration of an observed listener receive/process cycle. |
+| **Listener active** | `spring.rabbit.listener.active` | Long task timer | Tracks currently active operations. |
+| **Template Observation timer** | `spring.rabbit.template` | Timer | Duration of instrumented `RabbitTemplate` operations. |
+| **Template active** | `spring.rabbit.template.active` | Long task timer | Tracks currently active template operations. |
+| **Legacy listener Timer** | `spring.rabbitmq.listener` | Timer | Listener metric when using legacy Micrometer Timers, not Observation. |
 
-Tên trong code Micrometer có dấu chấm; **Prometheus thường chuyển thành các time series như `spring_rabbit_listener_seconds_count`, `spring_rabbit_listener_seconds_sum`** (tên chính xác phụ thuộc registry và distribution config). Không truy vấn nhầm `spring_rabbitmq_listener...` khi đã chuyển sang Observation.
+Micrometer code names use dots; **Prometheus typically converts them to time series such as `spring_rabbit_listener_seconds_count`, `spring_rabbit_listener_seconds_sum`** (exact names depend on registry and distribution config). Do not mistakenly query `spring_rabbitmq_listener...` once you have switched to Observation.
 
-Các low-cardinality keys mặc định từ Micrometer semantic documentation:
+Default low-cardinality keys from Micrometer semantic documentation:
 
-| Observation | Low-cardinality tags tiêu biểu |
+| Observation | Typical low-cardinality tags |
 | --- | --- |
 | `spring.rabbit.listener` | `messaging.destination.name` (queue), `spring.rabbit.listener.id`. |
 | `spring.rabbit.template` | `messaging.destination.name` (exchange), `messaging.rabbitmq.destination.routing_key`, `spring.rabbit.template.name`. |
 | `spring.rabbit.stream.listener` | `spring.rabbit.stream.listener.id`. |
 | `spring.rabbit.stream.template` | `spring.rabbit.stream.template.name`. |
 
-**Cẩn thận:** các tên và keys này phụ thuộc tài liệu phiên bản. Các integration AMQP 1.0 mới có thể có instrument conventions khác. Hãy so với `/actuator/metrics` hoặc scrape Prometheus thực tế trước khi viết dashboard.
+**Be careful:** these names and keys depend on versioned documentation. Newer AMQP 1.0 integrations may follow different instrument conventions. Always verify against `/actuator/metrics` or an actual Prometheus scrape before building dashboards.
 
-### 7.1 Metric timer không thay thế business SLI
+### 7.1 Timer Metrics Do Not Replace Business SLIs
 
-Một `RabbitTemplate` observation kết thúc khi lời gọi publish kết thúc; nó **không tự chứng minh** broker đã ghi durable message hoặc consumer đã xử lý. Cần thêm:
+A `RabbitTemplate` observation ends when the publish call finishes; it **does not prove** the broker persisted a durable message or that a consumer processed it. You still need:
 
-- Publisher confirms (ACK/NACK từ broker cho publisher) và returns cho unroutable message.
-- Consumer success/failure count theo nghiệp vụ, không chỉ số lần listener được gọi.
-- Queue ready/unacked, age of oldest message, DLQ depth và redelivery từ broker.
-- End-to-end business latency dựa trên timestamp/event ID và trạng thái hoàn tất.
+- Publisher confirms (ACK/NACK from broker to producer) and returns for unroutable messages.
+- Business-level consumer success/failure counts, not just listener invocation counts.
+- Queue ready/unacked, age of oldest message, DLQ depth, and broker redeliveries.
+- End-to-end business latency based on timestamps/event IDs and completion status.
 
-Ví dụ: `spring.rabbit.template` p95 = 5 ms không đồng nghĩa hệ thống xử lý đơn hàng trong 5 ms nếu message chờ 40 giây trong queue.
+For example, `spring.rabbit.template` p95 = 5 ms does not mean orders are processed in 5 ms if messages sit in the queue for 40 seconds.
 
-### 7.2 Query minh họa với Prometheus
+### 7.2 Illustrative Prometheus Queries
 
-Nếu export các timers theo chuẩn Prometheus (và ứng dụng có đủ traffic):
+When timers are exported in Prometheus format (and the app has sufficient traffic):
 
 ```promql
-# Tốc độ gọi listener (lần/giây) xấp xỉ:
+# Approximate listener invocation rate (calls/second):
 sum(rate(spring_rabbit_listener_seconds_count[5m]))
 
-# Thời gian trung bình listener trong cửa sổ 5 phút:
+# Average listener duration over a 5-minute window:
 sum(rate(spring_rabbit_listener_seconds_sum[5m]))
 /
 sum(rate(spring_rabbit_listener_seconds_count[5m]))
 ```
 
-Đây là **metric tổng hợp**, không phải latency của một event cụ thể. Tính p95 cần histogram/percentiles phù hợp và tên series `_bucket` thực tế; không suy ra p95 chỉ từ `_sum / _count`. Lưu ý instrument name trong Micrometer có thể được Prometheus registry chuẩn hóa khác nhau theo version/export configuration.
+These are **aggregate metrics**, not the latency of a specific event. Computing p95 requires proper histogram/percentile config and real `_bucket` series names; never derive p95 from `_sum / _count`. Note that Micrometer instrument names may be normalized differently by the Prometheus registry depending on version/export configuration.
 
-## 8. Tùy biến RabbitListenerObservationConvention mà không gây cardinality explosion
+## 8. Customizing RabbitListenerObservationConvention Without Causing Cardinality Explosions
 
-Từ Spring AMQP 3.0, bạn có thể cung cấp convention riêng cho template hoặc listener:
+Since Spring AMQP 3.0, you can supply custom conventions for templates or listeners:
 
-- `RabbitTemplateObservationConvention` dùng cho producer/template.
-- `RabbitListenerObservationConvention` dùng cho consumer/listener.
-- Có sẵn các default convention class ở package `org.springframework.amqp.rabbit.support.micrometer`.
+- `RabbitTemplateObservationConvention` for producer/template.
+- `RabbitListenerObservationConvention` for consumer/listener.
+- Default convention classes are provided in package `org.springframework.amqp.rabbit.support.micrometer`.
 
-Để thêm một tag **giá trị hữu hạn**, ví dụ tên domain operation, có thể kế thừa default listener convention:
+To add a **bounded-value** tag, such as a domain operation name, extend the default listener convention:
 
 ```java
 import io.micrometer.common.KeyValue;
@@ -448,30 +448,30 @@ public class OrdersObservationConvention extends
 }
 ```
 
-Áp dụng trên factory:
+Apply it on the factory:
 
 ```java
 factory.setObservationEnabled(true);
 factory.setObservationConvention(new OrdersObservationConvention());
 ```
 
-Nếu chỉ cần gắn nhãn theo `operation` và có **ít giá trị ổn định**, low-cardinality tag phù hợp cho metrics và tracing. Mỗi distinct combination của tag làm tăng số time series, nên:
+If you only label by `operation` with **a few stable values**, a low-cardinality tag works well for both metrics and tracing. Every distinct tag combination multiplies time series, so:
 
-**Không đưa `eventId`, `orderId`, user ID, email, full URL, timestamp hoặc message payload làm low-cardinality metric tag.** Một triệu event ID khác nhau có thể tạo hàng triệu chuỗi time series, làm Prometheus/registry tốn RAM và gây chi phí cao.
+**Never put `eventId`, `orderId`, user ID, email, full URL, timestamp, or message payload into low-cardinality metric tags.** One million distinct event IDs can generate millions of time series, consuming heavy RAM in Prometheus/the registry and driving up costs.
 
-Thông tin định danh từng event, nếu thực sự cần cho điều tra, nên nằm ở **structured log, span attribute high-cardinality có kiểm soát, hoặc business audit table**, theo chính sách privacy và retention. Đừng đưa dữ liệu nhạy cảm lên tracing backend không được phép lưu.
+Per-event identifying details, when genuinely needed for investigations, belong in **structured logs, controlled high-cardinality span attributes, or a business audit table**, following privacy and retention policies. Never send sensitive data to a tracing backend that is not authorized to store it.
 
-### 8.1 Dùng high-cardinality tag có điều kiện
+### 8.1 Using High-Cardinality Tags Conditionally
 
-Observation tách **low-cardinality key values** (thường dùng trong metrics và spans) và **high-cardinality key values** (thường dành cho spans). Tuy nhiên, "high-cardinality" không đồng nghĩa được phép thêm mọi nội dung: tracing vẫn có giới hạn kích thước, sampling, retention và yêu cầu bảo vệ dữ liệu. Với event ID có thể dùng trong log/trace khi cần, nhưng không mặc định log toàn bộ payload.
+Observation separates **low-cardinality key values** (typically used in metrics and spans) from **high-cardinality key values** (typically kept on spans only). Still, "high-cardinality" does not mean adding everything is safe: tracing still has payload size limits, sampling, retention, and data-protection rules. Event IDs can be attached to logs/traces when needed, but avoid logging entire payloads by default.
 
-### 8.2 Tùy biến template
+### 8.2 Customizing the Template
 
-Tương tự, có thể sử dụng `RabbitTemplateObservationConvention` hoặc kế thừa `RabbitTemplateObservation.DefaultRabbitTemplateObservationConvention`, sau đó gọi `template.setObservationConvention(customConvention)`. Nếu ứng dụng Spring Boot đã cung cấp bean convention và Boot tự gắn vào template, không cần tùy biến lại trùng lặp.
+Similarly, you can implement `RabbitTemplateObservationConvention` or extend `RabbitTemplateObservation.DefaultRabbitTemplateObservationConvention`, then call `template.setObservationConvention(customConvention)`. If your Spring Boot application already registers a convention bean that Boot auto-wires onto the template, do not apply it twice.
 
-## 9. Đo thêm một bước nghiệp vụ bằng ObservationRegistry
+## 9. Instrumenting Additional Business Steps with ObservationRegistry
 
-Observation tích hợp sẵn theo dõi publish và listener, nhưng nhiều hệ thống muốn phân biệt thời gian kiểm tra dữ liệu, gọi API downstream, hoặc ghi database. Có thể tạo **observation con** trong method listener:
+Built-in Observation tracks publishing and listener execution, yet many systems want to separate data validation time, downstream API calls, or database writes. You can create a **child observation** inside the listener flow:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -500,59 +500,59 @@ public class OrdersService {
 }
 ```
 
-`OrderRepository.saveIfNew(...)` là phương thức nghiệp vụ **minh họa**, cần được triển khai với unique constraint/inbox/transaction. Mã tạo observation con nhờ sử dụng cùng `ObservationRegistry`; khi đang có consumer observation là parent, tracer handler có thể ghi nhận bước `orders.persist` trong cùng trace.
+`OrderRepository.saveIfNew(...)` is an **illustrative** business method that must be backed by a unique constraint/inbox/transaction. This code creates a child observation by sharing the same `ObservationRegistry`; when a consumer observation is currently active as parent, the tracer handler records `orders.persist` in the same trace.
 
-Một observation đo mã chạy **không làm câu lệnh SQL trở nên idempotent** hoặc atomic. Muốn đo cả thời gian message chờ trong queue, hãy ghi timestamp publish trong event metadata, rồi tính độ trễ khi nhận; phân biệt clock skew giữa máy producer và consumer.
+An observation measuring code **does not make SQL idempotent** or atomic. To also measure queue wait time, record a publish timestamp in event metadata and compute delay upon receipt, accounting for clock skew between producer and consumer hosts.
 
-## 10. Retry, ACK/NACK, dead-letter và giới hạn trace
+## 10. Retries, ACK/NACK, Dead-Lettering, and Trace Limits
 
-### 10.1 Khi một message được giao lại
+### 10.1 When a Message Is Redelivered
 
-Giả sử consumer xử lý event E-100, database commit thành công nhưng ACK chưa tới RabbitMQ vì connection mất. Broker có thể giao lại message đó:
+Suppose a consumer processes event E-100, commits the database, but the ACK never reaches RabbitMQ because the connection drops. The broker may redeliver the message:
 
 ```text
 Delivery 1: eventId=E-100 -> consumer span A
-    DB COMMIT thành công
-    mất connection trước ACK
+    DB COMMIT succeeded
+    connection lost before ACK
 
 Delivery 2: eventId=E-100 -> consumer span B
-    idempotency marker đã có -> no-op
-    ACK bình thường
+    idempotency marker already exists -> no-op
+    normal ACK
 ```
 
-Có thể quan sát **hai spans** cho hai lần delivery. Điều này là hành vi đúng của at-least-once transport, không chứng minh nghiệp vụ được commit hai lần. Kết luận về duplicate business effect phải dựa vào event ID/DB marker và invariant.
+You may observe **two spans** for two deliveries. That is normal behavior for at-least-once transport and does not prove the business effect committed twice. Determining duplicate business effects must rely on event IDs, DB markers, and invariants.
 
-Khi dùng Spring Retry trong cùng lời gọi listener (retry advice), những lần thử có thể nằm **trong cùng một consumer observation**; khi broker requeue/redeliver, thường là **lần consume mới**. Không tự lấy số span làm chính xác số attempt nghiệp vụ.
+When using Spring Retry inside the same listener invocation (retry advice), attempts may fall **within a single consumer observation**; when the broker requeues/redelivers, it usually becomes a **new consume observation**. Do not treat span count as an exact business attempt count.
 
-### 10.2 NACK và DLQ không tự tạo một trace mới liên tục
+### 10.2 NACK and DLQ Do Not Automatically Form One Continuous Trace
 
-Message bị reject không requeue có thể được RabbitMQ dead-letter tới DLQ; đây là một bước do **broker** thực hiện. Spring AMQP listener observation không phải lúc nào cũng tạo một producer span riêng cho động tác dead-letter nội bộ của broker.
+Messages rejected without requeue may be dead-lettered by RabbitMQ to a DLQ; that step is executed by the **broker**. Spring AMQP listener observation does not always emit a separate producer span for the broker's internal dead-letter move.
 
-Khi có một DLQ listener, nó có thể tạo observation cho delivery từ DLQ. Trace context header có thể còn theo message, nhưng độ liên kết chính xác phụ thuộc broker republishing, chính sách headers, tracer propagator và triển khai retry. Tránh khẳng định mọi đường DLX đều giữ nguyên một chuỗi parent-child hoàn hảo.
+When a DLQ listener exists, it can create an observation for deliveries from the DLQ. Trace context headers may still ride along on the message, though exact linkage depends on broker republishing, header policies, tracer propagators, and retry implementations. Avoid claiming that every DLX path preserves an unbroken parent-child chain.
 
-**Cần metric riêng** cho `dead_lettered_total`/DLQ depth và phân loại nguyên nhân lỗi, bên cạnh trace để điều tra từng case.
+**Add dedicated metrics** for `dead_lettered_total`/DLQ depth and error categories alongside traces for case-by-case investigation.
 
-### 10.3 Lỗi dữ liệu cần log nhưng không phải retry vô hạn
+### 10.3 Data Errors Need Logs, Not Infinite Retries
 
-Ví dụ listener parse JSON thất bại. Observation thường ghi nhận kết quả có exception; nhưng nếu handler giữ `defaultRequeueRejected=true` và cứ requeue, queue có thể lặp lỗi nóng. Tracing không phải policy xử lý lỗi. Chọn retry giới hạn/backoff, reject vào DLQ hoặc quarantine, và thêm các metric:
+For instance, the listener fails to parse JSON. Observation typically records an exception outcome; however, if the handler keeps `defaultRequeueRejected=true` and continuously requeues, the queue can spin in a hot error loop. Tracing is not an error-handling policy. Choose bounded retries/backoff, reject to DLQ or quarantine, and add metrics such as:
 
-| Metric nghiệp vụ | Mục đích |
+| Business metric | Purpose |
 | --- | --- |
-| `events_processed_total` | Số event hoàn tất thành công, không phải số deliveries. |
-| `events_duplicate_skipped_total` | Lần replay được dedup an toàn. |
-| `events_failed_total{reason=...}` | Lỗi theo danh mục hữu hạn, không dùng message text làm tag. |
-| `events_dead_lettered_total` | Số message bị cách ly/kết thúc retry, nên đối chiếu broker. |
-| `events_processing_lag_seconds` | Chênh thời gian từ publish đến business commit, nếu timestamp đáng tin. |
+| `events_processed_total` | Count of successfully completed events, not raw deliveries. |
+| `events_duplicate_skipped_total` | Replays safely deduplicated. |
+| `events_failed_total{reason=...}` | Failures grouped by bounded categories; never put exception text in tags. |
+| `events_dead_lettered_total` | Messages quarantined / out of retries; cross-check with broker. |
+| `events_processing_lag_seconds` | Time difference from publish to business commit, when timestamps are trustworthy. |
 
-Đây là **metric đề xuất do ứng dụng tự định nghĩa**, không phải những metric mặc định Spring AMQP tạo.
+These are **suggested application-defined metrics**, not default metrics created by Spring AMQP.
 
-## 11. Batch listener: giới hạn phải nêu rõ
+## 11. Batch Listeners: Limitations That Must Be Stated Clearly
 
-Đây là ngoại lệ quan trọng:
+Here is a critical exception:
 
-> Theo tài liệu Spring AMQP, **Observation không được tạo cho Batch Listener Containers** do chưa rõ cách gắn quan hệ trace cho lô chứa nhiều message.
+> Per Spring AMQP documentation, **Observations are not created for Batch Listener Containers** because it is unclear how to associate trace relationships for a batch containing multiple messages.
 
-Ví dụ:
+Example:
 
 ```java
 factory.setBatchListener(true);
@@ -564,191 +564,191 @@ factory.setObservationEnabled(true);
     queues = "orders.created.q",
     containerFactory = "batchListenerFactory")
 public void onBatch(java.util.List<String> batch) {
-    // Không suy ra rằng framework sẽ tạo 20 consumer spans.
+    // Do not assume the framework will create 20 consumer spans.
 }
 ```
 
-Lô 20 message có thể mang **20 trace contexts khác nhau**. Tạo một span có một parent duy nhất cho tất cả message là không chính xác về nhân quả; việc tự chọn parent đầu tiên còn có thể gây hiểu nhầm cho những message khác.
+A batch of 20 messages can carry **20 distinct trace contexts**. Creating a single span with one parent for all messages is causally inaccurate; picking only the first message's parent can mislead investigations of all other messages.
 
-### Các lựa chọn quan sát batch có kiểm soát
+### Controlled Ways to Observe Batches
 
-1. Ghi **metric mức lô** như `batch_size`, `batch_duration` và lỗi/partial batch; dùng tag hữu hạn như tên listener hoặc queue.
-2. Ghi **structured log theo event ID** từng phần tử khi cần audit/troubleshooting.
-3. Nếu cần tracing từng phần tử, cân nhắc xử lý từng message bằng listener thường; hoặc tự xây tracing theo **span links** (khi tracing library hỗ trợ) để biểu diễn nhiều input contexts, thay vì gán một parent sai.
-4. Không cho rằng bật `observationEnabled=true` xóa được khoảng trống trace này.
-5. Với message producer-created batch đã de-batch, phải xác định dữ liệu đầu vào có mấy message vật lý và bao nhiêu payload logic trước khi diễn giải số span.
+1. Record **batch-level metrics** such as `batch_size`, `batch_duration`, and batch/partial-batch errors using bounded tags like listener name or queue.
+2. Write **structured logs with each item's event ID** when audit/troubleshooting is needed.
+3. If per-item tracing is essential, consider processing messages one by one with a standard listener, or building custom tracing with **span links** (where your tracing library supports them) to represent multiple input contexts instead of assigning one wrong parent.
+4. Do not assume setting `observationEnabled=true` eliminates this tracing gap.
+5. For de-batched producer-created batch messages, verify how many physical messages vs. logical payloads entered before interpreting span counts.
 
-## 12. RabbitMQ Streams có Observation riêng từ 3.0.5
+## 12. RabbitMQ Streams Have Dedicated Observation Since 3.0.5
 
-Với **`RabbitStreamTemplate`** và **StreamListenerContainer** của `spring-rabbit-stream`, Spring AMQP hỗ trợ Observation **từ 3.0.5**. Trên cả template và stream listener container/factory, bật `observationEnabled` tương ứng.
+For **`RabbitStreamTemplate`** and **StreamListenerContainer** in `spring-rabbit-stream`, Spring AMQP supports Observation **starting in 3.0.5**. Enable `observationEnabled` on both the stream template and the stream listener container/factory.
 
-Các instrument riêng:
+Dedicated instruments:
 
-| Thành phần | Timer | Long task timer |
+| Component | Timer | Long task timer |
 | --- | --- | --- |
 | Stream listener | `spring.rabbit.stream.listener` | `spring.rabbit.stream.listener.active` |
 | Stream template | `spring.rabbit.stream.template` | `spring.rabbit.stream.template.active` |
 
-Tuỳ biến convention qua `RabbitStreamTemplateObservationConvention` và `RabbitStreamListenerObservationConvention`.
+Customize conventions via `RabbitStreamTemplateObservationConvention` and `RabbitStreamListenerObservationConvention`.
 
-**Không coi stream offset là delivery tag AMQP 0-9-1**. Stream dùng cơ chế đọc/replay và lưu offset; một span thành công không đồng nghĩa offset đã lưu bền vững hoặc message bị xóa khỏi stream. Khi replay một offset, cùng business record có thể tạo thêm consumer observation; vẫn cần idempotency.
+**Do not treat stream offsets like AMQP 0-9-1 delivery tags.** Streams use read/replay and offset tracking; a successful span does not mean the offset was durably stored or the message was removed from the stream. Replaying an offset can create new consumer observations for the same business record; idempotency is still required.
 
-Nếu đang ở **Spring AMQP 3.0.0–3.0.4**, `RabbitTemplate`/AMQP listener có Observation nhưng **stream-specific Observation** chưa được công bố tới **3.0.5**. Đây là lý do phải kiểm tra **patch version**, không chỉ major/minor.
+If you are on **Spring AMQP 3.0.0–3.0.4**, `RabbitTemplate`/AMQP listeners already have Observation, whereas **stream-specific Observation** was not released until **3.0.5**. That is why checking the **patch version**, not only major/minor, matters.
 
-## 13. Request–reply: thay đổi quan trọng từ 4.2
+## 13. Request–Reply: Important Change Since 4.2
 
-Trong RPC qua `RabbitTemplate.convertSendAndReceive(...)`, có request được gửi và reply trả về. Đầu vào listener có thể tạo **CONSUMER observation**. Nhưng trước Spring AMQP 4.2, không nên mặc định có một **reply PRODUCER span** riêng biệt do framework tạo.
+In RPC via `RabbitTemplate.convertSendAndReceive(...)`, a request is sent and a reply is returned. The listener side can create a **CONSUMER observation**. Before Spring AMQP 4.2, however, you should not assume the framework creates a separate **reply PRODUCER span**.
 
-**Từ Spring AMQP 4.2**, listener reply message được quan sát bằng `RabbitTemplateObservation.TEMPLATE_OBSERVATION` khi Observation được bật. Reply PRODUCER observation là **con của listener CONSUMER observation**; tracing context như `traceparent` được truyền vào reply.
+**Since Spring AMQP 4.2**, listener reply messages are observed using `RabbitTemplateObservation.TEMPLATE_OBSERVATION` when Observation is enabled. The reply PRODUCER observation is a **child of the listener CONSUMER observation**; tracing context such as `traceparent` is propagated onto the reply.
 
 ```mermaid
 flowchart TD
     A["Caller: request PRODUCER"] --> B["Responder: listener CONSUMER"]
     B --> C["Business processing"]
     B --> D["Responder: reply PRODUCER<br/>Spring AMQP 4.2+"]
-    D --> E["Caller: nhận reply"]
+    D --> E["Caller: receives reply"]
 ```
 
-Đây là cải tiến **theo phiên bản**, không có nghĩa mọi phiên bản hoặc mọi listener RPC sẽ tự tạo đủ span với cùng cây quan hệ. Khi kiểm thử:
+This is a **version-specific** improvement, not a guarantee that every release or RPC listener style emits the exact same span hierarchy. When testing:
 
-- Bật Observation trên cả request publisher và responder listener factory.
-- Dùng tracer bridge/propagator tương thích.
-- Xác minh reply headers, trace ở backend và các trường hợp timeout/late reply.
-- Đừng để `correlationId` dùng cho RPC bị nhầm với `traceId`.
-- Không dùng tracing làm thay thế timeout, idempotency hoặc kiểm soát reply queue.
+- Enable Observation on both the request publisher and responder listener factory.
+- Use a compatible tracer bridge/propagator.
+- Verify reply headers, traces in the backend, and timeout/late-reply cases.
+- Do not confuse the RPC `correlationId` with `traceId`.
+- Do not treat tracing as a substitute for timeouts, idempotency, or reply-queue controls.
 
-## 14. Logging correlation và context khi chuyển thread
+## 14. Logging Correlation and Context Across Thread Hops
 
-Trong luồng đồng bộ đơn giản, Micrometer Tracing có thể đưa trace ID/span ID vào MDC/log pattern qua tích hợp framework. Cách này giúp lọc log các dịch vụ theo trace ID.
+In a simple synchronous flow, Micrometer Tracing can populate trace ID/span ID into MDC/log patterns via framework integration. This lets you filter logs across services by trace ID.
 
-Tuy nhiên, **trace context thường gắn với scope/thread hiện tại**. Nếu listener giao việc sang một thread tự tạo, `ExecutorService` hoặc callback bất đồng bộ mà không thiết lập context propagation, các log và spans trong tác vụ mới có thể mất parent context.
+However, **trace context is usually bound to the current scope/thread**. If a listener hands work off to a manually spawned thread, an `ExecutorService`, or an async callback without context propagation, logs and spans inside the new task can lose their parent context.
 
-Ví dụ sai mô hình:
+Antipattern example:
 
 ```java
 @RabbitListener(queues = "orders.created.q")
 public void receive(String event) {
     new Thread(() -> process(event)).start();
-    // Listener đã trả về; AUTO ACK có thể xảy ra trước khi process hoàn tất.
+    // Listener has returned; AUTO ACK may occur before process finishes.
 }
 ```
 
-Vấn đề ở đây gồm **hai lớp**, không chỉ tracing:
+The flaw here has **two layers**, not just tracing:
 
-- Context/span có thể mất khi đổi thread.
-- `AcknowledgeMode.AUTO` có thể ACK khi listener kết thúc trong khi tác vụ bất đồng bộ còn chưa lưu nghiệp vụ.
+- Context/span can be lost across the thread boundary.
+- `AcknowledgeMode.AUTO` can ACK as soon as the listener returns while the async task has not persisted business state yet.
 
-Giải pháp phải đồng thời bảo đảm **propagation** và **ACK đúng sau khi công việc bền vững**. Cân nhắc dùng các cơ chế listener async được framework hỗ trợ, `ContextSnapshot`/Micrometer Context Propagation hoặc executor được instrument, cộng transaction và idempotency. Không bọc mỗi Runnable bằng một trace scope rồi coi việc ACK đã an toàn.
+The solution must guarantee both **propagation** and **ACK strictly after durable completion**. Consider framework-supported async listener mechanisms, `ContextSnapshot`/Micrometer Context Propagation, or an instrumented executor alongside transactions and idempotency. Do not simply wrap a `Runnable` in a trace scope and assume ACKs are safe.
 
-Với reactive pipelines, cần kiểm tra Reactor context propagation và cách Observation scope được mở/đóng theo phiên bản. Đừng dùng ThreadLocal của imperative code như giả định cố định trong toàn pipeline reactive.
+In reactive pipelines, verify Reactor context propagation and how Observation scopes open and close in your version. Do not rely on imperative `ThreadLocal` assumptions across a reactive pipeline.
 
-## 15. Dashboard và SLI nên có khi vận hành
+## 15. Dashboards and SLIs Needed in Operations
 
-Một dashboard hữu ích không chỉ vẽ timer. Nó phải ghép **hệ thống broker** với **hệ thống nghiệp vụ**:
+A useful dashboard does more than plot timers. It connects the **broker system** with the **business system**:
 
-| Góc nhìn | Chỉ số nên theo dõi | Hành động khi xấu đi |
+| Perspective | Metrics to watch | Action when degrading |
 | --- | --- | --- |
-| Producer | Rate publish, lỗi publish, confirm latency, returns/unroutable | Kiểm tra broker, retry/outbox, routing key. |
-| Queue | `messages_ready`, `messages_unacknowledged`, consumer count | Phân biệt backlog do tải cao, consumer thiếu hay processing chậm. |
-| Listener | `spring.rabbit.listener` count/latency/error, active tasks | Tìm listener/chức năng chậm, exception và bottleneck downstream. |
-| Retry/DLQ | Redelivery rate, DLQ depth, age of oldest DLQ | Phân loại lỗi permanent vs transient, tránh vòng lặp. |
-| Business | Successful event count, processing lag, duplicate skipped | Kiểm tra SLO đầu-cuối và at-least-once business effect. |
-| Tracing | Trace qua API → publisher → consumer → DB, missing parent links | Phát hiện thiếu instrumentation, context propagation hoặc exporter. |
-| Tài nguyên | CPU, JVM heap, GC, DB pool, network, consumer concurrency | Xác định nguyên nhân throughput không tăng. |
+| Producer | Publish rate, publish errors, confirm latency, returns/unroutable | Check broker, retry/outbox, routing keys. |
+| Queue | `messages_ready`, `messages_unacknowledged`, consumer count | Distinguish backlog from high load, missing consumers, or slow processing. |
+| Listener | `spring.rabbit.listener` count/latency/errors, active tasks | Find slow listeners/features, exceptions, and downstream bottlenecks. |
+| Retry/DLQ | Redelivery rate, DLQ depth, age of oldest DLQ | Separate permanent vs. transient errors; stop loops. |
+| Business | Successful event count, processing lag, duplicate skipped | Verify end-to-end SLOs and at-least-once business effects. |
+| Tracing | Traces across API → publisher → consumer → DB, missing parent links | Detect missing instrumentation, context propagation, or exporter issues. |
+| Resources | CPU, JVM heap, GC, DB pool, network, consumer concurrency | Identify why throughput stopped scaling. |
 
-Ví dụ diễn giải:
+Example interpretations:
 
-- **Queue ready tăng, listener p95 bình thường, consumer count thấp:** kiểm tra thiếu consumer hoặc concurrency.
-- **Queue unacked tăng, listener p95 tăng mạnh:** downstream/DB hoặc ACK chậm; thêm consumer chưa chắc giúp.
-- **Template p95 bình thường nhưng confirm latency tăng:** publish API không phản ánh toàn bộ độ bền broker; kiểm tra confirms.
-- **Nhiều consumer spans cùng event ID nhưng business count không tăng tương ứng:** hệ thống có thể đang redelivery/retry; kiểm tra dedup marker.
-- **Trace thiếu đoạn consumer, dù broker delivered messages:** kiểm tra factory Observation, propagation headers và sampling.
+- **Queue ready rising, listener p95 normal, low consumer count:** check for missing consumers or low concurrency.
+- **Queue unacked rising, listener p95 spiking:** downstream/DB or ACK is slow; adding consumers may not help.
+- **Template p95 normal while confirm latency rises:** the publish API call does not reflect full broker durability; inspect confirms.
+- **Multiple consumer spans for the same event ID without matching business count increases:** the system may be redelivering/retrying; check dedup markers.
+- **Traces missing the consumer segment even though the broker delivered messages:** inspect factory Observation, propagation headers, and sampling.
 
-Đừng đưa queue/payload chứa dữ liệu nhạy cảm lên dashboard hoặc logs công khai. Retention của metrics/traces và quyền truy cập tracing backend cũng là một phần vận hành.
+Never expose queues or payloads containing sensitive data on public dashboards or logs. Retention for metrics/traces and access control on the tracing backend are also part of operations.
 
-## 16. Thực hành kiểm chứng từng lớp
+## 16. Hands-On Verification Layer by Layer
 
-### Thí nghiệm A — baseline legacy Timer và Observation
+### Experiment A — Legacy Timer Baseline vs. Observation
 
-1. Chạy ứng dụng Spring AMQP **3.2** có Micrometer và `MeterRegistry` nhưng chưa bật Observation.
-2. Gửi 20 message; kiểm tra legacy metric `spring.rabbitmq.listener` nếu timer được kích hoạt theo cấu hình.
-3. Bật `spring.rabbitmq.template.observation-enabled=true` và `spring.rabbitmq.listener.simple.observation-enabled=true`.
-4. Kiểm tra `spring.rabbit.template`, `spring.rabbit.listener` và các tags.
-5. So sánh với legacy: lý giải vì sao Timer cũ không còn xuất hiện cho cùng component khi chuyển sang Observation.
+1. Run a Spring AMQP **3.2** application with Micrometer and `MeterRegistry`, without enabling Observation yet.
+2. Send 20 messages; check the legacy `spring.rabbitmq.listener` metric if Timer instrumentation is active under your configuration.
+3. Enable `spring.rabbitmq.template.observation-enabled=true` and `spring.rabbitmq.listener.simple.observation-enabled=true`.
+4. Inspect `spring.rabbit.template`, `spring.rabbit.listener`, and their tags.
+5. Compare with legacy: explain why the old Timer no longer appears for the same component once switched to Observation.
 
-**Kết quả mong đợi:** có tên instrument của Observation, không cộng dồn trùng Timer legacy; listener thực sự dùng factory đã được bật.
+**Expected result:** Observation instrument names appear without double-counting legacy Timers; the listener actually uses the enabled factory.
 
-### Thí nghiệm B — trace xuyên hai dịch vụ
+### Experiment B — Cross-Service Trace
 
-1. Service A nhận HTTP rồi publish vào `orders.events.x` qua RabbitTemplate đã bật Observation.
-2. Service B nhận message bằng `@RabbitListener` của factory có `observationEnabled=true`.
-3. Cài Micrometer Tracing + OpenTelemetry bridge và exporter theo version Boot, chạy Collector/Tempo/Jaeger hoặc backend tương thích.
-4. Đặt `management.tracing.sampling.probability=1.0` **chỉ trong test**.
-5. Gửi một request, xem trace có producer/consumer spans liên quan không.
-6. Kiểm tra message headers chứa propagation context; so sánh `traceId` với `eventId`.
+1. Service A receives an HTTP request and publishes to `orders.events.x` via an Observation-enabled `RabbitTemplate`.
+2. Service B consumes the message via `@RabbitListener` using a factory with `observationEnabled=true`.
+3. Add Micrometer Tracing + OpenTelemetry bridge and exporter per your Boot version, and run a compatible Collector/Tempo/Jaeger backend.
+4. Set `management.tracing.sampling.probability=1.0` **in test only**.
+5. Send one request and verify the trace shows linked producer and consumer spans.
+6. Inspect message headers for propagation context; compare `traceId` with `eventId`.
 
-### Thí nghiệm C — tắt một đầu instrumentation
+### Experiment C — Disable One Side of Instrumentation
 
-Tắt Observation riêng ở publisher hoặc consumer. Gửi lại request, xem trace có bị mất một span hoặc trở thành trace rời rạc không. Bật lại và xác minh. Thử một publisher ngoài Spring không inject tracing headers để học cách consumer hình thành context khi không có parent.
+Turn off Observation on either the publisher or the consumer alone. Resend the request and observe whether a span disappears or splits into disconnected traces. Re-enable it and verify. Also test a non-Spring publisher that omits tracing headers to see how the consumer starts a trace when no parent exists.
 
-### Thí nghiệm D — redelivery và idempotency
+### Experiment D — Redelivery and Idempotency
 
-Cố tình làm listener throw exception ở một event test, cấu hình retry giới hạn/backoff và DLQ. Quan sát số consumer spans/retry logs. Sau đó thử crash sau DB commit nhưng trước ACK trong môi trường cách ly, dùng event ID và unique constraint để bảo đảm không tạo business effect trùng.
+Intentionally have the listener throw an exception on a test event with bounded retry/backoff and a DLQ configured. Observe consumer span counts and retry logs. Next, simulate a crash after DB commit but before ACK in an isolated environment, verifying that event ID and unique constraints prevent duplicate business effects.
 
-**Giải thích:** trace theo từng delivery khác với số sự kiện nghiệp vụ được ghi bền vững.
+**Explanation:** per-delivery traces differ from the count of durably recorded business events.
 
-### Thí nghiệm E — batch listener
+### Experiment E — Batch Listener
 
-Bật `consumerBatchEnabled=true` và `batchListener=true` cho một listener nhận danh sách. Quan sát metric/tracing; đối chiếu giới hạn batch Observation trong tài liệu. Tự ghi `batch_size` và `batch_processing_duration` trong application metrics thay vì chờ framework tạo span cho từng record.
+Enable `consumerBatchEnabled=true` and `batchListener=true` on a listener accepting a list. Observe metrics/tracing and compare against the batch Observation limitation in the documentation. Record `batch_size` and `batch_processing_duration` in application metrics rather than expecting framework-generated per-record spans.
 
-### Thí nghiệm F — phiên bản Stream 3.0.4 so với 3.0.5+
+### Experiment F — Stream Versions 3.0.4 vs. 3.0.5+
 
-Trong một project thử nghiệm riêng, đối chiếu tài liệu/API stream Observation ở **3.0.4** và **3.0.5**. Nếu nâng phiên bản, bật Observation trên `RabbitStreamTemplate` và stream listener container, kiểm tra các tên `spring.rabbit.stream.*`. Không áp dụng nhầm metric queue `spring.rabbit.listener` cho stream protocol.
+In a separate test project, compare stream Observation docs/APIs between **3.0.4** and **3.0.5**. When upgraded, enable Observation on `RabbitStreamTemplate` and the stream listener container, and verify `spring.rabbit.stream.*` names. Do not mistakenly apply queue metric `spring.rabbit.listener` to the stream protocol.
 
-### Thí nghiệm G — reply trace ở 4.2
+### Experiment G — Reply Tracing in 4.2
 
-Với Spring AMQP 4.2+, làm request–reply qua `RabbitTemplate`/`@RabbitListener`. Quan sát reply PRODUCER span là con của listener CONSUMER span; kiểm tra reply propagation header. Ở bản trước đó, ghi nhận khác biệt thay vì tự suy đoán.
+With Spring AMQP 4.2+, perform request–reply via `RabbitTemplate`/`@RabbitListener`. Observe the reply PRODUCER span as a child of the listener CONSUMER span, and inspect reply propagation headers. On earlier versions, note the difference rather than guessing.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Có Actuator nhưng không thấy trace AMQP | `observationEnabled` vẫn false trên template/listener. | Bật cả hai đúng bean/factory. |
-| Có Observation timers nhưng không có trace trên backend | Chưa cài Micrometer Tracing bridge, exporter, sampling hoặc backend chưa nhận dữ liệu. | Kiểm tra dependency, endpoint và exporter logs. |
-| Chỉ thấy `spring.rabbitmq.listener` | Đang dùng legacy Micrometer Timer. | Xác định version; bật Observation trên 3.0+ để có `spring.rabbit.listener`. |
-| Dashboard metric cũ trống sau upgrade | Tên/tag đã đổi từ Timer legacy sang Observation. | Sửa query/dashboard, kiểm chứng ở `/actuator/metrics`. |
-| Trace producer và consumer tách rời | Thiếu propagation headers hoặc cấu hình propagator khác nhau. | Kiểm tra headers W3C/B3, converter/post-processor và auto config. |
-| Custom listener không có trace | Listener tham chiếu factory khác factory đã bật. | Đối chiếu `containerFactory` và bean đang chạy. |
-| Batch listener không tạo spans như kỳ vọng | Spring AMQP không tạo Observation cho Batch Listener Containers. | Dùng batch metrics/logs hoặc instrumentation có span links. |
-| Tăng độ phân giải metrics làm Prometheus quá tải | Tag chứa eventId/orderId/user ID. | Dùng low-cardinality tags hữu hạn; ID ở logs/traces có kiểm soát. |
-| Có nhiều spans cho một event | Message được replay/requeue/republish. | Dùng event ID và idempotency, xem delivery/retry history. |
-| Trace đẹp nhưng event vẫn mất | Tracing không thay thế publisher confirms, ACK hoặc durable queue. | Cấu hình delivery reliability riêng. |
-| Không thấy span con khi xử lý async | Context không được propagate sang thread/reactive context. | Dùng context propagation và ACK theo completion. |
-| Không có `spring.rabbit.stream.*` ở AMQP 3.0.4 | Tính năng stream Observation bắt đầu từ 3.0.5. | Nâng phiên bản nếu cần. |
-| Reply không có PRODUCER span ở bản cũ | Khả năng reply observation tự động mới được mô tả từ 4.2. | Kiểm tra version hoặc tự instrument bổ sung. |
-| Dùng property Boot 3.5 cho Boot 4 nhưng không có hiệu lực | Tracing starter/export properties đã thay đổi. | Đối chiếu Boot BOM và reference đúng dòng. |
+| Actuator present but no AMQP traces | `observationEnabled` is still false on template/listener. | Enable both on the actual beans/factories in use. |
+| Observation timers exist but no traces in backend | Missing Micrometer Tracing bridge, exporter, sampling, or backend not receiving data. | Check dependencies, endpoints, and exporter logs. |
+| Only `spring.rabbitmq.listener` appears | Using legacy Micrometer Timer. | Check version; enable Observation on 3.0+ to get `spring.rabbit.listener`. |
+| Old metric dashboards empty after upgrade | Names/tags changed from legacy Timer to Observation. | Update queries/dashboards; verify against `/actuator/metrics`. |
+| Producer and consumer traces disconnected | Missing propagation headers or mismatched propagator configuration. | Check W3C/B3 headers, converters/post-processors, and auto-config. |
+| Custom listener has no trace | Listener references a different factory than the observed one. | Match `containerFactory` to the running observed bean. |
+| Batch listener does not emit expected per-item spans | Spring AMQP does not create Observations for Batch Listener Containers. | Use batch metrics/logs or instrumentation with span links. |
+| Higher metric granularity overloads Prometheus | Tags contain eventId/orderId/user ID. | Use bounded low-cardinality tags; keep IDs in controlled logs/traces. |
+| Multiple spans for one event | Message was replayed/requeued/republished. | Rely on event ID and idempotency; inspect delivery/retry history. |
+| Clean traces yet events still go missing | Tracing does not replace publisher confirms, ACK, or durable queues. | Configure delivery reliability separately. |
+| Missing child spans during async work | Context not propagated across thread/reactive boundary. | Use context propagation and ACK upon completion. |
+| No `spring.rabbit.stream.*` on AMQP 3.0.4 | Stream Observation was introduced in 3.0.5. | Upgrade version if needed. |
+| Reply lacks PRODUCER span on older versions | Automatic reply observation is documented starting in 4.2. | Check version or add custom instrumentation. |
+| Boot 3.5 properties have no effect on Boot 4 | Tracing starter/export properties changed. | Check the matching Boot BOM and reference docs. |
 
-## 18. Ghi nhớ cốt lõi
+## 18. Core Takeaways
 
-- **Spring AMQP 2.2** cung cấp Micrometer **listener Timer legacy**; **3.0** bổ sung Micrometer **Observation** cho `RabbitTemplate` và listener, cần bật `observationEnabled`.
-- **Khi bật Observation, legacy Timer của component không còn được tạo như trước.** Tên metric mới là `spring.rabbit.listener` và `spring.rabbit.template`; không nhầm với `spring.rabbitmq.listener`.
-- **Observation muốn thành distributed tracing phải có Micrometer Tracing bridge, context propagation, sampler và exporter/backend**. Chỉ cài Actuator hoặc gọi `setObservationEnabled(true)` chưa bảo đảm trace hiển thị.
-- **RabbitMQ Streams có Observation từ 3.0.5** với `spring.rabbit.stream.*`; **reply PRODUCER observation từ 4.2** khi được bật.
-- **Batch Listener Containers không tạo Observation tự động** theo tài liệu Spring AMQP. Nếu cần metrics cho batch, phải đo phù hợp; tracing nhiều context đầu vào cần thiết kế kỹ.
-- **Trace ID không thay event ID**. Tracing không bảo đảm exactly-once, không xác nhận publish durability và không thay queue/ACK/DLQ metrics.
-- **Thiết kế dashboard nối application + broker + business:** queue lag, consumer timing, retry/DLQ, publisher confirms và business completion cần được nhìn cùng nhau.
+- **Spring AMQP 2.2** introduced the **legacy Micrometer listener Timer**; **3.0** added **Micrometer Observation** for `RabbitTemplate` and listeners, requiring `observationEnabled`.
+- **When Observation is enabled, the component's legacy Timer is no longer emitted as before.** New metric names are `spring.rabbit.listener` and `spring.rabbit.template`; do not confuse them with `spring.rabbitmq.listener`.
+- **Turning Observation into distributed tracing requires a Micrometer Tracing bridge, context propagation, a sampler, and an exporter/backend.** Adding Actuator or calling `setObservationEnabled(true)` alone does not guarantee exported traces.
+- **RabbitMQ Streams gained Observation in 3.0.5** with `spring.rabbit.stream.*`; **reply PRODUCER observation arrived in 4.2** when enabled.
+- **Batch Listener Containers do not create automatic Observations** per Spring AMQP documentation. Measure batches explicitly with metrics; multi-parent tracing requires careful design.
+- **Trace ID does not replace Event ID.** Tracing does not guarantee exactly-once processing, verify publish durability, or replace queue/ACK/DLQ metrics.
+- **Build dashboards linking application + broker + business:** queue lag, consumer timing, retry/DLQ, publisher confirms, and business completion must be viewed together.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/4.2/amqp/receiving-messages/micrometer-observation.html): bật Observation từ 3.0, convention, batch limitation và reply tracing 4.2.
-- [Spring AMQP — Micrometer Integration](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer.html): Micrometer Timer legacy từ 2.2, tên `spring.rabbitmq.listener` và tags.
-- [Spring AMQP — Micrometer Observation Documentation](https://docs.spring.io/spring-amqp/reference/appendix/micrometer.html): tên metric/span, timer và low-cardinality key values.
-- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): Streams Observation từ 3.0.5, conventions riêng.
-- [Spring AMQP — Changes in 3.0 Since 2.4](https://docs.spring.io/spring-amqp/reference/4.0/appendix/previous-whats-new/changes-in-3-0-since-2-4.html): mốc Micrometer Observation 3.0.
-- [Spring AMQP — RabbitTemplate API 3.0](https://docs.spring.io/spring-amqp/docs/3.0.14/api/org/springframework/amqp/rabbit/core/RabbitTemplate.html): `setObservationEnabled` và `setObservationConvention`.
-- [Spring AMQP — DefaultRabbitListenerObservationConvention API](https://docs.spring.io/spring-amqp/docs/3.1.x/api/org/springframework/amqp/rabbit/support/micrometer/RabbitListenerObservation.DefaultRabbitListenerObservationConvention.html): custom low-cardinality tag.
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): Micrometer Tracing + OpenTelemetry/OTLP trên Boot 3.5.
-- [Spring Boot 4 — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): starter OpenTelemetry và exporter properties của Boot 4.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): các property `spring.rabbitmq.*.observation-enabled`.
-- [Micrometer — Observation Documentation](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): registry, handlers, key values và observation scopes.
-- [RabbitMQ — Prometheus Metrics](https://www.rabbitmq.com/docs/prometheus): broker queue metrics và plugin Prometheus.
+- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/4.2/amqp/receiving-messages/micrometer-observation.html): enabling Observation since 3.0, conventions, batch limitation, and 4.2 reply tracing.
+- [Spring AMQP — Micrometer Integration](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer.html): legacy Micrometer Timer since 2.2, `spring.rabbitmq.listener` name, and tags.
+- [Spring AMQP — Micrometer Observation Documentation](https://docs.spring.io/spring-amqp/reference/appendix/micrometer.html): metric/span names, timers, and low-cardinality key values.
+- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): Streams Observation since 3.0.5 and dedicated conventions.
+- [Spring AMQP — Changes in 3.0 Since 2.4](https://docs.spring.io/spring-amqp/reference/4.0/appendix/previous-whats-new/changes-in-3-0-since-2-4.html): Micrometer Observation 3.0 milestone.
+- [Spring AMQP — RabbitTemplate API 3.0](https://docs.spring.io/spring-amqp/docs/3.0.14/api/org/springframework/amqp/rabbit/core/RabbitTemplate.html): `setObservationEnabled` and `setObservationConvention`.
+- [Spring AMQP — DefaultRabbitListenerObservationConvention API](https://docs.spring.io/spring-amqp/docs/3.1.x/api/org/springframework/amqp/rabbit/support/micrometer/RabbitListenerObservation.DefaultRabbitListenerObservationConvention.html): custom low-cardinality tags.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): Micrometer Tracing + OpenTelemetry/OTLP on Boot 3.5.
+- [Spring Boot 4 — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Boot 4 OpenTelemetry starter and exporter properties.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.*.observation-enabled` properties.
+- [Micrometer — Observation Documentation](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): registry, handlers, key values, and observation scopes.
+- [RabbitMQ — Prometheus Metrics](https://www.rabbitmq.com/docs/prometheus): broker queue metrics and the Prometheus plugin.

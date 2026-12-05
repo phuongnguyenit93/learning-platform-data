@@ -1,46 +1,46 @@
-# Hợp đồng EmbeddingModel và quan hệ với Model API
+# EmbeddingModel Contract and Its Relationship to the Model API
 
-Trong Spring AI, EmbeddingModel là hợp đồng ứng dụng dùng để chuyển văn bản thành vector embedding. Hợp đồng này giúp mã nghiệp vụ gọi một mô hình embedding thông qua API thống nhất, trong khi phần tích hợp cụ thể chịu trách nhiệm giao tiếp với dịch vụ hoặc runtime của nhà cung cấp. EmbeddingModel cũng tham gia vào Model API tổng quát của Spring AI: nó nhận một request, gọi mô hình và trả về response có cấu trúc.
+In Spring AI, `EmbeddingModel` is the application contract used to convert text into embedding vectors. This contract enables business code to invoke an embedding model through a unified API, while the specific integration handles communication with the provider's service or runtime. `EmbeddingModel` also participates in Spring AI's general Model API: it accepts a request, calls the model, and returns a structured response.
 
-Hiểu rõ hợp đồng này giúp thiết kế ranh giới giữa ứng dụng, Spring AI và API của nhà cung cấp. Ứng dụng có thể dùng các phương thức tiện ích để lấy vector nhanh, hoặc làm việc ở mức request/response khi cần options, metadata và thông tin sử dụng. Khi kết hợp với VectorStore, cùng cấu hình embedding phải được áp dụng nhất quán cho cả tài liệu và truy vấn.
+Understanding this contract helps you design clear boundaries between the application, Spring AI, and provider APIs. An application can use convenience methods to quickly obtain vectors, or work at the request/response level when options, metadata, and usage information are needed. When combined with `VectorStore`, the same embedding configuration must be applied consistently to both documents and queries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vai trò của EmbeddingModel trong kiến trúc Spring AI.
-- Giải thích quan hệ giữa EmbeddingModel, generic Model<I, O>, EmbeddingRequest và EmbeddingResponse.
-- Phân biệt hợp đồng của Spring AI với API HTTP hoặc SDK riêng của nhà cung cấp.
-- Chọn phương thức embedding đơn, embedding theo batch hoặc request/response tùy nhu cầu.
-- Thiết kế lớp dịch vụ, xử lý lỗi và kiểm thử mà không để mã nghiệp vụ phụ thuộc trực tiếp vào một nhà cung cấp.
+- Describe the role of EmbeddingModel in Spring AI architecture.
+- Explain the relationship between EmbeddingModel, generic Model<I, O>, EmbeddingRequest, and EmbeddingResponse.
+- Distinguish Spring AI's contract from provider-specific HTTP APIs or SDKs.
+- Choose single embedding, batch embedding, or request/response methods based on your needs.
+- Design a service layer, error handling, and tests without coupling business code directly to a provider.
 
-## 1. EmbeddingModel đứng ở đâu trong kiến trúc?
+## 1. Where Does EmbeddingModel Fit in the Architecture?
 
-Một ứng dụng tìm kiếm ngữ nghĩa thường có các thành phần sau:
+A semantic search application typically includes the following components:
 
-- **Ứng dụng nghiệp vụ:** nhận tài liệu, câu hỏi và quyết định cách xử lý.
-- **EmbeddingModel:** chuyển văn bản thành vector theo hợp đồng của Spring AI.
-- **Nhà cung cấp hoặc runtime embedding:** thực hiện phép tính bằng mô hình đã chọn, có thể ở dịch vụ đám mây hoặc hạ tầng tự quản lý.
-- **VectorStore:** lưu vector cùng nội dung và metadata, sau đó tìm các vector gần với truy vấn.
+- **Business application:** receives documents, questions, and decides how to process them.
+- **EmbeddingModel:** converts text into vectors according to Spring AI's contract.
+- **Embedding provider or runtime:** performs computation using the selected model, either in a cloud service or self-managed infrastructure.
+- **VectorStore:** stores vectors alongside content and metadata, then searches for vectors close to a query.
 
-Luồng tạo vector có thể hình dung như sau:
+The vector generation flow can be visualized as follows:
 
 ~~~mermaid
 flowchart LR
-    A[Ứng dụng Spring] --> B[EmbeddingModel]
+    A[Spring application] --> B[EmbeddingModel]
     B --> C[Provider-specific adapter]
-    C --> D[Model API hoặc model runtime]
+    C --> D[Model API or model runtime]
     D --> C
     C --> B
     B --> E[Embedding vector]
-    E --> F[VectorStore hoặc ứng dụng]
+    E --> F[VectorStore or application]
 ~~~
 
-EmbeddingModel định nghĩa cách phần còn lại của ứng dụng yêu cầu embedding. Adapter của nhà cung cấp chuyển yêu cầu đó thành request mà dịch vụ hoặc runtime cụ thể hiểu được, sau đó chuyển response về kiểu dữ liệu Spring AI. Nhờ ranh giới này, mã nghiệp vụ không cần tự xây dựng URL, header xác thực, JSON payload hay cách đọc response riêng cho từng nhà cung cấp.
+EmbeddingModel defines how the rest of the application requests embeddings. The provider adapter translates that request into a request understood by the specific service or runtime, then converts the response back into Spring AI data types. With this boundary, business code does not need to construct URLs, authentication headers, JSON payloads, or provider-specific response parsing logic.
 
-Ví dụ, ứng dụng có thể sử dụng một EmbeddingModel được cấu hình cho dịch vụ embedding từ xa hoặc một implementation kết nối tới mô hình chạy cục bộ. Phần nghiệp vụ vẫn gọi cùng loại hợp đồng, còn cách kết nối và cấu hình được quyết định ở tầng tích hợp.
+For example, an application can use an EmbeddingModel configured for a remote embedding service or an implementation connecting to a locally running model. The business layer still calls the same contract type, while connection details and configuration are decided at the integration layer.
 
-## 2. Model API tổng quát của Spring AI
+## 2. Spring AI's General Model API
 
-Spring AI định nghĩa một abstraction chung cho thao tác với mô hình. Có thể hiểu hợp đồng tổng quát theo dạng:
+Spring AI defines a shared abstraction for interacting with models. The general contract can be understood in the following form:
 
 ~~~java
 public interface Model<I, O> {
@@ -48,109 +48,109 @@ public interface Model<I, O> {
 }
 ~~~
 
-Đây là cách viết rút gọn để minh họa ý tưởng: một model nhận kiểu request I và trả về kiểu response O. Trong API thực tế, các kiểu request/response tuân theo những interface và cấu trúc của Spring AI.
+This is a simplified representation to illustrate the idea: a model accepts a request type I and returns a response type O. In the actual API, request/response types follow Spring AI's interfaces and structures.
 
-Các loại model khác nhau chuyên biệt hóa hợp đồng này:
+Different model types specialize this contract:
 
-| Hợp đồng | Đầu vào | Đầu ra | Mục đích |
+| Contract | Input | Output | Purpose |
 |---|---|---|---|
-| ChatModel | Chat request | Chat response | Sinh hoặc trao đổi nội dung hội thoại |
-| EmbeddingModel | Embedding request | Embedding response | Chuyển văn bản thành vector |
-| ImageModel | Image generation request | Image response | Tạo hình ảnh theo khả năng implementation |
+| ChatModel | Chat request | Chat response | Generate or exchange conversational content |
+| EmbeddingModel | Embedding request | Embedding response | Convert text into vectors |
+| ImageModel | Image generation request | Image response | Generate images according to implementation capabilities |
 
-EmbeddingModel chuyên biệt hóa Model API cho bài toán embedding. Về mặt khái niệm, nó có quan hệ:
+EmbeddingModel specializes the Model API for embedding tasks. Conceptually, its relationship is:
 
 ~~~java
 public interface EmbeddingModel
         extends Model<EmbeddingRequest, EmbeddingResponse> {
-    // Các phương thức tiện ích dành cho embedding.
+    // Convenience methods for embedding.
 }
 ~~~
 
-Điều này có hai lợi ích. Thứ nhất, embedding tuân theo cùng mẫu request/response mà Spring AI dùng cho các loại model khác. Thứ hai, EmbeddingModel có thể cung cấp các phương thức thuận tiện cho tác vụ thường gặp, chẳng hạn đưa một chuỗi hoặc danh sách chuỗi vào và nhận vector đầu ra.
+This provides two benefits. First, embedding follows the same request/response pattern that Spring AI uses for other model types. Second, EmbeddingModel can offer convenience methods for common tasks, such as passing a string or a list of strings and receiving output vectors.
 
-Không nên hiểu Model API là một endpoint HTTP duy nhất. Đây là abstraction ở tầng Java của Spring AI. API HTTP, giao thức RPC hoặc SDK của nhà cung cấp nằm ở tầng bên dưới và được implementation cụ thể sử dụng.
+You should not think of the Model API as a single HTTP endpoint. It is a Java-layer abstraction in Spring AI. Provider HTTP APIs, RPC protocols, or SDKs sit underneath and are used by specific implementations.
 
-## 3. Hợp đồng EmbeddingModel
+## 3. The EmbeddingModel Contract
 
-Hợp đồng EmbeddingModel tập trung vào một việc: nhận nội dung văn bản và trả về biểu diễn vector của nội dung đó. Một số phương thức tiện ích thường dùng gồm:
+The EmbeddingModel contract focuses on one task: taking text content and returning its vector representation. Commonly used convenience methods include:
 
 ~~~java
-float[] vector = embeddingModel.embed("Nội dung cần mã hóa");
+float[] vector = embeddingModel.embed("Content to encode");
 
 List<float[]> vectors = embeddingModel.embed(
-    List.of("Đoạn thứ nhất", "Đoạn thứ hai")
+    List.of("First segment", "Second segment")
 );
 ~~~
 
-Phương thức nhận một chuỗi phù hợp khi ứng dụng cần embedding cho một câu hỏi hoặc một đoạn văn. Phương thức nhận danh sách phù hợp khi xử lý nhiều đoạn trong ingestion hoặc khi muốn giảm overhead bằng cách gửi batch, tùy khả năng implementation và giới hạn của nhà cung cấp.
+The single-string method is suitable when the application needs an embedding for a single question or paragraph. The list-based method is suitable when processing multiple segments during ingestion or when reducing overhead by sending batches, depending on implementation capabilities and provider limits.
 
-Ở mức hợp đồng tổng quát, EmbeddingModel còn có thao tác call(EmbeddingRequest) trả về EmbeddingResponse. Cách này hữu ích khi tầng ứng dụng cần làm việc với request options hoặc giữ thông tin response thay vì chỉ lấy mảng vector.
+At the general contract level, EmbeddingModel also provides the `call(EmbeddingRequest)` operation returning an `EmbeddingResponse`. This approach is useful when the application layer needs to work with request options or retain response information rather than only extracting vector arrays.
 
-### 3.1. Đầu vào: EmbeddingRequest và options
+### 3.1. Input: EmbeddingRequest and Options
 
-EmbeddingRequest biểu diễn dữ liệu đầu vào và các tùy chọn của một lần gọi embedding. Nó có thể mang một hoặc nhiều chuỗi cần mã hóa cùng EmbeddingOptions phù hợp với implementation.
+EmbeddingRequest represents the input data and options of an embedding call. It can carry one or more strings to encode along with EmbeddingOptions suitable for the implementation.
 
-Những tùy chọn thường gặp tùy nhà cung cấp:
+Common options depending on the provider include:
 
-- Tên model hoặc model deployment.
-- Số chiều đầu ra nếu model hỗ trợ chọn chiều.
-- Định dạng mã hóa hoặc kiểu dữ liệu đầu ra.
-- Các tham số đặc thù của provider.
-- Giới hạn batch hoặc cấu hình riêng cho tác vụ.
+- Model name or model deployment.
+- Output dimensions if the model supports dimension selection.
+- Encoding format or output data type.
+- Provider-specific parameters.
+- Batch limits or task-specific configuration.
 
-Không phải mọi provider đều hỗ trợ cùng một tập options. Một tùy chọn chỉ có ý nghĩa khi implementation tương ứng hỗ trợ và chuyển nó tới model API. Nếu ứng dụng truyền một option không được hỗ trợ, hành vi có thể là bị từ chối, bị bỏ qua hoặc phát sinh lỗi tùy adapter; cần kiểm tra tài liệu của implementation đang dùng.
+Not all providers support the same set of options. An option is meaningful only when the corresponding implementation supports it and forwards it to the model API. If the application passes an unsupported option, the behavior may be rejection, ignoring it, or raising an error depending on the adapter; check the documentation of the implementation you are using.
 
-### 3.2. Đầu ra: EmbeddingResponse
+### 3.2. Output: EmbeddingResponse
 
-EmbeddingResponse là response có cấu trúc của Spring AI. Nó chứa các kết quả embedding và metadata liên quan đến lần gọi. Mỗi kết quả embedding biểu diễn vector của một đầu vào; response có thể giữ thêm thông tin như chỉ mục kết quả hoặc dữ liệu usage do provider trả về.
+EmbeddingResponse is Spring AI's structured response. It contains the embedding results and metadata associated with the call. Each embedding result represents the vector of one input; the response may also hold additional information such as result indices or usage data returned by the provider.
 
-Khi chỉ gọi phương thức tiện ích embed(...), ứng dụng thường nhận trực tiếp các mảng float[]. Cách này đơn giản cho tính toán hoặc xử lý tiếp. Khi cần metadata, usage hoặc thông tin response, làm việc ở mức request/response phù hợp hơn.
+When calling only the convenience method `embed(...)`, the application typically receives `float[]` arrays directly. This is simple for computation or further processing. When metadata, usage, or response details are needed, working at the request/response level is more appropriate.
 
-Không phải dịch vụ nào cũng trả về đầy đủ thông tin usage hay metadata. Adapter có thể chỉ ánh xạ những trường mà provider cung cấp và implementation hỗ trợ. Ứng dụng nên coi các trường tùy chọn là dữ liệu có thể vắng mặt.
+Not every service returns complete usage or metadata information. An adapter may only map the fields that the provider supplies and the implementation supports. Applications should treat optional fields as data that may be absent.
 
-### 3.3. Những bất biến cần kiểm tra
+### 3.3. Invariants to Verify
 
-Một lần gọi embedding thành công về mặt giao thức chưa đủ để bảo đảm dữ liệu phù hợp với pipeline. Ứng dụng nên kiểm tra:
+A protocol-level successful embedding call is not enough to guarantee the data fits your pipeline. Applications should verify:
 
-- Số lượng vector trả về tương ứng với số đầu vào theo hợp đồng batch.
-- Mỗi vector có số chiều đúng với embedding profile đang dùng.
-- Các thành phần là số hữu hạn, không có NaN hoặc vô cực.
-- Thứ tự kết quả được ghép với đúng đầu vào theo hợp đồng của implementation.
-- Vector tài liệu và vector truy vấn thuộc không gian tương thích.
-- Cách chuẩn hóa và metric phù hợp với cấu hình VectorStore.
+- The number of returned vectors matches the number of inputs according to the batch contract.
+- Each vector has the exact dimensionality expected by the active embedding profile.
+- All components are finite numbers, with no NaN or infinity values.
+- Result ordering matches the corresponding inputs according to the implementation contract.
+- Document vectors and query vectors belong to compatible spaces.
+- Normalization and distance metrics match the VectorStore configuration.
 
-Nếu số chiều thay đổi, schema của kho vector và index cũng phải được xem xét. Không nên âm thầm chèn vector có số chiều khác vào cùng một collection.
+If dimensionality changes, the vector store schema and index must also be reviewed. Never silently insert vectors of a different dimension into the same collection.
 
-## 4. EmbeddingModel và Model API của nhà cung cấp
+## 4. EmbeddingModel and Provider Model APIs
 
-Có hai lớp thường bị gọi chung là “Model API”:
+There are two layers often broadly referred to as the "Model API":
 
-1. **Model API của Spring AI:** abstraction Java chuẩn hóa cách ứng dụng gọi model thông qua request và response.
-2. **Model API của nhà cung cấp:** giao diện cụ thể mà dịch vụ hoặc runtime cung cấp, thường là HTTP endpoint hoặc SDK.
+1. **Spring AI's Model API:** a Java abstraction standardizing how applications invoke models through requests and responses.
+2. **Provider's Model API:** the concrete interface exposed by the service or runtime, usually an HTTP endpoint or SDK.
 
-Ví dụ, một dịch vụ từ xa có thể yêu cầu request JSON chứa danh sách input, tên model và các options; response có thể chứa danh sách vector, index và usage. Implementation EmbeddingModel tương ứng chịu trách nhiệm chuyển đổi giữa kiểu request/response của Spring AI và schema riêng của dịch vụ.
+For example, a remote service might require a JSON request containing a list of inputs, a model name, and options; the response might contain a list of vectors, indices, and usage. The corresponding EmbeddingModel implementation is responsible for translating between Spring AI's request/response types and the service's proprietary schema.
 
-| Trách nhiệm | Spring AI EmbeddingModel | Provider Model API |
+| Responsibility | Spring AI EmbeddingModel | Provider Model API |
 |---|---|---|
-| Kiểu dữ liệu | EmbeddingRequest, EmbeddingResponse, vector | JSON, protobuf hoặc kiểu SDK riêng |
-| Cách gọi | Phương thức Java của hợp đồng | HTTP, RPC hoặc SDK |
-| Xác thực | Được cấu hình qua implementation/client | API key, token, workload identity hoặc cơ chế riêng |
-| Tùy chọn | Options mà implementation hỗ trợ | Tham số thực tế của endpoint |
-| Lỗi | Được adapter chuyển thành lỗi trong tầng Java | HTTP status, lỗi giao thức hoặc lỗi SDK |
-| Kết quả | Vector và response theo kiểu Spring AI | Schema response của nhà cung cấp |
+| Data types | EmbeddingRequest, EmbeddingResponse, vector | JSON, protobuf, or provider-specific SDK types |
+| Invocation | Java contract methods | HTTP, RPC, or SDK |
+| Authentication | Configured via implementation/client | API key, token, workload identity, or custom mechanism |
+| Options | Options supported by the implementation | Actual endpoint parameters |
+| Errors | Translated by the adapter into Java-layer errors | HTTP status, protocol errors, or SDK errors |
+| Results | Vectors and response in Spring AI types | Provider response schema |
 
-Adapter không làm cho mọi provider có cùng năng lực. Nó chỉ chuẩn hóa phần hợp đồng chung và cung cấp cách truy cập những khả năng riêng mà implementation hỗ trợ. Khi cần một tính năng đặc thù, có thể phải cấu hình options chuyên biệt hoặc dùng API cấp thấp của provider ở một ranh giới được kiểm soát.
+An adapter does not give every provider identical capabilities. It only standardizes the shared contract and exposes access to specific capabilities supported by the implementation. When a specialized feature is needed, you may need to configure provider-specific options or use the provider's low-level API behind a controlled boundary.
 
-### Khi nào nên dùng abstraction và khi nào cần API riêng?
+### When to Use the Abstraction vs. Provider-Specific APIs?
 
-Dùng EmbeddingModel khi ứng dụng cần tạo vector và muốn giữ mã nghiệp vụ độc lập với provider. Đây là lựa chọn phù hợp cho phần lớn luồng ingestion và truy vấn của VectorStore.
+Use EmbeddingModel when the application needs to generate vectors and wants to keep business code provider-independent. This is the right choice for most VectorStore ingestion and query flows.
 
-Chỉ dùng API riêng của provider khi có yêu cầu cụ thể mà abstraction hiện tại chưa thể hiện, ví dụ một tham số đặc thù, một loại response bổ sung hoặc một thao tác quản trị model. Nên đặt phần tích hợp riêng đó sau một interface nội bộ để phần còn lại của ứng dụng không lan truyền kiểu dữ liệu và lỗi của nhà cung cấp.
+Use a provider-specific API only when there is a specific requirement that the current abstraction cannot express, such as a specialized parameter, an extra response type, or a model administration operation. Place that specialized integration behind an internal interface so provider-specific types and errors do not leak into the rest of the application.
 
-## 5. Sử dụng EmbeddingModel trong ứng dụng Spring
+## 5. Using EmbeddingModel in a Spring Application
 
-Một service có thể nhận EmbeddingModel qua dependency injection và cung cấp API nội bộ đơn giản cho các lớp nghiệp vụ:
+A service can receive EmbeddingModel via dependency injection and expose a simple internal API to business layers:
 
 ~~~java
 import java.util.List;
@@ -186,38 +186,38 @@ public class TextEmbeddingService {
 }
 ~~~
 
-Service này giữ trách nhiệm kiểm tra đầu vào ở mức nghiệp vụ và ủy quyền việc tạo vector cho EmbeddingModel. Cấu hình provider, thông tin xác thực và model cụ thể nên được đặt ở tầng cấu hình ứng dụng theo hướng dẫn của starter/implementation đang sử dụng.
+This service takes responsibility for business-level input validation and delegates vector generation to EmbeddingModel. Provider configuration, credentials, and the specific model should be placed in the application configuration layer according to the starter/implementation documentation being used.
 
-Ví dụ trên minh họa cách gọi hợp đồng, không quy định tên model hoặc số chiều. Các giá trị đó phụ thuộc implementation và phải khớp với embedding profile cùng schema VectorStore.
+The example above illustrates how to call the contract without prescribing a model name or dimensionality. Those values depend on the implementation and must match both the embedding profile and the VectorStore schema.
 
-### Dùng request/response khi cần thông tin chi tiết
+### Using Request/Response When Detailed Information Is Needed
 
-Khi cần truyền options hoặc giữ metadata response, tầng tích hợp có thể gọi phương thức call với một EmbeddingRequest đã được tạo từ input và options thích hợp:
+When passing options or preserving response metadata is required, the integration layer can call `call` with an EmbeddingRequest constructed from inputs and appropriate options:
 
 ~~~java
 EmbeddingResponse response = embeddingModel.call(embeddingRequest);
 ~~~
 
-embeddingRequest trong ví dụ là request đã được khởi tạo theo API và options của phiên bản Spring AI đang dùng. Cách tạo request cụ thể phụ thuộc constructor/builder được cung cấp trong phiên bản đó và loại EmbeddingOptions tương ứng. Sau khi nhận response, ứng dụng có thể đọc danh sách embedding và metadata mà implementation trả về.
+`embeddingRequest` in this example is a request initialized according to the API and options of the Spring AI version in use. How the request is constructed depends on the constructors/builders provided in that version and the corresponding EmbeddingOptions type. After receiving the response, the application can read the embedding list and metadata returned by the implementation.
 
-Không nên chuyển toàn bộ response thành một kiểu dữ liệu nội bộ rồi vứt bỏ thông tin usage nếu hệ thống cần theo dõi chi phí. Ngược lại, nếu chỉ cần vector để lưu vào kho, phương thức embed(...) thường dễ đọc và đủ dùng.
+Do not convert the entire response into an internal type and discard usage information if the system needs cost tracking. Conversely, if you only need vectors to store in the vector store, the `embed(...)` method is usually cleaner and sufficient.
 
-## 6. Batch, kích thước input và hiệu năng
+## 6. Batching, Input Size, and Performance
 
-Batch embedding giúp gửi nhiều đoạn văn bản trong một lần gọi. Nó có thể giảm số request mạng và overhead, nhưng kích thước batch phải tuân theo giới hạn của model API. Giới hạn có thể tính theo số input, số token tổng, kích thước payload hoặc kết hợp các yếu tố đó.
+Batch embedding allows sending multiple text segments in a single call. It can reduce network requests and overhead, but batch size must respect the model API's limits. Limits may be measured by input count, total tokens, payload size, or a combination of these factors.
 
-Khi xử lý tài liệu lớn:
+When processing large documents:
 
-1. Chia tài liệu thành chunk trước khi embedding.
-2. Gom các chunk thành batch trong giới hạn provider.
-3. Gọi EmbeddingModel để tạo vector cho từng batch.
-4. Kiểm tra số vector và số chiều đầu ra.
-5. Ghép vector với đúng chunk, ID và metadata.
-6. Ghi vào VectorStore theo lô nếu backend hỗ trợ.
+1. Split documents into chunks before embedding.
+2. Group chunks into batches within provider limits.
+3. Call EmbeddingModel to generate vectors for each batch.
+4. Verify the output vector count and dimensionality.
+5. Pair each vector with the right chunk, ID, and metadata.
+6. Write to VectorStore in batches if the backend supports it.
 
-Không nên tạo một batch không giới hạn chỉ vì phương thức nhận List<String>. Nếu batch quá lớn, provider có thể trả lỗi giới hạn, request timeout hoặc tiêu thụ bộ nhớ cao. Nếu batch quá nhỏ, overhead mạng tăng và throughput giảm.
+Do not create unbounded batches simply because the method accepts `List<String>`. If a batch is too large, the provider may return limit errors, request timeouts, or cause high memory consumption. If a batch is too small, network overhead increases and throughput drops.
 
-### Ví dụ xử lý batch theo nhóm
+### Example of Grouped Batch Processing
 
 ~~~java
 import java.util.ArrayList;
@@ -243,46 +243,46 @@ public class EmbeddingBatcher {
 }
 ~~~
 
-batchSize trong ví dụ là giới hạn ứng dụng tự chọn. Giá trị thực tế phải dựa trên giới hạn của provider, độ dài token trung bình, latency và bộ nhớ. Trong pipeline production, nên có cơ chế retry có giới hạn và xử lý riêng các input thất bại thay vì lặp vô hạn toàn bộ batch.
+`batchSize` in the example is an application-chosen limit. The actual value must be based on provider limits, average token length, latency, and memory. In a production pipeline, use bounded retries and handle failed inputs individually rather than retrying the entire batch indefinitely.
 
-## 7. Lỗi, timeout và giới hạn của Model API
+## 7. Errors, Timeouts, and Model API Limits
 
-Gọi embedding là một thao tác phụ thuộc tài nguyên bên ngoài nếu model chạy từ xa. Các tình huống có thể gặp:
+Calling an embedding model is an external resource dependency when the model runs remotely. Potential failure scenarios include:
 
-- Thông tin xác thực sai hoặc quyền truy cập không đủ.
-- Model/deployment không tồn tại hoặc chưa sẵn sàng.
-- Input rỗng, quá dài hoặc vượt giới hạn token.
-- Batch vượt giới hạn request.
-- Rate limit hoặc quota đã hết.
-- Mạng lỗi, DNS lỗi hoặc timeout.
-- Provider trả response thiếu dữ liệu hoặc sai định dạng.
-- Số chiều thực tế không khớp với cấu hình của kho vector.
+- Invalid credentials or insufficient permissions.
+- Model/deployment does not exist or is not ready.
+- Empty input, overly long input, or exceeding token limits.
+- Batch exceeding request limits.
+- Rate limits or exhausted quota.
+- Network failures, DNS errors, or timeouts.
+- Provider returning incomplete or malformed responses.
+- Actual dimensionality mismatching the vector store configuration.
 
-Ứng dụng nên phân loại lỗi theo khả năng khắc phục. Lỗi xác thực, cấu hình model và input không hợp lệ thường cần sửa cấu hình hoặc dữ liệu; retry ngay thường không giải quyết được. Rate limit và lỗi tạm thời có thể retry với exponential backoff, jitter và giới hạn số lần thử. Timeout cần được cấu hình phù hợp với kích thước batch và SLA.
+Applications should classify errors by recoverability. Authentication, model configuration, and invalid input errors typically require fixing configuration or data; immediate retries rarely solve them. Rate limits and transient errors can be retried with exponential backoff, jitter, and a maximum retry count. Timeouts should be tuned appropriately for batch size and SLA.
 
-Không retry vô hạn. Một request embedding có thể tiêu thụ quota hoặc chi phí mỗi lần thực hiện. Nếu batch chỉ có một vài input thất bại, cân nhắc tách input lỗi để xử lý riêng, đồng thời giữ liên kết giữa vector và tài liệu nguồn.
+Do not retry indefinitely. Each embedding request can consume quota or incur cost per execution. If only a few inputs in a batch fail, consider isolating the failing inputs for separate handling while preserving the link between vectors and source documents.
 
-### Quan sát vận hành
+### Operational Observability
 
-Các chỉ số nên theo dõi gồm:
+Metrics to monitor include:
 
-- Số request và số input được embedding.
-- Số token hoặc usage do provider báo cáo, nếu có.
-- Latency trung bình và percentile cao.
-- Tỷ lệ lỗi theo loại lỗi và provider.
-- Tỷ lệ retry, rate limit và timeout.
-- Chi phí ước tính theo model/profile.
-- Số vector sai chiều hoặc không hợp lệ bị từ chối.
+- Request count and number of embedded inputs.
+- Token count or usage reported by the provider, if available.
+- Average latency and high percentiles.
+- Error rate by error type and provider.
+- Retry, rate-limit, and timeout rates.
+- Estimated cost by model/profile.
+- Number of invalid or mismatched-dimension vectors rejected.
 
-Log nên có request/correlation ID, model profile và batch size để truy vết. Tránh ghi API key, token xác thực hoặc toàn bộ nội dung tài liệu nhạy cảm vào log.
+Logs should include request/correlation ID, model profile, and batch size for traceability. Avoid logging API keys, authentication tokens, or full sensitive document contents.
 
-## 8. Kiểm thử hợp đồng EmbeddingModel
+## 8. Testing the EmbeddingModel Contract
 
-Kiểm thử nên xác nhận ứng dụng dùng hợp đồng đúng cách mà không phụ thuộc mạng hoặc tài khoản của nhà cung cấp trong mọi test.
+Tests should verify that the application uses the contract properly without depending on network access or provider accounts in every test.
 
-### Unit test với mock
+### Unit Testing with Mocks
 
-Có thể mock EmbeddingModel để kiểm tra lớp dịch vụ truyền đúng nội dung và xử lý kết quả:
+You can mock EmbeddingModel to verify that the service layer passes the right content and handles results properly:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -307,30 +307,30 @@ class TextEmbeddingServiceTest {
 }
 ~~~
 
-Test này kiểm tra việc ủy quyền và kết quả trả về. Nó không kiểm tra chất lượng ngữ nghĩa của model hoặc giao tiếp mạng với provider.
+This test verifies delegation and returned results. It does not verify semantic quality of the model or network communication with the provider.
 
-### Integration test với implementation thật
+### Integration Testing with Real Implementations
 
-Một nhóm test tích hợp riêng nên xác minh:
+A separate suite of integration tests should verify:
 
-- Cấu hình model và thông tin xác thực hợp lệ.
-- Request thực tế được provider chấp nhận.
-- Vector trả về có số chiều đúng.
-- Batch response ghép đúng thứ tự input theo hợp đồng implementation.
-- Options như model hoặc dimensions được áp dụng đúng khi provider hỗ trợ.
-- Timeout và lỗi provider được xử lý theo chính sách ứng dụng.
+- Model configuration and credentials are valid.
+- Actual requests are accepted by the provider.
+- Returned vectors have the expected dimensionality.
+- Batch responses match input ordering per the implementation contract.
+- Options such as model or dimensions are applied correctly when supported by the provider.
+- Timeouts and provider errors are handled according to application policy.
 
-Test tích hợp có thể dùng tài khoản thử nghiệm hoặc model chạy cục bộ. Không nên làm test đơn vị phụ thuộc vào dịch vụ từ xa vì kết quả sẽ bị ảnh hưởng bởi mạng, quota và trạng thái nhà cung cấp.
+Integration tests can use a test account or a locally running model. Do not make unit tests depend on remote services because results will be affected by network conditions, quotas, and provider availability.
 
-### Kiểm thử chất lượng embedding
+### Testing Embedding Quality
 
-Kiểm tra vector có số chiều đúng chưa đủ để kết luận mô hình phù hợp. Hãy dùng tập cặp câu hoặc tập truy vấn-tài liệu có nhãn để đo khả năng phân biệt nội dung liên quan. Khi đổi model hoặc revision, so sánh Recall@k, MRR hoặc nDCG trên cùng bộ dữ liệu.
+Checking that vectors have the right dimensionality is not enough to conclude a model is suitable. Use a labeled set of sentence pairs or query-document pairs to measure how well it distinguishes relevant content. When changing models or revisions, compare Recall@k, MRR, or nDCG on the same dataset.
 
-Không nên kiểm tra vector bằng cách yêu cầu các giá trị số phải bằng chính xác giữa các lần gọi nếu provider không cam kết tính quyết định và tính ổn định bit-for-bit. Nên kiểm tra cấu trúc, tính hữu hạn, số chiều và chất lượng theo metric nghiệp vụ.
+Do not test vectors by requiring exact numerical equality across calls if the provider does not guarantee determinism and bit-for-bit stability. Check structure, finiteness, dimensionality, and quality using business metrics.
 
-## 9. Quan hệ giữa EmbeddingModel và VectorStore
+## 9. Relationship Between EmbeddingModel and VectorStore
 
-EmbeddingModel tạo vector. VectorStore quản lý việc lưu trữ vector, tài liệu và metadata, sau đó cung cấp các thao tác tìm kiếm tương đồng. Trong luồng tích hợp thông thường, VectorStore được cấu hình với một EmbeddingModel để embedding tài liệu khi thêm và embedding câu hỏi khi tìm kiếm.
+EmbeddingModel generates vectors. VectorStore manages storage of vectors, documents, and metadata, then provides similarity search operations. In a typical integration flow, VectorStore is configured with an EmbeddingModel to embed documents upon insertion and embed queries during search.
 
 ~~~java
 vectorStore.add(documents);
@@ -343,30 +343,30 @@ List<Document> results = vectorStore.similaritySearch(
 );
 ~~~
 
-Đoạn mã thể hiện hai thao tác ở tầng VectorStore. Ứng dụng không cần tự gọi EmbeddingModel.embed(...) cho từng thao tác nếu implementation VectorStore đã quản lý bước embedding. Nếu ứng dụng tự embedding và ghi vector qua API cấp thấp, phải bảo đảm query đi qua cùng embedding profile và cùng quy tắc xử lý.
+The snippet shows two operations at the VectorStore layer. The application does not need to manually call `EmbeddingModel.embed(...)` for each operation if the VectorStore implementation already manages the embedding step. If the application performs manual embedding and writes vectors through a low-level API, it must ensure queries go through the same embedding profile and processing rules.
 
-Không nên cấu hình ingestion và query bằng hai EmbeddingModel độc lập chỉ vì cả hai trả về cùng số chiều. Chúng phải là cùng model/configuration hoặc cặp encoder được huấn luyện để tương thích. Khi thay đổi model, cần embedding lại tài liệu hoặc duy trì index riêng cho profile mới.
+Do not configure ingestion and query with two independent EmbeddingModels simply because both return the same dimensionality. They must be the same model/configuration or an encoder pair trained for compatibility. When changing models, re-embed documents or maintain a separate index for the new profile.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Gọi trực tiếp API provider ở nhiều lớp nghiệp vụ | Phụ thuộc SDK, schema và lỗi riêng của nhà cung cấp lan rộng | Đặt adapter sau EmbeddingModel hoặc interface nội bộ |
-| Chỉ lấy float[] rồi bỏ response metadata | Mất thông tin usage hoặc metadata hữu ích cho vận hành | Dùng request/response khi cần theo dõi chi tiết |
-| Giả định mọi provider hỗ trợ cùng options | Cấu hình có thể bị bỏ qua hoặc bị từ chối | Kiểm tra khả năng của implementation cụ thể |
-| Gửi batch không giới hạn | Rate limit, timeout hoặc payload quá lớn | Chia batch theo giới hạn input/token |
-| Không kiểm tra số chiều | Vector không phù hợp schema hoặc profile | Xác minh dimensions trước khi ghi kho |
-| Retry mọi lỗi | Tăng chi phí và làm nặng thêm lỗi cấu hình | Phân loại lỗi, retry có giới hạn cho lỗi tạm thời |
-| Dùng model khác cho truy vấn và tài liệu | Similarity không còn đáng tin cậy | Dùng profile tương thích và version hóa dữ liệu |
-| Chỉ mock trong mọi cấp kiểm thử | Không phát hiện lỗi cấu hình hoặc giao tiếp provider | Bổ sung integration test có kiểm soát |
+| Calling provider APIs directly across multiple business layers | Provider SDK, schema, and error dependencies spread throughout | Place adapters behind EmbeddingModel or an internal interface |
+| Extracting only float[] and discarding response metadata | Loss of usage information or metadata useful for operations | Use request/response when detailed tracking is needed |
+| Assuming every provider supports the same options | Configuration may be silently ignored or rejected | Check the capabilities of the specific implementation |
+| Sending unbounded batches | Rate limits, timeouts, or oversized payloads | Split batches according to input/token limits |
+| Skipping dimensionality checks | Vectors mismatch schema or profile | Verify dimensions before writing to the store |
+| Retrying all errors | Increases cost and worsens configuration errors | Classify errors and use bounded retries for transient failures |
+| Using different models for queries and documents | Similarity scores become unreliable | Use compatible profiles and version your data |
+| Mocking at every testing level | Configuration or provider communication bugs go undetected | Add controlled integration tests |
 
-## Ghi nhớ
+## Key Takeaways
 
-- EmbeddingModel là hợp đồng Spring AI chuyên biệt cho việc chuyển văn bản thành vector.
-- EmbeddingModel liên hệ với generic Model<I, O> thông qua cặp EmbeddingRequest và EmbeddingResponse.
-- Phương thức embed(...) thuận tiện khi chỉ cần vector; request/response hữu ích khi cần options và metadata.
-- Model API của Spring AI là abstraction Java; API của provider là giao diện cụ thể ở tầng tích hợp bên dưới.
-- Không phải mọi implementation hỗ trợ cùng options, usage fields hoặc giới hạn batch.
-- VectorStore có thể sử dụng EmbeddingModel cho cả ingestion và query; hai phía phải dùng embedding profile tương thích.
-- Kiểm thử cần bao gồm unit test, integration test có kiểm soát và đánh giá chất lượng retrieval.
-- Theo dõi latency, usage, lỗi, quota và chi phí để vận hành pipeline embedding ổn định.
+- EmbeddingModel is the specialized Spring AI contract for converting text into vectors.
+- EmbeddingModel connects to the generic Model<I, O> through the EmbeddingRequest and EmbeddingResponse pair.
+- The `embed(...)` method is convenient when you only need vectors; request/response is useful when options and metadata are needed.
+- Spring AI's Model API is a Java abstraction; the provider API is the concrete interface at the underlying integration layer.
+- Not every implementation supports the same options, usage fields, or batch limits.
+- VectorStore can use EmbeddingModel for both ingestion and querying; both sides must use compatible embedding profiles.
+- Testing should include unit tests, controlled integration tests, and retrieval quality evaluation.
+- Monitor latency, usage, errors, quotas, and cost to operate the embedding pipeline reliably.

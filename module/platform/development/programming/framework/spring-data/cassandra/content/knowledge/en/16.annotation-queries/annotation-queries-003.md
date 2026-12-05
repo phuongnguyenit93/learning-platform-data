@@ -1,126 +1,126 @@
-# Sử dụng SpEL trong phạm vi phiên bản hỗ trợ
+# Using SpEL Within Supported Version Boundaries
 
-Trong **Spring Data Cassandra**, annotation `@Query` dùng để khai báo CQL tường minh trên phương thức repository. Cách thông dụng nhất là viết câu CQL cố định và bind các tham số bằng vị trí hoặc tên. Trên **những phiên bản hỗ trợ expression-based parameters**, Spring Expression Language (**SpEL**) còn có thể được dùng để tính **giá trị bind** từ tham số phương thức.
+In **Spring Data Cassandra**, the `@Query` annotation declares explicit CQL on a repository method. The most common approach is writing a fixed CQL statement and binding parameters positionally or by name. On **versions that support expression-based parameters**, Spring Expression Language (**SpEL**) can also be used to compute **bind values** from method arguments.
 
-Đây không phải cơ chế cho phép chạy truy vấn Cassandra tùy ý như SQL. SpEL được xử lý ở tầng Java/Spring Data; máy chủ **Apache Cassandra vẫn chỉ nhận CQL**, áp dụng các quy tắc về partition key, clustering, index, consistency và paging. Vì vậy, một biểu thức SpEL hợp lệ không làm câu CQL sai mô hình dữ liệu trở thành truy vấn hợp lệ hoặc hiệu quả.
+This is not a mechanism for running arbitrary SQL-like queries against Cassandra. SpEL is evaluated in the Java/Spring Data layer; the **Apache Cassandra server still receives only CQL** and enforces all rules regarding partition keys, clustering, indexes, consistency, and paging. Therefore, a valid SpEL expression will never turn a query that violates the data model into a valid or efficient one.
 
-Bài thuộc chương **Truy vấn @Query** của module **SPRING_DATA_CASSANDRA**. Nội dung tập trung vào **Sử dụng SpEL trong phạm vi phiên bản hỗ trợ**: cú pháp, kiểm tra tương thích, cách dùng có giới hạn, các rủi ro bảo mật và các lựa chọn đơn giản hơn bằng `@Query` thông thường, `CassandraTemplate`, repository fragment hoặc `CqlSession`.
+This lesson belongs to the **@Query Queries** chapter of the **SPRING_DATA_CASSANDRA** module. It focuses on **using SpEL within supported version boundaries**: syntax, compatibility verification, scoped usage, security risks, and simpler alternatives using standard `@Query`, `CassandraTemplate`, repository fragments, or `CqlSession`.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt SpEL với CQL và với việc bind parameters của Java Driver.
-2. Giải thích các mẫu `?#{...}`, `:#{...}` và cách truy cập tham số phương thức theo phiên bản hỗ trợ.
-3. Khai báo một repository query nền tảng không SpEL, rồi phát triển biến thể có SpEL khi thật sự cần.
-4. Hiểu vì sao **khả năng hỗ trợ của module Cassandra và phiên bản Spring Data cụ thể** mới là tiêu chí quyết định.
-5. Bảo vệ query khỏi việc đánh giá biểu thức nhận từ nguồn không tin cậy.
-6. Đảm bảo CQL có đầy đủ partition key và điều kiện clustering hợp lệ.
-7. Xây dựng integration test trên Cassandra thật nhằm xác minh cả parser, binding, query và entity mapping.
-8. Chọn cách thay thế bằng Java/service khi SpEL không hỗ trợ hoặc khiến mã khó bảo trì.
+1. Distinguish SpEL from CQL and from Java Driver parameter binding.
+2. Explain the `?#{...}` and `:#{...}` patterns and how method parameters are accessed on supported versions.
+3. Declare a baseline non-SpEL repository query, then evolve a SpEL variant when genuinely needed.
+4. Understand why **support in your specific Cassandra module and Spring Data version** is the deciding criterion.
+5. Protect queries from evaluating expressions received from untrusted sources.
+6. Ensure CQL includes full partition key and valid clustering conditions.
+7. Build integration tests against real Cassandra to verify parsing, binding, query execution, and entity mapping.
+8. Choose Java/service alternatives when SpEL is unsupported or harms maintainability.
 
-## 2. SpEL nằm ở tầng nào?
+## 2. Which Layer Does SpEL Live In?
 
-**SpEL** là ngôn ngữ biểu thức của Spring Framework. Nó có thể đọc property, gọi accessor của một object hoặc tính giá trị từ một biểu thức Java-like trong **evaluation context** được cung cấp.
+**SpEL** is Spring Framework's expression language. It can read properties, invoke accessors on an object, or evaluate Java-like expressions within a provided **evaluation context**.
 
-Với Spring Data Cassandra, chỉ khi **query binder của phiên bản đang dùng hỗ trợ expression parameters**, một biểu thức nằm trong `@Query` mới được phân tích và đánh giá. Kết quả sau đó được dùng như một **giá trị tham số** của statement.
+With Spring Data Cassandra, an expression inside `@Query` is parsed and evaluated only when **the query binder of the version in use supports expression parameters**. The resulting value is then passed as a **parameter value** to the statement.
 
 ```mermaid
 flowchart TD
     A["Repository method + @Query CQL"] --> B["Spring Data query parser"]
-    B --> C["SpEL evaluation nếu được hỗ trợ"]
-    C --> D["Giá trị Java sau khi tính"]
+    B --> C["SpEL evaluation if supported"]
+    C --> D["Computed Java value"]
     D --> E["Statement bind parameters"]
     E --> F["Apache Cassandra Java Driver"]
-    F --> G["Cassandra kiểm tra và chạy CQL"]
-    G --> H["Row và Spring Data entity mapping"]
+    F --> G["Cassandra validates and executes CQL"]
+    G --> H["Rows and Spring Data entity mapping"]
 ```
 
-Ví dụ minh họa ngữ nghĩa:
+Semantic illustration:
 
 ```text
-Method Java:
+Java Method:
   findForScope(scope)
 
 scope:
   tenantId  = 11111111-1111-1111-1111-111111111111
   studentId = 22222222-2222-2222-2222-222222222222
 
-SpEL ở @Query (nếu bản sử dụng hỗ trợ):
+SpEL in @Query (if supported by your version):
   ?#{[0].tenantId()}
   ?#{[0].studentId()}
 
-Ý nghĩa CQL:
+CQL Semantics:
   WHERE tenant_id = ? AND student_id = ?
 
-Giá trị được bind:
-  UUID thứ nhất và UUID thứ hai
+Bound Values:
+  first UUID and second UUID
 ```
 
-Các biểu thức `?#{...}` là cú pháp phía **Spring Data**, không phải cú pháp CQL có thể chạy trực tiếp trong `cqlsh`.
+Expressions like `?#{...}` are **Spring Data-side syntax**, not CQL syntax that can run directly in `cqlsh`.
 
-**Quy tắc:** SpEL tạo ra *giá trị*, không tạo ra thiết kế partition key, không làm Java Driver tự hiểu một lược đồ mới và không thay đổi đường thực thi của Cassandra.
+**Rule:** SpEL produces *values*; it does not design partition keys, teach the Java Driver a new schema, or change Cassandra's execution path.
 
-## 3. Phạm vi hỗ trợ và nguyên tắc tương thích
+## 3. Support Scope and Compatibility Principles
 
-Spring Data Commons cung cấp hạ tầng query và value expression chung cho nhiều module. Nhưng **Spring Data JPA, Cassandra, MongoDB và những module khác không bảo đảm hỗ trợ cùng một tập tính năng**.
+Spring Data Commons provides shared query and value-expression infrastructure across modules. However, **Spring Data JPA, Cassandra, MongoDB, and other modules do not guarantee identical feature support**.
 
-Tài liệu API `StringBasedCassandraQuery` của Spring Data Cassandra 4.5 mô tả string-based queries có hỗ trợ **named**, **index-based** và **expression parameters**. Tài liệu **Value Expressions Fundamentals** của Spring Data Cassandra cũng mô tả cách dùng SpEL và property placeholders trong bối cảnh query methods.
+The Spring Data Cassandra 4.5 API documentation for `StringBasedCassandraQuery` states that string-based queries support **named**, **index-based**, and **expression parameters**. The **Value Expressions Fundamentals** documentation for Spring Data Cassandra also describes SpEL and property placeholders in query methods.
 
-Tuy vậy, những điều sau **không được tự suy luận**:
+Nevertheless, you **must not assume** any of the following:
 
-- Không có nghĩa mọi cú pháp SpEL trong ví dụ **JPA/JPQL** cũng chạy trên Cassandra.
-- Không có nghĩa cả `?#{...}` và `:#{...}` đều có hành vi hoàn toàn giống nhau ở mọi bản.
-- Không có nghĩa mọi function/bean trong Spring container đều được công khai cho query evaluation context.
-- Không có nghĩa có thể dùng SpEL để thay tên **keyspace**, **table** hoặc **column** động.
-- Không có nghĩa Spring Data Cassandra bản cũ có khả năng này chỉ vì ứng dụng có thư viện `spring-expression`.
+- Not every SpEL pattern seen in **JPA/JPQL** examples works in Cassandra.
+- `?#{...}` and `:#{...}` do not necessarily behave identically across every release.
+- Not every function or bean in the Spring container is exposed to the query evaluation context.
+- You cannot use SpEL to dynamically substitute **keyspace**, **table**, or **column** names.
+- Older Spring Data Cassandra versions do not gain this capability merely because `spring-expression` is on the classpath.
 
-### 3.1. Ma trận quyết định
+### 3.1. Decision Matrix
 
-| Cách dùng | Ý nghĩa | Điều cần xác minh |
+| Usage | Meaning | What to Verify |
 | --- | --- | --- |
-| `?0`, `?1` | Tham số theo vị trí | Cú pháp positional binding của Spring Data Cassandra |
-| `:tenantId` | Tham số theo tên | `@Param` hoặc cách tìm tên tham số ở phiên bản hiện tại |
-| `?#{[0]}` | Đánh giá tham số method vị trí 0 | Có expression binding trong string `@Query` hay không |
-| `?#{[0].tenantId()}` | Gọi accessor từ object tham số | Parser, SpEL property/method access và kiểu trả về |
-| `:#{#scope.tenantId()}` | Đánh giá một named parameter | Named expression binding cùng `@Param("scope")` |
-| `?${some.config.property}` | Spring property placeholder theo vị trí | Query value expressions của phiên bản, không phải CQL |
-| `@Value("#{target...}")` | SpEL trên projection | Cơ chế projection, **khác** với SpEL trong `@Query` |
+| `?0`, `?1` | Positional parameter | Positional binding syntax of Spring Data Cassandra |
+| `:tenantId` | Named parameter | `@Param` or parameter-name discovery in the current version |
+| `?#{[0]}` | Evaluate positional method argument 0 | Whether expression binding is supported in string `@Query` |
+| `?#{[0].tenantId()}` | Invoke accessor on parameter object | Parser, SpEL property/method access, and return type |
+| `:#{#scope.tenantId()}` | Evaluate a named parameter | Named expression binding together with `@Param("scope")` |
+| `?${some.config.property}` | Positional Spring property placeholder | Version's query value expressions, not CQL |
+| `@Value("#{target...}")` | SpEL on projections | Projection mechanism, **different** from SpEL inside `@Query` |
 
-Cú pháp `?${some.property}` trong bảng chỉ minh họa dạng value expression của Spring Data; khả năng xử lý ở repository Cassandra vẫn phải xác minh theo phiên bản.
+The `?${some.property}` syntax in the table only illustrates Spring Data value expressions; repository support in Cassandra must still be verified for your exact version.
 
-### 3.2. Cần kiểm tra phiên bản nào?
+### 3.2. Which Versions Should You Check?
 
-Trước khi sử dụng SpEL trong production, lưu lại:
+Before using SpEL in production, record:
 
-1. Phiên bản **Spring Boot** và release train dependency management.
-2. Phiên bản **Spring Data Cassandra** và **Spring Data Commons**.
-3. Phiên bản Java, Java Driver và Apache Cassandra.
-4. Repository đang dùng **imperative** hay **reactive**.
-5. Mẫu cú pháp SpEL muốn dùng.
-6. Kết quả test bằng repository proxy thật trên Cassandra test.
+1. **Spring Boot** version and release-train dependency management.
+2. **Spring Data Cassandra** and **Spring Data Commons** versions.
+3. Java, Java Driver, and Apache Cassandra versions.
+4. Whether the repository is **imperative** or **reactive**.
+5. The exact SpEL syntax pattern you intend to use.
+6. Test results via the real repository proxy against test Cassandra.
 
-Một code snippet trong tài liệu phiên bản mới không đủ làm chứng cứ cho phiên bản cũ. Khi nâng cấp, hãy dùng BOM tương thích với Spring Boot, không thay tùy tiện riêng một JAR Spring Data và mặc định rằng mọi dependency liên quan vẫn đồng bộ.
+A snippet from newer documentation is not proof for an older release. When upgrading, rely on the Spring Boot-compatible BOM rather than swapping a single Spring Data JAR arbitrarily and assuming everything stays aligned.
 
-### 3.3. Vì sao bài dùng ví dụ có điều kiện?
+### 3.3. Why This Lesson Uses Conditional Examples
 
-Bài sẽ đánh dấu rõ:
+This lesson clearly distinguishes:
 
-- **Baseline:** truy vấn tĩnh `@Query` không cần SpEL.
-- **Candidate:** cú pháp expression parameter chỉ bật sau khi xác nhận bằng tài liệu/API và integration test của phiên bản đang dùng.
-- **Anti-pattern:** dùng expression để ghép CQL hoặc đưa mã SpEL từ client vào hệ thống.
+- **Baseline:** static `@Query` queries without SpEL.
+- **Candidate:** expression parameter syntax enabled only after verifying documentation/APIs and integration tests on the target version.
+- **Anti-pattern:** using expressions to assemble CQL strings or feeding client-supplied SpEL into the system.
 
-Sự phân biệt này tránh việc người học sao chép code chạy được ở một release train nhưng thất bại khi ứng dụng khởi động ở release khác.
+This distinction prevents copying code that runs on one release train only to fail at startup on another.
 
-## 4. Thiết kế bảng theo truy vấn trước khi viết SpEL
+## 4. Query-Driven Table Design Before Writing SpEL
 
-Một ứng dụng học tập cần:
+A learning application needs:
 
 ```text
 GET /tenants/{tenantId}/students/{studentId}/enrollments
 ```
 
-Truy vấn trả các đăng ký của **một học viên trong một tenant**, mới nhất trước. Giả sử keyspace `learning` đã tồn tại.
+The query returns enrollments for **one student in one tenant**, newest first. Assume keyspace `learning` already exists.
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
@@ -134,16 +134,16 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, enrollment_id ASC);
 ```
 
-| Cột | Vai trò | Hệ quả |
+| Column | Role | Consequence |
 | --- | --- | --- |
-| `tenant_id` | Partition key phần 1 | Cần để định vị partition |
-| `student_id` | Partition key phần 2 | Cần cùng `tenant_id` |
-| `enrolled_at` | Clustering column 1 | Sắp thứ tự theo thời điểm |
-| `enrollment_id` | Clustering column 2 | Phân biệt các hàng cùng thời điểm |
-| `course_id` | Regular column | Không tự tạo đường truy vấn theo course ID |
-| `status` | Regular column | Không mặc định lọc trên toàn bảng được |
+| `tenant_id` | Partition key part 1 | Required to locate partition |
+| `student_id` | Partition key part 2 | Required alongside `tenant_id` |
+| `enrolled_at` | Clustering column 1 | Orders rows by timestamp |
+| `enrollment_id` | Clustering column 2 | Distinguishes rows with identical timestamps |
+| `course_id` | Regular column | Does not provide a lookup path by course ID |
+| `status` | Regular column | Cannot be filtered table-wide by default |
 
-CQL đọc chính:
+Primary read CQL:
 
 ```sql
 SELECT *
@@ -151,13 +151,13 @@ FROM learning.enrollments_by_student
 WHERE tenant_id = ? AND student_id = ?;
 ```
 
-Cassandra có thể xác định logical partition từ **đầy đủ hai thành phần** của partition key. Truy vấn chỉ dùng `tenant_id` không đủ để xác định partition cụ thể; truy vấn chỉ dùng `status` cũng không có access path theo schema này.
+Cassandra can locate the logical partition only from **both components** of the partition key. Querying by `tenant_id` alone cannot identify a single partition, and querying by `status` alone has no access path under this schema.
 
-Một biểu thức SpEL dù có tính `status = "ACTIVE"` cũng không làm query theo `status` trở nên phù hợp với bảng.
+Even a SpEL expression computing `status = "ACTIVE"` does not make a query on `status` valid for this table.
 
-## 5. Entity mapping và repository nền tảng
+## 5. Entity Mapping and Baseline Repository
 
-### 5.1. Composite primary key
+### 5.1. Composite Primary Key
 
 ```java
 import java.io.Serializable;
@@ -189,7 +189,7 @@ public class StudentEnrollmentKey implements Serializable {
 
     protected StudentEnrollmentKey() {}
 
-    // Constructor, getters/setters, equals/hashCode theo tất cả thành phần khóa.
+    // Constructor, getters/setters, equals/hashCode covering all key components.
 }
 ```
 
@@ -220,13 +220,13 @@ public class EnrollmentByStudent {
     public UUID getCourseId() { return courseId; }
     public String getStatus() { return status; }
 
-    // Constructor/setters cho mapping theo phiên bản đang dùng.
+    // Constructor/setters for mapping according to the version in use.
 }
 ```
 
-Đây là mã minh họa rút gọn; lớp Java dùng trong dự án thực phải có constructor, accessors và identity contract đầy đủ.
+This is abbreviated illustrative code; production Java classes must provide complete constructors, accessors, and identity contracts.
 
-### 5.3. Baseline @Query không SpEL
+### 5.3. Baseline @Query Without SpEL
 
 ```java
 import java.util.List;
@@ -248,13 +248,13 @@ public interface EnrollmentRepository
 }
 ```
 
-Query trên dùng binding theo vị trí, không nối input thành chuỗi CQL. Nếu chỉ cần hai UUID, **đây thường là phương án tốt hơn việc thêm SpEL**.
+This query uses positional binding without concatenating input into the CQL string. When you only need two UUIDs, **this is usually better than adding SpEL**.
 
-Trong Spring Data Cassandra, `?0` và `?1` là dạng tham số positional dùng trong nhiều ví dụ repository CQL. Luôn kiểm tra theo version cụ thể, nhất là khi đang nâng cấp từ bản cũ.
+In Spring Data Cassandra, `?0` and `?1` are the positional placeholders used across repository CQL examples. Always verify against your specific version, especially when upgrading from older releases.
 
-## 6. SpEL theo vị trí: lấy giá trị từ object tham số
+## 6. Positional SpEL: Extracting Values from a Parameter Object
 
-Đôi khi tầng service đã có object chứa cùng hai ID:
+Sometimes the service layer already holds an object containing both IDs:
 
 ```java
 import java.util.Objects;
@@ -269,14 +269,14 @@ public record StudentScope(UUID tenantId, UUID studentId) {
 }
 ```
 
-Nếu query engine của Spring Data Cassandra đang dùng **hỗ trợ expression binding**, có thể khai báo method nhận một object thay vì hai UUID.
+If your Spring Data Cassandra query engine **supports expression binding**, you can declare a method accepting that single object instead of two UUIDs.
 
 ```java
 import java.util.List;
 
 import org.springframework.data.cassandra.repository.Query;
 
-// Method minh họa: đặt bên trong EnrollmentRepository đã được Spring Data quản lý.
+// Illustrative method: place inside the Spring Data-managed EnrollmentRepository.
 @Query("""
     SELECT *
     FROM learning.enrollments_by_student
@@ -286,19 +286,19 @@ import org.springframework.data.cassandra.repository.Query;
 List<EnrollmentByStudent> findForScope(StudentScope scope);
 ```
 
-Giải thích:
+Explanation:
 
-- `[0]` đại diện **tham số đầu tiên** của method.
-- `.tenantId()` gọi accessor record, trả một `UUID`.
-- `.studentId()` trả `UUID` thứ hai.
-- Spring Data phải biến các giá trị đã đánh giá thành **bind values** phù hợp với cột CQL `uuid`.
-- Cassandra nhận câu query có `WHERE tenant_id = ? AND student_id = ?`.
+- `[0]` represents the **first parameter** of the method.
+- `.tenantId()` calls the record accessor, returning a `UUID`.
+- `.studentId()` returns the second `UUID`.
+- Spring Data must convert the evaluated results into **bind values** compatible with CQL `uuid` columns.
+- Cassandra receives `WHERE tenant_id = ? AND student_id = ?`.
 
-Đoạn code là **candidate cần test**; không cam kết chạy trên mọi phiên bản. Việc một biểu thức được SpEL parser hiểu không chứng minh rằng Cassandra query binder cũng chấp nhận syntax và mapping kết quả.
+This snippet is a **candidate to test**; it is not guaranteed to work on every version. Knowing that the SpEL parser understands an expression does not prove that the Cassandra query binder accepts the syntax and maps the result.
 
-### 6.1. Fallback đơn giản nhất
+### 6.1. Simplest Fallback
 
-Khi SpEL không được hỗ trợ hoặc không cần thiết, chuyển logic bóc property vào Java service:
+When SpEL is unsupported or unnecessary, extract the properties in the Java service:
 
 ```java
 import java.util.List;
@@ -322,19 +322,19 @@ public class EnrollmentService {
 }
 ```
 
-Cách này rõ ràng, không có rủi ro parser expression, và thường dễ debug hơn. **Không cần ép mọi truy vấn vào SpEL** chỉ để repository nhận một object.
+This approach is clear, carries zero expression-parser risk, and is usually easier to debug. **Do not force every query into SpEL** just to pass a single object to the repository.
 
-### 6.2. Truy cập bằng method hay property?
+### 6.2. Method Access vs. Property Access?
 
-Một Java record có accessor `tenantId()`. Với class thường, SpEL có thể sử dụng property `tenantId` nếu có getter `getTenantId()`. Hỗ trợ truy cập property, method và reflection phụ thuộc evaluation context được tạo bởi phiên bản Spring Data.
+A Java record exposes accessor `tenantId()`. For a regular class, SpEL can read property `tenantId` if `getTenantId()` exists. Support for property access, method calls, and reflection depends on the evaluation context created by your Spring Data version.
 
-Để tránh mơ hồ, nên dùng accessor Java đúng contract và **kiểm thử expression thực tế**. Nếu property path phức tạp, đưa logic vào Java rồi bind các giá trị đã tính.
+To avoid ambiguity, use Java accessors matching the contract and **test the actual expression**. If property paths grow complex, compute the values in Java and bind scalars.
 
-## 7. Named parameters và named SpEL
+## 7. Named Parameters and Named SpEL
 
-Khi có nhiều tham số, đặt tên giúp review CQL dễ hơn.
+With many parameters, naming makes CQL reviews easier.
 
-### 7.1. Binding có tên, không dùng SpEL
+### 7.1. Named Binding Without SpEL
 
 ```java
 import java.util.List;
@@ -343,7 +343,7 @@ import java.util.UUID;
 import org.springframework.data.cassandra.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-// Method thuộc một repository interface.
+// Method belonging to a repository interface.
 @Query("""
     SELECT *
     FROM learning.enrollments_by_student
@@ -356,16 +356,16 @@ List<EnrollmentByStudent> findNamed(
 );
 ```
 
-Cần kiểm tra syntax named parameters của dòng Spring Data Cassandra đang dùng. Với `@Param`, tên nguồn của bind value được thể hiện rõ trong Java, không phụ thuộc hoàn toàn metadata tên tham số compile.
+Verify named-parameter syntax in your Spring Data Cassandra release line. With `@Param`, the source name of each bind value is explicit in Java rather than relying completely on compiled parameter-name metadata.
 
-### 7.2. Named expression có điều kiện
+### 7.2. Conditional Named Expressions
 
-Spring Data Value Expressions mô tả dạng `:#{...}` trong những module và phiên bản có hỗ trợ. Với Cassandra, xem mẫu sau là **bài test tương thích**, không phải cú pháp phổ quát:
+Spring Data Value Expressions describe the `:#{...}` form in supporting modules and versions. For Cassandra, treat the following pattern as a **compatibility test** rather than universal syntax:
 
 ```java
 import org.springframework.data.repository.query.Param;
 
-// Method thuộc repository interface và cần test trên Cassandra thật.
+// Method belonging to a repository interface; must be tested against real Cassandra.
 @Query("""
     SELECT *
     FROM learning.enrollments_by_student
@@ -377,13 +377,13 @@ List<EnrollmentByStudent> findNamedScope(
 );
 ```
 
-`#scope` trỏ tới tham số được đặt tên. Không có `@Param("scope")` hoặc query evaluation context tương thích, expression có thể không resolve.
+`#scope` points to the named parameter. Without `@Param("scope")` or a compatible query evaluation context, the expression may fail to resolve.
 
-**Khuyến nghị:** nếu bản đang dùng không nhận `:#{...}`, đừng cố ghép UUID thành literal CQL. Chuyển sang query scalar `:tenantId`/`:studentId` hoặc `?0`/`?1`.
+**Recommendation:** if your version does not accept `:#{...}`, do not resort to formatting UUIDs into CQL literals. Switch to scalar `:tenantId`/`:studentId` or `?0`/`?1`.
 
-## 8. Biểu thức với khoảng thời gian: đúng partition và clustering
+## 8. Expressions with Time Windows: Correct Partition and Clustering
 
-Ví dụ cần lấy đăng ký của học viên trong khoảng `[from, until)`. Tạo object miền có ràng buộc:
+Suppose you need student enrollments in the interval `[from, until)`. Create a constrained domain object:
 
 ```java
 import java.time.Instant;
@@ -409,7 +409,7 @@ public record EnrollmentWindow(
 }
 ```
 
-CQL phù hợp:
+Matching CQL:
 
 ```sql
 SELECT *
@@ -420,10 +420,10 @@ WHERE tenant_id = ?
   AND enrolled_at < ?;
 ```
 
-Ứng dụng có thể dùng SpEL để trích các giá trị từ record, **nếu đã xác nhận version hỗ trợ**:
+The application can use SpEL to extract values from the record, **once version support is confirmed**:
 
 ```java
-// Method thuộc repository interface; chỉ dùng khi đã kiểm thử.
+// Method belonging to a repository interface; use only after testing.
 @Query("""
     SELECT *
     FROM learning.enrollments_by_student
@@ -435,43 +435,43 @@ WHERE tenant_id = ?
 List<EnrollmentByStudent> findInWindow(EnrollmentWindow window);
 ```
 
-Truy vấn trên vẫn chỉ sử dụng bốn **bind values**. SpEL không cho phép Cassandra tìm toàn bộ hàng với arbitrary date filter; hiệu quả của nó đến từ việc đã định vị đúng partition và áp dụng range trên clustering column đầu tiên.
+The query above still uses four **bind values**. SpEL does not enable Cassandra to scan all rows with arbitrary date filters; its efficiency comes from targeting the exact partition and applying a range on the first clustering column.
 
-Nếu method chỉ đơn giản trả bốn scalar, cách dễ kiểm soát hơn là `@Query` chứa `?0`/`?1`/`?2`/`?3` và service gọi bằng các accessor tương ứng.
+If the method simply passes four scalars, a more controllable option is `@Query` with `?0`/`?1`/`?2`/`?3` called from the service using the record's accessors.
 
-## 9. Phân biệt SpEL với property placeholders
+## 9. Distinguishing SpEL from Property Placeholders
 
-Tài liệu Spring Data có khái niệm **Value Expressions**, gồm SpEL và property placeholder.
+Spring Data documentation defines **Value Expressions**, covering both SpEL and property placeholders.
 
-| Dạng | Mục tiêu | Ví dụ khái niệm |
+| Form | Target | Conceptual Example |
 | --- | --- | --- |
-| `#{...}` | Biểu thức SpEL | `#{1 + 2}` |
-| `?#{...}` | Biểu thức cho tham số query theo vị trí | `?#{[0]}` |
-| `:#{...}` | Biểu thức cho named parameter | `:#{#scope.tenantId()}` |
-| `${config.name}` | Placeholder property | Nạp từ Spring `Environment` |
-| `?${config.name}` | Placeholder dùng trong query value expression khi hỗ trợ | Không phải CQL identifier |
+| `#{...}` | SpEL expression | `#{1 + 2}` |
+| `?#{...}` | Expression for positional query parameter | `?#{[0]}` |
+| `:#{...}` | Expression for named parameter | `:#{#scope.tenantId()}` |
+| `${config.name}` | Property placeholder | Loaded from Spring `Environment` |
+| `?${config.name}` | Placeholder in query value expressions when supported | Not a CQL identifier |
 
-Hai dạng `${config.name}` và `?${config.name}` là property placeholders của Spring trong những ngữ cảnh được hỗ trợ; chúng không phải biến CQL do máy chủ Cassandra xử lý.
+Both `${config.name}` and `?${config.name}` are Spring property placeholders in supported contexts; they are not CQL variables evaluated by the Cassandra server.
 
-### Có thể chọn bảng hoặc keyspace bằng placeholder không?
+### Can Placeholders Select a Table or Keyspace?
 
-**Không nên** sử dụng cú pháp này như một cách chọn tên bảng tùy ý theo request. CQL parameter binding dành cho **giá trị**, không phải arbitrary identifiers. Việc chọn keyspace, bảng hoặc cột phải được quản lý bởi schema và configuration được phê duyệt.
+**Do not** use this syntax to pick arbitrary table names per request. CQL parameter binding is for **values**, not arbitrary identifiers. Keyspace, table, and column selection must be governed by approved schemas and configuration.
 
-Ví dụ **không làm**:
+Example of **what not to do**:
 
 ```java
-// Anti-pattern: lấy tên bảng từ request rồi nối vào CQL.
+// Anti-pattern: taking the table name from the request and concatenating it into CQL.
 String query = "SELECT * FROM " + request.getTableName()
              + " WHERE tenant_id = ?";
 ```
 
-Nếu sản phẩm có nhiều bảng do query-driven design, chọn DAO/repository thích hợp theo một allowlist rõ ràng. Không để client tùy ý quyết định đối tượng dữ liệu được truy cập.
+If the product uses multiple tables from query-driven design, select the appropriate DAO/repository from an explicit allowlist. Never let clients choose the accessed data object arbitrarily.
 
-## 10. @Query SpEL khác @Value trên projection
+## 10. @Query SpEL vs. @Value on Projections
 
-SpEL có thể xuất hiện ở cả query và projection, nhưng hai cơ chế có vai trò khác nhau.
+SpEL can appear in both queries and projections, but the two mechanisms play different roles.
 
-### 10.1. Expression trong @Query
+### 10.1. Expressions in @Query
 
 ```java
 @Query("""
@@ -483,9 +483,9 @@ SpEL có thể xuất hiện ở cả query và projection, nhưng hai cơ chế
 List<EnrollmentByStudent> findForScope(StudentScope scope);
 ```
 
-Khi được hỗ trợ, expression tính **giá trị tham số trước khi gửi query**.
+When supported, the expression computes **parameter values before sending the query**.
 
-### 10.2. SpEL trong @Value của projection
+### 10.2. SpEL in Projection @Value
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -499,106 +499,106 @@ public interface EnrollmentLabelView {
 }
 ```
 
-Đây là biểu thức khi mapping/projection dữ liệu thành một view phía Java. Nó **không** viết lại `WHERE` và **không** thay partition key.
+This expression runs while mapping/projecting fetched data into a Java view. It **does not** rewrite `WHERE` and **does not** change the partition key.
 
-Open projection dùng SpEL có thể làm mất một số khả năng tối ưu chỉ đọc những cột cần thiết, vì expression có thể truy cập nhiều property của target. Đừng kết luận rằng `@Value` hoạt động thì `@Query` expression cũng hoạt động trên mọi version: chúng có các đường thực thi khác nhau.
+Open projections using SpEL can disable certain column-pruning optimizations because the expression might access multiple target properties. Do not assume that because `@Value` works, `@Query` expressions will also work in every version—they follow different execution paths.
 
-## 11. Bảo mật: chỉ đánh giá biểu thức tin cậy
+## 11. Security: Only Evaluate Trusted Expressions
 
-SpEL là một ngôn ngữ biểu thức mạnh. Vì thế, **không nhận nguyên văn source SpEL từ client** rồi đánh giá nó bằng `SpelExpressionParser` hoặc chèn vào annotation/query builder.
+SpEL is a powerful expression language. Therefore, **never accept raw SpEL source from clients** and evaluate it with `SpelExpressionParser` or inject it into annotations/query builders.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
-// KHÔNG LÀM: request.getExpression() là dữ liệu do client cung cấp.
+// DO NOT DO THIS: request.getExpression() is client-supplied data.
 Expression expression = new SpelExpressionParser()
         .parseExpression(request.getExpression());
 
 Object result = expression.getValue();
 ```
 
-Biểu thức trong `@Query` nên là **literal cố định trong source code tin cậy**, còn dữ liệu do client gửi chỉ được truyền dưới dạng **giá trị bind đã validate**.
+Expressions in `@Query` must be **fixed literals in trusted source code**, while client-supplied data is passed strictly as **validated bind values**.
 
-Một số quy tắc quan trọng:
+Important rules:
 
-- Xác thực quyền truy cập `tenantId` ở service/security, không chỉ tin field trong request.
-- Không gọi bean I/O, truy cập mạng hoặc thực hiện side effects từ expression.
-- Không để expression quyết định tên bảng/keyspace nhận từ HTTP.
-- Không ghi giá trị nhạy cảm vào log chỉ để debug SpEL.
-- Tránh mở rộng evaluation context với quá nhiều hàm hoặc bean không cần thiết.
-- Nếu cần xử lý nhiều nhánh hoặc logic nghiệp vụ, đặt trong Java service/helper được test riêng.
-- Giới hạn time window, result size và tần suất query để tránh hot partitions.
+- Verify access rights to `tenantId` in the service/security layer instead of trusting fields in the request.
+- Do not invoke I/O beans, network calls, or side effects from expressions.
+- Do not let expressions pick table/keyspace names from HTTP input.
+- Do not log sensitive values solely to debug SpEL.
+- Avoid exposing unnecessary functions or beans in the evaluation context.
+- When branching or business logic is needed, put it in a separately tested Java service/helper.
+- Bound time windows, result sizes, and query rates to prevent hot partitions.
 
-**SpEL không tự ngăn một người dùng đoán `studentId` của người khác.** Authorization vẫn là trách nhiệm riêng và phải được áp dụng trước truy vấn.
+**SpEL does not prevent one user from guessing another user's `studentId`.** Authorization remains a separate responsibility that must run before the query.
 
-## 12. Giới hạn của Apache Cassandra vẫn giữ nguyên
+## 12. Apache Cassandra Limits Still Apply
 
-### 12.1. Thiếu partition key
+### 12.1. Missing Partition Key
 
 ```sql
--- Không phải đường truy cập hợp lệ mặc định cho bảng có
+-- Not a valid default access path for a table with
 -- partition key ((tenant_id, student_id)).
 SELECT *
 FROM learning.enrollments_by_student
 WHERE tenant_id = ?;
 ```
 
-Không có SpEL nào biến `tenant_id` đơn lẻ thành partition key hoàn chỉnh.
+No SpEL expression can turn `tenant_id` alone into a complete partition key.
 
-### 12.2. Lọc regular column
+### 12.2. Filtering a Regular Column
 
 ```sql
--- Cần mô hình đọc/index phù hợp; không mặc định hợp lệ/hiệu quả.
+-- Requires a suitable read model/index; not valid/efficient by default.
 SELECT *
 FROM learning.enrollments_by_student
 WHERE status = ?;
 ```
 
-`status` chỉ là regular column. Dùng expression trả `"ACTIVE"` không tạo index hoặc chọn đúng partition.
+`status` is only a regular column. An expression returning `"ACTIVE"` neither creates an index nor selects a partition.
 
-### 12.3. Paging khác OFFSET
+### 12.3. Paging Differs from OFFSET
 
-Cassandra sử dụng **paging state** để tiếp tục cùng một truy vấn và bind values. Nó không hỗ trợ offset pagination tùy ý như hệ SQL quan hệ.
+Cassandra uses **paging state** to resume the exact same query and bind values. It does not support arbitrary offset pagination like relational SQL databases.
 
-- `LIMIT 20` giới hạn số hàng tối đa của toàn query.
-- Page size 20 liên quan kích thước một lần fetch, không phải toàn bộ kết quả.
-- Paging state cần dùng với cùng CQL và tham số; không dùng token của học viên A để truy vấn học viên B.
-- Dữ liệu có thể biến động giữa hai page; không mặc định có snapshot bất biến.
+- `LIMIT 20` caps the total rows returned by the whole query.
+- A page size of 20 governs how many rows are fetched per trip, not the total result count.
+- Paging state must be used with the same CQL and parameters; do not reuse student A's token to query student B.
+- Data may change between pages; there is no immutable snapshot guarantee.
 
-SpEL chỉ cung cấp bind values; nó không quản lý cursor API hoặc xác thực token paging.
+SpEL only supplies bind values; it does not manage cursor APIs or validate paging tokens.
 
-### 12.4. Consistency và nhiều bảng
+### 12.4. Consistency and Multiple Tables
 
-Các mức `LOCAL_ONE`, `LOCAL_QUORUM` phụ thuộc replication factor, datacenter và yêu cầu đọc/ghi. Việc dùng SpEL **không thay consistency**.
+Levels like `LOCAL_ONE` and `LOCAL_QUORUM` depend on replication factor, datacenters, and read/write requirements. Using SpEL **does not alter consistency**.
 
-Ghi cùng dữ liệu vào hai bảng phi chuẩn hóa không được biến thành transaction ACID chỉ vì nằm trong một repository method. Nếu một lần ghi thành công, lần kia timeout, ứng dụng cần idempotency, retry, đối soát và nguồn sự thật rõ ràng.
+Writing the same data to two denormalized tables does not become an ACID transaction just because it occurs within one repository method. If one write succeeds and the other times out, the application needs idempotency, retries, reconciliation, and a clear source of truth.
 
-### 12.5. Timeout, tombstone và hiệu năng
+### 12.5. Timeouts, Tombstones, and Performance
 
-Một query có expression đơn giản vẫn chậm khi partition quá lớn, có tombstone nhiều hoặc cluster đang quá tải. Khi lỗi xuất hiện, cần kiểm tra CQL, partition size, p95/p99 latency, driver metrics và consistency trước khi quy mọi vấn đề cho SpEL.
+A query with a simple expression can still be slow if the partition is oversized, contains many tombstones, or the cluster is overloaded. When failures occur, inspect CQL, partition sizes, p95/p99 latency, driver metrics, and consistency before blaming SpEL.
 
-## 13. Chi phí và khả năng bảo trì
+## 13. Cost and Maintainability
 
-SpEL cần được phân tích/đánh giá trong runtime; Spring Data có cơ chế cache những thành phần thích hợp tùy version, nhưng kết quả expression vẫn phải tương ứng với tham số của mỗi lần gọi. Không nên đặt code I/O hoặc tính toán nặng trong annotation.
+SpEL must be parsed and evaluated at runtime; Spring Data caches components appropriately depending on version, yet expression evaluation still runs against each call's arguments. Never place I/O or heavy computation inside annotations.
 
-| Nhu cầu | Cách phù hợp | Lý do |
+| Need | Appropriate Approach | Reason |
 | --- | --- | --- |
-| Hai UUID rõ ràng | `@Query` và `?0`/`?1` | Đơn giản, dễ kiểm thử |
-| Một object chứa hai UUID | SpEL nếu version hỗ trợ, hoặc bóc ở service | Cân nhắc lợi ích với độ phức tạp |
-| Truy vấn khoảng thời gian với validation | Java record/helper rồi bind scalar | Dễ kiểm tra ranh giới |
-| Nhiều nhánh query động | Repository fragment/`CassandraTemplate` | CQL minh bạch hơn |
-| Điều khiển paging state chi tiết | Java Driver/DAO | SpEL không xử lý pagination |
-| Dữ liệu cần chuyển đổi kiểu nghiệp vụ | `CassandraCustomConversions` hoặc service | Không đưa mọi conversion vào query expression |
-| Cần lọc theo cột regular | Thiết kế bảng theo truy vấn hoặc index được đánh giá | Không phụ thuộc SpEL |
-| Query throughput lớn | Benchmark baseline và expression | Tránh overhead không cần thiết |
+| Two clear UUIDs | `@Query` with `?0`/`?1` | Simple and easy to test |
+| An object holding two UUIDs | SpEL if version supports it, or unwrap in service | Weigh convenience against complexity |
+| Time-window query with validation | Java record/helper then bind scalars | Easy to validate boundaries |
+| Dynamic multi-branch queries | Repository fragment/`CassandraTemplate` | More transparent CQL |
+| Fine-grained paging state control | Java Driver/DAO | SpEL does not handle pagination |
+| Business type conversion | `CassandraCustomConversions` or service | Keep conversions out of query expressions |
+| Filtering on a regular column | Query-driven table or evaluated index | Does not depend on SpEL |
+| High-throughput queries | Benchmark baseline vs. expression | Avoid unnecessary overhead |
 
-Một nguyên tắc thực dụng: **nếu Java service một dòng rõ ràng hơn biểu thức SpEL trong chuỗi, chọn Java service**. Annotation CQL khó refactor tự động và lỗi có thể chỉ bộc lộ lúc khởi tạo repository hoặc lúc thực thi query.
+A practical rule: **if a one-line Java service method is clearer than a SpEL string inside an annotation, choose the Java service**. String-based CQL annotations are hard to refactor automatically, and errors may only surface at repository startup or query execution.
 
-## 14. Imperative và reactive repositories
+## 14. Imperative and Reactive Repositories
 
-Spring Data Cassandra hỗ trợ repository imperative và reactive. Nhiều query semantics tương đồng, nhưng không nên suy ra **mọi expression evaluation và extension** đều hỗ trợ y hệt nhau.
+Spring Data Cassandra supports both imperative and reactive repositories. Many query semantics match, but you should not assume **every expression evaluation and extension** is supported identically.
 
-Baseline reactive có thể là:
+A reactive baseline might look like:
 
 ```java
 import java.util.UUID;
@@ -621,28 +621,28 @@ public interface ReactiveEnrollmentRepository
 }
 ```
 
-Nếu cần `?#{...}` trong reactive query, hãy **test riêng** với reactive repository proxy. Không gọi `CqlSession.execute(...)` blocking ngay trong reactive event loop khi ứng dụng yêu cầu non-blocking.
+If you need `?#{...}` in a reactive query, **test it separately** against the reactive repository proxy. Never invoke blocking `CqlSession.execute(...)` on a reactive event loop when the application requires non-blocking execution.
 
-## 15. Kiểm thử SpEL trong @Query bằng Cassandra thật
+## 15. Testing @Query SpEL Against Real Cassandra
 
-### 15.1. Vì sao unit test parser chưa đủ?
+### 15.1. Why Parser Unit Tests Are Not Enough
 
-Một test gọi `new SpelExpressionParser().parseExpression(...)` có thể xác minh cú pháp SpEL, nhưng **không xác minh** Spring Data Cassandra `@Query` có nhận expression, bind đúng kiểu `UUID`/`Instant`, giải quyết entity mapping và tạo CQL hợp lệ.
+A test calling `new SpelExpressionParser().parseExpression(...)` verifies SpEL syntax, but **does not verify** whether Spring Data Cassandra `@Query` accepts the expression, binds `UUID`/`Instant` types properly, resolves entity mapping, or produces valid CQL.
 
-Vì vậy cần integration test qua **repository proxy** với Cassandra thực: Testcontainers hoặc cluster test riêng, không dùng production.
+Therefore, write integration tests through the **repository proxy** against real Cassandra—using Testcontainers or a dedicated test cluster, never production.
 
-### 15.2. Chuẩn bị
+### 15.2. Preparation
 
-1. Chọn đúng bộ Spring Boot, Spring Data Cassandra, Commons và Driver giống ứng dụng.
-2. Dựng Cassandra test, tạo keyspace `learning` và bảng `enrollments_by_student`.
-3. Đặt `spring.cassandra.schema-action: none` nếu script migration đã tạo schema.
-4. Chạy seed vào **nhiều partition** để phát hiện bind nhầm `studentId`.
-5. Khởi động repository có method baseline và candidate SpEL.
-6. Gọi hai method và so sánh kết quả.
-7. Thử accessor sai, null, input không hợp lệ và khoảng thời gian.
-8. Nếu không hỗ trợ syntax, không triển khai candidate; fallback sang scalar bindings.
+1. Match the exact Spring Boot, Spring Data Cassandra, Commons, and Driver versions used by your application.
+2. Start test Cassandra and create keyspace `learning` and table `enrollments_by_student`.
+3. Set `spring.cassandra.schema-action: none` if migration scripts manage schema creation.
+4. Seed rows into **multiple partitions** to catch swapped or misbound `studentId` values.
+5. Boot the repository containing both the baseline method and the SpEL candidate.
+6. Call both methods and compare results.
+7. Test wrong accessors, nulls, invalid inputs, and time ranges.
+8. If syntax is unsupported, do not ship the candidate; fall back to scalar bindings.
 
-### 15.3. Dữ liệu fixture
+### 15.3. Fixture Data
 
 ```sql
 INSERT INTO learning.enrollments_by_student (
@@ -668,11 +668,11 @@ INSERT INTO learning.enrollments_by_student (
 );
 ```
 
-Hai hàng có cùng tenant nhưng **studentId khác**, do đó nằm ở hai partition. Test chỉ có một hàng không đủ phát hiện mọi lỗi bind.
+Both rows share the same tenant but have **different `studentId` values**, placing them in separate partitions. A single-row test cannot catch all binding bugs.
 
-### 15.4. Assertion qua repository
+### 15.4. Repository Assertions
 
-Đoạn sau nằm trong một integration test đã có Spring context và `repository` tương ứng:
+The snippet below sits inside an integration test with an active Spring context and injected `repository`:
 
 ```java
 import java.util.List;
@@ -699,48 +699,48 @@ assertThat(candidate.get(0).getCourseId())
     .isEqualTo(baseline.get(0).getCourseId());
 ```
 
-Chỉ chạy `findForScope` **khi phương thức đã được khai báo và khả năng expression binding được xác nhận**. Nếu ứng dụng đang dùng phiên bản không hỗ trợ, test này phải được điều chỉnh sang baseline thay vì ép deploy.
+Run `findForScope` **only after declaring the method and confirming expression binding support**. If your version does not support it, adjust the test to the baseline instead of forcing deployment.
 
-### 15.5. Ma trận kiểm thử
+### 15.5. Test Matrix
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Baseline `?0`/`?1` | Truy vấn đúng CQL và entity mapping |
-| `?#{[0].tenantId()}` | Parser/evaluation/binding hoạt động đúng |
-| `:#{#scope.tenantId()}` | Chỉ bật nếu bản hiện tại hỗ trợ named expressions |
-| Hai studentIds khác nhau | Không lấy dữ liệu nhầm partition |
-| Accessor sai tên | Báo lỗi rõ, không âm thầm lọc dữ liệu sai |
-| Expression trả kiểu không đúng | Được phát hiện khi convert/bind |
-| Query thiếu khóa ghép | Không đưa vào production; cần sửa query/schema |
-| Cột NULL | Java mapping không nhầm với `0`/`false` |
-| Nhiều page | Token dùng với cùng CQL/bind values |
-| Reactive repository | Kiểm tra riêng nếu hệ thống thực sự dùng |
-| Thay đổi version | Chạy lại toàn bộ integration tests trước release |
+| Baseline `?0`/`?1` | Correct CQL query and entity mapping |
+| `?#{[0].tenantId()}` | Parsing/evaluation/binding work properly |
+| `:#{#scope.tenantId()}` | Enable only if current version supports named expressions |
+| Two different `studentId` values | Does not fetch data from the wrong partition |
+| Misspelled accessor name | Fails explicitly instead of silently filtering wrong data |
+| Expression returns wrong type | Caught during conversion/binding |
+| Query missing composite key | Must not reach production; fix query/schema |
+| NULL columns | Java mapping does not confuse null with `0`/`false` |
+| Multiple pages | Token used with identical CQL/bind values |
+| Reactive repository | Test separately if the system actually uses reactive |
+| Version upgrades | Re-run full integration suite before release |
 
-**Không kiểm thử SpEL bằng cách đánh giá mã do user gửi.** Các expression trong test phải là các literal tin cậy, giống như những gì được commit trong repository source.
+**Never test SpEL by evaluating user-supplied strings.** Expressions in tests should be trusted literals matching what is committed in repository source.
 
-## 16. Lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Repository không khởi tạo với `?#{...}` | Version không hỗ trợ hoặc parser lỗi | Kiểm tra dependency; fallback `?0`/`?1` |
-| SpEL báo thiếu method/property | `[0]` sai, accessor sai, kiểu object không khớp | Đối chiếu method signature và record/class |
-| `#scope` không resolve | Thiếu `@Param` hoặc named expression không hỗ trợ | Sửa annotation hoặc dùng scalar |
-| Cassandra báo sai kiểu UUID | Expression trả `String` thay vì `UUID` | Trả đúng Java type, kiểm tra converter |
-| Không thấy dữ liệu | Bind sai partition key, không có hàng | So sánh input và CQL thực tế |
-| Query theo `status` bị từ chối | Regular column thiếu access path | Thiết kế lại bảng/index |
-| SpEL chạy nhưng query chậm | Partition lớn, tombstone, tải node | Đo metrics/latency, không chỉ tối ưu expression |
-| Copy ví dụ `LIKE` của JPQL bị lỗi | Ngữ nghĩa CQL/index khác JPA | Dùng CQL đúng phiên bản Cassandra |
-| Table name động gây lỗi/bảo mật | Identifier không phải bind value | Dùng DAO/schema được kiểm soát |
-| Log lộ thông tin | Log nguyên input/secret/query context | Giảm logging, loại dữ liệu nhạy cảm |
-| Test SpEL đơn lẻ xanh nhưng query fail | Chưa kiểm tra Spring Data query binder | Integration test qua repository proxy |
-| Reactive pipeline bị blocking | Dùng sync driver trong event loop | Chuyển sang reactive/async operations |
+| Repository fails to initialize with `?#{...}` | Unsupported version or parser error | Check dependencies; fall back to `?0`/`?1` |
+| SpEL reports missing method/property | Wrong `[0]`, wrong accessor, mismatched object type | Cross-check method signature and record/class |
+| `#scope` fails to resolve | Missing `@Param` or named expressions unsupported | Fix annotation or pass scalars |
+| Cassandra reports UUID type mismatch | Expression returned `String` instead of `UUID` | Return proper Java type, check converters |
+| No data returned | Wrong partition key bound, or no matching rows | Compare input against actual CQL data |
+| Query on `status` rejected | Regular column lacks access path | Redesign table or add evaluated index |
+| SpEL runs but query is slow | Large partition, tombstones, node load | Measure metrics/latency instead of tweaking expressions |
+| Copied JPQL `LIKE` example fails | CQL/index semantics differ from JPA | Use CQL supported by your Cassandra version |
+| Dynamic table name causes errors/risks | Identifiers cannot be bound as values | Use controlled DAOs/schemas |
+| Logs expose sensitive info | Logging raw input/secrets/query context | Reduce logging, strip sensitive values |
+| Standalone SpEL test passes but query fails | Spring Data query binder not tested | Run integration test via repository proxy |
+| Reactive pipeline blocks | Sync driver called inside event loop | Switch to reactive/async operations |
 
-Quy trình debug gợi ý: **kiểm tra phiên bản → baseline @Query → từng expression nhỏ → bind type → CQL partition key → cluster/test data → performance metrics**. Không bật `ALLOW FILTERING` chỉ để vượt lỗi query thiếu key.
+Suggested debugging workflow: **verify versions → baseline `@Query` → small incremental expressions → bind types → CQL partition key → cluster/test data → performance metrics**. Never turn on `ALLOW FILTERING` just to bypass a missing-key error.
 
-## 17. Bài tập thực hành
+## 17. Hands-on Exercises
 
-Giả sử một bảng:
+Suppose we have a table:
 
 ```sql
 CREATE TABLE learning.progress_by_student (
@@ -753,58 +753,58 @@ CREATE TABLE learning.progress_by_student (
 );
 ```
 
-Service nhận object:
+The service receives:
 
 ```java
 public record StudentScope(UUID tenantId, UUID studentId) {}
 ```
 
-Hãy giải đáp:
+Answer the following:
 
-1. Viết CQL truy vấn tiến độ của **một học viên** theo đầy đủ partition key.
-2. Viết method `@Query` với hai UUID và binding theo vị trí.
-3. Trong bản hỗ trợ expression parameters, biểu thức `?#{...}` nào lấy hai accessor của `StudentScope`?
-4. Vì sao cần integration test qua repository thay vì chỉ gọi `SpelExpressionParser`?
-5. Nếu version không hỗ trợ SpEL, một method Java ở service nên thực hiện việc gì?
-6. Có thể dùng SpEL để truy vấn hiệu quả `WHERE completed_lessons > 0` trên toàn cluster mà không đổi schema không?
-7. Vì sao không cho client gửi expression source rồi gọi `parseExpression(...)`?
-8. Phân biệt `@Value("#{target...}")` trên projection với SpEL query parameter.
-9. Nếu query cần tìm theo `course_id` nhưng thiếu tenant/student, phải thay mô hình bảng như thế nào?
-10. `LOCAL_QUORUM` có làm hai bảng phi chuẩn hóa cập nhật atomically không?
-11. Vì sao paging state phải dùng với cùng query và bind values?
-12. `@Param("scope")` có vai trò gì khi dùng mẫu `:#{#scope.tenantId()}`?
-13. Vì sao đổi Java Driver hoặc Spring Data version cần kiểm tra lại expression binding?
-14. Khi nào nên chọn repository fragment hoặc `CassandraTemplate` thay vì chuỗi SpEL dài?
+1. Write CQL to query **one student's** progress using the complete partition key.
+2. Write a `@Query` method taking two UUIDs with positional binding.
+3. On versions supporting expression parameters, which `?#{...}` expressions read the two accessors of `StudentScope`?
+4. Why is an integration test through the repository required rather than calling `SpelExpressionParser` alone?
+5. If your version does not support SpEL, what should a Java service method do?
+6. Can SpEL efficiently query `WHERE completed_lessons > 0` across the whole cluster without changing the schema?
+7. Why should clients never be allowed to send expression source passed to `parseExpression(...)`?
+8. Distinguish projection `@Value("#{target...}")` from SpEL query parameters.
+9. If a query needs to look up by `course_id` without tenant/student, how must the table model change?
+10. Does `LOCAL_QUORUM` update two denormalized tables atomically?
+11. Why must paging state be reused with the exact same query and bind values?
+12. What role does `@Param("scope")` play in `:#{#scope.tenantId()}`?
+13. Why should expression binding be re-verified after upgrading the Java Driver or Spring Data?
+14. When should you prefer a repository fragment or `CassandraTemplate` over long SpEL strings?
 
-**Hướng giải:** query cần `WHERE tenant_id = ? AND student_id = ?`. Baseline bind hai UUID, còn SpEL candidate có thể dùng `?#{[0].tenantId()}` và `?#{[0].studentId()}` **nếu version hỗ trợ**. Nếu không, service đọc accessor rồi gọi baseline. SpEL chỉ biến đổi **giá trị client-side**, không thay mô hình partition, authorization hoặc transaction.
+**Solution Outline:** The query needs `WHERE tenant_id = ? AND student_id = ?`. Baseline binds two UUIDs, while the SpEL candidate can use `?#{[0].tenantId()}` and `?#{[0].studentId()}` **if the version supports it**. Otherwise, the service calls the accessors and delegates to the baseline method. SpEL transforms **client-side values** only; it does not replace partition modeling, authorization, or transactions.
 
-## 18. Checklist trước khi triển khai
+## 18. Pre-Deployment Checklist
 
-- [ ] Đã kiểm tra Spring Boot, Spring Data Cassandra, Commons và Driver versions.
-- [ ] Đã đọc tài liệu query expression tương ứng phiên bản đang dùng.
-- [ ] Query tĩnh có binding thông thường chạy đúng trước khi thêm SpEL.
-- [ ] Expression chỉ thực hiện tính toán nhẹ, không I/O, không side effects.
-- [ ] Input người dùng chỉ là bind value, không phải mã SpEL.
-- [ ] Không ghép tên bảng, keyspace, cột từ request.
-- [ ] Đầy đủ partition key/clustering constraints trong câu CQL.
-- [ ] Không dùng `ALLOW FILTERING` để che lỗi mô hình dữ liệu.
-- [ ] Có xác thực/ủy quyền tenant và giới hạn phạm vi truy vấn.
-- [ ] Đã test positional/named expression đúng với module/version.
-- [ ] Có test nhiều partition, null, sai accessor và sai type.
-- [ ] Paging và limit có quy tắc rõ ràng.
-- [ ] Không giả định SpEL cấp consistency hay transaction mới.
-- [ ] Có fallback Java/service khi expression chưa được hỗ trợ.
-- [ ] Đo latency và tải Cassandra trên dữ liệu đại diện.
+- [ ] Verified Spring Boot, Spring Data Cassandra, Commons, and Driver versions.
+- [ ] Read the query-expression docs for the exact version in use.
+- [ ] Static query with standard binding passes before adding SpEL.
+- [ ] Expressions perform lightweight computation only—no I/O, no side effects.
+- [ ] User input is strictly bound as values, never evaluated as SpEL code.
+- [ ] Never concatenate table, keyspace, or column names from requests.
+- [ ] Full partition key and clustering constraints present in CQL.
+- [ ] `ALLOW FILTERING` is not used to mask data-model flaws.
+- [ ] Tenant authentication/authorization and query bounds are enforced.
+- [ ] Positional/named expressions tested for the exact module/version.
+- [ ] Tested multiple partitions, nulls, invalid accessors, and mismatched types.
+- [ ] Clear paging and limit rules are in place.
+- [ ] No assumption that SpEL adds consistency or transaction guarantees.
+- [ ] Java/service fallback exists if expressions are unsupported.
+- [ ] Latency and Cassandra load measured on representative data.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**SpEL trong `@Query` là một khả năng theo phiên bản của tầng Spring Data**, không phải một phần ngôn ngữ CQL trên Apache Cassandra. String-based Cassandra queries ở các phiên bản hỗ trợ có thể xử lý expression parameters, nhưng **mẫu cú pháp cụ thể phải được thử nghiệm trên bộ phiên bản mà ứng dụng thực sự triển khai**.
+**SpEL inside `@Query` is a version-dependent capability of the Spring Data layer**, not part of Apache Cassandra's CQL language. String-based Cassandra queries on supported versions can evaluate expression parameters, yet **each specific syntax pattern must be tested against the exact dependency stack deployed by your application**.
 
-Khi bài toán chỉ là chuyển một object `StudentScope` thành hai UUID, một method service nhỏ và `@Query` thông thường có thể là thiết kế tốt hơn SpEL.
+When the task is simply unpacking a `StudentScope` into two UUIDs, a small service method paired with a plain `@Query` is often cleaner than SpEL.
 
-Quan trọng hơn cả: **Cassandra vẫn yêu cầu thiết kế bảng theo truy vấn, partition key đúng, paging phù hợp, consistency có chủ đích và bảo mật dữ liệu theo tenant**. SpEL là một tiện ích để chuẩn bị giá trị, không phải cách vượt qua những ràng buộc đó.
+Above all: **Cassandra still demands query-driven table design, complete partition keys, proper paging, deliberate consistency, and tenant-level security**. SpEL is a convenience for preparing values, never a way around those constraints.
 
-### Tài liệu chính thức để đối chiếu
+### Official Reference Documentation
 
 - [Spring Data Cassandra — Value Expressions Fundamentals](https://docs.spring.io/spring-data/cassandra/reference/cassandra/value-expressions.html)
 - [Spring Data Cassandra — Cassandra-specific Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html)

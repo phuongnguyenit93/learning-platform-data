@@ -1,96 +1,96 @@
-# Chu kỳ hỏi trạng thái, Retry-After và giới hạn chờ theo nền tảng
+# Polling Cadence, Retry-After, and Platform Wait Limits
 
-## Vì sao thao tác bất đồng bộ cần polling?
+## Why do asynchronous operations need polling?
 
-Một số thao tác của service broker hoàn tất nhanh, nhưng việc tạo database cluster, thay đổi dung lượng, cấu hình mạng, cấp credential hoặc xóa volume có thể kéo dài hơn thời gian một HTTP request nên chờ. Open Service Broker API (OSB API) cho phép broker tiếp nhận các thao tác này theo mô hình bất đồng bộ.
+Some service broker operations finish quickly, but creating a database cluster, resizing storage, configuring networking, issuing credentials, or deleting volumes can take longer than an HTTP request should wait. The Open Service Broker API (OSB API) allows the broker to accept these operations asynchronously.
 
-Khi broker trả `202 Accepted`, điều đó có nghĩa yêu cầu đã được tiếp nhận và thao tác vẫn đang chạy. Nền tảng cần gọi endpoint `last_operation` để hỏi trạng thái cho đến khi broker trả kết quả cuối cùng. Chu kỳ hỏi trạng thái phải cân bằng ba yếu tố: phản hồi kịp thời cho người dùng, tránh tạo quá nhiều request và hoàn tất trong giới hạn chờ mà nền tảng chấp nhận.
+When the broker returns `202 Accepted`, it means the request has been accepted and the operation is still running. The platform must call the `last_operation` endpoint to check status until the broker returns a final result. The polling cadence must balance three factors: timely feedback for users, avoiding excessive requests, and completing within the wait limit accepted by the platform.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, Spring Cloud Open Service Broker đảm nhiệm phần tích hợp giao thức; ứng dụng broker vẫn cần lưu operation, theo dõi tiến trình, chọn thời gian chờ hợp lý và trả `Retry-After` khi muốn hướng dẫn nền tảng lần polling tiếp theo.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, Spring Cloud Open Service Broker handles the protocol integration; the broker application still needs to persist operations, track progress, choose sensible wait intervals, and return `Retry-After` when guiding the platform on when to poll next.
 
-## Luồng tổng quát sau `202 Accepted`
+## Overall flow after `202 Accepted`
 
-Để broker trả response bất đồng bộ, request ban đầu phải có query parameter `accepts_incomplete=true`. Nếu thao tác không thể hoàn tất đồng bộ mà request không cho phép async, broker phải từ chối với `422 Unprocessable Entity` và mã lỗi `AsyncRequired`.
+For the broker to return an asynchronous response, the initial request must include the `accepts_incomplete=true` query parameter. If an operation cannot complete synchronously and the request does not permit async, the broker must reject it with `422 Unprocessable Entity` and error code `AsyncRequired`.
 
-Sau khi tiếp nhận thành công, broker trả `202 Accepted`. Nền tảng bắt đầu polling endpoint tương ứng:
+After successful acceptance, the broker returns `202 Accepted`. The platform begins polling the corresponding endpoint:
 
-| Thao tác ban đầu | Endpoint polling |
+| Initial operation | Polling endpoint |
 |---|---|
-| Provision, update hoặc deprovision service instance | `GET /v2/service_instances/{instance_id}/last_operation` |
-| Bind hoặc unbind service binding | `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation` |
+| Provision, update, or deprovision service instance | `GET /v2/service_instances/{instance_id}/last_operation` |
+| Bind or unbind service binding | `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation` |
 
-Chu kỳ cơ bản:
+Basic cycle:
 
-1. Nền tảng gửi request có `accepts_incomplete=true`.
-2. Broker xác thực request, ghi nhận instance/binding và tạo operation.
-3. Broker lưu job hoặc thông tin điều phối đủ bền vững để tiếp tục sau khi restart.
-4. Broker trả `202 Accepted`, có thể kèm `operation` trong JSON body.
-5. Nền tảng gọi endpoint `last_operation` để lấy trạng thái.
-6. Nếu trạng thái là `in progress`, nền tảng chờ rồi hỏi lại.
-7. Nếu trạng thái là `succeeded` hoặc `failed`, nền tảng dừng polling.
+1. The platform sends a request with `accepts_incomplete=true`.
+2. The broker authenticates the request, records the instance/binding, and creates an operation.
+3. The broker persists the job or coordination state durably enough to resume after a restart.
+4. The broker returns `202 Accepted`, optionally including `operation` in the JSON body.
+5. The platform calls the `last_operation` endpoint to fetch status.
+6. If the state is `in progress`, the platform waits and asks again.
+7. If the state is `succeeded` or `failed`, the platform stops polling.
 
 ```mermaid
 sequenceDiagram
     participant P as Platform
     participant B as Service Broker
     participant Q as Job worker
-    participant H as Provider / hạ tầng
-    P->>B: PUT/PATCH/DELETE hoặc bind/unbind\naccepts_incomplete=true
-    B->>B: Lưu operation và trạng thái ban đầu
+    participant H as Provider / infrastructure
+    P->>B: PUT/PATCH/DELETE or bind/unbind\naccepts_incomplete=true
+    B->>B: Save operation and initial state
     B-->>P: 202 Accepted + operation
-    B->>Q: Enqueue job bền vững
-    Q->>H: Thực hiện thao tác
+    B->>Q: Enqueue durable job
+    Q->>H: Execute operation
     P->>B: GET .../last_operation
     B-->>P: 200 + state=in progress\nRetry-After: 15
-    Note over P: Chờ ít nhất khoảng thời gian được gợi ý
+    Note over P: Wait at least the suggested interval
     P->>B: GET .../last_operation
-    Q->>H: Tiếp tục theo dõi / hoàn tất
-    H-->>Q: Kết quả cuối
-    Q->>B: Lưu succeeded hoặc failed
+    Q->>H: Continue tracking / complete
+    H-->>Q: Final result
+    Q->>B: Save succeeded or failed
     P->>B: GET .../last_operation
     B-->>P: 200 + state=succeeded
-    Note over P: Dừng polling
+    Note over P: Stop polling
 ```
 
-Không bắt đầu polling chỉ vì request ban đầu trả `200` hoặc `201`. Polling được kích hoạt bởi response bất đồng bộ `202 Accepted` theo hợp đồng OSB API.
+Do not start polling just because the initial request returned `200` or `201`. Polling is triggered by an asynchronous `202 Accepted` response per the OSB API contract.
 
-## Endpoint và dữ liệu dùng trong polling
+## Polling endpoints and data
 
-### Polling service instance
+### Polling a service instance
 
-Với provision, update hoặc deprovision bất đồng bộ, nền tảng gọi:
+For asynchronous provision, update, or deprovision, the platform calls:
 
 ```http
 GET /v2/service_instances/inst-orders-001/last_operation?service_id=svc-postgresql&plan_id=plan-standard&operation=provision-op-001 HTTP/1.1
 X-Broker-API-Version: 2.17
 ```
 
-`instance_id` là ID của service instance. `service_id` và `plan_id` là query parameter tùy chọn nhưng nền tảng được khuyến nghị gửi trong các request polling. Nếu broker trả `operation` trong response `202`, nền tảng phải gửi lại đúng giá trị đó trong query parameter `operation`, được percent-encode khi cần.
+`instance_id` is the service instance ID. `service_id` and `plan_id` are optional query parameters, though platforms are recommended to include them in polling requests. If the broker returned `operation` in the `202` response, the platform must send that exact value back in the `operation` query parameter, percent-encoded when necessary.
 
-Với polling sau update plan, `plan_id` trong request `last_operation` là ID của plan trước khi update, theo quy tắc của OSB API. Broker nên dùng operation ID và bản ghi trạng thái đã lưu để xác định chính xác thao tác đang được hỏi.
+When polling after a plan update, `plan_id` in the `last_operation` request is the ID of the plan prior to the update, per OSB API rules. The broker should use the operation ID and saved state record to identify the exact operation being queried.
 
-### Polling service binding
+### Polling a service binding
 
-Với bind hoặc unbind bất đồng bộ, nền tảng gọi:
+For asynchronous bind or unbind, the platform calls:
 
 ```http
 GET /v2/service_instances/inst-orders-001/service_bindings/bind-orders-api/last_operation?service_id=svc-postgresql&plan_id=plan-standard&operation=bind-op-002 HTTP/1.1
 X-Broker-API-Version: 2.17
 ```
 
-Endpoint binding chứa cả `instance_id` và `binding_id`. Nếu broker trả operation ID cho bind/unbind, nền tảng phải gửi lại cùng giá trị trong query string. Khi binding hoàn tất thành công, nền tảng có thể tiếp tục lấy thông tin binding theo endpoint retrieve nếu broker công bố khả năng đó.
+The binding endpoint contains both `instance_id` and `binding_id`. If the broker returned an operation ID for bind/unbind, the platform must send that same value back in the query string. Once binding finishes successfully, the platform can proceed to fetch binding details via the retrieve endpoint if the broker advertises that capability.
 
-## Response `last_operation` và trạng thái kết thúc
+## `last_operation` response and terminal states
 
-Request polling được xử lý thành công thường trả `200 OK`. Body phải có trường `state` với một trong ba giá trị:
+A successfully handled polling request typically returns `200 OK`. The body must contain a `state` field with one of three values:
 
-| `state` | Ý nghĩa | Hành vi của nền tảng |
+| `state` | Meaning | Platform behavior |
 |---|---|---|
-| `in progress` | Thao tác vẫn đang chạy. | Tiếp tục polling sau khoảng chờ phù hợp. |
-| `succeeded` | Thao tác đã hoàn tất thành công. | Dừng polling. |
-| `failed` | Thao tác đã thất bại. | Dừng polling và xử lý lỗi theo loại thao tác. |
+| `in progress` | Operation is still running. | Continue polling after an appropriate wait interval. |
+| `succeeded` | Operation completed successfully. | Stop polling. |
+| `failed` | Operation failed. | Stop polling and handle the error based on operation type. |
 
-Ví dụ response đang chạy:
+Example in-progress response:
 
 ```http
 HTTP/1.1 200 OK
@@ -101,11 +101,11 @@ Retry-After: 15
 ```json
 {
   "state": "in progress",
-  "description": "Đang tạo cụm PostgreSQL, hoàn tất bước cấu hình mạng."
+  "description": "Creating PostgreSQL cluster, network configuration step complete."
 }
 ```
 
-Ví dụ response thành công:
+Example success response:
 
 ```http
 HTTP/1.1 200 OK
@@ -115,30 +115,30 @@ Content-Type: application/json
 ```json
 {
   "state": "succeeded",
-  "description": "Service instance đã sẵn sàng."
+  "description": "Service instance is ready."
 }
 ```
 
-Khi `state` là `succeeded` hoặc `failed`, nền tảng phải dừng polling. Không tiếp tục gửi request chỉ vì vẫn còn thời gian trong giới hạn chờ.
+When `state` is `succeeded` or `failed`, the platform must stop polling. Do not keep sending requests merely because time remains in the wait budget.
 
-Với service instance, response lỗi của update hoặc deprovision có thể có thêm `instance_usable` để cho biết instance còn sử dụng được hay không. Response lỗi của update còn có thể có `update_repeatable` để cho biết cùng yêu cầu update có thể được lặp lại hay không. Các trường này không phải trạng thái polling và không thay thế `state`; chúng bổ sung thông tin xử lý sau khi update/deprovision thất bại. Với binding, response polling có cấu trúc trạng thái riêng theo đặc tả.
+For service instances, a failure response for update or deprovision may also include `instance_usable` to indicate whether the instance is still usable. An update failure response may also include `update_repeatable` to indicate whether the same update request can be repeated. These fields are not polling states and do not replace `state`; they supply handling information after a failed update/deprovision. For bindings, polling responses have their own status structure per the specification.
 
-### Các HTTP status đặc biệt
+### Special HTTP statuses
 
-| Status | Ý nghĩa trong polling |
+| Status | Meaning during polling |
 |---|---|
-| `200 OK` | Broker xử lý request polling và trả trạng thái trong body. |
-| `400 Bad Request` | Request polling sai cấu trúc hoặc thiếu dữ liệu bắt buộc. |
-| `404 Not Found` | Instance hoặc binding đang được hỏi không tồn tại theo hợp đồng. |
-| `410 Gone` | Chỉ phù hợp với thao tác delete bất đồng bộ; nền tảng phải xem đây là thành công và quên tài nguyên đã xóa. Không dùng `410` để báo provision/update/bind thất bại. |
+| `200 OK` | Broker processed the polling request and returned status in the body. |
+| `400 Bad Request` | Polling request is malformed or missing required data. |
+| `404 Not Found` | Queried instance or binding does not exist per the contract. |
+| `410 Gone` | Valid only for asynchronous delete operations; the platform must treat this as success and forget the deleted resource. Never use `410` to report failed provision/update/bind. |
 
-Các status khác được xem là lỗi hoặc response không hợp lệ. Nền tảng nên tiếp tục polling cho đến khi nhận được response hợp lệ hoặc đạt giới hạn thời gian polling. Riêng `410 Gone` có ý nghĩa đặc biệt đối với deprovision/unbind bất đồng bộ, không được nhầm với timeout.
+Other statuses are treated as errors or invalid responses. The platform should continue polling until it receives a valid response or hits its polling time limit. In particular, `410 Gone` carries special meaning for asynchronous deprovision/unbind and must not be confused with a timeout.
 
-## `Retry-After` là gợi ý thời điểm hỏi lại
+## `Retry-After` as a hint for when to ask again
 
-`Retry-After` là HTTP response header mà broker có thể gửi trong response của endpoint `last_operation`. Header này cho nền tảng biết nên chờ bao lâu trước khi polling lần tiếp theo, giúp tránh request quá sớm và giảm tải cho broker cũng như provider.
+`Retry-After` is an HTTP response header the broker can return in a `last_operation` response. This header tells the platform how long to wait before the next poll, avoiding premature requests and reducing load on both the broker and provider.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -149,85 +149,85 @@ Retry-After: 20
 ```json
 {
   "state": "in progress",
-  "description": "Nhà cung cấp đang khởi tạo storage."
+  "description": "Provider is initializing storage."
 }
 ```
 
-Giá trị `20` trong ví dụ là khoảng thời gian tính bằng giây. OSB API khuyến nghị header dùng duration thay vì timestamp. `Retry-After` là header HTTP, không phải field trong JSON body.
+The value `20` in the example is a duration in seconds. The OSB API recommends using a duration rather than a timestamp in this header. `Retry-After` is an HTTP header, not a field inside the JSON body.
 
-Một số nguyên tắc:
+Some principles:
 
-- Broker có thể trả `Retry-After` khác nhau theo tiến độ hoặc tải hệ thống.
-- Nền tảng nên đợi theo thời gian được gợi ý trước khi gọi lại; không polling dồn dập hơn chỉ vì muốn có kết quả sớm.
-- Nếu header không có, nền tảng tự quyết định chu kỳ polling theo chính sách của mình.
-- Khi trạng thái đã là `succeeded` hoặc `failed`, dừng polling ngay; không cần chờ thêm một chu kỳ.
-- Nếu thời gian `Retry-After` vượt quá phần thời gian còn lại của deadline, nền tảng không nên vượt deadline chỉ để hỏi thêm một lần.
+- The broker can return different `Retry-After` values depending on progress or system load.
+- The platform should wait at least the suggested interval before calling again; do not poll more aggressively just to get results sooner.
+- If the header is absent, the platform decides its polling interval according to its own policy.
+- Once `state` is `succeeded` or `failed`, stop polling immediately; there is no need to wait another cycle.
+- If `Retry-After` exceeds the remaining deadline window, the platform should not exceed the deadline just to make one more poll.
 
-Broker không nên trả một giá trị quá nhỏ khi biết provider chưa thể hoàn tất trong khoảng đó. Ví dụ, nếu hệ thống chỉ cập nhật tiến độ mỗi 30 giây, gợi ý polling sau 1 giây sẽ tạo tải không cần thiết mà không giúp người dùng nhận kết quả sớm hơn.
+The broker should not return a tiny value when it knows the provider cannot finish within that window. For example, if the system only updates progress every 30 seconds, suggesting a 1-second poll creates unnecessary load without delivering results any faster.
 
-## Chu kỳ polling khi không có `Retry-After`
+## Polling cadence when `Retry-After` is absent
 
-OSB API không áp đặt một khoảng polling cố định dùng cho mọi nền tảng. Tần suất và thời lượng polling có thể khác nhau theo platform. Vì vậy, broker không nên giả định mọi client sẽ gọi lại sau 5, 10 hay 30 giây.
+The OSB API does not impose a fixed polling interval across all platforms. Polling frequency and duration can differ by platform. Therefore, a broker should not assume every client will call back after 5, 10, or 30 seconds.
 
-Khi không có `Retry-After`, nền tảng có thể sử dụng chính sách backoff. Một chính sách minh họa:
+When `Retry-After` is absent, the platform can use a backoff policy. An illustrative policy:
 
-| Lần polling | Khoảng chờ ví dụ |
+| Poll attempt | Example wait interval |
 |---|---:|
-| Sau lần kiểm tra đầu tiên | 5 giây |
-| Lần tiếp theo | 10 giây |
-| Tiếp theo | 20 giây |
-| Các lần sau | Tăng dần đến mức trần, ví dụ 60 giây |
+| After initial check | 5 seconds |
+| Next | 10 seconds |
+| Next | 20 seconds |
+| Subsequent | Increase up to a cap, e.g. 60 seconds |
 
-Các con số trên chỉ minh họa một chính sách client, không phải yêu cầu của OSB API. Có thể thêm jitter để nhiều platform hoặc nhiều instance không đồng loạt polling cùng một thời điểm. Nếu broker gửi `Retry-After`, client cần kết hợp gợi ý này với backoff và deadline, bảo đảm không gọi sớm hơn thời gian được chỉ định.
+The numbers above illustrate a client policy, not an OSB API requirement. Jitter can be added so multiple platforms or multiple instances do not poll simultaneously in lockstep. If the broker sends `Retry-After`, the client should combine that hint with backoff and its deadline, ensuring it never calls earlier than the specified interval.
 
-Không nên dùng vòng lặp polling liên tục không có delay. Cách làm đó tạo tải cao lên endpoint `last_operation`, làm chậm các thao tác khác và có thể khiến broker quá tải đúng lúc provider đang bận.
+Avoid tight polling loops with no delay. Doing so puts high load on the `last_operation` endpoint, slows down other operations, and can overload the broker right when the provider is busy.
 
-## Giới hạn chờ theo nền tảng và `maximum_polling_duration`
+## Platform wait limits and `maximum_polling_duration`
 
-OSB API cho phép service plan công bố trường `maximum_polling_duration`, là thời lượng tối đa (tính bằng giây) mà nền tảng được khuyến nghị sử dụng để polling thao tác của plan đó. Trường này nằm trong Service Plan Object của catalog.
+The OSB API allows a service plan to declare a `maximum_polling_duration` field, which is the maximum duration (in seconds) that a platform is recommended to poll operations for that plan. This field lives in the Service Plan Object of the catalog.
 
-Hai giới hạn có thể cùng tồn tại:
+Two limits may coexist:
 
-- **Giới hạn của nền tảng:** thời gian tối đa platform sẵn sàng chờ một thao tác.
-- **Giới hạn của service plan:** thời gian tối đa mà broker khuyến nghị platform polling cho plan.
+- **Platform limit:** the maximum time the platform is willing to wait for an operation.
+- **Service plan limit:** the maximum time the broker recommends the platform poll for that plan.
 
-Tần suất và thời lượng polling có thể khác nhau giữa các platform. Nếu giới hạn của platform hoặc `maximum_polling_duration` của service plan đạt tới, platform nên dừng polling và trạng thái operation phải được xem là `failed` theo OSB API.
+Polling frequency and duration can vary across platforms. If either the platform's limit or the service plan's `maximum_polling_duration` is reached, the platform should stop polling and the operation's state must be considered `failed` per the OSB API.
 
-Ví dụ:
+Example:
 
-| Cấu hình | Giá trị |
+| Setting | Value |
 |---|---:|
-| Platform maximum polling duration | 120 giây |
-| Plan `maximum_polling_duration` | 300 giây |
-| Giới hạn thực tế của platform | 120 giây |
+| Platform maximum polling duration | 120 seconds |
+| Plan `maximum_polling_duration` | 300 seconds |
+| Effective platform limit | 120 seconds |
 
-Trong ví dụ, nền tảng chỉ chờ tối đa 120 giây dù plan cho phép thời lượng khuyến nghị 300 giây. Broker nên thiết kế thao tác và gợi ý `Retry-After` phù hợp với cửa sổ chờ ngắn hơn mà platform có thể áp dụng.
+In this example, the platform waits at most 120 seconds even though the plan permits a recommended duration of 300 seconds. The broker should design operations and `Retry-After` hints compatible with shorter wait windows a platform might enforce.
 
-Ví dụ khác, nếu platform chờ tối đa 600 giây nhưng plan đặt `maximum_polling_duration` là 180 giây, platform nên dừng polling khi chạm giới hạn của plan. Không được hiểu hai giới hạn là cộng dồn thành 780 giây.
+As another example, if the platform waits up to 600 seconds but the plan sets `maximum_polling_duration` to 180 seconds, the platform should stop polling when it hits the plan limit. The two limits must never be added together to 780 seconds.
 
-### Phân biệt timeout HTTP và maximum polling duration
+### Distinguishing HTTP timeout from maximum polling duration
 
-Đây là hai loại thời gian khác nhau:
+These are two different time bounds:
 
-| Loại giới hạn | Phạm vi | Ví dụ |
+| Limit type | Scope | Example |
 |---|---|---|
-| HTTP request timeout | Thời gian chờ một request HTTP cụ thể phản hồi. | Request `GET .../last_operation` timeout sau 10 giây. |
-| Maximum polling duration | Tổng cửa sổ thời gian platform tiếp tục theo dõi một operation bất đồng bộ. | Platform ngừng polling sau 180 giây kể từ khi bắt đầu theo dõi. |
-| Provider/job timeout | Thời gian worker của broker chờ một lệnh hoặc workflow phía sau. | API cloud không phản hồi trong 45 giây. |
+| HTTP request timeout | Wait time for a specific HTTP request to respond. | A `GET .../last_operation` request times out after 10 seconds. |
+| Maximum polling duration | Total time window the platform keeps tracking an asynchronous operation. | The platform stops polling 180 seconds after starting tracking. |
+| Provider/job timeout | Time the broker's worker waits on a downstream command or workflow. | A cloud API fails to respond within 45 seconds. |
 
-Một request polling bị timeout không có nghĩa operation đã thất bại. Platform có thể thử lại trong cửa sổ polling còn lại. Ngược lại, nếu tổng thời gian polling đã hết, platform phải coi operation là thất bại theo quy tắc giới hạn polling, kể cả khi request HTTP riêng lẻ không bị timeout.
+A timed-out polling request does not mean the operation has failed. The platform can retry within the remaining polling window. Conversely, if the total polling duration expires, the platform must consider the operation failed per polling-limit rules, even if individual HTTP requests did not time out.
 
-Broker nên chọn `maximum_polling_duration` dựa trên thời gian xử lý thực tế của plan, thêm khoảng dự phòng cho queue, retry và provider. Nếu nhiều thao tác thường xuyên vượt quá giới hạn, người dùng sẽ thấy thất bại dù tài nguyên có thể được tạo muộn hơn. Khi đó cần tối ưu workflow, điều chỉnh plan hoặc thống nhất giới hạn với nền tảng.
+The broker should choose `maximum_polling_duration` based on the plan's realistic processing time, adding buffer for queues, retries, and the provider. If operations frequently exceed the limit, users will see failures even if the resource finishes creating later. In that case, optimize the workflow, adjust the plan, or align limits with the platform.
 
-## Thiết kế lịch polling phía broker
+## Designing polling schedules on the broker side
 
-Broker không điều khiển bộ lập lịch polling của platform, nhưng có thể giúp platform polling hiệu quả bằng cách trả trạng thái đúng và gợi ý thời gian hợp lý.
+The broker does not control the platform's polling scheduler, but it can help the platform poll efficiently by returning accurate states and sensible time hints.
 
-Một bản ghi operation nên lưu các thông tin như:
+An operation record should store details such as:
 
 ```text
 operation_id
-resource_type              # SERVICE_INSTANCE hoặc SERVICE_BINDING
+resource_type              # SERVICE_INSTANCE or SERVICE_BINDING
 instance_id
 binding_id
 operation_type             # PROVISION, UPDATE, DEPROVISION, BIND, UNBIND
@@ -242,49 +242,49 @@ provider_job_id
 last_error_code
 ```
 
-Đây là mô hình nội bộ gợi ý. Không phải tất cả field đều phải lưu hoặc trả ra OSB API. Đặc biệt, `recommended_retry_after_seconds` được ánh xạ thành HTTP header `Retry-After`; không đưa vào JSON body trừ khi ứng dụng có một extension riêng được thỏa thuận.
+This is a suggested internal model. Not every field must be stored or exposed on the OSB API. In particular, `recommended_retry_after_seconds` maps to the HTTP `Retry-After` header; do not put it into the JSON body unless the application has an agreed-upon custom extension.
 
-Khi xử lý `GET .../last_operation`, broker nên:
+When handling `GET .../last_operation`, the broker should:
 
-1. Xác thực request và tra cứu đúng operation theo resource ID cùng operation ID nếu có.
-2. Đọc trạng thái đã lưu; không gọi provider đồng bộ kéo dài trong request polling.
-3. Nếu worker vừa cập nhật tiến độ, trả trạng thái mới nhất.
-4. Nếu vẫn đang chạy, trả `state: in progress` và có thể thêm `Retry-After`.
-5. Nếu đã thành công hoặc thất bại, trả trạng thái cuối và ngừng gửi gợi ý polling tiếp theo.
-6. Giữ lại trạng thái operation đủ lâu để platform có thể hỏi lại sau response cuối hoặc retry do lỗi mạng.
+1. Authenticate the request and look up the right operation by resource ID and operation ID if present.
+2. Read the persisted state; avoid making slow synchronous provider calls inside the polling request.
+3. If the worker just updated progress, return the latest state.
+4. If still running, return `state: in progress` and optionally add `Retry-After`.
+5. Once succeeded or failed, return the terminal state and stop sending further polling delay hints.
+6. Retain operation state long enough for the platform to re-query after the final response or network retries.
 
-Không nên xóa operation record ngay sau lần đầu trả `succeeded` hoặc `failed`. OSB API khuyến nghị broker giữ trạng thái sau khi trả kết quả cuối để platform có thể hỏi lại nếu cần.
+Do not delete the operation record immediately after returning `succeeded` or `failed` the first time. The OSB API recommends retaining state after returning the final result so the platform can re-query if needed.
 
-## Theo dõi operation vượt quá deadline
+## Tracking operations that exceed their deadline
 
-Có thể xảy ra tình huống platform hết thời gian polling trong khi worker vẫn đang chạy. Broker cần phân biệt trạng thái mà platform đã kết luận với trạng thái thực tế của provider.
+A scenario can occur where the platform's polling time expires while the worker is still running. The broker must distinguish the state the platform concluded from the actual provider state.
 
-Ví dụ, platform dừng polling sau 180 giây và xem provision là thất bại, nhưng provider hoàn tất tạo cluster ở giây thứ 195. Nếu broker không có quy trình xử lý, tài nguyên mới có thể tồn tại nhưng platform không ghi nhận instance thành công. Đây là nguy cơ tạo tài nguyên mồ côi.
+For example, the platform stops polling after 180 seconds and treats provisioning as failed, but the provider finishes creating the cluster at 195 seconds. If the broker lacks a handling workflow, the new resource may exist while the platform never records a successful instance. This creates a risk of orphaned resources.
 
-Broker nên thiết kế:
+The broker should design:
 
-- Deadline nội bộ tương thích với `maximum_polling_duration` của plan và giới hạn platform đã thống nhất.
-- Timeout và cancellation cho từng bước provider khi có thể.
-- Reconciliation để kiểm tra tài nguyên thực tế sau khi operation vượt deadline hoặc mất kết nối.
-- Cleanup có kiểm soát nếu provision hoàn tất sau khi platform đã coi operation là thất bại.
-- Ghi log và metric cho operation vượt deadline, retry quá nhiều hoặc provider phản hồi muộn.
+- Internal deadlines aligned with the plan's `maximum_polling_duration` and agreed platform limits.
+- Timeouts and cancellation for individual provider steps where possible.
+- Reconciliation to inspect actual resources after an operation exceeds its deadline or loses connectivity.
+- Controlled cleanup if provisioning finishes after the platform already considered the operation failed.
+- Logging and metrics for operations exceeding deadlines, excessive retries, or late provider responses.
 
-Không được giả định platform sẽ tiếp tục polling vô hạn. Khi operation không thể hoàn tất trong cửa sổ đã công bố, broker cần có chiến lược thất bại rõ ràng và xử lý hậu quả ở provider.
+Never assume the platform will keep polling indefinitely. When an operation cannot finish within the advertised window, the broker needs a clear failure strategy and a plan to handle side effects at the provider.
 
-## Áp dụng với Spring Cloud Open Service Broker
+## Applying with Spring Cloud Open Service Broker
 
-Trong ứng dụng Spring Cloud Open Service Broker, logic nghiệp vụ dài nên chạy trong worker hoặc coordinator riêng. Handler của `last_operation` chỉ đọc trạng thái operation đã lưu và chuyển thành response model của framework.
+In a Spring Cloud Open Service Broker application, long-running business logic should execute in a separate worker or coordinator. The `last_operation` handler only reads the saved operation state and translates it into the framework's response model.
 
-Một cách tổ chức:
+One way to organize components:
 
-- `OperationCoordinator`: tạo operation, ghi thời điểm bắt đầu và deadline.
-- `ProvisioningWorker` / `BindingWorker`: thực hiện công việc bất đồng bộ và cập nhật trạng thái.
-- `OperationRepository`: lưu operation bền vững.
-- `LastOperationService`: truy vấn trạng thái instance hoặc binding.
-- `RetryPolicy`: tính thời gian gợi ý tiếp theo dựa trên tiến độ, tải provider và giới hạn còn lại.
-- `ReconciliationService`: đối soát operation vượt deadline hoặc có kết quả không xác định.
+- `OperationCoordinator`: creates operations, records start times and deadlines.
+- `ProvisioningWorker` / `BindingWorker`: executes asynchronous work and updates state.
+- `OperationRepository`: persists operations durably.
+- `LastOperationService`: queries instance or binding status.
+- `RetryPolicy`: computes the next suggested delay based on progress, provider load, and remaining budget.
+- `ReconciliationService`: reconciles operations that exceed deadlines or have unknown outcomes.
 
-Pseudocode cho endpoint polling:
+Pseudocode for the polling endpoint:
 
 ```java
 public Mono<LastOperationHttpResult> getLastOperation(
@@ -306,61 +306,61 @@ public Mono<LastOperationHttpResult> getLastOperation(
 }
 ```
 
-Đây là pseudocode domain-level, không phải chữ ký API cố định của Spring Cloud Open Service Broker. `LastOperationHttpResult` là kiểu nội bộ minh họa; adapter HTTP phải chuyển `retryAfter` thành response header `Retry-After` theo khả năng của phiên bản framework đang sử dụng. Nếu thư viện có response model hỗ trợ trường retry delay, hãy dùng đúng API của phiên bản đó; nếu không, triển khai qua cơ chế response/header được framework hỗ trợ. Không thêm `Retry-After` thành field JSON tùy ý.
+This is domain-level pseudocode, not a fixed Spring Cloud Open Service Broker API signature. `LastOperationHttpResult` is an illustrative internal type; the HTTP adapter must translate `retryAfter` into the HTTP `Retry-After` response header using the capabilities of your framework version. If the library's response model supports a retry delay field, use that version's API; otherwise, implement it through the framework's supported response/header mechanism. Do not add `Retry-After` as an arbitrary JSON field.
 
-Nên bảo đảm response polling nhanh và không phụ thuộc vào thời gian provider phản hồi. Worker cập nhật operation riêng; endpoint polling đọc snapshot trạng thái gần nhất. Cách tổ chức này giúp polling không chiếm thread hoặc connection trong lúc đợi tác vụ hạ tầng.
+Ensure polling responses are fast and independent of provider response times. Workers update operations separately; the polling endpoint reads the latest state snapshot. This separation prevents polling from occupying threads or connections while waiting on infrastructure tasks.
 
-## Ví dụ tính thời điểm polling tiếp theo
+## Example calculation for the next polling time
 
-Giả sử operation bắt đầu tại `t0`, platform có deadline 180 giây và broker trả `Retry-After: 20` ở lần kiểm tra đầu tiên:
+Suppose an operation starts at `t0`, the platform has a 180-second deadline, and the broker returns `Retry-After: 20` on the first check:
 
-| Thời điểm | Sự kiện | Xử lý |
+| Time | Event | Action |
 |---:|---|---|
-| 0 giây | Nền tảng nhận `202 Accepted`. | Bắt đầu cửa sổ polling. |
-| 5 giây | Poll lần đầu, broker trả `in progress`, `Retry-After: 20`. | Chờ tối thiểu 20 giây theo gợi ý. |
-| 25 giây | Poll lần hai, broker trả `in progress`, `Retry-After: 30`. | Chờ theo gợi ý mới. |
-| 55 giây | Poll lần ba, broker trả `in progress`. | Nếu không có header, dùng chính sách platform. |
-| 85 giây | Poll lần bốn, broker trả `succeeded`. | Dừng polling ngay. |
+| 0s | Platform receives `202 Accepted`. | Start polling window. |
+| 5s | First poll, broker returns `in progress`, `Retry-After: 20`. | Wait at least 20 seconds per hint. |
+| 25s | Second poll, broker returns `in progress`, `Retry-After: 30`. | Wait per new hint. |
+| 55s | Third poll, broker returns `in progress`. | If no header is present, use platform policy. |
+| 85s | Fourth poll, broker returns `succeeded`. | Stop polling immediately. |
 
-Nếu lần polling cuối trả `in progress` ở giây 175 và `Retry-After: 20`, deadline 180 giây sẽ đến trước thời điểm poll tiếp theo. Platform nên dừng khi đạt deadline và xem operation là thất bại theo giới hạn polling; không kéo dài cửa sổ chỉ để tuân thủ một gợi ý vượt deadline.
+If the last poll returns `in progress` at 175 seconds with `Retry-After: 20`, the 180-second deadline arrives before the next poll time. The platform should stop at the deadline and treat the operation as failed under polling limits; do not extend the window solely to honor a hint that overshoots the deadline.
 
-Các mốc trên chỉ là ví dụ minh họa. Platform quyết định chu kỳ thực tế, còn broker cung cấp thông tin trạng thái và gợi ý qua `Retry-After`.
+The timestamps above are illustrative only. The platform decides the actual schedule, while the broker provides status and hints via `Retry-After`.
 
-## Các lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Poll liên tục không delay | Tăng tải broker và provider. | Dùng `Retry-After` hoặc backoff phía platform. |
-| Trả `Retry-After` quá ngắn | Platform hỏi lại trước khi có tiến độ mới. | Ước lượng thời gian xử lý thực tế và cập nhật gợi ý phù hợp. |
-| Đặt `Retry-After` trong JSON body | Client không nhận được HTTP header theo hợp đồng. | Gửi nó ở response header. |
-| Coi mọi HTTP error là trạng thái terminal | Có thể dừng theo dõi dù broker chỉ gặp lỗi tạm thời. | Tuân thủ quy tắc polling và deadline của OSB API. |
-| Poll tiếp sau `succeeded` hoặc `failed` | Tạo request thừa và có thể đọc nhầm operation mới. | Dừng ngay khi nhận trạng thái terminal. |
-| Nhầm request timeout với operation timeout | Đánh dấu thất bại quá sớm. | Quản lý timeout từng request riêng với maximum polling duration. |
-| Bỏ qua `maximum_polling_duration` | Platform và broker có kỳ vọng thời gian khác nhau. | Công bố giới hạn plan hợp lý và theo dõi deadline. |
-| Xóa operation ngay khi hoàn tất | Platform retry polling có thể nhận `404`. | Giữ terminal record đủ lâu theo chính sách lưu trữ. |
-| Worker hoàn tất sau khi platform hết thời gian | Tạo tài nguyên mồ côi hoặc trạng thái lệch. | Có deadline nội bộ, cancellation và reconciliation. |
-| Không gửi lại operation ID | Broker không phân biệt được thao tác khi có nhiều operation. | Platform phải gửi lại operation được broker trả về. |
+| Polling continuously with no delay | Increases broker and provider load. | Use `Retry-After` or platform-side backoff. |
+| Returning `Retry-After` too short | Platform re-queries before new progress happens. | Estimate realistic processing time and update hints accordingly. |
+| Placing `Retry-After` in JSON body | Client does not receive the HTTP header per contract. | Send it in the HTTP response header. |
+| Treating every HTTP error as terminal | May stop tracking even though broker only had a transient error. | Follow OSB API polling and deadline rules. |
+| Continuing to poll after `succeeded` or `failed` | Creates unnecessary requests and risks reading a newer operation. | Stop immediately upon receiving a terminal state. |
+| Confusing request timeout with operation timeout | Marks failures too early. | Manage per-request timeouts separately from maximum polling duration. |
+| Ignoring `maximum_polling_duration` | Platform and broker hold mismatched time expectations. | Advertise reasonable plan limits and monitor deadlines. |
+| Deleting operation immediately on completion | Platform polling retries may get `404`. | Retain terminal records long enough per retention policy. |
+| Worker finishes after platform times out | Creates orphaned resources or state drift. | Enforce internal deadlines, cancellation, and reconciliation. |
+| Not sending back the operation ID | Broker cannot distinguish tasks when multiple operations exist. | Platform must send back the operation returned by the broker. |
 
-## Checklist kiểm tra polling
+## Polling verification checklist
 
-1. Request bất đồng bộ chỉ được bắt đầu khi có `accepts_incomplete=true`.
-2. Response `202` có operation ID nếu broker cần phân biệt nhiều operation trên cùng resource.
-3. Platform gửi lại đúng operation ID đã nhận trong query parameter.
-4. Endpoint instance và binding được phân biệt đúng.
-5. `state` chỉ dùng `in progress`, `succeeded` hoặc `failed`.
-6. Platform tiếp tục polling khi `in progress` và dừng ở trạng thái terminal.
-7. `Retry-After` được gửi ở HTTP header và biểu thị duration phù hợp.
-8. Khi không có `Retry-After`, platform vẫn có chính sách polling/backoff hợp lý.
-9. `maximum_polling_duration` được công bố theo plan khi cần và platform áp dụng cùng giới hạn của mình.
-10. Khi một trong hai giới hạn polling đạt tới, platform dừng và xem operation là failed.
-11. `410 Gone` chỉ được xử lý như thành công cho thao tác delete bất đồng bộ.
-12. Operation terminal được giữ đủ lâu để xử lý polling retry.
-13. Worker restart, provider timeout và kết quả đến muộn được reconciliation.
-14. Polling endpoint phản hồi nhanh, không chờ provider hoàn tất trong request HTTP.
+1. Asynchronous requests are only initiated when `accepts_incomplete=true` is present.
+2. `202` responses include an operation ID if the broker needs to distinguish multiple operations on the same resource.
+3. The platform sends back the exact operation ID received in the query parameter.
+4. Instance and binding endpoints are properly separated.
+5. `state` only uses `in progress`, `succeeded`, or `failed`.
+6. The platform keeps polling on `in progress` and stops at terminal states.
+7. `Retry-After` is sent as an HTTP header and expresses an appropriate duration.
+8. When `Retry-After` is absent, the platform still uses a sensible polling/backoff policy.
+9. `maximum_polling_duration` is advertised per plan when needed and the platform also enforces its own limit.
+10. When either polling limit is reached, the platform stops and treats the operation as failed.
+11. `410 Gone` is only treated as success for asynchronous delete operations.
+12. Terminal operations are retained long enough to handle polling retries.
+13. Worker restarts, provider timeouts, and late outcomes are reconciled.
+14. Polling endpoints respond fast without waiting for provider completion inside the HTTP request.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API Specification – Polling Last Operation for Service Instances](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#polling-last-operation-for-service-instances): response state, operation ID và `Retry-After`.
-- [Open Service Broker API Specification – Polling Last Operation for Service Bindings](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#polling-last-operation-for-service-bindings): polling cho bind/unbind và xử lý `410 Gone`.
-- [Open Service Broker API Specification – Polling Interval and Duration](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#polling-interval-and-duration): khác biệt tần suất/thời lượng theo platform và `maximum_polling_duration`.
-- [Announcing Open Service Broker API v2.15](https://www.openservicebrokerapi.org/blog/2019/06/21/announcing-open-service-broker-api-v2-15): giới thiệu giới hạn thời gian polling theo plan và gợi ý thời điểm polling tiếp theo.
+- [Open Service Broker API Specification – Polling Last Operation for Service Instances](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#polling-last-operation-for-service-instances): response states, operation ID, and `Retry-After`.
+- [Open Service Broker API Specification – Polling Last Operation for Service Bindings](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#polling-last-operation-for-service-bindings): polling for bind/unbind and handling `410 Gone`.
+- [Open Service Broker API Specification – Polling Interval and Duration](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#polling-interval-and-duration): platform frequency/duration differences and `maximum_polling_duration`.
+- [Announcing Open Service Broker API v2.15](https://www.openservicebrokerapi.org/blog/2019/06/21/announcing-open-service-broker-api-v2-15): introduces per-plan polling duration limits and next-poll timing hints.

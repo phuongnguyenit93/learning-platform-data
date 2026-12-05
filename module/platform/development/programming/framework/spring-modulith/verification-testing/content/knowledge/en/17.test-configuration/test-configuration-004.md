@@ -1,55 +1,55 @@
-# @ActiveProfiles và dữ liệu cấu hình
+# @ActiveProfiles and Configuration Data
 
-Một bài `@ApplicationModuleTest` có thể khởi động đúng module và có đủ Spring bean nhưng vẫn kiểm thử **sai tình huống** vì dữ liệu cấu hình không đúng. Chẳng hạn module `orders` ở production cho phép đặt tối đa 20 sản phẩm, còn bài test muốn giới hạn 3 sản phẩm để kiểm tra nhánh từ chối. Nếu test vô tình đọc cấu hình production, một kết quả xanh chưa chắc xác nhận được yêu cầu mong muốn.
+An `@ApplicationModuleTest` can boot the right module and have all required Spring beans, yet still test **the wrong scenario** because configuration data is wrong. For instance, the `orders` module in production might allow up to 20 items per order, while a test wants a limit of 3 items to verify the rejection branch. If the test accidentally reads production configuration, a passing result may fail to verify the intended requirement.
 
-`@ActiveProfiles` của Spring TestContext chỉ định **profile được kích hoạt khi nạp Spring `ApplicationContext` dành cho test**. Khi kết hợp với Spring Boot Config Data (`application-test.yml`), `@TestPropertySource`, `@DynamicPropertySource` và `@TestConfiguration`, nó giúp tạo môi trường kiểm thử có thể dự đoán được, không phải thay đổi mã hoặc cấu hình triển khai production.
+Spring TestContext's `@ActiveProfiles` specifies **the profiles activated when loading the Spring `ApplicationContext` for a test**. Combined with Spring Boot Config Data (`application-test.yml`), `@TestPropertySource`, `@DynamicPropertySource`, and `@TestConfiguration`, it creates a predictable test environment without modifying production code or deployment configuration.
 
-Bài học thuộc chương **Test configuration** của **SPRING_MODULITH_VERIFICATION_TESTING**. Nội dung tập trung vào cách cấp dữ liệu cho `@ApplicationModuleTest`, kiểm tra sự kiện, database, tích hợp và đưa `ApplicationModules.verify()` cùng các test runtime vào quality gate CI nhằm ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Test configuration** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. It focuses on supplying configuration data to `@ApplicationModuleTest`, testing events, databases, integration, and placing `ApplicationModules.verify()` alongside runtime tests in CI quality gates to prevent invalid dependencies and regressions.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `@ActiveProfiles`, `@Profile`, `@TestConfiguration` và nguồn property.
-2. Tổ chức `application.yml` cùng `application-test.yml` để một property có giá trị test/production khác nhau.
-3. Viết `@ApplicationModuleTest` có `@ActiveProfiles("test")`, bean giả cho dependency ngoài module và assertion về cấu hình.
-4. Ghi đè một property cho test class bằng `@TestPropertySource` mà không sửa file dùng chung.
-5. Dùng `@DynamicPropertySource` khi JDBC URL hoặc cổng dịch vụ chỉ được biết tại runtime.
-6. Giải thích profile được kế thừa, multiple profiles, thứ tự ưu tiên property và cache context.
-7. Phân định kiểm thử module, sự kiện, persistence và tích hợp có hạ tầng thật.
-8. Kết hợp kiểm chứng kiến trúc bằng `ApplicationModules.verify()` với test cấu hình/hành vi trong CI.
+1. Distinguish `@ActiveProfiles`, `@Profile`, `@TestConfiguration`, and property sources.
+2. Structure `application.yml` alongside `application-test.yml` so a property has distinct test and production values.
+3. Write an `@ApplicationModuleTest` with `@ActiveProfiles("test")`, fake beans for external module dependencies, and configuration assertions.
+4. Override a property for a single test class using `@TestPropertySource` without editing shared files.
+5. Use `@DynamicPropertySource` when JDBC URLs or service ports are only known at runtime.
+6. Explain inherited profiles, multiple profiles, property precedence, and context caching.
+7. Differentiate module, event, persistence, and real-infrastructure integration tests.
+8. Combine architectural verification via `ApplicationModules.verify()` with configuration/behavior tests in CI.
 
-## 2. Ba câu hỏi phải tách riêng
+## 2. Three Questions That Must Be Kept Separate
 
-| Khái niệm | Câu hỏi | Công cụ |
+| Concept | Question | Tool |
 | --- | --- | --- |
-| **Profile active** | “Những profile nào đang bật khi test context được khởi tạo?” | `@ActiveProfiles("test")` |
-| **Giá trị property** | “`shop.orders.max-quantity` lấy giá trị từ nguồn nào?” | `application.yml`, `application-test.yml`, `@TestPropertySource`, `@DynamicPropertySource` |
-| **Đăng ký bean** | “Bean triển khai `StockAvailability` nào có mặt?” | `@Profile`, `@Configuration`, `@TestConfiguration`, `@MockitoBean` |
+| **Active profile** | "Which profiles are enabled when the test context is initialized?" | `@ActiveProfiles("test")` |
+| **Property value** | "Which source provides the value for `shop.orders.max-quantity`?" | `application.yml`, `application-test.yml`, `@TestPropertySource`, `@DynamicPropertySource` |
+| **Bean registration** | "Which bean implementing `StockAvailability` is present?" | `@Profile`, `@Configuration`, `@TestConfiguration`, `@MockitoBean` |
 
-Các khái niệm liên quan nhưng không thay thế nhau:
+These concepts are related, not interchangeable:
 
-- `@ActiveProfiles("test")` **kích hoạt profile test** trong Spring TestContext; bản thân nó không tạo giá trị `max-quantity = 3`.
-- `application-test.yml` **cung cấp giá trị khi profile `test` active**; việc có file không tự kích hoạt profile.
-- `@Profile("test")` là điều kiện để Spring đăng ký bean, không bảo đảm bean đó chỉ tồn tại trên test classpath.
-- `@TestConfiguration` đưa **bean phục vụ test** vào context nếu được phát hiện hoặc import đúng cách; nó không đổi module ownership.
+- `@ActiveProfiles("test")` **activates the test profile** in Spring TestContext; by itself, it does not produce `max-quantity = 3`.
+- `application-test.yml` **supplies values when the `test` profile is active**; merely having the file does not activate the profile.
+- `@Profile("test")` is a condition for Spring to register a bean; it does not guarantee the bean exists only on the test classpath.
+- `@TestConfiguration` brings **test-focused beans** into the context if discovered or imported properly; it does not alter module ownership.
 
 ```mermaid
 flowchart TD
     T["JUnit @ApplicationModuleTest"]
     A["@ActiveProfiles('test')"]
-    ENV["Spring Environment của test context"]
+    ENV["Spring Environment of test context"]
     CONFIG["application.yml<br/>application-test.yml<br/>property overrides"]
     BEANS["Beans + @Profile + @TestConfiguration"]
-    USE["Service thật nhận property và dependency"]
+    USE["Real service receives properties and dependencies"]
     ASSERT["JUnit assertions"]
     T --> A --> ENV
     CONFIG --> ENV --> BEANS --> USE --> ASSERT
 ```
 
-**Điểm quan trọng:** dữ liệu cấu hình là một phần của *test fixture*. Để test chạy lặp lại được, phải kiểm soát **cả nguồn property và bean được tạo**.
+**Key point:** configuration data is part of the *test fixture*. For repeatable tests, you must control **both property sources and created beans**.
 
-## 3. Cấu trúc mẫu: orders, inventory, notifications
+## 3. Sample Layout: orders, inventory, notifications
 
 ```text
 src/main/java/com/acme/shop/
@@ -78,7 +78,7 @@ src/test/java/com/acme/shop/
 src/test/resources/application-test.yml
 ```
 
-Lớp ứng dụng được đặt tại gốc chung:
+The application class sits at the shared root:
 
 ```java
 // src/main/java/com/acme/shop/ShopApplication.java
@@ -91,7 +91,7 @@ public class ShopApplication {
 }
 ```
 
-Theo phát hiện mặc định, `inventory`, `orders` và `notifications` là ba application module. Service của `orders` tham chiếu interface `inventory.StockAvailability`, tạo cạnh phụ thuộc **`orders → inventory`**. Listener của `notifications` tham chiếu event từ `orders`, tạo cạnh **`notifications → orders`**.
+Under default detection, `inventory`, `orders`, and `notifications` are three application modules. The `orders` service references `inventory.StockAvailability`, creating the **`orders → inventory`** dependency edge. The `notifications` listener references events from `orders`, creating the **`notifications → orders`** edge.
 
 ```mermaid
 flowchart LR
@@ -99,11 +99,11 @@ flowchart LR
     O -->|"StockAvailability"| I["inventory"]
 ```
 
-**Mục tiêu test:** giữ service `orders` thật, fake cổng tồn kho ngoài module, đọc hạn mức bằng profile `test` và kiểm tra validation cùng việc publish `OrderPlaced`.
+**Test goal:** keep the real `orders` service, fake the external inventory port, read the order limit via the `test` profile, and verify validation as well as `OrderPlaced` publication.
 
-## 4. Dữ liệu mặc định và dữ liệu theo profile
+## 4. Default Data and Profile-Specific Data
 
-Cấu hình cho ứng dụng production:
+Configuration for the production application:
 
 ```yaml
 # src/main/resources/application.yml
@@ -113,7 +113,7 @@ shop:
     publish-events: true
 ```
 
-Cấu hình chỉ phục vụ test:
+Configuration solely for tests:
 
 ```yaml
 # src/test/resources/application-test.yml
@@ -123,33 +123,33 @@ shop:
     publish-events: true
 ```
 
-Giả sử không có nguồn property khác ghi đè:
+Assuming no other property source overrides them:
 
-| Property | Không bật profile `test` | Bật `@ActiveProfiles("test")` |
+| Property | Without `test` profile | With `@ActiveProfiles("test")` |
 | --- | --- | --- |
 | `shop.orders.max-quantity` | `20` | `3` |
 | `shop.orders.publish-events` | `true` | `true` |
 
-Spring Boot hỗ trợ file theo quy ước `application-{profile}.properties` hoặc `application-{profile}.yml`. Khi profile được kích hoạt, các file tương ứng được xét cùng nguồn mặc định trong hệ thống Config Data. File profile-specific thường ghi đè giá trị cùng key trong file không gắn profile theo quy tắc của cùng nhóm location.
+Spring Boot supports files following the `application-{profile}.properties` or `application-{profile}.yml` convention. When a profile is activated, corresponding files are evaluated alongside default sources in the Config Data system. Profile-specific files normally override matching keys in non-profile files within the same location group.
 
-Đặt `application-test.yml` ở **`src/test/resources`** giúp file có mặt trong test classpath và không nằm trong artifact production theo quy trình build thông thường. Điều đó không thay thế việc bảo vệ secrets: **đừng commit mật khẩu production vào bất kỳ file test nào**.
+Placing `application-test.yml` in **`src/test/resources`** puts the file on the test classpath and keeps it out of production artifacts under standard build workflows. That does not replace secrets protection: **never commit production passwords into any test file**.
 
-### Tránh tự kích hoạt profile trong file profile-specific
+### Avoid activating profiles inside profile-specific files
 
-Ví dụ sau **không phù hợp**:
+The following example is **invalid**:
 
 ```yaml
-# KHÔNG đặt trong application-test.yml:
+# DO NOT put in application-test.yml:
 spring:
   profiles:
     active: test
 ```
 
-Trong Config Data hiện đại của Spring Boot, `spring.profiles.active` và `spring.profiles.default` chỉ hợp lệ ở tài liệu cấu hình **không phải profile-specific** và không được khai báo trong tài liệu được kích hoạt bằng `spring.config.activate.on-profile`. Với JUnit, dùng `@ActiveProfiles("test")` để xác định profile.
+In modern Spring Boot Config Data, `spring.profiles.active` and `spring.profiles.default` are only valid in **non-profile-specific** configuration documents and must not be declared in documents activated via `spring.config.activate.on-profile`. For JUnit, use `@ActiveProfiles("test")` to designate profiles.
 
-## 5. Các kiểu production chịu tác động của cấu hình
+## 5. Production Types Affected by Configuration
 
-### 5.1. Interface của module inventory
+### 5.1. Interface of the inventory module
 
 ```java
 // src/main/java/com/acme/shop/inventory/StockAvailability.java
@@ -160,9 +160,9 @@ public interface StockAvailability {
 }
 ```
 
-Interface ở base package `inventory` là API công khai mặc định của module đóng. Implementation `inventory.internal.DatabaseStockAvailability` không phải kiểu mà `orders` nên import trực tiếp.
+An interface in the `inventory` base package is the default public API of the closed module. The implementation `inventory.internal.DatabaseStockAvailability` is not a type `orders` should import directly.
 
-### 5.2. API của module orders
+### 5.2. API of the orders module
 
 ```java
 // src/main/java/com/acme/shop/orders/OrderId.java
@@ -183,7 +183,7 @@ public interface OrderOperations {
 }
 ```
 
-### 5.3. Event từ module orders
+### 5.3. Event from the orders module
 
 ```java
 // src/main/java/com/acme/shop/orders/events/OrderPlaced.java
@@ -195,7 +195,7 @@ public record OrderPlaced(OrderId orderId, String sku) {
 }
 ```
 
-Nếu module `notifications` tham chiếu event, công khai package qua named interface:
+If the `notifications` module references the event, expose the package via a named interface:
 
 ```java
 // src/main/java/com/acme/shop/orders/events/package-info.java
@@ -203,7 +203,7 @@ Nếu module `notifications` tham chiếu event, công khai package qua named in
 package com.acme.shop.orders.events;
 ```
 
-### 5.4. Service nhận giá trị qua @Value
+### 5.4. Service receiving values via @Value
 
 ```java
 // src/main/java/com/acme/shop/orders/internal/DefaultOrderOperations.java
@@ -241,13 +241,13 @@ class DefaultOrderOperations implements OrderOperations {
     @Override
     public OrderId place(String sku, int quantity) {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("Đơn hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order");
         }
         if (quantity > maxQuantity) {
-            throw new IllegalArgumentException("Vượt hạn mức");
+            throw new IllegalArgumentException("Exceeds limit");
         }
         if (!stock.available(sku, quantity)) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
 
         OrderId id = new OrderId(UUID.randomUUID());
@@ -259,13 +259,13 @@ class DefaultOrderOperations implements OrderOperations {
 }
 ```
 
-Với property `max-quantity = 3`, đặt 4 sản phẩm sẽ bị từ chối do hạn mức. Với `20`, riêng điều kiện hạn mức này không từ chối số lượng 4. Đó là khác biệt **do cấu hình context**, không phải do mã Java thay đổi.
+With `max-quantity = 3`, ordering 4 units is rejected due to the limit. With `20`, this limit check alone does not reject quantity 4. That difference comes **from context configuration**, not from changing Java code.
 
-`@Value` được dùng để giữ ví dụ ngắn. Với nhiều property và yêu cầu validation, nên cân nhắc `@ConfigurationProperties` và kiểm thử binding rõ ràng.
+`@Value` is used to keep the example short. With many properties and validation needs, consider `@ConfigurationProperties` and explicit binding tests.
 
-## 6. Bài test @ApplicationModuleTest với @ActiveProfiles("test")
+## 6. @ApplicationModuleTest with @ActiveProfiles("test")
 
-`@ApplicationModuleTest` mặc định bootstrap chế độ `STANDALONE`, tức chỉ module chứa package test. Module `inventory` chưa cần được nạp, nên ta cung cấp bean giả `StockAvailability` bằng nested `@TestConfiguration`.
+`@ApplicationModuleTest` defaults to `STANDALONE` mode, bootstrapping only the module containing the test package. The `inventory` module does not need to be loaded yet, so we provide a fake `StockAvailability` bean via nested `@TestConfiguration`.
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersWithTestProfileTest.java
@@ -329,19 +329,19 @@ class OrdersWithTestProfileTest {
 }
 ```
 
-Đọc từng bước:
+Step by step:
 
-1. `@ApplicationModuleTest` xác định module `orders` từ package của test.
-2. `@ActiveProfiles("test")` yêu cầu TestContext nạp context với profile `test`.
-3. Spring Boot xét `application.yml` và `application-test.yml`; theo giả thiết, `max-quantity` có giá trị **3**.
-4. Nested `@TestConfiguration` tạo bean fake `StockAvailability` để service `orders` **thật** được khởi tạo.
-5. Test kiểm tra **profile, property, kết quả nghiệp vụ và event** – không chỉ `contextLoads()`.
+1. `@ApplicationModuleTest` identifies the `orders` module from the test package.
+2. `@ActiveProfiles("test")` instructs TestContext to load the context with the `test` profile.
+3. Spring Boot evaluates `application.yml` and `application-test.yml`; by assumption, `max-quantity` has value **3**.
+4. Nested `@TestConfiguration` creates the fake `StockAvailability` bean so the **real** `orders` service can initialize.
+5. The test verifies **profile, property, business outcome, and event** — not merely `contextLoads()`.
 
-**Đừng nhầm:** `@ActiveProfiles` không tự tạo bean `StockAvailability`. Nếu bỏ `StockFixture` mà không mock hoặc nạp module phụ thuộc, context có thể thiếu bean và fail.
+**Do not confuse:** `@ActiveProfiles` does not create the `StockAvailability` bean. If you omit `StockFixture` without mocking or bootstrapping the dependent module, the context will lack the bean and fail.
 
-## 7. @TestPropertySource: override trong một test class
+## 7. @TestPropertySource: Overriding Within One Test Class
 
-Giả sử vẫn muốn profile `test` nhưng chỉ cho phép tối đa **1** sản phẩm trong một bài test khác. Không cần sửa `application-test.yml` dùng chung:
+Suppose you still want the `test` profile, but want to allow at most **1** item in another test. You do not need to edit the shared `application-test.yml`:
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersWithOverrideTest.java
@@ -390,43 +390,43 @@ class OrdersWithOverrideTest {
 }
 ```
 
-Ở đây `@ActiveProfiles("test")` chọn profile và `@TestPropertySource(properties = ...)` đưa **property inline** ưu tiên cao hơn dữ liệu ứng dụng thông thường. Do đó chỉ context của bài test này dùng giá trị 1 theo cấu hình đã chỉ định.
+Here `@ActiveProfiles("test")` selects the profile and `@TestPropertySource(properties = ...)` supplies an **inline property** with higher precedence than standard application data. Thus only this test's context receives the value 1 as specified.
 
-Một lựa chọn khác là dùng file chuyên dụng:
+Another option is a dedicated properties file:
 
 ```java
 @TestPropertySource(locations = "classpath:orders-overrides.properties")
 ```
 
-Phương án này đòi hỏi `orders-overrides.properties` có mặt trên test classpath. **Không dùng trực tiếp đường dẫn `.yml` ở `@TestPropertySource(locations=...)` và giả định parser mặc định hỗ trợ YAML**; nếu muốn YAML, dùng Spring Boot Config Data hoặc custom `PropertySourceFactory` tương thích.
+This requires `orders-overrides.properties` to be on the test classpath. **Do not pass a `.yml` path directly to `@TestPropertySource(locations=...)` assuming the default parser supports YAML**; if you want YAML, use Spring Boot Config Data or a compatible custom `PropertySourceFactory`.
 
-### Phạm vi thay đổi là context, không phải một method
+### Scope of change is the context, not a single method
 
-`@TestPropertySource` điều chỉnh nguồn property khi **test context được dựng**. Nó không bảo đảm mỗi method `@Test` tự có context hoặc bean mới. Các test method trong cùng class có thể chia sẻ singleton đã được khởi tạo bằng property đó.
+`@TestPropertySource` adjusts property sources when **the test context is built**. It does not guarantee each `@Test` method gets a new context or bean. Test methods in the same class may share singletons initialized with that property.
 
-## 8. Thứ tự ưu tiên nguồn dữ liệu cấu hình
+## 8. Precedence of Configuration Data Sources
 
-Spring Boot có nhiều nguồn property: Config Data, environment variables, system properties, test annotations, dynamic properties, tham số khởi chạy... Không nên ghi nhớ một bảng xếp hạng rút gọn như thể nó mô tả toàn bộ luật precedence, vì kết quả còn phụ thuộc **location groups** và các nguồn bổ sung.
+Spring Boot has many property sources: Config Data, environment variables, system properties, test annotations, dynamic properties, launch arguments, etc. Do not memorize a simplified ranking table as if it describes every precedence rule, since results also depend on **location groups** and additional sources.
 
-| Nguồn | Ý nghĩa đối với bài này |
+| Source | Meaning for this lesson |
 | --- | --- |
-| `application.yml` | Giá trị ứng dụng mặc định |
-| `application-test.yml` | Giá trị profile-specific khi `test` active; thường ghi đè key của file mặc định trong cùng nhóm Config Data |
-| `@TestPropertySource(locations = "...properties")` | Cấp property từ tài nguyên test với ưu tiên cao hơn property ứng dụng thường |
-| `@TestPropertySource(properties = "...")` | Property inline, ưu tiên cao hơn location-based `@TestPropertySource` |
-| `@DynamicPropertySource` | Property runtime, **ưu tiên cao hơn `@TestPropertySource`** |
+| `application.yml` | Default application values |
+| `application-test.yml` | Profile-specific values when `test` is active; normally overrides keys from default files in the same Config Data group |
+| `@TestPropertySource(locations = "...properties")` | Supplies properties from test resources with higher precedence than regular application properties |
+| `@TestPropertySource(properties = "...")` | Inline properties, higher precedence than location-based `@TestPropertySource` |
+| `@DynamicPropertySource` | Runtime properties, **higher precedence than `@TestPropertySource`** |
 
-Ví dụ nếu `application-test.yml` nói `max-quantity = 3` nhưng test đọc `10`, cần kiểm tra **nguồn đang thắng** trong `Environment` thay vì sửa ngẫu nhiên file YAML:
+For example, if `application-test.yml` specifies `max-quantity = 3` but the test reads `10`, inspect **which source is winning** in `Environment` instead of editing YAML files at random:
 
-1. Có `@TestPropertySource` ở test class hoặc superclass không?
-2. Có `@DynamicPropertySource` đang đăng ký cùng key không?
-3. Có test bootstrap properties, biến môi trường hoặc cấu hình Config Data bên ngoài không?
-4. Có `spring.config.location`, `spring.config.import` hoặc các property trùng tên trong nhiều file không?
-5. Sau cùng, giá trị thực của `Environment.getProperty(...)` là gì?
+1. Is there a `@TestPropertySource` on the test class or superclass?
+2. Is a `@DynamicPropertySource` registering the same key?
+3. Are there test bootstrap properties, environment variables, or external Config Data configurations?
+4. Are there `spring.config.location`, `spring.config.import`, or duplicate keys across multiple files?
+5. Ultimately, what is the actual value of `Environment.getProperty(...)`?
 
-## 9. @Profile điều khiển việc tạo bean
+## 9. @Profile Controls Bean Creation
 
-`@ActiveProfiles` chọn profile; `@Profile` sử dụng profile đó để **điều kiện hóa bean definition**. Ví dụ một test configuration chỉ nên đăng ký clock khi profile `test` active:
+`@ActiveProfiles` selects profiles; `@Profile` uses those profiles to **condition bean definitions**. For instance, a test configuration that should only register a clock when the `test` profile is active:
 
 ```java
 // src/test/java/com/acme/shop/orders/testsupport/FixedClockTestConfiguration.java
@@ -452,24 +452,24 @@ public class FixedClockTestConfiguration {
 }
 ```
 
-Cấu hình test có thể import class này:
+A test configuration can import this class:
 
 ```java
 @ApplicationModuleTest
 @ActiveProfiles("test")
 @Import(FixedClockTestConfiguration.class)
 class OrdersClockTest {
-    // Có ích nếu một bean thật sự inject Clock.
+    // Useful if a bean actually injects Clock.
 }
 ```
 
-Đoạn minh họa giả định các import đã được bổ sung và không có bean `Clock` thứ hai gây xung đột. `@Import` đưa configuration vào phạm vi xem xét; `@Profile("test")` xác định có đăng ký bean của cấu hình ấy không.
+This illustration assumes the required imports are added and no second `Clock` bean causes a conflict. `@Import` brings the configuration into consideration; `@Profile("test")` determines whether beans from that configuration are registered.
 
-**Không coi `@Profile("test")` là bảo vệ artifact production.** Nếu fake `@Component @Profile("test")` nằm trong `src/main/java`, nó vẫn được đóng gói theo build production thông thường và có thể chạy nếu profile `test` bị bật ngoài ý định. Fake thuần JUnit nên ở `src/test/java`.
+**Do not treat `@Profile("test")` as production artifact protection.** If a fake `@Component @Profile("test")` lives in `src/main/java`, it is still packaged by standard production builds and can run if the `test` profile is accidentally activated. JUnit-only fakes belong in `src/test/java`.
 
-## 10. Kế thừa @ActiveProfiles và nhiều profile
+## 10. Inheriting @ActiveProfiles and Multiple Profiles
 
-Khi nhiều test cần cùng profile, có thể khai báo ở base class:
+When multiple tests need the same profile, you can declare it on a base class:
 
 ```java
 package com.acme.shop.testsupport;
@@ -481,7 +481,7 @@ public abstract class AbstractShopTest {
 }
 ```
 
-Test con:
+Subclass test:
 
 ```java
 package com.acme.shop.orders;
@@ -491,11 +491,11 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 
 @ApplicationModuleTest
 class OrdersInheritedProfileTest extends AbstractShopTest {
-    // Kế thừa profile "test" theo mặc định.
+    // Inherits the "test" profile by default.
 }
 ```
 
-Nếu lớp con khai báo thêm:
+If the subclass declares an additional annotation:
 
 ```java
 @ActiveProfiles("integration")
@@ -503,7 +503,7 @@ class OrdersIntegrationTest extends AbstractShopTest {
 }
 ```
 
-thì `integration` có thể được **kết hợp với** `test` kế thừa; annotation mới không mặc nhiên xóa giá trị ở superclass. Khi cần thay thế:
+then `integration` can be **combined with** the inherited `test`; the new annotation does not automatically erase the superclass value. When you need to replace it:
 
 ```java
 @ActiveProfiles(profiles = "integration", inheritProfiles = false)
@@ -511,28 +511,28 @@ class OrdersIntegrationTest extends AbstractShopTest {
 }
 ```
 
-Đây là các đoạn minh họa cách cấu hình lớp test, cần thêm annotation bootstrap và import theo cấu trúc dự án khi dùng thật.
+These snippets illustrate test class configuration; add bootstrap annotations and imports per your project structure when using them for real.
 
-### Hai profile cùng active
+### Two profiles active simultaneously
 
 ```java
 @ActiveProfiles({"test", "postgres"})
 ```
 
-Khi dùng nhiều profile, các file `application-test.yml` và `application-postgres.yml` có thể cùng được xét. Spring Boot có luật ghi đè theo thứ tự và location group, nhưng **không nên giả định một profile luôn thắng mọi property source**. Assert những giá trị quan trọng để loại bỏ sự mơ hồ.
+When using multiple profiles, both `application-test.yml` and `application-postgres.yml` may be evaluated. Spring Boot has ordering and location-group override rules, but **do not assume one profile always wins over every property source**. Assert critical values to eliminate ambiguity.
 
-### @ActiveProfiles có giống SPRING_PROFILES_ACTIVE không?
+### Is @ActiveProfiles the same as SPRING_PROFILES_ACTIVE?
 
-Không hoàn toàn. Spring TestContext dùng `@ActiveProfiles` để xác định profile active khi test class khai báo annotation này, thay vì đơn giản lấy `spring.profiles.active` từ system/environment. Muốn môi trường CI quyết định profile thay cho annotation cần cơ chế tùy biến rõ ràng, như `ActiveProfilesResolver`, và kiểm thử hành vi đó.
+Not quite. Spring TestContext uses `@ActiveProfiles` to determine active profiles when a test class declares that annotation, rather than simply taking `spring.profiles.active` from the system/environment. If you want the CI environment to determine profiles instead of the annotation, use an explicit customization mechanism such as `ActiveProfilesResolver` and test that behavior.
 
-## 11. @DynamicPropertySource cho giá trị runtime
+## 11. @DynamicPropertySource for Runtime Values
 
-Địa chỉ database do Testcontainers chạy, cổng HTTP ngẫu nhiên hoặc URL message broker có thể chỉ xác định **khi integration test bắt đầu**. Đây không phải trường hợp nên hard-code vào `application-test.yml`.
+Database addresses started by Testcontainers, random HTTP ports, or message broker URLs may only be known **once the integration test starts**. These should not be hard-coded into `application-test.yml`.
 
-Ví dụ kiểm thử module với PostgreSQL Testcontainers:
+Example module test with PostgreSQL Testcontainers:
 
 ```java
-// Ví dụ khung: cần hạ tầng, schema và test dependencies đầy đủ.
+// Skeleton example: requires full infrastructure, schema, and test dependencies.
 package com.acme.shop.orders;
 
 import org.junit.jupiter.api.Test;
@@ -563,34 +563,34 @@ class OrdersWithPostgresIntegrationTest {
 
     @Test
     void moduleContextLoadsWithDatabase() {
-        // Thêm assertion cho repository/transaction thực tế.
+        // Add assertions for actual repositories/transactions.
     }
 }
 ```
 
-**Đây là skeleton, chưa phải test chạy độc lập.** Dự án cần PostgreSQL JDBC driver, Testcontainers/JUnit, runtime container, dependencies JPA/DataSource, schema/migration và các bean production phù hợp. `DIRECT_DEPENDENCIES` có thể nạp cả `inventory` nếu đó là phụ thuộc trực tiếp của `orders`.
+**This is a skeleton, not a standalone runnable test.** The project needs the PostgreSQL JDBC driver, Testcontainers/JUnit, a container runtime, JPA/DataSource dependencies, schema/migrations, and matching production beans. `DIRECT_DEPENDENCIES` may also load `inventory` if it is a direct dependency of `orders`.
 
-`@ActiveProfiles("integration")` chỉ chọn profile; nó **không biết port ngẫu nhiên** của container. `@DynamicPropertySource` đăng ký supplier cung cấp URL, username và password tại runtime và có precedence cao hơn `@TestPropertySource`.
+`@ActiveProfiles("integration")` only selects the profile; it **does not know the container's random port**. `@DynamicPropertySource` registers suppliers providing URL, username, and password at runtime and has higher precedence than `@TestPropertySource`.
 
-Nếu chia sẻ `@DynamicPropertySource` từ superclass nhưng container/endpoint khác giữa các subclass, cần chú ý context cache. Có thể phải điều chỉnh thiết kế hoặc dùng `@DirtiesContext` có chọn lọc để tránh dùng lại context với nguồn dữ liệu không còn đúng.
+If sharing `@DynamicPropertySource` from a superclass while containers/endpoints differ between subclasses, watch out for context caching. You may need to adjust the design or selectively use `@DirtiesContext` to avoid reusing a context with stale data source settings.
 
-## 12. Kiểm thử database theo mục tiêu
+## 12. Database Testing by Objective
 
-Nhiều dự án đặt tên profile `test` cho module tests nhanh và `integration` cho test cơ sở dữ liệu hoặc dịch vụ bên ngoài. **Tên gọi này là quy ước của dự án**, không phải tính năng tự động của Spring.
+Many projects name the `test` profile for fast module tests and `integration` for database or external service tests. **These names are project conventions**, not automatic Spring features.
 
-| Mục tiêu | Fixture phù hợp | Không nên kết luận |
+| Goal | Suitable fixture | Do not conclude |
 | --- | --- | --- |
-| Validation và hạn mức của `orders` | `test` + fake `StockAvailability` | Đã kiểm tra JPA inventory |
-| Repository và constraint của `orders` | Test database thật, schema/migration phù hợp | Fake repository chứng minh SQL đúng |
-| Tích hợp `orders → inventory` | `DIRECT_DEPENDENCIES` và backend test thích hợp | Chỉ dựa vào mock đã kiểm tra integration thật |
-| Event listener sau commit | Transaction commit thật và quan sát side effect | Test rollback cũng chạy đủ `AFTER_COMMIT` |
-| Ranh giới package và chu trình | `ApplicationModules.verify()` | Profile database ảnh hưởng kết quả phân tích tĩnh |
+| Validation and limits of `orders` | `test` + fake `StockAvailability` | That `inventory` JPA is tested |
+| Repositories and constraints of `orders` | Real test database, matching schema/migrations | That a fake repository proves SQL is right |
+| `orders → inventory` integration | `DIRECT_DEPENDENCIES` and an appropriate test backend | That mocks alone verified real integration |
+| Post-commit event listeners | Real transaction commit and observing side effects | That rollback tests fully exercise `AFTER_COMMIT` |
+| Package boundaries and cycles | `ApplicationModules.verify()` | That database profiles affect static analysis results |
 
-Một bài test có `@Transactional` thường rollback khi kết thúc method. `@TransactionalEventListener(phase = AFTER_COMMIT)` có thể không chạy nếu không có commit thực sự. Để kiểm tra xử lý sau commit, cần thiết kế integration test tạo tình huống commit và xác nhận event/side effect.
+A `@Transactional` test normally rolls back when the method finishes. `@TransactionalEventListener(phase = AFTER_COMMIT)` may not run without an actual commit. To test post-commit handling, design integration tests that trigger real commits and verify events/side effects.
 
-## 13. Kiểm thử sự kiện và property flags
+## 13. Event Testing and Property Flags
 
-Property `shop.orders.publish-events` trong ví dụ quyết định service có publish `OrderPlaced` hay không. Ở `application-test.yml`, ta đặt `publish-events: true` và kiểm tra:
+The `shop.orders.publish-events` property in the example controls whether the service publishes `OrderPlaced`. In `application-test.yml`, we set `publish-events: true` and verify:
 
 ```java
 @Test
@@ -602,20 +602,20 @@ void publishesAnEventWithTheTestProfile(PublishedEvents publishedEvents) {
 }
 ```
 
-Đây là **method bổ sung** cho `OrdersWithTestProfileTest` ở mục 6. `PublishedEvents` xác nhận producer `orders` đã publish sự kiện trong test context; nó **không chứng minh** module `notifications` đã nhận và xử lý. Với consumer hoặc event bất đồng bộ, nên có test module riêng, `Scenario` hoặc integration test thích hợp.
+This is an **additional method** for `OrdersWithTestProfileTest` in section 6. `PublishedEvents` confirms the `orders` producer published the event in the test context; it **does not prove** the `notifications` module received and handled it. For consumers or asynchronous events, use dedicated module tests, `Scenario`, or appropriate integration tests.
 
-Nếu property `publish-events` bị tắt trong môi trường kiểm thử mà test không assert, bài test có thể bỏ qua đúng nhánh nghiệp vụ cần bảo vệ. Vì vậy:
+If `publish-events` is turned off in the test environment and the test does not assert it, the test can skip the exact business branch it was meant to protect. Therefore:
 
-1. Xác nhận profile đang active.
-2. Xác nhận giá trị property liên quan.
-3. Gọi use case thật và assert payload event.
-4. Với listener, kiểm tra event delivery, commit và kết quả xử lý ở cấp tích hợp phù hợp.
+1. Verify which profiles are active.
+2. Verify the relevant property values.
+3. Call the real use case and assert the event payload.
+4. For listeners, test event delivery, commits, and handling outcomes at the appropriate integration level.
 
-## 14. Profile không làm thay đổi kiến trúc Spring Modulith
+## 14. Profiles Do Not Alter Spring Modulith Architecture
 
-Trong code Java, `orders` vẫn import `inventory.StockAvailability`. Việc dùng bean fake với profile `test` **không xóa cạnh `orders → inventory`** trên đồ thị module.
+In Java code, `orders` still imports `inventory.StockAvailability`. Using a fake bean under the `test` profile **does not remove the `orders → inventory` edge** from the module graph.
 
-`@ActiveProfiles` không cấp quyền dùng kiểu `inventory.internal`, không giải quyết phụ thuộc vòng và không thay `allowedDependencies`.
+`@ActiveProfiles` does not grant permission to use `inventory.internal` types, does not break dependency cycles, and does not change `allowedDependencies`.
 
 ```java
 // src/test/java/com/acme/shop/ArchitectureVerificationTest.java
@@ -645,7 +645,7 @@ class ArchitectureVerificationTest {
 }
 ```
 
-Giới hạn phụ thuộc ở module `orders`:
+Restricting dependencies on the `orders` module:
 
 ```java
 // src/main/java/com/acme/shop/orders/package-info.java
@@ -655,13 +655,13 @@ Giới hạn phụ thuộc ở module `orders`:
 package com.acme.shop.orders;
 ```
 
-`verify()` kiểm tra các quy tắc cấu trúc cốt lõi: không có phụ thuộc vòng, không truy cập API nội bộ của module khác trong mô hình đóng và tuân thủ `allowedDependencies` nếu được khai báo.
+`verify()` checks core structural rules: no cyclic dependencies, no access to internal APIs of other modules in the closed model, and compliance with `allowedDependencies` when declared.
 
-**Phân biệt hai bảo đảm:** `verify()` không kiểm tra hạn mức đặt hàng hay connection string; test có profile `test` chạy xanh không chứng minh mọi import production đều hợp lệ. Nên có cả hai nhóm test trong CI.
+**Distinguish the two assurances:** `verify()` does not check order quantity limits or connection strings; a passing test under the `test` profile does not prove all production imports are valid. Both test groups should run in CI.
 
-## 15. Context cache và cấu hình không thay đổi giữa test methods
+## 15. Context Cache and Unchanging Configuration Across Test Methods
 
-Spring TestContext cache `ApplicationContext` theo cấu hình. Các yếu tố như active profiles, `@TestPropertySource`, class cấu hình hoặc bean override góp phần quyết định khả năng dùng lại context.
+Spring TestContext caches `ApplicationContext` instances based on configuration. Factors such as active profiles, `@TestPropertySource`, configuration classes, or bean overrides determine context reuse.
 
 ```text
 OrdersWithTestProfileTest
@@ -674,98 +674,98 @@ OrdersWithOverrideTest
   --> Context B: maxQuantity = 1
 ```
 
-Do cấu hình khác nhau, hai test thường dùng cache entry khác nhau. Tuy nhiên **các method cùng test class có thể dùng chung singleton và context**. Không nên sửa `Environment` giữa các method rồi mong `@Value` trong bean đã tạo tự cập nhật giá trị mới.
+Due to different configurations, the two tests typically use separate cache entries. However, **methods within the same test class may share singletons and the context**. Do not mutate `Environment` between methods expecting `@Value` in already-created beans to automatically pick up the new value.
 
-Để test lặp lại được:
+For repeatable tests:
 
-- Khai báo property cố định theo test class.
-- Dùng fake stateless, hoặc reset state trong `@BeforeEach`.
-- Không dựa vào profile ngẫu nhiên từ IDE của từng developer.
-- Với thông số động, kiểm soát vòng đời hạ tầng và `@DynamicPropertySource`.
-- Tránh thay global system properties giữa các test chạy song song.
-- Chỉ dùng `@DirtiesContext` khi thực sự phải tạo context khác; việc này tốn chi phí.
+- Declare fixed properties per test class.
+- Use stateless fakes, or reset state in `@BeforeEach`.
+- Do not rely on arbitrary profiles from individual developers' IDEs.
+- For dynamic parameters, control infrastructure lifecycle and `@DynamicPropertySource`.
+- Avoid mutating global system properties across parallel tests.
+- Only use `@DirtiesContext` when a distinct context is truly required; it carries high cost.
 
-## 16. Cấu hình nhạy cảm và CI
+## 16. Sensitive Configuration and CI
 
-Một số giá trị **không nên nằm trong Git** dù file tên có chữ `test`:
+Certain values **must not be stored in Git**, even if the file name contains `test`:
 
-| Dữ liệu | Hướng xử lý |
+| Data | How to handle |
 | --- | --- |
-| Password/credentials production | Không đưa vào test resources; dùng môi trường test cô lập và secrets có quyền phù hợp |
-| JDBC URL/port của container | Dùng `@DynamicPropertySource` hoặc cơ chế integration tương thích |
-| API token hệ thống thứ ba | Fake endpoint/mock server; test thật chỉ khi có credentials kiểm soát được |
-| Dữ liệu khách hàng thực | Dùng dữ liệu tổng hợp |
-| Hạn mức và feature flags để test logic | Có thể đặt trong `application-test.yml` và assert rõ giá trị |
+| Production passwords/credentials | Keep out of test resources; use isolated test environments and appropriately scoped secrets |
+| Container JDBC URL/port | Use `@DynamicPropertySource` or compatible integration mechanisms |
+| Third-party API tokens | Fake endpoints/mock servers; real tests only with controlled test credentials |
+| Real customer data | Use synthetic data |
+| Limits and feature flags for testing logic | Can be placed in `application-test.yml` and explicitly asserted |
 
-Không được xem `@ActiveProfiles("test")` như lớp bảo mật. Nó không ngăn kết nối tới production nếu datasource URL bị cấu hình sai; test cần xác nhận backend thực sự được sử dụng.
+Never treat `@ActiveProfiles("test")` as a security boundary. It does not prevent connecting to production if a datasource URL is misconfigured; tests should verify the actual backend in use.
 
-## 17. Lỗi thường gặp
+## 17. Common Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `application-test.yml` không tác dụng | `test` chưa active hoặc file không ở classpath | Kiểm tra `@ActiveProfiles`, `src/test/resources` |
-| Hạn mức đọc thành 20 thay vì 3 | Profile không active hoặc có property source ghi đè | Assert `Environment` và truy dấu precedence |
-| `@TestPropertySource` không ghi đè như tưởng | Key sai hoặc `@DynamicPropertySource` có giá trị ưu tiên cao hơn | Kiểm tra key/nguồn dynamic |
-| Không đọc được file YAML ở `@TestPropertySource(locations=...)` | Parser mặc định không hỗ trợ YAML trực tiếp | Dùng Config Data hoặc custom factory |
-| Test active cả `test` và `integration` | Kế thừa profile từ superclass | Xem `inheritProfiles` và danh sách active |
-| Thiếu bean `StockAvailability` | Profile cung cấp dữ liệu nhưng không tạo bean | Dùng `@TestConfiguration`, `@MockitoBean` hoặc bootstrap module phụ thuộc |
-| Test vô tình chạm database thật | Profile/config URL sai hoặc bootstrap quá rộng | Assert datasource backend và chọn scope đúng |
-| Test A ảnh hưởng test B | Cache singleton/fake mutable hoặc global properties | Reset state, cấu hình theo class |
-| Listener sau commit không chạy | Test rollback hoặc transaction khác production | Tạo test commit phù hợp |
-| Test runtime xanh nhưng `verify()` fail | Quan hệ production vi phạm module API/allowedDependencies | Sửa import/hợp đồng, không chỉ chỉnh profile |
+| `application-test.yml` has no effect | `test` is not active or file is missing from classpath | Check `@ActiveProfiles` and `src/test/resources` |
+| Limit reads as 20 instead of 3 | Profile inactive or overridden by another property source | Assert `Environment` and trace precedence |
+| `@TestPropertySource` does not override as expected | Wrong key or `@DynamicPropertySource` holds a higher-precedence value | Check key and dynamic sources |
+| Cannot read YAML file in `@TestPropertySource(locations=...)` | Default parser does not support YAML directly | Use Config Data or a custom factory |
+| Test activates both `test` and `integration` | Profile inherited from superclass | Check `inheritProfiles` and active profile list |
+| Missing `StockAvailability` bean | Profile supplies data but does not create the bean | Use `@TestConfiguration`, `@MockitoBean`, or bootstrap dependent modules |
+| Test accidentally hits real database | Wrong profile/URL config or overly broad bootstrap | Assert datasource backend and choose the right scope |
+| Test A affects Test B | Cached mutable singleton/fake or global properties | Reset state; configure per class |
+| Post-commit listener does not run | Test rolls back or transaction differs from production | Write a proper committing test |
+| Runtime test passes yet `verify()` fails | Production relationship violates module API/`allowedDependencies` | Fix imports/contracts, not just profiles |
 
-### Quy trình chẩn đoán
+### Diagnostic workflow
 
-1. Kiểm tra package của test và mode `@ApplicationModuleTest`.
-2. Kiểm tra `Environment.getActiveProfiles()` và giá trị property đang nhận.
-3. Xem file Config Data, `@TestPropertySource` và các nguồn ghi đè.
-4. Kiểm tra bean dùng `@Profile`, `@TestConfiguration` hoặc mock override nào.
-5. Xác minh test chạy với đúng database, broker, event publisher và transaction.
-6. Xem profile kế thừa và context cache có gây tương tác ngoài ý định không.
-7. Chạy test nghiệp vụ cùng `ApplicationModules.verify()`.
+1. Check the test package and `@ApplicationModuleTest` mode.
+2. Check `Environment.getActiveProfiles()` and the resolved property values.
+3. Inspect Config Data files, `@TestPropertySource`, and overriding sources.
+4. Check which beans use `@Profile`, `@TestConfiguration`, or mock overrides.
+5. Verify the test runs against the intended database, broker, event publisher, and transaction behavior.
+6. Check whether inherited profiles or context caching cause unintended interactions.
+7. Run business tests alongside `ApplicationModules.verify()`.
 
-## 18. Quality gate CI
+## 18. CI Quality Gate
 
-Một pipeline tối thiểu nên giữ cả test cấu trúc lẫn test runtime:
+A minimal pipeline should retain both structural tests and runtime tests:
 
 ```mermaid
 flowchart TD
     P["Pull request"] --> B["Compile + architecture tests"]
-    B --> V{"ApplicationModules.verify() đạt?"}
-    V -->|"Không"| F["Chặn merge"]
-    V -->|"Có"| M["Module test<br/>@ActiveProfiles('test')"]
-    M --> C{"Profile, property, hành vi đúng?"}
-    C -->|"Không"| F
-    C -->|"Có"| I["Event / database / integration tests"]
-    I --> D{"Các test bắt buộc đạt?"}
-    D -->|"Không"| F
-    D -->|"Có"| OK["Cho phép merge theo quy trình"]
+    B --> V{"ApplicationModules.verify() passes?"}
+    V -->|"No"| F["Block merge"]
+    V -->|"Yes"| M["Module test<br/>@ActiveProfiles('test')"]
+    M --> C{"Profile, properties, behavior valid?"}
+    C -->|"No"| F
+    C -->|"Yes"| I["Event / database / integration tests"]
+    I --> D{"Required tests pass?"}
+    D -->|"No"| F
+    D -->|"Yes"| OK["Allow merge per workflow"]
 ```
 
-Lệnh minh họa với project đã cấu hình build:
+Illustrative commands for a project with configured build:
 
 ```bash
 # Maven Wrapper:
 ./mvnw test
 
-# Hoặc Gradle Wrapper:
+# Or Gradle Wrapper:
 ./gradlew test
 ```
 
-Nếu integration tests, Testcontainers hoặc migration tests chạy trong task riêng, CI phải bao gồm những task bắt buộc đó. Các lệnh trên chỉ là **ví dụ hướng dẫn**, không được chạy trong bước biên soạn bài.
+If integration tests, Testcontainers, or migration tests run in separate tasks, CI must include those required tasks. The commands above are **illustrative examples only** and are not executed during lesson authoring.
 
-| Điều kiện muốn bảo vệ | Assertion nên có |
+| Condition to safeguard | Recommended assertion |
 | --- | --- |
-| Profile `test` được chọn | `environment.acceptsProfiles(Profiles.of("test"))` |
-| Property đến từ dữ liệu test | `max-quantity == 3` |
-| Nhánh từ chối hoạt động | Đặt 4 sản phẩm ném exception theo thiết kế |
-| Event được publish | `PublishedEvents` có đúng `OrderPlaced` |
-| Repository thực sự lưu đúng | Integration test với DB và transaction phù hợp |
-| Ranh giới module hợp lệ | `ApplicationModules.of(...).verify()` |
+| `test` profile is selected | `environment.acceptsProfiles(Profiles.of("test"))` |
+| Property comes from test data | `max-quantity == 3` |
+| Rejection branch works | Ordering 4 units throws the designed exception |
+| Event is published | `PublishedEvents` contains matching `OrderPlaced` |
+| Repository persists properly | Integration test with appropriate DB and transaction |
+| Module boundaries are valid | `ApplicationModules.of(...).verify()` |
 
-## 19. Bài thực hành: dự đoán nguồn property đang thắng
+## 19. Practice Exercise: Predicting Which Property Source Wins
 
-Giả sử hệ thống đặt vé có module `booking`, `payment` và `notifications`. `booking` đọc `ticket.booking.max-seats` và `ticket.booking.publish-events`.
+Suppose a ticketing system has modules `booking`, `payment`, and `notifications`. `booking` reads `ticket.booking.max-seats` and `ticket.booking.publish-events`.
 
 ```yaml
 # src/main/resources/application.yml
@@ -783,69 +783,69 @@ ticket:
     publish-events: true
 ```
 
-Test nằm trong package `booking`:
+Test placed in the `booking` package:
 
 ```java
 @ApplicationModuleTest
 @ActiveProfiles("test")
 @TestPropertySource(properties = "ticket.booking.max-seats=1")
 class BookingLimitTest {
-    // Giả định có bean PaymentGateway giả
-    // và service thật đọc ticket.booking.max-seats.
+    // Assumes a fake PaymentGateway bean
+    // and real service reading ticket.booking.max-seats.
 }
 ```
 
-### Câu hỏi
+### Questions
 
-1. Nếu không có nguồn ưu tiên cao hơn, test này đọc `max-seats` bằng bao nhiêu? Vì sao?
-2. Nếu xóa `@TestPropertySource` nhưng giữ `@ActiveProfiles("test")`, giá trị là bao nhiêu?
-3. Nếu không kích hoạt profile `test`, chỉ có file `application-test.yml` thì file có tự được nạp không?
-4. `@ActiveProfiles("test")` có tự cung cấp bean `payment.PaymentGateway` trong test `STANDALONE` không?
-5. Base class khai báo `@ActiveProfiles("integration")`, class con khai báo `@ActiveProfiles("test")`. Mặc định những profile nào có thể active?
-6. Muốn dùng riêng `test` mà không kế thừa `integration`, cần annotation gì?
-7. Nếu `@DynamicPropertySource` đăng ký `ticket.booking.max-seats=4`, giá trị nào thắng so với `@TestPropertySource`?
-8. Một test `PublishedEvents` thành công chứng minh module `notifications` đã xử lý đúng chưa?
-9. Nếu `booking` import `payment.internal.HttpPaymentGateway`, profile `test` có làm import đó hợp lệ không?
-10. Nêu quality gate CI để bắt lỗi cấu hình, ranh giới kiến trúc và hồi quy dữ liệu/sự kiện.
+1. Assuming no higher-precedence source exists, what value of `max-seats` does this test read? Why?
+2. If you remove `@TestPropertySource` while keeping `@ActiveProfiles("test")`, what is the value?
+3. If the `test` profile is not activated and only `application-test.yml` exists, is that file loaded automatically?
+4. Does `@ActiveProfiles("test")` automatically provide the `payment.PaymentGateway` bean in a `STANDALONE` test?
+5. A base class declares `@ActiveProfiles("integration")`, and a subclass declares `@ActiveProfiles("test")`. By default, which profiles can be active?
+6. To use only `test` without inheriting `integration`, which annotation attributes are needed?
+7. If `@DynamicPropertySource` registers `ticket.booking.max-seats=4`, which value wins against `@TestPropertySource`?
+8. Does a passing `PublishedEvents` test prove the `notifications` module handled the event properly?
+9. If `booking` imports `payment.internal.HttpPaymentGateway`, does the `test` profile make that import valid?
+10. Outline a CI quality gate to catch configuration errors, architectural boundary violations, and data/event regressions.
 
-### Đáp án
+### Answers
 
-1. **1**, do property inline của `@TestPropertySource` có ưu tiên cao hơn Config Data thông thường.
-2. **2**, vì profile `test` đưa `application-test.yml` vào cấu hình.
-3. **Không**, file theo tên profile cần profile tương ứng active (theo cơ chế load thông thường).
-4. **Không**. Profile chọn dữ liệu/điều kiện bean, còn phạm vi `STANDALONE` không nạp module `payment`; cần fake/mock hoặc mode phù hợp.
-5. `integration` và `test` đều có thể active do cơ chế kế thừa profile.
-6. `@ActiveProfiles(profiles = "test", inheritProfiles = false)` ở class con.
-7. **4**, vì `@DynamicPropertySource` có precedence cao hơn `@TestPropertySource`.
-8. **Chưa**. Nó chỉ chứng minh producer publish; consumer cần test riêng.
-9. **Không**. Import internal vẫn vi phạm module boundary trong mô hình đóng; cần sửa code và chạy `verify()`.
-10. Kết hợp `ApplicationModules.verify()` + assertion module hiện diện, `@ApplicationModuleTest` kiểm tra profile/property/hành vi và integration tests event, DB, transaction với hạ tầng test thích hợp.
+1. **1**, because inline properties in `@TestPropertySource` have higher precedence than standard Config Data.
+2. **2**, because the `test` profile brings `application-test.yml` into configuration.
+3. **No**, profile-named files require the corresponding profile to be active (under standard loading rules).
+4. **No**. Profiles select configuration data and bean conditions, whereas `STANDALONE` scope does not load the `payment` module; a fake/mock or another bootstrap mode is needed.
+5. Both `integration` and `test` can be active due to profile inheritance.
+6. `@ActiveProfiles(profiles = "test", inheritProfiles = false)` on the subclass.
+7. **4**, because `@DynamicPropertySource` has higher precedence than `@TestPropertySource`.
+8. **Not yet**. It only proves the producer published; the consumer needs its own test.
+9. **No**. Importing internal types still violates module boundaries in the closed model; fix the code and run `verify()`.
+10. Combine `ApplicationModules.verify()` + module presence assertions, `@ApplicationModuleTest` checking profiles/properties/behavior, and event, DB, and transaction integration tests with appropriate test infrastructure.
 
-### Thực hành nâng cao
+### Advanced Practice
 
-Tạo ba test class độc lập: (A) `@ActiveProfiles("test")` dùng hạn mức 2; (B) cùng profile và `@TestPropertySource` dùng hạn mức 1; (C) `@ActiveProfiles("integration")` + `@DynamicPropertySource` lấy URL PostgreSQL container. So sánh lý do không nên thay `Environment` giữa những method của cùng một context sau khi service đã được tạo.
+Create three independent test classes: (A) `@ActiveProfiles("test")` using limit 2; (B) the same profile plus `@TestPropertySource` using limit 1; (C) `@ActiveProfiles("integration")` + `@DynamicPropertySource` reading a PostgreSQL container URL. Compare why you should not mutate `Environment` between methods of the same context after services have already been instantiated.
 
 ## 20. Checklist
 
-- [ ] Test class nằm trong package của module cần kiểm thử.
-- [ ] `@ActiveProfiles` đặt rõ profile cho test cần độ ổn định.
-- [ ] `application-test.yml` có trên test classpath và không chứa production secrets.
-- [ ] Không đặt `spring.profiles.active` trong file profile-specific.
-- [ ] Assert giá trị property quan trọng và hành vi tương ứng.
-- [ ] Dùng `@TestPropertySource` cho override test-scoped; không giả định parser mặc định đọc YAML.
-- [ ] Dùng `@DynamicPropertySource` cho giá trị runtime của container/hạ tầng.
-- [ ] Xem xét profile kế thừa, multiple profiles và Config Data precedence.
-- [ ] Bean giả của module phụ thuộc được cung cấp đúng, không xung đột với bean thật.
-- [ ] Giữ publisher thật khi kiểm tra `PublishedEvents`.
-- [ ] Test database và transaction không fake mất đúng phần cần kiểm chứng.
-- [ ] `ApplicationModules.verify()` cùng test module/integration bắt buộc chạy trong CI.
-- [ ] Cấu hình test không phụ thuộc vào profile/secret ngẫu nhiên trên máy developer hoặc CI.
+- [ ] Test class resides in the package of the module under test.
+- [ ] `@ActiveProfiles` explicitly sets profiles for tests needing determinism.
+- [ ] `application-test.yml` is on the test classpath and contains no production secrets.
+- [ ] `spring.profiles.active` is not placed in profile-specific files.
+- [ ] Critical property values and corresponding behaviors are asserted.
+- [ ] `@TestPropertySource` is used for test-scoped overrides; do not assume the default parser reads YAML.
+- [ ] `@DynamicPropertySource` is used for runtime container/infrastructure values.
+- [ ] Profile inheritance, multiple profiles, and Config Data precedence are accounted for.
+- [ ] Fake beans for dependent modules are provided properly without conflicting with real beans.
+- [ ] Real publisher is retained when checking `PublishedEvents`.
+- [ ] Database and transaction tests do not fake out the exact parts requiring verification.
+- [ ] `ApplicationModules.verify()` alongside required module/integration tests run in CI.
+- [ ] Test configuration does not depend on arbitrary profiles/secrets on developer or CI machines.
 
-**Ghi nhớ:** `@ActiveProfiles` xác định **profile của Spring Test `ApplicationContext`**; `application-test.yml`, `@TestPropertySource` và `@DynamicPropertySource` xác định **dữ liệu cấu hình**; `@Profile` và `@TestConfiguration` quyết định **bean được tạo**. Tất cả đều phục vụ runtime test, **không thay đổi ranh giới kiến trúc Spring Modulith**. Luôn kết hợp `@ApplicationModuleTest` và test event/database với `ApplicationModules.verify()` trong CI.
+**Key takeaway:** `@ActiveProfiles` determines **the profiles of the Spring Test `ApplicationContext`**; `application-test.yml`, `@TestPropertySource`, and `@DynamicPropertySource` determine **configuration data**; `@Profile` and `@TestConfiguration` control **which beans are created**. All of them serve test runtime and **do not alter Spring Modulith architectural boundaries**. Always combine `@ApplicationModuleTest` and event/database tests with `ApplicationModules.verify()` in CI.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework — Environment Profiles trong TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/env-profiles.html)
+- [Spring Framework — Environment Profiles in TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/env-profiles.html)
 - [Spring Framework — @ActiveProfiles](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-activeprofiles.html)
 - [Spring Framework — Test Property Sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/property-sources.html)
 - [Spring Framework — Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html)

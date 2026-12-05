@@ -1,41 +1,41 @@
-# Retry theo loại lỗi và tính lũy đẳng của thao tác
+# Retries by Error Type and Operation Idempotency
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Khi ứng dụng **SPRING_DATA_LDAP** gọi LDAP server, lỗi có thể xuất hiện do network chập chờn, server quá tải, credential sai, schema không hợp lệ, ACL từ chối hoặc dữ liệu đã thay đổi đồng thời. Retry giúp vượt qua một số lỗi tạm thời, nhưng retry mọi exception có thể làm tăng tải, khóa tài khoản, tạo duplicate hoặc khiến dữ liệu sai sau một lần ghi đã thành công nhưng response bị mất.
+When a **SPRING_DATA_LDAP** application calls an LDAP server, errors can arise from flaky networks, overloaded servers, invalid credentials, invalid schemas, ACL denials, or concurrent data changes. Retrying helps overcome certain transient failures, yet retrying every exception can amplify load, lock out accounts, create duplicates, or corrupt data after a write succeeded on the server while its response was lost.
 
-Bài thuộc chương **Xử lý lỗi**, tập trung vào hai câu hỏi trước mỗi lần retry:
+This lesson belongs to the **Error Handling** chapter and focuses on two questions before any retry:
 
-1. **Lỗi này có khả năng tự hết không?**
-2. **Nếu operation đã chạy thành công nhưng client không nhận response, chạy lại có gây tác dụng phụ không?**
+1. **Is this error likely to resolve on its own?**
+2. **If the operation already succeeded while the client missed the response, will running it again cause side effects?**
 
-Bạn sẽ phân loại exception của Spring LDAP, chọn operation có thể retry, thiết kế backoff và deadline, xử lý trạng thái ghi không xác định, sau đó cấu hình retry có chọn lọc với Spring Retry.
+You will classify Spring LDAP exceptions, select operations safe to retry, design backoff and deadlines, handle indeterminate write outcomes, and configure selective retries with Spring Retry.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi transient, permanent và ambiguous outcome.
-- Nhận diện các exception Spring LDAP thường gặp.
-- Quyết định operation nào có thể retry trực tiếp và operation nào phải reconcile trước.
-- Giải thích vì sao timeout sau Add/Modify/Delete/Rename không chứng minh server chưa ghi dữ liệu.
-- Dùng bounded retry, exponential backoff, jitter và deadline.
-- Cấu hình RetryTemplate chỉ retry những exception được allowlist.
-- Thiết kế idempotency key, read-after-write verification và conflict handling.
-- Tránh retry storm, circuit-breaker loops và retry lồng nhau.
-- Kiểm thử retry bằng fault injection và kiểm tra trạng thái LDAP sau từng tình huống.
+- Distinguish transient, permanent, and ambiguous-outcome failures.
+- Recognize common Spring LDAP exceptions.
+- Decide which operations can be retried directly and which must be reconciled first.
+- Explain why a timeout after Add/Modify/Delete/Rename does not prove the server did not write data.
+- Apply bounded retries, exponential backoff, jitter, and deadlines.
+- Configure `RetryTemplate` to retry only allowlisted exceptions.
+- Design idempotency keys, read-after-write verification, and conflict handling.
+- Prevent retry storms, circuit-breaker loops, and nested retries.
+- Test retries with fault injection and verify LDAP state after each scenario.
 
-## 1. Retry không phải cách xử lý mọi lỗi
+## 1. Retries Are Not the Fix for Every Error
 
-Một request tìm user có thể thất bại vì LDAP server tạm thời unavailable. Retry sau một khoảng nghỉ có thể thành công. Nhưng nếu request bị từ chối vì filter sai hoặc bind password không hợp lệ, gửi lại cùng request không làm lỗi biến mất.
+A user search request may fail because the LDAP server is temporarily unavailable. Retrying after a brief pause may succeed. However, if a request is rejected due to a malformed filter or invalid bind password, resending the identical request will not make the error go away.
 
-Với operation ghi, vấn đề còn khó hơn. Ví dụ:
+For write operations, the problem is even harder. For example:
 
-1. Ứng dụng gửi AddRequest tạo uid=an.
-2. LDAP server tạo entry thành công.
-3. Network bị ngắt trước khi response đến ứng dụng.
-4. Ứng dụng thấy timeout và không biết entry đã được tạo hay chưa.
-5. Nếu gửi lại AddRequest, server trả entryAlreadyExists.
+1. The application sends an AddRequest to create uid=an.
+2. The LDAP server creates the entry successfully.
+3. The network drops before the response reaches the application.
+4. The application sees a timeout and does not know whether the entry was created.
+5. If it resends the AddRequest, the server returns entryAlreadyExists.
 
-Timeout chỉ cho biết **client không nhận được kết quả đúng hạn**. Nó không chứng minh server chưa thực hiện operation.
+A timeout only indicates that **the client did not receive the result on time**. It does not prove the server did not execute the operation.
 
 ~~~mermaid
 sequenceDiagram
@@ -43,81 +43,81 @@ sequenceDiagram
     participant LDAP as LDAP server
     App->>LDAP: Add uid=an
     LDAP->>LDAP: Persist entry
-    LDAP--xApp: Response bị mất do network
-    App->>App: Timeout, outcome chưa rõ
+    LDAP--xApp: Response lost due to network
+    App->>App: Timeout, outcome unknown
     App->>LDAP: Retry Add uid=an
     LDAP-->>App: entryAlreadyExists
-    Note over App,LDAP: Phải reconcile trạng thái trước khi kết luận thất bại
+    Note over App,LDAP: Must reconcile state before concluding failure
 ~~~
 
-**Nguyên tắc:** retry chỉ an toàn khi lỗi có khả năng tạm thời, operation được phép lặp lại hoặc ứng dụng có cơ chế xác minh/kết thúc trạng thái chưa rõ.
+**Principle:** retrying is safe only when the error is likely transient and either the operation is safe to repeat or the application has a mechanism to verify and resolve an indeterminate state.
 
-## 2. Ba nhóm kết quả cần phân biệt
+## 2. Three Outcome Categories to Distinguish
 
-| Nhóm | Ý nghĩa | Ví dụ | Hành động |
+| Category | Meaning | Examples | Action |
 | --- | --- | --- | --- |
-| **Transient failure** | Khả năng tự hết sau một khoảng ngắn | Connection reset, service unavailable, resource tạm thời cạn | Retry có giới hạn nếu operation an toàn |
-| **Permanent failure** | Cần sửa input, quyền hoặc cấu hình | Invalid filter, invalid DN, invalid credentials, schema violation, access denied | Không retry; trả lỗi nghiệp vụ hoặc vận hành |
-| **Ambiguous outcome** | Không biết server đã commit operation hay chưa | Timeout/connection lost sau khi gửi Modify/Add/Delete/Rename | Đọc lại trạng thái, reconcile rồi mới quyết định |
+| **Transient failure** | Likely to resolve after a short interval | Connection reset, service unavailable, temporary resource exhaustion | Bounded retry if the operation is safe |
+| **Permanent failure** | Requires fixing input, permissions, or configuration | Invalid filter, invalid DN, invalid credentials, schema violation, access denied | Do not retry; return business or operational error |
+| **Ambiguous outcome** | Unknown whether the server committed the operation | Timeout/connection loss after sending Modify/Add/Delete/Rename | Re-read state, reconcile, and only then decide |
 
-Một exception class không luôn cho biết đầy đủ trạng thái commit. Ví dụ CommunicationException có thể xảy ra trước khi request đến server hoặc sau khi server đã thực hiện ghi. Vì vậy, cần kết hợp **loại operation**, **thời điểm lỗi**, **cause**, **server result code** và **read-after-write check**.
+An exception class alone does not always reveal commit state. For example, `CommunicationException` can occur before the request reaches the server or after the server has performed the write. Therefore, combine **operation type**, **failure timing**, **cause**, **server result code**, and **read-after-write checks**.
 
-### 2.1. Transient không đồng nghĩa chắc chắn retry được
+### 2.1. Transient Does Not Automatically Mean Safe to Retry
 
-ServiceUnavailableException thường biểu thị server/service tạm thời không sẵn sàng. CommunicationException có thể biểu thị lỗi liên lạc. Tuy nhiên:
+`ServiceUnavailableException` usually indicates the server/service is temporarily unavailable. `CommunicationException` can indicate a communication failure. However:
 
-- Search có thể chạy lại vì không làm thay đổi directory.
-- Add có thể đã tạo entry trước khi response mất.
-- Modify có thể đã thêm/xóa value trước khi response mất.
-- Delete có thể đã xóa entry trước khi response mất.
-- Rename có thể đã đổi DN trước khi response mất.
+- Search can be re-run because it does not modify the directory.
+- Add may have created the entry before the response was lost.
+- Modify may have added or removed values before the response was lost.
+- Delete may have deleted the entry before the response was lost.
+- Rename may have changed the DN before the response was lost.
 
-Do đó, transient classification là điều kiện cần, nhưng với write operation còn phải đánh giá tính lũy đẳng.
+Thus, transient classification is a necessary condition, yet write operations also require evaluating idempotency.
 
-### 2.2. Permanent không nên được che bằng retry
+### 2.2. Permanent Errors Must Not Be Masked by Retries
 
-Các lỗi như invalid search filter, invalid DN, schema violation hoặc insufficient access rights thường cần sửa code/dữ liệu/ACL. Retry cùng input chỉ lặp lại lỗi và tăng tải.
+Errors such as invalid search filter, invalid DN, schema violation, or insufficient access rights generally require fixing code, data, or ACLs. Retrying the same input merely repeats the failure and adds load.
 
-Đừng cấu hình retry cho toàn bộ RuntimeException, NamingException hoặc mọi lỗi LDAP rồi hy vọng policy tự phân biệt được.
+Do not configure retries on all `RuntimeException`, `NamingException`, or every LDAP error hoping the policy will figure it out on its own.
 
-## 3. Exception hierarchy của Spring LDAP
+## 3. Spring LDAP's Exception Hierarchy
 
-Spring LDAP cung cấp một hệ exception unchecked trong package org.springframework.ldap, phản chiếu nhiều loại exception của JNDI. Các exception này kế thừa org.springframework.ldap.NamingException của Spring LDAP; không nên nhầm với javax.naming.NamingException.
+Spring LDAP provides an unchecked exception hierarchy in package `org.springframework.ldap`, mirroring many JNDI exception types. These exceptions inherit from Spring LDAP's `org.springframework.ldap.NamingException`; do not confuse them with `javax.naming.NamingException`.
 
-Một số loại thường gặp:
+Common types:
 
-| Spring LDAP exception | Ý nghĩa thường gặp | Chính sách retry khởi đầu |
+| Spring LDAP exception | Typical Meaning | Initial Retry Policy |
 | --- | --- | --- |
-| **CommunicationException** | Mất kết nối, lỗi network hoặc communication provider | Có thể retry operation an toàn; write cần reconcile |
-| **ServiceUnavailableException** | Directory service không sẵn sàng | Có thể retry có giới hạn |
-| **InsufficientResourcesException** | Server/provider thiếu tài nguyên | Có thể retry với backoff nếu server hồi phục |
-| **TimeLimitExceededException** | Search vượt thời gian giới hạn | Thường tối ưu query/limit trước; không retry liên tục |
-| **SizeLimitExceededException** | Kết quả vượt size limit | Không retry cùng query; paging hoặc thu hẹp scope |
-| **AuthenticationException** | Bind/authentication thất bại | Không retry cùng credential |
-| **AuthenticationNotSupportedException** | Server không hỗ trợ authentication mechanism | Không retry; sửa cấu hình |
-| **NoPermissionException** | Operation bị từ chối quyền | Không retry; kiểm tra ACL |
-| **InvalidSearchFilterException** | Filter sai cú pháp | Không retry; sửa filter |
-| **InvalidNameException** | DN/name không hợp lệ | Không retry; sửa DN |
-| **SchemaViolationException** | Entry/attribute vi phạm schema | Không retry; sửa dữ liệu/schema |
-| **NameAlreadyBoundException** | DN đã tồn tại khi bind/add | Reconcile entry; không retry add mù |
-| **NameNotFoundException** | DN/base không tồn tại | Thường là lỗi nghiệp vụ hoặc stale reference |
-| **NoSuchAttributeException** | Attribute/value không tồn tại trong operation | Reconcile nếu là kết quả retry; không retry mù |
-| **AttributeInUseException** | Attribute đang được sử dụng hoặc có conflict | Phân tích result code/operation; không mặc định retry |
-| **PartialResultException** | Chỉ nhận được một phần kết quả, thường liên quan referral | Xử lý referral/server-specific; không coi là full success |
-| **ReferralException / LdapReferralException** | Server trả referral | Cấu hình referral strategy hoặc xử lý referral; không retry vô hạn |
-| **UncategorizedLdapException** | Không phân loại được thành exception cụ thể | Xem cause/result code; mặc định không retry |
+| **CommunicationException** | Connection loss, network or communication provider error | Can retry safe operations; writes need reconciliation |
+| **ServiceUnavailableException** | Directory service unavailable | Can perform bounded retry |
+| **InsufficientResourcesException** | Server/provider out of resources | Can retry with backoff if server recovers |
+| **TimeLimitExceededException** | Search exceeded time limit | Usually optimize query/limits first; do not retry continuously |
+| **SizeLimitExceededException** | Results exceeded size limit | Do not retry identical query; paginate or narrow scope |
+| **AuthenticationException** | Bind/authentication failed | Do not retry same credentials |
+| **AuthenticationNotSupportedException** | Server does not support authentication mechanism | Do not retry; fix configuration |
+| **NoPermissionException** | Operation denied due to permissions | Do not retry; check ACLs |
+| **InvalidSearchFilterException** | Malformed filter syntax | Do not retry; fix filter |
+| **InvalidNameException** | Invalid DN/name | Do not retry; fix DN |
+| **SchemaViolationException** | Entry/attribute violates schema | Do not retry; fix data/schema |
+| **NameAlreadyBoundException** | DN already exists on bind/add | Reconcile entry; do not blindly retry add |
+| **NameNotFoundException** | DN/base does not exist | Usually business error or stale reference |
+| **NoSuchAttributeException** | Attribute/value absent during operation | Reconcile if caused by retry; do not retry blindly |
+| **AttributeInUseException** | Attribute already in use or conflicting | Analyze result code/operation; do not retry by default |
+| **PartialResultException** | Partial results returned, often referral-related | Handle referrals/server specifics; do not treat as full success |
+| **ReferralException / LdapReferralException** | Server returned a referral | Configure referral strategy or handle referral; do not retry infinitely |
+| **UncategorizedLdapException** | Could not classify into a specific exception | Inspect cause/result code; do not retry by default |
 
-Đây là chính sách khởi đầu, không phải bảng ánh xạ tuyệt đối. Provider và server có thể trả exception khác nhau cho cùng một tình huống. Hãy ghi nhận exception type, root cause và LDAP result code đã được chuẩn hóa trong môi trường thực tế.
+This is a baseline policy, not an absolute mapping table. Providers and servers may return different exceptions for the same scenario. Record the actual exception type, root cause, and normalized LDAP result codes observed in your environment.
 
-### 3.1. Spring LDAP NamingException khác Spring DAO DataAccessException
+### 3.1. Spring LDAP NamingException Differs from Spring DAO DataAccessException
 
-org.springframework.ldap.NamingException là unchecked exception hierarchy riêng của Spring LDAP. Nó kế thừa NestedRuntimeException; không phải mọi lỗi LdapTemplate đều tự động trở thành org.springframework.dao.DataAccessException.
+`org.springframework.ldap.NamingException` is Spring LDAP's own unchecked exception hierarchy. It extends `NestedRuntimeException`; not every `LdapTemplate` error automatically becomes an `org.springframework.dao.DataAccessException`.
 
-Vì vậy, khi cấu hình retry hoặc exception handler, hãy dùng đúng class trong package org.springframework.ldap. Nếu application layer muốn chuẩn hóa lỗi thành domain exception, hãy chuyển đổi ở adapter/service boundary và giữ cause để chẩn đoán nội bộ.
+Therefore, when configuring retries or exception handlers, use the exact classes in `org.springframework.ldap`. If the application layer wants to normalize errors into domain exceptions, translate them at the adapter/service boundary while preserving the cause for internal diagnostics.
 
-### 3.2. Không phân loại chỉ bằng message text
+### 3.2. Do Not Classify Solely by Message Text
 
-Tránh:
+Avoid:
 
 ~~~java
 if (ex.getMessage().contains("timeout")) {
@@ -125,111 +125,111 @@ if (ex.getMessage().contains("timeout")) {
 }
 ~~~
 
-Message có thể thay đổi theo JDK, provider, server, ngôn ngữ hoặc phiên bản thư viện. Hãy phân loại bằng exception type và cause chain; nếu cần LDAP result code, map code thành enum do ứng dụng kiểm soát.
+Messages can vary across JDKs, providers, servers, locales, or library versions. Classify by exception type and cause chain; if LDAP result codes are needed, map codes to an application-controlled enum.
 
-### 3.3. Một số LDAP result code thường gặp
+### 3.3. Common LDAP Result Codes
 
-| Result code | Tên | Ý nghĩa | Hướng xử lý |
+| Result code | Name | Meaning | Handling Direction |
 | ---: | --- | --- | --- |
-| 3 | timeLimitExceeded | Search vượt time limit | Thu hẹp query/điều chỉnh giới hạn; không retry liên tục |
-| 4 | sizeLimitExceeded | Search vượt size limit | Paging hoặc giảm phạm vi |
-| 16 | noSuchAttribute | Attribute/value không tồn tại | Kiểm tra schema/trạng thái trước khi quyết định |
-| 19 | constraintViolation | Vi phạm constraint/schema | Không retry cùng dữ liệu |
-| 20 | attributeOrValueExists | Attribute/value đã tồn tại | Reconcile; có thể là write trước đã thành công |
-| 21 | invalidAttributeSyntax | Giá trị sai syntax | Sửa dữ liệu/converter |
-| 32 | noSuchObject | DN/base không tồn tại | Kiểm tra DN/stale reference; sau delete có thể là desired state |
-| 49 | invalidCredentials | Credential không hợp lệ | Không retry cùng credential; tránh account lockout |
-| 50 | insufficientAccessRights | Không đủ quyền | Kiểm tra ACL/identity; không retry |
-| 51 | busy | Server đang bận | Có thể retry operation an toàn với backoff nếu policy cho phép |
-| 52 | unavailable | Server không khả dụng | Có thể retry operation an toàn có giới hạn |
-| 53 | unwillingToPerform | Server từ chối thực hiện | Xác minh policy/constraint; không mặc định retry |
-| 68 | entryAlreadyExists | DN đã tồn tại | Reconcile entry; không ghi đè |
+| 3 | timeLimitExceeded | Search exceeded time limit | Narrow query/adjust limits; do not retry repeatedly |
+| 4 | sizeLimitExceeded | Search exceeded size limit | Paginate or narrow scope |
+| 16 | noSuchAttribute | Attribute/value does not exist | Check schema/state before deciding |
+| 19 | constraintViolation | Violates constraint/schema | Do not retry with same data |
+| 20 | attributeOrValueExists | Attribute/value already exists | Reconcile; prior write may have succeeded |
+| 21 | invalidAttributeSyntax | Value has invalid syntax | Fix data/converter |
+| 32 | noSuchObject | DN/base does not exist | Check DN/stale reference; after delete this may be desired state |
+| 49 | invalidCredentials | Invalid credentials | Do not retry same credentials; avoid account lockout |
+| 50 | insufficientAccessRights | Insufficient permissions | Check ACLs/identity; do not retry |
+| 51 | busy | Server busy | Can retry safe operations with backoff if policy permits |
+| 52 | unavailable | Server unavailable | Can perform bounded retry of safe operations |
+| 53 | unwillingToPerform | Server refuses execution | Verify policy/constraints; do not retry by default |
+| 68 | entryAlreadyExists | DN already exists | Reconcile entry; do not overwrite |
 
-Result code có thể được chuyển thành exception khác nhau tùy JNDI provider. Không viết policy phụ thuộc duy nhất vào số code nếu ứng dụng chỉ nhận được exception type/cause. Hãy ghi nhận mapping thực tế trên server được hỗ trợ.
+Result codes may translate into different exceptions depending on the JNDI provider. Do not write policy depending solely on numeric codes if the application only receives exception type/cause. Document actual mappings on supported servers.
 
-### 3.4. Cẩn thận với partial results
+### 3.4. Be Careful with Partial Results
 
-Một số LDAP server, đặc biệt khi có referral hoặc giới hạn kết quả, có thể trả về một phần kết quả rồi phát sinh **PartialResultException** hoặc **SizeLimitExceededException**. LdapTemplate có các tùy chọn ignore exception để phục vụ một số cấu hình server:
+Some LDAP servers, especially with referrals or result limits, may return a partial result set and then raise **PartialResultException** or **SizeLimitExceededException**. `LdapTemplate` has ignore-exception options to accommodate certain server configurations:
 
-- **ignorePartialResultException**: nếu bật, PartialResultException có thể bị bỏ qua và search trả về những entry đã nhận được.
-- **ignoreSizeLimitExceededException**: nếu bật, SizeLimitExceededException có thể bị bỏ qua để trả về phần kết quả đã nhận. API Spring LDAP hiện hành ghi nhận tùy chọn này mặc định là true từ phiên bản 2.0.
+- **ignorePartialResultException**: if enabled, `PartialResultException` may be ignored and the search returns the entries collected so far.
+- **ignoreSizeLimitExceededException**: if enabled, `SizeLimitExceededException` may be ignored to return the partial results received. Current Spring LDAP API documentation notes this option defaults to `true` since version 2.0.
 
-ignorePartialResultException mặc định là false trong cấu hình hiện hành. Kiểm tra rõ các setter/configuration của LdapTemplate thay vì dựa vào default của phiên bản khác.
+`ignorePartialResultException` defaults to `false` in current configurations. Explicitly check the setters/configuration on `LdapTemplate` rather than relying on defaults from other versions.
 
-Đây không phải retry và cũng không có nghĩa kết quả đầy đủ. Với use case phân quyền, membership hoặc đồng bộ dữ liệu, partial result có thể khiến ứng dụng kết luận sai rằng user không thuộc group hoặc dữ liệu đã bị xóa. Chỉ bỏ qua exception khi nghiệp vụ chấp nhận kết quả không đầy đủ và response/telemetry vẫn thể hiện trạng thái partial rõ ràng.
+This is neither a retry nor a sign of complete results. For authorization, membership, or data-sync use cases, partial results can cause the application to wrongly conclude a user is not in a group or data was deleted. Only ignore the exception when the business case tolerates incomplete results and responses/telemetry explicitly surface the partial status.
 
-## 4. Ma trận retry theo operation
+## 4. Retry Matrix by Operation
 
-| Operation | Có thể retry trực tiếp? | Điều kiện |
+| Operation | Safe to Retry Directly? | Conditions |
 | --- | --- | --- |
-| Search | Thường có | Query read-only, scope/limit ổn định, deadline còn đủ |
-| Lookup | Thường có | Read-only; kết quả có thể thay đổi do concurrent update |
-| Bind service account | Có điều kiện | Chỉ retry lỗi transport/service tạm thời; không retry invalid credentials |
-| Bind user để xác thực | Rất thận trọng | Không lặp password sai; tôn trọng lockout/rate limit |
-| Add entry | Không retry mù | Re-read DN; nếu entry tồn tại, so sánh state/identity trước khi coi là thành công |
-| Add attribute value | Không retry mù | Re-read attribute; duplicate có thể là operation trước đã thành công |
-| Remove attribute value | Không retry mù | Re-read attribute; value không còn có thể là đã xóa thành công |
-| Replace attribute | Chỉ khi semantics được xác định | Có thể ghi đè cập nhật mới của request khác; cần version/assertion hoặc reconciliation |
-| Delete entry | Không retry mù | Kiểm tra DN có còn tồn tại và đúng target không |
-| Rename/move DN | Không retry mù | Kiểm tra DN cũ và mới, rồi reconcile references |
-| Modify group membership | Không retry mù | Đọc lại đúng member value và xử lý duplicate/missing |
+| Search | Usually yes | Read-only query, stable scope/limits, sufficient deadline remaining |
+| Lookup | Usually yes | Read-only; result may still change due to concurrent updates |
+| Service account bind | Conditionally | Retry transient transport/service errors only; never retry invalid credentials |
+| User bind for authentication | Very cautiously | Do not repeat wrong passwords; respect lockout/rate limits |
+| Add entry | Do not retry blindly | Re-read DN; if entry exists, compare state/identity before treating as success |
+| Add attribute value | Do not retry blindly | Re-read attribute; duplicate may mean prior operation succeeded |
+| Remove attribute value | Do not retry blindly | Re-read attribute; absent value may mean prior delete succeeded |
+| Replace attribute | Only when semantics are clear | May overwrite newer updates from another request; need version/assertion or reconciliation |
+| Delete entry | Do not retry blindly | Check whether DN still exists and matches the target |
+| Rename/move DN | Do not retry blindly | Inspect both old and new DNs, then reconcile references |
+| Modify group membership | Do not retry blindly | Re-read the exact member value and handle duplicate/missing cases |
 
-### 4.1. Read operation
+### 4.1. Read Operations
 
-Search và lookup không làm thay đổi directory nên thường có thể retry khi gặp lỗi transport/service tạm thời. Tuy nhiên, retry không bảo đảm trả về cùng kết quả: dữ liệu có thể thay đổi giữa hai lần đọc. Nếu cần snapshot nhất quán, LDAP search thông thường không cung cấp snapshot transaction cho toàn cây.
+Search and lookup do not modify the directory and can usually be retried on transient transport/service failures. Still, retries do not guarantee identical results: data can change between reads. If you need a consistent snapshot, standard LDAP searches do not provide tree-wide transactional snapshots.
 
-### 4.2. Write operation
+### 4.2. Write Operations
 
-Một write có thể đã được server thực hiện dù client nhận timeout. Với write, cần phân biệt:
+A write may have been executed by the server even when the client receives a timeout. For writes, distinguish:
 
-- **Chưa gửi request:** thường có thể thử lại nếu lỗi transport xảy ra trước khi request được gửi.
-- **Đã gửi nhưng không nhận response:** outcome chưa rõ; cần đọc lại trạng thái.
-- **Nhận LDAP result code:** server đã trả kết quả; xử lý theo result code thay vì retry mọi lỗi.
+- **Request not yet sent:** usually safe to retry if the transport error occurred before transmission.
+- **Sent but no response received:** outcome unknown; re-read state first.
+- **LDAP result code received:** server returned an outcome; act on the result code rather than retrying every error.
 
-Client LDAP thường khó chứng minh request đã đến server hay chưa khi connection đứt. Nếu không có bằng chứng, hãy coi write timeout là **unknown outcome**.
+An LDAP client can rarely prove whether a request reached the server when a connection drops. Without proof, treat a write timeout as an **unknown outcome**.
 
-## 5. Tính lũy đẳng và khả năng lặp lại
+## 5. Idempotency and Repeatability
 
-Một operation lũy đẳng khi thực hiện một lần hay nhiều lần với cùng mục tiêu sẽ đưa hệ thống về cùng trạng thái mong muốn.
+An operation is idempotent when executing it once or multiple times with the same intent leaves the system in the same desired state.
 
-Ví dụ về ý định nghiệp vụ:
+Examples of business intent:
 
-- “Đảm bảo user An là member của group Developers.”
-- “Đảm bảo description của entry bằng giá trị X.”
-- “Đảm bảo entry tại DN này không tồn tại.”
+- "Ensure user An is a member of group Developers."
+- "Ensure the entry's description equals value X."
+- "Ensure no entry exists at this DN."
 
-Các ý định trên có thể được triển khai theo cách lũy đẳng nếu có bước đọc/trạng thái và xử lý conflict đúng. Nhưng LDAP operation thô không phải lúc nào cũng lũy đẳng.
+These intents can be implemented idempotently with proper state reads and conflict handling. However, raw LDAP operations are not always idempotent.
 
-### 5.1. Bảng đánh giá
+### 5.1. Evaluation Table
 
-| LDAP operation | Retry thô | Vì sao |
+| LDAP Operation | Raw Retry | Why |
 | --- | --- | --- |
-| Search | Có | Không thay đổi directory |
-| Add entry | Không | Lần đầu có thể đã tạo entry; lần sau nhận already exists |
-| Modify ADD value | Không mặc định | Lần đầu có thể đã thêm; lần sau duplicate value |
-| Modify REMOVE value | Không mặc định | Lần đầu có thể đã xóa; lần sau no such attribute/value |
-| Modify REPLACE value | Có điều kiện | Có thể ghi đè cập nhật mới của request khác |
-| Delete entry | Không mặc định | Lần đầu có thể đã xóa; lần sau no such object |
-| Modify DN/Rename | Không | DN cũ có thể không còn; DN mới có thể đã tồn tại |
+| Search | Yes | Does not modify directory |
+| Add entry | No | First attempt may have created entry; retry gets already exists |
+| Modify ADD value | Not by default | First attempt may have added it; retry gets duplicate value |
+| Modify REMOVE value | Not by default | First attempt may have removed it; retry gets no such attribute/value |
+| Modify REPLACE value | Conditionally | May overwrite newer updates from another request |
+| Delete entry | Not by default | First attempt may have deleted it; retry gets no such object |
+| Modify DN/Rename | No | Old DN may be gone; new DN may already exist |
 
-### 5.2. Ensure state thay vì lặp operation mù
+### 5.2. Ensure State Instead of Blindly Repeating Operations
 
-Với yêu cầu thêm thành viên, viết logic theo trạng thái mong muốn:
+For adding a member, write logic around desired state:
 
-1. Resolve group và user trong phạm vi được phép.
-2. Đọc member attribute hiện tại.
-3. Nếu thành viên đã có, trả kết quả already present hoặc success theo contract.
-4. Nếu chưa có, gửi Modify ADD đúng một value.
-5. Nếu response timeout/connection lost, đọc lại group.
-6. Nếu value đã có, coi operation đã đạt trạng thái mong muốn.
-7. Nếu value chưa có, có thể thử lại trong retry budget còn lại.
-8. Nếu không thể xác minh, trả trạng thái outcome unknown để workflow reconcile tiếp.
+1. Resolve the group and user within permitted scope.
+2. Read the current `member` attribute.
+3. If the member is already present, return already-present or success per contract.
+4. If absent, send Modify ADD for that single value.
+5. On response timeout/connection loss, re-read the group.
+6. If the value is now present, consider the desired state achieved.
+7. If absent, you may retry within the remaining retry budget.
+8. If unverifiable, return an unknown-outcome status so the workflow can reconcile later.
 
-Read-before-write không loại bỏ race condition. Hai request đồng thời vẫn có thể cùng đọc chưa có rồi cùng ADD. Hãy xử lý duplicate result code như một conflict có thể reconcile, không biến nó thành lỗi hệ thống không phân loại.
+Read-before-write does not eliminate race conditions. Two concurrent requests can both read "absent" and both send ADD. Handle the duplicate result code as a reconcilable conflict rather than turning it into an unclassified system error.
 
-### 5.3. Idempotency key ở application layer
+### 5.3. Idempotency Keys at the Application Layer
 
-LDAP protocol không có idempotency key chung cho Add/Modify. Nếu request đến từ API hoặc message queue, application có thể tạo một operation record:
+The LDAP protocol has no universal idempotency key for Add/Modify. When requests arrive from an API or message queue, the application can persist an operation record:
 
 ~~~text
 operationId: opaque UUID
@@ -240,73 +240,73 @@ requestedAt: 2026-11-26T10:00:00Z
 state: PENDING | APPLIED | FAILED | UNKNOWN
 ~~~
 
-Lưu operation record ở nơi phù hợp với kiến trúc, kèm unique constraint cho operationId. Khi nhận lại cùng operationId:
+Store the operation record in storage suited to your architecture with a unique constraint on `operationId`. When the same `operationId` arrives again:
 
-- APPLIED: trả kết quả đã lưu.
-- PENDING: tiếp tục hoặc khóa xử lý theo workflow.
-- FAILED: chỉ cho retry nếu lỗi được phân loại retryable.
-- UNKNOWN: reconcile trạng thái LDAP trước khi gửi write lần nữa.
+- APPLIED: return the stored result.
+- PENDING: continue or lock execution per workflow rules.
+- FAILED: allow retry only if the error is classified as retryable.
+- UNKNOWN: reconcile LDAP state before sending another write.
 
-Operation record cần retention và quyền truy cập phù hợp. Không dùng raw DN, password hoặc member list làm idempotency key.
+Operation records require appropriate retention and access controls. Never use raw DNs, passwords, or member lists as idempotency keys.
 
-## 6. Backoff, jitter, deadline và retry budget
+## 6. Backoff, Jitter, Deadlines, and Retry Budgets
 
-Retry liên tiếp không nghỉ có thể làm server đang quá tải càng quá tải. Dùng **exponential backoff** để tăng khoảng chờ và **jitter** để tránh nhiều instance cùng retry đúng một thời điểm.
+Immediate consecutive retries can overwhelm an already overloaded server. Use **exponential backoff** to space out retries and **jitter** to prevent multiple instances from retrying in lockstep.
 
-Ví dụ thời gian chờ cơ sở:
+Example base delay formula:
 
 \[
 d_n = \min(d_0 \times m^n,\ d_{\max})
 \]
 
-Trong đó:
+Where:
 
-- \(d_0\): khoảng chờ ban đầu.
-- \(m\): hệ số tăng, thường lớn hơn 1.
-- \(n\): số lần retry đã thực hiện.
-- \(d_{\max}\): khoảng chờ tối đa.
+- \(d_0\): initial wait interval.
+- \(m\): multiplier, typically greater than 1.
+- \(n\): number of retries already performed.
+- \(d_{\max}\): maximum wait interval.
 
-Jitter có thể chọn ngẫu nhiên trong một khoảng quanh delay cơ sở. Mục tiêu là phân tán request retry giữa các instance.
+Jitter picks a random duration around the base delay to spread retry requests across instances.
 
-### 6.1. Ví dụ lịch retry
+### 6.1. Example Retry Schedule
 
-Với initial delay 200 ms, multiplier 2, max delay 2 giây:
+With initial delay 200 ms, multiplier 2, and max delay 2 seconds:
 
-| Lần chờ | Delay cơ sở |
+| Wait | Base Delay |
 | --- | ---: |
 | Retry 1 | 200 ms |
 | Retry 2 | 400 ms |
 | Retry 3 | 800 ms |
-| Retry 4 | 1.600 ms |
-| Retry tiếp | Tối đa 2.000 ms |
+| Retry 4 | 1,600 ms |
+| Subsequent retries | Up to 2,000 ms |
 
-Đây là lịch cơ sở trước jitter. Số lần retry thực tế phải bị giới hạn bởi deadline của request.
+This is the base schedule before jitter. Actual retry counts must be bounded by the request's deadline.
 
-### 6.2. Giới hạn tổng thời gian
+### 6.2. Bounding Total Time
 
-Nếu HTTP request có deadline 3 giây, không thể cấu hình retry với backoff có tổng thời gian 10 giây rồi mong caller chờ được. Tổng ngân sách cần tính:
+If an HTTP request has a 3-second deadline, you cannot configure a retry backoff totaling 10 seconds and expect the caller to wait. Total budget calculation:
 
-**Tổng thời gian = connection timeout + operation timeout + backoff delays + processing margin.**
+**Total time = connection timeout + operation timeout + backoff delays + processing margin.**
 
-Ví dụ:
+Example:
 
 - Connect timeout: 300 ms.
-- Mỗi LDAP operation timeout: 700 ms.
-- Tối đa 3 attempts.
-- Backoff: 100 ms rồi 200 ms.
+- Each LDAP operation timeout: 700 ms.
+- Max 3 attempts.
+- Backoff: 100 ms then 200 ms.
 - Processing margin: 200 ms.
 
-Tổng worst-case ước tính: **3 × 700 + 300 + 100 + 200 + 200 = 2.900 ms**.
+Estimated worst-case total: **3 × 700 + 300 + 100 + 200 + 200 = 2,900 ms**.
 
-Đây là cách lập ngân sách minh họa; timeout của pool wait, DNS, TLS handshake và provider có thể cần tính riêng.
+This illustrates budgeting; pool wait, DNS, TLS handshake, and provider timeouts may need separate accounting.
 
-### 6.3. Retry budget ở nhiều tầng
+### 6.3. Retry Budgets Across Multiple Layers
 
-Nếu API gateway retry 3 lần, service retry 3 lần và message consumer retry 5 lần, một request có thể tạo tối đa 45 LDAP attempts (hoặc hơn nếu có tầng khác). Chỉ một tầng nên là owner chính của retry cho một operation; các tầng khác cần giới hạn hoặc tắt retry trùng lặp.
+If an API gateway retries 3 times, a service retries 3 times, and a message consumer retries 5 times, a single request can trigger up to 45 LDAP attempts (or more with extra layers). Only one layer should be the primary retry owner for an operation; other layers should cap or disable overlapping retries.
 
-## 7. Cấu hình retry có chọn lọc với Spring Retry
+## 7. Configuring Selective Retries with Spring Retry
 
-Spring Retry cung cấp RetryTemplate để bao một operation và cấu hình retry policy/backoff. Thêm dependency theo BOM/version tương thích với Spring Boot của ứng dụng:
+Spring Retry provides `RetryTemplate` to wrap operations and configure retry policies/backoff. Add dependencies compatible with your application's Spring Boot BOM/version:
 
 ~~~groovy
 dependencies {
@@ -315,11 +315,11 @@ dependencies {
 }
 ~~~
 
-Trong dự án Spring Boot đã dùng starter LDAP, dependency Spring LDAP core có thể đã được kéo vào transitively. Hãy quản lý version bằng dependency management phù hợp, không pin một version ngẫu nhiên.
+In Spring Boot projects already using the LDAP starter, `spring-ldap-core` may already be included transitively. Manage versions via proper dependency management rather than pinning arbitrary versions.
 
-### 7.1. Chỉ retry lỗi transport/service tạm thời
+### 7.1. Retry Only Transient Transport/Service Errors
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 package org.example.directory.config;
@@ -350,11 +350,11 @@ public class DirectoryRetryConfiguration {
 }
 ~~~
 
-Trong Spring Retry, **maxAttempts(3)** có nghĩa tối đa ba lần thực thi tổng cộng, tính cả lần đầu. Exponential backoff có randomization để phân tán thời gian retry. Policy chỉ liệt kê ba exception được chọn; các exception khác không tự động được retry.
+In Spring Retry, **maxAttempts(3)** means at most three total executions, including the initial attempt. Exponential backoff includes randomization to spread out retry timing. The policy lists only three selected exceptions; other exceptions are not retried automatically.
 
-Đây là template cho read operation hoặc operation đã có cơ chế reconcile. Không áp dụng nguyên bean này cho mọi write operation.
+This template is for read operations or operations with reconciliation. Do not apply this bean indiscriminately to all write operations.
 
-### 7.2. Bao một search read-only
+### 7.2. Wrapping a Read-Only Search
 
 ~~~java
 package org.example.directory.service;
@@ -403,11 +403,11 @@ public class DirectoryLookupService {
 }
 ~~~
 
-Query phải được xây với base/scope/filter đã validate. Retry callback chỉ thực hiện read; không tạo side effect trong callback như gửi email, phát event hoặc ghi database nếu các side effect đó không có idempotency riêng.
+The query must be built with validated base/scope/filter values. The retry callback must perform only reads; never trigger side effects inside the callback—such as sending emails, emitting events, or writing to a database—unless those side effects are independently idempotent.
 
-### 7.3. Không dùng retry mặc định cho mọi exception
+### 7.3. Do Not Use Default Retry-All Behavior
 
-Tránh cấu hình không có retry classifier:
+Avoid configuring without a retry classifier:
 
 ~~~java
 RetryTemplate.builder()
@@ -415,19 +415,19 @@ RetryTemplate.builder()
         .build();
 ~~~
 
-Nếu policy mặc định retry mọi Exception, các lỗi invalid filter, invalid credentials, schema violation hoặc access denied có thể bị gửi lặp. Cấu hình allowlist rõ ràng giúp retry policy có thể review và kiểm thử.
+If the default policy retries every `Exception`, errors like invalid filters, invalid credentials, schema violations, or access denials may be sent repeatedly. An explicit allowlist makes the retry policy reviewable and testable.
 
-### 7.4. Retry với cause chain
+### 7.4. Retrying with Cause Chains
 
-Một số lớp trung gian có thể wrap exception. Nếu policy cần xét exception lồng bên trong, Spring Retry builder có tùy chọn **traversingCauses()**. Chỉ bật khi đã xác định loại wrapper thực tế; không dùng predicate rộng kiểu mọi IOException hoặc RuntimeException nếu điều đó làm retry cả lỗi permanent.
+Intermediate layers may wrap exceptions. If a policy needs to inspect nested exceptions, Spring Retry's builder offers **traversingCauses()**. Enable it only after verifying the actual wrappers; never use a broad predicate such as all `IOException` or `RuntimeException` if doing so retries permanent errors.
 
-## 8. Reconcile write sau timeout
+## 8. Reconciling Writes After a Timeout
 
-Với write operation, tạo một flow riêng thay vì bọc thẳng modifyAttributes trong RetryTemplate.
+For write operations, build a dedicated flow instead of wrapping `modifyAttributes` directly in `RetryTemplate`.
 
-### 8.1. Ví dụ đảm bảo một member tồn tại
+### 8.1. Example: Ensuring a Member Exists
 
-Ví dụ dưới đây minh họa **groupOfNames** có attribute member chứa DN. Code dùng LdapTemplate để đọc trạng thái, sau đó thêm đúng một value:
+The following example illustrates **groupOfNames** with a `member` attribute holding DNs. The code uses `LdapTemplate` to read state and then adds a single value:
 
 ~~~java
 package org.example.directory.service;
@@ -475,13 +475,13 @@ public class GroupMembershipService {
                             new BasicAttribute("member", userDn.toString()))
                     });
         } catch (CommunicationException | ServiceUnavailableException ex) {
-            // Write có thể đã thành công dù response bị mất.
+            // Write may have succeeded despite lost response.
             if (containsMember(groupDn, userDn)) {
                 return;
             }
             throw ex;
         } catch (org.springframework.ldap.AttributeInUseException ex) {
-            // Duplicate value: xác minh trạng thái thực tế.
+            // Duplicate value: verify actual state.
             if (containsMember(groupDn, userDn)) {
                 return;
             }
@@ -499,7 +499,7 @@ public class GroupMembershipService {
                             Attribute member = attrs.get("member");
                             if (member == null) {
                                 throw new IllegalStateException(
-                                        "Không thể xác minh member attribute của group");
+                                        "Unable to verify group member attribute");
                             }
                             NamingEnumeration<?> all = member.getAll();
                             try {
@@ -526,78 +526,78 @@ public class GroupMembershipService {
 }
 ~~~
 
-Đây là ví dụ minh họa flow reconcile. Với schema khác, thay attribute và representation tương ứng (uniqueMember hoặc memberUid). Không dùng cùng code cho mọi server. Trong ứng dụng thực tế, xử lý rõ group không tồn tại, lỗi ACL khi đọc lại và kết quả xác minh không xác định.
+This example illustrates the reconciliation flow. For other schemas, substitute the corresponding attribute and representation (`uniqueMember` or `memberUid`). Do not reuse the exact same code blindly across all servers. In production applications, handle missing groups, ACL errors during re-reads, and indeterminate verification results explicitly.
 
-Ví dụ chỉ thực hiện một lần ADD và read-back sau lỗi. Nếu read-back xác nhận member chưa có, method ném lại exception ban đầu; coordinator có thể quyết định thêm một attempt nếu lỗi retryable và deadline còn đủ. Không bọc toàn bộ method bằng retry policy rộng vì như vậy sẽ lặp cả bước ghi mà không kiểm soát trạng thái.
+The example performs a single ADD and a read-back on failure. If read-back confirms the member is still absent, the method rethrows the original exception; a coordinator may decide on another attempt if the error is retryable and budget remains. Never wrap the entire method in a broad retry policy, as that repeats the write step without state checks.
 
-### 8.2. Đọc lại cần xác minh đúng trạng thái
+### 8.2. Re-Reading Must Verify the Exact State
 
-Chỉ thấy group tồn tại là chưa đủ. Cần xác minh:
+Seeing that the group exists is not enough. Verify:
 
-- Đúng group DN và đúng naming context.
-- Đúng member DN/uid.
-- Đúng attribute chứa membership.
-- Không có duplicate hoặc giá trị sai encoding.
-- Caller/service vẫn có quyền đọc để xác minh.
+- The exact group DN and naming context.
+- The exact member DN/uid.
+- The exact attribute holding membership.
+- No duplicates or encoding mismatches.
+- The caller/service still has read permissions to verify.
 
-Service identity phải có quyền đọc attribute membership. Nếu attribute không xuất hiện trong response, không tự coi đó là danh sách rỗng: có thể do ACL, projection hoặc entry sai schema. Ví dụ trên fail closed khi không thấy member attribute. Nếu read-back timeout hoặc bị ACL từ chối, outcome vẫn là UNKNOWN. Đừng coi lỗi xác minh là bằng chứng write thất bại.
+The service identity must have read permission on the membership attribute. If the attribute is absent from the response, do not treat it as an empty list: it could be due to ACLs, projections, or a schema-invalid entry. The example above fails closed when the `member` attribute is missing. If read-back times out or is denied by ACLs, the outcome remains UNKNOWN. Never treat a verification failure as proof that the write failed.
 
-### 8.3. Xử lý Add entry
+### 8.3. Handling Add Entry
 
-Khi Add entry timeout:
+When an Add entry times out:
 
-1. Lookup DN đích.
-2. Nếu không tồn tại, retry Add khi budget còn và lỗi ban đầu là transient.
-3. Nếu tồn tại, so sánh objectClass và các attribute thuộc operation.
-4. Nếu entry khớp state mong muốn, trả success/already applied.
-5. Nếu entry khác, trả conflict; không overwrite entry hiện có.
+1. Look up the target DN.
+2. If absent, retry Add when budget remains and the original error was transient.
+3. If present, compare `objectClass` and the operation's attributes.
+4. If the entry matches the desired state, return success/already applied.
+5. If the entry differs, return conflict; do not overwrite existing entries.
 
-Không dùng rebind như cách retry Add nếu có nguy cơ ghi đè dữ liệu hoặc objectClass ngoài phạm vi request.
+Never use `rebind` as a way to retry Add if there is any risk of overwriting data or `objectClass` values outside the request's scope.
 
-### 8.4. Xử lý Delete và Rename
+### 8.4. Handling Delete and Rename
 
-**Delete:** sau timeout, lookup DN. Nếu entry không còn, có thể xem desired state đã đạt; nếu vẫn tồn tại, xác minh đúng target rồi mới retry. Nếu ACL không cho lookup, outcome unknown.
+**Delete:** after timeout, look up the DN. If the entry is gone, the desired state may be considered reached; if still present, verify it is the intended target before retrying. If ACLs block lookup, the outcome is unknown.
 
-**Rename:** sau timeout, kiểm tra DN cũ và DN mới:
+**Rename:** after timeout, inspect both the old DN and new DN:
 
-- Old DN tồn tại, new DN không tồn tại: operation có thể chưa chạy; cân nhắc retry.
-- Old DN không tồn tại, new DN tồn tại và entry identity khớp: rename có thể đã thành công.
-- Cả hai tồn tại hoặc cả hai không tồn tại: conflict/unknown; cần điều tra.
+- Old DN exists, new DN absent: operation likely did not run; consider retrying.
+- Old DN absent, new DN exists with matching entry identity: rename likely succeeded.
+- Both exist or both absent: conflict/unknown; requires investigation.
 
-Không retry rename chỉ vì nhận CommunicationException; có thể tạo rename conflict hoặc thao tác nhầm entry.
+Do not retry rename merely upon receiving `CommunicationException`; doing so can cause rename conflicts or act on the wrong entry.
 
-### 8.5. Conditional update với LDAP Assertion Control
+### 8.5. Conditional Updates with LDAP Assertion Control
 
-Nếu server hỗ trợ **LDAP Assertion Control (RFC 4528)**, có thể gắn điều kiện vào Modify/Delete để operation chỉ thành công khi entry vẫn ở trạng thái mong đợi. Ví dụ kiểm tra một attribute hoặc version marker trước khi thay đổi.
+If the server supports **LDAP Assertion Control (RFC 4528)**, you can attach a precondition to Modify/Delete so the operation succeeds only when the entry is still in the expected state—for example, checking an attribute or version marker before modifying.
 
-Assertion control giúp phát hiện concurrent update và giảm race giữa read với write. Nó không phải idempotency key và không tự giải quyết response bị mất sau commit. Khi retry, ứng dụng vẫn phải đọc lại trạng thái hoặc dùng operation record để xác định write trước đã áp dụng chưa.
+Assertion control detects concurrent updates and reduces read-to-write races. It is not an idempotency key and does not resolve lost responses after commit. On retry, the application must still re-read state or use an operation record to determine whether the prior write applied.
 
-Hỗ trợ control và quyền sử dụng phụ thuộc LDAP server; kiểm thử trên đúng provider/version trước khi dùng làm cơ chế bảo vệ chính.
+Control support and permissions depend on the LDAP server; test against the target provider/version before relying on it as a primary safeguard.
 
-## 9. Timeout, retry và giới hạn tài nguyên LDAP
+## 9. Timeouts, Retries, and LDAP Resource Limits
 
-Retry policy không thay thế timeout của từng LDAP operation. Nếu operation đầu tiên treo quá lâu, retry không thể bắt đầu cho đến khi attempt đó kết thúc hoặc bị hủy.
+A retry policy does not replace timeouts on individual LDAP operations. If the first operation hangs too long, retries cannot start until that attempt finishes or is aborted.
 
-Thiết lập riêng:
+Configure separately:
 
-- **Connection timeout:** thời gian chờ thiết lập TCP/TLS connection.
-- **Read/response timeout:** thời gian chờ LDAP response nếu provider hỗ trợ.
-- **Search time limit:** giới hạn server xử lý search.
-- **Search count limit:** giới hạn số entry được trả về.
-- **Pool wait timeout:** thời gian chờ lấy connection nếu dùng pool.
-- **Application deadline:** thời gian tổng caller cho phép.
+- **Connection timeout:** wait time to establish the TCP/TLS connection.
+- **Read/response timeout:** wait time for an LDAP response when supported by the provider.
+- **Search time limit:** server-side search processing limit.
+- **Search count limit:** limit on returned entries.
+- **Pool wait timeout:** wait time to acquire a connection when pooling.
+- **Application deadline:** total time permitted by the caller.
 
-Giá trị cụ thể phụ thuộc ContextSource/provider và phiên bản JDK/Spring LDAP. Kiểm tra cấu hình thực tế và test timeout bằng môi trường test; đừng giả định timeLimit của search tự động giới hạn mọi LDAP operation.
+Exact properties depend on `ContextSource`/provider and JDK/Spring LDAP versions. Verify actual configuration and test timeouts in a test environment; do not assume a search's `timeLimit` automatically bounds all LDAP operations.
 
-### 9.1. Deadline phải được truyền xuyên các tầng
+### 9.1. Deadlines Must Propagate Across Layers
 
-Một retry attempt không nên bắt đầu nếu thời gian còn lại của request không đủ cho connect + operation + xử lý kết quả. Khi caller hủy request, không tiếp tục retry ở background trừ khi operation đã được chuyển sang durable job với deadline riêng.
+A retry attempt should not start if the remaining request time is insufficient for connect + operation + response processing. When the caller cancels the request, do not keep retrying in the background unless the operation has been handed off to a durable job with its own deadline.
 
-Nếu operation được thực hiện qua message consumer, deadline cần tính theo thời gian xử lý message và visibility/ack timeout. Nếu quá deadline, lưu outcome để reconcile thay vì giữ thread chờ vô hạn.
+When operations run through a message consumer, align the deadline with message processing time and visibility/ack timeouts. If the deadline expires, persist the outcome for reconciliation instead of blocking threads indefinitely.
 
-## 10. Circuit breaker và retry storm
+## 10. Circuit Breakers and Retry Storms
 
-Retry xử lý lỗi ngắn hạn; circuit breaker ngăn ứng dụng tiếp tục gọi một dependency đang lỗi kéo dài.
+Retries handle short-lived failures; circuit breakers prevent the application from repeatedly calling a dependency experiencing a sustained outage.
 
 ~~~mermaid
 flowchart TD
@@ -615,172 +615,172 @@ flowchart TD
     J -->|No| L["Return classified error"]
 ~~~
 
-Các nguyên tắc:
+Guidelines:
 
-- Circuit breaker đặt quanh operation boundary phù hợp, không mở/đóng riêng cho từng exception lẻ tẻ.
-- Retry chỉ chạy khi circuit đang cho phép request.
-- Không để retry callback gọi một service khác cũng có retry độc lập mà không tính tổng attempts.
-- Dùng bulkhead/concurrency limit để không tạo quá nhiều LDAP connection hoặc request đồng thời.
-- Half-open probe nên nhẹ và có giới hạn.
-- Không fallback bằng cách cấp quyền rộng hơn hoặc bỏ qua kiểm tra membership khi LDAP unavailable.
+- Place the circuit breaker around an appropriate operation boundary, not opening/closing separately on isolated one-off exceptions.
+- Run retries only when the circuit permits requests.
+- Do not let a retry callback invoke another service that also retries independently without accounting for total attempts.
+- Use bulkheads/concurrency limits to avoid spawning too many simultaneous LDAP connections or requests.
+- Half-open probes should be lightweight and bounded.
+- Never fall back by granting broader permissions or skipping membership checks when LDAP is unavailable.
 
-### 10.1. Chọn failure signal đúng
+### 10.1. Choosing the Right Failure Signal
 
-Không tính invalid credentials, invalid filter hoặc schema violation như bằng chứng LDAP server unavailable. Nếu mọi lỗi đều tăng failure rate, circuit breaker có thể mở dù directory vẫn khỏe. Chỉ xem các lỗi liên quan dependency availability/latency là tín hiệu phù hợp, theo policy đã kiểm thử.
+Do not count invalid credentials, invalid filters, or schema violations as evidence that the LDAP server is unavailable. If every error increments the failure rate, the circuit breaker can trip even while the directory is healthy. Count only dependency availability/latency failures per tested policy.
 
-## 11. Quan sát retry trong production
+## 11. Observing Retries in Production
 
-Mỗi logical operation nên có telemetry riêng:
+Each logical operation should emit its own telemetry:
 
-| Field | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| operation | search, add-member, rename | Nhận biết loại operation |
-| directoryAlias | people-primary | Phân biệt endpoint cấu hình |
-| attempt | 1, 2, 3 | Biết retry count |
-| outcome | success, failure, unknown | Kết quả cuối |
-| errorCategory | communication, unavailable, schema | Phân loại lỗi |
-| delayMs | 200, 400 | Đánh giá backoff |
-| durationMs | 350 | Đo latency |
-| correlationId | UUID opaque | Nối các log cùng operation |
+| operation | search, add-member, rename | Identifies operation type |
+| directoryAlias | people-primary | Distinguishes configured endpoint |
+| attempt | 1, 2, 3 | Tracks retry attempt count |
+| outcome | success, failure, unknown | Final outcome |
+| errorCategory | communication, unavailable, schema | Classifies failure |
+| delayMs | 200, 400 | Evaluates backoff |
+| durationMs | 350 | Measures latency |
+| correlationId | opaque UUID | Correlates logs across one operation |
 
-Metrics nên dùng tag cardinality thấp như operation, directory alias, outcome và error category. Không dùng DN, uid, username, raw filter hoặc operationId làm metric tag.
+Metrics should use low-cardinality tags such as operation, directory alias, outcome, and error category. Never use DNs, UIDs, usernames, raw filters, or operationIds as metric tags.
 
-Log retry phải cho biết **đây là attempt thứ mấy**, vì sao retry, delay bao nhiêu và tổng operation kết thúc ra sao. Không log bind password, token hoặc raw LDAP payload.
+Retry logs must indicate **which attempt number** ran, why it retried, how long it delayed, and how the overall operation ended. Never log bind passwords, tokens, or raw LDAP payloads.
 
-### 11.1. Những metric nên theo dõi
+### 11.1. Metrics Worth Monitoring
 
-- ldap.operation.attempts: số attempt theo operation.
-- ldap.operation.retries: số lần retry.
-- ldap.operation.exhausted: số operation hết retry budget.
-- ldap.operation.unknown: write có outcome chưa xác định.
-- ldap.operation.duration: latency tổng và mỗi attempt.
-- ldap.connection.failures: lỗi mở/kết nối lại connection.
-- ldap.circuit.state: trạng thái circuit breaker.
+- `ldap.operation.attempts`: attempts per operation.
+- `ldap.operation.retries`: retry count.
+- `ldap.operation.exhausted`: operations that exhausted retry budget.
+- `ldap.operation.unknown`: writes with indeterminate outcomes.
+- `ldap.operation.duration`: total and per-attempt latency.
+- `ldap.connection.failures`: failures opening or reconnecting connections.
+- `ldap.circuit.state`: circuit breaker state.
 
-Tên metric cụ thể phụ thuộc convention của Micrometer/registry; quan trọng là tách logical operation khỏi individual attempt.
+Exact metric names follow your Micrometer/registry conventions; the key is separating logical operations from individual attempts.
 
-## 12. Kiểm thử retry và lũy đẳng
+## 12. Testing Retries and Idempotency
 
-Không chỉ test rằng RetryTemplate gọi callback ba lần. Phải kiểm tra **trạng thái LDAP cuối cùng** và side effect bên ngoài.
+Do not test only that `RetryTemplate` invokes the callback three times. Verify the **final LDAP state** and external side effects.
 
-### 12.1. Test retry read khi server tạm unavailable
+### 12.1. Testing Read Retries When the Server Is Temporarily Unavailable
 
-Mock hoặc fault-injection server:
+Using a mock or fault-injection server:
 
-1. Lần đầu ném ServiceUnavailableException.
-2. Lần hai ném CommunicationException.
-3. Lần ba trả kết quả.
-4. Xác minh số attempt bằng 3 và kết quả đúng.
-5. Xác minh backoff/deadline không vượt ngân sách test.
+1. First call throws `ServiceUnavailableException`.
+2. Second call throws `CommunicationException`.
+3. Third call returns results.
+4. Assert attempt count equals 3 and result matches expectations.
+5. Assert backoff/deadline stayed within test budget.
 
-### 12.2. Test permanent failure không retry
+### 12.2. Testing That Permanent Failures Do Not Retry
 
-Với InvalidSearchFilterException hoặc AuthenticationException:
+For `InvalidSearchFilterException` or `AuthenticationException`:
 
-- Callback chỉ chạy một lần.
-- Không có delay/retry tiếp.
-- Exception được map sang lỗi phù hợp.
-- Không log secret hoặc raw filter.
+- Callback runs only once.
+- No further delay or retry occurs.
+- Exception maps to the expected error.
+- No secrets or raw filters are logged.
 
-### 12.3. Test write đã thành công nhưng response bị mất
+### 12.3. Testing a Write That Succeeded While the Response Was Lost
 
-Fault injection cần mô phỏng:
+Fault injection should simulate:
 
-1. Server thực hiện Add/Modify.
-2. Test proxy làm rơi response.
-3. Client nhận CommunicationException/timeout.
-4. Service thực hiện read-after-write.
-5. Service nhận ra desired state đã tồn tại.
-6. Không gửi thêm write gây duplicate.
+1. Server executes Add/Modify.
+2. Test proxy drops the response.
+3. Client receives `CommunicationException`/timeout.
+4. Service performs read-after-write.
+5. Service detects the desired state is already present.
+6. No duplicate write is sent.
 
-### 12.4. Ma trận test
+### 12.4. Test Matrix
 
-| Ca | Fault | Hành vi cần xác minh |
+| Case | Fault | Behavior to Verify |
 | --- | --- | --- |
-| Search transient | ServiceUnavailable trước khi trả kết quả | Retry trong budget, trả kết quả |
-| Search permanent | InvalidSearchFilter | Một attempt, trả lỗi |
-| Bind invalid password | AuthenticationException | Không retry |
-| Add timeout sau commit | Response bị drop sau Add | Lookup DN, không ghi duplicate |
-| Modify ADD timeout sau commit | Response bị drop sau Modify | Read member, xác nhận đã có |
-| Modify ADD duplicate | Value đã tồn tại | Reconcile và trả trạng thái phù hợp |
-| Modify REMOVE timeout sau commit | Response bị drop | Read member, xác nhận đã vắng |
-| Delete timeout sau commit | Response bị drop | Lookup DN, desired state absent |
-| Rename timeout sau commit | Response bị drop | Kiểm tra old/new DN và identity |
-| ACL denied | Insufficient access | Không retry |
-| Schema violation | Attribute không hợp lệ | Không retry |
-| Retry exhausted | Server unavailable mọi attempt | Trả lỗi cuối, metric exhausted tăng |
-| Deadline exhausted | Tổng thời gian vượt request budget | Dừng retry |
-| Concurrent add | Hai request cùng thêm member | Không mất member; duplicate được reconcile |
-| Nested retry | Gateway và service cùng retry | Attempts bị giới hạn theo policy |
-| Circuit open | LDAP liên tục unavailable | Fail fast, không tạo retry storm |
+| Transient search | `ServiceUnavailable` before results | Retries within budget, returns results |
+| Permanent search | `InvalidSearchFilter` | One attempt, returns error |
+| Bind invalid password | `AuthenticationException` | No retry |
+| Add timeout after commit | Response dropped after Add | Look up DN, no duplicate write |
+| Modify ADD timeout after commit | Response dropped after Modify | Read member, confirm already present |
+| Modify ADD duplicate | Value already exists | Reconcile and return appropriate status |
+| Modify REMOVE timeout after commit | Response dropped | Read member, confirm absent |
+| Delete timeout after commit | Response dropped | Look up DN, desired state absent |
+| Rename timeout after commit | Response dropped | Inspect old/new DN and identity |
+| ACL denied | Insufficient access | No retry |
+| Schema violation | Invalid attribute | No retry |
+| Retries exhausted | Server unavailable on all attempts | Returns final error, exhausted metric increments |
+| Deadline exhausted | Total time exceeds request budget | Stops retrying |
+| Concurrent add | Two requests add same member concurrently | Neither lost; duplicate reconciled |
+| Nested retries | Both gateway and service retry | Total attempts bounded by policy |
+| Circuit open | LDAP persistently unavailable | Fails fast, prevents retry storm |
 
-### 12.5. Test không dùng sleep thật
+### 12.5. Avoid Real Sleeps in Unit Tests
 
-Khi unit test backoff, dùng clock/sleeper có thể kiểm soát hoặc mock policy để tránh test kéo dài và không ổn định. Integration test mới cần kiểm chứng timeout/network thực tế; không cố chứng minh retry behavior bằng cách chờ các khoảng sleep dài trong mọi test.
+When unit-testing backoff, use a controllable clock/sleeper or mock policy so tests stay fast and deterministic. Reserve real timeout/network verification for integration tests; do not verify retry behavior by waiting through long real sleeps in every test.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| LDAP quá tải khi server down | Retry không backoff hoặc retry mọi exception | Allowlist exception, exponential backoff, jitter, circuit breaker |
-| Invalid credentials bị gửi lặp | AuthenticationException bị coi là transient | Không retry credential failure; kiểm tra secret và lockout policy |
-| Add retry báo already exists | Lần đầu đã commit nhưng response mất | Lookup DN, so sánh state và reconcile |
-| Modify retry báo duplicate value | ADD đã thành công ở attempt trước | Đọc lại attribute trước khi gửi write |
-| Delete retry báo no such object | Delete trước đã thành công | Xác minh DN vắng và trả success theo desired-state contract |
-| Rename retry thất bại | DN đã được chuyển ở attempt trước | Kiểm tra old/new DN trước khi retry |
-| Retry vẫn timeout | Timeout mỗi attempt quá dài hoặc server quá tải | Giới hạn operation timeout và tổng deadline |
-| Nhiều tầng retry nhân số lần gọi | Retry lồng nhau ở gateway/service/consumer | Chọn một retry owner và tính tổng attempts |
-| Circuit breaker luôn open | Threshold thấp hoặc probe không phù hợp | Điều chỉnh theo traffic, failure rate và recovery window |
-| Retry che lỗi schema | Retry policy bắt mọi RuntimeException | Dùng exception allowlist |
-| Search trả kết quả không đầy đủ | PartialResult/referral bị bỏ qua hoặc size limit | Xử lý referral/paging rõ ràng; không coi partial là full success |
+| LDAP overloaded during outage | Retries without backoff or retrying all exceptions | Allowlist exceptions, exponential backoff, jitter, circuit breaker |
+| Invalid credentials sent repeatedly | `AuthenticationException` treated as transient | Never retry credential failures; check secret and lockout policy |
+| Add retry reports already exists | First attempt committed while response was lost | Look up DN, compare state, and reconcile |
+| Modify retry reports duplicate value | ADD succeeded on prior attempt | Re-read attribute before sending write |
+| Delete retry reports no such object | Prior Delete succeeded | Confirm DN absent and return success per desired-state contract |
+| Rename retry fails | DN already moved on prior attempt | Check old/new DNs before retrying |
+| Retries still time out | Per-attempt timeout too long or server overloaded | Cap operation timeout and total deadline |
+| Layered retries multiply calls | Nested retries across gateway/service/consumer | Designate one retry owner and budget total attempts |
+| Circuit breaker stays open | Threshold too low or unsuitable probes | Tune to traffic, failure rate, and recovery window |
+| Retries mask schema bugs | Retry policy catches all `RuntimeException`s | Use an explicit exception allowlist |
+| Search returns incomplete results | `PartialResult`/referrals ignored or size limit hit | Handle referrals/paging explicitly; do not treat partial as full success |
 
-## 14. Checklist thiết kế retry cho LDAP
+## 14. Retry Design Checklist for LDAP
 
-- [ ] Phân loại lỗi transient, permanent và ambiguous.
-- [ ] Dùng Spring LDAP exception type/cause thay vì so sánh message.
-- [ ] Không retry invalid credentials, invalid filter, invalid DN, ACL hoặc schema violation.
-- [ ] Chỉ retry operation read-only trực tiếp khi lỗi transient.
-- [ ] Write timeout phải có read-after-write/reconciliation.
-- [ ] Định nghĩa idempotency cho Add/Modify/Delete/Rename.
-- [ ] Giới hạn max attempts và exponential backoff.
-- [ ] Bật jitter để phân tán retry.
-- [ ] Tổng retry nằm trong application deadline.
-- [ ] Tính retry budget giữa gateway, service, job và message consumer.
-- [ ] Có circuit breaker/bulkhead nếu tải và availability yêu cầu.
-- [ ] Không fallback bằng cách bỏ qua authorization.
-- [ ] Log attempt/error category/outcome an toàn.
-- [ ] Có integration test mô phỏng response mất sau commit.
-- [ ] Theo dõi unknown outcome và có reconciliation workflow.
+- [ ] Classify transient, permanent, and ambiguous failures.
+- [ ] Use Spring LDAP exception types/causes instead of string matching on messages.
+- [ ] Never retry invalid credentials, invalid filters, invalid DNs, ACLs, or schema violations.
+- [ ] Retry directly only for read-only operations on transient errors.
+- [ ] Enforce read-after-write/reconciliation after write timeouts.
+- [ ] Define idempotency semantics for Add/Modify/Delete/Rename.
+- [ ] Cap max attempts and use exponential backoff.
+- [ ] Enable jitter to spread out retries.
+- [ ] Keep total retry time within the application deadline.
+- [ ] Budget retries across gateway, service, job, and message consumer layers.
+- [ ] Add circuit breakers/bulkheads where load and availability require them.
+- [ ] Never fall back by bypassing authorization.
+- [ ] Log attempts, error categories, and outcomes safely.
+- [ ] Include integration tests simulating response loss after commit.
+- [ ] Track unknown outcomes and run a reconciliation workflow.
 
-## 15. Bài tập tự luyện
+## 15. Practice Exercises
 
-1. Phân loại CommunicationException, ServiceUnavailableException, AuthenticationException và SchemaViolationException thành transient/permanent/ambiguous theo từng operation.
-2. Vì sao Search thường có thể retry trực tiếp nhưng Add entry thì không?
-3. Mô tả tình huống server đã Modify thành công nhưng client nhận timeout.
-4. Viết RetryTemplate chỉ retry CommunicationException và ServiceUnavailableException, tối đa ba attempts, có exponential backoff và jitter.
-5. Thiết kế ensureMember cho groupOfNames; xử lý duplicate add và timeout sau commit.
-6. Làm thế nào phân biệt Delete chưa chạy với Delete đã chạy nhưng response bị mất?
-7. Vì sao không nên retry bind user với password sai?
-8. Tính tổng attempts khi gateway retry 3 lần và service retry 4 lần. Đề xuất một retry owner.
-9. Thiết kế deadline khi connect timeout 300 ms, operation timeout 500 ms và tối đa ba attempts.
-10. Viết fault-injection test làm rơi response sau khi LDAP server đã commit Modify.
-11. Vì sao read-after-write có thể vẫn không xác minh được nếu ACL không cho đọc?
-12. Thiết kế metrics/log cho retry mà không ghi raw DN, username hoặc filter.
+1. Classify `CommunicationException`, `ServiceUnavailableException`, `AuthenticationException`, and `SchemaViolationException` as transient/permanent/ambiguous for each operation.
+2. Why can Search usually be retried directly while Add entry cannot?
+3. Describe a scenario where the server succeeded in executing Modify yet the client received a timeout.
+4. Write a `RetryTemplate` retrying only `CommunicationException` and `ServiceUnavailableException`, with at most three attempts, exponential backoff, and jitter.
+5. Design `ensureMember` for `groupOfNames`; handle duplicate adds and post-commit timeouts.
+6. How do you distinguish a Delete that never ran from a Delete that ran while its response was lost?
+7. Why should you not retry a user bind with an incorrect password?
+8. Calculate total attempts when a gateway retries 3 times and a service retries 4 times. Propose a single retry owner.
+9. Design a deadline budget when connect timeout is 300 ms, operation timeout is 500 ms, and max attempts is three.
+10. Write a fault-injection test that drops the response after the LDAP server commits a Modify.
+11. Why might read-after-write still fail to verify if ACLs forbid reading?
+12. Design retry metrics and logs without recording raw DNs, usernames, or filters.
 
-## 16. Tổng kết
+## 16. Summary
 
-Retry đúng bắt đầu bằng việc **phân loại lỗi và xác định trạng thái operation**, không phải bọc mọi lời gọi LDAP trong một vòng lặp. Lỗi transport/service tạm thời có thể retry nếu operation an toàn và còn retry budget. Lỗi credential, filter, DN, ACL hoặc schema thường cần sửa nguyên nhân và không nên retry.
+Proper retries begin with **classifying errors and determining operation state**, not wrapping every LDAP call in a loop. Transient transport/service failures can be retried when the operation is safe and retry budget remains. Credential, filter, DN, ACL, or schema errors require fixing the root cause and should not be retried.
 
-Search/lookup thường có thể retry trực tiếp. Add, Modify, Delete và Rename có thể đã được server commit dù client nhận timeout; hãy coi đó là **ambiguous outcome**, đọc lại trạng thái và reconcile trước khi gửi write lần nữa. Tính lũy đẳng phải được thiết kế ở application layer bằng desired-state operation, operation ID, conflict handling và workflow phục hồi.
+Searches and lookups can usually be retried directly. Add, Modify, Delete, and Rename may have been committed by the server even when the client sees a timeout; treat that as an **ambiguous outcome**, re-read state, and reconcile before sending another write. Idempotency must be designed at the application layer through desired-state operations, operation IDs, conflict handling, and recovery workflows.
 
-Sử dụng allowlist exception với Spring Retry, exponential backoff, jitter, timeout và deadline. Kết hợp circuit breaker khi cần bảo vệ hệ thống khỏi retry storm. Cuối cùng, kiểm thử không chỉ số lần gọi mà cả trạng thái directory sau lỗi và response bị mất.
+Use an exception allowlist with Spring Retry, exponential backoff, jitter, timeouts, and deadlines. Pair this with circuit breakers when needed to protect the system from retry storms. Finally, test not just attempt counts, but also the directory's final state after failures and lost responses.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring LDAP — Exception API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/package-summary.html) — exception hierarchy và các loại NamingException.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html) — LDAP operations, exception handling và search behavior.
-- [Spring Retry — RetryTemplate API](https://docs.spring.io/spring-retry/docs/2.0.12/apidocs/org/springframework/retry/support/RetryTemplate.html) — programmatic retry.
-- [Spring Retry — RetryTemplateBuilder API](https://docs.spring.io/spring-retry/docs/2.0.12/apidocs/org/springframework/retry/support/RetryTemplateBuilder.html) — maxAttempts, retryOn, exponentialBackoff, jitter và cause traversal.
-- [Spring Framework — Resilience Features](https://docs.spring.io/spring-framework/reference/core/resilience.html) — RetryTemplate và retry policy trong Spring Framework.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — Add, Modify, Delete, Modify DN và LDAP result codes.
-- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528) — assertion control để thực hiện update có điều kiện khi server hỗ trợ.
+- [Spring LDAP — Exception API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/package-summary.html) — exception hierarchy and `NamingException` types.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html) — LDAP operations, exception handling, and search behavior.
+- [Spring Retry — RetryTemplate API](https://docs.spring.io/spring-retry/docs/2.0.12/apidocs/org/springframework/retry/support/RetryTemplate.html) — programmatic retries.
+- [Spring Retry — RetryTemplateBuilder API](https://docs.spring.io/spring-retry/docs/2.0.12/apidocs/org/springframework/retry/support/RetryTemplateBuilder.html) — `maxAttempts`, `retryOn`, `exponentialBackoff`, jitter, and cause traversal.
+- [Spring Framework — Resilience Features](https://docs.spring.io/spring-framework/reference/core/resilience.html) — `RetryTemplate` and retry policies in Spring Framework.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — Add, Modify, Delete, Modify DN, and LDAP result codes.
+- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528) — assertion control for conditional updates when supported by the server.

@@ -1,25 +1,25 @@
-# AttributeInUseException và vi phạm schema
+# AttributeInUseException and Schema Violations
 
-Khi ứng dụng **Spring LDAP** thêm giá trị cho thuộc tính của một entry, server có thể từ chối vì **giá trị đã tồn tại**, thuộc tính không cho phép thêm giá trị thứ hai, hoặc dữ liệu vi phạm **LDAP schema**. Những tình huống này trông giống nhau ở tầng giao diện (“không lưu được”), nhưng nguyên nhân và hướng xử lý rất khác nhau. Bắt sai exception hoặc thay lệnh thêm giá trị bằng lệnh thay thế toàn bộ có thể làm mất dữ liệu đang được người khác sử dụng.
+When a **Spring LDAP** application adds a value to an entry's attribute, the server may reject it because **the value already exists**, the attribute does not permit a second value, or the data violates the **LDAP schema**. These scenarios look similar at the UI layer ("failed to save"), yet their root causes and remediation differ drastically. Catching the wrong exception or replacing an add-value command with a full-replace command can wipe out data currently in use by others.
 
-Bài thuộc chương **Exception** của module **SPRING_LDAP**. Trọng tâm là `AttributeInUseException`, mã LDAP `attributeOrValueExists (20)`, các lỗi schema liên quan, và cách cập nhật entry bằng `LdapTemplate.modifyAttributes`. Những nguyên tắc này cũng cần thiết khi sử dụng `LdapClient` hoặc Object–Directory Mapping (ODM), trong bối cảnh có `ContextSource`, DN, filter, xác thực, TLS, pooling và kiểm thử LDAP an toàn.
+This lesson belongs to the **Exception** chapter of the **SPRING_LDAP** module. The focus is on `AttributeInUseException`, LDAP code `attributeOrValueExists (20)`, related schema errors, and updating entries with `LdapTemplate.modifyAttributes`. These principles are equally essential when using `LdapClient` or Object–Directory Mapping (ODM), in the context of `ContextSource`, DNs, filters, authentication, TLS, pooling, and safe LDAP testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `javax.naming.directory.AttributeInUseException` với `org.springframework.ldap.AttributeInUseException`.
-2. Giải thích khi nào một thao tác LDAP **Modify Add** nhận mã `20`, và khác gì lỗi `19`, `21` hoặc `65`.
-3. Chọn đúng `DirContext.ADD_ATTRIBUTE`, `REPLACE_ATTRIBUTE` và `REMOVE_ATTRIBUTE` khi dùng `ModificationItem`.
-4. Xử lý “đã có giá trị” theo hợp đồng nghiệp vụ, không che lỗi quyền, thiếu entry hoặc schema.
-5. Tránh race condition của thao tác đọc–kiểm tra–ghi, tránh retry làm hỏng dữ liệu sau mất phản hồi mạng.
-6. Thiết kế bộ kiểm thử cho giá trị trùng, thuộc tính đơn trị/đa trị, schema, ACL và cập nhật đồng thời.
+1. Distinguish `javax.naming.directory.AttributeInUseException` from `org.springframework.ldap.AttributeInUseException`.
+2. Explain when an LDAP **Modify Add** operation receives code `20`, and how it differs from codes `19`, `21`, or `65`.
+3. Choose the right operation among `DirContext.ADD_ATTRIBUTE`, `REPLACE_ATTRIBUTE`, and `REMOVE_ATTRIBUTE` when using `ModificationItem`.
+4. Handle "value already exists" per business contract without masking permission, missing entry, or schema errors.
+5. Avoid read–check–write race conditions and prevent data-corrupting retries after lost network responses.
+6. Design test suites covering duplicate values, single-valued/multi-valued attributes, schemas, ACLs, and concurrent updates.
 
-## 2. LDAP entry, attribute và schema
+## 2. LDAP Entries, Attributes, and Schema
 
-Một entry LDAP có **distinguished name (DN)** để xác định vị trí trong cây thư mục và một tập thuộc tính. Mỗi thuộc tính có tên/`attributeType` và một hoặc nhiều giá trị, tùy schema.
+An LDAP entry has a **distinguished name (DN)** identifying its position in the directory tree and a set of attributes. Each attribute has a name/`attributeType` and one or more values, depending on the schema.
 
-Ví dụ entry nhóm:
+Example group entry:
 
 ```ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -30,36 +30,36 @@ member: uid=an,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ```
 
-Trong nhiều schema LDAP, `groupOfNames` yêu cầu `cn` và ít nhất một `member`. `member` là thuộc tính **đa trị** chứa DN của các thành viên. Với thuộc tính đa trị, thêm **một giá trị mới** khác với **thay toàn bộ tập giá trị**; nhầm hai thao tác có thể loại bỏ thành viên khác khỏi nhóm.
+In many LDAP schemas, `groupOfNames` requires `cn` and at least one `member`. `member` is a **multi-valued** attribute holding member DNs. With a multi-valued attribute, adding **one new value** differs from **replacing the entire value set**; confusing the two operations can remove other members from the group.
 
-Các quy tắc schema quan trọng:
+Key schema rules:
 
-| Khái niệm | Ý nghĩa | Lỗi có thể gặp |
+| Concept | Meaning | Possible Error |
 | --- | --- | --- |
-| `objectClass` | Xác định loại entry và bộ thuộc tính được phép/yêu cầu | `SchemaViolationException`, thường mã `65` |
-| `MUST` / `MAY` | Attribute bắt buộc / được phép trong các objectClass | Thiếu MUST hoặc thêm attribute không được cho phép có thể trả `65` |
-| `SINGLE-VALUE` | Attribute chỉ được có tối đa một giá trị | Thêm giá trị thứ hai có thể vi phạm constraint (`19`); mã thực tế tùy server |
-| Multi-valued attribute | Cho phép nhiều giá trị khác nhau | Thêm giá trị đã có có thể trả `20` |
-| Syntax / matching rule | Quy tắc kiểu, so sánh và chuẩn hóa giá trị | `21`, `19`, `20` hoặc lỗi liên quan tùy tình huống |
-| ACL | Quyền đọc hoặc sửa entry/attribute | `NoPermissionException`, thường mã `50` |
+| `objectClass` | Defines entry type and permitted/required attribute set | `SchemaViolationException`, typically code `65` |
+| `MUST` / `MAY` | Required / allowed attributes in the objectClasses | Missing MUST or adding disallowed attribute may return `65` |
+| `SINGLE-VALUE` | Attribute may hold at most one value | Adding a second value may violate constraint (`19`); exact code depends on server |
+| Multi-valued attribute | Permits multiple distinct values | Adding an existing value may return `20` |
+| Syntax / matching rule | Type, comparison, and value normalization rules | `21`, `19`, `20`, or related errors depending on scenario |
+| ACL | Permission to read or modify entry/attribute | `NoPermissionException`, typically code `50` |
 
-**Không phải mọi lỗi schema đều là `AttributeInUseException`.** Đây là một loại rất cụ thể, thường liên quan việc cố **thêm attribute hoặc giá trị đã hiện diện**. Server còn có thể kiểm tra ràng buộc riêng, plugin/overlay hoặc quy tắc của directory vendor.
+**Not every schema error is `AttributeInUseException`.** This is a very specific type, usually involving an attempt to **add an attribute or value that is already present**. Servers may also enforce custom constraints, plugins/overlays, or directory vendor rules.
 
-## 3. `AttributeInUseException` là exception nào?
+## 3. What Kind of Exception Is `AttributeInUseException`?
 
-### 3.1. Hai package Java dễ nhầm
+### 3.1. Two Easily Confused Java Packages
 
-| API | Class | Đặc điểm |
+| API | Class | Characteristics |
 | --- | --- | --- |
-| JNDI | `javax.naming.directory.AttributeInUseException` | **Checked exception**, kế thừa `javax.naming.NamingException` |
-| Spring LDAP | `org.springframework.ldap.AttributeInUseException` | **Runtime exception**, kế thừa `org.springframework.ldap.NamingException` |
-| Spring DAO | `org.springframework.dao.DataIntegrityViolationException` | Hệ DAO khác; không mặc định được `LdapTemplate` dùng thay cho exception LDAP |
+| JNDI | `javax.naming.directory.AttributeInUseException` | **Checked exception**, extends `javax.naming.NamingException` |
+| Spring LDAP | `org.springframework.ldap.AttributeInUseException` | **Runtime exception**, extends `org.springframework.ldap.NamingException` |
+| Spring DAO | `org.springframework.dao.DataIntegrityViolationException` | Different DAO hierarchy; not used by default by `LdapTemplate` instead of LDAP exceptions |
 
-Khi dùng JNDI `DirContext.modifyAttributes` trực tiếp, lỗi có thể là exception checked thuộc `javax.naming.directory`. `LdapTemplate` tự xử lý vòng đời context và chuyển các JNDI `NamingException` thành exception của Spring LDAP. Cơ chế chung có thể xem ở `LdapUtils.convertLdapException(javax.naming.NamingException)`.
+When calling JNDI `DirContext.modifyAttributes` directly, errors can be checked exceptions from `javax.naming.directory`. `LdapTemplate` manages context lifecycle and translates JNDI `NamingException`s into Spring LDAP exceptions. The general mechanism is visible in `LdapUtils.convertLdapException(javax.naming.NamingException)`.
 
 ```text
 LDAP server
-  │ Modify/Add member đã có: resultCode 20
+  │ Modify/Add existing member: resultCode 20
   ▼
 JNDI provider
   │ javax.naming.directory.AttributeInUseException
@@ -68,32 +68,32 @@ Spring LDAP (LdapTemplate)
   │ org.springframework.ldap.AttributeInUseException
   ▼
 Service
-    ├── "Thành viên đã có": xử lý như kết quả nghiệp vụ nếu hợp đồng cho phép
-    └── Ngữ cảnh bất thường: tiếp tục báo lỗi / kiểm tra lại trạng thái
+    ├── "Already a member": handle as business result if contract allows
+    └── Abnormal context: propagate error / re-check state
 ```
 
-**Kiểm tra đúng import** khi viết `catch`:
+**Verify the import** when writing `catch`:
 
 ```java
 import org.springframework.ldap.AttributeInUseException;
-// Dành cho mã gọi LdapTemplate.
+// For code calling LdapTemplate.
 
-// javax.naming.directory.AttributeInUseException là kiểu JNDI khác.
+// javax.naming.directory.AttributeInUseException is a different JNDI type.
 ```
 
-Lưu ý tên gọi **attribute in use** không đồng nghĩa “thuộc tính hiện đang được ứng dụng khác khóa”. LDAP `attributeOrValueExists` báo **giá trị/thuộc tính đã tồn tại** theo quy tắc server; nó không phải cơ chế khóa bản ghi hay optimistic locking.
+Note that the name **attribute in use** does not mean "the attribute is currently locked by another application". LDAP `attributeOrValueExists` reports that **the value/attribute already exists** per server rules; it is not a record locking or optimistic locking mechanism.
 
 ### 3.2. LDAP resultCode `20 — attributeOrValueExists`
 
-Theo LDAP protocol, `attributeOrValueExists (20)` thường xuất hiện khi yêu cầu thêm một giá trị mà entry đã có giá trị tương đương theo **equality matching rule** của thuộc tính.
+Per the LDAP protocol, `attributeOrValueExists (20)` typically appears when requesting to add a value for which the entry already holds an equivalent value under the attribute's **equality matching rule**.
 
-Ví dụ nhóm đã có:
+Example group already containing:
 
 ```text
 member: uid=an,ou=people,dc=example,dc=org
 ```
 
-Yêu cầu:
+Request:
 
 ```text
 Modify:
@@ -102,78 +102,78 @@ Modify:
   value:     uid=an,ou=people,dc=example,dc=org
 ```
 
-Server có thể trả `20` vì giá trị `member` này đã có. Nhưng nếu thêm một giá trị **khác** vào thuộc tính **đơn trị**, server có thể trả `constraintViolation (19)` hoặc mã chuyên biệt khác thay vì `20`. Mã thực tế phụ thuộc schema, matching rules, implementation và thao tác.
+The server may return `20` because this `member` value is already present. However, adding a **different** value to a **single-valued** attribute may cause the server to return `constraintViolation (19)` or another specialized code instead of `20`. The actual code depends on the schema, matching rules, implementation, and operation.
 
-Điều quan trọng là **tên thuộc tính hiện diện chưa đủ để kết luận lỗi**: với thuộc tính đa trị, thêm một giá trị *mới* vào thuộc tính đã tồn tại là thao tác bình thường.
+Crucially, **the mere presence of the attribute name is not enough to trigger an error**: on a multi-valued attribute, adding a *new* value to an existing attribute is a normal operation.
 
-## 4. Phân biệt các mã lỗi schema và attribute
+## 4. Distinguishing Schema and Attribute Error Codes
 
-Các mã sau thường được gặp khi dùng `modifyAttributes` hoặc tạo entry:
+The following codes commonly appear when calling `modifyAttributes` or creating entries:
 
-| LDAP result code | Tên chuẩn | Spring LDAP exception thường gặp | Ví dụ và hướng kiểm tra |
+| LDAP Result Code | Standard Name | Common Spring LDAP Exception | Example and Investigation Steps |
 | --- | --- | --- | --- |
-| `16` | `noSuchAttribute` | `NoSuchAttributeException` | REMOVE giá trị/thuộc tính không tồn tại; xem request và trạng thái hiện tại |
-| `17` | `undefinedAttributeType` | `InvalidAttributeIdentifierException` | Tên attribute không được định nghĩa trong schema |
-| `18` | `inappropriateMatching` | Phụ thuộc provider, có thể thuộc nhóm search/filter/attribute | Phép so khớp không hợp lệ đối với attribute |
-| `19` | `constraintViolation` | `InvalidAttributeValueException` hoặc loại chuyên biệt theo provider | Định dạng/quy tắc số lượng giá trị hoặc ràng buộc khác |
-| `20` | `attributeOrValueExists` | `AttributeInUseException` | ADD một giá trị mà server nhận là đã hiện diện |
-| `21` | `invalidAttributeSyntax` | `InvalidAttributeValueException` | Giá trị không đúng cú pháp attribute, ví dụ định dạng DN/thời gian không hợp lệ |
-| `32` | `noSuchObject` | `NameNotFoundException` | DN của entry cần sửa không tồn tại |
-| `34` | `invalidDNSyntax` | `InvalidNameException` | DN mục tiêu sai cú pháp |
-| `50` | `insufficientAccessRights` | `NoPermissionException` | Bind identity không có quyền sửa |
-| `65` | `objectClassViolation` | `SchemaViolationException` | Thiếu attribute MUST; objectClass không hợp lệ; thuộc tính không được phép |
-| `67` | `notAllowedOnRDN` | `SchemaViolationException` hoặc loại liên quan tùy provider | Cố sửa/xóa giá trị cần thiết cho RDN |
-| `69` | `objectClassModsProhibited` | `SchemaViolationException` hoặc loại liên quan tùy provider | Server cấm cách sửa objectClass được yêu cầu |
+| `16` | `noSuchAttribute` | `NoSuchAttributeException` | REMOVE non-existent value/attribute; inspect request and current state |
+| `17` | `undefinedAttributeType` | `InvalidAttributeIdentifierException` | Attribute name is not defined in the schema |
+| `18` | `inappropriateMatching` | Provider-dependent; may fall under search/filter/attribute group | Invalid matching rule for the attribute |
+| `19` | `constraintViolation` | `InvalidAttributeValueException` or provider-specific type | Format/cardinality rules or other constraints |
+| `20` | `attributeOrValueExists` | `AttributeInUseException` | ADD a value the server sees as already present |
+| `21` | `invalidAttributeSyntax` | `InvalidAttributeValueException` | Value violates attribute syntax, e.g., malformed DN/timestamp format |
+| `32` | `noSuchObject` | `NameNotFoundException` | DN of entry to modify does not exist |
+| `34` | `invalidDNSyntax` | `InvalidNameException` | Target DN has invalid syntax |
+| `50` | `insufficientAccessRights` | `NoPermissionException` | Bind identity lacks permission to modify |
+| `65` | `objectClassViolation` | `SchemaViolationException` | Missing MUST attribute; invalid objectClass; disallowed attribute |
+| `67` | `notAllowedOnRDN` | `SchemaViolationException` or related provider type | Attempted to modify/delete a value required for the RDN |
+| `69` | `objectClassModsProhibited` | `SchemaViolationException` or related provider type | Server prohibits the requested objectClass modification |
 
-Bảng nêu **ánh xạ điển hình**, không phải cam kết 1–1 cho mọi JNDI provider và LDAP server. Khi chẩn đoán, xem **loại exception + thao tác Modify + nguyên nhân gốc** trước; diagnostic message chỉ là dữ kiện bổ sung và không nên bị parse bằng chuỗi cố định.
+This table shows **typical mappings**, not a 1–1 guarantee across every JNDI provider and LDAP server. When diagnosing, inspect **exception type + Modify operation + root cause** first; the diagnostic message is supporting evidence and should not be parsed with rigid string matching.
 
-### 4.1. `AttributeInUseException` khác `SchemaViolationException`
+### 4.1. `AttributeInUseException` vs. `SchemaViolationException`
 
-Giả sử `groupOfNames` đã có hai giá trị `member`. Thêm đúng một DN thành viên đã có thường là xung đột giá trị (`20`). Nhưng nếu xóa **toàn bộ** `member` trong khi objectClass vẫn yêu cầu ít nhất một thành viên, server có thể trả `objectClassViolation (65)`. Đó là lỗi vi phạm schema, khác nguyên nhân với “giá trị đã tồn tại”.
+Suppose `groupOfNames` already has two `member` values. Adding an exact duplicate member DN is typically a value conflict (`20`). However, removing **all** `member` values when the objectClass still requires at least one member causes the server to return `objectClassViolation (65)`. That is a schema violation, a different root cause from "value already exists".
 
-Tương tự, khi tạo `inetOrgPerson`, thiếu `cn` hoặc `sn` bắt buộc có thể gây `SchemaViolationException`. Thêm một giá trị đã tồn tại vào attribute đa trị của entry vốn hợp lệ lại có thể gây `AttributeInUseException`.
+Similarly, when creating an `inetOrgPerson`, missing a required `cn` or `sn` can cause `SchemaViolationException`. Adding an already-present value to a multi-valued attribute on an otherwise valid entry can cause `AttributeInUseException`.
 
-### 4.2. `AttributeInUseException` khác `NameAlreadyBoundException`
+### 4.2. `AttributeInUseException` vs. `NameAlreadyBoundException`
 
-| Tình huống | Đối tượng bị trùng | Exception điển hình |
+| Scenario | Conflicting Target | Typical Exception |
 | --- | --- | --- |
-| LDAP Add tạo entry tại DN đã có | **DN của entry** | `NameAlreadyBoundException` (LDAP `68`) |
-| LDAP Modify ADD giá trị đã có | **Giá trị attribute trong entry** | `AttributeInUseException` (LDAP `20`) |
+| LDAP Add creates an entry at an existing DN | **Entry DN** | `NameAlreadyBoundException` (LDAP `68`) |
+| LDAP Modify ADD adds an existing value | **Attribute value inside an entry** | `AttributeInUseException` (LDAP `20`) |
 
-`LdapTemplate.bind(...)` là thao tác tạo entry, **không phải** cách thêm một giá trị vào thuộc tính của entry đã có. Muốn thêm giá trị `member`, hãy dùng `modifyAttributes` với `DirContext.ADD_ATTRIBUTE`.
+`LdapTemplate.bind(...)` is an entry creation operation, **not** a way to add a value to an existing entry's attribute. To add a `member` value, use `modifyAttributes` with `DirContext.ADD_ATTRIBUTE`.
 
-## 5. Chọn đúng thao tác Modify
+## 5. Choosing the Right Modify Operation
 
-JNDI cung cấp `ModificationItem` với ba loại thao tác chính:
+JNDI provides `ModificationItem` with three primary operation types:
 
-| Operation | Mục đích | Ví dụ | Rủi ro nếu dùng sai |
+| Operation | Purpose | Example | Risk If Misused |
 | --- | --- | --- | --- |
-| `DirContext.ADD_ATTRIBUTE` | Thêm giá trị vào thuộc tính (hoặc tạo thuộc tính nếu chưa có và schema cho phép) | Thêm thành viên vào nhóm | Thêm giá trị trùng → `20`; thêm giá trị thứ hai vào single-valued → constraint |
-| `DirContext.REPLACE_ATTRIBUTE` | Thay thế các giá trị hiện tại bằng các giá trị được cung cấp | Đổi `telephoneNumber` hoặc `description` | Có thể **ghi đè toàn bộ** giá trị đang có, làm mất cập nhật đồng thời |
-| `DirContext.REMOVE_ATTRIBUTE` | Xóa giá trị chỉ định; tùy request có thể xóa toàn bộ thuộc tính | Gỡ một thành viên khỏi nhóm | Xóa giá trị không có → `16`; xóa thuộc tính MUST → lỗi schema |
+| `DirContext.ADD_ATTRIBUTE` | Add values to an attribute (or create the attribute if absent and allowed by schema) | Add a member to a group | Adding duplicate value → `20`; adding second value to single-valued → constraint |
+| `DirContext.REPLACE_ATTRIBUTE` | Replace existing values with the supplied values | Change `telephoneNumber` or `description` | May **overwrite all** existing values, losing concurrent updates |
+| `DirContext.REMOVE_ATTRIBUTE` | Remove specified values; depending on request, may delete the whole attribute | Remove a member from a group | Removing absent value → `16`; removing MUST attribute → schema error |
 
-Ví dụ lược đồ:
+Illustrative example:
 
 ```text
-Trước:
+Before:
 member = {A, B}
 
 ADD member:C          → {A, B, C}
-ADD member:B          → có thể LDAP 20 (đã tồn tại)
-REPLACE member:{C}    → {C}       (A và B bị loại bỏ)
-REMOVE member:B       → {A}       (khi trước đó {A, B})
+ADD member:B          → possibly LDAP 20 (already exists)
+REPLACE member:{C}    → {C}       (A and B are removed)
+REMOVE member:B       → {A}       (when previously {A, B})
 ```
 
-LDAP Modify trên **một entry** xử lý các thay đổi trong cùng yêu cầu theo quy tắc nguyên tử của giao thức: khi một phép sửa thất bại, server không được để lại một phần thay đổi của yêu cầu đó. Điều này **không tạo transaction ACID chung** giữa nhiều entry, nhiều request hoặc giữa LDAP và cơ sở dữ liệu ngoài.
+LDAP Modify on **a single entry** processes all changes within the same request atomically per protocol rules: if any modification fails, the server must not leave partial changes from that request applied. This **does not create a shared ACID transaction** across multiple entries, multiple requests, or between LDAP and an external database.
 
-## 6. Ví dụ: thêm thành viên vào nhóm bằng `LdapTemplate`
+## 6. Example: Adding a Member to a Group with `LdapTemplate`
 
-Giả định:
+Assumptions:
 
-- `ContextSource` có base `dc=example,dc=org`, được cấu hình kết nối/tài khoản bind có quyền sửa nhóm.
-- `cn=engineering,ou=groups,dc=example,dc=org` đã có entry `groupOfNames` hợp lệ.
-- Thành viên cần thêm là `uid=an,ou=people,dc=example,dc=org`.
-- Hợp đồng nghiệp vụ: **thêm thành viên nếu chưa có; nếu đã có thì trả kết quả “đã là thành viên”**.
+- `ContextSource` has base `dc=example,dc=org`, configured with a connection/bind account permitted to modify groups.
+- `cn=engineering,ou=groups,dc=example,dc=org` already has a valid `groupOfNames` entry.
+- The member to add is `uid=an,ou=people,dc=example,dc=org`.
+- Business contract: **add the member if not already present; if already present, return "already a member"**.
 
 ```java
 import javax.naming.Name;
@@ -196,15 +196,15 @@ public final class DirectoryGroupMembership {
 
     public AddResult addMember(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
 
-        // DN của entry cần sửa: tương đối với base ContextSource.
+        // DN of entry to modify: relative to ContextSource base.
         Name groupDn = LdapNameBuilder.newInstance("ou=groups")
                 .add("cn", "engineering")
                 .build();
 
-        // Giá trị của attribute 'member': DN đầy đủ của thành viên.
+        // Value of 'member' attribute: full DN of the member.
         Name fullMemberDn = LdapNameBuilder
                 .newInstance("dc=example,dc=org")
                 .add("ou", "people")
@@ -221,34 +221,34 @@ public final class DirectoryGroupMembership {
                     groupDn, new ModificationItem[] { add });
             return AddResult.ADDED;
         } catch (AttributeInUseException ex) {
-            // Hợp đồng của phương thức: thêm một member cụ thể.
-            // Server báo giá trị đã tồn tại => thành viên đã được thêm.
+            // Method contract: add a specific member.
+            // Server reports value already exists => member is already added.
             return AddResult.ALREADY_MEMBER;
         }
     }
 }
 ```
 
-**Vì sao ví dụ này an toàn hơn “lookup rồi replace toàn bộ member”?**
+**Why is this example safer than "lookup then replace all members"?**
 
-1. `ADD_ATTRIBUTE` chỉ yêu cầu thêm **một giá trị**, không đụng đến các thành viên khác.
-2. Không cần tải danh sách thành viên về để tự so sánh trước; LDAP server kiểm tra giá trị tại lúc Modify.
-3. Hai request cùng thêm một giá trị có thể được server phân xử: một request thêm, request kia nhận `20`.
-4. Những lỗi khác như `NameNotFoundException`, `NoPermissionException`, `SchemaViolationException` và `CommunicationException` **không bị nuốt** vào `ALREADY_MEMBER`.
+1. `ADD_ATTRIBUTE` requests adding only **one value**, leaving other members untouched.
+2. There is no need to fetch the member list to compare client-side first; the LDAP server checks the value at Modify time.
+3. Two requests adding the same value concurrently are arbitrated by the server: one adds it, the other gets `20`.
+4. Other errors such as `NameNotFoundException`, `NoPermissionException`, `SchemaViolationException`, and `CommunicationException` are **not swallowed** into `ALREADY_MEMBER`.
 
-Lưu ý: ví dụ chỉ phù hợp khi `AttributeInUseException` xuất hiện trong **ngữ cảnh ADD đúng một giá trị `member`**. Nếu adapter tổng hợp nhiều thao tác vào một request, không nên mặc định mọi `AttributeInUseException` là “đã là thành viên” mà không xác định phép sửa gây lỗi. Với yêu cầu nhạy cảm về quyền, có thể đọc lại trạng thái bằng một truy vấn đáng tin cậy để xác nhận membership, nhất là sau timeout hoặc có referral/replica.
+Note: this example is only appropriate when `AttributeInUseException` occurs in the **context of adding a single `member` value**. If an adapter bundles multiple operations into one request, do not treat every `AttributeInUseException` as "already a member" without identifying which modification failed. For permission-sensitive requests, you can re-read state with a trusted query to confirm membership, especially after a timeout or when referrals/replicas are involved.
 
-**Không kiểm tra sự tồn tại của thành viên bằng cách ghép filter thủ công.** `LdapNameBuilder` escape DN; `LdapQueryBuilder` phục vụ escape filter. Đây là hai cú pháp khác nhau.
+**Do not check member existence by concatenating filters manually.** `LdapNameBuilder` escapes DNs; `LdapQueryBuilder` handles filter escaping. These are two different syntaxes.
 
-### 6.1. Nếu DN của thành viên không tồn tại thì sao?
+### 6.1. What If the Member's DN Does Not Exist?
 
-Một số LDAP server/schema lưu giá trị `member` theo cú pháp DN nhưng **không nhất thiết kiểm tra entry được tham chiếu có thật**. Hành vi referential integrity phụ thuộc server và cấu hình. Vì vậy, Modify ADD thành công **không chứng minh** account ở DN thành viên đã tồn tại hoặc tài khoản đó có quyền sử dụng ứng dụng.
+Some LDAP servers/schemas store `member` values with DN syntax **without verifying that the referenced entry actually exists**. Referential integrity behavior depends on the server and its configuration. Therefore, a successful Modify ADD **does not prove** that the account at the member DN exists or has permission to use the application.
 
-Nếu nghiệp vụ đòi thành viên là một tài khoản hợp lệ, hãy xác minh bằng truy vấn phù hợp và quyền đọc cần thiết. Lưu ý kiểm tra–sử dụng vẫn có race condition: entry có thể bị xóa/đổi DN sau khi kiểm tra.
+If business logic requires the member to be a valid account, verify it via an appropriate query with the required read permissions. Remember that check-then-use still has a race condition: the entry could be deleted/renamed after checking.
 
-### 6.2. Có thể dùng `LdapClient` không?
+### 6.2. Can `LdapClient` Be Used?
 
-Ở phiên bản Spring LDAP hỗ trợ Fluent API, `LdapClient` cũng có thao tác cập nhật attribute và có thể truyền `ModificationItem`:
+In Spring LDAP versions supporting the Fluent API, `LdapClient` also provides attribute modification operations that accept `ModificationItem`:
 
 ```java
 import javax.naming.Name;
@@ -277,11 +277,11 @@ public final class LdapClientMembershipWriter {
 }
 ```
 
-Kiểm tra phiên bản Spring LDAP đang sử dụng, vì API và overload cụ thể có thể khác theo phiên bản. Nguyên tắc chọn `ADD_ATTRIBUTE` và phân loại `AttributeInUseException` không thay đổi. Với ODM, hãy xem nó tạo `ModificationItem` nào từ thay đổi của đối tượng; một bước đồng bộ toàn bộ collection có thể thay thế nhiều giá trị và ảnh hưởng cập nhật đồng thời.
+Check the exact Spring LDAP version in use, as specific APIs and overloads may vary by version. The principles of choosing `ADD_ATTRIBUTE` and classifying `AttributeInUseException` remain unchanged. With ODM, inspect which `ModificationItem`s it generates from object changes; syncing an entire collection may replace multiple values and affect concurrent updates.
 
-## 7. Ví dụ: đổi thuộc tính đơn trị bằng REPLACE
+## 7. Example: Updating a Single-Valued Attribute with REPLACE
 
-Đối với thuộc tính thường lưu một giá trị như `description` theo quy tắc nghiệp vụ, dùng `REPLACE_ATTRIBUTE` để đổi giá trị sẽ đúng hơn việc liên tục gọi `ADD_ATTRIBUTE`:
+For attributes that hold a single value per business rules (such as `description`), using `REPLACE_ATTRIBUTE` to change the value is more appropriate than repeatedly calling `ADD_ATTRIBUTE`:
 
 ```java
 import javax.naming.Name;
@@ -301,7 +301,7 @@ public final class DirectoryPersonProfile {
 
     public void replaceDescription(String uid, String description) {
         if (description == null) {
-            throw new IllegalArgumentException("description không được null");
+            throw new IllegalArgumentException("description must not be null");
         }
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -317,13 +317,13 @@ public final class DirectoryPersonProfile {
 }
 ```
 
-Trong ví dụ này, `description` được xem là một thuộc tính chỉ có **một giá trị theo hợp đồng ứng dụng**; không cần khẳng định schema của mọi LDAP server bắt buộc nó là `SINGLE-VALUE`. Lệnh `REPLACE_ATTRIBUTE` vẫn thay các giá trị hiện có của attribute trong entry. Nếu dữ liệu cho phép nhiều giá trị và có caller khác đang thêm vào, thao tác này có thể ghi đè cập nhật của họ.
+In this example, `description` is treated as holding **one value per application contract**; there is no need to claim every LDAP server schema enforces it as `SINGLE-VALUE`. `REPLACE_ATTRIBUTE` still replaces whatever values currently exist on that attribute in the entry. If the data allows multiple values and another caller is adding to it, this operation can overwrite their updates.
 
-Khi sử dụng `DirContextAdapter` với `lookupContext(...)` rồi `setAttributeValue(...)`/`setAttributeValues(...)` và `modifyAttributes(ctx)`, hãy hiểu rằng adapter có thể tạo **REPLACE** hoặc các `ModificationItem` dựa trên trạng thái ban đầu và thay đổi phát hiện được. Đừng giả định đó là phép “thêm một giá trị” an toàn trong mọi phiên bản/kiểu dữ liệu.
+When using `DirContextAdapter` with `lookupContext(...)`, then `setAttributeValue(...)`/`setAttributeValues(...)` and `modifyAttributes(ctx)`, understand that the adapter may generate **REPLACE** or other `ModificationItem`s based on initial state and detected deltas. Do not assume that behaves as a safe "add one value" across all versions/data types.
 
-### 7.1. Khi nào dùng REMOVE?
+### 7.1. When to Use REMOVE?
 
-Để gỡ **một thành viên cụ thể** khỏi nhóm, có thể dùng:
+To remove **one specific member** from a group, you can use:
 
 ```java
 ModificationItem remove = new ModificationItem(
@@ -333,129 +333,129 @@ ModificationItem remove = new ModificationItem(
 ldapTemplate.modifyAttributes(groupDn, new ModificationItem[] { remove });
 ```
 
-Nếu giá trị chưa có, server có thể báo `noSuchAttribute (16)`. Nếu thao tác xóa khiến `groupOfNames` **không còn giá trị `member` bắt buộc**, server có thể trả lỗi schema (`65`). Vì vậy, việc gỡ thành viên cuối cùng cần chính sách riêng (ví dụ không cho phép, chuyển group sang loại khác khi được hỗ trợ, hoặc xóa group theo quy trình được cấp quyền). Không xóa toàn bộ `member` chỉ để gỡ một DN.
+If the value is absent, the server may report `noSuchAttribute (16)`. If removing it leaves `groupOfNames` **without any required `member` value**, the server may return a schema error (`65`). Therefore, removing the last member requires a dedicated policy (e.g., disallowing it, converting the group to another type if supported, or deleting the group via an authorized workflow). Never remove the entire `member` attribute just to remove a single DN.
 
-## 8. Race condition, tính nguyên tử và idempotency
+## 8. Race Conditions, Atomicity, and Idempotency
 
-### 8.1. Kiểm tra trước rồi thêm vẫn có race
+### 8.1. Checking First Then Adding Still Has a Race
 
-Một mẫu code dễ sai:
+An error-prone pattern:
 
 ```text
-Request A: lookup(group) → chưa có member X
-Request B: lookup(group) → chưa có member X
+Request A: lookup(group) → member X absent
+Request B: lookup(group) → member X absent
 Request A: ADD member X → success
 Request B: ADD member X → attributeOrValueExists (20)
 ```
 
-Kết quả lookup ở thời điểm trước **không khóa** entry cho mọi writer. Dù cả hai đều thấy X chưa có, request B vẫn phải xử lý `AttributeInUseException`. Nếu hợp đồng là “đảm bảo X thuộc nhóm”, `ALREADY_MEMBER` có thể là kết quả hợp lệ; nếu hợp đồng là “thêm mới phải tạo thay đổi”, có thể báo conflict.
+A prior lookup result **does not lock** the entry against other writers. Even if both observe X absent, Request B must still handle `AttributeInUseException`. If the contract is "ensure X belongs to the group", `ALREADY_MEMBER` can be a valid result; if the contract is "new addition must make a change", it can report a conflict.
 
-Ngược lại, thao tác **REPLACE** dựa trên danh sách member đọc trước dễ gây *lost update*:
+Conversely, **REPLACE** based on a previously read member list easily causes *lost updates*:
 
 ```text
-T1 đọc: {A, B}
-T2 đọc: {A, B}
-T1 replace: {A, B, C}
-T2 replace: {A, B, D}
-Kết quả: {A, B, D}  → mất C
+T1 reads: {A, B}
+T2 reads: {A, B}
+T1 replaces: {A, B, C}
+T2 replaces: {A, B, D}
+Result: {A, B, D}  → C is lost
 ```
 
-Với tập giá trị dùng chung, nên dùng `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` theo giá trị cụ thể và server kiểm tra ràng buộc. Nếu nghiệp vụ cần thay toàn bộ collection, cân nhắc version/compare-and-swap hoặc cơ chế concurrency control mà LDAP server hỗ trợ; không thể bảo đảm an toàn chỉ bằng `synchronized` trong một instance Java.
+For shared value sets, prefer `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` on individual values and let the server enforce constraints. If business logic must replace an entire collection, consider versioning/compare-and-swap or concurrency controls supported by the LDAP server; safety cannot be guaranteed by `synchronized` inside a single Java instance.
 
-### 8.2. Lỗi mạng sau Modify không chứng minh request thất bại
+### 8.2. Network Error After Modify Does Not Prove the Request Failed
 
 ```text
-Ứng dụng                           LDAP server
+Application                        LDAP server
    │                                    │
    ├──── ADD member:X ─────────────────>│
-   │                                    ├─ Thêm X thành công
-   X<──── Phản hồi thất lạc ────────────┤
+   │                                    ├─ Added X successfully
+   X<──── Response lost ────────────────┤
    │
    ├─ CommunicationException
    │
-   └──── Gửi lại ADD member:X ─────────>│
-                                        └─ Có thể trả 20
+   └──── Resend ADD member:X ──────────>│
+                                        └─ May return 20
 ```
 
-Khi mất phản hồi, server có thể đã áp dụng phép sửa. Nếu retry dẫn đến `20`, điều đó chứng minh giá trị **đang tồn tại theo phản hồi server**, nhưng chưa chứng minh request đầu tiên của chính caller đã thêm nó (writer khác có thể làm trước). Chính sách idempotency phải định nghĩa rõ liệu trạng thái “X đã là thành viên” có đủ để coi yêu cầu thành công không.
+When a response is lost, the server may have already applied the modification. If a retry returns `20`, that proves the value **currently exists per the server's response**, though it does not prove the caller's first request added it (another writer might have done so first). The idempotency policy must explicitly define whether the state "X is already a member" suffices to treat the request as successful.
 
-Retry có giới hạn phù hợp hơn khi lỗi được xác nhận là tạm thời và thao tác có chính sách kiểm soát trùng. Không retry mù quáng với `20`, `19`, `21`, `50` hoặc `65`; sửa nguyên nhân và dữ liệu trước.
+Bounded retries are appropriate when the failure is confirmed transient and the operation has duplicate-control semantics. Never retry blindly on `20`, `19`, `21`, `50`, or `65`; fix the root cause and data first.
 
-### 8.3. So sánh giá trị phải tôn trọng matching rule
+### 8.3. Value Comparisons Must Respect Matching Rules
 
-LDAP có quy tắc so sánh riêng theo attribute syntax và matching rule. Ví dụ, DN trong attribute kiểu Distinguished Name có thể có các cách biểu diễn văn bản tương đương. Một phép so sánh `String.equals` phía Java **không thay thế** được đánh giá của LDAP server.
+LDAP has its own comparison rules defined by attribute syntax and matching rules. For instance, DNs in a Distinguished Name-syntax attribute can have equivalent textual representations. A Java-side `String.equals` check **cannot replace** the LDAP server's evaluation.
 
-Nếu cần kiểm tra trước để hiển thị UI, có thể đọc group và xem các giá trị member, nhưng kết quả chỉ là quan sát tại thời điểm đó. Quyết định cuối cùng khi ghi phải dựa trên phản hồi của LDAP server và chính sách đồng thời.
+If a precheck is needed for UI display, you can read the group and inspect `member` values, but the result is only a point-in-time observation. Final decisions during writes must rely on the LDAP server's response and concurrency policy.
 
-## 9. Xử lý lỗi trong service/API
+## 9. Error Handling in Services/APIs
 
-Một API thêm thành viên có thể trả các kết quả sau:
+A member-addition API may return the following outcomes:
 
-| Tình huống | Ý nghĩa nghiệp vụ | Phản hồi gợi ý |
+| Scenario | Business Meaning | Suggested Response |
 | --- | --- | --- |
-| ADD member thành công | Có thay đổi mới | `200 OK`/`204 No Content` hoặc `201` nếu API định nghĩa tạo resource membership |
-| ADD member trả `20` | Thành viên đã có; yêu cầu “ensure membership” | Có thể trả `200`/`204` khi hợp đồng idempotent cho phép |
-| ADD member trả `20` | Endpoint yêu cầu thêm mới và không chấp nhận trùng | Có thể trả `409 Conflict` |
-| `NameNotFoundException` (`32`) | Group cần sửa không tồn tại | `404` nếu resource group được xác định và caller được phép biết |
-| `NoPermissionException` (`50`) | Tài khoản LDAP không đủ quyền Modify | Lỗi hạ tầng/cấu hình hoặc lỗi phân quyền tùy luồng; không mặc định `403` cho HTTP caller |
-| `SchemaViolationException` (`65`) | Payload/điều kiện schema không phù hợp | Lỗi validation hoặc lỗi server tùy ai gây ra |
-| `CommunicationException` / `ServiceUnavailableException` | Không xác định/không thực hiện được thao tác | Có thể trả `503` và quy trình đối soát tùy API |
+| ADD member succeeds | New change applied | `200 OK`/`204 No Content`, or `201` if API models creating a membership resource |
+| ADD member returns `20` | Member already present; "ensure membership" requirement | May return `200`/`204` when idempotent contract allows |
+| ADD member returns `20` | Endpoint requires new addition and rejects duplicates | May return `409 Conflict` |
+| `NameNotFoundException` (`32`) | Target group does not exist | `404` if group resource is identified and caller is allowed to know |
+| `NoPermissionException` (`50`) | LDAP account lacks Modify permission | Infrastructure/config error or authorization error depending on flow; do not default to `403` for HTTP caller |
+| `SchemaViolationException` (`65`) | Payload/schema constraints unmet | Validation error or server error depending on who caused it |
+| `CommunicationException` / `ServiceUnavailableException` | Operation outcome unknown/unexecutable | May return `503` and trigger reconciliation per API |
 
-**Không đưa diagnostic message gốc của LDAP ra HTTP**: nó có thể lộ DN, tên OU, thuộc tính hoặc chính sách nội bộ. Chỉ hiển thị thông điệp đủ cho mục đích người dùng, còn log có cấu trúc lưu operation, nhóm lỗi, correlation ID, thời lượng và nguyên nhân được làm sạch.
+**Never expose raw LDAP diagnostic messages over HTTP**: they can reveal DNs, OU names, attributes, or internal policies. Return only user-appropriate messages, while structured logs store operation, error group, correlation ID, duration, and sanitized cause.
 
-Đặc biệt, **không log credential, password, access token hoặc giá trị attribute nhạy cảm**. Thêm/xóa nhóm có thể thay đổi quyền truy cập tài nguyên, vì vậy hãy xác thực và **ủy quyền caller** ở tầng ứng dụng trước khi thao tác; quyền LDAP của service account không đủ để chứng minh caller được phép thay đổi thành viên.
+In particular, **never log credentials, passwords, access tokens, or sensitive attribute values**. Adding/removing group members can alter resource access privileges, so authenticate and **authorize the caller** at the application layer before acting; the service account's LDAP permissions do not prove the caller is authorized to change membership.
 
-## 10. Chẩn đoán lỗi `20` và lỗi schema theo quy trình
+## 10. Systematic Diagnosis of Code `20` and Schema Errors
 
-Khi nhận `org.springframework.ldap.AttributeInUseException`:
+When receiving `org.springframework.ldap.AttributeInUseException`:
 
-1. **Xác định thao tác**: là `ADD_ATTRIBUTE` trên thuộc tính nào, thêm giá trị nào? Có phải request chứa nhiều `ModificationItem` không?
-2. **Kiểm tra entry và DN**: đúng nhóm, đúng relative/full DN, đúng LDAP endpoint và base của `ContextSource` chưa?
-3. **Kiểm tra schema**: attribute là single-valued hay multi-valued, được phép trên objectClass đó không; có equality matching rule nào?
-4. **Kiểm tra ý nghĩa của giá trị đã có**: có thể coi là idempotent success theo hợp đồng, hay là conflict cần thông báo?
-5. **Đối chiếu các lỗi cạnh tranh**: `19`/`21` cho constraint/syntax, `65` cho objectClass, `32` cho DN không tồn tại, `50` cho ACL.
-6. **Kiểm tra concurrency**: có nhiều request cùng ADD/REMOVE, ODM replace toàn bộ tập giá trị, hoặc retry sau timeout không?
-7. **Đưa ra quyết định**: phản hồi theo hợp đồng và theo quyền của caller; không tự động sửa schema, ghi đè hay xóa dữ liệu khác.
+1. **Identify the operation**: is it `ADD_ATTRIBUTE`, on which attribute, adding which value? Does the request contain multiple `ModificationItem`s?
+2. **Verify entry and DN**: right group, right relative/full DN, right LDAP endpoint and `ContextSource` base?
+3. **Check schema**: is the attribute single-valued or multi-valued, permitted on that objectClass; what equality matching rule applies?
+4. **Clarify the meaning of the existing value**: can it be treated as idempotent success per contract, or is it a conflict to report?
+5. **Cross-check competing errors**: `19`/`21` for constraint/syntax, `65` for objectClass, `32` for non-existent DN, `50` for ACL.
+6. **Check concurrency**: are multiple requests calling ADD/REMOVE concurrently, is ODM replacing the entire value set, or is a retry running after a timeout?
+7. **Decide action**: respond according to contract and caller authorization; do not automatically alter schema, overwrite, or delete unrelated data.
 
-Khi nhận `SchemaViolationException`, cần kiểm tra thêm objectClass, thuộc tính MUST/MAY và ràng buộc giá trị RDN. Ví dụ:
+When receiving `SchemaViolationException`, also check `objectClass`, `MUST`/`MAY` attributes, and RDN value constraints. Examples:
 
-- Tạo `inetOrgPerson` thiếu `sn` hoặc `cn` trong schema yêu cầu.
-- Xóa giá trị `member` cuối cùng của `groupOfNames`.
-- Sửa `objectClass` theo cách server không cho phép.
-- Cố xóa/đổi thuộc tính tham gia cấu tạo RDN mà không dùng thao tác đổi tên phù hợp.
+- Creating `inetOrgPerson` without required `sn` or `cn`.
+- Removing the last `member` value from `groupOfNames`.
+- Modifying `objectClass` in a way prohibited by the server.
+- Attempting to delete/modify an attribute forming part of the RDN without using a proper rename operation.
 
-Trong các trường hợp này, **retry nguyên request không khắc phục lỗi**. Hãy thay payload hoặc quy trình quản trị dữ liệu theo schema và chính sách server.
+In these cases, **retrying the exact same request will not fix the error**. Change the payload or data management workflow to comply with server schema and policies.
 
-### 10.1. Phân biệt lỗi với sự cố TLS, authentication và pooling
+### 10.1. Separating These from TLS, Authentication, and Pooling Issues
 
-`AttributeInUseException` xuất hiện khi server đã có đủ ngữ cảnh để đánh giá thao tác cập nhật. Nếu **kết nối TLS/LDAPS** thất bại ngay lúc mở context, Spring LDAP thường báo `CommunicationException` có thể bọc nguyên nhân SSL/TLS. Nếu service account bind không thành công, thường là `AuthenticationException`. Nếu context được tái sử dụng sai hoặc cấu hình pooling không phù hợp, identity và quyền của thao tác có thể khác mong đợi.
+`AttributeInUseException` occurs when the server already has enough context to evaluate the update operation. If **TLS/LDAPS connection setup** fails while opening the context, Spring LDAP typically reports `CommunicationException` potentially wrapping an SSL/TLS cause. If the service account bind fails, it is typically `AuthenticationException`. If a context is improperly reused or pooling is misconfigured, the identity and permissions of the operation may differ from expectations.
 
-Không xử lý các vấn đề hạ tầng bằng cách bắt `AttributeInUseException` rồi trả “đã có giá trị”. Cũng không tắt xác minh chứng chỉ để giải quyết lỗi kết nối LDAP; kết nối mang credential và dữ liệu thư mục cần được bảo vệ.
+Never handle infrastructure issues by catching `AttributeInUseException` and returning "value already exists". Nor should you disable certificate verification to resolve LDAP connection errors; connections carrying credentials and directory data must remain protected.
 
-## 11. Kiểm thử các tình huống quan trọng
+## 11. Testing Critical Scenarios
 
-Unit test kiểm tra việc service phân loại exception đúng. Integration test trên LDAP test server hoặc môi trường cô lập giúp xác nhận schema, equality matching rule, ACL và concurrency thật.
+Unit tests verify that the service classifies exceptions properly. Integration tests against an LDAP test server or isolated environment verify real schema behavior, equality matching rules, ACLs, and concurrency.
 
-| Ca thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| ADD giá trị `member` chưa có | Thao tác thành công; danh sách thành viên có thêm đúng một DN |
-| ADD lại đúng `member` đã có | Có thể nhận `AttributeInUseException`, service trả `ALREADY_MEMBER` theo hợp đồng |
-| ADD giá trị khác vào thuộc tính đa trị | Giữ nguyên các giá trị cũ và thêm giá trị mới |
-| ADD giá trị thứ hai vào thuộc tính `SINGLE-VALUE` | Nhận lỗi constraint/schema phù hợp; không mặc định `AttributeInUseException` |
-| REPLACE một thuộc tính đơn trị | Giá trị mới thay thế giá trị cũ |
-| REPLACE toàn bộ `member` dựa trên dữ liệu stale | Phát hiện nguy cơ lost update và điều chỉnh thiết kế |
-| REMOVE `member` đã có | Xóa đúng giá trị được chỉ định |
-| REMOVE `member` không có | Lỗi `noSuchAttribute` hoặc hành vi cụ thể của server/API được phân loại |
-| REMOVE `member` cuối của `groupOfNames` | Lỗi schema khi schema yêu cầu tối thiểu một giá trị |
-| Thiếu group DN | `NameNotFoundException`, không đổi thành `ALREADY_MEMBER` |
-| Service account thiếu quyền Modify | `NoPermissionException`, không đổi thành lỗi dữ liệu trùng |
-| Sửa thuộc tính không tồn tại trong schema | `InvalidAttributeIdentifierException` hoặc lỗi provider tương ứng |
-| Timeout sau khi server đã ADD | Đối soát trạng thái trước khi retry để giữ idempotency |
-| Hai request ADD cùng DN thành viên | Server phân xử; không mất giá trị của thành viên khác |
+| ADD absent `member` value | Operation succeeds; member list gains exactly one DN |
+| ADD the same existing `member` again | May receive `AttributeInUseException`; service returns `ALREADY_MEMBER` per contract |
+| ADD another value to a multi-valued attribute | Existing values preserved and new value added |
+| ADD second value to a `SINGLE-VALUE` attribute | Receives appropriate constraint/schema error; do not assume `AttributeInUseException` |
+| REPLACE a single-valued attribute | New value replaces old value |
+| REPLACE entire `member` list using stale data | Exposes lost-update risk and drives design fix |
+| REMOVE existing `member` | Removes only the specified value |
+| REMOVE absent `member` | `noSuchAttribute` error or classified server/API behavior |
+| REMOVE last `member` of `groupOfNames` | Schema error when schema requires at least one value |
+| Missing group DN | `NameNotFoundException`, not turned into `ALREADY_MEMBER` |
+| Service account lacks Modify permission | `NoPermissionException`, not turned into duplicate-data error |
+| Modify attribute missing from schema | `InvalidAttributeIdentifierException` or corresponding provider error |
+| Timeout after server already executed ADD | Reconciles state before retrying to preserve idempotency |
+| Two concurrent ADD requests for same member DN | Server arbitrates; no other member values are lost |
 
-### 11.1. Unit test minh họa cách bắt exception
+### 11.1. Unit Test Illustrating Exception Catching
 
-Ví dụ Mockito kiểm tra service chuyển **chỉ lỗi `AttributeInUseException`** thành kết quả “đã là thành viên”. Constructor của exception Spring LDAP nhận nguyên nhân JNDI:
+Mockito example verifying that the service converts **only `AttributeInUseException`** into the "already a member" result. The Spring LDAP exception constructor wraps the JNDI cause:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -492,59 +492,59 @@ class DirectoryGroupMembershipTest {
 }
 ```
 
-Đây là **ví dụ kiểm tra logic**, không chứng minh server thực hiện đúng schema. Cần integration test riêng để kiểm chứng LDAP code và trạng thái thật của entry. Unit test hữu ích vì nếu ai đó đổi `ADD_ATTRIBUTE` thành `REPLACE_ATTRIBUTE` hoặc bắt mọi `NamingException`, chiến lược kiểm thử hành vi phải phát hiện thay đổi không mong muốn.
+This is a **logic verification example**; it does not prove the server enforces the schema as expected. A separate integration test is needed to verify LDAP result codes and actual entry state. Unit tests remain valuable because if someone switches `ADD_ATTRIBUTE` to `REPLACE_ATTRIBUTE` or catches all `NamingException`s, behavior tests will catch the unintended change.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-1. **Nhầm `AttributeInUseException` với `NameAlreadyBoundException`:** một lỗi trùng giá trị attribute, lỗi kia trùng DN khi Add entry.
-2. **Cho rằng attribute đã có thì không thể thêm giá trị:** thuộc tính đa trị được phép có nhiều giá trị **khác nhau**.
-3. **Giả định mọi vi phạm schema đều trả `20`:** có nhiều mã khác như `19`, `21`, `65`, `67`, `69`.
-4. **Đổi `ADD_ATTRIBUTE` thành `REPLACE_ATTRIBUTE` để tránh lỗi trùng:** có thể mất thành viên khác hoặc ghi đè cập nhật đồng thời.
-5. **Lookup rồi ADD mà không xử lý race:** một writer khác có thể thêm cùng giá trị giữa hai bước.
-6. **Retry vô hạn sau `20`:** nếu giá trị đã có, lặp lại cùng ADD không thay đổi nguyên nhân.
-7. **Dùng `String.equals` thay matching rule của LDAP:** biểu diễn khác nhau có thể được server coi là cùng giá trị.
-8. **Nuốt mọi `NamingException` và trả “đã tồn tại”:** làm mất tín hiệu từ ACL, schema, TLS, server unavailable hoặc DN sai.
-9. **Bắt `javax.naming.directory.AttributeInUseException` trực tiếp quanh `LdapTemplate`:** Spring LDAP thường đã chuyển sang runtime exception thuộc `org.springframework.ldap`.
-10. **Log dữ liệu và DN nhạy cảm:** thông tin về group membership có thể liên quan phân quyền; cần giảm thiểu dữ liệu trong log.
+1. **Confusing `AttributeInUseException` with `NameAlreadyBoundException`:** one is a duplicate attribute value, the other is a duplicate entry DN on Add.
+2. **Assuming an existing attribute cannot accept new values:** multi-valued attributes permit multiple **distinct** values.
+3. **Assuming every schema violation returns `20`:** many other codes exist, such as `19`, `21`, `65`, `67`, `69`.
+4. **Switching `ADD_ATTRIBUTE` to `REPLACE_ATTRIBUTE` to avoid duplicate errors:** can drop other members or overwrite concurrent updates.
+5. **Lookup then ADD without handling races:** another writer may add the same value between the two steps.
+6. **Infinite retries after `20`:** if the value already exists, repeating the same ADD will not change the cause.
+7. **Using `String.equals` instead of LDAP matching rules:** different representations can be treated as identical by the server.
+8. **Swallowing all `NamingException`s and returning "already exists":** suppresses signals from ACL, schema, TLS, server unavailability, or wrong DN.
+9. **Catching `javax.naming.directory.AttributeInUseException` directly around `LdapTemplate`:** Spring LDAP normally converts it to the `org.springframework.ldap` runtime exception.
+10. **Logging sensitive data and DNs:** group membership information can relate to authorization; minimize data in logs.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-**Câu 1.** Một nhóm `groupOfNames` đã có `member=X`. Gọi `ADD_ATTRIBUTE` với `member=X` lần nữa thường gặp mã nào?
+**Question 1.** A `groupOfNames` entry already has `member=X`. Calling `ADD_ATTRIBUTE` with `member=X` again typically yields which code?
 
-**Đáp án:** `attributeOrValueExists (20)` và thường được Spring LDAP biểu diễn bằng `AttributeInUseException`.
+**Answer:** `attributeOrValueExists (20)`, typically represented by Spring LDAP as `AttributeInUseException`.
 
-**Câu 2.** `ADD_ATTRIBUTE` và `REPLACE_ATTRIBUTE` khác nhau thế nào khi `member={A,B}`?
+**Question 2.** How do `ADD_ATTRIBUTE` and `REPLACE_ATTRIBUTE` differ when `member={A,B}`?
 
-**Đáp án:** ADD C tạo `{A,B,C}`; REPLACE C tạo `{C}` và có thể xóa A/B khỏi nhóm.
+**Answer:** ADD C yields `{A,B,C}`; REPLACE C yields `{C}` and removes A/B from the group.
 
-**Câu 3.** Vì sao xóa `member` cuối cùng của `groupOfNames` có thể là lỗi schema?
+**Question 3.** Why can removing the last `member` of `groupOfNames` be a schema error?
 
-**Đáp án:** Schema `groupOfNames` thường yêu cầu ít nhất một `member`. Lệnh xóa khiến entry vi phạm thuộc tính MUST, khác với lỗi trùng giá trị (`20`).
+**Answer:** The `groupOfNames` schema normally requires at least one `member`. Deleting it violates a MUST attribute, which differs from a duplicate-value error (`20`).
 
-**Câu 4.** Thêm giá trị thứ hai vào thuộc tính single-valued có bắt buộc trả `20` không?
+**Question 4.** Must adding a second value to a single-valued attribute always return `20`?
 
-**Đáp án:** Không. Có thể trả `constraintViolation (19)` hoặc lỗi schema/attribute khác theo server; phải kiểm tra schema và phản hồi thực tế.
+**Answer:** No. It may return `constraintViolation (19)` or another schema/attribute error depending on the server; check the schema and actual response.
 
-**Câu 5.** Có cần gọi `lookup` trước mỗi `ADD_ATTRIBUTE` để tránh duplicate không?
+**Question 5.** Is calling `lookup` before every `ADD_ATTRIBUTE` required to avoid duplicates?
 
-**Đáp án:** Không bắt buộc. Server có thể phân xử Add trực tiếp; lookup trước vẫn không loại bỏ race condition.
+**Answer:** Not mandatory. The server can arbitrate Add directly; a prior lookup still does not eliminate race conditions.
 
-**Câu 6.** Gặp `CommunicationException` sau khi gửi Add member, có biết phép sửa thất bại hoàn toàn không?
+**Question 6.** When encountering `CommunicationException` after sending Add member, do you know the modification failed completely?
 
-**Đáp án:** Không. Server có thể đã thực hiện và phản hồi bị mất. Cần xác minh trạng thái hoặc áp dụng hợp đồng idempotent có kiểm soát.
+**Answer:** No. The server may have executed it and the response was lost. State verification or a controlled idempotent contract is required.
 
-**Câu 7.** `AttributeInUseException` của Spring LDAP có phải subclass của `DataIntegrityViolationException` không?
+**Question 7.** Is Spring LDAP's `AttributeInUseException` a subclass of `DataIntegrityViolationException`?
 
-**Đáp án:** Không. Spring LDAP có hệ `NamingException` riêng; chỉ adapter đặc thù mới có thể chuyển chủ động sang hệ DAO.
+**Answer:** No. Spring LDAP has its own `NamingException` hierarchy; only a dedicated adapter explicitly translates errors to the DAO hierarchy.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): resultCode `attributeOrValueExists`, `constraintViolation` và tính nguyên tử của Modify.
-- [Java SE — `javax.naming.directory.AttributeInUseException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/AttributeInUseException.html): exception JNDI khi thao tác cố thêm attribute đã tồn tại.
-- [Spring LDAP — `org.springframework.ldap.AttributeInUseException`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/AttributeInUseException.html): runtime exception tương ứng.
-- [Spring LDAP — `LdapTemplate`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `modifyAttributes(Name, ModificationItem[])` và xử lý exception.
-- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): cập nhật entry bằng `modifyAttributes` / `LdapClient` và khác biệt với `rebind`.
-- [Spring LDAP — FAQ](https://docs.spring.io/spring-ldap/reference/faq.html): cách xử lý operational attributes và sử dụng `ModificationItem`.
-- [Spring LDAP — `LdapNameBuilder`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html): tạo DN và escape RDN an toàn.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): resultCode `attributeOrValueExists`, `constraintViolation`, and Modify atomicity.
+- [Java SE — `javax.naming.directory.AttributeInUseException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/AttributeInUseException.html): JNDI exception when an operation tries to add an existing attribute.
+- [Spring LDAP — `org.springframework.ldap.AttributeInUseException`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/AttributeInUseException.html): corresponding runtime exception.
+- [Spring LDAP — `LdapTemplate`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `modifyAttributes(Name, ModificationItem[])` and exception handling.
+- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): updating entries with `modifyAttributes` / `LdapClient` and differences from `rebind`.
+- [Spring LDAP — FAQ](https://docs.spring.io/spring-ldap/reference/faq.html): handling operational attributes and using `ModificationItem`.
+- [Spring LDAP — `LdapNameBuilder`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html): safe DN construction and RDN escaping.
 
-**Ghi nhớ:** `AttributeInUseException` thường có nghĩa **giá trị cần ADD đã tồn tại trong attribute của entry**, không phải “entry đã tồn tại” hoặc “schema luôn sai”. Hãy dùng đúng phép Modify, để server phân xử xung đột giá trị, giữ các giá trị khác khỏi bị ghi đè, và phân loại rõ lỗi schema, ACL, DN, xác thực và kết nối trước khi quyết định retry hoặc trả kết quả nghiệp vụ.
+**Remember:** `AttributeInUseException` usually means **the value to ADD already exists in the entry's attribute**, not "the entry already exists" or "the schema is always wrong". Use the right Modify operation, let the server arbitrate value conflicts, protect other values from being overwritten, and cleanly classify schema, ACL, DN, authentication, and connection errors before deciding to retry or return a business outcome.

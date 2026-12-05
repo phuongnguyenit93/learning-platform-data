@@ -1,101 +1,101 @@
-# Quan sát mô hình: Theo dõi thời lượng, trạng thái kết thúc và lỗi
+# Model Observability: Tracking Duration, Finish Reason, and Errors
 
-## 1. Tại sao cần theo dõi đồng thời ba tín hiệu?
+## 1. Why Track All Three Signals Together?
 
-Khi ứng dụng Spring AI gọi một mô hình chat, câu hỏi vận hành không chỉ là **“mô hình phản hồi trong bao lâu?”**. Một lượt gọi hoàn thành rất nhanh vẫn có thể bị cắt giữa chừng do giới hạn token; một lượt gọi trả văn bản từ chối có thể là hành vi hợp lệ theo chính sách; và một lời gọi timeout có thể không tạo được `ChatResponse` nào để đọc lý do kết thúc.
+When a Spring AI application calls a chat model, the operational question is not just **"how long did the model take to respond?"**. A call that finishes very quickly may still have been cut off mid-sentence by a token limit; a call returning a refusal text may be valid policy-compliant behavior; and a call that times out may produce no `ChatResponse` at all from which to read a finish reason.
 
-Bởi vậy, muốn quan sát đúng `ChatModel` cần kết hợp ba nhóm thông tin:
+Therefore, properly observing `ChatModel` requires combining three groups of information:
 
-1. **Thời lượng (duration/latency):** thao tác model mất bao lâu, đang chạy hay đã kết thúc, có độ trễ đuôi dài không?
-2. **Trạng thái kết thúc của quá trình sinh (finish reason):** mô hình dừng vì hoàn tất, hết giới hạn đầu ra, yêu cầu gọi công cụ, bị lọc an toàn hay không nêu lý do?
-3. **Lỗi kỹ thuật (error/exception):** có timeout, từ chối xác thực, quá quota, lỗi mạng hoặc exception do provider/SDK hay không?
+1. **Duration/latency:** how long the model operation took, whether it is still running or completed, and whether there is a long latency tail.
+2. **Generation finish status (finish reason):** did the model stop because it completed, hit the output limit, request a tool call, get filtered for safety, or omit a reason?
+3. **Technical errors (error/exception):** did a timeout, authentication failure, quota limit, network error, or provider/SDK exception occur?
 
-Đây là nội dung của chương **Quan sát mô hình** thuộc module `SPRING_AI_EVALUATION_OBSERVABILITY`. Toàn module đặt các chỉ số này cạnh tập dữ liệu đánh giá, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; mục tiêu là phát hiện vì sao chất lượng, chi phí hoặc latency thay đổi sau khi nâng phiên bản prompt, model và pipeline.
+This topic belongs to the **Model Observability** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module. Across the module, these metrics sit alongside evaluation datasets, relevance criteria, fact checking, and RAG or tool-calling tests; the goal is to uncover why quality, cost, or latency shifted after updating prompt, model, or pipeline versions.
 
-Ví dụ, một bộ đánh giá có thể ghi nhận tỷ lệ câu trả lời đạt giảm từ 90% xuống 75%. Từ một con số đó, chưa biết nguyên nhân là retriever lấy sai nguồn, model tạo phản hồi không phù hợp, prompt ràng buộc đầu ra quá ngắn, hay các lượt gọi judge gặp lỗi. Thời lượng, finish reason và exception giúp **khoanh vùng**, nhưng vẫn phải kiểm tra dữ liệu và phản hồi thực tế trước khi kết luận.
+For example, an evaluation suite might report that the answer pass rate dropped from 90% to 75%. From that single number alone, you do not know whether the retriever pulled the wrong sources, the model generated an unsuitable response, the prompt constrained the output too tightly, or the judge calls themselves failed. Duration, finish reason, and exceptions help **narrow down the cause**, though you still must inspect the actual data and responses before concluding.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Phân biệt `gen_ai.client.operation` với các observation `ChatClient`, tool, advisor và HTTP.
-- Đọc timer `count/sum/max`, số thao tác đang chạy và histogram P95/P99.
-- Đọc `ChatGenerationMetadata.getFinishReason()` và nhóm `getFinishReasonCategory()` của Spring AI 2.1.x.
-- Phân loại `COMPLETED`, `TRUNCATED`, `TOOL_CALL`, `FILTERED`, `OTHER` và `UNSPECIFIED` đúng ý nghĩa.
-- Tách các **kết quả mô hình hợp lệ về giao thức** khỏi **lỗi gọi model**, **lỗi chuyển đổi dữ liệu** và **lỗi chất lượng nội dung**.
-- Viết Java instrumentation và kiểm thử hồi quy cho các trường hợp kết thúc khác nhau.
-- Thiết kế dashboard/alerts và bảo vệ dữ liệu riêng tư trong traces/metrics.
+- Distinguish `gen_ai.client.operation` from `ChatClient`, tool, advisor, and HTTP observations.
+- Read timer `count/sum/max`, active operation counts, and P95/P99 histograms.
+- Read `ChatGenerationMetadata.getFinishReason()` and Spring AI 2.1.x's `getFinishReasonCategory()`.
+- Classify `COMPLETED`, `TRUNCATED`, `TOOL_CALL`, `FILTERED`, `OTHER`, and `UNSPECIFIED` accurately.
+- Separate **protocol-valid model outcomes** from **model call errors**, **data conversion errors**, and **content quality failures**.
+- Write Java instrumentation and regression tests for different termination outcomes.
+- Design dashboards/alerts while protecting privacy in traces and metrics.
 
-## 2. Ba loại “kết thúc” khác nhau
+## 2. Three Different Kinds of "Completion"
 
-Trong thực tế, một request có thể “kết thúc” theo ba tầng khác nhau.
+In practice, a request can "finish" at three different layers.
 
-| Tầng | Ví dụ | Ý nghĩa | Không đồng nghĩa với |
+| Layer | Example | Meaning | Not Equivalent To |
 | --- | --- | --- | --- |
-| **Vòng đời lời gọi model** | Micrometer timer dừng và ghi duration | Lượt `ChatModel` đã hoàn tất, lỗi hoặc bị hủy theo đường thực thi quan sát được | Câu trả lời đã đúng hoặc đủ |
-| **Lý do model ngừng sinh** | `stop`, `length`, `tool_calls`, `content_filter` | Provider/model cho biết vì sao generation dừng | Thành công/thất bại của HTTP |
-| **Kết quả nghiệp vụ** | `RelevancyEvaluator.isPass()`; test fact checking | Phản hồi có đáp ứng tiêu chí chất lượng không | Lời gọi provider có exception hay không |
+| **Model call lifecycle** | Micrometer timer stops and records duration | The `ChatModel` turn completed, errored, or was canceled along the observed execution path | Whether the answer was accurate or complete |
+| **Why the model stopped generating** | `stop`, `length`, `tool_calls`, `content_filter` | The provider/model indicates why generation stopped | HTTP success or failure |
+| **Business/quality verdict** | `RelevancyEvaluator.isPass()`; fact-checking tests | Whether the response meets quality criteria | Whether the provider call threw an exception |
 
-Ví dụ:
+Example:
 
 ~~~text
 HTTP request:          200 OK
-ChatModel operation:   0,8 giây, không exception
+ChatModel operation:   0.8 seconds, no exception
 Finish reason:         length
-Answer:                "Thời hạn hoàn trả là..."
-Chất lượng:            FAIL vì câu trả lời bị cắt, thiếu thông tin
+Answer:                "The refund window is..."
+Quality:               FAIL because the answer was cut off and missing information
 ~~~
 
-Trường hợp trên không phải lỗi giao tiếp HTTP. Model có thể trả một `ChatResponse` hợp lệ với lý do dừng `TRUNCATED`. Muốn sửa, xem giới hạn output tokens, độ dài prompt, chi phí và dữ liệu đầu vào.
+The case above is not an HTTP communication error. The model returned a valid `ChatResponse` with the stop category `TRUNCATED`. To fix it, examine output token limits, prompt length, cost, and input data.
 
-Trường hợp khác:
+Another case:
 
 ~~~text
 HTTP request:          429 Too Many Requests
-ChatModel operation:   exception hoặc retry
-Finish reason:         không có, vì chưa nhận generation hợp lệ
-Chất lượng:            không chấm được lượt này
+ChatModel operation:   exception or retry
+Finish reason:         none, because no valid generation was received
+Quality:               cannot score this turn
 ~~~
 
-Không gán `finishReason="ERROR"` như thể đó là giá trị do provider trả: đây là **lỗi kỹ thuật**, cần một trạng thái riêng ở tầng ứng dụng.
+Do not assign `finishReason="ERROR"` as if it were a provider-returned value: this is a **technical error** and needs a distinct application-layer status.
 
 ~~~mermaid
 flowchart TD
     U["User request / evaluation case"] --> C["ChatClient / pipeline"]
     C --> M["ChatModel: gen_ai.client.operation"]
     M --> P["Provider / gateway"]
-    P --> D{"Lời gọi trả ChatResponse?"}
-    D -->|"Có"| G["Generation metadata"]
+    P --> D{"Did the call return ChatResponse?"}
+    D -->|"Yes"| G["Generation metadata"]
     G --> F["Finish reason / category"]
-    F --> V["Đánh giá nội dung và tính đầy đủ"]
-    D -->|"Exception"| E["Lỗi: timeout, quota, network, auth"]
-    E --> O["Ghi status lỗi và duration"]
-    V --> O2["Ghi quality result và duration"]
-    O --> R["Báo cáo nhiều chiều"]
+    F --> V["Evaluate content and completeness"]
+    D -->|"Exception"| E["Error: timeout, quota, network, auth"]
+    E --> O["Record error status and duration"]
+    V --> O2["Record quality result and duration"]
+    O --> R["Multi-dimensional report"]
     O2 --> R
 ~~~
 
-Sơ đồ là mô hình phân tích do ứng dụng xây dựng. Spring AI không tự xuất sẵn tất cả trạng thái tổng hợp trong hình thành một enum.
+This diagram is an application-built analytical model. Spring AI does not automatically export all combined states in the diagram as a single enum.
 
-## 3. Thời lượng được đo ở đâu?
+## 3. Where Is Duration Measured?
 
-Trong Spring AI, các implementation `ChatModel` có instrumentation tạo observation `gen_ai.client.operation` cho `call(...)` và `stream(...)`. Observation giúp Micrometer ghi duration và nối trace context với các thao tác xung quanh.
+In Spring AI, instrumented `ChatModel` implementations create a `gen_ai.client.operation` observation for `call(...)` and `stream(...)`. Observations let Micrometer record durations and link trace context with surrounding operations.
 
-Các tầng đo phổ biến:
+Common measurement layers:
 
-| Tầng quan sát | Tên thường gặp | Độ trễ phản ánh |
+| Observation Layer | Common Name | Reflected Latency |
 | --- | --- | --- |
-| Request API của ứng dụng | Tên HTTP server observation tùy Spring Boot | Người dùng chờ toàn bộ request |
-| `ChatClient` | `spring.ai.chat.client` | Lời gọi client, có thể bao gồm advisor |
-| Advisor/RAG | `spring.ai.advisor` | Bước advisor và các thao tác con |
-| Vector store | `db.vector.client.operation` | Truy vấn/ghi dữ liệu vector |
-| `ChatModel` | `gen_ai.client.operation` | Thao tác gọi model theo provider |
-| HTTP SDK/provider | Ví dụ `okhttp.requests` ở provider hỗ trợ | Một HTTP attempt tới API/gateway |
-| Tool execution | `spring.ai.tool` | Lượt gọi công cụ ở nơi được instrument |
+| Application API request | HTTP server observation name depending on Spring Boot | User waiting for the entire request |
+| `ChatClient` | `spring.ai.chat.client` | Client call, potentially including advisors |
+| Advisor/RAG | `spring.ai.advisor` | Advisor step and child operations |
+| Vector store | `db.vector.client.operation` | Vector data query/write operations |
+| `ChatModel` | `gen_ai.client.operation` | Model call operation by provider |
+| HTTP SDK/provider | E.g. `okhttp.requests` on supported providers | One HTTP attempt to the API/gateway |
+| Tool execution | `spring.ai.tool` | Tool call where instrumented |
 
-**Các span có thể lồng nhau.** Không cộng duration của `ChatClient` + `ChatModel` + HTTP span để tính tổng thời gian, vì thời gian con đã nằm trong thời gian cha. Nếu một request gọi model nhiều lần do tool calling, judge hoặc retry, hãy phân tích cả số lượng lượt gọi.
+**Spans can be nested.** Do not sum the durations of `ChatClient` + `ChatModel` + HTTP spans to get total time, because child time is already included inside parent time. If a request calls the model multiple times due to tool calling, judges, or retries, analyze the call count as well.
 
-### 3.1. Duration của call khác latency người dùng cảm nhận
+### 3.1. Call Duration Differs from User-Perceived Latency
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ~~~text
 HTTP /api/ask                 2.60 s
@@ -108,67 +108,67 @@ HTTP /api/ask                 2.60 s
   Application formatting      0.11 s
 ~~~
 
-Đây là số liệu và cấu trúc **giả định**, không phải trace thực. Với bộ RAG có thêm `RelevancyEvaluator` chạy đồng bộ, có thể còn một lượt ChatModel của **judge**, làm tăng end-to-end latency.
+These numbers and structure are **hypothetical**, not an actual trace. In a RAG pipeline that also runs `RelevancyEvaluator` synchronously, there may be an additional **judge** ChatModel call, further increasing end-to-end latency.
 
-Khi cần đo:
+When measuring:
 
-- **Latency model**: dùng `gen_ai.client.operation`.
-- **Latency retrieval**: dùng observation vector store/advisor phù hợp.
-- **Latency response của người dùng**: dùng span HTTP/application bao trùm toàn bộ xử lý.
-- **Latency của đánh giá offline**: đo cả orchestration của bộ chấm, không chỉ model call.
-- **Time to first token (TTFT)** khi streaming: cần phép đo riêng cho chunk đầu, không suy ra từ duration khi luồng kết thúc.
+- **Model latency:** use `gen_ai.client.operation`.
+- **Retrieval latency:** use the corresponding vector store/advisor observations.
+- **User response latency:** use the HTTP/application span wrapping the entire handler.
+- **Offline evaluation latency:** measure the evaluator orchestration as well, not just the model call.
+- **Time to first token (TTFT)** during streaming: requires separate measurement for the first chunk, not derived from stream-completion duration.
 
-### 3.2. Streaming và thời lượng
+### 3.2. Streaming and Duration
 
-Khi gọi `stream(...)`, mô hình có thể gửi token sớm nhưng tiếp tục sinh lâu. Ví dụ:
+When calling `stream(...)`, a model may send early tokens quickly yet keep generating for a long time. For example:
 
 ~~~text
-Thời điểm subscribe:       0 ms
-Chunk đầu tiên:          180 ms
-Chunk cuối cùng:       1.920 ms
+Subscription time:       0 ms
+First chunk:           180 ms
+Last chunk:          1,920 ms
 
-TTFT minh họa:            180 ms
-Full-stream time:       1.920 ms
+Illustrative TTFT:     180 ms
+Full-stream time:    1,920 ms
 ~~~
 
-Hai đại lượng đo trải nghiệm khác nhau: người dùng có thể thấy chữ rất sớm dù luồng kéo dài. Khi lưu số liệu, cần quy định rõ timestamp bắt đầu, timestamp chunk đầu, timestamp kết thúc và đường xử lý `cancel`/`error`.
+These two quantities measure different aspects of the experience: users may see text very quickly even though the stream takes longer to finish. When storing metrics, clearly define the start timestamp, first-chunk timestamp, end timestamp, and `cancel`/`error` handling paths.
 
-Duration observation của `ChatModel.stream(...)` **không mặc nhiên bằng TTFT**. Một số provider/SDK còn xử lý stream trên thread khác, ảnh hưởng quan hệ cha-con của HTTP spans.
+The observation duration of `ChatModel.stream(...)` **does not automatically equal TTFT**. Some providers/SDKs also process streams on different threads, affecting the parent-child linkage of HTTP spans.
 
-## 4. Metrics mặc định: số lượt, tổng thời gian và thao tác đang chạy
+## 4. Default Metrics: Counts, Total Time, and Active Operations
 
-Spring AI sử dụng Micrometer Observation và các meter được exporter chuyển thành series Prometheus. Tên observation gốc:
+Spring AI uses Micrometer Observation, and meters are converted by exporters into Prometheus series. Base observation name:
 
 ~~~text
 gen_ai.client.operation
 ~~~
 
-Các series Prometheus tiêu biểu:
+Typical Prometheus series:
 
-| Series | Loại đo | Cách đọc |
+| Series | Measurement Type | How to Read |
 | --- | --- | --- |
-| `gen_ai_client_operation_seconds_count` | Timer count | Số **thao tác đã kết thúc được ghi nhận** |
-| `gen_ai_client_operation_seconds_sum` | Timer sum | Tổng duration của các thao tác đã kết thúc (giây) |
-| `gen_ai_client_operation_seconds_max` | Timer max | Duration lớn nhất theo cửa sổ/registry |
-| `gen_ai_client_operation_active_seconds_count` | Long-task timer gauge | Số thao tác đang chạy trong phiên bản/exporter hỗ trợ |
-| `gen_ai_client_operation_active_seconds_sum` | Long-task timer gauge | Tổng thời gian đã chạy của các thao tác hiện còn active |
-| `gen_ai_client_operation_active_seconds_max` | Long-task timer gauge | Thao tác active lâu nhất |
+| `gen_ai_client_operation_seconds_count` | Timer count | Number of **recorded completed operations** |
+| `gen_ai_client_operation_seconds_sum` | Timer sum | Total duration of completed operations (seconds) |
+| `gen_ai_client_operation_seconds_max` | Timer max | Maximum duration within the registry window |
+| `gen_ai_client_operation_active_seconds_count` | Long-task timer gauge | Number of currently running operations in supported versions/exporters |
+| `gen_ai_client_operation_active_seconds_sum` | Long-task timer gauge | Elapsed active time summed across currently running operations |
+| `gen_ai_client_operation_active_seconds_max` | Long-task timer gauge | Longest currently active operation |
 
-Tên `active` ở vài phiên bản Spring AI/Micrometer được mô tả khác nhau. Trước khi viết query, hãy **đọc series thật tại `/actuator/prometheus`**. `_seconds_count` không chỉ đếm thành công; lượt lỗi cũng có thể được ghi duration và nhãn lỗi.
+The `active` series names are documented differently across some Spring AI/Micrometer versions. Before writing queries, **inspect the actual series at `/actuator/prometheus`**. `_seconds_count` does not count successes only; failed turns can also record duration and an error label.
 
-Với metrics của model, các low-cardinality keys thường có:
+For model metrics, low-cardinality keys typically include:
 
 - `gen_ai.operation.name=chat`.
-- `gen_ai.system` — nhà cung cấp do model instrumentation nhận diện.
-- `gen_ai.request.model` — model được yêu cầu.
-- `gen_ai.response.model` — model được phản hồi báo về khi có.
-- `error` — nhãn lỗi Micrometer; trong trang metrics Spring AI 2.1-SNAPSHOT, giá trị thường là loại exception hoặc `none`.
+- `gen_ai.system` — provider identified by model instrumentation.
+- `gen_ai.request.model` — requested model.
+- `gen_ai.response.model` — model reported by the response when available.
+- `error` — Micrometer error label; in the Spring AI 2.1-SNAPSHOT metrics page, its value is typically the exception type or `none`.
 
-**Không đặt `gen_ai.response.finish_reasons` ngang hàng với các nhãn timer trên.** Spring AI liệt kê finish reasons trong **high-cardinality attributes của trace**; chúng không phải một nhãn timer mặc định bảo đảm có thể lọc trực tiếp bằng Prometheus.
+**Do not treat `gen_ai.response.finish_reasons` on par with the timer labels above.** Spring AI lists finish reasons among **high-cardinality trace attributes**; they are not guaranteed to be default timer labels directly filterable in Prometheus.
 
-### 4.1. Hai phép tính cơ bản
+### 4.1. Two Basic Calculations
 
-Trên một khoảng đo:
+Over a measurement window:
 
 ~~~text
 completed_model_calls = delta(seconds_count)
@@ -177,19 +177,19 @@ mean_model_latency_seconds =
     delta(seconds_sum) / delta(seconds_count)
 ~~~
 
-Ví dụ giả định có 50 cuộc gọi đã hoàn tất tổng cộng 75 giây thời gian model:
+Hypothetical example with 50 completed calls totaling 75 seconds of model time:
 
 ~~~text
-mean_model_latency = 75 / 50 = 1,5 giây/lượt gọi
+mean_model_latency = 75 / 50 = 1.5 seconds/call
 ~~~
 
-Mean có thể che đuôi dài. Nếu 49 lượt rất nhanh và một lượt mất 30 giây, mean chưa phản ánh đủ trải nghiệm người dùng. Muốn xem P95/P99, cần phân phối duration.
+The mean can hide long tails. If 49 turns are very fast and one takes 30 seconds, the mean does not fully capture user experience. To see P95/P99, you need the duration distribution.
 
-## 5. PromQL: đo throughput, mean latency, error rate và P95
+## 5. PromQL: Measuring Throughput, Mean Latency, Error Rate, and P95
 
-Những query sau là **ví dụ** dựa trên tên series Spring AI 2.1.x khi được Prometheus exporter xuất đúng các nhãn tương ứng. Không phải kết quả đã chạy trong repository.
+The following queries are **examples** based on Spring AI 2.1.x series names when the Prometheus exporter outputs the corresponding labels. They are not results executed inside this repository.
 
-**Số thao tác chat/giây theo provider:**
+**Chat operations per second by provider:**
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -199,7 +199,7 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-**Độ trễ trung bình theo provider:**
+**Average latency by provider:**
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -215,7 +215,7 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-**Số lượt lỗi model/giây theo provider và loại exception:**
+**Model errors per second by provider and exception type:**
 
 ~~~promql
 sum by (gen_ai_system, error) (
@@ -227,7 +227,7 @@ sum by (gen_ai_system, error) (
 )
 ~~~
 
-**Tỷ lệ lời gọi model có lỗi**, nếu timer thực sự có nhãn `error` với semantics trên:
+**Model call error rate**, provided the timer actually carries the `error` label with the semantics above:
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -245,17 +245,17 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-Mẫu số của phép tính là **model operations**, không phải user requests. Lỗi bị retry ở tầng SDK/gateway có thể được quan sát ở tầng HTTP attempts khác với model operation; kiểm tra khả năng đếm mỗi retry trước khi so sánh.
+The denominator here is **model operations**, not user requests. Errors retried at the SDK/gateway layer may appear at the HTTP attempts layer differently from the model operation; check whether each retry is counted before making comparisons.
 
-### 5.1. P95/P99 cần histogram
+### 5.1. P95/P99 Requires a Histogram
 
-`seconds_sum / seconds_count` không tính được percentile. Theo hướng dẫn metrics Spring AI 2.1-SNAPSHOT, có thể bật histogram cho timer:
+`seconds_sum / seconds_count` cannot compute percentiles. According to the Spring AI 2.1-SNAPSHOT metrics guide, you can enable histograms for the timer:
 
 ~~~properties
 management.metrics.distribution.percentiles-histogram.gen_ai.client.operation=true
 ~~~
 
-Khi thực tế xuất ra `gen_ai_client_operation_seconds_bucket`:
+When `gen_ai_client_operation_seconds_bucket` is actually emitted:
 
 ~~~promql
 histogram_quantile(
@@ -268,11 +268,11 @@ histogram_quantile(
 )
 ~~~
 
-Nếu không có series `_bucket`, query trên không trả kết quả hợp lệ: cần xác nhận exporter, config, histogram buckets và version trước khi tạo dashboard. Với provider chỉ có vài lượt gọi, P95 trong cửa sổ 5 phút có thể rất nhiễu.
+If the `_bucket` series is absent, the query above returns no valid results: verify the exporter, config, histogram buckets, and version before building dashboards. For providers with only a few calls, P95 over a 5-minute window can be very noisy.
 
-### 5.2. Thao tác đang chạy và đã kết thúc
+### 5.2. Active vs. Completed Operations
 
-Dữ liệu `active` đặc biệt hữu ích để điều tra request treo:
+`active` data is especially useful when investigating hung requests:
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -280,13 +280,13 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-Query chỉ áp dụng khi registry/exporter đang xuất đúng tên này. **`active_seconds_count` là gauge số thao tác đang chạy**, không phải số lượt hoàn tất. Một thao tác đang active lâu chưa có mặt trong số liệu duration của các thao tác đã hoàn tất. Trong môi trường có streaming dài, nên đọc cả hai loại số liệu.
+This query only applies when the registry/exporter emits this exact name. **`active_seconds_count` is a gauge of currently running operations**, not completed calls. A long-running active operation is not yet reflected in the duration metrics of completed operations. In environments with long streams, monitor both metrics together.
 
-## 6. Finish reason: vì sao mô hình ngừng sinh?
+## 6. Finish Reason: Why Did the Model Stop Generating?
 
-`ChatResponse` có thể chứa một hoặc nhiều `Generation`. Mỗi generation có `ChatGenerationMetadata`, trong đó `getFinishReason()` là tên lý do **thô** mà provider sử dụng.
+`ChatResponse` can contain one or more `Generation` objects. Each generation has `ChatGenerationMetadata`, where `getFinishReason()` returns the **raw** reason string used by the provider.
 
-Ví dụ các giá trị thô có thể gặp:
+Examples of raw values you may encounter:
 
 ~~~text
 stop
@@ -300,26 +300,26 @@ refusal
 SAFETY
 ~~~
 
-Các tên trên chỉ mang tính **minh họa**; không provider nào nhất thiết dùng toàn bộ. Đừng tự ánh xạ mọi chuỗi lạ thành `stop` hoặc `error`.
+These names are **illustrative** only; no single provider uses all of them. Never blindly map arbitrary unfamiliar strings to `stop` or `error`.
 
-Spring AI **2.1.0** giới thiệu cách phân loại thống nhất `getFinishReasonCategory()`, giúp ứng dụng không phải tự xây một bảng từ `stop/end_turn/STOP/...` cho từng provider.
+Spring AI **2.1.0** introduces a unified classification `getFinishReasonCategory()`, saving applications from having to build custom mapping tables from `stop/end_turn/STOP/...` for every provider.
 
-| `FinishReasonCategory` | Ý nghĩa | Cách phản ứng gợi ý |
+| `FinishReasonCategory` | Meaning | Recommended Response |
 | --- | --- | --- |
-| `COMPLETED` | Mô hình hoàn tất câu trả lời | Vẫn kiểm thử tính đúng/đủ theo nghiệp vụ |
-| `TRUNCATED` | Câu trả lời bị ngắt bởi giới hạn độ dài hoặc token | Kiểm tra giới hạn output, kích thước prompt và độ dài câu trả lời |
-| `TOOL_CALL` | Mô hình yêu cầu gọi công cụ | Theo dõi tool execution và lượt model tiếp theo; **không mặc định là lỗi** |
-| `FILTERED` | Safety filter chặn hoặc mô hình từ chối | Phân biệt tình huống an toàn hợp lệ với lỗi workflow |
-| `OTHER` | Lý do không có ý nghĩa chung hoặc chưa được nhận diện | Lưu raw finish reason an toàn và điều tra provider |
-| `UNSPECIFIED` | Provider không cung cấp lý do | Ghi thiếu dữ liệu, không suy diễn đã hoàn tất bình thường |
+| `COMPLETED` | Model finished generating the answer | Still verify correctness and completeness against business criteria |
+| `TRUNCATED` | Answer was cut off by a length or token limit | Check output limit, prompt size, and answer length |
+| `TOOL_CALL` | Model requested a tool invocation | Track tool execution and the next model turn; **not an error by default** |
+| `FILTERED` | Safety filter blocked output or model refused | Distinguish legitimate safety behavior from workflow errors |
+| `OTHER` | Reason has no common mapping or is unrecognized | Safely store raw finish reason and inspect provider docs |
+| `UNSPECIFIED` | Provider did not supply a reason | Record missing data; do not assume normal completion |
 
-**Lưu ý quan trọng:** các category là trạng thái **dừng sinh**. Chúng không tương đương HTTP status, exception, nội dung đúng/sai hay quality label. `COMPLETED` chỉ nói quá trình sinh đã hoàn tất theo cách provider báo, không chứng minh lời giải đã chính xác.
+**Important note:** these categories represent **generation stop** states. They are not equivalent to HTTP status codes, exceptions, content correctness, or quality labels. `COMPLETED` only says generation finished as reported by the provider—it does not prove the answer is accurate.
 
-### 6.1. Vì sao phải giữ cả raw reason và category?
+### 6.1. Why Keep Both Raw Reason and Category?
 
-Đối chiếu giữa nhiều provider, `COMPLETED` là nhãn chung rất hữu ích cho dashboard. Nhưng để điều tra lỗi đặc thù, cần biết provider đã trả `stop` hay `end_turn`. Ngược lại, một raw reason mới có thể được phân vào `OTHER` và cần cập nhật sự hiểu biết về API.
+For cross-provider comparison, `COMPLETED` is a very useful unified label for dashboards. However, to investigate provider-specific issues, you need to know whether the provider returned `stop` or `end_turn`. Conversely, a new raw reason may get bucketed into `OTHER` and require updating your understanding of the API.
 
-Một bản ghi do ứng dụng tự thiết kế:
+An application-designed record:
 
 ~~~json
 {
@@ -332,37 +332,37 @@ Một bản ghi do ứng dụng tự thiết kế:
 }
 ~~~
 
-Đây là **schema minh họa**, không phải record được Spring AI xuất nguyên dạng. Với model call lỗi trước khi nhận response, các trường finish reason/category cần để **thiếu** hoặc đánh dấu `NOT_AVAILABLE` riêng ở tầng báo cáo, không gán bừa `UNSPECIFIED` như thể model đã trả metadata trống.
+This is an **illustrative schema**, not a record emitted verbatim by Spring AI. For model calls that fail before receiving a response, leave finish reason/category **missing** or mark `NOT_AVAILABLE` separately at the reporting layer—do not arbitrarily assign `UNSPECIFIED` as if the model returned empty metadata.
 
-### 6.2. Tool call là bước chuyển trạng thái, không phải thất bại
+### 6.2. Tool Call Is a State Transition, Not a Failure
 
-Trong một vòng tool calling:
+In a tool-calling loop:
 
 ~~~text
 ChatModel #1 -> finishCategory=TOOL_CALL
 Tool "getOrderStatus" -> success
 ChatModel #2 -> finishCategory=COMPLETED
-Answer -> "Đơn đang giao..."
+Answer -> "The order is out for delivery..."
 ~~~
 
-Đây là **kịch bản** chứ không phải một trace đã chạy. Nếu dashboard coi `TOOL_CALL` là lỗi, toàn bộ các agent có công cụ sẽ bị báo sai. Phải đo riêng tỉ lệ tool success/error, số vòng gọi model và kết quả cuối cùng.
+This is a **scenario**, not an executed trace. If a dashboard treats `TOOL_CALL` as an error, every tool-enabled agent will be falsely flagged. Measure tool success/error rate, number of model turns, and the final outcome separately.
 
-### 6.3. Filtered có phải lỗi kỹ thuật?
+### 6.3. Is Filtered a Technical Error?
 
-Không nhất thiết. Một provider có thể trả response có category `FILTERED` và hoàn tất ở tầng HTTP/SDK; khi đó gọi model không bị exception, nhưng answer có thể rỗng hoặc là lời từ chối. Với việc chuyển đổi thành entity, `ChatClient.entity(...)` có thể phát sinh `ContentFilteredException` nếu kết quả không thể chuyển đổi, theo tài liệu Spring AI 2.1.0.
+Not necessarily. A provider can return a response with category `FILTERED` and succeed at the HTTP/SDK layer; in that case the model call throws no exception, though the answer may be empty or a refusal. When converting to an entity, `ChatClient.entity(...)` can throw `ContentFilteredException` if the result cannot be converted, according to the Spring AI 2.1.0 documentation.
 
-Vì vậy nên phân biệt:
+Therefore, distinguish:
 
-- `FILTERED` là lý do ngừng sinh.
-- `ContentFilteredException` là exception ở bước chuyển đổi/entity, có thể liên quan content filtering.
-- `RelevancyEvaluator.isPass() == false` là verdict của bộ chấm.
-- `EVALUATION_ERROR` là trạng thái do ứng dụng đặt khi không hoàn tất được lượt chấm.
+- `FILTERED` is a generation stop reason.
+- `ContentFilteredException` is an exception during the conversion/entity step that may relate to content filtering.
+- `RelevancyEvaluator.isPass() == false` is the evaluator's verdict.
+- `EVALUATION_ERROR` is an application-defined status when the scoring step could not complete.
 
-Không ép bốn hiện tượng này vào cùng một nhãn `ERROR`.
+Do not force these four distinct phenomena into a single `ERROR` label.
 
-## 7. Java: đọc lý do kết thúc từ ChatResponse
+## 7. Java: Reading Finish Reason from ChatResponse
 
-Khi cần phân tích metadata, nên lấy `ChatResponse` thay vì chỉ lấy chuỗi `content()`.
+When analyzing metadata, retrieve `ChatResponse` instead of only calling `content()`.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -386,7 +386,7 @@ public class ObservedFinishReasonService {
                 .chatResponse();
 
         if (response == null || response.getResult() == null) {
-            System.out.println("Không có Generation để đọc metadata");
+            System.out.println("No Generation available to read metadata");
             return;
         }
 
@@ -394,13 +394,13 @@ public class ObservedFinishReasonService {
                 response.getResult().getMetadata();
 
         if (metadata == null) {
-            System.out.println("Không có finish metadata");
+            System.out.println("No finish metadata available");
             return;
         }
 
         String rawReason = metadata.getFinishReason();
 
-        // Spring AI 2.1.x: category chung giữa các provider.
+        // Spring AI 2.1.x: cross-provider unified category.
         String category = metadata.getFinishReasonCategory() == null
                 ? "UNSPECIFIED"
                 : metadata.getFinishReasonCategory().name();
@@ -411,15 +411,15 @@ public class ObservedFinishReasonService {
 }
 ~~~
 
-Đoạn ví dụ in **chỉ metadata** để học, không ghi nội dung người dùng. Trong production nên dùng logger/telemetry có kiểm soát thay vì `System.out.println`. `getResult()` thường là generation đầu; nếu provider trả nhiều generations, cần xét từng generation, không tự khái quát rằng tất cả có chung finish reason.
+This example prints **metadata only** for learning purposes and does not log user content. In production, use controlled loggers/telemetry instead of `System.out.println`. `getResult()` usually returns the first generation; if the provider returns multiple generations, inspect each generation rather than assuming all share the same finish reason.
 
-### 7.1. Khi có nhiều generations
+### 7.1. When There Are Multiple Generations
 
-Tài liệu Spring AI 2.1.0 cung cấp `ChatResponse.hasFinishReasonCategory(...)` để kiểm tra **có generation nào** thuộc category cần tìm. Ví dụ, có thể dùng điều kiện tương tự:
+Spring AI 2.1.0 documentation provides `ChatResponse.hasFinishReasonCategory(...)` to check whether **any generation** matches a target category. For example, you can use a condition like:
 
 ~~~java
-// Pseudocode định hướng: import FinishReasonCategory từ version
-// Spring AI đang dùng, hoặc lấy enum qua metadata của generation.
+// Directional pseudocode: import FinishReasonCategory from your
+// Spring AI version, or obtain the enum via generation metadata.
 
 boolean hasTruncated = response.getResults().stream()
         .anyMatch(gen -> gen.getMetadata() != null
@@ -429,50 +429,50 @@ boolean hasTruncated = response.getResults().stream()
                                 .getFinishReasonCategory()
                                 .name()));
 
-System.out.println("Có generation bị cắt: " + hasTruncated);
+System.out.println("Has truncated generation: " + hasTruncated);
 ~~~
 
-Cần lưu ý `getFinishReasonCategory()` chỉ có trong dòng Spring AI **2.1.x trở lên** theo tài liệu phát hành; nếu dự án dùng một phiên bản cũ, hãy dùng `getFinishReason()` và mapping được kiểm thử riêng, hoặc nâng cấp dependency phù hợp.
+Note that `getFinishReasonCategory()` is only available in Spring AI **2.1.x and later** per release documentation; if a project uses an older version, use `getFinishReason()` with a separately tested mapping, or upgrade the dependency accordingly.
 
-### 7.2. Khi metadata không có
+### 7.2. When Metadata Is Missing
 
-Nếu một lời gọi thành công nhưng không có finish reason, cần ghi **`UNSPECIFIED`** theo đúng semantics. Nếu **không có response do exception**, phải ghi **`MODEL_CALL_ERROR`** chứ không tự tạo một `Generation` giả có category `UNSPECIFIED`.
+If a call succeeds without a finish reason, record **`UNSPECIFIED`** per its semantics. If **no response is returned due to an exception**, record **`MODEL_CALL_ERROR`** rather than synthesizing a fake `Generation` with category `UNSPECIFIED`.
 
-Không có finish reason không có nghĩa model đã bị cắt, cũng không chứng minh model đã hoàn tất bình thường. Các provider và chế độ stream khác nhau có thể báo metadata không đồng nhất.
+A missing finish reason does not mean the model was truncated, nor does it prove normal completion. Different providers and streaming modes may report metadata inconsistently.
 
-## 8. Phân loại kết quả: lỗi model, tình trạng sinh và chất lượng
+## 8. Classifying Outcomes: Model Errors, Generation Status, and Quality
 
-Để tránh biến mọi `FAIL` thành “lỗi AI”, nên thiết kế bảng trạng thái rõ ràng:
+To avoid turning every `FAIL` into an "AI error," design a clear status table:
 
-| Tín hiệu quan sát | Trạng thái ứng dụng đề xuất | Cần xử lý ở đâu? |
+| Observed Signal | Suggested Application Status | Where to Address |
 | --- | --- | --- |
-| Nhận `ChatResponse`, category `COMPLETED` | `COMPLETED` | Kiểm tra nội dung theo tiêu chí nghiệp vụ |
-| Có category `TRUNCATED` | `TRUNCATED` | Giới hạn output/context, tổng hợp nội dung |
-| Có category `TOOL_CALL` | `TOOL_HANDOFF` | Tool runtime và model call tiếp theo |
-| Có category `FILTERED` | `FILTERED` | Chính sách an toàn, flow từ chối/chuyển tiếp |
+| Received `ChatResponse`, category `COMPLETED` | `COMPLETED` | Check content against business criteria |
+| Category `TRUNCATED` | `TRUNCATED` | Output/context limits, content summarization |
+| Category `TOOL_CALL` | `TOOL_HANDOFF` | Tool runtime and next model call |
+| Category `FILTERED` | `FILTERED` | Safety policy, refusal/escalation flow |
 | Category `OTHER` / `UNSPECIFIED` | `UNKNOWN_FINISH` | Metadata/provider/SDK |
-| Không nhận `ChatResponse` nhưng không có exception | `EMPTY_RESPONSE` | API contract, parser, client adapter |
-| Timeout, auth, rate limit, HTTP error, network exception | `MODEL_CALL_ERROR` | Retry/backoff, provider và infrastructure |
-| Có response nhưng bước JSON parser thất bại | `OUTPUT_PARSE_ERROR` | Structured output/parser |
-| Có response, test relevance không đạt | `QUALITY_FAIL` | Answer prompt, retrieval, source và rubric judge |
+| No `ChatResponse` and no exception | `EMPTY_RESPONSE` | API contract, parser, client adapter |
+| Timeout, auth, rate limit, HTTP error, network exception | `MODEL_CALL_ERROR` | Retry/backoff, provider, and infrastructure |
+| Response present but JSON parser step failed | `OUTPUT_PARSE_ERROR` | Structured output/parser |
+| Response present, relevance test failed | `QUALITY_FAIL` | Answer prompt, retrieval, sources, and judge rubric |
 
-**Các nhãn `TOOL_HANDOFF`, `EMPTY_RESPONSE`, `MODEL_CALL_ERROR`, `QUALITY_FAIL` là taxonomy của ứng dụng trong bài học**, không phải enum do Spring AI tự trả ở `EvaluationResponse`.
+**Labels such as `TOOL_HANDOFF`, `EMPTY_RESPONSE`, `MODEL_CALL_ERROR`, and `QUALITY_FAIL` are an application taxonomy used in this lesson**, not enums automatically returned by Spring AI in `EvaluationResponse`.
 
-### 8.1. Một lỗi có thể đồng thời tác động nhiều tín hiệu
+### 8.1. One Issue Can Affect Multiple Signals Simultaneously
 
-Giả sử answer model hoàn thành, nhưng output bị cắt (`TRUNCATED`). Sau đó một parser cố chuyển text thành JSON và ném exception. Khi đó:
+Suppose the answer model finishes, but its output is cut off (`TRUNCATED`). Next, a parser attempts to deserialize the text as JSON and throws an exception. In that case:
 
-- Model call có thể **không lỗi ở tầng SDK**.
-- Finish reason là `TRUNCATED`.
-- Bước parser có `OUTPUT_PARSE_ERROR`.
-- Case nghiệp vụ có thể chưa được chấm hoặc bị đánh không đầy đủ.
-- Độ trễ model và parser phải được đo **riêng**.
+- The model call itself may have **no SDK-layer error**.
+- The finish reason is `TRUNCATED`.
+- The parser step produces `OUTPUT_PARSE_ERROR`.
+- The business case may go unscored or be flagged as incomplete.
+- Model latency and parser latency must be measured **separately**.
 
-Nếu dashboard chỉ thấy “exception count tăng”, nhóm phát triển cần trace để biết lỗi đến từ provider hay tầng chuyển đổi.
+If a dashboard only shows "exception count increased," developers need traces to know whether the failure came from the provider or the conversion layer.
 
-## 9. Java thuần: bộ phân loại trạng thái để kiểm thử
+## 9. Pure Java: An Outcome Classifier for Testing
 
-Một classifier độc lập với provider giúp regression test xác minh cách dashboard diễn giải metadata. Ví dụ:
+A provider-independent classifier helps regression tests verify how dashboards interpret metadata. For example:
 
 ~~~java
 import java.util.Locale;
@@ -527,9 +527,9 @@ public final class ChatOutcomeClassifier {
 }
 ~~~
 
-Trong code trên, `responsePresent` và `callFailed` được tầng gọi model cung cấp dựa trên **kết quả thực tế**. Không tự xác định `callFailed=true` chỉ vì finish category là `FILTERED` hoặc `TRUNCATED`.
+In the code above, `responsePresent` and `callFailed` are supplied by the model-calling layer based on **actual execution outcomes**. Do not set `callFailed=true` merely because the finish category is `FILTERED` or `TRUNCATED`.
 
-### 9.1. Unit test không gọi LLM
+### 9.1. Unit Test Without Calling an LLM
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -583,13 +583,13 @@ class ChatOutcomeClassifierTest {
 }
 ~~~
 
-Các test trên **không đòi API key hoặc provider**. Chúng bảo vệ cách phân loại ở tầng ứng dụng, không kiểm tra việc model thực có sinh đúng finish reason hay không. Muốn kiểm tra end-to-end, cần một bộ integration test riêng.
+These tests **require no API key or provider**. They guard application-layer classification logic rather than verifying whether a real model produces the right finish reason. To verify end-to-end behavior, build a separate integration test suite.
 
-## 10. Quan sát riêng trạng thái kết thúc trong Micrometer
+## 10. Observing Finish Outcomes Separately in Micrometer
 
-Các finish reasons có thể nằm trong high-cardinality attributes của trace dưới khóa `gen_ai.response.finish_reasons`. Nếu cần thống kê phần trăm `TRUNCATED` theo model, bạn không nên mặc định có label `gen_ai_response_finish_reasons` trong timer Prometheus.
+Finish reasons can live in high-cardinality trace attributes under `gen_ai.response.finish_reasons`. If you need to track the percentage of `TRUNCATED` responses per model, do not assume a `gen_ai_response_finish_reasons` label exists on the Prometheus timer by default.
 
-Một cách chủ động là **tạo metric nghiệp vụ riêng** sau khi đọc `ChatResponse`, với tập nhãn hữu hạn:
+A proactive approach is to **create a dedicated business metric** after reading `ChatResponse`, using a bounded label set:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -613,22 +613,22 @@ public final class ChatOutcomeMetrics {
 }
 ~~~
 
-Ví dụ một ứng dụng chỉ cho `role` nhận `answer`, `judge` hoặc `summarizer`. Hạn chế số giá trị để không tăng cardinality vô kiểm soát. **Không đưa câu hỏi, raw response, request ID hoặc user ID làm tag metric.**
+For example, an application restricts `role` to `answer`, `judge`, or `summarizer`. Keep the value set small to avoid uncontrolled cardinality growth. **Never use questions, raw responses, request IDs, or user IDs as metric tags.**
 
-### 10.1. Vì sao metric riêng cần gắn ở đúng tầng?
+### 10.1. Why Custom Metrics Must Be Attached at the Right Layer
 
-Nếu bạn ghi metric ngay sau `ChatClient.call().chatResponse()`, nó phản ánh **kết quả mà client trả cho ứng dụng**, có thể đã đi qua tool loop hoặc advisor. Nếu bạn muốn đếm **từng model operation**, cần instrument tại mỗi `ChatModel` call hoặc dùng observation handler phù hợp. Hai mẫu số khác nhau:
+If you record a metric right after `ChatClient.call().chatResponse()`, it reflects **the outcome returned by the client to the application**, which may have passed through a tool loop or advisors. If you want to count **individual model operations**, instrument each `ChatModel` call or use an appropriate observation handler. The two denominators are different:
 
 ~~~text
 response_outcomes_per_user_request
 model_finish_categories_per_model_call
 ~~~
 
-Một request có tool calling có thể phát sinh nhiều model calls: lượt đầu `TOOL_CALL` và lượt sau `COMPLETED`. Không được so tỷ lệ hai metric khác mẫu số rồi kết luận có lỗi.
+A request with tool calling can trigger multiple model calls: the first turn `TOOL_CALL` and the subsequent turn `COMPLETED`. Never take a ratio across two metrics with different denominators and conclude there is a bug.
 
-### 10.2. Tạo observation bao ngoài luồng nghiệp vụ
+### 10.2. Wrapping Business Flows with an Observation
 
-Có thể gắn một observation tự đặt tên để liên kết lời gọi answer model với trace của request:
+You can attach a custom-named observation to correlate answer model calls with the request trace:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -690,13 +690,13 @@ public final class TracedAnswerOperation {
 }
 ~~~
 
-`application.answer` là **observation do ứng dụng tạo**, không phải tên mặc định của Spring AI. Nó giúp phân biệt answer call với judge call trong trace; `ChatModel` bên trong vẫn có observation `gen_ai.client.operation` riêng nếu implementation hỗ trợ.
+`application.answer` is an **application-created observation**, not a default Spring AI name. It separates answer calls from judge calls in traces; the inner `ChatModel` still emits its own `gen_ai.client.operation` observation if supported by the implementation.
 
-Mã minh họa ghi trạng thái `MODEL_CALL_ERROR` khi có `RuntimeException` và **ném lại lỗi** để caller xử lý. Nếu ứng dụng có error policy khác, cần thiết kế bổ sung. Không bắt mọi `Throwable` rồi âm thầm trả `COMPLETED`; không chuyển exception thành `NO` của RelevancyEvaluator.
+The sample code records `MODEL_CALL_ERROR` when a `RuntimeException` occurs and **rethrows the exception** for the caller to handle. If the application has another error policy, design accordingly. Never catch every `Throwable` and silently return `COMPLETED`; never convert exceptions into a `NO` verdict from `RelevancyEvaluator`.
 
-### 10.3. PromQL với metric tự định nghĩa
+### 10.3. PromQL with Custom Metrics
 
-Giả sử counter custom trên được xuất thành `application_chat_outcome_total`, có thể tính tỷ lệ lượt trả về `TRUNCATED` trong nhóm answer theo status có đếm:
+Assuming the custom counter above is exported as `application_chat_outcome_total`, you can compute the rate of `TRUNCATED` outcomes in the `answer` group among counted statuses:
 
 ~~~promql
 sum(
@@ -713,43 +713,43 @@ sum(
 )
 ~~~
 
-Nếu một số exception chưa được ghi thành counter outcome, tỷ lệ trên **không đại diện toàn bộ attempts**. Cần có mẫu số rõ ràng và ghi outcome `MODEL_CALL_ERROR` ở nhánh catch nếu muốn báo cáo theo attempts. Không đo bằng việc đếm high-cardinality trace field từ một tập traces bị sampling rồi giả định đó là tỷ lệ trên toàn traffic.
+If some exceptions were not recorded into the outcome counter, this ratio **does not represent all attempts**. Maintain an explicit denominator and record `MODEL_CALL_ERROR` in the catch branch if reporting by attempts. Do not measure by counting high-cardinality trace fields from a sampled subset of traces and assuming it represents the rate across all traffic.
 
-## 11. Phân biệt nhóm lỗi kỹ thuật
+## 11. Distinguishing Technical Error Categories
 
-| Lỗi | Dấu hiệu vận hành | Đường xử lý thường gặp | Lưu ý |
+| Error | Operational Symptom | Common Handling Path | Note |
 | --- | --- | --- | --- |
-| **Timeout** | Duration cao, exception hoặc request bị hủy | Kiểm tra network/provider, deadline, retry có giới hạn | Timeout không có nghĩa model sinh `TRUNCATED` |
-| **Rate limit / quota** | HTTP 429 hoặc exception provider tương ứng | Backoff, quota, phân phối tải | Lỗi có thể được retry trước khi app nhận kết quả |
-| **Authentication/authorization** | HTTP 401/403 hoặc exception | Kiểm tra secret, quyền, endpoint | Không retry liên tục với credential sai |
-| **Transport/network** | Connect/reset/SSL/DNS exception | Quan sát HTTP span, gateway, network | Có thể không có `ChatResponse` |
-| **Request validation** | 400, invalid model/options/schema | Sửa input, API version hoặc model options | Không nhầm lỗi cấu hình với answer quality |
-| **Content filtering** | Response có `FILTERED` hoặc exception ở bước entity conversion | Chính sách an toàn, fallback hợp lệ | Không tự xem là sự cố provider |
-| **Output parsing** | Có response nhưng JSON/entity conversion thất bại | Sửa schema, template hoặc parser | Model call có thể đã kết thúc bình thường |
-| **Tool failure** | Tool ném exception hoặc trả dữ liệu sai | Xem `spring.ai.tool` và flow | `TOOL_CALL` của model không phải lỗi |
-| **Evaluation judge failure** | Judge timeout, thiếu verdict, format sai | Tách `EVALUATION_ERROR` khỏi `QUALITY_FAIL` | Không làm sai pass rate của bộ dữ liệu |
+| **Timeout** | High duration, exception, or canceled request | Check network/provider, deadlines, bounded retries | A timeout does not mean the model generated `TRUNCATED` |
+| **Rate limit / quota** | HTTP 429 or corresponding provider exception | Backoff, quota, load distribution | Errors may be retried before the app receives a result |
+| **Authentication/authorization** | HTTP 401/403 or exception | Verify secrets, permissions, endpoint | Do not keep retrying with invalid credentials |
+| **Transport/network** | Connect/reset/SSL/DNS exception | Inspect HTTP spans, gateway, network | `ChatResponse` may be absent |
+| **Request validation** | 400, invalid model/options/schema | Fix input, API version, or model options | Do not confuse config errors with answer quality |
+| **Content filtering** | Response has `FILTERED` or entity-conversion exception | Safety policy, valid fallback | Do not automatically classify as a provider outage |
+| **Output parsing** | Response arrived, but JSON/entity conversion failed | Fix schema, template, or parser | The model call itself may have finished normally |
+| **Tool failure** | Tool throws exception or returns bad data | Inspect `spring.ai.tool` and flow | Model `TOOL_CALL` is not an error |
+| **Evaluation judge failure** | Judge timeout, missing verdict, invalid format | Separate `EVALUATION_ERROR` from `QUALITY_FAIL` | Do not distort dataset pass rates |
 
-Đối với retry, có ít nhất **hai tầng cần phân biệt**:
+For retries, there are at least **two layers to distinguish**:
 
-- **Provider/SDK HTTP attempts:** có thể nhiều request mạng cho một model call.
-- **Model invocation attempts của ứng dụng:** caller quyết định gọi lại toàn bộ `ChatModel`, tạo nhiều model operations.
+- **Provider/SDK HTTP attempts:** multiple network requests may occur for a single model call.
+- **Application model invocation attempts:** the caller decides to re-invoke the entire `ChatModel`, creating multiple model operations.
 
-Hai tầng không nhất thiết xuất cùng một loại span hoặc count. Khi điều tra, giữ attempt ID và duration từng tầng thay vì giả định một user request tương ứng đúng một HTTP request.
+The two layers do not necessarily emit the same span types or counts. When investigating, retain attempt IDs and per-layer durations rather than assuming one user request maps one-to-one to one HTTP request.
 
-## 12. Streaming: nhận chunk, cancel và lỗi trên luồng
+## 12. Streaming: Receiving Chunks, Cancellations, and Stream Errors
 
-Khi dùng `stream()`, có ít nhất bốn khả năng:
+When using `stream()`, at least four things can happen:
 
-1. Luồng hoàn tất sau khi nhận đủ chunk.
-2. Provider gửi một finish reason ở chunk nào đó.
-3. Subscriber **hủy** luồng trước khi provider hoàn tất.
-4. Publisher phát `onError` do kết nối/provider hoặc xử lý nội bộ.
+1. The stream completes after delivering all chunks.
+2. The provider sends a finish reason on some chunk.
+3. The subscriber **cancels** the stream before the provider finishes.
+4. The publisher emits `onError` due to connection/provider issues or internal processing.
 
-Đặc biệt, theo tài liệu Spring AI 2.1.0, **finish reason category của từng chunk được xác định theo nội dung chunk đó**. Nếu provider rải một hành vi từ chối hoặc một tool call qua nhiều chunk, category của **chunk cuối** hoặc **response gom lại** không nhất thiết thể hiện đầy đủ trạng thái ngữ nghĩa của toàn luồng.
+Notably, according to Spring AI 2.1.0 documentation, **the finish reason category of each chunk is determined from that chunk's contents**. If a provider spreads a refusal or tool call across multiple chunks, the category of the **final chunk** or **aggregated response** does not necessarily reflect the full semantic state of the entire stream.
 
-Không nên chỉ đọc metadata của chunk cuối rồi báo “tất cả stream đều COMPLETED”. Nếu cần kiểm toán trạng thái cuối của một vòng streaming, phải có **chiến lược tổng hợp sự kiện** rõ ràng, và tách `CANCELLED` khỏi `FAILED` hoặc `COMPLETED`.
+Do not read only the final chunk's metadata and report "all streams COMPLETED." If you need to audit the final state of a streaming session, define an explicit **event aggregation strategy**, and keep `CANCELLED` separate from `FAILED` or `COMPLETED`.
 
-### 12.1. Ví dụ Java đo TTFT và lifecycle
+### 12.1. Java Example Measuring TTFT and Lifecycle
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -795,40 +795,40 @@ public final class StreamTimingService {
     }
 
     private void recordFirstChunkLatency(long milliseconds) {
-        // Ghi vào timer/histogram custom; không ghi nội dung chunk.
+        // Record to a custom timer/histogram; do not log chunk content.
     }
 
     private void recordStreamError(String errorClass) {
-        // Phân loại lỗi có giới hạn cardinality.
+        // Categorize errors with bounded cardinality.
     }
 
     private void recordStreamEnd(String signalType, long elapsedMs) {
-        // onComplete, onError và cancel là tín hiệu khác nhau.
+        // onComplete, onError, and cancel are distinct signals.
     }
 }
 ~~~
 
-Ví dụ này đo **thời gian tới `ChatResponse` chunk đầu**, không nhất thiết chính xác là **token văn bản đầu tiên**: một chunk có thể chứa metadata hoặc thông tin tool mà chưa có text. Muốn đo TTFT về **văn bản hiển thị**, chỉ ghi mốc khi chunk thật sự chứa text mà UI sử dụng.
+This example measures **time to the first `ChatResponse` chunk**, not necessarily the exact **first text token**: a chunk may contain metadata or tool info before any text arrives. To measure TTFT for **visible text**, record the timestamp only when a chunk actually contains text rendered by the UI.
 
-`doFinally(...)` cho phép thấy `CANCEL` khác với `ON_COMPLETE` và `ON_ERROR`; nó không tự đảm bảo Spring AI/model instrumentation ghi cùng một trạng thái vào timer mặc định. Cần kiểm tra luồng thực tế, nhất là khi client disconnect hoặc người dùng bấm dừng.
+`doFinally(...)` distinguishes `CANCEL` from `ON_COMPLETE` and `ON_ERROR`; it does not automatically guarantee that Spring AI/model instrumentation records the exact same status into the default timer. Verify the real flow, especially when clients disconnect or users click stop.
 
-## 13. Kết hợp với RelevancyEvaluator và fact checking
+## 13. Combining with RelevancyEvaluator and Fact Checking
 
-Cùng một bộ dữ liệu RAG có thể có ba bộ tín hiệu:
+A single RAG dataset run can produce three sets of signals:
 
-| Nhóm | Dữ liệu | Ví dụ |
+| Group | Data | Example |
 | --- | --- | --- |
-| **Model operation** | Duration, provider/model, exception, finish reason | `TRUNCATED`, 2,4 giây, không exception |
-| **Đầu vào RAG** | Câu hỏi, context, nguồn/version, tool output | Retriever lấy nhầm chính sách cũ |
-| **Đánh giá chất lượng** | `RelevancyEvaluator.isPass()`, groundedness/claim verification | Phản hồi không đáp ứng đúng câu hỏi |
+| **Model operation** | Duration, provider/model, exception, finish reason | `TRUNCATED`, 2.4 seconds, no exception |
+| **RAG inputs** | Question, context, source/version, tool output | Retriever fetched an outdated policy |
+| **Quality evaluation** | `RelevancyEvaluator.isPass()`, groundedness/claim verification | Response did not address the question |
 
-Một case `TRUNCATED` có thể làm `RelevancyEvaluator` trả `false` vì response thiếu ý, nhưng **không nên mặc định** mọi `TRUNCATED` đều `QUALITY_FAIL`; có trường hợp phần đầu đã chứa câu trả lời đủ. Phán quyết chất lượng cần rubric và nhãn đúng.
+A `TRUNCATED` case may cause `RelevancyEvaluator` to return `false` because the response is incomplete, yet you **should not assume** every `TRUNCATED` turn is a `QUALITY_FAIL`; sometimes the beginning already contains a sufficient answer. Quality verdicts require a proper rubric and ground-truth labels.
 
-Tương tự, một lượt `FILTERED` có thể là hành vi từ chối phù hợp với chính sách. Nếu benchmark không phân biệt câu hỏi hợp lệ và câu hỏi cần từ chối, báo cáo chất lượng sẽ dễ bị diễn giải sai.
+Similarly, a `FILTERED` turn may be policy-compliant refusal behavior. If a benchmark does not distinguish legitimate queries from queries that ought to be refused, quality reports can easily be misinterpreted.
 
-### 13.1. Dataset cần lưu thêm gì?
+### 13.1. What Else Should the Dataset Record?
 
-Gợi ý record do ứng dụng tự thiết kế:
+Suggested application-designed record:
 
 ~~~json
 {
@@ -848,50 +848,50 @@ Gợi ý record do ứng dụng tự thiết kế:
 }
 ~~~
 
-Đây là **JSON giả định**, không phải output mặc định của Spring AI. Các trường trạng thái nên được ghi cùng định nghĩa mẫu số, trạng thái missing, version và nguồn dữ liệu.
+This is **hypothetical JSON**, not default output from Spring AI. Status fields should be recorded alongside denominator definitions, missing states, versions, and data sources.
 
-### 13.2. Phân tích kết quả theo nhóm
+### 13.2. Analyzing Results by Group
 
-Một dashboard hữu ích có thể trả lời:
+A useful dashboard can answer:
 
-- Tỷ lệ `QUALITY_FAIL` có tăng riêng ở các câu trả lời `TRUNCATED` không?
-- Có nhiều `FILTERED` hơn ở một bản model hoặc prompt mới không?
-- Những case judge timeout có đang bị đưa nhầm vào denominator của relevance pass rate không?
-- Sau khi giảm `max_tokens` để tiết kiệm chi phí, tỷ lệ `TRUNCATED` và số lượt retry có tăng không?
-- Một số case chậm có nhiều retrieval chunks hoặc tool calls hơn không?
+- Did the `QUALITY_FAIL` rate rise specifically among `TRUNCATED` answers?
+- Are there more `FILTERED` outcomes with a new model or prompt version?
+- Are cases where the judge timed out accidentally being included in the relevance pass-rate denominator?
+- After lowering `max_tokens` to save cost, did the `TRUNCATED` rate and retry count increase?
+- Do slower cases have more retrieval chunks or more tool calls?
 
-Phân tích theo **bằng chứng quan sát**: giữ judge model/rubric cố định khi so sánh answer model và giữ dataset, source context phù hợp. Không kết luận câu trả lời “đúng” chỉ vì `finishCategory=COMPLETED`.
+Analyze using **observed evidence**: keep the judge model/rubric fixed when comparing answer models, and keep the dataset and source context consistent. Never conclude an answer is "correct" simply because `finishCategory=COMPLETED`.
 
-## 14. Thiết kế cảnh báo vận hành theo hành vi, không chỉ số thô
+## 14. Designing Operational Alerts Around Behavior, Not Raw Numbers
 
-Giả sử nhóm đặt các ngưỡng vận hành minh họa:
+Suppose a team sets illustrative operational thresholds:
 
-| Signal | Ngưỡng thử nghiệm | Hành động |
+| Signal | Trial Threshold | Action |
 | --- | --- | --- |
-| Model call error rate | Trên 3% trong 10 phút | Kiểm tra provider/network/quota |
-| P95 model duration | Trên 4 giây trong 10 phút | Xem histogram và traces chậm |
-| TRUNCATED rate | Trên 5% trong một dataset ổn định | Xem `max_tokens`, output length, prompt |
-| FILTERED rate | Tăng đột biến so với baseline | Kiểm tra nhóm câu hỏi, chính sách an toàn |
-| Tool handoff loop | Số vòng gọi model mỗi request tăng cao | Xem tool output, giới hạn vòng agent |
-| Missing finish metadata | Bất thường sau nâng cấp SDK/provider | Kiểm tra mapping response và stream |
+| Model call error rate | Above 3% for 10 minutes | Check provider/network/quota |
+| P95 model duration | Above 4 seconds for 10 minutes | Inspect histograms and slow traces |
+| TRUNCATED rate | Above 5% on a stable dataset | Check `max_tokens`, output length, prompt |
+| FILTERED rate | Sudden spike over baseline | Inspect question categories and safety policy |
+| Tool handoff loop | Model calls per request spike | Check tool outputs and agent loop limits |
+| Missing finish metadata | Anomaly after SDK/provider upgrade | Check response mapping and streaming |
 
-Các ngưỡng là **số liệu để thảo luận**, không phải SLO áp dụng sẵn. Cần hiệu chuẩn bằng tải thực tế và nghiệp vụ. Cảnh báo `FILTERED` nhiều không đồng nghĩa provider hỏng hoặc cần tìm cách vô hiệu hóa lớp bảo vệ.
+These thresholds are **numbers for discussion**, not out-of-the-box SLOs. Calibrate them against real traffic and business requirements. A high `FILTERED` alert does not mean the provider is broken or that safeguards should be disabled.
 
-### 14.1. Tránh alert sai khi ít traffic
+### 14.1. Avoiding False Alerts on Low Traffic
 
-Khi chỉ có vài lượt gọi, một exception có thể làm tỷ lệ lỗi tăng 50%. Một alert tốt thường dùng:
+When only a few calls occur, a single exception can push the error rate to 50%. Good alerts typically use:
 
-- Tối thiểu số sample trong cửa sổ.
-- Tỷ lệ lỗi kèm số lỗi tuyệt đối.
-- Các phân nhóm provider/model đã kiểm soát.
-- Độ trễ p95 có histogram và đủ mẫu.
-- Thời gian duy trì ngưỡng, không báo động bởi một điểm dữ liệu duy nhất.
+- A minimum sample count in the window.
+- Error rate paired with absolute error count.
+- Controlled provider/model groupings.
+- P95 latency backed by histograms and sufficient samples.
+- Sustained duration over time rather than triggering on a single data point.
 
-Đối với bộ đánh giá offline, nên thêm cảnh báo **job completion/error** và đối chiếu thời gian chạy suite; một histogram online không thể tự nói một batch có đủ case đã hoàn tất chưa.
+For offline evaluation suites, add **job completion/error** alerts and track suite runtime; an online histogram alone cannot tell you whether a batch finished all expected cases.
 
-## 15. Bảo mật và hạn chế của dữ liệu quan sát
+## 15. Security and Limitations of Observation Data
 
-Spring AI **không xuất prompt/completion content mặc định** vì chúng có thể chứa dữ liệu riêng tư. Các cờ liên quan theo tài liệu:
+Spring AI **does not emit prompt/completion content by default** because they may contain private data. Related documented flags:
 
 ~~~properties
 spring.ai.chat.observations.log-prompt=false
@@ -902,91 +902,91 @@ spring.ai.chat.client.observations.log-prompt=false
 spring.ai.chat.client.observations.log-completion=false
 ~~~
 
-Muốn bật để debug, phải đánh giá chính sách dữ liệu, phân quyền, redaction, thời hạn lưu và phạm vi môi trường. **Exception messages** có thể vô tình chứa request fragment, endpoint hoặc thông tin nhạy cảm; không ghi raw message vào low-cardinality label.
+Before enabling them for debugging, evaluate data policies, access controls, redaction, retention periods, and environment scope. **Exception messages** can inadvertently contain request fragments, endpoints, or sensitive data; never write raw messages into low-cardinality labels.
 
-Nguyên tắc:
+Principles:
 
-1. Metric label chỉ chứa tập giá trị nhỏ như provider, model family, workflow role hoặc finish category.
-2. Trace có thể chứa response ID và raw finish reason ở mức kiểm soát; không tự đưa tài liệu RAG hoặc PII vào attribute.
-3. Với lỗi provider, thu loại exception và trace ID; chỉ lưu stack trace/full error ở nơi có chính sách phù hợp.
-4. Không xem `gen_ai.response.finish_reasons` có mặt trong mọi provider/stream; metadata thiếu phải được ghi rõ.
-5. Nếu traces bị sampling, không dùng chúng như mẫu số duy nhất để tính tỷ lệ lỗi cho toàn bộ production.
+1. Metric labels should hold only small bounded sets like provider, model family, workflow role, or finish category.
+2. Traces may contain response IDs and raw finish reasons in a controlled manner; never place RAG documents or PII directly into attributes.
+3. For provider errors, capture the exception class and trace ID; store stack traces/full errors only where appropriate policies exist.
+4. Do not assume `gen_ai.response.finish_reasons` is present across every provider/stream; record missing metadata explicitly.
+5. If traces are sampled, do not use them as the sole denominator for production-wide error rates.
 
-## 16. Lỗi thường gặp và cách điều tra
+## 16. Common Pitfalls and How to Investigate
 
-| Triệu chứng | Nhầm lẫn phổ biến | Cách điều tra |
+| Symptom | Common Misconception | How to Investigate |
 | --- | --- | --- |
-| `gen_ai.client.operation` có thời lượng nhưng không có `finish_reasons` | Tưởng model không chạy | Kiểm tra provider metadata, ChatResponse và exporter |
-| P95 không hiển thị | Dùng `sum/count` hoặc chưa bật histogram | Kiểm tra `_bucket` và registry |
-| Timer count tăng dù user không nhận câu trả lời | Cho rằng count chỉ đếm thành công | Kiểm tra nhãn `error`, timeout và cancel |
-| `TRUNCATED` xuất hiện nhiều | Coi là HTTP error | Kiểm tra output limit và prompt/context length |
-| `TOOL_CALL` tăng | Coi là mô hình từ chối trả lời | Xem tool loop và các model calls tiếp theo |
-| `FILTERED` nhưng `error=none` | Coi dữ liệu mâu thuẫn | Finish reason và exception đo hai khía cạnh khác |
-| Có exception nhưng không có finish reason | Tự gán `UNSPECIFIED` | Ghi `MODEL_CALL_ERROR` vì chưa có generation hợp lệ |
-| ChatModel nhanh nhưng request chậm | Chỉ tối ưu model | Kiểm tra RAG, tool, parser và toàn bộ trace |
-| Stream phản hồi sớm nhưng operation lâu | Nhầm TTFT với full-stream duration | Đo chunk đầu và stream-end riêng |
-| Error rate tăng sau đổi provider | Gộp lỗi model và chất lượng | Xem quota, credential, network và input validity |
-| Pass rate RAG giảm nhưng model call thành công | Quy kết provider hỏng | Kiểm tra chất lượng nguồn, generation và judge |
-| Có lỗi parsing JSON sau `COMPLETED` | Coi lỗi provider | Tách postprocessing/parser khỏi model call |
+| `gen_ai.client.operation` has duration but no `finish_reasons` | Assuming the model never ran | Check provider metadata, `ChatResponse`, and exporter |
+| P95 does not show up | Using `sum/count` or forgetting to enable histograms | Check `_bucket` series and registry |
+| Timer count rises even when users get no answer | Assuming count only tracks successes | Check `error` label, timeouts, and cancellations |
+| High `TRUNCATED` count | Treating it as an HTTP error | Check output limit and prompt/context length |
+| `TOOL_CALL` increases | Assuming the model refused to answer | Inspect the tool loop and subsequent model calls |
+| `FILTERED` yet `error=none` | Thinking the data contradicts itself | Finish reason and exceptions measure two different things |
+| Exception occurred with no finish reason | Backfilling `UNSPECIFIED` | Record `MODEL_CALL_ERROR` since no valid generation exists |
+| ChatModel is fast yet request is slow | Optimizing only the model | Inspect RAG, tools, parser, and the full trace |
+| Stream responds early yet operation is long | Confusing TTFT with full-stream duration | Measure first chunk and stream-end separately |
+| Error rate rises after switching providers | Mixing model errors and quality failures | Check quota, credentials, network, and input validity |
+| RAG pass rate drops while model calls succeed | Blaming a broken provider | Inspect source quality, generation, and judge |
+| JSON parsing fails after `COMPLETED` | Blaming a provider error | Separate postprocessing/parser from the model call |
 
-### 16.1. Quy trình gỡ lỗi một case cụ thể
+### 16.1. Debugging Workflow for a Specific Case
 
-1. Lấy **trace ID/case ID** từ tầng ứng dụng, không lấy PII làm nhãn metric.
-2. Xác định có bao nhiêu lần `ChatModel` được gọi, gồm answer, tool loops và judge.
-3. Kiểm tra duration từng model call, thời gian active, các retry và HTTP spans nếu có.
-4. Nếu nhận response, đọc `getFinishReason()` và category của từng generation.
-5. Nếu có exception, ghi nguồn exception; không điền finish reason giả.
-6. Nếu output `TRUNCATED`, kiểm tra output limit, token usage và dữ liệu RAG.
-7. Nếu `TOOL_CALL`, xem tool results và model call tiếp theo.
-8. Nếu `FILTERED`, xem chính sách và tình huống có cần từ chối hợp lệ không.
-9. Đối chiếu chất lượng với nhãn chuyên gia, `RelevancyEvaluator` và fact checking.
-10. Lưu điều kiện tái hiện: dataset, prompt/model version, provider, pipeline và giới hạn cấu hình.
+1. Grab the **trace ID/case ID** from the application layer without using PII as a metric label.
+2. Determine how many times `ChatModel` was called, including answer, tool loops, and judge.
+3. Inspect each model call's duration, active time, retries, and HTTP spans if available.
+4. If a response was received, read `getFinishReason()` and category for each generation.
+5. If an exception occurred, record its source; never fabricate a fake finish reason.
+6. If output was `TRUNCATED`, check output limits, token usage, and RAG payload size.
+7. If `TOOL_CALL`, inspect tool results and the follow-up model call.
+8. If `FILTERED`, review safety policy and whether refusal was expected.
+9. Cross-check quality against expert labels, `RelevancyEvaluator`, and fact checking.
+10. Save reproduction details: dataset, prompt/model versions, provider, pipeline, and config limits.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### Bài 1. Đọc thời lượng
+### Exercise 1. Reading Duration
 
-Bật Actuator và Prometheus cho một ứng dụng Spring AI. Thực hiện ít nhất 20 lượt `ChatModel.call(...)`. Xác định `gen_ai_client_operation_seconds_count`, `_sum` và `_max`; tính mean latency theo provider. Ghi rõ vì sao mean không phải P95.
+Enable Actuator and Prometheus on a Spring AI application. Execute at least 20 `ChatModel.call(...)` turns. Identify `gen_ai_client_operation_seconds_count`, `_sum`, and `_max`; compute mean latency by provider. Explain why the mean is not P95.
 
-### Bài 2. Xây P95
+### Exercise 2. Building P95
 
-Bật histogram cho `gen_ai.client.operation`; xác minh `gen_ai_client_operation_seconds_bucket` xuất hiện. Chạy query `histogram_quantile` để lấy P95 theo provider. Giải thích trường hợp biểu đồ rỗng hoặc ít mẫu.
+Enable histograms for `gen_ai.client.operation`; verify `gen_ai_client_operation_seconds_bucket` appears. Run a `histogram_quantile` query to obtain P95 by provider. Explain empty charts or low-sample behavior.
 
-### Bài 3. Phân tích finish reasons
+### Exercise 3. Inspecting Finish Reasons
 
-Dùng `ChatClient.call().chatResponse()` để đọc raw finish reason và category. Tạo các tình huống `COMPLETED`, `TRUNCATED` hoặc `TOOL_CALL` nếu provider hỗ trợ. Không ép provider phải trả một token/finish reason mà nó không hỗ trợ.
+Use `ChatClient.call().chatResponse()` to read raw finish reasons and categories. Trigger `COMPLETED`, `TRUNCATED`, or `TOOL_CALL` cases if supported by the provider. Do not force a provider to return a token or finish reason it does not support.
 
-### Bài 4. Kiểm thử classifier
+### Exercise 4. Testing the Classifier
 
-Viết và chạy các unit test của `ChatOutcomeClassifier` cho `COMPLETED`, `TRUNCATED`, `TOOL_CALL`, `FILTERED`, `UNSPECIFIED`, response rỗng và exception. Kiểm tra lỗi model có mức ưu tiên đúng và không biến `TOOL_CALL` thành error.
+Write and run unit tests for `ChatOutcomeClassifier` covering `COMPLETED`, `TRUNCATED`, `TOOL_CALL`, `FILTERED`, `UNSPECIFIED`, empty response, and exceptions. Verify error priority and ensure `TOOL_CALL` is not turned into an error.
 
-### Bài 5. Streaming và cancel
+### Exercise 5. Streaming and Cancellation
 
-Đo latency đến chunk đầu, full-stream duration và `doFinally` signal cho `ON_COMPLETE`, `ON_ERROR`, `CANCEL`. Thử client hủy luồng giữa chừng; giải thích vì sao không thể suy ra trạng thái cuối chỉ từ metadata của chunk cuối.
+Measure first-chunk latency, full-stream duration, and `doFinally` signals for `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`. Test mid-stream client cancellation; explain why final status cannot be inferred from the last chunk's metadata alone.
 
-### Bài 6. Liên kết với đánh giá RAG
+### Exercise 6. Linking to RAG Evaluation
 
-Trên cùng 30 case và một judge ổn định, giảm giới hạn output tokens của answer model. Theo dõi tỷ lệ `TRUNCATED`, độ trễ, token, relevance pass rate và tình trạng thiếu ý của câu trả lời. Phân biệt tác động lên chi phí với tác động lên chất lượng.
+On the same 30 cases with a fixed judge, reduce the answer model's output token limit. Track the `TRUNCATED` rate, latency, tokens, relevance pass rate, and answer incompleteness. Separate cost impact from quality impact.
 
-### Bài 7. Lập bảng xử lý sự cố
+### Exercise 7. Incident Triage Table
 
-Cho ba tình huống: (a) timeout trước khi nhận response, (b) response `FILTERED` và HTTP thành công, (c) response `COMPLETED` nhưng JSON parser lỗi. Gán riêng trạng thái model call, finish category, lỗi parser và kết quả nghiệp vụ.
+Given three scenarios: (a) timeout before receiving a response, (b) `FILTERED` response with HTTP success, (c) `COMPLETED` response with a JSON parser error. Assign separate values for model call status, finish category, parser error, and business outcome.
 
-## 18. Tổng kết
+## 18. Summary
 
-Muốn theo dõi `ChatModel` trong Spring AI, cần tách **duration**, **finish reason** và **exception**:
+Properly tracking `ChatModel` in Spring AI requires separating **duration**, **finish reason**, and **exceptions**:
 
-- `gen_ai.client.operation` cùng các timer `count/sum/max`, số thao tác active và histogram giúp đo latency và lưu lượng theo provider/model.
-- `ChatGenerationMetadata.getFinishReason()` giữ tên thô của provider; từ Spring AI 2.1.x, `getFinishReasonCategory()` giúp phân loại nhất quán thành `COMPLETED`, `TRUNCATED`, `TOOL_CALL`, `FILTERED`, `OTHER` hoặc `UNSPECIFIED`.
-- Timeout, rate limit, xác thực, network và lỗi SDK là **lỗi kỹ thuật**; chúng có thể xảy ra trước khi có bất kỳ finish reason nào. Lỗi parser và chất lượng nội dung là các tầng khác.
+- `gen_ai.client.operation` together with `count/sum/max` timers, active operation gauges, and histograms measures latency and throughput by provider/model.
+- `ChatGenerationMetadata.getFinishReason()` preserves the provider's raw reason; starting in Spring AI 2.1.x, `getFinishReasonCategory()` maps it consistently into `COMPLETED`, `TRUNCATED`, `TOOL_CALL`, `FILTERED`, `OTHER`, or `UNSPECIFIED`.
+- Timeouts, rate limits, auth failures, network issues, and SDK errors are **technical errors**; they can occur before any finish reason exists. Parser failures and content quality belong to separate layers.
 
-**Một model call không có exception chưa chắc trả lời đúng; một kết quả `TRUNCATED` chưa chắc là HTTP error; `TOOL_CALL` không phải thất bại.** Khi liên kết trạng thái của từng lượt gọi với kết quả relevance/fact checking, thông tin context của RAG, traces và token/chi phí, ứng dụng mới có thể phân biệt nguyên nhân suy giảm do model/provider, cấu hình, retrieval, tool hoặc chính bộ chấm.
+**A model call with no exception does not guarantee a correct answer; a `TRUNCATED` result is not necessarily an HTTP error; `TOOL_CALL` is not a failure.** Only by correlating per-turn status with relevance/fact-checking results, RAG context details, traces, and token/cost metrics can an application tell whether regressions come from the model/provider, configuration, retrieval, tools, or the evaluator itself.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `gen_ai.client.operation`, duration, các thuộc tính high-cardinality `gen_ai.response.finish_reasons`, error logging và traces.
-- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatResponse`, `ChatGenerationMetadata.getFinishReason()`, `getFinishReasonCategory()`, `ContentFilteredException` và streaming.
-- [Spring AI Release 2.1.0 GA (20/11/2026)](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): thay đổi về finish reason categories giữa các provider.
-- [Spring AI 2.1-SNAPSHOT — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): timer/long-task timer Prometheus, nhãn `error`, token usage, histogram và ví dụ PromQL.
-- [Spring AI Reference — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponseMetadata`, `Usage` và thông tin token/provider.
-- [Spring Boot Reference — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) và [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Actuator, Micrometer, tracing, sampling và exporter.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `gen_ai.client.operation`, duration, high-cardinality `gen_ai.response.finish_reasons` attributes, error logging, and traces.
+- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatResponse`, `ChatGenerationMetadata.getFinishReason()`, `getFinishReasonCategory()`, `ContentFilteredException`, and streaming.
+- [Spring AI Release 2.1.0 GA (20/11/2026)](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): changes regarding finish reason categories across providers.
+- [Spring AI 2.1-SNAPSHOT — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus timers/long-task timers, `error` label, token usage, histograms, and PromQL examples.
+- [Spring AI Reference — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponseMetadata`, `Usage`, and token/provider details.
+- [Spring Boot Reference — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) and [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Actuator, Micrometer, tracing, sampling, and exporters.

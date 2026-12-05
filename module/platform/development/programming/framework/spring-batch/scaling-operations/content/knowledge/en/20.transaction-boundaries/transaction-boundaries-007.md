@@ -1,34 +1,34 @@
-# Transaction manager theo resource trong Spring Batch
+# Resource-Specific Transaction Managers in Spring Batch
 
-Một Spring Batch job đọc dữ liệu qua JDBC, dùng JPA cập nhật nghiệp vụ rồi gửi message qua RabbitMQ. Lập trình viên đặt `@Transactional` ở service và tin rằng cả ba thao tác sẽ cùng commit hoặc rollback. Khi database đã ghi thành công nhưng broker chưa nhận message, job có thể restart và thực hiện một số tác dụng phụ lần nữa. Nguyên nhân không chỉ do retry: **mỗi transaction manager có phạm vi resource riêng**, và một annotation không tự tạo giao dịch nguyên tử giữa database, broker và HTTP API.
+A Spring Batch job reads data via JDBC, updates business entities with JPA, and then sends a message over RabbitMQ. A developer puts `@Transactional` on the service and assumes all three operations will commit or roll back together. When the database writes succeed yet the broker never receives the message, the job may restart and execute some side effects again. The root cause is not just retries: **each transaction manager has its own resource scope**, and a single annotation does not automatically create an atomic transaction across a database, a broker, and an HTTP API.
 
-Bài **“Transaction manager theo resource”** thuộc chương **Transaction boundary** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module tập trung mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và chọn kiến trúc theo tài nguyên thực tế.
+This lesson **“Resource-Specific Transaction Managers”** belongs to the **Transaction boundary** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module focuses on scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed models while measuring bottlenecks, ensuring thread safety, handling retries/restarts, operating jobs reliably, and choosing architectures based on real resources.
 
-Nguyên tắc của bài: **chọn transaction manager theo resource thực sự cần commit/rollback**, không dựa chỉ vào tên bean hoặc framework đang dùng. Nếu một công việc liên quan nhiều resource không nằm chung transaction, phải thiết kế idempotency, trạng thái bền vững và đối soát thay vì hứa rằng mọi side effect đều exactly-once.
+Lesson principle: **choose a transaction manager matching the actual resource that needs to commit/roll back**, never solely based on a bean name or framework in use. When work involves multiple resources not sharing a single transaction, design idempotency, durable state, and reconciliation instead of promising that all side effects are exactly-once.
 
-Ví dụ hướng tới **Spring Batch 5.2.x, Spring Framework 6.x và Java 17+**. Các đoạn mã Java là cấu hình/khối logic có chú thích dependency; không phải ứng dụng độc lập đầy đủ.
+Examples target **Spring Batch 5.2.x, Spring Framework 6.x, and Java 17+**. Java snippets are configuration/logic blocks with annotated dependencies, not full standalone applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vai trò của `PlatformTransactionManager` và phạm vi resource mà một implementation quản lý.
-2. Phân biệt transaction của **worker chunk**, **JobRepository**, **message listener**, **broker producer** và **external API**.
-3. Chọn đúng `JdbcTransactionManager`/`DataSourceTransactionManager`, `JpaTransactionManager`, `JmsTransactionManager`, `RabbitTransactionManager`, `KafkaTransactionManager` hoặc `JtaTransactionManager`.
-4. Cấu hình nhiều datasource và chỉ định transaction manager tường minh cho một Spring Batch Step 5.2.
-5. Phân tích khoảng lỗi giữa business DB commit và `JobRepository` checkpoint khi hai bên dùng manager khác nhau.
-6. Nhận diện bẫy `@Transactional` chọn nhầm bean, `REQUIRES_NEW`, `@Async`, lỗi checked exception và self-invocation.
-7. So sánh giao dịch JDBC/JMS local, transaction synchronization, JTA/XA với outbox/inbox và idempotency.
-8. Thiết kế writer, listener và retry/restart không tạo duplicate business effect dù message hoặc chunk bị replay.
-9. Thực hiện integration tests xác minh rollback thật ở từng resource, kiểm tra metadata sau crash.
-10. Chọn concurrency, chunk size và ngân sách connection phù hợp SLA cùng các ranh giới transaction.
+1. Explain the role of `PlatformTransactionManager` and the scope of resources managed by an implementation.
+2. Distinguish transactions across **worker chunks**, **`JobRepository`**, **message listeners**, **broker producers**, and **external APIs**.
+3. Choose appropriately between `JdbcTransactionManager`/`DataSourceTransactionManager`, `JpaTransactionManager`, `JmsTransactionManager`, `RabbitTransactionManager`, `KafkaTransactionManager`, or `JtaTransactionManager`.
+4. Configure multiple datasources and explicitly assign transaction managers for a Spring Batch 5.2 Step.
+5. Analyze the failure window between business DB commits and `JobRepository` checkpoints when the two use different managers.
+6. Recognize traps such as wrong `@Transactional` bean selection, `REQUIRES_NEW`, `@Async`, checked exceptions, and self-invocation.
+7. Compare local JDBC/JMS transactions, transaction synchronization, and JTA/XA against outbox/inbox and idempotency.
+8. Design writers, listeners, and retries/restarts so replaying messages or chunks never produces duplicate business effects.
+9. Write integration tests verifying real rollback on each resource and inspecting metadata after crashes.
+10. Size concurrency, chunk size, and connection budgets to match SLAs and transaction boundaries.
 
-## 2. Transaction manager là gì, và quản lý thứ gì?
+## 2. What Is a Transaction Manager, and What Does It Manage?
 
-`PlatformTransactionManager` là giao diện **imperative transaction management** của Spring, cho phép tầng gọi bắt đầu, commit hoặc rollback transaction thông qua `TransactionDefinition` và `TransactionStatus`:
+`PlatformTransactionManager` is Spring's **imperative transaction management** interface, allowing callers to begin, commit, or roll back transactions via `TransactionDefinition` and `TransactionStatus`:
 
 ~~~java
-// Mô tả khái niệm các method quan trọng, không phải full Javadoc:
+// Conceptual illustration of key methods, not full Javadoc:
 TransactionStatus status = manager.getTransaction(definition);
 try {
     performBusinessWork();
@@ -39,25 +39,25 @@ try {
 }
 ~~~
 
-Trong Spring Batch, `StepBuilder.chunk(size, transactionManager)` hoặc `StepBuilder.tasklet(tasklet, transactionManager)` thường điều phối boundary này. Với service ứng dụng, Spring AOP của `@Transactional` hoặc `TransactionTemplate` có thể thực hiện tương tự.
+In Spring Batch, `StepBuilder.chunk(size, transactionManager)` or `StepBuilder.tasklet(tasklet, transactionManager)` typically coordinates this boundary. In application services, Spring AOP for `@Transactional` or `TransactionTemplate` performs a similar role.
 
-Nhưng **commit** chỉ có nghĩa cho những resource mà manager đang quản lý. Ví dụ:
+However, **commit** applies only to the resources that the manager actually governs. For example:
 
-- `JdbcTransactionManager` quản lý JDBC connection thuộc đúng `DataSource` của nó.
-- `JpaTransactionManager` quản lý JPA persistence context/EntityManager thuộc đúng `EntityManagerFactory`.
-- `JmsTransactionManager` quản lý local JMS Session thuộc một `ConnectionFactory`.
-- `KafkaTransactionManager` quản lý transaction của transactional Kafka producer factory.
-- `JtaTransactionManager` giao việc điều phối cho một global transaction coordinator nếu các resource được cấu hình XA.
+- `JdbcTransactionManager` manages JDBC connections belonging to its specific `DataSource`.
+- `JpaTransactionManager` manages the JPA persistence context/`EntityManager` belonging to its specific `EntityManagerFactory`.
+- `JmsTransactionManager` manages local JMS Sessions belonging to a `ConnectionFactory`.
+- `KafkaTransactionManager` manages transactions of a transactional Kafka producer factory.
+- `JtaTransactionManager` delegates coordination to a global transaction coordinator when resources are configured for XA.
 
-Tên `transactionManager` là bean name thông thường, **không phải một lời hứa rằng manager bao mọi resource**. Để SQL, message hoặc persistence context tham gia transaction, API được sử dụng phải thực sự lấy resource qua factory/adapter tương thích.
+The bean name `transactionManager` is merely a convention, **not a guarantee that the manager covers every resource**. For SQL, messages, or persistence contexts to participate in a transaction, the API in use must acquire resources through a compatible factory/adapter.
 
-### 2.1. Transaction domain và phạm vi thực thi
+### 2.1. Transaction Domains and Execution Scope
 
-Một imperative local transaction thường ràng buộc resource state với **thread** đang chạy thông qua `TransactionSynchronizationManager`. Nếu code khởi tạo một task mới bằng `@Async` hoặc executor, task đó không tự nhận transaction hiện tại. Nếu một worker Spring Batch chạy trên JVM khác, không có transaction object Java nào được gửi theo message.
+An imperative local transaction normally binds resource state to the **executing thread** via `TransactionSynchronizationManager`. If code spawns a new task via `@Async` or an executor, that task does not inherit the active transaction. If a Spring Batch worker runs in another JVM, no Java transaction object is transmitted over a message.
 
-Transaction có thể bắt đầu logic trước khi JDBC connection vật lý được lấy, tùy manager, lazy proxy và database access. Vì vậy cần phân biệt **transaction lifetime** và **connection hold time**, dù cả hai đều có thể ảnh hưởng throughput và lock contention.
+A transaction may begin logically before a physical JDBC connection is acquired, depending on the manager, lazy proxies, and database access. Therefore, distinguish **transaction lifetime** from **connection hold time**, although both can impact throughput and lock contention.
 
-### 2.2. Sơ đồ các resource boundaries
+### 2.2. Diagram of Resource Boundaries
 
 ~~~mermaid
 flowchart TB
@@ -67,25 +67,25 @@ flowchart TB
     R --> RT["Repository Transaction Manager"]
     RT --> M[("Batch metadata DB")]
     B --> MQ["Message / Kafka / HTTP"]
-    MQ -.-> X["Không tự tham gia DB local transaction"]
+    MQ -.-> X["Does not automatically join local DB transaction"]
 ~~~
 
-Hai đường từ Step tới database metadata và business có thể dùng cùng datasource/manager hoặc hai domain hoàn toàn độc lập. Message/network thường là resource khác và có cơ chế ack/commit riêng.
+The two paths from the Step to the metadata database and business database may share the same datasource/manager or belong to completely independent domains. Messaging/network calls are typically separate resources with their own ack/commit mechanisms.
 
-## 3. Bảng lựa chọn transaction manager theo resource
+## 3. Resource-to-Transaction-Manager Selection Table
 
-| Resource chủ đạo | Manager thông dụng | Phạm vi | Giới hạn phải nhớ |
+| Primary resource | Common manager | Scope | Limitations to remember |
 | --- | --- | --- | --- |
-| JDBC một `DataSource` | `JdbcTransactionManager` hoặc `DataSourceTransactionManager` | SQL qua đúng datasource và transaction-aware connection access | Không tự rollback datasource thứ hai |
-| JPA/Hibernate | `JpaTransactionManager` | `EntityManagerFactory`/persistence context tương ứng | Không tự giao dịch với JPA factory khác hay broker |
-| JMS | `JmsTransactionManager` | Local JMS Session/ConnectionFactory | Không atomic với JDBC database riêng |
-| RabbitMQ | `RabbitTransactionManager` | Rabbit channel transaction | Spring AMQP **không hỗ trợ XA** với DB |
-| Kafka | `KafkaTransactionManager` | Transactional producer thuộc producer factory tương ứng | Không tự atomic với JDBC commit |
-| XA JDBC và XA JMS | `JtaTransactionManager` | Resource được global coordinator enlist đúng | Cần XA-aware factories, coordinator và recovery |
-| In-memory/logic không có transactional resource | `ResourcelessTransactionManager` | Không rollback JDBC/JPA data | Không dùng cho writer cần DB atomicity |
-| R2DBC/reactive processing | `R2dbcTransactionManager` | Reactive transaction theo Reactor context | Không trực tiếp là imperative `PlatformTransactionManager` |
+| Single JDBC `DataSource` | `JdbcTransactionManager` or `DataSourceTransactionManager` | SQL using that exact datasource and transaction-aware connection access | Does not automatically roll back a second datasource |
+| JPA/Hibernate | `JpaTransactionManager` | Corresponding `EntityManagerFactory`/persistence context | Does not automatically transact with another JPA factory or broker |
+| JMS | `JmsTransactionManager` | Local JMS Session/`ConnectionFactory` | Not atomic with a separate JDBC database |
+| RabbitMQ | `RabbitTransactionManager` | Rabbit channel transaction | Spring AMQP **does not support XA** with DB |
+| Kafka | `KafkaTransactionManager` | Transactional producer belonging to the matching producer factory | Not automatically atomic with JDBC commits |
+| XA JDBC and XA JMS | `JtaTransactionManager` | Resources properly enlisted by a global coordinator | Requires XA-aware factories, coordinator, and recovery |
+| In-memory/logic with no transactional resource | `ResourcelessTransactionManager` | Does not roll back JDBC/JPA data | Never use for writers needing DB atomicity |
+| R2DBC/reactive processing | `R2dbcTransactionManager` | Reactive transaction bound to Reactor context | Not directly an imperative `PlatformTransactionManager` |
 
-Tên class/package thường gặp:
+Common class/package names:
 
 ~~~text
 org.springframework.jdbc.support.JdbcTransactionManager
@@ -99,19 +99,19 @@ org.springframework.batch.support.transaction.ResourcelessTransactionManager
 org.springframework.r2dbc.connection.R2dbcTransactionManager
 ~~~
 
-Các dependency JMS/AMQP/Kafka/JPA/R2DBC là **tùy chọn**: không phải cứ có Spring Batch là mọi class ở bảng trên đã nằm trên classpath.
+JMS/AMQP/Kafka/JPA/R2DBC dependencies are **optional**: simply having Spring Batch does not mean all classes in the table above are on the classpath.
 
-### 3.1. Local transaction, global transaction và eventual consistency
+### 3.1. Local Transactions, Global Transactions, and Eventual Consistency
 
-**Local transaction** thường chỉ bảo vệ một transactional resource hoặc transaction domain. Hai local managers commit lần lượt vẫn có khoảng lỗi giữa hai commit.
+A **local transaction** typically protects only one transactional resource or transaction domain. Two local managers committing sequentially still leave a failure window between commits.
 
-**Global transaction/JTA XA** có thể điều phối nhiều resource hỗ trợ XA theo **two-phase commit**, nếu được cấu hình XA và enlist thực sự. Không thể mặc định đưa HTTP API, RabbitMQ hoặc Kafka vào XA chung chỉ vì gọi chúng trong một method.
+A **global transaction/JTA XA** can coordinate multiple XA-capable resources via **two-phase commit**, provided they are configured for XA and genuinely enlisted. You cannot put HTTP APIs, RabbitMQ, or Kafka into a shared XA transaction simply by calling them inside one method.
 
-**Eventual consistency** dùng outbox/inbox, durable state, replay và idempotency để mỗi resource commit riêng nhưng có đường phục hồi. Đây thường là lựa chọn thực tế khi service phải giao tiếp qua HTTP hoặc publish message tới broker không cùng XA domain.
+**Eventual consistency** uses outbox/inbox, durable state, replay, and idempotency so each resource commits independently while retaining a recovery path. This is usually the practical choice when services communicate over HTTP or publish to brokers outside a shared XA domain.
 
-## 4. JobRepository transaction khác Step transaction ở điểm nào?
+## 4. How Does a JobRepository Transaction Differ from a Step Transaction?
 
-Spring Batch chunk-oriented step có hai dependency quan trọng:
+A Spring Batch chunk-oriented step takes two key dependencies:
 
 ~~~java
 @Bean
@@ -129,12 +129,12 @@ public Step processStep(
 }
 ~~~
 
-- `JobRepository` quản lý `JobInstance`, `JobExecution`, `StepExecution` và `ExecutionContext`.
-- `businessTx` điều phối transaction **chunk processing**: read/process/write và cập nhật metadata theo lifecycle của step.
+- `JobRepository` manages `JobInstance`, `JobExecution`, `StepExecution`, and `ExecutionContext`.
+- `businessTx` coordinates the **chunk processing** transaction: read/process/write and metadata updates across the step lifecycle.
 
-Trong Spring Batch 5.2, transaction manager của Step **có thể khác** manager mà `JobRepository` sử dụng. Tài liệu chính thức cảnh báo chính trường hợp này: database nghiệp vụ và batch metadata sẽ **không tự nằm trong cùng một transaction**, nên một lỗi sau khi xử lý có thể dẫn đến item được xử lý lại khi restart.
+In Spring Batch 5.2, the Step's transaction manager **can differ** from the manager used by `JobRepository`. The official documentation specifically warns about this case: the business database and batch metadata will **not automatically participate in the same transaction**, so a failure after processing can cause items to be reprocessed on restart.
 
-### 4.1. Chunk transaction và checkpoint
+### 4.1. Chunk Transactions and Checkpoints
 
 ~~~mermaid
 sequenceDiagram
@@ -145,32 +145,32 @@ sequenceDiagram
     S->>T: BEGIN
     S->>D: Read / Process / Write chunk
     S->>R: Persist StepExecution + ExecutionContext
-    S->>T: COMMIT (hoặc ROLLBACK)
-    Note over D,R: Atomic chỉ khi metadata và business thực sự cùng transaction
+    S->>T: COMMIT (or ROLLBACK)
+    Note over D,R: Atomic only when metadata and business truly share a transaction
 ~~~
 
-Trong chunk-oriented step mặc định, framework cập nhật checkpoint/status trước khi commit chunk theo lifecycle của `TaskletStep`. Nếu repository và writer cùng dùng **một datasource và một transaction manager**, repository operations có thể tham gia cùng local transaction đúng cấu hình.
+In a default chunk-oriented step, the framework updates checkpoints/status before committing the chunk per `TaskletStep` lifecycle. If the repository and writer share **one datasource and one transaction manager**, repository operations can join the same properly configured local transaction.
 
-Nếu repository nằm trên datasource khác, có thể có tình huống:
+If the repository lives on a different datasource, scenarios like this can happen:
 
 ~~~text
-Business database A: chunk data đã COMMIT
-Metadata database B: checkpoint vẫn là trạng thái cũ
+Business database A: chunk data COMMITTED
+Metadata database B: checkpoint still reflects old state
 Process: JVM crash / metadata update failure
-Restart: reader có thể xử lý lại item đã có ở A
+Restart: reader may reprocess items already in A
 ~~~
 
-Ngược lại, khi metadata tiến trước nhưng business write rollback, có rủi ro bỏ sót. Thứ tự và trạng thái cụ thể tùy propagation, point of failure và configuration; **không thiết kế dựa trên một thứ tự commit ngầm định**.
+Conversely, if metadata advances while the business write rolls back, records risk being skipped. Exact order and state depend on propagation, failure point, and configuration; **never build designs relying on an implicit commit order**.
 
-### 4.2. Vì sao checkpoint cần bền vững?
+### 4.2. Why Must Checkpoints Be Durable?
 
-`ExecutionContext` giữ vị trí reader/step state phục vụ restart. Nếu metadata bị mất hoặc không tương ứng với business commits, thuật toán restart không thể tự đoán dữ liệu nào đã xử lý ở resource khác.
+`ExecutionContext` stores reader position/step state for restarts. If metadata is lost or out of sync with business commits, restart logic cannot guess which data was already processed in another resource.
 
-Bảo vệ bằng **source snapshot bất biến, business key idempotent, transaction boundaries được kiểm thử và reconciliation**. Không sửa thủ công trạng thái `BATCH_STEP_EXECUTION` thành `COMPLETED` để che discrepancy.
+Protect with **immutable source snapshots, idempotent business keys, tested transaction boundaries, and reconciliation**. Never manually update `BATCH_STEP_EXECUTION` status to `COMPLETED` to hide discrepancies.
 
-## 5. JDBC: chọn transaction manager theo DataSource
+## 5. JDBC: Choosing a Transaction Manager by DataSource
 
-Với business writer sử dụng `JdbcTemplate`/`JdbcBatchItemWriter` trên một datasource, cấu hình điển hình:
+For business writers using `JdbcTemplate`/`JdbcBatchItemWriter` on a single datasource, a typical configuration is:
 
 ~~~java
 @Bean("ordersTxManager")
@@ -180,17 +180,17 @@ public PlatformTransactionManager ordersTxManager(
 }
 ~~~
 
-`JdbcTransactionManager` là biến thể của `DataSourceTransactionManager` có thêm dịch exception tại commit/rollback. Cả hai quản lý JDBC local transaction trên datasource được cung cấp.
+`JdbcTransactionManager` is a subclass of `DataSourceTransactionManager` that adds exception translation at commit/rollback. Both manage local JDBC transactions on the supplied datasource.
 
-Để resource thực sự tham gia:
+For resources to truly participate:
 
-- `JdbcTemplate`/`NamedParameterJdbcTemplate` dùng đúng datasource đó.
-- Code truy cập connection qua cơ chế Spring-aware, chẳng hạn `DataSourceUtils`, thay vì tạo connection độc lập qua `DriverManager`.
-- Nếu dùng routing datasource, cần kiểm tra datasource đang được chọn theo thread/context và read/write routing.
-- Một driver, reader cursor hoặc transaction manager khác có thể giữ connection riêng; đo lifetime thực.
-- Cùng JDBC URL nhưng hai pools/connections khác nhau **không có nghĩa cùng local transaction**.
+- `JdbcTemplate`/`NamedParameterJdbcTemplate` must use that exact datasource.
+- Code must obtain connections via Spring-aware mechanisms such as `DataSourceUtils`, rather than opening standalone connections via `DriverManager`.
+- If using a routing datasource, verify which datasource is selected per thread/context and check read/write routing.
+- A different driver, reader cursor, or transaction manager may hold a separate connection; measure actual lifetimes.
+- Having the same JDBC URL across two separate pools/connections **does not mean sharing the same local transaction**.
 
-### 5.1. TransactionTemplate: ranh giới có chủ đích
+### 5.1. `TransactionTemplate`: Intentional Boundaries
 
 ~~~java
 @Service
@@ -211,8 +211,8 @@ public class OrderOrchestrator {
     public void process(long orderId) {
         tx.executeWithoutResult(s -> orders.markPending(orderId));
 
-        // Đã COMMIT transaction thứ nhất, miễn là caller
-        // không giữ outer transaction qua method này.
+        // First transaction already COMMITTED, provided the caller
+        // does not hold an outer transaction across this method.
         remote.callWithIdempotencyKey(orderId, "op-" + orderId);
 
         tx.executeWithoutResult(s -> orders.markReady(orderId));
@@ -220,17 +220,17 @@ public class OrderOrchestrator {
 }
 ~~~
 
-`OrderDao` và `RemoteService` là kiểu minh họa của ứng dụng. Mẫu này phải được chạy **ngoài outer chunk/tasklet transaction**; nếu đã có một transaction `REQUIRED` của cùng manager bao quanh, các `TransactionTemplate` mặc định có thể tham gia outer transaction và call mạng lại nằm trong transaction dài. Cần durable work state, retry, fencing và reconciliation để phục hồi crash giữa ba bước, không chỉ ba dòng code.
+`OrderDao` and `RemoteService` are illustrative application types. This pattern must run **outside an outer chunk/tasklet transaction**; if a `REQUIRED` transaction from the same manager already wraps it, default `TransactionTemplate` calls may join that outer transaction and put the network call back inside a long transaction. You also need durable work state, retries, fencing, and reconciliation to recover crashes across the three steps—not just three lines of code.
 
-### 5.2. Reader DB A và writer DB B
+### 5.2. Reader on DB A and Writer on DB B
 
-Một Step có thể đọc datasource A và ghi datasource B. Nếu manager chunk quản lý B, việc đọc A **không tự tham gia transaction B**. Không mặc định rollback B làm cursor/snapshot của A “quay lại” chính xác.
+A Step can read from datasource A and write to datasource B. If the chunk manager governs B, reading A **does not automatically join transaction B**. Never assume rolling back B precisely “rewinds” A's cursor/snapshot.
 
-Đối với data migration lớn, thường có thể dùng **immutable snapshot ở A + upsert idempotent ở B + JobRepository checkpoint**, thay vì yêu cầu XA qua hai database khi không thật sự cần atomic consistency thời điểm.
+For large data migrations, you can often use **an immutable snapshot on A + idempotent upserts on B + `JobRepository` checkpoints**, rather than demanding XA across two databases when strict point-in-time atomicity is not truly required.
 
-## 6. JPA/Hibernate: dùng manager đúng EntityManagerFactory
+## 6. JPA/Hibernate: Match the Manager to the `EntityManagerFactory`
 
-Khi Step ghi entity bằng JPA, transaction manager thường nên là `JpaTransactionManager` của đúng `EntityManagerFactory`:
+When a Step writes entities with JPA, the transaction manager should normally be a `JpaTransactionManager` for the exact `EntityManagerFactory`:
 
 ~~~java
 @Bean("billingJpaTxManager")
@@ -254,21 +254,21 @@ public Step billingJpaStep(
 }
 ~~~
 
-`BillingEntity`/`JpaItemWriter` và factory được cấu hình nơi khác. `JpaTransactionManager` hiểu JPA persistence context/flush; chọn nhầm `JdbcTransactionManager` cho JPA writer có thể làm JPA operations không tham gia transaction mong muốn, gặp `TransactionRequiredException` hoặc commit không đúng ranh giới.
+`BillingEntity`/`JpaItemWriter` and the factory are configured elsewhere. `JpaTransactionManager` understands the JPA persistence context and flushing; mistakenly picking `JdbcTransactionManager` for a JPA writer can keep JPA operations out of the intended transaction, trigger `TransactionRequiredException`, or commit at the wrong boundary.
 
-Một `JpaTransactionManager` có thể phối hợp `JdbcTemplate` dùng **cùng datasource JDBC** trong các cấu hình provider/dialect phù hợp; điều này không tự gom nhiều persistence units khác nhau thành một atomic transaction.
+A `JpaTransactionManager` can coordinate a `JdbcTemplate` using **the same JDBC datasource** under compatible provider/dialect setups; this still does not combine multiple distinct persistence units into a single atomic transaction.
 
-### 6.1. Flush và memory trong chunk
+### 6.1. Flushing and Memory Inside a Chunk
 
-- `persist/merge` có thể giữ entities trong persistence context đến khi flush.
-- Lỗi constraint đôi khi xuất hiện ở flush/commit, không phải ngay sau `save()`.
-- Nếu persistence context giữ nhiều entities, heap/GC tăng theo chunk.
-- JPA `EntityManager` không an toàn khi được dùng chung từ nhiều chunk threads; cần scoped/transaction-bound EntityManager đúng.
-- Tối ưu chunk size, batching/flush/clear theo writer implementation và benchmark thật, không chỉ tăng threads.
+- `persist/merge` can retain entities in the persistence context until flush.
+- Constraint errors sometimes surface at flush/commit rather than immediately upon `save()`.
+- If the persistence context retains many entities, heap/GC pressure grows with chunk size.
+- A JPA `EntityManager` is not safe when shared across multiple chunk threads; use properly scoped/transaction-bound `EntityManager` instances.
+- Tune chunk size and batching/flush/clear according to your writer implementation and real benchmarks rather than merely adding threads.
 
-## 7. Hai DataSource: metadata và business dùng hai transaction managers
+## 7. Two DataSources: Metadata and Business Use Two Transaction Managers
 
-Nhiều ứng dụng tách batch metadata và business data:
+Many applications separate batch metadata from business data:
 
 ~~~text
 batchDataSource:
@@ -283,9 +283,9 @@ businessDataSource:
   business_outbox
 ~~~
 
-Nếu hai datasource/transaction managers khác nhau, **không có transaction coordinator chung** theo mặc định.
+When the two datasources/transaction managers differ, **there is no shared transaction coordinator** by default.
 
-### 7.1. Cấu hình Spring Batch 5.2 với qualifier rõ ràng
+### 7.1. Spring Batch 5.2 Configuration with Explicit Qualifiers
 
 ~~~java
 import javax.sql.DataSource;
@@ -308,8 +308,8 @@ import org.springframework.transaction.PlatformTransactionManager;
         transactionManagerRef = "batchTxManager")
 public class BatchResourceConfig {
 
-    // batchDataSource/businessDataSource phải được định nghĩa ở
-    // datasource configuration riêng với driver, credentials và pools.
+    // batchDataSource/businessDataSource must be defined in a separate
+    // datasource configuration with drivers, credentials, and pools.
 
     @Bean("batchTxManager")
     public PlatformTransactionManager batchTxManager(
@@ -338,29 +338,29 @@ public class BatchResourceConfig {
 }
 ~~~
 
-`OrderRow` và datasource beans là thành phần ứng dụng cung cấp, không phải chương trình copy-run nguyên vẹn. Nếu dùng Spring Boot, `@EnableBatchProcessing` có thể tương tác với auto-configuration của Boot; cần kiểm tra bean nào thực sự được tạo và transaction manager của repository. `@Qualifier` giúp tránh inject nhầm bean khi có nhiều `PlatformTransactionManager`.
+`OrderRow` and datasource beans are application-supplied components, not a complete copy-run program. When using Spring Boot, `@EnableBatchProcessing` can interact with Boot auto-configuration; verify which beans are actually created and which transaction manager backs the repository. `@Qualifier` prevents injecting the wrong bean when multiple `PlatformTransactionManager` beans exist.
 
-### 7.2. Failure window giữa hai commit
+### 7.2. Failure Window Between Two Commits
 
-| Trạng thái khi crash | Business data | JobRepository checkpoint | Hậu quả |
+| Crash state | Business data | `JobRepository` checkpoint | Consequence |
 | --- | --- | --- | --- |
-| Cả hai chưa commit | Không có chunk mới | Cũ | Retry bình thường nếu input ổn định |
-| Business commit, checkpoint cũ | Đã ghi | Chưa tiến | **Replay/duplicate** nếu writer không idempotent |
-| Checkpoint tiến trước, business rollback | Chưa ghi | Có vẻ đã tiến | **Bỏ sót** dữ liệu nếu không phục hồi đặc biệt |
-| Cả hai commit | Đã ghi | Đã tiến | Trạng thái mong đợi |
-| Không chắc chắn | Không rõ | Không rõ | Dùng audit/reconciliation, không sửa metadata mù |
+| Neither committed | No new chunk | Old | Normal retry if input is stable |
+| Business committed, old checkpoint | Written | Not advanced | **Replay/duplicates** if writer is not idempotent |
+| Checkpoint advanced, business rolled back | Not written | Appears advanced | **Skipped** data without special recovery |
+| Both committed | Written | Advanced | Expected state |
+| Uncertain | Unknown | Unknown | Use audit/reconciliation; never blindly edit metadata |
 
-Tài liệu chính thức Spring Batch 5.2 nêu rõ: Step manager khác repository manager hợp lệ, nhưng hai DB không còn cùng transaction. Không thiết kế “chắc chắn business commit trước metadata” hay ngược lại; đường lỗi thực phụ thuộc transaction participation và thời điểm flush/commit.
+Spring Batch 5.2 official documentation explicitly notes: a Step manager differing from the repository manager is valid, yet the two DBs no longer share a transaction. Do not design assuming “business definitely commits before metadata” or vice versa; actual failure paths depend on transaction participation and flush/commit timing.
 
-### 7.3. Khi metadata và business cùng datasource
+### 7.3. When Metadata and Business Share a DataSource
 
-Có thể cấu hình cùng datasource **và cùng transaction manager** cho Step và JobRepository để metadata updates trong chunk tham gia cùng local transaction. Kiểm tra resource binding, repository advice, propagation và writer transaction tham gia thực sự.
+You can configure the same datasource **and the same transaction manager** for both Step and `JobRepository` so chunk metadata updates participate in the same local transaction. Verify resource binding, repository advice, propagation, and actual writer transaction participation.
 
-Cùng server/URL/username **không đủ** nếu dùng hai pools/connections/manager độc lập. Ngoài ra, message/file/HTTP side effects vẫn nằm ngoài phạm vi JDBC transaction.
+Sharing a server/URL/username **is not enough** if two separate pools/connections/managers are used. Furthermore, message/file/HTTP side effects still remain outside the JDBC transaction boundary.
 
-## 8. Nhiều manager và @Transactional
+## 8. Multiple Managers and `@Transactional`
 
-Với nhiều manager trong Spring context, hãy chỉ định rõ trên các service:
+With multiple managers in a Spring context, specify the target manager explicitly on services:
 
 ~~~java
 @Service
@@ -386,38 +386,38 @@ public class DomainServices {
 }
 ~~~
 
-Hai method commit độc lập; nếu gọi `updateBusiness` rồi `appendAudit`, lỗi trong audit không tự rollback business đã commit. Không thêm annotation ngoài rồi tuyên bố atomic nếu outer manager chỉ quản lý một resource.
+The two methods commit independently; if you call `updateBusiness` then `appendAudit`, an audit failure does not automatically roll back the already-committed business update. Never add an outer annotation and claim atomicity if the outer manager governs only one resource.
 
-### 8.1. Propagation khác transaction domain
+### 8.1. Propagation Across Different Transaction Domains
 
-- `REQUIRED`: tham gia transaction hiện hành của **manager tương ứng**, nếu có.
-- `REQUIRES_NEW`: mở transaction độc lập; có thể giữ/suspend outer resources và cần thêm connection.
-- `NESTED`: phụ thuộc savepoint support của resource; không mặc định có ở JPA/JTA.
-- `NOT_SUPPORTED`: suspend một transaction phù hợp; không nhất thiết commit hoặc giải phóng locks/connection trước đó.
+- `REQUIRED`: joins an active transaction of **the matching manager**, if one exists.
+- `REQUIRES_NEW`: opens an independent transaction; may hold/suspend outer resources and require another connection.
+- `NESTED`: depends on resource savepoint support; not available by default in JPA/JTA.
+- `NOT_SUPPORTED`: suspends a matching transaction; does not necessarily commit or release prior locks/connections.
 
-Nếu method bên trong chunk chọn **manager khác**, có thể có hai transaction domains đồng thời trên cùng thread. Đó không phải một global transaction.
+If a method inside a chunk selects a **different manager**, two concurrent transaction domains can exist on the same thread. That is not a single global transaction.
 
-### 8.2. Spring proxy và self-invocation
+### 8.2. Spring Proxies and Self-Invocation
 
-`@Transactional` ở proxy mode mặc định chỉ được kích hoạt khi lời gọi **đi qua Spring proxy**. Gọi `this.appendAudit(...)` trong cùng bean có thể bỏ qua annotation của method được gọi. Integration test phải lấy bean từ context và kiểm tra rollback thật, không chỉ gọi trực tiếp instance mới tạo bằng `new`.
+In default proxy mode, `@Transactional` triggers only when calls **pass through the Spring proxy**. Calling `this.appendAudit(...)` within the same bean can bypass the callee's annotation. Integration tests must fetch beans from the Spring context and test real rollbacks rather than directly instantiating with `new`.
 
-### 8.3. @Async/Executor không kế thừa local transaction
+### 8.3. `@Async`/Executors Do Not Inherit Local Transactions
 
 ~~~java
 @Transactional("businessTxManager")
 public void updateThenDispatch() {
     orders.update(...);
     executor.execute(() -> publishEvent(...));
-    // Thread mới có thể chạy trước khi DB commit,
-    // không tự mang transaction hiện tại.
+    // New thread may run before DB commit and
+    // does not automatically inherit the current transaction.
 }
 ~~~
 
-Đây là pseudocode cho anti-pattern. Ngay cả `@TransactionalEventListener(phase=AFTER_COMMIT)` cũng không làm sự kiện bền vững nếu JVM chết ngay sau DB commit; với dữ liệu quan trọng, cần transactional outbox.
+This is pseudocode for an anti-pattern. Even `@TransactionalEventListener(phase=AFTER_COMMIT)` does not make events durable if the JVM dies right after DB commit; for critical data, use a transactional outbox.
 
-## 9. Transaction attributes và rollback rules
+## 9. Transaction Attributes and Rollback Rules
 
-Spring Batch có thể cấu hình timeout, isolation và propagation trên transaction chunk:
+Spring Batch allows configuring timeout, isolation, and propagation on chunk transactions:
 
 ~~~java
 import org.springframework.transaction.TransactionDefinition;
@@ -439,11 +439,11 @@ Step step = new StepBuilder("updateStep", jobRepository)
         .build();
 ~~~
 
-Code là fragment cấu hình, không tự khai báo `JobRepository`, `businessTxManager`, reader/writer. Timeout transaction **không** tự hủy mọi HTTP call bị block; cần request deadline của client mạng.
+This code is a configuration fragment and does not declare `JobRepository`, `businessTxManager`, reader, or writer. Transaction timeout **does not** automatically abort blocking HTTP calls; network client request deadlines are still required.
 
-### 9.1. Exception không phải lúc nào cũng tự rollback
+### 9.1. Exceptions Do Not Always Roll Back Automatically
 
-Với Spring `@Transactional`, mặc định exception kiểu `RuntimeException` hoặc `Error` kích hoạt rollback; checked exception có thể cần `rollbackFor`. Spring Batch cũng có logic rollback/retry/skip theo chính sách Step, nên phải kiểm thử hành vi cuối cùng thay vì suy từ annotation đơn lẻ.
+With Spring `@Transactional`, by default `RuntimeException` or `Error` triggers rollback; checked exceptions may require `rollbackFor`. Spring Batch also applies rollback/retry/skip logic per Step policy, so test final behavior rather than guessing from a single annotation.
 
 ~~~java
 @Transactional(
@@ -456,15 +456,15 @@ public void writeValidated(OrderRow row)
 }
 ~~~
 
-Nếu code nuốt exception và trả thành công, interceptor có thể commit. Với `REQUIRES_NEW`, inner transaction có thể commit trước khi outer chunk rollback; hãy tránh “commit per item” độc lập trong một chunk nếu mục tiêu là atomic chunk write.
+If code swallows an exception and returns normally, the interceptor may commit. With `REQUIRES_NEW`, an inner transaction can commit before the outer chunk rolls back; avoid independent “commit per item” inside a chunk when atomic chunk writes are the goal.
 
-## 10. Resource transactions trong messaging: JMS, RabbitMQ và Kafka
+## 10. Resource Transactions in Messaging: JMS, RabbitMQ, and Kafka
 
-Cần phân biệt **message transport transaction/ack** với **database transaction**.
+Distinguish **message transport transactions/acks** from **database transactions**.
 
-### 10.1. JMS: local JMS Session
+### 10.1. JMS: Local JMS Session
 
-`JmsTransactionManager` quản lý local Session transaction của một JMS `ConnectionFactory`:
+`JmsTransactionManager` manages local Session transactions for a JMS `ConnectionFactory`:
 
 ~~~java
 @Bean("jmsTxManager")
@@ -474,13 +474,13 @@ public PlatformTransactionManager jmsTxManager(
 }
 ~~~
 
-Listener/container/template phải cấu hình để dùng đúng transactional session. JMS message có thể redeliver khi session rollback, nhưng SQL của một JDBC datasource riêng **không tự rollback** khi JMS transaction rollback.
+Listeners/containers/templates must be configured to use the transactional session properly. JMS messages can be redelivered when a session rolls back, yet SQL on a separate JDBC datasource **does not automatically roll back** when the JMS transaction rolls back.
 
-Nếu yêu cầu atomic giữa JMS và database, có thể xem xét `JtaTransactionManager` với **XA-capable JMS ConnectionFactory và XA JDBC datasource** được coordinator enlist. Nếu không, dùng at-least-once delivery, idempotent JDBC writes và durable inbox/outbox.
+If atomicity between JMS and a database is required, consider `JtaTransactionManager` with an **XA-capable JMS `ConnectionFactory` and XA JDBC datasource** enlisted by a coordinator. Otherwise, use at-least-once delivery, idempotent JDBC writes, and durable inbox/outbox.
 
-### 10.2. RabbitMQ: local channel, không XA
+### 10.2. RabbitMQ: Local Channel, No XA
 
-`RabbitTransactionManager` quản lý local transaction của Rabbit connection/channel:
+`RabbitTransactionManager` manages local transactions on Rabbit connections/channels:
 
 ~~~java
 @Bean("rabbitTxManager")
@@ -490,11 +490,11 @@ public PlatformTransactionManager rabbitTxManager(
 }
 ~~~
 
-Spring AMQP nêu rõ manager này **không hỗ trợ XA** để chia sẻ atomic transaction giữa Rabbit và JDBC. Queue durable, message persistence, publisher confirms, acknowledgements và local channel transaction giải quyết các loại lỗi khác nhau. Không coi chúng như một nút “exactly-once nghiệp vụ”.
+Spring AMQP explicitly states this manager **does not support XA** to share an atomic transaction between Rabbit and JDBC. Durable queues, message persistence, publisher confirms, acknowledgements, and local channel transactions address different failure modes. Never treat them as a “business exactly-once” button.
 
-### 10.3. Kafka: producer transaction không phải JDBC transaction
+### 10.3. Kafka: Producer Transactions Are Not JDBC Transactions
 
-`KafkaTransactionManager` quản lý Kafka producer transaction của một `ProducerFactory` đã cấu hình transactional:
+`KafkaTransactionManager` manages Kafka producer transactions for a `ProducerFactory` configured as transactional:
 
 ~~~java
 @Bean("kafkaTxManager")
@@ -504,71 +504,71 @@ public KafkaTransactionManager<String, String> kafkaTxManager(
 }
 ~~~
 
-Producer cần `transactionIdPrefix` phù hợp và mỗi application instance phải tuân thủ yêu cầu uniqueness/fencing của Kafka. `KafkaTemplate` phải dùng factory tương ứng để tham gia transaction.
+The producer requires an appropriate `transactionIdPrefix`, and each application instance must respect Kafka's uniqueness/fencing requirements. `KafkaTemplate` must use the matching factory to participate in the transaction.
 
-Spring Kafka hỗ trợ **transaction synchronization** khi một JDBC transaction manager đang active. Trong một số flow, DB commit trước rồi Kafka transaction commit sau. Nếu Kafka commit lỗi **sau khi DB đã commit**, không thể hoàn tác DB bằng synchronization. Có thể điều chỉnh thứ tự commit qua các transaction boundaries trong một số trường hợp, nhưng **hai local commits vẫn có failure window**.
+Spring Kafka supports **transaction synchronization** when a JDBC transaction manager is active. In some flows, the DB commits first and then the Kafka transaction commits. If the Kafka commit fails **after the DB has committed**, synchronization cannot undo the DB. Commit ordering across transaction boundaries can be adjusted in some setups, yet **two local commits still leave a failure window**.
 
 ~~~text
 DB:     BEGIN -> UPDATE -> COMMIT OK
 Kafka:  BEGIN -> SEND   -> COMMIT FAIL
 
-Kết quả: DB đã commit, Kafka chưa commit.
-Không thể gọi rollback của Kafka để đảo ngược DB.
+Result: DB committed, Kafka did not commit.
+You cannot invoke Kafka rollback to reverse the DB.
 ~~~
 
-Nếu cần “DB commit thì message cuối cùng sẽ được phát”, hãy ưu tiên **transactional outbox** cùng database với business write, rồi publish qua Kafka với retry/dedupe.
+If you need “when DB commits, the message is eventually published”, prefer a **transactional outbox** in the same database as the business write, then publish to Kafka with retries/deduplication.
 
-### 10.4. Kafka consumer offsets không phải checkpoint Spring Batch
+### 10.4. Kafka Consumer Offsets Are Not Spring Batch Checkpoints
 
-Kafka offsets, `JobRepository` checkpoint và business DB rows thuộc các state systems khác nhau. JDBC rollback không tự rollback offset đã commit, trừ khi pipeline có cơ chế phối hợp phù hợp. Với Kafka reader trong batch, cần định nghĩa source cutoff, end offsets, redelivery và idempotent writer; không giả định đọc topic sống tương đương snapshot bất biến.
+Kafka offsets, `JobRepository` checkpoints, and business DB rows belong to separate state systems. A JDBC rollback does not automatically roll back committed offsets unless the pipeline uses explicit coordination. For Kafka readers in batch jobs, define source cutoffs, end offsets, redelivery handling, and idempotent writers; never assume reading a live topic equals an immutable snapshot.
 
-## 11. Khi nào cần JTA/XA cho nhiều resource?
+## 11. When Do You Need JTA/XA Across Multiple Resources?
 
-`JtaTransactionManager` là Spring adapter tới một **global transaction coordinator**. Muốn một transaction atomic qua hai XA-capable databases hoặc một XA JDBC resource và XA JMS, phải đáp ứng đồng thời:
+`JtaTransactionManager` is Spring's adapter to a **global transaction coordinator**. Achieving an atomic transaction across two XA-capable databases or an XA JDBC resource and XA JMS requires all of the following simultaneously:
 
-1. Có một JTA transaction coordinator hoạt động, với transaction log và recovery phù hợp.
-2. Cả hai resource factories được cấu hình **XA-capable**; không dùng JDBC pool hoặc JMS factory không XA rồi suy diễn có XA.
-3. Các operations thực sự enlist vào cùng global transaction; kiểm tra bằng integration test.
-4. Driver/provider và isolation/timeout hỗ trợ cấu hình cần thiết.
-5. Có runbook cho coordinator crash, heuristic outcomes và in-doubt transactions.
-6. Chi phí two-phase commit (2PC) còn chấp nhận được so với SLA và lock budget.
+1. An active JTA transaction coordinator with proper transaction logs and recovery.
+2. Both resource factories configured as **XA-capable**; never use non-XA JDBC pools or JMS factories and assume XA works.
+3. Operations genuinely enlisted in the same global transaction; verify via integration tests.
+4. Drivers/providers, isolation levels, and timeouts supporting the required configuration.
+5. Runbooks for coordinator crashes, heuristic outcomes, and in-doubt transactions.
+6. Two-phase commit (2PC) overhead acceptable within SLA and lock budgets.
 
 ~~~mermaid
 flowchart TB
     C["JTA Coordinator"] --> XA["XA JDBC Resource A"]
     C --> XB["XA JDBC Resource B"]
-    C --> JM["XA JMS Resource (nếu có)"]
+    C --> JM["XA JMS Resource (if any)"]
     XA --> P["Prepare / vote"]
     XB --> P
     JM --> P
     P --> F["Commit / rollback / recovery"]
 ~~~
 
-Hai phase ở mức khái niệm:
+Two conceptual phases:
 
-- **Prepare:** coordinator hỏi các resource có sẵn sàng commit không, lưu trạng thái recovery.
-- **Commit/rollback:** coordinator ra quyết định cuối cùng và phải có khả năng phục hồi các transaction dang dở sau crash.
+- **Prepare:** the coordinator asks resources whether they are ready to commit and persists recovery state.
+- **Commit/rollback:** the coordinator makes the final decision and must be able to recover in-flight transactions after a crash.
 
-### 11.1. XA không phải miễn phí
+### 11.1. XA Is Not Free
 
-- Tăng round trips, transaction log, khả năng giữ lock lâu và độ phức tạp vận hành.
-- Có trạng thái **in-doubt** hoặc heuristic mixed outcome khi resource/coordinator hỏng.
-- Không mọi driver/pool hoặc infrastructure có cấu hình XA đúng.
-- HTTP API bên ngoài và nhiều broker không hỗ trợ XA.
-- Rollback ở database không nhất thiết hoàn tác một email hoặc charge đã gửi.
-- Cần kiểm thử failover/recovery của **coordinator**, không chỉ Step restart.
+- Adds round trips, transaction logging, longer lock retention, and operational complexity.
+- Introduces **in-doubt** states or heuristic mixed outcomes when resources/coordinators fail.
+- Not all drivers, pools, or cloud infrastructures properly support XA.
+- External HTTP APIs and many brokers do not support XA.
+- Database rollback does not undo an already-sent email or payment charge.
+- Must test **coordinator** failover/recovery, not just Step restarts.
 
-**JTA/XA đáng xem xét** khi yêu cầu atomicity qua nhiều XA-capable resource thực sự bắt buộc và đội vận hành đủ năng lực quản lý. Nếu không, staging + outbox/inbox + idempotency thường ít phụ thuộc vào distributed locks hơn.
+**JTA/XA is worth considering** when atomicity across multiple XA-capable resources is strictly mandatory and operations teams can manage it. Otherwise, staging + outbox/inbox + idempotency usually rely far less on distributed locks.
 
-### 11.2. ChainedTransactionManager không tạo atomicity
+### 11.2. `ChainedTransactionManager` Does Not Provide Atomicity
 
-Một “chained transaction manager” gọi commit lần lượt trên local manager A rồi local manager B không có prepare/commit coordination thật. Nếu A đã commit nhưng B lỗi, A không thể rollback chỉ bằng cách gọi thêm `rollback()`.
+A “chained transaction manager” that sequentially commits local manager A and then local manager B lacks real prepare/commit coordination. If A commits and B fails, A cannot be rolled back simply by calling `rollback()` afterward.
 
-Một số chained manager trong hệ sinh thái Spring đã deprecated. **Không coi chain hoặc transaction synchronization là phép thay thế XA** nếu nghiệp vụ đòi “cả hai cùng commit hoặc không nơi nào commit”.
+Several chained managers in the Spring ecosystem have been deprecated. **Never treat chaining or transaction synchronization as a substitute for XA** when business rules demand “both commit or neither commits”.
 
-## 12. Transactional outbox: dùng một JDBC transaction để tránh dual write
+## 12. Transactional Outbox: Using One JDBC Transaction to Avoid Dual Writes
 
-Khi Spring Batch cần cập nhật business DB **và** publish Kafka/Rabbit event, một giải pháp mạnh là viết **business state + outbox event trong cùng transaction DB**. Sau commit, dispatcher riêng gửi message ở ngoài database transaction.
+When Spring Batch must update a business DB **and** publish Kafka/Rabbit events, a robust solution is writing **business state + outbox event in the same DB transaction**. After commit, a separate dispatcher sends messages outside the database transaction.
 
 ~~~mermaid
 sequenceDiagram
@@ -581,15 +581,15 @@ sequenceDiagram
     W->>D: INSERT outbox event
     W->>D: COMMIT
     X->>D: Claim pending event, COMMIT
-    X->>B: Publish event (ngoài DB TX)
+    X->>B: Publish event (outside DB TX)
     B-->>X: Confirm / response
-    X->>D: Mark SENT trong TX ngắn
-    Note over X,B: Crash sau publish trước SENT có thể phát lại event
+    X->>D: Mark SENT in short TX
+    Note over X,B: Crash after publish before SENT can resend event
 ~~~
 
-**Điều kiện tiên quyết:** business rows và outbox rows phải nằm trong cùng transactional resource mà Step writer manager đang quản lý. Nếu outbox table ở datasource khác hoặc publish message trong transaction callback trước commit, vấn đề atomicity vẫn tồn tại.
+**Prerequisite:** business rows and outbox rows must reside in the same transactional resource managed by the Step writer's manager. If the outbox table is on another datasource or messages are published inside a pre-commit callback, the atomicity gap remains.
 
-### 12.1. Schema ví dụ PostgreSQL
+### 12.1. Example PostgreSQL Schema
 
 ~~~sql
 CREATE TABLE order_projection (
@@ -608,9 +608,9 @@ CREATE TABLE order_outbox (
 );
 ~~~
 
-Khóa `(order_id,source_version,event_type)` là một **idempotency key** khả thi cho ví dụ. Nếu cùng version mà payload khác nhau, phải báo conflict; `ON CONFLICT DO NOTHING` không tự xác nhận hai payload có nội dung giống nhau.
+The key `(order_id,source_version,event_type)` is a viable **idempotency key** for this example. If payloads differ at the same version, raise a conflict; `ON CONFLICT DO NOTHING` does not automatically verify identical payload contents.
 
-### 12.2. ItemWriter ghi hai bảng trong một transaction
+### 12.2. `ItemWriter` Writing Two Tables in One Transaction
 
 ~~~java
 import java.math.BigDecimal;
@@ -670,14 +670,14 @@ public class ProjectionAndOutboxWriter
     }
 
     private String makePayload(ProjectedOrder row) {
-        // Ví dụ minh họa JSON; production dùng serializer/schema version.
+        // Illustrative JSON; production uses a serializer/versioned schema.
         return "{\"orderId\":" + row.orderId()
                 + ",\"version\":" + row.sourceVersion() + "}";
     }
 }
 ~~~
 
-Writer không tự mở transaction: Spring Batch Step phải truyền **`businessTxManager` dùng cùng datasource với `businessJdbcTemplate`**.
+The writer does not open transactions itself: the Spring Batch Step must pass **`businessTxManager` sharing the same datasource as `businessJdbcTemplate`**.
 
 ~~~java
 @Bean
@@ -695,21 +695,21 @@ public Step projectAndNotifyStep(
 }
 ~~~
 
-Với đúng resource và local transaction, nếu writer ném exception giữa projection upsert và outbox insert, **cả hai thay đổi của chunk rollback**. Nếu một update là no-op do replay same/older version, outbox uniqueness vẫn bảo vệ event ID logic; cần thêm quy tắc detect version conflict.
+With the right resource and local transaction, if the writer throws an exception between the projection upsert and the outbox insert, **both changes in the chunk roll back**. If an update is a no-op due to replaying the same/older version, outbox uniqueness still guards the logical event ID; add rules to detect version conflicts.
 
-### 12.3. Dispatcher phát message sau commit
+### 12.3. Dispatcher Publishes Messages After Commit
 
-Dispatcher đọc các outbox rows chưa gửi, claim theo lease/`SKIP LOCKED` bằng **DB transaction ngắn**, commit, publish ra broker, rồi đánh dấu SENT trong một transaction khác.
+The dispatcher reads unsent outbox rows, claims them via lease/`SKIP LOCKED` in a **short DB transaction**, commits, publishes to the broker, and then marks `SENT` in another transaction.
 
-Nếu publish thành công nhưng process chết **trước khi đánh dấu SENT**, message có thể được gửi lại. Vì vậy:
+If publishing succeeds yet the process dies **before marking `SENT`**, the message may be sent again. Therefore:
 
-- Dùng event identity ổn định từ business key/version.
-- Consumer phải hỗ trợ dedupe hoặc idempotency.
-- Outbox retention/cleanup không được xóa row trước khi có evidence xử lý phù hợp.
-- Theo dõi tuổi pending events, số lần retry, DLQ, lỗi publisher confirm và ETA.
-- Không giữ DB connection/row lock trong lúc đợi broker lâu.
+- Use a stable event identity derived from business keys/versions.
+- Consumers must support deduplication or idempotency.
+- Outbox retention/cleanup must not purge rows before proper processing evidence exists.
+- Monitor pending event age, retry counts, DLQs, publisher confirm errors, and ETAs.
+- Never hold DB connections/row locks while waiting on slow brokers.
 
-### 12.4. Inbox/dedupe ở phía nhận
+### 12.4. Receiver-Side Inbox/Deduplication
 
 ~~~sql
 CREATE TABLE consumed_event (
@@ -723,128 +723,128 @@ CREATE TABLE consumed_event (
 );
 ~~~
 
-Consumer cần ghi marker dedupe **trong cùng transaction với DB side effect mà marker bảo vệ**. Nếu marker commit trước nhưng business write rollback, hệ thống có thể đánh dấu đã xử lý trong khi kết quả còn thiếu. Nếu business write commit nhưng marker chưa commit, redelivery có thể nhân đôi effect. Trong cùng database transaction, unique key và business write có thể commit/rollback cùng nhau.
+The consumer must insert the dedupe marker **in the same transaction as the DB side effects it protects**. If the marker commits first while the business write rolls back, the system can mark an event processed while outputs are missing. If the business write commits while the marker does not, redelivery can double the effect. Inside the same database transaction, unique keys and business writes commit/roll back together.
 
-Với email, HTTP thanh toán, object storage hoặc database khác, local inbox table **không tự mang atomicity tới hệ thống đích**: vẫn cần idempotency key hoặc reconciliation phù hợp.
+For emails, payment HTTP calls, object storage, or other databases, a local inbox table **does not carry atomicity to the target system**: matching idempotency keys or reconciliation remain necessary.
 
-## 13. Resource không rollback theo JDBC: file, object storage, HTTP
+## 13. Resources That Do Not Roll Back with JDBC: Files, Object Storage, HTTP
 
-Không phải mọi `ItemWriter` đều có transaction participation kiểu JDBC:
+Not every `ItemWriter` participates in JDBC-style transactions:
 
-- File writer có thể append bytes nhưng không tự xóa bytes khi JDBC transaction rollback.
-- Object storage upload thành công không bị rollback bằng `JdbcTransactionManager.rollback()`.
-- HTTP POST có thể đã tạo charge ngay cả khi worker nhận timeout và chunk rollback.
-- Kafka/Rabbit publish có thể đã đến broker dù DB writer thất bại.
-- Một datasource thứ hai có thể đã commit riêng khi Step dùng một local manager khác.
+- File writers may append bytes that do not vanish when a JDBC transaction rolls back.
+- Succeeded object storage uploads are not undone by `JdbcTransactionManager.rollback()`.
+- An HTTP POST may already create a charge even if the worker times out and the chunk rolls back.
+- Kafka/Rabbit publishes may reach the broker even if the DB writer fails.
+- A second datasource may commit independently when the Step uses a different local manager.
 
-### 13.1. Mẫu xử lý với file/object storage
+### 13.1. Pattern for Files/Object Storage
 
-- Ghi vào **temporary object/path** có tên gắn JobExecution/partition hoặc run version.
-- Kiểm tra số lượng, checksum, schema/manifest và business invariants.
-- Publish bằng **commit marker/manifest version** sau khi toàn bộ output đã hợp lệ.
-- Retry/idempotency dựa trên stable object key hoặc source version.
-- Dọn temporary output thất bại bằng runbook có retention, không nhầm rác tạm với dữ liệu đã publish.
+- Write to a **temporary object/path** named with the `JobExecution`/partition or run version.
+- Verify counts, checksums, schemas/manifests, and business invariants.
+- Publish via a **commit marker/manifest version** once all outputs are valid.
+- Base retry/idempotency on stable object keys or source versions.
+- Clean up failed temporary outputs via a retention runbook, never confusing temporary artifacts with published data.
 
-Không suy rằng `@Transactional` bao một method ghi file làm file system tự rollback.
+Never assume `@Transactional` around a file-writing method makes the filesystem roll back automatically.
 
-### 13.2. Không giữ transaction qua network call
+### 13.2. Never Hold a Transaction Across a Network Call
 
-Nếu `ItemProcessor` hoặc `ItemWriter` gọi API bên ngoài **trong transaction chunk**, transaction DB có thể kéo dài theo HTTP p99, giữ connection/locks và tăng contention khi tăng concurrency.
+If `ItemProcessor` or `ItemWriter` calls an external API **inside a chunk transaction**, the DB transaction can stretch to HTTP p99 latency, holding connections/locks and worsening contention as concurrency grows.
 
-Một thiết kế tốt hơn trong nhiều trường hợp:
+A better design in many cases:
 
 ~~~text
-TX ngắn #1: Claim + persist operation key -> COMMIT
-No DB TX:   Call HTTP/gRPC với deadline và idempotency key
-TX ngắn #2: Persist result / check lease token -> COMMIT
-Batch step: Process immutable staged data + DB chunk TX
+Short TX #1: Claim + persist operation key -> COMMIT
+No DB TX:    Call HTTP/gRPC with deadline and idempotency key
+Short TX #2: Persist result / check lease token -> COMMIT
+Batch step:  Process immutable staged data + DB chunk TX
 ~~~
 
-Đây là eventual-consistency state machine, không phải một transaction toàn hệ thống. Nếu gọi network ở bên trong một outer chunk transaction dù helper dùng `NOT_SUPPORTED`, outer transaction có thể vẫn giữ resource/lock; cần tách **thực sự** ra khỏi transaction đang mở.
+This is an eventual-consistency state machine, not a system-wide transaction. Calling the network inside an outer chunk transaction—even via a `NOT_SUPPORTED` helper—can still leave outer resources/locks held; separate it **genuinely** from any open transaction.
 
-## 14. ResourcelessTransactionManager và R2DBC: chọn đúng mô hình
+## 14. `ResourcelessTransactionManager` and R2DBC: Choosing the Right Model
 
-### 14.1. ResourcelessTransactionManager
+### 14.1. `ResourcelessTransactionManager`
 
-`ResourcelessTransactionManager` không cung cấp DB transaction rollback thực cho JDBC, JPA hoặc message broker. Nó có thể hữu ích cho các bước thuần logic, file task hoặc resource không transactional khi kiến trúc đã chấp nhận restart semantics tương ứng.
+`ResourcelessTransactionManager` provides no real DB transaction rollback for JDBC, JPA, or message brokers. It can be useful for pure in-memory steps, file tasks, or non-transactional resources when the architecture accepts the corresponding restart semantics.
 
-**Không** thay `JdbcTransactionManager` bằng resourceless manager chỉ để giảm overhead rồi kỳ vọng chunk writer rollback khi thất bại. Một số bước không transactional cần business compensation/idempotent output và checkpoint cẩn thận.
+**Never** replace `JdbcTransactionManager` with a resourceless manager merely to cut overhead while expecting chunk writers to roll back on failure. Non-transactional steps require explicit business compensation/idempotent outputs and careful checkpoints.
 
-### 14.2. ReactiveTransactionManager và R2DBC
+### 14.2. `ReactiveTransactionManager` and R2DBC
 
-`R2dbcTransactionManager` là `ReactiveTransactionManager`, hoạt động theo Reactor context và resource binding khác mô hình imperative thread-bound. Nó **không phải** `PlatformTransactionManager` được truyền trực tiếp cho `StepBuilder.chunk(size, txManager)` của Spring Batch 5.2.
+`R2dbcTransactionManager` is a `ReactiveTransactionManager` operating via Reactor contexts and resource binding distinct from the imperative thread-bound model. It is **not** a `PlatformTransactionManager` passed directly to Spring Batch 5.2's `StepBuilder.chunk(size, txManager)`.
 
-Nếu ứng dụng kết hợp Spring Batch imperative và reactive service, phải xác định boundary/cancellation/retry rõ ràng. Đừng giả định `Mono`/`Flux` được tạo trong `@Transactional` imperative sẽ tự tham gia JDBC transaction hoặc ngược lại.
+If an application mixes imperative Spring Batch with reactive services, define boundaries, cancellation, and retries explicitly. Never assume a `Mono`/`Flux` created inside imperative `@Transactional` automatically joins a JDBC transaction or vice versa.
 
-## 15. Resource transaction trong multi-threading và phân tán
+## 15. Resource Transactions in Multi-Threading and Distributed Execution
 
-Một Step chạy trên nhiều threads/pods không có nghĩa mọi worker dùng một transaction vật lý.
+A Step running across multiple threads/pods does not mean all workers share one physical transaction.
 
-| Mô hình | Đơn vị đồng thời | Bảo đảm transaction cần kiểm chứng |
+| Model | Concurrency unit | Transaction guarantees to verify |
 | --- | --- | --- |
-| Single chunk step | Một chuỗi chunk | Mỗi chunk transaction theo manager được chọn |
-| Multi-threaded step | Nhiều chunk threads cùng StepExecution | Transaction thường thread-bound; shared reader/writer thread safety |
-| Parallel steps | Nhiều StepExecutions độc lập | Mỗi Step có thể chọn manager khác; resource pools cộng dồn |
-| Local partitioning | Worker StepExecutions theo partition | StepScope reader, transaction riêng từng worker chunk |
-| Remote partitioning | Worker StepExecutions trên nhiều JVM | Mỗi JVM cấu hình manager/resource riêng, shared JobRepository |
-| Remote chunking | Chunk messages tới worker | Worker DB transaction tách broker ACK/reply; replay/idempotency |
+| Single chunk step | One chunk stream | Each chunk transaction governed by chosen manager |
+| Multi-threaded step | Multiple chunk threads in one `StepExecution` | Transactions typically thread-bound; shared reader/writer thread safety |
+| Parallel steps | Multiple independent `StepExecution`s | Each Step can pick a different manager; resource pools add up |
+| Local partitioning | Per-partition worker `StepExecution`s | `@StepScope` readers, separate transaction per worker chunk |
+| Remote partitioning | Worker `StepExecution`s across multiple JVMs | Each JVM configures its own manager/resources, shared `JobRepository` |
+| Remote chunking | Chunk messages sent to workers | Worker DB transaction separate from broker ACK/reply; replay/idempotency |
 
-### 15.1. StepScope không thay transaction manager
+### 15.1. `@StepScope` Does Not Replace a Transaction Manager
 
-`@StepScope` tạo bean reader/writer theo `StepExecution`, không phải một transaction manager mới. Trong multi-threaded step, nhiều chunk threads có thể cùng StepExecution và dùng chung reader state. Trong partitioning, mỗi partition có context riêng, giúp checkpoint theo shard; nhưng singleton service/DB pool vẫn có thể dùng chung giữa nhiều worker.
+`@StepScope` scopes reader/writer beans to a `StepExecution`, not to a new transaction manager. In a multi-threaded step, multiple chunk threads can share one `StepExecution` and shared reader state. In partitioning, each partition gets its own context, aiding shard-level checkpoints; however, singleton services and DB pools can still be shared across multiple workers.
 
-### 15.2. Pool size và transaction duration
+### 15.2. Pool Size and Transaction Duration
 
-Giả sử 8 worker pods, mỗi pod có Hikari pool tối đa 10 connections; manager pool tối đa 6:
+Suppose 8 worker pods each have a Hikari pool capped at 10 connections, and the manager pool is capped at 6:
 
 \[
 C_{\mathrm{configured}}=8\times10+6=86.
 \]
 
-Đây là tổng **trần cấu hình** từ các pool minh họa, chưa tính ứng dụng online hoặc repository riêng. Nếu mỗi worker giữ JDBC connection trong lúc chờ HTTP, Hikari pending có thể tăng dù database CPU thấp. Tăng connection pool có thể giảm wait ngắn hạn nhưng làm DB lock/IO contention xấu hơn.
+This is the **configured ceiling** across those illustrative pools, excluding online applications or separate repositories. If every worker holds a JDBC connection while waiting on HTTP, `Hikari pending` can climb even while database CPU stays low. Raising the connection pool may relieve short-term waits yet worsen DB lock/IO contention.
 
-Cần đo **transaction duration, connection hold time, p95/p99 chunk latency, rollback rate và committed throughput**, không chỉ active thread count.
+Measure **transaction duration, connection hold time, p95/p99 chunk latency, rollback rate, and committed throughput**, not just active thread count.
 
-### 15.3. Concurrency không tạo atomicity mới
+### 15.3. Concurrency Does Not Create New Atomicity
 
-Nếu một Step update database A và database B mà không có XA, cho chạy 32 partition chỉ tạo thêm nhiều cơ hội xảy ra partial commit. Trước khi scale, phải chứng minh writer có idempotent business key/version và recovery path cho hai resource.
+If a Step updates database A and database B without XA, running 32 partitions only creates more opportunities for partial commits. Before scaling, prove writers have idempotent business keys/versions and recovery paths for both resources.
 
-## 16. Retry và restart khi hai resource commit độc lập
+## 16. Retry and Restart When Two Resources Commit Independently
 
-Một chunk có thể được xử lý lại do exception, restart, broker redelivery hoặc thiếu checkpoint, dù một external effect đã hoàn tất.
+A chunk can be reprocessed due to exceptions, restarts, broker redeliveries, or missing checkpoints even when an external effect already completed.
 
-### 16.1. Các khoảng lỗi tiêu biểu
+### 16.1. Representative Failure Windows
 
 ~~~text
-Case A: DB commit, metadata cũ
+Case A: DB committed, stale metadata
   businessDB COMMIT
-  JobRepository chưa ghi checkpoint bền
+  JobRepository has not durably persisted checkpoint
   JVM crash
-  restart -> chunk replay -> writer phải idempotent
+  restart -> chunk replay -> writer must be idempotent
 
-Case B: DB rollback, event đã publish
-  broker nhận event
-  businessDB transaction rollback
-  consumer thấy dữ liệu chưa tồn tại
+Case B: DB rolled back, event already published
+  broker receives event
+  businessDB transaction rolls back
+  consumer sees data that does not exist
 
-Case C: Outbox event đã publish, chưa mark SENT
-  broker nhận event
-  dispatcher crash
-  restart dispatcher -> publish lại
-  consumer dùng inbox/dedupe
+Case C: Outbox event published, not yet marked SENT
+  broker receives event
+  dispatcher crashes
+  dispatcher restarts -> republishes
+  consumer uses inbox/dedupe
 ~~~
 
-| Điểm crash | Dữ liệu nghiệp vụ | Metadata / broker | Hành động |
+| Crash point | Business data | Metadata / broker | Action |
 | --- | --- | --- | --- |
-| Trước DB commit | Rollback nếu đúng manager | Checkpoint cũ | Retry chunk khi input ổn định |
-| Sau business commit, trước checkpoint | Đã ghi | Metadata chưa phản ánh | Upsert/dedupe và reconciliation |
-| Sau DB + outbox commit, trước publish | Đã ghi | Outbox NEW | Dispatcher phục hồi để publish |
-| Sau publish, trước mark SENT | Đã ghi | Broker có thể đã nhận | Consumer dedupe, dispatcher retry |
-| Sau JMS ACK, trước DB commit | Có thể còn thiếu | Message có thể không redeliver | Thiết kế ACK/transaction/recovery chính xác |
-| Worker remote còn STARTED sau manager fail | Có thể vẫn ghi | Metadata stale | Liveness/fencing trước restart |
-| Checked exception bị nuốt | Có thể commit ngoài ý muốn | Batch status đánh lừa | Error handling/rollback rules |
+| Before DB commit | Rolled back if matching manager | Old checkpoint | Retry chunk if inputs are stable |
+| After business commit, before checkpoint | Written | Metadata lags behind | Upsert/dedupe and reconciliation |
+| After DB + outbox commit, before publish | Written | Outbox `NEW` | Dispatcher recovers and publishes |
+| After publish, before mark `SENT` | Written | Broker may have received | Consumer dedupe, dispatcher retries |
+| After JMS ACK, before DB commit | May be missing | Message may not redeliver | Exact ACK/transaction/recovery design |
+| Remote worker still `STARTED` after manager fails | May still be writing | Stale metadata | Liveness/fencing before restart |
+| Swallowed checked exception | May commit unexpectedly | Misleading batch status | Error handling/rollback rules |
 
-### 16.2. Fault-tolerant Step chỉ rollback các resource thực sự tham gia
+### 16.2. Fault-Tolerant Steps Roll Back Only Actually Participating Resources
 
 ~~~java
 return new StepBuilder("retryStep", repository)
@@ -857,20 +857,20 @@ return new StepBuilder("retryStep", repository)
         .build();
 ~~~
 
-Đây là snippet: `TransientDataAccessException` là nhóm lỗi Spring JDBC; cần cấu hình exact reader/writer và chính sách skip/retry phù hợp. Một external API call hoặc broker publish đã hoàn tất trước lỗi **không bị rollback bởi JDBC transaction manager**.
+This is a snippet: `TransientDataAccessException` is a Spring JDBC exception hierarchy; configure exact readers/writers and suitable skip/retry policies. An external API call or broker publish that completed before failure **is not rolled back by the JDBC transaction manager**.
 
-### 16.3. Restart đúng JobInstance
+### 16.3. Restarting the Right `JobInstance`
 
-- Giữ identifying `JobParameters`, snapshot version, partition names và `ExecutionContext`.
-- Không đổi `run.id` để tạo JobInstance khác rồi gọi đó là restart.
-- Không chia lại range/file partition trong cùng JobInstance khi checkpoint cũ còn.
-- Với remote worker, xác minh worker đời cũ đã dừng trước khi phát lại StepExecution.
-- Không sửa thủ công metadata `BATCH_STEP_EXECUTION` để “cho xanh”.
-- Sau failure/restart, so output theo business keys, versions và checksums, không chỉ dựa `BatchStatus.COMPLETED`.
+- Preserve identifying `JobParameters`, snapshot version, partition names, and `ExecutionContext`.
+- Never change `run.id` to create a new `JobInstance` and call that a restart.
+- Never re-split partition ranges/files within the same `JobInstance` while old checkpoints exist.
+- For remote workers, confirm stale-generation workers have stopped before re-running a `StepExecution`.
+- Never manually edit `BATCH_STEP_EXECUTION` metadata to “turn it green”.
+- After failure/restart, compare outputs by business keys, versions, and checksums rather than relying only on `BatchStatus.COMPLETED`.
 
-## 17. Tính toán transaction và connection budget theo SLA
+## 17. Calculating Transaction and Connection Budgets by SLA
 
-Giả sử cần xử lý **1.200.000 items** trong **30 phút xử lý**, còn 10 phút khác dành chuẩn bị và đối soát. Throughput commit cần:
+Suppose we need to process **1,200,000 items** within a **30-minute processing window**, reserving another 10 minutes for setup and reconciliation. Required commit throughput is:
 
 \[
 R_{\mathrm{required}}
@@ -878,196 +878,196 @@ R_{\mathrm{required}}
 \approx667\ \text{items/s}.
 \]
 
-Nếu một worker thực nghiệm đạt 140 committed items/s trong môi trường chưa tranh chấp, mức lý tưởng:
+If one worker empirically achieves 140 committed items/s without contention, the ideal count is:
 
 \[
 N_{\mathrm{ideal}}
 =\left\lceil\frac{667}{140}\right\rceil=5.
 \]
 
-Nhưng tăng workers làm tăng connection, DB lock, broker requests và JPA persistence contexts. Nếu transaction giữ connection 250 ms cho mỗi chunk và cần hoàn tất 30 chunks/s, Little's law cho khoảng:
+However, adding workers increases connections, DB locks, broker requests, and JPA persistence contexts. If a transaction holds a connection for 250 ms per chunk and must complete 30 chunks/s, Little's law gives roughly:
 
 \[
-L_{\mathrm{DB}}\approx30\times0,25=7,5
+L_{\mathrm{DB}}\approx30\times0.25=7.5
 \]
 
-connections **đang bận trung bình** cho phần có cùng ranh giới đo, chưa tính metadata/reader cursors/pool contention. Đây là **ước lượng giả định**, không phải cấu hình Hikari chính xác.
+connections **busy on average** for that measured boundary, excluding metadata, reader cursors, and pool contention. This is a **hypothetical estimate**, not an exact Hikari configuration.
 
-### 17.1. Vì sao chọn manager đúng chưa đủ?
+### 17.1. Why Choosing the Right Manager Alone Is Not Enough
 
-- Manager JDBC đúng nhưng writer gọi HTTP trong transaction: connection hold kéo dài.
-- JPA manager đúng nhưng chunk quá lớn: persistence context/locks tăng.
-- JMS manager đúng nhưng DB write độc lập: redelivery gây trùng nếu không idempotent.
-- Kafka producer transactional đúng nhưng DB commit đã xong: partial failure vẫn tồn tại.
-- JTA XA đúng nhưng concurrency/lock/2PC overhead vượt SLA: job có thể chậm và khó vận hành.
+- Right JDBC manager, yet writer calls HTTP inside transaction: connection holds stretch out.
+- Right JPA manager, yet chunks are too large: persistence context/locks grow.
+- Right JMS manager, yet DB writes are independent: redelivery causes duplicates if non-idempotent.
+- Right transactional Kafka producer, yet DB already committed: partial failures still exist.
+- Right JTA XA, yet concurrency/locks/2PC overhead blows past SLA: job runs slowly and is hard to operate.
 
-Tối ưu tài nguyên phải bắt đầu từ **transaction boundaries đúng**, sau đó mới tune chunk size, worker concurrency, DB pool và broker consumers.
+Resource optimization must start from **correct transaction boundaries**, and only then tune chunk size, worker concurrency, DB pools, and broker consumers.
 
-## 18. Ma trận chọn thiết kế theo resource
+## 18. Design Selection Matrix by Resource
 
-| Nhu cầu của Step | Gợi ý | Điều kiểm chứng |
+| Step requirement | Recommendation | What to verify |
 | --- | --- | --- |
-| Ghi một JDBC datasource | `JdbcTransactionManager`/`DataSourceTransactionManager` | SQL cùng datasource, rollback thật |
-| Ghi entity JPA | `JpaTransactionManager` đúng factory | EntityManager/flush/rollback |
-| Đọc từ DB A, ghi DB B | Manager cho B; A snapshot ổn định | Reader restart, writer idempotent |
-| Metadata DB riêng | Repository manager riêng | Business–metadata crash window |
-| JMS receive + DB write | JMS transaction + idempotent DB hoặc JTA XA nếu đủ điều kiện | ACK/rollback/redelivery |
-| RabbitMQ + DB | Business DB TX + outbox | Rabbit manager không XA, replay an toàn |
-| Kafka + DB | DB TX + outbox/inbox | Synchronized commits vẫn có failure window |
-| Hai XA databases cần atomicity | JTA XA | XA factories, coordinator, recovery |
-| File/object storage output | Temp/immutable output + commit marker | JDBC rollback không xóa file |
-| HTTP tạo business effect | Durable work state + idempotency key | Timeout sau remote success và replay |
-| Reactive R2DBC pipeline | ReactiveTransactionManager riêng | Không đưa vào imperative chunk builder |
-| Pure nontransactional work | Resourceless manager nếu phù hợp | Đã chấp nhận rollback/restart semantics |
+| Write to one JDBC datasource | `JdbcTransactionManager`/`DataSourceTransactionManager` | SQL on same datasource, real rollback |
+| Write JPA entities | `JpaTransactionManager` for matching factory | `EntityManager`/flush/rollback |
+| Read DB A, write DB B | Manager for B; stable snapshot on A | Reader restarts, idempotent writer |
+| Separate metadata DB | Separate repository manager | Business–metadata crash window |
+| JMS receive + DB write | JMS transaction + idempotent DB, or JTA XA if qualified | ACK/rollback/redelivery |
+| RabbitMQ + DB | Business DB TX + outbox | Rabbit manager lacks XA, replay-safe |
+| Kafka + DB | DB TX + outbox/inbox | Synchronized commits still have failure window |
+| Two XA databases needing atomicity | JTA XA | XA factories, coordinator, recovery |
+| File/object storage output | Temp/immutable output + commit marker | JDBC rollback does not delete files |
+| HTTP creating business effects | Durable work state + idempotency keys | Timeouts after remote success and replay |
+| Reactive R2DBC pipeline | Dedicated `ReactiveTransactionManager` | Do not pass into imperative chunk builder |
+| Purely non-transactional work | `ResourcelessTransactionManager` if appropriate | Accepted rollback/restart semantics |
 
-Một quyết định đúng bắt đầu từ câu hỏi **resource nào thực sự cần commit cùng nhau và có khả năng tham gia transaction nào?** Không chọn manager chỉ dựa vào loại application.
+A sound decision starts with the question: **which resources truly must commit together, and which transactions can they participate in?** Never choose a manager solely by application type.
 
-## 19. Monitoring và cách phát hiện chọn sai transaction manager
+## 19. Monitoring and Detecting Wrong Transaction Manager Selection
 
-| Tầng | Metric hữu ích | Điều cần chẩn đoán |
+| Layer | Useful metrics | What to diagnose |
 | --- | --- | --- |
-| Spring Batch | read/write/commit/rollback/skip counts | Chunk có tiến triển bền vững? |
-| Transaction manager | Begin/commit/rollback, duration, timeout | Transaction dài/nested sai? |
-| JDBC/Hikari | Active/idle/pending, connection hold/acquire, timeout | Writer có ở đúng pool/transaction? |
-| JPA | Flush failures, entity counts, dirty checking, SQL volume | Context phình, commit lỗi muộn? |
-| JMS/Rabbit | Unacked, redelivery, DLQ, publish confirm | ACK và business DB có lệch? |
-| Kafka | Transaction abort, producer fencing, offset lag | Transaction/offset semantics đúng? |
-| JobRepository | Update latency, stale STARTED, checkpoint mismatch | Metadata có còn phục hồi được? |
-| Outbox/inbox | Pending age, retry count, dedupe hits | Có mất/bị phát lại message? |
-| Output | Unique business keys, source versions, totals | Đúng dữ liệu sau crash/restart? |
-| SLA | Committed items/s, p99 chunk latency, ETA | Đạt deadline còn headroom? |
+| Spring Batch | read/write/commit/rollback/skip counts | Are chunks advancing durably? |
+| Transaction manager | Begin/commit/rollback, duration, timeouts | Long transactions or wrong nesting? |
+| JDBC/Hikari | Active/idle/pending, connection hold/acquire, timeouts | Is the writer on the right pool/transaction? |
+| JPA | Flush failures, entity counts, dirty checking, SQL volume | Context bloat, late commit errors? |
+| JMS/Rabbit | Unacked, redelivery, DLQ, publish confirms | Are ACKs and business DB diverging? |
+| Kafka | Transaction aborts, producer fencing, offset lag | Are transaction/offset semantics right? |
+| `JobRepository` | Update latency, stale `STARTED`, checkpoint mismatch | Is metadata still recoverable? |
+| Outbox/inbox | Pending age, retry count, dedupe hits | Are messages lost or replayed? |
+| Output | Unique business keys, source versions, totals | Is data intact after crash/restart? |
+| SLA | Committed items/s, p99 chunk latency, ETA | Meeting deadline with headroom? |
 
-### 19.1. Quy trình điều tra thực tế
+### 19.1. Practical Investigation Procedure
 
-1. Xác định transaction manager bean được truyền vào `StepBuilder.chunk(...)`.
-2. Kiểm tra bean đó được tạo từ `DataSource`/`EntityManagerFactory`/`ConnectionFactory` nào.
-3. Kiểm tra reader/writer/template thực sự sử dụng factory **nào**, có cùng resource với manager hay không.
-4. Tạo lỗi cố ý **sau một DB update nhưng trước commit** và kiểm tra rollback thật.
-5. Kiểm tra transaction propagation, nested manager, self-invocation và exception bị nuốt.
-6. Xác định JobRepository dùng datasource/manager nào; thử lỗi business commit–metadata update.
-7. Với broker, gây mất response/ACK và kiểm chứng idempotency/outbox/dedupe.
-8. Đối soát output theo key/version, không chỉ metadata Batch.
+1. Identify the transaction manager bean passed into `StepBuilder.chunk(...)`.
+2. Inspect which `DataSource`/`EntityManagerFactory`/`ConnectionFactory` backs that bean.
+3. Inspect **which** factory reader/writer/templates actually use, verifying it matches the manager's resource.
+4. Deliberately inject an error **after a DB update and before commit** to verify real rollback.
+5. Inspect transaction propagation, nested managers, self-invocation, and swallowed exceptions.
+6. Identify which datasource/manager `JobRepository` uses; test failures between business commit and metadata update.
+7. With brokers, drop responses/ACKs and verify idempotency/outbox/deduplication.
+8. Reconcile outputs by keys/versions, not just Batch metadata.
 
-Nếu `@Transactional` “có vẻ hoạt động” nhưng rollback không xảy ra, chưa chắc lỗi ở framework. Thường cần xem bean selection, resource participation, transaction context, proxy boundary và exception rules.
+If `@Transactional` “appears to work” yet rollback never happens, it is rarely a framework bug. Check bean selection, resource participation, transaction context, proxy boundaries, and exception rules.
 
-## 20. Kiểm thử tích hợp và fault injection
+## 20. Integration Testing and Fault Injection
 
-Tránh chỉ mock transaction manager rồi assert “rollback() đã được gọi”; mock không chứng minh database hay broker đã rollback thật.
+Avoid merely mocking a transaction manager and asserting `rollback()` was called; mocks do not prove the database or broker actually rolled back.
 
-| Kịch bản | Cách thử | Kết quả mong đợi |
+| Scenario | How to test | Expected outcome |
 | --- | --- | --- |
-| JDBC rollback | Update rồi ném RuntimeException trong writer | Đúng datasource rollback |
-| Sai manager | Step dùng manager A, writer dùng datasource B | Test phát hiện không rollback như kỳ vọng |
-| JPA flush failure | Vi phạm unique key tại flush/commit | Chunk failure, metadata/restart đúng |
-| Checked exception | Ném checked exception qua service | Rollback theo rule, không commit nhầm |
-| Self-invocation | Gọi method cùng bean có @Transactional | Test phát hiện interceptor bị bỏ qua |
-| Hai DB | Business commit rồi lỗi metadata | Writer replay idempotent, không mất/trùng |
-| JMS redelivery | Kill worker trước JMS session commit | Message được giao lại theo policy |
-| Rabbit publish outage | DB commit nhưng broker không nhận | Outbox còn pending và retry |
-| Kafka commit fail | DB đã commit, Kafka commit lỗi | Outbox/reconciliation giữ eventual delivery |
-| Outbox dispatcher crash | Kill sau publish trước SENT | Consumer dedupe đúng |
-| Kafka/JMS duplicate | Giao lại same message ID | Không tạo duplicate effect |
-| Multi-threaded step | Tăng executor 1/4/8 | Reader/writer thread-safe, output tương đương |
-| Local partitioning | Fail một partition rồi restart | Chỉ phần cần phục hồi chạy; context đúng |
-| Remote partitioning | Kill worker sau commit | Metadata và output được đối soát |
-| HTTP timeout sau success | Làm mất response từ đối tác | Stable idempotency key chống double charge |
-| Pool saturation | Giảm Hikari limit, tăng workers | Backpressure, không retry storm |
+| JDBC rollback | Update then throw `RuntimeException` in writer | Matching datasource rolls back |
+| Wrong manager | Step uses manager A, writer uses datasource B | Test exposes failure to roll back as expected |
+| JPA flush failure | Violate unique key at flush/commit | Chunk fails, metadata/restart accurate |
+| Checked exception | Throw checked exception through service | Rolls back per rule, no accidental commit |
+| Self-invocation | Call `@Transactional` method in same bean | Test detects bypassed interceptor |
+| Two DBs | Business commits then metadata fails | Idempotent writer replay, no lost/duplicate data |
+| JMS redelivery | Kill worker before JMS session commit | Message redelivered per policy |
+| Rabbit publish outage | DB commits while broker unreachable | Outbox stays pending and retries |
+| Kafka commit fails | DB committed, Kafka commit errors | Outbox/reconciliation preserves eventual delivery |
+| Outbox dispatcher crash | Kill after publish before `SENT` | Consumer deduplicates properly |
+| Kafka/JMS duplicate | Redeliver same message ID | Zero duplicate business effects |
+| Multi-threaded step | Scale executor 1/4/8 | Thread-safe reader/writer, identical output |
+| Local partitioning | Fail one partition then restart | Only needed slice reruns; accurate context |
+| Remote partitioning | Kill worker after commit | Metadata and outputs reconciled |
+| HTTP timeout after success | Drop partner response | Stable idempotency key prevents double charge |
+| Pool saturation | Lower Hikari limit, raise workers | Backpressure, zero retry storms |
 
-### 20.1. Bất biến nghiệm thu
+### 20.1. Acceptance Invariants
 
 ~~~text
-1. Rollback của resource manager đã chọn thật sự undo uncommitted writes.
-2. Metadata checkpoint và business commits tuân thủ recovery contract.
-3. Business output sau crash/restart == clean-run reference.
-4. Không có duplicate external business effects.
-5. Mọi expected business key của snapshot xuất hiện đúng theo policy.
-6. Outbox/inbox entries không bị silently lost.
-7. Message redelivery không làm tăng số giao dịch nghiệp vụ.
-8. Job chỉ publish kết quả khi reconciliation đã đạt.
+1. Rollback of the chosen resource manager genuinely undoes uncommitted writes.
+2. Metadata checkpoints and business commits honor the recovery contract.
+3. Business output after crash/restart == clean-run reference.
+4. Zero duplicate external business effects.
+5. Every expected business key from the snapshot appears per policy.
+6. Outbox/inbox entries are never silently lost.
+7. Message redelivery never increases the number of business transactions.
+8. Job publishes results only after reconciliation passes.
 ~~~
 
-Một JobExecution `COMPLETED` vẫn có thể có lỗi nghiệp vụ nếu database và broker không được điều phối đúng. Với nhiều resource, phải dựa vào **bằng chứng dữ liệu cuối**, không chỉ trạng thái batch.
+A `JobExecution` ending `COMPLETED` can still contain business bugs if databases and brokers are poorly coordinated. Across multiple resources, rely on **final data evidence**, not batch status alone.
 
-## 21. Những hiểu nhầm phổ biến
+## 21. Common Misconceptions
 
-| Nhận định | Điều cần sửa |
+| Claim | Correction |
 | --- | --- |
-| “`@Transactional` làm DB và broker cùng rollback.” | Nó chọn một transaction manager; resource khác không tự enlist. |
-| “Bean tên `transactionManager` kiểm soát mọi datasource.” | Manager gắn với factory/resource cụ thể. |
-| “Step manager luôn là repository manager.” | Hai dependency có thể khác, gây non-atomic checkpoint. |
-| “Hai JDBC pools cùng URL là cùng transaction.” | Connection/manager khác nhau không tự chia sẻ transaction. |
-| “JDBC manager là đủ cho `JpaItemWriter`.” | JPA thường cần manager đúng `EntityManagerFactory`. |
-| “JMS transaction tự rollback DB.” | Local JMS manager chỉ quản lý JMS Session. |
-| “RabbitTransactionManager hỗ trợ XA.” | Spring AMQP không hỗ trợ XA qua manager này. |
-| “Kafka transaction sync với JDBC là atomic.” | Vẫn có failure window giữa commit. |
-| “ChainedTransactionManager thay thế XA.” | Sequential commits không có atomic coordination. |
-| “REQUIRES_NEW commit sẽ bị outer rollback hoàn tác.” | Inner commit độc lập vẫn có thể tồn tại. |
-| “@Async kế thừa local transaction.” | Imperative transaction gắn với thread. |
-| “Resourceless manager rollback được JDBC.” | Không có JDBC rollback thực. |
-| “Chunk size 1000 là một transaction cho toàn job.” | Mỗi chunk có transaction riêng. |
-| “Outbox đảm bảo broker deliver exactly once.” | Có thể redeliver, consumer phải dedupe. |
-| “Transaction timeout tự hủy HTTP call.” | Không tự quản lý network deadline. |
-| “Batch COMPLETED chứng minh side effects exactly-once.” | Phải đối soát data/versions/messages. |
+| “`@Transactional` rolls back DB and broker together.” | It selects one transaction manager; other resources do not enlist automatically. |
+| “A bean named `transactionManager` controls every datasource.” | A manager binds to specific factories/resources. |
+| “The Step manager is always the repository manager.” | The two dependencies can differ, creating non-atomic checkpoints. |
+| “Two JDBC pools with the same URL share one transaction.” | Different connections/managers do not share transactions automatically. |
+| “A JDBC manager suffices for `JpaItemWriter`.” | JPA normally requires a manager matching its `EntityManagerFactory`. |
+| “A JMS transaction rolls back the DB automatically.” | Local JMS managers only govern JMS Sessions. |
+| “`RabbitTransactionManager` supports XA.” | Spring AMQP does not support XA via this manager. |
+| “Kafka transaction sync with JDBC is atomic.” | A failure window still exists between commits. |
+| “`ChainedTransactionManager` replaces XA.” | Sequential commits lack atomic coordination. |
+| “A `REQUIRES_NEW` commit gets undone by outer rollback.” | Independent inner commits can still survive. |
+| “`@Async` inherits local transactions.” | Imperative transactions are thread-bound. |
+| “A resourceless manager rolls back JDBC.” | No real JDBC rollback occurs. |
+| “Chunk size 1000 is one transaction for the whole job.” | Each chunk has its own transaction. |
+| “Outbox guarantees once-only broker delivery.” | Redelivery can occur; consumers must deduplicate. |
+| “Transaction timeout automatically cancels HTTP calls.” | Does not automatically enforce network deadlines. |
+| “Batch `COMPLETED` proves side effects ran once.” | Reconcile data, versions, and messages. |
 
-## 22. Checklist trước production
+## 22. Pre-Production Checklist
 
-- [ ] Đã lập bản đồ mọi resource: metadata DB, business DB/JPA, broker, file, object storage, HTTP.
-- [ ] Mỗi Step đã chọn `PlatformTransactionManager` đúng resource của writer.
-- [ ] `JobRepository` dùng datasource/manager rõ ràng và có metadata bền vững.
-- [ ] Không chọn manager ngầm khi có nhiều bean cùng type.
-- [ ] Reader/writer/template dùng đúng datasource/entity manager/connection factory.
-- [ ] Đã kiểm tra rollback thật trên database/broker bằng integration test.
-- [ ] Checked exceptions, propagation, self-invocation và timeout được xử lý phù hợp.
-- [ ] Đã đánh giá khoảng lỗi business commit–JobRepository checkpoint nếu hai managers khác nhau.
-- [ ] Không tuyên bố atomic hai DB nếu chỉ có hai local managers.
-- [ ] Nếu dùng JTA/XA, resources đã XA-capable, coordinator và recovery được thử nghiệm.
-- [ ] Với JMS/Rabbit/Kafka, đã thiết kế ACK/transaction/redelivery/retry/DLQ đúng.
-- [ ] Với DB + broker, có outbox/inbox hoặc chiến lược idempotency/reconciliation tương đương.
-- [ ] External API có deadline/idempotency key, không giữ DB transaction chờ network.
-- [ ] Data snapshot/partition plan bất biến qua restart.
-- [ ] Writer chống replay theo business key/version.
-- [ ] Tổng JDBC pool, locks và broker quotas được tính trên toàn bộ worker cluster.
-- [ ] Chunk size/transaction duration được benchmark với peak volume và skew.
-- [ ] Đã thử crash tại nhiều điểm trước/sau commit và message publish.
-- [ ] Theo dõi commit/rollback, Hikari pending, outbox age, redeliveries và business output.
-- [ ] Có runbook khi JobRepository status UNKNOWN/STARTED và cần reconciliation.
+- [ ] Mapped every resource: metadata DB, business DB/JPA, brokers, files, object storage, HTTP.
+- [ ] Every Step chooses a `PlatformTransactionManager` matching the writer's resource.
+- [ ] `JobRepository` uses an explicit datasource/manager with durable metadata.
+- [ ] No implicit manager selection when multiple beans of the same type exist.
+- [ ] Readers/writers/templates use the exact matching datasource/entity manager/connection factory.
+- [ ] Verified real rollbacks on databases/brokers via integration tests.
+- [ ] Checked exceptions, propagation, self-invocation, and timeouts are handled properly.
+- [ ] Evaluated the business commit–`JobRepository` checkpoint failure window if managers differ.
+- [ ] Never claim two DBs are atomic when backed only by two local managers.
+- [ ] If using JTA/XA, resources are XA-capable and coordinator/recovery have been tested.
+- [ ] For JMS/Rabbit/Kafka, ACK/transaction/redelivery/retry/DLQ behavior is properly designed.
+- [ ] For DB + broker, outbox/inbox or equivalent idempotency/reconciliation exists.
+- [ ] External APIs enforce deadlines/idempotency keys without holding DB transactions over network waits.
+- [ ] Data snapshots/partition plans remain immutable across restarts.
+- [ ] Writers resist replay by business key/version.
+- [ ] Combined JDBC pools, locks, and broker quotas are budgeted across the entire worker cluster.
+- [ ] Chunk size/transaction duration benchmarked under peak volume and skew.
+- [ ] Tested crashes at multiple points before/after commit and message publishing.
+- [ ] Monitoring covers commits/rollbacks, Hikari pending, outbox age, redeliveries, and business outputs.
+- [ ] Runbook exists for `UNKNOWN`/`STARTED` `JobRepository` states requiring reconciliation.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao một bean `JdbcTransactionManager` không thể tự rollback message Rabbit?
-2. Spring Batch StepBuilder dùng hai dependency nào để điều phối chunk và lưu checkpoint?
-3. Khi JobRepository và business DB dùng hai local transaction managers khác nhau, crash giữa commit có thể gây gì?
-4. Hai datasource trỏ cùng JDBC URL có được coi là một local transaction không?
-5. `JpaItemWriter` thường nên dùng manager của resource nào?
-6. `JmsTransactionManager` bảo vệ resource gì? Muốn atomic với JDBC cần điều kiện nào?
-7. Vì sao `RabbitTransactionManager` không phải XA manager?
-8. Kafka transaction synchronization có hoàn toàn xóa failure window với JDBC không?
-9. Outbox cần ghi những gì trong cùng DB transaction?
-10. Tại sao dispatcher/consumer outbox cần event ID và dedupe?
-11. `REQUIRES_NEW` commit rồi outer chunk rollback: inner changes sẽ thế nào?
-12. Vì sao `@Async` không tự mang transaction từ chunk thread sang task mới?
-13. Với 8 worker pods, pool max 10 connections/pod và manager pool max 6, trần pool là bao nhiêu?
-14. Transaction timeout của Step có mặc định ngắt HTTP call không?
-15. R2DBC transaction manager có dùng trực tiếp trong `chunk(size, PlatformTransactionManager)` không?
-16. Test nào chứng minh writer tham gia đúng transaction manager?
-17. Khi hai XA-capable databases thật sự cần atomic commit, phải chuẩn bị gì ngoài tạo `JtaTransactionManager`?
-18. Vì sao `BatchStatus.COMPLETED` chưa đủ chứng minh broker message không bị gửi hai lần?
+1. Why cannot a `JdbcTransactionManager` bean automatically roll back a Rabbit message?
+2. Which two dependencies does Spring Batch `StepBuilder` use to coordinate chunks and persist checkpoints?
+3. When `JobRepository` and the business DB use two different local transaction managers, what can a mid-commit crash cause?
+4. Do two datasources pointing to the same JDBC URL automatically form one local transaction?
+5. Which resource's manager should `JpaItemWriter` normally use?
+6. What resource does `JmsTransactionManager` protect? What is required for atomicity with JDBC?
+7. Why is `RabbitTransactionManager` not an XA manager?
+8. Does Kafka transaction synchronization completely eliminate the failure window with JDBC?
+9. What must an outbox write inside the same DB transaction?
+10. Why do outbox dispatchers/consumers need event IDs and deduplication?
+11. `REQUIRES_NEW` commits and then the outer chunk rolls back: what happens to the inner changes?
+12. Why does `@Async` fail to carry a transaction from a chunk thread to a new task?
+13. With 8 worker pods, pool max 10 connections/pod, and manager pool max 6, what is the configured pool ceiling?
+14. Does a Step's transaction timeout abort blocking HTTP calls by default?
+15. Can an R2DBC transaction manager be passed directly to `chunk(size, PlatformTransactionManager)`?
+16. Which test proves a writer participates in the intended transaction manager?
+17. When two XA-capable databases truly require atomic commits, what must be prepared beyond instantiating `JtaTransactionManager`?
+18. Why is `BatchStatus.COMPLETED` insufficient to prove broker messages were never sent twice?
 
-**Gợi ý:** (1) Manager chỉ biết JDBC resource. (2) `JobRepository` và `PlatformTransactionManager`. (3) Duplicate replay hoặc missing item nếu checkpoint và business commit lệch. (4) Không nếu khác connection/pool/manager. (5) `JpaTransactionManager` đúng EntityManagerFactory. (6) Local JMS Session; XA cần XA JDBC/JMS và coordinator. (7) Rabbit local transaction không XA. (8) Không, vẫn có partial commit. (9) Business state và outbox event. (10) Publish/reply có thể lặp sau crash. (11) Inner changes có thể tồn tại. (12) Transaction thread-bound. (13) `8×10+6=86`. (14) Không, cần HTTP deadline. (15) Không, reactive manager khác imperative PlatformTransactionManager. (16) Inject lỗi sau write, kiểm tra dữ liệu rollback trên đúng resource. (17) XA factories, coordinator, recovery, fault tests và chi phí 2PC. (18) Cần consumer dedupe và reconciliation.
+**Hints:** (1) The manager only knows about JDBC resources. (2) `JobRepository` and `PlatformTransactionManager`. (3) Duplicate replays or skipped items if checkpoints and business commits diverge. (4) No, if connections/pools/managers differ. (5) `JpaTransactionManager` for the matching `EntityManagerFactory`. (6) Local JMS Sessions; XA requires XA JDBC/JMS and a coordinator. (7) Rabbit local transactions are not XA. (8) No, partial commits remain possible. (9) Business state and outbox events. (10) Publish/reply can repeat after crashes. (11) Inner changes can persist. (12) Transactions are thread-bound. (13) `8×10+6=86`. (14) No; configure HTTP deadlines. (15) No; reactive managers differ from imperative `PlatformTransactionManager`. (16) Inject an error after write and verify data rolls back on the right resource. (17) XA factories, coordinator, recovery, fault tests, and 2PC overhead. (18) Consumer deduplication and reconciliation are required.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Configuring a Step](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring.html): Step manager có thể khác repository manager và cảnh báo non-atomic checkpoint.
-- [Spring Batch 5.2 — Commit Interval](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/commit-interval.html): transaction theo chunk.
-- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html): metadata transaction và `@EnableBatchProcessing`.
+- [Spring Batch 5.2 — Configuring a Step](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring.html): Step manager can differ from repository manager and warning on non-atomic checkpoints.
+- [Spring Batch 5.2 — Commit Interval](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/commit-interval.html): chunk-level transactions.
+- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html): metadata transactions and `@EnableBatchProcessing`.
 - [Spring Batch 5.2 — Transaction Attributes](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/transaction-attributes.html): propagation, isolation, timeout.
-- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `ExecutionContext`, restart.
-- [Spring Framework — Transaction Strategies](https://docs.spring.io/spring-framework/reference/data-access/transaction/strategies.html): manager theo resource và JTA.
-- [Spring Framework — @Transactional / Multiple Transaction Managers](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html): chọn manager theo bean name/qualifier.
+- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `ExecutionContext`, restarts.
+- [Spring Framework — Transaction Strategies](https://docs.spring.io/spring-framework/reference/data-access/transaction/strategies.html): resource-specific managers and JTA.
+- [Spring Framework — @Transactional / Multiple Transaction Managers](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html): selecting managers by bean name/qualifier.
 - [Spring Framework — JDBC Connection Management](https://docs.spring.io/spring-framework/reference/data-access/jdbc/connections.html): `JdbcTransactionManager`, resource binding.
 - [Spring Framework — JPA Integration](https://docs.spring.io/spring-framework/reference/data-access/orm/jpa.html): `JpaTransactionManager`, JTA.
-- [Spring Framework — JMS Transactions](https://docs.spring.io/spring-framework/reference/integration/jms/using.html): `JmsTransactionManager` và JMS XA.
-- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): Rabbit local manager không XA.
-- [Spring Kafka — Transactions](https://docs.spring.io/spring-kafka/reference/kafka/transactions.html): `KafkaTransactionManager` và DB commit synchronization.
+- [Spring Framework — JMS Transactions](https://docs.spring.io/spring-framework/reference/integration/jms/using.html): `JmsTransactionManager` and JMS XA.
+- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): non-XA Rabbit local manager.
+- [Spring Kafka — Transactions](https://docs.spring.io/spring-kafka/reference/kafka/transactions.html): `KafkaTransactionManager` and DB commit synchronization.
 
-**Điểm cốt lõi:** Trong Spring Batch, **transaction manager phải phù hợp resource thực sự cần commit/rollback**. Manager của chunk có thể khác manager của `JobRepository`, nhưng business data và checkpoint không tự atomic nếu hai database tách biệt. Dùng JDBC manager cho đúng DataSource, JPA manager cho đúng EntityManagerFactory, message manager cho broker resource của nó; chỉ dùng JTA khi các resources thực sự XA-capable với coordinator và recovery. Khi không có transaction chung, **idempotency, transactional outbox/inbox, snapshot bất biến, checkpoint và reconciliation** là nền tảng để scale nhiều worker mà vẫn restart an toàn.
+**Key takeaway:** In Spring Batch, **the transaction manager must match the actual resource that needs to commit/roll back**. A chunk's manager may differ from `JobRepository`'s manager, yet business data and checkpoints are not automatically atomic when two databases are separate. Use a JDBC manager for the exact `DataSource`, a JPA manager for the exact `EntityManagerFactory`, and a messaging manager for its broker resource; use JTA only when resources are genuinely XA-capable with a coordinator and recovery. Without a shared transaction, **idempotency, transactional outbox/inbox, immutable snapshots, checkpoints, and reconciliation** form the foundation for scaling multiple workers while restarting safely.

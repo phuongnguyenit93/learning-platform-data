@@ -1,76 +1,76 @@
-# Thêm Sort, Page, Slice và scrolling theo hỗ trợ
+# Adding Sort, Page, Slice, and Store-Supported Scrolling
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Bài thực hành bổ sung các cách đọc dữ liệu có giới hạn cho một danh mục sản phẩm. Bạn cần chọn hợp đồng theo nhu cầu client, áp dụng thứ tự rõ ràng và chỉ triển khai scrolling khi module store thực sự hỗ trợ.
+This practice adds bounded data-reading patterns to a product catalog. You must choose contracts based on client needs, apply explicit ordering, and implement scrolling only when the store module genuinely supports it.
 
-Spring Data Commons cung cấp Sort, Pageable, Page, Slice, Window và ScrollPosition. Việc tạo query và thực thi vẫn thuộc module store.
+Spring Data Commons provides `Sort`, `Pageable`, `Page`, `Slice`, `Window`, and `ScrollPosition`. Query generation and execution still belong to the store module.
 
-Sau bài thực hành, bạn cần giải thích được:
+After completing this practice, you should be able to explain:
 
-- Vì sao một query phải có thứ tự xác định khi phân trang.
-- Khi nào client cần Page, khi nào chỉ cần Slice.
-- Window dùng offset khác Window dùng keyset như thế nào.
-- Cách tiếp tục từ kết quả cuối mà không lặp phần tử trên tập dữ liệu tĩnh.
-- Điều gì cần thay đổi nếu store không hỗ trợ một chữ ký scrolling.
-- Cách xác nhận nội dung, metadata và giới hạn đầu vào.
+- Why a query must have deterministic ordering when paginating.
+- When a client needs `Page` and when `Slice` suffices.
+- How offset-based `Window` differs from keyset-based `Window`.
+- How to continue from the last result without duplicating items on a static dataset.
+- What must change if a store does not support a scrolling signature.
+- How to verify contents, metadata, and input boundaries.
 
-Nhánh tham chiếu dùng JPA với derived query và projection được module hỗ trợ. Các đoạn mã là khung thực hành; dự án còn cần cấu hình ứng dụng, database kiểm thử, schema và dependency tương thích.
+The reference branch uses JPA with derived queries and module-supported projections. The code snippets form a practice skeleton; the project still requires application configuration, a test database, schema, and compatible dependencies.
 
-## 1. Đề bài và hợp đồng đầu ra
+## 1. Problem Statement and Output Contracts
 
-Danh mục cần phục vụ ba nhu cầu:
+The catalog needs to serve three use cases:
 
-| Nhu cầu | Hợp đồng |
+| Need | Contract |
 |---|---|
-| Bảng quản trị có tổng số | Page |
-| Danh sách có nút tải tiếp, không cần total | Slice |
-| Duyệt tuần tự theo vị trí đã đọc | Window, nếu store hỗ trợ |
+| Admin table requiring total count | `Page` |
+| List with a "load more" button, no total needed | `Slice` |
+| Sequential traversal from last read position | `Window`, if supported by store |
 
-Bổ sung một truy vấn xem trước tối đa năm sản phẩm để thực hành Sort mà không tạo endpoint tải toàn bộ dữ liệu.
+Add a preview query limited to at most five products to practice `Sort` without creating an endpoint that loads the entire dataset.
 
-Quy tắc đầu vào của bài:
+Input rules for this exercise:
 
-- Category phải có giá trị.
-- Page index bắt đầu từ 0.
-- Page size từ 1 đến 100.
-- Page index tối đa 1000 cho các endpoint theo số trang.
-- Sort chỉ cho phép id, title, price hoặc createdAt.
-- Direction chỉ nhận asc hoặc desc.
-- Khi khóa chính chưa là id, thêm id ASC làm khóa phụ.
-- Nhánh keyset scrolling dùng thứ tự cố định createdAt DESC, id DESC.
-- Không cho client tự bật unpaged qua query parameter.
+- `Category` must have a value.
+- Page index starts at `0`.
+- Page size ranges from `1` to `100`.
+- Maximum page index is `1000` for page-numbered endpoints.
+- Sorting allows only `id`, `title`, `price`, or `createdAt`.
+- Direction accepts only `asc` or `desc`.
+- When the primary sort key is not `id`, append `id ASC` as a tie-breaker.
+- The keyset scrolling branch uses fixed ordering `createdAt DESC, id DESC`.
+- Do not allow clients to enable unpaged requests via query parameters.
 
-Các giới hạn là quyết định của bài thực hành, không phải toàn bộ giá trị mặc định của Spring Data web.
+These limits are decisions of this practice exercise, not all Spring Data Web defaults.
 
-## 2. Kiểm tra khả năng của store trước khi thêm phương thức
+## 2. Checking Store Capabilities Before Adding Methods
 
-Trước khi đăng ký repository, cần lập bảng khả năng của nhánh triển khai:
+Before registering repositories, list a capability table for your implementation branch:
 
-| Khả năng | Cần xác nhận |
+| Capability | Must verify |
 |---|---|
-| Derived query theo category | Module tạo được query trên property tương ứng |
-| Dynamic Sort | Property và hướng sort được hỗ trợ |
-| Pageable trả Page | Có nội dung và total đúng theo query |
-| Pageable trả Slice | Có hasNext đúng mà không yêu cầu total |
-| Projection CatalogRow | Kiểu kết quả được mapping đúng |
-| Window với ScrollPosition | Loại query và phiên bản module hỗ trợ scrolling |
-| Keyset | Sort, kiểu khóa và projection đáp ứng yêu cầu của module |
+| Derived query by category | Module generates a query on the corresponding property |
+| Dynamic `Sort` | Properties and sort directions are supported |
+| `Pageable` returning `Page` | Content and total match the query |
+| `Pageable` returning `Slice` | `hasNext` is accurate without requiring total |
+| `CatalogRow` projection | Result type maps accurately |
+| `Window` with `ScrollPosition` | Query type and module version support scrolling |
+| Keyset | Sort, key types, and projection satisfy module requirements |
 
-Có class Window trên classpath chưa đủ để kết luận store hỗ trợ mọi query scrolling.
+Simply having the `Window` class on the classpath is not enough to conclude the store supports every scrolling query.
 
-Nếu nhánh không hỗ trợ Window:
+If the branch does not support `Window`:
 
-- Giữ Page hoặc Slice nếu các khả năng đó được hỗ trợ.
-- Không đăng ký query method Window không hợp lệ chỉ để API trông đồng nhất.
-- Ghi rõ chức năng cursor chưa có trong nhánh đó.
-- Nếu cần adapter tùy biến, thiết kế và kiểm tra semantics của adapter riêng.
+- Keep `Page` or `Slice` if those capabilities are supported.
+- Do not register an invalid `Window` query method just to make APIs look uniform.
+- Clearly document that cursor functionality is absent in that branch.
+- If a custom adapter is needed, design and test the semantics of that adapter separately.
 
-Không tạo cursor giả bằng cách đổi tên page number thành token rồi mô tả đó là keyset.
+Do not fake a cursor by renaming a page number to a token and describing it as keyset scrolling.
 
-## 3. Mô hình dữ liệu tham chiếu
+## 3. Reference Data Model
 
-Entity JPA tối thiểu:
+Minimal JPA entity:
 
 ```java
 import java.math.BigDecimal;
@@ -138,9 +138,9 @@ public class CatalogItem {
 }
 ```
 
-ID trong fixture được gán để expected result dễ kiểm tra. Chính sách cấp ID của ứng dụng thật có thể khác và cần mapping phù hợp.
+IDs in the fixture are explicitly assigned so expected results are easy to verify. A real application's ID assignment policy may differ and requires appropriate mapping.
 
-Projection dùng cho các thao tác đọc:
+Projection used for read operations:
 
 ```java
 import java.math.BigDecimal;
@@ -158,13 +158,13 @@ public interface CatalogRow {
 }
 ```
 
-Projection chứa cả id và createdAt vì nhánh keyset cần những giá trị này để tạo vị trí tiếp tục.
+The projection includes both `id` and `createdAt` because the keyset branch needs those values to construct the continuation position.
 
-Không bỏ các khóa cần thiết khỏi projection ở tầng query. Sau khi repository có đủ dữ liệu và position, tầng HTTP có thể chuyển nội dung thành DTO công khai.
+Do not strip required keys from the projection at the query layer. Once the repository has the required data and position, the HTTP layer can map the content into a public DTO.
 
-## 4. Fixture có thể phát hiện lỗi sort và offset
+## 4. Fixtures Capable of Detecting Sort and Offset Bugs
 
-Dùng tập dữ liệu:
+Use the dataset:
 
 | ID | Category | Title | Price | CreatedAt |
 |---:|---|---|---:|---|
@@ -185,16 +185,16 @@ book, createdAt DESC, id DESC:
     105, 104, 103, 102, 101
 ```
 
-Dữ liệu có:
+The dataset includes:
 
-- Hai bản ghi trùng price.
-- Hai nhóm trùng createdAt.
-- Một bản ghi category khác có giá thấp hơn để phát hiện lỗi lọc.
-- Năm phần tử khớp để trang cuối không đầy khi size bằng 2.
+- Two records with identical `price`.
+- Two groups with identical `createdAt`.
+- One record in another category with a lower price to catch missing filter predicates.
+- Five matching items so the final page is partial when `size` is 2.
 
-Không dùng thứ tự insert như bằng chứng query có sort. Cố ý insert fixture khác thứ tự expected để test dễ phát hiện thiếu ORDER BY.
+Do not rely on insertion order as proof that the query sorts properly. Deliberately insert fixtures out of expected order so tests easily catch missing `ORDER BY` clauses.
 
-## 5. Repository đọc với Sort, Page và Slice
+## 5. Read Repository with Sort, Page, and Slice
 
 ```java
 import java.util.List;
@@ -222,19 +222,19 @@ public interface CatalogReadRepository
 }
 ```
 
-Ba phương thức phục vụ ba hợp đồng khác nhau:
+Three methods serve three distinct contracts:
 
-- Preview có giới hạn tối đa 5.
-- Page có total.
-- Slice có thông tin điều hướng nhưng không có total.
+- Preview bounded to at most 5 items.
+- `Page` with total count.
+- `Slice` with navigation info but no total count.
 
-Tên findAllByCategory tạo chữ ký riêng cho query trả Slice. Điều kiện lọc vẫn là category.
+The name `findAllByCategory` gives a distinct signature for the `Slice`-returning query. The filter predicate remains `category`.
 
-Không thêm cả Pageable và Sort như hai tham số trùng trách nhiệm vào cùng query method. Với Page và Slice, đưa Sort vào PageRequest.
+Do not pass both `Pageable` and `Sort` as overlapping parameters to the same query method. For `Page` and `Slice`, put `Sort` inside `PageRequest`.
 
-Interface chỉ công khai hợp đồng đọc cần dùng trong bài. Nó không tự cấu hình quyền truy cập hoặc transaction chỉ đọc.
+The interface only exposes the read contracts needed in this exercise. It does not automatically configure access permissions or read-only transactions.
 
-## 6. Tạo Sort từ danh sách trường cho phép
+## 6. Building Sort from an Allowlisted Field List
 
 ```java
 import java.util.Set;
@@ -276,17 +276,17 @@ public final class CatalogSortPolicy {
 }
 ```
 
-Lớp tiếp nhận request cần gán default và kiểm tra tham số thiếu hoặc null trước khi gọi chính sách trên.
+The request-handling layer must assign defaults and validate missing or `null` parameters before calling the policy above.
 
-Ví dụ default của endpoint theo trang có thể là price ASC; nhánh scrolling vẫn dùng thứ tự riêng cố định như đã công bố.
+For example, the default for a paged endpoint could be `price ASC`; the scrolling branch still uses its own fixed order as documented.
 
-Không truyền tùy ý chuỗi như customer.secret hoặc một property path bất kỳ từ client vào repository.
+Do not pass arbitrary strings like `customer.secret` or any unvalidated property path from the client straight into the repository.
 
-Nếu tên trường API khác property lưu trữ, thay tập tên trực tiếp bằng một bảng ánh xạ cho phép. Không để việc đổi tên entity vô tình đổi hợp đồng công khai.
+If API field names differ from storage property names, replace the direct name set with an allowlisted mapping table. Do not let entity refactoring accidentally break public contracts.
 
-Khóa id phụ làm thứ tự xác định trên dữ liệu tĩnh. Nó không tự giữ nguyên kết quả giữa các request nếu dữ liệu đang thay đổi.
+The secondary `id` key makes ordering deterministic on a static dataset. It does not preserve identical results across requests if underlying data is changing.
 
-## 7. Thêm service cho Page và Slice
+## 7. Adding a Service for Page and Slice
 
 ```java
 import org.springframework.data.domain.Page;
@@ -362,15 +362,15 @@ public class CatalogReadService {
 }
 ```
 
-Các exception ở đây thể hiện precondition của ví dụ service. Tầng HTTP cần chuyển đúng lỗi đầu vào thành response theo hợp đồng ứng dụng; không bắt mọi IllegalArgumentException phát sinh ở mọi tầng rồi coi đó đều là lỗi client.
+The exceptions here represent preconditions for the example service. The HTTP layer must translate input errors properly according to the application contract; do not catch every `IllegalArgumentException` from any layer and assume all of them are client errors.
 
-Test web cũng cần xác nhận request sai không gọi tầng dữ liệu.
+Web tests should also verify that invalid requests never invoke the data layer.
 
-Không lấy size từ client rồi tự gọi Pageable.unpaged khi size vượt mức. Vượt giới hạn phải được xử lý theo chính sách đã chọn.
+Do not take `size` from a client and silently fall back to `Pageable.unpaged` when `size` exceeds limits. Out-of-bounds values must be handled according to the chosen policy.
 
-## 8. Thiết kế JSON riêng cho Page và Slice
+## 8. Designing Separate JSON Responses for Page and Slice
 
-Ví dụ DTO:
+Example DTOs:
 
 ```java
 import java.math.BigDecimal;
@@ -406,20 +406,20 @@ public record CatalogSliceResponse(
 }
 ```
 
-Các bước mapping:
+Mapping steps:
 
 ```text
 Page:
-    map content sang CatalogItemResponse
-    giữ number, size, totalElements, totalPages, hasNext
+    map content to CatalogItemResponse
+    keep number, size, totalElements, totalPages, hasNext
 
 Slice:
-    map content sang CatalogItemResponse
-    giữ number, size, hasNext
-    không tự tạo total
+    map content to CatalogItemResponse
+    keep number, size, hasNext
+    do not fabricate total
 ```
 
-Ví dụ Page đầu với price ASC, size bằng 2:
+Example first `Page` with `price ASC`, size 2:
 
 ```json
 {
@@ -435,22 +435,22 @@ Ví dụ Page đầu với price ASC, size bằng 2:
 }
 ```
 
-Slice cùng vị trí có thể có cùng items và hasNext nhưng không có totalElements hoặc totalPages.
+A `Slice` at the same position can share the same `items` and `hasNext` without `totalElements` or `totalPages`.
 
-Nếu client thật sự cần total, không thay Page bằng Slice rồi gán total bằng số phần tử đã đọc tới hiện tại.
+If the client genuinely needs totals, do not replace `Page` with `Slice` and assign `total` to the number of items read so far.
 
-## 9. Kiểm tra các trang biên và kết quả rỗng
+## 9. Verifying Boundary Pages and Empty Results
 
-Với category book, price ASC, id ASC và size bằng 2:
+With category `book`, `price ASC`, `id ASC`, and size 2:
 
-| Page index | IDs | Số phần tử | Total | Has next |
+| Page index | IDs | Item count | Total | Has next |
 |---:|---|---:|---:|---|
 | 0 | 101, 102 | 2 | 5 | true |
 | 1 | 103, 104 | 2 | 5 | true |
 | 2 | 105 | 1 | 5 | false |
-| 3 | Rỗng | 0 | 5 | false |
+| 3 | Empty | 0 | 5 | false |
 
-Không có category khớp ở page 0:
+No matching category on page 0:
 
 ```text
 items = []
@@ -459,7 +459,7 @@ totalPages = 0
 hasNext = false
 ```
 
-Trang vượt phạm vi ở category book:
+Out-of-range page in category `book`:
 
 ```text
 items = []
@@ -469,15 +469,15 @@ totalPages = 3
 hasNext = false
 ```
 
-Hai tình huống đều rỗng nhưng khác ý nghĩa. Mapping response không được biến total của trang vượt phạm vi thành 0.
+Both situations are empty but mean different things. Response mapping must not overwrite the total of an out-of-range page with `0`.
 
-Với Slice, hãy kiểm tra nội dung và hasNext; không gọi các getter tổng số mà hợp đồng không cung cấp.
+For `Slice`, verify content and `hasNext`; do not invoke total getters that the contract does not provide.
 
-Cần thêm trường hợp tập kết quả có đúng size phần tử: một lát đầy vẫn có thể là lát cuối.
+Also add a case where the result set has an exact multiple of `size` items: a full slice can still be the final slice.
 
-## 10. Bổ sung repository scrolling trong nhánh được hỗ trợ
+## 10. Adding a Scrolling Repository on Supported Branches
 
-Chỉ đăng ký interface sau khi đã xác nhận module và loại query hỗ trợ:
+Register the interface only after confirming that the module and query type support it:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -494,25 +494,25 @@ public interface CatalogScrollRepository
 }
 ```
 
-First2 được chọn để fixture nhỏ cũng tạo được nhiều window. Khi áp dụng vào workload thật, chọn kích thước có giới hạn phù hợp và cập nhật query/hợp đồng tương ứng.
+`First2` is chosen so even a small fixture produces multiple windows. For real workloads, choose an appropriate bounded limit and update the query/contract accordingly.
 
-Điều kiện của nhánh keyset:
+Requirements for the keyset branch:
 
-- createdAt và id không null.
-- Sort cố định createdAt DESC, id DESC.
-- Projection chứa cả hai khóa.
-- Query nhận đúng category ở mọi lần tiếp tục.
-- Module có thể trích xuất và áp dụng keyset position cho chữ ký này.
+- `createdAt` and `id` are non-null.
+- Fixed sort `createdAt DESC, id DESC`.
+- Projection includes both keys.
+- Query receives the exact same `category` on every continuation call.
+- Module can extract and apply keyset positions for this signature.
 
-Nếu cấu hình scrolling là tùy chọn, cần tách phạm vi đăng ký repository tương ứng. Một cờ tắt service không đủ nếu repository method không được hỗ trợ vẫn bị scan và khởi tạo.
+If scrolling configuration is optional, isolate the corresponding repository registration scope. A service-level feature flag is insufficient if an unsupported repository method is still scanned and instantiated.
 
-Trong cấu hình dùng nhiều package scan, bảo đảm một scan rộng khác không vô tình đăng ký lại nhánh tùy chọn.
+In setups with multiple package scans, ensure another broad scan does not accidentally re-register the optional branch.
 
-Không đánh dấu repository scrolling thật bằng NoRepositoryBean rồi coi đó là một implementation hoạt động; annotation đó chỉ loại nó khỏi đích tạo repository bean riêng.
+Do not annotate a real scrolling repository with `@NoRepositoryBean` and treat it as a working implementation; that annotation simply excludes it from standalone repository bean creation.
 
-## 11. Duyệt keyset từ initial position
+## 11. Iterating Keyset Windows from the Initial Position
 
-Ví dụ xử lý nội bộ:
+Internal processing example:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -544,9 +544,9 @@ public void visitBooks() {
 }
 ```
 
-Đoạn mã giả định scrolling được inject và processOne đã được định nghĩa.
+This snippet assumes `scrolling` is injected and `processOne` is defined.
 
-Expected windows trên fixture tĩnh:
+Expected windows on the static fixture:
 
 ```text
 Window 1:
@@ -562,19 +562,19 @@ Window 3:
     hasNext = false
 ```
 
-Vị trí tiếp tục là vị trí sau phần tử cuối đã đọc, không phải chỉ số trang mới.
+The continuation position is the position after the last item read, not a new page index.
 
-Không gọi positionAt(-1) trên window rỗng. Không lấy vị trí từ một phần tử chưa xử lý rồi coi đó là checkpoint hoàn tất.
+Never call `positionAt(-1)` on an empty window. Never capture a position from an unprocessed item and treat it as a completed checkpoint.
 
-### Nếu chọn offset scrolling
+### If Choosing Offset Scrolling
 
-Window cũng có thể được dùng với offset position khi module hỗ trợ. Nó vẫn là scrolling theo offset, không trở thành keyset chỉ vì kiểu kết quả là Window.
+`Window` can also be used with an offset position when supported by the module. It remains offset-based scrolling and does not become keyset scrolling merely because the return type is `Window`.
 
-Phải phân biệt initial offset position với position trỏ tới offset cụ thể. Vì position có tính exclusive, không mặc định ScrollPosition.offset() và ScrollPosition.offset(0) bắt đầu cùng một chỗ.
+Distinguish the initial offset position from a position pointing to a specific offset. Because positions are exclusive, do not assume `ScrollPosition.offset()` and `ScrollPosition.offset(0)` start at the exact same spot.
 
-## 12. Hiểu điều kiện tiếp tục và index
+## 12. Understanding Continuation Predicates and Indexes
 
-Với createdAt DESC, id DESC, continuation sau khóa T, I có dạng khái niệm:
+With `createdAt DESC, id DESC`, continuing after key `(T, I)` has the conceptual form:
 
 ```sql
 WHERE category = :category
@@ -588,24 +588,24 @@ WHERE category = :category
 ORDER BY created_at DESC, id DESC
 ```
 
-Phần giới hạn kết quả cần theo cú pháp backend; framework của module thực hiện việc chuyển đổi khi query hỗ trợ.
+Result limiting follows backend syntax; the module framework performs the translation when the query is supported.
 
-Một index để đánh giá trên database phù hợp có thể là:
+An index to evaluate on an appropriate database could be:
 
 ```sql
 CREATE INDEX idx_catalog_category_created_id
 ON catalog_item (category, created_at DESC, id DESC);
 ```
 
-Đây là ví dụ thiết kế, không phải bằng chứng index chắc chắn tối ưu cho mọi workload.
+This is a design example, not proof that the index is guaranteed optimal for every workload.
 
-Cần quan sát execution plan, độ chọn lọc của category và các điều kiện khác. Nếu có tenant, phải đưa tenant vào predicate truy cập thực tế và đánh giá index tương ứng.
+Inspect execution plans, category selectivity, and other predicates. If multi-tenant, include the tenant in the actual access predicate and evaluate the corresponding index.
 
-Sort động theo price có thể cần chiến lược index khác với scrolling theo createdAt. Không giả định một index đáp ứng tốt mọi tiêu chí mà endpoint cho phép.
+Dynamic sorting by `price` may require a different indexing strategy than scrolling by `createdAt`. Do not assume one index serves every sort criterion allowed by the endpoint well.
 
-## 13. Đưa scrolling ra HTTP mà không lộ hợp đồng nội bộ
+## 13. Exposing Scrolling Over HTTP Without Leaking Internal Contracts
 
-Endpoint cursor có thể có hình dạng:
+A cursor endpoint can look like:
 
 ```text
 GET /catalog/scroll?category=book
@@ -613,7 +613,7 @@ GET /catalog/scroll?category=book
 GET /catalog/scroll?category=book&cursor=opaque-token
 ```
 
-Response minh họa window đầu:
+Illustrative response for the first window:
 
 ```json
 {
@@ -626,28 +626,28 @@ Response minh họa window đầu:
 }
 ```
 
-Adapter HTTP phải:
+The HTTP adapter must:
 
-1. Dùng initial keyset position khi không có cursor.
-2. Giải mã hoặc tra cứu cursor theo hợp đồng của ứng dụng.
-3. Xác nhận cursor phù hợp category và sort cố định.
-4. Gọi repository bằng vị trí được chấp nhận.
-5. Lấy position từ phần tử cuối khi cần tạo cursor tiếp.
-6. Trả nextCursor rỗng hoặc không có theo quy tắc đã công bố khi hết dữ liệu.
+1. Use the initial keyset position when no cursor is supplied.
+2. Decode or look up the cursor per the application's contract.
+3. Verify the cursor matches the `category` and fixed sort.
+4. Call the repository with the accepted position.
+5. Extract the position from the last item when generating the next cursor.
+6. Return an empty or absent `nextCursor` per the documented contract when data is exhausted.
 
-Không serialize ScrollPosition tùy ý rồi coi đó là định dạng API bền vững.
+Do not arbitrarily serialize `ScrollPosition` and treat it as a stable public API format.
 
-Cursor cần ràng buộc với query, phiên bản định dạng và phạm vi truy cập liên quan. Có thể dùng token tham chiếu phía server hoặc token có kiểm tra tính toàn vẹn. Base64 đơn thuần không bảo đảm dữ liệu token chưa bị sửa.
+Cursors should be bound to the query, format version, and relevant access scope. You can use server-side reference tokens or integrity-checked tokens. Plain Base64 does not ensure token data has not been tampered with.
 
-Cursor không thay thế authorization. Mọi request vẫn phải áp dụng điều kiện tenant và quyền truy cập từ nguồn đáng tin cậy.
+Cursors do not replace authorization. Every request must still enforce tenant and access permissions from a trusted source.
 
-Trong bài thực hành, codec cursor là một phần cần triển khai và kiểm tra ở adapter; vòng lặp nội bộ ở phần trước không tự hoàn thành endpoint HTTP này.
+In this practice exercise, the cursor codec is something you implement and test in the adapter; the internal loop shown earlier does not automatically complete this HTTP endpoint.
 
-## 14. Integration test cho nhánh tham chiếu
+## 14. Integration Tests for the Reference Branch
 
-Nhóm test dưới đây dành cho cấu hình JPA đã xác nhận hỗ trợ cả repository đọc và scrolling. Với nhánh không hỗ trợ scrolling, tách các test Window khỏi nhóm baseline và không đăng ký repository đó.
+The tests below target a JPA configuration confirmed to support both read and scrolling repositories. On a branch without scrolling support, separate the `Window` tests from the baseline suite and do not register that repository.
 
-Khung fixture:
+Fixture skeleton:
 
 ```java
 import java.math.BigDecimal;
@@ -773,15 +773,15 @@ class CatalogPaginationTest {
 }
 ```
 
-Profile kiểm thử phải trỏ tới database riêng, schema phù hợp và dữ liệu được cô lập. Không dùng phần xóa fixture với dữ liệu ứng dụng thật.
+The test profile must point to a dedicated database, appropriate schema, and isolated data. Never run fixture cleanup against real application data.
 
-Flush rồi clear làm query đọc lại dữ liệu thay vì chỉ quan sát các object đang có trong persistence context.
+Flushing and clearing forces queries to re-read from storage rather than merely observing objects already in the persistence context.
 
-Các ví dụ kiểm tra query trong transaction test. Chúng không tự xác minh hành vi giữa nhiều request có cập nhật đồng thời.
+These examples test queries within a single test transaction. They do not automatically verify behavior across multiple requests with concurrent writes.
 
-## 15. Kiểm tra Window không lặp, không thiếu trên dữ liệu tĩnh
+## 15. Verifying Window Without Duplicates or Gaps on Static Data
 
-Thêm test sau vào lớp của nhánh hỗ trợ scrolling:
+Add the following test to the class for the scrolling-supported branch:
 
 ```java
 @Test
@@ -829,117 +829,117 @@ void keysetWindowsVisitEveryMatchingItemOnce() {
 }
 ```
 
-Giới hạn số vòng trong test giúp phát hiện continuation không tiến triển thay vì để test chạy vô hạn. Expected result vẫn đến từ fixture, không được tạo bằng chính query đang kiểm tra.
+Capping the loop count in the test catches non-advancing continuations instead of letting the test loop forever. Expected results still come from the fixture, not generated by the query under test.
 
-Cần bổ sung các trường hợp:
+Additional cases to cover:
 
-- Category không có kết quả.
-- Tập khớp có đúng một window đầy.
-- Nhiều bản ghi cùng createdAt.
-- Cursor không hợp lệ.
-- Cursor dùng lại với category khác.
-- Cursor hết hạn nếu ứng dụng có quy tắc hết hạn.
-- Nhánh không hỗ trợ scrolling không vô tình đăng ký query Window.
+- Category with no results.
+- Matching set fitting into exactly one full window.
+- Multiple records sharing the same `createdAt`.
+- Invalid cursor.
+- Cursor reused with a different category.
+- Expired cursor if the application defines expiration rules.
+- Branch without scrolling support does not accidentally register the `Window` query.
 
-Trong test cursor ở tầng HTTP, dùng codec thật hoặc adapter được kiểm tra riêng. Một mock codec luôn trả initial position không xác minh được continuation.
+In HTTP-layer cursor tests, use the real codec or a separately tested adapter. A mock codec always returning the initial position does not verify continuation.
 
-## 16. Kiểm thử web và validation tách khỏi repository
+## 16. Web and Validation Testing Separated from Repositories
 
-Integration test repository không kiểm tra query parameter hoặc JSON HTTP.
+Repository integration tests do not verify query parameters or HTTP JSON.
 
-Nhóm kiểm thử web cần xác nhận:
+The web test suite should verify:
 
-| Request hoặc kết quả | Assertion quan trọng |
+| Request or result | Key assertion |
 |---|---|
-| Không có page/size | Dùng default đã công bố |
-| Page âm, size bằng 0 hoặc vượt 100 | Bị xử lý đúng trước khi truy vấn |
-| Sort property không được cho phép | Không chuyển chuỗi tùy ý xuống repository |
-| Sort price ASC | Service nhận thêm id ASC |
-| Trang cuối chỉ có một phần tử | size vẫn giữ kích thước yêu cầu |
-| Không có kết quả | items là array rỗng |
-| Trang vượt phạm vi | total của Page không bị đặt lại bằng 0 |
-| Slice | Không có metadata total giả |
-| Cursor request | Không cho đổi sort hoặc filter trái hợp đồng |
-| Nhánh không có scrolling | API thể hiện khả năng thực tế theo thiết kế |
+| Missing page/size | Uses documented defaults |
+| Negative page, size 0, or size over 100 | Handled properly before querying |
+| Disallowed sort property | Arbitrary string never reaches repository |
+| Sort `price ASC` | Service receives appended `id ASC` |
+| Final page with only one item | `size` still reflects requested page size |
+| No results | `items` is an empty array |
+| Out-of-range page | `Page` total is not reset to `0` |
+| `Slice` | No fabricated total metadata |
+| Cursor request | Cannot alter sort or filter outside the contract |
+| Branch without scrolling | API reflects actual capability per design |
 
-Nếu dùng Spring Data web resolver, cần kiểm tra cấu hình thật. Resolver có thể chuẩn hóa một số đầu vào thay vì tự trả HTTP 400; chính sách từ chối của ứng dụng phải được thực thi ở vị trí phù hợp.
+If using Spring Data web resolvers, test the real configuration. Resolvers may normalize certain inputs instead of automatically returning HTTP 400; your application's rejection policy must be enforced in the right place.
 
-MockMvc hoặc công cụ web tương ứng giúp kiểm tra binding và response. Gọi trực tiếp method service với PageRequest tự tạo không xác minh được bước chuyển query parameter.
+`MockMvc` or an equivalent web testing tool verifies parameter binding and response serialization. Calling service methods directly with a manually constructed `PageRequest` does not test query parameter translation.
 
-## 17. So sánh chi phí của các nhánh
+## 17. Comparing Costs Across Branches
 
-Với cùng category và dữ liệu đại diện, quan sát:
+For the same category and representative data, observe:
 
-- Query lấy nội dung.
-- Công việc xác định total của Page.
-- Offset khi page index tăng.
-- Keyset predicate của Window.
-- Số trường được projection lấy.
-- Thời gian giữ connection và bộ nhớ.
+- Query fetching the content.
+- Work required to determine `Page` totals.
+- Offset growth as page index increases.
+- Keyset predicate for `Window`.
+- Fields fetched by the projection.
+- Connection hold time and memory footprint.
 
-Các kết luận cần tránh:
-
-```text
-Page luôn chạy đúng hai query.
-Slice luôn nhanh ở mọi độ sâu.
-Window luôn là keyset.
-Projection luôn chỉ đọc đúng vài cột.
-Page size nhỏ nghĩa backend chỉ xử lý vài bản ghi.
-```
-
-Page có thể tối ưu bỏ count trong một số trường hợp. Slice dùng PageRequest vẫn có offset. Window dùng offset vẫn có thể chịu chi phí bỏ qua nhiều phần tử.
-
-Keyset với index phù hợp có thể cải thiện duyệt sâu, nhưng không thay thế việc xem execution plan và điều kiện lọc.
-
-Không lấy một phép đo trên sáu bản ghi fixture để kết luận hiệu năng production. Fixture nhỏ phục vụ tính đúng; workload lớn và đại diện phục vụ đánh giá chi phí.
-
-## 18. Dữ liệu thay đổi và checkpoint
-
-Các expected order trong bài dựa trên tập dữ liệu tĩnh.
-
-Khi dữ liệu thay đổi:
-
-- Insert/delete trước offset có thể làm phần tử dịch trang.
-- Sửa createdAt có thể làm phần tử đổi vị trí trong keyset order.
-- Query count và content có thể quan sát các trạng thái khác nhau.
-- Cursor cũ có thể không còn phù hợp với filter hoặc quyền truy cập hiện tại.
-
-Nếu dùng scrolling cho job có tác dụng phụ, cần xác định checkpoint biểu diễn điều gì:
+Conclusions to avoid:
 
 ```text
-Đã đọc tới đây
+Page always runs exactly two queries.
+Slice is always fast at every depth.
+Window always uses keyset.
+Projection always reads only a few columns.
+Small page size means the backend only processes a few records.
 ```
 
-khác với:
+`Page` can optimize away count queries in certain cases. `Slice` using `PageRequest` still uses offsets. `Window` using offset positioning still pays the cost of skipping prior items.
+
+Keyset pagination with an appropriate index can improve deep traversal, but it does not replace inspecting execution plans and filter predicates.
+
+Do not take a single measurement on a six-record fixture and draw conclusions about production performance. Small fixtures verify correctness; large, representative workloads evaluate cost.
+
+## 18. Changing Data and Checkpoints
+
+Expected orders in this lesson assume a static dataset.
+
+When data changes:
+
+- Inserts/deletes before the current offset can shift items across pages.
+- Updating `createdAt` can shift an item's position in keyset order.
+- Count queries and content queries may observe different states.
+- Old cursors may no longer align with current filters or access permissions.
+
+When using scrolling for a job with side effects, define what a checkpoint represents:
 
 ```text
-Đã xử lý và ghi nhận bền vững tới đây
+Read up to here
 ```
 
-Tiến trình dừng sau xử lý nhưng trước checkpoint có thể khiến phần tử được xử lý lại. Window không tự cung cấp bảo đảm đúng một lần.
+differs from:
 
-Nếu cần tập dữ liệu cố định, phải thiết kế snapshot, mốc chặn hoặc cơ chế chọn công việc phù hợp với backend và nghiệp vụ. Một khóa sort duy nhất không tự tạo snapshot.
+```text
+Processed and durably recorded up to here
+```
 
-## 19. Tiêu chí hoàn thành bài thực hành
+A process stopping after processing but before checkpointing can cause items to be reprocessed. `Window` does not automatically provide exactly-once guarantees.
 
-Bài được hoàn thành khi bạn có thể chứng minh:
+If a fixed dataset snapshot is required, design snapshots, cutoffs, or job-selection mechanics suited to the backend and business domain. A unique sort key alone does not create a snapshot.
 
-- Các trường sort chỉ được chọn từ hợp đồng cho phép.
-- Query có khóa phụ để xử lý giá trị trùng nhau.
-- Page giữ đúng total và metadata ở các trang biên.
-- Slice có hasNext đúng mà không tạo total giả.
-- Preview có giới hạn rõ ràng.
-- Nhánh Window chỉ được đăng ký ở cấu hình hỗ trợ.
-- Initial position và continuation được sử dụng đúng.
-- Duyệt hết fixture tĩnh không lặp, không thiếu và có kết thúc.
-- Cursor HTTP được xử lý theo ngữ cảnh query và quyền truy cập.
-- Có kiểm thử ở cả tầng web và repository cho trách nhiệm tương ứng.
-- Phần đánh giá hiệu năng phân biệt count, offset và keyset.
+## 19. Practice Completion Criteria
 
-Không cần dùng mọi abstraction cho cùng một endpoint. Mỗi nhánh tồn tại để đáp ứng một nhu cầu client cụ thể.
+The practice is complete when you can demonstrate:
 
-## 20. Những điều cần nắm vững
+- Sort fields are chosen exclusively from the allowlisted contract.
+- Queries include a secondary tie-breaker key to handle duplicate values.
+- `Page` preserves accurate totals and metadata on boundary pages.
+- `Slice` provides accurate `hasNext` without fabricating totals.
+- Previews have an explicit bound.
+- The `Window` branch is registered only in supported configurations.
+- Initial positions and continuations are used properly.
+- Traversing the full static fixture produces no duplicates, no gaps, and terminates.
+- HTTP cursors are validated against query context and access permissions.
+- Tests exist at both web and repository layers for their respective responsibilities.
+- Cost evaluation distinguishes count queries, offsets, and keyset traversal.
 
-Sort xác định thứ tự. Page phục vụ nhu cầu tổng số. Slice cung cấp nội dung và khả năng đi tiếp. Window biểu diễn nhóm kết quả cùng vị trí scrolling, còn hiệu quả duyệt sâu phụ thuộc chiến lược offset hay keyset và khả năng store.
+You do not need to use every abstraction on the same endpoint. Each branch exists to serve a specific client need.
 
-Một bài thực hành hoàn chỉnh cần gắn các abstraction với validation, DTO, query thực và các trường hợp biên. Chọn đúng khả năng được hỗ trợ quan trọng hơn việc làm mọi repository có cùng một danh sách phương thức.
+## 20. Takeaways
+
+`Sort` defines ordering. `Page` serves needs requiring total counts. `Slice` provides content and forward navigation. `Window` represents a result chunk with a scroll position, while deep-traversal efficiency depends on offset vs. keyset strategy and store capabilities.
+
+A complete practice connects these abstractions with validation, DTOs, real queries, and edge cases. Choosing the right supported capability matters more than forcing every repository to share an identical list of methods.

@@ -1,38 +1,38 @@
-# Mono, Flux, subscription và thời điểm truy vấn được thực thi
+# Mono, Flux, Subscription, and When Queries Execute
 
-Bài học này thuộc chương **Truy cập reactive** của module **SPRING_DATA_NEO4J**. Spring Data Neo4j hỗ trợ cả cách truy cập imperative và reactive. Với reactive, repository, template và client trả về các kiểu publisher của Project Reactor như `Mono<T>` và `Flux<T>`. Các kiểu này mô tả một luồng kết quả sẽ được cung cấp cho subscriber; chúng không phải giá trị đã được lấy ngay từ database.
+This lesson belongs to the **Reactive Access** chapter of the **SPRING_DATA_NEO4J** module. Spring Data Neo4j supports both imperative and reactive access styles. With reactive access, repositories, templates, and clients return Project Reactor publisher types such as `Mono<T>` and `Flux<T>`. These types describe a stream of results to be delivered to a subscriber; they are not values already fetched from the database.
 
-Điểm khác biệt quan trọng nhất là **tạo publisher và thực thi truy vấn là hai thời điểm khác nhau**. Khi gọi `repository.findById(id)`, ứng dụng nhận được một `Mono<Person>`. Lời gọi này mô tả công việc cần làm. Truy vấn Neo4j chỉ được kích hoạt khi có subscription. Vì vậy, reactive code cần kết hợp và trả về publisher để framework hoặc thành phần tiêu thụ thực hiện subscription ở đúng ranh giới.
+The most important distinction is that **creating a publisher and executing a query happen at two different times**. When calling `repository.findById(id)`, the application receives a `Mono<Person>`. This call describes the work to be performed. The Neo4j query is only triggered when a subscription occurs. Therefore, reactive code must compose and return publishers so the framework or consuming component performs the subscription at the right boundary.
 
-## 1. Reactive access trong Spring Data Neo4j
+## 1. Reactive Access in Spring Data Neo4j
 
-Spring Data Neo4j dùng Project Reactor để biểu diễn các thao tác bất đồng bộ theo Reactive Streams. Những abstraction chính gồm:
+Spring Data Neo4j uses Project Reactor to represent asynchronous operations following Reactive Streams. The main abstractions include:
 
-- `ReactiveNeo4jRepository`: repository reactive cho entity.
-- `ReactiveNeo4jTemplate`: thực hiện CRUD và truy vấn domain entity theo kiểu reactive.
-- `ReactiveNeo4jClient`: chạy Cypher tùy biến và trả về publisher.
-- `ReactiveNeo4jTransactionManager`: quản lý transaction reactive bằng Reactor Context.
+- `ReactiveNeo4jRepository`: reactive repository for entities.
+- `ReactiveNeo4jTemplate`: performs CRUD and domain entity queries reactively.
+- `ReactiveNeo4jClient`: runs custom Cypher and returns publishers.
+- `ReactiveNeo4jTransactionManager`: manages reactive transactions using the Reactor Context.
 
-Reactive API không yêu cầu ứng dụng phải tự tạo thread cho mỗi truy vấn. Thay vào đó, các thao tác được biểu diễn thành publisher và được điều phối theo subscription, demand và tín hiệu hoàn tất/lỗi. Neo4j Java Driver cung cấp reactive API nền tảng để SDN thực hiện truy vấn mà không cần chặn thread chờ kết quả.
+The reactive API does not require the application to spawn a thread per query. Instead, operations are represented as publishers and coordinated via subscription, demand, and completion/error signals. The Neo4j Java Driver provides the underlying reactive API so SDN can execute queries without blocking a thread waiting for results.
 
-Spring Data Neo4j hỗ trợ imperative và reactive trong cùng thư viện. Tuy nhiên, tài liệu SDN không khuyến nghị trộn hai kiểu truy cập trong cùng ứng dụng vì chúng có mô hình thực thi và transaction khác nhau. Một luồng reactive nên dùng repository, template và client reactive xuyên suốt.
+Spring Data Neo4j supports imperative and reactive access within the same library. However, SDN documentation discourages mixing both access styles in the same application because they have different execution and transaction models. A reactive flow should use reactive repositories, templates, and clients end-to-end.
 
-## 2. Mono và Flux biểu diễn điều gì?
+## 2. What Do Mono and Flux Represent?
 
-`Mono<T>` biểu diễn publisher có thể phát ra tối đa một phần tử kiểu `T`, sau đó hoàn tất hoặc phát lỗi. `Flux<T>` biểu diễn một chuỗi có thể phát ra từ không đến nhiều phần tử, sau đó hoàn tất hoặc phát lỗi.
+`Mono<T>` represents a publisher that can emit at most one element of type `T`, then complete or emit an error. `Flux<T>` represents a sequence that can emit zero to many elements, then complete or emit an error.
 
-| Kiểu | Số phần tử tối đa | Trường hợp thường dùng |
+| Type | Maximum Elements | Common Use Cases |
 |---|---:|---|
-| `Mono<Person>` | 1 | Tìm một người theo ID, lưu một người |
-| `Mono<Long>` | 1 | Đếm số node |
-| `Mono<Boolean>` | 1 | Kiểm tra tồn tại |
-| `Mono<Void>` | 0 | Thao tác chỉ cần tín hiệu hoàn tất như xóa |
-| `Flux<Person>` | Không giới hạn cố định | Tìm nhiều người hoặc đọc kết quả truy vấn |
-| `Flux<Person>` từ `saveAll` | Không giới hạn cố định | Lưu nhiều entity và nhận các entity đã lưu |
+| `Mono<Person>` | 1 | Finding one person by ID, saving one person |
+| `Mono<Long>` | 1 | Counting nodes |
+| `Mono<Boolean>` | 1 | Checking existence |
+| `Mono<Void>` | 0 | Operations that only need a completion signal, such as deletion |
+| `Flux<Person>` | No fixed limit | Finding multiple people or reading query results |
+| `Flux<Person>` from `saveAll` | No fixed limit | Saving multiple entities and receiving the saved entities |
 
-`Mono` không có nghĩa luôn có một giá trị. Nó có thể hoàn tất rỗng (`Mono.empty()`), phát một giá trị rồi hoàn tất, hoặc phát lỗi. `Flux` cũng có thể hoàn tất mà không phát phần tử nào.
+`Mono` does not guarantee there is always a value. It can complete empty (`Mono.empty()`), emit one value and complete, or emit an error. `Flux` can also complete without emitting any elements.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Person> found = personRepository.findById("person-42");
@@ -42,11 +42,11 @@ Mono<Boolean> exists = personRepository.existsById("person-42");
 Mono<Void> deleted = personRepository.deleteById("person-42");
 ```
 
-Các biến trên chỉ giữ publisher. Ở thời điểm khai báo, ứng dụng chưa nhận được `Person`, chưa biết số lượng kết quả và chưa hoàn thành thao tác xóa.
+The variables above only hold publishers. At the time of declaration, the application has not received a `Person`, does not know the result count, and has not completed the deletion.
 
-## 3. Khai báo reactive repository
+## 3. Declaring a Reactive Repository
 
-Ví dụ entity `Person`:
+Example `Person` entity:
 
 ```java
 package com.example.graph.domain;
@@ -84,7 +84,7 @@ public class Person {
 }
 ```
 
-Repository kế thừa `ReactiveNeo4jRepository`:
+Repository extending `ReactiveNeo4jRepository`:
 
 ```java
 package com.example.graph.repository;
@@ -102,33 +102,33 @@ public interface PersonRepository extends ReactiveNeo4jRepository<Person, String
 }
 ```
 
-Các phương thức được tạo từ tên method cũng trả về reactive type. Với kết quả tối đa một entity, dùng `Mono<Person>`. Với nhiều entity, dùng `Flux<Person>`. Repository reactive kế thừa các thao tác CRUD reactive như `findById`, `findAll`, `save`, `saveAll`, `count`, `existsById`, `deleteById`.
+Derived query methods also return reactive types. For at most one entity, use `Mono<Person>`. For multiple entities, use `Flux<Person>`. The reactive repository inherits reactive CRUD operations such as `findById`, `findAll`, `save`, `saveAll`, `count`, `existsById`, and `deleteById`.
 
-Method trả `Mono<T>` cần có semantics tối đa một kết quả. Nếu điều kiện như `findOneByName` thực tế khớp nhiều node, repository sẽ báo lỗi số lượng kết quả thay vì tự chọn một node bất kỳ. Nếu nghiệp vụ cho phép nhiều kết quả, đổi kiểu trả về thành `Flux<T>`; nếu cần một kết quả duy nhất, bảo vệ điều kiện đó bằng unique constraint phù hợp trong Neo4j.
+A method returning `Mono<T>` must have at-most-one semantics. If a condition like `findOneByName` actually matches multiple nodes, the repository throws a result-count error instead of arbitrarily picking one node. If the business logic allows multiple results, change the return type to `Flux<T>`; if a single unique result is required, enforce that condition with an appropriate unique constraint in Neo4j.
 
-## 4. Các thao tác repository và kiểu trả về
+## 4. Repository Operations and Return Types
 
-Một số kiểu trả về thường gặp:
+Common return types:
 
-| Thao tác | Kiểu trả về | Ý nghĩa |
+| Operation | Return Type | Meaning |
 |---|---|---|
-| `findById(id)` | `Mono<T>` | Có thể tìm thấy một entity hoặc hoàn tất rỗng |
-| `findAll()` | `Flux<T>` | Phát các entity phù hợp, có thể rỗng |
-| `findAllById(ids)` | `Flux<T>` | Phát các entity tìm được theo tập ID |
-| `save(entity)` | `Mono<T>` | Phát entity đã lưu |
-| `saveAll(entities)` | `Flux<T>` | Phát các entity đã lưu |
-| `count()` | `Mono<Long>` | Phát số lượng |
-| `existsById(id)` | `Mono<Boolean>` | Phát kết quả tồn tại |
-| `deleteById(id)` | `Mono<Void>` | Hoàn tất khi thao tác xóa kết thúc |
-| `deleteAll()` | `Mono<Void>` | Hoàn tất khi thao tác xóa kết thúc |
+| `findById(id)` | `Mono<T>` | May find one entity or complete empty |
+| `findAll()` | `Flux<T>` | Emits matching entities, possibly empty |
+| `findAllById(ids)` | `Flux<T>` | Emits entities found for the set of IDs |
+| `save(entity)` | `Mono<T>` | Emits the saved entity |
+| `saveAll(entities)` | `Flux<T>` | Emits the saved entities |
+| `count()` | `Mono<Long>` | Emits the count |
+| `existsById(id)` | `Mono<Boolean>` | Emits the existence check result |
+| `deleteById(id)` | `Mono<Void>` | Completes when the delete operation finishes |
+| `deleteAll()` | `Mono<Void>` | Completes when the delete operation finishes |
 
-Với `Mono<Void>`, không có phần tử `onNext` để xử lý. Subscriber chỉ nhận tín hiệu hoàn tất hoặc lỗi. Nếu cần chạy bước tiếp theo sau thao tác xóa, dùng `then(...)` thay vì cố lấy một giá trị từ `Mono<Void>`.
+With `Mono<Void>`, there is no `onNext` element to process. The subscriber only receives a completion or error signal. If you need to run a subsequent step after deletion, use `then(...)` instead of trying to extract a value from `Mono<Void>`.
 
-## 5. Tạo publisher chưa chạy truy vấn
+## 5. Creating a Publisher Does Not Run the Query Yet
 
-Reactive repository và `ReactiveNeo4jClient` trả về publisher. Đặc biệt, API `ReactiveNeo4jClient` quy định các thao tác chỉ được thực thi khi có subscription vào reactive sequence đã tạo.
+Reactive repositories and `ReactiveNeo4jClient` return publishers. In particular, the `ReactiveNeo4jClient` API specifies that operations are only executed once there is a subscription to the constructed reactive sequence.
 
-Ví dụ:
+Example:
 
 ```java
 import com.example.graph.domain.Person;
@@ -138,16 +138,16 @@ import reactor.core.publisher.Mono;
 public Mono<Person> findPerson(String id) {
     Mono<Person> result = personRepository.findById(id);
 
-    // Tại đây mới có publisher; truy vấn chưa được subscribe.
+    // At this point we only have a publisher; the query has not been subscribed to yet.
     return result;
 }
 ```
 
-Khi method trả về `Mono<Person>`, nó chưa cần chờ Neo4j trả kết quả. Một thành phần tiêu thụ ở phía trên sẽ subscribe và bắt đầu thực thi pipeline.
+When the method returns `Mono<Person>`, it does not wait for Neo4j to return a result. An upstream consumer will subscribe and start executing the pipeline.
 
-### Ví dụ với ReactiveNeo4jClient
+### Example with ReactiveNeo4jClient
 
-`ReactiveNeo4jClient` cũng xây dựng publisher trước, rồi thực thi query khi publisher đó được subscribe:
+`ReactiveNeo4jClient` also builds a publisher first, then executes the query when that publisher is subscribed to:
 
 ```java
 import org.springframework.data.neo4j.core.ReactiveNeo4jClient;
@@ -177,60 +177,60 @@ public class PersonQueryService {
 }
 ```
 
-`.all()` trả về `Flux<String>` chứa các tên được truy vấn. Nếu cần chạy Cypher không trả record, dùng `run()`; phương thức này trả `Mono<ResultSummary>`. Cả hai publisher chỉ thực thi câu lệnh khi có subscription.
+`.all()` returns a `Flux<String>` containing the queried names. If you need to run Cypher that returns no records, use `run()`; this method returns `Mono<ResultSummary>`. Both publishers only execute the statement when subscribed to.
 
-Có thể hình dung hai giai đoạn:
+You can visualize the two phases as follows:
 
 ```text
-Assembly time (xây dựng pipeline)
+Assembly time (building the pipeline)
   personRepository.findById("person-42")
        |
-       +--> tạo Mono<Person>
-       +--> nối map / flatMap / filter / onErrorResume
-       +--> trả publisher cho caller
+       +--> creates Mono<Person>
+       +--> chains map / flatMap / filter / onErrorResume
+       +--> returns publisher to caller
 
-Subscription time (bắt đầu thực thi)
-  Subscriber đăng ký
+Subscription time (execution starts)
+  Subscriber subscribes
        |
-       +--> subscription được thiết lập
-       +--> demand được truyền tới upstream
-       +--> SDN/Driver thực thi truy vấn Neo4j
-       +--> phát onNext, onComplete hoặc onError
+       +--> subscription is established
+       +--> demand is propagated upstream
+       +--> SDN/Driver executes the Neo4j query
+       +--> emits onNext, onComplete, or onError
 ```
 
-Điều này cho phép ứng dụng xây dựng pipeline qua nhiều service mà không phải chặn tại mỗi bước để đợi giá trị.
+This allows the application to build pipelines across multiple services without blocking at each step to wait for values.
 
-## 6. Subscription và các tín hiệu Reactive Streams
+## 6. Subscription and Reactive Streams Signals
 
-Khi một subscriber đăng ký với publisher, một subscription được tạo. Subscriber có thể yêu cầu số lượng phần tử cần nhận thông qua demand. Publisher phát các tín hiệu chính:
+When a subscriber subscribes to a publisher, a subscription is created. The subscriber can request the number of elements to receive via demand. A publisher emits the following main signals:
 
-- `onSubscribe`: thông báo subscription đã được thiết lập.
-- `onNext`: publisher phát một phần tử dữ liệu.
-- `onComplete`: publisher báo chuỗi kết thúc thành công, có thể không có phần tử nào.
-- `onError`: publisher báo chuỗi kết thúc do lỗi.
-- `cancel`: subscriber gọi trên `Subscription` để yêu cầu hủy; đây là thao tác điều khiển, không phải tín hiệu `on...` được publisher phát.
+- `onSubscribe`: notifies that the subscription has been established.
+- `onNext`: the publisher emits a data element.
+- `onComplete`: the publisher signals the sequence finished successfully, possibly with no elements.
+- `onError`: the publisher signals the sequence terminated with an error.
+- `cancel`: called by the subscriber on the `Subscription` to request cancellation; this is a control operation, not an `on...` signal emitted by the publisher.
 
-Với `Mono<Person>`, tối đa một `onNext` được phát trước `onComplete`. Với `Flux<Person>`, có thể có nhiều `onNext` trước `onComplete`. `onError` là tín hiệu kết thúc thay thế cho hoàn tất thành công; một chuỗi không phát cả `onComplete` và `onError` cho cùng một subscription.
+With `Mono<Person>`, at most one `onNext` is emitted before `onComplete`. With `Flux<Person>`, there can be multiple `onNext` signals before `onComplete`. `onError` is an alternative terminal signal to successful completion; a sequence does not emit both `onComplete` and `onError` for the same subscription.
 
-Ví dụ publisher đơn giản:
+Simple publisher example:
 
 ```java
 import reactor.core.publisher.Flux;
 
-Flux<String> names = Flux.just("An", "Bình", "Chi");
+Flux<String> names = Flux.just("An", "Binh", "Chi");
 
 names.subscribe(
-    name -> System.out.println("Tên: " + name),
-    error -> System.err.println("Lỗi: " + error.getMessage()),
-    () -> System.out.println("Đã hoàn tất")
+    name -> System.out.println("Name: " + name),
+    error -> System.err.println("Error: " + error.getMessage()),
+    () -> System.out.println("Completed")
 );
 ```
 
-Lời gọi `subscribe(...)` ở đây tạo subscription và kích hoạt nguồn `Flux`. Trong ứng dụng WebFlux, thường không cần gọi thủ công như ví dụ này; controller trả publisher để runtime WebFlux làm subscriber.
+The `subscribe(...)` call here creates a subscription and activates the `Flux` source. In WebFlux applications, you normally do not call it manually like in this example; the controller returns the publisher so the WebFlux runtime acts as the subscriber.
 
-## 7. WebFlux là nơi tiêu thụ publisher
+## 7. WebFlux Is Where Publishers Are Consumed
 
-Một reactive controller có thể trả trực tiếp `Mono` hoặc `Flux`:
+A reactive controller can return `Mono` or `Flux` directly:
 
 ```java
 package com.example.graph.web;
@@ -269,17 +269,17 @@ public class PersonController {
 }
 ```
 
-WebFlux nhận publisher từ controller và subscribe khi xử lý request. `Mono` được dùng cho một response có thể vắng mặt; `Flux` được dùng cho nhiều kết quả. Không cần gọi `.subscribe()` trong controller để trả dữ liệu.
+WebFlux receives the publisher from the controller and subscribes when handling the request. `Mono` is used for a single potentially absent response; `Flux` is used for multiple results. You do not need to call `.subscribe()` inside the controller to return data.
 
-Nếu tự subscribe trong controller rồi trả `Mono.empty()`, request HTTP không còn được liên kết với subscription đã tạo. Runtime không thể điều phối đúng kết quả, lỗi, cancellation hoặc backpressure của công việc đó.
+If you manually subscribe inside the controller and return `Mono.empty()`, the HTTP request is no longer linked to the created subscription. The runtime cannot properly coordinate results, errors, cancellation, or backpressure for that work.
 
-## 8. Kết hợp nhiều thao tác bằng operator
+## 8. Combining Multiple Operations with Operators
 
-Reactive code được xây dựng bằng cách nối operator. Các operator không thực thi độc lập ngay tại thời điểm gọi; chúng tạo một publisher mới mô tả bước xử lý tiếp theo.
+Reactive code is built by chaining operators. Operators do not execute independently at call time; they create a new publisher describing the next processing step.
 
-### map: biến đổi giá trị đồng bộ
+### map: synchronous value transformation
 
-`map` nhận một giá trị đã phát và biến đổi nó thành một giá trị khác:
+`map` takes an emitted value and transforms it into another value:
 
 ```java
 import com.example.graph.domain.Person;
@@ -290,13 +290,13 @@ Mono<String> personName = personRepository.findById("person-42")
     .map(Person::getName);
 ```
 
-Nếu repository hoàn tất rỗng, `map` không được gọi và kết quả vẫn là `Mono.empty()`.
+If the repository completes empty, `map` is not invoked and the result remains `Mono.empty()`.
 
-### flatMap: nối một thao tác trả Mono
+### flatMap: chaining an operation that returns a Mono
 
-Khi bước tiếp theo cũng trả về publisher, dùng `flatMap` để nối pipeline thay vì tạo publisher lồng nhau:
+When the next step also returns a publisher, use `flatMap` to flatten the pipeline instead of creating nested publishers:
 
-Giả sử `ProfileRepository.findOneByPersonId(...)` trả `Mono<Profile>` và `PersonProfile` là DTO kết hợp hai đối tượng:
+Suppose `ProfileRepository.findOneByPersonId(...)` returns `Mono<Profile>` and `PersonProfile` is a DTO combining both objects:
 
 ```java
 package com.example.graph.domain;
@@ -343,9 +343,9 @@ public Mono<PersonProfile> findProfile(String personId) {
 }
 ```
 
-`flatMap` subscribe vào publisher được tạo từ mỗi giá trị upstream và hợp nhất kết quả vào pipeline bên ngoài. Nếu dùng `map` trong trường hợp này, kiểu kết quả sẽ thành `Mono<Mono<Profile>>` hoặc `Mono<Mono<PersonProfile>>`, tức publisher lồng nhau.
+`flatMap` subscribes to the publisher produced for each upstream value and merges the results into the outer pipeline. If you used `map` in this case, the return type would become `Mono<Mono<Profile>>` or `Mono<Mono<PersonProfile>>`, meaning nested publishers.
 
-Nếu một `Mono` cần mở rộng thành nhiều kết quả, dùng `flatMapMany`:
+If a `Mono` needs to expand into multiple results, use `flatMapMany`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -380,13 +380,13 @@ public Flux<Skill> findSkills(String personId) {
 }
 ```
 
-Trong ví dụ, `findById` phát tối đa một `Person`, còn `findAllByPersonId` có thể phát nhiều `Skill`. `flatMapMany` chuyển pipeline từ `Mono<Person>` sang `Flux<Skill>`.
+In this example, `findById` emits at most one `Person`, whereas `findAllByPersonId` can emit multiple `Skill`s. `flatMapMany` transitions the pipeline from `Mono<Person>` to `Flux<Skill>`.
 
-### then: chờ hoàn tất và bỏ qua giá trị trước
+### then: waiting for completion and ignoring the previous value
 
-`then` phù hợp với thao tác trả `Mono<Void>` hoặc khi chỉ quan tâm thứ tự hoàn tất:
+`then` fits operations returning `Mono<Void>` or when only completion ordering matters:
 
-Giả sử `AuditRepository.save(...)` trả `Mono<AuditEntry>` và `AuditEntry` là một kiểu dữ liệu audit đơn giản:
+Suppose `AuditRepository.save(...)` returns `Mono<AuditEntry>` and `AuditEntry` is a simple audit data type:
 
 ```java
 package com.example.graph.domain;
@@ -425,7 +425,7 @@ import com.example.graph.repository.AuditRepository;
 import com.example.graph.repository.PersonRepository;
 import reactor.core.publisher.Mono;
 
-// AuditEntry là kiểu dữ liệu ghi nhận thao tác; repository trả Mono<AuditEntry>.
+// AuditEntry records the operation; the repository returns Mono<AuditEntry>.
 public Mono<Void> deletePerson(String id) {
     return personRepository.deleteById(id)
         .then(auditRepository.save(AuditEntry.deleted(id)))
@@ -433,13 +433,13 @@ public Mono<Void> deletePerson(String id) {
 }
 ```
 
-Audit chỉ được lưu sau khi thao tác xóa hoàn tất thành công. Nếu xóa phát lỗi, bước sau không được chạy và lỗi đi tiếp xuống subscriber. Kết quả cuối là `Mono<Void>`.
+The audit entry is saved only after the delete operation completes successfully. If deletion emits an error, the next step does not run and the error propagates downstream to the subscriber. The final result is `Mono<Void>`.
 
-### zip: kết hợp các publisher độc lập
+### zip: combining independent publishers
 
-Khi hai truy vấn không phụ thuộc kết quả của nhau, có thể chạy và kết hợp kết quả bằng `Mono.zip`:
+When two queries do not depend on each other's results, you can run and combine their results using `Mono.zip`:
 
-`Dashboard` là DTO giữ hai số đếm; các repository được inject vào service:
+`Dashboard` is a DTO holding two counts; the repositories are injected into the service:
 
 ```java
 package com.example.graph.domain;
@@ -454,7 +454,7 @@ import com.example.graph.repository.MovieRepository;
 import com.example.graph.repository.PersonRepository;
 import reactor.core.publisher.Mono;
 
-// Dashboard là DTO; hai repository đã được inject vào service.
+// Dashboard is a DTO; both repositories are already injected into the service.
 public Mono<Dashboard> loadDashboard() {
     Mono<Long> peopleCount = personRepository.count();
     Mono<Long> movieCount = movieRepository.count();
@@ -464,13 +464,13 @@ public Mono<Dashboard> loadDashboard() {
 }
 ```
 
-`zip` chờ các nguồn cung cấp phần tử để tạo tuple. Nếu một nguồn hoàn tất rỗng, không thể tạo tuple đầy đủ và kết quả kết hợp cũng có thể hoàn tất rỗng. Nếu cần giá trị mặc định, hãy xử lý từng `Mono` bằng `defaultIfEmpty(...)` trước khi zip.
+`zip` waits for all sources to supply elements to form a tuple. If one source completes empty, a complete tuple cannot be constructed and the combined result can also complete empty. If you need a default value, handle each `Mono` with `defaultIfEmpty(...)` before zipping.
 
-## 9. Phân biệt Mono.just, defer và publisher trả về từ repository
+## 9. Distinguishing Mono.just, defer, and Publishers Returned by Repositories
 
-`Mono.just(value)` giữ một giá trị đã có tại thời điểm gọi. Nó không phải công cụ để bọc một thao tác blocking rồi biến thao tác đó thành non-blocking.
+`Mono.just(value)` holds a value already available at the time of the call. It is not a tool to wrap a blocking operation and turn it into a non-blocking one.
 
-Ví dụ sai về kiểu dữ liệu:
+Example with the wrong data type:
 
 ```java
 import com.example.graph.domain.Person;
@@ -480,9 +480,9 @@ import reactor.core.publisher.Mono;
 Mono<Mono<Person>> nested = Mono.just(personRepository.findById("person-42"));
 ```
 
-Đoạn này tạo `Mono` chứa một publisher khác. Nó không tự flatten publisher bên trong và không phải cách gọi repository thông thường.
+This creates a `Mono` containing another publisher. It does not automatically flatten the inner publisher and is not the standard way to call a repository.
 
-Hãy trả trực tiếp publisher từ repository:
+Return the publisher directly from the repository:
 
 ```java
 import com.example.graph.domain.Person;
@@ -492,7 +492,7 @@ import reactor.core.publisher.Mono;
 Mono<Person> person = personRepository.findById("person-42");
 ```
 
-Nếu cần trì hoãn cả việc tạo publisher cho tới subscription, dùng `Mono.defer`:
+If you need to defer even creating the publisher until subscription time, use `Mono.defer`:
 
 ```java
 import com.example.graph.domain.Person;
@@ -504,13 +504,13 @@ Mono<Person> person = Mono.defer(
 );
 ```
 
-Với reactive repository, bản thân thao tác database đã được biểu diễn thành publisher và được thực thi khi subscribe. `defer` hữu ích khi việc tạo publisher phụ thuộc vào dữ liệu hoặc trạng thái cần đọc ở thời điểm subscription; không cần bọc mọi lời gọi repository bằng `defer` một cách máy móc.
+With reactive repositories, the database operation itself is already represented as a publisher and executed upon subscription. `defer` is useful when constructing the publisher depends on data or state that must be read at subscription time; do not mechanically wrap every repository call in `defer`.
 
-## 10. Publisher cold và nhiều lần subscription
+## 10. Cold Publishers and Multiple Subscriptions
 
-`Mono` và `Flux` mô tả số lượng phần tử, không tự cho biết nguồn là cold hay hot. Nhiều publisher do repository và reactive client tạo ra có hành vi cold: mỗi subscription khởi động lại nguồn dữ liệu. Điều này có nghĩa cùng một publisher có thể chạy truy vấn Neo4j nhiều lần nếu có nhiều subscriber độc lập.
+`Mono` and `Flux` describe element cardinality, not whether a source is cold or hot. Many publishers created by repositories and reactive clients behave as cold publishers: each subscription restarts the data source. This means the same publisher can run a Neo4j query multiple times if there are multiple independent subscribers.
 
-Ví dụ:
+Example:
 
 ```java
 import com.example.graph.domain.Person;
@@ -523,20 +523,20 @@ StepVerifier.create(person).expectNextCount(1).verifyComplete();
 StepVerifier.create(person).expectNextCount(1).verifyComplete();
 ```
 
-Đây là ví dụ kiểm thử có chủ đích: mỗi `StepVerifier` tạo một subscription mới, vì vậy publisher cold có thể thực hiện truy vấn riêng cho từng lần. Trong code ứng dụng, không tạo nhiều subscription như vậy chỉ để dùng lại cùng kết quả; hãy chia sẻ kết quả trong một pipeline bằng các operator phù hợp.
+This is an intentional test example: each `StepVerifier` creates a new subscription, so a cold publisher can execute a separate query each time. In application code, do not create multiple subscriptions like this just to reuse the same result; share the result within a single pipeline using appropriate operators.
 
-Nếu thật sự cần chia sẻ hoặc cache kết quả giữa nhiều subscriber, Reactor có các operator như `cache()` hoặc `share()`. Tuy nhiên, chúng thay đổi semantics của nguồn:
+If you genuinely need to share or cache results across multiple subscribers, Reactor provides operators such as `cache()` or `share()`. However, they change the semantics of the source:
 
-- `cache()` giữ tín hiệu đã phát để subscriber sau nhận lại mà không chạy lại nguồn trong thời gian cache còn hiệu lực.
-- `share()` multicast subscription đang chạy cho nhiều subscriber; subscriber đến muộn có thể không nhận lại các phần tử đã phát trước đó.
+- `cache()` retains emitted signals so later subscribers receive them without re-running the source while the cache remains valid.
+- `share()` multicasts a running subscription to multiple subscribers; late subscribers might miss elements emitted earlier.
 
-Không thêm `cache()` chỉ để tránh viết lại pipeline. Với dữ liệu database, cache cần chính sách hết hạn, invalidation và tính nhất quán rõ ràng. Một query được cache có thể trả dữ liệu cũ sau khi graph đã thay đổi.
+Do not add `cache()` just to avoid rewriting a pipeline. For database data, caching requires explicit expiration, invalidation, and consistency policies. A cached query can return stale data after the graph has changed.
 
-## 11. Không tự subscribe trong service
+## 11. Do Not Manually Subscribe Inside Services
 
-Trong một ứng dụng reactive, service nên trả publisher để caller tiếp tục điều phối. Tự gọi `subscribe()` bên trong service thường tạo một subscription tách rời khỏi pipeline của request.
+In a reactive application, services should return publishers so the caller continues coordinating execution. Calling `subscribe()` inside a service usually creates a subscription detached from the request pipeline.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```java
 import com.example.graph.domain.Person;
@@ -549,9 +549,9 @@ public Mono<Void> createPerson(Person person) {
 }
 ```
 
-Method trả về ngay một `Mono.empty()` khác, trong khi thao tác save chạy ở subscription riêng. Caller không thể chờ kết quả save, nhận lỗi save hoặc hủy thao tác save qua publisher mà method trả về.
+The method immediately returns a separate `Mono.empty()`, while the save operation runs on its own detached subscription. The caller cannot wait for the save result, receive save errors, or cancel the save operation via the publisher returned by the method.
 
-Hãy trả trực tiếp publisher:
+Return the publisher directly:
 
 ```java
 import com.example.graph.domain.Person;
@@ -563,7 +563,7 @@ public Mono<Person> createPerson(Person person) {
 }
 ```
 
-Nếu cần thêm bước sau khi lưu:
+If an additional step is needed after saving:
 
 ```java
 import com.example.graph.domain.AuditEntry;
@@ -579,15 +579,15 @@ public Mono<Person> createPerson(Person person) {
 }
 ```
 
-Giờ đây save và audit thuộc cùng một pipeline. Lỗi, cancellation và transaction context có thể được truyền xuyên suốt chuỗi thao tác.
+Now saving and auditing belong to the same pipeline. Errors, cancellation, and transaction context can propagate across the entire chain of operations.
 
-Có những ranh giới imperative như listener hoặc callback bên ngoài WebFlux buộc ứng dụng tự subscribe. Trong trường hợp đó, phải xử lý lỗi và giữ `Disposable` nếu cần hủy công việc. Đây là trường hợp tích hợp có chủ đích, không phải mẫu mặc định cho controller hay service.
+There are imperative boundaries such as listeners or callbacks outside WebFlux that force the application to subscribe itself. In those cases, you must handle errors and retain the `Disposable` if cancellation is needed. This is an intentional integration boundary, not the default pattern for controllers or services.
 
-## 12. Tránh block trong reactive pipeline
+## 12. Avoid Blocking Inside Reactive Pipelines
 
-Các phương thức `block()`, `blockOptional()`, `blockFirst()` và `blockLast()` subscribe vào publisher rồi chặn thread hiện tại để chờ kết quả. Chúng hữu ích trong một số ranh giới imperative hoặc mã kiểm thử đơn giản, nhưng không nên dùng trong controller, service reactive hoặc event-loop của WebFlux.
+Methods such as `block()`, `blockOptional()`, `blockFirst()`, and `blockLast()` subscribe to a publisher and block the current thread waiting for the result. They are useful at certain imperative boundaries or in simple test code, but should not be used in controllers, reactive services, or the WebFlux event loop.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```java
 import com.example.graph.domain.Person;
@@ -599,9 +599,9 @@ public Person findPerson(String id) {
 }
 ```
 
-Method này chuyển reactive repository thành lời gọi đồng bộ và chặn thread cho đến khi Neo4j trả kết quả. Nếu chạy trên event-loop, nó có thể làm giảm khả năng phục vụ các request khác hoặc gây lỗi do blocking call trên non-blocking scheduler.
+This method turns a reactive repository into a synchronous call and blocks the thread until Neo4j returns a result. If run on an event loop, it can degrade throughput for other requests or raise errors caused by blocking calls on non-blocking schedulers.
 
-Giữ kiểu trả về reactive:
+Keep the return type reactive:
 
 ```java
 import com.example.graph.domain.Person;
@@ -613,13 +613,13 @@ public Mono<Person> findPerson(String id) {
 }
 ```
 
-Không dùng `subscribeOn` để che giấu một repository imperative hoặc lời gọi blocking. Chuyển scheduler chỉ đổi nơi thực thi; nó không biến API blocking thành reactive I/O. Nếu phải gọi thư viện blocking bên ngoài, tách rõ ranh giới và dùng scheduler phù hợp như `Schedulers.boundedElastic()` theo hướng dẫn Reactor.
+Do not use `subscribeOn` to disguise an imperative repository or blocking call. Switching schedulers only changes where execution happens; it does not turn blocking APIs into reactive I/O. If you must call an external blocking library, isolate the boundary clearly and use an appropriate scheduler such as `Schedulers.boundedElastic()` per Reactor guidelines.
 
-## 13. Xử lý lỗi trong pipeline
+## 13. Error Handling in Pipelines
 
-Reactive pipeline truyền lỗi qua tín hiệu `onError`. Lỗi có thể đến từ kết nối Neo4j, câu Cypher, mapping, validation hoặc logic trong operator.
+Reactive pipelines propagate errors via the `onError` signal. Errors can originate from Neo4j connections, Cypher queries, mapping, validation, or operator logic.
 
-`doOnError` dùng để quan sát hoặc ghi log, không biến lỗi thành kết quả thành công:
+`doOnError` is used to observe or log errors, not to turn an error into a successful result:
 
 ```java
 import com.example.graph.repository.PersonRepository;
@@ -630,10 +630,10 @@ import reactor.core.publisher.Mono;
 private static final Logger log = LoggerFactory.getLogger(PersonService.class);
 
 return personRepository.findById(id)
-    .doOnError(error -> log.error("Không thể tải Person {}", id, error));
+    .doOnError(error -> log.error("Failed to load Person {}", id, error));
 ```
 
-`onErrorResume` có thể thay publisher lỗi bằng một publisher khác:
+`onErrorResume` can replace a failing publisher with another publisher:
 
 ```java
 import com.example.graph.repository.PersonRepository;
@@ -646,20 +646,20 @@ private static final Logger log = LoggerFactory.getLogger(PersonService.class);
 
 return personRepository.findById(id)
     .onErrorResume(DataAccessException.class, error -> {
-        log.warn("Neo4j tạm thời không truy cập được", error);
+        log.warn("Neo4j is temporarily unavailable", error);
         return Mono.empty();
     });
 ```
 
-Chỉ chuyển lỗi thành `Mono.empty()` nếu hợp đồng nghiệp vụ cho phép coi lỗi đó như không có dữ liệu. Không nuốt mọi exception, vì điều đó có thể khiến lỗi database bị hiểu nhầm là kết quả tìm kiếm rỗng.
+Only convert an error to `Mono.empty()` if the business contract allows treating that error as missing data. Do not swallow every exception, as that can cause database failures to be mistaken for empty search results.
 
-Với lỗi tạm thời, có thể cân nhắc `retryWhen`, nhưng chỉ retry khi thao tác an toàn để chạy lại. Một thao tác ghi không idempotent có thể tạo dữ liệu trùng nếu lần đầu đã ghi thành công ở database nhưng phản hồi bị mất. Dùng khóa nghiệp vụ, `MERGE`, constraint và chính sách retry có giới hạn để bảo đảm an toàn.
+For transient errors, you may consider `retryWhen`, but only retry when the operation is safe to re-run. A non-idempotent write operation can create duplicate data if the first attempt succeeded in the database but the response was lost. Use business keys, `MERGE`, constraints, and bounded retry policies to ensure safety.
 
-## 14. Cancellation và backpressure với Flux
+## 14. Cancellation and Backpressure with Flux
 
-`Flux<T>` có thể phát nhiều phần tử. Reactive Streams cho phép subscriber kiểm soát demand để nguồn không cần phát vô hạn dữ liệu vượt quá khả năng xử lý của downstream. Khi subscriber hủy, cancellation được truyền ngược về upstream để nguồn dừng và giải phóng tài nguyên khi có thể.
+`Flux<T>` can emit many elements. Reactive Streams allows the subscriber to control demand so the source does not emit unbounded data beyond what downstream can process. When a subscriber cancels, cancellation propagates upstream so the source stops and releases resources when possible.
 
-Điều này hữu ích khi client HTTP ngắt kết nối hoặc khi một luồng xử lý chỉ cần một phần kết quả. Ví dụ:
+This is useful when an HTTP client disconnects or when a processing flow only needs a subset of results. Example:
 
 ```java
 import com.example.graph.domain.Person;
@@ -672,9 +672,9 @@ public Flux<Person> firstTwentyPeople() {
 }
 ```
 
-`take(20)` giới hạn số phần tử downstream nhận. Tuy nhiên, nếu cần giới hạn công việc ngay tại database, hãy thiết kế truy vấn có `LIMIT` hoặc phân trang phù hợp thay vì luôn tải toàn bộ graph rồi cắt ở phía ứng dụng.
+`take(20)` limits the number of elements received downstream. However, if you need to limit work at the database itself, design queries with `LIMIT` or proper pagination instead of always fetching the entire graph and slicing on the application side.
 
-Không gọi `collectList()` một cách vô điều kiện trên một `Flux` lớn:
+Do not call `collectList()` unconditionally on a large `Flux`:
 
 ```java
 import java.util.List;
@@ -686,13 +686,13 @@ import reactor.core.publisher.Mono;
 Mono<List<Person>> allPeople = personRepository.findAll().collectList();
 ```
 
-`collectList()` chờ toàn bộ sequence hoàn tất và giữ các phần tử trong bộ nhớ để tạo một `List`. Nó phù hợp khi tập kết quả nhỏ và cần xử lý như một khối; với dữ liệu lớn, hãy xử lý từng phần tử, dùng phân trang hoặc streaming response.
+`collectList()` waits for the entire sequence to finish and holds all elements in memory to build a `List`. It is appropriate when the result set is small and needs to be processed as a single unit; for large datasets, process elements individually, paginate, or stream the response.
 
-## 15. Transaction reactive và Reactor Context
+## 15. Reactive Transactions and Reactor Context
 
-Reactive transaction không gắn với một thread cố định. `ReactiveNeo4jTransactionManager` quản lý native transaction của Neo4j trong Reactor Context. Vì vậy, các thao tác database muốn cùng tham gia một transaction cần nằm trong cùng reactive pipeline/context.
+Reactive transactions are not bound to a fixed thread. `ReactiveNeo4jTransactionManager` manages native Neo4j transactions inside the Reactor Context. Therefore, database operations that should participate in the same transaction must reside in the same reactive pipeline/context.
 
-Ví dụ service:
+Service example:
 
 ```java
 import com.example.graph.domain.AuditEntry;
@@ -725,19 +725,19 @@ public class PersonService {
 }
 ```
 
-Vì method trả về `Mono<Person>` và các thao tác được nối trong cùng pipeline, transaction interceptor có thể mở reactive transaction và giữ transaction context cho các thao tác repository. Nếu bước audit phát lỗi, transaction có thể rollback thao tác lưu person theo quy tắc rollback của Spring.
+Because the method returns `Mono<Person>` and the operations are chained in the same pipeline, the transaction interceptor can open a reactive transaction and preserve the transaction context across repository calls. If the audit step emits an error, the transaction can roll back saving the person according to Spring's rollback rules.
 
-Không gọi `.subscribe()` bên trong method `@Transactional`. Subscription tách rời có thể không tham gia Reactor Context của transaction hiện tại. Không chuyển một giá trị đã lấy ra khỏi publisher rồi gọi repository imperative nếu muốn thao tác đó cùng thuộc reactive transaction.
+Do not call `.subscribe()` inside a `@Transactional` method. A detached subscription may not participate in the current transaction's Reactor Context. Do not extract a value out of a publisher and then call an imperative repository if you expect that operation to belong to the reactive transaction.
 
-Khi Spring dùng `ReactiveNeo4jTransactionManager`, method được đánh dấu `@Transactional` cần trả về một reactive pipeline như `Mono` hoặc `Flux`. Method trả `void` hoặc kiểu Java thông thường đi theo transaction imperative (`PlatformTransactionManager`), không tự trở thành reactive transaction chỉ vì bên trong có gọi reactive repository.
+When Spring uses `ReactiveNeo4jTransactionManager`, a method annotated with `@Transactional` must return a reactive pipeline such as `Mono` or `Flux`. Methods returning `void` or ordinary Java types follow imperative transaction semantics (`PlatformTransactionManager`) and do not automatically become reactive transactions merely because they call a reactive repository internally.
 
-### Khác biệt với thread-bound transaction
+### Difference from Thread-Bound Transactions
 
-Trong imperative, Spring thường gắn transaction resource vào thread hiện tại. Với reactive, transaction state được gắn vào Reactor Context của subscription. Một pipeline có thể chuyển scheduler/thread mà vẫn giữ context khi các operator Reactor truyền context đúng cách. Vì vậy, không dùng `ThreadLocal` để tự lấy transaction trong reactive code.
+In imperative code, Spring typically binds transaction resources to the current thread. With reactive code, transaction state is attached to the subscription's Reactor Context. A pipeline can switch schedulers/threads while retaining context when Reactor operators propagate context properly. Therefore, do not use `ThreadLocal` to look up transactions manually in reactive code.
 
-### Cấu hình transaction manager
+### Configuring the Transaction Manager
 
-Khi dùng Spring Boot, reactive repositories và `ReactiveNeo4jTemplate` được auto-configure nếu Project Reactor có trên classpath. Tuy nhiên, Boot không tự cấu hình `ReactiveTransactionManager` cho kiểu truy cập reactive. Nếu cần `@Transactional` reactive, khai báo `ReactiveNeo4jTransactionManager`:
+When using Spring Boot, reactive repositories and `ReactiveNeo4jTemplate` are auto-configured if Project Reactor is on the classpath. However, Boot does not auto-configure `ReactiveTransactionManager` for reactive access. If you need reactive `@Transactional`, declare `ReactiveNeo4jTransactionManager`:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -758,13 +758,13 @@ public class ReactiveNeo4jTransactionConfiguration {
 }
 ```
 
-Ví dụ này giả định Boot đã cung cấp `Driver` và `ReactiveDatabaseSelectionProvider`. Nếu không dùng Boot, có thể kế thừa `AbstractReactiveNeo4jConfig`, bật `@EnableReactiveNeo4jRepositories` và `@EnableTransactionManagement` để đăng ký hạ tầng reactive.
+This example assumes Boot already provides `Driver` and `ReactiveDatabaseSelectionProvider`. Without Boot, you can extend `AbstractReactiveNeo4jConfig` and enable `@EnableReactiveNeo4jRepositories` and `@EnableTransactionManagement` to register the reactive infrastructure.
 
-## 16. Kiểm thử bằng StepVerifier
+## 16. Testing with StepVerifier
 
-Không cần gọi `block()` trong test reactive. `StepVerifier` tạo subscription, kiểm tra các tín hiệu được phát và xác nhận sequence kết thúc đúng như kỳ vọng.
+You do not need to call `block()` in reactive tests. `StepVerifier` creates a subscription, inspects emitted signals, and verifies that the sequence terminates as expected.
 
-Ví dụ kiểm thử tìm một người:
+Example testing finding a person:
 
 ```java
 import com.example.graph.repository.PersonRepository;
@@ -790,51 +790,51 @@ class PersonRepositoryTest {
 }
 ```
 
-`StepVerifier.create(...)` subscribe vào publisher. `expectNextMatches` kiểm tra phần tử; `verifyComplete()` chờ và xác nhận tín hiệu hoàn tất. Nếu repository phát lỗi hoặc không phát phần tử, test sẽ thất bại theo expectation.
+`StepVerifier.create(...)` subscribes to the publisher. `expectNextMatches` verifies the element; `verifyComplete()` awaits and confirms the completion signal. If the repository emits an error or emits no element, the test fails against the expectation.
 
-Với một `Flux`, có thể xác nhận số lượng và thứ tự:
+With a `Flux`, you can verify count and ordering:
 
 ```java
 import com.example.graph.repository.PersonRepository;
 import reactor.test.StepVerifier;
 
-StepVerifier.create(personRepository.findAllByCity("Hà Nội"))
+StepVerifier.create(personRepository.findAllByCity("Hanoi"))
     .expectNextCount(2)
     .verifyComplete();
 ```
 
-Nên kiểm tra cả trường hợp publisher rỗng, lỗi, cancellation, nhiều subscription và transaction rollback. Khi test thao tác ghi, hãy xác nhận dữ liệu sau khi publisher hoàn tất và transaction commit.
+You should also test empty publishers, errors, cancellation, multiple subscriptions, and transaction rollback. When testing write operations, verify persisted data after the publisher completes and the transaction commits.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Truy vấn không chạy | Chỉ tạo `Mono`/`Flux` nhưng không có subscriber | Trả publisher cho WebFlux hoặc subscribe tại ranh giới tiêu thụ hợp lệ |
-| Repository trả publisher lồng nhau | Dùng `map` khi bước tiếp theo trả `Mono`/`Flux` | Dùng `flatMap` hoặc `flatMapMany` |
-| Lưu dữ liệu nhưng response không đợi kết quả | Gọi `.subscribe()` riêng trong service | Trả publisher và nối các bước bằng operator |
-| Event-loop bị chặn | Gọi `block()` hoặc API imperative trong pipeline | Dùng reactive API từ đầu đến cuối |
-| Cùng publisher chạy truy vấn nhiều lần | Có nhiều subscription vào publisher cold | Chỉ tạo một pipeline hoặc chia sẻ/cache có chính sách rõ ràng |
-| Lỗi bị mất khỏi request | Tự subscribe và không nối error signal với caller | Dùng `onErrorResume` có chủ đích hoặc để lỗi truyền lên WebFlux |
-| Transaction không bao trùm các thao tác | Tạo subscription riêng hoặc thiếu reactive transaction manager | Nối thao tác trong cùng Reactor Context và cấu hình manager |
-| Dùng `ThreadLocal` lấy transaction | Áp dụng mô hình imperative cho reactive | Dùng Reactor Context và abstraction transaction của Spring |
-| Bộ nhớ tăng khi đọc nhiều node | Gom toàn bộ `Flux` bằng `collectList()` | Streaming, phân trang hoặc xử lý theo lô |
+| Query does not execute | Only created `Mono`/`Flux` without a subscriber | Return publisher to WebFlux or subscribe at a valid consumer boundary |
+| Repository returns nested publishers | Used `map` when the next step returns `Mono`/`Flux` | Use `flatMap` or `flatMapMany` |
+| Data saved but response does not wait for completion | Called `.subscribe()` separately inside service | Return the publisher and chain steps with operators |
+| Event loop blocked | Called `block()` or imperative API inside pipeline | Use reactive APIs end-to-end |
+| Same publisher runs query multiple times | Multiple subscriptions to a cold publisher | Build a single pipeline or share/cache with an explicit policy |
+| Errors lost from request | Subscribed manually without propagating error signal to caller | Use `onErrorResume` intentionally or let errors propagate to WebFlux |
+| Transaction does not cover all operations | Created separate subscription or missing reactive transaction manager | Chain operations in the same Reactor Context and configure the manager |
+| Used `ThreadLocal` to obtain transaction | Applied imperative model to reactive code | Use Reactor Context and Spring's transaction abstractions |
+| Memory grows when reading many nodes | Collected entire `Flux` using `collectList()` | Stream, paginate, or process in batches |
 
-## 18. Nguyên tắc cần nhớ
+## 18. Key Takeaways
 
-- `Mono<T>` biểu diễn tối đa một phần tử; `Flux<T>` biểu diễn từ không đến nhiều phần tử.
-- Repository reactive trả publisher, không trả entity đã được lấy ngay tại thời điểm gọi method.
-- Truy vấn reactive được thực thi khi có subscription.
-- WebFlux có thể subscribe publisher do controller trả về; không cần tự subscribe trong controller hoặc service.
-- Dùng `map` cho biến đổi đồng bộ, `flatMap` để nối thao tác trả publisher, `then` để nối theo tín hiệu hoàn tất và `zip` để kết hợp nguồn độc lập.
-- Publisher cold có thể thực thi lại nguồn cho mỗi subscription; cache/share chỉ dùng khi semantics và thời hạn dữ liệu đã rõ.
-- Tránh `block()` trong reactive pipeline và không xem scheduler là cách biến API blocking thành non-blocking.
-- Dùng cancellation, backpressure, giới hạn truy vấn và phân trang để kiểm soát luồng dữ liệu lớn.
-- Reactive transaction dùng Reactor Context, không dùng thread-bound resource; các thao tác cần cùng transaction phải nằm trong cùng pipeline/context.
-- Dùng `StepVerifier` để kiểm thử subscription và các tín hiệu reactive.
+- `Mono<T>` represents at most one element; `Flux<T>` represents zero to many elements.
+- Reactive repositories return publishers, not entities fetched immediately at method call time.
+- Reactive queries execute only when subscribed to.
+- WebFlux can subscribe to publishers returned by controllers; do not manually subscribe in controllers or services.
+- Use `map` for synchronous transformations, `flatMap` to chain publisher-returning operations, `then` to chain by completion signal, and `zip` to combine independent sources.
+- Cold publishers may re-execute the source for each subscription; only use `cache`/`share` when semantics and data freshness bounds are clear.
+- Avoid `block()` in reactive pipelines and do not treat schedulers as a way to make blocking APIs non-blocking.
+- Use cancellation, backpressure, query limits, and pagination to control large data streams.
+- Reactive transactions use Reactor Context rather than thread-bound resources; operations sharing a transaction must stay in the same pipeline/context.
+- Use `StepVerifier` to test subscriptions and reactive signals.
 
-Khi làm việc với Spring Data Neo4j reactive, hãy coi `Mono` và `Flux` là hợp đồng mô tả công việc và kết quả bất đồng bộ. Chỉ khi publisher được subscribe, truy vấn mới được thực thi và các tín hiệu dữ liệu, lỗi hoặc hoàn tất mới đi qua pipeline. Việc kết hợp publisher thay vì tự subscribe hoặc block giúp giữ đúng cancellation, error handling, backpressure và transaction context của toàn bộ thao tác.
+When working with reactive Spring Data Neo4j, treat `Mono` and `Flux` as contracts describing asynchronous work and results. Only when the publisher is subscribed to does the query execute and data, error, or completion signals flow through the pipeline. Composing publishers instead of manually subscribing or blocking preserves cancellation, error handling, backpressure, and transaction context across the entire operation.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1.2 – Getting started](https://docs.spring.io/spring-data/neo4j/reference/getting-started.html)
 - [Spring Data Neo4j 8.1.2 – FAQ: Reactive configuration and ReactiveNeo4jTemplate](https://docs.spring.io/spring-data/neo4j/reference/faq.html)

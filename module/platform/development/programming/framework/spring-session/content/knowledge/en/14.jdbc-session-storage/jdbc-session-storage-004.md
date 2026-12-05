@@ -1,16 +1,16 @@
-# DataSource, transaction manager và tài nguyên kết nối
+# DataSource, Transaction Manager, and Connection Resources
 
-Spring Session JDBC lưu trạng thái phiên trong các bảng của cơ sở dữ liệu quan hệ. Để hoạt động ổn định, ứng dụng cần một `DataSource` trỏ đến đúng database, một transaction manager quản lý các thao tác JDBC và một connection pool có dung lượng phù hợp. Ba thành phần này quyết định session được đọc/ghi ở đâu, các câu lệnh SQL tham gia transaction nào và request bị ảnh hưởng ra sao khi database chậm hoặc hết kết nối.
+Spring Session JDBC stores session state in relational database tables. To operate reliably, the application needs a `DataSource` pointing to the right database, a transaction manager governing JDBC operations, and an appropriately sized connection pool. These three components determine where sessions are read/written, which transactions SQL statements join, and how requests behave when the database slows down or runs out of connections.
 
-Trong ứng dụng Spring Boot đơn giản, Spring Session có thể dùng chung `DataSource` và transaction manager với phần nghiệp vụ. Hệ thống lớn hơn có thể tách database hoặc pool riêng cho session để cô lập tải. Mỗi lựa chọn có tác động khác nhau đến transaction boundary, dung lượng kết nối, vận hành và tính nhất quán. Bài học này hướng dẫn cấu hình và kiểm tra các thành phần đó, đồng thời giải thích các giới hạn cần tính đến khi chạy nhiều instance.
+In a simple Spring Boot application, Spring Session can share the `DataSource` and transaction manager with business logic. Larger systems may separate the database or pool for sessions to isolate load. Each choice has different impacts on transaction boundaries, connection capacity, operations, and consistency. This lesson guides you through configuring and verifying these components while explaining the limits to consider when running multiple instances.
 
-## 1. Kiến trúc lưu session qua JDBC
+## 1. JDBC Session Storage Architecture
 
-Khi ứng dụng Servlet dùng Spring Session JDBC, `SessionRepositoryFilter` bọc request/response để controller và Spring Security tiếp tục thao tác qua `HttpSession`. Filter dùng repository JDBC để tải và lưu session. Repository dùng các thao tác JDBC qua `JdbcOperations` và transaction operations được cấu hình cho ứng dụng.
+When a Servlet application uses Spring Session JDBC, `SessionRepositoryFilter` wraps the request/response so controllers and Spring Security continue interacting via `HttpSession`. The filter uses the JDBC repository to load and save sessions. The repository executes JDBC operations through the `JdbcOperations` and transaction operations configured for the application.
 
 ```mermaid
 flowchart TD
-    B[Trình duyệt gửi cookie session] --> F[SessionRepositoryFilter]
+    B[Browser sends session cookie] --> F[SessionRepositoryFilter]
     F --> C[Controller / Spring Security]
     F <--> R[JdbcIndexedSessionRepository]
     R --> J[JdbcOperations]
@@ -22,23 +22,23 @@ flowchart TD
     TM --> D
 ```
 
-Các thành phần có vai trò riêng:
+Each component has a distinct role:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `DataSource` | Cung cấp kết nối JDBC đến database hoặc pool kết nối |
-| `JdbcOperations` / `JdbcTemplate` | Thực thi SQL, quản lý lấy/trả connection và chuyển đổi lỗi JDBC |
-| `PlatformTransactionManager` | Bắt đầu, commit hoặc rollback transaction trên tài nguyên được quản lý |
-| `JdbcIndexedSessionRepository` | Triển khai lưu session, thuộc tính và các thao tác tra cứu cần thiết |
-| Connection pool | Tái sử dụng connection, giới hạn số kết nối đồng thời và kiểm soát thời gian chờ |
+| `DataSource` | Provides JDBC connections to the database or connection pool |
+| `JdbcOperations` / `JdbcTemplate` | Executes SQL, manages borrowing/returning connections, and translates JDBC exceptions |
+| `PlatformTransactionManager` | Begins, commits, or rolls back transactions on managed resources |
+| `JdbcIndexedSessionRepository` | Implements session and attribute persistence and required lookup operations |
+| Connection pool | Reuses connections, caps concurrent connections, and enforces wait timeouts |
 
-Session repository là một phần của đường đi request. Khi filter cần khôi phục session, database phải sẵn sàng để đọc. Khi request kết thúc và session có thay đổi, repository cần connection để ghi. Vì vậy, database session chậm hoặc pool cạn có thể làm tăng độ trễ hoặc khiến request thất bại.
+The session repository sits on the request path. When the filter needs to restore a session, the database must be available for reads. When the request finishes and the session has changes, the repository needs a connection to write. Thus, a slow session database or an exhausted pool can increase latency or cause requests to fail.
 
-## 2. Cấu hình một DataSource dùng chung
+## 2. Configuring a Shared DataSource
 
-Với ứng dụng chỉ có một database, cách đơn giản nhất là dùng cùng `DataSource` cho nghiệp vụ và Spring Session. Spring Boot thường tự cấu hình `DataSource` từ `spring.datasource.*`; khi có dependency Spring Session JDBC và cấu hình Servlet phù hợp, Boot có thể tự cấu hình repository JDBC.
+For an application with a single database, the simplest approach is sharing the same `DataSource` between business logic and Spring Session. Spring Boot usually auto-configures the `DataSource` from `spring.datasource.*`; when the Spring Session JDBC dependency and matching Servlet configuration are present, Boot can auto-configure the JDBC repository.
 
-Ví dụ dependency Gradle:
+Gradle dependency example:
 
 ```groovy
 dependencies {
@@ -49,9 +49,9 @@ dependencies {
 }
 ```
 
-Nên dùng dependency management của Spring Boot để đồng bộ phiên bản Spring Session, Spring Framework và driver. Không tự ghép các phiên bản không tương thích.
+Use Spring Boot's dependency management to align Spring Session, Spring Framework, and driver versions. Do not manually mix incompatible versions.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -70,35 +70,35 @@ spring:
       initialize-schema: always
 ```
 
-`initialize-schema: always` tiện cho môi trường phát triển hoặc test. Trong production, nên quản lý bảng Spring Session bằng Flyway, Liquibase hoặc công cụ migration đang dùng. Khi schema đã được tạo, cấu hình để ứng dụng không tự chạy DDL khi mỗi instance khởi động. Điều này tránh cấp quyền DDL không cần thiết cho tài khoản runtime và tránh nhiều instance đồng thời thực hiện khởi tạo schema.
+`initialize-schema: always` is convenient for development or test environments. In production, manage Spring Session tables using Flyway, Liquibase, or your active migration tool. Once the schema is created, configure the application not to run DDL automatically every time an instance starts. This avoids granting unnecessary DDL privileges to the runtime account and prevents multiple instances from concurrently initializing the schema.
 
-Với một `DataSource`, Spring Boot thường có thể tạo `JdbcTemplate` và transaction manager JDBC tương ứng. Spring Session JDBC dùng các bean này để thực thi thao tác repository. Tránh tự khai báo thêm một `DataSource` hoặc repository nếu auto-configuration đã đáp ứng nhu cầu; cấu hình trùng lặp có thể khiến ứng dụng chọn sai bean hoặc không khởi động được vì thiếu bean duy nhất.
+With a single `DataSource`, Spring Boot can typically create the corresponding `JdbcTemplate` and JDBC transaction manager. Spring Session JDBC uses these beans to execute repository operations. Avoid declaring an extra `DataSource` or repository if auto-configuration already meets your needs; duplicate configuration can cause the application to pick the wrong bean or fail to start due to missing a unique bean.
 
-## 3. DataSource là nguồn kết nối, không phải một connection cố định
+## 3. DataSource Is a Connection Source, Not a Fixed Connection
 
-`DataSource` là factory cung cấp các `Connection`. Trong ứng dụng production, bean `DataSource` thường bọc một connection pool như HikariCP. Khi `JdbcTemplate` thực thi SQL, nó lấy connection từ `DataSource`, sử dụng connection trong phạm vi thao tác hoặc transaction rồi trả connection về pool.
+`DataSource` is a factory that supplies `Connection` objects. In production applications, the `DataSource` bean typically wraps a connection pool like HikariCP. When `JdbcTemplate` executes SQL, it borrows a connection from `DataSource`, uses it for the scope of the operation or transaction, and then returns it to the pool.
 
-Không nên lấy một `Connection` khi ứng dụng khởi động rồi giữ nó làm connection dùng chung cho mọi request. JDBC connection không phải tài nguyên thread-safe để chia sẻ tùy tiện giữa các request. Pool quản lý vòng đời connection và kiểm tra giới hạn tài nguyên.
+Do not acquire a `Connection` at startup and hold onto it as a shared connection across all requests. JDBC connections are not thread-safe resources to be shared arbitrarily across requests. The pool manages connection lifecycles and enforces resource limits.
 
-Các thuộc tính cần quan tâm:
+Key properties to consider:
 
-| Thuộc tính | Ý nghĩa | Cách cân nhắc |
+| Property | Meaning | Considerations |
 | --- | --- | --- |
-| JDBC URL | Địa chỉ database, database name và tham số driver | Dùng endpoint đúng môi trường; không để credential trong URL nếu có thể cấu hình riêng |
-| Username/password | Danh tính truy cập database | Dùng secret manager hoặc biến môi trường; cấp quyền tối thiểu |
-| `maximum-pool-size` | Số connection tối đa trong pool | Cân đối với giới hạn database và tổng số instance |
-| `minimum-idle` | Số connection nhàn rỗi mục tiêu | Cân đối thời gian khởi tạo connection và tài nguyên database |
-| `connection-timeout` | Thời gian chờ lấy connection từ pool | Đặt giới hạn hữu ích để request không chờ vô hạn |
-| `max-lifetime` | Tuổi thọ tối đa của connection trong pool | Phối hợp với timeout của database/proxy để tránh giữ connection đã bị đóng ở phía server |
-| `validation-timeout` | Thời gian tối đa kiểm tra connection | Đặt nhỏ hơn connection timeout và phù hợp với hạ tầng |
+| JDBC URL | Database address, database name, and driver parameters | Use the environment-appropriate endpoint; keep credentials out of the URL when configurable separately |
+| Username/password | Database access identity | Use a secret manager or environment variables; grant least privileges |
+| `maximum-pool-size` | Maximum connections in the pool | Balance against database limits and total instance count |
+| `minimum-idle` | Target number of idle connections | Balance connection startup time and database resources |
+| `connection-timeout` | Wait time to borrow a connection from the pool | Set a practical bound so requests do not wait indefinitely |
+| `max-lifetime` | Maximum lifetime of a connection in the pool | Coordinate with database/proxy timeouts to avoid holding server-closed connections |
+| `validation-timeout` | Maximum connection validation duration | Set shorter than connection timeout and suited to infrastructure |
 
-Các con số trong ví dụ chỉ để minh họa. Pool size không nên được đặt bằng số thread ứng dụng một cách máy móc. Cần xem số connection tối đa database cho phép, số instance, pool nghiệp vụ khác, tác vụ nền và nhu cầu của các ứng dụng cùng dùng database.
+The numbers in the example are illustrative only. Pool size should not be mechanically set equal to application thread count. Account for maximum connections allowed by the database, instance count, other business pools, background jobs, and needs of other applications sharing the database.
 
-## 4. Transaction manager quản lý điều gì?
+## 4. What Does the Transaction Manager Manage?
 
-Spring dùng `PlatformTransactionManager` để điều khiển transaction. Với JDBC thuần, các lựa chọn phổ biến là `JdbcTransactionManager` hoặc `DataSourceTransactionManager`. Cả hai quản lý transaction cho một `DataSource`; `JdbcTransactionManager` bổ sung một số hỗ trợ chuyển đổi lỗi commit/rollback sang hệ thống exception của Spring JDBC.
+Spring uses `PlatformTransactionManager` to control transactions. For plain JDBC, common choices are `JdbcTransactionManager` or `DataSourceTransactionManager`. Both manage transactions for a `DataSource`; `JdbcTransactionManager` adds extra support for translating commit/rollback failures into Spring JDBC's exception hierarchy.
 
-Ví dụ khai báo rõ transaction manager khi cần tự cấu hình:
+Example of explicitly declaring a transaction manager when manual configuration is needed:
 
 ```java
 import javax.sql.DataSource;
@@ -118,70 +118,70 @@ public class JdbcTransactionConfiguration {
 }
 ```
 
-Trong nhiều ứng dụng Spring Boot, transaction manager đã được auto-configure khi có một `DataSource`. Chỉ khai báo bean riêng khi cần kiểm soát rõ ràng hoặc khi có nhiều nguồn dữ liệu. Với ứng dụng dùng JPA, `JpaTransactionManager` có thể quản lý transaction JPA và phối hợp JDBC trên cùng `DataSource` nếu được cấu hình đúng; tránh tạo nhiều transaction manager không cần thiết cho cùng một tài nguyên.
+In many Spring Boot applications, the transaction manager is already auto-configured when a single `DataSource` is present. Only declare a separate bean when explicit control is needed or when multiple data sources exist. For JPA applications, `JpaTransactionManager` can manage JPA transactions and coordinate JDBC on the same `DataSource` if properly configured; avoid creating unnecessary multiple transaction managers for the same resource.
 
-`@Transactional` thường dùng transaction manager được chọn bởi Spring. Nếu có nhiều manager, chỉ rõ bean cần dùng:
+`@Transactional` normally uses the transaction manager selected by Spring. If multiple managers exist, specify the bean to use:
 
 ```java
 @Transactional("businessTransactionManager")
 public void updateOrder() {
-    // Các thao tác nghiệp vụ tham gia transaction của database nghiệp vụ.
+    // Business operations join the business database transaction.
 }
 ```
 
-Tên qualifier phải trùng với bean transaction manager thực tế. Nếu không chỉ rõ khi có nhiều manager và không có một bean `@Primary`, Spring có thể không xác định được manager phù hợp.
+The qualifier name must match the actual transaction manager bean. If unspecified when multiple managers exist and no `@Primary` bean is marked, Spring may fail to resolve an appropriate manager.
 
-## 5. Spring Session JDBC và transaction boundary
+## 5. Spring Session JDBC and Transaction Boundaries
 
-Repository JDBC cần transaction để nhóm các câu lệnh đọc/ghi session một cách phù hợp. Spring Boot cung cấp `TransactionOperations` cho repository dựa trên transaction manager được chọn. Với cấu hình thông thường, các thao tác repository được thực hiện trong transaction do thành phần đó quản lý.
+The JDBC repository needs transactions to group session read/write statements appropriately. Spring Boot provides `TransactionOperations` to the repository based on the selected transaction manager. Under standard configuration, repository operations execute within a transaction managed by that component.
 
-Điều này không có nghĩa mọi thay đổi session tự động nằm trong cùng transaction với mọi thay đổi nghiệp vụ. Cần xem thời điểm repository save được gọi và transaction manager nào quản lý mỗi thao tác.
+This does not mean every session change automatically shares the same transaction as every business change. Examine when the repository save is invoked and which transaction manager governs each operation.
 
-Trong luồng Servlet thông thường:
+In a typical Servlet flow:
 
-1. `SessionRepositoryFilter` tải session trước khi controller xử lý.
-2. Service nghiệp vụ có thể mở transaction qua `@Transactional`.
-3. Service commit hoặc rollback khi phương thức hoàn tất.
-4. Controller trả về và request tiếp tục đi đến giai đoạn hoàn tất.
-5. Filter lưu thay đổi session theo flush mode/repository ở cuối request.
+1. `SessionRepositoryFilter` loads the session before the controller runs.
+2. A business service may open a transaction via `@Transactional`.
+3. The service commits or rolls back when the method finishes.
+4. The controller returns and the request proceeds to completion.
+5. The filter saves session changes per the flush mode/repository at the end of the request.
 
-Do transaction của service thường đã kết thúc trước khi filter lưu session, việc cập nhật session không nhất thiết commit cùng lúc với giao dịch nghiệp vụ. Nếu cập nhật đơn hàng thành công nhưng việc lưu session lỗi, đơn hàng có thể đã commit trong khi response gặp lỗi hoặc session không phản ánh trạng thái mới. Ngược lại, không nên dùng session làm nơi ghi nhận một sự kiện nghiệp vụ cần commit nguyên tử với đơn hàng.
+Because the service transaction has usually finished before the filter saves the session, session updates do not necessarily commit at the same time as the business transaction. If an order update succeeds but saving the session fails, the order may already be committed while the response errors out or the session fails to reflect the new state. Conversely, do not use the session to record a business event that must commit atomically with an order.
 
-Nếu cùng một `DataSource` và cùng transaction manager được dùng, các thao tác JDBC có thể tham gia cùng transaction khi chúng thực sự chạy trong phạm vi transaction đang mở và dùng propagation phù hợp (thường là `REQUIRED`). Nhưng không nên giả định điều đó chỉ vì hai thành phần trỏ đến cùng database. Transaction boundary thực tế phụ thuộc thời điểm gọi, manager, propagation và filter lifecycle.
+If the same `DataSource` and transaction manager are used, JDBC operations can join the same transaction only when they actually execute within an open transaction using an appropriate propagation (typically `REQUIRED`). Do not assume that happens merely because two components point to the same database. Actual transaction boundaries depend on invocation timing, manager, propagation, and filter lifecycle.
 
-Nếu nghiệp vụ cần bảo đảm thay đổi dữ liệu và trạng thái liên quan được commit nguyên tử, hãy lưu trạng thái quan trọng vào bảng nghiệp vụ trong cùng transaction. Session nên giữ tham chiếu hoặc dữ liệu giao diện có thể tái tạo.
+If business rules require data changes and related state to commit atomically, store critical state in business tables within the same transaction. Sessions should hold references or reconstructible UI state.
 
-## 6. Dùng chung DataSource hay tách DataSource cho session?
+## 6. Shared DataSource or Separate DataSource for Sessions?
 
-### 6.1. Dùng chung một DataSource
+### 6.1. Sharing One DataSource
 
-Đây là lựa chọn đơn giản khi ứng dụng đã có một database quan hệ:
+This is the simplest option when the application already has a relational database:
 
-- Ít cấu hình và ít pool connection hơn.
-- Dễ quan sát và quản trị credential/schema.
-- Có thể tận dụng cùng hạ tầng backup, monitoring và high availability.
-- Có cơ hội dùng chung transaction manager nếu thao tác thực sự nằm trong cùng transaction boundary.
+- Less configuration and fewer connection pools.
+- Easier to observe and manage credentials/schema.
+- Can leverage the same backup, monitoring, and high-availability infrastructure.
+- Opportunity to share the transaction manager when operations truly fall inside the same transaction boundary.
 
-Đánh đổi là tải session cạnh tranh với truy vấn nghiệp vụ. Request web có thể phát sinh đọc session ở đầu request và ghi session ở cuối request. Khi số request tăng, các thao tác session có thể chiếm connection pool hoặc tăng tải database cùng với các câu SQL nghiệp vụ.
+The trade-off is that session load competes with business queries. Web requests can trigger a session read at the start of the request and a session write at the end. As request volume grows, session operations can consume connection pool slots or add database load alongside business SQL statements.
 
-### 6.2. Tách DataSource hoặc pool cho session
+### 6.2. Separating the DataSource or Pool for Sessions
 
-Ứng dụng có thể dùng database riêng hoặc ít nhất một pool riêng cho Spring Session. Cách này giúp giới hạn ảnh hưởng của session traffic lên pool nghiệp vụ và cho phép điều chỉnh timeout, credential, monitoring riêng.
+An application can use a dedicated database or at least a separate pool for Spring Session. This limits the impact of session traffic on the business pool and allows tuning timeouts, credentials, and monitoring independently.
 
-Đánh đổi:
+Trade-offs:
 
-- Tăng tổng số connection và chi phí vận hành.
-- Phải quản lý thêm database/schema, backup, quyền và cảnh báo.
-- Session transaction và business transaction thường là hai transaction độc lập.
-- Không có atomic commit xuyên hai database chỉ vì chúng nằm trong cùng ứng dụng Spring.
+- Increases total connection count and operational overhead.
+- Requires managing an additional database/schema, backups, permissions, and alerts.
+- Session transactions and business transactions are typically two independent transactions.
+- There is no atomic commit across two databases just because both reside in the same Spring application.
 
-Chọn tách khi có yêu cầu cô lập tải, chính sách bảo mật hoặc vòng đời vận hành khác nhau. Không tách chỉ vì muốn “tăng hiệu năng” mà chưa đo pool contention hoặc database load.
+Choose separation when workload isolation, security policies, or distinct operational lifecycles require it. Do not separate purely to "improve performance" without first measuring pool contention or database load.
 
-## 7. Cấu hình nhiều DataSource trong Spring Boot
+## 7. Configuring Multiple DataSources in Spring Boot
 
-Khi có nhiều `DataSource`, cần chỉ rõ nguồn nào dành cho Spring Session. Các phiên bản Spring Boot hỗ trợ qualifier `@SpringSessionDataSource` để đánh dấu `DataSource` dành cho session. Nếu cần chỉ rõ transaction manager riêng cho session, các phiên bản hỗ trợ `@SpringSessionTransactionManager` có thể dùng qualifier tương ứng. Hãy xác nhận hai annotation này có trong phiên bản Spring Boot dự án đang dùng.
+When multiple `DataSource` beans exist, specify which source is dedicated to Spring Session. Supporting Spring Boot versions provide the `@SpringSessionDataSource` qualifier to mark the `DataSource` for sessions. If you need a separate transaction manager for sessions, supporting versions allow using `@SpringSessionTransactionManager`. Verify these two annotations exist in your project's Spring Boot version.
 
-Ví dụ cấu hình khái quát cho hai nguồn dữ liệu:
+Conceptual configuration example for two data sources:
 
 ```java
 import javax.sql.DataSource;
@@ -227,9 +227,9 @@ public class DataSourceConfiguration {
 }
 ```
 
-Ví dụ này giả định phiên bản Spring Boot có các qualifier nói trên và ứng dụng đã cấu hình transaction manager cho database nghiệp vụ. Trong dự án thực tế, có thể cần khai báo `businessTransactionManager` riêng và đánh dấu `@Primary` hoặc dùng qualifier khi inject. Không tạo hai transaction manager cùng tên hoặc để một bean không rõ DataSource mà nó quản lý.
+This example assumes the Spring Boot version includes the qualifiers above and the application also configures a transaction manager for the business database. In a real project, you may need to declare a separate `businessTransactionManager` and mark it `@Primary` or use qualifiers when injecting. Do not create two transaction managers with the same name or leave a bean ambiguous about which `DataSource` it manages.
 
-Ví dụ `application.yml` tương ứng:
+Corresponding `application.yml` example:
 
 ```yaml
 app:
@@ -246,11 +246,11 @@ app:
       maximum-pool-size: 10
 ```
 
-Tài khoản `session_app` chỉ cần quyền trên schema/bảng Spring Session và các thao tác cần thiết. Không cấp quyền quản trị database nếu ứng dụng chỉ cần đọc, ghi và dọn session.
+The `session_app` account only needs permissions on the Spring Session schema/tables and required operations. Do not grant database admin privileges if the application only needs to read, write, and clean up sessions.
 
-## 8. Quản lý kết nối trong code ứng dụng
+## 8. Managing Connections in Application Code
 
-Khi cần viết truy vấn JDBC nghiệp vụ, ưu tiên `JdbcTemplate` hoặc `JdbcOperations` thay vì tự quản lý `Connection`:
+When writing business JDBC queries, prefer `JdbcTemplate` or `JdbcOperations` instead of managing `Connection` manually:
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -273,80 +273,80 @@ public class OrderRepository {
 }
 ```
 
-`JdbcTemplate` lấy connection từ `DataSource` và phối hợp với transaction đang gắn với thread nếu có. Không gọi `dataSource.getConnection()` trong service rồi tự giữ connection qua nhiều lớp; nếu buộc phải dùng JDBC API trực tiếp, dùng cơ chế hỗ trợ transaction của Spring như `DataSourceUtils` và bảo đảm release đúng cách.
+`JdbcTemplate` obtains a connection from `DataSource` and participates in the thread-bound transaction if present. Do not call `dataSource.getConnection()` in a service and pass the connection manually across layers; if direct JDBC API usage is unavoidable, use Spring's transaction-aware utilities such as `DataSourceUtils` and ensure proper release.
 
-Không chuyển JDBC `Connection` sang `@Async`, executor hoặc thread khác. Transaction JDBC của Spring thường gắn với thread hiện tại; thread mới không tự kế thừa transaction-bound connection. Với xử lý bất đồng bộ, mở transaction riêng trong tác vụ và dùng service/repository phù hợp.
+Do not pass a JDBC `Connection` to `@Async`, an executor, or another thread. Spring JDBC transactions are typically bound to the current thread; a new thread does not automatically inherit a transaction-bound connection. For asynchronous processing, open a separate transaction inside the task and use appropriate services/repositories.
 
-## 9. Connection pool và dung lượng khi chạy nhiều instance
+## 9. Connection Pools and Capacity Across Multiple Instances
 
-Mỗi instance ứng dụng thường có pool riêng. Nếu có `N` instance và mỗi instance cho phép tối đa `P` connection, số connection tối đa có thể đạt xấp xỉ `N × P` cho pool đó. Nếu tách business và session thành hai pool, tổng kết nối cần tính cả hai:
+Each application instance typically maintains its own pool. If there are `N` instances and each instance allows up to `P` connections, maximum connections can reach approximately `N × P` for that pool. If business and session are split into two pools, total connections must account for both:
 
 \[
 C_{max} = N \times (P_{business} + P_{session})
 \]
 
-Ví dụ 6 instance, business pool 20 và session pool 10 có thể cho phép tối đa 180 connection từ ứng dụng đến database tương ứng nếu tất cả pool cùng đạt mức tối đa. Con số này chưa tính migration job, monitoring, DBA client và các service khác. Cần xác định giới hạn database trước khi tăng pool.
+For example, 6 instances with a business pool of 20 and a session pool of 10 can allow up to 180 connections from the application to the corresponding databases if all pools reach capacity simultaneously. This figure excludes migration jobs, monitoring, DBA clients, and other services. Determine database limits before increasing pool sizes.
 
-Những nguyên tắc vận hành:
+Operational principles:
 
-- Đặt `connectionTimeout` để request không chờ vô hạn khi pool cạn.
-- Theo dõi active, idle, pending connection và thời gian chờ lấy connection.
-- Theo dõi thời gian SQL đọc/ghi session, số lần timeout và số lỗi kết nối.
-- Chọn `maxLifetime` phù hợp với timeout của database/proxy; để pool chủ động thay connection trước khi hạ tầng đóng chúng.
-- Không mở transaction quá lâu trong khi gọi dịch vụ HTTP hoặc thực hiện công việc chậm.
-- Cân nhắc tải session theo số request, vì mỗi request có thể cần ít nhất một lần đọc session và một lần ghi nếu có thay đổi.
-- Tính tổng connection của tất cả instance và tất cả pool, không chỉ một tiến trình local.
+- Set `connectionTimeout` so requests do not wait forever when a pool is exhausted.
+- Monitor active, idle, and pending connections along with connection acquisition time.
+- Monitor session read/write SQL latency, timeout counts, and connection errors.
+- Choose `maxLifetime` aligned with database/proxy timeouts so the pool proactively rotates connections before infrastructure closes them.
+- Do not hold transactions open across slow HTTP calls or long-running tasks.
+- Estimate session load by request count, since each request may trigger at least one session read and one write if changes occur.
+- Calculate total connections across all instances and all pools, not just a single local process.
 
-Pool lớn hơn không phải lúc nào cũng nhanh hơn. Nếu database đã đạt giới hạn CPU hoặc I/O, tăng connection có thể làm contention nặng hơn. Tối ưu truy vấn, index, session payload và tần suất ghi trước khi tăng pool một cách mù quáng.
+A larger pool is not always faster. If the database has already hit CPU or I/O limits, adding connections can worsen contention. Optimize queries, indexes, session payloads, and write frequency before blindly increasing pool sizes.
 
-## 10. Khi database session gặp sự cố
+## 10. When the Session Database Experiences Outages
 
-Spring Session JDBC nằm trên đường xử lý request, nên lỗi database có thể làm request không khôi phục được session hoặc không lưu được thay đổi. Các tình huống thường gặp:
+Spring Session JDBC sits on the request processing path, so database errors can prevent requests from restoring sessions or saving changes. Common incidents:
 
-| Sự cố | Biểu hiện có thể thấy | Hướng xử lý |
+| Incident | Observable symptoms | Resolution |
 | --- | --- | --- |
-| Database không truy cập được | Lỗi kết nối khi tải hoặc lưu session | Kiểm tra network, database health, credential và connection timeout |
-| Pool cạn | Request chờ lấy connection rồi timeout | Kiểm tra active/pending, query chậm, leak và tổng pool trên các instance |
-| Schema thiếu hoặc sai phiên bản | Lỗi SQL/table/column khi repository truy cập | Kiểm tra migration đã chạy đúng trước khi deploy app |
-| Quyền database không đủ | Lỗi permission khi insert/update/delete hoặc cleanup | Cấp đúng quyền cho runtime user; tách quyền migration và runtime |
-| Database chậm | p95/p99 request tăng dù CPU ứng dụng bình thường | Đo query latency, lock wait, I/O và connection acquisition |
-| Database failover | Connection cũ bị đóng, request lỗi ngắn hạn | Xác minh pool phục hồi và retry policy; tránh retry dồn dập |
+| Database unreachable | Connection errors when loading or saving sessions | Check network, database health, credentials, and connection timeout |
+| Pool exhausted | Requests wait for a connection and then time out | Check active/pending connections, slow queries, leaks, and total pool capacity across instances |
+| Missing or mismatched schema version | SQL/table/column errors when repository accesses DB | Verify migrations ran properly before deploying app |
+| Insufficient database permissions | Permission errors during insert/update/delete or cleanup | Grant proper permissions to runtime user; separate migration and runtime roles |
+| Slow database | Request p95/p99 spikes despite normal application CPU | Measure query latency, lock waits, I/O, and connection acquisition |
+| Database failover | Old connections closed, brief request error burst | Verify pool recovery and retry policy; avoid aggressive retry storms |
 
-Không tự động chuyển sang `MapSessionRepository` trong production khi JDBC lỗi nếu không có thiết kế rõ. Fallback như vậy tạo hai nguồn session không đồng bộ: instance này đọc session từ database, instance khác đọc map cục bộ và người dùng có thể bị mất phiên hoặc có hành vi xác thực không nhất quán. Nên để lỗi được quan sát, xử lý theo chính sách availability của ứng dụng và khôi phục repository dùng chung.
+Do not automatically fall back to `MapSessionRepository` in production when JDBC fails without an explicit architectural design. Such fallback creates two unsynchronized session sources: one instance reads sessions from the database, another reads from a local map, and users can lose sessions or experience inconsistent authentication behavior. Keep errors observable, handle them per the application's availability policy, and restore the shared repository.
 
-Nếu cần retry, chỉ retry lỗi tạm thời có thể phục hồi, giới hạn số lần và dùng backoff. Không retry vô hạn các thao tác ghi session vì có thể làm tăng tải khi database đang quá tải. Ghi log exception và correlation ID nhưng không ghi cookie hoặc session ID.
+If retries are needed, retry only transient recoverable errors with capped attempts and backoff. Do not retry session writes indefinitely, as that adds load when the database is already overloaded. Log exceptions and correlation IDs, but never log cookies or session IDs.
 
-## 11. Schema, migration và tác vụ cleanup
+## 11. Schemas, Migrations, and Cleanup Tasks
 
-Spring Session JDBC cần schema phù hợp với phiên bản thư viện. Các bảng thường có tên `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`; bảng session lưu metadata như session ID, thời điểm tạo, lần truy cập gần nhất, thời điểm hết hạn và khoảng không hoạt động tối đa. Bảng attributes lưu các thuộc tính session được serialize.
+Spring Session JDBC requires a schema matching the library version. Tables are typically named `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`; the session table stores metadata such as session ID, creation time, last access time, expiration time, and maximum inactivity interval. The attributes table stores serialized session attributes.
 
-Trong development có thể bật tự khởi tạo schema. Trong production, nên:
+In development, automatic schema initialization can be enabled. In production, you should:
 
-1. Dùng script schema tương ứng với đúng database vendor và phiên bản Spring Session.
-2. Chạy migration trước khi deploy instance ứng dụng mới.
-3. Cấp quyền DDL cho migration user, không nhất thiết cho runtime user.
-4. Kiểm tra index trên cột hết hạn và các cột repository dùng để tìm session.
-5. Cấu hình cleanup session hết hạn theo lịch phù hợp và theo dõi thời gian chạy.
+1. Use the schema script matching the exact database vendor and Spring Session version.
+2. Run migrations before deploying new application instances.
+3. Grant DDL privileges to the migration user, not unnecessarily to the runtime user.
+4. Verify indexes on the expiration column and columns used by repository lookups.
+5. Configure expired session cleanup on a suitable schedule and monitor execution time.
 
-Cleanup thường xóa session đã hết hạn khỏi bảng lưu trữ. Nếu database session dùng chung với workload nghiệp vụ, cleanup có thể tạo tải delete và lock. Theo dõi số row bị xóa, thời gian truy vấn và ảnh hưởng đến transaction khác. Không tự chạy lệnh xóa không giới hạn trên bảng session trong giờ cao điểm nếu chưa đo tác động.
+Cleanup deletes expired sessions from storage tables. If the session database is shared with business workloads, cleanup can generate delete load and locks. Monitor deleted row counts, query duration, and impact on other transactions. Do not run unbounded manual delete statements on session tables during peak hours without measuring impact.
 
-## 12. Kiểm thử DataSource và transaction manager
+## 12. Testing DataSource and Transaction Manager
 
-Nên kiểm tra từ cấu hình bean đến hành vi repository:
+Verify everything from bean configuration to repository behavior:
 
-1. Khởi động application context và xác nhận `DataSource` runtime có URL/database đúng.
-2. Xác nhận `JdbcOperations` dùng đúng DataSource.
-3. Xác nhận transaction manager quản lý đúng DataSource và được chọn cho Spring Session.
-4. Tạo session qua HTTP, để request hoàn tất rồi kiểm tra row xuất hiện trong database session.
-5. Gửi request tiếp theo với cookie cũ và xác nhận thuộc tính session được khôi phục.
-6. Cập nhật session rồi xác nhận thay đổi được commit; thử rollback transaction nghiệp vụ và kiểm tra rõ session update có nằm trong cùng transaction hay không.
-7. Với hai DataSource, xác nhận session row đi vào database session và dữ liệu nghiệp vụ đi vào database nghiệp vụ.
-8. Mô phỏng pool cạn hoặc database gián đoạn trong môi trường test để xác minh timeout, log và phục hồi.
-9. Chạy hai instance cùng dùng một DataSource session để xác nhận chia sẻ phiên.
+1. Start the application context and confirm the runtime `DataSource` has the expected URL/database.
+2. Confirm `JdbcOperations` uses the intended `DataSource`.
+3. Confirm the transaction manager manages the right `DataSource` and is selected for Spring Session.
+4. Create a session via HTTP, let the request finish, and verify the row appears in the session database.
+5. Send a subsequent request with the same cookie and verify session attributes are restored.
+6. Update the session and confirm changes commit; try rolling back a business transaction and verify clearly whether the session update shares the same transaction.
+7. With two `DataSource` beans, confirm session rows go to the session database and business data goes to the business database.
+8. Simulate pool exhaustion or database interruption in a test environment to verify timeouts, logs, and recovery.
+9. Run two instances sharing the same session `DataSource` to verify session sharing.
 
-Có thể dùng Testcontainers để chạy database phù hợp với production. H2 hữu ích cho một số kiểm thử nhanh nhưng không thay thế hoàn toàn PostgreSQL, MySQL hoặc database thật nếu ứng dụng phụ thuộc vào SQL dialect, lock hoặc index cụ thể.
+You can use Testcontainers to run a production-equivalent database. H2 is useful for quick checks, but does not fully replace PostgreSQL, MySQL, or real databases if the application relies on specific SQL dialects, locking, or indexes.
 
-Ví dụ kiểm tra cấu hình bằng `ApplicationRunner` trong profile chẩn đoán:
+Example configuration check using an `ApplicationRunner` under a diagnostic profile:
 
 ```java
 @Bean
@@ -362,35 +362,35 @@ ApplicationRunner logDataSourceMetadata(DataSource dataSource) {
 }
 ```
 
-Chỉ log metadata không nhạy cảm; không log JDBC URL có thể chứa credential, username nhạy cảm hoặc connection properties. Đặt runner trong profile chẩn đoán và tắt sau khi xác minh.
+Log only non-sensitive metadata; do not log JDBC URLs that might contain credentials, sensitive usernames, or connection properties. Place the runner behind a diagnostic profile and disable it after verification.
 
-## 13. Checklist triển khai
+## 13. Deployment Checklist
 
-Trước khi phát hành, xác nhận:
+Before release, confirm:
 
-- [ ] `DataSource` runtime trỏ đúng database và schema dành cho session.
-- [ ] Runtime user dùng secret được quản lý an toàn và có quyền tối thiểu.
-- [ ] `JdbcTemplate`/`JdbcOperations` và repository dùng đúng DataSource.
-- [ ] Transaction manager được chọn rõ ràng, nhất là khi có nhiều DataSource.
-- [ ] Đã hiểu session save và business transaction có thể nằm ở hai transaction boundary khác nhau.
-- [ ] Connection pool được tính trên tổng số instance và tất cả pool.
-- [ ] Có metric cho active/idle/pending connections, acquisition latency, query latency và lỗi JDBC.
-- [ ] Schema được migration trước khi ứng dụng mới khởi động; runtime user không có quyền DDL dư thừa.
-- [ ] Cleanup session hết hạn không gây tải bất thường lên database.
-- [ ] Đã kiểm thử database outage, pool exhaustion và phục hồi kết nối.
-- [ ] Hai instance có thể đọc/ghi cùng session qua repository JDBC dùng chung.
+- [ ] Runtime `DataSource` points to the right database and schema for sessions.
+- [ ] Runtime user relies on securely managed secrets and holds least privileges.
+- [ ] `JdbcTemplate`/`JdbcOperations` and repository use the intended `DataSource`.
+- [ ] Transaction manager is explicitly selected, especially when multiple `DataSource` beans exist.
+- [ ] It is understood that session saves and business transactions may lie across separate transaction boundaries.
+- [ ] Connection pools are sized across total instances and all pools.
+- [ ] Metrics exist for active/idle/pending connections, acquisition latency, query latency, and JDBC errors.
+- [ ] Schema is migrated before new application instances start; runtime user has no excess DDL privileges.
+- [ ] Expired session cleanup does not cause abnormal load on the database.
+- [ ] Database outages, pool exhaustion, and connection recovery have been tested.
+- [ ] Two instances can read/write the same session through the shared JDBC repository.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-Bạn đã nắm được bài học nếu có thể trả lời:
+You have mastered this lesson if you can answer:
 
-- `DataSource`, `JdbcOperations` và `PlatformTransactionManager` đảm nhiệm các phần nào trong Spring Session JDBC?
-- Vì sao một `DataSource` thường dùng chung phù hợp với ứng dụng đơn giản, và khi nào nên tách pool/session database?
-- Transaction manager gắn với DataSource ra sao và vì sao `@Transactional` không tự bảo đảm session save cùng commit với giao dịch nghiệp vụ?
-- Connection pool ảnh hưởng đến request khi nào và cần tính tổng connection qua nhiều instance như thế nào?
-- Vì sao không nên chia sẻ một JDBC `Connection` giữa nhiều thread?
-- Cần làm gì khi database session mất kết nối hoặc pool bị cạn?
-- Vì sao không nên tự động fallback sang Map repository khi JDBC lỗi?
-- Làm thế nào xác minh hai instance đang dùng cùng database session và cùng transaction manager phù hợp?
+- Which responsibilities do `DataSource`, `JdbcOperations`, and `PlatformTransactionManager` handle in Spring Session JDBC?
+- Why is a single shared `DataSource` suitable for simple applications, and when should you separate the session pool or database?
+- How is a transaction manager bound to a `DataSource`, and why does `@Transactional` not automatically guarantee that session saves commit together with business transactions?
+- When do connection pools affect requests, and how should total connections be calculated across multiple instances?
+- Why should a single JDBC `Connection` never be shared across multiple threads?
+- What should you do when the session database loses connectivity or the pool is exhausted?
+- Why should you not automatically fall back to a Map repository when JDBC fails?
+- How do you verify that two instances are using the same session database and matching transaction manager?
 
-Spring Session JDBC phụ thuộc trực tiếp vào chất lượng cấu hình DataSource, transaction manager và connection pool. Một cấu hình đúng phải bảo đảm repository đọc/ghi đúng database, transaction boundary được hiểu rõ, pool không bị cạn dưới tải dự kiến và nhiều instance cùng nhìn thấy một nguồn session. Khi session chỉ giữ trạng thái tương tác ngắn hạn còn dữ liệu nghiệp vụ cần transaction riêng, việc tách rõ hai vai trò giúp hệ thống dễ vận hành và tránh kỳ vọng sai về tính nguyên tử.
+Spring Session JDBC depends directly on the quality of your `DataSource`, transaction manager, and connection pool configuration. A proper configuration ensures the repository reads/writes the right database, transaction boundaries are clearly understood, pools do not exhaust under expected load, and multiple instances observe a single session source. When sessions only retain short-lived interaction state while business data requires dedicated transactions, clearly separating the two roles keeps the system maintainable and prevents false assumptions about atomicity.

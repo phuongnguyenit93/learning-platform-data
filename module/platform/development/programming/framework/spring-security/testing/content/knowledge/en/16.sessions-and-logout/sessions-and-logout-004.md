@@ -1,31 +1,31 @@
-# Tách hai phiên hoặc hai người dùng trong cùng ca kiểm thử
+# Isolating Two Sessions or Two Users in the Same Test Case
 
-## 1. Vì sao cần kiểm tra tính độc lập của phiên?
+## 1. Why Test Session Independence?
 
-Trong chương **Phiên và đăng xuất** của module **SPRING_SECURITY_TESTING**, ứng dụng Servlet thường phục vụ nhiều người dùng cùng lúc. Mỗi người có một phiên đăng nhập riêng; trạng thái xác thực và quyền của người này không được rò sang request của người khác.
+In the **Sessions and Logout** chapter of the **SPRING_SECURITY_TESTING** module, a Servlet application typically serves multiple users at the same time. Each user has a separate login session; one user's authentication state and authorities must never leak into another user's requests.
 
-Một lỗi quản lý session có thể khiến ứng dụng dùng nhầm danh tính, trả dữ liệu của người dùng A cho người dùng B, hoặc làm thao tác đăng xuất của A ảnh hưởng đến phiên của B. Vì vậy, kiểm thử một người dùng đăng nhập rồi truy cập tài nguyên bằng cùng session mới chỉ chứng minh khả năng tiếp nối phiên. Ta còn cần chứng minh **hai session khác nhau giữ hai danh tính độc lập**, ngay cả khi được kiểm thử xen kẽ trong cùng một phương thức test.
+A session management bug can cause the application to use the wrong identity, return user A's data to user B, or let A's logout affect B's session. Therefore, testing a single user logging in and accessing a resource with the same session only proves session continuation. We also need to prove that **two different sessions maintain two independent identities**, even when tested interleaved within the same test method.
 
-Bài này sử dụng **MockMvc**, **MockHttpSession** và **spring-security-test** để kiểm chứng:
+This lesson uses **MockMvc**, **MockHttpSession**, and **spring-security-test** to verify:
 
-- Hai lần đăng nhập tạo ra hai session riêng.
-- Request mang session A luôn nhận danh tính A; request mang session B nhận danh tính B.
-- Một session mới hoặc không có session không tự thừa hưởng Authentication.
-- Quyền truy cập được đánh giá riêng cho từng người dùng.
-- Logout session A không hủy phiên đang đăng nhập của B.
+- Two logins produce two distinct sessions.
+- Requests carrying session A always receive identity A; requests carrying session B receive identity B.
+- A fresh session or no session does not automatically inherit an Authentication.
+- Access permissions are evaluated separately for each user.
+- Logging out session A does not destroy B's active login session.
 
-Đây là bài kiểm thử cho ứng dụng **Spring MVC (Servlet)**. Với ứng dụng Reactive, cần dùng WebTestClient và WebSession tương ứng.
+This test targets **Spring MVC (Servlet)** applications. For Reactive applications, use WebTestClient and WebSession accordingly.
 
-## 2. Mô hình hai người dùng, hai phiên
+## 2. Two Users, Two Sessions Model
 
-Giả sử hệ thống có hai tài khoản:
+Suppose the system has two accounts:
 
-| Người dùng | Mật khẩu dành cho test | Role | Tài nguyên được phép |
+| User | Test Password | Role | Allowed Resources |
 | --- | --- | --- | --- |
 | alice | secret | USER | /api/me |
-| bob | bob-secret | ADMIN | /api/me và /api/admin |
+| bob | bob-secret | ADMIN | /api/me and /api/admin |
 
-Sau khi đăng nhập, server lưu SecurityContext chứa Authentication của mỗi người trong session tương ứng. Trong test, ta giữ hai đối tượng **MockHttpSession**:
+After login, the server stores a SecurityContext containing each user's Authentication in their respective session. In the test, we hold two **MockHttpSession** objects:
 
 ~~~text
 MockMvc test
@@ -40,18 +40,18 @@ MockMvc test
                                 +-- GET /api/admin --> 200 OK
 ~~~
 
-Khi gửi request, ta chọn session rõ ràng:
+When sending requests, we explicitly pick the session:
 
 ~~~java
 mockMvc.perform(get("/api/me").session(sessionAlice));
 mockMvc.perform(get("/api/me").session(sessionBob));
 ~~~
 
-Mỗi request dùng đúng session mà test chỉ định. **MockMvc không tự đóng vai trò một trình duyệt duy trì cookie chung giữa các lần gọi perform**. Nếu không truyền session, request mới không tự biết người dùng nào đã đăng nhập ở request trước.
+Each request uses the exact session specified by the test. **MockMvc does not act as a browser maintaining a shared cookie jar across perform calls**. Without passing a session, a new request has no knowledge of who logged in during an earlier request.
 
-## 3. Cấu hình ứng dụng mẫu
+## 3. Sample Application Configuration
 
-Ví dụ dùng Spring Boot 3.x, Spring Security 6.x, JUnit 5, MockMvc và AssertJ. Các dependency chính:
+The example uses Spring Boot 3.x, Spring Security 6.x, JUnit 5, MockMvc, and AssertJ. Main dependencies:
 
 ~~~kotlin
 dependencies {
@@ -63,9 +63,9 @@ dependencies {
 }
 ~~~
 
-Nếu dùng Maven, thêm artifact **org.springframework.security:spring-security-test** với scope **test**. Nên dùng phiên bản được Spring Boot quản lý trong dự án.
+If using Maven, add the **org.springframework.security:spring-security-test** artifact with **test** scope. Use the version managed by Spring Boot in the project.
 
-### 3.1. Khai báo hai người dùng với quyền khác nhau
+### 3.1. Declaring Two Users with Different Roles
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -121,13 +121,13 @@ class SecurityConfig {
 }
 ~~~
 
-Quy tắc **hasRole("ADMIN")** kiểm tra authority **ROLE_ADMIN**. Alice chỉ có ROLE_USER, còn Bob có ROLE_ADMIN. Cả hai đều được xác thực để gọi /api/me.
+The **hasRole("ADMIN")** rule checks for the **ROLE_ADMIN** authority. Alice only has ROLE_USER, while Bob has ROLE_ADMIN. Both are authenticated to call /api/me.
 
-**IF_REQUIRED** cho phép tạo HTTP session khi cần. Cấu hình form login mặc định sử dụng cơ chế lưu SecurityContext tương thích với session, vì vậy request tiếp theo có thể khôi phục Authentication nếu client gửi lại đúng session.
+**IF_REQUIRED** allows creating an HTTP session when needed. The default form login configuration uses a session-compatible mechanism to save the SecurityContext, so subsequent requests can restore Authentication if the client sends back the right session.
 
-Tài khoản và mật khẩu trong ví dụ chỉ dành cho test. Không dùng thông tin này làm tài khoản thực tế.
+The accounts and passwords in the example are for testing only. Do not use these credentials as real accounts.
 
-### 3.2. Tài nguyên trả về danh tính hiện tại
+### 3.2. Resource Returning the Current Identity
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -149,11 +149,11 @@ class AccountController {
 }
 ~~~
 
-Endpoint /api/me trả tên principal đã được Spring Security xác thực. Endpoint /api/admin chỉ đến được khi người dùng có role ADMIN. Các assertion về response body giúp phát hiện trường hợp request vô tình dùng nhầm session của người còn lại.
+The /api/me endpoint returns the principal name authenticated by Spring Security. The /api/admin endpoint is only reachable when the user has the ADMIN role. Assertions on the response body help catch cases where a request accidentally uses the other user's session.
 
-## 4. Viết helper đăng nhập và lấy session riêng
+## 4. Writing a Login Helper to Capture Each Separate Session
 
-Một helper dùng chung giúp mỗi người đăng nhập bằng một request riêng và trả về session được tạo sau khi xác thực:
+A shared helper lets each user log in with a separate request and returns the session created after authentication:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -175,7 +175,7 @@ private MockHttpSession loginAs(String username, String password)
             .andExpect(status().is3xxRedirection())
             .andReturn();
 
-    // Lấy session sau khi login hoàn tất.
+    // Retrieve the session after login completes.
     MockHttpSession session =
             (MockHttpSession) result.getRequest().getSession(false);
 
@@ -193,13 +193,13 @@ private MockHttpSession loginAs(String username, String password)
 }
 ~~~
 
-Helper kiểm tra cả SecurityContext đã được lưu trong session. Điều này phù hợp với cấu hình mẫu sử dụng **HttpSessionSecurityContextRepository**. Nếu ứng dụng dùng repository tùy biến, có thể thay assertion về key nội bộ bằng kiểm tra hành vi request tiếp theo.
+The helper also checks that the SecurityContext was saved in the session. This fits the sample configuration using **HttpSessionSecurityContextRepository**. If the application uses a custom repository, you can replace the internal-key assertion with a check on subsequent request behavior.
 
-Lấy session sau login rất quan trọng vì Spring Security có thể thay đổi session ID để bảo vệ khỏi session fixation. Không giả định session ID trước và sau xác thực luôn giống nhau.
+Capturing the session after login is important because Spring Security may change the session ID to protect against session fixation. Do not assume the session ID before and after authentication is always the same.
 
-## 5. Hai session trong cùng một test
+## 5. Two Sessions in the Same Test
 
-Test quan trọng nhất là đăng nhập cả Alice và Bob trong cùng phương thức, sau đó gửi request xen kẽ với từng session:
+The most important test logs in both Alice and Bob within the same method, then sends interleaved requests using each session:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -221,7 +221,7 @@ class MultipleServletSessionsTest {
     @Autowired
     MockMvc mockMvc;
 
-    // Đặt helper loginAs(...) ở đây.
+    // Place the loginAs(...) helper here.
 
     @Test
     void twoUsersKeepIndependentIdentityInOneTest() throws Exception {
@@ -239,7 +239,7 @@ class MultipleServletSessionsTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string("bob"));
 
-        // Gọi lại A sau B để phát hiện rò rỉ SecurityContext giữa request.
+        // Call A again after B to detect SecurityContext leaks across requests.
         mockMvc.perform(get("/api/me").session(aliceSession))
                 .andExpect(status().isOk())
                 .andExpect(content().string("alice"));
@@ -251,17 +251,17 @@ class MultipleServletSessionsTest {
 }
 ~~~
 
-Các assertion có ý nghĩa riêng:
+Each assertion serves a specific purpose:
 
-1. **Hai object session khác nhau:** test không vô tình truyền cùng một đối tượng MockHttpSession cho cả hai người.
-2. **Session ID khác nhau:** hai phiên được tạo độc lập trong cấu hình Servlet mẫu.
-3. **Alice → Bob → Alice → Bob:** việc xen kẽ request giúp phát hiện trường hợp Authentication bị giữ nhầm trong trạng thái dùng chung thay vì được khôi phục từ session tương ứng.
+1. **Two distinct session objects:** the test did not accidentally pass the same MockHttpSession object for both users.
+2. **Different session IDs:** two independent sessions were created in the sample Servlet configuration.
+3. **Alice → Bob → Alice → Bob:** interleaving requests catches cases where Authentication is erroneously kept in shared state rather than restored from the corresponding session.
 
-Không nên chỉ kiểm tra hai lần đăng nhập đều redirect. Cần đọc tài nguyên được bảo vệ bằng từng session và xác minh đúng principal ở response.
+Do not merely assert that both logins redirect. Read a protected resource with each session and verify the expected principal in the response.
 
-## 6. Kiểm tra phân quyền độc lập theo từng session
+## 6. Testing Independent Authorization per Session
 
-Sau khi đã có hai session, ta kiểm tra cùng một endpoint quản trị với từng danh tính:
+Once we have both sessions, we test the same admin endpoint with each identity:
 
 ~~~java
 @Test
@@ -278,18 +278,18 @@ void authorizationIsEvaluatedForEachSession() throws Exception {
 }
 ~~~
 
-Kết quả **403** của Alice cho thấy phiên đã được xác thực nhưng không đủ quyền. Bob có ROLE_ADMIN nên được phép. Nếu cả hai request đều trả 200, cần kiểm tra quy tắc authorization hoặc xem test có vô tình bỏ qua Spring Security filter hay không.
+Alice's **403** result shows the session is authenticated but lacks sufficient authority. Bob has ROLE_ADMIN so access is granted. If both requests return 200, check the authorization rules or whether the test accidentally bypassed Spring Security filters.
 
-Nếu cả hai cùng trả 403, hãy kiểm tra role được cấp trong UserDetailsService, quy tắc hasRole và authority thực tế. **hasRole("ADMIN")** tương ứng với **ROLE_ADMIN**, không phải authority tên ADMIN.
+If both return 403, check the roles assigned in UserDetailsService, the hasRole rule, and the actual authorities. **hasRole("ADMIN")** corresponds to **ROLE_ADMIN**, not an authority named ADMIN.
 
-## 7. Logout một phiên không làm mất phiên còn lại
+## 7. Logging Out One Session Does Not Invalidate the Other
 
-Một thuộc tính quan trọng của việc tách phiên là thao tác logout của Alice chỉ tác động đến session Alice. Bob vẫn phải truy cập được tài nguyên bằng session riêng của mình.
+A key property of session isolation is that Alice logging out only affects Alice's session. Bob must still be able to access resources with his own session.
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
-// Trong cùng test class, sử dụng logout endpoint mặc định:
+// In the same test class, using the default logout endpoint:
 @Test
 void loggingOutAliceDoesNotInvalidateBobSession() throws Exception {
     MockHttpSession aliceSession = loginAs("alice", "secret");
@@ -309,13 +309,13 @@ void loggingOutAliceDoesNotInvalidateBobSession() throws Exception {
 }
 ~~~
 
-Logout request phải truyền đúng **aliceSession** và có CSRF token. Sau logout, kiểm tra Bob vẫn sử dụng được phiên của mình.
+The logout request must pass **aliceSession** and include a CSRF token. After logout, verify that Bob can still use his session.
 
-Không tái sử dụng Alice session sau khi đã bị invalidate. Để kiểm tra người dùng truy cập lại sau logout, gửi request mới không có session cũ hoặc với session mới chưa xác thực.
+Do not reuse Alice's session after it has been invalidated. To test a user accessing the app again after logout, send a new request without the old session or with a fresh unauthenticated session.
 
-## 8. Bài kiểm thử hoàn chỉnh trong một lớp
+## 8. Complete Tests in One Class
 
-Các phương thức dưới đây có thể đặt chung trong một lớp test, cùng helper loginAs ở mục 4. Mỗi phương thức tạo session riêng, tránh chia sẻ trạng thái giữa các test:
+The methods below can be placed together in a single test class alongside the `loginAs` helper from section 4. Each method creates its own sessions, avoiding shared state across tests:
 
 ~~~java
 @Test
@@ -339,50 +339,50 @@ void newSessionDoesNotInheritEitherIdentity() throws Exception {
 }
 ~~~
 
-Test này phân biệt ba trường hợp: session Alice, session Bob và một session mới không có Authentication. Session mới có thể tồn tại nhưng vẫn chưa được xác thực; **có HttpSession không đồng nghĩa với đã đăng nhập**.
+This test distinguishes three cases: Alice's session, Bob's session, and a fresh session without an Authentication. A new session can exist and still be unauthenticated; **having an HttpSession is not synonymous with being logged in**.
 
-### Ma trận kết quả mong đợi
+### Expected Outcome Matrix
 
-| Request | Session gửi kèm | Kết quả | Ý nghĩa |
+| Request | Attached Session | Outcome | Meaning |
 | --- | --- | --- | --- |
-| GET /api/me | Alice session | **200**, alice | Khôi phục danh tính Alice |
-| GET /api/me | Bob session | **200**, bob | Khôi phục danh tính Bob |
-| GET /api/me | Session mới | **302** tới login | Không có Authentication |
-| GET /api/admin | Alice session | **403** | Đã xác thực nhưng thiếu quyền |
-| GET /api/admin | Bob session | **200**, admin:bob | Đủ ROLE_ADMIN |
-| POST /logout | Alice session | **3xx**, session invalid | Chỉ kết thúc phiên Alice |
-| GET /api/me sau logout Bob session | Bob session | **200**, bob | Phiên Bob còn hoạt động |
+| GET /api/me | Alice session | **200**, alice | Restores Alice's identity |
+| GET /api/me | Bob session | **200**, bob | Restores Bob's identity |
+| GET /api/me | Fresh session | **302** to login | No Authentication |
+| GET /api/admin | Alice session | **403** | Authenticated but missing authority |
+| GET /api/admin | Bob session | **200**, admin:bob | Has ROLE_ADMIN |
+| POST /logout | Alice session | **3xx**, session invalid | Ends only Alice's session |
+| GET /api/me after logout | Bob session | **200**, bob | Bob's session remains active |
 
-Mã redirect 302 áp dụng cho form login mặc định. Nếu ứng dụng dùng HTTP Basic, REST entry point hoặc xử lý lỗi tùy chỉnh, request chưa xác thực có thể nhận 401 hoặc response khác. Luôn viết assertion theo chính sách thật của SecurityFilterChain.
+The 302 redirect code applies to default form login. If the application uses HTTP Basic, a REST entry point, or custom error handling, unauthenticated requests may receive 401 or a different response. Always write assertions matching the real SecurityFilterChain policy.
 
-## 9. Các lỗi thường gặp khi tách phiên
+## 9. Common Mistakes When Isolating Sessions
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Alice và Bob đều trả về cùng một tên | Dùng nhầm session object, truyền nhầm biến hoặc test đang mock một Authentication dùng chung | Kiểm tra session ID và truyền đúng .session(...) |
-| Request không session vẫn trả 200 | Có @WithMockUser, .with(user(...)) hoặc filter bị tắt | Bỏ danh tính mock ở test luồng login và bật Spring Security filter |
-| Logout Alice làm Bob cũng mất phiên | Hai biến cùng tham chiếu một session hoặc ứng dụng có logic logout tùy chỉnh tác động rộng | Assert hai object/ID khác nhau và kiểm tra handler logout |
-| Cả Alice và Bob đều vào được admin | Cấu hình role quá rộng hoặc endpoint không được bảo vệ | Kiểm tra hasRole/hasAuthority và filter chain |
-| Test chạy riêng qua nhưng chạy song song bị nhiễu | Chia sẻ MockHttpSession hoặc trạng thái mutable ở field/static | Tạo session trong từng test method, không dùng session static |
-| Không thấy SecurityContext trong session | Dùng repository tùy chỉnh hoặc cấu hình stateless | Kiểm tra hợp đồng repository và hành vi request tiếp theo |
+| Alice and Bob return the same name | Wrong session object used, swapped variables, or test mocks a shared Authentication | Check session IDs and pass the right .session(...) |
+| Request without a session returns 200 | @WithMockUser, .with(user(...)), or filters disabled | Remove mock identity in login flow tests and enable Spring Security filters |
+| Logging out Alice invalidates Bob's session too | Both variables reference one session or app has overly broad custom logout logic | Assert two distinct objects/IDs and inspect the logout handler |
+| Both Alice and Bob can access admin | Role rules too permissive or endpoint unprotected | Check hasRole/hasAuthority and filter chain |
+| Test passes alone but flakes in parallel | Shared MockHttpSession or mutable state in instance/static fields | Create sessions inside each test method; avoid static sessions |
+| SecurityContext not visible in session | Custom repository or stateless config | Check repository contract and subsequent request behavior |
 
-### Đừng dùng SecurityContextHolder như nơi giữ danh tính của cả bài test
+### Do Not Use SecurityContextHolder to Hold Identity for the Whole Test
 
-SecurityContextHolder cung cấp ngữ cảnh cho request đang xử lý. Spring Security thiết lập và dọn ngữ cảnh theo vòng đời filter. Nếu test tự gán một SecurityContext vào holder rồi dùng chung cho nhiều request, nó có thể bỏ qua chính cơ chế cần kiểm thử và gây rò trạng thái giữa các lần thực thi.
+SecurityContextHolder provides the context for the request currently being processed. Spring Security sets up and clears the context according to the filter lifecycle. If a test manually puts a SecurityContext into the holder and shares it across multiple requests, it can bypass the very mechanism under test and leak state across runs.
 
-Để xác minh session isolation, hãy để mỗi request đi qua SecurityFilterChain và cung cấp đúng session. Nếu cần mock một danh tính cho từng request riêng lẻ, **.with(user(...))** là tiện ích phù hợp cho test authorization đơn giản, nhưng nó không chứng minh hai phiên đăng nhập được lưu độc lập.
+To verify session isolation, let every request flow through SecurityFilterChain and supply the right session. When you need to mock an identity for a single isolated request, **.with(user(...))** is a good fit for simple authorization tests, but it does not prove that two login sessions are persisted independently.
 
-### Không chia sẻ session qua biến static
+### Do Not Share Sessions via Static Variables
 
-Không giữ Alice session hoặc Bob session trong static field, vì test khác có thể dùng lại đối tượng mutable này. Hãy tạo session bên trong từng test method hoặc helper được gọi trong test. Cách này làm rõ dữ liệu đầu vào và giúp các test độc lập, kể cả khi suite được cấu hình chạy song song.
+Do not store Alice's session or Bob's session in static fields, because other tests could reuse those mutable objects. Create sessions inside each test method or a helper called by the test. This keeps test inputs explicit and keeps tests independent, even when the suite is configured to run in parallel.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-1. Chạy test hai người dùng trong cùng một phương thức. Thay đổi thứ tự request Alice/Bob và xác minh body vẫn đúng theo session.
-2. Cố tình truyền aliceSession cho request mà bạn nghĩ là của Bob. Quan sát test phát hiện sai danh tính như thế nào.
-3. Thêm tài khoản thứ ba có role USER và kiểm tra người dùng này cũng bị từ chối ở /api/admin.
-4. Logout Alice trong khi Bob vẫn đăng nhập. Xác minh session Bob không bị invalid và vẫn truy cập /api/me được.
-5. Tạo một MockHttpSession mới, thêm thuộc tính ứng dụng bất kỳ, rồi kiểm tra nó vẫn không có Authentication. Giải thích sự khác nhau giữa dữ liệu session và SecurityContext.
-6. Thử thay login helper bằng @WithMockUser hoặc .with(user(...)). Chỉ ra phần nào của hành trình đăng nhập và lưu session không còn được kiểm thử.
+1. Run the two-user test in a single method. Change the Alice/Bob request order and verify the response body still matches each session.
+2. Intentionally pass `aliceSession` to a request you think belongs to Bob. Observe how the test catches the mismatched identity.
+3. Add a third account with the USER role and verify that this user is also denied at /api/admin.
+4. Log out Alice while Bob remains logged in. Verify that Bob's session is not invalidated and can still access /api/me.
+5. Create a new MockHttpSession, add any application attribute, and verify it still has no Authentication. Explain the difference between session data and SecurityContext.
+6. Try replacing the login helper with @WithMockUser or .with(user(...)). Point out which parts of the login and session-persistence journey are no longer tested.
 
-Khi nhiều người dùng được xử lý trong cùng một ca kiểm thử, bằng chứng quan trọng là **mỗi request khôi phục đúng danh tính từ session được chỉ định**, quyền được đánh giá theo principal đó và thao tác trên một phiên không làm thay đổi phiên còn lại. Đó là cơ sở để kiểm tra tính cô lập của phiên trong ứng dụng Servlet.
+When multiple users are handled in the same test case, the critical evidence is that **each request restores the right identity from its designated session**, authorization is evaluated for that principal, and operations on one session do not alter the other. That is the foundation for testing session isolation in Servlet applications.

@@ -1,171 +1,171 @@
-# Tài nguyên tĩnh được cache với chính sách riêng
+# Static Resources Cached with Dedicated Policies
 
-## Bối cảnh và mục tiêu
+## Context and Goals
 
-Một ứng dụng Spring Security có thể trả về hai loại nội dung hoàn toàn khác nhau:
+A Spring Security application can return two completely different kinds of content:
 
-- `GET /api/account/me` trả tên, địa chỉ và trạng thái tài khoản của người đang đăng nhập.
-- `GET /assets/app.7a42c1.js` trả file JavaScript công khai, có tên chứa dấu vân tay của nội dung.
+- `GET /api/account/me` returns the name, address, and account status of the currently logged-in user.
+- `GET /assets/app.7a42c1.js` returns a public JavaScript file whose filename contains a fingerprint of its content.
 
-Cả hai đều là HTTP response, nhưng **không nên dùng cùng chính sách cache**. Với dữ liệu tài khoản, ưu tiên tránh lưu và phát lại ngoài ý muốn; với JavaScript/CSS/ảnh đã công khai và có thể xác định phiên bản, cache dài hạn giúp giảm độ trễ, tiết kiệm băng thông, giảm tải máy chủ.
+Both are HTTP responses, yet **they should not share the same cache policy**. For account data, the priority is preventing unintended storage and replay; for public JavaScript/CSS/images with verifiable versions, long-term caching reduces latency, saves bandwidth, and lowers server load.
 
-Spring Security có cơ chế mặc định nhằm ngăn cache những phản hồi nhạy cảm. Spring Framework đồng thời cho phép ứng dụng **đặt `Cache-Control` riêng cho tài nguyên tĩnh**, trên cả Spring MVC (Servlet) và Spring WebFlux (Reactive). Việc kết hợp đúng hai tính năng là chủ đề của bài này.
+Spring Security has default mechanisms to prevent caching sensitive responses. At the same time, Spring Framework lets applications **set a dedicated `Cache-Control` for static resources**, in both Spring MVC (Servlet) and Spring WebFlux (Reactive). Combining these two features properly is the topic of this lesson.
 
-Bài thuộc chương **Bộ nhớ đệm và MIME**, mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Mô-đun nghiên cứu các lớp phòng vệ HTTP và trình duyệt trong Spring Security, gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và quản lý session. Ở đây, trọng tâm là **cache tài nguyên tĩnh công khai nhưng vẫn bảo vệ dữ liệu theo người dùng**, kiểm thử qua browser/CDN và đảm bảo MIME chính xác để các lớp phòng vệ hoạt động đúng.
+This lesson belongs to the **Caching and MIME** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The module examines HTTP and browser defense layers in Spring Security, including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session management. Here, the focus is **caching public static resources while still protecting user-specific data**, testing via browser/CDN, and ensuring accurate MIME types so defense layers work properly.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tài nguyên tĩnh **công khai, bất biến** với tài nguyên có URL ổn định nhưng nội dung thay đổi và với nội dung riêng tư.
-2. Thiết kế hai chiến lược: **file có tên chứa hash + cache dài hạn** và **URL không đổi + cache ngắn hạn hoặc revalidation**.
-3. Cấu hình resource handler cho Spring MVC/WebFlux mà vẫn giữ các security headers mặc định của Spring Security.
-4. Hiểu URL versioning, `ETag`, `Last-Modified`, `304`, tác động của CDN và điều kiện an toàn của `public`.
-5. Kiểm thử header, status, MIME và nguy cơ áp sai policy cho các endpoint cần xác thực.
+1. Distinguish **public, immutable** static resources from resources with stable URLs whose content changes, and from private content.
+2. Design two strategies: **content-hashed filenames + long-term caching** and **unchanging URLs + short-term caching or revalidation**.
+3. Configure resource handlers for Spring MVC/WebFlux while keeping Spring Security's default security headers.
+4. Understand URL versioning, `ETag`, `Last-Modified`, `304`, CDN impact, and the safety conditions for `public`.
+5. Test headers, status codes, MIME types, and the risk of misapplying policies to endpoints requiring authentication.
 
-## 1. “Tài nguyên tĩnh” không tự động đồng nghĩa “được cache công khai”
+## 1. "Static Resource" Does Not Automatically Mean "Publicly Cacheable"
 
-Trong ứng dụng web, static resources thường là file được phục vụ trực tiếp thay vì tính toán nội dung cho mỗi request: JavaScript, CSS, font, icon, logo, ảnh thiết kế, tài liệu công khai hoặc file trong `classpath:/static`. Tuy nhiên, chữ *tĩnh* chỉ mô tả cách lưu và phục vụ file, **không phải phân loại bảo mật**.
+In web applications, static resources are typically files served directly rather than computed per request: JavaScript, CSS, fonts, icons, logos, design images, public documents, or files in `classpath:/static`. However, the word *static* only describes how a file is stored and served, **not its security classification**.
 
-Ví dụ:
+For example:
 
-| URL | Bản chất | Có thể cache dùng chung? |
+| URL | Nature | Can it be shared-cached? |
 | --- | --- | --- |
-| `/assets/app.a4b91e.js` | Bundle JS công khai; thay đổi tên khi bytes thay đổi | **Có**, cache dài hạn khi đã xác thực đúng cách phát hành |
-| `/assets/theme.8cfe92.css` | CSS công khai và có hash | **Có**, cache dài hạn |
-| `/assets/logo.svg` | Logo công khai, đường dẫn cố định | Có, nhưng cần thời hạn phù hợp vì URL có thể giữ nguyên khi logo đổi |
-| `/public/help.html` | Hướng dẫn công khai, cập nhật bằng URL cũ | Có, thường cache ngắn hoặc phải revalidate |
-| `/private/customer/42/report.pdf` | File đã tạo sẵn nhưng chỉ một khách hàng được phép xem | **Không** nên cache công khai; thường `no-store` |
-| `/avatars/me.jpg` | Ảnh có URL chung, phụ thuộc danh tính đang đăng nhập | Không dùng shared cache theo URL; cân nhắc `no-store` hoặc `private` theo rủi ro |
-| `/dashboard` | HTML trang đã đăng nhập | Thường `no-store`, ngay cả khi HTML được tạo từ template |
-| `/index.html` | HTML entry point công khai của SPA | Có thể cache, nhưng thường revalidate hoặc TTL ngắn để nhận manifest/asset mới |
+| `/assets/app.a4b91e.js` | Public JS bundle; changes name whenever bytes change | **Yes**, long-term caching once release process is verified |
+| `/assets/theme.8cfe92.css` | Public and hashed CSS | **Yes**, long-term caching |
+| `/assets/logo.svg` | Public logo, fixed path | Yes, but needs an appropriate lifetime since the URL may remain the same when the logo updates |
+| `/public/help.html` | Public guide, updated at an existing URL | Yes, typically short cache or revalidation required |
+| `/private/customer/42/report.pdf` | Pre-generated file that only one customer may view | **Should not** be publicly cached; typically `no-store` |
+| `/avatars/me.jpg` | Image at a shared URL, depends on logged-in identity | Do not shared-cache by URL; consider `no-store` or `private` per risk |
+| `/dashboard` | Logged-in HTML page | Usually `no-store`, even if rendered from templates |
+| `/index.html` | Public SPA HTML entry point | Cacheable, but usually revalidated or short TTL to pick up new manifests/assets |
 
-**Quy tắc ra quyết định:** Trước khi dùng `Cache-Control: public`, phải trả lời được: “Nếu người chưa đăng nhập, hoặc người dùng hoàn toàn khác, nhận chính xác bytes này thì có an toàn không?” Nếu không, đừng xếp response vào nhóm asset công khai.
+**Decision rule:** Before using `Cache-Control: public`, you must be able to answer: "If an unauthenticated user, or a completely different user, receives these exact bytes, is that safe?" If not, do not classify the response as a public asset.
 
-Ngay cả file nằm trong thư mục `static` cũng có thể làm lộ dữ liệu khi bị đóng gói nhầm: ví dụ file cấu hình chứa secret, bản dump JSON của người dùng hoặc tài liệu nội bộ. Cache policy **không sửa được sai sót xuất bản dữ liệu**; cần loại file nhạy cảm khỏi gói phát hành.
+Even files inside a `static` directory can leak data if packaged accidentally: for instance, config files containing secrets, user JSON dumps, or internal documents. Cache policy **cannot fix data publishing mistakes**; sensitive files must be excluded from release artifacts.
 
-## 2. Đọc đúng chỉ thị `Cache-Control` cho asset
+## 2. Reading `Cache-Control` Directives for Assets Properly
 
-`Cache-Control` là header chính để điều khiển HTTP caching. Cache riêng thường nằm trong trình duyệt; cache dùng chung là reverse proxy, CDN hoặc proxy phục vụ nhiều người dùng.
+`Cache-Control` is the primary header for controlling HTTP caching. Private caches usually live in the browser; shared caches are reverse proxies, CDNs, or multi-user proxies.
 
-| Chỉ thị trong **response** | Ý nghĩa | Tình huống sử dụng |
+| Directive in **response** | Meaning | Use case |
 | --- | --- | --- |
-| `public` | Cho phép cache dùng chung lưu response nếu các điều kiện khác thỏa | JS/CSS/ảnh công khai |
-| `max-age=31536000` | Response còn fresh tối đa một năm tính theo giây, có xét tuổi response | Asset có URL version hóa ổn định theo nội dung |
-| `immutable` | Cho biết biểu diễn sẽ không thay đổi trong vòng đời freshness; client hỗ trợ có thể bỏ qua một số revalidation không cần thiết | Asset được phát hành với URL chứa hash nội dung |
-| `max-age=300` | Fresh tối đa khoảng năm phút | File công khai cập nhật tại URL cố định |
-| `no-cache` | Có thể lưu nhưng phải xác thực lại thành công trước khi dùng bản lưu | HTML công khai hoặc manifest cần kiểm tra thường xuyên |
-| `private` | Chỉ cho private cache lưu; shared cache không được lưu | Một số tùy chọn theo người dùng **ít nhạy cảm** |
-| `no-store` | HTTP cache tuân thủ chuẩn không được lưu response | Dữ liệu tài khoản, token, hóa đơn và nội dung riêng tư |
-| `s-maxage=600` | Điều chỉnh thời hạn freshness ở shared cache | Chỉ cân nhắc cho response thực sự công khai có cơ chế edge rõ ràng |
+| `public` | Allows shared caches to store the response if other conditions are satisfied | Public JS/CSS/images |
+| `max-age=31536000` | Response stays fresh for up to one year in seconds, accounting for response age | Assets with content-stable versioned URLs |
+| `immutable` | Indicates the representation will not change during its freshness lifetime; supporting clients may skip unnecessary revalidation | Assets published with content-hashed URLs |
+| `max-age=300` | Fresh for up to about five minutes | Public files updated at a fixed URL |
+| `no-cache` | May be stored but must successfully revalidate before reusing the stored copy | Public HTML or manifests needing frequent checks |
+| `private` | Only private caches may store; shared caches must not | Certain **low-sensitivity** per-user preferences |
+| `no-store` | Compliant HTTP caches must not store the response | Account data, tokens, invoices, and private content |
+| `s-maxage=600` | Overrides freshness lifetime in shared caches | Consider only for genuinely public responses with explicit edge rules |
 
-Hai policy tiêu biểu:
+Two representative policies:
 
 ```http
-# Bundle có URL gắn với nội dung:
+# Bundle whose URL is bound to content:
 Cache-Control: public, max-age=31536000, immutable
 ```
 
 ```http
-# File công khai có thể thay đổi nội dung ở cùng URL:
+# Public file whose content may change at the same URL:
 Cache-Control: public, max-age=300
 ```
 
-`immutable` **không** có nghĩa cache bất biến mãi mãi. Nó chỉ hợp lý khi server bảo đảm **cùng một URL luôn trả cùng nội dung** trong thời gian được phép cache; khi thay đổi nội dung, phải xuất bản URL khác.
+`immutable` **does not** mean cached immutably forever. It is valid only when the server guarantees **the same URL always returns the same content** during the cacheable lifetime; when content changes, a different URL must be published.
 
-Ngược lại:
+Conversely:
 
 ```http
-# Dữ liệu theo tài khoản:
+# Account-specific data:
 Cache-Control: no-store
 ```
 
-Không dùng `public` hay `s-maxage` cho response chứa hồ sơ, token hoặc dữ liệu mà người dùng khác không được xem. `no-cache` không đồng nghĩa “không lưu”; với dữ liệu nhạy cảm, ưu tiên `no-store`.
+Do not use `public` or `s-maxage` for responses containing profiles, tokens, or data other users must not see. `no-cache` does not mean "do not store"; for sensitive data, prefer `no-store`.
 
-## 3. Vì sao nên gắn hash vào tên file?
+## 3. Why Include a Hash in the Filename?
 
-Giả sử ứng dụng phát hành asset tại đường dẫn cố định:
+Suppose the application publishes an asset at a fixed path:
 
 ```text
 /assets/app.js
 ```
 
-Nếu response có `Cache-Control: public, max-age=31536000`, client có thể giữ bản JavaScript cũ rất lâu. Khi deploy bản mới nhưng **không đổi URL**, người dùng vẫn có thể chạy code cũ, gây xung đột với backend hoặc API mới.
+If the response has `Cache-Control: public, max-age=31536000`, clients can keep the old JavaScript for a very long time. When deploying a new release **without changing the URL**, users may still run old code, causing mismatches with new backends or APIs.
 
-Giải pháp phổ biến là **content fingerprinting**: sinh URL mới mỗi khi nội dung đổi.
+The standard solution is **content fingerprinting**: generating a new URL whenever content changes.
 
 ```text
-Bản phát hành A:
+Release A:
   /assets/app.7a42c1.js
   /assets/styles.19f0c2.css
 
-Bản phát hành B (nội dung JS thay đổi):
+Release B (JS content changed):
   /assets/app.e8b930.js
   /assets/styles.19f0c2.css
 ```
 
-Phần `7a42c1`/`e8b930` chỉ minh họa. Trong thực tế, hệ thống build (ví dụ bundler) có thể tạo hash đủ dài, manifest ánh xạ từ tên logic sang tên file hoặc URL có phiên bản từ `VersionResourceResolver` của Spring.
+The `7a42c1`/`e8b930` fragments are illustrative. In practice, build systems (such as bundlers) generate sufficiently long hashes, manifests mapping logical names to filenames, or versioned URLs via Spring's `VersionResourceResolver`.
 
-Khi file JS thay đổi, URL mới khiến trình duyệt tải bản mới; URL cũ vẫn có thể được cache hợp lệ vì nó trỏ tới bytes cũ. File CSS không đổi vẫn dùng lại cùng URL và bản cache.
+When the JS file changes, the new URL makes the browser download the new version; the old URL can still stay validly cached because it points to the old bytes. The unchanged CSS file continues reusing the same URL and cached copy.
 
-### 3.1. Dòng phát hành đúng
+### 3.1. Correct Release Flow
 
 ```mermaid
 flowchart TD
-    A["Build JS/CSS/font"] --> B["Tính fingerprint từ nội dung"]
-    B --> C["Xuất file với tên mới"]
-    C --> D["Triển khai bản asset mới lên origin/CDN"]
-    D --> E["Triển khai HTML/manifest trỏ đến URL mới"]
-    E --> F["Trình duyệt tải HTML mới"]
-    F --> G{"Asset URL đã có trong cache?"}
-    G -- "Có và fresh" --> H["Dùng bản lưu của đúng URL"]
-    G -- "Chưa" --> I["GET asset mới từ origin/CDN"]
+    A["Build JS/CSS/font"] --> B["Compute fingerprint from content"]
+    B --> C["Emit file with new name"]
+    C --> D["Deploy new asset to origin/CDN"]
+    D --> E["Deploy HTML/manifest pointing to new URL"]
+    E --> F["Browser fetches new HTML"]
+    F --> G{"Asset URL already in cache?"}
+    G -- "Yes and fresh" --> H["Use stored copy for that exact URL"]
+    G -- "No" --> I["GET new asset from origin/CDN"]
 ```
 
-Thứ tự triển khai cần lưu ý:
+Deployment order matters:
 
-- **Đưa asset mới lên trước**, sau đó mới cập nhật HTML/manifest trỏ đến asset đó. Tránh HTML mới tham chiếu file chưa hiện diện.
-- Giữ asset phiên bản cũ một khoảng thời gian phù hợp với các trang vẫn mở và các bản HTML có thể còn được sử dụng. Xóa ngay file cũ sau deploy có thể tạo lỗi `404` cho tab chưa tải lại.
-- Không dùng lại một tên chứa hash cho bytes khác. Nếu thay đổi nội dung nhưng giữ nguyên hash/URL, lời hứa `immutable` không còn đúng.
-- Trang HTML/manifest dùng để **chọn URL asset mới** không nên được giữ fresh quá lâu nếu cần người dùng nhận bản mới nhanh.
-- Nếu phải xử lý sự cố bảo mật trong JS đã phát hành, chỉ cache busting cho bản mới có thể chưa đủ: cần tính cả HTML cũ, cache CDN, service worker, tab đang mở và kế hoạch thu hồi asset.
+- **Upload new assets first**, then update the HTML/manifest pointing to those assets. Avoid letting new HTML reference files that do not exist yet.
+- Retain previous asset versions for a period matching still-open pages and HTML copies that may still be in use. Deleting old files immediately after deploy can cause `404` errors in tabs that have not reloaded.
+- Never reuse a hashed name for different bytes. If content changes while keeping the same hash/URL, the `immutable` promise breaks.
+- HTML/manifest pages used to **select new asset URLs** should not stay fresh for too long if users need to pick up new releases promptly.
+- If handling a security incident in already-published JS, cache busting alone for the new version may not be enough: you must account for old HTML, CDN caches, service workers, open tabs, and asset revocation plans.
 
-**Phân biệt:** Hash dùng để *versioning/cache busting* không tự động xác thực nguồn gốc hay chống sửa mã. Nếu cần phát hiện file CDN bị thay đổi, xem xét **Subresource Integrity (SRI)** cùng CSP và quy tắc phân phối phù hợp.
+**Distinction:** A hash used for *versioning/cache busting* does not automatically authenticate origin or prevent tampering. If you need to detect modified CDN files, consider **Subresource Integrity (SRI)** alongside CSP and appropriate delivery rules.
 
-### 3.2. Versioning URL trong Spring và bundler
+### 3.2. URL Versioning in Spring and Bundlers
 
-Có hai hướng thường gặp:
+Two common approaches exist:
 
-1. **Build tạo file tên chứa hash:** bundler xuất `app.7a42c1.js` và manifest. Spring chỉ cần phục vụ đúng các file đó qua resource handler. Đây là lựa chọn trực tiếp khi frontend build tách biệt.
-2. **Spring `VersionResourceResolver`:** resource tồn tại với tên gốc, Spring có thể xác định và giải quyết URL có phiên bản dựa trên nội dung. Nếu server render HTML, cần **`ResourceUrlProvider` hoặc cơ chế tích hợp template** để sinh link đã version hóa.
+1. **Build generates hashed filenames:** the bundler outputs `app.7a42c1.js` and a manifest. Spring simply serves those files via a resource handler. This is the most direct choice when frontend builds are separate.
+2. **Spring `VersionResourceResolver`:** resources exist under original names, and Spring computes and resolves content-versioned URLs. For server-rendered HTML, **`ResourceUrlProvider` or template integration** is needed to emit versioned links.
 
-Không bật cả hai cơ chế chỉ vì “càng nhiều hash càng tốt”. Chọn một nguồn tạo URL và kiểm tra asset mà browser thực sự yêu cầu.
+Do not enable both mechanisms just thinking "more hashes are better." Choose one source of truth for URL generation and verify the actual URLs the browser requests.
 
-## 4. Chia nhóm tài nguyên và chính sách thực tế
+## 4. Grouping Resources and Practical Policies
 
-Một ứng dụng thường cần ít nhất ba nhóm:
+An application usually needs at least three groups:
 
-| Nhóm | Ví dụ | Policy gợi ý | Tại sao |
+| Group | Example | Recommended policy | Why |
 | --- | --- | --- | --- |
-| Asset công khai có tên hash | `/assets/main.7a42c1.js`, `/assets/fonts.1b9b.woff2` | `public, max-age=31536000, immutable` | URL mới khi bytes thay đổi; cache dài hạn không làm trì hoãn bản mới |
-| Asset công khai URL cố định | `/images/logo.png`, `/public/catalog.json` | `public, max-age=300` hoặc `public, no-cache` | Bản mới vẫn có thể xuất hiện ở cùng URL, cần giới hạn độ cũ |
-| HTML public SPA entry | `/index.html`, `/` | `no-cache` hoặc TTL ngắn | HTML phải tìm được tên asset mới sau deploy |
-| HTML cá nhân sau đăng nhập | `/dashboard` | `no-store` | Không muốn browser/shared cache giữ body theo người dùng |
-| JSON cá nhân, tài liệu riêng | `/api/me`, `/invoices/2026-11.pdf` | `no-store` | Không lưu/phát lại body nhạy cảm |
-| Preferences cá nhân ít nhạy cảm | `/api/ui/preferences` | `private, no-cache` nếu chấp nhận lưu | Browser có thể giữ nhưng phải revalidate; CDN không được lưu |
+| Public hashed assets | `/assets/main.7a42c1.js`, `/assets/fonts.1b9b.woff2` | `public, max-age=31536000, immutable` | New URL when bytes change; long-term cache does not delay new releases |
+| Fixed-URL public assets | `/images/logo.png`, `/public/catalog.json` | `public, max-age=300` or `public, no-cache` | Updates can appear at the same URL, so staleness must be bounded |
+| Public SPA HTML entry | `/index.html`, `/` | `no-cache` or short TTL | HTML must discover new asset names after deployment |
+| Post-login personal HTML | `/dashboard` | `no-store` | Prevent browser/shared caches from keeping per-user bodies |
+| Personal JSON, private documents | `/api/me`, `/invoices/2026-11.pdf` | `no-store` | Do not store/replay sensitive bodies |
+| Low-sensitivity personal preferences | `/api/ui/preferences` | `private, no-cache` if storage acceptable | Browser may store but must revalidate; CDN must not store |
 
-Các con số 300 giây hoặc 365 ngày chỉ là **ví dụ vận hành**, không phải quy tắc bắt buộc của Spring. Điều quan trọng là policy khớp với cách URL thay đổi và hậu quả khi người dùng nhìn thấy bản cũ.
+Numbers like 300 seconds or 365 days are **operational examples**, not mandatory Spring rules. What matters is matching the policy to how URLs change and the impact if users see stale copies.
 
-Đối với URL **không chứa hash**, nếu yêu cầu gần như luôn kiểm tra bản mới nhưng vẫn tiết kiệm body khi không đổi, dùng:
+For **unhashed** URLs, if you need to check for updates almost every time while avoiding resending the body when unchanged, use:
 
 ```http
 Cache-Control: no-cache
 ETag: "public-catalog-rev-17"
 ```
 
-Client có thể lưu và gửi `If-None-Match`; origin trả `304 Not Modified` nếu nội dung không đổi. Nếu muốn cấm cache giữ bản lưu, dùng `no-store` thay vì `no-cache`.
+Clients can store it and send `If-None-Match`; the origin returns `304 Not Modified` if unchanged. If you want to forbid caches from keeping any stored copy, use `no-store` instead of `no-cache`.
 
-## 5. Spring Security mặc định và quyền ưu tiên cho asset
+## 5. Spring Security Defaults and Asset Overrides
 
-Khi tính năng HTTP security headers mặc định được bật, Spring Security gửi:
+When default HTTP security headers are enabled, Spring Security sends:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -173,22 +173,22 @@ Pragma: no-cache
 Expires: 0
 ```
 
-Bộ header này bảo vệ nội dung người dùng, nhưng nếu áp cho JS/CSS công khai, browser thường phải tải lại hoặc không thể dùng cache hiệu quả.
+This header set protects user content, yet if applied to public JS/CSS, browsers frequently re-download them or fail to cache effectively.
 
-Spring Security **cho phép ứng dụng tự đặt chính sách cache cho một số response**. Khi response đã được ứng dụng gắn header cache, Spring Security không cưỡng ép thay toàn bộ bằng mặc định. Với Spring MVC, cách phổ biến là cấu hình trong `WebMvcConfigurer.addResourceHandlers`; với WebFlux, trong `WebFluxConfigurer.addResourceHandlers`. Đây là đường hướng dẫn chính thức cho CSS, JS và ảnh.
+Spring Security **allows the application to set its own cache policy for specific responses**. Once the application attaches a cache header to a response, Spring Security does not force-overwrite it with defaults. In Spring MVC, the common approach is configuring `WebMvcConfigurer.addResourceHandlers`; in WebFlux, `WebFluxConfigurer.addResourceHandlers`. This is the official guidance for CSS, JS, and images.
 
-Điều cần hiểu:
+Key points to understand:
 
-- **Giữ security headers mặc định** cho ứng dụng; xác định ngoại lệ ở resource handler cho các URL công khai.
-- Chỉ định `Cache-Control` riêng cho **asset**. Không vô hiệu hóa `http.headers()` trên toàn ứng dụng chỉ để tăng tốc JS/CSS.
-- `Cache-Control` không quyết định ai có quyền xem file. Với asset công khai, security rule có thể `permitAll()`. Với tài liệu riêng, security rule vẫn phải xác thực và phân quyền, đồng thời áp policy cache phù hợp.
-- Security headers khác như `X-Content-Type-Options: nosniff`, CSP hoặc HSTS vẫn có giá trị với asset đã cache.
+- **Keep default security headers** for the application; carve out exceptions in resource handlers for public URLs.
+- Specify `Cache-Control` only for **assets**. Never disable `http.headers()` application-wide just to speed up JS/CSS.
+- `Cache-Control` does not decide who is authorized to view a file. For public assets, security rules can use `permitAll()`. For private documents, security rules must still authenticate and authorize while applying an appropriate cache policy.
+- Other security headers such as `X-Content-Type-Options: nosniff`, CSP, or HSTS remain valuable for cached assets.
 
-Về mặt triển khai, trong Servlet `CacheControlHeadersWriter` kiểm tra sự hiện diện của `Cache-Control`, `Pragma` hoặc `Expires` (và trường hợp `304`) trước khi tự thêm bộ cache headers mặc định. Vì vậy, **đừng chỉ đặt `Pragma` hoặc `Expires` rồi kỳ vọng writer tự điền `Cache-Control` còn thiếu**. Với WebFlux, nên kiểm tra **response cuối cùng** theo phiên bản thư viện đang sử dụng thay vì suy diễn chi tiết điều kiện của Servlet.
+Under the hood, Servlet's `CacheControlHeadersWriter` checks for the presence of `Cache-Control`, `Pragma`, or `Expires` (and status `304`) before adding default cache headers. Therefore, **do not set only `Pragma` or `Expires` expecting the writer to fill in the missing `Cache-Control`**. In WebFlux, inspect the **final response** for your exact library version rather than assuming Servlet-specific details verbatim.
 
-## 6. Cấu hình Spring MVC (Servlet)
+## 6. Spring MVC (Servlet) Configuration
 
-### 6.1. Chỉ rõ đường dẫn public và protected
+### 6.1. Explicitly Separating Public and Protected Paths
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -205,15 +205,15 @@ class ServletSecurityConfig {
             .requestMatchers("/assets/**", "/public-docs/**").permitAll()
             .requestMatchers("/api/account/**").authenticated()
             .anyRequest().authenticated());
-        // Giữ nguyên cấu hình security headers mặc định.
+        // Keep default security headers configuration.
         return http.build();
     }
 }
 ```
 
-Hai đường dẫn `/assets/**` và `/public-docs/**` **chỉ được `permitAll` khi thực sự chứa nội dung công khai**. Không xếp file upload tùy người dùng vào cùng vị trí public chỉ vì file là ảnh hoặc PDF. Các route còn lại ở ví dụ phải được xác thực; ứng dụng thực tế có thể bổ sung form login, session policy, CSRF và rule chi tiết.
+`/assets/**` and `/public-docs/**` **must use `permitAll` only when they genuinely contain public content**. Never place arbitrary user-uploaded files in the same public location just because they are images or PDFs. Remaining routes in the example require authentication; real applications add form login, session policies, CSRF, and granular rules.
 
-### 6.2. Resource handler với hai chính sách riêng
+### 6.2. Resource Handler with Two Distinct Policies
 
 ```java
 import java.time.Duration;
@@ -228,13 +228,13 @@ class StaticResourcesMvcConfig implements WebMvcConfigurer {
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        // Chỉ chứa asset công khai với tên file đã có content hash.
+        // Contains only public assets with content-hashed filenames.
         registry.addResourceHandler("/assets/**")
             .addResourceLocations("classpath:/static/assets/")
             .setCacheControl(
                 CacheControl.maxAge(Duration.ofDays(365)).cachePublic());
 
-        // Tài liệu public tại URL có thể giữ nguyên khi nội dung đổi.
+        // Public docs at URLs that may stay the same when content changes.
         registry.addResourceHandler("/public-docs/**")
             .addResourceLocations("classpath:/static/public-docs/")
             .setCacheControl(
@@ -243,18 +243,18 @@ class StaticResourcesMvcConfig implements WebMvcConfigurer {
 }
 ```
 
-Đoạn này sử dụng `ResourceHandlerRegistry` thuộc **Servlet** (`org.springframework.web.servlet.config`). Kết quả dự kiến cho file JS trong nhóm đầu là header `Cache-Control` có `public` và `max-age=31536000`, còn nhóm thứ hai có `max-age=300`.
+This snippet uses **Servlet's** `ResourceHandlerRegistry` (`org.springframework.web.servlet.config`). The expected header for a JS file in the first group is `Cache-Control` containing `public` and `max-age=31536000`, while the second group receives `max-age=300`.
 
-**Hai lưu ý quan trọng:**
+**Two important notes:**
 
-1. `CacheControl.maxAge(...).cachePublic()` **chưa tự sinh `immutable`** trong ví dụ này. Nếu muốn directive `immutable`, cấu hình thêm tại response/resource delivery hoặc CDN khi cơ chế đã được kiểm tra theo phiên bản Spring sử dụng; không giả định header đã có.
-2. File cần tồn tại tại đúng vị trí: `/assets/app.7a42c1.js` ánh xạ đến `classpath:/static/assets/app.7a42c1.js`. Nếu build xuất file tại nơi khác, phải chỉnh resource location hoặc quy trình đóng gói.
+1. `CacheControl.maxAge(...).cachePublic()` **does not automatically generate `immutable`** in this example. If you want the `immutable` directive, configure it additionally at response/resource delivery or CDN once verified against your Spring version; do not assume the header is already present.
+2. Files must exist at the matching location: `/assets/app.7a42c1.js` maps to `classpath:/static/assets/app.7a42c1.js`. If your build outputs files elsewhere, adjust the resource location or packaging step.
 
-Trong Spring Boot, chỉ cần cấu hình lớp `WebMvcConfigurer`; việc thêm `@EnableWebMvc` có thể thay đổi auto-configuration MVC mặc định. Không thêm `@EnableWebMvc` nếu mục tiêu chỉ là đăng ký resource handler.
+In Spring Boot, implementing `WebMvcConfigurer` alone is enough; adding `@EnableWebMvc` can alter default MVC auto-configuration. Do not add `@EnableWebMvc` if your only goal is registering resource handlers.
 
-### 6.3. Nếu muốn Spring tạo URL chứa phiên bản từ nội dung
+### 6.3. Letting Spring Generate Content-Versioned URLs
 
-Thay vì bundler tạo `app.<hash>.js` trên đĩa, có thể dùng `VersionResourceResolver` ở resource chain:
+Instead of a bundler emitting `app.<hash>.js` on disk, you can use `VersionResourceResolver` in the resource chain:
 
 ```java
 import java.time.Duration;
@@ -281,13 +281,13 @@ class VersionedResourcesMvcConfig implements WebMvcConfigurer {
 }
 ```
 
-Đây là **phương án thay thế** cho cách dùng file hash từ bundler; tránh đăng ký hai handler cho cùng một URL để khỏi xung đột. `VersionResourceResolver` của Spring sử dụng phiên bản dựa trên nội dung (content hash) theo chiến lược đã cấu hình, có các trường hợp đặc biệt đối với JavaScript sử dụng module loader cần kiểm tra.
+This is an **alternative** to using bundler-hashed filenames; avoid registering two handlers on the same URL to prevent conflicts. Spring's `VersionResourceResolver` applies content-based versioning according to the configured strategy, with special cases for JavaScript module loaders that require testing.
 
-**Chỉ cấu hình resolver chưa làm HTML tự sinh link mới.** Với server-rendered pages, dùng `ResourceUrlProvider` hoặc tích hợp view/template tương ứng để xuất đường dẫn có version. Một URL chưa được version hóa nhưng lại cache trong một năm sẽ không an toàn về mặt cập nhật nội dung.
+**Configuring the resolver alone does not make HTML emit the new links.** For server-rendered pages, use `ResourceUrlProvider` or matching view/template integration to output versioned URLs. An unversioned URL cached for one year would be unsafe for content updates.
 
-### 6.4. Không áp cache public cho response tài khoản
+### 6.4. Never Apply Public Caching to Account Responses
 
-Controller trả dữ liệu gắn với người dùng nên có chính sách rõ ràng:
+Controllers returning user-specific data should set an explicit policy:
 
 ```java
 import java.util.Map;
@@ -310,11 +310,11 @@ class AccountController {
 }
 ```
 
-Security rule ở mục 6.1 buộc endpoint này phải được xác thực. Ứng dụng thật cần kiểm tra phân quyền theo dữ liệu, giới hạn field trả về và xử lý session/logout đúng cách. `no-store` không thay thế authorization.
+The security rule in Section 6.1 forces this endpoint to be authenticated. A real application also checks data-level authorization, restricts returned fields, and handles session/logout properly. `no-store` does not replace authorization.
 
-## 7. Cấu hình Spring WebFlux (Reactive)
+## 7. Spring WebFlux (Reactive) Configuration
 
-WebFlux có API resource handler tương ứng nhưng nằm trong package khác. **Đây là phương án thay thế Servlet**, không đăng ký hai stack trùng đường dẫn trong cùng một ví dụ.
+WebFlux offers an equivalent resource handler API in a different package. **This is an alternative to Servlet**; do not register both stacks on overlapping paths in the same example.
 
 ### 7.1. SecurityWebFilterChain
 
@@ -340,7 +340,7 @@ class ReactiveSecurityConfig {
 }
 ```
 
-Ở Reactive, `ServerHttpSecurity` cũng cung cấp bộ security headers mặc định. Không cần tắt toàn bộ header chỉ để cache asset.
+In Reactive, `ServerHttpSecurity` also supplies default security headers. There is no need to disable all headers just to cache assets.
 
 ### 7.2. WebFluxConfigurer.addResourceHandlers
 
@@ -370,11 +370,11 @@ class StaticResourcesReactiveConfig implements WebFluxConfigurer {
 }
 ```
 
-Đây là API **WebFlux** (`org.springframework.web.reactive.config`), không import nhầm từ `web.servlet`. Spring Framework hỗ trợ `Last-Modified` và conditional requests cho static resources khi metadata của resource cho phép.
+This is the **WebFlux** API (`org.springframework.web.reactive.config`); be careful not to import from `web.servlet` by mistake. Spring Framework supports `Last-Modified` and conditional requests for static resources when resource metadata permits.
 
-Nếu sử dụng Spring Boot WebFlux, chỉ triển khai `WebFluxConfigurer` thường là đủ cho tùy chỉnh này; không thêm `@EnableWebFlux` khi chỉ muốn giữ nguyên auto-configuration của Boot.
+When using Spring Boot WebFlux, implementing `WebFluxConfigurer` alone is usually sufficient for this customization; do not add `@EnableWebFlux` when you want to preserve Boot's auto-configuration.
 
-### 7.3. Response riêng tư trong Reactive
+### 7.3. Private Responses in Reactive
 
 ```java
 import java.security.Principal;
@@ -399,13 +399,13 @@ class ReactiveAccountController {
 }
 ```
 
-`Mono` không thay đổi nguyên tắc HTTP caching. Header phải được đặt **trước khi response commit**; với functional endpoints có thể dùng `ServerResponse` tương ứng. Tên phương thức để tắt riêng cache writer trong Reactive, nếu thực sự phải tự quản lý toàn bộ policy, là `headers(headers -> headers.cache(cache -> cache.disable()))`; trong Servlet là `headers(headers -> headers.cacheControl(cache -> cache.disable()))`. Với bài toán tài nguyên tĩnh, **ưu tiên cấu hình từng resource handler và giữ mặc định**.
+`Mono` does not change HTTP caching principles. Headers must be set **before the response commits**; with functional endpoints, you can use `ServerResponse` accordingly. The method to disable only the cache writer in Reactive, if you truly must manage all policies yourself, is `headers(headers -> headers.cache(cache -> cache.disable()))`; in Servlet it is `headers(headers -> headers.cacheControl(cache -> cache.disable()))`. For static resources, **prefer per-resource-handler configuration and keep defaults**.
 
-## 8. Conditional GET: revalidation cho file URL cố định
+## 8. Conditional GET: Revalidation for Fixed-URL Files
 
-Cache lâu với filename hash giảm số request. Với file công khai URL cố định, một lựa chọn khác là **revalidation** để không tải lại body khi nội dung chưa đổi.
+Long-term caching with hashed filenames reduces request counts. For public files with fixed URLs, another option is **revalidation** so the body is not re-downloaded when unchanged.
 
-Ví dụ lần đầu:
+First request example:
 
 ```http
 GET /public-docs/help.html HTTP/1.1
@@ -418,10 +418,10 @@ Cache-Control: public, no-cache
 ETag: "help-rev-12"
 Content-Type: text/html
 
-<!doctype html><title>Hướng dẫn</title>
+<!doctype html><title>Help</title>
 ```
 
-Lần sau browser vẫn có thể giữ body, nhưng phải hỏi origin trước khi dùng:
+Next time, the browser may still retain the body, but must check with the origin before using it:
 
 ```http
 GET /public-docs/help.html HTTP/1.1
@@ -429,7 +429,7 @@ Host: app.example.com
 If-None-Match: "help-rev-12"
 ```
 
-Nếu biểu diễn chưa đổi, server có thể trả:
+If the representation has not changed, the server can return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -437,17 +437,17 @@ Cache-Control: public, no-cache
 ETag: "help-rev-12"
 ```
 
-`304` không có body; cache hợp lệ có thể tái sử dụng body đã lưu. Nếu thay đổi, origin trả `200` cùng body/version mới.
+`304` has no body; compliant caches can reuse the stored body. If modified, the origin returns `200` with the new body/version.
 
-`Last-Modified` và `If-Modified-Since` là cặp validator khác thường được dùng cho resource tĩnh. Spring Framework hỗ trợ conditional requests với `Last-Modified` dựa vào metadata file. **Không mặc định cho rằng mọi resource handler tự tạo `ETag`**: ETag cần có cơ chế phát sinh hoặc cấu hình của ứng dụng/proxy. Nếu response có `max-age=300` và còn fresh, cache có thể dùng lại mà **không gửi request revalidation** trước khi hết freshness.
+`Last-Modified` and `If-Modified-Since` are another validator pair commonly used for static resources. Spring Framework supports conditional requests with `Last-Modified` based on file metadata. **Do not assume every resource handler automatically generates `ETag`**: ETags require an application/proxy generation mechanism or explicit configuration. If a response has `max-age=300` and is still fresh, caches can reuse it **without sending a revalidation request** until freshness expires.
 
-Nhắc lại, `304` cho nội dung **riêng tư** chỉ được phát sau khi server đã xác thực và phân quyền người gọi hiện tại; không dùng validator như một cách bỏ qua security filter.
+Again, `304` for **private** content may only be emitted after the server authenticates and authorizes the current caller; never use validators as a way to bypass security filters.
 
-## 9. Cache tĩnh đi cùng bảo vệ MIME và trình duyệt
+## 9. Combining Static Caching with MIME and Browser Protections
 
-Trong chương **Bộ nhớ đệm và MIME**, không thể chỉ quan tâm hiệu năng. Nếu JS/CSS được phục vụ với loại nội dung sai, hoặc hạ tầng cho upload tùy ý thành script công khai, cache có thể làm lỗi tồn tại lâu hơn trên nhiều client.
+In the **Caching and MIME** chapter, performance cannot be the sole concern. If JS/CSS is served with the wrong content type, or infrastructure allows arbitrary uploads to act as public scripts, caching can prolong the mistake across many clients.
 
-Bộ response cho asset JS công khai nên có cấu trúc phù hợp:
+A response set for a public JS asset should look like:
 
 ```http
 HTTP/1.1 200 OK
@@ -456,7 +456,7 @@ Cache-Control: public, max-age=31536000
 X-Content-Type-Options: nosniff
 ```
 
-Với CSS:
+For CSS:
 
 ```http
 HTTP/1.1 200 OK
@@ -465,20 +465,20 @@ Cache-Control: public, max-age=31536000
 X-Content-Type-Options: nosniff
 ```
 
-`X-Content-Type-Options: nosniff` là một header bảo vệ mặc định phổ biến của Spring Security. Nó giúp browser chặn một số nội dung script/stylesheet khi `Content-Type` không đúng với đích dùng. Vì vậy:
+`X-Content-Type-Options: nosniff` is a standard default protective header in Spring Security. It instructs browsers to block scripts/stylesheets when `Content-Type` does not match the intended use. Accordingly:
 
-- Giữ `nosniff` trong khi cấu hình cache public cho CSS/JS.
-- Bảo đảm server trả MIME thích hợp: JS thường dùng `text/javascript`, CSS dùng `text/css`, font WOFF2 dùng `font/woff2`, ảnh tùy định dạng.
-- Không lấy file người dùng upload rồi phục vụ dưới đường dẫn script hoặc CSS công khai với MIME do người dùng tự chọn.
-- Không đưa bí mật vào bundle JS: “file được cache công khai” nghĩa là **bất kỳ ai cũng có thể nhận và lưu bytes đó**.
-- Nếu nhúng script từ CDN khác origin, xem xét CSP, CORS cần thiết và **SRI**. SRI bảo vệ tính toàn vẹn của nội dung theo hash đã công bố; cache hash trong filename không tự thay thế SRI.
-- Nếu một tài nguyên phụ thuộc response header `Vary`, chẳng hạn `Accept-Encoding` khi phục vụ bản nén, CDN phải chọn đúng biến thể. `Vary` không phải cơ chế phân quyền cho dữ liệu theo tài khoản.
+- Keep `nosniff` while configuring public caching for CSS/JS.
+- Ensure the server returns accurate MIME types: JS typically uses `text/javascript`, CSS uses `text/css`, WOFF2 fonts use `font/woff2`, and images use their respective formats.
+- Never serve user-uploaded files under public script or CSS paths with user-controlled MIME types.
+- Never put secrets into JS bundles: "publicly cached file" means **anyone can fetch and store those bytes**.
+- If embedding scripts from a cross-origin CDN, consider CSP, required CORS, and **SRI**. SRI protects content integrity against a published hash; a cache hash in the filename does not replace SRI.
+- If a resource depends on a `Vary` response header, such as `Accept-Encoding` when serving compressed variants, the CDN must select the right variant. `Vary` is not an authorization mechanism for account-bound data.
 
-**Tình huống lỗi:** CDN cache một file JS được phục vụ sai `Content-Type: text/plain` trong thời gian dài, và browser có `nosniff` sẽ chặn thực thi. Cách xử lý là sửa MIME tại origin/gateway, phát hành URL asset mới hoặc invalidation bản cache lỗi, không tắt `nosniff` để che lỗi.
+**Failure scenario:** A CDN caches a JS file served with the wrong `Content-Type: text/plain` for a long time, and browsers with `nosniff` block execution. The fix is correcting the MIME type at origin/gateway, publishing a new asset URL, or invalidating the bad cache entry—never disabling `nosniff` to hide the error.
 
-## 10. Nhiều lớp cache: browser, CDN và resource chain
+## 10. Multiple Cache Layers: Browser, CDN, and Resource Chain
 
-Một URL có thể đi qua nhiều thành phần:
+A URL can traverse several layers:
 
 ```mermaid
 sequenceDiagram
@@ -486,57 +486,57 @@ sequenceDiagram
     participant C as CDN / reverse proxy
     participant S as Spring MVC / WebFlux
     B->>C: GET /assets/app.7a42c1.js
-    C->>S: MISS - yêu cầu asset
+    C->>S: MISS - request asset
     S-->>C: 200 + public, max-age=31536000
     C-->>B: 200 + asset
-    Note over B,C: Cache có thể lưu theo quy tắc
-    B->>B: Lần tải tiếp: browser cache HIT nếu fresh
-    Note over C: Người dùng khác có thể dùng shared cache
+    Note over B,C: Caches may store per policy
+    B->>B: Next load: browser cache HIT if fresh
+    Note over C: Other users may use shared cache
 ```
 
-### 10.1. Phân biệt HTTP cache và cache của resource chain
+### 10.1. HTTP Cache vs. Resource Chain Cache
 
-`ResourceHandlerRegistry.resourceChain(true)` có thể cấu hình các resolver/transformer và cache các bước tra cứu tài nguyên trong ứng dụng. Điều này **khác** với browser cache hay CDN cache được điều khiển bởi `Cache-Control`. Việc cache kết quả tìm resource trên server không tự động làm response public và không thay thế version hóa URL.
+`ResourceHandlerRegistry.resourceChain(true)` can configure resolvers/transformers and cache resource lookup steps inside the application. This is **different** from browser caches or CDN caches governed by `Cache-Control`. Caching resource resolution results on the server does not automatically make responses public and does not replace URL versioning.
 
-### 10.2. Cấu hình CDN phù hợp
+### 10.2. Proper CDN Configuration
 
-Với tài nguyên công khai:
+For public resources:
 
-- Cho phép shared cache sử dụng response có `public` và thời hạn thích hợp.
-- Dùng content hash trong URL để tránh phải purge mọi bản JS/CSS khi deploy.
-- Nếu CDN nén gzip/br, kiểm tra biến thể và `Vary: Accept-Encoding` theo cách hạ tầng hỗ trợ.
-- Theo dõi `Age` và các header như `X-Cache`, `CF-Cache-Status` hoặc tương đương nếu nhà cung cấp có.
-- Tránh tự ép `public` cho toàn bộ `GET /**`, vì **GET có thể chứa dữ liệu riêng**.
+- Allow shared caches to store responses with `public` and appropriate lifetimes.
+- Use content hashes in URLs to avoid purging every JS/CSS file on deployment.
+- If the CDN compresses with gzip/br, verify variants and `Vary: Accept-Encoding` as supported by your infrastructure.
+- Monitor `Age` and headers like `X-Cache`, `CF-Cache-Status`, or equivalents if provided by your vendor.
+- Avoid forcing `public` across all `GET /**`, since **GET requests can carry private data**.
 
-Với endpoint bảo mật:
+For secured endpoints:
 
-- Giữ `no-store` cho dữ liệu nhạy cảm; cấu hình bypass ở edge nếu cần.
-- Kiểm tra CDN không bỏ `Cookie`/`Authorization` hoặc phát lại response một người cho người khác.
-- Không dùng `Vary: Cookie` như phương án duy nhất để bảo vệ dữ liệu theo tài khoản.
+- Keep `no-store` for sensitive data; configure edge bypass if necessary.
+- Verify the CDN does not strip `Cookie`/`Authorization` or replay one user's response to another.
+- Never rely on `Vary: Cookie` as the sole safeguard for account-specific data.
 
-### 10.3. Triển khai và khả năng rollback
+### 10.3. Deployment and Rollback Readiness
 
-Cache policy dài hạn đặt ra yêu cầu vận hành:
+Long-term caching imposes operational requirements:
 
-- Khi rollback, HTML/manifest phải trỏ đến những asset phiên bản **còn tồn tại**.
-- Dọn asset cũ sau khi đã xác định không còn được trang đang hoạt động tham chiếu; thời hạn có thể dài hơn thời gian cache trên browser.
-- Các CDN có thể cache cả `404` theo chính sách; triển khai HTML trỏ asset chưa upload có thể khiến lỗi kéo dài.
-- Khi xảy ra sự cố nghiêm trọng, cần phối hợp phát hành tên file mới, cập nhật HTML/manifest và vô hiệu hóa cache CDN nếu cần. Không coi `immutable` là cơ chế thu hồi từ xa.
+- On rollback, HTML/manifests must point to asset versions **that still exist**.
+- Prune old assets only after confirming they are no longer referenced by active pages; the retention window may exceed browser cache lifetimes.
+- CDNs may also cache `404` responses by policy; deploying HTML pointing to un-uploaded assets can prolong failures.
+- During critical incidents, coordinate publishing new filenames, updating HTML/manifests, and invalidating CDN caches if needed. Do not treat `immutable` as a remote revocation mechanism.
 
-## 11. Kiểm thử với Spring MVC và WebFlux
+## 11. Testing with Spring MVC and WebFlux
 
-### 11.1. Kiểm tra HTTP response ở môi trường thật
+### 11.1. Inspecting HTTP Responses in a Live Environment
 
-Kiểm tra GET thực của asset:
+Test an actual GET on an asset:
 
 ```bash
 curl -sS -D - -o /dev/null \
   'https://app.example.com/assets/app.7a42c1.js'
 ```
 
-Đối với asset có hash, kỳ vọng có `Cache-Control` chứa `public` và `max-age=31536000` nếu cấu hình như ví dụ. Nếu dùng `immutable` theo policy vận hành, cần thấy directive đó **trên response cuối**. Kiểm tra `Content-Type` đúng loại file và `X-Content-Type-Options: nosniff` khi thuộc security filter chain.
+For a hashed asset, expect `Cache-Control` containing `public` and `max-age=31536000` if configured like the example. If using `immutable` per operational policy, verify that directive appears **on the final response**. Check accurate `Content-Type` and `X-Content-Type-Options: nosniff` when covered by the security filter chain.
 
-Kiểm tra endpoint nhạy cảm với **credential thử nghiệm**:
+Test a sensitive endpoint with **test credentials**:
 
 ```bash
 curl -sS -D - -o /dev/null \
@@ -544,9 +544,9 @@ curl -sS -D - -o /dev/null \
   'https://app.example.com/api/account/me'
 ```
 
-Kỳ vọng có `no-store` và không có `public`/`s-maxage` trái chủ đích. Không dùng credential thật hoặc đưa token vào tài liệu chia sẻ.
+Expect `no-store` and no unintended `public`/`s-maxage`. Never use real credentials or include tokens in shared documentation.
 
-Để xem `304` với file URL cố định, ghi lại `Last-Modified` ở lần GET đầu, rồi gửi lại:
+To observe `304` on a fixed-URL file, record `Last-Modified` from the initial GET, then send it back:
 
 ```bash
 curl -sS -D - -o /dev/null \
@@ -554,11 +554,11 @@ curl -sS -D - -o /dev/null \
   'https://app.example.com/public-docs/help.html'
 ```
 
-Thay ngày bằng **giá trị thực tế đã nhận**. Nếu tài nguyên không đổi và validator hợp lệ, có thể nhận `304`; nếu không, nhận `200` hoặc response phù hợp. `curl` không tự tạo browser cache; gửi header điều kiện chỉ kiểm tra xử lý ở origin/edge.
+Replace the date with the **actual received value**. If the resource is unchanged and the validator is valid, you should receive `304`; otherwise `200` or an appropriate response. `curl` does not maintain a browser cache itself; sending conditional headers only tests origin/edge handling.
 
-### 11.2. MockMvc kiểm tra asset và endpoint cá nhân
+### 11.2. MockMvc Testing Assets and Personal Endpoints
 
-Dùng Spring Boot Test và `spring-security-test` cho ứng dụng Servlet. Ví dụ dưới giả sử fixture `classpath:/static/assets/app.7a42c1.js` thực sự có trong test runtime:
+Use Spring Boot Test and `spring-security-test` for Servlet apps. The example below assumes fixture `classpath:/static/assets/app.7a42c1.js` exists in the test runtime:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -594,12 +594,12 @@ class StaticResourceMvcTest {
 }
 ```
 
-Test bảo đảm **header tại ứng dụng** đúng đối với asset. Cần bổ sung kiểm tra MIME hợp lệ cho từng loại file và đảm bảo dữ liệu cá nhân không xuất hiện ở đường dẫn public.
+This test ensures **application-level headers** are right for the asset. Add checks verifying valid MIME types for each file kind and ensuring no personal data resides under public paths.
 
-Để kiểm tra `/api/account/me`, tạo request có mock user đã xác thực:
+To test `/api/account/me`, issue a request with an authenticated mock user:
 
 ```java
-// Trích đoạn dùng trong test với MockMvc và spring-security-test:
+// Snippet used in test with MockMvc and spring-security-test:
 mvc.perform(get("/api/account/me").with(user("alice")))
    .andExpect(status().isOk())
    .andExpect(header().string(
@@ -607,15 +607,15 @@ mvc.perform(get("/api/account/me").with(user("alice")))
    .andExpect(jsonPath("$.user").value("alice"));
 ```
 
-`user` ở đây là static import từ `SecurityMockMvcRequestPostProcessors.user`; test phải chạy cùng filter chain Spring Security. Header assertion này không kiểm tra trực tiếp CDN.
+`user` here is a static import from `SecurityMockMvcRequestPostProcessors.user`; the test must run with the Spring Security filter chain. This header assertion does not directly test a CDN.
 
-### 11.3. WebTestClient trên WebFlux
+### 11.3. WebTestClient on WebFlux
 
-Với WebFlux, có thể dùng test client bind vào application context và gắn security filter:
+With WebFlux, use a test client bound to the application context with security filters attached:
 
 ```java
-// Với WebTestClient đã bind vào WebFlux ApplicationContext
-// và apply(springSecurity()) từ spring-security-test:
+// With WebTestClient bound to WebFlux ApplicationContext
+// and apply(springSecurity()) from spring-security-test:
 client.get().uri("/assets/app.7a42c1.js")
     .exchange()
     .expectStatus().isOk()
@@ -627,68 +627,68 @@ client.get().uri("/assets/app.7a42c1.js")
         "X-Content-Type-Options", "nosniff");
 ```
 
-Đây là trích đoạn cần fixture và test setup tương ứng; chính sách `Cache-Control` phải được xác nhận trên URL thực sự do resource handler xử lý. Có thể dùng `mockUser("alice")` để kiểm tra endpoint có xác thực, với test support đã cấu hình đầy đủ.
+This is a snippet requiring corresponding fixtures and test setup; the `Cache-Control` policy must be verified on a URL actually served by the resource handler. You can use `mockUser("alice")` to test authenticated endpoints once test support is properly configured.
 
-### 11.4. Bảng kịch bản xác minh toàn bộ hệ thống
+### 11.4. End-to-End Verification Scenario Matrix
 
-| Kịch bản | Hành động | Kết quả cần xác nhận |
+| Scenario | Action | Result to verify |
 | --- | --- | --- |
-| Asset đã version hóa | GET cùng URL nhiều lần | Response có policy cache dài hạn, browser/CDN dùng lại đúng bytes |
-| Phát hành phiên bản mới | Deploy JS có nội dung khác | HTML mới trỏ URL mới; không tiếp tục trỏ bundle cũ ngoài ý muốn |
-| HTML entry point SPA | Sửa link đến JS mới | Client phải có cơ hội nhận HTML/manifest mới theo policy đã chọn |
-| File URL cố định | Gửi `If-Modified-Since` hoặc `If-None-Match` hợp lệ | `304` khi không đổi; `200`/body mới khi đã đổi |
-| JS sai MIME | Phục vụ JS dưới `text/plain` với `nosniff` | Phát hiện lỗi MIME; browser có thể chặn script |
-| API tài khoản | Alice/Bob gọi cùng URL qua edge | Body đúng từng người, có `no-store`, không cache phát lại chéo |
-| Logout và Back/Forward | Mở lại trang cá nhân | Không xem được dữ liệu nhạy cảm ngoài quyền hiện tại; kiểm tra cả state client |
-| CDN override | So response origin và edge | Không xuất hiện `public` trên endpoint cá nhân; TTL asset phù hợp |
-| Asset cũ sau deploy | Giữ tab chưa tải lại và refresh | File cũ còn truy cập đủ lâu; file mới xuất hiện đúng nơi |
+| Versioned asset | GET same URL multiple times | Response has long-term cache policy; browser/CDN reuses exact bytes |
+| Deploying a new release | Deploy JS with different content | New HTML points to new URL; no unintended references to old bundle |
+| SPA HTML entry point | Update link to new JS | Clients can fetch new HTML/manifest per chosen policy |
+| Fixed-URL file | Send valid `If-Modified-Since` or `If-None-Match` | `304` when unchanged; `200`/new body when modified |
+| JS with wrong MIME | Serve JS as `text/plain` with `nosniff` | MIME mismatch detected; browser blocks script execution |
+| Account API | Alice/Bob call same URL via edge | Per-user body, `no-store` present, no cross-user cached replay |
+| Logout and Back/Forward | Reopen personal page | Sensitive data inaccessible outside current permissions; verify client state too |
+| CDN override | Compare origin and edge responses | No `public` on personal endpoints; appropriate asset TTLs |
+| Old asset post-deploy | Keep un-reloaded tab and refresh | Old files remain reachable long enough; new files appear in place |
 
-## 12. Chẩn đoán các lỗi hay gặp
+## 12. Diagnosing Common Failures
 
-| Triệu chứng | Nguyên nhân cần tìm | Cách xử lý |
+| Symptom | Causes to check | Remediation |
 | --- | --- | --- |
-| JS/CSS tải lại mỗi lần dù đã có Spring Security | Header chống cache mặc định vẫn áp vào static handler hoặc response chưa có policy riêng | Kiểm tra resource mapping, đặt `Cache-Control` cụ thể cho asset công khai |
-| Đã đặt `max-age=31536000` nhưng người dùng chạy JS cũ | Giữ nguyên URL khi thay bytes | Dùng content hash thực sự, cập nhật HTML/manifest và đảm bảo không tái sử dụng URL |
-| Sau deploy, HTML tải được nhưng JS 404 | HTML trỏ file chưa upload hoặc file phiên bản cũ đã bị xóa | Đưa asset lên trước HTML, giữ file cũ đủ lâu, kiểm tra cache 404 tại CDN |
-| JS bị trình duyệt chặn | Sai `Content-Type` với `nosniff` | Sửa mapping MIME và phát hành URL mới hoặc xử lý cache lỗi |
-| File cache lâu ở browser nhưng không ở CDN | `private`, CDN không thấy `public`, cache key/edge rules hoặc asset bypass | Kiểm tra header origin/edge và chính sách cache theo nhóm tài nguyên |
-| API riêng bị CDN cache | Edge ép policy public cho mọi GET, sai bypass hoặc key cache | Bỏ cache shared cho API cá nhân, kiểm thử hai tài khoản |
-| Dù chỉ định handler, policy cuối vẫn `no-store` | Request không đi qua handler mong muốn, filter khác ghi đè hoặc CDN thay header | Đo từng lớp và kiểm tra mapping/đường đi thực |
-| Có `304` nhưng chỉ mong thấy `200` | Resource còn hợp lệ và client gửi conditional header | Đọc `If-Modified-Since`/`If-None-Match`, validator, status và chính sách response |
-| Cấu hình `immutable` nhưng file phải cập nhật tại cùng URL | Chính sách và quy trình versioning mâu thuẫn | Đổi URL khi nội dung đổi hoặc dùng TTL ngắn/revalidation |
-| Thêm `@EnableWebMvc`/`@EnableWebFlux` rồi static assets không còn giống trước | Đã thay đổi phần auto-configuration của Spring Boot | Chỉ dùng `WebMvcConfigurer`/`WebFluxConfigurer` nếu mục tiêu là tùy chỉnh nhỏ |
+| JS/CSS reloads every time despite Spring Security setup | Default anti-cache headers still apply to static handler or response lacks dedicated policy | Check resource mapping, set explicit `Cache-Control` for public assets |
+| Set `max-age=31536000`, yet users run old JS | Reused same URL when bytes changed | Use true content hashes, update HTML/manifest, and never reuse URLs |
+| After deploy, HTML loads but JS 404s | HTML points to un-uploaded file or old version deleted too soon | Upload assets before HTML, keep old files long enough, check CDN 404 caching |
+| JS blocked by browser | Wrong `Content-Type` with `nosniff` | Fix MIME mapping and publish new URL or purge bad cache entry |
+| File cached long-term in browser but not CDN | `private`, CDN misses `public`, cache key/edge rules, or asset bypass | Inspect origin/edge headers and per-resource-group cache policies |
+| Private API cached by CDN | Edge forces public policy for all GETs, wrong bypass or cache key | Exclude personal APIs from shared cache, test with two accounts |
+| Configured handler, yet final policy is still `no-store` | Request misses intended handler, another filter overrides, or CDN rewrites header | Measure each layer and verify actual mapping/routing path |
+| Got `304` when expecting `200` | Resource still matches and client sent conditional header | Inspect `If-Modified-Since`/`If-None-Match`, validators, status, and response policy |
+| Configured `immutable`, yet file must update at same URL | Policy conflicts with versioning workflow | Change URL when content changes or use short TTL/revalidation |
+| Added `@EnableWebMvc`/`@EnableWebFlux` and static assets broke | Altered Spring Boot auto-configuration | Use only `WebMvcConfigurer`/`WebFluxConfigurer` for targeted customization |
 
-Khi chẩn đoán, thu thập `URL` thực tế, status, `Cache-Control`, `ETag`, `Last-Modified`, `Age`, `Vary`, `Content-Type`, `X-Content-Type-Options` và header edge nếu có. So sánh cùng URL tại **Spring origin**, **CDN** và **browser**. Chỉ dùng tài khoản/test token trong môi trường kiểm thử; tránh ghi credential vào log và tài liệu.
+When diagnosing, collect the actual `URL`, status, `Cache-Control`, `ETag`, `Last-Modified`, `Age`, `Vary`, `Content-Type`, `X-Content-Type-Options`, and edge headers if available. Compare the same URL at **Spring origin**, **CDN**, and **browser**. Use test accounts/tokens only in test environments; keep credentials out of logs and docs.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Hands-on Exercise
 
-Một ứng dụng quản lý đơn hàng có:
+An order management application has:
 
-- `GET /assets/main.js`: JS frontend được deploy cùng backend, hiện vẫn giữ nguyên tên khi code thay đổi.
-- `GET /assets/logo.svg`: logo công khai, thay đổi không thường xuyên.
-- `GET /api/orders/me`: lịch sử đơn hàng cá nhân.
-- `GET /dashboard`: HTML trang sau khi đăng nhập.
-- CDN đang cấu hình mặc định `public, max-age=86400` cho **mọi GET**.
+- `GET /assets/main.js`: frontend JS deployed with the backend, currently keeping the same filename when code changes.
+- `GET /assets/logo.svg`: public logo, updated infrequently.
+- `GET /api/orders/me`: personal order history.
+- `GET /dashboard`: post-login HTML page.
+- A CDN currently configured by default with `public, max-age=86400` for **every GET**.
 
-**Yêu cầu thực hành:**
+**Tasks:**
 
-1. Thiết kế lại URL và `Cache-Control` cho cả bốn endpoint. Xác định nhóm nào cho phép shared cache.
-2. Cấu hình Servlet `ResourceHandlerRegistry` hoặc Reactive `ResourceHandlerRegistry` để JS có tên hash được cache 365 ngày. Giữ các security headers của Spring Security.
-3. Đề xuất chính sách cho `logo.svg` nếu logo được cập nhật tại URL cố định. Giải thích hệ quả nếu cho cache một năm.
-4. Chỉ ra sai sót bảo mật của rule CDN cache mọi GET và viết cách kiểm thử với Alice/Bob.
-5. Dùng `curl` và Developer Tools để xác nhận cache headers, nội dung, MIME, `nosniff` và hành vi sau deploy.
-6. Mô tả cách xử lý rollback khi HTML đã tham chiếu bundle JS mới nhưng ứng dụng phải quay về phiên bản cũ.
+1. Redesign URLs and `Cache-Control` for all four endpoints. Identify which groups allow shared caching.
+2. Configure Servlet `ResourceHandlerRegistry` or Reactive `ResourceHandlerRegistry` so hashed JS is cached for 365 days. Keep Spring Security's security headers.
+3. Propose a policy for `logo.svg` if the logo is updated at a fixed URL. Explain the consequence of caching it for one year.
+4. Point out the security flaw in the CDN rule caching all GETs and write a test plan with Alice/Bob.
+5. Use `curl` and Developer Tools to verify cache headers, payloads, MIME types, `nosniff`, and post-deploy behavior.
+6. Describe rollback handling when HTML already references a new JS bundle but the application must revert to the previous version.
 
-**Gợi ý đáp án:** Đổi `main.js` thành `main.<hash>.js` rồi dùng `public, max-age=31536000` (thêm `immutable` khi đã bảo đảm URL bất biến); `logo.svg` URL cố định dùng TTL ngắn hoặc `no-cache` với validator nếu cần nhận sửa đổi sớm. `/api/orders/me` và `/dashboard` là nội dung theo người dùng, phù hợp với `no-store` và yêu cầu phân quyền. CDN phải bypass hai route cá nhân, chỉ shared-cache asset công khai. Khi triển khai/rollback, cập nhật HTML/manifest đúng thứ tự và giữ cả những phiên bản asset còn được tham chiếu.
+**Solution hints:** Rename `main.js` to `main.<hash>.js` and use `public, max-age=31536000` (adding `immutable` once URL immutability is guaranteed); fixed-URL `logo.svg` uses a short TTL or `no-cache` with a validator if prompt updates are needed. `/api/orders/me` and `/dashboard` contain user-specific content, suited for `no-store` and authorization checks. The CDN must bypass both personal routes and shared-cache only public assets. During deployment/rollback, update HTML/manifests in proper order and retain still-referenced asset versions.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): cache headers mặc định và cơ chế cho ứng dụng chủ động đặt chính sách.
-- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): cache riêng cho CSS/JavaScript/ảnh và `HttpSecurity`.
-- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): cache riêng cho static resources trong WebFlux.
-- [Spring Framework — Spring MVC Static Resources](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-config/static-resources.html): `ResourceHandlerRegistry`, `CacheControl`, `VersionResourceResolver` và `ResourceUrlProvider`.
-- [Spring Framework — WebFlux Config, Static Resources](https://docs.spring.io/spring-framework/reference/web/webflux/config.html): cấu hình resource handlers và conditional requests.
-- [Spring Framework — WebFlux HTTP Caching](https://docs.spring.io/spring-framework/reference/web/webflux/caching.html): `CacheControl`, `ETag` và `Last-Modified`.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): freshness, `public`, `private`, `no-cache`, `no-store` và shared cache.
-- [RFC 8246 — HTTP Immutable Responses](https://www.rfc-editor.org/rfc/rfc8246.html): semantics của `immutable` đối với response freshness.
-- [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): kiểm tra toàn vẹn file được nhúng từ nguồn ngoài.
+- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): default cache headers and mechanism allowing applications to set custom policies.
+- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): dedicated caching for CSS/JavaScript/images and `HttpSecurity`.
+- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): dedicated caching for static resources in WebFlux.
+- [Spring Framework — Spring MVC Static Resources](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-config/static-resources.html): `ResourceHandlerRegistry`, `CacheControl`, `VersionResourceResolver`, and `ResourceUrlProvider`.
+- [Spring Framework — WebFlux Config, Static Resources](https://docs.spring.io/spring-framework/reference/web/webflux/config.html): configuring resource handlers and conditional requests.
+- [Spring Framework — WebFlux HTTP Caching](https://docs.spring.io/spring-framework/reference/web/webflux/caching.html): `CacheControl`, `ETag`, and `Last-Modified`.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): freshness, `public`, `private`, `no-cache`, `no-store`, and shared caches.
+- [RFC 8246 — HTTP Immutable Responses](https://www.rfc-editor.org/rfc/rfc8246.html): semantics of `immutable` for response freshness.
+- [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): verifying integrity of externally embedded files.

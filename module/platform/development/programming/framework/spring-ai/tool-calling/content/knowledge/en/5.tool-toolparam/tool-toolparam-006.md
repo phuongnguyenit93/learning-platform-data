@@ -1,32 +1,32 @@
-# Dependency injection cho lớp chứa công cụ
+# Dependency Injection for Tool Classes
 
-Một phương thức được đánh dấu **@Tool** có thể gọi dịch vụ nghiệp vụ giống như bất kỳ phương thức Java nào khác. Khi công cụ cần truy vấn kho dữ liệu, gọi API nội bộ hoặc dùng một thành phần xử lý nghiệp vụ, lớp chứa công cụ cần nhận các dependency đó từ Spring. Đây là vai trò của dependency injection (DI).
+A method annotated with **@Tool** can call business services just like any other Java method. When a tool needs to query a data store, call an internal API, or invoke a business processing component, the class containing the tool needs to receive those dependencies from Spring. This is the role of dependency injection (DI).
 
-Trong Spring AI, có thể đăng ký lớp chứa phương thức **@Tool** thành một Spring bean rồi truyền bean đó vào yêu cầu **ChatClient**. Spring quản lý việc tạo đối tượng và nối các dependency; Spring AI dùng đối tượng được cung cấp để công bố tool definition và điều phối lời gọi. Nhờ vậy, lớp tool tập trung vào việc chuyển đầu vào của mô hình thành lời gọi nghiệp vụ, còn dịch vụ nghiệp vụ vẫn được quản lý theo kiến trúc Spring của ứng dụng.
+In Spring AI, you can register a class containing **@Tool** methods as a Spring bean and pass that bean into a **ChatClient** request. Spring manages object creation and dependency wiring; Spring AI uses the provided object to expose tool definitions and dispatch calls. As a result, the tool class stays focused on translating model inputs into business calls, while business services remain managed according to the application's Spring architecture.
 
-## 1. Mục tiêu và kiến trúc
+## 1. Objectives and Architecture
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao lớp chứa công cụ cần được Spring quản lý.
-- Dùng constructor injection để đưa service hoặc repository vào lớp tool.
-- Đăng ký lớp tool bằng **@Component** hoặc phương thức **@Bean**.
-- Tiêm lớp tool vào service điều phối hội thoại và cung cấp nó qua **ChatClient.tools(...)**.
-- Thiết kế tool bean không giữ trạng thái theo từng người dùng hoặc từng request.
-- Kiểm thử lớp tool độc lập và kiểm tra việc Spring nối dependency.
+- Explain why a tool class should be managed by Spring.
+- Use constructor injection to pass services or repositories into a tool class.
+- Register a tool class using **@Component** or a **@Bean** method.
+- Inject a tool class into a conversation orchestration service and supply it via **ChatClient.tools(...)**.
+- Design tool beans that do not hold per-user or per-request state.
+- Unit test the tool class independently and verify Spring dependency wiring.
 
-Ta dùng ví dụ công cụ tra cứu tồn kho theo SKU. Công cụ chỉ đọc số lượng có thể bán và trạng thái tồn kho. Lớp tool gọi một interface nghiệp vụ; implementation của interface dùng repository để đọc dữ liệu.
+We will use an example tool that looks up inventory by SKU. The tool only reads sellable quantity and stock availability. The tool class calls a business interface; the implementation of that interface uses a repository to read data.
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng] --> A[InventoryAssistant]
+    U[User] --> A[InventoryAssistant]
     A --> C[ChatClient]
-    C --> M[Mô hình]
+    C --> M[Model]
     M -->|Tool call: sku| C
     C --> T[InventoryTools]
     T --> S[InventoryQueryService]
     S --> R[ProductRepository]
-    R --> D[(Cơ sở dữ liệu)]
+    R --> D[(Database)]
     S --> T
     T --> C
     C --> M
@@ -34,11 +34,11 @@ flowchart TD
     A --> U
 ~~~
 
-Spring chịu trách nhiệm tạo và nối các bean như **InventoryTools**, **InventoryQueryService** và **ProductRepository**. Spring AI sử dụng đối tượng tool khi xử lý yêu cầu chat. Mô hình chỉ chọn công cụ và tạo đối số; nó không tạo bean, không gọi constructor và không tự truy cập repository.
+Spring is responsible for creating and wiring beans such as **InventoryTools**, **InventoryQueryService**, and **ProductRepository**. Spring AI uses the tool object when processing chat requests. The model only selects tools and generates arguments; it does not instantiate beans, invoke constructors, or access repositories directly.
 
-## 2. Vì sao nên dùng dependency injection?
+## 2. Why Use Dependency Injection?
 
-Giả sử lớp tool tự tạo service bằng từ khóa **new**:
+Suppose the tool class instantiates the service itself with the **new** keyword:
 
 ~~~java
 public class InventoryTools {
@@ -52,9 +52,9 @@ public class InventoryTools {
 }
 ~~~
 
-Cách viết này khiến lớp tool tự quyết định implementation cần dùng và tự lắp một dependency của nó. Khi service cần thêm cấu hình, cache, transaction hoặc một dependency khác, lớp tool phải tự xây dựng cả chuỗi đối tượng. Việc kiểm thử cũng khó hơn vì không thể dễ dàng thay service bằng mock hoặc fake.
+This style forces the tool class to decide which implementation to use and assemble one of its dependencies manually. When the service later needs configuration, caching, transactions, or another dependency, the tool class has to construct the entire object graph itself. Testing also becomes harder because you cannot easily swap the service with a mock or fake.
 
-Với DI, lớp tool khai báo rõ dependency qua constructor:
+With DI, the tool class declares its dependency explicitly via its constructor:
 
 ~~~java
 public class InventoryTools {
@@ -67,19 +67,19 @@ public class InventoryTools {
 }
 ~~~
 
-Spring tìm bean phù hợp với kiểu **InventoryQueryService**, tạo hoặc lấy instance theo scope đã cấu hình rồi truyền vào constructor. Lớp tool không cần biết implementation được tạo như thế nào.
+Spring locates a bean matching **InventoryQueryService**, creates or retrieves an instance according to its configured scope, and passes it to the constructor. The tool class does not need to know how the implementation is constructed.
 
-DI mang lại một số lợi ích cụ thể:
+DI provides several concrete benefits:
 
-- **Tách trách nhiệm:** lớp tool điều phối đầu vào và kết quả; service thực hiện quy tắc nghiệp vụ; repository làm việc với dữ liệu.
-- **Dễ thay implementation:** có thể dùng implementation thật trong production và fake hoặc mock trong kiểm thử.
-- **Quản lý vòng đời:** Spring quản lý việc tạo, cấu hình, inject và hủy bean theo lifecycle.
-- **Dễ cấu hình:** dependency có thể được thay đổi theo môi trường hoặc profile mà không sửa lớp tool.
-- **Dễ quan sát:** constructor thể hiện rõ những thành phần mà lớp tool cần để hoạt động.
+- **Separation of concerns:** the tool class coordinates inputs and outputs; the service enforces business rules; the repository handles data access.
+- **Easy implementation swapping:** you can use the real implementation in production and a fake or mock in tests.
+- **Lifecycle management:** Spring manages bean creation, configuration, injection, and destruction according to its lifecycle.
+- **Easy configuration:** dependencies can vary by environment or profile without modifying the tool class.
+- **Clarity:** the constructor clearly shows which components the tool class needs in order to operate.
 
-## 3. Khai báo hợp đồng nghiệp vụ
+## 3. Declaring the Business Contract
 
-Trước tiên, định nghĩa kiểu kết quả và interface mà lớp tool sẽ sử dụng. Ví dụ sau chỉ là hợp đồng tối thiểu; trong dự án, hãy dùng model và service hiện có nếu chúng đã cung cấp cùng khả năng:
+First, define the result type and interface that the tool class will use. The following example is a minimal contract; in a real project, reuse existing models and services if they already provide the same capability:
 
 ~~~java
 public record InventorySnapshot(
@@ -90,12 +90,12 @@ public record InventorySnapshot(
 
 public interface InventoryQueryService {
     InventorySnapshot findBySku(String sku);
-    // Dùng khi ứng dụng cần giới hạn truy vấn theo tenant đã xác thực.
+    // Used when the application needs to scope queries by authenticated tenant.
     InventorySnapshot findBySkuAndTenant(String sku, String tenantId);
 }
 ~~~
 
-Implementation có thể dùng repository:
+The implementation can use a repository:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -137,15 +137,15 @@ public class DefaultInventoryQueryService implements InventoryQueryService {
 }
 ~~~
 
-Trong ví dụ này, **@Service** đăng ký implementation thành Spring bean. Spring tiếp tục inject **ProductRepository** vào constructor của service. Khi ứng dụng chạy, chuỗi dependency được nối theo kiểu:
+In this example, **@Service** registers the implementation as a Spring bean. Spring continues by injecting **ProductRepository** into the service's constructor. At runtime, the dependency chain is wired as:
 
 **InventoryTools → InventoryQueryService → ProductRepository**
 
-Interface giúp lớp tool phụ thuộc vào năng lực nghiệp vụ, không phụ thuộc trực tiếp vào lớp lưu trữ. Nếu sau này nguồn dữ liệu chuyển từ database sang một API kho hàng, có thể cung cấp implementation khác của **InventoryQueryService** mà không cần thay đổi hợp đồng tool.
+The interface makes the tool class depend on a business capability rather than directly on a storage layer. If the data source later moves from a database to a warehouse API, you can supply a different implementation of **InventoryQueryService** without changing the tool contract.
 
-## 4. Đăng ký lớp chứa @Tool thành Spring bean
+## 4. Registering the @Tool Class as a Spring Bean
 
-Lớp chứa công cụ cần được quản lý bởi Spring để dependency injection hoạt động. Với component scanning, cách đơn giản là đánh dấu lớp bằng **@Component**:
+The tool class must be managed by Spring for dependency injection to work. With component scanning, the simplest approach is annotating the class with **@Component**:
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -164,38 +164,38 @@ public class InventoryTools {
     @Tool(
         name = "lookup_inventory",
         description = """
-            Tra cứu số lượng tồn kho có thể bán theo mã SKU.
-            Dùng khi người dùng hỏi một sản phẩm còn hàng hay còn bao nhiêu.
-            Công cụ chỉ đọc dữ liệu tồn kho.
+            Look up sellable inventory quantity by SKU code.
+            Use when the user asks whether a product is in stock or how many units remain.
+            This tool only reads inventory data.
             """
     )
     public String lookupInventory(
             @ToolParam(
-                description = "Mã SKU của sản phẩm cần tra cứu, ví dụ SKU-100"
+                description = "SKU code of the product to look up, e.g., SKU-100"
             ) String sku) {
 
         InventorySnapshot snapshot =
             inventoryQueryService.findBySku(sku);
 
         return "SKU: " + snapshot.sku()
-            + "\nSố lượng có thể bán: " + snapshot.availableQuantity()
-            + "\nCòn hàng: " + (snapshot.available() ? "Có" : "Không");
+            + "\nAvailable quantity: " + snapshot.availableQuantity()
+            + "\nIn stock: " + (snapshot.available() ? "Yes" : "No");
     }
 }
 ~~~
 
-Ở đây có hai loại annotation với hai mục đích khác nhau:
+Here there are two annotations with distinct purposes:
 
-- **@Component** nói với Spring rằng đây là một bean cần được phát hiện và quản lý.
-- **@Tool** nói với Spring AI rằng phương thức này có thể được công bố như một công cụ cho mô hình.
+- **@Component** tells Spring that this is a bean to be discovered and managed.
+- **@Tool** tells Spring AI that this method can be exposed as a tool to the model.
 
-Chỉ có **@Tool** không tự động biến lớp thành Spring bean. Ngược lại, một lớp có **@Component** không tự động biến mọi phương thức của nó thành tool. Ta cần cả đăng ký bean và khai báo tool.
+Having only **@Tool** does not automatically make a class a Spring bean. Conversely, a class with **@Component** does not automatically turn all of its methods into tools. Both bean registration and tool declaration are needed.
 
-Constructor chỉ có một dependency nên không cần annotation **@Autowired** trên constructor. Spring tự sử dụng constructor duy nhất để inject bean phù hợp. Nếu lớp có nhiều constructor, cần thể hiện rõ constructor mà Spring nên dùng hoặc cung cấp cấu hình bean tường minh.
+Because the constructor has only a single dependency, the **@Autowired** annotation on the constructor is not needed. Spring automatically uses the single constructor to inject the matching bean. If the class has multiple constructors, clearly indicate which constructor Spring should use or provide an explicit bean configuration.
 
-### Dùng @Bean thay cho @Component
+### Using @Bean Instead of @Component
 
-Nếu không thể sửa lớp tool, hoặc muốn kiểm soát cách tạo bean trong một lớp cấu hình, có thể khai báo bằng **@Bean**:
+If you cannot modify the tool class, or want to control bean creation inside a configuration class, you can declare it with **@Bean**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -212,11 +212,11 @@ public class ToolConfiguration {
 }
 ~~~
 
-Tham số của phương thức **@Bean** cũng được Spring inject. Spring dùng kết quả trả về làm bean có tên **inventoryTools**. Chọn một cách đăng ký phù hợp cho cùng một lớp. Không vừa đánh dấu lớp bằng **@Component** vừa khai báo thêm một **@Bean** tạo cùng lớp, vì có thể tạo hai bean và gây mơ hồ khi inject.
+The parameters of the **@Bean** method are also injected by Spring. Spring registers the returned instance as a bean named **inventoryTools**. Choose one registration mechanism for a given class. Do not annotate a class with **@Component** while also declaring a **@Bean** that creates the same class, as that can create two beans and cause injection ambiguity.
 
-## 5. Inject lớp tool vào thành phần dùng ChatClient
+## 5. Injecting the Tool Class into a Component Using ChatClient
 
-Lớp tool là một dependency của thành phần điều phối hội thoại. Thành phần này nhận **ChatClient.Builder** và **InventoryTools** qua constructor:
+The tool class is a dependency of the conversation orchestration component. This component receives **ChatClient.Builder** and **InventoryTools** through its constructor:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -245,11 +245,11 @@ public class InventoryAssistant {
 }
 ~~~
 
-Trong Spring Boot với cấu hình Spring AI phù hợp, **ChatClient.Builder** được cung cấp qua auto-configuration. Ứng dụng inject builder để tạo **ChatClient** theo cấu hình chung. Nếu dự án tự cấu hình ChatClient, hãy cung cấp builder hoặc bean tương ứng trong lớp cấu hình.
+In Spring Boot with proper Spring AI configuration, **ChatClient.Builder** is provided via auto-configuration. The application injects the builder to construct a **ChatClient** using shared configuration. If the project configures `ChatClient` manually, provide the corresponding builder or bean in a configuration class.
 
-Khi gọi **answer(...)**, đối tượng **inventoryTools** được đưa vào yêu cầu hiện tại thông qua **tools(...)**. Spring AI đọc các phương thức được đánh dấu **@Tool**, tạo definition và liên kết chúng với callback thực thi. Khi mô hình yêu cầu **lookup_inventory**, callback gọi phương thức trên đúng đối tượng đã được cung cấp.
+When calling **answer(...)**, the **inventoryTools** instance is attached to the current request via **tools(...)**. Spring AI inspects the methods annotated with **@Tool**, creates definitions, and links them to execution callbacks. When the model requests **lookup_inventory**, the callback invokes the method on that exact supplied object.
 
-Sơ đồ dependency injection và đăng ký tool có thể tóm tắt:
+The dependency injection and tool registration flow can be summarized as:
 
 ~~~mermaid
 flowchart LR
@@ -262,19 +262,19 @@ flowchart LR
     S --> R
 ~~~
 
-Việc inject **InventoryTools** vào **InventoryAssistant** không có nghĩa mô hình được cấp quyền truy cập trực tiếp đến bean. Ứng dụng chủ động chọn tool nào sẽ xuất hiện trong yêu cầu chat và callback thực thi trong tiến trình của ứng dụng.
+Injecting **InventoryTools** into **InventoryAssistant** does not grant the model direct access to the bean. The application actively chooses which tools appear in the chat request, and callbacks execute inside the application's own process.
 
-## 6. Constructor injection, setter injection và field injection
+## 6. Constructor Injection, Setter Injection, and Field Injection
 
-Spring hỗ trợ nhiều cách inject dependency, nhưng constructor injection thường phù hợp nhất với service và lớp tool.
+Spring supports several ways to inject dependencies, but constructor injection is usually best suited for services and tool classes.
 
-| Cách inject | Đặc điểm | Khuyến nghị |
+| Injection Style | Characteristics | Recommendation |
 | --- | --- | --- |
-| Constructor injection | Dependency được khai báo rõ; có thể dùng field final; dễ tạo đối tượng trong unit test | Ưu tiên |
-| Setter injection | Dependency được gán sau khi tạo đối tượng; hữu ích với dependency thực sự tùy chọn hoặc cần cấu hình lại | Chỉ dùng khi có lý do cụ thể |
-| Field injection | Spring gán trực tiếp vào field; dependency khó nhìn thấy từ constructor và khó khởi tạo độc lập | Tránh trong lớp nghiệp vụ |
+| Constructor injection | Dependencies are declared explicitly; supports final fields; easy to instantiate in unit tests | Preferred |
+| Setter injection | Dependencies are assigned after object creation; useful for truly optional or reconfigurable dependencies | Use only with a specific reason |
+| Field injection | Spring assigns fields directly; dependencies are hidden from the constructor and hard to instantiate standalone | Avoid in business classes |
 
-Ví dụ setter injection:
+Setter injection example:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -292,23 +292,23 @@ public class InventoryTools {
 }
 ~~~
 
-Đoạn mã trên hợp lệ trong một số trường hợp, nhưng dependency không còn bất biến sau khi tạo đối tượng. Với một tool luôn cần service để hoạt động, constructor injection thể hiện ràng buộc này tốt hơn.
+The snippet above is valid in certain cases, but the dependency is no longer immutable after object creation. For a tool that always needs a service to operate, constructor injection expresses that requirement much better.
 
-Field injection có thể làm lớp trông ngắn hơn, nhưng khi đọc constructor ta không biết lớp cần những dependency nào. Nó cũng khiến việc tạo instance trong unit test phụ thuộc vào reflection hoặc Spring test context. Vì vậy, hãy dùng constructor injection làm lựa chọn mặc định.
+Field injection can make a class look shorter, but reading the constructor no longer reveals what dependencies the class requires. It also makes instantiating the class in unit tests rely on reflection or a Spring test context. Therefore, use constructor injection as the default choice.
 
-## 7. Bean scope và tính an toàn khi chạy đồng thời
+## 7. Bean Scope and Concurrency Safety
 
-Bean Spring mặc định có scope **singleton** trong mỗi application context. Điều này có nghĩa một instance của lớp tool thường được nhiều yêu cầu chat dùng chung. Đây là thiết kế phù hợp nếu lớp tool chỉ giữ các dependency bất biến và không lưu trạng thái của một cuộc hội thoại.
+Spring beans default to **singleton** scope per application context. This means a single instance of a tool class is typically shared across many chat requests. This design works well if the tool class only holds immutable dependencies and stores no state for a conversation.
 
-Một lớp tool nên:
+A tool class should:
 
-- Dùng field **final** cho các dependency được inject.
-- Giữ phương thức tool stateless: mỗi lần gọi xử lý dữ liệu đầu vào và trả kết quả.
-- Không lưu prompt, lịch sử hội thoại, user ID hay kết quả của request trước vào field có thể thay đổi.
-- Không thay đổi một biến dùng chung khi xử lý một tool call.
-- Để transaction, cache và đồng bộ dữ liệu do service nghiệp vụ quản lý.
+- Use **final** fields for injected dependencies.
+- Keep tool methods stateless: each invocation processes input arguments and returns a result.
+- Never store prompts, conversation history, user IDs, or results of previous requests in mutable fields.
+- Never mutate a shared variable while handling a tool call.
+- Let business services manage transactions, caching, and data synchronization.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 @Component
@@ -316,34 +316,34 @@ public class UnsafeInventoryTools {
 
     private String currentUserId;
 
-    @Tool(description = "Tra cứu tồn kho.")
+    @Tool(description = "Look up inventory.")
     public String lookup(String sku) {
-        // Gán currentUserId theo request hiện tại rồi truy vấn.
-        // Một request đồng thời có thể ghi đè giá trị này.
-        return "Kết quả tồn kho";
+        // Assign currentUserId for the current request and query.
+        // A concurrent request could overwrite this value.
+        return "Inventory result";
     }
 }
 ~~~
 
-Vì bean singleton được dùng chung, hai yêu cầu đồng thời có thể ghi đè **currentUserId** của nhau. Điều này có thể dẫn đến truy vấn nhầm phạm vi dữ liệu. Hãy lấy danh tính và quyền từ security context hoặc context của lần thực thi, rồi truyền chúng một cách rõ ràng đến service nghiệp vụ.
+Because a singleton bean is shared, two concurrent requests can overwrite each other's **currentUserId**. That can lead to querying the wrong data scope. Obtain identity and permissions from the security context or execution context, and pass them explicitly to the business service.
 
-Không nên đổi scope sang prototype chỉ để che giấu việc lớp tool đang giữ state theo request. Trước hết hãy thiết kế lớp tool stateless. Chỉ chọn scope khác khi lifecycle thực sự yêu cầu điều đó và đã hiểu cách Spring AI giữ tham chiếu đến callback.
+Do not switch the scope to prototype merely to hide the fact that a tool class holds per-request state. Design the tool class to be stateless first. Choose a different scope only when lifecycle requirements genuinely demand it and you understand how Spring AI retains references to callbacks.
 
-## 8. Phân biệt dependency injection với ToolContext
+## 8. Distinguishing Dependency Injection from ToolContext
 
-DI và **ToolContext** giải quyết hai nhu cầu khác nhau:
+DI and **ToolContext** solve two different problems:
 
-- **Dependency injection** cung cấp các thành phần mà lớp tool cần để hoạt động, ví dụ **InventoryQueryService**, repository, client nội bộ hoặc bộ kiểm tra nghiệp vụ.
-- **ToolContext** mang dữ liệu ngữ cảnh của một lần gọi, ví dụ tenant ID hoặc user ID đã được ứng dụng xác thực.
+- **Dependency injection** provides the components a tool class needs to operate, such as **InventoryQueryService**, repositories, internal clients, or business validators.
+- **ToolContext** carries contextual data for a single invocation, such as a tenant ID or user ID authenticated by the application.
 
-Không inject một giá trị theo request vào field của singleton tool. Thay vào đó, ứng dụng truyền dữ liệu ngữ cảnh cho lần gọi và phương thức nhận **ToolContext**:
+Do not inject a per-request value into a field of a singleton tool. Instead, the application supplies contextual data for the call and the method receives **ToolContext**:
 
 ~~~java
 import org.springframework.ai.chat.model.ToolContext;
 
-@Tool(description = "Tra cứu tồn kho của sản phẩm trong phạm vi tenant hiện tại.")
+@Tool(description = "Look up product inventory within the current tenant scope.")
 public String lookupInventory(
-        @ToolParam(description = "Mã SKU cần tra cứu") String sku,
+        @ToolParam(description = "SKU code to look up") String sku,
         ToolContext toolContext) {
 
     String tenantId =
@@ -353,11 +353,11 @@ public String lookupInventory(
         inventoryQueryService.findBySkuAndTenant(sku, tenantId);
 
     return "SKU: " + snapshot.sku()
-        + "\nSố lượng có thể bán: " + snapshot.availableQuantity();
+        + "\nAvailable quantity: " + snapshot.availableQuantity();
 }
 ~~~
 
-Ứng dụng có thể cung cấp context cho yêu cầu chat:
+The application can pass context into the chat request:
 
 ~~~java
 import java.util.Map;
@@ -370,13 +370,13 @@ return chatClient.prompt()
     .content();
 ~~~
 
-**authenticatedTenantId** trong ví dụ phải đến từ phiên đăng nhập hoặc cơ chế xác thực do server kiểm soát. Không lấy tenant ID từ nội dung người dùng rồi xem đó là danh tính đã xác thực. Tham số **sku** là dữ liệu nghiệp vụ mô hình có thể cung cấp; tenant ID là ngữ cảnh đáng tin cậy mà ứng dụng truyền vào. Service vẫn cần kiểm tra người dùng có quyền xem SKU trong tenant đó.
+**authenticatedTenantId** in this example must come from the login session or a server-controlled authentication mechanism. Do not take a tenant ID from user-provided text and treat it as an authenticated identity. The **sku** parameter is business data the model may propose; the tenant ID is trusted context passed in by the application. The service still needs to verify that the user has permission to view that SKU within that tenant.
 
-Tham số **ToolContext** là ngữ cảnh thực thi do Spring AI cung cấp; nó không phải một tham số nghiệp vụ mà mô hình phải tạo trong JSON input. Nhờ vậy, schema công cụ vẫn chỉ yêu cầu SKU.
+The **ToolContext** parameter is execution context supplied by Spring AI; it is not a business parameter the model must generate in the JSON input. Consequently, the tool schema still asks only for the SKU.
 
-## 9. Kiểm thử lớp tool và cấu hình DI
+## 9. Testing the Tool Class and DI Configuration
 
-Constructor injection giúp unit test lớp tool không cần khởi tạo toàn bộ Spring context. Có thể tạo mock cho service, truyền vào constructor rồi gọi phương thức trực tiếp:
+Constructor injection lets you unit test the tool class without starting the full Spring context. You can mock the service, pass it to the constructor, and invoke the method directly:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -408,60 +408,60 @@ class InventoryToolsTest {
 }
 ~~~
 
-Unit test này kiểm tra lớp tool chuyển đầu vào và kết quả từ service như mong đợi. Nó không kiểm tra component scanning hoặc việc Spring tạo bean. Với phần DI, có thể viết một Spring context test nhỏ để xác nhận:
+This unit test verifies that the tool class forwards input and formats results from the service as expected. It does not test component scanning or Spring bean creation. For the DI wiring, write a small Spring context test to confirm:
 
-- **InventoryTools** được đăng ký thành bean.
-- **InventoryQueryService** có đúng một implementation có thể inject.
-- **ProductRepository** được nối vào implementation service.
-- **InventoryAssistant** nhận được **ChatClient.Builder** và **InventoryTools**.
+- **InventoryTools** is registered as a bean.
+- **InventoryQueryService** has exactly one injectable implementation.
+- **ProductRepository** is wired into the service implementation.
+- **InventoryAssistant** receives **ChatClient.Builder** and **InventoryTools**.
 
-Khi có nhiều implementation của cùng interface, Spring có thể không biết bean nào cần inject. Có thể chọn rõ bằng **@Primary**, **@Qualifier** hoặc cấu hình bean phù hợp. Không nên giải quyết sự mơ hồ bằng cách inject một implementation cụ thể vào lớp tool nếu mục tiêu kiến trúc là phụ thuộc vào interface.
+When multiple implementations of the same interface exist, Spring may not know which bean to inject. You can disambiguate using **@Primary**, **@Qualifier**, or appropriate bean configuration. Do not resolve ambiguity by injecting a concrete implementation class into the tool class if the architectural goal is to depend on the interface.
 
-## 10. Lỗi thường gặp khi cấu hình dependency injection
+## 10. Common Errors When Configuring Dependency Injection
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Không tìm thấy bean cho constructor | Implementation chưa được đăng ký hoặc nằm ngoài component scan | Kiểm tra **@Service**, **@Repository**, **@Component** và package scan |
-| Có nhiều bean cùng kiểu | Nhiều implementation cùng implement interface | Chọn bằng **@Primary** hoặc **@Qualifier** |
-| Lớp tool không được tìm thấy | Chưa đăng ký thành Spring bean | Thêm **@Component** hoặc khai báo **@Bean** |
-| Phương thức không xuất hiện trong danh sách tool | Thiếu **@Tool** hoặc đối tượng không được truyền vào yêu cầu | Kiểm tra annotation và **ChatClient.tools(...)** |
-| Dependency bị null | Tạo đối tượng bằng **new** bên ngoài Spring hoặc dùng field injection sai cách | Để Spring tạo bean và dùng constructor injection |
-| Dữ liệu người dùng bị lẫn giữa các request | Bean singleton lưu state có thể thay đổi | Bỏ state theo request khỏi field; dùng context của lần gọi |
-| Inject nhầm implementation | Có nhiều bean cùng kiểu và không có quy tắc chọn | Kiểm tra qualifier hoặc cấu hình primary |
+| No bean found for constructor | Implementation is not registered or lies outside component scan | Check **@Service**, **@Repository**, **@Component**, and package scanning |
+| Multiple beans of the same type | Multiple implementations implement the interface | Select with **@Primary** or **@Qualifier** |
+| Tool class not found | Not registered as a Spring bean | Add **@Component** or declare **@Bean** |
+| Method missing from tool list | Missing **@Tool** or object was not passed to the request | Check annotations and **ChatClient.tools(...)** |
+| Dependency is null | Instantiated via **new** outside Spring or misused field injection | Let Spring manage the bean and use constructor injection |
+| User data leaks across requests | Singleton bean stores mutable state | Remove per-request state from fields; use invocation context |
+| Wrong implementation injected | Multiple beans of the same type without a selection rule | Check qualifiers or primary configuration |
 
-Khi ứng dụng khởi động thất bại vì không tìm được dependency, hãy đọc phần đầu của lỗi tạo bean để xác định constructor và kiểu bean đang thiếu. Đừng thêm annotation một cách ngẫu nhiên; kiểm tra chuỗi dependency từ lớp tool xuống service và repository.
+When startup fails because a dependency cannot be found, read the top of the bean creation error to identify the missing constructor parameter and bean type. Do not add annotations blindly; trace the dependency chain from the tool class down to services and repositories.
 
-## 11. Nguyên tắc thiết kế
+## 11. Design Principles
 
-1. **Một lớp tool nên phụ thuộc vào service nghiệp vụ.** Hạn chế gọi repository trực tiếp từ lớp tool nếu truy vấn cần quy tắc nghiệp vụ hoặc được dùng ở nhiều nơi.
-2. **Ưu tiên interface ở ranh giới nghiệp vụ.** Điều này giúp thay implementation và kiểm thử dễ hơn.
-3. **Dùng constructor injection.** Khai báo dependency bằng field final và không tự tạo service bằng new.
-4. **Đăng ký bean một lần.** Chọn component scanning hoặc cấu hình @Bean cho một instance có vai trò đó.
-5. **Giữ tool bean stateless.** Không lưu dữ liệu theo người dùng hoặc hội thoại trong field của singleton.
-6. **Tách dependency khỏi ngữ cảnh request.** Service là dependency dài hạn; tenant và user ID là dữ liệu của lần gọi, phải lấy từ nguồn đáng tin cậy.
-7. **Giữ quyền thực thi trong ứng dụng.** Tool definition giúp mô hình biết cách yêu cầu gọi; service và lớp bảo mật mới xác minh quyền và thực hiện nghiệp vụ.
+1. **A tool class should depend on business services.** Avoid calling repositories directly from the tool class if queries require business rules or are reused elsewhere.
+2. **Prefer interfaces at business boundaries.** This makes swapping implementations and testing easier.
+3. **Use constructor injection.** Declare dependencies as final fields and never instantiate services with `new`.
+4. **Register a bean once.** Choose either component scanning or `@Bean` configuration for a single instance in that role.
+5. **Keep tool beans stateless.** Do not store per-user or per-conversation data in singleton fields.
+6. **Separate dependencies from request context.** Services are long-lived dependencies; tenant and user IDs are per-call data that must come from trusted sources.
+7. **Keep execution authority in the application.** Tool definitions tell the model how to request a call; services and security layers verify permissions and carry out business operations.
 
-## Bài thực hành
+## Practice Exercise
 
-Tạo lớp **CustomerTools** có phương thức chỉ đọc để tra cứu tên và trạng thái tài khoản khách hàng theo mã khách hàng.
+Create a **CustomerTools** class with a read-only method to look up a customer's name and account status by customer ID.
 
-Yêu cầu:
+Requirements:
 
-- Định nghĩa interface **CustomerQueryService** với phương thức tra cứu.
-- Tạo implementation service và đăng ký bằng **@Service**.
-- Đăng ký **CustomerTools** bằng **@Component** và inject service qua constructor.
-- Đánh dấu phương thức tra cứu bằng **@Tool** và mô tả mã khách hàng bằng **@ToolParam**.
-- Inject **CustomerTools** vào một assistant service và truyền qua **ChatClient.tools(...)**.
-- Viết unit test dùng mock service để kiểm tra kết quả và Spring context test để xác nhận wiring.
-- Nếu dữ liệu khách hàng phân vùng theo tenant, lấy tenant từ ngữ cảnh đã xác thực và kiểm tra quyền ở service.
+- Define a **CustomerQueryService** interface with a lookup method.
+- Create a service implementation and register it with **@Service**.
+- Register **CustomerTools** with **@Component** and inject the service via constructor.
+- Annotate the lookup method with **@Tool** and describe the customer ID with **@ToolParam**.
+- Inject **CustomerTools** into an assistant service and pass it via **ChatClient.tools(...)**.
+- Write a unit test with a mock service to verify output and a Spring context test to verify wiring.
+- If customer data is partitioned by tenant, retrieve the tenant from authenticated context and check permissions in the service.
 
-Khi hoàn thành, hãy kiểm tra xem có lớp nào tự tạo dependency bằng **new**, tool bean có giữ state theo request hay không và mọi đường truy cập dữ liệu có đi qua kiểm tra quyền hay không.
+Once finished, check whether any class creates dependencies with **new**, whether the tool bean holds per-request state, and whether every data access path goes through authorization checks.
 
-## Ghi nhớ
+## Takeaways
 
-Lớp chứa **@Tool** vẫn là một thành phần của ứng dụng Spring. Hãy đăng ký nó thành bean bằng **@Component** hoặc **@Bean**, inject service qua constructor và cung cấp bean cho **ChatClient.tools(...)**. Spring quản lý dependency và lifecycle; Spring AI công bố công cụ và điều phối callback; service nghiệp vụ thực hiện truy vấn và xác minh quyền. Giữ tool bean stateless để các request đồng thời không chia sẻ nhầm dữ liệu ngữ cảnh.
+A class containing **@Tool** remains a standard component of a Spring application. Register it as a bean with **@Component** or **@Bean**, inject services via constructor, and supply the bean to **ChatClient.tools(...)**. Spring manages dependencies and lifecycle; Spring AI exposes tools and dispatches callbacks; business services execute queries and verify permissions. Keep tool beans stateless so concurrent requests never accidentally share contextual data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring Framework Reference — Dependency Injection](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html)

@@ -1,53 +1,53 @@
-# Điều kiện chuỗi, so sánh và tập hợp: phạm vi hỗ trợ của QueryCreator
+# String, Comparison, and Collection Conditions: QueryCreator Support Scope
 
-Spring Data KeyValue cho phép khai báo truy vấn repository bằng tên phương thức. Cơ chế này thường được gọi là *query derivation*: Spring phân tích tên như `findByNameContaining` hoặc `findByPriceGreaterThan`, chuyển các phần của tên thành điều kiện và giao truy vấn cho query engine.
+Spring Data KeyValue allows declaring repository queries using method names. This mechanism is commonly called *query derivation*: Spring parses names such as `findByNameContaining` or `findByPriceGreaterThan`, translates the name segments into conditions, and delegates the query to a query engine.
 
-Với Map repositories, các repository chạy trên **KeyValueTemplate**. Từ Spring Data KeyValue 3.3.1, `@EnableMapRepositories` cung cấp cấu hình QueryCreator và tài liệu API hiện hành đặt `PredicateQueryCreator` làm mặc định. QueryCreator và QueryEngine phải tương thích: QueryCreator tạo ra dạng điều kiện mà QueryEngine có thể thực thi. Vì vậy, không nên coi toàn bộ từ khóa query derivation chung của Spring Data là chắc chắn được mọi cấu hình KeyValue hỗ trợ.
+For Map repositories, repositories run on **KeyValueTemplate**. Since Spring Data KeyValue 3.3.1, `@EnableMapRepositories` provides QueryCreator configuration, and the current API documentation sets `PredicateQueryCreator` as the default. QueryCreator and QueryEngine must be compatible: QueryCreator produces a condition representation that QueryEngine can execute. Therefore, you should not treat the entire general Spring Data query derivation keyword list as guaranteed to be supported by every KeyValue configuration.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách tên phương thức repository được phân tích thành điều kiện.
-- Viết derived query cho phép so khớp chuỗi và mẫu chuỗi.
-- Viết điều kiện so sánh số và khoảng giá trị.
-- Truy vấn thuộc tính bằng tập giá trị với `In` và `NotIn`.
-- Kết hợp điều kiện bằng `And` và `Or`.
-- Phân biệt danh sách từ khóa chung của Spring Data với phạm vi mà QueryCreator và QueryEngine cụ thể hỗ trợ.
-- Kiểm chứng truy vấn trên đúng phiên bản Spring Data và adapter của ứng dụng.
+- Explain how repository method names are parsed into conditions.
+- Write derived queries for string matching and pattern matching.
+- Write numeric comparison and range conditions.
+- Query properties against sets of values using `In` and `NotIn`.
+- Combine conditions with `And` and `Or`.
+- Distinguish Spring Data's general keyword list from the scope supported by a specific QueryCreator and QueryEngine.
+- Verify queries against the exact Spring Data version and adapter of your application.
 
-## 1. Tên phương thức được chuyển thành truy vấn như thế nào?
+## 1. How Is a Method Name Turned into a Query?
 
-Một derived query đi qua các bước khái niệm:
+A derived query goes through these conceptual steps:
 
 ~~~mermaid
 flowchart TD
-    A["Repository method name"] --> B["PartTree phân tích tên"]
-    B --> C["Các Part: property + operator"]
-    C --> D["QueryCreator tạo điều kiện"]
-    D --> E["QueryEngine thực thi"]
+    A["Repository method name"] --> B["PartTree parses the name"]
+    B --> C["Parts: property + operator"]
+    C --> D["QueryCreator creates conditions"]
+    D --> E["QueryEngine executes"]
     E --> F["KeyValueTemplate / adapter"]
-    F --> G["Kết quả entity"]
+    F --> G["Entity results"]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> findByNameContaining(String fragment);
 ~~~
 
-Spring phân tích tên phương thức thành:
+Spring parses the method name into:
 
-- Subject: `find`, biểu thị thao tác đọc.
-- Property: `name`, thuộc tính của Product.
-- Predicate: `Containing`, điều kiện chuỗi chứa đoạn được truyền vào.
-- Parameter: `fragment`, giá trị dùng cho điều kiện.
+- Subject: `find`, indicating a read operation.
+- Property: `name`, a property of Product.
+- Predicate: `Containing`, a condition that the string contains the passed substring.
+- Parameter: `fragment`, the value used for the condition.
 
-`PartTree` kiểm tra tên thuộc tính dựa trên domain class và chia predicate thành các phần. QueryCreator chuyển những phần này thành biểu thức truy vấn. QueryEngine nhận biểu thức để thực thi trên vùng dữ liệu tương ứng.
+`PartTree` validates property names against the domain class and splits the predicate into parts. QueryCreator turns these parts into a query expression. QueryEngine receives the expression to execute against the corresponding data region.
 
-### Cấu hình Map repository
+### Map Repository Configuration
 
-Map repository nằm trên KeyValueTemplate. Một cấu hình cơ bản:
+Map repositories sit on top of KeyValueTemplate. A basic configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -59,11 +59,11 @@ public class MapRepositoryConfiguration {
 }
 ~~~
 
-Package phải chứa các repository interface cần được scan. Map repository sử dụng cấu hình template và query engine do Spring Data thiết lập hoặc do ứng dụng cung cấp.
+The package must contain the repository interfaces to be scanned. Map repositories use the template and query engine configuration set up by Spring Data or supplied by the application.
 
-## 2. Entity và repository dùng trong ví dụ
+## 2. Entity and Repository Used in Examples
 
-Các ví dụ dùng entity Product có thuộc tính chuỗi, số và tập nhãn:
+The examples use a Product entity with string, numeric, and tag-set properties:
 
 ~~~java
 import java.math.BigDecimal;
@@ -175,54 +175,54 @@ public interface ProductRepository
 }
 ~~~
 
-Mỗi phương thức là một ví dụ về cách đặt tên. Trước khi đưa vào ứng dụng, hãy xác nhận toán tử tương ứng được QueryCreator và QueryEngine của phiên bản đang dùng hỗ trợ.
+Each method illustrates a naming pattern. Before adopting them in an application, verify that the corresponding operator is supported by the QueryCreator and QueryEngine of the version in use.
 
-## 3. Điều kiện trên chuỗi
+## 3. String Conditions
 
-Các predicate chuỗi thường gặp:
+Common string predicates:
 
-| Từ khóa trong tên phương thức | Ý nghĩa | Ví dụ |
+| Keyword in method name | Meaning | Example |
 |---|---|---|
-| `Containing` | Chuỗi có chứa đoạn được truyền vào | `findByNameContaining("phone")` |
-| `StartingWith` | Chuỗi bắt đầu bằng tiền tố | `findByNameStartingWith("Key")` |
-| `EndingWith` | Chuỗi kết thúc bằng hậu tố | `findByNameEndingWith("Pro")` |
-| `Like` | So khớp theo mẫu | `findByNameLike("Key*")` |
-| Không có hậu tố toán tử | So khớp bằng | `findByName("Keyboard")` |
+| `Containing` | String contains the passed substring | `findByNameContaining("phone")` |
+| `StartingWith` | String starts with the prefix | `findByNameStartingWith("Key")` |
+| `EndingWith` | String ends with the suffix | `findByNameEndingWith("Pro")` |
+| `Like` | Matches against a pattern | `findByNameLike("Key*")` |
+| No operator suffix | Exact match | `findByName("Keyboard")` |
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> matches =
     products.findByNameContaining("phone");
 ~~~
 
-Với `Like`, mẫu được diễn giải theo query engine. Ví dụ trong tài liệu dự án Spring Data KeyValue dùng mẫu `Oli*` để tìm tên bắt đầu bằng `Oli`. Không nên tự động thay dấu wildcard bằng cú pháp SQL như `%` nếu chưa xác nhận semantics của engine.
+With `Like`, the pattern is interpreted by the query engine. For example, the Spring Data KeyValue project documentation uses the pattern `Oli*` to find names starting with `Oli`. Do not automatically replace wildcards with SQL syntax like `%` without verifying the engine's semantics.
 
-### Phân biệt Like và Containing
+### Distinguishing Like and Containing
 
-- `Containing` diễn đạt yêu cầu tìm một đoạn nằm bên trong giá trị chuỗi.
-- `Like` nhận một mẫu so khớp.
-- `StartingWith` và `EndingWith` diễn đạt rõ vị trí đoạn cần khớp.
+- `Containing` expresses the requirement to find a substring inside a string value.
+- `Like` takes a matching pattern.
+- `StartingWith` and `EndingWith` explicitly specify the position of the segment to match.
 
-Hãy chọn từ khóa phản ánh ý định truy vấn. Nếu cần tìm chuỗi theo quy tắc phức tạp, cân nhắc dùng query API hoặc QueryCreator tùy chỉnh thay vì cố nhồi toàn bộ quy tắc vào tên phương thức.
+Choose keywords that reflect the query intent. If you need complex string matching rules, consider using a query API or a custom QueryCreator instead of cramming all rules into the method name.
 
-### Phân biệt chữ hoa và chữ thường
+### Case Sensitivity
 
-Không nên mặc định mọi adapter xử lý chữ hoa/thường giống nhau. Spring Data có các modifier chung như `IgnoreCase` và `AllIgnoreCase`, nhưng tài liệu query derivation cũng yêu cầu kiểm tra từ khóa theo store cụ thể. Chỉ dùng modifier này sau khi xác nhận QueryCreator và QueryEngine hiện tại hỗ trợ.
+Do not assume every adapter handles case sensitivity the same way. Spring Data provides general modifiers such as `IgnoreCase` and `AllIgnoreCase`, yet the query derivation documentation also advises checking keywords per specific store. Use these modifiers only after confirming that your current QueryCreator and QueryEngine support them.
 
-## 4. Điều kiện so sánh
+## 4. Comparison Conditions
 
-Với thuộc tính số như `price`, tên phương thức có thể biểu đạt các phép so sánh:
+For numeric properties like `price`, method names can express comparison operators:
 
-| Từ khóa | Ý nghĩa | Ví dụ |
+| Keyword | Meaning | Example |
 |---|---|---|
-| `GreaterThan` | Lớn hơn | `findByPriceGreaterThan(value)` |
-| `GreaterThanEqual` | Lớn hơn hoặc bằng | `findByPriceGreaterThanEqual(value)` |
-| `LessThan` | Nhỏ hơn | `findByPriceLessThan(value)` |
-| `LessThanEqual` | Nhỏ hơn hoặc bằng | `findByPriceLessThanEqual(value)` |
-| `Between` | Nằm trong khoảng | `findByPriceBetween(min, max)` |
+| `GreaterThan` | Greater than | `findByPriceGreaterThan(value)` |
+| `GreaterThanEqual` | Greater than or equal to | `findByPriceGreaterThanEqual(value)` |
+| `LessThan` | Less than | `findByPriceLessThan(value)` |
+| `LessThanEqual` | Less than or equal to | `findByPriceLessThanEqual(value)` |
+| `Between` | Within a range | `findByPriceBetween(min, max)` |
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> premium =
@@ -231,7 +231,7 @@ List<Product> premium =
     );
 ~~~
 
-Tìm trong khoảng giá:
+Searching within a price range:
 
 ~~~java
 List<Product> range =
@@ -241,23 +241,23 @@ List<Product> range =
     );
 ~~~
 
-Với `BigDecimal`, truyền tham số cùng kiểu để so sánh nhất quán. Không dùng chuỗi hoặc số thực nhị phân thay thế nếu thuộc tính được khai báo là BigDecimal.
+With `BigDecimal`, pass parameters of the same type for consistent comparisons. Do not substitute strings or binary floating-point numbers if the property is declared as BigDecimal.
 
-### Biên của khoảng
+### Range Boundaries
 
-Tên `Between` biểu đạt khoảng giữa hai giá trị theo semantics của toán tử được QueryCreator/engine triển khai. Nếu nghiệp vụ phụ thuộc việc có bao gồm hai đầu mút hay không, hãy xác minh bằng kiểm thử ở giá trị biên:
+The name `Between` expresses a range between two values according to the semantics implemented by the QueryCreator/engine. If business logic depends on whether the two endpoints are inclusive, verify with boundary tests:
 
-- Giá đúng bằng minimum.
-- Giá nằm giữa minimum và maximum.
-- Giá đúng bằng maximum.
-- Giá nhỏ hơn minimum.
-- Giá lớn hơn maximum.
+- Price equal to minimum.
+- Price strictly between minimum and maximum.
+- Price equal to maximum.
+- Price less than minimum.
+- Price greater than maximum.
 
-Đừng suy luận hành vi biên chỉ từ tên phương thức khi chưa kiểm chứng phiên bản và engine thực tế.
+Do not infer boundary behavior solely from the method name without verifying the actual version and engine.
 
-## 5. Truy vấn theo tập hợp với In và NotIn
+## 5. Collection Set Queries with In and NotIn
 
-`In` và `NotIn` nhận một tập giá trị để so sánh với thuộc tính entity.
+`In` and `NotIn` take a set of values to compare against an entity property.
 
 ~~~java
 List<Product> selected =
@@ -266,7 +266,7 @@ List<Product> selected =
     );
 ~~~
 
-Ý nghĩa: status của Product thuộc một trong các giá trị được truyền vào.
+Meaning: the Product's status is one of the passed values.
 
 ~~~java
 List<Product> excluded =
@@ -275,68 +275,68 @@ List<Product> excluded =
     );
 ~~~
 
-Ý nghĩa: status không thuộc tập giá trị bị loại trừ.
+Meaning: status does not belong to the excluded set of values.
 
-### Kiểu tham số
+### Parameter Types
 
-Các phương thức `In` thường nhận Collection hoặc mảng giá trị, tùy chữ ký và khả năng chuyển đổi của phiên bản Spring Data. Dùng kiểu cụ thể dễ hiểu như `Collection<String>` hoặc `List<String>` để thể hiện tập giá trị.
+`In` methods typically take a Collection or an array of values, depending on the signature and conversion capabilities of the Spring Data version. Use clear, concrete types such as `Collection<String>` or `List<String>` to represent the set of values.
 
-Hãy kiểm tra các trường hợp:
+Make sure to test these cases:
 
-- Tập có một phần tử.
-- Tập có nhiều phần tử.
-- Tập rỗng.
-- Tập chứa null.
-- Entity có thuộc tính null.
+- Set with one element.
+- Set with multiple elements.
+- Empty set.
+- Set containing null.
+- Entity with a null property.
 
-Tập rỗng và phần tử null có thể có semantics riêng trong query engine. Không nên tự giả định `In(emptyCollection)` luôn trả danh sách rỗng hoặc `NotIn(emptyCollection)` luôn trả toàn bộ bản ghi; hãy kiểm tra bằng test.
+Empty sets and null elements may have specific semantics in the query engine. Do not assume `In(emptyCollection)` always returns an empty list or `NotIn(emptyCollection)` always returns all records; verify with tests.
 
-### In khác Containing
+### In vs. Containing
 
-Hai từ khóa này dễ bị nhầm:
+These two keywords are easily confused:
 
-| Tên phương thức | Ý nghĩa |
+| Method name | Meaning |
 |---|---|
-| `findByStatusIn(statuses)` | Giá trị status của entity thuộc tập statuses |
-| `findByTagsContaining(tag)` | Collection tags của entity chứa phần tử tag, nếu query creator hỗ trợ predicate này cho thuộc tính collection |
+| `findByStatusIn(statuses)` | The entity's status value belongs to the `statuses` set |
+| `findByTagsContaining(tag)` | The entity's `tags` collection contains the `tag` element, if the query creator supports this predicate for collection properties |
 
-`In` thường nhận một tập làm tham số để so sánh với thuộc tính. `Containing` diễn đạt một giá trị hoặc phần tử nằm bên trong thuộc tính, tùy kiểu property. Với property collection, cần xác minh hỗ trợ của QueryCreator và query engine trước khi sử dụng.
+`In` typically accepts a collection parameter to compare against a property. `Containing` expresses a value or element contained inside the property, depending on the property type. For collection properties, verify QueryCreator and query engine support before use.
 
-## 6. Kết hợp điều kiện bằng And và Or
+## 6. Combining Conditions with And and Or
 
-Tên phương thức có thể kết hợp nhiều predicate:
+Method names can combine multiple predicates:
 
 ~~~java
 List<Product> activeKeyboards =
     products.findByStatusAndCategory("ACTIVE", "KEYBOARD");
 ~~~
 
-Điều kiện tương đương:
+Equivalent condition:
 
 ~~~text
 status = "ACTIVE"
 AND category = "KEYBOARD"
 ~~~
 
-Với OR:
+With OR:
 
 ~~~java
 List<Product> selected =
     products.findByStatusOrCategory("ACTIVE", "ACCESSORY");
 ~~~
 
-Điều kiện tương đương:
+Equivalent condition:
 
 ~~~text
 status = "ACTIVE"
 OR category = "ACCESSORY"
 ~~~
 
-### Cách PartTree nhóm điều kiện
+### How PartTree Groups Conditions
 
-PartTree chia phương thức theo các từ khóa OR thành những nhóm `OrPart`; các phần trong từng nhóm được kết hợp bằng AND. Do đó, hãy đọc rõ cấu trúc tên phương thức trước khi sử dụng.
+PartTree splits the method along OR keywords into `OrPart` groups; parts within each group are combined with AND. Therefore, read the method name structure carefully before using it.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> findByStatusAndCategoryOrStatusAndPriceGreaterThan(
@@ -347,7 +347,7 @@ List<Product> findByStatusAndCategoryOrStatusAndPriceGreaterThan(
 );
 ~~~
 
-Có thể đọc cấu trúc này như:
+This structure can be read as:
 
 ~~~text
 (status = firstStatus AND category = category)
@@ -355,43 +355,43 @@ OR
 (status = secondStatus AND price > minimumPrice)
 ~~~
 
-Tên phương thức dài có thể khó đọc và khó bảo trì. Nếu điều kiện có nhiều nhóm logic, hãy cân nhắc Query API hoặc custom repository để biểu đạt ý định rõ hơn.
+Long method names can become hard to read and maintain. If a condition has many logical groups, consider a Query API or custom repository to express intent more clearly.
 
-## 7. Phạm vi hỗ trợ của QueryCreator
+## 7. QueryCreator Support Scope
 
-Spring Data Commons định nghĩa một danh sách từ khóa query derivation chung, bao gồm chuỗi, so sánh, tập hợp, null, boolean, regex và các predicate chuyên biệt. Danh sách chung không phải cam kết rằng mọi store hoặc QueryCreator đều triển khai tất cả các từ khóa đó.
+Spring Data Commons defines a general list of query derivation keywords covering strings, comparisons, collections, nulls, booleans, regex, and specialized predicates. That general list is not a promise that every store or QueryCreator implements all of those keywords.
 
-Với Map repositories, tài liệu Spring Data KeyValue hiện hành nêu:
+For Map repositories, current Spring Data KeyValue documentation states:
 
-- Repository chạy trên KeyValueTemplate.
-- `PredicateQueryCreator` mặc định cho phép tạo query và sort từ tên phương thức.
-- `@EnableMapRepositories` có thuộc tính cấu hình QueryCreator và QueryEngineFactory.
-- QueryEngine phải xử lý được dạng query mà QueryCreator tạo ra.
+- Repositories run on KeyValueTemplate.
+- The default `PredicateQueryCreator` creates queries and sorts from method names.
+- `@EnableMapRepositories` has attributes to configure QueryCreator and QueryEngineFactory.
+- QueryEngine must be able to handle the query form produced by QueryCreator.
 
-Từ Spring Data KeyValue 3.3.1, thuộc tính `queryCreator` của `@EnableMapRepositories` cho phép cấu hình QueryCreator; tài liệu API hiện hành đặt `PredicateQueryCreator` làm mặc định. Ở các phiên bản khác, hãy kiểm tra cấu hình mặc định và API tương ứng thay vì giả định giống hệt.
+Since Spring Data KeyValue 3.3.1, the `queryCreator` attribute of `@EnableMapRepositories` allows configuring the QueryCreator; current API documentation sets `PredicateQueryCreator` as the default. On other versions, check the corresponding defaults and APIs rather than assuming they are identical.
 
-### Hai thành phần phải tương thích
+### Both Components Must Be Compatible
 
-Có thể hình dung hai vai trò như sau:
+The two roles can be visualized as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| QueryCreator | Phân tích PartTree và tạo biểu thức điều kiện từ tên phương thức |
-| QueryEngine | Đánh giá biểu thức điều kiện trên dữ liệu trong keyspace |
+| QueryCreator | Parses PartTree and creates condition expressions from method names |
+| QueryEngine | Evaluates condition expressions against data in the keyspace |
 
-Nếu ứng dụng thay QueryCreator nhưng vẫn giữ QueryEngine không hiểu biểu thức mới, truy vấn không thể thực thi đúng. Khi tùy chỉnh một thành phần, hãy cấu hình và kiểm thử thành phần còn lại tương ứng.
+If an application swaps QueryCreator while keeping a QueryEngine that does not understand the new expression form, queries will fail to execute properly. When customizing one component, configure and test the other component accordingly.
 
-### Không nên mặc định hỗ trợ
+### Do Not Assume Support by Default
 
-Các từ khóa chung như `Regex`, `Near`, `Within`, `Exists`, `IsEmpty`, `IgnoreCase` hoặc `Distinct` cần được kiểm tra riêng. Một từ khóa xuất hiện trong danh sách chung của Spring Data không chứng minh rằng QueryCreator và QueryEngine của ứng dụng có thể thực thi nó.
+General keywords such as `Regex`, `Near`, `Within`, `Exists`, `IsEmpty`, `IgnoreCase`, or `Distinct` must be checked individually. A keyword appearing in Spring Data's general list does not prove that your application's QueryCreator and QueryEngine can execute it.
 
-Nếu từ khóa không được hỗ trợ hoặc semantics không phù hợp, có thể dùng truy vấn rõ ràng qua KeyValueTemplate, custom repository hoặc QueryCreator/QueryEngine phù hợp.
+If a keyword is unsupported or its semantics do not fit, you can use explicit queries via KeyValueTemplate, a custom repository, or an appropriate QueryCreator/QueryEngine.
 
-## 8. Kiểm thử derived query bằng dữ liệu mẫu
+## 8. Testing Derived Queries with Sample Data
 
-Để kiểm chứng phạm vi hỗ trợ, tạo dữ liệu có kết quả dễ dự đoán:
+To verify support scope, construct data with predictable results:
 
-Giả sử test đã inject `KeyValueOperations operations` và `ProductRepository products` từ cùng application context. Dùng `insert` để chuẩn bị các entity mới với ID đã gán.
+Suppose the test injects `KeyValueOperations operations` and `ProductRepository products` from the same application context. Use `insert` to prepare new entities with assigned IDs.
 
 ~~~java
 operations.insert(new Product(
@@ -413,7 +413,7 @@ operations.insert(new Product(
 ));
 ~~~
 
-Kiểm tra các điều kiện:
+Verify the conditions:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -433,47 +433,46 @@ assertEquals(1, products.findByStatusAndCategory(
 ).size());
 ~~~
 
-Đây là minh họa cho cách kiểm thử. Hãy điều chỉnh assertion theo semantics thực tế của phiên bản QueryCreator và QueryEngine mà dự án sử dụng. Nên bổ sung test riêng cho chuỗi rỗng, chữ hoa/thường, giá trị biên, collection rỗng, null và các nhóm AND/OR.
+This illustrates how to write tests. Adjust assertions to match the actual semantics of the QueryCreator and QueryEngine version used by your project. Add dedicated tests for empty strings, case sensitivity, boundary values, empty collections, nulls, and AND/OR groups.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-**Dùng tên thuộc tính không tồn tại.** PartTree phân tích property path dựa trên domain class. Kiểm tra tên field và getter/metadata của entity.
+**Using non-existent property names.** PartTree resolves property paths against the domain class. Check field names and entity getters/metadata.
 
-**Nhầm Like với Containing.** Like so khớp theo mẫu; Containing tìm đoạn nằm trong chuỗi. Hãy kiểm tra wildcard mà engine sử dụng.
+**Confusing Like with Containing.** Like matches against a pattern; Containing finds a substring inside a string. Check the wildcards used by your engine.
 
-**Truyền sai kiểu tham số.** So sánh BigDecimal với String hoặc truyền một scalar vào phương thức In làm query không khớp chữ ký hoặc không được xử lý như mong muốn.
+**Passing wrong parameter types.** Comparing a BigDecimal with a String or passing a scalar to an `In` method causes signature mismatches or unexpected handling.
 
-**Giả định In với tập rỗng.** Kiểm thử riêng Collection rỗng và null; không tự suy diễn kết quả.
+**Assuming In with an empty set.** Test empty Collections and nulls separately; do not guess the outcome.
 
-**Kết hợp And/Or khó đọc.** PartTree chia theo OrPart và kết hợp các phần trong nhóm bằng AND. Viết tên phương thức có cấu trúc rõ và kiểm thử các trường hợp biên.
+**Hard-to-read And/Or combinations.** PartTree splits by OrPart and combines parts within each group using AND. Write clearly structured method names and test edge cases.
 
-**Dùng từ khóa chung mà không xác minh.** Các từ khóa trong tài liệu Spring Data Commons có thể không được store cụ thể hỗ trợ.
+**Using general keywords without verification.** Keywords in Spring Data Commons documentation may not be supported by a specific store.
 
-**Thay QueryCreator mà quên QueryEngine.** Hai thành phần phải hiểu cùng một dạng điều kiện.
+**Replacing QueryCreator while forgetting QueryEngine.** Both components must understand the same condition representation.
 
-**Kỳ vọng query method tự tạo index.** Derived query mô tả điều kiện; nó không tự bảo đảm adapter có index hoặc truy vấn có chi phí thấp. Với Map adapter, việc đánh giá có thể phải duyệt dữ liệu trong bộ nhớ.
+**Expecting query methods to create indexes automatically.** Derived queries describe conditions; they do not guarantee that the adapter has indexes or low query cost. With the Map adapter, evaluation may require scanning in-memory data.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Derived query method được phân tích qua những thành phần nào trước khi tới adapter?
-2. `findByNameContaining` khác `findByNameLike` như thế nào?
-3. `GreaterThan` khác `GreaterThanEqual` ở điểm nào?
-4. `findByStatusIn(statuses)` kiểm tra điều gì?
-5. `Containing` trên thuộc tính collection có ý nghĩa gì và cần kiểm tra điều gì?
-6. PartTree kết hợp các điều kiện AND và OR như thế nào?
-7. Vì sao danh sách keyword chung của Spring Data không phải danh sách bảo đảm cho mọi QueryCreator?
-8. Khi thay QueryCreator, tại sao cần kiểm tra QueryEngine?
+1. Which components parse and process a derived query method before it reaches the adapter?
+2. How does `findByNameContaining` differ from `findByNameLike`?
+3. How does `GreaterThan` differ from `GreaterThanEqual`?
+4. What does `findByStatusIn(statuses)` check?
+5. What does `Containing` on a collection property mean, and what needs to be checked?
+6. How does PartTree combine AND and OR conditions?
+7. Why is Spring Data's general keyword list not a guarantee for every QueryCreator?
+8. When replacing QueryCreator, why must you check QueryEngine?
 
-**Gợi ý trả lời:** PartTree phân tích method name, QueryCreator tạo điều kiện, QueryEngine thực thi; Containing tìm đoạn còn Like dùng mẫu; GreaterThan loại giá trị bằng còn GreaterThanEqual bao gồm; In kiểm tra thuộc tính thuộc tập tham số; Containing trên collection kiểm tra phần tử chứa nếu engine hỗ trợ; PartTree chia OrPart và nối Part trong từng nhóm bằng AND; store-specific support khác nhau; QueryEngine phải xử lý đúng biểu thức do QueryCreator tạo.
+**Answer hints:** PartTree parses the method name, QueryCreator creates conditions, QueryEngine executes them; Containing searches for a substring while Like uses a pattern; GreaterThan excludes equal values while GreaterThanEqual includes them; In checks whether the property belongs to the parameter set; Containing on a collection checks element containment if supported by the engine; PartTree splits OrParts and joins Parts within each group with AND; store-specific support varies; QueryEngine must properly handle the expressions produced by QueryCreator.
 
-## Tài liệu tham khảo
+## References
 
 - [Map Repositories – Spring Data KeyValue](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/repository/map-repositories.html)
 - [Repository query keywords – Spring Data KeyValue](https://docs.spring.io/spring-data/keyvalue/reference/repositories/query-keywords-reference.html)
 - [EnableMapRepositories API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/map/repository/config/EnableMapRepositories.html)
 - [PredicateQueryCreator API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/repository/query/PredicateQueryCreator.html)
 
-## Kết luận
+## Conclusion
 
-Repository query method chuyển tên phương thức thành các điều kiện thông qua PartTree và QueryCreator, sau đó QueryEngine thực thi trên dữ liệu KeyValue. Các điều kiện chuỗi, so sánh, tập hợp và logic giúp viết truy vấn ngắn gọn, nhưng phạm vi thực tế phụ thuộc QueryCreator, QueryEngine và phiên bản Spring Data. Hãy chọn các từ khóa cần thiết, kiểm tra kiểu tham số, xác minh semantics của chuỗi và collection, rồi viết test cho đúng adapter trước khi dựa vào derived query trong nghiệp vụ.
-
+Repository query methods convert method names into conditions via PartTree and QueryCreator, which QueryEngine then executes against KeyValue data. String, comparison, collection, and logical conditions allow writing concise queries, though actual support depends on QueryCreator, QueryEngine, and the Spring Data version. Choose only the keywords you need, verify parameter types, confirm string and collection semantics, and write tests for the right adapter before relying on derived queries in business logic.

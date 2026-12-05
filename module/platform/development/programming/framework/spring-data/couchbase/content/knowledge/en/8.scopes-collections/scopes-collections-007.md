@@ -1,21 +1,21 @@
-# Ngữ cảnh truy vấn SQL++ và tên keyspace đầy đủ trong Couchbase
+# SQL++ Query Context and Full Keyspace Names in Couchbase
 
-Trong **Spring Data Couchbase**, repository và `CouchbaseTemplate` có thể chọn bucket, scope và collection dựa trên mapping hoặc API của ứng dụng. Nhưng khi viết SQL++ (trước đây gọi là N1QL), cơ chế chọn nguồn dữ liệu có thêm một khái niệm quan trọng: **query context** (*ngữ cảnh truy vấn*). Query context cho phép viết tên collection ngắn gọn trong câu lệnh; tên **keyspace đầy đủ** cho phép xác định nguồn dữ liệu rõ ràng mà không phụ thuộc vào ngữ cảnh đang đặt.
+In **Spring Data Couchbase**, repositories and `CouchbaseTemplate` can select a bucket, scope, and collection based on mappings or application APIs. However, when writing SQL++ (formerly known as N1QL), data source resolution introduces another crucial concept: **query context**. A query context allows you to write short collection names in statements, whereas a **full keyspace** name explicitly identifies the data source without relying on any active context.
 
-Bài học thuộc chương **Scope và Collection** của module `SPRING_DATA_COUCHBASE`. Mục tiêu là giúp bạn đọc đúng câu SQL++, chọn đường dẫn truy vấn trong Query Workbench, Java SDK và Spring Data; đồng thời tránh các lỗi liên quan đến chỉ mục, quyền truy cập, nhất quán sau ghi và chuyển dữ liệu giữa các collection.
+This lesson belongs to the **Scopes and Collections** chapter of the `SPRING_DATA_COUCHBASE` module. Its goal is to help you read SQL++ statements accurately, choose query paths in Query Workbench, the Java SDK, and Spring Data, and avoid pitfalls related to indexes, permissions, read-your-own-writes consistency, and migrating data between collections.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt keyspace đầy đủ với tên collection rút gọn.
-- Giải thích chính xác query context chứa **bucket và scope**, cách nó phân giải tên collection.
-- Viết truy vấn độc lập với context và truy vấn dựa vào context.
-- Cấu hình context khi dùng Query Workbench, `cbq` và Couchbase Java SDK.
-- Kiểm soát keyspace của repository/`@Query` và `CouchbaseTemplate` trong Spring Data.
-- Chẩn đoán truy vấn nhầm collection hoặc thiếu index, thiếu quyền, sai consistency.
+- Distinguish a full keyspace from a shorthand collection name.
+- Explain accurately that a query context holds **bucket and scope**, and how it resolves collection names.
+- Write context-independent queries and context-dependent queries.
+- Configure the query context in Query Workbench, `cbq`, and the Couchbase Java SDK.
+- Control keyspaces in repositories/`@Query` and `CouchbaseTemplate` in Spring Data.
+- Diagnose queries hitting the wrong collection, missing indexes, insufficient permissions, or scan consistency issues.
 
-## 1. Keyspace trong SQL++ là gì?
+## 1. What Is a Keyspace in SQL++?
 
-Trong Couchbase Server 7.0 trở lên, document được tổ chức theo hệ thống phân cấp:
+In Couchbase Server 7.0 and later, documents are organized into the following hierarchy:
 
 ```text
 bucket: shop
@@ -28,20 +28,20 @@ bucket: shop
     └── collection: orders_history
 ```
 
-**Keyspace** là nguồn dữ liệu mà câu SQL++ tham chiếu đến, thường là một collection. Đường dẫn đầy đủ gồm ba phần:
+A **keyspace** is the data source referenced by a SQL++ statement, typically a collection. The full path consists of three parts:
 
 ```text
 <bucket>.<scope>.<collection>
 ```
 
-Ví dụ:
+Examples:
 
-- `shop.commerce.orders`: đơn hàng hiện hành.
-- `shop.commerce.customers`: khách hàng.
-- `shop.archive.orders_history`: đơn hàng lưu trữ.
-- `shop._default._default`: collection mặc định trong scope mặc định của bucket.
+- `shop.commerce.orders`: active orders.
+- `shop.commerce.customers`: customers.
+- `shop.archive.orders_history`: archived orders.
+- `shop._default._default`: the default collection inside the bucket's default scope.
 
-Khi đưa đường dẫn vào SQL++, có thể dùng dấu backtick để bao từng tên định danh. Việc này đặc biệt cần thiết nếu tên chứa dấu gạch nối, khoảng trắng hoặc ký tự đặc biệt.
+When placing a path inside SQL++, wrap each identifier in backticks when needed. This is especially necessary if names contain hyphens, spaces, or special characters.
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -51,15 +51,15 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE o.status = "CONFIRMED";
 ```
 
-Câu trên chọn **chính xác** collection `orders` trong scope `commerce` của bucket `shop`.
+The statement above selects **precisely** the `orders` collection in the `commerce` scope of the `shop` bucket.
 
-**Không nhầm với document key:** ID như `order::1001` chỉ xác định duy nhất document trong *một collection*. Cùng ID ở `commerce.orders` và `archive.orders_history` là hai document khác nhau.
+**Do not confuse with document keys:** an ID such as `order::1001` uniquely identifies a document only within *a single collection*. The same ID in `commerce.orders` and `archive.orders_history` refers to two different documents.
 
-## 2. Tên keyspace đầy đủ và tên rút gọn
+## 2. Full Keyspace Names vs. Shorthand Names
 
-Couchbase SQL++ hỗ trợ hai cách tham chiếu collection phổ biến.
+Couchbase SQL++ supports two common ways to reference a collection.
 
-### 2.1. Dùng keyspace đầy đủ
+### 2.1. Using a Full Keyspace
 
 ```sql
 SELECT o.status
@@ -67,25 +67,25 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE META(o).id = "order::1001";
 ```
 
-Đây là cách dễ kiểm chứng khi câu SQL++ được chạy ở nhiều nơi. Các thành phần bucket, scope và collection xuất hiện ngay trong câu lệnh, nên **query context không cần phân giải nguồn dữ liệu này**.
+This is the easiest form to verify when SQL++ statements are executed across different tools. Because the bucket, scope, and collection appear directly in the statement, **the query context is not needed to resolve this data source**.
 
-Theo cú pháp đầy đủ của Couchbase, trước bucket còn có namespace, hiện thường là `default:`. Namespace này có thể bỏ qua:
+In Couchbase's full syntax, a namespace precedes the bucket—currently `default:` in standard setups. This namespace may be omitted:
 
 ```sql
--- Có namespace
+-- With namespace
 SELECT o.status
 FROM default:`shop`.`commerce`.`orders` AS o;
 
--- Bỏ namespace, vẫn chỉ rõ đủ bucket.scope.collection
+-- Without namespace, still explicitly specifies bucket.scope.collection
 SELECT o.status
 FROM `shop`.`commerce`.`orders` AS o;
 ```
 
-Trong đa số ứng dụng, cú pháp ba thành phần với dấu backtick là đủ rõ ràng.
+In most applications, the three-part syntax with backticks is sufficiently explicit.
 
-### 2.2. Dùng tên collection rút gọn
+### 2.2. Using a Shorthand Collection Name
 
-Nếu **query context** đã được đặt là `shop.commerce`, câu sau có thể truy vấn chính collection `shop.commerce.orders`:
+If the **query context** is set to `shop.commerce`, the following statement queries `shop.commerce.orders`:
 
 ```sql
 SELECT o.status
@@ -93,76 +93,76 @@ FROM `orders` AS o
 WHERE META(o).id = "order::1001";
 ```
 
-Ở đây `orders` là **partial keyspace reference**: tên collection được hiểu theo bucket và scope trong query context.
+Here, `orders` is a **partial keyspace reference**: the collection name is resolved against the bucket and scope in the query context.
 
-Ngược lại, nếu context là `shop.archive`, `FROM `orders`` sẽ cố tìm collection tên `orders` trong scope `archive`. Với cấu trúc ví dụ, scope này chỉ có `orders_history`, nên truy vấn có thể thất bại vì không tìm được keyspace. Hệ thống **không tự suy ra** `orders_history` từ tên `orders`.
+Conversely, if the context is `shop.archive`, `FROM `orders`` tries to locate a collection named `orders` inside the `archive` scope. In our sample hierarchy, that scope contains only `orders_history`, so the query may fail because the keyspace cannot be found. The system **does not automatically infer** `orders_history` from `orders`.
 
-### Bảng so sánh
+### Comparison Table
 
-| Câu lệnh `FROM` | Query context | Nguồn dữ liệu hiệu lực |
+| `FROM` Clause | Query Context | Effective Data Source |
 | --- | --- | --- |
-| `FROM `shop`.`commerce`.`orders`` | Không đặt | `shop.commerce.orders` |
-| `FROM `shop`.`commerce`.`orders`` | `shop.archive` | **Vẫn là** `shop.commerce.orders` |
+| `FROM `shop`.`commerce`.`orders`` | Not set | `shop.commerce.orders` |
+| `FROM `shop`.`commerce`.`orders`` | `shop.archive` | **Still** `shop.commerce.orders` |
 | `FROM `orders`` | `shop.commerce` | `shop.commerce.orders` |
 | `FROM `orders_history`` | `shop.archive` | `shop.archive.orders_history` |
-| `FROM `orders`` | Không đặt | Không có bucket/scope để phân giải collection rút gọn; thường lỗi keyspace |
-| `FROM `orders`` | `shop.archive` | Tìm `shop.archive.orders`; lỗi nếu collection này không tồn tại |
+| `FROM `orders`` | Not set | No bucket/scope to resolve the shorthand collection; typically fails with a keyspace error |
+| `FROM `orders`` | `shop.archive` | Resolves to `shop.archive.orders`; fails if that collection does not exist |
 
-Điểm then chốt là **query context chỉ giải quyết tham chiếu keyspace không đầy đủ**. Khi câu SQL++ đã cung cấp tên đầy đủ, query context không thay đổi đường dẫn đó.
+The key point is that **query context only resolves partial keyspace references**. When a SQL++ statement already provides the full path, the query context does not alter that path.
 
-## 3. Query context gồm những thành phần nào?
+## 3. What Components Make Up a Query Context?
 
-Query context là thông tin kèm theo **một yêu cầu truy vấn**, dùng để phân giải tên collection. Dạng thường gặp:
+A query context is metadata attached to **a single query request**, used to resolve collection names. Common format:
 
 ```text
 bucket.scope
 
-Ví dụ:
+Examples:
 shop.commerce
 shop.archive
 ```
 
-Ở dạng có namespace, query context có thể viết:
+With an explicit namespace, a query context can be written as:
 
 ```text
 default:shop.commerce
 ```
 
-Trong Couchbase, namespace mặc định thường được sử dụng khi không nêu rõ `default:`. **Query context chọn bucket và scope, không chọn một collection cụ thể.** Câu SQL++ vẫn phải nêu tên collection (hoặc tham chiếu đầy đủ).
+In Couchbase, the default namespace is assumed when `default:` is omitted. **A query context selects a bucket and scope, not a specific collection.** The SQL++ statement must still specify the collection name (or a full reference).
 
-Có thể hình dung:
+You can visualize this as:
 
 ```mermaid
 flowchart TD
-    A["SQL++: FROM orders"] --> B{"Có query context?"}
-    B -->|Có: shop.commerce| C["shop.commerce.orders"]
-    B -->|Có: shop.archive| D["shop.archive.orders"]
-    B -->|Không| E["Không đủ ngữ cảnh phân giải"]
+    A["SQL++: FROM orders"] --> B{"Query context set?"}
+    B -->|Yes: shop.commerce| C["shop.commerce.orders"]
+    B -->|Yes: shop.archive| D["shop.archive.orders"]
+    B -->|No| E["Insufficient context to resolve"]
     F["SQL++: FROM shop.commerce.orders"] --> G["shop.commerce.orders"]
-    H["Query context: shop.archive"] -. "Không thay đổi đường dẫn đầy đủ" .-> G
+    H["Query context: shop.archive"] -. "Does not alter full path" .-> G
 ```
 
-Phân biệt thêm với các khái niệm khác:
+Distinguish this further from related concepts:
 
-| Khái niệm | Có ảnh hưởng gì? |
+| Concept | What It Affects |
 | --- | --- |
-| **Query context** | Chỉ hỗ trợ phân giải tên collection rút gọn trong SQL++. |
-| **Scope mặc định của Spring Data** | Định tuyến các thao tác Spring Data khi không có override ưu tiên cao hơn. |
-| **Scope object trong Java SDK** | Khi gọi `scope.query(...)`, SDK biết bucket/scope làm query context. |
-| **Collection object trong Java SDK** | Dùng cho KV trực tiếp như `collection.get(id)` và `collection.upsert(id, doc)`. |
-| **Role/permission** | Quy định tài khoản được phép truy cập dữ liệu nào; context không cấp thêm quyền. |
+| **Query context** | Only helps resolve shorthand collection names in SQL++. |
+| **Spring Data default scope** | Routes Spring Data operations when no higher-precedence override exists. |
+| **Scope object in Java SDK** | When calling `scope.query(...)`, the SDK uses its bucket/scope as the query context. |
+| **Collection object in Java SDK** | Used for direct KV operations like `collection.get(id)` and `collection.upsert(id, doc)`. |
+| **Role/permission** | Governs which data an account is allowed to access; context never grants additional privileges. |
 
-Query context không tạo resource Couchbase, không di chuyển document và không tự thay đổi TTL hay CAS.
+Query context does not create Couchbase resources, move documents, or alter TTL or CAS.
 
-## 4. Thiết lập query context trong Query Workbench
+## 4. Setting Query Context in Query Workbench
 
-Trong Couchbase Query Workbench, bạn có thể chọn **Bucket** và **Scope** ở phần *Query Context* của trình soạn thảo SQL++.
+In Couchbase Query Workbench, you can choose **Bucket** and **Scope** in the *Query Context* dropdown of the SQL++ editor.
 
-Ví dụ:
+Example:
 
-1. Chọn bucket `shop`.
-2. Chọn scope `commerce`.
-3. Chạy câu truy vấn:
+1. Select bucket `shop`.
+2. Select scope `commerce`.
+3. Run the query:
 
 ```sql
 SELECT META(o).id AS documentId, o.status
@@ -170,9 +170,9 @@ FROM `orders` AS o
 WHERE o.status = "NEW";
 ```
 
-Lúc này `orders` tương ứng với `shop.commerce.orders`.
+Here, `orders` resolves to `shop.commerce.orders`.
 
-Nếu bạn đổi dropdown sang `shop.archive`, hãy dùng:
+If you switch the dropdown to `shop.archive`, use:
 
 ```sql
 SELECT META(h).id AS documentId, h.status
@@ -180,7 +180,7 @@ FROM `orders_history` AS h
 WHERE h.status = "ARCHIVED";
 ```
 
-**Mẹo kiểm tra:** khi nghi ngờ Workbench đang ở context không đúng, thử viết đường dẫn đầy đủ. Ví dụ:
+**Verification tip:** when you suspect Workbench has the wrong context selected, try writing the full path. For example:
 
 ```sql
 SELECT META(o).id AS documentId, o.status
@@ -188,11 +188,11 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE o.status = "NEW";
 ```
 
-Câu này có cùng keyspace bất kể dropdown Query Context đang chọn `shop.commerce` hay `shop.archive`.
+This statement hits the exact same keyspace regardless of whether the Query Context dropdown is set to `shop.commerce` or `shop.archive`.
 
-### Khi cần chạy truy vấn trên scope khác
+### When You Need to Query Another Scope
 
-Với query context `shop.commerce`, bạn vẫn có thể viết:
+Even with query context `shop.commerce`, you can still write:
 
 ```sql
 SELECT META(h).id AS documentId, h.status
@@ -200,19 +200,19 @@ FROM `shop`.`archive`.`orders_history` AS h
 WHERE h.status = "ARCHIVED";
 ```
 
-Đường dẫn đầy đủ thắng việc phân giải tên rút gọn. Câu lệnh chỉ chạy khi collection đó tồn tại và tài khoản có quyền cần thiết.
+The full path overrides shorthand resolution. The statement succeeds provided the collection exists and the account holds the required permissions.
 
-## 5. Thiết lập query context trong cbq shell và REST Query Service
+## 5. Setting Query Context in the cbq Shell and Query Service REST API
 
-### 5.1. cbq shell
+### 5.1. cbq Shell
 
-Trong `cbq`, có thể thiết lập tham số query context tại shell:
+In `cbq`, you can set the query context parameter at the shell prompt:
 
 ```text
 \SET -query_context shop.commerce;
 ```
 
-Sau đó truy vấn bằng tên collection:
+Then query using the collection name:
 
 ```sql
 SELECT META(o).id AS documentId, o.status
@@ -220,17 +220,17 @@ FROM `orders` AS o
 WHERE o.status = "CONFIRMED";
 ```
 
-Khi muốn bỏ context để kiểm tra đường dẫn đầy đủ hoặc sử dụng cú pháp bucket-only tương thích legacy, có thể dùng lệnh shell:
+When you want to clear the context to test full paths or use legacy bucket-only syntax, run the shell command:
 
 ```text
 \UNSET -query_context;
 ```
 
-**Lưu ý:** `\SET` và `\UNSET` ở đây là **lệnh điều khiển cbq shell**, không phải statement SQL++ có thể chép nguyên vào mọi driver hoặc repository `@Query`.
+**Note:** `\SET` and `\UNSET` here are **`cbq` shell control commands**, not SQL++ statements you can paste into drivers or repository `@Query` annotations.
 
-### 5.2. REST Query Service
+### 5.2. Query Service REST API
 
-Query Service có tham số request `query_context`. Ví dụ nội dung request JSON minh họa:
+The Query Service accepts a `query_context` request parameter. Illustrative JSON request body:
 
 ```json
 {
@@ -240,17 +240,17 @@ Query Service có tham số request `query_context`. Ví dụ nội dung request
 }
 ```
 
-Trong trường hợp này `orders` được phân giải thành `shop.commerce.orders`.
+In this case, `orders` resolves to `shop.commerce.orders`.
 
-Khi xây dựng request thực tế, cần sử dụng endpoint Query Service, xác thực, quyền truy cập và cơ chế truyền tham số tương ứng với API đang dùng. Query context là **tham số của yêu cầu**, không phải thuộc tính toàn cục tự đổi mọi session ở các công cụ khác.
+When constructing actual requests, use the Query Service endpoint, authentication, permissions, and parameter passing conventions matching your API. Query context is a **per-request parameter**, not a global property that automatically changes sessions in other tools.
 
-## 6. Sử dụng Java SDK: Scope.query và Cluster.query
+## 6. Using the Java SDK: Scope.query and Cluster.query
 
-Couchbase Java SDK cho phép chạy SQL++ ở mức **Scope** hoặc **Cluster**. Đây là hai API dễ tạo ra khác biệt về query context.
+The Couchbase Java SDK lets you execute SQL++ at either the **Scope** or **Cluster** level. These two APIs easily differ in query context behavior.
 
-### 6.1. Scope.query() tự mang ngữ cảnh bucket/scope
+### 6.1. Scope.query() Carries the Bucket/Scope Context Automatically
 
-Giả sử ứng dụng đã kết nối thành công và có đối tượng `Cluster cluster`:
+Suppose the application is connected and holds a `Cluster cluster` instance:
 
 ```java
 import com.couchbase.client.java.Bucket;
@@ -260,7 +260,7 @@ import com.couchbase.client.java.query.QueryResult;
 
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
-// cluster là Cluster đã được khởi tạo và xác thực.
+// cluster is an initialized and authenticated Cluster.
 Bucket bucket = cluster.bucket("shop");
 Scope commerce = bucket.scope("commerce");
 
@@ -277,9 +277,9 @@ for (JsonObject row : result.rowsAsObject()) {
 }
 ```
 
-Vì gọi `commerce.query(...)`, context của truy vấn là scope `commerce` trong bucket `shop`. Câu SQL++ dùng tên `orders` là hợp lệ khi collection tồn tại.
+Because `commerce.query(...)` is called, the query's context is the `commerce` scope inside the `shop` bucket. Using the name `orders` in SQL++ is valid once the collection exists.
 
-Tương tự, để truy vấn lịch sử:
+Similarly, to query historical records:
 
 ```java
 Scope archive = bucket.scope("archive");
@@ -293,11 +293,11 @@ QueryResult history = archive.query(
 );
 ```
 
-**Quan trọng:** gọi `bucket.scope("commerce")` lấy đối tượng truy cập của SDK, không tự tạo scope trên Couchbase Server.
+**Important:** calling `bucket.scope("commerce")` retrieves an SDK accessor object; it does not create the scope on Couchbase Server.
 
-### 6.2. Cluster.query() với keyspace đầy đủ
+### 6.2. Cluster.query() with a Full Keyspace
 
-Khi gọi ở mức cluster, cách rõ ràng nhất là ghi đủ đường dẫn:
+When calling at the cluster level, the clearest approach is writing the full path:
 
 ```java
 QueryResult result = cluster.query(
@@ -310,13 +310,13 @@ QueryResult result = cluster.query(
 );
 ```
 
-Không cần query context để phân giải `FROM` trong câu này.
+No query context is needed to resolve `FROM` in this statement.
 
-Với truy vấn nhiều collection hoặc qua nhiều scope, cách viết đường dẫn đầy đủ tại cluster thường dễ hiểu hơn.
+For queries spanning multiple collections or scopes, writing full paths at the cluster level is usually easier to understand.
 
-### 6.3. Cluster.query() với query_context
+### 6.3. Cluster.query() with query_context
 
-Nếu cần viết câu SQL++ theo tên collection rút gọn khi gọi `cluster.query(...)`, Java SDK có thể truyền query context qua tùy chọn request ở những phiên bản hỗ trợ. Một cách được tài liệu Couchbase minh họa là sử dụng `raw("query_context", ...)`:
+If you need to write SQL++ with shorthand collection names when calling `cluster.query(...)`, the Java SDK can pass query context via request options in supported versions. One approach illustrated in Couchbase documentation uses `raw("query_context", ...)`:
 
 ```java
 QueryResult result = cluster.query(
@@ -328,21 +328,21 @@ QueryResult result = cluster.query(
 );
 ```
 
-Đây là tùy chọn ở **lệnh truy vấn hiện tại**. Nó không tự sửa scope đang được Spring Data Couchbase dùng cho các repository khác.
+This is an option on the **current query call**. It does not alter the scope used by Spring Data Couchbase for repositories elsewhere.
 
-Trong ứng dụng mới, nếu đã có đối tượng `Scope` và chỉ truy vấn trong scope đó, `scope.query(...)` thường trực quan hơn việc truyền `raw("query_context", ...)`.
+In new applications, if you already hold a `Scope` object and only query within that scope, `scope.query(...)` is usually cleaner than passing `raw("query_context", ...)`.
 
-### 6.4. Đặt tham số đúng loại
+### 6.4. Parameterizing the Right Parts
 
-`$status` là **giá trị dữ liệu**, có thể truyền an toàn bằng query parameter. Ngược lại, tên bucket, scope và collection là **identifier/keyspace**, không nên giả định có thể đặt tên collection bằng tham số giá trị `$collection` trong mệnh đề `FROM`.
+`$status` is a **data value**, which can be passed safely via query parameters. By contrast, bucket, scope, and collection names are **identifiers/keyspaces**; you cannot assume a collection name can be passed as a `$collection` value parameter in the `FROM` clause.
 
-Cần chọn keyspace từ tập định danh tin cậy, chẳng hạn enum hoặc cấu hình được phép, rồi dùng query parameter cho điều kiện lọc. Tránh nối chuỗi tên collection lấy trực tiếp từ request chưa được kiểm tra.
+Select the keyspace from a trusted set of identifiers—such as an enum or allowlisted configuration—and use query parameters for filter values. Avoid concatenating collection names taken directly from unvalidated requests.
 
-## 7. Truy vấn nhiều collection và nhiều scope
+## 7. Querying Across Multiple Collections and Multiple Scopes
 
-Query context đặc biệt tiện khi một nghiệp vụ truy vấn **nhiều collection trong cùng một scope**.
+Query context is especially convenient when a business query joins **multiple collections within the same scope**.
 
-Ví dụ với context `shop.commerce`:
+Example with context `shop.commerce`:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -354,9 +354,9 @@ JOIN `customers` AS c
 WHERE o.status = "CONFIRMED";
 ```
 
-Cả `orders` và `customers` đều được phân giải theo cùng `shop.commerce`.
+Both `orders` and `customers` resolve against `shop.commerce`.
 
-Nếu cần kết hợp current và archive, nên dùng keyspace đầy đủ để thấy ranh giới:
+If you need to combine active and archived data, use full keyspaces so the boundary is explicit:
 
 ```sql
 SELECT META(o).id AS orderId, o.status, h.status AS archiveStatus
@@ -366,36 +366,36 @@ LEFT JOIN `shop`.`archive`.`orders_history` AS h
 WHERE o.customerId = "customer::42";
 ```
 
-Truy vấn liên collection có thể yêu cầu các chỉ mục phù hợp và quyền đọc/truy vấn trên cả hai keyspace. Đừng dùng query context như cơ chế cấp quyền hoặc cơ chế bảo đảm rằng câu query không thể truy cập scope khác.
+Cross-collection queries may require suitable indexes and read/query permissions on both keyspaces. Never treat query context as an authorization mechanism or assume it prevents a query from accessing other scopes.
 
-### Khi nào chọn cách nào?
+### When to Choose Which Style?
 
-| Nhu cầu | Cách nên cân nhắc |
+| Need | Style to Consider |
 | --- | --- |
-| Một câu query dùng một collection trong scope đã xác định | Context + tên collection ngắn. |
-| Nhiều collection trong cùng scope | Context + tên collection riêng ở từng phần `FROM/JOIN`. |
-| Truy vấn qua nhiều scope/bucket | Đường dẫn keyspace đầy đủ cho từng nguồn. |
-| SQL++ dùng chung giữa các môi trường có cùng tên collection | Query context do cấu hình môi trường chọn. |
-| Script vận hành cần xem rõ đích và dễ audit | Keyspace đầy đủ trong câu SQL++. |
+| Single query targeting one collection in a fixed scope | Context + short collection name. |
+| Multiple collections within the same scope | Context + individual collection names in each `FROM`/`JOIN` clause. |
+| Queries spanning multiple scopes/buckets | Full keyspace path for each source. |
+| Shared SQL++ across environments with matching collection names | Query context selected per environment configuration. |
+| Operational scripts requiring explicit targets and easy auditing | Full keyspace inside the SQL++ statement. |
 
-Dù dùng kiểu nào, hãy bảo đảm tên resource và chỉ mục đúng với nơi dữ liệu tồn tại.
+Whichever style you choose, ensure resource names and indexes match where the data actually lives.
 
-## 8. Spring Data Couchbase chọn keyspace như thế nào?
+## 8. How Does Spring Data Couchbase Choose the Keyspace?
 
-**Điểm rất quan trọng:** `spring.data.couchbase.scope-name` là **scope mặc định của Spring Data**, không phải một công tắc tự áp dụng query context lên mọi `cluster.query(...)` mà bạn tự viết.
+**Very important point:** `spring.data.couchbase.scope-name` is **Spring Data's default scope**, not a switch that automatically injects a query context into every custom `cluster.query(...)` call you write yourself.
 
-Spring Data có thể chọn scope/collection bằng cấu hình, annotation hoặc API:
+Spring Data can select scope/collection via configuration, annotations, or APIs:
 
-- Cấu hình nền như `spring.data.couchbase.scope-name`.
-- `@Scope` và `@Collection` trên entity, repository hoặc phương thức.
-- `withScope()/withCollection()` của đối tượng hỗ trợ lựa chọn động.
-- `inScope()/inCollection()` trên fluent operation của `CouchbaseTemplate`.
+- Baseline configuration such as `spring.data.couchbase.scope-name`.
+- `@Scope` and `@Collection` on entities, repositories, or methods.
+- `withScope()/withCollection()` on objects supporting dynamic selection.
+- `inScope()/inCollection()` on `CouchbaseTemplate` fluent operations.
 
-Việc chọn đích của Spring Data cần được phân biệt với **SQL++ đã có keyspace ghi cứng**, vì một câu query tự viết luôn phải được kiểm tra theo chính phần `FROM` của nó.
+Spring Data's target selection must be distinguished from **SQL++ containing hardcoded keyspaces**, because a custom query must always be checked by inspecting its own `FROM` clause.
 
-### 8.1. Mapping entity và repository
+### 8.1. Entity and Repository Mapping
 
-Ví dụ entity đơn hàng:
+Order entity example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -413,7 +413,7 @@ public class OrderDocument {
     private String customerId;
     private String status;
 
-    // Constructor và getter/setter được lược bỏ.
+    // Constructors and getters/setters omitted.
 }
 ```
 
@@ -430,11 +430,11 @@ public interface OrderRepository
 }
 ```
 
-Khi bucket là `shop` và không có override, finder `findByStatus` được Spring Data định tuyến tới collection **`shop.commerce.orders`**. Một câu truy vấn SQL++ được sinh ra có thể dùng metadata và điều kiện kiểu entity bên cạnh điều kiện `status`. Không nên suy diễn SQL++ cuối cùng chỉ từ tên phương thức.
+When the bucket is `shop` and no overrides exist, the `findByStatus` finder is routed by Spring Data to **`shop.commerce.orders`**. The generated SQL++ query may include metadata and entity-type conditions alongside the `status` filter. Do not deduce the exact final SQL++ solely from the method name.
 
-### 8.2. @Query và SpEL thay cho FROM cố định
+### 8.2. @Query and SpEL Instead of a Hardcoded FROM
 
-Đối với câu SQL++ tùy chỉnh trên repository, có thể dùng SpEL của Spring Data:
+For custom SQL++ on a repository, you can use Spring Data SpEL expressions:
 
 ```java
 import java.util.List;
@@ -445,14 +445,14 @@ import org.springframework.data.couchbase.repository.Query;
 List<OrderDocument> findByStatusCustom(String status);
 ```
 
-Trong Spring Data Couchbase:
+In Spring Data Couchbase:
 
-- `#{#n1ql.selectEntity}` tạo phần SELECT/FROM phù hợp với mapping entity và keyspace hiệu lực.
-- `#{#n1ql.filter}` tạo điều kiện phân biệt kiểu document theo metadata Spring Data.
-- `$1` nhận tham số vị trí thứ nhất của phương thức.
-- Các biến `#{#n1ql.bucket}`, `#{#n1ql.scope}` và `#{#n1ql.collection}` có thể được dùng trong tình huống cần dựng tên keyspace theo metadata.
+- `#{#n1ql.selectEntity}` builds the SELECT/FROM clause matching the entity mapping and effective keyspace.
+- `#{#n1ql.filter}` generates the document-type discrimination predicate used by Spring Data metadata.
+- `$1` receives the method's first positional parameter.
+- `#{#n1ql.bucket}`, `#{#n1ql.scope}`, and `#{#n1ql.collection}` can be used when you need to construct the keyspace name from metadata.
 
-Ví dụ cấu trúc câu query dùng các biến thành phần:
+Example query structure using component variables:
 
 ```java
 @Query("SELECT META(o).id AS id, o.status " +
@@ -461,9 +461,9 @@ Ví dụ cấu trúc câu query dùng các biến thành phần:
 List<OrderStatusView> findStatuses(String status);
 ```
 
-`OrderStatusView` trong ví dụ trên là DTO/projection giả định cần được khai báo và ánh xạ phù hợp nếu đưa vào mã thật. Với truy vấn cần tái dựng toàn bộ entity, **nên ưu tiên** `selectEntity` và `filter` để Spring Data lựa chọn đủ các trường metadata cần thiết.
+`OrderStatusView` above is a hypothetical DTO/projection that must be declared and mapped properly in real code. For queries that reconstruct full entities, **prefer** `selectEntity` and `filter` so Spring Data selects all required metadata fields.
 
-**Tránh lỗi này:**
+**Avoid this mistake:**
 
 ```java
 @Query("SELECT o.* FROM `shop`.`commerce`.`orders` AS o " +
@@ -471,11 +471,11 @@ List<OrderStatusView> findStatuses(String status);
 List<OrderDocument> findHardcoded(String status);
 ```
 
-Câu trên gắn cứng `shop.commerce.orders`. Nếu sau đó đổi `@Scope` hoặc `@Collection` trên repository, đừng kỳ vọng framework tự sửa chuỗi `FROM` viết cứng. Hơn nữa, chỉ `SELECT o.*` có thể thiếu metadata cần thiết để khôi phục entity đầy đủ. Kiểm tra SQL++ cuối cùng, projection và yêu cầu mapping.
+This statement hardcodes `shop.commerce.orders`. If you later change `@Scope` or `@Collection` on the repository, do not expect the framework to rewrite a hardcoded `FROM` string. Furthermore, `SELECT o.*` alone may omit metadata required to hydrate the full entity. Verify the final SQL++, projection, and mapping requirements.
 
 ### 8.3. CouchbaseTemplate
 
-Với `CouchbaseTemplate`, việc chọn scope/collection có thể khai báo trực tiếp ở fluent operation:
+With `CouchbaseTemplate`, scope/collection selection can be declared directly on fluent operations:
 
 ```java
 import java.util.List;
@@ -483,7 +483,7 @@ import org.springframework.data.couchbase.core.CouchbaseTemplate;
 import org.springframework.data.couchbase.core.query.Query;
 import org.springframework.data.couchbase.core.query.QueryCriteria;
 
-// couchbaseTemplate đã được inject, bucket đã cấu hình.
+// couchbaseTemplate is injected, bucket is configured.
 Query filter = Query.query(
     QueryCriteria.where("status").is("CONFIRMED")
 );
@@ -496,11 +496,11 @@ List<OrderDocument> confirmed = couchbaseTemplate
     .all();
 ```
 
-Spring Data chọn keyspace theo API của thao tác. Khi debug, không nên giả định `Query Workbench` có cùng query context với `CouchbaseTemplate`: chúng là hai đường thực thi và hai lớp cấu hình khác nhau.
+Spring Data chooses the keyspace via the operation API. When debugging, do not assume `Query Workbench` shares the same query context as `CouchbaseTemplate`: they are separate execution paths and configuration layers.
 
-### 8.4. Repository reactive và ReactiveCouchbaseTemplate
+### 8.4. Reactive Repositories and ReactiveCouchbaseTemplate
 
-Cùng nguyên tắc áp dụng với API reactive:
+The same principles apply to reactive APIs:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseTemplate;
@@ -520,40 +520,40 @@ Flux<OrderDocument> confirmed = reactiveCouchbaseTemplate
     .all();
 ```
 
-Reactive thay đổi cách trả và xử lý kết quả (`Flux`/`Mono`), **không thay đổi quy tắc phân giải keyspace của SQL++**. Câu query vẫn cần chỉ mục và quyền thích hợp; việc tạo publisher chưa đồng nghĩa thao tác đã hoàn tất.
+Reactive changes how results are returned and consumed (`Flux`/`Mono`), **not SQL++ keyspace resolution rules**. Queries still need proper indexes and permissions; creating a publisher does not mean the operation has executed.
 
-## 9. Trường hợp đặc biệt: collection mặc định và truy vấn legacy
+## 9. Special Case: Default Collection and Legacy Queries
 
-Trong Couchbase, collection mặc định thuộc scope mặc định:
+In Couchbase, the default collection lives inside the default scope:
 
 ```text
 shop._default._default
 ```
 
-Để tránh phụ thuộc vào ngữ cảnh, có thể viết rõ:
+To avoid relying on context, write it explicitly:
 
 ```sql
 SELECT META(d).id AS documentId, d.status
 FROM `shop`.`_default`.`_default` AS d;
 ```
 
-Vì lý do tương thích với các phiên bản cũ, một số truy vấn còn dùng **chỉ tên bucket** để tham chiếu collection mặc định:
+For backward compatibility with older versions, some queries use **only the bucket name** to reference the default collection:
 
 ```sql
--- Cú pháp legacy khi query context KHÔNG được đặt
+-- Legacy syntax when query context is NOT set
 SELECT META(d).id AS documentId, d.status
 FROM `shop` AS d;
 ```
 
-Theo tài liệu Couchbase, cú pháp bucket-only tương thích legacy này yêu cầu **không đặt query context**. Khi Workbench hoặc `cbq` đang có query context, nên dùng đường dẫn đầy đủ thay vì cố dự đoán cách engine phân giải tên bucket.
+According to Couchbase documentation, this legacy bucket-only syntax requires **no query context to be set**. When Workbench or `cbq` has an active query context, use the full path instead of trying to guess how the engine resolves a bare bucket name.
 
-**Không suy ra:** `shop.commerce._default` là collection mặc định của scope `commerce`. Scope do ứng dụng tạo không có collection `_default` hệ thống.
+**Do not assume:** `shop.commerce._default` is the default collection of the `commerce` scope. Application-created scopes do not have a system `_default` collection.
 
-## 10. Chỉ mục, quyền và tính nhất quán theo keyspace
+## 10. Indexes, Permissions, and Consistency by Keyspace
 
-### 10.1. Chỉ mục phải nằm trên collection được truy vấn
+### 10.1. Indexes Must Reside on the Queried Collection
 
-Giả sử câu SQL++ lọc theo `customerId` trong hai collection:
+Suppose SQL++ queries filter by `customerId` in two collections:
 
 ```sql
 CREATE INDEX ix_orders_customer
@@ -563,9 +563,9 @@ CREATE INDEX ix_history_customer
 ON `shop`.`archive`.`orders_history`(customerId);
 ```
 
-Dù hai truy vấn có cùng điều kiện `WHERE customerId = ...`, chúng **không chia sẻ chỉ mục** giữa collection. Nếu đổi query context từ `shop.commerce` sang `shop.archive` nhưng vẫn dùng tên collection cũ, query còn có thể không phân giải được keyspace.
+Even if both queries share the same `WHERE customerId = ...` predicate, they **do not share indexes** across collections. Switching the query context from `shop.commerce` to `shop.archive` while keeping an old collection name can also prevent the keyspace from resolving altogether.
 
-Sử dụng `EXPLAIN` để xem kế hoạch trên đúng collection:
+Use `EXPLAIN` to inspect the query plan on the exact collection:
 
 ```sql
 EXPLAIN
@@ -574,19 +574,19 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE o.customerId = "customer::42";
 ```
 
-Cần lưu ý các truy vấn Spring Data có thể phát sinh thêm điều kiện lọc kiểu document; thiết kế index dựa trên câu SQL++ cuối cùng chứ không chỉ một mẫu truy vấn minh họa.
+Keep in mind that Spring Data queries may add extra document-type filter predicates; design indexes based on the final SQL++ statement rather than a simplified illustrative query.
 
-### 10.2. Query context không cấp quyền
+### 10.2. Query Context Does Not Grant Permissions
 
-Tài khoản chạy truy vấn phải được cấp các quyền cần thiết cho Query Service và collection thực tế. Một câu query dùng keyspace đầy đủ có thể đọc scope khác với context nếu tài khoản có quyền, còn nếu không có quyền thì truy vấn thất bại.
+The account running the query must have the necessary permissions on the Query Service and the target collection. A query using a full keyspace can read a scope outside the context if the account has permissions, whereas without permissions the query fails.
 
-Do đó, query context **không phải ranh giới bảo mật**. Trong hệ thống nhiều tenant, cần kiểm soát tenant được phép truy cập tại service và cấp RBAC tối thiểu, không chỉ dựa vào lựa chọn dropdown hoặc chuỗi context.
+Therefore, query context is **not a security boundary**. In multi-tenant systems, enforce tenant access control in the service layer and apply least-privilege RBAC, rather than relying on dropdown selections or context strings.
 
-### 10.3. Scan consistency và truy vấn ngay sau ghi
+### 10.3. Scan Consistency and Querying Immediately After a Write
 
-Ghi document bằng KV, ví dụ `collection.upsert(...)` hoặc `repository.save(...)`, có thể thành công trước khi secondary index phản ánh mutation. Nếu sau đó truy vấn bằng SQL++, kết quả có thể tạm thời chưa chứa document mới.
+A KV write, such as `collection.upsert(...)` or `repository.save(...)`, can succeed before the secondary index reflects the mutation. If a SQL++ query runs immediately afterward, results might temporarily omit the new document.
 
-Với Java SDK, có thể yêu cầu index bắt kịp trước khi chạy truy vấn:
+With the Java SDK, you can require the index to catch up before executing the query:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -600,46 +600,46 @@ QueryResult result = commerce.query(
 );
 ```
 
-`REQUEST_PLUS` có thể tăng độ trễ; chỉ chọn khi yêu cầu nghiệp vụ cần mức nhất quán đó. Nếu `findById` theo KV nhìn thấy document nhưng SQL++ chưa thấy, kiểm tra cả **query context**, **keyspace**, **index** và **scan consistency** trước khi kết luận dữ liệu bị mất.
+`REQUEST_PLUS` can increase latency; choose it only when business requirements demand that level of consistency. If KV `findById` finds the document while SQL++ misses it, check **query context**, **keyspace**, **indexes**, and **scan consistency** before assuming data is lost.
 
-### 10.4. Liên hệ TTL, CAS và giao dịch
+### 10.4. Relation to TTL, CAS, and Transactions
 
-- **TTL/expiry:** là thuộc tính vòng đời document hoặc chính sách liên quan; thay query context không gia hạn hay chuyển expiry.
-- **CAS:** gắn với phiên bản document cụ thể tại collection cụ thể; hai document trùng ID ở hai nơi không có CAS chung.
-- **Giao dịch:** truy vấn trong transaction phải sử dụng API transaction tương ứng của Couchbase/Spring Data; không được thay bằng những lệnh `scope.query` độc lập nếu cần ngữ nghĩa nguyên tử của transaction.
-- **Migration:** đổi context hoặc sửa `FROM` không tự chuyển document cũ sang collection mới. Phải thực hiện quy trình sao chép/move và xác minh riêng.
+- **TTL/expiry:** a document lifecycle attribute or related policy; changing query context does not extend or transfer expiry.
+- **CAS:** tied to a specific document version in a specific collection; two documents sharing an ID in two locations do not share CAS.
+- **Transactions:** queries inside a transaction must use the corresponding Couchbase/Spring Data transaction APIs; never replace them with standalone `scope.query` calls if transactional atomicity is required.
+- **Migration:** changing the context or editing `FROM` does not move old documents to a new collection. A separate copy/move and verification workflow is required.
 
-## 11. Chẩn đoán lỗi thực tế
+## 11. Practical Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `FROM orders` chạy trong Workbench nhưng lỗi trong Java SDK. | Workbench có query context, `cluster.query` không được truyền context. | Dùng đường dẫn đầy đủ, `scope.query` hoặc truyền context đúng cho lệnh Java. |
-| Truy vấn trả dữ liệu archive thay vì current. | Query context chọn `shop.archive` và tên collection rút gọn phù hợp archive. | In/log context của yêu cầu và keyspace trong `FROM`. |
-| Đổi query context nhưng câu SQL++ vẫn đọc collection cũ. | `FROM` đã chứa đường dẫn đầy đủ. | Kiểm tra SQL++; context chỉ tác động lên tham chiếu rút gọn. |
-| `FROM shop` không hoạt động khi Workbench có context. | Dùng bucket-only legacy khi query context đã đặt. | Bỏ context hoặc dùng `shop._default._default` đầy đủ. |
-| `scope.query("FROM orders ...")` báo keyspace không tồn tại. | Collection `orders` không có trong scope được chọn. | Kiểm tra `Bucket.scope` và collection trong scope đó. |
-| Truy vấn SQL++ thất bại nhưng `collection.get(id)` hoạt động. | Thiếu index hoặc quyền Query, dù KV theo key thành công. | Xem lỗi Query Service và index/RBAC của collection đích. |
-| Repository có `@Scope` mới nhưng `@Query` vẫn đọc nơi cũ. | `@Query` hardcode `FROM` hoặc template/fluent có override. | Kiểm tra chuỗi SQL++ cuối cùng và thứ tự ưu tiên của Spring Data. |
-| Sau `save`, SQL++ chưa nhìn thấy document mới. | Secondary index chưa cập nhật tới mutation. | Kiểm tra bằng KV, sau đó xét scan consistency. |
-| Dùng `$collection` trong `FROM` không hoạt động. | Query parameter thường dùng cho **giá trị**, không dùng tùy ý làm tên keyspace. | Chọn keyspace từ allowlist và parameter hóa điều kiện `WHERE`. |
-| Truy vấn cross-scope bị từ chối. | Quyền tài khoản không bao phủ collection được tham chiếu. | Rà soát quyền Query/Read theo collection thực tế. |
+| `FROM orders` runs in Workbench but fails in the Java SDK. | Workbench has a query context, while `cluster.query` did not receive one. | Use the full path, `scope.query`, or pass context properly on the Java call. |
+| Query returns archive data instead of active data. | Query context selects `shop.archive` and the shorthand collection matches archive. | Log/print the request context and keyspace in `FROM`. |
+| Changing query context still leaves SQL++ reading the old collection. | `FROM` already contains a full path. | Inspect the SQL++; context only affects shorthand references. |
+| `FROM shop` fails when Workbench has a context selected. | Using legacy bucket-only syntax while a query context is set. | Clear the context or write the full `shop._default._default`. |
+| `scope.query("FROM orders ...")` reports keyspace not found. | Collection `orders` does not exist inside the selected scope. | Check `Bucket.scope` and collections within that scope. |
+| SQL++ query fails while `collection.get(id)` works. | Missing index or Query permission, even though key-based KV succeeds. | Inspect Query Service errors and target collection indexes/RBAC. |
+| Repository has a new `@Scope`, yet `@Query` still reads the old target. | `@Query` hardcodes `FROM` or template/fluent overrides it. | Inspect the final SQL++ string and Spring Data precedence order. |
+| After `save`, SQL++ does not yet see the new document. | Secondary index has not caught up with the mutation. | Verify via KV by ID, then check scan consistency. |
+| Using `$collection` in `FROM` does not work. | Query parameters are generally for **values**, not arbitrary keyspace names. | Pick the keyspace from an allowlist and parameterize `WHERE` filters. |
+| Cross-scope query is rejected. | Account permissions do not cover the referenced collection. | Review Query/Read permissions per actual collection. |
 
-### Quy trình kiểm tra có thứ tự
+### Ordered Troubleshooting Process
 
-1. **Ghi lại câu SQL++ thực tế**, không chỉ tên phương thức repository.
-2. **Kiểm tra `FROM`/`JOIN`:** tên collection rút gọn hay đường dẫn đầy đủ?
-3. **Kiểm tra query context của đúng nơi chạy:** Workbench, `cbq`, `scope.query`, `cluster.query`, Spring Data hay một API riêng.
-4. **Xác định keyspace cuối cùng:** ghép đúng bucket, scope và collection.
-5. **Xác nhận tài nguyên tồn tại:** tên chính xác và phân biệt scope/collection `_default`.
-6. **Xác minh chỉ mục và quyền** trên keyspace đã xác định.
-7. **Kiểm tra tính nhất quán** nếu vừa ghi xong mà SQL++ chưa thấy kết quả.
-8. **Đối chiếu KV theo ID** để xác minh document thực sự nằm ở collection nào.
+1. **Capture the actual SQL++ statement**, not just the repository method name.
+2. **Inspect `FROM`/`JOIN`:** shorthand collection name or full path?
+3. **Check the query context of the execution environment:** Workbench, `cbq`, `scope.query`, `cluster.query`, Spring Data, or a custom API.
+4. **Determine the final keyspace:** assemble the exact bucket, scope, and collection.
+5. **Confirm resources exist:** exact names and distinction of `_default` scope/collection.
+6. **Verify indexes and permissions** on the identified keyspace.
+7. **Check consistency** if a write just happened and SQL++ does not see the result yet.
+8. **Cross-check via KV by ID** to confirm which collection actually holds the document.
 
-## 12. Tình huống thiết kế: ứng dụng có current và archive
+## 12. Design Scenario: Application with Active and Archive Data
 
-Dịch vụ bán hàng lưu đơn hàng hiện hành ở `shop.commerce.orders` và dữ liệu lịch sử ở `shop.archive.orders_history`. Cần một cách truy vấn dễ theo dõi và giảm nguy cơ đọc nhầm nơi.
+An e-commerce service stores active orders in `shop.commerce.orders` and historical data in `shop.archive.orders_history`. We need an approach that makes queries easy to trace and reduces the risk of reading from the wrong place.
 
-**Phương án A – đường dẫn đầy đủ trong SQL++ điều tra/vận hành:**
+**Option A – full paths in investigative/operational SQL++:**
 
 ```sql
 SELECT META(o).id AS documentId, o.status
@@ -651,9 +651,9 @@ FROM `shop`.`archive`.`orders_history` AS h
 WHERE h.customerId = "customer::42";
 ```
 
-Câu lệnh tự mô tả nguồn dữ liệu, phù hợp khi chạy trực tiếp trên nhiều môi trường hoặc audit.
+Statements are self-describing, ideal for running directly across environments or audits.
 
-**Phương án B – đặt context trong Java SDK theo mục đích nghiệp vụ:**
+**Option B – setting context in the Java SDK by business purpose:**
 
 ```java
 Scope currentScope = cluster.bucket("shop").scope("commerce");
@@ -676,57 +676,56 @@ QueryResult archived = historyScope.query(
 );
 ```
 
-Mỗi lời gọi dùng context của scope object; tên collection ngắn và tường minh theo nghiệp vụ. Lựa chọn context trong SDK không tự ảnh hưởng repository Spring Data đang có cấu hình riêng.
+Each call uses the scope object's context; collection names are short and domain-explicit. SDK context choices do not affect separately configured Spring Data repositories.
 
-**Phương án C – Spring Data mapping:** repository/Template chọn scope và collection qua annotation hoặc fluent API; câu `@Query` tùy chỉnh dùng SpEL khi cần bám theo mapping. Phương án này hữu ích khi muốn sử dụng Spring Data converter, entity mapping, repository query và reactive API thống nhất.
+**Option C – Spring Data mapping:** repositories/Templates choose scope and collection via annotations or fluent APIs; custom `@Query` methods use SpEL when they need to follow mapping. This option works well when you want unified Spring Data converters, entity mapping, repository queries, and reactive APIs.
 
-Trong mọi phương án, cần tạo index cho từng collection, kiểm tra quyền theo phạm vi và xử lý riêng quy trình di chuyển dữ liệu giữa current/archive.
+In all options, create indexes per collection, verify scoped permissions, and handle data migration between current/archive separately.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Query context là `shop.commerce`. Câu `SELECT ... FROM `orders`` đọc ở đâu?
+**Question 1.** The query context is `shop.commerce`. Where does `SELECT ... FROM `orders`` read from?
 
-**Đáp án:** `shop.commerce.orders`, nếu collection đó tồn tại và tài khoản có quyền.
+**Answer:** `shop.commerce.orders`, provided that collection exists and the account has permissions.
 
-**Câu 2.** Query context là `shop.archive`. Câu `SELECT ... FROM `shop`.`commerce`.`orders`` đọc ở đâu?
+**Question 2.** The query context is `shop.archive`. Where does `SELECT ... FROM `shop`.`commerce`.`orders`` read from?
 
-**Đáp án:** Vẫn là `shop.commerce.orders`. Keyspace đầy đủ không bị context đổi sang archive.
+**Answer:** Still `shop.commerce.orders`. A full keyspace is not redirected to archive by the context.
 
-**Câu 3.** Query context là `shop.archive` và scope đó chỉ có `orders_history`. Câu `FROM `orders`` có tự tìm `orders_history` không?
+**Question 3.** The query context is `shop.archive`, and that scope only contains `orders_history`. Does `FROM `orders`` automatically find `orders_history`?
 
-**Đáp án:** Không. Nó thử phân giải `shop.archive.orders`; cần sửa tên collection hoặc đổi context.
+**Answer:** No. It attempts to resolve `shop.archive.orders`; you must fix the collection name or change the context.
 
-**Câu 4.** Câu `FROM `shop`` để đọc collection mặc định có nên dùng khi Workbench đang đặt query context không?
+**Question 4.** Should `FROM `shop`` be used to read the default collection while Query Workbench has an active query context?
 
-**Đáp án:** Không. Với cú pháp legacy bucket-only, nên bỏ context hoặc viết đầy đủ `shop._default._default`.
+**Answer:** No. With legacy bucket-only syntax, clear the context or write the full `shop._default._default`.
 
-**Câu 5.** Java SDK gọi `scope.query("SELECT ... FROM orders")` và `cluster.query("SELECT ... FROM orders")` có luôn tương đương không?
+**Question 5.** Are Java SDK calls `scope.query("SELECT ... FROM orders")` and `cluster.query("SELECT ... FROM orders")` always equivalent?
 
-**Đáp án:** Không. `scope.query` mang query context của scope, còn `cluster.query` cần keyspace đầy đủ hoặc query context được truyền phù hợp.
+**Answer:** No. `scope.query` carries the scope's query context, whereas `cluster.query` requires a full keyspace or an explicitly passed query context.
 
-**Câu 6.** Chỉ mục `customerId` trên `shop.commerce.orders` có tự dùng được cho `shop.archive.orders_history` không?
+**Question 6.** Can a `customerId` index on `shop.commerce.orders` be used automatically for `shop.archive.orders_history`?
 
-**Đáp án:** Không. Index là theo collection, cần index thích hợp trên collection lịch sử.
+**Answer:** No. Indexes are per collection; an appropriate index is required on the history collection.
 
-**Câu 7.** Đổi context từ `shop.commerce` sang `shop.archive` có tự chuyển đơn hàng hoặc thay CAS/TTL không?
+**Question 7.** Does changing the context from `shop.commerce` to `shop.archive` automatically move orders or change CAS/TTL?
 
-**Đáp án:** Không. Context chỉ ảnh hưởng cách phân giải keyspace của câu SQL++; thao tác dữ liệu, expiry và CAS là những vấn đề riêng.
+**Answer:** No. Context only affects how SQL++ resolves keyspaces; data operations, expiry, and CAS are separate concerns.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Keyspace đầy đủ:** `bucket.scope.collection` (namespace `default:` có thể được viết tường minh). Nó xác định collection trực tiếp.
-- **Query context:** chỉ rõ bucket và scope dùng để phân giải tên collection rút gọn trong SQL++.
-- **Đường dẫn đầy đủ thắng context:** đổi context không đổi `FROM` đã viết đầy đủ.
-- **Ở SDK:** `scope.query` có context của scope; `cluster.query` thường dùng keyspace đầy đủ hoặc query_context được truyền rõ.
-- **Ở Spring Data:** annotation, repository, Template và SpEL chọn keyspace theo cơ chế framework; kiểm tra riêng các câu SQL++ tự viết có `FROM` cứng.
-- **Về vận hành:** query context không tạo tài nguyên, không cấp quyền, không chuyển dữ liệu và không thay thế chỉ mục/scan consistency.
+- **Full keyspace:** `bucket.scope.collection` (namespace `default:` may be written explicitly). It identifies the collection directly.
+- **Query context:** specifies the bucket and scope used to resolve shorthand collection names in SQL++.
+- **Full paths beat context:** changing the context does not alter an already fully qualified `FROM` clause.
+- **In the SDK:** `scope.query` carries the scope's context; `cluster.query` generally uses a full keyspace or an explicitly passed `query_context`.
+- **In Spring Data:** annotations, repositories, Templates, and SpEL select the keyspace via framework mechanisms; inspect custom SQL++ statements with hardcoded `FROM` clauses separately.
+- **Operationally:** query context does not create resources, grant permissions, move data, or replace indexes/scan consistency.
 
-## Tài liệu tham khảo
+## References
 
-- [Couchbase SQL++ — Queries and Results](https://docs.couchbase.com/server/current/n1ql/n1ql-intro/queriesandresults.html): keyspace reference, query context và cú pháp legacy.
-- [Couchbase — Read Data and Return Results](https://docs.couchbase.com/server/current/guides/select.html): query context chỉ phân giải partial keyspace, không thay đổi keyspace đầy đủ.
-- [Couchbase — Run Your First SQL++ Query](https://docs.couchbase.com/server/current/getting-started/try-a-query.html): cấu hình context trong cbq và Query Workbench.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `scope.query`, `cluster.query`, tham số và scan consistency.
-- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, SpEL và query derivation.
-- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): mapping scope/collection và thứ tự ưu tiên các API.
-
+- [Couchbase SQL++ — Queries and Results](https://docs.couchbase.com/server/current/n1ql/n1ql-intro/queriesandresults.html): keyspace references, query context, and legacy syntax.
+- [Couchbase — Read Data and Return Results](https://docs.couchbase.com/server/current/guides/select.html): query context resolves only partial keyspaces and does not alter full keyspaces.
+- [Couchbase — Run Your First SQL++ Query](https://docs.couchbase.com/server/current/getting-started/try-a-query.html): configuring context in `cbq` and Query Workbench.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `scope.query`, `cluster.query`, parameters, and scan consistency.
+- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, SpEL, and query derivation.
+- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): scope/collection mapping and API precedence order.

@@ -1,62 +1,62 @@
-# Kiểm thử add, get, clear bằng repository trong bộ nhớ trong Spring AI
+# Testing add, get, and clear with an In-Memory Repository in Spring AI
 
-## 1. Tình huống: làm sao biết chatbot thực sự nhớ đúng?
+## 1. Scenario: how do you know the chatbot actually remembers correctly?
 
-Bạn đang xây dựng một trợ lý học Java với `ChatClient` và `MessageChatMemoryAdvisor`. Sau hai lượt hỏi–đáp, bạn muốn chắc chắn rằng:
+You are building a Java learning assistant with `ChatClient` and `MessageChatMemoryAdvisor`. After two question–answer turns, you want to be sure that:
 
-- Lượt mới được **thêm đúng conversation**.
-- `get` trả lại message theo **đúng thứ tự và vai trò**.
-- `clear` chỉ xóa cuộc trò chuyện được chọn.
-- Những cuộc trò chuyện khác không bị lẫn dữ liệu.
-- Cửa sổ `MessageWindowChatMemory` loại thông điệp cũ theo chính sách.
-- Test không cần gọi ChatModel bên ngoài, không cần API key và không cần cài cơ sở dữ liệu.
+- New turns are **added to the right conversation**.
+- `get` returns messages in the **right order and roles**.
+- `clear` deletes only the selected conversation.
+- Other conversations do not leak or mix data.
+- The `MessageWindowChatMemory` window evicts old messages according to policy.
+- Tests do not need to call an external ChatModel, do not need an API key, and do not need a database installed.
 
-Giải pháp phù hợp là tạo một `InMemoryChatMemoryRepository` riêng cho mỗi bài test, dùng `MessageWindowChatMemory` làm đối tượng cần kiểm thử rồi gọi trực tiếp `add`, `get`, `clear`.
+The right solution is to create a separate `InMemoryChatMemoryRepository` for each test, use `MessageWindowChatMemory` as the system under test, and call `add`, `get`, and `clear` directly.
 
-Đây là bài **“Kiểm thử add, get, clear bằng repository trong bộ nhớ”** thuộc chương **Kiểm thử** của module **SPRING_AI_MEMORY_ADVISORS**. Phạm vi module là học quản lý ngữ cảnh hội thoại trong Spring AI bằng `ChatMemory`, `ChatMemoryRepository` và các Advisor gắn với `ChatClient`; thực hành lưu/truy xuất message, giới hạn cửa sổ ngữ cảnh, kết hợp bộ nhớ ngữ nghĩa từ Vector Store, đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán.
+This lesson is **“Testing add, get, and clear with an in-memory repository”** in the **Testing** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module scope covers managing conversational context in Spring AI using `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient`; practicing storing/retrieving messages, bounding the context window, combining semantic memory from a Vector Store, and controlling privacy, cost, and consistency.
 
-**Trọng tâm:** kiểm thử **hợp đồng memory cục bộ** bằng repository trong bộ nhớ. Đây là nền móng để sau đó kiểm thử Advisor hoặc database bền vững; không nên đưa ChatModel vào mọi test của `ChatMemory`.
+**Focus:** testing the **local memory contract** with an in-memory repository. This is the foundation before later testing Advisors or durable databases; you should not put a ChatModel into every `ChatMemory` test.
 
-### Kết quả học tập
+### Learning outcomes
 
-Hoàn thành bài, bạn có thể:
+After completing this lesson, you can:
 
-1. Tạo `InMemoryChatMemoryRepository` và `MessageWindowChatMemory` đúng package/API Spring AI.
-2. Viết JUnit 5 test cho `add(String, Message)` và `add(String, List<Message>)`.
-3. Kiểm tra `get` bằng cả **số lượng, nội dung, role và thứ tự**.
-4. Viết test cho `clear`, bao gồm sự cô lập giữa các `conversationId`.
-5. Phân biệt `ChatMemory.add(...)` (chính sách memory) với `ChatMemoryRepository.saveAll(...)` (ghi thay thế trạng thái).
-6. Kiểm thử `SystemMessage` mới nhất và eviction theo ranh giới lượt, theo phiên bản hỗ trợ.
-7. Tránh test phụ thuộc dữ liệu cũ, kết quả ngẫu nhiên, API model và độ bền không tồn tại của kho in-memory.
-8. Biết khi nào cần thêm integration test với `ChatClient`, repository database thực và vector memory.
+1. Create `InMemoryChatMemoryRepository` and `MessageWindowChatMemory` using the correct Spring AI packages and APIs.
+2. Write JUnit 5 tests for `add(String, Message)` and `add(String, List<Message>)`.
+3. Verify `get` by **count, content, role, and order**.
+4. Write tests for `clear`, including isolation between `conversationId` values.
+5. Distinguish `ChatMemory.add(...)` (memory policy) from `ChatMemoryRepository.saveAll(...)` (state replacement write).
+6. Test latest `SystemMessage` handling and turn-boundary eviction, according to the supported version.
+7. Avoid tests that depend on stale data, non-deterministic results, model APIs, and non-existent durability of an in-memory store.
+8. Know when to add integration tests with `ChatClient`, a real database repository, and vector memory.
 
-## 2. Phân biệt ba thứ đang kiểm thử
+## 2. Distinguishing the three things being tested
 
 ```mermaid
 flowchart TD
     T[JUnit 5 test] --> M[ChatMemory: MessageWindowChatMemory]
-    M --> P[Chính sách giới hạn cửa sổ]
+    M --> P[Window limit policy]
     P --> R[ChatMemoryRepository: InMemoryChatMemoryRepository]
-    R --> H[(ConcurrentHashMap trong JVM)]
-    A[MessageChatMemoryAdvisor] -. "Chỉ dùng ở integration test" .-> M
-    C[ChatClient] -. "Test riêng khi cần" .-> A
-    L[ChatModel] -. "Không cần cho add/get/clear unit tests" .-> C
+    R --> H[(ConcurrentHashMap in JVM)]
+    A[MessageChatMemoryAdvisor] -. "Only used in integration tests" .-> M
+    C[ChatClient] -. "Test separately when needed" .-> A
+    L[ChatModel] -. "Not needed for add/get/clear unit tests" .-> C
 ```
 
-| Thành phần | Vai trò | Ta xác minh gì? |
+| Component | Role | What do we verify? |
 | --- | --- | --- |
-| `ChatMemory` | Hợp đồng quản lý lịch sử theo conversation ID | `add`, `get`, `clear` và quy tắc nhớ |
-| `MessageWindowChatMemory` | Implementation giới hạn cửa sổ message | Khi thêm nhiều message, phần nào còn lại |
-| `ChatMemoryRepository` | Giao diện lưu/truy xuất trạng thái memory | `findByConversationId`, `saveAll`, `deleteByConversationId` |
-| `InMemoryChatMemoryRepository` | Implementation repository lưu trong RAM | Test nhanh, độc lập với JDBC/Mongo/Redis |
-| `MessageChatMemoryAdvisor` | Tự nạp/ghi history khi `ChatClient` chạy | Test integration của Advisor, không phải unit test repository |
-| `ChatClient`/`ChatModel` | Chuẩn bị prompt/gọi model | Test riêng cho việc truyền `conversationId` và thực tế model nhận gì |
+| `ChatMemory` | History management contract by conversation ID | `add`, `get`, `clear`, and memory rules |
+| `MessageWindowChatMemory` | Message window-limiting implementation | When many messages are added, which ones remain |
+| `ChatMemoryRepository` | Memory state persistence/retrieval interface | `findByConversationId`, `saveAll`, `deleteByConversationId` |
+| `InMemoryChatMemoryRepository` | RAM-backed repository implementation | Fast tests, independent of JDBC/Mongo/Redis |
+| `MessageChatMemoryAdvisor` | Automatically loads/saves history when `ChatClient` runs | Advisor integration tests, not repository unit tests |
+| `ChatClient`/`ChatModel` | Prepares prompts/calls the model | Separate tests for passing `conversationId` and what the model actually receives |
 
-**Không nên gọi tất cả là “kiểm thử memory” rồi dùng cùng một assertion.** Test trực tiếp repository chủ yếu xác minh *storage contract*; test qua `MessageWindowChatMemory` xác minh *chính sách*; test qua `ChatClient` xác minh *hành vi Advisor chain*.
+**Do not lump everything together as “memory testing” and use the same assertion.** Testing the repository directly mainly verifies the *storage contract*; testing via `MessageWindowChatMemory` verifies the *policy*; testing via `ChatClient` verifies the *Advisor chain behavior*.
 
-## 3. Các API Spring AI cần biết
+## 3. Spring AI APIs you need to know
 
-Theo Javadoc dòng `ChatMemory` legacy, các method chính:
+According to the legacy `ChatMemory` Javadoc, the main methods are:
 
 ```java
 public interface ChatMemory {
@@ -67,9 +67,9 @@ public interface ChatMemory {
 }
 ```
 
-Đây là **chữ ký rút gọn** để giải thích, không phải mã thay thế file interface của thư viện. `add(id, Message)` là overload mặc định giúp thêm một message; implementation chính xử lý `List<Message>`.
+This is an **abbreviated signature** for explanation, not replacement code for the library interface file. `add(id, Message)` is a default overload for adding a single message; the main implementation handles `List<Message>`.
 
-Ở tầng repository:
+At the repository layer:
 
 ```java
 public interface ChatMemoryRepository {
@@ -80,16 +80,16 @@ public interface ChatMemoryRepository {
 }
 ```
 
-Phân biệt quan trọng:
+Key distinction:
 
-- `ChatMemory.add` có ý nghĩa **thêm message theo chính sách nhớ**.
-- `ChatMemoryRepository.saveAll` có ý nghĩa **thay toàn bộ danh sách đang lưu của conversation bằng danh sách cung cấp**, không phải append.
-- `ChatMemory.get` trả **những gì policy đang giữ**, không nhất thiết toàn transcript.
-- `ChatMemory.clear` xóa memory theo đúng ID tại backend tương ứng.
+- `ChatMemory.add` means **add messages according to the memory policy**.
+- `ChatMemoryRepository.saveAll` means **replace the entire stored list for the conversation with the provided list**, not append.
+- `ChatMemory.get` returns **what the policy currently retains**, not necessarily the full transcript.
+- `ChatMemory.clear` deletes memory for that exact ID in the corresponding backend.
 
-### Import đúng package
+### Importing the right packages
 
-Ở dòng API Spring AI 2.1 đang được tài liệu/Javadoc mô tả:
+In the Spring AI 2.1 API line currently described in the docs/Javadoc:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -98,9 +98,9 @@ import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 ```
 
-**Đặc biệt:** `InMemoryChatMemoryRepository` và `ChatMemoryRepository` ở package `org.springframework.ai.chat.memory`, **không** phải `org.springframework.ai.chat.memory.repository`. Những backend JDBC/Mongo/Redis có package riêng dưới `...memory.repository...`, vì vậy rất dễ nhầm.
+**Important:** `InMemoryChatMemoryRepository` and `ChatMemoryRepository` live in the `org.springframework.ai.chat.memory` package, **not** `org.springframework.ai.chat.memory.repository`. JDBC/Mongo/Redis backends have their own packages under `...memory.repository...`, so it is easy to mix them up.
 
-Các import message thông dụng:
+Common message imports:
 
 ```java
 import org.springframework.ai.chat.messages.Message;
@@ -109,40 +109,40 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 ```
 
-## 4. Vì sao chọn repository trong bộ nhớ cho unit test?
+## 4. Why choose an in-memory repository for unit tests?
 
-`InMemoryChatMemoryRepository` lưu dữ liệu bằng `ConcurrentHashMap` trong JVM, không cần database độc lập.
+`InMemoryChatMemoryRepository` stores data using a `ConcurrentHashMap` inside the JVM, without needing a separate database.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Nhanh, khởi tạo trực tiếp bằng `new`.
-- Không yêu cầu Docker, Flyway, JDBC URL hay API key.
-- Mỗi test có thể tạo repository mới để giữ dữ liệu độc lập.
-- Có thể đọc trạng thái repository ngay sau `ChatMemory.add/get/clear`.
-- Phù hợp cho những case chức năng mang tính xác định.
+- Fast, instantiated directly with `new`.
+- Requires no Docker, Flyway, JDBC URL, or API key.
+- Each test can create a fresh repository to keep data isolated.
+- You can inspect repository state immediately after `ChatMemory.add/get/clear`.
+- Well suited for deterministic functional test cases.
 
-**Giới hạn:**
+**Limitations:**
 
-- Dữ liệu **mất khi JVM/process kết thúc**.
-- Không kiểm tra SQL transaction, persistence qua restart, TTL của Redis, schema Mongo hoặc cơ chế replication.
-- `ConcurrentHashMap` không tự biến toàn bộ chuỗi read–modify–write thành atomic transaction.
-- Không chứng minh hành vi serializer/tool messages của một repository khác.
-- Không kiểm thử security authorization nếu ứng dụng chưa dựng lớp phân quyền.
-- Không dùng để khẳng định hiệu năng production hoặc độ bền backup.
+- Data is **lost when the JVM/process exits**.
+- Does not test SQL transactions, persistence across restarts, Redis TTL, Mongo schemas, or replication mechanisms.
+- `ConcurrentHashMap` does not automatically turn an entire read–modify–write sequence into an atomic transaction.
+- Does not prove the serializer/tool-message behavior of another repository.
+- Does not test security authorization if the application has not built an access-control layer.
+- Must not be used to claim production performance or backup durability.
 
-Vì vậy test in-memory là **tầng đầu tiên**, không phải phương pháp kiểm chứng thay thế mọi backend.
+Therefore, in-memory tests are the **first layer**, not a verification method that replaces all backends.
 
-## 5. Chuẩn bị dependency và môi trường test
+## 5. Preparing dependencies and the test environment
 
-Cần một dự án Java tương thích với phiên bản Spring AI mà bạn đang dùng, JUnit Jupiter và những class memory từ Spring AI dependency đã được đưa vào classpath.
+You need a Java project compatible with the Spring AI version you are using, JUnit Jupiter, and the memory classes from the Spring AI dependency already on the classpath.
 
-Ví dụ phần khai báo test của Maven:
+Example Maven test dependency snippet:
 
 ```xml
 <dependencies>
-    <!-- Ứng dụng đã khai báo Spring AI dependency chứa ChatMemory,
-         MessageWindowChatMemory và InMemoryChatMemoryRepository,
-         sử dụng version được Spring AI BOM quản lý. -->
+    <!-- The application already declares the Spring AI dependency containing ChatMemory,
+         MessageWindowChatMemory, and InMemoryChatMemoryRepository,
+         using the version managed by the Spring AI BOM. -->
 
     <dependency>
         <groupId>org.junit.jupiter</groupId>
@@ -152,22 +152,22 @@ Ví dụ phần khai báo test của Maven:
 </dependencies>
 ```
 
-Với Spring Boot thường có thể dùng `spring-boot-starter-test` để nhận JUnit 5 và các thư viện kiểm thử cần thiết. Dự án phải đồng bộ phiên bản Java/Spring Boot/Spring AI BOM; không ghép riêng JAR từ những dòng API khác nhau.
+With Spring Boot you can usually use `spring-boot-starter-test` to get JUnit 5 and the required testing libraries. The project must keep Java/Spring Boot/Spring AI BOM versions aligned; do not mix JARs from different API lines.
 
-**Không cần `@SpringBootTest` chỉ để kiểm thử `add/get/clear`**. Các test ở bài này khởi tạo trực tiếp object Java và không gọi model hay container Spring. Cách đó giúp bài test nhanh, tránh startup application context không cần thiết.
+**You do not need `@SpringBootTest` just to test `add/get/clear`**. The tests in this lesson instantiate Java objects directly and do not call a model or Spring container. That keeps tests fast and avoids unnecessary application context startup.
 
-Nếu IDE không nhận các class, trước tiên kiểm tra:
+If the IDE does not recognize the classes, first check:
 
-1. Phiên bản Spring AI và dependency trong dự án.
-2. Package import đúng như mục 3.
-3. Test source set và Maven Surefire/JUnit Platform.
-4. Có đang nâng lên nhánh API Session Memory thay cho legacy không?
+1. The Spring AI version and dependencies in the project.
+2. Package imports as shown in section 3.
+3. The test source set and Maven Surefire/JUnit Platform.
+4. Whether you are upgrading to the Session Memory API branch instead of legacy.
 
-Không sửa code theo tên class suy đoán khi IDE báo không có; hãy đọc Javadoc của BOM thực tế.
+Do not change code based on guessed class names when the IDE reports missing symbols; read the Javadoc for your actual BOM.
 
-## 6. Fixture chuẩn: tạo một repository mới cho mỗi test
+## 6. Standard fixture: create a fresh repository per test
 
-Sử dụng JUnit 5 `@BeforeEach`:
+Use JUnit 5 `@BeforeEach`:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -192,23 +192,23 @@ class ChatMemoryBasicsTest {
                 .build();
     }
 
-    // Các phương thức @Test sẽ nằm ở dưới.
+    // @Test methods go below.
 }
 ```
 
-### Vì sao không dùng một repository static cho cả test suite?
+### Why not use a single static repository for the whole test suite?
 
 ```java
-// KHÔNG NÊN trong bộ test cần độc lập dữ liệu.
+// NOT RECOMMENDED in a test suite that needs data isolation.
 static final ChatMemoryRepository SHARED =
         new InMemoryChatMemoryRepository();
 ```
 
-Các test chạy nối tiếp hoặc song song có thể dùng cùng conversation ID và làm ảnh hưởng nhau. Một test gọi `clear` có thể xóa dữ liệu test khác; một test kiểm tra eviction có thể dựa nhầm trên lịch sử đã được test trước thêm vào.
+Tests running sequentially or in parallel may reuse the same conversation ID and interfere with one another. One test calling `clear` can wipe another test's data; a test verifying eviction might accidentally rely on history added by a previous test.
 
-**Quy tắc:** tạo repository mới trong `@BeforeEach` hoặc ngay trong từng test. Không dựa vào thứ tự chạy test, không dùng dữ liệu thật và không dựa vào Spring context cache để coi RAM tự reset.
+**Rule:** create a new repository in `@BeforeEach` or directly inside each test. Do not rely on test execution order, do not use real user data, and do not rely on Spring context caching assuming RAM resets on its own.
 
-## 7. Bài test đầu tiên: add một UserMessage, rồi get
+## 7. First test: add a UserMessage, then get
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -234,32 +234,32 @@ class AddAndGetTest {
     void addSingleUserMessageThenGet() {
         String id = "test-add-one";
 
-        memory.add(id, new UserMessage("Xin chào Spring AI"));
+        memory.add(id, new UserMessage("Hello Spring AI"));
 
         List<Message> actual = memory.get(id);
 
         assertEquals(1, actual.size());
         assertInstanceOf(UserMessage.class, actual.get(0));
-        assertEquals("Xin chào Spring AI", actual.get(0).getText());
+        assertEquals("Hello Spring AI", actual.get(0).getText());
     }
 }
 ```
 
-**Ba assertion có ba nhiệm vụ khác nhau:**
+**Three assertions have three distinct responsibilities:**
 
-- `assertEquals(1, actual.size())` kiểm tra số message.
-- `assertInstanceOf(UserMessage.class, ...)` kiểm tra **vai trò**.
-- `assertEquals(..., getText())` kiểm tra **nội dung**.
+- `assertEquals(1, actual.size())` checks the message count.
+- `assertInstanceOf(UserMessage.class, ...)` checks the **role**.
+- `assertEquals(..., getText())` checks the **content**.
 
-Chỉ kiểm tra `getText()` mà không kiểm tra loại message có thể bỏ qua lỗi một assistant bị lưu sai thành user.
+Checking only `getText()` without checking the message type could miss a bug where an assistant message is mistakenly saved as a user message.
 
-### Test có cần ChatClient không?
+### Does the test need ChatClient?
 
-**Không.** Đây là test trực tiếp `ChatMemory`. Nếu bạn thêm `ChatClient`, stub model hoặc Advisor vào đây, test trở nên phức tạp mà không làm rõ contract `add/get`.
+**No.** This tests `ChatMemory` directly. If you add `ChatClient`, a stub model, or an Advisor here, the test becomes complex without clarifying the `add/get` contract.
 
-## 8. Kiểm thử add danh sách và giữ đúng trình tự
+## 8. Testing list addition and preserving exact order
 
-`ChatMemory.add(id, List<Message>)` thêm một nhóm message theo thứ tự đã cung cấp.
+`ChatMemory.add(id, List<Message>)` adds a group of messages in the provided order.
 
 ```java
 @Test
@@ -267,10 +267,10 @@ void addListPreservesUserAssistantOrder() {
     String id = "test-pair-order";
 
     memory.add(id, List.of(
-            new UserMessage("U1: Java là gì?"),
-            new AssistantMessage("A1: Java là một ngôn ngữ lập trình."),
-            new UserMessage("U2: Spring AI dùng để làm gì?"),
-            new AssistantMessage("A2: Tích hợp AI vào ứng dụng Spring.")
+            new UserMessage("U1: What is Java?"),
+            new AssistantMessage("A1: Java is a programming language."),
+            new UserMessage("U2: What is Spring AI used for?"),
+            new AssistantMessage("A2: Integrating AI into Spring applications.")
     ));
 
     List<Message> history = memory.get(id);
@@ -278,33 +278,33 @@ void addListPreservesUserAssistantOrder() {
     assertEquals(4, history.size());
 
     assertInstanceOf(UserMessage.class, history.get(0));
-    assertEquals("U1: Java là gì?", history.get(0).getText());
+    assertEquals("U1: What is Java?", history.get(0).getText());
 
     assertInstanceOf(AssistantMessage.class, history.get(1));
     assertEquals(
-            "A1: Java là một ngôn ngữ lập trình.",
+            "A1: Java is a programming language.",
             history.get(1).getText()
     );
 
     assertInstanceOf(UserMessage.class, history.get(2));
-    assertEquals("U2: Spring AI dùng để làm gì?",
+    assertEquals("U2: What is Spring AI used for?",
             history.get(2).getText());
 
     assertInstanceOf(AssistantMessage.class, history.get(3));
     assertEquals(
-            "A2: Tích hợp AI vào ứng dụng Spring.",
+            "A2: Integrating AI into Spring applications.",
             history.get(3).getText()
     );
 }
 ```
 
-Đoạn test giả định `memory` là fixture ở mục 6 (hoặc biến tương đương trong lớp test hiện tại).
+This snippet assumes `memory` is the fixture from section 6 (or an equivalent field in the current test class).
 
-**Điểm cần nhớ:** repository trả danh sách theo trật tự hội thoại, không phải theo mức độ liên quan semantic như Vector Store. Đảo vị trí U2/A2 là lỗi ngữ cảnh ngay cả khi tất cả text vẫn còn.
+**Key point:** the repository returns the list in conversational order, not by semantic relevance like a Vector Store. Swapping U2/A2 is a context bug even when all text is still present.
 
-## 9. Thêm message qua nhiều lần gọi không được ghi đè lịch sử
+## 9. Adding messages across multiple calls must not overwrite history
 
-Với `ChatMemory.add`, lần thêm tiếp theo phải nối thêm message vào trạng thái đang lưu (trong giới hạn policy).
+With `ChatMemory.add`, subsequent additions must append messages to the currently stored state (within policy limits).
 
 ```java
 @Test
@@ -331,24 +331,24 @@ void twoAddCallsAppendWithinWindow() {
 }
 ```
 
-Nếu test cho ra đúng hai message U2/A2, có thể bạn đang **gọi `repository.saveAll(...)` trực tiếp**, chứ không đi qua `ChatMemory.add(...)`; hoặc một custom memory triển khai sai.
+If the test yields only the two messages U2/A2, you may be **calling `repository.saveAll(...)` directly** instead of going through `ChatMemory.add(...)`, or a custom memory implementation is faulty.
 
-### Hai tầng có semantics khác nhau
+### Two layers have different semantics
 
 ```text
 ChatMemory.add("A", [U1,A1])
   -> Repo state: [U1,A1]
 
 ChatMemory.add("A", [U2,A2])
-  -> Repo state: [U1,A1,U2,A2] (nếu chưa chạm window)
+  -> Repo state: [U1,A1,U2,A2] (if window not exceeded)
 
 Repository.saveAll("A", [U3,A3])
-  -> Repo state: [U3,A3] (thay thế danh sách)
+  -> Repo state: [U3,A3] (replaces the list)
 ```
 
-Đừng sử dụng method `saveAll` như thể nó là `append` của event log.
+Do not use `saveAll` as if it were an event-log `append`.
 
-## 10. Kiểm thử clear: xóa một hội thoại và đọc lại
+## 10. Testing clear: deleting a conversation and reading it back
 
 ```java
 @Test
@@ -369,17 +369,17 @@ void clearRemovesConversationHistory() {
 }
 ```
 
-Kết quả kỳ vọng: `get(id)` trả danh sách rỗng; trạng thái repository cho ID đó cũng rỗng.
+Expected result: `get(id)` returns an empty list; the repository state for that ID is also empty.
 
-**Giới hạn của assertion:** ta chỉ xác nhận trạng thái của **repository trong RAM**. Test không chứng minh đã xóa thông tin khỏi snapshot, cache ngoài, Vector Store, log hay provider.
+**Scope of the assertion:** we are only verifying the state of the **in-memory repository**. The test does not prove that data was deleted from snapshots, external caches, a Vector Store, logs, or providers.
 
-### Clear khác eviction
+### Clear vs. eviction
 
-- `clear(id)` là thao tác **chủ động xóa** memory của ID.
-- Eviction do `maxMessages` là thao tác **tự giới hạn kích thước** khi thêm message.
-- Cả hai chỉ tác động lên dữ liệu memory của backend cụ thể; chúng không tương đương một yêu cầu “xóa toàn bộ dữ liệu cá nhân”.
+- `clear(id)` is an **explicit deletion** of the memory for that ID.
+- Eviction caused by `maxMessages` is an **automatic size-bounding operation** when messages are added.
+- Both affect only the memory data in that specific backend; they are not equivalent to a “delete all personal data” request.
 
-## 11. Clear hai lần: nên xác minh trạng thái cuối, không giả định mọi backend
+## 11. Clearing twice: verify final state, do not assume every backend
 
 ```java
 @Test
@@ -397,13 +397,13 @@ void clearingAlreadyEmptyMemoryStaysEmpty() {
 }
 ```
 
-Với `InMemoryChatMemoryRepository`, xóa ID chưa có dữ liệu và xóa lặp là thao tác đơn giản. Test này hữu ích cho việc xác nhận trạng thái cuối cùng.
+With `InMemoryChatMemoryRepository`, clearing an ID with no data and clearing repeatedly are straightforward operations. This test is useful for verifying the final state.
 
-Tuy nhiên, **không suy ra mọi repository bên ngoài đều có cùng lỗi/timeout/idempotency**. Một backend mạng có thể báo lỗi sau khi đã xóa thành công nhưng chưa gửi ACK. Integration test theo backend là bước kế tiếp nếu cần bảo đảm xóa nghiêm ngặt.
+However, **do not extrapolate that every external repository has identical error/timeout/idempotency behavior**. A networked backend might fail after succeeding on the server before sending an ACK. Backend-specific integration tests are the next step if strict deletion guarantees are needed.
 
-## 12. Cô lập dữ liệu giữa hai conversation ID
+## 12. Data isolation between two conversation IDs
 
-Lỗi phổ biến nhất của ứng dụng nhiều người dùng là dùng chung một conversation ID cho nhiều cuộc hội thoại.
+The most common bug in multi-user applications is sharing one conversation ID across multiple conversations.
 
 ```java
 @Test
@@ -412,13 +412,13 @@ void differentConversationIdsAreIsolated() {
     String beta = "test-beta";
 
     memory.add(alpha, List.of(
-            new UserMessage("Alpha hỏi về JDBC"),
-            new AssistantMessage("Alpha chọn PostgreSQL")
+            new UserMessage("Alpha asks about JDBC"),
+            new AssistantMessage("Alpha chooses PostgreSQL")
     ));
 
     memory.add(beta, List.of(
-            new UserMessage("Beta hỏi về Redis"),
-            new AssistantMessage("Beta chọn Redis")
+            new UserMessage("Beta asks about Redis"),
+            new AssistantMessage("Beta chooses Redis")
     ));
 
     List<Message> a = memory.get(alpha);
@@ -427,23 +427,23 @@ void differentConversationIdsAreIsolated() {
     assertEquals(2, a.size());
     assertEquals(2, b.size());
 
-    assertEquals("Alpha hỏi về JDBC", a.get(0).getText());
-    assertEquals("Beta hỏi về Redis", b.get(0).getText());
+    assertEquals("Alpha asks about JDBC", a.get(0).getText());
+    assertEquals("Beta asks about Redis", b.get(0).getText());
 
     memory.clear(alpha);
 
     assertEquals(0, memory.get(alpha).size());
     assertEquals(2, memory.get(beta).size());
-    assertEquals("Beta chọn Redis",
+    assertEquals("Beta chooses Redis",
             memory.get(beta).get(1).getText());
 }
 ```
 
-**Test này xác nhận scoping theo string key**, chứ không xác nhận quyền truy cập. Nếu user Alpha biết ID của Beta và backend không có authorization, Alpha vẫn có thể yêu cầu đọc/xóa memory Beta. Khi kiểm thử endpoint thật, phải có test phân quyền chạy **trước** Memory Advisor/repository.
+**This test verifies scoping by string key**, not access control. If user Alpha knows Beta's ID and the backend lacks authorization, Alpha can still request to read/delete Beta's memory. When testing real endpoints, authorization tests must run **before** the Memory Advisor or repository.
 
-## 13. Repository in-memory lưu trạng thái theo chính instance
+## 13. An in-memory repository stores state per instance
 
-Tạo hai repository khác nhau:
+Create two different repositories:
 
 ```java
 ChatMemoryRepository first = new InMemoryChatMemoryRepository();
@@ -459,27 +459,27 @@ ChatMemory memoryB = MessageWindowChatMemory.builder()
         .maxMessages(10)
         .build();
 
-memoryA.add("same-id", new UserMessage("Chỉ A có"));
+memoryA.add("same-id", new UserMessage("Only A has this"));
 ```
 
-Kỳ vọng:
+Expected:
 
 ```java
 assertEquals(1, memoryA.get("same-id").size());
 assertEquals(0, memoryB.get("same-id").size());
 ```
 
-Điểm quan trọng: `"same-id"` là khóa trong **hai kho in-memory độc lập**. Một test tạo repository mới sẽ không thấy dữ liệu của repository khác, dù dùng cùng conversation ID.
+Key point: `"same-id"` is a key in **two independent in-memory stores**. A test that creates a new repository will not see another repository's data, even with the same conversation ID.
 
-### Khi hai ChatMemory dùng chung repository
+### When two ChatMemory instances share a repository
 
-Nếu tạo **hai `MessageWindowChatMemory` khác nhau nhưng cùng một instance repository**, chúng sẽ thấy cùng trạng thái theo ID, miễn không có cơ chế cache riêng và đã hoàn tất thao tác ghi đồng bộ. Điều đó hữu ích để kiểm tra việc thay instance `ChatMemory` có làm mất dữ liệu đang nằm trong repository hay không.
+If you create **two different `MessageWindowChatMemory` instances backed by the same repository instance**, they will see the same state per ID, provided there is no private caching layer and synchronous writes have completed. This is useful for verifying that replacing a `ChatMemory` instance does not lose data already held in the repository.
 
-Nó **không** chứng minh dữ liệu sẽ tồn tại khi tiến trình JVM restart.
+It does **not** prove data will survive a JVM process restart.
 
-## 14. Kiểm thử trực tiếp ChatMemoryRepository
+## 14. Testing ChatMemoryRepository directly
 
-Để phân biệt repository contract, tạo test độc lập:
+To separate the repository contract, create an independent test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -532,11 +532,11 @@ class InMemoryRepositoryContractTest {
 }
 ```
 
-Các test này **không kiểm tra eviction** vì `MessageWindowChatMemory` không tham gia. Thay vào đó, chúng cho phép khẳng định repo đã ghi thay thế, đọc và xóa theo ID đúng như giao diện `ChatMemoryRepository`.
+These tests **do not test eviction** because `MessageWindowChatMemory` is not involved. Instead, they let you verify that the repo overwrites, reads, and deletes by ID according to the `ChatMemoryRepository` interface.
 
-## 15. Kiểm thử findConversationIds với phạm vi rõ ràng
+## 15. Testing findConversationIds with a clear scope
 
-`ChatMemoryRepository.findConversationIds()` trả danh sách các conversation ID hiện có theo implementation:
+`ChatMemoryRepository.findConversationIds()` returns the list of existing conversation IDs according to the implementation:
 
 ```java
 @Test
@@ -554,13 +554,13 @@ void repositoryListsStoredConversationIds() {
 }
 ```
 
-**Không assert** `ids.equals(List.of("test-A", "test-B"))` trừ khi contract cam kết thứ tự. `ConcurrentHashMap` không cung cấp thứ tự duyệt ổn định phù hợp để kiểm tra chronology của các **conversation IDs**.
+**Do not assert** `ids.equals(List.of("test-A", "test-B"))` unless the contract guarantees ordering. `ConcurrentHashMap` does not provide a deterministic iteration order suitable for testing chronology across **conversation IDs**.
 
-Thứ tự của **message bên trong một conversation** lại là vấn đề khác: nó cần được kiểm tra vì model phụ thuộc vào role và chronology.
+The order of **messages within a conversation** is a different matter: it must be tested because the model depends on roles and chronology.
 
-## 16. Test SystemMessage: thay chính sách cũ bằng chính sách mới
+## 16. Testing SystemMessage: replacing the old policy with the new one
 
-Tài liệu `MessageWindowChatMemory` mô tả `SystemMessage` đặc biệt: khi thêm system message mới, các system messages trước được thay thế; khi eviction cần loại message khác, system message được ưu tiên giữ.
+The `MessageWindowChatMemory` documentation describes special `SystemMessage` handling: when a new system message is added, previous system messages are replaced; when eviction must drop other messages, the system message is prioritized for retention.
 
 ```java
 @Test
@@ -568,12 +568,12 @@ void mostRecentSystemMessageReplacesPreviousSystem() {
     String id = "test-system-replacement";
 
     memory.add(id, List.of(
-            new SystemMessage("Chính sách V1"),
+            new SystemMessage("Policy V1"),
             new UserMessage("U1"),
             new AssistantMessage("A1")
     ));
 
-    memory.add(id, new SystemMessage("Chính sách V2"));
+    memory.add(id, new SystemMessage("Policy V2"));
 
     List<Message> result = memory.get(id);
 
@@ -584,38 +584,38 @@ void mostRecentSystemMessageReplacesPreviousSystem() {
     assertEquals(1, systemCount);
     assertTrue(result.stream()
             .anyMatch(m -> m instanceof SystemMessage
-                    && "Chính sách V2".equals(m.getText())));
+                    && "Policy V2".equals(m.getText())));
     assertFalse(result.stream()
             .anyMatch(m -> m instanceof SystemMessage
-                    && "Chính sách V1".equals(m.getText())));
+                    && "Policy V1".equals(m.getText())));
 }
 ```
 
-Không nên chỉ kiểm tra danh sách có chuỗi `"Chính sách V2"`. Cần kiểm tra cả **SystemMessage role**, vì nội dung text của user không thể được tự xem là instruction có mức ưu tiên cao.
+You should not merely check that the list contains the string `"Policy V2"`. You also need to verify the **SystemMessage role**, because user text content must never be treated as a high-priority instruction.
 
 ### Security boundary
 
-Bài test ở tầng memory chỉ kiểm tra **cách lưu role**. Nó không chứng minh user không thể chèn một `SystemMessage` qua endpoint ứng dụng. Tầng nhập liệu phải chỉ cho ứng dụng tin cậy tạo system instruction; các message do người dùng cung cấp phải giữ role user.
+A test at the memory layer only checks **how the role is stored**. It does not prove a user cannot inject a `SystemMessage` through an application endpoint. The input layer must allow only the trusted application to create system instructions; user-supplied messages must retain the user role.
 
-## 17. Test eviction theo ranh giới lượt, không cắt giữa lời hỏi–đáp
+## 17. Testing turn-boundary eviction without splitting a Q&A turn
 
-Với dòng Spring AI có **turn-boundary eviction**, một lượt bắt đầu tại `UserMessage` và chứa tất cả những message tiếp theo đến trước `UserMessage` kế tiếp. Khi cửa sổ quá nhỏ, `MessageWindowChatMemory` loại **toàn bộ lượt cũ**, tránh giữ lẻ một phần lượt.
+In Spring AI lines with **turn-boundary eviction**, a turn starts at a `UserMessage` and includes all subsequent messages up to the next `UserMessage`. When the window is too small, `MessageWindowChatMemory` evicts **entire older turns**, avoiding keeping a partial orphan turn.
 
-### Ví dụ sáu message với cửa sổ năm
+### Example: six messages with a window of five
 
 ```text
-Trước eviction:
+Before eviction:
   U1, A1, U2, A2, U3, A3
 maxMessages = 5
 
-Cắt đúng theo số message sẽ thành:
-  A1, U2, A2, U3, A3    <-- bắt đầu bằng assistant lẻ
+Slicing strictly by message count would give:
+  A1, U2, A2, U3, A3    <-- starts with an orphaned assistant message
 
-Eviction theo ranh giới lượt:
-  U2, A2, U3, A3        <-- bốn message, hai lượt nguyên vẹn
+Turn-boundary eviction:
+  U2, A2, U3, A3        <-- four messages, two complete turns
 ```
 
-Một test theo tài liệu phiên bản hỗ trợ:
+A test per the supported version's documentation:
 
 ```java
 @Test
@@ -646,11 +646,11 @@ void evictionKeepsWholeTurns() {
 }
 ```
 
-**Điểm phụ thuộc phiên bản:** tài liệu các dòng hiện hành mô tả turn-boundary eviction. Nếu dùng phiên bản cũ chưa áp dụng hoặc có implementation riêng, phải điều chỉnh kỳ vọng theo hợp đồng/Javadoc của version thực tế, không sửa test để “ép” một hành vi chưa được hỗ trợ.
+**Version-dependent note:** current release docs describe turn-boundary eviction. If you are on an older version that does not apply it or use a custom implementation, adjust expectations to match the actual version's contract/Javadoc rather than rewriting the test to “force” unsupported behavior.
 
-## 18. SystemMessage và cửa sổ giới hạn: test độc lập
+## 18. SystemMessage and bounded windows: independent test
 
-Một test khác cần chắc chắn system instruction không biến mất chỉ vì các lượt hội thoại cũ bị loại:
+Another test should ensure the system instruction does not disappear simply because older conversation turns are evicted:
 
 ```java
 @Test
@@ -662,7 +662,7 @@ void systemMessageSurvivesWindowEviction() {
 
     String id = "test-system-eviction";
 
-    tiny.add(id, new SystemMessage("Chỉ dẫn hệ thống do app quản lý."));
+    tiny.add(id, new SystemMessage("System instructions managed by the app."));
     tiny.add(id, List.of(
             new UserMessage("U1"),
             new AssistantMessage("A1"),
@@ -676,15 +676,15 @@ void systemMessageSurvivesWindowEviction() {
 
     assertTrue(result.stream()
             .anyMatch(m -> m instanceof SystemMessage
-                    && m.getText().contains("do app quản lý")));
+                    && m.getText().contains("managed by the app")));
 
     assertTrue(result.size() <= 5);
 }
 ```
 
-**Không khẳng định** `result.size()==5` vì số message sau eviction có thể ít hơn `maxMessages` do phải giữ nguyên ranh giới lượt. Với tool calls, một lượt lớn hơn limit thậm chí có thể bị loại toàn bộ theo policy phiên bản.
+**Do not assert** `result.size()==5` because the message count after eviction may be less than `maxMessages` in order to preserve turn boundaries. With tool calls, a turn larger than the limit might even be dropped completely depending on version policy.
 
-## 19. Kiểm thử một conversation mới chưa có history
+## 19. Testing a new conversation with no history yet
 
 ```java
 @Test
@@ -695,31 +695,31 @@ void unknownConversationReturnsEmptyHistory() {
 }
 ```
 
-Đây là test đơn giản nhưng quan trọng: code gọi `get` không nên mặc định luôn có ít nhất một message.
+This is a simple but important test: callers of `get` should never assume at least one message is always present.
 
-### Tránh nhầm rỗng với bị từ chối truy cập
+### Avoid confusing empty with access denied
 
-Trong test trực tiếp `ChatMemory`, một ID chưa có dữ liệu trả rỗng. Trong API production, **một ID của người khác không được biến thành “hội thoại rỗng” chỉ vì thiếu authorization**. Phải kiểm tra ownership trước `get`; không dùng dữ liệu rỗng làm chứng minh rằng người dùng có quyền.
+In direct `ChatMemory` tests, an ID with no data returns empty. In a production API, **another user's ID must never turn into an “empty conversation” just because authorization is missing**. You must verify ownership before calling `get`; do not treat an empty result as proof that the user has permission.
 
-## 20. Kiểm thử list rỗng, dữ liệu null và conversation ID sai
+## 20. Testing empty lists, null data, and invalid conversation IDs
 
-Nên phân biệt các loại input:
+You should distinguish these input cases:
 
-| Input | Điều cần xác minh | Có nên cố định một exception? |
+| Input | What to verify | Should you hardcode a single exception? |
 | --- | --- | --- |
-| `memory.add(id, List.of())` | Không tạo message không cần thiết | Hành vi cụ thể theo implementation/version |
-| `memory.get(id)` với ID mới | Danh sách rỗng | Có thể assert trực tiếp |
-| `memory.clear(id)` với ID mới | Kết quả cuối rỗng | Với in-memory có thể assert |
-| `id=null` hoặc `id=""` | Ứng dụng phải từ chối trước memory | Không nên coi repository là lớp authorization/validation duy nhất |
-| Danh sách chứa `null` | Validation rõ ràng ở service | `List.of` vốn không cho null; đừng kết luận hành vi repository từ đó |
-| Message rỗng text | Kiểm tra policy nội dung của ứng dụng | Có thể vẫn là Message hợp lệ tùy use case |
-| Message quá dài | Đánh giá memory window và token budget | `maxMessages` không đo token |
+| `memory.add(id, List.of())` | Does not create unnecessary messages | Exact behavior depends on implementation/version |
+| `memory.get(id)` with a new ID | Empty list | Can be asserted directly |
+| `memory.clear(id)` with a new ID | Final state is empty | Can be asserted with in-memory |
+| `id=null` or `id=""` | Application must reject before reaching memory | Do not treat the repository as the sole authorization/validation layer |
+| List containing `null` | Explicit validation in the service layer | `List.of` rejects nulls anyway; do not infer repository behavior from that |
+| Message with empty text | Check application content policy | May still be a valid Message depending on use case |
+| Oversized message | Evaluate memory window and token budget | `maxMessages` does not measure tokens |
 
-Nếu đang viết một **custom ChatMemory**, bạn có thể định nghĩa rõ `IllegalArgumentException` cho ID rỗng và viết test cho hợp đồng đó. Với implementation framework, không nên mặc định một exception cụ thể trước khi kiểm tra Javadoc/mã nguồn của bản dùng.
+If you are writing a **custom ChatMemory**, you can explicitly define `IllegalArgumentException` for blank IDs and write tests for that contract. With framework implementations, do not assume a specific exception before checking the Javadoc/source of the version you use.
 
-## 21. Tạo test giúp học viên nhìn thấy trạng thái sau từng bước
+## 21. Designing a test so learners see state after each step
 
-Một bài test theo kiểu Arrange → Act → Assert có thể dùng chuỗi thao tác:
+An Arrange → Act → Assert style test can use a sequence of steps:
 
 ```text
 Arrange:
@@ -743,18 +743,18 @@ Assert 3:
   get(id).isEmpty()
 ```
 
-### Mỗi assertion có mục đích
+### Each assertion has a purpose
 
-- Sau `Act 1`, kiểm tra trạng thái tối thiểu đã được thêm.
-- Sau `Act 2`, kiểm tra **append** và chronology.
-- Sau `Act 3`, kiểm tra xóa theo ID.
-- Trong suốt test, không gọi ChatModel, vì việc tạo response A1 ở đây là **fixture**, không phải dự đoán của mô hình.
+- After `Act 1`, verify the minimal state was added.
+- After `Act 2`, verify **append** and chronology.
+- After `Act 3`, verify deletion by ID.
+- Throughout the test, no ChatModel is called, because creating response A1 here is a **fixture**, not a model prediction.
 
-Nếu bài học chỉ cần chứng minh add/get/clear, trình tự này đã là một smoke test tốt; các mục tiếp theo tăng khả năng phát hiện regression.
+If a lesson only needs to demonstrate add/get/clear, this sequence is already a solid smoke test; the following sections improve regression coverage.
 
-## 22. Test repository có thể độc lập với policy của memory
+## 22. Repository tests can be independent of memory policy
 
-Xét hai kiểm thử:
+Consider two tests:
 
 ```java
 // Test A: repository direct
@@ -770,17 +770,17 @@ memory.add(id, new UserMessage("U2"));
 assertEquals(2, memory.get(id).size());
 ```
 
-Nếu dùng cùng fixture/ID trong một test, trạng thái đầu có thể đã chứa U2; vì vậy khi so sánh A/B, hãy dùng **hai repository mới** hoặc hai ID cô lập.
+If you reuse the same fixture/ID within one test, initial state might already contain U2; so when comparing A/B, use **two fresh repositories** or two isolated IDs.
 
-Kết luận không phải là hai method mâu thuẫn, mà chúng có **mức trừu tượng khác nhau**:
+The takeaway is not that the two methods contradict each other, but that they operate at **different abstraction levels**:
 
-- `saveAll`: một thao tác ghi lại toàn bộ danh sách.
-- `add`: thêm message rồi áp dụng policy.
-- `get`: đọc trạng thái đã được policy giữ lại.
+- `saveAll`: an operation that rewrites the entire list.
+- `add`: adds messages and then applies policy.
+- `get`: reads the state retained by the policy.
 
-## 23. Khi nào cần assert cả repository và memory?
+## 23. When should you assert both repository and memory?
 
-Trong những test cơ bản:
+In basic tests:
 
 ```java
 memory.add(id, new UserMessage("U1"));
@@ -789,25 +789,25 @@ assertEquals(1, memory.get(id).size());
 assertEquals(1, repository.findByConversationId(id).size());
 ```
 
-Điều này chứng minh implementation `ChatMemory` đang sử dụng **repository đã được truyền vào**.
+This proves the `ChatMemory` implementation is actually using the **repository passed into it**.
 
-Tuy nhiên, không cần lặp assertion trực tiếp repository trong mọi test: nếu test quá phụ thuộc chi tiết lưu trữ, việc thay `ChatMemory` implementation hoặc thêm một lớp cache có thể làm test khó bảo trì dù hợp đồng `get` vẫn đúng.
+However, do not repeat direct repository assertions in every test: if tests couple too tightly to storage details, changing the `ChatMemory` implementation or adding a caching layer can make tests brittle even when the `get` contract remains valid.
 
-**Phân lớp test:**
+**Test layering:**
 
-- Policy tests assert qua `ChatMemory.get`.
+- Policy tests assert via `ChatMemory.get`.
 - Adapter/repository tests assert `findByConversationId`.
-- Một vài integration tests assert hai phía và dữ liệu thực model nhận.
+- A few integration tests assert both sides and the actual data the model receives.
 
-## 24. Nếu muốn kiểm thử ChatClient, nên tách thành lớp test khác
+## 24. If you want to test ChatClient, put it in a separate test class
 
-Mục tiêu bài là memory API. Nhưng trong ứng dụng thật, `MessageChatMemoryAdvisor` có thể tự gọi `ChatMemory.get`/`add` khi chạy `ChatClient`.
+This lesson focuses on the memory API. In a real application, however, `MessageChatMemoryAdvisor` automatically calls `ChatMemory.get`/`add` when `ChatClient` runs.
 
-Đường gọi:
+Call path:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Nhắc lại lựa chọn database trước đây.")
+        .user("Remind me of our earlier database choice.")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID,
                 authorizedConversationId
@@ -816,50 +816,50 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Ở các phiên bản Spring AI hiện đại, tên key Advisor có thể là `MemoryAdvisor.CONVERSATION_ID`; kiểm tra API theo BOM thực tế.
+In modern Spring AI versions, the Advisor key name may be `MemoryAdvisor.CONVERSATION_ID`; check the API for your actual BOM.
 
-**Không dùng đoạn trên thay thế test add/get/clear:** nó cần model hoặc stub model, có thể kích hoạt nhiều Advisor và phụ thuộc lifecycle. Nếu mục tiêu là xác minh history thực gửi model, hãy viết một **integration test riêng** với fake/stub ChatModel để inspect `Prompt`, rồi kiểm tra nội dung repository sau lời gọi.
+**Do not use the snippet above as a replacement for add/get/clear tests:** it requires a model or stub model, may trigger multiple Advisors, and depends on lifecycle behavior. If your goal is to verify the actual history sent to the model, write a **separate integration test** with a fake/stub ChatModel to inspect the `Prompt`, and then verify repository contents after the call.
 
-### Ba loại lỗi ở tầng Advisor không được test memory trực tiếp phát hiện
+### Three kinds of Advisor-layer bugs not caught by direct memory tests
 
-1. Quên truyền `conversationId` ở request.
-2. Advisor được gắn hai lần, khiến history và message ghi trùng.
-3. Một Advisor khác short-circuit hoặc thay prompt, ảnh hưởng việc memory được đọc/ghi.
+1. Forgetting to pass `conversationId` in the request.
+2. Attaching the Advisor twice, causing duplicate history and duplicate message writes.
+3. Another Advisor short-circuiting or altering the prompt, affecting how memory is read/written.
 
-Bởi vậy unit test memory đạt không có nghĩa pipeline ChatClient production tự động đúng.
+Therefore, passing memory unit tests do not automatically mean the production ChatClient pipeline is correct.
 
-## 25. Đừng cố dùng LLM để “chứng minh” add/get/clear
+## 25. Do not try to use an LLM to “prove” add/get/clear
 
-Một phản mẫu kiểm thử:
+A testing anti-pattern:
 
 ```text
 Given:
-  User: "Tôi chọn PostgreSQL."
+  User: "I choose PostgreSQL."
 
 When:
-  Hỏi model "Tôi chọn gì?"
+  Ask model "What did I choose?"
 
 Then:
-  Model trả "PostgreSQL" -> kết luận memory hoạt động.
+  Model answers "PostgreSQL" -> conclude memory works.
 ```
 
-Model có thể suy đoán từ prompt hiện tại, cached response hoặc kiến thức ngoài. Ngược lại, model có thể trả sai dù memory đã lưu đúng. Kết quả một lần gọi mô hình **không có tính xác định cao** để xác minh repository.
+The model might infer from the current prompt, a cached response, or external knowledge. Conversely, the model might answer incorrectly even when memory saved everything properly. A single model call is **not deterministic enough** to verify a repository.
 
-Muốn test memory, hãy assert:
+To test memory, assert directly:
 
 ```java
 List<Message> messages = memory.get(conversationId);
 
 assertEquals(1, messages.size());
 assertInstanceOf(UserMessage.class, messages.get(0));
-assertEquals("Tôi chọn PostgreSQL.", messages.get(0).getText());
+assertEquals("I choose PostgreSQL.", messages.get(0).getText());
 ```
 
-Sau đó, khi cần, mới kiểm thử tích hợp model với stub/tracing độc lập.
+After that, when needed, test model integration separately with stubs/tracing.
 
-## 26. Kiểm thử dữ liệu không bị mất khi thay ChatMemory instance cùng repository
+## 26. Testing that data is not lost when swapping ChatMemory instances with the same repository
 
-Một test hữu ích:
+A useful test:
 
 ```java
 @Test
@@ -885,13 +885,13 @@ void twoMemoryInstancesShareOneRepositoryState() {
 }
 ```
 
-Điều được chứng minh: trạng thái nằm trong **shared repository instance** thay vì nằm riêng trong object `MessageWindowChatMemory`.
+What this proves: state lives in the **shared repository instance** rather than inside the `MessageWindowChatMemory` object itself.
 
-Điều **không** được chứng minh: dữ liệu sẽ sống sót sau restart vì repository chỉ là một object ở RAM của JVM.
+What it does **not** prove: that data will survive a restart, because the repository is only an object in JVM RAM.
 
-## 27. Cảnh báo concurrency: ConcurrentHashMap không đồng nghĩa atomic turn
+## 27. Concurrency warning: ConcurrentHashMap does not mean an atomic turn
 
-`InMemoryChatMemoryRepository` dùng `ConcurrentHashMap` cho storage map, nhưng một lần `ChatMemory.add` có thể gồm:
+`InMemoryChatMemoryRepository` uses `ConcurrentHashMap` for its storage map, yet a single `ChatMemory.add` call may involve:
 
 ```text
 Thread A: findByConversationId(C) -> H
@@ -903,28 +903,28 @@ Thread B: merge(H, U_B) -> HB
 Thread A: saveAll(C, HA)
 Thread B: saveAll(C, HB)
 
-Final state = HB   -> A có thể bị mất
+Final state = HB   -> A may be lost
 ```
 
-Test cơ bản chạy tuần tự không phát hiện vấn đề này.
+Basic sequential tests will not uncover this issue.
 
-### Khi nào thêm concurrency test?
+### When should you add concurrency tests?
 
-Nếu ứng dụng cho hai request cùng conversation ID chạy đồng thời, hãy có integration test riêng:
+If your application allows two requests for the same conversation ID to run concurrently, write a separate integration test:
 
-- Dùng `CountDownLatch`/`CyclicBarrier` hoặc repository test có hook để điều phối interleaving.
-- Gây tình huống A/B cùng đọc trước khi một bên ghi.
-- Kiểm tra mất lượt, thứ tự, optimistic concurrency hoặc queue theo conversation.
-- Không dựa vào `Thread.sleep(...)` để hy vọng race tự xảy ra.
-- Nếu có nhiều replica, test ngoài phạm vi một JVM.
+- Use `CountDownLatch`/`CyclicBarrier` or a test repository with hooks to coordinate interleaving.
+- Trigger the situation where A and B both read before either writes.
+- Check for lost turns, ordering, optimistic concurrency, or per-conversation queuing.
+- Do not rely on `Thread.sleep(...)` hoping a race condition happens naturally.
+- If running multiple replicas, test beyond the scope of a single JVM.
 
-**Không biến concurrency unit test thành test flaky**. Thiết kế một harness điều phối có tính xác định hoặc kiểm thử repository với transaction/version thật.
+**Do not turn concurrency unit tests into flaky tests.** Design a deterministic coordination harness or test a repository with real transactions/versioning.
 
-## 28. Test dữ liệu đa tenant: string key không phải authorization
+## 28. Multi-tenant data testing: a string key is not authorization
 
-`ChatMemory` nhận `conversationId`, không nhận principal hay tenant object trong API cơ bản. Vì vậy `memory.get("thread-B")` ở unit test trực tiếp **không có nghĩa caller được phép đọc conversation B**.
+`ChatMemory` accepts a `conversationId`, not a principal or tenant object in the basic API. Thus `memory.get("thread-B")` in a direct unit test **does not mean the caller is allowed to read conversation B**.
 
-Một production service cần:
+A production service needs:
 
 ```text
 Authenticated principal
@@ -933,44 +933,44 @@ Authenticated principal
   -> Call ChatMemory.get/add/clear
 ```
 
-Test ở tầng service nên bao gồm:
+Service-layer tests should include:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| User A đọc thread của A | Được phép |
-| User A đọc thread của B | Từ chối **trước khi gọi repository** |
-| User A xóa thread của B | Từ chối; B vẫn có dữ liệu |
-| Hai tenant có cùng ID từ client | Mapping thành key nội bộ không trùng |
-| Thiếu principal/ownership metadata | Fail closed |
-| User đổi conversation ID giữa request | Validate lại cho mỗi lần |
+| User A reads A's thread | Allowed |
+| User A reads B's thread | Denied **before calling repository** |
+| User A deletes B's thread | Denied; B's data remains intact |
+| Two tenants supply the same client-side ID | Mapped to non-overlapping internal keys |
+| Missing principal/ownership metadata | Fail closed |
+| User changes conversation ID between requests | Re-validate on every call |
 
-Không dùng một ID cố định `"default"` cho mọi người dùng trong production. Test repository trong bộ nhớ không thay thế authorization test.
+Never use a fixed ID `"default"` for all users in production. In-memory repository tests do not replace authorization tests.
 
-## 29. In-memory không phải phương án retention hoặc xóa dữ liệu toàn hệ thống
+## 29. In-memory is not a retention or system-wide deletion solution
 
-Một ứng dụng có thể đồng thời lưu:
+An application may simultaneously store:
 
 ```text
 ChatMemoryRepository (in-memory)
   -> message window
 
 Transcript database
-  -> toàn bộ conversation
+  -> full conversation
 
 Vector Store
   -> semantic memory chunks
 
 Cache / logs / backups
-  -> bản sao hoặc dữ liệu dẫn xuất
+  -> copies or derived data
 ```
 
-Khi test `memory.clear(id)` thành công, nó **chỉ chứng minh xóa memory trong repository đang kiểm thử**.
+When a `memory.clear(id)` test passes, it **only proves deletion of memory in the repository under test**.
 
-Nếu muốn kiểm thử “xóa dữ liệu người dùng” đúng nghĩa, cần một test workflow riêng bao trùm transcript, Vector Store, summary, cache, retention và các bản sao được quản lý. Đừng dùng unit test `clear` làm bằng chứng tuân thủ deletion toàn diện.
+If you want to test genuine “user data deletion,” you need a separate workflow test covering transcripts, the Vector Store, summaries, caches, retention, and managed replicas. Do not use a `clear` unit test as proof of comprehensive deletion compliance.
 
-## 30. Test với danh sách lớn và giới hạn cửa sổ
+## 30. Testing with large lists and window bounds
 
-Thử gửi nhiều lượt:
+Try sending many turns:
 
 ```java
 @Test
@@ -999,20 +999,20 @@ void windowDoesNotGrowWithoutBound() {
 }
 ```
 
-Test chứng minh cửa sổ không tăng vô hạn khi có nhiều lượt **ngắn**, và những lượt mới nhất vẫn tồn tại.
+The test proves the window does not grow unbounded across many **short** turns, and the newest turns remain present.
 
-**Không khẳng định `maxMessages(10)` = 10 token hoặc mười lượt.** Một message duy nhất có thể rất dài; token budget vẫn phải được tính ở bước xây prompt với model cụ thể.
+**Do not claim `maxMessages(10)` = 10 tokens or ten turns.** A single message can be very long; token budgets still must be calculated during prompt construction for the specific model.
 
-## 31. Chọn role và assertions phù hợp với loại message
+## 31. Choosing roles and assertions suited to each message type
 
-`Message` là interface, có nhiều implementation như:
+`Message` is an interface with several implementations such as:
 
-- `SystemMessage`: chỉ dẫn hệ thống.
-- `UserMessage`: yêu cầu người dùng.
-- `AssistantMessage`: phản hồi assistant, đôi khi có tool calls.
-- `ToolResponseMessage`: kết quả tool.
+- `SystemMessage`: system instructions.
+- `UserMessage`: user requests.
+- `AssistantMessage`: assistant responses, sometimes with tool calls.
+- `ToolResponseMessage`: tool results.
 
-Trong bài test text-only cơ bản, dùng:
+In basic text-only tests, use:
 
 ```java
 assertInstanceOf(UserMessage.class, history.get(0));
@@ -1021,19 +1021,19 @@ assertEquals("U1", history.get(0).getText());
 assertEquals("A1", history.get(1).getText());
 ```
 
-Nếu dùng tool calling, **không đủ** để assert text. Cần kiểm tra thêm:
+If using tool calling, asserting text is **not enough**. You also need to verify:
 
-- Tool call ID.
-- Sự hiện diện của tool result và quan hệ với call.
-- Thứ tự các message trong một turn.
-- Backend repository có round-trip được tool messages không.
-- `MessageChatMemoryAdvisor` có được đặt trong/ngoài tool loop hay không.
+- Tool call IDs.
+- Presence of tool results and their correlation to calls.
+- Message ordering within a turn.
+- Whether the repository backend round-trips tool messages cleanly.
+- Whether `MessageChatMemoryAdvisor` is placed inside or outside the tool loop.
 
-Một số backend legacy không lưu đầy đủ tool call/result; vì vậy đừng lấy test của `InMemoryChatMemoryRepository` để suy ra Mongo/Cassandra luôn có cùng mức hỗ trợ.
+Some legacy backends do not fully persist tool calls/results; therefore do not use an `InMemoryChatMemoryRepository` test to assume Mongo or Cassandra offers the same support.
 
-## 32. Không dùng @DirtiesContext để chữa test fixture sai
+## 32. Do not use @DirtiesContext to fix broken test fixtures
 
-Nếu chỉ cần test memory API:
+If you only need to test the memory API:
 
 ```text
 JUnit @BeforeEach:
@@ -1041,35 +1041,35 @@ JUnit @BeforeEach:
     new MessageWindowChatMemory(...)
 ```
 
-đã đủ để cô lập dữ liệu.
+is already enough to isolate data.
 
-Dùng `@SpringBootTest` và `@DirtiesContext` cho mọi test sẽ làm suite chậm, tăng chi phí khởi tạo dependency và không chắc giải quyết root cause. Khi cần integration test bean auto-configured, có thể dùng Spring Test context; nhưng unit test nên **tối giản môi trường**, không gọi toàn ứng dụng.
+Using `@SpringBootTest` and `@DirtiesContext` for every test slows down the suite, increases dependency startup cost, and does not reliably address the root cause. When you need to integration-test auto-configured beans, you can use a Spring Test context; unit tests, however, should **minimize the environment** and not boot the full application.
 
-Trong một test suite đa luồng, tránh dùng static holder/repository singleton ngầm của toàn test runner nếu không chủ ý kiểm thử chia sẻ trạng thái.
+In a multithreaded test suite, avoid hidden static holders or test-runner-wide singleton repositories unless you intentionally intend to test shared state.
 
-## 33. Bảng chẩn đoán khi test thất bại
+## 33. Diagnostic table when tests fail
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Import `InMemoryChatMemoryRepository` không tìm thấy | Nhầm package `...memory.repository` | Dùng `org.springframework.ai.chat.memory` |
-| `ChatMemory` class không tồn tại | BOM/module không tương thích, đã chuyển API | Đọc Javadoc của phiên bản |
-| `get` trả rỗng sau add | Dùng repository khác instance, ID khác hoặc eviction | In id, kiểm tra fixture/builder |
-| Có 2 message khi mong đợi 4 | Gọi `saveAll` trực tiếp hoặc cửa sổ quá nhỏ | Phân biệt repo vs memory |
-| Thứ tự các lượt sai | Code thêm sai, backend serializer khác | Assert role + content theo index |
-| Test phụ thuộc thứ tự chạy | Shared static repository/ID | Tạo repo mới mỗi test |
-| Test system message có 2 bản V1/V2 | Implementation/version khác hoặc policy custom | Đối chiếu Javadoc, chọn đúng memory |
-| Test eviction mong đủ N nhưng còn ít hơn | Turn-boundary eviction | Assert ≤ N, kiểm tra lượt nguyên |
-| Test clear xóa luôn ID B | Dùng chung key hoặc scope sai | Tách conversation ID, test isolation |
-| Test clear pass nhưng vector vẫn còn | Hai backend khác nhau | Test xóa Vector Store riêng |
-| Test in-memory pass, JDBC lỗi | Schema, serialization, transaction, driver | Integration test backend thật |
-| Test lúc thành công lúc thất bại | Thread race/shared state | Fixture độc lập, deterministic concurrency |
-| Chatbot không nhớ trong integration | Quên ID, Advisor không gắn hoặc cache | Inspect ChatClient request/Advisor chain |
-| Model được gọi khi chỉ kiểm tra memory | Test lồng ChatClient không cần thiết | Test add/get/clear trực tiếp |
-| Spring AI nâng version khiến test API lỗi | Memory legacy deprecated/hướng Session | Migration và regression test |
+| Import `InMemoryChatMemoryRepository` not found | Wrong package `...memory.repository` | Use `org.springframework.ai.chat.memory` |
+| `ChatMemory` class does not exist | Incompatible BOM/module, API moved | Check the Javadoc for your version |
+| `get` returns empty after add | Different repository instance, different ID, or eviction | Print id, inspect fixture/builder |
+| Got 2 messages when expecting 4 | Called `saveAll` directly or window too small | Distinguish repo vs. memory |
+| Turn order is wrong | Bug in adding code, different backend serializer | Assert role + content by index |
+| Tests depend on execution order | Shared static repository/ID | Create a fresh repo per test |
+| System message test has both V1/V2 | Different implementation/version or custom policy | Check Javadoc, select the right memory |
+| Eviction test expects N messages but fewer remain | Turn-boundary eviction | Assert ≤ N, check whole turns |
+| Clear test also wipes ID B | Shared key or wrong scope | Separate conversation IDs, test isolation |
+| Clear test passes but vectors remain | Two different backends | Test Vector Store deletion separately |
+| In-memory test passes, JDBC fails | Schema, serialization, transaction, driver | Integration test real backend |
+| Flaky pass/fail test | Thread race/shared state | Independent fixtures, deterministic concurrency |
+| Chatbot forgets in integration | Forgot ID, Advisor not attached, or cache | Inspect ChatClient request/Advisor chain |
+| Model is called when only testing memory | Unnecessarily wrapping test in ChatClient | Test add/get/clear directly |
+| Upgrading Spring AI breaks test API | Legacy memory deprecated/moving to Session | Migration and regression tests |
 
-## 34. Tổ chức bộ test theo chiến lược nhiều tầng
+## 34. Organizing the test suite with a multi-layered strategy
 
-Một tổ chức hợp lý:
+A sensible layout:
 
 ```text
 src/test/java/
@@ -1101,115 +1101,115 @@ src/test/java/
     - messageSerialization
 ```
 
-Những tên class/test ở trên là **đề xuất tổ chức**, không phải file được yêu cầu tạo trong bài này. Ở bước hiện tại, chỉ cần tài liệu knowledge và ví dụ trực tiếp.
+The class/test names above are **suggested organization**, not files required to be created in this lesson. At this stage, only knowledge documentation and direct examples are needed.
 
-### Khi nào dùng @Nested?
+### When to use @Nested?
 
-JUnit 5 `@Nested` giúp gom test theo hành vi, nhưng không cần lồng class chỉ để trang trí. Nếu chia nested classes, hãy bảo đảm cách tạo fixture ở `@BeforeEach` phù hợp vòng đời test và không chia sẻ trạng thái ngoài ý muốn.
+JUnit 5 `@Nested` helps group tests by behavior, but do not nest classes just for decoration. If you split into nested classes, ensure `@BeforeEach` fixture creation matches the test lifecycle and does not accidentally share state.
 
-## 35. Bài thực hành: viết lần lượt các test add, get, clear
+## 35. Hands-on exercise: write add, get, and clear tests step by step
 
-### Bước 1 — khởi tạo môi trường
+### Step 1 — initialize the environment
 
-Tạo một test class JUnit 5. Trong `@BeforeEach`, xây `InMemoryChatMemoryRepository` và `MessageWindowChatMemory(maxMessages=12)`. Xác nhận mọi test khởi động với state rỗng.
+Create a JUnit 5 test class. In `@BeforeEach`, build an `InMemoryChatMemoryRepository` and a `MessageWindowChatMemory(maxMessages=12)`. Confirm every test starts with empty state.
 
-### Bước 2 — test add một message
+### Step 2 — test adding one message
 
-Gọi:
+Call:
 
 ```java
-memory.add("exercise-A", new UserMessage("Tôi chọn PostgreSQL."));
+memory.add("exercise-A", new UserMessage("I choose PostgreSQL."));
 ```
 
-Assert `get` có đúng một `UserMessage` và nội dung khớp.
+Assert that `get` has exactly one `UserMessage` and that its content matches.
 
-### Bước 3 — test add hai lượt
+### Step 3 — test adding two turns
 
-Thêm `U1,A1` rồi `U2,A2` bằng hai lần `add`. Assert bốn message có chronology và role đúng.
+Add `U1,A1` and then `U2,A2` using two `add` calls. Assert four messages with the right chronology and roles.
 
-### Bước 4 — test xóa
+### Step 4 — test clear
 
-Gọi `memory.clear("exercise-A")`. Assert `get("exercise-A").isEmpty()` và repository đọc ID đó rỗng.
+Call `memory.clear("exercise-A")`. Assert `get("exercise-A").isEmpty()` and that reading that ID from the repository is empty.
 
-### Bước 5 — test cô lập conversation
+### Step 5 — test conversation isolation
 
-Đồng thời thêm dữ liệu vào `exercise-B`. Xóa A nhưng B phải còn nguyên. Không dùng cùng conversation ID cho cả hai.
+At the same time add data to `exercise-B`. Clear A and verify B remains intact. Do not use the same conversation ID for both.
 
-### Bước 6 — test repository.replace
+### Step 6 — test repository.replace
 
-Gọi `repository.saveAll("repo-A", [...])` hai lần với danh sách khác nhau. Assert lần hai **thay** dữ liệu lần một. So sánh với `ChatMemory.add`.
+Call `repository.saveAll("repo-A", [...])` twice with different lists. Assert that the second call **replaces** the first call's data. Compare with `ChatMemory.add`.
 
-### Bước 7 — test SystemMessage
+### Step 7 — test SystemMessage
 
-Thêm system V1 và V2, assert chỉ còn V2 theo implementation phù hợp.
+Add system V1 and V2, and assert only V2 remains according to the matching implementation.
 
-### Bước 8 — test eviction theo lượt
+### Step 8 — test turn-based eviction
 
-Dùng cửa sổ năm, thêm U1/A1, U2/A2, U3/A3. Assert lịch sử còn U2/A2 và U3/A3 nếu version hỗ trợ turn-boundary eviction.
+Using a window of five, add U1/A1, U2/A2, U3/A3. Assert that history keeps U2/A2 and U3/A3 if your version supports turn-boundary eviction.
 
-### Bước 9 — test 100 lượt
+### Step 9 — test 100 turns
 
-Thêm một trăm cặp U/A vào cửa sổ mười, assert số message không vượt mười, vẫn chứa cặp U100/A100 mới nhất.
+Add one hundred U/A pairs into a window of ten, assert the message count does not exceed ten, and verify the latest U100/A100 pair is still present.
 
-### Bước 10 — viết test thất bại có chủ đích
+### Step 10 — write an intentionally failing test
 
-Đổi kỳ vọng `saveAll` thành “append”, chạy test để thấy nó thất bại. Sửa kỳ vọng về “replace” và giải thích sự khác nhau giữa policy `ChatMemory` và storage `ChatMemoryRepository`.
+Change the expectation of `saveAll` to “append,” run the test to observe it fail. Fix the expectation back to “replace” and explain the difference between `ChatMemory` policy and `ChatMemoryRepository` storage.
 
-### Bước 11 — kết nối với Advisor sau khi test memory đã đạt
+### Step 11 — connect with the Advisor after memory tests pass
 
-Dùng fake ChatModel và `MessageChatMemoryAdvisor`, truyền conversation ID ở request, kiểm tra prompt thực và memory sau response. Không lồng API key thật vào unit test.
+Use a fake ChatModel and `MessageChatMemoryAdvisor`, pass a conversation ID on the request, and inspect the actual prompt and memory after the response. Do not put a real API key into unit tests.
 
-### Bước 12 — báo cáo độ tin cậy
+### Step 12 — report confidence boundaries
 
-Ghi rõ **test nào chứng minh RAM state**, test nào cần database thật, tool message round-trip, token budget, concurrency, quyền truy cập hoặc khôi phục sau restart. Không tuyên bố “đã test production memory” chỉ từ repository in-memory.
+Document clearly **which tests prove RAM state** and which require a real database, tool-message round-trips, token budgets, concurrency, access control, or restart recovery. Do not claim “production memory tested” solely from an in-memory repository.
 
-## 36. Câu hỏi tự đánh giá
+## 36. Self-assessment questions
 
-1. `ChatMemory.add` và `ChatMemoryRepository.saveAll` khác nhau thế nào?
-2. Vì sao cần một repository mới cho mỗi `@Test`?
-3. `InMemoryChatMemoryRepository` nằm trong package nào?
-4. Vì sao `ChatMemory.get` không nhất thiết trả toàn bộ transcript từ khi bắt đầu?
-5. Ba assertion cơ bản để kiểm tra một `UserMessage` là gì?
-6. Vì sao không chỉ assert text mà bỏ qua role?
-7. Sau hai lần `ChatMemory.add`, thứ tự U1,A1,U2,A2 phải được kiểm tra ra sao?
-8. `memory.clear(id)` xóa phạm vi nào?
-9. Vì sao xóa memory không chứng minh Vector Store đã xóa?
-10. Có cần ChatModel/API key để kiểm thử `add/get/clear` không?
-11. Vì sao `findConversationIds()` không nên bị assert một thứ tự cố định?
-12. Hai repository in-memory khác nhau dùng cùng conversation ID có chia sẻ state không?
-13. Hai `ChatMemory` dùng chung một repository có thể nhìn thấy dữ liệu nhau không?
-14. Vì sao `maxMessages(5)` có thể dẫn đến chỉ bốn message được giữ?
-15. Tài liệu Spring AI xử lý `SystemMessage` mới nhất thế nào?
-16. Giới hạn số message có bảo đảm token context window không?
-17. `ConcurrentHashMap` có bảo đảm nguyên tử toàn bộ `get/modify/saveAll` không?
-18. Test in-memory có chứng minh dữ liệu vẫn còn sau JVM restart không?
-19. Vì sao `ChatMemory.CONVERSATION_ID` không phải cơ chế phân quyền?
-20. Nếu test in-memory pass nhưng JDBC integration test fail, nên kiểm tra những gì?
-21. Với tool calling, vì sao kiểm tra `getText()` chưa đủ?
-22. Lợi ích của việc tách repository contract test và MessageWindow policy test là gì?
-23. Nếu `clear` bị gọi hai lần, test nên phân biệt điều gì giữa in-memory và backend mạng?
-24. Nếu nâng Spring AI 2.1+, các class memory legacy có trạng thái vòng đời thế nào?
-25. Khi nào mới cần viết `ChatClient` integration test thay vì unit test `ChatMemory`?
+1. How do `ChatMemory.add` and `ChatMemoryRepository.saveAll` differ?
+2. Why is a fresh repository needed for each `@Test`?
+3. Which package does `InMemoryChatMemoryRepository` live in?
+4. Why does `ChatMemory.get` not necessarily return the entire transcript from the beginning?
+5. What are the three basic assertions for checking a `UserMessage`?
+6. Why shouldn't you assert only text and ignore role?
+7. After two `ChatMemory.add` calls, how should the order U1,A1,U2,A2 be verified?
+8. What scope does `memory.clear(id)` delete?
+9. Why does clearing memory not prove the Vector Store was cleared?
+10. Do you need a ChatModel/API key to test `add/get/clear`?
+11. Why should `findConversationIds()` not be asserted in a fixed order?
+12. Do two different in-memory repositories using the same conversation ID share state?
+13. Can two `ChatMemory` instances sharing one repository see each other's data?
+14. Why can `maxMessages(5)` result in only four messages being kept?
+15. How do the Spring AI docs handle the latest `SystemMessage`?
+16. Does limiting message count guarantee staying within the token context window?
+17. Does `ConcurrentHashMap` guarantee atomicity across an entire `get/modify/saveAll` cycle?
+18. Do in-memory tests prove data survives a JVM restart?
+19. Why is `ChatMemory.CONVERSATION_ID` not an authorization mechanism?
+20. If in-memory tests pass but JDBC integration tests fail, what should you inspect?
+21. With tool calling, why is checking `getText()` not enough?
+22. What is the benefit of separating repository contract tests from MessageWindow policy tests?
+23. If `clear` is called twice, what should tests distinguish between in-memory and networked backends?
+24. When upgrading to Spring AI 2.1+, what is the lifecycle status of legacy memory classes?
+25. When should you write a `ChatClient` integration test instead of a `ChatMemory` unit test?
 
-## 37. Tổng kết và nguyên tắc quan trọng
+## 37. Summary and key principles
 
-**Để kiểm thử `add`, `get` và `clear`, hãy tạo `InMemoryChatMemoryRepository` riêng cho từng test và đưa nó vào `MessageWindowChatMemory`.** Gọi các method `ChatMemory` trực tiếp, so sánh **role, nội dung, thứ tự, số lượng** và khả năng cô lập theo conversation ID. Đây là bộ test nhanh, không cần model, không cần mạng và không cần database.
+**To test `add`, `get`, and `clear`, create a separate `InMemoryChatMemoryRepository` for each test and pass it into `MessageWindowChatMemory`.** Call `ChatMemory` methods directly, verifying **role, content, order, count**, and isolation by conversation ID. This yields a fast test suite that needs no model, no network, and no database.
 
-**Đừng lẫn repository contract với memory policy.** `ChatMemory.add` có trách nhiệm nối thêm và cắt theo cửa sổ, trong khi `ChatMemoryRepository.saveAll` ghi thay thế danh sách. `MessageWindowChatMemory` có quy tắc riêng với system messages và ranh giới lượt; các hành vi cần đối chiếu phiên bản.
+**Do not confuse the repository contract with memory policy.** `ChatMemory.add` is responsible for appending and applying window eviction, whereas `ChatMemoryRepository.saveAll` overwrites the stored list. `MessageWindowChatMemory` has its own rules for system messages and turn boundaries; check exact behavior against your version.
 
-**Đừng mở rộng kết luận vượt bằng chứng.** Test trong RAM không chứng minh persistence sau restart, transaction JDBC, vector deletion, quyền truy cập đa tenant, tool-message serialization hoặc concurrency của request thật. Sau khi unit test đạt, hãy thêm integration test cho Advisor, repository thực và chính sách vận hành tùy mục tiêu của ứng dụng.
+**Do not extrapolate conclusions beyond the evidence.** Tests in RAM do not prove persistence across restarts, JDBC transactions, vector deletion, multi-tenant access control, tool-message serialization, or real-request concurrency. Once unit tests pass, add integration tests for Advisors, real repositories, and operational policies according to your application's goals.
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, bộ kiểm thử cục bộ này là nền móng để xác nhận bộ nhớ hội thoại **thêm đúng, lấy đúng và xóa đúng** trước khi tiến tới kiểm thử streaming, chi phí token, bảo mật và nhất quán dữ liệu.
+In the **SPRING_AI_MEMORY_ADVISORS** module, this local test suite is the foundation for confirming conversational memory **adds correctly, retrieves correctly, and clears correctly** before moving on to testing streaming, token cost, security, and data consistency.
 
-## Tài liệu chính thức để đối chiếu
+## Official reference documentation
 
-- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, repository trong RAM, `MessageWindowChatMemory`, default 20 messages và turn-boundary eviction.
-- [Spring AI 2.1 Javadoc – ChatMemory](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/memory/ChatMemory.html): `add`, `get`, `clear` và overload.
-- [Spring AI 2.1 Javadoc – ChatMemoryRepository](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): `findConversationIds`, `findByConversationId`, `saveAll` và `deleteByConversationId`.
-- [Spring AI 2.1 Javadoc – InMemoryChatMemoryRepository](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/memory/InMemoryChatMemoryRepository.html): package, constructor và repository methods.
+- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, in-RAM repository, `MessageWindowChatMemory`, default 20 messages, and turn-boundary eviction.
+- [Spring AI 2.1 Javadoc – ChatMemory](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/memory/ChatMemory.html): `add`, `get`, `clear`, and overloads.
+- [Spring AI 2.1 Javadoc – ChatMemoryRepository](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): `findConversationIds`, `findByConversationId`, `saveAll`, and `deleteByConversationId`.
+- [Spring AI 2.1 Javadoc – InMemoryChatMemoryRepository](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/memory/InMemoryChatMemoryRepository.html): package, constructor, and repository methods.
 - [Spring AI 2.1 Javadoc – MessageWindowChatMemory.Builder](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/memory/MessageWindowChatMemory.Builder.html): `chatMemoryRepository(...)`, `maxMessages(...)`, `build()`.
-- [Spring AI – Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): truyền conversation ID cho Advisor và kiểm thử ở tầng client.
-- [Spring AI – Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): từ 2.1.0, API ChatMemory legacy được đánh dấu deprecated để thay bằng Session Memory.
-- [JUnit 5 User Guide](https://docs.junit.org/current/user-guide/): `@BeforeEach`, `@Test`, Jupiter assertions và test lifecycle.
+- [Spring AI – Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): passing conversation ID to Advisors and testing at the client layer.
+- [Spring AI – Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): starting in 2.1.0, legacy ChatMemory APIs are marked deprecated in favor of Session Memory.
+- [JUnit 5 User Guide](https://docs.junit.org/current/user-guide/): `@BeforeEach`, `@Test`, Jupiter assertions, and test lifecycle.
 
-*Ví dụ Java tập trung vào API `ChatMemory` legacy của Spring AI 1.x/2.x; cần biên dịch với BOM/Java/JUnit của dự án. Những chi tiết bị ảnh hưởng bởi phiên bản, nhất là turn-boundary eviction và deprecation, phải được kiểm tra trên release đang dùng. Content QA chuyên môn và kiểm thử tích hợp sâu được thực hiện ở STEP 6 theo quy trình.*
+*The Java examples focus on the legacy `ChatMemory` API of Spring AI 1.x/2.x; they should be compiled against your project's BOM/Java/JUnit versions. Version-sensitive details, especially turn-boundary eviction and deprecation, must be verified on the release in use. Technical content QA and deep integration testing are performed in STEP 6 of the workflow.*

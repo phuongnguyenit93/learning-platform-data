@@ -1,43 +1,43 @@
-# Xử lý synchronous
+# Synchronous Processing
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Spring Modulith, nhiều module nghiệp vụ cùng tồn tại trong một ứng dụng Spring Boot và có thể cộng tác thông qua **application events**. Cách mặc định của Spring khi phân phối một event cho `@EventListener` thông thường là **synchronous** (đồng bộ): listener được gọi trên luồng thực thi của bên phát event, trong quá trình gọi `ApplicationEventPublisher.publishEvent(...)`.
+In Spring Modulith, multiple business modules coexist within a Spring Boot application and can collaborate through **application events**. Spring's default way of dispatching an event to a standard `@EventListener` is **synchronous**: the listener is invoked on the event publisher's execution thread during the call to `ApplicationEventPublisher.publishEvent(...)`.
 
-Cách xử lý này đơn giản, dễ dự đoán và có thể tham gia cùng transaction nguồn. Tuy nhiên, nó cũng khiến **thời gian xử lý, exception và side effect của listener tác động trực tiếp đến producer**. Nếu không phân biệt thời điểm publish với thời điểm commit, ứng dụng có thể gửi email cho đơn hàng vừa rollback hoặc giữ transaction database mở trong lúc gọi một API ngoài rất chậm.
+This approach is simple, predictable, and can participate in the source transaction. However, it also causes **the listener's processing time, exceptions, and side effects to directly impact the producer**. If you do not distinguish between the publish time and the commit time, the application might send an email for an order that just rolled back or hold a database transaction open while calling a very slow external API.
 
-Bài này thuộc chương **Đồng bộ và bất đồng bộ** của mô-đun **SPRING_MODULITH_APPLICATION_EVENTS**: tổ chức giao tiếp giữa các module qua application events để giảm phụ thuộc mã nguồn, bảo vệ ranh giới nghiệp vụ, đồng thời hiểu cách phối hợp publisher, listener, transaction, xử lý sau commit, Event Publication Registry, kiểm thử và quan sát quá trình giao sự kiện đáng tin cậy.
+This lesson belongs to the **Synchronous and Asynchronous** chapter of the **SPRING_MODULITH_APPLICATION_EVENTS** module: organizing inter-module communication via application events to reduce source-code dependencies, protect business boundaries, and understand how to coordinate publishers, listeners, transactions, post-commit processing, the Event Publication Registry, testing, and observability for reliable event delivery.
 
-Sau khi học, bạn cần:
+After this lesson, you should be able to:
 
-1. Giải thích chính xác **listener synchronous chạy lúc nào, trên luồng nào**, và khi nào `publishEvent(...)` trả về.
-2. Nhận diện những hệ quả của **exception, rollback, fan-out, thứ tự gọi listener và latency**.
-3. Phân biệt `@EventListener` mặc định với `@TransactionalEventListener(AFTER_COMMIT)` **không gắn `@Async`**, cũng như với `@ApplicationModuleListener` bất đồng bộ.
-4. Thiết kế ví dụ có một producer, hai consumer và kiểm thử được sự khác nhau giữa thực thi đồng bộ trước commit với xử lý sau commit.
-5. Quyết định khi nào nên dùng synchronous event, khi nào nên gọi API đồng bộ trực tiếp, và khi nào chuyển phản ứng sang listener hậu commit có cơ chế phục hồi.
+1. Explain accurately **when a synchronous listener runs, on which thread**, and when `publishEvent(...)` returns.
+2. Identify the consequences of **exceptions, rollbacks, fan-out, listener ordering, and latency**.
+3. Distinguish the default `@EventListener` from `@TransactionalEventListener(AFTER_COMMIT)` **without `@Async`**, as well as from the asynchronous `@ApplicationModuleListener`.
+4. Design an example with one producer and two consumers and test the difference between synchronous pre-commit execution and post-commit processing.
+5. Decide when to use synchronous events, when to make a direct synchronous API call, and when to move the reaction to a post-commit listener with a recovery mechanism.
 
-## 1. Synchronous application event là gì?
+## 1. What is a synchronous application event?
 
-**Synchronous** nói về **cách một lời gọi listener được thực thi**: producer phát event và lời gọi tới listener thông thường được xử lý ngay trong luồng đó, thay vì được xếp để một thread khác xử lý sau. Với cấu hình mặc định của Spring, việc phát event diễn ra gần giống một lời gọi hàm đồng bộ qua cơ chế phân phối event:
+**Synchronous** describes **how a listener invocation is executed**: the producer publishes an event and the call to a standard listener is handled immediately on that same thread, rather than being queued for another thread to process later. With Spring's default configuration, publishing an event behaves much like a synchronous method call through the event dispatch mechanism:
 
 ~~~text
 orders.recordPayment(...)
-    ├── cập nhật dữ liệu nghiệp vụ
+    ├── update business data
     ├── publisher.publishEvent(OrderPaid)
-    │     ├── audit.on(OrderPaid)       [chạy đồng bộ]
-    │     └── metrics.on(OrderPaid)     [chạy đồng bộ]
-    └── tiếp tục code sau publishEvent(...)
+    │     ├── audit.on(OrderPaid)       [runs synchronously]
+    │     └── metrics.on(OrderPaid)     [runs synchronously]
+    └── continue code after publishEvent(...)
 ~~~
 
-Đối với các listener đồng bộ thông thường:
+For standard synchronous listeners:
 
-- `publishEvent(...)` gọi vào hạ tầng phân phối event, nơi chọn listener phù hợp và lần lượt thực thi lời gọi.
-- Listener chạy **trước khi** producer tiếp tục qua vị trí gọi `publishEvent(...)`, miễn là mọi lời gọi liên quan hoàn tất bình thường.
-- Listener có thể thấy một transaction còn đang mở của producer nếu event được phát trong transaction và listener dùng cùng transaction resource.
-- Exception của listener có thể được truyền ngược về producer nếu hạ tầng không cấu hình cách xử lý lỗi khác.
-- Việc listener chạy đồng bộ **không đồng nghĩa** event đã được ghi bền vững, mọi transaction đã commit, hay side effect ngoài hệ thống có thể rollback.
+- `publishEvent(...)` calls into the event dispatch infrastructure, which selects matching listeners and executes each invocation sequentially.
+- The listener runs **before** the producer continues past the `publishEvent(...)` call site, provided all related invocations complete normally.
+- The listener can see an open producer transaction if the event is published inside a transaction and the listener uses the same transaction resource.
+- An exception thrown by a listener can propagate back to the producer unless the infrastructure configures a different error-handling strategy.
+- A listener running synchronously **does not imply** that the event has been durably persisted, that all transactions have committed, or that external side effects can be rolled back.
 
-Cần hiểu rõ một điểm: `ApplicationEventPublisher` **không cam kết trong API rằng mọi cách phân phối đều đồng bộ**. Hành vi đồng bộ ở đây là hành vi của **`SimpleApplicationEventMulticaster` mặc định khi không cấu hình executor bất đồng bộ**, với những listener thông thường không tự chọn cơ chế async.
+One point must be clearly understood: `ApplicationEventPublisher` **does not guarantee in its API that every dispatch is synchronous**. The synchronous behavior here is the behavior of the **default `SimpleApplicationEventMulticaster` when no asynchronous executor is configured**, for standard listeners that do not opt into an async mechanism.
 
 ~~~mermaid
 sequenceDiagram
@@ -47,47 +47,47 @@ sequenceDiagram
     participant Audit as audit / @EventListener
     participant Metrics as metrics / @EventListener
     Client->>Orders: recordVerifiedPayment(...)
-    Orders->>Orders: Thay đổi trạng thái trong T1
+    Orders->>Orders: Change state in T1
     Orders->>Events: publishEvent(OrderPaid)
     Events->>Audit: on(OrderPaid)
     Audit-->>Events: return
     Events->>Metrics: on(OrderPaid)
     Metrics-->>Events: return
-    Events-->>Orders: publishEvent trả về
-    Orders->>Orders: Hoàn tất phương thức
-    Note over Orders: T1 thường commit khi lời gọi @Transactional kết thúc
-    Orders-->>Client: Kết quả
+    Events-->>Orders: publishEvent returns
+    Orders->>Orders: Complete method
+    Note over Orders: T1 typically commits when the @Transactional call finishes
+    Orders-->>Client: Result
 ~~~
 
-Sơ đồ cho thấy một **đường thực thi điển hình**, không bảo đảm mọi hệ thống có chính xác thứ tự `audit → metrics`. Thứ tự listener được xem xét ở phần sau và không nên dùng làm quy tắc nghiệp vụ nếu thiếu cơ chế điều phối cụ thể.
+The diagram shows a **typical execution path**, not a guarantee that every system uses the exact `audit → metrics` order. Listener ordering is examined later and should not be relied upon as a business rule without a specific coordination mechanism.
 
-## 2. Synchronous là thuộc tính của việc thực thi, không phải tên loại event
+## 2. Synchronous is a property of execution, not the event type name
 
-`OrderPaid` là một **sự kiện nghiệp vụ**: đơn hàng đã được ghi nhận thanh toán theo điều kiện hợp lệ. Bản thân record `OrderPaid` không mang tính “đồng bộ” hay “bất đồng bộ”. Chính **cách consumer đăng ký và hạ tầng thực thi** quyết định đặc điểm đó.
+`OrderPaid` is a **business event**: an order has had its payment recorded under valid conditions. The `OrderPaid` record itself is neither "synchronous" nor "asynchronous". It is **how consumers register and the execution infrastructure** that determine that characteristic.
 
-| Yếu tố | Quyết định điều gì? | Không quyết định điều gì? |
+| Factor | What does it determine? | What does it not determine? |
 | --- | --- | --- |
-| `OrderPaid` record | Ý nghĩa, định danh, payload của sự kiện | Thread, transaction và lịch gọi listener |
-| `ApplicationEventPublisher` | Điểm publish event vào cơ chế ứng dụng | Mặc nhiên không chứng minh mọi listener đã commit |
-| `@EventListener` | Một method quan tâm event nào | Không buộc chạy sau commit |
-| `SimpleApplicationEventMulticaster` | Cách phân phối, gồm khả năng dùng executor | Không biến listener thành message broker |
-| `@TransactionalEventListener` | Pha transaction mà listener được kích hoạt | Không tự bật `@Async` hoặc tạo transaction mới |
-| `@ApplicationModuleListener` | Tiện ích Modulith cho xử lý sau commit, bất đồng bộ và transaction mới | Không loại bỏ nhu cầu idempotency và cấu hình độ bền |
+| `OrderPaid` record | Meaning, identifier, and payload of the event | Thread, transaction, and listener invocation schedule |
+| `ApplicationEventPublisher` | Point where the event is published into the application mechanism | Does not by itself prove that all listeners have committed |
+| `@EventListener` | Which method is interested in an event | Does not force execution after commit |
+| `SimpleApplicationEventMulticaster` | Dispatch mechanism, including whether an executor is used | Does not turn a listener into a message broker |
+| `@TransactionalEventListener` | Transaction phase in which the listener is triggered | Does not automatically enable `@Async` or start a new transaction |
+| `@ApplicationModuleListener` | Modulith convenience annotation for post-commit, asynchronous execution, and a new transaction | Does not eliminate the need for idempotency and durability configuration |
 
-**Điều quan trọng:** cùng một `OrderPaid` có thể có một listener `@EventListener` chạy đồng bộ ngay lúc publish và một listener `@ApplicationModuleListener` chạy sau commit, bất đồng bộ. Producer không nhất thiết biết hoặc kiểm soát từng cách nhận đó.
+**Key takeaway:** the same `OrderPaid` event can have one `@EventListener` running synchronously at publish time and one `@ApplicationModuleListener` running asynchronously after commit. The producer does not necessarily know or control each listener's delivery style.
 
-## 3. Ví dụ: producer phát event giữa các module
+## 3. Example: a producer publishing an event across modules
 
-Một ứng dụng bán hàng gồm `orders`, `audit`, `notifications` và `loyalty`.
+An e-commerce application consists of `orders`, `audit`, `notifications`, and `loyalty`.
 
-- **orders** sở hữu trạng thái đơn, xác thực chuyển trạng thái thanh toán và công bố `OrderPaid`.
-- **audit** ghi bản ghi kiểm toán nội bộ vào database.
-- **notifications** tạo yêu cầu gửi email sau khi giao dịch nguồn được commit.
-- **loyalty** cập nhật điểm thưởng với cơ chế chống lặp.
+- **orders** owns order state, validates the payment state transition, and publishes `OrderPaid`.
+- **audit** writes internal audit records to the database.
+- **notifications** creates email-sending requests after the source transaction commits.
+- **loyalty** updates reward points with a deduplication mechanism.
 
-Để tập trung vào synchronous, trước tiên cho `audit` dùng listener đồng bộ. Các phản ứng ngoài hoặc có thể chậm sẽ được so sánh sau.
+To focus on synchronous processing, let's first have `audit` use a synchronous listener. External or potentially slow reactions will be compared afterward.
 
-### Hợp đồng event công khai
+### Public event contract
 
 ~~~java
 package com.example.shop.orders.events;
@@ -104,16 +104,16 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Nếu record nằm trong package con `orders.events`, module `orders` có thể công bố package đó bằng `orders/events/package-info.java`:
+If the record resides in the `orders.events` subpackage, the `orders` module can expose that package using `orders/events/package-info.java`:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.orders.events;
 ~~~
 
-Một consumer muốn giới hạn phụ thuộc vào tập event có thể dùng `@ApplicationModule(allowedDependencies = "orders::events")` trong package gốc của chính module đó. Việc Java khai báo `public record` **không tự biến mọi package con thành API module hợp lệ** theo quy tắc kiểm tra cấu trúc của Spring Modulith.
+A consumer that wants to restrict its dependency to the event set can declare `@ApplicationModule(allowedDependencies = "orders::events")` in its own root package. Declaring a `public record` in Java **does not automatically make every subpackage a valid module API** under Spring Modulith's architectural verification rules.
 
-### Producer dùng `ApplicationEventPublisher`
+### Producer using `ApplicationEventPublisher`
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -146,7 +146,7 @@ public class OrderPaymentService {
     public void recordVerifiedPayment(UUID orderId, UUID paymentId) {
         Order order = orders.findById(orderId).orElseThrow();
 
-        // Domain method minh họa, chỉ true khi có transition mới.
+        // Illustrative domain method; returns true only on a new transition.
         if (!order.markPaidIfNew(paymentId)) {
             return;
         }
@@ -164,11 +164,11 @@ public class OrderPaymentService {
 }
 ~~~
 
-Các kiểu `Order`, `OrderRepository` và phương thức `markPaidIfNew` thuộc miền nghiệp vụ **minh họa**, cần được triển khai trong module `orders`. Phương thức trên giả định thông tin thanh toán đã được xác thực ở một bước trước đó, không cho phép tin vào `paymentId` tùy ý từ client.
+The types `Order`, `OrderRepository`, and the `markPaidIfNew` method belong to the **illustrative** domain and must be implemented in the `orders` module. The method above assumes payment details were already verified in an earlier step and does not allow trusting an arbitrary `paymentId` from the client.
 
-Trình tự mong muốn là **xác nhận transition nghiệp vụ → lưu trong transaction → publish event trong transaction**. Ở thời điểm `publishEvent` được gọi, transaction của `@Transactional` vẫn có thể đang mở; database chưa nhất thiết commit.
+The intended sequence is **validate business transition → persist in transaction → publish event in transaction**. At the moment `publishEvent` is called, the `@Transactional` transaction may still be open; the database has not necessarily committed yet.
 
-### Consumer đồng bộ trong module khác
+### Synchronous consumer in another module
 
 ~~~java
 package com.example.shop.audit.internal;
@@ -195,27 +195,27 @@ class RecordOrderPaidAudit {
 }
 ~~~
 
-`AuditEntry` và `AuditEntryRepository` là các thành phần ví dụ của `audit`. Đoạn code chỉ có ý nghĩa **chung transaction với producer** khi hai module dùng cùng transaction manager/database resource, listener được gọi trên cùng thread và thao tác repository tham gia transaction nguồn. Synchronous **không tự tạo một distributed transaction** nếu mỗi module dùng database hay resource manager khác nhau.
+`AuditEntry` and `AuditEntryRepository` are example components in `audit`. This code only means **sharing the transaction with the producer** when both modules use the same transaction manager/database resource, the listener is invoked on the same thread, and the repository operation joins the source transaction. Synchronous execution **does not automatically create a distributed transaction** if each module uses a different database or resource manager.
 
-Nếu thao tác audit tham gia **cùng transaction T1**, khi T1 rollback thì bản ghi audit cũng rollback. Nếu việc ghi audit thất bại khiến exception lan ra, T1 cũng có thể rollback theo quy tắc transaction Spring. Đây có thể là hành vi mong muốn cho dữ liệu *phải ghi cùng nhau*, nhưng tạo một mức **runtime coupling** mạnh giữa modules.
+If the audit operation joins **the same transaction T1**, then when T1 rolls back, the audit record rolls back as well. If persisting the audit fails and lets an exception propagate, T1 can also roll back according to Spring transaction rules. This may be the desired behavior for data that *must be written together*, but it creates strong **runtime coupling** between modules.
 
-## 4. Hành vi cụ thể của `@EventListener` đồng bộ
+## 4. Exact behavior of a synchronous `@EventListener`
 
-Giả sử `orders.recordVerifiedPayment(...)` được gọi từ ngoài Spring proxy để `@Transactional` thực sự có hiệu lực. Với multicaster mặc định:
+Suppose `orders.recordVerifiedPayment(...)` is called from outside the Spring proxy so that `@Transactional` actually takes effect. With the default multicaster:
 
-1. Spring mở transaction T1 quanh phương thức nghiệp vụ.
-2. Producer kiểm tra chuyển trạng thái `PENDING → PAID`.
-3. Producer cập nhật entity và gọi `publishEvent(OrderPaid)`.
-4. Hạ tầng xác định những `@EventListener` đồng bộ nhận `OrderPaid`.
-5. Những listener này chạy trong quá trình gọi `publishEvent`, thường ở **cùng thread** với producer.
-6. Nếu tất cả trở về bình thường, producer tiếp tục chạy mã phía sau `publishEvent`.
-7. Transaction T1 commit khi phương thức transactional hoàn tất; commit còn có thể thất bại vì constraint hoặc lỗi database.
+1. Spring opens transaction T1 around the business method.
+2. The producer checks the `PENDING → PAID` state transition.
+3. The producer updates the entity and calls `publishEvent(OrderPaid)`.
+4. The infrastructure identifies the synchronous `@EventListener` methods listening for `OrderPaid`.
+5. Those listeners run during the `publishEvent` call, typically on the **same thread** as the producer.
+6. If all return normally, the producer resumes executing the code after `publishEvent`.
+7. Transaction T1 commits when the transactional method finishes; the commit can still fail due to constraints or database errors.
 
-Vì vậy, **listener đồng bộ đã chạy không chứng minh transaction cuối cùng đã commit thành công**.
+Therefore, **the fact that a synchronous listener has executed does not prove the transaction ultimately committed successfully**.
 
-### Cách quan sát cùng thread và transaction
+### Observing the same thread and transaction
 
-Ví dụ listener dùng logging để xem trạng thái lúc được gọi:
+Example listener using logging to inspect state at invocation time:
 
 ~~~java
 package com.example.shop.audit.internal;
@@ -245,13 +245,13 @@ class OrderPaidDiagnostics {
 }
 ~~~
 
-Khi producer phát trong transaction và listener thực thi đồng bộ bằng multicaster mặc định, log có thể cho thấy **cùng tên thread** và `txActive=true`. Kết quả này là bằng chứng của **cấu hình đang chạy**, không phải khẳng định rằng mọi cấu hình application events trong Spring đều dùng chung thread.
+When the producer publishes inside a transaction and the listener executes synchronously via the default multicaster, the log can show the **same thread name** and `txActive=true`. This result is evidence of the **active runtime configuration**, not a claim that every application events configuration in Spring shares the same thread.
 
-Không dựa riêng vào `txActive=true` để kết luận bản ghi đã commit: transaction **đang hoạt động** nghĩa là chưa kết thúc, không phải đã thành công.
+Do not rely on `txActive=true` alone to conclude that a record has committed: an **active** transaction means it has not finished yet, not that it has succeeded.
 
-## 5. Exception trong listener có thể khiến producer thất bại
+## 5. An exception in a listener can cause the producer to fail
 
-Đây là hệ quả đáng chú ý nhất của synchronous listener. Với multicaster mặc định không gắn error handler đặc biệt, exception từ listener đồng bộ thường truyền ngược qua `publishEvent`.
+This is the most notable consequence of a synchronous listener. With the default multicaster and no special error handler attached, an exception from a synchronous listener usually propagates back through `publishEvent`.
 
 ~~~java
 @Component
@@ -265,13 +265,13 @@ class RejectOnMissingAuditPolicy {
     }
 
     private boolean violatesLocalAuditPolicy(OrderPaid event) {
-        // Ví dụ minh họa, thay bằng quy tắc có căn cứ nghiệp vụ.
+        // Illustrative example; replace with a business-grounded rule.
         return false;
     }
 }
 ~~~
 
-Nếu runtime exception thoát khỏi listener, đi qua `publishEvent` rồi thoát khỏi phương thức `@Transactional`, Spring mặc định đánh dấu rollback cho các ngoại lệ kiểu `RuntimeException` (và `Error`). Trong trường hợp đó, thao tác ghi đơn cũng bị rollback nếu đang cùng T1.
+If a runtime exception escapes the listener, passes through `publishEvent`, and then escapes the `@Transactional` method, Spring marks the transaction for rollback by default for `RuntimeException` (and `Error`). In that case, the order write is also rolled back if it is in the same T1.
 
 ~~~mermaid
 sequenceDiagram
@@ -281,18 +281,18 @@ sequenceDiagram
     participant Audit as audit / @EventListener
     participant DB as Database
     Client->>Orders: recordVerifiedPayment(...)
-    Orders->>DB: Cập nhật đơn trong T1
+    Orders->>DB: Update order in T1
     Orders->>Events: publishEvent(OrderPaid)
     Events->>Audit: on(OrderPaid)
     Audit--xEvents: RuntimeException
-    Events--xOrders: Exception lan về producer
+    Events--xOrders: Exception propagates to producer
     Orders->>DB: Rollback T1
-    Orders--xClient: Lỗi
+    Orders--xClient: Error
 ~~~
 
-Đây là **kịch bản theo cấu hình mặc định**. Hành vi thực tế có thể khác nếu producer bắt và xử lý exception, đặt rollback rules riêng, cấu hình multicaster với error handler, hoặc listener chạy bất đồng bộ. Không nên mô tả “mọi lỗi từ mọi listener luôn rollback producer”.
+This is the **scenario under the default configuration**. Actual behavior can differ if the producer catches and handles the exception, specifies custom rollback rules, configures the multicaster with an error handler, or runs the listener asynchronously. You should not state that "every error from every listener always rolls back the producer."
 
-### Khi lỗi bị bắt và nuốt
+### When an error is caught and swallowed
 
 ~~~java
 @EventListener
@@ -301,45 +301,45 @@ void on(OrderPaid event) {
         auditEntries.save(...);
     } catch (Exception failure) {
         log.warn("Cannot persist audit for {}", event.eventId(), failure);
-        // Đã nuốt lỗi. Producer có thể tiếp tục và commit T1.
+        // Error swallowed. Producer may continue and commit T1.
     }
 }
 ~~~
 
-Đoạn mã là **ví dụ chống chỉ định** cho yêu cầu kiểm toán bắt buộc: transaction có thể hoàn thành trong khi audit chưa được ghi. Nếu repository đã đánh dấu transaction hiện hành là rollback-only, producer cũng có thể gặp `UnexpectedRollbackException` khi commit dù exception được bắt. Vì vậy không được suy luận nuốt exception đồng nghĩa đã phục hồi an toàn.
+This snippet is an **anti-pattern** for mandatory audit requirements: the transaction may complete while the audit record was never written. If the repository already marked the current transaction as rollback-only, the producer can also encounter `UnexpectedRollbackException` on commit even though the exception was caught. Therefore, you must not infer that swallowing an exception means safe recovery.
 
-Nếu audit thật sự là bất biến phải được lưu cùng thanh toán, nên mô hình hóa ràng buộc rõ ràng, kiểm thử rollback và cân nhắc một API đồng bộ trực tiếp thay vì giấu một điều kiện thành công cốt lõi trong listener.
+If the audit is truly an invariant that must be saved alongside the payment, model the constraint explicitly, test rollback behavior, and consider a direct synchronous API instead of hiding a core success condition inside a listener.
 
-### Một listener lỗi có ảnh hưởng các listener khác?
+### Does one failing listener affect other listeners?
 
-Với phân phối đồng bộ, nếu listener đầu tiên ném exception và không có cơ chế tiếp tục sau lỗi, việc phân phối có thể dừng trước khi listener tiếp theo được gọi. Do đó **fan-out không phải cam kết rằng mọi listener luôn được gọi** trong trường hợp lỗi.
+With synchronous dispatch, if the first listener throws an exception and there is no mechanism to continue after errors, dispatch may stop before subsequent listeners are called. Thus **fan-out is not a guarantee that every listener will always be invoked** in failure cases.
 
-Nếu ứng dụng đặt `@Order` hoặc cấu hình thứ tự listener, thứ tự này có thể tác động thứ tự thực thi của **các listener đồng bộ**. Nhưng `@Order` không tạo dependency giữa module, không bảo đảm side effect ngoài được rollback và không thay thế quy trình nghiệp vụ có điều phối.
+If the application applies `@Order` or configures listener ordering, that order can affect the execution order of **synchronous listeners**. However, `@Order` does not create a dependency between modules, does not guarantee external side effects can be rolled back, and does not replace an orchestrated business workflow.
 
-## 6. Synchronous liên quan transaction như thế nào?
+## 6. How does synchronous execution relate to transactions?
 
-Cần phân biệt ba kịch bản thường bị gọi chung là “đồng bộ”:
+We must distinguish three scenarios often lumped together as "synchronous":
 
-| Kịch bản | Listener bắt đầu lúc nào? | Chạy trên thread nào? | Tình trạng transaction nguồn |
+| Scenario | When does the listener start? | Which thread does it run on? | Source transaction state |
 | --- | --- | --- | --- |
-| `@EventListener` với multicaster mặc định | Ngay trong `publishEvent` | Thường cùng thread producer | Có thể **đang mở** |
-| `@TransactionalEventListener(AFTER_COMMIT)` không async | Khi transaction producer commit thành công | Thường cùng thread đang thực hiện commit | Đã commit; callback không được mặc định có transaction ghi mới |
-| `@ApplicationModuleListener` | Sau commit, được xử lý bất đồng bộ | Thường thread của executor | Transaction nguồn đã commit; consumer mở transaction riêng |
+| `@EventListener` with default multicaster | Immediately inside `publishEvent` | Usually the same thread as the producer | May still be **open** |
+| `@TransactionalEventListener(AFTER_COMMIT)` without async | When the producer transaction commits successfully | Usually the same thread performing the commit | Committed; callback does not get a new write transaction by default |
+| `@ApplicationModuleListener` | After commit, processed asynchronously | Usually an executor thread | Source transaction committed; consumer opens its own transaction |
 
-Như vậy **đồng bộ** không nhất thiết là **trước commit**. Có cả cơ chế **callback sau commit được gọi đồng bộ trên thread commit**. Điều này đặc biệt quan trọng khi muốn loại bỏ phản ứng cho transaction rollback, nhưng chưa muốn xử lý bằng async.
+Thus **synchronous** does not necessarily mean **pre-commit**. There is also a **post-commit callback invoked synchronously on the committing thread**. This is especially important when you want to avoid reacting to rolled-back transactions without yet adopting async processing.
 
-### `@TransactionalEventListener`: chọn pha transaction
+### `@TransactionalEventListener`: choosing a transaction phase
 
-Spring hỗ trợ `@TransactionalEventListener` với các pha như:
+Spring supports `@TransactionalEventListener` with phases such as:
 
-- **`BEFORE_COMMIT`**: listener chạy trước khi commit, vẫn có khả năng rollback sau đó.
-- **`AFTER_COMMIT`**: listener chạy sau khi commit thành công (mặc định của annotation này).
-- **`AFTER_ROLLBACK`**: listener phản ứng khi transaction rollback.
-- **`AFTER_COMPLETION`**: listener phản ứng sau khi transaction hoàn tất, dù thành công hay rollback.
+- **`BEFORE_COMMIT`**: the listener runs before commit and can still trigger a rollback afterward.
+- **`AFTER_COMMIT`**: the listener runs after a successful commit (this annotation's default).
+- **`AFTER_ROLLBACK`**: the listener reacts when the transaction rolls back.
+- **`AFTER_COMPLETION`**: the listener reacts after the transaction completes, whether by commit or rollback.
 
-Không có pha nào tự động có nghĩa “chạy trên thread khác”. `@TransactionalEventListener` thuần Spring **không tự gắn `@Async`**. Với listener hậu commit không async, producer có thể **phải đợi listener chạy xong trước khi quá trình trả kết quả kết thúc**, dù dữ liệu nguồn đã commit.
+None of these phases automatically means "runs on another thread." Pure Spring `@TransactionalEventListener` **does not implicitly enable `@Async`**. With a non-async post-commit listener, the producer may **have to wait for the listener to finish before returning the result**, even though the source data has already committed.
 
-### Ví dụ: callback đồng bộ sau commit
+### Example: synchronous post-commit callback
 
 ~~~java
 package com.example.shop.audit.internal;
@@ -365,7 +365,7 @@ class WriteAuditAfterCommit {
 }
 ~~~
 
-Nếu callback sau commit cần ghi dữ liệu mới vào database, hãy dùng một transaction riêng thông qua bean Spring được proxy đúng cách:
+If a post-commit callback needs to write new data to the database, use a separate transaction through a properly proxied Spring bean:
 
 ~~~java
 package com.example.shop.audit.internal;
@@ -393,37 +393,37 @@ public class AuditWriter {
 }
 ~~~
 
-Các kiểu repository và entity là **minh họa cần hiện thực**. Cách tách `AuditWriter` thành bean riêng giúp lời gọi `recordCommittedPayment` đi qua Spring transaction proxy. Không nên dùng `this.recordCommittedPayment(...)` trong cùng bean rồi cho rằng `@Transactional(REQUIRES_NEW)` chắc chắn được áp dụng.
+The repository and entity types are **illustrative and need to be implemented**. Extracting `AuditWriter` into a separate bean ensures the `recordCommittedPayment` call goes through the Spring transaction proxy. Do not call `this.recordCommittedPayment(...)` within the same bean and assume `@Transactional(REQUIRES_NEW)` will definitely be applied.
 
-**Tại sao `REQUIRES_NEW` quan trọng sau commit?** Khi Spring gọi callback hậu commit, một số transaction resource của transaction cũ có thể vẫn còn gắn với thread, nhưng transaction nguồn đã hoàn tất và **sẽ không có một lượt commit mới cho những ghi chép vô tình tham gia resource cũ**. Nếu cần một thao tác ghi mới thực sự, cần bắt đầu transaction mới độc lập.
+**Why does `REQUIRES_NEW` matter after commit?** When Spring invokes a post-commit callback, some transaction resources from the old transaction may still be bound to the thread, yet the source transaction has already completed and **there will be no new commit for writes that inadvertently join the old resource**. If a genuinely new write operation is needed, a new independent transaction must be started.
 
-Nếu listener hậu commit ném exception, exception có thể ảnh hưởng kết quả quan sát được từ lời gọi đang commit, nhưng **không thể rollback transaction nguồn đã commit thành công**. Vì vậy phải tránh báo cho client rằng “thanh toán chưa xảy ra” chỉ vì phản ứng hậu commit thất bại.
+If a post-commit listener throws an exception, that exception may affect the observable outcome of the committing call, but **cannot roll back the source transaction that already committed**. You must therefore avoid telling the client "payment did not occur" merely because a post-commit reaction failed.
 
-### Trường hợp publish ngoài transaction
+### Publishing outside a transaction
 
-`@TransactionalEventListener` mặc định **không thực thi** khi event được publish bên ngoài transaction, trừ khi chủ động cấu hình `fallbackExecution = true`. Nếu bật fallback, phải định nghĩa rõ ý nghĩa của việc xử lý khi **không có commit nguồn**.
+By default, `@TransactionalEventListener` **does not execute** when an event is published outside a transaction, unless `fallbackExecution = true` is explicitly configured. If fallback is enabled, you must clearly define what processing means when there is **no source commit**.
 
-Một phương thức có annotation `@Transactional` nhưng được gọi thông qua **self-invocation** (gọi nội bộ trong cùng bean, bỏ qua proxy giao dịch) cũng có thể không có transaction như người viết tưởng. Khi chẩn đoán listener hậu commit không chạy, hãy kiểm tra transaction **thật sự đang tồn tại**, không chỉ kiểm tra annotation trên mã nguồn.
+A method annotated with `@Transactional` but invoked via **self-invocation** (an internal call within the same bean, bypassing the transaction proxy) may also lack an active transaction despite what the author expects. When diagnosing a post-commit listener that does not run, verify whether a transaction **actually exists at runtime**, not just whether the annotation appears in source code.
 
-## 7. `@EventListener` không bắt buộc luôn synchronous trong mọi cấu hình
+## 7. `@EventListener` is not guaranteed to be synchronous in every configuration
 
-Có ba biến thể cần phân biệt:
+Three variants must be distinguished:
 
-**Biến thể A — Mặc định đồng bộ.** `SimpleApplicationEventMulticaster` không dùng `TaskExecutor` bất đồng bộ: `@EventListener` thông thường được gọi trên luồng publisher.
+**Variant A — Default synchronous.** `SimpleApplicationEventMulticaster` has no asynchronous `TaskExecutor`: a standard `@EventListener` is called on the publisher's thread.
 
-**Biến thể B — Listener được đánh dấu `@Async`.** Với hạ tầng async được bật và proxy hoạt động đúng, một phương thức `@EventListener` có thể được thực thi qua executor. Exception và transaction không còn tác động giống bản đồng bộ.
+**Variant B — Listener annotated with `@Async`.** With async infrastructure enabled and proxying working properly, an `@EventListener` method can execute on an executor. Exceptions and transactions no longer behave like the synchronous variant.
 
-**Biến thể C — Multicaster có executor tùy chỉnh.** Hạ tầng có thể phân phối một số listener bằng executor, tùy khả năng hỗ trợ async của từng listener. Các listener gắn pha transaction có quy tắc riêng và không thể giả định chúng đều được chuyển sang executor chỉ vì multicaster được cấu hình.
+**Variant C — Multicaster with a custom executor.** The infrastructure can dispatch certain listeners via an executor depending on each listener's async support. Listeners bound to transaction phases have their own rules, and you cannot assume all of them are offloaded to the executor simply because the multicaster is configured.
 
-Vì vậy câu nói đúng là:
+Therefore the accurate statement is:
 
-> **Với Spring multicaster mặc định và một `@EventListener` thông thường không async, xử lý là synchronous.**
+> **With the default Spring multicaster and a standard non-async `@EventListener`, execution is synchronous.**
 
-Không nên kết luận từ riêng annotation `@EventListener` rằng xử lý bắt buộc cùng thread trong mọi ứng dụng Spring Boot.
+You should not conclude from the `@EventListener` annotation alone that execution is forced onto the same thread in every Spring Boot application.
 
-## 8. Synchronous fan-out, thứ tự và transaction của nhiều module
+## 8. Synchronous fan-out, ordering, and multi-module transactions
 
-Một producer có thể có nhiều consumer đồng bộ cùng nhận `OrderPaid`:
+A producer can have multiple synchronous consumers receiving `OrderPaid`:
 
 ~~~text
 orders -- OrderPaid --> audit
@@ -431,30 +431,30 @@ orders -- OrderPaid --> audit
                     --> policy-check
 ~~~
 
-Mỗi listener phù hợp có thể được gọi khi event được publish. Tuy nhiên:
+Each matching listener can be invoked when the event is published. However:
 
-1. **Không có tính nguyên tử xuyên nhiều resource một cách tự động.** Nếu cả `orders` và `audit` cùng tham gia một transaction database thì thay đổi có thể rollback cùng nhau. Nếu listener gửi HTTP, email hoặc ghi vào một database độc lập, transaction của orders không tự kiểm soát side effect đó.
-2. **Thời gian xử lý cộng dồn.** Listener đầu chậm có thể làm những bước còn lại và chính producer phải chờ.
-3. **Exception có thể cắt ngắn fan-out.** Listener sau có thể chưa chạy.
-4. **Thứ tự không phải workflow.** `@Order` có thể sắp xếp các listener theo thứ tự khi được phân phối đồng bộ, nhưng không bảo đảm một điều kiện nghiệp vụ giữa các module nếu side effect tồn tại ngoài transaction.
-5. **Một listener có thể được gọi nhiều lần** nếu publisher phát event nhiều lần cho cùng sự kiện nghiệp vụ; đồng bộ không phải bảo đảm *exactly-once*.
+1. **There is no automatic atomicity across multiple resources.** If both `orders` and `audit` participate in the same database transaction, their changes can roll back together. If a listener sends HTTP requests, emails, or writes to an independent database, the `orders` transaction does not automatically control those side effects.
+2. **Processing times accumulate.** A slow first listener delays the remaining steps and the producer itself.
+3. **Exceptions can short-circuit fan-out.** Subsequent listeners may never run.
+4. **Ordering is not a workflow.** `@Order` can order listeners during synchronous dispatch, but it does not enforce cross-module business conditions when side effects exist outside the transaction.
+5. **A listener may be invoked multiple times** if the publisher emits the event multiple times for the same business occurrence; synchronous execution is not an *exactly-once* guarantee.
 
 ~~~mermaid
 flowchart TD
-    A["Producer publish OrderPaid trong T1"] --> B["audit listener đồng bộ"]
-    B --> C{"Audit thành công?"}
-    C -->|Có| D["metrics listener đồng bộ"]
-    C -->|Không| E["Exception có thể lan về producer"]
-    D --> F["publishEvent trở về producer"]
-    F --> G{"Transaction T1 commit?"}
-    G -->|Có| H["Trạng thái nguồn được commit"]
-    G -->|Không| I["Rollback trạng thái trong T1"]
+    A["Producer publishes OrderPaid in T1"] --> B["Synchronous audit listener"]
+    B --> C{"Audit succeeds?"}
+    C -->|Yes| D["Synchronous metrics listener"]
+    C -->|No| E["Exception may propagate to producer"]
+    D --> F["publishEvent returns to producer"]
+    F --> G{"Does T1 commit?"}
+    G -->|Yes| H["Source state is committed"]
+    G -->|No| I["State in T1 rolls back"]
     E --> I
 ~~~
 
-Sơ đồ minh họa **đường thực thi mặc định khi exception không được xử lý**; một ứng dụng có error handler hoặc rollback rules khác có thể cho kết quả khác.
+This diagram illustrates the **default execution path when exceptions are unhandled**; an application with a custom error handler or different rollback rules can produce a different outcome.
 
-### `@Order` có thể dùng để làm gì?
+### What can `@Order` be used for?
 
 ~~~java
 @Component
@@ -463,140 +463,140 @@ class LocalDiagnostics {
     @Order(10)
     @EventListener
     void inspect(OrderPaid event) {
-        // Phản ứng đồng bộ mang tính chẩn đoán.
+        // Synchronous diagnostic reaction.
     }
 
     @Order(20)
     @EventListener
     void record(OrderPaid event) {
-        // Phản ứng khác cùng event.
+        // Another reaction to the same event.
     }
 }
 ~~~
 
-Các import `@Order`, `@EventListener` và `@Component` được lược bỏ để minh họa ngắn. `@Order` là công cụ sắp xếp lời gọi có phạm vi, **không phải cam kết giao sự kiện bền vững**. Đối với trình tự “phải ghi hóa đơn trước khi gửi hàng”, hãy dùng service/workflow với trạng thái rõ ràng thay vì chỉ dựa vào ưu tiên listener.
+The imports for `@Order`, `@EventListener`, and `@Component` are omitted for brevity. `@Order` is a scoped invocation-ordering tool, **not a durable event delivery guarantee**. For a sequence like "must record an invoice before shipping," use an explicit service/workflow with clear state rather than relying solely on listener priority.
 
-## 9. Latency và tài nguyên: synchronous có chi phí thật
+## 9. Latency and resources: synchronous execution has real cost
 
-Trong đường gọi synchronous, tổng thời gian producer chịu thêm độ trễ của các listener. Nếu các listener được thực thi tuần tự, một mô hình gần đúng là:
+On a synchronous call path, the producer's total duration absorbs the latency of its listeners. When listeners execute sequentially, an approximate model is:
 
 \[
 T_{request} \approx T_{business} + \sum_{i=1}^{n} T_{listener_i} + T_{commit}
 \]
 
-Công thức mang tính **ước lượng kiến trúc** cho đường gọi tuần tự; thời gian thực tế còn có overhead của Spring, database, scheduling, connection pool và các yếu tố khác. Không dùng nó như công thức SLA tuyệt đối.
+This formula is an **architectural approximation** for a sequential call path; actual duration also includes overhead from Spring, the database, scheduling, connection pools, and other factors. Do not treat it as an absolute SLA formula.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Công việc | Độ trễ giả định |
+| Work item | Assumed latency |
 | --- | ---: |
-| Xử lý nghiệp vụ đơn hàng | 25 ms |
-| Listener audit ghi database | 15 ms |
-| Listener gọi dịch vụ email ngoài | 800 ms |
-| Commit transaction và overhead | 20 ms |
-| **Tổng gần đúng với xử lý tuần tự** | **860 ms** |
+| Order business processing | 25 ms |
+| Audit listener database write | 15 ms |
+| Listener calling external email service | 800 ms |
+| Transaction commit and overhead | 20 ms |
+| **Approximate total with sequential execution** | **860 ms** |
 
-Một external API chậm có thể trở thành nguyên nhân lớn nhất làm tăng thời gian response; nếu gọi khi T1 còn mở, transaction giữ connection, lock hoặc resource lâu hơn cần thiết.
+A slow external API can become the single largest driver of response time; if called while T1 is still open, the transaction holds connections, locks, or other resources longer than necessary.
 
-### Lựa chọn tác vụ phù hợp
+### Choosing suitable workloads
 
-**Phù hợp hơn với synchronous:**
+**Better suited for synchronous execution:**
 
-- Kiểm tra/ràng buộc cục bộ cần diễn ra trước khi transaction hoàn tất, nếu team quyết định biểu diễn bằng event và chấp nhận coupling.
-- Ghi một thay đổi database nhỏ, có thể tham gia cùng transaction nguồn và phải rollback cùng nhau.
-- Phép tính hoặc cập nhật bộ nhớ rẻ, có semantics rõ ràng và không gây side effect bên ngoài.
-- Chẩn đoán nhẹ, metric nội bộ được thiết kế không ảnh hưởng chức năng chính.
+- Local checks or constraints that must run before the transaction completes, when the team decides to express them via events and accepts the coupling.
+- Small database writes that can participate in the source transaction and must roll back together.
+- Cheap in-memory calculations or updates with clear semantics and no external side effects.
+- Lightweight diagnostics or internal metrics designed not to disrupt core functionality.
 
-**Thường không phù hợp với `@EventListener` đồng bộ trong transaction:**
+**Usually unsuitable for a synchronous `@EventListener` inside a transaction:**
 
-- Gọi email/SMS, cổng thanh toán, dịch vụ vận chuyển hoặc HTTP ngoài có thể timeout.
-- Tác vụ CPU nặng, export báo cáo, gửi hàng loạt hoặc batch.
-- Những phản ứng có thể hoàn tất sau vài giây và có yêu cầu retry độc lập.
-- Side effect không thể rollback khi transaction producer thất bại.
+- Calling email/SMS providers, payment gateways, shipping services, or external HTTP endpoints that can time out.
+- CPU-heavy tasks, report exports, bulk sends, or batch jobs.
+- Reactions that may take seconds to complete and require independent retries.
+- Side effects that cannot be rolled back when the producer transaction fails.
 
-**Synchronous không đồng nghĩa luôn xấu**. Nó là một quyết định tốt khi việc tham gia cùng luồng và transaction thực sự phục vụ bất biến nghiệp vụ, thời gian xử lý có thể dự đoán, và lỗi phải được truyền về producer. Khi các điều kiện này không đúng, hãy cân nhắc listener hậu commit, async hoặc một quy trình nghiệp vụ riêng.
+**Synchronous does not automatically mean bad.** It is a sound choice when sharing the thread and transaction genuinely serves a business invariant, processing time is predictable, and failures should propagate back to the producer. When those conditions do not hold, consider post-commit listeners, async execution, or a separate business workflow.
 
-## 10. Synchronous event hay gọi service trực tiếp?
+## 10. Synchronous event or direct service call?
 
-Event giúp giảm phụ thuộc trực tiếp từ producer đến consumer, nhưng **không làm mất coupling ở thời điểm chạy** khi listener đồng bộ nằm trên đường thành công của producer.
+Events reduce direct source-code dependencies from producer to consumer, but **do not eliminate runtime coupling** when a synchronous listener sits on the producer's success path.
 
-| Câu hỏi | Gọi service đồng bộ trực tiếp | Synchronous event |
+| Question | Direct synchronous service call | Synchronous event |
 | --- | --- | --- |
-| Producer biết bên nào sẽ xử lý? | Có, gọi API cụ thể | Không phải biết danh sách listener |
-| Có cần kết quả trả về để quyết định nghiệp vụ? | Tự nhiên, rõ nghĩa | Không thuận tiện; thường không nên dùng event làm request-response |
-| Lỗi consumer có thể ảnh hưởng producer? | Có | Có, với cấu hình sync mặc định |
-| Có thêm consumer mà không sửa producer? | Thường cần sửa nơi điều phối | Có thể đăng ký listener mới |
-| Có thể ghép vào transaction nguồn? | Có nếu cùng resource/transaction manager | Có với listener sync cùng transaction |
-| Có hạ tầng retry bền vững tự động? | Không | Không; `@EventListener` sync thông thường cũng không tự được registry bảo đảm |
+| Does the producer know who handles it? | Yes, calls a specific API | Does not need to know the list of listeners |
+| Need a return value for business decisions? | Natural and explicit | Awkward; events should generally not be used as request-response |
+| Can a consumer error affect the producer? | Yes | Yes, under default sync configuration |
+| Can consumers be added without editing the producer? | Usually requires updating the orchestrator | New listeners can register independently |
+| Can it join the source transaction? | Yes, if sharing the resource/transaction manager | Yes, with a sync listener in the same transaction |
+| Automatic durable retry infrastructure? | No | No; a plain sync `@EventListener` is not backed by the registry either |
 
-Một nguyên tắc thiết kế hữu ích:
+A helpful design rule:
 
-- **Bất biến bắt buộc có kết quả ngay:** ưu tiên API/command đồng bộ với contract rõ ràng; có thể sử dụng event sync nếu hiểu và chấp nhận phụ thuộc runtime.
-- **Một sự thật đã được commit và có nhiều phản ứng độc lập:** ưu tiên event hậu commit, chọn sync-after-commit hay async theo latency và độ tin cậy.
-- **Tác vụ lâu, dễ lỗi, cần khôi phục:** ưu tiên xử lý sau commit với transaction riêng, Event Publication Registry khi phù hợp và idempotency.
+- **Invariant requiring an immediate result:** prefer a synchronous API/command with an explicit contract; a sync event may be used if you understand and accept the runtime dependency.
+- **A committed fact with multiple independent reactions:** prefer post-commit events, choosing sync-after-commit or async based on latency and reliability needs.
+- **Long-running, failure-prone, or recoverable work:** prefer post-commit processing with a separate transaction, the Event Publication Registry when appropriate, and idempotency.
 
-Một event không nên chỉ là command ngụy trang. `OrderPaid` nói rằng đơn đã được ghi nhận thanh toán; `SendEmailNow` là chỉ thị một consumer phải hành động. Khi producer cần biết “email đã gửi thành công chưa?”, đồng bộ event thường không phải hợp đồng API rõ ràng nhất.
+An event should not just be a disguised command. `OrderPaid` states that an order's payment was recorded; `SendEmailNow` instructs a consumer to take action. When the producer needs to know "did the email send successfully?", a synchronous event is rarely the clearest API contract.
 
-## 11. Synchronous event và Event Publication Registry
+## 11. Synchronous events and the Event Publication Registry
 
-Spring Modulith hỗ trợ **Event Publication Registry** để theo dõi việc phát và hoàn tất các event publication cho những **transactional event listeners được hỗ trợ**. Khi cấu hình repository bền vững (chẳng hạn JDBC hoặc JPA phù hợp phiên bản) và publication được tạo trong transaction nguồn, registry có thể ghi ý định giao cùng transaction với dữ liệu nguồn.
+Spring Modulith supports the **Event Publication Registry** to track the publishing and completion of event publications for **supported transactional event listeners**. When a durable repository (such as a version-appropriate JDBC or JPA backend) is configured and the publication is created inside the source transaction, the registry can persist the delivery intent in the same transaction as the source data.
 
-**Điều cần phân biệt:**
+**What to distinguish:**
 
-- **`@EventListener` đồng bộ thông thường** không vì có Spring Modulith mà tự động được xem như một publication bền vững có cơ chế gửi lại. Nếu listener chạy trước commit, mọi rủi ro side effect vẫn phải được đánh giá như một lời gọi đồng bộ.
-- **`@TransactionalEventListener` hậu commit**, kể cả khi callback được gọi đồng bộ, có thể nằm trong mô hình theo dõi publication được hỗ trợ của Spring Modulith khi registry/integration đã cấu hình phù hợp.
-- **`@ApplicationModuleListener`** là lựa chọn thuận tiện cho phản ứng hậu commit **bất đồng bộ và transaction riêng**, giúp cách ly lỗi khỏi transaction nguồn, nhưng vẫn cần registry được cấu hình và consumer idempotent.
+- **A plain synchronous `@EventListener`** does not automatically become a durable publication with resend capability just because Spring Modulith is present. If the listener runs before commit, all side-effect risks must still be evaluated like a synchronous call.
+- **A post-commit `@TransactionalEventListener`**, even when the callback is invoked synchronously, can participate in Spring Modulith's supported publication tracking model when the registry/integration is properly configured.
+- **`@ApplicationModuleListener`** is the convenient choice for **asynchronous, separate-transaction** post-commit reactions, isolating failures from the source transaction while still requiring a configured registry and idempotent consumers.
 
 ~~~mermaid
 flowchart TD
-    P["Producer publish OrderPaid trong T1"] --> S{"Chọn cách đăng ký listener"}
+    P["Producer publishes OrderPaid in T1"] --> S{"Choose listener registration"}
     S --> A["@EventListener sync"]
     S --> B["@TransactionalEventListener AFTER_COMMIT sync"]
     S --> C["@ApplicationModuleListener async"]
-    A --> AT["Chạy trong luồng publish, có thể trước commit"]
-    B --> BT["Chạy ở pha hậu commit, có thể dùng registry"]
-    C --> CT["Chạy sau commit bằng executor và transaction mới"]
-    BT --> R["Publication tracking nếu có persistence phù hợp"]
+    A --> AT["Runs on publish thread, possibly pre-commit"]
+    B --> BT["Runs in post-commit phase, can use registry"]
+    C --> CT["Runs after commit via executor and new transaction"]
+    BT --> R["Publication tracking if appropriate persistence is configured"]
     CT --> R
-    R --> F{"Consumer hoàn tất?"}
-    F -->|Có| D["Đánh dấu publication hoàn tất"]
-    F -->|Không| E["Còn publication chưa hoàn tất, cần recovery"]
+    R --> F{"Consumer completes?"}
+    F -->|Yes| D["Mark publication complete"]
+    F -->|No| E["Incomplete publication remains, requires recovery"]
 ~~~
 
-Không được suy ra rằng registry **tự retry vô hạn**, bảo đảm mọi hiệu ứng “chỉ một lần”, hoặc biến event nội bộ thành Kafka/RabbitMQ message. Phải kiểm tra cấu hình storage, trạng thái publication chưa hoàn tất, cách resubmit khi restart và cơ chế xử lý lỗi theo phiên bản được chọn.
+Do not infer that the registry **retries infinitely on its own**, guarantees "exactly-once" effects, or turns internal events into Kafka/RabbitMQ messages. You must check storage configuration, incomplete publication states, resubmission on restart, and error-handling mechanisms for your chosen version.
 
-### Khác biệt giữa rollback và lỗi sau commit
+### Differences between rollback and post-commit failure
 
-| Tình huống | `@EventListener` sync trong T1 | Listener AFTER_COMMIT sync |
+| Situation | Sync `@EventListener` in T1 | Sync `AFTER_COMMIT` listener |
 | --- | --- | --- |
-| T1 rollback sau publish | Listener có thể đã chạy; DB cùng T1 rollback, side effect ngoài có thể vẫn xảy ra | Không được gọi cho transaction rollback |
-| T1 commit thành công | Listener đã chạy trước commit | Được kích hoạt sau commit |
-| Listener ném exception | Có thể khiến T1 rollback | T1 đã commit, không thể rollback theo |
-| Listener ghi database mới | Có thể tham gia T1 nếu cùng resource | Cần transaction mới phù hợp để có commit dữ liệu mới |
-| Cần recovery sau crash | Không tự có từ annotation `@EventListener` | Cần registry bền vững và resubmit, không chỉ annotation |
+| T1 rolls back after publish | Listener may already have run; DB changes in T1 roll back, external side effects may still have occurred | Not invoked for rolled-back transactions |
+| T1 commits successfully | Listener already ran before commit | Triggered after commit |
+| Listener throws an exception | Can cause T1 to roll back | T1 already committed and cannot be rolled back |
+| Listener writes new DB data | Can join T1 if using the same resource | Needs an appropriate new transaction to commit new writes |
+| Crash recovery needed | Not provided automatically by `@EventListener` | Requires a durable registry and resubmission, not just the annotation |
 
-## 12. Kiểm thử synchronous event
+## 12. Testing synchronous events
 
-Một bài kiểm thử tốt không chỉ kiểm tra `publishEvent(...)` được gọi mà cần xác nhận **thứ tự tương đối, transaction, exception và side effect**.
+A good test does not only verify that `publishEvent(...)` was called; it verifies **relative ordering, transactions, exceptions, and side effects**.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Expected outcome to verify |
 | --- | --- |
-| Producer phát `OrderPaid` lần đầu | Listener sync phù hợp chạy trước khi producer tiếp tục qua vị trí publish |
-| Không có transition mới | Producer không phát event nghiệp vụ trùng |
-| Listener đồng bộ ném `RuntimeException` | Exception được truyền về theo cấu hình mặc định; transaction nguồn có thể rollback |
-| Producer chủ động rollback sau publish | Những ghi chép của listener trong cùng T1 rollback, side effect bên ngoài không tự rollback |
-| Listener không cùng database/resource | Không giả định hai thao tác rollback nguyên tử |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Không chạy khi T1 rollback; chạy khi T1 thực sự commit |
-| Callback AFTER_COMMIT cần ghi DB | Có transaction độc lập `REQUIRES_NEW`, kiểm tra record được commit |
-| Nhiều listener có `@Order` | Thứ tự quan sát khớp cấu hình sync trong bài test |
-| Cấu hình async khác mặc định | Không suy luận cùng thread chỉ dựa trên annotation |
-| Listener hậu commit lỗi rồi khôi phục | Publication còn chưa hoàn tất nếu registry bền vững đã cấu hình; retry không nhân đôi side effect |
+| Producer publishes `OrderPaid` for the first time | Matching sync listener runs before producer continues past publish |
+| No new transition | Producer does not publish a duplicate business event |
+| Sync listener throws `RuntimeException` | Exception propagates under default config; source transaction can roll back |
+| Producer explicitly rolls back after publish | Listener writes in the same T1 roll back; external side effects do not roll back automatically |
+| Listener uses a different database/resource | Do not assume atomic rollback across both operations |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Does not run when T1 rolls back; runs when T1 actually commits |
+| `AFTER_COMMIT` callback needs DB writes | Uses an independent `REQUIRES_NEW` transaction; verify record is committed |
+| Multiple listeners with `@Order` | Observed order matches sync configuration in the test |
+| Non-default async configuration | Do not infer same-thread execution from the annotation alone |
+| Post-commit listener fails then recovers | Publication remains incomplete if durable registry is configured; retry does not duplicate side effects |
 
-### Test đơn vị với publisher và listener thuần Spring
+### Unit test with plain Spring publisher and listener
 
-Để chứng minh hành vi đồng bộ mặc định, có thể dùng một Spring application context thử nghiệm nhỏ:
+To demonstrate default synchronous behavior, you can use a small test Spring application context:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -664,110 +664,109 @@ class SynchronousEventTest {
 }
 ~~~
 
-Bài test này cố tình **không dùng transaction, async hoặc Event Publication Registry**, chỉ chứng minh hành vi synchronous cơ bản của application context chuẩn. Nó không chứng minh rollback, khả năng khôi phục sau crash hay rằng mọi bean có `@EventListener` trong mọi ứng dụng luôn đồng bộ.
+This test intentionally **does not use transactions, async execution, or the Event Publication Registry**; it only proves the basic synchronous behavior of a standard application context. It does not prove rollback behavior, crash recovery, or that every `@EventListener` bean in every application is always synchronous.
 
-### Kiểm thử tích hợp có transaction
+### Transactional integration testing
 
-Trong ứng dụng Spring Boot mẫu, tạo các bài test riêng để quan sát:
+In the sample Spring Boot application, write separate tests to observe:
 
-1. **Cùng T1:** producer thay đổi đơn và phát event; listener sync ghi audit vào cùng database; transaction nguồn commit → cả hai record tồn tại.
-2. **Rollback T1:** producer ném exception sau publish → cả đơn và audit cùng T1 không tồn tại sau rollback.
-3. **Listener lỗi:** audit ném runtime exception không bị bắt → producer/transaction phản ứng theo quy tắc rollback dự kiến.
-4. **AFTER_COMMIT:** đăng ký một listener `@TransactionalEventListener` không async; producer rollback không tạo phản ứng, commit tạo phản ứng.
-5. **`REQUIRES_NEW`:** sau commit, listener gọi một service qua proxy để lưu audit độc lập, xác minh record thực sự được commit.
-6. **Publication Registry:** nếu bài thực hành cấu hình registry, tạo lỗi sau commit và kiểm tra publication chưa hoàn tất/recovery, thay vì chỉ mock publisher.
+1. **Same T1:** producer updates the order and publishes the event; sync listener writes audit to the same database; source transaction commits → both records exist.
+2. **Rollback T1:** producer throws an exception after publish → neither the order nor the audit in T1 exists after rollback.
+3. **Listener error:** audit throws an uncaught runtime exception → producer/transaction reacts according to the expected rollback rules.
+4. **AFTER_COMMIT:** register a non-async `@TransactionalEventListener`; producer rollback produces no reaction, commit produces the reaction.
+5. **`REQUIRES_NEW`:** after commit, the listener calls a service through a proxy to persist an independent audit record; verify the record is actually committed.
+6. **Publication Registry:** if the exercise configures the registry, induce a post-commit failure and inspect incomplete publications/recovery instead of merely mocking the publisher.
 
-**Bẫy quan trọng:** test được đánh dấu `@Transactional` thường tự rollback ở cuối; listener `AFTER_COMMIT` sẽ **không được kích hoạt** nếu transaction test không commit. Cần tổ chức test sao cho transaction thực sự kết thúc bằng commit khi đang kiểm tra pha đó.
+**Important pitfall:** tests annotated with `@Transactional` typically roll back automatically at the end; an `AFTER_COMMIT` listener will **not be triggered** if the test transaction does not commit. Structure tests so the transaction actually ends with a commit when testing that phase.
 
-## 13. Quan sát performance và lỗi synchronous listener
+## 13. Observing performance and errors of synchronous listeners
 
-Vì listener đồng bộ nằm trong đường gọi producer, **latency và exception của listener cần được giám sát cùng latency nghiệp vụ nguồn**. Nếu request thanh toán chậm bất thường, cần biết thời gian bị tiêu tốn trong database, ở listener nào hay trong resource ngoài.
+Because synchronous listeners sit on the producer's call path, **listener latency and exceptions must be monitored alongside source business latency**. If a payment request is unusually slow, you need to know whether time was spent in the database, in a specific listener, or in an external resource.
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| `eventType`, `eventId`, `orderId` | Liên hệ một lần phát event với giao dịch nghiệp vụ |
-| `listenerName`, `handlerMethod` | Biết phản ứng đồng bộ nào được gọi |
-| `threadName`, `txActive` khi chẩn đoán | Xác minh hành vi sync/transaction của cấu hình |
-| `handlerDuration`, `publishDuration` | Nhận diện listener làm producer chậm |
-| Lỗi và exception type theo listener | Phân biệt lỗi validation, database, external API |
-| `transactionOutcome` | Biết nguồn đã commit hay rollback, tránh nhầm với việc listener đã chạy |
-| `publicationStatus` với transactional listener | Phát hiện công việc hậu commit còn dang dở nếu đã dùng registry |
-| `duplicateSuppressed` trong consumer | Theo dõi lượng event được xử lý lại mà không gây hiệu ứng trùng |
+| `eventType`, `eventId`, `orderId` | Correlate an event publication with a business transaction |
+| `listenerName`, `handlerMethod` | Identify which synchronous reaction was invoked |
+| `threadName`, `txActive` during diagnostics | Verify the sync/transaction behavior of the configuration |
+| `handlerDuration`, `publishDuration` | Spot listeners slowing down the producer |
+| Errors and exception types per listener | Distinguish validation, database, and external API errors |
+| `transactionOutcome` | Know whether the source committed or rolled back, avoiding confusion with listener execution |
+| `publicationStatus` for transactional listeners | Detect unfinished post-commit work when the registry is used |
+| `duplicateSuppressed` in consumers | Track events reprocessed without causing duplicate effects |
 
-Không log toàn bộ event nếu chứa dữ liệu cá nhân hoặc chi tiết thanh toán nhạy cảm. `eventId` có thể được đưa vào structured log/tracing; **không nên dùng `eventId` làm label metric**, vì tạo số lượng series quá lớn.
+Do not log the entire event if it contains personal data or sensitive payment details. `eventId` can be included in structured logs/tracing; **do not use `eventId` as a metric label**, as it creates excessive series cardinality.
 
-Một cách thực hành là đo:
+One practical way to measure duration is:
 
 ~~~java
 long started = System.nanoTime();
 try {
-    // Thực thi logic listener đồng bộ.
+    // Execute synchronous listener logic.
 } finally {
     long elapsedNanos = System.nanoTime() - started;
-    // Ghi nhận metric duration theo eventType và listener.
+    // Record duration metric by eventType and listener.
 }
 ~~~
 
-`System.nanoTime()` phù hợp để đo **khoảng thời gian tương đối trong một tiến trình**, không phải timestamp tuyệt đối. Nếu cần ngày giờ xảy ra event, dùng `Instant` và định nghĩa rõ mốc nghiệp vụ trong contract.
+`System.nanoTime()` is suitable for measuring **relative elapsed durations within a single process**, not absolute wall-clock timestamps. When you need the date and time an event occurred, use `Instant` and define the business timestamp clearly in the contract.
 
-## 14. Bài tập thực hành: synchronous, rollback và after commit
+## 14. Hands-on exercise: synchronous, rollback, and after commit
 
-### Đề bài
+### Problem statement
 
-Hệ thống đặt vé có các module `reservations`, `audit`, `notifications` và `loyalty`. Khi `reservations` xác nhận thanh toán, nó phát `ReservationPaid`.
+A ticketing system has `reservations`, `audit`, `notifications`, and `loyalty` modules. When `reservations` confirms payment, it publishes `ReservationPaid`.
 
-- `audit` cần lưu dấu giao dịch trong **cùng database transaction** với reservation.
-- `notifications` cần tạo yêu cầu gửi email **chỉ sau khi** reservation commit thành công.
-- `loyalty` cộng điểm với cơ chế idempotency và có thể chấp nhận hoàn thành muộn.
+- `audit` must save a transaction trail in the **same database transaction** as the reservation.
+- `notifications` must create an email-sending request **only after** the reservation commits successfully.
+- `loyalty` adds points idempotently and can tolerate delayed completion.
 
-### Các bước thực hiện
+### Implementation steps
 
-1. Định nghĩa `ReservationPaid(eventId, reservationId, paymentId, customerId, occurredAt)` ở public API của `reservations`.
-2. Viết producer `@Transactional` chỉ phát event nếu một payment reference mới thực sự làm reservation chuyển trạng thái.
-3. Viết một `@EventListener` đồng bộ ở `audit`, ghi một audit entry vào cùng database/transaction T1.
-4. Thử rollback T1 sau publish; kiểm tra cả reservation và audit entry đều rollback.
-5. Thử listener audit ném runtime exception; xác nhận exception ảnh hưởng producer theo cấu hình mặc định và T1 rollback.
-6. Viết listener `@TransactionalEventListener(phase = AFTER_COMMIT)` đồng bộ cho `notifications`. Nếu listener ghi DB, gọi service `@Transactional(REQUIRES_NEW)` qua Spring proxy.
-7. Thử rollback T1 lần nữa; xác nhận không có yêu cầu email từ listener hậu commit.
-8. Đổi `loyalty` sang `@ApplicationModuleListener` để xử lý sau commit, bất đồng bộ và transaction riêng. Cho nó lỗi một lần rồi xử lý lại nếu đã cấu hình registry bền vững.
-9. Thiết kế unique constraint theo `eventId` hoặc khóa nghiệp vụ thích hợp, kiểm tra retry không cộng trùng điểm.
-10. Đo thời gian request trong trường hợp audit nhanh và audit cố ý chậm, rồi giải thích vì sao listener đồng bộ tăng latency và thời gian giữ transaction.
+1. Define `ReservationPaid(eventId, reservationId, paymentId, customerId, occurredAt)` in the public API of `reservations`.
+2. Write a `@Transactional` producer that only publishes the event when a new payment reference actually changes the reservation state.
+3. Write a synchronous `@EventListener` in `audit` that persists an audit entry in the same database/transaction T1.
+4. Trigger a rollback of T1 after publish; verify that both the reservation and the audit entry roll back.
+5. Have the `audit` listener throw a runtime exception; verify that the exception affects the producer under the default configuration and T1 rolls back.
+6. Write a synchronous `@TransactionalEventListener(phase = AFTER_COMMIT)` listener for `notifications`. If the listener writes to the DB, call a `@Transactional(REQUIRES_NEW)` service through a Spring proxy.
+7. Trigger a rollback of T1 again; verify that no email request is created by the post-commit listener.
+8. Switch `loyalty` to `@ApplicationModuleListener` for post-commit, asynchronous, separate-transaction processing. Make it fail once and reprocess if a durable registry is configured.
+9. Add a unique constraint on `eventId` or an appropriate business key, and verify that retries do not award duplicate points.
+10. Measure request duration with a fast `audit` listener versus an intentionally slow `audit` listener, and explain why synchronous listeners increase latency and transaction hold times.
 
-### Câu hỏi tự đánh giá
+### Self-check questions
 
-**1. `publishEvent(...)` trả về có đồng nghĩa database commit rồi không?** Không. Với producer đang trong transaction, listener đồng bộ có thể chạy xong **trước khi transaction nguồn commit**.
+**1. Does `publishEvent(...)` returning mean the database has already committed?** No. When the producer runs inside a transaction, a synchronous listener can finish **before the source transaction commits**.
 
-**2. Listener đồng bộ ném lỗi có làm rollback producer không?** Có thể. Với cấu hình đồng bộ mặc định và runtime exception thoát khỏi phương thức `@Transactional`, Spring thường rollback theo quy tắc mặc định. Nhưng bắt lỗi, cấu hình rollback hoặc error handler có thể thay đổi kết quả.
+**2. Does a synchronous listener throwing an error roll back the producer?** Possibly. Under the default synchronous configuration, when a runtime exception escapes a `@Transactional` method, Spring typically rolls back according to its default rules. However, catching the exception, custom rollback rules, or an error handler can change the outcome.
 
-**3. `@TransactionalEventListener(AFTER_COMMIT)` có luôn bất đồng bộ không?** Không. Nếu không gắn cơ chế async riêng, callback có thể chạy đồng bộ trong thread hoàn tất transaction. Nó khác `@EventListener` đồng bộ chạy ngay lúc publish.
+**3. Is `@TransactionalEventListener(AFTER_COMMIT)` always asynchronous?** No. Unless paired with an explicit async mechanism, the callback can run synchronously on the thread completing the transaction. It differs from a synchronous `@EventListener` that runs immediately at publish time.
 
-**4. `@ApplicationModuleListener` có phải synchronous không?** Không theo cấu hình annotation chuẩn: đây là tiện ích Spring Modulith cho listener hậu commit, bất đồng bộ và transaction mới.
+**4. Is `@ApplicationModuleListener` synchronous?** Not under its standard annotation configuration: it is a Spring Modulith convenience annotation for post-commit, asynchronous, and separate-transaction execution.
 
-**5. Có nên gọi email provider ngay trong listener đồng bộ của transaction thanh toán không?** Thông thường không. Side effect bên ngoài không tự rollback, có thể timeout và kéo dài transaction. Nên tạo yêu cầu gửi hậu commit hoặc dùng thiết kế outbox/retry thích hợp.
+**5. Should you call an email provider directly inside a synchronous listener of a payment transaction?** Usually no. External side effects do not roll back automatically, can time out, and prolong the transaction. Instead, create a send request after commit or use an appropriate outbox/retry design.
 
-**6. Có Event Publication Registry thì `@EventListener` đồng bộ thường tự được retry sau restart không?** Không. Registry theo dõi các publication của transactional listener được hỗ trợ khi cấu hình phù hợp, không phải đảm bảo chung cho mọi listener synchronous.
+**6. With the Event Publication Registry, is a synchronous `@EventListener` automatically retried after a restart?** No. The registry tracks publications for supported transactional listeners when properly configured, not as a blanket guarantee for every synchronous listener.
 
-## 15. Checklist khi lựa chọn synchronous event
+## 15. Checklist when choosing synchronous events
 
-- [ ] Phân biệt sự thật nghiệp vụ của event với cách thực thi listener.
-- [ ] Biết `@EventListener` thông thường chạy synchronous **với multicaster mặc định**, không khẳng định cho mọi cấu hình.
-- [ ] Xác định listener có chạy trong transaction nguồn hay không.
-- [ ] Không nhầm `publishEvent` trả về với commit thành công.
-- [ ] Hiểu exception từ listener đồng bộ có thể truyền về producer.
-- [ ] Không nuốt lỗi của tác vụ bắt buộc mà không có chính sách nhất quán.
-- [ ] Chỉ dùng cùng T1 khi các thao tác thật sự cùng transaction resource.
-- [ ] Không làm HTTP/email/SMS chậm hoặc không thể rollback trong T1 nếu nghiệp vụ không yêu cầu.
-- [ ] Không dựa vào `@Order` để thay thế một workflow/bất biến nghiệp vụ.
-- [ ] Phân biệt `@EventListener` sync với `@TransactionalEventListener(AFTER_COMMIT)` sync.
-- [ ] Khi callback hậu commit ghi DB, dùng transaction mới phù hợp thông qua proxy.
-- [ ] Biết `@ApplicationModuleListener` chuẩn là hậu commit, bất đồng bộ, transaction riêng.
-- [ ] Không cho rằng `@EventListener` sync được registry bảo đảm retry bền vững.
-- [ ] Có kiểm thử về thứ tự, rollback, exception và độ trễ.
-- [ ] Có log/metric gắn với eventId và listener để chẩn đoán giao tiếp giữa các module.
+- [ ] Distinguish the business fact of an event from how a listener executes.
+- [ ] Know that a standard `@EventListener` runs synchronously **with the default multicaster**, without assuming that applies to every configuration.
+- [ ] Identify whether the listener runs inside the source transaction.
+- [ ] Do not confuse `publishEvent` returning with a successful commit.
+- [ ] Understand that exceptions from a synchronous listener can propagate back to the producer.
+- [ ] Do not swallow errors for mandatory operations without a consistency policy.
+- [ ] Share T1 only when operations genuinely share the same transaction resource.
+- [ ] Avoid slow or non-rollbackable HTTP/email/SMS calls inside T1 unless the business requires it.
+- [ ] Do not rely on `@Order` as a substitute for a business workflow or invariant.
+- [ ] Distinguish sync `@EventListener` from sync `@TransactionalEventListener(AFTER_COMMIT)`.
+- [ ] When a post-commit callback writes to the DB, use an appropriate new transaction through a proxy.
+- [ ] Know that standard `@ApplicationModuleListener` is post-commit, asynchronous, and uses its own transaction.
+- [ ] Do not assume sync `@EventListener` is guaranteed durable retries by the registry.
+- [ ] Write tests covering ordering, rollback, exceptions, and latency.
+- [ ] Include logs/metrics tagged with `eventId` and listener info to diagnose inter-module communication.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Xử lý synchronous** trong Spring Modulith thường là listener `@EventListener` được gọi ngay trong `publishEvent(...)` nhờ multicaster đồng bộ mặc định. Cách này dễ thực hành, có thể cùng transaction với producer và cho phép exception lan ngược, nhưng làm tăng latency và gắn chặt hơn thành công runtime của producer với consumer.
+**Synchronous processing** in Spring Modulith usually means an `@EventListener` invoked immediately during `publishEvent(...)` by the default synchronous multicaster. This model is easy to work with, can share a transaction with the producer, and lets exceptions propagate back, but it increases latency and couples the producer's runtime success more tightly to consumers.
 
-Đừng nhầm **synchronous** với **“chạy sau commit”**: `@TransactionalEventListener(AFTER_COMMIT)` có thể chạy đồng bộ *sau khi* dữ liệu nguồn đã commit, còn `@ApplicationModuleListener` hỗ trợ hậu commit **bất đồng bộ** và transaction riêng. Lựa chọn đúng phụ thuộc bất biến nghiệp vụ, giới hạn thời gian xử lý, độ tin cậy cần đạt, và cách vận hành retry, idempotency, Event Publication Registry cũng như observability. Hợp đồng event công khai và ranh giới module rõ ràng giúp giảm phụ thuộc mã nguồn; thiết kế transaction đúng giúp giữ được tính nhất quán khi consumer phản ứng.
-
+Do not confuse **synchronous** with **"runs after commit"**: `@TransactionalEventListener(AFTER_COMMIT)` can run synchronously *after* the source data has committed, whereas `@ApplicationModuleListener` supports **asynchronous** post-commit execution in a separate transaction. The right choice depends on business invariants, latency budgets, required reliability, and how you operate retries, idempotency, the Event Publication Registry, and observability. Public event contracts and clear module boundaries reduce source-code coupling; proper transaction design preserves consistency when consumers react.

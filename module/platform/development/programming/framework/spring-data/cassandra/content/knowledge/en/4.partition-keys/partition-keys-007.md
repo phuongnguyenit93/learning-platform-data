@@ -1,17 +1,17 @@
-# Chia nhóm theo thời gian để giới hạn kích thước partition
+# Time bucketing to bound partition size
 
-Trong **Apache Cassandra**, các hàng có cùng **partition key** thuộc một partition. Nếu khóa phân vùng chỉ gồm mã thiết bị, mã khách hàng hoặc mã tài khoản, dữ liệu sự kiện có thể dồn vào một partition ngày càng lớn. Khi ứng dụng sử dụng **Spring Data Cassandra** qua entity, repository, `CassandraTemplate` hoặc CQL, framework không tự động chia nhỏ partition: việc đó phải được thiết kế ở **khóa phân vùng** và **đường truy vấn**.
+In **Apache Cassandra**, rows sharing the same **partition key** belong to one partition. If the partition key consists solely of a device ID, customer ID, or account ID, event data can accumulate into an ever-growing partition. When an application uses **Spring Data Cassandra** via entities, repositories, `CassandraTemplate`, or CQL, the framework does not automatically split partitions: that must be designed into the **partition key** and **query path**.
 
-**Time bucketing** (chia nhóm theo thời gian) là kỹ thuật đưa một khoảng thời gian, chẳng hạn ngày, giờ hoặc tháng, vào partition key. Nhờ vậy dữ liệu của cùng một đối tượng được tách thành nhiều partition có giới hạn tăng trưởng theo từng khoảng. Bài học thuộc chương **Khóa và phân vùng**, tập trung vào cách chọn bucket theo truy vấn, ước tính kích thước, thiết kế CQL, xử lý dữ liệu đến muộn và đọc/phân trang qua nhiều bucket trong mô hình phân tán.
+**Time bucketing** is the technique of including a time interval—such as a day, hour, or month—in the partition key. This splits an entity's data into multiple partitions whose growth is bounded per interval. This lesson in the **Keys and Partitioning** chapter focuses on choosing buckets by query, estimating size, CQL design, handling late-arriving data, and reading/paging across multiple buckets in a distributed model.
 
-## 1. Vì sao partition key chỉ có ID dễ trở thành vấn đề?
+## 1. Why does an ID-only partition key easily become a problem?
 
-Giả sử hệ thống thu thập sự kiện của thiết bị IoT. Màn hình cần hiển thị **100 sự kiện mới nhất của một thiết bị**, đôi khi lọc theo khoảng ngày.
+Suppose a system collects IoT device events. A screen needs to show **the 100 newest events for one device**, occasionally filtered by date range.
 
-Một bảng ban đầu có thể được thiết kế như sau:
+An initial table might be designed as follows:
 
 ~~~sql
--- Minh họa lựa chọn dễ dẫn tới partition tăng liên tục.
+-- Illustrates a choice that easily leads to an ever-growing partition.
 CREATE TABLE telemetry_ks.events_by_device (
     device_id   uuid,
     occurred_at timestamp,
@@ -22,51 +22,51 @@ CREATE TABLE telemetry_ks.events_by_device (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ~~~
 
-Ở đây, **partition key chỉ là `device_id`**; `occurred_at` và `event_id` là **clustering columns**, được dùng để phân biệt và sắp xếp các hàng trong partition. Vì thế mọi sự kiện của một thiết bị có thể nằm trong **một partition duy nhất** bất kể chúng trải dài bao nhiêu tháng.
+Here, **the partition key is only `device_id`**; `occurred_at` and `event_id` are **clustering columns** used to distinguish and order rows within the partition. Consequently, all events for one device reside in **a single partition** regardless of how many months they span.
 
 ~~~text
 Partition (device_id=A)
-  ├── sự kiện tháng 11
-  ├── sự kiện tháng 10
-  ├── sự kiện tháng 09
+  ├── November events
+  ├── October events
+  ├── September events
   ├── ...
-  └── sự kiện những năm trước
+  └── events from previous years
 ~~~
 
-Partition lớn có thể làm tăng chi phí đọc/ghi, thao tác với SSTable, compaction, streaming và repair, đặc biệt khi có nhiều tombstone hoặc các truy vấn đọc rộng. Ngoài ra, cùng một partition key có thể tạo **hot partition** nếu thiết bị A ghi quá nhanh: các replica chứa partition đó phải xử lý một tỷ lệ lưu lượng lớn.
+A large partition can increase read/write cost, SSTable operations, compaction, streaming, and repair overhead, especially with many tombstones or wide reads. Moreover, the same partition key can create a **hot partition** if device A writes too fast: the replicas holding that partition must absorb a large share of traffic.
 
-Thêm `LIMIT 100` không làm giảm số hàng đang được lưu trong partition. Nó chỉ giới hạn kết quả của lần đọc. Cũng không thể dùng clustering key để Cassandra tự phân tán những tháng khác nhau thành các partition khác nhau.
+Adding `LIMIT 100` does not shrink the number of rows stored in the partition. It only limits the read result. Nor can clustering keys make Cassandra automatically distribute different months across different partitions.
 
-## 2. Time bucket làm thay đổi partition key như thế nào?
+## 2. How does a time bucket change the partition key?
 
-Thay khóa `device_id` bằng **`(device_id, bucket_day)`**, trong đó `bucket_day` là ngày được tính thống nhất từ thời điểm sự kiện.
+Replace the `device_id` key with **`(device_id, bucket_day)`**, where `bucket_day` is the date derived consistently from the event timestamp.
 
 ~~~text
-Trước khi bucketing:
+Before bucketing:
   (device A)
-     └── mọi sự kiện qua nhiều năm
+     └── all events across many years
 
-Sau khi bucketing theo ngày:
-  (device A, 2026-11-23) ── sự kiện ngày 23
-  (device A, 2026-11-24) ── sự kiện ngày 24
-  (device A, 2026-11-25) ── sự kiện ngày 25
+After daily bucketing:
+  (device A, 2026-11-23) ── Nov 23 events
+  (device A, 2026-11-24) ── Nov 24 events
+  (device A, 2026-11-25) ── Nov 25 events
 ~~~
 
-Với cùng một thiết bị, mỗi ngày trở thành một partition khác nhau. Nếu thêm nhiều sự kiện trong ngày 25/11, partition của ngày đó lớn lên; sự kiện ngày 26/11 được ghi vào partition khác.
+For the same device, each day becomes a distinct partition. If many events are added on Nov 25, that day's partition grows; Nov 26 events are written to a different partition.
 
-**Phân biệt hai lớp khóa:**
+**Distinguish the two key layers:**
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Partition key | `(device_id, bucket_day)` | Nhóm sự kiện cùng thiết bị và cùng ngày; quyết định token phân phối |
-| Clustering key | `(occurred_at, event_id)` | Xác định hàng và thứ tự sự kiện trong partition |
-| Toàn bộ primary key | `(device_id, bucket_day, occurred_at, event_id)` | Định danh duy nhất một hàng trong bảng |
+| Partition key | `(device_id, bucket_day)` | Groups events for the same device and day; determines distribution token |
+| Clustering key | `(occurred_at, event_id)` | Identifies rows and event order inside the partition |
+| Full primary key | `(device_id, bucket_day, occurred_at, event_id)` | Uniquely identifies one row in the table |
 
-**Bucket không nhất thiết là một bảng mới.** Tất cả ngày vẫn nằm trong cùng bảng; khác nhau ở giá trị partition key. Các replica vẫn được Cassandra lựa chọn theo token và cấu hình replication của keyspace.
+**A bucket does not mean a new table.** All days still live in the same table; they differ only in partition key value. Replicas are still selected by Cassandra based on the token and the keyspace's replication configuration.
 
-## 3. Thiết kế bảng CQL với bucket theo ngày
+## 3. Designing a CQL table with daily buckets
 
-Kịch bản: biết `device_id`, muốn đọc sự kiện trong ngày theo thời gian giảm dần.
+Scenario: given `device_id`, read events in a day in descending chronological order.
 
 ~~~sql
 CREATE TABLE telemetry_ks.events_by_device_day (
@@ -80,15 +80,15 @@ CREATE TABLE telemetry_ks.events_by_device_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ~~~
 
-Hai dấu ngoặc quanh `(device_id, bucket_day)` chỉ **partition key tổng hợp**. Nếu viết:
+The inner parentheses around `(device_id, bucket_day)` indicate a **composite partition key**. If you write:
 
 ~~~sql
 PRIMARY KEY (device_id, bucket_day, occurred_at, event_id)
 ~~~
 
-thì **chỉ `device_id` là partition key**; `bucket_day` trở thành clustering column, và mục tiêu chia partition theo ngày **không đạt được**. Đây là lỗi mô hình dữ liệu dễ gặp khi chuyển từ thiết kế SQL quan hệ sang Cassandra.
+then **only `device_id` is the partition key**; `bucket_day` becomes a clustering column, and the goal of splitting partitions by day **is not achieved**. This is a common data-modeling mistake when transitioning from relational SQL design to Cassandra.
 
-Truy vấn trong đúng một bucket:
+Querying within a single bucket:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type, payload_ref
@@ -97,9 +97,9 @@ WHERE device_id = ? AND bucket_day = ?
 LIMIT 100;
 ~~~
 
-Dấu `?` đại diện tham số bound trong prepared statement. Truy vấn cung cấp **đủ hai thành phần partition key**, cho phép Cassandra định tuyến tới các replica của partition tương ứng. Do bảng có `CLUSTERING ORDER BY (... DESC)`, các hàng được đọc theo thứ tự clustering đã khai báo.
+The `?` placeholders represent bound parameters in a prepared statement. The query supplies **both partition key components**, allowing Cassandra to route to the replicas of that partition. Because the table uses `CLUSTERING ORDER BY (... DESC)`, rows are read in the declared clustering order.
 
-Lọc tiếp khoảng thời gian trong partition đã biết:
+Further filtering a time range within the known partition:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type
@@ -111,68 +111,68 @@ WHERE device_id = ?
 LIMIT 100;
 ~~~
 
-Điều kiện range trên clustering column đầu tiên là phù hợp với mô hình khóa ở trên. Vẫn cần chú ý CQL có quy tắc riêng về thứ tự và điều kiện trên các clustering columns; không thể tùy ý lọc theo một cột bất kỳ rồi mong Cassandra xử lý như hệ quản trị quan hệ.
+A range condition on the first clustering column fits the key model above. Keep in mind that CQL has strict rules on clustering column order and restrictions; you cannot arbitrarily filter by any column and expect Cassandra to handle it like an RDBMS.
 
-## 4. Chọn độ rộng bucket dựa trên tải và truy vấn
+## 4. Choosing bucket width based on load and queries
 
-Một bucket ngày không phải lúc nào cũng tốt nhất. Khoảng thời gian càng ngắn, mỗi partition thường càng ít dữ liệu nhưng số partition phải đọc cho truy vấn dài càng tăng.
+A daily bucket is not always optimal. The narrower the time interval, the less data per partition typically, yet the more partitions must be read for longer queries.
 
-| Bucket | Phần dữ liệu của một thiết bị trong partition | Chi phí đọc khi xem 30 ngày |
+| Bucket | One device's slice per partition | Read cost when viewing 30 days |
 | --- | --- | --- |
-| **Theo tháng** | Sự kiện một tháng | Có thể cần 1–3 partition tùy ranh giới tháng |
-| **Theo ngày** | Sự kiện một ngày | Có thể cần khoảng 30–31 partition |
-| **Theo giờ** | Sự kiện một giờ | Có thể cần khoảng 720 partition |
-| **Theo 15 phút** | Sự kiện trong 15 phút | Có thể cần khoảng 2.880 partition |
+| **Monthly** | One month of events | May need 1–3 partitions depending on month boundaries |
+| **Daily** | One day of events | May need about 30–31 partitions |
+| **Hourly** | One hour of events | May need about 720 partitions |
+| **15-minute** | 15 minutes of events | May need about 2,880 partitions |
 
-Số partition trên chỉ là **số bucket tối đa cần xét cho một khoảng thời gian điển hình**, có thể khác do biên khoảng, múi giờ và những bucket không có dữ liệu. Không nên đọc hàng trăm hoặc hàng nghìn partition chỉ để hiển thị vài sự kiện nếu một bucket lớn hơn đã đáp ứng yêu cầu vận hành.
+The partition counts above are only **typical upper-bound bucket counts for a time span**, which can vary due to range boundaries, timezones, and empty buckets. Do not read hundreds or thousands of partitions just to display a few events when a wider bucket already satisfies operational limits.
 
-### Tính số hàng và dung lượng dự kiến
+### Estimating expected row count and data size
 
-Gọi:
+Let:
 
-- `R`: số **hàng mới, khác primary key**, do một thiết bị tạo ra trong một giây trung bình.
-- `T`: số giây của một bucket.
-- `B`: byte/hàng trung bình dựa trên đo đạc hoặc giả định lập kế hoạch.
+- `R`: number of **new rows with distinct primary keys** generated by one device in an average second.
+- `T`: number of seconds in one bucket.
+- `B`: average bytes/row based on measurements or planning assumptions.
 
-Công thức ước lượng ban đầu:
+Initial estimation formulas:
 
 ~~~text
-Số hàng/bucket ≈ R × T
-Dung lượng/bucket ≈ số hàng/bucket × B + overhead
+Rows/bucket ≈ R × T
+Size/bucket ≈ rows/bucket × B + overhead
 ~~~
 
-Ví dụ giả định: một thiết bị tạo **360.000 sự kiện mỗi ngày**, mỗi hàng trung bình **400 byte** ở mức ước lượng lập kế hoạch.
+Hypothetical example: one device produces **360,000 events per day**, averaging **400 bytes** per row for planning purposes.
 
-| Phương án | Hàng/partition khi phân bố đều | Dung lượng dữ liệu ước lượng |
+| Option | Rows/partition if uniform | Estimated payload size |
 | --- | ---: | ---: |
-| Một bucket ngày | 360.000 | 144 MB |
-| Một bucket 6 giờ | 90.000 | 36 MB |
-| Một bucket giờ | 15.000 | 6 MB |
+| One daily bucket | 360,000 | 144 MB |
+| One 6-hour bucket | 90,000 | 36 MB |
+| One hourly bucket | 15,000 | 6 MB |
 
-Đơn vị MB ở đây là **thập phân**, chưa cộng metadata, compression, tombstone, các SSTable tạm thời hoặc chi phí vận hành. Đây là **kịch bản minh họa**, không phải ngưỡng tối đa hoặc kích thước thực tế bắt buộc của Cassandra.
+Here MB is **decimal**, excluding metadata, compression, tombstones, temporary SSTables, or operational overhead. This is an **illustrative scenario**, not a hard ceiling or actual required Cassandra footprint.
 
-**Đừng chỉ tính trung bình.** Nếu 80% sự kiện dồn vào một giờ cao điểm, bucket giờ cao điểm có thể chứa khoảng **288.000 hàng** (115,2 MB theo giả định) thay vì 15.000 hàng. Độ lệch tải và kích thước partition lớn nhất đáng chú ý hơn nhiều so với giá trị trung bình.
+**Do not plan solely on averages.** If 80% of events concentrate in one peak hour, the peak hourly bucket can hold roughly **288,000 rows** (115.2 MB under the assumption) instead of 15,000 rows. Load skew and worst-case partition size matter far more than the mean.
 
-Khi chốt độ rộng bucket, cần đo đồng thời:
+When finalizing bucket width, measure simultaneously:
 
-1. Số hàng/partition lớn nhất và phân vị p95/p99 cho từng loại thiết bị, tenant.
-2. Byte/hàng thực tế, mức độ biến động payload, update, delete và TTL.
-3. Tốc độ đọc/ghi cao điểm vào **một partition**, không chỉ tổng lưu lượng cluster.
-4. Khoảng thời gian mà giao diện hoặc API thường truy vấn.
-5. Số bucket phải truy cập cho một trang kết quả và khả năng gộp dữ liệu.
-6. Tăng trưởng trong 3, 6, 12 tháng và thời gian lưu giữ.
+1. Maximum rows/partition and p95/p99 percentiles per device type or tenant.
+2. Actual bytes/row, payload variance, updates, deletes, and TTL.
+3. Peak read/write rate hitting **a single partition**, not just total cluster throughput.
+4. The time span the UI or API normally queries.
+5. Number of buckets touched per result page and merging capability.
+6. Growth over 3, 6, and 12 months plus retention period.
 
-Cassandra không có một giá trị “MB/partition luôn an toàn” áp dụng cho mọi hệ thống; cần đo với kích thước hàng, khối lượng truy vấn, phần cứng, phiên bản và chiến lược compaction cụ thể.
+Cassandra has no universal "always-safe MB/partition" threshold for every system; measure against your specific row sizes, query volumes, hardware, version, and compaction strategy.
 
-## 5. Tính bucket nhất quán khi ghi
+## 5. Computing buckets consistently on writes
 
-Thời điểm sự kiện (`occurred_at`) và thời điểm hệ thống nhận sự kiện (`received_at`) **có thể khác nhau**. Trước khi lập bucket, cần quyết định dữ liệu được nhóm theo thời điểm nào.
+Event time (`occurred_at`) and ingestion time (`received_at`) **can differ**. Before bucketing, decide which timestamp governs grouping.
 
-**Nếu truy vấn theo thời điểm sự kiện:** bucket được tính từ `occurred_at`. Một sự kiện phát sinh ngày 24 nhưng gửi chậm đến máy chủ ngày 25 vẫn thuộc bucket 24. Cách này phù hợp lịch sử sự kiện đúng theo thời gian thực tế.
+**If querying by event time:** the bucket is computed from `occurred_at`. An event occurring on the 24th but arriving at the server on the 25th still belongs to the bucket for the 24th. This fits true chronological event history.
 
-**Nếu truy vấn theo thời điểm tiếp nhận:** có thể dùng `received_at` để tính bucket, nhưng phải thiết kế clustering column và nghiệp vụ theo cùng quy ước. Nếu trộn hai cách tính giữa ghi và đọc, ứng dụng có thể không tìm thấy bản ghi dù dữ liệu đã được lưu.
+**If querying by ingestion time:** you can compute the bucket from `received_at`, provided clustering columns and business logic follow the same convention. Mixing the two calculations between writes and reads can prevent the application from finding records even though they are stored.
 
-Ví dụ xác định ngày theo **UTC** trong Java:
+Example computing a **UTC** date in Java:
 
 ~~~java
 Instant occurredAt = event.occurredAt();
@@ -180,32 +180,32 @@ LocalDate bucketDay =
     occurredAt.atZone(ZoneOffset.UTC).toLocalDate();
 ~~~
 
-Trong triển khai thực tế cần quy định rõ múi giờ của bucket:
+In production implementations, define the bucket timezone explicitly:
 
-- **UTC:** ổn định cho dữ liệu kỹ thuật, sự kiện xuyên khu vực; xác định ngày theo UTC ở cả writer và reader.
-- **Ngày nghiệp vụ địa phương:** dùng `ZoneId` cố định theo tenant/quy tắc nghiệp vụ; đặc biệt kiểm tra ranh giới ngày và những vùng có thay đổi giờ mùa hè.
+- **UTC:** stable for technical telemetry and cross-region events; compute the UTC date in both writers and readers.
+- **Local business date:** use a fixed `ZoneId` per tenant/business rule; carefully test day boundaries and regions with daylight saving time transitions.
 
-Với bucket **theo giờ**, nên lưu chính xác định danh khung giờ, ví dụ timestamp UTC đã làm tròn xuống đầu giờ hoặc một số nguyên epoch-hour. Tránh dùng “giờ 01” trần trụi vì giờ địa phương có thể lặp hoặc không tồn tại khi đổi giờ mùa hè.
+For **hourly** buckets, store an unambiguous interval identifier, such as a UTC timestamp truncated to the start of the hour or an epoch-hour integer. Avoid bare "hour 01" because local hours can repeat or vanish during DST changes.
 
-### Tạo khóa khi retry và ghi trùng
+### Key generation during retries and duplicate writes
 
-Nếu cùng một sự kiện được gửi lại, dùng cùng `device_id`, bucket, `occurred_at` và `event_id` giúp lần ghi đi tới **cùng một primary key** thay vì vô tình tạo hàng mới. Đây là một phần thiết kế idempotency ở mức khóa; vẫn phải kiểm tra ngữ nghĩa update/timestamp và các side effect liên quan.
+If the same event is resent, using the same `device_id`, bucket, `occurred_at`, and `event_id` directs the retry to **the exact same primary key** instead of accidentally creating a new row. This is part of key-level idempotency; still verify update/timestamp semantics and related side effects.
 
-Thay đổi định nghĩa bucket của dữ liệu đã ghi, chẳng hạn từ UTC sang múi giờ khác, làm **thay đổi partition key**. Phải có kế hoạch tương thích hoặc migration; không thể chỉ sửa hàm tính bucket rồi mong reader cũ tìm thấy dữ liệu.
+Changing the bucket definition for already-written data—such as switching from UTC to another timezone—**changes the partition key**. You must have a compatibility or migration plan; you cannot simply change the bucket function and expect old readers to find historical data.
 
-## 6. Đọc khoảng thời gian qua nhiều bucket
+## 6. Reading a time range across multiple buckets
 
-Một truy vấn muốn lấy sự kiện từ **23:50 ngày 24/11 đến 00:10 ngày 25/11** sẽ đi qua hai partition ngày:
+A query fetching events from **23:50 on Nov 24 to 00:10 on Nov 25** spans two daily partitions:
 
 ~~~text
 [2026-11-24 23:50, 2026-11-25 00:00) -> bucket_day = 2026-11-24
 [2026-11-25 00:00, 2026-11-25 00:10) -> bucket_day = 2026-11-25
 ~~~
 
-Tầng ứng dụng cần xác định những bucket giao với khoảng `[from, to)`, rồi truy vấn từng partition bằng đủ thành phần partition key:
+The application layer must determine which buckets intersect `[from, to)`, then query each partition using all partition key components:
 
 ~~~sql
--- Chạy riêng cho từng bucket, với from/to phù hợp khoảng đang đọc.
+-- Run separately per bucket, with from/to adjusted to the range being read.
 SELECT occurred_at, event_id, event_type, payload_ref
 FROM telemetry_ks.events_by_device_day
 WHERE device_id = ?
@@ -215,41 +215,41 @@ WHERE device_id = ?
 LIMIT 100;
 ~~~
 
-Lược đồ thực thi:
+Execution flow:
 
 ~~~text
 HTTP: /devices/A/events?from=...&to=...&limit=100
    |
-   +--> xác định các ngày cần đọc theo quy tắc bucket
+   +--> identify days to read per bucket rule
            |
-           +--> ngày 25: query partition (A, 25)
-           +--> ngày 24: query partition (A, 24)
+           +--> day 25: query partition (A, 25)
+           +--> day 24: query partition (A, 24)
                   |
-                  +--> hợp nhất và sắp xếp theo occurred_at, event_id
+                  +--> merge and sort by occurred_at, event_id
                            |
-                           +--> trả tối đa 100 sự kiện
+                           +--> return up to 100 events
 ~~~
 
-Đối với bài toán “sự kiện mới nhất”, có thể đọc từ bucket mới đến bucket cũ rồi dừng khi đủ kết quả, nếu thứ tự bucket và giới hạn lọc cho phép. Nếu cần đọc song song nhiều bucket, phải **merge kết quả theo khóa sắp xếp**; thứ tự clustering là **cục bộ của từng partition**, không tự tạo thứ tự toàn cục.
+For "latest events", you can read from the newest bucket to older buckets and stop once enough results are gathered, if bucket order and filter bounds permit. If reading multiple buckets in parallel, you must **merge results by the sort key**; clustering order is **local to each partition** and does not create a global order automatically.
 
-**Tránh các lối tắt không phù hợp:**
+**Avoid inappropriate shortcuts:**
 
-- Truy vấn chỉ theo `occurred_at` và bỏ `device_id`/`bucket_day` không khớp partition key đã thiết kế.
-- Dùng `ALLOW FILTERING` để “tìm tất cả ngày” thường biến đường đọc thành quét/lọc lớn và khó đoán độ trễ.
-- Dùng `IN` cho nhiều partition key không thay thế một kế hoạch đọc/bounded fan-out; tính năng và hiệu năng cụ thể phụ thuộc mẫu truy vấn và phiên bản Cassandra.
-- Tự động truy vấn mọi bucket trong vài năm để đáp ứng một thao tác UI tức thời là dấu hiệu truy vấn và mô hình dữ liệu chưa được căn chỉnh.
+- Querying only by `occurred_at` while omitting `device_id`/`bucket_day` does not match the designed partition key.
+- Using `ALLOW FILTERING` to "search all days" usually turns reads into large scans/filters with unpredictable latency.
+- Using `IN` across many partition keys does not replace a bounded fan-out read plan; exact support and performance depend on the query shape and Cassandra version.
+- Automatically querying every bucket over several years for an interactive UI action indicates misaligned queries and data modeling.
 
-Khi cần thống kê toàn bộ thiết bị theo khoảng thời gian, đây là **truy vấn khác** với lịch sử của một thiết bị. Có thể cần bảng đọc riêng, hệ thống phân tích, hoặc index phù hợp với workload; không nên ép một bảng phục vụ mọi truy vấn.
+When you need statistics across all devices for a time range, that is a **different query** from one device's history. It may require a dedicated read table, an analytics system, or an index suited to the workload; do not force one table to serve every query.
 
-## 7. Paging khi kết quả vượt qua ranh giới bucket
+## 7. Paging when results cross bucket boundaries
 
-Cassandra hỗ trợ phân trang theo **paging state** ở driver/API phù hợp, trong khi mỗi bucket là một partition riêng. Khi API trả 100 sự kiện mỗi trang, cần phân biệt:
+Cassandra supports pagination via **paging state** in the appropriate driver/API, while each bucket is a separate partition. When an API returns 100 events per page, distinguish:
 
-1. **Paging trong một partition:** driver có thể tiếp tục đọc bằng paging state tương ứng với truy vấn đó.
-2. **Paging qua nhiều bucket:** ứng dụng phải biết đang đọc bucket nào, đã hoàn thành bucket nào và còn paging state nào đang dùng.
-3. **Paging qua các partition/shard song song:** phải có cơ chế giữ trạng thái từng nguồn và merge theo thứ tự tổng thể.
+1. **Paging within one partition:** the driver can resume reading using the paging state for that query.
+2. **Paging across multiple buckets:** the application must track which bucket is currently being read, which buckets are exhausted, and any active paging state.
+3. **Paging across parallel partitions/shards:** you need a mechanism tracking each source's state and merging in global order.
 
-Ví dụ response API có continuation token **do ứng dụng định nghĩa** (minh họa, không phải định dạng token của driver):
+Example API response with an **application-defined** continuation token (illustrative, not the driver's internal token format):
 
 ~~~json
 {
@@ -260,15 +260,15 @@ Ví dụ response API có continuation token **do ứng dụng định nghĩa** 
 }
 ~~~
 
-Cursor của ứng dụng có thể gói bucket hiện tại, continuation phù hợp và điều kiện lọc; phải được mã hóa/ký và ràng buộc với chính truy vấn, không nên để client sửa tùy ý. Cần quản lý lúc cursor hết hiệu lực và thay đổi schema/query.
+The application cursor can bundle the current bucket, the appropriate continuation token, and filter criteria; it should be encrypted/signed and bound to the exact query rather than left client-editable. Manage cursor expiration and schema/query changes.
 
-**Không mặc định `PageRequest.of(50, 100)` tương đương bỏ qua tức thì 5.000 hàng** như kỳ vọng trong một số hệ SQL. CQL paging không tạo truy cập ngẫu nhiên giá rẻ theo offset. Dữ liệu được ghi/xóa trong lúc phân trang cũng có thể khiến các trang không đại diện cho một snapshot cố định; nếu nghiệp vụ cần kết quả bất biến, phải thiết kế snapshot/checkpoint riêng.
+**Do not assume `PageRequest.of(50, 100)` equates to instantaneously skipping 5,000 rows** as expected in some SQL engines. CQL paging does not provide cheap random access by offset. Data inserted or deleted during pagination can also keep pages from representing a fixed snapshot; if business logic requires immutable results, design a separate snapshot/checkpoint mechanism.
 
-## 8. Time bucket không tự xử lý hot partition
+## 8. Time bucketing alone does not cure hot partitions
 
-Giả sử một thiết bị gửi 200.000 sự kiện trong 5 phút. Dù dùng bucket theo giờ hay ngày, **toàn bộ 5 phút vẫn thuộc một partition**, nên partition hiện tại có thể nóng về writes/s hoặc reads/s.
+Suppose a device emits 200,000 events in 5 minutes. Whether using hourly or daily buckets, **all 5 minutes still land in one partition**, so the current partition can run hot in writes/s or reads/s.
 
-Khi đó cân nhắc bổ sung **shard** bên trong time bucket:
+In that case, consider adding a **shard** inside the time bucket:
 
 ~~~sql
 CREATE TABLE telemetry_ks.events_by_device_day_shard (
@@ -282,41 +282,41 @@ CREATE TABLE telemetry_ks.events_by_device_day_shard (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ~~~
 
-Ví dụ phân 4 shard gần đều với 200.000 sự kiện trong cùng ngày:
+Example splitting 200,000 events on the same day roughly evenly across 4 shards:
 
 ~~~text
-(A, 2026-11-25, 0) -> ~50.000 hàng
-(A, 2026-11-25, 1) -> ~50.000 hàng
-(A, 2026-11-25, 2) -> ~50.000 hàng
-(A, 2026-11-25, 3) -> ~50.000 hàng
+(A, 2026-11-25, 0) -> ~50,000 rows
+(A, 2026-11-25, 1) -> ~50,000 rows
+(A, 2026-11-25, 2) -> ~50,000 rows
+(A, 2026-11-25, 3) -> ~50,000 rows
 ~~~
 
-Nếu shard được chọn từ hash ổn định của `event_id`, writer phải dùng cùng quy tắc cho retry và reader phải biết cần đọc shard nào. Với truy vấn lịch sử cả ngày, reader có thể phải đọc **tất cả shard** rồi merge theo `occurred_at` và `event_id`. Đổi lại, kích thước và tải trên một partition có thể giảm khi phân phối tương đối đều.
+If the shard is derived from a stable hash of `event_id`, writers must apply the same rule on retries and readers must know which shards to query. For full-day history queries, readers may need to query **all shards** and merge by `occurred_at` and `event_id`. In return, size and load per partition drop when distribution is reasonably uniform.
 
-Không có công thức “càng nhiều shard càng tốt”: tăng shard cũng làm tăng số partition/query, số paging state và chi phí merge. Hãy dựa vào **tải cực đại đã đo**, không tự đặt số shard chỉ vì có nhiều node. RF = 3 lưu ba replica của partition; nó không thay thế ba hoặc bốn shard độc lập.
+There is no "more shards is always better" formula: increasing shards also increases partition/query counts, paging states, and merge cost. Base the count on **measured peak load**, not simply because the cluster has many nodes. RF = 3 stores three replicas of a partition; it does not replace three or four independent shards.
 
-## 9. TTL, dữ liệu đến muộn và compaction
+## 9. TTL, late-arriving data, and compaction
 
-Time bucketing **giới hạn mức tăng mỗi partition theo khoảng thời gian**; nó **không tự xóa** partition cũ. Nếu cần retention 30 ngày, ứng dụng phải có chính sách lưu giữ riêng, thường dùng TTL hoặc cơ chế quản lý dữ liệu phù hợp.
+Time bucketing **limits how much a partition grows per time interval**; it **does not automatically delete** old partitions. If 30-day retention is required, the application needs its own retention policy, typically using TTL or an appropriate data management mechanism.
 
-Ví dụ TTL mặc định 30 ngày cho các cột mới được ghi trong bảng (giá trị tính bằng giây):
+Example of a 30-day default TTL for newly written columns in a table (value in seconds):
 
 ~~~sql
 ALTER TABLE telemetry_ks.events_by_device_day
 WITH default_time_to_live = 2592000;
 ~~~
 
-Đây là ví dụ chính sách TTL theo **thời điểm ghi**, không tự động có nghĩa “xóa đúng sau 30 ngày tính từ occurred_at”. Sự kiện phát sinh ngày 01 nhưng đến ngày 03 mới được ghi có thể hết hạn muộn hơn so với retention tính từ **ngày xảy ra sự kiện**. Nếu yêu cầu retention bám sát event time, cần thiết kế TTL còn lại hoặc cơ chế dọn dữ liệu thích hợp và xử lý các trường hợp sự kiện quá hạn.
+This is an example of a **write-time** TTL policy, which does not automatically mean "delete exactly 30 days after `occurred_at`." An event occurring on day 01 but written on day 03 can expire later than retention measured from **event time**. If retention must adhere strictly to event time, compute remaining TTL or use a suitable cleanup mechanism and handle already-expired events.
 
-**Sự kiện đến muộn:** nếu bucket xác định từ `occurred_at`, một sự kiện đến ngày 26 nhưng xảy ra ngày 24 sẽ được ghi vào partition ngày 24. Nó vẫn thuộc đúng lịch sử theo event time; nhưng dữ liệu của bucket cũ có thể tiếp tục thay đổi sau khi đã “kết thúc ngày”.
+**Late-arriving data:** if the bucket is derived from `occurred_at`, an event arriving on the 26th that occurred on the 24th is written into the partition for the 24th. It still belongs to the accurate event-time history; however, an older bucket's data can keep mutating after the day has "ended".
 
-**Tombstone và compaction:** hết TTL hoặc xóa có thể sinh tombstone; dữ liệu vật lý trong SSTable không nhất thiết được thu hồi ngay khi TTL hết hạn. Độ trễ đọc và không gian đĩa phụ thuộc kiểu ghi, tombstone, compaction và trạng thái replica. Với workload time-series chủ yếu **append-only, TTL và ít ghi muộn**, có thể đánh giá **TimeWindowCompactionStrategy (TWCS)** như một lựa chọn; cần kiểm tra điều kiện áp dụng, phiên bản và hành vi thực tế. TWCS cũng không thay thế cách chọn partition key.
+**Tombstones and compaction:** TTL expiration or deletes can generate tombstones; physical disk space in SSTables is not necessarily reclaimed the instant TTL expires. Read latency and disk usage depend on write patterns, tombstones, compaction, and replica state. For time-series workloads that are largely **append-only, TTL-driven, and rarely receive late writes**, you can evaluate **TimeWindowCompactionStrategy (TWCS)** as an option; verify applicability conditions, version behavior, and real-world characteristics. Nor does TWCS replace partition key selection.
 
-Nếu thiết bị thường xuyên cập nhật dữ liệu cũ hoặc sự kiện liên tục đến rất muộn, việc dùng compaction window cần được xem xét kỹ. Không coi “bucket đã kết thúc” là bảo đảm partition sẽ bất biến.
+If devices frequently update historical data or events routinely arrive very late, using compaction windows needs careful scrutiny. Never treat "the bucket has closed" as a guarantee that the partition is immutable.
 
-## 10. Mapping time bucket trong Spring Data Cassandra
+## 10. Mapping time buckets in Spring Data Cassandra
 
-Entity phải phản ánh đúng primary key đã khai báo ở CQL. Ví dụ rút gọn cho bảng `events_by_device_day`; các import, constructor, accessor và `equals/hashCode` được lược bỏ để tập trung vào annotation:
+The entity must accurately mirror the primary key declared in CQL. Abbreviated example for `events_by_device_day`; imports, constructors, accessors, and `equals/hashCode` are omitted to focus on annotations:
 
 ~~~java
 @PrimaryKeyClass
@@ -355,15 +355,15 @@ public class EventRow {
 }
 ~~~
 
-Điểm cốt lõi:
+Core points:
 
-- Hai cột `PARTITIONED` tạo **composite partition key**. Nếu Java mapping quên `bucketDay` hoặc đánh nhầm thành `CLUSTERED`, nó không còn phản ánh đúng bảng.
-- `occurredAt` và `eventId` là các clustering columns. `ordinal` và `ordering` phải phù hợp thứ tự trong schema CQL.
-- Việc tính `bucketDay` phải diễn ra **trước ghi**, tại một lớp nghiệp vụ/mapper dùng chung, không suy đoán tùy tiện sau khi truy vấn.
-- `CassandraRepository<EventRow, EventKey>` dùng khóa đầy đủ cho các thao tác theo hàng; để lấy lịch sử theo ngày, repository query hoặc `CassandraTemplate` cần cung cấp đủ partition key và giới hạn phù hợp.
-- Với truy vấn nhiều ngày, tầng service cần ghép các truy vấn theo bucket. Framework không tự động biến một truy vấn range thời gian xuyên nhiều partition thành đường đọc tối ưu.
+- Both `PARTITIONED` columns form the **composite partition key**. If the Java mapping omits `bucketDay` or mislabels it `CLUSTERED`, it no longer mirrors the table accurately.
+- `occurredAt` and `eventId` are clustering columns. `ordinal` and `ordering` must match the order in the CQL schema.
+- `bucketDay` computation must happen **before writes**, in a shared domain/mapper layer, rather than guessing ad hoc after querying.
+- `CassandraRepository<EventRow, EventKey>` uses the full key for row-level operations; to fetch daily history, a repository query or `CassandraTemplate` must supply the full partition key and appropriate limits.
+- For multi-day queries, the service layer must stitch per-bucket queries together. The framework does not automatically turn a cross-partition time-range query into an optimal read path.
 
-Ví dụ một query method trực tiếp với partition key đầy đủ:
+Example of a direct query method with the full partition key:
 
 ~~~java
 public interface EventRepository
@@ -375,60 +375,60 @@ public interface EventRepository
 }
 ~~~
 
-Ví dụ giả định Spring Data đã được cấu hình truy cập đúng keyspace. Với bảng khác keyspace mặc định, cần khai báo keyspace đầy đủ trong CQL hoặc cấu hình mapping tương ứng. Cách phân trang và API repository/`CassandraTemplate` cụ thể cần khớp với phiên bản Spring Data và Java Driver của dự án.
+This example assumes Spring Data is configured to access the right keyspace. For tables outside the default keyspace, declare the qualified keyspace in CQL or configure mapping accordingly. Exact pagination and repository/`CassandraTemplate` APIs must match the project's Spring Data and Java Driver versions.
 
-## 11. Ví dụ quy trình lựa chọn bucket cho API lịch sử
+## 11. Example workflow for choosing buckets for a history API
 
-Giả sử tính năng cần xem sự kiện của một thiết bị trong 7 ngày gần nhất, 100 sự kiện/trang; tải dự kiến lớn nhất là 120.000 sự kiện/ngày/thiết bị.
+Suppose a feature needs to view events for one device over the last 7 days, 100 events/page; peak expected load is 120,000 events/day/device.
 
-**Bước 1 — Chốt truy vấn:** lọc đúng `device_id`, thứ tự `occurred_at DESC, event_id DESC`, thời gian giới hạn 7 ngày. Nếu còn yêu cầu tìm toàn hệ thống theo `event_type`, coi đó là một access pattern riêng.
+**Step 1 — Lock down the query:** filter exact `device_id`, order `occurred_at DESC, event_id DESC`, time span bounded to 7 days. If there is also a system-wide search by `event_type`, treat that as a separate access pattern.
 
-**Bước 2 — Đo khối lượng:** lấy số sự kiện/ngày và đỉnh theo giờ của thiết bị nhiều nhất; đo byte/hàng trên payload thực. Với 120.000 hàng/ngày và giả định 500 byte/hàng, một partition ngày có khoảng `60 MB` dữ liệu logic; chưa có overhead.
+**Step 2 — Measure volume:** gather events/day and peak hourly rate for the busiest device; measure bytes/row on real payloads. At 120,000 rows/day and an assumed 500 bytes/row, a daily partition holds roughly `60 MB` of logical data before overhead.
 
-**Bước 3 — So sánh phương án:** bucket ngày tạo khoảng 7–8 partition cho 7 ngày, bucket giờ có thể tạo 168 partition. Nếu bucket ngày đáp ứng các kiểm tra size, throughput và latency, không cần chia nhỏ hơn chỉ để “an toàn”.
+**Step 3 — Compare options:** daily buckets create about 7–8 partitions for 7 days, whereas hourly buckets could create 168 partitions. If daily buckets satisfy size, throughput, and latency checks, do not split finer just to be "safe".
 
-**Bước 4 — Định nghĩa khóa và lịch:** `(device_id, bucket_day)`, thống nhất UTC hoặc múi giờ nghiệp vụ. Chọn `occurred_at` làm clustering column và `event_id` làm tie-breaker.
+**Step 4 — Define key and calendar:** `(device_id, bucket_day)`, standardized on UTC or business timezone. Choose `occurred_at` as the clustering column and `event_id` as the tie-breaker.
 
-**Bước 5 — Thiết kế fan-out có giới hạn:** service xác định những bucket giao với 7 ngày, đọc từ mới tới cũ, có tối đa số truy vấn/bucket phù hợp giới hạn sản phẩm. Hỗ trợ continuation token khi sang bucket khác.
+**Step 5 — Design bounded fan-out:** the service identifies buckets intersecting the 7 days, reads newest to oldest, and caps queries/buckets per product limits. Support a continuation token when crossing buckets.
 
-**Bước 6 — Kiểm thử điều kiện biên:** sự kiện đúng 00:00, sự kiện đến muộn, retry, ngày không có dữ liệu, thời gian có đổi DST, bucket cực lớn, trang tiếp theo đúng ranh giới bucket và dữ liệu đang ghi song song.
+**Step 6 — Test boundary conditions:** events at exactly 00:00, late-arriving events, retries, empty days, DST transitions, extra-large buckets, next page right on a bucket boundary, and concurrent writes.
 
-**Bước 7 — Theo dõi sản xuất:** giám sát số hàng/partition, tải theo partition, độ trễ p95/p99, tombstone, SSTable và kích thước replica; điều chỉnh bucket hoặc shard có kế hoạch khi workload tăng.
+**Step 7 — Monitor in production:** track rows/partition, per-partition load, p95/p99 latency, tombstones, SSTables, and replica sizes; adjust buckets or shards proactively as workload grows.
 
-### Các sai lầm thường gặp
+### Common mistakes
 
-| Sai lầm | Hệ quả hoặc cách sửa |
+| Mistake | Consequence or fix |
 | --- | --- |
-| Dùng `PRIMARY KEY (device_id, bucket_day, occurred_at)` và tưởng đã chia ngày | `bucket_day` thực tế là clustering column; cần `PRIMARY KEY ((device_id, bucket_day), occurred_at)` |
-| Chọn bucket theo ngày nhưng đọc lịch sử “toàn bộ nhiều năm” mọi lần | Fan-out lớn; phải giới hạn thời gian, đổi access pattern hoặc thêm bảng/giải pháp truy vấn khác |
-| Tính bucket theo giờ server ở nơi ghi và theo UTC ở nơi đọc | Có thể tìm sai partition; chuẩn hóa timestamp và múi giờ |
-| Cho rằng bucket ngày luôn dưới một mức dung lượng cố định | Một ngày bùng nổ vẫn có thể rất lớn; đo đỉnh và cân nhắc bucket ngắn/shard |
-| Cho rằng `LIMIT` hoặc paging làm partition bé lại | Chúng chỉ giới hạn hoặc chia lần nhận kết quả, không thay đổi số hàng đang được lưu |
-| Cho rằng TTL xóa vật lý ngay tại ngày hết hạn | Việc thu hồi đĩa phụ thuộc tombstone và compaction |
-| Tăng RF để giải quyết hot partition | RF tạo thêm replica, không chia partition key thành nhiều phần độc lập |
+| Using `PRIMARY KEY (device_id, bucket_day, occurred_at)` thinking days are partitioned | `bucket_day` is actually a clustering column; need `PRIMARY KEY ((device_id, bucket_day), occurred_at)` |
+| Choosing daily buckets yet always reading "all years of history" | Huge fan-out; bound the time span, change access pattern, or add another table/query solution |
+| Computing buckets using server local time on writes and UTC on reads | Can hit the wrong partition; standardize timestamps and timezone |
+| Assuming a daily bucket always stays below a fixed size | A burst day can still grow huge; measure peaks and consider narrower buckets/shards |
+| Thinking `LIMIT` or paging shrinks the partition | They only cap or chunk fetched results; they do not change stored row count |
+| Thinking TTL physically frees disk right on expiration day | Disk reclamation depends on tombstones and compaction |
+| Raising RF to solve hot partitions | RF adds replicas; it does not split a partition key into independent pieces |
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-**Câu 1.** Với `PRIMARY KEY ((account_id, event_month), occurred_at, event_id)`, khóa nào xác định partition?
+**Question 1.** With `PRIMARY KEY ((account_id, event_month), occurred_at, event_id)`, which key identifies the partition?
 
-**Đáp án:** Cặp `(account_id, event_month)`. Hai cột sau là clustering columns. Tháng khác nhau của cùng tài khoản thuộc partition khác nhau.
+**Answer:** The `(account_id, event_month)` pair. The last two columns are clustering columns. Different months for the same account belong to different partitions.
 
-**Câu 2.** Một thiết bị tạo 72.000 sự kiện/ngày, đều theo giờ, mỗi hàng 600 byte theo giả định. Một partition theo giờ chứa bao nhiêu hàng và dữ liệu?
+**Question 2.** A device emits 72,000 events/day, uniformly across hours, assuming 600 bytes per row. How many rows and how much data does an hourly partition hold?
 
-**Đáp án:** `72.000 / 24 = 3.000` hàng và khoảng `1,8 MB` dữ liệu/partition giờ, chưa tính overhead.
+**Answer:** `72,000 / 24 = 3,000` rows and roughly `1.8 MB` of data per hourly partition, excluding overhead.
 
-**Câu 3.** Người dùng cần 50 sự kiện mới nhất từ 23:55 hôm trước tới 00:05 hôm sau, bucket ngày. Có thể đọc một partition không?
+**Question 3.** A user wants the 50 newest events from 23:55 yesterday to 00:05 today with daily buckets. Can you read a single partition?
 
-**Đáp án:** Không, khoảng này giao với hai bucket ngày. Cần truy vấn các partition tương ứng, sắp xếp/ghép kết quả và trả tối đa 50 hàng.
+**Answer:** No, this window intersects two daily buckets. You must query the corresponding partitions, sort/merge results, and return up to 50 rows.
 
-**Câu 4.** Sự kiện xảy ra ngày 20 nhưng đến ngày 22 mới nhận. Nếu bucket tính từ `occurred_at`, sự kiện phải vào partition nào?
+**Question 4.** An event occurs on the 20th but arrives on the 22nd. If the bucket is derived from `occurred_at`, which partition should it go into?
 
-**Đáp án:** Bucket ngày 20 theo múi giờ đã thống nhất. Writer và reader phải dùng cùng quy tắc tính bucket.
+**Answer:** The bucket for the 20th under the agreed timezone. Writers and readers must use the same bucket calculation rule.
 
-**Câu 5.** Chuyển từ bucket ngày sang bucket giờ có chắc chắn làm giảm hot partition do 100.000 sự kiện đến trong 2 phút không?
+**Question 5.** Will switching from daily buckets to hourly buckets definitely eliminate a hot partition caused by 100,000 events arriving within 2 minutes?
 
-**Đáp án:** Không. Hai phút đó vẫn nằm trong một bucket giờ. Có thể cần chia thêm shard và đánh giá chi phí fan-out, hoặc giải pháp hấp thụ tải ở tầng ghi.
+**Answer:** No. Those 2 minutes still fall inside a single hourly bucket. You may need additional sharding and fan-out cost evaluation, or write-tier load absorption strategies.
 
 ---
 
-**Ghi nhớ:** time bucketing là đưa khoảng thời gian vào **partition key**, giúp giới hạn thời gian tích lũy dữ liệu của một partition. Chọn độ rộng bucket dựa trên **truy vấn thật, số hàng/byte lớn nhất, tốc độ ghi/đọc cực đại và retention**; đồng thời phải thiết kế việc tìm bucket, truy vấn nhiều partition, paging và xử lý sự kiện đến muộn. Trong Spring Data Cassandra, các annotation mapping và repository phải nhất quán với primary key CQL và quy tắc tính bucket của ứng dụng.
+**Takeaway:** time bucketing places a time interval into the **partition key**, bounding how long data accumulates in a single partition. Choose bucket width based on **real queries, peak rows/bytes, peak read/write rates, and retention**; at the same time, design bucket lookup, multi-partition querying, pagination, and late-arriving event handling. In Spring Data Cassandra, mapping annotations and repositories must stay consistent with the CQL primary key and the application's bucket calculation rules.

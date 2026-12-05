@@ -1,48 +1,48 @@
-# Incoming dependency và outgoing dependency
+# Incoming Dependency and Outgoing Dependency
 
-Khi phân tích một Application Module, cần biết module đó đang phụ thuộc vào ai và những module nào đang phụ thuộc vào nó. Hai hướng này được gọi là **outgoing dependency** và **incoming dependency**. Phân biệt đúng hai hướng giúp đánh giá mức độ kết nối, xác định phạm vi ảnh hưởng khi thay đổi API và kiểm soát kiến trúc modular monolith.
+When analyzing an Application Module, you need to know which modules it depends on and which modules depend on it. These two directions are called **outgoing dependency** and **incoming dependency**. Distinguishing the two directions accurately helps evaluate coupling, determine the impact scope of API changes, and control modular monolith architecture.
 
-Trong Spring Modulith, một module cung cấp API (provided interface) và phần triển khai nội bộ. Module khác có thể sử dụng API đó qua Spring bean, lắng nghe application event hoặc tham chiếu cấu hình được công bố. Ở chiều ngược lại, module tiêu thụ có các yêu cầu (required interface) đối với những module mà nó sử dụng. Bài học này giải thích hai hướng phụ thuộc từ góc nhìn của một module, cách đọc sơ đồ, cách xem dependency bằng API mô hình và cách kiểm chứng bằng **ApplicationModules.verify()**.
+In Spring Modulith, a module provides an API (provided interface) and internal implementation. Other modules can use that API via Spring beans, listen to application events, or reference exposed configuration. Conversely, a consuming module has requirements (required interface) toward the modules it uses. This lesson explains both dependency directions from a module's perspective, how to read diagrams, how to inspect dependencies via the model API, and how to verify them with **ApplicationModules.verify()**.
 
-## 1. Phân biệt hai hướng phụ thuộc
+## 1. Distinguishing the two dependency directions
 
-Giả sử ứng dụng bán hàng có ba module:
+Suppose an e-commerce application has three modules:
 
-- **orders**: quản lý đơn hàng.
-- **inventory**: quản lý tồn kho.
-- **payments**: xử lý thanh toán.
+- **orders**: manages orders.
+- **inventory**: manages inventory.
+- **payments**: processes payments.
 
-Module **inventory** gọi API **OrderManagement** của **orders** để xác nhận đơn hàng trước khi giữ hàng. Module **orders** gọi API **PaymentProcessing** của **payments** để thu tiền.
+The **inventory** module calls **orders**'s **OrderManagement** API to confirm an order before reserving stock. The **orders** module calls **payments**'s **PaymentProcessing** API to collect payment.
 
 ~~~text
 inventory ────────> orders ────────> payments
 ~~~
 
-Trong sơ đồ này, mũi tên biểu diễn **hướng phụ thuộc mã nguồn**: module ở đầu mũi tên tham chiếu hợp đồng do module ở cuối mũi tên cung cấp.
+In this diagram, arrows represent the **source-code dependency direction**: the module at the tail of the arrow references a contract provided by the module at the head of the arrow.
 
-Vì vậy:
+Therefore:
 
-| Góc nhìn module | Outgoing dependency | Incoming dependency |
+| Module perspective | Outgoing dependency | Incoming dependency |
 |---|---|---|
 | **orders** | **payments** | **inventory** |
-| **inventory** | **orders** | Không có trong ví dụ |
-| **payments** | Không có trong ví dụ | **orders** |
+| **inventory** | **orders** | None in this example |
+| **payments** | None in this example | **orders** |
 
-**Outgoing dependency** là phụ thuộc đi ra từ module đang xét. Module đó cần API hoặc hợp đồng của module khác để hoàn thành công việc.
+An **outgoing dependency** is a dependency going out from the module under consideration. That module needs another module's API or contract to complete its work.
 
-**Incoming dependency** là phụ thuộc đi vào module đang xét. Đây là các module khác đang sử dụng API hoặc hợp đồng mà module hiện tại công bố.
+An **incoming dependency** is a dependency coming into the module under consideration. These are other modules using the API or contracts exposed by the current module.
 
-Một module có thể đồng thời có cả hai hướng. Ví dụ **orders** cung cấp API cho **inventory**, đồng thời sử dụng API của **payments**.
+A module can have both directions at the same time. For example, **orders** provides an API to **inventory**, while also using **payments**'s API.
 
-## 2. Outgoing dependency: module cần những gì?
+## 2. Outgoing dependency: what does the module need?
 
-Outgoing dependency thể hiện các module mà một module cần tham chiếu. Các phụ thuộc thường xuất hiện dưới những hình thức sau:
+Outgoing dependencies represent the modules that a module needs to reference. Dependencies commonly appear in the following forms:
 
-- Một Spring bean trong module này inject bean hoặc interface được cung cấp bởi module khác.
-- Một module đăng ký listener cho application event được module khác công bố.
-- Một thành phần sử dụng cấu hình hoặc type công khai thuộc module khác.
+- A Spring bean in this module injects a bean or interface provided by another module.
+- A module registers a listener for an application event published by another module.
+- A component uses public configuration or types belonging to another module.
 
-Ví dụ, **orders** sử dụng hợp đồng thanh toán của **payments**:
+For example, **orders** uses **payments**'s payment contract:
 
 ~~~java
 package com.acme.shop.payments;
@@ -55,7 +55,7 @@ public interface PaymentProcessing {
 }
 ~~~
 
-Trong module **orders**, một application service sử dụng hợp đồng này qua constructor injection:
+In the **orders** module, an application service uses this contract via constructor injection:
 
 ~~~java
 package com.acme.shop.orders.internal;
@@ -79,37 +79,37 @@ class PlaceOrderService {
 }
 ~~~
 
-Từ góc nhìn **orders**, **payments** là outgoing dependency. **orders** cần hợp đồng **PaymentProcessing** để hoàn tất use case đặt hàng.
+From **orders**'s perspective, **payments** is an outgoing dependency. **orders** needs the **PaymentProcessing** contract to complete the place-order use case.
 
-Outgoing dependency giúp trả lời các câu hỏi:
+Outgoing dependencies help answer these questions:
 
-- Module cần những module nào để thực hiện nghiệp vụ?
-- Một thay đổi ở module cung cấp có thể ảnh hưởng đến module hiện tại ở đâu?
-- Module có đang phụ thuộc quá nhiều module khác hay không?
-- Có thể thay một phụ thuộc trực tiếp bằng application event hoặc một hợp đồng ổn định hơn không?
+- Which modules does this module need to perform its business logic?
+- Where might a change in a providing module affect the current module?
+- Is the module depending on too many other modules?
+- Can a direct dependency be replaced with an application event or a more stable contract?
 
-### Phụ thuộc trực tiếp và phụ thuộc bắc cầu
+### Direct dependencies and transitive dependencies
 
-Giả sử có chuỗi:
+Suppose there is a chain:
 
 ~~~text
 web ─────> orders ─────> payments ─────> accounting
 ~~~
 
-Nếu **orders** chỉ tham chiếu **payments**, thì **payments** là outgoing dependency trực tiếp của **orders**. **accounting** là phụ thuộc bắc cầu: **orders** có thể chịu ảnh hưởng gián tiếp khi thay đổi ở đó, nhưng không có nghĩa mã nguồn **orders** được phép import type từ **accounting**.
+If **orders** only references **payments**, then **payments** is a direct outgoing dependency of **orders**. **accounting** is a transitive dependency: **orders** may be indirectly affected by changes there, but that does not mean **orders**'s source code is allowed to import types from **accounting**.
 
-Phân biệt hai loại:
+Distinguish the two types:
 
-- **Direct dependency**: module hiện tại tham chiếu trực tiếp type hoặc hợp đồng của module khác.
-- **Transitive dependency**: module khác xuất hiện trong chuỗi phụ thuộc thông qua một hoặc nhiều module trung gian.
+- **Direct dependency**: the current module directly references types or contracts of another module.
+- **Transitive dependency**: another module appears in the dependency chain through one or more intermediate modules.
 
-Khi thiết kế API, nên ưu tiên phụ thuộc trực tiếp vào hợp đồng mà module cần. Không nên import type của một module bắc cầu chỉ vì nó tình cờ xuất hiện trên classpath hoặc được một module trung gian sử dụng.
+When designing APIs, prefer depending directly on the contracts the module needs. Do not import types from a transitive module simply because it happens to be on the classpath or is used by an intermediate module.
 
-## 3. Incoming dependency: ai đang sử dụng module của tôi?
+## 3. Incoming dependency: who is using my module?
 
-Incoming dependency cho biết các module tiêu thụ API mà module hiện tại công bố. Đây là góc nhìn quan trọng khi thay đổi hoặc loại bỏ một API.
+Incoming dependencies show the modules consuming the API exposed by the current module. This is a critical perspective when changing or removing an API.
 
-Ví dụ:
+For example:
 
 ~~~text
 inventory ─────┐
@@ -119,43 +119,43 @@ shipping ──────┤
 reporting ─────┘
 ~~~
 
-**orders** có ba incoming dependencies trong ví dụ: **inventory**, **shipping** và **reporting**. Các module đó có thể gọi API **OrderManagement**, đọc type được công bố hoặc lắng nghe event thuộc hợp đồng của **orders**.
+**orders** has three incoming dependencies in this example: **inventory**, **shipping**, and **reporting**. Those modules may call the **OrderManagement** API, read exposed types, or listen to events belonging to **orders**'s contract.
 
-Incoming dependency giúp trả lời:
+Incoming dependencies help answer:
 
-- Những module nào sẽ bị ảnh hưởng nếu đổi chữ ký API?
-- Có thể đổi hoặc xóa một type công khai mà không phải sửa consumer nào?
-- Module hiện tại đang là điểm dùng chung của quá nhiều module khác hay không?
-- Một Named Interface có thể được thu hẹp hoặc tách phiên bản không?
+- Which modules will be affected if an API signature changes?
+- Can a public type be modified or removed without breaking any consumer?
+- Is the current module becoming a shared hub for too many other modules?
+- Can a Named Interface be narrowed or versioned?
 
-Incoming dependency càng nhiều thì một thay đổi không tương thích ở API càng có phạm vi ảnh hưởng rộng. Điều đó không tự động có nghĩa thiết kế sai: một module nền tảng có thể được nhiều module sử dụng. Tuy nhiên, module cung cấp cần quản lý hợp đồng ổn định và có chiến lược thay đổi phù hợp.
+The more incoming dependencies a module has, the wider the impact scope of a breaking API change. That does not automatically mean the design is wrong: a foundational module may be used by many modules. However, the providing module must manage stable contracts and adopt an appropriate change strategy.
 
-## 4. Hai hướng phụ thuộc không phải hai luồng xử lý nghiệp vụ
+## 4. Two dependency directions are not two business execution flows
 
-Đặc biệt chú ý khi module giao tiếp qua application event.
+Pay special attention when modules communicate through application events.
 
-Giả sử **orders** phát event **OrderPlaced** và **inventory** lắng nghe event đó:
+Suppose **orders** publishes an **OrderPlaced** event and **inventory** listens to that event:
 
 ~~~text
-Luồng sự kiện lúc chạy:
+Runtime event flow:
 orders ────── OrderPlaced ──────> inventory
 
-Hướng phụ thuộc type:
+Type dependency direction:
 inventory ──────────────────────> orders
 ~~~
 
-Luồng sự kiện lúc chạy đi từ publisher đến listener. Nhưng module **inventory** cần tham chiếu type **OrderPlaced** do **orders** sở hữu, nên xét theo phụ thuộc mã nguồn, **inventory** có outgoing dependency đến **orders**; **orders** có incoming dependency từ **inventory**.
+The runtime event flow goes from publisher to listener. However, the **inventory** module needs to reference the **OrderPlaced** type owned by **orders**, so in terms of source-code dependencies, **inventory** has an outgoing dependency to **orders**; **orders** has an incoming dependency from **inventory**.
 
-Vì thế, không nên đọc mũi tên trong sơ đồ event flow như mũi tên của dependency graph. Hai sơ đồ mô tả hai góc nhìn khác nhau:
+Therefore, do not read arrows in an event flow diagram as arrows in a dependency graph. The two diagrams describe two different perspectives:
 
-- Event flow: ai phát sự kiện và ai nhận sự kiện.
-- Dependency graph: mã nguồn module nào cần type hoặc hợp đồng do module nào cung cấp.
+- Event flow: who publishes the event and who receives the event.
+- Dependency graph: which module's source code requires types or contracts provided by which module.
 
-Event giúp giảm phụ thuộc trực tiếp vào service triển khai, nhưng consumer vẫn phụ thuộc vào hợp đồng event được công bố. Để tránh phụ thuộc vào package nội bộ, event type cần nằm trong API package hoặc Named Interface thích hợp.
+Events help reduce direct dependencies on implementation services, but consumers still depend on the published event contract. To avoid depending on internal packages, event types should reside in an API package or an appropriate Named Interface.
 
-## 5. Xem outgoing dependency bằng ApplicationModules
+## 5. Inspecting outgoing dependencies with ApplicationModules
 
-Spring Modulith cung cấp mô hình **ApplicationModules** và **ApplicationModule** để phân tích quan hệ giữa các module. Bắt đầu bằng class ứng dụng Spring Boot:
+Spring Modulith provides the **ApplicationModules** and **ApplicationModule** models to analyze relationships between modules. Start from the Spring Boot application class:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -163,14 +163,14 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ~~~
 
-Lấy module cần phân tích:
+Retrieve the module to analyze:
 
 ~~~java
 var orders = modules.getModuleByName("orders")
-    .orElseThrow(() -> new IllegalStateException("Không tìm thấy module orders"));
+    .orElseThrow(() -> new IllegalStateException("Module orders not found"));
 ~~~
 
-Dùng **getDirectDependencies(modules)** để lấy các outgoing dependency trực tiếp:
+Use **getDirectDependencies(modules)** to get direct outgoing dependencies:
 
 ~~~java
 var outgoing = orders.getDirectDependencies(modules);
@@ -178,7 +178,7 @@ var outgoing = orders.getDirectDependencies(modules);
 boolean dependsOnPayments = outgoing.containsModuleNamed("payments");
 ~~~
 
-**ApplicationModuleDependencies** biểu diễn các phụ thuộc thực tế của module hiện tại tới những module khác. Có thể duyệt các module liên quan bằng **uniqueModules()**:
+**ApplicationModuleDependencies** represents the actual dependencies of the current module on other modules. You can iterate over the related modules using **uniqueModules()**:
 
 ~~~java
 orders.getDirectDependencies(modules)
@@ -186,19 +186,19 @@ orders.getDirectDependencies(modules)
     .forEach(module -> System.out.println(module.getDisplayName()));
 ~~~
 
-Nếu cần tính cả phụ thuộc bắc cầu, dùng **getAllDependencies(modules)**:
+If you need to include transitive dependencies as well, use **getAllDependencies(modules)**:
 
 ~~~java
 var allOutgoing = orders.getAllDependencies(modules);
 ~~~
 
-Khi phân tích, cần phân biệt kết quả trực tiếp và bắc cầu. Một module xuất hiện trong **getAllDependencies()** không nhất thiết được mã nguồn module hiện tại tham chiếu trực tiếp.
+When analyzing, distinguish between direct and transitive results. A module appearing in **getAllDependencies()** is not necessarily referenced directly by the current module's source code.
 
-## 6. Tìm incoming dependency từ mô hình module
+## 6. Finding incoming dependencies from the module model
 
-**ApplicationModule** cung cấp API để lấy outgoing dependencies của chính module đó. Để tìm incoming dependency của một module, có thể duyệt toàn bộ mô hình và tìm các module có direct dependencies chứa module đang xét.
+**ApplicationModule** provides APIs to get outgoing dependencies of that module itself. To find incoming dependencies of a module, you can traverse the entire model and find modules whose direct dependencies contain the target module.
 
-Ví dụ tìm các module phụ thuộc trực tiếp vào **orders**:
+Example of finding modules that directly depend on **orders**:
 
 ~~~java
 import java.util.List;
@@ -221,15 +221,15 @@ List<ApplicationModule> incoming = modules.stream()
 incoming.forEach(module -> System.out.println(module.getDisplayName()));
 ~~~
 
-Đoạn mã này đảo góc nhìn của dependency graph: với mỗi module ứng viên, nó kiểm tra xem outgoing dependency trực tiếp của module đó có chứa **orders** hay không. Nếu có, module ứng viên là một incoming dependent của **orders**.
+This snippet inverts the perspective of the dependency graph: for each candidate module, it checks whether that module's direct outgoing dependencies contain **orders**. If so, the candidate module is an incoming dependent of **orders**.
 
-Muốn tìm cả các module phụ thuộc bắc cầu vào **orders**, thay **getDirectDependencies(modules)** bằng **getAllDependencies(modules)**. Khi đánh giá phạm vi ảnh hưởng của một thay đổi API, hãy xem riêng consumer trực tiếp và consumer bắc cầu để không nhầm quan hệ gọi trực tiếp với ảnh hưởng gián tiếp.
+To find modules that transitively depend on **orders** as well, replace **getDirectDependencies(modules)** with **getAllDependencies(modules)**. When assessing the impact scope of an API change, inspect direct consumers and transitive consumers separately so you do not confuse direct calling relationships with indirect impact.
 
-## 7. allowedDependencies kiểm soát outgoing dependency
+## 7. allowedDependencies controls outgoing dependencies
 
-**@ApplicationModule(allowedDependencies = ...)** được khai báo ở module tiêu thụ. Vì nó mô tả module hiện tại được phép phụ thuộc vào đâu, nên đây là cách giới hạn **outgoing dependencies**.
+**@ApplicationModule(allowedDependencies = ...)** is declared on the consuming module. Because it describes what the current module is allowed to depend on, it is a way to restrict **outgoing dependencies**.
 
-Ví dụ, **orders** chỉ được phép sử dụng API mặc định của **payments** và Named Interface **events** của **customers**:
+For example, **orders** is only allowed to use the default API of **payments** and the Named Interface **events** of **customers**:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -241,47 +241,47 @@ Ví dụ, **orders** chỉ được phép sử dụng API mặc định của **
 package com.acme.shop.orders;
 ~~~
 
-Nếu một class trong **orders** tham chiếu type của **inventory** mà **inventory** không có trong danh sách cho phép, kiểm chứng kiến trúc sẽ báo vi phạm.
+If a class in **orders** references a type from **inventory** when **inventory** is not in the allowed list, architectural verification will report a violation.
 
-Một vài cách khai báo:
+Several declaration formats:
 
-| Giá trị | Ý nghĩa đối với outgoing dependency của module khai báo |
+| Value | Meaning for the declaring module's outgoing dependencies |
 |---|---|
-| **"payments"** | Cho phép API package mặc định của **payments** |
-| **"customers :: events"** | Cho phép Named Interface **events** của **customers** |
-| **"customers :: &#42;"** | Cho phép mọi Named Interface đã khai báo của **customers** |
-| **"customers :: &#42;&#42;"** | Cho phép API package mặc định và mọi Named Interface của **customers** |
+| **"payments"** | Allows the default API package of **payments** |
+| **"customers :: events"** | Allows the **events** Named Interface of **customers** |
+| **"customers :: &#42;"** | Allows all declared Named Interfaces of **customers** |
+| **"customers :: &#42;&#42;"** | Allows the default API package and all Named Interfaces of **customers** |
 
-Khai báo **allowedDependencies** không điều khiển incoming dependency của module cung cấp. Module cung cấp quản lý bề mặt API của mình bằng API package và Named Interface; module tiêu thụ quản lý outgoing dependency của mình bằng danh sách cho phép.
+Declaring **allowedDependencies** does not control incoming dependencies of a providing module. The providing module manages its API surface using API packages and Named Interfaces; the consuming module manages its outgoing dependencies using the allowed list.
 
-## 8. Đọc hai hướng khi thay đổi API
+## 8. Reading both directions when changing an API
 
-Hãy xét module **orders** đang cung cấp **OrderManagement** cho **inventory**, **shipping** và **reporting**, đồng thời phụ thuộc vào **payments**.
+Consider the **orders** module, which provides **OrderManagement** to **inventory**, **shipping**, and **reporting**, while depending on **payments**.
 
 ~~~text
 inventory ──────┐
 shipping ───────┼────> orders ─────> payments
 reporting ──────┘
 
-Incoming của orders: inventory, shipping, reporting
-Outgoing của orders: payments
+Incoming of orders: inventory, shipping, reporting
+Outgoing of orders: payments
 ~~~
 
-Nếu thay đổi chữ ký **OrderManagement.placeOrder(…)**, cần xem incoming dependencies vì các module đang sử dụng hợp đồng này có thể phải cập nhật. Nếu thay đổi interface **PaymentProcessing** mà **orders** sử dụng, cần xem outgoing dependency và vị trí gọi bên trong **orders**.
+If you change the signature of **OrderManagement.placeOrder(…)**, you need to inspect incoming dependencies because modules using this contract may have to be updated. If you change the **PaymentProcessing** interface that **orders** uses, you need to inspect the outgoing dependency and call sites inside **orders**.
 
-| Thay đổi | Hướng cần xem trước | Lý do |
+| Change | Direction to check first | Reason |
 |---|---|---|
-| Đổi hoặc xóa method API công khai | Incoming | Consumer đang gọi method có thể bị ảnh hưởng |
-| Đổi type trong Named Interface | Incoming | Các module được phép sử dụng interface đó có thể đang tham chiếu type |
-| Đổi API của module mà mình gọi | Outgoing | Module hiện tại là consumer của API đó |
-| Thêm một module phụ thuộc mới | Outgoing | Tăng số yêu cầu và mức kết nối của module |
-| Tách một module đang được nhiều nơi sử dụng | Cả hai | Cần xem module phụ thuộc vào ai và ai phụ thuộc vào nó |
+| Modify or remove a public API method | Incoming | Consumers calling the method may be affected |
+| Modify a type in a Named Interface | Incoming | Modules allowed to use that interface may be referencing the type |
+| Change in the API of a module you call | Outgoing | The current module is a consumer of that API |
+| Add a new module dependency | Outgoing | Increases the module's requirements and coupling |
+| Split a module used in many places | Both | Need to see what the module depends on and who depends on it |
 
-Khi một module có nhiều incoming dependencies, ưu tiên thay đổi tương thích ngược hoặc lên kế hoạch chuyển đổi consumer theo từng bước. Khi module có nhiều outgoing dependencies, xem xét liệu nó đang đảm nhận quá nhiều trách nhiệm hoặc có thể giao tiếp qua event hay một API nhỏ hơn.
+When a module has many incoming dependencies, prefer backward-compatible changes or plan a phased migration for consumers. When a module has many outgoing dependencies, consider whether it is taking on too many responsibilities or can communicate via events or a smaller API.
 
-## 9. Dùng verify() để bảo vệ đồ thị phụ thuộc
+## 9. Using verify() to protect the dependency graph
 
-Tạo bài test kiến trúc để kiểm tra toàn bộ module:
+Create an architectural test to verify all modules:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -296,31 +296,31 @@ class ModularityTests {
 }
 ~~~
 
-Việc kiểm chứng bao gồm các quy tắc quan trọng:
+Verification covers these key rules:
 
-1. Không có chu trình ở cấp Application Module; đồ thị phụ thuộc phải có hướng và không có chu trình.
-2. Module chỉ truy cập type của module khác qua API package được công bố; truy cập package nội bộ bị từ chối theo quy tắc module đóng.
-3. Nếu khai báo **allowedDependencies**, các outgoing dependencies thực tế phải nằm trong danh sách cho phép.
+1. No cycles at the Application Module level; the dependency graph must be directed and acyclic.
+2. Modules only access types of other modules through exposed API packages; access to internal packages is rejected under the closed-module rule.
+3. If **allowedDependencies** is declared, actual outgoing dependencies must be within the allowed list.
 
-**verify()** kiểm tra các vi phạm kiến trúc, nhưng không tự quyết định một API có thiết kế tốt hay một incoming dependency có quá nhiều hay không. Việc đánh giá mức độ kết nối và tác động thay đổi vẫn cần dựa vào mô hình nghiệp vụ và mục tiêu thiết kế.
+**verify()** checks for architectural violations, but it does not decide on its own whether an API is well-designed or whether incoming dependencies are excessive. Evaluating coupling and change impact still depends on the business model and design goals.
 
-## 10. Quy trình phân tích dependency khi review
+## 10. Dependency analysis process during review
 
-Khi review một module, hãy thực hiện theo thứ tự:
+When reviewing a module, proceed in this order:
 
-1. Xác định module đang xét và các API mà nó cung cấp.
-2. Liệt kê outgoing dependencies trực tiếp để biết module cần những hợp đồng nào.
-3. Liệt kê incoming dependents để biết module nào đang sử dụng API của nó.
-4. Phân biệt dependency trực tiếp với dependency bắc cầu.
-5. Kiểm tra event flow riêng với hướng phụ thuộc mã nguồn.
-6. Đối chiếu outgoing dependencies với **allowedDependencies** nếu module khai báo danh sách này.
-7. Chạy **ApplicationModules.verify()** để phát hiện truy cập nội bộ, phụ thuộc ngoài danh sách và chu trình.
+1. Identify the module under review and the APIs it provides.
+2. List direct outgoing dependencies to know which contracts the module requires.
+3. List incoming dependents to know which modules use its API.
+4. Distinguish direct dependencies from transitive dependencies.
+5. Inspect event flows separately from source-code dependency direction.
+6. Check outgoing dependencies against **allowedDependencies** if the module declares this list.
+7. Run **ApplicationModules.verify()** to detect internal access, disallowed dependencies, and cycles.
 
-Một module có ranh giới rõ thường công bố một tập hợp hợp đồng có chủ đích, giữ phần triển khai nội bộ và chỉ phụ thuộc vào những API cần thiết. Incoming dependencies cho biết trách nhiệm tương thích mà module cung cấp cần quan tâm; outgoing dependencies cho biết những yêu cầu mà module tiêu thụ phải quản lý. Đọc cả hai hướng giúp đội ngũ đánh giá được mức độ kết nối và tác động của mỗi thay đổi trong modular monolith.
+A module with clear boundaries usually exposes an intentional set of contracts, keeps its implementation internal, and depends only on necessary APIs. Incoming dependencies indicate the compatibility responsibilities the providing module must care about; outgoing dependencies indicate the requirements the consuming module must manage. Reading both directions helps the team evaluate coupling and the impact of every change in a modular monolith.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): provided interface, required interface, Named Interface và allowedDependencies.
-- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): các quy tắc kiểm chứng đồ thị phụ thuộc.
-- [Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): getDirectDependencies() và getAllDependencies().
-- [Javadoc — ApplicationModuleDependencies](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependencies.html): cách truy vấn các module nằm trong tập hợp phụ thuộc.
+- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): provided interface, required interface, Named Interface, and allowedDependencies.
+- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): rules for verifying the dependency graph.
+- [Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): getDirectDependencies() and getAllDependencies().
+- [Javadoc — ApplicationModuleDependencies](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependencies.html): how to query modules contained in a dependency set.

@@ -1,65 +1,65 @@
-# Kiểm tra tính năng tùy chọn trước khi gọi hoặc đăng ký handler
+# Checking Optional Features Before Calling or Registering Handlers
 
-Trong **Spring AI MCP** (Spring AI tích hợp **Model Context Protocol**), một ứng dụng có thể giao tiếp với nhiều MCP Server hoặc MCP Client chạy các phiên bản, cấu hình và chính sách khác nhau. Không phải đối tác nào cũng hỗ trợ đầy đủ mọi khả năng của giao thức. Vì vậy, **trước khi gọi một phương thức tùy chọn hoặc đăng ký handler cho phương thức đó, phải kiểm tra khả năng thực tế của phiên giao tiếp và xác định bên nào chịu trách nhiệm cung cấp tính năng**.
+In **Spring AI MCP** (Spring AI integrating the **Model Context Protocol**), an application can communicate with multiple MCP Servers or MCP Clients running different versions, configurations, and policies. Not every peer supports every capability of the protocol. Therefore, **before calling an optional method or registering a handler for that method, you must verify the actual capabilities of the active session and determine which side is responsible for providing the feature**.
 
-Bài học thuộc chương **Hợp đồng giao thức và tương thích phiên bản**. Nội dung nối kiến trúc MCP Server, MCP Client và ChatClient với cách đọc **capabilities**, kiểm tra tool/resource/prompt, chọn phương án dự phòng và kiểm thử trường hợp đối tác không hỗ trợ tính năng. Đây cũng là kỹ năng cần thiết khi đổi transport, nâng cấp Spring AI/MCP SDK hoặc áp chính sách quyền truy cập cho các thao tác AI.
+This lesson belongs to the **Protocol Contract and Version Compatibility** chapter. Its content connects MCP Server, MCP Client, and ChatClient architecture with how to read **capabilities**, verify tools/resources/prompts, choose fallback strategies, and test scenarios where a peer lacks a feature. This skill is also essential when switching transports, upgrading Spring AI / the MCP SDK, or enforcing access-control policies on AI operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **phiên bản giao thức**, **capability được công bố**, **đối tượng cụ thể được liệt kê**, **quyền được cấp** và **API mà SDK đang cung cấp**.
-2. Đọc thông tin năng lực của hai phía trong quá trình **initialize**, đặc biệt các tính năng **tools**, **resources**, **prompts**, **logging**, **completions**, **roots**, **sampling** và **elicitation**.
-3. Kiểm tra capability ở đúng phía trước khi gửi yêu cầu MCP hoặc dùng một tính năng con như **resources/subscribe**.
-4. Đăng ký handler nhất quán với capability mà ứng dụng chủ động công bố; không quảng cáo một tính năng chưa thể xử lý.
-5. Gắn MCP tool vào Spring AI ChatClient mà không giả định mọi server đều có cùng bộ công cụ.
-6. Thiết kế fallback và thử các tình huống thiếu capability, đổi phiên bản, mất kết nối, thu hồi quyền hoặc thay đổi danh sách tool.
+1. Distinguish **protocol version**, **declared capability**, **concrete listed objects**, **granted permissions**, and **APIs provided by the SDK**.
+2. Read capability metadata from both sides during **initialize**, especially **tools**, **resources**, **prompts**, **logging**, **completions**, **roots**, **sampling**, and **elicitation**.
+3. Verify capabilities on the right side before sending an MCP request or using a subfeature such as **resources/subscribe**.
+4. Register handlers consistently with the capabilities the application actively advertises; never advertise a feature that cannot yet be handled.
+5. Attach MCP tools to Spring AI ChatClient without assuming every server exposes the same toolset.
+6. Design fallbacks and test missing-capability, version-change, disconnection, permission-revocation, and tool-list-mutation scenarios.
 
-## 2. Tình huống thực tế: cùng một host, nhiều MCP Server
+## 2. Practical Scenario: One Host, Multiple MCP Servers
 
-Một ứng dụng trợ lý vận hành có **ChatClient** và kết nối đến hai MCP Server:
+An operations assistant application has a **ChatClient** connected to two MCP Servers:
 
-- **Server A – Warehouse MCP**: hỗ trợ **tools** để tra cứu tồn kho; hỗ trợ **resources** nhưng **không** cho đăng ký nhận thông báo cập nhật tài nguyên.
-- **Server B – Docs MCP**: hỗ trợ **resources** và **resources/subscribe** để nhận thông báo khi tài liệu thay đổi; **không** cung cấp tool nghiệp vụ.
+- **Server A – Warehouse MCP**: supports **tools** for checking inventory; supports **resources** but **does not** allow subscribing to resource update notifications.
+- **Server B – Docs MCP**: supports **resources** and **resources/subscribe** to receive notifications when documents change; provides **no** business tools.
 
-Người dùng hỏi: “Còn bao nhiêu chiếc SKU-18 và khi nào tài liệu quy trình nhập kho được cập nhật?”
+A user asks: "How many units of SKU-18 are in stock and when was the inbound receiving process document updated?"
 
-Ứng dụng phải quyết định:
+The application must decide:
 
-1. Có được gửi **tools/list** đến Warehouse MCP không?
-2. Tool **get_stock** có tồn tại trong danh sách hiện tại không?
-3. Có được gửi **resources/subscribe** đến Warehouse MCP để theo dõi tài liệu không?
-4. Có thể đăng ký nhận cập nhật tài liệu trên Docs MCP không?
-5. Nếu người dùng không được phép đọc SKU-18 hoặc tài liệu, capability có cho phép bỏ qua xác thực không?
+1. Can **tools/list** be sent to Warehouse MCP?
+2. Does the **get_stock** tool exist in the current list?
+3. Can **resources/subscribe** be sent to Warehouse MCP to watch documents?
+4. Can document update subscriptions be registered on Docs MCP?
+5. If the user lacks permission to read SKU-18 or the document, do capabilities allow bypassing authentication?
 
-Đáp án cốt lõi: **khả năng phải được kiểm tra theo từng phiên và từng tính năng**. Warehouse MCP có **tools** mới đủ điều kiện để kiểm tra danh sách tool; chỉ khi tìm thấy **get_stock** và quyền truy cập cho phép, ứng dụng mới gọi tool đó. Docs MCP có **resources.subscribe** thì mới có cơ sở để gửi lời gọi subscribe. Một server có **resources** chưa chắc hỗ trợ **resources/subscribe**.
+The core answer: **capabilities must be checked per session and per feature**. Warehouse MCP having **tools** only satisfies the precondition to inspect the tool list; only when **get_stock** is found and access permissions allow it may the application invoke that tool. Docs MCP having **resources.subscribe** provides the basis for sending a subscribe call. A server having **resources** does not guarantee it supports **resources/subscribe**.
 
-## 3. Năm lớp cần phân biệt trước khi bật tính năng
+## 3. Five Layers to Distinguish Before Enabling a Feature
 
-| Lớp kiểm tra | Câu hỏi cần trả lời | Vì sao chưa đủ nếu chỉ kiểm tra lớp này? |
+| Check Layer | Question to Answer | Why Checking Only This Layer Is Insufficient |
 |---|---|---|
-| **Protocol version** | Hai phía đã chọn phiên bản MCP mà client/server hiểu chưa? | Một phiên bản giao thức định nghĩa được tính năng không đồng nghĩa phiên cụ thể đã bật tính năng đó. |
-| **Negotiated/advertised capabilities** | Phía nhận có công bố capability liên quan trong **initialize** không? | Capability nhóm như **tools** không chứng minh tool cụ thể đang tồn tại. |
-| **Danh sách và thông tin đối tượng** | Tool, resource URI, prompt có được liệt kê hoặc có thể truy cập qua cơ chế hợp lệ không? | Đối tượng tồn tại chưa chứng minh người dùng hiện tại có quyền thực hiện thao tác. |
-| **Chính sách và trạng thái runtime** | Quyền truy cập, cấu hình server, giới hạn tài nguyên, kết nối hiện tại có cho phép không? | Một hoạt động hợp lệ lúc trước có thể bị thu hồi quyền hoặc ngắt phiên. |
-| **Hỗ trợ trong SDK/ứng dụng** | Phiên bản Spring AI, MCP Java SDK, transport và handler cục bộ có triển khai phương thức đó không? | Giao thức hỗ trợ nhưng SDK hoặc ứng dụng chưa triển khai thì vẫn không thể gọi an toàn. |
+| **Protocol version** | Have both sides chosen an MCP version understood by client and server? | A protocol version defining a feature does not mean a specific session enabled it. |
+| **Negotiated/advertised capabilities** | Did the receiver declare the relevant capability during **initialize**? | A group capability like **tools** does not prove a concrete tool exists. |
+| **Object list and metadata** | Are the tool, resource URI, or prompt listed or reachable through a valid mechanism? | An object existing does not prove the current user has permission to execute the operation. |
+| **Policy and runtime state** | Do access permissions, server config, resource limits, and the current connection permit it? | A previously valid action may lose permissions or suffer a dropped session. |
+| **Support in SDK/application** | Do the Spring AI version, MCP Java SDK, transport, and local handlers implement that method? | Even if the protocol supports it, if the SDK or app lacks implementation, it still cannot be called safely. |
 
-**Không nên chỉ kiểm tra số phiên bản** rồi suy ra “server chắc chắn có sampling” hoặc “client chắc chắn nhận notifications”. Nền tảng để quyết định là **khả năng mà đối tác thực sự công bố**, đi kèm điều kiện của tính năng con, trạng thái hiện tại và chính sách bảo mật.
+**Never check only the version number** and conclude "the server definitely supports sampling" or "the client definitely receives notifications". Decisions must rest on **capabilities actually advertised by the peer**, combined with subfeature preconditions, current state, and security policies.
 
-Ngoài ra cần phân biệt hai nghĩa của từ **hỗ trợ**:
+Also distinguish two senses of the word **support**:
 
-- **Hỗ trợ về hợp đồng**: một phía công bố và có handler phù hợp với phương thức/notification.
-- **Được phép sử dụng**: tác vụ và danh tính cụ thể đã qua xác thực, ủy quyền và giới hạn nghiệp vụ.
+- **Contract support**: one side advertises and has an appropriate handler for the method/notification.
+- **Permitted to use**: the specific action and identity have passed authentication, authorization, and business constraints.
 
-Capability là tín hiệu về **khả năng kỹ thuật**, không phải giấy phép vượt qua authorization.
+A capability is a signal of **technical ability**, not a pass to bypass authorization.
 
-## 4. Capability xuất hiện ở đâu trong vòng đời MCP?
+## 4. Where Do Capabilities Appear in the MCP Lifecycle?
 
-### 4.1. Bắt tay initialize và xác nhận phiên
+### 4.1. The initialize Handshake and Session Confirmation
 
-Trên một kết nối mới, MCP Client gửi **initialize**, trong đó có phiên bản giao thức mà nó đề xuất, thông tin client và những khả năng **phía client** cung cấp. MCP Server đáp lại với phiên bản giao thức được lựa chọn, thông tin server và những khả năng **phía server** cung cấp. Sau khi hoàn tất trình tự khởi tạo (bao gồm thông báo **notifications/initialized** theo giao thức), các thao tác bình thường mới được thực hiện.
+On a new connection, the MCP Client sends **initialize**, containing its proposed protocol version, client info, and capabilities provided **by the client side**. The MCP Server responds with the selected protocol version, server info, and capabilities provided **by the server side**. Only after completing the initialization sequence (including the **notifications/initialized** notification per protocol) may normal operations proceed.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -68,18 +68,18 @@ sequenceDiagram
     participant S as MCP Server
     C->>S: initialize {protocolVersion, clientInfo, clientCapabilities}
     S-->>C: {protocolVersion, serverInfo, serverCapabilities}
-    Note over C,S: Kiểm tra phiên bản và khả năng hỗ trợ
+    Note over C,S: Check version and supported capabilities
     C->>S: notifications/initialized
-    C->>C: Xây capability snapshot của phiên
-    alt Có serverCapabilities.tools
+    C->>C: Build session capability snapshot
+    alt Has serverCapabilities.tools
         C->>S: tools/list
-        S-->>C: Danh sách tools
-    else Không có tools
-        C->>C: Ẩn chức năng gọi tool từ server này
+        S-->>C: Tools list
+    else No tools
+        C->>C: Hide tool calling for this server
     end
 ~~~
 
-Ví dụ thông điệp **initialize** được rút gọn (giá trị **2025-06-18** là một **phiên bản minh họa**, không phải khẳng định phiên bản mới nhất):
+Abbreviated **initialize** message example (the value **2025-06-18** is an **illustrative version**, not a claim of being the latest release):
 
 ~~~json
 {
@@ -100,7 +100,7 @@ Ví dụ thông điệp **initialize** được rút gọn (giá trị **2025-06
 }
 ~~~
 
-Ví dụ phản hồi từ MCP Server:
+Example response from the MCP Server:
 
 ~~~json
 {
@@ -121,21 +121,21 @@ Ví dụ phản hồi từ MCP Server:
 }
 ~~~
 
-Có thể suy ra từ phản hồi **minh họa**:
+From this **illustrative** response, you can deduce:
 
-- Server công bố **tools**, vì vậy client có thể dùng **tools/list** và, sau khi xác định tool cụ thể, gửi **tools/call**.
-- **tools.listChanged: true** thể hiện server có thể phát thông báo khi danh sách tool thay đổi.
-- Server công bố **resources** nhưng **không** công bố **resources.subscribe: true**, nên client không được mặc nhiên sử dụng **resources/subscribe**.
-- Server công bố **logging** nên có thể cung cấp tính năng liên quan, chẳng hạn nhận yêu cầu đặt mức log nếu SDK/phiên bản và chính sách tương ứng hỗ trợ.
-- Server **không** công bố **prompts** hoặc **completions**; client phải xử lý các khả năng đó là không sẵn có trong phiên này.
+- The server advertises **tools**, so the client may use **tools/list** and, after identifying a specific tool, send **tools/call**.
+- **tools.listChanged: true** indicates the server can emit notifications when the tool list changes.
+- The server advertises **resources** but **does not** advertise **resources.subscribe: true**, so the client must not assume **resources/subscribe** can be used.
+- The server advertises **logging**, so it may provide related features such as accepting log-level requests if supported by the SDK/version and policies.
+- The server **does not** advertise **prompts** or **completions**; the client must treat those capabilities as unavailable in this session.
 
-**Đừng đảo chiều capabilities:** **sampling** xuất hiện trong **client.capabilities** ở ví dụ vì đó là khả năng client cung cấp để server có thể yêu cầu tạo nội dung với mô hình thông qua host. Ngược lại, **tools** trong **server.capabilities** vì MCP Server công bố công cụ để host sử dụng.
+**Do not flip capability directions:** **sampling** appears in **client.capabilities** in the example because it is a capability the client provides so the server can request model generation through the host. Conversely, **tools** is in **server.capabilities** because the MCP Server exposes tools for the host to use.
 
-### 4.2. Phiên bản giao thức và capability là hai điều kiện khác nhau
+### 4.2. Protocol Version and Capabilities Are Two Separate Conditions
 
-Một client có thể hiểu cấu trúc **resources.subscribe** nhờ dùng SDK mới, nhưng server từ xa có thể không bật hoặc không triển khai thao tác đó. Ngược lại, server có thể quảng cáo capability mới nhưng ứng dụng host dùng phiên bản SDK chưa cung cấp API tương ứng.
+A client may understand **resources.subscribe** thanks to a newer SDK, while the remote server has not enabled or implemented that operation. Conversely, a server may advertise a new capability while the host application runs an SDK version lacking the corresponding API.
 
-Vì vậy, quy tắc chấp nhận thực thi một thao tác nên xem xét:
+Therefore, the acceptance rule for executing an operation should evaluate:
 
 ~~~text
 CAN_USE_FEATURE =
@@ -147,98 +147,98 @@ CAN_USE_FEATURE =
     AND sessionIsReady
 ~~~
 
-Biểu thức trên là mô hình tư duy; cách hiện thực phụ thuộc phương thức MCP cụ thể. Với tính năng không cần đối tượng được liệt kê, điều kiện **resourceOrToolIsAvailableIfApplicable** không cần kiểm tra danh sách. Với một số cơ chế tài nguyên, URI có thể được cung cấp qua mẫu URI hoặc từ một nguồn hợp lệ khác; **không có trong một trang danh sách** chưa đủ để kết luận URI không hợp lệ.
+This expression is a mental model; actual implementation depends on the specific MCP method. For features that do not require listed objects, **resourceOrToolIsAvailableIfApplicable** does not need a catalog check. For some resource mechanisms, URIs may be constructed via URI templates or other valid sources; **absence from a single list page** is insufficient to conclude a URI is invalid.
 
-Trường hợp server trả về phiên bản mà client không hỗ trợ, client cần **dừng sử dụng phiên như thể đã tương thích**, xử lý lỗi/đàm phán theo giao thức và SDK, hoặc kết nối bằng một cấu hình tương thích được hỗ trợ. Không ép gọi tính năng mới chỉ vì server đã phản hồi initialize.
+When a server returns a version unsupported by the client, the client must **stop using the session as if compatible**, handle errors/negotiation per protocol and SDK, or connect with a supported compatible configuration. Never force new feature calls merely because the server replied to initialize.
 
-## 5. Ai công bố gì và phải kiểm tra ở phía nào?
+## 5. Who Advertises What, and Which Side Must Be Checked?
 
-| Tính năng / phương thức | Bên công bố capability | Bên thường khởi tạo lời gọi | Kiểm tra tối thiểu trước khi dùng |
+| Feature / Method | Side Advertising Capability | Side Typically Initiating Call | Minimum Check Before Use |
 |---|---|---|---|
-| **tools/list**, **tools/call** | **Server: tools** | Client → Server | Server có **tools**; khi gọi có tên tool cụ thể hợp lệ và được cấp quyền. |
-| **notifications/tools/list_changed** | **Server: tools.listChanged** | Server → Client | Server có công bố **listChanged**; client triển khai xử lý làm mới danh sách. |
-| **resources/list**, **resources/read** | **Server: resources** | Client → Server | Server có **resources**; URI phù hợp, người dùng được phép đọc. |
-| **resources/subscribe**, **resources/unsubscribe** | **Server: resources.subscribe** | Client → Server | Server có **resources** và **subscribe: true**; URI có thể theo dõi. |
-| **notifications/resources/list_changed** | **Server: resources.listChanged** | Server → Client | Server công bố khả năng gửi thay đổi danh sách tài nguyên; client có xử lý notification. |
-| **notifications/resources/updated** | Gắn với hỗ trợ subscription của resource | Server → Client | Client đã subscribe thành công; ánh xạ đúng URI/phiên và cập nhật cache phù hợp. |
-| **prompts/list**, **prompts/get** | **Server: prompts** | Client → Server | Server có **prompts**; prompt name/arguments hợp lệ. |
-| **notifications/prompts/list_changed** | **Server: prompts.listChanged** | Server → Client | Server công bố và client xử lý làm mới prompt. |
-| **completion/complete** | **Server: completions** | Client → Server | Server có **completions**, request đúng kiểu nội dung hoàn thành. |
-| **logging/setLevel** | **Server: logging** | Client → Server | Server có **logging**, mức log và chính sách phù hợp. |
-| **roots/list** | **Client: roots** | Server → Client | Client đã công bố **roots**; chỉ cung cấp phạm vi được phép. |
-| **sampling/createMessage** | **Client: sampling** | Server → Client | Client đã công bố **sampling**; host có chính sách phê duyệt và giới hạn nội dung. |
-| **elicitation/create** (nếu phiên bản hỗ trợ) | **Client: elicitation** | Server → Client | Client đã công bố **elicitation**; host có tương tác người dùng/handler thích hợp. |
+| **tools/list**, **tools/call** | **Server: tools** | Client → Server | Server has **tools**; when calling, specific tool name is valid and authorized. |
+| **notifications/tools/list_changed** | **Server: tools.listChanged** | Server → Client | Server declared **listChanged**; client implements list refresh handling. |
+| **resources/list**, **resources/read** | **Server: resources** | Client → Server | Server has **resources**; valid URI, user is authorized to read. |
+| **resources/subscribe**, **resources/unsubscribe** | **Server: resources.subscribe** | Client → Server | Server has **resources** and **subscribe: true**; URI is subscribable. |
+| **notifications/resources/list_changed** | **Server: resources.listChanged** | Server → Client | Server declared ability to emit resource list changes; client handles notifications. |
+| **notifications/resources/updated** | Tied to resource subscription support | Server → Client | Client subscribed successfully; map URI/session accurately and update cache appropriately. |
+| **prompts/list**, **prompts/get** | **Server: prompts** | Client → Server | Server has **prompts**; prompt name/arguments are valid. |
+| **notifications/prompts/list_changed** | **Server: prompts.listChanged** | Server → Client | Server advertises and client handles prompt refresh. |
+| **completion/complete** | **Server: completions** | Client → Server | Server has **completions**, request matches valid completion type. |
+| **logging/setLevel** | **Server: logging** | Client → Server | Server has **logging**, valid log level and policy. |
+| **roots/list** | **Client: roots** | Server → Client | Client declared **roots**; expose only permitted scopes. |
+| **sampling/createMessage** | **Client: sampling** | Server → Client | Client declared **sampling**; host enforces approval policy and content limits. |
+| **elicitation/create** (if version supports) | **Client: elicitation** | Server → Client | Client declared **elicitation**; host provides appropriate user interaction/handler. |
 
-Bảng chỉ mô tả các nhóm thường gặp trong những phiên bản MCP có khả năng tương ứng. Một SDK hoặc phiên bản giao thức cụ thể có thể bổ sung, thay đổi hoặc không triển khai một số tính năng. **Không gửi phương thức chỉ dựa vào bảng**: xác nhận phiên bản, tài liệu của SDK đang sử dụng và capability thực tế từ phiên.
+This table describes common groups across MCP versions that support those features. A specific SDK or protocol version may add, alter, or omit certain features. **Never send a method based solely on this table**: verify the version, your SDK's documentation, and actual session capabilities.
 
-Các thuộc tính con như **listChanged** và **subscribe** là những cam kết **riêng**. Có **resources** không suy ra có **subscribe**; có **tools** không suy ra có **listChanged**. Khi không thấy thuộc tính con, ứng dụng phải coi cam kết tùy chọn đó **chưa được công bố**.
+Sub-properties such as **listChanged** and **subscribe** are **separate** commitments. Having **resources** does not imply having **subscribe**; having **tools** does not imply having **listChanged**. When a sub-property is absent, the application must treat that optional commitment as **not advertised**.
 
-## 6. Quy trình kiểm tra trước khi gửi một lời gọi MCP
+## 6. Verification Flow Before Sending an MCP Call
 
-Một thao tác đáng tin cậy đi qua các bước sau:
+A reliable operation passes through these steps:
 
-1. **Chọn phiên kết nối** đến đúng MCP Server; xác nhận phiên đã initialize thành công và đang hoạt động.
-2. **Đọc capability của bên nhận** từ trạng thái phiên; đừng dùng capability của server A để quyết định gọi server B.
-3. **Kiểm tra tính năng con**: nếu định subscribe, kiểm tra thêm **resources.subscribe**; nếu cần thông báo đổi danh sách, kiểm tra **listChanged**.
-4. **Tra cứu đối tượng cụ thể** nếu thao tác yêu cầu tool name, prompt name hoặc URI; xử lý danh sách phân trang và thay đổi động theo SDK.
-5. **Áp chính sách** trước khi gọi: danh tính, tenant, vai trò, tham số, rate limit, timeout và xác nhận khi thao tác có tác dụng phụ.
-6. **Gửi yêu cầu**, nhận kết quả hoặc lỗi có phân loại; nếu phiên bị ngắt hoặc server báo không hỗ trợ, hủy giả định cũ và cập nhật trạng thái.
+1. **Select the connection session** to the target MCP Server; verify the session initialized successfully and is active.
+2. **Read the receiver's capabilities** from session state; never use Server A's capabilities to decide calls to Server B.
+3. **Check subfeatures**: if subscribing, also check **resources.subscribe**; if relying on list-change notices, check **listChanged**.
+4. **Look up the concrete object** if the operation requires a tool name, prompt name, or URI; handle paginated lists and dynamic changes per SDK.
+5. **Enforce policies** before calling: identity, tenant, role, parameters, rate limits, timeouts, and confirmation for side-effecting operations.
+6. **Send the request** and receive a classified result or error; if the session drops or the server reports unsupported, discard stale assumptions and update state.
 
-### Ví dụ: kiểm tra trước khi tools/call
+### Example: Pre-flight Checks Before tools/call
 
 ~~~mermaid
 flowchart TD
-    A["Muốn gọi get_stock"] --> B{"Phiên MCP đã sẵn sàng?"}
-    B -- Không --> X["Báo không khả dụng / thử kết nối lại theo chính sách"]
-    B -- Có --> C{"Server công bố tools?"}
-    C -- Không --> Y["Ẩn đường gọi tool; chọn cách khác"]
-    C -- Có --> D["Lấy hoặc làm mới danh sách tool"]
-    D --> E{"Có get_stock và schema phù hợp?"}
-    E -- Không --> Y
-    E -- Có --> F{"Người dùng có quyền tra SKU này?"}
-    F -- Không --> Z["Từ chối truy cập"]
-    F -- Có --> G["tools/call với đối số đã kiểm tra"]
-    G --> H{"Kết quả hợp lệ?"}
-    H -- Có --> I["Đưa dữ liệu có kiểm soát cho ChatClient"]
-    H -- Không --> J["Phân loại lỗi; fallback an toàn"]
+    A["Want to call get_stock"] --> B{"Is MCP session ready?"}
+    B -- No --> X["Report unavailable / reconnect per policy"]
+    B -- Yes --> C{"Does Server advertise tools?"}
+    C -- No --> Y["Hide tool-call path; choose another option"]
+    C -- Yes --> D["Fetch or refresh tool list"]
+    D --> E{"Has get_stock and matching schema?"}
+    E -- No --> Y
+    E -- Yes --> F{"Is user allowed to query this SKU?"}
+    F -- No --> Z["Deny access"]
+    F -- Yes --> G["tools/call with validated arguments"]
+    G --> H{"Valid result?"}
+    H -- Yes --> I["Pass controlled data to ChatClient"]
+    H -- No --> J["Classify error; safe fallback"]
 ~~~
 
-Một server tuy công bố **tools** vẫn có thể không có **get_stock** tại thời điểm kiểm tra. Đồng thời, vì danh sách tool có thể thay đổi, **kết quả khám phá không đảm bảo lời gọi sau đó sẽ thành công**. Đây là một tình huống thay đổi trạng thái giữa lúc kiểm tra và lúc thực thi (time-of-check/time-of-use). Cần bắt và xử lý lỗi ở lời gọi thực tế.
+Even if a server advertises **tools**, it may still lack **get_stock** at check time. Moreover, because tool lists can mutate, **discovery results do not guarantee the subsequent call will succeed**. This is a classic state-change window between check time and use time (time-of-check/time-of-use). Always catch and handle errors on the actual call.
 
-### Ví dụ: đọc tài nguyên và theo dõi cập nhật
+### Example: Reading Resources and Watching Updates
 
 ~~~text
 if server.capabilities.resources is absent:
     disable_resource_feature()
 else:
-    content = resources/read(uri)  # còn phải kiểm tra quyền và URI
+    content = resources/read(uri)  # still must check permissions and URI
     if server.capabilities.resources.subscribe is true:
         resources/subscribe(uri)
         register_local_update_handling_for_this_subscription()
     else:
         show_static_content()
-        # Có thể làm mới bằng resources/read khi cần nếu chính sách cho phép
+        # May refresh with resources/read when needed if policy permits
 ~~~
 
-**resources/subscribe** là một thao tác ở phía client gửi đến server. **Handler xử lý notifications/resources/updated** ở phía client chỉ có ích nếu ứng dụng thực sự có luồng subscription và transport/SDK có thể nhận notification. Không nên đăng ký handler rồi giả định rằng server tự động bật subscription.
+**resources/subscribe** is a client-initiated operation sent to the server. A **notifications/resources/updated handler** on the client side is only useful if the application genuinely runs a subscription flow and the transport/SDK can receive notifications. Never register a handler and assume the server automatically enables subscriptions.
 
-## 7. Kiểm tra trước khi đăng ký handler: hai chiều khác nhau
+## 7. Checking Before Registering Handlers: Two Different Directions
 
-Trong MCP, **handler** là mã tiếp nhận request hoặc notification cho một phương thức. Có hai tình huống dễ bị nhầm:
+In MCP, a **handler** is code that receives requests or notifications for a method. Two situations are often confused:
 
-- **Ứng dụng triển khai MCP Server**: đăng ký handler cho các phương thức mà server chủ động cung cấp, chẳng hạn tool, resource, prompt hoặc completion; phải công bố capability tương ứng.
-- **Ứng dụng triển khai MCP Client/Host**: đăng ký handler cho các phương thức mà client chủ động cung cấp để server có thể gọi ngược, chẳng hạn roots, sampling hoặc elicitation; phải công bố capability tương ứng từ phía client.
+- **Application implementing an MCP Server**: registers handlers for methods the server actively provides, such as tools, resources, prompts, or completions; must advertise the corresponding server capabilities.
+- **Application implementing an MCP Client/Host**: registers handlers for methods the client actively provides so the server can call back, such as roots, sampling, or elicitation; must advertise the corresponding client capabilities.
 
-### 7.1. Nếu mình là server: đăng ký handler trước rồi công bố trung thực
+### 7.1. When Acting as a Server: Register Handlers First, Then Advertise Truthfully
 
-Ví dụ đội phát triển dự định hỗ trợ **resources/subscribe**, nhưng backend hiện chưa có sự kiện cập nhật tài nguyên. Nếu server vẫn quảng cáo **resources.subscribe: true**, đối tác sẽ gửi **resources/subscribe** và nhận lỗi. Cách triển khai đúng là:
+Suppose a team plans to support **resources/subscribe**, yet the backend does not yet emit resource update events. If the server still advertises **resources.subscribe: true**, peers will send **resources/subscribe** and receive errors. The right sequence is:
 
-1. Xác định backend có tạo được sự kiện thay đổi và transport/SDK xử lý được luồng notification hay không.
-2. Đăng ký handler **resources/subscribe** và **resources/unsubscribe**, quản lý vòng đời subscription và thông báo cập nhật **nếu** khả năng thực sự tồn tại.
-3. Chỉ khi đầy đủ điều kiện, công bố **resources.subscribe: true** trong capabilities trả về initialize.
-4. Nếu không hỗ trợ, vẫn có thể công bố **resources** để cho phép đọc tài nguyên nhưng **không** công bố **subscribe**.
+1. Confirm whether the backend can emit change events and whether the transport/SDK can handle the notification stream.
+2. Register **resources/subscribe** and **resources/unsubscribe** handlers, managing subscription lifecycles and update notifications **if** the capability truly exists.
+3. Only when all preconditions hold, advertise **resources.subscribe: true** in the capabilities returned on initialize.
+4. If unsupported, you can still advertise **resources** to allow reading resources while **omitting** **subscribe**.
 
-Đây là **mã giả Java** biểu diễn nguyên tắc; các kiểu **FeatureFlags**, **Handlers**, **ServerAdvertisement** chỉ là abstraction do ví dụ đặt ra, **không phải tên API của Spring AI/MCP Java SDK**:
+This **Java pseudocode** expresses the principle; **FeatureFlags**, **Handlers**, and **ServerAdvertisement** are abstractions invented for the example, **not Spring AI / MCP Java SDK API names**:
 
 ~~~java
 boolean canReadResources = resourceStore.supportsRead();
@@ -258,24 +258,24 @@ if (canSubscribe) {
     advertisement.resourceSubscribeEnabled(true);
 }
 
-// Hoàn thiện handlers và capabilities trước khi phiên initialize
-// trả về cho đối tác; cấu hình thực tế phụ thuộc SDK.
+// Finalize handlers and capabilities before the initialize session
+// is returned to the peer; actual config depends on the SDK.
 ~~~
 
-Tính năng **listChanged** cũng vậy: chỉ công bố **tools.listChanged: true** khi server có cơ chế phát **notifications/tools/list_changed** đúng lúc danh sách tool đổi. Nếu danh sách tool cố định thì không nhất thiết phải bật khả năng này.
+The same holds for **listChanged**: only advertise **tools.listChanged: true** when the server has a mechanism to emit **notifications/tools/list_changed** promptly when the tool list changes. If the tool list is static, there is no need to enable this capability.
 
-### 7.2. Nếu mình là client: đăng ký handler cho khả năng gọi ngược
+### 7.2. When Acting as a Client: Register Handlers for Reverse Capabilities
 
-Giả sử một MCP Server muốn sử dụng **sampling/createMessage** để yêu cầu host gọi mô hình trong một quy trình. Request này đi **server → client**, không đi theo luồng **tools/call** thông thường.
+Suppose an MCP Server wants to use **sampling/createMessage** to ask the host to invoke a model inside a workflow. This request travels **server → client**, not along the usual **tools/call** flow.
 
-Client chỉ nên công bố **sampling** khi thật sự có:
+The client should advertise **sampling** only when it truly has:
 
-- Handler xử lý **sampling/createMessage**.
-- Cơ chế cho phép hoặc từ chối việc server sử dụng mô hình theo chính sách của host.
-- Giới hạn chi phí, token, dữ liệu gửi đến mô hình và khả năng đánh giá nội dung không đáng tin.
-- Cách ghi nhận/kiểm toán yêu cầu sampling.
+- A handler for **sampling/createMessage**.
+- A mechanism to approve or deny the server's model usage per host policy.
+- Caps on cost, tokens, data sent to the model, and evaluation of untrusted content.
+- Logging/auditing for sampling requests.
 
-Mã giả:
+Pseudocode:
 
 ~~~java
 boolean samplingReady =
@@ -288,40 +288,40 @@ if (samplingReady) {
     clientAdvertisement.samplingEnabled(true);
 }
 
-// Không công bố sampling nếu chưa có handler/kiểm soát tương ứng.
-// MCP Server phía xa phải xem clientCapabilities trước khi gọi ngược.
+// Do not advertise sampling without the corresponding handler and controls.
+// The remote MCP Server must inspect clientCapabilities before calling back.
 ~~~
 
-Nếu client không công bố **sampling**, MCP Server không được mặc định gửi **sampling/createMessage**. Thay vào đó, quy trình server cần đường đi khác hoặc trả lỗi tính năng không khả dụng theo hợp đồng ứng dụng.
+If the client does not advertise **sampling**, the MCP Server must not blindly send **sampling/createMessage**. Instead, the server workflow needs an alternate path or must return a feature-unavailable error per the application contract.
 
-Tương tự, server chỉ có thể hỏi **roots/list** khi client công bố **roots**; mỗi root phải được host giới hạn vào vùng dữ liệu thực sự có thể truy cập. Với **elicitation**, phải kiểm tra client capability và thiết kế tương tác có ý thức của người dùng, nhất là khi yêu cầu dữ liệu nhạy cảm.
+Similarly, a server may request **roots/list** only when the client advertises **roots**; each root must be scoped by the host to actually accessible data areas. For **elicitation**, check the client capability and design user-conscious interactions, especially when requesting sensitive data.
 
-### 7.3. Kiểm tra local trước, remote sau
+### 7.3. Check Local First, Remote Second
 
-Hai thao tác có thời điểm kiểm tra khác nhau:
+Two operations have different checking times:
 
-| Thời điểm | Mục tiêu | Ví dụ |
+| Timing | Objective | Example |
 |---|---|---|
-| **Trước khi initialize / tạo session** | Xác định handler **cục bộ** đã sẵn sàng và **chỉ công bố khả năng mình thực sự cung cấp**. | Server đăng ký resource subscription handler rồi mới quảng cáo **resources.subscribe**. |
-| **Sau initialize, trước remote call** | Xác định **đối tác** đã công bố khả năng, đối tượng có tồn tại và chính sách cho phép. | Client kiểm tra **server.resources.subscribe** trước **resources/subscribe**. |
-| **Khi đang xử lý request** | Tái kiểm tra quyền/trạng thái, bắt lỗi vì capability hay tài nguyên có thể thay đổi. | Server kiểm tra lại quyền đọc tài liệu trước khi trả nội dung. |
-| **Sau reconnect / phiên thay đổi** | Bỏ cache gắn với phiên cũ, cập nhật handler/subscription phù hợp. | Client đọc lại **serverCapabilities** và danh sách tool. |
+| **Before initialize / session creation** | Verify **local** handlers are ready and **advertise only capabilities you genuinely provide**. | Server registers resource subscription handlers before advertising **resources.subscribe**. |
+| **After initialize, before remote call** | Verify the **peer** declared the capability, the target object exists, and policy permits. | Client checks **server.resources.subscribe** before **resources/subscribe**. |
+| **During request processing** | Re-verify permissions/state and catch errors since capabilities or resources may change. | Server re-checks document read permission before returning content. |
+| **After reconnect / session change** | Discard caches tied to the old session and update handlers/subscriptions accordingly. | Client re-reads **serverCapabilities** and tool lists. |
 
-Không nên quyết định đăng ký handler cục bộ chỉ bằng cách xem capability của một đối tác bất kỳ. Handler cục bộ thể hiện **những gì phía mình có thể phục vụ**, trong khi capability của đối tác trả lời **những gì phía bên kia có thể phục vụ**.
+Do not decide local handler registration merely by looking at an arbitrary peer's capabilities. Local handlers reflect **what your own side can serve**, whereas peer capabilities answer **what the other side can serve**.
 
-## 8. Liên hệ với Spring AI MCP và ChatClient
+## 8. Connection to Spring AI MCP and ChatClient
 
-Trong hệ sinh thái Spring AI:
+In the Spring AI ecosystem:
 
-- **MCP Server** có thể công bố các tool được bọc từ Java method hoặc **ToolCallbackProvider**; resource/prompt handlers tùy starter và phiên bản SDK.
-- **MCP Client** dùng transport thích hợp để kết nối server, khám phá khả năng và tạo các **ToolCallback** từ tool của server khi tích hợp với Spring AI.
-- **ChatClient** cung cấp danh sách tool callback cho mô hình để mô hình yêu cầu công cụ phù hợp; ứng dụng chịu trách nhiệm điều phối và thực thi.
+- **MCP Server** can expose tools wrapped from Java methods or **ToolCallbackProvider**; resource/prompt handlers depend on starter and SDK version.
+- **MCP Client** uses an appropriate transport to connect to the server, discover capabilities, and construct **ToolCallback** instances from server tools when integrated with Spring AI.
+- **ChatClient** supplies the tool callback list to the model so the model can request appropriate tools; the application orchestrates and executes them.
 
-Đường đi điển hình:
+Typical path:
 
 ~~~mermaid
 flowchart LR
-    A["Người dùng"] --> B["Spring AI ChatClient"]
+    A["User"] --> B["Spring AI ChatClient"]
     B <--> L["LLM"]
     B --> C["MCP ToolCallbackProvider"]
     C --> D["MCP Client"]
@@ -331,11 +331,11 @@ flowchart LR
     G -.-> C
 ~~~
 
-**Điểm kiểm soát thực tế:** Host chỉ đưa vào ChatClient những tool đã được khám phá đúng server và đã được phép dùng trong ngữ cảnh hiện tại. Dù model có phát sinh một yêu cầu tool, callback vẫn phải xử lý kết quả lỗi nếu server bị ngắt, tool bị xóa hoặc quyền thay đổi.
+**Practical control point:** The host only supplies ChatClient with tools discovered from the right server and permitted in the current context. Even if the model emits a tool request, the callback must still handle errors if the server disconnects, the tool is removed, or permissions change.
 
-### 8.1. Mã giả cho bộ lọc capability ở host
+### 8.1. Pseudocode for a Host-Side Capability Filter
 
-Đoạn sau mô tả **thiết kế ứng dụng**, không cam kết compile với một phiên bản thư viện cụ thể. Các tên **McpConnectionView**, **DiscoveredTool** và **AuthorizedToolCallbackAdapter** là kiểu minh họa để làm rõ điều kiện. Khi triển khai, ánh xạ chúng đến API của MCP Java SDK và Spring AI mà dự án sử dụng.
+The snippet below depicts **application design** and does not promise compilation against a specific library version. Names like **McpConnectionView**, **DiscoveredTool**, and **AuthorizedToolCallbackAdapter** are illustrative types clarifying the conditions. When implementing, map them to the MCP Java SDK and Spring AI APIs used by your project.
 
 ~~~java
 List<ToolCallback> callbacksForUser(
@@ -364,19 +364,19 @@ List<ToolCallback> callbacksForUser(
 }
 ~~~
 
-Cần lưu ý:
+Key considerations:
 
-1. **Kiểm tra capability trước khi khám phá**: nếu server không công bố **tools**, đừng gọi **tools/list** chỉ để “thử xem”.
-2. **Đọc đủ dữ liệu khi danh sách phân trang**: không hiểu trang đầu là toàn bộ danh sách.
-3. **Lọc theo người dùng/tác vụ**: không đưa toàn bộ tool quản trị vào prompt của mọi người dùng.
-4. **Kiểm tra lại khi thực thi**: nếu lúc khám phá người dùng có quyền nhưng sau đó bị thu hồi, callback phải từ chối.
-5. **Không tin đối số model tự tạo**: userId, tenantId, role hay xác nhận thao tác nhạy cảm cần lấy từ nguồn xác thực tin cậy.
+1. **Check capabilities before discovery**: if the server does not advertise **tools**, do not call **tools/list** just to "try and see".
+2. **Read all data when paginated**: never treat page 1 as the entire list.
+3. **Filter by user/task**: never stuff every administrative tool into every user's prompt.
+4. **Re-check at execution time**: if the user held permission at discovery time but lost it later, the callback must deny.
+5. **Never trust model-generated arguments**: obtain userId, tenantId, role, or sensitive-action approvals from trusted auth sources.
 
-Ở code thực, Spring AI thường cung cấp cơ chế tích hợp tool callback từ MCP client; bạn có thể sử dụng provider này và **bao bọc/lọc các callback theo chính sách**, thay vì viết lại toàn bộ MCP client hoặc thay đổi cách tuần tự hóa giao thức.
+In real code, Spring AI typically provides an integration mechanism for MCP client tool callbacks; you can use that provider and **wrap/filter callbacks per policy**, rather than rewriting the entire MCP client or altering protocol serialization.
 
-### 8.2. Tool discovery không giống capability negotiation
+### 8.2. Tool Discovery Is Not Capability Negotiation
 
-Ngay cả khi server công bố:
+Even when the server advertises:
 
 ~~~json
 {
@@ -386,14 +386,14 @@ Ngay cả khi server công bố:
 }
 ~~~
 
-thì chưa thể chắc chắn có tool **get_stock**. Cần kiểm tra kết quả **tools/list**. Ví dụ danh sách giả lập:
+there is still no guarantee that **get_stock** exists. You must inspect the **tools/list** result. Example mock list:
 
 ~~~json
 {
   "tools": [
     {
       "name": "get_stock",
-      "description": "Tra cứu tồn kho theo SKU",
+      "description": "Look up inventory by SKU",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -406,104 +406,104 @@ thì chưa thể chắc chắn có tool **get_stock**. Cần kiểm tra kết qu
 }
 ~~~
 
-Bộ lọc tool của host chỉ cho phép **get_stock** khi đáp ứng chính sách của người dùng. Nếu server gửi **notifications/tools/list_changed**, host đánh dấu cache tool đã cũ, lấy lại danh sách rồi cập nhật các callback được sử dụng cho những lượt chat tiếp theo theo cơ chế lifecycle của ứng dụng.
+The host's tool filter permits **get_stock** only when user policy is satisfied. If the server sends **notifications/tools/list_changed**, the host invalidates its tool cache, re-fetches the list, and updates callbacks used for subsequent chat turns per the application's lifecycle mechanism.
 
-Không nên giữ một **ToolCallback** cũ mãi và giả định tên tool vẫn hợp lệ. Cũng không nên giả định callback provider tự động cập nhật khi mọi notification xuất hiện: kiểm tra khả năng thực tế và cơ chế refresh của starter/SDK đang dùng.
+Do not hold onto a stale **ToolCallback** indefinitely assuming the tool name remains valid. Also never assume a callback provider automatically refreshes on every notification: verify actual support and refresh behavior in the starter/SDK you use.
 
-## 9. Hành vi dự phòng khi thiếu tính năng
+## 9. Fallback Behavior When Features Are Missing
 
-Fallback phải giữ đúng mục tiêu và hạn chế rủi ro nghiệp vụ. Một số cách xử lý phù hợp:
+Fallbacks must preserve business intent and minimize operational risk. Suitable strategies include:
 
-| Tính năng mong muốn | Khả năng thực tế | Fallback gợi ý |
+| Desired Feature | Actual Capability | Suggested Fallback |
 |---|---|---|
-| Nhận thay đổi resource theo thời gian gần thực | Có **resources**, không có **subscribe** | Đọc bằng **resources/read** khi người dùng yêu cầu, hoặc refresh có giới hạn nếu ứng dụng cho phép. |
-| Tự cập nhật danh sách tool | Có **tools**, không có **tools.listChanged** | Khám phá lại khi reconnect hoặc khi có tín hiệu thay đổi cấu hình đáng tin; không chờ notification không được hứa hẹn. |
-| Lấy prompt template từ server | Không có **prompts** | Dùng prompt nội bộ đã được quản lý, hoặc thông báo tính năng chưa khả dụng. |
-| Tự động gợi ý completion | Không có **completions** | Bỏ tự hoàn thành, hoặc dùng cơ chế nhập liệu cục bộ. |
-| Server yêu cầu sampling từ host | Client không có **sampling** | Server bỏ qua bước lấy gợi ý từ model, chuyển quy trình khác hoặc trả lỗi giải thích; không ép gọi ngược. |
-| Server cần roots của host | Client không có **roots** | Chỉ dùng tài nguyên mà server có quyền độc lập; không suy đoán đường dẫn hoặc đọc thư mục host. |
-| Tool gọi từ ChatClient | Server có **tools** nhưng không có tool mong muốn | Ẩn chức năng hoặc trả câu trả lời minh bạch về giới hạn; không bịa dữ liệu. |
+| Near-real-time resource changes | Has **resources**, lacks **subscribe** | Read via **resources/read** on user demand, or bounded refresh if app permits. |
+| Automatic tool list updates | Has **tools**, lacks **tools.listChanged** | Re-discover on reconnect or reliable config-change signals; do not wait for unpromised notifications. |
+| Fetch prompt template from server | Lacks **prompts** | Use internally managed prompts, or report that the feature is unavailable. |
+| Automatic completion suggestions | Lacks **completions** | Omit autocomplete, or use a local input helper. |
+| Server requests sampling from host | Client lacks **sampling** | Server skips model-suggestion step, takes an alternate flow, or returns an explanatory error; do not force callbacks. |
+| Server needs host roots | Client lacks **roots** | Use only resources the server can access independently; do not guess paths or read host directories. |
+| Calling tool from ChatClient | Server has **tools**, lacks desired tool | Hide capability or give a transparent answer about limitations; never fabricate data. |
 
-Fallback không đồng nghĩa tự động sử dụng một nguồn khác có cùng dữ liệu. Nếu chuyển từ Server A sang Server B, cần áp lại kiểm tra quyền, bảo mật dữ liệu và tính đúng đắn của nguồn.
+Fallback does not mean automatically switching to a different data source with similar data. Switching from Server A to Server B requires re-applying authorization, data security, and source accuracy checks.
 
-### Từ chối thay vì cố thử
+### Refusing Instead of Guessing
 
-Có trường hợp nên dừng ngay: **tool thực hiện thanh toán/hủy đơn**, **yêu cầu sampling có chi phí hoặc rủi ro dữ liệu**, **truy cập root chứa file nội bộ**, **đối tác có phiên bản không tương thích**, hoặc **không xác định được quyền**. Việc thử gọi để xem “có hoạt động không” có thể tạo tác dụng phụ hoặc tiết lộ dữ liệu.
+Some situations call for stopping immediately: **tools executing payments/cancellations**, **sampling requests carrying cost or data risk**, **accessing roots containing internal files**, **peers on incompatible versions**, or **undetermined permissions**. Probing "to see if it works" can trigger side effects or leak data.
 
-Với chức năng chỉ đọc, client vẫn nên tôn trọng capability; thử gọi phương thức chưa được công bố vừa làm tăng lỗi khó hiểu vừa khiến hành vi phụ thuộc vào ngoại lệ không được bảo đảm.
+Even for read-only operations, the client should still respect capabilities; attempting unadvertised methods increases confusing failures and makes behavior depend on unguaranteed exceptions.
 
-## 10. Khả năng động, cache và thay đổi phiên
+## 10. Dynamic Capabilities, Caching, and Session Changes
 
-### 10.1. Dùng capability snapshot theo session
+### 10.1. Scope Capability Snapshots to the Session
 
-**Capabilities trả về khi initialize thuộc ngữ cảnh của kết nối/phiên đã khởi tạo**. Không sao chép snapshot đó thành cấu hình chung cho mọi server hoặc mọi người dùng. Khi kết nối bị mất và thiết lập lại, phải đọc khả năng mới thay vì tiếp tục dùng trạng thái cũ vô thời hạn.
+**Capabilities returned during initialize belong to the context of the initialized connection/session.** Never copy that snapshot into a global config across all servers or users. When a connection drops and reconnects, read fresh capabilities rather than reusing old state indefinitely.
 
-Ví dụ thay đổi:
+Example change:
 
 ~~~text
-Phiên #1 đến Warehouse MCP:
+Session #1 to Warehouse MCP:
     server.tools = true
     server.tools.listChanged = true
     tools/list = [get_stock, reserve_stock]
 
-Server nâng cấp/cập nhật chính sách, client reconnect.
+Server upgrades/updates policy, client reconnects.
 
-Phiên #2:
+Session #2:
     server.tools = true
     server.tools.listChanged = false
     tools/list = [get_stock]
 
-Host phải:
-    - Cập nhật capability snapshot.
-    - Không chờ tools/list_changed nếu không được công bố.
-    - Không đưa reserve_stock vào tool callbacks của phiên mới.
-    - Xử lý request cũ phù hợp nếu người dùng đang có tác vụ dang dở.
+Host must:
+    - Update capability snapshot.
+    - Not wait for tools/list_changed if not advertised.
+    - Exclude reserve_stock from tool callbacks of the new session.
+    - Handle in-flight old requests properly if the user has pending work.
 ~~~
 
-Nếu danh sách tool thay đổi khi đang hoạt động, **tools.listChanged** cho biết server có thể thông báo danh sách biến động. Client nhận thông báo rồi **truy vấn lại nguồn sự thật**, không suy ra chính xác tool nào đã thêm/xóa từ tên notification. Với **resources.listChanged** và **prompts.listChanged**, nguyên tắc làm mới danh sách tương tự.
+If the tool list changes during operation, **tools.listChanged** indicates the server can announce list mutations. Upon receiving the notification, the client **re-queries the source of truth** rather than deducing which tools were added/removed from the notification itself. For **resources.listChanged** and **prompts.listChanged**, the same list-refresh principle applies.
 
-### 10.2. Không trộn lẫn capability với thay đổi quyền
+### 10.2. Do Not Confuse Capabilities with Permission Changes
 
-Một server có thể công bố **tools** cho cả tổ chức nhưng chỉ cho nhóm kế toán gọi một số tool. Server cũng có thể thay đổi danh sách tool theo danh tính hoặc cấu hình. Khi người dùng đăng xuất, đổi tenant hoặc bị thu hồi quyền, host phải làm mới hoặc lọc lại tập công cụ phù hợp dù **capability** kỹ thuật của server không đổi.
+A server may advertise **tools** to an entire organization while allowing only the accounting group to call certain tools. A server can also vary tool lists by identity or configuration. When a user logs out, switches tenants, or loses permissions, the host must refresh or re-filter the active toolset even if the server's technical **capabilities** did not change.
 
-Thông báo **listChanged** không thay thế cơ chế kiểm soát authorization. Phía server vẫn phải kiểm tra quyền ngay trước khi đọc/ghi dữ liệu nghiệp vụ.
+The **listChanged** notification does not replace authorization enforcement. The server must still verify permissions right before reading/writing business data.
 
-### 10.3. Đăng ký nhận notification theo vòng đời
+### 10.3. Managing Notification Subscriptions Across Lifecycle
 
-Khi một ứng dụng muốn **resources/subscribe**:
+When an application wants **resources/subscribe**:
 
-1. Đảm bảo phiên đã sẵn sàng và có **resources.subscribe**.
-2. Gửi subscribe cho URI; chỉ ghi nhận subscription thành công nếu server xác nhận đúng.
-3. Ánh xạ notification nhận được với URI, phiên và quyền liên quan.
-4. Khi không còn cần cập nhật, **unsubscribe** theo giao thức.
-5. Khi reconnect, không mặc nhiên xem các subscription của phiên cũ còn hiệu lực; khởi tạo lại khi phù hợp và được phép.
+1. Ensure the session is ready and has **resources.subscribe**.
+2. Send subscribe for the URI; mark the subscription active only after the server confirms.
+3. Map incoming notifications to the associated URI, session, and permissions.
+4. When updates are no longer needed, **unsubscribe** per protocol.
+5. On reconnect, do not assume subscriptions from the previous session remain alive; re-establish them when appropriate and permitted.
 
-Khi chạy nhiều instance, cần bảo đảm mỗi instance quản lý session/subscription của mình phù hợp với cơ chế transport và kiến trúc kết nối. Không tái sử dụng sai session ID hoặc biến callback toàn cục thành trạng thái không gắn kết với kết nối.
+When running multiple instances, ensure each instance manages its sessions/subscriptions consistently with the transport mechanism and connection architecture. Never reuse the wrong session ID or turn connection-scoped callbacks into unanchored global state.
 
-## 11. Vấn đề tương thích phiên bản và transport
+## 11. Version and Transport Compatibility Issues
 
-**Capability negotiation** là một phần của hợp đồng giao thức nhưng tính khả dụng thực tế còn phụ thuộc bộ thư viện và transport.
+**Capability negotiation** is part of the protocol contract, yet real-world availability also depends on libraries and transports.
 
-| Điểm thay đổi | Tác động đến feature gating | Cách kiểm soát |
+| Point of Change | Impact on Feature Gating | How to Control |
 |---|---|---|
-| Nâng phiên bản **MCP Java SDK** | Có thể thêm API/handler/capability mới hoặc thay đổi cách đăng ký. | Đọc release notes và API đúng phiên bản; kiểm thử handshake và khả năng tùy chọn. |
-| Nâng phiên bản **Spring AI starter** | Cách tạo MCP Client, ToolCallbackProvider, đăng ký tool hoặc resource/prompt có thể thay đổi. | Kiểm tra wiring, tool discovery và tích hợp ChatClient. |
-| Chuyển **stdio** sang **Streamable HTTP** | Khác cách mở/duy trì kết nối, xác thực, session và nhận notification. | Kiểm thử initialize, reconnect, routing notification và timeout trên transport mới. |
-| Sử dụng một **server cũ** | Có thể thiếu capabilities/subfeatures mới. | Dùng tập tính năng thực tế được công bố, có fallback hoặc từ chối an toàn. |
-| Dùng **server có extension riêng** | Extension không nhất thiết tương thích với client chuẩn. | Đàm phán qua cơ chế **experimental** khi thích hợp, kiểm tra namespace/extension, cô lập logic phụ thuộc nhà cung cấp. |
+| Upgrading **MCP Java SDK** | May add new APIs/handlers/capabilities or change registration style. | Read release notes and APIs for the exact version; test handshake and optional features. |
+| Upgrading **Spring AI starter** | How MCP Clients, ToolCallbackProvider, or tool/resource/prompt registration are built may change. | Verify wiring, tool discovery, and ChatClient integration. |
+| Switching **stdio** to **Streamable HTTP** | Changes how connections open/persist, auth, sessions, and notification delivery. | Test initialize, reconnect, notification routing, and timeouts on the new transport. |
+| Connecting to a **legacy server** | May lack newer capabilities/subfeatures. | Use only actually advertised features, with safe fallbacks or refusals. |
+| Using a **server with custom extensions** | Extensions are not necessarily compatible with standard clients. | Negotiate via **experimental** mechanisms where appropriate, check extension namespaces, isolate vendor-specific logic. |
 
-**stdio** thường được dùng khi host quản lý tiến trình MCP Server cục bộ; **Streamable HTTP** phù hợp nhiều triển khai server qua mạng. Với các cơ chế HTTP/SSE lịch sử, phải kiểm tra loại giao thức và API của hai phía. Đổi transport **không được suy ra** việc tools/resources/prompts hoặc các subfeature tự động đổi từ tắt sang bật.
+**stdio** is commonly used when the host manages a local MCP Server process; **Streamable HTTP** suits networked server deployments. For historical HTTP/SSE mechanisms, check the protocol type and APIs on both sides. Switching transports **must never be assumed** to turn tools/resources/prompts or subfeatures from off to on.
 
-Không nên viết:
+Do not write:
 
 ~~~java
-// Sai về mặt tư duy: "server dùng HTTP nên chắc chắn support subscription"
+// Conceptual error: "server uses HTTP so it must support subscription"
 if (transport.equals("HTTP")) {
     callResourceSubscribe(uri);
 }
 ~~~
 
-Tư duy đúng là:
+The right mindset is:
 
 ~~~text
 if session.isReady
@@ -515,57 +515,57 @@ else:
        useSafeFallbackOrReportUnavailable()
 ~~~
 
-Đây là mô hình điều kiện; phương thức kiểm tra thực tế phải dựa trên các lớp của SDK đang sử dụng.
+This is a conditional model; actual checks must use the classes of your active SDK.
 
-## 12. Phân biệt lỗi capability, lỗi giao thức và lỗi nghiệp vụ
+## 12. Distinguishing Capability Errors, Protocol Errors, and Business Errors
 
-Nếu bỏ kiểm tra feature trước khi gọi, lỗi phát sinh có thể khó phân loại. Tách lỗi theo lớp giúp xử lý chính xác:
+Skipping pre-call feature checks makes resulting failures harder to classify. Separating errors by layer keeps handling accurate:
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| **tools/list** không khả dụng | Server không công bố **tools**, session chưa sẵn sàng hoặc client sai phiên bản. | Dừng gọi, xem initialize/capabilities và compatibility. |
-| **get_stock** không được tìm thấy | Tool không được liệt kê, tên không khớp, quyền khiến tool bị ẩn hoặc danh sách cũ. | Làm mới danh sách nếu hợp lệ; không tự chế tên thay thế. |
-| Server phản hồi lỗi phương thức không tồn tại | Client gọi method không được hỗ trợ hoặc cấu hình handler sai. | So capability, đường dẫn đăng ký handler, phiên bản SDK và method name. |
-| Subscription không thành công | Thiếu **resources.subscribe**, URI không hợp lệ, quyền thiếu hoặc không còn session. | Chuyển sang đọc theo yêu cầu nếu được phép; phân loại lỗi. |
-| Nhận notification nhưng không cập nhật cache | Client không gắn handler, sai session/URI hoặc bỏ qua cập nhật danh sách. | Kiểm tra notification handler và cơ chế invalidation. |
-| Lỗi **permission denied** | Danh tính không có quyền sử dụng tool hoặc tài nguyên. | Từ chối; capability **true** không phải dấu hiệu cho phép. |
-| Model tạo đối số tool sai schema | Model suy luận sai hoặc mô tả/schema không phù hợp. | Xác thực đối số, phản hồi lỗi an toàn, chỉnh mô tả tool nếu cần. |
-| Sau reconnect, feature “biến mất” | Capability hoặc danh sách đã khác phiên trước. | Xóa snapshot cũ và khám phá lại cho phiên mới. |
+| **tools/list** unavailable | Server did not advertise **tools**, session not ready, or client version mismatch. | Stop calling; check initialize/capabilities and compatibility. |
+| **get_stock** not found | Tool unlisted, name mismatch, permissions hid the tool, or stale list. | Refresh list if valid; never invent a substitute name. |
+| Server returns method-not-found error | Client called unsupported method or handler misconfigured. | Compare capabilities, handler registration path, SDK version, and method name. |
+| Subscription failed | Missing **resources.subscribe**, invalid URI, missing permission, or lost session. | Fall back to on-demand reads if permitted; classify error. |
+| Notification received but cache not updated | Client lacks handler, wrong session/URI, or list refresh skipped. | Check notification handler and invalidation logic. |
+| **Permission denied** error | Identity lacks permission for the tool or resource. | Deny; capability **true** is not an authorization grant. |
+| Model generates schema-invalid tool args | Model reasoned poorly or description/schema is unclear. | Validate arguments, return safe error, refine tool description if needed. |
+| After reconnect, feature "disappears" | Capabilities or lists changed from the prior session. | Clear old snapshot and re-discover for the new session. |
 
-Ở lớp MCP, **lỗi giao thức/JSON-RPC** (chẳng hạn method không hợp lệ) khác với **tool result báo lỗi nghiệp vụ** (ví dụ tool tra cứu báo không tìm thấy đơn). Khi thiết kế logging, cần phân loại hai nhóm, gắn trace ID và tuyệt đối tránh đưa nội dung lỗi nhạy cảm vào câu trả lời tự nhiên của ChatClient.
+At the MCP layer, **protocol/JSON-RPC errors** (such as invalid method) differ from **tool results reporting business errors** (such as a lookup tool reporting order not found). When designing logging, separate both groups, attach trace IDs, and strictly avoid leaking sensitive error content into ChatClient's natural-language responses.
 
-Không retry một thao tác chỉ vì thông báo lỗi chứa “unsupported” hoặc “method not found”. Nếu capability thiếu, retry cùng lời gọi thường chỉ lặp lại lỗi. Nếu server bất ngờ không triển khai một handler mà nó đã công bố, đó là một dấu hiệu cấu hình hoặc triển khai không nhất quán cần được báo và sửa.
+Do not retry an operation merely because the error message contains "unsupported" or "method not found". If a capability is missing, retrying the same call simply repeats the error. If a server unexpectedly fails to implement a handler it advertised, that signals a configuration or implementation inconsistency that must be reported and fixed.
 
-## 13. Kiểm thử hợp đồng capability và đăng ký handler
+## 13. Testing Capability Contracts and Handler Registration
 
-Nên kiểm thử **mặt tích cực** (tính năng có hỗ trợ) lẫn **mặt tiêu cực** (tính năng không hỗ trợ). Dưới đây là bộ tình huống dành cho MCP Server/Client kết nối với ứng dụng Spring AI ChatClient:
+Test both the **positive path** (feature supported) and **negative path** (feature unsupported). Below is a scenario matrix for an MCP Server/Client integrated with a Spring AI ChatClient application:
 
-| Mã | Điều kiện giả lập | Hành vi đúng kỳ vọng |
+| ID | Simulated Condition | Expected Correct Behavior |
 |---|---|---|
-| **C01** | Server quảng cáo **tools** và liệt kê **get_stock**. | Host có thể tạo callback cho **get_stock** nếu người dùng có quyền; **tools/call** chạy đúng. |
-| **C02** | Server không quảng cáo **tools**. | Host không gửi **tools/list/tools/call**, không đưa tool từ server này cho mô hình. |
-| **C03** | Server có **tools** nhưng không có **get_stock**. | Host ẩn/không chọn tool đó; không gửi lời gọi theo tên đoán. |
-| **C04** | Server có **resources** nhưng không có **subscribe**. | **resources/read** vẫn dùng được nếu có quyền; client không gửi **resources/subscribe**. |
-| **C05** | Server công bố **resources.subscribe: true** và URI hợp lệ. | Subscribe thành công; notification được ánh xạ đúng URI/session; unsubscribe khi xong. |
-| **C06** | Server có **tools.listChanged: true**, danh sách tool thay đổi. | Client nhận notification, refresh danh sách và cập nhật callback về sau. |
-| **C07** | Server không có **tools.listChanged**. | Client không phụ thuộc notification; có kế hoạch làm mới hợp lệ khi cần. |
-| **C08** | Client không công bố **sampling**. | Server không gửi **sampling/createMessage**; xử lý đường thay thế có kiểm soát. |
-| **C09** | Client công bố **sampling** nhưng mô hình không khả dụng lúc runtime. | Handler từ chối/hồi đáp lỗi có kiểm soát; không chờ vô hạn hoặc tiết lộ dữ liệu. |
-| **C10** | Người dùng không có quyền dù server có tool. | Lời gọi bị chặn ở policy/server/service, không lộ dữ liệu. |
-| **C11** | Reconnect sang server với capabilities khác. | Host bỏ snapshot cũ và điều chỉnh tool/resource behavior theo phiên mới. |
-| **C12** | Server công bố capability nhưng quên đăng ký handler. | Contract test phát hiện lỗi method unsupported, đánh dấu server sai hợp đồng. |
-| **C13** | Trộn phiên bản SDK có hỗ trợ API khác nhau. | Chỉ những phương thức tương thích mới được bật; không dùng API không tồn tại. |
-| **C14** | Cấu hình đổi từ stdio sang HTTP và có notification. | Gửi/nhận notification đúng phiên, xử lý timeout/reconnect, không dựa vào giả định transport. |
+| **C01** | Server advertises **tools** and lists **get_stock**. | Host may create a callback for **get_stock** if user has permission; **tools/call** runs cleanly. |
+| **C02** | Server does not advertise **tools**. | Host does not send **tools/list/tools/call** and supplies no tools from this server to the model. |
+| **C03** | Server has **tools** but lacks **get_stock**. | Host hides/omits that tool and does not call guessed names. |
+| **C04** | Server has **resources** but lacks **subscribe**. | **resources/read** still works if permitted; client does not send **resources/subscribe**. |
+| **C05** | Server advertises **resources.subscribe: true** and valid URI. | Subscribe succeeds; notifications map to exact URI/session; unsubscribes when done. |
+| **C06** | Server has **tools.listChanged: true** and tool list mutates. | Client receives notification, refreshes list, and updates callbacks afterward. |
+| **C07** | Server lacks **tools.listChanged**. | Client does not depend on notifications; has a valid refresh plan when needed. |
+| **C08** | Client does not advertise **sampling**. | Server does not send **sampling/createMessage**; takes controlled alternate path. |
+| **C09** | Client advertises **sampling** yet model is unavailable at runtime. | Handler declines/returns controlled error; does not hang indefinitely or leak data. |
+| **C10** | User lacks permission despite server having the tool. | Call blocked at policy/server/service; no data leaked. |
+| **C11** | Reconnect to server with altered capabilities. | Host discards old snapshot and adapts tool/resource behavior to the new session. |
+| **C12** | Server advertises capability yet forgot to register handler. | Contract test detects method-unsupported error and flags server contract violation. |
+| **C13** | Mixed SDK versions with differing API support. | Only compatible methods are enabled; nonexistent APIs are not invoked. |
+| **C14** | Config switched from stdio to HTTP with notifications. | Notifications route cleanly per session, timeouts/reconnects handled without transport assumptions. |
 
-### Tổ chức test theo ba mức
+### Organizing Tests Across Three Levels
 
-**Unit test**: kiểm tra hàm quyết định capability với snapshot giả, mọi tổ hợp thiếu/present của **tools**, **resources.subscribe**, **sampling**, **listChanged**. Kiểm tra quyết định đăng ký handler cục bộ và capability advertisement nhất quán.
+**Unit tests**: test capability-decision functions against mock snapshots covering all present/absent combinations of **tools**, **resources.subscribe**, **sampling**, and **listChanged**. Verify local handler registration and capability advertisement consistency.
 
-**Integration test**: chạy MCP Client/Server thử nghiệm với cùng transport cấu hình, bắt tay initialize, gửi request thật, xác minh handler được gọi hoặc không được gọi. Cần một bản server chỉ hỗ trợ capability cơ bản và một bản server hỗ trợ subfeature.
+**Integration tests**: run test MCP Client/Server pairs over the configured transport, execute the initialize handshake, send real requests, and verify whether handlers are invoked or skipped. Maintain both a baseline-capability server and a subfeature-enabled server.
 
-**End-to-end test**: dùng Spring AI ChatClient đặt câu hỏi khiến model muốn gọi tool, sau đó xác minh tool được lọc đúng theo danh tính, nhận kết quả và xử lý lỗi an toàn. Các kiểm thử quyết định feature không nên hoàn toàn phụ thuộc vào tính ngẫu nhiên của mô hình; ở lớp thấp hơn, gửi trực tiếp MCP request hoặc dùng fake model có phản hồi tool xác định.
+**End-to-end tests**: prompt Spring AI ChatClient to trigger tool use, then verify tools are filtered properly by identity, results are received, and errors are handled safely. Feature-decision tests should not depend solely on model non-determinism; at lower layers, send MCP requests directly or use a deterministic fake model response.
 
-### Ví dụ bảng kiểm điều kiện để test
+### Example Decision Table for Testing
 
 ~~~text
 Session ready? | Server tools? | Tool exists? | Authorized? | Expected
@@ -577,28 +577,28 @@ Yes            | Yes           | Yes          | No          | Access denied
 Yes            | Yes           | Yes          | Yes         | tools/call allowed
 ~~~
 
-Bảng này mô tả **quyết định trước khi gọi**. Nó không bảo đảm **tools/call** sẽ thành công: server có thể mất kết nối, thay đổi dữ liệu hoặc từ chối theo trạng thái runtime tại thời điểm thực thi.
+This table describes **pre-call decisions**. It does not guarantee **tools/call** will succeed: the server may disconnect, mutate data, or deny based on runtime state at execution time.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Xây dựng một host Spring AI tên **Operations Assistant** sử dụng hai MCP Server:
+Build a Spring AI host named **Operations Assistant** using two MCP Servers:
 
-- **inventory-mcp** trả về capability **tools** và có tool **get_stock**.
-- **manual-mcp** trả về capability **resources** nhưng **không** có **resources.subscribe**.
+- **inventory-mcp** returns capability **tools** and exposes **get_stock**.
+- **manual-mcp** returns capability **resources** but **lacks** **resources.subscribe**.
 
-Yêu cầu:
+Requirements:
 
-1. Vẽ sơ đồ từ lúc hai phiên initialize đến lúc ChatClient được gắn danh sách tool phù hợp.
-2. Viết hàm **canCallGetStock(session, user, sku)** dựa trên trạng thái kết nối, capability, danh sách tool và quyền.
-3. Viết hàm **canSubscribeManualUpdates(session, user, uri)**; chỉ trả **true** nếu server công bố subscribe và người dùng được cấp quyền.
-4. Viết cơ chế fallback khi server không hỗ trợ **resources.subscribe**: chỉ đọc tài liệu khi có yêu cầu, không chờ notification.
-5. Mô phỏng trường hợp server khởi động lại, **get_stock** bị xóa; chứng minh host không cung cấp tool cũ cho lượt chat mới.
-6. Mở rộng sang **sampling/createMessage**: mô tả vì sao host phải có handler được bảo vệ và quảng cáo client capability trước khi server có thể gửi request này.
+1. Diagram the flow from both sessions initializing through to ChatClient receiving the appropriate tool list.
+2. Write **canCallGetStock(session, user, sku)** based on connection state, capabilities, tool list, and permissions.
+3. Write **canSubscribeManualUpdates(session, user, uri)**; return **true** only if the server advertises subscribe and the user is authorized.
+4. Implement a fallback when the server lacks **resources.subscribe**: read documents only on demand without waiting for notifications.
+5. Simulate a server restart where **get_stock** is removed; demonstrate the host does not supply the stale tool to new chat turns.
+6. Extend to **sampling/createMessage**: explain why the host needs a protected handler and must advertise the client capability before the server can send this request.
 
-### Gợi ý thiết kế lời giải
+### Solution Design Hints
 
 ~~~java
-// Pseudocode Java, tên kiểu đều là abstraction để minh họa logic.
+// Java pseudocode; type names are abstractions to illustrate logic.
 boolean canCallGetStock(SessionView s, User user, String sku) {
     return s.isReady()
         && s.serverCapabilities().supportsTools()
@@ -618,18 +618,18 @@ boolean canSubscribeManualUpdates(
 }
 ~~~
 
-Với **get_stock**, quyền truy cập phải tiếp tục được kiểm tra trong MCP Server/dịch vụ nghiệp vụ, kể cả host đã lọc tool. Với **resources/subscribe**, chỉ trả **true** ở bước quyết định cho phép client **gửi lời gọi**; subscription thực sự chỉ được xem là tồn tại sau khi server xác nhận và vẫn phải tuân theo vòng đời phiên.
+For **get_stock**, access permissions must continue to be enforced inside the MCP Server / business service, even after the host filters tools. For **resources/subscribe**, returning **true** at the decision step only permits the client **to send the request**; an active subscription exists only after server confirmation and remains bound to the session lifecycle.
 
-Tự đánh giá thiết kế bằng ba câu hỏi: **Đối tác có hứa hỗ trợ không? Ứng dụng của mình có xử lý được không? Người dùng có quyền không?** Một trong ba câu trả lời là **không** thì không nên thực thi tính năng tùy chọn đó.
+Evaluate your design with three questions: **Did the peer promise support? Can my application handle it? Is the user authorized?** If any of the three answers is **no**, do not execute that optional feature.
 
-## 15. Những nguyên tắc cần ghi nhớ
+## 15. Principles to Remember
 
-1. **Phiên bản MCP chỉ là nền tảng tương thích**; capability công bố trong **initialize** mới cho biết đối tác kích hoạt những khả năng nào trong phiên.
-2. **Kiểm tra đúng bên và đúng chiều**: client kiểm tra **serverCapabilities** trước khi gọi tools/resources/prompts; server kiểm tra **clientCapabilities** trước khi yêu cầu sampling, roots hoặc elicitation.
-3. **Khả năng nhóm không suy ra khả năng con**: **resources** không tự động bật **resources.subscribe**; **tools** không tự động bật **tools.listChanged**.
-4. **Công bố khả năng phải đi cùng handler thật**: đăng ký handler cục bộ và cấu hình chính sách trước khi quảng cáo tính năng; xử lý lỗi runtime ngay cả khi đã công bố.
-5. **Kiểm tra sự tồn tại và quyền** đối với tool, prompt, resource cụ thể; capability không thay thế authorization, JSON Schema hay kiểm tra nghiệp vụ.
-6. **Làm mới theo vòng đời phiên**: reconnect, đổi server, đổi người dùng hoặc thông báo thay đổi danh sách đều có thể làm snapshot/callback cũ không còn đúng.
-7. **Fallback minh bạch**: khi thiếu tính năng, chọn cách đọc đơn giản hơn hoặc thông báo không khả dụng; không gọi thử thao tác có tác dụng phụ và không để mô hình tự suy đoán dữ liệu.
+1. **MCP version is only the compatibility baseline**; capabilities declared in **initialize** reveal which features a peer enables in that session.
+2. **Check the right side and right direction**: client checks **serverCapabilities** before calling tools/resources/prompts; server checks **clientCapabilities** before requesting sampling, roots, or elicitation.
+3. **Group capability does not imply subfeatures**: **resources** does not automatically enable **resources.subscribe**; **tools** does not automatically enable **tools.listChanged**.
+4. **Advertised capabilities must match real handlers**: register local handlers and configure policies before advertising features; handle runtime failures even when advertised.
+5. **Verify existence and authorization** for each specific tool, prompt, and resource; capabilities never replace authorization, JSON Schema, or business checks.
+6. **Refresh with session lifecycle**: reconnects, server swaps, user changes, or list-change notifications can invalidate stale snapshots and callbacks.
+7. **Transparent fallbacks**: when a feature is missing, fall back to simpler reads or report unavailability; never probe side-effecting operations and never let the model guess data.
 
-Khi ứng dụng thực hiện đầy đủ những kiểm tra này, **Spring AI MCP** có thể tích hợp MCP Server/Client ở nhiều phiên bản, kết nối các công cụ và tài nguyên qua ChatClient, đồng thời hạn chế lỗi do kỳ vọng sai về tính năng tùy chọn. Đây là tiền đề để thêm handler mới, chọn transport phù hợp và bảo trì hệ thống khi hợp đồng MCP tiếp tục phát triển.
+When an application enforces all of these checks, **Spring AI MCP** can integrate MCP Servers/Clients across multiple versions, connect tools and resources via ChatClient, and minimize errors caused by false assumptions about optional features. This lays the groundwork for adding new handlers, choosing appropriate transports, and maintaining systems as the MCP contract continues to evolve.

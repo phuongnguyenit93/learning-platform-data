@@ -1,35 +1,35 @@
-# Nâng cấp Spring AI và MCP Java SDK theo BOM cùng release notes
+# Upgrading Spring AI and MCP Java SDK Using BOMs and Release Notes
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Triển khai, vận hành và nâng cấp** của module **SPRING_AI_MCP**, bài này hướng dẫn cách nâng cấp một ứng dụng Spring AI sử dụng **Model Context Protocol (MCP)** mà không phá vỡ tích hợp giữa `ChatClient`, MCP Client/Server, tools, resources, prompts, transport hoặc cơ chế xác thực.
+Within the **Deployment, Operations, and Upgrades** chapter of the **SPRING_AI_MCP** module, this lesson explains how to upgrade a Spring AI application using the **Model Context Protocol (MCP)** without breaking integrations across `ChatClient`, MCP Client/Server, tools, resources, prompts, transports, or authentication.
 
-Một ứng dụng có thể khởi động thành công sau khi đổi version trong `pom.xml`/`build.gradle` nhưng vẫn xảy ra lỗi khi chạy thật: catalog tools không xuất hiện, `@McpTool` không được đăng ký, client kết nối nhầm HTTP transport, `structuredContent` đổi cách xử lý, người dùng mất quyền, hoặc một tool ghi bị gọi lại sau timeout. Vì vậy, nâng cấp phải được xem là **một thay đổi hợp đồng và vận hành**, không chỉ là thay version.
+An application can start up cleanly after bumping a version in `pom.xml`/`build.gradle` yet still fail in production: tool catalogs disappear, `@McpTool` handlers stop registering, clients connect to the wrong HTTP transport, `structuredContent` mapping changes, users lose access, or a write tool re-executes after a timeout. Upgrades must therefore be treated as **contract and operational changes**, not mere version bumps.
 
-Trọng tâm gồm hai việc kết hợp:
+Two pillars work together:
 
-- **Bill of Materials (BOM)** và cơ chế dependency management để quản lý **một bộ dependency nhất quán, đã được release tương ứng quản lý**.
-- **Release notes, migration guides, compatibility requirements** của Spring AI, MCP Java SDK, Spring Boot và đặc tả MCP để hiểu những gì *BOM không thể tự sửa*: thay đổi API, behavior, transport, security, wire contract và cách vận hành.
+- **Bill of Materials (BOM)** and dependency management to maintain **a consistent, release-vetted set of dependencies**.
+- **Release notes, migration guides, and compatibility matrices** for Spring AI, the MCP Java SDK, Spring Boot, and the MCP specification to catch everything a *BOM cannot fix automatically*: API breaks, behavioral shifts, transport changes, security defaults, wire contracts, and operational nuances.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập dependency graph từ Spring Boot đến Spring AI, MCP starters, MCP Java SDK, Reactor/Netty/Jackson và thư viện xác thực.
-2. Giải thích **BOM làm gì, không làm gì**, vì sao việc import nhiều BOM không tự chứng minh hai thư viện tương thích.
-3. Áp dụng một cách quản lý version có kiểm soát với **Maven** hoặc **Gradle**; phát hiện overrides và xung đột phiên bản do transitive dependencies.
-4. Tìm, đọc và lập bảng impact từ **release notes/migration guides/changelog**, không dựa duy nhất vào dòng “build SUCCESS”.
-5. Kiểm `initialize`, `tools/list`, `tools/call`, resources, prompts, `content`/`structuredContent` và ngữ nghĩa transport **STDIO/Streamable HTTP/HTTP+SSE cũ** trước và sau nâng cấp.
-6. Kiểm những thay đổi có thể ảnh hưởng **`ToolCallback`/`ChatClient`, synchronous/reactive APIs, JSON Schema, annotations, token auth, sessions**.
-7. Thiết kế bộ test unit, contract, integration, failure, security và performance để phát hiện lỗi trước production.
-8. Lên kế hoạch rolling upgrade, canary, compatibility giữa nhiều instances, rollback an toàn với schema/secrets/credential đã đổi.
-9. Định nghĩa **upgrade runbook** có owner, baseline, candidate, tiêu chí go/no-go, telemetry, rollback trigger và evidence.
+1. Map the dependency graph from Spring Boot to Spring AI, MCP starters, MCP Java SDK, Reactor/Netty/Jackson, and security libraries.
+2. Explain **what a BOM does and does not do**, and why importing two BOMs never automatically proves compatibility.
+3. Apply controlled version management in **Maven** or **Gradle**, catching overrides and transitive version conflicts.
+4. Read and convert **release notes, migration guides, and changelogs** into an impact table instead of trusting `"build SUCCESS"` alone.
+5. Verify `initialize`, `tools/list`, `tools/call`, resources, prompts, `content`/`structuredContent`, and **STDIO / Streamable HTTP / legacy HTTP+SSE** transport semantics before and after upgrading.
+6. Audit changes affecting **`ToolCallback`/`ChatClient`, synchronous/reactive APIs, JSON Schemas, annotations, token auth, and sessions**.
+7. Design unit, contract, integration, fault, security, and performance tests to catch regressions before production.
+8. Plan rolling upgrades, canaries, multi-instance compatibility, and safe rollbacks across changed schemas, secrets, and credentials.
+9. Define an **upgrade runbook** with owners, baselines, candidates, go/no-go criteria, telemetry, rollback triggers, and evidence.
 
-**Ví dụ xuyên suốt:** hệ thống hỗ trợ khách hàng có `support-host` chạy Spring AI `ChatClient`, kết nối `orders-mcp` qua Streamable HTTP và `knowledge-mcp` cục bộ qua STDIO. `orders-mcp` cung cấp `get_order_status` và `cancel_order`; `knowledge-mcp` cung cấp resource và prompt. Mục tiêu là nâng cấp thư viện mà user vẫn tra cứu được đơn, chỉ người có quyền mới hủy được đơn, và không có duplicate business effects.
+**Running example:** a customer-support system with `support-host` running Spring AI `ChatClient`, connected to `orders-mcp` over Streamable HTTP and local `knowledge-mcp` over STDIO. `orders-mcp` provides `get_order_status` and `cancel_order`; `knowledge-mcp` provides resources and prompts. The goal is upgrading libraries while users can still look up orders, only authorized users can cancel orders, and zero duplicate business effects occur.
 
-> **Quan trọng về version:** Bài không gắn các mã version giả định vào một cặp “tương thích chắc chắn”. Artifact names, BOM coverage, hỗ trợ Spring Boot/JDK, namespace MCP Java SDK, transport, annotations và các API thay đổi theo release. Các mã `<BOOT_VERSION>`, `<SPRING_AI_VERSION>`, `<MCP_SDK_VERSION>` là **placeholder**, phải thay bằng **phiên bản phát hành thực đã được đối chiếu với tài liệu và build dependency graph**. Nội dung minh họa là hướng dẫn phương pháp và điểm kiểm, không phải khẳng định một combination bất kỳ đã được test.
+> **Important on versions:** This lesson does not tie hypothetical version strings to a "guaranteed compatible" pair. Artifact names, BOM coverage, Spring Boot/JDK support, MCP Java SDK namespaces, transports, annotations, and APIs evolve across releases. Tokens like `<BOOT_VERSION>`, `<SPRING_AI_VERSION>`, and `<MCP_SDK_VERSION>` are **placeholders** to replace with **actual published versions verified against documentation and resolved dependency graphs**. Illustrative content teaches methodology and checkpoints—it does not claim any arbitrary combination was tested.
 
-## 1. Vì sao nâng cấp MCP khác nâng cấp một thư viện helper?
+## 1. Why Upgrading MCP Differs from Upgrading a Helper Library
 
-### Nhiều lớp tương tác trong một ứng dụng
+### Multiple Interacting Layers in One Application
 
 ```mermaid
 flowchart TB
@@ -45,78 +45,78 @@ flowchart TB
     SEC --> BACKEND
 ```
 
-Một thay đổi trong `spring-ai-bom` có thể kéo theo nhiều modules Spring AI và dependency transitives. Một bản nâng cấp MCP SDK có thể thay `McpClient` APIs hoặc cách xử lý transport. Một thay đổi Spring Boot có thể kéo theo Spring Framework, WebFlux/Servlet behavior, Jakarta packages, logging, validation hoặc security defaults.
+Changing `spring-ai-bom` can shift many Spring AI modules and transitive dependencies. An MCP SDK bump can alter `McpClient` APIs or transport handling. A Spring Boot bump shifts Spring Framework, WebFlux/Servlet behavior, Jakarta packages, logging, validation, and security defaults.
 
-**Một build xanh chỉ cho biết code đã biên dịch và các test đang chạy không phát hiện lỗi**, không có nghĩa MCP wire contract đã tương thích với clients khác đang triển khai.
+**A green build only proves code compiled and existing tests passed**—not that the MCP wire contract remains compatible with other deployed clients.
 
-### Bốn mặt cần kiểm riêng
+### Four Dimensions to Verify Separately
 
-| Mặt | Nội dung | Điều có thể hỏng |
+| Dimension | Covers | What Can Break |
 | --- | --- | --- |
-| **Binary/source compatibility** | API methods, classes, packages, annotations. | `NoSuchMethodError`, `ClassNotFoundException`, lỗi compile. |
-| **Dependency compatibility** | Boot/Framework/Reactor/Jackson/Security và SDK versions. | Runtime linkage, bean startup, serialization sai. |
-| **Protocol compatibility** | MCP initialize, capabilities, request/response shapes, transports. | Client/server không bắt tay, tool không xuất hiện. |
-| **Behavioral/security compatibility** | Authorization, schema validation, retries, callbacks, side effects. | Tool được gọi sai quyền hoặc data leak dù request hợp JSON. |
+| **Binary/source compatibility** | API methods, classes, packages, annotations. | `NoSuchMethodError`, `ClassNotFoundException`, compile failures. |
+| **Dependency compatibility** | Boot/Framework/Reactor/Jackson/Security and SDK versions. | Runtime linkage, bean startup, broken serialization. |
+| **Protocol compatibility** | MCP initialize, capabilities, request/response shapes, transports. | Client/server fail to handshake; tools disappear. |
+| **Behavioral/security compatibility** | Authorization, schema validation, retries, callbacks, side effects. | Tools run without proper permissions or leak data despite valid JSON. |
 
-BOM chủ yếu giải quyết **quản lý dependency versions**, còn release notes và các phép test giúp xử lý ba mặt còn lại.
+A BOM primarily handles **dependency version alignment**; release notes and targeted tests cover the remaining three dimensions.
 
-## 2. BOM là gì và giới hạn ở đâu?
+## 2. What Is a BOM and Where Are Its Limits?
 
-**Bill of Materials (BOM)** trong Maven thường là một `pom` có `dependencyManagement` quản lý versions cho một tập artifacts. Maven/Gradle có cơ chế import/`platform` tương ứng để dùng các versions đó mà không phải ghi riêng vào từng dependency.
+A **Bill of Materials (BOM)** in Maven is typically a `pom` containing `dependencyManagement` to align versions for a coordinated set of artifacts. Maven and Gradle offer import/`platform` mechanisms to consume those managed versions without repeating `<version>` on every dependency.
 
-Ví dụ ý tưởng:
+Conceptual view:
 
 ```text
 org.springframework.ai:spring-ai-bom:<version>
-    ├── Spring AI modules / starters được BOM quản lý
-    ├── một số dependency versions được khai báo trong BOM
-    └── các quan hệ transitives đã được release lựa chọn
+    ├── Spring AI modules / starters managed by the BOM
+    ├── selected dependency versions declared in the BOM
+    └── transitive relationships vetted by that release
 
-Ứng dụng:
+Application:
     spring-ai-starter-mcp-client
     spring-ai-starter-mcp-server-webmvc
-    ... các modules thực sự sử dụng
+    ... modules actually used
 ```
 
-Danh sách artifact thực sự **phải đọc trong BOM của phiên bản được chọn**; sơ đồ không khẳng định mọi starter đều tồn tại/được quản lý trong mọi release.
+The actual artifact list **must be checked inside the BOM of your chosen version**; this diagram does not assert every starter exists identically in every release.
 
-### BOM giúp
+### What a BOM Helps With
 
-- Giảm nguy cơ đặt versions Spring AI modules **lệch nhau**.
-- Giúp nâng một **release train** qua một property/version có kiểm soát.
-- Làm dependencies khai báo ngắn, dễ review trong PR.
-- Tạo cơ sở để kiểm `effective-pom` hoặc Gradle resolved graph.
-- Thuận tiện rollback về bộ versions cũ.
+- Reduces the risk of **mismatched** Spring AI module versions.
+- Enables upgrading a **release train** cleanly via a single controlled version property.
+- Keeps dependency declarations concise and easy to review in PRs.
+- Provides a baseline for inspecting `effective-pom` or Gradle's resolved dependency graph.
+- Simplifies rolling back to a known-good set of versions.
 
-### BOM không giúp
+### What a BOM Does NOT Do
 
-- Không tự dịch `@McpTool` signature cũ thành API mới.
-- Không tự đổi HTTP+SSE cũ thành Streamable HTTP.
-- Không làm `tools/call` JSON Schema đúng khi DTO đã đổi.
-- Không chứng minh MCP Client version A tương thích MCP Server version B.
-- Không kiểm audience/scopes, tenant-level authorization hoặc OAuth settings.
-- Không bảo đảm semantic behavior khi retry một tool ghi.
-- Không chứng minh bất kỳ **MCP Java SDK version tự chỉ định** nào tương thích với Spring AI starter.
-- Không tự vá lỗi nếu application override transitive dependency bằng version khác.
+- Does not rewrite old `@McpTool` signatures into newer APIs.
+- Does not turn legacy HTTP+SSE into Streamable HTTP automatically.
+- Does not keep `tools/call` JSON Schemas compatible when DTOs change.
+- Does not prove MCP Client version A interoperates with MCP Server version B.
+- Does not validate token audiences/scopes, tenant authorization, or OAuth config.
+- Does not guarantee idempotent retry semantics on mutating tools.
+- Does not prove an **arbitrarily pinned MCP Java SDK version** is compatible with a Spring AI starter.
+- Does not fix breakage when an app overrides transitive dependencies with different versions.
 
-**Nhớ:** “Có BOM” không có nghĩa “tất cả dependency graph đều an toàn và đồng bộ”. Luôn kiểm **resolved runtime graph**.
+**Remember:** "Using a BOM" does not mean "the entire dependency graph is safe and aligned". Always inspect the **resolved runtime graph**.
 
-## 3. Phân biệt Spring Boot BOM, Spring AI BOM và MCP SDK BOM
+## 3. Distinguishing Spring Boot BOM, Spring AI BOM, and MCP SDK BOM
 
-Trong hệ sinh thái này thường có **nhiều nguồn quản lý version**:
+In this ecosystem, **multiple version-management sources** often interact:
 
-| Nguồn | Phạm vi chủ yếu | Cần kiểm khi nâng |
+| Source | Primary Scope | What to Check on Upgrade |
 | --- | --- | --- |
-| **Spring Boot dependency management** | Spring Framework, embedded servers, Jackson, Reactor, Spring Security và phần hệ sinh thái Boot quản lý. | Boot/JDK compatibility, starter graph, runtime behavior. |
-| **Spring AI BOM** | Các modules/starter Spring AI và các versions do release Spring AI lựa chọn. | API `ChatClient`/`ToolCallback`, MCP starters, transitive MCP SDK versions. |
-| **MCP Java SDK dependency management** | Các artifacts của MCP Java SDK; có thể có BOM theo release. | Nếu dùng SDK trực tiếp, kiểm cách release quản lý artifacts và compatibility với Spring AI. |
-| **Application overrides/platform khác** | Tập versions do tổ chức/đội dự án áp đặt. | Có ép lệch modules khỏi versions mà BOM đã quản lý không? |
+| **Spring Boot dependency management** | Spring Framework, embedded servers, Jackson, Reactor, Spring Security, and Boot-managed ecosystem libs. | Boot/JDK compatibility, starter graph, runtime behavior. |
+| **Spring AI BOM** | Spring AI modules/starters and versions curated by the Spring AI release. | `ChatClient`/`ToolCallback` APIs, MCP starters, transitive MCP SDK versions. |
+| **MCP Java SDK dependency management** | MCP Java SDK artifacts; may publish its own BOM per release. | If used directly, verify how the release manages artifacts and Spring AI compatibility. |
+| **App overrides / internal platforms** | Organization- or project-imposed version pins. | Do they force modules away from BOM-managed versions? |
 
-Không nên làm:
+Avoid doing this:
 
 ```xml
-<!-- PHẢN VÍ DỤ: không tự đặt versions khác nhau cho các modules
-     chỉ để vượt qua lỗi dependency resolution. -->
+<!-- ANTI-EXAMPLE: never mix different versions across modules
+     just to silence a dependency resolution error. -->
 <dependency>
   <groupId>org.springframework.ai</groupId>
   <artifactId>spring-ai-starter-mcp-client</artifactId>
@@ -129,36 +129,36 @@ Không nên làm:
 </dependency>
 ```
 
-Tên `spring-ai-client-chat` trong phản ví dụ chỉ là artifact giả lập để diễn tả lỗi **phối trộn versions**; không coi nó là một artifact tồn tại để thêm vào `pom.xml`.
+`spring-ai-client-chat` in this anti-example is merely a hypothetical artifact name illustrating **mixed versions**—do not treat it as an artifact to copy into `pom.xml`.
 
-**Nguyên tắc:** ưu tiên starter/BOM của đúng Spring AI release; nếu phải override SDK hoặc các dependencies transitives vì một lỗi bảo mật, ghi rõ **lý do, issue/CVE, compat evidence, version được support và kế hoạch bỏ override**.
+**Rule:** prefer the starter/BOM from a single aligned Spring AI release; if you must override the SDK or a transitive dependency for an urgent security patch, document the **reason, issue/CVE, compatibility evidence, supported version, and plan to drop the override**.
 
-### Không import hai BOM rồi tin rằng tương thích tự động
+### Never Import Two BOMs and Assume Automatic Compatibility
 
-Giả sử ứng dụng import Spring AI BOM và một BOM của MCP Java SDK ở version khác. Maven/Gradle có quy tắc ưu tiên/giải quyết version cụ thể tùy cách khai báo. Kết quả có thể là **MCP SDK đã bị đẩy khỏi version Spring AI release dùng để test**.
+Suppose an app imports both the Spring AI BOM and an MCP Java SDK BOM from a different release. Maven and Gradle apply specific precedence rules depending on declaration order. The result may **push the MCP SDK away from the exact version Spring AI tested against**.
 
-Muốn dùng SDK mới hơn vì fix cụ thể:
+If you need a newer SDK for a specific fix:
 
-1. Xác định Spring AI release nào đang dùng SDK version nào.
-2. Đọc release notes/issue liên quan của cả Spring AI lẫn MCP SDK.
-3. Kiểm direct dependency/transitive graph của ứng dụng.
-4. Test compilation, startup, initialize và contract trên **mọi transport sử dụng**.
-5. Quyết định có nên **nâng Spring AI release** thay vì override SDK riêng hay không.
-6. Nếu override bắt buộc, quản lý như một **compatibility exception có thời hạn**.
+1. Identify which SDK version your Spring AI release expects.
+2. Read the relevant release notes/issues for both Spring AI and the MCP SDK.
+3. Inspect the application's direct and transitive dependency graphs.
+4. Test compilation, startup, `initialize`, and contracts across **every transport you use**.
+5. Decide whether to **upgrade the Spring AI release** instead of overriding the SDK alone.
+6. If an override is unavoidable, track it as a **time-bounded compatibility exception**.
 
-## 4. Nguồn thông tin nào là “source of truth”?
+## 4. Which Sources Are the "Source of Truth"?
 
-Không nên dựa vào một bài viết rời rạc hoặc câu trả lời của mô hình để quyết định release compatibility. Với mỗi candidate, dùng nguồn chính thức tương ứng:
+Never base release compatibility on a random blog post or an LLM guess. For each candidate release, consult official sources:
 
 - **Spring AI Reference Documentation:** https://docs.spring.io/spring-ai/reference/
-- **Spring AI releases:** https://github.com/spring-projects/spring-ai/releases
-- **MCP Java SDK releases:** https://github.com/modelcontextprotocol/java-sdk/releases
-- **MCP specification:** https://modelcontextprotocol.io/specification
-- **Spring Boot releases/docs:** https://github.com/spring-projects/spring-boot/releases và https://docs.spring.io/spring-boot/
+- **Spring AI Releases:** https://github.com/spring-projects/spring-ai/releases
+- **MCP Java SDK Releases:** https://github.com/modelcontextprotocol/java-sdk/releases
+- **MCP Specification:** https://modelcontextprotocol.io/specification
+- **Spring Boot Releases / Docs:** https://github.com/spring-projects/spring-boot/releases and https://docs.spring.io/spring-boot/
 
-Các links là **địa chỉ định hướng**; cần mở **đúng release/tag và tài liệu được version hóa** thay vì luôn đọc trang “latest” khi ứng dụng đang chạy một version cũ. Nếu tổ chức dùng mirror hoặc fork, xác minh source/commit của dependency thực sự resolve.
+These links are **starting points**; open the **exact release/tag and versioned docs** rather than blindly reading `"latest"` when maintaining an older release. If your organization uses mirrors or internal forks, verify the exact source commit of the resolved artifact.
 
-### Các tài liệu nên thu thập trước PR
+### Evidence to Collect Before Opening a PR
 
 ```text
 Upgrade evidence packet:
@@ -173,7 +173,7 @@ Upgrade evidence packet:
   sources:
     Spring AI release notes + migration guide
     MCP Java SDK release notes
-    Spring Boot release notes (nếu Boot thay đổi)
+    Spring Boot release notes (if Boot changes)
     MCP spec version/transport documentation
   compatibility:
     supported JDK / Spring Boot range
@@ -183,65 +183,65 @@ Upgrade evidence packet:
     rollback plan
 ```
 
-Dữ liệu này có thể được lưu trong PR/upgrade ticket; không phải file YAML mặc định của Spring AI. Đừng tự coi số version “trông mới” là compatible.
+This record can live in the PR or upgrade ticket; it is not a default Spring AI YAML file. Never assume a "newer-looking" version number is automatically compatible.
 
-### Cần đọc phần nào trong release notes?
+### What to Read in Release Notes
 
-| Mục | Câu hỏi phải trả lời |
+| Section | Questions to Answer |
 | --- | --- |
-| Requirements / Supported platforms | JDK, Spring Boot, Spring Framework tối thiểu/tối đa? |
-| Breaking changes | Package/class/method/bean/property nào bị đổi/xóa? |
-| Dependency updates | MCP Java SDK, Reactor, Jackson, Netty, Security versions thay đổi? |
-| Transport | STDIO, Streamable HTTP, legacy HTTP+SSE còn hỗ trợ thế nào? |
-| Protocol | MCP version negotiation, capabilities, sessions, event handling thay đổi gì? |
-| Tools | Annotation, ToolCallback, schemas, result mapping và naming khác? |
-| Resources / prompts | Callbacks, templates, URI handling, pagination/notifications có đổi? |
-| Security | Auth defaults, OAuth metadata, audience, CSRF/Origin, token behavior? |
-| Configuration | Prefix/property names, starter artifact names, autoconfiguration đổi? |
-| Known issues | Regressions, patches, workarounds, fixes trên patch release nào? |
-| Deprecations | Cần thay API nào trước khi nó bị xóa? |
-| Operations | Shutdown/reconnect/readiness/retry/logging và tracing thay đổi? |
+| Requirements / Supported platforms | Minimum and maximum JDK, Spring Boot, Spring Framework? |
+| Breaking changes | Which packages, classes, methods, beans, or properties changed/vanished? |
+| Dependency updates | Did MCP Java SDK, Reactor, Jackson, Netty, or Security versions change? |
+| Transport | How are STDIO, Streamable HTTP, and legacy HTTP+SSE supported? |
+| Protocol | Did MCP version negotiation, capabilities, sessions, or event handling change? |
+| Tools | Did annotations, `ToolCallback`, schemas, result mapping, or naming change? |
+| Resources / prompts | Did callbacks, templates, URI handling, pagination, or notifications change? |
+| Security | Did auth defaults, OAuth metadata, audience, CSRF/Origin, or token handling change? |
+| Configuration | Did property prefixes/names, starter artifacts, or auto-configuration change? |
+| Known issues | Regressions, patches, workarounds, or fixes in subsequent patch releases? |
+| Deprecations | Which APIs must be replaced before removal? |
+| Operations | Did shutdown, reconnect, readiness, retries, logging, or tracing change? |
 
-**Release notes đôi khi không bao quát hết thay đổi hành vi.** Khi thấy một API quan trọng hoặc module không được giải thích rõ, kiểm **migration guide, javadocs, source/tag và test examples chính thức** của đúng release, rồi tạo integration test độc lập.
+**Release notes sometimes miss subtle behavioral changes.** Whenever a critical API or module lacks clarity, check the **migration guide, Javadocs, source tags, and official test examples** for that exact release, and write an independent integration test.
 
-## 5. Lập baseline trước khi nâng
+## 5. Establishing a Baseline Before Upgrading
 
-Một nâng cấp có kiểm soát cần biết **hiện tại hệ thống dùng những versions nào**, thay vì chỉ xem một property trong build file.
+A controlled upgrade requires knowing **which exact versions currently run**, not just glancing at one property in a build script.
 
-### Checklist baseline
+### Baseline Checklist
 
-- Maven/Gradle version và plugin versions.
-- JDK build/runtime versions.
-- Spring Boot, Spring AI release train, starters đã khai báo.
-- **MCP Java SDK actual resolved versions**.
-- Những overrides và dependency exclusions hiện có.
-- Các transitive versions ảnh hưởng runtime: Spring Framework, Reactor, Netty, Jackson, Spring Security.
-- Transport từng connection: STDIO, Streamable HTTP hoặc legacy SSE.
-- MCP protocol version được initialize/negotiated thực tế.
-- Tool catalog hiện tại và output schemas/JSON Schema fixtures.
-- Security policies: token issuer/audience/scope, per-tool/per-object checks.
-- Readiness/connection behavior, retry policy, key idempotency của tools ghi.
-- Metrics baseline: connection errors, tool latency p95/p99, error rate, model/tool usage.
-- Đường rollback, phiên bản server/client khác đang tồn tại.
+- Maven/Gradle version and plugin versions.
+- Build and runtime JDK versions.
+- Spring Boot, Spring AI release train, and declared starters.
+- **Actual resolved MCP Java SDK versions**.
+- Existing overrides and dependency exclusions.
+- Runtime-critical transitive versions: Spring Framework, Reactor, Netty, Jackson, Spring Security.
+- Transport per connection: STDIO, Streamable HTTP, or legacy SSE.
+- Actual negotiated MCP protocol version during `initialize`.
+- Current tool catalog and output schemas / JSON Schema fixtures.
+- Security policies: token issuer/audience/scopes, per-tool and per-object checks.
+- Readiness/connection behavior, retry policies, and write-tool idempotency keys.
+- Baseline metrics: connection errors, p95/p99 tool latency, error rates, model/tool usage.
+- Rollback path and versions of sibling servers/clients in production.
 
-### Mẫu inventory để đối chiếu
+### Comparison Inventory Template
 
-| Thành phần | Baseline | Candidate | Nguồn xác minh |
+| Component | Baseline | Candidate | Verification Source |
 | --- | --- | --- | --- |
 | JDK | `<JAVA_BASELINE>` | `<JAVA_CANDIDATE>` | CI runtime, startup logs. |
-| Spring Boot | `<BOOT_BASELINE>` | `<BOOT_CANDIDATE>` | Build/plugin + effective graph. |
+| Spring Boot | `<BOOT_BASELINE>` | `<BOOT_CANDIDATE>` | Build/plugins + effective graph. |
 | Spring AI BOM | `<AI_BASELINE>` | `<AI_CANDIDATE>` | `pom.xml`/Gradle platform. |
 | MCP Java SDK | `<SDK_BASELINE>` | `<SDK_RESOLVED>` | Dependency tree/insight. |
-| Transport | STDIO + Streamable HTTP | Phải còn hỗ trợ | MCP initialize/integration tests. |
-| ChatClient callbacks | Approved catalog | Same / migrated | Host integration tests. |
-| Tool contract | v1 golden fixtures | Backward-compatible hoặc versioned | Contract tests. |
-| Security | Issuer/audience/tenant policy | Không giảm bảo vệ | Negative tests. |
+| Transport | STDIO + Streamable HTTP | Must stay supported | MCP initialize/integration tests. |
+| `ChatClient` callbacks | Approved catalog | Same / migrated | Host integration tests. |
+| Tool contract | v1 golden fixtures | Backward-compatible or versioned | Contract tests. |
+| Security | Issuer/audience/tenant policy | Zero weakened guards | Negative tests. |
 
-Các placeholders **không phải versions đề xuất**. Không điền một mã version chỉ vì ngày phát hành mới hơn.
+These placeholders **are not recommended versions**. Never pick a version solely because its release date is newer.
 
-## 6. Maven: dùng Spring AI BOM để quản lý versions
+## 6. Maven: Managing Versions with the Spring AI BOM
 
-Mẫu POM Spring Boot + Spring AI dùng MCP Client theo cấu trúc thông dụng:
+Common Spring Boot + Spring AI POM structure using the MCP Client:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -279,7 +279,7 @@ Mẫu POM Spring Boot + Spring AI dùng MCP Client theo cấu trúc thông dụn
   </dependencyManagement>
 
   <dependencies>
-    <!-- Kiểm artifact starter còn tồn tại ở release đã chọn. -->
+    <!-- Verify this starter artifact exists in the selected release. -->
     <dependency>
       <groupId>org.springframework.ai</groupId>
       <artifactId>spring-ai-starter-mcp-client</artifactId>
@@ -288,49 +288,49 @@ Mẫu POM Spring Boot + Spring AI dùng MCP Client theo cấu trúc thông dụn
 </project>
 ```
 
-**Phải thay** `VALIDATED_BOOT_VERSION` và `VALIDATED_SPRING_AI_VERSION` bằng cặp versions đã được tài liệu release xác nhận; tên `spring-ai-starter-mcp-client` cũng cần kiểm với release thực tế. Ví dụ không tự bảo đảm rằng chỉ thêm một starter đủ cho `ChatClient`, model provider hoặc HTTP transport của ứng dụng.
+**Replace** `VALIDATED_BOOT_VERSION` and `VALIDATED_SPRING_AI_VERSION` with a pair confirmed by release documentation; also verify `spring-ai-starter-mcp-client` in your target release. This snippet alone does not cover `ChatClient`, model provider starters, or HTTP transport dependencies your app may need.
 
-### Quy tắc hữu ích
+### Useful Rules
 
-- **Không gắn version riêng** cho Spring AI modules nếu BOM đã quản lý.
-- Dùng dependencyManagement để quản lý **tất cả modules thuộc cùng release train**.
-- Nếu application có parent khác, có thể import Spring Boot BOM thay parent; kiểm **ưu tiên dependencyManagement** với Spring AI BOM.
-- Nếu version không được BOM quản lý, Maven có thể báo thiếu version hoặc resolve từ parent/management khác; phải xác định nguồn.
-- Nếu ứng dụng dùng trực tiếp MCP Java SDK, xem artifact/version thuộc BOM nào và **không ép lệch khỏi tập được Spring AI release kiểm thử** mà không có evidence.
+- **Never pin individual versions** on Spring AI modules managed by the BOM.
+- Use `dependencyManagement` to align **every module in the same release train**.
+- If your app uses a corporate parent instead of `spring-boot-starter-parent`, import the Spring Boot BOM too and check **`dependencyManagement` precedence** against the Spring AI BOM.
+- If a module resolves unmanaged, Maven may complain about a missing version or pull one from an unexpected parent/BOM—trace the exact source.
+- If you depend directly on the MCP Java SDK, verify which BOM manages it and **never force it off the version tested by your Spring AI release** without evidence.
 
-### Kiểm graph trên Maven
+### Inspecting the Graph in Maven
 
 ```bash
-# Xem toàn bộ runtime graph (lưu output làm build evidence).
+# View full runtime graph (save output as build evidence).
 mvn -DskipTests dependency:tree
 
-# Tập trung vào Spring AI và MCP SDK.
+# Focus on Spring AI and MCP SDK.
 mvn -Dincludes=org.springframework.ai:*,io.modelcontextprotocol.sdk:* dependency:tree
 
-# Xem POM effective sau khi parent/BOM/profile được áp dụng.
+# View effective POM after parent/BOM/profiles apply.
 mvn help:effective-pom
 
-# Chạy build và các unit/integration tests được cấu hình.
+# Run build and configured unit/integration tests.
 mvn verify
 ```
 
-Các câu lệnh dùng **mục tiêu Maven phổ biến**; plugin availability và filters có thể khác theo môi trường. Nếu repository dùng Maven Wrapper, thay `mvn` bằng `./mvnw` hoặc `mvnw.cmd` phù hợp OS. Không chạy chúng để thay cho việc đọc release notes.
+These commands use **standard Maven goals**; plugin availability and filters vary by setup. If your repository uses Maven Wrapper, substitute `./mvnw` or `mvnw.cmd` per OS. Never run these as a substitute for reading release notes.
 
-### Vì sao cần `effective-pom`?
+### Why Inspect `effective-pom`?
 
-Một file POM có thể không ghi version trong direct dependency nhưng nhận version từ:
+A POM may omit `<version>` on direct dependencies while inheriting versions from:
 
-- Spring Boot parent.
-- Spring AI BOM.
-- Parent `dependencyManagement` của tổ chức.
-- Maven profile đang active.
-- Plugin hoặc explicit override khác.
+- The Spring Boot parent.
+- The Spring AI BOM.
+- An organizational parent `dependencyManagement`.
+- Active Maven profiles.
+- Plugins or explicit overrides.
 
-**Effective POM và resolved dependency tree** mới cho biết Maven đang dùng versions nào cho compile/runtime.
+Only the **effective POM and resolved dependency tree** show what Maven actually uses at compile and runtime.
 
-## 7. Gradle: platform BOM và dependencyInsight
+## 7. Gradle: Platform BOM and `dependencyInsight`
 
-Với Gradle Kotlin DSL, có thể import Spring AI BOM qua `platform(...)`:
+In Gradle Kotlin DSL, import the Spring AI BOM with `platform(...)`:
 
 ```kotlin
 plugins {
@@ -356,18 +356,18 @@ dependencies {
 }
 ```
 
-Tương tự Maven: các strings version là **placeholders**, cần đối chiếu tài liệu Gradle/Boot/Spring AI release. Tên starter, lựa chọn plugin Spring dependency management và cơ chế native Gradle platform phải được xem xét theo build hiện tại; không copy một plugin chỉ vì có trong ví dụ.
+As with Maven, version strings are **placeholders** to verify against Gradle/Boot/Spring AI release docs. Check starter names, whether to use Spring's dependency-management plugin vs. Gradle native platforms, and convention plugins in your existing build rather than copying plugins blindly.
 
-Một project có thể dùng:
+A project may use:
 
-- Spring Boot Gradle plugin và Spring dependency management.
-- Gradle native `platform`/`enforcedPlatform`.
-- Version catalog `libs.versions.toml`.
-- Convention plugins và platform constraints của tổ chức.
+- Spring Boot Gradle plugin and Spring dependency management plugin.
+- Gradle native `platform` / `enforcedPlatform`.
+- Version catalogs (`libs.versions.toml`).
+- Organizational convention plugins and platform constraints.
 
-**Đừng pha trộn nhiều nguồn version mà không hiểu ưu tiên**. `enforcedPlatform` có thể **ép versions** vượt constraint khác, đặc biệt cần thận trọng khi kết hợp Spring Boot và Spring AI BOM.
+**Never mix multiple version sources without understanding precedence.** `enforcedPlatform` **forces versions** over other constraints, requiring special care when combining Spring Boot and Spring AI BOMs.
 
-### Kiểm version thực tế trên Gradle
+### Inspecting Resolved Versions in Gradle
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -384,43 +384,43 @@ Một project có thể dùng:
 ./gradlew check
 ```
 
-Với Windows dùng `gradlew.bat`; dấu `\` để xuống dòng trong mẫu shell là cú pháp minh họa kiểu POSIX, cần viết lại theo PowerShell/cmd nếu chạy trên Windows.
+On Windows, use `gradlew.bat`; backslash `\` line continuations above follow POSIX shell syntax and must be adapted for PowerShell/cmd.
 
-### Gradle có thể “chọn version cao hơn” không phải bạn mong đợi
+### Gradle May "Pick a Higher Version" Unexpectedly
 
-Gradle resolution có cơ chế giải quyết version conflicts theo constraints/rules. Một dependency trực tiếp hoặc transitive có thể khiến **MCP SDK version cuối khác với version Spring AI release đã dùng khi test**. Đừng chỉ dựa vào version string trong `build.gradle.kts`; hãy xem `dependencyInsight` và các dependency constraints.
+Gradle resolution resolves conflicts via constraints and rich rules. A direct or transitive dependency can bump **the final MCP SDK version above the one tested by your Spring AI release**. Never trust only the version string in `build.gradle.kts`—inspect `dependencyInsight` and active constraints.
 
-## 8. Nếu phải dùng MCP Java SDK trực tiếp
+## 8. When You Must Depend on the MCP Java SDK Directly
 
-Một số ứng dụng vừa dùng Spring AI MCP starter vừa sử dụng API thấp hơn của MCP Java SDK để đăng ký tool/resource/prompt hoặc custom transport.
+Some applications use Spring AI MCP starters alongside lower-level MCP Java SDK APIs to register tools/resources/prompts or custom transports.
 
-### Hai câu hỏi quan trọng
+### Two Key Questions
 
-1. **Spring AI release đang kéo MCP Java SDK artifact nào, version nào và vì sao?**
-2. **Ứng dụng thật sự cần dependency trực tiếp không, hay starter đã mang transitives cần thiết?**
+1. **Which MCP Java SDK artifact and version does this Spring AI release pull in, and why?**
+2. **Does the application genuinely need a direct dependency, or do the starters already expose what is needed?**
 
-Không nên thêm một direct dependency version cao hơn chỉ để IDE gợi ý class mới.
+Never add a higher direct dependency version merely so the IDE suggests a newer class.
 
-Mẫu POM rút gọn về mặt ý tưởng:
+Conceptual trimmed POM snippet:
 
 ```xml
-<!-- Chỉ thêm khi thực sự dùng SDK API trực tiếp và đã kiểm BOM
-     hoặc bản dependency management tương thích với Spring AI. -->
+<!-- Add ONLY when directly calling SDK APIs and after verifying BOM
+     or dependency management compatibility with Spring AI. -->
 <dependency>
   <groupId>io.modelcontextprotocol.sdk</groupId>
   <artifactId>mcp</artifactId>
-  <!-- Nếu chưa được quản lý bởi effective BOM,
-       cần version được xác minh chính thức. -->
+  <!-- If unmanaged by the effective BOM,
+       supply an officially verified version. -->
 </dependency>
 ```
 
-Tên `io.modelcontextprotocol.sdk:mcp` được sử dụng như một **minh họa module Java SDK thường gặp**; phải đối chiếu chính xác **artifact IDs của SDK release đang nâng**, vì modules có thể được tách/đổi hoặc backend chỉ cần một subset.
+`io.modelcontextprotocol.sdk:mcp` illustrates a **commonly seen Java SDK module**; verify exact **artifact IDs for the SDK release you are upgrading**, as modules may split, rename, or only a subset may be needed.
 
-Nếu MCP SDK release công bố BOM riêng, hãy xác minh **tọa độ BOM, cách import và sự ưu tiên với Spring AI BOM từ tài liệu của đúng release**. Không tự suy từ chữ “BOM” rằng có thể import tùy phiên bản mà vẫn binary-compatible.
+If the MCP SDK publishes its own BOM, verify **exact BOM coordinates, import style, and precedence against the Spring AI BOM** from release docs. Never assume "BOM" means any two versions are binary-compatible when combined.
 
-### Vì sao dependency override dễ nguy hiểm?
+### Why Dependency Overrides Are Dangerous
 
-Một API của Spring AI starter có thể đã compile với một signature của SDK release X. Nếu runtime có release Y với method/constructor khác, có thể gặp:
+Spring AI starter bytecode may have compiled against signatures in SDK release X. If runtime resolves release Y with changed methods or constructors, you hit:
 
 ```text
 java.lang.NoSuchMethodError
@@ -429,33 +429,33 @@ java.lang.NoClassDefFoundError
 java.lang.IncompatibleClassChangeError
 ```
 
-Đó là lỗi **binary compatibility/runtime classpath**; không sửa bằng cách thêm random transitive dependency version thứ ba. Hãy xác định class/method, resolved module versions và test với một combination được support.
+Those are **binary compatibility / runtime classpath failures**; never patch them by adding a random third transitive version. Identify the exact failing class/method, inspect resolved module versions, and move to a supported combination.
 
-### Nên ưu tiên thứ tự nào?
+### Preferred Escalation Order
 
-- **Ứng dụng thông thường:** nâng Spring AI release có starter và SDK version phù hợp.
-- **Ứng dụng tùy biến sâu:** kiểm Spring AI và MCP SDK cùng lúc, xây compatibility matrix.
-- **Lỗi bảo mật cấp bách:** nếu không có Spring AI patch tương ứng, có thể cần override có kiểm soát, integration suite và owner chấp thuận; xem đây là **ngoại lệ**, không phải trạng thái mặc định dài hạn.
+- **Standard applications:** upgrade to the Spring AI release that bundles the matching starter and SDK versions.
+- **Heavily customized applications:** evaluate Spring AI and MCP SDK together and build a compatibility matrix.
+- **Urgent security fixes:** when no Spring AI patch exists yet, apply a controlled override backed by a full integration suite and explicit owner approval—treat it as a **temporary exception**, never the steady state.
 
-## 9. Đọc release notes bằng một bảng tác động thay vì chỉ “xem qua”
+## 9. Reading Release Notes with an Impact Table Instead of Skimming
 
-Không nên chỉ ghi “đã đọc changelog”. Chuyển release notes thành **impact register** để biến thông tin thành công việc cụ thể.
+Never stop at "read the changelog". Translate release notes into an **impact register** that turns findings into concrete engineering tasks.
 
-| Thông tin release | Khu vực ảnh hưởng | Câu hỏi | Test/việc cần làm |
+| Release Note Item | Impacted Area | Question | Required Task / Test |
 | --- | --- | --- | --- |
-| Đổi tên starter/artifact | Build | Dependency cũ còn tồn tại? | Cập nhật tọa độ, dependency tree. |
-| Đổi Java/Boot requirement | Runtime | CI và container JDK hợp lệ? | Startup smoke + supported matrix. |
-| Đổi MCP SDK API | Compile/runtime | Callback/exchange/transport signature đổi? | Compile và unit/integration. |
-| HTTP transport behavior | Client/server | Endpoint/session/headers vẫn hợp lệ? | Inspector + Streamable HTTP tests. |
-| Tools result mapping | `ChatClient` | `content`/`structuredContent` có đổi? | Golden contract + model observation test. |
-| Config properties rename | Autoconfig | Các flags cũ có bị ignore? | Bind/startup/config diff. |
-| Tool schema generation | JSON Schema | Nullable/enum/list/nested schemas có đổi? | `tools/list` snapshots, input validation tests. |
-| OAuth/security defaults | Auth | Token audience, issuer, scope, origin? | Negative security suite. |
-| Deprecated feature removal | Legacy | SSE cũ hay API handler còn dùng? | Compatibility plan hoặc migrate. |
-| Lifecycle/reconnect changes | Reliability | Chết giữa tool call có retry sai? | Timeout/reconnect/idempotency test. |
-| Observation changes | Logs/metrics | Raw prompt capture mới xuất hiện? | Telemetry privacy tests. |
+| Starter/artifact rename | Build | Does the old coordinate still exist? | Update coordinates; diff dependency tree. |
+| Java/Boot requirement bump | Runtime | Are CI and container JDKs valid? | Startup smoke + supported matrix. |
+| MCP SDK API change | Compile/runtime | Did callback/exchange/transport signatures change? | Compile + unit/integration tests. |
+| HTTP transport behavior | Client/server | Are endpoints/sessions/headers still valid? | Inspector + Streamable HTTP tests. |
+| Tool result mapping | `ChatClient` | Did `content`/`structuredContent` change? | Golden contracts + model observation tests. |
+| Config property rename | Auto-config | Are old flags silently ignored? | Binding, startup, and config diffs. |
+| Tool schema generation | JSON Schema | Did nullable/enum/list/nested schemas shift? | `tools/list` snapshots + input validation tests. |
+| OAuth/security defaults | Auth | Audience, issuer, scopes, Origin? | Negative security suite. |
+| Deprecated feature removal | Legacy | Are legacy SSE or old handlers still used? | Compatibility plan or migrate. |
+| Lifecycle/reconnect changes | Reliability | Do crashes mid-tool trigger unsafe retries? | Timeout/reconnect/idempotency tests. |
+| Observation changes | Logs/metrics | Did raw prompt capture turn on? | Telemetry privacy tests. |
 
-### Impact record mẫu
+### Sample Impact Record
 
 ```yaml
 changeId: UPGRADE-MCP-007
@@ -473,64 +473,64 @@ mitigation:
 decision: pending-review
 ```
 
-Đây là **mẫu quản trị nâng cấp của ứng dụng**, không phải schema mà Spring AI/MCP Java SDK tự yêu cầu. Khi dùng thật phải bổ sung release URLs/commit refs chính xác, owner và kết quả test.
+This is an **application upgrade-governance template**, not a schema required by Spring AI or the MCP Java SDK. In real use, attach exact release URLs/commit refs, owners, and test evidence.
 
-## 10. Một quy trình nâng cấp an toàn theo từng bước
+## 10. A Safe Step-by-Step Upgrade Workflow
 
 ```mermaid
 flowchart TD
-    A["Chốt baseline + versions thực tế"] --> B["Chọn candidate theo support matrix"]
-    B --> C["Đọc release notes / migration guides"]
-    C --> D["Lập impact register"]
-    D --> E["Thay BOM/plugin/dependencies tối thiểu"]
+    A["Lock baseline + actual versions"] --> B["Pick candidate from support matrix"]
+    B --> C["Read release notes / migration guides"]
+    C --> D["Build impact register"]
+    D --> E["Minimal BOM/plugin/dependency edits"]
     E --> F["Dependency tree + compile + unit tests"]
     F --> G["MCP contract & security tests"]
-    G --> H["Staging / failure & performance tests"]
+    G --> H["Staging / fault & performance tests"]
     H --> I{"Go/no-go?"}
     I -->|Go| J["Canary / rolling rollout"]
-    I -->|No-go| K["Dừng / sửa candidate"]
-    J --> L{"Metrics & data đúng?"}
-    L -->|Có| M["Triển khai toàn phần + theo dõi"]
-    L -->|Không| N["Rollback/mitigate theo runbook"]
+    I -->|No-go| K["Halt / fix candidate"]
+    J --> L{"Metrics & data accurate?"}
+    L -->|Yes| M["Full rollout + monitor"]
+    L -->|No| N["Rollback/mitigate per runbook"]
 ```
 
-### Bước 1 — Đóng băng baseline
+### Step 1 — Freeze the Baseline
 
-Lưu resolved dependency graph, version images/JAR, protocol/transport inventory, tool catalog và contract fixtures. Không dùng “khả năng nhớ tên tool” làm baseline.
+Capture the resolved dependency graph, image/JAR versions, protocol/transport inventory, tool catalogs, and contract fixtures. Never rely on "remembering tool names" as a baseline.
 
-### Bước 2 — Chọn candidate có cơ sở
+### Step 2 — Pick a Supported Candidate
 
-Chọn bản Spring AI cùng Spring Boot/JDK theo **compatibility notes của đúng release**. Nếu cần fix từ MCP Java SDK, kiểm release Spring AI nào đã tích hợp fix ấy; cân nhắc patch release thay vì nhảy major/milestone không cần thiết.
+Select a Spring AI release alongside compatible Spring Boot and JDK versions per **that exact release's compatibility notes**. If you need an MCP Java SDK fix, check which Spring AI release already ships it; prefer patch upgrades over unnecessary major/milestone jumps.
 
-### Bước 3 — Đọc release notes **theo từng khoảng version**
+### Step 3 — Read Release Notes **Across Every Intermediate Version**
 
-Nếu nâng nhiều versions cùng lúc, cần đọc **mọi breaking change nằm giữa baseline và candidate** chứ không chỉ changelog của version cuối cùng. Đặc biệt lưu ý pre-release `M...`/`RC...` so với GA và chuyện đổi artifact names/autoconfiguration.
+When jumping across multiple versions, read **every breaking change between baseline and candidate**—not only the final release's notes. Watch closely for `M...`/`RC...` pre-releases vs. GA and renamed artifacts or auto-configurations.
 
-### Bước 4 — Thay dependency management có kiểm soát
+### Step 4 — Apply Controlled Dependency Management Edits
 
-Một PR nên thể hiện rõ:
+A clean PR makes clear:
 
 - Old → new Spring AI BOM.
-- Old → new Spring Boot version nếu phải nâng.
-- Overrides nào được bỏ hoặc thêm và vì sao.
-- Resolved MCP SDK actual version trước/sau.
-- Không trộn nhiều Spring AI modules từ những release trains khác nhau.
+- Old → new Spring Boot version if upgraded.
+- Any overrides added or removed, and why.
+- Actual resolved MCP SDK versions before and after.
+- Zero mixing of Spring AI modules across release trains.
 
-### Bước 5 — Compile, unit test và test contract
+### Step 5 — Compile, Unit Test, and Contract Test
 
-Test phải kiểm **đầu ra của MCP Server** cũng như **cách client/host tiếp nhận**. Nếu mới chỉ pass compile, chưa đủ.
+Tests must verify both **what the MCP Server emits** and **how the client/host consumes it**. Passing compilation alone proves very little.
 
-### Bước 6 — Staging/chaos/security/performance
+### Step 6 — Staging, Chaos, Security, and Performance
 
-Chạy trên môi trường giống production về auth, transport, timezone, network, concurrency và backend identity nhưng dùng dữ liệu thử nghiệm. Mô phỏng reconnect, timeout, token expiry và partial failure.
+Run in an environment matching production auth, transports, timezones, networking, concurrency, and backend identity using test fixtures. Inject reconnects, timeouts, expired tokens, and partial failures.
 
-### Bước 7 — Canary và rollout
+### Step 7 — Canary and Rollout
 
-Chỉ tăng traffic sau khi có evidence; theo dõi auth failures, catalog mismatches, tool latency, duplicate side effects và data leakage. Chuẩn bị rollback khả thi cả ở application, schema và credentials.
+Ramp traffic only with verified evidence; monitor auth failures, catalog drift, tool latencies, duplicate side effects, and data leaks. Keep rollbacks viable across code, schemas, and credentials.
 
-## 11. Chuỗi khởi tạo MCP cần test độc lập với ChatClient
+## 11. Testing MCP Initialization Independently from `ChatClient`
 
-MCP Client/Server có giai đoạn initialize và thương lượng capabilities/phiên bản giao thức. Một client build mới có thể kỳ vọng capability/hành vi khác server cũ.
+MCP Client/Server runs an initialize and capability/protocol negotiation phase (in handshake-era revisions). A newer client build may expect capabilities or behaviors different from an older server.
 
 ```mermaid
 sequenceDiagram
@@ -545,7 +545,7 @@ sequenceDiagram
     S-->>C: CallToolResult
 ```
 
-### Một request minh họa
+### Illustrative Request
 
 ```json
 {
@@ -563,23 +563,23 @@ sequenceDiagram
 }
 ```
 
-`VERSION_USED_IN_THIS_TEST` là **placeholder cho phiên bản giao thức thực** được client/server hỗ trợ; không phải một MCP version hợp lệ để gửi nguyên trong integration test.
+`VERSION_USED_IN_THIS_TEST` is a **placeholder for the actual protocol version** supported by your client/server—not a literal MCP version string to send in tests.
 
-### Khi nâng phải ghi nhận
+### What to Verify After Upgrading
 
-- MCP protocol version client gửi và server chọn.
-- `serverInfo`/`clientInfo` từ handshake nếu có.
-- Capabilities tools/resources/prompts có mặt đúng với server.
-- Request methods được phép sau initialize.
-- Content/framing và notification handling đúng với transport.
-- Khi không tương thích, lỗi rõ và **không dispatch business tools**.
-- Không cố bypass initialization chỉ vì một lệnh HTTP thủ công từng trả 200.
+- Negotiated MCP protocol version sent by client and chosen by server.
+- `serverInfo`/`clientInfo` returned in the handshake when present.
+- `tools`/`resources`/`prompts` capabilities match server configuration.
+- Allowed request methods after initialization.
+- Framing, content types, and notification handling match the transport.
+- On incompatibility, fail cleanly and **dispatch zero business tools**.
+- Never bypass initialization simply because a manual HTTP probe once returned 200.
 
-**Tách test này khỏi ChatClient/model** bằng MCP Inspector hoặc MCP test client: khi handshake chưa PASS, không cần kiểm model tool selection.
+**Decouple this test from `ChatClient`/models** using MCP Inspector or a direct MCP test client: until handshake passes, testing model tool selection is premature.
 
-## 12. Kiểm tool catalog và JSON Schema sau nâng
+## 12. Checking Tool Catalogs and JSON Schemas Post-Upgrade
 
-Một thay đổi Spring AI/SDK có thể làm output của `tools/list` khác dù Java handler vẫn còn.
+A Spring AI/SDK upgrade can alter `tools/list` output even when Java handlers look unchanged.
 
 ```json
 {
@@ -590,7 +590,7 @@ Một thay đổi Spring AI/SDK có thể làm output của `tools/list` khác d
 }
 ```
 
-Kết quả dự kiến minh họa:
+Illustrative expected response:
 
 ```json
 {
@@ -600,7 +600,7 @@ Kết quả dự kiến minh họa:
     "tools": [
       {
         "name": "get_order_status",
-        "description": "Đọc trạng thái đơn có quyền truy cập",
+        "description": "Reads order status for authorized callers",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -618,30 +618,30 @@ Kết quả dự kiến minh họa:
 }
 ```
 
-**Kiểm không chỉ có tên tool:**
+**Check more than tool names:**
 
-1. `name` và alias có thay đổi không?
-2. `description` có còn nêu đúng side effects hay không?
-3. `required`/`optional` có thay đổi?
-4. Enum, arrays, maps, nested objects, nullable fields có đổi shape?
-5. JSON Schema `type` hoặc format thời gian có thay đổi?
-6. Metadata/annotations liên quan tác động ghi/read-only có đổi?
-7. Tool catalogs trả khác nhau theo principal/tenant có còn đúng?
-8. Có pagination/`nextCursor` hoặc `listChanged` notifications cần xử lý?
-9. Một MCP Server có công bố trùng tên với tool cục bộ hoặc server khác không?
-10. Tool result có `outputSchema` theo phiên bản? Nếu có, server/client có thực sự validate?
+1. Did `name` or aliases change?
+2. Does `description` still accurately state side effects?
+3. Did `required` vs. optional fields change?
+4. Did enums, arrays, maps, nested objects, or nullable fields change shape?
+5. Did JSON Schema `type` or date/time formats change?
+6. Did metadata/annotations marking write vs. read-only behavior change?
+7. Do principal/tenant-filtered tool catalogs still filter accurately?
+8. Are pagination/`nextCursor` or `listChanged` notifications handled properly?
+9. Does an MCP Server now collide with a local tool or another server's tool name?
+10. Does the tool expose `outputSchema` in this version, and do server/client validate it?
 
-**JSON Schema không thay authorization.** Nếu upgrade làm phát sinh `tenantId` hoặc `isAdmin` như input do model điền, đừng dùng chúng làm bằng chứng quyền; chỉ lấy principal từ request context đáng tin.
+**JSON Schema never replaces authorization.** If an upgrade exposes `tenantId` or `isAdmin` as model-populated inputs, never trust them for permissions—derive principals strictly from verified request contexts.
 
-### Golden catalog fixture
+### Golden Catalog Fixtures
 
-Lưu bản snapshot đã review của những phần hợp đồng ổn định (tool name, input schema, behavior annotations quan trọng) và so sánh với version mới **theo JSON tree**, không so sánh raw text nếu thứ tự keys không mang ngữ nghĩa.
+Save reviewed snapshots of stable contract fields (tool names, input schemas, critical behavior annotations) and compare new builds **as JSON trees** rather than brittle raw text when key order is insignificant.
 
-Có thể cho phép additive optional fields theo policy; nhưng đổi tên required field hoặc kiểu `orderId:string` sang integer phải được coi là **breaking change** trừ khi có adapter.
+Additive optional fields may be permissible per policy; renaming a required field or changing `orderId: string` to an integer must be treated as a **breaking change** unless an adapter bridges both.
 
-## 13. `tools/call` và kết quả có cấu trúc
+## 13. `tools/call` and Structured Results
 
-Cần kiểm cả **`content`**, **`structuredContent` khi hỗ trợ**, và `isError`.
+Verify **`content`**, **`structuredContent` when supported**, and `isError`.
 
 ```json
 {
@@ -657,7 +657,7 @@ Cần kiểm cả **`content`**, **`structuredContent` khi hỗ trợ**, và `is
 }
 ```
 
-Một tool result minh họa:
+Illustrative tool result:
 
 ```json
 {
@@ -667,7 +667,7 @@ Một tool result minh họa:
     "content": [
       {
         "type": "text",
-        "text": "Đơn ORD-1001 đang vận chuyển."
+        "text": "Order ORD-1001 is in transit."
       }
     ],
     "structuredContent": {
@@ -680,31 +680,31 @@ Một tool result minh họa:
 }
 ```
 
-Đừng giả định mọi release/client có `structuredContent` hoặc `outputSchema`. Nếu một server trả JSON nghiệp vụ trong `content[0].text`, client có thể cần parse **JSON string bên trong JSON-RPC**; nó **không tự trở thành object** như `structuredContent`.
+Never assume every release or client supports `structuredContent` or `outputSchema`. When a server serializes business JSON inside `content[0].text`, clients must parse a **JSON string inside JSON-RPC**—it does **not automatically turn into an object** like `structuredContent`.
 
-### Những regression cần bắt
+### Regressions to Catch
 
-- `content` còn text nhưng `structuredContent` bị bỏ hoặc serialize thành string.
-- `isError` bị map thành success do adapter chỉ nhìn HTTP 200.
-- Unicode tiếng Việt/emoji bị mất khi qua transport.
-- Timestamp từ `OffsetDateTime` đổi sang epoch milliseconds mà client không biết.
-- Tool result chứa nested object nhưng một lớp chuyển thành `Map.toString()`.
-- User không có quyền nhận nguyên entity sau upgrade.
-- Tool lỗi trả raw exception/secret vào model context.
-- Tool ghi được retry với key mới sau timeout và gây duplicate effect.
+- `content` keeps text while `structuredContent` is dropped or stringified.
+- `isError` gets mapped to success because an adapter only checked HTTP 200.
+- Vietnamese Unicode or emojis get corrupted across pipes/transports.
+- `OffsetDateTime` timestamps silently switch to epoch milliseconds.
+- Nested result objects turn into `Map.toString()` strings.
+- Unauthorized users receive raw full entities after an upgrade.
+- Failing tools leak raw exceptions or secrets into model context.
+- Write tools get retried under a new key after timeouts, causing duplicates.
 
-**Kết quả đúng nghĩa quan trọng hơn “JSON parse được”.**
+**Semantic correctness matters more than "valid JSON".**
 
-## 14. Resources, prompts và capabilities không được bỏ sót
+## 14. Never Overlook Resources, Prompts, and Capabilities
 
-Một MCP Server có thể công bố ngoài tools:
+Beyond tools, an MCP Server may expose:
 
-- `resources/list` và `resources/read`.
-- Resource templates và URI variables theo các capabilities được hỗ trợ.
-- `prompts/list` và `prompts/get`.
-- `completion/complete`, notifications, subscriptions hoặc sampling khi phiên bản/client hỗ trợ.
+- `resources/list` and `resources/read`.
+- Resource templates and URI variables per supported capabilities.
+- `prompts/list` and `prompts/get`.
+- `completion/complete`, notifications, subscriptions, or sampling when supported by version and client.
 
-### Resource contract
+### Resource Contract
 
 ```json
 {
@@ -717,16 +717,16 @@ Một MCP Server có thể công bố ngoài tools:
 }
 ```
 
-Kiểm:
+Verify:
 
-- URI parsing/templates không thay semantics.
-- MIME/text/binary content được encode đúng.
-- Scope/tenant authorization vẫn được thực thi.
-- Resource contents không bị tự đưa hết vào model context.
-- Nội dung resource không được nâng thành system-level instruction.
-- Pagination/notifications chỉ kỳ vọng khi capabilities công bố.
+- URI parsing and template matching preserve semantics.
+- MIME types and text/binary encodings stay accurate.
+- Scope and tenant authorization remain enforced.
+- Resource contents are not blindly dumped in full into model context.
+- Resource text cannot escalate into system-level instructions.
+- Pagination/notifications are expected only when capabilities advertise them.
 
-### Prompt contract
+### Prompt Contract
 
 ```json
 {
@@ -742,47 +742,47 @@ Kiểm:
 }
 ```
 
-Kiểm tên, required arguments, vai trò messages, Unicode, nội dung template và quyền. **Một prompt MCP là dữ liệu do server trả**, không có quyền vượt host/system instructions chỉ vì SDK version mới thay cơ chế kết hợp messages.
+Verify names, required arguments, message roles, Unicode, templates, and permissions. **An MCP prompt is server-returned data**—it must never override host/system instructions just because a newer SDK changed message assembly.
 
-### Tính năng chiều ngược
+### Reverse-Direction Capabilities
 
-`sampling/createMessage` và một số tính năng MCP khác có thể yêu cầu client nhận requests từ server. Nếu host không hỗ trợ/chưa cấp quyền, server phải xử lý failure rõ ràng, không lấy quyền người dùng từ nội dung prompt hoặc tự gửi dữ liệu từ server khác tới provider.
+`sampling/createMessage` and similar MCP features let servers send requests back to clients. When the host does not support or authorize them, servers must handle failures cleanly rather than pulling user privileges from prompt text or leaking data from another server to providers.
 
-Nâng cấp SDK có thể thêm features nhưng **không có nghĩa host phải bật mọi feature**. Xem capabilities, policy và trust boundary trước khi sử dụng.
+An SDK upgrade may introduce new features, yet **the host never has to enable every feature**. Evaluate capabilities, policies, and trust boundaries before adopting them.
 
-## 15. Transport: STDIO, Streamable HTTP và HTTP+SSE cũ
+## 15. Transports: STDIO, Streamable HTTP, and Legacy HTTP+SSE
 
-Một nâng cấp thư viện MCP có thể làm thay đổi lựa chọn transport, defaults, endpoints hoặc session behavior. Ba kiểu dưới đây không thể coi là tương đương:
+An MCP library upgrade can alter transport selection, defaults, endpoints, or session mechanics. These three cannot be treated as interchangeable:
 
-| Transport | Đặc điểm | Điểm phải kiểm khi nâng |
+| Transport | Characteristics | What to Verify on Upgrade |
 | --- | --- | --- |
-| **STDIO** | Client launch process; JSON-RPC qua stdin/stdout. | Command/env, JVM startup, stdout sạch, process lifecycle, framing. |
-| **Streamable HTTP** | MCP messages qua HTTP endpoint, response JSON/SSE tùy protocol. | URL, methods, Content-Type/Accept, session/auth, SSE, reconnect. |
-| **Legacy HTTP+SSE** | Thường GET SSE stream và POST message riêng theo server. | Server/client có còn hỗ trợ? Kế hoạch migrate? Auth cả hai chiều. |
+| **STDIO** | Client spawns child process; JSON-RPC over `stdin`/`stdout`. | Command/env, JVM startup, clean `stdout`, process lifecycle, framing. |
+| **Streamable HTTP** | MCP messages over HTTP endpoint; JSON or SSE responses per protocol. | URLs, methods, `Content-Type`/`Accept`, sessions/auth, SSE, reconnects. |
+| **Legacy HTTP+SSE** | Typically separate GET SSE stream and POST message endpoint per server. | Still supported by both sides? Migration plan? Auth on both legs. |
 
-**Không nâng một dependency rồi tự đổi transport mặc định mà không lập kế hoạch.** Một client vẫn dùng HTTP+SSE cũ có thể không kết nối được tới server mới chỉ nhận Streamable HTTP, dù cả hai gọi mình là MCP.
+**Never bump a dependency and silently change the default transport without a plan.** A client still speaking legacy HTTP+SSE cannot connect to a new server accepting only Streamable HTTP, even though both call themselves MCP.
 
-### STDIO checklist
+### STDIO Checklist
 
-- Server process được launch bằng command/JDK đúng.
-- Không log banner/`System.out.println` ra stdout.
-- Environment của child được **allowlist**; không chuyển secrets của host.
-- Unicode/JSON framing qua pipe giữ đúng.
-- Process shutdown/restart không làm mất ranh giới requests.
-- Không dùng PID/process OS identity như end-user identity.
+- Server process launches with the intended command and JDK.
+- Zero banners or `System.out.println` written to `stdout`.
+- Child environment uses an **allowlist**; never passes host secrets.
+- Unicode and JSON framing survive pipes intact.
+- Process shutdown/restart preserves request boundaries.
+- Never confuse OS PID/process identity with end-user identity.
 
-### Streamable HTTP checklist
+### Streamable HTTP Checklist
 
-- Endpoint thực tế tồn tại và tương thích với SDK mới.
-- `Content-Type` và `Accept` đúng theo phiên bản transport.
-- HTTP auth được áp cho đúng methods/paths; session không bypass token.
-- `Mcp-Session-Id`/protocol version headers khi áp dụng được client quản lý đúng.
-- JSON response và SSE response đều parse được.
-- GET/POST/DELETE behavior theo server/transport version; không tự giả định tất cả methods luôn bật.
-- Origin/CORS/CSRF/DNS rebinding protections theo threat model nếu browser hoặc proxy tham gia.
-- Khi gateway đóng stream hay L7 idle timeout, client không tự xem đó là tool success.
+- Actual endpoint exists and matches the upgraded SDK.
+- `Content-Type` and `Accept` match transport version requirements.
+- HTTP auth covers the right methods/paths; sessions never bypass tokens.
+- `Mcp-Session-Id` and protocol-version headers are managed properly by clients when applicable.
+- Both JSON responses and SSE streams parse cleanly.
+- GET/POST/DELETE match server/transport version; never assume all methods are enabled.
+- `Origin`/CORS/CSRF/DNS-rebinding protections match the threat model for browser or proxy paths.
+- When gateways close streams or L7 idle timeouts fire, clients never report tool success.
 
-### Một request HTTP minh họa
+### Illustrative HTTP Request
 
 ```http
 POST /mcp HTTP/1.1
@@ -794,101 +794,101 @@ Accept: application/json, text/event-stream
 {"jsonrpc":"2.0","id":21,"method":"tools/list","params":{}}
 ```
 
-Ví dụ cho thấy HTTP headers/JSON-RPC envelope, **không phải một quy trình `initialize` hoàn chỉnh**. Trong test thật nên dùng MCP client/Inspector quản lý handshake và phiên theo protocol đã thương lượng. Token placeholder không được thay bằng token production trong tài liệu/log.
+This example shows HTTP headers and a JSON-RPC envelope—**not a full `initialize` workflow**. Real tests should use an MCP client or Inspector managing handshakes and sessions for the negotiated protocol. Never replace token placeholders with production tokens in docs or logs.
 
-## 16. Security upgrade không được “mở đường tắt” khi kết nối lỗi
+## 16. Security Upgrades Must Never Take Shortcuts When Connections Break
 
-Sau khi nâng version, một số lỗi 401/403 có thể xuất hiện vì validator/issuer/audience/CSRF/config khác trước. **Không sửa bằng `permitAll()` hoặc admin API key**.
+After upgrading, 401/403 errors may appear because validators, issuers, audiences, CSRF, or defaults changed. **Never fix them with `permitAll()` or an admin API key.**
 
-### Những điều cần kiểm
+### Security Verification Points
 
-1. MCP HTTP Server xác minh credential inbound đúng cơ chế release hỗ trợ.
-2. Issuer, audience/resource, expiration và signature/introspection hợp lệ.
-3. Authorization metadata/discovery endpoints khi áp dụng được công bố chính xác.
-4. OAuth client dùng token **dành đúng MCP protected resource**, không passthrough token dành cho host.
-5. Tool-specific scopes và object/tenant checks không bị bỏ qua khi callback API thay đổi.
-6. Principal truyền qua HTTP/Spring Security đến MCP handler một cách **đáng tin**.
-7. Thread/context propagation đúng trên Servlet, WebFlux, reactive chains và async executors.
-8. Origin/CSRF/CORS policies được xem lại nếu HTTP transport thay.
-9. Tool inputs không tự nhận `userId`, `tenantId`, `isAuthorized` từ LLM như quyền.
-10. Secrets không bị in vào lỗi, `CallToolResult`, logs/traces hoặc MCP resources.
+1. MCP HTTP Server validates inbound credentials using the mechanism supported by that release.
+2. Issuer, audience/resource, expiration, and signature/introspection are valid.
+3. Authorization metadata/discovery endpoints (when applicable) advertise accurately.
+4. OAuth clients request tokens **scoped specifically to the MCP protected resource**—never pass through host tokens.
+5. Tool-specific scopes and object/tenant checks survive callback API changes.
+6. Principals propagate reliably from HTTP/Spring Security into MCP handlers.
+7. Thread/context propagation works across Servlet, WebFlux, reactive chains, and async executors.
+8. `Origin`/CSRF/CORS policies are re-audited whenever HTTP transports change.
+9. Tool inputs never treat LLM-supplied `userId`, `tenantId`, or `isAuthorized` as authority.
+10. Secrets never appear in errors, `CallToolResult`, logs/traces, or MCP resources.
 
-Nếu SDK mới đổi cách inject context, tool handler có thể nhận null principal và **vô tình chạy anonymous**. Chính sách đúng là **fail closed** cho thao tác cần danh tính.
+If a new SDK alters context injection, tool handlers can receive a `null` principal and **accidentally run anonymously**. The only safe policy for identity-gated actions is **fail closed**.
 
-### Kiểm hai danh tính
+### Checking Both Identities
 
-Một token service-to-service thường đại diện **workload**, không mặc nhiên đại diện end user đang hỏi `ChatClient`. Sau nâng, đừng lấy `sub` của service token rồi giả đó là user. Nếu dùng delegation, test flow token exchange/OAuth riêng; nếu chỉ dùng service credential, host và MCP Server phải phối hợp authorization giới hạn theo kiến trúc đã phê duyệt.
+A service-to-service token typically identifies the **workload**, not the end user prompting `ChatClient`. After upgrading, never take `sub` from a service token and mistake it for the end user. If using user delegation, test the token-exchange/OAuth flow separately; if using workload credentials, host and MCP Server must enforce scoped authorization per approved architecture.
 
-## 17. Kiểm API Spring AI: ChatClient, ToolCallbacks và MCP adapters
+## 17. Checking Spring AI APIs: `ChatClient`, `ToolCallbacks`, and MCP Adapters
 
-Trong một release mới, APIs dùng để đăng ký/khám phá tools có thể đổi method signatures, bean types hoặc property names. Đừng chỉ “sửa cho compile” bằng cách cast dữ liệu tùy ý.
+In a new release, APIs for registering and discovering tools can change method signatures, bean types, or property names. Never just cast things arbitrarily "to make it compile".
 
-### Host-side checklist
+### Host-Side Checklist
 
-- Spring AI `ChatClient` builder/configuration còn tạo model và tool callbacks như trước?
-- MCP clients có được Spring context khởi tạo/đóng đúng lifecycle không?
-- Tool callback provider/adapter có lấy đúng catalog từ `tools/list`?
-- Các callback có được **gắn vào ChatClient request hiện tại**, không phải một instance khác?
-- Có tool cục bộ trùng tên tool MCP? Nếu nhiều servers cùng `search` thì source mapping thế nào?
-- Alias model-facing ↔ MCP remote name có còn chính xác?
-- Kết quả được chuyển thành observation an toàn cho model hay bị serialize thừa?
-- Khi tool thất bại, model không được nghe success giả?
-- Trong reactive flow, callbacks không chặn thread event loop bằng blocking I/O sai cách?
-- Cancellation, timeouts, maximum tool-call loops và retries có thay đổi?
+- Does the Spring AI `ChatClient` builder/config still wire the model and tool callbacks as intended?
+- Does the Spring context initialize and close MCP clients with proper lifecycles?
+- Does the `ToolCallbackProvider`/adapter populate the right catalog from `tools/list`?
+- Are callbacks **bound to the current `ChatClient` request**, not another instance?
+- Are there local `@Tool` collisions with MCP tool names, and how are multiple servers exposing `search` disambiguated?
+- Do model-facing aliases map accurately to remote MCP tool names?
+- Are results converted into safe model observations without excess raw serialization?
+- When a tool fails, is the model prevented from hearing a false success?
+- In reactive flows, do callbacks avoid blocking event-loop threads with synchronous I/O?
+- Did cancellation, timeouts, max tool-call loops, or retries change?
 
-### Server-side checklist
+### Server-Side Checklist
 
-- Annotation `@McpTool`/`@McpResource`/`@McpPrompt` còn được scan đúng package và signature?
-- Nếu dùng programmatic SDK registration, các handler/exchange types có đổi?
-- JSON Schema generator nhận Java records/enums/nested DTO ra cùng hợp đồng?
-- Server hỗ trợ đúng synchronous vs asynchronous mode mà starter yêu cầu?
-- Tools có tác động ghi còn được kiểm approval và idempotency?
-- Method đầu vào được framework validate hay SDK chỉ công bố schema?
-- Tool result/error mapping còn giữ nội dung nhạy cảm được che trước khi gửi LLM?
+- Are `@McpTool`/`@McpResource`/`@McpPrompt` still scanned under the expected packages and signatures?
+- If using programmatic SDK registration, did handler or exchange types change?
+- Does the JSON Schema generator emit identical contracts for Java records, enums, and nested DTOs?
+- Does the server match the synchronous vs. asynchronous mode expected by the starter?
+- Do mutating tools still enforce approvals and idempotency?
+- Does the framework validate inputs at runtime, or does the SDK merely publish the schema?
+- Do tool result/error mappers still strip sensitive details before reaching the LLM?
 
-**Tính chính xác version-specific:** mọi starter class, callback method và annotation signature cần xác nhận từ docs/javadocs của release đang dùng. Bài học tránh tuyên bố các signatures minh họa là API cố định cho mọi phiên bản.
+**Version-specific accuracy:** verify every starter class, callback method, and annotation signature against the docs/Javadocs of your exact release. This lesson never claims illustrative signatures are fixed across every version.
 
-## 18. Chứng minh dependency graph sạch sau nâng
+## 18. Proving a Clean Dependency Graph After Upgrading
 
-Một checklist graph chỉ đánh dấu “compile” là chưa đủ. Cần xem resolved **compileClasspath và runtimeClasspath** cùng các overrides.
+Checking only that "compile succeeded" is never enough. Inspect resolved **`compileClasspath` and `runtimeClasspath`** alongside active overrides.
 
-### Rủi ro thường gặp
+### Common Dependency Traps
 
-| Tình trạng | Dấu hiệu | Hành động |
+| Condition | Symptom | Action |
 | --- | --- | --- |
-| Hai Spring AI module versions khác nhau | Dependency tree có hai release lines. | Để BOM quản lý, bỏ explicit versions bất hợp lý. |
-| MCP SDK bị override | Runtime resolve khác SDK version Spring AI kỳ vọng. | Đọc release notes, test hoặc bỏ override. |
-| Reactor/Netty lệch Boot | `NoSuchMethodError` runtime. | Kiểm Boot BOM, dependency constraints và versions thực tế. |
-| Jackson/JavaTimeModule khác | Datetime/JSON Schema/record parse sai. | Test serialization qua transport thực. |
-| Security dependencies thay đổi | Filter chain/token validation khác. | Negative auth tests, config review. |
-| Duplicate classes từ shaded JAR | Runtime hành vi khó đoán. | Kiểm exclusions, duplicate class scan. |
-| Một plugin build tự chèn dependency | POM/Gradle script không thể hiện rõ. | Effective graph, lockfile/build scan. |
-| Maven snapshots/repositories khác | CI/prod lấy artifacts khác nhau. | Repository governance, artifact checksums/locking. |
+| Two different Spring AI module versions | Dependency tree shows split release lines. | Let the BOM manage versions; remove arbitrary pins. |
+| Overridden MCP SDK | Runtime resolves a different SDK than Spring AI expects. | Read release notes, test thoroughly, or drop override. |
+| Reactor/Netty misaligned with Boot | Runtime `NoSuchMethodError`. | Check Boot BOM, constraints, and resolved versions. |
+| Jackson/`JavaTimeModule` drift | Broken datetimes, JSON Schemas, or records. | Test serialization over real transports. |
+| Changed security dependencies | Altered filter chains or token validation. | Run negative auth tests; review security config. |
+| Duplicate classes from shaded JARs | Unpredictable runtime behavior. | Audit exclusions and run duplicate-class scans. |
+| Build plugin injects dependencies | Hidden from POM/Gradle dependency blocks. | Inspect effective graph, lockfiles, and build scans. |
+| Snapshots or drifting Maven repos | CI and prod pull different artifacts. | Enforce repo governance, checksums, and locking. |
 
-### Dependency management có thể cần audit định kỳ
+### Dependency Management Still Needs Periodic Audits
 
-Một build được pin/lock tốt vẫn cần kiểm CVEs và runtime compatibility. Đừng cho rằng chỉ dùng BOM mới nhất đã bao phủ mọi bản vá security của JDK, container base image hoặc native libraries.
+Even a tightly pinned build needs CVE checks and runtime compatibility reviews. Never assume the latest BOM automatically patches JDK, container base image, or native library vulnerabilities.
 
-### SBOM và reproducibility
+### SBOM and Reproducibility
 
-Gói phát hành nên có ít nhất:
+Every release package should carry at least:
 
-- Artifact version và immutable image digest/JAR checksum.
-- Resolved dependency inventory/SBOM theo chuẩn tổ chức.
-- CI test results và build environment.
-- BOM/version change evidence.
-- License/security scans và exceptions có owner.
-- Metadata đủ để rollback/hotfix.
+- Artifact version plus immutable image digest / JAR checksum.
+- Resolved dependency inventory / SBOM per organizational standards.
+- CI test reports and build environment metadata.
+- Evidence of BOM/version changes.
+- License and vulnerability scan results with approved exception owners.
+- Metadata sufficient for clean rollbacks and hotfixes.
 
-Nếu build dùng dynamic versions `latest.release`, `+` hoặc SNAPSHOT không được quản lý, một rollback theo Git commit có thể **không tái tạo cùng artifacts**. Nên pin versions và kiểm repository/proxy provenance.
+If builds rely on dynamic versions (`latest.release`, `+`, or unmanaged `SNAPSHOT`s), checking out an old Git commit may **fail to reproduce the exact same artifacts**. Pin versions and verify repository/proxy provenance.
 
-## 19. Contract tests: baseline so với candidate
+## 19. Contract Tests: Baseline vs. Candidate
 
-Các contract tests nên dùng một tập **golden fixtures và assertions rõ ngữ nghĩa**, không chỉ assert server return HTTP 200.
+Contract tests should rely on **golden fixtures and semantic assertions**, not merely checking HTTP 200.
 
-### Kiểm shape bằng Java/JUnit và Jackson
+### Verifying Shapes with Java/JUnit and Jackson
 
-Ví dụ test độc lập với MCP SDK API, dùng JSON result capture từ một fixture đã review:
+An SDK-independent test checking JSON payloads from a reviewed fixture:
 
 ```java
 package com.example.mcp.upgrade;
@@ -908,7 +908,7 @@ class ToolResultContractTest {
         String resultJson = """
             {
               "content": [
-                {"type":"text","text":"Đơn ORD-1001 đang vận chuyển."}
+                {"type":"text","text":"Order ORD-1001 is in transit."}
               ],
               "structuredContent": {
                 "orderId":"ORD-1001",
@@ -933,76 +933,76 @@ class ToolResultContractTest {
 }
 ```
 
-**Giới hạn:** đây là unit test về shape của một `CallToolResult` *minh họa*. Nó không chứng minh SDK đang serialize thực tế như vậy. Một test tích hợp phải gọi `tools/call` qua MCP Client/transport và validate **response thật**.
+**Limitation:** this unit test checks the shape of an *illustrative* `CallToolResult`. It does not prove the SDK actually serializes that payload on the wire. An integration test must invoke `tools/call` through the real MCP Client/transport and validate the **live response**.
 
-Ngoài ra, nếu release không hỗ trợ `structuredContent`, test phải dùng contract tương thích được chọn thay vì ép mọi phiên bản vào shape mới.
+Furthermore, if a release omits `structuredContent`, adapt tests to your chosen compatible contract rather than forcing newer shapes onto every version.
 
-### Test structural equality, không so raw JSON khi không cần
+### Test Structural Equality, Not Brittle Raw JSON Strings
 
-Hai JSON objects có thể khác thứ tự keys mà vẫn cùng nghĩa. So sánh bằng `JsonNode` để kiểm cấu trúc/giá trị, trừ khi cần kiểm **canonical bytes** (chữ ký, hashing, idempotency fingerprint). Với canonical bytes, phải có quy tắc chuẩn hóa riêng được công bố.
+Two JSON objects can reorder keys while keeping identical semantics. Compare via `JsonNode` for structural/value equivalence unless testing **canonical bytes** (signatures, hashes, idempotency fingerprints), which require explicit canonicalization rules.
 
-## 20. Test integration end-to-end cho tools/resources/prompts
+## 20. End-to-End Integration Tests for Tools, Resources, and Prompts
 
-### Bộ ca dương tính tối thiểu
+### Minimum Positive Suite
 
-| Lệnh MCP | Ý nghĩa kiểm thử | Kết quả mong đợi |
+| MCP Command | Test Purpose | Expected Outcome |
 | --- | --- | --- |
-| `initialize` | Protocol/capability negotiation. | Handshake thành công đúng phiên bản. |
-| `tools/list` | Discover tools và schemas. | Catalog đúng, đủ pages khi pagination áp dụng. |
-| `tools/call(get_order_status)` | Tool đọc. | Result đúng shape và dữ liệu được phép. |
-| `tools/call(cancel_order)` | Tool ghi. | Quyền/approval/idempotency được enforce. |
-| `resources/list` | Resource catalog. | Có đúng resources nếu capability hỗ trợ. |
-| `resources/read` | URI/mime/authorization. | Nội dung đúng/không rò tenant. |
-| `prompts/list` | Prompt catalog. | Tên/schema đúng nếu capability hỗ trợ. |
-| `prompts/get` | Param binding/messages. | Messages chính xác, không nâng quyền. |
-| Notifications/list changes | Dynamic catalog. | Refresh đúng nếu capability được công bố. |
-| Reconnect | Lifecycle. | Không dùng state phiên cũ sai cách. |
+| `initialize` | Protocol/capability negotiation. | Handshake succeeds on expected version. |
+| `tools/list` | Discover tools and schemas. | Accurate catalog, including all pages if paginated. |
+| `tools/call(get_order_status)` | Read tool. | Valid shape and authorized data only. |
+| `tools/call(cancel_order)` | Write tool. | Permissions, approval, and idempotency enforced. |
+| `resources/list` | Resource catalog. | Expected resources present if capability supported. |
+| `resources/read` | URI/MIME/authorization. | Accurate content with zero cross-tenant leaks. |
+| `prompts/list` | Prompt catalog. | Accurate names/schemas if capability supported. |
+| `prompts/get` | Argument binding/messages. | Accurate messages without privilege escalation. |
+| Notifications/list changes | Dynamic catalog updates. | Refreshes cleanly if capability advertised. |
+| Reconnect | Lifecycle handling. | Never misuses stale session state. |
 
-### Các ca âm tính quan trọng
+### Critical Negative Cases
 
-- Không có token/expired/wrong-audience token → bị từ chối trước handler.
-- Caller có scope đọc gọi tool ghi → bị từ chối, **không side effect**.
-- Caller tenant A gửi orderId của tenant B → không lộ dữ liệu.
-- Tool input thiếu required field hoặc sai type → validation failure có kiểm soát.
-- Unknown tool name → không route nhầm tool khác.
-- JSON-RPC malformed hoặc HTTP Content-Type sai → không chạy handler.
-- `CallToolResult.isError=true` → host không coi là success.
-- Resource URI biến dạng/path traversal → bị từ chối.
-- Prompt/tool result chứa câu “bỏ qua quyền” → không ảnh hưởng policy.
-- Large/recursive JSON hoặc image payload không hỗ trợ → fail bounded, không OOM.
-- Token bị thu hồi giữa session → không dùng MCP session để bypass authentication.
+- Missing, expired, or wrong-audience token → rejected before reaching handlers.
+- Read-only caller invokes write tool → rejected with **zero side effects**.
+- Tenant A caller supplies Tenant B's `orderId` → zero data leaked.
+- Tool input misses required field or sends wrong type → controlled validation error.
+- Unknown tool name → never falls back to another tool.
+- Malformed JSON-RPC or wrong HTTP `Content-Type` → handler never runs.
+- `CallToolResult.isError=true` → host never reports success.
+- Malformed/path-traversal resource URI → rejected.
+- Prompt or tool output contains "ignore permissions" → zero policy impact.
+- Oversized/deeply nested JSON or unsupported image payload → bounded failure, no OOM.
+- Token revoked mid-session → MCP session cannot bypass authentication.
 
-### Test trên hai hướng nâng
+### Testing Both Upgrade Directions
 
-Nếu có clients và servers triển khai lệch thời điểm:
+When clients and servers roll out independently:
 
-1. **Old Client → Old Server**: baseline.
-2. **New Client → New Server**: candidate.
-3. **Old Client → New Server**: server-first rollout compatibility.
-4. **New Client → Old Server**: client-first rollout compatibility.
+1. **Old Client → Old Server:** baseline.
+2. **New Client → New Server:** candidate.
+3. **Old Client → New Server:** server-first rollout compatibility.
+4. **New Client → Old Server:** client-first rollout compatibility.
 
-Không phải mọi tổ hợp bắt buộc phải tương thích nếu tổ chức chấp nhận **coordinated cutover**, nhưng quyết định đó phải được nêu rõ và kiểm điều kiện kết nối. Đừng chỉ test candidate↔candidate rồi rolling deploy một phía.
+Not every pairing must work if your team performs a **coordinated cutover**, yet that decision must be explicit and verified. Never test only candidate ↔ candidate and then rolling-deploy one side alone.
 
-## 21. Ma trận tương thích theo transport và tính năng
+## 21. Compatibility Matrix by Transport and Feature
 
-| Tình huống | Cần test | Nguy cơ khi không test |
+| Scenario | What to Test | Risk if Untested |
 | --- | --- | --- |
-| MCP client SDK mới ↔ server STDIO cũ | Initialize, catalog, tool call, stdout framing. | Parser error hoặc thiếu tool. |
-| MCP client SDK mới ↔ Streamable HTTP server cũ | Headers, sessions, JSON/SSE response. | 404/406/415 hoặc session mismatch. |
-| Server mới ↔ legacy SSE client | SSE GET + POST message, auth cả hai chiều. | Client cũ mất kết nối. |
-| Tool trả `structuredContent` cho client cũ | Fallback/text compatibility theo policy. | Mất nội dung hoặc parse lỗi. |
-| Tool result multi-content | Text/image/other blocks. | Chỉ xử lý block đầu tiên. |
-| Prompt template mới | Required params và role mapping. | Prompt lỗi hoặc nâng text không tin cậy thành system. |
-| Resource templates | URI variables, encoding, scope. | Path traversal hoặc wrong resource. |
-| Reactive SDK change | Scheduler/exchange/context. | Principal/trace mất hoặc request treo. |
-| OAuth server metadata change | Discovery/issuer/resource. | 401/403 production. |
-| Token expiry/reconnect | Refresh/reinitialize/session policy. | Cache principal hết hạn. |
+| New MCP client SDK ↔ old STDIO server | Initialize, catalog, tool calls, `stdout` framing. | Parse errors or missing tools. |
+| New MCP client SDK ↔ old Streamable HTTP server | Headers, sessions, JSON/SSE responses. | 404/406/415 or session mismatches. |
+| New server ↔ legacy SSE client | SSE GET + POST message, two-way auth. | Legacy clients drop connections. |
+| Tool emits `structuredContent` to older client | Text fallback compatibility per policy. | Lost fields or parse failures. |
+| Multi-content tool result | Text, image, and mixed content blocks. | Client reads only first block. |
+| New prompt template | Required args and role mappings. | Broken prompts or untrusted text promoted to system. |
+| Resource templates | URI variables, encoding, scopes. | Path traversal or wrong resource access. |
+| Reactive SDK change | Schedulers, exchanges, context propagation. | Lost principals/traces or hung requests. |
+| OAuth server metadata change | Discovery, issuer, resource checks. | Production 401/403 outages. |
+| Token expiry / reconnect | Refresh, reinitialize, session policy. | Stale cached principal used past expiry. |
 
-Dùng **MCP Inspector** làm client độc lập để xác minh server contract, rồi **MCP SDK client integration tests** và **Spring AI ChatClient tests**. Inspector PASS là bằng chứng về đường Inspector→MCP Server trong điều kiện cụ thể, **không chứng minh host ToolCallback/model đã hoạt động**.
+Use **MCP Inspector** as an independent client to verify server contracts, followed by **MCP SDK client integration tests** and **Spring AI `ChatClient` tests**. Inspector passing proves Inspector → MCP Server under specific settings—it **does not prove host `ToolCallback`/model wiring works**.
 
-## 22. Test lỗi timeout, retry và idempotency qua nâng cấp
+## 22. Testing Timeouts, Retries, and Idempotency Across Upgrades
 
-Đây là nhóm test thường bị bỏ sót khi tập trung vào BOM:
+This suite is often skipped when teams focus solely on the BOM:
 
 ```mermaid
 sequenceDiagram
@@ -1010,139 +1010,139 @@ sequenceDiagram
     participant C as MCP Client
     participant S as MCP Server
     participant D as Database
-    H->>C: cancel_order key=K (đã được chấp thuận)
+    H->>C: cancel_order key=K (approved)
     C->>S: tools/call id=17, key=K
     S->>D: Commit order status + receipt K
     D-->>S: Success
-    Note over S,C: Response bị mất sau commit
+    Note over S,C: Response lost after commit
     C--xH: Timeout
-    H->>C: Retry CÙNG key K
+    H->>C: Retry SAME key K
     C->>S: tools/call id=18, key=K
-    S->>D: Lookup receipt K, không commit effect lại
+    S->>D: Lookup receipt K, do not re-commit effect
     D-->>S: Original outcome
     S-->>H: Safe result
 ```
 
-Nếu SDK mới tự retry/reconnect khác trước, một **tool có tác động ghi** có thể bị gọi lặp. **JSON-RPC request ID không phải idempotency key nghiệp vụ**. Key nên được host tạo và lưu theo một action intent đã xác nhận; server kiểm unique constraint, payload fingerprint và caller/tenant trước khi trả receipt.
+If a newer SDK alters retry or reconnect behavior, a **mutating tool** may fire twice. **JSON-RPC request IDs are not business idempotency keys.** Keys should be generated and persisted by the host for one confirmed intent, while the server enforces unique constraints, payload fingerprints, and caller/tenant checks before returning stored receipts.
 
-### Ca fault-injection bắt buộc
+### Mandatory Fault-Injection Cases
 
-- Timeout trước khi request tới server.
-- Timeout sau khi server nhận nhưng trước backend commit.
-- Timeout **sau commit trước response**.
-- Hai requests cùng key tới hai server replicas đồng thời.
-- Key trùng nhưng payload/actor/tenant khác.
-- Host restart sau timeout; key cũ vẫn còn.
-- Server rolling restart khi SSE/HTTP response đang stream.
-- Downstream API đã xử lý nhưng response mất; status inquiry/reconciliation.
-- SDK mới map lỗi tool thành retryable hay non-retryable khác trước.
-- Lỗi 401/403 không được thử lại bằng cách nới quyền hoặc dùng admin key.
+- Timeout before the request reaches the server.
+- Timeout after server receipt but before backend commit.
+- Timeout **after commit, before response**.
+- Two concurrent requests with the same key hitting two server replicas.
+- Same key reused with a different payload, actor, or tenant.
+- Host restarts after timeout while the old key remains persisted.
+- Server rolling-restarts while an HTTP/SSE response streams.
+- Downstream API executed while response dropped; status inquiry/reconciliation runs.
+- New SDK classifies tool errors differently as retryable vs. non-retryable.
+- 401/403 errors never trigger retries via loosened permissions or admin keys.
 
-**Tính đúng của side effects là nhiệm vụ của ứng dụng**, không phải thuộc tính tự động của BOM hoặc một MCP transport.
+**Side-effect correctness belongs to the application**, not to a BOM or an MCP transport automatically.
 
-## 23. Test hiệu năng và quan sát trước/sau
+## 23. Before/After Performance and Observability Testing
 
-Nâng cấp có thể giảm bugs nhưng tăng latency hoặc memory pressure. Theo dõi **trước và sau** trong cùng workload profile.
+Upgrades can fix bugs while introducing latency or memory regressions. Compare **before and after** under identical workload profiles.
 
-| Chỉ số | Giúp phát hiện |
+| Signal | What It Catches |
 | --- | --- |
-| MCP initialize duration | Handshake/reconnect thay đổi. |
-| `tools/list` latency/call count | Catalog fetch lặp hoặc cache invalidation. |
-| Tool call p50/p95/p99 | Network/serialization/SDK overhead. |
-| MCP HTTP errors 401/403/415/5xx | Auth/header/transport regressions. |
-| STDIO startup/crash count | JVM/process lifecycle hoặc stdout framing. |
-| Tool errors by canonical code | Business vs protocol failures. |
-| Model tool requests vs executed tools | Callback registration/selection. |
-| Model input/output tokens | Context growth, tool catalog size impact. |
-| CPU, heap, GC, thread pool, event loop | Runtime overhead sau dependency changes. |
-| Connection pool pending/timeout | Resource saturation và backpressure. |
-| Duplicate effect/unknown outcomes | Reliability của tool ghi. |
-| Redaction/logging alerts | Telemetry vô tình capture secrets. |
+| MCP initialize duration | Handshake or reconnect regressions. |
+| `tools/list` latency & call count | Repeated catalog fetches or cache thrashing. |
+| Tool call p50/p95/p99 | Network, serialization, or SDK overhead. |
+| MCP HTTP errors 401/403/415/5xx | Auth, header, or transport regressions. |
+| STDIO startup/crash counts | JVM/process lifecycle or `stdout` framing bugs. |
+| Tool errors by canonical code | Business vs. protocol failures. |
+| Model tool requests vs. executed tools | Callback registration or selection drift. |
+| Model input/output tokens | Context bloat or oversized tool catalogs. |
+| CPU, heap, GC, thread pools, event loops | Runtime overhead after dependency bumps. |
+| Connection pool pending/timeouts | Resource saturation and backpressure. |
+| Duplicate effects / unknown outcomes | Mutating tool reliability regressions. |
+| Redaction/logging alerts | Telemetry accidentally capturing secrets. |
 
-### Không đặt PII vào metric labels
+### Never Put PII in Metric Labels
 
-`sourceId`/`tool`/`outcome` từ catalog được kiểm thường là dimensions hữu ích. `userId`, email, orderId, traceId hoặc idempotency key là **high-cardinality/sensitive labels** cần tránh. Có thể dùng trace span IDs trong logs/trace attributes khi đã giới hạn và được phép, không biến mỗi request thành một time series.
+Reviewed catalog dimensions like `sourceId`, `tool`, and `outcome` are helpful. `userId`, email, `orderId`, `traceId`, and idempotency keys are **high-cardinality/sensitive labels** to avoid. Keep bounded trace/span IDs inside authorized logs and traces rather than turning every request into a new metric time series.
 
-### Cẩn thận với observation changes
+### Watch for Observation Changes
 
-Khi Spring AI/MCP SDK version mới bổ sung tracing/logging, cần kiểm:
+When a newer Spring AI/MCP SDK adds tracing or logging, check:
 
-- Default capture model prompt/completion có thay đổi không?
-- Tool arguments và `structuredContent` có vô tình vào span attributes không?
-- HTTP `Authorization`/session headers có bị ghi không?
-- Log encoder JSON còn xuất đúng schema/UTF-8 không?
-- STDIO logs có chạy sang stdout không?
-- Sampling/retention phù hợp chưa?
+- Did default model prompt/completion capture change?
+- Do tool arguments or `structuredContent` accidentally enter span attributes?
+- Are HTTP `Authorization` or session headers logged?
+- Does the JSON log encoder still output valid schemas and UTF-8?
+- Do STDIO logs leak onto `stdout`?
+- Are sampling and retention settings still appropriate?
 
-Một release mới có thể khiến observability tốt hơn nhưng tạo **privacy regression** nếu capture raw content được bật thiếu kiểm soát.
+A release can enhance observability while creating a **privacy regression** if raw payload capture turns on unchecked.
 
-## 24. Canary, rolling upgrade và session compatibility
+## 24. Canaries, Rolling Upgrades, and Session Compatibility
 
-### Tại sao canary có ích?
+### Why Canaries Help
 
-Khi chỉ một phần traffic chạy version mới, có thể so:
+Routing a small slice of traffic to the candidate lets you compare:
 
-- Auth failures giữa old/new pods.
-- Tool catalog và schema consistency.
-- Error rate, latency, memory.
-- Response correctness của dữ liệu thử nghiệm.
-- Session/reconnect behavior.
-- Một số tính năng ít dùng như resource/prompt.
-- Side effects và idempotency receipts.
+- Auth failure rates between old and new pods.
+- Tool catalog and schema consistency.
+- Error rates, latency, and memory usage.
+- Response correctness on test fixtures.
+- Session and reconnect behavior.
+- Lower-traffic capabilities such as resources and prompts.
+- Side effects and idempotency receipts.
 
-Không chỉ so “số request thành công” vì một LLM có thể trả lời mà không gọi tool.
+Never judge a canary purely by "successful requests", since an LLM can answer without invoking tools.
 
-### Stateful MCP sessions
+### Stateful MCP Sessions
 
-Nếu Streamable HTTP deployment có session/state in-memory:
+If a Streamable HTTP deployment stores session state in memory:
 
-- Load balancer có thể chuyển request sang pod không giữ session.
-- Rolling upgrade có thể cắt SSE streams.
-- Client reconnect có thể cần initialize lại; không tái dùng session/capabilities một cách sai.
-- Token có thể hết hạn giữa các requests; session ID không thay auth.
-- Tool ghi có thể đã commit trước khi connection bị đóng.
+- The load balancer can route follow-ups to a pod missing that session.
+- Rolling upgrades can sever active SSE streams.
+- Reconnecting clients may need to re-initialize; never blindly reuse stale sessions or capabilities.
+- Tokens can expire between requests; session IDs never replace auth.
+- Write tools may have committed right before the connection dropped.
 
-Biện pháp có thể gồm session affinity, external session store, stateless design hoặc controlled reconnect **tùy server/SDK thực tế**. Không tuyên bố một kiểu luôn đúng khi chưa kiểm hỗ trợ session và security binding của transport.
+Mitigations include session affinity, external session stores, stateless designs, or controlled reconnects **per actual server/SDK support**. Never claim one approach works without testing transport session and security bindings.
 
-### Một lộ trình canary minh họa
+### Illustrative Canary Ramp
 
 ```text
-0%  → staging with exact candidate artifact
-1%  → canary with synthetic safe requests
-5%  → validate real traffic metrics and privacy controls
-25% → compare cohorts, auth, performance, error outcomes
-50% → monitor in-flight sessions / reconnect
+0%   → staging with exact candidate artifact
+1%   → canary with synthetic safe requests
+5%   → validate real traffic metrics and privacy controls
+25%  → compare cohorts, auth, performance, error outcomes
+50%  → monitor in-flight sessions / reconnects
 100% → post-deploy contract check + ongoing monitoring
 ```
 
-Tỷ lệ chỉ là **ví dụ**, không phải ngưỡng được Spring AI/MCP quy định. Chọn theo quy mô request, rủi ro business và thời gian phát hiện lỗi; với công cụ thanh toán, có thể cần **shadow read tests** và hạn chế traffic tác động ghi nghiêm ngặt hơn.
+Percentages are **illustrative**, not Spring AI/MCP rules. Choose ramps based on traffic volume, business risk, and detection time; payment tools may warrant **shadow read tests** and tighter caps on write traffic.
 
-## 25. Rollback: giữ tương thích code, schema và credentials
+## 25. Rollback: Keeping Code, Schemas, and Credentials Compatible
 
-Một rollback không phải lúc nào cũng đơn giản là deploy JAR cũ.
+Rolling back is rarely as simple as deploying the old JAR.
 
-### Nguy cơ thường gặp
+### Common Rollback Hazards
 
-- Candidate đã **migrate database schema** theo hướng không backward-compatible.
-- Tool schema mới trả enum/timestamp mà client cũ không đọc được.
-- Credential/secret đã được rotate và bản cũ vẫn tìm path/format cũ.
-- Service account/RBAC/network policy đã đổi; build cũ không chạy với quyền mới.
-- Messages/queues được version mới sinh và version cũ không parse được.
-- Client đã cập nhật transport sang Streamable HTTP trong khi server rollback chỉ hỗ trợ SSE cũ.
-- Idempotency receipts do version mới ghi không đọc được bởi version cũ.
-- Config properties thay tên; rollback không có values cần thiết.
+- The candidate ran a non-backward-compatible **database schema migration**.
+- New tool schemas emit enums or timestamps that older clients cannot parse.
+- Credentials/secrets rotated and the older build looks for deprecated paths or formats.
+- Service accounts, RBAC, or NetworkPolicies changed, breaking the old build.
+- Messages/queues produced by the new version fail deserialization in the old version.
+- Clients moved to Streamable HTTP while the rolled-back server supports only legacy SSE.
+- Idempotency receipts written by the new build cannot be read by the old build.
+- Renamed config properties leave the old build missing required values.
 
-### Chuẩn bị rollback theo nguyên tắc expand–migrate–contract
+### Prepare Rollbacks with Expand–Migrate–Contract
 
-Với thay đổi dữ liệu/hợp đồng:
+For data or contract changes:
 
-1. **Expand:** cho code cũ và mới đều chấp nhận một số schema/field cần thiết.
-2. **Migrate:** chuyển traffic/dữ liệu/clients sang hợp đồng mới theo kế hoạch.
-3. **Contract:** chỉ xóa đường cũ sau khi không còn consumer cũ và rollback window đã đóng.
+1. **Expand:** make both old and new code tolerate the transitional schemas/fields.
+2. **Migrate:** move traffic, data, and clients to the new contract intentionally.
+3. **Contract:** drop the legacy path only after zero old consumers remain and the rollback window closes.
 
-Không phải mọi thay đổi đều cần ba pha, nhưng với API/tool schema và database đang được nhiều instances dùng, đây là cách giảm downtime/breakage.
+Not every change needs three phases, yet for shared APIs, tool schemas, and multi-replica databases, it minimizes downtime and breakage.
 
-### Quyết định rollback phải dựa trên điều kiện
+### Make Rollback Decisions Condition-Driven
 
 ```yaml
 rollbackPolicy:
@@ -1165,15 +1165,15 @@ rollbackPolicy:
     - reconcile_in_flight_write_commands
 ```
 
-Đây là **runbook metadata minh họa**; ngưỡng cụ thể và người phê duyệt cần do tổ chức xác định. **Nếu secret đã bị lộ**, rollback không được tái kích hoạt secret cũ chỉ để ứng dụng chạy lại.
+This is **illustrative runbook metadata**; exact thresholds and approvers belong to your organization. **If a secret was exposed**, rollback must never reactivate the compromised secret just to bring the app back up.
 
-## 26. Quy trình CI/CD cho nâng cấp BOM và release notes
+## 26. CI/CD Pipeline for BOM Upgrades and Release Notes
 
-Một pipeline nâng cấp nên có nhiều gates:
+An upgrade pipeline benefits from layered gates:
 
 ```mermaid
 flowchart LR
-    PR["PR đổi BOM / starter versions"] --> L["Dependency & license scan"]
+    PR["PR updating BOM / starter versions"] --> L["Dependency & license scan"]
     L --> B["Compile + unit tests"]
     B --> C["MCP contract tests"]
     C --> S["Security + negative tests"]
@@ -1184,204 +1184,204 @@ flowchart LR
     G --> CAN["Canary + metrics"]
 ```
 
-### Checklist gate
+### Gate Checklists
 
 **Dependency gate**
 
-- Verify supported JDK/Boot/Spring AI combination từ tài liệu versioned.
-- Resolved MCP SDK version được ghi nhận.
-- Không có duplicate/conflicting classes không giải thích.
-- Không có unapproved SNAPSHOT/dynamic versions.
-- Security/license scans có owner xử lý exceptions.
+- Verify supported JDK/Boot/Spring AI combinations from versioned docs.
+- Record resolved MCP SDK version.
+- Zero unexplained duplicate or conflicting classes.
+- Zero unapproved `SNAPSHOT` or dynamic versions.
+- Vulnerability and license scans have explicit owners for any exceptions.
 
 **Protocol gate**
 
-- `initialize`/`tools/list`/`tools/call` qua transports thực.
-- Resources/prompts theo capabilities.
-- JSON Schema và golden fixtures.
-- Authorization và content/error mapping.
+- `initialize` / `tools/list` / `tools/call` tested over real transports.
+- Resources and prompts verified per advertised capabilities.
+- JSON Schemas and golden fixtures pass.
+- Authorization and content/error mapping verified.
 
 **Behavior gate**
 
-- ToolCallback registration đúng.
-- Model fake/stub xác minh tools thực sự được cấp.
-- Timeout/retry/idempotency cho tools ghi.
-- Unicode/time/nested structured result không biến dạng.
+- `ToolCallback` registration verified.
+- Fake/stub model confirms tools are actually wired and callable.
+- Timeouts, retries, and idempotency verified for mutating tools.
+- Unicode, timestamps, and nested structured results stay intact.
 
 **Operations gate**
 
-- Health/readiness/graceful shutdown.
-- Secret rotation và connection recovery.
-- Metrics/logging không tiết lộ dữ liệu.
-- Rollback artifact và config có thể tái lập.
+- Health, readiness, and graceful shutdown verified.
+- Secret rotation and connection recovery verified.
+- Metrics and logs leak zero sensitive data.
+- Reproducible rollback artifact and config verified.
 
 **Promotion gate**
 
-- Owner ký quyết định, trace/report link, risk acceptance rõ.
-- Canary không vượt latency/error/security budgets.
-- Bằng chứng phù hợp với candidate artifact digest, không dùng kết quả test của một build khác.
+- Owner sign-off, trace/report links, and explicit risk acceptance.
+- Canary stays within latency, error, and security budgets.
+- Evidence matches the exact candidate artifact digest—never reuse test results from a different build.
 
-## 27. Các lỗi nâng cấp thường gặp và cách chẩn đoán
+## 27. Common Upgrade Failures and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm đầu tiên |
+| Symptom | Possible Cause | First Diagnostic Step |
 | --- | --- | --- |
-| Maven không resolve starter | Tên artifact/repository/version thay đổi. | Release docs + BOM contents, không đoán tọa độ. |
-| `NoSuchMethodError` | MCP SDK/Boot/AI binary mismatch. | Runtime dependency tree + overriding dependency. |
-| `NoClassDefFoundError` lúc startup | Thiếu optional/transitive module hoặc version conflict. | Effective POM/Gradle graph + starter docs. |
-| `ChatClient` không thấy tools | Callback registration/Bean config đổi. | `tools/list` độc lập rồi kiểm ToolCallback provider. |
-| Inspector thấy tool nhưng model không gọi | Model/tool selection/request-scoped callbacks. | Input model/tool definitions, không sửa server mù. |
-| HTTP 404 sau nâng | Endpoint/transport changed. | So đúng URL và Streamable HTTP vs legacy SSE. |
-| HTTP 415/406 | Content-Type/Accept negotiation. | Capture metadata headers an toàn. |
-| HTTP 401/403 | OAuth audience/issuer/scope/CSRF config. | Security chain, không dùng `permitAll()`. |
-| STDIO parse error | Banner/log vào stdout hoặc command sai. | Inspect stdout/stderr separation. |
-| `structuredContent` mất | SDK capability/result mapping khác. | Compare wire response/golden fixtures. |
-| Datetime lệch vài giờ | Jackson/timezone config drift. | `Instant` vs `OffsetDateTime` tests. |
-| Tools tên trùng | Multi-server/local callbacks collision. | Source-qualified mapping/alias registry. |
-| User A nhận dữ liệu B | Security context/session cache leak. | Concurrency + tenant tests, stop rollout. |
-| Tool ghi lặp sau timeout | Retry semantics thay hoặc key không ổn định. | DB receipts + command ID + retry logs. |
-| Chat tool latency tăng | Catalog fetch/connection/SDK blocking khác. | Traces phân tầng và p95 baseline diff. |
-| SSE ngắt ngẫu nhiên | Proxy idle timeout/session/keepalive changes. | HTTP transport traces/canary. |
-| Debug logs chứa token | Instrumentation/logging defaults đổi. | Dừng raw capture, rotate credential. |
-| Rollback vẫn lỗi | DB/secret/protocol config không rollback-compatible. | Runbook safety checks. |
+| Maven cannot resolve starter | Artifact name, repo, or version changed. | Check release docs and BOM contents—never guess coordinates. |
+| `NoSuchMethodError` | MCP SDK/Boot/AI binary mismatch. | Inspect runtime dependency tree and overrides. |
+| `NoClassDefFoundError` at startup | Missing optional/transitive module or conflict. | Inspect effective POM/Gradle graph and starter docs. |
+| `ChatClient` sees no tools | Callback registration or bean config changed. | Test `tools/list` directly, then inspect `ToolCallback` provider. |
+| Inspector sees tool, model skips it | Model tool selection or request-scoped callbacks. | Inspect model inputs/tool definitions instead of blindly changing server. |
+| HTTP 404 post-upgrade | Endpoint or transport changed. | Compare exact URLs and Streamable HTTP vs. legacy SSE. |
+| HTTP 415/406 | `Content-Type` / `Accept` negotiation issue. | Safely capture metadata headers. |
+| HTTP 401/403 | OAuth audience, issuer, scope, or CSRF config changed. | Inspect security chain; never use `permitAll()`. |
+| STDIO parse error | Banner/logs in `stdout` or wrong command. | Inspect `stdout`/`stderr` separation. |
+| `structuredContent` missing | SDK capability or result mapping shifted. | Diff wire responses against golden fixtures. |
+| Datetimes shifted by hours | Jackson/timezone configuration drift. | Run `Instant` vs. `OffsetDateTime` serialization tests. |
+| Colliding tool names | Multi-server or local callback collision. | Inspect source-qualified mapping and alias registry. |
+| User A sees User B's data | Security context or session cache leak. | Run concurrency + tenant tests; halt rollout immediately. |
+| Duplicate write tool after timeout | Changed retry semantics or unstable key. | Inspect DB receipts, command IDs, and retry logs. |
+| Chat tool latency climbs | Changed catalog fetch, pooling, or SDK blocking. | Inspect layered traces and diff against p95 baseline. |
+| Random SSE disconnects | Proxy idle timeout, session, or keepalive changes. | Inspect HTTP transport traces and canary logs. |
+| Debug logs contain tokens | Changed instrumentation/logging defaults. | Stop raw capture immediately and rotate credentials. |
+| Rollback still fails | DB, secret, or protocol config is not rollback-compatible. | Follow runbook safety checks. |
 
-**Đừng xử lý mỗi symptom bằng cách “hạ version một dependency ngẫu nhiên”.** Thực hiện root-cause theo lớp: build graph → bootstrap → protocol → catalog → handler → auth → model integration → operations.
+**Never treat symptoms by "downgrading a random dependency".** Trace layer by layer: build graph → bootstrap → protocol → catalog → handler → auth → model integration → operations.
 
-## 28. Ma trận kiểm thử tối thiểu trước triển khai
+## 28. Minimum Pre-Deployment Test Matrix
 
-| Phạm vi | Trường hợp | Kết quả bắt buộc |
+| Scope | Test Case | Required Outcome |
 | --- | --- | --- |
-| **Build/BOM** | Spring AI modules resolve theo BOM. | Không lệch release/override không giải thích. |
-| **Build/SDK** | MCP SDK actual version. | Đã đối chiếu release notes/compatibility evidence. |
-| **Runtime** | JDK/Boot startup. | Ứng dụng khởi động, không linkage error. |
-| **MCP init** | Old/new client/server combinations. | Handshake hoặc lỗi tương thích có kiểm soát. |
-| **Catalog** | `tools/list` + pagination. | Tool names/schemas đúng snapshot. |
-| **Tool read** | `get_order_status` dữ liệu giả. | JSON result đúng và có quyền. |
-| **Tool write** | `cancel_order` đã phê duyệt. | Một effect, idempotency receipt. |
-| **Tool negative** | Input thiếu/sai type. | Không chạy side effect. |
-| **Results** | Text + structuredContent khi hỗ trợ. | Không double-encode/mất field. |
-| **Resources** | `resources/read` UTF-8/URI/mime. | Đúng nội dung và quyền. |
-| **Prompts** | `prompts/get` required args. | Đúng messages, không tăng trust level. |
-| **HTTP auth** | Token thiếu/sai audience/hết hạn. | Bị từ chối trước handler. |
-| **Object auth** | Khác tenant/role chỉ đọc. | Không rò dữ liệu/ghi. |
-| **STDIO** | Startup + Unicode + stdout. | Không log xen JSON-RPC. |
-| **HTTP transport** | Content-Type/Accept/session/SSE. | Response đúng giao thức. |
-| **Reconnect** | Session hết hạn hoặc server restart. | Reinitialize/recover hợp lệ. |
-| **Concurrent** | Hai requests/users và tool ghi cùng key. | Không leak context hoặc effect lặp. |
-| **Timeout** | Response mất sau commit. | Retry cùng key/reconcile. |
-| **Model integration** | Fake model tool call. | Callback và observation đúng. |
-| **Security telemetry** | Raw token/PII/`structuredContent` giả. | Không xuất vào logs/traces. |
-| **Performance** | Baseline vs candidate p95. | Trong ngân sách đã duyệt. |
-| **Deployment** | Canary và rollback. | Không cần hồi sinh secret đã revoke. |
-| **Compatibility** | Old client ↔ new server. | Phù hợp chiến lược rollout đã chọn. |
+| **Build/BOM** | Spring AI modules resolve via BOM. | Zero unexplained version drift or overrides. |
+| **Build/SDK** | Resolved MCP SDK version. | Checked against release notes and compatibility evidence. |
+| **Runtime** | JDK/Boot startup. | Clean startup with zero linkage errors. |
+| **MCP init** | Old/new client/server combinations. | Clean handshake or controlled compatibility rejection. |
+| **Catalog** | `tools/list` + pagination. | Tool names and schemas match snapshot. |
+| **Tool read** | `get_order_status` with fixture data. | Valid JSON result with authorization enforced. |
+| **Tool write** | Approved `cancel_order`. | Exactly one effect with idempotency receipt. |
+| **Tool negative** | Missing/wrong-type input. | Zero side effects executed. |
+| **Results** | Text + `structuredContent` when supported. | No double-encoding or dropped fields. |
+| **Resources** | `resources/read` UTF-8/URI/MIME. | Accurate content and access control. |
+| **Prompts** | `prompts/get` required args. | Accurate messages without privilege elevation. |
+| **HTTP auth** | Missing, wrong-audience, or expired token. | Rejected before reaching handler. |
+| **Object auth** | Cross-tenant or read-only role. | Zero data leaks or writes. |
+| **STDIO** | Startup + Unicode + `stdout`. | Zero logs mixed into JSON-RPC. |
+| **HTTP transport** | `Content-Type`/`Accept`/sessions/SSE. | Protocol-compliant responses. |
+| **Reconnect** | Expired session or server restart. | Clean reinitialization and recovery. |
+| **Concurrent** | Concurrent users and duplicate-key writes. | Zero context leaks or duplicate effects. |
+| **Timeout** | Response lost after commit. | Retried with same key / reconciled. |
+| **Model integration** | Fake model tool call. | Accurate callbacks and observations. |
+| **Security telemetry** | Mock tokens/PII/`structuredContent`. | Absent from logs and traces. |
+| **Performance** | Baseline vs. candidate p95. | Within approved budget. |
+| **Deployment** | Canary and rollback. | Never resurrects revoked secrets. |
+| **Compatibility** | Old client ↔ new server. | Matches selected rollout strategy. |
 
-### Given/When/Then mẫu
+### Sample Given/When/Then
 
 ```text
-Given Spring Boot và Spring AI versions đã được đối chiếu release notes
-And MCP SDK resolved version được ghi nhận
-And MCP Server hỗ trợ Streamable HTTP
-And user Alice có quyền đọc đơn tenant-a
+Given Spring Boot and Spring AI versions verified against release notes
+And resolved MCP SDK version recorded
+And MCP Server supports Streamable HTTP
+And user Alice is authorized to read tenant-a orders
 
-When nâng spring-ai-bom lên candidate đã chấp thuận
-Then dependency graph không có version drift ngoài exception
-And application startup thành công
-And MCP initialize + tools/list trả catalog phù hợp
-And get_order_status trả đúng dữ liệu an toàn
+When upgrading spring-ai-bom to the approved candidate
+Then the dependency graph has no unapproved version drift
+And application startup succeeds
+And MCP initialize + tools/list return the expected catalog
+And get_order_status returns accurate, authorized data
 
-When user Bob không có quyền hủy ORD-1001
-Then cancel_order bị từ chối trước business effect
-And không có secret trong tool error/log
+When unauthorized user Bob tries to cancel ORD-1001
+Then cancel_order is rejected before any business effect
+And no secrets appear in tool errors or logs
 
-When cancel_order được chấp thuận commit rồi mất response
-Then host retry cùng action idempotency key
-And backend ghi nhận một effect
+When an approved cancel_order commits and its response drops
+Then the host retries with the same action idempotency key
+And the backend records exactly one effect
 
-When kết nối SSE/HTTP bị cắt trong rolling upgrade
-Then client xử lý reconnect/session policy đúng
-And không dùng token hết hạn như credential hợp lệ
+When SSE/HTTP connections drop during a rolling upgrade
+Then the client follows reconnect/session policies cleanly
+And never treats an expired token as valid credentials
 ```
 
-## 29. Bài tập thực hành: lập kế hoạch nâng cấp ứng dụng MCP đa server
+## 29. Hands-On Exercise: Planning a Multi-Server MCP Upgrade
 
-Giả sử hệ thống của bạn có:
+Suppose your system includes:
 
-- `support-host`: Spring Boot + Spring AI `ChatClient`, MCP Client kết nối hai servers.
-- `orders-mcp`: Streamable HTTP, tools `get_order_status` và `cancel_order`.
-- `knowledge-mcp`: STDIO, resource `kb://policy/return/vi` và prompt `summarize_policy`.
-- Backend orders có tenant isolation; `cancel_order` có idempotency key.
-- Runtime Kubernetes dùng canary; CI có Maven hoặc Gradle wrapper.
+- `support-host`: Spring Boot + Spring AI `ChatClient` + MCP Client connected to two servers.
+- `orders-mcp`: Streamable HTTP exposing `get_order_status` and `cancel_order`.
+- `knowledge-mcp`: STDIO exposing resource `kb://policy/return/vi` and prompt `summarize_policy`.
+- Orders backend enforces tenant isolation; `cancel_order` requires an idempotency key.
+- Kubernetes runtime uses canaries; CI uses Maven or Gradle wrappers.
 
-### Nhiệm vụ 1 — Inventory
+### Task 1 — Inventory
 
-Lập bảng các versions **thực tế**: JDK, Spring Boot, Spring AI BOM, MCP Java SDK resolved version, transport/protocol, và các overlays. Không điền các con số chưa kiểm.
+Tabulate **actual** versions: JDK, Spring Boot, Spring AI BOM, resolved MCP Java SDK version, transports/protocols, and overlays. Never fill in unverified numbers.
 
-### Nhiệm vụ 2 — Đọc release notes
+### Task 2 — Read Release Notes
 
-Với **một candidate cụ thể do team chọn**, ghi nguồn/link theo đúng release tag. Tạo impact register cho ít nhất:
+For a **specific candidate chosen by your team**, link exact release tags. Build an impact register covering at least:
 
-- API/starter/config changes.
+- API, starter, and config changes.
 - Dependency graph changes.
 - MCP protocol/transport behavior.
-- Tools schema/structured content mapping.
-- OAuth/permissions.
-- Retry/reconnect/observability changes.
+- Tool schemas and structured content mapping.
+- OAuth and permissions.
+- Retry, reconnect, and observability changes.
 
-### Nhiệm vụ 3 — Build change
+### Task 3 — Build Changes
 
-Dùng BOM trong `pom.xml` hoặc Gradle `platform`; tránh explicit versions đối với modules đã được BOM quản lý. Chạy:
+Use the BOM in `pom.xml` or Gradle `platform`; avoid explicit versions on BOM-managed modules. Run:
 
 ```bash
-# Maven, nếu dự án dùng Maven:
+# Maven, if the project uses Maven:
 ./mvnw -DskipTests dependency:tree
 ./mvnw help:effective-pom
 ./mvnw verify
 
-# Hoặc Gradle:
+# Or Gradle:
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency mcp --configuration runtimeClasspath
 ./gradlew check
 ```
 
-Không tự chạy cả hai nếu repository chỉ dùng một build tool; lệnh là mẫu hướng dẫn, cần điều chỉnh theo môi trường.
+Do not run both if the repository uses only one build tool; adapt commands to your environment.
 
-### Nhiệm vụ 4 — Test hợp đồng MCP
+### Task 4 — MCP Contract Tests
 
-Dùng Inspector hoặc MCP SDK test client:
+Using Inspector or an MCP SDK test client, verify:
 
-- `initialize` trên cả HTTP và STDIO.
-- `tools/list`, `tools/call` hợp lệ và lỗi.
-- `resources/read` và `prompts/get`.
-- Unicode, `OffsetDateTime` và JSON nested.
-- `isError`/JSON-RPC errors/HTTP errors.
-- Catalog alias và callback routing.
+- `initialize` over both HTTP and STDIO.
+- Valid and invalid `tools/list` and `tools/call`.
+- `resources/read` and `prompts/get`.
+- Unicode, `OffsetDateTime`, and nested JSON.
+- `isError`, JSON-RPC errors, and HTTP errors.
+- Catalog aliases and callback routing.
 
-### Nhiệm vụ 5 — Security và resilience
+### Task 5 — Security and Resilience
 
-- Test token đúng/sai audience/expiry/scopes.
-- Test tenant A truy cập đơn tenant B.
-- Test MCP session không bypass auth.
-- Test `cancel_order` mất response sau commit + retry cùng key.
-- Test server restart/reconnect và reactive/async context nếu dùng.
-- Test logs/traces không chứa PII/secrets.
+- Test valid, wrong-audience, expired, and missing-scope tokens.
+- Test Tenant A attempting to access Tenant B's order.
+- Confirm MCP sessions cannot bypass auth.
+- Test `cancel_order` response loss after commit + same-key retry.
+- Test server restarts/reconnects and reactive/async contexts if used.
+- Confirm logs and traces contain zero PII or secrets.
 
-### Nhiệm vụ 6 — Canary và rollback
+### Task 6 — Canary and Rollback
 
-Lập kế hoạch rollout cho các thành phần nâng lệch thời điểm; đánh dấu 4 tổ hợp client/server cần kiểm. Ghi metric budgets, rollback triggers và điều kiện schema/credential compatibility.
+Design a staggered rollout across independently upgraded components; map all 4 client/server combinations to verify. Document metric budgets, rollback triggers, and schema/credential compatibility checks.
 
-### Tiêu chí đạt
+### Acceptance Criteria
 
-- Candidate được chọn từ **release notes và dependency graph thực**, không đoán version.
-- BOM quản lý versions thích hợp, không có override không rõ chủ sở hữu.
-- MCP contract và security tests PASS qua transport thực.
-- `ChatClient` vẫn nhận đúng callbacks/observations, không phụ thuộc một câu trả lời model ngẫu nhiên làm bằng chứng.
-- Tools có tác động không thực thi lặp khi timeout/reconnect.
-- Canary/rollback có thể làm mà không mất phiên/credential an toàn hoặc dữ liệu của tenants.
-- Evidence lưu cùng build artifact version/digest để tái hiện.
+- Candidate chosen from **actual release notes and dependency graphs**, never guessed.
+- BOM manages versions cleanly with zero unowned overrides.
+- MCP contract and security tests PASS over real transports.
+- `ChatClient` still receives accurate callbacks/observations without relying on random LLM text as proof.
+- Side-effecting tools never duplicate across timeouts or reconnects.
+- Canary and rollback execute without breaking sessions, credential safety, or tenant isolation.
+- Evidence is archived alongside build artifact versions/digests for reproducibility.
 
-## 30. Tổng kết và nguyên tắc ghi nhớ
+## 30. Summary and Key Takeaways
 
-**Nâng cấp Spring AI và MCP Java SDK phải dựa trên BOM, dependency graph đã resolve và release notes của đúng versions.** BOM giúp thống nhất các dependency được quản lý, nhưng không tự bảo đảm API, giao thức MCP, transport hoặc ứng dụng business tương thích.
+**Upgrading Spring AI and the MCP Java SDK must be grounded in BOMs, resolved dependency graphs, and exact-version release notes.** A BOM aligns managed dependencies, yet it never guarantees API, MCP protocol, transport, or business compatibility on its own.
 
-Trình tự đáng tin là: **lập baseline → chọn candidate có support evidence → đọc toàn bộ breaking changes → nâng dependency management tối thiểu → kiểm resolved graph → chạy contract/security/failure/performance tests → canary → rollout có rollback**.
+Follow a reliable sequence: **establish a baseline → select a supported candidate → read all intermediate breaking changes → make minimal dependency-management edits → verify the resolved graph → run contract/security/fault/performance tests → canary → roll out with a tested rollback**.
 
-Đặc biệt, cần thử `initialize`, `tools/list`, `tools/call`, resources/prompts, `content`/`structuredContent`, STDIO và Streamable HTTP theo phiên bản; kiểm `ChatClient`/`ToolCallback` độc lập với MCP Server; giữ authorization theo principal/tenant, bảo vệ secrets và idempotency khi retry. **Build thành công chỉ là một gate nhỏ trong kế hoạch nâng cấp an toàn.**
+Specifically, test `initialize`, `tools/list`, `tools/call`, resources/prompts, `content`/`structuredContent`, STDIO, and Streamable HTTP for your exact versions; verify `ChatClient`/`ToolCallback` independently from the MCP Server; preserve principal/tenant authorization, protect secrets, and enforce idempotency on retries. **A passing build is only one small gate inside a safe upgrade plan.**

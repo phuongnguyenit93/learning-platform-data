@@ -1,14 +1,14 @@
-# Bọc REST API hoặc SDK trong dịch vụ công cụ có hợp đồng rõ ràng
+# Wrapping REST APIs or SDKs in a Tool Service with a Clear Contract
 
-Một REST API hoặc SDK không nên được đưa trực tiếp cho mô hình ngôn ngữ sử dụng như một bề mặt gọi hàm tùy ý. Thay vào đó, ứng dụng nên đặt một lớp dịch vụ công cụ (tool service) ở giữa mô hình và hệ thống nghiệp vụ. Lớp này công bố một hợp đồng nhỏ, ổn định và có ý nghĩa nghiệp vụ; kiểm tra đầu vào; xác thực quyền; gọi REST API hoặc SDK bằng credential do ứng dụng quản lý; chuẩn hóa lỗi và chỉ trả về dữ liệu cần thiết.
+A REST API or SDK should not be exposed directly to a language model as an arbitrary function-calling surface. Instead, the application should place a tool service layer between the model and the business system. This layer publishes a small, stable, business-meaningful contract; validates inputs; enforces authorization; invokes the REST API or SDK using application-managed credentials; normalizes errors; and returns only the necessary data.
 
-Trong Spring AI, hợp đồng mà mô hình nhìn thấy được biểu diễn bằng `ToolDefinition` gồm tên, mô tả và JSON Schema đầu vào. Phần thực thi được biểu diễn bằng `ToolCallback`; có thể khai báo bằng `@Tool`, tạo bằng `FunctionToolCallback` hoặc `MethodToolCallback`, hoặc tự triển khai khi cần proxy một nguồn tool khác. Mô hình chỉ đề xuất tool call và arguments; chính ứng dụng chịu trách nhiệm thực thi lời gọi tới dịch vụ phía sau.
+In Spring AI, the contract seen by the model is represented by `ToolDefinition`, consisting of a name, a description, and an input JSON Schema. Execution is represented by `ToolCallback`, which can be declared with `@Tool`, built with `FunctionToolCallback` or `MethodToolCallback`, or implemented directly when you need to proxy another tool source. The model only proposes the tool call and arguments; the application itself is responsible for executing the call against the backend service.
 
-Bài viết xây dựng ví dụ tra cứu trạng thái đơn hàng qua REST API, sau đó chỉ ra cách thay gateway REST bằng SDK mà không làm thay đổi hợp đồng tool.
+This article builds an order status lookup example via a REST API, then shows how to swap the REST gateway for an SDK without changing the tool contract.
 
-## 1. Vì sao cần lớp dịch vụ công cụ?
+## 1. Why Is a Tool Service Layer Needed?
 
-Giả sử hệ thống hiện có một API:
+Suppose the system currently has an API:
 
 ~~~http
 GET /internal/v3/tenants/{tenantId}/orders/{orderId}/status
@@ -16,48 +16,48 @@ Authorization: Bearer <service-token>
 X-Region: ap-southeast-1
 ~~~
 
-Nếu đưa API này ra trực tiếp cho mô hình, mô hình phải biết nhiều chi tiết không thuộc phạm vi suy luận nghiệp vụ: endpoint nội bộ, tenant, token, header, mã trạng thái, cấu trúc phản hồi và quy tắc phân quyền. Điều này làm schema phức tạp và mở rộng bề mặt tấn công.
+If this API is exposed directly to the model, the model has to know many details outside the scope of business reasoning: internal endpoints, tenants, tokens, headers, status codes, response structures, and authorization rules. This bloats the schema and expands the attack surface.
 
-Thay vào đó, công bố một tool ở mức nghiệp vụ:
+Instead, expose a business-level tool:
 
 ~~~text
 get_order_status(orderNumber)
 ~~~
 
-Mô hình chỉ cần cung cấp mã đơn hàng. Ứng dụng tự xác định tenant và người dùng từ ngữ cảnh đã xác thực, kiểm tra quyền đọc đơn hàng, gọi API nội bộ, chuyển đổi response thành kết quả gọn và trả kết quả cho vòng hội thoại.
+The model only needs to provide the order number. The application determines the tenant and user from the authenticated context, checks read permission for the order, calls the internal API, transforms the response into a concise result, and returns that result to the conversation loop.
 
-Các lợi ích chính:
+Key benefits:
 
-- **Tách hợp đồng khỏi hạ tầng:** đổi endpoint, nhà cung cấp SDK hoặc cách xác thực mà không cần thay schema tool.
-- **Giảm quyền của mô hình:** chỉ công bố các hành động được thiết kế rõ ràng, không cho mô hình chọn URL, header hay credential.
-- **Đảm bảo quy tắc nghiệp vụ:** validation, authorization, giới hạn số lượng, trạng thái và idempotency được thực hiện trong ứng dụng.
-- **Chuẩn hóa lỗi:** chuyển lỗi HTTP hoặc exception của SDK thành lỗi nghiệp vụ an toàn.
-- **Dễ kiểm thử:** có thể kiểm tra tool service bằng fake gateway mà không cần gọi LLM hay hệ thống bên ngoài.
+- **Decouple contract from infrastructure:** Change endpoints, SDK providers, or authentication mechanisms without altering the tool schema.
+- **Reduce model privileges:** Expose only explicitly designed actions; never let the model choose URLs, headers, or credentials.
+- **Enforce business rules:** Validation, authorization, quantity limits, state checks, and idempotency are handled in the application.
+- **Normalize errors:** Translate HTTP errors or SDK exceptions into safe business errors.
+- **Easy to test:** The tool service can be tested with a fake gateway without calling an LLM or external systems.
 
-## 2. Ba hợp đồng cần phân biệt
+## 2. Three Contracts to Distinguish
 
-Một tích hợp tốt có ba lớp hợp đồng riêng:
+A solid integration has three separate contract layers:
 
-| Hợp đồng | Đối tượng sử dụng | Nội dung |
+| Contract | Consumer | Contents |
 |---|---|---|
-| Tool contract | Mô hình | Tên tool, mô tả, JSON Schema đầu vào và hình dạng kết quả |
-| Application service contract | Ứng dụng | DTO nghiệp vụ, validation, authorization, kết quả và lỗi nghiệp vụ |
-| Remote API/SDK contract | Hệ thống tích hợp | HTTP endpoint, SDK method, credential, timeout, retry và kiểu dữ liệu của nhà cung cấp |
+| Tool contract | Model | Tool name, description, input JSON Schema, and result shape |
+| Application service contract | Application | Business DTOs, validation, authorization, business results, and business errors |
+| Remote API/SDK contract | Integrated system | HTTP endpoints, SDK methods, credentials, timeouts, retries, and provider data types |
 
-Không nên để chi tiết của hợp đồng thứ ba rò rỉ vào hợp đồng thứ nhất. Ví dụ, `tenantId`, bearer token, URL tùy ý, tên class SDK hoặc mã lỗi nội bộ thường không phải là arguments mà mô hình cần tự quyết định.
+Details from the third contract should not leak into the first. For example, `tenantId`, bearer tokens, arbitrary URLs, SDK class names, or internal error codes are generally not arguments the model should decide on its own.
 
-Một kiến trúc tham khảo:
+A reference architecture:
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng] --> C[ChatClient]
-    C --> M[Mô hình: tool definition và JSON arguments]
+    U[User] --> C[ChatClient]
+    C --> M[Model: tool definition and JSON arguments]
     M --> A[ToolCallingAdvisor / ToolCallingManager]
     A --> T[Tool facade: @Tool / ToolCallback]
     T --> S[Application service]
-    S --> V[Validation và authorization]
-    V --> G[REST gateway hoặc SDK adapter]
-    G --> R[Hệ thống nghiệp vụ]
+    S --> V[Validation and authorization]
+    V --> G[REST gateway or SDK adapter]
+    G --> R[Business system]
     R --> G
     G --> S
     S --> T
@@ -66,23 +66,23 @@ flowchart TD
     M --> C
 ~~~
 
-Tool facade là adapter dành cho giao thức AI. Application service là nơi thực thi quy tắc nghiệp vụ. REST gateway hoặc SDK adapter là nơi cô lập chi tiết tích hợp bên ngoài.
+The tool facade is the adapter for the AI protocol. The application service is where business rules are enforced. The REST gateway or SDK adapter is where external integration details are isolated.
 
-## 3. Chọn cách khai báo tool trong Spring AI
+## 3. Choosing How to Declare Tools in Spring AI
 
-Spring AI cung cấp ba cách chính để tạo `ToolCallback`:
+Spring AI provides three main ways to create a `ToolCallback`:
 
-| Cách khai báo | Khi nên dùng |
+| Declaration approach | When to use |
 |---|---|
-| `@Tool` | Bạn sở hữu method và muốn khai báo trực tiếp trên lớp facade |
-| `FunctionToolCallback` | Muốn bọc một `Function`, `BiFunction`, method reference hoặc lambda |
-| `MethodToolCallback` | Cần tạo callback từ method có sẵn hoặc đăng ký động |
+| `@Tool` | You own the method and want to declare it directly on the facade class |
+| `FunctionToolCallback` | You want to wrap a `Function`, `BiFunction`, method reference, or lambda |
+| `MethodToolCallback` | You need to create a callback from an existing method or register tools dynamically |
 
-Cả ba cách đều tạo ra `ToolCallback` có thể được truyền cho `ChatClient` hoặc cơ chế điều phối tool.
+All three approaches produce a `ToolCallback` that can be passed to `ChatClient` or the tool orchestration mechanism.
 
-### `@Tool`: lựa chọn mặc định cho facade
+### `@Tool`: the default choice for a facade
 
-Dùng `@Tool` khi lớp tool do ứng dụng kiểm soát:
+Use `@Tool` when the tool class is controlled by the application:
 
 ~~~java
 @Component
@@ -97,13 +97,13 @@ public class OrderTools {
     @Tool(
         name = "get_order_status",
         description = """
-            Tra cứu trạng thái hiện tại của một đơn hàng mà người dùng
-            được phép xem. Dùng khi người dùng hỏi đơn hàng đang ở bước nào.
-            Chỉ nhận mã đơn hàng; không dùng tool này để hủy hoặc sửa đơn.
+            Look up the current status of an order that the user is
+            allowed to view. Use when the user asks what step an order is at.
+            Accepts only an order number; do not use this tool to cancel or modify an order.
             """
     )
     public OrderStatusResult getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng, ví dụ ORD-8F31A2")
+            @ToolParam(description = "Order number, e.g. ORD-8F31A2")
             String orderNumber,
             ToolContext toolContext) {
 
@@ -121,9 +121,9 @@ public class OrderTools {
 }
 ~~~
 
-`ToolContext` có kiểu `org.springframework.ai.chat.model.ToolContext`. Tham số này dành cho dữ liệu thực thi nội bộ, không phải argument do mô hình tạo ra. Đưa nó vào method giúp facade nhận được ngữ cảnh đã được ứng dụng gắn vào request.
+`ToolContext` has the type `org.springframework.ai.chat.model.ToolContext`. This parameter is meant for internal execution data, not an argument generated by the model. Including it in the method lets the facade receive the context attached to the request by the application.
 
-Khi tạo `ChatClient` hoặc gửi prompt, truyền actor được suy ra từ principal đã xác thực:
+When building the `ChatClient` or sending a prompt, pass the actor derived from the authenticated principal:
 
 ~~~java
 ActorContext actor = actorContextFactory.from(authentication);
@@ -135,11 +135,11 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-`authentication` ở ví dụ là danh tính do Spring Security xác thực trong ứng dụng. Không lấy `actor`, `tenantId`, role hoặc quyền từ nội dung prompt hay từ JSON arguments mà mô hình sinh ra.
+In this example, `authentication` is the identity authenticated by Spring Security in the application. Do not take `actor`, `tenantId`, roles, or permissions from the prompt content or from JSON arguments generated by the model.
 
-### `FunctionToolCallback`: khi muốn bọc function hoặc SDK method
+### `FunctionToolCallback`: when wrapping a function or SDK method
 
-Nếu tool phù hợp với một function có input/output kiểu rõ ràng, có thể tạo callback bằng builder:
+If a tool fits a function with strongly typed input and output, you can build the callback using the builder:
 
 ~~~java
 @Bean
@@ -154,28 +154,28 @@ ToolCallback getOrderStatusTool(OrderApplicationService orderService) {
                 )
         )
         .description(
-            "Tra cứu trạng thái đơn hàng mà người dùng hiện tại được phép xem."
+            "Look up the status of an order that the current user is allowed to view."
         )
         .inputType(OrderStatusQuery.class)
         .build();
 }
 ~~~
 
-`inputType(...)` cung cấp kiểu Java để Spring AI sinh JSON Schema. Với function có nhu cầu nhận `ToolContext`, dùng overload nhận `BiFunction` như ví dụ trên.
+`inputType(...)` supplies the Java type so Spring AI can generate the JSON Schema. For functions that need `ToolContext`, use the overload accepting a `BiFunction` as shown above.
 
-### Khi nào tự triển khai `ToolCallback`?
+### When to implement `ToolCallback` directly?
 
-Chỉ nên implement trực tiếp `ToolCallback` khi cần kiểm soát đầy đủ `ToolDefinition`, cách parse input, gọi nguồn tool từ xa hoặc cách chuyển đổi kết quả. Một REST API thông thường không bắt buộc phải có callback tùy chỉnh: một facade `@Tool` gọi application service rồi tới REST gateway thường dễ bảo trì hơn.
+Only implement `ToolCallback` directly when you need full control over `ToolDefinition`, input parsing, invoking a remote tool source, or result conversion. A typical REST API does not require a custom callback: a `@Tool` facade calling an application service and then a REST gateway is usually easier to maintain.
 
-## 4. Thiết kế tool contract nhỏ và rõ
+## 4. Designing a Small, Clear Tool Contract
 
-`ToolDefinition` là hợp đồng mà mô hình nhìn thấy. Nó gồm:
+`ToolDefinition` is the contract the model sees. It consists of:
 
-- `name`: tên duy nhất trong tập tool được cung cấp cho một request.
-- `description`: tool làm gì, dùng trong tình huống nào và có giới hạn gì.
-- `inputSchema`: JSON Schema mô tả arguments.
+- `name`: a unique name within the set of tools provided for a request.
+- `description`: what the tool does, when to use it, and what limitations apply.
+- `inputSchema`: a JSON Schema describing the arguments.
 
-Ví dụ, tool tra cứu trạng thái đơn hàng chỉ cần một mã đơn:
+For example, an order status lookup tool only needs one order number:
 
 ~~~json
 {
@@ -183,7 +183,7 @@ Ví dụ, tool tra cứu trạng thái đơn hàng chỉ cần một mã đơn:
   "properties": {
     "orderNumber": {
       "type": "string",
-      "description": "Mã đơn hàng, ví dụ ORD-8F31A2"
+      "description": "Order number, e.g. ORD-8F31A2"
     }
   },
   "required": ["orderNumber"],
@@ -191,27 +191,27 @@ Ví dụ, tool tra cứu trạng thái đơn hàng chỉ cần một mã đơn:
 }
 ~~~
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-1. **Dùng ngôn ngữ nghiệp vụ.** `get_order_status` dễ hiểu hơn `invokeOrderStatusEndpoint`.
-2. **Mô tả cả mục đích và giới hạn.** Nêu khi nào nên gọi, dữ liệu nào được phép truyền và hành động nào tool không thực hiện.
-3. **Chỉ công bố input cần thiết.** Không đưa URL, HTTP method, header, bearer token, câu SQL hoặc tên tenant vào schema.
-4. **Phân biệt bắt buộc và tùy chọn.** Đừng đánh dấu một trường là required nếu mô hình không thể biết giá trị đó.
-5. **Dùng kiểu và miền giá trị có giới hạn.** Ưu tiên enum, số có min/max, chuỗi có format hoặc record có field cụ thể thay cho `Map<String, Object>` tùy ý.
-6. **Đặt tên ổn định và duy nhất.** Không dùng cùng tên cho hai callback có ý nghĩa hoặc quyền khác nhau.
-7. **Giữ schema tương thích.** Thêm field tùy chọn thường ít phá vỡ hơn việc đổi tên hoặc đổi ý nghĩa field bắt buộc.
+1. **Use business language.** `get_order_status` is clearer than `invokeOrderStatusEndpoint`.
+2. **Describe both purpose and limitations.** State when to call it, what data may be passed, and what actions the tool does not perform.
+3. **Expose only required inputs.** Do not put URLs, HTTP methods, headers, bearer tokens, SQL statements, or tenant names in the schema.
+4. **Distinguish required from optional.** Do not mark a field as required if the model cannot know that value.
+5. **Use constrained types and value domains.** Prefer enums, numbers with min/max, formatted strings, or records with explicit fields over an arbitrary `Map<String, Object>`.
+6. **Keep names stable and unique.** Do not reuse the same name for two callbacks with different semantics or permissions.
+7. **Keep the schema compatible.** Adding an optional field is usually less breaking than renaming or changing the meaning of a required field.
 
-Spring AI sinh JSON Schema từ tham số method hoặc kiểu input của function. `@ToolParam` có thể cung cấp mô tả và trạng thái required; mặc định các tham số là bắt buộc. Có thể dùng `@Nullable` hoặc các annotation được hỗ trợ để biểu thị trường tùy chọn.
+Spring AI generates the JSON Schema from method parameters or the function's input type. `@ToolParam` can provide a description and required flag; by default, parameters are required. You can use `@Nullable` or supported annotations to indicate optional fields.
 
-Ví dụ một tham số tùy chọn:
+Example of an optional parameter:
 
 ~~~java
-@Tool(description = "Tìm đơn hàng theo mã và trạng thái tùy chọn")
+@Tool(description = "Search orders by code and optional status")
 public List<OrderSummary> searchOrders(
-        @ToolParam(description = "Mã đơn hàng hoặc một phần mã")
+        @ToolParam(description = "Order number or partial code")
         String query,
         @ToolParam(
-            description = "Chỉ lấy đơn hàng ở trạng thái này",
+            description = "Return only orders in this status",
             required = false
         )
         OrderStatus status) {
@@ -219,13 +219,13 @@ public List<OrderSummary> searchOrders(
 }
 ~~~
 
-Không dựa vào JSON Schema để thay thế validation ở server. Schema giúp mô hình tạo input đúng hơn; client vẫn có thể gửi JSON sai, model có thể đoán sai, và các quy tắc nghiệp vụ vẫn phải được kiểm tra trong ứng dụng.
+Do not rely on JSON Schema as a substitute for server-side validation. The schema helps the model produce better inputs; clients can still send invalid JSON, the model can guess wrong, and business rules must still be checked in the application.
 
-## 5. Đặt validation và authorization trong application service
+## 5. Placing Validation and Authorization in the Application Service
 
-Tool facade không nên là nơi duy nhất kiểm tra dữ liệu hoặc quyền. Hãy đặt các quy tắc có thể tái sử dụng trong application service để REST gateway, SDK adapter, controller và tool đều dùng cùng một chính sách.
+The tool facade should not be the only place checking data or permissions. Put reusable rules in the application service so REST gateways, SDK adapters, controllers, and tools all share the same policy.
 
-Ví dụ DTO và ngữ cảnh:
+Example DTOs and context:
 
 ~~~java
 public record OrderStatusQuery(
@@ -247,7 +247,7 @@ public record OrderStatusResult(
 ) {}
 ~~~
 
-Application service kiểm tra input, quyền và sau đó mới gọi gateway:
+The application service validates the input, checks permissions, and only then calls the gateway:
 
 ~~~java
 @Service
@@ -279,7 +279,7 @@ public class OrderApplicationService {
 
         if (!violations.isEmpty()) {
             throw new InvalidToolInputException(
-                "Mã đơn hàng không hợp lệ."
+                "Invalid order number."
             );
         }
 
@@ -299,15 +299,15 @@ public class OrderApplicationService {
 }
 ~~~
 
-Trong ví dụ, `Validator` được gọi rõ ràng. Không giả định rằng việc khai báo `@NotBlank`, `@Pattern` hoặc `@Valid` trên một method tool tự động kích hoạt toàn bộ cơ chế validation của Spring MVC.
+In this example, `Validator` is invoked explicitly. Do not assume that placing `@NotBlank`, `@Pattern`, or `@Valid` on a tool method automatically triggers Spring MVC's full validation mechanism.
 
-Authorization phải kiểm tra quyền trên tài nguyên cụ thể. Việc người dùng đã đăng nhập hoặc được phép dùng tool không đồng nghĩa họ được phép đọc mọi đơn hàng. Với dữ liệu đa tenant, luôn ràng buộc truy vấn theo tenant đã xác thực và kiểm tra quyền ở application service hoặc dịch vụ nghiệp vụ có thẩm quyền.
+Authorization must check permissions on the specific resource. The fact that a user is logged in or allowed to use the tool does not mean they are allowed to read every order. For multi-tenant data, always scope queries by the authenticated tenant and verify permissions in the application service or an authoritative business service.
 
-`ToolContext` là phương tiện truyền ngữ cảnh, không phải cơ chế xác thực. Chỉ đưa vào đó giá trị do server tạo ra từ principal, session hoặc credential store. Không cho mô hình tự chọn `subjectId`, `tenantId`, danh sách role hay token.
+`ToolContext` is a mechanism for passing context, not an authentication mechanism. Only put values in it that the server derived from a principal, session, or credential store. Do not let the model choose `subjectId`, `tenantId`, role lists, or tokens.
 
-## 6. Bọc REST API bằng gateway có kiểu dữ liệu
+## 6. Wrapping a REST API with a Typed Gateway
 
-Không để `@Tool` gọi `RestClient` trực tiếp. Tạo một gateway chuyên trách cho API bên ngoài:
+Do not let `@Tool` call `RestClient` directly. Create a dedicated gateway for the external API:
 
 ~~~java
 public interface OrderGateway {
@@ -315,7 +315,7 @@ public interface OrderGateway {
 }
 ~~~
 
-Cấu hình `RestClient` với base URL cố định do ứng dụng quản lý:
+Configure `RestClient` with a fixed base URL managed by the application:
 
 ~~~java
 @Configuration
@@ -333,7 +333,7 @@ class OrderApiConfiguration {
 }
 ~~~
 
-Gateway chuyển lời gọi nghiệp vụ thành HTTP request:
+The gateway translates the business call into an HTTP request:
 
 ~~~java
 @Component
@@ -381,23 +381,23 @@ public class RestOrderGateway implements OrderGateway {
 }
 ~~~
 
-Đây là ví dụ minh họa; `OrderApiProperties`, các exception và DTO response là kiểu của ứng dụng. Cấu hình thật cần thiết lập request factory, connect/read timeout, TLS, credential và interceptor phù hợp với hạ tầng.
+This is an illustrative example; `OrderApiProperties`, the exceptions, and the response DTO are application-defined types. A production configuration should set up an appropriate request factory, connect/read timeouts, TLS, credentials, and interceptors for your infrastructure.
 
-`RestClient` là HTTP client đồng bộ, có API fluent và chuyển đổi request/response sang kiểu Java. Khi cần kiểm soát status cụ thể, `retrieve().onStatus(...)` cho phép chuyển HTTP error thành exception của ứng dụng. Mặc định `RestClient` ném `RestClientException` cho response 4xx/5xx.
+`RestClient` is a synchronous HTTP client with a fluent API that converts requests and responses to Java types. When you need fine-grained status handling, `retrieve().onStatus(...)` lets you map HTTP errors to application exceptions. By default, `RestClient` throws `RestClientException` for 4xx/5xx responses.
 
-Một số lưu ý khi bọc REST:
+A few guidelines when wrapping REST:
 
-- Base URL phải đến từ cấu hình tin cậy, không phải argument do model cung cấp.
-- Dùng URI template và path variable đã được validate; tránh nối chuỗi URL tùy ý.
-- Credential được lấy từ OAuth2 authorized client, secret manager hoặc cơ chế service-to-service; không đặt token trong tool schema.
-- Nếu cần truyền tenant xuống API, dùng tenant đã được xác thực và đã qua kiểm tra quyền.
-- Chuyển response từ API sang DTO nội bộ; không trả toàn bộ raw response nếu chứa PII, token, debug field hoặc metadata nội bộ.
+- The base URL must come from trusted configuration, not an argument supplied by the model.
+- Use URI templates and validated path variables; avoid arbitrary URL string concatenation.
+- Credentials should be obtained from an OAuth2 authorized client, secret manager, or service-to-service mechanism; never place tokens in the tool schema.
+- If a tenant must be passed down to the API, use the authenticated and authorized tenant.
+- Map the API response to an internal DTO; do not return the entire raw response if it contains PII, tokens, debug fields, or internal metadata.
 
-### Dùng HTTP Service Client thay vì viết từng request
+### Using an HTTP Service Client instead of writing individual requests
 
-Nếu API có nhiều endpoint và hợp đồng ổn định, Spring Framework cho phép khai báo Java interface bằng `@HttpExchange`, `@GetExchange`, `@PostExchange` và tạo proxy bằng `HttpServiceProxyFactory`. Proxy có thể dùng `RestClient`, `WebClient` hoặc `RestTemplate` làm transport.
+If an API has many endpoints and a stable contract, Spring Framework allows you to declare a Java interface using `@HttpExchange`, `@GetExchange`, `@PostExchange` and generate a proxy with `HttpServiceProxyFactory`. The proxy can use `RestClient`, `WebClient`, or `RestTemplate` as its transport.
 
-Lợi ích là application service gọi một Java interface có kiểu dữ liệu thay vì thao tác trực tiếp với URL và HTTP headers. Lớp tool facade vẫn không đổi:
+The benefit is that the application service calls a typed Java interface rather than dealing directly with URLs and HTTP headers. The tool facade layer remains unchanged:
 
 ~~~text
 @Tool facade
@@ -406,11 +406,11 @@ Lợi ích là application service gọi một Java interface có kiểu dữ li
             -> REST endpoint
 ~~~
 
-## 7. Bọc SDK của nhà cung cấp theo cùng một cách
+## 7. Wrapping a Vendor SDK the Same Way
 
-Khi hệ thống tích hợp có SDK Java, hãy giữ SDK ở phía sau một adapter. Không expose trực tiếp tất cả method, class hoặc exception của SDK cho mô hình.
+When the integrated system provides a Java SDK, keep the SDK behind an adapter. Do not expose all SDK methods, classes, or exceptions directly to the model.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface PaymentGateway {
@@ -448,79 +448,79 @@ public class VendorPaymentGateway implements PaymentGateway {
 }
 ~~~
 
-Application service không nên phụ thuộc trực tiếp vào kiểu trả về của vendor SDK. Gateway chịu trách nhiệm:
+The application service should not depend directly on the vendor SDK's return types. The gateway is responsible for:
 
-- Chuyển DTO nghiệp vụ thành request của SDK.
-- Chọn đúng credential và tenant scope.
-- Chuẩn hóa kiểu dữ liệu, timezone, tiền tệ và enum.
-- Chuyển exception riêng của vendor thành exception của ứng dụng.
-- Che giấu thông tin nội bộ không cần thiết trong kết quả.
-- Cô lập thay đổi phiên bản SDK khỏi tool contract.
+- Converting business DTOs into SDK requests.
+- Selecting the proper credentials and tenant scope.
+- Normalizing data types, time zones, currencies, and enums.
+- Translating vendor-specific exceptions into application exceptions.
+- Hiding unnecessary internal details in the result.
+- Isolating SDK version changes from the tool contract.
 
-Nhờ vậy, khi chuyển từ REST sang SDK hoặc thay nhà cung cấp, `@Tool` và JSON Schema có thể giữ nguyên.
+As a result, when switching from REST to an SDK or changing vendors, `@Tool` and the JSON Schema can stay the same.
 
-## 8. Xử lý lỗi từ REST API hoặc SDK
+## 8. Handling Errors from REST APIs or SDKs
 
-Không nên để exception thô của thư viện HTTP hoặc SDK truyền thẳng về mô hình. Hãy chuyển lỗi theo nhóm nghiệp vụ và quyết định ứng dụng nên tiếp tục hay dừng:
+Raw HTTP client or SDK exceptions should not propagate straight to the model. Categorize errors into business groups and decide whether the application should continue or stop:
 
-| Nguồn lỗi | Cách chuẩn hóa gợi ý | Có nên retry? |
+| Error source | Suggested normalization | Should retry? |
 |---|---|---|
-| Input sai format hoặc thiếu field | `InvalidToolInputException` với thông báo ngắn | Không |
-| Không tìm thấy tài nguyên | `OrderNotFoundException` | Không |
-| Người dùng không có quyền | `AccessDeniedException` hoặc lỗi từ chối chung | Không |
-| API từ chối request 4xx | `UpstreamRejectedException` | Thường không |
-| API giới hạn tốc độ 429 | `UpstreamRateLimitException` | Có thể, theo `Retry-After` và ngân sách |
-| Timeout hoặc lỗi mạng tạm thời | `UpstreamTimeoutException` | Có thể nếu thao tác an toàn |
-| API 5xx | `UpstreamUnavailableException` | Có thể với retry giới hạn |
+| Malformed input or missing field | `InvalidToolInputException` with a short message | No |
+| Resource not found | `OrderNotFoundException` | No |
+| User lacks permission | `AccessDeniedException` or generic denial error | No |
+| API rejects 4xx request | `UpstreamRejectedException` | Usually no |
+| API rate limit 429 | `UpstreamRateLimitException` | Possibly, honoring `Retry-After` and budget |
+| Timeout or transient network error | `UpstreamTimeoutException` | Possibly, if the operation is safe |
+| API 5xx | `UpstreamUnavailableException` | Possibly, with bounded retries |
 
-### Quy tắc retry
+### Retry rules
 
-- Chỉ retry lỗi có khả năng tạm thời, với số lần và tổng thời gian chờ có giới hạn.
-- Dùng exponential backoff và jitter; tôn trọng `Retry-After` nếu dịch vụ cung cấp.
-- GET thường có thể retry, nhưng vẫn phải xem xét semantics của API.
-- Không retry POST/PUT/PATCH có side effect nếu không có cơ chế idempotency rõ ràng.
-- Với thao tác tạo thanh toán, hoàn tiền, đặt hàng hoặc gửi thông báo, tạo idempotency key ở phía server và lưu trạng thái thực thi để một lần retry không tạo hành động trùng.
-- Timeout của HTTP client phải phù hợp với timeout tổng của tool và vòng gọi model. Không để một tool chờ vô hạn.
+- Only retry errors that are likely transient, with bounded retry counts and total wait time.
+- Use exponential backoff with jitter; honor `Retry-After` if the service provides it.
+- GET requests are usually retryable, though you must still consider the API's semantics.
+- Do not retry POST/PUT/PATCH requests with side effects unless there is an explicit idempotency mechanism.
+- For operations that create payments, refunds, orders, or send notifications, generate an idempotency key on the server and persist execution state so a retry does not cause duplicate actions.
+- HTTP client timeouts must fit within the overall tool and model-call timeout budget. Never let a tool wait indefinitely.
 
-### Không tiết lộ lỗi nội bộ cho mô hình
+### Do not leak internal errors to the model
 
-Spring AI bọc lỗi thực thi thành `ToolExecutionException` và chuyển cho `ToolExecutionExceptionProcessor`. Processor có thể chuyển thông báo lỗi thành tool result để mô hình phản hồi, hoặc ném exception ra caller.
+Spring AI wraps execution errors in `ToolExecutionException` and passes them to `ToolExecutionExceptionProcessor`. The processor can either convert the error message into a tool result for the model to respond to, or throw the exception back to the caller.
 
-Theo mặc định trong Spring AI 2.1.0, `DefaultToolExecutionExceptionProcessor` gửi message của `RuntimeException` về mô hình; checked exception và `Error` được ném lại. Có thể cấu hình `spring.ai.tools.throw-exception-on-error=true` để yêu cầu lỗi được ném cho caller xử lý.
+By default in Spring AI 2.1.0, `DefaultToolExecutionExceptionProcessor` sends the message of a `RuntimeException` back to the model; checked exceptions and `Error` are rethrown. You can configure `spring.ai.tools.throw-exception-on-error=true` to require errors to be thrown to the caller for handling.
 
-Vì vậy, không đặt raw HTTP body, stack trace, SQL, hostname nội bộ, token hoặc thông tin debug trong message của exception. Hãy dùng thông báo đã chuẩn hóa như:
+Therefore, do not put raw HTTP bodies, stack traces, SQL, internal hostnames, tokens, or debug details in exception messages. Use normalized messages such as:
 
 ~~~json
 {
   "ok": false,
   "code": "ORDER_SERVICE_UNAVAILABLE",
-  "message": "Dịch vụ đơn hàng tạm thời không khả dụng. Vui lòng thử lại sau."
+  "message": "The order service is temporarily unavailable. Please try again later."
 }
 ~~~
 
-Với lỗi phân quyền, tránh tiết lộ đơn hàng có tồn tại hay không nếu chính sách bảo mật không cho phép. Một lỗi từ chối chung có thể phù hợp hơn.
+For authorization errors, avoid revealing whether an order exists if security policy forbids it. A generic denial error may be more appropriate.
 
-## 9. Bảo vệ tool có side effect
+## 9. Protecting Tools with Side Effects
 
-Các tool đọc dữ liệu và các tool thay đổi trạng thái không có cùng mức rủi ro. Có thể chia nhóm:
+Read-only tools and state-mutating tools do not carry the same risk. They can be grouped as follows:
 
-| Nhóm | Ví dụ | Kiểm soát |
+| Category | Examples | Controls |
 |---|---|---|
-| Read-only | Tra cứu đơn hàng, xem trạng thái thanh toán | Authorization theo tài nguyên, giới hạn kết quả |
-| Reversible write | Cập nhật ghi chú, đổi lịch hẹn | Authorization, validation, audit |
-| High-impact write | Hủy đơn, hoàn tiền, chuyển tiền | Authorization chặt, idempotency, xác nhận người dùng |
-| Irreversible/destructive | Xóa dữ liệu, đóng tài khoản | Phê duyệt rõ ràng, audit và chính sách riêng |
+| Read-only | Order lookup, payment status check | Resource-level authorization, result limits |
+| Reversible write | Updating notes, rescheduling appointments | Authorization, validation, audit |
+| High-impact write | Canceling an order, issuing a refund, transferring funds | Strict authorization, idempotency, user confirmation |
+| Irreversible/destructive | Deleting data, closing an account | Explicit approval, audit, and dedicated policies |
 
-Spring AI 2.1.0 hỗ trợ đánh dấu tool cần xác nhận bằng `requiresConfirmation = true`:
+Spring AI 2.1.0 supports marking tools that require confirmation with `requiresConfirmation = true`:
 
 ~~~java
 @Tool(
     name = "cancel_order",
-    description = "Hủy đơn hàng khi người dùng có quyền và đã xác nhận.",
+    description = "Cancel an order when the user has permission and has confirmed.",
     requiresConfirmation = true
 )
 public CancellationResult cancelOrder(
-        @ToolParam(description = "Mã đơn hàng cần hủy")
+        @ToolParam(description = "Order number to cancel")
         String orderNumber,
         ToolContext toolContext) {
     ActorContext actor = requireActor(toolContext);
@@ -528,70 +528,70 @@ public CancellationResult cancelOrder(
 }
 ~~~
 
-Cơ chế confirmation giúp vòng tool calling tạm dừng để ứng dụng thu thập quyết định allow/deny trước khi thực thi. Tuy nhiên, confirmation không thay thế authorization: ứng dụng vẫn phải xác thực người phê duyệt và kiểm tra quyền đối với tài nguyên. Không coi việc mô hình yêu cầu gọi tool là sự đồng ý của người dùng.
+The confirmation mechanism pauses the tool-calling loop so the application can collect an allow/deny decision before executing. However, confirmation does not replace authorization: the application must still authenticate the approver and verify permissions on the resource. Do not treat a model's request to call a tool as user consent.
 
-## 10. Trả kết quả có cấu trúc và vừa đủ
+## 10. Returning Structured and Minimal Results
 
-Kết quả tool thường được chuyển thành chuỗi để gửi lại cho mô hình. Spring AI dùng `ToolCallResultConverter`; converter mặc định dùng Jackson để serialize object.
+Tool results are typically serialized to a string to send back to the model. Spring AI uses `ToolCallResultConverter`; the default converter uses Jackson to serialize objects.
 
-Ưu tiên trả DTO nhỏ, có tên field rõ nghĩa:
+Prefer returning a small DTO with clear field names:
 
 ~~~json
 {
   "orderNumber": "ORD-8F31A2",
   "status": "IN_TRANSIT",
   "lastUpdated": "2026-11-27T08:30:00Z",
-  "nextStep": "Đơn hàng đang được vận chuyển đến địa chỉ nhận."
+  "nextStep": "The order is being shipped to the delivery address."
 }
 ~~~
 
-Không trả nguyên object domain hoặc response vendor nếu nó có hàng chục field không liên quan. Một tool tra cứu trạng thái không cần trả toàn bộ lịch sử giao dịch, thông tin thanh toán, địa chỉ đầy đủ hoặc dữ liệu cá nhân khác.
+Do not return an entire domain object or vendor response if it contains dozens of irrelevant fields. A status lookup tool does not need to return full transaction history, payment details, full street addresses, or other personal data.
 
-Các nguyên tắc cho output:
+Guidelines for output:
 
-- Chỉ trả field cần để mô hình trả lời câu hỏi.
-- Dùng enum hoặc mã trạng thái ổn định, kèm mô tả dễ hiểu nếu cần.
-- Chuẩn hóa timezone và định dạng ngày giờ.
-- Giới hạn kích thước danh sách, phân trang và độ dài chuỗi.
-- Không trả secret, bearer token, session cookie, stack trace hoặc internal ID không cần thiết.
-- Nếu kết quả quá lớn, trả summary và một handle an toàn để ứng dụng có thể lấy chi tiết ở bước riêng.
+- Return only the fields needed for the model to answer the question.
+- Use enums or stable status codes, accompanied by a clear description if needed.
+- Normalize time zones and date-time formats.
+- Limit list sizes, paginate, and cap string lengths.
+- Never return secrets, bearer tokens, session cookies, stack traces, or unnecessary internal IDs.
+- If a result is too large, return a summary and a safe handle so the application can fetch details in a separate step.
 
-`returnDirect = true` chỉ phù hợp khi kết quả tool chính là đầu ra mong muốn và không cần mô hình tổng hợp thêm. Với kết quả cần giải thích hoặc kết hợp với ngữ cảnh hội thoại, để tool result quay lại mô hình là lựa chọn thông thường.
+`returnDirect = true` is only appropriate when the tool result itself is the desired output and no further synthesis by the model is needed. For results that need explanation or integration with conversation context, returning the tool result to the model is the standard choice.
 
-## 11. REST client đồng bộ, SDK bất đồng bộ và giới hạn kiểu trả về
+## 11. Synchronous REST Clients, Asynchronous SDKs, and Return Type Limits
 
-`RestClient` phù hợp với một tool đồng bộ có request/response rõ ràng. `WebClient` hỗ trợ I/O non-blocking, reactive và streaming; tuy nhiên không nên giả định một method tool có thể trả mọi kiểu reactive hoặc future.
+`RestClient` fits a synchronous tool with a clear request/response flow. `WebClient` supports non-blocking I/O, reactive flows, and streaming; however, you should not assume a tool method can return any reactive or future type.
 
-Với `MethodToolCallback`, Spring AI không hỗ trợ `Optional`, `CompletableFuture`, `Future`, `Mono`, `Flux`, `Flow` hoặc functional types làm kiểu tham số/return value của method tool. Các kiểu này không được chuyển thành schema hoặc kết quả tool theo cách method callback mong đợi.
+With `MethodToolCallback`, Spring AI does not support `Optional`, `CompletableFuture`, `Future`, `Mono`, `Flux`, `Flow`, or functional types as parameter or return types of a tool method. These types are not converted into schemas or tool results the way method callbacks expect.
 
-Nếu SDK hoặc API chỉ cung cấp reactive result:
+If an SDK or API only provides reactive results:
 
-- Có thể tạo adapter đồng bộ có timeout hữu hạn nếu kiến trúc cho phép và không block event-loop.
-- Nếu tác vụ kéo dài, tách thành hai tool: `submit_operation` trả `operationId`, và `get_operation_status` truy vấn trạng thái.
-- Nếu cần streaming tiến độ, dùng một workflow hoặc endpoint SSE/WebSocket riêng cho ứng dụng thay vì cố serialize `Flux` thành tool result.
-- Không gọi `.block()` tùy tiện trên reactive event-loop.
+- You can build a synchronous adapter with a bounded timeout if the architecture permits it and it does not block an event loop.
+- For long-running tasks, split into two tools: `submit_operation` returning an `operationId`, and `get_operation_status` querying the status.
+- If progress streaming is needed, use a dedicated workflow or SSE/WebSocket endpoint for the application instead of trying to serialize a `Flux` into a tool result.
+- Do not call `.block()` indiscriminately on a reactive event loop.
 
-Hãy chọn mô hình thực thi dựa trên bản chất của SDK và cách ứng dụng chạy; không chỉ dựa vào việc một kiểu Java có thể biên dịch.
+Choose the execution model based on the nature of the SDK and how the application runs—not simply on whether a Java type compiles.
 
-## 12. Kiểm thử hợp đồng từ tool tới dịch vụ ngoài
+## 12. Testing the Contract from Tool to External Service
 
-Kiểm thử nên bao phủ cả hợp đồng mà mô hình nhìn thấy và hành vi thật của ứng dụng.
+Tests should cover both the contract the model sees and the actual behavior of the application.
 
-| Lớp kiểm thử | Điều cần xác minh |
+| Test layer | What to verify |
 |---|---|
-| Tool definition | Tên duy nhất, mô tả rõ, schema đúng và không chứa field nhạy cảm |
-| Input validation | Chuỗi rỗng, sai format, giá trị vượt giới hạn đều bị từ chối |
-| ToolContext | Actor/tenant lấy từ context server; thiếu context thì không gọi API |
-| Authorization | Người dùng tenant A không đọc hoặc sửa tài nguyên tenant B |
-| Application service | Chỉ gọi gateway sau khi input và quyền hợp lệ |
-| REST gateway | URL, method, header, serialization và mapping status đúng |
-| SDK adapter | Mapping input/output và exception vendor đúng |
-| Retry/idempotency | Timeout không gây side effect trùng |
-| Result conversion | Kết quả là JSON gọn, không chứa secret hoặc dữ liệu thừa |
-| Tool confirmation | Tool rủi ro cao phải chờ quyết định hợp lệ |
-| Integration | Tool call đi qua ChatClient và trả kết quả theo đúng contract |
+| Tool definition | Unique name, clear description, accurate schema, and no sensitive fields |
+| Input validation | Empty strings, malformed inputs, and out-of-range values are rejected |
+| ToolContext | Actor/tenant comes from server context; missing context prevents API calls |
+| Authorization | A user in tenant A cannot read or modify resources in tenant B |
+| Application service | Calls the gateway only after input and permissions are valid |
+| REST gateway | Correct URL, method, headers, serialization, and status mapping |
+| SDK adapter | Correct input/output mapping and vendor exception translation |
+| Retry/idempotency | Timeouts do not cause duplicate side effects |
+| Result conversion | Output is concise JSON without secrets or extraneous data |
+| Tool confirmation | High-risk tools wait for a valid decision |
+| Integration | Tool call flows through `ChatClient` and returns results matching the contract |
 
-Một unit test cho application service có thể dùng gateway giả:
+A unit test for the application service can use a mock gateway:
 
 ~~~java
 @Test
@@ -610,51 +610,50 @@ void deniesAccessBeforeCallingGateway() {
 }
 ~~~
 
-Đây là ví dụ minh họa với `requireCanReadOrder(...)` ném exception khi người dùng không có quyền. Điều quan trọng là kiểm tra rằng gateway không bị gọi khi quyền bị từ chối.
+This is an illustrative example where `requireCanReadOrder(...)` throws an exception when the user lacks permission. The key point is verifying that the gateway is never called when access is denied.
 
-Nên có thêm contract test cho `ToolCallback.getToolDefinition()` hoặc callback được sinh từ `@Tool`: xác minh tên, mô tả, JSON Schema, trường required và các giá trị enum. Với REST gateway, dùng HTTP stub như MockRestServiceServer hoặc WireMock để kiểm tra mapping status, timeout và payload. Với SDK, mock interface adapter thay vì mock mọi class nội bộ của vendor.
+You should also add contract tests for `ToolCallback.getToolDefinition()` or callbacks generated from `@Tool`: verify the name, description, JSON Schema, required fields, and enum values. For the REST gateway, use an HTTP stub such as `MockRestServiceServer` or WireMock to test status mapping, timeouts, and payloads. For an SDK, mock the adapter interface rather than mocking every internal vendor class.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Thiết kế sai | Rủi ro | Cách thay thế |
+| Anti-pattern | Risk | Alternative |
 |---|---|---|
-| Cho mô hình truyền URL hoặc host tùy ý | SSRF, gọi nhầm dịch vụ nội bộ | Cố định base URL trong cấu hình |
-| Cho mô hình truyền bearer token hoặc header tùy ý | Rò rỉ credential và giả mạo danh tính | Credential do server quản lý |
-| Cho mô hình tự truyền tenant/user ID | Truy cập chéo tenant | Lấy actor từ `ToolContext` do server tạo |
-| Gọi SDK trực tiếp từ `@Tool` | Facade dính chặt vendor, khó test | Application service và gateway adapter |
-| Trả raw response của API | Lộ PII và tăng token | Map sang DTO kết quả tối thiểu |
-| Chỉ dựa vào JSON Schema | Input không hợp lệ vẫn có thể đến runtime | Validate lại trong application service |
-| Dùng một tool tổng quát với `operation` và `payload` tùy ý | Hợp đồng mơ hồ, quyền khó kiểm soát | Tách tool theo hành động nghiệp vụ |
-| Retry mọi exception | Tạo side effect trùng hoặc làm quá tải hệ thống | Phân loại lỗi và dùng idempotency |
-| Dùng tool calling như authorization | Model có thể yêu cầu hành động trái quyền | Kiểm tra quyền tại mỗi lần thực thi |
-| Trả `Mono`/`CompletableFuture` từ method tool | Kết quả không được serialize như mong muốn | Trả DTO đồng bộ hoặc dùng job workflow |
+| Letting the model pass arbitrary URLs or hosts | SSRF, calling unintended internal services | Fix the base URL in configuration |
+| Letting the model pass bearer tokens or arbitrary headers | Credential leakage and identity spoofing | Manage credentials on the server |
+| Letting the model pass tenant/user IDs directly | Cross-tenant access | Derive the actor from server-created `ToolContext` |
+| Calling the SDK directly from `@Tool` | Facade tightly coupled to vendor, hard to test | Use an application service and gateway adapter |
+| Returning raw API responses | PII exposure and wasted tokens | Map to a minimal result DTO |
+| Relying solely on JSON Schema | Invalid inputs can still reach runtime | Re-validate in the application service |
+| Using one generic tool with arbitrary `operation` and `payload` | Ambiguous contract, hard to enforce permissions | Split tools by business action |
+| Retrying every exception | Duplicate side effects or system overload | Classify errors and use idempotency |
+| Treating tool calling as authorization | The model may request unauthorized actions | Check permissions on every execution |
+| Returning `Mono`/`CompletableFuture` from tool methods | Results are not serialized as intended | Return a synchronous DTO or use a job workflow |
 
-## 14. Checklist trước khi công bố tool
+## 14. Pre-Release Checklist for a Tool
 
-- [ ] Tool name duy nhất, ổn định và thể hiện hành động nghiệp vụ.
-- [ ] Description nêu rõ mục đích, trường hợp sử dụng và giới hạn.
-- [ ] JSON Schema chỉ chứa arguments mà mô hình thực sự cần cung cấp.
-- [ ] Trường required/optional và enum được khai báo chính xác.
-- [ ] Tool facade không gọi endpoint tùy ý hoặc nhận credential từ model.
-- [ ] Application service validate lại input ở server.
-- [ ] Tenant và actor lấy từ context đáng tin cậy, không lấy từ prompt.
-- [ ] Authorization kiểm tra quyền trên từng tài nguyên và từng hành động.
-- [ ] REST gateway hoặc SDK adapter cô lập chi tiết của nhà cung cấp.
-- [ ] Timeout, retry, circuit breaker và idempotency phù hợp với thao tác.
-- [ ] Lỗi upstream được chuẩn hóa và không làm lộ thông tin nội bộ.
-- [ ] Output DTO gọn, có cấu trúc và đã loại bỏ dữ liệu nhạy cảm.
-- [ ] Tool có side effect được phân loại rủi ro và yêu cầu confirmation khi phù hợp.
-- [ ] Unit test, contract test và integration test bao phủ đường đi từ tool đến dịch vụ.
-- [ ] Logs, metrics và traces không ghi raw secret hoặc dữ liệu cá nhân không cần thiết.
+- [ ] Tool name is unique, stable, and expresses a business action.
+- [ ] Description clearly states purpose, use cases, and limitations.
+- [ ] JSON Schema contains only the arguments the model genuinely needs to supply.
+- [ ] Required/optional fields and enums are declared accurately.
+- [ ] Tool facade does not call arbitrary endpoints or accept credentials from the model.
+- [ ] Application service re-validates inputs on the server.
+- [ ] Tenant and actor come from trusted context, never from the prompt.
+- [ ] Authorization checks permissions for every resource and every action.
+- [ ] REST gateway or SDK adapter isolates provider-specific details.
+- [ ] Timeouts, retries, circuit breakers, and idempotency match the operation.
+- [ ] Upstream errors are normalized and do not leak internal details.
+- [ ] Output DTO is concise, structured, and stripped of sensitive data.
+- [ ] Tools with side effects are risk-classified and require confirmation where appropriate.
+- [ ] Unit tests, contract tests, and integration tests cover the path from tool to service.
+- [ ] Logs, metrics, and traces do not record raw secrets or unnecessary personal data.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): định nghĩa tool, `@Tool`, `ToolCallback`, `ToolContext`, JSON Schema, result conversion, exception handling và observability.
-- [Spring AI 2.1.x — ToolCallback API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/ToolCallback.html): hợp đồng callback và phương thức thực thi.
-- [Spring AI 2.1.x — FunctionToolCallback API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/function/FunctionToolCallback.html): callback dựa trên `Function`, `BiFunction`, `Supplier` và `Consumer`.
-- [Spring AI 2.1.x — ToolContext API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/model/ToolContext.html): ngữ cảnh thực thi không được gửi cho mô hình.
-- [Spring AI — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): tạm dừng và yêu cầu phê duyệt trước khi chạy tool.
-- [Spring Framework 7 — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): `RestClient`, `WebClient`, HTTP Service Clients và xử lý lỗi HTTP.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool definitions, `@Tool`, `ToolCallback`, `ToolContext`, JSON Schema, result conversion, exception handling, and observability.
+- [Spring AI 2.1.x — ToolCallback API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/ToolCallback.html): callback contract and execution methods.
+- [Spring AI 2.1.x — FunctionToolCallback API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/function/FunctionToolCallback.html): callbacks based on `Function`, `BiFunction`, `Supplier`, and `Consumer`.
+- [Spring AI 2.1.x — ToolContext API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/model/ToolContext.html): execution context not sent to the model.
+- [Spring AI — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): pausing and requiring approval before running a tool.
+- [Spring Framework 7 — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): `RestClient`, `WebClient`, HTTP Service Clients, and HTTP error handling.
 
-Một tool service tốt không phải là bản sao của REST endpoint hoặc SDK method. Nó là một hợp đồng nghiệp vụ nhỏ, có kiểu dữ liệu, được bảo vệ bởi validation và authorization, còn chi tiết giao tiếp bên ngoài được giữ trong gateway. Cách phân lớp này giúp tích hợp Spring AI an toàn hơn, dễ thay đổi và có thể kiểm thử độc lập với mô hình.
-
+A good tool service is not a mirror of a REST endpoint or an SDK method. It is a small, strongly typed business contract protected by validation and authorization, with external communication details kept inside the gateway. This layering makes Spring AI integrations safer, easier to evolve, and independently testable from the model.

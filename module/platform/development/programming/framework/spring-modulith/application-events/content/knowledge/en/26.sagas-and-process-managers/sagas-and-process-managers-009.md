@@ -1,20 +1,20 @@
-# Theo dõi correlation
+# Correlation Tracking
 
-Một Saga thường đi qua nhiều module và nhiều bước xử lý bất đồng bộ. Ví dụ, sau khi đơn hàng được tạo, hệ thống cần giữ hàng, xác nhận thanh toán, tạo shipment và gửi thông báo. Mỗi bước có thể phát event mới, chạy ở transaction khác hoặc được xử lý bởi một instance khác. Khi một bước thất bại, nhóm phát triển cần lần theo toàn bộ luồng để biết event bắt đầu từ đâu, process manager đang ở trạng thái nào và tác dụng phụ nào đã xảy ra.
+A saga typically spans multiple modules and multiple asynchronous processing steps. For example, after an order is created, the system must reserve stock, authorize payment, create a shipment, and send notifications. Each step may emit new events, run in a different transaction, or be processed by a different instance. When a step fails, the development team needs to trace the entire flow to see where the event originated, what state the process manager is in, and which side effects already occurred.
 
-Theo dõi correlation là cách gắn các thông điệp và thao tác liên quan bằng một định danh ổn định. Trong Spring Modulith, application events là phương tiện để các module trao đổi những thay đổi nghiệp vụ; process manager dùng các event đó để điều phối tiến trình. Correlation metadata giúp nối các bước trong cùng một quy trình, còn trạng thái Saga được lưu bền vững để có thể tiếp tục sau restart.
+Correlation tracking is the practice of linking related messages and operations with a stable identifier. In Spring Modulith, application events are the medium for modules to exchange business changes; a process manager uses those events to coordinate progress. Correlation metadata stitches together the steps of the same workflow, while durable saga state enables resumption after restarts.
 
-## 1. Vì sao Saga cần correlation?
+## 1. Why a Saga Needs Correlation
 
-Một request HTTP có thể kết thúc trước khi Saga hoàn thành. Sau đó, các event như `PaymentAuthorized`, `InventoryReserved` hoặc `ShipmentCreated` được phát ở những thời điểm khác nhau. Nếu chỉ tìm log theo request ID ban đầu, nhóm vận hành có thể không nhìn thấy các bước bất đồng bộ xảy ra sau khi request kết thúc.
+An HTTP request may finish before the saga completes. Afterward, events like `PaymentAuthorized`, `InventoryReserved`, or `ShipmentCreated` are emitted at different times. If operators search logs only by the initial request ID, they may miss asynchronous steps occurring after the request returned.
 
-Correlation ID tạo một điểm nối xuyên suốt quy trình. Khi mỗi event, log và bản ghi process manager mang cùng correlation ID, người vận hành có thể truy vấn toàn bộ hoạt động thuộc một nghiệp vụ, kể cả khi chúng được xử lý bởi nhiều module hoặc instance.
+A correlation ID creates an unbroken thread across the workflow. When every event, log entry, and process manager record carries the same correlation ID, operators can query all activity belonging to one business workflow, even when processed by multiple modules or instances.
 
-Ví dụ luồng đặt hàng:
+Example order flow:
 
 ```mermaid
 flowchart TD
-    A[OrderPlaced] --> B[Process manager bắt đầu Saga]
+    A[OrderPlaced] --> B[Process manager starts Saga]
     B --> C[InventoryReservationRequested]
     C --> D[InventoryReserved]
     D --> E[PaymentAuthorizationRequested]
@@ -24,31 +24,31 @@ flowchart TD
     H --> I[Saga completed]
 ```
 
-Các thông điệp trong luồng có thể được ghi ở nhiều transaction và nhiều service. Correlation ID giúp nhóm chúng thành một quy trình nghiệp vụ, trong khi từng event vẫn có định danh riêng để chống trùng và xác định quan hệ nhân quả.
+Messages in the flow may be written across multiple transactions and services. The correlation ID groups them into one business workflow, while each event still retains its own identifier for deduplication and causality tracking.
 
-## 2. Phân biệt các loại định danh
+## 2. Distinguishing Identifier Types
 
-Không nên dùng một ID cho mọi mục đích. Một Saga thường cần nhiều định danh có vai trò khác nhau:
+Do not use one ID for every purpose. A saga usually needs multiple identifiers with distinct roles:
 
-| Định danh | Phạm vi và mục đích | Có giữ nguyên qua các bước? |
+| Identifier | Scope and purpose | Preserved across steps? |
 | --- | --- | --- |
-| `eventId` | Định danh duy nhất của một event cụ thể; dùng để nhận diện duplicate và audit. | Không. Mỗi event mới có ID mới; retry cùng event giữ nguyên ID. |
-| `correlationId` | Nhóm các event và thao tác thuộc cùng một luồng nghiệp vụ hoặc yêu cầu tổng thể. | Có. Giữ nguyên trong toàn bộ luồng cần theo dõi. |
-| `causationId` | Cho biết event hoặc command nào trực tiếp gây ra event hiện tại. | Không. Mỗi event mới tham chiếu nguyên nhân trực tiếp của nó. |
-| `sagaId` | Định danh một instance process manager/Saga cụ thể. | Có. Giữ nguyên trong vòng đời của instance đó. |
-| `aggregateId` | Định danh aggregate sở hữu trạng thái nghiệp vụ, ví dụ `orderId`. | Có trong các event thuộc aggregate đó. |
-| `traceId` | Định danh một distributed trace để quan sát các span liên quan. | Thường được truyền theo trace context; có thể thay đổi khi bắt đầu một trace mới hoặc khi tách luồng xử lý. |
-| `requestId` | Định danh request ở ranh giới HTTP hoặc API. | Thường chỉ có ý nghĩa trong request; có thể được lưu làm metadata ban đầu. |
+| `eventId` | Unique identifier of a specific event; used for duplicate detection and auditing. | No. Each new event gets a new ID; retries of the same event keep the ID. |
+| `correlationId` | Groups events and operations belonging to the same business flow or overall request. | Yes. Preserved across the entire tracked workflow. |
+| `causationId` | Indicates which event or command directly caused the current event. | No. Each new event references its direct cause. |
+| `sagaId` | Identifies a specific process manager/saga instance. | Yes. Preserved for that instance's lifecycle. |
+| `aggregateId` | Identifies the aggregate owning business state, e.g., `orderId`. | Yes across events belonging to that aggregate. |
+| `traceId` | Identifies a distributed trace connecting related spans. | Usually propagated via trace context; may change when a new trace starts or execution splits. |
+| `requestId` | Identifies a request at the HTTP or API boundary. | Typically meaningful only within the request; can be stored as initial metadata. |
 
-Ví dụ: một yêu cầu checkout có thể tạo `correlationId=checkout-123`. Process manager tạo một `sagaId=saga-789`. Event `OrderPlaced` có `eventId=evt-001`; command `PaymentAuthorizationRequested` do process manager phát có `eventId=evt-002` và `causationId=evt-001`. Khi dịch vụ thanh toán trả `PaymentAuthorized`, event đó có ID mới và causation trỏ tới command đã kích hoạt nó.
+For example, a checkout request might generate `correlationId=checkout-123`. The process manager creates `sagaId=saga-789`. The `OrderPlaced` event has `eventId=evt-001`; the `PaymentAuthorizationRequested` command emitted by the process manager has `eventId=evt-002` and `causationId=evt-001`. When the payment service replies with `PaymentAuthorized`, that event gets a new ID and its causation points to the command that triggered it.
 
-Một correlation ID có thể bao phủ nhiều Saga con. Vì vậy, không mặc định correlation ID là khóa duy nhất của một hàng Saga. Dùng `sagaId` để định vị một instance; dùng `correlationId` để tìm nhóm các hoạt động có liên quan.
+One correlation ID can span multiple sub-sagas. Therefore, do not assume correlation ID is a unique key for a single saga row. Use `sagaId` to locate an instance; use `correlationId` to find a group of related activities.
 
-## 3. Tạo và truyền correlation ID
+## 3. Generating and Propagating Correlation IDs
 
-Correlation ID nên được tạo tại ranh giới đầu tiên của luồng nghiệp vụ nếu caller chưa cung cấp một định danh hợp lệ theo hợp đồng API. Sau đó, mọi module tham gia phải giữ nguyên giá trị này khi phát event hoặc command tiếp theo.
+A correlation ID should be generated at the first boundary of the business flow if the caller has not supplied a valid identifier under the API contract. Thereafter, every participating module must preserve that value when emitting subsequent events or commands.
 
-Một event có thể mang metadata correlation rõ ràng:
+An event can carry explicit correlation metadata:
 
 ```java
 import java.time.Instant;
@@ -63,7 +63,7 @@ public record OrderPlaced(
 }
 ```
 
-Khi nhận request tạo đơn hàng, application service có thể tạo correlation ID nếu chưa có:
+Upon receiving an order-creation request, the application service can generate a correlation ID if absent:
 
 ```java
 @Transactional
@@ -85,9 +85,9 @@ public UUID placeOrder(PlaceOrderCommand command) {
 }
 ```
 
-Đây là ví dụ minh họa; `PlaceOrderCommand`, `OrderRepository` và `Order` thuộc mô hình của ứng dụng. Trong thực tế, cần xác thực định dạng và phạm vi của correlation ID đến từ caller. Nếu không có correlation ID, hệ thống tạo mới ở ranh giới tin cậy. Không dùng correlation ID như bằng chứng xác thực hoặc quyền truy cập.
+This is an illustrative example; `PlaceOrderCommand`, `OrderRepository`, and `Order` belong to the application model. In practice, validate the format and scope of caller-supplied correlation IDs. If absent, generate a new one at the trust boundary. Never treat a correlation ID as proof of authentication or access rights.
 
-Khi process manager phát event tiếp theo, nó sao chép correlation ID từ Saga state và đặt causation ID bằng event đã kích hoạt quyết định hiện tại:
+When the process manager emits the next event, it copies the correlation ID from saga state and sets the causation ID to the event that triggered the current decision:
 
 ```java
 PaymentAuthorizationRequested next = new PaymentAuthorizationRequested(
@@ -100,13 +100,13 @@ PaymentAuthorizationRequested next = new PaymentAuthorizationRequested(
 events.publishEvent(next);
 ```
 
-Nhờ vậy, correlation ID nối toàn bộ quy trình; causation ID cho biết quan hệ trực tiếp giữa hai bước liền nhau.
+This way, the correlation ID connects the whole workflow, while the causation ID captures the direct link between two consecutive steps.
 
-## 4. Lưu correlation trong trạng thái process manager
+## 4. Storing Correlation in Process Manager State
 
-Process manager phải có thể khôi phục trạng thái sau khi ứng dụng restart. Không nên chỉ giữ correlation ID hoặc bước hiện tại trong biến instance, thread-local hay HTTP session.
+The process manager must recover state after an application restart. Do not store the correlation ID or current step solely in instance fields, `ThreadLocal`, or an HTTP session.
 
-Một bảng trạng thái Saga có thể lưu các trường sau:
+A saga state table can store the following columns:
 
 ```sql
 CREATE TABLE saga_instance (
@@ -130,15 +130,15 @@ CREATE INDEX idx_saga_business_key
     ON saga_instance (saga_type, business_key);
 ```
 
-Đây là schema minh họa do ứng dụng sở hữu; kiểu UUID, timestamp và index cần điều chỉnh theo database. `saga_id` xác định một tiến trình. `correlation_id` hỗ trợ truy vấn toàn bộ luồng. `business_key` liên kết tiến trình với đơn hàng hoặc nghiệp vụ liên quan. `version` có thể hỗ trợ optimistic locking khi nhiều event cạnh tranh cập nhật cùng Saga.
+This is an illustrative application-owned schema; UUID, timestamp types, and indexes should be tailored to your database. `saga_id` identifies one execution. `correlation_id` supports querying the entire flow. `business_key` links the execution to the order or related entity. `version` supports optimistic locking when competing events update the same saga.
 
-Nếu một correlation ID có thể bao phủ nhiều Saga, index correlation không nên có unique constraint. Nếu nghiệp vụ bảo đảm mỗi business key chỉ có một Saga đang hoạt động cho một loại quy trình, có thể bổ sung ràng buộc phù hợp cho các trạng thái active; điều kiện cụ thể phụ thuộc database và mô hình vòng đời.
+If one correlation ID can cover multiple sagas, the correlation index should not have a unique constraint. If business rules guarantee at most one active saga per business key and workflow type, you can add an appropriate constraint for active states; exact syntax depends on your database and lifecycle model.
 
-Trạng thái process manager cần được commit cùng với quyết định phát command tiếp theo theo một cơ chế giao nhận đáng tin cậy. Nếu lưu trạng thái Saga và phát message ra broker ở hai tài nguyên không có transaction chung, cần dùng outbox hoặc cơ chế tương đương để tránh trạng thái đã chuyển bước nhưng command không được gửi.
+Process manager state must commit alongside the decision to emit the next command using a reliable delivery mechanism. When persisting saga state and publishing to a broker across two resources without a shared transaction, use an outbox or equivalent mechanism to prevent state advancing without the command being sent.
 
-## 5. Tổ chức event envelope và metadata
+## 5. Structuring Event Envelopes and Metadata
 
-Với event được truyền giữa nhiều ứng dụng hoặc qua Kafka/RabbitMQ, một envelope giúp thống nhất metadata và payload:
+For events exchanged across multiple applications or over Kafka/RabbitMQ, an envelope unifies metadata and payload:
 
 ```json
 {
@@ -158,22 +158,22 @@ Với event được truyền giữa nhiều ứng dụng hoặc qua Kafka/Rabbi
 }
 ```
 
-Envelope trên là ví dụ hợp đồng do ứng dụng định nghĩa, không phải cấu trúc mặc định mà Spring Modulith tự tạo. Có thể lưu metadata trong payload, message headers hoặc kết hợp cả hai. Cách chọn phụ thuộc yêu cầu persistence, serializer, broker và consumer.
+The envelope above is an application-defined contract example, not a default structure generated by Spring Modulith. Metadata can live in the payload, message headers, or both. The choice depends on persistence, serializer, broker, and consumer requirements.
 
-Các metadata nên có ý nghĩa ổn định:
+Metadata fields should have stable semantics:
 
-- `eventId`: nhận diện message logic, giữ nguyên khi retry.
-- `correlationId`: nối các bước thuộc cùng workflow.
-- `causationId`: tham chiếu event/command trực tiếp gây ra message.
-- `sagaId`: định tuyến phản hồi về đúng process manager instance.
-- `aggregateId`: nhóm các thay đổi của cùng aggregate.
-- `traceparent`: mang W3C Trace Context nếu hệ thống tracing sử dụng chuẩn này.
+- `eventId`: identifies the logical message, preserved across retries.
+- `correlationId`: links steps belonging to the same workflow.
+- `causationId`: references the event/command that directly caused the message.
+- `sagaId`: routes replies back to the right process manager instance.
+- `aggregateId`: groups changes to the same aggregate.
+- `traceparent`: carries W3C Trace Context if the tracing system uses this standard.
 
-Không nhồi toàn bộ dữ liệu nghiệp vụ hoặc thông tin cá nhân vào metadata. Envelope nên đủ nhỏ, dễ kiểm tra và tương thích schema qua các phiên bản.
+Do not cram full business payloads or personal data into metadata. Keep envelopes compact, easy to inspect, and schema-compatible across versions.
 
-## 6. Correlation trong application events của Spring Modulith
+## 6. Correlation in Spring Modulith Application Events
 
-Spring Modulith dùng application events để các module giao tiếp qua hợp đồng event. Một event nội bộ có thể chứa correlation ID trực tiếp trong DTO:
+Spring Modulith uses application events for modules to communicate through event contracts. An internal event can carry the correlation ID directly in its DTO:
 
 ```java
 import java.util.UUID;
@@ -212,45 +212,45 @@ class OrderSagaProcessManager {
 }
 ```
 
-Ví dụ minh họa việc dùng `sagaId` để tìm process manager và kiểm tra correlation ID. Các kiểu `SagaRepository`, `SagaInstance` và exception là thành phần ứng dụng. Listener được khai báo bằng `@ApplicationModuleListener` để xử lý theo cơ chế after-commit/transaction của Spring Modulith; việc lưu Saga state vẫn do ứng dụng triển khai.
+This example illustrates using `sagaId` to look up the process manager and verify the correlation ID. `SagaRepository`, `SagaInstance`, and the exceptions are application components. The listener is annotated with `@ApplicationModuleListener` to execute under Spring Modulith's after-commit/transactional listener model; persisting saga state remains the application's responsibility.
 
-Event Publication Registry theo dõi publication tới transactional listener và trạng thái hoàn tất của việc giao event. Registry không tự động tạo correlation ID, không tự gắn `sagaId` vào event và không thay thế bảng trạng thái process manager. Hãy truyền correlation metadata trong event contract hoặc cơ chế header được adapter hỗ trợ.
+The Event Publication Registry tracks publications to transactional listeners and delivery completion status. The registry does not automatically generate correlation IDs, attach `sagaId` to events, or replace the process manager's state table. Propagate correlation metadata in event contracts or header mechanisms supported by your adapters.
 
-Nếu event được externalize, `@Externalized` xác định target logic cho adapter. Việc chuyển correlation ID thành broker header hoặc giữ trong payload phụ thuộc cấu hình/khả năng adapter. Cần xác minh mapping cụ thể của adapter thay vì giả định mọi header sẽ tự động được chuyển tiếp.
+When externalizing events, `@Externalized` specifies the logical target for an adapter. Whether the correlation ID becomes a broker header or stays in the payload depends on adapter configuration and capabilities. Verify the adapter's exact mapping instead of assuming every header is forwarded automatically.
 
-## 7. Correlation qua HTTP, message broker và thread bất đồng bộ
+## 7. Correlation Across HTTP, Message Brokers, and Async Threads
 
-Một Saga có thể đi qua nhiều ranh giới truyền thông:
+A saga can cross multiple transport boundaries:
 
-| Ranh giới | Cách truyền metadata thường dùng | Lưu ý |
+| Boundary | Common metadata propagation | Notes |
 | --- | --- | --- |
-| HTTP request | Header như `X-Correlation-ID`; W3C `traceparent` cho tracing. | Tạo ID nếu thiếu; xác thực định dạng và không dùng ID làm quyền truy cập. |
-| Spring application event | Trường trong event DTO hoặc context được ánh xạ rõ ràng. | Event phải mang metadata cần thiết sau khi request kết thúc. |
-| Kafka | Record header hoặc envelope payload. | Giữ correlation qua retry, retry topic và dead-letter topic. |
-| RabbitMQ/AMQP | Message properties/headers hoặc envelope. | Giữ metadata khi publish lại hoặc chuyển qua DLQ. |
-| Scheduled job | Lưu correlation ID trong dữ liệu công việc/Saga state. | Không phụ thuộc request thread ban đầu. |
-| Executor/thread pool | Context propagation được cấu hình hoặc truyền metadata tường minh. | Thread-local/MDC không tự đảm bảo tồn tại qua async boundary. |
+| HTTP request | Headers such as `X-Correlation-ID`; W3C `traceparent` for tracing. | Generate an ID if missing; validate format and never use IDs for authorization. |
+| Spring application event | Field in event DTO or explicitly mapped context. | Event must carry required metadata after the request completes. |
+| Kafka | Record headers or envelope payload. | Preserve correlation across retries, retry topics, and dead-letter topics. |
+| RabbitMQ/AMQP | Message properties/headers or envelope. | Preserve metadata on republish or DLQ routing. |
+| Scheduled job | Store correlation ID in job data or saga state. | Do not rely on the original request thread. |
+| Executor/thread pool | Configured context propagation or explicit metadata passing. | `ThreadLocal`/MDC are not guaranteed to survive async boundaries automatically. |
 
-Với công việc bất đồng bộ, không nên chỉ đặt correlation ID trong `ThreadLocal` hoặc MDC rồi kỳ vọng thread khác sẽ tự nhận được. Khi event được serialize, restart hoặc xử lý ở instance khác, thread context ban đầu không còn tồn tại. Dữ liệu correlation cần được lưu trong event hoặc message metadata và được khôi phục khi consumer bắt đầu xử lý.
+For asynchronous work, do not place the correlation ID only in `ThreadLocal` or MDC and expect another thread to pick it up automatically. Once an event is serialized, restarted, or handled on another instance, the original thread context no longer exists. Correlation data must live inside event or message metadata and be restored when a consumer begins processing.
 
-MDC hữu ích để tự động đưa correlation ID vào log của thread hiện tại. Tuy nhiên, MDC là cơ chế trình bày log, không phải nguồn dữ liệu chuẩn cho Saga. Hãy thiết lập và xóa MDC trong phạm vi xử lý phù hợp để tránh rò context từ message trước sang message tiếp theo trên cùng thread.
+MDC is helpful for automatically adding the correlation ID to logs on the current thread. However, MDC is a log-formatting mechanism, not the authoritative data source for a saga. Set and clear MDC within the handling scope to prevent leaking context from one message to the next on the same thread.
 
-## 8. Correlation ID và distributed tracing
+## 8. Correlation IDs and Distributed Tracing
 
-Correlation ID và trace ID có liên quan nhưng không thay thế nhau.
+Correlation IDs and trace IDs are related, but neither replaces the other.
 
-- Correlation ID đại diện cho luồng nghiệp vụ cần truy tìm, có thể kéo dài hàng giờ hoặc nhiều ngày.
-- Trace ID đại diện cho một distributed trace gồm các span liên quan trong hệ thống quan sát.
-- Một Saga có thể tạo nhiều trace qua các lần retry, callback hoặc scheduled action nhưng vẫn giữ một correlation ID.
-- Một trace có thể bao gồm nhiều thao tác kỹ thuật trong cùng một lần xử lý event; không nhất thiết tương đương một Saga hoàn chỉnh.
+- A correlation ID represents the business workflow to trace, which may span hours or days.
+- A trace ID represents one distributed trace of related spans in an observability system.
+- A saga may produce many traces across retries, callbacks, or scheduled actions while keeping a single correlation ID.
+- A single trace may encompass multiple technical operations during one event handling pass; it does not necessarily correspond to a whole saga.
 
-Micrometer Tracing hoặc OpenTelemetry có thể truyền trace context giữa các thành phần được instrument. Khi gửi message bất đồng bộ, producer/consumer có thể tạo span producer/consumer và liên kết qua trace context theo cấu hình instrumentation. Correlation ID vẫn nên được lưu riêng trong event để tìm toàn bộ workflow sau khi trace ban đầu đã kết thúc.
+Micrometer Tracing or OpenTelemetry can propagate trace context across instrumented components. When sending asynchronous messages, producers and consumers can create producer/consumer spans linked via trace context per instrumentation setup. Keep the correlation ID separately in events so you can locate the entire workflow long after the initial trace has ended.
 
-Không tạo trace ID mới rồi ghi đè correlation ID. Cũng không dùng correlation ID làm `traceparent`, vì hai giá trị có định dạng và ngữ nghĩa khác nhau. Khi một retry bắt đầu trace mới, giữ correlation ID cũ và thiết lập quan hệ trace phù hợp theo công cụ quan sát đang dùng.
+Never generate a new trace ID and overwrite the correlation ID with it. Also never use a correlation ID as `traceparent`, as the two values have different formats and semantics. When a retry starts a new trace, preserve the original correlation ID and link traces appropriately using your observability tooling.
 
-## 9. Theo dõi quan hệ nhân quả bằng causation ID
+## 9. Tracking Causality with Causation IDs
 
-Correlation cho biết các thông điệp thuộc cùng một luồng. Causation cho biết vì sao một thông điệp cụ thể xuất hiện. Kết hợp hai giá trị này giúp dựng lại đồ thị nguyên nhân:
+Correlation tells you messages belong to the same flow. Causation tells you why a particular message appeared. Combining both lets you reconstruct the causal graph:
 
 ```mermaid
 flowchart TD
@@ -261,25 +261,25 @@ flowchart TD
     E5 --> E6[ShipmentRequested<br/>eventId=E6, causationId=E5]
 ```
 
-Tất cả event trong sơ đồ có thể cùng `correlationId`, nhưng mỗi event có `eventId` riêng và `causationId` trỏ tới nguyên nhân trực tiếp. Nếu một process manager phát nhiều command độc lập từ cùng một event, các command có thể cùng causation ID nhưng có event ID khác nhau.
+All events in the diagram can share the same `correlationId`, while each has its own `eventId` and a `causationId` pointing to its immediate cause. If a process manager emits multiple independent commands from one event, those commands can share the same causation ID while carrying distinct event IDs.
 
-Không đặt causation ID thành correlation ID chỉ vì muốn giảm số trường. Làm vậy sẽ mất khả năng truy vấn quan hệ cha-con giữa các thông điệp. Nếu một event được tạo bởi nhiều nguyên nhân, cần mô hình hóa quan hệ nhiều nguồn riêng thay vì ép vào một trường causation đơn.
+Do not set `causationId` equal to `correlationId` just to reduce fields. Doing so loses the parent-child relationship between messages. If an event results from multiple causes, model multi-source causality explicitly instead of forcing it into a single causation field.
 
-## 10. Correlation trong timeout, retry và compensation
+## 10. Correlation in Timeouts, Retries, and Compensation
 
-Khi một bước Saga timeout, process manager có thể phát command retry hoặc command bù trừ. Các command mới vẫn thuộc cùng luồng nghiệp vụ nên cần giữ correlation ID và saga ID. Causation ID của command mới tham chiếu event hoặc timeout decision đã kích hoạt nó.
+When a saga step times out, the process manager may emit a retry command or a compensating command. New commands still belong to the same business workflow and must retain the correlation ID and saga ID. The new command's causation ID references the event or timeout decision that triggered it.
 
-Ví dụ: `PaymentAuthorizationRequested` không nhận phản hồi trong thời hạn. Process manager phát `PaymentAuthorizationTimedOut`, sau đó quyết định phát `PaymentAuthorizationRetryRequested` hoặc `InventoryReleaseRequested`. Các event/command đó giữ correlation ID ban đầu để người vận hành truy vấn toàn bộ quy trình.
+For example: `PaymentAuthorizationRequested` receives no response before its deadline. The process manager emits `PaymentAuthorizationTimedOut`, then decides to emit `PaymentAuthorizationRetryRequested` or `InventoryReleaseRequested`. Those events and commands keep the original correlation ID so operators can query the entire workflow.
 
-Một số nguyên tắc:
+Key principles:
 
-- Retry cùng một message giữ nguyên event ID và correlation ID; số lần thử có thể được lưu riêng trong metadata vận hành.
-- Một command bù trừ là một hành động nghiệp vụ mới, có event ID mới nhưng giữ saga ID/correlation ID của quy trình gốc.
-- Compensation nên có `causationId` trỏ tới timeout/failure decision đã kích hoạt nó.
-- Event kết quả compensation tham chiếu command bù trừ tương ứng để xác định chính xác bước nào đã hoàn tất.
-- Không mở Saga mới cho mỗi lần retry nếu đó vẫn là cùng một tiến trình; nếu nghiệp vụ tạo một tiến trình con mới, hãy định danh bằng saga ID riêng và giữ correlation ID chung khi cần nhóm.
+- Retrying the exact same message keeps the original event ID and correlation ID; attempt counts can be tracked separately in operational metadata.
+- A compensating command is a new business action with a new event ID, while retaining the original workflow's saga ID and correlation ID.
+- Compensation should have `causationId` pointing to the timeout/failure decision that triggered it.
+- Compensation outcome events reference the corresponding compensating command to identify exactly which step completed.
+- Do not open a new saga on every retry if it is still the same workflow execution; if business rules spawn a new child workflow, give it its own saga ID while sharing the correlation ID when grouping is needed.
 
-Ví dụ metadata của command bù trừ:
+Example metadata on a compensating command:
 
 ```java
 public record InventoryReleaseRequested(
@@ -292,13 +292,13 @@ public record InventoryReleaseRequested(
 }
 ```
 
-Nếu compensation thất bại và cần xử lý thủ công, correlation ID giúp tìm cả chuỗi gốc và các lần bù trừ. Process manager vẫn cần lưu trạng thái của từng bước, kết quả retry và lý do lỗi; log correlation một mình không đủ để khôi phục tiến trình.
+If compensation fails and requires manual handling, the correlation ID helps locate both the original chain and compensation attempts. The process manager still must persist step states, retry outcomes, and error reasons; correlation logs alone cannot restore execution state.
 
-## 11. Truy vấn và điều tra theo correlation ID
+## 11. Querying and Investigating by Correlation ID
 
-Khi có sự cố, người vận hành thường bắt đầu từ mã đơn hàng, mã Saga hoặc correlation ID. Hệ thống nên hỗ trợ truy vấn theo cả ba, sau đó liên kết tới event, publication và trace.
+During an incident, operators typically start from an order ID, saga ID, or correlation ID. The system should support querying by all three, then linking to events, publications, and traces.
 
-Ví dụ truy vấn các Saga cùng một correlation ID:
+Example query for sagas sharing a correlation ID:
 
 ```sql
 SELECT
@@ -315,7 +315,7 @@ WHERE correlation_id = :correlationId
 ORDER BY started_at;
 ```
 
-Truy vấn các event được process manager ghi nhận:
+Querying events recorded by the process manager:
 
 ```sql
 SELECT
@@ -330,20 +330,20 @@ WHERE saga_id = :sagaId
 ORDER BY received_at, event_id;
 ```
 
-Bảng `saga_event_log` là cấu trúc minh họa do ứng dụng sở hữu, không phải bảng mặc định của Spring Modulith. Nếu cần audit hoặc dựng lại lịch sử, hãy xác định retention và tính đầy đủ của dữ liệu log. Timestamp có thể trùng hoặc lệch giữa các máy; nếu cần thứ tự xác định, lưu sequence/version do process manager quản lý.
+The `saga_event_log` table is an illustrative application-owned structure, not a built-in Spring Modulith table. If auditing or history reconstruction is required, define data retention and completeness requirements. Timestamps can collide or skew across machines; if deterministic ordering is needed, persist a process-manager-managed sequence or version.
 
-Để tìm nguyên nhân, người vận hành có thể lần theo:
+To trace root causes, operators can follow:
 
-1. Correlation ID và business key ban đầu.
-2. Saga instance tương ứng, trạng thái và bước hiện tại.
-3. Event gần nhất đã nhận cùng causation ID.
-4. Publication hoặc message delivery đang pending.
-5. Trace và log của module phát/nhận event.
-6. Command retry/compensation đã phát và kết quả xác nhận.
+1. Initial correlation ID and business key.
+2. Corresponding saga instance, status, and current step.
+3. Most recently received event and its causation ID.
+4. Pending publications or broker message deliveries.
+5. Traces and logs of event-publishing and event-receiving modules.
+6. Emitted retry/compensation commands and confirmed outcomes.
 
-## 12. Logging có cấu trúc và MDC
+## 12. Structured Logging and MDC
 
-Log của mỗi bước nên có các trường metadata riêng thay vì chỉ ghép ID vào một chuỗi tự do:
+Logs for each step should include dedicated metadata fields instead of concatenating IDs into free-form strings:
 
 ```json
 {
@@ -360,7 +360,7 @@ Log của mỗi bước nên có các trường metadata riêng thay vì chỉ g
 }
 ```
 
-Với SLF4J MDC, ứng dụng có thể đặt các giá trị trong phạm vi xử lý message:
+With SLF4J MDC, the application can populate values around message handling:
 
 ```java
 try {
@@ -376,98 +376,98 @@ try {
 }
 ```
 
-Đây là ví dụ minh họa cho xử lý đồng bộ trên một thread. Với executor, reactive pipeline hoặc message listener bất đồng bộ, cần dùng cơ chế context propagation tương ứng hoặc truyền metadata tường minh. Luôn dọn MDC trong `finally` để thread pool không giữ correlation của message trước.
+This illustrates synchronous processing on a single thread. With executors, reactive pipelines, or asynchronous message listeners, use appropriate context propagation or pass metadata explicitly. Always clean up MDC in a `finally` block so pooled threads do not retain the previous message's correlation data.
 
-## 13. Metrics và dashboard cho Saga
+## 13. Metrics and Dashboards for Sagas
 
-Correlation ID thường có cardinality rất cao, vì mỗi workflow có thể tạo một giá trị riêng. Không nên dùng correlation ID làm label của Prometheus/Micrometer metric vì số lượng time series có thể tăng không giới hạn. Hãy dùng correlation ID trong log và trace; metric nên nhóm theo loại Saga, bước, trạng thái và loại lỗi.
+Correlation IDs typically have very high cardinality, as every workflow can generate a unique value. Do not use correlation IDs as Prometheus/Micrometer metric labels, since time-series counts can grow without bound. Keep correlation IDs in logs and traces; group metrics by saga type, step, status, and error category.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Active Saga count theo `saga_type` | Biết số tiến trình đang chạy. |
-| Saga age theo trạng thái | Phát hiện tiến trình bị kẹt lâu hơn SLA. |
-| Duration theo Saga type/step | Tìm bước gây độ trễ. |
-| Timeout và retry count | Phát hiện phụ thuộc không ổn định. |
-| Compensation pending/failed | Theo dõi tiến trình cần can thiệp. |
-| Correlation lookup success/failure | Đánh giá khả năng truy vết và lỗi metadata. |
-| Event processing error rate | Xác định module hoặc loại event gặp vấn đề. |
+| Active saga count by `saga_type` | Shows how many workflows are running. |
+| Saga age by status | Detects workflows stuck longer than SLA. |
+| Duration by saga type/step | Pinpoints latency bottlenecks. |
+| Timeout and retry counts | Exposes unstable dependencies. |
+| Pending/failed compensations | Tracks workflows needing intervention. |
+| Correlation lookup success/failure | Evaluates traceability and metadata errors. |
+| Event processing error rate | Identifies problematic modules or event types. |
 
-Dashboard có thể cung cấp bộ lọc theo correlation ID để người vận hành mở log/trace tương ứng, nhưng không cần tạo metric riêng cho từng correlation ID. Cần phân quyền giao diện điều tra vì kết quả có thể chứa dữ liệu nghiệp vụ nhạy cảm.
+Dashboards can provide filters by correlation ID so operators can jump into corresponding logs/traces without creating per-correlation-ID metrics. Enforce access controls on investigation UIs, as results may reveal sensitive business data.
 
-## 14. Bảo mật và quản lý vòng đời correlation data
+## 14. Security and Lifecycle Management of Correlation Data
 
-Correlation ID thường không chứa bí mật, nhưng có thể cho phép liên kết nhiều thao tác và tiết lộ hành vi của khách hàng hoặc quy trình nội bộ. Cần xem nó là metadata vận hành có kiểm soát:
+Correlation IDs typically contain no secrets, yet they can link multiple operations and reveal customer behavior or internal processes. Treat them as controlled operational metadata:
 
-- Không đưa tên, email, số điện thoại hoặc dữ liệu cá nhân vào correlation ID.
-- Không coi correlation ID do client gửi là bằng chứng xác thực hoặc quyền sở hữu workflow.
-- Xác thực độ dài, ký tự và định dạng trước khi ghi log hoặc lưu database.
-- Giới hạn quyền truy vấn theo tenant, business scope và vai trò vận hành.
-- Áp dụng retention cho log, event metadata và Saga history.
-- Tránh hiển thị toàn bộ payload khi operator chỉ cần ID và trạng thái.
+- Never put names, emails, phone numbers, or personal data inside a correlation ID.
+- Never treat a client-supplied correlation ID as proof of authentication or workflow ownership.
+- Validate length, character set, and format before logging or persisting to a database.
+- Restrict query permissions by tenant, business scope, and operational role.
+- Apply retention policies to logs, event metadata, and saga history.
+- Avoid displaying full payloads when operators only need IDs and status.
 
-Nếu correlation ID được tạo từ bên ngoài, có thể chuẩn hóa hoặc tạo ID nội bộ mới rồi lưu ID ngoài như metadata tham chiếu nếu hợp đồng cần giữ. Không cho phép một caller tùy ý dùng correlation ID của tenant khác để truy vấn trạng thái Saga.
+If a correlation ID comes from an external caller, normalize it or generate an internal ID while storing the external ID as reference metadata if required by contract. Never let a caller arbitrarily use another tenant's correlation ID to query saga status.
 
-## 15. Kiểm thử correlation xuyên suốt workflow
+## 15. Testing Correlation Across the Workflow
 
-Unit test cho một process manager method có thể xác nhận quyết định nghiệp vụ, nhưng chưa chứng minh correlation được giữ qua transaction, serialization và message broker. Cần kiểm thử cả chuỗi event.
+A unit test for one process manager method can verify business decisions, but does not prove correlation survives transactions, serialization, and message brokers. Test the entire event chain.
 
-Các trường hợp nên có:
+Scenarios to include:
 
-- **Khởi tạo:** request không có correlation ID được cấp một ID mới; request hợp lệ có ID theo hợp đồng được xử lý đúng.
-- **Propagation:** event do module nguồn phát và command do process manager tạo giữ nguyên correlation ID.
-- **Causation:** mỗi event mới tham chiếu đúng event/command trực tiếp gây ra nó.
-- **Persistence:** sau khi restart, process manager đọc được saga ID, correlation ID và bước hiện tại.
-- **Multiple Saga:** nhiều Saga có cùng correlation ID được phân biệt bằng saga ID riêng.
-- **Duplicate:** event lặp không tạo thêm bước hoặc command nghiệp vụ trùng.
-- **Retry/compensation:** correlation được giữ nguyên qua retry và các hành động bù trừ.
-- **Async boundary:** metadata tồn tại khi xử lý qua executor, scheduler hoặc broker.
-- **Externalization:** correlation được chuyển đúng qua payload/header theo adapter đã cấu hình.
-- **Isolation:** không thể dùng correlation ID để đọc dữ liệu của tenant hoặc workflow không được phép.
+- **Initialization:** requests without a correlation ID receive a new one; valid contract-compliant requests preserve theirs.
+- **Propagation:** events from the source module and commands from the process manager preserve the correlation ID.
+- **Causation:** each new event references the exact event/command that directly caused it.
+- **Persistence:** after restart, the process manager reads the saga ID, correlation ID, and current step.
+- **Multiple sagas:** multiple sagas sharing a correlation ID remain distinguishable by separate saga IDs.
+- **Duplicates:** repeated events do not create duplicate business steps or commands.
+- **Retries/compensation:** correlation stays intact across retries and compensating actions.
+- **Async boundaries:** metadata survives across executors, schedulers, and brokers.
+- **Externalization:** correlation maps properly to payloads/headers per configured adapters.
+- **Isolation:** a correlation ID cannot be used to read unauthorized tenant or workflow data.
 
-Integration test nên kiểm tra dữ liệu đã lưu và metadata message thực tế. Nếu test chỉ xác minh MDC trong cùng thread, nó không chứng minh context được truyền qua một consumer bất đồng bộ hoặc một tiến trình khác.
+Integration tests should verify persisted storage and actual message metadata. A test checking MDC only within the same thread does not prove context propagates across an asynchronous consumer or separate process.
 
-## 16. Runbook điều tra một Saga theo correlation
+## 16. Runbook for Investigating a Saga by Correlation
 
-Khi operator nhận được correlation ID từ log, ticket hoặc cảnh báo, có thể thực hiện theo trình tự:
+When an operator receives a correlation ID from logs, tickets, or alerts, they can follow this sequence:
 
-1. Tìm Saga instance theo correlation ID và xác định `sagaId`, business key, trạng thái, bước hiện tại.
-2. Đọc lịch sử event theo `sagaId`, kiểm tra `eventId`, `causationId` và thứ tự process manager ghi nhận.
-3. Xác định event cuối cùng đã hoàn tất và command tiếp theo đã được phát hay chưa.
-4. Đối chiếu publication registry, broker message, retry/DLQ và trace của các module liên quan.
-5. Kiểm tra timeout, duplicate, correlation mismatch hoặc version conflict.
-6. Nếu cần retry hoặc compensation, thực hiện qua quy trình vận hành có kiểm soát và giữ nguyên correlation ID.
-7. Xác minh kết quả cuối cùng của Saga và lưu audit trail cho quyết định can thiệp.
+1. Look up saga instances by correlation ID and note `sagaId`, business key, status, and current step.
+2. Inspect event history by `sagaId`, checking `eventId`, `causationId`, and the sequence recorded by the process manager.
+3. Identify the last completed event and whether the next command was emitted.
+4. Cross-check the publication registry, broker messages, retries/DLQs, and traces of participating modules.
+5. Check for timeouts, duplicates, correlation mismatches, or version conflicts.
+6. If retry or compensation is needed, execute it through controlled operational tooling while preserving the correlation ID.
+7. Verify the saga's final outcome and record an audit trail for the intervention decision.
 
-Không sửa correlation ID của một Saga đang chạy để làm cho log dễ tìm hơn. Nếu metadata sai, hãy ghi nhận lỗi, xác định nguồn phát và áp dụng quy trình sửa dữ liệu có kiểm soát, bảo đảm vẫn giữ được liên kết với lịch sử cũ.
+Never edit the correlation ID of an active saga just to make logs easier to search. If metadata is wrong, log the defect, identify the emitting source, and apply a controlled data-correction procedure that preserves links to historical records.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-- Dùng một ID cho event ID, correlation ID, causation ID và saga ID.
-- Chỉ lưu correlation trong MDC hoặc ThreadLocal, không đưa vào event/persistence.
-- Tạo correlation ID mới ở mỗi module khiến một Saga bị tách thành nhiều nhóm log.
-- Dùng correlation ID làm khóa duy nhất của Saga dù một workflow có thể chứa nhiều Saga con.
-- Nhầm correlation ID với trace ID và kỳ vọng một trace bao phủ toàn bộ Saga dài hạn.
-- Không giữ correlation khi retry hoặc phát command compensation.
-- Để process manager phát command nhưng không lưu trạng thái/outbox trong cơ chế đáng tin cậy.
-- Dùng correlation ID làm metric label gây cardinality cao.
-- Ghi PII vào correlation ID hoặc dùng nó như thông tin xác thực.
-- Chỉ kiểm tra correlation trong unit test cùng thread mà không kiểm tra qua broker/async boundary.
+- Reusing a single ID for event ID, correlation ID, causation ID, and saga ID.
+- Storing correlation only in MDC or `ThreadLocal` without persisting it in events or state.
+- Generating a fresh correlation ID in each module, splitting one saga across disconnected log groups.
+- Using correlation ID as the unique key for a saga even when a workflow can spawn sub-sagas.
+- Confusing correlation ID with trace ID and expecting one trace to span an entire long-running saga.
+- Dropping correlation during retries or compensating commands.
+- Having the process manager emit commands without persisting state/outbox durably.
+- Using correlation ID as a metric label, causing unbounded cardinality.
+- Embedding PII inside correlation IDs or treating them as authentication credentials.
+- Checking correlation only in single-threaded unit tests without verifying broker/async boundaries.
 
-## Checklist thiết kế và vận hành
+## Design and Operations Checklist
 
-- [ ] Correlation ID được tạo tại ranh giới tin cậy và giữ ổn định trong workflow.
-- [ ] Event ID, causation ID, saga ID, aggregate ID và trace ID có mục đích riêng.
-- [ ] Process manager lưu correlation ID cùng trạng thái Saga bền vững.
-- [ ] Event/command chứa đủ metadata để xử lý sau khi request/thread ban đầu kết thúc.
-- [ ] Correlation được truyền qua application event và broker theo adapter đã cấu hình.
-- [ ] Retry và compensation giữ liên kết với Saga gốc.
-- [ ] Causation ID thể hiện đúng quan hệ nguyên nhân trực tiếp.
-- [ ] MDC được thiết lập/dọn đúng phạm vi; async context có cơ chế propagation rõ ràng.
-- [ ] Log/trace có metadata cần thiết; metric tránh label correlation ID có cardinality cao.
-- [ ] Quyền truy vấn correlation được giới hạn theo tenant và vai trò.
-- [ ] Integration test bao phủ propagation, persistence, duplicate, retry, compensation và async boundary.
-- [ ] Có runbook tìm Saga, event, publication và trace từ correlation ID.
+- [ ] Correlation IDs are generated at the trust boundary and kept stable across the workflow.
+- [ ] Event ID, causation ID, saga ID, aggregate ID, and trace ID each serve distinct purposes.
+- [ ] The process manager persists the correlation ID alongside durable saga state.
+- [ ] Events and commands carry enough metadata to be processed after the initial request/thread ends.
+- [ ] Correlation propagates across application events and brokers per configured adapters.
+- [ ] Retries and compensations retain links to the original saga.
+- [ ] Causation IDs accurately reflect direct causal relationships.
+- [ ] MDC is set/cleared in proper scope; async contexts have explicit propagation.
+- [ ] Logs/traces contain needed metadata; metrics avoid high-cardinality correlation ID labels.
+- [ ] Query access by correlation is restricted by tenant and role.
+- [ ] Integration tests cover propagation, persistence, duplicates, retries, compensation, and async boundaries.
+- [ ] A runbook exists to trace sagas, events, publications, and traces from a correlation ID.
 
-Theo dõi correlation giúp nối các event rời rạc thành một câu chuyện nghiệp vụ có thể điều tra. Khi correlation ID được truyền nhất quán, causation ID giữ quan hệ nhân quả, saga ID định vị đúng process manager và trạng thái được lưu bền vững, nhóm phát triển có thể theo dõi Saga qua nhiều module, transaction và lần retry mà vẫn giữ rõ trách nhiệm của từng thành phần.
+Correlation tracking weaves scattered events into an investigable business story. When correlation IDs propagate consistently, causation IDs preserve causal links, saga IDs pinpoint the right process manager, and state is persisted durably, teams can trace sagas across modules, transactions, and retries while keeping every component's responsibilities clear.

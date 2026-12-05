@@ -1,24 +1,24 @@
-# Tách cấu hình lưu trữ thử nghiệm khỏi cấu hình môi trường thực
+# Separating Test Storage Configuration from Production Environment Configuration
 
-Ứng dụng Spring Data KeyValue thường cần nhiều cấu hình lưu trữ theo môi trường. Khi chạy unit test hoặc repository integration test, Map adapter trong bộ nhớ giúp kiểm thử nhanh và không phụ thuộc hạ tầng bên ngoài. Khi chạy staging hoặc production, ứng dụng có thể cần một adapter kết nối store thật, cùng endpoint, thông tin xác thực và giới hạn tài nguyên riêng.
+A Spring Data KeyValue application often requires multiple storage configurations across environments. When running unit tests or repository integration tests, the in-memory Map adapter provides fast testing without external infrastructure dependencies. When running in staging or production, the application may require an adapter connecting to a real store, with its own endpoint, credentials, and resource limits.
 
-Hai cấu hình cần được tách rõ để test không vô tình kết nối production, còn production không khởi động với Map adapter chỉ tồn tại trong bộ nhớ. Spring Profiles, cấu hình Java tách biệt và property source theo môi trường là những cơ chế phù hợp để chọn đúng adapter tại thời điểm tạo ApplicationContext.
+These two configurations must be kept strictly separate so tests do not accidentally connect to production, and production does not boot with an in-memory-only Map adapter. Spring Profiles, separate Java configurations, and environment-specific property sources are appropriate mechanisms for selecting the right adapter when the `ApplicationContext` is created.
 
-Trong module `SPRING_DATA_KEY_VALUE`, entity được ánh xạ vào keyspace và được thao tác qua `KeyValueTemplate` hoặc repository. Bài học này trình bày cách dùng Map repositories trong test, cấu hình adapter thật trong môi trường triển khai, kích hoạt profile, cô lập dữ liệu kiểm thử và xác minh ứng dụng đã nạp đúng cấu hình.
+In the `SPRING_DATA_KEY_VALUE` module, entities are mapped to keyspaces and manipulated through `KeyValueTemplate` or repositories. This lesson shows how to use Map repositories in tests, configure a real adapter in deployment environments, activate profiles, isolate test data, and verify that the application loaded the intended configuration.
 
-## 1. Tách cấu hình theo trách nhiệm
+## 1. Separating Configuration by Responsibility
 
-Một ứng dụng có thể chia cấu hình thành ba phần:
+An application can split its configuration into three parts:
 
-| Phần cấu hình | Nội dung | Ví dụ |
+| Configuration Part | Contents | Examples |
 |---|---|---|
-| Cấu hình chung | Bean và thành phần không phụ thuộc môi trường | Service, controller, validation, mapping |
-| Cấu hình test | Adapter và repository dùng trong kiểm thử | `MapKeyValueAdapter`, keyspace trong bộ nhớ |
-| Cấu hình môi trường thực | Adapter và thông tin kết nối store thật | Endpoint, credential, timeout, pool và retry |
+| Common configuration | Environment-independent beans and components | Services, controllers, validation, mapping |
+| Test configuration | Adapter and repositories used during testing | `MapKeyValueAdapter`, in-memory keyspaces |
+| Production configuration | Adapter and connection details for the real store | Endpoints, credentials, timeouts, pools, and retries |
 
-Không đặt thông tin kết nối production trong cấu hình test. Cũng không dùng một bean `KeyValueOperations` duy nhất rồi thay đổi ngầm adapter theo trạng thái runtime của test. Chọn cấu hình tường minh giúp xác định adapter ngay khi Spring tạo ApplicationContext.
+Never put production connection details inside test configuration. Nor should you use a single `KeyValueOperations` bean and swap its underlying adapter at runtime based on test state. Choosing configurations explicitly determines the adapter as soon as Spring builds the `ApplicationContext`.
 
-Một cấu trúc package có thể tổ chức như sau:
+A package structure can be organized as follows:
 
 ```text
 com.example.keyvalue
@@ -34,13 +34,13 @@ com.example.keyvalue
     └── ProductionKeyValueConfiguration.java
 ```
 
-`CommonConfiguration` chứa các bean dùng chung. Hai lớp cấu hình lưu trữ được kích hoạt theo profile tương ứng và cùng tạo ra hợp đồng mà service cần, ví dụ `ProductRepository` hoặc `KeyValueOperations`.
+`CommonConfiguration` holds shared beans. The two storage configuration classes are activated by their respective profiles and both expose the contract needed by the service—for example, `ProductRepository` or `KeyValueOperations`.
 
-## 2. Dùng Spring Profiles để chọn adapter
+## 2. Using Spring Profiles to Select the Adapter
 
-Spring Profile cho phép đăng ký bean hoặc cấu hình chỉ khi profile tương ứng đang hoạt động. Có thể dùng `@Profile("test")` cho cấu hình Map và `@Profile("prod")` cho cấu hình adapter production.
+Spring Profiles allow beans or configuration classes to be registered only when the corresponding profile is active. You can use `@Profile("test")` for the Map configuration and `@Profile("prod")` for the production adapter configuration.
 
-Ví dụ cấu hình Map dành cho test:
+Example Map configuration for tests:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -54,9 +54,9 @@ public class TestKeyValueConfiguration {
 }
 ```
 
-`@EnableMapRepositories` kích hoạt Map repository infrastructure trong phạm vi package chứa `ProductRepository`. Map adapter cung cấp store trong bộ nhớ để test thao tác qua repository thật.
+`@EnableMapRepositories` activates the Map repository infrastructure within the package containing `ProductRepository`. The Map adapter provides an in-memory store so tests exercise real repositories.
 
-Với môi trường production, dùng cấu hình riêng cho adapter được chọn. Nếu adapter triển khai trên abstraction KeyValue chung, có thể đăng ký `KeyValueOperations` bằng `KeyValueTemplate`:
+For production, use a separate configuration for the chosen adapter. If the adapter builds on the generic KeyValue abstraction, you can register `KeyValueOperations` via `KeyValueTemplate`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -78,13 +78,13 @@ public class ProductionKeyValueConfiguration {
 }
 ```
 
-`productionAdapter` là bean `KeyValueAdapter` do integration của store thực tế cung cấp. Bean được đặt tên `keyValueTemplate` theo tham chiếu mặc định mà KeyValue repository configuration sử dụng. Ví dụ không gắn với một nhà cung cấp cụ thể; khi triển khai, thêm dependency và cấu hình adapter tương ứng, rồi kiểm tra hướng dẫn của adapter về transaction, mapping, query và connection lifecycle.
+`productionAdapter` is the `KeyValueAdapter` bean provided by the real store integration. The bean is named `keyValueTemplate` matching the default reference used by KeyValue repository configuration. This example is vendor-agnostic; when implementing, add the corresponding adapter dependency and configuration, and check the adapter's guidance on transactions, mapping, queries, and connection lifecycles.
 
-Hai cấu hình cần được thiết kế để không cùng đăng ký hai bộ repository/adapter cho cùng repository interface trong một ApplicationContext. Nếu cấu hình store cụ thể có annotation enable repository riêng, dùng đúng annotation mà integration đó yêu cầu và giới hạn package scan để tránh đăng ký trùng.
+The two configurations must be designed so they never simultaneously register two sets of repositories/adapters for the same repository interface in one `ApplicationContext`. If a specific store integration has its own repository-enabling annotation, use the exact annotation required by that integration and restrict package scanning to prevent duplicate registrations.
 
-## 3. Đặt cấu hình property theo môi trường
+## 3. Setting Properties by Environment
 
-Spring Boot tự nạp file cấu hình profile-specific như `application-test.yml` khi profile `test` đang hoạt động. Cấu hình chung có thể giữ những giá trị không nhạy cảm:
+Spring Boot automatically loads profile-specific configuration files such as `application-test.yml` when the `test` profile is active. Common configuration can hold non-sensitive defaults:
 
 ```yaml
 # application.yml
@@ -94,11 +94,11 @@ spring:
 
 app:
   keyvalue:
-    # Các thuộc tính chung, không chứa credential production.
+    # Shared properties; must not contain production credentials.
     log-operations: false
 ```
 
-File test có thể đặt các giá trị phục vụ kiểm thử:
+The test file can specify values for testing:
 
 ```yaml
 # application-test.yml
@@ -112,7 +112,7 @@ logging:
     org.springframework.data: INFO
 ```
 
-File production chứa tên biến môi trường cho thông tin kết nối:
+The production file references environment variable names for connection details:
 
 ```yaml
 # application-prod.yml
@@ -124,13 +124,13 @@ app:
     password: ${KEYVALUE_PASSWORD}
 ```
 
-Các thuộc tính `app.keyvalue.*` trong ví dụ chỉ có tác dụng khi ứng dụng bind và sử dụng chúng, chẳng hạn qua `@ConfigurationProperties`. Không thêm property chỉ để mô tả nếu không có code tiêu thụ nó. Credential thật được truyền qua biến môi trường hoặc secret manager của môi trường triển khai; không commit giá trị bí mật vào repository.
+The `app.keyvalue.*` properties in this example take effect only when the application binds and consumes them, such as via `@ConfigurationProperties`. Do not add descriptive properties that no code consumes. Real credentials are supplied via environment variables or the deployment environment's secret manager; never commit secret values to the repository.
 
-Không cần khai báo `spring.profiles.active` bên trong `application-test.yml` hoặc `application-prod.yml`. Profile cần được chọn từ bên ngoài file profile-specific, ví dụ `@ActiveProfiles` trong test, biến môi trường `SPRING_PROFILES_ACTIVE`, tham số dòng lệnh hoặc cấu hình của nền tảng triển khai.
+Do not declare `spring.profiles.active` inside `application-test.yml` or `application-prod.yml`. Profiles should be selected outside profile-specific files—for instance, via `@ActiveProfiles` in tests, the `SPRING_PROFILES_ACTIVE` environment variable, command-line arguments, or deployment platform settings.
 
-## 4. Kích hoạt test profile trong Spring Test
+## 4. Activating the Test Profile in Spring Test
 
-Với repository integration test, `@ActiveProfiles("test")` yêu cầu Spring Test tạo ApplicationContext với profile `test`:
+For repository integration tests, `@ActiveProfiles("test")` instructs Spring Test to build the `ApplicationContext` with the `test` profile:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -159,27 +159,27 @@ class ProductRepositoryIntegrationTest {
 }
 ```
 
-`@SpringBootTest` nạp cấu hình ứng dụng Spring Boot rộng hơn, phù hợp khi cần xác minh cả service, repository và các bean liên quan. Nếu chỉ cần một Spring context nhỏ cho repository, có thể dùng `@SpringJUnitConfig(TestKeyValueConfiguration.class)` kết hợp `@ActiveProfiles("test")`; cách này không yêu cầu khởi động toàn bộ ứng dụng Boot.
+`@SpringBootTest` loads a broader Spring Boot application configuration, suited to verifying services, repositories, and related beans together. If you only need a minimal Spring context for repositories, you can use `@SpringJUnitConfig(TestKeyValueConfiguration.class)` combined with `@ActiveProfiles("test")`; this avoids starting the full Boot application.
 
-`@ActiveProfiles` áp dụng cho Spring TestContext. Khi chạy ứng dụng từ terminal hoặc container, profile thường được chọn qua môi trường:
+`@ActiveProfiles` applies to Spring TestContext. When running the application from a terminal or container, the profile is usually selected via the environment:
 
 ```text
 SPRING_PROFILES_ACTIVE=prod
 ```
 
-Hoặc tham số dòng lệnh:
+Or via command-line arguments:
 
 ```text
 java -jar app.jar --spring.profiles.active=prod
 ```
 
-Không dựa vào profile mặc định của IDE để quyết định adapter production. Cấu hình triển khai cần chỉ định profile một cách tường minh.
+Do not rely on IDE defaults to determine the production adapter. Deployment configurations must specify the active profile explicitly.
 
-## 5. Dùng @TestConfiguration khi chỉ test cần bean bổ sung
+## 5. Using @TestConfiguration When Only Tests Need Extra Beans
 
-`@TestConfiguration` phù hợp để khai báo bean chỉ phục vụ test mà không làm thay đổi component scanning của ứng dụng. Lớp này cần được import hoặc khai báo như nested test configuration theo cơ chế Spring Boot Test.
+`@TestConfiguration` is suited for declaring test-only beans without altering application component scanning. This class must be imported or declared as a nested test configuration under Spring Boot Test conventions.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -197,7 +197,7 @@ public class ProductTestSupportConfiguration {
 }
 ```
 
-Import cấu hình hỗ trợ trong test:
+Import the support configuration in tests:
 
 ```java
 @SpringBootTest
@@ -207,11 +207,11 @@ class ProductServiceIntegrationTest {
 }
 ```
 
-`@TestConfiguration` không được component scan như một cấu hình ứng dụng thông thường. Import tường minh giúp người đọc biết bean nào được bổ sung riêng cho test. Không đặt adapter production trong test configuration và không dùng `@Primary` để che giấu hai adapter đang cùng tồn tại nếu thiết kế thực sự chỉ cần một adapter.
+`@TestConfiguration` is not picked up by component scanning like normal application configuration. Explicit importing tells readers which beans are added solely for tests. Never place a production adapter inside test configuration, and do not use `@Primary` to mask two coexisting adapters when the design should only have one.
 
-## 6. Override property trong từng test
+## 6. Overriding Properties in Individual Tests
 
-Khi chỉ một test cần thay đổi property, có thể dùng `@TestPropertySource`:
+When only a single test needs to adjust properties, you can use `@TestPropertySource`:
 
 ```java
 @SpringBootTest
@@ -224,9 +224,9 @@ class ProductDiagnosticsTest {
 }
 ```
 
-Các property inline này có độ ưu tiên cao hơn file cấu hình thông thường được nạp cho test context. Chỉ override những giá trị test cần thay đổi; tránh nhân bản toàn bộ `application-test.yml` vào nhiều test class.
+These inline properties take precedence over standard configuration files loaded for the test context. Override only the values the test needs to change; avoid duplicating all of `application-test.yml` across many test classes.
 
-Nếu test cần địa chỉ endpoint được cấp động, chẳng hạn khi chạy store thật trong container, có thể dùng `@DynamicPropertySource` để đăng ký property trước khi ApplicationContext khởi tạo:
+If a test needs a dynamically assigned endpoint—such as when running a real store in a container—use `@DynamicPropertySource` to register properties before the `ApplicationContext` initializes:
 
 ```java
 @DynamicPropertySource
@@ -235,13 +235,13 @@ static void registerStoreProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Đây là ví dụ khung; `storeContainer` phải được khởi động bởi test infrastructure và cung cấp endpoint thật. `@DynamicPropertySource` hữu ích cho integration test với store bên ngoài, không cần thiết cho Map adapter trong bộ nhớ.
+This is a skeleton example; `storeContainer` must be started by test infrastructure and expose a real endpoint. `@DynamicPropertySource` is useful for integration tests against an external store and is unnecessary for the in-memory Map adapter.
 
-## 7. Cô lập dữ liệu và vòng đời Map store
+## 7. Isolating Data and Map Store Lifecycle
 
-Map adapter giữ dữ liệu trong bộ nhớ của tiến trình. Trong test, dữ liệu thường tồn tại cùng instance adapter/Map được tạo trong ApplicationContext. Spring Test có thể cache và tái sử dụng context giữa nhiều test class, vì vậy không nên mặc định mỗi test method nhận một Map mới.
+The Map adapter stores data in process memory. During tests, data typically lives in the same adapter/Map instance created inside the `ApplicationContext`. Spring Test may cache and reuse contexts across multiple test classes, so do not assume every test method receives a fresh Map.
 
-Có thể dọn keyspace trước mỗi test:
+You can clear the keyspace before each test:
 
 ```java
 @BeforeEach
@@ -250,15 +250,15 @@ void clearProducts() {
 }
 ```
 
-Hoặc tạo dữ liệu có ID riêng theo test để tránh va chạm. Khi nhiều repository dùng chung store, chỉ gọi `deleteAll()` trên repository của entity tương ứng; tránh xóa dữ liệu của test khác.
+Or generate test-specific IDs to avoid collisions. When multiple repositories share a store, call `deleteAll()` only on the repository for the corresponding entity; avoid wiping data used by other tests.
 
-`@DirtiesContext` có thể yêu cầu Spring loại context khỏi cache và tạo lại sau test, nhưng việc tạo lại context tốn thời gian. Chỉ dùng khi test thay đổi trạng thái cấu hình/bean mà không thể khôi phục an toàn bằng cleanup. Với dữ liệu Map thông thường, dọn keyspace thường đơn giản hơn.
+`@DirtiesContext` can instruct Spring to evict the context from its cache and recreate it after a test, though recreating contexts is slow. Use it only when a test mutates configuration or bean state that cannot be safely restored via cleanup. For ordinary Map data, clearing the keyspace is usually simpler.
 
-Nếu bật parallel test execution, các test dùng cùng context và cùng Map có thể đọc/ghi cùng dữ liệu. Cần dùng store/context riêng hoặc thiết kế test data có namespace riêng. Việc một Map implementation hỗ trợ một số thao tác đồng thời không làm toàn bộ chuỗi CRUD hay quy tắc nghiệp vụ trở thành atomic.
+If parallel test execution is enabled, tests sharing the same context and Map can read/write the same data concurrently. Use separate stores/contexts or namespace test data explicitly. Supporting concurrent operations in a `Map` implementation does not make an entire CRUD sequence or business rule atomic.
 
-## 8. Bảo đảm test không nạp nhầm cấu hình production
+## 8. Ensuring Tests Do Not Accidentally Load Production Configuration
 
-Một số kiểm tra có thể được thêm vào test để phát hiện profile sai ngay khi khởi động:
+Checks can be added to tests to catch a misconfigured profile immediately on startup:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -284,37 +284,37 @@ class ActiveProfileTest {
 }
 ```
 
-Ngoài profile, có thể kiểm tra loại bean hoặc adapter đang được inject nếu ứng dụng công khai bean đó. Với Map repositories, mục tiêu là xác nhận repository test dùng Map adapter trong cùng context. Với production integration test, mục tiêu là xác nhận adapter thật được cấu hình với endpoint của môi trường kiểm thử.
+Beyond the profile, you can assert the bean type or injected adapter if the application exposes it. For Map repositories, the goal is to confirm test repositories use the Map adapter within the same context. For production-like integration tests, the goal is to confirm the real adapter is configured against the test environment's endpoint.
 
-Không chỉ dựa vào tên file `application-test.yml` để kết luận test profile đang hoạt động. File profile-specific chỉ được nạp khi profile tương ứng được kích hoạt. Nếu profile không được bật, Spring có thể dùng cấu hình mặc định hoặc cấu hình khác trong classpath.
+Do not assume the `test` profile is active solely because `application-test.yml` exists. Profile-specific files are loaded only when the corresponding profile is activated. If no profile is enabled, Spring may fall back to default configuration or another configuration on the classpath.
 
-## 9. Tách test nhanh và integration test với store thật
+## 9. Separating Fast Tests from Real-Store Integration Tests
 
-Không phải mọi test đều cần cùng một adapter:
+Not every test needs the same adapter:
 
-| Nhóm test | Adapter | Mục tiêu |
+| Test Group | Adapter | Goal |
 |---|---|---|
-| Unit test service | Mock/fake repository | Kiểm tra quyết định nghiệp vụ nhanh |
-| Repository integration test | Map adapter | Kiểm tra repository, mapping cơ bản và CRUD trong bộ nhớ |
-| Adapter integration test | Adapter/store thực tế, thường trong môi trường test riêng | Kiểm tra query, durability, transaction, timeout và lỗi của store |
-| Deployment smoke test | Cấu hình gần production | Xác minh kết nối, credential và bean được khởi tạo đúng |
+| Service unit tests | Mock/fake repository | Verify business decisions quickly |
+| Repository integration tests | Map adapter | Verify repositories, basic mapping, and in-memory CRUD |
+| Adapter integration tests | Real adapter/store, typically in a dedicated test environment | Verify queries, durability, transactions, timeouts, and store errors |
+| Deployment smoke tests | Production-like configuration | Verify connectivity, credentials, and proper bean initialization |
 
-Map test nhanh và hữu ích, nhưng không chứng minh adapter production hỗ trợ cùng query keyword, sort, paging, transaction hoặc concurrency. Những đặc tính đó phải được kiểm thử trên adapter thực tế.
+Map tests are fast and useful, but they do not prove that a production adapter supports the same query keywords, sorting, paging, transactions, or concurrency behavior. Those characteristics must be tested against the real adapter.
 
-Nếu production adapter cần container, chạy integration test với endpoint động và dữ liệu riêng. Không trỏ integration test vào production data chỉ để xác minh kết nối; dùng một instance hoặc database/keyspace kiểm thử riêng.
+If the production adapter requires a container, run integration tests against a dynamic endpoint with isolated data. Never point integration tests at production data just to verify connectivity; use a dedicated test instance or database/keyspace.
 
-## 10. Quản lý secrets và cấu hình kết nối
+## 10. Managing Secrets and Connection Configuration
 
-Các thông tin sau không nên nằm trong file cấu hình được commit:
+The following details must never appear in committed configuration files:
 
-- Password hoặc token truy cập store.
-- Private key, certificate hoặc credential cloud.
-- Endpoint nội bộ chỉ dùng trong mạng production nếu đó là thông tin nhạy cảm.
-- Thông tin định danh người dùng dịch vụ.
+- Passwords or store access tokens.
+- Private keys, certificates, or cloud credentials.
+- Internal production-only endpoints if they are sensitive.
+- Service account credentials.
 
-Thay vào đó, dùng biến môi trường hoặc secret manager của nền tảng. Có thể bind bằng `@ConfigurationProperties` và bật validation để ứng dụng dừng sớm nếu production thiếu cấu hình bắt buộc.
+Instead, use environment variables or the platform's secret manager. You can bind values with `@ConfigurationProperties` and enable validation so the application fails fast if production lacks required settings.
 
-Ví dụ property binding:
+Example property binding:
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -330,53 +330,53 @@ public record KeyValueConnectionProperties(
 }
 ```
 
-Đăng ký record bằng `@ConfigurationPropertiesScan` trên class ứng dụng hoặc `@EnableConfigurationProperties(KeyValueConnectionProperties.class)` trên cấu hình tương ứng. Với production, có thể bổ sung `@NotBlank` cho endpoint và credential bắt buộc theo store. Với test Map, không nên yêu cầu credential production nếu Map adapter không dùng chúng. Nếu validation hiện áp dụng cho mọi profile, hãy tách property class hoặc điều kiện validation sao cho test không phải khai báo giá trị giả chỉ để vượt qua kiểm tra production.
+Register the record using `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties(KeyValueConnectionProperties.class)` on the corresponding configuration class. For production, add `@NotBlank` on required endpoints and store credentials. For Map tests, do not require production credentials when the Map adapter does not use them. If validation currently applies across all profiles, separate the property classes or validation conditions so tests do not have to declare dummy values just to pass production checks.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-**Không kích hoạt test profile.** `application-test.yml` không tự có hiệu lực nếu `test` chưa được kích hoạt. Dùng `@ActiveProfiles("test")` hoặc cấu hình test runner rõ ràng.
+**Forgetting to activate the test profile.** `application-test.yml` does not take effect automatically if `test` is not active. Use `@ActiveProfiles("test")` or explicit test runner configuration.
 
-**Đặt `spring.profiles.active` trong file profile-specific.** Chọn profile từ môi trường chạy, `@ActiveProfiles` hoặc dòng lệnh; không để file `application-test.yml` tự kích hoạt chính nó.
+**Putting `spring.profiles.active` inside profile-specific files.** Select profiles from the runtime environment, `@ActiveProfiles`, or command-line arguments; do not let `application-test.yml` activate itself.
 
-**Cả cấu hình test và production cùng tạo repository.** Giới hạn profile và package scanning để chỉ có một repository infrastructure cho cùng interface trong mỗi context.
+**Having both test and production configurations register repositories.** Restrict profiles and package scanning so only one repository infrastructure exists per interface in each context.
 
-**Dùng Map test để kết luận production store có durability.** Map giữ dữ liệu trong bộ nhớ; restart tiến trình sẽ làm mất dữ liệu. Durability phải được xác minh với adapter/store thật.
+**Using Map tests to conclude a production store is durable.** Map holds data in memory; restarting the process loses all data. Durability must be verified against the real adapter/store.
 
-**Dùng `@DirtiesContext` cho mọi test.** Tạo lại context làm test suite chậm. Ưu tiên cleanup dữ liệu nếu có thể.
+**Using `@DirtiesContext` on every test.** Recreating the context slows down the test suite. Prefer data cleanup whenever possible.
 
-**Commit credential vào YAML.** Dùng environment variable hoặc secret manager, và không log giá trị nhạy cảm.
+**Committing credentials into YAML.** Use environment variables or a secret manager, and never log sensitive values.
 
-**Để test chạy song song trên cùng keyspace.** Dùng store/context riêng hoặc namespace dữ liệu; không gọi `deleteAll()` đồng thời trên cùng store dùng chung.
+**Running parallel tests against the same keyspace.** Use isolated stores/contexts or namespaced data; never call `deleteAll()` concurrently on a shared store.
 
-**Giả định mọi adapter có cùng query semantics.** Kiểm tra keyword, sort, paging, transaction và concurrency trên adapter production bằng integration test riêng.
+**Assuming every adapter shares identical query semantics.** Verify keywords, sorting, paging, transactions, and concurrency on the production adapter with dedicated integration tests.
 
-## 12. Quy trình thiết lập môi trường
+## 12. Environment Setup Workflow
 
-Khi đưa Spring Data KeyValue vào ứng dụng, có thể triển khai theo thứ tự:
+When adopting Spring Data KeyValue in an application, you can implement the setup in this order:
 
-1. Tạo cấu hình chung cho service, controller và thành phần không phụ thuộc store.
-2. Tạo `TestKeyValueConfiguration` với `@Profile("test")` và `@EnableMapRepositories`.
-3. Tạo cấu hình production riêng với `@Profile("prod")`, adapter thật và `KeyValueOperations`/`KeyValueTemplate` tương ứng.
-4. Giới hạn repository scan để mỗi ApplicationContext chỉ đăng ký một repository infrastructure phù hợp.
-5. Tách `application-test.yml` và `application-prod.yml`; giữ credential ngoài source control.
-6. Dùng `@ActiveProfiles("test")` trong repository integration test.
-7. Dọn keyspace hoặc cô lập Map store giữa test method/class.
-8. Thêm test kiểm tra profile và adapter đang được sử dụng.
-9. Chạy integration test riêng với store thật nếu cần xác minh query, transaction, durability hoặc connection behavior.
-10. Cấu hình profile production tường minh trong môi trường triển khai và kiểm tra ứng dụng fail fast khi thiếu property bắt buộc.
+1. Create common configuration for services, controllers, and store-independent components.
+2. Create `TestKeyValueConfiguration` with `@Profile("test")` and `@EnableMapRepositories`.
+3. Create separate production configuration with `@Profile("prod")`, the real adapter, and the corresponding `KeyValueOperations`/`KeyValueTemplate`.
+4. Restrict repository scanning so each `ApplicationContext` registers only one appropriate repository infrastructure.
+5. Separate `application-test.yml` and `application-prod.yml`; keep credentials out of source control.
+6. Use `@ActiveProfiles("test")` in repository integration tests.
+7. Clear keyspaces or isolate the Map store between test methods/classes.
+8. Add tests verifying the active profile and adapter in use.
+9. Run separate integration tests against a real store when you need to verify queries, transactions, durability, or connection behavior.
+10. Configure the production profile explicitly in deployment environments and verify the application fails fast when required properties are missing.
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-Deployment Checklist
 
-- [ ] Test profile luôn được kích hoạt tường minh.
-- [ ] Map adapter chỉ được đăng ký trong test context hoặc môi trường phù hợp.
-- [ ] Production profile đăng ký adapter thật và đúng repository infrastructure.
-- [ ] Hai cấu hình không tạo bean repository trùng lặp.
-- [ ] Repository scan chỉ bao phủ các package dự kiến.
-- [ ] Dữ liệu Map được dọn hoặc cô lập giữa các test.
-- [ ] Test không dùng transaction rollback như cơ chế cleanup mặc định cho Map.
-- [ ] Credential được lấy từ biến môi trường hoặc secret manager.
-- [ ] Integration test của adapter thật dùng store và dữ liệu kiểm thử riêng.
-- [ ] Query, sort, paging, concurrency và durability được kiểm chứng trên adapter sẽ triển khai.
-- [ ] Production profile được chỉ định tường minh khi chạy ứng dụng.
+- [ ] Test profile is always activated explicitly.
+- [ ] Map adapter is registered only in test contexts or appropriate environments.
+- [ ] Production profile registers the real adapter and matching repository infrastructure.
+- [ ] The two configurations do not create duplicate repository beans.
+- [ ] Repository scanning covers only the intended packages.
+- [ ] Map data is cleaned up or isolated between tests.
+- [ ] Tests do not rely on transaction rollback as the default cleanup mechanism for Map.
+- [ ] Credentials are supplied via environment variables or a secret manager.
+- [ ] Real-adapter integration tests use dedicated test stores and data.
+- [ ] Queries, sorting, paging, concurrency, and durability are verified on the target adapter.
+- [ ] Production profile is explicitly specified when running the application.
 
-Tách cấu hình test khỏi cấu hình môi trường thực giúp repository được kiểm thử nhanh với Map adapter trong khi production dùng đúng store được chọn. Profile, property source và repository scanning cần phối hợp nhất quán; sau đó mỗi adapter vẫn cần được kiểm chứng theo khả năng và giới hạn riêng của nó.
+Separating test configuration from production configuration lets repositories be tested rapidly with the Map adapter while production connects to the chosen real store. Profiles, property sources, and repository scanning must work together consistently; each adapter must still be verified against its own capabilities and limitations.

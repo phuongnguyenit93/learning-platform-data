@@ -1,47 +1,47 @@
-# Khai báo queue type bằng QueueBuilder hoặc đối số phù hợp
+# Declaring queue types with QueueBuilder or matching arguments
 
-RabbitMQ có nhiều **loại queue (queue type)** với cách lưu trữ, sao chép và tiêu thụ message khác nhau. Trong ứng dụng **Spring AMQP**, cùng một `RabbitTemplate` hay `@RabbitListener` có thể làm việc với nhiều queue, nhưng điều đó **không có nghĩa** mọi loại queue cung cấp cùng khả năng bảo đảm dữ liệu, phát lại message hay mở rộng hệ thống.
+RabbitMQ offers multiple **queue types** with different storage, replication, and message consumption semantics. In a **Spring AMQP** application, the same `RabbitTemplate` or `@RabbitListener` can interact with multiple queue types, yet that **does not mean** every queue type provides the same data guarantees, message replay, or scaling characteristics.
 
-Bài này thuộc chương **Các loại hàng đợi** của module **SPRING_AMQP**. Trọng tâm là cách khai báo queue bằng `QueueBuilder` hoặc đối số `x-queue-type`, chọn đúng giữa **classic**, **quorum** và **stream**, kiểm tra topology trên RabbitMQ và xử lý tình huống cần thay queue type. Kiến thức này giúp thiết kế luồng bất đồng bộ với exchange, queue, binding, `RabbitTemplate`, `@RabbitListener`, acknowledgement, retry, dead-letter và giám sát hệ thống một cách có chủ đích.
+This lesson belongs to the **Queue Types** chapter of the **SPRING_AMQP** module. The focus is on declaring queues via `QueueBuilder` or the `x-queue-type` argument, choosing properly among **classic**, **quorum**, and **stream**, verifying the topology in RabbitMQ, and handling scenarios where a queue type must change. This knowledge helps you intentionally design asynchronous flows involving exchanges, queues, bindings, `RabbitTemplate`, `@RabbitListener`, acknowledgements, retries, dead-lettering, and system monitoring.
 
-## 1. Queue type là gì và vì sao phải khai báo rõ?
+## 1. What is a queue type and why declare it explicitly?
 
-Trong RabbitMQ, queue nhận message được định tuyến từ exchange và cung cấp message cho consumer. **Queue type** quyết định cấu trúc lưu trữ và một phần cơ chế phân phối, khả năng sao chép, độ bền và cách tiêu thụ message.
+In RabbitMQ, a queue receives messages routed from exchanges and delivers them to consumers. The **queue type** governs the storage engine and aspects of delivery mechanics, replication, durability, and how messages are consumed.
 
-| Queue type | Mục đích điển hình | Tính chất cần nhớ |
+| Queue type | Typical purpose | Properties to remember |
 | --- | --- | --- |
-| **Classic** | Hàng đợi tác vụ thông thường, yêu cầu đơn giản và tương thích với mô hình AMQP 0-9-1 phổ biến | Cơ chế queue truyền thống; không coi classic queue là cơ chế đồng bộ bản sao HA kiểu quorum |
-| **Quorum** | Work queue cần khả năng chịu lỗi node thông qua cơ chế đồng thuận, dữ liệu quan trọng | Dùng mô hình replica dựa trên Raft; cần quy hoạch cluster và đa số replica có thể hoạt động |
-| **Stream** | Luồng sự kiện có lưu giữ và đọc lại; nhiều consumer đọc lịch sử theo vị trí | Message được lưu theo log và retention, việc đọc không có nghĩa xóa record như queue tác vụ thông thường |
+| **Classic** | General-purpose task queue, simple requirements, compatible with standard AMQP 0-9-1 patterns | Traditional queue mechanism; do not treat a classic queue as quorum-style HA replica synchronization |
+| **Quorum** | Work queue needing node fault tolerance via consensus for critical data | Uses a Raft-based replica model; requires cluster planning and an available majority of replicas |
+| **Stream** | Event stream with retention and replay; multiple consumers reading history by position | Messages are stored as a log with retention; reading does not mean deleting records like a regular task queue |
 
-**Không thể suy ra queue type từ tên queue**, ví dụ `orders.quorum` chỉ là tên do người viết đặt. Broker quyết định loại queue theo `x-queue-type` khi khai báo hoặc theo **default queue type** được cấu hình ở RabbitMQ/virtual host khi thiếu đối số này.
+**You cannot infer a queue's type from its name**—for example, `orders.quorum` is just a name chosen by the author. The broker determines queue type from `x-queue-type` at declaration time or from the **default queue type** configured on RabbitMQ/virtual host when that argument is omitted.
 
-Đối số thường dùng khi khai báo queue:
+Common argument when declaring a queue:
 
 ```text
 x-queue-type = "classic" | "quorum" | "stream"
 ```
 
-Giá trị là chuỗi **phân biệt đúng cách viết** do RabbitMQ hiểu, không phải enum tự tạo từ tên class Spring. Đừng nhầm `x-queue-type` với `x-queue-mode` (tùy chọn liên quan classic queue ở các phiên bản RabbitMQ cũ) hoặc thuộc tính `durable`.
+The value is a **case-sensitive string** understood by RabbitMQ, not an enum derived from a Spring class name. Do not confuse `x-queue-type` with `x-queue-mode` (an option related to classic queues in older RabbitMQ versions) or the `durable` attribute.
 
-### Hai quyết định độc lập: tên queue và queue type
+### Two independent decisions: queue name and queue type
 
-Ví dụ, `orders.process` là tên logic mà producer/consumer biết. Tại thời điểm tạo queue, broker có thể tạo loại `classic` hoặc `quorum` tùy cấu hình khai báo. Một queue đã tồn tại có type xác định; đổi Java bean mà giữ nguyên tên queue **không biến queue cũ sang loại mới**.
+For example, `orders.process` is the logical name known to producers and consumers. When creating the queue, the broker may create a `classic` or `quorum` queue depending on declaration settings. An existing queue already has a fixed type; editing a Java bean while keeping the same queue name **does not convert an existing queue to a new type**.
 
 ```mermaid
 flowchart TD
     APP["Spring Boot / RabbitAdmin"] --> QD["Queue declaration: name, durable, arguments"]
-    QD --> B{"Queue đã tồn tại?"}
-    B -->|"Chưa"| N["RabbitMQ tạo queue theo x-queue-type hoặc default queue type"]
-    B -->|"Rồi"| V["RabbitMQ kiểm tra khai báo có tương thích với queue hiện tại"]
-    V -->|"Không tương thích"| E["Lỗi PRECONDITION_FAILED"]
-    V -->|"Hợp lệ"| OK["Sử dụng queue hiện có"]
+    QD --> B{"Does the queue exist?"}
+    B -->|"No"| N["RabbitMQ creates queue via x-queue-type or default queue type"]
+    B -->|"Yes"| V["RabbitMQ checks if declaration is equivalent to existing queue"]
+    V -->|"Incompatible"| E["PRECONDITION_FAILED error"]
+    V -->|"Valid"| OK["Use existing queue"]
     N --> OK
 ```
 
-## 2. Chuẩn bị ứng dụng Spring AMQP
+## 2. Preparing the Spring AMQP application
 
-Với Maven và một dự án Spring Boot đã có parent hoặc BOM quản lý dependency:
+With Maven and a Spring Boot project whose parent or BOM manages dependencies:
 
 ```xml
 <dependency>
@@ -50,13 +50,13 @@ Với Maven và một dự án Spring Boot đã có parent hoặc BOM quản lý
 </dependency>
 ```
 
-Starter cung cấp các thành phần cần thiết để dùng `RabbitTemplate`, `@RabbitListener`, `Queue`, `Exchange` và `Binding`. Trong Gradle, dependency tương ứng là:
+The starter provides the components needed for `RabbitTemplate`, `@RabbitListener`, `Queue`, `Exchange`, and `Binding`. In Gradle, the corresponding dependency is:
 
 ```groovy
 implementation 'org.springframework.boot:spring-boot-starter-amqp'
 ```
 
-Kết nối broker thử nghiệm, ví dụ `application-local.yml`:
+Connecting to a test broker, for example `application-local.yml`:
 
 ```yaml
 spring:
@@ -68,11 +68,11 @@ spring:
     virtual-host: orders_local
 ```
 
-Các thông tin trên giả định broker local có sẵn tài khoản, virtual host và quyền phù hợp; **không phải cấu hình production**. Tách secrets và endpoint production khỏi mã nguồn. Phải xác định phiên bản RabbitMQ broker hỗ trợ queue type dự định sử dụng, và bảo đảm cluster có đủ node/dung lượng cho loại queue đó. Sự tồn tại của API `QueueBuilder` không thể thay thế tính năng do broker cung cấp.
+These values assume a local broker already has the matching user, virtual host, and permissions; **this is not a production configuration**. Keep production secrets and endpoints out of source code. Verify that your RabbitMQ broker version supports the intended queue type and that the cluster has sufficient nodes/capacity for that type. The presence of the `QueueBuilder` API cannot substitute for features provided by the broker.
 
-## 3. Khai báo classic queue bằng QueueBuilder
+## 3. Declaring a classic queue with QueueBuilder
 
-Ví dụ queue xử lý email thông thường:
+Example of a standard email-processing queue:
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -93,29 +93,29 @@ public class ClassicQueueConfig {
 }
 ```
 
-- `durable(name)`: queue được khai báo với thuộc tính `durable=true`, tức metadata của queue có thể tồn tại sau broker restart theo cơ chế hỗ trợ của RabbitMQ.
-- `withArgument("x-queue-type", "classic")`: khai báo **rõ loại queue** để ứng dụng không bị thay đổi hành vi ngoài ý muốn nếu virtual host sử dụng default queue type khác.
-- `build()`: tạo đối tượng `org.springframework.amqp.core.Queue` trong ứng dụng; **chưa tự mở kết nối RabbitMQ**.
+- `durable(name)`: declares the queue with `durable=true`, meaning queue metadata can survive a broker restart per RabbitMQ's supported mechanism.
+- `withArgument("x-queue-type", "classic")`: **explicitly declares the queue type** so the application does not change behavior unexpectedly if a virtual host uses a different default queue type.
+- `build()`: constructs the `org.springframework.amqp.core.Queue` object inside the application; **it does not yet open a RabbitMQ connection**.
 
-Nếu bỏ `withArgument("x-queue-type", "classic")`, broker sẽ quyết định dựa trên cấu hình mặc định hiện hành. Điều này có thể chấp nhận được nếu dự án đã quản trị default queue type tập trung, nhưng phải ghi nhận quyết định và kiểm tra trên từng môi trường.
+If you omit `withArgument("x-queue-type", "classic")`, the broker decides based on the current default configuration. That can be acceptable if your project centrally governs default queue types, provided the decision is documented and verified in every environment.
 
-### Durable khác persistent message
+### Durable vs. persistent message
 
-Hãy phân biệt ba khái niệm:
+Distinguish three concepts:
 
-1. **Durable queue**: khai báo queue có khả năng tồn tại qua khởi động lại.
-2. **Persistent message**: delivery mode của message yêu cầu broker lưu bền vững theo cơ chế tương ứng.
-3. **Publisher confirm**: producer được broker xác nhận việc publish theo cấu hình và cơ chế xác nhận.
+1. **Durable queue**: declares a queue capable of surviving restarts.
+2. **Persistent message**: message delivery mode asking the broker to persist it according to the queue's mechanism.
+3. **Publisher confirm**: the producer receives broker confirmation for the publish per confirm configuration and protocol semantics.
 
-Queue durable **không đủ** để suy ra mọi message luôn an toàn sau mất điện, node failure hoặc sự cố lưu trữ. Cần đánh giá kết hợp loại queue, cơ chế replication, publisher confirms và thiết kế phục hồi.
+A durable queue is **not enough** to conclude every message is safe across power loss, node failure, or storage corruption. Evaluate queue type, replication, publisher confirms, and recovery design together.
 
-Với classic queue, ví dụ queue local dùng cho tác vụ tạm thời cũng có thể được tạo bằng `QueueBuilder.nonDurable("scratch.jobs").build()`. Tuy nhiên, **không áp dụng** cấu hình non-durable tùy tiện cho quorum/stream vì những loại này yêu cầu queue bền vững và có các ràng buộc riêng.
+For classic queues, a local scratch queue for temporary work can also be created with `QueueBuilder.nonDurable("scratch.jobs").build()`. However, **do not arbitrarily apply non-durable settings** to quorum or stream queues, as those types require durable declarations and impose their own constraints.
 
-## 4. Khai báo quorum queue
+## 4. Declaring a quorum queue
 
-**Quorum queue** hướng đến ứng dụng cần dữ liệu queue được sao chép giữa các thành viên bằng thuật toán đồng thuận Raft. Nó thích hợp cho những tác vụ quan trọng khi hạ tầng RabbitMQ là một cluster phù hợp. Một quorum queue trên một node đơn lẻ **không cung cấp khả năng chịu lỗi mất node**; muốn bảo đảm HA, phải có các replica trên những node thích hợp, bảo đảm đa số thành viên khả dụng.
+A **quorum queue** targets applications that need queue data replicated across members using the Raft consensus algorithm. It suits critical tasks when the RabbitMQ infrastructure is a proper cluster. A quorum queue on a single node **provides no node-failure tolerance**; to achieve HA, replicas must reside on appropriate nodes with a majority of members available.
 
-### 4.1. Cách rõ ràng bằng x-queue-type
+### 4.1. Explicit approach via x-queue-type
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -135,36 +135,36 @@ public class QuorumQueueConfig {
 }
 ```
 
-Đoạn mã hoạt động theo cơ chế **AMQP queue declaration**: broker nhìn `x-queue-type=quorum` và tạo quorum queue nếu phiên bản, quyền và cấu hình cluster cho phép.
+This snippet relies on **AMQP queue declaration**: the broker sees `x-queue-type=quorum` and creates a quorum queue if the broker version, permissions, and cluster setup permit it.
 
-Một số phiên bản Spring AMQP có phương thức tiện ích:
+Some Spring AMQP versions provide a convenience method:
 
 ```java
-// Chỉ dùng khi phiên bản Spring AMQP của dự án hỗ trợ QueueBuilder.quorum().
+// Use only when your project's Spring AMQP version supports QueueBuilder.quorum().
 Queue queue = QueueBuilder.durable("payment.jobs.quorum")
         .quorum()
         .build();
 ```
 
-Phương thức `.quorum()` giúp khai báo dễ đọc hơn; về ý nghĩa cần đạt vẫn là **queue type quorum**. Nếu API của dự án không có phương thức này, dùng `.withArgument("x-queue-type", "quorum")` như ví dụ đầu. Tránh tự nâng riêng `spring-amqp`/RabbitMQ Java client chỉ vì muốn một helper method.
+The `.quorum()` method makes declarations easier to read; semantically the goal is still **queue type quorum**. If your project's API lacks this method, use `.withArgument("x-queue-type", "quorum")` as in the first example. Avoid upgrading `spring-amqp`/RabbitMQ Java client independently just for a helper method.
 
-### 4.2. Lưu ý vận hành quorum
+### 4.2. Quorum operational notes
 
-| Vấn đề | Ý nghĩa |
+| Topic | Meaning |
 | --- | --- |
-| **Replication** | Cần đủ node và phân bố replica hợp lý; đừng suy ra HA chỉ từ chữ `quorum` trong tên queue |
-| **Durability** | Quorum queue phải được khai báo durable; retention và đảm bảo ghi phụ thuộc cơ chế broker, ack/confirm, cluster |
-| **Poison message** | Redelivery nhiều lần có thể bị giới hạn bởi chính sách delivery limit tùy phiên bản broker; cần cấu hình retry/DLQ có chủ đích |
-| **Hiệu năng** | Chi phí đồng thuận và replication có thể khác classic; benchmark theo workload thực tế |
-| **Tính năng hỗ trợ** | Không giả định các tính năng đặc thù classic queue, ví dụ message priority, đều khả dụng trên quorum |
+| **Replication** | Requires enough nodes and proper replica placement; never assume HA just from `quorum` in the queue name |
+| **Durability** | Quorum queues must be declared durable; retention and write guarantees depend on broker mechanics, ack/confirm, and cluster health |
+| **Poison messages** | Repeated redeliveries can be capped by a delivery-limit policy depending on broker version; configure retry/DLQ intentionally |
+| **Performance** | Consensus and replication costs differ from classic; benchmark against realistic workloads |
+| **Supported features** | Do not assume classic-specific features such as message priority are available on quorum queues |
 
-Khi dùng retry/requeue, kiểm tra phiên bản RabbitMQ, `delivery-limit`, đường dead-letter và số lần giao lại. Một lỗi nghiệp vụ luôn xảy ra không nên khiến message được trả về đầu hàng đợi vô hạn.
+When using retry/requeue, verify your RabbitMQ version, `delivery-limit`, dead-letter route, and redelivery counts. A persistent business error must not cause a message to bounce back to the queue indefinitely.
 
-## 5. Khai báo stream queue khi cần phát lại sự kiện
+## 5. Declaring a stream queue when event replay is needed
 
-**Stream queue** lưu message theo mô hình log có retention, cho phép nhiều consumer đọc tại các vị trí khác nhau. Khi consumer đọc thành công, record không mặc định bị xóa khỏi stream như một tác vụ trong work queue truyền thống. Đây là lựa chọn cho các luồng cần **replay**, fan-out số lượng lớn hoặc đọc sự kiện theo offset.
+A **stream queue** stores messages in a log model with retention, letting multiple consumers read at different positions. When a consumer reads successfully, records are not deleted from the stream by default like jobs in a traditional work queue. This fits flows requiring **replay**, high-volume fan-out, or offset-based event consumption.
 
-Khai báo stream queue từ Spring AMQP:
+Declaring a stream queue from Spring AMQP:
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -185,22 +185,22 @@ public class StreamQueueConfig {
 }
 ```
 
-Trong đó, `x-max-age` là ví dụ **giới hạn lưu giữ theo thời gian** của stream (7 ngày) theo cú pháp RabbitMQ hỗ trợ; hãy kiểm tra phiên bản broker, đơn vị thời gian, chính sách retention và tài nguyên lưu trữ trước khi triển khai. Những đối số stream khác như giới hạn dung lượng hay kích thước segment chỉ nên thêm khi có yêu cầu và đã đối chiếu tài liệu của phiên bản server.
+Here, `x-max-age` is an example of a **time-based retention limit** for the stream (7 days) using RabbitMQ-supported syntax; check broker version, time units, retention policies, and storage resources before deploying. Other stream arguments such as size caps or segment sizes should only be added when required and verified against your server version's docs.
 
-**Hai lớp API cần phân biệt:**
+**Two API layers to distinguish:**
 
-- Có thể **khai báo** stream queue qua `org.springframework.amqp.core.Queue` và AMQP queue declaration như ví dụ.
-- Để **consume với semantics của stream**, theo dõi offset, đọc lại lịch sử và tận dụng đầy đủ tính năng stream, nên đánh giá **RabbitMQ Stream Java client** hoặc thành phần tích hợp **Spring Rabbit Stream** (`spring-rabbit-stream`) tương ứng. Một `@RabbitListener` dùng listener container AMQP thông thường không tự biến thành consumer hỗ trợ toàn bộ tính năng của stream.
+- You can **declare** a stream queue via `org.springframework.amqp.core.Queue` and AMQP queue declaration as shown.
+- To **consume with full stream semantics**, track offsets, replay history, and utilize stream features, evaluate the **RabbitMQ Stream Java client** or the **Spring Rabbit Stream** integration (`spring-rabbit-stream`). A standard `@RabbitListener` backed by a regular AMQP listener container does not automatically become a consumer with full stream capabilities.
 
-Tùy cơ chế client/consumer sử dụng, việc chọn offset bắt đầu, lưu offset và xử lý record lặp lại cần được cấu hình rõ. **Đừng dùng stream như queue công việc với giả định mỗi ack sẽ xóa bản ghi.**
+Depending on the client/consumer mechanism used, initial offset selection, offset persistence, and duplicate record handling must be explicitly configured. **Do not treat a stream like a work queue assuming each ack deletes the record.**
 
-### Khi nào không nên dùng stream?
+### When should you avoid streams?
 
-Nếu mục tiêu chỉ là gửi một công việc đến một consumer rồi bỏ message sau ack, không có yêu cầu đọc lại dữ liệu, classic hoặc quorum thường dễ vận hành hơn. Stream có chi phí quản lý offset, retention và dung lượng; chọn stream vì tên nghe “mới” không tạo thêm độ tin cậy cho nghiệp vụ.
+If your goal is simply to dispatch a job to one consumer and discard the message after ack, with no replay requirement, classic or quorum queues are usually simpler to operate. Streams carry offset, retention, and disk-management costs; choosing a stream because the name sounds "newer" adds no reliability to business logic.
 
-## 6. Mẫu cấu hình tổng hợp với một exchange và ba queue type
+## 6. Combined configuration sample with one exchange and three queue types
 
-Đoạn dưới đây tạo ba queue thử nghiệm với tên khác nhau. Dùng `DirectExchange` và ba routing key để mỗi kiểu queue nhận một luồng sự kiện riêng, giúp dễ kiểm chứng bằng `RabbitTemplate`. Ứng dụng thật **không bắt buộc** phải tạo cả ba loại queue cùng lúc.
+The snippet below creates three test queues with distinct names. It uses a `DirectExchange` and three routing keys so each queue type receives its own stream of events, making verification with `RabbitTemplate` straightforward. Production apps **do not need** to create all three queue types together.
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -269,7 +269,7 @@ public class QueueTypesDemoTopology {
 }
 ```
 
-Điểm cần hiểu: **Exchange và Binding quyết định message vào queue nào; `x-queue-type` quyết định queue đó vận hành ra sao.** Thay `DirectExchange` thành `TopicExchange` hoặc `FanoutExchange` không tự động đổi loại queue.
+Key point: **The Exchange and Binding decide which queue receives a message; `x-queue-type` decides how that queue operates.** Switching `DirectExchange` to `TopicExchange` or `FanoutExchange` does not automatically change the queue type.
 
 ```mermaid
 flowchart LR
@@ -277,16 +277,16 @@ flowchart LR
     E -->|"orders.classic"| C[("classic queue")]
     E -->|"orders.quorum"| Q[("quorum queue")]
     E -->|"orders.stream"| S[("stream queue")]
-    C --> WC["Consumer tác vụ đơn giản"]
-    Q --> WQ["Consumer tác vụ quan trọng"]
-    S --> WS["Consumer hỗ trợ offset/replay"]
+    C --> WC["Simple task consumer"]
+    Q --> WQ["Critical task consumer"]
+    S --> WS["Offset/replay-capable consumer"]
 ```
 
-Nếu dùng broker local hoặc phiên bản server không hỗ trợ một loại queue, **chỉ khai báo loại queue cần thực hành** để tránh lỗi khai báo của một queue cản trở các phần còn lại. Trên RabbitMQ cluster, tính năng stream và các giới hạn phải được bật/hỗ trợ theo cấu hình thực tế.
+If using a local broker or a server version that does not support one of the queue types, **declare only the queue types you are practicing** so a failure on one declaration does not block the rest. On a RabbitMQ cluster, stream capabilities and limits must be enabled/supported per actual configuration.
 
-## 7. Publish và consume: queue type thay đổi gì?
+## 7. Publishing and consuming: what does the queue type change?
 
-Một producer gửi một message qua exchange và routing key:
+A producer sends a message using an exchange and routing key:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -309,7 +309,7 @@ public class QueueTypesDemoPublisher {
 }
 ```
 
-Một listener nhận từ quorum queue:
+A listener consuming from the quorum queue:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -320,76 +320,76 @@ public class QuorumJobConsumer {
 
     @RabbitListener(queues = QueueTypesDemoTopology.QUORUM)
     public void handle(String json) {
-        // Validate payload, xử lý nghiệp vụ và ghi nhận eventId đã xử lý.
+        // Validate payload, run business logic, and record processed eventId.
         process(json);
     }
 
     private void process(String json) {
-        // Cài đặt xử lý nghiệp vụ thực tế.
+        // Implement actual business processing.
     }
 }
 ```
 
-Mã `@RabbitListener` này dùng cơ chế listener Spring AMQP thông thường. Trong chế độ acknowledgement mặc định phù hợp, container có thể ack khi listener xử lý xong; chính sách nack/requeue và retry khi ném lỗi cần kiểm tra trong cấu hình thực tế. Với classic/quorum, lập trình viên vẫn phải thiết kế **idempotency** vì message có thể bị giao lại.
+This `@RabbitListener` code uses standard Spring AMQP listener mechanics. Under the appropriate default acknowledgement mode, the container acks after the listener finishes normally; on errors, check your retry/requeue and error-handler policy to see how the broker handles deliveries. For both classic and quorum queues, developers still must design **idempotency** because messages can be redelivered.
 
-Chỉ riêng thao tác `RabbitTemplate.convertAndSend(...)` trả về bình thường **không chứng minh** message đến queue hay được consumer xử lý. Với yêu cầu giao nhận tin cậy, cấu hình publisher confirms, publisher returns khi cần quan sát unroutable message, và consumer acknowledgements phù hợp.
+A normal return from `RabbitTemplate.convertAndSend(...)` alone **does not prove** the message reached the queue or was processed by a consumer. For reliable delivery, configure publisher confirms, publisher returns when tracking unroutable messages, and appropriate consumer acknowledgements.
 
-### Vì sao ví dụ không dùng cùng listener cho stream?
+### Why didn't the example reuse the same listener for the stream?
 
-Stream queue không chỉ là một lựa chọn lưu trữ khác: consumer có thể cần xác định **offset** bắt đầu, quản lý vị trí đọc và chủ động replay. Nếu mục tiêu là thực hành stream semantics, dùng client/tích hợp dành cho RabbitMQ Streams cùng hướng dẫn của phiên bản Spring Rabbit/Broker đang chạy. Thử dùng `@RabbitListener` thông thường vào stream mà không xem đặc tính consumer có thể gây hiểu nhầm về xóa message, replay, offset và cách bảo đảm xử lý.
+A stream queue is not merely a different storage option: consumers often need to specify a starting **offset**, manage read position, and explicitly replay. If your goal is to practice stream semantics, use the RabbitMQ Streams client/integration along with guidance for your exact Spring Rabbit/Broker version. Pointing a standard `@RabbitListener` at a stream without considering consumer semantics can cause misunderstandings around message deletion, replay, offsets, and processing guarantees.
 
-## 8. Kiểm tra queue type thực tế trên RabbitMQ
+## 8. Verifying the actual queue type in RabbitMQ
 
-### 8.1. Dùng RabbitMQ Management
+### 8.1. Using RabbitMQ Management
 
-Trong RabbitMQ Management UI, chọn đúng virtual host, mở trang **Queues** và xem cột **Type** hoặc chi tiết queue. Với cấu hình mẫu, cần thấy:
+In the RabbitMQ Management UI, select the target virtual host, open the **Queues** tab, and inspect the **Type** column or queue details. With the sample configuration, you should see:
 
-| Queue | Type mong đợi | Durable | Ghi chú |
+| Queue | Expected type | Durable | Notes |
 | --- | --- | --- | --- |
-| `orders.classic.demo` | `classic` | Có | Work queue đơn giản |
-| `orders.quorum.demo` | `quorum` | Có | Cần xem thêm replica/leader khi dùng cluster |
-| `orders.stream.demo` | `stream` | Có | Cần xem retention và hành vi consumer |
+| `orders.classic.demo` | `classic` | Yes | Simple work queue |
+| `orders.quorum.demo` | `quorum` | Yes | Also inspect replicas/leader when using a cluster |
+| `orders.stream.demo` | `stream` | Yes | Inspect retention and consumer behavior |
 
-Kiểm tra cả exchange `orders.queue-types.demo`, binding keys và quyền người dùng trên vhost. Nếu queue không được tạo, xem log Spring Boot và log broker trước khi kết luận loại queue không được hỗ trợ.
+Also verify the `orders.queue-types.demo` exchange, binding keys, and user permissions on the vhost. If a queue was not created, check Spring Boot logs and broker logs before concluding a queue type is unsupported.
 
-### 8.2. Dùng RabbitMQ CLI
+### 8.2. Using the RabbitMQ CLI
 
-Trên máy/container có `rabbitmqctl`, có thể chạy lệnh tương đương:
+On a host/container with `rabbitmqctl`, run an equivalent command:
 
 ```bash
 rabbitmqctl list_queues -p orders_local name type durable arguments messages_ready messages_unacknowledged consumers
 ```
 
-Nếu RabbitMQ chạy trong container tên `spring-amqp-local`:
+If RabbitMQ runs in a container named `spring-amqp-local`:
 
 ```bash
 docker exec spring-amqp-local rabbitmqctl list_queues -p orders_local name type durable arguments messages_ready messages_unacknowledged consumers
 ```
 
-Các trường CLI sẵn có có thể thay đổi theo phiên bản RabbitMQ; nếu lệnh báo trường không được hỗ trợ, xem `rabbitmqctl help list_queues` hoặc Management UI của chính broker. Đảm bảo tên vhost trong lệnh trùng với vhost ứng dụng kết nối.
+Available CLI columns can vary by RabbitMQ version; if a column is reported as unsupported, check `rabbitmqctl help list_queues` or the broker's Management UI. Ensure the vhost name in the command matches the vhost your application connects to.
 
-### 8.3. Kiểm tra việc khai báo thực sự diễn ra
+### 8.3. Verifying that declaration actually occurred
 
-Spring Boot có thể auto-configure `RabbitAdmin`, giúp khai báo các bean `Queue`, `Exchange` và `Binding` khi có kết nối và các điều kiện phù hợp. Tuy nhiên, việc **tạo Java bean Queue không chứng minh queue đã tồn tại trên RabbitMQ**:
+Spring Boot can auto-configure `RabbitAdmin` to declare `Queue`, `Exchange`, and `Binding` beans when connected and conditions apply. However, **creating a Java Queue bean does not prove the queue exists on RabbitMQ**:
 
-1. Xác nhận kết nối tới đúng host, port, credentials và virtual host.
-2. Kiểm tra `RabbitAdmin`/declaration có được bật và thực thi hay không.
-3. Kiểm tra user có quyền configure trên queue/exchange tương ứng không.
-4. Xem queue type/arguments thực tế trong Management UI.
-5. Gửi thử message có routing key phù hợp và xác minh bằng metrics/consumer test.
+1. Confirm connectivity to the right host, port, credentials, and virtual host.
+2. Verify `RabbitAdmin`/auto-declaration is enabled and executed.
+3. Check that the user has configure permissions on the target queue/exchange.
+4. Inspect the actual queue type/arguments in the Management UI.
+5. Publish a test message with a matching routing key and verify via metrics/consumer tests.
 
-Không nên gộp kết quả “connection thành công”, “queue được khai báo” và “message được xử lý” thành một điều kiện duy nhất; đó là ba lớp kiểm chứng khác nhau.
+Do not collapse "connection succeeded," "queue declared," and "message processed" into a single check; those are three distinct verification layers.
 
-## 9. Khi đổi queue type gây PRECONDITION_FAILED
+## 9. When changing queue type causes PRECONDITION_FAILED
 
-Đây là lỗi quan trọng nhất khi quản lý queue type bằng code. Giả sử trước đây RabbitMQ đã có:
+This is the most common error when managing queue types in code. Suppose RabbitMQ previously had:
 
 ```text
 queue name = payment.jobs
 queue type = classic
 ```
 
-Sau đó đội phát triển đổi cấu hình Spring:
+Then the development team updates the Spring configuration:
 
 ```java
 QueueBuilder.durable("payment.jobs")
@@ -397,70 +397,70 @@ QueueBuilder.durable("payment.jobs")
         .build();
 ```
 
-Khi ứng dụng khai báo lại cùng queue name nhưng type không khớp, RabbitMQ thường trả về lỗi `PRECONDITION_FAILED` vì queue type là thuộc tính **không thể chuyển đổi tại chỗ bằng redeclare**. Một số phiên bản/cấu hình broker có quy tắc đặc biệt liên quan default queue type và phép kiểm tra tương đương declaration; đừng dựa vào ngoại lệ này để thay đổi type.
+When the application redeclares the same queue name with a mismatched type, RabbitMQ typically returns `PRECONDITION_FAILED` because queue type **cannot be converted in place by redeclaring**. Certain broker versions/configurations have special rules around default queue types and declaration equivalence checks; do not rely on exceptions to change a queue's type.
 
-### Quy trình chuyển từ classic sang quorum an toàn hơn
+### Safer process for migrating from classic to quorum
 
-1. **Kiểm kê queue cũ**: số message, consumer, binding, TTL/DLX/policy, producer và yêu cầu thứ tự xử lý.
-2. **Tạo queue mới tên khác**, ví dụ `payment.jobs.v2`, với `x-queue-type=quorum`; xác minh cluster có quorum replica phù hợp.
-3. **Lập kế hoạch chuyển luồng publish**: cập nhật binding/routing và consumer, chủ động xử lý khoảng thời gian cả queue cũ lẫn mới cùng nhận message hoặc cần copy/backfill message.
-4. **Xử lý backlog** của queue cũ theo kế hoạch; kiểm tra tác vụ có hoàn tất và idempotency bảo vệ xử lý trùng khi chuyển tiếp.
-5. **Theo dõi kết quả** bằng confirms, ack, số message chưa xử lý, DLQ, lag và metric của cả hai queue.
-6. **Chỉ xóa queue cũ sau khi đã xác minh** không còn dữ liệu hay consumer cần giữ. Xóa queue có thể làm mất message chưa tiêu thụ.
+1. **Inventory the old queue**: message count, consumers, bindings, TTL/DLX/policies, producers, and ordering requirements.
+2. **Create a new queue with a new name**, e.g., `payment.jobs.v2`, with `x-queue-type=quorum`; verify the cluster has proper quorum replicas.
+3. **Plan the publish transition**: update bindings/routing and consumers, intentionally handling any overlap window where both old and new queues receive messages or require backfill.
+4. **Drain the backlog** of the old queue per plan; verify tasks finish and idempotency guards against duplicates during transition.
+5. **Monitor outcomes** via confirms, acks, pending counts, DLQs, lag, and metrics on both queues.
+6. **Delete the old queue only after verifying** no data or consumers still depend on it. Deleting a queue can discard unconsumed messages.
 
-Nếu là production, quá trình migration cần phương án rollback, khả năng phát lại nguồn sự kiện khi có, và một giai đoạn giám sát trước khi xóa tài nguyên cũ. **Không xóa queue có dữ liệu chỉ để làm mất lỗi khởi động.**
+In production, migrations need a rollback plan, event-source replay capability if available, and an observation window before removing legacy resources. **Never delete a queue holding data just to silence a startup error.**
 
-## 10. Chọn queue type theo yêu cầu độ tin cậy và vận hành
+## 10. Selecting a queue type based on reliability and operational needs
 
-| Yêu cầu | Gợi ý bắt đầu | Điều kiện phải đánh giá |
+| Requirement | Starting suggestion | Conditions to evaluate |
 | --- | --- | --- |
-| Xử lý tác vụ đơn giản, chi phí vận hành thấp | **Classic** | Broker đơn lẻ hay cluster, backup và khả năng chịu lỗi yêu cầu |
-| Hàng đợi xử lý lệnh quan trọng, cần sao chép trên nhiều node | **Quorum** | Replica, majority, failover, publisher confirms, throughput và giới hạn redelivery |
-| Event log cần giữ lịch sử và replay | **Stream** | Retention, dung lượng, offset, client phù hợp và cách khôi phục consumer |
-| Một event gửi tới nhiều nhóm nghiệp vụ | **Exchange + nhiều queue** | Fanout/direct/topic quyết định routing; loại queue quyết định cách lưu/tiêu thụ của từng nhóm |
-| Lỗi không thể xử lý cần cách ly | **Retry + DLX/DLQ** trên loại queue phù hợp | Poison message, delivery limit, chiến lược dead-letter và chính sách vận hành |
+| Simple task processing, low operational overhead | **Classic** | Single broker vs. cluster, backups, and required fault tolerance |
+| Critical command queue needing multi-node replication | **Quorum** | Replicas, majority, failover, publisher confirms, throughput, and redelivery limits |
+| Event log needing history retention and replay | **Stream** | Retention, disk sizing, offsets, appropriate client, and consumer recovery |
+| One event broadcast to multiple business groups | **Exchange + multiple queues** | Fanout/direct/topic handles routing; queue type governs each group's storage/consumption |
+| Unprocessable errors must be isolated | **Retry + DLX/DLQ** on an appropriate queue type | Poison messages, delivery limits, dead-letter strategy, and operational policy |
 
-**Quorum không đồng nghĩa “exactly once”.** Consumer có thể xử lý DB xong nhưng chết trước khi ack, nên broker có thể giao lại. **Stream không đồng nghĩa “không mất message”.** Retention có thể loại record theo chính sách và client vẫn phải theo dõi offset/dữ liệu đã xử lý. **Classic không đồng nghĩa “không bền”.** Durable/persistence/confirm giúp tăng độ bền trong phạm vi phù hợp; cần lựa chọn dựa trên rủi ro, khả năng phục hồi và triển khai thực tế.
+**Quorum does not mean "exactly once."** A consumer can finish writing to the DB and crash before acking, so the broker may redeliver. **Stream does not mean "never loses messages."** Retention can evict records by policy, and clients still must track offsets and processed data. **Classic does not mean "unreliable."** Durability/persistence/confirms improve durability within scope; base your choice on risk, recoverability, and deployment reality.
 
-### Liên hệ với ack, retry, transaction và monitoring
+### Ties to ack, retry, transactions, and monitoring
 
-- **Publisher confirms** phản ánh một mốc xác nhận từ broker sau publish; không thay thế xác nhận consumer xử lý nghiệp vụ.
-- **Consumer ack/nack/requeue** áp dụng theo cơ chế queue/consumer đang dùng; retry vô hạn có thể tạo vòng lặp và làm backlog tăng. Với quorum, phải xem thêm delivery limit và cấu hình DLQ.
-- **Dead-letter** cần cấu hình exchange, queue và policy/binding tương ứng; không được tạo tự động chỉ nhờ `QueueBuilder.durable(...).quorum()`.
-- **Transaction** của RabbitMQ không tự bao gồm transaction database. Dùng idempotency, và cân nhắc outbox khi cần đảm bảo nhất quán giữa ghi DB và publish.
-- **Quan sát** phải theo dõi type/arguments, số message ready/unacked, tốc độ publish/consume, DLQ, disk/memory và với quorum/stream là tình trạng replica/leader theo khả năng broker cung cấp.
+- **Publisher confirms** reflect a broker confirmation milestone after publishing; they do not replace consumer acknowledgement of business completion.
+- **Consumer ack/nack/requeue** follows the active queue/consumer model; unbounded retries can create tight loops and grow backlogs. On quorum queues, also review delivery limits and DLQ setup.
+- **Dead-lettering** requires configuring the target exchange, queue, and policies/bindings; it is not created automatically merely by calling `QueueBuilder.durable(...).quorum()`.
+- **RabbitMQ transactions** do not automatically include database transactions. Use idempotency, and consider an outbox when consistency between DB writes and publishing is required.
+- **Observability** should track type/arguments, ready/unacked counts, publish/consume rates, DLQs, disk/memory, and for quorum/stream, replica/leader health as exposed by the broker.
 
-## 11. Bài thực hành và câu hỏi tự kiểm tra
+## 11. Practice labs and self-check questions
 
-### Thực hành A — Xác nhận type ở broker
+### Lab A — Verify queue types on the broker
 
-1. Chạy broker test hỗ trợ classic/quorum/stream; chọn vhost riêng để không tác động dữ liệu thật.
-2. Khai báo từng queue bằng `QueueBuilder.durable(...).withArgument("x-queue-type", ...)`.
-3. Bật ứng dụng Spring Boot và xác nhận ba queue xuất hiện trong Management UI.
-4. Dùng CLI hoặc UI kiểm tra **Type** chứ không dựa vào hậu tố tên queue.
-5. Publish vào classic/quorum qua các routing key đã định nghĩa; quan sát message `Ready`, `Unacked` và consumer.
+1. Start a test broker supporting classic/quorum/stream; use a dedicated vhost so real data is untouched.
+2. Declare each queue using `QueueBuilder.durable(...).withArgument("x-queue-type", ...)`.
+3. Start the Spring Boot app and verify all three queues appear in the Management UI.
+4. Use the CLI or UI to inspect **Type** rather than trusting queue name suffixes.
+5. Publish to classic/quorum via the defined routing keys; observe `Ready`, `Unacked`, and consumers.
 
-### Thực hành B — Nhận biết lỗi type mismatch
+### Lab B — Recognize type mismatch errors
 
-1. Trong môi trường **test**, tạo `demo.mismatch` là classic queue.
-2. Đổi định nghĩa Java của **cùng tên** thành quorum, rồi thử khai báo lại.
-3. Đọc exception và broker log, nhận diện `PRECONDITION_FAILED` hoặc thông báo không tương đương declaration.
-4. Khôi phục cấu hình hợp lệ, sau đó tạo `demo.mismatch.v2` theo type quorum để kiểm chứng cách migration với **tên mới**.
+1. In a **test** environment, create `demo.mismatch` as a classic queue.
+2. Change the Java definition for the **same name** to quorum, then attempt to redeclare.
+3. Read the exception and broker logs, identifying `PRECONDITION_FAILED` or inequivalent declaration messages.
+4. Restore valid settings, then create `demo.mismatch.v2` as a quorum queue to practice migrating with a **new name**.
 
-### Thực hành C — So sánh message tác vụ với stream replay
+### Lab C — Compare task messages with stream replay
 
-1. Gửi nhiều message có `eventId` khác nhau vào quorum queue và dùng consumer idempotent đọc, ack sau khi xử lý.
-2. Gửi event vào stream queue, chọn công cụ/client hỗ trợ offset và đọc lại từ vị trí trước đó.
-3. Quan sát: ack work queue gắn với trạng thái delivery; stream retention và offset quản lý lịch sử message theo mô hình khác.
-4. Ghi lại sự khác biệt về yêu cầu ứng dụng, dung lượng lưu và khả năng replay.
+1. Send several messages with distinct `eventId` values to a quorum queue and consume/ack them with an idempotent consumer.
+2. Send events to a stream queue, use an offset-capable tool/client, and replay from an earlier position.
+3. Observe: work-queue acks tie to delivery status; stream retention and offsets govern message history under a different model.
+4. Note the differences in application complexity, storage footprint, and replay capability.
 
-### Tự kiểm tra
+### Self-check
 
-- Vì sao `QueueBuilder.durable("orders.q")` chưa nói rõ queue được tạo là classic hay quorum?
-- `x-queue-type` được quyết định ở thời điểm nào? Vì sao redeclare cùng tên nhưng khác type có thể lỗi?
-- Một quorum queue đặt trong broker một node duy nhất có chịu được sự cố mất node không?
-- Vì sao stream queue cần nghĩ về offset và retention, còn classic/quorum work queue thường tập trung vào ack?
-- Nếu cần nhiều nhóm tiêu thụ độc lập, loại exchange và số queue có vai trò gì khác với queue type?
-- Khi nâng cấp loại queue, làm sao tránh mất backlog hoặc xử lý lặp trong giai đoạn chuyển tiếp?
+- Why does `QueueBuilder.durable("orders.q")` not clearly specify whether the created queue is classic or quorum?
+- When is `x-queue-type` decided? Why does redeclaring the same name with a different type fail?
+- Can a quorum queue hosted on a single-node broker tolerate a node failure?
+- Why do stream queues emphasize offsets and retention while classic/quorum work queues focus on acks?
+- When multiple independent consumer groups are needed, how do exchange type and queue count differ in role from queue type?
+- When upgrading a queue type, how do you avoid losing backlog or duplicate processing during transition?
 
-**Ghi nhớ:** Trong Spring AMQP, hãy dùng `QueueBuilder` để thiết lập thuộc tính và `withArgument("x-queue-type", "quorum")` (hoặc giá trị `classic`, `stream` theo nhu cầu) để thể hiện **loại queue mong muốn**; sau đó xác minh **queue type thực tế ở RabbitMQ**. Chọn classic cho nhu cầu đơn giản, quorum khi cần cơ chế replication dựa trên đồng thuận, stream khi cần lưu lịch sử và replay. Queue type chỉ là một phần của thiết kế: để xử lý bất đồng bộ tin cậy còn phải kiểm chứng routing, publisher confirms, acknowledgement, retry/DLQ, idempotency, transaction boundary và quan sát hệ thống.
+**Key takeaway:** In Spring AMQP, use `QueueBuilder` to set properties and `withArgument("x-queue-type", "quorum")` (or `classic`, `stream` as needed) to express the **intended queue type**, then verify the **actual queue type on RabbitMQ**. Choose classic for simple needs, quorum when consensus-based replication is required, and stream when historical retention and replay are needed. Queue type is only one part of the design: reliable asynchronous processing also requires verifying routing, publisher confirms, acknowledgements, retry/DLQ, idempotency, transaction boundaries, and operational monitoring.

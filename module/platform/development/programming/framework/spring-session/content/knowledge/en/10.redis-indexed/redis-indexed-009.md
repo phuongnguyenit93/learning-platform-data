@@ -1,109 +1,109 @@
-# Keyspace notifications và cấu hình quyền trên Redis được quản lý
+# Keyspace Notifications and Permissions on Managed Redis
 
-Spring Session có thể lưu phiên trong Redis và duy trì các chỉ mục để tìm phiên theo thuộc tính, chẳng hạn principal name. Với repository Redis có chỉ mục, Redis keyspace notifications giúp Spring Session nhận biết các khóa phiên đã hết hạn hoặc bị xóa để cập nhật dữ liệu phụ trợ và phát sự kiện vòng đời phiên. Khi Redis được cung cấp dưới dạng dịch vụ được quản lý, ứng dụng thường không có quyền thay đổi mọi tham số máy chủ hoặc chạy lệnh quản trị `CONFIG`. Vì vậy, cần phối hợp cấu hình ở phía nhà cung cấp Redis với `ConfigureRedisAction` và quyền ACL dành cho tài khoản ứng dụng.
+Spring Session can store sessions in Redis and maintain indexes to look up sessions by attributes such as principal name. With an indexed Redis repository, Redis keyspace notifications allow Spring Session to detect expired or deleted session keys so it can update auxiliary data and publish session lifecycle events. When Redis is provisioned as a managed service, applications typically lack permissions to change server-wide parameters or execute the `CONFIG` administrative command. Therefore, you must coordinate provider-side Redis settings with `ConfigureRedisAction` and ACL permissions for the application account.
 
-Phần này tập trung vào hai việc riêng biệt: bật thông báo sự kiện Redis mà Spring Session cần, và cấp đúng quyền để ứng dụng đọc/ghi dữ liệu phiên cũng như đăng ký nhận thông báo. TTL của khóa phiên vẫn do Redis thực thi; keyspace notifications là cơ chế thông báo cho các thành phần đang lắng nghe, không phải cơ chế quyết định phiên có còn hợp lệ hay không.
+This section focuses on two separate concerns: enabling the Redis event notifications Spring Session requires, and granting the right permissions for the application to read/write session data and subscribe to notifications. Session key TTLs are still enforced by Redis; keyspace notifications are an alerting mechanism for listeners, not the mechanism that decides whether a session remains valid.
 
-## 1. Keyspace notifications là gì?
+## 1. What Are Keyspace Notifications?
 
-Redis có thể phát thông báo Pub/Sub khi một số sự kiện xảy ra với khóa, ví dụ khóa hết hạn, bị xóa hoặc được thay đổi. Cơ chế này được gọi là *keyspace notifications*. Một subscriber đăng ký kênh phù hợp sẽ nhận được thông báo khi Redis phát sự kiện.
+Redis can emit Pub/Sub notifications when certain events occur on keys, such as key expiration, deletion, or modification. This mechanism is called *keyspace notifications*. A subscriber listening on the appropriate channel receives a message whenever Redis emits an event.
 
-Redis cung cấp hai kiểu tên kênh:
+Redis offers two channel naming styles:
 
-- **Keyspace channel** bắt đầu bằng `__keyspace@<db>__:` và phần sau là tên khóa; payload là loại sự kiện.
-- **Keyevent channel** bắt đầu bằng `__keyevent@<db>__:` và phần sau là loại sự kiện; payload là tên khóa.
+- **Keyspace channel** starts with `__keyspace@<db>__:` followed by the key name; the payload is the event type.
+- **Keyevent channel** starts with `__keyevent@<db>__:` followed by the event type; the payload is the key name.
 
-Ví dụ, khi khóa `spring:session:sessions:abc` hết hạn trong database 0, một keyevent notification có thể được phát trên kênh `__keyevent@0__:expired` với payload là tên khóa. Spring Session Redis đăng ký lắng nghe những thông báo cần thiết để biết khóa phiên đã hết hạn và xử lý dữ liệu liên quan.
+For example, when key `spring:session:sessions:abc` expires in database 0, a keyevent notification can be published to channel `__keyevent@0__:expired` with the key name as its payload. Spring Session Redis subscribes to the required notifications so it knows when a session key has expired and can process related data.
 
-Keyspace notifications được điều khiển bởi tham số `notify-keyspace-events`. Giá trị tham số là tập các cờ chỉ định loại kênh và loại sự kiện được phát. Nếu tham số rỗng, Redis không phát keyspace notification.
+Keyspace notifications are controlled by the `notify-keyspace-events` parameter. Its value is a set of flags specifying which channel styles and event types are emitted. If the parameter is empty, Redis emits no keyspace notifications.
 
-## 2. Vì sao Spring Session Redis cần thông báo hết hạn?
+## 2. Why Does Spring Session Redis Need Expiration Notifications?
 
-Redis lưu dữ liệu phiên cùng thời hạn hết hạn. Khi TTL kết thúc, Redis có thể loại bỏ khóa. Tuy nhiên, việc khóa bị xóa khỏi Redis và việc ứng dụng nhận được một sự kiện vòng đời là hai việc khác nhau.
+Redis stores session data together with an expiration time. When the TTL ends, Redis removes the key. However, removing a key from Redis and delivering a lifecycle event to the application are two distinct actions.
 
-Với repository có chỉ mục như `RedisIndexedSessionRepository`, một phiên có thể liên quan đến nhiều cấu trúc dữ liệu: hash chứa thuộc tính phiên, khóa phục vụ expiration và các chỉ mục để tìm phiên theo principal. Khi phiên hết hạn, Spring Session cần có cơ hội xử lý dữ liệu phụ trợ và thông báo cho ứng dụng.
+With an indexed repository such as `RedisIndexedSessionRepository`, a single session can involve multiple data structures: a hash storing session attributes, an expiration-tracking key, and indexes for looking up sessions by principal. When a session expires, Spring Session needs an opportunity to clean up auxiliary structures and notify the application.
 
-Keyspace notification hỗ trợ Spring Session:
+Keyspace notifications help Spring Session:
 
-- Nhận biết khóa hết hạn để xử lý các cấu trúc phụ trợ và chỉ mục liên quan.
-- Phát `SessionExpiredEvent` khi repository nhận biết phiên hết hạn theo cơ chế của nó.
-- Phát hiện một số thay đổi khóa được cấu hình lắng nghe, ví dụ sự kiện xóa, để hỗ trợ vòng đời phiên.
-- Giúp listener của ứng dụng cập nhật số liệu hoặc thực hiện công việc phụ trợ gắn với vòng đời phiên.
+- Detect expired keys to handle related auxiliary structures and indexes.
+- Publish `SessionExpiredEvent` when the repository detects session expiration via its mechanism.
+- Detect configured key changes, such as deletions, to support the session lifecycle.
+- Enable application listeners to update metrics or perform auxiliary lifecycle cleanup.
 
-Điều này đặc biệt hữu ích khi nhiều instance ứng dụng cùng dùng Redis. Một instance tạo phiên nhưng một instance khác có thể nhận thông báo khi khóa hết hạn; các instance không cần dựa vào bộ nhớ cục bộ để biết trạng thái phiên.
+This is especially useful when multiple application instances share Redis. One instance may create a session while another instance receives the notification when the key expires; instances do not rely on local memory to know session state.
 
-**TTL và notification không đồng nghĩa.** Redis vẫn quản lý TTL của khóa ngay cả khi notification bị tắt. Khi notification không được phát hoặc subscriber không nhận được sự kiện, dữ liệu phiên hết hạn vẫn không nên được chấp nhận như một phiên hợp lệ. Tuy nhiên, việc dọn dẹp chỉ mục phụ trợ hoặc phát sự kiện ứng dụng có thể không diễn ra đúng như mong đợi.
+**TTL and notifications are not the same thing.** Redis still enforces key TTLs even when notifications are disabled. If notifications are not emitted or a subscriber misses the event, expired session data still must not be accepted as a valid session. However, auxiliary index cleanup or application event emission may not occur as expected.
 
-## 3. Các cờ `notify-keyspace-events` cần hiểu
+## 3. `notify-keyspace-events` Flags to Understand
 
-Giá trị thường được Spring Session Redis yêu cầu trong cấu hình tiêu chuẩn là:
+The value typically required by Spring Session Redis in standard configurations is:
 
 ```text
 notify-keyspace-events Egx
 ```
 
-Các ký tự có ý nghĩa như sau:
+The flags mean:
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| `E` | Phát thông báo theo dạng keyevent, trên kênh `__keyevent@<db>__:<event>` |
-| `g` | Nhóm sự kiện generic, ví dụ `DEL`, `EXPIRE` và một số thao tác khóa chung |
-| `x` | Sự kiện khóa hết hạn (`expired`) |
-| `K` | Phát theo dạng keyspace, trên kênh `__keyspace@<db>__:<key>` |
-| `$`, `l`, `s`, `h`, `z` | Nhóm sự kiện tương ứng với thao tác trên string, list, set, hash và sorted set |
-| `e` | Sự kiện khóa bị eviction do chính sách giới hạn bộ nhớ; khác với hết hạn TTL |
-| `A` | Bí danh cho phần lớn nhóm sự kiện thông dụng, không bao gồm mọi loại sự kiện quản trị |
+| `E` | Emit notifications in keyevent format on `__keyevent@<db>__:<event>` channels |
+| `g` | Generic command events, such as `DEL`, `EXPIRE`, and general key operations |
+| `x` | Key expiration (`expired`) events |
+| `K` | Emit in keyspace format on `__keyspace@<db>__:<key>` channels |
+| `$`, `l`, `s`, `h`, `z` | Event groups for string, list, set, hash, and sorted set operations |
+| `e` | Key eviction events triggered by memory limit policies; distinct from TTL expiration |
+| `A` | Alias for most common event groups, excluding certain administrative events |
 
-`Egx` bật keyevent notifications cho nhóm generic và expired. Đây là cấu hình thường được tài liệu Spring Session Redis hướng dẫn. Không cần bật toàn bộ `A` chỉ để nhận sự kiện hết hạn nếu ứng dụng không có nhu cầu khác. Bật quá nhiều loại notification có thể tạo thêm tải và lưu lượng Pub/Sub.
+`Egx` enables keyevent notifications for generic commands and expired keys. This is the configuration commonly recommended in Spring Session Redis documentation. There is no need to enable all of `A` just for expiration events unless the application has other requirements. Enabling too many notification types adds extra CPU overhead and Pub/Sub traffic.
 
-Redis phân biệt sự kiện `expired` với `evicted`:
+Redis distinguishes `expired` events from `evicted` events:
 
-- `expired` xảy ra khi khóa hết hạn theo TTL.
-- `evicted` xảy ra khi Redis loại khóa để tuân thủ chính sách `maxmemory`.
+- `expired` occurs when a key's TTL runs out.
+- `evicted` occurs when Redis evicts a key to comply with `maxmemory` limits.
 
-Thời điểm notification được phát không nhất thiết trùng chính xác thời điểm TTL về 0. Redis phát sự kiện khi quá trình hết hạn thực sự loại bỏ khóa; cơ chế hết hạn có thể kiểm tra khóa theo chu kỳ hoặc khi khóa được truy cập.
+The moment a notification is emitted does not necessarily match the exact millisecond TTL hits zero. Redis emits the event when the expiration process actually removes the key; expiration checks keys periodically or upon access.
 
-Một session bị evict trước TTL có thể biến mất sớm và làm người dùng bị đăng xuất. Đó là vấn đề dung lượng/chính sách eviction, không phải một timeout đăng nhập có chủ đích. Nếu cần giám sát eviction, có thể cân nhắc bật thêm cờ `e` theo chính sách vận hành và kiểm tra tác động với nhà cung cấp.
+A session evicted before its TTL can disappear prematurely and sign users out. That is a capacity/eviction-policy issue rather than an intentional login timeout. If you need to monitor evictions, consider adding the `e` flag per operational policy and checking provider impact.
 
-## 4. Cấu hình Redis tự quản lý
+## 4. Configuring Self-Managed Redis
 
-Với Redis do đội vận hành quản lý trực tiếp, tham số có thể được cấu hình trong file cấu hình Redis:
+On Redis instances managed directly by operations, the parameter can be set in the Redis configuration file:
 
 ```text
 notify-keyspace-events Egx
 ```
 
-Hoặc thay đổi lúc chạy bằng lệnh quản trị:
+Or applied at runtime via an administrative command:
 
 ```text
 CONFIG SET notify-keyspace-events Egx
 ```
 
-Lệnh `CONFIG SET` cần quyền quản trị phù hợp và thay đổi có thể không tồn tại sau khi Redis khởi động lại nếu chưa cập nhật file cấu hình hoặc cấu hình triển khai. Khi áp dụng, cần xem giá trị hiện tại trước để không vô tình xóa những cờ notification mà ứng dụng khác đang cần. Giá trị tham số là một tập cờ; cập nhật mới có thể thay thế tập hiện tại.
+`CONFIG SET` requires appropriate admin permissions, and runtime changes do not persist across Redis restarts unless the config file or deployment configuration is updated too. Before applying it, inspect the current value so you do not accidentally clear notification flags required by other applications. The value is a combined flag string; setting a new value replaces the existing one.
 
-Trong môi trường production, thay đổi cấu hình nên được quản lý qua quy trình cấu hình hạ tầng, kiểm thử trên môi trường staging và ghi nhận rõ các ứng dụng đang phụ thuộc vào notification.
+In production, configuration changes should go through infrastructure-as-code workflows, be tested in staging, and clearly document which applications depend on notifications.
 
-## 5. Khi Redis được quản lý và lệnh CONFIG bị hạn chế
+## 5. When Redis Is Managed and `CONFIG` Is Restricted
 
-Các dịch vụ Redis được quản lý thường giới hạn một số lệnh quản trị. Nhà cung cấp có thể chặn `CONFIG GET` hoặc `CONFIG SET`, dù ứng dụng vẫn được phép đọc và ghi dữ liệu. Đây là chính sách phổ biến vì nhà cung cấp chịu trách nhiệm quản lý tham số máy chủ, khả năng sẵn sàng và nâng cấp.
+Managed Redis services commonly restrict certain administrative commands. Providers may block `CONFIG GET` or `CONFIG SET`, even while applications retain normal read and write permissions. This is standard practice because the provider manages server parameters, availability, and upgrades.
 
-Nếu Spring Session cố tự cấu hình keyspace notifications khi khởi động, lệnh quản trị có thể bị từ chối. Khi đó ứng dụng có thể ghi log lỗi hoặc không khởi tạo được thành phần cấu hình tùy phiên bản và cách cấu hình. Không nên cấp quyền quản trị Redis rộng chỉ để ứng dụng có thể tự đổi tham số máy chủ.
+If Spring Session tries to configure keyspace notifications automatically at startup, the admin command may be rejected. Depending on the version and configuration, the application may log errors or fail to initialize the configuration bean. Do not grant broad Redis administrative privileges just so the application can alter server parameters at boot.
 
-Thay vào đó, cấu hình tham số notification ở lớp quản lý của nhà cung cấp:
+Instead, configure the notification parameter in the provider's management layer:
 
-1. Xác định tham số hoặc parameter group mà dịch vụ Redis hỗ trợ.
-2. Đặt `notify-keyspace-events` theo yêu cầu của Spring Session, thường là `Egx`, đồng thời giữ lại các cờ khác nếu hệ thống đang cần.
-3. Áp dụng thay đổi theo quy trình của nhà cung cấp. Một số dịch vụ áp dụng ngay; dịch vụ khác yêu cầu thay parameter group, khởi động lại hoặc failover.
-4. Xác minh giá trị hiệu lực bằng giao diện quản trị, API nhà cung cấp hoặc `CONFIG GET` nếu tài khoản được phép.
-5. Kiểm tra subscriber của ứng dụng nhận được sự kiện hết hạn trong môi trường thử nghiệm.
+1. Locate the parameter or parameter group supported by your Redis service.
+2. Set `notify-keyspace-events` to what Spring Session requires, typically `Egx`, while preserving any other flags already needed by your system.
+3. Apply the change per your provider's workflow. Some services apply immediately; others require switching parameter groups, restarting, or failing over.
+4. Verify the effective value via the admin console, provider API, or `CONFIG GET` if permitted.
+5. Verify in a test environment that your application subscriber receives expiration events.
 
-Không phải mọi dịch vụ tương thích Redis đều hỗ trợ đầy đủ keyspace notifications hoặc cho phép tùy chỉnh tham số này. Cần kiểm tra tài liệu của đúng dịch vụ, phiên bản engine và chế độ triển khai (standalone, replication hay cluster). Nếu nhà cung cấp không hỗ trợ notification cần thiết, phải đánh giá giới hạn của repository/index và chọn phương án lưu trữ hoặc cơ chế dọn dẹp được hỗ trợ.
+Not all Redis-compatible services support full keyspace notifications or allow customizing this parameter. Check documentation for your exact service, engine version, and deployment mode (standalone, replication, or cluster). If the provider does not support required notifications, evaluate the repository/index limitations and choose a supported storage or cleanup strategy.
 
-## 6. Dùng ConfigureRedisAction.NO_OP
+## 6. Using `ConfigureRedisAction.NO_OP`
 
-Spring Session có `ConfigureRedisAction` để quyết định cách cấu hình Redis. Cấu hình mặc định có thể thực hiện thao tác thiết lập keyspace notifications. Với Redis được quản lý mà ứng dụng không có quyền `CONFIG`, có thể cung cấp `ConfigureRedisAction.NO_OP` để Spring Session không cố thay đổi tham số máy chủ.
+Spring Session provides `ConfigureRedisAction` to control how Redis is configured. The default configuration may attempt to set up keyspace notifications. With managed Redis where the application lacks `CONFIG` privileges, supply `ConfigureRedisAction.NO_OP` so Spring Session skips altering server parameters.
 
-Ví dụ cấu hình Servlet dùng repository Redis có chỉ mục:
+Example Servlet configuration using the indexed Redis repository:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -122,127 +122,127 @@ public class RedisSessionConfiguration {
 }
 ```
 
-`NO_OP` chỉ tắt hành động tự cấu hình Redis của Spring Session. Nó **không** bật keyspace notifications và không thay đổi ACL. Đội vận hành phải cấu hình `notify-keyspace-events` ở phía nhà cung cấp trước hoặc cùng thời điểm triển khai ứng dụng.
+`NO_OP` only disables Spring Session's automatic Redis configuration step. It does **not** enable keyspace notifications and does not alter ACLs. Operations must configure `notify-keyspace-events` on the provider side before or alongside deploying the application.
 
-Nếu tham số notification vẫn rỗng, ứng dụng có thể khởi động và thực hiện một số thao tác đọc/ghi session bình thường nhưng không nhận đủ sự kiện hết hạn để duy trì các hành vi phụ thuộc notification. Vì vậy, không coi việc context khởi động thành công sau khi đặt `NO_OP` là bằng chứng cấu hình Redis đã hoàn chỉnh.
+If the notification parameter remains empty, the application may boot and perform basic session reads/writes normally yet fail to receive expiration events needed for notification-dependent behavior. Therefore, never treat successful context startup after setting `NO_OP` as proof that Redis configuration is complete.
 
-Tên annotation và API cấu hình cần khớp phiên bản Spring Session của dự án. Nếu phiên bản đang dùng dùng annotation Redis HTTP khác để tạo repository có chỉ mục, hãy dùng annotation được phiên bản đó hỗ trợ; điểm quan trọng là repository thực tế phải là implementation có chỉ mục và `ConfigureRedisAction.NO_OP` phải được Spring nhận diện.
+Annotation names and configuration APIs must match your project's Spring Session version. If your version uses a different Redis HTTP annotation to create the indexed repository, use the annotation supported by that version; the key points are that the active repository must be an indexed implementation and `ConfigureRedisAction.NO_OP` must be recognized by Spring.
 
-## 7. Phân biệt quyền CONFIG với quyền Pub/Sub
+## 7. Distinguishing `CONFIG` Permissions from Pub/Sub Permissions
 
-Hai nhóm quyền này phục vụ hai mục đích khác nhau:
+These two permission groups serve different purposes:
 
-| Quyền | Mục đích | Khi bị thiếu |
+| Permission | Purpose | When Missing |
 |---|---|---|
-| `CONFIG GET` / `CONFIG SET` | Đọc hoặc thay đổi tham số server, bao gồm `notify-keyspace-events` | Spring Session không thể tự cấu hình tham số |
-| `PSUBSCRIBE` hoặc lệnh subscribe phù hợp | Đăng ký nhận thông báo qua kênh Pub/Sub | Ứng dụng không nhận được keyspace events |
-| Quyền đọc/ghi khóa | Tạo, đọc, cập nhật, đặt TTL và xóa dữ liệu phiên | Các thao tác session thông thường thất bại |
-| Quyền truy cập key pattern | Giới hạn những khóa mà user ACL được phép thao tác | Lệnh trên khóa ngoài phạm vi bị từ chối |
-| Quyền truy cập channel pattern | Giới hạn kênh Pub/Sub mà user được subscribe/publish | Subscriber không được phép nghe kênh expiration |
+| `CONFIG GET` / `CONFIG SET` | Read or modify server parameters, including `notify-keyspace-events` | Spring Session cannot auto-configure the parameter |
+| `PSUBSCRIBE` or matching subscribe commands | Subscribe to notifications on Pub/Sub channels | Application receives no keyspace events |
+| Key read/write permissions | Create, read, update, set TTL, and delete session data | Normal session operations fail |
+| Key pattern permissions | Restrict which keys an ACL user can access | Commands on out-of-scope keys are rejected |
+| Channel pattern permissions | Restrict which Pub/Sub channels a user can subscribe/publish to | Subscriber is denied access to expiration channels |
 
-Đặt `ConfigureRedisAction.NO_OP` xử lý trường hợp thiếu quyền `CONFIG`; nó không cấp quyền subscribe và không bỏ qua kiểm tra ACL của channel. Tài khoản ứng dụng vẫn cần quyền đọc/ghi các khóa session và đăng ký kênh notification mà repository sử dụng.
+Setting `ConfigureRedisAction.NO_OP` handles missing `CONFIG` permissions; it does not grant subscribe permissions and does not bypass channel ACL checks. The application account still needs permissions to read/write session keys and subscribe to the notification channels used by the repository.
 
-## 8. Cấp quyền ACL theo nguyên tắc tối thiểu
+## 8. Granting Least-Privilege ACL Permissions
 
-Redis ACL có thể giới hạn:
+Redis ACLs can restrict:
 
-- Lệnh được phép chạy.
-- Mẫu tên khóa mà user được truy cập.
-- Mẫu kênh Pub/Sub mà user được subscribe hoặc publish.
+- Which commands are allowed.
+- Which key patterns a user can access.
+- Which Pub/Sub channel patterns a user can subscribe or publish to.
 
-Với Spring Session, nên tạo một tài khoản riêng cho ứng dụng thay vì dùng tài khoản quản trị. Giới hạn key pattern theo namespace mà ứng dụng dùng, ví dụ `spring:session:*` nếu đó là namespace thực tế. Giới hạn channel pattern theo database và sự kiện cần nhận, ví dụ kênh keyevent expired của database tương ứng.
+For Spring Session, create a dedicated application account instead of using an administrative account. Scope key patterns to the application's actual namespace, such as `spring:session:*` if that is the real namespace. Scope channel patterns to the relevant database and events, such as the `expired` keyevent channel for that database.
 
-Ví dụ dưới đây minh họa phạm vi khóa và channel trong cú pháp ACL; đây **không phải** bộ quyền lệnh hoàn chỉnh cho mọi phiên bản Spring Session:
+The example below illustrates key and channel scoping in ACL syntax; it is **not** a complete command permission set for every Spring Session version:
 
 ```text
 ACL SETUSER spring-session on >REPLACE_WITH_SECRET ~spring:session:* &__keyevent@*__:expired
 ```
 
-Lệnh này minh họa tên user, key pattern và channel pattern. User mới chưa được cấp các lệnh cần thiết chỉ bởi dòng trên. Quản trị viên phải bổ sung các lệnh đọc/ghi, TTL, thao tác cấu trúc dữ liệu và Pub/Sub đúng theo phiên bản Redis, Spring Data Redis và Spring Session đang chạy. Không sao chép một danh sách lệnh chung mà chưa kiểm tra các thao tác thực tế.
+This command illustrates the username, key pattern, and channel pattern. That single line alone does not grant all required commands to the new user. An administrator must add the necessary read/write, TTL, data-structure, and Pub/Sub commands matching the running Redis, Spring Data Redis, and Spring Session versions. Never copy a generic command list without verifying actual operations.
 
-Các điểm cần lưu ý khi cấp ACL:
+ACL guidelines:
 
-- Không cấp `+@all`, `~*` hoặc `&*` cho tài khoản ứng dụng nếu không có lý do đặc biệt.
-- Không cấp `+@admin` hoặc quyền `CONFIG` chỉ để giải quyết keyspace notifications khi có thể dùng `NO_OP` và cấu hình ở lớp quản trị.
-- Cấp quyền subscribe cần thiết, thường bao gồm `PSUBSCRIBE` nếu listener dùng pattern subscription; xác minh bằng cách chạy ứng dụng và quan sát lỗi ACL.
-- Channel pattern phải cho phép pattern mà listener thực sự subscribe. Spring Data Redis thường dùng pattern `__keyevent@*__:expired`; ACL cần cho phép pattern subscription đó. Nếu ứng dụng được cấu hình subscribe một channel cụ thể, có thể thu hẹp ACL theo database tương ứng, ví dụ `__keyevent@0__:expired` cho database 0.
-- Với Redis Cluster hoặc dịch vụ cluster-managed, xác minh cách nhà cung cấp phân phối Pub/Sub và keyspace notifications giữa các node/shard. Không giả định cấu hình một node đã bao phủ mọi node.
-- Dùng secret riêng, xoay vòng mật khẩu và không đặt mật khẩu ACL trong mã nguồn hoặc log.
+- Do not grant `+@all`, `~*`, or `&*` to an application account without a compelling reason.
+- Do not grant `+@admin` or `CONFIG` permissions just for keyspace notifications when `NO_OP` plus managed-service configuration solves it.
+- Grant required subscribe permissions, typically including `PSUBSCRIBE` if the listener uses pattern subscriptions; verify by running the application and checking ACL errors.
+- The channel pattern must permit the exact pattern the listener subscribes to. Spring Data Redis commonly uses `__keyevent@*__:expired`; the ACL must allow that pattern subscription. If the application is configured to subscribe to a specific channel, you can narrow the ACL to that database, such as `__keyevent@0__:expired` for database 0.
+- With Redis Cluster or cluster-managed services, verify how the provider routes Pub/Sub and keyspace notifications across nodes/shards. Never assume single-node configuration covers all nodes.
+- Use dedicated secrets, rotate passwords, and never put ACL passwords in source code or logs.
 
-## 9. Xác định key và channel thực tế
+## 9. Identifying Actual Keys and Channels
 
-Spring Session thường đặt namespace cho các khóa Redis. Namespace mặc định và cách đặt tên chi tiết có thể thay đổi theo cấu hình hoặc phiên bản. Trước khi giới hạn ACL, hãy xác định namespace ứng dụng đang sử dụng và các cấu trúc khóa mà repository tạo ra.
+Spring Session typically namespaces its Redis keys. Default namespaces and exact key layouts can change across configurations or versions. Before locking down ACLs, verify the namespace your application uses and the key structures the repository creates.
 
-Ví dụ, nếu namespace là `orders:session`, key pattern cần giới hạn có thể bắt đầu bằng `orders:session:*`, thay vì `spring:session:*`. Cấu hình ACL sai pattern khiến một số lệnh tạo session thành công nhưng lệnh ghi index hoặc xóa khóa bị `NOPERM`.
+For example, if your namespace is `orders:session`, the key pattern to permit should start with `orders:session:*` rather than `spring:session:*`. A mismatched ACL pattern can let some session creation commands succeed while index writes or key deletions fail with `NOPERM`.
 
-Với channel notifications, Spring Session Redis có thể đăng ký pattern cho sự kiện hết hạn trên một hoặc nhiều database. Hãy xác minh pattern mà phiên bản thư viện thực sự subscribe. ACL channel pattern quá hẹp có thể làm subscriber bị từ chối; quá rộng lại cho phép user nghe các kênh không cần thiết.
+For notification channels, Spring Session Redis may subscribe to patterns for expiration events across one or more databases. Verify the exact pattern your library version subscribes to. An overly narrow channel pattern causes subscription rejections; an overly broad one lets the user listen to unrelated channels.
 
-Không bật `MONITOR` trên production chỉ để tìm lệnh ứng dụng: lệnh này có thể tạo lượng dữ liệu lớn, ảnh hưởng hiệu năng và phơi bày thông tin nhạy cảm trong tham số. Ưu tiên log ứng dụng, `ACL LOG`, metric của nhà cung cấp và kiểm thử trong môi trường staging.
+Do not turn on `MONITOR` in production just to discover application commands: `MONITOR` generates high volume, degrades performance, and exposes sensitive parameters. Prefer application logs, `ACL LOG`, provider metrics, and staging tests.
 
-## 10. Tác động khi notification không hoạt động
+## 10. Impact When Notifications Do Not Work
 
-Nếu keyspace notifications bị tắt, bị ACL chặn hoặc subscriber mất kết nối, các hành vi phụ thuộc sự kiện có thể bị ảnh hưởng:
+If keyspace notifications are disabled, blocked by ACLs, or the subscriber disconnects, event-dependent behaviors can be affected:
 
-- `SessionExpiredEvent` có thể không được phát đúng như kỳ vọng.
-- Chỉ mục principal hoặc dữ liệu phụ trợ liên quan đến phiên hết hạn có thể còn tham chiếu cũ lâu hơn dự kiến, tùy repository và cơ chế cleanup của phiên bản.
-- Listener của ứng dụng không nhận được thông báo hết hạn để cập nhật số liệu hoặc dọn dữ liệu phụ trợ.
-- Các thao tác tra cứu theo chỉ mục có thể phải xử lý những tham chiếu không còn trỏ đến session hợp lệ.
+- `SessionExpiredEvent` may not be published as expected.
+- Principal indexes or auxiliary data linked to expired sessions may retain stale references longer than expected, depending on the repository and version's cleanup behavior.
+- Application listeners miss expiration notifications for updating metrics or cleaning up auxiliary resources.
+- Indexed lookup operations may encounter references that no longer point to valid sessions.
 
-Tuy vậy, notification bị thiếu không làm cho TTL Redis biến mất. Khóa hết hạn vẫn có thể được Redis loại bỏ theo TTL và repository phải tiếp tục kiểm tra session có tồn tại/hợp lệ khi xử lý request. Không được dùng sự kiện hết hạn làm cơ chế duy nhất để từ chối request; quyết định xác thực phải dựa trên session hợp lệ trong repository.
+Even so, missing notifications do not stop Redis TTLs from working. Expired keys are still removed by Redis when their TTL runs out, and the repository must continue validating whether a session exists and is valid when handling requests. Never rely on expiration events as the sole mechanism to reject requests; authentication decisions must rely on valid sessions in the repository.
 
-Redis Pub/Sub là cơ chế thông báo không lưu trữ bền vững. Nếu subscriber ngắt kết nối trong lúc sự kiện được phát, subscriber không có hàng đợi lịch sử để đọc lại sự kiện đã bỏ lỡ. Do đó, không dùng `SessionExpiredEvent` làm nguồn duy nhất cho kiểm toán bắt buộc hoặc nghiệp vụ không được phép mất. Với những nghiệp vụ đó, hãy ghi nhận vào kho dữ liệu bền vững hoặc dùng cơ chế event/outbox riêng.
+Redis Pub/Sub is a non-durable notification mechanism. If a subscriber is disconnected when an event fires, it has no historical backlog to replay missed events. Therefore, never use `SessionExpiredEvent` as the single source of truth for mandatory auditing or lossless business workflows. For those workflows, persist state in a durable datastore or use a dedicated event/outbox mechanism.
 
-## 11. Kiểm tra cấu hình và quyền trong môi trường được quản lý
+## 11. Verifying Configuration and Permissions in Managed Environments
 
-Thực hiện kiểm tra theo từng lớp để khoanh vùng lỗi:
+Check layer by layer to isolate issues:
 
-### 11.1. Xác minh tham số notification
+### 11.1. Verifying the Notification Parameter
 
-- Kiểm tra `notify-keyspace-events` trong console hoặc parameter group của nhà cung cấp.
-- Xác nhận các cờ cần thiết, thường là `Egx`, đang có hiệu lực trên đúng cluster/node.
-- Nếu có quyền, đọc bằng `CONFIG GET notify-keyspace-events`; nếu lệnh bị chặn, dùng giao diện quản trị hoặc API nhà cung cấp.
-- Không chỉ kiểm tra cấu hình mong muốn; phải xác minh cấu hình đã được áp dụng sau restart/failover nếu nhà cung cấp yêu cầu.
+- Check `notify-keyspace-events` in your provider's console or parameter group.
+- Confirm the required flags—usually `Egx`—are active on the right cluster/nodes.
+- If permitted, inspect with `CONFIG GET notify-keyspace-events`; if blocked, use the provider's admin UI or API.
+- Do not check only desired configuration; confirm the setting applied after any restart or failover required by the provider.
 
-### 11.2. Xác minh subscriber
+### 11.2. Verifying the Subscriber
 
-- Khởi động ứng dụng với `ConfigureRedisAction.NO_OP` nếu không có quyền `CONFIG`.
-- Kiểm tra log để xác nhận Redis message listener container đã kết nối và subscribe.
-- Tạo một phiên thử nghiệm với TTL ngắn trong môi trường test.
-- Chờ khóa hết hạn và xác nhận listener nhận được notification hoặc ứng dụng phát sự kiện tương ứng.
-- Lặp lại sau khi reconnect/failover để kiểm tra listener tự kết nối lại và tiếp tục nhận sự kiện.
+- Start the application with `ConfigureRedisAction.NO_OP` if `CONFIG` permission is unavailable.
+- Check logs to confirm the Redis message listener container connected and subscribed.
+- Create a test session with a short TTL in a test environment.
+- Wait for the key to expire and confirm the listener receives the notification or the application emits the corresponding event.
+- Repeat after a reconnect or failover to confirm the listener reconnects automatically and continues receiving events.
 
-### 11.3. Xác minh ACL
+### 11.3. Verifying ACLs
 
-- Dùng user ứng dụng để thực hiện tạo, đọc, cập nhật, đặt timeout và xóa session.
-- Xác nhận user có thể subscribe đúng channel expiration.
-- Kiểm tra log `NOPERM` và `ACL LOG` nếu có quyền.
-- Thử một key ngoài namespace để xác nhận ACL thực sự giới hạn phạm vi.
-- Kiểm tra các thao tác index theo principal, không chỉ thao tác đọc/ghi session cơ bản.
+- Use the application user to create, read, update, set timeouts on, and delete sessions.
+- Confirm the user can subscribe to the required expiration channels.
+- Inspect `NOPERM` logs and `ACL LOG` if permitted.
+- Test a key outside the namespace to verify the ACL actually enforces isolation.
+- Test principal-based index operations, not only basic session reads and writes.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| Ứng dụng báo lỗi `CONFIG` khi khởi động | Spring Session cố tự cấu hình tham số nhưng managed Redis chặn lệnh | Cấu hình notification qua nhà cung cấp và khai báo `ConfigureRedisAction.NO_OP` |
-| Session đọc/ghi được nhưng không có sự kiện hết hạn | Notification chưa bật hoặc subscriber không có quyền channel | Kiểm tra `notify-keyspace-events`, `PSUBSCRIBE` và ACL channel |
-| `NOPERM` trên khóa session | Key pattern ACL không khớp namespace hoặc thiếu lệnh | Xác minh namespace và bổ sung quyền tối thiểu theo lệnh thực tế |
-| Listener kết nối nhưng không nhận expired event | Cờ `E`/`x` thiếu, sai database hoặc node/shard chưa được cấu hình | Kiểm tra cờ và phạm vi triển khai của nhà cung cấp |
-| Chỉ mục còn tham chiếu session cũ | Sự kiện hết hạn bị bỏ lỡ hoặc cleanup chưa chạy | Kiểm tra notification, phiên bản repository và cơ chế dọn dẹp |
-| Một số instance nhận event, instance khác không nhận | Subscriber connection hoặc cấu hình node/cluster không đồng nhất | Kiểm tra từng instance và Pub/Sub topology |
-| Session hết hạn sớm bất thường | Redis eviction do áp lực bộ nhớ thay vì TTL mong muốn | Kiểm tra `maxmemory`, eviction policy và sự kiện evicted |
-| Sau failover không nhận event | Subscriber chưa reconnect hoặc dịch vụ đổi endpoint/node | Kiểm tra listener container, DNS/endpoints và hành vi failover |
+| Startup error on `CONFIG` | Spring Session tries to auto-configure parameters, but managed Redis blocks the command | Configure notifications through the provider and declare `ConfigureRedisAction.NO_OP` |
+| Session reads/writes work, but no expiration events arrive | Notifications disabled or subscriber lacks channel permissions | Check `notify-keyspace-events`, `PSUBSCRIBE`, and channel ACLs |
+| `NOPERM` on session keys | ACL key pattern misses namespace or lacks required commands | Verify namespace and add least-privilege permissions for actual commands |
+| Listener connects but receives no expired events | Missing `E`/`x` flags, wrong database, or unconfigured node/shard | Check flags and provider deployment scope |
+| Index retains stale session references | Missed expiration events or cleanup has not run | Check notifications, repository version, and cleanup mechanisms |
+| Some instances receive events while others do not | Inconsistent subscriber connections or node/cluster configuration | Inspect each instance and Pub/Sub topology |
+| Sessions expire unexpectedly early | Redis eviction due to memory pressure rather than expected TTL | Check `maxmemory`, eviction policy, and `evicted` events |
+| Events stop after failover | Subscriber has not reconnected or service switched endpoints/nodes | Check listener container, DNS/endpoints, and failover behavior |
 
-## 13. Checklist triển khai
+## 13. Deployment Checklist
 
-- Xác định repository thực tế là Redis indexed và namespace khóa đang sử dụng.
-- Bật `notify-keyspace-events` theo yêu cầu, thường là `Egx`, tại lớp cấu hình Redis được quản lý.
-- Nếu ứng dụng không có quyền `CONFIG`, khai báo `ConfigureRedisAction.NO_OP` để bỏ qua thao tác tự cấu hình.
-- Bảo đảm `NO_OP` không bị hiểu nhầm là đã bật notification; xác minh tham số ở Redis/provider.
-- Cấp ACL riêng cho ứng dụng: key pattern đúng namespace, channel pattern đúng expiration channel và lệnh cần thiết cho repository.
-- Tránh cấp quyền quản trị rộng, `+@all`, `~*` hoặc `&*` khi không cần.
-- Kiểm thử tạo, đọc, cập nhật, index theo principal, hết hạn và xóa session bằng chính user ACL production-like.
-- Kiểm thử reconnect/failover và nhận sự kiện trên topology thực tế.
-- Theo dõi `NOPERM`, lỗi Pub/Sub, độ trễ Redis, memory pressure và eviction.
-- Không dùng Pub/Sub expiration event làm nguồn duy nhất cho nghiệp vụ hoặc kiểm toán cần bảo đảm bền vững.
+- Confirm the active repository is indexed Redis and identify the key namespace in use.
+- Enable `notify-keyspace-events` as required—typically `Egx`—in the managed Redis configuration layer.
+- If the application lacks `CONFIG` permissions, declare `ConfigureRedisAction.NO_OP` to skip auto-configuration.
+- Ensure `NO_OP` is never mistaken for having enabled notifications; verify the setting at Redis/provider level.
+- Grant a dedicated ACL for the application: namespace-scoped key pattern, expiration channel pattern, and commands required by the repository.
+- Avoid granting broad admin privileges, `+@all`, `~*`, or `&*` unnecessarily.
+- Test creation, reading, updating, principal indexing, expiration, and deletion using the production-like ACL user.
+- Test reconnect/failover and event delivery on the real deployment topology.
+- Monitor `NOPERM`, Pub/Sub errors, Redis latency, memory pressure, and evictions.
+- Never rely on Pub/Sub expiration events as the sole source for business logic or auditing that requires durability.
 
-Với Redis được quản lý, Spring Session cần được cấu hình theo ranh giới quyền của nhà cung cấp: nhà vận hành bật keyspace notifications, ứng dụng bỏ qua lệnh `CONFIG` bằng `ConfigureRedisAction.NO_OP` khi cần, và ACL chỉ cấp quyền trên các khóa cùng kênh mà repository sử dụng. Khi kiểm tra riêng TTL, notification, subscriber và ACL, hệ thống có thể duy trì chỉ mục phiên và sự kiện hết hạn mà không phải cấp quyền quản trị Redis cho tiến trình ứng dụng.
+On managed Redis, Spring Session must be configured within the provider's permission boundaries: operations enable keyspace notifications, the application skips `CONFIG` commands with `ConfigureRedisAction.NO_OP` when needed, and ACLs restrict access strictly to the keys and channels the repository uses. By verifying TTLs, notifications, subscribers, and ACLs independently, systems can maintain session indexes and expiration events without granting Redis admin privileges to application processes.

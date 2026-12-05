@@ -1,63 +1,63 @@
-# Đối chiếu Spring Boot compatibility matrix
+# Checking the Spring Boot Compatibility Matrix
 
-Khi thêm Spring Modulith vào một ứng dụng Spring Boot, cần chọn release train tương thích với thế hệ Spring Boot mà ứng dụng đang sử dụng. Hai dự án phát hành phiên bản độc lập: Spring Boot có phiên bản riêng, Spring Modulith có phiên bản riêng. Vì vậy, không thể suy ra phiên bản Modulith chỉ bằng cách sao chép số phiên bản Boot.
+When adding Spring Modulith to a Spring Boot application, you need to choose a release train compatible with the Spring Boot generation the application uses. The two projects release versions independently: Spring Boot has its own version, and Spring Modulith has its own version. Therefore, you cannot deduce the Modulith version simply by copying the Boot version number.
 
-Compatibility matrix của Spring Modulith giúp xác định baseline Spring Boot mà một release train được biên dịch cùng và các phiên bản mà ví dụ của dự án đã được kiểm thử. Việc đọc đúng hai cột này giúp tránh nhầm lẫn giữa baseline kỹ thuật và phạm vi kiểm thử ví dụ.
+The Spring Modulith compatibility matrix helps identify the Spring Boot baseline a release train was compiled against and the versions on which the project's examples were tested. Reading these two columns properly avoids confusing the technical baseline with the example test coverage.
 
-## 1. Phân biệt compiled against và examples tested against
+## 1. Distinguishing `compiled against` and `examples tested against`
 
-Phụ lục tương thích của Spring Modulith có hai cột liên quan trực tiếp tới Spring Boot:
+Spring Modulith's compatibility appendix has two columns directly related to Spring Boot:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| Spring Boot Version (compiled against) | Phiên bản nền mà release train Spring Modulith được biên dịch và phát triển tương ứng |
-| Spring Boot Version (examples tested against) | Các phiên bản Spring Boot mà ví dụ trong tài liệu được chạy kiểm thử |
+| Spring Boot Version (compiled against) | The baseline version against which the Spring Modulith release train is compiled and developed |
+| Spring Boot Version (examples tested against) | The Spring Boot versions on which the documentation examples were tested |
 
-Hai cột này không có cùng ý nghĩa. Ví dụ, Spring Modulith 1.4 được biên dịch với Spring Boot 3.5, trong khi ví dụ của nó được kiểm thử trên các phiên bản Boot 3.1 đến 3.5. Điều đó không có nghĩa mọi tổ hợp thư viện, plugin và dependency của ứng dụng đều được bảo đảm tương thích như nhau trên toàn bộ dải phiên bản.
+These two columns do not mean the same thing. For example, Spring Modulith 1.4 is compiled against Spring Boot 3.5, while its examples are tested against Boot versions 3.1 through 3.5. That does not mean every combination of libraries, plugins, and application dependencies is equally guaranteed to be compatible across the entire range.
 
-Khi chọn phiên bản cho dự án mới, ưu tiên release train được xây dựng cho thế hệ Spring Boot mà ứng dụng đang dùng. Cột examples tested against là thông tin bổ sung về phạm vi kiểm thử của tài liệu, không nên được diễn giải thành cam kết hỗ trợ mọi tổ hợp có thể.
+When choosing a version for a new project, prioritize the release train built for the Spring Boot generation the application uses. The `examples tested against` column is supplemental information about documentation test coverage and should not be interpreted as a support guarantee for every possible combination.
 
-## 2. Ghép Spring Boot generation với Spring Modulith release train
+## 2. Matching a Spring Boot Generation with a Spring Modulith Release Train
 
-Bảng dưới đây tóm tắt các cặp release train theo baseline Spring Boot. Với các dòng 1.x, baseline được ghi trong Appendix A. Với các dòng 2.x, cần kết hợp thông tin phát hành GA của từng thế hệ vì bảng Appendix A hiện hành vẫn còn một dòng snapshot cũ.
+The table below summarizes the release train pairings by Spring Boot baseline. For 1.x lines, the baseline is documented in Appendix A. For 2.x lines, combine the GA release announcements of each generation because the current Appendix A table still retains an older snapshot row.
 
-| Spring Boot generation | Spring Modulith release train phù hợp | Baseline được công bố |
+| Spring Boot generation | Matching Spring Modulith release train | Published baseline |
 |---|---|---|
-| 4.2.x | 2.2.x | Spring Modulith 2.2 được build với Boot 4.2 và Framework 7.1 |
-| 4.1.x | 2.1.x | 2.1 chuyển sang Boot 4.1 |
-| 4.0.x | 2.0.x | 2.0 đặt baseline Boot 4 và Framework 7 |
-| 3.5.x | 1.4.x | 1.4 được biên dịch với Boot 3.5 |
-| 3.4.x | 1.3.x | 1.3 được biên dịch với Boot 3.4 |
-| 3.3.x | 1.2.x | 1.2 được biên dịch với Boot 3.3 |
-| 3.2.x | 1.1.x | 1.1 được biên dịch với Boot 3.2 |
+| 4.2.x | 2.2.x | Spring Modulith 2.2 is built with Boot 4.2 and Framework 7.1 |
+| 4.1.x | 2.1.x | 2.1 moved to Boot 4.1 |
+| 4.0.x | 2.0.x | 2.0 set the baseline to Boot 4 and Framework 7 |
+| 3.5.x | 1.4.x | 1.4 is compiled against Boot 3.5 |
+| 3.4.x | 1.3.x | 1.3 is compiled against Boot 3.4 |
+| 3.3.x | 1.2.x | 1.2 is compiled against Boot 3.3 |
+| 3.2.x | 1.1.x | 1.1 is compiled against Boot 3.2 |
 
-Đây là cách ghép theo release train và baseline, không phải lời khẳng định rằng mọi patch release đều có thể trộn tùy ý. Với ứng dụng đang dùng một patch version cụ thể, hãy kiểm tra release notes và dependency management của đúng phiên bản trước khi nâng cấp.
+This is a pairing by release train and baseline, not a statement that any patch releases can be mixed arbitrarily. For an application using a specific patch version, check the release notes and dependency management of that exact version before upgrading.
 
-Ví dụ về các bản phát hành ổn định tại ngày 27/11/2026:
+Examples of stable releases as of November 27, 2026:
 
-| Release train | Bản phát hành được công bố |
+| Release train | Published release |
 |---|---|
 | Spring Modulith 2.2 | `2.2.0` GA |
 | Spring Modulith 2.1 | `2.1.3` |
 | Spring Modulith 2.0 | `2.0.10` |
 
-Với ứng dụng Spring Boot 4.2, Spring Modulith 2.2.0 là release train mới nhất tại thời điểm này. Với ứng dụng vẫn ở Boot 4.1 hoặc 4.0, chọn nhánh Modulith tương ứng thay vì nâng riêng Modulith lên 2.2 trong khi giữ nguyên Boot cũ.
+For a Spring Boot 4.2 application, Spring Modulith 2.2.0 is the latest release train at this time. For an application still on Boot 4.1 or 4.0, choose the corresponding Modulith branch rather than upgrading Modulith alone to 2.2 while keeping an older Boot version.
 
-## 3. Lưu ý về bảng Appendix A hiện hành
+## 3. Notes on the Current Appendix A Table
 
-Trang Appendix của Spring Modulith có tiêu đề phiên bản 2.2.0, nhưng bảng Appendix A tại thời điểm biên soạn vẫn hiển thị dòng `2.0 (snapshot)` được biên dịch với `4.0 SNAPSHOT`. Dòng đó là thông tin snapshot cũ, không phản ánh baseline của Spring Modulith 2.2 GA.
+The Spring Modulith Appendix page carries the 2.2.0 version header, yet the Appendix A table at the time of writing still displays a `2.0 (snapshot)` row compiled against `4.0 SNAPSHOT`. That row is old snapshot data and does not reflect the baseline of Spring Modulith 2.2 GA.
 
-Để đối chiếu release train 2.x, cần đọc thông báo GA tương ứng:
+To cross-reference 2.x release trains, read the corresponding GA announcements:
 
-- Spring Modulith 2.0 GA xác nhận dự án nâng baseline lên Spring Boot 4 và Spring Framework 7.
-- Spring Modulith 2.1 M1 chuyển sang Spring Boot 4.1; bản 2.1 GA tiếp tục thuộc thế hệ đó.
-- Spring Modulith 2.2 GA được build với Spring Boot 4.2 và Spring Framework 7.1.
+- Spring Modulith 2.0 GA confirms the project raised its baseline to Spring Boot 4 and Spring Framework 7.
+- Spring Modulith 2.1 M1 moved to Spring Boot 4.1; 2.1 GA continues on that generation.
+- Spring Modulith 2.2 GA is built with Spring Boot 4.2 and Spring Framework 7.1.
 
-Vì vậy, không sao chép nguyên dòng snapshot trong Appendix A rồi kết luận Spring Modulith 2.2 dùng Boot 4.0. Khi tài liệu tổng quan và thông báo phát hành không đồng bộ, dùng release notes GA mới nhất để xác định baseline của release train và ghi nhận rõ nguồn đối chiếu.
+Therefore, do not copy the snapshot row verbatim from Appendix A and conclude that Spring Modulith 2.2 uses Boot 4.0. When overview docs and release announcements are out of sync, use the latest GA release notes to determine a release train's baseline and document the reference source clearly.
 
-## 4. Đọc bảng 1.x chi tiết
+## 4. Reading the Detailed 1.x Table
 
-Appendix A công bố các baseline và phạm vi ví dụ đã kiểm thử cho các release train 1.x như sau:
+Appendix A publishes the baselines and tested example ranges for 1.x release trains as follows:
 
 | Spring Modulith | Boot compiled against | Boot examples tested against | jMolecules compiled |
 |---|---:|---|---:|
@@ -66,13 +66,13 @@ Appendix A công bố các baseline và phạm vi ví dụ đã kiểm thử cho
 | 1.2 | 3.3 | 3.1, 3.2, 3.3, 3.4 | 2023.1 |
 | 1.1 | 3.2 | 3.1, 3.2, 3.3, 3.4 | 2023.1 |
 
-Ma trận còn ghi các phiên bản jMolecules đã được kiểm thử riêng. Nếu ứng dụng sử dụng jMolecules, cần xem cả cột compiled và tested của jMolecules, không chỉ kiểm tra Spring Boot. Khi dự án không dùng jMolecules, cột này không phải yếu tố quyết định cho việc chọn release train Modulith.
+The matrix also records the jMolecules versions tested alongside it. If the application uses jMolecules, check both the compiled and tested jMolecules columns rather than checking Spring Boot alone. When the project does not use jMolecules, this column is not a deciding factor for choosing the Modulith release train.
 
-Ví dụ: một ứng dụng Boot 3.5 nên bắt đầu với Modulith 1.4 vì đây là release train được biên dịch cùng Boot 3.5. Mặc dù ví dụ của Modulith 1.3 đã được kiểm thử trên Boot 3.5, điều đó không làm thay đổi baseline 3.4 của nhánh 1.3.
+For example: a Boot 3.5 application should start with Modulith 1.4 because that is the release train compiled against Boot 3.5. Even though Modulith 1.3's examples were tested on Boot 3.5, that does not change the 3.4 baseline of the 1.3 branch.
 
-## 5. Vì sao Spring Modulith 2.x yêu cầu thế hệ Boot 4?
+## 5. Why Does Spring Modulith 2.x Require the Boot 4 Generation?
 
-Spring Modulith 2.0 là major release có thay đổi baseline nền tảng. Dự án nâng lên Spring Boot 4 và Spring Framework 7. Các release train tiếp theo trong dòng 2.x tiếp tục theo các thế hệ Boot 4 tương ứng:
+Spring Modulith 2.0 is a major release with a foundational baseline change. The project upgraded to Spring Boot 4 and Spring Framework 7. Subsequent release trains in the 2.x line continue following the corresponding Boot 4 generations:
 
 ```text
 Spring Boot 4.0  ──> Spring Modulith 2.0
@@ -85,19 +85,19 @@ Spring Boot 3.3  ──> Spring Modulith 1.2
 Spring Boot 3.2  ──> Spring Modulith 1.1
 ```
 
-Không nên coi major version của Modulith chỉ là số tính năng. Khi baseline Boot hoặc Framework thay đổi, API nền, auto-configuration, dependency transitive và cách tích hợp có thể thay đổi theo. Nâng từ Modulith 1.x lên 2.x thường cần đánh giá như một bước nâng nền tảng Spring Boot, không chỉ là đổi một con số trong dependency.
+Do not treat Modulith's major version as merely a feature number. When the Boot or Framework baseline changes, underlying APIs, auto-configuration, transitive dependencies, and integration behavior can change with it. Upgrading from Modulith 1.x to 2.x generally needs to be evaluated as a Spring Boot platform upgrade, not just changing a number in a dependency.
 
-Nếu ứng dụng đang ở Boot 3.5 và chưa có kế hoạch nâng Boot 4, hãy dùng nhánh Modulith 1.4 phù hợp. Khi muốn chuyển sang Modulith 2.x, hãy lập kế hoạch nâng Boot 4, Framework 7 và kiểm tra các migration note liên quan trước.
+If an application is on Boot 3.5 and has no plan to upgrade to Boot 4 yet, use the matching Modulith 1.4 branch. When you want to move to Modulith 2.x, plan the upgrade to Boot 4 and Framework 7 and review the relevant migration notes beforehand.
 
-## 6. Dùng Spring Modulith BOM để đồng bộ artifact
+## 6. Using the Spring Modulith BOM to Synchronize Artifacts
 
-Spring Modulith gồm nhiều artifact riêng, ví dụ `spring-modulith-core`, `spring-modulith-events-jdbc`, `spring-modulith-events-jpa`, `spring-modulith-docs` và `spring-modulith-test`. Một ứng dụng có thể dùng nhiều artifact cùng lúc. Nếu tự gán version cho từng artifact, rất dễ tạo ra tổ hợp lệch release train.
+Spring Modulith consists of multiple separate artifacts, such as `spring-modulith-core`, `spring-modulith-events-jdbc`, `spring-modulith-events-jpa`, `spring-modulith-docs`, and `spring-modulith-test`. An application may use several artifacts at once. If you assign versions to each artifact manually, it is very easy to end up with a mix from different release trains.
 
-Spring Modulith cung cấp BOM `spring-modulith-bom` để quản lý version của các artifact thuộc cùng một release train. Hãy khai báo BOM một lần rồi bỏ version ở các dependency Modulith riêng lẻ.
+Spring Modulith provides the `spring-modulith-bom` BOM to manage versions of artifacts belonging to the same release train. Declare the BOM once and omit versions on individual Modulith dependencies.
 
 ### Maven
 
-Ví dụ ứng dụng dùng Spring Boot 4.2 và Spring Modulith 2.2.0:
+Example for an application using Spring Boot 4.2 and Spring Modulith 2.2.0:
 
 ```xml
 <properties>
@@ -130,7 +130,7 @@ Ví dụ ứng dụng dùng Spring Boot 4.2 và Spring Modulith 2.2.0:
 </dependencies>
 ```
 
-Spring Boot parent hoặc `spring-boot-dependencies` BOM tiếp tục quản lý dependency nền tảng của Boot. Spring Modulith BOM quản lý các artifact Modulith. Hai BOM có trách nhiệm bổ sung cho nhau.
+The Spring Boot parent or `spring-boot-dependencies` BOM continues to manage Boot's core dependencies. The Spring Modulith BOM manages Modulith artifacts. Both BOMs have complementary responsibilities.
 
 ### Gradle Kotlin DSL
 
@@ -143,7 +143,7 @@ dependencies {
 }
 ```
 
-Nếu dùng Gradle Groovy DSL, cách khai báo tương đương:
+If using Gradle Groovy DSL, the equivalent declaration is:
 
 ```groovy
 dependencies {
@@ -154,27 +154,27 @@ dependencies {
 }
 ```
 
-Thay `2.2.0` bằng release train tương ứng với Spring Boot của ứng dụng. Không khai báo một version Modulith ở BOM và một version khác trên từng artifact, trừ khi đang thực hiện một thử nghiệm dependency có kiểm soát.
+Replace `2.2.0` with the release train matching your application's Spring Boot version. Do not declare one Modulith version in the BOM and a different version on an individual artifact, unless conducting a controlled dependency experiment.
 
-## 7. Chọn starter và artifact theo tính năng
+## 7. Choosing Starters and Artifacts by Feature
 
-Spring Modulith cho phép dùng từng artifact riêng hoặc starter để khai báo nhóm chức năng phổ biến. Một số lựa chọn:
+Spring Modulith allows using individual artifacts or starters to declare common feature groups. Some options:
 
-| Nhu cầu | Artifact/starter thường dùng |
+| Need | Commonly used artifact/starter |
 |---|---|
-| Module model và runtime core | `spring-modulith-starter-core` |
-| Kiểm thử application module | `spring-modulith-starter-test` ở test scope |
-| Event Publication Registry dùng JDBC | `spring-modulith-starter-jdbc` |
-| Event Publication Registry dùng JPA | `spring-modulith-starter-jpa` |
-| Event Publication Registry dùng MongoDB | `spring-modulith-starter-mongodb` |
-| Sinh PlantUML và tài liệu module | `spring-modulith-docs` ở test scope; starter test cũng bao gồm artifact này |
-| Actuator support cho module structure | `spring-modulith-starter-insight` ở runtime scope |
+| Module model and runtime core | `spring-modulith-starter-core` |
+| Testing application modules | `spring-modulith-starter-test` in test scope |
+| Event Publication Registry with JDBC | `spring-modulith-starter-jdbc` |
+| Event Publication Registry with JPA | `spring-modulith-starter-jpa` |
+| Event Publication Registry with MongoDB | `spring-modulith-starter-mongodb` |
+| Generating PlantUML and module documentation | `spring-modulith-docs` in test scope; the test starter also includes this artifact |
+| Actuator support for module structure | `spring-modulith-starter-insight` in runtime scope |
 
-Không cần thêm tất cả starter. Chọn đúng nhóm tính năng mà ứng dụng sử dụng và để BOM quản lý version của chúng. Khi thêm một persistence starter cho event registry, cũng cần cấu hình database và transaction phù hợp với implementation đã chọn.
+You do not need to add every starter. Pick the exact feature groups the application uses and let the BOM manage their versions. When adding a persistence starter for the event registry, you also need to configure the database and transactions appropriate for the chosen implementation.
 
-## 8. Kiểm tra dependency tree khi gặp lỗi tương thích
+## 8. Inspecting the Dependency Tree on Compatibility Errors
 
-Nếu build gặp `NoSuchMethodError`, `ClassNotFoundException`, lỗi auto-configuration hoặc API không tồn tại, hãy kiểm tra dependency tree trước khi thay đổi code.
+If the build encounters `NoSuchMethodError`, `ClassNotFoundException`, auto-configuration failures, or missing APIs, inspect the dependency tree before changing code.
 
 Maven:
 
@@ -190,60 +190,60 @@ Gradle:
     --configuration runtimeClasspath
 ```
 
-Kiểm tra cả `compileClasspath` và `runtimeClasspath` nếu lỗi chỉ xảy ra trong compile hoặc startup. Tìm các dấu hiệu:
+Check both `compileClasspath` and `runtimeClasspath` if the error only occurs during compilation or startup. Look for signs such as:
 
-- Artifact Modulith cùng group có version khác nhau.
-- Một starter kéo về phiên bản transitive không cùng release train với BOM dự kiến.
-- Có dependency khai báo version trực tiếp ghi đè version được BOM quản lý.
-- Dự án dùng Boot 3.x nhưng dependency Modulith 2.x, hoặc dùng Boot 4.x nhưng dependency Modulith 1.x.
-- Plugin hoặc thư viện tích hợp khác yêu cầu một thế hệ Spring Framework không tương thích.
+- Modulith artifacts in the same group having different versions.
+- A starter pulling in a transitive version not on the expected BOM release train.
+- A dependency declaring a direct version that overrides the BOM-managed version.
+- The project using Boot 3.x with Modulith 2.x dependencies, or Boot 4.x with Modulith 1.x dependencies.
+- Another plugin or integration library requiring an incompatible Spring Framework generation.
 
-Sau khi xác định nguyên nhân, chỉnh dependency management tại một điểm tập trung. Tránh thêm nhiều exclusion hoặc pin version rời rạc nếu chưa hiểu dependency nào đang kéo phiên bản không mong muốn.
+Once the cause is identified, adjust dependency management in one central place. Avoid adding scattered exclusions or version pins before understanding which dependency is pulling in the unwanted version.
 
-## 9. Quy trình nâng cấp release train
+## 9. Release Train Upgrade Process
 
-Khi nâng Spring Boot hoặc Spring Modulith, thực hiện theo trình tự có kiểm soát:
+When upgrading Spring Boot or Spring Modulith, follow a controlled sequence:
 
-1. **Xác định baseline hiện tại:** ghi nhận phiên bản Spring Boot, Spring Framework, Spring Modulith và các starter đang dùng.
-2. **Tra compatibility matrix:** chọn release train Modulith được biên dịch cùng thế hệ Boot mục tiêu.
-3. **Đọc release notes:** kiểm tra thay đổi major/minor, migration note và các dependency nền tảng được nâng cấp.
-4. **Cập nhật BOM:** thay một version Modulith tại dependency management, không cập nhật rời từng artifact.
-5. **Kiểm tra dependency tree:** xác nhận các artifact Modulith cùng release train và không bị version override.
-6. **Chạy kiểm tra phù hợp:** compile, unit test, architecture test, module integration test và kiểm tra startup trong môi trường phát triển.
-7. **Kiểm tra persistence/event integration:** nếu dùng JDBC, JPA, MongoDB hoặc externalization, xác nhận schema và transaction behavior phù hợp với release mới.
-8. **Ghi lại baseline mới:** cập nhật tài liệu kỹ thuật để lần nâng cấp tiếp theo có mốc đối chiếu rõ.
+1. **Identify the current baseline:** record the current versions of Spring Boot, Spring Framework, Spring Modulith, and the starters in use.
+2. **Consult the compatibility matrix:** choose the Modulith release train compiled against the target Boot generation.
+3. **Read the release notes:** check major/minor changes, migration notes, and upgraded foundational dependencies.
+4. **Update the BOM:** change the single Modulith version in dependency management rather than updating individual artifacts piecemeal.
+5. **Inspect the dependency tree:** confirm all Modulith artifacts share the same release train without version overrides.
+6. **Run appropriate checks:** compile, unit tests, architecture tests, module integration tests, and startup checks in a development environment.
+7. **Verify persistence/event integration:** if using JDBC, JPA, MongoDB, or externalization, confirm schema and transaction behavior align with the new release.
+8. **Record the new baseline:** update technical documentation so the next upgrade has a clear reference point.
 
-Không nên nâng Boot và Modulith theo hai đợt không có kiểm soát dependency. Nếu thay đổi cả hai cùng lúc, giữ chúng trong cùng một nhánh release train và dùng test để phân biệt lỗi do nền tảng Boot với lỗi do thay đổi Modulith.
+Do not upgrade Boot and Modulith in two uncoordinated waves without checking dependencies. If changing both at the same time, keep them aligned to the same release train branch and use tests to distinguish Boot platform issues from Modulith changes.
 
-## 10. Những lỗi thường gặp khi đọc compatibility matrix
+## 10. Common Pitfalls When Reading the Compatibility Matrix
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Boot 4.2 nghĩa là Modulith 4.2 | Hai dự án có version độc lập; Boot 4.2 ghép với Modulith 2.2 |
-| Dùng Modulith mới nhất cho mọi Boot | Chọn release train theo baseline Boot; không chỉ chọn số lớn nhất |
-| Examples tested against là compiled against | Đây là hai thông tin khác nhau trong Appendix A |
-| Một ví dụ chạy trên Boot 3.5 chứng minh mọi artifact 1.3 tương thích đầy đủ | Hãy ưu tiên baseline 3.4 của Modulith 1.3 và release train 1.4 cho Boot 3.5 |
-| Appendix A luôn phản ánh mọi GA mới nhất | Kiểm tra ngày cập nhật và đối chiếu release announcement; bảng hiện hành còn dòng 2.0 snapshot cũ dù 2.2 đã GA |
-| Chỉ cần đồng bộ `spring-modulith-core` | Các artifact Modulith khác cũng cần cùng release train; dùng BOM để quản lý |
-| Spring Modulith BOM thay thế Spring Boot BOM | Mỗi BOM quản lý một nhóm dependency khác nhau |
-| Build thành công đồng nghĩa runtime tương thích | Cần kiểm tra startup, auto-configuration, persistence và integration test |
+| Boot 4.2 means Modulith 4.2 | The two projects are versioned independently; Boot 4.2 pairs with Modulith 2.2 |
+| Use the latest Modulith for any Boot version | Choose the release train based on the Boot baseline; do not just pick the highest number |
+| `examples tested against` is the same as `compiled against` | These are two distinct pieces of information in Appendix A |
+| An example running on Boot 3.5 proves all 1.3 artifacts are fully compatible | Respect Modulith 1.3's 3.4 baseline and use the 1.4 release train for Boot 3.5 |
+| Appendix A always reflects every latest GA | Check update dates and cross-reference release announcements; the current table still shows an old 2.0 snapshot row even though 2.2 is GA |
+| Only `spring-modulith-core` needs to be aligned | Other Modulith artifacts must also share the same release train; use the BOM to manage them |
+| Spring Modulith BOM replaces Spring Boot BOM | Each BOM manages a different set of dependencies |
+| A successful build guarantees runtime compatibility | You still need to verify startup, auto-configuration, persistence, and integration tests |
 
-## 11. Checklist chọn phiên bản
+## 11. Version Selection Checklist
 
-- [ ] Đã xác định chính xác Spring Boot major/minor của ứng dụng.
-- [ ] Đã chọn Spring Modulith release train theo baseline Boot tương ứng.
-- [ ] Đã phân biệt cột compiled against và examples tested against.
-- [ ] Đã kiểm tra release notes của phiên bản GA mục tiêu.
-- [ ] Đã lưu ý các dòng snapshot hoặc dữ liệu cũ trong compatibility matrix.
-- [ ] Đã khai báo `spring-modulith-bom` một lần trong dependency management.
-- [ ] Các artifact Modulith không tự khai báo version xung đột với BOM.
-- [ ] Spring Boot BOM và Spring Modulith BOM vẫn được quản lý riêng theo trách nhiệm của chúng.
-- [ ] Đã kiểm tra dependency tree khi có version conflict hoặc lỗi classpath.
-- [ ] Đã kiểm tra compile, architecture test, module integration test và startup sau nâng cấp.
+- [ ] Identified the exact Spring Boot major/minor version of the application.
+- [ ] Selected the Spring Modulith release train matching the corresponding Boot baseline.
+- [ ] Distinguished between the `compiled against` and `examples tested against` columns.
+- [ ] Checked the release notes of the target GA version.
+- [ ] Accounted for snapshot rows or stale entries in the compatibility matrix.
+- [ ] Declared `spring-modulith-bom` once in dependency management.
+- [ ] Individual Modulith artifacts do not declare versions conflicting with the BOM.
+- [ ] Spring Boot BOM and Spring Modulith BOM remain managed separately according to their responsibilities.
+- [ ] Inspected the dependency tree whenever version conflicts or classpath errors occurred.
+- [ ] Verified compilation, architecture tests, module integration tests, and startup after upgrading.
 
-Compatibility matrix giúp chọn đúng release train cho nền tảng Spring Boot. Khi kết hợp baseline được biên dịch, phạm vi ví dụ đã kiểm thử, release notes và Spring Modulith BOM, nhóm có thể giữ các artifact cùng thế hệ, giảm lỗi classpath và lên kế hoạch nâng cấp có kiểm soát.
+The compatibility matrix helps choose the right release train for your Spring Boot platform. By combining the compiled baseline, tested example range, release notes, and the Spring Modulith BOM, teams can keep artifacts on the same generation, reduce classpath errors, and plan upgrades in a controlled manner.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Appendix A: Spring Boot Compatibility](https://docs.spring.io/spring-modulith/reference/appendix.html)
 - [Spring Modulith – Using Spring Modulith and the BOM](https://docs.spring.io/spring-modulith/reference/)

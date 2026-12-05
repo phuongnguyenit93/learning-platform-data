@@ -1,88 +1,88 @@
-# Log tên ứng dụng, namespace, Pod và phiên bản triển khai
+# Logging Application Name, Namespace, Pod, and Deployment Version
 
-Trong chương **Khả năng quan sát** của module **SPRING_CLOUD_KUBERNETES**, một dòng log cần giúp người vận hành trả lời ngay: ứng dụng nào tạo ra sự kiện, ở namespace nào, từ Pod nào và đang chạy phiên bản triển khai nào. Những thông tin này đặc biệt hữu ích khi nhiều replica cùng xử lý yêu cầu hoặc khi hai phiên bản cùng tồn tại trong một đợt rolling update.
+In the **Observability** chapter of the **SPRING_CLOUD_KUBERNETES** module, a log line needs to help operators answer immediately: which application produced the event, in which namespace, from which Pod, and running which deployment version. This information is especially useful when multiple replicas handle requests concurrently or when two versions coexist during a rolling update.
 
-Một thông báo như `Cannot discover inventory service` chưa đủ để xác định phạm vi lỗi. Nếu biết nó đến từ `order-api`, namespace `shop`, Pod `order-api-7b8c6d9f54-k2m9q`, phiên bản `1.4.2`, bạn có thể đối chiếu chính xác cấu hình DiscoveryClient, quyền RBAC và thay đổi triển khai liên quan.
+A message like `Cannot discover inventory service` is not enough to determine the scope of an error. Knowing that it came from `order-api`, namespace `shop`, Pod `order-api-7b8c6d9f54-k2m9q`, version `1.4.2`, lets you accurately cross-reference the `DiscoveryClient` configuration, RBAC permissions, and related deployment changes.
 
-Bài học dùng **Spring Boot 3.5.x**, Java 17 trở lên và hệ thống logging mặc định của Spring Boot với Logback. Ứng dụng có thể tích hợp Spring Cloud Kubernetes 3.3.x theo BOM tương thích của dự án. Cách lấy bốn thông tin nhận diện trong bài không yêu cầu ứng dụng tự gọi Kubernetes API.
+This lesson uses **Spring Boot 3.5.x**, Java 17 or later, and Spring Boot's default logging system with Logback. The application can integrate Spring Cloud Kubernetes 3.3.x according to the project's compatible BOM. The approach to obtaining the four identifying fields in this lesson does not require the application to call the Kubernetes API directly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn nguồn đáng tin cậy cho tên ứng dụng, namespace, Pod và phiên bản.
-- Truyền metadata của Pod vào container bằng Downward API.
-- Đưa metadata vào từng sự kiện log JSON qua cấu hình Spring Boot.
-- Phân biệt phiên bản ứng dụng, định danh Pod, lần rollout và phiên bản cấu hình.
-- Kiểm tra log khi nhiều replica hoặc nhiều phiên bản cùng chạy mà không làm lộ Secret.
+- Choose reliable sources for the application name, namespace, Pod, and version.
+- Pass Pod metadata into the container using the Downward API.
+- Include metadata in each JSON log event through Spring Boot configuration.
+- Distinguish between application version, Pod identifier, rollout revision, and configuration revision.
+- Inspect logs when multiple replicas or versions are running without exposing Secrets.
 
-## 1. Bốn trường nhận diện phục vụ bốn câu hỏi khác nhau
+## 1. Four Identifying Fields Serving Four Different Questions
 
-Đề xuất schema tối thiểu của bài:
+Proposed minimal schema for this lesson:
 
-| Trường log | Ví dụ | Câu hỏi được trả lời | Nguồn sử dụng trong bài |
+| Log Field | Example | Question Answered | Source Used in This Lesson |
 | --- | --- | --- | --- |
-| `application_name` | `order-api` | Dịch vụ logic nào tạo sự kiện? | `spring.application.name`, được truyền từ label tên ứng dụng |
-| `k8s_namespace` | `shop` | Instance thuộc phạm vi triển khai nào? | Downward API: `metadata.namespace` |
-| `k8s_pod_name` | `order-api-7b8c6d9f54-k2m9q` | Replica nào tạo sự kiện? | Downward API: `metadata.name` |
-| `app_version` | `1.4.2` | Bản ứng dụng được khai báo cho Pod này là gì? | Label `app.kubernetes.io/version` trên Pod |
-| `k8s_pod_uid` | `6e3265db-...` | Đây có đúng là cùng một đối tượng Pod không? | Downward API: `metadata.uid`, bổ sung khi cần |
+| `application_name` | `order-api` | Which logical service generated the event? | `spring.application.name`, passed from the application name label |
+| `k8s_namespace` | `shop` | Which deployment scope does the instance belong to? | Downward API: `metadata.namespace` |
+| `k8s_pod_name` | `order-api-7b8c6d9f54-k2m9q` | Which replica generated the event? | Downward API: `metadata.name` |
+| `app_version` | `1.4.2` | What application version is declared for this Pod? | Label `app.kubernetes.io/version` on the Pod |
+| `k8s_pod_uid` | `6e3265db-...` | Is this the exact same Pod object? | Downward API: `metadata.uid`, added when needed |
 
-Bốn trường đầu là trọng tâm bài học; UID là thông tin bổ sung để phân biệt một Pod bị xóa rồi được tạo lại với cùng tên. Trong hệ thống có nhiều cluster hoặc nhiều container trong một Pod, có thể bổ sung `cluster_name` và `container_name` theo hợp đồng thu thập log.
+The first four fields are the core focus of this lesson; the UID is supplementary information to distinguish a Pod that was deleted and recreated with the same name. In systems with multiple clusters or multiple containers in a Pod, `cluster_name` and `container_name` can be added according to your log collection contract.
 
-Các tên trường dùng dấu gạch dưới ở đây là **schema minh họa của bài**, không phải tên bắt buộc của Kubernetes hoặc OpenTelemetry. Nếu tổ chức đã dùng ECS hay schema khác, hãy ánh xạ một lần sang schema đó và dùng nhất quán trong toàn bộ pipeline.
+The underscore field names here are an **illustrative schema for this lesson**, not mandatory Kubernetes or OpenTelemetry names. If your organization already uses ECS or another schema, map once to that schema and use it consistently across the entire pipeline.
 
-### 1.1. Tên ứng dụng phải ổn định giữa các replica
+### 1.1. Application Name Must Be Stable Across Replicas
 
-`application_name` nên là `order-api`, không phải tên Pod. Nhờ vậy có thể tìm mọi sự kiện của cùng dịch vụ dù Deployment thay Pod hoặc tăng số replica.
+`application_name` should be `order-api`, not the Pod name. That way you can search for all events of the same service even when a Deployment replaces Pods or scales the number of replicas.
 
-Tên Kubernetes Service, tên Deployment và `spring.application.name` có thể khác nhau. Nếu chủ đích dùng cùng tên thì chuẩn hóa trong pipeline triển khai; không mặc định rằng Spring tự đồng bộ cả ba giá trị.
+The Kubernetes Service name, Deployment name, and `spring.application.name` can differ. If you intentionally use the same name, standardize it in your deployment pipeline; do not assume Spring automatically synchronizes all three values.
 
-### 1.2. Namespace cần lấy từ Pod đang chạy
+### 1.2. Namespace Needs to Come from the Running Pod
 
-Không gán cứng `default` cho mọi môi trường. Cùng một tên ứng dụng có thể xuất hiện trong nhiều namespace. Ghép tên ứng dụng với namespace giúp tránh lẫn log giữa môi trường thử nghiệm, staging và production.
+Do not hardcode `default` for every environment. The same application name can exist across multiple namespaces. Combining the application name with the namespace helps avoid mixing logs between testing, staging, and production environments.
 
-Namespace cũng không tự chứng minh môi trường nghiệp vụ. Nếu cần trường `deployment_environment`, truyền riêng theo quy ước của tổ chức thay vì suy đoán từ tên namespace.
+The namespace also does not prove the business environment on its own. If you need a `deployment_environment` field, pass it separately according to your organization's conventions instead of inferring it from the namespace name.
 
-### 1.3. Tên Pod không phải phiên bản phần mềm
+### 1.3. Pod Name Is Not Software Version
 
-Hậu tố trong tên Pod do Deployment quản lý không phải SemVer của ứng dụng. `pod-template-hash` cũng không phải phiên bản ứng dụng hoặc Git commit theo một hợp đồng mặc định.
+The suffix in a Pod name managed by a Deployment is not the application's SemVer. Nor is `pod-template-hash` an application version or Git commit by any default contract.
 
-Một container restart trong cùng Pod có thể giữ nguyên tên và UID của Pod. Vì vậy, khi điều tra restart, cần kết hợp timestamp, restart count và log container trước đó; không suy ra một UID tương đương với một lần chạy JVM duy nhất.
+A container restart within the same Pod can keep the Pod's name and UID unchanged. Therefore, when investigating restarts, combine timestamps, restart count, and previous container logs; do not infer that one UID equals a single JVM execution.
 
-## 2. Luồng dữ liệu nhận diện nên đơn giản
+## 2. Keeping the Identity Data Flow Simple
 
-Trong bài, nguồn dữ liệu được bố trí như sau:
+In this lesson, the data sources are arranged as follows:
 
 ```text
-Pipeline phát hành
-  ├─ chọn image đã được kiểm chứng
-  └─ đặt label tên ứng dụng và phiên bản trong Pod template
+Release pipeline
+  ├─ selects a verified image
+  └─ sets application name and version labels in the Pod template
                          │
                          v
-                  Kubernetes tạo Pod
+                Kubernetes creates Pod
                          │
-             Downward API cung cấp metadata
-                         │
-                         v
-        Biến môi trường của container khi khởi động
+             Downward API provides metadata
                          │
                          v
-            Spring Boot cấu hình logger JSON
+       Container environment variables at startup
                          │
                          v
-        stdout → hệ thống thu thập log → nơi truy vấn
+          Spring Boot configures JSON logger
+                         │
+                         v
+       stdout → log collector → query backend
 ```
 
-Ưu điểm của luồng này là metadata nhận diện không cần chờ ApplicationContext tạo xong, không cần mỗi sự kiện log phải truy vấn API server và không phụ thuộc khả năng discovery có hoạt động hay không.
+The advantage of this flow is that identifying metadata does not have to wait for the `ApplicationContext` to finish initializing, does not need to query the API server on every log event, and does not depend on whether discovery is working.
 
-Downward API cho phép đưa các trường Pod như tên, namespace, UID và một label cụ thể vào container. Đây là khả năng có sẵn của Kubernetes; ứng dụng không cần một Kubernetes Java client chỉ để đọc các giá trị được inject. Xem [Kubernetes: Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
+The Downward API allows injecting Pod fields such as name, namespace, UID, and a specific label into the container. This is a built-in Kubernetes capability; the application does not need a Kubernetes Java client just to read injected values. See [Kubernetes: Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
 
-Vì không thực hiện yêu cầu API từ ứng dụng để lấy các trường đó, không cần cấp quyền `get/list/watch pods` cho mục đích nhận diện log này. Những tính năng khác như DiscoveryClient, nạp ConfigMap/Secret qua API hoặc Configuration Watcher vẫn cần đánh giá RBAC theo chức năng và client thực tế.
+Because the application makes no API requests to fetch those fields, you do not need to grant `get/list/watch pods` permissions for this log identification purpose. Other features such as `DiscoveryClient`, loading ConfigMaps/Secrets via the API, or Configuration Watcher still require RBAC evaluation based on their actual functionality and client.
 
-## 3. Khai báo label đúng trên Pod template
+## 3. Declaring Labels Properly on the Pod Template
 
-Kubernetes có bộ label khuyến nghị, trong đó `app.kubernetes.io/name` biểu diễn tên ứng dụng và `app.kubernetes.io/version` biểu diễn phiên bản ứng dụng. Label là giá trị do người triển khai cung cấp; Kubernetes không tự xác minh nó khớp với nội dung image. Xem [Kubernetes: Recommended Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/).
+Kubernetes has a set of recommended labels, where `app.kubernetes.io/name` represents the application name and `app.kubernetes.io/version` represents the application version. Labels are values supplied by the deployer; Kubernetes does not automatically verify that they match the image contents. See [Kubernetes: Recommended Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/).
 
-Ví dụ Deployment dưới dùng label để làm nguồn cho tên và phiên bản:
+The Deployment example below uses labels as the source for name and version:
 
 ```yaml
 apiVersion: apps/v1
@@ -133,23 +133,23 @@ spec:
                   fieldPath: metadata.uid
 ```
 
-Đây là ví dụ minh họa; cần thay image bằng image ứng dụng có thật và chuẩn bị namespace `shop` trước khi áp dụng. Các cấu hình tài nguyên, probe và security của workload cần theo yêu cầu triển khai của dự án.
+This is an illustrative example; replace the image with a real application image and prepare the `shop` namespace before applying. Workload resource, probe, and security configurations must follow your project's deployment requirements.
 
-Những điểm cần đọc kỹ:
+Points to read carefully:
 
-- `fieldRef` tham chiếu metadata của **Pod**, không phải metadata của Deployment.
-- Label chỉ đặt ở `metadata.labels` của Deployment sẽ không đủ cho ví dụ này. Phải có label ở `spec.template.metadata.labels` để Pod nhận được nó.
-- `SPRING_APPLICATION_NAME` là tên biến môi trường được Spring Boot ánh xạ tới `spring.application.name`.
-- `APP_VERSION`, `K8S_NAMESPACE`, `K8S_POD_NAME` và `K8S_POD_UID` là tên do bài học quy ước. Kubernetes không tự tạo chúng nếu bạn chưa khai báo.
-- Selector giữ tên ứng dụng ổn định; phiên bản được đặt trên Pod template nhưng không nằm trong selector của ví dụ.
+- `fieldRef` references **Pod** metadata, not Deployment metadata.
+- Placing labels only in the Deployment's `metadata.labels` will not suffice for this example. The labels must be present in `spec.template.metadata.labels` so that the Pod receives them.
+- `SPRING_APPLICATION_NAME` is the environment variable name that Spring Boot maps to `spring.application.name`.
+- `APP_VERSION`, `K8S_NAMESPACE`, `K8S_POD_NAME`, and `K8S_POD_UID` are names defined by convention in this lesson. Kubernetes does not create them automatically if you have not declared them.
+- The selector keeps the application name stable; the version is placed on the Pod template but is not included in the example's selector.
 
-Cách expose tên và namespace qua `env.valueFrom.fieldRef` được minh họa trong [Kubernetes: Expose Pod Information Through Environment Variables](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/).
+Exposing name and namespace via `env.valueFrom.fieldRef` is illustrated in [Kubernetes: Expose Pod Information Through Environment Variables](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/).
 
-Không dùng tên Pod tự ghép từ tên Deployment và một hậu tố dự đoán. Cũng không dựa vào giả định rằng `HOSTNAME` luôn bằng tên Pod trong mọi kiểu cấu hình. Downward API biểu đạt trực tiếp ý định cần lấy `metadata.name`.
+Do not construct a Pod name by concatenating the Deployment name with a guessed suffix. Also do not rely on assuming `HOSTNAME` always equals the Pod name across every configuration style. The Downward API directly expresses the intent to read `metadata.name`.
 
-## 4. Đưa metadata vào log JSON của Spring Boot
+## 4. Adding Metadata to Spring Boot JSON Logs
 
-Với Spring Boot 3.5 và cấu hình Logback mặc định, có thể dùng `application.yml` như sau:
+With Spring Boot 3.5 and the default Logback configuration, you can use `application.yml` as follows:
 
 ```yaml
 spring:
@@ -171,27 +171,27 @@ logging:
         "[k8s_pod_uid]": "${K8S_POD_UID:local}"
 ```
 
-`logging.structured.format.console=logstash` chọn JSON cho console. Nhóm `logging.structured.json.add` bổ sung các trường tĩnh vào sự kiện được formatter này ghi. Các thuộc tính tương ứng có trong [Spring Boot: Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
+`logging.structured.format.console=logstash` selects JSON for the console. The `logging.structured.json.add` group appends static fields to events written by this formatter. The corresponding properties are documented in [Spring Boot: Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
 
-Các khóa map được viết dạng `"[application_name]"` thay vì `application_name` để giữ nguyên dấu gạch dưới khi Spring Boot bind cấu hình. Dấu ngoặc vuông thuộc cú pháp cấu hình, không xuất hiện trong tên trường JSON đầu ra. Với YAML, cần giữ cả dấu nháy quanh khóa có ngoặc. Quy tắc bảo toàn khóa map được mô tả tại [Spring Boot: Binding Maps](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.relaxed-binding.maps).
+Map keys are written as `"[application_name]"` instead of `application_name` to preserve underscores when Spring Boot binds the configuration. The square brackets belong to the configuration syntax and do not appear in the output JSON field names. In YAML, keep the quotes around bracketed keys. Map key preservation rules are described in [Spring Boot: Binding Maps](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.relaxed-binding.maps).
 
-Ví dụ cố ý dùng tên trường phẳng để người học dễ kiểm tra đầu ra và tránh nhầm dấu chấm trong tên trường với object JSON lồng nhau. `logstash` ở đây là định dạng; ứng dụng không bắt buộc phải kết nối trực tiếp tới một tiến trình Logstash để ghi được JSON.
+The example intentionally uses flat field names so learners can easily inspect the output and avoid confusing dots in field names with nested JSON objects. `logstash` here is a format; the application does not need to connect directly to a Logstash process to write JSON.
 
-Các giá trị `local` và `local-process` giúp chạy trên máy phát triển khi chưa có biến môi trường Kubernetes. Trong một môi trường Kubernetes thật, thấy các giá trị này cần được coi là dấu hiệu kiểm tra lại manifest hoặc pipeline. Không để giá trị mặc định che việc thiếu metadata của production.
+The `local` and `local-process` values allow running on a developer machine when Kubernetes environment variables are absent. In a real Kubernetes environment, seeing these values should be treated as a signal to inspect the manifest or pipeline. Do not let default values mask missing production metadata.
 
-Cấu hình tắt banner nhằm giữ phần console được Spring Boot quản lý tập trung vào sự kiện log. Nó không chuyển mọi `System.out.println`, output của script entrypoint hoặc lỗi JVM trước khi logging khởi tạo thành JSON.
+Disabling the banner keeps the console output managed by Spring Boot focused on log events. It does not convert arbitrary `System.out.println` calls, entrypoint script output, or JVM errors occurring before logging initializes into JSON.
 
-### 4.1. Đặt cấu hình ở nơi logger đọc được khi khởi động
+### 4.1. Place Configuration Where the Logger Reads It at Startup
 
-Đặt phần cấu hình logging nền tảng trong cấu hình được nạp sớm, chẳng hạn `application.yml` đóng gói cùng ứng dụng, và nhận giá trị nhận diện từ biến môi trường. Không chờ đến `@PostConstruct` mới sửa pattern hoặc bổ sung metadata cho những sự kiện đã phát sinh trước đó.
+Place foundational logging configuration in configuration loaded early, such as `application.yml` packaged with the application, and read identifying values from environment variables. Do not wait until `@PostConstruct` to modify the pattern or add metadata for events that have already occurred.
 
-Nếu ứng dụng dùng một `logback-spring.xml` tùy biến, chỉ thêm các thuộc tính trên chưa bảo đảm appender riêng sẽ đổi encoder. Phải kiểm tra appender có sử dụng structured formatter/encoder tương ứng của Spring Boot. Hướng dẫn và giới hạn này được nêu trong [Spring Boot: Structured Logging](https://docs.spring.io/spring-boot/3.5/reference/features/logging.html#features.logging.structured).
+If the application uses a custom `logback-spring.xml`, simply adding the properties above does not guarantee that a custom appender will switch its encoder. You must verify that the appender uses Spring Boot's corresponding structured formatter/encoder. This guidance and limitation are noted in [Spring Boot: Structured Logging](https://docs.spring.io/spring-boot/3.5/reference/features/logging.html#features.logging.structured).
 
-Không tự ghép JSON bằng chuỗi như `"{\"message\":\"" + message + "\"}"`. Dấu nháy, xuống dòng hoặc exception có thể làm hỏng bản ghi. Hãy để JSON formatter xử lý escape và serialization.
+Do not assemble JSON manually via string concatenation like `"{\"message\":\"" + message + "\"}"`. Quotes, newlines, or exceptions can corrupt the record. Let the JSON formatter handle escaping and serialization.
 
-### 4.2. Một bản ghi mong đợi
+### 4.2. An Expected Log Record
 
-Đầu ra dưới đây được rút gọn và xuống dòng để dễ đọc. Trong console thực tế, một sự kiện JSON nên được phát thành một bản ghi trên một dòng:
+The output below is abbreviated and line-wrapped for readability. In the real console, each JSON event should be emitted as a single-line record:
 
 ```json
 {
@@ -209,11 +209,11 @@ Không tự ghép JSON bằng chuỗi như `"{\"message\":\"" + message + "\"}"`
 }
 ```
 
-Một số trường khác của formatter có thể xuất hiện ngoài các trường đã rút gọn trên. Đặc biệt, `@version` của định dạng Logstash, nếu xuất hiện, là thông tin định dạng log; đừng nhầm nó với `app_version` của ứng dụng.
+Several other formatter fields may appear beyond the abbreviated fields above. In particular, `@version` from the Logstash format, if present, is log format metadata; do not confuse it with the application's `app_version`.
 
-## 5. Ghi sự kiện nghiệp vụ mà không lặp metadata ở mọi nơi
+## 5. Logging Business Events Without Repeating Metadata Everywhere
 
-Khi formatter đã thêm metadata cố định, mã Java chỉ cần ghi nội dung sự kiện. Ví dụ một component phát sự kiện nhận diện khi Spring chạy các runner:
+Once the formatter adds static metadata, Java code only needs to log the event content. Example of a component emitting an identity event when Spring executes its runners:
 
 ```java
 package example.observability;
@@ -239,75 +239,75 @@ public final class DeploymentIdentityLog implements ApplicationRunner {
 }
 ```
 
-Lớp này đặt trong phạm vi component scan của ứng dụng. Sự kiện cho biết runner đã thực thi và giúp kiểm tra metadata; nó không phải phép kiểm chứng rằng mọi dependency đều healthy hay tất cả runner khác đã hoàn tất.
+This class is placed within the application's component scan scope. The event indicates that the runner executed and helps verify metadata; it is not proof that every dependency is healthy or that all other runners have completed.
 
-SLF4J 2 hỗ trợ fluent API và cặp key-value cho sự kiện, được mô tả tại [SLF4J User Manual](https://www.slf4j.org/manual.html). Với formatter JSON tương ứng, dùng trường `event` ổn định giúp truy vấn dễ hơn việc phân tích lại câu message.
+SLF4J 2 supports the fluent API and key-value pairs for events, as described in the [SLF4J User Manual](https://www.slf4j.org/manual.html). With a compatible JSON formatter, using a stable `event` field makes querying easier than parsing message sentences again.
 
-Các log HTTP, scheduler hoặc listener đi qua cùng appender cũng nhận metadata tĩnh từ cấu hình. Không cần thêm `application_name` và `k8s_pod_name` bằng tay ở mỗi câu `log.info(...)`.
+HTTP, scheduler, or listener logs going through the same appender also receive static metadata from the configuration. There is no need to manually add `application_name` and `k8s_pod_name` to every `log.info(...)` call.
 
-Tránh dùng các tên trường nhận diện cố định làm key-value tùy ý từ input người dùng. Ví dụ request header không được phép tự ghi đè `k8s_namespace` hoặc `app_version`; nguồn của chúng phải là metadata triển khai đã được kiểm soát.
+Avoid using fixed identifying field names as arbitrary key-values from user input. For example, request headers must never be allowed to overwrite `k8s_namespace` or `app_version`; their source must be controlled deployment metadata.
 
-## 6. Vì sao không đặt metadata tĩnh vào MDC một lần ở main thread?
+## 6. Why Not Put Static Metadata into MDC Once on the Main Thread?
 
-Một cách dễ gây lỗi là gọi:
+An error-prone approach is calling:
 
 ```java
 MDC.put("k8s_pod_name", podName);
 ```
 
-chỉ một lần khi ứng dụng khởi động rồi kỳ vọng mọi thread đều có giá trị đó. Với Logback, MDC gắn với ngữ cảnh của thread; thread xử lý HTTP, thread pool, scheduler hoặc tác vụ bất đồng bộ không mặc nhiên chia sẻ toàn bộ MDC của main thread. Xem [Logback: Mapped Diagnostic Context](https://logback.qos.ch/manual/mdc.html).
+once when the application starts and expecting every thread to have that value. With Logback, MDC is bound to thread context; HTTP handler threads, thread pools, schedulers, or asynchronous tasks do not automatically share the entire MDC of the main thread. See [Logback: Mapped Diagnostic Context](https://logback.qos.ch/manual/mdc.html).
 
-Vì vậy, bài học chia ngữ cảnh thành hai loại:
+Therefore, this lesson divides context into two categories:
 
-| Loại ngữ cảnh | Ví dụ | Cách đưa vào log |
+| Context Type | Examples | How to Include in Logs |
 | --- | --- | --- |
-| Cố định cho một tiến trình/container | Tên ứng dụng, namespace, Pod, phiên bản | Cấu hình formatter hoặc cơ chế enrichment tĩnh |
-| Theo một yêu cầu hoặc tác vụ | Request ID, trace ID, mã thao tác | Cơ chế context propagation/MDC phù hợp với mô hình thực thi |
+| Fixed for a process/container | Application name, namespace, Pod, version | Formatter configuration or static enrichment mechanism |
+| Per request or task | Request ID, trace ID, operation code | Context propagation/MDC mechanism matching the execution model |
 
-Nếu dùng MDC cho request, cần thiết lập và dọn ngữ cảnh đúng vòng đời, đồng thời truyền ngữ cảnh qua các ranh giới bất đồng bộ theo framework đang dùng. Trong ứng dụng reactive, không giả định một request gắn với duy nhất một thread.
+If using MDC for requests, establish and clean up the context according to the request lifecycle, and propagate context across asynchronous boundaries according to the framework in use. In reactive applications, do not assume a request is tied to a single thread.
 
-Bài học không yêu cầu bạn tự viết filter chỉ để lặp lại metadata tĩnh. Trace ID cũng không thay thế tên Pod hoặc phiên bản: trace mô tả đường đi của công việc, còn các trường triển khai xác định instance nào đã xử lý nó.
+This lesson does not ask you to write a filter just to repeat static metadata. Nor does a trace ID replace the Pod name or version: a trace describes the path of work, whereas deployment fields identify which instance handled it.
 
-## 7. Phiên bản triển khai phải có nguồn và ý nghĩa rõ ràng
+## 7. Deployment Version Must Have a Clear Source and Meaning
 
-Trong ví dụ, `app_version` được hiểu là **phiên bản ứng dụng mà pipeline khai báo cho Pod**, lấy từ label. Muốn trường này đáng tin, pipeline phải đảm bảo label và artifact được phát hành cùng nhau.
+In the example, `app_version` is understood as **the application version declared by the pipeline for the Pod**, taken from the label. For this field to be reliable, the pipeline must ensure the label and artifact are released together.
 
-| Giá trị | Nên hiểu là gì? | Điều không nên suy ra |
+| Value | How Should It Be Understood? | What Should Not Be Inferred |
 | --- | --- | --- |
-| `app.kubernetes.io/version` | Phiên bản ứng dụng do người triển khai công bố | Kubernetes đã kiểm tra code bên trong image |
-| Image tag `1.4.2` | Tên tham chiếu image theo quy ước registry/pipeline | Nội dung tag không thể bị thay đổi trong mọi registry |
-| Image digest | Định danh nội dung image theo digest | Tự động có sẵn qua mọi trường Downward API |
-| Build version hoặc Git commit | Dấu vết artifact được tạo ở bước build | Luôn trùng label nếu pipeline cấu hình sai |
-| Deployment revision | Mốc thay đổi do cơ chế Deployment quản lý | Chính là phiên bản phần mềm hoặc Git commit |
-| `config_revision` | Bản cấu hình ứng dụng đã áp dụng | Chính là phiên bản image đang chạy |
+| `app.kubernetes.io/version` | Application version declared by the deployer | That Kubernetes verified the code inside the image |
+| Image tag `1.4.2` | Image reference name by registry/pipeline convention | That tag contents are immutable in every registry |
+| Image digest | Content identifier of the image by digest | That it is automatically available via every Downward API field |
+| Build version or Git commit | Artifact trace generated at build time | That it always matches the label if the pipeline is misconfigured |
+| Deployment revision | Change milestone managed by the Deployment mechanism | That it is the software version or Git commit |
+| `config_revision` | Applied application configuration revision | That it is the running image version |
 
-### 7.1. Đồng bộ phiên bản trong pipeline
+### 7.1. Synchronizing Versions in the Pipeline
 
-Một quy trình phát hành nên lấy một nguồn release đã xác định rồi tạo image reference và label phiên bản một cách nhất quán. Trong triển khai yêu cầu tái lập chính xác, tham chiếu image theo digest giúp giảm sự mơ hồ của tag có thể được ghi lại.
+A release process should take a single determined release source and produce both the image reference and the version label consistently. In deployments requiring exact reproducibility, referencing images by digest reduces the ambiguity of mutable tags.
 
-Nếu cần log cả phiên bản build thực tế và phiên bản khai báo, dùng hai trường khác nhau, chẳng hạn `build_version` và `app_version`. Khi chúng không khớp, điều tra pipeline hoặc artifact; không âm thầm ghi đè giá trị này bằng giá trị kia.
+If you need to log both the actual build version and the declared version, use two different fields, such as `build_version` and `app_version`. When they do not match, investigate the pipeline or artifact; do not silently overwrite one value with the other.
 
-Không tự đọc phiên bản từ tên Pod, PID hay thời gian khởi động. Những dữ liệu đó mô tả instance và thời điểm chạy, không xác định nội dung phần mềm.
+Do not read the version from the Pod name, PID, or startup time. Those data describe the instance and runtime moment, not the software contents.
 
-### 7.2. Không biến version thành selector cố định
+### 7.2. Do Not Turn Version into a Fixed Selector
 
-Trong ví dụ, `spec.selector.matchLabels` chỉ chứa tên ứng dụng; Pod template có thêm version để tìm kiếm và nhận diện. Mỗi lần thay version, không cần sửa selector cố định của Deployment.
+In the example, `spec.selector.matchLabels` contains only the application name; the Pod template adds the version for querying and identification. Each time the version changes, you do not need to modify the Deployment's fixed selector.
 
-Rolling update xuất phát từ thay đổi Pod template, không phải chỉ từ việc sửa label ở metadata ngoài cùng của Deployment. Hãy cập nhật image và metadata thuộc Pod template theo cùng thay đổi phát hành. Có thể đối chiếu cơ chế này trong [Kubernetes: Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+Rolling updates are triggered by changes to the Pod template, not merely by editing labels on the Deployment's outermost metadata. Update the image and Pod template metadata together in the same release change. You can verify this mechanism in [Kubernetes: Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-### 7.3. Biến môi trường không phải metadata cập nhật liên tục
+### 7.3. Environment Variables Are Not Continuously Updated Metadata
 
-Giá trị được inject vào môi trường container không phải subscription theo dõi thay đổi label. Sửa label của một Pod đang chạy không làm JVM tự nhận `APP_VERSION` mới. Với định danh release, giữ giá trị cố định theo tiến trình là lựa chọn phù hợp.
+Values injected into a container's environment are not a subscription watching label changes. Editing a running Pod's label does not cause the JVM to pick up a new `APP_VERSION`. For release identity, keeping the value fixed per process is the appropriate choice.
 
-Nếu muốn chạy bản mới, phát hành image và Pod mới qua luồng rollout. Đổi nhãn version trên một Pod đang chạy code cũ có thể làm sai thông tin ở hệ thống thu thập log, nhất là khi collector cũng đọc label hiện tại của Pod.
+If you want to run a new version, release a new image and new Pods through the rollout flow. Changing the version label on a Pod still running old code can falsify information in the log collection system, especially when the collector also reads the Pod's current labels.
 
-## 8. Liên hệ với các tính năng Spring Cloud Kubernetes
+## 8. Connection to Spring Cloud Kubernetes Features
 
-### 8.1. DiscoveryClient và Spring Cloud LoadBalancer
+### 8.1. DiscoveryClient and Spring Cloud LoadBalancer
 
-Khi DiscoveryClient không tìm được dịch vụ hoặc lời gọi qua LoadBalancer thất bại, log nên nhận diện **ứng dụng và Pod gọi đi** bằng bốn trường nền tảng. Tên dịch vụ đích cần nằm ở trường riêng như `target_service`.
+When `DiscoveryClient` cannot find a service or a call via LoadBalancer fails, the log should identify the **calling application and Pod** using the four foundational fields. The target service name should be in a separate field such as `target_service`.
 
-Ví dụ quy ước một sự kiện lỗi gồm:
+Illustrative convention for an error event:
 
 ```json
 {
@@ -321,11 +321,11 @@ Ví dụ quy ước một sự kiện lỗi gồm:
 }
 ```
 
-Đây là phần trường nghiệp vụ minh họa, không phải schema lỗi tự động được mọi client sinh ra. Tránh đổi `application_name` thành tên downstream, vì như vậy sẽ mất thông tin ứng dụng nào thực sự phát log.
+This is an illustrative set of business fields, not an error schema automatically generated by every client. Avoid changing `application_name` to the downstream service name, as doing so loses which application actually emitted the log.
 
-### 8.2. ConfigMap, Secret và Configuration Watcher
+### 8.2. ConfigMap, Secret, and Configuration Watcher
 
-Ứng dụng có thể giữ nguyên image `1.4.2` nhưng áp dụng một cấu hình mới. Đừng thay `app_version` thành phiên bản ConfigMap. Khi cần theo dõi reload, ghi sự kiện riêng sau khi áp dụng thành công:
+An application can keep the same `1.4.2` image while applying a new configuration. Do not change `app_version` to the ConfigMap version. When you need to track reloads, log a separate event after applying successfully:
 
 ```java
 log.atInfo()
@@ -334,43 +334,43 @@ log.atInfo()
         .log("Validated configuration was applied");
 ```
 
-Đoạn này nằm trong mã xử lý cấu hình của ứng dụng, tại thời điểm dữ liệu đã được kiểm tra và áp dụng. `config_revision` là mã phiên bản cấu hình do quy trình của ứng dụng quản lý; ví dụ không coi nó là tính năng tự động của Configuration Watcher.
+This snippet belongs in the application's configuration-handling code, at the point where the data has been validated and applied. `config_revision` is a configuration version identifier managed by the application's workflow; the example does not treat it as an automatic feature of Configuration Watcher.
 
-Log từ watcher và log từ ứng dụng nhận thông báo là hai nguồn khác nhau. Metadata của watcher phải nhận diện chính watcher. Để biết instance đích đã đổi cấu hình, tìm sự kiện áp dụng thành công từ đúng Pod ứng dụng; một thông báo gửi đi thành công chưa chứng minh mọi Pod đã dùng bản mới.
+Logs from the watcher and logs from the notified application are two different sources. The watcher's metadata must identify the watcher itself. To know whether target instances have updated their configuration, look for the successful application event from the specific application Pod; a successfully sent notification does not prove every Pod is using the new version.
 
-Không dùng sự kiện `config_applied` để in giá trị Secret, token, mật khẩu hoặc toàn bộ Spring Environment. Thông tin cần giữ là cấu hình nào đã được áp dụng, kết quả gì và tại instance nào.
+Do not use the `config_applied` event to print Secret values, tokens, passwords, or the entire Spring Environment. What needs to be recorded is which configuration was applied, the outcome, and on which instance.
 
-### 8.3. Thông tin Pod trong Actuator không tự trở thành metadata log
+### 8.3. Pod Information in Actuator Does Not Automatically Become Log Metadata
 
-Spring Cloud Kubernetes có thể cung cấp thông tin Pod cho các chức năng của nó, nhưng điều đó không đồng nghĩa console appender tự có đủ trường theo schema của bài. Log enrichment vẫn cần cấu hình rõ ràng ở ứng dụng hoặc collector.
+Spring Cloud Kubernetes can provide Pod information for its own features, but that does not mean the console appender automatically gets all fields according to this lesson's schema. Log enrichment still needs explicit configuration in the application or collector.
 
-Không bật discovery, watcher hoặc cấp quyền đọc Pod qua API chỉ để bổ sung namespace vào log. Chọn tính năng Spring Cloud Kubernetes theo nhu cầu nghiệp vụ và triển khai; dùng Downward API cho nhu cầu nhận diện đơn giản này.
+Do not enable discovery, the watcher, or grant Pod read permissions via the API solely to add the namespace to logs. Choose Spring Cloud Kubernetes features according to business and deployment needs; use the Downward API for this simple identification requirement.
 
-## 9. Trách nhiệm của ứng dụng và hệ thống thu thập log
+## 9. Responsibilities of the Application and the Log Collection System
 
-Ứng dụng trong bài ghi JSON ra console. Container runtime và cơ chế logging của Kubernetes xử lý luồng `stdout`/`stderr`; hệ thống thu thập có thể đọc và chuyển tiếp tới nơi lưu trữ tập trung. Kiến trúc và cách xem log được mô tả tại [Kubernetes: Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/).
+The application in this lesson writes JSON to the console. The container runtime and Kubernetes logging mechanism handle the `stdout`/`stderr` streams; the collection system can read and forward them to centralized storage. The architecture and how to view logs are described in [Kubernetes: Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/).
 
-Một pipeline thu thập nên quy định rõ:
+A collection pipeline should clearly specify:
 
-1. Có parse JSON của ứng dụng thành trường truy vấn được hay chỉ lưu nguyên chuỗi trong `message`?
-2. Metadata của collector và của ứng dụng dùng cùng tên trường hay có bước ánh xạ?
-3. Khi hai nguồn có giá trị khác nhau, giá trị nào được giữ và có phát hiện xung đột không?
-4. Có bảo toàn timestamp sự kiện của ứng dụng, hay chỉ còn timestamp tiếp nhận log?
-5. Có lưu log đủ lâu sau khi Pod bị xóa để điều tra rollout hoặc restart không?
+1. Does it parse the application's JSON into queryable fields or store the raw string in `message`?
+2. Do the collector's metadata and the application's metadata use the same field names or is there a mapping step?
+3. When two sources have different values, which value is kept and are conflicts detected?
+4. Is the application's event timestamp preserved, or only the log ingestion timestamp?
+5. Are logs retained long enough after a Pod is deleted to investigate rollouts or restarts?
 
-Ví dụ, ứng dụng ghi `k8s_pod_name`, còn collector ghi `kubernetes.pod.name`. Hai trường có thể cùng biểu diễn một dữ kiện nhưng không nên được hiểu là hai Pod khác nhau. Chọn schema đích và ánh xạ có chủ đích.
+For example, the application writes `k8s_pod_name`, while the collector writes `kubernetes.pod.name`. The two fields may represent the same fact and should not be interpreted as two different Pods. Choose a target schema and map deliberately.
 
-Giữ nội dung JSON hợp lệ trước khi collector nhận. Không thêm prefix text vào trước object JSON ở appender rồi kỳ vọng parser vẫn coi cả dòng là JSON. Nếu công cụ xem log thêm prefix để phân biệt nguồn, đó là định dạng hiển thị của công cụ; cần phân biệt nó với payload gốc của container.
+Keep the JSON payload valid before the collector receives it. Do not prepend a text prefix before the JSON object in the appender and expect the parser to still treat the whole line as JSON. If a log-viewing tool adds a prefix to distinguish sources, that is a display format of the tool; distinguish it from the container's original payload.
 
-Pod name và Pod UID có nhiều giá trị khác nhau theo thời gian. Có thể lưu chúng để điều tra, nhưng không mặc nhiên đưa mọi trường thành nhãn index hoặc nhãn time series. Chính sách index, cardinality và retention phải phù hợp với backend đang dùng.
+Pod names and Pod UIDs take on many distinct values over time. You can store them for investigation, but do not automatically turn every field into an indexed label or time-series label. Indexing, cardinality, and retention policies must fit the backend in use.
 
-## 10. Kiểm tra metadata ở local và trong Kubernetes
+## 10. Verifying Metadata Locally and in Kubernetes
 
-Các lệnh dưới là hướng dẫn thực hành trong môi trường của người học. `POD_NAME` cần thay bằng tên Pod thật; không yêu cầu tạo thêm quyền ghi cho service account của ứng dụng.
+The commands below are hands-on guidance for the learner's environment. Replace `POD_NAME` with a real Pod name; no additional write permissions are required for the application's service account.
 
-### 10.1. Kiểm tra định dạng trên máy phát triển
+### 10.1. Checking Formatting on a Developer Machine
 
-Khi chạy local không có các biến môi trường Kubernetes, một sự kiện đi qua formatter cần có:
+When running locally without Kubernetes environment variables, an event passing through the formatter should contain:
 
 ```text
 application_name = order-api
@@ -379,11 +379,11 @@ k8s_pod_name     = local-process
 app_version     = local
 ```
 
-Nếu thấy nguyên `${K8S_NAMESPACE:local}` trong log, cần kiểm tra đường nạp cấu hình và placeholder. Nếu log vẫn là text, xem phiên bản Spring Boot, khóa cấu hình và appender tùy biến; không chỉ kết luận rằng JSON collector bị lỗi.
+If you see the literal `${K8S_NAMESPACE:local}` in the logs, check the configuration loading path and placeholders. If the logs are still plain text, check the Spring Boot version, property keys, and any custom appender; do not merely conclude that the JSON collector is broken.
 
-### 10.2. Đối chiếu log với chính Pod
+### 10.2. Cross-Checking Logs Against the Pod Itself
 
-Trong PowerShell hoặc terminal có `kubectl`, chạy:
+In PowerShell or a terminal with `kubectl`, run:
 
 ```powershell
 kubectl -n shop get pods -l app.kubernetes.io/name=order-api --show-labels
@@ -393,63 +393,63 @@ kubectl -n shop get pod POD_NAME -o yaml
 kubectl -n shop logs POD_NAME -c app --tail=50
 ```
 
-Từ thông tin Pod, đối chiếu `metadata.name`, `metadata.namespace`, `metadata.uid` và label `app.kubernetes.io/version` với JSON. Khi chỉ cần đọc metadata, tránh sao chép toàn bộ YAML có thông tin không cần thiết vào báo cáo hoặc kênh trao đổi công khai.
+From the Pod information, cross-check `metadata.name`, `metadata.namespace`, `metadata.uid`, and the `app.kubernetes.io/version` label against the JSON. When you only need to read metadata, avoid copying the entire YAML containing unnecessary details into reports or public channels.
 
-Nếu container trước đó đã kết thúc và log còn được giữ, kiểm tra:
+If a previous container has terminated and its logs are still retained, check:
 
 ```powershell
 kubectl -n shop logs POD_NAME -c app --previous --tail=50
 ```
 
-`--previous` là log của lần container trước trong Pod đó, không phải lệnh xem toàn bộ lịch sử mọi Pod từng bị Deployment thay thế. Log tập trung vẫn cần thiết nếu muốn truy tìm sự kiện sau khi Pod đã bị xóa.
+`--previous` retrieves logs from the previous container run in that Pod, not a command to view the entire history of all Pods ever replaced by the Deployment. Centralized logging is still needed to trace events after a Pod has been deleted.
 
-### 10.3. Kiểm tra rolling update và nhiều replica
+### 10.3. Verifying Rolling Updates and Multiple Replicas
 
-Trong môi trường thử nghiệm, triển khai bản `1.4.3` bằng cách cập nhật image cùng label phiên bản ở Pod template theo quy trình phát hành. Trong thời gian chuyển đổi, tình huống mong đợi là:
+In a test environment, deploy version `1.4.3` by updating the image along with the version label in the Pod template according to the release workflow. During the transition, the expected state is:
 
-| Nhóm Pod | `application_name` | `k8s_namespace` | `k8s_pod_name` | `app_version` |
+| Pod Group | `application_name` | `k8s_namespace` | `k8s_pod_name` | `app_version` |
 | --- | --- | --- | --- | --- |
-| Pod cũ | `order-api` | `shop` | Tên Pod cũ | `1.4.2` |
-| Pod mới | `order-api` | `shop` | Tên Pod mới | `1.4.3` |
+| Old Pod | `order-api` | `shop` | Old Pod name | `1.4.2` |
+| New Pod | `order-api` | `shop` | New Pod name | `1.4.3` |
 
-Việc hai phiên bản cùng xuất hiện trong log ở giai đoạn này là bình thường. Truy vấn chỉ theo tên ứng dụng sẽ trộn hai nhóm; muốn tìm lỗi mới sau phát hành cần thêm khoảng thời gian, namespace và `app_version`.
+Having two versions appear together in logs during this phase is normal. Querying by application name alone will mix both groups; to find new post-release errors, filter by time range, namespace, and `app_version`.
 
-Có thể xem log của các Pod đang khớp label:
+You can view logs of Pods currently matching the label:
 
 ```powershell
 kubectl -n shop logs -l app.kubernetes.io/name=order-api -c app --since=10m --tail=100
 ```
 
-Đầu ra gộp không thay thế việc kiểm tra từng Pod khi nghi một replica lỗi. Thời gian log được giữ và phạm vi Pod còn tồn tại giới hạn kết quả của `kubectl logs`.
+Combined output does not replace inspecting individual Pods when suspecting a faulty replica. Log retention time and currently existing Pods limit the results of `kubectl logs`.
 
-### 10.4. Ma trận kiểm tra đầu ra
+### 10.4. Output Verification Matrix
 
-| Tình huống | Điều mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Hai replica cùng phiên bản | Cùng tên ứng dụng, namespace, version; khác Pod name/UID |
-| Cùng ứng dụng ở hai namespace | `application_name` giống nhau; `k8s_namespace` phân biệt rõ |
-| Log từ request hoặc scheduler | Vẫn có đủ metadata tĩnh dù thread không phải `main` |
-| Rolling update | Mỗi Pod giữ đúng phiên bản được khai báo cho bản nó chạy |
-| Thiếu label version trong Pod template | Phát hiện metadata thiếu/rỗng hoặc không đúng; sửa pipeline |
-| Container restart trong cùng Pod | Có thể giữ tên và UID Pod; phân biệt bằng thời gian và log `--previous` |
-| Reload ConfigMap thành công | `app_version` giữ nguyên; `config_revision` riêng phản ánh bản được áp dụng |
-| Collector thêm metadata | Không có xung đột hoặc giá trị đè lẫn nhau ngoài chính sách đã định |
+| Two replicas on the same version | Same application name, namespace, version; different Pod name/UID |
+| Same application in two namespaces | Same `application_name`; `k8s_namespace` clearly distinguishes them |
+| Logs from requests or schedulers | Still have complete static metadata even though the thread is not `main` |
+| Rolling update | Each Pod retains the exact version declared for the release it runs |
+| Missing version label in Pod template | Detect missing/empty or incorrect metadata; fix the pipeline |
+| Container restart in the same Pod | May keep Pod name and UID; distinguish via timestamps and `--previous` logs |
+| Successful ConfigMap reload | `app_version` stays unchanged; separate `config_revision` reflects the applied revision |
+| Collector adds metadata | No conflicts or mutual overwrites outside defined policy |
 
-Placeholder mặc định xử lý trường hợp không tìm thấy thuộc tính; đừng mặc định nó là phép kiểm tra mọi chuỗi rỗng, sai định dạng hoặc sai nội dung. Pipeline và kiểm tra triển khai cần bắt được các trường hợp đó.
+Default placeholders handle cases where a property is not found; do not assume they validate against empty strings, malformed formats, or wrong content. The pipeline and deployment checks need to catch those cases.
 
-## 11. Những lỗi thường gặp và cách xử lý
+## 11. Common Pitfalls and How to Fix Them
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Namespace luôn là `default` | Giá trị bị gán cứng thay vì lấy từ Pod | Dùng `metadata.namespace` và đối chiếu Pod thật |
-| Không có `APP_VERSION` đúng | Label chỉ nằm trên Deployment, không nằm trên Pod template | Đặt label ở `spec.template.metadata.labels` |
-| Log main có metadata nhưng log HTTP thiếu | Chỉ đặt MDC ở thread khởi động | Đưa metadata tĩnh vào formatter hoặc cơ chế enrichment chung |
-| Version log khác artifact | Pipeline cập nhật label và image không nhất quán | Kiểm tra nguồn release, image thực tế và build metadata |
-| Mọi Pod cùng một tên trong log | Gán cứng tên Pod hoặc nhầm tên Deployment | Lấy `metadata.name` qua Downward API |
-| Sửa label mà log tiến trình không đổi | Nhầm môi trường container với cơ chế cập nhật liên tục | Giữ metadata release cố định; rollout Pod mới khi phát hành |
-| Nhìn `@version=1` rồi tưởng đang chạy bản 1 | Nhầm phiên bản định dạng Logstash với version ứng dụng | Truy vấn trường `app_version` riêng |
-| Mỗi dòng là một chuỗi JSON nằm trong JSON khác | Collector hoặc formatter đã serialize thêm một lần | Xác định nơi parse và serialize, loại bước bọc thừa |
-| Log JSON hỏng ở message có dấu nháy | Tự ghép JSON bằng chuỗi | Dùng formatter/encoder JSON |
-| Thấy Pod của watcher trong log rồi tưởng là Pod ứng dụng | Không phân biệt nguồn phát và đối tượng nhận thông báo | Giữ tên ứng dụng/Pod của nguồn phát, dùng trường target riêng |
+| Namespace is always `default` | Value is hardcoded instead of read from the Pod | Use `metadata.namespace` and cross-check against the real Pod |
+| Missing or wrong `APP_VERSION` | Label is only on the Deployment, not on the Pod template | Put the label in `spec.template.metadata.labels` |
+| Main logs have metadata but HTTP logs lack it | MDC was only set on the startup thread | Move static metadata into the formatter or shared enrichment mechanism |
+| Logged version differs from artifact | Pipeline updates label and image inconsistently | Check the release source, actual image, and build metadata |
+| Every Pod has the same name in logs | Pod name was hardcoded or confused with Deployment name | Read `metadata.name` via the Downward API |
+| Editing label does not change process logs | Confusing container environment with a live-update mechanism | Keep release metadata immutable; roll out new Pods on release |
+| Seeing `@version=1` and thinking version 1 is running | Confusing Logstash format version with application version | Query the separate `app_version` field |
+| Each line is a JSON string nested inside another JSON | Collector or formatter serialized an extra time | Identify where parsing and serialization happen, remove duplicate wrapping |
+| JSON log breaks on messages with quotes | Manual string concatenation to build JSON | Use a JSON formatter/encoder |
+| Seeing watcher Pod in logs and mistaking it for app Pod | Not distinguishing emitter from notification target | Keep emitter's application/Pod name, use a separate target field |
 
-Bộ metadata nhận diện chỉ hữu ích khi nguồn dữ liệu đáng tin, tên trường nhất quán và giá trị đi theo đúng sự kiện. Với ứng dụng Spring trên Kubernetes, việc lấy thông tin từ Pod bằng Downward API rồi thêm vào formatter từ lúc khởi động tạo nền tảng rõ ràng để điều tra discovery, RBAC, cập nhật cấu hình và sự cố giữa các phiên bản triển khai.
+An identifying metadata set is only useful when the data source is trustworthy, field names are consistent, and values travel with the right events. For Spring applications on Kubernetes, obtaining information from the Pod via the Downward API and adding it to the formatter from startup establishes a clear foundation for investigating discovery, RBAC, configuration updates, and issues across deployment versions.

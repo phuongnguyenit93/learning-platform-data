@@ -1,28 +1,28 @@
-# UserDetailsService với tài khoản tồn tại, thiếu hoặc bị vô hiệu hóa
+# UserDetailsService with Existing, Missing, or Disabled Accounts
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một chức năng đăng nhập bằng tên người dùng và mật khẩu thường có ít nhất ba trường hợp cần phân biệt:
+A username-and-password login feature typically has at least three cases to distinguish:
 
-1. **Tài khoản tồn tại, đang hoạt động:** hệ thống tải đúng người dùng để kiểm tra mật khẩu và quyền.
-2. **Tài khoản không tồn tại:** hệ thống không tìm thấy người dùng và phải từ chối xác thực mà không làm lộ thông tin nhạy cảm.
-3. **Tài khoản bị vô hiệu hóa:** dữ liệu tài khoản vẫn tồn tại nhưng người dùng không được phép đăng nhập.
+1. **Existing, active account:** the system loads the right user to verify the password and authorities.
+2. **Non-existent account:** the system finds no user and must reject authentication without leaking sensitive information.
+3. **Disabled account:** the account record still exists, yet the user is not allowed to log in.
 
-Trong Spring Security, `UserDetailsService` chịu trách nhiệm **tra cứu thông tin người dùng**. Nó không phải thành phần trực tiếp so khớp mật khẩu hoặc đưa ra mã HTTP. Sự phân biệt này giúp viết kiểm thử đúng tầng và phát hiện chính xác nguyên nhân khi đăng nhập thất bại.
+In Spring Security, `UserDetailsService` is responsible for **looking up user details**. It is not the component that directly matches passwords or produces HTTP status codes. Keeping that boundary clear helps you write tests at the right layer and pinpoint the exact cause when login fails.
 
-Bài thuộc chương **Kiểm thử thành phần** của mô-đun **SPRING_SECURITY_TESTING**. Phạm vi mô-đun là kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive, với `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và các cơ chế JWT/OAuth2/OIDC giả lập. Trong bài này, trọng tâm là tra cứu tài khoản qua `UserDetailsService`, kết hợp kiểm thử xác thực thật bằng `DaoAuthenticationProvider` và sau đó liên hệ với HTTP.
+This lesson belongs to the **Component Testing** chapter of the **SPRING_SECURITY_TESTING** module. The module's scope covers verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications, with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC mechanisms. Here, the focus is account lookup via `UserDetailsService`, combined with real authentication testing via `DaoAuthenticationProvider`, and then connecting to HTTP.
 
-Sau bài học, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-- Kiểm thử `loadUserByUsername(...)` cho tài khoản tồn tại, không tồn tại và bị vô hiệu hóa.
-- Phân biệt `UsernameNotFoundException` ở tầng tra cứu với `BadCredentialsException` ở tầng xác thực.
-- Giải thích vì sao tài khoản bị vô hiệu hóa vẫn có thể được `UserDetailsService` trả về nhưng bị `DaoAuthenticationProvider` từ chối.
-- Sử dụng JUnit 5, Mockito và AssertJ để kiểm thử một `UserDetailsService` tùy chỉnh mà không cần cơ sở dữ liệu thật.
-- Dùng `InMemoryUserDetailsManager` và `PasswordEncoder` thật để xác minh luồng đăng nhập, sau đó kiểm tra phản hồi HTTP trong `MockMvc` hoặc `WebTestClient`.
+- Test `loadUserByUsername(...)` for existing, missing, and disabled accounts.
+- Distinguish `UsernameNotFoundException` at the lookup layer from `BadCredentialsException` at the authentication layer.
+- Explain why a disabled account can still be returned by `UserDetailsService` while being rejected by `DaoAuthenticationProvider`.
+- Use JUnit 5, Mockito, and AssertJ to test a custom `UserDetailsService` without a real database.
+- Use `InMemoryUserDetailsManager` and a real `PasswordEncoder` to verify the login flow, then check HTTP responses in `MockMvc` or `WebTestClient`.
 
-## 2. Ranh giới trách nhiệm của UserDetailsService
+## 2. Responsibility Boundary of UserDetailsService
 
-Giao diện `org.springframework.security.core.userdetails.UserDetailsService` có một phương thức:
+The `org.springframework.security.core.userdetails.UserDetailsService` interface has one method:
 
 ~~~java
 public interface UserDetailsService {
@@ -31,62 +31,62 @@ public interface UserDetailsService {
 }
 ~~~
 
-Khi thành công, phương thức trả về `UserDetails` mô tả tài khoản đã tìm thấy. Những thông tin liên quan đến bảo mật bao gồm:
+On success, the method returns a `UserDetails` describing the found account. Security-relevant properties include:
 
-| Thuộc tính/phương thức | Ý nghĩa | Điều nên kiểm thử |
+| Property / Method | Meaning | What to Test |
 | --- | --- | --- |
-| `getUsername()` | Tên đăng nhập của tài khoản | Đúng bản ghi được tải |
-| `getPassword()` | Mật khẩu đã mã hóa một chiều, nếu dùng xác thực mật khẩu | Đọc đúng hash đã lưu; không trả mật khẩu thô |
-| `getAuthorities()` | Danh sách quyền `GrantedAuthority` | Quyền/role không bị thiếu, thừa hoặc map sai |
-| `isEnabled()` | Tài khoản có được bật hay không | Tài khoản bị vô hiệu hóa trả `false` |
-| `isAccountNonLocked()` | Tài khoản có bị khóa hay không | Tài khoản bị khóa trả `false` |
-| `isAccountNonExpired()` | Tài khoản có còn hiệu lực hay không | Trả đúng trạng thái hết hạn tài khoản |
-| `isCredentialsNonExpired()` | Thông tin xác thực có còn hiệu lực hay không | Phản ánh đúng trạng thái hết hạn credentials |
+| `getUsername()` | Login username of the account | Correct record was loaded |
+| `getPassword()` | One-way encoded password, when password authentication is used | Reads the stored hash correctly; never returns a raw password |
+| `getAuthorities()` | List of `GrantedAuthority` permissions | Roles/authorities are neither missing, excessive, nor mapped incorrectly |
+| `isEnabled()` | Whether the account is enabled | Disabled account returns `false` |
+| `isAccountNonLocked()` | Whether the account is unlocked | Locked account returns `false` |
+| `isAccountNonExpired()` | Whether the account has not expired | Returns the right account expiration state |
+| `isCredentialsNonExpired()` | Whether credentials have not expired | Accurately reflects credential expiration state |
 
-Đầu vào `username` là khóa dùng để tra cứu, không phải bằng chứng xác thực thành công. Riêng `UserDetailsService` **không nhận mật khẩu thô làm tham số**, vì vậy nó không thể kết luận mật khẩu người dùng nhập là đúng hay sai.
+The `username` input is a lookup key, not proof of successful authentication. `UserDetailsService` itself **does not receive the raw password as a parameter**, so it cannot decide whether the password entered by the user is right or wrong.
 
-### Luồng xác thực username/password
+### Username/Password Authentication Flow
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu đăng nhập: username + password"] --> B["Filter tạo UsernamePasswordAuthenticationToken chưa xác thực"]
+    A["Login request: username + password"] --> B["Filter creates unauthenticated UsernamePasswordAuthenticationToken"]
     B --> C["AuthenticationManager / ProviderManager"]
     C --> D["DaoAuthenticationProvider"]
     D --> E["UserDetailsService.loadUserByUsername(username)"]
-    E --> F{"Có tài khoản?"}
-    F -- "Không" --> G["Ném UsernameNotFoundException"]
-    G --> H["Thông thường che giấu thành BadCredentialsException"]
-    F -- "Có" --> I["Trả UserDetails kèm trạng thái tài khoản"]
+    E --> F{"Account exists?"}
+    F -- "No" --> G["Throw UsernameNotFoundException"]
+    G --> H["Usually masked as BadCredentialsException"]
+    F -- "Yes" --> I["Return UserDetails with account status"]
     I --> J{"enabled, unlocked, non-expired?"}
-    J -- "Không" --> K["Ném ngoại lệ trạng thái, ví dụ DisabledException"]
-    J -- "Có" --> L{"PasswordEncoder.matches?"}
-    L -- "Không" --> H
-    L -- "Có" --> M["Trả Authentication đã xác thực với authorities"]
-    M --> N["Filter và SecurityContext tiếp tục xử lý HTTP"]
+    J -- "No" --> K["Throw status exception, e.g. DisabledException"]
+    J -- "Yes" --> L{"PasswordEncoder.matches?"}
+    L -- "No" --> H
+    L -- "Yes" --> M["Return authenticated Authentication with authorities"]
+    M --> N["Filter and SecurityContext continue HTTP processing"]
 ~~~
 
-Đây là luồng điển hình của `DaoAuthenticationProvider` cho ứng dụng Servlet. Sơ đồ minh họa các kiểm tra trạng thái chính; bước kiểm tra credentials hết hạn cũng có thể làm xác thực thất bại. Những ứng dụng dùng provider tùy chỉnh hoặc cơ chế xác thực khác có thể có đường xử lý riêng.
+This is the typical `DaoAuthenticationProvider` flow for a Servlet application. The diagram highlights the primary status checks; credential expiration checks can also fail authentication. Applications using custom providers or other authentication mechanisms may follow different paths.
 
-**Điểm dễ nhầm:** `UserDetailsService` nên trả về `UserDetails` cho tài khoản bị vô hiệu hóa, trong đó `isEnabled() == false`. Nó không cần tự ném `DisabledException`; việc từ chối theo trạng thái tài khoản thường do `DaoAuthenticationProvider` thực hiện sau khi tải người dùng.
+**Common misconception:** `UserDetailsService` should return a `UserDetails` for a disabled account with `isEnabled() == false`. It does not need to throw `DisabledException` itself; rejecting based on account status is normally performed by `DaoAuthenticationProvider` after loading the user.
 
-## 3. Ma trận hành vi mong đợi
+## 3. Expected Behavior Matrix
 
-Một kịch bản cần được quan sát ở hai tầng khác nhau: **tra cứu tài khoản** và **xác thực thông tin đăng nhập**.
+A scenario must be observed across two distinct layers: **account lookup** and **credential authentication**.
 
-| Kịch bản | Khi gọi trực tiếp UserDetailsService | Khi đăng nhập qua DaoAuthenticationProvider |
+| Scenario | Calling UserDetailsService Directly | Logging In via DaoAuthenticationProvider |
 | --- | --- | --- |
-| `lan` tồn tại, bật, mật khẩu đúng | Trả `UserDetails` có `isEnabled() == true` và authorities đúng | Trả `Authentication` đã xác thực |
-| `lan` tồn tại, bật, mật khẩu sai | Vẫn trả `UserDetails`; tầng tra cứu không kiểm tra mật khẩu | Ném `BadCredentialsException` |
-| `unknown` không tồn tại | Ném `UsernameNotFoundException` | Theo mặc định ném `BadCredentialsException` |
-| `disabled` tồn tại nhưng bị vô hiệu hóa | Trả `UserDetails` với `isEnabled() == false` | Ném `DisabledException` |
-| Tài khoản bị khóa | Trả `UserDetails` với `isAccountNonLocked() == false` | Ném `LockedException` |
-| Tài khoản hết hạn | Trả `UserDetails` với `isAccountNonExpired() == false` | Ném `AccountExpiredException` |
+| `lan` exists, enabled, correct password | Returns `UserDetails` with `isEnabled() == true` and right authorities | Returns authenticated `Authentication` |
+| `lan` exists, enabled, wrong password | Still returns `UserDetails`; lookup layer does not check passwords | Throws `BadCredentialsException` |
+| `unknown` does not exist | Throws `UsernameNotFoundException` | Throws `BadCredentialsException` by default |
+| `disabled` exists but is disabled | Returns `UserDetails` with `isEnabled() == false` | Throws `DisabledException` |
+| Locked account | Returns `UserDetails` with `isAccountNonLocked() == false` | Throws `LockedException` |
+| Expired account | Returns `UserDetails` with `isAccountNonExpired() == false` | Throws `AccountExpiredException` |
 
-`DaoAuthenticationProvider` mặc định bật `hideUserNotFoundExceptions`, nên thông báo lỗi từ người dùng không tồn tại được che giấu thành `BadCredentialsException`. Mục đích là tránh đưa ra tín hiệu dễ phân biệt giữa "tên người dùng không tồn tại" và "mật khẩu sai". Cần nhớ các tín hiệu khác, như thời gian đáp ứng hoặc nội dung phản hồi HTTP, cũng phải được xem xét khi thiết kế chức năng đăng nhập.
+`DaoAuthenticationProvider` enables `hideUserNotFoundExceptions` by default, so missing-user errors are masked as `BadCredentialsException`. This avoids exposing an easily distinguishable signal between "username does not exist" and "wrong password". Keep in mind that other signals, such as response timing or HTTP response bodies, must also be considered when designing login.
 
-## 4. Ví dụ UserDetailsService tùy chỉnh
+## 4. Custom UserDetailsService Example
 
-Giả sử bảng tài khoản chứa tên đăng nhập, mật khẩu đã băm, trạng thái `enabled`, trạng thái `locked` và danh sách authority. Thành phần sau đọc bản ghi từ một repository rồi chuyển thành `UserDetails`.
+Suppose an account table stores the username, hashed password, `enabled` flag, `locked` flag, and a list of authorities. The following component reads a record from a repository and maps it to `UserDetails`.
 
 ~~~java
 import java.util.List;
@@ -135,17 +135,17 @@ class AccountUserDetailsService implements UserDetailsService {
 }
 ~~~
 
-Đây là một ví dụ Java đơn giản hóa: trong ứng dụng thật cần có triển khai `AccountRepository` và nơi lưu các bản ghi tương ứng. `authorities` là các chuỗi quyền đã được xác thực ở nguồn dữ liệu, chẳng hạn `ROLE_READER`; không nên lấy quyền trực tiếp từ đầu vào đăng nhập. `passwordHash` phải được lưu bằng bộ mã hóa mật khẩu phù hợp với `PasswordEncoder` của ứng dụng, không phải mật khẩu thô.
+This is a simplified Java example: a real application requires an `AccountRepository` implementation and corresponding storage. `authorities` are authority strings verified in the data store, such as `ROLE_READER`; never read authorities directly from login input. `passwordHash` must be stored using an encoder matching the application's `PasswordEncoder`, never as a raw password.
 
-Với tên đăng nhập `lan` có `enabled=true`, phương thức trả về `UserDetails` đã nạp đúng dữ liệu. Với `unknown`, repository trả `Optional.empty()` và service ném `UsernameNotFoundException`. Với `disabled` có `enabled=false`, service vẫn trả một `UserDetails` hợp lệ về mặt dữ liệu nhưng đánh dấu tài khoản không được phép xác thực.
+For username `lan` with `enabled=true`, the method returns a properly populated `UserDetails`. For `unknown`, the repository returns `Optional.empty()` and the service throws `UsernameNotFoundException`. For `disabled` with `enabled=false`, the service still returns a valid `UserDetails` object marked as not allowed to authenticate.
 
-**Không viết logic kiểm tra mật khẩu hoặc ghi SecurityContext trong service này.** Những trách nhiệm đó thuộc về các thành phần khác trong chuỗi bảo mật.
+**Do not put password verification logic or write to SecurityContext inside this service.** Those responsibilities belong to other components in the security chain.
 
-## 5. Kiểm thử ba trạng thái bằng JUnit 5, Mockito và AssertJ
+## 5. Testing All Three States with JUnit 5, Mockito, and AssertJ
 
-Ở tầng component, ta có thể mock repository để kiểm tra chính xác việc chuyển từ dữ liệu lưu trữ sang `UserDetails`. Nhờ đó các ca test chạy độc lập với database, HTTP filter và trạng thái session.
+At the component layer, we can mock the repository to verify the exact mapping from stored records to `UserDetails`. This lets the tests run independently of any database, HTTP filter, or session state.
 
-Ví dụ sau dùng chính các lớp `AccountRecord`, `AccountRepository` và `AccountUserDetailsService` ở mục 4; đặt lớp test trong cùng package để sử dụng các kiểu có phạm vi package-private.
+The next example uses the same `AccountRecord`, `AccountRepository`, and `AccountUserDetailsService` classes from Section 4; place the test class in the same package to access the package-private types.
 
 ~~~java
 import java.util.List;
@@ -221,21 +221,21 @@ class AccountUserDetailsServiceTest {
 }
 ~~~
 
-### Vì sao các assertion này có giá trị?
+### Why Are These Assertions Valuable?
 
-**Tài khoản tồn tại:** Chỉ khẳng định `result != null` là chưa đủ. Một service có thể trả đúng username nhưng sai password hash, đánh dấu nhầm `enabled` hoặc gán thừa quyền. Test kiểm tra cả danh tính, dữ liệu phục vụ xác thực và authorities.
+**Existing account:** Merely asserting `result != null` is not enough. A service could return the right username with the wrong password hash, flip `enabled`, or grant extra authorities. The test verifies identity, authentication data, and authorities together.
 
-**Tài khoản không tồn tại:** Service phải phát tín hiệu rõ ràng bằng `UsernameNotFoundException`. Không nên trả `null` hay tự tạo một người dùng mặc định để lấp chỗ trống, vì các hành vi đó có thể làm lệch chuỗi xác thực.
+**Non-existent account:** The service must signal clearly with `UsernameNotFoundException`. Never return `null` or synthesize a default user to fill the gap, as either behavior can distort the authentication chain.
 
-**Tài khoản bị vô hiệu hóa:** Ca kiểm thử khẳng định service **vẫn tải tài khoản** và giữ đúng cờ `enabled=false`. Nếu test mong service trực tiếp ném `DisabledException`, nó đang gộp trách nhiệm tra cứu với trách nhiệm kiểm tra trạng thái ở provider.
+**Disabled account:** The test asserts that the service **still loads the account** and preserves `enabled=false`. If a test expects the service itself to throw `DisabledException`, it conflates lookup responsibility with provider status-checking responsibility.
 
-Chuỗi `"stored-hash"` ở đây là dữ liệu giả nhằm kiểm tra ánh xạ trường, không dùng để xác thực mật khẩu. Bài test này **không chứng minh** BCrypt, `PasswordEncoder.matches(...)` hoặc HTTP login hoạt động.
+The `"stored-hash"` string here is dummy data for testing field mapping, not for password verification. This test **does not prove** that BCrypt, `PasswordEncoder.matches(...)`, or HTTP login works.
 
-## 6. Kiểm chứng từ UserDetailsService đến DaoAuthenticationProvider
+## 6. Verifying from UserDetailsService to DaoAuthenticationProvider
 
-Tầng tiếp theo sử dụng `UserDetailsService` trong một provider thật. `InMemoryUserDetailsManager` là triển khai tiện lợi cho mục đích này vì không phụ thuộc database, nhưng vẫn cho phép `DaoAuthenticationProvider` đọc người dùng, kiểm tra trạng thái và so khớp mật khẩu BCrypt.
+The next layer exercises `UserDetailsService` inside a real provider. `InMemoryUserDetailsManager` is convenient for this purpose because it avoids database dependencies while still letting `DaoAuthenticationProvider` load users, check status, and match BCrypt passwords.
 
-Các dependency thường dùng trong dự án Spring Boot gồm `spring-boot-starter-security`, `spring-boot-starter-test` và `spring-security-test`; hai dependency cuối thường có scope `test`. Mã kiểm thử dưới đây dùng JUnit/AssertJ và Spring Security Core, không cần khởi động Spring Boot context.
+Common dependencies in a Spring Boot project include `spring-boot-starter-security`, `spring-boot-starter-test`, and `spring-security-test`; the latter two normally belong in `test` scope. The test code below uses JUnit/AssertJ and Spring Security Core without starting a Spring Boot context.
 
 ~~~java
 import java.util.List;
@@ -320,22 +320,22 @@ class AccountAuthenticationComponentTest {
 }
 ~~~
 
-`UsernamePasswordAuthenticationToken.unauthenticated(...)` biểu diễn dữ liệu đăng nhập chưa được tin cậy. `ProviderManager` gọi `DaoAuthenticationProvider`, provider dùng `UserDetailsService` và `PasswordEncoder` để xác thực.
+`UsernamePasswordAuthenticationToken.unauthenticated(...)` represents untrusted login input. `ProviderManager` delegates to `DaoAuthenticationProvider`, which uses `UserDetailsService` and `PasswordEncoder` to authenticate.
 
-Điểm cần phân biệt giữa hai tầng:
+Key distinctions between the two layers:
 
-- Với `service.loadUserByUsername("unknown")`, hợp đồng `UserDetailsService` yêu cầu ném `UsernameNotFoundException`.
-- Với `manager.authenticate(...)` cho username đó, `DaoAuthenticationProvider` mặc định che giấu trường hợp không tồn tại bằng `BadCredentialsException`.
-- Với `service.loadUserByUsername("disabled")`, dữ liệu người dùng vẫn được trả về và `isEnabled()` là `false`.
-- Với `manager.authenticate(...)` cho tài khoản đó, bước kiểm tra trạng thái từ chối yêu cầu bằng `DisabledException`, ngay cả khi mật khẩu đúng.
+- Calling `service.loadUserByUsername("unknown")` directly follows the `UserDetailsService` contract and throws `UsernameNotFoundException`.
+- Calling `manager.authenticate(...)` for that username triggers `DaoAuthenticationProvider`'s default masking of missing users as `BadCredentialsException`.
+- Calling `service.loadUserByUsername("disabled")` still returns user data with `isEnabled()` equal to `false`.
+- Calling `manager.authenticate(...)` for that account triggers the status check, rejecting the request with `DisabledException` even when the password is right.
 
-> **Lưu ý phiên bản:** Ví dụ dùng constructor `DaoAuthenticationProvider(UserDetailsService)` của các phiên bản Spring Security hiện đại. Nếu dự án dùng phiên bản cũ hơn, phần khởi tạo provider có thể cần điều chỉnh theo API hiện có; các hợp đồng kiểm thử chính vẫn giữ nguyên.
+> **Version note:** The example uses the `DaoAuthenticationProvider(UserDetailsService)` constructor from modern Spring Security versions. If your project uses an older version, adjust provider initialization to match the available API; the core testing contracts remain the same.
 
-## 7. Kiểm thử hành vi HTTP với spring-security-test
+## 7. Testing HTTP Behavior with spring-security-test
 
-Kiểm thử thành phần ở các mục trên đã kiểm tra phần tra cứu người dùng và xác thực mật khẩu. Nhưng nó **chưa** đảm bảo một endpoint thực sự chạy qua chuỗi filter bảo mật hoặc trả đúng HTTP status.
+The component tests above verify user lookup and password authentication. However, they **do not yet** guarantee that an actual endpoint passes through the security filter chain or returns the right HTTP status.
 
-Với ứng dụng Servlet đã cấu hình HTTP Basic, `MockMvc` giúp đưa request qua bộ lọc bảo mật. Giả sử có endpoint `/api/me` yêu cầu đăng nhập, `SecurityFilterChain` bật HTTP Basic và test context cấu hình cùng các tài khoản trong ví dụ:
+For a Servlet application configured with HTTP Basic, `MockMvc` routes requests through the security filter chain. Assume `/api/me` requires login, `SecurityFilterChain` enables HTTP Basic, and the test context configures the same accounts as in the example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -381,25 +381,25 @@ class AccountHttpSecurityTest {
 }
 ~~~
 
-Đây là **mẫu tích hợp**, cần cung cấp endpoint, test users và cấu hình security đúng như giả định. Với HTTP Basic thông thường, người dùng không tồn tại và tài khoản bị vô hiệu hóa đều không được xác thực nên có thể cùng nhận `401 Unauthorized`. Không nên suy luận loại ngoại lệ nội bộ chỉ từ HTTP status; muốn kiểm tra chính xác `DisabledException` hãy dùng test provider ở mục 6.
+This is an **integration pattern** that requires endpoints, test users, and security configuration matching these assumptions. With standard HTTP Basic, both a non-existent user and a disabled account fail authentication and may both receive `401 Unauthorized`. Do not infer internal exception types solely from HTTP status codes; to assert `DisabledException` specifically, use the provider test in Section 6.
 
-Với form login, `AuthenticationEntryPoint` hoặc `AuthenticationFailureHandler` tùy chỉnh, ứng dụng có thể chuyển hướng hoặc trả cấu trúc lỗi khác. Kiểm thử cần dựa trên hợp đồng HTTP thực tế. Nếu endpoint trả `403 Forbidden` khi đã xác thực nhưng thiếu quyền, đó là bài kiểm tra *authorization*, không phải bài kiểm tra `UserDetailsService`.
+With form login or a custom `AuthenticationEntryPoint` or `AuthenticationFailureHandler`, the application may redirect or return a different error payload. Tests should reflect the actual HTTP contract. If an endpoint returns `403 Forbidden` when authenticated but lacking a role, that is an *authorization* check, not a `UserDetailsService` check.
 
-### @WithMockUser, @WithUserDetails và SecurityContext
+### @WithMockUser, @WithUserDetails, and SecurityContext
 
-| Công cụ | Hành vi | Kiểm tra được điều gì? |
+| Tool | Behavior | What Does It Test? |
 | --- | --- | --- |
-| `@WithMockUser(username = "lan", roles = "READER")` | Tạo `Authentication` giả lập trong `SecurityContext` | Phân quyền khi đã có principal/authority; **không gọi UserDetailsService để tìm tài khoản** |
-| `@WithUserDetails("lan")` | Dùng bean `UserDetailsService` của test context để tải người dùng và tạo `SecurityContext` | Có thể phát hiện tên người dùng không được service tìm thấy; **không kiểm tra mật khẩu qua provider** |
-| `httpBasic("lan", "correct-password")` | Gửi header HTTP Basic để filter xử lý | Có thể kiểm tra cả `AuthenticationManager` và provider thực **nếu test context cấu hình đúng** |
+| `@WithMockUser(username = "lan", roles = "READER")` | Creates a simulated `Authentication` in `SecurityContext` | Authorization given a principal/authorities; **does not call UserDetailsService to look up the account** |
+| `@WithUserDetails("lan")` | Uses the test context's `UserDetailsService` bean to load the user and populate `SecurityContext` | Can catch a username not found by the service; **does not check password through the provider** |
+| `httpBasic("lan", "correct-password")` | Sends an HTTP Basic header for filters to process | Can test both `AuthenticationManager` and the real provider **when the test context is wired properly** |
 
-`@WithUserDetails` có thể tải một tài khoản `disabled` và đặt `Authentication` vào test `SecurityContext` mà không đi qua bước kiểm tra `isEnabled()` của `DaoAuthenticationProvider`. Vì vậy test dùng annotation này không đủ để khẳng định tài khoản bị vô hiệu hóa không đăng nhập được. Muốn chứng minh quy tắc chặn đăng nhập, hãy đi qua provider hoặc filter thật.
+`@WithUserDetails` can load a `disabled` account and place its `Authentication` into the test `SecurityContext` without going through `DaoAuthenticationProvider`'s `isEnabled()` check. Therefore, a test using this annotation is not enough to prove that disabled accounts cannot log in. To prove login rejection rules, go through the real provider or filter.
 
-## 8. Giới hạn với Reactive, JWT, OAuth2 và OIDC
+## 8. Boundaries with Reactive, JWT, OAuth2, and OIDC
 
-Trong **Spring WebFlux**, hợp đồng tương ứng cho việc tải người dùng là `ReactiveUserDetailsService`, dùng `Mono<UserDetails>` thay vì trả trực tiếp `UserDetails`. Một triển khai `ReactiveUserDetailsService` thường phát ra dữ liệu người dùng khi có tài khoản và `Mono.empty()` khi không tìm thấy; các bước xác thực tiếp theo do cơ chế Reactive đảm nhận. Không dùng `DaoAuthenticationProvider` của Servlet như thể nó là `ReactiveAuthenticationManager`.
+In **Spring WebFlux**, the corresponding user-loading contract is `ReactiveUserDetailsService`, returning `Mono<UserDetails>` instead of returning `UserDetails` directly. A `ReactiveUserDetailsService` implementation typically emits user data when found and `Mono.empty()` when missing; subsequent authentication steps are handled by the Reactive mechanism. Do not treat Servlet's `DaoAuthenticationProvider` as if it were a `ReactiveAuthenticationManager`.
 
-Với một ứng dụng Reactive có cấu hình HTTP Basic và endpoint `/api/me` yêu cầu đăng nhập, kiểm thử ở tầng HTTP bằng `WebTestClient` có thể viết:
+For a Reactive application configured with HTTP Basic and an `/api/me` endpoint requiring login, an HTTP-layer test with `WebTestClient` can be written as:
 
 ~~~java
 webTestClient.get()
@@ -410,36 +410,36 @@ webTestClient.get()
         .expectStatus().isUnauthorized();
 ~~~
 
-Đây là đoạn nằm trong một test đã có `webTestClient` liên kết với ứng dụng và người dùng `disabled` đã được cấu hình. Khi kiểm thử Reactive, cần phân biệt test `ReactiveUserDetailsService`, test `ReactiveAuthenticationManager` và test filter HTTP, tương tự cách phân tầng trong Servlet.
+This snippet belongs inside a test that already has `webTestClient` bound to the application and a `disabled` user configured. When testing Reactive code, separate `ReactiveUserDetailsService` tests, `ReactiveAuthenticationManager` tests, and HTTP filter tests just as you separate layers in Servlet.
 
-Với **JWT**, việc xác thực token trong resource server thường dựa trên `JwtDecoder` và các validator, không dùng `UserDetailsService` truyền thống như luồng username/password (trừ khi ứng dụng chủ động bổ sung bước tra cứu tài khoản). Tiện ích `jwt()` trong `spring-security-test` mô phỏng người dùng/token cho kiểm thử phân quyền; nó không xác minh chữ ký JWT thật. Với **OAuth2 Login/OIDC**, `oauth2Login()` và `oidcLogin()` cũng tạo ngữ cảnh đã đăng nhập để kiểm tra hành vi ứng dụng; không chứng minh luồng redirect, callback hay xác thực từ nhà cung cấp danh tính hoạt động đầy đủ.
+For **JWT**, token verification in a resource server typically relies on `JwtDecoder` and validators rather than a traditional `UserDetailsService` as in username/password flows (unless the application explicitly adds a user lookup step). The `jwt()` helper in `spring-security-test` simulates a user/token for authorization testing; it does not verify real JWT signatures. For **OAuth2 Login/OIDC**, `oauth2Login()` and `oidcLogin()` similarly populate a logged-in context for testing application behavior; they do not prove redirects, callbacks, or identity provider authentication work end to end.
 
-## 9. Những lỗi thường gặp khi triển khai và kiểm thử
+## 9. Common Implementation and Testing Mistakes
 
-**Nhầm tra cứu với xác thực.** Một test `loadUserByUsername("lan")` thành công chỉ chứng minh tìm được thông tin tài khoản. Nó không chứng minh mật khẩu đúng, provider chấp nhận hay HTTP filter cho phép truy cập.
+**Confusing lookup with authentication.** A passing `loadUserByUsername("lan")` test only proves the account record was found. It does not prove the password is right, the provider accepts it, or the HTTP filter grants access.
 
-**Ném DisabledException ngay trong UserDetailsService.** Điều này trộn lẫn trách nhiệm dữ liệu với trách nhiệm xác thực. Với `DaoAuthenticationProvider` thông thường, nên chuyển đúng trạng thái qua `UserDetails.isEnabled()` để provider quyết định.
+**Throwing DisabledException inside UserDetailsService.** This mixes data-loading responsibility with authentication responsibility. With standard `DaoAuthenticationProvider`, pass the status via `UserDetails.isEnabled()` so the provider decides.
 
-**Trả null khi không có tài khoản.** Hợp đồng của `UserDetailsService` dùng `UsernameNotFoundException`. Trả `null` khiến lỗi khó dự đoán, có thể bị diễn giải thành lỗi hệ thống thay vì người dùng không tồn tại.
+**Returning null when an account is missing.** The `UserDetailsService` contract uses `UsernameNotFoundException`. Returning `null` makes failures unpredictable and can be interpreted as a system error rather than a missing user.
 
-**Mong provider luôn ném UsernameNotFoundException.** `DaoAuthenticationProvider` mặc định che giấu ngoại lệ này thành `BadCredentialsException`. Khi kiểm thử, hãy đặt assertion phù hợp với tầng đang gọi và cấu hình `hideUserNotFoundExceptions` thực tế.
+**Expecting the provider to always throw UsernameNotFoundException.** `DaoAuthenticationProvider` masks this exception as `BadCredentialsException` by default. When testing, match your assertions to the layer being invoked and the actual `hideUserNotFoundExceptions` setting.
 
-**Giữ password dưới dạng văn bản thô trong UserDetails.** `getPassword()` dành cho password hash tương thích với `PasswordEncoder`. Dữ liệu test dùng chuỗi giả chỉ phù hợp khi kiểm tra ánh xạ service; để test xác thực thật nên dùng hash do `PasswordEncoder` tạo ra.
+**Storing plaintext passwords in UserDetails.** `getPassword()` is meant for a password hash compatible with `PasswordEncoder`. Dummy strings in tests are only appropriate when testing service mapping; real authentication tests should use hashes produced by `PasswordEncoder`.
 
-**Thiếu kiểm tra authority hoặc trạng thái tài khoản.** Một service có thể trả đúng username nhưng sai role hoặc `enabled`. Hãy kiểm tra các thuộc tính này ngay tại tầng dữ liệu, trước khi kiểm tra endpoint yêu cầu quyền.
+**Skipping authority or account-status assertions.** A service could return the right username with the wrong roles or `enabled` flag. Assert these properties right at the data layer before testing role-protected endpoints.
 
-**Dùng @WithMockUser để khẳng định đã chặn tài khoản disabled.** Annotation này không tra cứu tài khoản và không kiểm tra trạng thái. Thay bằng kiểm thử provider thật hoặc request HTTP thực sự đi qua cơ chế đăng nhập.
+**Using @WithMockUser to claim disabled accounts are blocked.** This annotation neither looks up accounts nor checks account status. Replace it with real provider tests or real HTTP requests passing through the login mechanism.
 
-**Thông báo lỗi để lộ danh sách tài khoản.** Không nên trả ra cho người dùng cuối thông tin phân biệt “username không tồn tại” và “mật khẩu sai” nếu điều đó không cần thiết. Cần kiểm tra thông báo, mã lỗi và dữ liệu log theo chính sách bảo mật của ứng dụng.
+**Error messages leaking account existence.** Avoid returning details to end users that distinguish "username does not exist" from "wrong password" unless explicitly required. Verify messages, error codes, and log output against your application's security policy.
 
-**Không xét tenant hoặc trạng thái bị thay đổi.** Ở ứng dụng nhiều tenant, một username có thể chỉ duy nhất trong từng tenant; service phải tìm đúng phạm vi. Nếu dùng cache cho `UserDetails`, cần đảm bảo thay đổi trạng thái vô hiệu hóa được phản ánh kịp thời; tài khoản vừa bị khóa không nên được tiếp tục xác thực bằng dữ liệu cache cũ.
+**Overlooking multi-tenancy or stale cached status.** In multi-tenant applications, a username may only be unique within a tenant; the service must query the right scope. If caching `UserDetails`, ensure disablement changes take effect promptly; a newly locked account should not keep authenticating against stale cache entries.
 
-## 10. Bài thực hành củng cố
+## 10. Reinforcement Exercises
 
-1. Bổ sung tài khoản `locked` trong `AccountRepository` giả lập. Kiểm tra `loadUserByUsername("locked")` trả `isAccountNonLocked() == false`, sau đó dùng provider thật để xác minh `LockedException`.
-2. Thay `"stored-hash"` trong kiểm thử provider bằng `BCryptPasswordEncoder.encode("correct-password")` và xác minh cả mật khẩu đúng lẫn sai. Giải thích tại sao so sánh hai chuỗi BCrypt do `encode(...)` tạo ra không phải cách kiểm tra mật khẩu.
-3. Thêm endpoint chỉ cho vai trò `ADMIN`; kiểm tra tài khoản `lan` có `ROLE_READER` được xác thực nhưng nhận `403` khi gọi endpoint này.
-4. Viết hai bài test HTTP cho `unknown` và `disabled` bằng `httpBasic(...)`. Giải thích vì sao cả hai có thể trả `401` dù ngoại lệ nội bộ của provider khác nhau.
-5. Thử dùng `@WithUserDetails("disabled")` trong test phân quyền. Nêu rõ vì sao test đó không thể thay thế ca kiểm thử từ chối đăng nhập ở tầng provider.
+1. Add a `locked` account to the mock `AccountRepository`. Verify that `loadUserByUsername("locked")` returns `isAccountNonLocked() == false`, then use a real provider to verify `LockedException`.
+2. Replace `"stored-hash"` in the provider test with `BCryptPasswordEncoder.encode("correct-password")` and verify both correct and wrong passwords. Explain why comparing two BCrypt strings produced by `encode(...)` is not a valid password check.
+3. Add an endpoint restricted to the `ADMIN` role; verify that account `lan` with `ROLE_READER` authenticates yet receives `403` when calling that endpoint.
+4. Write two HTTP tests for `unknown` and `disabled` using `httpBasic(...)`. Explain why both can return `401` even though the provider's internal exceptions differ.
+5. Try using `@WithUserDetails("disabled")` in an authorization test. Explain clearly why that test cannot replace a login-rejection test at the provider layer.
 
-Khi kiểm thử `UserDetailsService`, hãy giữ ba câu hỏi riêng biệt: **có tải đúng bản ghi không, trạng thái và quyền có được ánh xạ đúng không, và khi dùng dữ liệu đó để xác thực thì hệ thống có cho phép hoặc từ chối đúng không?** Trả lời từng câu hỏi ở đúng tầng sẽ giúp bộ kiểm thử phát hiện lỗi rõ ràng và bảo vệ hành vi đăng nhập thực tế.
+When testing `UserDetailsService`, keep three questions distinct: **is the right record loaded, are status and authorities mapped accurately, and when that data is used to authenticate, does the system allow or reject it properly?** Answering each question at its proper layer helps your test suite catch bugs cleanly and protect real login behavior.

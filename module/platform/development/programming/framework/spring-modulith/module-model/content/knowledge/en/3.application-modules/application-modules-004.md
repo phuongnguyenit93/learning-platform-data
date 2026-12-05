@@ -1,14 +1,14 @@
-# Quét classpath và suy ra cấu trúc package
+# Classpath Scanning and Inferring Package Structure
 
-Spring Modulith có thể đọc cấu trúc mã nguồn của một ứng dụng Spring Boot để xây dựng mô hình các application module. API trung tâm cho công việc này là `ApplicationModules`. Khi cung cấp lớp ứng dụng hoặc package gốc, Spring Modulith phân tích các lớp và package nằm bên dưới điểm bắt đầu, sau đó suy ra module nào tồn tại, package nào thuộc module và phần nào là API hay nội bộ.
+Spring Modulith can inspect the source code structure of a Spring Boot application to build a model of its application modules. The central API for this task is `ApplicationModules`. When given an application class or base package, Spring Modulith analyzes the classes and packages beneath that starting point, then infers which modules exist, which packages belong to each module, and which parts are API versus internal.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, việc hiểu cách quét classpath và suy ra cấu trúc package là nền tảng để đọc ranh giới nghiệp vụ, xác định API công khai và kiểm tra các phụ thuộc giữa module. Bài học này tập trung vào cách tạo mô hình bằng `ApplicationModules`, quy ước phát hiện module mặc định và các lựa chọn khi cấu trúc package không theo quy ước đó.
+In `SPRING_MODULITH_MODULE_MODEL`, understanding how classpath scanning and package structure inference work is foundational for reading business boundaries, identifying public APIs, and checking inter-module dependencies. This lesson focuses on creating the model with `ApplicationModules`, the default module detection convention, and options when your package structure does not follow that convention.
 
-## 1. `ApplicationModules` làm nhiệm vụ gì?
+## 1. What Does `ApplicationModules` Do?
 
-`ApplicationModules` thuộc artifact `spring-modulith-core`. Lớp này tạo một mô hình trong bộ nhớ về cách ứng dụng được chia thành các module. Mô hình được suy ra từ cấu trúc package của codebase cùng metadata và các tùy chọn cấu hình có liên quan.
+`ApplicationModules` belongs to the `spring-modulith-core` artifact. This class creates an in-memory model of how the application is divided into modules. The model is inferred from the codebase's package structure along with relevant metadata and configuration options.
 
-Điểm bắt đầu thường là lớp ứng dụng Spring Boot có `@SpringBootApplication`:
+The starting point is usually the Spring Boot application class annotated with `@SpringBootApplication`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -21,13 +21,13 @@ class ModuleModelInspection {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` lấy package chứa `ShopApplication` làm package gốc để phân tích. Từ đó, Spring Modulith áp dụng chiến lược phát hiện module để xác định những package nào là package gốc của application module.
+`ApplicationModules.of(ShopApplication.class)` takes the package containing `ShopApplication` as the base package for analysis. From there, Spring Modulith applies the module detection strategy to determine which packages serve as application module base packages.
 
-Điều cần nhớ là `ApplicationModules` xây dựng mô hình kiến trúc từ các lớp trên classpath. Nó không khởi chạy ứng dụng Spring, không tạo `ApplicationContext` và không thay thế cơ chế component scan của Spring Boot. Việc mô hình hóa module và việc đăng ký bean là hai công việc khác nhau.
+Keep in mind that `ApplicationModules` builds the architectural model from classes on the classpath. It does not launch the Spring application, does not create an `ApplicationContext`, and does not replace Spring Boot's component scan mechanism. Module modeling and bean registration are two separate concerns.
 
-## 2. Chọn package gốc để bắt đầu phân tích
+## 2. Choosing the Base Package to Start Analysis
 
-Package gốc của ứng dụng thường là package chứa lớp có `@SpringBootApplication`. Ví dụ:
+The application's base package is typically the package containing the class annotated with `@SpringBootApplication`. For example:
 
 ```java
 package com.example.shop;
@@ -44,7 +44,7 @@ public class ShopApplication {
 }
 ```
 
-Trong ví dụ, package gốc là `com.example.shop`. Theo quy ước phát hiện mặc định, các package con trực tiếp của `com.example.shop` được xem là các application module.
+In this example, the base package is `com.example.shop`. Under the default detection convention, the direct sub-packages of `com.example.shop` are treated as application modules.
 
 ```text
 com.example.shop
@@ -54,21 +54,21 @@ com.example.shop
 └── payment
 ```
 
-Ba module được nhận diện là `inventory`, `order` và `payment`. Tên logic mặc định của mỗi module được suy ra từ package tương đối với package gốc.
+Three modules are recognized: `inventory`, `order`, and `payment`. The default logical name of each module is derived from its package relative to the base package.
 
-Nếu không muốn truyền lớp ứng dụng, API cũng có overload nhận tên package:
+If you do not want to pass an application class, the API also provides an overload that accepts a package name:
 
 ```java
 ApplicationModules modules = ApplicationModules.of("com.example.shop");
 ```
 
-Khi dùng overload này, package được truyền là điểm bắt đầu phân tích. Nếu ứng dụng có cấu hình metadata trên lớp ứng dụng như `@Modulithic`, dùng lớp ứng dụng thường phù hợp hơn vì `ApplicationModules.of(ShopApplication.class)` có thể đọc cấu hình gắn với lớp đó.
+When using this overload, the passed package serves as the starting point for analysis. If the application has metadata configuration on the application class such as `@Modulithic`, passing the application class is usually more appropriate because `ApplicationModules.of(ShopApplication.class)` can read configuration attached to that class.
 
-## 3. Quy tắc phát hiện module mặc định
+## 3. Default Module Detection Rules
 
-Mặc định, Spring Modulith xem mỗi package con trực tiếp của package chính là một module. Những package nằm sâu hơn tiếp tục thuộc module tương ứng, trừ khi chúng được khai báo thành nested application module theo cấu hình phù hợp.
+By default, Spring Modulith treats each direct sub-package of the main package as a module. Deeper packages continue to belong to the corresponding module, unless they are explicitly declared as nested application modules using the appropriate configuration.
 
-Ví dụ:
+Example:
 
 ```text
 com.example.shop
@@ -86,17 +86,17 @@ com.example.shop
     └── PaymentManagement.java
 ```
 
-Spring Modulith suy ra ba module cấp cao nhất:
+Spring Modulith infers three top-level modules:
 
 - `com.example.shop.inventory`
 - `com.example.shop.order`
 - `com.example.shop.payment`
 
-Các package `inventory.internal` và `order.internal` không tự trở thành module cấp cao nhất. Chúng là package con thuộc module cha. Theo quy ước đóng gói mặc định, package gốc của module cung cấp API; các package con là phần nội bộ, trừ khi được công bố bằng named interface hoặc cấu hình khác.
+The `inventory.internal` and `order.internal` packages do not automatically become top-level modules. They are sub-packages belonging to their parent module. Under the default encapsulation convention, the module's base package provides the API; sub-packages are internal unless exposed via a named interface or other configuration.
 
-### Module đơn giản và module có package con
+### Simple Modules and Modules with Sub-packages
 
-Một module đơn giản có thể chỉ có package gốc:
+A simple module may have only a base package:
 
 ```text
 com.example.shop.inventory
@@ -104,9 +104,9 @@ com.example.shop.inventory
 └── StockItem.java
 ```
 
-Trong trường hợp không có package con, các kiểu `public` trong package đó tạo nên API của module. Java package scope cũng có thể được dùng để giữ một số kiểu ở mức package-private.
+When there are no sub-packages, the `public` types in that package form the module's API. Java package scope can also be used to keep some types package-private.
 
-Khi module có package con:
+When a module has sub-packages:
 
 ```text
 com.example.shop.inventory
@@ -117,11 +117,11 @@ com.example.shop.inventory
     └── InventoryRepository.java
 ```
 
-Package gốc vẫn là API mặc định. Package `internal` và các package con khác được xem là nội bộ. Một lớp bên trong package con đôi khi phải khai báo `public` để các lớp khác trong cùng module sử dụng; modifier `public` không tự làm cho lớp đó trở thành API liên module.
+The base package remains the default API. The `internal` package and other sub-packages are treated as internal. A class inside a sub-package sometimes has to be declared `public` so other classes within the same module can use it; the `public` modifier does not automatically make that class part of the cross-module API.
 
-## 4. Tạo và quan sát mô hình module
+## 4. Creating and Inspecting the Module Model
 
-Sau khi tạo `ApplicationModules`, bạn có thể duyệt các module để xem cấu trúc được phân tích:
+After creating `ApplicationModules`, you can iterate through the modules to inspect the analyzed structure:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -135,14 +135,14 @@ class ModuleModelInspection {
 }
 ```
 
-Kết quả hiển thị thường bao gồm:
+The output typically includes:
 
-- Tên logic của module.
-- Package gốc (base package) của module.
-- Các Spring bean được nhận diện bên trong module.
-- Thông tin về kiểu nào nằm trong API được công bố và kiểu nào thuộc phần nội bộ.
+- The logical name of the module.
+- The base package of the module.
+- The Spring beans recognized inside the module.
+- Information about which types belong to the exposed API and which belong to the internal part.
 
-Ví dụ đầu ra rút gọn có thể trông như sau:
+An abbreviated output example might look like this:
 
 ```text
 ## com.example.shop.inventory ##
@@ -160,9 +160,9 @@ Ví dụ đầu ra rút gọn có thể trông như sau:
   o ….internal.PlaceOrderService
 ```
 
-Ký hiệu hiển thị trong báo cáo giúp nhận ra các thành phần được công bố và các thành phần nội bộ. Đây là cách nhanh để kiểm tra xem package arrangement có phản ánh đúng ý định thiết kế hay không.
+The visibility markers in the report help distinguish exposed components from internal ones. This is a quick way to check whether your package arrangement reflects your design intent.
 
-Bạn cũng có thể lấy một module theo tên hoặc xác định module chứa một kiểu cụ thể:
+You can also retrieve a module by name or determine which module contains a specific type:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
@@ -171,13 +171,13 @@ var inventory = modules.getModuleByName("inventory");
 var owner = modules.getModuleByType(InventoryManagement.class);
 ```
 
-Các phương thức trả về `Optional`, vì vậy trong mã thực tế cần xử lý trường hợp không tìm thấy module hoặc kiểu tương ứng.
+These methods return `Optional`, so real-world code needs to handle the case where the corresponding module or type is not found.
 
-## 5. Cấu trúc package quyết định ranh giới như thế nào?
+## 5. How Does Package Structure Determine Boundaries?
 
-Hãy xem hai cách tổ chức sau.
+Consider the following two organizational approaches.
 
-### Tổ chức theo nghiệp vụ
+### Organizing by Business Capability
 
 ```text
 com.example.shop
@@ -192,9 +192,9 @@ com.example.shop
     └── internal
 ```
 
-Cách tổ chức này tạo ra các module nghiệp vụ rõ ràng. Mỗi module có API và phần triển khai riêng. Khi `order` cần kiểm tra tồn kho, nó sử dụng API được công bố của `inventory`.
+This organization produces clear business modules. Each module has its own API and implementation. When `order` needs to check stock, it uses the exposed API of `inventory`.
 
-### Tổ chức theo loại kỹ thuật
+### Organizing by Technical Layer
 
 ```text
 com.example.shop
@@ -204,36 +204,36 @@ com.example.shop
 └── entity
 ```
 
-Theo quy ước mặc định, các package con trực tiếp này có thể bị nhận diện thành các module riêng. Logic của một nghiệp vụ như đặt hàng lại bị phân tán qua nhiều module kỹ thuật. Kết quả phân tích khi đó không thể hiện ranh giới nghiệp vụ mà nhóm phát triển mong muốn.
+Under the default convention, these direct sub-packages may be recognized as separate modules. The logic for a single business capability such as placing an order ends up scattered across multiple technical modules. The resulting analysis fails to express the business boundaries the development team wants.
 
-Vì vậy, hãy ưu tiên đặt package cấp cao theo khả năng nghiệp vụ, sau đó tổ chức `web`, `application`, `domain`, `persistence` hoặc `internal` bên trong từng module khi cần.
+Therefore, prioritize placing top-level packages by business capability, and then organize `web`, `application`, `domain`, `persistence`, or `internal` inside each module when needed.
 
-## 6. Tùy chỉnh chiến lược phát hiện module
+## 6. Customizing the Module Detection Strategy
 
-Quy ước direct sub-packages phù hợp với phần lớn ứng dụng có package gốc rõ ràng. Nếu cách tổ chức của ứng dụng khác, Spring Modulith cho phép thay đổi module detection strategy.
+The direct sub-packages convention works well for most applications with a clear base package. If your application's organization differs, Spring Modulith lets you change the module detection strategy.
 
-### Chỉ phát hiện package được đánh dấu
+### Detecting Only Explicitly Annotated Packages
 
-Bạn có thể cấu hình:
+You can configure:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Với chiến lược này, Spring Modulith chỉ xem package được đánh dấu rõ ràng bằng `@ApplicationModule` hoặc annotation `@Module` của jMolecules là module base package.
+With this strategy, Spring Modulith only treats packages explicitly marked with `@ApplicationModule` or jMolecules' `@Module` annotation as module base packages.
 
-Ví dụ, khai báo trong `package-info.java`:
+For example, declaring in `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.example.shop.inventory;
 ```
 
-Các package không được đánh dấu sẽ không tự trở thành module chỉ vì chúng là package con trực tiếp. Cách này hữu ích khi ứng dụng có nhiều package kỹ thuật cấp cao và muốn chỉ định module một cách tường minh.
+Unmarked packages will not automatically become modules simply because they are direct sub-packages. This is useful when an application has many top-level technical packages and you want to designate modules explicitly.
 
-### Tùy chỉnh bằng `ApplicationModuleDetectionStrategy`
+### Customizing with `ApplicationModuleDetectionStrategy`
 
-Nếu hai chiến lược có sẵn không phù hợp, có thể triển khai `ApplicationModuleDetectionStrategy` để chọn các package được xem là module base package:
+If neither built-in strategy fits, you can implement `ApplicationModuleDetectionStrategy` to select which packages are treated as module base packages:
 
 ```java
 package com.example.architecture;
@@ -253,17 +253,17 @@ class ShopModuleDetectionStrategy implements ApplicationModuleDetectionStrategy 
 }
 ```
 
-Đây là ví dụ minh họa cách lọc các package con; tiêu chí thực tế cần dựa trên quy ước của ứng dụng. Đăng ký implementation bằng thuộc tính `spring.modulith.detection-strategy` với tên lớp đầy đủ:
+This is an illustrative example showing how to filter sub-packages; actual criteria should be based on your application's conventions. Register the implementation using the `spring.modulith.detection-strategy` property with the fully qualified class name:
 
 ```properties
 spring.modulith.detection-strategy=com.example.architecture.ShopModuleDetectionStrategy
 ```
 
-Chiến lược tùy chỉnh cần được đặt trong test classpath nếu chỉ phục vụ kiểm thử cấu trúc và tài liệu. Nếu các thành phần runtime của Spring Modulith cũng cần sử dụng cùng chiến lược, hãy bảo đảm cấu hình và dependency tương ứng có mặt ở runtime.
+The custom strategy should be placed on the test classpath if it is only used for structural verification and documentation. If Spring Modulith runtime components also need to use the same strategy, ensure the corresponding configuration and dependency are present at runtime.
 
-## 7. Thêm package gốc để phát hiện module
+## 7. Adding Root Packages for Module Detection
 
-Trong một số ứng dụng, module nằm ở nhiều package gốc khác nhau. `@Modulithic` trên lớp ứng dụng cho phép khai báo thêm root package để Spring Modulith chạy module detection tại các vị trí đó:
+In some applications, modules reside under multiple different root packages. `@Modulithic` on the application class lets you declare additional root packages for Spring Modulith to run module detection at those locations:
 
 ```java
 package com.example.shop;
@@ -277,15 +277,15 @@ public class ShopApplication {
 }
 ```
 
-Ở đây, `com.example.shop` vẫn là package gốc của lớp ứng dụng. Spring Modulith cũng áp dụng quá trình phát hiện module cho package gốc bổ sung `com.example.shared`. Các package con phù hợp dưới mỗi root được xử lý theo detection strategy đang dùng.
+Here, `com.example.shop` remains the base package of the application class. Spring Modulith also applies module detection to the additional root package `com.example.shared`. Eligible sub-packages under each root are processed according to the active detection strategy.
 
-`additionalPackages` không có nghĩa mọi lớp trong package đó tự động trở thành module. Nó bổ sung một điểm bắt đầu để áp dụng quy tắc phát hiện module. Tương tự, thuộc tính này không thay thế component scan của Spring Boot.
+`additionalPackages` does not mean every class in that package automatically becomes a module. It adds another starting point for applying the module detection rules. Likewise, this attribute does not replace Spring Boot's component scan.
 
-## 8. Loại trừ package khỏi quá trình phân tích
+## 8. Excluding Packages from Analysis
 
-Đôi khi codebase có package sinh tự động, package tích hợp hoặc các kiểu kỹ thuật không nên tham gia vào mô hình module. `ApplicationModules.of` có overload nhận predicate để bỏ qua các lớp hoặc package phù hợp.
+Sometimes a codebase contains generated packages, integration packages, or technical types that should not participate in the module model. `ApplicationModules.of` provides an overload accepting a predicate to ignore matching classes or packages.
 
-Ví dụ, loại trừ package `com.example.shop.generated` và các package con của nó:
+For example, excluding the `com.example.shop.generated` package and its sub-packages:
 
 ```java
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -297,13 +297,13 @@ ApplicationModules modules = ApplicationModules.of(
 );
 ```
 
-Predicate được truyền vào là điều kiện nhận diện các kiểu cần bỏ qua. Cú pháp `..` trong package matcher có thể dùng để khớp package cùng các package con. Hãy loại trừ có chủ đích; bỏ qua package nghiệp vụ quan trọng có thể khiến mô hình thiếu module hoặc bỏ sót dependency cần kiểm tra.
+The passed predicate defines the condition identifying types to ignore. The `..` syntax in the package matcher can be used to match a package along with its sub-packages. Exclude intentionally; skipping an important business package can leave the model missing modules or overlooking dependencies that should be verified.
 
-## 9. Nested module và Named Interface
+## 9. Nested Modules and Named Interfaces
 
-Package con thông thường được xem là phần nội bộ của module cha. Từ Spring Modulith 1.3, có thể khai báo một nested application module bằng cách đánh dấu package con đó bằng `@ApplicationModule`.
+Sub-packages are normally considered internal to the parent module. Starting with Spring Modulith 1.3, you can declare a nested application module by annotating that sub-package with `@ApplicationModule`.
 
-Ví dụ:
+Example:
 
 ```text
 com.example.shop
@@ -315,20 +315,20 @@ com.example.shop
         └── ReplenishmentApi.java
 ```
 
-Khi `com.example.shop.inventory.replenishment` được đánh dấu, Spring Modulith có thể mô hình hóa nó như một nested module bên trong `inventory`. Đây là cách chia nhỏ một module lớn khi bên trong nó đã có các ranh giới nghiệp vụ riêng cần quản lý.
+When `com.example.shop.inventory.replenishment` is annotated, Spring Modulith can model it as a nested module inside `inventory`. This is a way to split a large module when it already has distinct internal business boundaries that need to be managed.
 
-Nếu chỉ muốn công bố một package con mà không tạo nested module, hãy dùng `@NamedInterface` trên package đó:
+If you only want to expose a sub-package without creating a nested module, use `@NamedInterface` on that package:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.inventory.spi;
 ```
 
-Named interface mở rộng bề mặt API của module. Package vẫn thuộc module `inventory`, nhưng các module khác được phép phụ thuộc vào nhóm kiểu đã công bố theo tên `spi`.
+A named interface expands the module's API surface. The package still belongs to the `inventory` module, but other modules are permitted to depend on the group of types exposed under the name `spi`.
 
-## 10. Kiểm tra mô hình sau khi quét
+## 10. Verifying the Model After Scanning
 
-Sau khi tạo mô hình, hãy in cấu trúc và chạy kiểm tra kiến trúc:
+After creating the model, print the structure and run architectural verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -346,50 +346,50 @@ class ApplicationModulesTests {
 }
 ```
 
-`modules.forEach(System.out::println)` giúp quan sát mô hình mà quá trình phân tích tạo ra. `verify()` kiểm tra các quy tắc kiến trúc như phụ thuộc vòng, truy cập package nội bộ và các dependency không được cho phép nếu module có khai báo whitelist.
+`modules.forEach(System.out::println)` helps inspect the model produced by the analysis. `verify()` checks architectural rules such as dependency cycles, internal package access, and disallowed dependencies when a module declares a whitelist.
 
-Nếu kết quả không đúng ý định, hãy kiểm tra theo thứ tự:
+If the result does not match your intent, check in the following order:
 
-1. Lớp ứng dụng có nằm ở package gốc mong muốn không?
-2. Các module có phải package con trực tiếp theo chiến lược mặc định không?
-3. Có package kỹ thuật nào đang bị nhận nhầm thành module không?
-4. Có package nghiệp vụ nào nằm ngoài root package hoặc bị loại trừ không?
-5. `spring.modulith.detection-strategy`, `@Modulithic(additionalPackages = ...)` hoặc annotation `@ApplicationModule` có đang thay đổi kết quả phát hiện không?
-6. Package con cần là internal package, named interface hay nested module?
+1. Is the application class located in the desired base package?
+2. Are modules direct sub-packages under the default strategy?
+3. Is any technical package being mistakenly recognized as a module?
+4. Is any business package outside the root package or being excluded?
+5. Are `spring.modulith.detection-strategy`, `@Modulithic(additionalPackages = ...)`, or `@ApplicationModule` annotations altering detection results?
+6. Should a sub-package be an internal package, a named interface, or a nested module?
 
-Không nên sửa package chỉ để làm cho báo cáo nhìn đẹp. Hãy xác định trước ranh giới nghiệp vụ mong muốn rồi điều chỉnh cấu trúc hoặc detection strategy để mô hình phản ánh đúng ranh giới đó.
+Do not reorganize packages just to make the report look pretty. Define your intended business boundaries first, and then adjust the structure or detection strategy so the model accurately reflects those boundaries.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| `ApplicationModules` khởi chạy Spring context để tìm bean | Nó phân tích codebase và tạo mô hình module; component scan và context startup là cơ chế riêng. |
-| Mọi package con đều là module | Theo mặc định chỉ package con trực tiếp của root package là module; package sâu hơn thuộc module cha trừ khi được khai báo nested module. |
-| Package `service`, `repository` luôn là cấu trúc phù hợp | Nếu chúng nằm trực tiếp dưới root package, chúng có thể bị nhận diện thành module riêng; nên đặt theo module nghiệp vụ. |
-| Một lớp `public` trong package con mặc nhiên là API module | Package con là nội bộ theo mặc định; cần named interface hoặc cấu hình phù hợp để công bố. |
-| `additionalPackages` mở rộng component scan | Thuộc tính này bổ sung root package cho module detection, không đăng ký Spring bean. |
-| `verify()` chỉ in cấu trúc | `verify()` thực thi các kiểm tra kiến trúc và ném lỗi nếu phát hiện vi phạm. |
+| `ApplicationModules` starts the Spring context to find beans | It analyzes the codebase and builds the module model; component scan and context startup are separate mechanisms. |
+| Every sub-package is a module | By default only direct sub-packages of the root package are modules; deeper packages belong to the parent module unless declared as nested modules. |
+| Packages like `service` and `repository` are always an appropriate structure | If placed directly under the root package, they may be recognized as separate modules; organize by business module instead. |
+| A `public` class in a sub-package is automatically part of the module API | Sub-packages are internal by default; a named interface or appropriate configuration is required to expose it. |
+| `additionalPackages` expands component scan | This attribute adds root packages for module detection; it does not register Spring beans. |
+| `verify()` only prints the structure | `verify()` executes architectural checks and throws an error if violations are found. |
 
-## 12. Checklist sử dụng `ApplicationModules`
+## 12. Checklist for Using `ApplicationModules`
 
-- [ ] Xác định lớp ứng dụng hoặc package gốc làm điểm bắt đầu.
-- [ ] Tạo mô hình bằng `ApplicationModules.of(...)`.
-- [ ] Kiểm tra package con trực tiếp được nhận diện thành module.
-- [ ] Xác nhận package con sâu hơn thuộc đúng module cha hoặc nested module.
-- [ ] In mô hình bằng `modules.forEach(System.out::println)` để xem logical name, base package và Spring beans.
-- [ ] Chỉ dùng `explicitly-annotated` hoặc custom detection strategy khi cấu trúc cần điều đó.
-- [ ] Dùng `@Modulithic(additionalPackages = ...)` khi cần thêm root package.
-- [ ] Loại trừ package bằng predicate một cách có chủ đích.
-- [ ] Phân biệt nested module với named interface.
-- [ ] Chạy `modules.verify()` để kiểm tra ranh giới và dependency.
+- [ ] Identify the application class or base package as the starting point.
+- [ ] Create the model using `ApplicationModules.of(...)`.
+- [ ] Verify that direct sub-packages are recognized as modules.
+- [ ] Confirm deeper sub-packages belong to the right parent module or nested module.
+- [ ] Print the model with `modules.forEach(System.out::println)` to inspect logical names, base packages, and Spring beans.
+- [ ] Use `explicitly-annotated` or a custom detection strategy only when the structure requires it.
+- [ ] Use `@Modulithic(additionalPackages = ...)` when additional root packages are needed.
+- [ ] Exclude packages using a predicate intentionally.
+- [ ] Distinguish nested modules from named interfaces.
+- [ ] Run `modules.verify()` to check boundaries and dependencies.
 
-## 13. Kết luận
+## 13. Conclusion
 
-`ApplicationModules` tạo mô hình module trong bộ nhớ từ codebase, bắt đầu bằng lớp ứng dụng hoặc package được chỉ định. Theo quy ước mặc định, mỗi package con trực tiếp của package gốc là một application module; các package sâu hơn thuộc module cha và được xem là nội bộ, trừ khi được công bố hoặc khai báo nested module theo cách tường minh.
+`ApplicationModules` creates an in-memory module model from the codebase, starting from the specified application class or package. Under the default convention, each direct sub-package of the base package is an application module; deeper packages belong to the parent module and are treated as internal unless explicitly exposed or declared as nested modules.
 
-Khi hiểu đúng điểm bắt đầu quét, quy tắc suy ra package và các tùy chọn detection strategy, nhóm phát triển có thể kiểm tra cấu trúc module trước khi áp dụng các quy tắc phụ thuộc. Kết hợp việc quan sát mô hình với `ApplicationModules.verify()` giúp phát hiện sớm package arrangement không phản ánh đúng ranh giới nghiệp vụ.
+By understanding the scan starting point, package inference rules, and detection strategy options, the development team can inspect module structure before enforcing dependency rules. Combining model inspection with `ApplicationModules.verify()` helps catch package arrangements that fail to reflect business boundaries early.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — `ApplicationModules` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

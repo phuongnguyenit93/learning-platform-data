@@ -1,22 +1,22 @@
-# Chọn một mô hình khai báo nhất quán cho từng phần của ứng dụng
+# Choosing a Consistent Declaration Model for Each Part of an Application
 
-Spring Shell cung cấp cách mô tả command để ứng dụng biết lệnh nào tồn tại, người dùng truyền option và argument ra sao, cách gọi phần xử lý và cách giới thiệu lệnh trong trợ giúp. Trong quá trình phát triển, bạn có thể gặp hai cách khai báo phổ biến: đặt annotation trực tiếp trên lớp và phương thức Java, hoặc đăng ký command bằng API `CommandRegistration` thông qua cấu hình Spring.
+Spring Shell provides ways to describe commands so the application knows which commands exist, how users pass options and arguments, how handlers are invoked, and how commands are presented in help output. During development, you may encounter two common declaration styles: placing annotations directly on Java classes and methods, or registering commands with the `CommandRegistration` API through Spring configuration.
 
-Hai cách này cùng phục vụ một mục tiêu nhưng có cách tổ chức mã nguồn khác nhau. Annotation đặt thông tin command gần phương thức xử lý. `CommandRegistration` mô tả command tường minh bằng một cấu hình có cấu trúc. Chọn mô hình phù hợp cho từng phần ứng dụng giúp nhóm phát triển đọc, sửa và kiểm thử command theo một quy ước ổn định.
+Both approaches serve the same purpose but organize source code differently. Annotations place command metadata close to the handler method. `CommandRegistration` describes commands explicitly using a structured configuration. Choosing the right model for each part of the application helps the development team read, modify, and test commands according to a stable convention.
 
-Điểm cần thống nhất là phạm vi sở hữu command. Một nhóm lệnh thuộc cùng tính năng nên có cách khai báo dễ nhận biết và không bị đăng ký trùng. Toàn bộ ứng dụng có thể có nhiều nhóm với mô hình khác nhau khi việc kết hợp đó là chủ ý, có ranh giới rõ ràng và phù hợp với phiên bản Spring Shell đang sử dụng.
+What needs to be consistent is the command ownership boundary. A group of commands belonging to the same feature should have an easily recognizable declaration style and avoid duplicate registrations. The application as a whole may use different models across different groups when that combination is intentional, has clear boundaries, and matches the Spring Shell version in use.
 
-## Hai mô hình khai báo command
+## Two Command Declaration Models
 
-### Mô hình annotation
+### Annotation Model
 
-Với mô hình annotation, Spring Shell phát hiện component và các phương thức được đánh dấu để tạo command. Những annotation thường gặp gồm:
+With the annotation model, Spring Shell detects components and annotated methods to create commands. Common annotations include:
 
-- `@ShellComponent` đánh dấu lớp chứa các command.
-- `@ShellMethod` khai báo phương thức là một command, đồng thời cung cấp tên và mô tả.
-- `@ShellOption` mô tả option, giá trị mặc định và các đặc điểm đầu vào của tham số.
+- `@ShellComponent` marks a class containing commands.
+- `@ShellMethod` declares a method as a command and provides its name and description.
+- `@ShellOption` describes an option, default value, and parameter input characteristics.
 
-Ví dụ một command chào người dùng:
+Example of a command greeting a user:
 
 ```java
 @ShellComponent
@@ -28,7 +28,7 @@ public class GreetingCommands {
         this.greetingService = greetingService;
     }
 
-    @ShellMethod(key = "greet", value = "Gửi lời chào")
+    @ShellMethod(key = "greet", value = "Send a greeting")
     public String greet(
             @ShellOption(value = "--name", defaultValue = "World") String name) {
         return greetingService.greet(name);
@@ -36,13 +36,13 @@ public class GreetingCommands {
 }
 ```
 
-Người dùng có thể gọi `greet` hoặc `greet --name Linh`. Tên command, mô tả và option nằm ngay cạnh phương thức xử lý, nên người đọc dễ theo dõi một command từ khai báo đến lời gọi nghiệp vụ. `GreetingService` vẫn là thành phần riêng; phương thức command chỉ chuyển đầu vào và trả kết quả.
+Users can invoke `greet` or `greet --name Linh`. The command name, description, and options sit right next to the handler method, making it easy for readers to follow a command from declaration to business call. `GreetingService` remains a separate component; the command method merely forwards input and returns the result.
 
-Mô hình annotation thường phù hợp khi tập command được xác định trong mã nguồn, mỗi command gắn tự nhiên với một phương thức Java và nhóm muốn khai báo ngắn gọn. Nó cũng thuận tiện khi dự án hiện tại đã có nhiều command theo quy ước này và chưa có nhu cầu thay đổi cách đăng ký.
+The annotation model generally fits when the command set is fixed in source code, each command maps naturally to a Java method, and the team prefers concise declarations. It is also convenient when an existing project already has many commands following this convention and has no need to change its registration approach.
 
-### Mô hình đăng ký bằng `CommandRegistration`
+### Registration Model with `CommandRegistration`
 
-Với mô hình đăng ký tường minh, command được tạo bằng builder và thường được cung cấp dưới dạng bean cấu hình Spring. Tên lệnh, mô tả, option và hàm xử lý được khai báo trong cùng một cấu trúc:
+With explicit registration, commands are constructed via a builder and typically exposed as Spring configuration beans. Command name, description, options, and handler function are declared within a single structure:
 
 ```java
 @Configuration
@@ -58,10 +58,10 @@ public class GreetingCommandConfiguration {
     CommandRegistration greetingCommand() {
         return CommandRegistration.builder()
                 .command("greet")
-                .description("Gửi lời chào")
+                .description("Send a greeting")
                 .withOption()
                     .longNames("name")
-                    .description("Tên người nhận")
+                    .description("Recipient name")
                     .type(String.class)
                     .defaultValue("World")
                     .and()
@@ -76,72 +76,72 @@ public class GreetingCommandConfiguration {
 }
 ```
 
-Command vẫn có thể được gọi bằng `greet` hoặc `greet --name Linh`. Khác biệt nằm ở cách mô tả: builder thể hiện từng phần của command một cách tường minh, thay vì suy ra cấu trúc từ annotation trên phương thức.
+The command can still be invoked via `greet` or `greet --name Linh`. The difference lies in how it is described: the builder expresses every part of the command explicitly rather than inferring structure from method annotations.
 
-Mô hình này hữu ích khi cần kiểm soát quá trình đăng ký command bằng cấu hình, tạo command theo điều kiện hoặc dữ liệu cấu hình, hay gom metadata của command tại một điểm. Nó cũng có thể phù hợp với những nhóm muốn nhìn thấy rõ cấu trúc option và target trong cấu hình thay vì đặt metadata rải trên chữ ký phương thức.
+This model is useful when command registration must be controlled through configuration, when commands are generated conditionally or from configuration data, or when command metadata should be centralized in one place. It can also suit teams that prefer seeing option and target structures clearly in configuration instead of scattering metadata across method signatures.
 
-API builder và khả năng kết hợp các thành phần phụ thuộc vào phiên bản Spring Shell. Ví dụ trên minh họa cấu trúc của `CommandRegistration`; hãy đối chiếu tên phương thức, kiểu dữ liệu và cách lấy giá trị option với tài liệu của đúng phiên bản trong dự án trước khi áp dụng.
+The builder API and component composition capabilities depend on the Spring Shell version. The example above illustrates the structure of `CommandRegistration`; verify method names, data types, and option-value retrieval against the documentation for your project's exact version before applying it.
 
-## So sánh để chọn mô hình
+## Comparing Models to Make a Choice
 
-| Tiêu chí | Annotation | `CommandRegistration` |
+| Criterion | Annotations | `CommandRegistration` |
 | --- | --- | --- |
-| Cách mô tả | Annotation trên lớp và phương thức Java | Builder tạo đối tượng đăng ký command |
-| Vị trí metadata | Gần phương thức xử lý | Trong cấu hình đăng ký |
-| Độ ngắn gọn | Thường ít mã hơn với command tĩnh | Tường minh hơn, có thể dài hơn |
-| Tập command thay đổi theo cấu hình | Thường cần tổ chức component và điều kiện quét phù hợp | Thuận tiện khi tạo đăng ký từ cấu hình hoặc điều kiện |
-| Phù hợp với | Nhóm command ổn định, khai báo gắn với phương thức | Nhóm cần cấu hình đăng ký rõ ràng hoặc linh hoạt |
-| Điểm cần kiểm soát | Component scanning và quy ước annotation | Cấu trúc builder, bean đăng ký và logic tạo command |
+| How it is described | Annotations on Java classes and methods | Builder creating command registration objects |
+| Location of metadata | Close to the handler method | Inside registration configuration |
+| Conciseness | Usually less code for static commands | More explicit, potentially more verbose |
+| Configuration-driven command sets | Usually requires organizing components and appropriate scan conditions | Convenient when building registrations from configuration or conditions |
+| Best suited for | Stable command groups where declarations map to methods | Groups needing explicit or flexible registration configuration |
+| What to control | Component scanning and annotation conventions | Builder structure, registration beans, and command-creation logic |
 
-Không có mô hình nào tự động làm cho nghiệp vụ tốt hơn. Chất lượng kiến trúc còn phụ thuộc vào việc command có giữ vai trò adapter hay không, quy tắc nghiệp vụ có được đặt đúng lớp hay không và các command có được kiểm thử hay không.
+Neither model automatically makes business logic better. Architectural quality still depends on keeping commands in the role of adapters, placing business rules in the proper layer, and testing the commands thoroughly.
 
-Khi lựa chọn, hãy xem xét các câu hỏi sau:
+When choosing, consider these questions:
 
-1. **Command có ổn định trong mã nguồn không?** Nếu tên, option và handler thay đổi chủ yếu qua các lần phát hành phần mềm, annotation thường đơn giản và dễ đọc. Nếu tập command cần được lắp ghép theo cấu hình hoặc điều kiện, đăng ký tường minh có thể thuận tiện hơn.
-2. **Nhóm đã có quy ước nào?** Nếu phần lớn command của một tính năng đã dùng annotation và hoạt động ổn định, tiếp tục theo quy ước đó giúp giảm chi phí bảo trì. Chỉ đổi mô hình khi có lợi ích cụ thể.
-3. **Ai chịu trách nhiệm đăng ký command?** Nếu command thuộc một component nghiệp vụ rõ ràng, annotation giúp giữ khai báo cạnh handler. Nếu command được tập hợp bởi một lớp cấu hình hoặc một module tích hợp, `CommandRegistration` có thể làm ranh giới này rõ hơn.
-4. **Phiên bản hiện tại hỗ trợ gì?** Kiểm tra phiên bản Spring Shell, Spring Boot, Java và API có trong dependency thực tế. Không chọn mô hình chỉ dựa trên một ví dụ thuộc phiên bản khác.
-5. **Cách nào dễ kiểm thử và vận hành hơn trong dự án?** Đánh giá khả năng xác minh tên command, option, giá trị mặc định, trợ giúp và hành vi khi đầu vào không hợp lệ.
+1. **Are commands static in source code?** If names, options, and handlers change mainly across software releases, annotations are usually simpler and easier to read. If the command set needs to be assembled from configuration or runtime conditions, explicit registration can be more convenient.
+2. **What conventions does the team already follow?** If most commands in a feature already use annotations and work reliably, continuing that convention lowers maintenance cost. Only switch models when there is a concrete benefit.
+3. **Who owns command registration?** If a command belongs to a clear business component, annotations keep the declaration beside the handler. If commands are assembled by a configuration class or integration module, `CommandRegistration` can make that boundary clearer.
+4. **What does the current version support?** Check the Spring Shell, Spring Boot, and Java versions along with the APIs present in actual dependencies. Do not choose a model based solely on an example from a different version.
+5. **Which approach is easier to test and operate in the project?** Evaluate how easily you can verify command names, options, default values, help output, and behavior on invalid input.
 
-## Nhất quán theo phạm vi tính năng
+## Consistency by Feature Scope
 
-Nhất quán không có nghĩa là mọi command trong toàn bộ ứng dụng bắt buộc phải dùng một cách khai báo duy nhất. Với ứng dụng lớn hoặc đang chuyển đổi, có thể đặt quy ước theo module hoặc nhóm tính năng. Điều quan trọng là người phát triển biết command thuộc nhóm nào, nơi nào đăng ký nó và cách thêm command mới vào nhóm đó.
+Consistency does not mean every command across the entire application must use a single declaration style. In large or transitioning applications, conventions can be set per module or feature group. What matters is that developers know which group a command belongs to, where it is registered, and how to add new commands to that group.
 
-Ví dụ, một ứng dụng có thể tổ chức như sau:
+For example, an application might be organized as follows:
 
-| Phạm vi | Mô hình được chọn | Lý do |
+| Scope | Chosen Model | Rationale |
 | --- | --- | --- |
-| `customer` | Annotation | Các command cố định, handler nằm trong component của tính năng |
-| `maintenance` | `CommandRegistration` | Danh sách command được tạo theo cấu hình môi trường |
-| `reporting` | Annotation | Các command báo cáo có cấu trúc ổn định và ít thay đổi |
+| `customer` | Annotations | Fixed commands; handlers live inside the feature's component |
+| `maintenance` | `CommandRegistration` | Command list is constructed from environment configuration |
+| `reporting` | Annotations | Reporting commands have a stable structure and change infrequently |
 
-Đây là một cách tổ chức minh họa. Dự án nhỏ có thể chỉ cần một mô hình cho toàn bộ command. Dự án đang chuyển đổi có thể duy trì hai mô hình trong các phạm vi riêng, miễn là việc kết hợp được ghi nhận rõ ràng và có kiểm soát.
+This is an illustrative organization. Small projects may need only one model for all commands. Projects undergoing migration can maintain two models across separate scopes, provided the mix is clearly documented and controlled.
 
-Hãy xác định một số quy ước cụ thể cho mỗi phạm vi:
+Define concrete conventions for each scope:
 
-- Package hoặc module nào sở hữu các command.
-- Mô hình khai báo được dùng cho command mới.
-- Quy tắc đặt tên command, option, alias và mô tả trợ giúp.
-- Nơi đặt xử lý đầu vào, định dạng kết quả và ánh xạ lỗi.
-- Cách kiểm thử command và cách phát hiện đăng ký trùng.
+- Which package or module owns the commands.
+- Which declaration model is used for new commands.
+- Naming rules for commands, options, aliases, and help descriptions.
+- Where input handling, result formatting, and error mapping live.
+- How commands are tested and how duplicate registrations are caught.
 
-Tránh khai báo cùng một tên command ở cả component annotation và bean `CommandRegistration`. Khi nhiều nguồn đăng ký cùng một tên, kết quả có thể gây xung đột hoặc khó xác định command nào được sử dụng, tùy cơ chế xử lý của phiên bản. Mỗi command cần một nơi sở hữu duy nhất.
+Avoid declaring the same command name in both an annotated component and a `CommandRegistration` bean. When multiple sources register the same name, conflicts or ambiguity over which command runs can arise depending on how the version handles registration. Each command needs a single owner.
 
-## Giữ kiến trúc nghiệp vụ độc lập với mô hình khai báo
+## Keeping Business Architecture Independent of the Declaration Model
 
-Hai mô hình chỉ quyết định cách Spring Shell nhận biết và đăng ký command. Chúng không nên quyết định vị trí của quy tắc nghiệp vụ.
+The two models only determine how Spring Shell recognizes and registers commands. They should not dictate where business rules live.
 
-Trong cả hai trường hợp, command adapter nên làm những việc sau:
+In both cases, the command adapter should do the following:
 
-- Nhận option và argument từ người dùng.
-- Chuyển dữ liệu đầu vào thành request của ca sử dụng.
-- Gọi application service thông qua dependency injection.
-- Chuyển kết quả thành nội dung phù hợp với terminal.
-- Xử lý những lỗi đã biết ở ranh giới giao diện và trả kết quả lỗi phù hợp.
+- Receive options and arguments from the user.
+- Convert input data into a use-case request.
+- Call the application service via dependency injection.
+- Format results into content suitable for the terminal.
+- Handle known errors at the interface boundary and return appropriate error outcomes.
 
-Các quy tắc như kiểm tra quyền, tính toán, thay đổi trạng thái và phối hợp repository thuộc lớp ứng dụng hoặc miền nghiệp vụ. Không đưa những quy tắc đó vào annotation, lambda đăng ký command hay lớp cấu hình chỉ vì mô hình khai báo cho phép viết logic tại đó.
+Rules such as authorization checks, calculations, state transitions, and repository coordination belong in the application or domain layer. Do not put those rules inside annotations, command registration lambdas, or configuration classes simply because the declaration model allows writing logic there.
 
-Ví dụ, cả hai mô hình đều có thể gọi cùng một service:
+For example, both models can call the same service:
 
 ```java
 @Service
@@ -149,57 +149,57 @@ public class GreetingService {
 
     public String greet(String name) {
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("Tên không được để trống");
+            throw new IllegalArgumentException("Name must not be blank");
         }
-        return "Xin chào, " + name.trim() + "!";
+        return "Hello, " + name.trim() + "!";
     }
 }
 ```
 
-Nếu sau này thay đổi cách khai báo từ annotation sang `CommandRegistration`, `GreetingService` không cần thay đổi. Tương tự, có thể thêm một REST adapter hoặc một tiến trình nền gọi cùng service mà không phụ thuộc vào Spring Shell.
+If you later switch the declaration style from annotations to `CommandRegistration`, `GreetingService` does not need to change. Likewise, a REST adapter or background job can call the same service without depending on Spring Shell.
 
-## Chuyển đổi mô hình có kiểm soát
+## Controlled Model Migration
 
-Khi một phần ứng dụng cần đổi mô hình, hãy chuyển theo từng nhóm command và giữ nguyên hành vi quan sát được của chúng.
+When part of an application needs to switch models, migrate one command group at a time while preserving observable behavior.
 
-1. **Kiểm kê command hiện có.** Ghi nhận tên, alias, mô tả, option, kiểu dữ liệu, giá trị mặc định, tính bắt buộc và handler tương ứng.
-2. **Xác nhận phiên bản đích.** Kiểm tra dependency và tài liệu phiên bản Spring Shell mà ứng dụng đang dùng; xác định API đích có hỗ trợ đầy đủ những khả năng command hiện tại cần.
-3. **Chọn một phạm vi nhỏ.** Chọn một nhóm command có ranh giới rõ, không chuyển toàn bộ ứng dụng cùng lúc nếu chưa cần thiết.
-4. **Chuyển metadata và handler.** Giữ nguyên tên command, option, alias, mặc định, mô tả và cách xử lý đầu vào. Tiếp tục gọi cùng application service.
-5. **Kiểm thử trước khi bỏ khai báo cũ.** Xác minh command xuất hiện đúng một lần, trợ giúp phản ánh đúng metadata, đầu vào hợp lệ và không hợp lệ cho kết quả như trước.
-6. **Gỡ đăng ký cũ và cập nhật quy ước.** Khi nhóm mới hoạt động, loại bỏ nguồn đăng ký cũ của các command đã chuyển và ghi rõ mô hình được dùng cho command tiếp theo.
+1. **Inventory existing commands.** Record names, aliases, descriptions, options, data types, default values, required flags, and corresponding handlers.
+2. **Verify the target version.** Check dependencies and documentation for the Spring Shell version your app uses; confirm the target API supports every capability existing commands need.
+3. **Pick a small scope.** Choose a command group with clear boundaries rather than migrating the entire application at once unnecessarily.
+4. **Migrate metadata and handlers.** Keep command names, options, aliases, defaults, descriptions, and input handling intact. Continue calling the same application service.
+5. **Test before removing the old declaration.** Verify the command appears exactly once, help reflects accurate metadata, and valid and invalid inputs produce the same outcomes as before.
+6. **Remove the old registration and update conventions.** Once the new group works, delete the old registration source for migrated commands and document the model to use for future commands.
 
-Không nên để hai bản đăng ký của cùng command tồn tại trong thời gian dài như một cách dự phòng. Nếu cần chạy song song để so sánh trong môi trường kiểm thử, hãy dùng tên command tách biệt và xác định rõ thời điểm loại bỏ bản cũ.
+Do not keep two registrations of the same command around long-term as a fallback. If you need to run them side by side for comparison in a test environment, use distinct command names and set a clear point to remove the old definition.
 
-## Kiểm thử tính nhất quán
+## Testing for Consistency
 
-Kiểm thử nên xác minh cả hành vi của command và quy ước đăng ký:
+Tests should verify both command behavior and registration conventions:
 
-| Nội dung cần kiểm tra | Câu hỏi xác minh |
+| Aspect to Verify | Verification Question |
 | --- | --- |
-| Đăng ký | Mỗi command dự kiến có xuất hiện đúng một lần không? |
-| Tên và alias | Tên lệnh, alias có giữ nguyên sau khi chuyển mô hình không? |
-| Option và argument | Kiểu dữ liệu, tính bắt buộc và giá trị mặc định có đúng không? |
-| Trợ giúp | Tên và mô tả command, option có đủ và dễ hiểu không? |
-| Đầu vào sai | Lỗi chuyển đổi hoặc thiếu option được báo theo cách dự kiến không? |
-| Nghiệp vụ | Command có gọi đúng use case và trình bày đúng kết quả không? |
-| Mã thoát | Khi gọi từ script, thành công và thất bại có được biểu diễn bằng mã thoát phù hợp không? |
+| Registration | Does each expected command appear exactly once? |
+| Names and aliases | Were command names and aliases preserved after switching models? |
+| Options and arguments | Are data types, required flags, and default values correct? |
+| Help | Are command and option names and descriptions complete and clear? |
+| Invalid input | Are conversion errors or missing options reported as expected? |
+| Business logic | Does the command invoke the right use case and present results properly? |
+| Exit codes | When invoked from scripts, are success and failure represented by appropriate exit codes? |
 
-Unit test của application service xác minh quy tắc nghiệp vụ mà không cần khởi động Spring Shell. Kiểm thử tích hợp command xác minh quá trình đăng ký, phân tích đầu vào, gọi handler và trình bày kết quả. Cả hai lớp kiểm thử đều cần thiết vì command có thể đăng ký đúng nhưng gọi sai service, hoặc service đúng nhưng metadata đầu vào bị khai báo sai.
+Unit tests for application services verify business rules without starting Spring Shell. Command integration tests verify registration, input parsing, handler invocation, and result presentation. Both test layers are necessary because a command can register properly yet call the wrong service, or the service can be right while input metadata is misdeclared.
 
-## Những lỗi thường gặp khi chọn mô hình
+## Common Mistakes When Choosing a Model
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | How to Handle |
 | --- | --- | --- |
-| Chọn mô hình khác nhau tùy theo sở thích của từng người trong cùng nhóm command | Cấu trúc khó dự đoán và khó hướng dẫn người mới | Thống nhất quy ước theo module hoặc tính năng |
-| Đăng ký cùng một command qua cả annotation và builder | Có thể phát sinh tên trùng hoặc hành vi đăng ký khó hiểu | Chỉ định một nguồn sở hữu cho mỗi command |
-| Chuyển mô hình nhưng làm thay đổi option hoặc mặc định | Script và người dùng hiện tại có thể bị ảnh hưởng | Lập danh sách metadata và kiểm thử tương thích trước khi chuyển |
-| Đưa nghiệp vụ vào lambda cấu hình hoặc phương thức command | Logic khó tái sử dụng và kiểm thử độc lập | Chuyển logic vào application service hoặc domain model |
-| Dùng API theo ví dụ của phiên bản khác | Lỗi biên dịch hoặc khác biệt hành vi lúc chạy | Đối chiếu dependency và tài liệu đúng phiên bản |
-| Duy trì hai cách đăng ký mà không có quy tắc sở hữu | Người phát triển không biết nơi thêm hoặc sửa command | Ghi rõ phạm vi và mô hình áp dụng trong cấu trúc module |
+| Picking different models per developer preference within the same command group | Unpredictable structure and harder onboarding | Standardize conventions per module or feature |
+| Registering the same command via both annotations and the builder | Can cause duplicate names or confusing registration behavior | Assign a single owner source for each command |
+| Changing options or defaults while migrating models | Existing scripts and users may break | Inventory metadata and run compatibility tests before switching |
+| Putting business logic into configuration lambdas or command methods | Logic becomes hard to reuse and test independently | Move logic into application services or domain models |
+| Using APIs from examples of a different version | Compilation errors or runtime behavior differences | Cross-check dependencies and documentation for the exact version |
+| Maintaining two registration styles without ownership rules | Developers do not know where to add or edit commands | Document scopes and applicable models in the module structure |
 
-## Quy ước trước khi thêm command mới
+## Conventions Before Adding a New Command
 
-Trước khi tạo command, hãy xác định module sở hữu nó và kiểm tra quy ước của nhóm command đó. Dùng mô hình đã chọn cho phạm vi này, đặt tên và metadata theo quy ước, sau đó gọi application service qua dependency injection. Nếu có lý do kỹ thuật cần đổi mô hình, hãy cập nhật quy ước của phạm vi và chuyển các command liên quan bằng một thay đổi có kiểm thử.
+Before creating a command, identify the module that owns it and check that command group's conventions. Use the model chosen for that scope, follow naming and metadata rules, and call application services via dependency injection. If a technical reason requires changing models, update the scope's conventions and migrate related commands in a single tested change.
 
-Việc chọn mô hình khai báo nhất quán giúp command dễ tìm, dễ mở rộng và dễ chuyển giao giữa các thành viên. Khi ranh giới command được giữ rõ ràng, nhóm có thể thay đổi cách đăng ký theo nhu cầu và phiên bản Spring Shell mà không làm lan thay đổi sang phần nghiệp vụ của ứng dụng.
+Choosing a consistent declaration model makes commands easy to locate, extend, and hand off across team members. When command boundaries stay clean, teams can evolve registration styles according to requirements and Spring Shell versions without leaking changes into the application's business logic.

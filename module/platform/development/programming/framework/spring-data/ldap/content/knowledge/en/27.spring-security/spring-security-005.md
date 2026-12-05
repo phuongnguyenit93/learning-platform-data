@@ -1,26 +1,26 @@
-# Tra cứu nhóm và ánh xạ sang GrantedAuthority
+# Group Lookup and Mapping to GrantedAuthority
 
-Trong **Spring Data LDAP**, ứng dụng Java có thể dùng `LdapRepository` hoặc `LdapTemplate` để đọc entry trong cây thư mục LDAP. Khi kết hợp với **Spring Security**, một nhu cầu rất phổ biến là: sau khi người dùng đăng nhập thành công bằng LDAP, ứng dụng phải biết họ thuộc **nhóm nào** để quyết định được phép gọi API, xem trang quản trị hoặc thao tác dữ liệu nào.
+In **Spring Data LDAP**, a Java application can use `LdapRepository` or `LdapTemplate` to read entries in an LDAP directory tree. When combined with **Spring Security**, a very common need arises: after a user logs in successfully via LDAP, the application must know **which groups** they belong to in order to decide which APIs they can call, which admin pages they can view, or which data operations they can perform.
 
-Quá trình này có hai nhiệm vụ độc lập nhưng liên quan chặt chẽ:
+This process involves two independent yet closely related tasks:
 
-1. **Authentication:** xác minh danh tính người dùng, thường qua LDAP bind.
-2. **Authorization:** tìm các nhóm/quyền của danh tính đó rồi chuyển chúng thành các đối tượng `GrantedAuthority` mà Spring Security có thể kiểm tra.
+1. **Authentication:** verifying the user's identity, typically via an LDAP bind.
+2. **Authorization:** finding the groups/permissions of that identity and converting them into `GrantedAuthority` objects that Spring Security can evaluate.
 
-Spring Security LDAP cung cấp **`LdapAuthoritiesPopulator`** và triển khai phổ biến **`DefaultLdapAuthoritiesPopulator`** cho công việc tra cứu nhóm. Bài này tập trung vào cách đọc membership theo schema, tạo authority theo quy tắc có kiểm soát và kết nối kết quả với `hasRole(...)`/`hasAuthority(...)`.
+Spring Security LDAP provides **`LdapAuthoritiesPopulator`** and its common implementation **`DefaultLdapAuthoritiesPopulator`** for group lookup. This lesson focuses on reading memberships according to schema, generating authorities under controlled rules, and connecting the result to `hasRole(...)`/`hasAuthority(...)`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt group entry, DN thành viên, thuộc tính `member`/`uniqueMember`/`memberUid` và `GrantedAuthority`.
-- Cấu hình `DefaultLdapAuthoritiesPopulator` với `groupSearchBase`, `groupSearchFilter`, `groupRoleAttribute` và `rolePrefix`.
-- Hiểu các placeholder **`{0}` là full DN** và **`{1}` là username** trong filter tra cứu nhóm.
-- Ánh xạ tên nhóm thành `ROLE_DEVELOPERS` hoặc `ROLE_ADMINS` và dùng đúng API phân quyền.
-- Phân biệt nhóm trực tiếp, nhóm lồng nhau, đặc điểm Active Directory và nhóm POSIX.
-- Kiểm thử kết quả role, kiểm soát lỗi/ACL, tránh tự cấp quyền cao và quản lý quyền khi membership thay đổi.
+- Distinguish group entries, member DNs, `member`/`uniqueMember`/`memberUid` attributes, and `GrantedAuthority`.
+- Configure `DefaultLdapAuthoritiesPopulator` with `groupSearchBase`, `groupSearchFilter`, `groupRoleAttribute`, and `rolePrefix`.
+- Understand the placeholders **`{0}` as the full DN** and **`{1}` as the username** in group search filters.
+- Map group names to `ROLE_DEVELOPERS` or `ROLE_ADMINS` and use the proper authorization APIs.
+- Distinguish direct groups, nested groups, Active Directory specifics, and POSIX groups.
+- Test role results, handle errors/ACLs, prevent privilege escalation, and manage permissions when memberships change.
 
-## 1. Mô hình LDAP nhóm và quyền trong Spring Security
+## 1. LDAP Group and Permission Model in Spring Security
 
-Giả sử LDAP server phục vụ naming context `dc=example,dc=org`:
+Suppose an LDAP server serves the naming context `dc=example,dc=org`:
 
 ```text
 dc=example,dc=org
@@ -32,7 +32,7 @@ dc=example,dc=org
     └── cn=admins
 ```
 
-Với schema `groupOfNames`, mỗi nhóm được biểu diễn thành **một entry riêng**. Entry nhóm có thuộc tính `member` chứa **DN đầy đủ** của các thành viên:
+With the `groupOfNames` schema, each group is represented as **a separate entry**. The group entry has a `member` attribute containing the **full DNs** of its members:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -66,24 +66,24 @@ cn: admins
 member: uid=minh,ou=people,dc=example,dc=org
 ```
 
-LDIF này minh họa **dữ liệu người dùng và nhóm**; không chứa mật khẩu. Để thử bind authentication, cần thiết lập credential test hợp lệ bằng cơ chế của LDAP server. Không đưa mật khẩu thật hoặc userPassword không được bảo vệ vào tài liệu hay repository mã nguồn.
+This LDIF illustrates **user and group data**; it contains no passwords. To test bind authentication, set valid test credentials via your LDAP server's mechanism. Never place real passwords or unprotected `userPassword` values in documentation or source code repositories.
 
-### Từ nhóm LDAP đến quyền trong ứng dụng
+### From LDAP Groups to Application Authorities
 
 ```text
-User đăng nhập: lan
+User logs in: lan
         │
         ▼
-LDAP authentication xác định
+LDAP authentication resolves
 full DN = uid=lan,ou=people,dc=example,dc=org
         │
         ▼
-Tìm trong ou=groups:
+Search under ou=groups:
 (&(objectClass=groupOfNames)
   (member=uid=lan,ou=people,dc=example,dc=org))
         │
         ▼
-Nhóm khớp: cn=developers
+Matching group: cn=developers
         │ groupRoleAttribute = cn
         │ rolePrefix = ROLE_
         │ convertToUpperCase = true
@@ -94,51 +94,51 @@ SimpleGrantedAuthority("ROLE_DEVELOPERS")
 Authentication.getAuthorities()
         │
         ▼
-hasRole("DEVELOPERS") -> cho phép
-hasRole("ADMINS")     -> từ chối
+hasRole("DEVELOPERS") -> allow
+hasRole("ADMINS")     -> deny
 ```
 
-LDAP **không tự định nghĩa `ROLE_DEVELOPERS` là quyền của Spring Security**. Đây là cách ứng dụng chọn để diễn giải tên nhóm thành authority. Directory chịu trách nhiệm dữ liệu membership; ứng dụng chịu trách nhiệm **quy tắc chuyển đổi và chính sách cho phép truy cập**.
+LDAP **does not itself define `ROLE_DEVELOPERS` as a Spring Security permission**. That is how the application chooses to interpret the group name as an authority. The directory is responsible for membership data; the application is responsible for **conversion rules and access-control policies**.
 
-## 2. Phân biệt authentication, group lookup và authority
+## 2. Distinguishing Authentication, Group Lookup, and Authority
 
-| Tầng | Dữ liệu đầu vào | Kết quả | Thành phần |
+| Layer | Input data | Output | Component |
 | --- | --- | --- | --- |
-| Authentication | Username, password | Người dùng đã được xác thực, DN/attributes | `LdapAuthenticator`, `BindAuthenticator` |
-| Group lookup | Full DN, username | Những entry nhóm có membership phù hợp | `LdapAuthoritiesPopulator` |
-| Authority mapping | Tên nhóm, thuộc tính vai trò | `GrantedAuthority`, ví dụ `ROLE_DEVELOPERS` | `DefaultLdapAuthoritiesPopulator` |
-| Authority post-processing | Tập `GrantedAuthority` có sẵn | Tập authority sau chuẩn hóa/lọc thêm | `GrantedAuthoritiesMapper` |
-| Authorization | `Authentication.getAuthorities()` | Cho phép/từ chối request hay method | `hasRole`, `hasAuthority`, AuthorizationManager |
+| Authentication | Username, password | Authenticated user, DN/attributes | `LdapAuthenticator`, `BindAuthenticator` |
+| Group lookup | Full DN, username | Group entries with matching membership | `LdapAuthoritiesPopulator` |
+| Authority mapping | Group name, role attribute | `GrantedAuthority`, e.g., `ROLE_DEVELOPERS` | `DefaultLdapAuthoritiesPopulator` |
+| Authority post-processing | Existing `GrantedAuthority` set | Normalized/filtered authority set | `GrantedAuthoritiesMapper` |
+| Authorization | `Authentication.getAuthorities()` | Allow/deny request or method | `hasRole`, `hasAuthority`, AuthorizationManager |
 
-**`GrantedAuthority`** là interface của Spring Security, thường hiện thực bằng `SimpleGrantedAuthority`. Nó có `getAuthority()` trả về một chuỗi như `ROLE_DEVELOPERS`, `directory:read` hoặc `document:approve`.
+**`GrantedAuthority`** is a Spring Security interface, commonly implemented by `SimpleGrantedAuthority`. Its `getAuthority()` returns a string such as `ROLE_DEVELOPERS`, `directory:read`, or `document:approve`.
 
-**`ROLE_` là quy ước**, không phải một LDAP object class hoặc thuộc tính mặc định. Spring Security sử dụng prefix này khi gọi `hasRole` (trừ khi ứng dụng có cấu hình prefix khác). Vì vậy, cần thống nhất tên quyền được tạo và tên quyền mà chính sách kiểm tra.
+**`ROLE_` is a convention**, not a default LDAP object class or attribute. Spring Security uses this prefix when calling `hasRole` (unless the application configures a different prefix). Therefore, keep generated authority names consistent with the names checked by your policies.
 
-### 2.1. Đăng nhập thành công không đồng nghĩa được cấp mọi quyền
+### 2.1. Successful Login Does Not Grant Every Permission
 
-Một user có thể bind thành công, nhưng **không nằm trong bất kỳ nhóm được phép nào**. Khi đó `Authentication` vẫn có thể xác thực danh tính, còn một endpoint yêu cầu `hasRole("ADMINS")` phải từ chối.
+A user may bind successfully yet **belong to no permitted groups**. In that case, `Authentication` still authenticates the identity, while an endpoint requiring `hasRole("ADMINS")` must deny access.
 
-Không dùng một role “mặc định” có quyền cao chỉ để tránh tình trạng tài khoản không có nhóm. Nguyên tắc là **deny by default** cho tài nguyên nhạy cảm.
+Never use a privileged "default" role just to work around accounts with no groups. The principle is **deny by default** for sensitive resources.
 
-### 2.2. Spring Data LDAP repository có thay thế authorities populator không?
+### 2.2. Does a Spring Data LDAP Repository Replace the Authorities Populator?
 
-Không. Repository giúp đọc/ghi LDAP entity như `Person` hoặc `Group`; nó **không tự biến kết quả truy vấn nhóm thành authorities của Spring Security**. Có thể tự xây `LdapAuthoritiesPopulator` bằng repository/template nếu schema khác chuẩn, nhưng cần nối logic đó vào **authentication provider** và xác định cách kiểm tra quyền.
+No. Repositories read and write LDAP entities like `Person` or `Group`; they **do not automatically turn group query results into Spring Security authorities**. You can build a custom `LdapAuthoritiesPopulator` using a repository/template if your schema is non-standard, but you must still wire that logic into the **authentication provider** and define how permissions are checked.
 
-## 3. Schema nhóm quyết định filter cần viết
+## 3. Group Schema Determines the Filter to Write
 
-LDAP server có nhiều cách biểu diễn group membership. Không có **một filter duy nhất** áp dụng được cho mọi directory.
+LDAP servers have multiple ways to represent group membership. There is **no single filter** that works across every directory.
 
-| Kiểu nhóm | Attribute thành viên | Giá trị lưu trong nhóm | Filter điển hình |
+| Group type | Membership attribute | Value stored in group | Typical filter |
 | --- | --- | --- | --- |
-| `groupOfNames` | `member` | Full DN người dùng hoặc nhóm | `(&(objectClass=groupOfNames)(member={0}))` |
-| `groupOfUniqueNames` | `uniqueMember` | DN, có thể kèm thành phần unique identifier theo schema | `(&(objectClass=groupOfUniqueNames)(uniqueMember={0}))` |
-| `posixGroup` | `memberUid` | **Username** (không phải full DN) | `(&(objectClass=posixGroup)(memberUid={1}))` |
-| Active Directory `group` | `member` | DN của user/group | `(&(objectClass=group)(member={0}))`, tùy triển khai |
-| AD/user `memberOf` | Thuộc tính trên user do server duy trì | DN nhóm | Có thể dùng cơ chế riêng; không phổ quát |
+| `groupOfNames` | `member` | Full DN of user or group | `(&(objectClass=groupOfNames)(member={0}))` |
+| `groupOfUniqueNames` | `uniqueMember` | DN, optionally with a unique identifier per schema | `(&(objectClass=groupOfUniqueNames)(uniqueMember={0}))` |
+| `posixGroup` | `memberUid` | **Username** (not full DN) | `(&(objectClass=posixGroup)(memberUid={1}))` |
+| Active Directory `group` | `member` | DN of user/group | `(&(objectClass=group)(member={0}))`, implementation-dependent |
+| AD/user `memberOf` | Server-maintained attribute on user | Group DN | May use a dedicated mechanism; not universal |
 
-### 3.1. `groupOfNames`: member là DN
+### 3.1. `groupOfNames`: `member` Holds a DN
 
-Với Lan, group `developers` có:
+For Lan, the `developers` group has:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -147,17 +147,17 @@ cn: developers
 member: uid=lan,ou=people,dc=example,dc=org
 ```
 
-Filter `(member={0})` phải thay `{0}` bằng **full DN** `uid=lan,ou=people,dc=example,dc=org`, không phải chỉ `lan` hoặc `uid=lan`. Server dùng **matching rule của attribute DN** theo schema, không phải phép so sánh String thông thường trong Java.
+The filter `(member={0})` must substitute `{0}` with the **full DN** `uid=lan,ou=people,dc=example,dc=org`, not merely `lan` or `uid=lan`. The server uses the **DN attribute's matching rule** per schema, not standard Java `String` equality.
 
-Schema `groupOfNames` yêu cầu ít nhất một giá trị `member`; không tự tạo một nhóm rỗng bằng cách bỏ hết members nếu directory thực thi schema chuẩn. Muốn hỗ trợ nhóm không có thành viên, phải dùng mô hình/schema được server cho phép.
+The `groupOfNames` schema requires at least one `member` value; do not try to create an empty group by removing all members if the directory enforces the standard schema. To support empty groups, use a model/schema permitted by your server.
 
-### 3.2. `groupOfUniqueNames`: uniqueMember có quy tắc riêng
+### 3.2. `groupOfUniqueNames`: `uniqueMember` Has Its Own Rules
 
-`groupOfUniqueNames` dùng `uniqueMember` thay `member`. Nhiều mô hình thực tế chỉ lưu full DN, nhưng syntax cho phép biểu diễn DN kèm unique identifier tùy cấu hình. Cần kiểm tra schema và dữ liệu thật, không đơn giản đổi tên filter rồi mặc định giống hoàn toàn `member`.
+`groupOfUniqueNames` uses `uniqueMember` instead of `member`. Many practical setups store only full DNs, though the syntax permits a DN paired with a unique identifier depending on configuration. Inspect the real schema and data rather than simply renaming the filter and assuming identical behavior to `member`.
 
-### 3.3. `posixGroup`: memberUid là username
+### 3.3. `posixGroup`: `memberUid` Holds a Username
 
-Ví dụ:
+Example:
 
 ```ldif
 dn: cn=linux-operators,ou=groups,dc=example,dc=org
@@ -167,23 +167,23 @@ gidNumber: 2050
 memberUid: lan
 ```
 
-Ở đây filter phù hợp là `(memberUid={1})`, bởi giá trị `memberUid` là `lan`, không phải DN của Lan. Đối với POSIX group, cần kiểm tra quy tắc `gidNumber`/primary group: membership được biểu diễn bằng thuộc tính chính trên user có thể **không được liệt kê trong `memberUid`**. Nếu ứng dụng coi primary group là quyền, phải bổ sung logic kiểm tra riêng, không suy ra tất cả từ một filter.
+Here the appropriate filter is `(memberUid={1})`, because `memberUid` holds `lan`, not Lan's DN. For POSIX groups, check `gidNumber`/primary group rules: membership represented by the user's primary group attribute might **not be listed in `memberUid`**. If the application treats the primary group as a permission, add dedicated lookup logic instead of assuming one filter covers everything.
 
-### 3.4. Đặc thù Active Directory
+### 3.4. Active Directory Specifics
 
-Microsoft Active Directory có các thuộc tính như `member` và `memberOf`, cũng như cơ chế đặc thù để tính group membership và nested groups. `memberOf` có thể không bao quát **primary group**; một số nhóm có thể được lồng nhiều cấp và việc tính quyền phụ thuộc loại/scope nhóm.
+Microsoft Active Directory includes attributes such as `member` and `memberOf`, as well as specialized mechanisms for computing group memberships and nested groups. `memberOf` may omit the **primary group**; some groups may be nested across many levels and resolution depends on group type and scope.
 
-Không lấy một ví dụ OpenLDAP rồi mặc định `memberOf` được duy trì và đọc được trên mọi directory. Với AD, chọn cách truy vấn phù hợp với **domain, schema, global catalog, quyền đọc, nhóm lồng nhau và chính sách của tổ chức**.
+Do not take an OpenLDAP example and assume `memberOf` is maintained and readable on every directory. With AD, choose a query strategy suited to your **domain, schema, global catalog, read permissions, nested groups, and organizational policy**.
 
-## 4. Cấu hình `DefaultLdapAuthoritiesPopulator`
+## 4. Configuring `DefaultLdapAuthoritiesPopulator`
 
-Đối với `groupOfNames` ở ví dụ, Spring Security có sẵn class:
+For `groupOfNames` in our example, Spring Security provides:
 
 ```java
 org.springframework.security.ldap.userdetails.DefaultLdapAuthoritiesPopulator
 ```
 
-Hợp đồng `LdapAuthoritiesPopulator`:
+The `LdapAuthoritiesPopulator` contract:
 
 ```java
 Collection<? extends GrantedAuthority> getGrantedAuthorities(
@@ -191,29 +191,29 @@ Collection<? extends GrantedAuthority> getGrantedAuthorities(
         String username);
 ```
 
-Spring Security gọi interface này **sau khi người dùng đã được xác thực** và có thông tin entry. Populator tìm nhóm bằng DN và/hoặc username rồi biến các tên role thành authorities.
+Spring Security calls this interface **after the user has been authenticated** and entry data is available. The populator locates groups by DN and/or username and turns role names into authorities.
 
-### 4.1. Các thuộc tính quan trọng
+### 4.1. Key Configuration Properties
 
-| Cấu hình | Giá trị ví dụ | Ý nghĩa |
+| Setting | Example value | Meaning |
 | --- | --- | --- |
-| `groupSearchBase` | `ou=groups` | DN gốc để tìm nhóm, **tương đối với base của ContextSource** |
-| `groupSearchFilter` | `(&(objectClass=groupOfNames)(member={0}))` | Chọn những nhóm có DN người dùng trong `member` |
-| `groupRoleAttribute` | `cn` | Tên attribute của group entry được chuyển thành role |
-| `rolePrefix` | `ROLE_` | Prefix thêm vào role name |
-| `convertToUpperCase` | `true` | Chuẩn hóa `developers` thành `DEVELOPERS` |
-| `searchSubtree` | `false` | Tìm group entry **con trực tiếp** dưới `ou=groups` |
-| `defaultRole` | Không khai báo | Nếu có, thêm một role mặc định cho mọi user; tránh dùng quyền cao |
+| `groupSearchBase` | `ou=groups` | Root DN for searching groups, **relative to the ContextSource's base** |
+| `groupSearchFilter` | `(&(objectClass=groupOfNames)(member={0}))` | Selects groups containing the user's DN in `member` |
+| `groupRoleAttribute` | `cn` | Attribute name on the group entry converted into a role |
+| `rolePrefix` | `ROLE_` | Prefix prepended to the role name |
+| `convertToUpperCase` | `true` | Normalizes `developers` to `DEVELOPERS` |
+| `searchSubtree` | `false` | Searches only **direct children** under `ou=groups` |
+| `defaultRole` | Unset | If set, adds a default role to every user; avoid privileged roles |
 
-Với `groupSearchBase = "ou=groups"`, base của `ContextSource` là `dc=example,dc=org`, search bắt đầu dưới `ou=groups,dc=example,dc=org`. Mặc định `searchSubtree=false`; nếu các nhóm nằm dưới `ou=engineering,ou=groups`, cần cân nhắc bật `true`.
+With `groupSearchBase = "ou=groups"` and a `ContextSource` base of `dc=example,dc=org`, searching starts under `ou=groups,dc=example,dc=org`. By default `searchSubtree=false`; if groups live under `ou=engineering,ou=groups`, consider setting it to `true`.
 
-### 4.2. Hai placeholder trong filter
+### 4.2. Two Placeholders in the Filter
 
-**`{0}` = full DN** người dùng được xác thực.
+**`{0}` = full DN** of the authenticated user.
 
-**`{1}` = username** do ứng dụng dùng trong quá trình đăng nhập.
+**`{1}` = username** used by the application during login.
 
-Ví dụ:
+Example:
 
 ```text
 username = lan
@@ -226,11 +226,11 @@ posixGroup:
 (&(objectClass=posixGroup)(memberUid={1}))
 ```
 
-Không viết `(member={1})` cho entry chứa DN nếu `{1}` chỉ là `lan`; kết quả tra cứu nhóm sẽ sai hoặc rỗng. Cũng không nối chuỗi filter từ input của user: Spring Security dùng filter parameter substitution của thư viện; khi xây filter riêng bằng `LdapTemplate`, phải dùng builder/escaping theo RFC 4515.
+Do not write `(member={1})` for entries storing DNs when `{1}` is just `lan`; group lookup will be wrong or empty. Also never concatenate user input into filters: Spring Security uses library parameter substitution; when building custom filters with `LdapTemplate`, use a builder and RFC 4515 escaping.
 
-### 4.3. Java Config cho Spring Security LDAP
+### 4.3. Java Config for Spring Security LDAP
 
-Ví dụ dưới đây giả định project dùng Spring Security hiện đại (dòng 6.x/7.x có API tương ứng), cấu hình `BaseLdapPathContextSource` của Spring Boot hoặc bean tùy chỉnh đã tồn tại, và base DN là `dc=example,dc=org`:
+The following example assumes a modern Spring Security version (6.x/7.x with the corresponding APIs), an existing Spring Boot `BaseLdapPathContextSource` or custom bean, and base DN `dc=example,dc=org`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -268,7 +268,7 @@ public class LdapAuthorityConfiguration {
         LdapBindAuthenticationManagerFactory factory =
                 new LdapBindAuthenticationManagerFactory(contextSource);
 
-        // Chỉ phù hợp nếu người dùng ở trực tiếp dưới ou=people.
+        // Only suitable if users live directly under ou=people.
         factory.setUserDnPatterns("uid={0},ou=people");
         factory.setLdapAuthoritiesPopulator(authorities);
         return factory.createAuthenticationManager();
@@ -276,19 +276,19 @@ public class LdapAuthorityConfiguration {
 }
 ```
 
-Ý nghĩa luồng:
+Flow summary:
 
-1. Spring Security nhận `username/password`.
-2. `LdapBindAuthenticationManagerFactory` cấu hình cơ chế xác thực bằng LDAP bind với DN theo pattern (trong cấu hình ví dụ).
-3. Sau khi xác thực thành công, `DefaultLdapAuthoritiesPopulator` tìm group entry phù hợp trong `ou=groups`.
-4. Tên `cn` của mỗi nhóm khớp được thêm prefix và chuẩn hóa chữ hoa.
-5. `Authentication.getAuthorities()` chứa các `GrantedAuthority` được tạo ra.
+1. Spring Security receives `username/password`.
+2. `LdapBindAuthenticationManagerFactory` configures authentication via LDAP bind using a DN pattern (in this sample configuration).
+3. Once authentication succeeds, `DefaultLdapAuthoritiesPopulator` searches for matching group entries under `ou=groups`.
+4. Each matching group's `cn` receives the prefix and uppercase normalization.
+5. `Authentication.getAuthorities()` holds the resulting `GrantedAuthority` objects.
 
-**Không được suy ra** rằng `ContextSource` của Spring Data LDAP repository tự động thiết lập Spring Security LDAP authentication: hai framework dùng chung Spring LDAP nhưng có **vai trò và cách cấu hình khác nhau**. Xác minh bean `AuthenticationManager` thực sự được ứng dụng sử dụng.
+**Do not assume** that the `ContextSource` of a Spring Data LDAP repository automatically configures Spring Security LDAP authentication: the two frameworks share Spring LDAP yet have **distinct roles and configurations**. Verify which `AuthenticationManager` bean the application actually uses.
 
-### 4.4. Cấu hình kết nối ở Spring Boot
+### 4.4. Connection Configuration in Spring Boot
 
-Một cấu hình tham khảo cho directory có base ở `dc=example,dc=org`:
+A reference configuration for a directory rooted at `dc=example,dc=org`:
 
 ```yaml
 spring:
@@ -299,13 +299,13 @@ spring:
     password: ${LDAP_READER_PASSWORD}
 ```
 
-`LDAP_READER_PASSWORD` là biến môi trường/secret ngoài source code. Tài khoản đọc cần quyền tìm user/group và các thuộc tính cần thiết; tài khoản xác thực của người dùng được bind riêng theo luồng Spring Security. **LDAPS hoặc StartTLS phải xác minh chứng chỉ và hostname**, không tắt TLS verification để “chạy được ví dụ”.
+`LDAP_READER_PASSWORD` is an external environment variable/secret outside source code. The reader account needs permissions to search users/groups and required attributes; the user's authentication account is bound separately by Spring Security. **LDAPS or StartTLS must verify certificates and hostnames**—never disable TLS verification just to "get the example running".
 
-Cần thêm dependency `spring-security-ldap` bên cạnh Spring LDAP/Data LDAP và cấu hình security web phù hợp phiên bản. Ví dụ có thể thay đổi khi nâng phiên bản Spring Boot/Spring Security; kiểm tra chính xác API và dependency management của dự án.
+Add the `spring-security-ldap` dependency alongside Spring LDAP/Data LDAP and configure web security appropriately for your version. Examples may vary across Spring Boot/Spring Security upgrades; verify exact APIs and dependency management in your project.
 
-## 5. Ánh xạ authority sang quy tắc phân quyền HTTP
+## 5. Mapping Authorities to HTTP Authorization Rules
 
-Sau khi ánh xạ `cn=developers` thành `ROLE_DEVELOPERS`, ta có thể cấu hình:
+After mapping `cn=developers` to `ROLE_DEVELOPERS`, you can configure:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -335,33 +335,33 @@ public class WebSecurityConfiguration {
 }
 ```
 
-Đây là ví dụ **form login** để minh họa authorization, không tự động phù hợp với API stateless. Với REST API dùng session hoặc HTTP Basic/bearer token, chính sách xác thực, CSRF và session cần thiết kế riêng; không vô hiệu hóa CSRF tùy tiện.
+This is a **form login** example to illustrate authorization and is not automatically suitable for stateless APIs. For REST APIs using sessions, HTTP Basic, or bearer tokens, design authentication, CSRF, and session policies explicitly; never disable CSRF casually.
 
-### 5.1. `hasRole` so với `hasAuthority`
+### 5.1. `hasRole` vs. `hasAuthority`
 
-| Authority trong Authentication | Kiểm tra | Kết quả |
+| Authority in Authentication | Check | Result |
 | --- | --- | --- |
-| `ROLE_DEVELOPERS` | `hasRole("DEVELOPERS")` | Cho phép |
-| `ROLE_DEVELOPERS` | `hasAuthority("ROLE_DEVELOPERS")` | Cho phép |
-| `ROLE_DEVELOPERS` | `hasAuthority("DEVELOPERS")` | Không khớp |
-| `ROLE_ADMINS` | `hasRole("ADMINS")` | Cho phép |
-| `ROLE_DEVELOPERS` | `hasRole("ADMINS")` | Không khớp |
+| `ROLE_DEVELOPERS` | `hasRole("DEVELOPERS")` | Allowed |
+| `ROLE_DEVELOPERS` | `hasAuthority("ROLE_DEVELOPERS")` | Allowed |
+| `ROLE_DEVELOPERS` | `hasAuthority("DEVELOPERS")` | Mismatch |
+| `ROLE_ADMINS` | `hasRole("ADMINS")` | Allowed |
+| `ROLE_DEVELOPERS` | `hasRole("ADMINS")` | Mismatch |
 
-Theo quy ước mặc định, `hasRole("ADMINS")` kiểm tra `ROLE_ADMINS`. Không truyền `ROLE_ADMINS` vào `hasRole(...)` nếu đang dùng cấu hình mặc định, vì phương thức nhận tên **role chưa có prefix**. Nếu dùng `hasAuthority("ROLE_ADMINS")`, truyền đầy đủ chuỗi authority.
+By default convention, `hasRole("ADMINS")` checks for `ROLE_ADMINS`. Do not pass `ROLE_ADMINS` into `hasRole(...)` when using the default configuration, as the method expects the **unprefixed role name**. If using `hasAuthority("ROLE_ADMINS")`, pass the full authority string.
 
-Một số hệ thống định nghĩa `GrantedAuthorityDefaults` để đổi role prefix. Khi đó phải xem toàn bộ cấu hình và policy; **không trộn hai quy ước** trong cùng ứng dụng mà không có kế hoạch tương thích.
+Some systems define `GrantedAuthorityDefaults` to customize the role prefix. When doing so, review all configurations and policies; **do not mix two conventions** in the same application without a compatibility plan.
 
-### 5.2. Authority không phải là tên group nguyên văn trong policy
+### 5.2. Authorities Should Not Trust Arbitrary Group Names Literally in Policy
 
-`cn=admins` ở LDAP không đồng nghĩa mọi ứng dụng phải cấp quyền quản trị chỉ vì chuỗi chứa chữ `admins`. Việc ánh xạ group name sang authority là một **ranh giới tin cậy**: chỉ những group nằm trong cây và chính sách đã phê duyệt mới được dùng để cấp quyền.
+`cn=admins` in LDAP does not mean every application must grant admin privileges just because a string says `admins`. Mapping group names to authorities is a **trust boundary**: only groups within approved trees and policies should grant permissions.
 
-Nếu directory cho phép người dùng bình thường **tự tạo hoặc đổi tên group** dưới search base, ứng dụng có thể vô tình cấp quyền cao dựa trên `cn` do người dùng kiểm soát. Cần bảo vệ ACL tại `ou=groups`, xác định nhóm được quản trị bởi ai và cân nhắc mapping theo **allowlist định danh group** thay vì tin bất kỳ tên nào.
+If a directory allows regular users to **create or rename groups** under the search base, the application could inadvertently grant high privileges based on a user-controlled `cn`. Protect ACLs under `ou=groups`, verify who administers groups, and consider mapping via a **group-identifier allowlist** rather than trusting any name.
 
-## 6. GrantedAuthoritiesMapper: chuẩn hóa sau khi tải nhóm
+## 6. GrantedAuthoritiesMapper: Normalizing After Loading Groups
 
-`LdapAuthoritiesPopulator` **tra cứu và tạo** authorities từ LDAP; `GrantedAuthoritiesMapper` **chuyển đổi tập authority đã được tạo** trước khi gắn vào `Authentication`.
+`LdapAuthoritiesPopulator` **looks up and creates** authorities from LDAP; `GrantedAuthoritiesMapper` **transforms the generated authority set** before attaching it to `Authentication`.
 
-Spring Security có `SimpleAuthorityMapper` để chuyển chữ hoa/thường, thêm prefix, và loại trùng sau chuẩn hóa:
+Spring Security provides `SimpleAuthorityMapper` to convert case, add a prefix, and deduplicate after normalization:
 
 ```java
 import org.springframework.security.core.authority.mapping.SimpleAuthorityMapper;
@@ -370,15 +370,15 @@ SimpleAuthorityMapper mapper = new SimpleAuthorityMapper();
 mapper.setConvertToUpperCase(true);
 mapper.setPrefix("ROLE_");
 
-// Có thể gắn mapper vào authentication factory:
+// You can attach the mapper to the authentication factory:
 factory.setAuthoritiesMapper(mapper);
 ```
 
-Đoạn code ở trên minh họa **bên trong phương thức cấu hình factory**, nơi biến `factory` đã được khai báo. Khi áp dụng, chọn **một tầng chuẩn hóa chính**: nếu `DefaultLdapAuthoritiesPopulator` đã thêm `ROLE_` và chuyển hoa, việc lặp lại trong `SimpleAuthorityMapper` thường không cần thiết. Dùng post-processing chủ yếu khi có nhiều nguồn authority hoặc cần quy tắc bổ sung.
+The snippet above illustrates code **inside the factory configuration method**, where `factory` is already declared. In practice, choose **one primary normalization layer**: if `DefaultLdapAuthoritiesPopulator` already adds `ROLE_` and uppercases, repeating it in `SimpleAuthorityMapper` is usually unnecessary. Use post-processing mainly when combining multiple authority sources or applying extra rules.
 
-### 6.1. Ánh xạ bằng allowlist thay vì tin toàn bộ tên nhóm
+### 6.1. Allowlist Mapping Instead of Trusting All Group Names
 
-Đối với ứng dụng có ít role chính thức, có thể chỉ chấp nhận một danh sách authority cho phép:
+For applications with a small set of official roles, you can accept only an explicit list of permitted authorities:
 
 ```java
 import java.util.Set;
@@ -400,34 +400,34 @@ GrantedAuthoritiesMapper allowedRoles = source -> {
 factory.setAuthoritiesMapper(allowedRoles);
 ```
 
-Khi có thêm role hợp lệ, cấu hình allowlist phải được cập nhật có kiểm soát. Ví dụ này chặn các authority không nằm trong danh sách; **nó không chứng minh** group `admins` là đáng tin nếu một user không được phép có thể tự sửa membership của group đó. Phải kết hợp **ACL phía LDAP** với chính sách ánh xạ phía ứng dụng.
+When adding a new valid role, update the allowlist under controlled review. This example blocks authorities outside the list; **it does not prove** that the `admins` group itself is trustworthy if an unauthorized user can edit that group's membership. Pair **LDAP-side ACLs** with application-side mapping policies.
 
-Nếu cần map tên nhóm tổ chức như `cn=backend-team` thành một quyền nghiệp vụ riêng như `project:read`, nên có một bảng mapping **tường minh** thay vì ghép prefix theo mọi tên nhóm. Điều này giúp tránh việc thay đổi tên group vô tình làm thay đổi quyền.
+If you need to map organizational group names like `cn=backend-team` to a specific business permission such as `project:read`, use an **explicit mapping table** rather than mechanically prefixing every group name. This prevents group renames from accidentally changing permissions.
 
-### 6.2. Dùng `setDefaultRole` rất thận trọng
+### 6.2. Use `setDefaultRole` with Extreme Caution
 
-`DefaultLdapAuthoritiesPopulator` có `setDefaultRole(...)` để gán role cho tất cả user mà nó xử lý. Đây không phải cách chữa lỗi search group: nếu filter/base sai, thêm `ROLE_ADMINS` mặc định là **lỗi phân quyền nghiêm trọng**.
+`DefaultLdapAuthoritiesPopulator` offers `setDefaultRole(...)` to assign a role to every user it processes. This is not a fix for broken group searches: if your filter or base is wrong, adding a default `ROLE_ADMINS` is a **critical authorization vulnerability**.
 
-Chỉ dùng default role nếu sản phẩm thật sự quy định mọi user **đã xác thực** được phép thực hiện một tập thao tác tối thiểu, và role đó không có đặc quyền cao. Ưu tiên kiểm tra `authenticated()` khi chỉ muốn yêu cầu người dùng đăng nhập.
+Only use a default role if the product genuinely grants every **authenticated** user a minimal set of actions, and that role carries no elevated privileges. Prefer `authenticated()` checks when you simply want to require login.
 
-## 7. Nhóm trực tiếp và nhóm lồng nhau
+## 7. Direct Groups vs. Nested Groups
 
-Giả sử:
+Suppose:
 
 ```text
 uid=lan
-   │ member của
+   │ member of
    ▼
 cn=developers
-   │ member của
+   │ member of
    ▼
 cn=engineering
-   │ member của
+   │ member of
    ▼
 cn=all-staff
 ```
 
-Với `groupOfNames`, entry `engineering` có thể chứa:
+With `groupOfNames`, the `engineering` entry may contain:
 
 ```ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -436,41 +436,41 @@ cn: engineering
 member: cn=developers,ou=groups,dc=example,dc=org
 ```
 
-Khi filter tìm **nhóm chứa DN người dùng trực tiếp**:
+When the filter looks for **groups directly containing the user's DN**:
 
 ```ldap
 (&(objectClass=groupOfNames)(member=uid=lan,ou=people,dc=example,dc=org))
 ```
 
-nó sẽ khớp `developers`, nhưng **không tự khớp `engineering`** nếu `engineering` chỉ chứa DN của group `developers`. Search scope `SUBTREE` của LDAP chỉ mở rộng **vùng tìm entry trong cây**, **không** có nghĩa tự đi theo chuỗi membership lồng nhau.
+it will match `developers`, but **will not automatically match `engineering`** if `engineering` only contains the DN of the `developers` group. LDAP's `SUBTREE` search scope only expands **where entries are searched in the tree**; it does **not** follow nested membership chains.
 
-### 7.1. Khi cần quyền từ nested groups
+### 7.1. When Authorities Are Needed from Nested Groups
 
-Spring Security LDAP có **`NestedLdapAuthoritiesPopulator`** có khả năng tìm các nhóm tĩnh được lồng nhau theo cách đệ quy. Khi chọn cơ chế này cần kiểm tra:
+Spring Security LDAP includes **`NestedLdapAuthoritiesPopulator`**, which can recursively resolve static nested groups. When choosing this mechanism, check:
 
-- Schema có biểu diễn **group là member của group** không?
-- Directory có giới hạn độ sâu, vòng lặp hoặc dữ liệu membership hỏng không?
-- Hệ thống có nhóm lớn/nhiều cấp làm truy vấn phát sinh nhiều lần không?
-- Có policy chỉ chấp nhận một số loại nhóm hoặc nhánh nhất định không?
-- Có kiểm thử đúng việc cấp quyền gián tiếp và trường hợp không được cấp không?
+- Does the schema represent **a group as a member of another group**?
+- Does the directory have depth limits, cycles, or corrupt membership data?
+- Does the system have large/deeply nested groups that multiply query counts?
+- Is there a policy restricting to specific group types or branches?
+- Are both indirect grants and non-grants thoroughly tested?
 
-Một số sản phẩm LDAP, đặc biệt AD, có extension riêng cho tìm membership đệ quy. Đây là **tính năng vendor**, không phải filter LDAP chuẩn dùng chung mọi server. Không tự thay `DefaultLdapAuthoritiesPopulator` bằng một tìm kiếm đệ quy chưa được kiểm soát vì có thể tạo quyền rộng hơn mong muốn.
+Some LDAP products, notably AD, offer proprietary extensions for recursive membership queries. These are **vendor features**, not standard LDAP filters portable across all servers. Do not replace `DefaultLdapAuthoritiesPopulator` with an unconstrained recursive search that could grant broader permissions than intended.
 
-### 7.2. Tránh vòng lặp
+### 7.2. Avoiding Cycles
 
-Nếu group A chứa group B, group B lại chứa group A, truy vấn đệ quy tùy chỉnh phải có:
+If group A contains group B and group B contains group A, a custom recursive query must enforce:
 
-- Tập DN đã thăm (visited set).
-- Giới hạn độ sâu và số entry tối đa.
-- Kiểm soát timeout.
-- Phương án khi gặp referral/partial result.
-- Kết quả **không cấp thêm role tùy ý** khi không thể xác nhận membership.
+- A visited DN set.
+- Maximum depth and maximum entry limits.
+- Timeout controls.
+- Handling for referrals and partial results.
+- Behavior that **never grants extra roles arbitrarily** when membership cannot be confirmed.
 
-Khi dùng implementation có sẵn, vẫn phải xác minh hành vi trên directory thật; đừng coi recursion là bằng chứng đủ để cấp quyền.
+Even when using a built-in implementation, verify behavior against a real directory; never treat recursion alone as sufficient proof to grant permissions.
 
-## 8. Kiểm chứng filter trước khi cấu hình phân quyền
+## 8. Verifying Filters Before Configuring Authorization
 
-Trong môi trường thử nghiệm, có thể đối chiếu group search bằng `ldapsearch`:
+In a test environment, you can verify the group search using `ldapsearch`:
 
 ```bash
 ldapsearch -x \
@@ -481,22 +481,22 @@ ldapsearch -x \
   dn cn member
 ```
 
-Lệnh này là ví dụ cho **directory test có quyền đọc phù hợp**. `-W` hỏi mật khẩu tương tác thay vì đặt password trực tiếp trong command line. Với môi trường dùng SASL/LDAPS hoặc chính sách bảo mật khác, chọn phương thức bind hợp lệ.
+This command illustrates a **test directory with appropriate read permissions**. `-W` prompts interactively for the password instead of putting it on the command line. For environments using SASL/LDAPS or different security policies, select a valid bind method.
 
-Kết quả mong đợi: entry `cn=developers,ou=groups,...`. Nếu không có kết quả, cần kiểm tra:
+Expected output: the `cn=developers,ou=groups,...` entry. If no results return, check:
 
-1. Entry nhóm có tồn tại ở đúng OU không?
-2. `objectClass` của group có phải `groupOfNames` không?
-3. `member` có chứa **DN đầy đủ** người dùng đúng tên hiện tại không?
-4. Principal đọc có quyền nhìn thấy `member` và `cn` không?
-5. Search scope `ONELEVEL` có bỏ sót nhóm trong OU con không?
-6. Query có trỏ đúng directory/naming context không?
+1. Does the group entry exist in the expected OU?
+2. Is the group's `objectClass` actually `groupOfNames`?
+3. Does `member` contain the user's **full DN** under its current name?
+4. Does the reading principal have permission to see `member` and `cn`?
+5. Is `ONELEVEL` search scope missing groups in sub-OUs?
+6. Is the query pointing to the right directory/naming context?
 
-Đừng tự thêm một role vào code để “bù” cho truy vấn group sai: phải sửa cấu hình hoặc dữ liệu ở đúng tầng.
+Never hardcode a role in code to "compensate" for a broken group query: fix the configuration or data at the proper layer.
 
-### 8.1. Truy vấn chẩn đoán bằng `LdapTemplate`
+### 8.1. Diagnostic Query Using `LdapTemplate`
 
-Nếu cần kiểm tra kết quả nhóm riêng (không phải thay luôn cấu hình Spring Security), có thể dùng:
+If you need to inspect group results independently (not to replace Spring Security's configuration), you can use:
 
 ```java
 import java.util.List;
@@ -521,114 +521,114 @@ public List<String> groupNamesForDn(
 }
 ```
 
-`.is(fullUserDn)` xây equality filter và escape các ký tự cần thiết theo cú pháp filter. **DN có quy tắc escape riêng khi tạo**, khác escaping trong filter; ở đây full DN được dùng như **giá trị thuộc tính `member`**.
+`.is(fullUserDn)` builds an equality filter and escapes special characters per filter syntax. **DNs have their own escaping rules when constructed**, distinct from filter escaping; here the full DN is used as the **value of the `member` attribute**.
 
-Mẫu code minh họa đường chẩn đoán; trong ứng dụng thật, cần kiểm tra `cn` thiếu/đa trị, giới hạn kết quả và tránh công khai membership qua API không có authorization.
+This snippet illustrates a diagnostic query; in a real application, handle missing or multi-valued `cn` attributes, bound result sizes, and avoid exposing memberships through unauthorized APIs.
 
-## 9. Hiệu năng của tra cứu nhóm và ảnh hưởng tới đăng nhập
+## 9. Group Lookup Performance and Impact on Login
 
-Vì group lookup có thể thực hiện mỗi lần người dùng xác thực, filter kém chọn lọc hoặc search base rộng có thể làm tăng đáng kể thời gian đăng nhập.
+Because group lookup may run every time a user authenticates, a poorly selective filter or overly broad search base can noticeably increase login latency.
 
-| Vấn đề | Cách xem xét |
+| Issue | What to examine |
 | --- | --- |
-| Quét toàn bộ directory để tìm nhóm | Dùng `groupSearchBase` hẹp, ví dụ `ou=groups` |
-| Search scope `SUBTREE` trên cây nhóm lớn | Chỉ bật nếu group thực sự ở OU con |
-| Filter không phù hợp schema | Chọn `member`, `uniqueMember` hoặc `memberUid` chính xác |
-| Tra cứu `member={0}` chậm | Xem xét equality index của attribute `member` ở server (tùy backend) |
-| Nested group nhiều cấp | Đo số truy vấn, chiều sâu, kích thước tập group và các vòng lặp |
-| Group search trả nhiều attributes | Chỉ yêu cầu những thuộc tính cần ánh xạ, nếu API/cấu hình cho phép |
-| Kết nối LDAP thường xuyên bị mở mới | Xem xét pool/context hợp lệ nhưng không dùng chung trạng thái bind người dùng |
+| Scanning the entire directory for groups | Use a narrow `groupSearchBase`, e.g., `ou=groups` |
+| `SUBTREE` search scope on a large group tree | Enable only if groups truly live in sub-OUs |
+| Filter mismatched with schema | Choose the exact `member`, `uniqueMember`, or `memberUid` attribute |
+| Slow `member={0}` lookup | Check server-side equality indexing on the `member` attribute (backend-dependent) |
+| Multi-level nested groups | Measure query count, depth, group set size, and cycles |
+| Group search returns excessive attributes | Request only the attributes needed for mapping, if supported by API/config |
+| LDAP connections frequently opened anew | Evaluate valid pooling/contexts without sharing user bind state |
 
-**Pool không khắc phục filter sai**; index không giải quyết việc gán nhầm role. Hãy đo cả tính **đúng** của tập authority và độ trễ p50/p95/p99 trên directory test có dữ liệu gần thực tế.
+**Pooling does not fix a bad filter**; indexes do not fix wrong role assignments. Measure both **correctness** of the authority set and p50/p95/p99 latency on a test directory with realistic data.
 
-### 9.1. Tránh pooling context của người dùng khác nhau
+### 9.1. Avoid Pooling Contexts Across Different Users
 
-Spring LDAP và Spring Security có thể sử dụng service account để tìm nhóm, trong khi **bind authentication** dùng credential của từng người dùng. Nếu một pool context thông thường được gắn vào `AuthenticationSource` thay đổi principal theo request, có nguy cơ tái sử dụng context với danh tính không phù hợp. Không tùy tiện pool context xác thực động; dùng cấu hình được Spring Security hỗ trợ và tách đường đọc nhóm bằng service account ổn định khi cần.
+Spring LDAP and Spring Security may use a service account to search groups while **bind authentication** uses each user's credentials. If a generic context pool is attached to an `AuthenticationSource` that varies the principal per request, you risk reusing a context under the wrong identity. Do not arbitrarily pool dynamic authentication contexts; use configurations supported by Spring Security and separate group reading onto a stable service account when appropriate.
 
-## 10. An toàn: đừng để tên nhóm trở thành lỗ hổng cấp quyền
+## 10. Safety: Do Not Let Group Names Become a Privilege Escalation Hole
 
-### 10.1. Kiểm soát ACL và nguồn sự thật
+### 10.1. Controlling ACLs and Sources of Truth
 
-Nếu người dùng có thể tạo group `cn=admins` hoặc tự thêm DN của mình vào `member` dưới một OU mà ứng dụng search, việc ánh xạ thẳng `cn=admins` thành `ROLE_ADMINS` sẽ cấp quyền ngoài ý muốn.
+If a user can create a `cn=admins` group or add their own DN to `member` under an OU searched by the application, mapping `cn=admins` straight to `ROLE_ADMINS` grants unintended privileges.
 
-Giảm thiểu rủi ro:
+Mitigations:
 
-- **Chặn user tự sửa** các group cấp quyền ở LDAP; chỉ cấp quyền cho quy trình quản trị được phê duyệt.
-- **Giới hạn groupSearchBase** vào nhánh chứa các nhóm đáng tin cậy.
-- Xác minh **objectClass** và attribute role trước khi ánh xạ.
-- Có thể dùng mapping **allowlist** từ group DN cụ thể sang permission ứng dụng thay vì coi mọi tên nhóm là role.
-- Không tin một giá trị `memberOf` do client gửi lên hoặc thuộc tính do người dùng tự sửa.
-- Không cấp `ROLE_ADMINS` mặc định và không tự hợp thức hóa một group search thất bại bằng role đặc quyền.
+- **Block users from editing** authorization groups in LDAP; restrict edits to approved administrative workflows.
+- **Constrain `groupSearchBase`** to the branch containing trusted groups.
+- Verify the **objectClass** and role attribute before mapping.
+- Consider an **allowlist** mapping specific group DNs to application permissions instead of treating every group name as a role.
+- Never trust a client-supplied `memberOf` value or user-editable attributes.
+- Never grant `ROLE_ADMINS` by default and never substitute a privileged role when a group search fails.
 
-### 10.2. Fail closed khi directory không sẵn sàng
+### 10.2. Fail Closed When the Directory Is Unavailable
 
-Đừng đánh đồng:
+Do not conflate these cases:
 
-| Tình huống | Cách hiểu |
+| Situation | Interpretation |
 | --- | --- |
-| Authenticated, group search trả danh sách rỗng | Có thể không có group khớp, hoặc query/ACL sai; không đủ quyền cho endpoint yêu cầu role |
-| Group search ném lỗi kết nối/timeout | Không thể xác minh quyền; không nên cấp quyền đặc quyền dựa trên dữ liệu thiếu |
-| User bind thất bại | Authentication thất bại, không đến bước cấp quyền |
-| Group membership thay đổi sau khi login | Authority trong session/token có thể chưa được cập nhật |
+| Authenticated, group search returns empty list | Either no matching groups or wrong query/ACL; insufficient permission for role-protected endpoints |
+| Group search throws connection/timeout error | Permissions cannot be verified; never grant privileged access on incomplete data |
+| User bind fails | Authentication failed; never reaches authorization grant step |
+| Group membership changes after login | Authorities in session/token may still be stale |
 
-Cấu hình ứng dụng cần xử lý lỗi truy vấn theo hướng **không cấp thêm quyền khi không thể xác minh**. Có thể chặn đăng nhập hoặc chặn endpoint phụ thuộc role, tùy chính sách. Đừng tự bỏ qua exception tra cứu nhóm rồi giữ các quyền nguy hiểm từ lần đăng nhập trước.
+Application configuration must handle query errors by **never granting extra permissions when verification fails**. Either block login or deny role-dependent endpoints, per policy. Never swallow group-lookup exceptions and retain dangerous permissions from an earlier login.
 
-### 10.3. Bảo vệ filter và dữ liệu trong log
+### 10.3. Protecting Filters and Sensitive Data in Logs
 
-Đừng ghi password, raw LDAP filter chứa định danh cá nhân, danh sách membership nhạy cảm hoặc toàn bộ DN vào log/tracing tags khi không có chính sách cho phép. Ghi loại thao tác, nhóm lỗi, thời gian xử lý và correlation ID được quản lý thay thế. Dùng LDAPS/StartTLS với xác thực máy chủ và phân quyền tối thiểu cho tài khoản đọc nhóm.
+Do not write passwords, raw LDAP filters containing personal identifiers, sensitive membership lists, or full DNs into logs/tracing tags unless permitted by policy. Log operation types, error categories, latencies, and managed correlation IDs instead. Use LDAPS/StartTLS with server verification and least-privilege permissions for the group-reading account.
 
-## 11. Thay đổi nhóm có hiệu lực khi nào?
+## 11. When Do Group Changes Take Effect?
 
-Khi Spring Security xác thực người dùng và nạp authorities, danh sách đó thường được giữ trong đối tượng `Authentication`. Trong ứng dụng stateful, nó có thể nằm trong **session/SecurityContext**. Với token như JWT, role được nhúng trong token có thể tồn tại tới khi token hết hạn hoặc bị thu hồi theo thiết kế.
+When Spring Security authenticates a user and loads authorities, that list is typically stored inside the `Authentication` object. In stateful applications, it may live in the **session/SecurityContext**. With tokens like JWTs, roles embedded in the token may persist until the token expires or is revoked by design.
 
-Ví dụ:
+Example:
 
 ```text
-09:00: Lan login, thuộc group developers
+09:00: Lan logs in, member of group developers
        → Authentication authorities = [ROLE_DEVELOPERS]
 
-09:10: Admin xóa Lan khỏi member của developers ở LDAP
+09:10: Admin removes Lan from developers' member in LDAP
 
-09:11: Lan vẫn giữ session hoặc token cũ
-       → Chưa chắc quyền đã mất ngay nếu không reload/revoke
+09:11: Lan still holds the old session or token
+       → Permissions are not guaranteed to vanish immediately without reload/revoke
 ```
 
-Do đó cần xác định chính sách **freshness**:
+Therefore, define a **freshness** policy:
 
-- Tải lại authorities mỗi lần login, mỗi request hay theo TTL/cache?
-- Khi thu hồi quyền, có cơ chế vô hiệu session/token hay sự kiện đồng bộ không?
-- Cache membership tồn tại bao lâu, ai có thể invalidate?
-- Khi directory replication bị trễ, các instance ứng dụng có thể nhìn thấy role khác nhau không?
+- Reload authorities on every login, every request, or via TTL/cache?
+- When revoking access, is there session/token invalidation or a sync event?
+- How long are memberships cached, and who can invalidate them?
+- During directory replication lag, might different app instances see different roles?
 
-**Không mặc định “xóa membership ở LDAP là mọi request ngay lập tức mất quyền”**. Đây là quyết định kiến trúc xác thực, session/token và thời gian đồng bộ.
+**Never assume "removing membership in LDAP immediately revokes access on all requests"**. This is an architectural decision involving authentication, sessions/tokens, and synchronization timing.
 
-### 11.1. Khi user DN đổi do Modify DN
+### 11.1. When a User DN Changes Due to Modify DN
 
-Nếu người dùng chuyển từ `ou=people` sang `ou=staff` và group chứa DN cũ:
+If a user moves from `ou=people` to `ou=staff` while a group still holds the old DN:
 
 ```text
 member: uid=lan,ou=people,dc=example,dc=org
 ```
 
-thì filter `(member={0})` với **DN mới** có thể không còn tìm thấy group. Một số directory có plugin tự cập nhật DN tham chiếu, nhưng không được giả định là mặc định. Kiểm tra rename/move, group membership và nơi repository/authenticator tìm user; cấu hình `userDnPatterns("uid={0},ou=people")` cũng cần thay đổi nếu user đã rời OU đó.
+then the `(member={0})` filter using the **new DN** may no longer find the group. Some directories have plugins that automatically update referenced DNs, though you must not assume that by default. Verify renames/moves, group memberships, and where repositories/authenticators search for users; `userDnPatterns("uid={0},ou=people")` will also need updating if users leave that OU.
 
-## 12. Kiểm thử từ nhóm LDAP đến quyền Spring Security
+## 12. Testing from LDAP Groups to Spring Security Authorities
 
-### 12.1. Bộ dữ liệu test
+### 12.1. Test Dataset
 
-Chuẩn bị một directory test hoặc LDAP server nhúng với:
+Prepare a test directory or embedded LDAP server with:
 
-| User | DN | Membership | Kết quả dự kiến |
+| User | DN | Membership | Expected result |
 | --- | --- | --- | --- |
 | Lan | `uid=lan,ou=people,...` | `developers` | `ROLE_DEVELOPERS` |
 | Minh | `uid=minh,ou=people,...` | `admins` | `ROLE_ADMINS` |
-| Mai | `uid=mai,ou=people,...` | Không thuộc nhóm được search | Không có role từ group lookup |
+| Mai | `uid=mai,ou=people,...` | Not in any searched group | No roles from group lookup |
 
-Với schema `groupOfNames`, dùng nhóm chứa ít nhất một member hợp lệ. Thiết lập password test qua cơ chế của directory nhúng hoặc bootstrap an toàn; không sử dụng tài khoản thật.
+With `groupOfNames`, ensure groups contain at least one valid member. Provision test passwords via the embedded directory or secure bootstrap; never use real accounts.
 
-### 12.2. Unit test cho ánh xạ quyền
+### 12.2. Unit Testing Authority Mapping
 
-Có thể kiểm thử hậu xử lý authority độc lập với LDAP server:
+Authority post-processing can be tested independently of an LDAP server:
 
 ```java
 import java.util.List;
@@ -653,11 +653,11 @@ if (!result.equals(Set.of("ROLE_DEVELOPERS", "ROLE_ADMINS"))) {
 }
 ```
 
-Đây là unit test **cách chuẩn hóa chuỗi authority**, không chứng minh group search đúng. Phải có **integration test** để kiểm chứng LDAP `member`/`cn` và authentication flow.
+This is a unit test of **authority string normalization**; it does not prove group search works. An **integration test** is required to verify LDAP `member`/`cn` lookup and the authentication flow.
 
-### 12.3. Integration test cho AuthenticationManager
+### 12.3. Integration Testing AuthenticationManager
 
-Giả sử có bean `AuthenticationManager` đã cấu hình và test credentials được cấp từ nguồn an toàn:
+Assuming a configured `AuthenticationManager` bean and test credentials provided from a secure source:
 
 ```java
 import java.util.Set;
@@ -681,104 +681,104 @@ if (!authenticated.isAuthenticated()
 }
 ```
 
-Kỳ vọng Lan đăng nhập đúng sẽ có `ROLE_DEVELOPERS`, **không có `ROLE_ADMINS`**. Test này cần LDAP server test, user bind thành công và quyền đọc group cho populator.
+Expectation: Lan logging in properly receives `ROLE_DEVELOPERS` and **not `ROLE_ADMINS`**. This test requires a test LDAP server, a successful user bind, and group read permissions for the populator.
 
-### 12.4. Test endpoint và trường hợp âm tính
+### 12.4. Testing Endpoints and Negative Cases
 
-Với rule:
+With the rules:
 
 ```java
 .requestMatchers("/dev/**").hasRole("DEVELOPERS")
 .requestMatchers("/admin/**").hasRole("ADMINS")
 ```
 
-Hãy kiểm tra:
+Verify:
 
-1. Lan đăng nhập đúng → truy cập `/dev/reports` được phép; `/admin/users` bị từ chối.
-2. Minh đăng nhập đúng → `/admin/users` được phép theo rule ví dụ.
-3. Mai đăng nhập đúng nhưng không có group phù hợp → hai endpoint trên bị từ chối.
-4. Password sai → authentication thất bại, **không có bước cấp role thành công**.
-5. Sửa `groupSearchFilter` sang attribute sai → Lan mất quyền; test phát hiện lỗi cấu hình.
-6. Đặt groups dưới OU con → `searchSubtree=false` bỏ sót; `true` chỉ dùng khi chính sách cho phép quét subtree.
-7. Group name viết khác chữ hoa/thường → kiểm tra `convertToUpperCase` và policy.
-8. Ngắt LDAP server khi đọc group → xác minh hệ thống **không tự cấp quyền đặc quyền**.
-9. Xóa membership sau khi login → kiểm tra chính sách làm mới session/token.
-10. Đổi DN của user nhưng không cập nhật `member` → kiểm tra membership và khả năng login/search.
-11. Dùng principal đọc group thiếu quyền ACL → test không coi “không đọc thấy” là “không tồn tại” một cách thiếu chẩn đoán.
-12. Thử nested group → kiểm tra role trực tiếp và gián tiếp theo chiến lược đã chọn.
+1. Lan logs in validly → `/dev/reports` is allowed; `/admin/users` is denied.
+2. Minh logs in validly → `/admin/users` is allowed per example rules.
+3. Mai logs in validly without matching groups → both endpoints above are denied.
+4. Wrong password → authentication fails, **with no role-granting step succeeding**.
+5. Change `groupSearchFilter` to a wrong attribute → Lan loses access; test catches the misconfiguration.
+6. Place groups in a sub-OU → `searchSubtree=false` misses them; enable `true` only when policy permits subtree scanning.
+7. Group names with mixed casing → verify `convertToUpperCase` and policy.
+8. Shut down LDAP server during group read → verify the system **does not grant privileged roles**.
+9. Remove membership after login → verify session/token refresh policy.
+10. Change user DN without updating `member` → check membership and login/search behavior.
+11. Use a group-reading principal missing ACL permissions → test does not silently treat "unreadable" as "non-existent" without diagnostics.
+12. Test nested groups → verify direct and indirect roles per chosen strategy.
 
-Không nên chỉ mock Spring Security bằng `@WithMockUser(roles = "ADMINS")` rồi kết luận LDAP group mapping đúng: mock đó **bỏ qua LDAP**, chỉ xác minh lớp kiểm tra authorization. Cần cả integration test với directory thực/nhúng.
+Do not rely solely on `@WithMockUser(roles = "ADMINS")` to conclude LDAP group mapping works: that mock **bypasses LDAP** and only exercises the authorization rule layer. You also need integration tests against a real or embedded directory.
 
-## 13. Các lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Login thành công nhưng không có role | Group search sai base/scope/filter hoặc ACL che giấu | Kiểm tra `groupSearchBase`, `member`, returned attributes |
-| Nhóm dùng `memberUid` nhưng filter `member={0}` | Dùng schema POSIX với filter DN | Đổi sang `memberUid={1}` khi phù hợp |
-| Nhóm `groupOfUniqueNames` không được tìm thấy | Dùng `member` thay `uniqueMember` | Kiểm tra objectClass và filter |
-| `hasRole("DEVELOPERS")` luôn từ chối | Authority thực là `DEVELOPERS`, `ROLE_DEVELOPER` hoặc khác case | In/kiểm tra tên authority trong test được kiểm soát |
-| Bị thêm prefix sai | Chạy nhiều mapper với quy tắc không nhất quán | Đồng bộ prefix/uppercase một tầng |
-| User ở OU con không được xác thực | `userDnPatterns` chỉ áp dụng OU trực tiếp | Dùng user search theo cấu trúc thực tế |
-| Group ở OU con không được xét | `searchSubtree=false` | Cân nhắc subtree search nếu được phép |
-| Nested group không mang lại quyền | Populator mặc định chỉ tìm member trực tiếp | Dùng cơ chế nested group được hỗ trợ và kiểm thử |
-| AD primary group bị bỏ sót | Phụ thuộc `memberOf`/`member` thông thường | Xác minh mô hình AD và xử lý primary group |
-| Group search rất chậm | Search base rộng, filter/index không phù hợp | Đo server query, thu hẹp vùng và kiểm tra index |
-| User tự có quyền ADMIN sau khi tạo group | Tên group dưới nhánh search do user sửa được | Sửa ACL/group trust policy và allowlist |
-| Thu hồi membership nhưng session vẫn có quyền | Authority được cache lúc login hoặc trong JWT | Thiết kế refresh/revoke/TTL |
-| Đổi DN làm mất group | `member` còn trỏ DN cũ | Kiểm tra Modify DN và chính sách cập nhật tham chiếu |
-| Directory lỗi nhưng app vẫn cấp role | Có fallback/default role quá mạnh | Fail closed, theo dõi lỗi group lookup |
+| Login succeeds but user has no roles | Wrong group search base/scope/filter, or hidden by ACL | Check `groupSearchBase`, `member`, returned attributes |
+| Group uses `memberUid` but filter is `member={0}` | POSIX schema paired with DN filter | Switch to `memberUid={1}` where appropriate |
+| `groupOfUniqueNames` group not found | Used `member` instead of `uniqueMember` | Check `objectClass` and filter |
+| `hasRole("DEVELOPERS")` always denies | Actual authority is `DEVELOPERS`, `ROLE_DEVELOPER`, or wrong case | Inspect authority names in a controlled test |
+| Wrong prefix added | Multiple mappers running with conflicting rules | Align prefix/uppercase in a single layer |
+| Users in sub-OUs cannot authenticate | `userDnPatterns` applies only to direct OU | Use user search matching actual structure |
+| Groups in sub-OUs are ignored | `searchSubtree=false` | Consider subtree search if permitted |
+| Nested groups grant no roles | Default populator only checks direct members | Use a supported nested-group mechanism and test |
+| AD primary group is missed | Relying solely on standard `memberOf`/`member` | Verify AD model and handle primary group |
+| Group search is very slow | Broad search base, unindexed filter | Measure server queries, narrow scope, check indexes |
+| User gains ADMIN role after creating a group | User-editable groups under searched branch | Fix ACLs, group trust policy, and allowlist |
+| Membership revoked but session keeps role | Authorities cached at login or in JWT | Implement refresh/revoke/TTL |
+| DN change loses group membership | `member` still points to old DN | Check Modify DN and reference-update policy |
+| Directory errors yet app still grants role | Overly permissive fallback/default role | Fail closed and monitor group lookup errors |
 
-## 14. Câu hỏi tự luyện
+## 14. Practice Questions
 
-**Câu 1.** User Lan có DN `uid=lan,ou=people,dc=example,dc=org`, group `developers` dùng `member` lưu DN. Filter nào nên dùng và `{0}` được thay bằng gì?
+**Question 1.** User Lan has DN `uid=lan,ou=people,dc=example,dc=org`, and group `developers` uses `member` storing DNs. Which filter should be used, and what replaces `{0}`?
 
-*Đáp án gợi ý:* `(member={0})` hoặc filter kết hợp `objectClass=groupOfNames`; `{0}` là **full DN**, không phải username.
+*Suggested answer:* `(member={0})` or a filter combined with `objectClass=groupOfNames`; `{0}` is the **full DN**, not the username.
 
-**Câu 2.** Group POSIX dùng `memberUid: lan`. Nên dùng placeholder nào?
+**Question 2.** A POSIX group uses `memberUid: lan`. Which placeholder should be used?
 
-*Đáp án gợi ý:* `{1}` đại diện username, nên filter là `(memberUid={1})` nếu phù hợp schema/group policy.
+*Suggested answer:* `{1}` represents the username, so the filter is `(memberUid={1})` when matching schema and group policy.
 
-**Câu 3.** Directory trả group `cn=developers`. Với `rolePrefix=ROLE_` và `convertToUpperCase=true`, authority mặc định sẽ là gì?
+**Question 3.** The directory returns group `cn=developers`. With `rolePrefix=ROLE_` and `convertToUpperCase=true`, what will the default authority be?
 
-*Đáp án gợi ý:* `ROLE_DEVELOPERS`. `hasRole("DEVELOPERS")` sẽ khớp theo prefix mặc định.
+*Suggested answer:* `ROLE_DEVELOPERS`. `hasRole("DEVELOPERS")` will match using the default prefix.
 
-**Câu 4.** User có `ROLE_DEVELOPERS` nhưng không có `ROLE_ADMINS`. `hasAuthority("ROLE_ADMINS")` có cho phép không?
+**Question 4.** A user has `ROLE_DEVELOPERS` but not `ROLE_ADMINS`. Does `hasAuthority("ROLE_ADMINS")` allow access?
 
-*Đáp án gợi ý:* Không. Xác thực danh tính không có nghĩa sở hữu mọi quyền.
+*Suggested answer:* No. Authenticating an identity does not mean possessing every permission.
 
-**Câu 5.** `cn=engineering` chứa group `cn=developers`, còn Lan chỉ nằm trong developers. Vì sao filter `member={0}` không trả engineering?
+**Question 5.** `cn=engineering` contains group `cn=developers`, while Lan is only in `developers`. Why doesn't filter `member={0}` return `engineering`?
 
-*Đáp án gợi ý:* Filter tìm membership **trực tiếp**; engineering chứa DN nhóm chứ không chứa DN người dùng. Cần nested group strategy nếu yêu cầu.
+*Suggested answer:* The filter looks for **direct** membership; `engineering` holds the group's DN rather than the user's DN. A nested-group strategy is required if inherited roles are needed.
 
-**Câu 6.** Tại sao đổi `searchSubtree=false` sang `true` không đồng nghĩa hỗ trợ nested groups?
+**Question 6.** Why doesn't changing `searchSubtree=false` to `true` automatically enable nested groups?
 
-*Đáp án gợi ý:* Subtree chỉ mở rộng **vị trí tìm group entry trong DIT**, không tự đi đệ quy theo thuộc tính membership.
+*Suggested answer:* Subtree search only expands **where group entries are searched in the DIT**; it does not recursively traverse membership attributes.
 
-**Câu 7.** Nếu user có thể tự sửa `member` của group `admins`, rủi ro là gì?
+**Question 7.** If a user can edit `member` on the `admins` group, what is the risk?
 
-*Đáp án gợi ý:* User có thể tự thêm DN vào group được ánh xạ thành `ROLE_ADMINS`. Cần ACL, allowlist và quy trình cấp quyền được kiểm soát.
+*Suggested answer:* The user can add their own DN to a group mapped to `ROLE_ADMINS`. Enforce ACLs, allowlists, and controlled role-granting workflows.
 
-**Câu 8.** Admin xóa Lan khỏi developers nhưng Lan đang có session/JWT cũ. Quyền có bị thu hồi tức thì không?
+**Question 8.** Admin removes Lan from `developers`, yet Lan holds an active session/JWT. Is access revoked immediately?
 
-*Đáp án gợi ý:* Không bảo đảm. Cần quy tắc refresh authorities, hết hạn/revoke session/token và xử lý đồng bộ từ LDAP.
+*Suggested answer:* Not guaranteed. You need authority refresh rules, session/token expiration or revocation, and synchronization handling from LDAP.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Authentication** xác minh người dùng; **LdapAuthoritiesPopulator** tìm nhóm/quyền **sau khi xác thực**; **GrantedAuthority** là dữ liệu mà Spring Security dùng để quyết định truy cập.
-- Với `groupOfNames`, `member` chứa **DN** và filter dùng **`{0}`**. Với `posixGroup.memberUid`, giá trị thường là **username** và có thể dùng **`{1}`**.
-- `DefaultLdapAuthoritiesPopulator` điều chỉnh được group base/filter, role attribute, prefix, cách chuẩn hóa chữ hoa và search scope. Kiểm tra kết quả thực tế của `Authentication.getAuthorities()`.
-- `hasRole("DEVELOPERS")` kiểm tra `ROLE_DEVELOPERS` theo quy ước mặc định; `hasAuthority("ROLE_DEVELOPERS")` kiểm tra chính xác toàn bộ chuỗi.
-- **Subtree search không phải nested group traversal**. Nhóm lồng nhau cần chiến lược rõ ràng và kiểm thử bảo mật.
-- **ACL của directory + group allowlist + fail closed** là nền tảng chống tự cấp quyền. Không dùng fallback đặc quyền khi group lookup thất bại.
-- Khi đổi membership hoặc DN, **authority trong session/token có thể đã cũ**; cần chính sách làm mới và thu hồi quyền phù hợp.
+- **Authentication** verifies the user; **LdapAuthoritiesPopulator** looks up groups/roles **after authentication**; **GrantedAuthority** is the data Spring Security uses to make access decisions.
+- For `groupOfNames`, `member` holds a **DN** and the filter uses **`{0}`**. For `posixGroup.memberUid`, the value is typically a **username** and **`{1}`** can be used.
+- `DefaultLdapAuthoritiesPopulator` can configure group base/filter, role attribute, prefix, uppercase normalization, and search scope. Always inspect the actual `Authentication.getAuthorities()`.
+- `hasRole("DEVELOPERS")` checks `ROLE_DEVELOPERS` under the default convention; `hasAuthority("ROLE_DEVELOPERS")` checks the exact full string.
+- **Subtree search is not nested group traversal**. Nested groups require an explicit strategy and security testing.
+- **Directory ACLs + group allowlist + fail closed** form the foundation against self-granted privilege escalation. Never use a privileged fallback when group lookup fails.
+- When memberships or DNs change, **authorities inside sessions/tokens may become stale**; implement appropriate refresh and revocation policies.
 
-**Tài liệu tham khảo:**
+**References:**
 
-- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): bind authentication, `LdapAuthoritiesPopulator` và cấu hình `LdapBindAuthenticationManagerFactory`.
-- [Spring Security API — DefaultLdapAuthoritiesPopulator](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/userdetails/DefaultLdapAuthoritiesPopulator.html): `groupSearchBase`, filter `{0}`/`{1}`, role attribute/prefix và search scope.
-- [Spring Security API — NestedLdapAuthoritiesPopulator](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/userdetails/NestedLdapAuthoritiesPopulator.html): nhóm tĩnh lồng nhau.
-- [Spring Security API — AbstractLdapAuthenticationManagerFactory](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/ldap/AbstractLdapAuthenticationManagerFactory.html): cấu hình authority populator và mapper.
-- [Spring Security API — SimpleAuthorityMapper](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/core/authority/mapping/SimpleAuthorityMapper.html): chuẩn hóa authority và prefix.
-- [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `hasRole`, `hasAuthority` và quy tắc URL.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository và ánh xạ entry LDAP.
+- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): bind authentication, `LdapAuthoritiesPopulator`, and configuring `LdapBindAuthenticationManagerFactory`.
+- [Spring Security API — DefaultLdapAuthoritiesPopulator](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/userdetails/DefaultLdapAuthoritiesPopulator.html): `groupSearchBase`, `{0}`/`{1}` filters, role attribute/prefix, and search scope.
+- [Spring Security API — NestedLdapAuthoritiesPopulator](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/userdetails/NestedLdapAuthoritiesPopulator.html): static nested groups.
+- [Spring Security API — AbstractLdapAuthenticationManagerFactory](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/ldap/AbstractLdapAuthenticationManagerFactory.html): configuring authority populators and mappers.
+- [Spring Security API — SimpleAuthorityMapper](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/core/authority/mapping/SimpleAuthorityMapper.html): authority normalization and prefixing.
+- [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `hasRole`, `hasAuthority`, and URL rules.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories and LDAP entry mapping.
 - [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511), [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512), [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515).

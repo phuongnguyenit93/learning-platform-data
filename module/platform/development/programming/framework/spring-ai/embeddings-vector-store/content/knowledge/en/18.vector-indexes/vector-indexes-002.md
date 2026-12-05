@@ -1,146 +1,146 @@
-# Cơ chế tìm kiếm toàn bộ tập vector và vai trò của đường chuẩn chính xác
+# Exhaustive vector search mechanism and the role of the exact baseline
 
-Khi một ứng dụng Spring AI tìm kiếm trong vector store, hệ thống có thể tính khoảng cách với toàn bộ vector đủ điều kiện hoặc dùng chỉ mục gần đúng để nhanh chóng chọn một tập ứng viên. Cách thứ nhất thường được gọi là tìm kiếm láng giềng gần nhất chính xác (exact nearest-neighbor search); cách thứ hai là tìm kiếm láng giềng gần nhất xấp xỉ (approximate nearest-neighbor search, ANN).
+When a Spring AI application searches a vector store, the system can either compute distances against every eligible vector or use an approximate index to quickly select a candidate set. The first approach is commonly called exact nearest-neighbor search; the second is approximate nearest-neighbor search (ANN).
 
-Tìm kiếm chính xác có vai trò quan trọng vì nó cung cấp đường chuẩn (baseline) để đánh giá chất lượng của HNSW, IVFFlat hoặc các chỉ mục ANN khác. Khi biết top K chính xác theo cùng embedding, metric và filter, đội phát triển có thể đo được ANN đã tìm lại bao nhiêu kết quả đúng, đổi lại bao nhiêu độ trễ và tài nguyên. Baseline chính xác cũng giúp phân biệt lỗi do embedding/corpus với lỗi do chỉ mục tìm kiếm.
+Exact search plays a crucial role because it provides a baseline for evaluating the quality of HNSW, IVFFlat, or other ANN indexes. When you know the exact top K for the same embedding, metric, and filter, the development team can measure how many true results ANN recovers, and at what trade-off in latency and resources. An exact baseline also helps separate embedding/corpus errors from search index errors.
 
-## 1. Tìm kiếm toàn bộ tập vector là gì?
+## 1. What is exhaustive vector search?
 
-Tìm kiếm toàn bộ tập vector (exhaustive search) tính khoảng cách từ vector truy vấn tới mọi vector trong tập dữ liệu đủ điều kiện, sau đó sắp xếp theo metric và chọn K kết quả gần nhất.
+Exhaustive search computes the distance from the query vector to every vector in the eligible dataset, then sorts by the metric and selects the K nearest results.
 
-Giả sử:
+Suppose:
 
-- \(D\) là tập document có vector đã được lưu.
-- \(F(d)\) là điều kiện lọc; nếu không có filter thì mọi document đều đủ điều kiện.
-- \(q\) là vector truy vấn.
-- \(dist(q,d)\) là khoảng cách giữa query vector và vector của document.
-- \(K\) là số kết quả cần lấy.
+- \(D\) is the set of documents with stored vectors.
+- \(F(d)\) is the filter condition; if there is no filter, every document is eligible.
+- \(q\) is the query vector.
+- \(dist(q,d)\) is the distance between the query vector and the document vector.
+- \(K\) is the number of results to retrieve.
 
-Tập kết quả chính xác là:
+The exact result set is:
 
 \[
 R_{exact} = TopK_{d \in D,\ F(d)=true}\big(dist(q,d)\big)
 \]
 
-Với distance, giá trị nhỏ hơn thường biểu thị gần hơn. Với inner product, cách biểu diễn score có thể là negative inner product để vẫn sắp xếp tăng dần. Điều quan trọng là phải dùng cùng metric và cùng quy ước sắp xếp khi so sánh hai phương pháp.
+With distance, smaller values usually indicate closer proximity. With inner product, the score representation may be negative inner product so that sorting remains ascending. What matters is using the same metric and the same sort convention when comparing two methods.
 
-Exhaustive search không bỏ qua vector nào trong tập đủ điều kiện. Vì vậy, với dữ liệu, vector và metric cố định, nó tạo ra tập láng giềng gần nhất chính xác theo định nghĩa toán học của metric đó.
+Exhaustive search skips no vector in the eligible set. Therefore, for a fixed dataset, vectors, and metric, it produces the exact nearest neighbors according to the mathematical definition of that metric.
 
-### 1.1. Exact search không có nghĩa là câu trả lời ngữ nghĩa luôn đúng
+### 1.1. Exact search does not guarantee semantically right answers
 
-Exact chỉ mô tả cách tìm láng giềng trong không gian vector. Nó không khẳng định:
+Exact only describes how neighbors are found in vector space. It does not guarantee that:
 
-- Embedding model đã biểu diễn đúng ý nghĩa của tài liệu.
-- Chunking đã giữ đủ ngữ cảnh.
-- Tài liệu trong corpus còn hiệu lực hoặc chính xác.
-- Metric được chọn phù hợp với model.
-- Metadata filter phản ánh đúng quyền và phạm vi dữ liệu.
-- Top K chứa đủ bằng chứng để trả lời câu hỏi.
+- The embedding model properly represented the document's meaning.
+- Chunking preserved enough context.
+- Documents in the corpus are still valid or accurate.
+- The chosen metric suits the model.
+- The metadata filter accurately reflects permissions and data scope.
+- Top K contains sufficient evidence to answer the question.
 
-Nếu embedding model xếp một tài liệu không liên quan ở vị trí gần nhất, exact search vẫn trả nó về đúng theo vector và metric. Do đó, baseline exact giúp cô lập chất lượng tìm kiếm trong không gian vector; đánh giá semantic relevance vẫn cần tập truy vấn có nhãn và kiểm tra nội dung.
+If the embedding model places an irrelevant document in the closest position, exact search still returns it faithfully according to the vector and metric. Thus, the exact baseline isolates search quality within vector space; evaluating semantic relevance still requires labeled query sets and content inspection.
 
-## 2. Exact search và ANN khác nhau thế nào?
+## 2. How do exact search and ANN differ?
 
-| Tiêu chí | Exact / exhaustive search | Approximate nearest-neighbor search |
+| Criterion | Exact / exhaustive search | Approximate nearest-neighbor search |
 |---|---|---|
-| Tập vector được xét | Toàn bộ vector đủ điều kiện | Một phần không gian vector được index khám phá |
-| Kết quả | Top K chính xác theo metric và tập lọc | Top K xấp xỉ; có thể bỏ sót láng giềng thực sự |
-| Recall so với ground truth | 100% theo cùng định nghĩa, trừ vấn đề dữ liệu/tie | Thường thấp hơn hoặc bằng 100% |
-| Độ trễ khi corpus lớn | Thường tăng theo số vector | Thường thấp hơn khi index được cấu hình phù hợp |
-| Tài nguyên | Tính khoảng cách trên nhiều vector; có thể tận dụng parallel scan | Tốn bộ nhớ và chi phí xây dựng/bảo trì index |
-| Vai trò | Baseline, corpus nhỏ, truy vấn có filter rất chọn lọc | Truy xuất quy mô lớn cần cân bằng tốc độ và recall |
+| Vectors examined | All eligible vectors | A subset of vector space explored by the index |
+| Results | Exact top K per metric and filter set | Approximate top K; may miss true neighbors |
+| Recall vs. ground truth | 100% under the same definition, barring data/tie issues | Usually less than or equal to 100% |
+| Latency on large corpora | Typically grows with vector count | Usually lower when the index is properly configured |
+| Resources | Computes distances across many vectors; can leverage parallel scans | Consumes memory and index build/maintenance overhead |
+| Role | Baseline, small corpora, highly selective filtered queries | Large-scale retrieval balancing speed and recall |
 
-ANN đánh đổi một phần recall để giảm số vector cần xem xét. Đây là một lựa chọn hiệu năng, không phải thay đổi embedding model. Với cùng một query vector và cùng metric, exact search cho biết kết quả chuẩn mà ANN cần cố gắng tái tạo.
+ANN trades off some recall to reduce the number of vectors examined. This is a performance choice, not a change to the embedding model. For the same query vector and the same metric, exact search shows the reference results that ANN should strive to reproduce.
 
 ~~~mermaid
 flowchart TD
-    A[Query embedding] --> B{Chiến lược tìm kiếm}
-    B -->|Exact| C[Quét toàn bộ vector đủ điều kiện]
-    C --> D[Tính distance cho từng vector]
-    D --> E[Chọn top K chính xác]
-    B -->|ANN| F[Đi qua cấu trúc index]
-    F --> G[Khám phá tập candidate]
-    G --> H[Đánh giá candidate và chọn top K]
+    A[Query embedding] --> B{Search strategy}
+    B -->|Exact| C[Scan all eligible vectors]
+    C --> D[Compute distance for each vector]
+    D --> E[Select exact top K]
+    B -->|ANN| F[Traverse index structure]
+    F --> G[Explore candidate set]
+    G --> H[Evaluate candidates and select top K]
     E --> I[Ground truth]
     H --> J[ANN results]
-    I --> K[So sánh Recall@K / latency]
+    I --> K[Compare Recall@K / latency]
     J --> K
 ~~~
 
-## 3. Vì sao cần đường chuẩn chính xác?
+## 3. Why is an exact baseline needed?
 
-Một hệ thống vector search thường có nhiều tham số: embedding model, dimension, metric, chunk size, filter, HNSW search breadth hoặc IVFFlat probes. Nếu chỉ quan sát một vài kết quả bằng mắt, rất khó biết thay đổi index có làm mất các láng giềng quan trọng hay không.
+A vector search system typically has many parameters: embedding model, dimension, metric, chunk size, filter, HNSW search breadth, or IVFFlat probes. Just eyeballing a few results makes it very difficult to tell whether an index change lost important neighbors.
 
-Exact baseline giải quyết vấn đề đó bằng cách tạo ground truth cho cùng truy vấn và cùng tập document đủ điều kiện.
+An exact baseline solves this by generating ground truth for the same queries and the same eligible document set.
 
-### 3.1. Đo recall của ANN
+### 3.1. Measuring ANN recall
 
-Gọi:
+Let:
 
-- \(G_K\) là tập K kết quả exact.
-- \(A_K\) là tập kết quả ANN.
+- \(G_K\) be the set of K exact results.
+- \(A_K\) be the set of ANN results.
 
-Nếu có ít nhất K document đủ điều kiện, Recall@K có thể tính:
+If there are at least K eligible documents, Recall@K can be computed as:
 
 \[
 Recall@K = \frac{|A_K \cap G_K|}{|G_K|}
 \]
 
-Nếu số document đủ điều kiện nhỏ hơn K, mẫu số là số kết quả exact thực tế, tức \(\min(K, |D_F|)\). Khi so sánh, cần dùng cùng query, corpus snapshot, filter, vector và metric.
+If fewer than K documents are eligible, the denominator is the actual count of exact results, namely \(\min(K, |D_F|)\). When comparing, use the exact same query, corpus snapshot, filter, vectors, and metric.
 
-Ví dụ:
+Example:
 
-| Exact top 5 | ANN top 5 | Kết quả chung | Recall@5 |
+| Exact top 5 | ANN top 5 | Overlapping results | Recall@5 |
 |---|---|---:|---:|
 | A, B, C, D, E | A, B, C, D, E | 5 | 100% |
 | A, B, C, D, E | A, B, C, X, Y | 3 | 60% |
 | A, B, C, D, E | B, D, X, Y, Z | 2 | 40% |
 
-Recall@K đo mức ANN tìm lại các phần tử trong exact top K. Nó không đo trực tiếp việc nội dung có trả lời đúng câu hỏi hay không. Cần đánh giá thêm relevance, precision, MRR, nDCG hoặc chất lượng câu trả lời RAG.
+Recall@K measures how well ANN recovers items from the exact top K. It does not directly measure whether the content answers the question correctly. You also need to evaluate relevance, precision, MRR, nDCG, or RAG answer quality.
 
-### 3.2. Phân biệt lỗi embedding với lỗi index
+### 3.2. Distinguishing embedding errors from index errors
 
-Nếu exact search trả về kết quả không liên quan, nguyên nhân có thể nằm ở:
+If exact search returns irrelevant results, the cause may lie in:
 
-- Query embedding không đại diện tốt cho ý định.
-- Document embedding bị ảnh hưởng bởi chunking hoặc text extraction.
-- Embedding model/version của query và document không đồng nhất.
-- Metric hoặc normalization không phù hợp.
-- Corpus thiếu tài liệu hoặc metadata filter sai.
+- The query embedding failing to represent intent well.
+- Document embeddings degraded by chunking or text extraction.
+- Mismatched embedding models/versions between queries and documents.
+- Unsuitable metric or normalization.
+- Missing documents in the corpus or incorrect metadata filters.
 
-Nếu exact search trả về kết quả tốt nhưng ANN bỏ sót nhiều kết quả trong exact top K, cần xem lại index và tham số ANN như HNSW ef_search hoặc IVFFlat probes. Cách phân tách này tránh việc điều chỉnh chunking hoặc model để sửa một vấn đề thực chất nằm ở index.
+If exact search returns good results but ANN misses many items from the exact top K, examine the index and ANN parameters such as HNSW ef_search or IVFFlat probes. This separation avoids tweaking chunking or models to fix what is actually an index problem.
 
-### 3.3. Đặt mục tiêu hiệu năng có căn cứ
+### 3.3. Setting evidence-based performance targets
 
-Baseline cho phép so sánh các cấu hình trên cùng điều kiện:
+A baseline enables comparing configurations under identical conditions:
 
-- Recall@K có đạt ngưỡng nghiệp vụ không?
-- p50, p95 và p99 latency giảm bao nhiêu so với exact?
-- Index chiếm bao nhiêu bộ nhớ và dung lượng lưu trữ?
-- Thời gian tạo và cập nhật index là bao lâu?
-- Khi filter, số kết quả có thường ít hơn K không?
-- Khi tải đồng thời tăng, throughput và độ trễ thay đổi ra sao?
+- Does Recall@K meet business thresholds?
+- How much do p50, p95, and p99 latencies drop compared to exact?
+- How much memory and storage does the index consume?
+- How long do index creation and updates take?
+- When filtering, do results frequently come back with fewer than K items?
+- As concurrency rises, how do throughput and latency behave?
 
-Một index nhanh hơn nhiều nhưng recall giảm quá mức có thể không phù hợp với nghiệp vụ. Ngược lại, exact search có thể là lựa chọn hợp lý cho corpus nhỏ hoặc tập dữ liệu sau filter rất nhỏ.
+A much faster index whose recall drops too low may be unsuitable for the business. Conversely, exact search can be a sensible choice for small corpora or very small post-filter datasets.
 
-## 4. Exact nearest-neighbor search trong pgvector
+## 4. Exact nearest-neighbor search in pgvector
 
-pgvector thực hiện exact nearest-neighbor search mặc định khi truy vấn không dùng ANN index. Khi tạo HNSW hoặc IVFFlat index và planner sử dụng index đó, truy vấn chuyển sang ANN và có thể trả về kết quả khác với exact search.
+pgvector performs exact nearest-neighbor search by default when a query does not use an ANN index. Once an HNSW or IVFFlat index is created and the planner uses it, the query switches to ANN and may return different results from exact search.
 
-### 4.1. Các distance operator thường dùng
+### 4.1. Common distance operators
 
-| Operator | Ý nghĩa | Thứ tự sắp xếp |
+| Operator | Meaning | Sort order |
 |---|---|---|
-| <-> | L2 / Euclidean distance | Tăng dần |
-| <=> | Cosine distance | Tăng dần |
-| <#> | Negative inner product | Tăng dần để inner product lớn được ưu tiên |
-| <+> | L1 / taxicab distance | Tăng dần |
+| <-> | L2 / Euclidean distance | Ascending |
+| <=> | Cosine distance | Ascending |
+| <#> | Negative inner product | Ascending so larger inner products rank first |
+| <+> | L1 / taxicab distance | Ascending |
 
-Operator phải phù hợp với metric đã dùng khi đánh giá embedding. Không so sánh exact L2 với ANN cosine rồi kết luận ANN mất recall; hai phép đo có thể tạo thứ tự láng giềng khác nhau.
+The operator must match the metric used when evaluating embeddings. Do not compare exact L2 against ANN cosine and conclude ANN lost recall; the two measures can produce different neighbor orderings.
 
-### 4.2. Truy vấn exact bằng SQL
+### 4.2. Exact query with SQL
 
-Ví dụ bảng vector:
+Example vector table:
 
 ~~~sql
 CREATE TABLE knowledge_vectors (
@@ -151,7 +151,7 @@ CREATE TABLE knowledge_vectors (
 );
 ~~~
 
-Truy vấn 5 láng giềng gần nhất theo cosine distance:
+Querying the 5 nearest neighbors by cosine distance:
 
 ~~~sql
 SELECT
@@ -164,26 +164,26 @@ ORDER BY embedding <=> '[0.12, 0.34, 0.56]'::vector
 LIMIT 5;
 ~~~
 
-Nếu không có ANN index được sử dụng cho biểu thức distance, PostgreSQL tính khoảng cách trên toàn bộ các row thỏa điều kiện WHERE rồi chọn các kết quả gần nhất. B-tree index trên tenant_id vẫn có thể giúp tìm tập row đủ điều kiện; exact ở đây có nghĩa là mọi vector trong tập row đó đều được xét, không nhất thiết phải quét mọi tenant trong bảng.
+If no ANN index is used for the distance expression, PostgreSQL computes distances across all rows matching the WHERE condition and selects the closest results. A B-tree index on tenant_id can still help locate the eligible rows; exact here means every vector in that row set is evaluated, without necessarily scanning every tenant in the table.
 
-Vector literal trong ví dụ chỉ có ba chiều để dễ đọc. Trong ứng dụng thực tế, vector phải có đúng dimension của EmbeddingModel.
+The vector literal in the example has only three dimensions for readability. In a real application, the vector must match the exact dimension of your `EmbeddingModel`.
 
-### 4.3. Exact search không đồng nghĩa luôn quét toàn bộ table
+### 4.3. Exact search does not always mean scanning the whole table
 
-Nếu query có filter như tenant_id, status hoặc category, PostgreSQL có thể dùng index metadata để lấy tập row phù hợp trước, sau đó tính distance trên tất cả row trong tập đó. Đây vẫn là exact search trong tập đủ điều kiện.
+If a query has filters like tenant_id, status, or category, PostgreSQL can use a metadata index to fetch matching rows first, then compute distances across all rows in that subset. This is still exact search within the eligible set.
 
-Ví dụ index metadata:
+Example metadata index:
 
 ~~~sql
 CREATE INDEX IF NOT EXISTS knowledge_vectors_tenant_idx
 ON knowledge_vectors (tenant_id);
 ~~~
 
-Index B-tree trên tenant_id không phải ANN index. Nó giúp PostgreSQL tìm nhanh tập row theo filter, còn phép tính khoảng cách vẫn được thực hiện cho mọi vector thỏa điều kiện.
+A B-tree index on tenant_id is not an ANN index. It helps PostgreSQL quickly locate rows matching the filter, while distance calculations are still performed for every qualifying vector.
 
-### 4.4. Xem query plan để xác nhận
+### 4.4. Checking the query plan to confirm
 
-Dùng EXPLAIN ANALYZE và BUFFERS:
+Use EXPLAIN ANALYZE and BUFFERS:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -193,21 +193,21 @@ ORDER BY embedding <=> '[0.12,0.34,0.56]'::vector
 LIMIT 5;
 ~~~
 
-Khi exact scan, plan thường có Seq Scan hoặc scan theo index filter, tiếp theo là bước sort/top-N để chọn kết quả. Khi ANN index được sử dụng, plan có thể hiển thị Index Scan trên HNSW hoặc IVFFlat index.
+For an exact scan, the plan typically shows a Seq Scan or a metadata index scan, followed by a sort/top-N step to pick results. When an ANN index is used, the plan shows an Index Scan on the HNSW or IVFFlat index.
 
-Query plan phụ thuộc kích thước bảng, thống kê, filter và cấu hình planner. Không kết luận chỉ từ câu SQL; hãy kiểm tra plan trên database và dữ liệu đại diện.
+The query plan depends on table size, statistics, filters, and planner settings. Do not infer behavior solely from the SQL text; inspect the plan on a representative database and dataset.
 
-## 5. Tạo exact baseline khi bảng đã có ANN index
+## 5. Creating an exact baseline when the table already has an ANN index
 
-Nếu bảng benchmark đã có HNSW hoặc IVFFlat index, planner có thể chọn ANN index. Để có baseline đáng tin cậy, cần chủ động kiểm soát kế hoạch truy vấn.
+If the benchmark table already has an HNSW or IVFFlat index, the planner may choose the ANN index. To obtain a reliable baseline, you must actively control the query plan.
 
-Các cách thường dùng:
+Common approaches:
 
-1. Tạo một bản sao benchmark không có ANN index, giữ cùng vector và metadata.
-2. Dùng transaction benchmark với index scan bị vô hiệu hóa cục bộ, sau đó xác minh bằng EXPLAIN.
-3. Chạy exact SQL trên tập dữ liệu đã lọc bằng kế hoạch scan chính xác.
+1. Create a benchmark copy without ANN indexes, keeping identical vectors and metadata.
+2. Run a benchmark transaction with index scans disabled locally, then verify via EXPLAIN.
+3. Run exact SQL on the filtered dataset using an exact scan plan.
 
-Ví dụ buộc benchmark tránh index scan trong một transaction:
+Example forcing the benchmark to avoid index scans within a transaction:
 
 ~~~sql
 BEGIN;
@@ -223,60 +223,60 @@ LIMIT 5;
 COMMIT;
 ~~~
 
-Đây là kỹ thuật benchmark, không phải cấu hình nên áp dụng toàn cục cho production. Việc tắt index scan có thể ảnh hưởng cả index metadata và các truy vấn khác trong transaction; hãy kiểm tra plan để chắc chắn cách truy cập vẫn đáp ứng yêu cầu benchmark.
+This is a benchmarking technique, not a setting to apply globally in production. Disabling index scans can also affect metadata indexes and other queries in the transaction; inspect the plan to verify the access path still meets your benchmark requirements.
 
-Phương án dễ kiểm soát nhất là một bảng hoặc database benchmark được nạp cùng snapshot dữ liệu nhưng không có HNSW/IVFFlat index. Không xóa ANN index của production chỉ để chạy baseline.
+The easiest approach to control is a benchmark table or database loaded with the same data snapshot but without HNSW/IVFFlat indexes. Never drop production ANN indexes just to run a baseline.
 
-## 6. Độ phức tạp và chi phí của exhaustive search
+## 6. Complexity and cost of exhaustive search
 
-Giả sử:
+Suppose:
 
-- \(N\) là số vector đủ điều kiện.
-- \(d\) là số chiều vector.
-- \(K\) là số kết quả cần lấy.
+- \(N\) is the number of eligible vectors.
+- \(d\) is the vector dimensionality.
+- \(K\) is the number of results to fetch.
 
-Exact search phải tính distance cho N vector. Chi phí tính toán khoảng cách tăng gần tuyến tính theo \(N \times d\). Sau đó hệ thống chọn top K, có thể dùng thuật toán top-N hoặc sort tùy execution plan.
+Exact search must compute distances for N vectors. Distance computation cost grows roughly linearly with \(N \times d\). Afterward, the system selects top K, using a top-N algorithm or sort depending on the execution plan.
 
-Mô hình trực giác:
+Intuitive model:
 
 \[
 T_{exact} \approx T_{scan}(N,d) + T_{select}(N,K)
 \]
 
-Vì vậy, khi N hoặc d tăng, thời gian tính toán và đọc dữ liệu thường tăng. Cache, parallel workers, filter index, kích thước row, storage và tải đồng thời cũng ảnh hưởng đáng kể đến kết quả thực tế.
+Thus, as N or d grows, computation and data-reading time generally increase. Caching, parallel workers, filter indexes, row width, storage, and concurrent load also significantly affect real-world timing.
 
-### 6.1. Khi exact search phù hợp
+### 6.1. When exact search is suitable
 
-- Corpus nhỏ hoặc vừa, độ trễ vẫn nằm trong ngân sách.
-- Tập dữ liệu sau filter nhỏ, chẳng hạn một tenant hoặc một nhóm tài liệu.
-- Cần ground truth để benchmark ANN.
-- Cần kiểm tra một thay đổi về model, metric hoặc index.
-- Truy vấn có yêu cầu recall rất cao và chi phí exact chấp nhận được.
-- Tác vụ offline, đánh giá hoặc đối soát không cần phản hồi tương tác ngay lập tức.
+- Small or medium corpora where latency stays within budget.
+- Small post-filter datasets, such as a single tenant or a specific document group.
+- Generating ground truth to benchmark ANN.
+- Validating a change in model, metric, or index.
+- Queries with very strict recall requirements and acceptable exact cost.
+- Offline tasks, evaluations, or reconciliations that do not need immediate interactive responses.
 
-### 6.2. Khi nên cân nhắc ANN
+### 6.2. When to consider ANN
 
-- Corpus lớn khiến exact scan vượt ngân sách latency.
-- Có nhiều truy vấn đồng thời và chi phí tính distance trở thành bottleneck.
-- HNSW/IVFFlat đáp ứng mục tiêu recall đã được đo.
-- Hệ thống có đủ bộ nhớ/dung lượng và quy trình xây dựng, cập nhật index.
-- Đã có exact baseline và tập truy vấn đại diện để theo dõi chất lượng.
+- Large corpora where exact scans exceed the latency budget.
+- High query concurrency where distance calculations become a bottleneck.
+- HNSW/IVFFlat meets measured recall targets.
+- Sufficient memory/storage and index build/update processes are in place.
+- An exact baseline and representative query set exist to track quality.
 
-Không nên chọn ANN chỉ vì corpus có nhiều vector. Hãy đo exact trên tập dữ liệu và workload thật; một filter chọn lọc tốt có thể khiến exact search nhanh hơn dự kiến.
+Do not choose ANN solely because a corpus has many vectors. Measure exact search on your actual dataset and workload; a highly selective filter can make exact search faster than expected.
 
-## 7. Vai trò của metric và normalization trong baseline
+## 7. Role of metric and normalization in the baseline
 
-Exact baseline chỉ có ý nghĩa khi metric giống với metric của hệ thống đang đánh giá.
+An exact baseline is only meaningful when its metric matches the metric of the system under evaluation.
 
 ### 7.1. Cosine distance
 
-Cosine distance thường được biểu diễn:
+Cosine distance is commonly expressed as:
 
 \[
 d_{cos}(a,b)=1-\frac{a\cdot b}{\|a\|\|b\|}
 \]
 
-Metric này so sánh hướng của vector và ít phụ thuộc độ lớn vector. Trong pgvector, operator <=> trả về cosine distance; cosine similarity có thể tính bằng 1 trừ cosine distance.
+This metric compares vector direction and is largely independent of vector magnitude. In pgvector, the <=> operator returns cosine distance; cosine similarity can be computed as 1 minus cosine distance.
 
 ### 7.2. L2 distance
 
@@ -286,7 +286,7 @@ Euclidean distance:
 d_{L2}(a,b)=\sqrt{\sum_{i=1}^{d}(a_i-b_i)^2}
 \]
 
-Metric này tính khoảng cách hình học trực tiếp giữa hai điểm trong không gian vector.
+This metric computes the direct geometric distance between two points in vector space.
 
 ### 7.3. Inner product
 
@@ -296,23 +296,23 @@ Inner product:
 a\cdot b=\sum_{i=1}^{d}a_i b_i
 \]
 
-pgvector dùng <#> để trả negative inner product nhằm hỗ trợ ORDER BY tăng dần. Nếu vector đã được chuẩn hóa về độ dài 1, inner product và cosine similarity có quan hệ trực tiếp; nếu không chuẩn hóa, độ lớn vector cũng ảnh hưởng thứ tự.
+pgvector uses <#> to return the negative inner product so it supports ascending ORDER BY. If vectors are normalized to unit length 1, inner product and cosine similarity are directly related; if unnormalized, vector magnitude also affects ranking.
 
-### 7.4. Những điều phải giữ cố định
+### 7.4. Parameters to hold constant
 
-- Cùng embedding model và model version.
-- Cùng chiều vector.
-- Cùng preprocessing và normalization.
-- Cùng distance metric.
-- Cùng tập dữ liệu và trạng thái metadata.
-- Cùng điều kiện filter.
-- Cùng cách xử lý vector null hoặc document bị loại.
+- Same embedding model and model version.
+- Same vector dimensionality.
+- Same preprocessing and normalization.
+- Same distance metric.
+- Same dataset and metadata state.
+- Same filter conditions.
+- Same handling of null vectors or excluded documents.
 
-Nếu thay một trong các yếu tố này, ground truth cũ không còn là baseline tương đương.
+If you change any of these factors, the previous ground truth is no longer an equivalent baseline.
 
-## 8. Exact baseline trong Spring AI
+## 8. Exact baseline in Spring AI
 
-Spring AI cung cấp abstraction VectorStore để ứng dụng tìm kiếm mà không cần tự viết SQL cho từng backend. Với PgVectorStore, ứng dụng tạo SearchRequest và gọi similaritySearch.
+Spring AI provides the `VectorStore` abstraction so applications can search without writing SQL per backend. With `PgVectorStore`, the application builds a `SearchRequest` and calls `similaritySearch`.
 
 ~~~java
 import java.util.List;
@@ -342,25 +342,25 @@ public class KnowledgeSearchService {
 }
 ~~~
 
-Đoạn mã minh họa luồng tìm kiếm thông qua abstraction. Nó không tự bảo đảm exact search: execution plan phụ thuộc PostgreSQL, pgvector index, filter và planner. Để tạo baseline exact bằng PgVectorStore, cần dùng bảng benchmark không có ANN index hoặc xác minh plan của truy vấn được adapter phát ra.
+This code illustrates the search flow through the abstraction. It does not guarantee exact search on its own: the execution plan depends on PostgreSQL, pgvector indexes, filters, and the planner. To establish an exact baseline using `PgVectorStore`, use a benchmark table without ANN indexes or inspect the plan of the SQL emitted by the adapter.
 
-### 8.1. Dùng cùng query embedding cho exact và ANN
+### 8.1. Using the same query embedding for exact and ANN
 
-Khi so sánh hai phương pháp, query embedding phải giống nhau. Nếu hai lần gọi search tạo embedding từ hai model/version hoặc cấu hình khác nhau, phép so sánh recall sẽ không còn cô lập được tác động của index.
+When comparing two methods, the query embedding must be identical. If two search calls generate embeddings from different models/versions or settings, the recall comparison no longer isolates index impact.
 
-Một benchmark harness có thể:
+A benchmark harness can:
 
-1. Tạo query embedding một lần bằng EmbeddingModel đã chọn.
-2. Ghi nhận model/version, dimension và metric.
-3. Dùng cùng vector đó cho exact SQL và ANN SQL.
-4. Dùng cùng filter và corpus snapshot.
-5. Lưu ID và distance của kết quả để tính Recall@K.
+1. Generate the query embedding once using the chosen `EmbeddingModel`.
+2. Record the model/version, dimension, and metric.
+3. Reuse that same vector for both exact SQL and ANN SQL.
+4. Use the same filter and corpus snapshot.
+5. Save result IDs and distances to compute Recall@K.
 
-Nếu API VectorStore chỉ nhận query text, có thể tạo exact baseline bằng JDBC/SQL trong bộ benchmark riêng. Không cần thay đổi API production chỉ để phục vụ đo lường.
+If the `VectorStore` API only accepts query text, you can build the exact baseline using JDBC/SQL in a dedicated benchmark suite. There is no need to alter production APIs just for measurement.
 
-### 8.2. Ví dụ JDBC exact query
+### 8.2. Example JDBC exact query
 
-Đoạn code sau nhận vector query đã tạo sẵn, chuyển thành literal của pgvector và thực hiện exact SQL. Bảng benchmark trong ví dụ không có ANN index; nếu có ANN index, cần kiểm tra EXPLAIN để chắc chắn query đang dùng exact plan.
+The following snippet accepts a precomputed query vector, converts it into a pgvector literal, and runs exact SQL. The benchmark table in this example has no ANN index; if an ANN index exists, check EXPLAIN to confirm the query uses an exact plan.
 
 ~~~java
 import java.util.StringJoiner;
@@ -413,64 +413,64 @@ public class ExactVectorBaseline {
 }
 ~~~
 
-Ví dụ này chỉ trả về ID để dễ tạo ground truth. Cần xác nhận số chiều của vector đầu vào khớp cột embedding. Trong hệ thống thật, filter phải được đưa vào SQL bằng parameter binding và phạm vi tenant/ACL phải được áp dụng trước khi kết quả rời khỏi database. Không nối query text hoặc filter động trực tiếp vào SQL.
+This example returns only IDs to simplify ground-truth generation. Ensure the input vector dimensionality matches the embedding column. In a real system, filters must be passed into SQL via parameter binding and tenant/ACL scopes must be enforced before results leave the database. Never concatenate query text or dynamic filters directly into SQL.
 
-## 9. Benchmark exact và ANN công bằng
+## 9. Benchmarking exact vs. ANN fairly
 
-Benchmark chỉ có giá trị khi exact và ANN được chạy trên cùng điều kiện.
+A benchmark is only valid when exact and ANN run under identical conditions.
 
-### 9.1. Chuẩn bị corpus snapshot
+### 9.1. Preparing a corpus snapshot
 
-Tạo một snapshot ổn định gồm:
+Create a stable snapshot with:
 
-- Cùng tập document/chunk.
-- Cùng embedding vector và model version.
-- Cùng metadata và trạng thái hiệu lực.
-- Cùng filter.
-- Cùng dimension và distance metric.
+- The same set of documents/chunks.
+- The same embedding vectors and model version.
+- The same metadata and validity status.
+- The same filters.
+- The same dimension and distance metric.
 
-Không ingest thêm hoặc xóa document giữa hai lượt đo. Nếu dữ liệu thay đổi, cần tạo lại ground truth hoặc ghi rõ snapshot/version đang đánh giá.
+Do not ingest or delete documents between measurement runs. If data changes, regenerate ground truth or explicitly record the snapshot/version being evaluated.
 
-### 9.2. Chuẩn bị query set có nhãn
+### 9.2. Preparing a labeled query set
 
-Tập query nên đại diện cho cách người dùng tìm kiếm:
+The query set should represent how users actually search:
 
-- Câu hỏi tổng quát và câu hỏi chi tiết.
-- Query có tên sản phẩm, mã lỗi hoặc định danh.
-- Query tiếng Việt có từ đồng nghĩa và cách diễn đạt khác nhau.
-- Query có filter tenant, loại tài liệu hoặc trạng thái.
-- Query không có kết quả phù hợp.
-- Query có nhiều tài liệu gần nhau về nghĩa.
+- Broad questions and detailed questions.
+- Queries containing product names, error codes, or identifiers.
+- Vietnamese queries with synonyms and different phrasing.
+- Queries with tenant, document type, or status filters.
+- Queries with no matching results.
+- Queries with many semantically close documents.
 
-Với mỗi query, lưu query vector, filter, K và kết quả exact. Nếu đánh giá relevance nghiệp vụ, cần có nhãn độc lập về tài liệu nào thực sự liên quan.
+For each query, store the query vector, filter, K, and exact results. When evaluating business relevance, add independent labels indicating which documents are truly relevant.
 
-### 9.3. Đo thời gian đúng cách
+### 9.3. Measuring timing properly
 
-- Warm up connection pool và cache trước khi lấy số đo chính.
-- Chạy nhiều lần và ghi p50, p95, p99 thay vì chỉ lấy một lần.
-- Tách thời gian embedding query khỏi thời gian vector search.
-- Đo cả latency đơn truy vấn và throughput dưới concurrency.
-- Ghi cấu hình máy, PostgreSQL, pgvector, index và memory settings.
-- Dùng EXPLAIN (ANALYZE, BUFFERS) để hiểu query plan.
-- Đo cả dung lượng index và thời gian build/rebuild.
+- Warm up connection pools and caches before taking main measurements.
+- Run multiple iterations and record p50, p95, and p99 instead of single runs.
+- Separate query embedding latency from vector search latency.
+- Measure both single-query latency and throughput under concurrency.
+- Record hardware specs, PostgreSQL, pgvector, index, and memory settings.
+- Use EXPLAIN (ANALYZE, BUFFERS) to understand the query plan.
+- Measure both index size and build/rebuild duration.
 
-Nếu mục tiêu là so sánh index, hãy đo riêng retrieval latency sau khi query embedding đã có. Nếu đo end-to-end, cần báo rõ embedding provider latency cũng được tính vào.
+If the goal is comparing indexes, measure retrieval latency separately after the query embedding is ready. When measuring end-to-end, state clearly that embedding provider latency is included.
 
-### 9.4. Bảng kết quả mẫu
+### 9.4. Sample results table
 
-| Phương pháp | Recall@10 | p50 | p95 | Index size | Ghi chú |
+| Method | Recall@10 | p50 | p95 | Index size | Notes |
 |---|---:|---:|---:|---:|---|
-| Exact scan | 100% | Đo thực tế | Đo thực tế | Không có ANN index | Ground truth |
-| HNSW cấu hình A | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Cấu hình search breadth thấp |
-| HNSW cấu hình B | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Tăng search breadth |
-| IVFFlat cấu hình A | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Số probes thấp |
-| IVFFlat cấu hình B | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Tăng số probes |
+| Exact scan | 100% | Measure | Measure | No ANN index | Ground truth |
+| HNSW config A | Measure | Measure | Measure | Measure | Low search breadth config |
+| HNSW config B | Measure | Measure | Measure | Measure | Increased search breadth |
+| IVFFlat config A | Measure | Measure | Measure | Measure | Low probe count |
+| IVFFlat config B | Measure | Measure | Measure | Measure | Increased probe count |
 
-Không điền số liệu minh họa thành kết quả thật. Cần chạy benchmark trên workload và hạ tầng của dự án.
+Never present placeholder figures as real results. Run benchmarks on your project's actual workload and infrastructure.
 
-## 10. Ảnh hưởng của filter tới exact và ANN
+## 10. Impact of filters on exact and ANN
 
-Khi có WHERE clause, exact search tính distance trên mọi row thỏa filter. Một index B-tree trên metadata có thể giúp PostgreSQL tìm nhanh tập row đủ điều kiện trước khi tính vector distance.
+When a WHERE clause is present, exact search computes distances across all rows matching the filter. A B-tree index on metadata helps PostgreSQL quickly locate qualifying rows before computing vector distances.
 
 ~~~sql
 CREATE INDEX IF NOT EXISTS knowledge_vectors_tenant_idx
@@ -483,96 +483,96 @@ ORDER BY embedding <=> '[0.12,0.34,0.56]'::vector
 LIMIT 10;
 ~~~
 
-Với ANN index, pgvector có thể áp dụng filter sau khi quét một phần index. Nếu tỷ lệ row thỏa filter thấp, số kết quả trả về có thể nhỏ hơn K. pgvector hỗ trợ iterative index scans để tiếp tục khám phá index khi cần, nhưng kết quả vẫn là ANN và bị giới hạn bởi cấu hình scan.
+With an ANN index, pgvector may apply filters after scanning part of the index. If the fraction of rows matching the filter is low, fewer than K results may be returned. pgvector supports iterative index scans to continue exploring the index when needed, though results remain ANN and bounded by scan limits.
 
-Ví dụ với HNSW:
+For example, with HNSW:
 
 ~~~sql
 SET hnsw.iterative_scan = strict_order;
 ~~~
 
-Thiết lập này yêu cầu iterative scan theo thứ tự khoảng cách nghiêm ngặt. Nó có thể tăng số candidate được xem xét và cải thiện recall/fill rate, đổi lại thêm chi phí. Nó không biến HNSW thành exhaustive exact search.
+This setting enables iterative scanning in strict distance order. It can examine more candidates and improve recall/fill rate at extra cost. It does not turn HNSW into an exhaustive exact search.
 
-Để so sánh công bằng, exact baseline phải dùng cùng filter và cùng tập row đủ điều kiện với ANN. Không lấy exact top 10 toàn corpus rồi so với ANN top 10 của một tenant.
+For a fair comparison, the exact baseline must use the same filter and qualifying row set as ANN. Do not take exact top 10 over the whole corpus and compare it against ANN top 10 for a single tenant.
 
-## 11. Đọc kết quả khi ANN khác exact
+## 11. Interpreting results when ANN differs from exact
 
-Khi ANN bỏ sót một số ID trong exact top K, cần kiểm tra theo thứ tự:
+When ANN misses some IDs from the exact top K, check in this order:
 
-1. **Query vector:** hai phép đo có dùng cùng vector truy vấn không?
-2. **Corpus snapshot:** vector và metadata có giống nhau không?
-3. **Metric:** exact và ANN có cùng operator và operator class không?
-4. **Filter:** hai truy vấn có cùng điều kiện và cùng kiểu metadata không?
-5. **Candidate budget:** HNSW ef_search hoặc IVFFlat probes có đủ lớn không?
-6. **Filter scan:** có cần iterative scan hoặc partition/partial index không?
-7. **Query plan:** planner có dùng đúng index mà benchmark dự kiến không?
-8. **Ties:** có nhiều vector cùng distance ở ranh giới K không?
+1. **Query vector:** Did both measurements use the exact same query vector?
+2. **Corpus snapshot:** Are the vectors and metadata identical?
+3. **Metric:** Do exact and ANN use the same operator and operator class?
+4. **Filter:** Do both queries have the same conditions and metadata types?
+5. **Candidate budget:** Are HNSW ef_search or IVFFlat probes large enough?
+6. **Filter scan:** Is an iterative scan or a partitioned/partial index needed?
+7. **Query plan:** Did the planner actually use the index the benchmark intended?
+8. **Ties:** Are there multiple vectors with identical distances at the K boundary?
 
-Nếu có tie tại vị trí K, nhiều tập kết quả có thể đều đúng về mặt khoảng cách. Khi đánh giá, cần định nghĩa quy tắc tie hoặc so sánh distance trong tolerance, không quy mọi khác biệt ID thành lỗi ANN.
+If there is a tie at position K, multiple result sets may all be equally valid by distance. When evaluating, define a tie-breaking rule or compare distances within tolerance instead of treating every ID difference as an ANN error.
 
-## 12. Những lỗi thường gặp khi tạo baseline
+## 12. Common mistakes when building a baseline
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Dùng khác embedding model giữa hai lần đo | Recall không còn đo riêng tác động của index | Tái sử dụng cùng query vector và document vectors |
-| So sánh khác metric | Thứ tự láng giềng thay đổi | Dùng cùng operator, metric và operator class |
-| Quên filter | Ground truth thuộc tập dữ liệu khác | Áp dụng cùng filter trong exact và ANN |
-| Nghĩ có HNSW nhưng query chắc chắn dùng HNSW | Benchmark có thể thực tế là exact scan | Kiểm tra EXPLAIN ANALYZE |
-| Nghĩ không thấy index trong SQL nghĩa là exact | Planner và cấu hình có thể làm thay đổi plan | Xem plan và cấu hình index thực tế |
-| Chỉ đo một truy vấn | Kết quả dễ bị nhiễu bởi cache và tải | Dùng query set, warm-up và nhiều lần chạy |
-| Gộp embedding latency với search latency | Không biết bottleneck nằm ở provider hay database | Đo riêng từng pha và end-to-end |
-| So sánh trên corpus đang thay đổi | Ground truth không ổn định | Dùng snapshot hoặc version cố định |
-| Dùng recall làm thước đo semantic relevance | ANN có thể tái tạo exact tốt nhưng exact vẫn không liên quan | Bổ sung relevance labels và đánh giá câu trả lời |
-| Coi iterative scan là exact | Đánh giá sai mức đảm bảo | Ghi nhận đây vẫn là ANN với giới hạn scan |
-| Xóa index production để benchmark | Ảnh hưởng truy vấn thật và gây gián đoạn | Dùng bản sao benchmark hoặc plan kiểm soát trong transaction |
+| Using different embedding models across runs | Recall no longer isolates index impact | Reuse the exact same query and document vectors |
+| Comparing different metrics | Neighbor ordering changes | Use the same operator, metric, and operator class |
+| Forgetting filters | Ground truth comes from a different subset | Apply identical filters in exact and ANN |
+| Assuming HNSW presence guarantees HNSW usage | Benchmark might actually be an exact scan | Verify with EXPLAIN ANALYZE |
+| Assuming no index hint in SQL means exact | Planner and settings can alter the plan | Inspect the actual plan and index configuration |
+| Measuring a single query | Results easily skewed by cache and load | Use a query set, warm-up, and multiple runs |
+| Mixing embedding latency with search latency | Unclear whether bottleneck is provider or DB | Measure each phase separately plus end-to-end |
+| Comparing on a mutating corpus | Unstable ground truth | Use a fixed snapshot or version |
+| Treating recall as semantic relevance | ANN may match exact well while exact is still off-topic | Add relevance labels and evaluate final answers |
+| Treating iterative scan as exact | Misjudges guarantee level | Note that it remains ANN within scan limits |
+| Dropping production indexes to benchmark | Impacts live queries and causes disruption | Use a benchmark copy or controlled plan in a transaction |
 
-## 13. Quy trình thiết lập exact baseline
+## 13. Procedure for establishing an exact baseline
 
-1. **Chốt embedding model:** ghi lại provider, model/version, dimension và normalization.
-2. **Chốt metric:** chọn cosine, L2 hoặc inner product theo cấu hình embedding.
-3. **Chốt corpus:** tạo snapshot gồm vector, metadata và trạng thái tài liệu.
-4. **Chốt query set:** lấy truy vấn đại diện và xác định filter/K cho từng query.
-5. **Tạo exact path:** dùng bảng không có ANN index hoặc SQL đã xác minh exact bằng query plan.
-6. **Sinh ground truth:** lưu top K ID và distance của mỗi query.
-7. **Tạo ANN index:** thử HNSW hoặc IVFFlat trên cùng corpus snapshot.
-8. **Chạy lại query set:** dùng cùng query vector, metric, filter và K.
-9. **Tính chất lượng:** Recall@K, precision, rank overlap và relevance metrics.
-10. **Đo hiệu năng:** latency percentiles, throughput, buffers, index size và build time.
-11. **Điều chỉnh index:** tăng search breadth/probes hoặc thay index strategy dựa trên số liệu.
-12. **Lưu baseline:** version hóa query set, ground truth, cấu hình và kết quả để so sánh lần sau.
+1. **Lock the embedding model:** record provider, model/version, dimension, and normalization.
+2. **Lock the metric:** choose cosine, L2, or inner product matching the embedding setup.
+3. **Lock the corpus:** create a snapshot containing vectors, metadata, and document statuses.
+4. **Lock the query set:** collect representative queries and specify filters/K per query.
+5. **Build the exact path:** use a table without ANN indexes or SQL verified as exact via query plan.
+6. **Generate ground truth:** save top K IDs and distances for each query.
+7. **Build the ANN index:** test HNSW or IVFFlat on the same corpus snapshot.
+8. **Re-run the query set:** use the exact same query vectors, metric, filters, and K.
+9. **Compute quality metrics:** Recall@K, precision, rank overlap, and relevance metrics.
+10. **Measure performance:** latency percentiles, throughput, buffers, index size, and build time.
+11. **Tune the index:** adjust search breadth/probes or change index strategy based on data.
+12. **Store the baseline:** version query sets, ground truth, configs, and results for future comparisons.
 
-## 14. Checklist trước khi dùng exact search làm đường chuẩn
+## 14. Checklist before using exact search as a baseline
 
-- [ ] Query và document vectors đến từ cùng model/version và dimension.
-- [ ] Metric và normalization giống cấu hình hệ thống cần đánh giá.
-- [ ] Corpus snapshot cố định trong toàn bộ benchmark.
-- [ ] Filter và quyền truy cập giống nhau giữa exact và ANN.
-- [ ] Exact query thực sự xét mọi vector đủ điều kiện.
-- [ ] EXPLAIN (ANALYZE, BUFFERS) đã xác nhận query plan.
-- [ ] Kết quả exact, ID và distance được lưu làm ground truth.
-- [ ] Quy tắc tie tại vị trí K được xác định.
-- [ ] ANN chạy trên cùng query vector, filter và K.
-- [ ] Recall@K và relevance metrics được phân biệt rõ.
-- [ ] Độ trễ p50/p95/p99 và throughput được đo nhiều lần.
-- [ ] Index size, build time và chi phí vận hành được ghi nhận.
-- [ ] Benchmark không làm thay đổi hoặc xóa index production.
+- [ ] Query and document vectors come from the same model/version and dimension.
+- [ ] Metric and normalization match the target system configuration.
+- [ ] Corpus snapshot remains fixed throughout the entire benchmark.
+- [ ] Filters and access controls match between exact and ANN.
+- [ ] Exact query genuinely evaluates all eligible vectors.
+- [ ] EXPLAIN (ANALYZE, BUFFERS) confirmed the query plan.
+- [ ] Exact results, IDs, and distances are saved as ground truth.
+- [ ] Tie-breaking rules at position K are defined.
+- [ ] ANN runs against the same query vectors, filters, and K.
+- [ ] Recall@K and relevance metrics are clearly separated.
+- [ ] p50/p95/p99 latencies and throughput are measured across multiple runs.
+- [ ] Index size, build time, and operational overhead are recorded.
+- [ ] Benchmarking does not modify or drop production indexes.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-- Exact search tính khoảng cách với toàn bộ vector trong tập đủ điều kiện rồi chọn top K.
-- pgvector mặc định thực hiện exact nearest-neighbor search; HNSW và IVFFlat cung cấp ANN khi planner sử dụng index.
-- Exact baseline tạo ground truth để đo Recall@K của ANN và phân biệt lỗi index với lỗi embedding/corpus.
-- Exact search chỉ chính xác theo vector và metric; nó không chứng minh tài liệu có liên quan về mặt nghiệp vụ.
-- Cần giữ cố định model, dimension, normalization, metric, corpus snapshot, filter và query vector khi benchmark.
-- EXPLAIN (ANALYZE, BUFFERS) giúp xác nhận PostgreSQL đang dùng exact scan hay ANN index.
-- Với filter, exact search xét toàn bộ row thỏa điều kiện; ANN có thể thiếu kết quả do candidate scan và cần iterative scan hoặc chiến lược index phù hợp.
-- Đo recall cùng latency, throughput, index size và relevance để chọn điểm cân bằng.
+- Exact search computes distances against all vectors in the eligible set and selects top K.
+- pgvector performs exact nearest-neighbor search by default; HNSW and IVFFlat provide ANN when used by the planner.
+- An exact baseline produces ground truth to measure ANN Recall@K and separate index issues from embedding/corpus issues.
+- Exact search is only exact with respect to vectors and metrics; it does not prove documents are business-relevant.
+- Keep model, dimension, normalization, metric, corpus snapshot, filters, and query vectors constant when benchmarking.
+- EXPLAIN (ANALYZE, BUFFERS) confirms whether PostgreSQL is using an exact scan or an ANN index.
+- With filters, exact search evaluates every qualifying row; ANN may return too few results due to candidate scanning and require iterative scans or tailored indexing.
+- Measure recall alongside latency, throughput, index size, and relevance to pick the right balance.
 
-Exact search là đường chuẩn để hiểu chất lượng của hệ thống vector retrieval. Khi có ground truth ổn định, nhóm phát triển có thể định lượng phần recall bị đánh đổi để lấy tốc độ, chọn cấu hình HNSW/IVFFlat phù hợp và phát hiện thay đổi chất lượng sau mỗi lần cập nhật model, dữ liệu hoặc index.
+Exact search is the baseline for understanding vector retrieval quality. With stable ground truth, development teams can quantify how much recall is traded for speed, choose appropriate HNSW/IVFFlat settings, and detect quality shifts after model, data, or index updates.
 
-## Tài liệu tham khảo
+## References
 
-- pgvector README – Querying, Indexing, Exact Search và Approximate Search: https://github.com/pgvector/pgvector
+- pgvector README – Querying, Indexing, Exact Search, and Approximate Search: https://github.com/pgvector/pgvector
 - Spring AI Reference – PGvector VectorStore: https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html
 - PostgreSQL – EXPLAIN: https://www.postgresql.org/docs/current/sql-explain.html
 - PostgreSQL – Query Planning Configuration: https://www.postgresql.org/docs/current/runtime-config-query.html

@@ -1,16 +1,16 @@
-# Thiết kế giao diện cơ sở bằng @NoRepositoryBean
+# Designing a Base Interface with @NoRepositoryBean
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong ứng dụng dùng Spring Data Neo4j (SDN), nhiều repository thường có cùng kiểu thao tác như tìm theo ID, lưu, xóa và đếm node. Nếu mỗi repository đều khai báo lại cùng một nhóm phương thức, mã nguồn sẽ lặp và khó bảo trì. Ta có thể tạo một giao diện repository cơ sở chứa hợp đồng dùng chung rồi cho các repository cụ thể kế thừa.
+In an application using Spring Data Neo4j (SDN), many repositories often share the same types of operations such as finding by ID, saving, deleting, and counting nodes. If each repository redeclares the same set of methods, the codebase becomes repetitive and harder to maintain. You can create a base repository interface containing the shared contract and have concrete repositories extend it.
 
-Tuy nhiên, Spring Data quét các giao diện repository để tạo proxy bean. Một giao diện cơ sở còn tham số generic như `T` và `ID` chưa đại diện cho một entity cụ thể. Nếu để Spring Data khởi tạo nó như repository độc lập, framework không có kiểu domain cụ thể để ánh xạ. Annotation `@NoRepositoryBean` giải quyết tình huống này: nó báo cho Spring Data rằng giao diện đó chỉ là nền tảng kế thừa, không tạo repository bean trực tiếp từ chính giao diện đó.
+However, Spring Data scans repository interfaces to create proxy beans. A base interface with generic parameters such as `T` and `ID` does not yet represent a concrete entity. If Spring Data were allowed to instantiate it as a standalone repository, the framework would have no concrete domain type to map. The `@NoRepositoryBean` annotation solves this situation: it tells Spring Data that the interface serves only as an inheritance base and not to create a repository bean directly from that interface itself.
 
-Bài học hướng dẫn cách thiết kế generic base repository, kế thừa nó cho từng node entity, lựa chọn nơi đặt phương thức dùng chung và kiểm tra repository proxy trong application context.
+This lesson guides you through designing a generic base repository, extending it for each node entity, choosing where to place shared methods, and verifying repository proxies in the application context.
 
-## 1. Vì sao cần giao diện repository cơ sở?
+## 1. Why Do We Need a Base Repository Interface?
 
-Giả sử ứng dụng quản lý `Customer`, `Product` và `Order`. Các repository cụ thể đều cần những thao tác CRUD cơ bản:
+Suppose an application manages `Customer`, `Product`, and `Order`. The concrete repositories all need basic CRUD operations:
 
 ```mermaid
 classDiagram
@@ -32,15 +32,15 @@ classDiagram
     BaseGraphRepository <|-- OrderRepository
 ```
 
-Nếu mỗi interface đều kế thừa trực tiếp `Neo4jRepository`, các thao tác CRUD đã được dùng lại thông qua kế thừa. Nhưng ứng dụng có thể muốn gom các khai báo chung khác, quy ước API hoặc các phương thức mặc định vào một interface nội bộ.
+If each interface directly extends `Neo4jRepository`, CRUD operations are already reused through inheritance. However, an application may want to group other shared declarations, API conventions, or default methods into an internal interface.
 
-Ví dụ, một module có thể thống nhất kiểu ID của entity là `String`, hoặc muốn các repository nghiệp vụ cùng kế thừa một contract. Khi đó, giao diện cơ sở giúp biểu đạt quy ước chung một lần.
+For example, a module might standardize the entity ID type as `String`, or want business repositories to share a common contract. In that case, a base interface expresses the shared convention in one place.
 
-Điểm cần nhớ: giao diện cơ sở không đại diện cho một node label cụ thể. Chỉ các interface con như `CustomerRepository` hay `ProductRepository` mới xác định domain type cụ thể để SDN tạo repository proxy.
+Keep in mind: a base interface does not represent a specific node label. Only child interfaces such as `CustomerRepository` or `ProductRepository` specify concrete domain types for SDN to create repository proxies.
 
-## 2. @NoRepositoryBean làm gì?
+## 2. What Does @NoRepositoryBean Do?
 
-`@NoRepositoryBean` thuộc package `org.springframework.data.repository`. Đặt annotation này trên một interface repository cơ sở để Spring Data không tạo bean repository cho chính interface đó trong quá trình quét repository.
+`@NoRepositoryBean` belongs to the `org.springframework.data.repository` package. Place this annotation on a base repository interface so Spring Data does not create a repository bean for that interface itself during repository scanning.
 
 ```java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -52,18 +52,18 @@ public interface BaseGraphRepository<T, ID>
 }
 ```
 
-Interface trên khai báo hai kiểu generic:
+The interface above declares two generic types:
 
-- `T`: kiểu node entity mà repository cụ thể quản lý, ví dụ `Customer`.
-- `ID`: kiểu định danh của entity, ví dụ `String` hoặc `Long`.
+- `T`: the node entity type managed by a concrete repository, such as `Customer`.
+- `ID`: the entity identifier type, such as `String` or `Long`.
 
-Khi Spring Data gặp `BaseGraphRepository`, annotation báo rằng đây là interface trung gian. Framework không cố tạo bean với `T` và `ID` chưa được ràng buộc thành kiểu cụ thể. Khi một repository cụ thể kế thừa interface này và cung cấp kiểu thực, Spring Data có thể tạo proxy cho repository con.
+When Spring Data encounters `BaseGraphRepository`, the annotation indicates that this is an intermediate interface. The framework does not attempt to create a bean with unbound `T` and `ID` types. When a concrete repository extends this interface and supplies concrete types, Spring Data can create a proxy for the child repository.
 
-`@NoRepositoryBean` không xóa interface khỏi classpath, không ngăn các interface khác kế thừa nó và không làm các phương thức CRUD biến mất. Annotation chỉ điều khiển việc tạo repository instance trực tiếp từ interface được đánh dấu.
+`@NoRepositoryBean` does not remove the interface from the classpath, does not prevent other interfaces from extending it, and does not make CRUD methods disappear. The annotation only controls creating a repository instance directly from the annotated interface.
 
-## 3. Tạo repository cơ sở và repository cụ thể
+## 3. Creating Base and Concrete Repositories
 
-Ví dụ, khai báo interface cơ sở cho các node entity dùng ID kiểu chuỗi:
+For example, declare a base interface for node entities that use string IDs:
 
 ```java
 @NoRepositoryBean
@@ -72,7 +72,7 @@ public interface StringIdGraphRepository<T>
 }
 ```
 
-Sau đó, repository cụ thể kế thừa interface này:
+Then, concrete repositories extend this interface:
 
 ```java
 public interface CustomerRepository
@@ -80,7 +80,7 @@ public interface CustomerRepository
 }
 ```
 
-Một repository khác cũng có thể sử dụng cùng contract:
+Another repository can also use the same contract:
 
 ```java
 public interface ProductRepository
@@ -88,9 +88,9 @@ public interface ProductRepository
 }
 ```
 
-Spring Data tạo repository proxy cho `CustomerRepository` và `ProductRepository` với domain type tương ứng. Nó không tạo proxy riêng cho `StringIdGraphRepository`.
+Spring Data creates repository proxies for `CustomerRepository` and `ProductRepository` with their corresponding domain types. It does not create a separate proxy for `StringIdGraphRepository`.
 
-Nếu ứng dụng cần nhiều kiểu ID, giữ cả hai tham số generic trong base interface sẽ linh hoạt hơn:
+If the application needs multiple ID types, keeping both generic parameters in the base interface is more flexible:
 
 ```java
 @NoRepositoryBean
@@ -107,31 +107,31 @@ public interface LegacyRecordRepository
 }
 ```
 
-Các ví dụ giả định `Customer` và `LegacyRecord` là những node entity hợp lệ đã được ánh xạ bằng SDN. Mỗi repository cụ thể phải xác định đúng kiểu domain và kiểu ID tương ứng với entity.
+These examples assume `Customer` and `LegacyRecord` are valid node entities already mapped with SDN. Each concrete repository must specify the exact domain type and ID type corresponding to its entity.
 
-## 4. Đặt phương thức dùng chung ở đúng tầng
+## 4. Placing Shared Methods at the Right Layer
 
-Một base repository có thể chứa các phương thức mà mọi repository con đều cần. Tuy nhiên, không phải mọi truy vấn đều phù hợp để đặt ở interface generic.
+A base repository can hold methods that every child repository needs. However, not every query belongs in a generic interface.
 
-### Phương thức CRUD có sẵn
+### Built-in CRUD Methods
 
-`Neo4jRepository<T, ID>` đã kế thừa các thao tác từ hệ thống repository của Spring Data, gồm:
+`Neo4jRepository<T, ID>` already inherits operations from Spring Data's repository hierarchy, including:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| `save(entity)` | Lưu entity |
-| `saveAll(entities)` | Lưu nhiều entity |
-| `findById(id)` | Tìm entity theo ID |
-| `findAll()` | Lấy tất cả entity |
-| `existsById(id)` | Kiểm tra ID có tồn tại |
-| `deleteById(id)` | Xóa theo ID |
-| `count()` | Đếm entity |
+| `save(entity)` | Save an entity |
+| `saveAll(entities)` | Save multiple entities |
+| `findById(id)` | Find an entity by ID |
+| `findAll()` | Retrieve all entities |
+| `existsById(id)` | Check whether an ID exists |
+| `deleteById(id)` | Delete by ID |
+| `count()` | Count entities |
 
-Không cần khai báo lại các phương thức này trong base interface chỉ để dùng lại. Chúng đã có thông qua kế thừa `Neo4jRepository`.
+You do not need to redeclare these methods in the base interface just to reuse them. They are already available by extending `Neo4jRepository`.
 
-### Hợp đồng dùng chung
+### Shared Contract
 
-Nếu ứng dụng muốn bổ sung một tên phương thức thống nhất hoặc một hành vi mặc định chỉ dựa trên API repository đã có, có thể khai báo trong base interface:
+If the application wants to add a consistent method name or default behavior based solely on the existing repository API, it can be declared in the base interface:
 
 ```java
 @NoRepositoryBean
@@ -144,13 +144,13 @@ public interface BaseGraphRepository<T, ID>
 }
 ```
 
-Các repository cụ thể thừa hưởng phương thức `contains`. Đây là phương thức mặc định của Java interface nên không cần một query Cypher riêng.
+Concrete repositories inherit the `contains` method. Because it is a Java interface default method, it does not require a separate Cypher query.
 
-Với phương thức cần truy vấn graph, hãy kiểm tra xem truy vấn có thực sự dùng được cho mọi domain type hay không. Một câu Cypher gắn với nhãn `Customer` hoặc property `email` không phải hợp đồng chung cho repository `Product`. Đặt truy vấn đặc thù ở repository cụ thể sẽ rõ ràng và an toàn hơn.
+For methods that need graph queries, verify whether the query genuinely works for every domain type. A Cypher query tied to the `Customer` label or `email` property is not a shared contract for the `Product` repository. Placing entity-specific queries in the concrete repository is clearer and safer.
 
-## 5. Ví dụ repository cụ thể với truy vấn riêng
+## 5. Concrete Repository Examples with Custom Queries
 
-Một repository cụ thể có thể kế thừa base repository và khai báo các phương thức riêng theo entity:
+A concrete repository can extend the base repository and declare entity-specific methods:
 
 ```java
 public interface CustomerRepository
@@ -165,9 +165,9 @@ public interface CustomerRepository
 }
 ```
 
-Repository `CustomerRepository` nhận toàn bộ CRUD từ `Neo4jRepository`, phương thức mặc định `contains` từ `BaseGraphRepository`, và hai phương thức riêng cho nghiệp vụ khách hàng.
+`CustomerRepository` receives all CRUD operations from `Neo4jRepository`, the default `contains` method from `BaseGraphRepository`, and two methods specific to customer business logic.
 
-Repository sản phẩm có thể có truy vấn khác:
+The product repository can have different queries:
 
 ```java
 public interface ProductRepository
@@ -182,27 +182,27 @@ public interface ProductRepository
 }
 ```
 
-Không cần đặt các truy vấn trên vào base interface chỉ để tránh lặp một vài dòng. Nếu mỗi truy vấn có nhãn, property hoặc quy tắc khác nhau, việc để ở repository cụ thể giúp người đọc thấy rõ domain mà truy vấn phục vụ.
+There is no need to push the queries above into the base interface just to avoid repeating a few lines. When each query has different labels, properties, or rules, keeping them in the concrete repository helps readers clearly see which domain the query serves.
 
-## 6. @NoRepositoryBean không phải custom repository implementation
+## 6. @NoRepositoryBean Is Not a Custom Repository Implementation
 
-Có ba khái niệm cần phân biệt:
+Three concepts should be distinguished:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| Interface cơ sở có `@NoRepositoryBean` | Tạo contract generic để repository cụ thể kế thừa; không tạo bean cho interface cơ sở |
-| Repository interface cụ thể | Xác định domain type và được Spring Data tạo proxy |
-| Custom repository fragment hoặc base implementation | Cung cấp logic truy cập dữ liệu tùy chỉnh cần mã triển khai |
+| Base interface with `@NoRepositoryBean` | Creates a generic contract for concrete repositories to extend; does not create a bean for the base interface |
+| Concrete repository interface | Specifies the domain type and receives a proxy created by Spring Data |
+| Custom repository fragment or base implementation | Provides custom data access logic that requires implementation code |
 
-`@NoRepositoryBean` không tự cung cấp implementation cho một phương thức abstract tùy ý. Nếu thêm phương thức abstract vào base interface mà Spring Data không thể phân tích thành derived query, và cũng không có fragment hay implementation tương ứng, việc tạo repository có thể thất bại.
+`@NoRepositoryBean` does not automatically provide an implementation for an arbitrary abstract method. If you add an abstract method to the base interface that Spring Data cannot parse as a derived query, and there is no corresponding fragment or implementation, repository creation may fail.
 
-Khi cần một hành vi truy cập graph tùy chỉnh dùng chung, hãy cân nhắc repository fragment hoặc custom base class. Ví dụ, fragment cho một thao tác tìm kiếm dùng chung có thể khai báo contract riêng và có implementation sử dụng `Neo4jClient`. Mỗi repository cần chức năng đó sẽ kế thừa fragment.
+When you need shared custom graph access behavior, consider a repository fragment or a custom base class. For instance, a fragment for a shared search operation can declare its own contract and have an implementation using `Neo4jClient`. Each repository needing that capability extends the fragment.
 
-Không nên nhầm annotation đánh dấu interface trung gian với cấu hình custom base class. Custom base class còn cần cấu hình để Spring Data sử dụng implementation đó; chỉ thêm `@NoRepositoryBean` không làm việc này tự động.
+Do not confuse the annotation marking an intermediate interface with custom base class configuration. A custom base class also requires configuration so Spring Data uses that implementation; merely adding `@NoRepositoryBean` does not do this automatically.
 
-## 7. Tổ chức package và quét repository
+## 7. Package Organization and Repository Scanning
 
-Trong ứng dụng Spring Boot, các interface repository thường được đặt trong package nằm dưới package gốc của ứng dụng để cơ chế auto-configuration tìm thấy chúng. Một cách tổ chức đơn giản:
+In a Spring Boot application, repository interfaces are typically placed in a package under the application's root package so auto-configuration can find them. A simple structure looks like this:
 
 ```text
 com.example.graph
@@ -218,15 +218,15 @@ com.example.graph
     └── OrderRepository.java
 ```
 
-Đặt `@NoRepositoryBean` trên `BaseGraphRepository`; không đặt annotation đó trên `CustomerRepository`, `ProductRepository` hoặc `OrderRepository`. Nếu đánh dấu nhầm repository cụ thể, Spring Data sẽ bỏ qua việc tạo bean cho interface đó và các nơi inject repository sẽ không tìm thấy bean.
+Place `@NoRepositoryBean` on `BaseGraphRepository`; do not place that annotation on `CustomerRepository`, `ProductRepository`, or `OrderRepository`. If you mistakenly annotate a concrete repository, Spring Data will skip creating a bean for that interface and components injecting the repository will fail to find the bean.
 
-Nếu ứng dụng cấu hình phạm vi quét bằng `@EnableNeo4jRepositories`, hãy bảo đảm package chứa repository cụ thể nằm trong phạm vi quét. Base interface có thể ở cùng package hoặc package khác được compiler nhìn thấy; điều quan trọng là repository con được phát hiện và có domain type xác định.
+If the application configures the scan scope with `@EnableNeo4jRepositories`, ensure the package containing the concrete repositories is within the scan scope. The base interface can be in the same package or another package visible to the compiler; what matters is that the child repositories are discovered and have a concrete domain type.
 
-## 8. Kiểm thử repository bean
+## 8. Testing Repository Beans
 
-Có thể kiểm tra application context để xác nhận repository cụ thể được tạo và interface cơ sở không được đăng ký như một bean độc lập.
+You can inspect the application context to verify that concrete repositories are created and the base interface is not registered as a standalone bean.
 
-Ví dụ kiểm tra ở mức Spring context:
+Example check at the Spring context level:
 
 ```java
 @DataNeo4jTest
@@ -243,44 +243,44 @@ class RepositoryConfigurationTest {
 }
 ```
 
-Tên bean mặc định thường được tạo từ tên interface với chữ cái đầu viết thường, nhưng test có thể kiểm tra trực tiếp kiểu bean thay vì phụ thuộc vào tên nếu ứng dụng tùy chỉnh cấu hình.
+The default bean name is typically derived from the interface name with a lowercase first letter, though tests can check bean types directly instead of relying on names if the application customizes configuration.
 
-Ví dụ kiểm tra theo kiểu:
+Example checking by type:
 
 ```java
 assertTrue(context.getBeansOfType(CustomerRepository.class).size() == 1);
 assertTrue(context.getBeansOfType(ProductRepository.class).size() == 1);
 ```
 
-Không dùng `getBeansOfType(BaseGraphRepository.class).isEmpty()` để chứng minh base interface không có bean: các proxy của `CustomerRepository` và `ProductRepository` cũng là instance của kiểu cha `BaseGraphRepository`. Hãy kiểm tra tên bean độc lập của base interface không tồn tại, đồng thời xác nhận các repository cụ thể được inject và gọi được.
+Do not use `getBeansOfType(BaseGraphRepository.class).isEmpty()` to prove the base interface has no bean: proxies of `CustomerRepository` and `ProductRepository` are also instances of the parent type `BaseGraphRepository`. Check that a standalone bean name for the base interface does not exist, while verifying that the concrete repositories can be injected and invoked.
 
-Sau khi xác nhận proxy tồn tại, kiểm thử thêm thao tác repository với Neo4j thật hoặc Testcontainers để bảo đảm mapping và truy vấn hoạt động như mong đợi. Kiểm tra context đơn thuần không chứng minh Cypher hoặc dữ liệu entity chính xác.
+After confirming that proxies exist, test repository operations further against a real Neo4j instance or Testcontainers to ensure mapping and queries behave as expected. A context check alone does not prove Cypher queries or entity data are correct.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Spring cố tạo bean từ base repository generic | Thiếu `@NoRepositoryBean` | Đánh dấu interface cơ sở |
-| Không inject được repository cụ thể | Đánh dấu nhầm repository cụ thể bằng `@NoRepositoryBean` hoặc package ngoài phạm vi quét | Bỏ annotation ở interface cụ thể và kiểm tra cấu hình scan |
-| Không xác định được domain type | Repository con chưa ràng buộc `T` và `ID` | Kế thừa với entity và kiểu ID cụ thể |
-| Phương thức abstract không có query hoặc implementation | Spring Data không thể suy ra cách thực thi | Dùng derived query, `@Query`, default method hoặc repository fragment |
-| Đưa truy vấn của một entity vào base interface | Nhãn hoặc property không áp dụng cho các repository con khác | Đặt truy vấn đặc thù trong repository tương ứng |
-| Nghĩ `@NoRepositoryBean` tự cung cấp logic dùng chung | Annotation chỉ ngăn tạo bean cho interface cơ sở | Dùng default method, fragment hoặc custom base implementation |
-| Test chỉ kiểm tra context nhưng bỏ qua dữ liệu | Proxy có thể tồn tại trong khi truy vấn sai | Bổ sung integration test với Neo4j |
+| Spring tries to create a bean from the generic base repository | Missing `@NoRepositoryBean` | Annotate the base interface |
+| Cannot inject a concrete repository | Concrete repository mistakenly annotated with `@NoRepositoryBean`, or package outside scan scope | Remove the annotation from the concrete interface and check scan configuration |
+| Cannot determine domain type | Child repository has not bound `T` and `ID` | Extend with concrete entity and ID types |
+| Abstract method has no query or implementation | Spring Data cannot derive how to execute it | Use a derived query, `@Query`, a default method, or a repository fragment |
+| Putting a single entity's query into the base interface | Label or property does not apply to other child repositories | Place entity-specific queries in the corresponding repository |
+| Assuming `@NoRepositoryBean` supplies shared logic automatically | The annotation only prevents bean creation for the base interface | Use a default method, fragment, or custom base implementation |
+| Tests only check the context and skip data operations | Proxies may exist even when queries are wrong | Add integration tests with Neo4j |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao interface generic kế thừa `Neo4jRepository<T, ID>` thường cần `@NoRepositoryBean`?
-2. Annotation này ảnh hưởng đến interface cơ sở hay tất cả interface kế thừa nó?
-3. Khi nào nên dùng `BaseGraphRepository<T, ID>` và khi nào có thể cố định kiểu ID?
-4. Vì sao truy vấn có nhãn `Customer` không nên đặt trong base repository dùng cho cả `Product`?
-5. `@NoRepositoryBean` có tự cung cấp implementation cho phương thức abstract mới không?
-6. Khác biệt giữa base repository interface, repository fragment và custom base class là gì?
-7. Làm thế nào kiểm tra repository cụ thể được tạo trong Spring application context?
+1. Why does a generic interface extending `Neo4jRepository<T, ID>` usually require `@NoRepositoryBean`?
+2. Does this annotation affect only the base interface or every interface that extends it?
+3. When should you use `BaseGraphRepository<T, ID>` and when can you fix the ID type?
+4. Why should a query with the `Customer` label not be placed in a base repository shared with `Product`?
+5. Does `@NoRepositoryBean` automatically provide implementations for new abstract methods?
+6. What is the difference between a base repository interface, a repository fragment, and a custom base class?
+7. How do you verify that concrete repositories are created in the Spring application context?
 
-Hãy tạo `BaseGraphRepository<T, ID>` kế thừa `Neo4jRepository<T, ID>` và đánh dấu `@NoRepositoryBean`. Cho `CustomerRepository` và `ProductRepository` kế thừa với kiểu entity và ID cụ thể. Khởi tạo Spring context, xác nhận hai repository cụ thể được inject thành công, sau đó gọi một thao tác CRUD trên từng repository để kiểm tra cấu hình SDN.
+Create `BaseGraphRepository<T, ID>` extending `Neo4jRepository<T, ID>` and annotate it with `@NoRepositoryBean`. Have `CustomerRepository` and `ProductRepository` extend it with concrete entity and ID types. Initialize the Spring context, verify that the two concrete repositories are successfully injected, and invoke one CRUD operation on each repository to verify the SDN configuration.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Commons — NoRepositoryBean](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/NoRepositoryBean.html)
 - [Spring Data Neo4j — Repository support](https://docs.spring.io/spring-data/neo4j/reference/repositories.html)

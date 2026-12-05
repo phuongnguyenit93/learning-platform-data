@@ -1,58 +1,58 @@
-# Ranh giới giữa mã ứng dụng, mô hình từ xa và mô hình cục bộ
+# Boundaries Between Application Code, Remote Models, and Local Models
 
-Khi tích hợp AI vào Spring Boot, cần phân biệt ba phần của hệ thống: **mã ứng dụng**, **lớp tích hợp mô hình** và **nơi mô hình thực sự chạy**. Mã ứng dụng tiếp nhận yêu cầu, áp dụng quy tắc nghiệp vụ và quyết định dữ liệu nào được phép sử dụng. Lớp tích hợp Spring AI chuyển yêu cầu thành lời gọi mô hình và chuẩn hóa phản hồi. Mô hình có thể chạy trên hạ tầng của một nhà cung cấp từ xa hoặc trong môi trường do đội ngũ vận hành kiểm soát.
+When integrating AI into Spring Boot, three parts of the system must be distinguished: **application code**, **the model integration layer**, and **where the model actually runs**. Application code receives requests, applies business rules, and decides which data is permitted for use. The Spring AI integration layer translates requests into model invocations and standardizes responses. The model may run on a remote provider's infrastructure or in an environment controlled by the operations team.
 
-Ranh giới này giúp ứng dụng thay đổi nhà cung cấp hoặc chuyển giữa mô hình từ xa và mô hình cục bộ mà không phải đưa chi tiết của từng API vào logic nghiệp vụ. Tuy vậy, abstraction không xóa hết khác biệt về năng lực, cấu hình, chi phí, độ trễ và vận hành giữa các mô hình. Ứng dụng vẫn phải thiết kế rõ hợp đồng, kiểm soát dữ liệu và kiểm thử với từng cấu hình triển khai.
+This boundary lets the application switch providers or move between remote and local models without embedding each API's details into business logic. Even so, abstractions do not erase differences in capability, configuration, cost, latency, and operations across models. Applications still need clear contracts, data controls, and testing for each deployment configuration.
 
-## 1. Ba phần có trách nhiệm khác nhau
+## 1. Three Parts with Distinct Responsibilities
 
-### 1.1. Mã ứng dụng và quy tắc nghiệp vụ
+### 1.1. Application Code and Business Rules
 
-Mã ứng dụng là phần Spring Boot phục vụ sản phẩm. Nó nhận yêu cầu từ controller, xác thực người dùng, kiểm tra quyền, lấy dữ liệu nghiệp vụ và điều phối use case. Ví dụ, khi nhân viên hỏi về một đơn hàng, backend phải xác định nhân viên đó có quyền xem đơn hàng hay không và lấy trạng thái đơn từ hệ thống quản lý đơn hàng.
+Application code is the Spring Boot layer serving the product. It receives requests from controllers, authenticates users, checks permissions, fetches business data, and orchestrates use cases. For example, when an employee asks about an order, the backend must determine whether that employee is authorized to view the order and retrieve the order status from the order management system.
 
-Ứng dụng cũng quyết định cách dùng AI: có cần gọi mô hình không, cần đưa thông tin nào vào prompt, kết quả phải tuân theo cấu trúc nào, và khi mô hình không trả lời được thì luồng nghiệp vụ sẽ xử lý ra sao. Những quyết định này thuộc về ứng dụng vì chúng gắn với dữ liệu, quyền hạn và cam kết của sản phẩm.
+The application also decides how AI is used: whether calling a model is necessary, what information goes into the prompt, what structure the output must conform to, and how the business flow handles cases where the model cannot answer. These decisions belong to the application because they are tied to product data, permissions, and commitments.
 
-Không nên giao cho mô hình quyền tự quyết định quyền truy cập. Mô hình có thể diễn giải dữ liệu hoặc đề xuất hành động, nhưng backend vẫn phải xác thực quyền và kiểm tra điều kiện trước khi đọc dữ liệu nhạy cảm hoặc thực hiện thay đổi có tác động.
+Never grant the model authority to decide access permissions on its own. The model can interpret data or propose actions, yet the backend must still verify permissions and check preconditions before reading sensitive data or performing impactful mutations.
 
-### 1.2. Lớp tích hợp Spring AI
+### 1.2. Spring AI Integration Layer
 
-Spring AI cung cấp các abstraction và adapter để ứng dụng làm việc với nhiều hệ thống AI theo cách nhất quán hơn. Một số thành phần nền tảng thường gặp:
+Spring AI provides abstractions and adapters so applications can work with multiple AI systems more consistently. Common foundational components include:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `ChatClient` | API fluent cấp cao để ghép chỉ dẫn, message, template, tùy chọn và cách lấy nội dung phản hồi |
-| `ChatModel` | Abstraction cấp thấp đại diện cho mô hình hội thoại; nhận `Prompt` và trả `ChatResponse` |
-| `Prompt` | Đóng gói các message và tùy chọn gửi đến mô hình |
-| `Message` | Biểu diễn nội dung theo vai trò như system, user hoặc assistant; một số tích hợp hỗ trợ thêm loại message khác |
-| `ChatOptions` | Biểu diễn các tùy chọn như model, temperature và giới hạn đầu ra nếu provider hỗ trợ |
-| `ChatResponse` | Chứa kết quả sinh cùng metadata như thông tin lựa chọn, mức sử dụng token hoặc trạng thái kết thúc khi provider cung cấp |
+| `ChatClient` | High-level fluent API for assembling instructions, messages, templates, options, and reading response content |
+| `ChatModel` | Low-level abstraction representing a chat model; accepts `Prompt` and returns `ChatResponse` |
+| `Prompt` | Encapsulates messages and options sent to the model |
+| `Message` | Represents content by role such as system, user, or assistant; some integrations support additional message types |
+| `ChatOptions` | Represents options such as model, temperature, and output limits when supported by the provider |
+| `ChatResponse` | Contains generated results along with metadata such as choice info, token usage, or completion status when supplied by the provider |
 
-`ChatClient` thường phù hợp với code ứng dụng cần mô tả một yêu cầu hội thoại ngắn gọn. `ChatModel` hữu ích khi cần làm việc trực tiếp với `Prompt`, `ChatResponse`, metadata hoặc các luồng tích hợp cấp thấp hơn. Hai abstraction này không phải hai mô hình riêng; chúng là hai cách làm việc ở các mức trừu tượng khác nhau.
+`ChatClient` is usually well-suited for application code expressing a concise chat request. `ChatModel` is useful when working directly with `Prompt`, `ChatResponse`, metadata, or lower-level integration flows. These two abstractions are not two separate models; they are two ways of working at different levels of abstraction.
 
-Spring AI có các integration dành cho provider và runtime khác nhau. Adapter của provider chịu trách nhiệm chuyển đổi abstraction chung thành giao thức, request và response cụ thể. Ví dụ, adapter có thể gọi API HTTP của nhà cung cấp đám mây hoặc gọi một endpoint HTTP của máy chủ mô hình chạy trong mạng nội bộ.
+Spring AI provides integrations for different providers and runtimes. The provider adapter is responsible for translating shared abstractions into concrete protocols, requests, and responses. For example, an adapter might call a cloud provider's HTTP API or call an HTTP endpoint of a model server running inside an internal network.
 
-### 1.3. Nơi mô hình chạy
+### 1.3. Where the Model Runs
 
-Mô hình là thành phần tính toán tạo ra embedding hoặc nội dung sinh. Nơi chạy mô hình có thể là:
+The model is the computational component that produces embeddings or generated content. Where the model runs can be:
 
-- **Dịch vụ từ xa:** nhà cung cấp vận hành model server, phần cứng, mở rộng năng lực và vòng đời mô hình. Ứng dụng gửi request qua mạng và nhận response.
-- **Runtime cục bộ:** tổ chức tự vận hành một model server trong máy phát triển, máy chủ riêng, cụm nội bộ hoặc môi trường đám mây riêng. Ứng dụng gọi endpoint do tổ chức quản lý.
+- **Remote service:** the provider operates the model server, hardware, scaling, and model lifecycle. The application sends requests over the network and receives responses.
+- **Local runtime:** the organization operates a model server itself on a developer machine, dedicated server, internal cluster, or private cloud environment. The application calls an endpoint managed by the organization.
 
-“Cục bộ” mô tả vị trí và quyền vận hành tương đối của runtime, không nhất thiết có nghĩa mô hình chạy cùng tiến trình JVM hoặc trên máy của người dùng cuối. Một dịch vụ Ollama chạy trong container riêng vẫn là runtime cục bộ đối với hệ thống nếu tổ chức kiểm soát hạ tầng đó.
+"Local" describes the relative location and operational ownership of the runtime, not necessarily that the model runs in the same JVM process or on the end user's device. An Ollama service running in a separate container is still a local runtime relative to the system if the organization controls that infrastructure.
 
-## 2. Hai kiến trúc triển khai thường gặp
+## 2. Two Common Deployment Architectures
 
-### 2.1. Gọi mô hình từ xa
+### 2.1. Calling Remote Models
 
-Trong kiến trúc từ xa, ứng dụng Spring Boot dùng adapter Spring AI để gửi yêu cầu qua mạng đến dịch vụ của provider. Provider chịu trách nhiệm phục vụ mô hình và thường quản lý phần cứng, cập nhật model, năng lực mở rộng và một phần vận hành.
+In a remote architecture, the Spring Boot application uses a Spring AI adapter to send requests over the network to a provider's service. The provider takes responsibility for serving the model and typically manages hardware, model updates, scaling capacity, and parts of operations.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> API[Controller và use case]
-    API --> APP[Quy tắc nghiệp vụ và chuẩn bị ngữ cảnh]
+    U[User] --> API[Controller and use case]
+    API --> APP[Business rules and context preparation]
     APP --> SAI[Spring AI ChatClient / ChatModel]
     SAI --> AD[Provider adapter]
-    AD -->|HTTPS / API| CLOUD[Dịch vụ mô hình từ xa]
+    AD -->|HTTPS / API| CLOUD[Remote model service]
     CLOUD --> AD
     AD --> SAI
     SAI --> APP
@@ -60,28 +60,28 @@ flowchart LR
     API --> U
 ```
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
-1. Controller nhận yêu cầu và xác thực danh tính.
-2. Use case kiểm tra quyền, truy vấn dữ liệu nghiệp vụ và chuẩn bị ngữ cảnh cần thiết.
-3. Thành phần tích hợp tạo `Prompt` hoặc dùng `ChatClient` để gửi yêu cầu qua Spring AI.
-4. Adapter chuyển yêu cầu thành giao thức của provider và gọi endpoint từ xa.
-5. Provider thực hiện suy luận rồi trả nội dung cùng metadata.
-6. Ứng dụng kiểm tra, chuyển đổi kết quả thành kiểu dữ liệu mà use case cần và trả response.
+1. The controller receives the request and authenticates identity.
+2. The use case checks permissions, queries business data, and prepares required context.
+3. The integration component constructs a `Prompt` or uses `ChatClient` to send the request via Spring AI.
+4. The adapter converts the request into the provider's protocol and calls the remote endpoint.
+5. The provider performs inference and returns content along with metadata.
+6. The application validates and converts the result into data types needed by the use case and returns the response.
 
-Ưu điểm thường thấy là có thể bắt đầu nhanh, không phải tự quản lý GPU hoặc model server và dễ tiếp cận các mô hình có năng lực lớn. Đổi lại, hệ thống phụ thuộc vào kết nối mạng, giới hạn tốc độ, chính sách dữ liệu, giá dịch vụ và khả năng sẵn sàng của provider. Mỗi request có thể phát sinh chi phí theo token hoặc theo cách tính phí của dịch vụ.
+Common advantages include getting started quickly, avoiding managing GPUs or model servers yourself, and easy access to high-capability models. In return, the system depends on network connectivity, rate limits, data policies, service pricing, and provider availability. Each request can incur charges per token or per the service's billing model.
 
-### 2.2. Gọi mô hình cục bộ
+### 2.2. Calling Local Models
 
-Với mô hình cục bộ, ứng dụng vẫn có thể dùng các abstraction của Spring AI. Điểm khác biệt chính nằm ở adapter và endpoint: thay vì gửi request đến dịch vụ bên ngoài, ứng dụng gọi runtime do tổ chức vận hành, chẳng hạn một model server trong cùng máy, mạng nội bộ hoặc cụm riêng.
+With local models, the application can still use Spring AI abstractions. The main difference lies in the adapter and endpoint: instead of sending requests to an external service, the application calls a runtime operated by the organization, such as a model server on the same machine, internal network, or private cluster.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> API[Controller và use case]
-    API --> APP[Quy tắc nghiệp vụ và chuẩn bị ngữ cảnh]
+    U[User] --> API[Controller and use case]
+    API --> APP[Business rules and context preparation]
     APP --> SAI[Spring AI ChatClient / ChatModel]
     SAI --> AD[Local model adapter]
-    AD -->|HTTP trong mạng nội bộ| RUNTIME[Model server do tổ chức vận hành]
+    AD -->|HTTP over internal network| RUNTIME[Organization-operated model server]
     RUNTIME --> MODEL[(Model weights)]
     RUNTIME --> AD
     AD --> SAI
@@ -90,25 +90,25 @@ flowchart LR
     API --> U
 ```
 
-Runtime cục bộ có thể là một tiến trình hoặc dịch vụ độc lập. Nó tải trọng số mô hình, chuẩn bị tokenizer và tài nguyên tính toán, sau đó cung cấp API cho ứng dụng. Tùy runtime, phần cứng có thể là CPU, GPU hoặc bộ tăng tốc khác; hiệu năng phụ thuộc vào kích thước mô hình, lượng tử hóa (quantization), bộ nhớ, số request đồng thời và cấu hình phục vụ.
+A local runtime can be a standalone process or service. It loads model weights, prepares tokenizers and compute resources, and exposes an API to the application. Depending on the runtime, hardware may be CPU, GPU, or other accelerators; performance depends on model size, quantization, memory, concurrent requests, and serving configuration.
 
-Ưu điểm là tổ chức kiểm soát vị trí lưu trữ và đường đi của dữ liệu tốt hơn, có thể tùy chỉnh runtime và tránh phí gọi API theo từng request của nhà cung cấp. Tuy nhiên, tổ chức phải chịu trách nhiệm tải và quản lý model artifact, cập nhật phiên bản, phân bổ tài nguyên, giám sát, bảo mật endpoint và xử lý quá tải. Chạy cục bộ không tự động đồng nghĩa với miễn phí, nhanh hơn hoặc an toàn tuyệt đối.
+Advantages include stronger organizational control over data storage locations and network paths, ability to customize the runtime, and avoiding per-request provider API fees. However, the organization takes responsibility for downloading and managing model artifacts, version updates, resource allocation, monitoring, endpoint security, and overload handling. Running locally does not automatically mean free, faster, or completely secure.
 
-## 3. Ranh giới kiến trúc bên trong ứng dụng Spring Boot
+## 3. Architectural Boundaries Inside a Spring Boot Application
 
-Một thiết kế dễ bảo trì thường đặt hợp đồng nghiệp vụ ở lớp ứng dụng, còn chi tiết Spring AI và provider nằm trong lớp hạ tầng. Ví dụ, use case cần khả năng tạo phần giải thích sản phẩm. Nó chỉ cần một cổng (port) mô tả khả năng đó, không cần biết request sẽ đi đến nhà cung cấp nào.
+A maintainable design usually places business contracts in the application layer, while Spring AI and provider details live in the infrastructure layer. For instance, a use case needs the ability to generate a product explanation. It only needs a port describing that capability, without knowing which provider requests will go to.
 
 ```mermaid
 flowchart TB
     CTRL[Web controller] --> UC[Use case / application service]
     UC --> PORT[ProductExplanationPort]
     ADAPTER[Spring AI adapter] -. implements .-> PORT
-    ADAPTER --> CLIENT[ChatClient hoặc ChatModel]
+    ADAPTER --> CLIENT[ChatClient or ChatModel]
     CLIENT --> PROVIDER[Provider adapter]
-    PROVIDER --> TARGET[Remote API hoặc local runtime]
+    PROVIDER --> TARGET[Remote API or local runtime]
 ```
 
-Hợp đồng nghiệp vụ có thể được khai báo đơn giản:
+The business contract can be declared simply:
 
 ```java
 public interface ProductExplanationPort {
@@ -116,7 +116,7 @@ public interface ProductExplanationPort {
 }
 ```
 
-Adapter triển khai hợp đồng bằng Spring AI:
+Adapter implementing the contract with Spring AI:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -136,15 +136,15 @@ public class SpringAiProductExplanationAdapter
     public String explain(String productName, String productFacts) {
         return chatClient.prompt()
             .system("""
-                Bạn là trợ lý giải thích thông tin sản phẩm.
-                Chỉ sử dụng dữ kiện được cung cấp.
-                Nếu thiếu dữ liệu, hãy nêu rõ điều còn thiếu.
+                You are a product information explanation assistant.
+                Only use the facts provided.
+                If data is missing, clearly state what is missing.
                 """)
             .user(user -> user.text("""
-                Sản phẩm: {name}
-                Dữ kiện được phép sử dụng:
+                Product: {name}
+                Permitted facts to use:
                 <facts>{facts}</facts>
-                Hãy viết phần giải thích ngắn gọn cho khách hàng.
+                Write a concise explanation for the customer.
                 """)
                 .param("name", productName)
                 .param("facts", productFacts))
@@ -154,15 +154,15 @@ public class SpringAiProductExplanationAdapter
 }
 ```
 
-Use case gọi `ProductExplanationPort` và chỉ xử lý kết quả theo quy tắc sản phẩm. Nó không cần import lớp provider cụ thể. Trong ứng dụng lớn, có thể đặt adapter vào package `infrastructure.ai`, còn port và use case nằm trong package application/domain phù hợp với cấu trúc dự án.
+The use case calls `ProductExplanationPort` and handles results solely according to product rules. It does not need to import provider-specific classes. In larger applications, the adapter can be placed in an `infrastructure.ai` package, while ports and use cases reside in application/domain packages fitting the project structure.
 
-Ví dụ trên minh họa cách phân lớp, không phải một cấu hình hoàn chỉnh cho mọi phiên bản. `ChatClient.Builder` thường được Spring AI tự cấu hình khi có starter và provider tương ứng. Tên package, dependency starter và một số API có thể thay đổi theo phiên bản Spring AI; hãy dùng đúng phiên bản đã chọn cho ứng dụng.
+The example above illustrates layering, not a complete configuration for every version. `ChatClient.Builder` is typically auto-configured by Spring AI when the corresponding starter and provider are present. Package names, starter dependencies, and some APIs may vary by Spring AI version; use the exact version chosen for the application.
 
-## 4. Chọn remote hay local qua cấu hình
+## 4. Choosing Remote or Local via Configuration
 
-Nếu adapter nghiệp vụ chỉ phụ thuộc vào `ChatClient` hoặc `ChatModel`, phần cấu hình có thể quyết định provider. Ví dụ dưới đây minh họa hai cấu hình thường gặp của Spring AI 1.x. Chúng là hai profile triển khai riêng; ứng dụng phải có dependency starter tương ứng và chỉ nên kích hoạt cấu hình phù hợp với môi trường đang chạy.
+If the business adapter depends only on `ChatClient` or `ChatModel`, configuration can determine the provider. The examples below illustrate two common Spring AI 1.x configurations. They are two separate deployment profiles; the application must have the corresponding starter dependencies and should activate only the configuration matching the running environment.
 
-Ví dụ profile gọi dịch vụ OpenAI từ xa:
+Example profile calling a remote OpenAI service:
 
 ```yaml
 # application-remote.yml
@@ -175,7 +175,7 @@ spring:
           model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
 ```
 
-Ví dụ profile gọi runtime Ollama cục bộ:
+Example profile calling a local Ollama runtime:
 
 ```yaml
 # application-local.yml
@@ -188,85 +188,85 @@ spring:
           model: ${OLLAMA_CHAT_MODEL:llama3.2}
 ```
 
-Có thể chọn profile bằng biến môi trường `SPRING_PROFILES_ACTIVE=remote` hoặc `SPRING_PROFILES_ACTIVE=local`. Tên property và model mặc định trong ví dụ cần được đối chiếu với phiên bản starter và model đã cài. Với ứng dụng chạy trong container, `localhost` trỏ về chính container ứng dụng; nếu model server là container khác, hãy dùng tên service hoặc địa chỉ mạng mà ứng dụng truy cập được.
+A profile can be selected using the environment variable `SPRING_PROFILES_ACTIVE=remote` or `SPRING_PROFILES_ACTIVE=local`. Property names and default models in the examples must be verified against your starter version and installed models. For containerized applications, `localhost` points to the application container itself; if the model server is another container, use the service name or network address reachable by the application.
 
-Không nên giả định chỉ đổi một dòng URL là mọi provider tương đương. Provider có thể khác nhau về tên model, tham số được hỗ trợ, giới hạn token, hỗ trợ streaming, structured output, tool calling, hình ảnh hoặc audio. Cần chọn một tập năng lực chung mà use case thực sự yêu cầu, sau đó kiểm thử adapter với từng provider. Nếu hai starter cùng tạo bean `ChatModel`, cần cấu hình rõ bean nào được inject, chẳng hạn bằng profile, `@Qualifier` hoặc `@Primary` phù hợp; tránh để ứng dụng khởi động với nhiều bean không xác định được.
+Do not assume changing a single URL line makes all providers equivalent. Providers can differ in model names, supported parameters, token limits, streaming support, structured output, tool calling, images, or audio. Choose a common capability baseline that the use case truly requires, then test the adapter against each provider. If two starters both create `ChatModel` beans, explicitly configure which bean is injected, such as via profiles, `@Qualifier`, or `@Primary`; avoid letting the application start with ambiguous beans.
 
-## 5. Những gì abstraction che giấu và những gì vẫn phải xử lý
+## 5. What Abstractions Hide and What Must Still Be Handled
 
-Spring AI chuẩn hóa cách tạo prompt và đọc kết quả, nhưng các khác biệt quan trọng vẫn tồn tại:
+Spring AI standardizes prompt creation and result reading, but important differences remain:
 
-| Khía cạnh | Mô hình từ xa | Mô hình cục bộ |
+| Aspect | Remote Model | Local Model |
 |---|---|---|
-| Tài nguyên suy luận | Do provider quản lý | Do tổ chức phân bổ và vận hành |
-| Kết nối | Thường qua Internet hoặc kết nối riêng đến provider | Thường qua loopback, mạng nội bộ hoặc mạng riêng |
-| Chi phí | Theo token, request, gói dịch vụ hoặc mức sử dụng | Hạ tầng, điện năng, lưu trữ, vận hành và nhân sự |
-| Mở rộng | Thường dựa vào quota và năng lực dịch vụ | Cần thiết kế replica, GPU, bộ nhớ và hàng đợi |
-| Cập nhật model | Theo phiên bản và lịch phát hành của provider | Tổ chức quản lý model artifact và lịch nâng cấp |
-| Quyền kiểm soát dữ liệu | Phụ thuộc hợp đồng và chính sách của provider | Có thể kiểm soát đường đi và lưu trữ trong hạ tầng riêng |
-| Vận hành | Phụ thuộc SLA, quota và trạng thái dịch vụ | Tự giám sát runtime, thiết bị và năng lực phục vụ |
+| Inference resources | Managed by provider | Allocated and operated by organization |
+| Connectivity | Usually over Internet or private link to provider | Usually over loopback, internal network, or private network |
+| Cost | Per token, request, plan, or usage tier | Infrastructure, power, storage, operations, and staffing |
+| Scaling | Typically bound by quotas and service capacity | Requires planning replicas, GPUs, memory, and queues |
+| Model updates | Follows provider versions and release schedule | Organization manages model artifacts and upgrade schedule |
+| Data control | Depends on provider contracts and policies | Can control data path and storage within own infrastructure |
+| Operations | Depends on SLA, quotas, and service status | Self-monitoring of runtime, hardware, and serving capacity |
 
-Một abstraction chung cũng không có nghĩa kết quả của các model sẽ giống nhau. Cùng một prompt có thể tạo câu trả lời khác về nội dung, cấu trúc, độ dài và độ ổn định. Khi đổi model hoặc provider, cần kiểm thử lại chất lượng và các hành vi mà sản phẩm phụ thuộc vào, kể cả structured output và cách xử lý trường hợp thiếu dữ liệu.
+A shared abstraction also does not mean model outputs will be identical. The same prompt can produce answers differing in content, structure, length, and consistency. When changing models or providers, retest quality and behaviors the product depends on, including structured output and handling of missing data.
 
-### 5.1. Ranh giới dữ liệu và bảo mật
+### 5.1. Data Boundaries and Security
 
-Ứng dụng phải quyết định chính xác dữ liệu nào được gửi ra ngoài. Trước khi gọi model, hãy xác thực người dùng, kiểm tra quyền truy cập, lọc trường nhạy cảm và chỉ lấy phần dữ liệu cần thiết. Không gửi toàn bộ entity hoặc bản ghi cơ sở dữ liệu chỉ vì prompt có thể chứa chúng.
+The application must decide precisely which data is sent externally. Before invoking a model, authenticate the user, check access permissions, filter sensitive fields, and extract only the necessary data. Do not send entire entities or database records just because a prompt could hold them.
 
-Với provider từ xa, API key phải được lưu trong secret manager hoặc biến môi trường của môi trường triển khai, không ghi cứng trong mã nguồn và không đưa vào log. Cần đánh giá chính sách lưu giữ, sử dụng dữ liệu, khu vực xử lý và thỏa thuận với provider trước khi gửi dữ liệu cá nhân hoặc dữ liệu nội bộ.
+For remote providers, API keys must be stored in a secret manager or deployment environment variables, never hardcoded in source code or written to logs. Evaluate retention policies, data usage terms, processing regions, and provider agreements before sending personal or internal data.
 
-Với runtime cục bộ, dữ liệu có thể ở trong mạng riêng nhưng endpoint vẫn cần xác thực, phân quyền mạng, mã hóa kết nối khi phù hợp, giới hạn truy cập và cập nhật bản vá. Kiểm soát cả log, telemetry, bản sao lưu và quyền truy cập vào model artifact. “Chạy trong mạng nội bộ” không tự nó tạo ra một ranh giới bảo mật đầy đủ.
+For local runtimes, data may stay inside a private network, yet the endpoint still needs authentication, network authorization, encrypted connections where appropriate, access restrictions, and patch updates. Secure logs, telemetry, backups, and access to model artifacts as well. "Running inside an internal network" does not by itself establish a complete security boundary.
 
-Đầu ra mô hình là dữ liệu chưa đáng tin cậy. Nếu ứng dụng dùng kết quả để tạo SQL, gọi tool, thay đổi đơn hàng hoặc gửi thông báo, backend phải kiểm tra schema, xác thực tham số và áp dụng quyền như với bất kỳ đầu vào bên ngoài nào. Không để văn bản do model tạo ra tự quyết định quyền hạn.
+Model outputs are untrusted data. If the application uses results to generate SQL, invoke tools, modify orders, or send notifications, the backend must check schemas, validate parameters, and enforce permissions just like any external input. Do not let model-generated text decide permissions on its own.
 
-### 5.2. Độ trễ, lỗi và khả năng phục hồi
+### 5.2. Latency, Errors, and Resilience
 
-Lời gọi mô hình thường chậm hơn thao tác xử lý trong bộ nhớ và có thể thất bại vì nhiều nguyên nhân. Với provider từ xa, cần dự liệu lỗi mạng, timeout, giới hạn tốc độ, lỗi xác thực và sự cố dịch vụ. Với runtime cục bộ, cần dự liệu model chưa được tải, hết bộ nhớ, GPU quá tải, tiến trình dừng hoặc hàng đợi quá dài.
+Model calls are typically slower than in-memory operations and can fail for many reasons. For remote providers, anticipate network errors, timeouts, rate limits, authentication failures, and service outages. For local runtimes, anticipate unloaded models, out-of-memory errors, overloaded GPUs, crashed processes, or long queues.
 
-Ứng dụng nên đặt timeout phù hợp với trải nghiệm người dùng, giới hạn số request đồng thời và có cơ chế giới hạn tải. Retry chỉ nên thực hiện có giới hạn, với backoff và jitter khi phù hợp; không retry vô hạn hoặc retry mọi lỗi. Với thao tác có tác động, cần xem xét idempotency để việc gửi lại request không gây tác động lặp.
+Applications should set timeouts aligned with user experience, cap concurrent requests, and enforce load shedding. Retries should be bounded, with backoff and jitter when appropriate; never retry indefinitely or retry every error. For impactful operations, consider idempotency so resending a request does not cause duplicate side effects.
 
-Có thể thiết kế fallback sang provider hoặc model khác, nhưng fallback phải có chủ đích. Model dự phòng có thể không hỗ trợ cùng năng lực, có giới hạn dữ liệu khác hoặc tạo đầu ra khác. Chỉ chuyển fallback khi use case cho phép, và ghi nhận model thực sự xử lý request để có thể điều tra chất lượng và chi phí.
+Fallback to another provider or model can be designed, but fallback must be intentional. The backup model may lack the same capabilities, have different data limits, or produce different outputs. Only route to fallback when the use case allows, and record which model actually processed the request so quality and cost can be investigated.
 
-### 5.3. Quan sát và kiểm soát chi phí
+### 5.3. Observability and Cost Control
 
-Theo dõi ít nhất thời gian xử lý, provider, model, số token vào/ra nếu có, trạng thái hoàn thành, số lần retry và tỷ lệ lỗi. Tách thời gian truy xuất dữ liệu khỏi thời gian gọi model để xác định điểm nghẽn. Không ghi toàn bộ prompt hoặc phản hồi chứa dữ liệu nhạy cảm vào log; dùng redaction và mã định danh tương quan để điều tra mà không phơi lộ nội dung.
+Track at least processing time, provider, model, input/output token counts when available, completion status, retry counts, and error rates. Separate data retrieval time from model call time to pinpoint bottlenecks. Do not log full prompts or responses containing sensitive data; use redaction and correlation IDs to investigate without exposing content.
 
-Với mô hình từ xa, theo dõi quota, giá theo mức sử dụng và lỗi giới hạn tốc độ. Với mô hình cục bộ, theo dõi CPU/GPU, VRAM, RAM, thời gian tải model, độ dài hàng đợi và throughput. Đo trên workload đại diện vì một model nhỏ có thể phù hợp với tác vụ phân loại nhưng không đạt chất lượng cho tác vụ suy luận dài.
+For remote models, monitor quotas, usage-based pricing, and rate-limit errors. For local models, monitor CPU/GPU, VRAM, RAM, model load time, queue length, and throughput. Measure on representative workloads because a small model may fit classification tasks while falling short in quality on long reasoning tasks.
 
-## 6. Streaming và các năng lực khác qua ranh giới provider
+## 6. Streaming and Other Capabilities Across Provider Boundaries
 
-Một số ứng dụng muốn hiển thị câu trả lời ngay khi model đang sinh. Spring AI cung cấp cách làm việc theo luồng ở các abstraction phù hợp, nhưng khả năng streaming thực tế còn phụ thuộc vào provider và runtime. Ví dụ với `ChatClient`, API stream thường có dạng:
+Some applications want to display answers as the model generates them. Spring AI provides streaming interfaces in appropriate abstractions, yet actual streaming capability still depends on the provider and runtime. For example, with `ChatClient`, the streaming API typically looks like:
 
 ```java
 Flux<String> answerStream = chatClient.prompt()
-    .user("Giải thích ngắn gọn cách hoạt động của cache.")
+    .user("Briefly explain how caching works.")
     .stream()
     .content();
 ```
 
-Đoạn mã minh họa luồng nội dung; cần có Reactor trên classpath và xác nhận provider đang dùng hỗ trợ streaming. Ở tầng web, có thể chuyển luồng này thành Server-Sent Events hoặc một giao thức phù hợp. Controller cần xử lý hủy kết nối, timeout, lỗi giữa luồng và giải phóng tài nguyên. Không phải provider nào cũng có cùng ngữ nghĩa chunk hoặc metadata cuối luồng.
+This snippet illustrates a content stream; Reactor must be on the classpath and the provider in use must be confirmed to support streaming. At the web layer, this stream can be forwarded as Server-Sent Events or an appropriate protocol. Controllers need to handle connection cancellation, timeouts, mid-stream errors, and resource cleanup. Not every provider shares the same chunk semantics or end-of-stream metadata.
 
-Tương tự, structured output, tool calling và đa phương thức phải được xem là năng lực cần xác nhận. Một model có thể nhận hình ảnh nhưng model khác chỉ nhận văn bản; một provider có thể hỗ trợ JSON schema còn provider khác chỉ hỗ trợ định dạng hướng dẫn bằng prompt. Hãy khai báo yêu cầu năng lực của use case và kiểm thử hợp đồng thực tế trước khi đổi provider.
+Similarly, structured output, tool calling, and multimodality must be treated as capabilities requiring verification. One model may accept images while another accepts only text; one provider may support JSON schemas while another only supports prompt-guided formatting. Declare the use case's capability requirements and test the actual contract before switching providers.
 
-## 7. Kiểm thử theo từng ranh giới
+## 7. Testing at Each Boundary
 
-Tách lớp ứng dụng khỏi model giúp kiểm thử nhanh và có kết quả ổn định hơn:
+Separating the application layer from the model makes tests faster and more deterministic:
 
-1. **Unit test use case:** mock `ProductExplanationPort` để kiểm tra quy tắc nghiệp vụ, xác thực dữ liệu và cách ứng dụng xử lý kết quả hoặc lỗi.
-2. **Test adapter:** kiểm tra cách adapter tạo prompt, truyền tham số và chuyển phản hồi thành kiểu nghiệp vụ. Có thể mock `ChatModel` hoặc dùng test double phù hợp với API đã chọn.
-3. **Test cấu hình:** xác minh đúng profile, endpoint, model và secret được nạp ở từng môi trường; không để thiếu cấu hình mà ứng dụng vẫn khởi động với model ngoài dự kiến.
-4. **Integration test:** gọi provider từ xa hoặc runtime cục bộ trong một môi trường được kiểm soát để xác minh kết nối, timeout, streaming và định dạng response.
-5. **Đánh giá chất lượng:** dùng bộ câu hỏi và tiêu chí chấm đại diện để so sánh model/provider, bao gồm độ đúng, tuân thủ định dạng, khả năng từ chối khi thiếu dữ liệu và độ ổn định qua nhiều lần chạy.
+1. **Use case unit tests:** mock `ProductExplanationPort` to verify business rules, data validation, and how the application handles results or errors.
+2. **Adapter tests:** verify how the adapter builds prompts, passes parameters, and converts responses into business types. Mock `ChatModel` or use a test double appropriate for the chosen API.
+3. **Configuration tests:** verify the right profile, endpoint, model, and secrets are loaded in each environment; prevent the application from starting with an unintended model when configuration is missing.
+4. **Integration tests:** call the remote provider or local runtime in a controlled environment to verify connectivity, timeouts, streaming, and response formatting.
+5. **Quality evaluation:** use a representative question set and scoring rubric to compare models/providers, covering accuracy, format adherence, refusal when data is missing, and stability across multiple runs.
 
-Không nên dùng một câu trả lời văn bản dài cố định làm tiêu chí duy nhất cho mọi kiểm thử tích hợp. Đầu ra có thể không tất định và có thể thay đổi theo phiên bản model. Với unit test, tập trung vào hợp đồng ứng dụng; với đánh giá model, dùng tiêu chí hoặc bộ dữ liệu có kiểm soát và ghi nhận phiên bản model cùng cấu hình.
+Do not rely on a single fixed long text answer as the sole criterion for all integration tests. Outputs can be non-deterministic and may change across model versions. For unit tests, focus on the application contract; for model evaluation, use controlled criteria or datasets and record the model version and configuration.
 
-## 8. Chọn kiến trúc phù hợp
+## 8. Choosing the Right Architecture
 
-Hãy chọn nơi chạy mô hình dựa trên yêu cầu của use case và khả năng vận hành của tổ chức:
+Select where the model runs based on use case requirements and organizational operational capacity:
 
-- Chọn dịch vụ từ xa khi cần bắt đầu nhanh, cần model có năng lực cao, lưu lượng biến động hoặc không muốn tự vận hành hạ tầng suy luận; đồng thời chấp nhận việc phụ thuộc mạng, quota, chi phí và chính sách của provider.
-- Chọn runtime cục bộ khi cần kiểm soát hạ tầng và đường đi dữ liệu, có yêu cầu vận hành nội bộ phù hợp, và tổ chức đủ khả năng quản lý model, phần cứng, bảo mật và giám sát.
-- Kết hợp hai loại khi mỗi nhóm tác vụ có yêu cầu khác nhau, chẳng hạn tác vụ nhạy cảm chạy trong mạng riêng còn tác vụ khác dùng dịch vụ từ xa. Khi kết hợp, phải định tuyến dựa trên chính sách rõ ràng và không để dữ liệu nhạy cảm vô tình đi qua nhánh không được phép.
+- Choose a remote service when you need to start quickly, need high-capability models, have variable traffic, or do not want to operate inference infrastructure yourself—while accepting dependence on network, quotas, costs, and provider policies.
+- Choose a local runtime when you need control over infrastructure and data paths, have matching internal operational requirements, and the organization can manage models, hardware, security, and monitoring.
+- Combine both when different task groups have different requirements, such as running sensitive tasks in a private network while other tasks use a remote service. When combining them, route based on explicit policies and prevent sensitive data from accidentally traversing a disallowed path.
 
-Trước khi quyết định, hãy đo chất lượng trên dữ liệu đại diện, độ trễ đầu-cuối, chi phí tổng thể và năng lực vận hành. Đừng chỉ so sánh tốc độ sinh token hoặc giá niêm yết; thời gian truy xuất ngữ cảnh, hàng đợi, chi phí hạ tầng, tỷ lệ lỗi và công sức bảo trì cũng ảnh hưởng đến kết quả.
+Before deciding, measure quality on representative data, end-to-end latency, total cost, and operational capacity. Do not compare only token generation speed or list pricing; context retrieval time, queuing, infrastructure costs, error rates, and maintenance effort all affect outcomes.
 
-Ranh giới thiết kế cần được giữ rõ: ứng dụng sở hữu quy tắc nghiệp vụ và quyền truy cập; Spring AI cung cấp abstraction và adapter cho giao tiếp với mô hình; provider hoặc runtime chịu trách nhiệm thực thi suy luận. Khi mỗi phần có hợp đồng rõ ràng, ứng dụng Spring Boot có thể thay đổi nơi chạy mô hình có kiểm soát, đồng thời vẫn đo lường và kiểm thử được hành vi thực tế.
+Keep design boundaries clear: the application owns business rules and access control; Spring AI provides abstractions and adapters for communicating with models; the provider or runtime is responsible for executing inference. When each part has a clear contract, a Spring Boot application can switch where models run in a controlled manner while still measuring and testing real behavior.

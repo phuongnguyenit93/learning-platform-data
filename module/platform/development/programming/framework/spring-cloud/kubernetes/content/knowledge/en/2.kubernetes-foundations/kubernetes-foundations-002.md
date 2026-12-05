@@ -1,264 +1,264 @@
-# Pod, container và vòng đời một bản sao ứng dụng
+# Pods, Containers, and the Lifecycle of an Application Replica
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Kubernetes, một bản sao ứng dụng không chỉ là một tiến trình Java được khởi động. Tiến trình chạy bên trong container, container nằm trong Pod, còn Pod được tạo, theo dõi và thay thế bởi các controller như Deployment. Hiểu rõ các lớp này giúp bạn đọc đúng trạng thái triển khai, thiết kế probe phù hợp và giải thích vì sao một ứng dụng Spring Boot có thể “đang chạy” nhưng chưa sẵn sàng nhận traffic.
+In Kubernetes, an application replica is not just a Java process being started. The process runs inside a container, the container resides in a Pod, and the Pod is created, monitored, and replaced by controllers such as a Deployment. Understanding these layers helps you read deployment states accurately, design appropriate probes, and explain why a Spring Boot application can be "running" yet not ready to receive traffic.
 
-Bài thuộc chương **Nền tảng Kubernetes** của module **SPRING_CLOUD_KUBERNETES**. Module học cách tích hợp ứng dụng Spring với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; đồng thời thực hành RBAC, cập nhật cấu hình, theo dõi sức khỏe Pod và lựa chọn tính năng Spring Cloud Kubernetes thực sự cần cho triển khai.
+This lesson belongs to the **Kubernetes Foundations** chapter of the **SPRING_CLOUD_KUBERNETES** module. The module teaches how to integrate Spring applications with Kubernetes via `DiscoveryClient`, `ConfigMap`, `Secret`, Spring Cloud LoadBalancer, and Configuration Watcher; while also practicing RBAC, configuration updates, Pod health monitoring, and selecting only the Spring Cloud Kubernetes features truly needed for deployment.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt container, Pod, replica và Deployment.
-- Mô tả vòng đời của một Pod từ lúc được lập lịch đến khi kết thúc.
-- Hiểu sự khác nhau giữa trạng thái process, container, Pod và Ready condition.
-- Thiết kế startup, readiness và liveness probe cho ứng dụng Spring Boot.
-- Giải thích lý do một bản sao được tạo mới, bị loại khỏi Service hoặc bị restart.
-- Chuẩn bị nền tảng để dùng ConfigMap, Secret, discovery và load balancing đúng cách.
+- Distinguish between a container, a Pod, a replica, and a Deployment.
+- Describe the lifecycle of a Pod from scheduling to termination.
+- Understand the differences between process state, container state, Pod state, and the `Ready` condition.
+- Design startup, readiness, and liveness probes for a Spring Boot application.
+- Explain why a replica is newly created, removed from a Service, or restarted.
+- Build a foundation for using `ConfigMap`, `Secret`, discovery, and load balancing properly.
 
-## 1. Từ một process đến một replica
+## 1. From a Process to a Replica
 
-Khi chạy ứng dụng Spring Boot trên máy cá nhân, ta thường hình dung một process Java lắng nghe ở cổng 8080. Trong Kubernetes, cùng ứng dụng đó có nhiều lớp:
+When running a Spring Boot application on a personal machine, we usually picture a Java process listening on port 8080. In Kubernetes, that same application has multiple layers:
 
-    process Java
+    Java process
         → container
         → Pod
         → Deployment replica
-        → Service và các client gọi đến
+        → Service and calling clients
 
-Mỗi lớp có trách nhiệm khác nhau:
+Each layer has a different responsibility:
 
-| Khái niệm | Ý nghĩa | Câu hỏi cần trả lời |
+| Concept | Meaning | Question to answer |
 | --- | --- | --- |
-| Process | Tiến trình đang thực thi trong container | JVM còn sống và có lắng nghe cổng không? |
-| Container | Đơn vị chạy image với filesystem, environment và resource riêng | Container khởi động bằng lệnh nào và kết thúc với mã nào? |
-| Pod | Đơn vị nhỏ nhất Kubernetes lập lịch, chứa một hoặc nhiều container cùng mạng và vòng đời | Các container nào cần chia sẻ địa chỉ mạng hoặc volume? |
-| Replica | Một bản sao Pod mong muốn của workload | Hệ thống cần bao nhiêu Pod cùng phục vụ? |
-| Deployment | Controller quản lý ReplicaSet và quá trình rollout | Khi image đổi hoặc Pod lỗi, cần tạo thay thế thế nào? |
-| Service | Điểm truy cập ổn định đến các Pod phù hợp selector | Pod nào được nhận traffic? |
+| Process | The executing process inside the container | Is the JVM alive and listening on the port? |
+| Container | The unit running an image with its own filesystem, environment, and resources | What command starts the container and with what exit code does it stop? |
+| Pod | The smallest unit Kubernetes schedules, containing one or more containers sharing networking and lifecycle | Which containers need to share a network address or volume? |
+| Replica | A desired Pod copy of a workload | How many Pods does the system need serving concurrently? |
+| Deployment | Controller managing ReplicaSets and the rollout process | When the image changes or a Pod fails, how should replacements be created? |
+| Service | A stable access point to Pods matching a selector | Which Pods should receive traffic? |
 
-Nói “ứng dụng có ba replica” thường có nghĩa Deployment duy trì ba Pod tương đương. Nó không có nghĩa một Pod chứa ba container, cũng không có nghĩa một container có ba process Java.
+Saying "the application has three replicas" usually means the Deployment maintains three equivalent Pods. It does not mean one Pod contains three containers, nor does it mean one container runs three Java processes.
 
-## 2. Container làm gì?
+## 2. What Does a Container Do?
 
-Container được tạo từ image và chạy một command hoặc entrypoint. Image chứa artifact ứng dụng, Java runtime hoặc lớp nền cần thiết. Khi container khởi động, Kubernetes runtime tạo môi trường chạy theo Pod spec:
+A container is created from an image and runs a command or entrypoint. The image contains the application artifact, the Java runtime, or required base layers. When the container starts, the Kubernetes runtime sets up the execution environment according to the Pod spec:
 
-- filesystem từ image và các volume được mount;
-- biến môi trường;
-- cổng và network namespace của Pod;
-- giới hạn hoặc yêu cầu tài nguyên;
-- danh tính ServiceAccount nếu được cấu hình;
-- command và argument;
-- các hook hoặc probe được khai báo.
+- filesystem from the image and mounted volumes;
+- environment variables;
+- ports and the Pod's network namespace;
+- resource requests or limits;
+- ServiceAccount identity if configured;
+- command and arguments;
+- declared hooks or probes.
 
-Container không phải máy ảo đầy đủ. Nó dùng kernel của node thông qua container runtime và bị giới hạn bởi namespace, cgroup cùng các chính sách bảo mật. Vì vậy, một container không nên giả định nó có quyền quản trị node, truy cập filesystem của container khác hoặc giữ địa chỉ IP cố định.
+A container is not a full virtual machine. It shares the node's kernel through the container runtime and is constrained by namespaces, cgroups, and security policies. Therefore, a container should not assume it has node administration privileges, access to another container's filesystem, or a fixed IP address.
 
-### 2.1. Process chính quyết định trạng thái container
+### 2.1. The Main Process Determines Container State
 
-Container thường được xem là đang chạy khi process chính còn sống. Nếu process chính thoát, container kết thúc. Một ứng dụng có thể trả về mã 0 khi kết thúc bình thường hoặc mã khác 0 khi gặp lỗi; Kubernetes và restart policy sẽ dùng thông tin đó cùng các điều kiện khác để quyết định bước tiếp theo.
+A container is usually considered running while its main process is alive. If the main process exits, the container terminates. An application can return code `0` on normal exit or a non-zero code on error; Kubernetes and the restart policy use that information along with other conditions to decide the next step.
 
-Với ứng dụng Spring Boot, process chính thường là JVM. Nếu JVM khởi động xong nhưng thread xử lý bị kẹt, container vẫn có thể được xem là đang chạy. Đây là lý do trạng thái “Running” chưa đủ để kết luận ứng dụng có thể phục vụ request.
+For a Spring Boot application, the main process is typically the JVM. If the JVM finishes starting up but worker threads become deadlocked or blocked, the container may still be seen as running. This is why the `Running` state is not enough to conclude that the application can serve requests.
 
-Command minh họa:
+Illustrative command:
 
     java -jar order-service.jar
 
-Nếu cần dùng biến môi trường hoặc tham số, hãy bảo đảm command trong image và command trong Pod spec ghép với nhau đúng. Một lỗi nhỏ ở entrypoint có thể làm container thoát ngay trước khi Spring Boot đọc được cấu hình.
+If environment variables or arguments are needed, ensure the image's command and the Pod spec's command compose properly. A small mistake in the entrypoint can cause the container to exit before Spring Boot even reads its configuration.
 
-### 2.2. Không lưu dữ liệu lâu dài trong filesystem container
+### 2.2. Do Not Store Persistent Data in the Container Filesystem
 
-Filesystem ghi trong lớp writable của container thường gắn với vòng đời container. Khi container bị thay thế, dữ liệu đó có thể mất. Dữ liệu nghiệp vụ cần lưu trữ phải đi qua database, object storage, persistent volume hoặc hệ thống phù hợp.
+Data written to a container's writable layer is tied to the container's lifecycle. When the container is replaced, that data can be lost. Business data that must persist must go through a database, object storage, persistent volume, or another appropriate system.
 
-Log ứng dụng cũng nên được ghi ra standard output và standard error để nền tảng thu thập. Không nên chỉ ghi log vào một file bên trong container rồi giả định file đó tồn tại sau rollout.
+Application logs should also be written to standard output and standard error so the platform can collect them. Do not write logs only to a file inside the container and assume that file will survive a rollout.
 
-## 3. Pod là gì?
+## 3. What Is a Pod?
 
-Pod là đơn vị Kubernetes lập lịch và quản lý vòng đời. Một Pod có thể chứa một container ứng dụng hoặc nhiều container phối hợp chặt chẽ. Các container trong cùng Pod:
+A Pod is the unit Kubernetes schedules and whose lifecycle it manages. A Pod can contain a single application container or multiple tightly coupled containers. Containers in the same Pod:
 
-- chia sẻ network namespace và thường dùng cùng địa chỉ IP của Pod;
-- có thể giao tiếp qua localhost;
-- có thể dùng volume chung nếu volume được khai báo;
-- được lập lịch trên cùng một node;
-- cùng chịu ảnh hưởng khi Pod bị thay thế.
+- share a network namespace and typically share the same Pod IP address;
+- can communicate over `localhost`;
+- can share volumes if volumes are declared;
+- are scheduled on the same node;
+- are affected together when the Pod is replaced.
 
-Một ứng dụng Spring Boot thông thường có thể bắt đầu với một container trong một Pod. Sidecar chỉ nên được thêm khi có yêu cầu rõ, chẳng hạn proxy hoặc agent cần cùng vòng đời và cùng network namespace.
+A typical Spring Boot application can start with one container per Pod. A sidecar should only be added when there is a clear requirement, such as a proxy or agent that needs the same lifecycle and network namespace.
 
-### 3.1. Pod không phải là một VM nhỏ
+### 3.1. A Pod Is Not a Small VM
 
-Pod không cung cấp một máy độc lập có IP bền vững. Pod có thể bị xóa và tạo lại với tên, UID và IP khác. Một Service hoặc cơ chế discovery là lớp tạo điểm truy cập ổn định hơn cho client.
+A Pod does not provide an independent machine with a durable IP. A Pod can be deleted and recreated with a different name, UID, and IP. A Service or discovery mechanism is the layer that creates a more stable access point for clients.
 
-Pod cũng không nên được xem là nơi cần sửa trực tiếp bằng tay. Pod do controller quản lý sẽ được controller tạo lại từ template. Thay đổi tạm thời bên trong một Pod không phải một thay đổi triển khai có thể truy vết.
+A Pod should also not be treated as something to edit manually in place. A Pod managed by a controller will be recreated by that controller from its template. Ad-hoc changes inside a Pod are not traceable deployment changes.
 
-### 3.2. Các container trong cùng Pod
+### 3.2. Containers Within the Same Pod
 
-Nếu Pod có sidecar, trạng thái của Pod còn phụ thuộc vào cách các container được khởi động và kết thúc. Cần biết:
+If a Pod has a sidecar, Pod status also depends on how the containers start and terminate. You need to know:
 
-- container nào là ứng dụng chính;
-- container nào cung cấp proxy, logging hoặc agent;
-- container nào cần volume chung;
-- probe áp dụng cho container nào;
-- khi sidecar lỗi, ứng dụng có được phép tiếp tục nhận traffic không.
+- which container is the main application;
+- which container provides proxying, logging, or an agent;
+- which containers require shared volumes;
+- which container a probe applies to;
+- when the sidecar fails, whether the application is still allowed to receive traffic.
 
-Không thêm sidecar chỉ để “đủ chuẩn Kubernetes”. Mỗi container tăng resource, log, quyền và số đường lỗi cần theo dõi.
+Do not add a sidecar just to "be proper Kubernetes." Each additional container increases resource usage, logs, permissions, and failure paths to monitor.
 
-## 4. Replica và controller
+## 4. Replicas and Controllers
 
-### 4.1. Desired state và observed state
+### 4.1. Desired State and Observed State
 
-Kubernetes hoạt động theo mô hình desired state. Manifest mô tả trạng thái mong muốn, ví dụ Deployment cần ba replica. Controller liên tục quan sát trạng thái hiện tại và cố đưa nó về trạng thái mong muốn.
+Kubernetes operates on a desired-state model. A manifest describes the desired state—for example, a Deployment needing three replicas. Controllers continuously observe the current state and work to drive it toward the desired state.
 
     desired replicas = 3
         ↓
-    controller tạo hoặc giữ ReplicaSet
+    controller creates or keeps ReplicaSet
         ↓
-    ReplicaSet tạo Pod
+    ReplicaSet creates Pods
         ↓
-    scheduler chọn node
+    scheduler selects nodes
         ↓
-    kubelet tạo container
+    kubelet creates containers
         ↓
-    Pod vượt qua điều kiện sẵn sàng
+    Pods pass readiness conditions
 
-Nếu một Pod bị node lỗi hoặc bị xóa, ReplicaSet có thể tạo Pod thay thế. Bản sao mới không kế thừa filesystem tạm thời, IP hoặc process của Pod cũ.
+If a Pod fails due to a node issue or is deleted, the ReplicaSet can create a replacement Pod. The new replica does not inherit the temporary filesystem, IP, or process of the old Pod.
 
-### 4.2. Deployment không trực tiếp chạy process
+### 4.2. Deployment Does Not Directly Run Processes
 
-Deployment quản lý ReplicaSet. ReplicaSet quản lý số lượng Pod. Kubelet trên node và container runtime mới là thành phần tạo container. Vì vậy, khi điều tra lỗi cần nhìn đúng lớp:
+A Deployment manages ReplicaSets. A ReplicaSet manages the number of Pods. The kubelet on the node and the container runtime are what actually create containers. Therefore, when investigating failures, look at the right layer:
 
-| Triệu chứng | Lớp cần kiểm tra |
+| Symptom | Layer to inspect |
 | --- | --- |
-| Không có Pod mới | Deployment, ReplicaSet, quota, scheduler |
-| Pod Pending | tài nguyên node, affinity, taint, volume hoặc scheduling |
-| Container không chạy | image, command, secret, volume, runtime |
-| Pod Running nhưng Not Ready | readiness probe, dependency hoặc cấu hình ứng dụng |
-| Container restart liên tục | process exit, liveness, OOM hoặc startup failure |
-| Service không có backend | selector, Pod labels và Ready condition |
+| No new Pod created | Deployment, ReplicaSet, quota, scheduler |
+| Pod `Pending` | node resources, affinity, taints, volumes, or scheduling |
+| Container not running | image, command, secret, volume, runtime |
+| Pod `Running` but `NotReady` | readiness probe, dependencies, or application configuration |
+| Container restarting repeatedly | process exit, liveness, OOM, or startup failure |
+| Service has no backends | selector, Pod labels, and `Ready` condition |
 
-### 4.3. Replica không phải bản sao có bộ nhớ chung
+### 4.3. Replicas Are Not Shared-Memory Copies
 
-Ba replica của cùng một Deployment là ba process độc lập. Mỗi process có heap riêng, cache riêng và có thể nhận request ở thời điểm khác nhau. Nếu ứng dụng cần session, lock hoặc dữ liệu dùng chung, không nên chỉ lưu chúng trong memory của một Pod.
+Three replicas of the same Deployment are three independent processes. Each process has its own heap, its own cache, and may receive requests at different times. If the application needs sessions, locks, or shared data, do not store them only in one Pod's memory.
 
-Thiết kế cần xác định:
+Your design should clarify:
 
-- request có stateless không;
-- cache có thể mất khi Pod bị thay thế không;
-- session được lưu ở đâu;
-- thao tác ghi có idempotent không;
-- rollout có thể làm hai phiên bản cùng tồn tại trong một khoảng thời gian không.
+- whether requests are stateless;
+- whether caches can be lost when a Pod is replaced;
+- where sessions are stored;
+- whether write operations are idempotent;
+- whether a rollout can leave two versions coexisting for a period of time.
 
-Những câu hỏi này ảnh hưởng trực tiếp đến retry, load balancing và cập nhật cấu hình.
+These questions directly affect retries, load balancing, and configuration updates.
 
-## 5. Vòng đời một Pod
+## 5. Lifecycle of a Pod
 
-### 5.1. Từ manifest đến Pod được lập lịch
+### 5.1. From Manifest to Scheduled Pod
 
-Khi Deployment hoặc workload tương tự được áp dụng, các bước khái quát là:
+When a Deployment or similar workload is applied, the high-level steps are:
 
-1. API Server nhận object và lưu trạng thái mong muốn.
-2. Controller tạo hoặc cập nhật ReplicaSet.
-3. ReplicaSet tạo Pod object.
-4. Scheduler chọn node đáp ứng điều kiện.
-5. Kubelet trên node nhận Pod assignment.
-6. Kubelet kéo image nếu cần, tạo sandbox mạng và tạo container.
-7. Container runtime khởi động process.
-8. Các probe bắt đầu theo cấu hình.
-9. Pod có thể trở thành Ready nếu các điều kiện cần đạt.
-10. Service đưa Pod vào nhóm backend khi Pod được chọn và sẵn sàng.
+1. The API Server receives the object and stores the desired state.
+2. The controller creates or updates a ReplicaSet.
+3. The ReplicaSet creates Pod objects.
+4. The scheduler selects a node that satisfies constraints.
+5. The kubelet on the node receives the Pod assignment.
+6. The kubelet pulls images if needed, sets up the network sandbox, and creates containers.
+7. The container runtime starts the process.
+8. Probes begin according to configuration.
+9. The Pod can become `Ready` once required conditions are met.
+10. The Service adds the Pod to its backend pool when the Pod is selected and ready.
 
-Không phải bước nào cũng hoàn thành tức thì. Image lớn, node thiếu tài nguyên, registry chậm, volume chưa attach hoặc ứng dụng khởi động lâu đều có thể kéo dài vòng đời.
+Not every step completes instantaneously. Large images, insufficient node resources, slow registries, unattached volumes, or slow application startup can all lengthen the lifecycle.
 
-### 5.2. Pod phase và container state
+### 5.2. Pod Phase and Container State
 
-Pod phase là mô tả tổng quát, còn container state mô tả chi tiết hơn. Các khái niệm này không đồng nghĩa:
+Pod phase is a high-level summary, while container state provides finer detail. These concepts are not synonymous:
 
-| Khái niệm | Diễn giải |
+| Concept | Interpretation |
 | --- | --- |
-| Pending | Pod chưa chạy đầy đủ, có thể đang chờ scheduler, image, volume hoặc resource |
-| Running | Pod đã được gán node và ít nhất container chính đang chạy |
-| Succeeded | Các container kết thúc thành công, thường phù hợp với Job |
-| Failed | Container kết thúc với lỗi hoặc bị hệ thống đánh dấu thất bại |
-| Unknown | Không thu thập được trạng thái đầy đủ từ node |
+| `Pending` | The Pod is not fully running yet; it may be waiting on scheduling, images, volumes, or resources |
+| `Running` | The Pod has been assigned to a node and at least its main container is running |
+| `Succeeded` | All containers terminated successfully, typically suitable for Jobs |
+| `Failed` | Containers terminated with errors or were marked failed by the system |
+| `Unknown` | Full status could not be collected from the node |
 
-Container state thường được hiểu qua:
+Container state is typically understood through:
 
-- Waiting: đang chờ điều kiện để chạy, có thể kèm lý do;
-- Running: process đang chạy;
-- Terminated: process đã kết thúc, có exit code, reason và thời điểm.
+- `Waiting`: waiting on conditions to run, possibly with a reason;
+- `Running`: the process is running;
+- `Terminated`: the process has ended, with an exit code, reason, and timestamp.
 
-Một Pod phase Running vẫn có thể chứa container phụ đang Waiting hoặc ứng dụng chưa Ready. Khi xem sự cố, phải đọc cả conditions, container statuses, events và kết quả probe.
+A Pod in `Running` phase can still have an auxiliary container in `Waiting` or an application that is not `Ready`. When investigating an incident, read conditions, container statuses, events, and probe results together.
 
-### 5.3. Termination và graceful shutdown
+### 5.3. Termination and Graceful Shutdown
 
-Khi Pod bị xóa hoặc bị thay thế, Kubernetes thường gửi tín hiệu để process kết thúc một cách có kiểm soát trong thời gian cho phép. Ứng dụng Spring Boot cần xử lý shutdown đúng để:
+When a Pod is deleted or replaced, Kubernetes typically sends a signal so the process can terminate in a controlled manner within an allowed window. A Spring Boot application needs to handle shutdown properly to:
 
-- ngừng nhận request mới;
-- hoàn tất hoặc hủy request đang xử lý theo chính sách;
-- đóng connection pool;
-- flush log và metric cần thiết;
-- giải phóng lock hoặc tài nguyên bên ngoài.
+- stop accepting new requests;
+- complete or cancel in-flight requests according to policy;
+- close connection pools;
+- flush necessary logs and metrics;
+- release external locks or resources.
 
-Nếu process không kết thúc trong thời gian chờ, container có thể bị buộc dừng. Thời gian grace period phải phù hợp với thời gian shutdown thực tế, nhưng không nên kéo dài vô hạn vì sẽ làm rollout và scale chậm.
+If the process does not terminate within the grace period, the container may be forcefully killed. The grace period must fit actual shutdown duration, without being stretched indefinitely since that slows rollouts and scaling.
 
-Một request tạo đơn hàng cần đặc biệt chú ý khi Pod bị terminate giữa chừng. Retry từ client có thể tạo bản ghi trùng nếu API không dùng idempotency key hoặc cơ chế kiểm tra trùng.
+An order-creation request requires special care if a Pod is terminated mid-flight. Client retries can create duplicate records if the API does not use an idempotency key or duplicate-checking mechanism.
 
-## 6. Vòng đời container và restart
+## 6. Container Lifecycle and Restarts
 
-### 6.1. Restart container khác với tạo Pod mới
+### 6.1. Container Restart vs. Creating a New Pod
 
-Kubernetes có thể restart container trong cùng Pod. Khi đó Pod có thể giữ cùng IP và metadata, nhưng process cùng filesystem tạm của container có thể được tạo lại. Trong trường hợp khác, controller xóa Pod cũ và tạo Pod mới với IP, tên hoặc UID khác.
+Kubernetes can restart a container within the same Pod. In that case, the Pod may retain its IP and metadata, while the container's process and temporary filesystem are recreated. In other cases, a controller deletes the old Pod and creates a new Pod with a different IP, name, or UID.
 
-Phân biệt hai tình huống:
+Distinguish the two scenarios:
 
-| Hành động | Điều thường thay đổi | Điều thường giữ ở cấp workload |
+| Action | What typically changes | What typically stays at the workload level |
 | --- | --- | --- |
-| Restart container | process, trạng thái trong container, heap | Pod object, Pod IP thường có thể giữ trong lần restart |
-| Tạo Pod thay thế | tên, UID, IP, node có thể đổi | template của Deployment, Service selector |
+| Container restart | process, in-container state, heap | Pod object; Pod IP may often remain across the restart |
+| Replacement Pod creation | name, UID, IP, and node may change | Deployment template, Service selector |
 
-Ứng dụng không nên dựa vào việc Pod IP sẽ được giữ sau lỗi. Client phải dùng Service hoặc cơ chế discovery phù hợp.
+Applications must not rely on a Pod IP remaining unchanged after a failure. Clients must use a Service or an appropriate discovery mechanism.
 
-### 6.2. Restart policy và CrashLoopBackOff
+### 6.2. Restart Policy and CrashLoopBackOff
 
-Nếu process liên tục thoát hoặc probe liveness liên tục thất bại, kubelet có thể khởi động lại container với khoảng chờ tăng dần. “CrashLoopBackOff” là tín hiệu container đang rơi vào chu kỳ lỗi và hệ thống đang giãn thời gian thử lại; nó không phải nguyên nhân gốc.
+If a process repeatedly exits or a liveness probe repeatedly fails, the kubelet can restart the container with an increasing backoff delay. `CrashLoopBackOff` is a signal that the container is stuck in a failure loop and the system is backing off retries; it is not the root cause itself.
 
-Nguyên nhân cần kiểm tra có thể gồm:
+Causes to check can include:
 
-- command hoặc argument sai;
-- thiếu biến môi trường;
-- Secret hoặc ConfigMap không tồn tại;
-- lỗi quyền đọc nguồn cấu hình;
-- port hoặc profile không đúng;
-- lỗi kết nối dependency khi khởi động;
-- JVM hết memory;
-- liveness probe bắt đầu quá sớm;
-- ứng dụng thoát vì cấu hình bắt buộc không hợp lệ.
+- incorrect command or arguments;
+- missing environment variables;
+- nonexistent `Secret` or `ConfigMap`;
+- permission errors reading configuration sources;
+- wrong port or profile;
+- dependency connection failures at startup;
+- JVM running out of memory;
+- liveness probe starting too early;
+- application exiting because mandatory configuration is invalid.
 
-Đừng chỉ tăng thời gian delay để che một lỗi khởi động. Hãy xác định process thoát vì điều gì rồi quyết định fail-fast, retry có giới hạn hoặc dùng startup probe.
+Do not simply increase delay times to mask a startup error. Identify why the process exits, then decide on fail-fast, bounded retries, or a startup probe.
 
-## 7. Resource request và limit
+## 7. Resource Requests and Limits
 
-### 7.1. Vì sao resource ảnh hưởng vòng đời
+### 7.1. Why Resources Affect the Lifecycle
 
-Scheduler dùng resource request để quyết định Pod có thể đặt lên node hay không. Container có thể bị giới hạn bởi limit. Nếu ứng dụng Java dùng memory vượt giới hạn, container có thể bị OOMKilled.
+The scheduler uses resource requests to decide whether a Pod can be placed on a node. Containers can be constrained by limits. If a Java application exceeds its memory limit, the container can be `OOMKilled`.
 
-Request và limit cần dựa trên đo lường:
+Requests and limits should be based on measurement:
 
-- heap tối đa của JVM;
+- maximum JVM heap;
 - native memory;
-- thread stack;
+- thread stacks;
 - metaspace;
-- buffer và thư viện native;
-- sidecar nếu có;
-- tải request thực tế;
-- mức tăng đột biến khi khởi động.
+- buffers and native libraries;
+- sidecars if present;
+- actual request load;
+- startup spikes.
 
-Một Pod Pending vì request quá lớn là lỗi scheduling. Một container bị OOMKilled vì limit quá thấp là lỗi resource runtime. Hai lỗi cần cách xử lý khác nhau.
+A Pod stuck in `Pending` because requests are too large is a scheduling issue. A container being `OOMKilled` because limits are too low is a runtime resource issue. The two issues require different remedies.
 
-### 7.2. JVM trong container
+### 7.2. The JVM in a Container
 
-JVM cần nhận biết giới hạn container và được cấu hình phù hợp với phiên bản runtime. Không nên dành toàn bộ memory limit cho Java heap vì process còn cần native memory và các vùng khác.
+The JVM must recognize container limits and be configured appropriately for the runtime version. You should not allocate the entire memory limit to the Java heap because the process also needs native memory and other regions.
 
-Ví dụ khái niệm:
+Conceptual example:
 
-    memory limit của container
+    container memory limit
         = heap
         + metaspace
         + thread stacks
@@ -266,49 +266,49 @@ Ví dụ khái niệm:
         + native memory
         + overhead
 
-Nếu heap đặt sát limit, một đợt tăng thread hoặc buffer có thể làm process bị OOM dù heap chưa đầy. Theo dõi heap usage và RSS để phân biệt memory leak trong heap với memory ngoài heap.
+If the heap is set close to the limit, a spike in threads or buffers can cause an OOM kill even when the heap is not full. Monitor heap usage and RSS to distinguish in-heap memory leaks from off-heap memory growth.
 
-### 7.3. Resource và số replica
+### 7.3. Resources and Replica Count
 
-Khi tăng replica, tổng request tài nguyên cũng tăng. Một Deployment với nhiều replica nhưng node không còn capacity sẽ tạo Pod Pending. Khi scale down, cache cục bộ và trạng thái trong memory của các Pod bị loại sẽ mất.
+When increasing replicas, total resource requests also increase. A Deployment with many replicas when nodes lack remaining capacity will leave Pods `Pending`. When scaling down, local caches and in-memory state on removed Pods are lost.
 
-Một bản sao sẵn sàng cần có cả:
+A ready replica requires all of:
 
-- resource request đủ để được lập lịch;
-- limit không quá chặt so với mức dùng thực tế;
-- probe không gây restart giả;
-- dependency có thể chịu được số kết nối tăng khi scale.
+- sufficient resource requests to be scheduled;
+- limits not overly tight compared to actual usage;
+- probes that do not trigger false restarts;
+- dependencies able to handle increased connections when scaling out.
 
-## 8. Probe cho ứng dụng Spring Boot
+## 8. Probes for Spring Boot Applications
 
-### 8.1. Startup probe
+### 8.1. Startup Probe
 
-Startup probe phù hợp với ứng dụng khởi động lâu. Trong thời gian startup chưa thành công, Kubernetes có thể trì hoãn việc đánh giá liveness và readiness theo cơ chế probe đã cấu hình. Điều này giúp tránh liveness restart một JVM chỉ vì đang nạp class, kết nối database hoặc chuẩn bị cache.
+A startup probe suits applications that take longer to start. Until startup succeeds, Kubernetes can delay evaluating liveness and readiness probes according to the configured probe rules. This helps prevent liveness from restarting a JVM merely because it is loading classes, connecting to a database, or warming caches.
 
-Startup probe không nên được dùng để che một ứng dụng không thể khởi động. Nếu hết ngưỡng mà ứng dụng vẫn chưa sẵn sàng, cần xem log và nguyên nhân thật.
+A startup probe should not be used to hide an application that cannot start. If the threshold expires and the application is still not ready, inspect logs and the real root cause.
 
-### 8.2. Readiness probe
+### 8.2. Readiness Probe
 
-Readiness trả lời: “Pod này có nên nhận traffic ngay bây giờ không?” Khi readiness thất bại, Pod có thể vẫn Running nhưng bị loại khỏi backend phù hợp của Service.
+Readiness answers: "Should this Pod receive traffic right now?" When readiness fails, the Pod may remain `Running` but be removed from the Service's eligible backends.
 
-Readiness có thể kiểm tra:
+Readiness can check:
 
-- process đã khởi động;
-- cổng HTTP lắng nghe;
-- các dependency tối thiểu để phục vụ nghiệp vụ;
-- trạng thái ứng dụng vừa nhận cấu hình bắt buộc.
+- whether the process has started;
+- whether the HTTP port is listening;
+- minimal dependencies needed to serve business requests;
+- whether the application has received required configuration.
 
-Không đưa tất cả dependency vào readiness một cách máy móc. Nếu một hệ thống phụ trợ tạm lỗi nhưng endpoint chính vẫn có thể phục vụ an toàn, làm readiness thất bại có thể loại toàn bộ replica và gây gián đoạn lớn hơn.
+Do not mechanically include every dependency in readiness. If an auxiliary system is temporarily degraded while the main endpoint can still serve safely, failing readiness can remove all replicas and cause a larger outage.
 
-### 8.3. Liveness probe
+### 8.3. Liveness Probe
 
-Liveness trả lời: “Process này có cần được khởi động lại không?” Liveness phù hợp với tình trạng tiến trình bị kẹt hoặc không thể tự phục hồi. Nó không nên chỉ kiểm tra mọi dịch vụ bên ngoài.
+Liveness answers: "Does this process need to be restarted?" Liveness fits cases where the process is wedged or cannot recover on its own. It should not simply check every external service.
 
-Ví dụ một ứng dụng có thể tiếp tục xử lý request từ cache khi Kubernetes API tạm thời chậm. Nếu liveness phụ thuộc trực tiếp vào API, lỗi mạng tạm thời có thể khiến mọi Pod restart cùng lúc.
+For example, an application might continue serving requests from cache while the Kubernetes API is temporarily slow. If liveness depends directly on that API, a transient network glitch can cause every Pod to restart at once.
 
-### 8.4. Ví dụ cấu hình probe
+### 8.4. Probe Configuration Example
 
-Đoạn sau là ví dụ minh họa một phần Pod template:
+The following snippet illustrates part of a Pod template:
 
     ports:
       - name: http
@@ -333,301 +333,301 @@ Ví dụ một ứng dụng có thể tiếp tục xử lý request từ cache k
         port: http
       periodSeconds: 10
 
-Các endpoint phải được ứng dụng cung cấp và bảo vệ phù hợp. Giá trị delay, timeout và threshold cần dựa trên thời gian startup, tải và hành vi thực tế; không sao chép nguyên xi vào production.
+These endpoints must be exposed by the application and secured appropriately. Delay, timeout, and threshold values must be based on actual startup time, load, and behavior; do not copy them verbatim into production.
 
-## 9. Từ Pod đến Service
+## 9. From Pod to Service
 
-Service không tạo process và không thay thế Pod. Service cung cấp một địa chỉ ổn định và chọn các Pod qua selector. Pod chỉ nhận traffic từ Service khi labels khớp và Pod được xem là phù hợp để nhận traffic.
+A Service does not create processes and does not replace Pods. A Service provides a stable address and selects Pods via a selector. A Pod only receives traffic from a Service when its labels match and the Pod is considered eligible to receive traffic.
 
-Luồng khái quát:
+High-level flow:
 
     client
-        → DNS của Service
+        → Service DNS
         → Service port
-        → endpoint của Pod Ready
+        → Ready Pod endpoint
         → container port
-        → ứng dụng Spring Boot
+        → Spring Boot application
 
-Nếu Pod Running nhưng readiness fail, Pod có thể không xuất hiện trong nhóm endpoint phục vụ. Đây là hành vi mong muốn khi ứng dụng chưa sẵn sàng.
+If a Pod is `Running` but readiness fails, the Pod may not appear in the serving endpoint group. This is the desired behavior when the application is not ready.
 
-### 9.1. Label và selector
+### 9.1. Labels and Selectors
 
-Ví dụ label trên Pod template:
+Example labels on a Pod template:
 
     metadata:
       labels:
         app: order-service
         version: v1
 
-Selector của Service cần khớp đúng label cần dùng. Selector quá rộng có thể đưa Pod của workload khác vào cùng backend; selector quá hẹp khiến Service không có endpoint.
+The Service selector must match the intended labels accurately. A selector that is too broad can include Pods from another workload in the same backend pool; a selector that is too narrow leaves the Service with no endpoints.
 
-Khi rollout, có thể tồn tại Pod của phiên bản cũ và mới trong cùng thời gian. Label version giúp quan sát và phân biệt, còn selector của Service phải phản ánh chiến lược routing đã định.
+During a rollout, Pods of both the old and new versions can coexist at the same time. The `version` label helps observe and distinguish them, while the Service selector must reflect the intended routing strategy.
 
-### 9.2. Readiness trong rollout
+### 9.2. Readiness During Rollouts
 
-Deployment có thể tạo Pod mới trước khi loại hết Pod cũ. Readiness giúp Service chỉ đưa Pod mới vào traffic sau khi ứng dụng sẵn sàng. Nếu probe không đúng, rollout có thể:
+A Deployment can create new Pods before removing all old Pods. Readiness ensures the Service routes traffic to new Pods only after the application is ready. If probes are misconfigured, a rollout can:
 
-- kẹt vì Pod mới không Ready;
-- đưa traffic vào Pod chưa hoàn tất startup;
-- loại quá nhiều Pod cùng lúc nếu ngưỡng rollout không phù hợp.
+- stall because new Pods never become `Ready`;
+- send traffic to Pods that have not finished starting up;
+- remove too many Pods at once if rollout thresholds are inappropriate.
 
-Rollout cần được quan sát bằng số replica mong muốn, số replica đã cập nhật, số replica sẵn sàng và trạng thái Pod.
+Rollouts should be observed via desired replicas, updated replicas, available/ready replicas, and Pod statuses.
 
-## 10. Pod và ConfigMap, Secret
+## 10. Pods, ConfigMaps, and Secrets
 
-Pod là nơi ứng dụng nhận cấu hình, nhưng Pod không quyết định một mình cách cấu hình được nạp. Các nguồn thường gặp:
+A Pod is where the application receives configuration, though the Pod alone does not dictate how configuration is loaded. Common sources include:
 
-| Cách cung cấp | Đặc điểm vòng đời |
+| Delivery mechanism | Lifecycle characteristics |
 | --- | --- |
-| Environment variable | Giá trị thường được chụp khi process khởi động |
-| Volume mount | File có thể được cập nhật theo cơ chế volume; ứng dụng phải đọc lại |
-| Spring Cloud Kubernetes đọc API | Phụ thuộc client, RBAC, cache và cơ chế refresh |
+| Environment variable | Values are typically captured when the process starts |
+| Volume mount | Files may be updated by the volume mechanism; the application must re-read them |
+| Spring Cloud Kubernetes API reading | Depends on the client, RBAC, caching, and refresh mechanism |
 
-Khi Pod bị thay thế, mọi environment variable được tạo lại từ spec và nguồn tham chiếu tại thời điểm tạo Pod. Khi ConfigMap thay đổi, không nên mặc định process đang chạy đã nhận giá trị mới.
+When a Pod is replaced, all environment variables are rebuilt from the spec and referenced sources at Pod creation time. When a `ConfigMap` changes, do not assume a running process has automatically picked up the new values.
 
-Nếu Secret hoặc ConfigMap bắt buộc không tồn tại, ứng dụng có thể:
+If a required `Secret` or `ConfigMap` does not exist, the application may:
 
-- không tạo được container vì volume hoặc env reference không hợp lệ;
-- khởi động rồi fail-fast vì property bắt buộc thiếu;
-- khởi động với fallback, nếu thiết kế cho phép;
-- tiếp tục dùng giá trị đã nạp trước đó trong một cơ chế cache.
+- fail to create the container due to an invalid volume or env reference;
+- start and then fail-fast due to missing mandatory properties;
+- start with a fallback, if the design allows it;
+- continue using previously loaded values under a caching mechanism.
 
-Mỗi hành vi cần được chọn rõ. Fallback không phù hợp cho mật khẩu, endpoint production hoặc chính sách bảo mật quan trọng.
+Each behavior must be chosen explicitly. Fallbacks are inappropriate for passwords, production endpoints, or critical security policies.
 
-## 11. Một Pod không phải một đơn vị bất tử
+## 11. A Pod Is Not Immortal
 
-Kubernetes được thiết kế để thay thế Pod. Pod có thể bị thay vì:
+Kubernetes is built to replace Pods. A Pod can be replaced because:
 
-- image hoặc Pod template đổi;
-- node bị drain hoặc mất;
-- Pod vượt resource limit;
-- liveness probe thất bại;
-- taint, affinity hoặc chính sách scheduling thay đổi;
-- người vận hành xóa Pod để kích hoạt tái tạo;
-- controller scale workload;
-- rollout cần phiên bản mới.
+- the image or Pod template changed;
+- a node is drained or lost;
+- the Pod exceeded resource limits;
+- the liveness probe failed;
+- taints, affinity, or scheduling policies changed;
+- an operator deleted the Pod to trigger recreation;
+- a controller scaled the workload;
+- a rollout requires a new version.
 
-Ứng dụng nên đáp ứng các nguyên tắc:
+Applications should satisfy these principles:
 
-1. Khởi động lặp lại được với cùng cấu hình hợp lệ.
-2. Không phụ thuộc IP hoặc tên cụ thể của Pod.
-3. Shutdown an toàn và có giới hạn thời gian.
-4. Có thể mất cache hoặc trạng thái tạm thời.
-5. Có health signal để controller đưa ra quyết định.
-6. Có log và metric đủ để chẩn đoán bản sao mới.
+1. Start repeatably given the same valid configuration.
+2. Do not depend on a specific Pod IP or Pod name.
+3. Shut down safely within a bounded time.
+4. Tolerate losing local caches or transient state.
+5. Expose health signals so controllers can make decisions.
+6. Emit sufficient logs and metrics to diagnose new replicas.
 
-## 12. Chẩn đoán theo vòng đời
+## 12. Diagnostics Across the Lifecycle
 
 ### 12.1. Pod Pending
 
-Kiểm tra:
+Check:
 
-- node có đủ CPU và memory theo request không;
-- taint và toleration có phù hợp không;
-- node selector hoặc affinity có giới hạn quá chặt không;
-- volume có thể attach và mount không;
-- quota namespace có hết không;
-- image pull secret hoặc registry có sẵn không.
+- whether nodes have enough CPU and memory for the requests;
+- whether taints and tolerations align;
+- whether node selectors or affinity rules are overly restrictive;
+- whether volumes can be attached and mounted;
+- whether namespace quotas are exhausted;
+- whether image pull secrets or the registry are available.
 
-Pending xảy ra trước khi process Java chạy, vì vậy không nên tìm nguyên nhân đầu tiên trong log Spring Boot.
+`Pending` occurs before the Java process runs, so do not look in Spring Boot logs first for its cause.
 
 ### 12.2. ImagePullBackOff
 
-Kiểm tra:
+Check:
 
-- tên image và tag;
-- digest nếu dùng;
-- registry có truy cập được từ node không;
-- imagePullSecrets;
-- quyền đọc registry;
-- kiến trúc image có phù hợp node không.
+- image name and tag;
+- digest if used;
+- whether the registry is reachable from the node;
+- `imagePullSecrets`;
+- registry read permissions;
+- whether the image architecture matches the node.
 
-Nếu image chưa được kéo, container chưa chạy và probe chưa phải nguyên nhân.
+If the image has not been pulled yet, the container is not running and probes are not the cause.
 
 ### 12.3. ContainerCreating
 
-Kiểm tra:
+Check:
 
-- volume mount;
-- Secret hoặc ConfigMap tham chiếu;
+- volume mounts;
+- referenced `Secret` or `ConfigMap`;
 - network sandbox;
-- quyền hoặc lỗi của container runtime;
-- event của Pod.
+- container runtime permissions or errors;
+- Pod events.
 
 ### 12.4. CrashLoopBackOff
 
-Kiểm tra log lần chạy trước, exit code và lý do terminated. Những câu hỏi ưu tiên:
+Check previous container logs, exit code, and termination reason. Priority questions:
 
-- process có thoát ngay không;
-- profile và property bắt buộc có đúng không;
-- JVM có OOM không;
-- command có gọi đúng artifact không;
-- liveness có bắt đầu quá sớm không;
-- ứng dụng có lỗi do dependency tạm thời không.
+- did the process exit immediately;
+- are the active profile and required properties correct;
+- did the JVM hit OOM;
+- does the command invoke the right artifact;
+- did liveness start too early;
+- did the application fail due to a transient dependency error.
 
-### 12.5. Running nhưng Not Ready
+### 12.5. Running but Not Ready
 
-Kiểm tra:
+Check:
 
-- endpoint readiness có trả lỗi không;
-- port probe có đúng không;
-- app đã hoàn tất startup chưa;
-- dependency bắt buộc có sẵn không;
-- Pod condition có cho thấy readiness fail không;
-- Service có selector đúng không.
+- whether the readiness endpoint returns an error;
+- whether the probe port is correct;
+- whether the app has finished starting up;
+- whether required dependencies are available;
+- whether Pod conditions show a readiness failure;
+- whether the Service has the right selector.
 
-Running và Not Ready có thể là trạng thái hợp lệ trong lúc startup. Vấn đề là thời gian kéo dài và lý do không đạt.
+`Running` and `NotReady` can be a valid state during startup. What matters is how long it lasts and the reason it does not pass.
 
-### 12.6. Ready nhưng request lỗi
+### 12.6. Ready but Requests Fail
 
-Khi Pod Ready nhưng request thất bại, kiểm tra thêm:
+When a Pod is `Ready` yet requests fail, also check:
 
-- Service port và targetPort;
-- protocol HTTP hoặc HTTPS;
-- path và context path;
-- timeout client;
-- NetworkPolicy;
-- exception trong request;
-- load balancing hoặc discovery trả đích cũ;
-- ứng dụng đã nhận cấu hình đúng chưa.
+- Service `port` and `targetPort`;
+- HTTP or HTTPS protocol;
+- path and context path;
+- client timeouts;
+- `NetworkPolicy`;
+- exceptions during request handling;
+- load balancing or discovery returning stale targets;
+- whether the application received the right configuration.
 
-Readiness không phải một bài kiểm tra toàn bộ nghiệp vụ. Nó có thể đạt trong khi một endpoint riêng vẫn lỗi.
+Readiness is not a test of every business capability. It can pass while a specific endpoint still fails.
 
-## 13. Ví dụ vòng đời order-service
+## 13. Example Lifecycle: order-service
 
-Giả sử Deployment muốn duy trì hai replica của order-service:
+Suppose a Deployment wants to maintain two replicas of `order-service`:
 
     Deployment
       desired replicas: 2
         ├── Pod order-service-a
         └── Pod order-service-b
 
-Khi cập nhật image sang phiên bản mới:
+When updating the image to a new version:
 
-1. Deployment tạo ReplicaSet mới.
-2. Pod mới được tạo từ template mới.
-3. Scheduler gán Pod mới cho node phù hợp.
-4. Kubelet kéo image và khởi động container.
-5. Startup probe chờ ứng dụng hoàn tất khởi động.
-6. Readiness probe bắt đầu kiểm tra khả năng nhận traffic.
-7. Pod mới Ready và được đưa vào backend Service.
-8. Controller giảm dần replica cũ theo chiến lược rollout.
-9. Pod cũ nhận tín hiệu kết thúc và shutdown.
-10. Service tiếp tục gửi request đến các Pod còn Ready.
+1. Deployment creates a new ReplicaSet.
+2. New Pods are created from the new template.
+3. The scheduler assigns the new Pods to suitable nodes.
+4. The kubelet pulls the image and starts the containers.
+5. The startup probe waits for the application to finish starting.
+6. The readiness probe begins checking traffic-serving readiness.
+7. New Pods become `Ready` and are added to the Service backends.
+8. The controller gradually scales down old replicas according to the rollout strategy.
+9. Old Pods receive the termination signal and shut down.
+10. The Service continues routing requests to the remaining `Ready` Pods.
 
-Nếu Pod mới không Ready, controller có thể giữ lại Pod cũ tùy chiến lược rollout. Nếu liveness được cấu hình quá nhạy, Pod mới có thể restart trước khi hoàn tất startup và không bao giờ đạt Ready.
+If new Pods fail to become `Ready`, the controller can retain old Pods depending on the rollout strategy. If liveness is configured too aggressively, new Pods may restart before completing startup and never reach `Ready`.
 
-Nếu phiên bản mới đọc ConfigMap khác phiên bản cũ, trong thời gian rollout hai replica có thể có hành vi khác nhau. Cấu hình có thay đổi tương thích ngược hay không là một câu hỏi cần giải quyết ở cấp ứng dụng.
+If the new version reads a different `ConfigMap` than the old version, during the rollout the two sets of replicas may behave differently. Whether configuration changes are backward-compatible is an application-level design question.
 
-## 14. Các nguyên tắc thiết kế thực tế
+## 14. Practical Design Principles
 
-### 14.1. Thiết kế stateless trước
+### 14.1. Design Stateless First
 
-Mỗi Pod nên có thể bị thay thế mà không làm mất dữ liệu nghiệp vụ. Cache cục bộ có thể được dùng để tối ưu, nhưng request phải có hành vi đúng khi cache trống hoặc Pod mới khởi động.
+Every Pod should be replaceable without losing business data. Local caches can be used for optimization, but requests must behave correctly when caches are empty or a new Pod starts up.
 
-### 14.2. Đặt thời gian chờ hữu hạn
+### 14.2. Set Finite Timeouts
 
-Client gọi service, Kubernetes API hoặc watcher endpoint đều cần timeout. Một request treo vô hạn có thể làm đầy thread pool và khiến readiness hoặc liveness trở nên không đáng tin.
+Clients calling services, the Kubernetes API, or watcher endpoints all need timeouts. An indefinitely hanging request can exhaust thread pools and make readiness or liveness unreliable.
 
-### 14.3. Graceful shutdown cần kiểm chứng
+### 14.3. Verify Graceful Shutdown
 
-Không chỉ khai báo thời gian chờ. Hãy kiểm tra khi Pod bị terminate:
+Do not merely declare a timeout. Test what happens when a Pod is terminated:
 
-- request đang chạy được xử lý thế nào;
-- connection mới có bị chặn không;
-- connection pool có đóng đúng không;
-- message consumer có commit hoặc trả lại message không;
-- metric cuối có được gửi hay không.
+- how in-flight requests are handled;
+- whether new connections are rejected;
+- whether connection pools close cleanly;
+- whether message consumers commit or nack/requeue messages;
+- whether final metrics are flushed.
 
-### 14.4. Log theo Pod nhưng truy vết theo request
+### 14.4. Log per Pod, Trace per Request
 
-Pod có thể bị thay thế, vì vậy log cần có request ID, trace ID hoặc correlation ID. Đồng thời nên ghi Pod name hoặc version ở metadata để biết request đi qua bản sao nào.
+Pods can be replaced, so logs need a request ID, trace ID, or correlation ID. At the same time, include Pod name or version in metadata to know which replica processed a request.
 
-Không ghi Secret, token hoặc toàn bộ header xác thực vào log.
+Do not log Secrets, tokens, or full authentication headers.
 
-### 14.5. Giới hạn quyền trong Pod
+### 14.5. Restrict Permissions Inside the Pod
 
-ServiceAccount, volume và container security context cần được chọn theo nhu cầu. Nếu ứng dụng không cần gọi Kubernetes API, không nên cấp quyền đọc tài nguyên chỉ vì module có thể hỗ trợ discovery hoặc config.
+`ServiceAccount`, volumes, and container security context should be chosen according to actual need. If the application does not need to call the Kubernetes API, do not grant resource read permissions just because a module supports discovery or config.
 
-## 15. Checklist kiểm tra một replica
+## 15. Replica Verification Checklist
 
 ### Container
 
-- [ ] Image đúng version hoặc digest.
-- [ ] Command và argument khởi động đúng artifact.
-- [ ] Port container đúng với ứng dụng.
-- [ ] Environment và volume có đủ dữ liệu bắt buộc.
-- [ ] Resource request và limit phù hợp.
-- [ ] Process thoát với lý do có thể chẩn đoán.
+- [ ] Image uses the right version or digest.
+- [ ] Command and arguments start the right artifact.
+- [ ] Container port matches the application.
+- [ ] Environment and volumes provide all mandatory data.
+- [ ] Resource requests and limits are appropriate.
+- [ ] Process exits with a diagnosable reason.
 
 ### Pod
 
-- [ ] Pod được lập lịch trên node phù hợp.
-- [ ] Container state và Pod conditions được đọc cùng nhau.
-- [ ] Pod không phụ thuộc IP hoặc tên cố định.
-- [ ] ServiceAccount đúng với yêu cầu.
-- [ ] Volume không chứa dữ liệu cần giữ lâu dài nếu chưa có persistent storage.
+- [ ] Pod is scheduled onto an appropriate node.
+- [ ] Container states and Pod conditions are read together.
+- [ ] Pod does not depend on a fixed IP or name.
+- [ ] `ServiceAccount` matches requirements.
+- [ ] Volumes do not store long-lived data without persistent storage.
 
-### Replica và Service
+### Replica and Service
 
-- [ ] Deployment duy trì đúng số replica mong muốn.
-- [ ] Labels và selector khớp.
-- [ ] Readiness phản ánh đúng khả năng nhận traffic.
-- [ ] Service chỉ có backend Pod phù hợp.
-- [ ] Rollout có thể dừng, quan sát và rollback.
+- [ ] Deployment maintains the desired number of replicas.
+- [ ] Labels and selectors match.
+- [ ] Readiness accurately reflects traffic-serving capability.
+- [ ] Service only includes eligible backend Pods.
+- [ ] Rollouts can be paused, observed, and rolled back.
 
 ### Spring Boot
 
-- [ ] Startup probe đủ rộng cho thời gian khởi động thực tế.
-- [ ] Readiness và liveness có mục đích riêng.
-- [ ] Actuator endpoint được bảo vệ và không lộ dữ liệu.
-- [ ] Graceful shutdown đã được kiểm tra.
-- [ ] Log có đủ thông tin chẩn đoán nhưng không chứa Secret.
+- [ ] Startup probe provides enough room for real startup time.
+- [ ] Readiness and liveness have distinct purposes.
+- [ ] Actuator endpoints are secured and do not leak data.
+- [ ] Graceful shutdown has been verified.
+- [ ] Logs contain sufficient diagnostic context without exposing Secrets.
 
-## 16. Những hiểu nhầm thường gặp
+## 16. Common Misconceptions
 
-**“Pod đang Running nghĩa là ứng dụng đã phục vụ.”** Running chỉ nói rằng Pod và container đang ở trạng thái chạy theo quan sát hiện tại. Readiness mới liên quan trực tiếp đến việc nhận traffic.
+**"A Running Pod means the application is already serving."** `Running` only states that the Pod and container are currently running as observed. Readiness is what directly governs traffic routing.
 
-**“Restart container và tạo Pod mới là như nhau.”** Restart thay process trong cùng Pod; Pod mới có thể có IP, UID, node và dữ liệu tạm khác.
+**"Restarting a container and creating a new Pod are the same."** A restart replaces the process within the same Pod; a new Pod may have a different IP, UID, node, and ephemeral data.
 
-**“Pod IP là địa chỉ để service khác lưu lại.”** Pod IP có vòng đời ngắn. Client nên dùng Service hoặc discovery.
+**"A Pod IP is an address for other services to store."** Pod IPs are short-lived. Clients should use a Service or discovery.
 
-**“Một replica là một process có thể giữ session cho mọi request.”** Replica độc lập với nhau. Session hoặc trạng thái dùng chung cần lưu ở hệ thống phù hợp.
+**"One replica is a process that can hold session state for all requests."** Replicas are independent. Sessions or shared state must be stored in an appropriate external system.
 
-**“Liveness phải kiểm tra mọi dependency.”** Liveness thất bại sẽ dẫn đến restart. Dependency bên ngoài tạm lỗi không phải lúc nào cũng được sửa bằng restart.
+**"Liveness must check every dependency."** A failing liveness probe triggers a restart. Transient external dependency failures are not always fixed by restarting.
 
-**“Tăng delay probe sẽ sửa CrashLoopBackOff.”** Delay chỉ có ích khi ứng dụng khởi động chậm. Nếu command, image, property hoặc quyền sai, cần sửa nguyên nhân.
+**"Increasing probe delays fixes CrashLoopBackOff."** Delays only help when an application is slow to start. If the command, image, properties, or permissions are wrong, you must fix the root cause.
 
-**“ConfigMap đổi thì mọi container lập tức dùng giá trị mới.”** Hành vi phụ thuộc cách đưa cấu hình vào Pod và cơ chế reload. Environment thường cần Pod mới; bean cũng phải hỗ trợ cập nhật.
+**"When a ConfigMap changes, every container immediately uses the new values."** Behavior depends on how configuration is delivered to the Pod and the reload mechanism. Environment variables usually require a new Pod; beans must also support refresh.
 
-## 17. Tự kiểm tra mức độ hiểu
+## 17. Self-Check Questions
 
-**Câu 1: Pod và container khác nhau thế nào?**
+**Question 1: How do a Pod and a container differ?**
 
-Container là môi trường chạy process từ image. Pod là đơn vị Kubernetes lập lịch, chứa một hoặc nhiều container có network và vòng đời liên quan. Một Pod không phải chỉ là tên khác của container.
+A container is the runtime environment executing a process from an image. A Pod is the unit Kubernetes schedules, containing one or more containers with shared networking and coupled lifecycle. A Pod is not just another name for a container.
 
-**Câu 2: Vì sao Pod Running nhưng Service không gửi request đến Pod?**
+**Question 2: Why might a Pod be Running while a Service sends no requests to it?**
 
-Pod có thể chưa Ready do readiness probe fail, label không khớp selector, Service sai port hoặc endpoint chưa được cập nhật. Running không đủ để chứng minh Pod là backend hợp lệ.
+The Pod may not be `Ready` because the readiness probe is failing, labels do not match the selector, the Service port is wrong, or endpoints have not been updated yet. `Running` alone does not prove the Pod is a valid backend.
 
-**Câu 3: Khi process Java thoát, Kubernetes có luôn tạo Pod mới không?**
+**Question 3: When the Java process exits, does Kubernetes always create a new Pod?**
 
-Không nhất thiết. Kubelet có thể restart container trong cùng Pod theo restart policy. Nếu Pod bị controller thay thế, Pod mới mới có UID và địa chỉ khác.
+Not necessarily. The kubelet may restart the container inside the same Pod according to the restart policy. Only when a controller replaces the Pod does the new Pod get a new UID and address.
 
-**Câu 4: Tại sao startup probe hữu ích cho Spring Boot?**
+**Question 4: Why is a startup probe useful for Spring Boot?**
 
-Spring Boot có thể cần thời gian nạp class, cấu hình, kết nối dependency hoặc chuẩn bị cache. Startup probe giúp phân biệt giai đoạn khởi động với tình trạng process đã chạy nhưng bị kẹt.
+Spring Boot may need time to load classes, load configuration, connect to dependencies, or warm caches. A startup probe separates the startup phase from a process that is already running but stuck.
 
-**Câu 5: Khi nào readiness nên thất bại?**
+**Question 5: When should readiness fail?**
 
-Khi bản sao chưa thể nhận request đúng cách theo tiêu chí phục vụ đã xác định. Readiness không nên thất bại máy móc vì mọi dependency bên ngoài nếu điều đó làm toàn bộ workload bị loại khỏi traffic mà không cần thiết.
+When the replica cannot yet handle requests properly according to defined serving criteria. Readiness should not fail mechanically for every external dependency if doing so would unnecessarily pull the entire workload out of rotation.
 
-**Câu 6: Vì sao ứng dụng cần stateless khi chạy nhiều replica?**
+**Question 6: Why should applications be stateless when running multiple replicas?**
 
-Vì bất kỳ Pod nào cũng có thể bị thay thế. Nếu trạng thái quan trọng chỉ nằm trong memory của một Pod, request tiếp theo đến replica khác có thể mất dữ liệu hoặc sai hành vi.
+Because any Pod can be replaced. If critical state lives only in one Pod's memory, subsequent requests routed to another replica may lose data or behave inconsistently.
 
-## Kết luận
+## Conclusion
 
-Pod là đơn vị lập lịch và vòng đời của Kubernetes; container là nơi process Spring Boot thực thi; Deployment và ReplicaSet duy trì số bản sao; Service tạo điểm truy cập ổn định đến các Pod phù hợp. Một replica chỉ thật sự hữu ích khi container khởi động đúng, Pod có tài nguyên phù hợp, readiness phản ánh đúng khả năng phục vụ và ứng dụng chịu được việc Pod bị thay thế.
+A Pod is Kubernetes's scheduling and lifecycle unit; a container is where the Spring Boot process executes; Deployments and ReplicaSets maintain the replica count; Services create a stable access point to matching Pods. A replica is truly useful only when the container starts cleanly, the Pod has appropriate resources, readiness reflects actual serving capability, and the application tolerates Pod replacement.
 
-Khi chuẩn bị cho DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer hoặc Configuration Watcher, hãy bắt đầu từ vòng đời này. Ứng dụng phải có thể khởi động lặp lại, không phụ thuộc IP Pod, xử lý shutdown, quan sát được probe và phân biệt rõ lỗi process, lỗi mạng, lỗi quyền cùng lỗi cấu hình. Đó là nền tảng để các tính năng Spring Cloud Kubernetes hoạt động có thể dự đoán trong một cluster thực tế.
+When preparing for `DiscoveryClient`, `ConfigMap`, `Secret`, Spring Cloud LoadBalancer, or Configuration Watcher, start from this lifecycle. Applications must start repeatably, avoid depending on Pod IPs, handle shutdown, expose observable probes, and clearly distinguish process errors, network errors, permission errors, and configuration errors. That is the foundation for making Spring Cloud Kubernetes features behave predictably in a real cluster.

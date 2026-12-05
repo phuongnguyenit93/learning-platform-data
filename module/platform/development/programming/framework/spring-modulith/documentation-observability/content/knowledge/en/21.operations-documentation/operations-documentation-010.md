@@ -1,66 +1,66 @@
-# Không xem telemetry schema là hợp đồng bất biến tuyệt đối
+# Do not treat telemetry schemas as immutable contracts
 
-## 1. Vì sao telemetry schema cần được quản trị?
+## 1. Why must telemetry schemas be governed?
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, telemetry giúp quan sát ranh giới và tương tác giữa các application module. Ví dụ, module ordering phát event OrderPlaced, module payment ghi nhận kết quả thanh toán, module notification gửi thông báo. Module-entry spans, event metrics, application metrics và logs cung cấp dữ liệu để dashboard và hệ thống cảnh báo theo dõi các luồng này.
+In a Spring Boot application using **Spring Modulith**, telemetry provides visibility into boundaries and interactions between application modules. For example, the `ordering` module publishes an `OrderPlaced` event, the `payment` module records the payment outcome, and the `notification` module sends notifications. Module-entry spans, event metrics, application metrics, and logs supply the data that dashboards and alerting systems use to monitor these flows.
 
-Những dữ liệu đó được tiêu thụ bởi nhiều thành phần: Prometheus query metric name và labels; Grafana dashboard nhóm theo module; alert rules lọc status hoặc environment; tracing backend tìm span theo attributes; log pipeline parse JSON fields; data platform có thể lưu telemetry lâu dài để phân tích xu hướng. Vì vậy, tên metric, loại dữ liệu, đơn vị, labels, span attributes và log fields trở thành một **giao diện vận hành** giữa producer và consumer.
+That data is consumed by many components: Prometheus queries metric names and labels; Grafana dashboards group by module; alert rules filter on status or environment; tracing backends look up spans by attributes; log pipelines parse JSON fields; data platforms may store telemetry long-term for trend analysis. Consequently, metric names, data types, units, labels, span attributes, and log fields become an **operational interface** between producers and consumers.
 
-Giao diện này cần ổn định đủ để dashboard và alert không hỏng sau mỗi lần deploy, nhưng không thể bất biến tuyệt đối. Hệ thống phát triển: module được đổi tên, instrumentation được cải tiến, OpenTelemetry Semantic Conventions cập nhật, một label không còn hữu ích hoặc metric cũ được thay thế. Cố giữ mọi schema mãi mãi sẽ tích lũy tên gọi sai, dữ liệu dư thừa và cách đo không còn phù hợp.
+This interface must be stable enough that dashboards and alerts do not break on every deploy, yet it cannot be strictly immutable. Systems evolve: modules are renamed, instrumentation improves, OpenTelemetry Semantic Conventions update, a label ceases to be useful, or an old metric is replaced. Trying to freeze every schema forever accumulates misleading names, redundant data, and outdated measurements.
 
-Nguyên tắc đúng là **tiến hóa có kiểm soát**:
+The right principle is **controlled evolution**:
 
-1. Xem telemetry schema như một interface có consumer và mức độ tương thích.
-2. Phân loại thay đổi additive, behavior-changing và breaking.
-3. Thông báo, version hóa hoặc duy trì tương thích khi cần.
-4. Chuyển dashboard, alert, collector và data pipeline trước khi bỏ schema cũ.
-5. Đo mức sử dụng và chỉ deprecate khi đã có bằng chứng.
+1. Treat telemetry schemas as interfaces with consumers and compatibility levels.
+2. Classify changes as additive, behavior-changing, or breaking.
+3. Communicate, version, or maintain compatibility when needed.
+4. Migrate dashboards, alerts, Collectors, and data pipelines before removing old schemas.
+5. Measure usage and deprecate only with supporting evidence.
 
-Bài học thuộc chương **Tài liệu vận hành** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này hướng dẫn dùng Spring Modulith để tài liệu hóa ranh giới application module và quan sát tương tác khi ứng dụng Spring Boot vận hành qua module graph, Actuator, event metrics, tracing và context propagation.
+This lesson belongs to the **Operations Documentation** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. This module teaches how to use Spring Modulith to document application module boundaries and observe runtime interactions in Spring Boot through module graphs, Actuator, event metrics, tracing, and context propagation.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các thành phần của telemetry schema: metric, span, resource, log và event metadata.
-- Phân biệt telemetry schema với domain event contract và API nghiệp vụ.
-- Đánh giá thay đổi nào tương thích, thay đổi nào có thể phá dashboard hoặc alert.
-- Thiết kế quy tắc đặt tên, units, labels, attributes và cardinality.
-- Dùng OpenTelemetry Semantic Conventions và schema URL một cách có chủ đích.
-- Lập kế hoạch migrate, dual-publish, deprecate và remove field.
-- Quản trị dashboard, alert rules và collector như các consumer của schema.
-- Kiểm thử schema trong CI và phát hiện drift trước khi deploy.
+- Identify the components of a telemetry schema: metrics, spans, resources, logs, and event metadata.
+- Distinguish telemetry schemas from domain event contracts and business APIs.
+- Assess which changes are compatible and which can break dashboards or alerts.
+- Design naming, unit, label, attribute, and cardinality rules.
+- Use OpenTelemetry Semantic Conventions and schema URLs intentionally.
+- Plan migrations, dual-publishing, deprecation, and field removal.
+- Manage dashboards, alert rules, and Collectors as schema consumers.
+- Test schemas in CI and detect drift before deployment.
 
-## 2. Telemetry schema gồm những gì?
+## 2. What does a telemetry schema contain?
 
-Không chỉ metric name mới là schema. Mỗi tín hiệu có các thành phần riêng cần được ghi tài liệu.
+Not only the metric name is part of the schema. Each signal has its own components that must be documented.
 
-| Tín hiệu | Thành phần schema | Ví dụ |
+| Signal | Schema components | Examples |
 | --- | --- | --- |
-| Metrics | Name, type, unit, description, temporality, labels/tags và semantics của value. | Counter số event đã publish; Timer latency xử lý listener. |
-| Traces | Span name, kind, status, parent/link, attributes, events và resource attributes. | Module entry span có module identifier và invocation type. |
-| Logs | Timestamp, severity, body, resource fields, trace/span correlation và structured attributes. | JSON log có service.name, traceId, event.name. |
-| Resources | Service identity, deployment environment, version, instance và cloud/container metadata. | service.name=shop-service, service.version=2.4.0. |
-| Event metrics | Event type, publishing module, outcome nếu có, tags tùy biến. | module.events.published theo module và event type. |
+| Metrics | Name, type, unit, description, temporality, labels/tags, and value semantics. | Counter of published events; Timer of listener processing latency. |
+| Traces | Span name, kind, status, parent/links, attributes, events, and resource attributes. | Module entry span carrying module identifier and invocation type. |
+| Logs | Timestamp, severity, body, resource fields, trace/span correlation, and structured attributes. | JSON log with `service.name`, `traceId`, `event.name`. |
+| Resources | Service identity, deployment environment, version, instance, and cloud/container metadata. | `service.name=shop-service`, `service.version=2.4.0`. |
+| Event metrics | Event type, publishing module, outcome if any, custom tags. | `module.events.published` by module and event type. |
 
 ### 2.1. Metric schema
 
-Một metric không chỉ là tên. Ví dụ metric latency có thể mang các ý nghĩa khác nhau:
+A metric is more than a name. For instance, a latency metric can carry different meanings:
 
-| Thuộc tính | Ví dụ |
+| Property | Example |
 | --- | --- |
-| Name | shop.module.listener.duration |
+| Name | `shop.module.listener.duration` |
 | Type | Timer / histogram |
-| Unit | seconds |
-| Description | Thời gian thực thi listener từ lúc bắt đầu đến lúc hoàn tất |
-| Tags | module, event_type, outcome |
-| Aggregation | count, sum, histogram buckets |
+| Unit | `seconds` |
+| Description | Listener execution duration from start to completion |
+| Tags | `module`, `event_type`, `outcome` |
+| Aggregation | `count`, `sum`, histogram buckets |
 
-Nếu giữ nguyên tên nhưng đổi unit từ seconds sang milliseconds, query và alert có thể sai mà không có lỗi cú pháp. Nếu đổi Timer thành Gauge hoặc thay semantics từ processing duration sang queue delay, dashboard vẫn có thể hiển thị số nhưng diễn giải sai.
+If you keep the name unchanged while switching the unit from seconds to milliseconds, queries and alerts can break silently with no syntax errors. If you switch a Timer to a Gauge or change semantics from processing duration to queue delay, dashboards still show numbers, but their interpretation is wrong.
 
 ### 2.2. Trace schema
 
-Trace schema gồm span names, attributes, status, events, links và resource attributes. Ví dụ:
+Trace schemas cover span names, attributes, statuses, events, links, and resource attributes. Example:
 
 ~~~text
 Span name: spring.modulith.module
@@ -74,11 +74,11 @@ Resource:
   service.version = "2.4.0"
 ~~~
 
-Span name và attribute key được dashboard, query và alert sử dụng. Đổi attribute key từ module.identifier sang module.name có thể làm saved query không tìm thấy span, dù ứng dụng vẫn export trace thành công.
+Span names and attribute keys are used by dashboards, queries, and alerts. Renaming an attribute key from `module.identifier` to `module.name` can cause saved queries to find zero spans even though the application continues exporting traces successfully.
 
 ### 2.3. Log schema
 
-Log schema gồm field names và semantics:
+Log schemas include field names and semantics:
 
 ~~~json
 {
@@ -92,92 +92,92 @@ Log schema gồm field names và semantics:
 }
 ~~~
 
-Đây là ví dụ minh họa, không phải một schema bắt buộc. Nếu log pipeline đang parse field trace_id, việc đổi thành traceId cần cập nhật parser, dashboard và correlation link.
+This is an illustrative example, not a mandatory schema. If the log pipeline parses the `trace_id` field, changing it to `traceId` requires updating parsers, dashboards, and correlation links.
 
-## 3. Telemetry schema không phải domain event contract
+## 3. A telemetry schema is not a domain event contract
 
-Hai loại contract này có liên quan nhưng mục tiêu khác nhau:
+These two contracts are related, but serve different purposes:
 
-| Đặc điểm | Domain event contract | Telemetry schema |
+| Characteristic | Domain event contract | Telemetry schema |
 | --- | --- | --- |
-| Mục đích | Truyền sự kiện nghiệp vụ giữa module hoặc service. | Quan sát, chẩn đoán, đo lường và cảnh báo. |
-| Consumer | Event listener, integration adapter, hệ thống nghiệp vụ. | Dashboard, alert, collector, log/tracing backend, analytics. |
-| Nội dung | Business facts cần để consumer thực hiện công việc. | Metadata, measurements và context phục vụ quan sát. |
-| Compatibility | Có thể ảnh hưởng trực tiếp tới xử lý nghiệp vụ. | Có thể làm hỏng query, dashboard, alert hoặc phân tích lịch sử. |
-| Chính sách thay đổi | Versioning và migration theo event contract. | Compatibility window, migration và deprecation theo consumer telemetry. |
+| Purpose | Transmit business events between modules or services. | Observe, diagnose, measure, and alert. |
+| Consumers | Event listeners, integration adapters, business systems. | Dashboards, alerts, Collectors, log/tracing backends, analytics. |
+| Content | Business facts consumers need to perform work. | Metadata, measurements, and context for observability. |
+| Compatibility | Can directly impact business processing. | Can break queries, dashboards, alerts, or historical analysis. |
+| Change policy | Versioning and migration per event contract. | Compatibility windows, migration, and deprecation per telemetry consumers. |
 
-Ví dụ, thêm field shippingAddress vào OrderPlaced là thay đổi domain event. Thêm span attribute module.identifier hoặc metric tag outcome là thay đổi telemetry schema. Không nên nhét trace ID, span ID hoặc mọi thuộc tính quan sát vào payload domain event chỉ để dashboard truy vấn thuận tiện.
+For example, adding a `shippingAddress` field to `OrderPlaced` is a domain event change. Adding the `module.identifier` span attribute or `outcome` metric tag is a telemetry schema change. Do not stuff trace IDs, span IDs, or every observability attribute into domain event payloads solely for dashboard querying convenience.
 
-Một event publication counter cũng không phải event payload. Metric module.events.published cho biết publication được instrument; payload OrderPlaced mang business facts. Đổi tên metric không nên buộc đổi event contract, và đổi event payload không nên âm thầm làm thay đổi semantics metric.
+An event publication counter is also not an event payload. The `module.events.published` metric indicates an instrumented publication; the `OrderPlaced` payload carries business facts. Renaming a metric should not force an event contract change, and altering an event payload should not silently change metric semantics.
 
-## 4. Nguyên tắc ổn định và tiến hóa
+## 4. Principles of stability and evolution
 
-Telemetry schema nên tuân theo một số nguyên tắc:
+Telemetry schemas should follow several principles:
 
-1. **Ổn định semantics trước tên gọi:** cùng một metric name phải giữ ý nghĩa, unit và aggregation nhất quán.
-2. **Additive trước destructive:** thêm field/attribute/tag thường an toàn hơn đổi hoặc xóa field đang được dùng.
-3. **Không hứa bất biến vĩnh viễn:** ghi rõ phiên bản, chủ sở hữu và thời hạn hỗ trợ của schema.
-4. **Consumer-aware:** kiểm tra dashboard, alert, SLO, data pipeline và truy vấn lịch sử trước khi đổi.
-5. **Có thể quan sát việc migrate:** dual-publish hoặc phát metric đánh dấu phiên bản schema nếu cần.
-6. **Không version hóa mọi thứ một cách máy móc:** chỉ tạo metric name version mới khi semantics hoặc compatibility thực sự yêu cầu.
-7. **Giữ cardinality thấp:** không thêm identifier duy nhất thành metric label.
-8. **Tuân thủ convention chung:** ưu tiên OpenTelemetry Semantic Conventions và naming convention của hệ thống.
+1. **Stabilize semantics before names:** the same metric name must maintain consistent meaning, unit, and aggregation.
+2. **Additive before destructive:** adding a field/attribute/tag is usually safer than renaming or removing an active field.
+3. **Never promise eternal immutability:** explicitly document version, owner, and support window of a schema.
+4. **Consumer-aware:** check dashboards, alerts, SLOs, data pipelines, and historical queries before making changes.
+5. **Make migrations observable:** dual-publish or emit schema-version markers if needed.
+6. **Do not mechanically version everything:** only create a new metric name version when semantics or compatibility genuinely require it.
+7. **Keep cardinality low:** never add unique identifiers as metric labels.
+8. **Follow shared conventions:** prefer OpenTelemetry Semantic Conventions and system naming conventions.
 
-Schema cần có tài liệu đủ để người khác biết field nào được đảm bảo, field nào tùy chọn, kiểu dữ liệu, unit, allowed values, cardinality và lifecycle.
+Schemas need sufficient documentation so others know which fields are guaranteed, which are optional, data types, units, allowed values, cardinality, and lifecycle.
 
-## 5. Phân loại thay đổi theo mức độ tương thích
+## 5. Classifying changes by compatibility impact
 
-Không thể kết luận một thay đổi an toàn chỉ vì code compile hoặc exporter vẫn chạy. Hãy đánh giá theo producer và consumer.
+You cannot conclude a change is safe just because code compiles or exporters still run. Evaluate from both producer and consumer perspectives.
 
-| Loại thay đổi | Ví dụ | Rủi ro | Khuyến nghị |
+| Change type | Example | Risk | Recommendation |
 | --- | --- | --- | --- |
-| Additive | Thêm optional span attribute mới; thêm một label có miền giá trị nhỏ. | Thường thấp, nhưng có thể tăng cardinality hoặc làm query grouping thay đổi. | Có thể triển khai trực tiếp sau khi đánh giá chi phí và privacy. |
-| Rename | Đổi module.identifier thành module.name; đổi metric name. | Query cũ không còn match. | Dual-publish hoặc migrate consumer trước khi remove field cũ. |
-| Remove | Xóa label, attribute hoặc log field đang dùng. | Dashboard, alert và ETL có thể hỏng. | Deprecate, đo usage và có thời hạn chuyển đổi. |
-| Semantic change | Cùng metric name nhưng đổi từ event published sang listener completed. | Dữ liệu lịch sử không còn so sánh được. | Dùng tên mới hoặc version mới; không âm thầm đổi semantics. |
-| Type change | Counter thành Gauge; Timer thành DistributionSummary. | Query aggregation và đơn vị có thể sai. | Xem như breaking change; tạo metric mới và migrate. |
-| Unit change | seconds thành milliseconds. | Ngưỡng alert và biểu đồ sai theo hệ số 1.000. | Đổi tên hoặc unit metadata theo convention; migrate query và alert. |
-| Cardinality change | Thêm orderId/customerId làm tag. | Số time series tăng đột biến, chi phí và memory tăng. | Không đưa ID duy nhất vào metric labels. |
-| Allowed-value change | outcome thêm giá trị PARTIAL hoặc đổi SUCCESS thành OK. | Dashboard filter cũ có thể bỏ sót dữ liệu. | Bổ sung giá trị và cập nhật consumer; ghi tài liệu enum. |
+| Additive | Adding a new optional span attribute; adding a label with a small value domain. | Usually low, though it can raise cardinality or change query grouping. | Can roll out directly after assessing cost and privacy. |
+| Rename | Renaming `module.identifier` to `module.name`; renaming a metric. | Old queries no longer match. | Dual-publish or migrate consumers before removing the old field. |
+| Remove | Deleting an active label, attribute, or log field. | Dashboards, alerts, and ETL jobs can break. | Deprecate, measure usage, and provide a transition window. |
+| Semantic change | Same metric name switching from event published to listener completed. | Historical data is no longer comparable. | Use a new name or version; never change semantics silently. |
+| Type change | Counter to Gauge; Timer to DistributionSummary. | Query aggregations and units may break. | Treat as breaking; create a new metric and migrate. |
+| Unit change | Seconds to milliseconds. | Alert thresholds and charts are off by a factor of 1,000. | Rename or update unit metadata per conventions; migrate queries and alerts. |
+| Cardinality change | Adding `orderId`/`customerId` as a tag. | Time series spike sharply; cost and memory surge. | Never put unique IDs into metric labels. |
+| Allowed-value change | `outcome` adds `PARTIAL` or changes `SUCCESS` to `OK`. | Old dashboard filters may miss data. | Add value and update consumers; document the enum. |
 
-### 5.1. Additive không phải lúc nào cũng vô hại
+### 5.1. Additive changes are not always harmless
 
-Thêm một attribute vào span thường không phá query đang lọc các attribute cũ. Nhưng thêm một label metric có thể nhân số time series. Ví dụ metric đang có 5 module và 3 outcome có tối đa 15 tổ hợp; thêm label `region` với 20 giá trị có thể tăng lên 300 tổ hợp.
+Adding a span attribute usually does not break queries filtering on older attributes. However, adding a metric label can multiply time series. For instance, a metric with 5 modules and 3 outcomes has at most 15 combinations; adding a `region` label with 20 values can raise that to 300 combinations.
 
-Thêm một giá trị enum cũng có thể phá dashboard nếu query dùng danh sách allowlist hoặc alert chỉ nhận `SUCCESS`/`ERROR`. Vì vậy, additive change vẫn cần đánh giá cardinality, filter và semantics.
+Adding an enum value can also break dashboards if queries use an allowlist or alerts only match `SUCCESS`/`ERROR`. Thus, additive changes still require assessing cardinality, filters, and semantics.
 
-### 5.2. Thay đổi semantics là breaking dù tên không đổi
+### 5.2. Semantic changes are breaking even if names stay the same
 
-Giả sử `shop.module.listener.duration` ban đầu đo thời gian từ lúc listener bắt đầu tới lúc hoàn tất. Một bản deploy đổi metric thành thời gian từ lúc event được publish tới lúc listener hoàn tất. Tên và unit vẫn giữ nguyên, nhưng metric mới bao gồm cả queue/commit delay.
+Suppose `shop.module.listener.duration` initially measures time from listener start to completion. A release changes it to measure time from event publication to listener completion. Name and unit stay the same, yet the new metric now includes queue/commit delay.
 
-Dashboard p95 sẽ thay đổi mạnh và alert latency có thể kích hoạt liên tục. Đây là breaking semantic change; nên tạo metric mới có tên/description phản ánh rõ queue delay hoặc processing duration.
+The p95 dashboard will shift dramatically and latency alerts may fire continuously. This is a breaking semantic change; create a new metric whose name and description clearly reflect queue delay or processing duration.
 
-## 6. Quy tắc đặt tên và metadata
+## 6. Naming rules and metadata
 
 ### 6.1. Metric names
 
-Metric name nên:
+Metric names should:
 
-- Dùng tên ổn định, mô tả điều được đo.
-- Có unit rõ ràng, ưu tiên đơn vị cơ sở như seconds, bytes.
-- Phân biệt count, duration, size và state.
-- Không nhúng environment, instance, module ID hoặc tenant vào metric name; dùng labels/resource attributes phù hợp.
-- Không đổi type/semantics dưới cùng tên.
+- Use stable names describing what is measured.
+- Have clear units, preferring base units such as seconds and bytes.
+- Distinguish counts, durations, sizes, and states.
+- Never embed environment, instance, module ID, or tenant into the metric name; use appropriate labels/resource attributes.
+- Never change type/semantics under the same name.
 
-Ví dụ:
+Examples:
 
-| Metric | Ý nghĩa | Type/unit |
+| Metric | Meaning | Type/unit |
 | --- | --- | --- |
-| `shop.module.invocations` | Số lần vào module được instrument. | Counter, count. |
-| `shop.module.listener.duration` | Thời gian xử lý listener. | Timer, seconds. |
-| `shop.event.processing.delay` | Độ trễ từ publication tới bắt đầu xử lý. | Timer/distribution, seconds. |
-| `shop.event.publication.failures` | Số lần publication thất bại theo semantics đã định nghĩa. | Counter, count. |
+| `shop.module.invocations` | Number of instrumented module entries. | Counter, count. |
+| `shop.module.listener.duration` | Listener processing time. | Timer, seconds. |
+| `shop.event.processing.delay` | Delay from publication to processing start. | Timer/distribution, seconds. |
+| `shop.event.publication.failures` | Number of failed publications under defined semantics. | Counter, count. |
 
-Đây là tên custom minh họa. Với Micrometer, registry có thể chuyển tên sang convention riêng, ví dụ Prometheus dùng dấu underscore và suffix tương ứng. Luôn kiểm tra tên thực tế trên Actuator `/metrics` và `/prometheus`.
+These are illustrative custom names. With Micrometer, registries may convert names to their own conventions—for example, Prometheus uses underscores and corresponding suffixes. Always verify actual names on Actuator `/metrics` and `/prometheus`.
 
 ### 6.2. Labels/tags
 
-Chọn tag mô tả nhóm hữu hạn:
+Choose tags representing bounded sets:
 
 ~~~java
 Counter.builder("shop.module.invocations")
@@ -189,71 +189,71 @@ Counter.builder("shop.module.invocations")
     .increment();
 ~~~
 
-Ví dụ trên minh họa cách gắn tag có miền giá trị nhỏ. `moduleIdentifier`, `invocationType` và `outcome` phải được giới hạn bởi danh mục do ứng dụng quản lý.
+The example above illustrates attaching tags with small value domains. `moduleIdentifier`, `invocationType`, and `outcome` must be constrained by an application-managed catalog.
 
-Tránh các tag như:
+Avoid tags such as:
 
 - `trace_id`, `span_id`.
 - `order_id`, `customer_id`, `email`.
-- URL path chứa ID động hoặc query string.
-- Exception message đầy đủ.
-- SQL statement hoặc message payload.
+- URL paths containing dynamic IDs or query strings.
+- Full exception messages.
+- SQL statements or message payloads.
 
-Các giá trị này tạo cardinality cao hoặc có thể chứa dữ liệu nhạy cảm. Nếu cần điều tra một request, dùng trace/log correlation thay vì metric label.
+These values create high cardinality or may contain sensitive data. When investigating a single request, use trace/log correlation instead of metric labels.
 
-### 6.3. Span attributes và OpenTelemetry Semantic Conventions
+### 6.3. Span attributes and OpenTelemetry Semantic Conventions
 
-Với traces, ưu tiên semantic conventions đã được chuẩn hóa cho HTTP, database, messaging, deployment và service resources. Ví dụ `service.name`, `service.version`, `deployment.environment.name` là các resource attributes có ý nghĩa phổ biến trong OpenTelemetry.
+For traces, prefer standardized semantic conventions for HTTP, databases, messaging, deployments, and service resources. For example, `service.name`, `service.version`, and `deployment.environment.name` are widely understood resource attributes in OpenTelemetry.
 
-Thuộc tính riêng của Spring Modulith như module identifier nên có namespace rõ và mô tả semantics. Không tự đổi tên convention chuẩn theo sở thích local vì các backend, dashboards hoặc instrumentation khác có thể phụ thuộc vào key chuẩn.
+Spring Modulith-specific attributes such as module identifier should have clear namespaces and documented semantics. Do not rename standard conventions to local preferences because other backends, dashboards, or instrumentations may depend on the standard keys.
 
-OpenTelemetry Semantic Conventions có thể phát triển theo version; một số convention trải qua giai đoạn migration hoặc đổi tên. Cần ghi nhận convention version/schema URL khi instrumentation hỗ trợ, và đọc migration guide thay vì giả định key sẽ bất biến mãi mãi.
+OpenTelemetry Semantic Conventions can evolve across versions; some conventions go through migration or renaming phases. Record the convention version/schema URL when supported by instrumentation, and read migration guides rather than assuming keys remain immutable forever.
 
-### 6.4. Resource attributes khác span attributes
+### 6.4. Resource attributes differ from span attributes
 
-Resource mô tả entity tạo telemetry, chẳng hạn service, version, environment, host hoặc container. Span attributes mô tả một operation cụ thể, chẳng hạn module, method hoặc event type.
+Resources describe the entity producing telemetry, such as service, version, environment, host, or container. Span attributes describe a specific operation, such as module, method, or event type.
 
-Không đặt `service.version` thành span attribute riêng cho từng span nếu đó là thuộc tính chung của process. Không đặt `orderId` thành resource attribute vì resource được gắn với nhiều spans và có thể làm cardinality tăng nghiêm trọng.
+Do not set `service.version` as an individual span attribute on every span if it is a process-wide attribute. Do not set `orderId` as a resource attribute because resources attach to many spans and can severely inflate cardinality.
 
-## 7. Schema của Spring Modulith và event metrics
+## 7. Spring Modulith schemas and event metrics
 
-Spring Modulith cung cấp telemetry hữu ích, nhưng cần xem meter names và tags là một phần của integration surface có thể thay đổi theo phiên bản.
+Spring Modulith provides helpful telemetry, but treat meter names and tags as part of an integration surface that can evolve across versions.
 
 ### 7.1. Module-entry observations
 
-Insight/observability integration có thể tạo module-entry observations tại điểm vào API module được instrument. Các tag thường gặp:
+Insight/observability integrations can create module-entry observations at instrumented module API entry points. Common tags include:
 
 - `module.identifier`
 - `module.name`
 - `module.method`
 - `module.invocation-type`
 
-Dashboard hoặc tracing query có thể dùng các tag này để lọc module. Khi nâng cấp Spring Modulith, hãy kiểm tra release notes và span output thực tế để xác nhận key, type và allowed values. Không giả định mọi method hoặc self-invocation đều tạo span.
+Dashboards or tracing queries can use these tags to filter modules. When upgrading Spring Modulith, check release notes and actual span output to confirm keys, types, and allowed values. Do not assume every method or self-invocation produces a span.
 
 ### 7.2. Event publication metrics
 
-Spring Modulith cung cấp event publication metrics, gồm meter tổng hợp `module.events.published` và counter riêng theo module/event type trong các integration tương ứng. Tên meter, tag key và cách registry export có thể thay đổi khi nâng cấp framework hoặc registry.
+Spring Modulith provides event publication metrics, including the aggregate `module.events.published` meter and per-module/event-type counters in corresponding integrations. Meter names, tag keys, and registry export formatting may change when upgrading the framework or registry.
 
-Quy trình xác minh:
+Verification procedure:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/metrics/module.events.published
 curl -s http://localhost:8080/actuator/prometheus
 ~~~
 
-Kiểm tra:
+Check:
 
-1. Meter có được đăng ký không?
-2. Các available tags gồm những key nào?
-3. Prometheus exporter biến đổi tên và tag như thế nào?
-4. Có filter nào loại bỏ meter/tag không?
-5. Dashboard và alert hiện tại đang phụ thuộc chính xác vào key nào?
+1. Is the meter registered?
+2. Which keys appear in `availableTags`?
+3. How does the Prometheus exporter transform names and tags?
+4. Is any filter dropping meters or tags?
+5. Which exact keys do current dashboards and alerts depend on?
 
-Counter publication không chứng minh listener hoàn tất. Nếu cần theo dõi outcome, tạo meter riêng với semantics rõ ràng như listener attempts, completions hoặc failures; ghi rõ retry và transaction semantics.
+The publication counter does not prove listeners completed. If you need to track outcomes, create dedicated meters with clear semantics such as listener attempts, completions, or failures; document retry and transaction semantics explicitly.
 
 ### 7.3. ModulithEventMetricsCustomizer
 
-Spring Modulith cho phép tùy biến tags của per-event metrics qua `ModulithEventMetricsCustomizer` ở các phiên bản hỗ trợ. Đây là điểm mở rộng có thể giúp thêm phân loại nghiệp vụ có cardinality thấp, ví dụ channel hoặc event source.
+Spring Modulith allows customizing tags on per-event metrics via `ModulithEventMetricsCustomizer` in supported versions. This extension point can add low-cardinality business classifications such as channel or event source.
 
 ~~~java
 @Bean
@@ -268,136 +268,136 @@ ModulithEventMetricsCustomizer eventMetricsCustomizer() {
 }
 ~~~
 
-Đoạn code giả định event có `channel()` và API tương ứng với phiên bản Spring Modulith đang dùng. Trước khi dựa vào tag này, xác minh nó xuất hiện trên meter nào và dashboard có query đúng meter đó. Không mặc định tag custom trên per-event counter sẽ được gắn lên counter tổng hợp.
+This snippet assumes the event exposes `channel()` and the API matches your Spring Modulith version. Before relying on this tag, verify which meter it appears on and confirm dashboards query that exact meter. Do not assume custom tags on per-event counters automatically apply to the aggregate counter.
 
-### 7.4. Module identifier là dữ liệu có tác động rộng
+### 7.4. Module identifiers have broad blast radius
 
-Đổi tên module có thể ảnh hưởng:
+Renaming a module can affect:
 
-- Module graph và tài liệu Documenter.
-- `module.identifier` trên spans.
-- Event metric tags hoặc meter name.
-- Dashboard variables và grouping.
-- Alert rules, recording rules và runbooks.
-- Log fields và truy vấn lịch sử.
+- Module graphs and `Documenter` documentation.
+- `module.identifier` on spans.
+- Event metric tags or meter names.
+- Dashboard variables and groupings.
+- Alert rules, recording rules, and runbooks.
+- Log fields and historical queries.
 
-Vì vậy, đổi module identifier nên được xử lý như một telemetry schema migration, kể cả khi refactor package hoặc class là thay đổi nội bộ. Hãy cập nhật các consumer cùng release plan và giữ mapping tên cũ/mới trong giai đoạn chuyển tiếp nếu backend cần đối chiếu dữ liệu lịch sử.
+Therefore, renaming a module identifier should be handled as a telemetry schema migration, even when refactoring a package or class is an internal code change. Update consumers alongside the release plan and keep old/new name mappings during the transition window if backends need historical correlation.
 
-## 8. Versioning: khi nào cần version schema?
+## 8. Versioning: when should a schema be versioned?
 
-Không phải mọi lần thêm attribute đều cần tăng version. Chọn cách quản lý theo phạm vi ảnh hưởng:
+Not every attribute addition warrants a version bump. Choose governance based on impact scope:
 
-| Phạm vi | Cách quản lý |
+| Scope | Governance approach |
 | --- | --- |
-| Thêm optional attribute, semantics không đổi | Additive change; cập nhật schema docs, không nhất thiết đổi major version. |
-| Thêm tag có tập giá trị mới | Ghi allowed values và kiểm tra dashboard/alert. |
-| Đổi metric type/unit/meaning | Tạo metric mới hoặc schema version mới; giữ metric cũ trong thời gian migrate. |
-| Đổi span/log field name | Dual-write hoặc hỗ trợ cả key cũ/mới; deprecate key cũ sau khi consumer chuyển. |
-| Thay convention chuẩn | Ghi convention/schema URL và lộ trình chuyển đổi theo hướng dẫn upstream. |
-| Đổi resource identity | Lập kế hoạch vì service/environment grouping, retention và dashboards có thể bị chia series. |
+| Adding optional attribute, semantics unchanged | Additive change; update schema docs, no major version bump required. |
+| Adding a tag with a new value domain | Document allowed values and verify dashboards/alerts. |
+| Changing metric type/unit/meaning | Create a new metric or new schema version; keep old metric during migration. |
+| Renaming span/log field | Dual-write or support both old/new keys; deprecate old key after consumers migrate. |
+| Changing standard convention | Document convention/schema URL and migration path per upstream guidance. |
+| Changing resource identity | Plan carefully because service/environment grouping, retention, and dashboards may split series. |
 
-### 8.1. Version metric name hay thêm label version?
+### 8.1. Version the metric name or add a version label?
 
-Không nên thêm `schema_version` label vào mọi metric chỉ để quản lý phiên bản. Label này nhân số time series và làm dashboard phải xử lý nhiều series. Với breaking change về semantics, tên metric mới thường dễ hiểu và dễ migrate hơn.
+Do not add a `schema_version` label to every metric just for versioning. That label multiplies time series and forces dashboards to handle multiple series. For breaking semantic changes, a new metric name is usually clearer and easier to migrate.
 
-Ví dụ:
+Example:
 
 ~~~text
 shop.module.listener.duration
 shop.module.listener.processing.duration
 ~~~
 
-Metric đầu tiên có thể tiếp tục phản ánh semantics cũ trong thời gian deprecation; metric thứ hai mang semantics mới. Tên cụ thể cần theo naming convention của tổ chức.
+The first metric can continue reflecting the old semantics during deprecation; the second carries the new semantics. Exact names should follow organizational naming conventions.
 
-### 8.2. Version span/log schema
+### 8.2. Versioning span/log schemas
 
-Với spans và logs, có thể:
+For spans and logs, you can:
 
-- Giữ attribute cũ và thêm attribute mới trong thời gian chuyển đổi.
-- Ghi `schema_url`/schema version ở instrumentation hoặc resource khi hệ thống hỗ trợ.
-- Đưa `service.version` vào resource để xác định phiên bản ứng dụng tạo telemetry.
-- Chuẩn hóa field names tại collector nếu cần hỗ trợ nhiều phiên bản producer.
+- Keep old attributes while adding new attributes during a transition period.
+- Record `schema_url`/schema version on instrumentation or resources where supported.
+- Include `service.version` in the resource to identify the application version emitting telemetry.
+- Normalize field names in the Collector if multiple producer versions must be supported.
 
-`service.version` không thay thế schema version hoàn toàn: một phiên bản service có thể phát nhiều schema hoặc nhiều service version có thể phát cùng schema. Tách rõ version ứng dụng và version telemetry contract.
+`service.version` does not completely replace schema versioning: one service version may emit multiple schemas, or multiple service versions may emit the same schema. Keep application version and telemetry contract version distinct.
 
-## 9. Consumer của telemetry schema
+## 9. Consumers of telemetry schemas
 
-Producer không phải bên duy nhất cần được xem xét. Trước khi đổi schema, phải lập danh sách consumer.
+Producers are not the only side to consider. Before changing a schema, list all consumers.
 
-| Consumer | Phụ thuộc vào | Rủi ro khi schema đổi |
+| Consumer | Depends on | Risk when schema changes |
 | --- | --- | --- |
-| Prometheus recording rules | Metric name, labels, type, unit. | Rule không match hoặc aggregation sai. |
-| Alert rules | Query, threshold, label selectors. | Alert im lặng hoặc báo giả. |
-| Grafana dashboards | Query, variables, field names, units. | Panel trống hoặc hiển thị sai đơn vị. |
-| Tracing backend queries | Span name, attributes, resource fields. | Search/filter không còn tìm thấy span. |
-| Log parser | JSON field names, timestamp, severity. | Parse error hoặc field bị rơi. |
-| Data warehouse/ETL | Schema, event time, dimensions. | Job ingest lỗi hoặc lịch sử không đồng nhất. |
-| SLO/reporting | Metric semantics, aggregation window. | SLI thay đổi ý nghĩa mà không có thay đổi SLO. |
-| Runbooks | Tên metric, endpoint, dashboard link. | Hướng dẫn điều tra không còn đúng. |
+| Prometheus recording rules | Metric name, labels, type, unit. | Rules stop matching or aggregate incorrectly. |
+| Alert rules | Queries, thresholds, label selectors. | Alerts go silent or misfire. |
+| Grafana dashboards | Queries, variables, field names, units. | Blank panels or wrong units displayed. |
+| Tracing backend queries | Span names, attributes, resource fields. | Searches/filters stop finding spans. |
+| Log parsers | JSON field names, timestamp, severity. | Parse errors or dropped fields. |
+| Data warehouse/ETL | Schemas, event time, dimensions. | Ingestion jobs fail or historical data becomes inconsistent. |
+| SLO/reporting | Metric semantics, aggregation windows. | SLI meaning shifts without an intentional SLO change. |
+| Runbooks | Metric names, endpoints, dashboard links. | Investigation instructions become outdated. |
 
-### 9.1. Quản lý dashboard và alert như code
+### 9.1. Managing dashboards and alerts as code
 
-Lưu dashboard provisioning, Prometheus rules và collector configuration trong version control. Khi đổi metric/tag:
+Store dashboard provisioning, Prometheus rules, and Collector configurations in version control. When renaming a metric/tag:
 
-1. Tìm tất cả query tham chiếu tên cũ.
-2. Tìm alert/recording rules sử dụng label cũ.
-3. Tìm dashboard variables và transformations.
-4. Tìm log parser hoặc trace query phụ thuộc field.
-5. Cập nhật runbook và hướng dẫn vận hành.
-6. Thử query với dữ liệu cũ và mới trước khi remove field.
+1. Find all queries referencing the old name.
+2. Find alert/recording rules using the old label.
+3. Find dashboard variables and transformations.
+4. Find log parsers or trace queries depending on the field.
+5. Update runbooks and operational guides.
+6. Test queries against both old and new data before removing the field.
 
-Không phải consumer nào cũng nằm trong cùng repository. Cần có owner/catalog hoặc quy trình thông báo cho platform team, SRE và data team.
+Not all consumers live in the same repository. Maintain an owner/catalog or notification process for platform teams, SREs, and data teams.
 
-### 9.2. Dashboard phải chịu được giai đoạn mixed-version
+### 9.2. Dashboards must tolerate mixed-version rollouts
 
-Trong rolling deployment, một số instance có thể phát schema cũ, số khác phát schema mới. Query cần xử lý cả hai trong thời gian migrate, hoặc dashboard phải hiển thị rõ version đang được chọn.
+During a rolling deployment, some instances may emit the old schema while others emit the new schema. Queries must handle both during migration, or dashboards should clearly display the selected version.
 
-Nếu field cũ và mới cùng xuất hiện, tránh cộng hai series đại diện cho cùng một request. Có thể lọc theo service version, phân nhóm riêng hoặc dùng query hợp nhất có logic loại trùng.
+If both old and new fields appear simultaneously, avoid summing two series representing the same request. Filter by service version, group separately, or use unified queries with deduplication logic.
 
-## 10. Quy trình migration có kiểm soát
+## 10. Controlled migration workflow
 
-Một migration telemetry schema an toàn thường có các bước sau:
+A safe telemetry schema migration typically follows these steps:
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất thay đổi schema"]
-    B["Đánh giá compatibility và consumers"]
+    A["Propose schema change"]
+    B["Assess compatibility and consumers"]
     C{"Breaking change?"}
     D["Additive rollout"]
     E["Dual-publish / dual-read"]
     F["Migrate dashboards, alerts, ETL"]
-    G["Quan sát mixed-version và usage"]
-    H["Deprecate field cũ"]
-    I["Remove sau compatibility window"]
-    J["Cập nhật schema docs và runbooks"]
+    G["Observe mixed-version and usage"]
+    H["Deprecate old field"]
+    I["Remove after compatibility window"]
+    J["Update schema docs and runbooks"]
     A --> B --> C
-    C -->|"Không"| D --> F --> G --> J
-    C -->|"Có"| E --> F --> G --> H --> I --> J
+    C -->|"No"| D --> F --> G --> J
+    C -->|"Yes"| E --> F --> G --> H --> I --> J
 ~~~
 
-### 10.1. Bước 1 — Đề xuất và mô tả lý do
+### 10.1. Step 1 — Propose and state rationale
 
-Mỗi thay đổi nên ghi:
+Each change should document:
 
-- Field/metric/span hiện tại và semantics hiện tại.
-- Vấn đề cần giải quyết.
-- Schema mới và semantics dự kiến.
-- Producer/service/module sở hữu.
-- Consumer đã biết.
-- Phạm vi tương thích và ngày dự kiến deprecate/remove.
-- Rủi ro cardinality, privacy, storage và query cost.
+- Current field/metric/span and current semantics.
+- Problem being solved.
+- New schema and intended semantics.
+- Owning producer/service/module.
+- Known consumers.
+- Compatibility window and target deprecation/removal dates.
+- Cardinality, privacy, storage, and query cost risks.
 
-Không đổi schema chỉ vì tên mới “đẹp hơn” nếu không có lợi ích vận hành rõ.
+Do not change schemas just because a new name looks “prettier” without clear operational benefit.
 
-### 10.2. Bước 2 — Phân loại và phê duyệt
+### 10.2. Step 2 — Classify and approve
 
-Đánh dấu thay đổi là additive, behavior-changing hay breaking. Với breaking change, cần owner telemetry, owner dashboard/alert và các team tiêu thụ dữ liệu xác nhận kế hoạch.
+Mark the change as additive, behavior-changing, or breaking. For breaking changes, telemetry owners, dashboard/alert owners, and consuming teams must sign off on the plan.
 
-Không cần quy trình phê duyệt nặng cho mọi attribute tùy chọn; nhưng thay đổi metric semantics, unit, resource identity hoặc event processing outcome có thể ảnh hưởng SLO và báo cáo, nên phải được review.
+A heavy approval process is not required for every optional attribute; however, changes to metric semantics, units, resource identities, or event processing outcomes can affect SLOs and reporting and must be reviewed.
 
-### 10.3. Bước 3 — Dual-publish hoặc adapter
+### 10.3. Step 3 — Dual-publish or adapter
 
-Với rename metric:
+For metric renames:
 
 ~~~java
 meterRegistry.counter(
@@ -406,7 +406,7 @@ meterRegistry.counter(
     "outcome", outcome
 ).increment();
 
-// Chỉ trong compatibility window: metric mới phản ánh cùng semantics.
+// Only during the compatibility window: new metric reflects identical semantics.
 meterRegistry.counter(
     "shop.module.entry.count",
     "module", moduleIdentifier,
@@ -414,95 +414,95 @@ meterRegistry.counter(
 ).increment();
 ~~~
 
-Ví dụ trên minh họa dual-publish hai counter có cùng semantics. Cần đánh giá chi phí và tránh dashboard cộng cả hai series thành tổng gấp đôi. Có thể chọn adapter tại collector hoặc recording rule nếu phù hợp hơn việc instrument hai lần ở producer.
+The example above illustrates dual-publishing two counters with identical semantics. Evaluate cost and ensure dashboards do not sum both series into double counts. Consider a Collector adapter or recording rule if that is cleaner than instrumenting twice in the producer.
 
-Với span/log field rename, có thể phát cả key cũ và mới trong một khoảng thời gian, hoặc chuẩn hóa tại collector. Không dual-write vô thời hạn; đặt owner và ngày kết thúc rõ.
+For span/log field renames, emit both old and new keys temporarily or normalize in the Collector. Never dual-write indefinitely; set a clear owner and end date.
 
-### 10.4. Bước 4 — Migrate consumer trước khi remove
+### 10.4. Step 4 — Migrate consumers before removing
 
-Thứ tự thường an toàn:
+A typically safe order:
 
-1. Deploy producer phát schema mới, vẫn giữ schema cũ.
-2. Deploy collector/parser hỗ trợ cả hai.
-3. Migrate dashboard và alert sang schema mới.
-4. Xác nhận query mới có dữ liệu và alert test hoạt động.
-5. Theo dõi số producer/consumer còn dùng schema cũ.
-6. Deprecate và remove schema cũ sau compatibility window.
+1. Deploy the producer emitting the new schema while retaining the old schema.
+2. Deploy Collectors/parsers supporting both.
+3. Migrate dashboards and alerts to the new schema.
+4. Confirm new queries return data and test alerts work.
+5. Monitor remaining producers/consumers using the old schema.
+6. Deprecate and remove the old schema after the compatibility window.
 
-Với metric rename, cần đảm bảo dashboard không cộng metric cũ và mới cùng lúc nếu chúng đo cùng một event. Với trace/log field, kiểm tra query lịch sử có thể cần fallback key cũ trong retention period.
+For metric renames, ensure dashboards never sum old and new metrics simultaneously if both measure the same event. For trace/log fields, check whether historical queries need fallback to the old key during the retention period.
 
-### 10.5. Bước 5 — Quan sát và rollback
+### 10.5. Step 5 — Observe and roll back
 
-Trong rollout, theo dõi:
+During rollout, monitor:
 
-- Tỷ lệ instance phát schema mới/cũ.
-- Số time series mới và mức tăng cardinality.
-- Query error, no-data panel và alert firing.
+- Ratio of instances emitting new vs. old schema.
+- New time series count and cardinality growth.
+- Query errors, no-data panels, and alert firings.
 - Collector parse/rejection errors.
-- Backend ingest volume, storage và index latency.
-- SLO/SLI có thay đổi ngoài dự kiến không.
+- Backend ingest volume, storage, and index latency.
+- Unexpected changes in SLOs/SLIs.
 
-Nếu schema mới gây lỗi consumer, rollback producer hoặc tạm khôi phục adapter. Không remove field cũ trước khi đã xác nhận migration thành công.
+If the new schema breaks consumers, roll back the producer or temporarily restore the adapter. Never remove the old field before migration is verified successful.
 
-### 10.6. Bước 6 — Deprecate và remove
+### 10.6. Step 6 — Deprecate and remove
 
-Deprecation cần có:
+Deprecation requires:
 
-- Thông báo field cũ sẽ không còn được phát.
-- Tài liệu schema mới và ví dụ query.
-- Ngày deprecate và ngày remove dự kiến.
-- Hướng dẫn migration cho consumer.
-- Cách kiểm tra usage còn sót.
-- Owner xử lý exception hoặc consumer chưa chuyển.
+- Notice that the old field will stop being emitted.
+- Documentation for the new schema and example queries.
+- Deprecation date and target removal date.
+- Migration instructions for consumers.
+- How to audit remaining usage.
+- Owner handling exceptions or unmigrated consumers.
 
-Chỉ remove khi đã có bằng chứng consumer đã chuyển hoặc owner chấp nhận mất compatibility. Với dữ liệu lịch sử, giữ mapping/documentation để giải thích vì sao series cũ kết thúc.
+Remove only after evidence confirms consumers have migrated or owners accept losing compatibility. For historical data, retain mapping/documentation explaining why old series ended.
 
-## 11. Collector và pipeline transformation cũng là schema boundary
+## 11. Collectors and pipeline transformations are also schema boundaries
 
-Collector có thể đổi tên, thêm, xóa hoặc chuẩn hóa attributes/labels. Những processor này là một phần của contract mà dashboard nhìn thấy.
+Collectors can rename, add, drop, or normalize attributes/labels. Those processors are part of the contract seen by dashboards.
 
-Ví dụ, collector có thể chuẩn hóa environment label hoặc map attribute cũ sang key mới. Khi thay đổi:
+For example, a Collector might normalize environment labels or map old attributes to new keys. When making changes:
 
-- Kiểm tra processor có giữ đúng resource/span scope không.
-- Tránh overwrite giá trị nguồn mà không có tài liệu.
-- Theo dõi dropped attributes và transform errors nếu processor cung cấp.
-- Đảm bảo các pipeline traces/metrics/logs dùng mapping nhất quán khi cần.
-- Version hóa collector config và deploy có kiểm soát.
+- Verify processors preserve the intended resource/span scope.
+- Avoid overwriting source values without documentation.
+- Monitor dropped attributes and transformation errors if exposed by processors.
+- Ensure traces/metrics/logs pipelines apply consistent mappings where required.
+- Version-control Collector config and deploy in a controlled manner.
 
-Không dùng collector transformation để che một producer schema sai trong thời gian dài. Adapter có ích trong compatibility window; producer vẫn cần được migrate và tài liệu hóa.
+Do not use Collector transformations to mask a broken producer schema over the long term. Adapters are useful during compatibility windows; producers still need to be migrated and documented.
 
 ### 11.1. OpenTelemetry schema URL
 
-OpenTelemetry hỗ trợ gắn schema URL vào resource/scope để chỉ ra schema mô tả telemetry. Khi schema được chuyển đổi, schema URL có thể giúp consumer biết cần áp dụng mapping nào, nếu ecosystem/tooling đang dùng hỗ trợ.
+OpenTelemetry supports attaching a schema URL to resources/scopes to indicate which schema describes the telemetry. During schema transitions, schema URLs can help consumers determine which mapping to apply if supported by the ecosystem/tooling in use.
 
-Không tự tạo schema URL giả hoặc cho rằng mọi backend tự động migrate attributes theo URL. Xác nhận SDK, collector, exporter và backend thực sự giữ/hiểu metadata đó. Nếu không, versioning vẫn cần được thực hiện bằng quy trình producer-consumer thông thường.
+Do not invent fake schema URLs or assume every backend automatically migrates attributes based on URLs. Confirm the SDK, Collector, exporter, and backend actually preserve and understand that metadata. Otherwise, versioning must still follow standard producer-consumer workflows.
 
 ### 11.2. Semantic Conventions migration
 
-Khi nâng cấp OpenTelemetry instrumentation hoặc semantic conventions:
+When upgrading OpenTelemetry instrumentation or semantic conventions:
 
-1. Xem release notes/migration guide của convention.
-2. Xác định attribute cũ, mới và giai đoạn hỗ trợ cả hai.
-3. Kiểm tra SDK/agent có thể phát cả hai key hay không.
-4. Cập nhật trace queries, dashboards và data pipelines.
-5. Chạy thử với trace mẫu ở môi trường staging.
-6. Chỉ bỏ key cũ khi consumer đã chuyển.
+1. Read convention release notes/migration guides.
+2. Identify old attributes, new attributes, and dual-support phases.
+3. Check whether the SDK/agent can emit both keys.
+4. Update trace queries, dashboards, and data pipelines.
+5. Test with sample traces in staging.
+6. Remove old keys only once consumers have migrated.
 
-## 12. Kiểm thử telemetry schema trong CI
+## 12. Testing telemetry schemas in CI
 
-Telemetry schema có thể được kiểm thử như một interface. Mục tiêu không phải đóng băng mọi field, mà phát hiện thay đổi ngoài dự kiến và yêu cầu người thay đổi cập nhật consumer.
+Telemetry schemas can be tested like interfaces. The goal is not to freeze every field, but to catch unintended changes and require changers to update consumers.
 
-### 12.1. Kiểm tra metric contract
+### 12.1. Metric contract tests
 
-Một test có thể khởi tạo application context, thực hiện một hành động đại diện và kiểm tra:
+A test can boot the application context, execute a representative action, and verify:
 
-- Metric cần thiết đã được đăng ký.
-- Type và unit đúng semantics.
-- Tag keys bắt buộc hiện diện.
-- Allowed values thuộc danh sách được phép.
-- Không có tag chứa ID duy nhất hoặc dữ liệu nhạy cảm.
+- Required metrics are registered.
+- Types and units match semantics.
+- Required tag keys are present.
+- Values fall within the allowed list.
+- No tags contain unique IDs or sensitive data.
 
-Ví dụ kiểm tra với Micrometer `MeterRegistry`:
+Example check with Micrometer `MeterRegistry`:
 
 ~~~java
 Meter meter = meterRegistry.find("shop.module.invocations")
@@ -514,250 +514,250 @@ assertThat(meter.getId().getType()).isEqualTo(Meter.Type.COUNTER);
 assertThat(meter.getId().getTag("outcome")).isEqualTo("SUCCESS");
 ~~~
 
-Đây là test minh họa; metric name, tag và API phải khớp với implementation. Với Prometheus registry, kiểm tra thêm exposition output vì tên meter có thể được chuẩn hóa.
+This is an illustrative test; metric names, tags, and APIs must match your implementation. With a Prometheus registry, also check exposition output because meter names may be normalized.
 
-### 12.2. Snapshot span schema
+### 12.2. Span schema snapshots
 
-Trong integration test, tạo một operation đại diện và thu span bằng in-memory exporter hoặc test tracer phù hợp. Kiểm tra các field cần giữ ổn định:
+In integration tests, trigger a representative operation and collect spans using an in-memory exporter or appropriate test tracer. Assert fields that must remain stable:
 
-- Span name hoặc operation convention.
-- Resource attributes như `service.name`.
-- Module attributes được dùng trong dashboard.
-- Status và error recording.
-- Parent/child hoặc links nếu test cần xác nhận propagation.
+- Span name or operation convention.
+- Resource attributes such as `service.name`.
+- Module attributes used in dashboards.
+- Status and error recording.
+- Parent/child relationships or links if tests verify propagation.
 
-Không nên snapshot toàn bộ span một cách cứng nhắc nếu SDK thêm attribute nội bộ theo version. Chỉ assert contract mà consumer thật sự phụ thuộc.
+Avoid brittle full-span snapshots if the SDK adds internal attributes across versions. Assert only the contract consumers genuinely depend on.
 
-### 12.3. Kiểm tra structured log schema
+### 12.3. Structured log schema checks
 
-Ghi một log record mẫu và parse JSON để xác nhận:
+Write a sample log record and parse its JSON to verify:
 
-- Timestamp có offset/UTC theo quy ước.
-- Severity có mapping đúng.
-- `service.name`, module và event fields tồn tại.
-- Trace/span IDs đúng field name.
-- Không có token, payload nhạy cảm hoặc thông tin cá nhân ngoài allowlist.
+- Timestamp carries offset/UTC per convention.
+- Severity maps correctly.
+- `service.name`, module, and event fields exist.
+- Trace/span IDs use expected field names.
+- No tokens, sensitive payloads, or out-of-policy personal data appear.
 
 ### 12.4. Consumer contract tests
 
-Dashboard và alert cũng cần được kiểm tra:
+Dashboards and alerts should also be tested:
 
-- PromQL có parse được và query trả series trong fixture data.
-- Dashboard panel không rơi vào no-data khi schema mới được phát.
-- Alert test chuyển sang firing khi fixture thỏa điều kiện.
-- Log parser đọc được cả schema cũ và mới trong compatibility window.
-- Trace query tìm được spans theo attribute mới.
+- PromQL parses cleanly and queries return series against fixture data.
+- Dashboard panels do not go `no-data` when the new schema is emitted.
+- Alert tests transition to `firing` when fixtures satisfy trigger conditions.
+- Log parsers read both old and new schemas during compatibility windows.
+- Trace queries find spans by the new attributes.
 
-Có thể lưu fixture telemetry đại diện theo phiên bản để kiểm thử parser, query và migration. Fixture cần loại bỏ dữ liệu nhạy cảm.
+Representative telemetry fixtures can be stored per version to test parsers, queries, and migrations. Strip sensitive data from fixtures.
 
-### 12.5. Schema diff trong pull request
+### 12.5. Schema diffs in pull requests
 
-Một PR thay đổi instrumentation nên kèm bảng:
+A PR modifying instrumentation should include a table:
 
-| Mục | Nội dung cần ghi |
+| Item | Content to record |
 | --- | --- |
-| Schema cũ | Metric/span/log field hiện tại. |
-| Schema mới | Field mới, field đổi tên hoặc semantics mới. |
-| Compatibility | Additive, behavior-changing hay breaking. |
-| Consumers | Dashboard, alert, ETL, runbook bị ảnh hưởng. |
-| Migration | Dual-publish, adapter, rollout và deprecation window. |
-| Validation | Test metric/span/log, query và alert. |
+| Old schema | Current metric/span/log fields. |
+| New schema | New fields, renamed fields, or new semantics. |
+| Compatibility | Additive, behavior-changing, or breaking. |
+| Consumers | Affected dashboards, alerts, ETL jobs, runbooks. |
+| Migration | Dual-publish, adapters, rollout, and deprecation window. |
+| Validation | Metric/span/log tests, queries, and alerts. |
 
-Nếu không có thay đổi schema, PR vẫn có thể ghi rõ instrumentation contract không đổi để reviewer biết đã cân nhắc.
+If no schema changes occur, the PR can still explicitly note that the instrumentation contract is unchanged so reviewers know it was evaluated.
 
-## 13. Cardinality, privacy và chi phí lưu trữ
+## 13. Cardinality, privacy, and storage cost
 
-Tiến hóa schema có thể làm chi phí tăng dù không làm dashboard hỏng ngay.
+Schema evolution can drive up costs even without immediately breaking dashboards.
 
-### 13.1. Cardinality của metrics
+### 13.1. Metric cardinality
 
-Prometheus tạo time series theo tổ hợp metric name và label values. Nếu thêm một label có hàng nghìn giá trị, số series có thể tăng mạnh.
+Prometheus creates time series per combination of metric name and label values. Adding a label with thousands of values can cause series counts to surge.
 
-Ví dụ:
+Example:
 
-| Label | Số giá trị giả định |
+| Label | Hypothetical value count |
 | --- | ---: |
-| module | 8 |
-| outcome | 4 |
-| region | 5 |
-| customer_id | 100.000 |
+| `module` | 8 |
+| `outcome` | 4 |
+| `region` | 5 |
+| `customer_id` | 100,000 |
 
-Tổ hợp có thể tăng từ 8 × 4 × 5 = 160 lên 16 triệu nếu thêm `customer_id`. Đây chỉ là phép tính minh họa; thực tế phụ thuộc số tổ hợp xuất hiện, nhưng cho thấy vì sao ID duy nhất không phù hợp làm metric label.
+Combinations can jump from 8 × 4 × 5 = 160 to 16 million if `customer_id` is added. This is only an illustrative calculation; actual counts depend on observed combinations, but it shows why unique IDs do not belong in metric labels.
 
-### 13.2. Span attributes cũng có chi phí
+### 13.2. Span attributes also have costs
 
-Trace backend thường cho phép attributes có cardinality cao hơn metric labels, nhưng vẫn có chi phí index, storage và query. Tránh gắn toàn bộ request/response body, SQL text, token hoặc dữ liệu cá nhân vào mọi span.
+Trace backends generally tolerate higher-cardinality attributes than metric labels, yet still incur indexing, storage, and query costs. Avoid attaching full request/response bodies, SQL text, tokens, or personal data to every span.
 
-Chỉ thêm attribute nếu nó giúp truy vấn/điều tra và đã có quy tắc retention, masking và access control.
+Only add an attribute if it aids querying/investigation and has retention, masking, and access control rules.
 
-### 13.3. Logs có thể làm lộ dữ liệu nhạy cảm
+### 13.3. Logs can expose sensitive data
 
-Schema log cần quy định:
+Log schemas must specify:
 
-- Field nào được phép ghi.
-- Field nào phải mask hoặc hash.
-- Field nào tuyệt đối không ghi như access token, password, payment secret.
-- Ai có quyền truy vấn log và thời gian retention.
-- Cách xử lý dữ liệu cá nhân theo chính sách tổ chức.
+- Which fields are allowed to be logged.
+- Which fields must be masked or hashed.
+- Which fields must never be logged (access tokens, passwords, payment secrets).
+- Who can query logs and retention periods.
+- How personal data is handled per organizational policy.
 
-Đổi schema không phải lý do để copy toàn bộ payload nghiệp vụ vào logs. Dùng allowlist và structured fields tối thiểu.
+Schema changes are not an excuse to dump entire business payloads into logs. Use allowlists and minimal structured fields.
 
-## 14. Quản trị ownership và lifecycle
+## 14. Ownership and lifecycle governance
 
-Một schema chỉ có thể tiến hóa an toàn nếu biết ai sở hữu producer và consumer.
+A schema can only evolve safely when producer and consumer owners are known.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Module owner | Định nghĩa semantics telemetry của module và đảm bảo instrumentation đúng. |
-| Observability/platform owner | Duy trì convention chung, collector pipeline và schema catalog. |
-| Dashboard/alert owner | Cập nhật query, thresholds và kiểm thử consumer. |
-| Data platform owner | Kiểm tra ETL, retention và historical compatibility. |
-| Service owner | Điều phối rollout, version và rollback. |
+| Module owner | Defines module telemetry semantics and ensures accurate instrumentation. |
+| Observability/platform owner | Maintains shared conventions, Collector pipelines, and the schema catalog. |
+| Dashboard/alert owner | Updates queries, thresholds, and tests consumers. |
+| Data platform owner | Checks ETL, retention, and historical compatibility. |
+| Service owner | Coordinates rollouts, versions, and rollbacks. |
 
-### 14.1. Schema catalog tối thiểu
+### 14.1. Minimum schema catalog
 
-Mỗi metric/span/log field quan trọng nên có:
+Each critical metric/span/log field should have:
 
-- Tên canonical và aliases cũ nếu có.
-- Mô tả semantics.
+- Canonical name and old aliases if any.
+- Description of semantics.
 - Producer owner.
-- Type, unit và allowed values.
-- Labels/attributes và cardinality dự kiến.
+- Type, unit, and allowed values.
+- Labels/attributes and expected cardinality.
 - Sensitivity/privacy classification.
-- Consumer đã biết.
-- Phiên bản đầu tiên, trạng thái active/deprecated và ngày remove.
-- Link dashboard, alert, runbook và test.
+- Known consumers.
+- Initial version, active/deprecated status, and removal date.
+- Links to dashboards, alerts, runbooks, and tests.
 
-Catalog có thể là YAML, tài liệu trong repository hoặc hệ thống metadata tập trung. Không cần một nền tảng mới nếu danh mục nhỏ; điều quan trọng là được review và cập nhật cùng code.
+The catalog can live in YAML, repository docs, or a central metadata system. A small catalog does not require a new platform; what matters is reviewing and updating it alongside code.
 
-### 14.2. Lifecycle trạng thái
+### 14.2. Lifecycle states
 
-Một vòng đời đơn giản:
+A simple lifecycle:
 
 ~~~text
 PROPOSED -> ACTIVE -> DEPRECATED -> REMOVED
 ~~~
 
-- `PROPOSED`: schema đang được review và chưa phải contract được hỗ trợ.
-- `ACTIVE`: producer phát và consumer có thể dựa vào.
-- `DEPRECATED`: vẫn được phát trong compatibility window nhưng không nên tạo consumer mới.
-- `REMOVED`: producer không còn phát; mapping lịch sử có thể vẫn được giữ trong tài liệu.
+- `PROPOSED`: schema is under review and not yet a supported contract.
+- `ACTIVE`: producer emits it and consumers may rely on it.
+- `DEPRECATED`: still emitted during the compatibility window, but no new consumers should adopt it.
+- `REMOVED`: producer no longer emits it; historical mappings may remain in documentation.
 
-Không dùng trạng thái `DEPRECATED` vô thời hạn. Mỗi schema cũ cần owner, thời hạn và tiêu chí remove.
+Do not leave fields in `DEPRECATED` indefinitely. Every legacy schema needs an owner, deadline, and removal criteria.
 
-## 15. Troubleshooting khi schema thay đổi làm telemetry biến mất
+## 15. Troubleshooting when schema changes cause telemetry to disappear
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Dashboard panel trống sau deploy | Metric name hoặc tag key đổi. | Xem `/actuator/metrics`, `/actuator/prometheus` và query cũ/mới. |
-| Alert không còn firing dù lỗi tăng | Alert selector không match label mới hoặc semantics thay đổi. | Chạy query trực tiếp, kiểm tra labels và fixture alert. |
-| p95 tăng/giảm đột ngột | Unit, histogram buckets hoặc timer semantics đổi. | Kiểm tra unit, bucket boundaries, count/sum và metric version. |
-| Metric cardinality tăng | Thêm tag có nhiều giá trị hoặc URL/ID động. | So sánh active series trước/sau, loại bỏ label không bounded. |
-| Trace query không tìm thấy module | Attribute key/value hoặc span name đổi. | Mở raw span, so sánh resource/span attributes. |
-| Log parser báo missing field | JSON field đổi tên/type hoặc timestamp format đổi. | Xem raw log, parser errors và schema compatibility. |
-| ETL job lỗi sau nâng cấp | Schema mapping hoặc field type thay đổi. | Kiểm tra schema registry/fixture, backfill và consumer version. |
-| Dữ liệu lịch sử bị chia đôi | Producer cũ và mới phát hai tên metric/schema. | Phân nhóm theo service.version/schema, cập nhật query hợp nhất. |
-| Module rename làm alert mất dữ liệu | module identifier được dùng làm tag và filter. | So sánh module graph, span tags, event metric labels và dashboard variable. |
-| Metric mới tăng gấp đôi | Dual-publish nhưng dashboard cộng cả series cũ và mới. | Kiểm tra query aggregation và compatibility logic. |
+| Dashboard panel blank after deploy | Metric name or tag key changed. | Check `/actuator/metrics`, `/actuator/prometheus`, and old/new queries. |
+| Alert stops firing despite rising errors | Alert selector misses new labels or semantics changed. | Run query directly; inspect labels and alert fixtures. |
+| p95 jumps/drops suddenly | Unit, histogram buckets, or timer semantics changed. | Check units, bucket boundaries, count/sum, and metric version. |
+| Metric cardinality rises | Added high-cardinality tag or dynamic URL/ID. | Compare active series before/after; drop unbounded labels. |
+| Trace query cannot find module | Attribute key/value or span name changed. | Open raw spans; compare resource/span attributes. |
+| Log parser reports missing field | JSON field renamed/retyped or timestamp format changed. | Inspect raw logs, parser errors, and schema compatibility. |
+| ETL job fails after upgrade | Schema mapping or field type changed. | Check schema registry/fixtures, backfills, and consumer versions. |
+| Historical data splits in two | Old and new producers emit two metric/schema names. | Group by `service.version`/schema; update unified query. |
+| Module rename breaks alerts | Module identifier used as tag and filter. | Compare module graph, span tags, event metric labels, and dashboard variables. |
+| New metric doubles | Dual-publishing while dashboard sums old and new series. | Inspect query aggregation and compatibility logic. |
 
-### Quy trình điều tra
+### Investigation workflow
 
-1. Xác định thời điểm schema thay đổi so với deploy.
-2. So sánh raw telemetry trước và sau thay đổi.
-3. Kiểm tra producer có phát dữ liệu hay không.
-4. Kiểm tra collector có rename/filter/drop field không.
-5. Chạy query mới và cũ trực tiếp trên backend.
-6. Kiểm tra dashboard, alert và ETL consumer.
-7. Nếu cần, bật lại field cũ hoặc adapter trong compatibility window.
-8. Cập nhật catalog và runbook sau khi khắc phục.
+1. Pinpoint when the schema changed relative to deployments.
+2. Compare raw telemetry before and after the change.
+3. Verify whether the producer is emitting data.
+4. Verify whether the Collector is renaming/filtering/dropping fields.
+5. Run new and old queries directly against the backend.
+6. Check dashboards, alerts, and ETL consumers.
+7. If needed, re-enable old fields or an adapter during the compatibility window.
+8. Update the catalog and runbooks after resolving.
 
-## 16. Checklist trước khi phát hành schema mới
+## 16. Pre-release checklist for new schemas
 
-Trước khi deploy thay đổi telemetry, hãy xác nhận:
+Before deploying a telemetry change, confirm:
 
-1. **Semantics:** metric/span/log field mới có định nghĩa rõ, không nhập nhằng với field cũ.
-2. **Type và unit:** counter, gauge, timer, histogram và đơn vị đo không đổi ngầm.
-3. **Naming:** tên tuân theo convention của Micrometer/OpenTelemetry và hệ thống.
-4. **Labels/attributes:** allowed values được giới hạn; không thêm ID duy nhất vào metric.
-5. **Privacy:** không phát secret, token, payload hoặc dữ liệu cá nhân ngoài chính sách.
-6. **Module identity:** đổi module identifier đã được đánh giá trên graph, spans, event metrics và dashboard.
-7. **Consumers:** dashboard, alert, recording rules, log parser, trace query, ETL và runbook đã được rà soát.
-8. **Compatibility:** thay đổi additive hay breaking đã được phân loại.
-9. **Migration:** có dual-publish/adapter, compatibility window và ngày remove nếu cần.
-10. **Testing:** metric/span/log schema và consumer queries có test trong CI/staging.
-11. **Mixed version:** rolling deployment có thể xử lý producer cũ và mới cùng lúc.
-12. **Rollback:** có cách quay lại schema cũ hoặc bật adapter khi consumer gặp lỗi.
-13. **Cost:** cardinality, storage, ingestion và query cost đã được ước lượng.
-14. **Ownership:** producer owner và consumer owner biết lịch thay đổi.
-15. **Documentation:** schema catalog, dashboard và runbook được cập nhật.
+1. **Semantics:** new metric/span/log fields are clearly defined without ambiguity against old fields.
+2. **Type and unit:** counter, gauge, timer, histogram, and units do not shift implicitly.
+3. **Naming:** names comply with Micrometer/OpenTelemetry and system conventions.
+4. **Labels/attributes:** allowed values are bounded; no unique IDs added to metrics.
+5. **Privacy:** no secrets, tokens, payloads, or out-of-policy personal data emitted.
+6. **Module identity:** module identifier changes are evaluated across graph, spans, event metrics, and dashboards.
+7. **Consumers:** dashboards, alerts, recording rules, log parsers, trace queries, ETL, and runbooks are reviewed.
+8. **Compatibility:** additive vs. breaking changes are classified.
+9. **Migration:** dual-publish/adapter, compatibility window, and removal date exist if needed.
+10. **Testing:** metric/span/log schemas and consumer queries have CI/staging tests.
+11. **Mixed version:** rolling deployments can handle old and new producers simultaneously.
+12. **Rollback:** there is a path to revert to the old schema or enable an adapter if consumers fail.
+13. **Cost:** cardinality, storage, ingestion, and query costs are estimated.
+14. **Ownership:** producer and consumer owners know the change schedule.
+15. **Documentation:** schema catalog, dashboards, and runbooks are updated.
 
-## 17. Bài tập thực hành
+## 17. Hands-on exercises
 
-### Bài 1 — Phân loại thay đổi schema
+### Exercise 1 — Classify schema changes
 
-Một PR thực hiện ba việc: thêm span attribute `module.operation`, đổi metric unit từ milliseconds sang seconds và đổi tag `outcome=SUCCESS` thành `outcome=OK`. Phân loại từng thay đổi là additive hay breaking. Nêu consumer có thể bị ảnh hưởng và migration cần thiết.
+A PR makes three changes: adds a `module.operation` span attribute, changes a metric unit from milliseconds to seconds, and changes the tag `outcome=SUCCESS` to `outcome=OK`. Classify each change as additive or breaking. List potentially affected consumers and required migrations.
 
-### Bài 2 — Dual-publish metric
+### Exercise 2 — Dual-publishing metrics
 
-Tạo metric counter mới có cùng semantics với metric cũ. Cho cả hai cùng phát trong staging. Cập nhật Grafana dashboard chỉ đọc metric mới và xác nhận không cộng đôi hai series. Sau đó đề xuất thời điểm remove metric cũ dựa trên usage.
+Create a new counter metric with the same semantics as an old metric. Emit both in staging. Update the Grafana dashboard to read only the new metric and confirm it does not double-count both series. Then propose a removal date for the old metric based on usage.
 
-### Bài 3 — Thay đổi module identifier
+### Exercise 3 — Changing a module identifier
 
-Đổi tên module `notification` trong một nhánh thử nghiệm. Kiểm tra module graph, module-entry span attributes, event metrics, Grafana variables và alert rules. Lập danh sách consumer cần migrate trước khi release.
+Rename the `notification` module in an experimental branch. Inspect the module graph, module-entry span attributes, event metrics, Grafana variables, and alert rules. List every consumer requiring migration before release.
 
-### Bài 4 — Kiểm thử metric contract
+### Exercise 4 — Metric contract testing
 
-Viết test dùng `MeterRegistry` xác nhận metric invocation có type Counter, tag `module` thuộc danh mục cho phép và không có `customer_id`. Thử thêm một tag mới có cardinality cao và giải thích vì sao test nên chặn.
+Write a test using `MeterRegistry` confirming the invocation metric is of type Counter, the `module` tag belongs to the allowed catalog, and `customer_id` is absent. Try adding a new high-cardinality tag and explain why tests should block it.
 
-### Bài 5 — Mixed-version deployment
+### Exercise 5 — Mixed-version deployment
 
-Giả lập hai instance: instance A phát schema cũ, instance B phát schema mới. Viết query hoặc adapter hỗ trợ cả hai trong compatibility window. Kiểm tra dashboard không nhân đôi count và alert không bỏ sót outcome.
+Simulate two instances: instance A emits the old schema and instance B emits the new schema. Write a query or adapter supporting both during the compatibility window. Verify dashboards do not double-count and alerts do not miss outcomes.
 
-### Bài 6 — Deprecation và consumer inventory
+### Exercise 6 — Deprecation and consumer inventory
 
-Chọn một span attribute hoặc log field đang được dashboard sử dụng. Lập inventory consumer, ngày deprecate, cách đo usage và điều kiện remove. Viết runbook ngắn để xử lý nếu một consumer chưa migrate.
+Pick a span attribute or log field currently used by a dashboard. Build a consumer inventory, deprecation date, usage measurement method, and removal criteria. Write a short runbook for handling an unmigrated consumer.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Vì sao telemetry schema không nên được xem là bất biến tuyệt đối?
+**Question 1.** Why should telemetry schemas not be treated as strictly immutable?
 
-**Đáp án:** Instrumentation, framework conventions, module structure và nhu cầu vận hành thay đổi. Schema cần tiến hóa nhưng phải có compatibility policy để consumer không bị hỏng bất ngờ.
+**Answer:** Instrumentation, framework conventions, module structure, and operational needs evolve. Schemas must evolve, but with a compatibility policy so consumers do not break unexpectedly.
 
-**Câu 2.** Thêm một metric label có luôn là additive change an toàn không?
+**Question 2.** Is adding a metric label always a safe additive change?
 
-**Đáp án:** Không. Label mới có thể tăng cardinality mạnh hoặc làm query grouping/alert filter thay đổi.
+**Answer:** No. A new label can spike cardinality or alter query groupings and alert filters.
 
-**Câu 3.** Khi nào nên tạo metric name mới?
+**Question 3.** When should a new metric name be created?
 
-**Đáp án:** Khi metric đổi type, unit hoặc semantics theo cách khiến dữ liệu cũ và mới không còn so sánh trực tiếp. Không nên giữ cùng tên rồi âm thầm đổi ý nghĩa.
+**Answer:** When a metric changes type, unit, or semantics such that old and new data are no longer directly comparable. Do not keep the same name and silently change meaning.
 
-**Câu 4.** Vì sao cần inventory consumer trước khi remove một span attribute?
+**Question 4.** Why inventory consumers before removing a span attribute?
 
-**Đáp án:** Dashboard, alert, trace query, ETL và runbook có thể đang phụ thuộc vào attribute đó; xóa sớm làm chúng mất dữ liệu hoặc hoạt động sai.
+**Answer:** Dashboards, alerts, trace queries, ETL jobs, and runbooks may rely on that attribute; removing it early breaks them or corrupts behavior.
 
-**Câu 5.** `service.version` có tương đương telemetry schema version không?
+**Question 5.** Is `service.version` equivalent to a telemetry schema version?
 
-**Đáp án:** Không. Nó nhận diện phiên bản ứng dụng tạo telemetry; một phiên bản service có thể phát nhiều schema, và nhiều phiên bản service có thể phát cùng schema.
+**Answer:** No. It identifies the application version emitting telemetry; one service version can emit multiple schemas, and multiple service versions can emit the same schema.
 
-**Câu 6.** Dual-publish metric có rủi ro gì?
+**Question 6.** What are the risks of dual-publishing metrics?
 
-**Đáp án:** Tăng ingestion/cardinality và có thể khiến dashboard cộng đôi dữ liệu nếu query đọc cả metric cũ lẫn mới.
+**Answer:** Higher ingestion/cardinality costs and potential double-counting if dashboard queries read both old and new metrics together.
 
-**Câu 7.** Event metric `module.events.published` có phải domain event contract không?
+**Question 7.** Is the `module.events.published` event metric a domain event contract?
 
-**Đáp án:** Không. Đây là telemetry về publication; domain event payload là contract nghiệp vụ cho listener và integration consumer.
+**Answer:** No. It is publication telemetry; the domain event payload is the business contract for listeners and integration consumers.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): quy ước tên và attributes cho traces, metrics, logs và resources.
-- [OpenTelemetry — Schema](https://opentelemetry.io/docs/specs/otel/schemas/): schema URL và cách chuyển đổi schema telemetry.
-- [OpenTelemetry — Resource](https://opentelemetry.io/docs/concepts/resources/): resource attributes nhận diện entity tạo telemetry.
-- [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): metric streams, temporality, aggregation và attributes.
-- [Micrometer — Meter](https://docs.micrometer.io/micrometer/reference/concepts/meters.html): meter types, naming và tags.
-- [Micrometer — Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html): quy tắc đặt tên và chuyển đổi theo registry.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module-entry observations, event metrics và Insight Starter.
-- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application event và Event Publication Registry.
-- [Prometheus — Data Model](https://prometheus.io/docs/concepts/data_model/): time series, metric names và labels.
-- [Prometheus — Instrumentation Practices](https://prometheus.io/docs/practices/instrumentation/): naming, labels, cardinality và instrumentation guidance.
+- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): naming and attribute conventions for traces, metrics, logs, and resources.
+- [OpenTelemetry — Schema](https://opentelemetry.io/docs/specs/otel/schemas/): schema URLs and telemetry schema transitions.
+- [OpenTelemetry — Resource](https://opentelemetry.io/docs/concepts/resources/): resource attributes identifying the telemetry-producing entity.
+- [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): metric streams, temporality, aggregation, and attributes.
+- [Micrometer — Meter](https://docs.micrometer.io/micrometer/reference/concepts/meters.html): meter types, naming, and tags.
+- [Micrometer — Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html): naming rules and registry conversions.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module-entry observations, event metrics, and Insight Starter.
+- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application events and the Event Publication Registry.
+- [Prometheus — Data Model](https://prometheus.io/docs/concepts/data_model/): time series, metric names, and labels.
+- [Prometheus — Instrumentation Practices](https://prometheus.io/docs/practices/instrumentation/): naming, labels, cardinality, and instrumentation guidance.
 
-**Ghi nhớ:** telemetry schema là giao diện vận hành giữa ứng dụng và các consumer như collector, dashboard, alert, tracing backend và data pipeline. Giữ ổn định semantics, type và unit; cho phép thay đổi có kiểm soát; đánh giá cardinality/privacy; migrate consumer trước khi remove field. Với Spring Modulith, thay đổi module identifier hoặc event metrics có thể tác động đồng thời tới module graph, spans, dashboards và alert rules. Quản trị schema tốt giúp hệ thống tiến hóa mà người vận hành vẫn hiểu đúng dữ liệu.
+**Key takeaway:** telemetry schemas are operational interfaces between applications and consumers such as Collectors, dashboards, alerts, tracing backends, and data pipelines. Keep semantics, types, and units stable; allow controlled evolution; assess cardinality/privacy; and migrate consumers before removing fields. With Spring Modulith, changing a module identifier or event metrics can simultaneously impact module graphs, spans, dashboards, and alert rules. Good schema governance lets the system evolve while operators still interpret data accurately.

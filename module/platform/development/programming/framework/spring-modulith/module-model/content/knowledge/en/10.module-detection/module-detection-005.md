@@ -1,12 +1,12 @@
-# Đổi package làm thay đổi module model thế nào?
+# How Changing Packages Affects the Module Model
 
-Trong Spring Modulith, package Java là đầu vào quan trọng để nhận diện application module. Vì vậy, đổi tên hoặc di chuyển package có thể làm thay đổi module nào sở hữu một type, type đó thuộc API hay phần triển khai nội bộ, và những dependency nào xuất hiện trong mô hình kiến trúc.
+In Spring Modulith, Java packages are a critical input for recognizing application modules. Therefore, renaming or moving a package can change which module owns a type, whether that type belongs to the API or internal implementation, and which dependencies appear in the architectural model.
 
-Không phải mọi lần đổi package đều tạo ra một module mới. Kết quả phụ thuộc vào vị trí package mới so với package gốc của ứng dụng và root package của từng module. Di chuyển một package con bên trong cùng module thường chỉ thay đổi tên đầy đủ của type; đưa nó lên cấp con trực tiếp của application root có thể biến nó thành module riêng; chuyển một type từ package nội bộ sang package gốc có thể làm type đó trở thành một phần API mặc định.
+Not every package change creates a new module. The outcome depends on the new package's position relative to the application root package and each module's root package. Moving a sub-package within the same module usually only changes the fully qualified names of its types; promoting it to a direct sub-package of the application root can turn it into a separate module; moving a type from an internal package to the root package can make that type part of the default API.
 
-## 1. Spring Modulith phát hiện module từ cây Java package
+## 1. Spring Modulith Detects Modules from the Java Package Tree
 
-Giả sử lớp khởi chạy Spring Boot nằm trong `com.acme.shop`:
+Suppose the Spring Boot startup class resides in `com.acme.shop`:
 
 ```java
 package com.acme.shop;
@@ -18,7 +18,7 @@ public class ShopApplication {
 }
 ```
 
-Với chiến lược phát hiện mặc định, mỗi package con trực tiếp của package chứa lớp ứng dụng được xem là một application module. Các package sâu hơn thuộc về module tương ứng, trừ khi ứng dụng khai báo cấu trúc lồng nhau hoặc một chiến lược phát hiện khác.
+With the default detection strategy, each direct sub-package of the package containing the application class is treated as an application module. Deeper packages belong to the corresponding module, unless the application declares a nested structure or another detection strategy.
 
 ```text
 com.acme.shop                         // application root
@@ -33,13 +33,13 @@ com.acme.shop                         // application root
     └── CustomerManagement.java
 ```
 
-Ở đây `order`, `inventory` và `customer` là ba module. `order.internal` vẫn thuộc module `order`. Spring Modulith không dựa đơn thuần vào tên thư mục trên ổ đĩa; nó phân tích tên Java package và vị trí của package trong cây package. Trong dự án Java thông thường, đường dẫn thư mục phản ánh tên package, nhưng câu lệnh `package` trong source mới quyết định fully qualified name của type.
+Here `order`, `inventory`, and `customer` are three modules. `order.internal` still belongs to the `order` module. Spring Modulith does not rely merely on directory names on disk; it analyzes Java package names and each package's position in the package tree. In a standard Java project, directory paths mirror package names, yet it is the `package` statement in source code that determines a type's fully qualified name.
 
-Do đó, một lần refactor package có thể làm thay đổi cấu trúc mà Spring Modulith nhìn thấy, ngay cả khi nội dung phương thức và logic nghiệp vụ không đổi.
+Thus, a package refactoring can alter the structure Spring Modulith sees, even when method bodies and business logic remain unchanged.
 
-## 2. Di chuyển package bên trong cùng module
+## 2. Moving a Package Within the Same Module
 
-Xét package `com.acme.shop.order.internal.payment`:
+Consider the package `com.acme.shop.order.internal.payment`:
 
 ```text
 com.acme.shop
@@ -51,7 +51,7 @@ com.acme.shop
             └── PaymentGatewayAdapter.java
 ```
 
-Nếu chuyển nó sang `com.acme.shop.order.payment`, package mới vẫn nằm bên dưới root package `com.acme.shop.order`:
+If moved to `com.acme.shop.order.payment`, the new package still sits beneath the `com.acme.shop.order` root package:
 
 ```text
 com.acme.shop
@@ -63,23 +63,23 @@ com.acme.shop
         └── PaymentGatewayAdapter.java
 ```
 
-Theo cách phát hiện mặc định, `payment` vẫn là package con thuộc module `order`; nó không tự trở thành application module mới. Vì thế, ở cấp module graph, ownership vẫn là `order` và việc di chuyển này thường không tạo thêm dependency giữa các module.
+Under default detection, `payment` remains a sub-package belonging to the `order` module; it does not automatically become a new application module. Therefore, at the module graph level, ownership remains `order` and this move normally does not add dependencies between modules.
 
-Tuy vậy, fully qualified name của các lớp đã thay đổi, ví dụ:
+However, the fully qualified names of the classes have changed, for example:
 
 ```java
-// Trước khi di chuyển
+// Before moving
 package com.acme.shop.order.internal.payment;
 
-// Sau khi di chuyển
+// After moving
 package com.acme.shop.order.payment;
 ```
 
-Các import, test, cấu hình reflection và nơi tham chiếu tên lớp dưới dạng chuỗi vẫn cần được cập nhật. Nếu package mới nằm trong một Named Interface hoặc được annotation ở `package-info.java`, hãy chuyển và kiểm tra metadata tương ứng.
+Imports, tests, reflection configurations, and places referencing class names as strings still need updating. If the new package belongs to a Named Interface or is annotated in `package-info.java`, move and inspect the corresponding metadata.
 
-## 3. Đưa package con lên cấp application root có thể tạo module mới
+## 3. Promoting a Sub-package to the Application Root Level Can Create a New Module
 
-Giả sử `payment` ban đầu là package con của `order`:
+Suppose `payment` was initially a sub-package of `order`:
 
 ```text
 com.acme.shop
@@ -90,7 +90,7 @@ com.acme.shop
         └── PaymentRepository.java
 ```
 
-Nếu chuyển package thành `com.acme.shop.payment`, nó trở thành package con trực tiếp của application root:
+If the package is moved to `com.acme.shop.payment`, it becomes a direct sub-package of the application root:
 
 ```text
 com.acme.shop
@@ -103,44 +103,44 @@ com.acme.shop
     └── InventoryManagement.java
 ```
 
-Với discovery mặc định, Spring Modulith có thể nhận diện `payment` là một application module mới. Đây không chỉ là thay đổi vị trí code. Những type trước đó thuộc module `order` nay thuộc module `payment`; dependency giữa chúng được tính lại theo quan hệ tham chiếu sau khi di chuyển.
+With default discovery, Spring Modulith can recognize `payment` as a new application module. This is not merely a code relocation. Types that previously belonged to the `order` module now belong to the `payment` module; dependencies between them are recalculated based on reference relationships after the move.
 
-Ví dụ, trước khi tách, `OrderManagement` gọi trực tiếp `PaymentService` trong cùng module. Sau khi `PaymentService` trở thành một module riêng, quan hệ đó trở thành dependency `order -> payment`. Nếu `order` có `allowedDependencies`, cần kiểm tra xem `payment` đã nằm trong danh sách cho phép chưa.
+For example, before splitting, `OrderManagement` called `PaymentService` directly within the same module. Once `PaymentService` becomes a separate module, that relationship becomes an `order -> payment` dependency. If `order` declares `allowedDependencies`, you must check whether `payment` is already on the allowed list.
 
-Một lần di chuyển package như vậy có thể làm thay đổi:
+Such a package move can change:
 
-- Danh sách application module được phát hiện.
-- Module sở hữu các type được di chuyển.
-- Dependency trực tiếp giữa module cũ và module mới.
-- API mặc định và package nội bộ của mỗi module.
-- Tên module được dùng trong `allowedDependencies` hoặc các công cụ tài liệu hóa.
+- The list of discovered application modules.
+- The module owning the moved types.
+- Direct dependencies between the old module and the new module.
+- Each module's default API and internal packages.
+- Module names used in `allowedDependencies` or documentation tools.
 
-Trước khi di chuyển, hãy quyết định `payment` có thực sự là một capability độc lập hay chỉ là một phần triển khai của `order`. Cấu trúc package nên phản ánh quyết định ownership đó.
+Before moving, decide whether `payment` is truly an independent capability or just an implementation detail of `order`. The package structure should reflect that ownership decision.
 
-## 4. Đổi tên root package có thể đổi danh tính module
+## 4. Renaming a Root Package Can Change Module Identity
 
-Trong mô hình mặc định, tên module thường được suy ra từ tên package root của module. Ví dụ, `com.acme.shop.order` đại diện module `order`. Nếu đổi root package thành `com.acme.shop.purchase`, module được phát hiện sẽ mang tên `purchase`.
+In the default model, a module name is typically derived from the module's root package name. For example, `com.acme.shop.order` represents the `order` module. If the root package is renamed to `com.acme.shop.purchase`, the discovered module will be named `purchase`.
 
 ```text
-Trước: com.acme.shop.order
-Sau:   com.acme.shop.purchase
+Before: com.acme.shop.order
+After:  com.acme.shop.purchase
 ```
 
-Việc đổi tên root package làm thay đổi fully qualified name của các type bên trong và có thể thay đổi tên module mà các cấu hình kiến trúc đang tham chiếu. Hãy rà soát:
+Renaming a root package changes the fully qualified names of types inside and can change the module name referenced by architectural configurations. Review:
 
-- `@ApplicationModule` trong `package-info.java` của module.
-- `allowedDependencies` của các module tiêu thụ, nếu tên module được liệt kê trực tiếp.
-- Các chuỗi `module :: named-interface` trong allowlist.
-- Test, tài liệu và sơ đồ kiến trúc có nhắc đến tên module.
-- Cấu hình hoặc mã nguồn dùng tên lớp/package dưới dạng chuỗi.
+- `@ApplicationModule` in the module's `package-info.java`.
+- `allowedDependencies` of consuming modules, if the module name is listed directly.
+- `module :: named-interface` strings in allowlists.
+- Tests, documentation, and architecture diagrams mentioning the module name.
+- Configuration or source code using class/package names as strings.
 
-Nếu module sử dụng cấu hình phát hiện tùy chỉnh hoặc metadata bổ sung, đừng chỉ suy tên module từ segment cuối của package. Hãy tạo lại mô hình `ApplicationModules` và quan sát tên module thực tế sau refactor.
+If a module uses custom detection configuration or additional metadata, do not infer the module name solely from the last package segment. Rebuild the `ApplicationModules` model and observe the actual module name after refactoring.
 
-## 5. Đổi package có thể làm type chuyển từ internal sang API
+## 5. Changing Packages Can Move a Type from Internal to API
 
-Với một closed module, package gốc là API package mặc định; các package con không được công bố là nội bộ. Vì vậy, vị trí của type trong cây package ảnh hưởng đến cách module khác được phép sử dụng nó.
+For a closed module, the root package is the default API package; unexposed sub-packages are internal. Therefore, a type's position in the package tree affects how other modules are allowed to use it.
 
-Ban đầu, `OrderRepository` nằm trong package nội bộ:
+Initially, `OrderRepository` resides in an internal package:
 
 ```java
 package com.acme.shop.order.internal;
@@ -149,7 +149,7 @@ public class OrderRepository {
 }
 ```
 
-Nếu chuyển nó lên package gốc:
+If it is moved up to the root package:
 
 ```java
 package com.acme.shop.order;
@@ -158,22 +158,22 @@ public class OrderRepository {
 }
 ```
 
-Type này nay nằm trong package API mặc định của module `order`. Các module khác có thể tham chiếu nó mà không vi phạm quy tắc truy cập package nội bộ. Tuy nhiên, việc một repository trở thành API công khai thường là dấu hiệu cần xem xét lại thiết kế: module khác có thực sự cần biết cách lưu trữ đơn hàng không, hay chỉ cần một thao tác nghiệp vụ được cung cấp qua `OrderManagement`?
+This type now sits in the default API package of the `order` module. Other modules can reference it without violating the internal package access rule. However, a repository becoming part of the public API is usually a sign to reconsider the design: do other modules really need to know how orders are persisted, or do they only need a business operation provided through `OrderManagement`?
 
-Chiều ngược lại cũng quan trọng. Di chuyển một type từ package gốc xuống package con có thể biến một type API trước đây thành nội bộ. Nếu consumer đang sử dụng type đó, `ApplicationModules.verify()` sẽ phát hiện truy cập package không còn được công bố.
+The reverse direction is also important. Moving a type from the root package down into a sub-package can turn a previously public API type into an internal one. If consumers are already using that type, `ApplicationModules.verify()` will catch accesses to a package that is no longer exposed.
 
-Vì thế, một refactor package có thể thay đổi API boundary ngay cả khi không sửa modifier `public` của lớp.
+Thus, a package refactoring can change the API boundary even without altering the class's `public` modifier.
 
-## 6. Named Interface phụ thuộc vào package và metadata của nó
+## 6. Named Interfaces Depend on Their Package and Metadata
 
-Một module có thể công bố package con bằng `@NamedInterface`. Ví dụ, `order.events` là hợp đồng event:
+A module can expose a sub-package with `@NamedInterface`. For example, `order.events` is an event contract:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.order.events;
 ```
 
-Consumer có thể khai báo phụ thuộc cụ thể:
+Consumers can declare a specific dependency:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -182,52 +182,52 @@ Consumer có thể khai báo phụ thuộc cụ thể:
 package com.acme.shop.shipping;
 ```
 
-Nếu di chuyển package `order.events` sang `order.integration.events`, cần bảo đảm `package-info.java` và annotation `@NamedInterface("events")` được đặt tại package mới. Nếu vẫn giữ tên interface `events`, tham chiếu `order :: events` có thể giữ nguyên vì tên Named Interface là hợp đồng được đặt rõ ràng; nhưng fully qualified name của các event type thay đổi nên import ở consumer phải được cập nhật.
+If `order.events` is moved to `order.integration.events`, ensure that `package-info.java` and the `@NamedInterface("events")` annotation are placed in the new package. If the interface name `events` is kept, the `order :: events` reference can remain unchanged because the Named Interface name is an explicit contract; however, the fully qualified names of the event types change, so imports in consumers must be updated.
 
-Nếu đổi tên Named Interface từ `events` thành `integration`, các allowlist đang dùng `order :: events` phải được rà soát và cập nhật thành `order :: integration`. Nếu đổi luôn root package của module từ `order` thành `purchase`, tên module trong allowlist cũng cần thay đổi tương ứng.
+If the Named Interface is renamed from `events` to `integration`, allowlists using `order :: events` must be reviewed and updated to `order :: integration`. If the module's root package is also renamed from `order` to `purchase`, the module name in allowlists must change accordingly.
 
-Nếu chuyển type từ Named Interface về package gốc, hoặc từ package gốc vào package con, loại API mà consumer sử dụng cũng thay đổi. Hãy xem đây là thay đổi hợp đồng, không chỉ là thao tác sắp xếp file.
+Moving a type from a Named Interface back to the root package, or from the root package into a sub-package, also alters the kind of API consumers use. Treat this as a contract change, not merely a file reorganization task.
 
-## 7. Dependency graph được xây dựng lại theo package và type sau refactor
+## 7. The Dependency Graph Is Rebuilt from Packages and Types After Refactoring
 
-Spring Modulith phân tích các quan hệ giữa module từ code đã biên dịch và cấu trúc package. Các tham chiếu type, Spring component dependency và event listener có thể tạo ra dependency edge. Khi package hoặc ownership của type thay đổi, dependency graph cũng có thể thay đổi.
+Spring Modulith analyzes relationships between modules from compiled code and package structure. Type references, Spring component dependencies, and event listeners can create dependency edges. When packages or type ownership change, the dependency graph can change too.
 
-Ví dụ trước khi tách `payment`:
+Example before splitting `payment`:
 
 ```text
 order
 └── internal.payment.PaymentService
 ```
 
-`PaymentService` là một phần triển khai bên trong `order`. Sau khi chuyển thành module riêng:
+`PaymentService` is an internal implementation detail inside `order`. After moving it into a separate module:
 
 ```text
 order ----------------> payment
   OrderManagement       PaymentService
 ```
 
-Nếu `OrderService` tiếp tục inject `PaymentService`, quan hệ gọi trước đây nằm trong cùng module nay là dependency giữa hai module. Module `order` phải sử dụng API được công bố của `payment` và cho phép dependency đó nếu đang khai báo `allowedDependencies`.
+If `OrderService` continues to inject `PaymentService`, a call relationship previously inside the same module is now a dependency between two modules. The `order` module must use the exposed API of `payment` and allow that dependency if it declares `allowedDependencies`.
 
-Ngược lại, nếu di chuyển một type dùng chung vào trong module `order`, các module khác có thể mất một API mà trước đây chúng phụ thuộc. Dependency graph có thể giảm cạnh hoặc chuyển thành truy cập package nội bộ không hợp lệ.
+Conversely, moving a shared type into the `order` module may cause other modules to lose an API they previously depended on. The dependency graph may lose an edge or turn into an invalid internal package access.
 
-Vì vậy, sau mỗi lần đổi package có ảnh hưởng đến module root hoặc API boundary, hãy tạo lại `ApplicationModules` và chạy `verify()` để xem mô hình mới.
+Therefore, after every package change affecting module roots or API boundaries, rebuild `ApplicationModules` and run `verify()` to inspect the new model.
 
-## 8. Package root của ứng dụng ảnh hưởng đến discovery và component scanning
+## 8. The Application Root Package Affects Discovery and Component Scanning
 
-Package chứa lớp `@SpringBootApplication` thường là điểm xuất phát cho component scanning mặc định của Spring Boot và cũng là package gốc được dùng khi tạo mô hình `ApplicationModules.of(ShopApplication.class)`.
+The package containing the `@SpringBootApplication` class is normally the starting point for Spring Boot's default component scanning and is also the root package used when creating the `ApplicationModules.of(ShopApplication.class)` model.
 
-Nếu di chuyển lớp ứng dụng từ `com.acme.shop` sang `com.acme`, phạm vi package được quét mặc định có thể mở rộng. Nếu chuyển lớp ứng dụng xuống `com.acme.shop.bootstrap`, các module đang nằm ở `com.acme.shop.order` có thể không còn là package con của package mới và không được discovery theo cấu hình mặc định.
+If you move the application class from `com.acme.shop` to `com.acme`, the default scanned package scope can widen. If you move the application class down to `com.acme.shop.bootstrap`, modules at `com.acme.shop.order` may no longer be sub-packages of the new package and will not be discovered under the default configuration.
 
-Ví dụ:
+For example:
 
 ```text
-Trước:
+Before:
 com.acme.shop
 ├── ShopApplication.java
 ├── order
 └── inventory
 
-Sau khi chuyển lớp ứng dụng xuống:
+After moving the application class down:
 com.acme.shop.bootstrap
 └── ShopApplication.java
 
@@ -236,13 +236,13 @@ com.acme.shop
 └── inventory
 ```
 
-Trong cấu trúc sau, `order` và `inventory` không nằm dưới `com.acme.shop.bootstrap`. Mô hình module mặc định được tạo từ `ShopApplication.class` có thể không nhận diện chúng như trước. Component scanning mặc định của Spring Boot cũng thay đổi theo package của lớp ứng dụng.
+In the latter structure, `order` and `inventory` do not lie beneath `com.acme.shop.bootstrap`. The default module model built from `ShopApplication.class` may no longer recognize them as before. Spring Boot's default component scanning also changes with the application class's package.
 
-Khi đổi application root, hãy kiểm tra thêm `@ComponentScan`, `@EntityScan`, `@EnableJpaRepositories`, `@ConfigurationPropertiesScan` và các cấu hình khác đang dựa vào package. Có thể cần khai báo base package rõ ràng hoặc dùng cấu hình discovery phù hợp. Không nên giả định việc đổi package lớp khởi chạy chỉ ảnh hưởng đến tên import.
+When changing the application root, also inspect `@ComponentScan`, `@EntityScan`, `@EnableJpaRepositories`, `@ConfigurationPropertiesScan`, and other package-based configurations. You may need to declare base packages explicitly or use appropriate discovery configuration. Do not assume changing the startup class's package affects only import names.
 
-## 9. Cách quan sát module model sau khi đổi package
+## 9. How to Observe the Module Model After Changing Packages
 
-Có thể in mô hình module để xem framework nhận diện cấu trúc mới như thế nào:
+You can print the module model to see how the framework recognizes the new structure:
 
 ```java
 package com.acme.shop;
@@ -265,60 +265,60 @@ class ModuleDetectionTests {
 }
 ```
 
-Sau khi đổi package, kiểm tra kết quả theo các câu hỏi:
+After changing packages, examine the output with these questions:
 
-1. Module nào được phát hiện và module nào biến mất hoặc xuất hiện mới?
-2. Root package của từng module có đúng với capability dự kiến không?
-3. Type được di chuyển còn thuộc module cũ hay đã sang module mới?
-4. Type nào đã chuyển từ API package sang internal package hoặc ngược lại?
-5. Named Interface và `allowedDependencies` còn trỏ đúng module/interface không?
-6. Dependency graph có cạnh mới, cạnh bị mất hoặc chu trình mới không?
+1. Which modules were detected, and which disappeared or newly appeared?
+2. Does each module's root package match its expected capability?
+3. Do moved types still belong to the old module or have they moved to the new module?
+4. Which types moved from an API package to an internal package, or vice versa?
+5. Do Named Interfaces and `allowedDependencies` still point to the right modules/interfaces?
+6. Does the dependency graph have new edges, missing edges, or new cycles?
 
-`verify()` kiểm tra các quy tắc kiến trúc mà mô hình hỗ trợ, chẳng hạn truy cập package nội bộ, dependency ngoài allowlist và chu trình module. Nó không thay thế việc kiểm tra cấu hình component scanning, entity scanning hoặc các tên package được lưu dưới dạng chuỗi trong ứng dụng.
+`verify()` checks the architectural rules supported by the model, such as internal package access, dependencies outside allowlists, and module cycles. It does not replace testing component scanning, entity scanning, or package names stored as strings in the application.
 
-## 10. Quy trình refactor package an toàn
+## 10. Safe Package Refactoring Workflow
 
-Trước khi đổi package, hãy xác định đây là thay đổi ở cấp nào:
+Before changing packages, determine the level of the change:
 
-| Phạm vi thay đổi | Ảnh hưởng cần kiểm tra |
+| Scope of Change | Impact to Check |
 | --- | --- |
-| Package con bên trong cùng module | Fully qualified name, import, test và Named Interface metadata nếu có |
-| Package được đưa lên cấp con trực tiếp của application root | Có thể tạo module mới và chuyển ownership của type |
-| Root package của module được đổi tên | Tên module, package API, `allowedDependencies`, Named Interface và tài liệu kiến trúc |
-| Type chuyển giữa root package và package con | API boundary mặc định thay đổi |
-| Package chứa lớp `@SpringBootApplication` thay đổi | Application root, module discovery, component scan và các scan base package khác |
+| Sub-package within the same module | Fully qualified names, imports, tests, and Named Interface metadata if present |
+| Package promoted to direct sub-package of the application root | Can create a new module and transfer ownership of types |
+| Module root package renamed | Module name, API package, `allowedDependencies`, Named Interfaces, and architecture documentation |
+| Type moved between root package and sub-package | Default API boundary changes |
+| Package containing `@SpringBootApplication` class changed | Application root, module discovery, component scan, and other scan base packages |
 
-Sau đó thực hiện theo trình tự:
+Then follow this sequence:
 
-1. Ghi lại module model và dependency graph hiện tại bằng `ApplicationModules`.
-2. Xác định ownership mong muốn của package và type sau refactor.
-3. Di chuyển source cùng `package-info.java`, cập nhật fully qualified name và các import.
-4. Rà soát `@ApplicationModule`, `@NamedInterface`, `allowedDependencies` và cấu hình scan liên quan.
-5. Tạo lại mô hình `ApplicationModules` để xác nhận module discovery.
-6. Chạy `ApplicationModules.verify()` và xử lý các vi phạm theo đúng nguyên nhân.
-7. Chạy các test ứng dụng phù hợp để xác nhận component, repository và configuration properties vẫn được phát hiện.
+1. Record the current module model and dependency graph using `ApplicationModules`.
+2. Determine the desired ownership of packages and types after refactoring.
+3. Move sources along with `package-info.java`, updating fully qualified names and imports.
+4. Review `@ApplicationModule`, `@NamedInterface`, `allowedDependencies`, and related scan configurations.
+5. Rebuild the `ApplicationModules` model to confirm module discovery.
+6. Run `ApplicationModules.verify()` and resolve violations by addressing their root causes.
+7. Run appropriate application tests to confirm components, repositories, and configuration properties are still discovered.
 
-Đừng chỉ dựa vào việc IDE đã cập nhật import hoặc project biên dịch thành công. Compiler không biết module nào nên sở hữu type hoặc package nào cần là API. Kiểm tra kiến trúc mới xác nhận được những quyết định đó.
+Do not rely solely on the IDE updating imports or the project compiling cleanly. The compiler does not know which module should own a type or which package should be part of the API. Architectural tests confirm those decisions.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate Understanding |
 | --- | --- |
-| Đổi tên thư mục luôn tạo module mới. | Spring Modulith phân tích Java package và vị trí trong cây package, không chỉ tên thư mục trên ổ đĩa. |
-| Mọi package con đều là application module. | Theo mặc định, package con trực tiếp của application root mới là module; package sâu hơn thường thuộc module cha. |
-| Di chuyển package con trong cùng module luôn làm dependency graph thay đổi. | Ownership module thường giữ nguyên, nhưng fully qualified name và API boundary có thể thay đổi. |
-| Đưa package con lên cấp application root chỉ là di chuyển code. | Nó có thể tạo module mới và chuyển ownership, làm xuất hiện dependency edge giữa module. |
-| Giữ modifier `public` nghĩa là API không thay đổi khi đổi package. | Vị trí package quyết định type thuộc API package hay internal package của closed module. |
-| Đổi root package không ảnh hưởng cấu hình. | Tên module, allowlist, Named Interface, component scan và các cấu hình dựa vào package có thể cần cập nhật. |
-| Project biên dịch được là module model vẫn đúng. | Cần tạo lại `ApplicationModules` và chạy `verify()` để kiểm tra các boundary và dependency mới. |
+| Renaming a folder always creates a new module. | Spring Modulith analyzes Java packages and positions in the package tree, not merely folder names on disk. |
+| Every sub-package is an application module. | By default, only direct sub-packages of the application root are modules; deeper packages usually belong to the parent module. |
+| Moving a sub-package within the same module always changes the dependency graph. | Module ownership usually stays the same, though fully qualified names and API boundaries may change. |
+| Promoting a sub-package to the application root level is just moving code. | It can create a new module and transfer ownership, introducing dependency edges between modules. |
+| Keeping the `public` modifier means the API does not change when moving packages. | Package location determines whether a type belongs to the API package or an internal package of a closed module. |
+| Changing a root package does not affect configuration. | Module names, allowlists, Named Interfaces, component scans, and package-based configurations may need updates. |
+| If the project compiles, the module model is still valid. | You must rebuild `ApplicationModules` and run `verify()` to check the new boundaries and dependencies. |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Đổi package có thể làm thay đổi module model vì Spring Modulith nhận diện application module từ cây Java package. Di chuyển package con bên trong cùng module thường giữ nguyên ownership; đưa package lên cấp con trực tiếp của application root có thể tạo module mới; đổi root package có thể đổi tên module; chuyển type giữa root package và package con có thể làm thay đổi API boundary.
+Changing packages can alter the module model because Spring Modulith recognizes application modules from the Java package tree. Moving a sub-package within the same module usually preserves ownership; promoting a package to a direct sub-package of the application root can create a new module; renaming a root package can change the module name; moving a type between a root package and a sub-package can alter API boundaries.
 
-Khi refactor, hãy kiểm tra cả package root của ứng dụng, root package của module, `package-info.java`, Named Interface, `allowedDependencies` và các cấu hình scanning. Sau khi di chuyển, tạo lại `ApplicationModules`, quan sát module được phát hiện và chạy `verify()` để xác nhận dependency graph và boundary. Một thay đổi package chỉ hoàn tất khi cấu trúc mới vẫn phản ánh đúng ownership, API và quan hệ phụ thuộc mà nhóm mong muốn.
+When refactoring, check the application root package, module root packages, `package-info.java`, Named Interfaces, `allowedDependencies`, and scanning configurations. After moving files, rebuild `ApplicationModules`, inspect the detected modules, and run `verify()` to confirm the dependency graph and boundaries. A package change is only complete when the resulting structure still reflects the ownership, APIs, and dependency relationships the team intends.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

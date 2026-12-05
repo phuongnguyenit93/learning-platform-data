@@ -1,16 +1,16 @@
-# Không giả định mọi annotation Servlet đều áp dụng giống hệt trong Reactive
+# Do Not Assume Every Servlet Annotation Applies Identically in Reactive
 
-> **Chương:** Phương thức Reactive  
+> **Chapter:** Reactive Methods  
 > **Module:** `SPRING_SECURITY_TESTING`  
-> **Mục tiêu:** Kiểm chứng xác thực, phân quyền và bảo vệ HTTP trong Spring Security qua `spring-security-test`, phân biệt rõ bảo mật phương thức của Servlet và WebFlux. Người học dùng `@WithMockUser`, `SecurityContext`, `StepVerifier`, `WebTestClient` và các helper JWT/OAuth2/OIDC khi phù hợp; hiểu vì sao cùng một annotation có thể cần hạ tầng, thời điểm thực thi và assertion khác nhau trên `Mono`/`Flux`.
+> **Goal:** Verify authentication, authorization, and HTTP protection in Spring Security via `spring-security-test`, clearly distinguishing Servlet and WebFlux method security. Learners use `@WithMockUser`, `SecurityContext`, `StepVerifier`, `WebTestClient`, and JWT/OAuth2/OIDC helpers appropriately, understanding why the same annotation can require different infrastructure, execution timing, and assertions on `Mono`/`Flux`.
 
-## 1. Cùng tên annotation không đồng nghĩa cùng cơ chế thực thi
+## 1. Same Annotation Name Does Not Mean Same Execution Mechanism
 
-Khi chuyển từ Spring MVC sang Spring WebFlux, nhiều nhóm giữ nguyên `@PreAuthorize("hasRole('ADMIN')")` trên service rồi cho rằng phần bảo mật đã được chuyển thành công. Biểu thức phân quyền có thể giữ nguyên về ý nghĩa, nhưng **cơ chế cung cấp danh tính, thời điểm kiểm tra, kiểu trả về và cách kiểm thử** không còn giống luồng Servlet đồng bộ.
+When migrating from Spring MVC to Spring WebFlux, many teams keep `@PreAuthorize("hasRole('ADMIN')")` on a service and assume security has been ported successfully. The authorization expression may keep its meaning, yet **how identity is supplied, when checks run, return types, and how tests work** no longer match the synchronous Servlet model.
 
-Trong Servlet, một request thường đi qua `SecurityFilterChain` và mã xử lý lấy authentication từ `SecurityContextHolder`. Trong Reactive, request đi qua `SecurityWebFilterChain`, còn phương thức trả `Mono`/`Flux` cần lấy danh tính từ **Reactor Context** thông qua `ReactiveSecurityContextHolder`. Việc tạo một publisher và việc subscribe publisher là hai giai đoạn khác nhau; lỗi phân quyền có thể xuất hiện như tín hiệu `onError` khi subscribe.
+In Servlet, a request typically traverses `SecurityFilterChain`, and handler code reads authentication from `SecurityContextHolder`. In Reactive, a request traverses `SecurityWebFilterChain`, while methods returning `Mono`/`Flux` must read identity from the **Reactor Context** via `ReactiveSecurityContextHolder`. Constructing a publisher and subscribing to a publisher are two separate phases; authorization errors can appear as `onError` signals upon subscription.
 
-Ví dụ một service Reactive:
+Example of a Reactive service:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_invoices:read')")
@@ -19,57 +19,57 @@ public Mono<Invoice> readInvoice(String id) {
 }
 ```
 
-Một test chỉ gọi `Mono<Invoice> result = service.readInvoice("inv-7");` mà không subscribe **chưa đủ** để chứng minh publisher có phát dữ liệu được phép hay từ chối. Cần dùng `StepVerifier`, `WebTestClient` hoặc subscriber phù hợp để quan sát tín hiệu thực thi.
+A test that merely calls `Mono<Invoice> result = service.readInvoice("inv-7");` without subscribing **is not enough** to prove whether the publisher emits permitted data or denies access. You must use `StepVerifier`, `WebTestClient`, or an appropriate subscriber to observe execution signals.
 
-### 1.1. Hai luồng bảo mật khác nhau
+### 1.1. Two Different Security Flows
 
 ```mermaid
 flowchart TD
     A["Servlet / Spring MVC"] --> B["SecurityFilterChain"]
-    B --> C["SecurityContextHolder<br/>thường gắn với thread"]
+    B --> C["SecurityContextHolder<br/>typically thread-bound"]
     C --> D["@EnableMethodSecurity<br/>Method security"]
-    D --> E["Giá trị trả về hoặc exception"]
+    D --> E["Return value or exception"]
     F["Reactive / Spring WebFlux"] --> G["SecurityWebFilterChain"]
     G --> H["Reactor Context<br/>ReactiveSecurityContextHolder"]
     H --> I["@EnableReactiveMethodSecurity<br/>Reactive method security"]
     I --> J["Mono/Flux<br/>onNext / onError / onComplete"]
 ```
 
-Test tốt cần chỉ ra cơ chế mà nó đang chạy: **HTTP filters bảo vệ request**, **method security bảo vệ bean method**, hay **authentication mechanism tạo principal từ credential/token**. Ba lớp có thể kết hợp, nhưng không thay thế cho nhau.
+Good tests clearly indicate which mechanism they exercise: **HTTP filters protecting requests**, **method security protecting bean methods**, or **authentication mechanisms building principals from credentials/tokens**. All three layers can combine, yet none substitutes for another.
 
-## 2. Bảng đối chiếu annotation và điểm khác biệt
+## 2. Annotation Comparison and Key Differences
 
-| Annotation / API | Trong Servlet | Trong Reactive | Điều cần kiểm chứng |
+| Annotation / API | In Servlet | In Reactive | What Needs Verification |
 | --- | --- | --- | --- |
-| `@EnableMethodSecurity` | Bật method security theo hạ tầng imperative | Không phải cấu hình thay thế trực tiếp cho Reactive method security | Dùng `@EnableReactiveMethodSecurity` cho service Reactive |
-| `@EnableReactiveMethodSecurity` | Không phải annotation cấu hình chính cho service MVC | Bật interceptor bảo mật phương thức dành cho Reactive | Bean là Spring bean, kiểu trả về được phiên bản hỗ trợ |
-| `@PreAuthorize` | Thường đánh giá khi gọi phương thức, ném exception khi từ chối | Kiểm tra danh tính từ Reactor Context; kết quả từ chối có thể đi qua publisher dưới dạng `onError` | Subscribe publisher và assert đúng exception |
-| `@PostAuthorize` | Kiểm tra sau khi có giá trị trả về | Có thể kiểm tra giá trị được phát từ publisher theo hỗ trợ của framework | Không dùng để bảo vệ side effect đã xảy ra trước đó |
-| `@Secured` / `@RolesAllowed` | Có thể bật theo cờ cấu hình | Khả năng và cờ bật cần kiểm tra đúng phiên bản reactive đang dùng | Không mặc định mọi kiểu annotation đều đã được bật |
-| `@PreFilter` / `@PostFilter` | Hỗ trợ các dạng tham số/kết quả collection nhất định | Không suy ra sẽ tự lọc từng item của `Flux` giống Java Collection | Kiểm tra tính năng hỗ trợ theo phiên bản và viết test nhiều phần tử |
-| `@AuthenticationPrincipal` | Inject principal trong MVC controller | Có thể inject principal vào WebFlux handler; kiểu và cách resolve cần phù hợp | Dùng đúng principal JWT/OIDC/custom trong test |
-| `@WithMockUser` | Chuẩn bị authentication qua Spring Security Test | Dùng được với Spring TestContext và tích hợp Reactor Context thích hợp | Có subscription/reactive test integration |
-| `@WithUserDetails` | Dựa trên `UserDetailsService` để tạo principal test | Không tự suy ra nó sẽ gọi `ReactiveUserDetailsService` | Dùng fixture phù hợp hoặc custom `@WithSecurityContext` |
-| `@WithAnonymousUser` | Tạo ca anonymous trong test | Tạo ca anonymous khi tích hợp Spring Security Test phù hợp | Phân biệt HTTP 401/redirect với service-level denial |
+| `@EnableMethodSecurity` | Enables method security on imperative infrastructure | Not a drop-in configuration substitute for Reactive method security | Use `@EnableReactiveMethodSecurity` for Reactive services |
+| `@EnableReactiveMethodSecurity` | Not the primary config annotation for MVC services | Enables method security interceptors for Reactive | Bean is a Spring bean and return types are supported by the version |
+| `@PreAuthorize` | Typically evaluated on method invocation, throwing on denial | Reads identity from Reactor Context; denials can flow through the publisher as `onError` | Subscribe to the publisher and assert the exact exception |
+| `@PostAuthorize` | Checks after obtaining a return value | Can inspect the value emitted by the publisher per framework support | Never use to guard side effects that already ran |
+| `@Secured` / `@RolesAllowed` | Can be enabled via configuration flags | Availability and enablement flags must be verified for the running reactive version | Never assume every annotation style is enabled by default |
+| `@PreFilter` / `@PostFilter` | Supports specific collection parameter/return shapes | Do not assume automatic item-by-item filtering on `Flux` like a Java Collection | Check version support and write multi-element tests |
+| `@AuthenticationPrincipal` | Injects principal into MVC controllers | Can inject principal into WebFlux handlers; resolution and types must match | Supply the right JWT/OIDC/custom principal in tests |
+| `@WithMockUser` | Prepares authentication via Spring Security Test | Works with Spring TestContext and matching Reactor Context integration | Requires subscription/reactive test integration |
+| `@WithUserDetails` | Relies on `UserDetailsService` to build test principal | Does not automatically infer calling `ReactiveUserDetailsService` | Use an appropriate fixture or custom `@WithSecurityContext` |
+| `@WithAnonymousUser` | Creates anonymous test scenario | Creates anonymous scenario with proper Spring Security Test integration | Distinguish HTTP 401/redirect from service-level denial |
 
-Không cần bỏ mọi annotation quen thuộc khi chuyển sang Reactive. Các biểu thức như `hasRole` và `hasAuthority` vẫn có ích, nhưng **đúng cấu hình, đúng luồng context và đúng loại publisher** quyết định kết quả thực tế.
+You do not need to discard familiar annotations when moving to Reactive. Expressions like `hasRole` and `hasAuthority` remain useful, but **the right configuration, the right context flow, and the right publisher types** determine actual outcomes.
 
-### 2.1. Một ngoại lệ quan trọng: các phương thức không trả Publisher
+### 2.1. An Important Exception: Methods Not Returning a Publisher
 
-Method security Reactive được thiết kế để làm việc với luồng phản ứng, đặc biệt các phương thức trả `Mono<T>` hoặc `Flux<T>`. Không nên mặc định một method trả `String`, `void`, `CompletableFuture<T>` hay một kiểu coroutine bất kỳ sẽ nhận cùng hành vi bảo mật với Servlet chỉ vì nó có `@PreAuthorize`.
+Reactive method security is designed to work with reactive streams, especially methods returning `Mono<T>` or `Flux<T>`. Never assume a method returning `String`, `void`, `CompletableFuture<T>`, or an arbitrary coroutine type receives identical security behavior to Servlet merely because it carries `@PreAuthorize`.
 
-Khi công việc thật có các kiểu trả về khác, hãy kiểm tra hợp đồng Spring Security của **phiên bản đang dùng**, và viết test cho chính phương thức đó. Với mã Java Reactor, cách ít gây nhầm lẫn nhất là biểu diễn tác vụ bảo mật dưới dạng `Mono` hoặc `Flux` và giữ toàn bộ xử lý bất đồng bộ trong pipeline.
+When real code uses other return types, verify Spring Security's contract for **your exact version**, and write tests for that specific method. For Java Reactor code, the least ambiguous approach is modeling protected operations as `Mono` or `Flux` and keeping all asynchronous processing inside the pipeline.
 
-## 3. Reactor Context không phải ThreadLocal của Servlet
+## 3. Reactor Context Is Not Servlet's ThreadLocal
 
-Trong Spring MVC, nhiều đoạn mã đọc:
+In Spring MVC, code often reads:
 
 ```java
 Authentication authentication =
     SecurityContextHolder.getContext().getAuthentication();
 ```
 
-Trong service WebFlux, phụ thuộc vào ThreadLocal ở một thời điểm tùy ý có thể dẫn đến thiếu danh tính, đặc biệt khi pipeline chuyển scheduler hoặc gọi các đoạn bất đồng bộ tự quản lý. Cách truy cập phù hợp là:
+In a WebFlux service, relying on ThreadLocal at an arbitrary point can lead to missing identity, especially when pipelines switch schedulers or invoke self-managed async segments. The appropriate way to read it is:
 
 ```java
 Mono<String> currentUsername() {
@@ -79,18 +79,18 @@ Mono<String> currentUsername() {
 }
 ```
 
-Reactor Context là dữ liệu gắn với **subscription**, được truyền qua các operator Reactor phù hợp. Việc chuyển scheduler bằng `publishOn` hoặc `subscribeOn` trong cùng pipeline không tự đồng nghĩa mất context; điểm rủi ro thường là thoát khỏi pipeline để tạo tác vụ độc lập mà không truyền ngữ cảnh đúng cách.
+Reactor Context is data attached to a **subscription**, propagated across compatible Reactor operators. Switching schedulers with `publishOn` or `subscribeOn` within the same pipeline does not inherently drop context; the real risk usually comes from breaking out of the pipeline to spawn independent tasks without explicitly propagating context.
 
-Tránh mã sau trong service được bảo vệ:
+Avoid the following inside protected services:
 
 ```java
 public Mono<Void> recordAudit(String event) {
-    auditClient.send(event).subscribe(); // Tách tác vụ khỏi pipeline gọi.
+    auditClient.send(event).subscribe(); // Detaches the task from the calling pipeline.
     return Mono.empty();
 }
 ```
 
-Lệnh `subscribe()` thủ công tạo một subscription riêng. Nó khiến quản lý lỗi, hoàn thành tác vụ và việc truyền Reactor Context khó kiểm soát. Thay bằng:
+Manual `subscribe()` creates a separate subscription. It makes error handling, task completion, and Reactor Context propagation hard to control. Replace with:
 
 ```java
 public Mono<Void> recordAudit(String event) {
@@ -98,11 +98,11 @@ public Mono<Void> recordAudit(String event) {
 }
 ```
 
-Sau đó controller hoặc service gọi `recordAudit(...)` phải compose publisher bằng `then(...)`, `flatMap(...)` hoặc operator tương ứng. Hành vi bảo mật được đánh giá trong cùng luồng subscription do framework quản lý.
+Then the controller or service calling `recordAudit(...)` must compose the publisher with `then(...)`, `flatMap(...)`, or an equivalent operator. Security behavior is then evaluated within the same framework-managed subscription flow.
 
-### 3.1. Tách dữ liệu identity khỏi logic nghiệp vụ
+### 3.1. Separating Identity Data from Business Logic
 
-Một helper thích hợp cho WebFlux:
+A suitable helper for WebFlux:
 
 ```java
 public Mono<String> currentUserId() {
@@ -112,22 +112,22 @@ public Mono<String> currentUserId() {
 }
 ```
 
-Nếu controller nhận `Principal` hoặc `Authentication` như argument mà framework resolve, đó cũng là cách hợp lệ. Nhưng đừng trộn tùy tiện `Authentication.getName()` với local user ID, `Jwt.getSubject()` hoặc `OidcUser.getSubject()`: kiểu principal phụ thuộc cơ chế đăng nhập thực.
+If a controller accepts `Principal` or `Authentication` as a framework-resolved argument, that is also valid. However, do not arbitrarily conflate `Authentication.getName()` with local user IDs, `Jwt.getSubject()`, or `OidcUser.getSubject()`: principal shapes depend on the real login mechanism.
 
-`@WithMockUser(username = "lan")` tạo danh tính test với tên `lan`. Nó không chứng minh một JWT thực, HTTP Basic hoặc OIDC login sẽ tạo cùng tên/authority. Kiểm thử mapping danh tính phải được bổ sung ở lớp authentication tương ứng.
+`@WithMockUser(username = "lan")` creates a test identity named `lan`. It does not prove a real JWT, HTTP Basic, or OIDC login produces the same name/authorities. Identity mapping tests must be supplemented at the corresponding authentication layer.
 
-## 4. Xây dựng ví dụ WebFlux có bảo vệ phương thức
+## 4. Building a WebFlux Example with Method Protection
 
-Giả sử ứng dụng quản lý hóa đơn với hai quyền:
+Suppose an invoice management application has two permissions:
 
-- `SCOPE_invoices:read`: được phép tra cứu hóa đơn, nhưng chỉ xem hóa đơn có `owner` trùng người dùng hiện tại.
-- `ROLE_ACCOUNTANT`: được phép thực hiện thao tác đánh dấu hóa đơn đã đối soát.
+- `SCOPE_invoices:read`: allowed to look up invoices, but only view invoices whose `owner` matches the current user.
+- `ROLE_ACCOUNTANT`: allowed to perform the operation marking an invoice as reconciled.
 
-Ta muốn kiểm thử cả **quyền trước khi gọi phương thức** và **kiểm soát dữ liệu sau khi đọc**; đồng thời xác nhận không có side effect ở trường hợp bị chặn.
+We want to test both **pre-invocation permissions** and **post-read data checks**, while confirming no side effects occur on blocked paths.
 
-### 4.1. Dependency
+### 4.1. Dependencies
 
-Ví dụ Gradle cho Spring Boot 3.x / Spring Security 6.x, với phiên bản được quản lý đồng bộ bởi Spring Boot:
+Gradle example for Spring Boot 3.x / Spring Security 6.x, with versions managed consistently by Spring Boot:
 
 ```groovy
 dependencies {
@@ -140,9 +140,9 @@ dependencies {
 }
 ```
 
-Trong ứng dụng thật, persistence có thể là R2DBC, MongoDB Reactive hoặc client HTTP dùng `WebClient`. Ở đây tạo interface để mock ở lớp dữ liệu, giữ service và interceptor bảo mật thật.
+In real applications, persistence might use R2DBC, Reactive MongoDB, or an HTTP client using `WebClient`. Here we define an interface to mock at the data layer while keeping the real service and security interceptors.
 
-### 4.2. Dữ liệu và service
+### 4.2. Data and Service
 
 ```java
 public record Invoice(
@@ -180,11 +180,11 @@ public class InvoiceService {
 }
 ```
 
-`@PreAuthorize` kiểm tra người dùng có authority đọc trước khi cho phép service thực thi. `@PostAuthorize` minh họa việc so sánh `owner` của hóa đơn được trả về với tên người dùng hiện tại. Cú pháp biểu thức và việc kiểm tra giá trị được phát cần được xác minh trên phiên bản Spring Security đang dùng, đặc biệt nếu đổi `Mono<Invoice>` thành `Flux<Invoice>` hoặc `Mono<List<Invoice>>`.
+`@PreAuthorize` verifies the user holds the read authority before letting the service run. `@PostAuthorize` illustrates comparing the returned invoice's `owner` against the current username. Expression syntax and emitted-value inspection must be verified on your running Spring Security version, especially if changing `Mono<Invoice>` to `Flux<Invoice>` or `Mono<List<Invoice>>`.
 
-**Không dùng `@PostAuthorize` để bảo vệ thao tác ghi đã gây side effect.** Khi logic đọc hóa đơn trả dữ liệu về cho tầng method security, repository đã có thể thực hiện truy vấn trước khi bị từ chối. Với ghi dữ liệu hoặc gửi message, phải kiểm tra quyền **trước** side effect, như `@PreAuthorize` hoặc một authorization check có kiểm soát trong pipeline.
+**Do not use `@PostAuthorize` to protect write operations that already produced side effects.** When invoice-reading logic returns data to the method security layer, the repository may already have executed a query before denial. For data writes or sending messages, check permissions **before** side effects, such as with `@PreAuthorize` or controlled authorization checks inside the pipeline.
 
-### 4.3. Hai lớp bảo mật phải được bật riêng
+### 4.3. Both Security Layers Must Be Enabled Separately
 
 ```java
 @Configuration
@@ -205,11 +205,11 @@ class ReactiveSecurityConfig {
 }
 ```
 
-`@EnableWebFluxSecurity` cấu hình hạ tầng WebFlux Security. `@EnableReactiveMethodSecurity` bật interception/authorization trên các method reactive được Spring quản lý. Nếu chỉ có WebFilter bảo vệ `authenticated()`, người dùng đã đăng nhập nhưng không có `SCOPE_invoices:read` có thể vượt qua tầng HTTP; **service annotation** mới bảo vệ scope.
+`@EnableWebFluxSecurity` configures WebFlux Security infrastructure. `@EnableReactiveMethodSecurity` enables interception/authorization on Spring-managed reactive methods. If only a WebFilter enforces `authenticated()`, a logged-in user lacking `SCOPE_invoices:read` can pass the HTTP layer; **the service annotation** is what enforces the scope.
 
-Ở ví dụ này, `httpBasic` giúp test anonymous của `GET` nhận `401` theo entry point phù hợp. CSRF mặc định vẫn áp dụng với những HTTP method có thay đổi trạng thái; chúng ta sẽ đưa CSRF token cho test POST cần đi qua filter.
+In this example, `httpBasic` lets anonymous `GET` tests receive `401` per the appropriate entry point. Default CSRF still applies to state-changing HTTP methods; we will supply CSRF tokens for POST tests that need to pass the filter.
 
-Controller đơn giản:
+Simple controller:
 
 ```java
 @RestController
@@ -234,13 +234,13 @@ class InvoiceController {
 }
 ```
 
-Khi dùng `@EnableReactiveMethodSecurity`, hãy gọi phương thức bảo vệ **qua bean Spring**, chẳng hạn controller inject `InvoiceService`. Lời gọi nội bộ `this.reconcile(...)` từ một method khác trong cùng class có thể bỏ qua method interceptor trong cơ chế proxy thông thường; không được mặc định rằng self-invocation vẫn áp dụng `@PreAuthorize`.
+When using `@EnableReactiveMethodSecurity`, invoke protected methods **through a Spring bean**, such as the controller injecting `InvoiceService`. An internal `this.reconcile(...)` call from another method in the same class can bypass the method interceptor under standard proxy mechanics; never assume self-invocation still enforces `@PreAuthorize`.
 
-## 5. Kiểm thử trực tiếp Reactive Method Security bằng StepVerifier
+## 5. Directly Testing Reactive Method Security with StepVerifier
 
-`StepVerifier` quan sát tín hiệu publisher: giá trị phát ra, tín hiệu lỗi và hoàn thành. Đây là cách phù hợp để kiểm tra `@PreAuthorize` và `@PostAuthorize` trên `Mono`, thay vì chỉ gọi method rồi không subscribe.
+`StepVerifier` observes publisher signals: emitted values, error signals, and completion. This is the proper way to test `@PreAuthorize` and `@PostAuthorize` on `Mono`, rather than merely calling a method without subscribing.
 
-### 5.1. Cấu hình lớp test
+### 5.1. Test Class Setup
 
 ```java
 @SpringBootTest
@@ -251,9 +251,9 @@ class InvoiceMethodSecurityIT {
 }
 ```
 
-Ví dụ giả định Spring Boot quét được `InvoiceService` và cấu hình `ReactiveSecurityConfig`. `@MockitoBean` có ở Spring Framework 6.2+; với dự án cũ hơn có thể dùng `@MockBean` phù hợp. Khi dùng `@WithMockUser` trên publisher, phải có Spring Security Test và Spring TestContext với hỗ trợ Reactor Context (thường qua `ReactorContextTestExecutionListener`).
+The example assumes Spring Boot scans `InvoiceService` and `ReactiveSecurityConfig`. `@MockitoBean` is available in Spring Framework 6.2+; older projects can use `@MockBean` accordingly. When using `@WithMockUser` on publishers, Spring Security Test and Spring TestContext with Reactor Context support (typically via `ReactorContextTestExecutionListener`) must be active.
 
-### 5.2. Có scope và đúng chủ sở hữu → cho phép
+### 5.2. Has Scope and Matching Owner → Allowed
 
 ```java
 @Test
@@ -274,9 +274,9 @@ void ownerWithScopeCanReadInvoice() {
 }
 ```
 
-Ca này chứng minh cả `@PreAuthorize` (scope) và `@PostAuthorize` (owner) cho phép publisher phát hóa đơn.
+This case proves both `@PreAuthorize` (scope) and `@PostAuthorize` (owner) allow the publisher to emit the invoice.
 
-### 5.3. Người dùng không có scope → từ chối trước gateway
+### 5.3. User Missing Scope → Denied Before Gateway
 
 ```java
 @Test
@@ -290,9 +290,9 @@ void readerWithoutRequiredScopeIsDenied() {
 }
 ```
 
-`@WithMockUser(roles = "VIEWER")` sinh authority `ROLE_VIEWER`, **không** sinh `SCOPE_invoices:read`. Đây là ca quan trọng để chứng minh method interceptor chặn call khi thiếu quyền. Nếu test nhận `Invoice` thay vì lỗi, kiểm tra có thật sự bật `@EnableReactiveMethodSecurity` và service có được inject qua Spring proxy.
+`@WithMockUser(roles = "VIEWER")` generates authority `ROLE_VIEWER`, **not** `SCOPE_invoices:read`. This is an essential test proving the method interceptor blocks calls lacking permission. If the test receives `Invoice` instead of an error, verify that `@EnableReactiveMethodSecurity` is genuinely enabled and the service is injected through a Spring proxy.
 
-### 5.4. Có scope nhưng không phải owner → từ chối sau khi đọc
+### 5.4. Has Scope but Wrong Owner → Denied After Reading
 
 ```java
 @Test
@@ -312,9 +312,9 @@ void scopeDoesNotOverrideOwnerRule() {
 }
 ```
 
-Việc gateway được gọi ở ca này phù hợp với kiểm tra **sau** khi nhận dữ liệu. Nếu policy yêu cầu không được truy vấn dữ liệu của người khác, chuyển kiểm tra ownership vào truy vấn được giới hạn bởi principal hoặc dùng policy kiểm tra trước khi thực hiện I/O; không trông đợi `@PostAuthorize` ngăn query đã bắt đầu.
+Having the gateway invoked here aligns with checking **after** receiving data. If policy forbids even querying another person's record, move ownership into a principal-scoped query or use a check before I/O runs; never expect `@PostAuthorize` to stop a query that has already started.
 
-### 5.5. Chỉ đúng role mới được thực hiện side effect
+### 5.5. Only the Right Role Can Perform Side Effects
 
 ```java
 @Test
@@ -339,11 +339,11 @@ void viewerCannotReconcile() {
 }
 ```
 
-Một bộ test có cả ca được phép và bị từ chối sẽ phát hiện cấu hình chặn nhầm mọi request hoặc bỏ qua toàn bộ interceptor. Khi xét side effect, nên assert phụ thuộc **không được gọi** ở nhánh bị từ chối, chứ không chỉ assert kiểu exception.
+A suite containing both allowed and denied cases detects configurations that accidentally block all requests or skip interceptors altogether. When side effects are involved, assert that dependencies **were not called** on the denied branch, rather than checking only the exception type.
 
-### 5.6. Nếu @WithMockUser không truyền được vào Reactor Context
+### 5.6. If @WithMockUser Fails to Propagate into Reactor Context
 
-Trước khi thay logic nghiệp vụ, hãy kiểm tra test có dùng Spring Extension/TestContext và listener của Spring Security Test hay không. Một phép thử chẩn đoán nhỏ:
+Before changing business logic, check whether the test uses Spring Extension/TestContext and Spring Security Test listeners. A quick diagnostic test:
 
 ```java
 @Test
@@ -360,13 +360,13 @@ void testIdentityIsVisibleDuringSubscription() {
 }
 ```
 
-Nếu dùng `@TestExecutionListeners` để tùy biến listener, đừng vô tình thay toàn bộ danh sách mặc định và loại phần thiết lập SecurityContext/Reactor Context. Không tự tạo publisher trên một thread rồi tách subscription sang hệ thống bất đồng bộ độc lập và kỳ vọng test context đi theo.
+If customizing listeners with `@TestExecutionListeners`, do not accidentally replace the entire default list and drop SecurityContext/Reactor Context setup. Never create a publisher on one thread, detach subscription onto an independent async system, and expect the test context to tag along.
 
-## 6. WebTestClient: kiểm tra HTTP Security và Reactive Method Security cùng lúc
+## 6. WebTestClient: Testing HTTP Security and Reactive Method Security Together
 
-Test trực tiếp service cho thấy method interceptor hoạt động. Nhưng nó chưa chứng minh HTTP request đi qua `SecurityWebFilterChain` và được dịch từ `AccessDeniedException` thành HTTP status phù hợp. Dùng `WebTestClient` để test từ ranh giới HTTP.
+Direct service tests show the method interceptor works. However, they do not prove HTTP requests traverse `SecurityWebFilterChain` and translate `AccessDeniedException` into the proper HTTP status. Use `WebTestClient` to test from the HTTP boundary.
 
-### 6.1. Bind vào application context có Spring Security
+### 6.1. Binding to an Application Context with Spring Security
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
@@ -387,9 +387,9 @@ class InvoiceHttpSecurityIT {
 }
 ```
 
-Các phương thức test tiếp theo nằm trong lớp trên. `springSecurity()` kết nối web filters bảo mật vào WebTestClient khi bind context. Khi test bằng `bindToController(controller)` mà không có chain, controller có thể chạy bình thường dù production chặn request.
+The following test methods live inside the class above. `springSecurity()` wires security web filters into WebTestClient when binding the context. When testing with `bindToController(controller)` without a chain, the controller may run normally even if production blocks the request.
 
-### 6.2. Test anonymous, scope đúng, thiếu scope và sai owner
+### 6.2. Testing Anonymous, Right Scope, Missing Scope, and Wrong Owner
 
 ```java
 @Test
@@ -450,11 +450,11 @@ void correctScopeButOtherOwnerIsForbidden() {
 }
 ```
 
-Với HTTP Basic và không bật form login trong ví dụ, anonymous vào đường `authenticated()` thường trả `401`. Nếu ứng dụng thực dùng form login/OAuth2 Login hoặc entry point tùy chỉnh, có thể trả redirect thay vì `401`; hãy assert theo chính security chain production.
+With HTTP Basic and form login disabled in this example, anonymous access to an `authenticated()` path typically returns `401`. If the real app uses form login/OAuth2 Login or a custom entry point, it may redirect instead of `401`; assert according to your actual production security chain.
 
-### 6.3. POST có CSRF và role là hai hàng rào riêng
+### 6.3. POST with CSRF and Role Are Two Separate Barriers
 
-CSRF là kiểm tra ở WebFilter, trong khi `@PreAuthorize("hasRole('ACCOUNTANT')")` là kiểm tra ở method interceptor. Muốn chứng minh thiếu role, trước tiên phải gửi CSRF token hợp lệ.
+CSRF is checked at a WebFilter, whereas `@PreAuthorize("hasRole('ACCOUNTANT')")` is checked at a method interceptor. To prove a missing role is what rejects the call, you must supply a valid CSRF token first.
 
 ```java
 @Test
@@ -501,30 +501,30 @@ void accountantWithCsrfCanReconcile() {
 }
 ```
 
-Nhóm test này phân biệt lỗi bảo vệ HTTP và lỗi method security, đồng thời kiểm tra tác vụ không chạy khi request bị chặn. `csrf()` là tiện ích test để request có CSRF token hợp lệ; nó không thay thế kiểm thử trình duyệt lấy token từ cookie/form và gửi lại qua nhiều request thật.
+This test group separates HTTP protection errors from method security errors while confirming tasks do not run when blocked. `csrf()` is a test helper giving the request a valid CSRF token; it does not replace browser tests reading tokens from cookies/forms and resending across multiple real requests.
 
-## 7. Tránh nhập nhằng MockMvc, WebTestClient và test listener
+## 7. Avoiding Confusion Between MockMvc, WebTestClient, and Test Listeners
 
-| Cách test | Loại hạ tầng | Hợp lý cho | Giới hạn |
+| Testing Approach | Infrastructure Type | Appropriate For | Limitations |
 | --- | --- | --- | --- |
-| `MockMvc` và `SecurityMockMvcRequestPostProcessors.user()` | Servlet MVC | `SecurityFilterChain`, MVC controller, method security imperative | Không kiểm chứng `SecurityWebFilterChain` WebFlux |
-| `WebTestClient.bindToApplicationContext(...).apply(springSecurity())` | WebFlux in-process | WebFilter chain, reactive handlers, method security trong HTTP request | Không tạo kết nối HTTP TCP thật |
-| `WebTestClient.bindToServer()` | HTTP client qua network | Request đến server thật, header/cookie/token | `@WithMockUser` trong JUnit không tự đi qua network |
-| `StepVerifier` + Spring TestContext | Service Reactive publisher | `@PreAuthorize`/`@PostAuthorize` và Reactor Context trong service | Không chứng minh HTTP status hoặc WebFilter |
-| `@WithMockUser` | Test authentication giả lập | Role/authority, logic method đã có user | Không test user store, password, JWT decoder, OAuth2 callback |
-| `mockJwt()`, `mockOAuth2Login()`, `mockOidcLogin()` | Test identity theo loại principal | Principal/authority từ JWT, OAuth2/OIDC trong controller | Không xác minh token thật hay login protocol |
+| `MockMvc` and `SecurityMockMvcRequestPostProcessors.user()` | Servlet MVC | `SecurityFilterChain`, MVC controllers, imperative method security | Does not test WebFlux `SecurityWebFilterChain` |
+| `WebTestClient.bindToApplicationContext(...).apply(springSecurity())` | WebFlux in-process | WebFilter chains, reactive handlers, method security in HTTP requests | Does not open real TCP HTTP connections |
+| `WebTestClient.bindToServer()` | HTTP client over network | Requests to a live server, headers/cookies/tokens | JUnit `@WithMockUser` does not cross the network automatically |
+| `StepVerifier` + Spring TestContext | Reactive service publishers | `@PreAuthorize`/`@PostAuthorize` and Reactor Context inside services | Does not verify HTTP statuses or WebFilters |
+| `@WithMockUser` | Simulated test authentication | Roles/authorities and method logic once user exists | Does not test user stores, passwords, JWT decoders, or OAuth2 callbacks |
+| `mockJwt()`, `mockOAuth2Login()`, `mockOidcLogin()` | Principal-type-specific test identity | Principals/authorities from JWT, OAuth2/OIDC in controllers | Does not verify real tokens or login protocols |
 
-Một lỗi chuyển nền tảng phổ biến là giữ `@AutoConfigureMockMvc` trong test của ứng dụng WebFlux rồi cho rằng filter chain được giữ nguyên. Với WebFlux, hãy sử dụng hạ tầng WebTestClient và cấu hình test phù hợp; đừng chọn tool chỉ vì annotation giống Spring MVC.
+A common migration mistake is leaving `@AutoConfigureMockMvc` in a WebFlux app's tests and assuming the filter chain is still tested. For WebFlux, use WebTestClient infrastructure and matching test config; never pick tools just because an annotation resembles Spring MVC.
 
-### 7.1. @WithMockUser không phải cùng một thứ với mockUser()
+### 7.1. @WithMockUser Is Not the Same as mockUser()
 
-`@WithMockUser` được xử lý bởi Spring Security Test qua Spring TestContext; trong test reactive, cần tích hợp context với Reactor subscription. `SecurityMockServerConfigurers.mockUser()` trực tiếp điều chỉnh WebTestClient đã được tích hợp Spring Security. Có thể chọn:
+`@WithMockUser` is handled by Spring Security Test through Spring TestContext; in reactive tests, context integration with Reactor subscriptions is required. `SecurityMockServerConfigurers.mockUser()` directly configures a WebTestClient integrated with Spring Security. You can choose:
 
 ```java
 @Test
 @WithMockUser(username = "lan", roles = "ACCOUNTANT")
 void viaAnnotation() {
-    // StepVerifier hoặc WebTestClient đã bind đúng context...
+    // StepVerifier or WebTestClient bound with the right context...
 }
 
 @Test
@@ -537,35 +537,35 @@ void viaMutator() {
 }
 ```
 
-Đoạn thứ hai chỉ minh họa cách gắn principal; để test đúng endpoint cần authority/fixture và assertion như các ca ở mục 6. Không nên mặc định `@WithMockUser` sẽ truyền principal tới server khác process khi test qua TCP.
+The second snippet only illustrates attaching the principal; testing the endpoint properly requires authorities/fixtures and assertions like the cases in Section 6. Never assume `@WithMockUser` sends a principal to an external server process over TCP.
 
-### 7.2. @WithUserDetails cần chú ý đặc biệt
+### 7.2. @WithUserDetails Requires Special Care
 
-`@WithUserDetails` trong Spring Security Test thường truy vấn bean `UserDetailsService` imperative để tạo principal. WebFlux thường dùng `ReactiveUserDetailsService`, có hợp đồng khác. Vì vậy không nên đặt `@WithUserDetails("lan")` lên test Reactive rồi kết luận nó đang kiểm tra việc đọc user từ reactive store.
+`@WithUserDetails` in Spring Security Test typically queries an imperative `UserDetailsService` bean to build the principal. WebFlux usually uses `ReactiveUserDetailsService`, which has a different contract. Therefore, do not put `@WithUserDetails("lan")` on a Reactive test and conclude it verifies reading users from a reactive store.
 
-Nếu chỉ kiểm tra quyền, sử dụng `@WithMockUser` hoặc `mockUser()` với authorities cụ thể. Nếu cần custom principal:
+If only testing permissions, use `@WithMockUser` or `mockUser()` with explicit authorities. If you need a custom principal:
 
-- Xây `Authentication` thích hợp và dùng `mockAuthentication(...)` với WebTestClient.
-- Hoặc tạo annotation `@WithSecurityContext` tùy chỉnh, kết hợp Spring Security Test/Reactor Context.
-- Nếu mục tiêu là kiểm tra **xác thực thật** từ `ReactiveUserDetailsService`, giữ service/authentication manager thật và gửi HTTP Basic hoặc form credentials qua WebTestClient.
+- Construct the matching `Authentication` and use `mockAuthentication(...)` with WebTestClient.
+- Or create a custom `@WithSecurityContext` annotation integrated with Spring Security Test/Reactor Context.
+- If the goal is testing **real authentication** from `ReactiveUserDetailsService`, keep the real service/authentication manager and send HTTP Basic or form credentials via WebTestClient.
 
-Không dùng mock principal để khẳng định hệ thống đã kiểm tra password encoder hay nguồn dữ liệu người dùng.
+Never use a mock principal to claim the system checked password encoders or user data stores.
 
-## 8. @PreAuthorize và @PostAuthorize có cùng mức an toàn không?
+## 8. Do @PreAuthorize and @PostAuthorize Offer the Same Level of Safety?
 
-Hai annotation có thời điểm và hệ quả khác nhau:
+The two annotations differ in timing and consequences:
 
-| Câu hỏi | `@PreAuthorize` | `@PostAuthorize` |
+| Question | `@PreAuthorize` | `@PostAuthorize` |
 | --- | --- | --- |
-| Đánh giá trước hay sau kết quả nghiệp vụ? | Trước khi cho phép thao tác được bảo vệ | Sau khi có kết quả cần kiểm tra |
-| Ngăn truy vấn/side effect từ đầu? | Phù hợp để ngăn khi không đủ quyền | Không bảo đảm ngăn I/O đã bắt đầu |
-| Dùng kiểm tra quyền vai trò/scope? | Phù hợp | Có thể, nhưng thường không cần đợi kết quả |
-| Dùng kiểm tra owner của dữ liệu trả về? | Cần có thông tin owner trước | Phù hợp với giá trị trả về hỗ trợ bởi framework |
-| Với `Flux` nhiều phần tử? | Có thể chặn toàn luồng trước khi xử lý | Cần xác minh semantics cho từng phần tử/stream theo phiên bản |
+| Evaluated before or after business results? | Before allowing the protected operation | After obtaining the result to inspect |
+| Prevents queries/side effects upfront? | Suitable for blocking when unauthorized | Does not guarantee stopping I/O that already started |
+| Used for role/scope checks? | Suitable | Possible, though usually no need to wait for results |
+| Used to check returned data's owner? | Requires knowing owner upfront | Suitable for return values supported by the framework |
+| With multi-item `Flux`? | Can block the entire stream before processing | Must verify per-item/stream semantics for your version |
 
-Hãy đặt policy có thể quyết định **trước** khi truy cập dữ liệu vào `@PreAuthorize` hoặc query có điều kiện theo principal. `@PostAuthorize` phù hợp với những quyết định cần biết kết quả sau khi đọc và không làm thay đổi dữ liệu.
+Place policies that can decide **before** touching data in `@PreAuthorize` or principal-scoped queries. `@PostAuthorize` fits decisions requiring the read result without mutating data.
 
-Ví dụ thay vì:
+For example, instead of:
 
 ```java
 @PostAuthorize("returnObject.owner() == authentication.name")
@@ -574,7 +574,7 @@ public Mono<Void> deleteInvoice(String id) {
 }
 ```
 
-...hãy kiểm tra quyền trước khi xóa:
+...check permissions before deleting:
 
 ```java
 @PreAuthorize("hasRole('ACCOUNTANT')")
@@ -583,13 +583,13 @@ public Mono<Void> deleteInvoice(String id) {
 }
 ```
 
-Nếu chính sách còn đòi owner, bổ sung điều kiện owner trước khi thực hiện lệnh xóa, thường bằng một truy vấn có scope hoặc một kiểm tra trong pipeline. Đối với các thao tác ghi, `@PostAuthorize` trên `Mono<Void>` còn không có object phát ra để kiểm tra ownership như trong biểu thức minh họa.
+If policy also requires ownership, enforce the owner condition before executing the delete, typically via a scoped query or a pre-write pipeline check. For write operations, `@PostAuthorize` on `Mono<Void>` does not even emit an object to inspect ownership against in the sample expression.
 
-### 8.1. @PreFilter và @PostFilter trên dữ liệu Reactive
+### 8.1. @PreFilter and @PostFilter on Reactive Data
 
-Trong Servlet, một annotation filter có thể được dùng với collection có thể duyệt được. Với Reactive, dữ liệu có thể là `Flux<Invoice>` phát dần nhiều phần tử, có thể không có kích thước hữu hạn hoặc cần backpressure. **Đừng tự suy ra** `@PostFilter("filterObject.owner == authentication.name")` luôn lọc từng phát xạ của mọi `Flux` như khi áp dụng cho `List<Invoice>`.
+In Servlet, filtering annotations can target iterable collections. In Reactive, data can be a `Flux<Invoice>` emitting items over time, potentially unbounded or subject to backpressure. **Never deduce** that `@PostFilter("filterObject.owner == authentication.name")` always filters every emission of every `Flux` identically to a `List<Invoice>`.
 
-Nếu business requirement là “chỉ trả hóa đơn thuộc về người dùng hiện tại”, cách rõ ràng thường là giới hạn ngay truy vấn:
+If the business requirement is "return only invoices owned by the current user", the clearest approach is scoping the query directly:
 
 ```java
 public Flux<Invoice> findOwnedInvoices(String ownerId) {
@@ -597,22 +597,22 @@ public Flux<Invoice> findOwnedInvoices(String ownerId) {
 }
 ```
 
-Nếu phải lọc ở pipeline, có thể dùng `filter(...)` hoặc `filterWhen(...)` với chính sách được kiểm soát, nhưng cần chắc chắn dữ liệu nhạy cảm không bị phát ra ngoài trước khi lọc, đồng thời kiểm tra authority, owner và context bằng test có nhiều phần tử. Tốt nhất là viết test cả một invoice của user và một invoice người khác, assert chỉ phần tử hợp lệ tới subscriber.
+If filtering must occur in the pipeline, you can use `filter(...)` or `filterWhen(...)` with a controlled policy, while ensuring sensitive data never leaks prior to filtering and testing authorities, owners, and context with multi-element streams. Ideally, test with both a user-owned invoice and another person's invoice, asserting only valid items reach the subscriber.
 
-`@Secured` và `@RolesAllowed` cũng cần kiểm tra hỗ trợ và cờ bật của phiên bản Reactive đang dùng; không nên giả định cấu hình `@EnableMethodSecurity(securedEnabled = true, jsr250Enabled = true)` cho Servlet sẽ tự áp dụng tương đương cho `@EnableReactiveMethodSecurity`.
+`@Secured` and `@RolesAllowed` also require checking version support and enablement flags in Reactive; never assume Servlet's `@EnableMethodSecurity(securedEnabled = true, jsr250Enabled = true)` translates identically to `@EnableReactiveMethodSecurity`.
 
-## 9. Principal từ JWT/OAuth2/OIDC không giống @WithMockUser
+## 9. Principals from JWT/OAuth2/OIDC Are Not the Same as @WithMockUser
 
-Khi WebFlux thực tế là Resource Server hoặc OAuth2/OIDC client, principal runtime có thể khác `org.springframework.security.core.userdetails.User`:
+When WebFlux actually acts as a Resource Server or OAuth2/OIDC client, runtime principals differ from `org.springframework.security.core.userdetails.User`:
 
-| Cơ chế | Principal thường gặp | Cách test nhanh | Test thêm để chứng minh authentication |
+| Mechanism | Typical Principal | Quick Test Approach | Extra Tests to Prove Authentication |
 | --- | --- | --- | --- |
-| HTTP Basic với user store | `UserDetails` | `mockUser()` hoặc `@WithMockUser` cho authorization | Gửi Basic header, giữ `ReactiveUserDetailsService` và password encoder thật |
+| HTTP Basic with user store | `UserDetails` | `mockUser()` or `@WithMockUser` for authorization | Send Basic header, keep real `ReactiveUserDetailsService` and password encoder |
 | OAuth2 Login | `OAuth2User` | `mockOAuth2Login()` | Authorization-code callback + token/UserInfo stub |
-| OIDC Login | `OidcUser` | `mockOidcLogin()` | ID Token validation, state/nonce và mapping thật |
-| Bearer JWT Resource Server | `Jwt` qua `JwtAuthenticationToken` | `mockJwt()` | JWT ký thật, `ReactiveJwtDecoder` và JWKS thật/stub |
+| OIDC Login | `OidcUser` | `mockOidcLogin()` | Real ID Token validation, state/nonce, and mapping |
+| Bearer JWT Resource Server | `Jwt` via `JwtAuthenticationToken` | `mockJwt()` | Real signed JWT, `ReactiveJwtDecoder`, and real/stubbed JWKS |
 
-Trong service:
+In the service:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_invoices:read')")
@@ -621,70 +621,70 @@ public Mono<Invoice> readOwnedInvoice(String id) {
 }
 ```
 
-`@WithMockUser(authorities = "SCOPE_invoices:read")` giúp xác nhận quyền này được thực thi. Nhưng test không chạy `JwtGrantedAuthoritiesConverter` hay logic ánh xạ scope từ token thật. Nếu ứng dụng ánh xạ scope JWT thành `SCOPE_invoices:read`, cần test riêng converter với claim thực tế hoặc request có token thật.
+`@WithMockUser(authorities = "SCOPE_invoices:read")` helps confirm this permission is enforced. However, the test does not execute `JwtGrantedAuthoritiesConverter` or scope-mapping logic from real tokens. If the application maps JWT scopes into `SCOPE_invoices:read`, test the converter separately with real claims or a request carrying a real token.
 
-Nếu biểu thức method security truy cập principal theo kiểu cụ thể, chẳng hạn `principal.claims['tenant_id']` trên JWT hoặc một custom OIDC principal, test dùng `@WithMockUser` có thể thất bại do kiểu dữ liệu khác. Hãy cung cấp principal phù hợp bằng `mockJwt()`, `mockOidcLogin()` hoặc custom authentication; kiểm tra cả allowed/denied với dữ liệu claim hợp lệ và bất hợp lệ.
+If a method security expression accesses principal-specific fields, such as `principal.claims['tenant_id']` on a JWT or a custom OIDC principal, `@WithMockUser` tests can fail due to mismatched principal types. Supply the matching principal via `mockJwt()`, `mockOidcLogin()`, or custom authentication; test both allowed and denied cases with valid and invalid claim values.
 
-## 10. Test slice có thể làm mất method interceptor
+## 10. Slice Tests Can Drop Method Interceptors
 
-`@WebFluxTest(InvoiceController.class)` chỉ nạp một phần application context. Nếu service được mock bằng `@MockitoBean InvoiceService`, lời gọi đến service sẽ trả kết quả mock và **không đi qua `@PreAuthorize` của implementation thật**. Test có thể xanh mà không chứng minh phương thức được bảo vệ.
+`@WebFluxTest(InvoiceController.class)` loads only a slice of the application context. If the service is mocked via `@MockitoBean InvoiceService`, calls to the service return mock outputs and **skip `@PreAuthorize` on the real implementation**. Tests can turn green without proving the method is protected.
 
-Để test method security trong HTTP request:
+To test method security inside an HTTP request:
 
-1. Nạp `InvoiceService` thật như Spring bean và bật `@EnableReactiveMethodSecurity`.
-2. Mock `InvoiceGateway` hoặc phụ thuộc ngoài, không mock chính service đang chứa annotation.
-3. Dùng WebTestClient bind vào context có `SecurityWebFilterChain` thật.
-4. Viết cả ca có scope/role cho phép và thiếu scope/role bị từ chối.
-5. Assert không có side effect khi bị chặn; với post-authorization, hiểu rằng truy vấn có thể đã chạy.
+1. Load the real `InvoiceService` as a Spring bean and enable `@EnableReactiveMethodSecurity`.
+2. Mock `InvoiceGateway` or external dependencies, never the annotated service itself.
+3. Use WebTestClient bound to a context with the real `SecurityWebFilterChain`.
+4. Write both allowed-scope/role cases and denied missing-scope/role cases.
+5. Assert no side effects when blocked; for post-authorization, understand the read query may already have run.
 
-Nếu dùng full `@SpringBootTest`, hạ tầng dễ giống runtime hơn nhưng test nặng hơn. Nếu dùng slice, phải import đúng cấu hình reactive method security và bean service cần test. Chỉ thấy HTTP `403` chưa đủ: có thể chính HTTP matcher hoặc CSRF đang chặn trước method.
+Full `@SpringBootTest` mirrors runtime infrastructure more closely at a higher test cost. When using slices, explicitly import the reactive method security configuration and target service bean. Seeing HTTP `403` alone is not enough: an HTTP matcher or CSRF check might have blocked the request before the method ran.
 
-### 10.1. Self-invocation và các phép gọi ngoài Spring bean
+### 10.1. Self-Invocation and Calls Outside Spring Beans
 
-Method security thường dựa trên interceptor quanh method call tới bean được Spring quản lý. Khi một method trong cùng class gọi method được bảo vệ bằng `this.someSecuredMethod()`, lời gọi có thể không đi qua interceptor; tạo service bằng `new InvoiceService(...)` cũng không tự áp dụng annotation.
+Method security typically relies on interceptors wrapping calls to Spring-managed beans. When one method in the same class invokes a protected method via `this.someSecuredMethod()`, the call can bypass the interceptor; creating the service with `new InvoiceService(...)` also skips annotation enforcement.
 
-Để kiểm chứng, viết test gọi **bean inject từ Spring**. Nếu cần bảo vệ lời gọi nội bộ, cân nhắc tách method sang bean khác hoặc thiết kế một authorization check rõ ràng trước thao tác. Không thử “sửa” bằng cách tăng số lượng `@WithMockUser` trong test.
+To verify protection, write tests calling the **Spring-injected bean**. If internal calls need protection, move the method to another bean or implement an explicit authorization check before the operation. Never try to "fix" failures by piling on more `@WithMockUser` annotations in tests.
 
-## 11. Các lỗi thường gặp khi chuyển từ Servlet sang Reactive
+## 11. Common Mistakes When Moving from Servlet to Reactive
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `@PreAuthorize` không chặn dù service có annotation | Chưa bật `@EnableReactiveMethodSecurity`, gọi trực tiếp instance hoặc tự gọi nội bộ | Kiểm tra cấu hình, Spring bean và cách gọi |
-| Test chỉ gọi method, không thấy exception | Publisher chưa được subscribe | Dùng `StepVerifier` hoặc HTTP test chờ response |
-| `@WithMockUser` có trên JUnit nhưng service không thấy user | Thiếu Spring TestContext/Reactor Context integration | Kiểm tra listener, subscription và test framework |
-| Code reactive đọc user sai hoặc rỗng | Đọc ThreadLocal `SecurityContextHolder` thay vì Reactor Context | Dùng `ReactiveSecurityContextHolder` hoặc handler argument |
-| Tại sao có scope mà vẫn `403`? | `hasRole` yêu cầu `ROLE_...`, còn scope thường là `SCOPE_...` | Assert chính xác authorities và biểu thức |
-| Test POST thiếu role trả `403` nhưng annotation không chạy | CSRF chặn request trước method | Gửi CSRF hợp lệ khi kiểm tra role |
-| Test trả `200` dù thiếu quyền method | Slice mock luôn service, thiếu reactive method security | Dùng service thật và mock repository/client phía sau |
-| `@PostAuthorize` báo lỗi sau khi đã truy vấn | Post-authorization kiểm tra kết quả sau khi lấy dữ liệu | Không dùng nó để chặn side effect; chuyển điều kiện quan trọng sang pre-check |
-| `Flux` bị lọc sai kỳ vọng | Dùng suy luận từ `@PostFilter` trên `List` | Kiểm tra hỗ trợ/semantics của phiên bản; test từng emission |
-| Test với `@WithUserDetails` không chạy | Chỉ có `ReactiveUserDetailsService`, nhưng annotation mong `UserDetailsService` imperative | Tạo mock/custom security context hoặc test login thật |
-| `MockMvc` test pass nhưng WebFlux không được bảo vệ | Dùng hạ tầng Servlet cho ứng dụng Reactive | Dùng WebTestClient + `springSecurity()` và correct chain |
-| JWT/OIDC test xanh nhưng token thật sai chữ ký | Test dùng `mockJwt()` hoặc `@WithMockUser` | Thêm test token ký thật + decoder/callback |
-| Đổi scheduler làm mất identity ở tác vụ ngoài | Tự tạo subscription/executor ngoài pipeline | Truyền context đúng hoặc compose vào cùng publisher |
+| `@PreAuthorize` does not block despite annotation on service | Missing `@EnableReactiveMethodSecurity`, raw instance call, or self-invocation | Check configuration, Spring bean, and call path |
+| Test only calls method, sees no exception | Publisher was never subscribed to | Use `StepVerifier` or HTTP tests awaiting response |
+| `@WithMockUser` on JUnit test yet service sees no user | Missing Spring TestContext/Reactor Context integration | Check listeners, subscriptions, and test framework |
+| Reactive code reads wrong or empty user | Reading ThreadLocal `SecurityContextHolder` instead of Reactor Context | Use `ReactiveSecurityContextHolder` or handler arguments |
+| Why `403` even with scope? | `hasRole` expects `ROLE_...`, whereas scopes are usually `SCOPE_...` | Assert exact authorities and expressions |
+| POST test missing role gets `403` yet annotation never ran | CSRF blocked the request before the method | Supply valid CSRF when testing roles |
+| Test returns `200` despite missing method permission | Slice mocked the service itself, or missing reactive method security | Use real service and mock downstream repositories/clients |
+| `@PostAuthorize` fails after query ran | Post-authorization inspects results after data retrieval | Do not use it to block side effects; move critical checks to pre-checks |
+| `Flux` filtered unexpectedly | Reasoning from `@PostFilter` on `List` | Check version support/semantics; test individual emissions |
+| `@WithUserDetails` test fails to run | Only `ReactiveUserDetailsService` exists while annotation expects imperative `UserDetailsService` | Build mock/custom security context or test real login |
+| `MockMvc` test passes yet WebFlux is unprotected | Used Servlet infrastructure on a Reactive app | Use WebTestClient + `springSecurity()` and the right chain |
+| JWT/OIDC test passes yet real tokens with invalid signatures slip through | Test used `mockJwt()` or `@WithMockUser` | Add tests with real signed tokens + decoder/callback |
+| Scheduler switch loses identity in external task | Spawned subscription/executor outside pipeline | Propagate context explicitly or compose into the same publisher |
 
-Khi phân tích lỗi, có thể bật DEBUG cho `org.springframework.security` trong môi trường test, quan sát WebFilter, method authorization và loại principal. Tránh ghi raw JWT, cookie phiên, mật khẩu hoặc dữ liệu nhạy cảm vào CI logs.
+When debugging failures, you can enable DEBUG logging for `org.springframework.security` in test environments to inspect WebFilters, method authorization, and principal types. Avoid logging raw JWTs, session cookies, passwords, or sensitive data in CI logs.
 
-## 12. Bài thực hành và tiêu chí đạt
+## 12. Practice Exercise and Completion Criteria
 
-Xây một ứng dụng WebFlux dùng `InvoiceService` ở mục 4, bảo vệ bằng `@EnableReactiveMethodSecurity` và HTTP Basic/JWT tùy thiết kế. Thực hiện bài test theo các bước:
+Build a WebFlux application using `InvoiceService` from Section 4, protected by `@EnableReactiveMethodSecurity` and HTTP Basic/JWT per design. Complete the test suite step by step:
 
-1. Viết `StepVerifier` cho người dùng có `SCOPE_invoices:read` và đúng owner: nhận hóa đơn và hoàn thành.
-2. Với người dùng thiếu scope: nhận `AccessDeniedException` và xác minh `InvoiceGateway` không bị gọi.
-3. Với người dùng có scope nhưng sai owner: test `@PostAuthorize` trả lỗi và giải thích vì sao truy vấn đã có thể thực hiện.
-4. Với thao tác `reconcile`, kiểm tra `ROLE_ACCOUNTANT` được phép còn `ROLE_VIEWER` bị từ chối trước side effect.
-5. Lặp lại các tình huống quan trọng qua `WebTestClient` và `SecurityWebFilterChain`: có `200`, `401` hoặc redirect theo entry point, `403` do method, và POST có/không có CSRF.
-6. Dùng `@WithMockUser` trên `StepVerifier` và `mockUser()` trên WebTestClient; giải thích dữ liệu authentication đến từ đâu.
-7. Tạo một test slice cố ý mock `InvoiceService`, quan sát annotation không còn được kiểm chứng; sửa bằng cách giữ bean service thật và mock gateway.
-8. Thêm một ca `mockJwt()` và một ca JWT Bearer thật để nhận diện đâu là kiểm thử authorization, đâu là xác thực token qua decoder.
-9. Kiểm tra `@PreFilter`/`@PostFilter` hoặc các annotation bổ sung trước khi áp dụng cho `Flux` bằng một test nhiều phần tử và tài liệu phiên bản dự án.
+1. Write `StepVerifier` for a user with `SCOPE_invoices:read` and matching owner: receives invoice and completes.
+2. For a user missing the scope: receives `AccessDeniedException` and verifies `InvoiceGateway` was not invoked.
+3. For a user with the scope but wrong owner: test `@PostAuthorize` errors and explain why the query could still have executed.
+4. For `reconcile`, verify `ROLE_ACCOUNTANT` is allowed while `ROLE_VIEWER` is denied before side effects.
+5. Repeat key scenarios via `WebTestClient` and `SecurityWebFilterChain`: verify `200`, `401` or entry-point redirect, `403` from method security, and POST with/without CSRF.
+6. Use `@WithMockUser` on `StepVerifier` and `mockUser()` on WebTestClient; explain where authentication data comes from.
+7. Create a slice test intentionally mocking `InvoiceService` to observe annotations going untested; fix it by keeping the real service bean and mocking the gateway.
+8. Add one `mockJwt()` case and one real Bearer JWT case to distinguish authorization testing from token verification via decoder.
+9. Verify `@PreFilter`/`@PostFilter` or additional annotations before applying them to `Flux` using a multi-element test and your project's version documentation.
 
-Một bài làm đạt khi:
+A solution passes when:
 
-- Dùng đúng `@EnableReactiveMethodSecurity` và Spring bean được quản lý cho các method trả publisher.
-- Hiểu `SecurityContext` trong Reactor subscription, không ngầm dùng ThreadLocal Servlet.
-- Quan sát được lỗi và thành công qua `StepVerifier` hoặc WebTestClient, không dừng ở việc tạo `Mono`.
-- Tách được HTTP filter, CSRF, method authorization và authentication thực; các ca bị từ chối không gây side effect ngoài ý muốn.
-- Biết giới hạn của `@WithMockUser`, `@WithUserDetails`, `@PreFilter`/`@PostFilter` và các principal JWT/OAuth2/OIDC khi làm việc với WebFlux.
+- It uses `@EnableReactiveMethodSecurity` properly and Spring-managed beans for publisher-returning methods.
+- It understands `SecurityContext` inside Reactor subscriptions, without implicitly relying on Servlet ThreadLocal.
+- It observes both errors and successes via `StepVerifier` or WebTestClient, never stopping at `Mono` creation.
+- It separates HTTP filters, CSRF, method authorization, and real authentication; denied cases cause no unintended side effects.
+- It recognizes the limits of `@WithMockUser`, `@WithUserDetails`, `@PreFilter`/`@PostFilter`, and JWT/OAuth2/OIDC principals when working with WebFlux.
 
-**Ghi nhớ:** Giữ nguyên tên `@PreAuthorize` không có nghĩa giữ nguyên toàn bộ hành vi Servlet. Trong WebFlux, cần **Reactive method security đúng phiên bản**, **Reactor Context đúng subscription**, **bean/interceptor thật** và **bài test subscribe publisher**. Chỉ khi đó mới có bằng chứng rằng phương thức Reactive được bảo vệ như chính sách yêu cầu.
+**Key takeaway:** Keeping the `@PreAuthorize` name does not mean keeping all Servlet behavior. In WebFlux, you need **version-appropriate Reactive method security**, **per-subscription Reactor Context**, **real beans/interceptors**, and **tests that subscribe to publishers**. Only then do you have proof that Reactive methods are protected as policy demands.

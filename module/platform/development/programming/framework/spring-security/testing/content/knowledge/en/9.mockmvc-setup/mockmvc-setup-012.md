@@ -1,45 +1,45 @@
-# Xác minh một request thực sự đi qua chuỗi bảo mật mong đợi
+# Verifying That a Request Actually Traverses the Expected Security Chain
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong mô-đun **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này tập trung vào **Spring MVC với MockMvc**: xác minh một request được `FilterChainProxy` chuyển vào đúng `SecurityFilterChain` mà ứng dụng dự kiến.
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson focuses on **Spring MVC with MockMvc**: verifying that `FilterChainProxy` routes a request into the exact `SecurityFilterChain` the application intends.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `FilterChainProxy` chọn chuỗi bảo mật đầu tiên khớp request.
-2. Phân biệt `securityMatcher(...)` với `authorizeHttpRequests().requestMatchers(...)`.
-3. Thiết kế test có nhiều `SecurityFilterChain` với các policy khác nhau để phát hiện chọn nhầm chuỗi.
-4. Xác minh cả request được phép, bị từ chối và request không khớp chuỗi nào.
-5. Dùng response marker hoặc log `FilterChainProxy` để chẩn đoán chain được chọn.
-6. Tránh kết luận sai chỉ dựa trên việc bean `SecurityFilterChain` tồn tại hoặc một request trả 200.
+1. Explain how `FilterChainProxy` selects the first security chain matching a request.
+2. Distinguish `securityMatcher(...)` from `authorizeHttpRequests().requestMatchers(...)`.
+3. Design tests with multiple `SecurityFilterChain`s having distinct policies to detect misrouted chains.
+4. Verify allowed requests, denied requests, and requests matching no chain.
+5. Use response markers or `FilterChainProxy` logs to diagnose which chain was chosen.
+6. Avoid drawing wrong conclusions solely from a `SecurityFilterChain` bean existing or a request returning 200.
 
-## 1. Một request chỉ đi qua chuỗi đầu tiên khớp
+## 1. A Request Only Traverses the First Matching Chain
 
-Ứng dụng Servlet có thể khai báo nhiều bean `SecurityFilterChain`, ví dụ một chuỗi cho API quản trị, một chuỗi cho API thông thường và một chuỗi fallback. `FilterChainProxy` nhận request rồi kiểm tra từng chuỗi theo thứ tự ưu tiên. Nó chọn **chuỗi đầu tiên có matcher khớp** và thực thi các filter trong chuỗi đó.
+A Servlet application may declare multiple `SecurityFilterChain` beans, such as one chain for admin APIs, one for regular APIs, and one fallback chain. `FilterChainProxy` receives a request and checks each chain in priority order. It selects **the first chain whose matcher matches** and runs the filters in that chain.
 
 ~~~mermaid
 flowchart TD
     A["MockMvc request"] --> B["FilterChainProxy"]
-    B --> C{"adminChain khớp?"}
-    C -->|Có| D["Chạy adminChain"]
-    C -->|Không| E{"apiChain khớp?"}
-    E -->|Có| F["Chạy apiChain"]
-    E -->|Không| G{"fallbackChain khớp?"}
-    G -->|Có| H["Chạy fallbackChain"]
-    G -->|Không| I["Không có SecurityFilterChain<br/>được áp dụng"]
+    B --> C{"Does adminChain match?"}
+    C -->|Yes| D["Run adminChain"]
+    C -->|No| E{"Does apiChain match?"}
+    E -->|Yes| F["Run apiChain"]
+    E -->|No| G{"Does fallbackChain match?"}
+    G -->|Yes| H["Run fallbackChain"]
+    G -->|No| I["No SecurityFilterChain<br/>is applied"]
     D --> J["Authentication / Authorization / CSRF"]
     F --> J
     H --> J
 ~~~
 
-Hai khái niệm matcher cần phân biệt:
+Two matcher concepts to distinguish:
 
-| API | Phạm vi | Câu hỏi được trả lời |
+| API | Scope | Question answered |
 | --- | --- | --- |
-| `http.securityMatcher(...)` | Chọn toàn bộ `SecurityFilterChain` | Request có thuộc chuỗi này không? |
-| `authorizeHttpRequests(...).requestMatchers(...)` | Chọn luật authorization bên trong chuỗi đã chọn | Request này được phép cho ai? |
+| `http.securityMatcher(...)` | Selects the entire `SecurityFilterChain` | Does the request belong to this chain? |
+| `authorizeHttpRequests(...).requestMatchers(...)` | Selects authorization rules inside the chosen chain | Who is allowed for this request? |
 
-Ví dụ:
+Example:
 
 ~~~java
 http
@@ -49,21 +49,21 @@ http
     );
 ~~~
 
-Chuỗi này chỉ áp dụng cho đường dẫn `/api/admin/**`. Trong phạm vi đó, mọi request phải có role `ADMIN`. Một request `/api/public` không được xét bởi chuỗi này; `FilterChainProxy` tiếp tục kiểm tra chuỗi tiếp theo.
+This chain applies only to `/api/admin/**` paths. Within that scope, every request must have role `ADMIN`. A `/api/public` request is not evaluated by this chain; `FilterChainProxy` continues checking the next chain.
 
-Nếu không có chuỗi nào khớp, request có thể đi tiếp mà không qua các security filters trong một `SecurityFilterChain`. Vì vậy, ứng dụng thường cần một **fallback chain** để xác định chính sách cho những URL còn lại.
+If no chain matches, the request can proceed without passing through the security filters of any `SecurityFilterChain`. Therefore, applications usually need a **fallback chain** to define policy for remaining URLs.
 
-## 2. Ví dụ ứng dụng có ba SecurityFilterChain
+## 2. Example Application with Three SecurityFilterChains
 
-Ta chia request thành ba vùng:
+We partition requests into three zones:
 
-- `/api/admin/**`: chỉ role `ADMIN`.
-- `/api/**`: endpoint public được phép ẩn danh; các endpoint khác cần đăng nhập.
-- Các URL còn lại: từ chối mặc định.
+- `/api/admin/**`: `ADMIN` role only.
+- `/api/**`: public endpoint allows anonymous access; other endpoints require login.
+- Remaining URLs: denied by default.
 
-### 2.1. Security configuration
+### 2.1. Security Configuration
 
-Tệp `src/main/java/example/SecurityConfiguration.java`:
+File `src/main/java/example/SecurityConfiguration.java`:
 
 ~~~java
 package example;
@@ -115,13 +115,13 @@ public class SecurityConfiguration {
 }
 ~~~
 
-Các chuỗi được kiểm tra theo `@Order`. `adminChain` phải đứng trước `apiChain` vì đường dẫn admin cũng nằm trong `/api/**`. Nếu đảo thứ tự, request quản trị có thể khớp `apiChain` trước, và `adminChain` không bao giờ được chọn cho request đó.
+Chains are checked according to `@Order`. `adminChain` must precede `apiChain` because admin paths also fall under `/api/**`. If the order were reversed, admin requests would match `apiChain` first, and `adminChain` would never be selected for those requests.
 
-`fallbackChain` không khai báo `securityMatcher` nên là chuỗi bắt mọi request còn lại. Quy tắc `denyAll()` khiến các URL ngoài hai vùng API không vô tình được phép truy cập. Trong ví dụ, `httpBasic` giúp minh họa phản hồi khi có/không có authentication; fallback vẫn từ chối cả người dùng đã xác thực.
+`fallbackChain` declares no `securityMatcher`, making it the catch-all chain for remaining requests. The `denyAll()` rule prevents URLs outside the two API zones from accidentally being accessible. In the example, `httpBasic` illustrates responses with/without authentication; the fallback still denies even authenticated users.
 
-### 2.2. Controller mẫu
+### 2.2. Sample Controller
 
-Tệp `src/main/java/example/ApiController.java`:
+File `src/main/java/example/ApiController.java`:
 
 ~~~java
 package example;
@@ -153,13 +153,13 @@ public class ApiController {
 }
 ~~~
 
-Controller không tự kiểm tra role. Những luật URL được đặt ở security chain để test có thể quan sát rõ sự khác biệt giữa các chuỗi.
+The controller does not check roles itself. URL rules reside in the security chains so tests can clearly observe differences among chains.
 
-## 3. Dùng hành vi khác nhau để phát hiện chọn nhầm chain
+## 3. Using Distinct Behaviors to Detect Selecting the Wrong Chain
 
-Các chain ở ví dụ trên có policy đủ khác biệt để phân biệt:
+The chains in the example above have sufficiently distinct policies to tell them apart:
 
-| Request | Chain mong đợi | Danh tính | Kết quả |
+| Request | Expected chain | Identity | Result |
 | --- | --- | --- | --- |
 | `GET /api/public` | `apiChain` | Anonymous | 200 |
 | `GET /api/profile` | `apiChain` | Anonymous | 401 |
@@ -169,16 +169,16 @@ Các chain ở ví dụ trên có policy đủ khác biệt để phân biệt:
 | `GET /api/admin/reports` | `adminChain` | ADMIN | 200 |
 | `GET /ops/health` | `fallbackChain` | USER | 403 |
 
-Điểm phân biệt quan trọng là request `/api/admin/reports` với `VIEWER`:
+The key discriminator is `/api/admin/reports` with `VIEWER`:
 
-- Nếu `adminChain` được chọn, người dùng VIEWER bị 403 vì thiếu `ROLE_ADMIN`.
-- Nếu `apiChain` được chọn, VIEWER đã xác thực sẽ được phép qua luật `anyRequest().authenticated()` và có thể nhận 200.
+- If `adminChain` is selected, the VIEWER user gets 403 for lacking `ROLE_ADMIN`.
+- If `apiChain` is selected, an authenticated VIEWER is allowed by `anyRequest().authenticated()` and may receive 200.
 
-Vì vậy, ca VIEWER giúp phát hiện việc `apiChain` đứng trước `adminChain`. Chỉ kiểm tra ADMIN nhận 200 sẽ không phát hiện lỗi thứ tự, vì cả hai chain đều có thể cho ADMIN đi qua.
+Thus, the VIEWER case catches `apiChain` sitting ahead of `adminChain`. Checking only that ADMIN gets 200 would miss the ordering bug, because both chains would let ADMIN through.
 
-## 4. Bộ kiểm thử MockMvc cho các chuỗi
+## 4. MockMvc Test Suite for the Chains
 
-Tệp `src/test/java/example/SecurityChainSelectionTest.java`:
+File `src/test/java/example/SecurityChainSelectionTest.java`:
 
 ~~~java
 package example;
@@ -250,40 +250,40 @@ class SecurityChainSelectionTest {
 }
 ~~~
 
-`@AutoConfigureMockMvc` giữ filters được đăng ký trong context theo mặc định. `@WithMockUser` tạo authentication giả lập cho các test authorization; nó không kiểm tra mật khẩu hoặc quy trình đăng nhập.
+`@AutoConfigureMockMvc` keeps context-registered filters enabled by default. `@WithMockUser` creates mocked authentication for authorization tests; it does not check passwords or the login workflow.
 
-Các status 401/403 trong bảng dựa trên HTTP Basic và anonymous authentication mặc định. Nếu ứng dụng dùng form login hoặc entry point tùy chỉnh, anonymous có thể nhận 302 hoặc status khác. Hãy giữ nguyên contract thực tế của ứng dụng khi viết assertion.
+The 401/403 statuses in the table are based on HTTP Basic and default anonymous authentication. If the application uses form login or a custom entry point, anonymous requests may receive 302 or another status. Preserve the application's actual contract when writing assertions.
 
-## 5. Vì sao chỉ nhìn status đôi khi chưa đủ?
+## 5. Why Looking Only at Status Codes Is Sometimes Not Enough
 
-Một test status có thể chứng minh policy khác biệt đã được áp dụng, nhưng không phải lúc nào cũng xác định chính xác tên chain:
+A status test can prove that a differing policy took effect, yet does not always pinpoint the exact chain name:
 
-- Hai chain có thể tình cờ khai báo cùng policy, khiến cùng request trả cùng status.
-- Một endpoint có thể bị chặn bởi method security hoặc logic trong controller/service trước khi kết quả phản ánh URL policy bạn định kiểm tra.
-- Request có thể đi qua `FilterChainProxy` nhưng không có `SecurityFilterChain` nào khớp.
-- Một custom filter có thể từ chối request trước khi tới `AuthorizationFilter`.
+- Two chains might coincidentally declare the same policy, making the same request return the same status.
+- An endpoint might be blocked by method security or controller/service logic before results reflect the URL policy you intended to test.
+- A request might enter `FilterChainProxy` yet match no `SecurityFilterChain`.
+- A custom filter might reject the request before reaching `AuthorizationFilter`.
 
-Khi cần bằng chứng rõ hơn, có thể kết hợp ba cách:
+When clearer evidence is required, combine three approaches:
 
-1. Thiết kế policy của từng chain đủ khác nhau để test một role phân biệt được chain.
-2. Bật log `FilterChainProxy` để quan sát matcher và chain được chọn.
-3. Trong môi trường test, thêm một response marker riêng cho từng chain để assertion trực tiếp chain đã được chọn.
+1. Design each chain's policy to be distinct enough that a role test differentiates chains.
+2. Enable `FilterChainProxy` logging to observe matchers and selected chains.
+3. In the test environment, add a dedicated response marker per chain to assert directly on the selected chain.
 
-### 5.1. Dùng log FilterChainProxy
+### 5.1. Using FilterChainProxy Logs
 
-Trong cấu hình test:
+In test configuration:
 
 ~~~properties
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
 ~~~
 
-Log giúp quan sát `FilterChainProxy` nhận request, các `SecurityFilterChain` được xét và những filter tham gia xử lý. Nội dung log có thể thay đổi theo phiên bản Spring Security; hãy dùng nó để chẩn đoán, không nên assert nguyên văn log trong test.
+Logs help observe `FilterChainProxy` receiving the request, which `SecurityFilterChain`s are evaluated, and which filters participate in handling. Exact log text may change across Spring Security versions; use it for diagnosis rather than asserting verbatim log output in tests.
 
-Nếu không thấy `FilterChainProxy` nhận request, hãy kiểm tra cách dựng MockMvc và đăng ký filter. Nếu proxy có nhận request nhưng không chọn chain nào, kiểm tra `securityMatcher` và fallback. Nếu chain đúng được chọn nhưng status sai, kiểm tra rule authorization, authentication và CSRF.
+If `FilterChainProxy` is not seen receiving requests, inspect MockMvc setup and filter registration. If the proxy receives requests yet picks no chain, check `securityMatcher` and fallbacks. If the right chain is chosen yet the status is wrong, check authorization rules, authentication, and CSRF.
 
-### 5.2. Thêm response marker cho từng chain trong môi trường test
+### 5.2. Adding a Response Marker per Chain in the Test Environment
 
-Khi cần xác nhận trực tiếp chain đã chạy, có thể thêm một filter chẩn đoán vào từng chain trong cấu hình **test profile**. Filter đặt response header trước khi các filter sau xử lý:
+When you need direct confirmation of which chain executed, you can add a diagnostic filter to each chain in **test profile** configuration. The filter sets a response header before downstream filters run:
 
 ~~~java
 package example;
@@ -313,9 +313,9 @@ class ChainMarkerFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Gắn marker vào từng chain, trước `SecurityContextHolderFilter`:
+Attach the marker to each chain before `SecurityContextHolderFilter`:
 
-Đoạn cấu hình cần import `org.springframework.security.web.context.SecurityContextHolderFilter`.
+The configuration snippet requires importing `org.springframework.security.web.context.SecurityContextHolderFilter`.
 
 ~~~java
 return http
@@ -329,9 +329,9 @@ return http
     .build();
 ~~~
 
-Tương tự, `apiChain` dùng marker `"api"` và `fallbackChain` dùng marker `"fallback"`. Giữ nguyên các `securityMatcher` và authorization rules cần kiểm tra. Chỉ bật marker trong test profile hoặc cấu hình chẩn đoán; không để header nội bộ này lộ ra ngoài production nếu không có lý do.
+Similarly, `apiChain` uses marker `"api"` and `fallbackChain` uses marker `"fallback"`. Keep the `securityMatcher` and authorization rules under test unchanged. Only enable the marker in a test profile or diagnostic setup; do not expose this internal header in production without reason.
 
-Sau đó test có thể xác nhận cả chain và kết quả:
+Tests can then assert both the chain and the outcome:
 
 ~~~java
 mockMvc.perform(get("/api/admin/reports"))
@@ -348,13 +348,13 @@ mockMvc.perform(get("/ops/health")
     .andExpect(header().string("X-Test-Security-Chain", "fallback"));
 ~~~
 
-Ví dụ này cần static imports `get`, `status`, `header` và request post-processor `user`. Marker được đặt trước security context filter nên header được ghi trước khi authorization có thể từ chối request; nó giúp nhận biết chuỗi đã được vào, kể cả khi response cuối là 401/403.
+This example requires static imports `get`, `status`, `header`, and the `user` request post-processor. The marker is placed ahead of the security context filter so the header is written before authorization can deny the request; this identifies which chain was entered even when the final response is 401/403.
 
-Đây là instrumentation cho test, không phải thành phần bảo mật. Nếu tạo một test-only copy của security configuration, hãy nhớ rằng test đó chứng minh matcher/rule của bản copy. Để kiểm tra đúng cấu hình ứng dụng, hãy tích hợp marker qua test profile vào chính các chain đang được ứng dụng sử dụng, hoặc dựa trên log và policy-discriminating tests.
+This is test instrumentation, not a security component. If creating a test-only copy of security configuration, keep in mind that the test proves the copy's matchers/rules. To test the real application configuration, integrate the marker via a test profile into the exact chains used by the application, or rely on logs and policy-discriminating tests.
 
-## 6. Kiểm tra matcher và thứ tự khi có nhiều chain
+## 6. Checking Matchers and Order with Multiple Chains
 
-Một lỗi thường gặp là khai báo chuỗi tổng quát trước chuỗi chuyên biệt:
+A frequent mistake is declaring a general chain before a specialized chain:
 
 ~~~java
 @Bean
@@ -378,25 +378,25 @@ SecurityFilterChain adminChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Với thứ tự này, `/api/admin/reports` khớp `apiChain` trước; `adminChain` không được xét nữa. Người dùng VIEWER đã xác thực có thể được phép bởi `anyRequest().authenticated()`, mặc dù ý định là chỉ ADMIN được vào.
+With this order, `/api/admin/reports` matches `apiChain` first; `adminChain` is never evaluated. An authenticated VIEWER user can be permitted by `anyRequest().authenticated()`, even though the intent was ADMIN-only access.
 
-Sửa bằng cách đặt `@Order(1)` trên method `@Bean adminChain(...)` và `@Order(2)` trên method `@Bean apiChain(...)`. Đặt annotation trên đúng method của từng chain, không đặt hai annotation trên cùng một method.
+Fix it by placing `@Order(1)` on `@Bean adminChain(...)` and `@Order(2)` on `@Bean apiChain(...)`. Put the annotation on each chain's own method, never two annotations on the same method.
 
-### Checklist cho mỗi request
+### Checklist for Each Request
 
-1. URL và HTTP method của request là gì?
-2. Những `SecurityFilterChain` nào có `securityMatcher` phù hợp?
-3. Chain nào có `@Order` cao nhất (số nhỏ hơn) trong các chain khớp?
-4. Có fallback chain cho URL ngoài vùng matcher không?
-5. Rule `requestMatchers` bên trong chain được chọn cho phép role/authority nào?
-6. Test đã có cả một danh tính thiếu quyền và một danh tính đủ quyền chưa?
-7. Nếu status không phân biệt được chain, log hoặc marker nào xác nhận chain thực tế?
+1. What are the request's URL and HTTP method?
+2. Which `SecurityFilterChain`s have matching `securityMatcher`s?
+3. Which chain has the highest priority `@Order` (lowest number) among matching chains?
+4. Is there a fallback chain for URLs outside matcher regions?
+5. Which roles/authorities do `requestMatchers` rules inside the chosen chain permit?
+6. Does the test include both an insufficient-role identity and an authorized identity?
+7. If status codes cannot distinguish chains, which log or marker confirms the actual chain?
 
-## 7. Request không khớp chuỗi nào
+## 7. Requests Matching No Chain
 
-`FilterChainProxy` có thể được gọi nhưng không có `SecurityFilterChain` nào khớp request. Khi đó, proxy không thực thi filter list của một chuỗi bảo mật cho request đó. Đây là lý do fallback chain quan trọng.
+`FilterChainProxy` can be invoked yet find no `SecurityFilterChain` matching the request. When that happens, the proxy does not run any security chain's filter list for that request. That is why a fallback chain is important.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Bean
@@ -410,9 +410,9 @@ SecurityFilterChain apiChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Nếu chỉ có chain này, `GET /ops/health` không thuộc `/api/**`. Đừng giả định `anyRequest().authenticated()` trong chain đó bảo vệ toàn bộ ứng dụng; nó chỉ áp dụng cho request đã khớp `securityMatcher` của chain.
+If only this chain exists, `GET /ops/health` falls outside `/api/**`. Do not assume `anyRequest().authenticated()` inside that chain protects the whole application; it only applies to requests that already matched the chain's `securityMatcher`.
 
-Thêm fallback:
+Add a fallback:
 
 ~~~java
 @Bean
@@ -425,35 +425,35 @@ SecurityFilterChain fallbackChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Fallback giúp chính sách ngoài API trở nên rõ ràng. Nếu ứng dụng có trang web riêng, health endpoint hoặc static resources cần chính sách khác, hãy định nghĩa chain/rule tương ứng thay vì để chúng rơi vào một vùng không được bảo vệ ngoài ý muốn.
+The fallback makes policy outside the API explicit. If the application has dedicated web pages, health endpoints, or static resources requiring different policies, define appropriate chains/rules instead of letting them fall into an unintentionally unprotected zone.
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| VIEWER truy cập admin thành công | Chain tổng quát khớp trước chain admin | Sắp xếp `@Order` để chain chuyên biệt đứng trước |
-| Admin nhận 401 dù có `@WithMockUser` | MockMvc chưa tích hợp Spring Security hoặc test dùng sai instance | Dùng Boot auto-config có filters hoặc `.apply(springSecurity())` |
-| Request ngoài `/api/**` không bị chặn | Không có fallback chain | Thêm chain fallback hoặc policy rõ ràng cho vùng đó |
-| Hai chain cùng trả 200 cho test ADMIN | Policy không đủ khác biệt để nhận diện chain | Thêm test VIEWER hoặc marker/log |
-| Proxy có chạy nhưng không thấy security filter | Không có chain nào khớp request | Kiểm tra `securityMatcher` |
-| Chain đúng nhưng 403 | Role/authority sai, CSRF hoặc rule bên trong chain từ chối | Kiểm tra authority, method và CSRF |
-| Test marker header không xuất hiện khi 401 | Marker được đặt sau filter đã từ chối request, hoặc request không vào chain đó | Đặt marker sớm hơn trong chain và xem TRACE log |
-| Test profile cho kết quả khác production | Test-only chain không giống cấu hình thật | Dùng cùng chain/configuration và chỉ bổ sung instrumentation |
+| VIEWER accesses admin successfully | General chain matched before admin chain | Order `@Order` so specialized chains come first |
+| Admin gets 401 despite `@WithMockUser` | MockMvc lacks Spring Security integration or test uses wrong instance | Use Boot auto-config with filters or `.apply(springSecurity())` |
+| Requests outside `/api/**` are unblocked | No fallback chain | Add a fallback chain or explicit policy for that zone |
+| Two chains both return 200 for ADMIN tests | Policies are not distinct enough to identify the chain | Add VIEWER tests or markers/logs |
+| Proxy runs yet no security filters appear | No chain matches the request | Check `securityMatcher` |
+| Right chain yet 403 | Wrong role/authority, CSRF, or rule inside chain denies | Check authorities, method, and CSRF |
+| Test marker header missing on 401 | Marker placed after the filter that rejected the request, or request never entered that chain | Place marker earlier in the chain and inspect TRACE logs |
+| Test profile behaves differently from production | Test-only chain differs from real config | Use the same chains/configuration and add instrumentation only |
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-**Bài 1 — Phát hiện thứ tự sai.** Đưa `apiChain` lên trước `adminChain`. Chạy test với VIEWER cho `GET /api/admin/reports` và quan sát vì sao request có thể nhận 200. Đổi lại thứ tự rồi xác nhận 403.
+**Exercise 1 — Catch wrong ordering.** Move `apiChain` ahead of `adminChain`. Run the test with VIEWER for `GET /api/admin/reports` and observe why the request can receive 200. Restore the order and confirm 403.
 
-**Bài 2 — Kiểm tra fallback.** Bỏ `fallbackChain` và gửi request tới `/ops/health`. Sau đó thêm fallback `denyAll()` và viết test xác nhận request bị từ chối.
+**Exercise 2 — Test the fallback.** Remove `fallbackChain` and send a request to `/ops/health`. Then add a `denyAll()` fallback and write a test confirming the request is denied.
 
-**Bài 3 — Phân biệt matcher.** Thay `securityMatcher("/api/**")` bằng matcher hẹp hơn. Xác định request nào không còn thuộc chain và vì sao `requestMatchers(...)` bên trong không bảo vệ URL ngoài phạm vi.
+**Exercise 3 — Distinguish matchers.** Replace `securityMatcher("/api/**")` with a narrower matcher. Identify which requests no longer belong to the chain and why inner `requestMatchers(...)` rules do not protect out-of-scope URLs.
 
-**Bài 4 — Xác nhận chain bằng marker.** Thêm `ChainMarkerFilter` trong test profile vào admin, api và fallback chain. Assert header cho request 401, 403 và 200.
+**Exercise 4 — Confirm chains with markers.** Add `ChainMarkerFilter` in a test profile to the admin, api, and fallback chains. Assert headers for 401, 403, and 200 requests.
 
-**Bài 5 — Kiểm thử policy đầy đủ.** Viết bộ test anonymous, VIEWER, USER và ADMIN trên từng vùng URL. Đối chiếu status với TRACE log để xác nhận chuỗi được chọn.
+**Exercise 5 — Full policy testing.** Write anonymous, VIEWER, USER, and ADMIN suites across every URL zone. Cross-reference status codes with TRACE logs to confirm the selected chain.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-`FilterChainProxy` chọn **chuỗi đầu tiên khớp request**. `securityMatcher(...)` quyết định request thuộc chuỗi nào; `requestMatchers(...)` bên trong chuỗi đã chọn quyết định quyền truy cập. Một chuỗi tổng quát đặt trước chuỗi chuyên biệt có thể che khuất chính sách mong muốn, và một request không khớp chuỗi nào có thể không được bảo vệ bởi các filter của Spring Security.
+`FilterChainProxy` selects **the first chain matching a request**. `securityMatcher(...)` decides which chain a request belongs to; `requestMatchers(...)` inside the chosen chain decides access permissions. A general chain placed ahead of a specialized chain can shadow the intended policy, and a request matching no chain can go unprotected by Spring Security filters.
 
-Để xác minh request đi qua đúng chuỗi, hãy sắp xếp matcher rõ ràng, có fallback, thiết kế test role đủ phân biệt và kiểm tra cả request được phép lẫn bị từ chối. Khi status chưa đủ chứng minh, dùng TRACE log hoặc response marker chỉ dành cho test. Đừng kết luận từ một bean tồn tại hay một response 200 rằng đúng security chain đã chạy.
+To verify a request traverses the right chain, order matchers clearly, define a fallback, design sufficiently discriminating role tests, and check both allowed and denied requests. When status codes are insufficient proof, use TRACE logs or test-only response markers. Never conclude from an existing bean or a single 200 response that the right security chain ran.

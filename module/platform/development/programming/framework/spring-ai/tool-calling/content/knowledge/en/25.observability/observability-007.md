@@ -1,108 +1,108 @@
-# Quan sát vòng lặp bị dừng, giới hạn vượt mức và hành động bị từ chối
+# Observing Halted Loops, Exceeded Limits, and Denied Actions
 
-Khi dùng Spring AI tool calling, một lần gọi `ChatClient` có thể dẫn đến nhiều lần gọi mô hình và nhiều lần thực thi công cụ. Vòng lặp có thể kết thúc bình thường, trả kết quả trực tiếp, **tạm dừng** vì cần xác nhận, **bị giới hạn** vì tool được gọi quá nhiều, hoặc thất bại trước khi có câu trả lời. Một tool call cũng có thể bị **từ chối** theo quyết định của người dùng hoặc chính sách phân quyền.
+When using Spring AI tool calling, a single `ChatClient` invocation can lead to multiple model calls and multiple tool executions. The loop can finish normally, return a result directly, **pause** because confirmation is required, **hit a limit** because tools were called too many times, or fail before an answer is produced. A tool call can also be **denied** by a user decision or an authorization policy.
 
-Những tình huống này rất dễ bị trộn lẫn trong telemetry. Ví dụ, một response không có nội dung không nhất thiết là lỗi: đó có thể là reply đang chờ phê duyệt. Một tool call bị chặn do quá giới hạn không có nghĩa callback đã chạy. Ngược lại, khi một batch đã thực thi vài tool rồi mới vượt giới hạn, **một phần tác động nghiệp vụ có thể đã xảy ra**.
+These situations are easily conflated in telemetry. For example, a response with empty text is not necessarily an error: it could be a reply awaiting approval. A tool call blocked due to a limit does not mean the callback ran. Conversely, when a batch executes a few tools before exceeding a limit, **partial business side effects may already have occurred**.
 
-Trong module `SPRING_AI_TOOL_CALLING`, mô hình chỉ đề xuất gọi công cụ bằng tên và arguments; `ToolCallingManager` điều phối, `ToolCallback` chạy mã Java và business service kiểm tra quyền. Việc quan sát phải phản ánh **đúng điểm thực thi và đúng trạng thái nghiệp vụ**, thay vì chỉ nhìn vào văn bản mô hình trả về.
+In the `SPRING_AI_TOOL_CALLING` module, the model only proposes tool calls by name and arguments; `ToolCallingManager` orchestrates execution, `ToolCallback` runs Java code, and business services enforce permissions. Observability must reflect **the exact execution point and actual business state**, rather than looking only at text returned by the model.
 
-## 1. Mục tiêu quan sát
+## 1. Observability Goals
 
-Sau khi hoàn thành bài học, bạn cần phân biệt và đo được:
+After completing this lesson, you should be able to distinguish and measure:
 
-1. Vòng lặp đã **hoàn tất**, **tạm dừng**, **bị chặn**, **lỗi** hay **bị hủy**.
-2. Mô hình đã **đề xuất bao nhiêu tool calls**, nhưng callback thực tế **được gọi bao nhiêu lần**.
-3. Hạn mức bị vượt là **per-tool** hay **total per turn**; ứng dụng đã **dừng** hay **trả lỗi cho mô hình để tiếp tục**.
-4. Hành động bị từ chối do **người duyệt**, **authorization policy**, **validation**, hay **giới hạn gọi tool**.
-5. Batch có thể đã thực thi được những thao tác nào trước khi dừng và cần đối soát tác động ra sao.
-6. Những trường telemetry nào đủ để chẩn đoán sự cố mà không đưa prompt, arguments, kết quả hay dữ liệu cá nhân vào nhật ký.
+1. Whether the loop **completed**, **paused**, **was blocked**, **failed**, or **was cancelled**.
+2. How many tool calls the model **proposed** versus how many times callbacks actually **ran**.
+3. Whether an exceeded cap was **per-tool** or **total per turn**; whether the application **stopped** or **returned an error to the model to continue**.
+4. Whether an action was denied by the **approver**, **authorization policy**, **validation**, or **tool call limit**.
+5. Which operations in a batch may have executed before stopping and how their side effects should be reconciled.
+6. Which telemetry fields are sufficient to diagnose incidents without putting prompts, arguments, results, or personal data into logs.
 
-Quan sát chỉ cho biết **điều đã xảy ra**. Nó không tự thực thi authorization, confirmation, idempotency, rollback hay recovery.
+Observability only reports **what happened**. It does not enforce authorization, confirmation, idempotency, rollback, or recovery on its own.
 
-## 2. Mô hình vòng lặp và những điểm có thể dừng
+## 2. Loop Model and Possible Stop Points
 
-`ToolCallingAdvisor` được tự đăng ký trong `ChatClient` của Spring AI 2.x, trừ khi ứng dụng đã thay bằng một `ToolAdvisor` khác hoặc chủ động opt out. Advisor gửi định nghĩa tool cho mô hình, nhận `ChatResponse`, giao tool calls cho `ToolCallingManager`, đưa tool results vào history rồi gọi mô hình lần tiếp theo.
+`ToolCallingAdvisor` is auto-registered in Spring AI 2.x's `ChatClient`, unless the application replaced it with another `ToolAdvisor` or explicitly opted out. The advisor sends tool definitions to the model, receives `ChatResponse`, hands tool calls to `ToolCallingManager`, appends tool results to history, and calls the model again.
 
 ```mermaid
 flowchart TD
-    U[ChatClient request] --> M[ChatModel trả response]
-    M --> C{Có tool calls?}
-    C -->|Không| FINAL[FINAL_ANSWER]
-    C -->|Có| APPROVAL{Có call cần confirmation?}
-    APPROVAL -->|Có| PAUSE[WAITING_APPROVAL: cả batch chưa thực thi]
-    APPROVAL -->|Không| LIMIT{Còn trong giới hạn?}
-    LIMIT -->|Không, THROW| STOP[LIMIT_REACHED: dừng vòng]
-    LIMIT -->|Không, RETURN_ERROR_RESPONSE| SYNTH[Synthetic tool error: không gọi callback]
-    LIMIT -->|Có| EXEC[ToolCallback thực thi]
-    EXEC --> AUTH{Business authorization và validation}
-    AUTH -->|Từ chối| DENY[AUTHORIZATION_DENIED hoặc VALIDATION_REJECTED]
-    AUTH -->|Cho phép| RESULT[Tool result, có thể có side effect]
-    RESULT --> DIRECT{returnDirect cho cả batch?}
-    DIRECT -->|Có| RD[RETURN_DIRECT]
-    DIRECT -->|Không| M
+    U[ChatClient request] --> M[ChatModel returns response]
+    M --> C{Has tool calls?}
+    C -->|No| FINAL[FINAL_ANSWER]
+    C -->|Yes| APPROVAL{Any call needs confirmation?}
+    APPROVAL -->|Yes| PAUSE[WAITING_APPROVAL: entire batch unexecuted]
+    APPROVAL -->|No| LIMIT{Within limits?}
+    LIMIT -->|No, THROW| STOP[LIMIT_REACHED: stop loop]
+    LIMIT -->|No, RETURN_ERROR_RESPONSE| SYNTH[Synthetic tool error: callback not called]
+    LIMIT -->|Yes| EXEC[ToolCallback executes]
+    EXEC --> AUTH{Business authorization and validation}
+    AUTH -->|Denied| DENY[AUTHORIZATION_DENIED or VALIDATION_REJECTED]
+    AUTH -->|Allowed| RESULT[Tool result, possible side effect]
+    RESULT --> DIRECT{returnDirect for entire batch?}
+    DIRECT -->|Yes| RD[RETURN_DIRECT]
+    DIRECT -->|No| M
     SYNTH --> M
-    DENY --> FAIL_OR_MESSAGE[Lỗi propagate hoặc result đã làm sạch]
+    DENY --> FAIL_OR_MESSAGE[Propagate error or sanitized result]
     FAIL_OR_MESSAGE --> M
 ```
 
-Sơ đồ biểu diễn **các nhánh khái niệm**. Trong implementation, lỗi business có thể được exception processor chuyển thành tool response hoặc ném lên caller; nếu ném exception, nó **không quay lại mô hình theo nhánh trên**. Với batch gồm nhiều tool, một tool có thể đã hoàn tất trước khi tool khác gây lỗi hoặc chạm hạn mức.
+This diagram shows **conceptual branches**. In actual implementations, business errors may be converted into tool responses by an exception processor or thrown to the caller; if an exception is thrown, it **does not loop back to the model along the branch above**. In a multi-tool batch, one tool may finish before another fails or hits a limit.
 
-## 3. Định nghĩa trạng thái để không nhầm lẫn
+## 3. Defining States to Avoid Confusion
 
-Spring AI cung cấp các response, metadata và exception cụ thể. Để vận hành thống nhất, ứng dụng nên bổ sung một **taxonomy trạng thái riêng**:
+Spring AI provides specific responses, metadata, and exceptions. For consistent operations, the application should add a **dedicated state taxonomy**:
 
-| Trạng thái ứng dụng | Ý nghĩa | Callback đã chạy? | Bước tiếp theo |
+| Application State | Meaning | Did Callback Run? | Next Step |
 |---|---|---|---|
-| `FINAL_ANSWER` | Mô hình trả câu trả lời không còn tool calls | Có thể đã chạy ở các vòng trước | Trả kết quả cho caller |
-| `RETURN_DIRECT` | Tool result được trả thẳng, không gọi model thêm | Có | Trả result đúng contract |
-| `WAITING_APPROVAL` | Assistant reply chứa call cần duyệt; loop tạm dừng | Chưa call nào trong **batch đang chờ** chạy | Lưu paused reply và chờ quyết định |
-| `APPROVAL_DENIED` | Người duyệt từ chối một tool call | Call bị deny không chạy | Ghi quyết định, đưa thông điệp deny vào history |
-| `AUTHORIZATION_DENIED` | Service/policy từ chối thực thi tài nguyên | Có thể callback đã được dispatch nhưng side effect bị ngăn | Ghi security event; không tự retry |
-| `LIMIT_REACHED` | Vượt giới hạn gọi tool với behavior `THROW` | Call vượt limit không chạy; call trước có thể đã chạy | Dừng và kiểm tra partial results |
-| `LIMIT_SKIPPED` | Vượt limit với `RETURN_ERROR_RESPONSE` | Call vượt limit bị bỏ qua | Model nhận lỗi và có thể tiếp tục |
-| `TOOL_EXECUTION_FAILED` | Callback/service thất bại | Có thể đã bắt đầu; tác động chưa chắc chưa xảy ra | Theo error/retry/idempotency policy |
-| `CANCELLED` | Caller hủy subscription/request | Tùy thời điểm hủy | Dọn tài nguyên và đối soát tác động |
-| `TIMED_OUT` | Vượt deadline của request hoặc tool | Không rõ nếu callback đã gửi lệnh ra ngoài | Đối soát theo operation ID |
+| `FINAL_ANSWER` | Model returned an answer with no remaining tool calls | May have run in earlier rounds | Return result to caller |
+| `RETURN_DIRECT` | Tool result returned directly without calling model again | Yes | Return result per contract |
+| `WAITING_APPROVAL` | Assistant reply contains call(s) needing approval; loop paused | No call in the **pending batch** ran | Save paused reply and await decision |
+| `APPROVAL_DENIED` | Approver rejected a tool call | Denied call did not run | Record decision, add denial message to history |
+| `AUTHORIZATION_DENIED` | Service/policy denied resource execution | Callback may have dispatched, but side effect was blocked | Record security event; do not auto-retry |
+| `LIMIT_REACHED` | Exceeded tool call limit under `THROW` behavior | Exceeding call did not run; prior calls may have run | Stop and inspect partial results |
+| `LIMIT_SKIPPED` | Exceeded limit under `RETURN_ERROR_RESPONSE` | Exceeding call skipped | Model receives error and may continue |
+| `TOOL_EXECUTION_FAILED` | Callback/service failed | May have started; side effect is not guaranteed absent | Follow error/retry/idempotency policy |
+| `CANCELLED` | Caller cancelled subscription/request | Depends on cancellation timing | Clean up resources and reconcile effects |
+| `TIMED_OUT` | Exceeded request or tool deadline | Unknown if callback already sent outbound command | Reconcile by operation ID |
 
-Đây là **mã trạng thái gợi ý của ứng dụng**, không phải enum mặc định có sẵn trong Spring AI. Trạng thái của một turn và trạng thái của một tool call là hai tầng khác nhau: một turn có thể `WAITING_APPROVAL` trong khi những tool ở vòng trước đã chạy thành công.
+These are **suggested application state codes**, not a built-in Spring AI enum. Turn state and tool-call state are two separate layers: a turn can be `WAITING_APPROVAL` while tools from earlier rounds have already succeeded.
 
-## 4. Phân biệt đề xuất, dispatch và side effect
+## 4. Distinguishing Proposals, Dispatch, and Side Effects
 
-Không dùng một counter `tool.calls` để diễn tả mọi chuyện. Nên tách:
+Never rely on a single `tool.calls` counter to describe everything. Separate:
 
-| Sự kiện | Điểm thu thập | Có chứng minh business effect? |
+| Event | Collection Point | Proves Business Effect? |
 |---|---|---|
-| `tool_requested` | Assistant response có `getToolCalls()` | Không |
-| `tool_awaiting_approval` | Confirmation metadata báo paused reply | Không |
-| `tool_dispatched` | Manager/callback bắt đầu chạy | Chưa |
-| `tool_authorization_denied` | Authorization tại service từ chối | Không; nếu thực thi đúng fail-closed |
-| `tool_execution_succeeded` | Callback trả kết quả | Chưa chắc giao dịch ngoài đã được đối soát hoàn toàn |
-| `business_operation_committed` | Operation ledger/transaction ghi nhận thành công | Có, theo hợp đồng business |
-| `tool_limit_exceeded` | Manager chặn call vì hạn mức | Call bị chặn không chạy |
-| `tool_response_emitted` | Tool result được đưa vào history | Không chứng minh callback mới chạy: response có thể là deny/synthetic error |
+| `tool_requested` | Assistant response has `getToolCalls()` | No |
+| `tool_awaiting_approval` | Confirmation metadata indicates paused reply | No |
+| `tool_dispatched` | Manager/callback begins running | Not yet |
+| `tool_authorization_denied` | Service authorization rejects | No, if fail-closed works properly |
+| `tool_execution_succeeded` | Callback returns result | External transaction not guaranteed reconciled yet |
+| `business_operation_committed` | Operation ledger/transaction records success | Yes, per business contract |
+| `tool_limit_exceeded` | Manager blocks call due to limit | Blocked call did not run |
+| `tool_response_emitted` | Tool result added to history | Does not prove callback just ran: response may be deny/synthetic error |
 
-Một công cụ ghi `sendInvoice` có thể tạo side effect rồi mạng timeout trước khi trả kết quả. Vì vậy `TOOL_EXECUTION_FAILED` không tự chứng minh `business_operation_committed=false`. Với workflow ghi dữ liệu, **operation ledger** và mã giao dịch của hệ thống đích là nguồn đối soát.
+A write tool like `sendInvoice` may produce a side effect and then hit a network timeout before returning. Therefore, `TOOL_EXECUTION_FAILED` does not automatically prove `business_operation_committed=false`. For write workflows, the **operation ledger** and the target system's transaction ID are the source of truth for reconciliation.
 
-## 5. Micrometer observations do Spring AI cung cấp
+## 5. Micrometer Observations Provided by Spring AI
 
-Spring AI sử dụng Micrometer Observation để đo hoạt động của `ChatClient`, `ChatModel` và tool:
+Spring AI uses Micrometer Observation to measure `ChatClient`, `ChatModel`, and tool activity:
 
-| Observation/metric | Phạm vi | Ví dụ thông tin |
+| Observation/Metric | Scope | Example Information |
 |---|---|---|
-| `spring.ai.chat.client` | Một invocation `ChatClient.call()` hoặc `.stream()` | Thời gian toàn request và trace context |
-| `gen_ai.client.operation` | Lần gọi model | Model, provider, token usage, finish reason |
-| `spring.ai.tool` | Việc thực thi tool trong interaction | Tool name, duration, tool call ID, metadata |
-| `gen_ai.client.token.usage` | Metric token usage | Input/output tokens theo model operation |
+| `spring.ai.chat.client` | One `ChatClient.call()` or `.stream()` invocation | Total request duration and trace context |
+| `gen_ai.client.operation` | Model call | Model, provider, token usage, finish reason |
+| `spring.ai.tool` | Tool execution during interaction | Tool name, duration, tool call ID, metadata |
+| `gen_ai.client.token.usage` | Token usage metric | Input/output tokens per model operation |
 
-`spring.ai.tool` có những attribute như `gen_ai.operation.name=execute_tool`, `spring.ai.kind=tool_call`, `spring.ai.tool.definition.name`, `spring.ai.tool.type` và `spring.ai.tool.call.id`. Các metadata định nghĩa có thể có description và input schema.
+`spring.ai.tool` carries attributes such as `gen_ai.operation.name=execute_tool`, `spring.ai.kind=tool_call`, `spring.ai.tool.definition.name`, `spring.ai.tool.type`, and `spring.ai.tool.call.id`. Definition metadata may include description and input schema.
 
-**Điểm mấu chốt:** một tool call bị **deny trước khi callback chạy**, một call **bị chặn bởi hạn mức** hoặc một loop **đang chờ confirmation** có thể không tạo ra span thực thi tool tương ứng. Không dùng số span `spring.ai.tool` để kết luận mọi lời gọi được mô hình đề xuất đã chạy, và cũng không dùng việc thiếu span làm bằng chứng tuyệt đối rằng chưa có tác động: sampling, exporter, lỗi process hoặc đường instrumentation riêng đều có thể khiến span không được quan sát.
+**Key takeaway:** a tool call **denied before callback execution**, **blocked by a limit**, or **awaiting confirmation** may not produce a corresponding tool execution span. Do not use `spring.ai.tool` span counts to conclude every model-proposed call executed, and do not treat an absent span as absolute proof that no effect occurred: sampling, exporters, process crashes, or custom instrumentation paths can all cause spans to be missing.
 
-Hãy bổ sung audit/metric **ở đúng nhánh quyết định** để nhận diện `WAITING_APPROVAL`, `LIMIT_REACHED` và `APPROVAL_DENIED`.
+Add audits/metrics **at the exact decision branches** to capture `WAITING_APPROVAL`, `LIMIT_REACHED`, and `APPROVAL_DENIED`.
 
-## 6. Cấu hình observability an toàn
+## 6. Safe Observability Configuration
 
-Trong production, ưu tiên giữ phần nội dung hội thoại, tool input và tool output **không được xuất** vào telemetry:
+In production, keep conversation content, tool inputs, and tool outputs **excluded** from telemetry by default:
 
 ```yaml
 spring:
@@ -117,23 +117,23 @@ spring:
         include-content: false
 ```
 
-Các lựa chọn trên có default là `false` trong tài liệu Spring AI. Nếu bật `spring.ai.tools.observations.include-content=true`, tool arguments và result có thể xuất thành span attributes. Nếu bật log prompt/completion, nội dung người dùng, tool result và dữ liệu bí mật có thể đi vào nhật ký.
+These options default to `false` in Spring AI documentation. Enabling `spring.ai.tools.observations.include-content=true` exports tool arguments and results as span attributes. Enabling prompt/completion logging can send user content, tool results, and secrets into logs.
 
-Ngay cả khi tắt content, **tool name, description, input schema hoặc ID trong trace** vẫn có thể tiết lộ cấu trúc hệ thống hoặc danh tính tài nguyên. Không đính email, số thẻ, user ID hay JSON arguments làm metric tags. Với log truy vết, ưu tiên correlation ID ngẫu nhiên, hash hoặc token hóa ID khi phù hợp.
+Even with content disabled, **tool names, descriptions, input schemas, or IDs in traces** can still reveal system structure or resource identities. Never put emails, card numbers, user IDs, or JSON arguments into metric tags. In diagnostic logs, prefer random correlation IDs, hashes, or tokenized IDs where appropriate.
 
-## 7. Giới hạn tool calls: per-tool và toàn turn
+## 7. Tool Call Limits: Per-Tool and Per-Turn Total
 
-`DefaultToolCallingManager` của Spring AI 2.1 có cơ chế giới hạn số lần gọi công cụ trong một turn:
+Spring AI 2.1's `DefaultToolCallingManager` provides limits on how many times tools can be called in a single turn:
 
-| Giới hạn | Mặc định | Ý nghĩa |
+| Limit | Default | Meaning |
 |---|---:|---|
-| `maxCallsPerTool` | 40 | Tối đa số lần gọi một tool name trong turn |
-| `maxTotalToolCalls` | 150 | Tổng số tool calls trong turn |
-| `maxCallsPerTool("tool", n)` | Không override | Có thể đặt giới hạn riêng cho tool cụ thể |
-| `excludeToolFromLimit("name")` | Không loại trừ | Bỏ giới hạn per-tool của công cụ đó, nhưng vẫn tính tổng |
-| `onLimitExceeded` | `THROW` | Chọn dừng hẳn hoặc trả synthetic error response |
+| `maxCallsPerTool` | 40 | Maximum invocations for a single tool name in a turn |
+| `maxTotalToolCalls` | 150 | Total tool calls across a turn |
+| `maxCallsPerTool("tool", n)` | No override | Sets a dedicated cap for a specific tool |
+| `excludeToolFromLimit("name")` | Not excluded | Removes the per-tool cap for that tool, while still counting toward total |
+| `onLimitExceeded` | `THROW` | Choose to halt immediately or return a synthetic error response |
 
-Ví dụ cấu hình programmatic:
+Example programmatic configuration:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -152,11 +152,11 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-Đừng đặt số giới hạn chỉ theo khả năng của model; cần xét độ trễ, ngân sách token, chi phí API và rủi ro tích lũy tác động nghiệp vụ. Những công cụ ghi dữ liệu có thể cần quota riêng thấp hơn rất nhiều, do service/policy của ứng dụng áp dụng.
+Do not set limits based solely on model capabilities; account for latency, token budgets, API fees, and cumulative business impact risk. Write tools may require much lower quotas enforced by application services/policies.
 
-## 8. Cấu hình hạn mức bằng Spring Boot properties
+## 8. Configuring Limits via Spring Boot Properties
 
-Khi sử dụng Spring Boot auto-configuration, có thể đặt limits bằng properties:
+When using Spring Boot auto-configuration, limits can be set via properties:
 
 ```yaml
 spring:
@@ -171,29 +171,29 @@ spring:
         on-limit-exceeded: THROW
 ```
 
-Giá trị `-1` có thể vô hiệu hóa một giới hạn cụ thể. Với hệ thống nghiệp vụ, tránh vô hiệu hóa toàn bộ giới hạn mà không có giới hạn thay thế ở application layer.
+A value of `-1` can disable a specific limit. In business systems, avoid disabling limits entirely without equivalent safeguards at the application layer.
 
-Giới hạn của manager được tính **theo turn**, dựa trên những `ToolResponseMessage` từ `UserMessage` gần nhất trong prompt; không phải bộ đếm global nằm trong singleton manager. Các vòng của cùng turn phải giữ đủ lịch sử để manager đếm đúng. Khi resume confirmation bằng prompt thiếu vòng trước, những call trước có thể không còn được tính trong lượt resume đó.
+Manager limits are counted **per turn**, based on `ToolResponseMessage`s since the latest `UserMessage` in the prompt; it is not a global counter on the singleton manager. Rounds within the same turn must retain full history for the manager to count accurately. When resuming confirmation with a prompt missing prior rounds, earlier calls may no longer be counted during that resume step.
 
-Không coi `maxTotalToolCalls` là quota theo user/ngày, tenant/tháng hay ngân sách tiền. Những quota bền vững phải được lưu và kiểm soát ở service riêng.
+Do not treat `maxTotalToolCalls` as a per-user/day quota, per-tenant/month quota, or monetary budget. Durable quotas must be stored and enforced in dedicated services.
 
-## 9. Khi vượt giới hạn với THROW
+## 9. When a Limit Is Exceeded with `THROW`
 
-`ToolCallLimitBehavior.THROW` là hành vi mặc định. Khi giới hạn bị vượt:
+`ToolCallLimitBehavior.THROW` is the default behavior. When a limit is exceeded:
 
-1. `DefaultToolCallingManager` tạo `ToolCallLimitExceededException`.
-2. Exception chứa tên tool liên quan (có thể `null` nếu vượt giới hạn tổng), hạn mức và phần `ToolExecutionResult` đã hoàn thành trong batch hiện tại.
-3. Trên đường tự động, `ToolCallingAdvisor` bắt exception và trả **một generation cuối** phản ánh vi phạm giới hạn.
-4. Finish reason là `ToolCallLimitExceededException.FINISH_REASON`.
-5. Những tool responses đã thành công trong batch được giữ ở metadata `METADATA_PARTIAL_TOOL_RESPONSES`, không biến mất chỉ vì call tiếp theo bị chặn.
+1. `DefaultToolCallingManager` throws `ToolCallLimitExceededException`.
+2. The exception carries the offending tool name (may be `null` if total limit was hit), the limit, and the partial `ToolExecutionResult` completed in the current batch.
+3. On the automatic path, `ToolCallingAdvisor` catches the exception and returns **a final generation** reflecting the limit violation.
+4. The finish reason is `ToolCallLimitExceededException.FINISH_REASON`.
+5. Tool responses that succeeded earlier in the batch are preserved under `METADATA_PARTIAL_TOOL_RESPONSES` metadata rather than disappearing just because a subsequent call was blocked.
 
-Điểm thứ năm đặc biệt quan trọng: **dừng vòng không có nghĩa rollback các tool đã thực thi trước đó**. Nếu tool đầu tiên đã hủy một giao dịch, rồi tool thứ hai vượt giới hạn, hệ thống cần ghi nhận transaction đã hủy thay vì báo rằng toàn bộ batch chưa chạy.
+The fifth point is critical: **stopping the loop does not roll back previously executed tools**. If the first tool cancelled a transaction and the second tool hit the limit, the system must record that the transaction was cancelled rather than reporting that the entire batch never ran.
 
-Ứng dụng nên phân loại final response dựa trên finish reason và metadata, không dựa trên việc chuỗi `.content()` có hay không. Thông điệp hiển thị cho người dùng cần nói rõ có kết quả từng phần nếu điều đó ảnh hưởng đến nghiệp vụ.
+The application should classify final responses using finish reason and metadata, not by checking whether `.content()` is present or empty. User-facing messages should clearly communicate partial results whenever they affect business state.
 
-## 10. Khi vượt giới hạn với RETURN_ERROR_RESPONSE
+## 10. When a Limit Is Exceeded with `RETURN_ERROR_RESPONSE`
 
-Với:
+With:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -203,25 +203,25 @@ ToolCallingManager manager = ToolCallingManager.builder()
         .build();
 ```
 
-manager **không gọi callback vượt limit**. Nó tạo một `ToolResponse` tổng hợp chứa thông báo giới hạn, để mô hình biết công cụ đã bị chặn và có thể tiếp tục hội thoại.
+the manager **does not invoke the callback that exceeded the limit**. It creates a synthetic `ToolResponse` containing a limit message so the model knows the tool was blocked and can continue the conversation.
 
-Sự khác biệt với `THROW`:
+Differences from `THROW`:
 
 | | `THROW` | `RETURN_ERROR_RESPONSE` |
 |---|---|---|
- Callback vượt limit | Không chạy | Không chạy |
- Điều phối tự động | Advisor kết thúc bằng finish reason đặc biệt | Model nhận tool result lỗi và có thể tiếp tục |
- Cách quan sát | Final response/finish reason + metadata partial | Tool response synthetic + sự kiện limit do ứng dụng ghi |
- Rủi ro | Có thể có side effect từ call trước trong batch | Model có thể lặp lại nỗ lực, làm tăng token/cost |
- Manual `ToolCallingManager` | Caller nhận `ToolCallLimitExceededException` | Caller nhận `ToolExecutionResult` chứa error response |
+ Callback exceeding limit | Does not run | Does not run |
+ Automatic orchestration | Advisor ends with a special finish reason | Model receives error tool result and may continue |
+ How to observe | Final response/finish reason + partial metadata | Synthetic tool response + application-logged limit event |
+ Risk | Possible side effects from earlier calls in batch | Model may keep retrying, inflating tokens/cost |
+ Manual `ToolCallingManager` | Caller catches `ToolCallLimitExceededException` | Caller receives `ToolExecutionResult` containing error response |
 
-Với đường **manual orchestration**, không có `ToolCallingAdvisor` để đổi exception thành generation cuối. Caller cần bắt `ToolCallLimitExceededException` khi dùng `THROW` và xử lý state/partial results rõ ràng.
+With **manual orchestration**, there is no `ToolCallingAdvisor` to convert the exception into a final generation. Callers must catch `ToolCallLimitExceededException` when using `THROW` and handle state/partial results explicitly.
 
-Nếu dùng `RETURN_ERROR_RESPONSE`, phải giới hạn số vòng model hoặc deadline tổng để mô hình không liên tục thử lại những call đã vượt giới hạn.
+If using `RETURN_ERROR_RESPONSE`, enforce a model round cap or overall deadline so the model cannot endlessly retry calls that already exceeded limits.
 
-## 11. Cách nhận biết limit trong ChatResponse
+## 11. Detecting Limits in `ChatResponse`
 
-Đối với đường `ChatClient` tự động dùng `THROW`, Spring AI cung cấp `ToolCallLimitExceededException.FINISH_REASON`. Ứng dụng có thể kiểm tra finish reason trên generation:
+For the automatic `ChatClient` path using `THROW`, Spring AI provides `ToolCallLimitExceededException.FINISH_REASON`. The application can inspect the generation's finish reason:
 
 ```java
 ChatResponse response = chatClient.prompt()
@@ -235,24 +235,24 @@ String finishReason = response.getResult().getMetadata().getFinishReason();
 if (ToolCallLimitExceededException.FINISH_REASON.equals(finishReason)) {
     loopTelemetry.recordLimitReached("tool_limit", "stop");
 
-    // Đọc metadata partial tool responses theo API/version đang sử dụng.
-    // Không kết luận rằng mọi callback của batch đều chưa chạy.
+    // Read partial tool responses metadata per your API/version.
+    // Do not assume no callbacks in the batch ran.
 }
 ```
 
-`loopTelemetry` là thành phần ứng dụng minh họa. Không ghi raw `ChatResponse` vào log, vì nó có thể chứa tool arguments, kết quả và nội dung người dùng. Với streaming, kiểm tra response cuối/finish reason sau khi đã tổng hợp đúng dữ liệu từ stream; không tự diễn giải một fragment chưa hoàn chỉnh như final response.
+`loopTelemetry` is an illustrative application component. Do not log raw `ChatResponse` objects, as they may contain tool arguments, results, and user content. With streaming, inspect the final response/finish reason after properly aggregating the stream; never interpret an incomplete fragment as the final response.
 
-## 12. Quan sát confirmation pause
+## 12. Observing Confirmation Pauses
 
-Tool Call Confirmation có từ Spring AI 2.1. Một tool được khai báo `@Tool(requiresConfirmation = true)` hoặc được `ToolCallConfirmationPolicy` chọn sẽ cần quyết định của người có quyền.
+Tool Call Confirmation is available since Spring AI 2.1. A tool annotated with `@Tool(requiresConfirmation = true)` or matched by a `ToolCallConfirmationPolicy` requires an authorized decision.
 
-Điểm đáng chú ý là **nếu bất kỳ tool call nào trong assistant reply cần xác nhận, manager tạm dừng cả reply trước khi thực thi bất kỳ call nào của reply đó**. `ToolCallingAdvisor` nhận `ToolCallConfirmationRequiredException`, ngừng vòng và trả paused `ChatResponse` cùng metadata chứa keys chờ duyệt.
+Notably, **if any tool call in an assistant reply requires confirmation, the manager pauses the entire reply before executing any call in that reply**. `ToolCallingAdvisor` catches `ToolCallConfirmationRequiredException`, stops the loop, and returns the paused `ChatResponse` with metadata containing awaiting keys.
 
-Không phân loại paused reply là lỗi mô hình chỉ vì text rỗng. Trên đường blocking:
+Do not classify a paused reply as a model error just because its text is empty. On the blocking path:
 
 ```java
 ChatResponse reply = chatClient.prompt()
-        .user("Đặt vé cho chuyến bay VN204")
+        .user("Book flight VN204")
         .tools(bookingTools)
         .call()
         .chatResponse();
@@ -262,17 +262,17 @@ List<String> pendingKeys = ToolCallDecisions.awaitingDecision(reply);
 if (!pendingKeys.isEmpty()) {
     loopTelemetry.recordApprovalPending(pendingKeys.size());
     approvalStore.savePausedReply(reply, authenticatedActorId);
-    // Phản hồi 202 Accepted hoặc trạng thái WAITING_APPROVAL cho API client.
+    // Return 202 Accepted or WAITING_APPROVAL status to the API client.
 }
 ```
 
-`approvalStore` và `loopTelemetry` là abstraction của ứng dụng. Lưu paused reply vào server-side storage không cho client sửa, nhưng **đừng log toàn bộ paused reply** vào telemetry.
+`approvalStore` and `loopTelemetry` are application abstractions. Persist the paused reply in server-side storage tamper-proof from the client, and **do not log the full paused reply** into telemetry.
 
-## 13. Streaming pause: không chỉ nhìn aggregated response
+## 13. Streaming Pause: Don't Inspect Only the Aggregated Response
 
-Với `.stream().chatResponse()`, thông tin `awaitingDecision` được gắn vào **chunk cuối** của paused reply. Tài liệu Spring AI lưu ý: aggregated response có thể không giữ keys chờ duyệt.
+With `.stream().chatResponse()`, `awaitingDecision` information is attached to the **last chunk** of the paused reply. Spring AI documentation notes that the aggregated response may not preserve awaiting keys.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 List<ChatResponse> chunks = chatClient.prompt()
@@ -292,18 +292,18 @@ if (!chunks.isEmpty()) {
 }
 ```
 
-Đây là ví dụ minh họa detection; production nên giữ reactive pipeline thay vì `collectList().block()` trong event loop. Có thể dùng `doOnNext` để nhận metadata chunk cuối, `doOnError` cho lỗi và `doFinally` cho complete/cancel. Đừng đánh đồng `.stream().content()` kết thúc với tool loop đã hoàn thành: streaming content thường không có text khi đang chờ duyệt.
+This illustrates detection logic; in production, keep the reactive pipeline rather than calling `collectList().block()` on an event loop. Use `doOnNext` to inspect the final chunk's metadata, `doOnError` for errors, and `doFinally` for completion/cancellation. Do not equate `.stream().content()` finishing with the tool loop completing: streamed content is often empty while awaiting approval.
 
-## 14. Quan sát hành động bị người duyệt từ chối
+## 14. Observing Approver-Denied Actions
 
-Khi resume một reply đã tạm dừng, ứng dụng gửi **một quyết định cho mỗi tool call trong reply**:
+When resuming a paused reply, the application supplies **one decision per tool call in the reply**:
 
 ```java
 ToolCallDecisions decisions = ToolCallDecisions.of(
         ToolCallDecision.allow("call_1"),
         ToolCallDecision.deny(
                 "call_2",
-                "Người dùng không đồng ý gửi thông báo."));
+                "User declined sending notification."));
 
 ToolExecutionResult result = toolCallingManager.executeToolCalls(
         originalPrompt,
@@ -311,9 +311,9 @@ ToolExecutionResult result = toolCallingManager.executeToolCalls(
         decisions);
 ```
 
-Call bị `deny` **không chạy callback**. Manager tạo tool result chứa denial message, để mô hình có thể biết hành động không được thực hiện. Call được allow có thể chạy; batch có thể gồm cả kết quả được thực thi và kết quả từ chối.
+A `deny` call **never runs its callback**. The manager creates a tool result containing the denial message so the model knows the action was not performed. Allowed calls may run; the batch can contain both executed results and denied results.
 
-Điểm thu thập audit đúng nhất là **application approval handler**, khi nó xác thực người duyệt và quyết định được lưu bền vững:
+The best audit collection point is the **application approval handler**, right when it authenticates the approver and durably stores the decision:
 
 ```java
 approvalEvents.record(
@@ -323,27 +323,27 @@ approvalEvents.record(
         "USER_DECLINED");
 ```
 
-Không suy ra `APPROVAL_DENIED` chỉ từ việc callback không có observation: callback cũng không chạy khi timeout, limit, chưa được dispatch hoặc hệ thống bị lỗi trước execution.
+Never infer `APPROVAL_DENIED` merely from the absence of a callback observation: callbacks also do not run on timeouts, limits, un-dispatched calls, or pre-execution failures.
 
-Thông điệp deny được gửi lại mô hình như tool input; Spring AI không tự sanitize nó. Không ghi lời giải thích chứa thông tin nhạy cảm hoặc nội dung không đáng tin vào denial result.
+The denial message is fed back to the model as tool input; Spring AI does not sanitize it automatically. Never embed sensitive details or untrusted text inside denial explanations.
 
-## 15. Approval bị từ chối khác authorization bị từ chối
+## 15. Approval Denied Differs from Authorization Denied
 
-Hai sự kiện cần mã khác nhau:
+These two events require distinct codes:
 
 | | `APPROVAL_DENIED` | `AUTHORIZATION_DENIED` |
 |---|---|---|
- Người/chính sách từ chối | Approver hoặc workflow approval | Authorization policy ở callback/service |
- Thời điểm | Trước khi chạy call bị deny trong resume | Khi xử lý business action tại runtime |
- Callback call bị từ chối | Không được dispatch | Có thể đã bắt đầu callback trước khi policy ném lỗi |
- Gợi ý mã reason | `USER_DECLINED`, `EXPIRED` | `TENANT_MISMATCH`, `INSUFFICIENT_PERMISSION` |
- Khả năng retry | Cần approval mới theo hợp đồng | Không tự retry để thử vượt quyền |
- Audit | Approval ID, actor quyết định, tool key | Actor, resource scope, permission, policy version |
+ Denying actor/policy | Approver or approval workflow | Authorization policy in callback/service |
+ Timing | Before running the denied call during resume | While executing business action at runtime |
+ Denied callback | Not dispatched | Callback may have started before policy threw |
+ Suggested reason codes | `USER_DECLINED`, `EXPIRED` | `TENANT_MISMATCH`, `INSUFFICIENT_PERMISSION` |
+ Retryability | Requires a new approval per contract | Never auto-retry to bypass permissions |
+ Audit | Approval ID, deciding actor, tool key | Actor, resource scope, permission, policy version |
 
-Ví dụ `@Tool` có kiểm tra quyền:
+Example `@Tool` with an authorization check:
 
 ```java
-@Tool(description = "Hủy đơn hàng được người dùng cho phép.",
+@Tool(description = "Cancel an order authorized by the user.",
       requiresConfirmation = true)
 public CancellationReceipt cancelOrder(
         String orderId,
@@ -355,48 +355,48 @@ public CancellationReceipt cancelOrder(
 }
 ```
 
-Các service/DTO minh họa là của ứng dụng. `requiresConfirmation` không thay thế `orderAuthorization.requireCanCancel(...)`. Quyền có thể bị thu hồi giữa lúc người dùng bấm duyệt và khi callback chạy, nên authorization phải được kiểm tra lại ở business service.
+The illustrative services/DTOs belong to the application. `requiresConfirmation` does not replace `orderAuthorization.requireCanCancel(...)`. Permissions can be revoked between the moment a user clicks approve and when the callback executes, so authorization must be re-checked in the business service.
 
-## 16. Runtime exception có thể được gửi lại model
+## 16. Runtime Exceptions Can Be Sent Back to the Model
 
-Spring AI dùng `ToolExecutionExceptionProcessor` để quyết định lỗi của callback được chuyển thành tool result hay ném lên caller. Theo behavior mặc định:
+Spring AI uses `ToolExecutionExceptionProcessor` to decide whether callback errors become tool results or propagate to the caller. By default:
 
-- Với `RuntimeException` đã được đóng gói đúng vào `ToolExecutionException`, thông điệp có thể được đưa về model.
-- Checked exception và `Error` được propagate.
-- `spring.ai.tools.throw-exception-on-error=true` yêu cầu ném lỗi lên caller.
+- Properly wrapped `RuntimeException`s inside `ToolExecutionException` may have their messages returned to the model.
+- Checked exceptions and `Error`s propagate.
+- `spring.ai.tools.throw-exception-on-error=true` forces throwing errors to the caller.
 
-Điều này ảnh hưởng telemetry: nếu `AccessDeniedException` hoặc lỗi business khác bị chuyển thành một tool result, HTTP request vẫn có thể trả `200` và model vẫn nói chuyện tiếp. **Không chỉ dựa vào HTTP status hoặc final answer** để phát hiện authorization denial.
+This affects telemetry: if `AccessDeniedException` or another business error is turned into a tool result, the HTTP request can still return `200` and the model keeps conversing. **Never rely solely on HTTP status or the final answer** to detect authorization denials.
 
-Nên có một security audit event phát tại nơi policy quyết định từ chối, không phụ thuộc việc exception processor trả lỗi về model hay không. Với lỗi quyền quan trọng, cân nhắc allowlist `rethrowExceptions` hoặc processor tùy chỉnh để bảo đảm ứng dụng phân biệt lỗi quyền với lỗi có thể phục hồi.
+Emit a security audit event right where the policy denies access, independent of whether the exception processor returns errors to the model. For critical permission errors, consider allowlisting `rethrowExceptions` or using a custom processor so the application cleanly separates permission denials from recoverable errors.
 
-## 17. Tạm dừng không phải bị từ chối
+## 17. Paused Is Not Denied
 
-Những trạng thái này cần tách rõ:
+Keep these states strictly separate:
 
-| Trạng thái | Ý nghĩa | Có nên ghi `denied`? |
+| State | Meaning | Should Record `denied`? |
 |---|---|---|
- `WAITING_APPROVAL` | Chưa có quyết định | Không |
- `APPROVED` | Đã cho phép nhưng có thể chưa chạy | Không |
- `APPROVAL_DENIED` | Người có quyền chọn deny | Có |
- `EXPIRED` | Hết hạn chờ duyệt | Không nên gộp vào user denial |
- `ABANDONED_PAUSE` | Người dùng gửi turn mới, bỏ pause cũ | Không phải bằng chứng user đã chủ động deny |
- `AUTHORIZATION_DENIED` | Service từ chối vì không đủ quyền | Có, nhưng reason khác approval denial |
+ `WAITING_APPROVAL` | No decision yet | No |
+ `APPROVED` | Permitted, though possibly not run yet | No |
+ `APPROVAL_DENIED` | Authorized person chose deny | Yes |
+ `EXPIRED` | Approval window timed out | Should not be lumped into user denial |
+ `ABANDONED_PAUSE` | User sent a new turn, superseding the old pause | Not proof the user actively denied |
+ `AUTHORIZATION_DENIED` | Service rejected due to insufficient permissions | Yes, with a reason distinct from approval denial |
 
-Với Session Memory trong Spring AI 2.1, `SessionTurnAdvisor` có thể ghi thông điệp trung lập kiểu `No result was recorded for this tool call.` để đóng open tool call của turn cũ, giữ history hợp lệ. Nó **không** có nghĩa callback chắc chắn chưa chạy; có thể callback đã tạo side effect rồi process chết trước khi ghi tool response.
+With Session Memory in Spring AI 2.1, `SessionTurnAdvisor` may insert a neutral message like `No result was recorded for this tool call.` to close an open tool call from a prior turn and keep history valid. That does **not** guarantee the callback never ran; the callback might have caused a side effect before the process crashed prior to recording the tool response.
 
-Nếu workflow cần audit người dùng từ chối, hãy ghi quyết định `deny` tường minh khi người đó từ chối và trước khi chấp nhận turn mới. Khi turn mới đã được chấp nhận, không resume paused reply cũ.
+If a workflow must audit user rejections, record an explicit `deny` decision when the user rejects and before accepting a new turn. Once a new turn has been accepted, never resume the stale paused reply.
 
-## 18. Quan sát vòng lặp kết thúc trực tiếp
+## 18. Observing Loops That Return Directly
 
-Một tool có `returnDirect=true` có thể yêu cầu trả kết quả trực tiếp cho caller thay vì gửi về model để model viết lại. `ToolCallingAdvisor` kết thúc vòng sau khi manager trả result direct, nếu điều kiện `returnDirect` của batch được thỏa mãn.
+A tool with `returnDirect=true` can instruct Spring AI to return its result straight to the caller instead of sending it back to the model to rewrite. `ToolCallingAdvisor` exits the loop after the manager returns the direct result, provided the batch's `returnDirect` condition is satisfied.
 
-Trạng thái gợi ý là `RETURN_DIRECT`, không phải `LOOP_ABORTED` hay `LIMIT_REACHED`. Nếu model không đưa thêm final assistant text, đó là chủ đích của contract.
+The suggested state is `RETURN_DIRECT`, not `LOOP_ABORTED` or `LIMIT_REACHED`. If the model emits no extra final assistant text, that is intentional per contract.
 
-Khi một reply chứa nhiều tool calls, `returnDirect` chỉ có hiệu lực nếu tất cả call trong batch đều có metadata `returnDirect=true`. Với confirmation, một call bị deny sẽ khiến manager trả kết quả về model thay vì direct theo hợp đồng.
+When a reply contains multiple tool calls, `returnDirect` only takes effect if every call in the batch has `returnDirect=true` metadata. With confirmation, denying one call causes the manager to send results back to the model instead of returning directly per contract.
 
-## 19. Quan sát cuối vòng qua advisor
+## 19. Observing End-of-Loop via Advisors
 
-Trong Spring AI, có thể đặt observer advisor **bên trong** `ToolCallingAdvisor` bằng order lớn hơn `ToolCallingAdvisor.DEFAULT_ORDER` để nhìn từng model iteration, hoặc đặt một observer **bên ngoài** để nhìn response cuối của toàn turn.
+In Spring AI, you can place an observer advisor **inside** `ToolCallingAdvisor` with an order greater than `ToolCallingAdvisor.DEFAULT_ORDER` to see each model iteration, or place an observer **outside** to see the final response of the whole turn.
 
 ```java
 public final class LoopTurnObserver implements CallAdvisor {
@@ -414,7 +414,7 @@ public final class LoopTurnObserver implements CallAdvisor {
 
     @Override
     public int getOrder() {
-        // Thấp hơn tool loop order (+300) để quan sát toàn turn.
+        // Lower than tool loop order (+300) to observe the entire turn.
         return Ordered.HIGHEST_PRECEDENCE + 250;
     }
 
@@ -438,24 +438,24 @@ public final class LoopTurnObserver implements CallAdvisor {
 }
 ```
 
-Đây là observer của ứng dụng; `LoopTelemetry` phải tự đọc finish reason và confirmation metadata, đồng thời phát sự kiện đã làm sạch. Không dùng `response.chatResponse().getResult().getOutput().getText()` để đoán nguyên nhân stop. Observer thông thường **không** implement `ToolAdvisor` và không gọi `ToolCallingManager`, tránh chạy tool hai lần.
+This is an application observer; `LoopTelemetry` must inspect finish reasons and confirmation metadata itself while emitting sanitized events. Never use `response.chatResponse().getResult().getOutput().getText()` to guess why the loop stopped. A plain observer must **not** implement `ToolAdvisor` or invoke `ToolCallingManager`, avoiding running tools twice.
 
-Đối với streaming, triển khai `StreamAdvisor` tương ứng với `Flux.doOnNext/doOnError/doFinally`. `doFinally` giúp nhận biết `CANCEL` nhưng không đảm bảo callback đã rollback; chỉ là lifecycle signal của reactive subscription.
+For streaming, implement `StreamAdvisor` using `Flux.doOnNext/doOnError/doFinally`. `doFinally` helps detect `CANCEL`, but does not guarantee callbacks rolled back; it is only a reactive subscription lifecycle signal.
 
-## 20. Phân biệt observer ở trong và ngoài vòng lặp
+## 20. Distinguishing Observers Inside vs. Outside the Loop
 
-| Vị trí | Order ví dụ | Quan sát được | Không tự chứng minh |
+| Position | Example Order | What It Observes | What It Cannot Prove Alone |
 |---|---:|---|---|
- Ngoài vòng `ToolCallingAdvisor` | `HIGHEST_PRECEDENCE + 250` | Final response, duration của turn, finish reason/paused reply | Số callback thực thi |
- Trong vòng | `HIGHEST_PRECEDENCE + 400` | Mỗi model request/response, tool call intents, partial stream chunks | Tool call đã commit nghiệp vụ |
- Bên trong `ToolCallback` | Không phải advisor order | Dispatch, thời gian callback, exception | Tình trạng transaction ngoài nếu response bị mất |
- Business service/operation ledger | Theo transaction và idempotency | Commit, authorization denial, operation state | Mô hình đã dùng bao nhiêu lượt |
+ Outside `ToolCallingAdvisor` loop | `HIGHEST_PRECEDENCE + 250` | Final response, turn duration, finish reason / paused reply | Number of callbacks executed |
+ Inside loop | `HIGHEST_PRECEDENCE + 400` | Each model request/response, tool call intents, partial stream chunks | Whether a tool call committed business state |
+ Inside `ToolCallback` | Not an advisor order | Dispatch, callback duration, exceptions | External transaction status if response is lost |
+ Business service / operation ledger | Transaction and idempotency scoped | Commits, authorization denials, operation state | How many turns the model took |
 
-Sử dụng nhiều điểm đo giúp phân biệt một turn có `2` model iterations, `3` tool requests, `2` callbacks được dispatch và `1` business mutation commit.
+Combining multiple measurement points lets you distinguish a turn with `2` model iterations, `3` tool requests, `2` dispatched callbacks, and `1` committed business mutation.
 
-## 21. Thiết kế event schema cho audit
+## 21. Designing Audit Event Schemas
 
-Nên có event dạng structured data. Ví dụ:
+Use structured event data. Example:
 
 ```json
 {
@@ -471,36 +471,36 @@ Nên có event dạng structured data. Ví dụ:
 }
 ```
 
-Các giá trị trên **chỉ là dữ liệu giả lập**, không phải định dạng sự kiện bắt buộc của Spring AI. Tránh thêm raw `arguments`, `responseData`, prompt, stack trace hoặc danh tính cá nhân vào event.
+These values are **purely mock data**, not a required Spring AI event format. Avoid adding raw `arguments`, `responseData`, prompts, stack traces, or personal identities to events.
 
-Một schema đủ dùng thường gồm:
+A practical schema typically includes:
 
-- `eventType`, `outcome`, `reasonCode` từ allowlist cố định.
-- `toolName` chuẩn hóa, `toolCallId` hoặc reference đã làm sạch ở trace (không làm metric tags).
-- `requestTraceId`, `conversationRef` và `approvalRef` do server quản lý.
+- `eventType`, `outcome`, `reasonCode` from fixed allowlists.
+- Normalized `toolName`, and `toolCallId` or sanitized reference in traces (never as metric tags).
+- Server-managed `requestTraceId`, `conversationRef`, and `approvalRef`.
 - `loopIteration`, `requestedToolCount`, `executedToolCount`, `limitType`, `configuredLimit`.
-- `operationRef` và `businessEffectStatus` nếu tool có tác động ghi.
-- `durationMs` và `occurredAt`.
+- `operationRef` and `businessEffectStatus` when tools perform writes.
+- `durationMs` and `occurredAt`.
 
-Nếu một call bị từ chối vì permission, `reasonCode=INSUFFICIENT_PERMISSION` tốt hơn việc đưa chi tiết quyền, tên người dùng hoặc dữ liệu tài nguyên vào log.
+When a call is denied due to permissions, `reasonCode=INSUFFICIENT_PERMISSION` is far better than dumping permission details, user names, or resource data into logs.
 
-## 22. Low-cardinality metrics và high-cardinality traces
+## 22. Low-Cardinality Metrics and High-Cardinality Traces
 
-Micrometer metrics không phù hợp với mọi giá trị:
+Micrometer metrics are not suited for arbitrary values:
 
-| Trường | Nên dùng làm metric tag? | Giải thích |
+| Field | Use as Metric Tag? | Explanation |
 |---|---|---|
- `eventType` | Có | Tập giá trị hữu hạn |
- `outcome` | Có | `SUCCESS`, `DENIED`, `LIMIT`, `FAILED`... |
- `toolName` | Có điều kiện | Catalog hữu hạn; cần kiểm soát số lượng tên từ MCP/tool động |
- `limitType` | Có | `PER_TOOL`, `TOTAL` |
- `reasonCode` | Có, qua allowlist | Không cho message tự do |
- `requestId` | Không | Cardinality tăng theo mỗi request |
- `toolCallId` | Không | Cardinality rất cao |
- `actorId`, `tenantId` | Không, nếu không có thiết kế aggregation riêng | Có thể lộ danh tính và tạo nổ cardinality |
- `arguments`, `responseData` | Không | Nội dung nhạy cảm, kích thước không giới hạn |
+ `eventType` | Yes | Finite value set |
+ `outcome` | Yes | `SUCCESS`, `DENIED`, `LIMIT`, `FAILED`... |
+ `toolName` | Conditionally | Finite catalog; cap names from dynamic MCP/tools |
+ `limitType` | Yes | `PER_TOOL`, `TOTAL` |
+ `reasonCode` | Yes, via allowlist | Never allow free-form messages |
+ `requestId` | No | Cardinality grows with every request |
+ `toolCallId` | No | Very high cardinality |
+ `actorId`, `tenantId` | No, unless designed for bounded aggregation | Can leak identity and cause cardinality explosions |
+ `arguments`, `responseData` | No | Sensitive content, unbounded size |
 
-Ví dụ counter của ứng dụng:
+Example application counter:
 
 ```java
 public final class LoopTelemetry {
@@ -521,68 +521,68 @@ public final class LoopTelemetry {
 }
 ```
 
-`requireKnownOutcome` và `requireKnownReason` là helper do ứng dụng tự triển khai để chỉ chấp nhận các giá trị từ tập enum cố định. Không lấy tag trực tiếp từ text do mô hình tạo, lỗi của JDBC hay message của người dùng.
+`requireKnownOutcome` and `requireKnownReason` are application-implemented helpers accepting only values from fixed enums. Never derive tags directly from model-generated text, JDBC errors, or user messages.
 
-## 23. Tránh ghi hai lần một sự kiện
+## 23. Avoiding Double-Counting the Same Event
 
-Cùng một tình huống có thể đi qua nhiều điểm instrumentation:
+The same situation can pass through multiple instrumentation points:
 
-- Manager phát hiện vượt limit.
-- Advisor tạo final generation có finish reason `ToolCallLimitExceededException.FINISH_REASON`.
-- Outer advisor phân loại final response.
-- Controller thấy final response và tăng counter.
+- Manager detects limit exceeded.
+- Advisor produces a final generation with `ToolCallLimitExceededException.FINISH_REASON`.
+- Outer advisor classifies the final response.
+- Controller sees the final response and increments a counter.
 
-Nếu cả bốn nơi đều tăng `limit_reached_total`, dashboard có thể báo bốn lần vượt giới hạn cho một lần. Hãy phân vai:
+If all four increment `limit_reached_total`, dashboards will report four limit breaches for a single incident. Assign clear roles:
 
-1. **Manager/policy boundary** ghi event quyết định `TOOL_CALL_LIMIT_REJECTED` theo từng tool call bị chặn.
-2. **Outer turn observer** ghi `LOOP_STOPPED_BY_LIMIT` một lần cho mỗi turn.
-3. **Business service** ghi `OPERATION_COMMITTED` theo operation ID; không tăng lại do callback retry.
+1. **Manager/policy boundary** emits `TOOL_CALL_LIMIT_REJECTED` per blocked tool call.
+2. **Outer turn observer** emits `LOOP_STOPPED_BY_LIMIT` once per turn.
+3. **Business service** records `OPERATION_COMMITTED` by operation ID; do not re-increment on callback retries.
 
-Trong hệ thống có retry, muốn bảo đảm audit exactly-once hoặc at-least-once có dedupe, thêm `eventId` ổn định và unique constraint ở audit store. Phân biệt số **attempt** và số **business commits** để không che giấu lỗi orchestration.
+In systems with retries, to ensure exactly-once or deduplicated at-least-once auditing, add a stable `eventId` and a unique constraint in the audit store. Distinguish **attempt** counts from **business commit** counts so orchestration bugs are not hidden.
 
-## 24. Alert nào thực sự hữu ích?
+## 24. Which Alerts Are Actually Useful?
 
-Một dashboard tốt không chỉ đếm lỗi. Nó nên giúp tìm ra “vì sao không có kết quả” và “có tác động nào đã xảy ra không”.
+A good dashboard does more than count errors. It should answer "why was there no result?" and "did any side effect already happen?".
 
-| Metric / Alert | Điều kiện gợi ý | Hành động vận hành |
+| Metric / Alert | Suggested Condition | Operational Action |
 |---|---|---|
- `tool_limit_reached_rate` | Tăng đột biến theo tool/workflow | Kiểm tra prompt, tool result, loop logic, budget |
- `approval_pending_age` | Pause tồn tại quá thời hạn duyệt | Nhắc người duyệt hoặc đóng pause theo policy |
- `approval_denied_rate` | Nhiều hành động bị người dùng từ chối | Kiểm tra UI preview, mô tả tác động, chất lượng tool selection |
- `authorization_denied_rate` | Spike theo tool hoặc tenant (aggregate an toàn) | Điều tra policy drift, abuse, truy cập trái quyền |
- `tool_error_response_rate` | Runtime errors được model nhìn thấy tăng | Kiểm tra service contract, validation và provider |
- `unknown_outcome_count` | Có thao tác ghi không rõ đã commit hay chưa | Đối soát provider, idempotency ledger |
- `loop_cancel_rate` | Nhiều streaming request bị hủy | Kiểm tra UX/network/deadline, trạng thái tool còn chạy |
- `partial_batch_effects` | Vượt limit sau một số tool thành công | Kiểm tra business consistency và audit receipts |
+ `tool_limit_reached_rate` | Sudden spike by tool/workflow | Check prompt, tool results, loop logic, budget |
+ `approval_pending_age` | Pause exists past approval SLA | Remind approver or expire pause per policy |
+ `approval_denied_rate` | Many actions rejected by users | Inspect UI preview, impact description, tool selection quality |
+ `authorization_denied_rate` | Spike by tool or tenant (safe aggregation) | Investigate policy drift, abuse, unauthorized access |
+ `tool_error_response_rate` | Runtime errors seen by model rising | Check service contracts, validation, and provider |
+ `unknown_outcome_count` | Write operations with uncertain commit status | Reconcile provider and idempotency ledger |
+ `loop_cancel_rate` | Many streaming requests cancelled | Check UX/network/deadlines and still-running tool states |
+ `partial_batch_effects` | Limit hit after some tools succeeded | Check business consistency and audit receipts |
 
-Đặt threshold dựa trên baseline thật, không mặc định mọi `APPROVAL_DENIED` là sự cố bảo mật. Người dùng từ chối một hành động có thể là tín hiệu hệ thống confirmation đang hoạt động đúng.
+Set thresholds against real baselines rather than treating every `APPROVAL_DENIED` as a security incident. Users rejecting an action may simply show the confirmation system is working properly.
 
-## 25. Kiểm thử từng tình huống
+## 25. Testing Each Scenario
 
-Một bộ integration test có fake model và fake callbacks nên đo cả **response**, **telemetry** và **tác động nghiệp vụ**:
+An integration test suite with a fake model and fake callbacks should assert **response**, **telemetry**, and **business effects**:
 
-| Kịch bản | Response / metadata | Telemetry cần ghi | Callback/side effect |
+| Scenario | Response / Metadata | Telemetry to Record | Callback / Side Effect |
 |---|---|---|---|
- Không có tool call | Final answer | `FINAL_ANSWER` | Không chạy |
- Một tool đọc rồi final | Final answer | `tool_requested`, `tool_executed` | Một callback |
- Tool có `returnDirect` | Tool result direct | `RETURN_DIRECT` | Một callback, không gọi model thêm |
- Tool cần confirmation | Paused reply, awaiting keys | `WAITING_APPROVAL` | Chưa chạy call nào của paused batch |
- Người dùng deny | Denial tool response | `APPROVAL_DENIED` | Denied callback không chạy |
- Service từ chối quyền | Error/exception theo processor | `AUTHORIZATION_DENIED` | Không mutation |
- Vượt per-tool limit / THROW | Special finish reason | `LIMIT_REACHED` + `PER_TOOL` | Call bị chặn không chạy |
- Vượt total limit / THROW | Special finish reason | `LIMIT_REACHED` + `TOTAL` | Call bị chặn không chạy |
- Vượt limit / RETURN_ERROR_RESPONSE | Synthetic tool result | `LIMIT_SKIPPED`, model có thể tiếp tục | Call bị chặn không chạy |
- Hai call, call đầu thành công, call sau vượt limit | Final response + partial metadata | Limit + partial effect event | Chỉ call đầu thực thi |
- Manual manager với THROW | Exception tới caller | `LIMIT_REACHED` ở caller | Có thể có partial effects |
- Streaming cancel | Reactive CANCEL | `CANCELLED` | Kiểm tra operation state độc lập |
- Callback ghi rồi timeout | Không có success response đáng tin | `UNKNOWN_OUTCOME` | Đối soát bằng operation ID |
- Replay paused reply hai lần | Framework không tự dedupe | `DUPLICATE_RESUME` từ approval store | Operation ledger chặn tác động thứ hai |
+ No tool call | Final answer | `FINAL_ANSWER` | Did not run |
+ One read tool then final | Final answer | `tool_requested`, `tool_executed` | One callback |
+ Tool with `returnDirect` | Direct tool result | `RETURN_DIRECT` | One callback, no extra model call |
+ Tool requiring confirmation | Paused reply, awaiting keys | `WAITING_APPROVAL` | No call in paused batch ran |
+ User denies | Denial tool response | `APPROVAL_DENIED` | Denied callback did not run |
+ Service denies permission | Error/exception per processor | `AUTHORIZATION_DENIED` | No mutation |
+ Exceeds per-tool limit / THROW | Special finish reason | `LIMIT_REACHED` + `PER_TOOL` | Blocked call did not run |
+ Exceeds total limit / THROW | Special finish reason | `LIMIT_REACHED` + `TOTAL` | Blocked call did not run |
+ Exceeds limit / RETURN_ERROR_RESPONSE | Synthetic tool result | `LIMIT_SKIPPED`, model may continue | Blocked call did not run |
+ Two calls, first succeeds, second hits limit | Final response + partial metadata | Limit + partial effect event | Only first call ran |
+ Manual manager with THROW | Exception to caller | `LIMIT_REACHED` at caller | Partial effects possible |
+ Streaming cancel | Reactive CANCEL | `CANCELLED` | Check operation state independently |
+ Write callback then timeout | No reliable success response | `UNKNOWN_OUTCOME` | Reconcile via operation ID |
+ Replay paused reply twice | Framework does not auto-dedupe | `DUPLICATE_RESUME` from approval store | Operation ledger blocks second effect |
 
-Mỗi test nên assert **số lần callback được gọi**, không chỉ text cuối của assistant. Khi thử limit với manager tính count từ history, tạo prompt có `ToolResponseMessage` phù hợp thay vì chỉ lặp lại gọi method không cập nhật history.
+Every test should assert **how many times callbacks were invoked**, not merely the assistant's final text. When testing limits on a manager that counts from history, build prompts with appropriate `ToolResponseMessage`s instead of repeating calls without updating history.
 
-## 26. Ví dụ kiểm thử confirmation và denial
+## 26. Example Confirmation and Denial Tests
 
-Đoạn pseudocode sau tách phát hiện pause khỏi việc thực thi callback:
+The pseudocode below separates pause detection from callback execution:
 
 ```java
 @Test
@@ -597,7 +597,7 @@ void pausedToolCallIsNotExecutedBeforeApproval() {
 @Test
 void deniedDecisionNeverInvokesTheDeniedTool() {
     ToolCallDecisions decisions = ToolCallDecisions.of(
-            ToolCallDecision.deny("call_booking", "Người dùng không đồng ý."));
+            ToolCallDecision.deny("call_booking", "User declined."));
 
     toolCallingManager.executeToolCalls(
             originalPrompt, storedPausedReply, decisions);
@@ -607,11 +607,11 @@ void deniedDecisionNeverInvokesTheDeniedTool() {
 }
 ```
 
-Các helper `fakeChatClientCallThatRequestsBooking()`, `approvalEvents`, `storedPausedReply` và `originalPrompt` là test fixtures minh họa của ứng dụng; đoạn mã không phải một test class hoàn chỉnh. Nếu reply có nhiều tool calls, `ToolCallDecisions` phải cung cấp một quyết định cho **mọi** call, kể cả call không được đánh dấu cần confirmation.
+Helpers `fakeChatClientCallThatRequestsBooking()`, `approvalEvents`, `storedPausedReply`, and `originalPrompt` are illustrative application test fixtures; the snippet is not a complete test class. If a reply contains multiple tool calls, `ToolCallDecisions` must provide a decision for **every** call, even calls not marked as requiring confirmation.
 
-## 27. Kiểm thử limit và partial batch
+## 27. Testing Limits and Partial Batches
 
-Ví dụ strategy test nên dùng callback spy:
+Example test strategy using a callback spy:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -620,73 +620,73 @@ ToolCallingManager manager = ToolCallingManager.builder()
         .onLimitExceeded(ToolCallLimitBehavior.THROW)
         .build();
 
-// Fake model trả batch có nhiều tool calls vượt budget.
-// Một callback hợp lệ có thể chạy trước khi call sau vượt giới hạn.
-// Kiểm tra:
-// - finish reason của ChatClient khi dùng ToolCallingAdvisor.
-// - partial ToolExecutionResult trong limit exception/metadata.
-// - số callback đã chạy và số business operations đã commit.
-// - call vượt limit chưa bao giờ được dispatch.
+// Fake model returns a batch with multiple tool calls exceeding the budget.
+// A valid callback may run before a subsequent call exceeds the limit.
+// Verify:
+// - ChatClient finish reason when using ToolCallingAdvisor.
+// - partial ToolExecutionResult inside limit exception/metadata.
+// - count of executed callbacks and committed business operations.
+// - calls exceeding the limit were never dispatched.
 ```
 
-Để kiểm thử `RETURN_ERROR_RESPONSE`, cấu hình cùng limits nhưng đổi behavior và xác minh tool bị chặn tạo response lỗi thay vì exception; model có thể vẫn sinh lượt tiếp theo. Tách giới hạn calls khỏi giới hạn số vòng/deadline để phát hiện loop lặp không kiểm soát.
+To test `RETURN_ERROR_RESPONSE`, configure the same limits with the alternate behavior and verify the blocked tool produces an error response instead of throwing an exception; the model may still generate another turn. Separate call limits from round/deadline caps to catch runaway loops.
 
-## 28. Kịch bản vận hành: hủy đơn bị giới hạn sau khi xem trạng thái
+## 28. Operational Scenario: Cancellation Hit Limit After Checking Status
 
-Giả sử người dùng yêu cầu kiểm tra rồi hủy đơn `ORD-2048`:
+Suppose a user asks to inspect and cancel order `ORD-2048`:
 
-1. Model yêu cầu `getOrderStatus`: callback đọc trả trạng thái, observation `spring.ai.tool` có một execution.
-2. Model yêu cầu `previewCancellation`: callback chỉ đọc trả phí hoàn.
-3. Model đề xuất `cancelOrder`: tool cần confirmation; loop tạm dừng, **chưa hủy**.
-4. Người duyệt allow, app claim `operationId`; callback re-check quyền và trạng thái.
-5. Nếu `cancelOrder` được thực thi thành công, operation ledger ghi receipt và audit `BUSINESS_OPERATION_COMMITTED`.
-6. Nếu một tool khác của batch vượt limit ngay sau đó, response cuối có thể mang limit finish reason cùng partial tool responses.
+1. Model requests `getOrderStatus`: read callback returns status, `spring.ai.tool` observation records one execution.
+2. Model requests `previewCancellation`: read-only callback returns cancellation fee.
+3. Model proposes `cancelOrder`: tool requires confirmation; loop pauses, **not cancelled yet**.
+4. Approver allows, application claims `operationId`; callback re-checks permissions and status.
+5. If `cancelOrder` executes successfully, operation ledger records the receipt and audits `BUSINESS_OPERATION_COMMITTED`.
+6. If another tool in the batch exceeds the limit immediately afterward, the final response may carry the limit finish reason alongside partial tool responses.
 
-**Không báo “hủy không thành công” chỉ vì turn kết thúc bởi limit**. Phải kiểm tra operation ledger xem `cancelOrder` đã thực hiện hay chưa. Ngược lại, một yêu cầu `cancelOrder` bị deny phải được ghi riêng `APPROVAL_DENIED`, không có biên nhận mutation.
+**Never report "cancellation failed" merely because the turn ended with a limit.** Check the operation ledger to see whether `cancelOrder` executed. Conversely, a denied `cancelOrder` request must be recorded separately as `APPROVAL_DENIED` with no mutation receipt.
 
-Ví dụ này minh họa lý do cần ít nhất ba nguồn dữ liệu: **model/advisor telemetry**, **manager/approval events** và **business operation ledger**.
+This scenario shows why at least three data sources are needed: **model/advisor telemetry**, **manager/approval events**, and the **business operation ledger**.
 
-## 29. Những lỗi quan sát thường gặp
+## 29. Common Observability Mistakes
 
-| Sai lầm | Hậu quả | Điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
- Đếm `AssistantMessage.ToolCall` như tool đã chạy | Phóng đại số tác động | Tách requested/dispatched/committed |
- Dùng `.content()` để biết có pause hay không | Bỏ sót trạng thái chờ duyệt | Kiểm tra `ToolCallDecisions.awaitingDecision(response)` |
- Dùng `HTTP 200` làm bằng chứng mọi tool thành công | Runtime tool error có thể được đưa về model | Ghi domain outcome ở callback/service |
- Coi `RETURN_ERROR_RESPONSE` là exception | Bỏ sót các call bị skip nhưng model vẫn chạy | Ghi limit decision hoặc kiểm tra synthetic result |
- Coi `THROW` như rollback batch | Bỏ sót partial side effects | Đọc partial metadata, đối soát operation ledger |
- Gộp `WAITING_APPROVAL` và `APPROVAL_DENIED` | Audit báo người dùng từ chối khi chưa quyết định | Dùng state riêng, ghi deny khi có quyết định |
- Coi absence của tool span là không có tác động | Sampling/exporter có thể mất dữ liệu | Kết hợp ledger và audit bền vững |
- Lấy exception message làm metric tag | Lộ dữ liệu, cardinality cao | Dùng `reasonCode` từ allowlist |
- Log raw tool arguments/results | Lộ dữ liệu nội bộ, PII, secrets | Mặc định tắt content, chỉ ghi metadata |
- Retry thao tác ghi sau timeout không đối soát | Mutation có thể lặp | Idempotency và reconciliation |
- Dùng callback counter trong singleton advisor không đồng bộ | Sai số giữa request | Counter thread-safe, scope theo turn |
- Chỉ test một tool call | Không phát hiện partial batch behavior | Test batch + limit + deny + cancel |
+ Counting `AssistantMessage.ToolCall` as executed tools | Inflates impact counts | Separate requested/dispatched/committed |
+ Checking `.content()` to tell if paused | Misses awaiting-approval state | Check `ToolCallDecisions.awaitingDecision(response)` |
+ Treating `HTTP 200` as proof all tools succeeded | Runtime tool errors may go back to model | Record domain outcomes in callbacks/services |
+ Treating `RETURN_ERROR_RESPONSE` as an exception | Misses skipped calls while model keeps running | Log limit decisions or inspect synthetic results |
+ Treating `THROW` as batch rollback | Misses partial side effects | Read partial metadata, reconcile operation ledger |
+ Merging `WAITING_APPROVAL` and `APPROVAL_DENIED` | Audits falsely claim user denied before deciding | Use separate states; log deny only on decision |
+ Treating absence of tool span as no side effect | Sampling/exporters can drop data | Combine ledger with durable auditing |
+ Using exception messages as metric tags | Data leaks, high cardinality | Use allowlisted `reasonCode`s |
+ Logging raw tool arguments/results | Leaks internal data, PII, secrets | Keep content off by default; log metadata only |
+ Retrying write operations after timeout without reconciling | Duplicate mutations | Idempotency and reconciliation |
+ Using unsynchronized callback counters in singleton advisor | Cross-request miscounts | Thread-safe counters scoped per turn |
+ Testing only a single tool call | Misses partial batch behavior | Test batches + limits + denials + cancellations |
 
-## 30. Checklist triển khai
+## 30. Implementation Checklist
 
-- Mỗi turn có outcome rõ ràng: final, direct, paused, limited, failed, cancelled hoặc timed out.
-- Tách sự kiện model requested, manager dispatched, callback finished và business committed.
-- Không suy ra business side effect chỉ từ output text hoặc tool observation.
-- Limit `maxCallsPerTool`, `maxTotalToolCalls` và `onLimitExceeded` có giá trị phù hợp workload.
-- Phân biệt `THROW` (finish reason + partial metadata) và `RETURN_ERROR_RESPONSE` (synthetic tool result).
-- Với manual manager, caller bắt `ToolCallLimitExceededException` và lưu trạng thái đúng.
-- Khi confirmation pause, lưu reply nguyên bản phía server và báo `WAITING_APPROVAL`.
-- Ghi `APPROVAL_DENIED` tại approval handler, không đoán từ callback không chạy.
-- Authorization denial được ghi tại service/policy, có reason code an toàn.
-- Nếu đã xảy ra mutation trước khi dừng, có operation ID và receipt để đối soát.
-- Không log raw prompt, completion, tool input/output hoặc secret trong telemetry.
-- Metric tags có cardinality giới hạn; trace/correlation IDs không làm metric tags.
-- Observer advisor không gọi lại manager và không tạo double execution.
-- Streaming ghi được complete/error/cancel và không suy luận sai từ partial deltas.
-- Unit/integration tests bao phủ pause, deny, limits, partial results và crash window.
+- Every turn has a clear outcome: final, direct, paused, limited, failed, cancelled, or timed out.
+- Separate model-requested, manager-dispatched, callback-finished, and business-committed events.
+- Never infer business side effects solely from output text or tool observations.
+- Set `maxCallsPerTool`, `maxTotalToolCalls`, and `onLimitExceeded` appropriately for the workload.
+- Distinguish `THROW` (finish reason + partial metadata) from `RETURN_ERROR_RESPONSE` (synthetic tool result).
+- With manual managers, catch `ToolCallLimitExceededException` and persist state properly.
+- On confirmation pause, save the original reply server-side and return `WAITING_APPROVAL`.
+- Record `APPROVAL_DENIED` in the approval handler rather than guessing from an unexecuted callback.
+- Record authorization denials in the service/policy with a safe reason code.
+- If mutations occurred prior to stopping, preserve `operationId` and receipts for reconciliation.
+- Never log raw prompts, completions, tool inputs/outputs, or secrets in telemetry.
+- Keep metric tags bounded in cardinality; never use trace/correlation IDs as metric tags.
+- Observer advisors must not re-invoke the manager or trigger double execution.
+- Streaming captures complete/error/cancel without misinterpreting partial deltas.
+- Unit/integration tests cover pause, deny, limits, partial results, and crash windows.
 
-## 31. Tài liệu tham khảo
+## 31. References
 
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vòng tool calling, `ToolCallingManager`, giới hạn `THROW`/`RETURN_ERROR_RESPONSE`, metadata partial results và exception handling.
-- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): paused reply, `ToolCallDecisions.awaitingDecision`, allow/deny, resume, streaming last chunk và replay warning.
-- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): vòng advisor, custom observer bên trong loop, returnDirect và pause handling.
-- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `spring.ai.chat.client`, `gen_ai.client.operation`, `spring.ai.tool`, thuộc tính span, token metrics và cấu hình tránh xuất dữ liệu nhạy cảm.
-- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionTurnAdvisor`, open tool calls, unanswered tool result và session concurrency.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool-calling loop, `ToolCallingManager`, `THROW`/`RETURN_ERROR_RESPONSE` limits, partial results metadata, and exception handling.
+- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): paused replies, `ToolCallDecisions.awaitingDecision`, allow/deny, resume, streaming last chunk, and replay warnings.
+- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): advisor loop, custom observers inside the loop, `returnDirect`, and pause handling.
+- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `spring.ai.chat.client`, `gen_ai.client.operation`, `spring.ai.tool`, span attributes, token metrics, and disabling sensitive data exports.
+- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionTurnAdvisor`, open tool calls, unanswered tool results, and session concurrency.
 
-**Kết luận:** quan sát một vòng tool calling không chỉ là đếm số lần callback chạy. Cần biết **vì sao vòng dừng**, **call nào bị chặn**, **ai từ chối hành động**, **kết quả nào đã được ghi**, và **liệu đã có tác động nghiệp vụ trước khi dừng hay chưa**. Spring AI cung cấp finish reason, confirmation metadata, exception, hạn mức và Micrometer observations; ứng dụng cần bổ sung event schema, audit bền vững và operation ledger để có bức tranh đúng mà vẫn bảo vệ dữ liệu.
+**Conclusion:** observing a tool-calling loop is more than counting callback invocations. You must know **why the loop stopped**, **which call was blocked**, **who denied an action**, **which results were recorded**, and **whether business effects occurred before stopping**. Spring AI provides finish reasons, confirmation metadata, exceptions, limits, and Micrometer observations; the application must add event schemas, durable audits, and an operation ledger for an accurate picture while protecting sensitive data.

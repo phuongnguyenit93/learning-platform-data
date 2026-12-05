@@ -1,240 +1,240 @@
-# Giữ ranh giới câu, đoạn, tiêu đề, bảng và khối mã
+# Preserving Sentence, Paragraph, Heading, Table, and Code Block Boundaries
 
-Trong hệ thống RAG, tài liệu thường được chia thành các đoạn nhỏ (chunk) trước khi tạo embedding và lưu vào vector store. Cách chia ảnh hưởng trực tiếp đến việc hệ thống có tìm được đúng bằng chứng hay không. Nếu một câu bị cắt giữa chừng, tiêu đề bị tách khỏi phần nội dung, hàng trong bảng mất tên cột hoặc khối mã bị chia giữa một biểu thức, đoạn được truy xuất có thể mất ý nghĩa dù vector search hoạt động bình thường.
+In a RAG system, documents are typically split into smaller segments (chunks) before generating embeddings and storing them in a vector store. How you split directly determines whether the system can find the right evidence. If a sentence is cut mid-thought, a heading is detached from its body, a table row loses its column names, or a code block is split inside an expression, the retrieved passage can lose its meaning even though vector search works normally.
 
-Một chiến lược chunking tốt cần nhận biết cấu trúc của loại tài liệu đang xử lý. Với văn bản thông thường, ranh giới câu và đoạn thường là điểm chia phù hợp. Với tài liệu có tiêu đề, cần giữ quan hệ giữa tiêu đề và các mục con. Với bảng, cần giữ tiêu đề cột và đơn vị đo cùng dữ liệu hàng. Với mã nguồn, cần tôn trọng cấu trúc cú pháp như lớp, phương thức và khối lệnh.
+A good chunking strategy must recognize the structure of the document type being processed. For ordinary prose, sentence and paragraph boundaries are usually suitable split points. For documents with headings, preserve the relationship between headings and subsections. For tables, keep column headers and units of measurement alongside row data. For source code, respect syntactic boundaries such as classes, methods, and code blocks.
 
-Trong ứng dụng Spring AI RAG, các Document được tạo từ bước đọc và chuẩn hóa tài liệu có thể được chia thành những Document nhỏ hơn trước khi đưa vào VectorStore. Bộ chia theo token giúp kiểm soát kích thước, nhưng để bảo toàn ngữ nghĩa cần có bước nhận diện cấu trúc trước khi áp dụng giới hạn token.
+In a Spring AI RAG application, `Document`s produced by reading and normalizing steps can be split into smaller `Document`s before writing to a `VectorStore`. Token-based splitters help control size, but preserving semantics requires a structure-recognition step before applying token limits.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao ranh giới cấu trúc ảnh hưởng đến chất lượng truy xuất.
-- Chia văn bản theo câu và đoạn mà không làm mất ý nghĩa.
-- Giữ tiêu đề và đường dẫn phân cấp trong các chunk được tạo.
-- Chia bảng nhưng vẫn bảo toàn tiêu đề cột, hàng và đơn vị đo.
-- Chia khối mã theo cấu trúc cú pháp thay vì cắt tùy tiện theo số ký tự.
-- Kết hợp chiến lược nhận biết cấu trúc với giới hạn token trong pipeline Spring AI.
-- Kiểm tra chất lượng chunk trước khi tạo embedding và lập chỉ mục.
+- Explain why structural boundaries affect retrieval quality.
+- Split text by sentences and paragraphs without losing meaning.
+- Preserve headings and hierarchical paths in generated chunks.
+- Split tables while keeping column headers, rows, and units of measurement intact.
+- Split code blocks along syntactic boundaries rather than cutting arbitrarily by character count.
+- Combine structure-aware strategies with token limits in a Spring AI pipeline.
+- Validate chunk quality before generating embeddings and indexing.
 
-## Vì sao phải giữ ranh giới cấu trúc?
+## Why Must Structural Boundaries Be Preserved?
 
-Embedding biểu diễn nội dung của một đoạn thành vector. Nếu đoạn đầu vào bị mất ngữ cảnh, vector được tạo ra cũng phản ánh một phần nội dung thiếu ngữ nghĩa. Khi người dùng hỏi, hệ thống có thể tìm được một đoạn có từ ngữ gần với câu hỏi nhưng đoạn đó không còn đủ điều kiện để trả lời.
+Embeddings represent a segment's content as a vector. If the input segment lacks context, the resulting vector also reflects incomplete semantics. When a user asks a question, the system may find a segment with words close to the query that nevertheless lacks the conditions needed to answer.
 
-Ví dụ, tài liệu có câu:
+For example, suppose a document contains the sentence:
 
-> Yêu cầu hoàn tiền trên 5.000.000 đồng cần trưởng bộ phận phê duyệt trước khi chuyển đến bộ phận tài chính.
+> Refund requests over 5,000,000 VND require department head approval before being forwarded to the finance department.
 
-Nếu chunker cắt thành hai phần:
+If the chunker cuts it into two parts:
 
-- “Yêu cầu hoàn tiền trên 5.000.000 đồng cần trưởng bộ phận”
-- “phê duyệt trước khi chuyển đến bộ phận tài chính.”
+- "Refund requests over 5,000,000 VND require department head"
+- "approval before being forwarded to the finance department."
 
-Đoạn thứ hai không còn chủ thể và điều kiện giá trị. Đoạn thứ nhất cũng chưa nói rõ hành động cần thực hiện. Một truy vấn về người phê duyệt có thể tìm thấy một trong hai đoạn nhưng không cung cấp đủ bằng chứng.
+The second segment no longer has the subject or value threshold. The first segment does not clearly state the required action. A query about who approves refunds might hit one of the two segments without providing sufficient evidence.
 
-Các cấu trúc khác cũng có vấn đề tương tự:
+Other structures suffer from similar problems:
 
-- Một tiêu đề như “Ngoại lệ” bị tách khỏi đoạn mô tả các trường hợp ngoại lệ.
-- Một hàng bảng chứa giá trị “30” nhưng mất cột “Số ngày xử lý” và đơn vị “ngày”.
-- Một dòng mã gọi phương thức validate bị tách khỏi khai báo phương thức hoặc điều kiện phía trên.
-- Một mục danh sách bắt đầu bằng “Trừ trường hợp sau” bị tách khỏi câu dẫn giải thích quy tắc chung.
+- A heading such as "Exceptions" gets separated from the paragraph describing the exception cases.
+- A table row contains the value "30" but loses the column "Processing Days" and the unit "days."
+- A line of code calling a validate method gets separated from its method declaration or preceding guard condition.
+- A list item starting with "Except in the following case" gets separated from the lead-in sentence explaining the general rule.
 
-Ranh giới cấu trúc giúp mỗi chunk mang đủ thông tin để có thể được tìm kiếm và hiểu tương đối độc lập. Mục tiêu không phải giữ nguyên toàn bộ tài liệu trong từng chunk, mà là bảo toàn những quan hệ cần thiết để diễn giải chính xác.
+Structural boundaries ensure every chunk carries enough information to be searched and understood relatively independently. The goal is not to keep the entire document inside every chunk, but to preserve the relationships required for accurate interpretation.
 
-## Quy trình chunking nhận biết cấu trúc
+## Structure-Aware Chunking Workflow
 
-Thay vì cắt ngay văn bản thành các đoạn có độ dài cố định, hãy tách quá trình thành các bước:
+Instead of immediately slicing text into fixed-length segments, break the process into steps:
 
-1. **Đọc và nhận diện cấu trúc:** xác định tiêu đề, đoạn văn, câu, danh sách, bảng, khối mã, chú thích và vị trí trong tài liệu.
-2. **Tạo đơn vị nội dung:** gom các phần có quan hệ chặt chẽ thành một đơn vị có ý nghĩa, chẳng hạn câu trong cùng đoạn, tiêu đề với phần mở đầu, hoặc hàng dữ liệu cùng tiêu đề bảng.
-3. **Bổ sung ngữ cảnh:** gắn đường dẫn tiêu đề, chú thích bảng, tên tệp hoặc thông tin cần thiết để đơn vị có thể hiểu độc lập.
-4. **Đóng gói thành chunk:** ghép các đơn vị liền kề cùng chủ đề cho đến khi đạt kích thước mục tiêu.
-5. **Xử lý đơn vị quá lớn:** nếu một đơn vị vượt giới hạn token, chia tiếp theo quy tắc riêng của loại nội dung đó.
-6. **Gắn metadata và kiểm tra:** lưu nguồn, vị trí, loại cấu trúc và quan hệ với tài liệu gốc; xác minh không có phần nội dung quan trọng bị mất.
+1. **Read and detect structure:** identify headings, paragraphs, sentences, lists, tables, code blocks, captions/notes, and document positions.
+2. **Form content units:** group tightly coupled parts into meaningful units, such as sentences within a paragraph, a heading with its opening text, or data rows with their table header.
+3. **Add context:** attach heading paths, table captions, file names, or other details needed for the unit to be understood independently.
+4. **Pack into chunks:** combine adjacent same-topic units until reaching the target size.
+5. **Handle oversized units:** if a unit exceeds the token limit, split it further according to rules specific to that content type.
+6. **Attach metadata and validate:** record source, position, structure type, and relationship to the original document; verify no critical content was dropped.
 
 ~~~mermaid
 flowchart TD
-    A["Tài liệu nguồn"] --> B["Đọc và phân tích cấu trúc"]
-    B --> C["Nhận diện câu, đoạn, tiêu đề, bảng, mã"]
-    C --> D["Tạo đơn vị nội dung có nghĩa"]
-    D --> E["Bổ sung ngữ cảnh và metadata"]
-    E --> F{"Đạt giới hạn token?"}
-    F -->|Có| G["Đóng gói thành Document chunk"]
-    F -->|Không| H["Chia tiếp theo quy tắc của loại nội dung"]
+    A["Source document"] --> B["Read and analyze structure"]
+    B --> C["Detect sentences, paragraphs, headings, tables, code"]
+    C --> D["Form meaningful content units"]
+    D --> E["Add context and metadata"]
+    E --> F{"Within token limit?"}
+    F -->|Yes| G["Pack into Document chunk"]
+    F -->|No| H["Split further by content-type rules"]
     H --> E
-    G --> I["Kiểm tra ranh giới và nội dung"]
-    I --> J["Embedding và VectorStore"]
+    G --> I["Validate boundaries and content"]
+    I --> J["Embedding and VectorStore"]
 ~~~
 
-Đây là cách tổ chức tổng quát. Một số tài liệu có thể dùng parser chuyên biệt để trích xuất cấu trúc; tài liệu đơn giản có thể dùng bộ tách câu và đoạn. Dù dùng công cụ nào, cần giữ được mối liên hệ giữa chunk và vị trí gốc để phục vụ dẫn nguồn, cập nhật và xóa dữ liệu.
+This is a general organizational approach. Some documents may use specialized parsers to extract structure; simpler documents can use sentence and paragraph splitters. Regardless of tooling, preserve the link between each chunk and its original location to support citations, updates, and deletions.
 
-## Giữ ranh giới câu và đoạn
+## Preserving Sentence and Paragraph Boundaries
 
-### Ưu tiên kết thúc câu
+### Prefer Sentence Endings
 
-Với văn xuôi, ranh giới câu thường là điểm chia nhỏ hợp lý. Không nên cắt ngay giữa một câu chỉ vì đã chạm số ký tự mục tiêu. Nếu nhiều câu cùng giải thích một ý, có thể giữ chúng trong một chunk để bảo toàn quan hệ nguyên nhân, điều kiện và kết quả.
+For prose, sentence boundaries are usually sensible split points. Never cut mid-sentence solely because you hit a target character count. If multiple sentences explain one idea together, keep them in the same chunk to preserve cause, condition, and outcome relationships.
 
-Ví dụ nguồn:
+Source example:
 
 ~~~text
-Khách hàng có thể yêu cầu hoàn tiền trong vòng 30 ngày kể từ ngày giao dịch.
-Yêu cầu phải kèm mã đơn hàng và lý do hoàn tiền.
-Nếu giá trị yêu cầu vượt ngưỡng quy định, trưởng bộ phận phải phê duyệt.
+Customers may request a refund within 30 days of the transaction date.
+The request must include the order ID and refund reason.
+If the requested amount exceeds the prescribed threshold, the department head must approve it.
 ~~~
 
-Ba câu trên mô tả cùng một quy trình. Có thể giữ chúng trong một chunk nếu kích thước phù hợp. Nếu phải chia, nên chia ở ranh giới câu và lặp lại một phần ngữ cảnh cần thiết, chẳng hạn tên quy trình hoặc tiêu đề mục.
+The three sentences above describe the same workflow. Keep them in one chunk if size permits. If you must split, split at sentence boundaries and repeat a portion of needed context, such as the workflow name or section heading.
 
-### Nhận diện dấu kết thúc câu đúng
+### Detect Sentence Endings Accurately
 
-Không phải dấu chấm nào cũng kết thúc câu. Dấu chấm có thể xuất hiện trong:
+Not every period ends a sentence. Periods can appear in:
 
-- Từ viết tắt như “TP.HCM”, “TS.” hoặc “v.v.”.
-- Số thập phân như “3.5” hoặc định dạng phiên bản “1.2.0”.
-- Địa chỉ web, tên miền, đường dẫn tệp hoặc mã định danh.
-- Mã nguồn, chuỗi ký tự và biểu thức.
+- Abbreviations such as "TP.HCM", "Dr.", or "etc."
+- Decimal numbers such as "3.5" or version strings like "1.2.0".
+- Web addresses, domain names, file paths, or identifiers.
+- Source code, string literals, and expressions.
 
-Vì vậy, bộ tách câu nên phù hợp với ngôn ngữ và loại tài liệu. Với tiếng Việt, cần kiểm tra các từ viết tắt, cách viết ngày tháng, số tiền và thuật ngữ chuyên ngành. Có thể dùng sentence tokenizer theo ngôn ngữ hoặc thư viện NLP đã được kiểm thử trên dữ liệu thực tế. Regex đơn giản chỉ nên dùng khi định dạng đầu vào rất ổn định.
+Therefore, sentence splitters should match the language and document type. For Vietnamese, test abbreviations, date formats, currency amounts, and technical terms. Use a language-aware sentence tokenizer or an NLP library tested on real data. Simple regexes should only be used when input formatting is strictly uniform.
 
-### Giữ các câu có quan hệ chặt chẽ
+### Keep Closely Related Sentences Together
 
-Một câu có thể phụ thuộc vào câu trước để hiểu chủ thể hoặc điều kiện. Các từ như “tuy nhiên”, “ngoại trừ”, “trong trường hợp này”, “điều đó” và “bước tiếp theo” thường báo hiệu quan hệ giữa các câu.
+A sentence may depend on the previous sentence for its subject or condition. Words such as "however," "except," "in this case," "that," and "next step" often signal inter-sentence dependencies.
 
-Khi chia, hãy xem xét:
+When splitting, consider:
 
-- Giữ câu điều kiện cùng câu nêu kết quả nếu chúng tạo thành một quy tắc.
-- Giữ câu phủ định và ngoại lệ cùng quy định mà chúng điều chỉnh.
-- Giữ câu giải thích thuật ngữ gần câu đầu tiên sử dụng thuật ngữ đó.
-- Giữ câu dẫn trước danh sách cùng các mục trong danh sách nếu thiếu câu dẫn sẽ làm thay đổi ý nghĩa.
-- Không gộp các đoạn chỉ vì chúng nằm cạnh nhau nếu chúng chuyển sang chủ đề khác.
+- Keeping conditional sentences together with outcome sentences when they form one rule.
+- Keeping negations and exceptions together with the rule they modify.
+- Keeping term definitions close to the first sentence using that term.
+- Keeping list lead-in sentences with their list items when omitting the lead-in alters meaning.
+- Avoiding merging adjacent paragraphs if they transition to a different topic.
 
-### Đoạn văn là đơn vị ngữ nghĩa hữu ích
+### Paragraphs Are Useful Semantic Units
 
-Đoạn văn thường gom các câu cùng phát triển một ý. Nếu một đoạn vừa với giới hạn token, giữ nguyên đoạn thường tốt hơn việc chia từng câu riêng lẻ. Nếu đoạn quá dài, có thể chia theo nhóm câu hoặc tiểu chủ đề, nhưng cần kiểm tra các từ tham chiếu và quan hệ giữa các câu.
+Paragraphs generally group sentences that develop a single idea. If a paragraph fits within the token limit, keeping the paragraph whole is usually better than splitting individual sentences. If a paragraph is too long, split by sentence groups or subtopics while checking pronouns and cross-sentence references.
 
-Ví dụ, một đoạn mô tả điều kiện, sau đó là ngoại lệ và hệ quả. Nếu chia ngoại lệ ra khỏi điều kiện, kết quả truy xuất có thể khiến người đọc hiểu nhầm quy tắc áp dụng cho mọi trường hợp. Khi buộc phải chia, có thể thêm tiêu đề hoặc câu ngữ cảnh ngắn vào mỗi chunk để làm rõ phạm vi.
+For example, one paragraph describes a condition followed by an exception and consequence. Separating the exception from the condition can cause retrieval results to mislead readers into thinking the rule applies unconditionally. When forced to split, prepend a heading or brief context sentence to each chunk to clarify scope.
 
-### Danh sách và bước quy trình
+### Lists and Procedural Steps
 
-Danh sách thường có câu dẫn và các mục con. Câu dẫn có thể xác định đối tượng hoặc phạm vi áp dụng cho tất cả các mục. Không nên lưu từng gạch đầu dòng như một chunk độc lập nếu mục đó chỉ có nghĩa khi đi cùng câu dẫn.
+Lists usually have a lead-in sentence and sub-items. The lead-in may specify the audience or scope applying to all items. Do not store each bullet point as an independent chunk if the item only makes sense alongside the lead-in.
 
-Với danh sách đánh số mô tả quy trình, có thể giữ một nhóm bước liên tiếp trong cùng chunk. Nếu quy trình dài, chia theo nhóm bước nhưng giữ tên quy trình, điều kiện đầu vào và mối liên hệ giữa bước trước, bước sau. Với danh sách nhiều cấp, cần giữ cấp cha để mục con không bị hiểu sai phạm vi.
+For numbered lists describing a workflow, keep a group of consecutive steps in the same chunk. If a workflow is long, split by step groups while retaining the workflow title, entry conditions, and links between prior and subsequent steps. For multi-level lists, retain parent levels so sub-items do not lose scope.
 
-## Giữ tiêu đề và cấu trúc phân cấp
+## Preserving Headings and Hierarchical Structure
 
-Tiêu đề cho biết chủ đề và phạm vi của nội dung phía dưới. Trong tài liệu dài, một đoạn thường chỉ có ý nghĩa khi đặt trong chuỗi tiêu đề từ chương đến mục con.
+Headings indicate the topic and scope of the content beneath them. In long documents, a passage often makes sense only within its heading hierarchy from chapter down to subsection.
 
-Ví dụ:
+Example:
 
 ~~~text
-3. Quy trình hoàn tiền
-  3.1 Điều kiện áp dụng
-    3.1.1 Giao dịch hợp lệ
-    3.1.2 Trường hợp ngoại lệ
-  3.2 Luồng phê duyệt
+3. Refund Workflow
+  3.1 Applicability Conditions
+    3.1.1 Valid Transactions
+    3.1.2 Exception Cases
+  3.2 Approval Flow
 ~~~
 
-Chunk chứa câu “Không áp dụng cho giao dịch đã được hoàn tiền trước đó” cần biết nó thuộc mục “Trường hợp ngoại lệ” của “Điều kiện áp dụng”. Nếu chỉ lưu câu đó, vector có thể thiếu ngữ cảnh và người đọc khó biết ngoại lệ đang điều chỉnh quy tắc nào.
+A chunk containing "Does not apply to previously refunded transactions" needs to know it sits under "Exception Cases" within "Applicability Conditions." Storing only that sentence leaves the vector lacking context and makes it hard for readers to tell which rule the exception modifies.
 
-### Gắn đường dẫn tiêu đề vào từng chunk
+### Prepend Heading Paths to Every Chunk
 
-Một cách phổ biến là duy trì đường dẫn tiêu đề hiện hành khi duyệt tài liệu. Khi tạo chunk, thêm đường dẫn này vào phần đầu nội dung embedding:
+A common technique is maintaining the active heading path while traversing the document. When creating a chunk, prepend this path to the start of the embedded text:
 
 ~~~text
-Tài liệu: Quy trình hoàn tiền
-Đường dẫn: 3. Quy trình hoàn tiền > 3.1 Điều kiện áp dụng > 3.1.2 Trường hợp ngoại lệ
+Document: Refund Workflow
+Path: 3. Refund Workflow > 3.1 Applicability Conditions > 3.1.2 Exception Cases
 
-Không áp dụng cho giao dịch đã được hoàn tiền trước đó.
+Does not apply to previously refunded transactions.
 ~~~
 
-Đường dẫn giúp đoạn có ngữ cảnh khi được tìm thấy độc lập. Có thể lưu cùng thông tin trong metadata để tạo dẫn nguồn hoặc hiển thị breadcrumb cho người dùng.
+The path provides context when the passage is retrieved on its own. You can store the same information in metadata to generate citations or display breadcrumbs to users.
 
-### Không tạo chunk chỉ chứa tiêu đề
+### Do Not Create Heading-Only Chunks
 
-Tiêu đề đơn lẻ như “3.2 Luồng phê duyệt” thường không đủ thông tin để embedding và truy xuất. Hãy ghép tiêu đề với phần nội dung đầu tiên hoặc dùng nó làm ngữ cảnh cho các chunk con. Nếu một mục quá dài, lặp đường dẫn tiêu đề trong từng chunk thay vì tách tiêu đề thành một bản ghi độc lập.
+A standalone heading like "3.2 Approval Flow" rarely carries enough information for embedding and retrieval. Merge the heading with its opening content or use it as context for child chunks. If a section is very long, repeat the heading path inside each chunk rather than isolating the heading into a separate record.
 
-### Giữ phạm vi của tiêu đề cha
+### Preserve Parent Heading Scope
 
-Nếu tiêu đề cấp 2 đặt ra phạm vi chung cho nhiều tiêu đề cấp 3, mỗi chunk con nên mang theo đường dẫn đầy đủ hoặc một phần đủ để hiểu phạm vi. Tuy nhiên, không nên lặp toàn bộ nội dung của tiêu đề cha quá dài vào mọi chunk. Chỉ thêm nhãn ngắn, có ý nghĩa tìm kiếm.
+If a level-2 heading sets a shared scope for several level-3 headings, each child chunk should carry the full path or enough of it to convey scope. However, avoid repeating an overly verbose parent heading verbatim across every chunk. Add only concise, search-useful labels.
 
-Metadata gợi ý cho nội dung có cấu trúc:
+Suggested metadata for structured content:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| source | Tệp hoặc URI nguồn |
-| page | Trang hoặc vị trí trong nguồn |
-| sectionPath | Đường dẫn tiêu đề phân cấp |
-| blockType | Loại nội dung: paragraph, list, table hoặc code |
-| chunkIndex | Thứ tự chunk trong tài liệu |
-| parentId | Định danh mục hoặc đơn vị nội dung cha |
-| documentVersion | Phiên bản tài liệu |
+| source | Source file or URI |
+| page | Page or position in source |
+| sectionPath | Hierarchical heading path |
+| blockType | Content type: paragraph, list, table, or code |
+| chunkIndex | Chunk index within the document |
+| parentId | Identifier of parent section or content unit |
+| documentVersion | Document version |
 
-Metadata giúp lọc, định vị và tái dựng quan hệ giữa các chunk. Nếu sectionPath cần góp phần vào tìm kiếm ngữ nghĩa, hãy chủ động đưa đường dẫn đó vào văn bản embedding; không mặc định rằng metadata tự động được vector hóa.
+Metadata enables filtering, locating, and reconstructing relationships among chunks. If `sectionPath` needs to contribute to semantic search, explicitly include that path in the embedded text; do not assume metadata is automatically vectorized.
 
-## Giữ cấu trúc bảng
+## Preserving Table Structure
 
-Bảng biểu diễn quan hệ giữa tiêu đề cột và giá trị trong từng hàng. Khi chuyển bảng thành văn bản phẳng hoặc chia theo số ký tự, một chunk có thể chỉ còn các giá trị mà không còn biết chúng thuộc cột nào.
+Tables express relationships between column headers and cell values across each row. When flattening a table to plain text or slicing by character count, a chunk may end up holding values without knowing which columns they belong to.
 
-Ví dụ bảng nguồn:
+Example source table:
 
-| Mức yêu cầu | Thời gian xử lý | Người phê duyệt |
+| Request Amount | Processing Time | Approver |
 | --- | --- | --- |
-| Dưới 1.000.000 đồng | 2 ngày làm việc | Trưởng nhóm |
-| Từ 1.000.000 đến 5.000.000 đồng | 3 ngày làm việc | Trưởng bộ phận |
-| Trên 5.000.000 đồng | 5 ngày làm việc | Giám đốc đơn vị |
+| Under 1,000,000 VND | 2 business days | Team Lead |
+| From 1,000,000 to 5,000,000 VND | 3 business days | Department Head |
+| Over 5,000,000 VND | 5 business days | Unit Director |
 
-Nếu chỉ trích xuất các ô thành một chuỗi như “Trên 5.000.000 đồng, 5 ngày làm việc, Giám đốc đơn vị”, hệ thống có thể không biết giá trị nào là thời gian và giá trị nào là người phê duyệt.
+If you simply extract cells into a string like "Over 5,000,000 VND, 5 business days, Unit Director," the system may not know which value represents processing time and which represents the approver.
 
-### Giữ tiêu đề cột trong mỗi chunk bảng
+### Keep Column Headers in Every Table Chunk
 
-Khi bảng dài phải chia thành nhiều chunk, mỗi chunk nên lặp lại tiêu đề cột và chú thích cần thiết. Ví dụ:
-
-~~~text
-Bảng: Thời gian xử lý yêu cầu hoàn tiền
-Cột: Mức yêu cầu | Thời gian xử lý | Người phê duyệt
-Đơn vị thời gian: ngày làm việc
-
-Trên 5.000.000 đồng | 5 ngày làm việc | Giám đốc đơn vị
-~~~
-
-Nhờ vậy, mỗi chunk vẫn giữ được ý nghĩa của hàng. Có thể lưu tableId, rowStart, rowEnd, page và sectionPath trong metadata.
-
-### Không chia đôi một hàng
-
-Một hàng có thể chứa nhiều ô phụ thuộc nhau. Nếu hàng quá dài, trước tiên hãy thử biểu diễn hàng thành các cặp tên trường và giá trị. Với bảng có ô gộp, nhiều cấp tiêu đề hoặc chú thích, cần chuyển đổi cấu trúc sao cho phạm vi của từng giá trị vẫn rõ.
-
-Nếu một hàng vẫn vượt giới hạn token:
-
-- Chia theo nhóm trường nhưng lặp lại khóa định danh của hàng và tiêu đề bảng.
-- Giữ quan hệ giữa các trường bằng nhãn rõ ràng.
-- Lưu chỉ mục hàng và vị trí gốc để có thể kiểm tra lại.
-- Không bỏ các chú thích, điều kiện hoặc đơn vị áp dụng cho hàng.
-
-### Bảng rộng và bảng nhiều cấp
-
-Với bảng có nhiều cột, không nên cắt cột tùy tiện. Có thể tạo các bản ghi theo từng hàng dưới dạng key-value, hoặc chia theo nhóm cột nhưng phải giữ khóa định danh hàng và tiêu đề nhóm. Với bảng có tiêu đề nhiều cấp, mỗi chunk cần giữ toàn bộ đường dẫn tiêu đề cột có liên quan.
-
-Ví dụ:
+When a long table must be split into multiple chunks, each chunk should repeat column headers and necessary notes. Example:
 
 ~~~text
-Bảng: Ma trận quyền truy cập
-Hàng: Vai trò = Reviewer
-Nhóm cột: Tài liệu
-Đọc = Có
-Sửa = Không
-Phê duyệt = Có điều kiện
-Điều kiện: Chỉ áp dụng với hồ sơ thuộc nhóm được phân công.
+Table: Refund Request Processing Times
+Columns: Request Amount | Processing Time | Approver
+Time unit: business days
+
+Over 5,000,000 VND | 5 business days | Unit Director
 ~~~
 
-### Giữ chú thích và đơn vị
+This way, each chunk preserves the meaning of the row. You can store `tableId`, `rowStart`, `rowEnd`, `page`, and `sectionPath` in metadata.
 
-Đơn vị như đồng, phần trăm, ngày làm việc, GB hoặc số lượng có thể quyết định cách diễn giải giá trị. Chú thích “áp dụng từ ngày 01/01” hoặc “không bao gồm ngày nghỉ” cũng có thể thay đổi ý nghĩa của cả bảng. Cần gắn chú thích với chunk chứa dữ liệu mà nó điều chỉnh.
+### Never Split a Single Row in Half
 
-## Giữ cấu trúc khối mã
+A row can contain multiple interdependent cells. If a row is too long, first try expressing the row as field-name/value pairs. For tables with merged cells, multi-level headers, or footnotes, transform the structure so the scope of each value remains unambiguous.
 
-Mã nguồn có cấu trúc cú pháp rõ ràng. Chia mã theo số ký tự có thể tách khai báo khỏi thân phương thức, cắt giữa biểu thức, bỏ import hoặc tách chú thích khỏi đoạn mã được giải thích.
+If a single row still exceeds the token limit:
 
-Ví dụ:
+- Split by field groups while repeating the row's identifying key and table title.
+- Preserve relationships between fields with clear labels.
+- Record row index and original location for verification.
+- Never drop notes, conditions, or units applying to the row.
+
+### Wide Tables and Multi-Level Tables
+
+For tables with many columns, do not slice columns arbitrarily. You can serialize each row as key-value records, or split by column groups while keeping the row identifier and group headers. For multi-level headers, each chunk must retain the full relevant column-header path.
+
+Example:
+
+~~~text
+Table: Access Permission Matrix
+Row: Role = Reviewer
+Column group: Documents
+Read = Yes
+Edit = No
+Approve = Conditional
+Condition: Applies only to records belonging to assigned teams.
+~~~
+
+### Keep Captions and Units
+
+Units such as VND, percent, business days, GB, or quantity can dictate how values are interpreted. A note like "effective from 01/01" or "excluding public holidays" can also alter the meaning of an entire table. Attach notes to the chunks containing the data they govern.
+
+## Preserving Code Block Structure
+
+Source code has explicit syntactic structure. Splitting code by character count can detach a declaration from its method body, cut mid-expression, drop imports, or separate a comment from the code it explains.
+
+Example:
 
 ~~~java
 public boolean canRefund(Order order) {
@@ -246,47 +246,47 @@ public boolean canRefund(Order order) {
 }
 ~~~
 
-Một chunk chỉ chứa câu lệnh return cuối sẽ thiếu điều kiện kiểm tra phía trên và tên phương thức. Khi người dùng hỏi “Khi nào canRefund trả về false?”, đoạn mã đầy đủ hoặc phần thân phương thức cùng chữ ký sẽ là bằng chứng hữu ích hơn.
+A chunk containing only the final `return` statement lacks the preceding guard checks and method name. When a user asks "When does canRefund return false?", the full code snippet or the method body with its signature serves as far better evidence.
 
-### Ưu tiên ranh giới cú pháp
+### Prioritize Syntactic Boundaries
 
-Với mã nguồn, thứ tự ưu tiên chia thường là:
+For source code, a typical splitting priority order is:
 
-1. Tệp hoặc đơn vị mã lớn như class/module.
-2. Class, interface, enum hoặc component.
-3. Phương thức, hàm hoặc nhóm khai báo liên quan.
-4. Khối logic bên trong phương thức nếu phương thức quá dài.
-5. Dòng lệnh chỉ khi không còn cách chia cấu trúc phù hợp.
+1. File or coarse code unit such as class/module.
+2. Class, interface, enum, or component.
+3. Method, function, or group of related declarations.
+4. Logical block inside a method if the method is too long.
+5. Individual lines only when no cleaner structural split exists.
 
-Không phải lúc nào cũng cần giữ nguyên toàn bộ tệp. Mục tiêu là tạo chunk đủ nhỏ để truy xuất nhưng vẫn giữ ngữ cảnh cần để hiểu biểu thức.
+You do not always need to keep the entire file whole. The goal is creating chunks small enough for precise retrieval while preserving the context needed to understand expressions.
 
-### Giữ chữ ký và ngữ cảnh cần thiết
+### Keep Signatures and Essential Context
 
-Khi một phương thức được chia thành nhiều chunk, mỗi chunk con có thể cần lặp lại:
+When a method must be split across multiple chunks, each sub-chunk may need to repeat:
 
-- Tên tệp, đường dẫn package hoặc module.
-- Tên class và phương thức.
-- Chữ ký hàm, kiểu trả về và tham số.
-- Các hằng số hoặc biến cấu hình được dùng trong phần mã.
-- Chú thích giải thích điều kiện hoặc hành vi.
+- File name, package path, or module.
+- Class and method names.
+- Function signature, return type, and parameters.
+- Constants or configuration fields referenced in that segment.
+- Comments explaining conditions or behavior.
 
-Không nên lặp toàn bộ import và class vào mọi chunk nếu chúng quá dài. Chọn ngữ cảnh ngắn đủ để nhận diện vị trí và ý nghĩa của mã.
+Avoid repeating all imports and the full class into every chunk if they are verbose. Choose concise context sufficient to identify the code's location and meaning.
 
-### Không cắt bên trong cấu trúc nhạy cảm
+### Do Not Cut Inside Sensitive Constructs
 
-Tránh cắt giữa:
+Avoid cutting inside:
 
-- Chuỗi ký tự, biểu thức nhiều dòng hoặc chú thích.
-- Điều kiện if, else, switch và khối lệnh tương ứng.
-- Vòng lặp cùng phần thân khi quan hệ giữa chúng cần thiết để hiểu hành vi.
-- Khai báo annotation và phần tử được annotation áp dụng.
-- Câu lệnh SQL, JSON, YAML hoặc cấu hình lồng nhau.
+- String literals, multi-line expressions, or comments.
+- `if`, `else`, `switch` conditions and their corresponding blocks.
+- Loops and their bodies when the interplay is required to understand behavior.
+- Annotations and the elements they annotate.
+- Nested SQL, JSON, YAML, or configuration blocks.
 
-Với tệp quá lớn, parser theo ngôn ngữ hoặc AST (Abstract Syntax Tree) có thể giúp nhận diện class, method và block. Nếu không có parser, có thể dùng ranh giới dòng và dấu ngoặc như phương án dự phòng, nhưng cần kiểm tra vì cú pháp khác nhau giữa các ngôn ngữ.
+For very large files, a language-specific parser or AST (Abstract Syntax Tree) can identify classes, methods, and blocks. Without a parser, line and brace boundaries can serve as a fallback, though you must test carefully since syntax varies across languages.
 
-### Gắn nhãn ngôn ngữ và vị trí mã
+### Tag Language and Code Location
 
-Ví dụ metadata:
+Metadata example:
 
 ~~~text
 source       = "src/main/java/com/example/RefundService.java"
@@ -298,85 +298,85 @@ lineEnd      = 55
 sectionPath  = "RefundService > canRefund"
 ~~~
 
-Khi embedding, có thể thêm phần mô tả ngắn để làm rõ vai trò:
+When embedding, you can prepend a brief description clarifying the code's role:
 
 ~~~text
-Tệp Java: RefundService.java
+Java file: RefundService.java
 Class: RefundService
-Phương thức: canRefund(Order order)
+Method: canRefund(Order order)
 
 public boolean canRefund(Order order) {
     ...
 }
 ~~~
 
-Phần mô tả giúp truy vấn bằng ngôn ngữ tự nhiên tìm được mã liên quan. Metadata dòng và symbol giúp hiển thị nguồn hoặc mở đúng vị trí trong repository.
+The descriptive prefix helps natural-language queries match the relevant code. Line and symbol metadata support displaying citations or jumping to the exact location in the repository.
 
-## Kết hợp ranh giới cấu trúc với giới hạn token
+## Combining Structural Boundaries With Token Limits
 
-Ranh giới cấu trúc giữ ngữ nghĩa; giới hạn token giữ cho chunk phù hợp với embedding model và ngân sách hệ thống. Hai yêu cầu cần phối hợp.
+Structural boundaries preserve semantics; token limits keep chunks compatible with the embedding model and system budget. Both requirements must work together.
 
-Một chiến lược thực tế là **structure-first, token-bounded**:
+A practical strategy is **structure-first, token-bounded**:
 
-- Nhận diện cấu trúc trước khi chia.
-- Tạo các đơn vị nhỏ nhất có ý nghĩa như đoạn văn, nhóm câu, hàng bảng hoặc phương thức.
-- Ghép các đơn vị liền kề cùng chủ đề cho đến khi gần kích thước mục tiêu.
-- Khi một đơn vị vượt giới hạn, dùng quy tắc chia riêng cho loại nội dung đó.
-- Đo token thực tế bằng tokenizer tương ứng với embedding model.
-- Giữ một ngưỡng an toàn thay vì tạo chunk sát giới hạn tối đa.
+- Detect structure before splitting.
+- Create minimal meaningful units such as paragraphs, sentence groups, table rows, or methods.
+- Pack adjacent same-topic units until approaching the target size.
+- When a single unit exceeds the limit, apply splitting rules tailored to that content type.
+- Measure actual tokens using the tokenizer matching the embedding model.
+- Maintain a safety margin rather than pushing chunks right up against the hard limit.
 
-Không nên dùng một kích thước cố định cho tất cả loại nội dung. Văn xuôi có thể đóng gói theo nhóm đoạn; bảng cần giữ header và hàng; mã nguồn cần giữ chữ ký và block. Kích thước mục tiêu phải được đánh giá trên tập truy vấn thực tế.
+Avoid enforcing one fixed size across all content types. Prose can be packed by paragraph groups; tables must keep headers and rows; code must keep signatures and blocks. Target sizes must be validated against real query sets.
 
-### Overlap nên áp dụng có chọn lọc
+### Apply Overlap Selectively
 
-Overlap là phần nội dung được lặp giữa hai chunk liền kề. Với văn xuôi, overlap một câu hoặc một phần đoạn có thể giữ liên kết ở ranh giới. Tuy nhiên, overlap quá lớn tạo nhiều bản ghi gần trùng nhau, tăng chi phí embedding và có thể khiến kết quả truy xuất lặp bằng chứng.
+Overlap is content repeated between two consecutive chunks. In prose, overlapping one sentence or part of a paragraph can preserve continuity at boundaries. However, excessive overlap creates near-duplicate records, raises embedding costs, and can cause retrieval to return redundant evidence.
 
-Với từng loại cấu trúc:
+By structural type:
 
-- **Văn xuôi:** có thể lặp một câu hoặc đoạn ngắn nếu câu sau phụ thuộc câu trước.
-- **Tiêu đề:** lặp đường dẫn tiêu đề trong mỗi chunk; thường hữu ích hơn lặp toàn bộ nội dung.
-- **Bảng:** lặp tiêu đề bảng, tiêu đề cột và chú thích áp dụng; tránh lặp hàng dữ liệu không cần thiết.
-- **Mã nguồn:** lặp chữ ký, tên class hoặc phần khai báo cần thiết; tránh nhân bản cả khối mã dài.
+- **Prose:** repeat one sentence or a short segment if the following sentence depends on the preceding one.
+- **Headings:** repeat the heading path in each chunk; usually more effective than repeating body text.
+- **Tables:** repeat table titles, column headers, and applicable notes; avoid repeating data rows unnecessarily.
+- **Source code:** repeat signatures, class names, or required declarations; avoid duplicating long code blocks.
 
-Overlap không thay thế việc chia đúng cấu trúc. Nếu chunk đã mất một điều kiện quan trọng, thêm vài ký tự lân cận chưa chắc khôi phục được ý nghĩa.
+Overlap is no substitute for proper structural splitting. If a chunk already lost an important condition, adding a few neighboring characters may not restore its meaning.
 
-## Áp dụng trong Spring AI
+## Applying This in Spring AI
 
-Spring AI cung cấp abstraction Document, DocumentReader, các thành phần biến đổi tài liệu và VectorStore để xây dựng pipeline nạp dữ liệu. TokenTextSplitter là một lựa chọn chia theo token để kiểm soát kích thước. Tuy nhiên, bộ chia theo token không tự hiểu đầy đủ ý nghĩa của tiêu đề, cấu trúc bảng hay cú pháp từng ngôn ngữ lập trình.
+Spring AI provides `Document`, `DocumentReader`, document transformers, and `VectorStore` abstractions for building ingestion pipelines. `TokenTextSplitter` is a token-based splitting option for controlling size. However, a token splitter does not inherently understand headings, table layouts, or programming-language syntax.
 
-Với tài liệu nhiều cấu trúc, ứng dụng nên phân tích và tạo các đơn vị nội dung phù hợp trước, sau đó dùng bộ chia theo token như bước giới hạn kích thước hoặc phương án dự phòng. Các lớp xử lý cấu trúc như nhận diện tiêu đề, chuyển bảng, phân tích AST và đóng gói chunk thường là logic riêng của ứng dụng hoặc thư viện parser chuyên dụng.
+For richly structured documents, the application should parse and form appropriate content units first, then use a token splitter as a size-capping step or fallback. Structural handlers—such as heading detection, table serialization, AST parsing, and chunk packing—are typically custom application logic or dedicated parser libraries.
 
-### Ví dụ tổ chức pipeline
+### Example Pipeline Organization
 
-Đoạn mã sau minh họa cách tách bước xử lý cấu trúc khỏi bước giới hạn token. StructureAwarePreprocessor là thành phần do ứng dụng xây dựng hoặc tích hợp; đây không phải tên một API có sẵn của Spring AI.
+The following snippet illustrates separating structural processing from token limiting. `StructureAwarePreprocessor` is an application-built or integrated component, not a built-in Spring AI API.
 
 ~~~java
 List<Document> sourceDocuments = documentReader.read();
 
-// Nhận diện heading, paragraph, table và code block;
-// tạo các Document trung gian có metadata về vị trí và loại khối.
+// Detect headings, paragraphs, tables, and code blocks;
+// produce intermediate Documents with position and block-type metadata.
 List<Document> structuralDocuments =
     structureAwarePreprocessor.toDocuments(sourceDocuments);
 
-// Chia/giới hạn kích thước theo token sau khi đã bảo toàn cấu trúc.
+// Split or cap token size after structure has been preserved.
 List<Document> chunks = tokenTextSplitter.split(structuralDocuments);
 
 vectorStore.add(chunks);
 ~~~
 
-Trong triển khai thực tế, không nên để một token splitter tiếp tục cắt tùy tiện các đơn vị bảng hoặc mã đã được cấu trúc hóa. Có thể dùng bộ đóng gói riêng để ghép các đơn vị nhỏ, và chỉ gọi bộ chia dự phòng khi một đơn vị vượt ngưỡng. Với bảng hoặc code block, quy tắc fallback phải giữ lại header, định danh hàng, chữ ký hoặc ngữ cảnh cú pháp.
+In real implementations, do not let a token splitter arbitrarily chop pre-structured table or code units. Use a dedicated packer to combine small units, and invoke the fallback splitter only when a single unit exceeds the threshold. For tables or code blocks, fallback rules must preserve headers, row identifiers, signatures, or syntactic context.
 
-### Tạo Document và giữ metadata
+### Creating Documents and Retaining Metadata
 
-Một chunk có thể được biểu diễn bằng Document cùng metadata về nguồn và cấu trúc:
+A chunk can be represented as a `Document` carrying source and structural metadata:
 
 ~~~java
 Document chunk = new Document(
-    "Quy trình hoàn tiền > Điều kiện áp dụng: " +
-    "Yêu cầu trên 5.000.000 đồng cần trưởng bộ phận phê duyệt.",
+    "Refund workflow > Applicability conditions: " +
+    "Requests over 5,000,000 VND require department head approval.",
     Map.of(
         "source", "refund-policy.pdf",
-        "sectionPath", "Quy trình hoàn tiền > Điều kiện áp dụng",
+        "sectionPath", "Refund workflow > Applicability conditions",
         "blockType", "paragraph",
         "chunkIndex", 12,
         "page", 4,
@@ -387,11 +387,11 @@ Document chunk = new Document(
 vectorStore.add(List.of(chunk));
 ~~~
 
-Khi tạo chunk từ bảng hoặc mã nguồn, thay blockType và bổ sung metadata phù hợp như tableId, rowStart, rowEnd, language, symbol, lineStart và lineEnd. Chỉ giữ những trường có ích cho lọc, dẫn nguồn, đánh giá hoặc quản lý vòng đời dữ liệu.
+When generating chunks from tables or source code, update `blockType` and add relevant metadata such as `tableId`, `rowStart`, `rowEnd`, `language`, `symbol`, `lineStart`, and `lineEnd`. Keep only fields useful for filtering, citation, evaluation, or data lifecycle management.
 
-### Vai trò của TokenTextSplitter
+### Role of TokenTextSplitter
 
-Ví dụ sau minh họa cách cấu hình một bộ chia theo token trong các phiên bản Spring AI có builder tương ứng:
+The example below illustrates configuring a token-based splitter in Spring AI versions offering the corresponding builder:
 
 ~~~java
 TokenTextSplitter tokenTextSplitter = TokenTextSplitter.builder()
@@ -405,84 +405,84 @@ TokenTextSplitter tokenTextSplitter = TokenTextSplitter.builder()
 List<Document> tokenChunks = tokenTextSplitter.split(documents);
 ~~~
 
-Các tùy chọn builder và package cần đối chiếu với phiên bản Spring AI đang dùng. Điểm quan trọng về kiến trúc là token splitter kiểm soát kích thước văn bản; nó không thay thế parser cấu trúc. Nếu dùng trực tiếp với tài liệu đã chuyển thành chuỗi phẳng, ranh giới bảng, tiêu đề hoặc khối mã có thể đã mất trước khi splitter chạy.
+Verify builder options and packages against your active Spring AI version. The key architectural point is that a token splitter controls text length; it does not replace a structural parser. If applied directly to documents already flattened into plain strings, table boundaries, headings, or code blocks may already be lost before the splitter runs.
 
-## Ví dụ tổng hợp: chia tài liệu hướng dẫn kỹ thuật
+## Comprehensive Example: Splitting a Technical Guide
 
-Giả sử một tài liệu hướng dẫn vận hành có:
+Suppose an operations manual contains:
 
-- Tiêu đề “Khôi phục dịch vụ”.
-- Đoạn văn mô tả điều kiện trước khi thao tác.
-- Bảng liệt kê mã lỗi và hành động xử lý.
-- Khối lệnh shell để kiểm tra trạng thái.
-- Ghi chú cảnh báo không chạy lệnh khi cơ sở dữ liệu đang đồng bộ.
+- The heading "Service Recovery."
+- A paragraph describing prerequisites before taking action.
+- A table listing error codes and remediation actions.
+- A shell command block to check status.
+- A warning note not to run the command while the database is syncing.
 
-Nếu chia toàn bộ tài liệu theo mỗi 1.000 ký tự, một chunk có thể kết thúc ngay sau câu “Không chạy lệnh này khi...”, còn chunk kế tiếp chứa phần còn lại của cảnh báo. Bảng có thể bị cắt giữa hàng, và lệnh shell có thể mất phần chú thích giải thích.
+If you slice the entire document every 1,000 characters, one chunk might end right after "Do not run this command when...", leaving the rest of the warning in the next chunk. The table may be split mid-row, and the shell command may lose its explanatory comments.
 
-Một cách xử lý nhận biết cấu trúc:
+A structure-aware approach:
 
-1. Ghi nhận đường dẫn tiêu đề Khôi phục dịch vụ.
-2. Giữ đoạn điều kiện trước thao tác cùng tiêu đề mục.
-3. Chuyển bảng mã lỗi thành các hàng có tên cột được lặp trong từng chunk.
-4. Giữ khối lệnh shell hoàn chỉnh nếu kích thước phù hợp; nếu quá dài, chia theo nhóm lệnh có chức năng và giữ chú thích liên quan.
-5. Gắn cảnh báo với bước hoặc lệnh mà cảnh báo điều chỉnh. Nếu cảnh báo áp dụng cho toàn bộ quy trình, lặp một nhãn cảnh báo ngắn trong các chunk liên quan.
-6. Gắn nguồn, trang, tiêu đề, loại khối và vị trí lệnh vào metadata.
+1. Record the heading path `Service Recovery`.
+2. Keep the prerequisites paragraph together with the section heading.
+3. Convert the error-code table into rows with column names repeated in each chunk.
+4. Keep the shell command block intact if it fits; if too long, split by functional command groups while retaining related comments.
+5. Attach the warning to the step or command it governs. If the warning applies to the entire workflow, repeat a concise warning label in relevant chunks.
+6. Attach source, page, heading, block type, and command location to metadata.
 
-Khi người vận hành hỏi “Lệnh kiểm tra trạng thái nào an toàn trước khi khôi phục?”, hệ thống có thể tìm được bảng và khối lệnh liên quan. Prompt cần nhận cả lệnh, mô tả mục đích và cảnh báo áp dụng. Chỉ truy xuất đúng lệnh mà bỏ cảnh báo có thể dẫn đến hướng dẫn nguy hiểm dù tìm kiếm đã trả về một đoạn có liên quan.
+When an operator asks "Which status check command is safe before recovery?", the system can locate both the relevant table and command block. The prompt must receive the command, its purpose description, and the applicable warning. Retrieving the command without the warning can produce dangerous guidance even though search returned a relevant passage.
 
-## Đánh giá chất lượng chunk
+## Evaluating Chunk Quality
 
-Không nên chỉ kiểm tra số lượng chunk hoặc kích thước trung bình. Cần kiểm tra cả tính toàn vẹn cấu trúc và chất lượng truy xuất.
+Do not check only chunk counts or average sizes. Verify both structural integrity and retrieval quality.
 
-| Nhóm kiểm tra | Câu hỏi | Dấu hiệu lỗi |
+| Check Group | Question | Failure Signs |
 | --- | --- | --- |
-| Câu và đoạn | Chunk có kết thúc ở ranh giới tự nhiên không? | Câu cụt, thiếu chủ thể, điều kiện bị tách |
-| Tiêu đề | Chunk có giữ đường dẫn mục phù hợp không? | Tiêu đề đứng riêng, đoạn không rõ phạm vi |
-| Danh sách | Câu dẫn và mục con có còn quan hệ không? | Mục con mất điều kiện chung hoặc thứ tự |
-| Bảng | Header, hàng, đơn vị và chú thích có đầy đủ không? | Giá trị không biết thuộc cột nào, mất đơn vị |
-| Mã nguồn | Chunk có giữ chữ ký và block logic cần thiết không? | Mã không hiểu được, thiếu khai báo hoặc điều kiện |
-| Metadata | Có truy về nguồn và vị trí gốc không? | Không thể dẫn nguồn hoặc đồng bộ bản cập nhật |
-| Truy xuất | Câu hỏi đại diện có tìm được chunk chứa bằng chứng không? | Recall@k thấp, kết quả gần nghĩa nhưng sai phạm vi |
+| Sentences and paragraphs | Do chunks end at natural boundaries? | Truncated sentences, missing subjects, detached conditions |
+| Headings | Do chunks preserve the right section path? | Standalone headings, passages with unclear scope |
+| Lists | Do lead-in sentences and sub-items remain linked? | Sub-items missing shared conditions or order |
+| Tables | Are headers, rows, units, and notes complete? | Values with unknown columns, missing units |
+| Source code | Do chunks retain signatures and necessary logic blocks? | Unreadable code, missing declarations or conditions |
+| Metadata | Can chunks trace back to source and original location? | Unable to cite sources or sync updates |
+| Retrieval | Do representative queries locate chunks containing evidence? | Low Recall@k, topically similar hits with wrong scope |
 
-Nên tạo bộ câu hỏi kiểm thử riêng cho từng cấu trúc:
+Build dedicated test questions for each structure type:
 
-- Câu hỏi cần kết hợp hai câu liền nhau.
-- Câu hỏi về một ngoại lệ dưới tiêu đề con.
-- Câu hỏi cần đối chiếu giá trị trong một hàng bảng với tên cột.
-- Câu hỏi về một phương thức, tham số hoặc điều kiện trong mã.
-- Câu hỏi có đáp án nằm ở ranh giới giữa hai phần.
-- Câu hỏi không có câu trả lời trong tài liệu.
+- Questions requiring combining two adjacent sentences.
+- Questions about an exception under a subheading.
+- Questions requiring matching a cell value in a table row to its column name.
+- Questions about a method, parameter, or condition in code.
+- Questions whose answers sit on the boundary between two sections.
+- Questions with no answer in the document.
 
-Với mỗi câu hỏi, lưu bằng chứng mong đợi và kiểm tra xem chunk đó có xuất hiện trong top-k hay không. Có thể dùng Recall@k, MRR hoặc nDCG để theo dõi truy xuất; đồng thời đánh giá thủ công một số trường hợp để phát hiện lỗi cấu trúc mà chỉ số tổng hợp không thể giải thích.
+For each question, record expected evidence and verify whether that chunk appears in top-k. Use Recall@k, MRR, or nDCG to track retrieval, while manually reviewing select cases to catch structural errors that aggregate metrics cannot explain.
 
-## Những lỗi thường gặp và cách khắc phục
+## Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cắt theo số ký tự cố định | Cắt giữa câu hoặc biểu thức | Chia theo cấu trúc trước, token sau |
-| Tách tiêu đề khỏi nội dung | Chunk thiếu chủ đề và phạm vi | Lặp đường dẫn tiêu đề trong chunk |
-| Chia danh sách từng dòng | Mất câu dẫn và điều kiện chung | Gom câu dẫn với nhóm mục liên quan |
-| Chuyển bảng thành văn bản phẳng | Mất quan hệ cột và hàng | Giữ header, đơn vị, chú thích và định danh hàng |
-| Cắt khối mã theo dòng tùy tiện | Thiếu chữ ký, khai báo hoặc điều kiện | Dùng parser hoặc ranh giới cú pháp |
-| Overlap quá lớn | Tăng trùng lặp và chi phí | Overlap có chọn lọc theo loại nội dung |
-| Không lưu vị trí gốc | Không thể dẫn nguồn chính xác | Gắn trang, dòng, sectionPath và chunkIndex |
-| Dùng một quy tắc cho mọi loại tài liệu | Một số cấu trúc bị phá vỡ | Chọn chiến lược theo blockType |
+| Cutting by fixed character count | Cuts mid-sentence or mid-expression | Split by structure first, tokens second |
+| Detaching headings from content | Chunks lose topic and scope | Repeat heading path inside chunks |
+| Splitting lists line by line | Loses lead-in sentence and shared conditions | Group lead-in sentence with related items |
+| Flattening tables into plain text | Loses column and row relationships | Keep headers, units, notes, and row identifiers |
+| Slicing code blocks at arbitrary lines | Missing signatures, declarations, or conditions | Use parsers or syntactic boundaries |
+| Excessive overlap | Increases duplication and cost | Apply overlap selectively by content type |
+| Dropping original location | Unable to cite exact sources | Store page, line, `sectionPath`, and `chunkIndex` |
+| Using one rule for all document types | Breaks certain structures | Choose strategy by `blockType` |
 
-## Checklist trước khi lập chỉ mục
+## Pre-Indexing Checklist
 
-- [ ] Đã nhận diện câu, đoạn, tiêu đề, danh sách, bảng và khối mã.
-- [ ] Không có câu bị cắt giữa chừng hoặc mất điều kiện, ngoại lệ, phủ định.
-- [ ] Mỗi chunk giữ đủ đường dẫn tiêu đề để hiểu phạm vi.
-- [ ] Bảng có tiêu đề cột, hàng, đơn vị và chú thích cần thiết.
-- [ ] Khối mã giữ chữ ký, tên symbol và cấu trúc logic quan trọng.
-- [ ] Chunk nằm trong giới hạn token của embedding model.
-- [ ] Overlap được áp dụng có chọn lọc, không tạo nhiều bản ghi trùng.
-- [ ] Metadata có nguồn, phiên bản và vị trí gốc.
-- [ ] Đã kiểm tra các chunk ở ranh giới và chạy câu hỏi truy xuất đại diện.
-- [ ] Quyền truy cập và dữ liệu nhạy cảm được xử lý trước khi lập chỉ mục.
+- [ ] Sentences, paragraphs, headings, lists, tables, and code blocks have been identified.
+- [ ] No sentence is cut mid-way or detached from conditions, exceptions, or negations.
+- [ ] Every chunk retains sufficient heading path to understand scope.
+- [ ] Tables include column headers, rows, units, and required notes.
+- [ ] Code blocks preserve signatures, symbol names, and key logical structure.
+- [ ] Chunks stay within the embedding model's token limit.
+- [ ] Overlap is applied selectively without creating heavy duplicate records.
+- [ ] Metadata includes source, version, and original location.
+- [ ] Boundary chunks and representative retrieval queries have been verified.
+- [ ] Access permissions and sensitive data have been handled before indexing.
 
-## Ghi nhớ
+## Key Takeaways
 
-Chunking cần bảo toàn cấu trúc mang ý nghĩa của tài liệu. Với văn xuôi, ưu tiên ranh giới câu và đoạn; với tài liệu phân cấp, giữ đường dẫn tiêu đề; với bảng, giữ tiêu đề cột, hàng, đơn vị và chú thích; với mã nguồn, chia theo class, phương thức và khối cú pháp. Khi đơn vị nội dung quá lớn, hãy chia tiếp theo quy tắc riêng của loại nội dung đó.
+Chunking must preserve the structure that gives a document meaning. For prose, prioritize sentence and paragraph boundaries; for hierarchical docs, preserve heading paths; for tables, preserve column headers, rows, units, and captions/notes; for source code, split by classes, methods, and syntactic blocks. When a content unit is too large, split it further using rules tailored to that content type.
 
-Trong Spring AI, Document là đơn vị mang text và metadata đi qua pipeline. Có thể kết hợp bước tiền xử lý nhận biết cấu trúc với TokenTextSplitter để giới hạn kích thước trước khi thêm vào VectorStore. Bộ chia theo token giúp kiểm soát độ dài, còn parser và quy tắc của ứng dụng chịu trách nhiệm giữ ranh giới ngữ nghĩa. Đánh giá bằng cả tính toàn vẹn của chunk và khả năng truy xuất đúng bằng chứng để bảo đảm câu trả lời có đủ ngữ cảnh.
+In Spring AI, `Document` is the unit carrying text and metadata through the pipeline. Combine a structure-aware preprocessing step with `TokenTextSplitter` to enforce size limits before adding to `VectorStore`. The token splitter controls length, while your parser and application rules preserve semantic boundaries. Evaluate both chunk integrity and retrieval of exact evidence so answers always have sufficient context.

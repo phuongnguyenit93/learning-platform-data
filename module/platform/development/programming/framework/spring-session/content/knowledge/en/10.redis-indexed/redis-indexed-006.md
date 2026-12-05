@@ -1,106 +1,106 @@
-﻿# Tạo, cập nhật, xóa chỉ mục khi phiên hoặc danh tính thay đổi
+﻿# Creating, Updating, and Deleting Indexes When Sessions or Identities Change
 
-Redis có thể lưu dữ liệu phiên Spring Session cùng các chỉ mục giúp tìm phiên theo một giá trị nghiệp vụ, phổ biến nhất là tên người dùng đã xác thực. Với repository có hỗ trợ chỉ mục, ứng dụng có thể tìm tất cả phiên của một principal để hiển thị thiết bị đang đăng nhập, giới hạn số phiên đồng thời hoặc thu hồi phiên khi tài khoản bị khóa.
+Redis can store Spring Session data along with indexes that let you locate sessions by a business value, most commonly the authenticated username. With an index-capable repository, an application can find all sessions for a principal to display signed-in devices, limit concurrent sessions, or revoke sessions when an account is locked.
 
-Chỉ mục phải phản ánh đúng trạng thái hiện tại của phiên. Khi phiên được tạo, thay đổi danh tính hoặc bị xóa, các thành viên trong tập chỉ mục cũng phải được thêm, chuyển hoặc loại bỏ tương ứng. Nếu chỉ cập nhật hash dữ liệu phiên mà bỏ quên chỉ mục, truy vấn theo principal có thể trả kết quả cũ, thiếu phiên hoặc khiến thao tác quản trị thu hồi nhầm phiên.
+An index must accurately reflect the current state of each session. When a session is created, changes its identity, or is deleted, membership in the index sets must be added, moved, or removed accordingly. Updating only the session data hash while neglecting the index can cause principal lookups to return stale results, miss sessions, or cause administrative actions to revoke the wrong session.
 
-Bài học tập trung vào RedisIndexedSessionRepository trong Spring Session. Đây là phần mở rộng của quản lý phiên dùng Redis, với khả năng tra cứu phiên theo chỉ mục. Repository JDBC và các repository khác có thể có cách hỗ trợ truy vấn riêng; không nên giả định chúng có cùng cấu trúc chỉ mục nội bộ của Redis.
+This lesson focuses on `RedisIndexedSessionRepository` in Spring Session. It is an extension of Redis-based session management with indexed session lookup capabilities. JDBC and other repositories may support querying in their own ways; do not assume they share Redis's internal index structure.
 
-## 1. Vì sao cần chỉ mục phiên?
+## 1. Why Are Session Indexes Needed?
 
-Nếu chỉ lưu phiên theo session ID, ứng dụng có thể tải một phiên khi đã biết ID. Nhưng một số nghiệp vụ bắt đầu từ danh tính thay vì ID phiên:
+If you only store sessions by session ID, the application can load a session when its ID is already known. However, several workflows start from an identity rather than a session ID:
 
-- Hiển thị các phiên đang hoạt động của một người dùng.
-- Đăng xuất tất cả thiết bị khi tài khoản bị khóa hoặc đổi mật khẩu.
-- Giới hạn một tài khoản chỉ được có một số phiên đồng thời.
-- Tìm phiên theo tenant, loại client hoặc một thuộc tính nghiệp vụ đã được cho phép lập chỉ mục.
-- Hỗ trợ quản trị và kiểm toán các phiên đang tồn tại.
+- Displaying a user's active sessions.
+- Signing out all devices when an account is locked or a password changes.
+- Limiting an account to a fixed number of concurrent sessions.
+- Looking up sessions by tenant, client type, or another attribute approved for indexing.
+- Supporting administration and auditing of active sessions.
 
-Không có chỉ mục, ứng dụng phải quét toàn bộ kho phiên rồi đọc từng bản ghi để tìm principal phù hợp. Cách này tốn tài nguyên và khó mở rộng khi số phiên tăng. Chỉ mục ánh xạ một giá trị như tên principal đến các session ID liên quan, nhờ đó truy vấn có thể đi thẳng đến nhóm phiên cần tìm.
+Without an index, the application would have to scan the entire session store and read every record to match a principal. That consumes excessive resources and scales poorly as session counts grow. An index maps a value such as a principal name to its associated session IDs, allowing queries to go straight to the target group of sessions.
 
-Trong Spring Session, giao diện FindByIndexNameSessionRepository cung cấp khả năng tìm phiên theo tên chỉ mục và giá trị. RedisIndexedSessionRepository là implementation dành cho Redis hỗ trợ kiểu truy vấn này.
+In Spring Session, the `FindByIndexNameSessionRepository` interface provides lookups by index name and value. `RedisIndexedSessionRepository` is the Redis implementation supporting this query model.
 
-## 2. Phân biệt dữ liệu phiên và dữ liệu chỉ mục
+## 2. Distinguishing Session Data from Index Data
 
-Dữ liệu phiên chứa các thuộc tính mà ứng dụng cần khôi phục giữa các request. Chỉ mục là cấu trúc phụ trợ giúp tìm các phiên có đặc điểm nhất định.
+Session data holds the attributes an application needs to restore across requests. An index is an auxiliary structure for locating sessions that share a specific characteristic.
 
-Ví dụ, một người dùng có hai phiên:
+For example, suppose a user has two sessions:
 
-| Session ID | Principal | Client | Trạng thái |
+| Session ID | Principal | Client | Status |
 |---|---|---|---|
-| S-101 | alice | Web | Đang hoạt động |
-| S-202 | alice | Mobile | Đang hoạt động |
+| S-101 | alice | Web | Active |
+| S-202 | alice | Mobile | Active |
 
-Dữ liệu phiên của S-101 và S-202 được lưu riêng. Chỉ mục principal có thể biểu diễn quan hệ:
+Session data for `S-101` and `S-202` is stored individually. The principal index represents the relationship:
 
     principal:alice -> { S-101, S-202 }
 
-Khi truy vấn theo principal alice, repository trả về hai phiên. Chỉ mục không thay thế bản ghi phiên và cũng không phải nguồn xác thực. Nó chỉ là cấu trúc tra cứu.
+When querying by principal `alice`, the repository returns both sessions. The index does not replace the session record and is not an authentication source; it is strictly a lookup structure.
 
-Một số khái niệm cần tách biệt:
+Key concepts to keep separate:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Session hash/document | Lưu thuộc tính phiên, thời gian tạo, thời gian truy cập và thời hạn |
-| Principal index | Ánh xạ principal name đến các session ID |
-| Custom index | Ánh xạ một thuộc tính bổ sung như tenant hoặc loại client đến session ID |
-| Session ID | Định danh duy nhất của một phiên |
-| Principal | Danh tính được xác thực, thường lấy từ Authentication |
+| Session hash/document | Stores session attributes, creation time, last access time, and expiration |
+| Principal index | Maps a principal name to session IDs |
+| Custom index | Maps an additional attribute such as tenant or client type to session IDs |
+| Session ID | Unique identifier of a single session |
+| Principal | Authenticated identity, typically obtained from `Authentication` |
 
-Tên key và cách mã hóa nội bộ của RedisIndexedSessionRepository có thể thay đổi theo phiên bản. Hãy coi cấu trúc Redis nội bộ là chi tiết triển khai của repository; không xây dựng ứng dụng phụ thuộc trực tiếp vào tên key hoặc format serialization đó.
+Key names and internal encoding in `RedisIndexedSessionRepository` can change between versions. Treat Redis's internal layout as an implementation detail of the repository; do not build application logic coupled directly to those key names or serialization formats.
 
-## 3. RedisIndexedSessionRepository và principal index
+## 3. RedisIndexedSessionRepository and the Principal Index
 
-RedisIndexedSessionRepository triển khai khả năng tìm phiên theo chỉ mục thông qua FindByIndexNameSessionRepository. Chỉ mục mặc định quan trọng nhất là principal name, được định danh bằng hằng số FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME.
+`RedisIndexedSessionRepository` implements indexed session lookup through `FindByIndexNameSessionRepository`. The most important default index is the principal name, identified by the constant `FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME`.
 
-Khi Spring Security lưu SecurityContext vào HTTP session, PrincipalNameIndexResolver có thể trích xuất tên principal từ thông tin xác thực trong session. Giá trị này được dùng để lập chỉ mục. Trong cấu hình Spring Security thông thường, tên principal thường tương ứng với Authentication.getName(), nhưng ứng dụng có thể dùng username, email hoặc một định danh khác tùy cách triển khai UserDetails và Authentication.
+When Spring Security saves `SecurityContext` into the HTTP session, `PrincipalNameIndexResolver` can extract the principal name from the authentication state in the session. That value is used for indexing. In typical Spring Security setups, the principal name corresponds to `Authentication.getName()`, though an application may use a username, email, or another identifier depending on its `UserDetails` and `Authentication` implementations.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Chỉ mục principal xuất hiện khi session có dữ liệu đủ để resolver xác định principal.
-- Session ẩn danh hoặc session chưa đăng nhập có thể chưa có principal index.
-- Nếu ứng dụng dùng tên thuộc tính SecurityContext tùy chỉnh hoặc lưu danh tính theo cách riêng, resolver mặc định có thể không trích xuất được.
-- Việc tìm theo principal không chứng minh phiên còn được phép truy cập một chức năng; Spring Security vẫn phải xác thực và phân quyền cho từng request.
-- Repository phải thực sự là loại indexed. Một Redis repository chỉ lưu phiên theo ID không tự cung cấp các truy vấn theo principal.
+- The principal index is populated when the session contains enough data for the resolver to determine the principal.
+- Anonymous or unauthenticated sessions may have no principal index entry.
+- If the application uses a custom `SecurityContext` attribute name or stores identity in a non-standard way, the default resolver may fail to extract it.
+- Finding a session by principal does not prove the session is still permitted to access a feature; Spring Security must still authenticate and authorize each request.
+- The repository must actually be an indexed implementation. A Redis repository that only stores sessions by ID does not automatically provide principal queries.
 
-Với Spring Boot, hãy kiểm tra cấu hình Redis Session của đúng phiên bản và chọn repository indexed khi phiên bản đó yêu cầu lựa chọn tường minh. Trong các cấu hình Java, có thể tạo hoặc tùy chỉnh RedisIndexedSessionRepository và cấu hình IndexResolver. Không nên chỉ thêm dependency Redis rồi mặc định rằng mọi repository đều có đầy đủ chỉ mục.
+With Spring Boot, inspect the Redis Session configuration for your exact version and select the indexed repository when that version requires explicit selection. In Java configurations, you can instantiate or customize `RedisIndexedSessionRepository` and configure an `IndexResolver`. Never add the Redis dependency and assume every repository comes with full indexing enabled.
 
-## 4. Tạo chỉ mục khi phiên được tạo và xác thực
+## 4. Creating an Index When a Session Is Created and Authenticated
 
-Một phiên có thể được tạo trước khi người dùng đăng nhập. Ví dụ, client truy cập trang công khai và ứng dụng tạo session để lưu tùy chọn ngôn ngữ. Ở thời điểm đó, chưa có principal nên chỉ mục principal chưa có thành viên.
+A session may be created before a user logs in. For example, a client visits a public page and the application creates a session to store a language preference. At that point, there is no principal yet, so the principal index has no entry.
 
-Khi người dùng đăng nhập thành công, Spring Security lưu Authentication hoặc SecurityContext vào session. Khi repository lưu phiên với trạng thái mới, resolver có thể xác định principal name và repository cập nhật chỉ mục tương ứng.
+When the user logs in successfully, Spring Security saves the `Authentication` or `SecurityContext` into the session. When the repository saves the session with its updated state, the resolver can determine the principal name and the repository updates the index accordingly.
 
-Luồng khái quát:
+High-level flow:
 
-    Request chưa xác thực
+    Unauthenticated request
            |
            v
-    Tạo HttpSession
+    Create HttpSession
            |
            v
-    Lưu session vào Redis
+    Save session to Redis
            |
-           | Chưa có principal
+           | No principal yet
            v
-    Chưa có thành viên trong principal index
-           |
-           v
-    Người dùng đăng nhập thành công
+    No entry in principal index yet
            |
            v
-    Lưu SecurityContext vào session
+    User logs in successfully
            |
            v
-    Repository lưu thay đổi
+    Save SecurityContext to session
            |
            v
-    Resolver tìm principal name
+    Repository saves changes
            |
            v
-    Thêm session ID vào principal index
+    Resolver finds principal name
+           |
+           v
+    Add session ID to principal index
 
-Ví dụ truy vấn các phiên theo principal:
+Example querying sessions by principal:
 
 ~~~java
 import org.springframework.session.FindByIndexNameSessionRepository;
@@ -126,29 +126,29 @@ public class UserSessionService {
 }
 ~~~
 
-Đoạn mã minh họa cách truy vấn qua abstraction của Spring Session. Trong ứng dụng thật, nên đặt thao tác này trong service và giới hạn quyền gọi theo chính sách quản trị hoặc quyền của chính người dùng.
+This snippet shows querying through the Spring Session abstraction. In a real application, keep this operation in a service layer and restrict callers according to admin policies or the user's own identity.
 
-Không nên tự thêm session ID vào Redis set principal bằng một lệnh riêng trong controller nếu repository đã chịu trách nhiệm lập chỉ mục. Việc đó dễ tạo hai nguồn dữ liệu không đồng nhất khi phiên được đổi ID, cập nhật principal hoặc bị xóa.
+Do not manually add a session ID to a Redis principal set via a separate command in a controller if the repository is already responsible for indexing. Doing so easily creates two inconsistent sources of truth when session IDs rotate, principals update, or sessions are deleted.
 
-## 5. Cập nhật chỉ mục khi danh tính thay đổi
+## 5. Updating the Index When Identity Changes
 
-Một phiên có thể thay đổi danh tính trong các luồng đặc biệt: chuyển từ session ẩn danh sang đăng nhập, chuyển tài khoản trong cùng trình duyệt, đăng nhập bằng cơ chế impersonation có kiểm soát, hoặc thay đổi principal sau khi xác thực lại.
+A session can change identity in special flows: upgrading from an anonymous session to a logged-in one, switching accounts within the same browser, controlled impersonation login, or changing principals after re-authentication.
 
-Giả sử session S-101 ban đầu thuộc principal alice, sau đó được chuyển sang bob. Chỉ mục cần phản ánh trạng thái mới:
+Suppose session `S-101` initially belongs to principal `alice`, and then transitions to `bob`. The index must reflect the new state:
 
-    Trước:
+    Before:
       principal:alice -> { S-101, S-202 }
       principal:bob   -> { S-303 }
 
-    Sau khi S-101 đổi principal:
+    After S-101 changes principal:
       principal:alice -> { S-202 }
       principal:bob   -> { S-303, S-101 }
 
-Đây là một thay đổi gồm hai phía: loại S-101 khỏi tập cũ và thêm S-101 vào tập mới. Nếu chỉ thêm vào chỉ mục bob mà không loại khỏi alice, truy vấn alice vẫn có thể trả về một session không còn thuộc alice. Nếu chỉ xóa khỏi alice mà không thêm vào bob, truy vấn bob sẽ thiếu phiên.
+This is a two-sided change: remove `S-101` from the old set and add `S-101` to the new set. Adding to `bob`'s index without removing from `alice`'s leaves `alice` queries returning a session that no longer belongs to `alice`. Removing from `alice` without adding to `bob` leaves `bob` queries missing the session.
 
-Với RedisIndexedSessionRepository và resolver được cấu hình đúng, repository quản lý việc cập nhật chỉ mục dựa trên dữ liệu phiên mà nó lưu. Ứng dụng cần bảo đảm thay đổi Authentication/SecurityContext thực sự được lưu vào session. Nếu thay đổi một đối tượng mutable trong bộ nhớ mà không đánh dấu thuộc tính session đã thay đổi, tùy SaveMode và repository, thay đổi có thể không được ghi như dự kiến. Khi cần, hãy lưu lại thuộc tính qua session.setAttribute hoặc dùng cơ chế lưu SecurityContext đúng của Spring Security.
+With a properly configured `RedisIndexedSessionRepository` and resolver, the repository manages index updates based on the session data it persists. The application must ensure that `Authentication`/`SecurityContext` changes are actually saved to the session. If you mutate an object in memory without marking the session attribute as changed, depending on `SaveMode` and repository behavior, the change might not persist as expected. When needed, re-save the attribute via `session.setAttribute` or use Spring Security's standard `SecurityContext` persistence mechanism.
 
-Ví dụ cập nhật SecurityContext theo cách khái niệm:
+Conceptual example of updating `SecurityContext`:
 
 ~~~java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -161,15 +161,15 @@ request.getSession().setAttribute(
 );
 ~~~
 
-Trong ứng dụng Spring Security hiện đại, nên để SecurityContextRepository và cơ chế xác thực của framework lưu context đúng cách; đoạn mã trên chỉ minh họa việc thuộc tính xác thực trong session phải được cập nhật để resolver có thể thấy principal mới. Không tự ghi đè context nếu ứng dụng đã có một authentication flow được cấu hình.
+In modern Spring Security applications, let `SecurityContextRepository` and the framework's authentication pipeline persist the context properly; the snippet above merely illustrates that the authentication attribute in the session must be updated so the resolver sees the new principal. Do not manually overwrite the context if the application already has a configured authentication flow.
 
-Thay đổi principal cũng là một điểm nhạy cảm về bảo mật. Khi chuyển từ alice sang bob, cần xác định rõ session hiện tại có được phép tái sử dụng hay phải invalidate và tạo phiên mới. Bảo vệ session fixation, xóa quyền cũ và thay ID theo chiến lược của Spring Security cần được thực hiện trước khi cho request tiếp tục sử dụng danh tính mới.
+Changing principals is also security-sensitive. When switching from `alice` to `bob`, explicitly decide whether the existing session may be reused or must be invalidated and replaced with a new session. Session fixation protection, clearing old authorities, and rotating the session ID per Spring Security's strategy must happen before subsequent requests use the new identity.
 
-## 6. Xóa chỉ mục khi phiên bị xóa hoặc hết hạn
+## 6. Deleting Indexes When a Session Is Deleted or Expires
 
-Khi phiên bị invalidate hoặc bị xóa bởi repository, session ID phải được loại khỏi các chỉ mục liên quan. Nếu không, chỉ mục có thể chứa session ID trỏ đến phiên đã không còn tồn tại.
+When a session is invalidated or deleted through the repository, its session ID must be removed from all associated indexes. Otherwise, the index would hold dangling session IDs pointing to sessions that no longer exist.
 
-Với RedisIndexedSessionRepository, việc xóa qua repository là đường chính để phối hợp xóa dữ liệu phiên và cập nhật chỉ mục. Ví dụ:
+With `RedisIndexedSessionRepository`, deleting through the repository is the primary path that coordinates deleting session data and updating indexes. For example:
 
 ~~~java
 public void revokeSession(String sessionId) {
@@ -177,7 +177,7 @@ public void revokeSession(String sessionId) {
 }
 ~~~
 
-Nếu cần đăng xuất tất cả phiên của một principal, có thể tìm phiên theo principal rồi xóa từng ID:
+If you need to sign out all sessions for a principal, look them up by principal and delete each ID:
 
 ~~~java
 public void revokeAllSessions(String principalName) {
@@ -193,38 +193,38 @@ public void revokeAllSessions(String principalName) {
 }
 ~~~
 
-Ví dụ trên thể hiện luồng cơ bản. Với hệ thống nhiều request đồng thời, cần xem xét việc người dùng tạo phiên mới trong lúc quá trình thu hồi đang chạy. Nếu yêu cầu là đăng xuất mọi thiết bị tại một thời điểm, ứng dụng nên có cơ chế thu hồi theo tài khoản và kiểm tra thêm trạng thái tài khoản trong mọi request theo chính sách.
+This example shows the basic flow. Under concurrent requests, a user might create a new session while revocation is running. If the requirement is to sign out all devices as of a point in time, combine this with an account-level revocation state checked on every request according to policy.
 
-Không xóa trực tiếp Redis hash hoặc set index bằng lệnh DEL/SREM tùy tiện. Thao tác trực tiếp có thể bỏ qua expiration metadata, event, namespace hoặc các cấu trúc phụ trợ mà repository cần duy trì. Hãy dùng API của SessionRepository/FindByIndexNameSessionRepository để xóa phiên.
+Never delete Redis hashes or index sets directly with arbitrary `DEL`/`SREM` commands. Direct manipulation can bypass expiration metadata, events, namespaces, or auxiliary structures maintained by the repository. Always use the `SessionRepository`/`FindByIndexNameSessionRepository` API to delete sessions.
 
-## 7. Chỉ mục có thể trễ hoặc chứa thành viên cũ
+## 7. Indexes Can Lag or Contain Stale Entries
 
-Trong hệ phân tán, cập nhật session và chỉ mục có thể liên quan đến nhiều thao tác Redis. Sự kiện hết hạn cũng có thể được xử lý trễ nếu phụ thuộc Redis keyspace notifications. Vì vậy, cần phân biệt:
+In a distributed system, updating sessions and indexes can span multiple Redis operations. Expiration events can also be processed with delay if they rely on Redis keyspace notifications. Therefore, distinguish between:
 
-- Phiên không còn hợp lệ theo repository.
-- Chỉ mục đã được cập nhật.
-- Tác vụ dọn dữ liệu phụ hoặc sự kiện đã được xử lý hoàn tất.
+- A session no longer being valid according to the repository.
+- An index having been updated.
+- Auxiliary cleanup tasks or events having finished processing.
 
-Nếu sự kiện expiration bị trì hoãn hoặc mất, thành viên cũ có thể tồn tại trong cấu trúc chỉ mục lâu hơn dự kiến, tùy implementation và cấu hình. Khi truy vấn theo index, repository có thể kiểm tra lại phiên hoặc xử lý phần tử cũ theo cách riêng; không nên dựa vào giả định mọi kết quả index luôn là phiên đang hoạt động.
+If an expiration event is delayed or dropped, stale entries may linger in index structures longer than expected depending on implementation and configuration. When querying an index, the repository may re-verify sessions or handle stale entries in its own way; do not assume every index entry always points to an active session.
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-- Dùng API repository để truy vấn và thu hồi phiên.
-- Xác minh session còn tồn tại và còn hợp lệ trước thao tác quản trị quan trọng.
-- Không dùng index làm nguồn duy nhất để quyết định quyền truy cập.
-- Theo dõi số lượng session ID trong index và số phiên thực tế.
-- Kiểm thử trường hợp Redis notification đến muộn, listener mất kết nối và instance khởi động lại.
-- Nếu có custom index, thiết kế một tác vụ đối soát có thể loại bỏ thành viên mồ côi.
+- Use the repository API to query and revoke sessions.
+- Verify the session still exists and is valid before critical administrative operations.
+- Never rely on an index as the sole source for access control decisions.
+- Monitor the count of session IDs in indexes versus actual live sessions.
+- Test delayed Redis notifications, listener disconnects, and instance restarts.
+- If you maintain custom indexes, design a reconciliation job that can purge orphaned members.
 
-Chỉ mục là dữ liệu dẫn xuất từ phiên. Khi có mâu thuẫn, trạng thái phiên trong repository và chính sách bảo mật mới là căn cứ để quyết định request có được phép tiếp tục hay không.
+An index is derived data built from sessions. Whenever there is a discrepancy, the session state in the repository and security policies govern whether a request is allowed to proceed.
 
-## 8. Tạo custom index cho tenant hoặc loại client
+## 8. Creating Custom Indexes for Tenant or Client Type
 
-Ngoài principal name, ứng dụng có thể cần tìm phiên theo tenant, loại thiết bị hoặc một thuộc tính khác. Ví dụ, hệ thống đa tenant muốn tìm phiên thuộc tenant tenant-42, hoặc trang quản trị cần liệt kê các phiên mobile.
+Beyond the principal name, an application may need to find sessions by tenant, device type, or another attribute. For example, a multi-tenant system may want to find sessions belonging to `tenant-42`, or an admin console may list mobile sessions.
 
-Spring Session cung cấp abstraction IndexResolver để xác định các cặp tên chỉ mục và giá trị chỉ mục từ một Session. Với RedisIndexedSessionRepository, có thể cấu hình resolver tùy chỉnh để trả thêm index bên cạnh principal index.
+Spring Session provides the `IndexResolver` abstraction to derive index name/value pairs from a `Session`. With `RedisIndexedSessionRepository`, you can configure a custom resolver to emit additional indexes alongside the principal index.
 
-Ví dụ khái niệm resolver kết hợp:
+Conceptual example of a combined resolver:
 
 ~~~java
 public class TenantAndPrincipalIndexResolver
@@ -253,116 +253,116 @@ public class TenantAndPrincipalIndexResolver
 }
 ~~~
 
-Đây là ví dụ minh họa ý tưởng; package, generic type và cách đăng ký resolver cần khớp phiên bản Spring Session đang dùng. Khi thay resolver mặc định, hãy giữ lại khả năng phân giải principal nếu ứng dụng vẫn cần tra cứu theo người dùng. Một resolver chỉ trả tenantId có thể vô tình làm mất principal index.
+This snippet illustrates the idea; exact packages, generic types, and resolver registration APIs must match your Spring Session version. When replacing the default resolver, preserve principal resolution if the application still needs user-based lookups. A resolver returning only `tenantId` would accidentally drop the principal index.
 
-Các thuộc tính dùng để lập chỉ mục phải được ghi vào session trước khi repository lưu phiên. Nếu tenant hoặc clientType thay đổi, repository phải nhận được thay đổi đó để cập nhật membership. Không dùng một giá trị do client gửi trực tiếp làm tenant identity mà chưa xác minh từ authentication hoặc dữ liệu tin cậy.
+Attributes used for indexing must be written to the session before the repository saves it. If `tenantId` or `clientType` changes, the repository must observe that change to update index membership. Never use a raw client-supplied value as tenant identity without verifying it against authentication or trusted server data.
 
-Khi tra cứu custom index, dùng tên index chính xác:
+When querying a custom index, pass the exact index name:
 
 ~~~java
 Map<String, ? extends Session> tenantSessions =
         sessions.findByIndexNameAndIndexValue("tenantId", "tenant-42");
 ~~~
 
-Chỉ mục tenant có thể chứa nhiều phiên của nhiều người dùng. Vì vậy, kết quả truy vấn vẫn phải được kiểm tra theo phạm vi tenant và quyền của người gọi.
+A tenant index can span many sessions across many users. Therefore, query results must still be checked against the caller's tenant scope and authorization.
 
-## 9. Cập nhật chỉ mục khi session ID thay đổi
+## 9. Updating Indexes When the Session ID Changes
 
-Session ID có thể được thay đổi sau xác thực để phòng session fixation hoặc khi ứng dụng chủ động đổi định danh. Vì chỉ mục thường chứa session ID làm thành viên, việc đổi ID phải được repository phối hợp với dữ liệu chỉ mục.
+A session ID can rotate after authentication to prevent session fixation, or when the application explicitly changes the session identifier. Because indexes typically store session IDs as members, ID rotation must be coordinated by the repository with its index data.
 
-Không tự xóa session cũ rồi thêm session ID mới vào Redis set bằng các lệnh rời rạc. Hãy dùng API thay đổi ID của Servlet/Spring Security hoặc repository theo cách được hỗ trợ. Repository cần duy trì quan hệ giữa phiên và các index khi định danh thay đổi.
+Do not delete the old session manually and add the new session ID to a Redis set via separate commands. Use the Servlet, Spring Security, or repository ID rotation API in the supported manner. The repository must preserve the link between the session and its indexes when the identifier changes.
 
-Trong kiểm thử, hãy xác nhận:
+In tests, verify that:
 
-1. Trước khi đổi ID, truy vấn principal trả về phiên cũ.
-2. Sau khi đổi ID và lưu thành công, phiên được tìm thấy với ID hiện tại.
-3. ID cũ không còn được dùng để truy cập phiên.
-4. Chỉ mục principal hoặc custom index vẫn trả về đúng phiên.
-5. Việc đổi ID không làm mất thuộc tính phiên hợp lệ.
+1. Before ID rotation, principal queries return the old session.
+2. After ID rotation and saving succeed, the session is found under the new ID.
+3. The old ID can no longer be used to access the session.
+4. Principal or custom indexes still return the session accurately.
+5. ID rotation does not lose valid session attributes.
 
-Việc đổi ID và việc đổi principal là hai thay đổi khác nhau. Một session có thể đổi ID nhưng vẫn thuộc cùng principal; khi đó membership phải đổi session ID nhưng giá trị principal không đổi. Ngược lại, principal có thể thay đổi trong khi ID không đổi; khi đó membership cần chuyển từ index cũ sang index mới. Chiến lược bảo mật có thể yêu cầu thực hiện cả hai.
+ID rotation and principal changes are two distinct mutations. A session can rotate its ID while keeping the same principal—membership must switch to the new session ID while the principal value stays constant. Conversely, a principal can change while the ID stays constant—membership must move from the old index to the new index. A security policy may require both simultaneously.
 
-## 10. Xử lý cập nhật đồng thời
+## 10. Handling Concurrent Updates
 
-Hai request cùng dùng một session có thể tải cùng trạng thái ban đầu rồi cùng cập nhật. Ví dụ, request A thay principal từ alice sang bob trong khi request B cập nhật tenant hoặc client type. Nếu các thay đổi được lưu dựa trên snapshot cũ, kết quả cuối có thể không như mong đợi hoặc index không còn phản ánh dữ liệu ứng dụng dự kiến.
+Two requests sharing the same session can load the same initial state and update it concurrently. For instance, request A changes the principal from `alice` to `bob` while request B updates tenant or client type. If updates are saved from stale snapshots, the final state may be unexpected or indexes may no longer reflect intended application state.
 
-Các cách giảm rủi ro:
+Ways to reduce risk:
 
-- Không thực hiện nhiều thay đổi danh tính độc lập song song trên cùng session.
-- Gom thay đổi Authentication và các thuộc tính liên quan vào một luồng xác thực có kiểm soát.
-- Khi chuyển tài khoản, cân nhắc invalidate phiên cũ và tạo phiên mới theo chính sách.
-- Dùng transaction hoặc cơ chế đồng bộ phù hợp cho dữ liệu nghiệp vụ nằm ngoài session.
-- Định nghĩa rõ cách xử lý khi một request logout đồng thời với request đang cập nhật session.
-- Kiểm thử hai request cùng session chạy song song, gồm cả cập nhật principal và xóa phiên.
+- Avoid performing multiple independent identity mutations concurrently on the same session.
+- Consolidate `Authentication` and related attribute updates inside a single controlled authentication flow.
+- When switching accounts, consider invalidating the old session and creating a fresh session per policy.
+- Use transactions or appropriate synchronization for business data outside the session.
+- Clearly define how concurrent logout and in-flight session updates are handled.
+- Test two concurrent requests sharing a session, including principal updates and session deletion.
 
-Không nên dùng session index để làm khóa đồng bộ nghiệp vụ. Index được tối ưu cho tra cứu, không phải primitive lock hay cơ chế transaction cho toàn bộ ứng dụng.
+Do not use session indexes as business synchronization locks. Indexes are optimized for lookup, not as lock primitives or application-wide transaction managers.
 
-## 11. Theo dõi và đối soát index
+## 11. Monitoring and Reconciling Indexes
 
-Chỉ mục cần được quan sát giống các cấu trúc dữ liệu khác. Các chỉ số hữu ích gồm:
+Indexes should be monitored like any other data structure. Useful metrics include:
 
-- Số phiên đang được index theo principal.
-- Số kết quả truy vấn không còn phiên tương ứng.
-- Số lần cập nhật principal hoặc custom index thất bại.
-- Độ trễ từ lúc phiên đổi danh tính đến khi truy vấn index phản ánh thay đổi.
-- Số thành viên mồ côi được phát hiện và loại bỏ.
-- Số lần thu hồi phiên theo principal và kết quả.
+- Number of sessions currently indexed per principal.
+- Count of query results with no corresponding live session.
+- Failed principal or custom index updates.
+- Lag from when a session changes identity until index queries reflect the change.
+- Orphaned members detected and purged.
+- Session revocations by principal and their outcomes.
 
-Nếu custom index nằm trong một hệ thống riêng do ứng dụng quản lý, nên lưu metadata để có thể đối soát. Tác vụ reconciliation có thể so sánh registry index với session repository theo lô, phát hiện session ID không tồn tại và loại bỏ membership cũ. Thiết kế job có giới hạn batch và có thể chạy đồng thời an toàn.
+If custom indexes live in a separate application-managed store, keep metadata to enable reconciliation. A reconciliation job can compare the index registry against the session repository in batches, detect missing session IDs, and purge stale memberships. Design the job with batch limits and safe concurrent execution.
 
-Không nên quét toàn bộ Redis keyspace thường xuyên trong production để kiểm tra index. Dùng API repository, metric và tác vụ đối soát có phạm vi rõ ràng. Nếu cần đọc cấu trúc Redis nội bộ để điều tra, thực hiện qua quy trình vận hành có kiểm soát và theo đúng phiên bản đang chạy.
+Do not routinely scan the entire Redis keyspace in production to inspect indexes. Use repository APIs, metrics, and scoped reconciliation jobs. When inspecting internal Redis structures during investigations, follow controlled operational procedures aligned with the running version.
 
-## 12. Kiểm thử tạo, cập nhật và xóa index
+## 12. Testing Index Creation, Updates, and Deletion
 
-Một bộ kiểm thử tích hợp nên sử dụng Redis thật hoặc môi trường tương thích để xác nhận hành vi của RedisIndexedSessionRepository. Mock repository có thể kiểm tra logic service nhưng không chứng minh index trong Redis được cập nhật đúng.
+An integration test suite should use a real Redis instance or compatible test environment to verify `RedisIndexedSessionRepository` behavior. Mocked repositories can test service logic but do not prove Redis indexes are updated properly.
 
-Các tình huống nên kiểm thử:
+Scenarios to test:
 
-1. Tạo session chưa xác thực và xác nhận truy vấn principal chưa trả về session đó.
-2. Lưu SecurityContext cho alice và xác nhận index alice chứa session ID.
-3. Đổi Authentication sang bob, lưu session và xác nhận index alice không còn session, index bob có session.
-4. Tạo hai session cho cùng alice và xác nhận truy vấn trả về cả hai.
-5. Xóa một session và xác nhận chỉ membership của session đó bị loại bỏ.
-6. Xóa tất cả session theo principal và xác nhận repository không còn khôi phục các phiên đó.
-7. Đổi session ID và xác nhận index phản ánh ID hiện tại.
-8. Để phiên hết hạn và kiểm tra hành vi index theo cấu hình expiration notification.
-9. Tắt hoặc làm trễ listener expiration để kiểm tra cơ chế đối soát.
-10. Cập nhật custom index như tenantId và clientType, sau đó kiểm tra giá trị cũ được loại và giá trị mới được thêm.
-11. Chạy request đồng thời thay đổi principal và cập nhật thuộc tính khác để phát hiện race condition.
-12. Xác nhận request với session đã bị thu hồi không thể tiếp tục truy cập, dù dữ liệu phụ hoặc index cleanup chưa hoàn tất.
+1. Create an unauthenticated session and verify principal lookup does not return it.
+2. Save `SecurityContext` for `alice` and verify `alice`'s index contains the session ID.
+3. Switch `Authentication` to `bob`, save the session, and verify `alice`'s index no longer contains it while `bob`'s index does.
+4. Create two sessions for `alice` and verify lookup returns both.
+5. Delete one session and verify only that session's membership is removed.
+6. Delete all sessions for a principal and verify the repository can no longer restore them.
+7. Rotate the session ID and verify the index reflects the new ID.
+8. Let a session expire and verify index behavior according to expiration notification settings.
+9. Disable or delay the expiration listener to test reconciliation behavior.
+10. Update custom indexes such as `tenantId` and `clientType`, verifying old values are removed and new values added.
+11. Send concurrent requests modifying principal and other attributes to catch race conditions.
+12. Verify requests carrying a revoked session cannot continue accessing resources even if auxiliary data or index cleanup is still pending.
 
-Nên kiểm thử cả API FindByIndexNameSessionRepository lẫn hành vi HTTP thực tế qua SessionRepositoryFilter. Điều đó xác nhận session attribute được ghi, resolver đọc đúng principal và repository cập nhật index sau khi request kết thúc.
+Test both the `FindByIndexNameSessionRepository` API and end-to-end HTTP flows through `SessionRepositoryFilter`. That confirms session attributes are persisted, resolvers read principals properly, and repositories update indexes after requests complete.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ cập nhật session hash, tự bỏ qua index | Truy vấn theo principal trả kết quả thiếu hoặc cũ | Để repository quản lý index qua API chính thức |
-| Thay resolver và quên principal resolver | Mất khả năng tìm phiên theo người dùng | Kết hợp principal index với custom index |
-| Xóa phiên bằng lệnh Redis trực tiếp | Có thể để lại index hoặc metadata hết hạn | Gọi deleteById qua repository |
-| Dùng user ID để xóa mọi index khi chỉ logout một thiết bị | Phiên thiết bị khác bị ảnh hưởng | Thu dọn theo session ID cụ thể |
-| Tin index là nguồn xác thực | Phiên hết hạn hoặc bị thu hồi có thể bị hiểu nhầm là hợp lệ | Xác minh session và quyền ở mỗi request |
-| Không xử lý thay đổi principal | Session có thể xuất hiện dưới danh tính cũ | Lưu SecurityContext mới và xác nhận index được cập nhật |
-| Không kiểm thử ID rotation | Index có thể trỏ đến ID cũ hoặc client tiếp tục gửi ID cũ | Kiểm thử đổi ID qua API framework và repository |
-| Cho phép nhiều request đổi danh tính đồng thời | Kết quả index có thể không nhất quán | Tuần tự hóa luồng thay đổi danh tính và kiểm thử cạnh tranh |
+| Updating only the session hash and skipping the index | Principal queries return missing or stale results | Let the repository manage indexes via official APIs |
+| Replacing the resolver and forgetting the principal resolver | Loses ability to look up sessions by user | Combine the principal index with custom indexes |
+| Deleting sessions via direct Redis commands | May leave behind dangling indexes or expiration metadata | Call `deleteById` through the repository |
+| Using user ID to wipe all indexes when signing out one device | Other devices' sessions are affected | Revoke by specific session ID |
+| Trusting the index as an authentication source | Expired or revoked sessions may be mistaken for valid | Verify session and permissions on every request |
+| Failing to handle principal changes | Sessions remain listed under the old identity | Save the updated `SecurityContext` and verify index updates |
+| Failing to test ID rotation | Index may point to old ID or clients keep sending old ID | Test ID rotation via framework and repository APIs |
+| Allowing concurrent identity mutations | Index state can become inconsistent | Serialize identity transitions and test concurrency |
 
-## 14. Quy trình vận hành đề xuất
+## 14. Recommended Operational Workflow
 
-Khi thiết kế chỉ mục phiên, hãy xác định trước các giá trị thực sự cần truy vấn. Principal name thường là chỉ mục mặc định hữu ích. Tenant hoặc client type chỉ nên được thêm khi có nhu cầu truy vấn rõ ràng và giá trị được xác minh từ nguồn tin cậy.
+When designing session indexes, decide upfront which values truly require querying. Principal name is typically a useful default index. Tenant or client type should only be added when there is a clear query need and values come from a trusted source.
 
-Quy trình nên gồm:
+Recommended workflow:
 
-1. Chọn RedisIndexedSessionRepository nếu cần truy vấn theo index.
-2. Cấu hình principal resolver mặc định hoặc resolver kết hợp có chủ đích.
-3. Lưu thuộc tính nhận dạng vào session theo cơ chế Spring Security/Servlet.
-4. Để repository tạo và cập nhật membership khi session được lưu.
-5. Dùng repository API để tìm và xóa phiên.
-6. Kiểm thử chuyển principal, đổi session ID, logout và expiration.
-7. Theo dõi index và có phương án reconciliation nếu ứng dụng quản lý thêm index riêng.
-8. Giữ xác thực và authorization độc lập với kết quả truy vấn index.
+1. Choose `RedisIndexedSessionRepository` when indexed lookups are needed.
+2. Configure the default principal resolver or an intentional composite resolver.
+3. Persist identifying attributes into the session through Spring Security/Servlet mechanisms.
+4. Let the repository create and update memberships whenever sessions are saved.
+5. Use repository APIs to look up and delete sessions.
+6. Test principal transitions, session ID rotation, logout, and expiration.
+7. Monitor indexes and add reconciliation if the application manages custom external indexes.
+8. Keep authentication and authorization independent of index query results.
 
-Khi có yêu cầu thu hồi tất cả phiên của một tài khoản, hãy xác định rõ thời điểm bắt đầu thu hồi và xử lý phiên được tạo đồng thời. Có thể kết hợp danh sách phiên theo principal với một trạng thái thu hồi hoặc phiên bản bảo mật của tài khoản được kiểm tra ở mỗi request, tùy yêu cầu. Chỉ xóa những ID được tìm thấy một lần có thể chưa đủ nếu người dùng vẫn có thể tạo phiên mới trong lúc thao tác thu hồi đang diễn ra.
+When tasked with revoking all sessions for an account, define the revocation cutoff clearly and handle concurrently created sessions. Depending on requirements, combine principal-based session lookups with an account-level revocation state or security version checked on every request. Simply deleting IDs found in a single pass may be insufficient if the user can still create new sessions while revocation is in progress.
 
-## Kết luận
+## Conclusion
 
-RedisIndexedSessionRepository dùng các chỉ mục để ánh xạ principal hoặc thuộc tính được resolver xác định đến các session ID. Khi phiên được tạo, xác thực, đổi principal, đổi ID hoặc bị xóa, repository cần duy trì các membership tương ứng. Ứng dụng nên dùng FindByIndexNameSessionRepository để truy vấn và SessionRepository để xóa phiên, tránh sửa trực tiếp cấu trúc Redis nội bộ. Với custom index, hãy giữ principal resolver, lưu thay đổi session đầy đủ, xử lý cạnh tranh, theo dõi thành viên mồ côi và kiểm thử expiration. Chỉ mục giúp tìm phiên nhanh; trạng thái repository và Spring Security vẫn quyết định phiên có hợp lệ và được phép truy cập hay không.
+`RedisIndexedSessionRepository` uses indexes to map principals or resolver-extracted attributes to session IDs. Whenever sessions are created, authenticated, reassigned to a new principal, rotated in ID, or deleted, the repository maintains the corresponding memberships. Applications should query through `FindByIndexNameSessionRepository` and delete through `SessionRepository`, avoiding direct manipulation of internal Redis structures. For custom indexes, preserve the principal resolver, persist session updates completely, handle concurrency, monitor orphaned entries, and test expiration thoroughly. Indexes accelerate session lookup; repository state and Spring Security remain the authority deciding whether a session is valid and authorized.

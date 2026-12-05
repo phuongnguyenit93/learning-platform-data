@@ -1,64 +1,64 @@
-# Page, Slice và Window theo khả năng của store
+# Page, Slice, and Window Based on Store Capabilities
 
-Một màn hình cần tổng số trang, một danh sách chỉ cần nút “xem tiếp”, còn một tác vụ xử lý dữ liệu cần vị trí để tiếp tục duyệt. Cả ba đều lấy dữ liệu theo từng phần, nhưng chúng cần những hợp đồng kết quả khác nhau. Dùng cùng một kiểu trả về cho mọi trường hợp có thể khiến ứng dụng đếm dữ liệu không cần thiết hoặc thiếu thông tin để tiếp tục truy vấn đúng cách.
+One screen needs the total number of pages, a list only needs a "load more" button, and a data-processing job needs a position to resume traversal. All three fetch data in chunks, yet they require different result contracts. Using the same return type for every case can cause the application to count data unnecessarily or lack the information needed to continue querying properly.
 
-Trong chương **Kiểu kết quả truy vấn** của **SPRING_DATA_COMMONS**, bài này giải thích `Page`, `Slice` và `Window`, liên hệ chúng với `Pageable`, `ScrollPosition`, sắp xếp và projection. Trọng tâm là phân biệt abstraction mà Commons cung cấp với những tổ hợp mà module lưu trữ thực tế hỗ trợ.
+In the **Query Result Types** chapter of **SPRING_DATA_COMMONS**, this lesson explains `Page`, `Slice`, and `Window`, relating them to `Pageable`, `ScrollPosition`, sorting, and projections. The focus is on distinguishing the abstractions Commons provides from the combinations that the actual storage module supports.
 
-## 1. Ba kiểu kết quả trả lời ba nhu cầu
+## 1. Three Result Types Answering Three Needs
 
-| Kiểu | Caller nhận được gì? | Thông tin không được mặc định có |
+| Type | What does the caller receive? | Information not included by default |
 | --- | --- | --- |
-| `Page<T>` | Nội dung một trang, thông tin trang và metadata tổng số kết quả/trang | Không tự tạo snapshot nhất quán xuyên nhiều lần đọc |
-| `Slice<T>` | Nội dung một lát, thông tin trang và khả năng còn lát tiếp theo | Không có `totalElements` hoặc `totalPages` như `Page` |
-| `Window<T>` | Nội dung một cửa sổ, khả năng còn kết quả và vị trí để tiếp tục scrolling | Không có tổng số hoặc số trang như hợp đồng `Page` |
+| `Page<T>` | Page content, page information, and total result/page metadata | Does not create a consistent snapshot across multiple reads |
+| `Slice<T>` | Slice content, page information, and whether a next slice exists | Does not have `totalElements` or `totalPages` like `Page` |
+| `Window<T>` | Window content, whether more results exist, and positions to continue scrolling | Does not have total counts or total pages like the `Page` contract |
 
-`Page` mở rộng `Slice`, nên có các hành vi cơ bản của một lát cùng metadata tổng số. `Window` là một abstraction scrolling riêng, không phải một tên khác cho `Page`.
+`Page` extends `Slice`, so it has the basic behaviors of a slice plus total-count metadata. `Window` is a separate scrolling abstraction, not another name for `Page`.
 
-Cả ba kiểu đều chứa dữ liệu hữu hạn của lần lấy kết quả hiện tại. Chúng không đồng nghĩa với một `Stream` đang mở hoặc một publisher reactive có thể phát dữ liệu về sau.
+All three types contain bounded data from the current fetch. They are not equivalent to an open `Stream` or a reactive publisher that can emit data later.
 
-Điểm quyết định ban đầu là nhu cầu của caller:
+The initial decision point is the caller's need:
 
 ```text
-Cần tổng số và số trang?
-    -> Xem xét Page
+Need total count and total pages?
+    -> Consider Page
 
-Không cần tổng, chỉ cần tiếp tục theo trang?
-    -> Xem xét Slice
+Don't need totals, just need to continue page by page?
+    -> Consider Slice
 
-Cần tiếp tục từ một vị trí scrolling?
-    -> Xem xét Window nếu module hỗ trợ
+Need to continue from a scrolling position?
+    -> Consider Window if supported by the module
 ```
 
-Sau lựa chọn này còn phải xác nhận hình dạng truy vấn, bộ phiên bản, module và kho dữ liệu có thực hiện được hợp đồng đó không.
+After this choice, you must still confirm whether the query shape, version set, module, and data store can fulfill that contract.
 
-## 2. Phân biệt đầu vào truy vấn với đầu ra kết quả
+## 2. Distinguishing Query Inputs from Result Outputs
 
-Các kiểu thường đi cùng nhau nhưng có vai trò khác nhau:
+These types often appear together but serve different roles:
 
-| Vai trò | Abstraction tiêu biểu | Nội dung |
+| Role | Representative abstraction | Contents |
 | --- | --- | --- |
-| Yêu cầu truy cập theo trang | `Pageable` | Chỉ số trang, kích thước và sort |
-| Vị trí tiếp tục scrolling | `ScrollPosition` | Một vị trí offset hoặc keyset theo cơ chế được hỗ trợ |
-| Thứ tự | `Sort` | Các thuộc tính và hướng sắp xếp |
-| Kết quả có tổng số | `Page<T>` | Nội dung trang và metadata tổng |
-| Kết quả không cần tổng | `Slice<T>` | Nội dung lát và thông tin còn lát tiếp |
-| Kết quả có vị trí tiếp tục | `Window<T>` | Nội dung cửa sổ và các vị trí scrolling |
+| Paged access request | `Pageable` | Page index, size, and sort |
+| Scrolling continuation position | `ScrollPosition` | An offset or keyset position according to the supported mechanism |
+| Ordering | `Sort` | Properties and sort directions |
+| Result with total count | `Page<T>` | Page content and total metadata |
+| Result without requiring totals | `Slice<T>` | Slice content and next-slice availability |
+| Result with continuation position | `Window<T>` | Window content and scrolling positions |
 
-`Pageable` không phải một tập kết quả. `Window` không tự định nghĩa kích thước yêu cầu chỉ bằng tên kiểu trả về: kích thước cần đến từ cơ chế giới hạn mà module hỗ trợ, chẳng hạn keyword `First`/`Top` trong một derived query.
+`Pageable` is not a result set. `Window` does not define the requested size solely by its return type name: the size must come from a limiting mechanism supported by the module, such as the `First`/`Top` keyword in a derived query.
 
-Một phương thức trả `List<T>` và nhận `Pageable` cũng không tự trả thêm tổng số hoặc `hasNext`. Kiểu đầu ra là một phần của hợp đồng; không thể suy ra toàn bộ metadata chỉ từ việc phương thức có tham số phân trang.
+A method returning `List<T>` and taking `Pageable` also does not automatically return total counts or `hasNext`. The output type is part of the contract; you cannot infer full metadata solely because the method has a pagination parameter.
 
-## 3. Mô hình dùng trong ví dụ
+## 3. Model Used in Examples
 
-Giả sử domain `PurchaseOrder` có những thuộc tính Java sau:
+Suppose the `PurchaseOrder` domain has the following Java properties:
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Property | Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất |
-| `tenantId` | `String` | Phạm vi tổ chức sở hữu dữ liệu |
-| `status` | `OrderStatus` | Trạng thái nghiệp vụ |
-| `createdAt` | `Instant` | Thời điểm tạo, giả định không null |
-| `total` | `BigDecimal` | Tổng tiền |
+| `id` | `Long` | Unique identifier |
+| `tenantId` | `String` | Organization scope owning the data |
+| `status` | `OrderStatus` | Business status |
+| `createdAt` | `Instant` | Creation timestamp, assumed non-null |
+| `total` | `BigDecimal` | Total amount |
 
 ```java
 public enum OrderStatus {
@@ -66,23 +66,23 @@ public enum OrderStatus {
 }
 ```
 
-Các ví dụ đồng bộ chính bên dưới dùng **Spring Data JPA** với entity đã được ánh xạ đầy đủ. Constructor, accessor, cấu hình persistence và transaction được lược bỏ để tập trung vào hợp đồng kết quả. Ví dụ scrolling giả định bộ phiên bản JPA module đang dùng hỗ trợ derived query trả `Window` và loại `ScrollPosition` tương ứng.
+The main synchronous examples below use **Spring Data JPA** with a fully mapped entity. Constructors, accessors, persistence configuration, and transactions are omitted to focus on result contracts. The scrolling examples assume the JPA module version in use supports derived queries returning `Window` and the corresponding `ScrollPosition` type.
 
-Thứ tự xuyên suốt là:
+The ordering throughout is:
 
 ```text
 createdAt ASC, id ASC
 ```
 
-`id` phân định các đơn có cùng thời điểm tạo. Tên thuộc tính trong `Sort` hoặc tên derived query là tên Java được mapping nhận diện, không phải tên cột SQL vật lý.
+`id` disambiguates orders with the same creation timestamp. Property names in `Sort` or derived query names are Java names recognized by the mapping, not physical SQL column names.
 
-Phạm vi tenant và trạng thái phải giữ nguyên khi chuyển từ một phần kết quả sang phần tiếp theo. Một vị trí lấy từ truy vấn trước không tự mang theo hoặc tự áp dụng các điều kiện nghiệp vụ của lần gọi đó.
+Tenant scope and status must remain unchanged when moving from one chunk of results to the next. A position obtained from a previous query does not carry over or automatically reapply the business conditions of that call.
 
-## 4. Page: một trang cùng tổng số kết quả
+## 4. Page: A Page Together with Total Result Count
 
-### 4.1. Chữ ký và cách gọi
+### 4.1. Signature and Invocation
 
-Ví dụ repository Spring Data JPA:
+Spring Data JPA repository example:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -99,7 +99,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Caller truyền yêu cầu trang:
+The caller passes a page request:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -114,45 +114,45 @@ Page<PurchaseOrder> page = repository.findByTenantIdAndStatus(
         PageRequest.of(0, 3, order));
 ```
 
-Chỉ số trang bắt đầu từ `0`. Với kích thước `3`, trang `0` yêu cầu ba kết quả đầu, trang `1` yêu cầu phần tiếp theo theo cơ chế truy cập của module.
+Page indices start at `0`. With a size of `3`, page `0` requests the first three results, and page `1` requests the next chunk according to the module's access mechanism.
 
-Metadata thường được sử dụng:
+Commonly used metadata:
 
 ```java
-page.getContent();          // Nội dung trang hiện tại
-page.getNumber();           // Chỉ số trang hiện tại
-page.getSize();             // Kích thước trang theo yêu cầu
-page.getNumberOfElements(); // Số phần tử thực tế trong trang này
-page.getTotalElements();    // Tổng số kết quả khớp điều kiện
-page.getTotalPages();       // Tổng số trang theo metadata
-page.hasNext();            // Có trang sau hay không
+page.getContent();          // Content of the current page
+page.getNumber();           // Current page index
+page.getSize();             // Requested page size
+page.getNumberOfElements(); // Actual number of elements in this page
+page.getTotalElements();    // Total number of results matching the criteria
+page.getTotalPages();       // Total number of pages per metadata
+page.hasNext();            // Whether a next page exists
 ```
 
-`getSize()` khác `getNumberOfElements()`: yêu cầu ba phần tử không có nghĩa trang cuối luôn có đủ ba phần tử.
+`getSize()` differs from `getNumberOfElements()`: requesting three elements does not mean the last page always has all three elements.
 
-### 4.2. Tổng số có chi phí riêng
+### 4.2. Total Count Has Its Own Cost
 
-Để cung cấp tổng, module có thể thực hiện một truy vấn lấy nội dung và một truy vấn đếm. Framework cũng có thể suy ra tổng từ nội dung và vị trí trang trong một số trường hợp, nên không nên khẳng định mọi lần trả `Page` luôn chạy đúng hai truy vấn.
+To provide totals, the module may execute one query to fetch the content and one count query. The framework can also derive the total from the content and page position in certain cases, so you should not claim that every call returning `Page` always runs exactly two queries.
 
-Điều cần hiểu là `Page` có nghĩa vụ cung cấp metadata tổng, và việc thực hiện nghĩa vụ đó có thể đắt hơn chỉ lấy một lát dữ liệu.
+What matters is understanding that `Page` has an obligation to supply total metadata, and fulfilling that obligation can be more expensive than just fetching a slice of data.
 
-Với truy vấn phức tạp, phép đếm cần giữ đúng:
+For complex queries, counting must preserve:
 
-- Cùng phạm vi tenant và bộ lọc nghiệp vụ.
-- Cùng đơn vị cần đếm, chẳng hạn entity gốc thay vì số dòng join trung gian.
-- Ngữ nghĩa `distinct`, grouping hoặc projection liên quan.
+- The same tenant scope and business filters.
+- The same unit to count, such as the root entity rather than intermediate joined rows.
+- Relevant `distinct`, grouping, or projection semantics.
 
-Trong Spring Data JPA, truy vấn khai báo có thể cần `countQuery` thích hợp nếu không thể suy ra đúng. Việc trả nội dung trang đúng không tự chứng minh tổng số cũng đúng.
+In Spring Data JPA, a declared query may need an appropriate `countQuery` if it cannot be derived accurately. Returning the right page content does not prove the total count is also right.
 
-### 4.3. Page phù hợp khi caller thật sự cần tổng
+### 4.3. Page Fits When the Caller Truly Needs Totals
 
-Một bảng có “trang 2 trên 8” hoặc “tổng cộng 23 đơn hàng” có lý do dùng `Page`. Nếu màn hình chỉ hiển thị các mục tiếp theo, việc tính tổng có thể không mang lại giá trị tương xứng với chi phí.
+A table showing "page 2 of 8" or "23 orders total" has a valid reason to use `Page`. If the screen only shows subsequent items, computing the total may not deliver value commensurate with its cost.
 
-Ngoài ra, tổng và nội dung có thể được lấy bằng những thao tác riêng. Mức nhất quán giữa chúng phụ thuộc transaction, mức cô lập và kho dữ liệu. `Page` không tự biến các truy vấn thành một snapshot chung bất biến.
+Furthermore, the total and the content may be fetched via separate operations. The level of consistency between them depends on transactions, isolation levels, and the data store. `Page` does not turn those queries into a single immutable shared snapshot.
 
-## 5. Slice: biết còn phần tiếp theo mà không yêu cầu tổng
+## 5. Slice: Knowing More Data Exists Without Requiring Totals
 
-### 5.1. Chữ ký
+### 5.1. Signature
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -164,9 +164,9 @@ Slice<PurchaseOrder> findSliceByTenantIdAndStatus(
         Pageable pageable);
 ```
 
-Phần `Slice` trong tên ví dụ là mô tả ở subject trước `By`; kiểu trả về mới xác định hợp đồng kết quả. Phương thức vẫn lọc theo tenant và trạng thái.
+`Slice` in the example method name is descriptive text in the subject before `By`; the return type is what defines the result contract. The method still filters by tenant and status.
 
-Caller có thể dùng cùng `PageRequest` và `Sort` như ví dụ `Page`:
+Callers can use the same `PageRequest` and `Sort` as in the `Page` example:
 
 ```java
 Slice<PurchaseOrder> slice = repository.findSliceByTenantIdAndStatus(
@@ -177,25 +177,25 @@ Slice<PurchaseOrder> slice = repository.findSliceByTenantIdAndStatus(
 boolean more = slice.hasNext();
 ```
 
-`Slice` không cung cấp `getTotalElements()` hay `getTotalPages()` như `Page`. Không thể suy ra tổng chính xác chỉ từ kích thước lát hiện tại và một cờ còn dữ liệu.
+`Slice` does not provide `getTotalElements()` or `getTotalPages()` like `Page`. You cannot deduce the exact total solely from the current slice size and a flag indicating more data exists.
 
-### 5.2. Cách biết còn kết quả
+### 5.2. How It Knows More Results Exist
 
-Cách thực hiện thường gặp là yêu cầu thêm một phần tử so với kích thước lát. Nếu yêu cầu `3`, module có thể đọc tối đa `4` để xác định có phần tiếp theo, rồi trả ba phần tử nội dung.
+A common implementation technique is requesting one extra element beyond the slice size. If `3` are requested, the module may read up to `4` to determine whether a next slice exists, then return the three content elements.
 
-Đây là mô hình thực hiện phổ biến, không phải cam kết rằng mọi store đều dùng cùng một câu SQL hoặc đúng cùng số lượt truy cập. Điểm của hợp đồng là caller nhận được nội dung và khả năng tiếp tục mà không yêu cầu một tổng số chính xác.
+This is a common implementation pattern, not a guarantee that every store uses the exact same SQL statement or exact same number of round-trips. The point of the contract is that the caller receives content and continuation capability without requiring an exact total count.
 
-Không nên tự đặt:
+Do not write your own:
 
 ```java
 boolean hasNext = list.size() == requestedSize;
 ```
 
-Nếu tổng số kết quả vừa đúng bằng kích thước yêu cầu, danh sách đủ kích thước nhưng không còn phần tử tiếp theo. `Slice` cần thêm thông tin để phân biệt trường hợp đó.
+If the total number of results happens to equal the requested size, the list is full-sized yet there are no further elements. `Slice` needs additional information to distinguish that case.
 
-### 5.3. Di chuyển sang lát sau
+### 5.3. Moving to the Next Slice
 
-Trong một vòng lặp đồng bộ với module hỗ trợ, có thể dùng metadata của lát:
+In a synchronous loop with a supporting module, slice metadata can be used:
 
 ```java
 Pageable request = PageRequest.of(0, 3, order);
@@ -216,15 +216,15 @@ while (true) {
 }
 ```
 
-`process(...)` là bước xử lý nghiệp vụ minh họa. Vòng lặp không tự tạo snapshot hay cơ chế khôi phục khi xử lý lỗi.
+`process(...)` is an illustrative business processing step. The loop does not automatically create a snapshot or an error recovery mechanism.
 
-Quan trọng hơn, đổi `Page` thành `Slice` có thể tránh nhu cầu đếm tổng, nhưng không tự đổi phân trang offset thành keyset. Với một implementation dựa trên offset, các lát ở sâu vẫn có thể tốn chi phí bỏ qua nhiều dữ liệu.
+More importantly, changing `Page` to `Slice` can avoid the need to count totals, but it does not turn offset pagination into keyset pagination. With an offset-based implementation, deep slices can still pay the cost of skipping large amounts of data.
 
-## 6. Window: một cửa sổ kết quả cùng vị trí scrolling
+## 6. Window: A Result Window Together with Scrolling Positions
 
-### 6.1. Nội dung và vị trí là hai phần khác nhau
+### 6.1. Content and Position Are Two Distinct Parts
 
-`Window<T>` mô tả một phần dữ liệu khi scrolling. Các thao tác quan trọng gồm:
+`Window<T>` describes a chunk of data during scrolling. Key operations include:
 
 ```java
 window.getContent();
@@ -234,13 +234,13 @@ window.hasNext();
 window.positionAt(index);
 ```
 
-`positionAt(index)` cho vị trí của phần tử tại chỉ số đó theo cơ chế scrolling. Vị trí có thể dùng để yêu cầu phần sau phần tử đã đánh dấu; nó không phải tổng số, số trang hay entity tiếp theo.
+`positionAt(index)` returns the position of the element at that index according to the scrolling mechanism. The position can be used to request the chunk after the marked element; it is not a total count, page number, or next entity.
 
-`window.size()` là số phần tử thực tế trong cửa sổ. Nó không thay thế cấu hình kích thước yêu cầu cho truy vấn tiếp theo.
+`window.size()` is the actual number of elements in the window. It does not replace configuring the requested size for the next query.
 
-### 6.2. Chữ ký scrolling minh họa trong Spring Data JPA
+### 6.2. Illustrative Scrolling Signature in Spring Data JPA
 
-Với bộ phiên bản và hình dạng truy vấn có hỗ trợ:
+With a supporting version set and query shape:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -252,13 +252,13 @@ Window<PurchaseOrder> findFirst3ByTenantIdAndStatusOrderByCreatedAtAscIdAsc(
         ScrollPosition position);
 ```
 
-`First3` đặt kích thước giới hạn của cửa sổ theo cơ chế derived query. `ScrollPosition` là tham số đặc biệt để xác định chỗ tiếp tục, không phải một đối số cho điều kiện lọc.
+`First3` sets the limit size of the window via the derived query mechanism. `ScrollPosition` is a special parameter to specify where to resume, not an argument for filter conditions.
 
-Kiểu `ScrollPosition` là abstraction chung; module có thể chỉ hỗ trợ một số loại vị trí hoặc có giới hạn theo loại truy vấn. Không đổi chữ ký thành `Window` ở bất kỳ repository nào rồi mặc định nó sẽ hoạt động.
+The `ScrollPosition` type is a general abstraction; a module may support only certain position types or have limitations depending on the query type. Do not change a signature to `Window` on an arbitrary repository and assume it will work.
 
-### 6.3. Vòng lặp tiếp tục từ vị trí cuối
+### 6.3. Loop Resuming from the Last Position
 
-Ví dụ duyệt keyset trên module đã xác nhận hỗ trợ:
+Example of keyset iteration on a module confirmed to support it:
 
 ```java
 ScrollPosition position = ScrollPosition.keyset();
@@ -286,122 +286,122 @@ while (true) {
 }
 ```
 
-Cần kiểm tra rỗng trước khi lấy `size() - 1`. Một cửa sổ cuối có thể chứa ít hơn ba phần tử; số phần tử nhỏ hơn giới hạn không phải lỗi.
+Check for emptiness before taking `size() - 1`. A final window may contain fewer than three elements; having fewer elements than the limit is not an error.
 
-Vị trí cuối của cửa sổ đang được dùng như một mốc đã xử lý. Lần truy vấn sau tiếp tục theo cơ chế loại trừ mốc đó, thay vì yêu cầu xử lý lại chính phần tử cuối.
+The last position of the window is being used as a processed checkpoint. The subsequent query continues by excluding that checkpoint, rather than requesting to reprocess the last element itself.
 
-Không tự tạo lại vị trí ban đầu trong mỗi vòng lặp: điều đó có thể khiến ứng dụng đọc lặp lại phần đầu mãi mãi.
+Do not recreate the initial position inside every loop iteration: doing so can cause the application to repeatedly read the beginning forever.
 
-## 7. Window không đồng nghĩa với keyset trong mọi trường hợp
+## 7. Window Does Not Mean Keyset in Every Case
 
-### 7.1. Offset scrolling
+### 7.1. Offset Scrolling
 
-Offset scrolling tiếp tục theo vị trí dạng offset. Nó vẫn có thể gặp chi phí truy cập sâu hoặc dịch chuyển vị trí khi dữ liệu thay đổi, giống các vấn đề của phân trang offset.
+Offset scrolling continues using an offset-based position. It can still suffer deep-access costs or position drift when data changes, similar to the issues of offset pagination.
 
-Nếu module hỗ trợ, vị trí ban đầu được biểu đạt bằng:
+If supported by the module, the initial position is expressed as:
 
 ```java
 ScrollPosition initial = ScrollPosition.offset();
 ```
 
-Cần phân biệt vị trí ban đầu với một vị trí cụ thể:
+Distinguish the initial position from a specific position:
 
-| Giá trị | Cách hiểu |
+| Value | Interpretation |
 | --- | --- |
-| `PageRequest.of(0, 3)` | Yêu cầu trang đầu, chỉ số trang bằng `0` |
-| `ScrollPosition.offset()` | Vị trí scrolling ban đầu, chưa đi qua phần tử nào |
-| `ScrollPosition.offset(0)` | Một vị trí offset cụ thể đã đánh dấu phần tử ở offset `0`; tiếp tục sau mốc đó |
-| `window.positionAt(window.size() - 1)` | Vị trí của phần tử cuối trong cửa sổ hiện tại |
+| `PageRequest.of(0, 3)` | Request the first page, page index equal to `0` |
+| `ScrollPosition.offset()` | Initial scrolling position, no elements traversed yet |
+| `ScrollPosition.offset(0)` | A specific offset position marking the element at offset `0`; continues after that mark |
+| `window.positionAt(window.size() - 1)` | Position of the last element in the current window |
 
-Do cơ chế tiếp tục loại trừ mốc đã có, không thay vị trí ban đầu bằng `offset(0)` theo suy luận “trang đầu cũng bắt đầu từ 0”. Hai abstraction dùng các quy ước khác nhau.
+Because the continuation mechanism excludes the given marker, do not replace the initial position with `offset(0)` by reasoning "the first page also starts at 0". The two abstractions use different conventions.
 
-### 7.2. Keyset scrolling
+### 7.2. Keyset Scrolling
 
-Keyset scrolling tiếp tục dựa trên các giá trị khóa sắp xếp của mốc đã đọc, thay vì chỉ yêu cầu bỏ qua N kết quả.
+Keyset scrolling continues based on the sort-key values of the last read marker, instead of merely asking to skip N results.
 
-Với sort:
+With sort:
 
 ```text
 createdAt ASC, id ASC
 ```
 
-và mốc cuối là `(lastCreatedAt, lastId)`, điều kiện tiếp tục có thể được hình dung như:
+and the last marker `(lastCreatedAt, lastId)`, the continuation condition can be envisioned as:
 
 ```sql
 createdAt > :lastCreatedAt
 or (createdAt = :lastCreatedAt and id > :lastId)
 ```
 
-Điều kiện tenant và trạng thái vẫn phải được giữ ở bên ngoài nhóm điều kiện tiếp tục. Đây là mô hình logic để hiểu keyset, không phải câu lệnh phải chép nguyên vào mọi store. Module hỗ trợ có trách nhiệm chuyển vị trí thành truy vấn tương ứng.
+The tenant and status conditions must still remain outside that continuation group. This is a logical model to understand keyset scrolling, not a statement to copy verbatim into every store. The supporting module is responsible for translating the position into the corresponding query.
 
-Nếu đổi sang thứ tự giảm dần, dấu so sánh và cách tiếp tục cũng phải tương ứng. Không tái sử dụng một vị trí cũ với một bộ sort khác rồi kỳ vọng vẫn duyệt đúng.
+If you switch to descending order, the comparison operators and continuation logic must match accordingly. Do not reuse an old position with a different sort and expect iteration to remain correct.
 
-### 7.3. Điều kiện cần cho keyset dễ hiểu và hiệu quả
+### 7.3. Prerequisites for Clear and Effective Keyset Scrolling
 
-- Bộ khóa sắp xếp cần tạo thứ tự đầy đủ; định danh duy nhất thường là khóa cuối hữu ích.
-- Các giá trị khóa phải có sẵn để trích xuất vị trí. Với JPA keyset, những thuộc tính sắp xếp cần thỏa yêu cầu non-null của cơ chế đó.
-- Nếu dùng projection trực tiếp, kết quả phải cung cấp những thuộc tính cần cho việc trích xuất keyset theo module.
-- Bộ lọc và sort phải nhất quán khi tiếp tục cùng một lượt duyệt.
-- Truy vấn và chỉ mục phải phù hợp để tận dụng điều kiện seek; keyset không tự bảo đảm mọi truy vấn đều nhanh.
+- The sort key set must produce a total order; a unique identifier is usually a useful final key.
+- Key values must be available for position extraction. With JPA keyset scrolling, the sorted properties must satisfy that mechanism's non-null requirements.
+- If using a projection directly, the result must provide the properties needed for keyset extraction as required by the module.
+- Filters and sort must remain consistent while continuing the same traversal.
+- The query and indexes must align to leverage the seek predicate; keyset does not guarantee every query is fast on its own.
 
-Một cursor chỉ chứa `id` không đủ để đại diện cho sort `(createdAt, id)` nếu cơ chế cần cả hai giá trị và không có cách hợp lệ để khôi phục chúng.
+A cursor containing only `id` is insufficient to represent a `(createdAt, id)` sort if the mechanism requires both values and has no valid way to recover them.
 
-## 8. So sánh trên cùng một tập dữ liệu
+## 8. Comparison on the Same Dataset
 
-Giả sử truy vấn chọn đúng một tenant và trạng thái `PAID`, với các id theo thứ tự `createdAt ASC, id ASC`:
+Suppose a query selects one specific tenant and status `PAID`, with ids ordered by `createdAt ASC, id ASC`:
 
 ```text
 101, 102, 103, 104, 105, 106, 107
 ```
 
-Kích thước mỗi lần lấy là `3`, dữ liệu không đổi trong suốt ví dụ.
+Each fetch size is `3`, and data does not change throughout the example.
 
-| Hợp đồng | Lần đầu | Metadata tiêu biểu | Cách đi tiếp |
+| Contract | First fetch | Representative metadata | How to advance |
 | --- | --- | --- | --- |
-| `Page` | `101, 102, 103` | Tổng `7`, tổng trang `3`, còn trang sau | Yêu cầu trang `1` |
-| `Slice` | `101, 102, 103` | Còn lát sau, không yêu cầu tổng `7` | Dùng `nextPageable()` khi `hasNext()` |
-| `Window` | `101, 102, 103` | Còn cửa sổ sau và vị trí tại `103` | Truyền vị trí cuối vào truy vấn scrolling |
+| `Page` | `101, 102, 103` | Total `7`, total pages `3`, has next page | Request page `1` |
+| `Slice` | `101, 102, 103` | Has next slice, does not require total `7` | Use `nextPageable()` when `hasNext()` |
+| `Window` | `101, 102, 103` | Has next window and position at `103` | Pass the last position into the scrolling query |
 
-Lần thứ hai có `104, 105, 106`; lần cuối có `107` và không còn phần tiếp theo.
+The second fetch has `104, 105, 106`; the final one has `107` and no further chunk.
 
-Sự giống nhau của nội dung không làm ba hợp đồng trở thành tương đương. `Page` thêm tổng số, `Slice` quản lý tiếp tục theo pageable, còn `Window` sử dụng vị trí scrolling có thể là offset hoặc keyset.
+Identical content does not make the three contracts equivalent. `Page` adds total counts, `Slice` manages continuation via pageable, and `Window` uses a scrolling position that may be offset or keyset.
 
-Nếu tổng chỉ có đúng ba phần tử, lần đầu vẫn đủ ba phần tử nhưng không còn phần sau. Đây là trường hợp cần có trong dữ liệu kiểm tra để tránh cách tự tính `hasNext` bằng phép so sánh kích thước đơn giản.
+If the total were only three elements, the first fetch would still contain three elements, yet there would be no next chunk. This case should be included in test data to avoid computing `hasNext` via simple size comparison.
 
-## 9. Đánh giá khả năng theo store, module và hình dạng truy vấn
+## 9. Evaluating Capabilities by Store, Module, and Query Shape
 
-Câu hỏi “Spring Data có kiểu Window không?” chưa đủ để quyết định một method hợp lệ. Cần xét nhiều tầng:
+Asking "Does Spring Data have a Window type?" is not enough to determine whether a method is valid. Multiple layers must be examined:
 
 ```text
-Commons có abstraction
+Commons provides the abstraction
         |
         v
-Module có hỗ trợ kiểu kết quả và tham số này
+The module supports this result type and parameter
         |
         v
-Loại truy vấn cụ thể có hỗ trợ cơ chế đó
+The specific query kind supports that mechanism
         |
         v
-Provider / driver / store đáp ứng điều kiện thực thi
+Provider / driver / store meets execution requirements
         |
         v
-Mapping và dữ liệu thỏa hợp đồng
+Mapping and data satisfy the contract
 ```
 
-| Bối cảnh | Điều cần xác nhận |
+| Context | What to confirm |
 | --- | --- |
-| Repository JPA với derived query | Khả năng trả `Page`/`Slice`, scrolling theo bộ phiên bản, kiểu vị trí, mapping và sort |
-| JPA với JPQL/SQL khai báo, named query hoặc procedure | Không suy từ hỗ trợ derived scrolling sang hỗ trợ mọi nguồn truy vấn; kiểm tra riêng paging, count, sort và scrolling |
-| Repository tài liệu như MongoDB | Kiểu kết quả/phương thức được module hỗ trợ, semantics sort, count và scrolling của hình dạng truy vấn đang dùng |
-| JDBC và R2DBC | Phân biệt module đồng bộ với reactive; cùng dùng cơ sở dữ liệu quan hệ không làm hợp đồng kết quả giống nhau |
-| Công cụ tìm kiếm hoặc dịch vụ có continuation token riêng | Token của backend có thể thuộc API riêng, không tự đồng nhất với `ScrollPosition` hoặc `Window` |
-| Repository fragment tùy biến | Implementation phải thực sự tạo được metadata đúng, không chỉ trả một object mang tên kiểu mong muốn |
+| JPA repository with derived query | Ability to return `Page`/`Slice`, scrolling per version set, position type, mapping, and sort |
+| JPA with declared JPQL/SQL, named query, or procedure | Do not infer support for all query sources from derived scrolling support; verify paging, count, sort, and scrolling separately |
+| Document repositories like MongoDB | Result types/methods supported by the module, sort semantics, count, and scrolling for the query shape in use |
+| JDBC and R2DBC | Distinguish synchronous from reactive modules; sharing a relational database does not make result contracts identical |
+| Search engines or services with custom continuation tokens | The backend's token may belong to its own API and does not automatically equate to `ScrollPosition` or `Window` |
+| Custom repository fragment | The implementation must actually produce accurate metadata, not merely return an object named after the desired type |
 
-Một API backend có cursor không chứng minh Spring Data module đã ánh xạ nó thành `Window`. Ngược lại, trả `Window` cũng không chứng minh implementation đang dùng cursor server-side hay keyset; có thể nó đang dùng offset.
+A backend API having a cursor does not prove the Spring Data module maps it to `Window`. Conversely, returning `Window` does not prove the implementation uses a server-side cursor or keyset; it might be using offset.
 
-### 9.1. Không suy diễn hỗ trợ reactive từ một wrapper
+### 9.1. Do Not Infer Reactive Support from a Wrapper
 
-Commons có `Page`, `Slice` và `Window` không đồng nghĩa mọi reactive repository chấp nhận:
+Commons having `Page`, `Slice`, and `Window` does not mean every reactive repository accepts:
 
 ```text
 Mono<Page<T>>
@@ -409,142 +409,142 @@ Mono<Slice<T>>
 Mono<Window<T>>
 ```
 
-Cần xem module có hỗ trợ chữ ký cụ thể không. Một module có thể hỗ trợ publisher của entity cùng yêu cầu giới hạn/phân trang nhưng không tự cung cấp tổng số qua cùng một kiểu wrapper.
+Verify whether the module supports the specific signature. A module may support a publisher of entities together with a limit/paging request without automatically providing totals through the same wrapper type.
 
-Nếu thiết kế ứng dụng cần dữ liệu và tổng trong luồng reactive, có thể cần phối hợp các truy vấn riêng theo khả năng module. Khi đó vẫn phải xác định chi phí và mức nhất quán, không chỉ bọc kết quả vào một DTO có trường `total`.
+If an application design needs both data and totals in a reactive flow, it may need to coordinate separate queries according to module capabilities. Even then, cost and consistency level must be assessed, rather than simply wrapping results in a DTO with a `total` field.
 
-### 9.2. Tránh tuyên bố tuyệt đối theo tên store
+### 9.2. Avoid Absolute Claims by Store Name
 
-Ngay trong một module, hỗ trợ có thể khác nhau giữa derived query, truy vấn chuỗi, native query, projection hoặc procedure. Do đó bảng quyết định của một dự án nên ghi rõ bộ phiên bản và loại truy vấn đã xác nhận, thay vì chỉ ghi “JPA hỗ trợ” hoặc “MongoDB không hỗ trợ” cho toàn bộ mọi trường hợp.
+Even within a single module, support can differ across derived queries, string queries, native queries, projections, or procedures. Therefore, a project's decision table should record the exact version set and confirmed query type, instead of merely writing "JPA supports it" or "MongoDB does not support it" for every case.
 
-## 10. Projection, chuyển đổi kết quả và thông tin tiếp tục
+## 10. Projections, Result Transformation, and Continuation Information
 
-`Page`, `Slice` và `Window` có thể chứa entity hoặc một kiểu projection được module hỗ trợ. Ví dụ, caller chỉ cần id và tổng tiền thì không nhất thiết phải công bố toàn bộ entity.
+`Page`, `Slice`, and `Window` can hold entities or a projection type supported by the module. For example, if the caller only needs id and total amount, there is no need to expose the full entity.
 
-Tuy nhiên, projection trực tiếp cho keyset cần giữ các khóa mà cơ chế scrolling dùng để tạo vị trí. Nếu sort theo `createdAt` và `id` nhưng kết quả chỉ có `total`, module có thể không trích xuất được keyset hợp lệ.
+However, a direct projection for keyset scrolling must retain the keys that the scrolling mechanism uses to build positions. If sorting by `createdAt` and `id` while the result only includes `total`, the module may fail to extract a valid keyset.
 
-Cần phân biệt hai tình huống:
+Distinguish two situations:
 
-1. **Truy vấn trực tiếp ra projection thiếu khóa:** có thể làm mất thông tin cần cho scrolling ngay ở tầng truy vấn.
-2. **Đã nhận Window hợp lệ rồi map nội dung sang DTO:** thao tác `map` của container được thiết kế để chuyển nội dung trong khi giữ hợp đồng metadata/vị trí liên quan.
+1. **Querying directly into a projection missing keys:** can lose the information needed for scrolling right at the query layer.
+2. **Receiving a valid Window first and then mapping its content to a DTO:** the container's `map` operation is designed to transform content while preserving the associated metadata/position contract.
 
-Tương tự, dùng `page.map(...)` hoặc `slice.map(...)` giúp giữ metadata khi chuyển nội dung. Nếu chỉ lấy `getContent()`, map sang một `List` rồi tự dựng container mới, ứng dụng phải chịu trách nhiệm không làm sai tổng, thông tin tiếp tục hoặc vị trí.
+Similarly, using `page.map(...)` or `slice.map(...)` preserves metadata when transforming content. If you just call `getContent()`, map to a `List`, and manually construct a new container, the application becomes responsible for not corrupting totals, continuation info, or positions.
 
-Auditing cũng là một vấn đề riêng: trường `createdAt` được hạ tầng auditing ghi nhận có thể dùng làm khóa sort, nhưng auditing không tự bảo đảm tính duy nhất, snapshot hoặc một cursor vẫn hợp lệ khi dữ liệu thay đổi.
+Auditing is also a separate concern: a `createdAt` field populated by auditing infrastructure can serve as a sort key, but auditing does not guarantee uniqueness, snapshots, or that a cursor stays valid as data changes.
 
-## 11. Nhất quán dữ liệu và chi phí khi duyệt nhiều phần
+## 11. Data Consistency and Cost When Traversing Multiple Chunks
 
-### 11.1. Offset có thể bị dịch chuyển
+### 11.1. Offset Can Drift
 
-Caller đọc phần đầu rồi một hàng mới được chèn phía trước thứ tự hiện tại. Lần lấy phần sau theo offset có thể bị dịch chuyển và trả lại một hàng đã thấy hoặc bỏ qua một hàng so với một lượt duyệt trên snapshot ban đầu.
+The caller reads the first chunk and then a new row is inserted ahead of the current order. The next offset fetch may shift and return an already-seen row or skip a row relative to a pass over the initial snapshot.
 
-Thêm khóa phụ duy nhất giải quyết trường hợp bằng nhau trong sort; nó không ngăn sự dịch chuyển do insert/delete giữa hai lần truy vấn.
+Adding a unique secondary key resolves sort ties; it does not prevent drift caused by inserts/deletes between two queries.
 
-### 11.2. Keyset cũng không phải snapshot tự động
+### 11.2. Keyset Is Not an Automatic Snapshot Either
 
-Keyset tiếp tục theo bộ giá trị khóa, nên tránh phụ thuộc trực tiếp vào số hàng đã bị bỏ qua. Nhưng nếu một entity đổi giá trị khóa sắp xếp hoặc đổi trạng thái lọc trong lúc duyệt, nó có thể di chuyển qua mốc tiếp tục.
+Keyset continues by sort-key values, avoiding direct dependence on the number of skipped rows. However, if an entity changes its sort-key value or filter status during traversal, it can cross the continuation boundary.
 
-Cần phân biệt mục tiêu:
+Distinguish the goals:
 
-- Feed hiển thị dữ liệu đang thay đổi có thể chấp nhận một mức dịch chuyển nhất định.
-- Export cần tập kết quả nhất quán có thể đòi hỏi snapshot, mốc chốt hoặc cơ chế transaction phù hợp với store.
-- Tác vụ xử lý có thể phải lưu checkpoint và có tính idempotent khi chạy lại sau lỗi.
+- A feed displaying live changing data may tolerate a certain amount of drift.
+- An export requiring a consistent result set may demand a snapshot, cutoff marker, or transaction mechanism suited to the store.
+- A processing job may need to save checkpoints and be idempotent when retried after failure.
 
-`Window` chỉ cung cấp hợp đồng phần kết quả và vị trí; nó không tự triển khai đầy đủ các cơ chế đó.
+`Window` only provides the result-chunk and position contract; it does not automatically implement all of those mechanisms.
 
-### 11.3. Không duy trì mọi entity trong bộ nhớ chỉ vì đã chia cửa sổ
+### 11.3. Do Not Hold All Entities in Memory Just Because You Windowed
 
-Đọc từng cửa sổ giúp giới hạn nội dung trả về mỗi lần. Nhưng nếu ứng dụng gom tất cả vào một danh sách, hoặc giữ một persistence context JPA quá lâu với nhiều entity được quản lý, bộ nhớ vẫn có thể tăng đáng kể.
+Reading window by window limits the content returned per call. Yet if the application accumulates everything into one list, or keeps a JPA persistence context open too long with many managed entities, memory can still grow substantially.
 
-Việc tổ chức transaction theo phần, quản lý tài nguyên và checkpoint cần được thiết kế theo tác vụ. Không nên thay đổi ranh giới transaction chỉ để giảm bộ nhớ mà bỏ qua yêu cầu nhất quán của nghiệp vụ.
+Organizing chunked transactions, resource management, and checkpoints must be designed around the workload. Do not alter transaction boundaries solely to reduce memory while ignoring business consistency requirements.
 
-### 11.4. Count, offset và seek là các loại chi phí khác nhau
+### 11.4. Count, Offset, and Seek Have Different Cost Profiles
 
-| Cơ chế | Chi phí cần quan sát |
+| Mechanism | Costs to observe |
 | --- | --- |
-| Tổng số của `Page` | Phép đếm có thể quét nhiều dữ liệu hoặc xử lý join/grouping |
-| Truy cập offset sâu | Store có thể phải đi qua/bỏ qua nhiều kết quả trước vị trí cần lấy |
-| Keyset | Cần điều kiện seek, thứ tự đầy đủ và chỉ mục phù hợp |
-| Bất kỳ nội dung entity nào | Mapping, tải quan hệ và số dòng trung gian vẫn có thể đáng kể |
+| Total count of `Page` | Counting may scan substantial data or process joins/grouping |
+| Deep offset access | Store may have to scan/skip many results before the target position |
+| Keyset | Requires seek predicates, total ordering, and suitable indexes |
+| Any entity content | Mapping, relationship loading, and intermediate row counts can still be significant |
 
-Không chọn `Window` chỉ theo một khẩu hiệu “luôn nhanh nhất”. Hợp đồng đáp ứng caller và cách store thực thi mới quyết định lựa chọn phù hợp.
+Do not pick `Window` merely based on a slogan like "always fastest". The contract serving the caller and how the store executes it determine the right choice.
 
-## 12. Thiết kế hợp đồng ứng dụng phía trên repository
+## 12. Designing an Application Contract Above the Repository
 
-Nếu trả kết quả qua API, nên biểu đạt thông tin thực sự có sẵn:
+When returning results through an API, expose the information actually available:
 
-| Hợp đồng ứng dụng | Thông tin phù hợp |
+| Application contract | Appropriate information |
 | --- | --- |
-| Bảng theo số trang | Nội dung, chỉ số trang, kích thước, tổng số và tổng trang nếu chọn `Page` |
-| Danh sách xem tiếp | Nội dung và `hasNext`, không bịa tổng số |
-| Luồng dựa trên cursor | Nội dung, `hasNext` và token tiếp tục được ứng dụng định nghĩa |
+| Numbered-page table | Content, page index, size, total elements, and total pages if `Page` is chosen |
+| Load-more list | Content and `hasNext`, without fabricating totals |
+| Cursor-based stream | Content, `hasNext`, and an application-defined continuation token |
 
-Không lấy số phần tử của một `Slice` rồi gọi nó là `totalElements`. Không lấy một offset trong `Window` rồi mặc định nó là số trang.
+Do not take the element count of a `Slice` and call it `totalElements`. Do not take an offset in a `Window` and assume it is a page number.
 
-`ScrollPosition` là abstraction nội bộ cho scrolling; nó không tự định nghĩa một định dạng cursor công khai ổn định qua các phiên bản ứng dụng. Nếu cần cursor ở API, cần thiết kế cách biểu diễn và kiểm tra nó cùng phạm vi truy vấn, bộ lọc và sort.
+`ScrollPosition` is an internal scrolling abstraction; it does not define a public cursor format guaranteed stable across application versions. If a cursor is needed in an API, design its representation and validate it alongside the query scope, filters, and sort.
 
-Không tái sử dụng token của một lượt duyệt cho tenant, trạng thái hoặc thứ tự khác. Khi thay đổi các điều kiện đó, caller nên bắt đầu một lượt duyệt mới theo hợp đồng ứng dụng.
+Do not reuse a token from one traversal for a different tenant, status, or ordering. When those conditions change, the caller should start a new traversal per the application contract.
 
-## 13. Lỗi thường gặp và hướng kiểm tra
+## 13. Common Errors and Verification Guidelines
 
-| Biểu hiện | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Dùng Slice nhưng vẫn cố đọc tổng số | Chọn sai hợp đồng metadata | Chuyển sang `Page` nếu tổng thật sự cần thiết |
-| Trả Page nhưng tổng sai | Count query hoặc đơn vị đếm không khớp nội dung | Đối chiếu bộ lọc, join, distinct và projection |
-| Có đúng N phần tử nên báo còn dữ liệu sai | Tự suy `hasNext` từ kích thước | Dùng cơ chế lấy thêm thông tin tiếp tục của module |
-| Đổi sang Slice nhưng trang sâu vẫn chậm | Vẫn dùng offset | Đánh giá cách truy cập và khả năng keyset của store |
-| Window lặp mãi phần đầu | Luôn truyền vị trí ban đầu | Tiếp tục từ vị trí cuối đã xử lý |
-| Lỗi khi lấy vị trí cuối | Window rỗng nhưng vẫn gọi `positionAt(-1)` | Kiểm tra rỗng trước khi lấy vị trí |
-| Bỏ mất phần tử đầu ở offset scrolling | Nhầm initial position với offset cụ thể `0` | Dùng `ScrollPosition.offset()` cho khởi đầu phù hợp |
-| Không tạo được keyset cho projection | Thiếu khóa sort hoặc dữ liệu khóa không hợp lệ | Đối chiếu projection, yêu cầu non-null và mapping |
-| Chữ ký Window bị từ chối | Module, phiên bản hoặc nguồn truy vấn chưa hỗ trợ | Kiểm tra đúng tổ hợp thay vì chỉ import được class |
-| Có lặp/bỏ sót khi dữ liệu thay đổi | Nhầm thứ tự xác định với snapshot | Đánh giá concurrency, khóa sort và mô hình nhất quán |
+| Using Slice yet trying to read total count | Wrong metadata contract chosen | Switch to `Page` if totals are genuinely needed |
+| Returning Page with wrong total | Count query or count unit mismatches content | Compare filters, joins, distinct, and projection |
+| Incorrectly reporting more data when count is N | Inferring `hasNext` from size | Use the module's continuation detection mechanism |
+| Switched to Slice yet deep pages stay slow | Still using offset | Evaluate access pattern and store's keyset support |
+| Window keeps repeating the beginning | Always passing the initial position | Continue from the last processed position |
+| Error when obtaining last position | Window is empty yet `positionAt(-1)` is called | Check for emptiness before taking the position |
+| Skipping first element in offset scrolling | Confusing initial position with specific offset `0` | Use `ScrollPosition.offset()` for proper initialization |
+| Cannot create keyset for projection | Missing sort key or invalid key data | Check projection, non-null requirements, and mapping |
+| Window signature rejected | Module, version, or query source does not support it | Verify the exact combination rather than merely importing the class |
+| Duplicates/skips when data changes | Confusing deterministic ordering with a snapshot | Evaluate concurrency, sort keys, and consistency model |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1: Chọn kiểu kết quả
+### Exercise 1: Choosing the Result Type
 
-Chọn một điểm bắt đầu cho các yêu cầu:
+Choose a starting point for these requirements:
 
-1. Trang quản trị phải hiển thị tổng số đơn và số trang.
-2. Danh sách trên điện thoại chỉ có nút tải tiếp, không cần tổng.
-3. Tác vụ duyệt nhiều đơn theo mốc tiếp tục, module đã xác nhận hỗ trợ keyset scrolling.
+1. An admin page must display total orders and total pages.
+2. A mobile list only has a load-more button and does not need totals.
+3. A batch job traverses many orders by continuation marker, and the module is confirmed to support keyset scrolling.
 
-**Gợi ý:** lần lượt là `Page`, `Slice`, `Window`. Sau đó cần xác nhận hình dạng truy vấn và bộ phiên bản phù hợp; tên abstraction chưa đủ để bảo đảm chữ ký hợp lệ.
+**Hint:** `Page`, `Slice`, and `Window`, respectively. Next, confirm the matching query shape and version set; the abstraction name alone is not enough to guarantee a valid signature.
 
-### Bài 2: Phân biệt kích thước và phần tiếp theo
+### Exercise 2: Distinguishing Size from Continuation
 
-Một lát yêu cầu ba phần tử. Xét hai bộ dữ liệu có tổng lần lượt là ba và bốn entity phù hợp.
+A slice requests three elements. Consider two datasets with totals of three and four matching entities, respectively.
 
-**Phân tích:** cả hai lần lấy đầu đều có thể trả ba phần tử, nhưng `hasNext` phải khác nhau. Đây là lý do `content.size() == 3` không đủ để tính tiếp tục.
+**Analysis:** Both initial fetches can return three elements, yet `hasNext` must differ. This is why `content.size() == 3` is insufficient to compute continuation.
 
-Nếu dùng `Page`, metadata tổng kỳ vọng là ba và bốn trên bộ dữ liệu ổn định. Nếu dùng `Slice`, không yêu cầu cung cấp hai con số tổng đó.
+If using `Page`, expected total metadata is three and four on a stable dataset. If using `Slice`, providing those two total numbers is not required.
 
-### Bài 3: Xác định khóa cần cho keyset
+### Exercise 3: Identifying Keys Needed for Keyset
 
-Truy vấn sort theo `createdAt ASC, id ASC`, nhưng projection chỉ công bố `total`.
+The query sorts by `createdAt ASC, id ASC`, yet the projection only exposes `total`.
 
-**Phân tích:** projection không cung cấp các giá trị cần để trích xuất vị trí theo bộ khóa. Cần điều chỉnh projection hoặc cách truy vấn theo yêu cầu của module. Chỉ đổi `Slice` thành `Window` không tự bổ sung đầy đủ dữ liệu keyset.
+**Analysis:** The projection does not supply the values needed to extract a position for the key set. You need to adjust the projection or the query approach according to the module's requirements. Changing `Slice` to `Window` alone does not supply complete keyset data.
 
-### Bài 4: Lập các trường hợp kiểm tra có ý nghĩa
+### Exercise 4: Designing Meaningful Test Cases
 
-Khi tích hợp repository vào ứng dụng, chuẩn bị các trường hợp:
+When integrating the repository into the application, prepare these cases:
 
-- Không có entity phù hợp: container rỗng và không cố lấy vị trí ở chỉ số âm.
-- Có đúng kích thước yêu cầu: không báo phần tiếp theo nếu thật sự hết dữ liệu.
-- Có nhiều hơn một phần: lấy tiếp đúng các entity chưa xử lý trên dữ liệu không đổi.
-- Nhiều entity trùng `createdAt`: thứ tự vẫn được phân định bằng `id`.
-- Có entity sai tenant hoặc trạng thái: chúng không lọt vào nội dung hoặc phép đếm.
-- Projection trực tiếp: có đủ khóa nếu dùng keyset.
-- Query khai báo phức tạp: tổng của `Page` được kiểm tra cùng bộ lọc với nội dung.
+- No matching entities: empty container and no attempt to read a position at a negative index.
+- Exact requested size: do not report a next chunk if data is genuinely exhausted.
+- More than one chunk: fetch the exact unprocessed entities on unchanged data.
+- Multiple entities with identical `createdAt`: order remains deterministic via `id`.
+- Entities with wrong tenant or status: excluded from both content and counts.
+- Direct projection: includes sufficient keys if using keyset.
+- Complex declared query: `Page` total is checked with the same filters as content.
 
-Nếu yêu cầu tác vụ có tính nhất quán khi dữ liệu thay đổi, cần thêm kịch bản đồng thời phù hợp với yêu cầu đó. Không lấy kết quả của một bộ dữ liệu tĩnh làm bằng chứng rằng mọi cách duyệt đều tạo snapshot.
+If the job requires consistency while data changes, add concurrency scenarios matching that requirement. Do not treat results from a static dataset as proof that every traversal creates a snapshot.
 
-## 15. Các điểm cần nhớ
+## 15. Key Takeaways
 
-- `Page` cung cấp tổng số, `Slice` cung cấp thông tin tiếp tục theo trang, còn `Window` cung cấp vị trí scrolling; chúng không thay thế nhau chỉ bằng cách đổi kiểu trả về.
-- Tránh tổng số không tự loại bỏ offset; dùng `Window` cũng không tự bảo đảm keyset.
-- Vị trí scrolling ban đầu, offset cụ thể và chỉ số trang là những khái niệm khác nhau.
-- Keyset cần thứ tự đầy đủ, giá trị khóa phù hợp và khả năng trích xuất khóa từ kết quả theo yêu cầu module.
-- Commons cung cấp abstraction; module, phiên bản, loại truy vấn và mapping quyết định chữ ký thực tế có được hỗ trợ hay không.
-- Mỗi lựa chọn cần được đánh giá cùng projection, chi phí truy vấn, transaction, nhất quán dữ liệu và hợp đồng ứng dụng.
+- `Page` provides total counts, `Slice` provides page-based continuation info, and `Window` provides scrolling positions; they do not substitute for one another merely by changing the return type.
+- Avoiding total counts does not automatically eliminate offset; using `Window` also does not automatically guarantee keyset.
+- Initial scrolling position, specific offset, and page index are distinct concepts.
+- Keyset requires a total order, suitable key values, and the ability to extract keys from results per module requirements.
+- Commons provides the abstractions; the module, version, query type, and mapping determine whether an actual signature is supported.
+- Each choice must be evaluated together with projections, query cost, transactions, data consistency, and the application contract.

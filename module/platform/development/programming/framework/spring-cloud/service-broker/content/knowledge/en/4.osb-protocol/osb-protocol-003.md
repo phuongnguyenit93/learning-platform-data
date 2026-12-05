@@ -1,12 +1,12 @@
-# HTTP method, đường dẫn định danh, query parameter và JSON body
+# HTTP Methods, Resource Paths, Query Parameters, and JSON Bodies
 
-Open Service Broker API (OSB API) định nghĩa giao tiếp HTTP(S) giữa cloud platform và service broker. Mỗi request được tạo từ bốn phần có vai trò khác nhau: **HTTP method** xác định hành động, **path** xác định tài nguyên, **query parameter** bổ sung tùy chọn hoặc ngữ cảnh của thao tác, còn **JSON body** mang dữ liệu nghiệp vụ cần xử lý. HTTP header truyền phiên bản giao thức, thông tin xác thực và metadata của request.
+The Open Service Broker API (OSB API) defines HTTP(S) communication between a cloud platform and a service broker. Each request consists of four parts with distinct roles: the **HTTP method** specifies the action, the **path** identifies the resource, **query parameters** provide processing options or extra context for the operation, and the **JSON body** carries the business payload to process. HTTP headers transmit the protocol version, authentication credentials, and request metadata.
 
-Trong Spring Cloud Service Broker, controller của thư viện nhận request OSB, ánh xạ path, query, header và JSON thành request model tương ứng, sau đó gọi service interface. Khi triển khai broker, hiểu đúng vị trí của từng dữ liệu giúp tránh các lỗi như đặt `service_id` vào path, gửi `accepts_incomplete` trong JSON body hoặc gửi credentials trong query string.
+In Spring Cloud Service Broker, the library's controllers receive OSB requests, map the path, query, headers, and JSON into the corresponding request models, and invoke the service interfaces. When implementing a broker, understanding the exact placement of each piece of data prevents errors such as putting `service_id` in the path, sending `accepts_incomplete` in the JSON body, or passing credentials in the query string.
 
-## 1. Cấu trúc tổng thể của một request OSB
+## 1. Overall Structure of an OSB Request
 
-Một request có thể được hình dung như sau:
+A request can be visualized as follows:
 
 ```text
 HTTP_METHOD /v2/{resource}/{resource_id}?option=value
@@ -24,29 +24,29 @@ Content-Type: application/json
 }
 ```
 
-Mỗi thành phần trả lời một câu hỏi:
+Each component answers a specific question:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| HTTP method | Thực hiện hành động gì trên tài nguyên? | `PUT`, `GET`, `PATCH`, `DELETE` |
-| Path | Tài nguyên hoặc operation nào đang được nhắm đến? | `/v2/service_instances/instance-123` |
-| Query parameter | Có tùy chọn xử lý hoặc định danh bổ sung nào? | `accepts_incomplete=true` |
-| JSON body | Broker cần nhận dữ liệu nghiệp vụ nào? | `service_id`, `plan_id`, `parameters` |
-| HTTP header | Phiên bản API, xác thực và thông tin theo request là gì? | `X-Broker-API-Version` |
+| HTTP method | What action is being performed on the resource? | `PUT`, `GET`, `PATCH`, `DELETE` |
+| Path | Which resource or operation is targeted? | `/v2/service_instances/instance-123` |
+| Query parameter | Are there processing options or supplementary identifiers? | `accepts_incomplete=true` |
+| JSON body | What business data does the broker need to receive? | `service_id`, `plan_id`, `parameters` |
+| HTTP header | What are the API version, authentication, and per-request metadata? | `X-Broker-API-Version` |
 
-Không phải request nào cũng có đủ cả năm phần. Ví dụ, `GET /v2/catalog` không cần JSON body; request `DELETE` thường truyền `service_id` và `plan_id` qua query string; còn request provision cần JSON body để chỉ rõ service và plan muốn tạo.
+Not every request has all five parts. For example, `GET /v2/catalog` does not need a JSON body; `DELETE` requests typically pass `service_id` and `plan_id` via the query string; and provision requests require a JSON body to specify the service and plan to create.
 
 ```mermaid
 flowchart TD
-    REQ[HTTP request từ Platform]
+    REQ[HTTP request from Platform]
     METHOD[Method\nGET / PUT / PATCH / DELETE]
-    PATH[Path\nresource và ID]
+    PATH[Path\nresource and ID]
     QUERY[Query\naccepts_incomplete, service_id, plan_id, operation]
     HEADER[Headers\nAPI version, auth, content type]
     BODY[JSON body\nservice, plan, context, parameters]
     ROUTER[OSB controller / request mapping]
     MODEL[Request model]
-    SERVICE[Broker service và use case]
+    SERVICE[Broker service and use case]
 
     REQ --> METHOD
     REQ --> PATH
@@ -61,26 +61,26 @@ flowchart TD
     ROUTER --> MODEL --> SERVICE
 ```
 
-## 2. HTTP method và ý nghĩa trong vòng đời OSB
+## 2. HTTP Methods and Their Meaning in the OSB Lifecycle
 
-OSB API dùng các HTTP method theo ngữ nghĩa của tài nguyên. `PUT` tạo instance hoặc binding tại URI có ID do platform chỉ định; `PATCH` cập nhật một instance; `GET` đọc catalog, instance, binding hoặc trạng thái operation; `DELETE` thu hồi binding hoặc instance.
+The OSB API uses HTTP methods according to resource semantics. `PUT` creates an instance or binding at a URI whose ID is specified by the platform; `PATCH` updates an instance; `GET` reads the catalog, an instance, a binding, or an operation status; `DELETE` revokes a binding or instance.
 
-| Method | Endpoint | Nghiệp vụ | Có JSON request body? |
+| Method | Endpoint | Operation | Has JSON Request Body? |
 |---|---|---|---|
-| `GET` | `/v2/catalog` | Lấy catalog dịch vụ và plan | Không |
-| `PUT` | `/v2/service_instances/{instance_id}` | Provision service instance | Có |
-| `GET` | `/v2/service_instances/{instance_id}` | Fetch service instance nếu catalog công bố capability | Không |
-| `PATCH` | `/v2/service_instances/{instance_id}` | Update plan hoặc parameters của instance | Có |
-| `DELETE` | `/v2/service_instances/{instance_id}` | Deprovision service instance | Không |
-| `GET` | `/v2/service_instances/{instance_id}/last_operation` | Poll trạng thái provision, update hoặc deprovision | Không |
-| `PUT` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Tạo service binding | Có |
-| `GET` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Fetch binding nếu catalog công bố capability | Không |
-| `DELETE` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Unbind, thu hồi quyền truy cập | Không |
-| `GET` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation` | Poll trạng thái bind hoặc unbind | Không |
+| `GET` | `/v2/catalog` | Fetch the service and plan catalog | No |
+| `PUT` | `/v2/service_instances/{instance_id}` | Provision a service instance | Yes |
+| `GET` | `/v2/service_instances/{instance_id}` | Fetch a service instance if the catalog advertises the capability | No |
+| `PATCH` | `/v2/service_instances/{instance_id}` | Update an instance's plan or parameters | Yes |
+| `DELETE` | `/v2/service_instances/{instance_id}` | Deprovision a service instance | No |
+| `GET` | `/v2/service_instances/{instance_id}/last_operation` | Poll the status of provision, update, or deprovision | No |
+| `PUT` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Create a service binding | Yes |
+| `GET` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Fetch a binding if the catalog advertises the capability | No |
+| `DELETE` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Unbind and revoke access permissions | No |
+| `GET` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation` | Poll the status of bind or unbind | No |
 
-### 2.1. PUT để tạo instance và binding
+### 2.1. PUT to Create Instances and Bindings
 
-Platform chọn ID trước khi gửi request. Vì vậy, URI đã xác định tài nguyên mà broker cần tạo:
+The platform selects the ID before sending the request. Thus, the URI already identifies the resource the broker needs to create:
 
 ```http
 PUT /v2/service_instances/instance-7f31
@@ -92,13 +92,13 @@ Content-Type: application/json
 }
 ```
 
-`PUT` có tính chất idempotent theo ngữ nghĩa HTTP: gửi lại cùng yêu cầu cho cùng URI không được tạo thêm một instance khác. Tuy nhiên, broker vẫn phải kiểm tra request lặp có cùng ý nghĩa với tài nguyên đã tồn tại hay không. Nếu ID đã tồn tại nhưng các thuộc tính xung đột, broker trả `409 Conflict` theo quy tắc OSB.
+`PUT` is idempotent in HTTP semantics: resending the same request to the same URI must not create another instance. However, the broker must still verify whether a repeated request matches the semantics of the existing resource. If the ID already exists with conflicting attributes, the broker returns `409 Conflict` per OSB rules.
 
-Tạo binding cũng dùng `PUT`, nhưng URI chứa cả `instance_id` và `binding_id`. Hai ID này xác định binding thuộc instance nào và giúp broker tra cứu binding khi unbind hoặc fetch về sau.
+Creating a binding also uses `PUT`, with the URI containing both `instance_id` and `binding_id`. These two IDs identify which instance the binding belongs to and allow the broker to look up the binding during subsequent unbind or fetch operations.
 
-### 2.2. PATCH để cập nhật instance
+### 2.2. PATCH to Update an Instance
 
-OSB sử dụng `PATCH /v2/service_instances/{instance_id}` cho thao tác update. Request chỉ mô tả những thông tin cần thay đổi, chẳng hạn plan mới hoặc parameters mới. Nếu không có `plan_id` trong body, broker không được đổi plan của instance do request đó.
+OSB uses `PATCH /v2/service_instances/{instance_id}` for update operations. The request describes only the information to change, such as a new plan or new parameters. If `plan_id` is absent from the body, the broker must not change the instance's plan for that request.
 
 ```http
 PATCH /v2/service_instances/instance-7f31?accepts_incomplete=true
@@ -116,110 +116,110 @@ Content-Type: application/json
 }
 ```
 
-`previous_values` cung cấp thông tin trước khi cập nhật để broker đối chiếu và thực hiện chuyển đổi. Broker cần xác thực thay đổi plan có được catalog công bố hỗ trợ hay không, đồng thời xác định parameters nào thực sự được yêu cầu thay đổi.
+`previous_values` provides pre-update information so the broker can cross-check and execute the transition. The broker must verify whether the catalog advertises support for the plan change and determine which parameters are actually requested to be changed.
 
-### 2.3. GET để đọc tài nguyên và trạng thái
+### 2.3. GET to Read Resources and Status
 
-`GET` không tạo side effect nghiệp vụ. Catalog được lấy bằng `GET /v2/catalog`; instance và binding chỉ được fetch khi service offering công bố `instances_retrievable=true` hoặc `bindings_retrievable=true`.
+`GET` produces no business side effects. The catalog is retrieved via `GET /v2/catalog`; instances and bindings are fetched only when the service offering advertises `instances_retrievable=true` or `bindings_retrievable=true`.
 
-Hai endpoint `last_operation` cũng dùng `GET`. Chúng không thực hiện provision hoặc bind lần nữa mà trả trạng thái operation đã được broker ghi nhận. Khi trạng thái là `in progress`, platform tiếp tục polling; `succeeded` hoặc `failed` kết thúc vòng polling.
+The two `last_operation` endpoints also use `GET`. They do not re-execute provision or bind; instead, they return the operation status recorded by the broker. When the state is `in progress`, the platform continues polling; `succeeded` or `failed` terminates the polling loop.
 
-### 2.4. DELETE để unbind và deprovision
+### 2.4. DELETE to Unbind and Deprovision
 
-`DELETE` thu hồi tài nguyên được định danh bởi path. Xóa binding thu hồi credentials, tài khoản hoặc quyền truy cập của binding đó; xóa instance thu hồi tài nguyên được tạo trong quá trình provision.
+`DELETE` reclaims the resource identified by the path. Deleting a binding revokes the credentials, account, or access permissions for that binding; deleting an instance reclaims the resources created during provisioning.
 
-Platform phải xóa các binding của instance trước khi deprovision instance. OSB không quy định broker phải làm gì nếu vẫn còn binding khi nhận yêu cầu deprovision, vì vậy broker nên kiểm tra trạng thái và trả lỗi phù hợp khi chưa thể xóa an toàn.
+The platform must delete an instance's bindings before deprovisioning the instance. OSB does not mandate what a broker must do if bindings still exist when receiving a deprovision request, so the broker should check state and return an appropriate error when safe deletion is not possible.
 
-## 3. Path và các định danh tài nguyên
+## 3. Paths and Resource Identifiers
 
-Path trả lời câu hỏi broker đang thao tác với tài nguyên nào. Các placeholder trong đặc tả thường viết theo dạng `:instance_id`, `:binding_id`; khi gửi request thực tế, thay placeholder bằng giá trị ID cụ thể.
+The path answers which resource the broker is operating on. Placeholders in the specification are often written as `:instance_id` and `:binding_id`; when sending an actual request, replace placeholders with concrete ID values.
 
 ```text
 /v2/service_instances/{instance_id}
 /v2/service_instances/{instance_id}/service_bindings/{binding_id}
 ```
 
-`instance_id` là định danh của service instance do platform tạo và phải là chuỗi không rỗng, duy nhất toàn cục theo yêu cầu của OSB. `binding_id` định danh binding trong phạm vi instance tương ứng và cũng phải là chuỗi không rỗng, duy nhất. Broker lưu các ID này để liên kết với tài nguyên thật ở provider.
+`instance_id` is the service instance identifier generated by the platform and must be a non-empty, globally unique string per OSB requirements. `binding_id` identifies a binding within the scope of its instance and must also be a non-empty, unique string. The broker stores these IDs to associate them with the actual resources at the provider.
 
-Ví dụ:
+Example:
 
 ```text
 /v2/service_instances/inst-7f31
 /v2/service_instances/inst-7f31/service_bindings/bind-a902
 ```
 
-Trong ví dụ trên, `inst-7f31` xác định database đã provision; `bind-a902` xác định quyền truy cập riêng được tạo trên database đó. Không dùng `service_id` hoặc `plan_id` thay cho `instance_id`: service và plan là metadata của catalog, còn instance là một tài nguyên cụ thể đã được provision.
+In the example above, `inst-7f31` identifies the provisioned database; `bind-a902` identifies the dedicated access created on that database. Do not use `service_id` or `plan_id` in place of `instance_id`: services and plans are catalog metadata, whereas an instance is a concrete provisioned resource.
 
-### 3.1. Quy tắc mã hóa path segment
+### 3.1. Path Segment Encoding Rules
 
-OSB khuyến nghị các định danh chỉ sử dụng ký tự không cần mã hóa theo RFC 3986: chữ cái, chữ số, dấu gạch ngang, dấu chấm, dấu gạch dưới và dấu ngã. Nếu ID có ký tự khác, client phải percent-encode trước khi đưa vào URL.
+OSB recommends using only unreserved characters per RFC 3986 for identifiers: letters, digits, hyphens, periods, underscores, and tildes. If an ID contains other characters, the client must percent-encode them before placing them in the URL.
 
-Ví dụ, khoảng trắng được mã hóa thành `%20`; ký tự `/` nằm trong ID phải được mã hóa thành `%2F` để không bị hiểu thành dấu phân tách path. Trong thực tế, nên dùng ID dạng UUID hoặc chuỗi opaque chỉ gồm ký tự an toàn cho URL. Không tự tách hoặc diễn giải cấu trúc bên trong ID do platform cấp.
+For example, spaces are encoded as `%20`; a `/` character inside an ID must be encoded as `%2F` so it is not interpreted as a path separator. In practice, prefer UUIDs or opaque strings containing only URL-safe characters. Do not parse or interpret internal structure inside platform-provided IDs.
 
-Các ID cần được giữ ổn định trong toàn bộ vòng đời instance/binding. Khi nhận request, broker phải kiểm tra đúng quan hệ giữa `instance_id` và `binding_id`; không được tìm binding chỉ bằng `binding_id` rồi bỏ qua instance cha.
+IDs must remain stable throughout the entire instance/binding lifecycle. When receiving a request, the broker must validate the exact relationship between `instance_id` and `binding_id`; never look up a binding solely by `binding_id` while ignoring its parent instance.
 
-## 4. Query parameter: tùy chọn và ngữ cảnh của request
+## 4. Query Parameters: Request Options and Context
 
-Query parameter xuất hiện sau dấu `?`, các cặp key-value được phân tách bằng `&`. OSB dùng query để truyền tùy chọn điều khiển xử lý hoặc bổ sung ID của service và plan cho một số endpoint.
+Query parameters appear after `?`, with key-value pairs separated by `&`. OSB uses the query string to pass processing control options or supplementary service and plan IDs for certain endpoints.
 
-| Query parameter | Kiểu | Endpoint thường dùng | Ý nghĩa |
+| Query Parameter | Type | Common Endpoints | Meaning |
 |---|---|---|---|
-| `accepts_incomplete` | Boolean | Provision, update, bind, unbind, deprovision | Platform và client có chấp nhận operation bất đồng bộ hay không |
-| `service_id` | String | Fetch, unbind, deprovision, last operation | ID của service offering liên quan |
-| `plan_id` | String | Fetch, unbind, deprovision, last operation | ID của plan liên quan |
-| `operation` | String | Last operation | ID operation do broker trả về trong response bất đồng bộ |
+| `accepts_incomplete` | Boolean | Provision, update, bind, unbind, deprovision | Whether the platform and client accept asynchronous operations |
+| `service_id` | String | Fetch, unbind, deprovision, last operation | ID of the associated service offering |
+| `plan_id` | String | Fetch, unbind, deprovision, last operation | ID of the associated plan |
+| `operation` | String | Last operation | Operation ID returned by the broker in an asynchronous response |
 
 ### 4.1. accepts_incomplete
 
-`accepts_incomplete=true` cho biết platform có thể chấp nhận việc thao tác tiếp tục chạy sau khi HTTP request ban đầu kết thúc. Đây là query parameter, không phải field của JSON body.
+`accepts_incomplete=true` indicates that the platform can accept the operation continuing to run after the initial HTTP request completes. This is a query parameter, not a JSON body field.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /v2/service_instances/inst-7f31?accepts_incomplete=true
 ```
 
-Nếu broker chỉ có thể hoàn tất operation theo cách bất đồng bộ mà request không gửi `accepts_incomplete=true`, broker phải trả `422 Unprocessable Entity` với error code `AsyncRequired`. Nếu request có chấp nhận bất đồng bộ và broker thực hiện operation theo cách này, broker trả `202 Accepted`; platform sau đó polling endpoint `last_operation` tương ứng.
+If the broker can only complete the operation asynchronously and the request did not send `accepts_incomplete=true`, the broker must return `422 Unprocessable Entity` with the `AsyncRequired` error code. If the request accepts asynchronous processing and the broker executes the operation that way, the broker returns `202 Accepted`; the platform subsequently polls the corresponding `last_operation` endpoint.
 
-`accepts_incomplete=true` không bắt buộc broker phải chạy bất đồng bộ. Nếu broker hoàn tất operation ngay trong request, broker vẫn có thể trả response đồng bộ. Query parameter chỉ thể hiện khả năng chấp nhận của client.
+`accepts_incomplete=true` does not force the broker to run asynchronously. If the broker completes the operation immediately during the request, it may still return a synchronous response. The query parameter only expresses what the client is willing to accept.
 
-### 4.2. service_id và plan_id trong query string
+### 4.2. service_id and plan_id in the Query String
 
-Với các thao tác `DELETE` instance và `DELETE` binding, `service_id` và `plan_id` là query parameter bắt buộc. Hai giá trị này giúp broker xác định offering và plan liên quan đến tài nguyên đang thu hồi.
+For `DELETE` instance and `DELETE` binding operations, `service_id` and `plan_id` are required query parameters. These two values help the broker identify the offering and plan associated with the resource being reclaimed.
 
-Ví dụ deprovision:
+Deprovision example:
 
 ```http
 DELETE /v2/service_instances/inst-7f31?service_id=postgresql&plan_id=standard&accepts_incomplete=true
 ```
 
-Ví dụ unbind:
+Unbind example:
 
 ```http
 DELETE /v2/service_instances/inst-7f31/service_bindings/bind-a902?service_id=postgresql&plan_id=standard&accepts_incomplete=true
 ```
 
-Ở các endpoint fetch instance, fetch binding và polling last operation, `service_id`/`plan_id` là thông tin gợi ý hữu ích cho broker; đặc tả khuyến nghị platform gửi chúng khi có thể. Cần phân biệt yêu cầu bắt buộc của từng endpoint thay vì áp dụng một quy tắc cho mọi request.
+On the fetch instance, fetch binding, and poll last operation endpoints, `service_id`/`plan_id` serve as helpful hints for the broker; the specification recommends that the platform send them when available. Distinguish each endpoint's exact requirements instead of applying one blanket rule to every request.
 
-### 4.3. operation khi polling
+### 4.3. operation When Polling
 
-Khi broker trả `202 Accepted`, response có thể kèm một trường `operation` để định danh operation đang chạy. Platform phải gửi lại đúng giá trị này trong query parameter `operation` của request polling tiếp theo. Giá trị phải được URL-encode.
+When the broker returns `202 Accepted`, the response may include an `operation` field identifying the running operation. The platform must send this exact value back in the `operation` query parameter of subsequent polling requests. The value must be URL-encoded.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v2/service_instances/inst-7f31/last_operation?service_id=postgresql&plan_id=standard&operation=provision%3Ajob-92
 ```
 
-Nếu broker không trả `operation`, việc phân biệt nhiều operation bất đồng bộ trên cùng tài nguyên sẽ bị giới hạn; broker và platform phải tuân thủ quy tắc tuần tự operation của OSB. Do đó, broker nên tạo operation ID ổn định và lưu nó cùng tài nguyên, loại operation và trạng thái.
+If the broker does not return `operation`, distinguishing multiple asynchronous operations on the same resource is limited; the broker and platform must follow OSB's operation sequencing rules. Therefore, the broker should generate a stable operation ID and store it alongside the resource, operation type, and status.
 
-## 5. JSON body: dữ liệu nghiệp vụ của thao tác
+## 5. JSON Body: Business Data for the Operation
 
-JSON body được dùng ở những request cần gửi dữ liệu để tạo hoặc thay đổi tài nguyên. Các field chính của body OSB có cấu trúc chuẩn; `parameters` là object riêng theo từng service/plan và cần được mô tả bằng schema trong catalog khi thích hợp.
+The JSON body is used on requests that send data to create or modify resources. Core OSB body fields follow a standard structure; `parameters` is a service/plan-specific object and should be described by a catalog schema when appropriate.
 
-### 5.1. Body provision instance
+### 5.1. Instance Provision Body
 
-`PUT /v2/service_instances/{instance_id}` yêu cầu `service_id` và `plan_id` trong body. `parameters` chứa cấu hình do người dùng chọn; `context` chứa thông tin theo platform; `maintenance_info` có thể mang phiên bản bảo trì được catalog công bố.
+`PUT /v2/service_instances/{instance_id}` requires `service_id` and `plan_id` in the body. `parameters` holds user-selected configuration; `context` holds platform-specific details; `maintenance_info` may carry the maintenance version advertised by the catalog.
 
 ```json
 {
@@ -239,11 +239,11 @@ JSON body được dùng ở những request cần gửi dữ liệu để tạo
 }
 ```
 
-`organization_guid` và `space_guid` là các field cũ đã được đánh dấu deprecated để chuyển sang `context`; trong schema request provision của đặc tả hiện hành, hai field này vẫn được đánh dấu bắt buộc nhằm duy trì tương thích. Vì vậy, ví dụ gửi cả `context` lẫn hai field cũ. Khi hỗ trợ nhiều phiên bản OSB, broker cần tuân theo phiên bản API mà hai phía đã thỏa thuận và profile của platform.
+`organization_guid` and `space_guid` are legacy fields marked deprecated in favor of `context`; in the current specification's provision request schema, these two fields remain marked required for backward compatibility. Accordingly, the example sends both `context` and the two legacy fields. When supporting multiple OSB versions, the broker must follow the negotiated API version and platform profile.
 
-### 5.2. Body update instance
+### 5.2. Instance Update Body
 
-`PATCH /v2/service_instances/{instance_id}` yêu cầu `service_id`; `plan_id` chỉ có mặt khi muốn đổi plan. `previous_values` mô tả trạng thái trước đó. `parameters` chỉ nên có các giá trị mà người dùng thực sự yêu cầu thay đổi; nếu field `parameters` không có, broker không được thay đổi parameters của instance do request này.
+`PATCH /v2/service_instances/{instance_id}` requires `service_id`; `plan_id` is only present when changing the plan. `previous_values` describes the prior state. `parameters` should contain only the values the user actually requests to change; if the `parameters` field is absent, the broker must not modify the instance's parameters for this request.
 
 ```json
 {
@@ -263,11 +263,11 @@ JSON body được dùng ở những request cần gửi dữ liệu để tạo
 }
 ```
 
-Broker cần kiểm tra plan mới có hỗ trợ nâng cấp hoặc hạ cấp từ plan cũ hay không. Không phải mọi cặp plan đều có thể chuyển đổi. Nếu thao tác không được hỗ trợ hoặc chưa thể thực hiện với trạng thái hiện tại, broker trả lỗi thích hợp và không áp dụng một phần thay đổi ngoài quy tắc của giao thức.
+The broker must check whether the new plan supports upgrading or downgrading from the old plan. Not every pair of plans can transition. If the operation is unsupported or cannot yet be performed in the current state, the broker returns an appropriate error and does not apply partial changes outside protocol rules.
 
-### 5.3. Body tạo binding
+### 5.3. Create Binding Body
 
-`PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` yêu cầu `service_id` và `plan_id`. `bind_resource` mang thông tin platform về consumer hoặc route; `parameters` chứa tùy chọn riêng của binding.
+`PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` requires `service_id` and `plan_id`. `bind_resource` carries platform information about the consumer or route; `parameters` holds binding-specific options.
 
 ```json
 {
@@ -287,39 +287,39 @@ Broker cần kiểm tra plan mới có hỗ trợ nâng cấp hoặc hạ cấp 
 }
 ```
 
-`app_guid` ở cấp cao nhất là field deprecated; với request mới, thông tin ứng dụng nên nằm trong `bind_resource.app_guid`. `bind_resource` có thể chứa `route` cho route service. Broker phải xác thực dữ liệu consumer và chỉ cấp quyền trong phạm vi được yêu cầu.
+Top-level `app_guid` is a deprecated field; for newer requests, application details should reside in `bind_resource.app_guid`. `bind_resource` may contain `route` for route services. The broker must validate consumer data and grant permissions only within the requested scope.
 
-### 5.4. Body của response
+### 5.4. Response Bodies
 
-Response body cũng là JSON nhưng cấu trúc tùy operation:
+Response bodies are also JSON, with structure varying by operation:
 
-| Operation | Thành công đồng bộ | Thành công bất đồng bộ |
+| Operation | Synchronous Success | Asynchronous Success |
 |---|---|---|
-| Provision | `201 Created`, có thể có `dashboard_url` | `202 Accepted`, có thể có `operation` |
-| Update | `200 OK` | `202 Accepted`, có thể có `operation` |
-| Bind | `201 Created` và thông tin binding như `credentials` | `202 Accepted`, có thể có `operation`; chưa trả credentials |
-| Unbind | `200 OK`, body `{}` | `202 Accepted`, có thể có `operation` |
-| Deprovision | `200 OK`, body `{}` | `202 Accepted`, có thể có `operation` |
-| Last operation | `200 OK` và `state` | Không có trạng thái 202 cho lần polling; body báo `in progress`, `succeeded` hoặc `failed` |
+| Provision | `201 Created`, may include `dashboard_url` | `202 Accepted`, may include `operation` |
+| Update | `200 OK` | `202 Accepted`, may include `operation` |
+| Bind | `201 Created` and binding info such as `credentials` | `202 Accepted`, may include `operation`; credentials not yet returned |
+| Unbind | `200 OK`, body `{}` | `202 Accepted`, may include `operation` |
+| Deprovision | `200 OK`, body `{}` | `202 Accepted`, may include `operation` |
+| Last operation | `200 OK` and `state` | No 202 status for polling; body reports `in progress`, `succeeded`, or `failed` |
 
-Khi binding được tạo bất đồng bộ, broker không trả credentials trong response `202`. Sau khi polling nhận `succeeded`, platform có thể gọi endpoint fetch binding nếu catalog khai báo `bindings_retrievable=true` để lấy credentials hoặc thông tin binding cần thiết.
+When a binding is created asynchronously, the broker does not return credentials in the `202` response. After polling yields `succeeded`, the platform can call the fetch binding endpoint—if the catalog declares `bindings_retrievable=true`—to obtain credentials or required binding info.
 
-## 6. HTTP headers và xác thực
+## 6. HTTP Headers and Authentication
 
-Header là metadata của giao thức HTTP, không phải query parameter hay JSON body. OSB định nghĩa một số header quan trọng:
+Headers are HTTP protocol metadata, not query parameters or JSON body fields. OSB defines several important headers:
 
-| Header | Bắt buộc? | Ý nghĩa |
+| Header | Required? | Meaning |
 |---|---|---|
-| `X-Broker-API-Version` | Có | Phiên bản OSB API mà platform sử dụng |
-| `Authorization` | Có theo mặc định nếu không có thỏa thuận xác thực ngoài băng | Thông tin xác thực platform gửi đến broker; mặc định dùng HTTP Basic Authentication |
-| `Content-Type: application/json` | Nên có khi request/response có body | Khai báo định dạng JSON |
-| `X-Broker-API-Originating-Identity` | Tùy platform | Danh tính người dùng khởi tạo thao tác, phục vụ audit hoặc authorization |
-| `X-Broker-API-Request-Identity` | Tùy platform | Định danh request để trace qua các thành phần |
-| `Retry-After` | Broker có thể trả khi polling | Gợi ý thời gian platform chờ trước khi polling tiếp |
+| `X-Broker-API-Version` | Yes | OSB API version used by the platform |
+| `Authorization` | Yes by default unless an out-of-band auth agreement exists | Platform credentials sent to the broker; defaults to HTTP Basic Authentication |
+| `Content-Type: application/json` | Should be present when request/response has a body | Declares JSON format |
+| `X-Broker-API-Originating-Identity` | Platform-dependent | Identity of the user initiating the operation, used for auditing or authorization |
+| `X-Broker-API-Request-Identity` | Platform-dependent | Request identifier for tracing across components |
+| `Retry-After` | Broker may return during polling | Suggested duration for the platform to wait before the next poll |
 
-`X-Broker-API-Version` phải xuất hiện trong request OSB từ platform đến broker. Broker cần kiểm tra phiên bản được gửi có nằm trong phạm vi hỗ trợ hay không; nếu không hỗ trợ, có thể trả `412 Precondition Failed` theo đặc tả. Không suy ra phiên bản API chỉ từ path `/v2`: path biểu thị major version, còn header truyền version cụ thể.
+`X-Broker-API-Version` must be present in OSB requests from the platform to the broker. The broker needs to verify that the sent version is within its supported range; if unsupported, it can return `412 Precondition Failed` per the specification. Do not infer the API version solely from the `/v2` path: the path denotes the major version, while the header conveys the exact version.
 
-Nếu không có thỏa thuận xác thực khác, platform dùng HTTP Basic Authentication trong header `Authorization` trên mỗi request. Giao tiếp nên được bảo vệ bằng TLS. Ví dụ cURL dùng `--user` để tách thông tin xác thực khỏi URL:
+Unless another authentication mechanism is agreed upon, the platform uses HTTP Basic Authentication in the `Authorization` header on every request. Communication should be protected with TLS. A cURL example using `--user` to keep credentials out of the URL:
 
 ```bash
 curl --request GET \
@@ -329,11 +329,11 @@ curl --request GET \
   --header "Accept: application/json"
 ```
 
-Không đặt username/password, token hoặc credentials trong path hay query string. URL có thể xuất hiện trong access log, proxy log, browser history và telemetry. Cũng không ghi giá trị `Authorization` hoặc secret trong log ứng dụng.
+Never place usernames/passwords, tokens, or credentials in the path or query string. URLs can appear in access logs, proxy logs, browser history, and telemetry. Also avoid logging the `Authorization` value or secrets in application logs.
 
-## 7. Ví dụ request hoàn chỉnh
+## 7. Complete Request Examples
 
-### 7.1. Provision một PostgreSQL instance
+### 7.1. Provisioning a PostgreSQL Instance
 
 ```bash
 curl --request PUT \
@@ -357,33 +357,33 @@ curl --request PUT \
   }'
 ```
 
-Trong request này:
+In this request:
 
-- `PUT` yêu cầu tạo instance.
-- `inst-7f31` là ID nằm trong path.
-- `accepts_incomplete=true` nằm trong query để cho phép broker trả kết quả bất đồng bộ.
-- `service_id`, `plan_id`, `context` và `parameters` nằm trong JSON body.
-- `X-Broker-API-Version` và `Authorization` nằm trong HTTP header.
+- `PUT` requests instance creation.
+- `inst-7f31` is the ID in the path.
+- `accepts_incomplete=true` is in the query string to allow the broker to return an asynchronous result.
+- `service_id`, `plan_id`, `context`, and `parameters` are in the JSON body.
+- `X-Broker-API-Version` and `Authorization` are in the HTTP headers.
 
-Nếu broker trả `202 Accepted` với `operation` là `provision-job-92`, platform polling:
+If the broker returns `202 Accepted` with `operation` set to `provision-job-92`, the platform polls:
 
 ```http
 GET /v2/service_instances/inst-7f31/last_operation?service_id=postgresql&plan_id=standard&operation=provision-job-92
 X-Broker-API-Version: 2.16
 ```
 
-Response polling có thể là:
+The polling response might be:
 
 ```json
 {
   "state": "in progress",
-  "description": "Đang tạo database PostgreSQL"
+  "description": "Creating PostgreSQL database"
 }
 ```
 
-Khi broker trả `state: succeeded` hoặc `state: failed`, platform dừng polling. Nếu operation ID chứa ký tự đặc biệt, client phải URL-encode giá trị query `operation`.
+When the broker returns `state: succeeded` or `state: failed`, the platform stops polling. If the operation ID contains special characters, the client must URL-encode the `operation` query value.
 
-### 7.2. Tạo binding cho ứng dụng
+### 7.2. Creating a Binding for an Application
 
 ```bash
 curl --request PUT \
@@ -403,9 +403,9 @@ curl --request PUT \
   }'
 ```
 
-Nếu thao tác hoàn tất ngay, broker có thể trả `201 Created` cùng `credentials`. Nếu trả `202 Accepted`, broker trả operation ID để platform polling endpoint last operation của binding. Sau khi binding thành công, platform fetch binding nếu capability `bindings_retrievable` được công bố.
+If the operation completes immediately, the broker can return `201 Created` with `credentials`. If it returns `202 Accepted`, the broker returns an operation ID so the platform can poll the binding's last operation endpoint. After the binding succeeds, the platform fetches the binding if the `bindings_retrievable` capability is advertised.
 
-### 7.3. Unbind và deprovision
+### 7.3. Unbinding and Deprovisioning
 
 Unbind:
 
@@ -421,98 +421,98 @@ DELETE /v2/service_instances/inst-7f31?service_id=postgresql&plan_id=standard&ac
 X-Broker-API-Version: 2.16
 ```
 
-Hai request không cần JSON body. Path xác định binding hoặc instance cần xóa; query xác định service và plan liên quan, đồng thời cho phép xử lý bất đồng bộ. Platform gửi unbind trước, sau đó mới deprovision instance.
+Neither request needs a JSON body. The path identifies the binding or instance to delete; the query identifies the associated service and plan while permitting asynchronous processing. The platform sends unbind first, and only then deprovisions the instance.
 
-## 8. HTTP status code và error body
+## 8. HTTP Status Codes and Error Bodies
 
-HTTP status code cho biết request được tiếp nhận, hoàn thành hay bị từ chối. Không nên chỉ kiểm tra response body để suy ra thành công.
+The HTTP status code indicates whether a request was accepted, completed, or rejected. Do not inspect only the response body to infer success.
 
-| Status | Ý nghĩa thường gặp trong OSB |
+| Status | Common Meaning in OSB |
 |---|---|
-| `200 OK` | Đọc thành công; update hoàn tất; unbind hoặc deprovision hoàn tất; provision/bind có thể trả 200 khi tài nguyên đã tồn tại với cùng nội dung và thao tác đồng bộ |
-| `201 Created` | Provision hoặc binding đã được tạo thành công |
-| `202 Accepted` | Operation đang chạy bất đồng bộ; cần polling last operation |
-| `400 Bad Request` | Request thiếu field bắt buộc, JSON sai hoặc dữ liệu không hợp lệ |
-| `401 Unauthorized` | Xác thực thất bại |
-| `404 Not Found` | Tài nguyên không tồn tại hoặc endpoint fetch không tìm thấy tài nguyên |
-| `409 Conflict` | ID đã tồn tại nhưng request tạo có thuộc tính xung đột |
-| `410 Gone` | Instance hoặc binding không còn tồn tại khi delete; trong một số luồng polling delete, platform cũng có thể xem đây là hoàn tất |
-| `412 Precondition Failed` | Phiên bản API client yêu cầu không được broker hỗ trợ |
-| `422 Unprocessable Entity` | Operation cần async nhưng client không chấp nhận, xung đột concurrency hoặc request không thể thực hiện theo trạng thái hiện tại |
-| `5xx` | Lỗi phía broker hoặc hệ thống phụ thuộc |
+| `200 OK` | Read succeeded; update completed; unbind or deprovision completed; provision/bind may return 200 when the resource already exists with identical content and the operation is synchronous |
+| `201 Created` | Provision or binding was created successfully |
+| `202 Accepted` | Operation is running asynchronously; polling last operation is required |
+| `400 Bad Request` | Request is missing required fields, has invalid JSON, or has invalid data |
+| `401 Unauthorized` | Authentication failed |
+| `404 Not Found` | Resource does not exist or fetch endpoint cannot find the resource |
+| `409 Conflict` | ID already exists but creation request has conflicting attributes |
+| `410 Gone` | Instance or binding no longer exists during delete; in some delete polling flows, the platform may also treat this as completed |
+| `412 Precondition Failed` | API version requested by the client is not supported by the broker |
+| `422 Unprocessable Entity` | Operation requires async but the client does not accept it, concurrency conflict, or request cannot be executed in the current state |
+| `5xx` | Error on the broker side or dependent systems |
 
-Error response thường là JSON:
+Error responses are typically JSON:
 
 ```json
 {
   "error": "AsyncRequired",
-  "description": "Service plan này cần client hỗ trợ operation bất đồng bộ."
+  "description": "This service plan requires the client to support asynchronous operations."
 }
 ```
 
-Một số error code được OSB quy định rõ:
+Several error codes are explicitly defined by OSB:
 
-| Error code | Khi sử dụng |
+| Error Code | When Used |
 |---|---|
-| `AsyncRequired` | Broker chỉ có thể hoàn tất thao tác bất đồng bộ nhưng request không gửi `accepts_incomplete=true` |
-| `ConcurrencyError` | Broker không thể xử lý request vì một thao tác khác đang thay đổi cùng tài nguyên |
-| `RequiresApp` | Broker yêu cầu `app_guid` nhưng request binding không cung cấp thông tin ứng dụng |
-| `MaintenanceInfoConflict` | `maintenance_info.version` trong request không khớp catalog hiện tại |
+| `AsyncRequired` | The broker can only complete the operation asynchronously, but the request did not send `accepts_incomplete=true` |
+| `ConcurrencyError` | The broker cannot process the request because another operation is currently modifying the same resource |
+| `RequiresApp` | The broker requires `app_guid`, but the binding request did not provide application info |
+| `MaintenanceInfoConflict` | `maintenance_info.version` in the request does not match the current catalog |
 
-Với lỗi `4xx`, broker phải bảo đảm tài nguyên không bị thay đổi về mặt ngữ nghĩa do request bị từ chối, trừ khi đặc tả có quy định khác. Với lỗi `5xx`, broker nên cố gắng giữ trạng thái không đổi; tuy nhiên, nếu provider đã thực hiện side effect trước khi kết nối bị lỗi, broker cần operation record và cơ chế đối soát để xử lý kết quả không chắc chắn.
+For `4xx` errors, the broker must ensure the resource is not semantically modified by the rejected request, unless the specification states otherwise. For `5xx` errors, the broker should try to keep state unchanged; however, if the provider already executed side effects before the connection failed, the broker needs operation records and a reconciliation mechanism to resolve uncertain outcomes.
 
-## 9. Quy tắc thiết kế request và xử lý dữ liệu
+## 9. Request Design and Data Handling Rules
 
-### 9.1. Đặt đúng dữ liệu vào đúng vị trí
+### 9.1. Put the Right Data in the Right Place
 
-| Dữ liệu | Vị trí đúng | Lý do |
+| Data | Correct Location | Reason |
 |---|---|---|
-| `instance_id`, `binding_id` | Path | Định danh tài nguyên đích |
-| `accepts_incomplete` | Query | Điều khiển khả năng xử lý bất đồng bộ của request |
-| `service_id`, `plan_id` | JSON body ở provision/update/bind; query ở delete và một số request fetch/poll | Phụ thuộc định nghĩa của từng endpoint |
-| `parameters`, `context`, `bind_resource`, `previous_values` | JSON body | Dữ liệu nghiệp vụ và ngữ cảnh của operation |
-| `X-Broker-API-Version` | Header | Phiên bản giao thức được client sử dụng |
-| `Authorization` | Header | Xác thực platform |
-| `operation` | Query của last operation | Tương quan operation bất đồng bộ |
+| `instance_id`, `binding_id` | Path | Identifies the target resource |
+| `accepts_incomplete` | Query | Controls whether the request allows asynchronous processing |
+| `service_id`, `plan_id` | JSON body in provision/update/bind; query in delete and some fetch/poll requests | Depends on each endpoint's definition |
+| `parameters`, `context`, `bind_resource`, `previous_values` | JSON body | Business data and context for the operation |
+| `X-Broker-API-Version` | Header | Protocol version used by the client |
+| `Authorization` | Header | Platform authentication |
+| `operation` | Query of last operation | Correlates asynchronous operations |
 
-Không tự chuyển field giữa các vị trí vì tên field giống nhau không có nghĩa là endpoint nào cũng nhận nó ở cùng vị trí. Ví dụ, `service_id` nằm trong JSON body của provision nhưng nằm trong query string của deprovision.
+Do not arbitrarily move fields between locations, because identical field names do not mean every endpoint accepts them in the same place. For example, `service_id` belongs in the JSON body for provision, but in the query string for deprovision.
 
-### 9.2. Validate JSON body
+### 9.2. Validating the JSON Body
 
-Broker nên validate request theo nhiều lớp:
+The broker should validate requests across multiple layers:
 
-1. Kiểm tra JSON hợp lệ và `Content-Type` phù hợp.
-2. Kiểm tra field bắt buộc của endpoint như `service_id`, `plan_id`.
-3. Xác minh ID service và plan có tồn tại trong catalog.
-4. Validate `parameters` theo schema của plan và quy tắc nghiệp vụ.
-5. Xác thực `context` và `bind_resource` theo platform đã đăng ký.
-6. Kiểm tra trạng thái hiện tại, quyền thao tác và operation đang chạy.
+1. Verify valid JSON and appropriate `Content-Type`.
+2. Check endpoint-required fields such as `service_id` and `plan_id`.
+3. Verify that the service and plan IDs exist in the catalog.
+4. Validate `parameters` against the plan's schema and business rules.
+5. Validate `context` and `bind_resource` against the registered platform.
+6. Check current state, permissions, and any running operations.
 
-Không xem `parameters` là cấu trúc cố định của OSB. Đây là object tùy theo dịch vụ, do broker định nghĩa schema và xử lý. Ngược lại, các field giao thức như `service_id`, `plan_id`, `previous_values` và `bind_resource` có ý nghĩa chuẩn, phải được xử lý theo đặc tả.
+Do not treat `parameters` as a fixed OSB structure. It is a service-specific object whose schema and handling are defined by the broker. Conversely, protocol fields such as `service_id`, `plan_id`, `previous_values`, and `bind_resource` have standard semantics and must be handled per the specification.
 
-### 9.3. Idempotency và request lặp
+### 9.3. Idempotency and Repeated Requests
 
-Platform có thể gửi lại request do timeout hoặc mất kết nối. Broker nên lưu fingerprint của request cùng ID tài nguyên và operation ID để nhận diện retry:
+The platform may resend requests due to timeouts or dropped connections. The broker should store a request fingerprint alongside the resource ID and operation ID to recognize retries:
 
-- Cùng `instance_id`, cùng service/plan/parameters và provision đã hoàn tất: trả response phù hợp cho tài nguyên đã tồn tại.
-- Cùng `instance_id` nhưng body khác với tài nguyên hiện tại: trả `409 Conflict`.
-- Cùng `binding_id` và cùng instance với request tương đương: trả kết quả phù hợp với binding đã tồn tại.
-- Cùng `binding_id` nhưng request có consumer hoặc parameters xung đột: từ chối thay vì thay đổi quyền đã cấp.
-- Request được gửi lại trong khi operation vẫn chạy: trả `202 Accepted` với cùng operation ID theo yêu cầu của OSB.
+- Same `instance_id`, same service/plan/parameters, and provisioning already completed: return the appropriate response for an existing resource.
+- Same `instance_id` but body differs from the existing resource: return `409 Conflict`.
+- Same `binding_id` and same instance with an equivalent request: return the result matching the existing binding.
+- Same `binding_id` but request has conflicting consumer or parameters: reject rather than altering previously granted permissions.
+- Request resent while the operation is still running: return `202 Accepted` with the same operation ID as required by OSB.
 
-Khi triển khai nhiều replica, kiểm tra ID và ghi trạng thái phải có tính nguyên tử, thường thông qua unique constraint hoặc transaction. Nếu chỉ kiểm tra bằng code rồi mới insert, hai request đồng thời có thể cùng vượt qua bước kiểm tra và tạo tài nguyên trùng.
+When running multiple replicas, checking IDs and writing state must be atomic, typically via unique constraints or database transactions. Checking in code first and inserting afterward allows two concurrent requests to pass the check and create duplicate resources.
 
-### 9.4. Không để lộ dữ liệu nhạy cảm
+### 9.4. Avoiding Exposure of Sensitive Data
 
-Không đưa password, token, connection URI có credentials hoặc secret vào path/query. Query string thường được lưu trong access log và hệ thống giám sát. Credentials chỉ nên xuất hiện trong response body của binding hoặc được tham chiếu qua secret store theo thiết kế broker; luôn bảo vệ response bằng TLS và xác thực.
+Never place passwords, tokens, connection URIs containing credentials, or secrets in paths or query strings. Query strings are often recorded in access logs and monitoring systems. Credentials should appear only in binding response bodies or be referenced through a secret store by broker design; always protect responses with TLS and authentication.
 
-## 10. Ánh xạ request HTTP vào Spring Cloud Open Service Broker
+## 10. Mapping HTTP Requests in Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp controller và request model để ánh xạ giao thức OSB. Ứng dụng tập trung triển khai các service interface thay vì tự phân tích thủ công toàn bộ URL và JSON.
+Spring Cloud Open Service Broker provides controllers and request models to map the OSB protocol. The application focuses on implementing service interfaces rather than manually parsing every URL and JSON payload.
 
-| HTTP request | Request model tiêu biểu | Service interface |
+| HTTP Request | Typical Request Model | Service Interface |
 |---|---|---|
-| `GET /v2/catalog` | Không có request body nghiệp vụ | `CatalogService` |
+| `GET /v2/catalog` | No business request body | `CatalogService` |
 | `PUT /v2/service_instances/{id}` | `CreateServiceInstanceRequest` | `ServiceInstanceService` |
 | `PATCH /v2/service_instances/{id}` | `UpdateServiceInstanceRequest` | `ServiceInstanceService` |
 | `DELETE /v2/service_instances/{id}` | `DeleteServiceInstanceRequest` | `ServiceInstanceService` |
@@ -521,41 +521,41 @@ Spring Cloud Open Service Broker cung cấp controller và request model để �
 | `DELETE /v2/service_instances/{id}/service_bindings/{bindingId}` | `DeleteServiceInstanceBindingRequest` | `ServiceInstanceBindingService` |
 | `GET .../service_bindings/{bindingId}/last_operation` | `GetLastServiceBindingOperationRequest` | `ServiceInstanceBindingService` |
 
-Các controller của thư viện chịu trách nhiệm nhận HTTP request, chuyển đổi path/query/body thành model và tạo HTTP response. Khi cần kiểm tra chi tiết mapping hoặc version cụ thể, đối chiếu API docs của đúng phiên bản Spring Cloud Open Service Broker đang dùng vì tên field Java, constructor và default method có thể thay đổi giữa các phiên bản.
+The library's controllers receive HTTP requests, convert path/query/body into models, and construct HTTP responses. When checking exact mapping details or specific versions, consult the API docs of the exact Spring Cloud Open Service Broker version in use, as Java field names, constructors, and default methods may vary across versions.
 
-## 11. Lỗi thường gặp khi xây dựng client hoặc broker
+## 11. Common Mistakes When Building a Client or Broker
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `PUT` để update instance | Sai method của endpoint update | Dùng `PATCH` |
-| Gửi `accepts_incomplete` trong JSON body | Broker không nhận được query option chuẩn | Đưa vào query string |
-| Đặt `instance_id` trong JSON thay vì path | Không khớp route OSB | Đưa ID vào path segment |
-| Đưa `service_id` vào path | Sai cấu trúc endpoint | Đưa vào body hoặc query theo endpoint |
-| Gửi `parameters` trong query | Mất cấu trúc object và có nguy cơ lộ dữ liệu | Gửi trong JSON body |
-| Gửi body cho `GET` hoặc `DELETE` như một quy ước riêng | Dễ gây khác biệt giữa HTTP client, proxy và server | Tuân thủ schema endpoint; DELETE dùng query và path theo đặc tả |
-| Bỏ `X-Broker-API-Version` | Request không tuân thủ header bắt buộc | Gửi version mà hai bên hỗ trợ |
-| Coi `202 Accepted` là hoàn tất | Platform có thể cấp credentials hoặc xóa tài nguyên quá sớm | Poll last operation đến trạng thái kết thúc |
-| Không encode ID hoặc `operation` | URL bị phân tích sai khi có ký tự đặc biệt | Percent-encode path segment và query value |
-| Ghi credentials vào URL | Secret xuất hiện trong log và telemetry | Dùng Authorization header và response body được bảo vệ |
+| Using `PUT` to update an instance | Wrong HTTP method for the update endpoint | Use `PATCH` |
+| Sending `accepts_incomplete` in the JSON body | Broker does not receive the standard query option | Put it in the query string |
+| Placing `instance_id` in JSON instead of the path | Does not match OSB routes | Put the ID in the path segment |
+| Putting `service_id` in the path | Invalid endpoint structure | Put it in the body or query depending on the endpoint |
+| Sending `parameters` in the query string | Loses object structure and risks exposing data | Send it in the JSON body |
+| Sending a body with `GET` or `DELETE` as a custom convention | Causes discrepancies across HTTP clients, proxies, and servers | Follow the endpoint schema; DELETE uses query and path per spec |
+| Omitting `X-Broker-API-Version` | Request fails mandatory header compliance | Send a version supported by both sides |
+| Treating `202 Accepted` as completed | Platform may issue credentials or delete resources prematurely | Poll last operation until a terminal state |
+| Not encoding IDs or `operation` | URL is parsed incorrectly when special characters exist | Percent-encode path segments and query values |
+| Putting credentials in the URL | Secrets appear in logs and telemetry | Use the Authorization header and protected response bodies |
 
-## 12. Checklist đọc và triển khai một request OSB
+## 12. Checklist for Reading and Implementing an OSB Request
 
-- [ ] Xác định đúng HTTP method theo operation: `PUT`, `PATCH`, `GET` hay `DELETE`.
-- [ ] Xác định đúng path và ID của instance/binding.
-- [ ] Kiểm tra query parameter có áp dụng cho endpoint đó không; đặc biệt là `accepts_incomplete`.
-- [ ] Đặt `service_id` và `plan_id` trong JSON body hoặc query string theo đúng endpoint.
-- [ ] Kiểm tra JSON body, `Content-Type` và schema parameters.
-- [ ] Gửi `X-Broker-API-Version` và header xác thực.
-- [ ] Xử lý đúng HTTP status code, error code và response body.
-- [ ] Nếu nhận `202 Accepted`, lưu operation ID và polling đúng endpoint.
-- [ ] URL-encode path ID và query value khi cần.
-- [ ] Không để credentials trong URL, log hoặc thông báo lỗi.
+- [ ] Identify the correct HTTP method for the operation: `PUT`, `PATCH`, `GET`, or `DELETE`.
+- [ ] Identify the exact path and instance/binding IDs.
+- [ ] Check which query parameters apply to that endpoint, especially `accepts_incomplete`.
+- [ ] Place `service_id` and `plan_id` in the JSON body or query string according to the endpoint.
+- [ ] Validate the JSON body, `Content-Type`, and parameter schema.
+- [ ] Send `X-Broker-API-Version` and authentication headers.
+- [ ] Handle HTTP status codes, error codes, and response bodies properly.
+- [ ] When receiving `202 Accepted`, store the operation ID and poll the appropriate endpoint.
+- [ ] URL-encode path IDs and query values when needed.
+- [ ] Never leave credentials in URLs, logs, or error messages.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Open Service Broker API Specification — cloudfoundry/servicebroker](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md)
-- [Open Service Broker API — Repository và các bản phát hành](https://github.com/cloudfoundry/servicebroker)
+- [Open Service Broker API — Repository and Releases](https://github.com/cloudfoundry/servicebroker)
 - [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986)
 - [Spring Cloud Open Service Broker — Reference Guide](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/)
 
-Ví dụ header trong bài dùng `X-Broker-API-Version: 2.16` để minh họa. Khi tích hợp thật, platform và broker phải dùng phiên bản API được hai phía hỗ trợ; broker cần kiểm tra header thay vì mặc định mọi client đều sử dụng cùng một phiên bản.
+Header examples in this article use `X-Broker-API-Version: 2.16` for illustration. In real integrations, the platform and broker must use an API version supported by both sides; the broker must validate the header rather than assuming every client uses the same version.

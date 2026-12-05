@@ -1,65 +1,65 @@
-# Tùy chỉnh DriverConfigLoader và cấu hình Java Driver
+# Customizing DriverConfigLoader and Java Driver configuration
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cấu hình kết nối của **Spring Boot/Spring Data Cassandra** với cấu hình vận hành của **Apache Cassandra Java Driver 4.x**.
-- Giải thích vai trò của `DriverConfigLoader`, `DriverConfig`, `DriverExecutionProfile` và `CqlSession`; chọn cách nạp cấu hình qua HOCON, file bên ngoài hoặc mã Java.
-- Sử dụng `DriverConfigLoaderBuilderCustomizer` đúng cách khi Spring Boot đang tự quản lý `CqlSession`, thay vì vô tình tạo thêm session và bỏ qua cấu hình của ứng dụng.
-- Điều chỉnh timeout, consistency level, paging, connection pool, retry/reconnection và metrics trên cơ sở tải thực tế.
-- Đọc cấu hình đang có hiệu lực, dùng execution profile cho từng loại truy vấn, xác định giới hạn của hot reload và xử lý sự cố cấu hình.
-- Liên hệ cấu hình driver với phân vùng, thiết kế bảng theo truy vấn và các bảo đảm nhất quán của Cassandra.
+- Distinguish **Spring Boot/Spring Data Cassandra** connection configuration from **Apache Cassandra Java Driver 4.x** operational configuration.
+- Explain the roles of `DriverConfigLoader`, `DriverConfig`, `DriverExecutionProfile`, and `CqlSession`; choose between loading configuration via HOCON, external files, or Java code.
+- Use `DriverConfigLoaderBuilderCustomizer` properly when Spring Boot manages `CqlSession`, instead of accidentally creating an extra session and bypassing application configuration.
+- Tune timeouts, consistency levels, paging, connection pools, retries/reconnection, and metrics based on actual load.
+- Inspect effective runtime configuration, use execution profiles per query type, understand hot-reload limits, and troubleshoot configuration issues.
+- Connect driver configuration to partitions, query-driven table design, and Cassandra's consistency guarantees.
 
-Bài thuộc **SPRING_DATA_CASSANDRA**: truy cập Apache Cassandra thông qua entity mapping, repository, `CassandraTemplate` và CQL; đồng thời học partition key, paging, consistency và kiểm soát hiệu năng trong hệ thống phân tán. Chủ đề ở đây là **tùy chỉnh Java Driver** mà các API Spring Data sử dụng ở phía dưới. Một driver được cấu hình đúng giúp truy cập Cassandra ổn định nhưng không thể thay thế việc thiết kế schema và partition key đúng với truy vấn.
+This lesson belongs to **SPRING_DATA_CASSANDRA**: accessing Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL, while learning partition keys, paging, consistency, and performance control in distributed systems. The topic here is **customizing the Java Driver** used underneath by Spring Data APIs. A well-configured driver provides stable Cassandra access, yet cannot replace designing schemas and partition keys properly for your queries.
 
-> **Phạm vi phiên bản:** Ví dụ tập trung vào Cassandra Java Driver **4.x** (API dưới package `com.datastax.oss.driver.api`) và Spring Boot dùng cấu hình `spring.cassandra.*`. Tên import của một số customizer thay đổi giữa Spring Boot 3.x và 4.x; bài chỉ rõ điểm khác biệt. Hãy dùng tài liệu tương ứng với phiên bản dự án khi áp dụng.
+> **Version scope:** Examples focus on Cassandra Java Driver **4.x** (APIs under `com.datastax.oss.driver.api`) and Spring Boot using `spring.cassandra.*`. The import package for some customizers changed between Spring Boot 3.x and 4.x; the lesson points out the difference. Consult the documentation for your project's exact version when applying.
 
-## 1. DriverConfigLoader nằm ở đâu trong kiến trúc?
+## 1. Where does DriverConfigLoader sit in the architecture?
 
-Một yêu cầu đọc từ repository đi qua nhiều lớp:
+A repository read request passes through several layers:
 
 ~~~mermaid
 flowchart TD
     A[Controller / Service] --> B[Spring Data Cassandra Repository]
     A --> C[CassandraTemplate]
-    B --> D[Spring Data mapping và Cassandra operations]
+    B --> D[Spring Data mapping and Cassandra operations]
     C --> D
     D --> E[CqlSession]
     E --> F[Apache Cassandra Java Driver]
     G[DriverConfigLoader] --> F
-    F --> H[Cluster Cassandra / CQL]
+    F --> H[Cassandra cluster / CQL]
 ~~~
 
-Vai trò cụ thể:
+Specific roles:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Spring Data entity mapping | Ánh xạ dòng Cassandra sang Java object qua `@Table`, `@PrimaryKey`, `@Column`... |
-| Repository / `CassandraTemplate` | Tạo và thực thi thao tác dữ liệu; không trực tiếp quản lý connection pool của Java Driver |
-| `CqlSession` | Đầu mối thực thi CQL, quản lý kết nối tới cluster và metadata; thường được dùng lại suốt vòng đời ứng dụng |
-| `DriverConfigLoader` | Nạp, kết hợp và có thể nạp lại các tùy chọn driver |
-| `DriverConfig` / `DriverExecutionProfile` | Cấu hình đã được diễn giải, gồm profile mặc định và các profile đặt tên |
-| Cassandra cluster | Phân bố partition, replica, phối hợp đọc/ghi theo consistency level |
+| Spring Data entity mapping | Maps Cassandra rows to Java objects via `@Table`, `@PrimaryKey`, `@Column`, etc. |
+| Repository / `CassandraTemplate` | Builds and executes data operations; does not directly manage Java Driver connection pools |
+| `CqlSession` | CQL execution hub managing cluster connections and metadata; normally reused for the app's lifetime |
+| `DriverConfigLoader` | Loads, merges, and optionally reloads driver options |
+| `DriverConfig` / `DriverExecutionProfile` | Resolved configuration, consisting of the default profile and named profiles |
+| Cassandra cluster | Distributes partitions and replicas; coordinates reads/writes per consistency level |
 
-Một ứng dụng Spring Boot thông thường đã có cơ chế tự cấu hình `CqlSession` từ `spring.cassandra.*`. Khi cần điều chỉnh driver, hãy ưu tiên thay đổi cấu hình thông qua **Boot properties**, **file cấu hình do Boot nạp** hoặc **customizer bean**. Chỉ tự xây dựng `CqlSession` khi chủ động nhận trách nhiệm về toàn bộ cấu hình và vòng đời của session đó.
+A typical Spring Boot application already auto-configures `CqlSession` from `spring.cassandra.*`. When driver tuning is needed, prefer adjusting settings via **Boot properties**, **Boot-loaded config files**, or **customizer beans**. Only build `CqlSession` manually when intentionally taking responsibility for its full configuration and lifecycle.
 
-### 1.1. Vì sao không cấu hình giống JDBC?
+### 1.1. Why isn't it configured like JDBC?
 
-Java Driver 4.x sử dụng kết nối Cassandra binary protocol bất đồng bộ, có thể xử lý nhiều request đồng thời trên một connection. Pool tồn tại theo node chứ không phải mô hình “mỗi request mượn một connection” giống nhiều ứng dụng JDBC.
+Java Driver 4.x uses asynchronous Cassandra binary protocol connections capable of multiplexing many concurrent requests over a single connection. Pools exist per node rather than following the "each request borrows one connection" model of many JDBC applications.
 
-Do đó:
+Consequently:
 
-- Mở một `CqlSession` mới cho mỗi HTTP request là rất tốn kém và gây áp lực kết nối/metadata.
-- Tăng `pool.local.size` một cách tùy tiện có thể tăng tài nguyên mà không cải thiện throughput.
-- Timeout hoặc retry của driver liên quan cả network, số replica phản hồi, tốc độ truy vấn và sức khỏe cluster.
-- Một truy vấn dùng `ALLOW FILTERING` hoặc partition key sai vẫn có thể chậm dù timeout đã được nới rộng.
+- Opening a new `CqlSession` per HTTP request is very expensive and puts pressure on connections and metadata.
+- Arbitrarily increasing `pool.local.size` can consume extra resources without improving throughput.
+- Driver timeouts or retries involve the network, responding replica count, query cost, and cluster health.
+- A query using `ALLOW FILTERING` or a missing partition key will remain slow even when timeouts are widened.
 
-## 2. Ba lớp cấu hình thường gặp
+## 2. Three common configuration layers
 
-### 2.1. Cấu hình Spring Boot: `application.yml`
+### 2.1. Spring Boot configuration: `application.yml`
 
-Đây là nơi nên bắt đầu nếu ứng dụng dùng Spring Boot và chỉ cần các tùy chọn phổ biến.
+This is the right starting point if the application uses Spring Boot and only needs common options.
 
 ~~~yaml
 spring:
@@ -82,28 +82,28 @@ spring:
     schema-action: none
 ~~~
 
-Giải thích:
+Explanation:
 
-- `contact-points` là các node **khởi đầu khám phá cluster**, không phải danh sách bắt buộc đầy đủ mọi replica. Ưu tiên contact point thuộc DC cục bộ.
-- `local-datacenter` phải đúng tên data center mà cluster công bố. Nó ảnh hưởng chính sách định tuyến của driver và các mức consistency `LOCAL_*`.
-- `keyspace-name` chọn keyspace để Spring Data làm việc; không tự tạo hoặc thay đổi replication factor.
-- `request.timeout` là giới hạn chờ ở phía client; không phải thời gian server bảo đảm xử lý xong.
-- `request.consistency` áp dụng mức consistency mặc định cho yêu cầu nếu statement không ghi đè.
-- `request.page-size` điều khiển số hàng gợi ý trong **một trang dữ liệu mạng**, không phải `LIMIT` của CQL hay số trang của API người dùng.
-- `schema-action: none` giúp tránh để nhiều instance dịch vụ tự ý điều chỉnh schema production khi khởi động.
+- `contact-points` are nodes used to **bootstrap cluster discovery**, not an exhaustive required list of every replica. Prefer contact points in the local DC.
+- `local-datacenter` must match the data center name published by the cluster. It affects the driver's routing policy and `LOCAL_*` consistency levels.
+- `keyspace-name` selects the keyspace for Spring Data to use; it does not create or alter the replication factor.
+- `request.timeout` is a client-side wait limit, not a server-side execution time guarantee.
+- `request.consistency` sets the default consistency level for requests unless overridden per statement.
+- `request.page-size` controls the target row count in **one network data page**, not CQL `LIMIT` or user-facing API pagination size.
+- `schema-action: none` prevents multiple service instances from altering production schemas at startup.
 
-Những giá trị timeout, page size và CL ở trên là **điểm bắt đầu để thử nghiệm**, không phải mặc định đúng cho mọi workload. Ví dụ, `LOCAL_QUORUM` trong cluster RF = 1 có ý nghĩa/khả năng chịu lỗi khác hoàn toàn RF = 3.
+The timeout, page size, and CL values above are **starting points for testing**, not universal defaults for every workload. For instance, `LOCAL_QUORUM` in an RF = 1 cluster has completely different fault-tolerance semantics than in RF = 3.
 
-### 2.2. File cấu hình của Java Driver: HOCON
+### 2.2. Java Driver configuration file: HOCON
 
-Driver 4.x dùng **Typesafe Config/HOCON**, với các option nằm dưới tiền tố `datastax-java-driver`. Driver JAR có `reference.conf` chứa mặc định; file ứng dụng chỉ cần khai báo những giá trị muốn thay đổi.
+Driver 4.x uses **Typesafe Config/HOCON**, with options nested under `datastax-java-driver`. The driver JAR includes `reference.conf` with defaults; your application file only needs to declare overridden values.
 
-Ví dụ file `src/main/resources/cassandra-driver.conf`:
+Example `src/main/resources/cassandra-driver.conf`:
 
 ~~~hocon
 datastax-java-driver {
-  // Không trùng lặp các thuộc tính Boot đã kiểm soát,
-  // trừ khi bạn có chủ đích xác định thứ tự ưu tiên.
+  // Do not duplicate properties already controlled by Boot,
+  // unless you intentionally want to define precedence.
   advanced {
     connection {
       pool {
@@ -132,7 +132,7 @@ datastax-java-driver {
 }
 ~~~
 
-Để Spring Boot nạp file này:
+To have Spring Boot load this file:
 
 ~~~yaml
 spring:
@@ -140,13 +140,13 @@ spring:
     config: classpath:cassandra-driver.conf
 ~~~
 
-**Lưu ý quan trọng:** Trong ứng dụng Spring Boot, không nên giả định Boot tự đọc `application.conf` ở classpath giống như khi dùng Java Driver trực tiếp. Hãy khai báo `spring.cassandra.config` để Boot nạp file tài nguyên driver dự định sử dụng. Với một option có mặt ở cả `spring.cassandra.*` và file driver, **Spring Boot property được ưu tiên** theo cơ chế auto-configuration của Boot. Trong ứng dụng Java thuần không dùng Boot, driver mặc định đọc `application.conf` theo cơ chế Typesafe Config.
+**Important note:** In a Spring Boot application, do not assume Boot automatically reads `application.conf` on the classpath the way direct Java Driver usage does. Declare `spring.cassandra.config` so Boot loads your intended driver resource file. When an option appears in both `spring.cassandra.*` and the driver file, **Spring Boot properties take precedence** via Boot's auto-configuration mechanism. In a pure Java app without Boot, the driver loads `application.conf` by default via Typesafe Config.
 
-HOCON không phải YAML. Ví dụ thời lượng trong HOCON là `2 seconds`, còn Spring Boot YAML thường dùng `2s`. Không đặt các khóa `spring.cassandra.*` trực tiếp vào file HOCON hay `datastax-java-driver.*` dưới cây `spring.cassandra` rồi mong driver hiểu.
+HOCON is not YAML. For example, durations in HOCON look like `2 seconds`, whereas Spring Boot YAML typically uses `2s`. Do not place `spring.cassandra.*` keys directly in HOCON or `datastax-java-driver.*` under `spring.cassandra` expecting the driver to understand them.
 
-### 2.3. Tùy chỉnh bằng Java: `DriverConfigLoader`
+### 2.3. Programmatic customization in Java: `DriverConfigLoader`
 
-Khi thông số được tính toán từ cấu hình ứng dụng hoặc cần kiểm soát nguồn nạp, driver cung cấp API lập trình:
+When parameters are computed from application configuration or loading sources must be controlled, the driver offers a programmatic API:
 
 ~~~java
 import com.datastax.oss.driver.api.core.config.DefaultDriverOption;
@@ -168,13 +168,13 @@ DriverConfigLoader loader =
         .build();
 ~~~
 
-`DefaultDriverOption` định nghĩa tên và kiểu của option. Các hàm như `withDuration`, `withInt`, `withString` cần đúng kiểu tương ứng. Ví dụ `REQUEST_TIMEOUT` nhận `Duration`; truyền chuỗi `"2s"` vào `withString` cho option này là sai loại.
+`DefaultDriverOption` defines option names and types. Methods such as `withDuration`, `withInt`, and `withString` must match the option's expected type. For example, `REQUEST_TIMEOUT` expects a `Duration`; passing `"2s"` to `withString` for this option is a type mismatch.
 
-`programmaticBuilder()` vẫn dùng mặc định từ `reference.conf` và có thể kết hợp cấu hình từ classpath; các override lập trình có ưu tiên cao hơn các file ứng dụng mặc định của driver, còn JVM system properties có thể có ưu tiên cao hơn. Đừng dùng nó để sao chép thủ công hàng trăm giá trị mặc định của driver.
+`programmaticBuilder()` still falls back to `reference.conf` defaults and can combine with classpath configuration; programmatic overrides take precedence over default driver application files, while JVM system properties can take higher precedence. Do not use it to manually copy hundreds of default driver values.
 
-## 3. Sử dụng DriverConfigLoader trong Java Driver thuần
+## 3. Using DriverConfigLoader in pure Java Driver apps
 
-Đây là ví dụ dành cho ứng dụng **không dùng Spring Boot auto-configuration**:
+This example is for applications **not using Spring Boot auto-configuration**:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -202,28 +202,28 @@ try (CqlSession session = CqlSession.builder()
 }
 ~~~
 
-Cấu hình `datacenter1` và `order_service` chỉ là ví dụ; DC và keyspace phải tồn tại trong cluster thật. `try-with-resources` bảo đảm đóng session khi chương trình độc lập kết thúc. Đối với server Spring Boot, session thường được dùng lại và do container Spring quản lý vòng đời.
+`datacenter1` and `order_service` are examples only; the DC and keyspace must exist in a real cluster. `try-with-resources` ensures the session closes when the standalone program exits. For a Spring Boot server, the session is reused and its lifecycle is managed by the Spring container.
 
-Ngoài `programmaticBuilder()` còn các cách nạp:
+Besides `programmaticBuilder()`, other loading methods exist:
 
-| API | Khi nào dùng | Chú ý |
+| API | When to use | Notes |
 | --- | --- | --- |
-| `DriverConfigLoader.fromClasspath("cassandra-driver")` | Cấu hình driver được đóng gói với ứng dụng Java thuần | Tham số là tên gốc, driver tìm `cassandra-driver.conf` / `.json` / `.properties` trong classpath |
-| `DriverConfigLoader.fromFile(file)` / `fromPath(path)` | File cấu hình được mount vào container hoặc nằm ngoài JAR | Cần quyền đọc, kế hoạch cập nhật/restart |
-| `DriverConfigLoader.fromUrl(url)` | Tài nguyên cấu hình qua URL có thể truy cập | Cần bảo vệ đường truyền, tính sẵn sàng và nguồn cấu hình |
-| `DriverConfigLoader.fromString(hocon)` | Cấu hình HOCON tạo động trong bộ nhớ | Không hỗ trợ nạp lại động kiểu loader file |
-| `DriverConfigLoader.programmaticBuilder()` | Ghi đè một số option có kiểu xác định bằng Java | Vẫn kế thừa cấu hình mặc định; rõ ràng khi review |
-| `DriverConfigLoader.fromMap(optionsMap)` | Muốn quản lý toàn bộ option trong bộ nhớ | Phải cung cấp đủ option bắt buộc; có thể khởi đầu với `OptionsMap.driverDefaults()` |
+| `DriverConfigLoader.fromClasspath("cassandra-driver")` | Driver config packaged inside a standalone Java app | Parameter is the base name; driver looks for `cassandra-driver.conf` / `.json` / `.properties` on classpath |
+| `DriverConfigLoader.fromFile(file)` / `fromPath(path)` | Config file mounted into container or external to JAR | Requires read permissions and an update/restart plan |
+| `DriverConfigLoader.fromUrl(url)` | Config resource served over an accessible URL | Requires transport security, availability, and config source trust |
+| `DriverConfigLoader.fromString(hocon)` | Dynamic in-memory HOCON configuration | Does not support file-style dynamic reloading |
+| `DriverConfigLoader.programmaticBuilder()` | Overriding selected strongly-typed options in Java | Still inherits defaults; clean for code review |
+| `DriverConfigLoader.fromMap(optionsMap)` | Managing the full option set in memory | Must supply all required options; can start from `OptionsMap.driverDefaults()` |
 
-Không đưa password hoặc private key trực tiếp vào nội dung ví dụ và commit cùng mã nguồn. Nếu dùng file mount, cần quản lý quyền và cơ chế thay đổi cấu hình nhất quán giữa các instance.
+Never embed passwords or private keys in example snippets committed with source code. When using mounted files, manage permissions and keep config updates consistent across instances.
 
-## 4. Tùy chỉnh đúng cách trong Spring Boot
+## 4. Customizing properly in Spring Boot
 
-### 4.1. Ưu tiên DriverConfigLoaderBuilderCustomizer
+### 4.1. Prefer DriverConfigLoaderBuilderCustomizer
 
-Spring Boot có bean interface `DriverConfigLoaderBuilderCustomizer` để can thiệp vào builder driver **trước khi Boot tạo `DriverConfigLoader`**. Cách này phù hợp khi bạn chỉ cần thêm tùy chọn nâng cao mà Boot properties chưa biểu diễn, trong khi vẫn giữ nguyên session do Boot quản lý.
+Spring Boot provides the `DriverConfigLoaderBuilderCustomizer` bean interface to customize the driver builder **before Boot builds `DriverConfigLoader`**. This fits cases where you need advanced options not exposed by Boot properties while keeping the Boot-managed session intact.
 
-Ví dụ với **Spring Boot 3.x**:
+Example for **Spring Boot 3.x**:
 
 ~~~java
 import com.datastax.oss.driver.api.core.config.DefaultDriverOption;
@@ -251,50 +251,50 @@ public class CassandraDriverConfiguration {
 }
 ~~~
 
-Ví dụ này minh họa API; `local.size = 1` thường đã là giá trị mặc định của Driver 4.x và không có nghĩa tăng throughput. Thực tế chỉ thêm customizer khi cần thay đổi có đo đạc, hoặc khi muốn cố định rõ chính sách theo môi trường.
+This example illustrates the API; `local.size = 1` is already Driver 4.x's typical default and does not automatically increase throughput. In practice, add a customizer only when measurements justify a change, or when explicitly pinning environment policies.
 
-Với **Spring Boot 4.x**, import interface tương ứng chuyển sang:
+For **Spring Boot 4.x**, the corresponding interface import moves to:
 
 ~~~java
 import org.springframework.boot.cassandra.autoconfigure.DriverConfigLoaderBuilderCustomizer;
 ~~~
 
-Package API của Java Driver (`com.datastax.oss.driver.api.core.config.*`) vẫn giữ cách gọi trong các ví dụ trên. Khi dùng một bản Spring Boot cụ thể, hãy kiểm tra dependency và package tương ứng, không trộn import Boot 3 với Boot 4.
+The Java Driver API package (`com.datastax.oss.driver.api.core.config.*`) keeps the same usage shown above. When targeting a specific Spring Boot version, check dependencies and packages carefully rather than mixing Boot 3 and Boot 4 imports.
 
-### 4.2. CqlSessionBuilderCustomizer khác gì?
+### 4.2. How does CqlSessionBuilderCustomizer differ?
 
-`CqlSessionBuilderCustomizer` cho phép can thiệp vào **`CqlSessionBuilder`** trước khi Boot xây dựng session, ví dụ thiết lập đặc điểm tạo session mà builder hỗ trợ. Nó không phải lớp ưu tiên cho việc thay đổi `REQUEST_TIMEOUT` hoặc `REQUEST_PAGE_SIZE`, vì đó là option của driver config.
+`CqlSessionBuilderCustomizer` customizes **`CqlSessionBuilder`** before Boot builds the session, such as configuring builder-level session creation features. It is not the preferred hook for changing `REQUEST_TIMEOUT` or `REQUEST_PAGE_SIZE`, since those are driver config options.
 
-So sánh:
+Comparison:
 
-| Nhu cầu | Điểm mở rộng nên xem xét |
+| Need | Extension point to consider |
 | --- | --- |
-| Contact points, keyspace, local DC, CL, page size, request timeout phổ biến | `spring.cassandra.*` |
-| Option driver chưa có Boot property, chẳng hạn một số reconnection/pool tuning | `DriverConfigLoaderBuilderCustomizer` |
-| Cấu hình nhiều profile, nhiều option nâng cao dễ review | File HOCON + `spring.cassandra.config` |
-| Tùy biến thao tác xây dựng `CqlSession` | `CqlSessionBuilderCustomizer` |
-| Tự quản lý ứng dụng Java thuần | `DriverConfigLoader` + `CqlSession.builder()` |
+| Contact points, keyspace, local DC, CL, page size, common request timeouts | `spring.cassandra.*` |
+| Driver options lacking Boot properties, e.g., reconnection/pool tuning | `DriverConfigLoaderBuilderCustomizer` |
+| Multiple profiles, many advanced options easy to review | HOCON file + `spring.cassandra.config` |
+| Customizing `CqlSession` construction steps | `CqlSessionBuilderCustomizer` |
+| Standalone pure-Java application management | `DriverConfigLoader` + `CqlSession.builder()` |
 
-**Không tự đăng ký thêm `@Bean CqlSession` chỉ để thay đổi một timeout.** Điều đó có thể làm Boot auto-configuration ngừng cung cấp bean mặc định và buộc ứng dụng tự xử lý contact points, authentication, SSL, keyspace, lifecycle cùng các tích hợp với Spring Data.
+**Do not declare your own `@Bean CqlSession` just to change a timeout.** Doing so can disable Boot auto-configuration's default session bean and force the application to manually handle contact points, authentication, SSL, keyspace, lifecycle, and Spring Data integration.
 
-### 4.3. Thứ tự ưu tiên cần hiểu rõ
+### 4.3. Understanding precedence rules
 
-Có hai tình huống riêng:
+There are two separate cases:
 
-**Java Driver thuần:** mặc định Typesafe Config ưu tiên system properties, rồi các file `application.conf`/`application.json`/`application.properties` trên classpath và `reference.conf`. Nếu dùng `programmaticBuilder()`, override lập trình được đặt trên các file ứng dụng mặc định. Một loader đọc file riêng cũng dùng fallback về cấu hình reference của driver.
+**Pure Java Driver:** by default Typesafe Config prioritizes system properties, then `application.conf`/`application.json`/`application.properties` on the classpath, then `reference.conf`. With `programmaticBuilder()`, programmatic overrides sit above default application files. A loader reading a separate file also falls back to the driver's reference config.
 
-**Spring Boot:** Boot tự xây dựng loader và chuyển các `spring.cassandra.*` tương ứng sang cấu hình driver; khi một option trùng giữa Spring properties và file được chỉ định bằng `spring.cassandra.config`, giá trị từ Spring properties chiếm ưu tiên. Nếu có nhiều customizer cùng sửa một option, thứ tự áp dụng phải được quản lý tường minh và xác minh ở runtime; đừng dựa vào thứ tự đăng ký bean ngẫu nhiên.
+**Spring Boot:** Boot constructs the loader and maps `spring.cassandra.*` properties into driver config; when an option appears in both Spring properties and the file referenced by `spring.cassandra.config`, Spring properties take precedence. If multiple customizers modify the same option, ordering must be managed explicitly and verified at runtime; never rely on accidental bean registration order.
 
-Nguyên tắc vận hành dễ kiểm soát: chỉ định **một nơi sở hữu cho mỗi option** (ví dụ timeout/CL ở Boot YAML, connection pool và execution profiles ở HOCON) rồi kiểm tra giá trị hiệu lực.
+An easy-to-control operational rule: designate **one owner per option** (for example, timeouts/CL in Boot YAML, connection pool and execution profiles in HOCON) and verify effective runtime values.
 
-## 5. Execution profile cho nhiều loại request
+## 5. Execution profiles for different request types
 
-Một dịch vụ đơn hàng thường có hai nhóm truy vấn:
+An order service typically has two query groups:
 
-1. **Tra cứu online:** trả chi tiết đơn theo `order_id` hoặc danh sách ngắn theo `customer_id`, cần phản hồi nhanh.
-2. **Xuất dữ liệu:** đọc tuần tự nhiều trang thuộc các partition đã biết, cho phép xử lý lâu hơn nhưng phải giới hạn tài nguyên.
+1. **Online lookups:** returning order details by `order_id` or a short list by `customer_id`, requiring fast responses.
+2. **Data exports:** reading sequential pages across known partitions, allowing longer processing while bounding resources.
 
-Không nên nâng timeout cho mọi request lên 30 giây chỉ vì một luồng export cần nhiều thời gian hơn. Dùng **execution profile** để tách chính sách:
+Do not raise the timeout for every request to 30 seconds just because an export flow needs more time. Use **execution profiles** to separate policies:
 
 ~~~hocon
 datastax-java-driver {
@@ -320,9 +320,9 @@ datastax-java-driver {
 }
 ~~~
 
-Profile có tên kế thừa các tùy chọn từ default profile, trừ các option ghi đè. Do đó `export` vẫn dùng `LOCAL_QUORUM` trong ví dụ này.
+Named profiles inherit options from the default profile except where overridden. Therefore `export` still uses `LOCAL_QUORUM` in this example.
 
-Cách chọn profile tại API Java Driver:
+Selecting a profile in the Java Driver API:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
@@ -339,52 +339,52 @@ SimpleStatement statement = SimpleStatement.builder(
 session.execute(statement);
 ~~~
 
-Truy vấn trên giả định bảng có partition key ghép `(customer_id, month_bucket)` và schema CQL phù hợp. Với truy vấn lặp lại, prepared statement/bound statement thường thích hợp hơn về hiệu năng và an toàn parameter binding.
+The query above assumes a table with composite partition key `(customer_id, month_bucket)` and matching CQL schema. For repeated queries, prepared/bound statements are generally preferable for performance and safe parameter binding.
 
-**Lưu ý về Spring Data:** Gắn profile lên một `SimpleStatement` của Java Driver không có nghĩa mọi phương thức repository tự sử dụng profile đó. Khi dùng repository hoặc `CassandraTemplate`, phải kiểm tra điểm mở rộng cụ thể mà phiên bản Spring Data cung cấp để tùy chỉnh statement/query. Với một luồng cần profile riêng rõ ràng, có thể đi qua `CqlSession` trong lớp adapter chuyên biệt; vẫn dùng chung session được Spring quản lý.
+**Note on Spring Data:** Setting a profile on a Java Driver `SimpleStatement` does not make every repository method automatically use that profile. When using repositories or `CassandraTemplate`, check the extension points provided by your Spring Data version to customize statements/queries. For a flow clearly needing a dedicated profile, you can route it through `CqlSession` in a dedicated adapter while still sharing the Spring-managed session.
 
-## 6. Timeout: chọn đúng loại thay vì tăng tất cả
+## 6. Timeouts: picking the right one instead of raising them all
 
-Các timeout khác nhau giải quyết những công đoạn khác nhau:
+Different timeouts govern different stages:
 
-| Cấu hình | Ý nghĩa | Gợi ý sử dụng |
+| Setting | Meaning | Usage guidance |
 | --- | --- | --- |
-| `spring.cassandra.connection.connect-timeout` / `CONNECTION_CONNECT_TIMEOUT` | Giới hạn khi tạo TCP connection đến node | Kiểm tra DNS, firewall, network và mất node |
-| `spring.cassandra.connection.init-query-timeout` / `CONNECTION_INIT_QUERY_TIMEOUT` | Giới hạn cho truy vấn nội bộ lúc khởi tạo connection | Quan sát lỗi thiết lập kết nối/handshake |
-| `spring.cassandra.request.timeout` / `REQUEST_TIMEOUT` | Thời gian driver chờ request hoàn tất phía client | Phù hợp SLA của API và số lần thử của driver |
-| `spring.cassandra.controlconnection.timeout` | Timeout cho các truy vấn control/metadata | Phân biệt lỗi metadata với truy vấn nghiệp vụ |
-| Timeout phía Cassandra server | Giới hạn riêng cho thực thi/phối hợp request ở server | Phải quan sát và điều chỉnh độc lập |
+| `spring.cassandra.connection.connect-timeout` / `CONNECTION_CONNECT_TIMEOUT` | Limit when opening a TCP connection to a node | Check DNS, firewalls, network, and down nodes |
+| `spring.cassandra.connection.init-query-timeout` / `CONNECTION_INIT_QUERY_TIMEOUT` | Limit for internal queries during connection initialization | Observe connection setup/handshake failures |
+| `spring.cassandra.request.timeout` / `REQUEST_TIMEOUT` | Client-side wait time for a request to complete | Align with API SLAs and driver retry attempts |
+| `spring.cassandra.controlconnection.timeout` | Timeout for control/metadata queries | Distinguish metadata failures from business queries |
+| Cassandra server-side timeouts | Separate limits for server-side execution/coordination | Must be monitored and tuned independently |
 
-Một lệnh ghi có thể được server áp dụng nhưng phản hồi bị mất và client nhận timeout. Vì vậy **timeout không đồng nghĩa chắc chắn chưa ghi**. Điều này đặc biệt quan trọng với retry ở thao tác ghi có tác dụng phụ hoặc cập nhật nhiều bảng.
+A write command may be applied by the server while the response is lost and the client receives a timeout. Therefore, **a timeout does not guarantee the write did not happen**. This matters especially for retries on writes with side effects or multi-table updates.
 
-Ví dụ API yêu cầu phản hồi trong hai giây:
+Suppose an API requires responses within two seconds:
 
-- Đặt driver request timeout quá ngắn (ví dụ 100 ms) có thể tạo nhiều false timeout khi latency p99 tăng.
-- Đặt timeout 30 giây có thể khiến thread/resource giữ request quá lâu, trái SLA HTTP.
-- Cần đo latency p50/p95/p99, lượng request đang chờ, timeout phía server và giới hạn của upstream/downstream.
-- Nếu cần retry, dành ngân sách thời gian hợp lý cho tổng request và bảo đảm thao tác được retry an toàn.
+- Setting the driver request timeout too short (e.g., 100 ms) can trigger false timeouts whenever p99 latency spikes.
+- Setting a 30-second timeout can hold threads/resources too long, violating HTTP SLAs.
+- Measure p50/p95/p99 latency, in-flight requests, server timeouts, and upstream/downstream limits.
+- If retries are needed, budget total request time appropriately and ensure retried operations are safe.
 
-Timeout chỉ là một **hàng rào tài nguyên**, không phải phương pháp cải thiện CQL dùng partition key sai, truy vấn có `ALLOW FILTERING` hoặc partition quá lớn.
+Timeouts are **resource guardrails**, not a fix for CQL missing a partition key, queries using `ALLOW FILTERING`, or oversized partitions.
 
-## 7. Consistency level, paging và giới hạn của cấu hình driver
+## 7. Consistency level, paging, and the limits of driver configuration
 
-### 7.1. Consistency là thỏa thuận đọc/ghi với replica
+### 7.1. Consistency is an agreement with replicas on reads/writes
 
-`LOCAL_ONE` có thể giúp giảm số replica cần phản hồi ở DC cục bộ nhưng có khả năng đọc bản sao chưa cập nhật. `LOCAL_QUORUM` yêu cầu đa số replica của DC cục bộ, đánh đổi số phản hồi và độ trễ/khả năng sẵn sàng.
+`LOCAL_ONE` reduces the number of local-DC replicas required to respond, at the risk of reading stale data. `LOCAL_QUORUM` requires a majority of replicas in the local DC, trading response count against latency and availability.
 
-Với RF = 3 trong một DC, `LOCAL_QUORUM` thường yêu cầu hai replica phản hồi. Với RF = 1, quorum chỉ là một; không thể có khả năng chịu lỗi một replica chỉ vì chọn `LOCAL_QUORUM`.
+With RF = 3 in one DC, `LOCAL_QUORUM` normally requires two replicas to respond. With RF = 1, quorum is still one; choosing `LOCAL_QUORUM` cannot create fault tolerance when only one replica exists.
 
-Java Driver có các tùy chọn:
+The Java Driver provides these options:
 
-- `REQUEST_CONSISTENCY`: consistency level thông thường.
-- `REQUEST_SERIAL_CONSISTENCY`: serial consistency được dùng trong phần điều phối của lightweight transaction (LWT), như `IF NOT EXISTS` hoặc `IF value = ...`.
-- Execution profile/statement có thể ghi đè CL mặc định cho một request cụ thể.
+- `REQUEST_CONSISTENCY`: normal consistency level.
+- `REQUEST_SERIAL_CONSISTENCY`: serial consistency used in the coordination phase of lightweight transactions (LWT), such as `IF NOT EXISTS` or `IF value = ...`.
+- Execution profiles/statements can override the default CL for a specific request.
 
-Không chọn `SERIAL` hoặc `LOCAL_SERIAL` làm giải pháp chung cho mọi SELECT/INSERT. LWT có chi phí và ngữ nghĩa riêng, chỉ nên dùng khi có yêu cầu cập nhật có điều kiện thực sự.
+Do not set `SERIAL` or `LOCAL_SERIAL` globally for every SELECT/INSERT. LWTs have distinct costs and semantics and should only be used when conditional updates are genuinely required.
 
-### 7.2. Page size khác LIMIT và khác paging state
+### 7.2. Page size differs from LIMIT and paging state
 
-Giả sử truy vấn:
+Consider the query:
 
 ~~~sql
 SELECT order_id, created_at, status
@@ -393,27 +393,27 @@ WHERE customer_id = ?
   AND month_bucket = ?;
 ~~~
 
-Nếu driver dùng `page-size = 100`, Cassandra trả kết quả theo từng khối xấp xỉ 100 hàng, tùy kích thước dữ liệu và điều kiện thực thi. Điều này **không giới hạn tổng số hàng** mà ứng dụng có thể duyệt. Nếu tiếp tục duyệt result set đồng bộ, driver có thể tự tải trang tiếp theo.
+If the driver uses `page-size = 100`, Cassandra returns results in chunks of roughly 100 rows depending on data size and execution conditions. This **does not cap the total number of rows** the application can iterate through. If iterating synchronously through a result set, the driver automatically fetches subsequent pages.
 
-Ngược lại, `LIMIT 100` trong CQL giới hạn số hàng của kết quả truy vấn (theo ngữ nghĩa CQL) và không thay thế phân trang nhiều trang. Paging state là token tiếp tục truy vấn, không tương đương offset số học và phải được liên kết với cùng truy vấn/binding phù hợp; không sửa hoặc coi token là dữ liệu đáng tin cậy do client tự tạo.
+Conversely, CQL `LIMIT 100` caps the total number of rows in the query result (per CQL semantics) and does not replace multi-page pagination. Paging state is a continuation token—not an arithmetic offset—and must remain tied to the exact same query and bound values; never modify it or trust client-forged tokens.
 
-Ví dụ dùng profile `export` với `page-size = 1000` **không** đồng nghĩa đọc tất cả khách hàng bằng một query. Cassandra tối ưu truy vấn theo partition key; nhiều partition hoặc bảng chưa có access pattern phù hợp vẫn cần thiết kế xử lý riêng.
+Using the `export` profile with `page-size = 1000` **does not** mean reading every customer in one query. Cassandra optimizes queries by partition key; reading across many partitions or unsupported access patterns still requires dedicated handling.
 
-### 7.3. Driver có giúp query-driven design không?
+### 7.3. Does the driver enable query-driven design?
 
-Driver quyết định cách gửi, điều phối và nhận request. **Schema** mới quyết định truy vấn có thể lấy dữ liệu hiệu quả hay không. Nếu cần “20 đơn mới nhất của khách hàng”, bảng nên có partition key theo khách/bucket và clustering key theo thời gian. Thay `page-size` từ 5000 sang 200 không giải quyết được thiếu khóa phân vùng.
+The driver governs how requests are sent, coordinated, and received. **The schema** determines whether a query can retrieve data efficiently. If you need "the 20 newest orders for a customer," the table should have a customer/bucket partition key and a time-based clustering key. Changing `page-size` from 5000 to 200 will not fix a missing partition key.
 
-## 8. Retry, reconnection và speculative execution
+## 8. Retries, reconnection, and speculative execution
 
-Ba cơ chế dễ bị nhầm:
+Three mechanisms that are easy to confuse:
 
-| Cơ chế | Khi nào kích hoạt | Rủi ro nếu lạm dụng |
+| Mechanism | When triggered | Risk if overused |
 | --- | --- | --- |
-| **Retry policy** | Một attempt thất bại hoặc gặp tình trạng mà policy có thể xử lý | Nhân đôi tải, che giấu lỗi, lặp lại mutation nguy hiểm |
-| **Reconnection policy** | Connection/node bị mất, driver cố mở lại kết nối | Bão reconnect khi cluster/network không ổn định |
-| **Speculative execution** | Driver thử thêm attempt để giảm tail latency theo policy | Tăng request song song, có thể nhân đôi tác dụng phụ nếu đánh dấu idempotent sai |
+| **Retry policy** | An attempt fails or hits a condition handled by the policy | Multiplies load, masks errors, repeats dangerous mutations |
+| **Reconnection policy** | Connection/node is lost; driver attempts to reconnect | Reconnect storms when cluster/network is unstable |
+| **Speculative execution** | Driver sends extra attempts to curb tail latency per policy | Increases concurrent requests; may duplicate side effects if idempotency is mislabeled |
 
-Ví dụ cấu hình reconnection với exponential backoff:
+Example reconnection configuration with exponential backoff:
 
 ~~~hocon
 datastax-java-driver {
@@ -425,9 +425,9 @@ datastax-java-driver {
 }
 ~~~
 
-Reconnection **không** có nghĩa tự động retry lại mọi lệnh nghiệp vụ đang thất bại. Khi cluster tạm mất kết nối, một số thao tác vẫn cần retry ở ứng dụng, nhưng chỉ sau khi đã định nghĩa idempotency và cách phân biệt kết quả không rõ.
+Reconnection **does not** mean automatically retrying every failing business command. When a cluster briefly drops connectivity, some operations still need application-level retries, but only after defining idempotency and handling uncertain outcomes.
 
-Ví dụ ở Java Driver:
+Java Driver example:
 
 ~~~java
 SimpleStatement statement = SimpleStatement.builder(
@@ -437,11 +437,11 @@ SimpleStatement statement = SimpleStatement.builder(
     .build();
 ~~~
 
-Truy vấn đọc đơn theo ID thường là idempotent. **Không gắn `setIdempotent(true)` hàng loạt cho mọi ghi.** Counter update, LWT và các mutation có timestamp/TTL, trigger hoặc hiệu ứng nghiệp vụ cần đánh giá chính xác trước khi cho driver retry/speculate. Idempotency của statement không đồng nghĩa toàn bộ luồng nghiệp vụ chỉ thực hiện một lần.
+Single-row reads by ID are typically idempotent. **Do not blindly set `setIdempotent(true)` on every write.** Counter updates, LWTs, and mutations involving timestamps/TTLs, triggers, or business side effects require careful evaluation before allowing driver retries or speculative executions. Statement idempotency does not automatically guarantee end-to-end exactly-once business execution.
 
-## 9. Connection pool và throttling: đo trước khi chỉnh
+## 9. Connection pools and throttling: measure before tuning
 
-Java Driver 4.x thường dùng một connection trên mỗi node ở pool cục bộ theo cấu hình mặc định, nhờ binary protocol multiplexing. Những option liên quan:
+Java Driver 4.x normally uses one connection per node in the local pool by default, thanks to binary protocol multiplexing. Related options:
 
 ~~~hocon
 datastax-java-driver {
@@ -452,21 +452,21 @@ datastax-java-driver {
 }
 ~~~
 
-Đây là **minh họa giá trị thường gặp**, không phải đề xuất cố định cho mọi cụm. Đừng sao chép thói quen tăng pool lên 20–50 như JDBC.
+These are **common baseline values**, not fixed recommendations for every cluster. Do not carry over the JDBC habit of raising pool sizes to 20–50.
 
-Khi throughput bị nghẽn:
+When throughput is bottlenecked:
 
-1. Kiểm tra CPU/GC/network của ứng dụng và node Cassandra, latency theo partition, lỗi timeout và request đang chờ.
-2. Quan sát `pool.in-flight`, `pool.available-streams`, `pool.open-connections` và mức bão hòa I/O thread.
-3. Xem một partition/key có nóng hơn các partition khác không.
-4. Nếu có bằng chứng một connection trên một node là nút thắt, thử điều chỉnh `pool.local.size` có kiểm soát và so sánh tải.
-5. Nếu cần bảo vệ cluster trước tải bùng nổ, cân nhắc driver throttler hoặc giới hạn đồng thời ở tầng ứng dụng, thay vì chỉ tăng pool.
+1. Check CPU/GC/network on both app and Cassandra nodes, per-partition latency, timeouts, and queued requests.
+2. Inspect `pool.in-flight`, `pool.available-streams`, `pool.open-connections`, and I/O thread saturation.
+3. Check whether one partition/key is hotter than others.
+4. If evidence shows one connection per node is a bottleneck, adjust `pool.local.size` in a controlled test and compare load.
+5. To protect the cluster against traffic bursts, consider the driver throttler or application-level concurrency limits rather than simply enlarging the pool.
 
-Throttling có thể dùng `advanced.throttler` và các thuộc tính tương ứng như `spring.cassandra.request.throttler.*` trong Spring Boot. Cần định rõ kích thước queue, số request đồng thời và cách trả lỗi khi queue đầy. Queue quá lớn có thể làm timeout tăng dù database không chậm hơn.
+Throttling can use `advanced.throttler` and corresponding Spring Boot properties such as `spring.cassandra.request.throttler.*`. Define queue size, concurrent request bounds, and rejection behavior when full. Overly large queues can inflate timeouts even when the database itself has not slowed down.
 
-## 10. Metrics và logging: kiểm tra tác động thực tế
+## 10. Metrics and logging: verifying real impact
 
-Cấu hình driver không thể đánh giá chỉ bằng việc ứng dụng khởi động thành công. Driver cung cấp metric cấp session và cấp node; cần kích hoạt metric phù hợp và tích hợp backend/registry đo đạc, ví dụ Micrometer, theo dependency của phiên bản driver.
+Driver configuration cannot be judged solely by the application starting up. The driver exposes session-level and node-level metrics; enable the appropriate metrics and integrate a backend/registry such as Micrometer per your driver version's dependencies.
 
 ~~~hocon
 datastax-java-driver {
@@ -481,23 +481,23 @@ datastax-java-driver {
 }
 ~~~
 
-Nếu thiếu module metrics thích hợp hoặc backend chưa được cấu hình, chỉ thêm danh sách metric chưa chắc khiến metric xuất hiện trong hệ thống quan sát. Kiểm tra module tích hợp (ví dụ Micrometer) và cách xuất dữ liệu theo phiên bản driver.
+If the required metrics module is missing or the backend is unconfigured, simply listing metrics will not make them appear in your observability system. Check the integration module (e.g., Micrometer) and export setup for your driver version.
 
-| Tín hiệu | Câu hỏi trả lời |
+| Signal | Question it answers |
 | --- | --- |
-| `connected-nodes` | Session đang nhìn thấy bao nhiêu node được kết nối? |
-| `cql-requests` và phân phối latency | Request chậm do tail latency hay chậm đều? |
-| `pool.in-flight` | Node nào đang nhận nhiều request trong pool? |
-| `pool.available-streams` | Connection còn khả năng xử lý thêm request không? |
-| Timeout, unavailable, retry/reconnect | Lỗi từ mạng, replica, consistency hay quá tải? |
-| Page count/rows, payload size | Paging đang tạo quá nhiều round-trip hoặc trang quá lớn? |
-| Tombstone, partition size, server-side metrics | Vấn đề xuất phát từ schema/CQL hay client? |
+| `connected-nodes` | How many connected nodes does the session currently see? |
+| `cql-requests` and latency distribution | Are requests slow due to tail latency or uniformly slow? |
+| `pool.in-flight` | Which nodes are receiving the most pooled requests? |
+| `pool.available-streams` | Do connections still have capacity for more requests? |
+| Timeouts, unavailable, retries/reconnects | Are errors coming from network, replicas, consistency, or overload? |
+| Page count/rows, payload size | Is paging causing excessive round trips or oversized pages? |
+| Tombstones, partition size, server-side metrics | Does the issue originate in schema/CQL or the client? |
 
-Logging request cần tách dữ liệu vận hành khỏi thông tin nhạy cảm. Không bật ghi toàn bộ CQL và bound values ở production vô thời hạn: truy vấn có thể chứa PII hoặc thông tin nghiệp vụ. Chỉ bật logging chi tiết khi điều tra có kiểm soát, có giới hạn độ dài và chính sách che dữ liệu.
+Request logging must separate operational telemetry from sensitive data. Do not leave full CQL and bound-value logging enabled indefinitely in production: queries can contain PII or sensitive business data. Enable detailed logging only during controlled investigations with length limits and data-masking policies.
 
-## 11. Kiểm tra cấu hình có hiệu lực bằng API
+## 11. Inspecting effective configuration via API
 
-Khi nhiều nguồn cấu hình cùng tồn tại, đừng chỉ kiểm tra file. Có thể đọc giá trị đã nạp từ session:
+When multiple configuration sources coexist, do not inspect files alone. Read the resolved values directly from the session:
 
 ~~~java
 import com.datastax.oss.driver.api.core.config.DefaultDriverOption;
@@ -517,19 +517,19 @@ DriverExecutionProfile exportProfile = config.getProfile("export");
 Duration exportTimeout =
     exportProfile.getDuration(DefaultDriverOption.REQUEST_TIMEOUT);
 
-// Đưa giá trị không nhạy cảm vào kiểm tra startup/metrics có kiểm soát.
+// Emit non-sensitive values in controlled startup/metrics checks.
 System.out.printf(
     "requestTimeout=%s, pageSize=%d, exportTimeout=%s%n",
     timeout, pageSize, exportTimeout);
 ~~~
 
-Đây là cách xác minh option hiệu lực của driver, bao gồm cả trường hợp Boot properties ghi đè HOCON. Không log password, token, đường dẫn private key hoặc thông tin cấu hình nhạy cảm.
+This verifies the driver's effective options, including cases where Boot properties override HOCON. Never log passwords, tokens, private key paths, or sensitive configuration details.
 
-Trong Spring Boot, có thể inject `CqlSession` do Boot quản lý vào một component kiểm tra lúc khởi động. Đừng tạo thêm session chỉ để đọc cấu hình.
+In Spring Boot, you can inject the Boot-managed `CqlSession` into a startup verification component. Never create a second session just to inspect configuration.
 
-### 11.1. Hot reload có giới hạn
+### 11.1. Bounded hot reloading
 
-Loader dựa trên file của Driver 4.x có thể hỗ trợ nạp lại cấu hình theo chu kỳ `basic.config-reload-interval`. Tùy chọn này có thể được đặt trong cấu hình HOCON:
+File-based loaders in Driver 4.x can support periodic reloading via `basic.config-reload-interval`. This option can be set in HOCON:
 
 ~~~hocon
 datastax-java-driver {
@@ -537,7 +537,7 @@ datastax-java-driver {
 }
 ~~~
 
-Có thể gọi API thủ công khi loader hỗ trợ:
+You can trigger reloading manually when the loader supports it:
 
 ~~~java
 DriverConfigLoader currentLoader =
@@ -546,30 +546,30 @@ DriverConfigLoader currentLoader =
 if (currentLoader.supportsReloading()) {
     currentLoader.reload().whenComplete((changed, error) -> {
         if (error != null) {
-            // Ghi nhận lỗi reload ở hệ thống giám sát.
+            // Record reload error in monitoring system.
         } else if (Boolean.TRUE.equals(changed)) {
-            // Kiểm tra lại các option quan trọng.
+            // Re-verify critical options.
         }
     });
 }
 ~~~
 
-**Không phải option nào cũng có thể thay đổi nóng.** Những thiết lập ảnh hưởng khởi tạo session, protocol, load-balancing policy hoặc cấu trúc thành phần có thể không được áp dụng khi session đã chạy. Dùng hot reload cho thông số được tài liệu driver xác nhận hỗ trợ; với thay đổi ảnh hưởng kiến trúc kết nối nên triển khai có kiểm soát và khởi động lại ứng dụng.
+**Not every option supports hot reloading.** Settings affecting session initialization, protocol negotiation, load-balancing policies, or structural components may not apply once a session is running. Use hot reload only for options documented by the driver as reloadable; for changes affecting connection architecture, perform a controlled rollout and restart.
 
-`DriverConfigLoader.fromString()` không cung cấp hot reload kiểu loader file. Với custom loader, phải kiểm tra `supportsReloading()` và cách các option được áp dụng. Việc nạp file thành công không bảo đảm mọi giá trị mới đang được driver sử dụng.
+`DriverConfigLoader.fromString()` does not provide file-style hot reloading. With custom loaders, verify `supportsReloading()` and how options take effect. A successful file reload does not guarantee every new value is picked up by the running driver.
 
-## 12. Cấu hình môi trường và bảo mật
+## 12. Environment configuration and security
 
-Tách rõ địa chỉ cluster, keyspace, DC và yêu cầu bảo mật theo môi trường:
+Separate cluster addresses, keyspaces, DCs, and security requirements by environment:
 
-| Môi trường | Đặc điểm cấu hình nên có |
+| Environment | Recommended configuration traits |
 | --- | --- |
-| Local | Contact point localhost, DC thật của node local, RF phù hợp cluster một node, timeout dễ debug |
-| Integration test | Cluster thử nghiệm cô lập, schema test độc lập, cấu hình có thể tái lập |
-| Staging | Gần topology/CL production nếu mục tiêu là đo chịu lỗi và tail latency |
-| Production | Nhiều contact point cục bộ, keyspace đúng, TLS/auth, timeout và CL theo SLA, metrics và runbook |
+| Local | Localhost contact point, real local node DC, RF suited for single-node cluster, debug-friendly timeouts |
+| Integration test | Isolated test cluster, independent test schema, reproducible configuration |
+| Staging | Matches production topology/CL if testing fault tolerance and tail latency |
+| Production | Multiple local contact points, right keyspace, TLS/auth, SLA-aligned timeouts and CL, metrics and runbooks |
 
-Ví dụ Spring Boot cấu hình TLS qua SSL bundle đã được quản lý:
+Example Spring Boot TLS configuration via a managed SSL bundle:
 
 ~~~yaml
 spring:
@@ -581,22 +581,22 @@ spring:
       bundle: cassandra-client
 ~~~
 
-Ví dụ giả định SSL bundle `cassandra-client` đã được định nghĩa đúng ở cấu hình Spring Boot và hạ tầng Cassandra đã bật TLS. SSL bundle chỉ là cơ chế cung cấp vật liệu TLS; cần tiếp tục xác minh certificate chain, hostname verification và khả năng giao tiếp với đúng endpoint.
+This assumes the `cassandra-client` SSL bundle is properly defined in Spring Boot configuration and Cassandra infrastructure has TLS enabled. An SSL bundle only supplies TLS materials; still verify the certificate chain, hostname verification, and connectivity to the right endpoint.
 
-Tên đăng nhập/mật khẩu, token hoặc secret để xác thực phải được cấp qua nguồn bảo mật của môi trường, không hardcode vào Java/HOCON commit lên repository. Không tắt xác minh hostname chỉ để vượt qua lỗi chứng chỉ ở production.
+Usernames/passwords, tokens, or authentication secrets must come from your environment's secure store, never hardcoded into Java/HOCON committed to a repository. Never disable hostname verification just to bypass certificate errors in production.
 
-Một vấn đề khác: **sự nhất quán của cấu hình giữa replica ứng dụng**. Nếu một instance đang dùng `LOCAL_ONE` và một instance khác dùng `LOCAL_QUORUM`, kết quả quan sát có thể khác nhau. Cần kiểm soát version cấu hình và rollout, có telemetry để phát hiện instance lệch cấu hình.
+Another concern: **configuration consistency across application replicas**. If one instance runs with `LOCAL_ONE` while another runs with `LOCAL_QUORUM`, observed behavior can diverge. Control configuration versions during rollouts and use telemetry to detect drifted instances.
 
-## 13. Tình huống thực hành: API và luồng export dùng chung cluster
+## 13. Practical scenario: interactive API and export flow sharing a cluster
 
-Ứng dụng có hai chức năng:
+An application serves two features:
 
-- `GET /orders/{id}`: truy vấn bảng `orders_by_id` theo đúng `order_id`; SLA mong muốn dưới một vài giây.
-- Xuất lịch sử đơn theo `customer_id` và `month_bucket`: đọc từng partition/bucket với paging, cho phép timeout lâu hơn nhưng phải giới hạn lượng đọc.
+- `GET /orders/{id}`: queries `orders_by_id` by exact `order_id`; target SLA under a couple of seconds.
+- Order history export by `customer_id` and `month_bucket`: reads partitions/buckets with paging, allowing longer timeouts while bounding read volume.
 
-Cụm Cassandra có RF = 3 trong DC `dc1`. Spring Boot quản lý `CqlSession`, repository dùng cho API thông thường. Người vận hành muốn thêm profile `export` mà không thay CL của toàn dịch vụ.
+The Cassandra cluster has RF = 3 in DC `dc1`. Spring Boot manages `CqlSession`, and repositories serve the regular API. Operators want to add an `export` profile without changing the CL of the whole service.
 
-**Bước 1 — Khai báo kết nối và chính sách mặc định trong Spring Boot:**
+**Step 1 — Declare connection and default policy in Spring Boot:**
 
 ~~~yaml
 spring:
@@ -611,7 +611,7 @@ spring:
     config: classpath:cassandra-driver.conf
 ~~~
 
-**Bước 2 — Khai báo profile trong `cassandra-driver.conf`:**
+**Step 2 — Declare the profile in `cassandra-driver.conf`:**
 
 ~~~hocon
 datastax-java-driver {
@@ -629,85 +629,85 @@ datastax-java-driver {
 }
 ~~~
 
-**Bước 3 — Giữ nguyên đường API mặc định; dùng profile `export` cho những statement xuất dữ liệu:** Chỉ những statement được đánh dấu `setExecutionProfileName("export")` (hoặc điểm mở rộng tương đương) mới nhận timeout/page size của export. Không mặc định rằng repository tự gán profile.
+**Step 3 — Keep the default API path unchanged; apply the `export` profile to export statements:** Only statements marked with `setExecutionProfileName("export")` (or an equivalent extension point) receive the export timeout/page size. Do not assume repositories apply the profile automatically.
 
-**Bước 4 — Đo và kiểm chứng:** Kiểm tra giá trị hiệu lực từ `session.getContext().getConfig()`. Chạy tải có kiểm soát cho cả API và export, theo dõi p95/p99, timeout, số page, lưu lượng mạng, pool in-flight và CPU. Giới hạn số export đồng thời để không lấn át request tương tác.
+**Step 4 — Measure and verify:** Inspect effective values via `session.getContext().getConfig()`. Run controlled load tests for both the API and export paths, watching p95/p99 latency, timeouts, page counts, network throughput, `pool.in-flight`, and CPU. Cap concurrent exports so they do not starve interactive requests.
 
-**Bước 5 — Xử lý đúng truy vấn:** Lịch sử của một khách hàng rất lớn cần chia bucket theo thời gian hoặc shard hợp lý, thay vì một partition vô hạn. Nếu export cần nhiều bucket, ứng dụng nên điều phối lần lượt hoặc có mức song song giới hạn; page size chỉ tối ưu trao đổi dữ liệu bên trong từng truy vấn.
+**Step 5 — Query cleanly:** History for very large customers should be bucketed by time or bounded shards instead of an unbounded single partition. If an export spans multiple buckets, the application should coordinate them sequentially or with bounded concurrency; page size only optimizes data transfer within each query.
 
-### Các ca kiểm tra nên thực hiện
+### Recommended test cases
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Startup thiếu `local-datacenter` hoặc sai DC | Nhận diện lỗi cấu hình/kết nối; sửa DC theo topology thật |
-| `request.timeout = 2s` trong Boot nhưng HOCON đặt 5 giây | Xác minh driver sử dụng giá trị Boot trong phạm vi option trùng |
-| Có profile `export`, statement không chọn profile | Statement vẫn dùng profile mặc định |
-| Statement chọn `export` | Timeout/page size của `export` được áp dụng |
-| Tăng page size lên rất lớn | Quan sát memory, payload, latency; không coi tăng page size là luôn nhanh hơn |
-| Driver báo timeout sau INSERT | Không kết luận dữ liệu chưa ghi; kiểm tra idempotency và trạng thái thực |
-| Tắt một replica trong staging RF = 3 với `LOCAL_QUORUM` | Đánh giá khả năng tiếp tục đọc/ghi khi còn đủ replica và tác động latency |
-| Thay đổi option không hỗ trợ hot reload | Có kế hoạch restart/rollout và xác minh sau khởi động |
-| Bật metric driver mà dashboard vẫn trống | Kiểm tra dependency metrics, backend và cấu hình export |
+| Startup missing `local-datacenter` or wrong DC | Recognize config/connection error; align DC with actual topology |
+| `request.timeout = 2s` in Boot while HOCON sets 5 seconds | Verify the driver uses the Boot value for overlapping options |
+| `export` profile defined, statement omits profile | Statement continues using the default profile |
+| Statement selects `export` | `export` timeout/page size take effect |
+| Raising page size very high | Observe memory, payload, and latency; do not assume bigger is always faster |
+| Driver reports timeout after INSERT | Do not conclude data was not written; check idempotency and actual state |
+| Stopping one replica in staging RF = 3 with `LOCAL_QUORUM` | Verify read/write continuity with remaining replicas and latency impact |
+| Changing a non-reloadable option | Have a restart/rollout plan and verify after startup |
+| Driver metrics enabled yet dashboard stays empty | Check metrics dependencies, backend, and export configuration |
 
-## 14. Lỗi thường gặp và hướng xử lý
+## 14. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| File `cassandra-driver.conf` không có tác dụng trong Boot | Chưa khai báo `spring.cassandra.config`, sai resource path, hoặc option bị Boot property ghi đè | Xác minh classpath, YAML và đọc `DriverConfig` runtime |
-| `NoNodeAvailableException` / kết nối thất bại | Contact points, firewall, DNS, TLS/auth, local DC, cluster status | Kiểm tra network, log driver và `nodetool status` |
-| Kết nối tới DC không mong muốn | `local-datacenter` sai hoặc cấu hình load balancing/route không khớp | So sánh topology thật, contact points và node metadata |
-| Timeout dù tăng pool | CQL chậm, hot partition, server quá tải, retry/throttling hoặc CL không đáp ứng | Đối chiếu metric client và server, truy vấn và khóa |
-| Export chiếm tài nguyên của API | Chưa giới hạn số export đồng thời, page quá lớn, truy vấn rộng | Thiết lập concurrency limit/throttler và đo page/payload |
-| `getProfile("export")` không có profile | Sai nguồn cấu hình hoặc tên profile | Kiểm tra HOCON, loader và tên profile chính xác |
-| Hot reload báo thay đổi nhưng hành vi giữ nguyên | Option không được hỗ trợ thay nóng hoặc bị nguồn khác ghi đè | Xem docs option, config runtime và kế hoạch restart |
-| Retry tạo hiệu ứng ghi trùng | Đánh dấu idempotency sai hoặc thao tác nghiệp vụ không có cơ chế chống lặp | Rà soát CQL, retry policy, idempotency key, LWT khi cần |
-| Cùng một config nhưng staging/production khác hiệu năng | Topology, RF, CL, latency network, kích thước partition hoặc tải khác nhau | So sánh đặc điểm cluster và thử nghiệm theo SLA |
+| `cassandra-driver.conf` has no effect in Boot | Missing `spring.cassandra.config`, wrong resource path, or overridden by Boot property | Verify classpath, YAML, and inspect runtime `DriverConfig` |
+| `NoNodeAvailableException` / connection failure | Contact points, firewall, DNS, TLS/auth, local DC, cluster status | Check networking, driver logs, and `nodetool status` |
+| Connects to unexpected DC | Wrong `local-datacenter` or load-balancing/routing mismatch | Compare real topology, contact points, and node metadata |
+| Timeouts even after enlarging pool | Slow CQL, hot partition, overloaded server, retry/throttling, or unmet CL | Cross-check client and server metrics, queries, and keys |
+| Exports starve API resources | Unbounded concurrent exports, oversized pages, wide queries | Add concurrency limits/throttling and measure pages/payload |
+| `getProfile("export")` finds no profile | Wrong config source or profile name | Check HOCON, loader, and exact profile name |
+| Hot reload reports change yet behavior stays the same | Option is not reloadable or overridden by another source | Check option docs, runtime config, and restart plan |
+| Retries cause duplicate write effects | Wrong idempotency flag or business action lacks deduplication | Audit CQL, retry policy, idempotency keys, and LWT where needed |
+| Same config performs differently in staging vs. production | Different topology, RF, CL, network latency, partition size, or load | Compare cluster characteristics and benchmark against SLA |
 
-Đừng vội “sửa” timeout bằng cách tăng tất cả lên 60 giây. Hãy xác định request chậm nằm ở kết nối, định tuyến DC, replica, CQL, phân vùng, paging hay tải cạnh tranh.
+Do not rush to "fix" timeouts by raising everything to 60 seconds. Identify whether slowness lies in connectivity, DC routing, replicas, CQL, partitioning, paging, or resource contention.
 
-## 15. Những câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** Ứng dụng Spring Boot đã tự tạo `CqlSession`. Bạn muốn tăng timeout của một nhóm request xuất dữ liệu mà giữ nguyên API mặc định. Nên chọn cơ chế nào?
+**Question 1.** A Spring Boot app already auto-configures `CqlSession`. You want a higher timeout for a group of export requests while keeping the default API unchanged. Which mechanism should you choose?
 
-*Gợi ý:* Tạo execution profile và áp dụng có chủ đích lên statement xuất dữ liệu, kết hợp Boot config/file HOCON phù hợp.
+*Hint:* Define an execution profile and apply it intentionally to export statements, combining appropriate Boot config and HOCON.
 
-**Câu 2.** `DriverConfigLoader.programmaticBuilder()` khác gì việc copy toàn bộ `reference.conf` vào source code?
+**Question 2.** How does `DriverConfigLoader.programmaticBuilder()` differ from copying the entire `reference.conf` into source code?
 
-*Gợi ý:* Builder chỉ cần override vài option và kế thừa mặc định, giảm nguy cơ đóng băng cấu hình mặc định theo phiên bản.
+*Hint:* The builder only overrides selected options and inherits defaults, reducing the risk of freezing version-specific defaults.
 
-**Câu 3.** Vì sao `spring.cassandra.request.page-size: 100` không bảo đảm API chỉ trả tối đa 100 bản ghi?
+**Question 3.** Why does `spring.cassandra.request.page-size: 100` not guarantee that an API returns at most 100 records?
 
-*Gợi ý:* Page size điều khiển từng lần fetch, không phải số hàng cuối cùng hay `LIMIT`.
+*Hint:* Page size controls each fetch batch, not the total row count or `LIMIT`.
 
-**Câu 4.** Vì sao timeout sau lệnh INSERT không đồng nghĩa “chưa ghi thành công”?
+**Question 4.** Why does a timeout after an INSERT statement not mean "the write failed"?
 
-*Gợi ý:* Server có thể đã áp dụng mutation nhưng client không nhận được xác nhận.
+*Hint:* The server may have already applied the mutation even though the client never received acknowledgment.
 
-**Câu 5.** Lý do nào khiến file `application.conf` có hiệu lực với ứng dụng Java Driver thuần nhưng không hoạt động như mong đợi trong Spring Boot?
+**Question 5.** Why can an `application.conf` file take effect in a pure Java Driver app yet fail to work as expected in Spring Boot?
 
-*Gợi ý:* Boot có hạ tầng tự cấu hình riêng và không mặc định tìm file HOCON đó; hãy dùng `spring.cassandra.config` hoặc customizer.
+*Hint:* Boot has its own auto-configuration infrastructure and does not look up that HOCON file automatically; use `spring.cassandra.config` or a customizer.
 
-**Câu 6.** Khi nào nên dùng `DriverConfigLoaderBuilderCustomizer` thay vì `CqlSessionBuilderCustomizer`?
+**Question 6.** When should you use `DriverConfigLoaderBuilderCustomizer` instead of `CqlSessionBuilderCustomizer`?
 
-*Gợi ý:* Tùy chỉnh option driver so với tùy chỉnh cách dựng session.
+*Hint:* Customizing driver options vs. customizing how the session builder constructs the session.
 
-**Câu 7.** Cụm RF = 3 có một replica đang down. Điều gì cần kiểm chứng nếu API đang dùng `LOCAL_QUORUM`?
+**Question 7.** An RF = 3 cluster has one replica down. What should you verify if the API uses `LOCAL_QUORUM`?
 
-*Gợi ý:* Số replica còn đáp ứng trong DC, request latency, lỗi timeout/unavailable và khả năng cluster phục hồi.
+*Hint:* Remaining healthy replicas in the DC, request latency, timeout/unavailable errors, and cluster recovery status.
 
-**Câu 8.** Vì sao không nên đánh dấu tất cả statement là idempotent để driver tự retry?
+**Question 8.** Why should you not mark every statement as idempotent so the driver retries automatically?
 
-*Gợi ý:* Một số mutation/counter/LWT và luồng nghiệp vụ có thể gây tác dụng phụ hoặc tranh chấp ngoài ý muốn.
+*Hint:* Some mutations, counters, LWTs, and business flows can produce unintended side effects or contention.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra Java Driver 4.19 — Configuration](https://apache.github.io/cassandra-java-driver/4.19.0/core/configuration/): HOCON, loader, execution profiles và reload.
-- [Apache Cassandra Java Driver 4.19 — Paging](https://apache.github.io/cassandra-java-driver/4.19.0/core/paging/): page size, paging state, duyệt kết quả.
-- [Apache Cassandra Java Driver 4.19 — Connection Pooling](https://apache.github.io/cassandra-java-driver/4.19.0/core/pooling/): pool theo node và cách theo dõi.
-- [Apache Cassandra Java Driver 4.19 — Metrics](https://apache.github.io/cassandra-java-driver/4.19.0/core/metrics/): session/node metrics và backend.
-- [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html): auto-configuration Cassandra, `spring.cassandra.config` và customizer.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): các khóa `spring.cassandra.*`.
+- [Apache Cassandra Java Driver 4.19 — Configuration](https://apache.github.io/cassandra-java-driver/4.19.0/core/configuration/): HOCON, loaders, execution profiles, and reloading.
+- [Apache Cassandra Java Driver 4.19 — Paging](https://apache.github.io/cassandra-java-driver/4.19.0/core/paging/): page size, paging state, result iteration.
+- [Apache Cassandra Java Driver 4.19 — Connection Pooling](https://apache.github.io/cassandra-java-driver/4.19.0/core/pooling/): per-node pools and monitoring.
+- [Apache Cassandra Java Driver 4.19 — Metrics](https://apache.github.io/cassandra-java-driver/4.19.0/core/metrics/): session/node metrics and backends.
+- [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html): Cassandra auto-configuration, `spring.cassandra.config`, and customizers.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `spring.cassandra.*` keys.
 
-## Kết luận
+## Conclusion
 
-`DriverConfigLoader` là cổng cấu hình của Java Driver 4.x: nó kết hợp mặc định, file HOCON và các override lập trình thành cấu hình mà `CqlSession` dùng để gửi CQL. Trong **Spring Data Cassandra**, hãy bắt đầu với `spring.cassandra.*`, dùng `spring.cassandra.config` cho cấu hình driver có cấu trúc và `DriverConfigLoaderBuilderCustomizer` khi cần tinh chỉnh sâu. Dùng execution profile để phân biệt chính sách truy vấn; kiểm chứng cấu hình thật qua `DriverConfig` và các chỉ số vận hành. Quan trọng nhất, timeout, consistency, paging, retry và pool chỉ đạt hiệu quả khi **partition key, schema, replication và đường truy vấn** được thiết kế phù hợp với Cassandra.
+`DriverConfigLoader` is the configuration gateway of Java Driver 4.x: it merges defaults, HOCON files, and programmatic overrides into the configuration `CqlSession` uses to execute CQL. In **Spring Data Cassandra**, start with `spring.cassandra.*`, use `spring.cassandra.config` for structured driver configuration, and use `DriverConfigLoaderBuilderCustomizer` when deeper tuning is needed. Use execution profiles to separate query policies; verify live settings via `DriverConfig` and operational metrics. Most importantly, timeouts, consistency, paging, retries, and pools only deliver their full effect when **partition keys, schemas, replication, and query paths** are properly designed for Cassandra.

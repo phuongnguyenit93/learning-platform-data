@@ -1,22 +1,22 @@
-# Lỗi dependency module trong ApplicationModules.verify
+# Module Dependency Errors in ApplicationModules.verify
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Test failure** của học phần **Spring Modulith Verification & Testing**, không phải bài test thất bại nào cũng do Spring thiếu bean, cấu hình DataSource sai hoặc một assertion nghiệp vụ không đúng. `ApplicationModules.verify()` kiểm tra **cấu trúc phụ thuộc giữa các application module**; nó có thể phát hiện một lỗi thiết kế ngay cả khi Java vẫn biên dịch và ứng dụng Spring Boot vẫn khởi động.
+In the **Test failure** chapter of the **Spring Modulith Verification & Testing** module, not every failing test is caused by a missing Spring bean, misconfigured DataSource, or wrong business assertion. `ApplicationModules.verify()` checks the **dependency structure between application modules**; it can detect a design flaw even when Java compiles and the Spring Boot application still starts up.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu `ApplicationModules.of(…).verify()` đang kiểm tra loại hợp đồng nào và vì sao nó khác `@ApplicationModuleTest`.
-- Đọc thông báo vi phạm dependency để xác định **module nguồn**, **module đích**, **kiểu Java làm phát sinh phụ thuộc** và **quy tắc bị phá vỡ**.
-- Phân biệt ba nhóm phổ biến: **truy cập kiểu không được công khai của module khác**, **chu trình phụ thuộc module** và **phụ thuộc không có trong `allowedDependencies`**.
-- Sửa vi phạm bằng **public API**, `@NamedInterface` có chủ đích, điều chỉnh hướng phụ thuộc hoặc tách module điều phối; không dùng việc mở rộng component scan để che vấn đề.
-- Viết một architecture test với `ApplicationModules.verify()`, một `@ApplicationModuleTest` kiểm tra hành vi và giải thích vì sao hai bài test bổ sung cho nhau.
-- Đánh giá hậu quả của việc sửa package, chuyển interface, thêm module mới hoặc thay đổi dependency rule.
-- Đưa kiểm chứng kiến trúc, event assertions và kiểm thử database/tích hợp vào CI quality gate để ngăn hồi quy.
+- Understand what kind of contract `ApplicationModules.of(…).verify()` checks and why it differs from `@ApplicationModuleTest`.
+- Read dependency violation messages to identify the **source module**, **target module**, **Java type causing the dependency**, and **broken rule**.
+- Distinguish three common categories: **accessing non-exposed types of another module**, **module dependency cycles**, and **dependencies absent from `allowedDependencies`**.
+- Fix violations using a **public API**, intentional `@NamedInterface`, adjusting dependency direction, or extracting an orchestration module; without widening component scanning to hide the issue.
+- Write an architecture test with `ApplicationModules.verify()`, an `@ApplicationModuleTest` checking behavior, and explain why the two tests complement each other.
+- Evaluate the consequences of moving packages, relocating interfaces, adding new modules, or altering dependency rules.
+- Integrate architecture verification, event assertions, and database/integration tests into CI quality gates to prevent regressions.
 
-## 1. Vì sao Spring context xanh mà architecture test đỏ?
+## 1. Why Is the Spring Context Green While the Architecture Test Is Red?
 
-Một dự án modular monolith thường đặt các application module dưới package gốc của ứng dụng:
+A modular monolith project typically places application modules under the application's root package:
 
 ```text
 com.example.shop
@@ -37,41 +37,41 @@ com.example.shop
         └── InvoiceRepositoryAdapter.java
 ```
 
-Trong cách nhận diện mặc định thường gặp của Spring Modulith, các package con trực tiếp như `orders`, `inventory` và `billing` là những application module. Các kiểu nằm ở **package gốc của module** thường là API công khai mặc định; package con như `inventory.internal` không tự trở thành API được công khai cho module khác.
+Under Spring Modulith's common default detection, direct subpackages such as `orders`, `inventory`, and `billing` are application modules. Types in the **module's root package** are typically the default public API; subpackages such as `inventory.internal` do not automatically become API exposed to other modules.
 
-Giả sử `orders.CheckoutService` import trực tiếp `inventory.internal.StockTableReader`. Type này có thể được khai báo `public` ở Java, nên:
+Suppose `orders.CheckoutService` directly imports `inventory.internal.StockTableReader`. That type may be declared `public` in Java, so:
 
-1. Java compiler **không nhất thiết báo lỗi**.
-2. Spring có thể quét được cả hai bean trong một `@SpringBootTest`.
-3. Test xử lý đặt hàng và `PublishedEvents` có thể vẫn pass.
-4. **Nhưng `ApplicationModules.verify()` có thể thất bại** vì module `orders` phụ thuộc một kiểu thuộc phần không được công khai của `inventory`.
+1. The Java compiler **does not necessarily report an error**.
+2. Spring can scan both beans in a `@SpringBootTest`.
+3. Order-processing tests and `PublishedEvents` can still pass.
+4. **Yet `ApplicationModules.verify()` may fail** because the `orders` module depends on a type belonging to an unexposed part of `inventory`.
 
-Tính hợp lệ của Java visibility và tính hợp lệ của **module API boundary** là hai chuyện khác nhau.
+Java visibility validity and **module API boundary** validity are two separate matters.
 
-| Câu hỏi | Công cụ kiểm tra chủ yếu |
+| Question | Primary verification tool |
 | --- | --- |
-| Java có biên dịch được import hay không? | Compiler, build |
-| Spring có tạo được bean cần inject không? | `@ApplicationModuleTest`, `@SpringBootTest` |
-| Module có phụ thuộc vào API công khai và đúng quy tắc không? | `ApplicationModules.verify()` |
-| Service có phát đúng `OrderPlaced` sau khi xử lý không? | `PublishedEvents` |
-| Listener hậu commit đã tạo dữ liệu chưa? | `Scenario` và repository/integration test |
+| Does Java compile the import? | Compiler, build |
+| Can Spring create the beans needed for injection? | `@ApplicationModuleTest`, `@SpringBootTest` |
+| Does the module depend on exposed APIs and follow the rules? | `ApplicationModules.verify()` |
+| Does the service publish the right `OrderPlaced` after processing? | `PublishedEvents` |
+| Did the post-commit listener create the data? | `Scenario` and repository/integration tests |
 
-**Không dùng kết quả của một công cụ để thay thế kết luận thuộc công cụ khác.**
+**Do not use one tool's pass result to substitute for another tool's conclusion.**
 
-## 2. Architecture verification hoạt động ở tầng nào?
+## 2. At What Layer Does Architecture Verification Operate?
 
-Spring Modulith xây dựng mô hình application module từ mã ứng dụng, trong đó có quan hệ phụ thuộc giữa các kiểu thuộc những module khác nhau. `ApplicationModules.verify()` kiểm tra mô hình đó theo các quy tắc kiến trúc được hỗ trợ.
+Spring Modulith builds an application module model from your application code, including dependency relationships between types belonging to different modules. `ApplicationModules.verify()` validates that model against the supported architectural rules.
 
-Những vấn đề trọng tâm cần chú ý:
+Core concerns to watch for:
 
-- **Chu trình giữa các application module:** ví dụ `orders → inventory → orders`.
-- **Truy cập kiểu không thuộc phần API được công khai:** ví dụ `orders` sử dụng `inventory.internal.StockTableReader`.
-- **Vi phạm danh sách module được phép phụ thuộc:** khi tác giả thiết kế giới hạn phụ thuộc bằng `@ApplicationModule(allowedDependencies = …)`.
-- **Các quy tắc bổ sung nếu dự án tích hợp kiểm tra khác:** phạm vi quy tắc phụ thuộc vào cấu hình và các dependency kiểm chứng thực tế.
+- **Cycles between application modules:** for example `orders → inventory → orders`.
+- **Accessing types outside the exposed API:** for example `orders` using `inventory.internal.StockTableReader`.
+- **Violating the allowed dependencies list:** when authors restrict dependencies via `@ApplicationModule(allowedDependencies = …)`.
+- **Additional rules if the project integrates other checks:** rule scope depends on configuration and actual verification dependencies.
 
-### 2.1. Test kiến trúc tối thiểu
+### 2.1. Minimal Architecture Test
 
-Giả sử lớp `ShopApplication` là `@SpringBootApplication` ở package `com.example.shop`. Viết:
+Assume `ShopApplication` is `@SpringBootApplication` in package `com.example.shop`. Write:
 
 ```java
 package com.example.shop;
@@ -88,37 +88,37 @@ class ModularityVerificationTests {
 }
 ```
 
-Đây là JUnit test **kiến trúc**, không cần `@SpringBootTest` và không cần `@ApplicationModuleTest` trên lớp này. Nó phân tích cấu trúc module dựa trên lớp ứng dụng gốc thay vì phải dựng một `ApplicationContext` đầy đủ để gọi service.
+This is an **architectural** JUnit test; it does not need `@SpringBootTest` or `@ApplicationModuleTest` on this class. It analyzes module structure from the root application class instead of booting a full `ApplicationContext` to invoke services.
 
-Lưu ý: dự án thật phải có Spring Modulith core/test dependency và package scanning/module detection đúng với cấu trúc của chính dự án. Nếu module được định nghĩa bằng cấu hình phát hiện tùy chỉnh, mô hình verify phải dùng cùng quy tắc dự kiến; đừng giả định mọi dự án đều nhận diện module theo package mặc định.
+Note: a real project must have the Spring Modulith core/test dependencies and package scanning/module detection matching the project's actual layout. If modules are defined using custom detection settings, the verified model must apply the same expected rules; do not assume every project detects modules strictly by default package conventions.
 
-### 2.2. Fail có ý nghĩa gì?
+### 2.2. What Does a Failure Mean?
 
-Khi `verify()` ném lỗi, nó cho biết **mô hình module đã vi phạm ít nhất một quy tắc đang áp dụng**. Nó không tự nói:
+When `verify()` throws an error, it tells you **the module model violated at least one active rule**. It does not on its own indicate:
 
-- `DataSource` không kết nối được.
-- `@EventListener` không nhận được event.
-- `OrderPlaced` có payload sai.
-- Spring bean `CheckoutService` đã hoặc chưa được tạo.
+- `DataSource` failed to connect.
+- `@EventListener` did not receive an event.
+- `OrderPlaced` has a wrong payload.
+- The Spring bean `CheckoutService` was or was not created.
 
-Những điều đó cần các bài test runtime riêng.
+Those aspects require dedicated runtime tests.
 
 ```mermaid
 flowchart TD
-    A["Java source và module model"] --> B["ApplicationModules.of(ShopApplication.class)"]
+    A["Java source and module model"] --> B["ApplicationModules.of(ShopApplication.class)"]
     B --> C["verify()"]
-    C --> D{"Vi phạm cấu trúc?"}
-    D -->|"Có"| E["Báo module nguồn, đích và dependency/rule"]
-    D -->|"Không"| F["Architecture gate pass"]
-    F --> G["Tiếp tục module behavior tests"]
+    C --> D{"Structural violation?"}
+    D -->|"Yes"| E["Report source/target module and dependency/rule"]
+    D -->|"No"| F["Architecture gate passes"]
+    F --> G["Proceed to module behavior tests"]
     G --> H["@ApplicationModuleTest + PublishedEvents"]
-    H --> I["DB / listener / integration tests khi cần"]
-    E --> J["Refactor boundary rồi chạy lại verify()"]
+    H --> I["DB / listener / integration tests as needed"]
+    E --> J["Refactor boundary then re-run verify()"]
 ```
 
-## 3. Đọc thông báo lỗi dependency thay vì sửa theo cảm tính
+## 3. Read Dependency Error Messages Instead of Guessing
 
-Tùy phiên bản Spring Modulith và thư viện kiểm chứng liên quan, cách diễn đạt thông báo có thể khác nhau. Ví dụ sau là **minh họa định dạng ý nghĩa của lỗi**, không phải trích nguyên văn từ một lần chạy:
+Depending on the Spring Modulith version and underlying verification libraries, exact error wording may vary. The example below **illustrates the semantic structure of an error**, not verbatim output from a specific run:
 
 ```text
 Architecture verification failed:
@@ -131,33 +131,33 @@ from
 The referenced type is not exposed by module 'inventory'.
 ```
 
-Hãy rút ra các dữ kiện:
+Extract the facts:
 
-| Thông tin | Ví dụ | Vì sao quan trọng? |
+| Information | Example | Why does it matter? |
 | --- | --- | --- |
-| **Module nguồn** | `orders` | Nơi đang tạo phụ thuộc |
-| **Kiểu nguồn** | `orders.CheckoutService` | Class cần xem và có thể refactor |
-| **Module đích** | `inventory` | Module sở hữu kiểu được tham chiếu |
-| **Kiểu đích** | `inventory.internal.StockTableReader` | Implementation detail bị lộ |
-| **Quy tắc** | API không được expose | Đây là lỗi boundary, không phải missing bean |
-| **Vị trí mã** | Import, field, constructor, method signature, annotation… | Địa điểm thực sự tạo quan hệ phụ thuộc |
+| **Source module** | `orders` | Where the dependency is being created |
+| **Source type** | `orders.CheckoutService` | Class to inspect and potentially refactor |
+| **Target module** | `inventory` | Module owning the referenced type |
+| **Target type** | `inventory.internal.StockTableReader` | Leaked implementation detail |
+| **Rule** | Unexposed API | This is a boundary violation, not a missing bean |
+| **Code location** | Import, field, constructor, method signature, annotation… | Actual site creating the dependency relationship |
 
-**Quy trình đọc hiệu quả:**
+**Effective reading workflow:**
 
-1. Xác định `verify()` đang chạy với application root nào.
-2. Xem danh sách vi phạm, không chỉ dòng thông báo bọc ngoài đầu tiên.
-3. Xác định **module nguồn → module đích** theo hướng dependency.
-4. Đọc tên fully qualified của kiểu bị truy cập và quyết định nó có phải public contract hay không.
-5. Tìm rule tương ứng: API exposure, module cycle hay `allowedDependencies`.
-6. Chọn thay đổi nhỏ nhất đáp ứng thiết kế, rồi chạy lại **cùng architecture test**.
+1. Identify which application root `verify()` is running against.
+2. Read the list of violations, not just the first outer wrapper message.
+3. Determine **source module → target module** along the dependency direction.
+4. Read the fully qualified name of the accessed type and decide whether it is a public contract.
+5. Identify the corresponding rule: API exposure, module cycle, or `allowedDependencies`.
+6. Choose the smallest change satisfying the design, then re-run the **same architecture test**.
 
-Đừng thấy `ApplicationModules.verify()` báo lỗi rồi bắt đầu sửa `application-test.yml` hoặc thêm `@MockBean`: dependency cấu trúc thường không thay đổi chỉ nhờ Spring bean wiring.
+Do not see `ApplicationModules.verify()` fail and start editing `application-test.yml` or adding `@MockBean`: structural dependencies generally do not change just through Spring bean wiring.
 
-## 4. Case study A: orders phụ thuộc package internal của inventory
+## 4. Case Study A: orders Depends on inventory's internal Package
 
-### 4.1. Một public class không nhất thiết là public module API
+### 4.1. A Public Class Is Not Necessarily a Public Module API
 
-Tệp `src/main/java/com/example/shop/inventory/internal/StockTableReader.java`:
+File `src/main/java/com/example/shop/inventory/internal/StockTableReader.java`:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -169,15 +169,15 @@ import org.springframework.stereotype.Component;
 public class StockTableReader {
 
     public boolean isInStock(UUID productId) {
-        // Minh họa đơn giản: ở dự án thật, class này đọc bảng tồn kho.
+        // Simple illustration: in a real project, this class reads an inventory table.
         return true;
     }
 }
 ```
 
-Class mang modifier `public` để Java code ở package khác có thể import. Tuy nhiên, nó thuộc `inventory.internal`, tức vùng implementation của module `inventory`, không phải giao diện mà `orders` nên phụ thuộc trực tiếp.
+The class carries the `public` modifier so Java code in other packages can import it. However, it belongs to `inventory.internal`, meaning `inventory`'s implementation area, not an interface `orders` should depend on directly.
 
-Code vi phạm, tệp `src/main/java/com/example/shop/orders/CheckoutService.java` ở phiên bản **chưa sửa**:
+Violating code, file `src/main/java/com/example/shop/orders/CheckoutService.java` in its **unfixed** version:
 
 ```java
 package com.example.shop.orders;
@@ -210,7 +210,7 @@ public class CheckoutService {
 }
 ```
 
-Tệp event công khai thuộc `orders`:
+Public event file belonging to `orders`:
 
 ```java
 package com.example.shop.orders;
@@ -223,21 +223,21 @@ public record OrderPlaced(
 }
 ```
 
-Vấn đề không nằm ở `publishEvent` hay trong phép kiểm tồn kho: đó là **kiểu dependency trong signature của `CheckoutService`**.
+The issue is not in `publishEvent` or the stock check itself: it is **the dependency type in `CheckoutService`'s signature**.
 
 ```text
 orders.CheckoutService
-  └── import inventory.internal.StockTableReader
-        └── kiểu nội bộ, không phải API public module inventory
+  └── imports inventory.internal.StockTableReader
+        └── internal type, not public API of the inventory module
 ```
 
-Một code review chỉ kiểm tra Java compile sẽ không chắc phát hiện được lỗi thiết kế này. `ApplicationModules.verify()` được dùng để biến quy tắc boundary thành một phép kiểm tự động.
+A code review checking only Java compilation will not reliably catch this design flaw. `ApplicationModules.verify()` turns boundary rules into an automated check.
 
-### 4.2. Sửa đúng: đưa hợp đồng ra public API của inventory
+### 4.2. Proper Fix: Expose the Contract as inventory's Public API
 
-Tạo public port ở package gốc `inventory`.
+Create a public port in the `inventory` root package.
 
-Tệp `src/main/java/com/example/shop/inventory/StockAvailability.java`:
+File `src/main/java/com/example/shop/inventory/StockAvailability.java`:
 
 ```java
 package com.example.shop.inventory;
@@ -250,7 +250,7 @@ public interface StockAvailability {
 }
 ```
 
-Implementation vẫn thuộc `inventory.internal`:
+The implementation remains inside `inventory.internal`:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -275,7 +275,7 @@ class StockAvailabilityAdapter implements StockAvailability {
 }
 ```
 
-Giờ `orders` chỉ import public API:
+Now `orders` only imports the public API:
 
 ```java
 package com.example.shop.orders;
@@ -308,34 +308,34 @@ public class CheckoutService {
 }
 ```
 
-> Hai phiên bản `CheckoutService` phía trên là **trước và sau refactor**, không được để chúng cùng tồn tại trong một project như hai class trùng fully qualified name.
+> The two versions of `CheckoutService` above represent **before and after refactoring**; they must not coexist in a single project as two classes with the same fully qualified name.
 
-Sơ đồ mới:
+New diagram:
 
 ```text
 orders.CheckoutService
-  └── inventory.StockAvailability          [API công khai]
+  └── inventory.StockAvailability          [Public API]
         ↑
 inventory.internal.StockAvailabilityAdapter
   └── inventory.internal.StockTableReader   [Implementation detail]
 ```
 
-Module `inventory` vẫn tự quyết định sử dụng database, cache hay HTTP adapter. Module `orders` chỉ biết quy tắc “còn hàng hay không”. Refactor này thường có hai lợi ích:
+The `inventory` module still decides on its own whether to use a database, cache, or HTTP adapter. The `orders` module only knows the "in stock or not" contract. This refactoring typically brings two benefits:
 
-- **Architecture:** dependency qua interface được expose, không qua implementation.
-- **Testing:** `@ApplicationModuleTest` của `orders` có thể dễ dàng cấp stub `StockAvailability` trong test context.
+- **Architecture:** dependency goes through an exposed interface, not an implementation.
+- **Testing:** `orders`'s `@ApplicationModuleTest` can easily provide a `StockAvailability` stub in the test context.
 
-Điểm thứ hai không thay thế điểm thứ nhất: một bean test mock `StockTableReader` cũ vẫn có thể làm module test pass nhưng **không làm dependency sai biến mất khỏi source code**.
+The second point does not replace the first: a test mocking the old `StockTableReader` bean can make the module test pass yet **does not remove the invalid dependency from the source code**.
 
-### 4.3. Khi nào không nên công khai một kiểu?
+### 4.3. When Should a Type Not Be Exposed?
 
-Không nên sửa mọi lỗi bằng cách di chuyển nguyên một repository, entity hoặc adapter từ `inventory.internal` lên package gốc `inventory`. Nếu một kiểu chứa chi tiết bảng SQL, truy vấn JPA hoặc DTO nội bộ, việc expose nó có thể làm `orders` phụ thuộc sâu hơn vào triển khai của inventory.
+Do not fix every error by moving an entire repository, entity, or adapter from `inventory.internal` up into the `inventory` root package. If a type embeds SQL table details, JPA queries, or internal DTOs, exposing it couples `orders` deeply to inventory's implementation.
 
-Hãy hỏi: “Consumer cần **năng lực nghiệp vụ** nào?” Trong ví dụ, đáp án là `StockAvailability.isAvailable(productId)`, không phải `InventoryJpaRepository.findById(…)`. Công khai một port nhỏ thường tốt hơn công khai implementation lớn.
+Ask: "What **business capability** does the consumer need?" In the example, the answer is `StockAvailability.isAvailable(productId)`, not `InventoryJpaRepository.findById(…)`. Exposing a small port is usually better than exposing a large implementation.
 
-## 5. Case study B: phụ thuộc vòng giữa các module
+## 5. Case Study B: Circular Dependencies Between Modules
 
-Giả sử team đã sửa `orders` để gọi public port `inventory.StockAvailability`. Sau đó `inventory` thêm listener import `orders.OrderPlaced`:
+Suppose the team refactored `orders` to call the public port `inventory.StockAvailability`. Later, `inventory` adds a listener importing `orders.OrderPlaced`:
 
 ```text
 orders.CheckoutService
@@ -347,28 +347,28 @@ inventory.OrderPlacedListener
 => orders → inventory → orders
 ```
 
-Ngay cả khi mỗi chiều chỉ sử dụng **kiểu nằm ở public API**, hai module vẫn có thể tạo thành một **chu trình phụ thuộc**. Vì vậy, “mọi import đều public” **không đủ** để suy ra kiến trúc hợp lệ.
+Even when each direction uses only **types in the public API**, two modules can still form a **dependency cycle**. Thus, "every import is public" is **not enough** to conclude the architecture is valid.
 
-### 5.1. Event không tự động xóa compile-time dependency
+### 5.1. Events Do Not Automatically Erase Compile-Time Dependencies
 
-Trong thiết kế event-driven, consumer có thể cần import public event class của producer. Ví dụ, một `@EventListener` trong `inventory` nhận `orders.OrderPlaced` sẽ tạo quan hệ phụ thuộc compile-time từ `inventory` sang `orders`.
+In event-driven designs, a consumer may need to import the producer's public event class. For instance, an `@EventListener` in `inventory` accepting `orders.OrderPlaced` creates a compile-time dependency from `inventory` to `orders`.
 
-Do đó, chỉ chuyển một lời gọi đồng bộ thành event listener **không tự động** phá chu trình nếu module nhận event lại phải import kiểu của module phát. Khi `verify()` báo cycle, hãy xem **toàn bộ cạnh phụ thuộc**, không chỉ nơi code dùng `@EventListener`.
+Therefore, merely converting a synchronous call into an event listener **does not automatically** break a cycle if the receiving module must still import a type from the publishing module. When `verify()` reports a cycle, examine **all dependency edges**, not only where code uses `@EventListener`.
 
-### 5.2. Các hướng refactor hợp lý
+### 5.2. Reasonable Refactoring Directions
 
-| Vấn đề thiết kế | Phương án cân nhắc | Điều cần xác minh |
+| Design issue | Options to consider | What to verify |
 | --- | --- | --- |
-| `orders` cần kiểm tra tồn kho đồng bộ, `inventory` lại gọi ngược orders | Tách tác vụ gọi cả hai module sang một **checkout orchestration module** | `orders` và `inventory` không phụ thuộc vòng |
-| `inventory` chỉ cần biết một sự kiện trạng thái và không cần gọi lại orders | Định nghĩa event contract ở một module có ownership/hướng phụ thuộc rõ ràng, hoặc chuyển vai trò publish/consume | Dependency graph không khép vòng |
-| Hai module chia sẻ một thuật ngữ rất nhỏ, ổn định | Xem xét module API dùng chung có trách nhiệm rõ, tránh “common” chứa mọi thứ | Không tạo shared module thành nơi đổ logic nội bộ |
-| Hai nhóm nghiệp vụ thực chất là một cohesive unit | Cân nhắc thay lại ranh giới module | Không tách module chỉ theo tên package |
+| `orders` needs synchronous stock checks, while `inventory` calls back into orders | Extract the workflow calling both modules into a **checkout orchestration module** | `orders` and `inventory` have no circular dependency |
+| `inventory` only needs a state event and does not need to call back into orders | Define the event contract in a module with clear ownership/dependency direction, or invert publish/consume roles | Dependency graph forms no cycle |
+| Two modules share a very small, stable concept | Consider a shared API module with clear responsibility, avoiding a catch-all "common" dump | Shared module does not become a dumping ground for internal logic |
+| Two business areas are actually one cohesive unit | Revisit module boundaries | Do not split modules solely by package names |
 
-Không có một refactor duy nhất đúng cho mọi dự án. Điều quan trọng là **hướng phụ thuộc sau refactor phải là đồ thị không có cycle theo quy tắc kiến trúc đang áp dụng** và vẫn giữ đúng nghiệp vụ.
+There is no single refactoring right for every project. What matters is that **the post-refactoring dependency direction is acyclic under active architectural rules** while preserving business behavior.
 
-### 5.3. Minh họa tách orchestration
+### 5.3. Illustrating Extracted Orchestration
 
-Một thiết kế khác có thể là:
+An alternative design might be:
 
 ```text
 checkout (orchestration)
@@ -376,18 +376,18 @@ checkout (orchestration)
   └── inventory.StockAvailability
 
 orders                         inventory
-  (không import inventory)      (không import orders)
+  (does not import inventory)    (does not import orders)
 ```
 
-Module `checkout` chịu trách nhiệm phối hợp hai public API. Cách này cần xác định ownership giao dịch và event cẩn thận, nhưng loại bỏ cạnh trực tiếp `orders → inventory` nếu nghiệp vụ thật cho phép tách việc điều phối.
+The `checkout` module coordinates the two public APIs. This approach requires careful transaction and event ownership design, yet removes the direct `orders → inventory` edge when business semantics allow separating orchestration.
 
-**Lưu ý:** Sơ đồ là phương án kiến trúc, không phải lời khuyên phải thêm một module cho mọi hệ thống nhỏ. Chỉ tăng độ phức tạp khi nó giải quyết trách nhiệm thực và vi phạm được quan sát.
+**Note:** the diagram is an architectural option, not advice to add an extra module for every small system. Only increase complexity when it resolves real responsibility boundaries and observed violations.
 
-## 6. Case study C: allowedDependencies hạn chế module được gọi
+## 6. Case Study C: allowedDependencies Restricting Callable Modules
 
-Spring Modulith cho phép khai báo các dependency được phép của một application module. Khi kiến trúc yêu cầu `orders` chỉ phụ thuộc vào `inventory`, có thể khai báo tại `package-info.java`.
+Spring Modulith allows declaring permitted dependencies of an application module. When architecture requires `orders` to depend only on `inventory`, you can declare it in `package-info.java`.
 
-Tệp `src/main/java/com/example/shop/orders/package-info.java`:
+File `src/main/java/com/example/shop/orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -395,57 +395,57 @@ Tệp `src/main/java/com/example/shop/orders/package-info.java`:
 package com.example.shop.orders;
 ```
 
-Ví dụ này đặt danh sách cho phép theo tên module `inventory`. Nếu `orders` sau đó import một public type của `billing`, dependency đó có thể **vi phạm danh sách cho phép** dù type của `billing` được công khai.
+This example sets the allowlist to the module name `inventory`. If `orders` later imports a public type from `billing`, that dependency may **violate the allowlist** even though `billing`'s type is public.
 
-Ví dụ phụ thuộc chưa được cho phép:
+Example of a disallowed dependency:
 
 ```java
 package com.example.shop.orders;
 
 import com.example.shop.billing.BillingFacade;
 
-// Một class trong orders dùng trực tiếp BillingFacade.
-// BillingFacade có thể public nhưng orders chỉ allowedDependencies=inventory.
+// A class in orders directly uses BillingFacade.
+// BillingFacade may be public, yet orders only has allowedDependencies=inventory.
 ```
 
-Đây là đoạn minh họa **quan hệ dependency**, không phải class Java hoàn chỉnh. Kết luận cần rút ra:
+This snippet illustrates the **dependency relationship**, not a complete Java class. Key takeaways:
 
-- **API public** trả lời “module đích có cho phép nhìn thấy kiểu này không?”.
-- **`allowedDependencies`** trả lời “module nguồn có được phép phụ thuộc module đích không?”.
-- **Kiểm tra cycle** trả lời “các module có tạo chu trình không?”.
+- **Public API** answers "does the target module permit visibility of this type?".
+- **`allowedDependencies`** answers "is the source module allowed to depend on the target module?".
+- **Cycle checks** answer "do the modules form a cycle?".
 
-Ba quy tắc có thể độc lập gây lỗi; sửa một quy tắc chưa chắc giải quyết các quy tắc còn lại.
+The three rules can fail independently; fixing one does not automatically satisfy the others.
 
-### 6.1. Có nên thêm billing vào allowedDependencies?
+### 6.1. Should billing Be Added to allowedDependencies?
 
-Chỉ thêm `billing` nếu **thiết kế chính thức** cho phép `orders` gọi public API của billing trực tiếp. Nếu `orders` chỉ muốn thông báo “đơn hàng đã được đặt”, có thể tốt hơn khi giữ ownership ở `orders` và tổ chức một luồng tích hợp event hợp lệ ở tầng khác.
+Add `billing` only if the **official design** allows `orders` to call billing's public API directly. If `orders` merely wants to announce "an order was placed", it may be better to keep ownership in `orders` and organize a valid event-driven integration flow in another layer.
 
-Đừng thay:
+Do not turn:
 
 ```java
 @ApplicationModule(allowedDependencies = "inventory")
 ```
 
-thành danh sách quá rộng chỉ để quality gate xanh. Danh sách cho phép có mục tiêu ngăn phụ thuộc ngẫu nhiên; nới lỏng mà không có quyết định kiến trúc sẽ xóa cơ chế bảo vệ.
+into an overly broad list just to turn the quality gate green. The allowlist exists to prevent accidental coupling; loosening it without an architectural decision removes the safeguard.
 
-### 6.2. Allowed dependencies không thay thế public API
+### 6.2. Allowed Dependencies Do Not Override Public API Rules
 
-Nếu cấu hình cho phép phụ thuộc `inventory`, điều đó **không mặc nhiên** cho phép `orders` import tất cả kiểu trong `inventory.internal`. Phải đồng thời tuân thủ quy tắc exposure. Do đó, ví dụ `orders → inventory.internal.StockTableReader` vẫn sai ngay cả khi `inventory` nằm trong danh sách `allowedDependencies`.
+If configuration allows depending on `inventory`, that **does not implicitly** allow `orders` to import everything inside `inventory.internal`. Exposure rules must still be respected. Consequently, `orders → inventory.internal.StockTableReader` remains invalid even when `inventory` is listed in `allowedDependencies`.
 
-## 7. Named interfaces: công khai có chủ đích một package con
+## 7. Named Interfaces: Intentionally Exposing a Subpackage
 
-Không phải API nào cũng cần nằm ở package gốc của module. Khi một module có nhiều nhóm API ổn định, Spring Modulith hỗ trợ **named interface** để expose một tập kiểu trong package con một cách có chủ đích.
+Not every API belongs in a module's root package. When a module has multiple stable API groups, Spring Modulith supports **named interfaces** to intentionally expose a set of types in a subpackage.
 
-Giả sử thay vì `inventory.StockAvailability`, module muốn đặt API đọc tồn kho tại `inventory.api`.
+Suppose instead of `inventory.StockAvailability`, the module prefers placing its stock-reading API in `inventory.api`.
 
-Tệp `src/main/java/com/example/shop/inventory/api/package-info.java`:
+File `src/main/java/com/example/shop/inventory/api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("availability")
 package com.example.shop.inventory.api;
 ```
 
-Tệp `src/main/java/com/example/shop/inventory/api/StockAvailability.java`:
+File `src/main/java/com/example/shop/inventory/api/StockAvailability.java`:
 
 ```java
 package com.example.shop.inventory.api;
@@ -458,9 +458,9 @@ public interface StockAvailability {
 }
 ```
 
-Đây là **phương án thay thế** cho API `inventory.StockAvailability` ở ví dụ trước, không phải yêu cầu giữ hai interface cùng lúc. Package con được đánh dấu named interface có thể được expose như một phần API module theo quy tắc Spring Modulith.
+This is an **alternative** to the `inventory.StockAvailability` API in the earlier example, not a requirement to maintain two interfaces simultaneously. A subpackage annotated as a named interface can be exposed as part of the module API under Spring Modulith rules.
 
-Nếu module `orders` muốn giới hạn dependency đến named interface cụ thể, cơ chế `allowedDependencies` hỗ trợ tham chiếu tới module và tên interface theo cú pháp dạng `inventory :: availability`; cần dùng tên module và tên named interface đúng với định nghĩa thực tế và phiên bản thư viện của dự án.
+If the `orders` module wants to restrict dependencies to a specific named interface, `allowedDependencies` supports referencing a module and interface name using syntax like `inventory :: availability`; use the exact module name and named interface name matching your project's actual definitions and library version.
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -468,11 +468,11 @@ Nếu module `orders` muốn giới hạn dependency đến named interface cụ
 package com.example.shop.orders;
 ```
 
-**Giá trị của named interface:** expose một capability có chủ đích mà vẫn giữ các kiểu `inventory.internal` ẩn khỏi consumer. Không gắn `@NamedInterface` lên toàn bộ package nội bộ chỉ để che lỗi; hãy đánh giá liệu những kiểu đó thật sự là hợp đồng ổn định hay không.
+**Value of a named interface:** exposes an intentional capability while keeping `inventory.internal` types hidden from consumers. Do not slap `@NamedInterface` onto an entire internal package just to silence errors; evaluate whether those types truly form a stable contract.
 
-## 8. Sửa kiến trúc không đồng nghĩa sửa Spring bean wiring
+## 8. Fixing Architecture Does Not Equal Fixing Spring Bean Wiring
 
-Sau khi đổi từ `StockTableReader` sang `StockAvailability`, `ApplicationModules.verify()` có thể pass nhưng `@ApplicationModuleTest` chế độ `STANDALONE` của `orders` vẫn báo:
+After switching from `StockTableReader` to `StockAvailability`, `ApplicationModules.verify()` may pass while `orders`'s `STANDALONE` `@ApplicationModuleTest` still reports:
 
 ```text
 Failed to load ApplicationContext
@@ -483,22 +483,22 @@ Caused by: NoSuchBeanDefinitionException:
   'com.example.shop.inventory.StockAvailability' available
 ```
 
-Đây là một **lỗi khác**:
+This is a **different error**:
 
-- Trước refactor: `orders` phụ thuộc **kiểu nội bộ** của `inventory` → **architecture violation**.
-- Sau refactor: `orders` phụ thuộc **public API** của `inventory` → dependency hợp lệ, nhưng test `STANDALONE` có thể không bootstrap implementation ở module kia → **missing bean trong test context**.
+- Before refactoring: `orders` depended on an **internal type** of `inventory` → **architecture violation**.
+- After refactoring: `orders` depends on `inventory`'s **public API** → valid dependency, yet a `STANDALONE` test may not bootstrap the implementation in the other module → **missing bean in the test context**.
 
-Giải pháp cho missing bean tùy mục tiêu:
+The fix for the missing bean depends on the goal:
 
-1. **Kiểm tra hợp đồng riêng của `orders`:** thêm một stub `StockAvailability` bằng `@TestConfiguration`.
-2. **Kiểm tra tích hợp với `inventory` thật:** dùng `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` khi dependency được mô hình hóa trực tiếp và module có hạ tầng cần thiết.
-3. **Luồng rộng hơn:** dùng integration test bootstrap đủ module và datasource/transaction phù hợp.
+1. **Test `orders`'s isolated contract:** add a `StockAvailability` stub via `@TestConfiguration`.
+2. **Test integration with real `inventory`:** use `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` when the dependency is modeled directly and the module has the needed infrastructure.
+3. **Broader flows:** use an integration test bootstrapping the necessary modules and appropriate datasource/transaction setup.
 
-Không dùng `DIRECT_DEPENDENCIES` để “chữa” việc import `inventory.internal.StockTableReader`; mở rộng context giúp có bean nhưng **không thay đổi cấu trúc phụ thuộc sai trong source**.
+Do not use `DIRECT_DEPENDENCIES` to "cure" importing `inventory.internal.StockTableReader`; expanding the context provides the bean yet **does not remove the invalid dependency from source code**.
 
-### 8.1. Module test hành vi sau khi đã sửa API
+### 8.1. Behavioral Module Test After Fixing the API
 
-Mẫu sau kiểm tra `CheckoutService` của `orders` mà không yêu cầu bootstrap implementation thật của `inventory`:
+The following sample tests `orders`'s `CheckoutService` without requiring `inventory`'s real implementation to bootstrap:
 
 ```java
 package com.example.shop.orders;
@@ -549,40 +549,40 @@ class OrdersBehaviorTests {
 }
 ```
 
-Test sử dụng **public interface** `StockAvailability` và `PublishedEvents` để bảo vệ hành vi tạo event. Nó không chứng minh repository tồn kho thật, transaction hoặc consistency giữa các module; các mục tiêu đó cần bài kiểm thử tích hợp riêng.
+The test uses the **public interface** `StockAvailability` and `PublishedEvents` to protect event-publishing behavior. It does not prove real inventory repositories, transactions, or cross-module consistency; those objectives require separate integration tests.
 
-### 8.2. Kết hợp hai bài test không thay thế nhau
+### 8.2. Combining Both Tests — They Do Not Replace Each Other
 
 ```text
 ModularityVerificationTests
   └── ApplicationModules.of(ShopApplication.class).verify()
-      => bảo vệ module dependency graph
+      => protects the module dependency graph
 
 OrdersBehaviorTests
   └── @ApplicationModuleTest + PublishedEvents
-      => bảo vệ hợp đồng khi inventory trả "còn hàng"
+      => protects contract when inventory returns "in stock"
 
 OrdersInventoryIntegrationTests
   └── @ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)
-      => kiểm tra wiring/side effect thật giữa hai module
+      => verifies real wiring/side effects between the two modules
 ```
 
-Nếu module test pass nhưng architecture test fail, đó là tín hiệu cần sửa **quan hệ phụ thuộc**. Nếu architecture test pass nhưng module test fail vì `NoSuchBeanDefinitionException`, đó là tín hiệu cần sửa **bootstrap/test double** theo đúng phạm vi.
+If module tests pass while the architecture test fails, that signals you must fix **dependency relationships**. If the architecture test passes while a module test fails with `NoSuchBeanDefinitionException`, that signals you must fix **bootstrap/test doubles** for the right scope.
 
-## 9. Chẩn đoán ba nhóm vi phạm bằng một ma trận
+## 9. Diagnosing the Three Violation Groups with One Matrix
 
-| Dấu hiệu lỗi | Điểm cần kiểm tra | Cách sửa ưu tiên | Cách sửa không phù hợp |
+| Symptom | What to inspect | Preferred fix | Unsuitable fix |
 | --- | --- | --- | --- |
-| `orders` import `inventory.internal.*` | Public API của `inventory`; kiểu đang bị expose | Dùng port/public contract hoặc named interface có chủ đích | Thêm `@MockBean` rồi bỏ qua verify |
-| `orders → inventory → orders` | Các cạnh phụ thuộc từ source Java, kể cả event listener | Đổi hướng phụ thuộc, orchestration, ranh giới domain | Chỉ thêm `@EventListener` mà vẫn tạo cycle |
-| `orders` dùng `billing` ngoài `allowedDependencies` | Quy tắc allowlist có còn đúng theo thiết kế không? | Loại dependency không hợp lệ hoặc cập nhật rule có lý do | Cho phép mọi module mà không đánh giá |
-| Architecture test pass nhưng Spring test thiếu bean | `@ApplicationModuleTest` bootstrap mode, test config | Stub public API hoặc mở dependency module | Di chuyển implementation nội bộ vào module khác |
-| Spring context xanh nhưng `PublishedEvents` fail | Business branch, transaction, payload, ID | Sửa logic/assertion nghiệp vụ | Bỏ `ApplicationModules.verify()` |
-| `Scenario` timeout | Listener có trong context, commit, async, matching | Kiểm tra side effect và ranh giới transaction | Coi mọi timeout là module cycle |
+| `orders` imports `inventory.internal.*` | Public API of `inventory`; exposed types | Use a public port/contract or intentional named interface | Adding `@MockBean` and skipping verification |
+| `orders → inventory → orders` | Dependency edges from Java source, including event listeners | Reverse dependency direction, orchestrate, adjust domain boundaries | Merely adding `@EventListener` while preserving a cycle |
+| `orders` uses `billing` outside `allowedDependencies` | Is the allowlist still aligned with the design? | Remove invalid dependency or update rule with justification | Allowing every module without evaluation |
+| Architecture test passes yet Spring test lacks bean | `@ApplicationModuleTest` bootstrap mode, test config | Stub public API or open dependent module | Moving internal implementation into another module |
+| Spring context is green yet `PublishedEvents` fails | Business branch, transaction, payload, ID | Fix business logic/assertions | Removing `ApplicationModules.verify()` |
+| `Scenario` timeout | Listener in context, commit, async, matching | Check side effects and transaction boundaries | Treating every timeout as a module cycle |
 
-### 9.1. Một lỗi có thể có nhiều vi phạm đồng thời
+### 9.1. A Single Run Can Report Multiple Simultaneous Violations
 
-Nếu `verify()` báo:
+If `verify()` reports:
 
 ```text
 orders -> inventory.internal.StockTableReader
@@ -590,73 +590,73 @@ orders -> billing.BillingFacade (not allowed)
 inventory -> orders.OrderPlaced
 ```
 
-thì phải xử lý cả ba lớp: exposure, allowlist và cycle. Chỉ sửa import `StockTableReader` sẽ không nhất thiết đưa toàn bộ architecture gate về xanh.
+then all three layers must be addressed: exposure, allowlist, and cycle. Fixing only the `StockTableReader` import will not necessarily turn the entire architecture gate green.
 
-Khi refactor, nên chạy lại kiểm chứng để xem **danh sách vi phạm còn lại**, đồng thời kiểm tra thay đổi mới không tạo một cạnh phụ thuộc ngoài dự kiến.
+While refactoring, re-run verification to inspect the **remaining violations** and confirm new edits do not introduce an unexpected dependency edge.
 
-## 10. Quy trình sửa lỗi ApplicationModules.verify từng bước
+## 10. Step-by-Step Workflow to Fix ApplicationModules.verify Failures
 
-### Bước 1 — Giữ nguyên lỗi và xác định test
+### Step 1 — Preserve the Error and Identify the Test
 
-Chạy architecture test riêng khi có quyền thực thi. Ví dụ câu lệnh để sử dụng về sau:
+Run the architecture test directly when execution is permitted. Example commands for later use:
 
 ```bash
 ./mvnw -Dtest=ModularityVerificationTests test
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew test --tests "com.example.shop.ModularityVerificationTests" --stacktrace
 ```
 
-Các lệnh là **ví dụ**, không phải bằng chứng bài học này đã chạy test. Giữ log đủ dài để thấy danh sách module và dependency bị báo sai.
+These commands are **examples**, not proof this lesson ran tests. Keep logs detailed enough to show the list of modules and offending dependencies.
 
-### Bước 2 — Viết lại cạnh phụ thuộc bằng ngôn ngữ kiến trúc
+### Step 2 — Express the Dependency Edge in Architectural Terms
 
-Ví dụ:
+For example:
 
 ```text
-Module nguồn: orders
-Kiểu nguồn: orders.CheckoutService
-Module đích: inventory
-Kiểu đích: inventory.internal.StockTableReader
-Rule: dependency vào type không được expose
+Source module: orders
+Source type: orders.CheckoutService
+Target module: inventory
+Target type: inventory.internal.StockTableReader
+Rule: dependency on an unexposed type
 ```
 
-Nếu không xác định được module nguồn và đích, rất dễ sửa nhầm package khác hoặc mở một bean không liên quan.
+Without identifying source and target modules, it is easy to edit the wrong package or expose an unrelated bean.
 
-### Bước 3 — Tìm nơi tạo dependency
+### Step 3 — Locate Where the Dependency Originates
 
-Các đường tạo dependency cần xem gồm:
+Sources of dependency to check include:
 
-- Constructor parameter/field mang kiểu của module khác.
-- Import kiểu khác module trong method signature, return type, generic argument.
-- Class inheritance hoặc implements interface thuộc module khác.
-- Annotation, configuration hoặc code gọi trực tiếp module khác.
-- Event listener import event type được sở hữu bởi module khác.
+- Constructor parameters/fields typed with another module's type.
+- Imports of cross-module types in method signatures, return types, or generic arguments.
+- Class inheritance or implementing interfaces from another module.
+- Annotations, configuration, or code directly calling another module.
+- Event listeners importing event types owned by another module.
 
-Không chỉ tìm một lời gọi method trong business logic. Một dependency có thể đã tồn tại chỉ từ khai báo kiểu trong source.
+Do not look solely for method calls inside business logic. A dependency already exists from type declarations alone in the source.
 
-### Bước 4 — Chọn đúng biên API
+### Step 4 — Choose the Right API Boundary
 
-Hỏi module đích muốn expose khả năng nào. Nếu `inventory` chỉ cho phép hỏi còn hàng, một port `StockAvailability` là đủ; không expose repository/table reader. Nếu cần nhiều nhóm API, xem `@NamedInterface`. Nếu quan hệ tạo cycle, xem lại ownership và hướng điều phối.
+Ask which capability the target module intends to expose. If `inventory` only exposes stock checking, a `StockAvailability` port suffices; do not expose repositories or table readers. If multiple API groups are needed, consider `@NamedInterface`. If the relationship forms a cycle, revisit ownership and orchestration direction.
 
-### Bước 5 — Kiểm tra allowedDependencies
+### Step 5 — Check allowedDependencies
 
-Xác định module nguồn có `@ApplicationModule(allowedDependencies = …)` không. Một kiểu public nhưng module đích không nằm trong danh sách vẫn có thể bị từ chối. Chỉ cập nhật allowlist sau khi chấp nhận dependency về mặt kiến trúc.
+Check whether the source module has `@ApplicationModule(allowedDependencies = …)`. Even a public type can be rejected if its owning module is not on the allowlist. Only update the allowlist after architecturally accepting the dependency.
 
-### Bước 6 — Chạy lại architecture test
+### Step 6 — Re-run the Architecture Test
 
-`ApplicationModules.verify()` phải pass trên mô hình module sau refactor. Nếu còn vi phạm, đọc danh sách mới và xử lý từng cạnh. Không chỉnh cấu hình để bỏ qua nguyên tắc chỉ vì một assert còn đỏ.
+`ApplicationModules.verify()` must pass on the post-refactoring module model. If violations remain, read the updated list and handle each edge. Do not tweak configuration to bypass rules just because an assertion is still red.
 
-### Bước 7 — Chạy test behavior và integration liên quan
+### Step 7 — Re-run Related Behavior and Integration Tests
 
-Sau khi đổi dependency type, có thể cần cập nhật constructor injection và `@TestConfiguration` của module test. Khi test module đã chạy được, dùng `PublishedEvents` để kiểm tra event. Với giao dịch hoặc database, có thể cần integration test kiểm tra kết quả sau commit.
+After changing dependency types, you may need to update constructor injection and module test `@TestConfiguration`. Once module tests run, use `PublishedEvents` to verify events. For transactions or databases, you may need integration tests checking post-commit outcomes.
 
-### Bước 8 — Ghi lại quyết định trong pull request
+### Step 8 — Record the Decision in the Pull Request
 
-Một ghi chú hữu ích:
+A helpful note:
 
 ```text
 Violation: orders -> inventory.internal.StockTableReader
@@ -667,127 +667,127 @@ Verification: architecture test + orders module behavior test
 Remaining coverage: inventory integration/database test
 ```
 
-Đừng ghi “mọi test đã pass” nếu chưa chạy xác minh thực tế. Phân biệt **đã chỉnh source** với **đã xác nhận bằng build/test**.
+Never write "all tests passed" unless you actually ran verification. Distinguish **edited source** from **verified by build/tests**.
 
-## 11. Những cách sửa sai thường gặp
+## 11. Common Wrong Fixes
 
-### 11.1. Mở rộng ApplicationContext để dập lỗi kiến trúc
+### 11.1. Expanding ApplicationContext to Silence Architecture Errors
 
-`@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` có thể đưa bean từ module khác vào context, nhưng `verify()` không đánh giá bean availability. Nếu import sai internal type vẫn tồn tại, lỗi architecture vẫn còn.
+`@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` can bring beans from other modules into the context, yet `verify()` does not evaluate bean availability. If the invalid internal type import remains, the architecture failure remains.
 
-### 11.2. Đưa mọi class internal lên public package
+### 11.2. Moving Every Internal Class to the Public Package
 
-Đây là cách “làm xanh” boundary bằng cách loại bỏ ranh giới. Nó khiến consumer phụ thuộc entity/repository và tăng chi phí thay đổi implementation. Công khai **contract nhỏ, ổn định**, không công khai toàn bộ lớp lưu trữ.
+This "turns boundaries green" by erasing boundaries. It forces consumers to depend on entities/repositories and raises the cost of changing implementations. Expose **small, stable contracts**, not entire persistence layers.
 
-### 11.3. Tạo named interface cho cả internal package
+### 11.3. Putting @NamedInterface on the Entire Internal Package
 
-`@NamedInterface` là công cụ thiết kế API, không phải công tắc miễn trừ. Nếu expose toàn bộ `inventory.internal` chỉ để verifier pass, module không còn đóng gói implementation hiệu quả.
+`@NamedInterface` is an API design tool, not an exemption toggle. If you expose all of `inventory.internal` just so the verifier passes, the module no longer encapsulates its implementation effectively.
 
-### 11.4. Nới allowedDependencies vô điều kiện
+### 11.4. Loosening allowedDependencies Unconditionally
 
-Nếu team đã chủ động giới hạn `orders` chỉ được phép phụ thuộc `inventory`, thêm mọi module vào allowlist sẽ làm mất kiểm soát coupling. Cần quyết định kiến trúc cụ thể cho từng dependency.
+If the team intentionally constrained `orders` to depend only on `inventory`, adding every module to the allowlist destroys coupling control. Every dependency needs an explicit architectural decision.
 
-### 11.5. Cho rằng dùng event sẽ không có dependency Java
+### 11.5. Assuming Using Events Eliminates Java Dependencies
 
-Nếu listener `inventory` import `orders.OrderPlaced`, static dependency vẫn tồn tại. Event-based communication làm giảm một số dạng coupling runtime nhưng không tự xóa cycle ở đồ thị code.
+If an `inventory` listener imports `orders.OrderPlaced`, a static dependency still exists. Event-based communication reduces certain forms of runtime coupling, yet does not automatically remove cycles in the code graph.
 
-### 11.6. Bỏ architecture test vì ứng dụng chạy ổn
+### 11.6. Deleting the Architecture Test Because the App Runs Fine
 
-Mục tiêu của `ApplicationModules.verify()` là chặn coupling sai **trước khi** nó biến thành lỗi triển khai lớn. Một application context xanh không chứng minh dependency graph hợp lệ.
+The purpose of `ApplicationModules.verify()` is to block invalid coupling **before** it turns into major deployment issues. A green application context does not prove a valid dependency graph.
 
-### 11.7. Nhầm vi phạm kiến trúc với NoSuchBeanDefinitionException
+### 11.7. Confusing Architecture Violations with NoSuchBeanDefinitionException
 
-Missing bean nói Spring không có candidate trong context; architecture violation nói quan hệ giữa module hoặc exposed API sai. Hai lỗi có thể cùng tồn tại sau refactor, nhưng **không sửa bằng một thao tác duy nhất**.
+A missing bean means Spring has no candidate in the context; an architecture violation means module relationships or API exposure rules are broken. Both errors can coexist after refactoring, yet **they cannot be fixed with a single operation**.
 
-## 12. Quality gate CI cho kiến trúc và hành vi
+## 12. CI Quality Gates for Architecture and Behavior
 
-Phạm vi học phần **Spring Modulith Verification & Testing** không chỉ dừng ở verify một lần trên máy lập trình. Quy tắc dependency cần trở thành một quality gate khi thay đổi source.
+The scope of **Spring Modulith Verification & Testing** goes beyond running verify once on a developer's machine. Dependency rules should become a quality gate whenever source code changes.
 
-| Gate | Mục tiêu | Điều kiện cần fail |
+| Gate | Objective | Failure condition |
 | --- | --- | --- |
-| **Module architecture** | `ApplicationModules.of(…).verify()` | Thêm cycle, import internal type hoặc vi phạm allowlist |
-| **Module bootstrap** | `@ApplicationModuleTest` | Thiếu bean do test config, profile hoặc scope |
-| **Event contract** | `PublishedEvents` | Event thiếu/trùng, sai payload hoặc khóa tương quan |
-| **Async/event handling** | `Scenario` và listener test | Consumer không xử lý hoặc hoàn tất sai |
-| **Persistence/integration** | Repository, DB/migration, transaction test | Side effect không commit hoặc schema không hợp lệ |
+| **Module architecture** | `ApplicationModules.of(…).verify()` | Added cycle, internal type import, or allowlist violation |
+| **Module bootstrap** | `@ApplicationModuleTest` | Missing bean due to test config, profile, or scope |
+| **Event contract** | `PublishedEvents` | Missing/duplicate event, wrong payload, or correlation key |
+| **Async/event handling** | `Scenario` and listener tests | Consumer fails to process or completes incorrectly |
+| **Persistence/integration** | Repository, DB/migration, transaction tests | Side effects not committed or invalid schema |
 
-### 12.1. Quy trình CI khuyến nghị
+### 12.1. Recommended CI Workflow
 
-1. Chạy JUnit architecture test sớm để phát hiện dependency sai nhanh.
-2. Chạy module tests độc lập nhằm kiểm tra hành vi của các boundary công khai.
-3. Chạy một số integration tests cho những module phối hợp thực sự, nhất là database và event hậu commit.
-4. Giữ báo cáo test và stack trace có thể truy xuất để biết **quy tắc và cạnh phụ thuộc** gây fail.
-5. Khi refactor package, public API hoặc module ownership, chạy lại architecture gate trước khi merge.
+1. Run JUnit architecture tests early to catch invalid dependencies quickly.
+2. Run isolated module tests to verify behavior across public boundaries.
+3. Run targeted integration tests for modules collaborating directly, especially database and post-commit events.
+4. Keep test reports and stack traces accessible to see the **offending rule and dependency edge**.
+5. Whenever refactoring packages, public APIs, or module ownership, re-run the architecture gate before merging.
 
-### 12.2. Khi architecture test fail trong CI
+### 12.2. When the Architecture Test Fails in CI
 
-Đừng xóa test hoặc bỏ qua exception ngay. Hãy xác định commit vừa thêm:
+Do not delete the test or ignore the exception right away. Check whether the recent commit:
 
-- Import `*.internal.*` từ module khác?
-- Sử dụng một public interface mới nhưng module sở hữu nó không nằm trong `allowedDependencies`?
-- Tạo cạnh ngược qua event listener, repository adapter hoặc configuration?
-- Chuyển class qua package khiến nó thuộc module khác?
-- Mở rộng `@NamedInterface` làm mất ownership API?
+- Imported `*.internal.*` from another module?
+- Used a new public interface whose owning module is absent from `allowedDependencies`?
+- Introduced a reverse edge via an event listener, repository adapter, or configuration?
+- Moved a class into a package belonging to a different module?
+- Broadened `@NamedInterface` in a way that broke API ownership?
 
-Tối thiểu, pull request sửa lỗi phải chỉ rõ **cạnh vi phạm ban đầu** và **dependency graph sau refactor**.
+At minimum, a fix pull request should state the **original violating edge** and the **post-refactoring dependency graph**.
 
-## 13. Bài thực hành
+## 13. Practice Exercises
 
-Thực hiện trên ứng dụng mẫu `orders`, `inventory` và `billing`:
+Perform the following on the `orders`, `inventory`, and `billing` sample application:
 
-1. **Tạo architecture test:** viết `ApplicationModules.of(ShopApplication.class).verify()` trong JUnit, không dùng `@SpringBootTest`.
-2. **Tái hiện phụ thuộc internal:** cho `orders.CheckoutService` import `inventory.internal.StockTableReader`. Dự đoán vì sao Java compile được nhưng verifier phải chặn.
-3. **Đọc violation:** ghi module nguồn/đích, fully qualified kiểu đích và quy tắc exposure bị phá.
-4. **Refactor qua public API:** giới thiệu `inventory.StockAvailability`; giữ `StockTableReader` và adapter trong `inventory.internal`. Chạy lại architecture test.
-5. **Kiểm tra hành vi:** dùng `@ApplicationModuleTest` với một stub `StockAvailability` để khẳng định `OrderPlaced` được publish đúng một lần khi còn hàng.
-6. **Tạo cycle:** thêm một class trong `inventory` import public type của `orders` trong khi `orders` đã phụ thuộc inventory. Phân tích tại sao event listener import event type cũng tạo dependency.
-7. **Phá cycle:** thử đưa logic phối hợp sang module điều phối hoặc đổi ownership/hướng phụ thuộc. Đánh giá lại architecture graph.
-8. **Thử allowedDependencies:** đặt `allowedDependencies = "inventory"` cho `orders`, rồi tạo import public `billing.BillingFacade`. Chọn loại bỏ dependency hoặc cập nhật chính sách với lý do rõ ràng.
-9. **Named interface:** chuyển public port sang `inventory.api`, khai báo `@NamedInterface("availability")` và kiểm tra rule cho phép đúng API đó.
-10. **Phân biệt hai loại fail:** sau khi architecture pass, chạy test `STANDALONE` không có stub để quan sát missing bean; bổ sung stub hoặc mở rộng bootstrap với mục tiêu test rõ ràng.
-11. **Đưa vào CI:** đặt architecture gate trước module behavior tests và mô tả log/bằng chứng cần lưu khi fail.
+1. **Create the architecture test:** write `ApplicationModules.of(ShopApplication.class).verify()` in JUnit without `@SpringBootTest`.
+2. **Reproduce internal dependency:** have `orders.CheckoutService` import `inventory.internal.StockTableReader`. Predict why Java compiles while the verifier must block it.
+3. **Read the violation:** record source/target modules, target fully qualified type, and the broken exposure rule.
+4. **Refactor via public API:** introduce `inventory.StockAvailability`; keep `StockTableReader` and the adapter inside `inventory.internal`. Re-run the architecture test.
+5. **Verify behavior:** use `@ApplicationModuleTest` with a `StockAvailability` stub to assert `OrderPlaced` is published exactly once when in stock.
+6. **Create a cycle:** add a class in `inventory` importing a public type of `orders` while `orders` already depends on inventory. Analyze why an event listener importing an event type also creates a dependency.
+7. **Break the cycle:** try moving coordination logic to an orchestration module or changing ownership/dependency direction. Re-evaluate the architecture graph.
+8. **Test allowedDependencies:** set `allowedDependencies = "inventory"` on `orders`, then add an import of public `billing.BillingFacade`. Choose to remove the dependency or update the policy with clear justification.
+9. **Named interface:** move the public port to `inventory.api`, declare `@NamedInterface("availability")`, and verify rules permitting that exact API.
+10. **Distinguish two failures:** after architecture passes, run a `STANDALONE` test without a stub to observe the missing bean; add a stub or widen bootstrap with a clear test objective.
+11. **Integrate into CI:** place the architecture gate before module behavior tests and describe the logs/evidence to preserve on failure.
 
-**Tiêu chí hoàn thành:** người học có thể chỉ rõ nguyên nhân của từng dependency violation, giữ implementation nội bộ không bị lộ, tránh cycle và không sửa lỗi verify bằng thay đổi bean wiring không liên quan.
+**Completion criteria:** the learner can pinpoint the cause of each dependency violation, keep internal implementations unexposed, prevent cycles, and avoid fixing verify failures with unrelated bean-wiring edits.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** `CheckoutService` import một class `public` trong `inventory.internal`. Vì sao `ApplicationModules.verify()` có thể fail?
+**Question 1.** `CheckoutService` imports a `public` class in `inventory.internal`. Why can `ApplicationModules.verify()` fail?
 
-**Trả lời:** `public` theo Java không đồng nghĩa kiểu đó nằm trong public API của application module `inventory`. Package internal không được expose theo quy tắc module mặc định.
+**Answer:** `public` in Java does not mean that type belongs to the public API of the `inventory` application module. Internal packages are not exposed under default module rules.
 
-**Câu 2.** `ApplicationModules.verify()` pass có bảo đảm `@ApplicationModuleTest` khởi động đủ bean không?
+**Question 2.** Does `ApplicationModules.verify()` passing guarantee `@ApplicationModuleTest` will start all required beans?
 
-**Trả lời:** Không. Verifier kiểm tra quy tắc dependency; bean availability còn phụ thuộc bootstrap mode, Spring configuration, profile và test doubles.
+**Answer:** No. The verifier checks dependency rules; bean availability also depends on bootstrap mode, Spring configuration, profiles, and test doubles.
 
-**Câu 3.** Hai module chỉ import các kiểu public của nhau. Có thể vẫn sai kiến trúc không?
+**Question 3.** Two modules only import each other's public types. Can the architecture still be invalid?
 
-**Trả lời:** Có. Nếu tạo `orders → inventory → orders` thì tồn tại một chu trình module dù từng import riêng lẻ dùng API public.
+**Answer:** Yes. If they form `orders → inventory → orders`, a module cycle exists even though each individual import uses a public API.
 
-**Câu 4.** `orders` được phép phụ thuộc `inventory` nhưng import `inventory.internal.StockTableReader`. Cấu hình allowlist đã đủ chưa?
+**Question 4.** `orders` is allowed to depend on `inventory` yet imports `inventory.internal.StockTableReader`. Is the allowlist configuration sufficient?
 
-**Trả lời:** Chưa. `allowedDependencies` và public API exposure là hai giới hạn khác nhau; dependency vào internal type vẫn có thể bị verifier chặn.
+**Answer:** No. `allowedDependencies` and public API exposure are two separate restrictions; dependencies on internal types can still be blocked by the verifier.
 
-**Câu 5.** Chuyển `StockTableReader` lên package gốc của inventory có phải cách sửa ưu tiên không?
+**Question 5.** Is moving `StockTableReader` to inventory's root package the preferred fix?
 
-**Trả lời:** Thường không. Tốt hơn là expose một contract nhỏ như `StockAvailability`, giữ reader/repository thuộc implementation nội bộ.
+**Answer:** Usually not. It is better to expose a small contract such as `StockAvailability`, keeping readers/repositories inside the internal implementation.
 
-**Câu 6.** Thêm `@EventListener` để inventory nhận `orders.OrderPlaced` có chắc phá được cycle không?
+**Question 6.** Does adding `@EventListener` for `orders` in `inventory` to receive `orders.OrderPlaced` necessarily break a cycle?
 
-**Trả lời:** Không. Listener vẫn import kiểu event của `orders`, tạo static dependency từ inventory về orders; cần kiểm tra lại toàn đồ thị.
+**Answer:** No. The listener still imports `orders`'s event type, creating a static dependency from inventory back to orders; you must inspect the whole graph.
 
-**Câu 7.** Khi nào dùng `@NamedInterface`?
+**Question 7.** When should `@NamedInterface` be used?
 
-**Trả lời:** Khi module muốn công khai có chủ đích một nhóm API ổn định nằm trong package con, không phải để expose toàn bộ internal implementation.
+**Answer:** When a module wants to intentionally expose a stable group of APIs located in a subpackage, not to expose an entire internal implementation.
 
-**Câu 8.** `PublishedEvents` kiểm tra `OrderPlaced` pass. Có thể bỏ `ApplicationModules.verify()` không?
+**Question 8.** `PublishedEvents` checking `OrderPlaced` passes. Can we remove `ApplicationModules.verify()`?
 
-**Trả lời:** Không. Event assertion kiểm tra hành vi runtime; architecture gate bảo vệ hướng phụ thuộc và module boundary. Cần cả hai khi chất lượng module là mục tiêu.
+**Answer:** No. Event assertions verify runtime behavior; the architecture gate protects dependency direction and module boundaries. Both are needed when module quality is the goal.
 
-## Kết luận
+## Conclusion
 
-**Lỗi dependency module trong `ApplicationModules.verify()`** là lỗi ở **thiết kế quan hệ giữa các application module**, không nhất thiết là lỗi khởi động Spring hoặc lỗi nghiệp vụ. Hãy đọc violation theo hướng **module nguồn → kiểu đích → module đích → quy tắc**, phân biệt truy cập package internal, chu trình module và `allowedDependencies`. Sửa bằng public port, named interface có chủ đích, thay đổi hướng phụ thuộc hoặc tách orchestration phù hợp; tránh công khai repository hay mở component scan để che kiến trúc sai. Sau khi verification pass, dùng `@ApplicationModuleTest`, `PublishedEvents`, `Scenario` và database integration tests để bảo vệ hành vi. Đưa các bước này vào CI giúp phát hiện coupling sai và hồi quy ngay khi mã thay đổi.
+**Module dependency errors in `ApplicationModules.verify()`** are flaws in **the dependency design between application modules**, not necessarily Spring startup errors or business logic bugs. Read violations along **source module → target type → target module → rule**, distinguishing internal package access, module cycles, and `allowedDependencies`. Fix them with public ports, intentional named interfaces, reversed dependency directions, or extracted orchestration; avoid exposing repositories or widening component scanning to mask bad architecture. Once verification passes, use `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`, and database integration tests to safeguard behavior. Building these steps into CI helps catch improper coupling and regressions as soon as code changes.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Application Module Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

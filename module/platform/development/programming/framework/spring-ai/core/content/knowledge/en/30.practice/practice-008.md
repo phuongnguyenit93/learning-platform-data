@@ -1,12 +1,12 @@
-# Chuyển đổi giữa mô hình cục bộ và nhà cung cấp từ xa
+# Switching Between a Local Model and a Remote Provider
 
-Trong bài thực hành này, bạn xây dựng một ứng dụng Spring Boot có thể chạy cùng một chức năng chat với hai lựa chọn: mô hình chạy cục bộ bằng Ollama và mô hình hosted qua OpenAI API. Bạn sẽ chuyển đổi bằng Spring profile và cấu hình, giữ nguyên service nghiệp vụ sử dụng `ChatClient`.
+In this hands-on exercise, you will build a Spring Boot application that can run the same chat feature with two options: a model running locally via Ollama and a hosted model via the OpenAI API. You will switch between them using Spring profiles and configuration while keeping the business service using `ChatClient` unchanged.
 
-Sau bài lab, bạn có thể giải thích khác biệt giữa chạy local và remote, cấu hình từng provider, chọn provider khi khởi động ứng dụng, kiểm tra request thực tế và đánh giá trade-off về quyền riêng tư, latency, tài nguyên máy và chi phí. Bài dùng Spring AI 2.1.0; hãy chọn phiên bản Spring Boot tương thích theo bảng tương thích của dự án.
+After this lab, you will be able to explain the differences between running locally and remotely, configure each provider, choose a provider at application startup, test real requests, and evaluate trade-offs around privacy, latency, machine resources, and cost. This exercise uses Spring AI 2.1.0; choose a compatible Spring Boot version according to the project's compatibility matrix.
 
-## 1. Kết quả cần đạt
+## 1. Target Outcome
 
-Ứng dụng có một endpoint `POST /api/chat`. Khi chạy với profile `local`, request được gửi tới Ollama trên máy hoặc mạng nội bộ. Khi chạy với profile `remote`, cùng endpoint gửi request tới OpenAI. Controller và service không cần biết provider đang được chọn.
+The application exposes a `POST /api/chat` endpoint. When running with the `local` profile, requests are sent to Ollama on your machine or internal network. When running with the `remote` profile, the same endpoint sends requests to OpenAI. The controller and service do not need to know which provider is active.
 
 ```mermaid
 flowchart TD
@@ -22,49 +22,49 @@ flowchart TD
     I --> J[JSON response]
 ```
 
-Trong lab, chỉ một chat model được auto-configure trong mỗi lần chạy. Đây là cách chuyển provider ở cấp môi trường/deployment. Nếu ứng dụng cần gọi cả local lẫn remote trong cùng một tiến trình hoặc chọn model theo từng request, xem phần mở rộng ở cuối bài.
+In this lab, only one chat model is auto-configured per run. This is environment/deployment-level provider switching. If your application needs to call both local and remote models in the same process or choose a model per request, see the extension section at the end of the exercise.
 
-## 2. Chuẩn bị môi trường
+## 2. Prepare the Environment
 
-Bạn cần:
+You need:
 
-- JDK và Maven Wrapper của project Spring Boot.
-- Spring AI BOM 2.1.0 cùng Spring Boot version tương thích.
-- Ollama đã cài trên máy để chạy model cục bộ.
-- Một API key OpenAI hợp lệ cho profile remote.
-- Terminal có thể chạy ứng dụng trên cổng `8080`.
+- JDK and Maven Wrapper of your Spring Boot project.
+- Spring AI BOM 2.1.0 with a compatible Spring Boot version.
+- Ollama installed locally to run a local model.
+- A valid OpenAI API key for the remote profile.
+- A terminal capable of running the application on port `8080`.
 
-Kiểm tra Java và Maven Wrapper:
+Check Java and the Maven Wrapper:
 
 ```bash
 java -version
 ./mvnw -version
 ```
 
-Trên Windows PowerShell, dùng `java -version` và `./mvnw.cmd -version`.
+On Windows PowerShell, use `java -version` and `./mvnw.cmd -version`.
 
-### 2.1. Chuẩn bị Ollama
+### 2.1. Prepare Ollama
 
-Cài Ollama từ trang chính thức, khởi động dịch vụ và tải model phù hợp với phần cứng. Ví dụ:
+Install Ollama from the official site, start the service, and pull a model suited to your hardware. For example:
 
 ```bash
 ollama pull llama3.2
 ollama list
 ```
 
-Kiểm tra Ollama đang lắng nghe tại `http://localhost:11434`. Nếu ứng dụng chạy trong Docker container, `localhost` bên trong container là chính container đó; cần dùng hostname của service Ollama hoặc địa chỉ host phù hợp với môi trường.
+Verify Ollama is listening at `http://localhost:11434`. If your application runs inside a Docker container, `localhost` inside the container refers to the container itself; use the Ollama service hostname or appropriate host address for your environment.
 
-Model local cần đủ RAM/VRAM và context window cho prompt. Model lớn hơn có thể cho kết quả tốt hơn ở một số tác vụ nhưng khởi động chậm, dùng nhiều tài nguyên và có thể không chạy được trên máy cấu hình thấp.
+A local model needs sufficient RAM/VRAM and context window for prompts. Larger models may yield better quality on some tasks, but start more slowly, consume more resources, and may not run on low-spec machines.
 
-### 2.2. Chuẩn bị provider từ xa
+### 2.2. Prepare the Remote Provider
 
-Tạo API key trong trang quản trị OpenAI và lưu bằng biến môi trường `OPENAI_API_KEY`. Không commit key vào Git, không ghi key trong `application-remote.yml` và không gửi key từ trình duyệt tới backend như một phần của request chat.
+Create an API key in the OpenAI dashboard and store it in the `OPENAI_API_KEY` environment variable. Do not commit keys to Git, do not write keys in `application-remote.yml`, and do not send keys from the browser to the backend as part of a chat request.
 
-Remote API cần kết nối Internet và có thể tính phí theo usage. Chỉ gửi dữ liệu đã được phép xử lý bởi provider bên ngoài; với dữ liệu nội bộ hoặc dữ liệu cá nhân, áp dụng quy tắc phân loại, giảm thiểu và che thông tin trước khi gửi.
+Remote APIs require Internet connectivity and may incur usage-based charges. Only send data authorized for processing by an external provider; for internal or personal data, apply classification, minimization, and masking rules before sending.
 
-## 3. Thêm dependency cho cả hai provider
+## 3. Add Dependencies for Both Providers
 
-Trong project Maven, import Spring AI BOM và thêm hai starter. BOM quản lý phiên bản module để tránh lệch version giữa các thành phần Spring AI.
+In a Maven project, import the Spring AI BOM and add both starters. The BOM manages module versions to avoid version mismatches across Spring AI components.
 
 ```xml
 <dependencyManagement>
@@ -97,7 +97,7 @@ Trong project Maven, import Spring AI BOM và thêm hai starter. BOM quản lý 
 </dependencies>
 ```
 
-Nếu project đã import Spring AI BOM hoặc có Spring Boot dependency management, không thêm một BOM thứ hai. Chỉ thêm hai starter vào `dependencies` hiện có. Với Gradle, cấu hình tương đương:
+If your project already imports the Spring AI BOM or uses Spring Boot dependency management, do not add a second BOM. Simply add both starters to your existing `dependencies`. For Gradle, the equivalent configuration is:
 
 ```groovy
 dependencies {
@@ -108,15 +108,15 @@ dependencies {
 }
 ```
 
-Hai starter cùng nằm trên classpath, nhưng cấu hình profile sẽ quyết định provider chat nào được bật trong lần chạy hiện tại.
+Both starters sit on the classpath, while profile configuration determines which chat provider is enabled for the current run.
 
-## 4. Cấu hình profile local và remote
+## 4. Configure the Local and Remote Profiles
 
-Tạo ba file cấu hình trong `src/main/resources`.
+Create three configuration files in `src/main/resources`.
 
 ### 4.1. `application.yml`
 
-File chung đặt profile mặc định là `local`:
+The shared file sets the default profile to `local`:
 
 ```yaml
 spring:
@@ -145,7 +145,7 @@ spring:
         pull-model-strategy: never
 ```
 
-`spring.ai.model.chat: ollama` chọn auto-configuration của Ollama. `base-url` trỏ đến server Ollama; `chat.model` là tên model đã tải. `pull-model-strategy: never` yêu cầu bạn chuẩn bị model trước khi khởi động, giúp tránh thời gian tải model bất ngờ khi ứng dụng startup.
+`spring.ai.model.chat: ollama` selects Ollama auto-configuration. `base-url` points to the Ollama server; `chat.model` is the pulled model name. `pull-model-strategy: never` requires preparing the model before startup, avoiding unexpected model download delays when the application starts.
 
 ### 4.3. `application-remote.yml`
 
@@ -160,15 +160,15 @@ spring:
         model: gpt-5-mini
 ```
 
-`spring.ai.model.chat: openai` chọn OpenAI chat auto-configuration. API key được lấy từ biến môi trường. Model ID là cấu hình ví dụ; hãy thay bằng model mà project và tài khoản của bạn được phép sử dụng. Không thêm `temperature` một cách tùy tiện: một số model reasoning không hỗ trợ tham số này.
+`spring.ai.model.chat: openai` selects OpenAI chat auto-configuration. The API key comes from an environment variable. The model ID is an illustrative configuration; replace it with a model your project and account are permitted to use. Do not arbitrarily add `temperature`: some reasoning models do not support this parameter.
 
-Nếu `OPENAI_API_KEY` chưa được đặt, placeholder `${OPENAI_API_KEY}` không thể được phân giải và ứng dụng sẽ báo lỗi cấu hình. Hãy cung cấp secret trước khi khởi động profile `remote`; không thay bằng một key giả để chạy request thật.
+If `OPENAI_API_KEY` is not set, the `${OPENAI_API_KEY}` placeholder cannot be resolved and the application will fail with a configuration error. Provide the secret before starting the `remote` profile; do not substitute a fake key to run real requests.
 
-> Trong Spring AI 2.1, việc bật/tắt chat auto-configuration được điều khiển bằng `spring.ai.model.chat`. Các property `spring.ai.ollama.chat.enabled` và `spring.ai.openai.chat.enabled` đã bị loại bỏ; không dùng chúng trong cấu hình mới.
+> In Spring AI 2.1, enabling/disabling chat auto-configuration is controlled by `spring.ai.model.chat`. The properties `spring.ai.ollama.chat.enabled` and `spring.ai.openai.chat.enabled` have been removed; do not use them in new configurations.
 
-## 5. Viết service chỉ phụ thuộc ChatClient
+## 5. Write a Service That Depends Only on ChatClient
 
-Tạo `ChatClient` từ builder do Spring AI auto-configure cung cấp. Vì mỗi profile chỉ kích hoạt một `ChatModel`, builder sẽ được gắn với model tương ứng.
+Create `ChatClient` from the builder provided by Spring AI auto-configuration. Since each profile activates only one `ChatModel`, the builder is bound to the corresponding model.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -181,13 +181,13 @@ public class ChatConfiguration {
     @Bean
     ChatClient chatClient(ChatClient.Builder builder) {
         return builder
-                .defaultSystem("Bạn là trợ lý kỹ thuật. Trả lời bằng tiếng Việt, rõ ràng và chính xác.")
+                .defaultSystem("You are a technical assistant. Answer in English, clearly and accurately.")
                 .build();
     }
 }
 ```
 
-Service không import `OllamaChatModel`, `OpenAiChatModel` hoặc options class riêng của provider:
+The service does not import `OllamaChatModel`, `OpenAiChatModel`, or provider-specific options classes:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -211,18 +211,18 @@ public class ChatService {
 }
 ```
 
-Đây là điểm chính của bài lab: cùng một lời gọi `chatClient.prompt()` sẽ đi tới model do Spring profile và `spring.ai.model.chat` chọn. Nếu service bắt đầu kiểm tra `if (provider == "ollama")` để dựng prompt riêng, hãy xem lại vì sao khác biệt đó cần nằm ở tầng nghiệp vụ.
+This is the key point of the lab: the same `chatClient.prompt()` call routes to the model selected by the Spring profile and `spring.ai.model.chat`. If the service starts checking `if (provider == "ollama")` to build separate prompts, reconsider why that difference belongs at the business layer.
 
-## 6. Tạo endpoint để thử cả hai chế độ
+## 6. Create an Endpoint to Test Both Modes
 
-Tạo request record:
+Create the request record:
 
 ```java
 public record ChatRequest(String message) {
 }
 ```
 
-Tạo controller:
+Create the controller:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -246,7 +246,7 @@ public class ChatController {
     public ChatReply chat(@RequestBody ChatRequest request) {
         if (request.message() == null || request.message().isBlank()) {
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "message không được để trống");
+                    HttpStatus.BAD_REQUEST, "message must not be blank");
         }
 
         return new ChatReply(chatService.answer(request.message()));
@@ -257,113 +257,113 @@ public class ChatController {
 }
 ```
 
-Endpoint trả cùng một JSON contract dù model đang chạy local hay remote. Trong ứng dụng thật, bổ sung authentication, giới hạn kích thước request, rate limit và validation theo nghiệp vụ.
+The endpoint returns the same JSON contract whether the model runs locally or remotely. In a real application, add authentication, request size limits, rate limiting, and business validation.
 
-## 7. Chạy với model cục bộ
+## 7. Run with the Local Model
 
-Đảm bảo Ollama đang chạy và model đã có trong danh sách:
+Ensure Ollama is running and the model is in the list:
 
 ```bash
 ollama list
 ```
 
-Nếu chưa có `llama3.2`, tải model:
+If `llama3.2` is not present yet, pull the model:
 
 ```bash
 ollama pull llama3.2
 ```
 
-Khởi động ứng dụng với profile local:
+Start the application with the `local` profile:
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 ./mvnw.cmd spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-Gửi request:
+Send a request:
 
 ```bash
 curl -X POST http://localhost:8080/api/chat \
   -H "Content-Type: application/json" \
-  -d '{"message":"Giải thích dependency injection trong Spring Boot bằng một ví dụ ngắn."}'
+  -d '{"message":"Explain dependency injection in Spring Boot with a short example."}'
 ```
 
-Bạn cũng có thể mở một terminal khác và chạy `ollama ps` để xem model nào đang được nạp. Lần gọi đầu tiên có thể chậm hơn vì runtime phải nạp weights vào RAM/VRAM; các request sau có thể nhanh hơn khi model vẫn còn trong bộ nhớ.
+You can also open another terminal and run `ollama ps` to see which model is currently loaded. The first call may be slower because the runtime must load weights into RAM/VRAM; subsequent requests may be faster while the model remains in memory.
 
-## 8. Chạy với provider từ xa
+## 8. Run with the Remote Provider
 
-Đặt API key vào môi trường trước khi khởi động. Ví dụ trên macOS/Linux:
+Set the API key in the environment before starting. Example on macOS/Linux:
 
 ```bash
 export OPENAI_API_KEY="your-api-key"
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=remote
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:OPENAI_API_KEY = "your-api-key"
 ./mvnw.cmd spring-boot:run -Dspring-boot.run.profiles=remote
 ```
 
-Gửi lại đúng request ở bước trước. Controller, service và JSON contract vẫn giữ nguyên. Khác biệt nằm ở profile, model, endpoint và credential.
+Send the exact same request from the previous step. The controller, service, and JSON contract remain unchanged. The difference lies in the profile, model, endpoint, and credentials.
 
-Sau khi hoàn tất, xóa biến môi trường khỏi phiên terminal nếu không cần dùng tiếp:
+When finished, remove the environment variable from the terminal session if no longer needed:
 
 ```powershell
 Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
 ```
 
-Không in giá trị API key ra log hoặc đưa nó vào screenshot, commit hay ticket hỗ trợ.
+Never print API key values to logs or include them in screenshots, commits, or support tickets.
 
-## 9. Chuyển provider mà không sửa code
+## 9. Switch Providers Without Changing Code
 
-Bạn có thể chuyển bằng một trong các cách sau:
+You can switch using any of the following methods:
 
-| Cách chạy | Profile được chọn | Chat model |
+| How You Run | Selected Profile | Chat Model |
 |---|---|---|
-| Không truyền profile, dùng `spring.profiles.default` | `local` | Ollama |
+| No profile passed, uses `spring.profiles.default` | `local` | Ollama |
 | `-Dspring-boot.run.profiles=local` | `local` | Ollama |
 | `-Dspring-boot.run.profiles=remote` | `remote` | OpenAI |
 | `SPRING_PROFILES_ACTIVE=remote` | `remote` | OpenAI |
 
-Profile được xác định khi ứng dụng khởi động. Sau khi đổi profile, cần restart ứng dụng để Spring tạo application context với `ChatModel` tương ứng. Không thay đổi `spring.ai.model.chat` trong một request rồi mong auto-configuration tạo lại bean ngay lập tức.
+The profile is determined at application startup. After changing the profile, you must restart the application so Spring creates the application context with the corresponding `ChatModel`. Do not mutate `spring.ai.model.chat` during a request and expect auto-configuration to recreate beans immediately.
 
-Nếu cấu hình qua môi trường/container, có thể đặt `SPRING_PROFILES_ACTIVE=remote` và `OPENAI_API_KEY` trong secret/environment của deployment. Với môi trường local, dùng `SPRING_PROFILES_ACTIVE=local` và địa chỉ Ollama có thể truy cập từ network namespace của ứng dụng.
+When configuring via environment/containers, you can set `SPRING_PROFILES_ACTIVE=remote` and `OPENAI_API_KEY` in the deployment's secrets/environment. For local environments, use `SPRING_PROFILES_ACTIVE=local` and an Ollama address reachable from the application's network namespace.
 
-## 10. So sánh hai chế độ bằng cùng một bộ prompt
+## 10. Compare Both Modes with the Same Prompt Suite
 
-Chạy cùng một tập prompt ở local và remote, ví dụ:
+Run the same set of prompts locally and remotely, for example:
 
-1. Giải thích một khái niệm Spring bằng 5 câu.
-2. Chuyển một đoạn mô tả thành danh sách JSON gồm `title`, `summary`, `tags`.
-3. Tìm lỗi trong một đoạn Java nhỏ và đề xuất cách sửa.
-4. Trả lời câu hỏi chỉ dựa trên context được cung cấp.
+1. Explain a Spring concept in 5 sentences.
+2. Convert a short description into a JSON list containing `title`, `summary`, and `tags`.
+3. Find a bug in a short Java snippet and propose a fix.
+4. Answer a question based solely on provided context.
 
-Ghi lại các chỉ số sau:
+Record the following metrics:
 
-| Chỉ số | Cách quan sát |
+| Metric | How to Observe |
 |---|---|
-| Time to first response | Thời gian từ lúc gửi request đến khi nhận response đầu tiên |
-| Total latency | Tổng thời gian xử lý request |
-| Output quality | Độ chính xác, đầy đủ, bám sát yêu cầu và khả năng làm theo format |
-| Resource usage local | RAM, VRAM, CPU/GPU và thời gian nạp model |
-| Network dependency | Có cần Internet, latency mạng và khả năng truy cập endpoint |
-| API usage/cost | Token usage và chi phí từ provider từ xa |
-| Privacy boundary | Dữ liệu nào rời khỏi máy/mạng nội bộ |
+| Time to first response | Time from sending the request to receiving the first response |
+| Total latency | Total time to process the request |
+| Output quality | Accuracy, completeness, adherence to requirements, and format compliance |
+| Local resource usage | RAM, VRAM, CPU/GPU, and model loading time |
+| Network dependency | Whether Internet is required, network latency, and endpoint reachability |
+| API usage/cost | Token usage and cost from the remote provider |
+| Privacy boundary | Which data leaves the local machine/internal network |
 
-Không so sánh chất lượng chỉ bằng một câu trả lời. LLM có đầu ra không tất định; hãy dùng nhiều prompt đại diện và rubric đánh giá cố định. Khi so sánh latency, chạy nhiều lượt, phân biệt lần đầu nạp model với các lượt đã warm-up, và ghi rõ model ID cùng cấu hình.
+Do not compare quality based on a single answer. LLMs have non-deterministic output; use multiple representative prompts and a fixed evaluation rubric. When comparing latency, run multiple iterations, distinguish cold-start model loading from warmed-up calls, and record exact model IDs and configurations.
 
-## 11. Kiểm tra model và provider thực sự được chọn
+## 11. Verify Which Model and Provider Were Actually Selected
 
-Có thể quan sát profile đang hoạt động bằng Spring Boot Actuator hoặc log cấu hình ở startup. Nếu thêm Actuator, chỉ expose endpoint cần thiết và bảo vệ endpoint quản trị.
+You can observe active profiles using Spring Boot Actuator or startup configuration logs. If adding Actuator, expose only necessary endpoints and secure management endpoints.
 
-Một cách đơn giản trong lab là log profile và provider selector, không log secret:
+A simple lab approach is logging the profile and provider selector without logging secrets:
 
 ```java
 import org.slf4j.Logger;
@@ -395,9 +395,9 @@ public class ProviderStartupInfo {
 }
 ```
 
-Đoạn code xét cả active profile và default profile: khi `local` được dùng qua `spring.profiles.default`, `Environment.getActiveProfiles()` có thể rỗng. Đây là thông tin cấu hình, không phải bằng chứng provider đã xử lý thành công request. Hãy gửi một request smoke test và kiểm tra log/metrics của provider tương ứng. Không log prompt, response hoặc API key chỉ để xác nhận kết nối.
+This code checks both active and default profiles: when `local` is used via `spring.profiles.default`, `Environment.getActiveProfiles()` may be empty. This is configuration information, not proof that the provider has successfully processed requests. Send a smoke test request and check the corresponding provider's logs/metrics. Do not log prompts, responses, or API keys solely to confirm connectivity.
 
-Khi cần so sánh usage, lấy `ChatResponse` thay vì chỉ lấy chuỗi nội dung:
+When comparing usage, retrieve `ChatResponse` instead of only the content string:
 
 ```java
 var response = chatClient.prompt()
@@ -415,11 +415,11 @@ if (usage != null) {
 }
 ```
 
-Usage phụ thuộc khả năng adapter/provider; trường hợp không có dữ liệu phải được ghi nhận là unavailable, không mặc định bằng 0. Với local model, chi phí token API có thể không áp dụng, nhưng vẫn nên đo thời gian và tài nguyên phần cứng.
+Usage availability depends on adapter/provider capabilities; missing data should be recorded as unavailable rather than defaulting to 0. For local models, API token costs may not apply, but latency and hardware resources should still be measured.
 
-## 12. Kiểm thử cấu hình theo profile
+## 12. Test Configuration per Profile
 
-Có thể viết một context test cho mỗi profile để phát hiện lỗi cấu hình hoặc bean không được tạo. Test này không cần gọi model thật:
+You can write a context test for each profile to catch configuration errors or missing beans. These tests do not need to call a real model:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -444,91 +444,91 @@ class LocalProviderContextTest {
 }
 ```
 
-Tạo test tương tự với `@ActiveProfiles("remote")`. Test remote có thể cần khai báo `OPENAI_API_KEY` trong môi trường test hoặc test property. Không đưa key thật vào source code. Context test chỉ xác nhận wiring; nó không chứng minh Ollama đang chạy hoặc API key có quyền gọi model.
+Create a similar test with `@ActiveProfiles("remote")`. The remote test may need `OPENAI_API_KEY` declared in the test environment or test properties. Do not put real keys in source code. Context tests only verify wiring; they do not prove Ollama is running or that the API key has permission to call the model.
 
-Để xác nhận kết nối thật, chạy smoke test tách biệt theo profile và đánh dấu rõ đây là integration test có thể tiêu thụ tài nguyên hoặc phát sinh chi phí:
+To verify real connectivity, run separate smoke tests per profile and clearly mark them as integration tests that may consume resources or incur cost:
 
-- Local: gọi model Ollama đã tải, kiểm tra response không rỗng.
-- Remote: gọi model hosted bằng key của môi trường CI được cấp quyền, giới hạn output ngắn và theo dõi usage.
-- Failure path: tắt Ollama hoặc dùng endpoint/key không hợp lệ trong môi trường test riêng để kiểm tra thông báo lỗi.
+- Local: call the pulled Ollama model and verify a non-empty response.
+- Remote: call the hosted model using an authorized CI environment key, keep output short, and monitor usage.
+- Failure path: stop Ollama or use an invalid endpoint/key in a dedicated test environment to verify error reporting.
 
-## 13. Xử lý các lỗi thường gặp
+## 13. Troubleshoot Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 |---|---|---|
-| Không tìm thấy model Ollama | Model chưa được pull hoặc tên trong YAML sai | Chạy `ollama list`, `ollama pull` và đối chiếu chính xác model ID |
-| Connection refused tới `localhost:11434` | Ollama chưa chạy hoặc app ở container khác network | Khởi động Ollama và sửa base URL theo network topology |
-| Remote trả 401/403 | API key sai, hết hiệu lực hoặc thiếu quyền | Kiểm tra secret và project permissions; không fallback sang local để che lỗi auth |
-| Remote trả 429 | Vượt rate limit/quota | Giảm concurrency, kiểm tra quota và retry theo `Retry-After` nếu có |
-| Startup báo không resolve được `ChatModel` | Không có provider nào được bật hoặc cấu hình `spring.ai.model.chat` sai | Kiểm tra profile active và selector value |
-| Có nhiều `ChatModel` bean gây ambiguity | Nhiều auto-configuration cùng hoạt động hoặc tự tạo bean không có `@Primary` | Với lab này chỉ bật một provider; nếu cần chạy đồng thời, cấu hình nhiều model rõ ràng |
-| Ứng dụng chạy local dù muốn remote | Profile remote chưa được kích hoạt hoặc biến môi trường sai | Kiểm tra `SPRING_PROFILES_ACTIVE` và startup log |
-| Câu trả lời khác nhau nhiều | Model, tokenizer, prompt handling và sampling khác nhau | Dùng cùng rubric, ghi model ID/options và không kỳ vọng output giống hệt |
-| Local trả lời chậm ở request đầu | Model phải nạp vào RAM/VRAM hoặc máy thiếu tài nguyên | Warm-up, chọn model nhỏ hơn hoặc tăng tài nguyên phù hợp |
-| Remote hoạt động nhưng local không | Provider có capability hoặc behavior khác nhau | Kiểm tra capability model, giới hạn context và option riêng của Ollama |
+| Ollama model not found | Model not pulled yet or wrong name in YAML | Run `ollama list`, `ollama pull`, and match the exact model ID |
+| Connection refused to `localhost:11434` | Ollama not running or app in a container on a different network | Start Ollama and adjust base URL to match network topology |
+| Remote returns 401/403 | Wrong, expired, or unauthorized API key | Check secret and project permissions; do not fall back to local to hide auth errors |
+| Remote returns 429 | Rate limit or quota exceeded | Reduce concurrency, check quota, and retry per `Retry-After` if present |
+| Startup fails to resolve `ChatModel` | No provider enabled or `spring.ai.model.chat` misconfigured | Check active profile and selector value |
+| Multiple `ChatModel` beans cause ambiguity | Multiple auto-configurations active or custom beans lack `@Primary` | For this lab enable only one provider; if running simultaneously, configure multiple models explicitly |
+| App runs local even though remote was intended | Remote profile not activated or wrong environment variable | Check `SPRING_PROFILES_ACTIVE` and startup logs |
+| Answers differ widely | Different models, tokenizers, prompt handling, and sampling | Use the same rubric, record model ID/options, and do not expect identical output |
+| Local responds slowly on first request | Model must load into RAM/VRAM or machine lacks resources | Warm up, pick a smaller model, or scale hardware |
+| Remote works but local does not | Providers differ in capabilities or behavior | Check model capabilities, context limits, and Ollama-specific options |
 
-## 14. Bài tập mở rộng
+## 14. Extension Exercises
 
-### Bài tập A — Chuyển profile bằng biến môi trường
+### Exercise A — Switch Profiles via Environment Variable
 
-1. Chạy local mà không truyền profile, xác nhận `local` là default.
-2. Chạy remote bằng `SPRING_PROFILES_ACTIVE=remote`.
-3. Giữ nguyên request và so sánh kết quả.
-4. Ghi lại model ID, latency và usage cho mỗi lượt.
+1. Run local without passing a profile, confirming `local` is the default.
+2. Run remote using `SPRING_PROFILES_ACTIVE=remote`.
+3. Keep the request identical and compare results.
+4. Record the model ID, latency, and usage for each run.
 
-**Tiêu chí hoàn thành:** cùng endpoint chạy được với cả hai provider; không thay đổi controller/service khi chuyển profile.
+**Completion criteria:** the same endpoint works with both providers; no controller/service changes when switching profiles.
 
-### Bài tập B — Thêm lựa chọn model vào cấu hình
+### Exercise B — Add Model Selection to Configuration
 
-Thay tên model local trong `application-local.yml` bằng một model Ollama khác đã pull. Thay model remote bằng model ID khác mà tài khoản được phép gọi. Chạy lại cùng bộ prompt và ghi nhận thay đổi về latency, chất lượng và lỗi capability.
+Change the local model name in `application-local.yml` to another pulled Ollama model. Change the remote model to another model ID your account is allowed to call. Re-run the same prompt suite and record changes in latency, quality, and capability errors.
 
-**Tiêu chí hoàn thành:** model được chọn hoàn toàn bằng cấu hình; ứng dụng báo lỗi rõ nếu model không tồn tại hoặc provider không hỗ trợ request.
+**Completion criteria:** models are selected purely via configuration; the application reports clear errors if a model does not exist or the provider does not support the request.
 
-### Bài tập C — Tạo bảng đánh giá
+### Exercise C — Create an Evaluation Table
 
-Lập bảng với tối thiểu 10 prompt đại diện. Chấm từng output theo rubric 1–5 cho tính đúng, đầy đủ, tuân thủ format và bám sát nguồn. Ghi latency và chi phí remote. Tính điểm trung bình và xem các trường hợp local/remote có khác biệt đáng kể.
+Build a table with at least 10 representative prompts. Score each output on a 1–5 rubric for accuracy, completeness, format compliance, and source faithfulness. Record latency and remote cost. Compute average scores and inspect where local and remote differ significantly.
 
-**Tiêu chí hoàn thành:** có dữ liệu lặp lại được để quyết định tác vụ nào phù hợp với local và tác vụ nào cần provider từ xa.
+**Completion criteria:** repeatable data to decide which tasks fit local models and which require a remote provider.
 
-## 15. Khi nào nên chạy local, remote hoặc cả hai?
+## 15. When Should You Run Local, Remote, or Both?
 
-| Tiêu chí | Local với Ollama | Remote provider |
+| Criterion | Local with Ollama | Remote Provider |
 |---|---|---|
-| Dữ liệu nhạy cảm | Có thể giữ trong máy/mạng nội bộ nếu toàn bộ pipeline local | Phải đánh giá dữ liệu được gửi tới provider và điều khoản xử lý |
-| Hạ tầng | Cần RAM/VRAM, lưu model và quản trị runtime | Cần Internet, credential và quota |
-| Khởi động | Có thể tốn thời gian nạp model | Không cần tải weights về ứng dụng |
-| Latency | Phụ thuộc phần cứng, kích thước model và tải local | Phụ thuộc mạng, provider và hàng đợi dịch vụ |
-| Chất lượng | Phụ thuộc model local và tài nguyên máy | Có thể chọn model hosted lớn hơn hoặc chuyên biệt |
-| Chi phí | Hạ tầng và điện năng; không nhất thiết miễn phí | API usage, quota, tier và chi phí dịch vụ |
-| Vận hành | Tự quản lý model, phiên bản, dung lượng và cập nhật | Quản lý key, quota, availability và thay đổi API |
+| Sensitive data | Can stay on local machine/internal network if entire pipeline is local | Must evaluate data sent to provider and processing terms |
+| Infrastructure | Requires RAM/VRAM, model storage, and runtime management | Requires Internet, credentials, and quota |
+| Startup | May take time to load model | No need to download weights into the application |
+| Latency | Depends on hardware, model size, and local load | Depends on network, provider, and service queues |
+| Quality | Depends on local model and machine resources | Can select larger or specialized hosted models |
+| Cost | Infrastructure and electricity; not necessarily free | API usage, quota, tiers, and service fees |
+| Operations | Self-manage models, versions, disk space, and updates | Manage keys, quotas, availability, and API changes |
 
-Local phù hợp khi cần kiểm soát dữ liệu, thử nghiệm offline hoặc chạy tác vụ có thể đáp ứng bằng model vừa phải. Remote phù hợp khi cần model hosted, không muốn vận hành weights hoặc cần năng lực mà phần cứng local chưa đáp ứng. Một hệ thống có thể kết hợp cả hai, nhưng quyết định route phải dựa trên phân loại dữ liệu, capability, chi phí và SLA.
+Local fits when you need data control, offline testing, or tasks adequately served by modest models. Remote fits when you need hosted models, prefer not to operate weights, or need capabilities local hardware cannot support. A system can combine both, but routing decisions must be based on data classification, capabilities, cost, and SLAs.
 
-## 16. Mở rộng: dùng đồng thời local và remote trong một tiến trình
+## 16. Extension: Using Local and Remote Simultaneously in One Process
 
-Profile ở bài lab chọn một provider khi khởi động. Nếu yêu cầu nghiệp vụ cần gọi cả hai trong cùng một JVM, cần khai báo nhiều `ChatModel`/`ChatClient` bean có tên rõ ràng và inject bằng `@Qualifier`. Khi tạo client từ model khác loại, dùng `ChatClientBuilderConfigurer` để giữ các customizer và observability của Spring AI; không tạo builder một cách tùy tiện rồi vô tình bỏ qua cấu hình quan sát.
+Profiles in this lab select one provider at startup. If business requirements demand calling both within the same JVM, declare multiple named `ChatModel`/`ChatClient` beans and inject them with `@Qualifier`. When building clients from different model types, use `ChatClientBuilderConfigurer` to preserve Spring AI customizers and observability; do not build a builder arbitrarily and accidentally bypass observability configuration.
 
-Khi có nhiều `ChatModel` bean, auto-configured `ChatClient.Builder` có thể gặp ambiguity vì không biết model nào là mặc định. Cần chọn `@Primary` hoặc định nghĩa builder/client tường minh. Hãy tham khảo hướng dẫn “Working with Multiple Chat Models” của Spring AI 2.1.0 trước khi chuyển từ mô hình profile đơn-provider sang multi-client.
+When multiple `ChatModel` beans exist, the auto-configured `ChatClient.Builder` may encounter ambiguity because it does not know which model is the default. Choose `@Primary` or define builders/clients explicitly. Refer to the Spring AI 2.1.0 "Working with Multiple Chat Models" guide before migrating from a single-provider profile setup to a multi-client architecture.
 
-Nếu chọn provider theo từng request, không cho người dùng gửi bean name hoặc URL tùy ý. Dùng enum/allowlist do backend quản lý, xác thực quyền truy cập và chỉ route tới model đã cấu hình. Không chuyển dữ liệu nhạy cảm sang remote chỉ vì client yêu cầu.
+If selecting providers per request, do not let users submit arbitrary bean names or URLs. Use a backend-managed enum/allowlist, verify access permissions, and route only to configured models. Never send sensitive data to a remote provider merely because the client requested it.
 
-## 17. Checklist hoàn thành bài lab
+## 17. Lab Completion Checklist
 
-- [ ] Đã thêm Ollama và OpenAI starter dưới cùng Spring AI BOM.
-- [ ] Đã chuẩn bị model local trong Ollama và xác nhận server truy cập được.
-- [ ] Đã lưu OpenAI API key trong biến môi trường/secret.
-- [ ] Đã tạo `application-local.yml` và `application-remote.yml`.
-- [ ] Đã dùng `spring.ai.model.chat` để chọn provider.
-- [ ] Đã tạo một `ChatClient` và service dùng chung cho cả hai profile.
-- [ ] Đã gọi cùng endpoint khi chạy local và remote.
-- [ ] Đã xác nhận active profile/provider trong startup log.
-- [ ] Đã ghi nhận latency, chất lượng, usage và tài nguyên.
-- [ ] Đã kiểm tra lỗi model không tồn tại, kết nối, credential và quota.
-- [ ] Đã không commit hoặc log API key.
-- [ ] Đã đánh giá dữ liệu nào được phép gửi đến provider từ xa.
-- [ ] Đã hiểu rằng đổi profile yêu cầu restart ứng dụng.
+- [ ] Added Ollama and OpenAI starters under the same Spring AI BOM.
+- [ ] Prepared a local model in Ollama and confirmed the server is reachable.
+- [ ] Stored the OpenAI API key in an environment variable/secret.
+- [ ] Created `application-local.yml` and `application-remote.yml`.
+- [ ] Used `spring.ai.model.chat` to select the provider.
+- [ ] Created a shared `ChatClient` and service used by both profiles.
+- [ ] Called the same endpoint while running local and remote.
+- [ ] Confirmed active profile/provider in startup logs.
+- [ ] Recorded latency, quality, usage, and resource consumption.
+- [ ] Tested missing model, connection, credential, and quota errors.
+- [ ] Did not commit or log the API key.
+- [ ] Evaluated which data is permitted to be sent to the remote provider.
+- [ ] Understood that switching profiles requires restarting the application.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Ollama Chat](https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html)
 - [Spring AI 2.1.0 – OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html)
@@ -537,6 +537,6 @@ Nếu chọn provider theo từng request, không cho người dùng gửi bean 
 - [Spring AI 2.1.0 – Project Setup and BOM](https://docs.spring.io/spring-ai/reference/getting-started.html)
 - [Ollama – Download and Model Library](https://ollama.com/)
 
-## Kết luận
+## Conclusion
 
-Bạn đã xây dựng một ứng dụng Spring AI có thể chuyển giữa Ollama cục bộ và OpenAI từ xa bằng Spring profile. `ChatClient` giữ nguyên ở tầng nghiệp vụ, còn `spring.ai.model.chat` cùng các property riêng của provider quyết định model nào được auto-configure khi ứng dụng khởi động. Khi chọn local hay remote, hãy cân nhắc quyền riêng tư, phần cứng, latency, capability và chi phí. Nếu cần dùng đồng thời nhiều model, chuyển sang cấu hình nhiều `ChatModel` và `ChatClient` bean có tên rõ ràng, đồng thời giữ observability và kiểm soát routing ở backend.
+You have built a Spring AI application capable of switching between local Ollama and remote OpenAI using Spring profiles. `ChatClient` stays unchanged in the business layer, while `spring.ai.model.chat` and provider-specific properties determine which model is auto-configured at startup. When choosing between local and remote, weigh privacy, hardware, latency, capabilities, and cost. If you need multiple models concurrently, move to explicitly named `ChatModel` and `ChatClient` beans while keeping observability and routing controls on the backend.

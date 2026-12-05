@@ -1,34 +1,34 @@
-# Rẽ nhánh theo dữ liệu đã nhập bằng hàm next
+# Branching on Entered Data Using the next Function
 
-Một wizard thường có những bước chỉ cần hỏi trong một số trường hợp. Ví dụ, khi tạo hồ sơ khách hàng, người dùng chọn loại khách hàng là cá nhân hoặc doanh nghiệp. Hồ sơ cá nhân cần thông tin ngày sinh; hồ sơ doanh nghiệp cần mã số thuế. Sau hai nhánh, cả hai đều đi đến bước xác nhận chung.
+A wizard often has steps that only need to be asked in certain cases. For example, when creating a customer profile, the user selects whether the customer is an individual or a business. An individual profile requires a date of birth; a business profile requires a tax ID. After the two branches, both proceed to a shared confirmation step.
 
-`ComponentFlow` của Spring Shell 3.x hỗ trợ cách tổ chức này bằng hàm `next`. Mỗi component có thể quyết định component tiếp theo dựa trên dữ liệu vừa nhập. Nhờ vậy, luồng hỏi đáp có thể bỏ qua các bước không liên quan, đi theo nhiều nhánh và hội tụ về một bước dùng chung.
+Spring Shell 3.x's `ComponentFlow` supports this structure using the `next` function. Each component can decide the next component based on the data just entered. As a result, the interactive flow can skip irrelevant steps, follow multiple branches, and converge back onto a shared step.
 
-## 1. Luồng mặc định và luồng có điều kiện
+## 1. Default flow and conditional flow
 
-Nếu không cấu hình `next`, `ComponentFlow` chạy các component theo thứ tự khai báo trong builder. Ví dụ:
+Without configuring `next`, `ComponentFlow` runs components in the order declared in the builder. For example:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone().reset()
         .withStringInput("name")
-            .name("Tên")
+            .name("Name")
             .and()
         .withStringInput("email")
             .name("Email")
             .and()
         .withConfirmationInput("confirm")
-            .name("Xác nhận")
+            .name("Confirm")
             .and()
         .build();
 ~~~
 
-Thứ tự chạy là `name` → `email` → `confirm`. Đây là dạng flow tuyến tính, phù hợp khi mọi người dùng đều phải trả lời cùng một tập câu hỏi.
+The execution order is `name` → `email` → `confirm`. This is a linear flow, suitable when every user must answer the same set of questions.
 
-Khi một component cần quyết định bước kế tiếp, thêm `next(Function<Context, String>)` vào spec:
+When a component needs to decide the next step, add `next(Function<Context, String>)` to the spec:
 
 ~~~java
 .withStringInput("accountType")
-    .name("Loại tài khoản")
+    .name("Account type")
     .next(context -> {
         String value = context.getResultValue();
         return "business".equalsIgnoreCase(value)
@@ -38,44 +38,44 @@ Khi một component cần quyết định bước kế tiếp, thêm `next(Funct
     .and()
 ~~~
 
-Hàm nhận context của component vừa hoàn tất và trả về ID của component tiếp theo. ID đó chính là chuỗi đã truyền vào `withStringInput(id)`, `withPathInput(id)`, `withSingleItemSelector(id)` hoặc phương thức `with...` tương ứng.
+The function receives the context of the component that just completed and returns the ID of the next component. That ID is the string passed into `withStringInput(id)`, `withPathInput(id)`, `withSingleItemSelector(id)`, or the corresponding `with...` method.
 
-## 2. Quy tắc của hàm next
+## 2. Rules of the next function
 
-`next` có cùng ý nghĩa ở các spec của `StringInput`, `PathInput`, `ConfirmationInput`, `SingleItemSelector` và `MultiItemSelector`. Kiểu context của tham số thay đổi theo component, còn giá trị trả về luôn là `String`.
+`next` has the same meaning across the specs of `StringInput`, `PathInput`, `ConfirmationInput`, `SingleItemSelector`, and `MultiItemSelector`. The parameter's context type varies by component, while the return type is always `String`.
 
-| Kết quả của next | Hành vi |
+| Result of next | Behavior |
 |---|---|
-| Trả về ID của component đã khai báo | Flow chuyển đến component có ID đó |
-| Trả về `null` | Flow dừng tại bước hiện tại |
-| Trả về ID không tồn tại | Flow cũng dừng tại bước hiện tại |
-| Không cấu hình `next` | Flow tiếp tục theo thứ tự builder đã khai báo |
+| Returns the ID of a declared component | Flow moves to the component with that ID |
+| Returns `null` | Flow stops at the current step |
+| Returns a non-existent ID | Flow also stops at the current step |
+| No `next` configured | Flow continues in the builder's declared order |
 
-Điểm cần nhớ:
+Points to remember:
 
-- ID phải khớp chính xác với ID dùng trong `with...`.
-- Component đích phải được khai báo trong cùng builder.
-- `next` ghi đè thứ tự tuần tự mặc định cho bước hiện tại.
-- Nếu muốn hai nhánh hội tụ, mỗi component cuối nhánh phải trả về cùng một ID.
-- Không dùng ID sai chính tả để biểu diễn lỗi nghiệp vụ: ID không tồn tại làm flow dừng, không hiển thị một thông báo lỗi tự động.
+- The ID must match the exact ID used in `with...`.
+- The target component must be declared in the same builder.
+- `next` overrides the default sequential order for the current step.
+- If you want two branches to converge, the final component of each branch must return the same ID.
+- Do not use a misspelled ID to represent a business error: a non-existent ID stops the flow without displaying an automatic error message.
 
-## 3. Rẽ nhánh trực tiếp từ SingleItemSelector
+## 3. Branching directly from SingleItemSelector
 
-Khi người dùng chọn một mục từ danh sách, giá trị của mục được chọn có thể chính là ID của nhánh tiếp theo. Đây là cách gọn để tránh phải phân tích chuỗi tự do.
+When the user selects an item from a list, the value of the selected item can directly be the ID of the next branch. This is a clean way to avoid parsing free-form strings.
 
-Ví dụ, map của `selectItems` nhận cặp `tên hiển thị → giá trị item`:
+For example, the map passed to `selectItems` accepts `display name → item value` pairs:
 
 ~~~java
 Map<String, String> routes = new LinkedHashMap<>();
-routes.put("Khách hàng cá nhân", "personalDetails");
-routes.put("Khách hàng doanh nghiệp", "businessDetails");
+routes.put("Individual customer", "personalDetails");
+routes.put("Business customer", "businessDetails");
 ~~~
 
-Trong `next`, đọc item đã chọn qua `getResultItem()`:
+Inside `next`, read the selected item via `getResultItem()`:
 
 ~~~java
 .withSingleItemSelector("customerType")
-    .name("Loại khách hàng")
+    .name("Customer type")
     .selectItems(routes)
     .next(context -> context.getResultItem()
             .map(item -> item.getItem())
@@ -83,13 +83,13 @@ Trong `next`, đọc item đã chọn qua `getResultItem()`:
     .and()
 ~~~
 
-Nếu người dùng chọn “Khách hàng cá nhân”, selector trả item `personalDetails` và flow chuyển đến component có ID đó. Nếu chọn “Khách hàng doanh nghiệp”, flow chuyển đến `businessDetails`.
+If the user selects “Individual customer”, the selector returns item `personalDetails` and the flow moves to the component with that ID. If the user selects “Business customer”, the flow moves to `businessDetails`.
 
-Mẫu này phù hợp khi số nhánh là hữu hạn và mỗi lựa chọn có thể được xác định trước. Tên hiển thị có thể thay đổi theo ngôn ngữ, còn item nên giữ ID ổn định để điều hướng.
+This pattern works well when the number of branches is finite and each option can be predetermined. Display names can vary by language, while the item keeps a stable ID for navigation.
 
-## 4. Ví dụ hoàn chỉnh: hai nhánh và một bước xác nhận chung
+## 4. Complete example: two branches and one shared confirmation step
 
-Ví dụ sau tạo wizard đăng ký khách hàng. Người dùng chọn loại hồ sơ, nhập dữ liệu riêng của nhánh tương ứng rồi đi đến bước xác nhận.
+The following example builds a customer registration wizard. The user selects a profile type, enters branch-specific data, and then proceeds to the confirmation step.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -109,27 +109,27 @@ class CustomerRegistrationFlow {
 
     public void run() {
         Map<String, String> routes = new LinkedHashMap<>();
-        routes.put("Khách hàng cá nhân", "personalDetails");
-        routes.put("Khách hàng doanh nghiệp", "businessDetails");
+        routes.put("Individual customer", "personalDetails");
+        routes.put("Business customer", "businessDetails");
 
         ComponentFlow flow = componentFlowBuilder.clone().reset()
                 .withSingleItemSelector("customerType")
-                    .name("Loại khách hàng")
+                    .name("Customer type")
                     .selectItems(routes)
                     .next(context -> context.getResultItem()
                             .map(item -> item.getItem())
                             .orElse(null))
                     .and()
                 .withStringInput("personalDetails")
-                    .name("Họ tên và ngày sinh")
+                    .name("Full name and date of birth")
                     .next(context -> "review")
                     .and()
                 .withStringInput("businessDetails")
-                    .name("Tên doanh nghiệp và mã số thuế")
+                    .name("Business name and tax ID")
                     .next(context -> "review")
                     .and()
                 .withConfirmationInput("review")
-                    .name("Xác nhận tạo hồ sơ")
+                    .name("Confirm profile creation")
                     .defaultValue(false)
                     .next(context -> null)
                     .and()
@@ -148,17 +148,17 @@ class CustomerRegistrationFlow {
 
         if (Boolean.TRUE.equals(confirmed)) {
             if ("personalDetails".equals(selectedRoute)) {
-                // Lưu hồ sơ cá nhân bằng personalDetails.
+                // Save individual profile using personalDetails.
             }
             else if ("businessDetails".equals(selectedRoute)) {
-                // Lưu hồ sơ doanh nghiệp bằng businessDetails.
+                // Save business profile using businessDetails.
             }
         }
     }
 }
 ~~~
 
-Luồng thực tế:
+Actual flow:
 
 ~~~text
 customerType
@@ -166,18 +166,18 @@ customerType
     └── businessDetails ──┴──> review ──> stop
 ~~~
 
-Giải thích các điểm điều hướng:
+Explanation of navigation points:
 
-1. `customerType` trả về `personalDetails` hoặc `businessDetails` dựa trên item người dùng chọn.
-2. Chỉ component của nhánh được chọn chạy; component còn lại bị bỏ qua.
-3. Cả hai component chi tiết đều trả về `review`, nên hai nhánh hội tụ tại cùng một bước.
-4. `review` trả về `null` sau khi người dùng xác nhận, vì vậy flow kết thúc.
+1. `customerType` returns `personalDetails` or `businessDetails` based on the item the user chose.
+2. Only the selected branch's component runs; the other component is skipped.
+3. Both detail components return `review`, so the two branches converge at the same step.
+4. `review` returns `null` after the user confirms, so the flow ends.
 
-Trong ví dụ, các component được khai báo theo thứ tự `customerType`, `personalDetails`, `businessDetails`, `review`. Nếu bỏ hai hàm `next` ở các bước chi tiết, flow sẽ tiếp tục theo thứ tự builder và có thể chạy cả hai nhánh. Vì vậy, hãy khai báo rõ đích hội tụ ở cuối mỗi nhánh.
+In the example, components are declared in the order `customerType`, `personalDetails`, `businessDetails`, `review`. If you omit the two `next` functions on the detail steps, the flow continues in builder order and could run both branches. Therefore, explicitly declare the convergence target at the end of each branch.
 
-## 5. Rẽ nhánh bằng dữ liệu StringInput
+## 5. Branching with StringInput data
 
-Không phải lúc nào dữ liệu đầu vào cũng đến từ selector. Với `StringInput`, hàm `next` có thể đọc chuỗi người dùng nhập và chọn nhánh bằng điều kiện:
+Input does not always come from a selector. With `StringInput`, `next` can read the string entered by the user and select a branch conditionally:
 
 ~~~java
 private static String routeEnvironment(String value) {
@@ -190,24 +190,24 @@ private static String routeEnvironment(String value) {
     return "invalidEnvironment";
 }
 
-// Trong builder:
+// In builder:
 .withStringInput("environment")
-    .name("Môi trường triển khai (dev/prod)")
+    .name("Deployment environment (dev/prod)")
     .next(context -> routeEnvironment(context.getResultValue()))
     .and()
 ~~~
 
-Các ID `productionSettings`, `developmentSettings` và `invalidEnvironment` phải được khai báo trong cùng builder. Nhánh `invalidEnvironment` nên là bước xử lý lỗi hoặc hủy riêng, ví dụ hiển thị hướng dẫn rồi kết thúc flow. Không trả về một ID chưa khai báo để thay cho thông báo lỗi.
+The IDs `productionSettings`, `developmentSettings`, and `invalidEnvironment` must all be declared in the same builder. The `invalidEnvironment` branch should be a dedicated error-handling or cancellation step, such as showing guidance and ending the flow. Do not return an undeclared ID in place of an error message.
 
-Vì `StringInput` nhận chuỗi tự do, cần xử lý trường hợp ngoài tập giá trị mong đợi. Khi lựa chọn thuộc một tập giá trị cố định, `SingleItemSelector` thường an toàn và dễ dùng hơn chuỗi tự do vì người dùng chỉ có thể chọn các mục đã khai báo.
+Because `StringInput` accepts free-form strings, handle values outside the expected set. When choices belong to a fixed set of values, `SingleItemSelector` is usually safer and easier to use than free-form text because the user can only select declared items.
 
-## 6. Rẽ nhánh theo câu trả lời xác nhận
+## 6. Branching on a confirmation answer
 
-`ConfirmationInput` trả về `Boolean`. Có thể dùng kết quả để quyết định đi tiếp hay chuyển sang nhánh hủy:
+`ConfirmationInput` returns a `Boolean`. You can use the result to decide whether to proceed or go to a cancellation branch:
 
 ~~~java
 .withConfirmationInput("confirmDelete")
-    .name("Bạn có chắc chắn muốn xóa dữ liệu?")
+    .name("Are you sure you want to delete the data?")
     .defaultValue(false)
     .next(context -> Boolean.TRUE.equals(context.getResultValue())
             ? "performDelete"
@@ -215,11 +215,11 @@ Vì `StringInput` nhận chuỗi tự do, cần xử lý trường hợp ngoài 
     .and()
 ~~~
 
-Hãy khai báo hai ID đích `performDelete` và `cancelDelete` bằng các component phù hợp với quy trình của ứng dụng. Giá trị mặc định `false` giúp tránh xác nhận nhầm khi người dùng chỉ nhấn Enter. Sau khi flow kết thúc, đọc kết quả `confirmDelete` rồi mới gọi service xóa nếu giá trị là `true`. Lambda `next` chỉ quyết định điều hướng; không đặt thao tác xóa dữ liệu bên trong hàm này.
+Declare the two target IDs `performDelete` and `cancelDelete` with components suited to your application's workflow. Setting the default value to `false` helps prevent accidental confirmation if the user simply presses Enter. After the flow finishes, read the `confirmDelete` result and only call the delete service if the value is `true`. The `next` lambda only decides navigation; do not place data deletion operations inside this function.
 
-## 7. Lưu và đọc kết quả của các nhánh
+## 7. Storing and reading results across branches
 
-Mỗi component có context riêng. Khi flow kết thúc, `ComponentFlow.run()` trả về `ComponentFlowResult`; gọi `getContext()` để lấy context chung của flow:
+Each component has its own context. When the flow ends, `ComponentFlow.run()` returns `ComponentFlowResult`; call `getContext()` to retrieve the flow's shared context:
 
 ~~~java
 ComponentFlow.ComponentFlowResult result = flow.run();
@@ -232,107 +232,107 @@ Boolean confirmed =
         result.getContext().get("confirm", Boolean.class);
 ~~~
 
-`storeResult` trên các spec mặc định là `true`. Khi bật, kết quả của component được lưu vào context chung theo ID truyền cho `with...`. Có thể tắt lưu cho một component bằng `storeResult(false)` nếu kết quả chỉ được dùng trong hàm `next` hoặc handler và không cần đọc sau khi flow kết thúc.
+`storeResult` on specs defaults to `true`. When enabled, the component's result is saved into the shared context under the ID passed to `with...`. You can disable saving for a component with `storeResult(false)` if the result is only used inside `next` or a handler and does not need to be read after the flow ends.
 
-Ví dụ:
+Example:
 
 ~~~java
 .withStringInput("temporaryCode")
-    .name("Mã xác minh tạm thời")
+    .name("Temporary verification code")
     .storeResult(false)
     .next(context -> "confirmCode")
     .and()
 ~~~
 
-Khi cần đọc kết quả sau flow, giữ `storeResult` bật. Nên dùng `get(id, Type.class)` để đọc theo kiểu rõ ràng và tránh ép kiểu thủ công.
+When you need to read results after the flow, keep `storeResult` enabled. Use `get(id, Type.class)` for type-safe reads and to avoid manual casting.
 
-## 8. Phân biệt next, preHandler và postHandler
+## 8. Distinguishing next, preHandler, and postHandler
 
-Ba API có mục đích khác nhau:
+The three APIs serve different purposes:
 
-| API | Thời điểm | Mục đích |
+| API | Timing | Purpose |
 |---|---|---|
-| `preHandler(...)` | Trước khi component chạy | Chuẩn bị context, giá trị mặc định hoặc thông báo |
-| `postHandler(...)` | Sau khi component chạy | Xử lý kết quả vừa nhập hoặc cập nhật dữ liệu liên quan |
-| `next(...)` | Sau khi component hoàn tất | Chọn ID component tiếp theo hoặc dừng flow |
+| `preHandler(...)` | Before the component runs | Prepare context, default value, or message |
+| `postHandler(...)` | After the component runs | Process the entered result or update related data |
+| `next(...)` | After the component completes | Choose the next component ID or stop the flow |
 
-`preHandler` và `postHandler` không thay thế điều hướng. Nếu chỉ cần ghi log, chuẩn hóa hoặc kiểm tra kết quả, handler phù hợp hơn. Nếu cần bỏ qua một số bước hoặc chuyển sang nhánh khác, dùng `next`.
+`preHandler` and `postHandler` do not replace navigation. If you only need to log, normalize, or inspect results, handlers are more appropriate. If you need to skip steps or jump to another branch, use `next`.
 
-Ví dụ gắn handler và điều hướng:
+Example attaching both a handler and navigation:
 
 ~~~java
 .withStringInput("email")
     .name("Email")
     .postHandler(context -> {
-        // Ghi nhận hoặc chuẩn hóa kết quả sau khi nhập.
+        // Record or normalize the result after input.
     })
     .next(context -> "review")
     .and()
 ~~~
 
-## 9. Dùng clone và reset khi tạo flow
+## 9. Using clone and reset when building flows
 
-Trong ứng dụng Spring, `ComponentFlow.Builder` thường được inject thành bean. Khi tạo một flow mới, nên dùng `clone().reset()` để bắt đầu từ builder sạch:
+In Spring applications, `ComponentFlow.Builder` is usually injected as a bean. When creating a new flow, use `clone().reset()` to start from a clean builder:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withStringInput("name")
-            .name("Tên")
+            .name("Name")
             .and()
         .build();
 ~~~
 
-`clone()` tạo bản sao builder, còn `reset()` xóa các bước đã cấu hình trên bản sao đó. Điều này giúp nhiều lần chạy wizard không vô tình dùng lại các bước của flow trước.
+`clone()` creates a copy of the builder, while `reset()` clears steps configured on that copy. This prevents multiple wizard runs from accidentally reusing steps from an earlier flow.
 
-ID component nên duy nhất trong một flow. Nếu hai component dùng chung ID, kết quả lưu trong context có thể ghi đè nhau và việc điều hướng trở nên khó hiểu.
+Component IDs should be unique within a flow. If two components share the same ID, results stored in the context can overwrite each other and navigation becomes confusing.
 
-## 10. Cách thiết kế nhánh dễ bảo trì
+## 10. Designing maintainable branches
 
-Khi flow có nhiều nhánh, hãy thiết kế như một đồ thị điều hướng:
+When a flow has multiple branches, design it like a navigation graph:
 
-- Mỗi component có một ID rõ ràng, phản ánh dữ liệu hoặc nhiệm vụ của bước đó.
-- Mỗi giá trị trả về từ `next` phải trỏ đến một ID đã khai báo.
-- Đặt các component dùng chung ở cuối các nhánh và cho từng nhánh điều hướng đến đó.
-- Dùng selector cho lựa chọn hữu hạn; dùng string input khi cần dữ liệu tự do.
-- Tạo một nhánh xử lý riêng cho dữ liệu không hợp lệ thay vì trả một ID không tồn tại.
-- Chỉ trả `null` khi muốn kết thúc wizard.
-- Không đặt logic nghiệp vụ lớn bên trong lambda `next`; tách hàm định tuyến thành method riêng khi điều kiện phức tạp.
+- Each component has a clear ID reflecting the step's data or role.
+- Every value returned from `next` must point to a declared ID.
+- Place shared components after the branches and have each branch navigate to them.
+- Use selectors for finite choices; use string inputs when free-form data is needed.
+- Create a dedicated handling branch for invalid data instead of returning a non-existent ID.
+- Return `null` only when you want to end the wizard.
+- Do not place large business logic inside `next` lambdas; extract routing functions into separate methods when conditions become complex.
 
-Với nhiều nhánh lồng nhau, nên vẽ sơ đồ trước khi viết builder. Một flow dễ đọc thường có bước lựa chọn, các nhánh ngắn và một hoặc vài bước hội tụ.
+With multiple nested branches, draw a diagram before writing the builder. A readable flow usually has a selection step, short branches, and one or a few convergence steps.
 
-## 11. Lỗi thường gặp
+## 11. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Flow dừng ngay sau lựa chọn | `next` trả về `null` | Kiểm tra giá trị trả về và nhánh mong muốn |
-| Component kế tiếp không chạy | ID trả về không trùng ID khai báo | So sánh chuỗi trả về với tham số `with...` |
-| Nhánh cá nhân vẫn chạy cả bước doanh nghiệp | Bước chi tiết không khai báo `next` hội tụ | Trả về ID bước chung từ cuối mỗi nhánh |
-| Bước chung không được gọi | Nhánh trả về ID sai hoặc không khai báo | Khai báo component đích và dùng đúng ID |
-| Flow bỏ qua phần xử lý cuối | Một component trả về `null` quá sớm | Chỉ trả `null` tại điểm kết thúc thực sự |
-| Kết quả sau flow là `null` | `storeResult(false)` hoặc ID đọc không đúng | Bật lưu kết quả và dùng đúng ID component |
-| Rẽ nhánh sai khi người dùng nhập chữ hoa/thường | So sánh chuỗi phân biệt hoa thường | Chuẩn hóa chuỗi hoặc dùng `equalsIgnoreCase` |
-| Giá trị nhập tự do tạo ra nhánh không xác định | Không có nhánh mặc định | Kiểm tra dữ liệu và định nghĩa nhánh lỗi |
-| Nhiều flow dùng lẫn cấu hình | Dùng lại builder đã được cấu hình trước | Tạo bản sao bằng `clone().reset()` |
-| Hai component ghi đè kết quả | Trùng ID | Đặt ID duy nhất trong cùng flow |
+| Flow stops immediately after a choice | `next` returns `null` | Check return value and intended branch |
+| Next component does not run | Returned ID does not match declared ID | Compare returned string with `with...` argument |
+| Individual branch also runs business step | Detail step lacks converging `next` | Return the shared step ID from the end of each branch |
+| Shared step is never invoked | Branch returns wrong or undeclared ID | Declare target component and use exact ID |
+| Flow skips final processing | A component returns `null` too early | Return `null` only at the actual endpoint |
+| Result after flow is `null` | `storeResult(false)` or wrong ID read | Enable result storage and use exact component ID |
+| Wrong branch when user types uppercase/lowercase | Case-sensitive string comparison | Normalize string or use `equalsIgnoreCase` |
+| Free-form input produces undefined branch | No default branch | Validate data and define an error branch |
+| Multiple flows mix configurations | Reusing a previously configured builder | Create a copy using `clone().reset()` |
+| Two components overwrite results | Duplicate ID | Use unique IDs within the same flow |
 
-## 12. Kiểm thử luồng rẽ nhánh
+## 12. Testing branching flows
 
-Nên kiểm tra từng đường đi có thể xảy ra, không chỉ chạy thử nhánh mặc định:
+Test every possible path, not just the default branch:
 
-| Dữ liệu đầu vào | Đường đi mong đợi |
+| Input data | Expected path |
 |---|---|
-| Chọn khách hàng cá nhân | `customerType → personalDetails → review` |
-| Chọn khách hàng doanh nghiệp | `customerType → businessDetails → review` |
-| Xác nhận `true` | Tiếp tục nhánh đã xác nhận |
-| Xác nhận `false` | Đi đến nhánh hủy hoặc kết thúc |
-| Giá trị StringInput là `dev` | `developmentSettings` |
-| Giá trị StringInput là `prod` | `productionSettings` |
-| Giá trị không hợp lệ | `invalidEnvironment` |
-| Hàm `next` trả `null` | Flow dừng |
-| Hàm `next` trả ID không tồn tại | Flow dừng; cần sửa ID sai |
+| Select individual customer | `customerType → personalDetails → review` |
+| Select business customer | `customerType → businessDetails → review` |
+| Confirmation `true` | Continue along confirmed branch |
+| Confirmation `false` | Go to cancel branch or stop |
+| StringInput value `dev` | `developmentSettings` |
+| StringInput value `prod` | `productionSettings` |
+| Invalid value | `invalidEnvironment` |
+| `next` returns `null` | Flow stops |
+| `next` returns non-existent ID | Flow stops; fix incorrect ID |
 
-Nếu lambda chứa logic định tuyến, tách phần quyết định thành method thuần để có thể unit test độc lập:
+If a lambda contains routing logic, extract the decision into a pure method so it can be unit tested independently:
 
 ~~~java
 static String routeEnvironment(String value) {
@@ -346,41 +346,41 @@ static String routeEnvironment(String value) {
 }
 ~~~
 
-Sau đó dùng lại method trong `next`:
+Then reuse the method in `next`:
 
 ~~~java
 .next(context -> routeEnvironment(context.getResultValue()))
 ~~~
 
-Unit test cho `routeEnvironment` xác nhận quy tắc định tuyến. Integration test hoặc kiểm thử tương tác trong terminal xác nhận các component thực sự chạy theo đúng thứ tự và kết quả được lưu đúng ID.
+Unit tests for `routeEnvironment` verify routing rules. Integration tests or interactive terminal tests verify that components actually execute in the right order and results are saved under the right IDs.
 
-## 13. Bài tập thực hành
+## 13. Practice exercise
 
-Tạo wizard triển khai ứng dụng với yêu cầu:
+Build an application deployment wizard with these requirements:
 
-1. Chọn môi trường: development, staging hoặc production.
-2. Nếu chọn development, hỏi có bật debug hay không.
-3. Nếu chọn staging, hỏi URL kiểm thử.
-4. Nếu chọn production, hỏi người phê duyệt và yêu cầu xác nhận trước khi tiếp tục.
-5. Cả ba nhánh hội tụ về bước xem lại cấu hình.
-6. Người dùng xác nhận thì đi đến bước hoàn tất; từ chối thì đi đến bước hủy.
+1. Select environment: development, staging, or production.
+2. If development is selected, ask whether to enable debug mode.
+3. If staging is selected, ask for the testing URL.
+4. If production is selected, ask for the approver and require confirmation before continuing.
+5. All three branches converge on a configuration review step.
+6. If the user confirms, proceed to the completion step; if declined, go to the cancellation step.
 
-Gợi ý ID:
+Suggested IDs:
 
-| Component ID | Vai trò |
+| Component ID | Role |
 |---|---|
-| `environment` | Chọn môi trường |
-| `developmentSettings` | Cấu hình development |
-| `stagingSettings` | Cấu hình staging |
-| `productionSettings` | Cấu hình production |
-| `review` | Xem lại cấu hình |
-| `confirm` | Xác nhận triển khai |
-| `completed` | Hoàn tất |
-| `cancelled` | Hủy triển khai |
+| `environment` | Select environment |
+| `developmentSettings` | Configure development |
+| `stagingSettings` | Configure staging |
+| `productionSettings` | Configure production |
+| `review` | Review configuration |
+| `confirm` | Confirm deployment |
+| `completed` | Complete |
+| `cancelled` | Cancel deployment |
 
-Sau khi hoàn thành, kiểm thử cả ba nhánh, trường hợp từ chối xác nhận, kết quả sau flow và tình huống trả về ID không tồn tại.
+After finishing, test all three branches, declining confirmation, results after the flow, and the case of returning a non-existent ID.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 – Flow](https://docs.spring.io/spring-shell/reference/3.4/components/flow/index.html)
 - [Spring Shell 3.4.3 – Flow Components](https://docs.spring.io/spring-shell/reference/3.4/components/ui/)

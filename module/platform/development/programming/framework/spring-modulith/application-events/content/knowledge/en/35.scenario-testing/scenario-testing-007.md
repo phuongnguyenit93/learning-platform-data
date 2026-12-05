@@ -1,75 +1,75 @@
-# Kiểm tra publication
+# Verifying publications
 
-Trong Spring Modulith, một module có thể publish application event để thông báo rằng một thay đổi nghiệp vụ đã xảy ra. Module khác đăng ký listener để phản ứng với event đó. Khi kiểm thử, chỉ xác nhận phương thức producer đã chạy là chưa đủ: cần biết event có được publish đúng lúc, listener phù hợp có nhận được, hành vi của listener có hoàn tất và publication có được theo dõi đúng hay không.
+In Spring Modulith, a module can publish an application event to signal that a business change occurred. Another module registers a listener to react to that event. When testing, merely confirming that the producer method ran is not enough: you need to know whether the event was published at the right time, whether the intended listener received it, whether the listener's behavior completed, and whether the publication was tracked properly.
 
-Spring Modulith cung cấp `Scenario` để viết kiểm thử theo luồng sự kiện: kích hoạt một hành động hoặc publish event, chờ một event tiếp theo hoặc trạng thái ứng dụng thay đổi, rồi xác minh kết quả. Kết hợp `Scenario` với `@ApplicationModuleTest` giúp kiểm thử publication trong module context có phạm vi rõ ràng. Với các bài kiểm thử cần kiểm tra event được phát ra, có thể dùng `PublishedEvents` để truy vấn các event đã được ghi nhận trong test.
+Spring Modulith provides `Scenario` for writing event-flow tests: trigger an action or publish an event, wait for a follow-up event or an application state change, and verify the result. Combining `Scenario` with `@ApplicationModuleTest` tests publications inside a clearly scoped module context. For tests that inspect emitted events, `PublishedEvents` lets you query the events recorded during the test.
 
-Trong phạm vi `SPRING_MODULITH_APPLICATION_EVENTS`, kiểm tra publication còn cần phân biệt publication tới listener nội bộ với externalization tới broker, và phân biệt việc event đã được publish với việc listener đã xử lý thành công. Event Publication Registry theo dõi vòng đời publication của listener; nó không tự chứng minh toàn bộ nghiệp vụ phía consumer đã hoàn tất.
+Within `SPRING_MODULITH_APPLICATION_EVENTS`, verifying publications also requires distinguishing internal listener publications from broker externalization, and distinguishing event publication from successful listener processing. The Event Publication Registry tracks the lifecycle of listener publications; it does not on its own prove that all downstream consumer business logic succeeded.
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this article, you will be able to:
 
-- Xác định publication cần được kiểm tra ở producer, listener hay ranh giới externalization.
-- Dùng `@ApplicationModuleTest` và `Scenario` để kiểm thử luồng event bất đồng bộ.
-- Chờ event tiếp theo hoặc trạng thái thay đổi thay vì dùng sleep cố định.
-- Xác minh event đã publish bằng `PublishedEvents`.
-- Kiểm tra semantics `AFTER_COMMIT` và hành vi khi transaction rollback.
-- Phân biệt event được publish, listener được gọi và publication được đánh dấu hoàn tất.
-- Kiểm thử nhiều listener, event trùng, listener thất bại và phục hồi publication.
-- Xác định phạm vi kiểm thử phù hợp cho Event Publication Registry và broker externalization.
+- Determine whether a publication needs verification at the producer, listener, or externalization boundary.
+- Use `@ApplicationModuleTest` and `Scenario` to test asynchronous event flows.
+- Wait for follow-up events or state changes instead of fixed sleeps.
+- Verify published events with `PublishedEvents`.
+- Test `AFTER_COMMIT` semantics and behavior on transaction rollback.
+- Distinguish event publication, listener invocation, and publication completion marking.
+- Test multiple listeners, duplicate events, listener failures, and publication recovery.
+- Define appropriate test scopes for the Event Publication Registry and broker externalization.
 
-## 1. Publication có nhiều chặng
+## 1. Publications span multiple stages
 
-Một lời gọi `ApplicationEventPublisher.publishEvent(event)` chỉ là điểm bắt đầu của luồng. Tùy cách listener được cấu hình, Spring có thể gọi listener đồng bộ trong luồng publish hoặc chuyển công việc sang xử lý bất đồng bộ. Listener có thể cập nhật database, phát event tiếp theo hoặc gọi một dịch vụ ngoài.
+Calling `ApplicationEventPublisher.publishEvent(event)` is only the start of the flow. Depending on how listeners are configured, Spring may invoke listeners synchronously on the publishing thread or hand work off asynchronously. A listener may update a database, emit a follow-up event, or call an external service.
 
-Một luồng điển hình:
+A typical flow:
 
-1. Producer thay đổi dữ liệu nghiệp vụ và publish event.
-2. Spring phân phối event tới các listener có kiểu tương thích.
-3. Listener thực hiện hành vi thuộc trách nhiệm của module mình.
-4. Listener có thể phát event kết quả để module khác tiếp tục xử lý.
-5. Event Publication Registry ghi nhận publication tới listener và trạng thái hoàn tất của từng publication nếu registry được cấu hình.
-6. Nếu event được externalize, adapter gửi payload tới broker theo cấu hình transport.
+1. The producer mutates business data and publishes an event.
+2. Spring dispatches the event to listeners with compatible types.
+3. Each listener executes the behavior owned by its module.
+4. A listener may emit a resulting event for another module to process next.
+5. The Event Publication Registry records publications to listeners and each publication's completion status if the registry is configured.
+6. If the event is externalized, an adapter sends the payload to the broker according to transport configuration.
 
 ```mermaid
 flowchart TD
-    A[Producer thay đổi nghiệp vụ] --> B[ApplicationEventPublisher]
-    B --> C[Event được publish]
+    A[Producer mutates business data] --> B[ApplicationEventPublisher]
+    B --> C[Event is published]
     C --> D[Listener A]
     C --> E[Listener B]
-    D --> F[Hành vi A hoàn tất]
-    E --> G[Hành vi B hoàn tất]
-    D --> H[Event kết quả nếu có]
+    D --> F[Behavior A completes]
+    E --> G[Behavior B completes]
+    D --> H[Resulting event if any]
     C --> I[Event Publication Registry]
-    H --> J[Listener tiếp theo]
-    C --> K[Externalization nếu được chọn]
+    H --> J[Next listener]
+    C --> K[Externalization if selected]
     K --> L[Broker adapter]
 ```
 
-Các chặng này trả lời những câu hỏi khác nhau. Producer có thể publish event thành công trong khi listener thất bại. Listener A có thể hoàn tất trong khi listener B vẫn đang xử lý. Externalizer có thể gửi message tới broker thành công trong khi consumer bên ngoài chưa nhận hoặc chưa xử lý. Bài kiểm thử cần chọn đúng chặng làm bằng chứng cho kết quả mong muốn.
+These stages answer different questions. A producer can publish an event successfully while a listener fails. Listener A may finish while Listener B is still processing. The externalizer may send a message to the broker successfully before an external consumer receives or handles it. Tests must choose the right stage as evidence for the expected outcome.
 
-## 2. Chọn loại kiểm thử publication
+## 2. Choosing the type of publication test
 
-Không phải mọi test đều cần khởi động toàn bộ ứng dụng. Chọn phạm vi theo câu hỏi:
+Not every test needs to boot the whole application. Choose scope by question:
 
-| Mục tiêu | Cách kiểm thử phù hợp |
+| Goal | Appropriate testing approach |
 |---|---|
-| Producer phát đúng kiểu event và dữ liệu | Unit test hoặc `PublishedEvents` trong module test |
-| Listener thực hiện đúng hành vi sau event | `@ApplicationModuleTest` và `Scenario` |
-| Listener chỉ chạy sau transaction commit | Integration test có transaction thật và `Scenario` |
-| Rollback không kích hoạt listener `AFTER_COMMIT` | Test transaction rollback và xác minh không có side effect |
-| Nhiều module phối hợp qua event | Module integration test với bootstrap mode phù hợp |
-| Publication được theo dõi và phục hồi | Test với Event Publication Registry có persistence |
-| Message được gửi tới broker | Integration test adapter với broker thật hoặc Testcontainers |
+| Producer emits the right event type and payload | Unit test or `PublishedEvents` in a module test |
+| Listener performs the right behavior after an event | `@ApplicationModuleTest` and `Scenario` |
+| Listener runs only after transaction commit | Integration test with real transactions and `Scenario` |
+| Rollback does not trigger `AFTER_COMMIT` listeners | Transaction rollback test asserting no side effects |
+| Multiple modules collaborate via events | Module integration test with appropriate bootstrap mode |
+| Publications are tracked and recovered | Test with a persistent Event Publication Registry |
+| Message is delivered to the broker | Adapter integration test with a real broker or Testcontainers |
 
-Unit test phù hợp để kiểm tra logic tạo event và dữ liệu event. Test dùng Spring context phù hợp để xác minh listener registration, transaction và bất đồng bộ. Broker integration test cần kiểm tra topology, serialization và acknowledgement; mock publisher không chứng minh broker nhận message thực tế.
+Unit tests fit checking event construction logic and payloads. Spring-context tests fit verifying listener registration, transactions, and asynchronous execution. Broker integration tests must verify topology, serialization, and acknowledgements; mocking the publisher does not prove the broker actually received the message.
 
-## 3. Dùng `@ApplicationModuleTest` với `Scenario`
+## 3. Using `@ApplicationModuleTest` with `Scenario`
 
-`@ApplicationModuleTest` bootstrap module đang kiểm thử và các dependency theo bootstrap mode. `Scenario` cung cấp DSL để mô tả một luồng: publish event hoặc kích hoạt hành động, chờ event khác hoặc trạng thái thay đổi, rồi xác minh kết quả.
+`@ApplicationModuleTest` bootstraps the module under test and its dependencies according to the bootstrap mode. `Scenario` provides a DSL to describe a flow: publish an event or trigger an action, wait for another event or state change, and verify the result.
 
-Ví dụ module `orders` publish `OrderCompleted`; listener của module `inventory` phát `InventoryUpdated` sau khi cập nhật projection:
+Example where module `orders` publishes `OrderCompleted`, and a listener in module `inventory` emits `InventoryUpdated` after updating a projection:
 
 ```java
 package com.example.shop.orders;
@@ -101,13 +101,13 @@ class OrderPublicationTests {
 }
 ```
 
-Ví dụ giả định `orders` có thể bootstrap listener cần thiết theo dependency graph và `InventoryUpdated` là event kết quả do listener phát ra. Tên API và kiểu domain là ví dụ; giữ đúng các package và hợp đồng thực tế của ứng dụng. Nếu listener nằm trong module khác, chọn bootstrap mode bao gồm module đó hoặc đặt kiểm thử ở module phù hợp.
+The example assumes `orders` can bootstrap the required listener via the dependency graph and `InventoryUpdated` is the resulting event emitted by that listener. API names and domain types are illustrative; adhere to your application's actual packages and contracts. If the listener lives in another module, pick a bootstrap mode that includes that module or place the test in the appropriate module.
 
-`Scenario` giúp test chờ event bất đồng bộ thay vì giả định listener đã chạy ngay khi `publishEvent` trả về. Việc chờ có timeout làm test thất bại rõ ràng nếu event không đến, đồng thời tránh `Thread.sleep` cố định vốn dễ gây test chập chờn và làm suite chậm.
+`Scenario` lets tests wait for asynchronous events instead of assuming listeners ran as soon as `publishEvent` returned. Bounded waiting fails tests clearly if an event never arrives, while avoiding fixed `Thread.sleep` calls that make suites flaky and slow.
 
-## 4. Kích hoạt hành động thay vì publish event trực tiếp
+## 4. Triggering an action instead of publishing an event directly
 
-Khi muốn kiểm tra hành vi thực tế của producer, hãy để test gọi API công khai của module. API sẽ cập nhật trạng thái nghiệp vụ và publish event như khi ứng dụng chạy thật.
+When you want to verify actual producer behavior, have the test call the module's public API. That API updates business state and publishes events just as in production.
 
 ```java
 @ApplicationModuleTest
@@ -133,13 +133,13 @@ class OrderCompletionScenarioTests {
 }
 ```
 
-`stimulate` phù hợp khi cần kích hoạt một hành động của ứng dụng trước khi chờ event. Nó giúp test bao phủ cả producer lẫn listener trong cùng kịch bản. Dữ liệu fixture phải ở trạng thái hợp lệ và được tạo trong context/database mà test đang sử dụng.
+`stimulate` fits when an application action must run before waiting for an event. It lets a test cover both producer and listener in one scenario. Fixture data must be in a valid state and created in the context/database used by the test.
 
-Nếu chỉ dùng `scenario.publish(event)`, test bắt đầu từ event đã có sẵn và tập trung vào phản ứng của consumer. Nếu dùng `scenario.stimulate(...)`, test bắt đầu từ hành động nghiệp vụ và bao phủ đường đi tới publication. Chọn điểm bắt đầu dựa trên phạm vi cần xác minh, tránh một test quá rộng kiểm tra nhiều trách nhiệm không liên quan.
+Using `scenario.publish(event)` starts from a ready-made event and focuses on consumer reaction. Using `scenario.stimulate(...)` starts from a business action and covers the path up to publication. Choose the starting point based on the scope under verification, avoiding an overly broad test checking unrelated responsibilities.
 
-## 5. Chờ trạng thái thay đổi khi không có event kết quả
+## 5. Waiting for state changes when there is no resulting event
 
-Không phải listener nào cũng phát event tiếp theo. Một listener có thể cập nhật projection, ghi audit hoặc thay đổi trạng thái trong repository. `Scenario` hỗ trợ chờ trạng thái quan sát được thay đổi rồi xác minh giá trị đó.
+Not every listener emits a follow-up event. A listener may update a projection, write an audit log, or change repository state. `Scenario` supports waiting for an observable state to change and then verifying that value.
 
 ```java
 @ApplicationModuleTest
@@ -168,13 +168,13 @@ class OrderProjectionScenarioTests {
 }
 ```
 
-Phép chờ cần quan sát một giá trị có thể thay đổi rõ ràng và có timeout. Tránh supplier trả về một giá trị luôn khác nhau như timestamp hiện tại; nó có thể khiến test kết thúc ngay cả khi listener chưa thực hiện hành vi mong muốn. Tốt nhất là quan sát trạng thái domain hoặc projection cụ thể.
+The wait should observe a value that changes unambiguously and has a timeout. Avoid suppliers returning a constantly changing value such as the current timestamp; that can cause the test to finish even before the listener performs the intended work. Best practice is observing concrete domain or projection state.
 
-Nếu trạng thái ban đầu đã thỏa điều kiện, hãy chuẩn bị fixture sao cho phép chờ thực sự quan sát một chuyển đổi. Nếu không, test có thể pass trước khi listener chạy và không còn chứng minh được publication đã dẫn tới side effect.
+If the initial state already satisfies the condition, adjust the fixture so the wait genuinely observes a transition. Otherwise, the test may pass before the listener runs and fail to prove the publication caused the side effect.
 
-## 6. Xác minh event đã được publish bằng `PublishedEvents`
+## 6. Verifying published events with `PublishedEvents`
 
-Trong một số test, điều cần kiểm tra là producer đã phát đúng event với dữ liệu đúng, không nhất thiết phải chờ consumer xử lý. Spring Modulith cung cấp `PublishedEvents` để truy vấn các event được publish trong phạm vi test.
+In some tests, what needs checking is that the producer emitted the right event with the right data, without necessarily waiting for consumer processing. Spring Modulith provides `PublishedEvents` to query events published within the test scope.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -204,20 +204,20 @@ class OrderEventContractTests {
 }
 ```
 
-`PublishedEvents` tập trung vào event đã được publish trong test. Nó không chứng minh listener bất đồng bộ đã hoàn tất, transaction listener đã commit hay publication trong registry đã được đánh dấu hoàn tất. Nếu cần xác minh các kết quả đó, hãy kết hợp `Scenario`, repository assertion hoặc kiểm thử registry riêng.
+`PublishedEvents` focuses on events published during the test. It does not prove that async listeners finished, that listener transactions committed, or that publications in the registry were marked completed. When those outcomes need verification, combine with `Scenario`, repository assertions, or dedicated registry tests.
 
-Khi kiểm tra số lượng hoặc nội dung event, lọc theo đúng kiểu event và dữ liệu định danh của kịch bản. Nếu test context được tái sử dụng, đảm bảo cơ chế ghi nhận event được cấu hình theo vòng đời test để event từ kịch bản khác không làm sai assertion.
+When asserting event counts or payloads, filter by the exact event type and the scenario's identifying data. If the test context is reused, ensure the event recording mechanism is scoped to the test lifecycle so events from other scenarios do not skew assertions.
 
-## 7. Kiểm tra listener chỉ chạy sau commit
+## 7. Testing that listeners run only after commit
 
-`@ApplicationModuleListener` kết hợp listener bất đồng bộ với semantics transaction-bound, thường xử lý sau khi transaction phát event commit thành công. Điều này ngăn listener hành động dựa trên dữ liệu mà transaction nguồn cuối cùng rollback.
+`@ApplicationModuleListener` combines asynchronous listeners with transaction-bound semantics, typically running after the publishing transaction commits successfully. This prevents listeners from acting on data whose source transaction ultimately rolls back.
 
-Một test cần phân biệt hai trường hợp:
+A test should distinguish two cases:
 
-- Transaction commit: listener được phép chạy và side effect xuất hiện.
-- Transaction rollback: listener `AFTER_COMMIT` không được chạy cho publication đó.
+- Transaction commits: the listener is allowed to run and side effects appear.
+- Transaction rolls back: `AFTER_COMMIT` listeners must not run for that publication.
 
-Ví dụ kiểm tra nhánh commit:
+Example testing the commit branch:
 
 ```java
 @ApplicationModuleTest
@@ -242,15 +242,15 @@ class AfterCommitPublicationTests {
 }
 ```
 
-Ví dụ này giả định `createAndCommit` được gọi qua proxy transaction và transaction đã commit trước khi assertion chờ listener. Nếu test method tự chạy trong transaction chưa commit, listener `AFTER_COMMIT` có thể chưa được kích hoạt khi test đang assert. Cấu hình transaction test phải phản ánh đúng ranh giới commit của ứng dụng.
+This example assumes `createAndCommit` is invoked through a transaction proxy and commits before assertions wait on the listener. If the test method itself runs in an uncommitted transaction, `AFTER_COMMIT` listeners may not have triggered when assertions execute. Test transaction configuration must reflect the application's actual commit boundaries.
 
-Đối với rollback, dùng một service test chuyên dụng thực hiện publish trong transaction rồi chủ động rollback. Sau đó xác minh side effect của listener không xuất hiện. Đừng chỉ gọi `publishEvent` ngoài transaction rồi kết luận về semantics `AFTER_COMMIT`; khi không có transaction đang hoạt động, hành vi có thể khác với trường hợp cần kiểm tra.
+For rollback, use a dedicated test service that publishes inside a transaction and explicitly rolls back. Then verify the listener's side effects do not appear. Do not simply call `publishEvent` outside a transaction and draw conclusions about `AFTER_COMMIT` semantics; without an active transaction, behavior can differ from the case under test.
 
-## 8. Kiểm tra nhiều listener nhận cùng một event
+## 8. Testing multiple listeners receiving the same event
 
-Một event có thể được nhiều module quan tâm. Mỗi listener có publication và kết quả xử lý riêng. Test nên xác minh từng trách nhiệm thay vì chỉ kiểm tra một side effect đại diện.
+A single event may interest multiple modules. Each listener has its own publication and processing outcome. Tests should verify each responsibility rather than checking just one representative side effect.
 
-Ví dụ `OrderConfirmed` được module inventory dùng để giữ chỗ và module notifications dùng để tạo thông báo:
+For example, `OrderConfirmed` is used by the inventory module to reserve stock and by the notifications module to create a notification:
 
 ```java
 @ApplicationModuleTest(
@@ -286,47 +286,47 @@ class OrderFanOutScenarioTests {
 }
 ```
 
-`FanOutState` là record test do ứng dụng định nghĩa. Test cần bootstrap các module listener thực sự tham gia; `ALL_DEPENDENCIES` chỉ phù hợp nếu các module đó nằm trong dependency closure của module đang kiểm thử. Nếu không, hãy chia thành test theo module hoặc thiết kế test context rõ ràng thay vì ép một module phụ thuộc vào các module không liên quan.
+`FanOutState` is an application-defined test record. The test must bootstrap the participating listener modules; `ALL_DEPENDENCIES` is only appropriate if those modules lie in the dependency closure of the module under test. Otherwise, split into per-module tests or design a clear test context rather than forcing a module to depend on unrelated modules.
 
-Không giả định thứ tự hoàn tất giữa các listener độc lập. Nếu nghiệp vụ yêu cầu một listener chỉ chạy sau khi listener khác hoàn tất, hãy biểu diễn quan hệ đó bằng event kết quả hoặc process manager, rồi kiểm thử thứ tự theo hợp đồng đó.
+Do not assume a completion order among independent listeners. If business rules require one listener to run only after another finishes, model that relationship via a resulting event or process manager and test the ordering against that contract.
 
-## 9. Kiểm tra listener thất bại và publication chưa hoàn tất
+## 9. Testing listener failures and incomplete publications
 
-Với Event Publication Registry có persistence, publication tới listener được ghi nhận và chỉ được đánh dấu hoàn tất khi listener hoàn tất theo semantics cấu hình. Nếu listener ném exception và lỗi không được xử lý thành công bên trong listener, publication có thể vẫn ở trạng thái incomplete để được phục hồi.
+With a persistent Event Publication Registry, publications to listeners are recorded and only marked completed when the listener finishes according to the configured semantics. If a listener throws an exception that is not handled inside the listener, the publication can remain incomplete for recovery.
 
-Một kiểm thử failure nên xác minh:
+A failure test should verify:
 
-1. Event đã được publish và publication được tạo cho listener cần kiểm tra.
-2. Listener thực sự được gọi và thất bại theo kịch bản.
-3. Publication không bị đánh dấu hoàn tất một cách sai lệch.
-4. Sau khi nguyên nhân lỗi được loại bỏ, resubmit có thể chạy lại listener.
-5. Tác động nghiệp vụ không bị lặp nếu lần chạy đầu đã tạo một side effect trước khi thất bại.
+1. The event was published and a publication was created for the listener under test.
+2. The listener was actually invoked and failed according to the scenario.
+3. The publication is not falsely marked completed.
+4. Once the root cause is removed, resubmission can re-run the listener.
+5. Business effects are not duplicated if the first attempt created a partial side effect before failing.
 
-Không nên chỉ kiểm tra exception được log rồi coi test đã chứng minh registry hoạt động. Cần cấu hình registry với kho lưu trữ phù hợp và quan sát trạng thái publication qua API hoặc repository công khai được phiên bản Spring Modulith cung cấp. Tránh phụ thuộc trực tiếp vào tên bảng hoặc schema nội bộ của implementation nếu không phải hợp đồng được công bố.
+Do not merely check that an exception was logged and treat that as proof the registry works. Configure the registry with an appropriate store and observe publication state through public APIs or repositories provided by your Spring Modulith version. Avoid coupling directly to internal table names or implementation schemas unless they are part of a published contract.
 
-`IncompleteEventPublications` cung cấp khả năng tìm và resubmit publication chưa hoàn tất. Trong test phục hồi, nên kiểm tra hành vi end-to-end: listener thất bại, publication còn incomplete, sau đó resubmit và listener hoàn tất. Đặt giới hạn chờ và dùng một test store cô lập để tránh publication từ test khác làm nhiễu kết quả.
+`IncompleteEventPublications` provides capabilities to find and resubmit incomplete publications. In recovery tests, verify end-to-end behavior: the listener fails, the publication remains incomplete, then resubmission runs and the listener completes. Use bounded waits and an isolated test store so publications from other tests do not interfere.
 
-Nếu listener bắt exception và trả về bình thường, registry có thể xem listener đã hoàn tất. Đây có thể là hành vi đúng khi listener đã lưu lỗi vào một nơi xử lý cuối có chủ đích; nhưng nếu muốn publication được retry, exception cần được truyền ra ngoài theo chính sách.
+If a listener catches an exception and returns normally, the registry may treat the listener as completed. This can be the right behavior when the listener intentionally persisted the failure to a dead-letter handler; however, if the publication should be retried, the exception must propagate according to policy.
 
-## 10. Phân biệt event publication với externalization
+## 10. Distinguishing event publication from externalization
 
-Một event có thể được publish nội bộ và đồng thời được chọn để externalize. Kiểm thử publication nội bộ xác minh event và listener trong application context; kiểm thử externalization xác minh payload được map và gửi qua adapter.
+An event can be published internally while simultaneously being selected for externalization. Testing internal publication verifies events and listeners in the application context; testing externalization verifies payloads are mapped and sent through an adapter.
 
-| Điều cần xác minh | Bằng chứng kiểm thử |
+| What to verify | Test evidence |
 |---|---|
-| Producer phát đúng application event | `PublishedEvents` hoặc `Scenario.publish/stimulate` |
-| Listener nội bộ được kích hoạt | Side effect hoặc event kết quả qua `Scenario` |
-| Listener chỉ chạy sau commit | Transaction integration test |
-| Publication được theo dõi | Event Publication Registry với persistence |
-| Externalizer gửi đúng payload | Adapter test và broker integration test |
-| Broker nhận message | Broker confirm/consume từ broker test |
-| Consumer bên ngoài xử lý xong | Acknowledgement hoặc trạng thái nghiệp vụ từ consumer |
+| Producer emits the right application event | `PublishedEvents` or `Scenario.publish/stimulate` |
+| Internal listener is triggered | Side effects or resulting events via `Scenario` |
+| Listener runs only after commit | Transaction integration test |
+| Publication is tracked | Persistent Event Publication Registry |
+| Externalizer sends the right payload | Adapter test and broker integration test |
+| Broker receives message | Broker confirm/consume in broker tests |
+| External consumer completes processing | Acknowledgement or business state from consumer |
 
-Mock `KafkaTemplate`, `RabbitTemplate` hoặc một transport publisher có thể xác minh adapter gọi đúng API với target và payload dự kiến. Nó không chứng minh broker đã lưu message, routing key đã khớp binding hoặc consumer đã xử lý. Khi các yếu tố đó thuộc phạm vi yêu cầu, dùng broker thật hoặc Testcontainers.
+Mocking `KafkaTemplate`, `RabbitTemplate`, or a transport publisher can verify the adapter calls the expected API with the right target and payload. It does not prove the broker stored the message, the routing key matched a binding, or the consumer processed it. When those factors are in scope, use a real broker or Testcontainers.
 
-## 11. Kiểm tra event không được publish
+## 11. Testing events that must not be published
 
-Một số quy tắc yêu cầu producer không phát event khi điều kiện nghiệp vụ chưa thỏa, ví dụ đơn hàng bị từ chối trước khi xác nhận. Test nên kiểm tra cả trạng thái nghiệp vụ và absence của event liên quan.
+Some rules require a producer not to emit an event when business preconditions are not met, such as an order rejected prior to confirmation. Tests should check both business state and the absence of the related event.
 
 ```java
 @ApplicationModuleTest
@@ -344,11 +344,11 @@ class RejectedOrderPublicationTests {
 }
 ```
 
-Ví dụ giả định `reject` không publish `OrderConfirmed` và `PublishedEvents` chỉ ghi nhận event trong phạm vi test hiện tại. Với listener bất đồng bộ hoặc event có thể đến trễ, không dùng một khoảng chờ ngắn rồi kết luận chắc chắn rằng event sẽ không bao giờ xuất hiện. Kiểm tra absence phù hợp nhất ở ranh giới producer đồng bộ; để kiểm tra không có side effect async, cần trạng thái cuối, cửa sổ quan sát có giới hạn và hợp đồng rõ ràng.
+This example assumes `reject` does not publish `OrderConfirmed` and `PublishedEvents` records events only within the current test scope. With asynchronous listeners or potentially delayed events, do not use a brief wait and conclude with certainty that an event will never appear. Absence checks work best at synchronous producer boundaries; verifying the absence of async side effects requires final state, a bounded observation window, and an explicit contract.
 
-## 12. Kiểm tra event trùng và idempotency
+## 12. Testing duplicate events and idempotency
 
-Event có thể được giao lại khi listener thất bại, publication được resubmit hoặc broker redeliver message. Test nên publish cùng event ID nhiều lần và xác minh listener không tạo tác động nghiệp vụ trùng.
+Events can be redelivered when a listener fails, a publication is resubmitted, or a broker redelivers a message. Tests should publish the same event ID multiple times and verify that the listener does not duplicate business effects.
 
 ```java
 @ApplicationModuleTest
@@ -382,63 +382,63 @@ class DuplicatePublicationTests {
 }
 ```
 
-Test cần bảo đảm hai lần publish thực sự được xử lý và listener dùng event ID làm idempotency key có unique constraint hoặc cơ chế tương đương. Chỉ assert số reservation sau lần đầu chưa chứng minh lần hai đã chạy; nếu cần, xác minh thêm bộ đếm invocation hoặc dấu vết deduplication.
+The test must ensure both publications are actually processed and the listener uses the event ID as an idempotency key backed by a unique constraint or equivalent mechanism. Simply asserting the reservation count after the first delivery does not prove the second delivery ran; if needed, also verify an invocation counter or deduplication record.
 
-## 13. Dùng fixture và context cô lập
+## 13. Using isolated fixtures and contexts
 
-Publication test có thể bị ảnh hưởng bởi event từ test khác nếu chia sẻ context, database hoặc event recorder không được reset phù hợp. Mỗi test nên tạo event ID và business ID riêng, đồng thời dọn dữ liệu hoặc dùng transaction fixture phù hợp.
+Publication tests can be affected by events from other tests if contexts, databases, or event recorders are shared without proper resets. Each test should create its own event IDs and business IDs, and clean up data or use suitable transaction fixtures.
 
-Các nguyên tắc:
+Guidelines:
 
-- Dùng định danh duy nhất cho event và aggregate trong từng kịch bản.
-- Không phụ thuộc thứ tự chạy test.
-- Tránh dùng singleton mutable làm event recorder dùng chung giữa các test.
-- Đặt timeout rõ ràng cho event bất đồng bộ.
-- Chỉ dùng bootstrap mode cần thiết để giảm bean và listener ngoài phạm vi.
-- Nếu cần kiểm tra registry, dùng database/store dành riêng cho test.
-- Đảm bảo test không để publication incomplete tồn tại rồi làm nhiễu test sau.
+- Use unique identifiers for events and aggregates in each scenario.
+- Never depend on test execution order.
+- Avoid mutable singletons acting as shared event recorders across tests.
+- Set explicit timeouts for asynchronous events.
+- Use only the bootstrap mode required, minimizing out-of-scope beans and listeners.
+- When testing the registry, use a test-dedicated database/store.
+- Ensure tests do not leave incomplete publications behind to pollute subsequent tests.
 
-Với `@ApplicationModuleTest`, lựa chọn `STANDALONE`, `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES` ảnh hưởng module nào được bootstrap. Test producer có thể chỉ cần module sở hữu event; test listener cần module chứa listener; test fan-out cần các module tham gia. Phạm vi context phải phản ánh dependency graph thực tế.
+With `@ApplicationModuleTest`, choosing `STANDALONE`, `DIRECT_DEPENDENCIES`, or `ALL_DEPENDENCIES` controls which modules are bootstrapped. Producer tests may only need the module owning the event; listener tests need the module containing the listener; fan-out tests need the participating modules. Context scope should mirror the actual dependency graph.
 
-## 14. Những lỗi thường gặp
+## 14. Common pitfalls
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ assert producer method không lỗi | Không chứng minh event đã được publish | Dùng `PublishedEvents` hoặc `Scenario` |
-| Assert ngay sau khi publish async | Listener có thể chưa chạy | Chờ event hoặc state change bằng `Scenario` |
-| Dùng `Thread.sleep` cố định | Test chậm và dễ flaky | Dùng Awaitility hoặc Scenario timeout |
-| Nhầm event đã publish với listener hoàn tất | Kết luận sai về nghiệp vụ | Assert side effect hoặc event kết quả |
-| Nhầm registry completion với consumer ngoài đã xử lý | Bỏ sót lỗi ở broker/consumer | Kiểm thử từng chặng riêng |
-| Kiểm tra rollback mà không có transaction thật | Không chứng minh `AFTER_COMMIT` | Dùng transaction test có commit/rollback xác định |
-| Không cấu hình registry persistence trong test | Không kiểm tra được phục hồi sau restart | Dùng registry store phù hợp và test integration |
-| Listener nuốt exception trong failure test | Publication có thể được đánh dấu hoàn tất | Xác định rõ kết quả xử lý cuối hoặc để exception truyền ra |
-| Test nhiều module không đúng dependency graph | Context thiếu bean hoặc phụ thuộc sai | Chọn bootstrap mode và vị trí test phù hợp |
-| Không kiểm tra idempotency khi resubmit | Retry tạo side effect trùng | Publish lại cùng event ID và assert một tác động |
+| Asserting only that producer method didn't error | Does not prove the event was published | Use `PublishedEvents` or `Scenario` |
+| Asserting immediately after async publish | Listener may not have run yet | Wait for event or state change with `Scenario` |
+| Using fixed `Thread.sleep` | Slow and flaky tests | Use Awaitility or Scenario timeouts |
+| Confusing event published with listener completed | Wrong conclusions about business state | Assert side effects or resulting events |
+| Confusing registry completion with external consumer finished | Misses broker/consumer failures | Test each stage independently |
+| Testing rollback without real transactions | Does not prove `AFTER_COMMIT` | Use transaction tests with explicit commit/rollback |
+| Omitting registry persistence in failure tests | Cannot verify recovery after restart | Use a real registry store and integration tests |
+| Listener swallowing exceptions in failure tests | Publication may be marked completed | Define terminal error handling explicitly or let exceptions propagate |
+| Testing multiple modules without matching dependency graph | Missing beans or wrong dependencies in context | Pick appropriate bootstrap mode and test package |
+| Failing to test idempotency on resubmission | Retries create duplicate side effects | Republish the same event ID and assert a single effect |
 
-## 15. Quy trình kiểm tra publication
+## 15. Publication verification workflow
 
 ```mermaid
 flowchart TD
-    A[Xác định publication cần kiểm tra] --> B{Kiểm tra producer hay listener?}
-    B -->|Producer| C[Stimulate hành động hoặc gọi publish]
-    B -->|Listener| D[Publish event trong Scenario]
-    C --> E[Kiểm tra event bằng PublishedEvents]
-    D --> F[Chờ event kết quả hoặc state change]
-    E --> G{Có cần kiểm tra transaction?}
+    A[Identify publication to verify] --> B{Testing producer or listener?}
+    B -->|Producer| C[Stimulate action or call publish]
+    B -->|Listener| D[Publish event in Scenario]
+    C --> E[Verify event with PublishedEvents]
+    D --> F[Wait for resulting event or state change]
+    E --> G{Need transaction checks?}
     F --> G
-    G -->|Có| H[Kiểm thử commit và rollback]
-    G -->|Không| I[Kiểm tra side effect]
-    H --> J{Có lỗi và phục hồi?}
+    G -->|Yes| H[Test commit and rollback]
+    G -->|No| I[Verify side effects]
+    H --> J{Failures and recovery?}
     I --> J
-    J -->|Có| K[Kiểm tra registry incomplete/resubmit và idempotency]
-    J -->|Không| L[Hoàn tất assertion]
+    J -->|Yes| K[Verify incomplete registry, resubmit, and idempotency]
+    J -->|No| L[Complete assertions]
     K --> L
-    L --> M[Nếu externalize, kiểm thử adapter/broker riêng]
+    L --> M[If externalized, test adapter/broker separately]
 ```
 
-Kiểm tra publication cần xác định chính xác bằng chứng cho từng chặng: event đã được phát, listener đã phản ứng, transaction đã commit, publication đã hoàn tất hoặc message đã tới broker. Dùng `Scenario` để kiểm thử luồng bất đồng bộ, `PublishedEvents` để xác minh event được phát, Event Publication Registry để kiểm tra publication chưa hoàn tất và phục hồi, rồi dùng broker integration test khi cần xác minh externalization. Cách phân tách này giúp test chỉ kết luận những gì nó thực sự quan sát được.
+Verifying publications requires identifying the exact evidence for each stage: the event was emitted, the listener reacted, the transaction committed, the publication completed, or the message reached the broker. Use `Scenario` to test asynchronous flows, `PublishedEvents` to verify emitted events, the Event Publication Registry to test incomplete publications and recovery, and broker integration tests when verifying externalization. This separation ensures tests conclude only what they genuinely observe.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

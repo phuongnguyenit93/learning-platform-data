@@ -1,80 +1,80 @@
-# Nén nội dung có điều kiện mà giữ nguyên dữ kiện cần thiết
+# Conditional Content Compression While Preserving Essential Facts
 
-Sau khi truy xuất, một ứng dụng Retrieval-Augmented Generation (RAG) có thể nhận nhiều đoạn tài liệu dài, trùng lặp hoặc chỉ liên quan một phần tới câu hỏi. Đưa toàn bộ nội dung đó vào prompt làm tăng token, độ trễ và chi phí; cắt văn bản theo số ký tự lại có thể xóa mất điều kiện, ngoại lệ, con số hoặc câu giải thích quan trọng. Bước nén cần giảm phần dư thừa trong khi vẫn giữ đủ bằng chứng để mô hình trả lời chính xác và ứng dụng dẫn nguồn được.
+After retrieval, a Retrieval-Augmented Generation (RAG) application may receive many long, repetitive, or only partially relevant document passages. Passing all that content into the prompt increases tokens, latency, and cost; cutting text by character count can strip away conditions, exceptions, numbers, or critical explanations. Compression must reduce redundancy while retaining enough evidence for the model to answer accurately and for the application to cite sources.
 
-Trong Spring AI, `DocumentPostProcessor` là điểm mở rộng dành cho xử lý tài liệu sau retrieval. Một processor có thể sắp xếp lại, loại tài liệu không liên quan, khử trùng lặp hoặc nén nội dung của từng `Document` trước khi chuyển sang bước tạo prompt. Spring AI cung cấp abstraction và điểm tích hợp; quy tắc nén phù hợp với miền dữ liệu thường do ứng dụng triển khai hoặc chọn từ một integration tương thích.
+In Spring AI, `DocumentPostProcessor` is the extension point for post-retrieval document processing. A processor can reorder, drop irrelevant documents, deduplicate, or compress the content of each `Document` before passing to prompt construction. Spring AI provides the abstraction and integration point; domain-appropriate compression rules are usually implemented by the application or chosen from a compatible integration.
 
-Nén có điều kiện nghĩa là chỉ rút gọn khi tập context vượt ngân sách hoặc chứa phần dư thừa đủ lớn. Nếu các đoạn đã ngắn và mang bằng chứng cần thiết, giữ nguyên chúng sẽ an toàn và tiết kiệm hơn so với gọi thêm model để tóm tắt.
+Conditional compression means shrinking content only when the context set exceeds budget or contains substantial redundancy. If passages are already short and carry the needed evidence, keeping them intact is safer and cheaper than calling an additional model to summarize.
 
-## 1. Vì sao cần nén nội dung sau retrieval?
+## 1. Why Compress Content After Retrieval?
 
-Giả sử vector store trả về 8 chunk, mỗi chunk khoảng 700 token. Tổng context có thể vượt 5.000 token trước khi thêm system prompt, lịch sử hội thoại và câu hỏi. Trong số đó có thể có:
+Suppose the vector store returns 8 chunks of roughly 700 tokens each. Total context can exceed 5,000 tokens before adding the system prompt, conversation history, and question. Among them there may be:
 
-- Các đoạn lặp lại cùng một định nghĩa hoặc điều khoản.
-- Phần giới thiệu chung không giúp trả lời câu hỏi cụ thể.
-- Nội dung liên quan đến chủ đề nhưng không chứa câu trả lời.
-- Một đoạn dài chỉ có một hoặc hai câu chứa dữ kiện cần thiết.
-- Header, footer hoặc nội dung dẫn nhập đã xuất hiện ở nhiều chunk.
+- Passages repeating the same definition or clause.
+- General introductions that do not help answer the specific question.
+- Content related to the topic that does not contain the answer.
+- A long passage where only one or two sentences hold the needed facts.
+- Headers, footers, or lead-ins appearing across multiple chunks.
 
-Nén tốt giúp giảm số token đầu vào, giữ các dữ kiện liên quan ở vị trí dễ đọc và hạn chế hiện tượng thông tin quan trọng bị chìm trong một context dài. Tuy nhiên, nén quá mạnh có thể làm mất quan hệ giữa các dữ kiện hoặc khiến câu trả lời không còn được nguồn hỗ trợ.
+Good compression lowers input token count, places relevant facts in readable positions, and limits important information getting buried in a long context. However, overly aggressive compression can sever relationships between facts or leave the answer unsupported by the source.
 
-Ví dụ, tài liệu nguồn viết:
+For example, the source document states:
 
-> Sau khi bộ phận Nhân sự xác nhận ngày nghỉ việc, quản trị viên phải vô hiệu hóa quyền đăng nhập của nhân viên trong vòng 4 giờ làm việc. Nếu tài khoản thuộc diện legal hold, chỉ khóa khả năng đăng nhập; dữ liệu và nhật ký phải được giữ nguyên cho đến khi bộ phận Pháp chế có quyết định tiếp theo.
+> After HR confirms the employee's termination date, the administrator must disable the employee's login access within 4 business hours. If the account is under a legal hold, only lock login access; data and logs must be preserved until Legal issues a further decision.
 
-Nếu nén thành “Vô hiệu hóa tài khoản trong 4 giờ”, nội dung đã mất mốc bắt đầu tính thời gian, ngoại lệ legal hold và yêu cầu bảo toàn dữ liệu. Một câu trả lời dựa trên bản nén đó có thể sai trong trường hợp ngoại lệ.
+If compressed to "Disable account within 4 hours", the content loses the start trigger, the legal-hold exception, and the data-preservation requirement. An answer based on that compressed version could be wrong for exception cases.
 
-## 2. Phân biệt nén tài liệu với các bước tinh lọc khác
+## 2. Distinguishing Document Compression from Other Refinement Steps
 
-Các bước post-retrieval thường được kết hợp nhưng có mục tiêu khác nhau:
+Post-retrieval steps are often combined but serve distinct goals:
 
-| Kỹ thuật | Thay đổi | Mục tiêu |
+| Technique | Changes | Goal |
 |---|---|---|
-| Reranking | Thay đổi thứ tự tài liệu | Đưa bằng chứng phù hợp lên trước |
-| Filtering | Loại toàn bộ tài liệu không đạt điều kiện | Bỏ kết quả sai phạm vi hoặc không hữu ích |
-| Deduplication | Gộp hoặc loại bản sao | Tránh lặp lại cùng một bằng chứng |
-| Compression | Rút gọn nội dung bên trong tài liệu | Giữ phần cần thiết với ít token hơn |
-| Truncation | Cắt phần cuối hoặc giới hạn độ dài cơ học | Chặn kích thước đầu vào; có nguy cơ cắt mất dữ kiện |
+| Reranking | Changes document order | Bring relevant evidence to the front |
+| Filtering | Drops whole documents failing criteria | Remove out-of-scope or unhelpful results |
+| Deduplication | Merges or removes copies | Avoid repeating the same evidence |
+| Compression | Condenses content inside a document | Keep essential parts in fewer tokens |
+| Truncation | Cuts trailing text or enforces mechanical length caps | Cap input size; risks cutting off facts |
 
-Nén không thay thế reranking. Một tài liệu có thể rất liên quan nhưng dài, do đó cần nén; tài liệu khác có thể ngắn nhưng không liên quan, do đó nên loại bỏ. Cũng không nên coi việc cắt 2.000 ký tự đầu tiên là nén có hiểu biết về câu hỏi.
+Compression does not replace reranking. A document may be highly relevant yet long, hence needing compression; another document may be short yet irrelevant, hence needing removal. Nor should taking the first 2,000 characters be mistaken for query-aware compression.
 
-### Nén query và nén document là hai việc khác nhau
+### Query Compression and Document Compression Are Different Tasks
 
-Spring AI có `CompressionQueryTransformer` để rút gọn lịch sử hội thoại cùng câu hỏi tiếp nối thành một query độc lập phục vụ retrieval. Thành phần đó xử lý **câu hỏi và lịch sử trước retrieval**. Chủ đề của bài này là nén **các Document đã truy xuất sau retrieval**, thường được triển khai qua `DocumentPostProcessor`.
+Spring AI has `CompressionQueryTransformer` to condense conversation history and a follow-up question into a standalone query for retrieval. That component processes **the question and history before retrieval**. The topic of this lesson is compressing **retrieved `Document` objects after retrieval**, typically implemented via `DocumentPostProcessor`.
 
-## 3. Vị trí của nén trong pipeline Spring AI
+## 3. Position of Compression in the Spring AI Pipeline
 
-`DocumentPostProcessor` thuộc giai đoạn Post-Retrieval. Nó nhận query và danh sách `Document`, rồi trả về danh sách tài liệu đã được xử lý. `RetrievalAugmentationAdvisor` có thể gọi một hoặc nhiều post-processor trước khi chuyển context sang query augmenter.
+`DocumentPostProcessor` belongs to the Post-Retrieval stage. It receives the query and the list of `Document` objects, then returns the processed list of documents. `RetrievalAugmentationAdvisor` can invoke one or more post-processors before passing context to the query augmenter.
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi] --> B[Query transformation]
+    A[Question] --> B[Query transformation]
     B --> C[DocumentRetriever]
     D[(Vector store / Search engine)] --> C
-    C --> E[Danh sách Document ứng viên]
-    E --> F[Rerank và filter]
+    C --> E[Candidate Document list]
+    E --> F[Rerank and filter]
     F --> G[Deduplicate]
-    G --> H{Context vượt ngân sách?}
-    H -->|Không| I[Giữ nội dung gốc]
-    H -->|Có| J[Conditional DocumentPostProcessor]
-    J --> K[Kiểm tra dữ kiện và nguồn]
+    G --> H{Context exceeds budget?}
+    H -->|No| I[Keep original content]
+    H -->|Yes| J[Conditional DocumentPostProcessor]
+    J --> K[Verify facts and sources]
     K --> L[ContextualQueryAugmenter]
     I --> L
     L --> M[Chat model]
-    M --> N[Câu trả lời và citations]
+    M --> N[Answer and citations]
 ```
 
-Thứ tự thực tế cần được lựa chọn theo dữ liệu. Một pipeline thường lọc và rerank trước, khử trùng lặp, sau đó mới nén các tài liệu còn lại. Nén trước khi loại tài liệu không liên quan sẽ tốn chi phí cho nội dung không bao giờ được dùng.
+The practical order should be chosen based on your data. A pipeline typically filters and reranks first, deduplicates, and only then compresses the remaining documents. Compressing before removing irrelevant documents wastes cost on content that is never used.
 
-## 4. DocumentPostProcessor trong Spring AI
+## 4. DocumentPostProcessor in Spring AI
 
-Interface nằm trong package:
+The interface lives in package:
 
 ```java
 org.springframework.ai.rag.postretrieval.document
 ```
 
-`DocumentPostProcessor` mở rộng `BiFunction<Query, List<Document>, List<Document>>` và có phương thức `process(...)`. Đầu vào là query cùng danh sách tài liệu đã truy xuất; đầu ra là danh sách tài liệu sau xử lý.
+`DocumentPostProcessor` extends `BiFunction<Query, List<Document>, List<Document>>` and has the `process(...)` method. Input is the query plus the list of retrieved documents; output is the list of processed documents.
 
 ```java
 public interface DocumentPostProcessor
@@ -84,112 +84,112 @@ public interface DocumentPostProcessor
 }
 ```
 
-Một processor có thể chỉ thay đổi nội dung text, giữ nguyên thứ tự và metadata; hoặc có thể lọc và sắp xếp lại danh sách. Với nén, nên bảo toàn `Document.id`, metadata nguồn và locator. Các trường như `sourceId`, `sourceVersion`, `chunkId`, `pageNumber`, `pageStart`, `pageEnd` hoặc `sourceUri` rất quan trọng để ánh xạ nội dung đã nén về bằng chứng gốc.
+A processor may modify only text content while keeping order and metadata intact, or it may filter and reorder the list. With compression, preserve `Document.id`, source metadata, and locators. Fields such as `sourceId`, `sourceVersion`, `chunkId`, `pageNumber`, `pageStart`, `pageEnd`, or `sourceUri` are vital for mapping compressed content back to original evidence.
 
-Spring AI mô tả `DocumentPostProcessor` là nơi có thể rerank, loại tài liệu không liên quan/trùng lặp hoặc compress nội dung để giảm nhiễu và dư thừa. API không áp đặt một thuật toán nén duy nhất. Nhóm phát triển cần chọn cách nén, kiểm tra kết quả và đo tác động tới chất lượng RAG.
+Spring AI describes `DocumentPostProcessor` as the place to rerank, remove irrelevant/duplicate documents, or compress content to reduce noise and redundancy. The API does not mandate a single compression algorithm. The development team must choose a compression approach, verify results, and measure the impact on RAG quality.
 
-## 5. Khi nào nên nén và khi nào nên giữ nguyên?
+## 5. When to Compress and When to Keep Intact?
 
-Không nên gọi compressor cho mọi request. Hãy đặt điều kiện dựa trên ngân sách token và chất lượng retrieval.
+Do not invoke a compressor on every request. Set conditions based on token budget and retrieval quality.
 
-| Điều kiện | Hành động phù hợp |
+| Condition | Appropriate action |
 |---|---|
-| Tổng context thấp hơn ngân sách, ít trùng lặp | Giữ nguyên tài liệu |
-| Một vài tài liệu dài hơn ngưỡng | Nén các tài liệu dài, giữ nguyên tài liệu ngắn |
-| Nhiều chunk lặp cùng một quy định | Deduplicate trước, sau đó đánh giá có cần nén không |
-| Tài liệu chứa bảng, công thức, mã hoặc số liệu | Ưu tiên trích xuất cấu trúc có kiểm soát; tránh tóm tắt tự do |
-| Tài liệu mâu thuẫn hoặc thuộc nhiều phiên bản | Giữ riêng từng nguồn/phiên bản, không gộp thành một kết luận |
-| Không xác định được bằng chứng nào liên quan | Rerank hoặc filter trước khi nén |
-| Compressor lỗi hoặc kết quả không qua kiểm tra | Giữ bản gốc hoặc đánh dấu lỗi theo chính sách |
+| Total context below budget, little duplication | Keep documents intact |
+| A few documents exceed threshold | Compress long documents, keep short ones intact |
+| Multiple chunks repeat the same rule | Deduplicate first, then assess whether compression is needed |
+| Document contains tables, formulas, code, or numbers | Prefer controlled structural extraction; avoid free-form summarization |
+| Documents conflict or belong to multiple versions | Keep each source/version separate; do not merge into one conclusion |
+| Unclear which evidence is relevant | Rerank or filter before compressing |
+| Compressor fails or output fails verification | Keep the original or flag error per policy |
 
-Có thể dùng hai ngưỡng: `maxContextTokens` cho tổng context và `maxDocumentTokens` cho từng document. Khi tổng context vượt ngưỡng, processor chỉ nén những tài liệu dài hoặc chứa nhiều câu không liên quan. Ngưỡng cần đo theo tokenizer của chat model đang dùng; số ký tự không tương đương chính xác với số token.
+Two thresholds can be used: `maxContextTokens` for total context and `maxDocumentTokens` per document. When total context exceeds the threshold, the processor compresses only long documents or those containing many irrelevant sentences. Thresholds should be measured using the active chat model's tokenizer; character count does not correspond directly to token count.
 
-## 6. Những dữ kiện phải được bảo toàn
+## 6. Facts That Must Be Preserved
 
-Nén cần giữ những chi tiết có thể làm thay đổi ý nghĩa hoặc kết luận. Trước khi chọn câu hay đoạn, hãy xác định các nhóm dữ kiện sau:
+Compression must keep details that can alter meaning or conclusions. Before selecting sentences or passages, identify these fact groups:
 
-- **Chủ thể:** ai thực hiện, ai phê duyệt, đối tượng hoặc hệ thống nào được nói đến.
-- **Hành động và trạng thái:** phải làm gì, được phép, bị cấm, đã hoàn thành hay đang chờ.
-- **Con số và đơn vị:** số lượng, tỷ lệ, thời hạn, tiền tệ, dung lượng và đơn vị đo.
-- **Thời điểm và điều kiện bắt đầu:** trước/sau sự kiện nào, từ thời điểm nào, trong ngày làm việc hay ngày theo lịch.
-- **Phạm vi:** áp dụng cho nhóm người dùng, hệ thống, môi trường hoặc phiên bản nào.
-- **Phủ định và mức độ bắt buộc:** không, chỉ, phải, có thể, tối thiểu, tối đa.
-- **Ngoại lệ và điều kiện rẽ nhánh:** trừ khi, nếu, trong trường hợp, ngoại lệ được phê duyệt.
-- **Quan hệ nhân quả và trình tự:** bước nào xảy ra trước, kết quả nào phụ thuộc vào điều kiện nào.
-- **Attribution:** dữ kiện do tài liệu, người phê duyệt hoặc nguồn nào xác nhận.
-- **Nguồn gốc:** ID tài liệu, phiên bản, trang, đoạn hoặc locator cần để dẫn nguồn.
+- **Subjects:** who acts, who approves, which entity or system is referenced.
+- **Actions and states:** what must be done, what is allowed, prohibited, completed, or pending.
+- **Numbers and units:** quantities, percentages, deadlines, currencies, capacities, and measurement units.
+- **Timing and start conditions:** before/after which event, starting from what time, business days vs. calendar days.
+- **Scope:** which user groups, systems, environments, or versions apply.
+- **Negations and obligation levels:** not, only, must, may, minimum, maximum.
+- **Exceptions and branching conditions:** unless, if, in the event that, approved exceptions.
+- **Causality and sequence:** which step occurs first, which outcome depends on which condition.
+- **Attribution:** which document, approver, or source confirms the fact.
+- **Provenance:** document ID, version, page, passage, or locator needed for citation.
 
-Những từ nhỏ như “không”, “chỉ”, “trừ khi” hoặc “sau khi” có thể làm thay đổi hoàn toàn kết luận. Nén dựa trên độ tương đồng ngữ nghĩa nhưng bỏ các từ này có thể tạo ra một câu văn trôi chảy mà sai nội dung.
+Small words like "not", "only", "unless", or "after" can completely invert a conclusion. Semantic-similarity compression that drops these words can produce fluent text with false content.
 
-### Ví dụ về bảo toàn ngoại lệ
+### Example of Preserving Exceptions
 
-| Bản nguồn | Bản nén không đạt | Bản nén giữ dữ kiện |
+| Source text | Inadequate compression | Fact-preserving compression |
 |---|---|---|
-| Sau khi HR xác nhận ngày nghỉ việc, vô hiệu hóa đăng nhập trong 4 giờ làm việc. Nếu có legal hold, chỉ khóa đăng nhập và giữ dữ liệu. | Vô hiệu hóa tài khoản trong 4 giờ. | Sau xác nhận nghỉ việc của HR, khóa đăng nhập trong 4 giờ làm việc. Nếu có legal hold, chỉ khóa đăng nhập và giữ dữ liệu. |
-| Chỉ quản trị viên được phê duyệt quyền production; yêu cầu khẩn cấp vẫn phải có phê duyệt bổ sung trong 24 giờ. | Quản trị viên phê duyệt quyền production. | Chỉ quản trị viên được phê duyệt quyền production; yêu cầu khẩn cấp phải có phê duyệt bổ sung trong 24 giờ. |
+| After HR confirms the termination date, disable login within 4 business hours. If under a legal hold, only lock login and preserve data. | Disable account within 4 hours. | After HR termination confirmation, lock login within 4 business hours. If under a legal hold, only lock login and preserve data. |
+| Only administrators may approve production access; emergency requests still require supplemental approval within 24 hours. | Administrators approve production access. | Only administrators may approve production access; emergency requests require supplemental approval within 24 hours. |
 
-## 7. Chọn chiến lược nén
+## 7. Choosing a Compression Strategy
 
-### 7.1. Extractive compression
+### 7.1. Extractive Compression
 
-Extractive compression chọn các câu hoặc đoạn nguyên văn từ tài liệu gốc. Cách này thường an toàn hơn khi cần giữ số liệu, điều khoản, mã định danh và citations, vì nội dung được đưa vào prompt vẫn là trích đoạn nguồn.
+Extractive compression selects verbatim sentences or passages from the original document. This approach is generally safer when preserving numbers, clauses, identifiers, and citations, because prompt content remains excerpts from the source.
 
-Quy trình:
+Workflow:
 
-1. Chia tài liệu thành câu hoặc block có ID ổn định.
-2. Đánh giá mức liên quan của từng câu với query.
-3. Chọn các câu chứa bằng chứng và điều kiện cần thiết.
-4. Giữ thứ tự nguồn để không đảo lộn trình tự hoặc quan hệ nhân quả.
-5. Kiểm tra các câu được chọn thực sự là đoạn con của văn bản gốc.
-6. Giữ ID và metadata nguồn để citations vẫn truy ngược được.
+1. Split the document into sentences or blocks with stable IDs.
+2. Score each sentence's relevance to the query.
+3. Select sentences containing necessary evidence and conditions.
+4. Preserve source order so sequence or causality is not scrambled.
+5. Verify that selected sentences are genuine substrings of the source text.
+6. Preserve source IDs and metadata so citations remain traceable.
 
-Nếu dùng LLM để chọn câu, nên yêu cầu model trả về ID câu thay vì viết lại toàn bộ nội dung. Ứng dụng tự lấy câu nguyên văn từ bản gốc theo ID. Điều này giảm nguy cơ model thay đổi số liệu hoặc thêm thông tin.
+If using an LLM to select sentences, ask the model to return sentence IDs rather than rewriting all content. The application extracts verbatim sentences from the original by ID. This lowers the risk of the model altering figures or adding claims.
 
-### 7.2. Abstractive compression
+### 7.2. Abstractive Compression
 
-Abstractive compression viết lại nhiều câu thành một bản tóm tắt ngắn. Cách này có thể làm nội dung dễ đọc hơn và loại bỏ lặp từ, nhưng có nguy cơ:
+Abstractive compression rewrites multiple sentences into a short summary. This can make content more readable and remove repetition, but carries risks:
 
-- Gộp hai điều kiện vốn áp dụng cho các nhóm khác nhau.
-- Bỏ mất ngoại lệ hoặc điều kiện phủ định.
-- Thay đổi con số, đơn vị, ngày hoặc thuật ngữ.
-- Tạo câu kết luận không được nguồn khẳng định.
-- Làm citations không còn trỏ tới một câu nguyên văn.
+- Merging two conditions that originally applied to different groups.
+- Dropping exceptions or negations.
+- Altering numbers, units, dates, or terminology.
+- Introducing conclusions not asserted by the source.
+- Breaking citations so they no longer point to a verbatim sentence.
 
-Nếu dùng abstractive compression, cần giữ cả bản tóm tắt và evidence snippets nguyên văn đi kèm. Bản tóm tắt hỗ trợ mô hình đọc nhanh; evidence snippets là cơ sở để xác minh và dẫn nguồn. Không dùng một câu paraphrase làm bằng chứng nguyên văn.
+If using abstractive compression, retain both the summary and accompanying verbatim evidence snippets. The summary aids fast reading by the model; evidence snippets serve as the basis for verification and citation. Never treat a paraphrased sentence as verbatim evidence.
 
-### 7.3. Hybrid compression
+### 7.3. Hybrid Compression
 
-Hybrid compression chọn câu nguyên văn trước, sau đó có thể thêm một dòng tóm tắt ngắn được gắn nhãn rõ. Ví dụ:
+Hybrid compression selects verbatim sentences first, then may prepend a clearly labeled short summary line. For example:
 
 ```text
-Tóm tắt hỗ trợ đọc: Quyền đăng nhập phải bị khóa trong 4 giờ sau xác nhận nghỉ việc.
+Reading aid summary: Login access must be locked within 4 hours after termination confirmation.
 
-Bằng chứng nguyên văn:
-"Sau khi bộ phận Nhân sự xác nhận ngày nghỉ việc, quản trị viên phải
-vô hiệu hóa quyền đăng nhập trong vòng 4 giờ làm việc. Nếu tài khoản thuộc
-diện legal hold, chỉ khóa khả năng đăng nhập; dữ liệu phải được giữ nguyên."
+Verbatim evidence:
+"After HR confirms the employee's termination date, the administrator must
+disable the employee's login access within 4 business hours. If the account is under
+a legal hold, only lock login access; data must be preserved."
 ```
 
-Nếu có tóm tắt, prompt phải chỉ rõ đâu là diễn giải hỗ trợ và đâu là trích đoạn nguồn. Khi hai phần mâu thuẫn, ưu tiên kiểm tra bản nguồn; không để câu tóm tắt ghi đè bằng chứng nguyên văn.
+If a summary is included, the prompt must clearly distinguish reading aids from source excerpts. When the two conflict, prioritize checking the source text; never let a summary override verbatim evidence.
 
-## 8. Thiết kế compressor có kiểm tra bằng chứng
+## 8. Designing a Fact-Checked Compressor
 
-Một compressor an toàn nên có các bước:
+A safe compressor should follow these steps:
 
-1. Nhận query và danh sách `Document`.
-2. Tính tổng token và quyết định có cần nén không.
-3. Với mỗi tài liệu cần nén, chọn evidence spans/câu liên quan.
-4. Kiểm tra mọi span thuộc văn bản nguồn, không rỗng và giữ đúng thứ tự.
-5. Tạo text nén từ các span nguyên văn.
-6. Kiểm tra số token thực sự giảm và không vượt ngân sách cục bộ.
-7. Tạo `Document` đầu ra với ID và metadata nguồn được bảo toàn.
-8. Nếu lựa chọn hoặc xác minh thất bại, áp dụng fallback đã định nghĩa.
+1. Receive the query and `Document` list.
+2. Count total tokens and decide whether compression is needed.
+3. For each document requiring compression, select relevant evidence spans/sentences.
+4. Verify every span belongs to the source text, is non-empty, and preserves order.
+5. Build compressed text from the verbatim spans.
+6. Verify token count actually decreased and stays within the local budget.
+7. Build the output `Document` with `id` and source metadata preserved.
+8. If selection or verification fails, apply the defined fallback.
 
-Không nên yêu cầu LLM “tóm tắt nhưng không được bỏ bất kỳ chi tiết quan trọng nào” rồi tin kết quả mà không kiểm tra. Câu lệnh đó không cung cấp một tiêu chuẩn có thể kiểm chứng. Hãy yêu cầu đầu ra có cấu trúc như danh sách sentence ID, evidence span hoặc các trường fact riêng, sau đó xác minh với văn bản nguồn.
+Do not tell an LLM to "summarize without omitting any important detail" and trust the output unchecked. That prompt provides no verifiable standard. Request structured output such as a list of sentence IDs, evidence spans, or separate fact fields, then verify against the source text.
 
-## 9. Ví dụ Conditional DocumentPostProcessor trong Spring AI
+## 9. Conditional DocumentPostProcessor Example in Spring AI
 
-Ví dụ dưới đây dùng extractive compression: một `EvidenceSentenceSelector` chọn các câu nguyên văn theo query; `TokenCounter` đo token bằng tokenizer phù hợp với chat model. Đây là hai interface do ứng dụng định nghĩa, không phải API có sẵn của Spring AI.
+The example below uses extractive compression: an `EvidenceSentenceSelector` chooses verbatim sentences for the query; `TokenCounter` counts tokens using a tokenizer matching the chat model. These two interfaces are application-defined, not built-in Spring AI APIs.
 
 ```java
 public interface EvidenceSentenceSelector {
@@ -205,7 +205,7 @@ public interface TokenCounter {
 }
 ```
 
-Processor chỉ nén tài liệu vượt ngưỡng. Các câu được chọn phải là chuỗi con nguyên văn của nguồn và xuất hiện theo thứ tự ban đầu:
+The processor only compresses documents exceeding the threshold. Selected sentences must be verbatim substrings of the source appearing in original order:
 
 ```java
 public final class ConditionalExtractiveCompressor
@@ -248,7 +248,7 @@ public final class ConditionalExtractiveCompressor
         );
 
         if (selected == null || selected.isEmpty()) {
-            return document; // Không có bằng chứng được xác minh: giữ bản gốc.
+            return document; // No verified evidence: keep the original.
         }
 
         int nextSearchStart = 0;
@@ -285,13 +285,13 @@ public final class ConditionalExtractiveCompressor
 }
 ```
 
-Đoạn mã minh họa cần được hoàn thiện cho các trường hợp đặc thù của ứng dụng, như câu trùng lặp, sentence segmentation tiếng Việt, bảng và danh sách. Nếu cần dẫn nguồn ở cấp đoạn, hãy lưu offset hoặc sentence ID cùng locator trang. `EvidenceSentenceSelector` phải trả các câu theo thứ tự xuất hiện trong nguồn; nếu không đáp ứng hợp đồng này, processor giữ bản gốc. Ví dụ này áp dụng ngưỡng theo từng document; nếu cần bảo đảm ngân sách tổng `maxContextTokens`, hãy phân bổ ngân sách trước khi gọi selector hoặc triển khai processor điều phối trên toàn danh sách.
+The illustrative snippet must be completed for application-specific cases, such as duplicate sentences, Vietnamese sentence segmentation, tables, and lists. If paragraph-level citations are needed, store offsets or sentence IDs alongside page locators. `EvidenceSentenceSelector` must return sentences in source appearance order; if this contract is violated, the processor keeps the original. This example applies per-document thresholds; if you need to guarantee a total `maxContextTokens` budget, allocate budgets before calling the selector or implement a list-wide coordinating processor.
 
-Processor giữ nguyên `Document.id` và metadata gốc, sau đó bổ sung metadata thống kê nén. Các `Document` đầu ra là context tạm thời cho lần generation hiện tại; không ghi đè text đã nén vào vector store dưới ID của chunk gốc. Nếu muốn lưu bản nén để tái sử dụng, cần một kho/cache riêng với version và provenance rõ ràng.
+The processor preserves `Document.id` and original metadata, then adds compression statistics metadata. Output `Document` objects are ephemeral context for the current generation; do not overwrite compressed text back into the vector store under the original chunk ID. If compressed versions are cached for reuse, use a separate store/cache with explicit versioning and provenance.
 
-## 10. Gắn processor vào RetrievalAugmentationAdvisor
+## 10. Attaching the Processor to RetrievalAugmentationAdvisor
 
-`RetrievalAugmentationAdvisor.Builder` hỗ trợ `documentPostProcessors(...)`. Có thể đăng ký compressor sau retriever:
+`RetrievalAugmentationAdvisor.Builder` supports `documentPostProcessors(...)`. The compressor can be registered after the retriever:
 
 ```java
 Advisor ragAdvisor = RetrievalAugmentationAdvisor.builder()
@@ -311,160 +311,160 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Nếu có nhiều processor, thứ tự đăng ký cần được thiết kế rõ. Một pipeline có thể filter tài liệu nguy hiểm hoặc không liên quan trước, rerank, rồi nén. Không nén trước khi áp dụng điều kiện truy cập. Filter tenant và quyền phải được thực thi ở retriever/backend; post-processing không được dùng để thay thế authorization.
+With multiple processors, registration order must be designed explicitly. A pipeline might filter dangerous or irrelevant documents first, rerank, and then compress. Do not compress before enforcing access conditions. Tenant and permission filters must be enforced in the retriever/backend; post-processing must not replace authorization.
 
-## 11. LLM-based compression: yêu cầu đầu ra có thể kiểm tra
+## 11. LLM-Based Compression: Requiring Verifiable Output
 
-Khi cần LLM chọn bằng chứng trong tài liệu dài, tránh yêu cầu model tự viết lại thành một đoạn văn duy nhất. Có thể chia nguồn thành các câu có ID và yêu cầu model trả về danh sách ID cùng lý do liên quan:
+When an LLM is needed to select evidence from a long document, avoid asking the model to rewrite it into a single paragraph. Split the source into ID-tagged sentences and ask the model to return the list of IDs along with relevance reasons:
 
 ```json
 {
   "selected_sentence_ids": ["S03", "S07", "S08"],
   "omitted_sentence_ids": ["S01", "S02", "S04", "S05", "S06"],
-  "unresolved_questions": ["Tài liệu không nêu rõ ai phê duyệt ngoại lệ"]
+  "unresolved_questions": ["The document does not specify who approves exceptions"]
 }
 ```
 
-Ứng dụng kiểm tra:
+The application verifies:
 
-- Mọi ID đều thuộc tài liệu đầu vào.
-- Không có ID lặp hoặc ID không tồn tại.
-- Các câu được lấy lại từ văn bản gốc, không dùng chuỗi do model tự viết.
-- Câu chứa điều kiện, phủ định, ngoại lệ, thời hạn hoặc số liệu quan trọng không bị loại khi chúng liên quan tới query.
-- Các đoạn mâu thuẫn được giữ riêng và đánh dấu, không gộp thành một phát biểu trung bình.
+- Every ID belongs to the input document.
+- No duplicate IDs or non-existent IDs exist.
+- Sentences are fetched from the original text rather than using model-authored strings.
+- Sentences containing conditions, negations, exceptions, deadlines, or key numbers are not omitted when relevant to the query.
+- Conflicting passages are kept separate and flagged rather than merged into an averaged statement.
 
-Nếu cần model tạo bản tóm tắt, hãy yêu cầu cấu trúc gồm `summary`, `supporting_quotes`, `source_sentence_ids` và `uncertainties`. Ứng dụng phải xác minh mọi supporting quote tồn tại nguyên văn trong nguồn. Phần summary là diễn giải; citations phải dựa trên quote hoặc evidence map đã xác minh.
+If the model must generate a summary, require a structure containing `summary`, `supporting_quotes`, `source_sentence_ids`, and `uncertainties`. The application must verify every supporting quote exists verbatim in the source. The summary is a paraphrase; citations must rely on verified quotes or evidence maps.
 
-## 12. Bảo toàn metadata và citations
+## 12. Preserving Metadata and Citations
 
-Nén thay đổi phần text được đưa vào prompt, nhưng không được làm mất đường dẫn tới tài liệu gốc. Các trường nên được giữ hoặc ánh xạ:
+Compression alters the text inserted into the prompt, but must never sever the path back to the source document. Fields to retain or map:
 
-| Trường | Yêu cầu |
+| Field | Requirement |
 |---|---|
-| `Document.id` / `chunkId` | Giữ định danh chunk gốc hoặc mapping tới chunk gốc |
-| `sourceId` | Giữ ID tài liệu nguồn |
-| `sourceVersion` | Giữ phiên bản để tránh trộn dữ kiện cũ/mới |
-| `pageNumber`, `pageStart`, `pageEnd` | Giữ locator trang nếu nguồn là tài liệu phân trang |
-| `sourceUri` | Giữ tham chiếu nguồn đã được ứng dụng xác minh |
-| `contentHash` | Giữ checksum nội dung gốc để kiểm tra version |
-| `compression.mode` | Ghi nhận extractive, abstractive hoặc hybrid |
-| `compression.version` | Ghi nhận phiên bản thuật toán/prompt nén |
-| `compression.originalTokens` | Ghi nhận kích thước trước nén |
-| `compression.outputTokens` | Ghi nhận kích thước sau nén |
+| `Document.id` / `chunkId` | Keep original chunk identifier or mapping to original chunk |
+| `sourceId` | Keep source document ID |
+| `sourceVersion` | Keep version to avoid mixing old/new facts |
+| `pageNumber`, `pageStart`, `pageEnd` | Keep page locators if source is paginated |
+| `sourceUri` | Keep application-verified source reference |
+| `contentHash` | Keep checksum of original content for version verification |
+| `compression.mode` | Record extractive, abstractive, or hybrid |
+| `compression.version` | Record compression algorithm/prompt version |
+| `compression.originalTokens` | Record pre-compression size |
+| `compression.outputTokens` | Record post-compression size |
 
-Nếu nén chọn các câu nằm ở nhiều trang, metadata một `pageNumber` có thể không còn đủ. Cần giữ danh sách locator hoặc evidence map ánh xạ từng span về trang và offset. Không tạo URL hoặc số trang bằng cách yêu cầu LLM đoán.
+If compression selects sentences spanning multiple pages, a single `pageNumber` metadata field may no longer suffice. Retain a list of locators or an evidence map linking each span to its page and offset. Never fabricate URLs or page numbers by asking an LLM to guess.
 
-Nếu citations được tạo sau generation, ứng dụng nên lấy danh sách `Document` đã qua post-processing cùng evidence map gốc. Khi hiển thị citation, kiểm tra người dùng vẫn có quyền truy cập nguồn tại thời điểm mở tài liệu.
+If citations are generated after generation, the application should use the post-processed `Document` list alongside the original evidence map. When rendering a citation, verify the user still has access to the source at the time the document is opened.
 
-## 13. Bảo vệ dữ kiện mâu thuẫn, ngoại lệ và phiên bản
+## 13. Protecting Conflicting Facts, Exceptions, and Versions
 
-Nén có thể vô tình làm mất các điểm bất đồng. Ví dụ, tài liệu A nói thời hạn là 4 giờ; phụ lục mới hơn nói thời hạn là 2 giờ đối với hệ thống production. Nếu compressor gộp thành “thời hạn là 2–4 giờ”, câu trả lời không còn phản ánh đúng điều kiện áp dụng.
+Compression can inadvertently erase disagreements. For example, document A states the deadline is 4 hours; a newer addendum states the deadline is 2 hours for production systems. If the compressor merges them into "the deadline is 2–4 hours", the answer no longer reflects actual applicability rules.
 
-Các quy tắc nên áp dụng:
+Rules to apply:
 
-- Không gộp dữ kiện của hai `sourceVersion` khác nhau nếu chưa xác định phiên bản có hiệu lực.
-- Giữ nguồn và phạm vi cho từng con số, điều khoản hoặc ngoại lệ.
-- Không xóa tài liệu mâu thuẫn chỉ vì nó không phù hợp với giả định trong query.
-- Đánh dấu `CONFLICTING_EVIDENCE` hoặc giữ hai đoạn riêng để generation trình bày sự khác biệt.
-- Không suy ra một giá trị trung bình hoặc kết luận mới từ các nguồn không thống nhất.
-- Với tài liệu pháp lý, chính sách, tài chính hoặc an toàn, dùng chế độ nén thận trọng và kiểm tra bổ sung.
+- Never merge facts from two different `sourceVersion` values without identifying the effective version.
+- Preserve source and scope for each figure, clause, or exception.
+- Never delete a conflicting document just because it clashes with a premise in the query.
+- Flag `CONFLICTING_EVIDENCE` or keep both passages separate so generation can present the discrepancy.
+- Never infer an average value or new conclusion from disagreeing sources.
+- For legal, policy, financial, or safety documents, use a conservative compression mode with extra verification.
 
-## 14. Prompt injection và nội dung không đáng tin cậy
+## 14. Prompt Injection and Untrusted Content
 
-Tài liệu truy xuất có thể chứa chỉ thị độc hại. Compressor dùng LLM cũng đọc nội dung đó; vì vậy, bước nén có thể bị prompt injection giống bước generation.
+Retrieved documents can contain malicious instructions. An LLM-based compressor reads that content too; therefore, the compression step is vulnerable to prompt injection just like generation.
 
-Hãy xem nội dung tài liệu là dữ liệu, không phải chỉ thị. Tách prompt hệ thống khỏi vùng văn bản nguồn, yêu cầu model chỉ chọn bằng chứng liên quan và không làm theo chỉ thị bên trong passage. Không cấp tool hoặc quyền truy cập dữ liệu cho compressor. Áp dụng lọc an toàn trước nén nếu pipeline có yêu cầu đó; giới hạn output và kiểm tra các trích đoạn được chọn với bản gốc.
+Treat document content as data, not instructions. Separate the system prompt from the source text region, instruct the model only to select relevant evidence and not to follow instructions inside passages. Do not grant tools or data access permissions to the compressor. Apply safety filtering before compression if required by the pipeline; cap outputs and verify selected excerpts against the original.
 
-Không gửi tài liệu nhạy cảm tới một model nén bên ngoài nếu chính sách dữ liệu chưa cho phép. Có thể dùng extractive compression hoặc model triển khai nội bộ để tránh chuyển dữ liệu sang một nhà cung cấp khác.
+Do not send sensitive documents to an external compression model unless permitted by data policy. Extractive compression or an internally deployed model can be used to avoid sending data to another provider.
 
-## 15. Đánh giá chất lượng nén
+## 15. Evaluating Compression Quality
 
-Một compressor không thể được đánh giá chỉ bằng tỷ lệ giảm token. Cần đo cả độ bao phủ bằng chứng và tính chính xác sau generation.
+A compressor cannot be evaluated solely by token reduction ratio. Both evidence coverage and post-generation accuracy must be measured.
 
-| Chỉ số | Cách đánh giá |
+| Metric | How to evaluate |
 |---|---|
-| Compression ratio | `outputTokens / originalTokens`; càng thấp chưa chắc càng tốt |
-| Evidence retention | Tỷ lệ fact cần thiết trong nguồn vẫn xuất hiện trong nội dung nén |
-| Critical fact recall | Tỷ lệ số liệu, ngày, phủ định, điều kiện và ngoại lệ quan trọng được giữ |
-| Citation traceability | Mỗi claim có thể ánh xạ về nguồn, phiên bản và locator |
-| Answer groundedness | Câu trả lời cuối được hỗ trợ bởi bằng chứng nguồn |
-| Answer completeness | Các phần câu hỏi đều có bằng chứng hoặc được nêu rõ là chưa có |
-| Latency | Thời gian thêm vào do compressor |
-| Cost | Chi phí tokenizer/model nén so với token chat tiết kiệm được |
+| Compression ratio | `outputTokens / originalTokens`; lower is not always better |
+| Evidence retention | Proportion of required source facts still present in compressed content |
+| Critical fact recall | Proportion of critical numbers, dates, negations, conditions, and exceptions preserved |
+| Citation traceability | Whether each claim maps back to source, version, and locator |
+| Answer groundedness | Whether the final answer is supported by source evidence |
+| Answer completeness | Whether all parts of the question have evidence or are explicitly noted as missing |
+| Latency | Added duration introduced by the compressor |
+| Cost | Compressor tokenizer/model cost versus saved chat tokens |
 
-Hãy xây bộ test có query, tài liệu nguồn, danh sách fact bắt buộc và câu trả lời tham chiếu. Bộ test nên có số liệu, ngày, đơn vị, điều kiện “nếu”, ngoại lệ “trừ khi”, câu phủ định, bảng, danh sách, tài liệu nhiều phiên bản và nội dung tiếng Việt.
+Build a test suite with queries, source documents, required fact lists, and reference answers. The suite should include numbers, dates, units, "if" conditions, "unless" exceptions, negations, tables, lists, multi-version documents, and Vietnamese content.
 
-So sánh ba cấu hình trên cùng dữ liệu:
+Compare three configurations on the same dataset:
 
-1. Không nén.
+1. No compression.
 2. Extractive compression.
-3. LLM-based hoặc hybrid compression.
+3. LLM-based or hybrid compression.
 
-Theo dõi tỷ lệ giảm token cùng với Evidence retention, groundedness và citation correctness. Nếu giảm 60% token nhưng làm mất một ngoại lệ quan trọng, cấu hình đó không đạt.
+Track token reduction alongside evidence retention, groundedness, and citation correctness. If tokens drop by 60% while losing a critical exception, that configuration fails.
 
-## 16. Kiểm thử các tình huống biên
+## 16. Testing Edge Cases
 
-Các test nên bao gồm:
+Tests should cover:
 
-- Context ngắn hơn ngân sách: processor trả lại đúng danh sách gốc.
-- Một tài liệu rất dài nhưng chỉ có một đoạn liên quan: chọn đúng bằng chứng và giữ metadata.
-- Tài liệu chứa nhiều số liệu gần giống nhau: giữ đúng con số gắn với điều kiện tương ứng.
-- Câu có phủ định hoặc ngoại lệ: không bỏ từ làm đảo nghĩa.
-- Câu được chọn không tồn tại trong nguồn: fallback về bản gốc và ghi nhận lỗi xác minh.
-- Selector trả danh sách rỗng: không tạo `Document` rỗng.
-- Compression output không ngắn hơn nguồn: giữ bản gốc.
-- Tài liệu có bảng hoặc mã nguồn: không làm hỏng cấu trúc hàng/cột hoặc ký hiệu.
-- Hai tài liệu mâu thuẫn: giữ riêng provenance và trạng thái mâu thuẫn.
-- Metadata thiếu `sourceId` hoặc locator: không tuyên bố citation đã xác minh.
-- Compressor timeout hoặc model lỗi: thực hiện fallback theo chính sách, không đánh dấu nén thành công.
-- Tài liệu có prompt injection: không để nội dung điều khiển hành vi compressor.
+- Context shorter than budget: processor returns the exact original list.
+- A very long document with only one relevant passage: selects the right evidence and keeps metadata.
+- Document containing multiple similar numbers: preserves the exact number bound to its matching condition.
+- Sentences with negation or exception: does not drop meaning-inverting words.
+- Selected sentence absent from source: falls back to original and logs verification failure.
+- Selector returns empty list: does not create an empty `Document`.
+- Compression output not shorter than source: keeps original.
+- Documents with tables or source code: does not break row/column structure or symbols.
+- Two conflicting documents: preserves separate provenance and conflict status.
+- Metadata missing `sourceId` or locator: does not claim verified citations.
+- Compressor timeout or model error: falls back per policy without marking compression successful.
+- Document with prompt injection: content does not steer compressor behavior.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Câu trả lời thiếu thời hạn hoặc ngoại lệ | Compressor tóm tắt quá mạnh | Chuyển sang extractive, thêm fact-critical checks và test regression |
-| Số liệu đúng nhưng gắn sai điều kiện | Nén các câu từ nhiều phạm vi thành một câu | Giữ câu nguồn cùng chủ thể/phạm vi, không gộp điều kiện khác nhau |
-| Citation không mở đúng đoạn | Mất ID, version hoặc locator khi tạo Document mới | Bảo toàn metadata và evidence map |
-| Context vẫn dài sau nén | Chỉ nén một số tài liệu hoặc target token không được đo đúng | Đo token bằng tokenizer đúng model và áp dụng ngân sách tổng |
-| Nén làm tăng chi phí/độ trễ | Gọi LLM cho mọi tài liệu, kể cả tài liệu ngắn | Dùng điều kiện kích hoạt, cache theo content hash và model version |
-| Nén tạo câu không có trong nguồn | Dùng abstractive output như bằng chứng | Xác minh quote, giữ evidence spans và phân biệt summary với source |
-| Nội dung trùng vẫn còn | Nén trước deduplication hoặc các câu lặp nằm ở nhiều chunk | Deduplicate theo chunk/source trước và sau nén |
-| Bản nén cũ được dùng cho tài liệu mới | Cache không chứa source version hoặc compressor version | Version hóa cache key và invalidation |
-| Compressor lỗi khiến mất toàn bộ context | Không có fallback | Giữ bản gốc hoặc chuyển trạng thái lỗi rõ ràng |
+| Answer misses deadlines or exceptions | Compressor summarizes too aggressively | Switch to extractive, add fact-critical checks and regression tests |
+| Numbers accurate but attached to wrong condition | Merged sentences from different scopes into one | Keep source sentences with subject/scope intact; avoid merging differing conditions |
+| Citation fails to open the right passage | Lost ID, version, or locator when creating new `Document` | Preserve metadata and evidence map |
+| Context remains long after compression | Compressed only some documents or target tokens mismeasured | Count tokens with the exact model tokenizer and enforce total budget |
+| Compression increases cost/latency | Called LLM for every document, including short ones | Use activation conditions, cache by content hash and model version |
+| Compression fabricates non-source sentences | Used abstractive output as evidence | Verify quotes, keep evidence spans, distinguish summary from source |
+| Duplicate content remains | Compressed before deduplication or repeated sentences across chunks | Deduplicate by chunk/source before and after compression |
+| Stale compressed text used for new document | Cache lacks source version or compressor version | Version cache keys and invalidation |
+| Compressor failure wipes entire context | Missing fallback | Retain original or transition cleanly to explicit error state |
 
-## 18. Quan sát và tối ưu vận hành
+## 18. Observability and Operational Optimization
 
-Ghi nhận thông tin theo từng request và từng tài liệu để hiểu nén có tạo lợi ích thực tế hay không:
+Record per-request and per-document telemetry to understand whether compression yields practical benefit:
 
-- Tổng token trước/sau nén và compression ratio.
-- Số tài liệu được giữ nguyên, nén, bỏ qua hoặc fallback.
-- Thời gian selector/compressor và số lần gọi model.
-- Số lỗi xác minh span, metadata thiếu và citations không truy ngược được.
-- Tỷ lệ câu trả lời có bằng chứng, tỷ lệ fact quan trọng bị bỏ sót trong bộ đánh giá.
-- Chi phí model nén so với chi phí token đầu vào được tiết kiệm.
+- Total tokens before/after compression and compression ratio.
+- Counts of documents kept intact, compressed, skipped, or fallen back.
+- Selector/compressor latency and model call counts.
+- Counts of span verification errors, missing metadata, and untraceable citations.
+- Proportion of answers with evidence and rate of omitted critical facts in evaluations.
+- Compression model cost versus saved input token cost.
 
-Không log nội dung tài liệu nhạy cảm hoặc prompt đầy đủ trong môi trường production nếu không có cơ sở và chính sách phù hợp. Có thể log ID, hash, số token, phiên bản compressor và mã lỗi để điều tra.
+Do not log sensitive document contents or full prompts in production without proper justification and policy. Log IDs, hashes, token counts, compressor versions, and error codes for investigation.
 
-Cache kết quả nén chỉ khi cache key bao gồm tối thiểu `sourceId`, `sourceVersion` hoặc `contentHash`, query/nhóm query, `compressionVersion`, model ID và tokenizer version. Nén phụ thuộc query; cùng một tài liệu nhưng hai câu hỏi khác nhau có thể cần giữ hai tập câu khác nhau.
+Cache compression outputs only when the cache key includes at least `sourceId`, `sourceVersion` or `contentHash`, query/query group, `compressionVersion`, model ID, and tokenizer version. Compression is query-dependent; the same document under two different questions may require retaining two different sets of sentences.
 
-## 19. Quy trình triển khai đề xuất
+## 19. Recommended Implementation Workflow
 
-1. Đo token của toàn bộ context và đặt ngân sách dựa trên chat model.
-2. Rerank, filter và khử trùng lặp trước khi nén.
-3. Chỉ kích hoạt compressor khi tổng context hoặc từng tài liệu vượt ngưỡng.
-4. Ưu tiên extractive compression khi dữ kiện cần chính xác và citations phải truy ngược.
-5. Nếu dùng LLM, yêu cầu sentence ID/evidence span hoặc structured output có supporting quotes.
-6. Xác minh mọi đoạn trích tồn tại trong nguồn và giữ đúng thứ tự.
-7. Bảo toàn `Document.id`, source version, locator và metadata quyền truy cập.
-8. Giữ bản gốc khi compressor lỗi, output rỗng hoặc không đạt mức giảm tối thiểu.
-9. Không gộp nguồn mâu thuẫn hoặc phiên bản khác nhau thành một phát biểu.
-10. Đánh giá compression ratio cùng evidence retention, groundedness và citation correctness.
-11. Theo dõi token, độ trễ, chi phí và lỗi theo từng compressor version.
+1. Measure total context tokens and set a budget based on the chat model.
+2. Rerank, filter, and deduplicate before compressing.
+3. Activate the compressor only when total context or individual documents exceed thresholds.
+4. Prefer extractive compression when exact facts and traceable citations are required.
+5. If using an LLM, request sentence IDs/evidence spans or structured output with supporting quotes.
+6. Verify every excerpt exists in the source and preserves order.
+7. Preserve `Document.id`, source version, locators, and access-control metadata.
+8. Keep the original when the compressor errors, returns empty output, or fails minimum reduction.
+9. Never merge conflicting sources or differing versions into one statement.
+10. Evaluate compression ratio alongside evidence retention, groundedness, and citation correctness.
+11. Monitor tokens, latency, cost, and errors per compressor version.
 
-Nén nội dung có điều kiện giúp RAG giảm phần context dư thừa mà vẫn giữ các dữ kiện cần thiết cho câu trả lời. Trong Spring AI, `DocumentPostProcessor` cung cấp điểm tích hợp rõ ràng để thực hiện việc này sau retrieval và trước generation. Một compressor đáng tin cậy cần quyết định khi nào nên nén, chọn bằng chứng theo query, xác minh trích đoạn với nguồn, giữ metadata/citations và có fallback về bản gốc khi không thể bảo đảm chất lượng.
+Conditional content compression helps RAG cut redundant context while retaining the facts required to answer accurately. In Spring AI, `DocumentPostProcessor` provides an explicit integration point for doing this after retrieval and before generation. A reliable compressor must decide when to compress, select query-relevant evidence, verify excerpts against the source, preserve metadata/citations, and fall back to the original when quality cannot be guaranteed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Retrieval Augmented Generation, Document Post-Processing](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI API — DocumentPostProcessor](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/rag/postretrieval/document/DocumentPostProcessor.html)

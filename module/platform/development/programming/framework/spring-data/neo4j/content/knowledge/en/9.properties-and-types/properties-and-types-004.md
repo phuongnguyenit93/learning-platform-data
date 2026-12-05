@@ -1,12 +1,12 @@
-# Mảng và collection thuộc tính: kiểu phần tử và giới hạn lưu trữ
+# Property Arrays and Collections: Element Types and Storage Limits
 
-Trong Neo4j, property của node và relationship có thể chứa một giá trị đơn hoặc một mảng các giá trị cùng kiểu. Điều này cho phép lưu những tập giá trị nhỏ như danh sách tag, bí danh, mã phân loại hoặc điểm số ngay trên phần tử đồ thị. Tuy nhiên, collection property có quy tắc chặt hơn collection trong Java: phần tử phải thuộc kiểu dữ liệu được Neo4j hỗ trợ, không thể tùy ý lồng collection hoặc trộn nhiều kiểu dữ liệu.
+In Neo4j, node and relationship properties can hold a single value or an array of values of the same type. This allows small value sets such as tag lists, aliases, category codes, or scores to be stored directly on the graph element. However, collection properties have stricter rules than Java collections: elements must belong to a data type supported by Neo4j, and you cannot arbitrarily nest collections or mix multiple data types.
 
-Với `SPRING_DATA_NEO4J`, cần phân biệt một collection giá trị như `List<String>` với một collection entity như `Set<Author>`. Collection thứ nhất có thể được ánh xạ thành property của node; collection thứ hai biểu diễn các relationship nối node. Hiểu đúng sự khác biệt giúp chọn cấu trúc lưu trữ phù hợp, tránh lỗi chuyển đổi và tránh đưa một lượng dữ liệu lớn vào một property duy nhất.
+With `SPRING_DATA_NEO4J`, you must distinguish a value collection like `List<String>` from an entity collection like `Set<Author>`. The former can be mapped to a node property; the latter represents relationships connecting nodes. Understanding the difference helps you choose the right storage structure, avoid conversion errors, and prevent putting massive amounts of data into a single property.
 
-## 1. Property đơn và property dạng mảng
+## 1. Scalar Properties and Array Properties
 
-Một node có thể lưu các property đơn như chuỗi, số, boolean, thời gian hoặc tọa độ. Khi cần nhiều giá trị cùng loại, có thể lưu chúng dưới dạng list/array:
+A node can store scalar properties such as strings, numbers, booleans, temporal values, or coordinates. When multiple values of the same type are needed, you can store them as a list/array:
 
 ```cypher
 CREATE (a:Article {
@@ -19,15 +19,15 @@ CREATE (a:Article {
 RETURN a;
 ```
 
-Ở đây:
+Here:
 
-- `title` là property đơn kiểu chuỗi.
-- `tags` và `aliases` là các list chuỗi.
-- `scores` là list số nguyên.
+- `title` is a scalar string property.
+- `tags` and `aliases` are lists of strings.
+- `scores` is a list of integers.
 
-Neo4j lưu list property như một giá trị thuộc tính của node. List không tạo thêm node và không tạo relationship cho từng phần tử. Nếu cần mỗi tag có thuộc tính riêng, được chia sẻ giữa nhiều bài viết hoặc nối đến những node khác, hãy cân nhắc mô hình tag thành node.
+Neo4j stores a list property as a property value on the node. A list does not create extra nodes or relationships for each element. If each tag needs its own properties, needs to be shared across multiple articles, or needs to connect to other nodes, consider modeling tags as nodes.
 
-Relationship cũng có thể chứa property dạng mảng:
+Relationships can also hold array properties:
 
 ```cypher
 MATCH (u:User {id: $userId})
@@ -38,27 +38,27 @@ SET r.reasons = ['quality', 'delivery'],
 RETURN r;
 ```
 
-Các quy tắc về kiểu phần tử và cấu trúc list áp dụng cho property của cả node lẫn relationship.
+The rules regarding element types and list structure apply to both node and relationship properties.
 
-## 2. Những kiểu phần tử có thể lưu
+## 2. Storable Element Types
 
-Neo4j hỗ trợ các nhóm property cơ bản sau. Một list property phải chứa các giá trị tương thích với cùng một kiểu dữ liệu được hỗ trợ.
+Neo4j supports the following basic property groups. A list property must contain values compatible with the same supported data type.
 
-| Nhóm | Ví dụ giá trị đơn | Ví dụ list/array |
+| Group | Scalar Value Example | List/Array Example |
 |---|---|---|
-| Chuỗi | `'neo4j'` | `['neo4j', 'cypher']` |
+| String | `'neo4j'` | `['neo4j', 'cypher']` |
 | Boolean | `true` | `[true, false, true]` |
-| Số nguyên | `42` | `[1, 2, 3]` |
-| Số thực | `4.5` | `[3.5, 4.0, 4.5]` |
-| Ngày và thời gian | `date('2026-11-26')` | `[date('2026-11-26'), date('2026-11-27')]` |
-| Thời gian có múi giờ hoặc không có múi giờ | `datetime()` / `localdatetime()` | List các giá trị cùng kiểu temporal |
-| Thời lượng | `duration('P2D')` | List các giá trị duration |
-| Điểm không gian | `point({longitude: 106.7, latitude: 10.8})` | List các point tương thích |
-| Byte array | Giá trị nhị phân | `byte[]` trong Java là kiểu mảng nhị phân chuyên biệt |
+| Integer | `42` | `[1, 2, 3]` |
+| Floating-point | `4.5` | `[3.5, 4.0, 4.5]` |
+| Date and time | `date('2026-11-26')` | `[date('2026-11-26'), date('2026-11-27')]` |
+| Timezone-aware or local datetime | `datetime()` / `localdatetime()` | List of values of the same temporal type |
+| Duration | `duration('P2D')` | List of duration values |
+| Spatial point | `point({longitude: 106.7, latitude: 10.8})` | List of compatible points |
+| Byte array | Binary value | `byte[]` in Java is a specialized binary array type |
 
-Neo4j có kiểu số nguyên và số thực riêng trong mô hình property. Trong Java, các kiểu như `Integer`, `Long`, `Float` và `Double` được chuyển đổi qua mapping của driver và Spring Data Neo4j. Khi tạo list, hãy dùng một kiểu phần tử thống nhất; đừng dựa vào việc một biểu thức Cypher có thể tính toán hoặc ép kiểu một số giá trị để thiết kế property chứa nhiều kiểu Java khác nhau.
+Neo4j has distinct integer and floating-point types in its property model. In Java, types such as `Integer`, `Long`, `Float`, and `Double` are converted through driver and Spring Data Neo4j mapping. When creating lists, use a uniform element type; do not rely on a Cypher expression being able to compute or cast some values to design a property containing mixed Java types.
 
-Ví dụ hợp lệ về mặt cấu trúc:
+Structurally valid example:
 
 ```cypher
 CREATE (n:Metric {
@@ -68,29 +68,29 @@ CREATE (n:Metric {
 });
 ```
 
-Ví dụ không phù hợp để lưu thành property list:
+Examples unsuitable for storing as a property list:
 
 ```cypher
-// Trộn chuỗi và số trong cùng một list property
+// Mixing strings and numbers in the same list property
 CREATE (n:Record {values: ['one', 2, 'three']});
 
-// List lồng nhau
+// Nested lists
 CREATE (n:Record {matrix: [[1, 2], [3, 4]]});
 ```
 
-Cypher có thể tạo và xử lý list linh hoạt trong biểu thức, nhưng không phải mọi list hợp lệ trong bộ nhớ đều có thể lưu làm property. List property cần phần tử cùng kiểu được hỗ trợ; list lồng nhau và map lồng trong list không phải dạng property native.
+Cypher can create and manipulate lists flexibly in expressions, but not every list valid in memory can be stored as a property. A list property requires elements of the same supported type; nested lists and maps nested inside lists are not native property forms.
 
-## 3. Giới hạn cấu trúc: list không phải collection Java tùy ý
+## 3. Structural Limits: Lists Are Not Arbitrary Java Collections
 
-Một property list có các giới hạn quan trọng:
+A list property has important limitations:
 
-1. **Phần tử cùng kiểu:** không lưu list trộn chuỗi, số, node, map hoặc các kiểu không tương thích.
-2. **Không chứa `null`:** Neo4j không lưu `null` như một property value. Nếu một phần tử collection là `null`, cần loại bỏ hoặc chuyển đổi nó trước khi ghi.
-3. **Không lồng collection:** list of lists và cấu trúc nhiều tầng không phải property native.
-4. **Không lưu trực tiếp object Java tùy ý:** một POJO, entity hoặc map không tự động trở thành một property đơn giản.
-5. **Không có danh tính riêng cho từng phần tử:** một chuỗi trong `tags` không phải node; nó không thể có relationship hoặc property riêng.
+1. **Homogeneous element types:** do not store lists mixing strings, numbers, nodes, maps, or incompatible types.
+2. **No `null` elements:** Neo4j does not store `null` as a property value. If a collection element is `null`, remove or transform it before writing.
+3. **No nested collections:** lists of lists and multi-level structures are not native properties.
+4. **No direct storage of arbitrary Java objects:** a POJO, entity, or map does not automatically become a simple property.
+5. **No individual identity for elements:** a string inside `tags` is not a node; it cannot have its own relationships or properties.
 
-`null` ở cấp property có ý nghĩa đặc biệt:
+`null` at the property level has a special meaning:
 
 ```cypher
 MATCH (a:Article {id: $articleId})
@@ -98,15 +98,15 @@ SET a.summary = null
 RETURN a;
 ```
 
-Lệnh trên loại bỏ property `summary`; Neo4j không lưu một giá trị `null` cho property đó. Điều tương tự cần được lưu ý khi truyền collection từ Java: đừng dùng `null` như một phần tử đại diện cho “chưa có dữ liệu”. Hãy xác định rõ collection rỗng, property vắng mặt và phần tử không tồn tại có ý nghĩa nghiệp vụ như thế nào.
+The statement above removes the `summary` property; Neo4j does not store a `null` value for that property. The same care is needed when passing collections from Java: do not use `null` as an element representing "no data yet". Clearly define the business meaning of an empty collection, a missing property, and a non-existent element.
 
-Một list trong Cypher có thể được dùng tạm thời để tính toán, lọc hoặc tạo kết quả mà không lưu nó vào node. Chẳng hạn, list có phần tử khác kiểu có thể hữu ích trong biểu thức trả kết quả; giới hạn xuất hiện khi cố gắng ghi list đó thành property.
+A list in Cypher can be used temporarily for computation, filtering, or constructing results without storing it on a node. For instance, a list with heterogeneous elements can be useful in a return expression; the limitation arises when trying to write that list as a property.
 
-## 4. Ánh xạ array và collection trong Spring Data Neo4j
+## 4. Mapping Arrays and Collections in Spring Data Neo4j
 
-Spring Data Neo4j dùng metadata và conversion để ánh xạ property Java sang property Neo4j. Với collection chứa giá trị đơn, kiểu phần tử phải có thể chuyển đổi thành kiểu property được Neo4j hỗ trợ.
+Spring Data Neo4j uses metadata and conversions to map Java properties to Neo4j properties. For collections containing scalar values, the element type must be convertible to a Neo4j-supported property type.
 
-Ví dụ entity bài viết:
+Article entity example:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -126,40 +126,40 @@ public class Article {
 
     private String title;
 
-    // Collection giá trị đơn: được ánh xạ thành property list.
+    // Scalar value collections: mapped to list properties.
     private List<String> tags = new ArrayList<>();
     private List<Long> scores = new ArrayList<>();
     private String[] aliases;
 
-    // Collection entity: được ánh xạ thành relationship.
+    // Entity collection: mapped to relationships.
     @Relationship(type = "AUTHORED_BY")
     private Set<Author> authors = new HashSet<>();
 }
 ```
 
-Đọc ví dụ theo hai nhóm:
+Reading the example in two groups:
 
-- `tags`, `scores` và `aliases` là collection các giá trị đơn. Spring Data Neo4j chuyển chúng thành property list/array tương ứng.
-- `authors` chứa entity `Author` và được đánh dấu `@Relationship`. Mỗi phần tử tương ứng với một node đích được nối bằng relationship `AUTHORED_BY`.
+- `tags`, `scores`, and `aliases` are collections of scalar values. Spring Data Neo4j converts them into corresponding list/array properties.
+- `authors` holds `Author` entities and is annotated with `@Relationship`. Each element corresponds to a target node connected by an `AUTHORED_BY` relationship.
 
-Collection Java không tự biến thành node hoặc relationship chỉ vì nó là `List` hay `Set`. Kiểu phần tử và annotation ánh xạ mới quyết định ý nghĩa. Một `List<String>` là danh sách giá trị; một `Set<Author>` với `@Relationship` là tập node liên quan.
+A Java collection does not turn into nodes or relationships simply because it is a `List` or `Set`. The element type and mapping annotations determine its semantics. A `List<String>` is a list of values; a `Set<Author>` with `@Relationship` is a set of related nodes.
 
-### Chọn List, Set hay array?
+### Choosing List, Set, or Array?
 
-Neo4j lưu collection property dưới dạng list/array có thứ tự, không có kiểu property `Set` riêng. Vì vậy:
+Neo4j stores collection properties as ordered lists/arrays and has no separate `Set` property type. Therefore:
 
-- Dùng `List<T>` khi thứ tự phần tử có ý nghĩa hoặc cần giữ thứ tự hiển thị.
-- Dùng array như `String[]` khi kích thước và kiểu dữ liệu đơn giản, cố định theo mô hình Java.
-- Dùng `Set<T>` khi muốn loại trùng ở tầng Java; không coi đây là ràng buộc unique do Neo4j bảo đảm cho từng phần tử trong property.
-- Nếu thứ tự của `Set` không được xác định, đừng dùng vị trí phần tử làm dữ liệu nghiệp vụ.
+- Use `List<T>` when element order is meaningful or display order must be preserved.
+- Use an array like `String[]` when the size and data type are simple and fixed in the Java model.
+- Use `Set<T>` when you want deduplication at the Java layer; do not treat this as a uniqueness constraint enforced by Neo4j for elements inside the property.
+- If the iteration order of a `Set` is undefined, do not use element position as business data.
 
-Một list property không thay thế được unique constraint trên node. Nếu mỗi phần tử cần được kiểm soát tính duy nhất toàn cục hoặc cần truy vấn độc lập, hãy cân nhắc mô hình hóa phần tử thành node và dùng constraint phù hợp.
+A list property does not replace a uniqueness constraint on nodes. If each element requires global uniqueness control or needs to be queried independently, consider modeling the elements as nodes and applying appropriate constraints.
 
-## 5. Ghi, đọc và truy vấn list trong Cypher
+## 5. Writing, Reading, and Querying Lists in Cypher
 
-### Ghi toàn bộ list
+### Writing the Entire List
 
-Truyền collection như parameter để cập nhật property:
+Pass the collection as a parameter to update the property:
 
 ```cypher
 MATCH (a:Article {id: $articleId})
@@ -167,9 +167,9 @@ SET a.tags = $tags
 RETURN a.tags AS tags;
 ```
 
-Trong Spring Data Neo4j, parameter `$tags` được truyền từ phương thức repository. Ứng dụng nên kiểm tra kiểu phần tử và loại bỏ giá trị `null` trước khi gọi repository.
+In Spring Data Neo4j, the `$tags` parameter is passed from a repository method. The application should validate element types and remove `null` values before calling the repository.
 
-Ví dụ repository nhận một `List<String>` làm tham số:
+Repository example accepting a `List<String>` parameter:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -190,11 +190,11 @@ public interface ArticleRepository extends Neo4jRepository<Article, String> {
 }
 ```
 
-Ở đây, kiểu `List<String>` thể hiện hợp đồng dữ liệu ngay tại API repository. Nếu nghiệp vụ cần nhận collection tổng quát hơn, vẫn nên chuẩn hóa và xác thực phần tử trước khi gửi xuống Neo4j.
+Here, the `List<String>` type expresses the data contract right at the repository API. If business logic needs to accept a more general collection, still normalize and validate elements before sending them to Neo4j.
 
-### Đọc phần tử theo vị trí
+### Reading Elements by Position
 
-Cypher dùng chỉ số bắt đầu từ `0`:
+Cypher uses `0`-based indexing:
 
 ```cypher
 MATCH (a:Article {id: $articleId})
@@ -203,9 +203,9 @@ RETURN a.tags[0] AS firstTag,
        size(a.tags) AS tagCount;
 ```
 
-Chỉ số âm có thể được dùng để truy cập từ cuối list. Nếu property không tồn tại hoặc vị trí vượt phạm vi, kết quả có thể là `null`; xử lý trường hợp này ở tầng ứng dụng.
+Negative indices can be used to access elements from the end of the list. If the property does not exist or the index is out of bounds, the result may be `null`; handle this case at the application layer.
 
-### Kiểm tra phần tử có trong list
+### Checking Whether an Element Is in a List
 
 ```cypher
 MATCH (a:Article)
@@ -213,11 +213,11 @@ WHERE $tag IN a.tags
 RETURN a.id, a.title;
 ```
 
-Điều kiện `IN` kiểm tra membership. Nếu truy vấn membership là đường truy cập nóng trên tập dữ liệu lớn, hãy đo kế hoạch thực thi bằng `EXPLAIN`/`PROFILE`. Không nên giả định index property hoạt động như một inverted index chuyên dụng cho mọi phần tử trong list.
+The `IN` condition checks membership. If membership queries are a hot access path on a large dataset, measure the execution plan using `EXPLAIN`/`PROFILE`. Do not assume a property index works like a dedicated inverted index for every element in a list.
 
-### Mở list thành nhiều dòng với UNWIND
+### Expanding Lists into Rows with UNWIND
 
-`UNWIND` biến mỗi phần tử trong list thành một dòng kết quả:
+`UNWIND` turns each element in a list into a result row:
 
 ```cypher
 MATCH (a:Article {id: $articleId})
@@ -226,11 +226,11 @@ RETURN a.id AS articleId, tag
 ORDER BY tag;
 ```
 
-Đây là cách hữu ích để xử lý từng giá trị, đếm hoặc tổng hợp dữ liệu. `UNWIND` không tạo node cho các phần tử và cũng không thay đổi cấu trúc lưu trữ của list property.
+This is a useful way to process individual values, count, or aggregate data. `UNWIND` does not create nodes for elements and does not alter the stored structure of the list property.
 
-### Thêm hoặc loại bỏ giá trị
+### Adding or Removing Values
 
-Thêm một tag vào list:
+Appending a tag to a list:
 
 ```cypher
 MATCH (a:Article {id: $articleId})
@@ -238,7 +238,7 @@ SET a.tags = coalesce(a.tags, []) + $tag
 RETURN a.tags;
 ```
 
-Loại một giá trị khỏi list:
+Removing a value from a list:
 
 ```cypher
 MATCH (a:Article {id: $articleId})
@@ -246,33 +246,33 @@ SET a.tags = [tag IN a.tags WHERE tag <> $removedTag]
 RETURN a.tags;
 ```
 
-Các biểu thức trên tạo list mới rồi gán lại property. Chúng không thay đổi một phần tử như một node độc lập. Nếu cần ghi nhận ai thêm tag, thời điểm thêm hoặc lịch sử thay đổi, hãy dùng node/relationship hoặc một mô hình sự kiện thay vì chỉ cập nhật list.
+The expressions above construct a new list and reassign the property. They do not mutate an element like an independent node. If you need to record who added a tag, when it was added, or change history, use nodes/relationships or an event model instead of just updating a list.
 
-## 6. Collection lớn và giới hạn lưu trữ thực tế
+## 6. Large Collections and Practical Storage Limits
 
-List property phù hợp với một tập giá trị nhỏ, có giới hạn và thường được đọc cùng node sở hữu nó. Không nên dùng nó làm kho lưu trữ cho một collection tăng vô hạn.
+A list property suits a small, bounded set of values that are typically read together with their owning node. Do not use it as storage for an unboundedly growing collection.
 
-Các giới hạn cần cân nhắc:
+Limits to consider:
 
-- **Giới hạn kiểu và cấu trúc:** list property phải dùng phần tử tương thích; không hỗ trợ tùy ý list lồng, map hoặc object Java.
-- **Dung lượng giá trị:** property lớn làm tăng dung lượng lưu trữ, dữ liệu truyền qua driver và bộ nhớ cần để đọc/ánh xạ. Giới hạn vật lý cụ thể phụ thuộc phiên bản Neo4j, driver và môi trường triển khai; không nên áp dụng một con số tối đa chung cho mọi hệ thống.
-- **Chi phí cập nhật:** thay đổi list thường tạo giá trị property mới. Một thao tác thêm một phần tử vào list rất lớn vẫn có thể phải xử lý và ghi lại giá trị collection.
-- **Chi phí truy vấn:** trả về node có list lớn sẽ kéo toàn bộ property vào kết quả nếu truy vấn trả node đó. Dùng projection hoặc trả các phần tử cần thiết khi không cần toàn bộ list.
-- **Khả năng tìm kiếm:** truy vấn membership trong list cần được đo trên dữ liệu đại diện. Nếu cần lọc, phân trang hoặc nối theo từng phần tử thường xuyên, mô hình node/relationship thường linh hoạt hơn.
+- **Type and structural limits:** list properties must use compatible elements; arbitrary nested lists, maps, or Java objects are not supported.
+- **Value size:** large properties increase storage size, data transferred over the driver, and memory needed for reading/mapping. Exact physical limits depend on the Neo4j version, driver, and deployment environment; do not apply a single maximum number across all systems.
+- **Update cost:** modifying a list generally creates a new property value. Adding a single element to a very large list may still require processing and rewriting the entire collection value.
+- **Query cost:** returning a node with a large list pulls the entire property into the result if the query returns that node. Use projections or return only needed elements when the full list is unnecessary.
+- **Searchability:** list membership queries should be benchmarked on representative data. If frequent per-element filtering, pagination, or joining is needed, a node/relationship model is usually more flexible.
 
-Không có một ngưỡng số phần tử phù hợp cho mọi ứng dụng. Hãy giới hạn theo nghiệp vụ và đo kích thước payload, thời gian ghi, thời gian đọc, transaction memory và số lượng kết quả thực tế. Một danh sách vài chục mã phân loại có thể phù hợp; một lịch sử sự kiện tích lũy liên tục thường không nên nằm trong một property duy nhất.
+There is no single element-count threshold suitable for every application. Bound collections according to business rules and measure payload size, write latency, read latency, transaction memory, and actual result counts. A list of a few dozen category codes may be appropriate; a continuously accumulating event log generally should not live in a single property.
 
-### Khi nào nên chuyển collection thành node?
+### When Should a Collection Be Turned into Nodes?
 
-Hãy cân nhắc node riêng khi phần tử trong collection:
+Consider separate nodes when elements in the collection:
 
-1. Có ID, thuộc tính hoặc vòng đời riêng.
-2. Cần liên kết đến node khác.
-3. Cần được tìm kiếm, lọc hoặc phân trang độc lập.
-4. Có số lượng lớn hoặc tăng liên tục.
-5. Cần lưu lịch sử, người tạo, thời điểm hoặc trạng thái của từng phần tử.
+1. Have their own IDs, properties, or lifecycles.
+2. Need to link to other nodes.
+3. Need to be searched, filtered, or paginated independently.
+4. Have a large count or grow continuously.
+5. Need to store history, creator, timestamp, or status per element.
 
-Ví dụ, thay vì lưu tất cả lượt xem của bài viết vào `viewedAt: [datetime, ...]`, có thể mô hình hóa từng lượt xem thành node `ViewEvent` nối với `Article` và `User`. Khi đó, có thể truy vấn theo khoảng thời gian, người dùng, phân trang và tổng hợp mà không phải đọc toàn bộ lịch sử trong một property.
+For example, instead of storing all article views in `viewedAt: [datetime, ...]`, each view can be modeled as a `ViewEvent` node connected to `Article` and `User`. Then you can query by time range, user, paginate, and aggregate without reading the entire history in a single property.
 
 ```mermaid
 flowchart LR
@@ -280,28 +280,28 @@ flowchart LR
     V -->|FOR_ARTICLE| A[Article]
 ```
 
-### So sánh hai cách lưu
+### Comparing the Two Storage Approaches
 
-| Tiêu chí | Collection property | Node và relationship |
+| Criterion | Collection Property | Nodes and Relationships |
 |---|---|---|
-| Phù hợp với | Giá trị nhỏ, đơn giản, gắn với một node | Phần tử có danh tính hoặc cần quản lý độc lập |
-| Truy cập | Đọc cùng node sở hữu property | Có thể MATCH trực tiếp theo label/ID |
-| Truy vấn từng phần tử | Dùng list expression, `IN`, `UNWIND` | Dùng pattern, filter, index và traversal |
-| Mở rộng thuộc tính phần tử | Hạn chế | Dễ thêm property cho node |
-| Liên kết với thực thể khác | Không | Có |
-| Số lượng tăng không giới hạn | Không phù hợp | Dễ phân trang và quản lý theo từng node hơn |
+| Suited for | Small, simple values tied to one node | Elements with identity or needing independent management |
+| Access | Read together with the owning node | Can MATCH directly by label/ID |
+| Querying individual elements | Using list expressions, `IN`, `UNWIND` | Using patterns, filters, indexes, and traversals |
+| Extending element attributes | Limited | Easy to add properties to nodes |
+| Linking to other entities | No | Yes |
+| Unbounded growth | Unsuitable | Easier to paginate and manage per node |
 
-## 7. Chuyển đổi kiểu dữ liệu tùy chỉnh
+## 7. Custom Data Type Conversion
 
-Neo4j chỉ lưu các kiểu property được hỗ trợ. Nếu ứng dụng có một value object như `Money`, `Coordinate`, `StatusDetail` hoặc kiểu miền riêng, không thể mặc định ghi nguyên object Java đó thành một property native.
+Neo4j only stores supported property types. If an application has a value object such as `Money`, `Coordinate`, `StatusDetail`, or a custom domain type, that Java object cannot by default be written directly as a native property.
 
-Có ba hướng thiết kế phổ biến:
+There are three common design approaches:
 
-- **Chuyển thành kiểu đơn giản:** biểu diễn enum bằng chuỗi hoặc số, thời điểm bằng kiểu temporal, mã phức tạp bằng chuỗi ổn định.
-- **Dùng custom converter:** cấu hình converter đọc/ghi để chuyển kiểu miền sang một kiểu Neo4j hỗ trợ và chuyển ngược lại. Converter phải nhất quán ở cả hai chiều.
-- **Mô hình hóa thành node hoặc nhiều property:** chọn cách này khi dữ liệu có cấu trúc, cần truy vấn từng trường hoặc có quan hệ với thực thể khác.
+- **Convert to simple types:** represent enums as strings or numbers, instants as temporal types, complex codes as stable strings.
+- **Use custom converters:** configure reading/writing converters to translate the domain type to a Neo4j-supported type and back. Converters must be consistent in both directions.
+- **Model as nodes or multiple properties:** choose this when data is structured, needs per-field querying, or relates to other entities.
 
-Ví dụ, một giá trị tiền có thể được lưu thành hai property `amount` và `currency`, thay vì tuần tự hóa toàn bộ object thành một chuỗi khó truy vấn:
+For example, a monetary value can be stored as two properties `amount` and `currency`, rather than serializing the whole object into a hard-to-query string:
 
 ```cypher
 CREATE (p:Product {
@@ -311,31 +311,31 @@ CREATE (p:Product {
 });
 ```
 
-Nếu chọn JSON string để lưu một cấu trúc phức tạp, Neo4j xem đó là một chuỗi. Cypher không tự hiểu các trường bên trong JSON thành property độc lập; việc lọc hoặc cập nhật từng trường cần được thực hiện ở tầng ứng dụng hoặc bằng cách thay đổi mô hình lưu trữ.
+If you choose a JSON string to store a complex structure, Neo4j treats it as a plain string. Cypher does not automatically treat fields inside JSON as independent properties; filtering or updating individual fields must be handled at the application layer or by changing the storage model.
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Ghi list bị từ chối | Phần tử trộn nhiều kiểu hoặc chứa kiểu không hỗ trợ | Chuẩn hóa collection về một kiểu Neo4j hỗ trợ trước khi lưu |
-| Lỗi khi collection có `null` | Neo4j không lưu `null` như phần tử property list | Lọc hoặc chuyển đổi giá trị `null` trước khi ghi |
-| Muốn lưu list lồng nhau | Cấu trúc property của Neo4j không hỗ trợ list lồng tùy ý | Làm phẳng dữ liệu, dùng JSON string có chủ đích hoặc mô hình hóa thành node |
-| `List<Author>` không được lưu như mong muốn | Collection entity chưa được ánh xạ thành relationship | Khai báo `@Relationship` và xác định node đích |
-| `Set<String>` trả về thứ tự khác mong đợi | Neo4j property là list có thứ tự; Java Set không cam kết thứ tự | Dùng `List` nếu thứ tự quan trọng |
-| Đọc một Article quá chậm | Property collection quá lớn hoặc truy vấn trả toàn bộ node | Dùng projection, giới hạn dữ liệu hoặc tách collection thành node |
-| Truy vấn membership chậm | Dựa vào list property như một chỉ mục tra cứu phần tử | Đo kế hoạch thực thi; cân nhắc node/tag relationship và index phù hợp |
-| Dữ liệu lịch sử khó phân trang | Toàn bộ lịch sử nằm trong một list property | Mô hình hóa từng sự kiện thành node riêng |
+| Writing a list is rejected | Elements mix multiple types or contain unsupported types | Normalize the collection to a single Neo4j-supported type before saving |
+| Error when collection contains `null` | Neo4j does not store `null` as a list property element | Filter or transform `null` values before writing |
+| Attempting to store nested lists | Neo4j's property structure does not support arbitrary nested lists | Flatten data, use an intentional JSON string, or model as nodes |
+| `List<Author>` is not saved as expected | Entity collection is not mapped as a relationship | Declare `@Relationship` and specify the target node |
+| `Set<String>` returns unexpected order | Neo4j properties are ordered lists; Java Set does not guarantee order | Use `List` if order matters |
+| Reading an Article is too slow | Property collection is too large or query returns the full node | Use projections, bound data, or extract the collection into nodes |
+| Membership queries are slow | Relying on a list property as an element lookup index | Inspect execution plan; consider node/tag relationships and appropriate indexes |
+| Historical data is hard to paginate | Entire history resides in a single list property | Model each event as a separate node |
 
-Khi điều tra lỗi, hãy kiểm tra kiểu phần tử Java, giá trị thực tế được truyền vào repository, kiểu property Neo4j và cấu trúc kết quả trả về. Nếu collection tăng theo thời gian, hãy xem lại mô hình dữ liệu trước khi chỉ tăng bộ nhớ hoặc giới hạn payload ở tầng ứng dụng.
+When investigating issues, check the Java element type, actual values passed to the repository, Neo4j property type, and returned result structure. If a collection grows over time, revisit the data model before merely increasing memory or payload limits at the application layer.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Vì sao `List<String>` có thể lưu thành property nhưng `List<List<String>>` không phải property native phù hợp?
-2. Điều kiện về kiểu phần tử của một list property trong Neo4j là gì?
-3. Khi một collection Java chứa `null`, cần xử lý thế nào trước khi lưu?
-4. Vì sao `Set<String>` không tạo ra một kiểu property Set riêng trong Neo4j?
-5. Phân biệt `List<String> tags` với `Set<Author> authors` được đánh dấu `@Relationship` trong Spring Data Neo4j.
-6. Khi nào nên chuyển list property lớn thành các node và relationship riêng?
-7. Vì sao truy vấn `$tag IN a.tags` cần được đo trên dữ liệu thực tế thay vì giả định sẽ có hiệu năng như tra cứu bằng index?
+1. Why can `List<String>` be stored as a property while `List<List<String>>` is not an appropriate native property?
+2. What is the element type requirement for a list property in Neo4j?
+3. When a Java collection contains `null`, how must it be handled before saving?
+4. Why does `Set<String>` not produce a dedicated Set property type in Neo4j?
+5. Distinguish `List<String> tags` from `Set<Author> authors` annotated with `@Relationship` in Spring Data Neo4j.
+6. When should a large list property be converted into separate nodes and relationships?
+7. Why should the query `$tag IN a.tags` be measured on realistic data rather than assuming index-lookup performance?
 
-Collection property là cách gọn để lưu một tập giá trị đơn giản, có kiểu thống nhất và kích thước được kiểm soát. Khi phần tử cần danh tính, quan hệ, lịch sử hoặc truy vấn độc lập, hãy chuyển sang node và relationship. Trong Spring Data Neo4j, quyết định này thể hiện trực tiếp qua kiểu phần tử Java và annotation ánh xạ, nên cần thiết kế cùng lúc cả mô hình đồ thị lẫn mô hình entity.
+Collection properties are a concise way to store a small, uniformly typed, size-bounded set of simple values. When elements need identity, relationships, history, or independent querying, switch to nodes and relationships. In Spring Data Neo4j, this decision is expressed directly through Java element types and mapping annotations, so both the graph model and entity model should be designed together.

@@ -1,102 +1,102 @@
-# Cấu hình registry xuất metric phù hợp môi trường
+# Configuring Environment-Appropriate Metric Export Registries
 
-## 1. Bài toán: cùng một ứng dụng AI, không phải môi trường nào cũng xuất metric giống nhau
+## 1. The Problem: Not Every Environment Exports Metrics the Same Way for the Same AI Application
 
-Trong dự án `SPRING_AI_EVALUATION_OBSERVABILITY`, một ứng dụng dùng Spring AI để gọi chat model, truy xuất RAG và thực thi tool. Nhóm phát triển muốn phát hiện khi relevance/factual correctness giảm sau một thay đổi prompt, đồng thời biết độ trễ, số token và chi phí có tăng hay không.
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` project, an application uses Spring AI to call a chat model, run RAG retrieval, and execute tools. The development team wants to detect when relevance/factual correctness drops after a prompt change, while also knowing whether latency, token count, and cost have increased.
 
-Ở máy phát triển, nhu cầu có thể chỉ là xem timer và counter sau vài request giả lập. Ở staging, nhóm kiểm thử cần Prometheus lấy mẫu để kiểm tra dashboard trước khi triển khai. Trong production, công ty có thể vận hành Prometheus hoặc một OpenTelemetry Collector chung, cần định tuyến số đo đến hệ thống tập trung có bảo mật và chính sách lưu trữ rõ ràng.
+On a developer machine, the need might simply be to inspect timers and counters after a few simulated requests. In staging, QA needs Prometheus to scrape metrics to verify dashboards before deployment. In production, the organization may operate Prometheus or a shared OpenTelemetry Collector, requiring metrics to be routed to a centralized system with clear security and retention policies.
 
-Nếu chỉ thêm dependency Micrometer rồi xem như telemetry đã hoàn thành, ta có thể gặp:
+If you merely add a Micrometer dependency and consider telemetry finished, you can run into:
 
-- Meter được tạo nhưng **không có registry xuất ra nơi giám sát**.
-- Prometheus không scrape được vì sai port/path, thiếu quyền hoặc endpoint chưa expose.
-- Ứng dụng tưởng đã gửi metric OTLP nhưng collector không nhận dữ liệu.
-- Một metric có hàng triệu chuỗi thời gian vì gắn `userId`, `requestId` hay nội dung prompt vào tag.
-- Dashboard thiếu token usage do model/provider không cung cấp hoặc instrumentation chưa phát sinh meter.
-- Một lần thay đổi phiên bản Spring Boot/Spring AI làm tên meter hoặc khả năng export thay đổi mà không được kiểm chứng.
+- Meters are created, yet **no registry exports them to a monitoring destination**.
+- Prometheus fails to scrape due to the wrong port/path, missing permissions, or an unexposed endpoint.
+- The application appears to send OTLP metrics, yet the collector receives no data.
+- A single metric explodes into millions of time series because `userId`, `requestId`, or prompt contents were attached as tags.
+- Dashboards lack token usage because the model/provider does not return it or instrumentation does not emit the meter.
+- Upgrading Spring Boot/Spring AI changes meter names or export behavior without verification.
 
-Vì vậy, chủ đề **“Cấu hình registry xuất metric phù hợp môi trường”** trong chương **Cấu hình telemetry** không chỉ là chọn thư viện. Ta phải hiểu mô hình xuất, nơi nhận, vòng đời meter, tính an toàn của nhãn và cách kiểm tra end-to-end.
+Therefore, **"Configuring Environment-Appropriate Metric Export Registries"** in the **Telemetry Configuration** chapter is not just about choosing a library. You must understand the export model, destination, meter lifecycle, label safety, and end-to-end verification.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `MeterRegistry`, meter, endpoint Actuator, exporter và backend giám sát.
-2. Chọn giữa registry đơn giản phục vụ local/test, Prometheus kiểu pull và OTLP kiểu push.
-3. Cấu hình dependency cùng Spring Boot properties theo từng môi trường mà không mở nhầm endpoint quản trị.
-4. Thiết kế metrics phù hợp cho model, RAG, tool calling, token và độ trễ.
-5. Kiểm soát tag cardinality, secrets, dữ liệu cá nhân và chi phí lưu trữ.
-6. Kiểm chứng dữ liệu thực đến đúng registry/backend và đối chiếu với traces cùng kết quả đánh giá chất lượng.
+1. Distinguish `MeterRegistry`, meters, Actuator endpoints, exporters, and monitoring backends.
+2. Choose between a simple registry for local/test, pull-based Prometheus, and push-based OTLP.
+3. Configure dependencies and Spring Boot properties per environment without accidentally exposing management endpoints.
+4. Design appropriate metrics for models, RAG, tool calling, tokens, and latency.
+5. Control tag cardinality, secrets, personal data, and storage costs.
+6. Verify that real data reaches the intended registry/backend and correlate it with traces and quality evaluation results.
 
-## 2. Tư duy đúng về metric, meter và registry
+## 2. The Right Mental Model for Metrics, Meters, and Registries
 
-Micrometer là lớp facade đo metrics thường dùng trong Spring Boot. Ứng dụng instrument một **meter** qua `MeterRegistry`; registry quản lý cách tổng hợp/xuất số liệu tới hệ thống quan sát.
+Micrometer is the metrics measurement facade commonly used in Spring Boot. The application instruments a **meter** through a `MeterRegistry`; the registry manages how measurements are aggregated and exported to an observability system.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Meter** | Đối tượng đại diện cho một phép đo và tập tags | Counter số lần gọi tool, Timer độ trễ model |
-| **MeterRegistry** | Tập trung đăng ký meter và nối với backend xuất số liệu | `SimpleMeterRegistry`, `PrometheusMeterRegistry`, `OtlpMeterRegistry` |
-| **Counter** | Đếm số sự kiện tăng dần | Lần gọi API tool thành công/thất bại |
-| **Timer** | Đo số lần thực thi và thời gian; có thể cung cấp phân phối | Độ trễ một pipeline RAG |
-| **DistributionSummary** | Thống kê phân phối đại lượng không phải thời gian | Kích thước context hoặc số chunk |
-| **Gauge** | Giá trị quan sát tại một thời điểm | Số request đang xử lý |
-| **Tag / label** | Kích thước phân nhóm có tập giá trị cần kiểm soát | `operation=rag`, `outcome=error` |
-| **Exporter / registry implementation** | Chuyển dữ liệu sang định dạng và giao thức backend | Prometheus scrape, OTLP HTTP export |
-| **Backend** | Hệ thống nhận, lưu, truy vấn, hiển thị và cảnh báo | Prometheus, hệ thống nhận OTLP qua collector |
+| **Meter** | Object representing a measurement and its set of tags | Counter for tool call counts, Timer for model latency |
+| **MeterRegistry** | Centralizes meter registration and connects to the export backend | `SimpleMeterRegistry`, `PrometheusMeterRegistry`, `OtlpMeterRegistry` |
+| **Counter** | Monotonically increasing event count | Successful/failed tool API calls |
+| **Timer** | Measures execution count and duration; can provide distributions | Latency of a RAG pipeline |
+| **DistributionSummary** | Statistical distribution of non-time quantities | Context size or chunk count |
+| **Gauge** | Point-in-time observed value | Number of in-flight requests |
+| **Tag / label** | Grouping dimension with a controlled value set | `operation=rag`, `outcome=error` |
+| **Exporter / registry implementation** | Converts data into the backend's format and protocol | Prometheus scrape, OTLP HTTP export |
+| **Backend** | System that ingests, stores, queries, visualizes, and alerts | Prometheus, OTLP-capable backend via collector |
 
-Sơ đồ đường đi phổ biến:
+Common data flow diagram:
 
 ```mermaid
 flowchart LR
     A["Spring AI: model / RAG / tools"] --> B["Micrometer Observation / MeterRegistry"]
     B --> C["Meter: counter / timer / gauge"]
-    C --> D{"Registry được cấu hình"}
+    C --> D{"Configured registry"}
     D --> P["Prometheus registry"]
     D --> O["OTLP registry"]
     D --> S["Simple registry"]
     P --> E["/actuator/prometheus"]
     E --> PR["Prometheus scrape"]
-    O --> OC["OTLP HTTP tới Collector"]
-    S --> L["Đọc trong local/test"]
+    O --> OC["OTLP HTTP to Collector"]
+    S --> L["Read in local/test"]
     PR --> DB["Dashboard / alert"]
     OC --> DB
 ```
 
-**Điểm cốt lõi:** Actuator `/actuator/metrics` dùng để **kiểm tra meter** khi endpoint được mở; nó không thay thế một hệ thống lưu trữ dài hạn. `/actuator/prometheus` phục vụ **scrape theo định dạng Prometheus**. Với OTLP, registry thông thường **gửi metric tới receiver** bằng cấu hình riêng, không cần mở `/actuator/prometheus`.
+**Core point:** Actuator `/actuator/metrics` is for **inspecting meters** when the endpoint is open; it does not replace a long-term storage backend. `/actuator/prometheus` serves **Prometheus-formatted scraping**. With OTLP, the registry typically **pushes metrics to a receiver** via dedicated configuration, without needing to expose `/actuator/prometheus`.
 
-### Phân biệt metrics với kết quả đánh giá AI
+### Distinguishing Metrics from AI Evaluation Results
 
-Metric `http.server.requests` hay timer cho một lần gọi model có thể cho biết lỗi/độ trễ, nhưng không tự biết câu trả lời đã bịa chính sách hay chưa. Relevance, fact checking, retrieval correctness và tool correctness phải được chấm bằng **evaluation dataset, rubric, reference và observed trace**.
+An `http.server.requests` metric or a model call timer can report errors and latency, but cannot tell whether an answer fabricated a policy. Relevance, fact checking, retrieval correctness, and tool correctness must be scored using **evaluation datasets, rubrics, references, and observed traces**.
 
-Nếu dự án muốn báo số lượng ca PASS/FAIL qua Micrometer, hãy thiết kế custom metrics **tổng hợp, cardinality thấp**; không gắn toàn bộ `caseId`, gold answer hoặc prompt vào metric tags.
+If a project wants to report PASS/FAIL counts via Micrometer, design **aggregated, low-cardinality** custom metrics; do not attach full `caseId`, gold answers, or prompts as metric tags.
 
-## 3. Chọn registry theo môi trường và hạ tầng hiện có
+## 3. Choosing a Registry by Environment and Existing Infrastructure
 
-| Lựa chọn | Mô hình | Phù hợp | Ưu điểm | Rủi ro / giới hạn |
+| Option | Model | Best Fit | Pros | Risks / Limitations |
 |---|---|---|---|---|
-| **Simple registry** | In-memory | Local, unit/integration test | Không cần backend mạng, dễ kiểm tra meter | Không phải nơi lưu metric production |
-| **Prometheus registry** | Pull/scrape | Hệ thống đã có Prometheus; staging, production | Prometheus thu định kỳ và truy vấn time series | Cần endpoint, network, auth, scrape interval/cardinality |
-| **OTLP registry** | Push HTTP | Collector hoặc observability platform nhận OTLP | Có thể gom/định tuyến telemetry qua collector | Cần receiver, retry/buffering, auth/TLS và giám sát export |
-| **Registry vendor khác** | Tùy backend, thường push/agent | Tổ chức đã vận hành Datadog, CloudWatch, StatsD... | Kết nối stack hiện có | Tên dependency, config và giới hạn khác nhau theo registry |
-| **Composite registry** | Ghi cùng meter tới nhiều registry | Chuyển đổi hệ thống, thử hai backend có kiểm soát | Giúp phát song song | Tốn tài nguyên, có thể trùng chi phí và dữ liệu |
+| **Simple registry** | In-memory | Local, unit/integration tests | No network backend needed, easy to inspect meters | Not a production metrics store |
+| **Prometheus registry** | Pull/scrape | Environments with Prometheus; staging, production | Prometheus scrapes periodically and queries time series | Requires endpoint, network, auth, scrape interval/cardinality control |
+| **OTLP registry** | HTTP Push | Collector or OTLP-capable observability platform | Centralizes/routes telemetry through a collector | Requires receiver, retry/buffering, auth/TLS, and export monitoring |
+| **Other vendor registries** | Backend-specific, usually push/agent | Orgs already running Datadog, CloudWatch, StatsD... | Integrates with existing stack | Dependency names, config, and limits vary by registry |
+| **Composite registry** | Writes same meters to multiple registries | System migrations, controlled dual-backend trials | Enables parallel delivery | Consumes more resources; can duplicate cost and data |
 
-**Không có registry tốt nhất cho tất cả môi trường.** Một quyết định hợp lý phải trả lời: ai nhận metric, scrape hay push, khả năng giữ dữ liệu, network topology, chi phí, quyền truy cập, thời gian lưu và quy tắc về nhãn.
+**There is no single best registry for every environment.** A sound decision must answer: who receives metrics, pull vs. push, retention capability, network topology, cost, access control, storage duration, and labeling rules.
 
-### Ma trận quyết định ngắn
+### Short Decision Matrix
 
-1. **Chỉ cần test logic instrument?** Dùng in-memory/simple hoặc test MeterRegistry thích hợp.
-2. **Đã có Prometheus scrape nội bộ?** Dùng Prometheus registry và bảo vệ endpoint.
-3. **Đã có collector nhận OTLP?** Xem xét OTLP registry với URL, bảo mật, quy tắc resource attributes và pipeline rõ.
-4. **Nền tảng giám sát chỉ hỗ trợ giao thức/agent riêng?** Chọn registry được Spring Boot/Micrometer và backend đó hỗ trợ.
-5. **Muốn xuất hai nơi?** Cần lý do cụ thể, kiểm tra duplicate streams và tài nguyên trước khi triển khai song song.
+1. **Only need to test instrumentation logic?** Use an in-memory/simple or appropriate test `MeterRegistry`.
+2. **Already have internal Prometheus scraping?** Use the Prometheus registry and secure the endpoint.
+3. **Already have an OTLP-receiving collector?** Consider the OTLP registry with explicit URL, security, resource attribute rules, and pipeline.
+4. **Monitoring platform only supports a proprietary protocol/agent?** Choose the registry supported by Spring Boot/Micrometer and that backend.
+5. **Need to export to two destinations?** Have a clear justification and verify duplicate streams and resource overhead before parallel rollout.
 
-Không bật mọi registry “cho chắc”: nhiều exporter có thể khiến số đo bị ghi trùng ở hai backend, tăng traffic và gây khó diễn giải tổng lượng.
+Do not enable every registry "just to be safe": multiple exporters can duplicate measurements across backends, increase traffic, and make totals hard to interpret.
 
-## 4. Simple registry cho local và kiểm thử
+## 4. Simple Registry for Local Development and Testing
 
-Trong môi trường local, yêu cầu thường là xác minh ứng dụng có tạo meter mà không cần dựng Prometheus hoặc Collector.
+Locally, the usual need is to verify that the application creates meters without standing up Prometheus or a Collector.
 
-Ví dụ dependency Java/Gradle nếu muốn trực tiếp sử dụng registry đơn giản cho bài test:
+Example Java/Gradle dependencies if you want to use the simple registry directly in tests:
 
 ```groovy
 dependencies {
@@ -105,9 +105,9 @@ dependencies {
 }
 ```
 
-`SimpleMeterRegistry` thuộc Micrometer core; trong ứng dụng Spring Boot có Actuator/Micrometer, registry in-memory có thể được tự tạo khi không có exporter registry khác tùy cấu hình. Nhưng **không dựa vào giả định tự cấu hình** nếu muốn một unit test hoàn toàn xác định: tạo đối tượng registry riêng trong test.
+`SimpleMeterRegistry` belongs to Micrometer core; in a Spring Boot application with Actuator/Micrometer, an in-memory registry may be auto-created when no other exporter registry is present depending on configuration. However, **do not rely on auto-configuration assumptions** if you want a fully deterministic unit test: instantiate the registry directly in the test.
 
-Ví dụ JUnit độc lập với backend:
+Backend-independent JUnit example:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -135,17 +135,17 @@ class MetricsInstrumentationTest {
 }
 ```
 
-Đây là **kiểm thử instrumentation**, không kiểm tra một Prometheus server có scrape thành công hay không. Không kết luận production monitoring đã hoạt động chỉ từ unit test của `SimpleMeterRegistry`.
+This is **instrumentation testing**, not a test of whether a Prometheus server scrapes successfully. Never conclude production monitoring works based solely on a `SimpleMeterRegistry` unit test.
 
-### Khi nào không nên dùng Simple?
+### When Not to Use Simple
 
-Simple registry không phải giải pháp mặc định để lưu history, so trend theo ngày hoặc cảnh báo production. Muốn xem p95 latency, xu hướng lỗi và tài nguyên sau nhiều lần deploy, cần backend metrics thực sự cùng chính sách retention. Trong local, kết quả biến mất khi ứng dụng ngừng chạy là bình thường.
+The simple registry is not a default solution for storing history, comparing daily trends, or production alerting. To track p95 latency, error trends, and resources across deployments, you need a real metrics backend with a retention policy. Locally, losing metrics when the app stops is expected.
 
-## 5. Prometheus registry: ứng dụng công bố, server đến lấy
+## 5. Prometheus Registry: App Publishes, Server Pulls
 
-Với Prometheus, ứng dụng **không đẩy trực tiếp** từng request tới Prometheus server. Nó đưa metrics ra một HTTP endpoint để Prometheus **scrape** định kỳ.
+With Prometheus, the application **does not push directly** on every request to the Prometheus server. It exposes metrics on an HTTP endpoint for Prometheus to **scrape** periodically.
 
-### 5.1. Dependency
+### 5.1. Dependencies
 
 Gradle:
 
@@ -169,7 +169,7 @@ Maven:
 </dependency>
 ```
 
-### 5.2. Ví dụ cấu hình Spring Boot
+### 5.2. Spring Boot Configuration Example
 
 ```yaml
 spring:
@@ -187,20 +187,20 @@ management:
       environment: staging
 ```
 
-Đây là **ví dụ cho môi trường staging được bảo vệ**, không phải cấu hình bảo mật đầy đủ. `exposure.include` chỉ quyết định endpoint xuất hiện qua HTTP; **không xác thực client**. Production cần giới hạn quyền và mạng cho `metrics`, `prometheus`, không chỉ dựa vào YAML.
+This is an **example for a protected staging environment**, not a complete security configuration. `exposure.include` only controls whether the endpoint is exposed over HTTP; **it does not authenticate clients**. Production requires role and network restrictions on `metrics` and `prometheus`, not just YAML.
 
-Nếu Spring Boot/registry tương thích, endpoint:
+If Spring Boot and the registry are compatible, the endpoint:
 
 ```bash
 curl -i http://localhost:8080/actuator/prometheus
 ```
 
-có thể trả văn bản metric cho Prometheus. Nếu HTTP 404, kiểm tra registry dependency, endpoint có khả dụng và được expose không, base path/port có đúng không. Nếu 401/403, kiểm tra security — **không vô hiệu hóa bảo vệ để có 200**.
+should return Prometheus exposition text. If you get HTTP 404, check the registry dependency, whether the endpoint is available and exposed, and whether base path/port are correct. If 401/403, inspect security — **do not disable protection just to get 200**.
 
-### 5.3. Bản cấu hình scraper minh họa
+### 5.3. Illustrative Scraper Configuration
 
 ```yaml
-# prometheus.yml minh họa; chỉ dùng trong mạng được phép
+# Illustrative prometheus.yml; use only within an authorized network
 scrape_configs:
   - job_name: spring-ai-quality-service
     scrape_interval: 15s
@@ -209,17 +209,17 @@ scrape_configs:
       - targets: ["spring-ai-quality-service.internal:8080"]
 ```
 
-Trong triển khai thực, target/port, TLS/auth và service discovery phải phù hợp hạ tầng. `15s` chỉ là chu kỳ ví dụ. Cấu hình scrape của Prometheus không tự giới hạn việc người dùng ngoài mạng có thể truy cập Actuator; cần ACL/firewall, ingress policy và cơ chế xác thực tương ứng.
+In real deployments, target/port, TLS/auth, and service discovery must match your infrastructure. `15s` is only an example interval. Prometheus scrape configuration does not itself stop external users from reaching Actuator; you still need ACLs/firewalls, ingress policies, and authentication.
 
-### 5.4. Thời điểm một metric “xuất hiện”
+### 5.4. When a Metric "Appears"
 
-Một meter như timer cho tool có thể chỉ được đăng ký sau khi tool được gọi. Nếu chưa có request nào kích hoạt đường xử lý, không thấy meter AI trong `/actuator/metrics` hoặc `/actuator/prometheus` **không nhất thiết có nghĩa exporter hỏng**. Cần gửi một request thử hợp lệ, rồi kiểm tra cả meter lẫn scrape target.
+A meter such as a tool timer may only be registered after the tool is invoked. If no request has exercised that code path yet, not seeing AI meters in `/actuator/metrics` or `/actuator/prometheus` **does not necessarily mean the exporter is broken**. Send a valid test request, then check both the meter and the scrape target.
 
-## 6. OTLP registry: đẩy metric tới Collector
+## 6. OTLP Registry: Pushing Metrics to a Collector
 
-Nếu tổ chức đã vận hành OpenTelemetry Collector hoặc một backend nhận OTLP, một lựa chọn là **Micrometer OTLP metrics registry**. Đây là luồng **metrics export**, tách biệt với việc cấu hình **distributed tracing exporter**.
+If the organization already operates an OpenTelemetry Collector or an OTLP-compatible backend, one option is the **Micrometer OTLP metrics registry**. This is the **metrics export** path, separate from configuring a **distributed tracing exporter**.
 
-### 6.1. Dependency
+### 6.1. Dependencies
 
 Gradle:
 
@@ -243,7 +243,7 @@ Maven:
 </dependency>
 ```
 
-### 6.2. Cấu hình ví dụ cho Spring Boot 3.x có hỗ trợ auto-configuration OTLP registry
+### 6.2. Example Configuration for Spring Boot 3.x Supporting OTLP Registry Auto-Configuration
 
 ```yaml
 spring:
@@ -266,78 +266,78 @@ management:
       environment: production
 ```
 
-Chú ý kỹ: `management.otlp.metrics.export.url` và `management.otlp.metrics.export.step` là dạng cấu hình thường dùng khi Spring Boot hỗ trợ OTLP registry; **hãy kiểm tra lại metadata thuộc tính và auto-configuration của phiên bản Boot đang chạy**. Các phiên bản thư viện/backend có thể khác về endpoint, protocol, authentication và quyền đặt header. URL `http://...` trên chỉ để minh họa đường truyền **trong mạng tin cậy**; môi trường thật thường cần TLS và cơ chế xác thực phù hợp.
+Look closely: `management.otlp.metrics.export.url` and `management.otlp.metrics.export.step` are common property shapes when Spring Boot supports the OTLP registry; **verify the configuration property metadata and auto-configuration for your running Boot version**. Library/backend versions may differ in endpoint paths, protocols, authentication, and header configuration. The `http://...` URL above illustrates transport **inside a trusted network**; real environments typically require TLS and proper authentication.
 
-**Điểm khác Prometheus:** ứng dụng không cần expose `/actuator/prometheus` để OTLP registry đẩy metrics. Collector phải có receiver nhận **metrics** tại endpoint tương ứng và pipeline xuất tới backend. Có collector không đồng nghĩa collector đã cấu hình metrics receiver/exporter.
+**Difference from Prometheus:** the application does not need to expose `/actuator/prometheus` for the OTLP registry to push metrics. The Collector must have a **metrics** receiver at the corresponding endpoint and an export pipeline to the backend. Having a collector running does not automatically mean its metrics receiver/exporter is configured.
 
-### 6.3. Giải thích step / chu kỳ export
+### 6.3. Understanding Step / Export Interval
 
-Một số push registries gom số liệu và gửi theo chu kỳ. `step: 30s` là tham số ví dụ để điều khiển nhịp xuất ở những phiên bản hỗ trợ. Nó **không** có nghĩa mỗi request phải tạo một HTTP export ngay, cũng không bảo đảm dữ liệu luôn được nhận khi backend mất kết nối.
+Some push registries batch measurements and emit periodically. `step: 30s` is an example parameter controlling export cadence in versions that support it. It does **not** mean every single request triggers an immediate HTTP export, nor does it guarantee delivery when the backend loses connectivity.
 
-Khi chọn step, cân nhắc:
+When choosing a step interval, consider:
 
-- Độ mới dữ liệu cần cho alert/dashboard.
-- Tần suất request, tải CPU/network do export.
-- Khả năng receiver và chính sách rate limit.
-- Bản chất temporality/aggregation do Micrometer registry và collector xử lý.
-- Cách ứng dụng ngừng chạy/khởi động lại có thể ảnh hưởng dữ liệu chưa flush.
+- Data freshness required for alerts/dashboards.
+- Request rate and CPU/network load caused by exports.
+- Receiver capacity and rate-limit policies.
+- Temporality/aggregation semantics handled by the Micrometer registry and collector.
+- How application shutdown/restarts may affect buffered data not yet flushed.
 
-**Không chọn chu kỳ xuất chỉ theo cảm giác “nhỏ hơn thì chính xác hơn”.** Tần suất quá dày có thể tăng overhead, trong khi thông tin cần cho quyết định chất lượng AI vẫn nằm trong dataset và traces chứ không phải ở từng lần flush metric.
+**Do not pick an export interval purely on the intuition that "smaller is more accurate."** Overly frequent exports increase overhead, while the details needed for AI quality decisions reside in datasets and traces rather than individual metric flushes.
 
-### 6.4. OTLP metrics và OTLP traces là hai pipeline khác nhau
+### 6.4. OTLP Metrics and OTLP Traces Are Two Separate Pipelines
 
-| Phần | Dữ liệu | Điều kiện cần |
+| Component | Data | Prerequisites |
 |---|---|---|
 | **OTLP metrics registry** | Meter aggregates: counters, timers, gauges | Registry dependency + config + metrics receiver/exporter |
 | **Tracing bridge/exporter** | Spans, trace IDs, parent-child relationships | Tracing dependencies + sampling + trace receiver/exporter |
-| **Logs** | Sự kiện và lỗi đã lọc dữ liệu riêng | Logger/appender/exporter phù hợp |
+| **Logs** | Events and redacted errors | Appropriate logger/appender/exporter |
 
-Chỉ thấy metrics ở collector không chứng minh đã có spans cho truy vấn RAG. Tương tự, tracing hoạt động không tự bảo đảm `micrometer-registry-otlp` đang gửi metrics.
+Seeing metrics in the collector does not prove spans are arriving for RAG queries. Likewise, working traces do not guarantee `micrometer-registry-otlp` is shipping metrics.
 
-## 7. Chọn push hay pull: những khác biệt vận hành quan trọng
+## 7. Choosing Push vs. Pull: Key Operational Differences
 
-| Tiêu chí | Prometheus pull | OTLP metrics push |
+| Criterion | Prometheus Pull | OTLP Metrics Push |
 |---|---|---|
-| Ai khởi tạo truyền dữ liệu? | Prometheus truy cập endpoint ứng dụng | Ứng dụng/registry gửi tới collector |
-| Kết nối mạng | Scraper cần đến được app/management port | App cần đến được receiver URL |
-| Ranh giới bảo mật | Bảo vệ endpoint scrape | Bảo vệ egress, receiver, TLS/auth |
-| Chu kỳ | `scrape_interval` phía Prometheus | `step/export interval` phía registry |
-| Cách quan sát lỗi | Scrape target DOWN, scrape error | Export error, collector receiver/backend pipeline |
-| Tên/định dạng | Prometheus exposition/time series | OTLP data model và processor/exporter |
-| Môi trường thường gặp | Prometheus hoặc hệ giám sát tương thích scrape | Collector tập trung hoặc backend nhận OTLP |
+| Who initiates transfer? | Prometheus accesses the app endpoint | App/registry pushes to the collector |
+| Network connectivity | Scraper must reach app/management port | App must reach receiver URL |
+| Security boundary | Protect the scrape endpoint | Protect egress, receiver, TLS/auth |
+| Cadence | `scrape_interval` on Prometheus | `step/export interval` on registry |
+| Failure visibility | Scrape target DOWN, scrape error | Export error, collector receiver/backend pipeline |
+| Naming/format | Prometheus exposition/time series | OTLP data model and processors/exporters |
+| Common environments | Prometheus or scrape-compatible systems | Centralized collector or OTLP backend |
 
-Một team sử dụng Prometheus có thể chọn OTLP qua collector ở một số kiến trúc, nhưng không nên coi hai pipeline đồng nhất về temporality, labels, histograms và network failure. Cần kiểm tra dữ liệu **sau khi nhận ở backend**, không chỉ kiểm tra request export thành công.
+A team using Prometheus may adopt OTLP via a collector in certain architectures, but should not assume the two pipelines behave identically regarding temporality, labels, histograms, and network failures. Verify data **after ingestion at the backend**, not merely by checking that export requests succeeded.
 
-### Sự cố điển hình
+### Typical Incident
 
-Ứng dụng dùng OTLP ghi log “export succeeded”, nhưng dashboard không có meter AI. Cần kiểm tra:
+An OTLP-configured application logs "export succeeded," yet the dashboard shows no AI meters. Check:
 
-1. Meter AI có thật sự được đăng ký sau một request AI không?
-2. Registry có đúng class đang được Spring Boot khởi tạo không?
-3. Collector có nhận metrics và xuất đúng backend không?
-4. Bộ lọc hoặc mapping label có loại meter đó không?
-5. Dashboard có dùng đúng tên metric và labels sau chuyển đổi không?
+1. Was the AI meter actually registered after an AI request?
+2. Is the expected registry class instantiated by Spring Boot?
+3. Does the collector receive metrics and export them to the right backend?
+4. Do any filters or label mappings drop that meter?
+5. Does the dashboard query the exact converted metric name and labels?
 
-Không nên khắc phục bằng cách tăng quyền hoặc bật raw prompt logging; thiếu meter và thiếu dữ liệu bí mật là hai vấn đề khác nhau.
+Do not try to fix this by expanding permissions or enabling raw prompt logging; a missing meter and missing secret data are two entirely separate issues.
 
-## 8. Quản lý registry theo profile: local, staging và production
+## 8. Managing Registries by Profile: Local, Staging, and Production
 
-Nên chốt lựa chọn registry dựa trên **môi trường triển khai thật**, không dựa vào người lập trình tình cờ có dependency nào trong classpath.
+Lock registry selection to the **actual deployment environment**, rather than whatever dependency a developer happens to have on the classpath.
 
-| Môi trường | Lựa chọn thực hành | Mục tiêu kiểm chứng |
+| Environment | Practical Choice | Verification Goal |
 |---|---|---|
-| **Unit test** | `SimpleMeterRegistry` trực tiếp | Counter/timer được cập nhật đúng |
-| **Local** | Simple hoặc Prometheus cục bộ | Debug meter, nhìn giá trị sau test request |
-| **Staging** | Cùng kiểu registry với production khi có thể | Kiểm tra scrape/export, tags, histogram, quyền |
-| **Production Prometheus** | Prometheus registry | Thu metrics qua mạng quản trị, theo dõi error/latency |
-| **Production Collector** | OTLP registry | Collector nhận/export metrics ổn định và an toàn |
+| **Unit test** | Direct `SimpleMeterRegistry` | Counters/timers update accurately |
+| **Local** | Simple or local Prometheus | Debug meters, observe values after test requests |
+| **Staging** | Same registry type as production when possible | Verify scrape/export, tags, histograms, permissions |
+| **Production Prometheus** | Prometheus registry | Collect metrics over management network, track error/latency |
+| **Production Collector** | OTLP registry | Collector reliably and securely ingests/exports metrics |
 
-Đừng để local config dùng URL/credentials production. Không commit secret của monitoring backend vào YAML.
+Never let local config point to production URLs/credentials. Never commit monitoring backend secrets into YAML.
 
-### Ví dụ profile local dùng Prometheus để khám phá
+### Example Local Profile Using Prometheus for Exploration
 
 ```yaml
-# Nội dung minh họa của application-local.yml
+# Illustrative content of application-local.yml
 management:
   endpoints:
     web:
@@ -348,10 +348,10 @@ management:
       environment: local
 ```
 
-### Ví dụ profile production với OTLP metrics
+### Example Production Profile with OTLP Metrics
 
 ```yaml
-# Nội dung minh họa của application-prod.yml
+# Illustrative content of application-prod.yml
 management:
   endpoints:
     web:
@@ -367,73 +367,73 @@ management:
       environment: production
 ```
 
-Tên miền `example.invalid` chỉ là placeholder không có endpoint thật. Production cần thiết lập cơ chế truy cập an toàn cho exporter bằng secret manager, mạng và TLS thích hợp. **Không tạo đồng thời Prometheus và OTLP chỉ vì hai ví dụ cùng xuất hiện trong bài**; phải chọn dependency và profile tương ứng, hoặc vô hiệu hóa registry không dùng theo cách được phiên bản Boot hỗ trợ.
+The `example.invalid` domain is strictly a placeholder with no live endpoint. Production must configure secure access for the exporter via a secret manager, network controls, and proper TLS. **Do not instantiate both Prometheus and OTLP at once merely because both examples appear in this lesson**; select the matching dependency and profile, or disable unused registries in the manner supported by your Boot version.
 
-### Kiểm tra effective configuration
+### Checking Effective Configuration
 
-Một giá trị có thể bị ghi đè bởi profile khác, biến môi trường, chart Helm hoặc container settings. Sau triển khai, cần xác minh:
+Any value can be overridden by another profile, environment variable, Helm chart, or container setting. After deployment, verify:
 
-- Profile thực được bật.
-- Registry được tạo là loại mong muốn.
-- URL receiver hoặc địa chỉ scrape đúng với môi trường.
-- Endpoint quản trị exposed/authorized như dự định.
-- Không có exporter thừa đang gửi ra ngoài môi trường.
+- Which profile is actually active.
+- That the instantiated registry is of the intended type.
+- That the receiver URL or scrape target matches the environment.
+- That management endpoints are exposed/authorized as intended.
+- That no stray exporter is sending data outside the environment.
 
-## 9. Nhiều registry trong cùng ứng dụng: cơ hội và bẫy
+## 9. Multiple Registries in One Application: Opportunities and Pitfalls
 
-Micrometer có cơ chế composite registry cho nhiều backend. Đây là tính năng hữu ích khi cần chuyển đổi hệ thống quan sát hoặc thử nghiệm song song trong thời gian giới hạn.
+Micrometer supports a composite registry for multiple backends. This is useful during observability migrations or time-boxed parallel trials.
 
-Tuy nhiên, nhiều registry có thể tạo vấn đề:
+However, multiple registries can create problems:
 
-- Cùng sự kiện được xuất tới hai backend với cùng nhãn; dashboard tổng hợp có thể đếm trùng nếu đồng bộ dữ liệu về một nơi.
-- Prometheus scrape nhanh trong khi OTLP export theo step dài khiến hai đồ thị khác nhịp.
-- Histogram và percentile cấu hình khác nhau tạo metric series khác nhau.
-- Dự án quên tắt registry cũ sau migration, gây tăng network/storage cost.
-- Những cấu hình tự động không thống nhất khiến meter chỉ được xuất ở một backend.
+- The same event is exported to two backends with the same labels; unified dashboards may double-count if synced to one place.
+- Prometheus scrapes rapidly while OTLP exports on a longer step, causing charts to diverge in cadence.
+- Differing histogram and percentile settings produce incompatible metric series.
+- Teams forget to turn off the old registry after migration, inflating network/storage costs.
+- Inconsistent auto-configuration leaves a meter exported to only one backend.
 
-Khi bắt buộc xuất song song, ghi rõ:
+When parallel export is unavoidable, document clearly:
 
-1. Tại sao cần hai registry, thời hạn chuyển đổi và nguồn dữ liệu chính.
-2. Những metric nào được phép xuất ở mỗi nơi.
-3. Quy tắc tên, tags, histogram và aggregation.
-4. Cách kiểm tra bản ghi không bị đếm đôi.
-5. Kế hoạch tắt exporter cũ và xác minh sau khi chuyển đổi.
+1. Why two registries are needed, the migration deadline, and the primary source of truth.
+2. Which metrics are permitted to be exported to each destination.
+3. Naming, tagging, histogram, and aggregation rules.
+4. How to verify records are not double-counted.
+5. The plan to decommission the old exporter and verify post-cutover.
 
-Không giả định cấu hình dual-export sẽ giống nhau ở mọi phiên bản Spring Boot. Kiểm tra danh sách MeterRegistry beans và quan sát end-to-end trong môi trường tương thích production.
+Do not assume dual-export behavior is identical across Spring Boot versions. Inspect the `MeterRegistry` beans and observe end-to-end in a production-like environment.
 
-## 10. Thiết kế metric có ý nghĩa cho pipeline Spring AI
+## 10. Designing Meaningful Metrics for Spring AI Pipelines
 
-Đánh giá chất lượng theo relevance, fact checking và các ca RAG/tool gọi công cụ cần **hai loại thông tin**:
+Quality evaluation across relevance, fact checking, and RAG/tool-calling cases requires **two types of information**:
 
-- **Sự kiện nghiệp vụ/evaluation:** ca PASS/FAIL, hard gate, gold evidence, quyết định của evaluator.
-- **Metric vận hành:** request count, error rate, duration, token usage và tài nguyên.
+- **Business/evaluation events:** case PASS/FAIL, hard gates, gold evidence, evaluator verdicts.
+- **Operational metrics:** request count, error rate, duration, token usage, and resources.
 
-Không phải mọi chi tiết của evaluator nên được biến thành time series. Chỉ tạo meter cho phần **tổng hợp có thể cảnh báo**:
+Not every detail from an evaluator belongs in time series. Create meters only for **aggregatable, alertable summaries**:
 
-| Metric theo mục đích | Loại | Tags gợi ý (tập giá trị giới hạn) |
+| Purpose-Built Metric | Type | Suggested Tags (Bounded Values) |
 |---|---|---|
-| Lượt chạy pipeline | Counter | `pipeline=rag/tool`, `outcome=success/error` |
-| Độ trễ pipeline | Timer | `pipeline=rag/tool` |
-| Lỗi tool | Counter | `tool_family=order_read/write`, `error_type=timeout/not_found/forbidden` |
-| Số chunk trả về | DistributionSummary | `retriever=policy_index` |
-| Lượt đánh giá FAIL | Counter | `task_type=rag/tool`, `severity=P0/P1/P2` |
-| Số token | Counter hoặc DistributionSummary, nếu có số liệu thật | `direction=input/output`, `model_family` |
+| Pipeline executions | Counter | `pipeline=rag/tool`, `outcome=success/error` |
+| Pipeline latency | Timer | `pipeline=rag/tool` |
+| Tool failures | Counter | `tool_family=order_read/write`, `error_type=timeout/not_found/forbidden` |
+| Returned chunk count | DistributionSummary | `retriever=policy_index` |
+| Evaluation FAIL count | Counter | `task_type=rag/tool`, `severity=P0/P1/P2` |
+| Token count | Counter or DistributionSummary, when real data exists | `direction=input/output`, `model_family` |
 
-Những tên metric trong bảng là **gợi ý thiết kế**, không phải tên meter mặc định do Spring AI tự xuất. Đối với meter của Spring AI, cần kiểm tra instrumentation được phiên bản hiện tại cung cấp. Provider có thể không trả token usage ở mọi chế độ stream hoặc không có dữ liệu phí thực tế.
+The metric names in this table are **design suggestions**, not default meter names emitted automatically by Spring AI. For Spring AI's built-in meters, inspect the instrumentation provided by your current version. Providers might not return token usage across every streaming mode, nor do they provide actual billing data.
 
-### Không lưu prompt hoặc mã người dùng trong metric labels
+### Never Store Prompts or User IDs in Metric Labels
 
-Một câu trả lời RAG dài có thể chứa dữ liệu khách hàng. Nếu gắn `userMessage`, `promptText`, `orderId`, `traceId` hoặc `caseId` duy nhất làm metric tag, sẽ xuất hiện:
+A long RAG response can contain customer data. Attaching `userMessage`, `promptText`, `orderId`, `traceId`, or a unique `caseId` as a metric tag causes:
 
-- **High cardinality:** số tổ hợp time series tăng theo mỗi request.
-- **Rủi ro riêng tư:** nhãn được scrape, query hoặc lưu trữ ở backend nhiều nơi.
-- **Chi phí tăng:** memory, CPU, network, indexing và retention.
+- **High cardinality:** the number of time-series combinations grows with every request.
+- **Privacy risk:** labels are scraped, queried, and retained across monitoring backends.
+- **Higher costs:** memory, CPU, network, indexing, and retention overhead.
 
-Thay vào đó, dùng tags đã chuẩn hóa như `operation=rag`, `environment=staging`, `outcome=error`. Để điều tra một `caseId` hoặc `traceId` cụ thể, dùng trace backend và kho evaluation có quyền hạn.
+Instead, use normalized tags like `operation=rag`, `environment=staging`, and `outcome=error`. To investigate a specific `caseId` or `traceId`, use access-controlled trace backends and evaluation stores.
 
-## 11. Ví dụ custom metrics cho một bước xử lý AI
+## 11. Custom Metrics Example for an AI Processing Step
 
-Đoạn Java sau dùng API Micrometer thông dụng để ghi tổng số lần gọi và thời gian thực thi một nhánh ứng dụng. Đây là ví dụ **tự instrument**; không tự động thay thế những observations đã có từ Spring AI.
+The following Java snippet uses standard Micrometer APIs to record call counts and execution duration for an application branch. This is a **manual instrumentation** example; it does not automatically replace observations already provided by Spring AI.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -451,7 +451,7 @@ public class AiPipelineMetrics {
     }
 
     public <T> T record(String pipeline, Supplier<T> action) {
-        // Allowlist để giới hạn cardinality, không dùng ID/prompt tự do.
+        // Allowlist to bound cardinality; never use free-form IDs or prompts.
         String safePipeline = switch (pipeline) {
             case "rag" -> "rag";
             case "tool" -> "tool";
@@ -484,54 +484,54 @@ public class AiPipelineMetrics {
 }
 ```
 
-Ví dụ ứng dụng:
+Usage example:
 
 ```java
-// chatService.callRag(...) là nghiệp vụ minh họa của dự án.
+// chatService.callRag(...) is an illustrative business method of the project.
 String answer = aiPipelineMetrics.record(
     "rag",
-    () -> chatService.callRag("Chính sách đổi trả là gì?")
+    () -> chatService.callRag("What is the return policy?")
 );
 ```
 
-Điểm cần hiểu:
+Key takeaways:
 
-- Dữ liệu thời gian của `Timer` phù hợp với duration, không phải một `Gauge` chứa thời gian cuối cùng.
-- Counter `outcome` chỉ có hai giá trị minh họa, không chứa mã lỗi tùy ý làm tag.
-- Trong ví dụ, lỗi `RuntimeException` được đánh dấu error và ném tiếp. Nếu code trả fallback thành công thay vì throw, cần tự định nghĩa `outcome` phù hợp để không che lỗi.
-- Timer luôn được dừng ở `finally`; phải xem phạm vi đo đã bao gồm các bước cần so hay chưa.
-- Không tạo timer riêng có tên/nhãn chứa từng input hoặc tên người dùng.
-- Spring AI có thể đã cung cấp meter cho một phần operation. **Tránh đo trùng cùng một phạm vi và cộng các thời gian như thể độc lập.**
+- `Timer` duration data suits latency measurements, not a `Gauge` holding only the last duration.
+- The `outcome` counter uses only two illustrative values, avoiding arbitrary exception strings as tags.
+- In this example, `RuntimeException` sets outcome to error and rethrows. If your code returns a fallback response instead of throwing, define `outcome` explicitly so errors are not masked.
+- The timer is always stopped in `finally`; verify that the measured scope covers the steps you intend to compare.
+- Never create per-input or per-user timer names/tags.
+- Spring AI may already provide meters for part of an operation. **Avoid double-measuring the same scope and summing durations as if they were independent.**
 
-### Kiểm tra metric tự tạo
+### Verifying Custom Metrics
 
-Sau ít nhất một lần gọi service trên môi trường có Actuator và quyền truy cập:
+After at least one service call in an environment with Actuator and proper permissions:
 
 ```bash
 curl -i http://localhost:8080/actuator/metrics/app.ai.pipeline.calls
 curl -i http://localhost:8080/actuator/metrics/app.ai.pipeline.duration
 ```
 
-Nếu endpoint không trả tên meter như mong đợi, kiểm tra code đã đi vào phương thức `record`, registry được inject, exposure và phiên bản runtime. Mã này tạo metrics ở tầng tổng hợp, **không chấm câu trả lời có đúng hay không**.
+If the endpoint does not return the expected meter names, verify that execution reached `record`, the registry was injected, exposure is configured, and check the runtime version. This code generates aggregate metrics; **it does not score whether the answer is right or wrong**.
 
-## 12. Histogram, percentile và SLO: chọn độ chi tiết đúng
+## 12. Histograms, Percentiles, and SLOs: Choosing the Right Granularity
 
-Độ trễ trung bình có thể che những request rất chậm. Với RAG hoặc agent gọi nhiều tool, `p95` hay `p99` có ích hơn khi đánh giá trải nghiệm đuôi phân phối.
+Average latency can hide very slow requests. For RAG or multi-tool agents, `p95` or `p99` is far more informative when evaluating tail-distribution experience.
 
-### Phân biệt cách đo
+### Distinguishing Measurement Methods
 
-| Chỉ số | Phản ánh | Rủi ro diễn giải |
+| Indicator | Reflects | Interpretation Risk |
 |---|---|---|
-| Mean latency | Tổng thời gian / số request | Che request rất chậm |
-| p50 | Phân vị trung vị | Không phản ánh tail latency |
-| p95 | 95% mẫu không vượt mốc này theo bộ dữ liệu đo | Cần biết cửa sổ thời gian và cỡ mẫu |
-| p99 | Tail rất cao | Dễ dao động mạnh khi mẫu ít |
-| Histogram buckets | Số mẫu theo các ngưỡng độ trễ | Tăng số time series, cần chọn buckets hợp lý |
-| SLO threshold | Ngưỡng dịch vụ muốn đáp ứng | Không có nghĩa tự động là hard gate chất lượng AI |
+| Mean latency | Total duration / request count | Masks very slow requests |
+| p50 | Median percentile | Does not reflect tail latency |
+| p95 | 95% of samples fall below this mark in the measured dataset | Depends on time window and sample size |
+| p99 | Extreme tail | Swings sharply with small sample sizes |
+| Histogram buckets | Sample counts across latency thresholds | Increases time series count; buckets must be chosen wisely |
+| SLO threshold | Target service threshold to meet | Does not automatically act as an AI quality hard gate |
 
-Với Prometheus, **histogram** có thể được tổng hợp qua nhiều instance để tính phân vị từ bucket. Client-side percentiles không có tính cộng gộp tương tự, nên cần thận trọng khi đưa lên dashboard tập trung.
+With Prometheus, **histograms** can be aggregated across multiple instances to compute percentiles from buckets. Client-side percentiles are not similarly aggregatable, so handle them cautiously on centralized dashboards.
 
-Một cấu hình ví dụ cho các HTTP timers ở những phiên bản Spring Boot hỗ trợ tương ứng:
+Example configuration for HTTP timers on Spring Boot versions that support these properties:
 
 ```yaml
 management:
@@ -543,32 +543,32 @@ management:
         http.server.requests: 250ms,500ms,1s,2s
 ```
 
-Các ngưỡng chỉ minh họa. Trước khi áp dụng trên production, xác minh:
+These thresholds are illustrative only. Before applying to production, verify:
 
-1. Meter thực sự có tên `http.server.requests` trong phiên bản ứng dụng.
-2. Spring Boot nhận các thuộc tính này qua configuration binding.
-3. Các bucket được xuất đúng bởi registry đang dùng.
-4. Mức tăng số time series và chi phí lưu trữ chấp nhận được.
-5. Ngưỡng SLO phản ánh yêu cầu người dùng, không phải chọn tùy tiện.
+1. The meter is actually named `http.server.requests` in your application version.
+2. Spring Boot binds these properties as expected.
+3. Buckets are exported properly by the active registry.
+4. The resulting increase in time series and storage cost is acceptable.
+5. SLO thresholds reflect real user requirements rather than arbitrary guesses.
 
-Không mở histogram cho tất cả timers khi chưa biết số tag combinations. Với pipeline AI, có thể cần timer ở tầng request tổng và timer riêng cho retrieval/model/tool để biết bottleneck; định nghĩa phạm vi đo tránh tính trùng thời gian lồng nhau.
+Do not enable histograms across all timers without knowing the tag combination count. For AI pipelines, you may want an overall request-level timer plus separate timers for retrieval/model/tool to locate bottlenecks; define measurement scopes so nested durations are not summed twice.
 
-## 13. Token usage, chi phí và những gì registry không tự biết
+## 13. Token Usage, Cost, and What the Registry Does Not Know Automatically
 
-Trong ứng dụng Spring AI, lượng token có thể được cung cấp qua usage metadata hoặc observation tùy model/provider và chế độ gọi. **Không mặc định có số token ở mọi request**, nhất là khi stream, retry hoặc provider trả metadata không đầy đủ.
+In a Spring AI application, token counts may be provided via usage metadata or observations depending on the model/provider and invocation mode. **Do not assume token counts are available on every request**, especially during streaming, retries, or when a provider returns incomplete metadata.
 
-Một báo cáo chi phí có thể cần:
+A cost report may require:
 
-| Dữ liệu | Nguồn cần có | Lưu ý |
+| Data | Required Source | Note |
 |---|---|---|
-| Input tokens | Usage thực từ model hoặc đo đã kiểm chứng | Không tự suy từ số ký tự |
-| Output tokens | Usage thực từ model | Có thể thiếu trong một số luồng |
-| Model/provider/version | Cấu hình và metadata thực thi | Pricing thay theo model và thời điểm |
-| Số lần gọi/attempt | Trace model và retry events | Một user request có thể dùng nhiều model calls |
-| Đơn giá | Bảng giá/contract có hiệu lực | Quy đổi tiền tệ phải có mốc và tỷ giá |
-| Tổng chi phí | Công thức áp trên số liệu thật | Nêu rõ phần thiếu và giả định |
+| Input tokens | Actual usage from model or verified measurement | Do not guess from character counts |
+| Output tokens | Actual usage from model | May be missing in some flows |
+| Model/provider/version | Execution configuration and metadata | Pricing varies by model and time |
+| Call/attempt count | Model trace and retry events | One user request can involve multiple model calls |
+| Unit price | Effective rate card/contract | Currency conversion needs a reference date and rate |
+| Total cost | Formula applied to real figures | Explicitly state missing parts and assumptions |
 
-Ví dụ công thức khi có usage và đơn giá theo 1 triệu token:
+Example formula when actual usage and per-million-token unit prices are available:
 
 ```text
 estimated_cost
@@ -576,171 +576,171 @@ estimated_cost
   + output_tokens * price_per_million_output / 1_000_000
 ```
 
-Không coi công thức đơn giản này là bảng giá áp dụng cho mọi provider: caching, batch, reasoning tokens hoặc các hình thức tính phí khác có thể làm hóa đơn thật khác số ước lượng. Nếu dữ liệu chưa đủ, ghi **“chưa tính được”**, không điền chi phí bằng số giả.
+Do not treat this simple formula as universal across all providers: caching, batching, reasoning tokens, or other billing rules can make the real invoice differ from estimates. If data is insufficient, report **"uncalculated"** rather than filling cost with fabricated numbers.
 
-Registry giúp **xuất usage metric đã được instrument**, không tạo usage từ không khí. Với chi phí theo từng run, có thể giữ số chi tiết trong kho evaluation/trace có quyền truy cập rồi xuất tổng hợp an toàn lên dashboard.
+A registry **exports instrumented usage metrics**; it cannot conjure usage out of thin air. For per-run cost breakdowns, keep detailed numbers in an access-controlled evaluation/trace store and export safe aggregates to dashboards.
 
-## 14. Quan sát lỗi export: từ ứng dụng đến dashboard
+## 14. Diagnosing Export Failures: From Application to Dashboard
 
-Một cấu hình YAML đúng về mặt cú pháp vẫn có thể không có dữ liệu trong backend. Phân biệt các tầng:
+A syntactically valid YAML file can still leave the backend empty. Separate the layers:
 
-| Tầng | Câu hỏi kiểm tra | Dấu hiệu khi sai |
+| Layer | Diagnostic Question | Symptom When Broken |
 |---|---|---|
-| **Instrumentation** | Meter có được đăng ký sau request AI không? | Actuator metrics không có tên meter |
-| **Registry** | Có đúng bean/implementation không? | Chỉ in-memory, không xuất backend |
-| **Transport** | Scrape/HTTP export có thành công không? | Scrape DOWN, connection refused, timeout |
-| **Collector** | Có metrics receiver và exporter đúng pipeline không? | Dữ liệu đến collector nhưng không ra backend |
-| **Backend** | Metric được lưu, labels và tên đúng không? | Ingest bị lọc, query sai metric |
-| **Dashboard** | Cửa sổ thời gian và PromQL/query có đúng không? | Dữ liệu hiện có nhưng panel “No data” |
-| **Data quality** | Tags/cardinality/temporality/histogram có phù hợp không? | Tỷ lệ/tổng số và phân vị sai |
+| **Instrumentation** | Was the meter registered after an AI request? | Actuator metrics lacks the meter name |
+| **Registry** | Is the right bean/implementation active? | In-memory only, nothing exported to backend |
+| **Transport** | Did scrape/HTTP export succeed? | Scrape DOWN, connection refused, timeout |
+| **Collector** | Are metrics receiver and pipeline exporter configured? | Data reaches collector but never leaves for backend |
+| **Backend** | Are metrics stored with expected names and labels? | Ingest dropped/filtered, query targets wrong name |
+| **Dashboard** | Are the time range and PromQL/query right? | Data exists but panel shows "No data" |
+| **Data quality** | Are tags/cardinality/temporality/histograms valid? | Incorrect rates, totals, or percentiles |
 
-### Chẩn đoán Prometheus
+### Prometheus Diagnostics
 
-1. Chạy request AI mẫu để meter xuất hiện.
-2. Đọc `/actuator/metrics` bằng quyền được cấp.
-3. Đọc `/actuator/prometheus` từ vị trí scraper có thể truy cập.
-4. Kiểm tra trạng thái scrape target trong Prometheus.
-5. Query metric ở Prometheus với tên label đúng.
-6. Kiểm tra chart time range, scrape interval, series count và cảnh báo cardinality.
+1. Send a sample AI request so the meter appears.
+2. Read `/actuator/metrics` with an authorized identity.
+3. Read `/actuator/prometheus` from a location reachable by the scraper.
+4. Inspect scrape target status in Prometheus.
+5. Query the metric in Prometheus using exact label names.
+6. Check chart time range, scrape interval, series count, and cardinality alerts.
 
-### Chẩn đoán OTLP
+### OTLP Diagnostics
 
-1. Kiểm tra dependency `micrometer-registry-otlp` và registry được khởi tạo.
-2. Kiểm tra URL/port/protocol, TLS/auth và network egress.
-3. Kiểm tra collector nhận metrics ở receiver tương ứng.
-4. Kiểm tra collector pipeline processors/exporters và lỗi retry/drop.
-5. Kiểm tra backend ingestion và mapping tên/nhãn.
-6. Theo dõi metrics/logs của exporter (đã giảm dữ liệu) để phát hiện lỗi kéo dài.
+1. Check the `micrometer-registry-otlp` dependency and active registry bean.
+2. Check URL/port/protocol, TLS/auth, and network egress.
+3. Check whether the collector receives metrics on its metrics receiver.
+4. Check collector pipeline processors/exporters and retry/drop errors.
+5. Check backend ingestion and name/label mapping.
+6. Monitor exporter metrics/logs (with sensitive data redacted) to spot persistent failures.
 
-**Đừng đổi 404/401/403 thành 200 bằng cách mở toàn bộ endpoint hoặc tắt bảo mật.** Điều tra đúng tầng nguyên nhân.
+**Never turn 404/401/403 into 200 by opening every endpoint or disabling security.** Diagnose at the actual failing layer.
 
-## 15. Kiểm soát riêng tư, cardinality và ngân sách lưu trữ
+## 15. Controlling Privacy, Cardinality, and Storage Budget
 
-Metric “tổng hợp” vẫn có thể lộ dữ liệu nếu tags được lấy từ input tự do. Trước khi thêm meter mới, hãy trả lời:
+Even "aggregate" metrics can leak data if tags come from free-form inputs. Before adding a new meter, answer:
 
-- Tên metric là gì? Đo điều gì và đơn vị ra sao?
-- Tags có các giá trị hữu hạn được quản lý không?
-- Có dữ liệu cá nhân, mã đơn, mã tài khoản hoặc nội dung prompt trong metric không?
-- Có thể tổng hợp theo group ít rủi ro mà không cần ID cá nhân không?
-- Có bao nhiêu tổ hợp tag × histogram buckets × service instances?
-- Tần suất export/scrape và thời gian lưu là bao lâu?
-- Những role nào được xem dashboard và raw telemetry?
+- What is the metric name? What does it measure, and in what unit?
+- Do tags have bounded, managed value sets?
+- Is there personal data, order IDs, account IDs, or prompt text anywhere in the metric?
+- Can it be aggregated by low-risk groups without personal IDs?
+- How many combinations of tags × histogram buckets × service instances will exist?
+- What are the export/scrape frequency and retention period?
+- Which roles are permitted to view dashboards vs. raw telemetry?
 
-Ví dụ nếu một timer có 5 giá trị `operation`, 4 giá trị `outcome` và 3 giá trị `environment`, đã có **60 tổ hợp nhãn** trước khi xét instance và histogram buckets. Nếu thêm `userId` có 100.000 giá trị, số chuỗi có thể tăng theo cấp số nhân so với mục đích ban đầu.
+For example, if a timer has 5 `operation` values, 4 `outcome` values, and 3 `environment` values, that already produces **60 label combinations** before multiplying by instances and histogram buckets. Adding a `userId` with 100,000 values multiplies series count far beyond its intended purpose.
 
-Đối với metric tổng số lỗi, một nhãn `error_type=timeout/not_found/forbidden/other` hữu ích hơn `exception_message` chứa chuỗi tự do. Cụ thể một lỗi `orderId=...` nên tra ở trace/kho log có ACL, không ở Prometheus label.
+For error count metrics, a label like `error_type=timeout/not_found/forbidden/other` is far more useful than `exception_message` containing arbitrary strings. Specific failures like `orderId=...` should be inspected in ACL-protected traces/log stores, not Prometheus labels.
 
-### Phát sinh dữ liệu nhạy cảm từ tracing là bài toán khác
+### Sensitive Data in Tracing Is a Separate Problem
 
-Giới hạn metric tags không tự động lọc raw prompt/completion trong traces. Có thể cần cấu hình Micrometer Tracing, OpenTelemetry exporter, SDK logging và hệ thống lưu theo một chính sách privacy riêng. Registry metrics không thay thế kiểm soát trace payload.
+Restricting metric tags does not automatically filter raw prompts/completions out of traces. You may need to configure Micrometer Tracing, OpenTelemetry exporters, SDK logging, and storage under a dedicated privacy policy. A metrics registry is not a substitute for trace payload controls.
 
-## 16. Kết nối registry với đánh giá chất lượng Spring AI
+## 16. Connecting the Registry to Spring AI Quality Evaluation
 
-Giả sử nhóm chốt dataset 100 ca, gồm câu hỏi FAQ, trường hợp biên RAG và tool calling. Hai ứng viên:
+Suppose the team locks a 100-case dataset covering FAQ questions, RAG edge cases, and tool calling. Two candidates:
 
-- **Ứng viên A:** prompt ngắn, `topK=4`, một model.
-- **Ứng viên B:** prompt nhiều hướng dẫn grounding, `topK=8`, cùng model.
+- **Candidate A:** short prompt, `topK=4`, single model.
+- **Candidate B:** prompt with detailed grounding instructions, `topK=8`, same model.
 
-Sau khi chạy trên **cùng phiên bản dataset, tài liệu, fixture và rubric**, kết quả minh họa:
+After running on the **same dataset, documents, fixtures, and rubric version**, illustrative results:
 
-| Chỉ số | A | B | Nguồn kết quả |
+| Metric | A | B | Source of Truth |
 |---|---:|---:|---|
-| Factual correctness | 90/100 | 94/100 | Evaluator đối chiếu reference |
+| Factual correctness | 90/100 | 94/100 | Evaluator against references |
 | Retrieval success | 88/100 | 93/100 | Gold evidence + observed retrieved docs |
-| Lỗi hard gate P0 | 0 | 0 | Tool events, criteria |
-| p95 end-to-end latency | 1,7 giây | 2,6 giây | Metrics/backend + span trace |
-| Tokens trung bình | 820 | 1.420 | Provider usage nếu có |
-| Ước tính chi phí | Chưa có | Chưa có | Chưa đủ dữ liệu giá/usage để tính |
+| P0 hard gate failures | 0 | 0 | Tool events, criteria |
+| p95 end-to-end latency | 1.7 s | 2.6 s | Metrics/backend + span traces |
+| Average tokens | 820 | 1,420 | Provider usage if available |
+| Estimated cost | N/A | N/A | Insufficient pricing/usage data to compute |
 
-Tất cả giá trị **chỉ minh họa**, không phải kết quả đo từ hệ thống thật.
+All values are **illustrative only**, not measurements from a live system.
 
-Phân tích đúng:
+Sound analysis:
 
-1. Evaluator xác nhận B cải thiện accuracy/grounding trên tập ca cố định.
-2. Registry xuất latency, error rates và token aggregate để nhìn xu hướng.
-3. Traces chỉ ra B chậm do truy xuất nhiều chunk hơn, model xử lý prompt dài hơn hay tool retries.
-4. Đối chiếu version của prompt, model, index, tool fixture và rubric để không nhầm thay đổi cấu hình với regression.
-5. So với SLO và ngân sách đã đặt trước để quyết định có chấp nhận trade-off hay không.
+1. The evaluator confirms B improves accuracy/grounding on the fixed suite.
+2. The registry exports latency, error rates, and aggregate tokens to reveal trends.
+3. Traces show whether B is slower due to retrieving more chunks, processing a longer prompt, or tool retries.
+4. Cross-check versions of prompts, models, indexes, tool fixtures, and rubrics so configuration changes are not mistaken for regressions.
+5. Compare against pre-established SLOs and budgets to decide whether the trade-off is acceptable.
 
-**Registry nào xuất metrics tốt hơn không có nghĩa model sẽ trả lời đúng hơn.** Chọn registry giải quyết độ tin cậy của telemetry; chọn prompt/model/retrieval giải quyết chất lượng ứng dụng.
+**A better metrics export registry does not make the model answer more accurately.** Choosing a registry addresses telemetry reliability; choosing prompts, models, and retrieval addresses application quality.
 
-## 17. Bộ quy tắc chấp nhận cấu hình registry
+## 17. Registry Configuration Acceptance Criteria
 
-| Tiêu chí | Kiểm tra thực tế |
+| Criterion | Practical Check |
 |---|---|
-| **Registry đúng môi trường** | Local/test không gửi về backend production; prod dùng registry đã phê duyệt |
-| **Dữ liệu tới backend** | Prometheus scrape UP hoặc collector/backend xác nhận nhận metric |
-| **Có meter cần đo** | Sau request RAG/tool, meter thật xuất hiện |
-| **Tên và units rõ ràng** | Timer theo đơn vị thời gian, counter tăng hợp lý |
-| **Cardinality kiểm soát** | Không có ID request/người dùng hoặc prompt trong labels |
-| **An toàn transport** | Endpoint scrape hoặc OTLP receiver được bảo vệ |
-| **Độ trễ telemetry hợp lý** | Sampling/scrape/export step đáp ứng mục tiêu giám sát |
-| **Histogram/SLO** | Bucket được kiểm tra, không tăng chi phí không kiểm soát |
-| **Không double counting** | Không cộng cùng sự kiện từ hai registries thành một lần |
-| **Không rò nội dung nhạy cảm** | Metric/trace/log kiểm tra theo chính sách dữ liệu |
-| **Khả năng truy nguyên** | Dashboard hỗ trợ mở trace và case/evaluation result được phân quyền |
-| **Tính ổn định sau nâng cấp** | Tên meter, binding, registry và exporter được kiểm thử sau upgrade |
+| **Environment-matched registry** | Local/test never sends to production backend; prod uses approved registry |
+| **Data reaches backend** | Prometheus scrape UP or collector/backend confirms ingestion |
+| **Required meters exist** | Real meters appear after RAG/tool requests |
+| **Clear names and units** | Timers in time units, counters increment logically |
+| **Controlled cardinality** | No request/user IDs or prompts in labels |
+| **Transport security** | Scrape endpoint or OTLP receiver is protected |
+| **Reasonable telemetry latency** | Sampling/scrape/export step meets monitoring goals |
+| **Histograms/SLOs** | Buckets verified; no runaway series cost |
+| **No double counting** | Same event from two registries is not summed as one |
+| **No sensitive content leaks** | Metrics/traces/logs audited against data policy |
+| **Traceability** | Dashboards link cleanly to permissioned traces and case/evaluation results |
+| **Post-upgrade stability** | Meter names, bindings, registry, and exporter tested after upgrades |
 
-Các điều kiện phát hành telemetry nên được tự động hóa ở mức có thể: smoke test endpoint, thử scrape/export bằng môi trường giả, xem số metric series, bảo mật đường mạng và xác minh tags.
+Telemetry release checks should be automated wherever possible: endpoint smoke tests, scrape/export tests in a staging environment, series count checks, network security checks, and tag verification.
 
-## 18. Bài thực hành
+## 18. Practical Exercise
 
-Bạn có ứng dụng Spring Boot dùng Spring AI trả lời chính sách đổi trả bằng RAG, có tool `get_order_status` chỉ đọc. Yêu cầu:
+You have a Spring Boot application using Spring AI to answer return policy questions with RAG and a read-only `get_order_status` tool. Requirements:
 
-- Unit test kiểm tra code ghi timer/counter mà không cần backend mạng.
-- Staging đang có Prometheus.
-- Production có OpenTelemetry Collector nhận OTLP metrics; endpoint quản trị không được mở cho người dùng ngoài.
-- Nhóm QA muốn theo dõi p95 latency, tổng lỗi tool, token usage nếu provider cung cấp và số regression FAIL theo mức rủi ro.
+- Unit tests verify counter/timer recording without a network backend.
+- Staging uses Prometheus.
+- Production has an OpenTelemetry Collector receiving OTLP metrics; management endpoints must not be exposed to external users.
+- QA wants to track p95 latency, total tool errors, token usage when provided by the provider, and FAIL regressions by severity.
 
-Hãy thực hiện:
+Tasks:
 
-1. Chọn registry cho unit test, staging và production; nêu rõ lý do.
-2. Thêm các dependency phù hợp cho từng lựa chọn. Tránh vô tình mang exporter của staging vào production khi không cần.
-3. Viết nội dung cấu hình staging cho `prometheus` và production cho OTLP, trong đó chỉ expose những endpoint được phê duyệt.
-4. Chạy một request RAG và một request tool giả, kiểm tra meter xuất hiện ở `/actuator/metrics` hoặc trong registry local.
-5. Ở staging, thử đọc `/actuator/prometheus` và trạng thái scrape target.
-6. Ở production thử nghiệm, kiểm tra metrics receiver, exporter và backend nhận dữ liệu OTLP.
-7. Ghi một custom Timer cho `pipeline=rag/tool`, chỉ dùng tags có tập giá trị nhỏ.
-8. Cấu hình hoặc thiết kế histogram cho latency, giải thích cách tính p95 từ backend.
-9. Lập danh sách label bị cấm, bao gồm `promptText`, `userId`, `orderId`, `requestId` và thông tin bí mật.
-10. Chạy cùng dataset với prompt A/B, so kết quả relevance/factual correctness/hard gates cùng latency/tokens.
+1. Select registries for unit tests, staging, and production; state your rationale.
+2. Add appropriate dependencies for each option. Avoid accidentally shipping staging exporters into production when unneeded.
+3. Write staging configuration for `prometheus` and production configuration for OTLP, exposing only approved endpoints.
+4. Run one simulated RAG request and one simulated tool request; verify meters appear in `/actuator/metrics` or the local registry.
+5. In staging, test reading `/actuator/prometheus` and check scrape target health.
+6. In a production-like test environment, verify the metrics receiver, exporter, and backend ingest OTLP data.
+7. Record a custom `Timer` for `pipeline=rag/tool`, using only low-cardinality tags.
+8. Configure or design histograms for latency and explain how p95 is computed at the backend.
+9. List prohibited labels, including `promptText`, `userId`, `orderId`, `requestId`, and secret fields.
+10. Run the same dataset with prompt A/B and compare relevance/factual correctness/hard gates alongside latency/tokens.
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** `/actuator/prometheus` không có metric AI nhưng vẫn có metric JVM. Kết luận registry hỏng được chưa?
+**Question 1:** `/actuator/prometheus` has no AI metrics yet still shows JVM metrics. Can we conclude the registry is broken?
 
-**Chưa.** Kiểm tra đường xử lý AI đã chạy, Spring AI instrumentation/version và usage provider.
+**Not yet.** Check whether the AI path actually ran, Spring AI instrumentation/version, and provider usage support.
 
-**Câu 2:** OTLP metrics export thành công nhưng không có distributed traces. Có mâu thuẫn không?
+**Question 2:** OTLP metrics export succeeds, yet there are no distributed traces. Is that a contradiction?
 
-**Không.** Metrics registry và tracing bridge/exporter là hai pipeline cần cấu hình riêng.
+**No.** The metrics registry and tracing bridge/exporter are two separate pipelines requiring separate configuration.
 
-**Câu 3:** Vì sao một `Timer` có tag `caseId` với hàng chục nghìn ID gây vấn đề?
+**Question 3:** Why does a `Timer` with a `caseId` tag across tens of thousands of IDs cause problems?
 
-**Vì** mỗi tổ hợp label tạo thêm time series, tăng lưu trữ và có nguy cơ lộ dữ liệu chi tiết.
+**Because** every label combination creates a new time series, increasing storage costs and risking detailed data exposure.
 
-**Câu 4:** B có 95% PASS nhưng p95 latency vượt SLO. Có nên tự động chọn B không?
+**Question 4:** B achieves 95% PASS, yet p95 latency exceeds the SLO. Should B be chosen automatically?
 
-**Không.** Cần cân đối chất lượng, hard gates, độ trễ và chi phí theo tiêu chí đã khóa trước khi chạy.
+**No.** Quality, hard gates, latency, and cost must be balanced against criteria locked before the run.
 
-## 19. Checklist trước khi phát hành
+## 19. Pre-Release Checklist
 
-- [ ] Đã xác định backend/collector và protocol cần dùng theo môi trường.
-- [ ] Dependency Micrometer registry tương thích với Spring Boot và không thừa exporter.
-- [ ] Unit test dùng registry cục bộ, không gửi dữ liệu ra môi trường thật.
-- [ ] Prometheus registry có endpoint scrape khi cần; endpoint được bảo vệ.
-- [ ] OTLP registry có receiver đúng URL/protocol, TLS/auth và pipeline backend hợp lệ.
-- [ ] Đã xác minh khác biệt giữa pull/scrape interval và push/export step.
-- [ ] Đã chạy request mẫu để meter AI xuất hiện, không suy đoán tên meter.
-- [ ] Metric names/units/tags được định nghĩa và tài liệu hóa rõ ràng.
-- [ ] Không dùng ID riêng, prompt, câu trả lời hoặc thông tin cá nhân làm tags.
-- [ ] Histogram và ngưỡng SLO phù hợp cỡ mẫu, độ trễ và chi phí series.
-- [ ] Token usage có nguồn thật; chi phí ước tính có bảng giá hợp lệ hoặc để trống.
-- [ ] Không nhầm metrics registry với backend tracing hoặc hệ thống đánh giá chất lượng.
-- [ ] Có smoke test từ app tới Prometheus/Collector và kiểm tra backend đã lưu series.
-- [ ] Có dashboard theo lỗi/latency/tokens, đồng thời xem result relevance, factual correctness, RAG/tool hard gates.
-- [ ] Đã kiểm tra bảo mật endpoint, egress, secret quản trị, logs/traces và retention.
-- [ ] Có metadata version của ứng dụng, Spring Boot/Spring AI, registry và evaluation run.
-- [ ] Có phương án kiểm tra registry, tên meter và histogram sau mỗi lần nâng cấp.
+- [ ] Identified the backend/collector and protocol required per environment.
+- [ ] Micrometer registry dependency matches Spring Boot with no extraneous exporters.
+- [ ] Unit tests use local registries and never emit to real environments.
+- [ ] Prometheus registry exposes a scrape endpoint when needed, and the endpoint is secured.
+- [ ] OTLP registry has a valid receiver URL/protocol, TLS/auth, and backend pipeline.
+- [ ] Verified the difference between pull/scrape interval and push/export step.
+- [ ] Executed sample requests so AI meters appear rather than guessing meter names.
+- [ ] Metric names/units/tags are clearly defined and documented.
+- [ ] Individual IDs, prompts, responses, or personal data are never used as tags.
+- [ ] Histograms and SLO thresholds fit sample size, latency, and series cost.
+- [ ] Token usage comes from real sources; cost estimates use verified rate cards or remain blank.
+- [ ] Metrics registry is not confused with a tracing backend or quality evaluation system.
+- [ ] Smoke tests verify flow from app to Prometheus/Collector and confirm backend series storage.
+- [ ] Dashboards cover errors/latency/tokens alongside relevance, factual correctness, and RAG/tool hard gates.
+- [ ] Verified endpoint security, egress, management secrets, logs/traces, and retention.
+- [ ] Recorded version metadata for the app, Spring Boot/Spring AI, registry, and evaluation run.
+- [ ] Planned verification for registries, meter names, and histograms after every upgrade.
 
-**Kết luận:** cấu hình registry cho Spring AI phải xuất phát từ nhu cầu của từng môi trường và hệ thống nhận metrics, chứ không chỉ từ việc thêm dependency. `SimpleMeterRegistry` thuận tiện cho local/test; Prometheus dùng cơ chế pull/scrape; OTLP phù hợp pipeline push đến collector. Khi kiểm soát cardinality, quyền truy cập, chu kỳ xuất và provenance, metrics mới giúp theo dõi độ trễ, token và chi phí một cách đáng tin, kết hợp với traces và evaluation datasets để tìm nguyên nhân suy giảm chất lượng giữa các phiên bản prompt, model và RAG/tool pipeline.
+**Conclusion:** Registry configuration for Spring AI must be driven by each environment's needs and destination backend rather than merely adding a dependency. `SimpleMeterRegistry` suits local development and tests; Prometheus uses pull/scrape; OTLP fits push pipelines to a collector. Only by controlling cardinality, access permissions, export cadence, and provenance can metrics reliably track latency, tokens, and cost—combining with traces and evaluation datasets to diagnose quality regressions across prompt, model, and RAG/tool pipeline revisions.

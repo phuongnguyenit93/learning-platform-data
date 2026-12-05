@@ -1,40 +1,40 @@
-# Phân biệt log kỹ thuật cơ bản với chuyên đề Observability và Evaluation
+# Distinguishing Basic Technical Logging from Observability and Evaluation
 
-Khi tích hợp Spring AI, log giúp đội phát triển biết một tác vụ AI đã bắt đầu, gọi provider nào, kết thúc ra sao và lỗi thuộc nhóm nào. Log hữu ích khi điều tra một request cụ thể, nhưng nếu ghi toàn bộ prompt, response hoặc header để “dễ debug”, ứng dụng có thể làm lộ dữ liệu người dùng, bí mật và nội dung tài liệu nội bộ.
+When integrating Spring AI, logs help development teams see that an AI task started, which provider it called, how it ended, and which error category occurred. Logs are valuable when investigating a specific request, yet logging entire prompts, responses, or headers for "easy debugging" can expose user data, secrets, and internal document contents.
 
-Logging kỹ thuật cơ bản tập trung vào các sự kiện có ý nghĩa trong vòng đời request: tiếp nhận, chuẩn bị prompt, gọi model, retry/fallback, parse kết quả và hoàn tất. Mỗi sự kiện cần có định danh để liên kết các dòng log, thông tin vừa đủ để chẩn đoán và chính sách loại bỏ dữ liệu nhạy cảm. Đây là nền tảng hỗ trợ vận hành; nó không tự thay thế metrics/tracing trong Observability hoặc phương pháp đo chất lượng đầu ra trong Evaluation.
+Basic technical logging focuses on meaningful events in the request lifecycle: acceptance, prompt preparation, model invocation, retry/fallback, result parsing, and completion. Each event needs an identifier to tie log lines together, enough detail for diagnosis, and a policy stripping sensitive data. This forms the operational foundation; it does not replace metrics/tracing in Observability or output quality measurement in Evaluation.
 
-Bài học này hướng dẫn thiết kế log cho ứng dụng Spring AI, chọn log level, ghi event có cấu trúc, liên kết request, xử lý log trong ứng dụng reactive, bảo vệ dữ liệu và phân biệt rõ phạm vi logging cơ bản với hai chuyên đề Observability và Evaluation.
+This lesson explains how to design logging for Spring AI applications, choose log levels, emit structured events, correlate requests, handle logging in reactive applications, protect data, and clearly separate basic logging from Observability and Evaluation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của log trong chẩn đoán ứng dụng Spring AI.
-- Chọn log level phù hợp với từng sự kiện và lỗi.
-- Thiết kế log event có operation ID, task, provider/model và outcome.
-- Ghi log vòng đời ChatClient/ChatModel mà không làm lộ prompt hoặc response.
-- Liên kết các bước RAG, moderation, tool calling và streaming với một operation.
-- Hiểu giới hạn của MDC trong luồng reactive và cách truyền correlation context.
-- Chuẩn hóa exception logging và tránh log trùng lặp.
-- Phân biệt log kỹ thuật với metrics/traces và đánh giá chất lượng model.
-- Thiết lập redaction, retention và quyền truy cập log phù hợp.
+- Explain the role of logs in diagnosing Spring AI applications.
+- Choose appropriate log levels for different events and errors.
+- Design log events with operation ID, task, provider/model, and outcome.
+- Log the ChatClient/ChatModel lifecycle without exposing prompts or responses.
+- Correlate RAG, moderation, tool calling, and streaming steps under one operation.
+- Understand MDC limitations in reactive flows and how to propagate correlation context.
+- Standardize exception logging and avoid duplicate logging.
+- Distinguish technical logs from metrics/traces and model quality evaluation.
+- Establish appropriate redaction, retention, and log access controls.
 
-## 1. Logging giải quyết vấn đề gì?
+## 1. What Problems Does Logging Solve?
 
-Khi người dùng báo “trợ lý không trả lời”, đội phát triển cần biết request đã đi đến đâu. Một số câu hỏi thường gặp:
+When a user reports "the assistant isn't answering," the team needs to know how far the request progressed. Common questions include:
 
-- Request đã qua xác thực và policy chưa?
-- Tác vụ sử dụng model profile nào?
-- Có gọi RAG, moderation hoặc tool không?
-- Provider call thành công, timeout hay bị rate limit?
-- Có retry hoặc fallback không?
-- Response có được parse và validate thành công không?
-- Workflow kết thúc, bị hủy hay vượt deadline?
+- Did the request pass authentication and policy checks?
+- Which model profile did the task use?
+- Were RAG, moderation, or tools invoked?
+- Did the provider call succeed, time out, or hit a rate limit?
+- Were there retries or fallbacks?
+- Was the response parsed and validated successfully?
+- Did the workflow finish, cancel, or exceed its deadline?
 
-Log kỹ thuật ghi lại các sự kiện này theo thời gian. Một log event tốt trả lời được “điều gì đã xảy ra, với operation nào, ở bước nào và kết quả ra sao” mà không cần lưu toàn bộ nội dung hội thoại.
+Technical logging records these events chronologically. A good log event answers "what happened, for which operation, at which stage, and with what outcome" without storing the entire conversation content.
 
-### Ví dụ một chuỗi log hữu ích
+### Example of a Useful Log Sequence
 
 ```text
 INFO  ai.request.started operationId=op-7f31 task=answer modelProfile=chat-standard
@@ -44,57 +44,57 @@ INFO  ai.response.validated operationId=op-7f31 schema=Answer valid=true
 INFO  ai.request.completed operationId=op-7f31 durationMs=1462 outcome=success
 ```
 
-Các dòng trên minh họa dạng log có cấu trúc. Giá trị ID, model và thời gian chỉ là ví dụ. Log cho biết request đã qua những bước nào nhưng không lưu prompt hoặc câu trả lời.
+These lines illustrate structured logging. The IDs, models, and durations are examples. The logs show which stages the request passed through without storing prompts or answers.
 
-## 2. Chọn log level
+## 2. Choosing Log Levels
 
-Log level giúp phân biệt thông tin vận hành bình thường với tình huống cần điều tra.
+Log levels separate routine operational information from situations needing investigation.
 
-| Level | Dùng khi | Ví dụ trong Spring AI |
+| Level | When to Use | Spring AI Examples |
 |---|---|---|
-| `ERROR` | Tác vụ không thể hoàn tất và cần xử lý | Workflow bắt buộc thất bại sau khi hết retry; cấu hình provider không hợp lệ làm application không hoạt động |
-| `WARN` | Có bất thường hoặc suy giảm nhưng hệ thống còn xử lý được | Một attempt bị 429 rồi retry; fallback được kích hoạt; một nhánh tùy chọn không có kết quả |
-| `INFO` | Sự kiện vòng đời quan trọng, có ích khi vận hành | Request AI bắt đầu/kết thúc, provider/model profile được chọn, kết quả thành công/thất bại |
-| `DEBUG` | Chi tiết phục vụ phát triển và điều tra có kiểm soát | Tên bước orchestration, số chunk RAG, lựa chọn prompt template, trạng thái mapping |
-| `TRACE` | Chi tiết rất sâu, thường chỉ bật tạm thời | Dòng xử lý nội bộ hoặc thông tin giao thức đã được lọc |
+| `ERROR` | Task cannot complete and requires attention | Mandatory workflow failed after exhausting retries; invalid provider config prevents the application from operating |
+| `WARN` | Anomaly or degradation occurred, yet the system handled it | An attempt hit 429 and retried; fallback was triggered; an optional branch returned no result |
+| `INFO` | Key lifecycle events useful in operations | AI request started/completed, provider/model profile selected, success/failure outcome |
+| `DEBUG` | Details for development and controlled investigation | Orchestration step names, RAG chunk count, prompt template selection, mapping status |
+| `TRACE` | Very deep detail, usually enabled temporarily | Internal execution trace or sanitized protocol details |
 
-Không ghi mọi provider call ở `ERROR` chỉ vì model trả lời từ chối theo policy. Một refusal hợp lệ có thể là kết quả nghiệp vụ bình thường. Tương tự, retry thành công sau một lỗi tạm thời thường có thể ghi `WARN` cho attempt lỗi và `INFO` cho logical request hoàn tất.
+Do not log every provider call at `ERROR` simply because the model returned a policy refusal. A valid refusal can be an expected business outcome. Similarly, a retry succeeding after a transient failure can log `WARN` for the failed attempt and `INFO` for logical request completion.
 
-### Tránh log quá nhiều
+### Avoiding Over-Logging
 
-- Không ghi một log `INFO` cho từng token/chunk trong streaming.
-- Không ghi stack trace cho mọi lỗi đầu vào do người dùng gửi sai.
-- Không ghi toàn bộ request/response ở `DEBUG` trong production.
-- Không log cùng một exception ở mọi tầng rồi tiếp tục ném lại; chọn nơi ghi log có ngữ cảnh đầy đủ.
-- Dùng `DEBUG` hoặc `TRACE` tạm thời với thời gian bật và phạm vi rõ ràng.
+- Do not log an `INFO` entry for every token/chunk during streaming.
+- Do not log stack traces for every invalid user input error.
+- Do not log full requests/responses at `DEBUG` in production.
+- Do not log the same exception at every layer and rethrow it; pick one boundary with full context.
+- Use `DEBUG` or `TRACE` temporarily with an explicit time limit and scope.
 
-## 3. Thiết kế log event có cấu trúc
+## 3. Designing Structured Log Events
 
-Log event nên dùng tên sự kiện ổn định và trường có ý nghĩa. Tránh chỉ ghi một câu tự do như “AI call failed”.
+Log events should use stable event names and meaningful fields. Avoid logging only free-form sentences such as "AI call failed."
 
-### Trường nên có
+### Recommended Fields
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `event` | Tên sự kiện | `ai.provider.completed` |
-| `operationId` | Định danh một tác vụ nghiệp vụ | `op-7f31` |
-| `requestId` | Định danh HTTP request nếu khác operation | `req-a91c` |
-| `task` | Loại tác vụ | `answer`, `summarize`, `classify` |
-| `stage` | Bước đang ghi nhận | `prompt`, `provider`, `validation` |
-| `provider` | Nhà cung cấp đã chọn | `provider-a` |
-| `modelProfile` | Profile do ứng dụng quản lý | `chat-standard` |
-| `model` | Model/deployment nếu được phép ghi | `chat-model-x` |
-| `outcome` | Kết quả | `success`, `failed`, `cancelled` |
-| `durationMs` | Thời lượng bước hoặc operation | `1280` |
-| `attempt` | Số lần gọi nếu có retry | `2` |
-| `errorType` | Nhóm lỗi đã chuẩn hóa | `RATE_LIMITED` |
-| `templateVersion` | Phiên bản prompt template | `answer-v4` |
+| `event` | Event name | `ai.provider.completed` |
+| `operationId` | Business operation identifier | `op-7f31` |
+| `requestId` | HTTP request identifier if distinct from operation | `req-a91c` |
+| `task` | Task category | `answer`, `summarize`, `classify` |
+| `stage` | Stage being logged | `prompt`, `provider`, `validation` |
+| `provider` | Selected provider | `provider-a` |
+| `modelProfile` | Application-managed profile | `chat-standard` |
+| `model` | Model/deployment if permitted to log | `chat-model-x` |
+| `outcome` | Result | `success`, `failed`, `cancelled` |
+| `durationMs` | Stage or operation duration | `1280` |
+| `attempt` | Attempt number when retrying | `2` |
+| `errorType` | Normalized error category | `RATE_LIMITED` |
+| `templateVersion` | Prompt template version | `answer-v4` |
 
-Không phải sự kiện nào cũng cần tất cả trường. Giữ schema nhất quán nhưng chỉ ghi field có ý nghĩa cho event đó.
+Not every event needs every field. Keep the schema consistent while emitting only the fields meaningful for that event.
 
-### Log dạng key-value với SLF4J
+### Key-Value Logging with SLF4J
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 private static final Logger log =
@@ -117,29 +117,29 @@ public void recordProviderSuccess(
 }
 ```
 
-Đây là log dạng key-value trong message. Nếu hệ thống log dùng JSON encoder, các field nên được xuất thành thuộc tính JSON riêng để dễ truy vấn. Không cần tự nối JSON bằng chuỗi vì dễ sai escaping và kiểu dữ liệu.
+This is key-value logging inside the message. If your logging pipeline uses a JSON encoder, fields should be emitted as separate JSON properties for easy querying. Avoid manually building JSON via string concatenation, which easily breaks escaping and data types.
 
-### Không dùng ID không ổn định làm metric tag
+### Do Not Use Unstable IDs as Metric Tags
 
-Operation ID và request ID hữu ích trong log để tìm một tác vụ. Chúng không phù hợp làm nhãn metric vì tạo cardinality rất cao. Log và metrics có mục đích lưu trữ/truy vấn khác nhau; không sao chép nguyên toàn bộ field log sang metrics.
+Operation IDs and request IDs are great in logs for finding a single task. They are unsuitable as metric tags because they cause very high cardinality. Logs and metrics serve different storage and query purposes; never copy all log fields verbatim into metrics.
 
-## 4. Liên kết các sự kiện bằng operation ID
+## 4. Correlating Events with an Operation ID
 
-Một request AI có thể đi qua controller, service, RAG, moderation, nhiều model và tool. Cần một định danh ổn định để nối các sự kiện thuộc cùng một tác vụ.
+An AI request may cross controllers, services, RAG, moderation, multiple models, and tools. You need a stable identifier to connect events belonging to the same task.
 
-### Phân biệt request ID và operation ID
+### Distinguishing Request ID and Operation ID
 
-- `requestId`: định danh một lần HTTP request.
-- `operationId`: định danh tác vụ nghiệp vụ có thể kéo dài qua nhiều bước hoặc job nền.
-- `traceId`: định danh distributed trace nếu ứng dụng có tracing.
+- `requestId`: identifies a single HTTP request.
+- `operationId`: identifies a business task that may span multiple steps or background jobs.
+- `traceId`: identifies a distributed trace when the application uses tracing.
 
-Một HTTP request có thể khởi tạo một operation; một operation nền có thể tiếp tục sau khi HTTP request kết thúc. Không nhất thiết ba ID này phải giống nhau.
+One HTTP request may start an operation; a background operation may continue after the HTTP request ends. These three IDs do not necessarily have to be identical.
 
-### Tạo ID ở backend
+### Generating IDs on the Backend
 
-Nếu client gửi correlation ID, không nên tin nó như định danh nội bộ duy nhất. Có thể lưu giá trị client gửi ở field riêng sau khi giới hạn độ dài/ký tự, đồng thời tạo operation ID nội bộ ở backend. Tránh đưa chuỗi tùy ý của client trực tiếp vào log mà không validate vì có thể gây log injection hoặc tạo giá trị rất dài.
+If a client sends a correlation ID, do not trust it as the sole internal identifier. You can store the client-supplied value in a separate field after bounding its length and character set, while generating an internal operation ID on the backend. Avoid placing arbitrary unvalidated client strings directly into logs, which risks log injection or oversized entries.
 
-Ví dụ servlet filter:
+Example servlet filter:
 
 ```java
 @Component
@@ -166,13 +166,13 @@ public class OperationIdFilter extends OncePerRequestFilter {
 }
 ```
 
-Ví dụ này dành cho Spring MVC/Servlet. Nếu ứng dụng đã có filter hoặc tracing instrumentation tạo correlation ID, hãy tái sử dụng cơ chế hiện có thay vì tạo thêm ID chồng chéo. `MDC.remove` trong `finally` giúp tránh dữ liệu của request trước rò sang request khác khi thread được tái sử dụng.
+This example targets Spring MVC/Servlet. If the application already has a filter or tracing instrumentation creating correlation IDs, reuse the existing mechanism rather than layering overlapping IDs. Calling `MDC.remove` in `finally` prevents prior request data from leaking to another request when threads are reused.
 
-### MDC và ứng dụng reactive
+### MDC and Reactive Applications
 
-MDC dựa trên thread-local. Trong WebFlux/Reactor, một request có thể chuyển qua nhiều thread; vì vậy không nên giả định giá trị MDC tự đi theo publisher.
+MDC relies on thread-local storage. In WebFlux/Reactor, a single request may hop across threads; therefore do not assume MDC values automatically follow the publisher.
 
-Có thể lưu ID trong Reactor Context:
+You can store the ID in Reactor Context:
 
 ```java
 public Mono<Void> filter(
@@ -188,7 +188,7 @@ public Mono<Void> filter(
 }
 ```
 
-Ở service reactive, đọc context trong publisher:
+In a reactive service, read context inside the publisher:
 
 ```java
 return Mono.deferContextual(context -> {
@@ -199,11 +199,11 @@ return Mono.deferContextual(context -> {
 });
 ```
 
-Reactor Context không tự biến thành MDC. Nếu cần MDC cho logging pattern, dùng cơ chế context propagation tương thích với stack Spring/Reactor đang dùng hoặc thiết lập MDC trong scope ngắn và xóa trong `finally`. Truyền operation ID như một tham số tường minh thường dễ hiểu và dễ kiểm thử hơn.
+Reactor Context does not automatically turn into MDC. If MDC is required by your logging pattern, use context propagation compatible with your Spring/Reactor stack or set MDC within a tight scope and clear it in `finally`. Passing the operation ID as an explicit parameter is often easier to read and test.
 
-## 5. Ghi log vòng đời một lời gọi Spring AI
+## 5. Logging the Lifecycle of a Spring AI Call
 
-Một lời gọi chat có thể có các sự kiện sau:
+A chat invocation may emit the following events:
 
 ```mermaid
 flowchart TD
@@ -219,20 +219,20 @@ flowchart TD
     I --> J[Request completed]
 ```
 
-Ở mỗi điểm, ghi event vừa đủ:
+At each milestone, log just enough detail:
 
-- `ai.request.started`: operation ID, task và model profile đã chọn.
-- `ai.input.validated`: loại input, kích thước và outcome; không ghi raw content.
-- `ai.prompt.prepared`: số message, byte/token estimate và template version.
-- `ai.provider.started`: provider/model profile và attempt number.
-- `ai.provider.completed`: duration, status và usage metadata nếu có.
-- `ai.provider.failed`: error type đã chuẩn hóa, status code an toàn và attempt.
-- `ai.response.validated`: output schema/version và validation outcome.
-- `ai.request.completed`: tổng duration và outcome cuối.
+- `ai.request.started`: operation ID, task, and chosen model profile.
+- `ai.input.validated`: input type, size, and outcome; no raw content.
+- `ai.prompt.prepared`: message count, byte/token estimate, and template version.
+- `ai.provider.started`: provider/model profile and attempt number.
+- `ai.provider.completed`: duration, status, and usage metadata if present.
+- `ai.provider.failed`: normalized error type, safe status code, and attempt.
+- `ai.response.validated`: output schema/version and validation outcome.
+- `ai.request.completed`: total duration and final outcome.
 
-Không bắt buộc tạo một log cho mọi bước nhỏ. Chọn các mốc đủ để xác định request dừng ở đâu và giữ số log hợp lý.
+You do not have to emit a log line for every tiny step. Pick enough milestones to tell where a request stopped while keeping log volume reasonable.
 
-### Ví dụ service dùng ChatClient
+### Example Service Using ChatClient
 
 ```java
 @Service
@@ -282,24 +282,24 @@ public class AiAnswerService {
 }
 ```
 
-Ví dụ minh họa một lời gọi đồng bộ. Cần thêm import và xử lý null/validation theo response contract của ứng dụng. `ChatResponse`/output accessor có thể thay đổi theo API version; hãy dùng accessor tương ứng dependency đang cài. Đoạn code không log nội dung câu hỏi, response hoặc exception message vì các giá trị đó có thể chứa dữ liệu nhạy cảm.
+This example illustrates a synchronous call. Add imports and null/validation handling according to your application's response contract. `ChatResponse`/output accessors may vary by API version; use the accessors matching your installed dependency. This snippet avoids logging question text, response text, or exception messages since they may carry sensitive data.
 
-Trong ứng dụng thực tế, tránh ghi hai event thành công trùng ý nghĩa nếu không cần. Có thể chỉ ghi `ai.provider.completed` ở tầng gọi model và `ai.request.completed` ở tầng use case để phân biệt provider với nghiệp vụ.
+In production code, avoid emitting two redundant success events unless needed. You might log `ai.provider.completed` at the model-invocation layer and `ai.request.completed` at the use-case layer to distinguish provider execution from business completion.
 
-## 6. Ghi log lỗi provider có ích
+## 6. Logging Useful Provider Errors
 
-Khi provider call thất bại, log cần đủ thông tin để phân loại lỗi mà không làm lộ request.
+When a provider call fails, logs need enough information to classify the failure without exposing the request.
 
-Các trường thường hữu ích:
+Useful fields typically include:
 
 - Provider/model profile.
-- Attempt number và có fallback hay không.
-- HTTP status hoặc error code đã chuẩn hóa nếu có.
-- Error category như `RATE_LIMITED`, `TIMEOUT`, `AUTHENTICATION`, `INVALID_REQUEST`.
-- Duration và deadline còn lại nếu ứng dụng theo dõi.
-- Provider request ID nếu response có cung cấp và được phép lưu.
+- Attempt number and whether fallback occurred.
+- HTTP status or normalized error code if available.
+- Error category such as `RATE_LIMITED`, `TIMEOUT`, `AUTHENTICATION`, `INVALID_REQUEST`.
+- Duration and remaining deadline if tracked by the application.
+- Provider request ID if supplied in the response and permitted to store.
 
-### Ví dụ phân biệt lỗi
+### Example Distinguishing Failures
 
 ```java
 log.warn(
@@ -312,68 +312,68 @@ log.warn(
 );
 ```
 
-Với lỗi không phục hồi được khiến operation thất bại, application boundary có thể ghi `ERROR` một lần với operation ID và error category. Các tầng thấp có thể ném exception lên mà không log lặp lại cùng stack trace.
+For unrecoverable errors that fail the operation, the application boundary can log `ERROR` once with the operation ID and error category. Lower layers can propagate the exception upward without repeatedly logging the same stack trace.
 
-### Không log exception message một cách mặc định
+### Never Log Exception Messages by Default
 
-Exception message có thể chứa URL query string, request body, model input, response fragment hoặc header. Cần xem xét trước khi ghi `error.getMessage()` hay toàn bộ exception. Nếu cần stack trace, dùng log có quyền truy cập hạn chế, redaction phù hợp và chỉ ở nơi có đủ ngữ cảnh.
+Exception messages can contain URL query strings, request bodies, model inputs, response fragments, or headers. Review before logging `error.getMessage()` or full exceptions. When stack traces are required, send them to restricted-access logs with proper redaction and only at a boundary that has full context.
 
-## 7. Logging cho RAG, moderation và tool calling
+## 7. Logging for RAG, Moderation, and Tool Calling
 
-Một tác vụ Spring AI có thể đi qua nhiều thành phần. Ghi log theo stage giúp xác định bước nào đã chạy mà không lưu toàn bộ nội dung.
+A Spring AI task may traverse multiple components. Stage-based logging shows which steps ran without capturing full payloads.
 
 ### RAG
 
-Có thể ghi:
+Safe to log:
 
-- Số query retrieval.
-- Số chunk/document được trả về.
-- Vector store profile và duration.
-- Có áp dụng metadata filter hay không.
-- Số token context estimate.
-- Outcome khi không tìm thấy tài liệu.
+- Retrieval query count.
+- Returned chunk/document count.
+- Vector store profile and duration.
+- Whether metadata filters were applied.
+- Context token estimate.
+- Outcome when no documents are found.
 
-Tránh ghi raw document text, nội dung private hoặc danh sách source ID nhạy cảm. Nếu cần source reference để điều tra, dùng ID nội bộ có quyền truy cập và retention phù hợp.
+Avoid logging raw document text, private content, or sensitive source ID lists. If source references are needed for investigation, use internal IDs with proper access control and retention.
 
 ### Moderation
 
-Có thể ghi:
+Safe to log:
 
 - Input/output moderation stage.
 - Provider/model profile.
-- Outcome tổng quát như `allowed`, `flagged`, `unavailable`.
-- Category code nếu policy cho phép lưu.
-- Duration và error type.
+- High-level outcome such as `allowed`, `flagged`, `unavailable`.
+- Category code if policy allows storing it.
+- Duration and error type.
 
-Không log raw content hoặc suy diễn thuộc tính nhạy cảm của người dùng từ moderation result. Giữ log ở mức trạng thái xử lý cần thiết.
+Do not log raw content or infer sensitive user attributes from moderation results. Keep logs at the required processing-status level.
 
-### Tool calling
+### Tool Calling
 
-Có thể ghi tên tool đã allowlist, operation ID, duration, success/failure và loại lỗi. Không ghi tool arguments hoặc kết quả chứa thông tin tài khoản, token hay dữ liệu khách hàng. Tool execution là ranh giới nghiệp vụ; log model đề xuất tool không đồng nghĩa tool đã được backend cho phép thực thi.
+Log allowlisted tool names, operation ID, duration, success/failure, and error category. Never log tool arguments or results containing account details, tokens, or customer data. Tool execution is a business boundary; logging that the model proposed a tool call does not imply the backend authorized executing it.
 
-## 8. Logging cho streaming
+## 8. Logging for Streaming
 
-Streaming có vòng đời khác request-response. Không ghi một log cho mỗi chunk vì sẽ tạo lượng log lớn và làm tăng chi phí ingestion.
+Streaming has a different lifecycle than request-response. Do not emit one log line per chunk, as it creates massive log volume and inflates ingestion costs.
 
-Nên ghi các mốc:
+Log key milestones instead:
 
 - `ai.stream.started`.
-- `ai.stream.first_chunk` hoặc first-byte event nếu cần.
+- `ai.stream.first_chunk` or a first-byte event if needed.
 - `ai.stream.completed`.
 - `ai.stream.failed`.
-- `ai.stream.cancelled` khi client ngắt kết nối.
+- `ai.stream.cancelled` when the client disconnects.
 
-Có thể ghi duration, tổng chunk count, byte count hoặc token usage nếu có thể xác định. Không ghi chunk text. Nếu cần debug stream, dùng một test fixture tổng hợp hoặc sampling có thời hạn và redaction.
+You can record duration, total chunk count, byte count, or token usage when available. Never log chunk text. If stream debugging is needed, use a synthetic test fixture or time-bounded sampling with redaction.
 
-### Phân biệt lỗi stream và cancellation
+### Distinguishing Stream Errors from Cancellation
 
-Client disconnect có thể dẫn tới cancellation nhưng không nhất thiết là provider error. Ghi `cancelled` riêng giúp tránh tính nhầm thành lỗi model. Nếu provider stream bị lỗi sau khi đã phát chunk, ghi số chunk đã phát và outcome; không log nội dung chunk.
+A client disconnect can trigger cancellation without indicating a provider failure. Logging `cancelled` separately avoids miscounting disconnects as model errors. If a provider stream errors after delivering partial chunks, record the sent chunk count and outcome; never log chunk content.
 
-## 9. Structured logging và định dạng JSON
+## 9. Structured Logging and JSON Format
 
-Log dạng text dễ đọc khi phát triển, nhưng log JSON có ích khi gửi tới hệ thống tập trung vì mỗi field có thể được lọc và truy vấn riêng.
+Plain text logs are easy to read during development, whereas JSON logs shine when shipped to centralized systems because every field can be filtered and queried individually.
 
-Ví dụ JSON minh họa:
+Illustrative JSON example:
 
 ```json
 {
@@ -390,159 +390,159 @@ Ví dụ JSON minh họa:
 }
 ```
 
-JSON encoder thường được cấu hình trong logging backend như Logback thông qua dependency và appender phù hợp. Không tự tạo JSON bằng cách nối chuỗi trong từng lệnh log. Giữ field name ổn định để dashboard/query không phải xử lý nhiều schema khác nhau.
+JSON encoders are typically configured in the logging backend (such as Logback) via the appropriate dependency and appender. Never construct JSON by concatenating strings in individual log calls. Keep field names stable so dashboards and queries do not have to handle drifting schemas.
 
-### Trường bắt buộc và trường tùy chọn
+### Required and Optional Fields
 
-Có thể thống nhất một schema nội bộ:
+You can standardize an internal schema:
 
-- Bắt buộc: timestamp, level, event, operation ID hoặc request ID, outcome.
-- Theo provider: provider, model profile, attempt, status/error type.
-- Theo tác vụ: task, stage, template version.
-- Theo usage: input/output token nếu provider trả metadata.
-- Theo latency: durationMs.
+- Required: timestamp, level, event, operation ID or request ID, outcome.
+- Provider-specific: provider, model profile, attempt, status/error type.
+- Task-specific: task, stage, template version.
+- Usage-specific: input/output tokens if returned in provider metadata.
+- Latency-specific: durationMs.
 
-Không cần điền chuỗi rỗng cho trường không áp dụng; bỏ trường hoặc dùng giá trị enum rõ ràng như `unknown` nếu có ý nghĩa.
+Do not fill inapplicable fields with empty strings; omit the field or use an explicit enum value such as `unknown` when meaningful.
 
-## 10. Bảo vệ dữ liệu và chống log injection
+## 10. Protecting Data and Preventing Log Injection
 
-Prompt, completion, RAG context, tool arguments và provider metadata có thể chứa dữ liệu nhạy cảm. Mặc định nên log metadata chẩn đoán, không log nội dung.
+Prompts, completions, RAG context, tool arguments, and provider metadata may contain sensitive data. By default, log diagnostic metadata rather than content.
 
-### Không ghi các dữ liệu sau
+### Never Log the Following
 
-- API key, bearer token, cookie hoặc Authorization header.
-- Raw prompt, completion hoặc conversation history.
-- Dữ liệu cá nhân, tài khoản, hồ sơ khách hàng hoặc bí mật nghiệp vụ.
-- Toàn bộ retrieved documents và tool arguments.
-- URL có query parameter chứa token/signed URL.
-- Exception message chưa được kiểm tra.
+- API keys, bearer tokens, cookies, or Authorization headers.
+- Raw prompts, completions, or conversation histories.
+- Personal data, account details, customer records, or business secrets.
+- Full retrieved documents or tool arguments.
+- URLs with query parameters containing tokens or signed URLs.
+- Unvetted exception messages.
 
-### Redaction theo schema
+### Schema-Based Redaction
 
-Nếu một số trường nội dung thật sự cần thiết cho điều tra, hãy:
+If certain content fields are genuinely needed for investigation:
 
-1. Xác định trường được phép lưu và mục đích.
-2. Loại bỏ secret và dữ liệu không cần thiết trước khi log.
-3. Mask hoặc hash định danh theo policy; hash không tự động biến dữ liệu thành vô danh.
-4. Giới hạn quyền truy cập và thời hạn lưu.
-5. Không dùng log redaction làm lý do để ghi toàn bộ payload.
+1. Define which fields may be stored and for what purpose.
+2. Strip secrets and unnecessary fields before logging.
+3. Mask or hash identifiers per policy; hashing alone does not automatically anonymize data.
+4. Restrict access permissions and retention duration.
+5. Never use log redaction as an excuse to log full payloads.
 
-### Chống log injection
+### Preventing Log Injection
 
-Không nối raw input người dùng vào cấu trúc log không được escape. Dùng parameterized logging, giới hạn độ dài và chuẩn hóa ký tự điều khiển nếu field đến từ bên ngoài. Với JSON encoder, bảo đảm encoder escape đúng ký tự; không tự ghép JSON.
+Never concatenate raw user input into an unescaped log structure. Use parameterized logging, enforce length bounds, and normalize control characters for externally supplied fields. With JSON encoders, ensure the encoder escapes characters properly; never hand-assemble JSON.
 
-## 11. Retention và quyền truy cập log
+## 11. Log Retention and Access Controls
 
-Log có thể chứa thông tin vận hành nhạy cảm dù không có prompt/response. Hãy xác định:
+Logs can reveal sensitive operational details even without prompts or responses. Define:
 
-- Nhóm nào được đọc log production.
-- Ai được truy cập log provider/security.
-- Retention theo loại log và yêu cầu pháp lý/nghiệp vụ.
-- Quy trình export log cho incident và xóa bản sao.
-- Cách audit truy cập và bảo vệ log khỏi sửa đổi trái phép.
-- Môi trường dev/test có dùng dữ liệu production hay không.
+- Which teams may read production logs.
+- Who may access provider/security logs.
+- Retention windows by log type and legal/business requirements.
+- Procedures for exporting logs during incidents and purging copies.
+- How log access is audited and protected against unauthorized modification.
+- Whether dev/test environments ever use production data.
 
-Không nên giữ debug log vô thời hạn. Có thể giữ log vận hành tổng quát lâu hơn log chi tiết có nguy cơ chứa dữ liệu nhạy cảm. Quy tắc retention cần phù hợp với chính sách dữ liệu của tổ chức và provider.
+Do not keep debug logs indefinitely. General operational logs can typically be retained longer than detailed logs carrying higher risk of sensitive data. Retention rules must align with organizational and provider data policies.
 
-## 12. Phân biệt logging với Observability
+## 12. Distinguishing Logging from Observability
 
-Logging là một tín hiệu quan trọng trong Observability, nhưng không đồng nghĩa toàn bộ Observability.
+Logging is a vital signal within Observability, yet it is not the entirety of Observability.
 
-| Khía cạnh | Logging cơ bản | Observability chuyên sâu |
+| Aspect | Basic Logging | Deep Observability |
 |---|---|---|
-| Dữ liệu | Event record theo thời gian | Kết hợp logs, metrics, traces và context |
-| Câu hỏi | Request này đã xảy ra điều gì? | Vì sao hệ thống có hành vi hoặc hiệu năng như hiện tại? |
-| Ví dụ | Provider call timeout ở attempt 2 | p99 tăng do pool wait, retry và provider latency trên critical path |
-| Phân tích | Tìm operation ID và đọc event | Correlate trace, metrics, dependency và phân phối latency |
-| Công cụ | SLF4J/Logback và log collector | Micrometer, tracing/OpenTelemetry, dashboards, alerting |
+| Data | Chronological event records | Combines logs, metrics, traces, and context |
+| Question | What happened to this request? | Why does the system behave or perform the way it does right now? |
+| Example | Provider call timed out on attempt 2 | p99 rose due to pool wait, retries, and provider latency on the critical path |
+| Analysis | Look up operation ID and read events | Correlate traces, metrics, dependencies, and latency distributions |
+| Tools | SLF4J/Logback and log collector | Micrometer, tracing/OpenTelemetry, dashboards, alerting |
 
-Logging cơ bản có thể ghi `durationMs` của một call để hỗ trợ điều tra. Observability chuyên sâu còn cần timer/histogram theo thời gian, percentile, trace spans, context propagation, service maps, SLO và cảnh báo. Một dòng log không thể thay thế histogram hoặc distributed trace.
+Basic logging can record `durationMs` for a call to support troubleshooting. Deep Observability additionally requires time-series timers/histograms, percentiles, trace spans, context propagation, service maps, SLOs, and alerting. A single log line cannot replace a histogram or a distributed trace.
 
-### Log và metrics khác nhau
+### Logs and Metrics Differ
 
-- Log ghi từng sự kiện riêng lẻ, có thể chứa operation ID.
-- Metric tổng hợp số lượng/thời lượng theo chiều có giới hạn, ví dụ task, provider và outcome.
-- Không tạo metric tag từ operation ID, prompt hoặc user ID.
-- Dùng log để điều tra một operation; dùng metric để nhận biết xu hướng và phạm vi ảnh hưởng.
+- Logs capture individual discrete events and may carry an operation ID.
+- Metrics aggregate counts/durations across bounded dimensions such as task, provider, and outcome.
+- Never turn operation IDs, prompts, or user IDs into metric tags.
+- Use logs to investigate one operation; use metrics to spot trends and blast radius.
 
-### Log và trace khác nhau
+### Logs and Traces Differ
 
-Log cho biết event xảy ra. Trace biểu diễn quan hệ cha/con giữa các bước và thời gian của từng span trên nhiều service. Operation ID có thể giúp tìm trace nếu được liên kết đúng, nhưng chỉ ghi ID không tự tạo ra distributed tracing.
+Logs record that an event occurred. Traces represent parent/child relationships between steps and the duration of each span across services. An operation ID can help locate a trace when linked properly, yet logging an ID alone does not create distributed tracing.
 
-## 13. Phân biệt logging với Evaluation
+## 13. Distinguishing Logging from Evaluation
 
-Evaluation đánh giá chất lượng hoặc hành vi của model theo tiêu chí xác định. Nó không chỉ hỏi request thành công hay thất bại.
+Evaluation assesses model quality or behavior against defined criteria. It does not merely ask whether a request succeeded or failed.
 
 | Logging | Evaluation |
 |---|---|
-| Ghi `ai.request.completed outcome=success` | Đánh giá câu trả lời có đúng theo rubric không |
-| Ghi output parse được | Đánh giá nội dung có đầy đủ và có căn cứ không |
-| Ghi moderation outcome | Đánh giá policy coverage và false positive/false negative trên tập kiểm thử |
-| Ghi model profile/version | So sánh chất lượng giữa model/profile trên cùng dataset |
-| Ghi tool call thành công | Đánh giá model có chọn đúng tool và arguments không |
+| Logs `ai.request.completed outcome=success` | Evaluates whether the answer satisfies a rubric |
+| Logs that output parsed cleanly | Evaluates whether content is complete and grounded |
+| Logs moderation outcome | Evaluates policy coverage and false positive/negative rates on a test set |
+| Logs model profile/version | Compares quality across models/profiles on the same dataset |
+| Logs successful tool call | Evaluates whether the model chose the right tool and arguments |
 
-Một response HTTP 200 và một log `success` không chứng minh câu trả lời đúng, an toàn hoặc grounded. Evaluation cần dataset, rubric, evaluator, human review hoặc phương pháp đánh giá phù hợp. Không dùng log thành công làm nhãn chất lượng tự động.
+An HTTP 200 response and a `success` log do not prove an answer is accurate, safe, or grounded. Evaluation requires datasets, rubrics, evaluators, human review, or appropriate scoring methods. Never treat success logs as automatic quality labels.
 
-### Logging có thể hỗ trợ Evaluation như thế nào?
+### How Can Logging Support Evaluation?
 
-Log có thể ghi model profile, prompt template version, task type và outcome để giúp tái tạo điều kiện đánh giá. Nếu cần lưu input/output làm evaluation dataset, đó là quyết định quản trị dữ liệu riêng: phải có quyền, mục đích, redaction, retention và quy trình chọn mẫu. Không tự động chuyển toàn bộ production logs thành dataset huấn luyện/evaluation.
+Logs can record model profile, prompt template version, task type, and outcome to help reproduce evaluation conditions. If inputs/outputs must be saved as an evaluation dataset, that is a separate data-governance decision requiring authorization, clear purpose, redaction, retention limits, and sampling procedures. Never convert all production logs into training/evaluation datasets automatically.
 
-## 14. Những lỗi logging thường gặp trong ứng dụng AI
+## 14. Common Logging Pitfalls in AI Applications
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Pitfall | Consequence | Correction |
 |---|---|---|
-| Log toàn bộ prompt/response ở INFO | Lộ dữ liệu, log phình to | Log metadata, kích thước và template version |
-| Ghi API key/header khi debug | Credential bị lộ | Redact và không dump request object |
-| Mỗi tầng log lại cùng exception | Trùng stack trace, khó xác định nguồn | Chọn một boundary ghi lỗi cuối; tầng khác bổ sung context có chọn lọc |
-| Dùng user/request ID làm metric tag | Cardinality cao | Giữ ID trong log/trace, dùng tag hữu hạn cho metrics |
-| Dùng MDC trong reactive mà không propagate | Log thiếu hoặc sai operation ID | Reactor Context/context propagation hoặc truyền ID tường minh |
-| Log mỗi token trong stream | Tăng chi phí và nhiễu | Ghi start, first chunk, complete/error/cancel và tổng count |
-| Coi HTTP 200 là quality success | Bỏ qua output sai hoặc không grounded | Tách transport outcome và evaluation result |
-| Ghi exception message thô | Có thể lộ URL, prompt hoặc header | Chuẩn hóa error type/status và redaction |
-| Bật TRACE lâu dài trong production | Tăng chi phí và rủi ro dữ liệu | Bật tạm thời, giới hạn scope và retention |
+| Logging full prompts/responses at INFO | Data leakage, bloated logs | Log metadata, sizes, and template versions |
+| Logging API keys/headers while debugging | Credentials exposed | Redact and never dump raw request objects |
+| Every layer logs the same exception | Duplicate stack traces, unclear origin | Pick one boundary for final error logging; lower layers add selective context |
+| Using user/request IDs as metric tags | High cardinality | Keep IDs in logs/traces; use bounded tags for metrics |
+| Using MDC in reactive code without propagation | Missing or wrong operation IDs | Use Reactor Context/context propagation or pass IDs explicitly |
+| Logging every token in streams | Inflated cost and noise | Log start, first chunk, complete/error/cancel, and totals |
+| Treating HTTP 200 as quality success | Misses wrong or ungrounded outputs | Separate transport outcome from evaluation results |
+| Logging raw exception messages | Can expose URLs, prompts, or headers | Normalize error types/statuses and redact |
+| Leaving TRACE enabled long-term in production | Higher cost and data risk | Enable temporarily with strict scope and retention |
 
-## 15. Quy trình thiết kế logging cho một tính năng Spring AI
+## 15. Designing Logging for a Spring AI Feature
 
-Khi thêm logging vào tính năng AI, có thể thực hiện theo thứ tự:
+When adding logging to an AI feature, follow this sequence:
 
-1. Xác định các mốc vòng đời có giá trị chẩn đoán: accepted, prepared, provider started/completed, validated và completed.
-2. Tạo hoặc nhận operation ID ở backend và truyền qua các bước.
-3. Chọn event name, log level và field schema ổn định.
-4. Ghi provider/model profile, task, duration, attempt và outcome khi phù hợp.
-5. Không ghi raw prompt, response, secret, header hoặc tool arguments.
-6. Với RAG/moderation/tool/streaming, ghi trạng thái và số lượng cần thiết thay cho payload.
-7. Với WebFlux, truyền correlation context đúng qua Reactor Context hoặc context propagation.
-8. Chuẩn hóa exception thành error category và tránh log trùng lặp.
-9. Cấu hình structured logging, retention và quyền truy cập.
-10. Dùng metrics/traces cho câu hỏi về xu hướng/critical path và Evaluation cho câu hỏi về chất lượng.
-11. Kiểm thử redaction, correlation ID, event outcome và cancellation.
+1. Identify lifecycle milestones with diagnostic value: accepted, prepared, provider started/completed, validated, and completed.
+2. Generate or accept an operation ID on the backend and pass it across steps.
+3. Choose stable event names, log levels, and field schemas.
+4. Record provider/model profile, task, duration, attempt, and outcome where appropriate.
+5. Never log raw prompts, responses, secrets, headers, or tool arguments.
+6. For RAG/moderation/tools/streaming, log statuses and counts instead of payloads.
+7. With WebFlux, propagate correlation context properly via Reactor Context or context propagation.
+8. Normalize exceptions into error categories and avoid duplicate logging.
+9. Configure structured logging, retention, and access permissions.
+10. Use metrics/traces for trend/critical-path questions and Evaluation for quality questions.
+11. Test redaction, correlation IDs, event outcomes, and cancellation.
 
-## 16. Kiểm thử logging
+## 16. Testing Logging
 
-Logging cũng cần được kiểm thử, đặc biệt với dữ liệu nhạy cảm và các nhánh lỗi.
+Logging must be tested too, especially around sensitive data and failure branches.
 
-### Những điều nên xác minh
+### What to Verify
 
-- Operation ID có mặt trong các event liên quan.
-- Provider/model profile được ghi đúng theo routing decision.
-- Success, failure, retry, fallback và cancellation có outcome khác nhau.
-- Không có prompt, completion, API key hoặc Authorization header trong log.
-- Exception message không bị đưa vào log nếu chưa được lọc.
-- Streaming không tạo log cho từng chunk.
-- MDC được xóa sau request servlet.
-- Reactive context không bị mất khi đổi scheduler.
-- Structured log có field và kiểu dữ liệu nhất quán.
+- Operation ID is present in related events.
+- Provider/model profile matches the routing decision.
+- Success, failure, retry, fallback, and cancellation produce distinct outcomes.
+- No prompt, completion, API key, or Authorization header appears in logs.
+- Unfiltered exception messages are not written to logs.
+- Streaming does not emit a log line per chunk.
+- MDC is cleared after servlet requests.
+- Reactive context is preserved across scheduler switches.
+- Structured logs have consistent fields and data types.
 
-### Test redaction
+### Testing Redaction
 
-Dùng input tổng hợp chứa chuỗi sentinel như `TEST_SECRET_DO_NOT_LOG` và xác nhận chuỗi đó không xuất hiện trong log capture. Không dùng secret thật làm dữ liệu test. Với JSON logging, parse output và kiểm tra các field nhạy cảm bị loại bỏ.
+Use synthetic inputs containing sentinel strings such as `TEST_SECRET_DO_NOT_LOG` and assert that the sentinel never appears in captured logs. Never use real secrets in test data. For JSON logging, parse the output and verify sensitive fields are absent.
 
-### Test lỗi và cancellation
+### Testing Failures and Cancellation
 
-Giả lập provider timeout, 429, 5xx, invalid request và stream cancellation. Xác nhận log có event/error category đúng, không ghi stack trace trùng lặp và không ghi payload.
+Simulate provider timeouts, 429s, 5xx errors, invalid requests, and stream cancellations. Verify logs carry the right event/error category without duplicate stack traces or payloads.
 
-## Kết luận
+## Conclusion
 
-Logging kỹ thuật cơ bản trong Spring AI ghi lại những sự kiện quan trọng của request: input đã được kiểm tra, prompt đã chuẩn bị, provider/model đã được gọi, retry/fallback xảy ra, response được validate và operation kết thúc ra sao. Log cần có operation ID, event name, outcome và metadata đủ dùng; đồng thời tránh raw prompt, completion, credential và dữ liệu nhạy cảm.
+Basic technical logging in Spring AI records critical request milestones: input validated, prompt prepared, provider/model called, retries/fallbacks occurred, response validated, and how the operation concluded. Logs need an operation ID, event name, outcome, and sufficient metadata while keeping raw prompts, completions, credentials, and sensitive data out.
 
-Logging là một phần của bức tranh vận hành. Observability chuyên sâu dùng logs cùng metrics/traces để giải thích hành vi, latency và quan hệ giữa các thành phần. Evaluation dùng dataset và tiêu chí riêng để đánh giá chất lượng, groundedness, safety hoặc độ chính xác của model. Giữ rõ ba mục đích này giúp log dễ đọc, an toàn và hữu ích cho chẩn đoán mà không biến log thành kho dữ liệu hội thoại hay công cụ đánh giá chất lượng thiếu kiểm chứng.
+Logging is one slice of the operational picture. Deep Observability combines logs with metrics and traces to explain behavior, latency, and component interactions. Evaluation uses dedicated datasets and criteria to measure model quality, groundedness, safety, or accuracy. Keeping these three purposes distinct keeps logs readable, safe, and diagnostic without turning them into a conversation archive or an unverified quality metric.

@@ -1,95 +1,95 @@
-# Thiết kế quy trình di chuyển có kiểm tra và phương án phục hồi
+# Designing a Move Workflow with Verification and Recovery
 
-## 1. Di chuyển entry LDAP là một quy trình, không chỉ là một lệnh rename
+## 1. Moving an LDAP Entry Is a Workflow, Not Just a Rename Command
 
-Trong **Spring Data LDAP**, mỗi entry trong directory được định danh bằng **Distinguished Name (DN)**. DN mô tả vị trí của entry trong cây thư mục, ví dụ:
+In **Spring Data LDAP**, each directory entry is identified by a **Distinguished Name (DN)**. The DN describes the entry's position in the directory tree, for example:
 
 ~~~text
 uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-Khi Alice chuyển sang đơn vị nhà thầu, entry có thể được di chuyển tới nhánh khác:
+When Alice moves to the contractor unit, the entry may be moved to another branch:
 
 ~~~text
-DN cũ: uid=alice,ou=people,dc=example,dc=org
-DN mới: uid=alice,ou=contractors,dc=example,dc=org
+Old DN: uid=alice,ou=people,dc=example,dc=org
+New DN: uid=alice,ou=contractors,dc=example,dc=org
 ~~~
 
-Ở tầng LDAP, thao tác này thường được biểu diễn bằng **ModifyDN**. Spring LDAP cung cấp `LdapTemplate.rename(...)` để gửi thao tác tương ứng tới directory server.
+At the LDAP layer, this operation is typically represented by **ModifyDN**. Spring LDAP provides `LdapTemplate.rename(...)` to send the corresponding request to the directory server.
 
-Tuy nhiên, một yêu cầu di chuyển trong hệ thống thực tế còn có thể ảnh hưởng tới:
+However, a move request in a real system can also affect:
 
-- Các nhóm lưu DN người dùng trong `member` hoặc `uniqueMember`.
-- Các thuộc tính như `manager`, `owner`, `seeAlso` và custom attributes.
-- Các entry con nếu di chuyển một OU hoặc subtree.
-- Repository entity đang giữ DN cũ trong `@Id`.
-- Database, cache, search index, session, token và hệ thống tích hợp.
-- Các luồng ghi đồng thời có thể tiếp tục sử dụng DN cũ.
-- Các replica có thể quan sát thay đổi ở thời điểm khác nhau.
+- Groups storing the user's DN in `member` or `uniqueMember`.
+- Attributes such as `manager`, `owner`, `seeAlso`, and custom attributes.
+- Child entries if moving an OU or subtree.
+- Repository entities holding the old DN in `@Id`.
+- Databases, caches, search indexes, sessions, tokens, and integrated systems.
+- Concurrent write flows that may continue using the old DN.
+- Replicas that may observe the change at different times.
 
-Vì vậy, một lệnh `rename` thành công chỉ chứng minh server đã chấp nhận thao tác ModifyDN. Nó **không chứng minh toàn bộ quan hệ và bản sao dữ liệu đã nhất quán**.
+Therefore, a successful `rename` command only proves the server accepted the ModifyDN operation. It **does not prove that all relationships and data copies are consistent**.
 
-Bài học hướng dẫn thiết kế một workflow di chuyển có kiểm tra, lưu tiến độ, có thể tiếp tục sau lỗi và có phương án phục hồi. Trọng tâm là **kiểm tra trước, thực hiện có điều phối, xác minh sau và chỉ hoàn tất khi các hậu điều kiện được đáp ứng**.
+This lesson guides you through designing a move workflow with verification, progress persistence, resumability after failures, and recovery plans. The focus is on **pre-checks, coordinated execution, post-verification, and completing only once postconditions are met**.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt đổi RDN, chuyển parent và di chuyển subtree.
-2. Xây dựng preflight để xác minh DN, stable ID, schema, quyền và tham chiếu.
-3. Sử dụng `LdapTemplate.rename(...)` đúng phạm vi.
-4. Thiết kế trạng thái workflow bền vững và xử lý lặp an toàn.
-5. Phục hồi khi lỗi xảy ra trước, trong hoặc sau ModifyDN.
-6. Phân biệt phục hồi tiến (roll forward) với thao tác bù trừ (compensation).
-7. Kiểm thử quy trình trên directory tương ứng với môi trường triển khai.
+1. Distinguish RDN renaming, parent changes, and subtree moves.
+2. Build preflight checks to verify DNs, stable IDs, schemas, permissions, and references.
+3. Use `LdapTemplate.rename(...)` within its proper scope.
+4. Design persistent workflow state and safe idempotent handling.
+5. Recover when errors happen before, during, or after ModifyDN.
+6. Distinguish roll-forward recovery from compensation.
+7. Test the workflow against a directory matching the deployment environment.
 
-> **Nguyên tắc:** Không quyết định thành công hay thất bại chỉ dựa vào việc client nhận được response. Sau lỗi giao tiếp, phải đọc lại trạng thái directory bằng định danh ổn định trước khi chạy lại thao tác.
+> **Principle:** Never determine success or failure solely from whether the client received a response. After a communication error, re-read the directory state using a stable identifier before re-running the operation.
 
-## 2. Phân loại yêu cầu di chuyển
+## 2. Classifying Move Requests
 
-Trước khi thiết kế workflow, cần xác định chính xác yêu cầu đang thay đổi thành phần nào của DN.
+Before designing a workflow, identify precisely which DN components the request changes.
 
-### 2.1. Đổi RDN
+### 2.1. Renaming an RDN
 
-Đổi thành phần định danh ở entry:
+Changing the naming component on the entry:
 
 ~~~text
-Trước:
+Before:
 uid=alice,ou=people,dc=example,dc=org
 
-Sau:
+After:
 uid=alice.nguyen,ou=people,dc=example,dc=org
 ~~~
 
-Thay đổi này có thể tác động tới attribute dùng làm RDN, chẳng hạn `uid`. Cờ `deleteOldRDN` trong LDAP ModifyDN quyết định giá trị RDN cũ có được xóa khỏi attribute tương ứng hay không.
+This change can affect the attribute used as the RDN, such as `uid`. The `deleteOldRDN` flag in LDAP ModifyDN determines whether the old RDN value is removed from the corresponding attribute.
 
-Nếu giữ giá trị cũ, cần xác minh schema cho phép attribute đa trị và ứng dụng có thực sự dùng nó như alias hay không. Không tự coi việc giữ old RDN là một cơ chế alias phổ quát.
+If keeping the old value, verify the schema permits multi-valued attributes and whether the application actually treats it as an alias. Never assume retaining the old RDN acts as a universal alias mechanism.
 
-### 2.2. Chuyển entry sang parent khác
+### 2.2. Moving an Entry to Another Parent
 
-Giữ nguyên RDN nhưng đổi parent:
+Keeping the RDN while changing the parent:
 
 ~~~text
-Trước:
+Before:
 uid=alice,ou=people,dc=example,dc=org
 
-Sau:
+After:
 uid=alice,ou=contractors,dc=example,dc=org
 ~~~
 
-LDAP ModifyDN có thể dùng `newSuperior` để chỉ parent mới. Cả parent nguồn và đích, naming context, quyền ModifyDN và chính sách của server đều cần được xác minh.
+LDAP ModifyDN can use `newSuperior` to specify the new parent. Both source and target parents, naming context, ModifyDN permissions, and server policies must be verified.
 
-### 2.3. Di chuyển một subtree
+### 2.3. Moving a Subtree
 
-Ví dụ di chuyển cả OU:
+Example moving an entire OU:
 
 ~~~text
-Trước:
+Before:
 ou=engineering,ou=departments,dc=example,dc=org
 ├── uid=alice
 ├── uid=bob
 └── ou=projects
     └── cn=atlas
 
-Sau:
+After:
 ou=engineering,ou=contractors,dc=example,dc=org
 ├── uid=alice
 ├── uid=bob
@@ -97,26 +97,26 @@ ou=engineering,ou=contractors,dc=example,dc=org
     └── cn=atlas
 ~~~
 
-DN của các entry con cũng thay đổi vì DN được hình thành từ toàn bộ đường dẫn tới root. Trước khi move subtree, phải tính đến số lượng entry con, các tham chiếu tới từng entry và khả năng hỗ trợ non-leaf ModifyDN của directory server.
+Child entry DNs also change because a DN is built from the entire path to the root. Before moving a subtree, account for the number of child entries, references pointing to each entry, and the directory server's support for non-leaf ModifyDN.
 
-### 2.4. Di chuyển sang naming context hoặc directory khác
+### 2.4. Moving to Another Naming Context or Directory
 
-Di chuyển giữa các naming context, partition hoặc LDAP server có thể bị giới hạn bởi topology và implementation. Không giả định một `LdapTemplate.rename(...)` có thể di chuyển entry xuyên mọi server.
+Moving across naming contexts, partitions, or LDAP servers may be restricted by topology and implementation. Never assume a single `LdapTemplate.rename(...)` can move entries across all servers.
 
-Nếu nguồn và đích thuộc các directory độc lập, thường phải thiết kế **migration workflow** gồm export/đọc dữ liệu, tạo entry ở đích, kiểm tra, chuyển tham chiếu/tích hợp và cuối cùng xử lý entry nguồn theo chính sách. Đây không phải một ModifyDN nguyên tử.
+If source and target belong to independent directories, you usually must design a **migration workflow** consisting of exporting/reading data, creating entries at the target, verifying, migrating references/integrations, and finally handling the source entry per policy. This is not an atomic ModifyDN.
 
-| Loại yêu cầu | Thay đổi chính | Rủi ro nổi bật |
+| Request type | Primary change | Prominent risks |
 | --- | --- | --- |
-| Đổi RDN | Thành phần naming attribute | Old RDN, uniqueness và tham chiếu |
-| Chuyển parent | `newSuperior` | Quyền, parent đích và DN references |
-| Chuyển subtree | DN của entry cha và descendants | Phạm vi lớn, tham chiếu nhiều cấp |
-| Chuyển naming context/server | Nguồn và đích ở các vùng directory khác nhau | Không có thao tác nguyên tử chung, replication và đồng bộ dữ liệu |
+| Rename RDN | Naming attribute component | Old RDN, uniqueness, and references |
+| Change parent | `newSuperior` | Permissions, target parent, and DN references |
+| Subtree move | DNs of parent entry and descendants | Large blast radius, multi-level references |
+| Cross-naming-context/server move | Source and target in different directory regions | No shared atomic operation, replication, and data sync |
 
-**Hợp đồng workflow phải ghi rõ loại di chuyển.** Không nhận một chuỗi `newDn` tùy ý từ request rồi mặc định nó là một move hợp lệ.
+**The workflow contract must explicitly specify the move type.** Never accept an arbitrary `newDn` string from a request and assume it represents a valid move.
 
-## 3. Mô hình directory và dữ liệu tham chiếu
+## 3. Directory Model and Reference Data
 
-Giả sử tổ chức có cấu trúc:
+Suppose an organization has this structure:
 
 ~~~text
 dc=example,dc=org
@@ -131,7 +131,7 @@ dc=example,dc=org
     └── cn=approval-workflow
 ~~~
 
-Alice hiện nằm trong `ou=people`, được hai nhóm tham chiếu và là manager của một workflow:
+Alice currently resides in `ou=people`, is referenced by two groups, and is the manager of a workflow:
 
 ~~~ldif
 dn: cn=reviewers,ou=groups,dc=example,dc=org
@@ -154,85 +154,85 @@ cn: approval-workflow
 manager: uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-Khi Alice chuyển OU, các giá trị tham chiếu có thể vẫn chứa DN cũ nếu server không duy trì chúng tự động.
+When Alice moves OUs, referencing values may still hold the old DN if the server does not maintain them automatically.
 
-### 3.1. Lập danh sách loại tham chiếu
+### 3.1. Inventorying Reference Types
 
-| Attribute | Ví dụ ý nghĩa | Điều cần kiểm tra |
+| Attribute | Example meaning | What to verify |
 | --- | --- | --- |
-| `member` | Thành viên nhóm | DN-valued; nhóm có thể yêu cầu tối thiểu một member |
-| `uniqueMember` | Thành viên nhóm có định danh duy nhất | Schema dùng `NameAndOptionalUID`; phải bảo toàn optional UID component |
-| `manager` | Người quản lý | Có thể là attribute đơn trị |
-| `owner` | Chủ sở hữu | Phụ thuộc schema và ứng dụng |
-| `seeAlso` | Entry liên quan | Có thể đa trị |
-| Custom DN attribute | Quan hệ do ứng dụng định nghĩa | Kiểm tra syntax và quy ước tiêu thụ |
-| `memberOf` | Nhóm chứa user | Có thể là backlink/attribute do server quản lý, không nên mặc định tự ghi |
+| `member` | Group member | DN-valued; group may require at least one member |
+| `uniqueMember` | Group member with unique identifier | Schema uses `NameAndOptionalUID`; must preserve optional UID component |
+| `manager` | Manager | May be a single-valued attribute |
+| `owner` | Owner | Depends on schema and application |
+| `seeAlso` | Related entry | May be multi-valued |
+| Custom DN attribute | Application-defined relationship | Check syntax and consumer conventions |
+| `memberOf` | Groups containing user | May be a server-managed backlink/attribute; do not assume you can write it directly |
 
-Không thể tìm mọi tham chiếu chỉ bằng cách Search `member`. Cần kiểm kê schema, objectClass, cấu hình referential integrity và các hệ thống tích hợp.
+You cannot locate all references simply by searching `member`. Inventory schemas, objectClasses, referential integrity configuration, and integrated systems.
 
-### 3.2. Server-managed hay application-managed reference?
+### 3.2. Server-Managed or Application-Managed References?
 
-Trước khi move, xác định ai chịu trách nhiệm duy trì từng liên kết:
+Before moving, establish who is responsible for maintaining each link:
 
-- **Server-managed:** một cơ chế như OpenLDAP `slapo-refint` hoặc Active Directory linked attributes đã được cấu hình và xác minh cho đúng attribute.
-- **Application-managed:** ứng dụng phải tìm entry chứa DN cũ và cập nhật giá trị.
-- **External-managed:** database, cache hoặc hệ thống khác có quy trình riêng để cập nhật mapping.
+- **Server-managed:** a mechanism such as OpenLDAP `slapo-refint` or Active Directory linked attributes is configured and verified for that exact attribute.
+- **Application-managed:** the application must locate entries containing the old DN and update their values.
+- **External-managed:** databases, caches, or other systems have their own workflows to update mappings.
 
-OpenLDAP `slapo-refint` có giới hạn theo syntax được hỗ trợ; không mặc định mọi DN-like attribute, đặc biệt `uniqueMember` với `NameAndOptionalUID`, đều được overlay duy trì. Trong Active Directory, chỉ những attribute có linked-attribute semantics theo schema mới được server quản lý như link. Một attribute chỉ chứa chuỗi trông giống DN không tự động có referential integrity.
+OpenLDAP `slapo-refint` has supported-syntax limitations; never assume every DN-like attribute—especially `uniqueMember` with `NameAndOptionalUID`—is maintained by the overlay. In Active Directory, only attributes with schema-defined linked-attribute semantics are managed by the server as links. An attribute merely storing a DN-looking string does not automatically receive referential integrity.
 
-**Không để server và ứng dụng cùng cập nhật một reference mà không có quy ước rõ ràng.** Sau ModifyDN, đọc lại các liên kết quan trọng để xác nhận ai đã cập nhật.
+**Never let both the server and the application update the same reference without clear rules.** After ModifyDN, re-read critical links to confirm who updated them.
 
-## 4. Những bất biến cần xác định trước khi triển khai
+## 4. Invariants to Define Before Implementation
 
-Một workflow đáng tin cậy bắt đầu bằng việc định nghĩa **preconditions** và **postconditions**. Nếu không biết thế nào là trạng thái đúng, hệ thống không thể tự quyết định tiếp tục hay phục hồi.
+A reliable workflow starts by defining **preconditions** and **postconditions**. Without knowing what a valid state looks like, the system cannot decide automatically whether to continue or recover.
 
 ### 4.1. Preconditions
 
-Trước khi thực hiện, cần bảo đảm:
+Before execution, ensure:
 
-- Đối tượng nguồn được xác định bằng stable ID đáng tin cậy.
-- DN nguồn hiện tại trỏ tới đúng stable ID.
-- DN đích được tính từ quy tắc nghiệp vụ được phép.
-- Parent đích tồn tại và thuộc naming context được hỗ trợ.
-- DN đích chưa bị entry khác chiếm.
-- RDN mới phù hợp schema và attribute naming.
-- Service account có quyền cần thiết trên nguồn, đích và các references.
-- Danh sách references và cơ chế server-managed đã được xác định.
-- Các writer khác đã được điều phối hoặc có kế hoạch xử lý race.
-- Workflow có operation ID và có thể lưu trạng thái trước khi thay đổi directory.
+- Source object is identified by a reliable stable ID.
+- Current source DN points to that exact stable ID.
+- Target DN is computed from approved business rules.
+- Target parent exists and belongs to a supported naming context.
+- Target DN is not already occupied by another entry.
+- New RDN complies with schema and naming attributes.
+- Service account holds required permissions on source, target, and references.
+- Reference list and server-managed mechanisms have been identified.
+- Competing writers are coordinated or a race-handling plan is in place.
+- Workflow has an operation ID and can persist state prior to mutating the directory.
 
 ### 4.2. Postconditions
 
-Sau khi workflow báo hoàn tất, cần xác minh:
+After the workflow reports completion, verify:
 
-1. DN đích tồn tại.
-2. Stable ID ở DN đích giống stable ID đã xác nhận ở nguồn.
-3. DN nguồn không còn chứa đối tượng đó, trừ trường hợp có alias/entry khác được cho phép.
-4. RDN và các naming attributes có giá trị đúng.
-5. References được server hoặc workflow cập nhật theo chính sách.
-6. Không còn reference cũ trong phạm vi được quản lý.
-7. Descendants có DN đúng nếu di chuyển subtree.
-8. Database, cache, index và hệ thống tích hợp đã được cập nhật hoặc có trạng thái đồng bộ được xác định.
-9. Audit ghi lại người yêu cầu, operation ID, DN cũ/mới và kết quả xác minh.
-10. Các replica liên quan đã đạt mức hội tụ theo SLA của hệ thống.
+1. Target DN exists.
+2. Stable ID at target DN matches the stable ID verified at the source.
+3. Source DN no longer holds that object, unless an alias/another entry is permitted.
+4. RDN and naming attributes hold the right values.
+5. References were updated by the server or workflow per policy.
+6. No stale references remain within managed scope.
+7. Descendants have accurate DNs if moving a subtree.
+8. Databases, caches, indexes, and integrated systems are updated or have a defined sync status.
+9. Audit logs record requester, operation ID, old/new DNs, and verification outcome.
+10. Relevant replicas have converged per system SLA.
 
-Một lần Lookup thành công tại DN mới **chưa đủ** để đáp ứng toàn bộ postconditions.
+A single successful lookup at the new DN is **not enough** to satisfy all postconditions.
 
-## 5. Thiết kế preflight: kiểm tra trước khi thay đổi
+## 5. Designing Preflight: Checks Before Making Changes
 
-### 5.1. Xác định đối tượng bằng stable ID
+### 5.1. Identifying the Object by Stable ID
 
-DN có thể thay đổi. Nếu directory cung cấp `entryUUID` hoặc `objectGUID`, hãy dùng giá trị đó để xác nhận đối tượng trước và sau move.
+DNs can change. If the directory provides `entryUUID` or `objectGUID`, use that value to confirm the object before and after the move.
 
-| Giá trị | Vai trò | Lưu ý |
+| Value | Role | Notes |
 | --- | --- | --- |
-| DN | Vị trí entry hiện tại | Thay đổi được |
-| `uid` | Attribute định danh nghiệp vụ phổ biến | Có thể không duy nhất toàn directory và có thể đổi |
-| `entryUUID` | Operational identifier trong các LDAP server hỗ trợ | Không phổ quát; kiểm tra quyền và schema |
-| `objectGUID` | Identifier nhị phân trong Active Directory | Cần xử lý đúng binary representation |
-| Employee ID | Định danh nghiệp vụ | Chỉ ổn định nếu tổ chức đảm bảo uniqueness và không tái sử dụng |
+| DN | Current entry position | Mutable |
+| `uid` | Common business identifier attribute | May not be directory-wide unique and can change |
+| `entryUUID` | Operational identifier in supporting LDAP servers | Not universal; check permissions and schema |
+| `objectGUID` | Binary identifier in Active Directory | Must handle binary representation properly |
+| Employee ID | Business identifier | Stable only if the organization guarantees uniqueness and non-reuse |
 
-Ví dụ đọc stable ID bằng `LdapTemplate`:
+Example reading a stable ID with `LdapTemplate`:
 
 ~~~java
 import javax.naming.Name;
@@ -255,13 +255,13 @@ public String readEntryUuid(
 }
 ~~~
 
-Đoạn code minh họa cho server có `entryUUID`. Với Active Directory, cần adapter đọc `objectGUID` dưới dạng binary và chuyển đổi đúng quy ước. Không dùng chung converter chuỗi cho mọi directory.
+This snippet illustrates servers supporting `entryUUID`. For Active Directory, use an adapter that reads `objectGUID` as binary and converts it per convention. Never share one generic string converter across all directories.
 
-Nếu không có stable ID, phải xác định một khóa nghiệp vụ có uniqueness rõ ràng hoặc yêu cầu bước xác minh thủ công. Không tự coi DN là định danh bất biến.
+If no stable ID is available, define a business key with strict uniqueness or require a manual verification step. Never treat DN as an immutable identifier.
 
-### 5.2. Tính DN nguồn và DN đích an toàn
+### 5.2. Computing Source and Target DNs Safely
 
-Giả sử `ContextSource.base=dc=example,dc=org`, Spring LDAP thường dùng DN tương đối:
+Assuming `ContextSource.base=dc=example,dc=org`, Spring LDAP typically uses relative DNs:
 
 ~~~java
 import javax.naming.Name;
@@ -277,158 +277,158 @@ Name newDn = LdapNameBuilder.newInstance("ou=contractors")
     .build();
 ~~~
 
-Dùng `LdapNameBuilder` để xử lý thành phần DN có ký tự đặc biệt. Không tự ghép chuỗi hoặc `split(",")`. Escape DN theo RFC 4514 khác với escape giá trị trong LDAP filter theo RFC 4515.
+Use `LdapNameBuilder` to handle DN components containing special characters. Never concatenate raw strings or call `split(",")`. DN escaping per RFC 4514 differs from LDAP filter value escaping per RFC 4515.
 
-DN đầy đủ mà entry nhóm lưu trong `member` có thể là:
+The full DN stored by a group entry in `member` may be:
 
 ~~~text
 uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-Trong khi API `LdapTemplate` hoạt động với DN tương đối theo base có thể nhận:
+Meanwhile, `LdapTemplate` APIs operating with base-relative DNs may accept:
 
 ~~~text
 uid=alice,ou=people
 ~~~
 
-Cần quy ước rõ loại DN trong command, log và database; tránh nối suffix hai lần.
+Establish clear conventions for DN forms in commands, logs, and databases; avoid appending the suffix twice.
 
-### 5.3. Xác minh nguồn và đích
+### 5.3. Verifying Source and Target
 
-Preflight cần thực hiện các bước đọc:
+Preflight should perform these read checks:
 
-- Lookup DN nguồn và đọc stable ID.
-- Xác nhận stable ID bằng đúng đối tượng được yêu cầu di chuyển.
-- Lookup DN đích để kiểm tra collision.
-- Lookup parent đích để xác nhận tồn tại và đúng naming context.
-- Đọc các attribute liên quan tới RDN.
-- Xác định objectClass và các MUST attributes theo schema.
-- Kiểm tra references và phạm vi tìm kiếm được phép.
+- Look up the source DN and read the stable ID.
+- Confirm the stable ID matches the exact object requested to move.
+- Look up the target DN to check for collisions.
+- Look up the target parent to confirm existence and proper naming context.
+- Read attributes involved in the RDN.
+- Identify `objectClass` and schema-defined `MUST` attributes.
+- Inspect references and permitted search scopes.
 
-Kiểm tra DN đích chưa tồn tại chỉ là **preflight**, không phải khóa chống race. Một client khác có thể tạo entry tại DN đó sau khi kiểm tra. Server vẫn là nơi quyết định kết quả cuối cùng của ModifyDN; phải xử lý lỗi entry đã tồn tại.
+Checking that the target DN does not yet exist is only a **preflight check**, not a race-prevention lock. Another client can still create an entry at that DN afterward. The server remains the final authority for ModifyDN; handle entry-already-exists errors properly.
 
-### 5.4. Kiểm tra quyền và phạm vi
+### 5.4. Checking Permissions and Scope
 
-Tài khoản thực hiện move cần những quyền tương ứng, có thể gồm:
+The account executing the move requires matching permissions, potentially including:
 
-- Quyền ModifyDN trên entry nguồn.
-- Quyền tạo child hoặc quyền phù hợp trên parent đích.
-- Quyền đọc stable ID và references cần kiểm tra.
-- Quyền Modify trên các group entries nếu ứng dụng tự cập nhật reference.
-- Quyền đọc/ghi phù hợp trên các hệ thống ngoài LDAP.
+- ModifyDN permission on the source entry.
+- Child-creation or equivalent permission on the target parent.
+- Read permission on the stable ID and references to inspect.
+- Modify permission on group entries if the application updates references itself.
+- Appropriate read/write permissions on non-LDAP systems.
 
-Không cấp quyền admin toàn directory chỉ để workflow chạy được. Nếu một phần references không đọc được do ACL, workflow không thể kết luận đã kiểm kê đầy đủ.
+Never grant directory-wide admin rights just to make a workflow run. If part of the references are unreadable due to ACLs, the workflow cannot claim a complete inventory.
 
-## 6. Điều phối thay đổi đồng thời
+## 6. Coordinating Concurrent Changes
 
-Một preflight đúng có thể trở nên lỗi thời nếu một hệ thống khác thay đổi entry hoặc group membership trong lúc di chuyển.
+A valid preflight can become stale if another system modifies the entry or group memberships mid-move.
 
-Ví dụ:
+Example:
 
 ~~~text
-10:00:00  Workflow tìm references của Alice
-10:00:05  Một ứng dụng khác thêm Alice vào nhóm on-call bằng DN cũ
-10:00:10  Workflow rename Alice
-10:00:15  Workflow cập nhật những references đã tìm ở 10:00:00
+10:00:00  Workflow finds Alice's references
+10:00:05  Another app adds Alice to the on-call group using the old DN
+10:00:10  Workflow renames Alice
+10:00:15  Workflow updates only the references found at 10:00:00
 ~~~
 
-Nhóm `on-call` có thể vẫn giữ DN cũ vì nó chưa nằm trong inventory ban đầu.
+The `on-call` group may retain the old DN because it was not in the initial inventory.
 
-### 6.1. Khóa theo stable ID
+### 6.1. Locking by Stable ID
 
-Nếu mọi thay đổi đi qua cùng application service, có thể dùng lock theo stable ID:
+If all mutations pass through the same application service, you can lock by stable ID:
 
 ~~~text
 lock key = directoryId + stableEntryId
 ~~~
 
-Lock phải có lease/timeout và được lưu ở hệ thống phù hợp nếu ứng dụng chạy nhiều instance. Khóa này chỉ điều phối **những writer tuân theo cơ chế khóa**; nó không ngăn LDAP administrator hoặc ứng dụng khác sửa directory trực tiếp.
+The lock must have a lease/timeout and live in a shared store if the application runs multiple instances. This lock coordinates only **writers that honor the locking mechanism**; it does not stop an LDAP administrator or external app from editing the directory directly.
 
-### 6.2. Maintenance window hoặc write freeze
+### 6.2. Maintenance Window or Write Freeze
 
-Với một đối tượng quan trọng hoặc subtree lớn, có thể cần:
+For a critical object or large subtree, you may need to:
 
-- Tạm dừng các job đồng bộ và writer liên quan.
-- Chặn thay đổi membership trong khoảng di chuyển.
-- Thông báo hệ thống tích hợp về maintenance window.
-- Chỉ mở lại ghi sau khi references và cache được xác minh.
+- Pause related sync jobs and writers.
+- Block membership edits during the move window.
+- Notify integrated systems of the maintenance window.
+- Re-open writes only after references and caches are verified.
 
-Không nên giữ một transaction SQL mở trong toàn bộ thời gian LDAP move. Dùng workflow bền vững với trạng thái và lease, thay vì giữ tài nguyên transaction lâu.
+Do not hold an open SQL transaction across the entire LDAP move duration. Use a persistent workflow with state and leases instead of holding long-lived transaction resources.
 
-### 6.3. Chụp inventory và kiểm tra lại sau move
+### 6.3. Capturing Inventory and Re-Checking After Move
 
-Ngay cả khi đã khóa các writer nội bộ, external writer có thể không tuân theo. Vì vậy sau rename phải Search lại DN cũ trên các attributes và naming contexts đã kiểm kê. Reconciliation sau move là một phần của workflow, không phải một thao tác tùy chọn để dọn dẹp khi rảnh.
+Even with internal writers locked, external writers may not comply. Therefore, after renaming, search again for the old DN across inventoried attributes and naming contexts. Post-move reconciliation is part of the workflow, not an optional cleanup chore for spare time.
 
-## 7. Workflow có trạng thái bền vững
+## 7. Persistent Stateful Workflow
 
-Không nên viết một hàm dài gồm nhiều lệnh LDAP rồi chỉ lưu `success=true` ở cuối. Nếu tiến trình dừng giữa chừng, hệ thống cần biết đã thực hiện tới đâu.
+Never write a long method executing multiple LDAP commands and only persist `success=true` at the end. If the process stops mid-way, the system must know how far it got.
 
-### 7.1. Mô hình trạng thái
+### 7.1. State Model
 
-Một workflow có thể dùng các trạng thái:
+A workflow can use these states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `REQUESTED` | Đã nhận yêu cầu và có operation ID |
-| `VALIDATED` | Preconditions đã được xác minh |
-| `QUIESCED` | Các writer liên quan đã được điều phối |
-| `RENAMED` | Entry đã được xác minh ở DN mới |
-| `REFERENCES_RECONCILED` | Các DN references được quản lý đã được cập nhật/đối soát |
-| `EXTERNALS_UPDATED` | Database, cache và hệ thống tích hợp đã được cập nhật |
-| `VERIFIED` | Tất cả postconditions đã đạt |
-| `COMPLETED` | Workflow hoàn tất và ghi audit |
-| `RETRYABLE_FAILURE` | Lỗi có thể tiếp tục sau khi điều kiện phục hồi |
-| `NEEDS_MANUAL_REPAIR` | Trạng thái không thể phân giải tự động một cách an toàn |
-| `CANCELLED` | Đã hủy trước khi có thay đổi không thể đảo ngược |
+| `REQUESTED` | Request received and assigned an operation ID |
+| `VALIDATED` | Preconditions verified |
+| `QUIESCED` | Competing writers coordinated |
+| `RENAMED` | Entry verified at new DN |
+| `REFERENCES_RECONCILED` | Managed DN references updated/reconciled |
+| `EXTERNALS_UPDATED` | Databases, caches, and integrated systems updated |
+| `VERIFIED` | All postconditions satisfied |
+| `COMPLETED` | Workflow finished and audited |
+| `RETRYABLE_FAILURE` | Error resumable once recovery conditions pass |
+| `NEEDS_MANUAL_REPAIR` | State cannot be resolved automatically safely |
+| `CANCELLED` | Cancelled prior to any irreversible change |
 
-Không nhất thiết dùng đúng các tên này, nhưng mỗi trạng thái phải có **điều kiện vào, hành động và điều kiện chuyển tiếp** rõ ràng.
+You do not have to use these exact names, but every state must define clear **entry criteria, actions, and transition conditions**.
 
-### 7.2. Sơ đồ workflow
+### 7.2. Workflow Diagram
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
     REQUESTED --> VALIDATED: Preflight PASS
-    VALIDATED --> QUIESCED: Điều phối writer
-    QUIESCED --> RENAMED: ModifyDN và xác minh
-    RENAMED --> REFERENCES_RECONCILED: Sửa/kiểm tra references
-    REFERENCES_RECONCILED --> EXTERNALS_UPDATED: Cập nhật bản sao
-    EXTERNALS_UPDATED --> VERIFIED: Kiểm tra postconditions
+    VALIDATED --> QUIESCED: Coordinate writers
+    QUIESCED --> RENAMED: ModifyDN and verify
+    RENAMED --> REFERENCES_RECONCILED: Repair/verify references
+    REFERENCES_RECONCILED --> EXTERNALS_UPDATED: Update copies
+    EXTERNALS_UPDATED --> VERIFIED: Check postconditions
     VERIFIED --> COMPLETED: Audit + release lock
-    REQUESTED --> CANCELLED: Hủy trước khi thay đổi
-    VALIDATED --> RETRYABLE_FAILURE: Lỗi tạm thời
-    QUIESCED --> RETRYABLE_FAILURE: Lỗi trước ModifyDN
-    RENAMED --> RETRYABLE_FAILURE: Lỗi cập nhật references
-    REFERENCES_RECONCILED --> NEEDS_MANUAL_REPAIR: Conflict không rõ
-    RETRYABLE_FAILURE --> VALIDATED: Retry từ trạng thái đã đọc lại
-    NEEDS_MANUAL_REPAIR --> REFERENCES_RECONCILED: Đã sửa thủ công và xác minh
+    REQUESTED --> CANCELLED: Cancel before changes
+    VALIDATED --> RETRYABLE_FAILURE: Transient error
+    QUIESCED --> RETRYABLE_FAILURE: Error before ModifyDN
+    RENAMED --> RETRYABLE_FAILURE: Reference update error
+    REFERENCES_RECONCILED --> NEEDS_MANUAL_REPAIR: Unclear conflict
+    RETRYABLE_FAILURE --> VALIDATED: Retry from re-read state
+    NEEDS_MANUAL_REPAIR --> REFERENCES_RECONCILED: Manually repaired and verified
 ~~~
 
-Các trạng thái phải được lưu bền vững. Khi ứng dụng restart, worker có thể đọc operation đang dở và **đối chiếu với trạng thái directory hiện tại** trước khi chạy tiếp.
+States must be persisted durably. When the application restarts, workers can read in-flight operations and **reconcile against current directory state** before resuming.
 
-### 7.3. Ghi operation record
+### 7.3. Persisting the Operation Record
 
-Một bản ghi điều phối có thể gồm:
+An orchestration record may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `operationId` | Định danh duy nhất cho yêu cầu di chuyển |
-| `directoryId` | Directory/partition nguồn |
-| `stableId` | Định danh đối tượng |
-| `oldDn` | DN trước di chuyển |
-| `newDn` | DN đích |
-| `moveType` | RENAME, MOVE hoặc SUBTREE_MOVE |
-| `status` | Trạng thái workflow |
-| `referencePlan` | Danh sách loại reference và chiến lược duy trì |
-| `completedSteps` | Các bước đã được xác minh |
-| `attemptCount` | Số lần thử theo từng bước |
-| `lastErrorCode` | Mã lỗi đã chuẩn hóa, không chứa secret |
-| `createdAt`, `updatedAt` | Metadata vận hành |
-| `requestedBy` | Danh tính người yêu cầu theo audit policy |
+| `operationId` | Unique identifier for the move request |
+| `directoryId` | Source directory/partition |
+| `stableId` | Object identifier |
+| `oldDn` | Pre-move DN |
+| `newDn` | Target DN |
+| `moveType` | RENAME, MOVE, or SUBTREE_MOVE |
+| `status` | Workflow state |
+| `referencePlan` | List of reference types and maintenance strategies |
+| `completedSteps` | Steps already verified |
+| `attemptCount` | Attempt count per step |
+| `lastErrorCode` | Normalized error code, containing no secrets |
+| `createdAt`, `updatedAt` | Operational metadata |
+| `requestedBy` | Requester identity per audit policy |
 
-Không lưu mật khẩu LDAP, bind credential hay toàn bộ entry nhạy cảm trong operation record. Có thể lưu danh sách reference tối thiểu hoặc truy vấn lại khi resume, tùy yêu cầu audit và chính sách bảo vệ dữ liệu.
+Never store LDAP passwords, bind credentials, or full sensitive entries in the operation record. Store a minimal reference list or re-query on resume depending on audit and data-protection policies.
 
-### 7.4. Java model cho yêu cầu di chuyển
+### 7.4. Java Model for Move Requests
 
 ~~~java
 import java.time.Instant;
@@ -465,13 +465,13 @@ public enum MoveStatus {
 }
 ~~~
 
-Đây là model minh họa. Trong hệ thống thực, `oldDn` và `newDn` nên được parse thành `LdapName` khi sử dụng, kiểm tra theo quy tắc directory và lưu representation có thể khôi phục. Không dùng một `UUID` do ứng dụng sinh ra thay cho stable ID của entry; `operationId` và `stableId` có hai mục đích khác nhau.
+This is an illustrative model. In real systems, parse `oldDn` and `newDn` into `LdapName` when used, validate against directory rules, and persist recoverable representations. Never substitute an application-generated `UUID` for the entry's stable ID; `operationId` and `stableId` serve two different purposes.
 
-## 8. Thực hiện ModifyDN bằng Spring LDAP
+## 8. Executing ModifyDN with Spring LDAP
 
-### 8.1. API rename
+### 8.1. The rename API
 
-`LdapTemplate` có thể thực hiện rename bằng:
+`LdapTemplate` can perform a rename via:
 
 ~~~java
 import javax.naming.Name;
@@ -492,32 +492,32 @@ public final class EntryMover {
 }
 ~~~
 
-Các DN được truyền theo quy ước của `ContextSource` (thường là relative DN nếu base đã được cấu hình). Server thực hiện thao tác ModifyDN và kiểm tra:
+DNs are passed per `ContextSource` conventions (typically relative DNs if a base is configured). The server executes ModifyDN and enforces:
 
-- Entry nguồn có tồn tại không.
-- Parent mới có tồn tại và được phép không.
-- DN đích có collision không.
-- Schema và naming rules có được đáp ứng không.
-- Quyền ModifyDN và các hạn chế naming context/subtree.
+- Whether the source entry exists.
+- Whether the new parent exists and is permitted.
+- Whether the target DN collides.
+- Whether schema and naming rules are satisfied.
+- ModifyDN permissions and naming context/subtree constraints.
 
-`LdapTemplate.rename` không tự tìm và cập nhật mọi group reference trong ứng dụng. Nó cũng không cập nhật database, cache hoặc token.
+`LdapTemplate.rename` does not automatically find and update all group references across the application. Nor does it update databases, caches, or tokens.
 
-### 8.2. Tách việc tính DN khỏi việc thực thi
+### 8.2. Separating DN Computation from Execution
 
-Không để controller tự nhận raw `oldDn` và `newDn` tùy ý. Application service nên:
+Never let a controller accept arbitrary raw `oldDn` and `newDn` values. The application service should:
 
-1. Nhận stable ID và thông tin đích theo nghiệp vụ (ví dụ `targetOu`).
-2. Resolve DN hiện tại từ directory.
-3. Tính DN mới bằng `LdapNameBuilder`.
-4. Kiểm tra old/new DN thuộc phạm vi được phép.
-5. Tạo operation record.
-6. Chỉ gọi `rename` sau khi preflight và điều phối hoàn tất.
+1. Accept the stable ID and business target info (e.g., `targetOu`).
+2. Resolve the current DN from the directory.
+3. Construct the new DN using `LdapNameBuilder`.
+4. Verify old/new DNs fall within permitted scopes.
+5. Create the operation record.
+6. Call `rename` only after preflight and coordination finish.
 
-Cách này giảm nguy cơ caller di chuyển một entry bất kỳ hoặc đưa DN chứa naming context không được quản lý.
+This reduces the risk of callers moving arbitrary entries or injecting DNs pointing to unmanaged naming contexts.
 
-### 8.3. Kiểm tra sau khi rename
+### 8.3. Post-Rename Verification
 
-Sau ModifyDN, đọc lại DN mới và stable ID:
+After ModifyDN, re-read the new DN and stable ID:
 
 ~~~java
 import javax.naming.Name;
@@ -541,27 +541,27 @@ public String readStableId(
 }
 ~~~
 
-So sánh stable ID ở DN mới với giá trị đã ghi trong operation record. Không chỉ so `uid` nếu UID có thể thay đổi hoặc tái sử dụng.
+Compare the stable ID at the new DN against the value recorded in the operation record. Never compare only `uid` if UIDs can change or be reused.
 
-Đọc DN cũ để xác nhận entry không còn ở vị trí cũ. Nếu DN cũ lại có một entry khác, không xóa entry đó vì giả định nó là bản sao; phải xác minh stable ID và xử lý conflict.
+Read the old DN to confirm the entry is no longer at its previous location. If a different entry now exists at the old DN, do not delete it assuming it is a duplicate; verify its stable ID and handle the conflict.
 
-## 9. Cập nhật DN references theo kế hoạch
+## 9. Updating DN References According to Plan
 
-### 9.1. Nếu directory tự duy trì liên kết
+### 9.1. If the Directory Maintains Links Automatically
 
-Nếu server có referential integrity đã được cấu hình và kiểm thử cho attribute cụ thể:
+If the server has referential integrity configured and tested for a specific attribute:
 
-1. Thực hiện ModifyDN.
-2. Đọc lại group/reference entries.
-3. Xác minh các giá trị đã trỏ sang DN mới.
-4. Không gửi một vòng remove/add thủ công lần nữa nếu server đã cập nhật.
-5. Nếu một attribute không được cơ chế server quản lý, đưa nó vào application-managed reference plan riêng.
+1. Execute ModifyDN.
+2. Re-read group/reference entries.
+3. Confirm values now point to the new DN.
+4. Do not send another manual remove/add pass if the server already updated them.
+5. If an attribute is not managed by the server mechanism, place it in a separate application-managed reference plan.
 
-Ví dụ, OpenLDAP `slapo-refint` cần cấu hình attribute và có giới hạn theo syntax. Active Directory linked attributes chỉ áp dụng với những attribute có link metadata. Không suy rộng cơ chế từ một attribute sang custom attribute khác.
+For instance, OpenLDAP `slapo-refint` requires attribute configuration and has syntax limitations. Active Directory linked attributes apply only to attributes with link metadata. Never extrapolate behavior from one attribute to custom attributes.
 
-### 9.2. Nếu ứng dụng phải thay giá trị `member`
+### 9.2. If the Application Must Replace `member` Values
 
-Với `groupOfNames` và attribute `member` có cú pháp DN, có thể thay một giá trị bằng một LDAP Modify gồm REMOVE và ADD trên cùng entry nhóm:
+For `groupOfNames` and DN-syntax `member`, you can swap one value via a single LDAP Modify containing REMOVE and ADD on the same group entry:
 
 ~~~java
 import javax.naming.Name;
@@ -592,13 +592,13 @@ public void replaceMemberDn(
 }
 ~~~
 
-Đoạn này chỉ minh họa attribute `member` chứa DN đầy đủ. Nó không áp dụng trực tiếp cho `uniqueMember` nếu giá trị có optional UID component. Với `uniqueMember`, phải parse và bảo toàn cả phần đó theo schema.
+This snippet only illustrates `member` holding full DNs. It does not apply directly to `uniqueMember` if values include an optional UID component. For `uniqueMember`, parse and preserve that component per schema.
 
-Hai ModificationItem trên được gửi trong **một Modify request cho một group entry**; nó không làm cho nhiều group entries trở thành một transaction. Nếu giá trị cũ đã biến mất, đọc lại trạng thái trước khi quyết định bước tiếp theo. Nếu nhóm có yêu cầu tối thiểu một member, bảo đảm trạng thái cuối vẫn hợp lệ theo schema.
+Both `ModificationItem` entries are sent inside **one Modify request for one group entry**; that does not make updating multiple group entries a single transaction. If the old value is already gone, re-read state before deciding the next step. If the group requires at least one member, ensure the resulting state remains schema-valid.
 
-### 9.3. Cập nhật thuộc tính đơn trị như `manager`
+### 9.3. Updating Single-Valued Attributes Like `manager`
 
-Với thuộc tính đơn trị, có thể dùng `REPLACE_ATTRIBUTE` sau khi xác minh syntax và chính sách:
+For single-valued attributes, `REPLACE_ATTRIBUTE` can be used after verifying syntax and policy:
 
 ~~~java
 ModificationItem[] changes = {
@@ -611,11 +611,11 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(entryDn, changes);
 ~~~
 
-Không thay thế mọi chuỗi xuất hiện của DN cũ trong mọi attribute. Một attribute có thể là text thuần, DN-valued, NameAndOptionalUID hoặc một cấu trúc vendor-specific. Chỉ cập nhật các attribute đã được xác minh.
+Never blindly replace every occurrence of the old DN string across every attribute. An attribute may be plain text, DN-valued, `NameAndOptionalUID`, or a vendor-specific structure. Update only verified attributes.
 
-### 9.4. Nhiều references là nhiều bước
+### 9.4. Many References Mean Many Steps
 
-Ví dụ Alice thuộc 30 nhóm và được tham chiếu bởi 4 entry quản lý. Mỗi group/entry là một LDAP entry riêng; workflow cần lưu kết quả từng lần Modify.
+Suppose Alice belongs to 30 groups and is referenced by 4 manager entries. Each group/entry is a separate LDAP entry; the workflow must record the outcome of each Modify call.
 
 ~~~text
 reference 1: reviewers      -> VERIFIED
@@ -625,13 +625,13 @@ reference 4: approval-flow  -> PENDING
 ...
 ~~~
 
-Nếu request cập nhật reference thứ 3 thất bại, không rollback tất cả bằng một lệnh tổng quát. Đọc lại từng entry, xác định giá trị hiện tại và chỉ thực hiện phần còn thiếu.
+If the request updating reference 3 fails, do not roll back everything with one blanket command. Re-read each entry, determine its current value, and execute only the missing work.
 
-## 10. Cập nhật database, cache và hệ thống tích hợp
+## 10. Updating Databases, Caches, and Integrated Systems
 
-LDAP và database ứng dụng là hai hệ thống lưu trữ độc lập. `@Transactional` của Spring cho database không tự bao trùm ModifyDN trên LDAP.
+LDAP and the application database are two independent storage systems. Spring's `@Transactional` for a database does not cover LDAP ModifyDN.
 
-Một workflow điển hình:
+A typical workflow:
 
 ~~~mermaid
 sequenceDiagram
@@ -639,341 +639,341 @@ sequenceDiagram
     participant DB as Workflow DB / Outbox
     participant LDAP as LDAP directory
     participant Cache as Cache / Search index
-    API->>DB: Lưu operation REQUESTED
-    API->>LDAP: Preflight + đọc stable ID
-    API->>DB: Lưu VALIDATED
+    API->>DB: Save operation REQUESTED
+    API->>LDAP: Preflight + read stable ID
+    API->>DB: Save VALIDATED
     API->>LDAP: ModifyDN
-    LDAP-->>API: Kết quả ModifyDN
-    API->>LDAP: Xác minh DN mới và references
-    API->>DB: Cập nhật currentDn + workflow state
-    API->>Cache: Invalidate/update stable ID
-    API->>DB: Đánh dấu COMPLETED
+    LDAP-->>API: ModifyDN result
+    API->>LDAP: Verify new DN and references
+    API->>DB: Update currentDn + workflow state
+    API->>Cache: Invalidate/update by stable ID
+    API->>DB: Mark COMPLETED
 ~~~
 
-### 10.1. Outbox hoặc workflow record
+### 10.1. Outbox or Workflow Record
 
-Trước khi gọi LDAP, lưu operation intent vào database nội bộ. Khi LDAP move thành công, cập nhật trạng thái operation và tạo outbox event để các consumer khác cập nhật cache/index.
+Before calling LDAP, persist the operation intent in the internal database. Once the LDAP move succeeds, update the operation state and emit an outbox event so other consumers refresh caches/indexes.
 
-Nếu process dừng sau khi LDAP đã move nhưng trước khi database commit, lần chạy sau phải:
+If the process stops after LDAP moved the entry but before the database commit, the next run must:
 
-1. Đọc operation còn dở.
-2. Resolve stable ID tại DN cũ và DN mới.
-3. Xác định directory đã move hay chưa.
-4. Tiếp tục cập nhật database/outbox nếu DN mới đã chứa đúng đối tượng.
-5. Không chạy ModifyDN lần nữa chỉ vì trạng thái DB chưa được cập nhật.
+1. Read the unfinished operation.
+2. Resolve the stable ID at the old DN and new DN.
+3. Determine whether the directory already moved the entry.
+4. Continue updating the database/outbox if the new DN already holds the right object.
+5. Never run ModifyDN again merely because DB state has not yet updated.
 
-Đây là một dạng **saga/workflow có khả năng phục hồi**, không phải distributed transaction.
+This is a form of **recoverable saga/workflow**, not a distributed transaction.
 
-### 10.2. Cache và token
+### 10.2. Caches and Tokens
 
-Nếu cache key là DN, cần invalidation key cũ và tạo mapping DN mới. Tốt hơn, nếu có stable ID, dùng stable ID làm cache key và lưu DN hiện tại như một giá trị có thể cập nhật.
+If a cache key is the DN, invalidate the old key and populate the new DN mapping. Even better, if a stable ID is available, use the stable ID as the cache key and store the current DN as an updatable value.
 
-Các token/session đã chứa DN cũ cần có chính sách rõ:
+Tokens/sessions containing the old DN require a clear policy:
 
-- Token ngắn hạn tự hết hạn?
-- Có introspection hoặc resolve stable ID sang DN hiện tại?
-- Có cần revoke session khi move?
-- Ứng dụng có dùng DN như authorization claim không?
+- Short-lived tokens expiring naturally?
+- Introspection or resolving stable ID to current DN?
+- Revoking sessions upon move?
+- Does the application use DN as an authorization claim?
 
-Không để một DN cũ trong JWT hoặc cache dài hạn trở thành nguồn cấp quyền sau khi directory đã thay đổi.
+Never let a stale DN in a JWT or long-lived cache keep granting permissions after the directory has changed.
 
-## 11. Phương án phục hồi: tiếp tục tiến hay bù trừ?
+## 11. Recovery Plan: Roll Forward or Compensate?
 
-### 11.1. Ưu tiên roll forward khi trạng thái đã đổi
+### 11.1. Prefer Roll Forward When State Has Already Changed
 
-Nếu ModifyDN đã thành công nhưng một bước cập nhật reference thất bại, phương án thường dễ kiểm soát hơn là **tiếp tục hoàn tất move**:
+If ModifyDN succeeded while a reference update step failed, the more controllable option is usually **continuing to complete the move**:
 
-- Xác minh entry ở DN mới bằng stable ID.
-- Tìm các reference còn giữ DN cũ.
-- Tiếp tục cập nhật các reference thiếu.
-- Cập nhật DB/cache và xác minh hậu điều kiện.
-- Ghi audit sau khi toàn bộ workflow hoàn tất.
+- Verify the entry at the new DN by stable ID.
+- Find references still holding the old DN.
+- Continue updating the missing references.
+- Update DB/caches and verify postconditions.
+- Record audit logs once the entire workflow completes.
 
-Roll forward tránh phải đổi DN qua lại, nhưng chỉ phù hợp khi DN mới vẫn là trạng thái nghiệp vụ được chấp nhận và có thể sửa các phần còn thiếu.
+Rolling forward avoids flipping DNs back and forth, though it is only suitable when the new DN remains an acceptable business state and missing steps can be repaired.
 
-### 11.2. Khi nào cần compensation/rollback?
+### 11.2. When Is Compensation/Rollback Needed?
 
-Compensation có thể cần khi:
+Compensation may be required when:
 
-- DN đích không còn phù hợp với yêu cầu nghiệp vụ.
-- Một chính sách kiểm tra sau move phát hiện điều kiện không thể khắc phục tại DN mới.
-- Một hệ thống downstream không thể tiếp tục với trạng thái đã thay đổi.
-- Có yêu cầu vận hành rõ ràng buộc phải trở về vị trí cũ.
+- The target DN is no longer acceptable per business requirements.
+- A post-move policy check discovers an unrecoverable condition at the new DN.
+- A downstream system cannot proceed with the changed state.
+- An explicit operational decision mandates reverting to the old location.
 
-Trước khi rollback, phải xác minh:
+Before rolling back, verify:
 
-1. Entry ở DN mới vẫn là stable ID ban đầu.
-2. DN cũ chưa bị entry khác chiếm.
-3. Không có thay đổi nghiệp vụ mới phát sinh tại DN mới mà rollback sẽ làm mất.
-4. Các references đã cập nhật có thể được chuyển lại an toàn.
-5. Server-managed referential integrity có hỗ trợ thao tác ngược như mong đợi.
-6. Các consumer/cache/database có thể xử lý compensation.
-7. Writer liên quan có thể được điều phối trong suốt quá trình.
+1. The entry at the new DN still matches the original stable ID.
+2. The old DN has not been claimed by another entry.
+3. No new business changes occurred at the new DN that rollback would lose.
+4. Updated references can be safely reverted.
+5. Server-managed referential integrity supports the reverse operation as expected.
+6. Consumers/caches/databases can handle compensation.
+7. Competing writers can be coordinated throughout the process.
 
-Không rollback chỉ vì một lần gọi LDAP trả exception. Exception có thể xảy ra sau khi server đã hoàn tất thao tác.
+Never roll back solely because an LDAP call threw an exception. The exception may have occurred after the server already completed the operation.
 
-### 11.3. Compensation không phải transaction rollback
+### 11.3. Compensation Is Not Transaction Rollback
 
-Một compensation là **một thao tác mới** nhằm đưa hệ thống gần về trạng thái trước đó. Nó có thể thất bại và cần được theo dõi như workflow riêng.
+A compensation is **a brand-new operation** intended to bring the system close to its prior state. It can fail itself and must be tracked like a separate workflow.
 
 ~~~text
-Move đã thực hiện:
+Move executed:
   old DN -> new DN
   references old -> new
 
-Compensation được yêu cầu:
+Compensation requested:
   new DN -> old DN
   references new -> old
   cache/database -> old mapping
 ~~~
 
-Không có một thứ tự duy nhất phù hợp cho mọi directory khi phải đảo ngược rename và nhiều reference. Trong lúc chuyển đổi, có thể tồn tại khoảng thời gian một số entry trỏ tới DN cũ và entry khác trỏ tới DN mới. Phải điều phối writer, xác định thứ tự giảm rủi ro, lưu trạng thái từng bước và xác minh sau mỗi bước.
+No single universal ordering fits every directory when reversing a rename and multiple references. During transition, there may be a window where some entries point to the old DN and others point to the new DN. Coordinate writers, choose a risk-minimizing order, persist per-step state, and verify after each step.
 
-Nếu server tự quản lý references, kiểm tra hành vi khi rename ngược trước khi ứng dụng tự sửa chúng. Không chạy compensation thủ công trên những attribute mà server đã cập nhật tự động.
+If the server manages references automatically, verify reverse-rename behavior before letting the app touch them. Never run manual compensation on attributes already updated automatically by the server.
 
-## 12. Xử lý lỗi theo thời điểm xảy ra
+## 12. Error Handling by Stage of Occurrence
 
-| Thời điểm lỗi | Trạng thái có thể xảy ra | Hành động an toàn |
+| Error stage | Possible state | Safe action |
 | --- | --- | --- |
-| Preflight | Chưa có thay đổi LDAP | Sửa điều kiện hoặc hủy workflow |
-| Sau khi lưu intent, trước ModifyDN | Operation tồn tại, directory chưa đổi | Có thể tiếp tục sau khi kiểm tra lại preconditions |
-| ModifyDN trả collision | DN đích đã có entry khác | Dừng, xác minh stable ID; không ghi đè |
-| Mất kết nối khi ModifyDN | Kết quả commit không xác định | Đọc old/new DN bằng stable ID trên node có thẩm quyền |
-| Rename thành công, reference update lỗi | Entry đã ở DN mới, quan hệ chưa hoàn tất | Ưu tiên roll forward hoặc repair theo trạng thái |
-| DB update lỗi sau LDAP | LDAP đã đổi, bản sao nội bộ có thể cũ | Resume workflow, cập nhật DB/outbox theo stable ID |
-| Cache invalidation lỗi | Directory và DB có thể đúng, cache cũ | Retry invalidation và giới hạn TTL/fail-safe |
-| Replica chưa hội tụ | Node khác có thể trả DN cũ | Theo dõi replication, chưa công bố hoàn tất toàn topology |
-| Compensation lỗi | Hệ thống ở trạng thái một phần | Giữ trạng thái manual repair, không đánh dấu rollback thành công |
+| Preflight | No LDAP change yet | Fix conditions or cancel workflow |
+| After saving intent, before ModifyDN | Operation exists, directory unchanged | Safe to resume after re-checking preconditions |
+| ModifyDN returns collision | Target DN occupied by another entry | Stop, verify stable ID; never overwrite |
+| Connection lost during ModifyDN | Commit outcome unknown | Read old/new DNs by stable ID on an authoritative node |
+| Rename succeeded, reference update failed | Entry at new DN, links incomplete | Prefer roll forward or stateful repair |
+| DB update failed after LDAP | LDAP changed, internal copy may be stale | Resume workflow; update DB/outbox by stable ID |
+| Cache invalidation failed | Directory and DB may be right, cache stale | Retry invalidation and rely on TTL/fail-safe bounds |
+| Replicas not yet converged | Another node may still return old DN | Monitor replication; do not declare topology-wide completion yet |
+| Compensation failed | System left in partial state | Enter manual-repair state; never mark rollback succeeded |
 
-### 12.1. CommunicationException trong ModifyDN
+### 12.1. CommunicationException During ModifyDN
 
-Một trường hợp đặc biệt:
+A special case:
 
 ~~~text
-Client gửi ModifyDN
+Client sends ModifyDN
         |
         v
-LDAP server thực hiện rename thành công
+LDAP server executes rename successfully
         |
         v
-Response bị mất trên mạng
+Response is lost on the network
         |
         v
-Client nhận CommunicationException
+Client receives CommunicationException
 ~~~
 
-Client không biết request chưa tới server hay response bị mất sau khi server xử lý. Không gửi lại ModifyDN mù quáng.
+The client does not know whether the request never reached the server or the response was lost after execution. Never blindly re-send ModifyDN.
 
-Cách phân giải:
+How to resolve:
 
-1. Dùng một kết nối khỏe tới directory node có thẩm quyền hoặc endpoint được chỉ định.
-2. Lookup DN cũ và DN mới.
-3. Đọc stable ID ở nơi tìm thấy entry.
-4. Quyết định theo ma trận:
+1. Use a healthy connection to an authoritative directory node or designated endpoint.
+2. Look up both the old DN and new DN.
+3. Read the stable ID wherever the entry is found.
+4. Decide according to this matrix:
 
-| DN cũ | DN mới | Stable ID | Kết luận và hành động |
+| Old DN | New DN | Stable ID | Conclusion and action |
 | --- | --- | --- | --- |
-| Có | Không | Ở DN cũ đúng ID | Rename chưa được quan sát; kiểm tra lỗi và có thể thử lại có điều kiện |
-| Không | Có | Ở DN mới đúng ID | Rename đã xảy ra; tiếp tục workflow |
-| Có | Có | Một hoặc hai ID khác nhau | Collision/conflict; dừng tự động và điều tra |
-| Không | Không | Không tìm thấy | Có thể sai endpoint, ACL, replica hoặc entry đã bị xóa; cần manual repair |
-| Không rõ | Không rõ | Không đọc được | Giữ trạng thái chưa xác định; không retry mù |
+| Present | Absent | Old DN has matching ID | Rename not observed; inspect error and conditionally retry |
+| Absent | Present | New DN has matching ID | Rename occurred; continue workflow |
+| Present | Present | One or both IDs differ | Collision/conflict; halt automation and investigate |
+| Absent | Absent | Not found | Possible wrong endpoint, ACL, replica, or deleted entry; needs manual repair |
+| Unknown | Unknown | Unreadable | Remain in unknown state; never retry blindly |
 
-Nếu đọc từ replica trễ, DN cũ có thể vẫn xuất hiện sau khi writer đã xử lý rename. Phải xác định node/consistency model và chờ replication theo chính sách, không kết luận chỉ từ một lần read.
+When reading from a lagging replica, the old DN may still appear after the writer already processed the rename. Verify node/consistency model and wait for replication per policy rather than concluding from a single read.
 
-## 13. Xử lý subtree và di chuyển giữa các directory
+## 13. Handling Subtrees and Cross-Directory Moves
 
-### 13.1. Subtree move
+### 13.1. Subtree Move
 
-Khi move một OU cha, DN của các descendants thay đổi theo đường dẫn mới. Workflow cần:
+When moving a parent OU, descendant DNs change along the new path. The workflow must:
 
-- Đếm và nhận diện các entry con theo stable ID nếu có.
-- Xác minh server hỗ trợ ModifyDN cho non-leaf entry.
-- Xác định references trỏ tới mọi descendant.
-- Kiểm tra giới hạn thời gian và tải.
-- Xác minh kết quả ở cả parent mới và các DN con.
-- Cập nhật bản sao và cache của toàn subtree.
+- Count and identify child entries by stable ID if available.
+- Confirm the server supports ModifyDN for non-leaf entries.
+- Identify references pointing to every descendant.
+- Check time and load limits.
+- Verify results on both the new parent and child DNs.
+- Update copies and caches for the entire subtree.
 
-Không chỉ xác minh DN OU gốc rồi kết luận tất cả entry con đã được chuyển chính xác. Với directory có giới hạn hoặc semantics riêng, phải test trên phiên bản/server thực tế.
+Never check only the root OU DN and conclude all child entries moved cleanly. For directories with limits or custom semantics, test on the actual version/server.
 
-### 13.2. Chuyển giữa naming context hoặc server
+### 13.2. Moving Between Naming Contexts or Servers
 
-Nếu nguồn và đích không thuộc cùng vùng directory có thể thực hiện ModifyDN, hãy thiết kế migration như hai phía:
+If source and target do not belong to a directory scope capable of ModifyDN, design a two-sided migration:
 
-1. Đọc entry nguồn và descendants theo schema.
-2. Chuyển đổi DN và DN-valued references sang naming context đích.
-3. Tạo parent và entry ở đích theo đúng thứ tự.
-4. Xác minh stable ID/mapping nghiệp vụ, attributes, binary values và group membership.
-5. Chuyển traffic hoặc consumer sang đích theo kế hoạch.
-6. Đối soát dữ liệu trong cửa sổ chuyển đổi.
-7. Chỉ xử lý entry nguồn sau khi đích đã được xác nhận và có phê duyệt.
+1. Read source entries and descendants per schema.
+2. Transform DNs and DN-valued references to the target naming context.
+3. Create parents and entries at the target in proper order.
+4. Verify stable ID/business mappings, attributes, binary values, and group memberships.
+5. Cut over traffic or consumers to the target per plan.
+6. Reconcile data during the migration window.
+7. Handle the source entry only after the target is verified and approved.
 
-Một lần export/import có thể không bảo toàn các operational attributes như `entryUUID`, `createTimestamp`, `modifyTimestamp`, password policy hoặc vendor-specific metadata. Phải xác định rõ giá trị nào được giữ, giá trị nào do server đích sinh mới và cách liên kết stable ID giữa hai directory.
+An export/import may not preserve operational attributes such as `entryUUID`, `createTimestamp`, `modifyTimestamp`, password policies, or vendor-specific metadata. Explicitly decide which values are kept, which are newly generated by the target server, and how stable IDs map between the two directories.
 
-## 14. Kiểm thử workflow trên directory thật
+## 14. Testing the Workflow Against a Real Directory
 
-Mock `LdapTemplate.rename` chỉ kiểm tra lời gọi method. Nó không chứng minh server thực sự xử lý ModifyDN, cập nhật references hoặc áp dụng schema như production. Cần integration test với đúng loại directory và cấu hình referential integrity tương ứng.
+Mocking `LdapTemplate.rename` only verifies the method call. It does not prove the server actually executes ModifyDN, updates references, or enforces schema like production. Integration tests against the right directory type and referential integrity configuration are mandatory.
 
-### 14.1. Bộ dữ liệu kiểm thử
+### 14.1. Test Dataset
 
-Fixture tối thiểu cần có:
+Minimal fixture requirements:
 
 - Root naming context.
-- OU nguồn và OU đích.
-- Một user có stable identifier.
-- Một hoặc nhiều nhóm tham chiếu user.
-- Một entry khác có `manager` trỏ tới user.
-- Các references đa trị và đơn trị.
-- Một DN đích đã tồn tại để kiểm tra collision.
-- Một test case cho nested group hoặc subtree nếu nghiệp vụ hỗ trợ.
+- Source OU and target OU.
+- A user with a stable identifier.
+- One or more groups referencing the user.
+- Another entry with `manager` pointing to the user.
+- Multi-valued and single-valued references.
+- A pre-existing target DN to test collisions.
+- A test case for nested groups or subtrees if supported by business rules.
 
-Không nạp trùng root entry nếu container đã bootstrap naming context. Mỗi test ghi/xóa nên dùng DN riêng và cleanup an toàn.
+Do not re-import root entries if the container already bootstraps the naming context. Each write/delete test should use isolated DNs and clean up safely.
 
-### 14.2. Ma trận kiểm thử
+### 14.2. Test Matrix
 
-| Kịch bản | Thao tác | Kết quả cần xác minh |
+| Scenario | Action | Outcome to verify |
 | --- | --- | --- |
-| Move thành công | Chuyển Alice sang OU đích | DN mới có cùng stable ID |
-| Target collision | Tạo entry tại DN đích trước | Workflow dừng, không ghi đè |
-| Parent không tồn tại | Chỉ định OU đích sai | Preflight thất bại trước ModifyDN |
-| Thiếu quyền ModifyDN | Bind account read-only | Directory từ chối, workflow không báo hoàn tất |
-| Reference server-managed | Rename với overlay/link phù hợp | Reference được cập nhật theo cơ chế server |
-| Reference app-managed | Rename trên server không auto-update | Workflow cập nhật và xác minh references |
-| `uniqueMember` | Có optional UID component | Giá trị được bảo toàn hoặc xử lý theo schema |
-| Group cuối cùng | Xóa/thay member cuối | Không vi phạm MUST attribute |
-| Partial failure | Lỗi ở group thứ ba | Resume chỉ các bước chưa hoàn tất |
-| Mất response ModifyDN | Ngắt mạng đúng thời điểm | Phân giải trạng thái bằng stable ID |
-| Concurrent writer | Thêm membership trong lúc move | Lock/freeze hoặc reconciliation phát hiện |
-| Subtree move | Chuyển OU có descendants | DN các entry con được xác minh |
-| Cross-context | Chuyển partition/server | Dùng migration workflow, không giả định ModifyDN nguyên tử |
-| Replica lag | Đọc ngay sau write từ replica | Chờ hội tụ theo policy, không rollback nhầm |
-| Cache/DB failure | LDAP thành công, DB lỗi | Workflow resume và cập nhật bản sao |
-| Compensation | Thử đưa entry về DN cũ | Chỉ thực hiện khi preconditions được xác minh |
+| Successful move | Move Alice to target OU | New DN holds the same stable ID |
+| Target collision | Pre-create entry at target DN | Workflow halts without overwriting |
+| Non-existent parent | Specify invalid target OU | Preflight fails before ModifyDN |
+| Missing ModifyDN permissions | Bind read-only account | Directory rejects; workflow never reports complete |
+| Server-managed reference | Rename with active overlay/link | References updated by server mechanism |
+| App-managed reference | Rename on server without auto-update | Workflow updates and verifies references |
+| `uniqueMember` | Includes optional UID component | Value preserved or handled per schema |
+| Last group member | Delete/replace final member | No `MUST` attribute violation |
+| Partial failure | Error on third group | Resume only unfinished steps |
+| Lost ModifyDN response | Drop network at exact moment | Resolve state using stable ID |
+| Concurrent writer | Add membership mid-move | Lock/freeze or reconciliation catches it |
+| Subtree move | Move OU with descendants | Child entry DNs verified |
+| Cross-context | Move across partitions/servers | Uses migration workflow; does not assume atomic ModifyDN |
+| Replica lag | Read immediately from replica after write | Waits for convergence per policy; no false rollback |
+| Cache/DB failure | LDAP succeeds, DB errors | Workflow resumes and updates copies |
+| Compensation | Attempt moving entry back to old DN | Runs only when preconditions verify |
 
-### 14.3. Test trạng thái trước và sau thao tác
+### 14.3. Before-and-After State Assertions
 
-Một test tích hợp nên xác minh tối thiểu:
+An integration test should verify at minimum:
 
-1. Stable ID tại DN cũ trước move.
-2. DN đích chưa có entry.
-3. References trước move có DN cũ.
-4. Gọi `LdapTemplate.rename`.
-5. Stable ID tại DN mới vẫn giống giá trị ban đầu.
-6. DN cũ không còn chứa cùng đối tượng.
-7. References được server hoặc workflow cập nhật theo policy.
-8. Repository tìm thấy entry theo DN mới.
-9. Bản sao DB/cache được cập nhật theo stable ID.
-10. Operation record chuyển `COMPLETED` chỉ khi mọi postconditions đạt.
+1. Stable ID at old DN before move.
+2. Target DN has no entry yet.
+3. Pre-move references hold the old DN.
+4. Call `LdapTemplate.rename`.
+5. Stable ID at new DN still matches the initial value.
+6. Old DN no longer holds the same object.
+7. References are updated by server or workflow per policy.
+8. Repository finds the entry by the new DN.
+9. DB/cache copies are updated by stable ID.
+10. Operation record transitions to `COMPLETED` only once all postconditions pass.
 
-### 14.4. Fault injection
+### 14.4. Fault Injection
 
-Để kiểm tra phục hồi, có thể dùng proxy mạng trong test hoặc một adapter giả lập lỗi ở từng điểm:
+To test recovery, use a network proxy in tests or an adapter injecting failures at each point:
 
 ~~~text
 Test A:
   Preflight -> PASS
-  ModifyDN -> lỗi trước khi gửi request
-  Resume -> xác minh old DN, thử lại
+  ModifyDN -> error before sending request
+  Resume -> verify old DN, retry
 
 Test B:
   Preflight -> PASS
-  ModifyDN -> server commit, response bị mất
-  Resume -> đọc new DN + stable ID, tiếp tục references
+  ModifyDN -> server commits, response lost
+  Resume -> read new DN + stable ID, continue references
 
 Test C:
   ModifyDN -> PASS
   Reference 1 -> PASS
-  Reference 2 -> lỗi
-  Resume -> chỉ repair reference 2 và các reference còn thiếu
+  Reference 2 -> error
+  Resume -> repair only reference 2 and remaining missing references
 
 Test D:
   LDAP -> PASS
-  Database commit -> lỗi
-  Resume -> cập nhật DB/outbox theo stable ID
+  Database commit -> error
+  Resume -> update DB/outbox by stable ID
 ~~~
 
-Test không được chạy trên directory production. Fault injection phải kiểm soát được endpoint và dữ liệu để tránh tác động đến hệ thống dùng chung.
+Never run tests against a production directory. Fault injection must isolate endpoints and data so shared systems are unaffected.
 
-## 15. Bảo mật, audit và vận hành
+## 15. Security, Auditing, and Operations
 
-- Chỉ cấp quyền ModifyDN trên các OU/entry được phép.
-- Chỉ cấp quyền Modify trên những attributes dùng để duy trì references.
-- Dùng LDAPS hoặc StartTLS với CA và hostname được xác minh.
-- Không nhận arbitrary DN hoặc LDAP filter từ caller mà không kiểm tra phạm vi.
-- Dùng `LdapNameBuilder` để dựng DN và filter builder để encode assertion values.
-- Ghi audit operation ID, stable ID, DN cũ/mới, actor, thời điểm và trạng thái từng bước.
-- Không ghi password, token, toàn bộ entry hoặc dữ liệu cá nhân không cần thiết vào log.
-- Có metric cho số workflow đang chạy, thời gian ở từng trạng thái, số lần retry, partial failure, dangling reference và reconciliation.
-- Cảnh báo workflow ở `NEEDS_MANUAL_REPAIR` hoặc quá hạn.
-- Không giải phóng write freeze trước khi đã xác minh references và consumer cần thiết.
-- Với authorization, áp dụng cache TTL và chính sách fail-safe trong thời gian directory/replica chưa hội tụ.
+- Grant ModifyDN permissions only on approved OUs/entries.
+- Grant Modify permissions only on attributes used to maintain references.
+- Use LDAPS or StartTLS with verified CA and hostname checks.
+- Never accept arbitrary DNs or LDAP filters from callers without scope validation.
+- Use `LdapNameBuilder` to construct DNs and filter builders to encode assertion values.
+- Audit operation ID, stable ID, old/new DNs, actor, timestamps, and per-step states.
+- Never log passwords, tokens, full entries, or unnecessary personal data.
+- Track metrics for active workflows, time spent per state, retry counts, partial failures, dangling references, and reconciliations.
+- Alert on workflows stuck in `NEEDS_MANUAL_REPAIR` or overdue.
+- Do not release write freezes until required references and consumers are verified.
+- For authorization, enforce cache TTLs and fail-safe policies while directories/replicas converge.
 
-Một workflow hoàn tất kỹ thuật nhưng chưa được kiểm tra trên topology production vẫn cần theo dõi sau triển khai. Kết quả từ embedded LDAP không chứng minh hành vi linked attributes hoặc referential integrity của mọi vendor.
+A workflow that passes technically yet has not been validated on the production topology still requires post-deployment monitoring. Results on embedded LDAP do not prove linked-attribute or referential integrity behavior across all vendors.
 
-## 16. Checklist vận hành cho một yêu cầu di chuyển
+## 16. Operational Checklist for a Move Request
 
-Trước khi chạy:
+Before running:
 
-- [ ] Xác nhận người yêu cầu và mục đích nghiệp vụ.
-- [ ] Resolve stable ID và DN hiện tại.
-- [ ] Xác định loại move: RDN, parent, subtree hay cross-directory.
-- [ ] Kiểm tra DN đích, parent, schema và quyền.
-- [ ] Kiểm kê references và xác định server-managed/application-managed.
-- [ ] Lưu operation ID và intent bền vững.
-- [ ] Điều phối writer và maintenance window nếu cần.
+- [ ] Confirm requester and business purpose.
+- [ ] Resolve stable ID and current DN.
+- [ ] Determine move type: RDN, parent, subtree, or cross-directory.
+- [ ] Validate target DN, parent, schema, and permissions.
+- [ ] Inventory references and classify server-managed vs. application-managed.
+- [ ] Persist operation ID and intent durably.
+- [ ] Coordinate writers and maintenance window if required.
 
-Trong khi chạy:
+During execution:
 
-- [ ] Ghi trạng thái sau từng bước đã xác minh.
-- [ ] Thực hiện ModifyDN một lần theo operation state.
-- [ ] Sau lỗi giao tiếp, đọc lại old/new DN bằng stable ID.
-- [ ] Cập nhật references theo đúng strategy.
-- [ ] Cập nhật DB/cache/index bằng outbox hoặc workflow.
-- [ ] Giới hạn retry và giữ trạng thái partial khi chưa chắc chắn.
+- [ ] Record state after each verified step.
+- [ ] Execute ModifyDN once per operation state.
+- [ ] After communication errors, re-read old/new DNs by stable ID.
+- [ ] Update references per the chosen strategy.
+- [ ] Update DB/caches/indexes via outbox or workflow.
+- [ ] Bound retries and keep partial state when uncertain.
 
-Sau khi chạy:
+After execution:
 
-- [ ] Xác minh DN mới chứa đúng stable ID.
-- [ ] Xác minh DN cũ không còn chứa cùng entry.
-- [ ] Xác minh group/manager/custom references.
-- [ ] Xác minh descendants nếu là subtree move.
-- [ ] Xác minh database, cache và consumer.
-- [ ] Đối chiếu replication theo topology.
-- [ ] Ghi audit và chỉ đánh dấu `COMPLETED` khi postconditions đạt.
-- [ ] Giải phóng lock/write freeze.
+- [ ] Verify the new DN holds the matching stable ID.
+- [ ] Verify the old DN no longer holds the same entry.
+- [ ] Verify group/manager/custom references.
+- [ ] Verify descendants if it was a subtree move.
+- [ ] Verify databases, caches, and consumers.
+- [ ] Reconcile replication across topology.
+- [ ] Record audit logs and mark `COMPLETED` only when postconditions pass.
+- [ ] Release locks/write freezes.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Đổi RDN khác chuyển parent như thế nào?
-2. Vì sao ModifyDN không đồng nghĩa với cập nhật mọi group references?
-3. Những điều kiện nào phải được kiểm tra trước khi move một entry?
-4. Vì sao DN không phải stable identifier? Khi nào dùng `entryUUID` hoặc `objectGUID`?
-5. `ContextSource.base` ảnh hưởng thế nào tới DN truyền vào `LdapTemplate.rename`?
-6. Tại sao kiểm tra DN đích chưa tồn tại không loại bỏ được race condition?
-7. Khi nào directory server tự duy trì references? Vì sao phải kiểm tra từng attribute?
-8. Vì sao `uniqueMember` cần được xử lý khác `member`?
-9. Tại sao một workflow cần lưu trạng thái sau mỗi bước thay vì một cờ `success` cuối cùng?
-10. Nếu ModifyDN mất response do `CommunicationException`, làm sao biết server đã commit?
-11. Vì sao nên ưu tiên roll forward trong nhiều trường hợp rename đã thành công nhưng reference update còn thiếu?
-12. Những điều kiện nào phải đúng trước khi thực hiện compensation?
-13. Vì sao rollback là một thao tác mới chứ không phải transaction rollback?
-14. Làm sao tránh một ứng dụng khác thêm DN cũ vào group trong lúc move?
-15. Tại sao `@Transactional` không bảo đảm transaction xuyên LDAP và database?
-16. Nếu một workflow move subtree, cần xác minh những descendant nào?
-17. Khi nào phải dùng export/import migration thay vì một ModifyDN?
-18. Vì sao không nên đánh dấu `COMPLETED` ngay sau khi `LdapTemplate.rename` trả về?
-19. Hãy thiết kế test mô phỏng server commit nhưng response ModifyDN bị mất.
-20. Khi nào cần chuyển workflow sang `NEEDS_MANUAL_REPAIR` thay vì tiếp tục retry?
+1. How does renaming an RDN differ from changing a parent?
+2. Why does ModifyDN not automatically update all group references?
+3. Which conditions must be checked before moving an entry?
+4. Why is a DN not a stable identifier? When should you use `entryUUID` or `objectGUID`?
+5. How does `ContextSource.base` affect DNs passed into `LdapTemplate.rename`?
+6. Why does checking that the target DN does not exist fail to eliminate race conditions?
+7. When does a directory server maintain references automatically? Why verify attribute by attribute?
+8. Why must `uniqueMember` be handled differently from `member`?
+9. Why must a workflow persist state after each step instead of a single final `success` flag?
+10. If ModifyDN loses its response due to `CommunicationException`, how do you know whether the server committed?
+11. Why prefer rolling forward in most cases where rename succeeded but reference updates are incomplete?
+12. Which conditions must hold before executing compensation?
+13. Why is rollback a brand-new operation rather than a transaction rollback?
+14. How do you prevent another application from adding the old DN to a group mid-move?
+15. Why does `@Transactional` not guarantee transactions spanning LDAP and databases?
+16. If a workflow moves a subtree, which descendants must be verified?
+17. When must you use an export/import migration instead of a single ModifyDN?
+18. Why should you never mark `COMPLETED` immediately after `LdapTemplate.rename` returns?
+19. Design a test simulating a server commit where the ModifyDN response is lost.
+20. When should a workflow transition to `NEEDS_MANUAL_REPAIR` instead of continuing to retry?
 
-## 18. Tổng kết
+## 18. Summary
 
-Một quy trình di chuyển LDAP an toàn phải được thiết kế như **workflow có trạng thái**, không chỉ là một lời gọi `rename`. Bắt đầu bằng việc xác định loại di chuyển, stable ID, DN nguồn/đích, schema, quyền, references và các writer đồng thời. Thực hiện ModifyDN bằng Spring LDAP khi server hỗ trợ, sau đó xác minh entry và duy trì các liên kết theo đúng cơ chế referential integrity của directory.
+A safe LDAP move must be designed as a **stateful workflow**, not just a single `rename` call. Start by identifying the move type, stable ID, source/target DNs, schema, permissions, references, and concurrent writers. Execute ModifyDN with Spring LDAP when supported by the server, then verify the entry and maintain links according to the directory's referential integrity mechanism.
 
-Nếu thao tác thất bại giữa chừng, hãy đọc lại trạng thái directory và tiếp tục theo operation record. Khi ModifyDN mất response, kết quả có thể chưa xác định; khi một số group references đã được cập nhật, workflow cần biết chính xác bước nào còn thiếu. **Roll forward** thường dễ kiểm soát hơn khi DN mới đã hợp lệ; compensation chỉ nên dùng sau khi xác minh có thể đảo ngược an toàn.
+If execution fails mid-way, re-read directory state and resume from the operation record. When ModifyDN loses its response, the outcome may be unknown; when some group references are already updated, the workflow must know precisely which step remains. **Roll forward** is usually easier to control once the new DN is valid; compensation should only be used after verifying safe reversibility.
 
-Cuối cùng, LDAP và database/cache không nằm trong một transaction toàn cục mặc định. Dùng operation ID, outbox, idempotency, reconciliation, audit và integration test theo đúng vendor để bảo đảm workflow có thể tiếp tục sau restart, lỗi mạng và cập nhật đồng thời.
+Finally, LDAP and databases/caches do not participate in a single default global transaction. Use operation IDs, outboxes, idempotency, reconciliation, auditing, and vendor-matched integration tests so workflows survive restarts, network failures, and concurrent updates.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 4511 — Lightweight Directory Access Protocol: ModifyDN Operation](https://www.rfc-editor.org/rfc/rfc4511).
 - [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512).

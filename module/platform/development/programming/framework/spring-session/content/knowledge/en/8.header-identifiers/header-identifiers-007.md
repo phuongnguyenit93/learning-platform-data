@@ -1,45 +1,45 @@
-# CORS, header được phép gửi và header phản hồi cần được công bố
+# CORS, Allowed Request Headers, and Exposed Response Headers
 
-Khi frontend và ứng dụng Spring chạy ở các origin khác nhau, trình duyệt áp dụng Cross-Origin Resource Sharing (CORS) để quyết định JavaScript có được phép đọc phản hồi từ ứng dụng hay không. CORS đặc biệt quan trọng khi Spring Session dùng cookie để nhận diện phiên: frontend có thể cần gửi cookie trong request cross-origin, đồng thời API có thể cần nhận các header tùy chỉnh hoặc cho phép JavaScript đọc một số header phản hồi.
+When a frontend and a Spring application run on different origins, browsers enforce Cross-Origin Resource Sharing (CORS) to decide whether JavaScript is permitted to read responses from the application. CORS is especially important when Spring Session uses cookies for session identification: the frontend may need to send cookies on cross-origin requests, while the API may need to accept custom headers or allow JavaScript to read certain response headers.
 
-CORS gồm hai nhóm header thường bị nhầm lẫn. Access-Control-Allow-Headers cho biết request có thể gửi những header nào; Access-Control-Expose-Headers cho biết JavaScript có thể đọc những header phản hồi nào. Cả hai đều khác với Access-Control-Allow-Credentials, vốn cho phép trình duyệt chia sẻ phản hồi của request có thông tin xác thực như cookie.
+CORS involves two header groups that are often confused. `Access-Control-Allow-Headers` declares which headers a request may send; `Access-Control-Expose-Headers` declares which response headers JavaScript may read. Both differ from `Access-Control-Allow-Credentials`, which permits the browser to share responses to requests carrying credentials such as cookies.
 
-## 1. Origin và lý do cần CORS
+## 1. Origins and Why CORS Is Needed
 
-Origin được xác định bởi bộ ba scheme, host và port. Ví dụ:
+An origin is defined by the tuple of scheme, host, and port. For example:
 
-- https://app.example.com là một origin.
-- https://api.example.com là origin khác vì host khác.
-- http://app.example.com khác origin với HTTPS vì scheme khác.
-- https://app.example.com:8443 khác origin với cổng HTTPS mặc định.
+- `https://app.example.com` is one origin.
+- `https://api.example.com` is a different origin because the host differs.
+- `http://app.example.com` is a different origin from HTTPS because the scheme differs.
+- `https://app.example.com:8443` is a different origin from the default HTTPS port.
 
-Giả sử giao diện chạy tại https://app.example.com và Spring API chạy tại https://api.example.com. Khi JavaScript gọi API, đây là request cross-origin. Trình duyệt gửi request theo các quy tắc CORS và kiểm tra header CORS trong response trước khi cho JavaScript đọc nội dung.
+Suppose the UI runs at `https://app.example.com` and the Spring API runs at `https://api.example.com`. When JavaScript calls the API, it is a cross-origin request. The browser sends the request according to CORS rules and checks the CORS headers in the response before allowing JavaScript to read the contents.
 
-CORS là cơ chế do trình duyệt thực thi. Nó không phải cơ chế xác thực người dùng, không ngăn mọi client gọi API và không thay thế phân quyền ở backend. Một chương trình như curl hoặc một server khác có thể gửi request dù response không có header CORS; điều bị chặn là việc JavaScript trong origin không được phép đọc response theo chính sách trình duyệt.
+CORS is a browser-enforced mechanism. It is not a user authentication mechanism, does not block non-browser clients from calling the API, and does not replace backend authorization. A tool like `curl` or another server can still send requests even when responses lack CORS headers; what is blocked is JavaScript in a disallowed origin reading the response under browser policy.
 
-## 2. Hai nhóm header: request được gửi và response được đọc
+## 2. Two Header Groups: Sent in Requests vs. Read in Responses
 
-Khi cấu hình CORS, cần trả lời hai câu hỏi riêng:
+When configuring CORS, answer two separate questions:
 
-1. Frontend được phép gửi những header nào đến API?
-2. Sau khi API trả response, frontend được phép đọc những header nào bằng JavaScript?
+1. Which headers is the frontend allowed to send to the API?
+2. After the API responds, which headers is the frontend allowed to read from JavaScript?
 
-| Header CORS | Hướng áp dụng | Ý nghĩa |
+| CORS Header | Direction | Meaning |
 | --- | --- | --- |
-| Access-Control-Allow-Headers | Request | Cho phép các header mà frontend muốn gửi |
-| Access-Control-Allow-Methods | Request | Cho phép các HTTP method |
-| Access-Control-Allow-Origin | Response | Chỉ ra origin được phép truy cập response |
-| Access-Control-Allow-Credentials | Response | Cho phép request cross-origin có credentials |
-| Access-Control-Expose-Headers | Response | Công bố thêm response header cho JavaScript |
-| Access-Control-Max-Age | Response preflight | Thời gian trình duyệt có thể cache kết quả preflight |
+| Access-Control-Allow-Headers | Request | Allows the headers the frontend wants to send |
+| Access-Control-Allow-Methods | Request | Allows HTTP methods |
+| Access-Control-Allow-Origin | Response | Indicates the origin permitted to access the response |
+| Access-Control-Allow-Credentials | Response | Allows cross-origin requests with credentials |
+| Access-Control-Expose-Headers | Response | Exposes additional response headers to JavaScript |
+| Access-Control-Max-Age | Preflight response | How long the browser may cache preflight results |
 
-Access-Control-Allow-Headers không làm cho response header xuất hiện trong JavaScript. Ngược lại, Access-Control-Expose-Headers không cho phép frontend tự gửi một request header mới. Cấu hình nhầm hai loại này thường dẫn đến lỗi preflight hoặc frontend không đọc được metadata cần thiết.
+`Access-Control-Allow-Headers` does not make response headers visible to JavaScript. Conversely, `Access-Control-Expose-Headers` does not allow the frontend to send a new request header. Confusing the two typically leads to preflight errors or the frontend failing to read required metadata.
 
-## 3. Preflight và Access-Control-Allow-Headers
+## 3. Preflight and Access-Control-Allow-Headers
 
-Một số cross-origin request cần được trình duyệt gửi kiểm tra trước bằng phương thức OPTIONS. Request này được gọi là preflight. Trình duyệt thường cần preflight khi request dùng method không thuộc nhóm đơn giản, có header tùy chỉnh hoặc dùng một số kiểu Content-Type như application/json.
+Certain cross-origin requests require the browser to send a preliminary check using the `OPTIONS` method. This request is called a preflight. Browsers typically trigger a preflight when a request uses a non-simple method, includes custom headers, or uses certain `Content-Type` values such as `application/json`.
 
-Ví dụ frontend muốn gửi request có Content-Type: application/json, X-Request-Id và Authorization:
+For example, the frontend wants to send a request with `Content-Type: application/json`, `X-Request-Id`, and `Authorization`:
 
 ~~~http
 OPTIONS /api/profile HTTP/1.1
@@ -49,7 +49,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization, content-type, x-request-id
 ~~~
 
-Header Access-Control-Request-Headers do trình duyệt tạo để liệt kê các request header mà request thật dự định gửi. Server cần phản hồi với các header cho phép phù hợp:
+The `Access-Control-Request-Headers` header is generated by the browser to list the request headers the actual request intends to send. The server must respond with the appropriate allowed headers:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -61,29 +61,29 @@ Access-Control-Max-Age: 600
 Vary: Origin
 ~~~
 
-Nếu request thật dùng credentials như cookie session, response preflight cũng cần cho phép credentials. Sau khi preflight thành công, trình duyệt mới gửi request thật. Nếu server không cho phép một header trong danh sách, request thật có thể không được gửi. Tên header không phân biệt chữ hoa chữ thường; danh sách nên phản ánh chính xác nhu cầu của frontend.
+If the actual request carries credentials such as a session cookie, the preflight response must also allow credentials. Only after the preflight succeeds does the browser send the actual request. If the server does not allow one of the listed headers, the actual request will not be sent. Header names are case-insensitive; the list should accurately reflect what the frontend needs.
 
-Các header thường cần cho API:
+Headers commonly needed by APIs:
 
-- Content-Type: mô tả định dạng nội dung request, thường cần khi gửi JSON.
-- Authorization: dùng khi frontend gửi bearer token trong header.
-- X-Request-Id: mã tương quan để theo dõi request qua log và dịch vụ.
-- X-CSRF-TOKEN hoặc header CSRF tương ứng: dùng nếu ứng dụng gửi token CSRF trong custom header.
-- Các header nghiệp vụ riêng: chỉ thêm khi endpoint thực sự cần.
+- `Content-Type`: describes the request payload format, typically needed when sending JSON.
+- `Authorization`: used when the frontend sends a bearer token in the header.
+- `X-Request-Id`: correlation ID for tracing requests across logs and services.
+- `X-CSRF-TOKEN` or the corresponding CSRF header: used if the application sends the CSRF token in a custom header.
+- Business-specific headers: add only when endpoints actually require them.
 
-Không nên dùng danh sách header rộng chỉ để tránh xử lý lỗi cấu hình. Chỉ cho phép các header ứng dụng cần và rà soát lại khi API thay đổi.
+Avoid using a broad header allowlist just to bypass configuration errors. Permit only the headers the application requires and review them whenever the API changes.
 
-### Preflight không nên bị yêu cầu đăng nhập
+### Preflights Should Not Require Login
 
-Preflight là request kiểm tra do trình duyệt gửi trước request thật. Nó thường không mang cookie session như request thật. Nếu Spring Security yêu cầu xác thực cho OPTIONS preflight trước khi CORS được xử lý, server có thể trả 401 hoặc 403, khiến trình duyệt không gửi request thật.
+A preflight is a probe sent by the browser before the actual request. It usually does not carry session cookies like the actual request does. If Spring Security requires authentication on `OPTIONS` preflights before CORS is processed, the server may return `401` or `403`, preventing the browser from sending the actual request.
 
-Khi dùng Spring Security, phải bật CORS tích hợp và cung cấp cấu hình CORS để bộ lọc CORS xử lý preflight trước các bước xác thực phù hợp. Không mở tất cả endpoint cho người dùng ẩn danh chỉ để khắc phục preflight; hãy cho phép việc kiểm tra CORS cần thiết và vẫn áp dụng xác thực, phân quyền cho request thật.
+When using Spring Security, enable integrated CORS support and provide a CORS configuration so the CORS filter handles preflights before authentication checks. Never open every endpoint to anonymous users just to fix preflights; allow the necessary CORS checks while continuing to enforce authentication and authorization on actual requests.
 
 ## 4. Access-Control-Expose-Headers
 
-Theo mặc định, JavaScript chỉ được đọc một tập response header được xem là safelisted. Những header ứng dụng tự tạo hoặc một số header điều khiển thường không hiển thị qua response.headers.get() trong fetch nếu server chưa công bố chúng.
+By default, JavaScript can only read a small set of safelisted response headers. Application-defined headers or certain control headers are normally not visible via `response.headers.get()` in `fetch` unless the server explicitly exposes them.
 
-Ví dụ API trả:
+For example, the API returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -94,7 +94,7 @@ X-RateLimit-Remaining: 42
 Content-Type: application/json
 ~~~
 
-Frontend có thể đọc hai header đã được công bố:
+The frontend can read the two exposed headers:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/profile", {
@@ -106,28 +106,28 @@ const remaining = response.headers.get("X-RateLimit-Remaining");
 const profile = await response.json();
 ~~~
 
-Nếu thiếu Access-Control-Expose-Headers, các header tùy chỉnh vẫn có thể xuất hiện trong Network tab của Developer Tools, nhưng JavaScript không nhất thiết đọc được chúng. Đây không có nghĩa server chưa gửi header; đó là giới hạn truy cập response header do CORS áp dụng.
+Without `Access-Control-Expose-Headers`, custom headers may still appear in Developer Tools' Network tab, yet JavaScript cannot read them. This does not mean the server failed to send the header; it is a response-header access restriction enforced by CORS.
 
-Chỉ công bố header mà frontend có lý do sử dụng, chẳng hạn mã request để hỗ trợ người dùng báo lỗi, thông tin phân trang hoặc hạn mức. Tránh công bố thông tin nội bộ, header debug, dữ liệu hạ tầng hoặc metadata có thể tiết lộ cấu trúc hệ thống.
+Only expose headers that the frontend has a valid reason to consume, such as a request ID for error reporting, pagination metadata, or rate-limit quotas. Avoid exposing internal details, debug headers, infrastructure metadata, or headers that could reveal system internals.
 
-## 5. Vì sao không thể đọc Set-Cookie từ JavaScript?
+## 5. Why Can't JavaScript Read Set-Cookie?
 
-Set-Cookie là forbidden response-header name đối với API trình duyệt. JavaScript không được đọc header này thông qua fetch hoặc XMLHttpRequest, kể cả khi server thêm Set-Cookie vào Access-Control-Expose-Headers.
+`Set-Cookie` is a forbidden response-header name for browser APIs. JavaScript cannot read this header via `fetch` or `XMLHttpRequest`, even if the server adds `Set-Cookie` to `Access-Control-Expose-Headers`.
 
-Đây là chủ đích bảo vệ cookie. Trình duyệt tự xử lý Set-Cookie, lưu cookie nếu các thuộc tính và chính sách cho phép, rồi gửi cookie trong những request tiếp theo. Frontend không cần đọc session ID để quản lý phiên.
+This is intentional cookie protection. The browser handles `Set-Cookie` itself, stores the cookie if its attributes and policies allow, and attaches the cookie on subsequent requests. The frontend does not need to read the session ID to manage the session.
 
-Với Spring Session:
+With Spring Session:
 
-- Backend phát hành cookie session qua response.
-- Trình duyệt lưu cookie và gửi lại tự động khi request phù hợp.
-- Spring Session đọc session ID từ request và tìm dữ liệu trong repository.
-- JavaScript không đọc session ID từ Set-Cookie và không nên lưu session ID vào localStorage hoặc sessionStorage.
+- The backend issues a session cookie in the response.
+- The browser stores the cookie and sends it back automatically on matching requests.
+- Spring Session reads the session ID from the request and looks up the data in the repository.
+- JavaScript does not read the session ID from `Set-Cookie` and should not store the session ID in `localStorage` or `sessionStorage`.
 
-Nếu frontend cần biết trạng thái đăng nhập, cung cấp endpoint như /api/me hoặc /api/session-status trả về thông tin nghiệp vụ tối thiểu, ví dụ authenticated: true và thông tin người dùng được phép hiển thị. Không tạo endpoint trả session ID hoặc dữ liệu nội bộ của repository.
+If the frontend needs to know login status, provide an endpoint such as `/api/me` or `/api/session-status` returning minimal business info, such as `authenticated: true` and displayable user details. Do not create an endpoint that returns the raw session ID or internal repository data.
 
-## 6. CORS có credentials khi dùng cookie session
+## 6. CORS with Credentials When Using Session Cookies
 
-Khi frontend và API khác origin, cookie session không phải lúc nào cũng được gửi tự động. Với Fetch API, frontend cần bật credentials: "include":
+When frontend and API are on different origins, session cookies are not always sent automatically. With the Fetch API, the frontend needs to enable `credentials: "include"`:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/me", {
@@ -136,9 +136,9 @@ const response = await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-Frontend không tự đặt header Cookie bằng JavaScript; Cookie là forbidden request header. Khi bật credentials, trình duyệt tự chọn cookie phù hợp theo Domain, Path, Secure, SameSite và các chính sách riêng tư của trình duyệt.
+The frontend does not set the `Cookie` header manually in JavaScript; `Cookie` is a forbidden request header. When credentials are enabled, the browser automatically selects matching cookies based on `Domain`, `Path`, `Secure`, `SameSite`, and browser privacy policies.
 
-Với Axios, cấu hình tương ứng là:
+With Axios, the equivalent configuration is:
 
 ~~~javascript
 import axios from "axios";
@@ -149,7 +149,7 @@ const api = axios.create({
 });
 ~~~
 
-Server phải trả các header phù hợp:
+The server must return matching headers:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
@@ -157,29 +157,29 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Khi cho phép credentials, Access-Control-Allow-Origin không được là *. Server phải trả một origin cụ thể, được kiểm tra từ danh sách tin cậy. Access-Control-Allow-Credentials phải có giá trị true chính xác. Nếu response dùng wildcard origin cùng credentials, trình duyệt sẽ chặn việc JavaScript đọc response.
+When allowing credentials, `Access-Control-Allow-Origin` must not be `*`. The server must return a specific origin validated against a trusted allowlist. `Access-Control-Allow-Credentials` must be the exact value `true`. If a response combines a wildcard origin with credentials, the browser blocks JavaScript from reading the response.
 
-Không phản chiếu mọi giá trị Origin mà client gửi lên. Nếu backend sao chép tùy tiện Origin vào Access-Control-Allow-Origin, bất kỳ website nào cũng có thể được cho phép truy cập response có credentials. Hãy định nghĩa allowlist rõ ràng, chỉ gồm origin frontend được tin cậy.
+Do not blindly echo back whatever `Origin` header the client sends. If the backend arbitrarily copies `Origin` into `Access-Control-Allow-Origin`, any website can be permitted to read credentialed responses. Define an explicit allowlist containing only trusted frontend origins.
 
-### CORS và cookie là hai lớp kiểm tra khác nhau
+### CORS and Cookies Are Two Separate Check Layers
 
-Ngay cả khi CORS cho phép credentials, trình duyệt vẫn áp dụng chính sách cookie:
+Even when CORS allows credentials, the browser still enforces cookie policies:
 
-- Cookie phải khớp host/domain và Path.
-- Cookie Secure chỉ được gửi qua kết nối bảo mật.
-- Cookie phải còn hạn.
-- SameSite phải phù hợp với ngữ cảnh request.
-- Chính sách chặn third-party cookie của trình duyệt hoặc người dùng vẫn có thể ngăn cookie được lưu/gửi.
+- The cookie must match host/domain and `Path`.
+- A `Secure` cookie is sent only over secure connections.
+- The cookie must not be expired.
+- `SameSite` must fit the request context.
+- Browser or user third-party cookie blocking policies can still prevent storing or sending the cookie.
 
-Origin và site không giống nhau. https://app.example.com và https://api.example.com là hai origin khác nhau vì host khác, nhưng có thể được xem là cùng site khi cùng scheme và cùng registrable domain. Trong trường hợp này cookie host/domain, Path và CORS vẫn cần cấu hình đúng; việc cross-origin không đồng nghĩa chắc chắn là cross-site.
+Origin and site are not the same thing. `https://app.example.com` and `https://api.example.com` are two different origins because their hosts differ, yet they can be considered same-site when sharing the same scheme and registrable domain. Even then, cookie host/domain, `Path`, and CORS still need proper configuration; being cross-origin does not automatically mean cross-site.
 
-Nếu frontend thực sự gọi API từ một site khác, cookie thường cần SameSite=None; Secure để được gửi trong ngữ cảnh cross-site. Tuy nhiên, một số trình duyệt hoặc thiết lập quyền riêng tư có thể chặn third-party cookie ngay cả khi thuộc tính này đúng. Cần kiểm thử trong trình duyệt mục tiêu và cân nhắc triển khai frontend/API cùng site hoặc dùng kiến trúc xác thực phù hợp hơn.
+If the frontend genuinely calls the API from a different site, the cookie typically needs `SameSite=None; Secure` to be sent in cross-site contexts. However, some browsers or privacy settings block third-party cookies even when those attributes are set properly. Test in target browsers and consider deploying frontend and API on the same site or using a more suitable authentication architecture.
 
-## 7. Cấu hình CORS với Spring Security
+## 7. Configuring CORS with Spring Security
 
-Với ứng dụng Spring Boot có Spring Security, nên cấu hình CORS tại security filter chain thông qua CorsConfigurationSource. Cấu hình này giúp preflight được xử lý trước các quyết định xác thực và áp dụng thống nhất cho các request.
+In a Spring Boot application with Spring Security, configure CORS on the security filter chain via a `CorsConfigurationSource`. This ensures preflights are processed before authorization decisions and applied uniformly across requests.
 
-Ví dụ cho frontend tại https://app.example.com gọi API session-cookie:
+Example for a frontend at `https://app.example.com` calling a cookie-session API:
 
 ~~~java
 import java.util.List;
@@ -231,15 +231,15 @@ class ApiSecurityConfiguration {
 }
 ~~~
 
-Danh sách trong ví dụ cần được điều chỉnh theo API thực tế. Nếu frontend gửi bearer token, thêm Authorization vào allowedHeaders. Nếu frontend gửi CSRF token trong header, thêm đúng tên header mà Spring Security đang cấu hình. Không thêm Authorization chỉ vì có thể cần trong tương lai.
+The lists in the example must be tailored to your actual API. If the frontend sends a bearer token, include `Authorization` in `allowedHeaders`. If the frontend sends a CSRF token in a header, include the exact header name Spring Security expects. Do not add `Authorization` merely because it might be needed in the future.
 
-Khi bật allowCredentials(true), phải dùng allowedOrigins cụ thể. Nếu có nhiều origin, liệt kê từng origin. Với các origin động theo môi trường, có thể đọc allowlist từ cấu hình triển khai và xác thực chặt chẽ; không dùng mẫu phản chiếu mọi origin.
+When `allowCredentials(true)` is enabled, you must specify explicit `allowedOrigins`. If there are multiple origins, list each one. For environment-specific dynamic origins, read the allowlist from deployment configuration and validate strictly; never use a pattern that reflects arbitrary origins.
 
-setExposedHeaders() chỉ công bố response header cho JavaScript. Ví dụ trên không thêm Set-Cookie vì trình duyệt không cho JavaScript đọc header này. Cookie session vẫn được browser xử lý tự động.
+`setExposedHeaders()` only exposes response headers to JavaScript. The example above does not add `Set-Cookie` because browsers prohibit JavaScript from reading it. Session cookies continue to be managed automatically by the browser.
 
-### Cấu hình CORS ở Spring MVC
+### Configuring CORS in Spring MVC
 
-Nếu ứng dụng không dùng Spring Security hoặc muốn cấu hình tại tầng MVC, có thể dùng WebMvcConfigurer:
+If the application does not use Spring Security or wants MVC-level configuration, you can use `WebMvcConfigurer`:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -262,25 +262,25 @@ class WebCorsConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-Không nên cấu hình nhiều tầng CORS với các chính sách mâu thuẫn. Khi dùng Spring Security, ưu tiên cấu hình CORS được Security sử dụng để preflight không bị chặn trước khi đến MVC. Nếu có reverse proxy hoặc API gateway cũng thêm CORS header, cần xác định một nơi chịu trách nhiệm chính để tránh response có header trùng hoặc giá trị không nhất quán.
+Avoid configuring multiple CORS layers with conflicting policies. When using Spring Security, prefer Security's CORS configuration so preflights are not blocked before reaching MVC. If a reverse proxy or API gateway also adds CORS headers, designate a single authoritative layer to prevent duplicate headers or inconsistent values in responses.
 
-## 8. Kết hợp CORS với Spring Session và CSRF
+## 8. Combining CORS with Spring Session and CSRF
 
-Cookie session thường được trình duyệt tự động gửi. Đây là đặc điểm thuận tiện nhưng cũng tạo ra rủi ro CSRF: một website khác có thể khiến trình duyệt của người dùng gửi request đến ứng dụng đã đăng nhập. CORS chủ yếu kiểm soát việc JavaScript đọc response và một phần việc gửi preflight; CORS không phải biện pháp CSRF.
+Session cookies are sent automatically by browsers. While convenient, this introduces CSRF risk: another website can cause the user's browser to issue requests to a logged-in application. CORS primarily governs whether JavaScript can read responses and whether certain preflights succeed; CORS is not a CSRF defense.
 
-Khi dùng session cookie để xác thực:
+When using session cookies for authentication:
 
-1. Giữ CSRF protection của Spring Security cho các request thay đổi trạng thái như POST, PUT, PATCH và DELETE, trừ khi đã có thiết kế bảo vệ tương đương được đánh giá đầy đủ.
-2. Cấu hình frontend lấy CSRF token theo cơ chế ứng dụng hỗ trợ và gửi token trong header được cho phép bởi CORS.
-3. Chỉ cho phép origin frontend tin cậy và chỉ cho phép các method/header cần thiết.
-4. Dùng cookie HttpOnly, Secure và SameSite phù hợp.
-5. Không xem Access-Control-Allow-Credentials: true là dấu hiệu request đã được xác thực; backend vẫn phải kiểm tra session và quyền truy cập.
+1. Keep Spring Security's CSRF protection enabled for state-changing requests such as `POST`, `PUT`, `PATCH`, and `DELETE`, unless an equivalent defense has been thoroughly evaluated and implemented.
+2. Configure the frontend to obtain the CSRF token via a supported application mechanism and send it in a header permitted by CORS.
+3. Allow only trusted frontend origins and only required methods/headers.
+4. Use appropriate `HttpOnly`, `Secure`, and `SameSite` cookie attributes.
+5. Never treat `Access-Control-Allow-Credentials: true` as proof that a request is authenticated; the backend must still validate the session and permissions.
 
-Nếu dùng Spring Security với CSRF token trong cookie có thể đọc từ JavaScript, hãy cân nhắc kỹ thiết kế cookie token và cookie session. Cookie session nên tiếp tục là HttpOnly. CSRF token không phải session ID và không được dùng thay cho xác thực.
+If using Spring Security with a JavaScript-readable CSRF token cookie, carefully review the design of both the token cookie and the session cookie. The session cookie should remain `HttpOnly`. A CSRF token is not a session ID and must never be used in place of authentication.
 
-## 9. Ví dụ request thật và response
+## 9. Example Actual Request and Response
 
-Sau khi preflight thành công, request thật có thể trông như sau:
+After the preflight succeeds, the actual request might look like this:
 
 ~~~http
 POST /api/cart/items HTTP/1.1
@@ -308,11 +308,11 @@ Content-Type: application/json
 {"cartItems":1}
 ~~~
 
-Trình duyệt gửi cookie nếu frontend dùng chế độ credentials phù hợp và cookie vượt qua các quy tắc Domain, Path, Secure, SameSite. Spring Session dùng cookie ID để tìm session. JavaScript đọc được X-Request-Id vì header này được expose, nhưng không đọc được Set-Cookie hoặc giá trị cookie session.
+The browser sends the cookie if the frontend uses the matching credentials mode and the cookie satisfies `Domain`, `Path`, `Secure`, and `SameSite` rules. Spring Session uses the cookie ID to locate the session. JavaScript can read `X-Request-Id` because that header is exposed, but cannot read `Set-Cookie` or the session cookie value.
 
-## 10. Kiểm thử và chẩn đoán CORS
+## 10. Testing and Diagnosing CORS
 
-Nên kiểm thử bằng trình duyệt vì trình duyệt mới thực thi chính sách CORS. Kiểm tra hai bước:
+Test using a real browser because browsers are what enforce CORS policies. Verify in two steps:
 
 **Preflight**
 
@@ -323,43 +323,43 @@ curl -i -X OPTIONS https://api.example.com/api/cart/items \
   -H "Access-Control-Request-Headers: content-type,x-request-id,x-csrf-token"
 ~~~
 
-Xác nhận response có Access-Control-Allow-Origin, Access-Control-Allow-Methods, Access-Control-Allow-Headers và các header credentials phù hợp. Curl giúp kiểm tra response của server, nhưng không tự thực thi chính sách CORS của trình duyệt.
+Verify that the response contains `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and matching credentials headers. `curl` helps inspect server responses, though it does not enforce browser CORS policies itself.
 
-**Request thật trong trình duyệt**
+**Actual Request in the Browser**
 
-- Mở Developer Tools, chọn Network.
-- Kiểm tra request OPTIONS và response preflight.
-- Kiểm tra request thật có được gửi hay không.
-- Xác nhận cookie session có được gửi trong request thật nếu thiết kế yêu cầu.
-- Kiểm tra response có Access-Control-Allow-Origin và Access-Control-Allow-Credentials đúng hay không.
-- Thử đọc một header đã expose trong JavaScript và một header chưa expose để xác nhận hành vi.
-- Kiểm tra cookie trong Application/Storage để xem Domain, Path, Secure, HttpOnly và SameSite.
+- Open Developer Tools and select Network.
+- Inspect the `OPTIONS` request and preflight response.
+- Verify whether the actual request is sent.
+- Confirm the session cookie is sent in the actual request when required by the design.
+- Check whether the response contains the right `Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials` headers.
+- Try reading an exposed header and an unexposed header in JavaScript to verify the behavior.
+- Inspect the cookie in Application/Storage to check `Domain`, `Path`, `Secure`, `HttpOnly`, and `SameSite`.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Preflight trả 401 hoặc 403 | Security chặn OPTIONS trước CORS | Bật CORS trong Security và kiểm tra thứ tự filter |
-| Preflight không cho phép header | Thiếu header trong allowedHeaders | Thêm đúng header frontend thực sự gửi |
-| Request thật được gửi nhưng JavaScript không đọc được response | Origin/credentials không khớp hoặc response thiếu CORS header | Kiểm tra origin cụ thể và Access-Control-Allow-Credentials |
-| Cookie session không được gửi | Frontend thiếu credentials hoặc cookie không khớp Domain/Path/SameSite/Secure | Kiểm tra fetch/Axios và thuộc tính cookie |
-| JavaScript không đọc được X-Request-Id | Header chưa nằm trong Access-Control-Expose-Headers | Công bố header cần đọc |
-| JavaScript không đọc được Set-Cookie | Header bị trình duyệt cấm truy cập từ script | Không expose; để trình duyệt quản lý cookie |
-| CORS hoạt động ở dev nhưng lỗi production | Origin, HTTPS, proxy hoặc cấu hình môi trường khác nhau | Kiểm thử bằng URL production và kiểm tra response thực tế |
+| Preflight returns 401 or 403 | Security blocks `OPTIONS` before CORS | Enable CORS in Security and check filter order |
+| Preflight rejects a header | Header missing from `allowedHeaders` | Add the exact header the frontend actually sends |
+| Actual request is sent, but JavaScript cannot read response | Origin/credentials mismatch or response lacks CORS headers | Check specific origin and `Access-Control-Allow-Credentials` |
+| Session cookie is not sent | Frontend missing credentials or cookie fails `Domain`/`Path`/`SameSite`/`Secure` | Check `fetch`/Axios settings and cookie attributes |
+| JavaScript cannot read `X-Request-Id` | Header not listed in `Access-Control-Expose-Headers` | Expose the header that needs to be read |
+| JavaScript cannot read `Set-Cookie` | Header is blocked from script access by the browser | Do not expose it; let the browser manage cookies |
+| CORS works in dev but fails in production | Differences in origin, HTTPS, proxy, or environment config | Test against production URLs and inspect live responses |
 
-Nếu response có nhiều Access-Control-Allow-Origin hoặc header CORS được thêm hai lần, kiểm tra cấu hình ở Spring, reverse proxy và gateway. CORS header không nên có các giá trị mâu thuẫn hoặc nhiều origin trong cùng một giá trị header.
+If a response has multiple `Access-Control-Allow-Origin` headers or duplicate CORS headers, check configurations across Spring, reverse proxies, and gateways. CORS headers must not carry conflicting values or multiple origins in a single header value.
 
-## 11. Nguyên tắc cấu hình an toàn
+## 11. Safe Configuration Principles
 
-- Phân biệt Access-Control-Allow-Headers với Access-Control-Expose-Headers.
-- Chỉ cho phép origin frontend cụ thể; không phản chiếu Origin tùy ý.
-- Khi dùng cookie session cross-origin, bật credentials ở frontend và allowCredentials ở server.
-- Không kết hợp wildcard origin với credentialed request.
-- Chỉ cho phép method và request header API cần dùng.
-- Chỉ expose response header thật sự cần thiết cho frontend.
-- Không cố expose Set-Cookie; JavaScript không được đọc header này.
-- Để Spring Session quản lý session ID qua cookie và không lưu session ID trong web storage.
-- Giữ CSRF protection khi xác thực bằng cookie và kiểm tra quyền ở backend.
-- Kiểm thử preflight, request thật, cookie và response header trên trình duyệt mục tiêu.
+- Distinguish `Access-Control-Allow-Headers` from `Access-Control-Expose-Headers`.
+- Allow only specific frontend origins; never reflect `Origin` arbitrarily.
+- When using cross-origin session cookies, enable credentials on the frontend and `allowCredentials` on the server.
+- Never combine wildcard origins with credentialed requests.
+- Allow only the HTTP methods and request headers the API needs.
+- Expose only response headers genuinely required by the frontend.
+- Do not attempt to expose `Set-Cookie`; JavaScript cannot read this header.
+- Let Spring Session manage the session ID via cookies and avoid storing session IDs in web storage.
+- Keep CSRF protection enabled when authenticating with cookies and enforce authorization on the backend.
+- Test preflight, actual requests, cookies, and response headers in target browsers.
 
-Trong ứng dụng Spring Session, CORS cần được cấu hình cùng với cơ chế cookie và bảo mật của Spring Security. Access-Control-Allow-Headers quyết định frontend có thể gửi header nào; Access-Control-Expose-Headers quyết định JavaScript đọc được response header nào. Khi session cookie được dùng cross-origin, phải cấu hình credentials, origin tin cậy, thuộc tính cookie và CSRF đồng bộ để trình duyệt gửi đúng cookie và chỉ cho frontend được phép đọc dữ liệu cần thiết.
+In a Spring Session application, CORS must be configured alongside cookie settings and Spring Security protections. `Access-Control-Allow-Headers` determines which headers the frontend may send; `Access-Control-Expose-Headers` determines which response headers JavaScript may read. When session cookies are used cross-origin, configure credentials, trusted origins, cookie attributes, and CSRF cohesively so browsers send the right cookies and only permitted frontends can read required data.

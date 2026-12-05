@@ -1,75 +1,75 @@
-# `ModulithEventMetricsCustomizer` là gì?
+# What is `ModulithEventMetricsCustomizer`?
 
-## 1. Bối cảnh: vì sao cần tùy biến metrics cho application event?
+## 1. Context: Why customize metrics for application events?
 
-Trong ứng dụng Spring Boot thiết kế theo **Spring Modulith**, mỗi *application module* đảm nhiệm một phần nghiệp vụ và có ranh giới rõ ràng. Chẳng hạn, module `ordering` phát sự kiện `OrderPlaced` khi đơn hàng được tạo; module `notification` lắng nghe sự kiện để gửi thông báo; module `reporting` có thể thống kê số đơn hàng.
+In a Spring Boot application designed with **Spring Modulith**, each *application module* handles a business domain and has clear boundaries. For instance, the `ordering` module publishes an `OrderPlaced` event when an order is created; the `notification` module listens for the event to send notifications; and the `reporting` module may aggregate order counts.
 
-Trong quá trình vận hành, ta muốn biết một số câu hỏi:
+During operations, we want to answer several questions:
 
-- Module `ordering` đã phát bao nhiêu sự kiện `OrderPlaced`?
-- Tần suất phát sự kiện từ kênh `WEB` có khác `MOBILE` không?
-- Khi tốc độ phát sự kiện tăng, dashboard có thể phân nhóm theo **loại kênh bán** không?
-- Có thể bổ sung nhãn nghiệp vụ mà không phải tự dựng lại toàn bộ bộ đếm do Spring Modulith cung cấp không?
+- How many `OrderPlaced` events has the `ordering` module published?
+- Does the event publication rate from the `WEB` channel differ from `MOBILE`?
+- When the event publication rate spikes, can dashboards group by **sales channel type**?
+- Can we add business labels without rebuilding the entire set of counters provided by Spring Modulith?
 
-Spring Modulith hỗ trợ metrics cho các domain event được phát. **`ModulithEventMetricsCustomizer`** là interface mở rộng để tùy biến việc xây dựng các **Micrometer Counter** cho từng loại event. Đặc biệt, nó cho phép đọc dữ liệu của event và **thêm tag có ý nghĩa nghiệp vụ** vào counter tương ứng.
+Spring Modulith supports metrics for published domain events. **`ModulithEventMetricsCustomizer`** is an extension interface for customizing how **Micrometer Counters** are built for each event type. Specifically, it lets you read event data and **add business-meaningful tags** to the corresponding counter.
 
-Đây là bài học thuộc chương **Event customizer** của module **`SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`**. Mục tiêu rộng hơn của module là sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần của ứng dụng bằng module graph, Actuator, event metrics, tracing và context propagation. Customizer giúp cải thiện góc nhìn metrics trong bức tranh đó.
+This lesson belongs to the **Event customizer** chapter of the **`SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`** module. The broader goal of the module is to generate documentation for application module boundaries and observe interactions between parts of the application using the module graph, Actuator, event metrics, tracing, and context propagation. Customizers improve the metrics perspective within that picture.
 
-**Không nhầm vai trò:** customizer thay đổi **cách ghi nhận thông tin trên metric**, chứ không chuyển đổi payload event, không quyết định listener nào nhận event, không bật retry và không bảo đảm event đã được xử lý thành công.
+**Do not confuse its role:** a customizer changes **how information is recorded on a metric**, not how the event payload is transformed, which listener receives the event, whether retries are enabled, or whether the event has been processed successfully.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể giải thích API `ModulithEventMetricsCustomizer`, biết metric nào được tùy biến, khai báo dependency và bean chính xác, viết ví dụ Java bổ sung tag từ domain event, kiểm tra kết quả qua Actuator, kiểm soát cardinality và phân biệt metric của event với traces, module graph và Event Publication Registry.
+After this lesson, you will be able to explain the `ModulithEventMetricsCustomizer` API, identify which metrics are customized, declare the right dependencies and beans, write Java examples that add tags from a domain event, inspect the results via Actuator, control cardinality, and distinguish event metrics from traces, the module graph, and the Event Publication Registry.
 
-## 2. Hai họ event metrics của Spring Modulith
+## 2. The Two Event Metric Families in Spring Modulith
 
-Khi bật hỗ trợ observability, Spring Modulith đăng ký hai họ bộ đếm cho domain event được phát:
+When observability support is enabled, Spring Modulith registers two counter families for published domain events:
 
-| Meter Micrometer | Mục đích | Tag cơ sở theo tài liệu |
+| Micrometer Meter | Purpose | Base Tags per Documentation |
 | --- | --- | --- |
-| `module.events.published` | Counter tổng hợp các lần phát domain event. | `module.event.type`, `module.identifier`, `module.name`. |
-| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter riêng cho từng loại event thuộc module. | `module.identifier`, `module.name`; có thể thêm tag nghiệp vụ. |
+| `module.events.published` | Aggregate counter for all domain event publications. | `module.event.type`, `module.identifier`, `module.name`. |
+| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Individual counter for each event type belonging to a module. | `module.identifier`, `module.name`; business tags can be added. |
 
-Ví dụ event `OrderPlaced` của module `ordering` có thể có meter:
+For example, an `OrderPlaced` event from the `ordering` module can have the following meters:
 
 ~~~text
 module.events.published
 module.events.published.ordering.OrderPlaced
 ~~~
 
-Các tên trên là **tên meter trong Micrometer**. Hệ thống như Prometheus có thể biến đổi tên khi xuất dữ liệu (đổi dấu chấm thành dấu gạch dưới, thêm suffix cho counter, v.v.), nên hãy kiểm tra dữ liệu xuất thực tế thay vì suy đoán mọi tên của time series.
+These names are **meter names in Micrometer**. Systems such as Prometheus may transform names during export (replacing dots with underscores, adding suffixes for counters, etc.), so inspect the actual exported data rather than guessing every time-series name.
 
-### 2.1. Counter tổng hợp: có sẵn chiều phân nhóm
+### 2.1. Aggregate Counter: Built-in Grouping Dimensions
 
-Counter `module.events.published` giúp xem event nào được module nào phát. Những nhãn do Spring Modulith định nghĩa mang ý nghĩa cấu trúc và loại event:
+The `module.events.published` counter shows which events were published by which module. The labels defined by Spring Modulith represent structural identity and event type:
 
-- `module.identifier`: định danh kỹ thuật, ví dụ `ordering`.
-- `module.name`: tên hiển thị của module.
-- `module.event.type`: loại event được ghi nhận.
+- `module.identifier`: technical identifier, for example `ordering`.
+- `module.name`: display name of the module.
+- `module.event.type`: recorded event type.
 
-Nếu mục tiêu chỉ là đếm tổng số `OrderPlaced` theo module/loại event, các nhãn này thường đã đủ. Customizer không cần thiết cho một câu hỏi mà metrics mặc định đã trả lời.
+If your goal is simply to count total `OrderPlaced` events by module/event type, these labels are usually sufficient. A customizer is unnecessary for a question that the default metrics already answer.
 
-### 2.2. Counter riêng: nơi cần customizer
+### 2.2. Individual Counter: Where a Customizer Is Needed
 
-Counter riêng `module.events.published.ordering.OrderPlaced` có thể được bổ sung tag `channel=web`, `channel=mobile` hoặc `channel=pos`. Khi đó, dashboard có thể hiển thị ba nhóm lưu lượng thay vì chỉ tổng số sự kiện.
+The individual counter `module.events.published.ordering.OrderPlaced` can be enriched with tags such as `channel=web`, `channel=mobile`, or `channel=pos`. Dashboards can then display three traffic groups instead of only the total event count.
 
-`ModulithEventMetricsCustomizer` được Spring Modulith giới thiệu để tùy biến **individual event metrics** theo loại event. Đây là điểm mở rộng chuyên biệt; không nên hiểu rằng callback này tự thêm tag vào mọi meter do ứng dụng hoặc Spring Boot tạo ra.
+`ModulithEventMetricsCustomizer` was introduced by Spring Modulith to customize **individual event metrics** by event type. This is a specialized extension point; do not assume this callback automatically adds tags to every meter created by your application or Spring Boot.
 
-## 3. Hợp đồng API của `ModulithEventMetricsCustomizer`
+## 3. API Contract of `ModulithEventMetricsCustomizer`
 
-Theo Java API của Spring Modulith 2.2, interface ở package:
+According to the Spring Modulith 2.2 Java API, the interface resides in the package:
 
 ~~~java
 org.springframework.modulith.observability.ModulithEventMetricsCustomizer
 ~~~
 
-Nó là một *functional interface* có phương thức về mặt ý tưởng:
+It is a *functional interface* with the following conceptual method:
 
 ~~~java
 void customize(ModulithEventMetrics metrics);
 ~~~
 
-Đối tượng `ModulithEventMetrics` cho phép khai báo quy tắc theo **kiểu Java của domain event**. API hỗ trợ hai dạng:
+The `ModulithEventMetrics` object lets you register rules by the **Java type of the domain event**. The API supports two forms:
 
 ~~~java
 <T> ModulithEventMetrics customize(
@@ -83,64 +83,64 @@ void customize(ModulithEventMetrics metrics);
 );
 ~~~
 
-Hai chữ ký trên là **rút gọn để minh họa ý nghĩa API**; khi sử dụng thật, cần các import `java.util.function.*`, `io.micrometer.core.instrument.Counter` tương ứng.
+The two signatures above are **abbreviated to illustrate the API's intent**; in actual usage, include the corresponding imports for `java.util.function.*` and `io.micrometer.core.instrument.Counter`.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Class<T> type` | Chọn đúng kiểu event mà quy tắc tùy biến áp dụng. |
-| `T event` | Object sự kiện cụ thể, cho phép đọc các thuộc tính như `channel`. |
-| `Counter.Builder` | Bộ dựng counter Micrometer; có thể bổ sung `tags(...)`. |
-| `BiConsumer<T, Counter.Builder>` | Điều chỉnh builder mặc định của metric cho event tương ứng. |
-| `Function<T, Counter.Builder>` | Tự cung cấp builder khi cần thay đổi sâu hơn cách tạo counter. |
+| `Class<T> type` | Selects the exact event type to which the customization rule applies. |
+| `T event` | Specific event object, allowing you to read properties such as `channel`. |
+| `Counter.Builder` | Micrometer counter builder; allows adding `tags(...)`. |
+| `BiConsumer<T, Counter.Builder>` | Adjusts the default metric builder for the corresponding event. |
+| `Function<T, Counter.Builder>` | Supplies your own builder when deeper changes to counter creation are needed. |
 
-Trong phần lớn nhu cầu **bổ sung tag**, dạng `BiConsumer` đủ dùng và an toàn hơn vì có thể giữ tên meter và các thiết lập cơ sở do Spring Modulith tạo. Dạng `Function` dành cho nhu cầu thay thế builder và đòi hỏi hiểu rõ naming, tag mặc định, tương thích dashboard và cách triển khai của phiên bản thư viện.
+For most needs involving **adding tags**, the `BiConsumer` form is sufficient and safer because it preserves the meter name and base settings created by Spring Modulith. The `Function` form is meant for replacing the builder and requires a solid understanding of naming, default tags, dashboard compatibility, and the library version's implementation details.
 
-### Callback diễn ra ở đâu?
+### Where Does the Callback Happen?
 
-Sơ đồ sau biểu diễn đường đi logic, không khẳng định mọi phương thức nội bộ được gọi đúng tên như các ô:
+The following diagram illustrates the logical flow and does not claim that every internal method is named identically to these boxes:
 
 ~~~mermaid
 flowchart LR
-    P["ordering phát OrderPlaced"]
+    P["ordering publishes OrderPlaced"]
     O["Spring Modulith observability"]
-    M["Tìm quy tắc cho OrderPlaced"]
-    B["Xây Counter.Builder"]
-    C["Customizer thêm tag channel"]
+    M["Look up rule for OrderPlaced"]
+    B["Build Counter.Builder"]
+    C["Customizer adds channel tag"]
     R["Micrometer MeterRegistry"]
-    E["/actuator/metrics hoặc backend"]
+    E["/actuator/metrics or backend"]
     P --> O --> M --> B --> C --> R --> E
 ~~~
 
-Điều quan trọng: các quy tắc được **đăng ký khi Spring cấu hình bean**, còn phần đọc dữ liệu event để tùy biến counter diễn ra trong quá trình ghi nhận sự kiện. Bạn không cần tự gọi `customize(...)` mỗi khi phát event.
+Importantly, rules are **registered when Spring configures the bean**, while reading event data to customize the counter happens while recording the event. You do not need to call `customize(...)` manually every time an event is published.
 
-## 4. Thiết lập dependency và hạ tầng quan sát
+## 4. Setting Up Dependencies and Observability Infrastructure
 
-### 4.1. Dependency cho Spring Modulith observability
+### 4.1. Dependencies for Spring Modulith Observability
 
-Với Gradle Kotlin DSL và một dự án đã quản lý phiên bản Spring Boot/Spring Modulith tương thích qua BOM hoặc dependency management:
+With Gradle Kotlin DSL and a project managing compatible Spring Boot/Spring Modulith versions via a BOM or dependency management:
 
 ~~~kotlin
 dependencies {
-    // Instrumentation và Actuator của Spring Modulith.
+    // Spring Modulith instrumentation and Actuator support.
     runtimeOnly("org.springframework.modulith:spring-modulith-starter-insight")
 
-    // Cho phép import interface customizer trong source Java.
+    // Allows importing the customizer interface in Java source code.
     implementation("org.springframework.modulith:spring-modulith-observability-api")
 
-    // Chỉ cần nếu muốn xuất metrics cho Prometheus.
+    // Needed only if exporting metrics to Prometheus.
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 }
 ~~~
 
-`spring-modulith-starter-insight` cung cấp khả năng Actuator và observability ở runtime. `spring-modulith-observability-api` cần ở **compile scope** vì ứng dụng trực tiếp dùng `ModulithEventMetricsCustomizer` trong Java source. Khi không dùng Insight Starter, có thể khai báo `spring-modulith-observability-core` ở runtime cùng các dependency hạ tầng phù hợp.
+`spring-modulith-starter-insight` provides Actuator and observability capabilities at runtime. `spring-modulith-observability-api` is needed in **compile scope** because the application directly references `ModulithEventMetricsCustomizer` in Java source code. When not using the Insight Starter, you can declare `spring-modulith-observability-core` at runtime along with the appropriate infrastructure dependencies.
 
-Nếu dùng Maven, ý tưởng tương tự: starter insight ở scope `runtime`, còn `spring-modulith-observability-api` ở compile scope mặc định.
+If using Maven, the idea is similar: the insight starter in `runtime` scope, and `spring-modulith-observability-api` in the default compile scope.
 
-**Lưu ý phiên bản:** API customizer được giới thiệu từ Spring Modulith **1.4**. Hãy dùng phiên bản phù hợp với Spring Boot đang chạy và thống nhất phiên bản của các artifact; không tự ghép tùy tiện artifact 1.x với 2.x. Đối chiếu javadoc đúng dòng phiên bản nếu tên package hoặc cách autoconfigure có thay đổi.
+**Version note:** The customizer API was introduced in Spring Modulith **1.4**. Use a version compatible with your running Spring Boot version and keep artifact versions consistent; do not arbitrarily mix 1.x and 2.x artifacts. Consult the Javadoc for your exact version line in case package names or autoconfiguration have changed.
 
-### 4.2. Kích hoạt Actuator để kiểm tra
+### 4.2. Enabling Actuator for Inspection
 
-Trong môi trường phát triển:
+In a development environment:
 
 ~~~yaml
 management:
@@ -150,19 +150,19 @@ management:
         include: "health,metrics,prometheus,modulith"
 ~~~
 
-- `metrics` dùng để xem danh sách và chi tiết meter qua HTTP.
-- `prometheus` chỉ có ý nghĩa khi Prometheus registry được thêm và endpoint có quyền truy cập.
-- `modulith` công bố cấu trúc application module; nó không trả các giá trị metric.
+- `metrics` is used to inspect the list and details of meters over HTTP.
+- `prometheus` is only meaningful when the Prometheus registry is added and the endpoint is accessible.
+- `modulith` exposes the application module structure; it does not return metric values.
 
-Việc expose endpoint cần đi kèm cấu hình access và bảo mật phù hợp. Ở production, không công khai metrics và thông tin cấu trúc module nếu không có kiểm soát truy cập.
+Exposing endpoints must be paired with proper access and security configuration. In production, do not publicly expose metrics or module structure information without access controls.
 
-### 4.3. Có cần tracing để dùng customizer không?
+### 4.3. Is Tracing Required to Use a Customizer?
 
-**Không nhất thiết.** Micrometer metrics có thể được ghi nhận qua `MeterRegistry` dù chưa cấu hình tracing backend. Trace/span là nguồn thông tin riêng: nó giúp xem một lần xử lý đã đi qua module nào, còn counter giúp xem số lần event được phát. Khi cần distributed tracing, thêm tracing bridge và exporter theo tài liệu Spring Boot tương ứng; việc đó không phải chức năng của `ModulithEventMetricsCustomizer`.
+**Not necessarily.** Micrometer metrics can be recorded via `MeterRegistry` even without configuring a tracing backend. Traces/spans are a separate signal: they show which modules a single execution passed through, whereas counters show how many times events were published. When distributed tracing is needed, add a tracing bridge and exporter according to the Spring Boot documentation; that is not the job of `ModulithEventMetricsCustomizer`.
 
-## 5. Ví dụ hoàn chỉnh: thêm tag `channel` cho `OrderPlaced`
+## 5. Complete Example: Adding a `channel` Tag to `OrderPlaced`
 
-Giả sử ứng dụng có hai module dưới package gốc `com.example.shop`:
+Suppose an application has two modules under the root package `com.example.shop`:
 
 ~~~text
 com.example.shop
@@ -175,9 +175,9 @@ com.example.shop
     └── OrderNotificationListener.java
 ~~~
 
-Trong ví dụ, `ordering` phát event, `notification` sử dụng event qua listener. Ta muốn phân nhóm lượng event theo kênh bán hàng mà **không** tạo time series riêng cho từng mã đơn hàng.
+In this example, `ordering` publishes the event and `notification` consumes it via a listener. We want to group event volume by sales channel **without** creating a separate time series for each order ID.
 
-### 5.1. Tạo kiểu domain event có giá trị phân nhóm hữu hạn
+### 5.1. Creating a Domain Event Type with Bounded Grouping Values
 
 ~~~java
 package com.example.shop.ordering;
@@ -200,9 +200,9 @@ public record OrderPlaced(UUID orderId, SalesChannel channel) {
 }
 ~~~
 
-`orderId` dùng để liên kết nghiệp vụ; `channel` chỉ có ba giá trị hợp lệ. Vì vậy **`channel` phù hợp làm metric tag hơn `orderId`**.
+`orderId` is used for business correlation; `channel` has only three valid values. Therefore, **`channel` is much more suitable as a metric tag than `orderId`**.
 
-### 5.2. Phát sự kiện khi có đơn hàng
+### 5.2. Publishing an Event When an Order Is Placed
 
 ~~~java
 package com.example.shop.ordering;
@@ -224,17 +224,17 @@ public class OrderService {
     public UUID placeOrder(SalesChannel channel) {
         UUID id = UUID.randomUUID();
 
-        // Minh họa điểm phát event. Ứng dụng thật cần lưu đơn hàng
-        // và xác định transaction boundary phù hợp.
+        // Illustrates the event publication point. A real application needs to persist the order
+        // and define appropriate transaction boundaries.
         events.publishEvent(new OrderPlaced(id, channel));
         return id;
     }
 }
 ~~~
 
-Ví dụ này cố ý ngắn để tập trung vào cơ chế metrics. Khi áp dụng vào nghiệp vụ thực tế, cần xử lý giao dịch, tính nhất quán dữ liệu và cách xử lý event phù hợp. **Gọi `publishEvent(...)` không đồng nghĩa listener đã hoàn tất thành công.**
+This example is intentionally brief to focus on the metrics mechanism. In real business logic, you must handle transactions, data consistency, and proper event processing. **Calling `publishEvent(...)` does not mean the listener has completed successfully.**
 
-### 5.3. Đăng ký bean `ModulithEventMetricsCustomizer`
+### 5.3. Registering the `ModulithEventMetricsCustomizer` Bean
 
 ~~~java
 package com.example.shop;
@@ -261,17 +261,17 @@ public class ObservabilityConfiguration {
 }
 ~~~
 
-Đây là mẫu sử dụng dạng `BiConsumer<T, Counter.Builder>` theo API chính thức:
+This pattern uses the `BiConsumer<T, Counter.Builder>` form from the official API:
 
-1. `@Bean` đưa customizer vào Spring `ApplicationContext`.
-2. `metrics.customize(OrderPlaced.class, ...)` chỉ định kiểu event cần tùy biến.
-3. `event.channel()` cung cấp dữ liệu nghiệp vụ từ **event hiện tại**.
-4. `builder.tags("channel", ...)` bổ sung tag vào counter riêng cho event này.
-5. `toLowerCase(Locale.ROOT)` đưa enum thành giá trị thống nhất: `web`, `mobile` hoặc `pos`.
+1. `@Bean` registers the customizer into the Spring `ApplicationContext`.
+2. `metrics.customize(OrderPlaced.class, ...)` specifies the event type to customize.
+3. `event.channel()` provides business data from the **current event**.
+4. `builder.tags("channel", ...)` adds the tag to the individual counter for this event.
+5. `toLowerCase(Locale.ROOT)` normalizes the enum into consistent values: `web`, `mobile`, or `pos`.
 
-Vì sử dụng một enum đóng, số giá trị của `channel` có giới hạn. Một counter được phân theo tag **không tạo một bản ghi time series mới cho từng order ID**.
+Because a closed enum is used, the number of `channel` values is bounded. A counter split by tags **does not create a new time series record for every order ID**.
 
-### 5.4. Listener minh họa
+### 5.4. Illustrative Listener
 
 ~~~java
 package com.example.shop.notification;
@@ -285,47 +285,47 @@ class OrderNotificationListener {
 
     @EventListener
     void on(OrderPlaced event) {
-        // Ví dụ: lập lịch gửi email hoặc gửi tới một gateway khác.
-        // Phần xử lý cụ thể không ảnh hưởng đến định nghĩa tag channel.
+        // Example: schedule sending an email or dispatching to another gateway.
+        // The specific processing logic does not affect how the channel tag is defined.
     }
 }
 ~~~
 
-Listener là minh họa cho mối liên hệ giữa module `notification` và event do `ordering` cung cấp. Customizer gắn tag **lúc metrics ghi nhận event được phát**, không cần truy cập vào implementation của listener. Nếu chuyển listener sang `@ApplicationModuleListener` để xử lý sau commit và bất đồng bộ, cần cấu hình transaction/async/context propagation phù hợp; customizer vẫn không thay thế những cấu hình đó.
+The listener illustrates the relationship between the `notification` module and the event provided by `ordering`. The customizer attaches the tag **when metrics record that the event was published**, without needing access to the listener's implementation. If you switch the listener to `@ApplicationModuleListener` for post-commit asynchronous processing, you still need appropriate transaction/async/context propagation configuration; the customizer does not replace those settings.
 
-## 6. Quan sát counter đã được tùy biến
+## 6. Observing the Customized Counter
 
-### 6.1. Tạo một vài event khác nhau
+### 6.1. Triggering a Few Different Events
 
-Giả sử đã gọi `OrderService.placeOrder(...)` nhiều lần với các kênh:
+Suppose `OrderService.placeOrder(...)` has been called several times with different channels:
 
-| Event | `channel` | Kỳ vọng |
+| Event | `channel` | Expectation |
 | --- | --- | --- |
-| `OrderPlaced(id1, WEB)` | `web` | Counter riêng có tag `channel=web` tăng. |
-| `OrderPlaced(id2, MOBILE)` | `mobile` | Counter riêng có tag `channel=mobile` tăng. |
-| `OrderPlaced(id3, WEB)` | `web` | Cùng nhóm `channel=web` tăng tiếp. |
-| `OrderPlaced(id4, POS)` | `pos` | Counter riêng có tag `channel=pos` tăng. |
+| `OrderPlaced(id1, WEB)` | `web` | Individual counter with tag `channel=web` increments. |
+| `OrderPlaced(id2, MOBILE)` | `mobile` | Individual counter with tag `channel=mobile` increments. |
+| `OrderPlaced(id3, WEB)` | `web` | The same `channel=web` group increments again. |
+| `OrderPlaced(id4, POS)` | `pos` | Individual counter with tag `channel=pos` increments. |
 
-Với một tiến trình mới chạy và không có event khác, nhóm `web` nhận hai lần increment, `mobile` một lần và `pos` một lần. Đây là **dữ liệu minh họa**, không phải số đo có sẵn của hệ thống.
+In a freshly started process with no other events, the `web` group receives two increments, `mobile` receives one, and `pos` receives one. These are **illustrative values**, not pre-existing measurements from the system.
 
-### 6.2. Xem meter qua Actuator
+### 6.2. Inspecting Meters via Actuator
 
 ~~~bash
 curl -s http://localhost:8080/actuator/metrics
 
-# Counter tổng hợp mọi domain event được ghi nhận:
+# Aggregate counter for all recorded domain events:
 curl -s http://localhost:8080/actuator/metrics/module.events.published
 
-# Counter riêng của event OrderPlaced trong module ordering:
+# Individual counter for the OrderPlaced event in the ordering module:
 curl -s http://localhost:8080/actuator/metrics/module.events.published.ordering.OrderPlaced
 
-# Đọc counter riêng có thêm tag channel:
+# Read the individual counter filtered by the added channel tag:
 curl -s "http://localhost:8080/actuator/metrics/module.events.published.ordering.OrderPlaced?tag=channel:web"
 ~~~
 
-URL trên giả định module được nhận diện với identifier `ordering` và event có simple class name `OrderPlaced`. Tên meter thực tế phải được đối chiếu với dữ liệu Spring Modulith đang chạy. Endpoint `/actuator/metrics` chỉ hiện meter đã được đăng ký; nếu chưa phát event, meter có thể chưa xuất hiện.
+The URLs above assume the module is recognized with identifier `ordering` and the event has the simple class name `OrderPlaced`. Actual meter names should be verified against your running Spring Modulith instance. The `/actuator/metrics` endpoint only lists registered meters; if no event has been published yet, the meter may not appear.
 
-Phản hồi `/actuator/metrics/{name}` thường có `name`, các mục `measurements` và `availableTags`. Ví dụ cấu trúc *minh họa*:
+The `/actuator/metrics/{name}` response typically includes `name`, `measurements`, and `availableTags`. Here is an *illustrative* structure:
 
 ~~~json
 {
@@ -345,168 +345,168 @@ Phản hồi `/actuator/metrics/{name}` thường có `name`, các mục `measur
 }
 ~~~
 
-Khi thêm query parameter `tag=channel:web`, response có thể phản ánh giá trị đã lọc thay vì toàn bộ counter. Giá trị thực phụ thuộc những event đã phát và các tag khác hiện diện trong registry.
+When adding the query parameter `tag=channel:web`, the response reflects the filtered value rather than the entire counter. Actual values depend on published events and any other tags present in the registry.
 
-### 6.3. Xuất qua Prometheus
+### 6.3. Exporting via Prometheus
 
-Nếu thêm `micrometer-registry-prometheus` và expose endpoint:
+If `micrometer-registry-prometheus` is added and the endpoint is exposed:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/prometheus
 ~~~
 
-Bạn có thể tìm chuỗi liên quan đến event `OrderPlaced` và tag `channel`. **Không tự lấy tên trong `/actuator/metrics` để giả định tên PromQL tương ứng**: registry và naming convention có thể thay thế dấu chấm, đổi chữ hoa, chuẩn hóa suffix hoặc nhãn. Sau khi kiểm tra tên time series thực tế, có thể tạo biểu đồ rate trong Prometheus/Grafana theo `channel`.
+You can search for lines related to the `OrderPlaced` event and the `channel` tag. **Do not take a name from `/actuator/metrics` and assume the corresponding PromQL name**: the registry and naming convention may replace dots, change casing, or normalize suffixes and labels. After checking the actual time-series name, you can build rate charts in Prometheus/Grafana grouped by `channel`.
 
-Một dashboard tốt nên cho thấy **tốc độ phát event theo kênh** trong các khoảng thời gian, thay vì dùng tổng counter tích lũy như tốc độ xử lý. Khi pod restart, counter có thể bắt đầu lại; Prometheus sử dụng các hàm như `rate()` hoặc `increase()` để phân tích counter theo cửa sổ thời gian.
+A good dashboard should show the **event publication rate by channel** over time intervals rather than treating the cumulative counter total as a processing rate. When a pod restarts, counters can reset; Prometheus uses functions such as `rate()` or `increase()` to analyze counters over a time window.
 
-## 7. Thiết kế tag: cardinality là yếu tố quyết định
+## 7. Tag Design: Cardinality Is the Deciding Factor
 
-Micrometer gắn tag vào meter để phân nhóm. Số tổ hợp giá trị tag càng lớn thì số time series cần lưu trữ càng nhiều, làm tăng bộ nhớ, lưu lượng scrape, lưu trữ và độ phức tạp truy vấn.
+Micrometer attaches tags to meters for grouping. The larger the number of tag-value combinations, the more time series must be stored, increasing memory usage, scrape traffic, storage footprint, and query complexity.
 
-### 7.1. Chọn nhãn nào?
+### 7.1. Which Labels Should You Choose?
 
-| Dữ liệu trong event | Nên dùng làm metric tag? | Lý do |
+| Data in Event | Use as Metric Tag? | Reason |
 | --- | --- | --- |
-| `channel=web/mobile/pos` | **Có** | Tập giá trị nhỏ, ổn định, hữu ích cho dashboard. |
-| `paymentMethod=card/bank_transfer/cash` | **Có thể** | Tập giá trị hữu hạn nếu được chuẩn hóa. |
-| `priority=normal/urgent` | **Có** | Dễ so sánh các nhóm nghiệp vụ. |
-| `orderId=UUID` | **Không** | Gần như mỗi event một giá trị khác, gây high cardinality. |
-| `customerId` | **Không** | Nhiều giá trị, có thể là dữ liệu nhạy cảm. |
-| `email` hoặc `phone` | **Không** | Dữ liệu cá nhân và cardinality cao. |
-| `errorMessage` tự do | **Không** | Có thể chứa thông tin riêng và vô số giá trị. |
-| `rawUrl` có ID trong path | **Không** | Mỗi request có thể tạo nhãn khác nhau. |
+| `channel=web/mobile/pos` | **Yes** | Small, stable value set; useful for dashboards. |
+| `paymentMethod=card/bank_transfer/cash` | **Maybe** | Bounded value set if normalized. |
+| `priority=normal/urgent` | **Yes** | Easy to compare business groups. |
+| `orderId=UUID` | **No** | Nearly every event has a unique value, causing high cardinality. |
+| `customerId` | **No** | Too many values, and may be sensitive data. |
+| `email` or `phone` | **No** | Personal data and high cardinality. |
+| Free-form `errorMessage` | **No** | May contain private info and unbounded values. |
+| `rawUrl` with ID in path | **No** | Each request can generate a different label. |
 
-Ví dụ **không nên làm**:
+Example of **what not to do**:
 
 ~~~java
-// Tránh: tạo tag giá trị duy nhất gần như cho mỗi đơn hàng.
+// Avoid: creates a nearly unique tag value for every order.
 metrics.customize(OrderPlaced.class, (event, builder) ->
     builder.tags("orderId", event.orderId().toString())
 );
 ~~~
 
-Thay bằng tag `channel` hoặc một nhóm phân loại hữu hạn. Nếu cần truy vết một `orderId` cụ thể, hãy dùng **structured logs**, span attributes theo chính sách dữ liệu hoặc dữ liệu nghiệp vụ; không đưa ID duy nhất vào metric labels.
+Use the `channel` tag or a bounded classification group instead. If you need to trace a specific `orderId`, use **structured logs**, span attributes governed by your data policy, or business records; do not put unique IDs into metric labels.
 
-### 7.2. Số lượng tổ hợp tag
+### 7.2. Number of Tag Combinations
 
-Giả sử counter riêng có thêm hai tag:
+Suppose the individual counter adds two tags:
 
-- `channel` gồm 3 giá trị.
-- `priority` gồm 2 giá trị.
+- `channel` with 3 values.
+- `priority` with 2 values.
 
-Nếu mọi tổ hợp đều phát sinh, cùng một meter có thể tạo tới **3 × 2 = 6** series riêng, chưa kể những chiều phân tách khác mà hệ thống metrics áp dụng như instance, environment hoặc region. Nếu thay `priority` bằng một `orderId` có 100.000 giá trị, số series có thể tăng rất mạnh.
+If every combination occurs, the same meter can create up to **3 × 2 = 6** separate series, not counting other dimensions applied by your metrics system such as instance, environment, or region. If you replace `priority` with an `orderId` that has 100,000 values, the number of series can explode dramatically.
 
-Thực hành tốt là:
+Good practices are:
 
-1. Xác định câu hỏi vận hành trước khi thêm tag.
-2. Chỉ dùng tập giá trị nhỏ và được chuẩn hóa bằng enum hoặc bảng phân nhóm.
-3. Giữ cùng tên tag và cùng miền giá trị trên các bản triển khai.
-4. Không đưa dữ liệu cá nhân hoặc payload thô vào metric.
-5. Kiểm tra số lượng series thực tế sau khi thêm tag và điều chỉnh dashboard/alert tương ứng.
+1. Define the operational question before adding a tag.
+2. Only use small value sets normalized via enums or lookup tables.
+3. Keep the same tag names and value domains across deployments.
+4. Do not include personal data or raw payloads in metrics.
+5. Check the actual number of series after adding tags and adjust dashboards/alerts accordingly.
 
-### 7.3. Không tạo tên metric động theo từng event instance
+### 7.3. Do Not Create Dynamic Metric Names per Event Instance
 
-`module.events.published.$moduleIdentifier.$simpleEventTypeName` dùng định danh module và **kiểu event**, không dùng `orderId` làm một phần tên metric. Customizer nên duy trì sự phân biệt đó: tên meter ổn định, còn các chiều nghiệp vụ hợp lý biểu diễn bằng tag hữu hạn.
+`module.events.published.$moduleIdentifier.$simpleEventTypeName` uses the module identifier and **event type**, not `orderId` as part of the metric name. A customizer should preserve that distinction: keep meter names stable and express reasonable business dimensions with bounded tags.
 
-## 8. Customizer này khác gì các cơ chế mở rộng khác?
+## 8. How Does This Customizer Differ from Other Extension Mechanisms?
 
-| Cơ chế | Phạm vi chính | Khi nào dùng? |
+| Mechanism | Primary Scope | When to Use? |
 | --- | --- | --- |
-| `ModulithEventMetricsCustomizer` | Cách tạo counter riêng cho một kiểu domain event, đặc biệt là tag nghiệp vụ. | Muốn phân nhóm số lần phát `OrderPlaced` theo `channel`. |
-| `ModulithObservationConvention` | Convention của Micrometer Observation đối với module entry, chẳng hạn tên/tag cho observation. | Muốn điều chỉnh convention của module-entry observation/span. |
-| Micrometer `MeterFilter` | Chính sách áp dụng rộng trên registry, như lọc hoặc đổi ID meter. | Muốn giới hạn, chặn hoặc chuẩn hóa metrics trên nhiều thành phần. |
-| `ApplicationModules.verify()` | Kiểm tra quy tắc phụ thuộc và ranh giới module từ mã nguồn. | Muốn phát hiện module phụ thuộc trái phép hoặc phụ thuộc vòng. |
-| `/actuator/modulith` | Công bố cấu trúc module ở runtime. | Muốn xem module graph đang được nhận diện. |
-| Event Publication Registry | Theo dõi publication và trạng thái hoàn tất của các transactional listener. | Muốn quản lý việc xử lý event, phát lại publication chưa hoàn tất. |
-| Traces và context propagation | Quan sát các chặng thực thi và liên kết trace qua thread/process. | Muốn điều tra một request hoặc listener bất đồng bộ cụ thể. |
+| `ModulithEventMetricsCustomizer` | How the individual counter for a domain event type is built, especially business tags. | You want to group `OrderPlaced` publication counts by `channel`. |
+| `ModulithObservationConvention` | Micrometer Observation conventions for module entry, such as observation/span names and tags. | You want to adjust module-entry observation/span conventions. |
+| Micrometer `MeterFilter` | Broad policies applied across the registry, such as filtering or renaming meter IDs. | You want to limit, deny, or normalize metrics across many components. |
+| `ApplicationModules.verify()` | Verifies dependency rules and module boundaries from source code. | You want to detect illegal module dependencies or cyclic dependencies. |
+| `/actuator/modulith` | Exposes module structure at runtime. | You want to inspect the recognized module graph. |
+| Event Publication Registry | Tracks publication and completion status of transactional listeners. | You want to manage event processing and republish incomplete publications. |
+| Traces and context propagation | Observes execution steps and links traces across threads/processes. | You want to investigate a specific request or asynchronous listener. |
 
-Ví dụ tình huống: dashboard thấy `OrderPlaced(channel=web)` tăng bất thường. Customizer giúp **nhìn thấy sự thay đổi theo kênh**. Để biết có bao nhiêu email thực sự gửi thành công, cần metric nghiệp vụ từ listener hoặc trạng thái xử lý event. Để biết vì sao listener chậm, dùng traces và logs; để biết tương tác có vi phạm ranh giới module, dùng graph và kiểm chứng tĩnh.
+Example scenario: a dashboard shows an unusual spike in `OrderPlaced(channel=web)`. The customizer helps you **spot the change by channel**. To know how many emails were actually sent successfully, you need business metrics from the listener or event processing status. To understand why the listener is slow, use traces and logs; to check whether interactions violate module boundaries, use the module graph and static verification.
 
-## 9. Những lỗi thường gặp và cách xử lý
+## 9. Common Issues and How to Resolve Them
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| Không import được `ModulithEventMetricsCustomizer` | Thiếu `spring-modulith-observability-api` ở compile scope hoặc dùng phiên bản quá cũ. | Kiểm tra artifact/API và BOM Spring Modulith tương thích. |
-| Ứng dụng chạy nhưng không có event metric | Thiếu observability runtime, chưa phát domain event phù hợp hoặc module chưa được nhận diện đúng. | Kiểm tra Insight Starter/core, nguồn event, log và `/actuator/metrics`. |
-| Có counter mặc định nhưng không thấy `channel` | Bean customizer không được scan/đăng ký, event type đăng ký khác type thực tế, hoặc chưa phát event mới. | Kiểm tra `@Configuration`, `@Bean`, `OrderPlaced.class` và lần phát thử. |
-| Tag chỉ xuất hiện ở counter riêng, không có ở `module.events.published` | Customizer được thiết kế để làm giàu **individual event counter**. | Truy vấn đúng meter riêng; không nhầm counter tổng hợp. |
-| Counter chỉ có một giá trị `channel` | Lưu lượng thử chỉ phát từ một kênh hoặc các giá trị đã bị chuẩn hóa về một nhóm. | Phát event của nhiều kênh và xem `availableTags`. |
-| Số series tăng quá mạnh | Tag `orderId`, `customerId` hoặc payload tùy ý có cardinality cao. | Loại bỏ tag không giới hạn; dùng enum/nhóm cố định; kiểm tra metrics backend. |
-| `/actuator/metrics` trả 404 | Endpoint chưa expose, bị hạn chế access hoặc sai URL/port. | Xem cấu hình management và Spring Security. |
-| `/actuator/prometheus` không thấy counter | Thiếu registry, endpoint chưa expose hoặc chưa phát event. | Kiểm tra dependency, endpoint và tên meter sau chuyển đổi. |
-| Counter tăng nhưng listener lỗi | Metric đếm lần **phát** event chứ không phải số lần listener thành công. | Xem logs/traces và trạng thái Event Publication Registry nếu được dùng. |
-| Một deployment có tag khác deployment khác | Thay tên/giá trị tag hoặc config khác nhau giữa phiên bản. | Chuẩn hóa tag và kiểm tra quy ước trong CI/review. |
+| Cannot import `ModulithEventMetricsCustomizer` | Missing `spring-modulith-observability-api` in compile scope, or version is too old. | Check artifacts/API and compatible Spring Modulith BOM. |
+| App runs but no event metrics appear | Missing observability runtime, no matching domain event published, or module not properly recognized. | Check Insight Starter/core, event source, logs, and `/actuator/metrics`. |
+| Default counter exists, but `channel` is missing | Customizer bean not scanned/registered, registered event type differs from actual type, or no new event published yet. | Check `@Configuration`, `@Bean`, `OrderPlaced.class`, and test publication. |
+| Tag only appears on individual counter, not `module.events.published` | Customizer is designed to enrich the **individual event counter**. | Query the individual meter; do not confuse it with the aggregate counter. |
+| Counter has only one `channel` value | Test traffic only came from one channel, or values were normalized into a single group. | Publish events from multiple channels and inspect `availableTags`. |
+| Series count explodes | High-cardinality tags like `orderId`, `customerId`, or arbitrary payloads. | Remove unbounded tags; use enums/fixed groups; check metrics backend. |
+| `/actuator/metrics` returns 404 | Endpoint not exposed, access restricted, or wrong URL/port. | Review management config and Spring Security. |
+| Counter missing in `/actuator/prometheus` | Missing registry, endpoint not exposed, or no event published yet. | Check dependencies, endpoints, and converted meter names. |
+| Counter increments while listener fails | Metric counts event **publications**, not successful listener completions. | Check logs/traces and Event Publication Registry status if used. |
+| One deployment has different tags than another | Tag names/values changed or config differs between versions. | Standardize tags and enforce conventions in CI/reviews. |
 
-### Quy trình chẩn đoán ngắn
+### Short Diagnostic Workflow
 
-Khi không thấy custom tag, kiểm tra theo thứ tự:
+When custom tags do not appear, check in order:
 
-1. Xác nhận domain event thực sự được phát từ module mà Spring Modulith nhận diện.
-2. Xác nhận `spring-modulith-starter-insight` hoặc `spring-modulith-observability-core` đang ở runtime classpath.
-3. Xác nhận `spring-modulith-observability-api` có ở compile classpath và bean `ModulithEventMetricsCustomizer` đã được scan.
-4. Xác nhận class được dùng trong `metrics.customize(OrderPlaced.class, ...)` đúng kiểu sự kiện xuất hiện trong runtime.
-5. Phát một event mới rồi truy vấn **counter riêng**, xem `availableTags` và lọc bằng `tag=channel:web`.
-6. Nếu dữ liệu trong `/actuator/metrics` đúng nhưng dashboard vẫn thiếu, kiểm tra registry, exporter, scrape và cách hệ thống đổi tên metric/nhãn.
+1. Confirm the domain event is actually published from a module recognized by Spring Modulith.
+2. Confirm `spring-modulith-starter-insight` or `spring-modulith-observability-core` is on the runtime classpath.
+3. Confirm `spring-modulith-observability-api` is on the compile classpath and the `ModulithEventMetricsCustomizer` bean has been scanned.
+4. Confirm the class passed to `metrics.customize(OrderPlaced.class, ...)` matches the exact runtime event class.
+5. Publish a new event, then query the **individual counter**, inspect `availableTags`, and filter with `tag=channel:web`.
+6. If `/actuator/metrics` is correct but dashboards still lack data, inspect the registry, exporter, scrape job, and metric/label renaming rules.
 
-Không sửa đồng loạt tên metric, tracing configuration và sự kiện khi chưa xác định lỗi nằm ở bước nào.
+Do not change metric names, tracing configuration, and events all at once before identifying which step is failing.
 
-## 10. Kiểm chứng bằng một trường hợp thực hành
+## 10. Verification with a Hands-on Scenario
 
-Giả sử ứng dụng mẫu chạy tại `localhost:8080`, thêm cấu hình và class ở mục 4–5. Thực hiện các thao tác:
+Suppose the sample application runs at `localhost:8080` with the configuration and classes from Sections 4–5 added. Perform these steps:
 
-1. Khởi động ứng dụng và kiểm tra bean customizer đã được tạo (qua log cấu hình hoặc debugger trong môi trường phát triển).
-2. Gọi `placeOrder(WEB)` hai lần và `placeOrder(MOBILE)` một lần; đảm bảo event được phát.
-3. Truy vấn `/actuator/metrics/module.events.published.ordering.OrderPlaced` và xác nhận có tag `channel`.
-4. Truy vấn với `tag=channel:web` và `tag=channel:mobile` để quan sát hai nhóm riêng.
-5. Thử thay tag bằng `orderId` trong một nhánh thử nghiệm giới hạn, đánh giá vì sao số meter/series sẽ tăng theo số event; sau đó khôi phục tag `channel`.
-6. Đối chiếu với counter tổng hợp `module.events.published`. Giải thích vì sao thông tin module/event type là mặc định, còn `channel` được bổ sung ở counter riêng.
+1. Start the application and verify the customizer bean was created (via configuration logs or a debugger in development).
+2. Call `placeOrder(WEB)` twice and `placeOrder(MOBILE)` once; ensure the events are published.
+3. Query `/actuator/metrics/module.events.published.ordering.OrderPlaced` and confirm the `channel` tag is present.
+4. Query with `tag=channel:web` and `tag=channel:mobile` to observe the two separate groups.
+5. Temporarily try replacing the tag with `orderId` in an isolated test branch to evaluate why the number of meters/series grows with event count; then restore the `channel` tag.
+6. Compare with the aggregate counter `module.events.published`. Explain why module/event type info is default there, whereas `channel` is added on the individual counter.
 
-### Bảng kết quả kỳ vọng
+### Expected Results Table
 
-| Kiểm tra | Kỳ vọng trong ví dụ |
+| Check | Expected in Example |
 | --- | --- |
-| Bean customizer có mặt | `ModulithEventMetricsCustomizer` được Spring nhận diện. |
-| Event `OrderPlaced` được phát | Meter riêng của event xuất hiện sau khi ghi nhận. |
-| `availableTags` có `channel` | Các giá trị `web`, `mobile` xuất hiện khi cả hai loại event đã phát. |
-| Lọc `channel=web` | Counter của nhóm web phản ánh những lần phát web trong lần chạy đang xét. |
-| Lọc `channel=mobile` | Counter của nhóm mobile được tách riêng. |
-| Listener có lỗi | Counter phát event vẫn có thể tăng; cần kiểm tra listener bằng nguồn tín hiệu khác. |
+| Customizer bean present | `ModulithEventMetricsCustomizer` is recognized by Spring. |
+| `OrderPlaced` event published | The event's individual meter appears after recording. |
+| `availableTags` includes `channel` | Values `web`, `mobile` appear once both event types have been published. |
+| Filter `channel=web` | The web group counter reflects web publications in the current run. |
+| Filter `channel=mobile` | The mobile group counter is tracked separately. |
+| Listener throws an error | The event publication counter may still increment; inspect the listener using other signals. |
 
-Kết quả thực tế còn phụ thuộc những event khác đã phát, thời điểm ứng dụng khởi động, cách registry ghi nhận counter và cấu hình monitoring. Không nên yêu cầu tổng counter luôn bằng một giá trị tuyệt đối nếu môi trường thử nghiệm không được cách ly.
+Actual results also depend on other published events, when the application started, how the registry records counters, and monitoring configuration. Do not require the counter total to equal an exact absolute number if the test environment is not isolated.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** `ModulithEventMetricsCustomizer` là gì?
+**Question 1.** What is `ModulithEventMetricsCustomizer`?
 
-**Trả lời:** Interface để đăng ký cách tùy biến counter cho từng loại application/domain event được Spring Modulith ghi nhận, thường dùng bổ sung tag nghiệp vụ dựa trên nội dung event.
+**Answer:** An interface for registering how counters are customized for each application/domain event type recorded by Spring Modulith, commonly used to add business tags based on event content.
 
-**Câu 2.** Vì sao ví dụ sử dụng `OrderPlaced.class` khi gọi `metrics.customize(...)`?
+**Question 2.** Why does the example pass `OrderPlaced.class` to `metrics.customize(...)`?
 
-**Trả lời:** API ánh xạ quy tắc tùy biến theo **kiểu event cụ thể**. Dữ liệu của event cùng kiểu sẽ được đưa vào callback để điều chỉnh `Counter.Builder`.
+**Answer:** The API maps customization rules by **specific event type**. Data from events of that type is passed into the callback to adjust the `Counter.Builder`.
 
-**Câu 3.** Tại sao `channel` phù hợp làm tag, còn `orderId` không phù hợp?
+**Question 3.** Why is `channel` suitable as a tag while `orderId` is not?
 
-**Trả lời:** `channel` có tập giá trị hữu hạn và hữu ích cho dashboard; `orderId` gần như duy nhất ở từng event, gây high cardinality và chi phí lưu trữ cao.
+**Answer:** `channel` has a bounded set of values and is useful for dashboards; `orderId` is nearly unique per event, causing high cardinality and high storage cost.
 
-**Câu 4.** Customizer có làm `/actuator/modulith` hiển thị một module mới không?
+**Question 4.** Does a customizer make `/actuator/modulith` display a new module?
 
-**Trả lời:** Không. Endpoint `modulith` phản ánh cấu trúc module; customizer chỉ điều chỉnh counter event.
+**Answer:** No. The `modulith` endpoint reflects module structure; the customizer only adjusts event counters.
 
-**Câu 5.** Counter `OrderPlaced` tăng có chứng minh listener đã gửi email thành công?
+**Question 5.** Does an increment in the `OrderPlaced` counter prove that the listener sent the email successfully?
 
-**Trả lời:** Không. Counter đo lần phát event được ghi nhận. Cần metric/log/trace kết quả xử lý hoặc Event Publication Registry để đánh giá listener.
+**Answer:** No. The counter measures recorded event publications. You need processing outcome metrics/logs/traces or the Event Publication Registry to evaluate the listener.
 
-**Câu 6.** Muốn điều chỉnh convention của module-entry spans thay vì counter sự kiện nên tìm API nào?
+**Question 6.** Which API should you look up if you want to adjust conventions for module-entry spans rather than event counters?
 
-**Trả lời:** `ModulithObservationConvention` và hạ tầng observation/tracing tương ứng, không phải `ModulithEventMetricsCustomizer`.
+**Answer:** `ModulithObservationConvention` and the corresponding observation/tracing infrastructure, not `ModulithEventMetricsCustomizer`.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html): mô tả hai nhóm event metrics, tag mặc định và bean `ModulithEventMetricsCustomizer`.
-- [Spring Modulith — `ModulithEventMetricsCustomizer` Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html): interface và phương thức `customize(ModulithEventMetrics)`.
-- [Spring Modulith — `ModulithEventMetrics` Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html): hai overload của `customize(Class<T>, ...)`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application events và cách xử lý event trong kiến trúc module.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `MeterRegistry`, Actuator metrics và cách đọc các meter.
-- [Micrometer — Concepts: Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): ý nghĩa counter, rate và cách dùng tags.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html): describes the two event metric groups, default tags, and the `ModulithEventMetricsCustomizer` bean.
+- [Spring Modulith — `ModulithEventMetricsCustomizer` Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html): interface and `customize(ModulithEventMetrics)` method.
+- [Spring Modulith — `ModulithEventMetrics` Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html): the two overloads of `customize(Class<T>, ...)`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application events and event handling in a modular architecture.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `MeterRegistry`, Actuator metrics, and how to read meters.
+- [Micrometer — Concepts: Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counter semantics, rates, and tag usage.
 
-**Ghi nhớ:** `ModulithEventMetricsCustomizer` là điểm mở rộng để **làm giàu counter của từng kiểu domain event** bằng các thuộc tính nghiệp vụ có số giá trị nhỏ và ổn định. Hãy dùng nó để biết event nào được phát từ đâu và theo nhóm nào, sau đó kết hợp module graph, logs, traces và trạng thái xử lý event để đánh giá kiến trúc cùng hành vi ứng dụng khi chạy.
+**Takeaway:** `ModulithEventMetricsCustomizer` is an extension point for **enriching the counter of each domain event type** with business attributes that have a small, stable set of values. Use it to see which events are published from where and by which group, then combine it with the module graph, logs, traces, and event processing status to evaluate both architecture and runtime behavior.

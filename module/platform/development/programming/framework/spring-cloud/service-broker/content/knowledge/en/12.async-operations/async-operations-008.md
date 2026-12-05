@@ -1,58 +1,58 @@
-# Phân biệt Mono bất đồng bộ trong ứng dụng với bất đồng bộ của OSB API
+# Distinguishing Application-Level Reactive Mono from OSB API Asynchrony
 
-Trong Spring Cloud Open Service Broker, các handler thường sử dụng Reactor Mono để biểu diễn kết quả xử lý theo kiểu reactive. Mono cho phép ứng dụng thực hiện I/O không chặn và trả về một kết quả sẽ có sẵn khi tác vụ hoàn tất. Tuy nhiên, việc một handler trả về Mono không có nghĩa platform đã nhận được phản hồi bất đồng bộ theo Open Service Broker API (OSB API).
+In Spring Cloud Open Service Broker, handlers commonly use Reactor Mono to represent processing results reactively. Mono lets an application perform non-blocking I/O and return a result that becomes available when the task completes. However, a handler returning Mono does not mean the platform received an asynchronous response under the Open Service Broker API (OSB API).
 
-Đây là hai lớp khác nhau:
+These are two distinct layers:
 
-- **Bất đồng bộ ở cấp ứng dụng:** Mono mô tả cách một tác vụ trong ứng dụng Spring tạo ra một kết quả hoặc hoàn tất mà không nhất thiết chặn thread đang xử lý.
-- **Bất đồng bộ ở cấp giao thức OSB:** Broker trả lời platform rằng thao tác vòng đời chưa hoàn tất, cung cấp mã operation và cho phép platform truy vấn trạng thái qua endpoint last_operation.
+- **Application-level asynchrony:** Mono describes how a piece of code in a Spring application produces a result or completes without necessarily blocking the handling thread.
+- **OSB protocol-level asynchrony:** The broker tells the platform that a lifecycle operation has not finished yet, provides an operation code, and lets the platform query status via the last_operation endpoint.
 
-Một Mono có thể hoàn tất sau vài mili giây hoặc vài phút. Nếu broker chỉ gửi HTTP response sau khi Mono phát ra kết quả cuối cùng, platform vẫn đang chờ request đó. Để dùng cơ chế bất đồng bộ của OSB API, broker phải trả phản hồi chấp nhận thao tác khi công việc còn đang chạy, lưu trạng thái bền vững và cho platform một cách theo dõi tiến trình.
+A Mono can complete after a few milliseconds or several minutes. If the broker only sends the HTTP response after the Mono emits its final result, the platform is still waiting on that request. To use the OSB API's asynchronous mechanism, the broker must return an acceptance response while work is still running, persist durable state, and give the platform a way to track progress.
 
-Bài học này giải thích ngữ nghĩa của Mono, cơ chế reactive trong Spring, hợp đồng asynchronous operation của OSB API, cách kết hợp hai lớp trong service broker, cùng các lỗi thường gặp khi triển khai provision, update và deprovision kéo dài.
+This lesson explains Mono semantics, reactive mechanics in Spring, the OSB API asynchronous operation contract, how to combine both layers in a service broker, and common pitfalls when implementing long-running provision, update, and deprovision flows.
 
-## 1. Hai lớp bất đồng bộ giải quyết hai vấn đề khác nhau
+## 1. Two layers of asynchrony solving two different problems
 
-Giả sử platform yêu cầu tạo một PostgreSQL database. Việc tạo database có thể mất 90 giây. Trong khi đó, broker được viết bằng Spring WebFlux và handler có chữ ký trả về Mono.
+Suppose the platform requests creating a PostgreSQL database. Creating the database may take 90 seconds. Meanwhile, the broker is built with Spring WebFlux and the handler has a signature returning Mono.
 
-Có hai cách xử lý:
+There are two ways to handle this:
 
-**Cách A — Mono chờ tới khi provider tạo xong tài nguyên**
+**Approach A — Mono waits until the provider finishes creating the resource**
 
-Handler gọi API provider bằng WebClient. Request HTTP tới provider không chặn thread, nhưng Mono chỉ phát ra response khi database đã sẵn sàng. Trong suốt thời gian đó, request OSB ban đầu vẫn chưa có response cuối cùng. Đây là reactive I/O ở cấp ứng dụng; chưa phải asynchronous operation ở cấp OSB.
+The handler calls the provider API using WebClient. The HTTP request to the provider does not block a thread, yet the Mono only emits the response once the database is ready. Throughout that entire duration, the initial OSB request still has no final response. This is application-level reactive I/O; it is not yet an OSB-level asynchronous operation.
 
-**Cách B — Broker chấp nhận thao tác rồi xử lý nền**
+**Approach B — Broker accepts the operation and processes in the background**
 
-Handler ghi nhận yêu cầu, lưu operation ở trạng thái đang chạy, gửi công việc vào queue hoặc transactional outbox rồi trả HTTP 202 Accepted. Platform nhận mã operation và có thể gọi last_operation để hỏi trạng thái. Worker xử lý việc tạo database độc lập với request HTTP ban đầu.
+The handler records the request, saves the operation in a running state, dispatches the job to a queue or transactional outbox, and returns HTTP 202 Accepted. The platform receives an operation code and can call last_operation to check status. A worker executes database creation independently of the initial HTTP request.
 
-Cách B sử dụng cả hai lớp: Mono giúp handler thực hiện việc ghi trạng thái và phát lệnh nhanh theo kiểu reactive; OSB API định nghĩa cách platform theo dõi công việc dài.
+Approach B uses both layers: Mono helps the handler save state and dispatch commands quickly in a reactive style; the OSB API defines how the platform tracks the long-running work.
 
 ~~~mermaid
 flowchart TD
-    A[Platform gửi provision request] --> B[OSB HTTP handler]
+    A[Platform sends provision request] --> B[OSB HTTP handler]
     B --> C[Mono reactive pipeline]
-    C --> D{Provider đã hoàn tất ngay?}
-    D -->|Có| E[Trả kết quả hoàn tất]
-    D -->|Chưa, nhưng client cho phép async| F[Lưu operation và enqueue job]
-    F --> G[Trả HTTP 202 Accepted]
-    G --> H[Platform gọi last_operation]
+    C --> D{Did provider complete immediately?}
+    D -->|Yes| E[Return completed result]
+    D -->|No, and client allows async| F[Save operation and enqueue job]
+    F --> G[Return HTTP 202 Accepted]
+    G --> H[Platform calls last_operation]
     F --> I[Background worker]
     I --> J[Provider API]
-    J --> K[Cập nhật trạng thái operation]
+    J --> K[Update operation state]
     K --> H
 ~~~
 
-Điểm cần nhớ: Mono mô tả cách một đoạn code tạo ra kết quả; OSB asynchronous operation mô tả một quy trình nhiều bước có trạng thái được platform quan sát qua giao thức.
+Key takeaway: Mono describes how a piece of code produces a value; an OSB asynchronous operation describes a multi-step stateful workflow observed by the platform over the protocol.
 
-## 2. Mono là gì trong Reactor?
+## 2. What is Mono in Reactor?
 
-Mono là một kiểu Publisher trong Project Reactor, biểu diễn một luồng có thể phát ra tối đa một phần tử rồi kết thúc. Một Mono có thể:
+Mono is a Publisher type in Project Reactor representing a stream that can emit at most one element and then complete. A Mono can:
 
-- Phát ra một giá trị và hoàn tất.
-- Hoàn tất mà không phát ra giá trị, thường dùng cho thao tác không cần kết quả.
-- Phát ra lỗi.
+- Emit one value and complete.
+- Complete without emitting a value, often used for operations requiring no return payload.
+- Emit an error.
 
-Ví dụ:
+Examples:
 
 ~~~java
 Mono<String> completed = Mono.just("database-ready");
@@ -63,30 +63,30 @@ Mono<String> failed =
         Mono.error(new IllegalStateException("provider unavailable"));
 ~~~
 
-Mono thường được dùng trong Spring WebFlux và các API reactive của Spring Cloud Open Service Broker. Handler có thể trả Mono chứa response, Mono chứa model nghiệp vụ hoặc Mono<Void> khi chỉ cần biểu diễn việc hoàn tất.
+Mono is commonly used in Spring WebFlux and Spring Cloud Open Service Broker reactive APIs. Handlers may return a Mono wrapping a response, a Mono wrapping a domain model, or Mono<Void> when only completion needs to be signaled.
 
-Mono không phải một thread và cũng không mặc định tạo thread mới. Nó là một mô tả cho quá trình phát tín hiệu. Việc chạy trên thread nào phụ thuộc nguồn dữ liệu, scheduler và cách pipeline được subscribe.
+Mono is not a thread and does not create a new thread by default. It is a description of a signal-emitting pipeline. Which thread executes it depends on the data source, schedulers, and how the pipeline is subscribed to.
 
-### 2.1. Mono thường là lazy
+### 2.1. Mono is typically lazy
 
-Nhiều operator của Reactor tạo pipeline mà chưa thực thi công việc ngay. Công việc bắt đầu khi có subscriber. Trong ứng dụng WebFlux, framework web thường đảm nhiệm việc subscribe publisher để lấy response và ghi dữ liệu ra HTTP.
+Many Reactor operators build a pipeline without executing work immediately. Work starts when a subscriber subscribes. In a WebFlux application, the web framework typically subscribes to the publisher to obtain the response and write data to HTTP.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<String> result = Mono.fromSupplier(() -> {
-    System.out.println("Đang tạo giá trị");
+    System.out.println("Generating value");
     return "ready";
 });
 ~~~
 
-Khai báo biến result chưa nhất thiết chạy supplier. Khi pipeline được subscribe, supplier mới được gọi.
+Declaring the result variable does not necessarily run the supplier yet. Once the pipeline is subscribed to, the supplier gets invoked.
 
-Điều này quan trọng khi thiết kế handler: hãy trả publisher cho framework để framework quản lý vòng đời request. Không tự gọi subscribe bên trong handler để khởi chạy công việc rồi trả response rỗng, vì như vậy framework không còn quản lý đúng lỗi, cancellation và tín hiệu hoàn tất của công việc đó.
+This matters when designing handlers: return the publisher to the framework so the framework manages the request lifecycle. Do not manually call subscribe inside a handler to kick off work and return an empty response, because then the framework can no longer properly manage errors, cancellation, and completion signals for that work.
 
-### 2.2. Mono có thể biểu diễn I/O không chặn
+### 2.2. Mono can represent non-blocking I/O
 
-Với WebClient, broker có thể gọi provider API mà không giữ một thread chờ response:
+With WebClient, a broker can call a provider API without holding a thread waiting for the response:
 
 ~~~java
 Mono<ProviderResource> createDatabase(
@@ -100,15 +100,15 @@ Mono<ProviderResource> createDatabase(
 }
 ~~~
 
-Mono ở đây hoàn tất khi provider trả response và body được giải mã. Nếu provider trả về một operation ID ngay sau khi tiếp nhận công việc, Mono có thể hoàn tất nhanh với operation ID đó dù database vẫn đang được tạo ở phía provider.
+The Mono here completes when the provider returns a response and the body is decoded. If the provider returns an operation ID immediately upon accepting the job, the Mono can complete fast with that operation ID even though the database is still being created on the provider side.
 
-Nếu provider chỉ trả response khi database sẵn sàng, Mono sẽ hoàn tất muộn hơn. Cả hai trường hợp đều có thể dùng reactive I/O; chỉ trường hợp broker trả response OSB 202 trước khi database sẵn sàng mới thể hiện asynchronous operation ở cấp giao thức.
+If the provider only responds once the database is ready, the Mono completes later. Both cases can use reactive I/O; only the case where the broker returns an OSB 202 response before the database is ready represents protocol-level asynchronous operation handling.
 
-## 3. Mono hoàn tất không đồng nghĩa OSB operation hoàn tất
+## 3. Mono completing does not mean the OSB operation completed
 
-Một handler có thể trả Mono của response OSB. Khi Mono phát ra response, framework có dữ liệu để hoàn tất HTTP request. Thời điểm đó mới quyết định platform nhận được response gì.
+A handler can return a Mono of an OSB response. When the Mono emits the response, the framework has the data to finish the HTTP request. That moment determines what response the platform receives.
 
-Ví dụ, pipeline sau đợi provider tạo xong database:
+For example, the following pipeline waits for the provider to finish creating the database:
 
 ~~~java
 Mono<ProvisionResult> provision(ProvisionCommand command) {
@@ -118,11 +118,11 @@ Mono<ProvisionResult> provision(ProvisionCommand command) {
 }
 ~~~
 
-Dù providerClient sử dụng WebClient và không chặn thread, platform vẫn phải đợi Mono phát ra ProvisionResult. Nếu tác vụ kéo dài 90 giây, HTTP request có thể tồn tại trong 90 giây, phụ thuộc timeout của platform, gateway và server.
+Even though providerClient uses WebClient and does not block a thread, the platform still has to wait for the Mono to emit ProvisionResult. If the task takes 90 seconds, the HTTP request may remain open for 90 seconds, subject to timeouts of the platform, gateway, and server.
 
-Reactive giúp sử dụng tài nguyên thread hiệu quả hơn trong khi chờ I/O. Nó không tự thay đổi hợp đồng HTTP thành mô hình chấp nhận rồi polling.
+Reactive programming improves thread utilization while waiting on I/O. It does not automatically turn the HTTP contract into an accept-then-poll model.
 
-Một ví dụ khác:
+Another example:
 
 ~~~java
 Mono<ProvisionAccepted> acceptProvision(ProvisionCommand command) {
@@ -131,29 +131,29 @@ Mono<ProvisionAccepted> acceptProvision(ProvisionCommand command) {
 }
 ~~~
 
-Nếu endpoint adapter chuyển ProvisionAccepted thành response OSB 202, platform nhận được mã operation ngay sau khi broker lưu trạng thái và xếp công việc. Việc tạo database tiếp tục trong worker. Đây mới là cách kết hợp Mono với asynchronous operation ở cấp OSB.
+If the endpoint adapter converts ProvisionAccepted into an OSB 202 response, the platform receives an operation code right after the broker saves state and enqueues the job. Database creation continues inside the worker. This is how Mono combines with OSB-level asynchronous operations.
 
-## 4. Cơ chế asynchronous operation của OSB API
+## 4. The OSB API asynchronous operation mechanism
 
-OSB API cho phép broker xử lý một số thao tác vòng đời theo kiểu bất đồng bộ, đặc biệt là:
+The OSB API allows brokers to process certain lifecycle operations asynchronously, especially:
 
-- Provision service instance.
-- Update service instance.
-- Deprovision service instance.
+- Provisioning a service instance.
+- Updating a service instance.
+- Deprovisioning a service instance.
 
-Platform cho biết nó có chấp nhận thao tác bất đồng bộ hay không thông qua query parameter accepts_incomplete=true trên request tương ứng.
+The platform signals whether it accepts asynchronous operations via the accepts_incomplete=true query parameter on the corresponding request.
 
-Ví dụ provision:
+Provision example:
 
 ~~~http
 PUT /v2/service_instances/instance-123?accepts_incomplete=true
 Content-Type: application/json
-X-Broker-API-Version: <phiên-bản-OSB-API-được-hỗ-trợ>
+X-Broker-API-Version: <supported-OSB-API-version>
 ~~~
 
-Nếu broker không thể hoàn tất thao tác trong request hiện tại và platform đã cho phép asynchronous operation, broker có thể chấp nhận xử lý và trả HTTP 202 Accepted theo hợp đồng OSB. Response có thể chứa operation để platform truy vấn tiến trình.
+If the broker cannot complete the operation within the current request and the platform permitted asynchronous operations, the broker can accept processing and return HTTP 202 Accepted per the OSB contract. The response may include operation so the platform can query progress.
 
-Ví dụ response rút gọn:
+Compact response example:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -166,88 +166,88 @@ Content-Type: application/json
 }
 ~~~
 
-Mã operation là định danh do broker quản lý. Broker phải giữ được mối quan hệ giữa operation, service instance và công việc thực tế đang chạy.
+The operation code is an identifier managed by the broker. The broker must maintain the relationship between the operation, the service instance, and the actual running work.
 
-Nếu client không cho phép asynchronous operation mà broker không thể hoàn tất đồng bộ, broker phải phản hồi theo quy tắc lỗi của OSB API, thường là lỗi AsyncRequired với HTTP 422. Không được trả 202 khi client chưa chấp nhận xử lý bất đồng bộ, cũng không được trả thành công hoàn tất khi tài nguyên vẫn đang được tạo.
+If the client does not permit asynchronous operations and the broker cannot finish synchronously, the broker must respond according to OSB API error rules—typically error AsyncRequired with HTTP 422. Never return 202 when the client has not consented to async processing, and never return synchronous completion when the resource is still being created.
 
-### 4.1. Endpoint last_operation
+### 4.1. The last_operation endpoint
 
-Sau khi nhận 202, platform truy vấn endpoint last_operation để biết trạng thái thao tác.
+After receiving 202, the platform queries the last_operation endpoint to determine operation status.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v2/service_instances/instance-123/last_operation?service_id=postgres-service-id&plan_id=postgres-plan-id&operation=provision-op-789
-X-Broker-API-Version: <phiên-bản-OSB-API-được-hỗ-trợ>
+X-Broker-API-Version: <supported-OSB-API-version>
 ~~~
 
-Broker trả trạng thái theo hợp đồng OSB. Các trạng thái thường dùng gồm:
+The broker returns status per the OSB contract. Common states include:
 
-- in progress: thao tác vẫn đang chạy.
-- succeeded: thao tác đã hoàn tất thành công.
-- failed: thao tác đã thất bại.
+- in progress: the operation is still running.
+- succeeded: the operation completed successfully.
+- failed: the operation failed.
 
-Ví dụ response khi đang xử lý:
+Example response while processing:
 
 ~~~json
 {
   "state": "in progress",
-  "description": "Đang tạo database trên provider"
+  "description": "Creating database on provider"
 }
 ~~~
 
-Ví dụ response khi hoàn tất:
+Example response on completion:
 
 ~~~json
 {
   "state": "succeeded",
-  "description": "Database đã sẵn sàng"
+  "description": "Database is ready"
 }
 ~~~
 
-Platform có thể tiếp tục polling theo chính sách của nó cho tới khi nhận trạng thái kết thúc. Broker nên trả mô tả ngắn, có ích cho vận hành và không chứa secret hoặc thông tin nội bộ nhạy cảm.
+The platform can keep polling per its policy until it receives a terminal state. The broker should return a concise description that is helpful for operations and contains no secrets or sensitive internal details.
 
-### 4.2. Phân biệt operation ID của broker và provider
+### 4.2. Distinguishing broker operation ID from provider operation ID
 
-Provider cũng có thể có operation ID riêng. Ví dụ broker gửi lệnh tạo database và provider trả task-456. Broker có thể trả operation ID cho OSB là provision-op-789.
+The provider may also have its own operation ID. For example, the broker sends a database creation command and the provider returns task-456. The broker may return provision-op-789 as the OSB operation ID.
 
-Hai ID có vai trò khác nhau:
+The two IDs play different roles:
 
-| Định danh | Ai sử dụng | Mục đích |
+| Identifier | Used by | Purpose |
 |---|---|---|
-| service_instance_id | Platform và broker | Nhận diện service instance |
-| OSB operation ID | Platform và broker | Theo dõi một thao tác vòng đời |
-| provider operation ID | Broker và provider | Tra cứu công việc tại nhà cung cấp |
-| provider_resource_id | Broker và provider | Quản lý tài nguyên thực tế |
+| service_instance_id | Platform and broker | Identifies the service instance |
+| OSB operation ID | Platform and broker | Tracks a lifecycle operation |
+| provider operation ID | Broker and provider | Looks up the job at the provider |
+| provider_resource_id | Broker and provider | Manages the actual resource |
 
-Broker cần lưu mapping giữa các ID này. Không nên trả provider operation ID trực tiếp cho platform nếu điều đó làm lộ chi tiết nội bộ hoặc khiến hợp đồng platform phụ thuộc vào nhà cung cấp.
+The broker must store the mapping between these IDs. Do not return the provider operation ID directly to the platform if doing so exposes internal details or couples the platform contract to a specific provider.
 
-## 5. Bảng so sánh Mono và OSB asynchronous operation
+## 5. Comparison table: Mono vs. OSB asynchronous operations
 
-| Tiêu chí | Mono / Reactor | OSB asynchronous operation |
+| Criterion | Mono / Reactor | OSB asynchronous operation |
 |---|---|---|
-| Phạm vi | Trong ứng dụng Spring | Giữa platform và broker |
-| Mục đích | Biểu diễn kết quả reactive, hỗ trợ I/O không chặn | Cho phép request được chấp nhận trước khi công việc hoàn tất |
-| Cơ chế | Publisher, operator, subscriber, scheduler | accepts_incomplete, HTTP 202, operation ID, last_operation |
-| Thời điểm HTTP response | Khi handler phát ra response hoặc hoàn tất | Có thể trả 202 ngay khi đã lưu nhận thao tác |
-| Theo dõi tiến trình | Qua pipeline, log, metric hoặc trạng thái nội bộ | Platform polling last_operation |
-| Lưu trạng thái | Mono không tự lưu trạng thái bền vững | Broker phải lưu operation bền vững để truy vấn lại |
-| Sau khi process restart | Pipeline đang chạy trong memory có thể mất | Operation phải có thể tiếp tục hoặc được phục hồi từ kho trạng thái |
-| Có tự tạo background job không? | Không | Không tự tạo; broker phải triển khai worker hoặc cơ chế xử lý nền |
+| Scope | Inside the Spring application | Between the platform and broker |
+| Purpose | Represents reactive results, supports non-blocking I/O | Allows requests to be accepted before work finishes |
+| Mechanism | Publishers, operators, subscribers, schedulers | accepts_incomplete, HTTP 202, operation ID, last_operation |
+| HTTP response timing | When the handler emits a response or completes | Can return 202 as soon as acceptance is persisted |
+| Progress tracking | Via pipelines, logs, metrics, or internal state | Platform polls last_operation |
+| State persistence | Mono does not persist state durably on its own | Broker must persist operations durably for re-querying |
+| After process restart | In-memory running pipelines may be lost | Operation must be resumable or recoverable from state store |
+| Creates background jobs automatically? | No | Not automatically; broker must implement workers or background processing |
 
-Mono có thể được dùng để triển khai cả handler phản hồi đồng bộ lẫn handler chấp nhận thao tác bất đồng bộ. OSB async có thể được triển khai bằng reactive hoặc imperative code. Hai khái niệm độc lập về mặt thiết kế.
+Mono can be used to implement both synchronously responding handlers and async-accepting handlers. OSB async can be implemented with reactive or imperative code. The two concepts are orthogonal in design.
 
-## 6. Kiến trúc kết hợp Mono với OSB asynchronous operation
+## 6. Architecture combining Mono with OSB asynchronous operations
 
-Một kiến trúc phổ biến có các thành phần:
+A common architecture includes:
 
-- OSB HTTP handler: nhận request và kiểm tra điều kiện giao thức.
-- Application service: xác thực instance, plan, tenant và quy tắc nghiệp vụ.
-- Operation repository: lưu trạng thái thao tác.
-- Transactional outbox hoặc message queue: chuyển công việc tới worker một cách tin cậy.
-- Background worker: thực hiện công việc dài.
-- Provider adapter: gọi API nhà cung cấp.
-- Last operation service: đọc trạng thái để trả cho platform.
+- OSB HTTP handler: receives requests and checks protocol conditions.
+- Application service: validates instance, plan, tenant, and business rules.
+- Operation repository: persists operation state.
+- Transactional outbox or message queue: reliably hands work off to workers.
+- Background worker: executes long-running work.
+- Provider adapter: calls provider APIs.
+- Last operation service: reads status to return to the platform.
 
 ~~~mermaid
 flowchart LR
@@ -264,15 +264,15 @@ flowchart LR
     L --> R
 ~~~
 
-Mono có thể xuất hiện ở handler, repository reactive, outbox publisher và provider adapter. Tuy nhiên, queue và kho trạng thái mới là nơi bảo đảm công việc có thể tiếp tục sau khi HTTP request kết thúc hoặc ứng dụng restart.
+Mono can appear in handlers, reactive repositories, outbox publishers, and provider adapters. However, the queue and durable state store are what guarantee work can continue after the HTTP request ends or the application restarts.
 
-Nếu dùng một queue bên ngoài, broker cần quản lý việc gửi message và ghi operation nhất quán. Transactional outbox là một lựa chọn: trong cùng transaction database, broker lưu operation và outbox event. Một publisher riêng đọc outbox rồi gửi message. Cách này tránh tình huống lưu operation thành công nhưng gửi queue thất bại, hoặc gửi queue thành công nhưng transaction lưu operation rollback.
+If an external queue is used, the broker must keep message dispatch and operation persistence consistent. A transactional outbox is one option: within the same database transaction, the broker saves both the operation and an outbox event. A separate publisher reads the outbox and dispatches messages. This avoids saving the operation successfully while queue publishing fails, or publishing to the queue successfully while the operation transaction rolls back.
 
-## 7. Triển khai handler reactive cho request đồng bộ
+## 7. Implementing a reactive handler for synchronous requests
 
-Không phải mọi thao tác đều cần asynchronous operation. Nếu broker có thể hoàn tất nhanh trong giới hạn timeout của platform, handler có thể trả kết quả sau khi Mono hoàn tất.
+Not every operation requires an asynchronous operation. If the broker can finish quickly within the platform's timeout window, the handler can return the result once the Mono completes.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 public Mono<ProvisionServiceInstanceResponse> provision(
@@ -288,20 +288,20 @@ public Mono<ProvisionServiceInstanceResponse> provision(
 }
 ~~~
 
-Pipeline thực hiện lần lượt:
+The pipeline executes sequentially:
 
-1. Gọi provider API theo kiểu reactive.
-2. Khi có resource, lưu mapping và trạng thái ACTIVE.
-3. Tạo response cho framework.
-4. Framework ghi HTTP response về platform khi Mono phát ra giá trị.
+1. Call the provider API reactively.
+2. Once the resource exists, save the mapping and ACTIVE state.
+3. Build the response for the framework.
+4. The framework writes the HTTP response to the platform when the Mono emits its value.
 
-Ví dụ này phù hợp khi provider hoàn tất đủ nhanh hoặc API provider trả kết quả đồng bộ về mặt nghiệp vụ. Nếu thao tác thực tế kéo dài, broker cần cân nhắc timeout, cancellation và khả năng retry của platform.
+This example fits when the provider finishes fast enough or the provider API returns a business-synchronous result. If the operation actually takes a long time, the broker must account for timeouts, cancellation, and platform retry behavior.
 
-Một Mono có thể hoàn tất nhanh dù có dùng I/O bất đồng bộ. Điều quan trọng là thời điểm handler phát ra response và ý nghĩa của response đó, không phải chỉ nhìn kiểu trả về Mono.
+A Mono can complete quickly even when using asynchronous I/O. What matters is when the handler emits the response and what that response means, not merely the Mono return type.
 
-## 8. Triển khai handler chấp nhận thao tác OSB bất đồng bộ
+## 8. Implementing a handler that accepts OSB asynchronous operations
 
-Với thao tác dài, handler nên tập trung vào việc nhận và lưu yêu cầu một cách tin cậy. Ví dụ mã giả:
+For long-running operations, the handler should focus on reliably accepting and persisting the request. Pseudocode example:
 
 ~~~java
 public Mono<AsyncProvisionAccepted> acceptProvision(
@@ -316,23 +316,23 @@ public Mono<AsyncProvisionAccepted> acceptProvision(
 }
 ~~~
 
-Đây là ví dụ ở tầng ứng dụng, không phải chữ ký handler cụ thể của mọi phiên bản framework. Adapter OSB phải chuyển kết quả accepted thành HTTP 202 và body theo đúng hợp đồng mà phiên bản Spring Cloud Open Service Broker đang dùng hỗ trợ.
+This is an application-layer example, not a fixed handler signature across every framework version. The OSB adapter must convert the accepted result into HTTP 202 and a body conforming to the contract supported by your version of Spring Cloud Open Service Broker.
 
-Một operation chỉ nên được coi là đã chấp nhận khi:
+An operation should only be considered accepted when:
 
-- Broker đã xác thực request.
-- Service instance và plan đã được kiểm tra.
-- Operation record đã được lưu bền vững.
-- Công việc đã được ghi vào transactional outbox hoặc một cơ chế enqueue tin cậy.
-- Operation ID có thể được dùng để tra cứu trạng thái.
+- The broker has authenticated the request.
+- The service instance and plan have been validated.
+- The operation record has been durably persisted.
+- The job has been written to a transactional outbox or reliable enqueuing mechanism.
+- The operation ID can be used to look up status.
 
-Không trả 202 chỉ vì đã đưa một Runnable vào executor trong memory. Nếu tiến trình dừng ngay sau response, công việc có thể biến mất và platform sẽ polling mãi mà không có kết quả.
+Do not return 202 merely because you submitted a Runnable to an in-memory executor. If the process stops right after responding, the job can vanish and the platform will poll forever with no result.
 
-## 9. Worker xử lý công việc dài
+## 9. Workers executing long-running jobs
 
-Sau khi request OSB ban đầu kết thúc, worker thực hiện công việc tạo tài nguyên. Worker có thể sử dụng reactive pipeline hoặc code imperative tùy công nghệ queue và provider adapter.
+After the initial OSB request finishes, the worker performs the resource creation work. The worker can use a reactive pipeline or imperative code depending on the queue technology and provider adapter.
 
-Một luồng worker khái niệm:
+A conceptual worker flow:
 
 ~~~java
 Mono<Void> executeProvision(String operationId) {
@@ -354,13 +354,13 @@ Mono<Void> executeProvision(String operationId) {
 }
 ~~~
 
-Đây là mã minh họa, cần điều chỉnh theo transaction boundary và trạng thái provider thực tế. Nếu provider trả operation ID trước khi tài nguyên sẵn sàng, worker không được đánh dấu SUCCEEDED ngay. Nó phải tiếp tục polling provider hoặc nhận callback cho đến khi tài nguyên đạt trạng thái sẵn sàng theo tiêu chí của broker.
+This is illustrative code and must be adapted to real transaction boundaries and provider states. If the provider returns an operation ID before the resource is ready, the worker must not mark SUCCEEDED immediately. It must continue polling the provider or wait for a callback until the resource meets the broker's readiness criteria.
 
-Nếu worker xử lý nhiều message, cần bảo đảm mỗi message có thể được giao lại mà không tạo tác dụng phụ trùng lặp. Queue thường cung cấp ít nhất một lần giao nhận; do đó worker phải idempotent và operation state phải kiểm soát việc xử lý lặp.
+If workers process multiple messages, ensure each message can be redelivered without creating duplicate side effects. Queues typically provide at-least-once delivery; therefore, workers must be idempotent and operation state must guard against duplicate processing.
 
-## 10. Không dùng Mono như một bộ lập lịch nền
+## 10. Do not use Mono as a background scheduler
 
-Một hiểu lầm phổ biến là gọi provider bằng Mono, tự subscribe rồi trả HTTP 202:
+A common misconception is calling a provider via Mono, subscribing manually, and immediately returning HTTP 202:
 
 ~~~java
 public Mono<Response> provision(Request request) {
@@ -371,24 +371,24 @@ public Mono<Response> provision(Request request) {
 }
 ~~~
 
-Cách làm này có nhiều vấn đề:
+This approach causes multiple issues:
 
-- Lỗi trong pipeline có thể không được chuyển tới luồng xử lý lỗi của HTTP request.
-- Không có operation record bền vững để last_operation truy vấn.
-- Công việc có thể mất khi process restart.
-- Không có cơ chế retry có kiểm soát.
-- Không có cách phối hợp nhiều replica hoặc ngăn thao tác trùng.
-- Không có mapping đáng tin cậy giữa operation ID và provider resource.
+- Pipeline errors may never propagate to the HTTP request's error handling flow.
+- There is no durable operation record for last_operation to query.
+- Work can be lost on process restart.
+- There is no controlled retry mechanism.
+- There is no way to coordinate across multiple replicas or prevent duplicate execution.
+- There is no reliable mapping between operation ID and provider resource.
 
-Tương tự, Mono.delay hoặc một scheduler trong memory không thay thế queue bền vững cho công việc dài. Scheduler hữu ích cho timer hoặc tác vụ cục bộ có vòng đời phù hợp, nhưng không nên là nguồn sự thật duy nhất cho operation mà platform đang theo dõi.
+Likewise, Mono.delay or an in-memory scheduler does not replace a durable queue for long-running tasks. Schedulers are useful for timers or local tasks with matching lifecycles, but should not be the sole source of truth for operations tracked by the platform.
 
-Hãy trả publisher để framework quản lý request. Nếu cần xử lý sau khi trả 202, hãy ghi công việc vào queue hoặc outbox và để worker có vòng đời độc lập thực hiện.
+Return the publisher so the framework manages the request. If work must continue after returning 202, persist the job to a queue or outbox and let an independently managed worker execute it.
 
-## 11. Tránh chặn event loop trong reactive pipeline
+## 11. Avoiding blocking the event loop in reactive pipelines
 
-Reactive I/O chỉ phát huy tác dụng khi các thành phần trong pipeline không chặn thread xử lý. Một đoạn code gọi JDBC đồng bộ, SDK blocking hoặc Thread.sleep bên trong handler có thể làm nghẽn event loop.
+Reactive I/O only works effectively when components in the pipeline do not block processing threads. Code calling synchronous JDBC, a blocking SDK, or Thread.sleep inside a handler can stall the event loop.
 
-Ví dụ không nên làm:
+What not to do:
 
 ~~~java
 Mono<ProviderResource> createResource(Command command) {
@@ -396,9 +396,9 @@ Mono<ProviderResource> createResource(Command command) {
 }
 ~~~
 
-Mono.fromCallable không tự biến lời gọi blocking thành non-blocking. Callable mặc định chạy trên thread subscribe nếu không chuyển scheduler phù hợp.
+Mono.fromCallable does not automatically turn a blocking call into non-blocking execution. The Callable runs on the subscribing thread by default unless shifted to an appropriate scheduler.
 
-Nếu buộc phải dùng SDK blocking, có thể cô lập lời gọi trên boundedElastic:
+If a blocking SDK is unavoidable, isolate the call on boundedElastic:
 
 ~~~java
 Mono<ProviderResource> createResource(Command command) {
@@ -408,15 +408,15 @@ Mono<ProviderResource> createResource(Command command) {
 }
 ~~~
 
-Cách này giảm nguy cơ chặn event loop nhưng vẫn tiêu thụ thread trong lúc chờ. Khi có thể, ưu tiên client reactive như WebClient. Với CPU-bound work, cần chọn chiến lược thực thi phù hợp thay vì mặc định đưa mọi công việc sang boundedElastic.
+This reduces the risk of blocking the event loop, though it still consumes a thread while waiting. Whenever possible, prefer reactive clients like WebClient. For CPU-bound work, choose an appropriate execution strategy instead of offloading everything to boundedElastic by default.
 
-Cũng không nên dùng block() trong handler WebFlux để chờ Mono khác. Làm như vậy biến pipeline reactive thành chờ đồng bộ và có thể gây lỗi hoặc deadlock trong một số ngữ cảnh.
+Also avoid calling block() inside a WebFlux handler to wait on another Mono. Doing so turns the reactive pipeline into synchronous waiting and can cause errors or deadlocks in certain contexts.
 
-## 12. Xử lý lỗi và cancellation
+## 12. Handling errors and cancellation
 
-Trong reactive pipeline, lỗi được truyền như một tín hiệu onError. Có thể dùng onErrorMap, onErrorResume hoặc retryWhen để chuyển đổi và phục hồi lỗi theo chính sách.
+In a reactive pipeline, errors propagate as onError signals. You can use onErrorMap, onErrorResume, or retryWhen to transform and recover from errors per policy.
 
-Ví dụ:
+Example:
 
 ~~~java
 return providerClient.createResource(command)
@@ -427,31 +427,31 @@ return providerClient.createResource(command)
                         error));
 ~~~
 
-Tuy nhiên, không phải lỗi nào cũng có nghĩa provider không thực hiện thao tác. Nếu request timeout sau khi provider đã nhận lệnh, trạng thái có thể không xác định. Broker cần lưu operation và kiểm tra provider trước khi gửi lại lệnh có tác dụng phụ.
+However, not every error means the provider failed to perform the action. If a request times out after the provider received the command, the state may be unknown. The broker must persist the operation and check the provider before reissuing a command that causes side effects.
 
-Cancellation cũng cần được hiểu đúng. Khi platform, gateway hoặc client đóng kết nối, subscription của request Mono có thể bị cancel. Việc cancel HTTP request không nhất thiết có nghĩa phải hủy thao tác tạo tài nguyên ở provider. Nếu broker đã chấp nhận operation bền vững và trả 202, worker phải tiếp tục theo chính sách độc lập với subscription ban đầu.
+Cancellation must also be understood properly. When the platform, gateway, or client closes the connection, the request Mono subscription may be cancelled. Cancelling the HTTP request does not necessarily mean cancelling resource creation at the provider. If the broker has durably accepted the operation and returned 202, the worker must continue per policy independently of the original subscription.
 
-Nếu broker đang xử lý đồng bộ và client hủy request, cần xác định provider call có thể bị cancel an toàn hay không. Không được giả định hủy subscription sẽ hoàn tác tài nguyên đã tạo ở hệ thống bên ngoài.
+If the broker is processing synchronously and the client cancels the request, evaluate whether the provider call can be safely cancelled. Never assume cancelling a subscription rolls back resources already created in an external system.
 
-## 13. Quản lý trạng thái operation bền vững
+## 13. Persistent operation state management
 
-Để hỗ trợ last_operation, broker cần lưu trạng thái trong database hoặc một kho bền vững dùng chung. Một bảng operation có thể có các trường:
+To support last_operation, the broker must persist state in a database or shared durable store. An operation table may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| operation_id | ID công khai cho OSB operation |
-| service_instance_id | Instance liên quan |
-| operation_type | PROVISION, UPDATE hoặc DEPROVISION |
-| state | Trạng thái xử lý hiện tại |
-| description | Mô tả an toàn để trả cho platform |
-| provider_operation_id | ID thao tác của provider |
-| attempt_count | Số lần worker đã thử |
-| created_at | Thời điểm nhận yêu cầu |
-| started_at | Thời điểm worker bắt đầu |
-| completed_at | Thời điểm kết thúc |
-| last_error_code | Mã lỗi đã chuẩn hóa |
+| operation_id | Public ID for the OSB operation |
+| service_instance_id | Associated instance |
+| operation_type | PROVISION, UPDATE, or DEPROVISION |
+| state | Current processing state |
+| description | Safe description to return to the platform |
+| provider_operation_id | Provider's operation ID |
+| attempt_count | Number of worker attempts |
+| created_at | Request acceptance timestamp |
+| started_at | Worker start timestamp |
+| completed_at | Completion timestamp |
+| last_error_code | Normalized error code |
 
-Ví dụ SQL:
+Example SQL:
 
 ~~~sql
 CREATE TABLE broker_operation (
@@ -469,13 +469,13 @@ CREATE TABLE broker_operation (
 );
 ~~~
 
-Cần có index theo service_instance_id và created_at hoặc theo trạng thái để worker và last_operation truy vấn hiệu quả. Nếu một instance chỉ được phép có một operation thay đổi tài nguyên tại một thời điểm, có thể bổ sung ràng buộc hoặc cơ chế khóa để bảo đảm điều đó.
+Index by service_instance_id and created_at or by state so workers and last_operation can query efficiently. If an instance is allowed only one mutating operation at a time, add constraints or locking mechanisms to enforce it.
 
-Không nên chỉ lưu operation trong một Map hoặc biến static. Cách đó chỉ tồn tại trong một process, không hoạt động ổn định khi chạy nhiều replica và mất trạng thái khi restart.
+Do not store operations solely in a Map or static variable. That only exists in one process, breaks across multiple replicas, and loses state on restart.
 
-## 14. Triển khai last_operation bằng Mono
+## 14. Implementing last_operation with Mono
 
-Endpoint last_operation thường cần đọc trạng thái operation và trả response nhanh. Nếu repository hỗ trợ reactive, handler có thể trả Mono của trạng thái:
+The last_operation endpoint typically reads operation status and returns a fast response. If the repository supports reactive access, the handler can return a Mono of the status:
 
 ~~~java
 public Mono<OperationStatus> getLastOperation(
@@ -492,38 +492,38 @@ public Mono<OperationStatus> getLastOperation(
 }
 ~~~
 
-Mono ở đây chỉ mô tả việc đọc trạng thái. Nó không có nghĩa operation đang chạy là một Mono được giữ sống từ request provision ban đầu. Mỗi lần platform gọi last_operation, broker thực hiện một lần tra cứu mới từ kho trạng thái.
+Mono here only represents reading state. It does not mean the running operation is a Mono kept alive since the initial provision request. Each time the platform calls last_operation, the broker performs a fresh lookup from the state store.
 
-Nếu operation vẫn đang chạy, response có state in progress. Khi worker cập nhật database thành succeeded hoặc failed, lần polling tiếp theo trả trạng thái mới.
+If the operation is still running, the response carries state in progress. Once the worker updates the database to succeeded or failed, the next poll returns the new state.
 
-Không nên giữ một Mono trong memory rồi cố chia sẻ kết quả cho mọi request last_operation. Trạng thái operation cần là dữ liệu có thể truy vấn độc lập qua nhiều request và nhiều instance broker.
+Do not hold a Mono in memory and attempt to share its result across every last_operation request. Operation state must be data that can be queried independently across multiple requests and broker instances.
 
-## 15. Idempotency trong cả hai lớp
+## 15. Idempotency across both layers
 
-Idempotency cần được áp dụng cho request OSB và công việc worker. Platform có thể retry request provision nếu không nhận được response; queue cũng có thể giao lại message nếu worker không ack.
+Idempotency must be enforced for both OSB requests and worker jobs. The platform may retry a provision request if it missed the response; the queue may redeliver a message if the worker failed to acknowledge it.
 
-Một khóa xử lý có thể dựa trên service_instance_id và operation type, kết hợp operation ID hoặc request fingerprint. Khi nhận request lặp:
+A processing key can combine service_instance_id and operation type along with operation ID or request fingerprint. When receiving a repeated request:
 
-- Nếu operation tương ứng đang chạy, trả cùng operation ID và tiếp tục theo dõi.
-- Nếu operation đã thành công, trả kết quả phù hợp với trạng thái đã lưu.
-- Nếu request có nội dung không tương thích với instance đã tồn tại, trả lỗi theo hợp đồng.
-- Không tạo operation thứ hai chỉ vì platform gửi lại cùng request.
+- If the corresponding operation is running, return the same operation ID and continue tracking.
+- If the operation already succeeded, return the result matching the stored state.
+- If the request content is incompatible with the existing instance, return an error per contract.
+- Never create a second operation simply because the platform resent the same request.
 
-Ở worker:
+In the worker:
 
-- Kiểm tra operation có đang ở trạng thái có thể xử lý hay không.
-- Lưu trạng thái RUNNING theo cơ chế atomic.
-- Dùng provider idempotency key nếu API hỗ trợ.
-- Trước khi tạo lại tài nguyên sau timeout, tra cứu provider operation hoặc resource tag.
-- Commit trạng thái cuối cùng một cách idempotent.
+- Check whether the operation is in an eligible state to run.
+- Persist RUNNING state atomically.
+- Use a provider idempotency key if the API supports it.
+- Before recreating a resource after a timeout, look up the provider operation or resource tags.
+- Commit final state idempotently.
 
-Một pipeline Mono có thể bị subscribe nhiều lần nếu được dùng sai cách hoặc được chia sẻ không đúng. Không nên dựa vào việc một Mono chỉ chạy một lần để bảo đảm idempotency. Ràng buộc phải nằm trong database, operation registry và provider integration.
+A Mono pipeline can be subscribed to multiple times if misused or improperly shared. Do not rely on a Mono running only once to guarantee idempotency. Constraints must live in the database, operation registry, and provider integration.
 
-## 16. Xử lý đồng thời và state transition
+## 16. Concurrency and state transitions
 
-Một instance có thể nhận nhiều request update hoặc deprovision gần nhau. Broker cần ngăn các thao tác thay đổi tài nguyên chạy đồng thời nếu chúng xung đột.
+An instance may receive update or deprovision requests close together. The broker must prevent conflicting mutating operations from running concurrently.
 
-Ví dụ state transition:
+Example state transitions:
 
 ~~~text
 REQUESTED
@@ -538,97 +538,96 @@ IN_PROGRESS
 SUCCEEDED  FAILED
 ~~~
 
-Đây là trạng thái operation nội bộ minh họa. Instance có state riêng, ví dụ PROVISIONING, ACTIVE, UPDATING, DEPROVISIONING hoặc FAILED.
+These are illustrative internal operation states. The instance has its own states, such as PROVISIONING, ACTIVE, UPDATING, DEPROVISIONING, or FAILED.
 
-Mỗi transition cần có điều kiện. Ví dụ chỉ cho phép bắt đầu update khi instance ACTIVE và không có operation thay đổi tài nguyên khác. Khi worker hoàn tất, cần kiểm tra operation vẫn là operation đang sở hữu instance trước khi ghi trạng thái cuối cùng.
+Each transition needs clear preconditions. For example, allow starting an update only when the instance is ACTIVE and no other mutating operation is running. When the worker finishes, verify that the operation still owns the instance before writing the final state.
 
-Có thể dùng optimistic locking với version, row-level lock hoặc conditional update. Việc chỉ kiểm tra state ở Java rồi ghi sau bằng hai câu lệnh rời rạc có thể tạo race condition khi nhiều replica xử lý cùng instance.
+Use optimistic locking with a version column, row-level locks, or conditional updates. Checking state in Java and writing later in two separate statements creates race conditions when multiple replicas handle the same instance.
 
-## 17. Timeout và polling
+## 17. Timeouts and polling
 
-Platform có thể polling last_operation theo khoảng thời gian do nó quyết định. Broker cần bảo đảm endpoint này đủ nhẹ để chịu được nhiều request lặp, đồng thời không gọi provider quá mức cho mỗi lần polling nếu không cần thiết.
+The platform may poll last_operation at an interval of its own choosing. The broker must keep this endpoint lightweight enough to withstand repeated requests while avoiding unnecessary calls to the provider on every poll.
 
-Một số nguyên tắc:
+Key principles:
 
-- Lưu trạng thái tiến trình trong broker database.
-- Worker cập nhật trạng thái khi có thay đổi hoặc theo chu kỳ.
-- Last operation ưu tiên đọc trạng thái đã lưu.
-- Chỉ gọi provider để refresh khi cần và có giới hạn tốc độ.
-- Không trả succeeded khi chưa xác minh tiêu chí hoàn tất.
-- Không giữ operation in progress vô thời hạn; cần timeout, reconciliation và cảnh báo.
-- Description nên phản ánh trạng thái thực tế, không tiết lộ dữ liệu nhạy cảm.
+- Store progress state in the broker database.
+- Workers update state on changes or periodically.
+- Last operation prioritizes reading stored state.
+- Only call the provider to refresh when needed and with rate limits.
+- Never return succeeded before completion criteria are verified.
+- Never leave operations in progress indefinitely; enforce timeouts, reconciliation, and alerts.
+- Descriptions should reflect real status without leaking sensitive data.
 
-Timeout HTTP của request provision ban đầu và timeout nghiệp vụ của operation là hai khái niệm khác nhau. Request có thể hoàn tất sau vài trăm mili giây với 202, trong khi operation có thể mất vài phút. Broker cần quản lý cả timeout xử lý request lẫn deadline của operation.
+The HTTP timeout of the initial provision request and the business timeout of the operation are two separate concepts. The request can complete in a few hundred milliseconds with 202, while the operation may take minutes. The broker must manage both request-handling timeouts and operation deadlines.
 
-## 18. Khi nào nên dùng Mono đồng bộ, khi nào nên dùng OSB async?
+## 18. When to use synchronous Mono vs. OSB async?
 
-Có thể chọn theo đặc điểm của thao tác:
+Choose based on the characteristics of the operation:
 
-| Tình huống | Cách phù hợp |
+| Scenario | Appropriate approach |
 |---|---|
-| Đọc catalog từ cấu hình hoặc database | Mono trả kết quả sau khi đọc |
-| Kiểm tra tham số nhanh | Mono đồng bộ về mặt giao thức |
-| Tạo tài nguyên provider hoàn tất rất nhanh và ổn định | Có thể chờ Mono hoàn tất rồi trả kết quả |
-| Gọi provider bằng WebClient nhưng provider phản hồi sau khi tài nguyên sẵn sàng | Reactive I/O; cân nhắc timeout và khả năng client chờ |
-| Tạo database hoặc cluster mất nhiều phút | OSB asynchronous operation nếu platform chấp nhận |
-| Update engine hoặc chạy migration dài | OSB asynchronous operation nếu được hỗ trợ |
-| Deprovision cần chờ provider xóa tài nguyên | OSB asynchronous operation nếu được hỗ trợ |
-| Tác vụ cần tiếp tục sau khi broker restart | Lưu operation bền vững và xử lý bằng worker |
-| Tác vụ ngắn trong pipeline nội bộ | Mono thường đủ, không cần tạo OSB operation |
+| Reading catalog from configuration or database | Mono returns result after reading |
+| Fast parameter validation | Protocol-synchronous Mono |
+| Provider resource creation finishes very quickly and reliably | Can wait for Mono to finish and return result |
+| Calling provider via WebClient where provider responds after resource is ready | Reactive I/O; consider timeouts and client wait limits |
+| Creating a database or cluster taking several minutes | OSB asynchronous operation if platform accepts |
+| Engine update or long-running migration | OSB asynchronous operation if supported |
+| Deprovision waiting on provider to delete resources | OSB asynchronous operation if supported |
+| Work that must continue after broker restart | Persist operation durably and process with worker |
+| Short task inside an internal pipeline | Mono is usually sufficient, no OSB operation needed |
 
-Không nên chọn asynchronous operation chỉ vì handler có kiểu trả về Mono. Hãy chọn dựa trên thời gian, timeout, khả năng retry, trải nghiệm platform và nhu cầu theo dõi trạng thái.
+Do not pick an asynchronous operation just because the handler has a Mono return type. Choose based on duration, timeouts, retryability, platform experience, and state-tracking needs.
 
-## 19. Lỗi thường gặp khi nhầm hai lớp bất đồng bộ
+## 19. Common mistakes from confusing the two layers of asynchrony
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Handler trả Mono nhưng platform vẫn timeout | Mono chỉ phát response sau khi provider hoàn tất | Trả 202 sớm nếu client chấp nhận async và lưu operation |
-| Broker trả 202 nhưng last_operation không tìm thấy | Operation chỉ lưu trong memory hoặc chưa commit | Lưu operation bền vững trước khi response |
-| Provider call không chặn nhưng HTTP vẫn mở lâu | Reactive I/O không thay đổi thời điểm response | Thiết kế protocol-level async |
-| Công việc mất sau khi broker restart | Dùng scheduler hoặc subscribe trong process | Dùng queue/outbox và worker có thể phục hồi |
-| Lỗi worker không được ghi nhận | Tách subscription khỏi request nhưng không quản lý error | Lưu trạng thái failed và metric/audit |
-| Một message tạo nhiều tài nguyên | Worker không idempotent | Dùng operation state, unique key và provider idempotency |
-| Event loop bị nghẽn | Gọi JDBC hoặc SDK blocking trực tiếp | Dùng client reactive hoặc cô lập blocking call |
-| Platform polling mãi | Worker không cập nhật trạng thái kết thúc | Có deadline, reconciliation và cảnh báo operation treo |
-| Cancel request làm dừng nhầm công việc nền | Gắn vòng đời worker với subscription HTTP | Tách worker khỏi request sau khi đã accept operation |
-| Trạng thái last_operation không nhất quán giữa replica | Dữ liệu nằm trong memory hoặc cache không đồng bộ | Dùng kho trạng thái chung và cập nhật có kiểm soát |
+| Handler returns Mono yet platform still times out | Mono only emits response after provider finishes | Return 202 early if client accepts async and persist operation |
+| Broker returns 202 but last_operation returns not found | Operation stored only in memory or uncommitted | Persist operation durably before responding |
+| Provider call is non-blocking yet HTTP stays open long | Reactive I/O does not change response timing | Design protocol-level async |
+| Work lost after broker restart | Using in-process scheduler or manual subscribe | Use durable queue/outbox and recoverable workers |
+| Worker errors go unrecorded | Detached subscription from request without error tracking | Persist failed state and metrics/audits |
+| One message creates multiple resources | Worker is not idempotent | Use operation state, unique keys, and provider idempotency |
+| Event loop stalls | Calling JDBC or blocking SDK directly | Use reactive clients or isolate blocking calls |
+| Platform polls forever | Worker never updates terminal state | Enforce deadlines, reconciliation, and stuck-operation alerts |
+| Request cancellation kills background work | Coupling worker lifecycle to HTTP subscription | Decouple worker from request once operation is accepted |
+| last_operation state inconsistent across replicas | State stored in memory or unsynchronized cache | Use shared state store and controlled updates |
 
-## 20. Quy trình triển khai end-to-end
+## 20. End-to-end implementation workflow
 
-Khi triển khai một thao tác provision bất đồng bộ trong Spring Cloud service broker, có thể thực hiện theo trình tự:
+When implementing an asynchronous provision operation in a Spring Cloud service broker, you can follow this sequence:
 
-1. Xác nhận thao tác OSB được phép chạy bất đồng bộ và platform hỗ trợ accepts_incomplete.
-2. Xác định điều kiện hoàn tất đồng bộ và ngưỡng thời gian phù hợp.
-3. Thiết kế operation ID và state machine nội bộ.
-4. Lưu operation và instance state trong database bền vững.
-5. Dùng transaction hoặc outbox để ghi nhận công việc cần xử lý.
-6. Trả HTTP 202 theo hợp đồng OSB khi thao tác đã được chấp nhận.
-7. Worker nhận job và gọi provider adapter.
-8. Lưu provider operation ID và provider resource ID.
-9. Poll hoặc nhận callback từ provider để cập nhật trạng thái.
-10. Dùng last_operation trả trạng thái cho platform.
-11. Khi hoàn tất, cập nhật instance state và operation state trong transaction phù hợp.
-12. Kiểm thử retry, message redelivery, broker restart, provider timeout và nhiều request đồng thời.
+1. Confirm the OSB operation is allowed to run asynchronously and the platform supports accepts_incomplete.
+2. Define synchronous completion criteria and appropriate time thresholds.
+3. Design operation IDs and the internal state machine.
+4. Persist operation and instance state in a durable database.
+5. Use a transaction or outbox to record work to execute.
+6. Return HTTP 202 per the OSB contract once the operation is accepted.
+7. Worker receives the job and calls the provider adapter.
+8. Save the provider operation ID and provider resource ID.
+9. Poll or receive callbacks from the provider to update state.
+10. Use last_operation to report status to the platform.
+11. Upon completion, update instance state and operation state in an appropriate transaction.
+12. Test retries, message redelivery, broker restarts, provider timeouts, and concurrent requests.
 
-Cần kiểm thử với đúng phiên bản Spring Cloud Open Service Broker và platform thực tế. Tên interface, kiểu response và cách framework biểu diễn asynchronous operation có thể khác theo release. Không nên sao chép chữ ký handler từ một phiên bản thư viện khác mà chưa xác nhận.
+Test with your exact Spring Cloud Open Service Broker version and target platform. Interface names, response types, and how the framework models asynchronous operations can vary across releases. Do not copy handler signatures from another library version without verifying.
 
-## 21. Checklist đánh giá
+## 21. Review checklist
 
-- [ ] Đã phân biệt Mono reactive với asynchronous operation của OSB API.
-- [ ] Đã hiểu Mono phát tối đa một phần tử hoặc hoàn tất không có giá trị.
-- [ ] Không dùng subscribe thủ công để chạy tác vụ nền trong handler.
-- [ ] Không dùng block hoặc lời gọi blocking trực tiếp trên event loop.
-- [ ] Đã xác nhận platform gửi accepts_incomplete khi cần async.
-- [ ] Broker trả 202 chỉ sau khi operation được lưu bền vững và được xếp hàng tin cậy.
-- [ ] Có operation ID riêng theo hợp đồng OSB.
-- [ ] Đã lưu mapping tới provider operation ID và resource ID.
-- [ ] Endpoint last_operation đọc trạng thái từ kho bền vững.
-- [ ] Worker có thể tiếp tục sau restart và xử lý message redelivery.
-- [ ] Retry không tạo tài nguyên hoặc operation trùng lặp.
-- [ ] Có state transition và kiểm soát thao tác đồng thời.
-- [ ] Timeout và cancellation của HTTP request không làm mất operation đã được chấp nhận.
-- [ ] Có deadline, reconciliation và cảnh báo operation treo.
-- [ ] Đã kiểm thử với đúng phiên bản framework và platform mục tiêu.
+- [ ] Distinguished reactive Mono from OSB API asynchronous operations.
+- [ ] Understood that Mono emits at most one item or completes empty.
+- [ ] No manual subscribe calls inside handlers to trigger background work.
+- [ ] No block() calls or direct blocking calls on the event loop.
+- [ ] Confirmed the platform sends accepts_incomplete when async is needed.
+- [ ] Broker returns 202 only after the operation is durably saved and reliably queued.
+- [ ] Separate operation ID follows the OSB contract.
+- [ ] Mapping to provider operation ID and resource ID is persisted.
+- [ ] The last_operation endpoint reads state from durable storage.
+- [ ] Workers can resume after restarts and handle message redelivery.
+- [ ] Retries do not create duplicate resources or operations.
+- [ ] State transitions and concurrency controls are enforced.
+- [ ] HTTP request timeouts and cancellations do not lose accepted operations.
+- [ ] Deadlines, reconciliation, and stuck-operation alerts are in place.
+- [ ] Tested against the exact framework version and target platform.
 
-Mono và OSB asynchronous operation bổ sung cho nhau ở hai lớp khác nhau. Mono giúp Spring xử lý pipeline reactive, giảm việc giữ thread trong lúc chờ I/O và biểu diễn kết quả của handler. OSB asynchronous operation cho phép broker kết thúc request HTTP sớm bằng phản hồi chấp nhận, sau đó theo dõi công việc qua operation ID và last_operation. Một service broker đáng tin cậy cần kết hợp reactive pipeline với trạng thái bền vững, queue hoặc outbox, worker idempotent và endpoint theo dõi; chỉ trả về Mono không đủ để tạo ra quy trình bất đồng bộ mà platform có thể quan sát.
-
+Mono and OSB asynchronous operations complement each other at two different layers. Mono helps Spring process reactive pipelines, reduce thread holding during I/O waits, and represent handler outcomes. OSB asynchronous operations allow a broker to end the HTTP request early with an acceptance response and later track work via operation IDs and last_operation. A reliable service broker combines reactive pipelines with durable state, queues or outboxes, idempotent workers, and status-polling endpoints; returning a Mono alone is not enough to build an asynchronous workflow the platform can observe.

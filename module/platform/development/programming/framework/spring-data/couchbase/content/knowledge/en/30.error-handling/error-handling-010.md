@@ -1,38 +1,38 @@
-# Xử lý lỗi giao dịch và kiểm tra khả năng đã commit trong Spring Data Couchbase
+# Transaction Error Handling and Checking Commit Probability in Spring Data Couchbase
 
-> **Mục tiêu:** Hiểu Couchbase Distributed ACID Transactions, transaction attempt, ATR (Active Transaction Record), staged mutation, commit point và unstaging; phân biệt `TransactionFailedException`, `TransactionExpiredException` và `TransactionCommitAmbiguousException`; đọc đúng `TransactionResult.unstagingComplete()`; xử lý lỗi Java SDK và Spring Data Couchbase (`@Transactional`, Repository, `CouchbaseTemplate`, reactive); kiểm tra khả năng đã commit bằng bằng chứng nghiệp vụ, idempotency key, outbox và reconciliation thay vì retry mù.
+> **Goal:** Understand Couchbase Distributed ACID Transactions, transaction attempts, ATR (Active Transaction Record), staged mutations, commit point, and unstaging; distinguish `TransactionFailedException`, `TransactionExpiredException`, and `TransactionCommitAmbiguousException`; correctly interpret `TransactionResult.unstagingComplete()`; handle Java SDK and Spring Data Couchbase (`@Transactional`, Repository, `CouchbaseTemplate`, reactive) errors; and verify commit probability using business evidence, idempotency keys, outbox, and reconciliation instead of blind retries.
 
-Trong module **SPRING_DATA_COUCHBASE**, chúng ta xây dựng tầng truy cập Couchbase bằng document mapping, Repository, `CouchbaseTemplate` và SQL++, sử dụng bucket/scope/collection và chỉ mục, đồng thời kiểm soát TTL, CAS, durability, giao dịch và reactive API để đạt tính đúng đắn cùng khả năng vận hành. Chương **Xử lý lỗi** tập trung vào cách một ứng dụng Java phản ứng khi một thao tác không đi đến kết quả chắc chắn. Đối với giao dịch, vấn đề khó nhất thường là **liệu các thay đổi đã đi qua điểm commit nguyên tử hay chưa**, chứ không đơn thuần là “đã thấy exception hay chưa”.
+In the **SPRING_DATA_COUCHBASE** module, we build the Couchbase data access layer using document mapping, Repositories, `CouchbaseTemplate`, and SQL++, working with buckets/scopes/collections and indexes while controlling TTL, CAS, durability, transactions, and reactive APIs to achieve correctness and operability. The **Error Handling** chapter focuses on how a Java application reacts when an operation does not reach a deterministic outcome. For transactions, the hardest problem is usually **whether the changes have passed the atomic commit point**, rather than simply “whether an exception was observed.”
 
-**Tình huống thực tế:** Người dùng đặt 2 sản phẩm. Service muốn thực hiện cùng lúc ba thay đổi: tạo Order, trừ tồn kho và ghi một outbox event. Khi mất kết nối đúng lúc commit, SDK trả lỗi. Nếu service cho rằng “có exception tức là rollback” rồi đặt hàng lại với mã khác, tồn kho hoặc thanh toán có thể bị áp dụng hai lần. Nếu service cho rằng “đã commit chắc rồi” thì có thể trả thành công cho một Order thực tế chưa tạo. Cần có cách **giữ trạng thái chưa rõ và đối soát an toàn**.
+**Real-world scenario:** A user orders 2 items. The service wants to perform three changes together: create an Order, decrement inventory, and write an outbox event. When the connection drops right at commit time, the SDK returns an error. If the service assumes “exception means rollback” and retries placing the order with a new ID, inventory or payment may be applied twice. If the service assumes “it definitely committed,” it may return success for an Order that was never created. We need a way to **preserve the unknown state and reconcile safely**.
 
-## 1. Bản đồ kết quả của một giao dịch
+## 1. Outcome Map of a Transaction
 
-| Kết quả ở ranh giới Java | Ý nghĩa về commit point | Có thể tuyên bố Order đã commit? | Hành động hợp lý |
+| Outcome at the Java boundary | Meaning regarding the commit point | Can the Order be declared committed? | Appropriate action |
 | --- | --- | --- | --- |
-| `TransactionResult` trả thành công | **Đã đạt commit point** | Có, theo giao dịch DB | Kiểm tra `unstagingComplete()` nếu cần non-transactional visibility |
-| `TransactionFailedException` | **Chắc chắn chưa đạt commit point** | Không | Đọc `cause`, phân loại lỗi nghiệp vụ/hạ tầng; SDK đã cố rollback |
-| `TransactionExpiredException` | **Chắc chắn chưa đạt commit point** | Không | Kiểm tra deadline, contention và retries; tránh retry nghiệp vụ mù |
-| `TransactionCommitAmbiguousException` | **Không biết đã đạt commit point hay chưa** | Chưa thể kết luận | Giữ trạng thái UNKNOWN; đối soát bằng operation identity và protocol |
-| Transaction chưa chạy | Chưa có transaction commit | Không | Sửa bootstrap/auth/config, sau đó thực hiện khi an toàn |
+| `TransactionResult` returned successfully | **Commit point reached** | Yes, per DB transaction | Check `unstagingComplete()` if non-transactional visibility is needed |
+| `TransactionFailedException` | **Definitely did not reach the commit point** | No | Inspect `cause`, classify business/infrastructure error; SDK has attempted rollback |
+| `TransactionExpiredException` | **Definitely did not reach the commit point** | No | Inspect deadline, contention, and retries; avoid blind business retries |
+| `TransactionCommitAmbiguousException` | **Unknown whether the commit point was reached** | Cannot conclude yet | Preserve `UNKNOWN` state; reconcile via operation identity and protocol |
+| Transaction did not run | No transaction commit | No | Fix bootstrap/auth/config, then execute when safe |
 
-**Điểm quan trọng:** `TransactionFailedException`/`TransactionExpiredException` xác định giao dịch **không đạt commit point**. SDK có thể chưa hoàn tất cleanup mọi dấu vết staged mutation ngay tại thời điểm ném lỗi, nhưng protocol bảo đảm thay đổi của attempt đó **không được coi là committed** với các actor. Trường hợp commit ambiguous thì ngược lại: **không thể loại trừ một commit thành công**.
+**Key point:** `TransactionFailedException`/`TransactionExpiredException` establish that the transaction **did not reach the commit point**. The SDK might not have finished cleaning up every trace of staged mutations at the exact moment it throws the exception, but the protocol guarantees that the attempt’s changes **are not considered committed** to actors. Commit ambiguity is the opposite: **a successful commit cannot be ruled out**.
 
-### Giao dịch không phải toàn bộ workflow phân tán
+### A Transaction Is Not the Entire Distributed Workflow
 
-Couchbase transaction bảo vệ **những thay đổi database được thực hiện qua transaction context**, không tự bao gồm:
+A Couchbase transaction protects **database changes executed through the transaction context**, and does not automatically cover:
 
-- lệnh gọi cổng thanh toán hoặc gửi email;
-- HTTP request tới dịch vụ khác;
-- publish message trực tiếp ra broker ngoài Couchbase;
-- lệnh KV thông thường được gọi bằng `collection.insert(...)` thay vì `ctx.insert(...)` bên trong transaction lambda;
-- logic chạy trước hoặc sau transaction.
+- payment gateway calls or sending emails;
+- HTTP requests to other services;
+- publishing messages directly to a broker outside Couchbase;
+- regular KV commands called via `collection.insert(...)` instead of `ctx.insert(...)` inside the transaction lambda;
+- logic running before or after the transaction.
 
-Vì vậy “giao dịch thất bại chắc chắn” **không đồng nghĩa mọi tác dụng phụ trong toàn bộ business workflow đã rollback**. Tránh side effect không-idempotent bên trong lambda mà SDK có thể chạy lại.
+Therefore, “a transaction definitely failed” **does not mean every side effect across the entire business workflow rolled back**. Avoid non-idempotent side effects inside a lambda that the SDK may re-execute.
 
-## 2. Kiến trúc dữ liệu của ví dụ
+## 2. Example Data Architecture
 
-Ứng dụng cửa hàng dùng ba collection trong bucket `commerce`:
+The storefront application uses three collections in the `commerce` bucket:
 
 ```text
 Couchbase Cluster
@@ -46,7 +46,7 @@ Couchbase Cluster
             └── evt::shop-a::REQ-101
 ```
 
-Giao dịch `PlaceOrder` phải tạo Order, trừ stock và ghi outbox trong **một transaction**. Document key cố định theo tenant và operation ID hỗ trợ đối soát.
+The `PlaceOrder` transaction must create an Order, decrement stock, and write an outbox record in **one transaction**. Document keys are deterministic per tenant and operation ID to support reconciliation.
 
 **Order** — key `order::shop-a::ORD-101`:
 
@@ -89,49 +89,49 @@ Giao dịch `PlaceOrder` phải tạo Order, trừ stock và ghi outbox trong **
 }
 ```
 
-Các JSON trên chỉ là dữ liệu lab. `_class` là type discriminator minh họa của Spring Data (tên/alias có thể đổi theo converter). Document ID, CAS và TTL thuộc Couchbase metadata, không bắt buộc là trường JSON. **Một request ID thuộc tenant khác không được cấp quyền tra cứu/ghi đè chỉ vì đoán được document key.**
+These JSON documents are lab data only. `_class` is an illustrative Spring Data type discriminator (name/alias can vary by converter). Document ID, CAS, and TTL belong to Couchbase metadata, not necessarily JSON fields. **A request ID belonging to another tenant must never grant lookup or overwrite access merely because the document key can be guessed.**
 
-## 3. Transaction attempt, ATR và staged mutation
+## 3. Transaction Attempt, ATR, and Staged Mutations
 
-Mỗi lần thực thi transaction lambda tạo một **attempt**. SDK có thể thực hiện lại lambda khi phát hiện xung đột hoặc lỗi tạm thời mà nó có thể retry. Một **transaction** vì thế có thể gồm nhiều attempts trước khi trả kết quả cuối.
+Each execution of the transaction lambda creates an **attempt**. The SDK may re-run the lambda when it detects a conflict or transient error it can retry. A **transaction** can therefore consist of multiple attempts before returning a final outcome.
 
-Ba cấu phần cốt lõi:
+Three core components:
 
-| Thành phần | Nhiệm vụ | Có nên ứng dụng tự sửa? |
+| Component | Role | Should the application modify it directly? |
 | --- | --- | --- |
-| **ATR (Active Transaction Record)** | Lưu metadata attempts và trạng thái commit | **Không**; SDK/cleanup quản lý |
-| **Staged mutation** | Phiên bản sau ghi được lưu tạm trong XATTR, chưa áp dụng ngay vào JSON body thường | **Không** sửa hoặc xóa `txn` XATTR |
-| **Commit point** | Thao tác nguyên tử cập nhật trạng thái attempt trong ATR | Chỉ giao thức transaction/SDK thực hiện |
-| **Unstaging** | Đưa staged changes vào body document đã commit cho non-transactional readers | SDK cleanup quản lý, có thể xảy ra sau commit |
+| **ATR (Active Transaction Record)** | Stores attempt metadata and commit state | **No**; managed by SDK/cleanup |
+| **Staged mutation** | Pending write version temporarily stored in XATTR, not yet applied to the regular JSON body | **No**; do not modify or delete `txn` XATTR |
+| **Commit point** | Atomic operation updating the attempt state in the ATR | Performed solely by the transaction protocol/SDK |
+| **Unstaging** | Applies staged changes into the committed document body for non-transactional readers | Managed by SDK cleanup; may happen after commit |
 
-ATR documents thường có tiền tố `_txn:atr-`, được tạo tự động trong metadata collection; **không phải** hệ thống audit hay transaction journal cho business logic tự chỉnh sửa. Tài liệu Server/SDK coi ATR là **single point of truth** của transaction protocol.
+ATR documents usually carry the prefix `_txn:atr-`, created automatically in the metadata collection; they are **not** an audit log or transaction journal for business logic to edit directly. Server/SDK documentation treats the ATR as the **single point of truth** of the transaction protocol.
 
-### Mô hình tổng quát
+### Overall Model
 
 ```mermaid
 flowchart TD
     A["Begin transaction"] --> B["Attempt: ctx.get / ctx.insert / ctx.replace"]
     B --> C["Staged mutations + ATR entry"]
-    C --> D{"Attempt thành công?"}
-    D -->|Không, có thể retry| E["Rollback attempt, retry lambda"]
+    C --> D{"Attempt succeeded?"}
+    D -->|No, retryable| E["Rollback attempt, retry lambda"]
     E --> B
-    D -->|Không thể retry| F["TransactionFailed/Expired<br/>chưa tới commit point"]
-    D -->|Có| G["Commit point: ATR update atomic"]
-    G --> H["Unstaging từng document"]
+    D -->|Non-retryable| F["TransactionFailed/Expired<br/>commit point not reached"]
+    D -->|Yes| G["Commit point: atomic ATR update"]
+    G --> H["Unstaging each document"]
     H --> I["TransactionResult"]
-    G -. "Response/connection lost" .-> J["TransactionCommitAmbiguous<br/>không rõ commit point"]
-    J --> K["Cleanup: finish commit hoặc rollback"]
+    G -. "Response/connection lost" .-> J["TransactionCommitAmbiguous<br/>commit point uncertain"]
+    J --> K["Cleanup: finish commit or rollback"]
 ```
 
-Các node trong sơ đồ mô tả **logical lifecycle**, không bảo đảm SDK ném một exception ngay đúng tại một node hay cleanup hoàn tất đồng bộ. Dấu mốc quan trọng vẫn là **ATR commit point** và việc client có biết chắc nó đã xảy ra hay không.
+The nodes in the diagram describe the **logical lifecycle**; they do not guarantee the SDK throws an exception at an exact node or that cleanup completes synchronously. The critical milestone remains the **ATR commit point** and whether the client knows for certain if it occurred.
 
-### Vị trí metadata collection
+### Metadata Collection Location
 
-Theo mặc định, ATR thường nằm ở `_default._default` của bucket chứa document được mutation đầu tiên trong transaction. Dự án cũng có thể cấu hình metadata collection riêng. **Không xóa default collection hoặc metadata collection khi còn transaction dùng ATR ở đó**; việc đó có thể ảnh hưởng cleanup, khả năng commit và khả năng khôi phục.
+By default, the ATR typically resides in `_default._default` of the bucket containing the first mutated document in the transaction. Projects can also configure a dedicated metadata collection. **Do not delete the default collection or metadata collection while transactions still use ATRs there**; doing so can disrupt cleanup, commit capability, and recovery.
 
-## 4. Commit point và khả năng nhìn thấy dữ liệu
+## 4. Commit Point and Data Visibility
 
-Trước commit point, staged changes được giữ trong metadata/XATTR. Sau commit point, các **transaction-aware readers** dùng ATR để xem trạng thái committed; các **non-transactional readers** có thể còn thấy body cũ cho tới khi các document được unstaged.
+Before the commit point, staged changes are held in metadata/XATTR. After the commit point, **transaction-aware readers** use the ATR to observe the committed state; **non-transactional readers** may still see the old body until the documents are unstaged.
 
 ```mermaid
 sequenceDiagram
@@ -140,34 +140,34 @@ sequenceDiagram
     participant TR as Transaction-aware reader
     participant KV as Non-transactional KV reader
     Tx->>CB: ctx.replace(stock), ctx.insert(order)
-    Note over CB: Staged mutations trong XATTR
+    Note over CB: Staged mutations in XATTR
     KV->>CB: get(stock)
-    CB-->>KV: Body cũ
+    CB-->>KV: Old body
     Tx->>CB: Commit attempt (ATR update)
-    Note over CB: Commit point đã đạt
+    Note over CB: Commit point reached
     TR->>CB: Transactional read
-    CB-->>TR: State mới đã committed
-    KV->>CB: get(stock), chưa unstaged xong
-    CB-->>KV: Có thể vẫn body cũ
-    CB->>CB: Async unstaging hoàn tất
+    CB-->>TR: New committed state
+    KV->>CB: get(stock), not yet unstaged
+    CB-->>KV: May still return old body
+    CB->>CB: Async unstaging completes
     KV->>CB: get(stock)
-    CB-->>KV: State mới
+    CB-->>KV: New state
 ```
 
-**Không dùng một lần `collection.get(id)` thấy body cũ để kết luận transaction vừa timeout chắc chắn chưa commit.** Nó có thể đã commit ở ATR nhưng chưa hoàn tất unstaging. Ngược lại, không được coi JSON có key Order mới là đủ chứng minh mọi downstream side effects (payment, notification) cũng đã hoàn tất.
+**Do not use a single `collection.get(id)` returning the old body to conclude that a timed-out transaction definitely did not commit.** It may have committed in the ATR but not yet finished unstaging. Conversely, do not treat the presence of a new Order key in JSON as sufficient proof that all downstream side effects (payment, notification) have also completed.
 
-### Đọc chính xác bằng góc nhìn nào?
+### Which Perspective Reads Accurately?
 
-- **Trong cùng attempt:** `ctx.get` thấy staged writes của chính transaction (*read your own writes*).
-- **Transaction-aware reader khác:** sau commit point có thể đọc state committed theo transaction protocol.
-- **KV thường/SQL++ ngoài transaction:** cần đánh giá thời gian unstaging và index consistency; có thể chưa quan sát tất cả cập nhật tại cùng một thời điểm.
-- **System management/ATR inspection:** dành cho SDK và runbook vận hành có kiểm soát, không làm business app tự đọc/sửa `_txn:atr-*` để thay API transaction.
+- **Within the same attempt:** `ctx.get` observes the transaction’s own staged writes (*read your own writes*).
+- **Another transaction-aware reader:** after the commit point, can read the committed state per the transaction protocol.
+- **Regular KV/SQL++ outside a transaction:** must account for unstaging time and index consistency; may not observe all updates at the exact same instant.
+- **System management/ATR inspection:** reserved for the SDK and controlled operational runbooks, not for business apps to read/edit `_txn:atr-*` instead of transaction APIs.
 
-Tính nguyên tử và khả năng nhìn thấy tức thời qua **mọi** API ngoài transaction không đồng nghĩa nhau. Dự án cần thiết kế API/status/read model phù hợp với nhu cầu nghiệp vụ.
+Atomicity and immediate visibility across **all** non-transactional APIs are not synonymous. Projects must design APIs, status endpoints, and read models suited to business requirements.
 
-## 5. Ba ngoại lệ kết quả giao dịch trong Java SDK
+## 5. Three Transaction Outcome Exceptions in the Java SDK
 
-Các exception thuộc package `com.couchbase.client.java.transactions.error`:
+These exceptions belong to package `com.couchbase.client.java.transactions.error`:
 
 ```java
 import com.couchbase.client.java.transactions.error.TransactionFailedException;
@@ -175,17 +175,17 @@ import com.couchbase.client.java.transactions.error.TransactionExpiredException;
 import com.couchbase.client.java.transactions.error.TransactionCommitAmbiguousException;
 ```
 
-| Loại | SDK biết chắc điều gì? | Rollback/cleanup | Quy tắc API/side effect |
+| Type | What does the SDK know for sure? | Rollback/cleanup | API/side-effect rule |
 | --- | --- | --- | --- |
-| `TransactionFailedException` | Không đi qua commit point; thường fail sớm | SDK cố rollback, cleanup có thể tiếp tục | Không báo Order đã commit; giữ cause |
-| `TransactionExpiredException` | Không đi qua commit point; retries/timeout hết hạn | Rollback attempt, staged metadata được cleanup | Không báo commit; xem timeout và contention |
-| `TransactionCommitAmbiguousException` | Không biết đã đến commit point hay chưa | Cleanup cuối cùng hoàn tất commit hoặc rollback | **Không tự chạy lại** tạo Order/giữ stock/gửi thanh toán |
+| `TransactionFailedException` | Did not pass the commit point; usually fast failure | SDK attempts rollback; cleanup may continue | Do not report Order committed; preserve cause |
+| `TransactionExpiredException` | Did not pass the commit point; retries/timeout exhausted | Attempt rolled back, staged metadata cleaned up | Do not report commit; inspect timeout and contention |
+| `TransactionCommitAmbiguousException` | Unknown whether the commit point was reached | Cleanup eventually finishes commit or rollback | **Do not re-run** Order creation/stock hold/payment |
 
-Tài liệu Couchbase tách rõ `TransactionFailedException` (fast failure), `TransactionExpiredException` (hết transaction timeout) và `TransactionCommitAmbiguousException`. SDK có thể tự thử lại những lỗi tạm thời **trước khi** một trong ba exception tới application. Đừng tự suy từ một exception SQL++/KV bên trong rằng toàn bộ giao dịch có cùng trạng thái.
+Couchbase documentation clearly distinguishes `TransactionFailedException` (fast failure), `TransactionExpiredException` (transaction timeout exhausted), and `TransactionCommitAmbiguousException`. The SDK may automatically retry transient errors **before** one of these three exceptions reaches the application. Do not infer from an inner SQL++/KV exception that the entire transaction has the same state.
 
 ### `TransactionFailedException`
 
-Ví dụ: trong attempt, business logic phát hiện stock không đủ:
+For example, inside an attempt, business logic detects insufficient stock:
 
 ```java
 public class InsufficientStockException extends RuntimeException {
@@ -204,10 +204,10 @@ try {
         if (available < 2) {
             throw new InsufficientStockException("Not enough stock");
         }
-        // Các thao tác transaction khác...
+        // Other transaction operations...
     });
 } catch (TransactionCommitAmbiguousException ambiguous) {
-    // Outcome chưa xác định; không coi là hết stock.
+    // Outcome undetermined; do not treat as out of stock.
     throw new OrderCommitUnknownException(ambiguous);
 } catch (TransactionFailedException failed) {
     if (failed.getCause() instanceof InsufficientStockException) {
@@ -217,32 +217,32 @@ try {
 }
 ```
 
-`OrderCommitUnknownException` và `OrderTransactionFailureException` là các exception do ứng dụng định nghĩa. SDK có thể bọc business exception trong `getCause()`, nhưng **không phải mọi cause đều là business validation**: có thể là `DocumentExistsException`, `DocumentNotFoundException`, contention, mapping/serialization hoặc network.
+`OrderCommitUnknownException` and `OrderTransactionFailureException` are application-defined exceptions. The SDK can wrap a business exception in `getCause()`, but **not every cause is business validation**: it could be `DocumentExistsException`, `DocumentNotFoundException`, contention, mapping/serialization, or network failure.
 
 ### `TransactionExpiredException`
 
-Đây là trường hợp đã hết budget của transaction sau retries/đợi, **nhưng chưa đạt commit point**. Nó khác với client HTTP timeout nói chung. Nếu gateway trả HTTP 504 khi một transaction đang commit thì gateway timeout không xác định transaction outcome; chỉ khi SDK thực sự trả `TransactionExpiredException` theo contract mới có bằng chứng transaction attempt **không commit**.
+This occurs when the transaction’s time budget expires after retries/waiting, **without reaching the commit point**. It differs from a generic HTTP client timeout. If a gateway returns HTTP 504 while a transaction is committing, the gateway timeout does not determine the transaction outcome; only when the SDK actually throws `TransactionExpiredException` per its contract do you have evidence that the transaction attempt **did not commit**.
 
-Một timeout có thể vượt quá khoảng cấu hình chính xác do một operation bên trong lambda đang blocking hoặc một KV operation bắt đầu gần deadline. Không thiết kế business như thể timer sẽ dừng mọi instruction đúng ở mili-giây đã cấu hình.
+A timeout can exceed the exact configured duration if a blocking operation inside the lambda or a KV operation started right near the deadline. Do not design business logic assuming a timer halts every instruction at the exact configured millisecond.
 
 ### `TransactionCommitAmbiguousException`
 
-Lỗi xuất hiện gần thao tác **atomic commit** khi client không thể biết cập nhật ATR có thành công hay không. Nếu commit đã đạt, cleanup sẽ hoàn thành unstaging; nếu chưa đạt, cleanup xử lý rollback. Đó là hai hướng protocol hợp lệ và application **không thể tự chọn một hướng theo cảm tính**.
+This error occurs near the **atomic commit** operation when the client cannot determine whether updating the ATR succeeded. If the commit was reached, cleanup will complete unstaging; if not, cleanup handles rollback. Those are two valid protocol branches, and the application **cannot guess one branch arbitrarily**.
 
-Không được:
+Do not do this:
 
 ```java
-// Phản diện: tạo logical Order mới sau một commit ambiguous.
+// Anti-pattern: creating a new logical Order after an ambiguous commit.
 catch (TransactionCommitAmbiguousException ex) {
     return placeOrderWithNewRandomId(request);
 }
 ```
 
-Cách đúng là giữ **một operation identity ổn định**, ghi nhận trạng thái `COMMIT_UNKNOWN` (trong hệ thống tracking được thiết kế bền vững), và đối soát. Việc có thể retry **về sau** mà tài liệu SDK đề cập không phải cho phép retry một workflow không-idempotent ngay lập tức.
+The right approach is to preserve **a stable operation identity**, record `COMMIT_UNKNOWN` state (in a durably designed tracking system), and reconcile. The SDK documentation’s mention of retrying **later** does not authorize immediately retrying a non-idempotent workflow.
 
-## 6. `TransactionResult`: thành công nhưng chưa hoàn tất unstaging
+## 6. `TransactionResult`: Committed but Unstaging Incomplete
 
-Java SDK trả `TransactionResult` khi `transactions().run(...)` thành công:
+The Java SDK returns `TransactionResult` when `transactions().run(...)` succeeds:
 
 ```java
 import com.couchbase.client.java.transactions.TransactionResult;
@@ -256,36 +256,36 @@ TransactionResult result = cluster.transactions().run(ctx -> {
 });
 
 if (result.unstagingComplete()) {
-    // Mọi document đã được unstaged.
+    // All documents have been unstaged.
 } else {
-    // Commit point đã đạt, nhưng unstaging còn tiếp tục.
+    // Commit point reached, but unstaging is still continuing.
 }
 ```
 
-Hai nhánh **đều đã commit** theo transaction protocol. `unstagingComplete() == false` không phải rollback và không nên khiến service gửi lại `ctx.insert`. Nếu API dùng transactional reads, nó có thể xem trạng thái mới trước khi unstaging xong; nếu API phụ thuộc non-transactional KV/SQL++ reads ngay tức thì, phải có chính sách chờ/kiểm tra phù hợp.
+Both branches **have committed** according to the transaction protocol. `unstagingComplete() == false` is not a rollback and should not cause the service to re-send `ctx.insert`. If an API uses transactional reads, it can observe the new state before unstaging finishes; if an API relies immediately on non-transactional KV/SQL++ reads, it must have an appropriate waiting/checking policy.
 
-### Ba trạng thái không được đồng nhất
+### Three States That Must Not Be Conflated
 
-| Tín hiệu | Commit point | Unstaging | Thông điệp chính xác |
+| Signal | Commit point | Unstaging | Accurate message |
 | --- | --- | --- | --- |
-| `run()` success + `unstagingComplete()==true` | Đã đạt | Hoàn tất | “Transaction committed, unstaged” |
-| `run()` success + `unstagingComplete()==false` | Đã đạt | Có thể còn pending | “Transaction committed; cleanup continuing” |
-| `TransactionCommitAmbiguousException` | **Chưa biết** | Phụ thuộc outcome/cleanup | “Transaction outcome unknown” |
+| `run()` success + `unstagingComplete()==true` | Reached | Complete | “Transaction committed, unstaged” |
+| `run()` success + `unstagingComplete()==false` | Reached | May still be pending | “Transaction committed; cleanup continuing” |
+| `TransactionCommitAmbiguousException` | **Unknown** | Depends on outcome/cleanup | “Transaction outcome unknown” |
 
-### Nếu bắt buộc phải thấy toàn bộ kết quả ở reader thường
+### If Regular Readers Must See the Full Result
 
-Ví dụ một hệ thống fulfillment dùng KV reader thường để đọc Order và Stock. Nếu ngay sau commit cần các reader này quan sát state mới, có thể:
+For instance, a fulfillment system uses a regular KV reader to read Order and Stock. If those readers need to observe the new state immediately after commit, you can:
 
-1. Sử dụng transaction-aware reads theo API thích hợp;
-2. Dùng event/outbox với điều kiện publish chỉ khi state đã đủ sẵn sàng;
-3. Poll có giới hạn các document liên quan sau `unstagingComplete()==false` (không dùng một lần đọc để kết luận rollback);
-4. Nếu quá deadline thì báo “committed but not yet fully visible” cho service nội bộ, không tự retry transaction.
+1. Use transaction-aware reads via the appropriate API;
+2. Use events/outbox that only publish once the state is sufficiently ready;
+3. Perform bounded polling of the relevant documents after `unstagingComplete()==false` (never conclude rollback from a single read);
+4. If the deadline expires, report “committed but not yet fully visible” to internal services rather than retrying the transaction.
 
-Không nên tự sửa `txn` XATTR hoặc ATR để làm “unstaging nhanh hơn”.
+Do not modify `txn` XATTR or the ATR directly to “make unstaging faster.”
 
-## 7. Viết một transaction KV đúng qua `ctx`
+## 7. Writing a Proper KV Transaction via `ctx`
 
-Ví dụ đầy đủ về luồng tạo Order và trừ inventory, chưa gọi payment provider:
+Full example of an Order creation and inventory reservation flow, prior to calling a payment provider:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -340,31 +340,31 @@ public TransactionResult reserveAndCreateOrder(
 }
 ```
 
-**Giả định:** `stock.available`/`reserved` là number hợp lệ; `stockKey`, `orderKey`, `eventKey` được **tạo/kiểm tra từ trusted tenant context**, không tin trực tiếp query parameter. Code mẫu bỏ bớt lớp service, imports của domain exception và cấu hình cluster; nó mô tả chính xác **cách dùng transaction context**, không phải dự án hoàn chỉnh để chạy trong production.
+**Assumptions:** `stock.available`/`reserved` are valid numbers; `stockKey`, `orderKey`, and `eventKey` are **constructed/validated from a trusted tenant context**, never trusting raw query parameters directly. This sample omits the service layer, domain exception imports, and cluster configuration; it accurately demonstrates **how to use the transaction context**, not a complete production-ready project.
 
-**Quan trọng:** nếu lambda được retry, `ctx.get` đọc lại inventory và tính toán lại quantity dựa trên state mới. Điều này giúp xử lý xung đột giữa attempts. Ba `ctx` mutations thuộc cùng transaction. Nếu một lệnh `ctx.insert` gặp ID đã tồn tại, attempt sẽ thất bại và cần phân loại `getCause()`/idempotency record bên ngoài.
+**Important:** if the lambda is retried, `ctx.get` re-reads inventory and recomputes quantities based on the latest state. This helps resolve conflicts across attempts. The three `ctx` mutations belong to the same transaction. If a `ctx.insert` encounters an already existing ID, the attempt fails and requires classifying `getCause()` or checking an external idempotency record.
 
-### Mẫu sai: gọi SDK KV thường trong lambda
+### Anti-Pattern: Calling Regular SDK KV Inside the Lambda
 
 ```java
 cluster.transactions().run(ctx -> {
-    // SAI: không thuộc giao dịch đang chạy!
+    // WRONG: not part of the running transaction!
     orders.insert("order::shop-a::ORD-103",
         JsonObject.create().put("state", "CREATED"));
 
-    // Dùng transaction API mới đúng cho nghiệp vụ atomic.
+    // Only the transaction API is valid for atomic business operations.
     var stock = ctx.get(inventory, "stock::shop-a::SKU-101");
     // ...
 });
 ```
 
-`orders.insert(...)` ở đây là regular KV mutation, **không rollback cùng transaction** và có thể chạy nhiều lần khi lambda được retry. Cần dùng `ctx.insert(orders, key, body)`; cùng nguyên tắc cho `get`/`replace`/`remove` nếu muốn tham gia transaction.
+Here `orders.insert(...)` is a regular KV mutation; it **does not roll back with the transaction** and can execute multiple times when the lambda is retried. You must use `ctx.insert(orders, key, body)`, and apply the same rule to `get`/`replace`/`remove` if they should participate in the transaction.
 
-## 8. Lỗi trong lambda: bắt exception hay dừng attempt?
+## 8. Errors Inside the Lambda: Catch Exception or Halt the Attempt?
 
-Tài liệu Java SDK cảnh báo: khi một **transactional KV mutation** bên trong attempt đã thất bại, attempt thường **không thể tiếp tục**; mọi operation và commit tiếp theo sẽ thất bại. SDK có thể quyết định rollback rồi chạy lại một attempt mới. **Ngoại lệ đáng chú ý:** `ctx.get` báo document không tồn tại có thể được bắt để xử lý lựa chọn nghiệp vụ; theo JavaDoc, một số lỗi `ctx.query` cũng có thể được ứng dụng bắt/bỏ qua mà attempt vẫn tiếp tục. Không mở rộng ngoại lệ này sang mọi transactional KV mutation.
+Java SDK documentation warns that once a **transactional KV mutation** inside an attempt fails, the attempt typically **cannot continue**; any subsequent operations and commit will fail. The SDK may decide to roll back and retry a new attempt. **Notable exception:** `ctx.get` reporting a missing document can be caught to handle optional business logic; per JavaDoc, certain `ctx.query` errors can also be caught/ignored by the application while allowing the attempt to continue. Do not extend this exception to all transactional KV mutations.
 
-### Ví dụ `ctx.get` thiếu document
+### Example: `ctx.get` Missing Document
 
 ```java
 import com.couchbase.client.core.error.DocumentNotFoundException;
@@ -373,20 +373,20 @@ cluster.transactions().run(ctx -> {
     try {
         var maybeVoucher =
             ctx.get(vouchers, "voucher::shop-a::NEWUSER");
-        // Nếu có voucher, dùng trong chính attempt.
+        // If present, apply voucher within the same attempt.
     } catch (DocumentNotFoundException notFound) {
-        // Một lựa chọn nghiệp vụ có thể chấp nhận:
-        // không áp voucher, vẫn tiếp tục transaction.
+        // An acceptable business branch:
+        // do not apply voucher, continue the transaction.
     }
 
-    // Những bước giao dịch tiếp theo chỉ khi contract cho phép.
+    // Subsequent transactional steps only when contract permits.
 });
 ```
 
-`vouchers` là `Collection` giả định đã khai báo. Đừng mở rộng mẫu này thành:
+`vouchers` is an assumed declared `Collection`. Do not extrapolate this pattern into:
 
 ```java
-// Phản diện: catch mọi lỗi rồi tiếp tục dù attempt đã failed.
+// Anti-pattern: catch all errors and keep going even though the attempt already failed.
 try {
     ctx.insert(orders, orderKey, orderBody);
 } catch (Exception ex) {
@@ -395,23 +395,23 @@ try {
 ctx.insert(outbox, eventKey, eventBody);
 ```
 
-Nếu `ctx.insert` đã thất bại, trạng thái attempt thường đã bị SDK đánh dấu rollback; các call tiếp theo không thể “đi tiếp như bình thường”. Bỏ qua exception có thể che nguyên nhân thật và tạo event không tương ứng Order. Nếu không chấp nhận lỗi, hãy để SDK xử lý rollback/retry hoặc chuyển lỗi nghiệp vụ có tên rõ.
+If `ctx.insert` failed, the attempt state has usually already been marked for rollback by the SDK; subsequent calls cannot simply “proceed as normal.” Swallowing the exception hides the root cause and risks creating an orphan event without an Order. If the failure is unacceptable, let the SDK handle rollback/retry or throw a clearly named business exception.
 
-### Ngoại lệ cho `ctx.query` không phải một giấy phép nuốt lỗi
+### The `ctx.query` Exception Is Not a License to Swallow Errors
 
-JavaDoc `TransactionAttemptContext.query(...)` cho phép caller **chọn bắt và bỏ qua một số query error**, khác với KV mutation error vốn làm attempt fail. Tuy nhiên, chỉ được tiếp tục khi error thực sự có ý nghĩa nghiệp vụ optional và transaction state vẫn hợp lệ. Ví dụ một query SELECT optional không tìm được keyspace là **lỗi cấu hình** chứ không phải “không có record”; phải xử lý root cause và không che nó bằng `catch (Exception) { }`.
+`TransactionAttemptContext.query(...)` JavaDoc allows callers to **choose to catch and ignore certain query errors**, unlike KV mutation errors which fail the attempt. However, only continue when the error truly represents optional business semantics and the transaction state remains valid. For example, an optional `SELECT` query failing to find a keyspace is a **configuration error**, not “no record found”; handle the root cause rather than masking it with `catch (Exception) { }`.
 
-### Lỗi lập trình cũng làm transaction fail
+### Programming Bugs Also Fail Transactions
 
-`NullPointerException`, conversion error hoặc validation exception ném trong lambda cũng là **lỗi của attempt**, không tự động được sửa bằng retry. Ghi nhận class/cause và bảo đảm không log raw document chứa dữ liệu nhạy cảm; sửa nguồn schema hoặc code.
+A `NullPointerException`, conversion error, or validation exception thrown inside the lambda is also an **attempt failure** and will not magically fix itself via retries. Record the class/cause while ensuring raw documents containing sensitive data are not logged; fix the schema source or code.
 
-### Domain rejection khác database outage
+### Domain Rejections Differ from Database Outages
 
-Ví dụ `InsufficientStockException` phát sinh sau khi đọc tồn kho hợp lệ và kiểm tra invariant; đó không phải lỗi hạ tầng tạm thời. Có thể mapping ra HTTP `409 Conflict` hoặc `422 Unprocessable Entity` tùy hợp đồng API. Còn `TransactionFailedException` có cause `AuthenticationFailureException` hay thiếu index cần điều tra vận hành, không được map tất cả thành “hết hàng”.
+For example, `InsufficientStockException` occurs after validly reading inventory and checking an invariant; it is not a transient infrastructure fault. It can map to HTTP `409 Conflict` or `422 Unprocessable Entity` depending on the API contract. By contrast, `TransactionFailedException` caused by `AuthenticationFailureException` or a missing index requires operational investigation and must not all be mapped to “out of stock.”
 
-## 9. Retry của transaction SDK và sự khác nhau giữa attempt/workflow
+## 9. Transaction SDK Retries and the Difference Between Attempt and Workflow
 
-SDK có thể retry **một operation**, rồi retry **toàn bộ lambda** khi phát hiện xung đột mà nó tin có thể giải quyết được (ví dụ hai transaction cùng cập nhật một document). Số lần lambda chạy có thể lớn hơn một, trong khi application chỉ gọi `transactions().run(...)` một lần.
+The SDK can retry **an operation**, and then retry **the entire lambda** when it detects a conflict it believes is resolvable (such as two transactions updating the same document concurrently). The lambda may run more than once even though the application calls `transactions().run(...)` only once.
 
 ```text
 One application call:
@@ -429,28 +429,28 @@ One application call:
     commit point -> success
 ```
 
-### Hệ quả đối với side effect
+### Implications for Side Effects
 
-Không đặt các tác vụ bên ngoài DB trực tiếp trong lambda:
+Do not place external non-DB operations directly inside the lambda:
 
 ```java
 cluster.transactions().run(ctx -> {
     var stock = ctx.get(inventory, stockKey);
     ctx.replace(stock, updatedStock);
 
-    paymentProvider.charge(card, amount);  // SAI nếu không idempotent.
-    emailSender.send(receipt);              // SAI.
-    messageBroker.publish(orderEvent);      // SAI.
+    paymentProvider.charge(card, amount);  // WRONG if non-idempotent.
+    emailSender.send(receipt);              // WRONG.
+    messageBroker.publish(orderEvent);      // WRONG.
 });
 ```
 
-Trong trường hợp lambda retry, payment/email/event có thể chạy nhiều lần; trong trường hợp transaction failed, tác dụng phụ ngoài Couchbase **không rollback**. Thay bằng outbox record được `ctx.insert` cùng Order/Stock và một publisher riêng có deduplication, cộng thêm idempotency key do payment provider hỗ trợ.
+If the lambda retries, payment/email/event can execute multiple times; if the transaction fails, side effects outside Couchbase **do not roll back**. Instead, write an outbox record via `ctx.insert` alongside Order/Stock and use a separate publisher with deduplication, plus an idempotency key supported by the payment provider.
 
-### Không tự retry cả service method khi commit ambiguous
+### Do Not Blindly Retry the Entire Service Method on Commit Ambiguity
 
 ```java
-// Phản diện: @Retryable hoặc RetryTemplate áp dụng mọi RuntimeException
-// sẽ có thể chạy lại transaction sau TransactionCommitAmbiguousException.
+// Anti-pattern: @Retryable or RetryTemplate applied to all RuntimeExceptions
+// can re-run the transaction after TransactionCommitAmbiguousException.
 public OrderResponse placeOrder(CreateOrderRequest request) {
     cluster.transactions().run(ctx -> {
         // ...
@@ -459,9 +459,9 @@ public OrderResponse placeOrder(CreateOrderRequest request) {
 }
 ```
 
-Nếu service có framework retry bao quanh mọi lỗi và không phân loại commit ambiguity, một transaction **đã commit nhưng response mất** có thể bị chạy lại thành business command thứ hai. Cần exclude commit ambiguous khỏi retry “blind”, giữ idempotency key/fingerprint và đối soát trước.
+If a service wraps all errors in a retry framework without isolating commit ambiguity, a transaction that **already committed with a lost response** can be re-executed as a second business command. Exclude commit ambiguity from “blind” retries, preserve an idempotency key/fingerprint, and reconcile first.
 
-## 10. Trường hợp commit đã xảy ra nhưng client chưa biết
+## 10. When Commit Occurred but the Client Does Not Know Yet
 
 ```mermaid
 sequenceDiagram
@@ -473,7 +473,7 @@ sequenceDiagram
     SDK->>CB: Stage Order/Inventory/Outbox
     SDK->>CB: Commit ATR entry
     CB->>CB: ATR marked COMMITTED
-    CB--xSDK: Response mất sau commit point
+    CB--xSDK: Response lost after commit point
     SDK-->>Service: TransactionCommitAmbiguousException
     Service->>Reconciler: Mark logical operation UNKNOWN
     CB->>CB: Cleanup/unstaging
@@ -482,25 +482,25 @@ sequenceDiagram
     Reconciler-->>Service: Confirm operationId completed
 ```
 
-**Trường hợp đối xứng** cũng có thể xảy ra: commit ATR không diễn ra trước khi timeout; cleanup sẽ rollback staged changes. Vì SDK không thể biết hướng nào trong khoảng thời gian ấy, application phải cho phép **hai kết luận** thay vì cố đoán từ việc response mất.
+The **symmetric case** can also happen: the ATR commit did not occur before timeout, so cleanup rolls back staged changes. Because the SDK cannot tell which path took place in that window, the application must allow **both conclusions** rather than guessing based on a lost response.
 
-### Không tự đọc XATTR `txn` rồi đổi trạng thái
+### Do Not Read `txn` XATTR Directly and Mutate State
 
-ATR/XATTR là **protocol metadata**, không phải API hỗ trợ end user kiểm tra đơn hàng. Chỉ SDK/cleanup và công cụ vận hành được cấp quyền nên dùng metadata này theo tài liệu. Mã nghiệp vụ không được:
+ATR/XATTR are **protocol metadata**, not a supported end-user API for checking orders. Only SDK/cleanup and authorized operational tools should interact with this metadata per documentation. Business code must not:
 
-- tự gọi SQL++ `UPDATE` vào ATR để đánh dấu `COMMITTED`;
-- xóa `_txn:atr-*` để “giải phóng lock”;
-- sửa hoặc làm sạch field `txn` trên document;
-- tạo lại metadata collection khi có conflict mà chưa xác minh backup/recovery;
-- suy transaction status từ một attribute nội bộ không được bảo đảm ổn định qua SDK version.
+- run SQL++ `UPDATE` against an ATR to mark it `COMMITTED`;
+- delete `_txn:atr-*` to “release locks”;
+- edit or strip the `txn` field on documents;
+- recreate the metadata collection during a conflict without verifying backup/recovery;
+- infer transaction status from an internal attribute whose format is not guaranteed stable across SDK versions.
 
-Để kiểm tra **khả năng đã commit**, ưu tiên **dấu vết nghiệp vụ nằm trong cùng transaction** (Order + outbox + request ID), dùng transactional reads và kiểm tra sau cleanup khi cần. Nếu bằng chứng chưa đủ, trạng thái đúng là **UNKNOWN**, không phải SUCCESS/FAILED.
+To check **commit probability**, prefer **business evidence written inside the same transaction** (Order + outbox + request ID), use transactional reads, and verify after cleanup when needed. If evidence is insufficient, the proper state is **UNKNOWN**, not SUCCESS/FAILED.
 
-## 11. Timeout và cấu hình transaction
+## 11. Timeouts and Transaction Configuration
 
-Tài liệu Java SDK cho biết **transaction timeout mặc định 15 giây** trong cấu hình thông thường. Có thể chỉnh toàn cục hoặc từng transaction, nhưng tăng timeout **không loại bỏ hoàn toàn ambiguity**.
+Java SDK documentation specifies a **default transaction timeout of 15 seconds** in standard configurations. You can configure it globally or per transaction, though increasing the timeout **does not eliminate ambiguity**.
 
-### Cấu hình toàn SDK
+### Global SDK Configuration
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -516,9 +516,9 @@ Cluster cluster = Cluster.connect(
 );
 ```
 
-`connectionString`, `username` và `password` là biến cấu hình/secret an toàn, không nên có literal credential trong code. Các bản SDK cũ còn có factory `TransactionsConfig.timeout(...)`, nhưng Java SDK 3.13 khuyến nghị callback builder ở ví dụ để tránh static factory deprecated. Kiểm tra version/runtime configuration của dự án.
+`connectionString`, `username`, and `password` are secure configuration/secret variables; never hardcode literal credentials in code. Older SDK releases also had `TransactionsConfig.timeout(...)` factories, whereas Java SDK 3.13 recommends the callback builder shown here to avoid deprecated static factories. Verify the version and runtime configuration of your project.
 
-### Cấu hình theo transaction
+### Per-Transaction Configuration
 
 ```java
 import static com.couchbase.client.java.transactions.TransactionOptions.transactionOptions;
@@ -528,37 +528,37 @@ TransactionResult result = cluster.transactions().run(ctx -> {
 }, transactionOptions().timeout(Duration.ofSeconds(25)));
 ```
 
-### Trade-off khi tăng timeout
+### Trade-Offs of Increasing the Timeout
 
-- **Có lợi:** SDK có thêm thời gian xử lý xung đột/rebalance/temporary failures.
-- **Có hại:** staged documents có thể bị giữ trong transaction lâu hơn, tăng contention cho writers khác.
-- **Không đủ:** nếu connection mất ngay khi commit ATR, vẫn có thể ambiguous.
-- **Không chính xác tuyệt đối:** một blocking call hoặc KV timeout bên trong lambda có thể làm tổng elapsed vượt time budget đã đặt.
-- **Không thay business deadline:** HTTP gateway có thể đã timeout trước transaction, client đã retry bằng request mới.
+- **Benefit:** gives the SDK more time to handle conflicts, rebalances, or transient failures.
+- **Cost:** staged documents may be held in a transaction longer, increasing contention for other writers.
+- **Not sufficient:** if the connection drops right at ATR commit, ambiguity can still happen.
+- **Not exact:** a blocking call or KV timeout inside the lambda can push total elapsed time past the configured budget.
+- **Does not replace business deadlines:** the HTTP gateway may already time out before the transaction, causing the client to retry with a new request.
 
-Chọn timeout dựa trên P95/P99 transaction duration, số document và cross-node operations, network/replica health, mức độ tranh chấp và SLA nghiệp vụ. Không tăng lên vài phút chỉ vì “giao dịch đôi khi lỗi” khi chưa phân loại root cause.
+Choose timeouts based on P95/P99 transaction duration, document count and cross-node operations, network/replica health, contention levels, and business SLA. Do not raise it to several minutes simply because “transactions occasionally fail” without classifying the root cause.
 
-## 12. Durability, replica và môi trường một node
+## 12. Durability, Replicas, and Single-Node Environments
 
-Couchbase Distributed Transactions sử dụng durable writes trong protocol. Với self-managed **single-node** và bucket được cấu hình replica=1, durability cần majority/replica có thể không đáp ứng, dẫn tới `DurabilityImpossibleException` và transaction failure; tài liệu SDK có hướng dẫn điều chỉnh replica count của môi trường phát triển phù hợp.
+Couchbase Distributed Transactions rely on durable writes in the protocol. On a self-managed **single-node** cluster with a bucket configured with `replica=1`, durability requiring majority/replicas cannot be satisfied, resulting in `DurabilityImpossibleException` and transaction failure; SDK docs explain how to adjust replica counts appropriately for development environments.
 
-| Triệu chứng | Hướng điều tra | Không nên làm |
+| Symptom | Investigation path | What not to do |
 | --- | --- | --- |
-| Lab một node transactions luôn fail | Bucket replica count, Server version | Bỏ transaction validation và kết luận code sai |
-| Durable writes timeout | Replica availability, node health, SyncWrite | Giảm durability tùy tiện trong production |
-| `TransactionExpiredException` | Timeout, contention, rebalance, network | Retry không giới hạn trong HTTP |
-| `TransactionCommitAmbiguousException` | Lỗi ngay commit point/response mất | Đánh dấu rollback rồi chạy lại |
-| Unstaging chậm | Cleanup threads, cluster load, active transaction count | Xóa thủ công ATR hoặc `txn` XATTR |
+| Single-node lab transactions always fail | Bucket replica count, Server version | Skip transaction validation and conclude the code is buggy |
+| Durable writes time out | Replica availability, node health, SyncWrite | Arbitrarily lower durability in production |
+| `TransactionExpiredException` | Timeout, contention, rebalance, network | Retry unboundedly over HTTP |
+| `TransactionCommitAmbiguousException` | Failure right at commit point / lost response | Assume rollback and re-run |
+| Slow unstaging | Cleanup threads, cluster load, active transaction count | Manually delete ATR or `txn` XATTR |
 
-Với Couchbase Capella single-node, replica defaults có thể khác self-managed; cần kiểm tra cấu hình thực của cluster thay vì áp dụng quy tắc một node chung. Đồng bộ giờ các node bằng NTP cũng giúp metadata cleanup/expiry hoạt động dự đoán được; đồng hồ lệch không tự đồng nghĩa ACID bị phá.
+On Couchbase Capella single-node setups, replica defaults may differ from self-managed clusters; inspect actual cluster configuration instead of applying a blanket single-node rule. Keeping node clocks synchronized via NTP also keeps metadata cleanup/expiry predictable; clock skew alone does not automatically mean ACID is broken.
 
-## 13. Spring Data Couchbase `@Transactional` tham gia giao dịch thế nào?
+## 13. How Spring Data Couchbase `@Transactional` Participates in Transactions
 
-Spring Data Couchbase hỗ trợ tích hợp Couchbase Transactions qua các hoạt động Repository/Template phù hợp. Có thể dùng `@Transactional` trên service Spring-managed, `CouchbaseTransactionalOperator` hoặc SDK transaction lambda. **Cấu hình transaction manager và khả năng tham gia của từng API tùy Spring Data Couchbase version**; không thể gắn `@Transactional` lên một class bất kỳ rồi coi mọi call đều atomic.
+Spring Data Couchbase supports integrating Couchbase Transactions across compatible Repository/Template operations. You can use `@Transactional` on a Spring-managed service, `CouchbaseTransactionalOperator`, or SDK transaction lambdas. **Transaction manager configuration and per-API participation depend on the Spring Data Couchbase version**; you cannot simply annotate an arbitrary class with `@Transactional` and assume every call is atomic.
 
-### Entity với CAS version
+### Entity with CAS Version
 
-Tài liệu Spring Data Couchbase Transactions yêu cầu entity có `@Version Long` để chứa CAS (wrapper `Long`, không suy default primitive `long` cho mọi phiên bản):
+Spring Data Couchbase Transactions documentation requires the entity to have `@Version Long` to hold the CAS (wrapper `Long`; do not assume primitive `long` works across all versions):
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -584,13 +584,13 @@ public class SalesOrder {
     private String state;
 
     public SalesOrder() {}
-    // Constructor/getter/setter cần thiết theo mapping.
+    // Constructors/getters/setters required by mapping.
 }
 ```
 
-Bucket `commerce` lấy từ Spring Data configuration. Entity/Repository phải trỏ **đúng scope/collection** theo chủ trương thiết kế; nếu raw SDK/outbox dùng collection khác, phải khai báo rõ.
+The `commerce` bucket comes from Spring Data configuration. Entities/Repositories must point to the **correct scope/collection** per design; if raw SDK or outbox writes target another collection, declare it explicitly.
 
-### Service được Spring quản lý
+### Spring-Managed Service
 
 ```java
 import org.springframework.stereotype.Service;
@@ -618,71 +618,71 @@ public class OrderApplicationService {
 }
 ```
 
-`SalesOrderRepository`, `OutboxRepository` và `OutboxEvent` là các type phải được định nghĩa trong dự án (entities có mapping/CAS hợp lệ); ví dụ minh họa **cách đặt transaction boundary**. Cần có Couchbase transaction manager và Spring transaction infrastructure đúng version/configuration; không coi đoạn này là chứng minh integration đã hoạt động trong một project bất kỳ.
+`SalesOrderRepository`, `OutboxRepository`, and `OutboxEvent` are project-defined types (entities with valid mapping/CAS); the example illustrates **where to place the transaction boundary**. You need the Couchbase transaction manager and Spring transaction infrastructure matching your version/configuration; do not treat this snippet as proof that integration is active in an arbitrary project.
 
-### Điều kiện quan trọng
+### Critical Requirements
 
-| Điều kiện | Vì sao? |
+| Requirement | Why? |
 | --- | --- |
-| Bean `@Service` được Spring tạo và gọi qua proxy | Interceptor transaction mới chạy |
-| `@EnableTransactionManagement`/transaction integration phù hợp | Kích hoạt transaction advice theo setup |
-| Transaction manager Couchbase được cấu hình | Tránh chạy dưới manager của SQL database khác |
-| Entity `@Id`, `@Version` mapping đúng | CAS và entity lifecycle tham gia transaction |
-| Repository/Template operation được hỗ trợ | Không phải mọi method SDK/Query custom đều mặc nhiên tham gia |
-| Lambda/method body không có side effect ngoài DB không-idempotent | SDK/framework có thể thực thi lại phần thân |
+| `@Service` bean created by Spring and invoked via proxy | Ensures the transaction interceptor runs |
+| Appropriate `@EnableTransactionManagement`/transaction integration | Enables transaction advice per setup |
+| Couchbase transaction manager configured | Prevents running under a different SQL database manager |
+| Valid entity `@Id` and `@Version` mapping | Allows CAS and entity lifecycle to participate in the transaction |
+| Supported Repository/Template operations | Not every custom SDK/Query method participates automatically |
+| No non-idempotent external DB side effects in lambda/body | SDK/framework may re-execute the body |
 
-Đặc biệt, **self-invocation** như `this.recordOrderAndEvent(...)` từ một method khác cùng bean có thể **bỏ qua Spring proxy**, nên `@Transactional` không chạy như mong muốn. Kiểm thử integration cần xác nhận transaction thật, không chỉ thấy annotation trong source.
+In particular, **self-invocation** such as `this.recordOrderAndEvent(...)` from another method in the same bean can **bypass the Spring proxy**, causing `@Transactional` not to run as expected. Integration tests should verify real transactions rather than merely checking for annotations in source code.
 
-### `@Transactional` không nhất thiết theo semantics của RDBMS
+### `@Transactional` Does Not Necessarily Follow RDBMS Semantics
 
-Tài liệu Spring Data Couchbase có những giới hạn riêng; ở một số phiên bản, **rollback attributes** như `rollbackFor/noRollbackFor` bị bỏ qua và isolation thực tế là **read committed**. Không sao chép giả định isolation `SERIALIZABLE` hoặc nested transaction savepoint từ JDBC/JPA. Xem đúng Spring Data Couchbase release được triển khai và kiểm thử hành vi.
+Spring Data Couchbase documentation notes specific limitations; in some versions, **rollback attributes** such as `rollbackFor/noRollbackFor` are ignored, and effective isolation is **read committed**. Do not copy `SERIALIZABLE` isolation or nested transaction savepoint assumptions from JDBC/JPA. Check the exact deployed Spring Data Couchbase release and test its behavior.
 
-Nếu dùng đồng thời nhiều transaction managers trong Spring Boot (Couchbase + JPA), cần chỉ định manager/boundary đúng. Một `@Transactional` dùng transaction manager không phải Couchbase **không bảo đảm** hai Repository Couchbase calls sẽ tự thành một Couchbase transaction.
+If using multiple transaction managers simultaneously in Spring Boot (Couchbase + JPA), specify the correct manager and boundary. A `@Transactional` backed by a non-Couchbase transaction manager **does not guarantee** that two Couchbase Repository calls combine into a single Couchbase transaction.
 
-## 14. Spring Data Repository và `CouchbaseTemplate` trong SDK transaction lambda
+## 14. Spring Data Repository and `CouchbaseTemplate` Inside an SDK Transaction Lambda
 
-Tài liệu Spring Data Couchbase cho phép các operations phù hợp của Spring Data được thực hiện trong callback của `cluster.transactions().run(ctx -> ...)`, theo integration đã cấu hình; chúng có thể tự tham gia context của SDK transaction:
+Spring Data Couchbase documentation allows supported Spring Data operations to run inside a `cluster.transactions().run(ctx -> ...)` callback when properly integrated, letting them participate automatically in the SDK transaction context:
 
 ```java
 import com.couchbase.client.java.Cluster;
 import com.couchbase.client.java.transactions.TransactionResult;
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
 
-// Trong một Spring-managed service được cấu hình đúng:
+// Inside a properly configured Spring-managed service:
 TransactionResult result = cluster.transactions().run(ctx -> {
     SalesOrder current = couchbaseTemplate.findById(SalesOrder.class)
         .one("order::shop-a::ORD-101");
 
-    // Tạo bản copy/updated entity có @Id và @Version hợp lệ.
+    // Create a copy/updated entity with valid @Id and @Version.
     SalesOrder updated = changeOrderState(current, "CONFIRMED");
     couchbaseTemplate.replaceById(SalesOrder.class).one(updated);
 });
 ```
 
-`changeOrderState` là hàm domain do dự án định nghĩa; code chỉ minh họa **transaction-aware Spring operations** và phải xác nhận API signature với Spring Data version thực tế. Đừng tự chạy một `CouchbaseTemplate` khác với client factory/cluster khác rồi tin nó đã gia nhập transaction.
+`changeOrderState` is a project-defined domain function; this snippet only illustrates **transaction-aware Spring operations** and signatures must be verified against your actual Spring Data version. Never run a separate `CouchbaseTemplate` backed by a different client factory/cluster and assume it joined the transaction.
 
-### Những đường không tự gia nhập transaction
+### Paths That Do Not Automatically Join the Transaction
 
-Trong lambda SDK, đoạn sau **không phải transaction call**:
+Inside an SDK lambda, the following is **not a transactional call**:
 
 ```java
 cluster.transactions().run(ctx -> {
-    // Regular SDK call: KHÔNG thuộc transaction context.
+    // Regular SDK call: NOT part of the transaction context.
     orders.upsert("order::shop-a::ORD-101", JsonObject.create());
 });
 ```
 
-Với SDK trực tiếp phải dùng `ctx.insert`/`ctx.get`/`ctx.replace`/`ctx.remove` hoặc `ctx.query`. Với Spring Data phải bảo đảm framework API được hỗ trợ trong transaction integration cùng client factory. Nếu không chắc, ưu tiên code thuần SDK ctx rõ ràng cho business-critical multi-document transaction.
+With the direct SDK you must use `ctx.insert`/`ctx.get`/`ctx.replace`/`ctx.remove` or `ctx.query`. With Spring Data, verify that the framework API participates under the configured transaction integration and same client factory. When in doubt, prefer explicit SDK `ctx` calls for business-critical multi-document transactions.
 
-### Repository `save` có side effect callback
+### Repository `save` Side-Effect Callbacks
 
-Spring Data entity callbacks/custom converters có thể chạy khi save trong transaction; do lambda/method có thể được retry, callback không nên gửi email/gọi payment/HTTP không-idempotent. Callback có thể validate/chuẩn hóa domain object, nhưng phải có hành vi deterministic và không phụ thuộc external mutable state.
+Spring Data entity callbacks and custom converters can run during a transactional save; since the lambda/method may be retried, callbacks must never send emails or make non-idempotent payment/HTTP calls. Callbacks may validate or normalize domain objects, provided they remain deterministic and independent of external mutable state.
 
-## 15. Reactive transaction: phải trả Publisher đúng chuỗi
+## 15. Reactive Transactions: Must Return the Complete Publisher Chain
 
-Java SDK hỗ trợ `cluster.reactive().transactions().run(...)` và `ReactiveCollection`. Lambda reactive phải trả Publisher chứa **tất cả transactional operations**, để SDK đợi và quyết định commit.
+The Java SDK supports `cluster.reactive().transactions().run(...)` and `ReactiveCollection`. The reactive lambda must return a Publisher containing **all transactional operations** so the SDK can await them and decide on commit.
 
-### Ví dụ reactive transaction đơn giản
+### Simple Reactive Transaction Example
 
 ```java
 import com.couchbase.client.java.ReactiveCollection;
@@ -717,46 +717,46 @@ Mono<TransactionResult> saved =
     );
 ```
 
-Ví dụ minh họa cú pháp reactive SDK: `saved` chỉ thực sự thực thi khi có subscriber. Khi SDK phát `TransactionCommitAmbiguousException`, nó đi theo **error signal** và phải xử lý tại adapter/application boundary. Không dùng `block()` bên trong WebFlux event loop.
+This illustrates SDK reactive syntax: `saved` executes only when subscribed. When the SDK emits `TransactionCommitAmbiguousException`, it travels down the **error signal** and must be handled at the adapter/application boundary. Never call `block()` inside the WebFlux event loop.
 
-### `Mono<Void>` và operator `then`
+### `Mono<Void>` and the `then` Operator
 
-Một số transaction operations (đặc biệt `ctx.remove`) trả `Mono<Void>`, chỉ báo completion chứ không phát `onNext`. Dùng:
+Several transaction operations (notably `ctx.remove`) return `Mono<Void>`, signaling completion without emitting `onNext`. Use:
 
 ```java
 return ctx.remove(doc).then(ctx.insert(other, key, body));
 ```
 
-thay vì:
+instead of:
 
 ```java
-// Không chạy insert vì Mono<Void> không phát onNext.
+// Insert never runs because Mono<Void> emits no onNext.
 return ctx.remove(doc)
     .flatMap(ignored -> ctx.insert(other, key, body));
 ```
 
-Việc dùng sai operator có thể khiến một bước của transaction **không được chạy**, dù không có exception timeout. Đây là lỗi reactive composition chứ không phải thiếu role hoặc durability.
+Using the wrong operator can silently skip a transaction step without any timeout exception. That is a reactive composition bug, not a missing role or durability issue.
 
-### Không retry toàn bộ reactive transaction mù
+### Do Not Blindly `retry()` the Entire Reactive Transaction
 
 ```java
-// Phản diện: resubscribe sau commit ambiguous có thể chạy transaction mới.
+// Anti-pattern: resubscribing after commit ambiguity can start a new transaction.
 return cluster.reactive().transactions()
     .run(ctx -> createOrderPublisher(ctx))
     .retry();
 ```
 
-SDK transaction đã quản lý retry attempts cho nhiều lỗi transient. Reactor `retry()` trên publisher bên ngoài có thể **gọi transaction logic mới sau một outcome unknown**. Đặc biệt, nếu phương thức còn charge payment/publish event bên ngoài, nguy cơ lặp tăng. Lọc loại lỗi, dùng idempotency record/reconciliation và giữ budget; **commit ambiguous không phải lỗi để retry tự động không điều kiện**.
+The transaction SDK already manages retry attempts for many transient failures. Calling Reactor `retry()` on the outer publisher can **invoke fresh transaction logic after an unknown outcome**. Especially if the method also charges payment or publishes external events, duplication risk rises sharply. Filter exception types, use idempotency records/reconciliation, and enforce budgets; **commit ambiguity is not an error for unconditional auto-retry**.
 
-### Spring Data reactive `@Transactional`
+### Spring Data Reactive `@Transactional`
 
-Spring Data Couchbase có tích hợp reactive transaction với `@Transactional` và `CouchbaseTransactionalOperator` trong phiên bản hỗ trợ. Với reactive Spring Data, phải bảo đảm **Reactor context** được giữ trong pipeline thay vì tự `subscribe()` bên trong service; một subscription phụ có thể chạy ngoài transaction scope.
+Spring Data Couchbase supports reactive transaction integration with `@Transactional` and `CouchbaseTransactionalOperator` in supported versions. With reactive Spring Data, ensure the **Reactor context** stays intact across the pipeline rather than calling `subscribe()` manually inside a service; an unmanaged subscription can run outside the transaction scope.
 
-Tài liệu API `CouchbaseTransactionalOperator` cũng khuyến nghị cân nhắc **SDK reactive transaction lambda** trực tiếp với các Spring Data operations phù hợp, vì dễ thấy rõ lifecycle và xử lý commit error. Không dùng `TransactionalOperator.create(manager)` chung khi tài liệu version yêu cầu `CouchbaseTransactionalOperator.create(manager)`.
+`CouchbaseTransactionalOperator` API docs also suggest considering the **SDK reactive transaction lambda** directly with compatible Spring Data operations, making lifecycle and commit error handling explicit. Do not use generic `TransactionalOperator.create(manager)` when your version’s docs require `CouchbaseTransactionalOperator.create(manager)`.
 
-## 16. SQL++ trong giao dịch: dùng `ctx.query`, không `cluster.query`
+## 16. SQL++ Inside Transactions: Use `ctx.query`, Not `cluster.query`
 
-SDK transaction cho phép kết hợp KV với SQL++ `SELECT`, `INSERT`, `UPSERT`, `UPDATE`, `DELETE` và `MERGE`, nhưng **không cho phép DDL như `CREATE INDEX` trong transaction**.
+SDK transactions allow mixing KV with SQL++ `SELECT`, `INSERT`, `UPSERT`, `UPDATE`, `DELETE`, and `MERGE`, but **DDL statements like `CREATE INDEX` are prohibited inside transactions**.
 
 ```java
 import com.couchbase.client.java.Scope;
@@ -775,17 +775,17 @@ TransactionResult result = cluster.transactions().run(ctx -> {
             .parameters(JsonArray.from("shop-a", "REQ-101"))
     );
 
-    // rows.rowsAs(JsonObject.class) là dữ liệu trong transaction.
+    // rows.rowsAs(JsonObject.class) holds transactional data.
 });
 ```
 
-`ctx.query(sales, ...)` dùng query context của scope `sales` trong bucket `commerce`. Các tham số `$1`/`$2` là giá trị bound; **không nối tenant ID/SQL++ identifiers từ input HTTP vào statement**. Cần index/query privileges phù hợp cho scope/collection.
+`ctx.query(sales, ...)` uses the query context of scope `sales` in bucket `commerce`. `$1`/`$2` are bound parameters; **never concatenate tenant IDs or SQL++ identifiers from HTTP input into the statement**. Ensure appropriate index and query privileges exist for the scope/collection.
 
-### Vì sao `cluster.query` bên trong lambda là nguy hiểm?
+### Why Is `cluster.query` Inside the Lambda Dangerous?
 
 ```java
 cluster.transactions().run(ctx -> {
-    // SAI nếu kỳ vọng câu SQL++ này là một phần transaction.
+    // WRONG if you expect this SQL++ statement to join the transaction.
     cluster.query(
         "UPDATE `commerce`.`sales`.`inventory` " +
         "SET available = available - 2 " +
@@ -794,34 +794,34 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-Câu `cluster.query(...)` thường là Query Service request **độc lập**, không thuộc transaction `ctx`, nên không cùng rollback/commit với những `ctx.insert`/`ctx.replace` khác. Để tham gia giao dịch phải dùng `ctx.query(...)` với options đúng.
+`cluster.query(...)` executes an **independent** Query Service request outside transaction `ctx`, so it does not commit or roll back alongside other `ctx.insert`/`ctx.replace` calls. To participate in the transaction, use `ctx.query(...)` with appropriate options.
 
-### Query mode và permission surprise
+### Query Mode and Permission Surprises
 
-Theo tài liệu SDK, sau **câu query đầu tiên** trong transaction, những KV operations về sau có thể được thực thi qua Query Service (*query mode*). Do đó:
+Per SDK docs, after **the first query** in a transaction, subsequent KV operations may execute via the Query Service (*query mode*). Consequently:
 
-- `ctx.get/replace` trước query thường đi đường transactional KV và cần quyền thích hợp.
-- Sau khi vào query mode, những thao tác KV được chuyển thành SQL++ nội bộ, có thể đòi **Query Select/Update/Insert/Delete permissions** khác KV Data Reader/Writer.
-- Có thể có latency khác nhau; nếu tối ưu hiệu năng, sắp xếp KV operations **trước query đầu tiên** khi semantics cho phép.
-- Truy vấn transaction sử dụng index/Query Service và scan consistency riêng; không giả định một SQL++ hint có thể thay transaction protocol.
+- `ctx.get/replace` before a query typically take the transactional KV path and require KV privileges.
+- After entering query mode, KV operations are translated into internal SQL++, which may require **Query Select/Update/Insert/Delete permissions** distinct from KV Data Reader/Writer.
+- Latency profiles may differ; for performance, order KV operations **before the first query** when semantics permit.
+- Transactional queries use indexes, the Query Service, and dedicated scan consistency; do not assume a SQL++ hint can bypass the transaction protocol.
 
-Một giao dịch “KV-only chạy được” nhưng “thêm SELECT thì permission denied” có thể là RBAC/Query Service, không phải hỏng ATR hoặc CAS. Cần kiểm tra role chính xác ở `commerce.sales.orders`/`inventory`.
+A transaction that “succeeds KV-only” but “throws permission denied after adding SELECT” can be an RBAC/Query Service issue rather than broken ATR or CAS. Verify exact roles on `commerce.sales.orders`/`inventory`.
 
-### `@Query` của Spring Data trong transaction
+### Spring Data `@Query` Inside Transactions
 
-Trong `@Transactional`/SDK lambda mà framework hỗ trợ, một Repository `@Query` có thể tham gia transaction thông qua integration; cần **kiểm chứng từng loại thao tác** và mapping query context/parameters ở đúng phiên bản. Những câu Query ngoài transaction hoặc SDK raw calls không mặc nhiên được kéo vào một giao dịch chỉ vì nằm ở cùng method.
+Under supported `@Transactional`/SDK lambda setups, a Repository `@Query` can participate in a transaction via the integration; you should **verify each operation type** and query context/parameter mapping in your exact version. Queries executed outside the transaction or via raw SDK calls do not automatically join a transaction just by sitting in the same method.
 
-### DDL/index không được tự tạo lúc transaction fail
+### Never Create DDL/Indexes When a Transaction Fails
 
-Nếu transaction query báo thiếu index, không catch rồi chạy `CREATE INDEX` trong lambda; DDL không được hỗ trợ trong transaction. Provision index trong migration/IaC, chờ online, test query plan và RBAC trước khi mở traffic.
+If a transaction query fails due to a missing index, do not catch and run `CREATE INDEX` inside the lambda; DDL is unsupported in transactions. Provision indexes via migrations/IaC, wait for them to come online, and verify query plans and RBAC before opening traffic.
 
-## 17. ATR metadata collection: thiếu quyền hoặc xóa nhầm là lỗi nghiêm trọng
+## 17. ATR Metadata Collection: Missing Permissions or Accidental Deletion Is Critical
 
-Transactions cần metadata/ATR để ghi trạng thái attempt. Theo mặc định metadata có thể ở `bucket._default._default` của bucket chứa document mutated đầu tiên, nhưng dự án có thể chọn một collection riêng.
+Transactions require metadata/ATR to record attempt states. By default, metadata may reside in `bucket._default._default` of the bucket holding the first mutated document, though projects can designate a dedicated collection.
 
-### Cấu hình metadata collection riêng
+### Configuring a Dedicated Metadata Collection
 
-Tài liệu SDK hỗ trợ `TransactionKeyspace` để chỉ định metadata collection:
+SDK docs support `TransactionKeyspace` to specify the metadata collection:
 
 ```java
 import com.couchbase.client.java.transactions.TransactionKeyspace;
@@ -839,63 +839,63 @@ var cluster = Cluster.connect(
 );
 ```
 
-Ví dụ giả định `commerce.sales.transaction_metadata` **đã tồn tại** và app có quyền KV cần thiết trên collection này. Không tự tạo/delete metadata collection trong request hoặc chuyển vị trí metadata khi còn transaction cũ chưa cleanup. SDK cũ có `TransactionsConfig.metadataCollection(keyspace)` nhưng static factory đã deprecated trong SDK mới; callback builder ở ví dụ phù hợp hướng dẫn JavaDoc. Kiểm tra API của đúng version khi triển khai.
+This assumes `commerce.sales.transaction_metadata` **already exists** and the app has required KV permissions on it. Never create/drop the metadata collection during request handling or relocate metadata while older uncleaned transactions remain active. Older SDKs used `TransactionsConfig.metadataCollection(keyspace)`, whose static factory is deprecated in newer SDKs; the callback builder shown here matches JavaDoc guidance. Check your exact SDK version when implementing.
 
-### Tác động vận hành
+### Operational Impact
 
-| Thao tác/sự cố | Rủi ro |
+| Action/incident | Risk |
 | --- | --- |
-| Drop metadata collection đang được dùng | Mất thông tin transaction attempt, cleanup/commit có thể bị ảnh hưởng |
-| Thiếu RBAC Data Reader/Writer trên metadata collection | Transaction không truy cập được ATR |
-| Xóa hết `_txn:atr-*` bằng script | Phá transaction protocol và khả năng recovery |
-| Dùng collection metadata chứa dữ liệu nhạy cảm không kiểm soát | ATR có thể tham chiếu keyspace/document IDs |
-| Các app dùng nhiều metadata collections không thống nhất | Recovery/monitoring phức tạp và khó điều tra |
-| Không chạy cleanup khi app dừng | Staged changes có thể tồn tại lâu hơn dự kiến |
+| Dropping an active metadata collection | Loss of transaction attempt state; cleanup/commit can be impaired |
+| Missing KV Data Reader/Writer RBAC on metadata collection | Transactions cannot access the ATR |
+| Deleting all `_txn:atr-*` via script | Breaks the transaction protocol and recovery capability |
+| Uncontrolled access to metadata collection containing sensitive refs | ATR may reference keyspaces/document IDs |
+| Different apps using inconsistent metadata collections | Complicates recovery, monitoring, and investigation |
+| Disabling cleanup when apps shut down | Staged changes may persist longer than expected |
 
-ATRs có thể mang thông tin ID/scope/bucket của các document liên quan, nên cần **phân quyền và retention/audit** phù hợp. Không dump trực tiếp metadata XATTR/ATR vào HTTP response hoặc log công khai.
+ATRs can contain IDs, scopes, and buckets of involved documents, so apply proper **authorization, retention, and audit controls**. Never dump raw XATTR/ATR metadata into HTTP responses or public logs.
 
-### Cleanup hoạt động thế nào?
+### How Does Cleanup Work?
 
-SDK có asynchronous cleanup process theo dõi các attempts bị bỏ lại/expired. Nếu commit point đã đạt, cleanup hoàn tất unstaging; nếu chưa, cleanup rollback. Việc cleanup phụ thuộc các client/cluster có hoạt động thích hợp. **Không mặc định cleanup sẽ hoàn tất trong đúng 60 giây ở mọi outage**; tài liệu nói thường trong khoảng đó với cấu hình mặc định, nhưng sự cố underlying có thể kéo dài hơn.
+The SDK runs an asynchronous cleanup process that monitors abandoned/expired attempts. If the commit point was reached, cleanup finishes unstaging; if not, cleanup rolls back. Cleanup depends on clients/clusters operating properly. **Do not assume cleanup always finishes in exactly 60 seconds during every outage**; docs mention roughly that window under default settings, but underlying incidents can prolong it.
 
-## 18. Phân biệt lỗi dữ liệu, môi trường và giao dịch
+## 18. Distinguishing Data, Environment, and Transaction Errors
 
-Một transaction có thể không commit vì **nhiều nguyên nhân gốc**:
+A transaction can fail to commit due to **many root causes**:
 
-| Lớp lỗi | Ví dụ | Kết quả quan sát | Hành động |
+| Error class | Example | Observed outcome | Action |
 | --- | --- | --- | --- |
-| Domain validation | Stock không đủ, amount âm | `TransactionFailedException` bọc cause domain | Trả domain error, không retry |
-| Document key conflict | `ctx.insert` vào key tồn tại | Attempt fail hoặc SDK retry tùy lỗi | Kiểm tra operation ID/fingerprint |
-| Document không tồn tại | `ctx.get` vào stock key thiếu | Transaction fail nếu không xử lý | Sửa provisioning/data, không coi commit ambiguous |
-| Write-write contention | Hai transaction sửa cùng inventory | SDK có thể rollback/retry lambda | Quan sát retries/latency, tránh external side effects |
-| Durability impossible | Self-managed one-node + replica không đáp ứng | Failed/expired, cause durability | Sửa bucket/replica topology |
-| KV timeout/endpoint fail | Rebalance, mất node, network | SDK retries, có thể expired | Giới hạn budget, xem SDK context |
-| Query Service/index/RBAC | `ctx.query` không thực thi được | Transaction failure | Sửa index/role/query context |
-| ATR metadata inaccessible | Collection thiếu/permission denied | Failed/expired | Khôi phục metadata/provision/permission |
-| TLS/auth/credential | Cluster không thể xác thực | Failed/startup error | Sửa secret/cert/role |
-| Mất response tại commit point | ATR có thể đã cập nhật | `TransactionCommitAmbiguousException` | **Reconcile, không tự rollback** |
-| Commit xong, unstaging chưa hết | Cleanup đang tiếp tục | `TransactionResult` success, flag false | Không retry transaction |
+| Domain validation | Insufficient stock, negative amount | `TransactionFailedException` wrapping domain cause | Return domain error; do not retry |
+| Document key conflict | `ctx.insert` on an existing key | Attempt fails or SDK retries depending on error | Verify operation ID/fingerprint |
+| Missing document | `ctx.get` on missing stock key | Transaction fails if unhandled | Fix provisioning/data; do not treat as commit ambiguous |
+| Write-write contention | Two transactions edit the same inventory | SDK may roll back and retry lambda | Monitor retries/latency; avoid external side effects |
+| Durability impossible | Self-managed single-node + unreachable replica | Failed/expired with durability cause | Fix bucket/replica topology |
+| KV timeout/endpoint failure | Rebalance, node loss, network drop | SDK retries, may expire | Bound budgets; inspect SDK context |
+| Query Service/index/RBAC | `ctx.query` cannot execute | Transaction failure | Fix index/role/query context |
+| ATR metadata inaccessible | Missing collection or permission denied | Failed/expired | Restore metadata/provisioning/permissions |
+| TLS/auth/credential | Cluster authentication fails | Failed/startup error | Fix secret/cert/role |
+| Lost response at commit point | ATR may already be updated | `TransactionCommitAmbiguousException` | **Reconcile; do not assume rollback** |
+| Committed, unstaging unfinished | Cleanup still in progress | `TransactionResult` success, flag false | Do not retry transaction |
 
-Lớp exception ở service có thể là `DataAccessException` khi đi qua Spring Data. **Không map tất cả các `RuntimeException` trong transaction thành 503 rồi tự retry.** Cần xem context thao tác, class transaction outer, `getCause()` và logs có kiểm soát.
+At the service layer, Spring Data may wrap exceptions as `DataAccessException`. **Do not map every `RuntimeException` inside a transaction to 503 and auto-retry.** Inspect the operation context, outer transaction exception class, `getCause()`, and sanitized logs.
 
-### Đừng nuốt lỗi operation và cố commit
+### Do Not Swallow Operation Errors and Try to Commit
 
 ```java
 cluster.transactions().run(ctx -> {
     try {
         ctx.insert(orders, "order::shop-a::ORD-101", body);
     } catch (Exception ignored) {
-        // SAI: attempt đã có thể bị đánh dấu failed.
+        // WRONG: the attempt may already be marked failed.
     }
-    // Một commit sau đó không thể “sửa” một attempt đã fail.
+    // A subsequent commit cannot “repair” a failed attempt.
 });
 ```
 
-Nếu muốn chấp nhận trường hợp key đã có (vì retry cùng idempotency key), hãy **kiểm tra logical operation state bằng API phù hợp ở thời điểm thích hợp**, không “catch rồi đi tiếp” khi SDK đã đánh dấu attempt lỗi.
+If you need to tolerate an existing key (due to a retry with the same idempotency key), **inspect the logical operation state via an appropriate API at the right stage**, rather than “catching and pressing on” once the SDK has marked the attempt failed.
 
-## 19. Catch exceptions ở ranh giới transaction
+## 19. Catching Exceptions at the Transaction Boundary
 
-Một adapter tốt chỉ quyết định trạng thái sau khi `transactions().run` trả hoặc ném exception:
+A well-designed adapter determines state only after `transactions().run` returns or throws:
 
 ```java
 import com.couchbase.client.java.transactions.TransactionResult;
@@ -917,53 +917,53 @@ public CommitKnowledge runAndClassify(
     try {
         TransactionResult result =
             cluster.transactions().run(ctx -> transactionalWork.accept(ctx));
-        // result.unstagingComplete() được theo dõi riêng.
+        // result.unstagingComplete() is tracked separately.
         return CommitKnowledge.COMMITTED;
     } catch (TransactionCommitAmbiguousException unknown) {
-        // Log cause/trace và schedule reconciliation ở application layer.
+        // Log cause/trace and schedule reconciliation at the application layer.
         return CommitKnowledge.COMMIT_UNKNOWN;
     } catch (TransactionFailedException failed) {
-        // Không đi qua commit point theo contract SDK.
+        // Did not pass the commit point per SDK contract.
         return CommitKnowledge.FAILED_BEFORE_COMMIT;
     }
 }
 ```
 
-Đây là **khung phân loại ranh giới**, không phải logic sản xuất trọn vẹn: làm mất nguyên nhân nếu trả enum mà không giữ exception; chỉ dùng khi caller đã có cách log/correlate và xử lý domain causes. Một SDK version có thể có type/factory khác; đối chiếu JavaDoc. **Không lập tức ghi trạng thái `COMMIT_UNKNOWN` bằng một mutation không có idempotency/retry policy** mà bỏ qua khả năng chính mutation ghi trạng thái cũng timeout; operation tracker cũng cần thiết kế fail-safe.
+This is a **boundary classification skeleton**, not complete production logic: returning an enum drops the exception cause unless preserved/logged separately, so only use it where callers correlate logs and handle domain causes. SDK versions may expose different types/factories; check JavaDoc. **Do not blindly record `COMMIT_UNKNOWN` using a mutation without an idempotency/retry policy**, ignoring that writing the status tracker itself can also time out; the operation tracker must itself be fail-safe.
 
-### Bảng quyết định sau catch
+### Decision Table After Catch
 
-| Outer result | Quyết định state | Được retry ngay? | Cần đối soát? |
+| Outer result | State decision | Immediate retry allowed? | Reconciliation needed? |
 | --- | --- | --- | --- |
-| `TransactionResult` | `COMMITTED` | Không | Nếu cần verify visibility/external side effects |
-| `TransactionFailedException` | `FAILED_BEFORE_COMMIT` | Chỉ khi root cause transient và business safe | Kiểm tra side effects ngoài DB nếu có |
-| `TransactionExpiredException` | `FAILED_BEFORE_COMMIT` | Cân nhắc retry *command* theo idempotency + budget | Xem vì sao timeout |
-| `TransactionCommitAmbiguousException` | `COMMIT_UNKNOWN` | **Không retry mù** | **Bắt buộc** cho business critical writes |
+| `TransactionResult` | `COMMITTED` | No | Only if verifying visibility or external side effects |
+| `TransactionFailedException` | `FAILED_BEFORE_COMMIT` | Only when root cause is transient and business-safe | Check external DB side effects if any occurred |
+| `TransactionExpiredException` | `FAILED_BEFORE_COMMIT` | Consider retrying the *command* per idempotency + budget | Investigate why timeout occurred |
+| `TransactionCommitAmbiguousException` | `COMMIT_UNKNOWN` | **No blind retry** | **Mandatory** for business-critical writes |
 
-Nếu framework retry ở outer service (Spring Retry, Reactor retryWhen, HTTP gateway, client), phải bảo đảm **commit ambiguous được loại khỏi retry không điều kiện**. Cùng request ID vẫn cần idempotency/transaction marker để khôi phục an toàn nếu caller thử lại.
+If outer retry frameworks wrap the service (Spring Retry, Reactor `retryWhen`, HTTP gateways, clients), ensure **commit ambiguity is excluded from unconditional retries**. Even with the same request ID, an idempotency/transaction marker is needed for safe recovery if the caller retries.
 
-## 20. Thiết kế operation ID và idempotency để biết transaction nào đã commit
+## 20. Designing Operation IDs and Idempotency to Know Which Transaction Committed
 
-Giao dịch có thể không cho caller biết commit point, nhưng ứng dụng có thể tạo **bằng chứng nghiệp vụ kiểm tra được** từ trước khi bắt đầu:
+A transaction might not tell the caller whether it passed the commit point, so the application can create **verifiable business evidence** before starting:
 
-- `tenantId` lấy từ authentication context, không nhận mù từ client;
-- `requestId` hoặc `idempotencyKey` ổn định qua HTTP retries;
-- `operationType`, ví dụ `PLACE_ORDER`;
-- `payloadFingerprint` được tính từ request canonical;
-- Order ID có thể suy từ operation ID hoặc gắn một mapping bền vững;
-- outbox event ID cố định, tránh publish hai event khác ID cho cùng Order.
+- `tenantId` taken from the authentication context, never blindly trusted from client input;
+- `requestId` or `idempotencyKey` stable across HTTP retries;
+- `operationType`, e.g., `PLACE_ORDER`;
+- `payloadFingerprint` computed from the canonical request;
+- an Order ID derived from the operation ID or bound via a durable mapping;
+- a deterministic outbox event ID to avoid publishing two distinct event IDs for the same Order.
 
-Một key:
+A key like:
 
 ```text
 idem::shop-a::PLACE_ORDER::REQ-101
 ```
 
-chỉ nhận diện một ý định của tenant `shop-a`. Client không được dùng lại `REQ-101` cho một payload khác; server phải phát hiện và báo conflict.
+identifies one intent for tenant `shop-a`. A client must not reuse `REQ-101` for a different payload; the server must detect the mismatch and report a conflict.
 
-### Transaction marker phải cùng commit với business writes
+### The Transaction Marker Must Commit Together with Business Writes
 
-Một thiết kế hữu ích là chèn **idempotency record với state COMPLETED** trong cùng transaction có Order, Inventory và Outbox:
+A practical pattern inserts an **idempotency record with state `COMPLETED`** in the same transaction as Order, Inventory, and Outbox:
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -971,7 +971,7 @@ import com.couchbase.client.java.json.JsonObject;
 String idemKey = "idem::shop-a::PLACE_ORDER::REQ-101";
 
 cluster.transactions().run(ctx -> {
-    // ctx.get/ctx.replace inventory và ctx.insert Order/Outbox...
+    // ctx.get/ctx.replace inventory and ctx.insert Order/Outbox...
     JsonObject marker = JsonObject.create()
         .put("tenantId", "shop-a")
         .put("operationType", "PLACE_ORDER")
@@ -984,93 +984,93 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-`idempotencyCollection`, `expectedFingerprint` và những business mutations là biến/operation do ứng dụng cấu hình; đoạn này không phải code copy-run độc lập. **Nếu transaction thực sự commit, marker và business changes thuộc cùng commit point.** Nếu transaction rollback, marker không được coi là committed. Khi commit ambiguous, marker là một bằng chứng có thể kiểm tra **sau khi protocol cleanup/visibility được xác nhận**.
+`idempotencyCollection`, `expectedFingerprint`, and the business mutations are application-provided variables/operations; this snippet is not standalone runnable code. **If the transaction actually commits, the marker and business changes share the same commit point.** If the transaction rolls back, the marker is never committed. On commit ambiguity, the marker serves as checkable evidence **once protocol cleanup/visibility is confirmed**.
 
-### Khác biệt giữa “reservation” và “committed marker”
+### Difference Between a “Reservation” and a “Committed Marker”
 
-Nếu cần một `PENDING` record được tạo **trước giao dịch**, nó là một mutation khác, không nằm trong cùng transaction:
+If you need a `PENDING` record created **before the transaction**, that is a separate mutation outside the transaction:
 
 ```text
-1. Insert reservation PENDING ngoài transaction.
+1. Insert PENDING reservation outside transaction.
 2. Transaction: Order + Stock + Outbox + commit marker.
 3. Update reservation -> COMPLETED.
 ```
 
-Khi bước 2 commit nhưng bước 3 timeout, reservation vẫn là `PENDING`. **Không** coi `PENDING` là bằng chứng transaction không commit. Reconciler phải kiểm tra marker/Order/outbox và trạng thái cleanup, sau đó cập nhật reservation bằng CAS/transition có kiểm soát.
+If step 2 commits but step 3 times out, the reservation remains `PENDING`. **Never** treat `PENDING` as proof the transaction did not commit. A reconciler must check the marker/Order/outbox and cleanup status, then transition the reservation using controlled CAS updates.
 
-Một phương án khác là cho operation marker **tự nằm trong transaction** mà không reservation trước; khi đó cần giải quyết concurrent requests cùng idempotency key, tránh hai transactions tranh nhau cho cùng key, và vẫn có status lookup/recovery. Không có một công thức duy nhất đáp ứng mọi SLA; thiết kế phải đảm bảo một operation ID **không tạo hai logical Orders**.
+Another option keeps the operation marker **solely inside the transaction** without a pre-reservation; you then need to guard against concurrent requests sharing the same idempotency key, avoid two transactions colliding on that key, and still support status lookup/recovery. No single recipe fits every SLA; the design must guarantee that one operation ID **never creates two logical Orders**.
 
-### Request fingerprint
+### Request Fingerprint
 
-Nếu client gửi cùng `REQ-101` với quantity=2 lần đầu, quantity=3 lần sau:
+If a client sends the same `REQ-101` with `quantity=2` initially, and `quantity=3` later:
 
-| Request | Idempotency key | Fingerprint | Phản ứng |
+| Request | Idempotency key | Fingerprint | Response |
 | --- | --- | --- | --- |
-| Lần 1 | `REQ-101` | `hash(qty=2,sku=SKU-101,...)` | Xử lý |
-| Lần 2 do network retry | `REQ-101` | Cùng fingerprint | Trả state/result cũ hoặc UNKNOWN |
-| Lần 3 nhưng sửa quantity | `REQ-101` | Khác fingerprint | Conflict; không ghi đè |
+| Attempt 1 | `REQ-101` | `hash(qty=2,sku=SKU-101,...)` | Process |
+| Attempt 2 (network retry) | `REQ-101` | Same fingerprint | Return previous state/result or UNKNOWN |
+| Attempt 3 (modified quantity) | `REQ-101` | Different fingerprint | Conflict; do not overwrite |
 
-Fingerprints cần canonical encoding/schema, loại bỏ field không liên quan, xử lý số tiền/timezone nhất quán. Không hash raw JSON tùy ý nếu thứ tự field khác nhau cũng là request logic giống nhau. Fingerprint không thay security authorization.
+Fingerprints require canonical encoding/schema, excluding irrelevant fields and normalizing monetary precision/timezones. Never hash arbitrary raw JSON if different key ordering represents the same logical request. Fingerprints do not replace security authorization.
 
-## 21. Quy trình kiểm tra khả năng đã commit sau ambiguous error
+## 21. Workflow for Checking Commit Probability After an Ambiguous Error
 
-Không có câu lệnh “`didCommit(transactionId)`” đơn giản, công khai và ổn định cho mọi phiên bản SDK. `TransactionResult.transactionId()` có ích cho log/trace của transaction **đã có result**, nhưng sau `TransactionCommitAmbiguousException` ứng dụng phải dùng bằng chứng từ state/metadata do giao thức xử lý và record nghiệp vụ có chủ đích.
+There is no simple, public, cross-version `didCommit(transactionId)` call across all SDK releases. `TransactionResult.transactionId()` is useful for logs/traces of transactions that **produced a result**, whereas after `TransactionCommitAmbiguousException` the application must rely on protocol-managed state/visibility and deliberately designed business records.
 
-### Sơ đồ ra quyết định
+### Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Catch TransactionCommitAmbiguousException"] --> B["Giữ operation ID và fingerprint"]
-    B --> C["Không chạy lại mutation hoặc thanh toán"]
-    C --> D["Kiểm tra marker/Order/Outbox theo supported APIs"]
-    D --> E{"Có bằng chứng committed và khớp owner/payload?"}
-    E -->|Có| F["COMPLETED + trả kết quả đã xác nhận"]
-    E -->|Không| G{"Có bằng chứng final rollback/failure?"}
-    G -->|Có| H["FAILED_BEFORE_COMMIT; retry chỉ khi business safe"]
-    G -->|Chưa| I["COMMIT_UNKNOWN / needs reconciliation"]
-    I --> J["Chờ cleanup + poll bounded / alert"]
+    A["Catch TransactionCommitAmbiguousException"] --> B["Preserve operation ID and fingerprint"]
+    B --> C["Do not re-run mutation or payment"]
+    C --> D["Inspect marker/Order/Outbox via supported APIs"]
+    D --> E{"Committed evidence matches owner/payload?"}
+    E -->|Yes| F["COMPLETED + return confirmed result"]
+    E -->|No| G{"Evidence of final rollback/failure?"}
+    G -->|Yes| H["FAILED_BEFORE_COMMIT; retry only if business-safe"]
+    G -->|Not yet| I["COMMIT_UNKNOWN / needs reconciliation"]
+    I --> J["Wait for cleanup + bounded poll / alert"]
     J --> D
 ```
 
-### Bước 1 — Giữ identity bất biến
+### Step 1 — Preserve Immutable Identity
 
-Lưu `requestId`, `tenantId`, `orderId`, `operationType`, `payloadFingerprint` và correlation ID trước khi bắt đầu transaction, sử dụng state tracker bền vững nếu cần. Mỗi request retry phải mang **cùng** operation ID; đừng tự tạo một Order ID mới cho cùng ý định.
+Persist `requestId`, `tenantId`, `orderId`, `operationType`, `payloadFingerprint`, and correlation ID before starting the transaction, using a durable state tracker when needed. Every retried request must carry the **same** operation ID; never generate a new Order ID for the same intent.
 
-### Bước 2 — Không tự sửa ATR/XATTR
+### Step 2 — Do Not Modify ATR/XATTR
 
-Đừng xây logic `SELECT ... FROM _txn:atr-*` để tự phân loại và thay đổi commit state. ATR là metadata nội bộ và có thể thay đổi format/lifecycle; SDK cleanup chịu trách nhiệm phục hồi staged changes.
+Do not write `SELECT ... FROM _txn:atr-*` logic to manually classify or mutate commit state. ATR is internal metadata whose format/lifecycle can evolve; SDK cleanup is responsible for resolving staged changes.
 
-### Bước 3 — Dùng transactional-aware read khi phù hợp
+### Step 3 — Use Transaction-Aware Reads When Appropriate
 
-Một transaction mới có thể đọc đúng record nghiệp vụ theo transaction protocol. Nếu Order/marker đã committed và matching owner/request/payload, có thể xác nhận logical operation hoàn tất. Nhưng nếu chưa thấy, **không kết luận ngay** rollback: transaction cũ có thể đang pending/cleanup, hoặc read đang dùng KV thường trước unstaging.
+A new transaction can read the relevant business records under the transaction protocol. If the Order/marker is committed and matches owner/request/payload, you can confirm the logical operation succeeded. However, if it is not yet visible, **do not immediately conclude rollback**: the earlier transaction may still be pending/cleaning up, or a regular KV read may be observing pre-unstaging state.
 
-### Bước 4 — Đối chiếu invariant liên quan
+### Step 4 — Reconcile Relevant Invariants
 
-Nếu marker `COMPLETED` nằm trong cùng transaction với Order/Inventory/Outbox, nó là bằng chứng mạnh hơn việc chỉ thấy một body Order. Kiểm tra:
+If a `COMPLETED` marker was written inside the same transaction alongside Order/Inventory/Outbox, it is stronger evidence than seeing an Order body alone. Verify:
 
-- đúng `tenantId` và request fingerprint;
-- đúng Order ID/mapping;
-- stock reservation/available theo operation, không chỉ tổng số;
-- outbox event ID và publish state;
-- không có một record `COMPLETED` trái ngược cùng key.
+- matching `tenantId` and request fingerprint;
+- matching Order ID/mapping;
+- stock reservation/availability tied to the operation, not merely total stock count;
+- outbox event ID and publish state;
+- absence of any conflicting `COMPLETED` record for the same key.
 
-**Một stock count bằng 10 không chứng minh riêng REQ-101 đã trừ 2**, vì nhiều đơn khác cũng có thể thay đổi stock. Cần operation metadata/dedup thiết kế từ trước.
+**Seeing stock equal to 10 does not by itself prove REQ-101 decremented 2**, because other concurrent orders also modify stock. You need operation metadata/deduplication designed upfront.
 
-### Bước 5 — Kiểm tra độ ổn định sau cleanup
+### Step 5 — Check Stability After Cleanup
 
-Transaction cleanup có thể chạy sau commit point hoặc rollback; phản ánh trên non-transactional KV/Query readers có thể trễ. Đặt deadline polling hữu hạn, backoff và điều kiện dừng dựa vào **bằng chứng**. Nếu quá thời hạn nhưng không có bằng chứng final, giữ `COMMIT_UNKNOWN` và escalated/manual reconciliation.
+Transaction cleanup may run after the commit point or rollback; reflection in non-transactional KV/Query readers can lag. Configure bounded polling deadlines, backoff, and **evidence-based** stop conditions. If the deadline expires without conclusive evidence, keep `COMMIT_UNKNOWN` and escalate to manual reconciliation.
 
-### Bước 6 — Chỉ retry sau khi outcome đủ rõ
+### Step 6 — Retry Only Once the Outcome Is Sufficiently Clear
 
-Nếu đã có bằng chứng Order commit → trả lại Order cũ, không tạo mới. Nếu đã có bằng chứng transaction chắc chắn không commit và không còn pending state → có thể xét retry **cùng idempotency key** dựa trên business SLA, stock hiện tại và quyền/validation. Nếu vẫn unknown → **không retry một side effect mới**.
+If evidence confirms the Order committed → return the existing Order instead of creating a new one. If evidence confirms the transaction definitely did not commit and no pending state remains → consider retrying **with the same idempotency key** subject to business SLA, current stock, and authorization/validation. If still unknown → **never retry a new side effect**.
 
-### Thời gian đối soát không phải thời gian đợi HTTP
+### Reconciliation Time Is Not HTTP Wait Time
 
-HTTP request có thể timeout 5–10 giây nhưng cleanup/reconciliation kéo dài hơn. Tách một background worker/queue **đã được triển khai và được phép** khỏi lifecycle của HTTP response. Không giữ một web thread vô hạn hoặc gọi `Thread.sleep` trong event loop.
+An HTTP request may time out in 5–10 seconds while cleanup/reconciliation takes longer. Decouple an **already-deployed, authorized** background worker/queue from the HTTP response lifecycle. Never block a web thread indefinitely or call `Thread.sleep` on an event loop.
 
-## 22. Reconciliation state machine
+## 22. Reconciliation State Machine
 
-Một trạng thái operation điển hình:
+A typical operation state lifecycle:
 
 ```text
 RECEIVED
@@ -1089,21 +1089,21 @@ COMPLETED     CONFIRMED_COMMIT  CONFIRMED_ABORT
    +------------ COMPLETED          REJECTED or RETRY_ELIGIBLE
 ```
 
-Một số state chi tiết:
+Detailed state breakdown:
 
-| State | Ý nghĩa | Ai được chuyển? |
+| State | Meaning | Who can transition? |
 | --- | --- | --- |
-| `RECEIVED` | Đã xác thực/ghi nhận ý định | Ingress service |
-| `IN_PROGRESS` | Transaction được thử | Command worker |
-| `COMMIT_UNKNOWN` | Transaction commit outcome chưa rõ | Adapter sau ambiguous |
+| `RECEIVED` | Intent authenticated and recorded | Ingress service |
+| `IN_PROGRESS` | Transaction attempted | Command worker |
+| `COMMIT_UNKNOWN` | Transaction commit outcome uncertain | Adapter after ambiguous error |
 | `COMPLETED` | Confirmed commit + resultRef | Reconciler/transaction completion |
-| `REJECTED` | Không được phép/validation failure chắc chắn | Service validation |
-| `RETRY_ELIGIBLE` | Đã xác nhận không commit và policy cho phép retry | Reconciler sau đối soát |
-| `NEEDS_MANUAL_REVIEW` | Quá SLA, thiếu bằng chứng an toàn | Reconciliation controller |
+| `REJECTED` | Unauthorized or definite validation failure | Service validation |
+| `RETRY_ELIGIBLE` | Confirmed non-commit and policy permits retry | Reconciler after verification |
+| `NEEDS_MANUAL_REVIEW` | Exceeded SLA; lacks safe evidence | Reconciliation controller |
 
-Không dùng `REJECTED` chỉ vì `TransactionCommitAmbiguousException`. Trạng thái `COMMIT_UNKNOWN` có thể kéo dài tới khi cleanup/incident được khôi phục. Việc cập nhật state tracker cũng là một mutation có thể bị timeout; cần **CAS/idempotent transition** và quan sát để không làm trạng thái tracker tự mâu thuẫn.
+Never transition to `REJECTED` solely due to `TransactionCommitAmbiguousException`. `COMMIT_UNKNOWN` may persist until cleanup or an incident recovers. Updating the state tracker is itself a mutation that can time out; use **CAS/idempotent transitions** and observability so the tracker state never contradicts itself.
 
-### CAS transition ví dụ
+### CAS Transition Example
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -1136,11 +1136,11 @@ public void markComplete(
 }
 ```
 
-**Ví dụ chỉ minh họa thao tác CAS sau khi đã có bằng chứng commit**, không gọi `markComplete` ngay sau khi catch ambiguous. Nếu `CasMismatchException`, đọc lại state và so sánh result identity, không retry thay body cũ. Một `replace` state marker cũng có thể ambiguous timeout, nên production cần idempotent logic/reconciliation của chính tracker.
+**This example only illustrates the CAS update after commit evidence has been gathered**; do not call `markComplete` immediately upon catching an ambiguous error. On `CasMismatchException`, re-read the state and verify result identity rather than blindly retrying with the stale body. Updating the marker via `replace` can itself time out ambiguously, so production trackers require idempotent reconciliation logic as well.
 
-## 23. Outbox và external side effects
+## 23. Outbox and External Side Effects
 
-Không nên gửi email, gọi payment hay publish Kafka trực tiếp trong transaction lambda. Thay vào đó, ghi **outbox document** trong cùng giao dịch với Order/Inventory:
+Never send emails, call payment providers, or publish to Kafka directly inside a transaction lambda. Instead, write an **outbox document** inside the same transaction as Order/Inventory:
 
 ```text
 Transaction:
@@ -1154,34 +1154,34 @@ After confirmed transaction commit:
   Consumer de-duplicates eventId = operationId
 ```
 
-Outbox publisher có thể bị crash **sau khi publish nhưng trước khi đánh dấu SENT**, nên delivery thường có thể at-least-once. Consumer hoặc payment provider cần deduplication/idempotency key để tránh side effect lặp. Outbox **không bảo đảm** event đúng một lần ở broker nếu không có cơ chế bổ sung.
+An outbox publisher can crash **after publishing but before marking `SENT`**, making delivery effectively at-least-once. Consumers or payment providers need deduplication/idempotency keys to avoid duplicate side effects. An outbox alone **does not guarantee** exactly-once broker delivery without downstream mechanisms.
 
-### Lưu ý với thanh toán
+### Note on Payments
 
-Nếu payment phải đi trước commit (ví dụ authorize trước), dùng provider transaction/idempotency key để đảm bảo cùng logical order không charge hai lần, và có **compensation** nếu Order cuối cùng không được xác nhận. Nếu payment chỉ được capture sau commit, lưu intent/outbox trong transaction rồi worker xử lý với dedup.
+If payment must precede commit (e.g., pre-authorization), use a provider transaction/idempotency key so the same logical order is never charged twice, and implement **compensation** if the Order is never confirmed. If payment is captured only after commit, store the intent/outbox inside the transaction and process it asynchronously with deduplication.
 
-Couchbase transaction chỉ bảo đảm ACID cho **các mutation được thực hiện trong transaction đó**, không tự rollback việc charge thẻ hoặc gửi email.
+Couchbase transactions guarantee ACID only for **mutations executed within that transaction**, and do not automatically roll back card charges or sent emails.
 
-## 24. HTTP contract khi transaction commit chưa xác định
+## 24. HTTP Contracts When Transaction Commit Is Undetermined
 
-Khi một user `POST /orders` nhận lỗi mạng/gateway timeout, việc API trả mã status nào **không tự quyết định** transaction có commit hay không. Client phải gửi lại **cùng Idempotency-Key** hoặc tra cứu trạng thái operation thay vì tự tạo ID mới.
+When a `POST /orders` caller encounters a network or gateway timeout, the HTTP status code returned **does not decide** whether the transaction committed. The client must retry using the **same `Idempotency-Key`** or query the operation status endpoint instead of generating a fresh ID.
 
-### Kết quả API nên phân biệt
+### API Responses to Distinguish
 
-| Trường hợp | Response gợi ý | Contract |
+| Case | Suggested response | Contract |
 | --- | --- | --- |
-| Transaction đã commit và kết quả sẵn sàng | `201 Created` + Order ID | Confirmed success |
-| Đã commit, unstaging chưa hoàn tất, API không cần KV visibility tức thời | `201` hoặc trạng thái processed phù hợp | Đã qua commit point, không retry |
-| Commit ambiguous, có tracker/worker bền vững | `202 Accepted` + `Location` tới operation status | **Đang xác minh**, chưa kết luận |
-| Commit ambiguous nhưng **không có tracker thực** | `503`/`500` có operation ID theo API policy | Không nói đã rollback; client không tạo request mới |
-| Domain validation chắc chắn fail trước commit | `400`/`409`/`422` theo business contract | Không tạo Order |
-| Conflict cùng idempotency key nhưng payload khác | `409 Conflict` | Không ghi đè operation cũ |
-| Backend auth/RBAC/missing ATR collection | `5xx`/readiness fail | Lỗi hạ tầng/cấu hình |
-| GET Order ID không tồn tại sau một request bình thường | `404` khi đã có quyền và keyspace chính xác | Không áp dụng cho ambiguous commit chưa đối soát |
+| Transaction committed and result ready | `201 Created` + Order ID | Confirmed success |
+| Committed, unstaging pending, API needs no instant KV visibility | `201` or appropriate processed status | Passed commit point; do not retry |
+| Commit ambiguous, durable tracker/worker exists | `202 Accepted` + `Location` to operation status | **Verifying**, outcome undetermined |
+| Commit ambiguous, **no real tracker exists** | `503`/`500` with operation ID per API policy | Never claim rollback; client must not send a new request |
+| Domain validation definitely failed before commit | `400`/`409`/`422` per business contract | Order not created |
+| Conflict: same idempotency key, different payload | `409 Conflict` | Do not overwrite prior operation |
+| Backend auth/RBAC/missing ATR collection | `5xx`/readiness failure | Infrastructure/configuration error |
+| `GET` non-existent Order ID on normal request | `404` once authorized and keyspace verified | Do not apply to unreconciled ambiguous commits |
 
-`202` chỉ nên dùng nếu hệ thống **thực sự theo dõi và tiếp tục giải quyết operation** sau khi HTTP response đã kết thúc. Nếu code chỉ catch `TransactionCommitAmbiguousException` rồi trả `202` nhưng không có outbox/tracker/reconciler, response đang hứa hẹn khả năng xử lý mà ứng dụng không có.
+Return `202` only if the system **genuinely tracks and continues resolving the operation** after the HTTP response ends. If the service merely catches `TransactionCommitAmbiguousException` and returns `202` with no outbox, tracker, or reconciler behind it, the API promises follow-up handling that does not exist.
 
-### API minh họa
+### Illustrative API
 
 Request:
 
@@ -1193,7 +1193,7 @@ Idempotency-Key: REQ-101
 {"sku":"SKU-101","quantity":2}
 ```
 
-Kết quả chưa rõ có tracker:
+Ambiguous result with a tracker:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -1208,9 +1208,9 @@ Content-Type: application/json
 }
 ```
 
-Endpoint `GET /operations/REQ-101` phải xác thực caller và giới hạn đúng tenant; không trả raw transaction logs, ATR ID, bucket names hay thông tin thẻ thanh toán. Operation ID có thể được đoán, nên **không** coi “biết ID” là bằng chứng được phép đọc.
+The `GET /operations/REQ-101` endpoint must authenticate callers and enforce tenant isolation; never return raw transaction logs, ATR IDs, bucket names, or payment card details. Operation IDs may be guessable, so **never** treat “knowing the ID” as proof of read authorization.
 
-### Java `ProblemDetail` cho trường hợp không có tracker
+### Java `ProblemDetail` When No Tracker Exists
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -1235,37 +1235,37 @@ public class OrderTransactionErrorAdvice {
 }
 ```
 
-Ví dụ handler là fallback **không có operation tracker**. Khi có tracking bền vững, controller có thể trả `202` + `Location` và cấu trúc trạng thái. Không trả `ex.getMessage()`, `getCause()` hoặc transaction debug logs nguyên văn cho client; chỉ cung cấp mã lỗi/trace ID đã kiểm soát.
+This handler serves as a fallback **when no operation tracker exists**. When durable tracking is in place, the controller can return `202` + `Location` and the status payload. Never expose `ex.getMessage()`, `getCause()`, or verbatim transaction debug logs to clients; provide only controlled error codes and trace IDs.
 
-## 25. Observability: log, metrics và transaction trace
+## 25. Observability: Logs, Metrics, and Transaction Traces
 
-Một dashboard chỉ đo “transaction error rate” chưa đủ: cần phân biệt **failed trước commit**, **commit ambiguous** và **success nhưng unstaging chưa hoàn tất**.
+A dashboard measuring only “transaction error rate” is insufficient: you must separate **failed before commit**, **commit ambiguous**, and **success with unstaging pending**.
 
-### Metric đề xuất
+### Recommended Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `couchbase_transaction_committed_total` | Transactions đã qua commit point |
-| `couchbase_transaction_failed_before_commit_total` | Failed/expired mà SDK biết không commit |
-| `couchbase_transaction_commit_ambiguous_total` | Commit point chưa xác định |
-| `couchbase_transaction_expired_total` | Hết transaction timeout |
-| `couchbase_transaction_unstaging_pending_total` | Result success với flag false |
-| `couchbase_transaction_attempts_per_run` | Số attempts (nếu đo được có kiểm chứng) |
-| `couchbase_transaction_duration_seconds` | Phân bố latency p50/p95/p99 |
+| `couchbase_transaction_committed_total` | Transactions that passed the commit point |
+| `couchbase_transaction_failed_before_commit_total` | Failed/expired transactions known by the SDK not to have committed |
+| `couchbase_transaction_commit_ambiguous_total` | Transactions with undetermined commit points |
+| `couchbase_transaction_expired_total` | Transactions that exceeded timeout |
+| `couchbase_transaction_unstaging_pending_total` | Successful results with `unstagingComplete()==false` |
+| `couchbase_transaction_attempts_per_run` | Attempt count per run (if verifiably instrumented) |
+| `couchbase_transaction_duration_seconds` | Latency distribution (p50/p95/p99) |
 | `couchbase_transaction_conflict_total` | Write-write conflicts |
-| `couchbase_transaction_durability_failure_total` | DurabilityImpossible/ambiguous theo ngữ cảnh |
-| `couchbase_transaction_atr_access_failure_total` | Lỗi metadata collection/RBAC |
-| `business_commit_unknown_backlog` | Số operation đang chờ đối soát |
-| `business_commit_unknown_age_seconds` | Tuổi operation không rõ outcome |
-| `business_reconciliation_confirmed_total` | Đã xác minh thành công/thất bại |
-| `idempotency_duplicate_request_total` | HTTP retries cùng key |
-| `outbox_publish_duplicate_total` | Event publish lặp cần consumer dedup |
+| `couchbase_transaction_durability_failure_total` | DurabilityImpossible/ambiguous per context |
+| `couchbase_transaction_atr_access_failure_total` | Metadata collection/RBAC errors |
+| `business_commit_unknown_backlog` | Operations awaiting reconciliation |
+| `business_commit_unknown_age_seconds` | Age of operations with unknown outcomes |
+| `business_reconciliation_confirmed_total` | Outcomes verified as succeeded/failed |
+| `idempotency_duplicate_request_total` | HTTP retries carrying the same key |
+| `outbox_publish_duplicate_total` | Repeated event publishes requiring consumer deduplication |
 
-Đây là **tên metric gợi ý của ứng dụng**, không phải tên SDK mặc định. Không dùng raw Order ID, tenant ID, document key, transaction logs hoặc request body làm **metric label** vì cardinality và nguy cơ lộ dữ liệu.
+These are **suggested application metric names**, not built-in SDK defaults. Never use raw Order IDs, tenant IDs, document keys, transaction logs, or request bodies as **metric labels** due to cardinality explosion and data exposure risks.
 
-### TransactionResult hữu ích cho vận hành
+### Useful Operational Fields on `TransactionResult`
 
-Khi transaction thành công:
+When a transaction succeeds:
 
 ```java
 TransactionResult result = cluster.transactions().run(ctx -> {
@@ -1277,11 +1277,11 @@ var duration = result.timeTaken();
 String transactionId = result.transactionId();
 ```
 
-`transactionId`/`timeTaken` phục vụ tracing/diagnostics, không phải business idempotency key. Không hiển thị transactionId nội bộ cho user nếu không cần, và không dùng nó làm lối tắt thay `requestId`.
+`transactionId`/`timeTaken` serve tracing and diagnostics, not business idempotency. Do not expose internal `transactionId` values to end users unnecessarily, and never use it as a shortcut replacing `requestId`.
 
-### Transaction exception logs
+### Transaction Exception Logs
 
-Tài liệu SDK hỗ trợ việc lấy logs qua transaction result/exception; cần đọc API của phiên bản đang dùng và **mask** dữ liệu. Một log an toàn có thể gồm:
+SDK documentation supports retrieving logs from transaction results/exceptions; verify the API of your SDK version and **mask** sensitive data. A safe structured log includes:
 
 ```text
 traceId          = <correlation-id>
@@ -1296,80 +1296,80 @@ reconcileQueue   = ACCEPTED
 deployment       = release-2026-11-25
 ```
 
-Không log cả `ErrorContext`, query text có literal, raw ATR/XATTR hoặc `TransactionLogEvent` một cách vô điều kiện. Những nội dung đó có thể chứa document keys, endpoint, data và metadata nhạy cảm; chỉ trích xuất field được phê duyệt theo security logging policy.
+Never log full `ErrorContext` payloads, queries containing literals, raw ATR/XATTR content, or `TransactionLogEvent` entries unconditionally. They can contain document keys, endpoints, payload data, and sensitive metadata; extract only fields approved by your security logging policy.
 
-### Không đồng nhất retry attempts với logical orders
+### Do Not Conflate Retry Attempts with Logical Orders
 
-Một transaction có thể chạy lambda nhiều lần do xung đột, nhưng ứng dụng chỉ nên ghi **một logical Order**. Metrics cần đo cả transaction attempt và business operation count (nếu SDK/tracing cung cấp số attempt an toàn), tránh báo “đã tạo 3 đơn” chỉ vì lambda chạy 3 lần.
+A transaction may execute its lambda multiple times due to conflicts, yet the application must record only **one logical Order**. Metrics should track both transaction attempts and business operation counts (where SDK/tracing safely exposes attempt counts), avoiding misleading alerts like “created 3 orders” simply because the lambda ran 3 times.
 
-## 26. Troubleshooting theo triệu chứng
+## 26. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Bước xác minh ưu tiên |
+| Symptom | Possible cause | First verification step |
 | --- | --- | --- |
-| `TransactionFailedException` bọc `InsufficientStockException` | Domain invariant không đạt | Stock mới, quantity, cause chain |
-| `TransactionExpiredException` tăng khi concurrent orders | Hot stock key contention, timeout thấp | Attempts, p99 duration, lock/staging |
-| `TransactionCommitAmbiguousException` | Mất response ngay commit point, network | SDK logs, operation ID, cleanup/reconciliation |
-| `unstagingComplete()==false` thường xuyên | Commit xong nhưng cleanup chậm | Cluster health, timeout, cleanup load |
-| Transaction thấy `ctx.get` không có key | ID sai/TTL/document chưa provision | Keyspace, domain status; có được bỏ qua? |
-| `ctx.insert` báo existing document | Duplicate key, idempotency replay | Owner, request fingerprint, committed state |
-| Query thêm vào transaction làm lỗi RBAC | Query Select/Update role thiếu | Query mode permissions |
-| Query không tìm được index | Index chưa tạo/online | `system:indexes`/`EXPLAIN`, migration |
-| Transaction trong lab một node không chạy | Replica/durability incompatible | Replica count, SyncWrite requirements |
-| Spring `@Transactional` không rollback | Proxy không chạy, manager sai | Self-invocation, config, integration test |
-| Spring Data entity CAS mapping lỗi | `@Version` thiếu/sai type | Mapping config, entity contract |
-| Raw `collection.upsert` trong lambda vẫn ghi dù transaction fail | SDK call ngoài transaction | Dùng `ctx.insert/replace` |
-| Payment bị charge hai lần | External side effect trong lambda hoặc retry HTTP | Provider idempotency, outbox |
-| Order có nhưng stock chưa thấy qua KV thường | Commit đạt nhưng unstaging pending | `unstagingComplete`, cleanup, transactional reads |
-| Reconciler không thấy Order ngay sau commit ambiguous | Commit pending/rollback chưa final | Poll/backoff/bằng chứng, không kết luận |
-| ATR metadata collection bị xóa | Metadata/cleanup protocol hỏng | Incident recovery, backup; không tự sửa XATTR |
-| Reactive `flatMap` sau `Mono<Void>` không chạy | Composition bug | Dùng `then(...)` |
-| Một lỗi SQL++ trong ctx.query được catch rồi tiếp tục | Có thể hợp lệ tùy logic, nhưng dễ che lỗi | Kiểm tra optional semantics và cause |
-| Liveness liên tục restart pod khi cluster chậm | Health policy sai, retry storm | Tách readiness/liveness và deadline |
+| `TransactionFailedException` wrapping `InsufficientStockException` | Domain invariant unmet | Current stock, quantity, cause chain |
+| `TransactionExpiredException` spikes on concurrent orders | Hot stock key contention, low timeout | Attempts, p99 duration, locking/staging |
+| `TransactionCommitAmbiguousException` | Lost response right at commit point, network | SDK logs, operation ID, cleanup/reconciliation |
+| Frequent `unstagingComplete()==false` | Committed, but slow cleanup | Cluster health, timeouts, cleanup load |
+| Transaction `ctx.get` finds missing key | Wrong ID, TTL expiry, unprovisioned document | Keyspace, domain status; is missing key optional? |
+| `ctx.insert` reports existing document | Duplicate key, idempotency replay | Owner, request fingerprint, committed state |
+| Adding query to transaction causes RBAC failure | Missing Query Select/Update role | Query-mode permissions |
+| Query cannot find an index | Index not created or not online | `system:indexes`/`EXPLAIN`, migrations |
+| Single-node lab transaction fails | Incompatible replica/durability settings | Replica count, SyncWrite requirements |
+| Spring `@Transactional` fails to roll back | Proxy bypassed, wrong manager | Self-invocation, configuration, integration test |
+| Spring Data entity CAS mapping error | Missing or wrong-typed `@Version` | Mapping config, entity contract |
+| Raw `collection.upsert` in lambda persists despite failure | Non-transactional SDK call | Replace with `ctx.insert/replace` |
+| Payment charged twice | External side effect inside lambda or HTTP retry | Provider idempotency, outbox |
+| Order visible, stock stale via regular KV | Commit reached, unstaging still pending | `unstagingComplete`, cleanup, transactional reads |
+| Reconciler misses Order right after commit ambiguous | Commit pending or rollback not final yet | Bounded poll/backoff/evidence; do not jump to conclusions |
+| ATR metadata collection deleted | Metadata/cleanup protocol broken | Incident recovery, backup; do not edit XATTRs manually |
+| Reactive `flatMap` after `Mono<Void>` never runs | Composition bug | Use `then(...)` |
+| Caught SQL++ error in `ctx.query` lets attempt continue | Valid for optional semantics, but can mask real bugs | Verify optional intent and cause |
+| Liveness probe keeps restarting pods when cluster is slow | Misconfigured health policy, retry storm | Separate readiness/liveness and align deadlines |
 
-### Thứ tự điều tra hiệu quả
+### Effective Investigation Sequence
 
-1. Xác định **logical operation ID/tenant** và thao tác nào đã bắt đầu.
-2. Xem **outer transaction result/exception** trước khi nhìn sâu KV/SQL++ cause.
-3. Phân loại **COMMITTED / FAILED_BEFORE_COMMIT / COMMIT_UNKNOWN**.
-4. Kiểm tra SDK transaction logs/SDK version/timeout/cleanup status có kiểm soát.
-5. Kiểm tra bucket/scope/collection của data và ATR, quyền KV/Query, mạng/replica.
-6. Xem contention/index/Query mode nếu có `ctx.query`.
-7. Đối soát bằng marker nghiệp vụ, transactional reads và operation fingerprint.
-8. Xem external side effects và outbox; xác minh không double charge/trừ stock.
-9. Chỉ sửa policy retry/timeouts sau khi biết nguyên nhân gốc.
-10. Xác nhận recovery bằng invariants, monitoring và tests.
+1. Identify the **logical operation ID/tenant** and which operation started.
+2. Inspect the **outer transaction result/exception** before drilling into inner KV/SQL++ causes.
+3. Classify **COMMITTED / FAILED_BEFORE_COMMIT / COMMIT_UNKNOWN**.
+4. Check SDK transaction logs, SDK version, timeout, and cleanup status safely.
+5. Check data and ATR bucket/scope/collection, KV/Query permissions, network, and replicas.
+6. Check contention, indexes, and Query mode if `ctx.query` is involved.
+7. Reconcile using business markers, transactional reads, and operation fingerprints.
+8. Inspect external side effects and outbox; verify no double charges or double stock deductions.
+9. Adjust retry/timeout policies only after identifying the root cause.
+10. Verify recovery through invariants, monitoring, and tests.
 
-Không đảo thứ tự bằng cách tăng transaction timeout tới vài phút, xóa ATR, cấp Full Administrator hoặc retry lại Order với ID mới ngay khi thấy một exception.
+Never invert this sequence by raising transaction timeouts to several minutes, deleting the ATR, granting Full Administrator, or retrying the Order with a new ID immediately upon seeing an exception.
 
-## 27. Kiểm thử nghiệp vụ: lỗi trước commit, sau commit và lúc chưa rõ
+## 27. Business Testing: Before Commit, After Commit, and Unknown Outcomes
 
-Test quan trọng nhất của transaction không phải “có ném exception như mong đợi không?”, mà là **sau retry/cleanup có đúng số lượng Order, stock reservation và outbox events không**.
+The most critical transaction test is not “does it throw the expected exception?”, but **whether after retries and cleanup the exact right counts of Orders, stock reservations, and outbox events exist**.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Kịch bản | Tác động giả lập | Cần assert |
+| Scenario | Simulated fault/condition | Required assertion |
 | --- | --- | --- |
-| Normal success | `transactions().run` trả `TransactionResult` | Order/Stock/Outbox commit cùng logical operation |
-| Failed before commit | Domain validation ném exception | Không có Order/Stock/Outbox mới |
-| Transaction expired | Conflict/retries kéo dài quá timeout | Không được báo Order committed |
-| Commit ambiguous nhưng thật sự **đã commit** | Fake port lưu marker rồi ném UNKNOWN | Không tạo Order thứ hai; reconcile trả original Order |
-| Commit ambiguous nhưng thật sự **chưa commit** | Fake port không ghi marker rồi ném UNKNOWN | Chờ/đối soát; chỉ retry khi đủ điều kiện |
-| `unstagingComplete()==false` | SDK result committed, cleanup pending | Không gửi lại transaction |
-| Lambda chạy 2 attempts | Simulate conflict lần đầu | Payment/email không chạy hai lần |
-| Same key, same fingerprint | Hai clients cùng retry | Một Order logic, trả cùng result/status |
-| Same key, different fingerprint | Client đổi quantity | Conflict, không ghi đè |
-| Two reconcilers race | Cùng đọc `COMMIT_UNKNOWN` | Một transition có CAS/transaction thành công |
-| Metadata collection thiếu RBAC | Test account bị hạn chế | Transaction fail có nguyên nhân auth rõ |
-| SQL++ query-mode permission | KV quyền đủ, Query thiếu | Failure không bị đổi thành “không có data” |
-| Reactive transaction error signal | Publisher phát commit unknown | `onError` được giữ, không `Mono.empty()` |
-| Spring proxy self-invocation | Gọi nội bộ cùng class | Test phát hiện method không được transactional |
-| Cross-pod restart | Reconciler pod bị restart | Operation state vẫn còn và xử lý tiếp |
-| Outbox publish rồi crash | Worker không kịp mark SENT | Consumer dedup, không double side effect |
-| Cleanup chạy chậm | Transaction body mới chưa visible KV | Không conclude abort từ một lần get |
+| Normal success | `transactions().run` returns `TransactionResult` | Order/Stock/Outbox commit for the same logical operation |
+| Failed before commit | Domain validation throws exception | No new Order/Stock/Outbox persisted |
+| Transaction expired | Contention/retries outlast timeout | Order must not be reported committed |
+| Commit ambiguous when actually **committed** | Fake port persists marker then throws UNKNOWN | No second Order created; reconciler returns original Order |
+| Commit ambiguous when actually **uncommitted** | Fake port does not write marker then throws UNKNOWN | Wait/reconcile; retry only when conditions permit |
+| `unstagingComplete()==false` | SDK result committed, cleanup pending | Transaction is not re-sent |
+| Lambda runs 2 attempts | Simulate conflict on first attempt | Payment/email never executed twice |
+| Same key, same fingerprint | Two clients retry concurrently | One logical Order; identical result/status returned |
+| Same key, different fingerprint | Client modifies quantity | Conflict returned; existing operation not overwritten |
+| Two reconcilers race | Both read `COMMIT_UNKNOWN` | Only one CAS/transactional transition succeeds |
+| Metadata collection missing RBAC | Restricted test account | Transaction fails with clear auth cause |
+| SQL++ query-mode permissions | Sufficient KV roles, missing Query roles | Failure is not masked as “no data found” |
+| Reactive transaction error signal | Publisher emits commit unknown | `onError` preserved, not turned into `Mono.empty()` |
+| Spring proxy self-invocation | Internal call within same class | Test catches that method lacks transaction wrapper |
+| Cross-pod restart | Reconciler pod restarts | Operation state persists and resumes processing |
+| Outbox publish then crash | Worker fails before marking SENT | Consumer deduplicates; no duplicate side effect |
+| Slow cleanup | New body not yet KV-visible | Does not conclude abort from a single `get` |
 
-### Unit test: fake đã commit rồi mới báo ambiguous
+### Unit Test: Fake That Commits Then Throws Ambiguous
 
-Để kiểm tra logic chắc chắn, sử dụng **test double** điều khiển được cả state và outcome:
+To test deterministically, use a **test double** controlling both state and outcome:
 
 ```java
 import java.util.HashMap;
@@ -1406,9 +1406,9 @@ public final class CommittedThenUnknownPort
 public class SimulatedCommitUnknown extends RuntimeException {}
 ```
 
-Trong project, các `public` types phải đặt ở **file Java riêng**. Đây là fake với `HashMap` chỉ phục vụ unit test, không phải operation tracker production. `SimulatedCommitUnknown` là exception test, không tạo giả một instance `TransactionCommitAmbiguousException` từ SDK nội bộ (constructor có thể thay đổi theo version).
+In an actual project, `public` types must live in **separate Java files**. This fake uses a `HashMap` purely for unit tests and is not a production operation tracker. `SimulatedCommitUnknown` is a test exception; do not fabricate internal SDK instances of `TransactionCommitAmbiguousException` (constructors may change across versions).
 
-### JUnit 5: exception không có nghĩa rollback
+### JUnit 5: Exception Does Not Mean Rollback
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1429,21 +1429,21 @@ class TransactionOutcomeTest {
         );
         assertEquals(1, fake.calls());
 
-        // Unit test service đầy đủ còn phải assert:
-        // - không tự gọi fake lần nữa
-        // - trả COMMIT_UNKNOWN
-        // - reconciler về sau xác minh same order ID
+        // A complete service unit test must also assert:
+        // - fake is not automatically invoked a second time
+        // - COMMIT_UNKNOWN is returned
+        // - reconciler later confirms the same order ID
     }
 }
 ```
 
-Test kiểm tra được nguyên tắc một exception **có thể đến sau khi state đã ghi**, không tự kiểm chứng Couchbase transaction protocol. Đối với protocol thật, kết hợp integration test trong cluster cách ly.
+This test verifies the principle that an exception **can arrive after state has been written**, rather than proving the Couchbase transaction protocol itself. Combine it with integration tests against an isolated cluster for real protocol coverage.
 
-### Test đối xứng: failed before commit
+### Symmetric Test: Failed Before Commit
 
-Một fake khác **không ghi** và báo `FAILED_BEFORE_COMMIT`, test rằng workflow không tuyên bố Order đã tạo, nhưng cũng không retry **payment đã charge trước đó**. Nếu business command có external side effects, test trạng thái của provider mock/fake bên cạnh DB fake.
+Another fake **writes nothing** and signals `FAILED_BEFORE_COMMIT`, asserting that the workflow neither claims the Order was created nor retries a **previously charged payment**. If the business command triggers external side effects, assert the state of provider mocks/fakes alongside the DB fake.
 
-### Test reactive error signal
+### Testing Reactive Error Signals
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1466,98 +1466,98 @@ class ReactiveCommitUnknownTest {
 }
 ```
 
-Đoạn này giả định class domain `OrderCommitUnknownException` có constructor nhận `Throwable`; test cần dependency `reactor-test`. Nó không đủ để chứng minh flow không có outer `retry()` — cần spy/count số lần gọi transaction port.
+This assumes domain class `OrderCommitUnknownException` has a constructor taking `Throwable` and requires the `reactor-test` dependency. By itself it does not prove the pipeline lacks an outer `retry()`—also spy/count calls to the transaction port.
 
-### Transaction integration test trên Couchbase thật
+### Transaction Integration Tests on Real Couchbase
 
-1. Provision riêng `commerce_test.sales.orders`, `inventory`, `outbox`, metadata collection nếu dùng, cùng RBAC tương ứng.
-2. Seed stock với số lượng hợp lệ.
-3. Chạy transaction success; đọc Order/Stock/Outbox sau khi cleanup/visibility ổn định và kiểm tra invariant.
-4. Cố `ctx.insert` vào key trùng, xác minh failure classification/cause; không để ứng dụng tiếp tục commit bị lỗi.
-5. Thử `ctx.get` document thiếu theo nhánh optional đã định nghĩa; không che mất lỗi provisioning.
-6. Gây contention giữa hai transactions cùng stock key; quan sát SDK có thể chạy lại lambda và cuối cùng chỉ commit những attempt hợp lệ.
-7. Cấu hình transaction timeout ngắn trong **lab** để quan sát expiry; không assert nó xảy ra chính xác sau 15.000ms.
-8. Thử query mode trên test role KV-only vs Query Select; xác định lỗi đúng tầng.
-9. Kiểm tra một service Spring Data `@Transactional` qua Spring proxy; cùng business operations không partial commit.
-10. Test reactive transaction giữ error signal và không blocking event loop.
-11. Không cố drop ATR metadata collection của production/shared environment. Dùng fault injection có kiểm soát hoặc fake để test nhánh unknown.
-12. Cleanup test resources do suite sở hữu, không xóa keyspace khác.
+1. Provision isolated `commerce_test.sales.orders`, `inventory`, `outbox`, and a metadata collection if used, with matching RBAC.
+2. Seed stock with valid quantities.
+3. Run a successful transaction; read Order/Stock/Outbox once cleanup/visibility settles and verify invariants.
+4. Attempt `ctx.insert` on a duplicate key and verify failure classification/cause; ensure the app does not continue committing a failed attempt.
+5. Exercise `ctx.get` for a missing document along an explicitly optional branch without masking provisioning errors.
+6. Induce contention between two transactions on the same stock key; observe that the SDK may re-run the lambda and ultimately commits only valid attempts.
+7. Configure a short transaction timeout in **lab** to observe expiry; do not assert it occurs at an exact 15,000ms mark.
+8. Test query mode under a KV-only test role vs. Query Select role to isolate layer-specific failures.
+9. Test a Spring Data `@Transactional` service via its Spring proxy, verifying multiple business operations do not partially commit.
+10. Test reactive transactions to confirm error signals are preserved and the event loop is never blocked.
+11. Never drop production or shared ATR metadata collections. Use controlled fault injection or fakes to exercise the unknown branch.
+12. Clean up suite-owned test resources without touching other keyspaces.
 
-### Fault injection không tạo cùng exception mọi lần
+### Fault Injection Does Not Produce the Same Exception Every Time
 
-Cắt mạng ngay gần commit point có thể dẫn đến `TransactionCommitAmbiguousException`, `TransactionFailedException`, timeout ở KV trước commit, hoặc success, tùy timing. **Không có cách cắt socket thủ công nào đảm bảo outcome cùng class mỗi lần.** Unit tests phải chủ động dựng cả hai thế giới “commit rồi nhưng mất response” và “chưa commit”, còn integration tests kiểm tra giao thức thật khi có tài nguyên lab.
+Cutting the network near the commit point can produce `TransactionCommitAmbiguousException`, `TransactionFailedException`, a pre-commit KV timeout, or success depending on exact timing. **No manual socket cut guarantees the same exception class on every run.** Unit tests must explicitly construct both worlds (“committed with lost response” and “uncommitted”), while integration tests validate real protocol behavior when lab resources permit.
 
-## 28. Kiểm thử Spring `@Transactional` và callback retry
+## 28. Testing Spring `@Transactional` and Callback Retries
 
-Một test chỉ assert method có annotation không chứng minh transaction đã hoạt động. Cần test thông qua **Spring-managed bean**, bởi lời gọi nội bộ self-invocation có thể bypass transaction interceptor.
+A test that merely asserts an annotation exists on a method does not prove transactions work. Test through the **Spring-managed bean**, because internal self-invocation can bypass the transaction interceptor.
 
-### Trường hợp fail giữa hai Repository writes
+### Failure Between Two Repository Writes
 
-Giả sử service lưu Order rồi phát exception business **trước khi** lưu Outbox. Với transaction đúng, Order không được commit. Nếu test thấy Order vẫn tồn tại sau failure, phải điều tra:
+Suppose a service saves an Order and then throws a business exception **before** saving the Outbox record. Under a working transaction, the Order must not commit. If the test finds the Order still present after failure, check for:
 
-- thiếu `@EnableTransactionManagement`/transaction manager đúng;
-- service method không được gọi qua Spring proxy;
-- code sử dụng raw SDK `collection.insert` ngoài transaction;
-- repository operations không tham gia transaction context;
-- transaction annotation áp dụng nhầm method/private method hoặc class;
-- app có nhiều transaction managers và chọn sai.
+- missing `@EnableTransactionManagement` or proper transaction manager;
+- service method not invoked through the Spring proxy;
+- code using raw SDK `collection.insert` outside the transaction;
+- repository operations not participating in the transaction context;
+- transaction annotation placed on the wrong method, a private method, or wrong class;
+- multiple transaction managers registered and the wrong one selected.
 
-**Không vội kết luận Couchbase “không hỗ trợ rollback”**. Điều tra boundary trước.
+**Do not jump to concluding Couchbase “doesn’t support rollback.”** Investigate the boundary first.
 
-### Callback không được phát side effect
+### Callbacks Must Not Emit Side Effects
 
-Spring Data `BeforeConvertCallback`/`AfterSaveCallback` hoặc event listeners có thể được gọi trong một đường save được retry. Một callback gửi webhook/email trực tiếp có thể phát nhiều lần hoặc phát dù attempt rollback. Giữ callback deterministic và sử dụng outbox cho side effects nếu nghiệp vụ cần.
+Spring Data `BeforeConvertCallback`/`AfterSaveCallback` or event listeners may run inside a retried save path. A callback that directly dispatches webhooks or emails can fire multiple times or fire even when an attempt rolls back. Keep callbacks deterministic and use an outbox for side effects when business semantics require it.
 
-## 29. Những thử nghiệm **không** nên thực hiện trên production
+## 29. Experiments You Must **Never** Run in Production
 
-- Drop/recreate ATR hoặc transaction metadata collection để “xem SDK có tự hồi phục không”.
-- Đặt transaction timeout cực thấp trên order/payment live traffic.
-- Chặn network/kill node production để ép commit ambiguous.
-- Chạy `DELETE FROM` lên outbox/marker thật nhằm thử idempotency.
-- Cho hai payment charges thật bằng cùng request để xem provider xử lý thế nào.
-- Dùng Full Administrator để lách lỗi RBAC rồi quên thu hồi.
-- Truy xuất raw transaction logs chứa document keys và gửi qua ticket/public chat.
-- Disable durability hoặc dùng `DurabilityLevel.NONE` trong transaction production.
+- Dropping/recreating the ATR or transaction metadata collection to “see if the SDK self-heals.”
+- Setting an extremely low transaction timeout on live order/payment traffic.
+- Blocking network traffic or killing production nodes to force commit ambiguity.
+- Running `DELETE FROM` against live outbox/marker documents to test idempotency.
+- Submitting two real payment charges for the same request to observe provider behavior.
+- Granting Full Administrator to bypass an RBAC error and forgetting to revoke it.
+- Exporting raw transaction logs containing document keys into tickets or public chats.
+- Disabling durability or setting `DurabilityLevel.NONE` on production transactions.
 
-Các nhánh lỗi khó tái tạo nên dùng **fake port, integration cluster lab và quy trình chaos testing được phê duyệt**, có giới hạn ảnh hưởng và rollback rõ.
+Hard-to-reproduce error branches must use **fake ports, lab integration clusters, and approved chaos testing procedures** with bounded blast radius and clear rollback plans.
 
-## 30. Bài thực hành có đáp án
+## 30. Practice Exercises with Answers
 
-Các bài sử dụng `commerce.sales.orders`, `inventory`, `outbox`, operation `REQ-101` và Order `ORD-101`. Không chạy các thao tác phá hủy trên production. Đáp án được suy từ Couchbase transaction protocol và API contract minh họa, **không phải kết quả test đã thực thi trong bước viết bài**.
+Exercises use `commerce.sales.orders`, `inventory`, `outbox`, operation `REQ-101`, and Order `ORD-101`. Never run destructive operations in production. Answers are derived from the Couchbase transaction protocol and illustrative API contracts, **not from executed test runs performed while authoring this guide**.
 
-### Bài 1 — Phân biệt ba kết quả
+### Exercise 1 — Distinguishing Three Outcomes
 
-**Đề bài:** Phân loại ba kết quả: `TransactionResult` success, `TransactionFailedException` và `TransactionCommitAmbiguousException` theo commit point.
+**Prompt:** Classify three outcomes relative to the commit point: `TransactionResult` success, `TransactionFailedException`, and `TransactionCommitAmbiguousException`.
 
-**Đáp án:** Result success → chắc chắn đã đạt commit point. `TransactionFailedException` → chắc chắn **chưa** đạt commit point. `TransactionCommitAmbiguousException` → **chưa biết** đã đạt commit point hay chưa. Không dùng cùng một retry policy cho ba nhóm.
+**Answer:** `TransactionResult` success → definitely passed the commit point. `TransactionFailedException` → definitely **did not** pass the commit point. `TransactionCommitAmbiguousException` → **unknown** whether the commit point was reached. Never apply the same retry policy to all three groups.
 
-### Bài 2 — Expired có giống commit ambiguous?
+### Exercise 2 — Is Expired the Same as Commit Ambiguous?
 
-**Đề bài:** `TransactionExpiredException` xảy ra sau nhiều lần SDK retry xung đột.
+**Prompt:** `TransactionExpiredException` occurs after several SDK conflict retries.
 
-**Đáp án:** Tài liệu SDK nói expired transaction **không đạt commit point**. Đây không phải commit ambiguous. Tuy nhiên service không nên retry cả workflow một cách mù quáng nếu đã gọi payment/email **ngoài transaction** trước đó.
+**Answer:** SDK documentation states an expired transaction **did not reach the commit point**. It is not commit ambiguous. However, the service must still not blindly retry the whole workflow if external payment/email calls already ran **outside the transaction**.
 
-### Bài 3 — `unstagingComplete()==false`
+### Exercise 3 — `unstagingComplete()==false`
 
-**Đề bài:** `cluster.transactions().run(...)` trả `TransactionResult`, nhưng flag `unstagingComplete()` là `false`. Có được retry transaction?
+**Prompt:** `cluster.transactions().run(...)` returns `TransactionResult`, but `unstagingComplete()` is `false`. Should the transaction be retried?
 
-**Đáp án:** Không. Transaction **đã commit point**, cleanup tiếp tục unstaging. Có thể chờ/poll nếu non-transactional readers bắt buộc thấy state mới, nhưng không lặp Order/Stock/Outbox.
+**Answer:** No. The transaction **reached the commit point**, and cleanup continues unstaging. You may wait/poll if non-transactional readers strictly need to see the new state, but do not re-create Order/Stock/Outbox.
 
-### Bài 4 — KV thường thấy Order cũ ngay sau commit
+### Exercise 4 — Regular KV Sees Old Order Immediately After Commit
 
-**Đề bài:** Transaction trả success, nhưng một `collection.get(id)` bên ngoài transaction ngay sau đó còn thấy body cũ.
+**Prompt:** A transaction returns success, yet a subsequent `collection.get(id)` outside the transaction still sees the old body.
 
-**Đáp án:** Có thể do chưa unstaged xong. Transaction-aware reader có thể thấy committed staged changes qua ATR. Kiểm tra `unstagingComplete()`, cleanup và consistency; không kết luận transaction rollback chỉ bằng read đó.
+**Answer:** Unstaging may not have completed yet. Transaction-aware readers can see committed staged changes via the ATR. Check `unstagingComplete()`, cleanup, and consistency; never conclude rollback solely from that read.
 
-### Bài 5 — Transaction lambda có thể chạy bao nhiêu lần?
+### Exercise 5 — How Many Times Can a Transaction Lambda Run?
 
-**Đề bài:** Service gọi `transactions().run(ctx -> {...})` đúng một lần. Trong lambda có log “attempt”. Có thể log xuất hiện nhiều lần không?
+**Prompt:** A service calls `transactions().run(ctx -> {...})` once. Inside the lambda there is an `"attempt"` log. Can that log appear multiple times?
 
-**Đáp án:** Có. SDK retry transient conflicts bằng cách chạy lại lambda/attempt. Vì thế mọi code bên trong phải an toàn khi chạy lặp; không charge payment hoặc publish event không-idempotent trong lambda.
+**Answer:** Yes. The SDK retries transient conflicts by re-executing the lambda/attempt. Everything inside must therefore be safe across re-executions; never charge payments or publish non-idempotent events inside the lambda.
 
-### Bài 6 — Raw SDK insert trong lambda
+### Exercise 6 — Raw SDK Insert Inside the Lambda
 
-**Đề bài:**
+**Prompt:**
 
 ```java
 cluster.transactions().run(ctx -> {
@@ -1566,188 +1566,188 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-**Đáp án:** `orders.insert` là KV thường **ngoài transaction**. Nếu transaction rollback, Order vẫn có thể đã được ghi, tạo partial success. Phải dùng `ctx.insert(orders,key,body)` và kiểm chứng cả hai mutation dùng cùng ctx.
+**Answer:** `orders.insert` is a regular KV call **outside the transaction**. If the transaction rolls back, the Order may still persist, leaving partial success. You must use `ctx.insert(orders,key,body)` and verify both mutations use the same `ctx`.
 
-### Bài 7 — `ctx.get` không có document
+### Exercise 7 — `ctx.get` Missing Document
 
-**Đề bài:** Transaction đọc một voucher optional, `ctx.get` ném `DocumentNotFoundException`. Có được bắt và tiếp tục không?
+**Prompt:** A transaction reads an optional voucher and `ctx.get` throws `DocumentNotFoundException`. Can it be caught so the transaction continues?
 
-**Đáp án:** Có thể, đây là ngoại lệ được tài liệu SDK cho phép khi business không bắt buộc voucher. Không được suy rộng sang lỗi `ctx.insert`/`ctx.replace`, vì KV mutation failure thường làm attempt không thể tiếp tục.
+**Answer:** Yes, SDK documentation permits catching this when business logic treats the voucher as optional. Do not generalize this to `ctx.insert`/`ctx.replace` errors, as KV mutation failures normally render the attempt unable to continue.
 
-### Bài 8 — `ctx.query` thất bại
+### Exercise 8 — `ctx.query` Failure
 
-**Đề bài:** Một `ctx.query` SELECT optional lỗi và code muốn catch rồi tiếp tục.
+**Prompt:** An optional `ctx.query` SELECT fails and the code wants to catch it and proceed.
 
-**Đáp án:** JavaDoc cho biết một số query error có thể bị bắt/bỏ qua mà attempt vẫn hoạt động, **khác với KV mutation failure**. Tuy nhiên phải xác minh lỗi là optional thật, không phải permission denied, thiếu keyspace/index hay dữ liệu bắt buộc. Không dùng `catch (Exception ignored)` để che lỗi infrastructure.
+**Answer:** JavaDoc notes that certain query errors can be caught/ignored while keeping the attempt active, **unlike KV mutation failures**. Still, verify the error is genuinely optional rather than permission denied, a missing keyspace/index, or required data. Never use `catch (Exception ignored)` to hide infrastructure failures.
 
-### Bài 9 — Bắt `InsufficientStockException` ở đâu?
+### Exercise 9 — Where to Catch `InsufficientStockException`?
 
-**Đề bài:** Lambda đọc stock=1 khi quantity=2 rồi ném business exception; outer nhận `TransactionFailedException`.
+**Prompt:** The lambda reads `stock=1` for `quantity=2` and throws a business exception; the outer code receives `TransactionFailedException`.
 
-**Đáp án:** Xem `failed.getCause()`. Nếu chính là `InsufficientStockException`, map sang lỗi domain hợp đồng (ví dụ `409`/`422`). Nếu là SDK infrastructure error, không trả “hết hàng” vô căn cứ.
+**Answer:** Inspect `failed.getCause()`. If it is `InsufficientStockException`, map it to the contracted domain error (e.g., `409`/`422`). If it is an SDK infrastructure error, do not report “out of stock” without basis.
 
-### Bài 10 — Có thể đọc trực tiếp ATR để đánh dấu committed không?
+### Exercise 10 — Can You Read the ATR Directly to Mark It Committed?
 
-**Đề bài:** SDK trả commit ambiguous, developer đề xuất SQL++ `UPDATE` field `state` của `_txn:atr-*` thành `COMMITTED`.
+**Prompt:** The SDK reports commit ambiguous; a developer proposes running SQL++ `UPDATE` on `_txn:atr-*` setting `state` to `COMMITTED`.
 
-**Đáp án:** Không. ATR/XATTR là metadata nội bộ và single point of truth của giao thức; sửa thủ công có thể phá atomicity/cleanup. Dùng SDK cleanup, transactional reads, business marker và recovery runbook có quyền.
+**Answer:** No. ATR/XATTR are internal protocol metadata and the protocol’s single point of truth; manual edits can break atomicity and cleanup. Rely on SDK cleanup, transactional reads, business markers, and authorized recovery runbooks.
 
-### Bài 11 — Commit ambiguous nhưng Order đã tồn tại
+### Exercise 11 — Commit Ambiguous When Order Already Exists
 
-**Đề bài:** Reconciler thấy `order::shop-a::ORD-101` sau timeout.
+**Prompt:** The reconciler finds `order::shop-a::ORD-101` after a timeout.
 
-**Đáp án:** Chưa đủ nếu chỉ kiểm tra ID; cần đối chiếu `tenantId`, `requestId`, fingerprint/order payload, committed marker và dấu vết outbox/stock. Nếu là record cùng operation đã commit, đánh dấu COMPLETED và trả Order cũ; nếu khác owner/payload, xử lý conflict/security.
+**Answer:** Checking only the ID is insufficient; compare `tenantId`, `requestId`, fingerprint/order payload, committed marker, and outbox/stock evidence. If it matches the same committed operation, mark `COMPLETED` and return the existing Order; if owner/payload differ, handle as conflict/security issue.
 
-### Bài 12 — Commit ambiguous và Order chưa xuất hiện
+### Exercise 12 — Commit Ambiguous and Order Not Yet Visible
 
-**Đề bài:** Một KV `get` thường ngay sau exception trả `DocumentNotFoundException`.
+**Prompt:** A regular KV `get` immediately after the exception returns `DocumentNotFoundException`.
 
-**Đáp án:** Chưa chứng minh final abort. Transaction có thể đang commit/unstaging, hoặc reader không quan sát staged changes. Chờ cleanup/poll theo deadline, dùng transactional-aware view và marker trước khi kết luận.
+**Answer:** That does not prove final abort. The transaction may still be committing/unstaging, or the reader may not observe staged changes. Wait for cleanup and perform bounded polling using transaction-aware views and markers before concluding.
 
-### Bài 13 — Marker `PENDING` vẫn còn
+### Exercise 13 — `PENDING` Marker Remains
 
-**Đề bài:** Service tạo reservation `PENDING` trước transaction, transaction commit nhưng update reservation thành COMPLETED bị timeout.
+**Prompt:** The service wrote a `PENDING` reservation before the transaction; the transaction committed, but updating the reservation to `COMPLETED` timed out.
 
-**Đáp án:** `PENDING` không chứng minh Order chưa commit. Reconciler phải kiểm tra committed marker/Order/Outbox từ **cùng transaction**, xác nhận fingerprint rồi CAS-update reservation thành COMPLETED.
+**Answer:** `PENDING` does not prove the Order failed to commit. The reconciler must inspect the committed marker/Order/Outbox from **the same transaction**, verify the fingerprint, and CAS-update the reservation to `COMPLETED`.
 
-### Bài 14 — Retry tạo Order với ID mới
+### Exercise 14 — Retry Creates Order with a New ID
 
-**Đề bài:** Sau commit ambiguous, HTTP client retry với cùng payload nhưng tự sinh `ORD-102`.
+**Prompt:** After commit ambiguity, the HTTP client retries the same payload while generating a new `ORD-102`.
 
-**Đáp án:** Nguy cơ tạo hai logical Orders. Client phải giữ cùng `Idempotency-Key` và server dùng operation ID ổn định để lookup/dedup. Có thể cần trả `202`/status endpoint tới khi commit outcome rõ.
+**Answer:** This risks creating two logical Orders. The client must reuse the same `Idempotency-Key` and the server must look up/deduplicate using a stable operation ID. Returning `202`/a status endpoint may be needed until the commit outcome is clear.
 
-### Bài 15 — Same key nhưng payload khác
+### Exercise 15 — Same Key, Different Payload
 
-**Đề bài:** Request `REQ-101` lần đầu quantity=2; lần sau quantity=3.
+**Prompt:** Request `REQ-101` arrives first with `quantity=2`, then later with `quantity=3`.
 
-**Đáp án:** Đây là **ý định khác**, không thể coi retry an toàn. So sánh canonical fingerprint; trả conflict và yêu cầu operation ID mới nếu người dùng muốn sửa đơn. Không viết đè marker đã committed.
+**Answer:** This is a **different intent** and cannot be treated as a safe retry. Compare canonical fingerprints, return conflict, and require a new operation ID if the user intends to place a modified order. Never overwrite a committed marker.
 
-### Bài 16 — Outbox trùng
+### Exercise 16 — Duplicate Outbox Delivery
 
-**Đề bài:** Worker publish `OrderCreated` thành công nhưng crash trước khi mark outbox SENT; restart publish lại.
+**Prompt:** A worker successfully publishes `OrderCreated` but crashes before marking the outbox record `SENT`; after restart it publishes again.
 
-**Đáp án:** Outbox thường có at-least-once delivery. Consumer cần dedup theo `eventId` hoặc provider idempotency key. Không chỉ dựa vào transaction ACID để bảo đảm broker/email chạy đúng một lần.
+**Answer:** Outbox delivery is typically at-least-once. Consumers must deduplicate by `eventId` or provider idempotency key. Do not rely on transaction ACID alone to guarantee exactly-once broker/email execution.
 
-### Bài 17 — Payment trong transaction lambda
+### Exercise 17 — Payment Inside the Transaction Lambda
 
-**Đề bài:** `ctx.replace(stock,...)` rồi gọi `paymentProvider.charge(...)` trong lambda.
+**Prompt:** Calling `ctx.replace(stock,...)` followed by `paymentProvider.charge(...)` inside the lambda.
 
-**Đáp án:** Sai nếu charge không-idempotent; SDK có thể retry lambda, hoặc transaction rollback trong khi charge đã xảy ra. Dùng outbox + payment idempotency/compensation phù hợp; không gọi external service mù trong lambda.
+**Answer:** Wrong if charging is non-idempotent; the SDK may retry the lambda, or the transaction may roll back after the charge succeeded. Use outbox plus proper payment idempotency/compensation; never call external services blindly inside the lambda.
 
-### Bài 18 — Spring self-invocation
+### Exercise 18 — Spring Self-Invocation
 
-**Đề bài:** Trong class service, `public process() { this.saveOrderWithTransaction(); }`, còn `saveOrderWithTransaction` có `@Transactional`.
+**Prompt:** Inside a service class, `public process() { this.saveOrderWithTransaction(); }`, where `saveOrderWithTransaction` has `@Transactional`.
 
-**Đáp án:** Lời gọi nội bộ có thể bypass Spring transaction proxy; annotation không được áp dụng. Dùng Spring-managed bean boundary đúng, cấu hình manager và kiểm tra integration test có rollback thực.
+**Answer:** The internal call can bypass the Spring transaction proxy, so the annotation never applies. Establish proper Spring-managed bean boundaries, configure the manager, and verify real rollbacks via integration tests.
 
-### Bài 19 — `@Version Long` trong Spring Data
+### Exercise 19 — `@Version Long` in Spring Data
 
-**Đề bài:** Entity Couchbase dùng Spring Data transactions nhưng không có `@Version`.
+**Prompt:** A Couchbase entity uses Spring Data transactions without `@Version`.
 
-**Đáp án:** Tài liệu Spring Data Couchbase yêu cầu property `@Version Long` để giữ CAS trong integration được hỗ trợ. Bổ sung mapping/constructor getter-setter phù hợp và test; không trộn nhầm JSON `version` với CAS opaque metadata.
+**Answer:** Spring Data Couchbase docs require a `@Version Long` property to carry CAS under supported integration. Add appropriate mapping, constructors/getters/setters, and tests; never confuse a JSON `version` field with opaque CAS metadata.
 
-### Bài 20 — SQL++ UPDATE trong transaction
+### Exercise 20 — SQL++ UPDATE Inside Transaction
 
-**Đề bài:** Code gọi `cluster.query("UPDATE inventory ...")` bên trong `transactions().run(ctx -> ...)`.
+**Prompt:** Code calls `cluster.query("UPDATE inventory ...")` inside `transactions().run(ctx -> ...)`.
 
-**Đáp án:** `cluster.query` không phải `ctx.query`, không tự tham gia transaction. Dùng `ctx.query(scope, statement, options)` với bound parameters và query permissions. Không thực hiện DDL trong transaction.
+**Answer:** `cluster.query` is not `ctx.query` and does not join the transaction. Use `ctx.query(scope, statement, options)` with bound parameters and query permissions. Never run DDL inside transactions.
 
-### Bài 21 — Query mode thiếu quyền
+### Exercise 21 — Query Mode Missing Permissions
 
-**Đề bài:** Transaction KV-only hoạt động; sau khi thêm `ctx.query("SELECT ...")`, `ctx.replace` phía sau báo RBAC.
+**Prompt:** A KV-only transaction works; after adding `ctx.query("SELECT ...")`, a subsequent `ctx.replace` fails with RBAC errors.
 
-**Đáp án:** SDK có query mode: KV operations sau query có thể được chuyển thành SQL++ và yêu cầu Query privileges. Kiểm tra `Query Select/Update` trên named collection; không cấp Full Administrator cho app runtime.
+**Answer:** The SDK enters query mode: KV operations after a query may execute as internal SQL++ and require Query privileges. Verify `Query Select/Update` on the named collections; never grant Full Administrator to runtime apps.
 
-### Bài 22 — Self-managed single node
+### Exercise 22 — Self-Managed Single Node
 
-**Đề bài:** Transaction nào cũng fail với durability impossible trên self-managed một node, bucket replica=1.
+**Prompt:** Every transaction fails with durability impossible on a self-managed single-node cluster with bucket `replica=1`.
 
-**Đáp án:** Topology không đáp ứng replica/durability yêu cầu. Cấu hình bucket replicas phù hợp lab hoặc bổ sung node theo kiến trúc; không hạ durability production để làm test pass.
+**Answer:** The topology cannot satisfy replica/durability requirements. Configure bucket replicas appropriately for the lab or add nodes per architecture; never weaken production durability just to make tests pass.
 
-### Bài 23 — Transaction timeout 15 giây
+### Exercise 23 — 15-Second Transaction Timeout
 
-**Đề bài:** Nhóm nghĩ SDK sẽ chắc chắn hủy mọi operation đúng ở `15.000ms`.
+**Prompt:** A team expects the SDK to strictly abort every operation at `15.000ms`.
 
-**Đáp án:** Không. Timeout mặc định khoảng 15 giây trong tài liệu; blocking call/KV operation gần deadline có thể làm elapsed lâu hơn. Hơn nữa HTTP gateway timeout không đồng nghĩa SDK transaction expired/rollback; cần phân biệt outer result.
+**Answer:** False. The documented default is roughly 15 seconds; blocking calls or KV operations near the deadline can push elapsed time further. Moreover, an HTTP gateway timeout does not imply SDK transaction expiration/rollback; inspect the outer result.
 
-### Bài 24 — `202 Accepted` có thể dùng khi nào?
+### Exercise 24 — When Can `202 Accepted` Be Returned?
 
-**Đề bài:** Service catch commit ambiguous nhưng không lưu operation status.
+**Prompt:** A service catches commit ambiguity without persisting any operation status.
 
-**Đáp án:** Không nên trả 202 như thể có continuation. Cần tracker bền vững và reconciler thực; nếu chưa có, trả response lỗi public có operation ID/hướng dẫn theo contract, tuyệt đối không khẳng định rollback.
+**Answer:** Do not return 202 as if asynchronous continuation exists. You need a durable tracker and real reconciler; otherwise, return a public error response carrying the operation ID/guidance per contract, and never claim rollback occurred.
 
-### Bài 25 — Hai reconcilers cùng mark COMPLETE
+### Exercise 25 — Two Reconcilers Both Marking `COMPLETE`
 
-**Đề bài:** Hai pods cùng đọc state `COMMIT_UNKNOWN` và cập nhật `COMPLETED`.
+**Prompt:** Two pods simultaneously read `COMMIT_UNKNOWN` and update state to `COMPLETED`.
 
-**Đáp án:** Dùng CAS/transaction, kiểm tra resultRef/payload/owner; CAS mismatch phải đọc lại state. Không upsert mù làm mất status hoặc phát event hai lần.
+**Answer:** Use CAS/transactions and verify `resultRef`/payload/owner; on CAS mismatch, re-read state. Never blindly upsert and overwrite status or emit duplicate events.
 
-### Bài 26 — Phân loại log
+### Exercise 26 — Log Classification
 
-**Đề bài:** Dashboard có 100 transaction errors, nhưng không biết có bao nhiêu commit ambiguous.
+**Prompt:** A dashboard shows 100 transaction errors without showing how many were commit ambiguous.
 
-**Đáp án:** Tách metrics **FAILED_BEFORE_COMMIT / COMMIT_UNKNOWN / COMMITTED_UNSTAGING_PENDING**, thêm root cause, duration, attempt/retry và reconciliation backlog. Không dùng raw request ID/tenant làm metric label.
+**Answer:** Split metrics into **FAILED_BEFORE_COMMIT / COMMIT_UNKNOWN / COMMITTED_UNSTAGING_PENDING**, alongside root cause, duration, attempts/retries, and reconciliation backlog. Never use raw request IDs or tenants as metric labels.
 
-### Bài 27 — Reactive `Mono<Void>`
+### Exercise 27 — Reactive `Mono<Void>`
 
-**Đề bài:** `ctx.remove(doc).flatMap(ignore -> ctx.insert(...))` không thực thi insert.
+**Prompt:** `ctx.remove(doc).flatMap(ignore -> ctx.insert(...))` never executes the insert.
 
-**Đáp án:** `ctx.remove` trả `Mono<Void>` không phát `onNext` nên `flatMap` không chạy. Dùng `ctx.remove(doc).then(ctx.insert(...))` để nối theo completion.
+**Answer:** `ctx.remove` returns `Mono<Void>`, which emits no `onNext`, so `flatMap` never runs. Chain completion steps using `ctx.remove(doc).then(ctx.insert(...))`.
 
-### Bài 28 — Reactive `retry()` ngoài transaction
+### Exercise 28 — Outer Reactive `retry()` on Transaction
 
-**Đề bài:** `cluster.reactive().transactions().run(...).retry()`.
+**Prompt:** `cluster.reactive().transactions().run(...).retry()`.
 
-**Đáp án:** Reactor resubscribe có thể khởi tạo một transaction mới sau commit ambiguous. Không retry toàn bộ Publisher không điều kiện; SDK đã retry attempts nội bộ, ứng dụng cần idempotency/reconciliation trước khi retry business command.
+**Answer:** Reactor resubscription can launch a brand-new transaction after commit ambiguity. Never apply unconditional `retry()` to the outer Publisher; the SDK already retries attempts internally, and the app needs idempotency/reconciliation before retrying business commands.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-1. **Couchbase Transaction atomic commit dựa trên metadata nào?** ATR entry của attempt.
-2. **ATR là gì?** Active Transaction Record, chứa thông tin trạng thái attempts.
-3. **Staged mutation nằm ở đâu?** Thay đổi dự kiến được ghi dưới dạng XATTR trước khi unstaging.
-4. **Trước commit point, người đọc ngoài transaction có thấy staged body mới không?** Không theo transaction protocol.
-5. **Điểm commit là một event trên từng document?** Không; ATR cập nhật nguyên tử quyết định trạng thái của attempt.
-6. **`TransactionResult` thành công có chứng minh commit point?** Có.
-7. **`unstagingComplete()==false` có nghĩa rollback?** Không.
-8. **Non-transactional KV reader có thể còn thấy body cũ sau commit?** Có, tới khi unstaging hoàn tất.
-9. **`TransactionFailedException` có thể đã đạt commit point?** Không theo contract SDK.
-10. **`TransactionExpiredException` khác gì failed?** Hết transaction timeout/retries trước commit; cũng không đạt commit point.
-11. **`TransactionCommitAmbiguousException` nghĩa là gì?** Có thể đã commit hoặc chưa, client chưa có kết luận.
-12. **Tại sao response mất sau ATR commit gây ambiguity?** Server đã có thể commit, nhưng client không nhận ACK.
-13. **Có nên sửa `_txn:atr-*` bằng SQL++ để chữa lỗi?** Không.
-14. **Cleanup làm gì khi attempt thật sự commit?** Hoàn tất unstaging.
-15. **Cleanup làm gì khi attempt không commit?** Hoàn tất rollback/loại bỏ staged changes.
-16. **Cleanup luôn hoàn tất đúng 60 giây không?** Không, còn phụ thuộc sự cố và cấu hình.
-17. **Transaction lambda có được SDK chạy lại không?** Có, khi lỗi transient/xung đột phù hợp.
-18. **External payment/email trong lambda an toàn không?** Không nếu chưa có idempotency.
-19. **Regular `collection.insert` trong transaction lambda có join transaction không?** Không.
-20. **Phải dùng API nào cho KV mutation trong lambda?** `ctx.insert/get/replace/remove`.
-21. **`ctx.replace` cần gì trước?** `ctx.get` để có transactional document state.
-22. **`ctx.get` missing document có thể được catch rồi tiếp tục không?** Có trong trường hợp nghiệp vụ cho phép.
-23. **`ctx.insert` thất bại có thể catch rồi tiếp tục attempt như thường không?** Thường không.
-24. **Lỗi `ctx.query` có thể được catch và tiếp tục không?** JavaDoc có ngoại lệ cho một số query errors; chỉ khi semantics an toàn.
-25. **`ctx.query` có hỗ trợ DDL `CREATE INDEX` không?** Không.
-26. **SQL++ trong transaction có thể chuyển các KV call sau đó sang Query mode?** Có.
-27. **Query mode có thay yêu cầu RBAC không?** Có thể dùng Query roles thay vì KV permissions.
-28. **Dùng `@Transactional` trong Spring Data đã đủ nếu gọi cùng class bằng `this.method()`?** Không, có thể bypass proxy.
-29. **Tài liệu Spring Data Couchbase yêu cầu annotation CAS nào?** `@Version Long` trong entity được hỗ trợ.
-30. **Spring Data transaction tự bao gồm JDBC/JPA transaction khác không?** Không nếu không có coordinator/thiết kế tương ứng.
-31. **Một operation ID nên tồn tại qua những lần HTTP retry không?** Có, ổn định cho một logical operation.
-32. **Fingerprint giải quyết gì?** Phát hiện cùng key với payload trái ngược.
-33. **Marker `PENDING` ngoài transaction chứng minh Order chưa commit không?** Không.
-34. **Marker `COMPLETED` trong cùng transaction có giá trị gì?** Bằng chứng nghiệp vụ cùng commit point, khi đã đọc được trạng thái committed.
-35. **Có thể kết luận chưa commit từ một lần KV get không thấy Order sau ambiguity không?** Không.
-36. **CAS giúp hai reconcilers làm gì?** Chuyển state có điều kiện, tránh ghi đè/race.
-37. **`202 Accepted` có nghĩa transaction đã commit không?** Không; chỉ xác nhận xử lý/tiếp tục theo contract.
-38. **Outbox bảo đảm broker publish đúng một lần không?** Không tự động; cần consumer dedup.
-39. **Reactive `ctx.remove` nên nối bước sau bằng gì?** `then(...)`.
-40. **Outer Reactor `retry()` có thể làm gì?** Resubscribe, chạy transaction mới cả sau commit ambiguous.
+1. **What metadata does a Couchbase Transaction rely on for atomic commit?** The attempt’s ATR entry.
+2. **What is an ATR?** Active Transaction Record, storing attempt status metadata.
+3. **Where are staged mutations stored?** Intended changes are written as XATTRs prior to unstaging.
+4. **Before the commit point, do readers outside the transaction see the new staged body?** No, per the transaction protocol.
+5. **Is the commit point a per-document event?** No; an atomic ATR update determines the attempt’s state.
+6. **Does a successful `TransactionResult` prove the commit point was reached?** Yes.
+7. **Does `unstagingComplete()==false` mean rollback?** No.
+8. **Can a non-transactional KV reader still see the old body after commit?** Yes, until unstaging finishes.
+9. **Can `TransactionFailedException` have passed the commit point?** No, per the SDK contract.
+10. **How does `TransactionExpiredException` differ from failed?** It ran out of transaction timeout/retries before commit; it likewise did not reach the commit point.
+11. **What does `TransactionCommitAmbiguousException` mean?** It may or may not have committed; the client lacks a definitive outcome.
+12. **Why does losing the response after ATR commit cause ambiguity?** The server may already have committed, yet the client received no ACK.
+13. **Should you edit `_txn:atr-*` via SQL++ to fix errors?** No.
+14. **What does cleanup do when an attempt actually committed?** Completes unstaging.
+15. **What does cleanup do when an attempt did not commit?** Completes rollback and removes staged changes.
+16. **Does cleanup always finish in exactly 60 seconds?** No, it depends on the failure and configuration.
+17. **Can the SDK re-run the transaction lambda?** Yes, for eligible transient errors or conflicts.
+18. **Are external payment/email calls inside the lambda safe?** No, not without idempotency.
+19. **Does a regular `collection.insert` inside the lambda join the transaction?** No.
+20. **Which APIs must KV mutations inside the lambda use?** `ctx.insert/get/replace/remove`.
+21. **What does `ctx.replace` require beforehand?** A `ctx.get` to obtain transactional document state.
+22. **Can a missing document from `ctx.get` be caught so the transaction continues?** Yes, when business logic permits it.
+23. **Can a failed `ctx.insert` be caught so the attempt continues normally?** Normally no.
+24. **Can `ctx.query` errors be caught and ignored so the attempt continues?** JavaDoc allows an exception for certain query errors, only when semantics are safe.
+25. **Does `ctx.query` support DDL like `CREATE INDEX`?** No.
+26. **Can SQL++ inside a transaction switch subsequent KV calls to Query mode?** Yes.
+27. **Does Query mode change RBAC requirements?** Yes, it can require Query roles instead of KV permissions.
+28. **Is `@Transactional` in Spring Data sufficient when invoked on the same class via `this.method()`?** No, it can bypass the proxy.
+29. **Which CAS annotation does Spring Data Couchbase documentation require?** `@Version Long` on supported entities.
+30. **Does a Spring Data transaction automatically cover other JDBC/JPA transactions?** No, not without an appropriate coordinator/design.
+31. **Should an operation ID survive across HTTP retries?** Yes, staying stable per logical operation.
+32. **What problem do fingerprints solve?** Detecting conflicting payloads reused under the same key.
+33. **Does a `PENDING` marker created outside the transaction prove the Order didn’t commit?** No.
+34. **What value does a `COMPLETED` marker written in the same transaction provide?** Business evidence sharing the exact commit point once committed state is read.
+35. **Can you conclude non-commit from a single KV `get` missing the Order after ambiguity?** No.
+36. **What does CAS help two reconcilers do?** Perform conditional state transitions and avoid overwrites/races.
+37. **Does `202 Accepted` mean the transaction committed?** No; it only acknowledges ongoing handling/tracking per contract.
+38. **Does an outbox guarantee exactly-once broker publishing?** Not automatically; consumers still need deduplication.
+39. **How should subsequent steps be chained after reactive `ctx.remove`?** Using `then(...)`.
+40. **What can an outer Reactor `retry()` cause?** Resubscribing and launching a brand-new transaction even after commit ambiguity.
 
-## 32. Ca lỗi tổng hợp: Retry sau commit ambiguous tạo hai đơn và hai outbox events
+## 32. Composite Case Study: Retrying After Commit Ambiguity Creates Two Orders and Two Outbox Events
 
-### Trạng thái ban đầu
+### Initial State
 
-Service `checkout-api` dùng `commerce.sales.orders`, `inventory`, `outbox`. Một request:
+Service `checkout-api` uses `commerce.sales.orders`, `inventory`, and `outbox`. A request arrives:
 
 ```text
 POST /orders
@@ -1757,10 +1757,10 @@ SKU: SKU-101
 Quantity: 2
 ```
 
-Phiên bản đầu dùng transaction để trừ stock và tạo Order nhưng Order ID được sinh ngẫu nhiên **trong lambda**:
+The first version uses a transaction to decrement stock and create an Order, but generates the Order ID randomly **inside the lambda**:
 
 ```java
-// PHẢN DIỆN — minh họa sai thiết kế.
+// ANTI-PATTERN — illustrates flawed design.
 cluster.transactions().run(ctx -> {
     String orderId = UUID.randomUUID().toString();
     var stock = ctx.get(inventory, stockKey);
@@ -1770,7 +1770,7 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-Vì SDK có thể **retry lambda**, hai attempts có thể dùng hai Order IDs khác nhau. Dù chỉ attempt cuối commit, business logic/trace khó đối soát theo idempotency key. Sau một `TransactionCommitAmbiguousException`, code HTTP lại retry toàn bộ service method với một random Order ID khác.
+Because the SDK can **retry the lambda**, two attempts can produce two different Order IDs. Even if only the last attempt commits, tracing/business reconciliation against the idempotency key becomes messy. Worse, after `TransactionCommitAmbiguousException`, the HTTP handler retries the entire service method with yet another random Order ID.
 
 ### Timeline
 
@@ -1793,143 +1793,143 @@ sequenceDiagram
     W->>W: Publish twice without dedup
 ```
 
-Nếu transaction đầu tiên đã commit, tồn kho bị trừ **hai lần** (mỗi transaction vẫn atomic riêng!), có hai Order và hai outbox events. ACID **không bảo vệ** việc client phát hai business commands khác ID. Đó là lỗi **idempotency ở application boundary**.
+If the first transaction actually committed, inventory is decremented **twice** (each transaction remaining individually ACID!), leaving two Orders and two outbox events. ACID **does not protect against** a client issuing two business commands with different IDs. That is an **idempotency bug at the application boundary**.
 
-### Root causes
+### Root Causes
 
-| Sai sót | Hệ quả |
+| Flaw | Consequence |
 | --- | --- |
-| Order ID sinh ngẫu nhiên ở mỗi lambda attempt | Khó nhận diện logical operation |
-| Không dùng marker đồng commit cho request ID | Không có bằng chứng nghiệp vụ để reconcile |
-| Map commit ambiguous thành rollback | Retry dù write có thể đã committed |
-| HTTP client dùng key mới sau timeout | Hai transaction độc lập, không thể tự dedup |
-| Outbox event ID theo random Order ID | Hai sự kiện cùng logical order |
-| Payment/email không có idempotency | Side effects có thể lặp |
-| Không giám sát reconciliation backlog | Chỉ phát hiện sau khi số stock lệch |
+| Order ID generated randomly per lambda attempt | Hard to identify the logical operation |
+| No co-committed marker for the request ID | No business evidence for reconciliation |
+| Mapping commit ambiguity to rollback | Retries even though writes may already have committed |
+| HTTP client issuing a fresh key after timeout | Two independent transactions that cannot deduplicate |
+| Outbox event ID tied to random Order ID | Two events for one logical order |
+| Lack of idempotency in payment/email | Side effects can repeat |
+| No monitoring on reconciliation backlog | Discrepancy noticed only after stock drifts |
 
-### Thiết kế sửa
+### Remediation Design
 
-1. Sinh **một operation ID và Order ID ổn định trước transaction** hoặc bảo tồn mapping request→Order được quản lý đúng, không sinh ID mới trong mỗi attempt.
-2. Tính canonical fingerprint của `(tenant,sku,quantity,...)` và kiểm tra cùng idempotency key.
-3. Trong transaction, stage Order, Inventory, Outbox và marker `COMPLETED` cùng một commit point.
-4. Ở `TransactionCommitAmbiguousException`, không retry mù; đưa operation tới `COMMIT_UNKNOWN` và kích hoạt reconciliation.
-5. Reconciler đọc state bằng supported APIs, đợi cleanup, xác nhận marker/order/outbox đúng tenant/request/fingerprint.
-6. Nếu đã commit, trả **cùng Order ID**, không tạo mới. Nếu chắc chắn chưa commit, xét retry theo policy; nếu vẫn không chắc, giữ UNKNOWN.
-7. Outbox publisher và downstream consumers dùng event ID ổn định/idempotency.
-8. Kiểm tra invariants stock: một request đặt 2 chỉ giữ đúng 2, không 4; đo duplicate requests và ambiguous commits.
-9. Thêm integration tests/fake-port test cho cả “commit rồi mất ACK” và “không commit”.
+1. Generate **one stable operation ID and Order ID before the transaction** or maintain a properly managed request→Order mapping, never generating new IDs inside each attempt.
+2. Compute a canonical fingerprint of `(tenant,sku,quantity,...)` and validate it against the idempotency key.
+3. Inside the transaction, stage Order, Inventory, Outbox, and a `COMPLETED` marker under the same commit point.
+4. On `TransactionCommitAmbiguousException`, do not blindly retry; move the operation to `COMMIT_UNKNOWN` and trigger reconciliation.
+5. Have the reconciler read state via supported APIs, wait for cleanup, and verify marker/order/outbox match tenant/request/fingerprint.
+6. If already committed, return the **same Order ID** without creating a new one. If definitely uncommitted, consider retry per policy; if still uncertain, keep UNKNOWN.
+7. Outbox publishers and downstream consumers use stable event IDs and idempotency.
+8. Verify stock invariants: one request ordering 2 reserves exactly 2, never 4; measure duplicate requests and ambiguous commits.
+9. Add integration tests and fake-port unit tests covering both “committed with lost ACK” and “uncommitted.”
 
-### Không được làm để “sửa nhanh”
+### What Not to Do as a “Quick Fix”
 
-- Không xóa ATR để giải phóng dữ liệu.
-- Không dùng `DurabilityLevel.NONE` để transaction chạy nhanh hơn.
-- Không catch mọi `TransactionFailedException`/commit ambiguous rồi trả 200.
-- Không chuyển `ctx.insert` sang `collection.upsert` ngoài transaction.
-- Không tắt retry SDK vô điều kiện mà bỏ qua xung đột; trước tiên sửa idempotency/side effects.
-- Không coi một lần đọc `orders.get(id)` trả not found là chứng cứ abort final.
+- Never delete the ATR to clear data.
+- Never set `DurabilityLevel.NONE` to make transactions faster.
+- Never catch all `TransactionFailedException`/commit ambiguous errors and return 200.
+- Never replace `ctx.insert` with non-transactional `collection.upsert`.
+- Never unconditionally disable SDK retries to ignore conflicts; fix idempotency and side effects first.
+- Never treat a single `orders.get(id)` returning not found as proof of final abort.
 
-**Kết luận ca lỗi:** mỗi Couchbase transaction có thể ACID đúng mà **workflow vẫn sai** nếu retry tạo ra **hai logical operations**. Khả năng biết đã commit chỉ đến từ kết quả SDK có kết luận hoặc bằng chứng nghiệp vụ/protocol được đối soát an toàn.
+**Case takeaway:** every Couchbase transaction can be individually ACID-correct while the **workflow still breaks** if retries create **two logical operations**. Knowing whether commit occurred comes only from a decisive SDK result or safely reconciled business/protocol evidence.
 
-## 33. Runbook xử lý `TransactionCommitAmbiguousException` trong production
+## 33. Runbook for Handling `TransactionCommitAmbiguousException` in Production
 
-Khi có giao dịch Order/Payment quan trọng báo commit ambiguous, mục tiêu đầu tiên là **không tạo thêm side effect khi còn thiếu bằng chứng**, đồng thời giữ đủ thông tin để đối soát.
+When a critical Order/Payment transaction reports commit ambiguity, the top priority is **creating no further side effects while evidence is missing**, while preserving enough context to reconcile.
 
-### Giai đoạn A — Khoanh vùng trong vài phút đầu
+### Phase A — Triage in the First Few Minutes
 
-1. **Ghi nhận result category:** ngoại lệ có thật là `TransactionCommitAmbiguousException` hay một timeout/`TransactionFailedException` từ nguồn khác?
-2. **Giữ operation identity:** tenant, request ID, order ID, fingerprint, trace ID đã mask và release version.
-3. **Tạm dừng retry mù:** kiểm tra client, HTTP gateway, Spring Retry/Reactor retry và reconciler; không cho sinh Order ID mới cho cùng ý định.
-4. **Không sửa protocol metadata:** không can thiệp `txn` XATTR/ATR, không xóa metadata collection.
-5. **Điều tra phạm vi:** bao nhiêu commands đang UNKNOWN, số outbox events, stock reservations, payment attempts có cùng operation ID.
+1. **Record result category:** confirm the exception is genuinely `TransactionCommitAmbiguousException` rather than an unrelated timeout or `TransactionFailedException`.
+2. **Preserve operation identity:** tenant, request ID, order ID, fingerprint, masked trace ID, and release version.
+3. **Pause blind retries:** check clients, HTTP gateways, Spring Retry/Reactor retries, and reconcilers; prevent generating new Order IDs for the same intent.
+4. **Leave protocol metadata untouched:** do not alter `txn` XATTR/ATR or drop the metadata collection.
+5. **Assess blast radius:** count how many commands sit in UNKNOWN alongside outbox events, stock reservations, and payment attempts sharing those operation IDs.
 
-### Giai đoạn B — Kiểm tra cluster và transaction protocol
+### Phase B — Inspect Cluster and Transaction Protocol
 
-6. **Sức khỏe cluster:** node failure/rebalance, Data Service, Query Service, network, TLS/RBAC, replica/durability, transaction timeout và SDK version.
-7. **Lỗi tại attempt:** xem transaction logs/cause có kiểm soát; phân biệt xung đột, missing document, query permission hoặc lỗi ngay commit point.
-8. **Metadata readiness:** xác nhận bucket/scope/collection của dữ liệu và ATR vẫn tồn tại, app có quyền cần thiết; xem tình trạng cleanup.
-9. **Hạn chế tải:** dùng backpressure, circuit breaker và giảm traffic nếu reconciliation backlog/latency tăng.
-10. **Giữ trạng thái:** operation tracker `COMMIT_UNKNOWN` và audit trail không bị TTL xóa trước khi điều tra xong.
+6. **Cluster health:** node failures/rebalances, Data Service, Query Service, network, TLS/RBAC, replicas/durability, transaction timeout, and SDK version.
+7. **Attempt failures:** inspect transaction logs/causes safely; distinguish conflicts, missing documents, query permissions, or errors right at the commit point.
+8. **Metadata readiness:** confirm data and ATR buckets/scopes/collections exist and the app has required permissions; check cleanup status.
+9. **Shed load:** apply backpressure, circuit breakers, and traffic reduction if reconciliation backlog/latency rises.
+10. **Preserve state:** ensure `COMMIT_UNKNOWN` operation tracker records and audit trails are not expired by TTL before investigation completes.
 
-### Giai đoạn C — Đối soát
+### Phase C — Reconcile
 
-11. **Đọc marker/Order/Outbox đúng keyspace và quyền**, so sánh tenant, request ID và payload fingerprint.
-12. **Tôn trọng unstaging:** nếu chưa đọc thấy committed state, chờ cleanup/retry read bounded; đừng kết luận abort từ một KV get quá sớm.
-13. **Kết luận đúng bằng chứng:** `COMPLETED` nếu confirmed committed; `FAILED_BEFORE_COMMIT` nếu confirmed aborted; `COMMIT_UNKNOWN` nếu chưa rõ.
-14. **Khi có lỗi bên ngoài DB:** đối soát payment/outbox/email với idempotency key; có thể cần compensation hoặc thủ tục thủ công.
-15. **Chỉ mở retry nghiệp vụ sau khi an toàn**, có cùng operation identity/guard và SLA phù hợp.
+11. **Read marker/Order/Outbox from the right keyspace and permissions**, verifying tenant, request ID, and payload fingerprint.
+12. **Respect unstaging:** if committed state is not yet visible, wait for cleanup and run bounded read retries; never jump to abort from an early KV `get`.
+13. **Conclude strictly from evidence:** `COMPLETED` if confirmed committed; `FAILED_BEFORE_COMMIT` if confirmed aborted; `COMMIT_UNKNOWN` if still uncertain.
+14. **When external DB side effects exist:** reconcile payment/outbox/email using idempotency keys; perform compensation or manual procedures if needed.
+15. **Re-enable business retries only once safe**, preserving operation identity/guards and honoring SLAs.
 
-### Giai đoạn D — Phòng ngừa
+### Phase D — Prevention
 
-16. Cập nhật tests với kịch bản commit rồi mất ACK và chưa commit.
-17. Bổ sung stable key + fingerprint + committed marker cùng transaction.
-18. Đo `transaction_commit_ambiguous_total`, backlog/age và outbox duplicates.
-19. Đánh giá lại transaction timeout, contention, Query mode, durable replica health dựa trên metrics.
-20. Chuẩn hóa hướng dẫn HTTP caller: dùng cùng Idempotency-Key và operation status endpoint, không tạo đơn mới vì 504.
+16. Update tests to cover both committed-with-lost-ACK and uncommitted paths.
+17. Enforce stable keys + fingerprints + co-committed markers inside transactions.
+18. Instrument `transaction_commit_ambiguous_total`, backlog/age, and outbox duplicates.
+19. Re-evaluate transaction timeouts, contention, Query mode, and durable replica health from metrics.
+20. Standardize HTTP caller guidance: reuse `Idempotency-Key` and poll the operation status endpoint instead of creating new orders on 504.
 
-### Khi nào được đóng incident?
+### When Can the Incident Be Closed?
 
-Không chỉ khi lỗi timeout giảm về 0. Cần kiểm chứng:
+Not merely when timeout errors drop to zero. Verify that:
 
-- Tất cả business operations quan trọng đã được phân loại `COMPLETED` hoặc `FAILED/REJECTED`, hoặc có backlog `UNKNOWN` được theo dõi/ticket hóa đúng chủ sở hữu.
-- Không có stock/order/payment duplicate vượt invariant.
-- Outbox/event publisher không còn pending vô hạn và đã dedup chính xác.
-- Cluster/metadata cleanup hoạt động bình thường.
-- Client/service retry policy được sửa để không tạo sự cố tương tự.
+- Every critical business operation has been resolved to `COMPLETED` or `FAILED/REJECTED`, or remaining `UNKNOWN` items are tracked/ticketed with clear owners.
+- No duplicate stock/order/payment records violate invariants.
+- Outbox/event publishers are not stuck pending indefinitely and deduplicate properly.
+- Cluster and metadata cleanup operate normally.
+- Client/service retry policies have been fixed to prevent recurrence.
 
-## 34. Checklist code review trước khi phát hành
+## 34. Pre-Release Code Review Checklist
 
-- [ ] Xác định rõ những collections cần cập nhật **atomic** trong một transaction.
-- [ ] Dùng `ctx.get/insert/replace/remove/query`, không lẫn regular `collection.*` khi muốn atomic.
-- [ ] Không gọi payment/email/message broker trực tiếp trong retryable transaction lambda.
-- [ ] Order ID, operation ID và fingerprint được tạo **trước** lambda và ổn định qua attempts/retries.
-- [ ] Có idempotency record/committed marker gắn với cùng transaction hoặc workflow đối soát tương đương.
-- [ ] `TransactionResult` success được xem là đã tới commit point.
-- [ ] `unstagingComplete()==false` được xử lý như **committed + cleanup pending**, không rollback.
-- [ ] Phân biệt `TransactionFailedException`, `TransactionExpiredException` và `TransactionCommitAmbiguousException`.
-- [ ] Commit ambiguous không bị wrapper `RetryTemplate`/`RetryWhen` tự chạy lại Order.
-- [ ] `getCause()` được phân loại business/SDK/Query/RBAC, không catch rộng rồi trả “hết hàng”.
-- [ ] Đã kiểm tra ngoại lệ `ctx.get` missing và `ctx.query` error theo semantics SDK.
-- [ ] Lỗi transactional KV mutation không bị nuốt để cố commit attempt lỗi.
-- [ ] Có business marker đúng tenant/request ID/fingerprint cho reconciliation.
-- [ ] Reconciler không kết luận rollback từ một lần KV get khi unstaging có thể pending.
-- [ ] Reconciliation state transition có CAS hoặc transaction để chống nhiều workers.
-- [ ] Operation tracker bền vững, retention phù hợp retry window, không chỉ lưu trong RAM.
-- [ ] Outbox được ghi đồng commit và consumer/event publisher có deduplication.
-- [ ] Dùng `@Version Long` với Spring Data entities theo yêu cầu version.
-- [ ] `@Transactional` được cấu hình bằng Couchbase transaction manager, gọi qua Spring proxy.
-- [ ] Không giả định nested transactions/isolation/rollback attributes giống JDBC/JPA.
-- [ ] Spring Data Repository/Template calls tham gia đúng transaction context; raw SDK calls được phân biệt.
-- [ ] Reactive transaction trả **một Publisher** chứa đủ operations, không tự `subscribe()` bên trong.
-- [ ] `Mono<Void>` được nối bằng `then` khi cần chạy bước sau.
-- [ ] Không dùng `retry()` không điều kiện ngoài reactive transaction.
-- [ ] SQL++ trong transaction dùng `ctx.query`; DDL/index không chạy trong transaction.
-- [ ] Đã kiểm tra Query mode/Query RBAC cho KV operations sau câu query đầu tiên.
-- [ ] Metadata/ATR collection có thật, đúng quyền, không bị drop/migrate mù.
-- [ ] Single-node lab/replica/durability đáp ứng transaction requirements.
-- [ ] Transaction timeout có budget thực tế, không quá dài gây lock contention.
-- [ ] HTTP trả đúng semantics confirmed/unknown; `202` chỉ dùng khi có tracker/worker thật.
-- [ ] Không lộ ATR, transaction logs, raw Order document hoặc credentials trong HTTP/logs.
-- [ ] Metrics phân biệt FAILED_BEFORE_COMMIT/COMMIT_UNKNOWN/COMMITTED_UNSTAGING_PENDING.
-- [ ] Có test “commit rồi mất response” và “không commit”, cộng test contention/retry lambda.
-- [ ] Có incident runbook đối soát transaction và external side effects, có escalation khi quá SLA.
+- [ ] Clearly identified which collections must be updated **atomically** in one transaction.
+- [ ] Uses `ctx.get/insert/replace/remove/query`, never mixing regular `collection.*` calls where atomicity is expected.
+- [ ] Never invokes payment, email, or message brokers directly inside retryable transaction lambdas.
+- [ ] Order ID, operation ID, and fingerprint are created **before** the lambda and remain stable across attempts/retries.
+- [ ] Includes a co-committed idempotency record/marker in the transaction or an equivalent reconciliation workflow.
+- [ ] Treats `TransactionResult` success as having reached the commit point.
+- [ ] Handles `unstagingComplete()==false` as **committed + cleanup pending**, never as rollback.
+- [ ] Distinguishes `TransactionFailedException`, `TransactionExpiredException`, and `TransactionCommitAmbiguousException`.
+- [ ] Prevents `RetryTemplate`/`RetryWhen` wrappers from automatically re-running Orders on commit ambiguity.
+- [ ] Classifies `getCause()` across business/SDK/Query/RBAC rather than catching broadly and returning “out of stock.”
+- [ ] Verified `ctx.get` missing-document and `ctx.query` error exceptions against SDK semantics.
+- [ ] Never swallows transactional KV mutation failures to force committing a failed attempt.
+- [ ] Maintains business markers with tenant/request ID/fingerprint for reconciliation.
+- [ ] Reconciler does not infer rollback from a single KV `get` while unstaging may be pending.
+- [ ] Reconciliation state transitions use CAS or transactions to guard against concurrent workers.
+- [ ] Operation tracker is durable with retention matching the retry window, not merely in-memory.
+- [ ] Outbox records are co-committed and consumers/publishers implement deduplication.
+- [ ] Uses `@Version Long` on Spring Data entities as required by the framework version.
+- [ ] Configures `@Transactional` with the Couchbase transaction manager and invokes it through the Spring proxy.
+- [ ] Does not assume nested transactions, isolation levels, or rollback attributes behave identically to JDBC/JPA.
+- [ ] Confirmed Spring Data Repository/Template calls participate in the transaction context and stay distinct from raw SDK calls.
+- [ ] Reactive transactions return **a single Publisher** containing all operations, never calling `subscribe()` internally.
+- [ ] Chains steps after `Mono<Void>` with `then(...)`.
+- [ ] Never wraps reactive transactions in unconditional `retry()`.
+- [ ] Uses `ctx.query` for SQL++ inside transactions; never executes DDL/index creation in transactions.
+- [ ] Verified Query mode and Query RBAC for KV operations occurring after the first query.
+- [ ] Metadata/ATR collection exists with proper permissions and is protected from accidental drops/migrations.
+- [ ] Single-node lab/replica/durability setup satisfies transaction requirements.
+- [ ] Transaction timeout has a realistic budget, short enough to avoid excessive lock contention.
+- [ ] HTTP responses reflect confirmed vs. unknown semantics accurately; `202` is used only with a real tracker/worker.
+- [ ] Never leaks ATR data, transaction logs, raw Order documents, or credentials in HTTP responses or logs.
+- [ ] Metrics separate `FAILED_BEFORE_COMMIT`, `COMMIT_UNKNOWN`, and `COMMITTED_UNSTAGING_PENDING`.
+- [ ] Tests cover both “committed with lost response” and “uncommitted,” plus contention and lambda retries.
+- [ ] Maintains an incident runbook for reconciling transactions and external side effects with SLA escalation.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-- [Couchbase Java SDK — Transaction Error Handling](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions-error-handling.html): `TransactionFailedException`/`TransactionExpiredException`, `TransactionCommitAmbiguousException` và `unstagingComplete()`.
-- [Couchbase Java SDK — Transaction Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html): ATR, staged XATTRs, atomic commit point, cleanup và query mode.
-- [Couchbase Java SDK — Using Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `transactions().run`, `ctx.insert/get/replace/remove/query`, synchronous/reactive SDK và transaction query options.
-- [Couchbase Java SDK — TransactionAttemptContext JavaDoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/TransactionAttemptContext.html): method signatures và ngoại lệ khi `ctx.query`/`ctx.get` thất bại.
-- [Couchbase Java SDK — TransactionResult JavaDoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/TransactionResult.html): `unstagingComplete()`, `transactionId()`, `timeTaken()` và transaction logs.
-- [Couchbase Java SDK — Transaction Exception Package](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/error/package-summary.html): danh sách transaction exceptions.
-- [Couchbase Java SDK — TransactionsConfig JavaDoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/config/TransactionsConfig.html): timeout, durability, cleanup và metadata collection configuration.
-- [Couchbase Java SDK — TransactionOptions JavaDoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/config/TransactionOptions.html): per-transaction timeout, durability và metadata options.
-- [Couchbase Server — Transactions](https://docs.couchbase.com/server/current/learn/data/transactions.html): commit/cleanup protocol và phần visibility giữa transaction/non-transaction actors.
-- [Couchbase Server — Transaction Settings](https://docs.couchbase.com/server/current/settings/query-settings.html): Query/transaction timeout, scan consistency và settings của Server.
-- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): `@Transactional`, Couchbase transaction manager/operator và SDK integration.
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Version`, scope/collection và CAS mapping.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): Repository operations và `@Query`.
+- [Couchbase Java SDK — Transaction Error Handling](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions-error-handling.html): `TransactionFailedException`/`TransactionExpiredException`, `TransactionCommitAmbiguousException`, and `unstagingComplete()`.
+- [Couchbase Java SDK — Transaction Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html): ATR, staged XATTRs, atomic commit point, cleanup, and query mode.
+- [Couchbase Java SDK — Using Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `transactions().run`, `ctx.insert/get/replace/remove/query`, synchronous/reactive SDK, and transaction query options.
+- [Couchbase Java SDK — TransactionAttemptContext JavaDoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/TransactionAttemptContext.html): method signatures and exceptions when `ctx.query`/`ctx.get` fail.
+- [Couchbase Java SDK — TransactionResult JavaDoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/TransactionResult.html): `unstagingComplete()`, `transactionId()`, `timeTaken()`, and transaction logs.
+- [Couchbase Java SDK — Transaction Exception Package](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/error/package-summary.html): catalog of transaction exceptions.
+- [Couchbase Java SDK — TransactionsConfig JavaDoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/config/TransactionsConfig.html): timeout, durability, cleanup, and metadata collection configuration.
+- [Couchbase Java SDK — TransactionOptions JavaDoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/config/TransactionOptions.html): per-transaction timeout, durability, and metadata options.
+- [Couchbase Server — Transactions](https://docs.couchbase.com/server/current/learn/data/transactions.html): commit/cleanup protocol and visibility across transactional vs. non-transactional actors.
+- [Couchbase Server — Transaction Settings](https://docs.couchbase.com/server/current/settings/query-settings.html): Query/transaction timeouts, scan consistency, and Server settings.
+- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): `@Transactional`, Couchbase transaction manager/operator, and SDK integration.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Version`, scope/collection, and CAS mapping.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): Repository operations and `@Query`.
 - [Spring Data Couchbase — CouchbaseTransactionalOperator API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/transaction/CouchbaseTransactionalOperator.html): reactive Spring transaction integration.
-- [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `Mono.error`, `onErrorMap`, `retryWhen` và Publisher lifecycle.
-- [Spring Framework — REST Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): `ProblemDetail`, HTTP response theo hợp đồng.
+- [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `Mono.error`, `onErrorMap`, `retryWhen`, and Publisher lifecycle.
+- [Spring Framework — REST Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): `ProblemDetail` and contract-driven HTTP responses.
 
-**Ghi nhớ:** Với Couchbase Distributed Transactions, **`TransactionResult` thành công là đã đạt commit point**, kể cả khi `unstagingComplete()==false`. **`TransactionFailedException` và `TransactionExpiredException` chắc chắn chưa đạt commit point**, còn **`TransactionCommitAmbiguousException` không cho biết đã commit hay chưa**. Đừng tự sửa ATR/XATTR, đừng chạy raw SDK writes ngoài `ctx` trong lambda, đừng retry nghiệp vụ khi chưa đối soát và đừng coi HTTP 504 là rollback. Hãy dùng **operation ID ổn định, committed marker cùng transaction, fingerprint, outbox, CAS và reconciliation** để bảo vệ dữ liệu, cùng tests cho cả trường hợp commit đã xảy ra nhưng client mất phản hồi. Mục tiêu không chỉ là “hết lỗi transaction”, mà là **không tạo hai đơn hàng, không trừ tồn kho hai lần và biết khi nào kết quả vẫn chưa thể xác định**.
+**Key takeaway:** With Couchbase Distributed Transactions, a successful **`TransactionResult` means the commit point was reached**, even when `unstagingComplete()==false`. **`TransactionFailedException` and `TransactionExpiredException` definitely did not reach the commit point**, whereas **`TransactionCommitAmbiguousException` leaves commit status unknown**. Never edit ATR/XATTR manually, never run raw SDK writes outside `ctx` inside the lambda, never retry business operations without reconciliation, and never assume HTTP 504 means rollback. Use **stable operation IDs, co-committed transaction markers, fingerprints, outbox, CAS, and reconciliation** to protect data, backed by tests covering both committed-with-lost-response and uncommitted cases. The goal is not merely “making transaction errors go away,” but **never creating duplicate orders, never double-decrementing stock, and knowing when an outcome remains undetermined**.

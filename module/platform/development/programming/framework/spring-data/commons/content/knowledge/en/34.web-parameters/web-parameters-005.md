@@ -1,37 +1,37 @@
-# Giới hạn page size, quy ước chỉ số trang và tham số không hợp lệ
+# Page Size Limits, Page Indexing Conventions, and Invalid Parameters
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong chương **Tham số web** của module **Spring Data Commons**, các tham số như `page` và `size` là đầu vào để tạo một `Pageable`. Chúng quyết định phần dữ liệu được yêu cầu, đồng thời ảnh hưởng trực tiếp đến chi phí truy vấn và hợp đồng HTTP của ứng dụng.
+In the **Web Parameters** chapter of the **Spring Data Commons** module, parameters such as `page` and `size` are inputs for building a `Pageable`. They determine which slice of data is requested, while directly impacting query cost and the application's HTTP contract.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Đặt kích thước trang mặc định và giới hạn tối đa một cách tường minh.
-- Phân biệt số trang client gửi với chỉ số trang nội bộ.
-- Giải thích vì sao một tham số sai không nhất thiết tạo HTTP 400.
-- Chọn giữa chuẩn hóa đầu vào và từ chối đầu vào không hợp lệ.
-- Kiểm tra giới hạn trước khi tạo `PageRequest` và trước khi gọi tầng dữ liệu.
-- Giữ metadata phản hồi nhất quán với trang thực sự đã thực thi.
+- Explicitly configure the default page size and maximum limit.
+- Distinguish the page number sent by the client from the internal page index.
+- Explain why an invalid parameter does not necessarily produce HTTP 400.
+- Choose between normalizing input and rejecting invalid input.
+- Validate limits before creating a `PageRequest` and before calling the data layer.
+- Keep response metadata consistent with the page that was actually executed.
 
-Spring Data Commons cung cấp các abstraction như `Pageable`, `PageRequest`, `Page`, `Slice` và hạ tầng tích hợp web. Khả năng thực thi truy vấn, phân trang hiệu quả và truy vấn đếm vẫn thuộc mô-đun lưu trữ cụ thể. Việc một controller nhận được `Pageable` không bảo đảm mọi store đều hỗ trợ mọi hình thức phân trang.
+Spring Data Commons provides abstractions such as `Pageable`, `PageRequest`, `Page`, `Slice`, and web integration infrastructure. Query execution capability, efficient pagination, and count queries still belong to the specific storage module. A controller receiving `Pageable` does not guarantee every store supports every form of pagination.
 
-Các ví dụ web dưới đây dùng **Spring MVC**, tích hợp Spring Data Web và Java 17 trở lên. Ví dụ cấu hình bằng properties giả định Spring Boot đang tự cấu hình tích hợp này.
+The web examples below use **Spring MVC**, Spring Data Web integration, and Java 17 or later. Property-based configuration examples assume Spring Boot is auto-configuring this integration.
 
-## 2. Xác định hợp đồng trước khi cấu hình
+## 2. Define the Contract Before Configuring
 
-Giả sử API tìm sách chọn chính sách:
+Suppose the book search API chooses this policy:
 
-| Quy tắc | Giá trị của ví dụ |
+| Rule | Example value |
 | --- | --- |
-| Tham số trang | `page` |
-| Tham số kích thước | `size` |
-| Quy ước chỉ số trang | Bắt đầu từ 0 |
-| Trang mặc định | 0 |
-| Kích thước mặc định | 20 |
-| Kích thước tối đa | 100 |
-| Thứ tự mặc định | `id` tăng dần |
+| Page parameter | `page` |
+| Size parameter | `size` |
+| Page indexing convention | 0-based |
+| Default page | 0 |
+| Default size | 20 |
+| Maximum size | 100 |
+| Default order | `id` ascending |
 
-Khi đó:
+Then:
 
 ~~~http
 GET /books
@@ -39,15 +39,15 @@ GET /books?page=0&size=20
 GET /books?page=2&size=20
 ~~~
 
-Hai request đầu yêu cầu cùng một cửa sổ dữ liệu. Request thứ ba yêu cầu cửa sổ bắt đầu ở offset 40.
+The first two requests ask for the same data window. The third request asks for the window starting at offset 40.
 
-Tuy nhiên, bảng trên chưa trả lời câu hỏi: nếu client gửi `size=1000`, server sẽ cắt xuống 100 hay trả lỗi? Cũng chưa xác định `size=abc` sẽ dùng mặc định hay bị từ chối. Đây là các quyết định phải được ghi vào hợp đồng API.
+However, the table above does not yet answer: if a client sends `size=1000`, will the server cap it to 100 or return an error? Nor does it specify whether `size=abc` uses the default or gets rejected. These are decisions that must be documented in the API contract.
 
-Không dùng từ “có giới hạn” để ngầm đồng nghĩa với “mọi đầu vào vượt giới hạn đều bị từ chối”.
+Do not use the word "bounded" to implicitly mean "every out-of-bounds input is rejected".
 
-## 3. Pageable bên trong luôn dùng chỉ số trang bắt đầu từ 0
+## 3. Pageable Internally Always Uses 0-Based Page Indexing
 
-Với một `PageRequest`:
+With a `PageRequest`:
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -60,37 +60,37 @@ long firstOffset = first.getOffset(); // 0
 long thirdOffset = third.getOffset(); // 40
 ~~~
 
-Các ràng buộc cơ bản khi tạo `PageRequest` là:
+The basic constraints when creating a `PageRequest` are:
 
-- Chỉ số trang không âm.
-- Kích thước trang lớn hơn 0.
+- Page index is non-negative.
+- Page size is greater than 0.
 
 ~~~java
 PageRequest.of(-1, 20); // IllegalArgumentException
 PageRequest.of(0, 0);   // IllegalArgumentException
 ~~~
 
-Hai ràng buộc này chưa tạo một chính sách bảo vệ tài nguyên. Một kích thước rất lớn nhưng vẫn là số nguyên dương có thể được truyền vào `PageRequest.of`. Giới hạn tối đa phải do cấu hình hoặc logic ứng dụng áp dụng.
+These two constraints do not form a resource protection policy. A very large yet still positive integer size can be passed to `PageRequest.of`. The maximum limit must be enforced by configuration or application logic.
 
-Offset của kiểu phân trang này được tính theo:
+The offset for this pagination style is calculated as:
 
 ~~~text
 offset = pageNumber × pageSize
 ~~~
 
-Khi tự tính offset, cần nhân theo kiểu `long`:
+When calculating the offset yourself, multiply using `long`:
 
 ~~~java
 long offset = (long) pageNumber * pageSize;
 ~~~
 
-Nếu dùng hai biến `int` trong phép nhân rồi mới gán vào `long`, phép nhân có thể đã tràn trước thời điểm gán.
+If you multiply two `int` variables and only assign the result to `long` afterward, the multiplication may already have overflowed before the assignment.
 
-Không dùng `size=0` hay `size=-1` như một lối tắt lấy toàn bộ dữ liệu. Nếu nghiệp vụ cần xuất toàn bộ kết quả, hãy thiết kế luồng xuất dữ liệu có cơ chế giới hạn tài nguyên riêng.
+Do not use `size=0` or `size=-1` as a shortcut to fetch all data. If business requirements call for exporting all results, design a dedicated data export flow with its own resource limits.
 
-## 4. Cấu hình giới hạn và mặc định qua Spring Boot
+## 4. Configuring Limits and Defaults via Spring Boot
 
-Với ứng dụng Spring Boot đang sử dụng auto-configuration cho Spring Data Web, có thể khai báo:
+For a Spring Boot application using auto-configuration for Spring Data Web, you can declare:
 
 ~~~yaml
 spring:
@@ -104,30 +104,30 @@ spring:
         one-indexed-parameters: false
 ~~~
 
-Cấu hình này chọn rõ hợp đồng thay vì để ứng dụng phụ thuộc vào giá trị mặc định mà người đọc phải tự nhớ.
+This configuration makes the contract explicit instead of leaving the application dependent on defaults that readers must memorize.
 
-Ý nghĩa của hai thuộc tính dễ bị nhầm:
+Meaning of the two easily confused properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 | --- | --- |
-| `default-page-size` | Kích thước được dùng khi cần giá trị mặc định |
-| `max-page-size` | Trần kích thước resolver cho phép tạo từ tham số web |
+| `default-page-size` | Size used when a default value is needed |
+| `max-page-size` | Size ceiling the resolver allows when creating from web parameters |
 
-Kích thước mặc định nên nằm trong giới hạn tối đa. Tránh cấu hình mặc định lớn hơn trần rồi để hành vi cắt giảm trở thành điều bất ngờ.
+The default size should stay within the maximum limit. Avoid configuring a default larger than the ceiling and letting the capping behavior become a surprise.
 
-Các properties này điều khiển đường phân giải tham số web tương ứng; chúng không tạo một giới hạn toàn cục cho mọi lời gọi `PageRequest.of` trong code.
+These properties control the corresponding web parameter resolution path; they do not create a global limit on every `PageRequest.of` call in code.
 
-Ví dụ, một tác vụ nội bộ vẫn cần kiểm soát đầu vào riêng nếu tự làm:
+For example, an internal job still needs its own input validation if constructed manually:
 
 ~~~java
 PageRequest.of(0, requestedBatchSize);
 ~~~
 
-Nếu ứng dụng chủ động thay thế hạ tầng Spring Data Web hoặc bật cấu hình thủ công, không mặc định rằng toàn bộ properties của Boot vẫn được áp dụng. Cần xác nhận resolver thực sự được đăng ký trong ứng dụng.
+If the application actively replaces the Spring Data Web infrastructure or enables manual configuration, do not assume all Boot properties still apply. Verify which resolver is actually registered in the application.
 
-## 5. Tùy biến resolver bằng code
+## 5. Customizing the Resolver in Code
 
-Trong ứng dụng có hỗ trợ bean customizer của Spring Data Web, có thể dùng:
+In an application that supports Spring Data Web customizer beans, you can use:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -152,15 +152,15 @@ class PagingWebConfiguration {
 }
 ~~~
 
-Đây là cách biểu diễn chính sách tương đương bằng code khi hạ tầng đang dùng áp dụng customizer đó. Không cần sao chép đồng thời cả cách này và properties cho cùng một mục đích.
+This is the code equivalent of expressing the policy when the infrastructure in use applies that customizer. Do not duplicate both this approach and properties for the same purpose.
 
-Nếu dự án tự tạo resolver và đăng ký nó bằng cấu hình MVC riêng, phải áp dụng chính sách lên chính instance được đăng ký. Chỉ khai báo một bean có tên gợi ý “paging configuration” không chứng minh request đã đi qua resolver đó.
+If the project manually instantiates a resolver and registers it via custom MVC configuration, apply the policy to the exact instance being registered. Merely declaring a bean whose name suggests "paging configuration" does not prove requests go through that resolver.
 
-`setMaxPageSize(100)` giới hạn kích thước được phân giải. Nó không yêu cầu resolver trả HTTP 400 cho `size=101`. Đường xử lý thông thường của resolver là chuẩn hóa kích thước xuống trần.
+`setMaxPageSize(100)` caps the resolved size. It does not instruct the resolver to return HTTP 400 for `size=101`. The standard resolver flow normalizes the size down to the ceiling.
 
-## 6. Mặc định tại từng endpoint với @PageableDefault
+## 6. Endpoint-Level Defaults with @PageableDefault
 
-Một endpoint có thể khai báo mặc định riêng:
+An endpoint can declare its own default:
 
 ~~~java
 import org.springframework.data.domain.Pageable;
@@ -188,91 +188,91 @@ class BookController {
 }
 ~~~
 
-`@PageableDefault` cung cấp giá trị mặc định cho tham số endpoint. Nó không định nghĩa một page size tối đa dành riêng cho endpoint đó.
+`@PageableDefault` supplies default values for the endpoint parameter. It does not define a maximum page size specific to that endpoint.
 
-Client vẫn có thể yêu cầu một kích thước khác nằm trong chính sách resolver:
+Clients can still request a different size within the resolver's policy:
 
 ~~~http
 GET /books?size=50
 ~~~
 
-Không dùng `@PageableDefault(size = 20)` với kỳ vọng mọi request đều có size 20.
+Do not use `@PageableDefault(size = 20)` expecting every request to have size 20.
 
-Nếu có nhiều nguồn cấu hình, cần phân biệt:
+When multiple configuration sources exist, distinguish:
 
-- Mặc định toàn cục của resolver.
-- Mặc định gắn với tham số controller.
-- Giá trị client gửi.
-- Trần kích thước cuối cùng mà resolver áp dụng.
+- The resolver's global default.
+- The default attached to the controller parameter.
+- The value sent by the client.
+- The final size ceiling applied by the resolver.
 
-Một mặc định khác 20 tại endpoint sẽ làm các ví dụ fallback tương ứng thay đổi. Khi kiểm tra, phải dùng đúng annotation và resolver của endpoint đó.
+A default other than 20 at the endpoint changes the corresponding fallback examples. When verifying, use the exact annotation and resolver of that endpoint.
 
-## 7. Resolver chuẩn thường dung thứ tham số không hợp lệ
+## 7. Standard Resolvers Often Tolerate Invalid Parameters
 
-Hãy xét endpoint ở trên với trang mặc định 0, size mặc định 20, trần 100 và chỉ số đầu vào bắt đầu từ 0.
+Consider the endpoint above with default page 0, default size 20, ceiling 100, and 0-based input indexing.
 
-Với resolver Spring MVC chuẩn của Spring Data Web theo đường xử lý thông thường, những tình huống sau không tự trở thành HTTP 400 chỉ vì chúng xuất hiện:
+With the standard Spring MVC resolver of Spring Data Web on its normal processing path, the following situations do not automatically become HTTP 400 just by occurring:
 
-| Query | Pageable thường được phân giải |
+| Query | Commonly resolved `Pageable` |
 | --- | --- |
-| Không có `page`, `size` | `page=0, size=20` |
+| Missing `page`, `size` | `page=0, size=20` |
 | `page=2&size=50` | `page=2, size=50` |
-| `page=-3&size=20` | Trang được đưa về 0 |
-| `page=abc&size=20` | Trang được đưa về 0 |
-| `page=0&size=0` | Size quay về giá trị mặc định 20 |
-| `page=0&size=-5` | Size quay về giá trị mặc định 20 |
-| `page=0&size=abc` | Size quay về giá trị mặc định 20 |
-| `page=0&size=101` | Size bị giới hạn thành 100 |
+| `page=-3&size=20` | Page normalized to 0 |
+| `page=abc&size=20` | Page normalized to 0 |
+| `page=0&size=0` | Size falls back to default 20 |
+| `page=0&size=-5` | Size falls back to default 20 |
+| `page=0&size=abc` | Size falls back to default 20 |
+| `page=0&size=101` | Size capped at 100 |
 
-Bảng mô tả chính sách dung thứ của resolver, không phải một cam kết rằng mọi request cuối cùng đều thành công. Authorization, điều kiện nghiệp vụ hoặc truy vấn store vẫn có thể tạo lỗi riêng.
+This table describes the resolver's permissive policy, not a guarantee that every request will ultimately succeed. Authorization, business rules, or store queries can still raise their own errors.
 
-Một chuỗi số vượt miền `int` cũng không nên được coi đơn giản là “một số rất lớn sẽ luôn bị cắt về trần”. Bước chuyển chuỗi thành số có thể thất bại trước khi áp dụng trần và đi vào nhánh fallback của resolver.
+A numeric string exceeding the `int` range should also not be treated simply as "a very large number that will always be capped to the ceiling". Converting the string to a number can fail before applying the cap and enter the resolver's fallback branch.
 
-Hành vi còn phụ thuộc resolver, annotation và cấu hình thực tế của phiên bản ứng dụng. Khi hợp đồng HTTP cần chính xác, hãy kiểm tra ở tầng MVC thay vì suy luận từ tên properties.
+Actual behavior depends on the resolver, annotations, and configuration of the application's version. When the HTTP contract needs to be exact, test at the MVC layer rather than inferring from property names.
 
-Đặt:
+Writing:
 
 ~~~java
 PageRequest.of(-3, 20);
 ~~~
 
-sẽ ném exception, trong khi request `?page=-3` đi qua resolver có thể được chuẩn hóa trước khi tạo `PageRequest`. Đây là hai đường đi khác nhau.
+throws an exception, whereas a request `?page=-3` going through the resolver can be normalized before `PageRequest` is created. Those are two different paths.
 
-## 8. Khi cần HTTP 400, phải kiểm tra đầu vào trước khi nó bị chuẩn hóa
+## 8. When HTTP 400 Is Needed, Validate Input Before It Is Normalized
 
-Một API quản trị có thể chấp nhận fallback. Một API công khai yêu cầu client gửi đúng hợp đồng có thể chọn từ chối:
+An internal admin API might accept fallback behavior. A public API requiring clients to follow the contract strictly might choose to reject:
 
-- Giá trị không phải số nguyên thập phân.
+- Values that are not decimal integers.
 - `page < 0`.
-- `size < 1` hoặc `size > 100`.
-- Tham số xuất hiện nhiều lần.
-- Trang quá sâu hoặc offset vượt giới hạn.
-- Tham số không thuộc hợp đồng endpoint.
+- `size < 1` or `size > 100`.
+- Parameters appearing multiple times.
+- Pages that are too deep or offsets exceeding a limit.
+- Parameters outside the endpoint contract.
 
-Không thể phục hồi chính xác chuỗi gốc từ một `Pageable` đã được chuẩn hóa. Ví dụ, cả `size=abc` và việc không gửi size đều có thể dẫn đến size 20.
+You cannot accurately recover the original string from an already normalized `Pageable`. For example, both `size=abc` and omitting `size` can result in size 20.
 
-Do đó, nếu muốn phân biệt hai request này, cần kiểm tra raw query parameters trước hoặc dùng một argument resolver riêng có hợp đồng nghiêm ngặt.
+Therefore, if you want to distinguish those two requests, inspect raw query parameters beforehand or use a dedicated argument resolver with a strict contract.
 
-Đặt `@Valid` lên `Pageable` không tự tạo tất cả những kiểm tra đó. Validation bean cũng không tự biết kích thước 20 đến từ client hay từ fallback.
+Placing `@Valid` on `Pageable` does not automatically generate all of those checks. Bean validation also cannot tell whether size 20 came from the client or from a fallback.
 
-## 9. Ví dụ parser nghiêm ngặt cho page và size
+## 9. Strict Parser Example for page and size
 
-Ví dụ sau chọn hợp đồng riêng cho endpoint `/strict-books`:
+The following example chooses a dedicated contract for the `/strict-books` endpoint:
 
-| Quy tắc | Chính sách |
+| Rule | Policy |
 | --- | --- |
-| Chỉ số trang | Bắt đầu từ 0 |
-| Thiếu page | Dùng 0 |
-| Thiếu size | Dùng 20 |
-| Miền page | Từ 0 đến 10.000 |
-| Miền size | Từ 1 đến 100 |
-| Offset tối đa | 100.000 |
-| Cú pháp số | Chỉ chữ số ASCII, không dấu, không khoảng trắng |
-| Tham số lặp | Từ chối |
-| Tham số khác | Từ chối |
-| Sorting | Cố định theo `id` tăng dần |
+| Page index | 0-based |
+| Missing page | Use 0 |
+| Missing size | Use 20 |
+| Page range | From 0 to 10,000 |
+| Size range | From 1 to 100 |
+| Max offset | 100,000 |
+| Number syntax | ASCII digits only, no sign, no whitespace |
+| Repeated parameters | Reject |
+| Other parameters | Reject |
+| Sorting | Fixed by `id` ascending |
 
-Giới hạn page và offset ở đây là lựa chọn minh họa của ứng dụng, không phải giới hạn mặc định do Spring Data áp đặt.
+The page and offset limits here are illustrative application choices, not default limits imposed by Spring Data.
 
 ~~~java
 import java.util.List;
@@ -301,7 +301,7 @@ final class StrictPaging {
     static Pageable parse(MultiValueMap<String, String> parameters) {
         for (String name : parameters.keySet()) {
             if (!ALLOWED_PARAMETERS.contains(name)) {
-                throw badRequest("Tham số không được hỗ trợ: " + name);
+                throw badRequest("Unsupported parameter: " + name);
             }
         }
 
@@ -311,16 +311,16 @@ final class StrictPaging {
                 "size", single(parameters, "size"), DEFAULT_SIZE);
 
         if (page > MAX_PAGE) {
-            throw badRequest("page phải nằm trong khoảng 0..10000");
+            throw badRequest("page must be between 0..10000");
         }
 
         if (size < 1 || size > MAX_SIZE) {
-            throw badRequest("size phải nằm trong khoảng 1..100");
+            throw badRequest("size must be between 1..100");
         }
 
         long offset = (long) page * size;
         if (offset > MAX_OFFSET) {
-            throw badRequest("Offset yêu cầu vượt giới hạn cho phép");
+            throw badRequest("Requested offset exceeds allowed limit");
         }
 
         return PageRequest.of(
@@ -337,7 +337,7 @@ final class StrictPaging {
 
         if (values.size() != 1 || values.get(0) == null) {
             throw badRequest(
-                    "Tham số " + name + " phải xuất hiện đúng một lần");
+                    "Parameter " + name + " must appear exactly once");
         }
 
         return values.get(0);
@@ -352,14 +352,14 @@ final class StrictPaging {
 
         if (!raw.matches("[0-9]+")) {
             throw badRequest(
-                    "Tham số " + name + " phải là số nguyên không âm");
+                    "Parameter " + name + " must be a non-negative integer");
         }
 
         try {
             return Integer.parseInt(raw);
         } catch (NumberFormatException exception) {
             throw badRequest(
-                    "Tham số " + name + " vượt miền số nguyên hỗ trợ");
+                    "Parameter " + name + " exceeds supported integer range");
         }
     }
 
@@ -370,13 +370,13 @@ final class StrictPaging {
 }
 ~~~
 
-Parser không âm thầm trim chuỗi và không nhận `+1`. Đây là quyết định về cú pháp HTTP của ví dụ. Một hợp đồng khác có thể cho phép các dạng đó, nhưng cần thực hiện và kiểm tra nhất quán.
+The parser does not silently trim strings and does not accept `+1`. That is the example's HTTP syntax decision. Another contract might allow those forms, provided it implements and tests them consistently.
 
-Chữ số 0 đứng đầu vẫn được chấp nhận nếu cả chuỗi chuyển đổi được thành `int`. Không quảng bá đây là một parser chỉ chấp nhận biểu diễn số theo một dạng duy nhất.
+Leading zeros are still accepted as long as the whole string converts to an `int`. Do not advertise this as a parser that accepts only a single canonical numeric representation.
 
-Nhánh kiểm tra cú pháp và nhánh kiểm tra miền số có vai trò khác nhau. Một chuỗi chỉ gồm chữ số vẫn có thể quá lớn để chuyển thành `int`.
+The syntax check branch and the numeric range check branch serve different roles. A string consisting only of digits can still be too large to convert to an `int`.
 
-### 9.1. Controller dùng parser
+### 9.1. Controller Using the Parser
 
 ~~~java
 import org.springframework.data.domain.Pageable;
@@ -404,19 +404,19 @@ class StrictBookController {
 }
 ~~~
 
-Dùng `MultiValueMap` giữ được các giá trị lặp của cùng một query parameter để kiểm tra:
+Using `MultiValueMap` preserves repeated values of the same query parameter for inspection:
 
 ~~~http
 GET /strict-books?page=0&page=1
 ~~~
 
-Một `Map<String, String>` chỉ biểu diễn một giá trị cho mỗi key, nên không phù hợp nếu hợp đồng cần phát hiện chắc chắn trường hợp này ở bước xử lý đó.
+A `Map<String, String>` represents only one value per key, so it is unsuitable if the contract must reliably detect this case at that processing step.
 
-Endpoint nghiêm ngặt trong ví dụ chỉ hỗ trợ page và size; nó chủ động không nhận sort hoặc bộ lọc khác. Nếu mở rộng tìm kiếm, cần cập nhật danh sách tham số và validation của từng tham số, không xóa toàn bộ kiểm tra chỉ để “cho request đi qua”.
+The strict endpoint in the example only supports `page` and `size`; it intentionally rejects `sort` or other filters. If expanding search features, update the parameter allowlist and per-parameter validation rather than removing all checks just to "let the request through".
 
-### 9.2. Dịch vụ truy vấn và metadata phản hồi
+### 9.2. Query Service and Response Metadata
 
-Các kiểu hỗ trợ cho hai controller:
+Supporting types for the two controllers:
 
 ~~~java
 import java.util.List;
@@ -451,25 +451,25 @@ record PageEnvelope<T>(
 }
 ~~~
 
-`BookSearchService` là hợp đồng ứng dụng trong bài. Implementation cần chọn repository hoặc template mà mô-đun lưu trữ thực sự hỗ trợ; đây không phải một service có sẵn của Spring Data Commons.
+`BookSearchService` is an application contract in this lesson. Its implementation must choose a repository or template actually supported by the storage module; it is not a built-in service provided by Spring Data Commons.
 
-Envelope chọn rõ các trường HTTP, thay vì làm hợp đồng phản hồi phụ thuộc trực tiếp vào cách một implementation của `Page` được serialize.
+The envelope explicitly selects HTTP fields instead of making the response contract directly depend on how a `Page` implementation gets serialized.
 
-`size` là kích thước trang của kết quả, còn `numberOfElements` là số phần tử thực sự có trong trang đó. Ở trang cuối, hai giá trị thường khác nhau.
+`size` is the requested page size of the result, whereas `numberOfElements` is the actual number of elements present in that page. On the last page, the two values usually differ.
 
-Không lấy nguyên chuỗi `size` client gửi để trả vào metadata sau khi resolver đã cắt giảm. Ví dụ, request size 1000 bị chuẩn hóa thành 100 phải phản ánh size hiệu lực tương ứng.
+Do not take the raw `size` string sent by the client and echo it into metadata after the resolver has capped it. For example, a request with size 1000 normalized to 100 must reflect the corresponding effective size.
 
-Ví dụ dùng `Page` nên dịch vụ phải cung cấp được thông tin tổng số theo hợp đồng. Nếu không cần tổng và store hỗ trợ đường truy vấn phù hợp, có thể chọn `Slice` rồi thiết kế envelope tương ứng; khi đó không tự bịa `totalElements`.
+The example uses `Page`, so the service must be able to provide total count information per the contract. If totals are not needed and the store supports the appropriate query path, you can choose `Slice` and design the envelope accordingly; in that case, do not fabricate `totalElements`.
 
-## 10. Chỉ số đầu vào bắt đầu từ 1 là một phép chuyển đổi ở biên web
+## 10. 1-Based Input Indexing Is a Conversion at the Web Boundary
 
-Một API có thể chọn cách client gửi:
+An API can choose to have clients send:
 
 ~~~http
 GET /books?page=1&size=20
 ~~~
 
-để chỉ trang đầu tiên. Với resolver chuẩn, cấu hình tương ứng là:
+to mean the first page. With the standard resolver, the corresponding configuration is:
 
 ~~~yaml
 spring:
@@ -479,106 +479,106 @@ spring:
         one-indexed-parameters: true
 ~~~
 
-Bảng chuyển đổi của hợp đồng đó:
+Conversion table for that contract:
 
-| Client gửi | Chỉ số trong Pageable | Offset nếu size 20 |
+| Client sends | Index in `Pageable` | Offset if size 20 |
 | --- | --- | --- |
 | `page=1` | 0 | 0 |
 | `page=2` | 1 | 20 |
 | `page=3` | 2 | 40 |
 
-Thuộc tính này không biến `PageRequest` thành kiểu bắt đầu từ 1. Không trừ 1 lần nữa trong service sau khi resolver đã chuyển đổi.
+This property does not turn `PageRequest` into a 1-based type. Do not subtract 1 again in the service after the resolver has already converted it.
 
-Tương tự, `Page.getNumber()` vẫn phản ánh chỉ số nội bộ. Nếu phản hồi HTTP được thiết kế cũng bắt đầu từ 1, hãy chuyển đổi ở lớp DTO:
+Similarly, `Page.getNumber()` still reflects the internal index. If the HTTP response is designed to also be 1-based, convert at the DTO layer:
 
 ~~~java
 long externalPage = (long) result.getNumber() + 1L;
 ~~~
 
-Việc dùng `long` trong phép cộng tránh phụ thuộc vào phép cộng `int` ở ranh giới lớn. API vẫn nên giới hạn độ sâu trang theo nhu cầu thực tế.
+Using `long` in the addition avoids relying on `int` addition at large boundaries. The API should still limit page depth according to practical needs.
 
-Nếu dùng parser nghiêm ngặt thay vì resolver, phải tự kiểm tra `externalPage >= 1` rồi chuyển đổi đúng một lần trước khi tạo `PageRequest`. Không bật properties rồi kỳ vọng chúng thay đổi logic của parser tự viết.
+If using a strict parser instead of the resolver, validate `externalPage >= 1` yourself and convert exactly once before creating `PageRequest`. Do not enable properties and expect them to change the logic of a hand-written parser.
 
-Một resolver dung thứ có thể đưa các giá trị quá thấp về trang đầu. Vì vậy, bật chế độ bắt đầu từ 1 chưa đủ để bảo đảm `page=0` bị trả HTTP 400.
+A permissive resolver may coerce values that are too low to the first page. Therefore, enabling 1-based mode alone is not enough to guarantee `page=0` returns HTTP 400.
 
-Cần thống nhất cùng quy ước tại request, response, liên kết điều hướng, giao diện và tài liệu API.
+Keep the same convention aligned across requests, responses, navigation links, UI, and API documentation.
 
-## 11. Giới hạn size không giải quyết toàn bộ chi phí phân trang
+## 11. Capping Size Does Not Solve All Pagination Costs
 
-Request sau chỉ yêu cầu 20 phần tử:
+The following request asks for only 20 items:
 
 ~~~http
 GET /books?page=500000&size=20
 ~~~
 
-Nhưng với phân trang dựa trên offset, store có thể phải xử lý một khoảng dữ liệu rất sâu trước khi trả kết quả.
+Yet with offset-based pagination, the store may have to scan through a very deep range of data before returning results.
 
-Các giới hạn bổ sung có thể cần thiết:
+Additional limits may be necessary:
 
-- Trần page hoặc offset phù hợp với nghiệp vụ.
-- Bộ lọc có chọn lọc và chỉ mục thích hợp của store.
-- Danh sách thuộc tính sort được cho phép.
-- Giới hạn thời gian truy vấn và khả năng sử dụng endpoint.
-- Cách lấy tổng số khi API yêu cầu `Page`.
-- API cuộn hoặc cursor nếu mô-đun và mô hình dữ liệu hỗ trợ.
+- A page or offset ceiling suitable for the business case.
+- Selective filters and appropriate store indexes.
+- An allowlist of permitted sort properties.
+- Query timeouts and endpoint rate/usage limits.
+- How totals are obtained when the API requires `Page`.
+- Scrolling or cursor APIs if the module and data model support them.
 
-Các lựa chọn này cần được đánh giá theo store. Không khẳng định mọi repository đều có keyset pagination chỉ vì Commons có abstraction liên quan đến scrolling.
+These options must be evaluated per store. Do not claim every repository has keyset pagination simply because Commons has scrolling-related abstractions.
 
-Một thứ tự ổn định giúp cửa sổ dữ liệu có ý nghĩa. Ví dụ, sort theo title nên cân nhắc thêm id làm tiêu chí phân biệt khi title trùng nhau. Điều đó vẫn không tạo một snapshot cố định nếu dữ liệu thay đổi giữa hai request.
+A stable order makes data windows meaningful. For example, sorting by `title` should consider adding `id` as a tie-breaker when titles match. That still does not create a fixed snapshot if data changes between two requests.
 
-Giới hạn đầu vào ở HTTP cũng không thay thế ràng buộc tại tầng ứng dụng nếu dịch vụ được gọi từ nhiều đường khác như tác vụ nền hoặc một API khác.
+Input limits at HTTP also do not replace constraints at the application layer if the service can be invoked via other paths such as background jobs or another API.
 
-## 12. Phân biệt trang không có dữ liệu với tham số không hợp lệ
+## 12. Distinguishing Empty Pages from Invalid Parameters
 
-Hai request có thể cần cách xử lý khác nhau:
+Two requests may need different handling:
 
 ~~~http
 GET /books?page=3&size=20
 GET /books?page=abc&size=20
 ~~~
 
-Nếu page 3 hợp lệ nhưng chưa có dữ liệu trong cửa sổ đó, API thường có thể trả một trang rỗng theo hợp đồng. Đây không tự động là lỗi cú pháp.
+If page 3 is valid but there is no data in that window yet, the API can normally return an empty page per the contract. This is not automatically a syntax error.
 
-Nếu API chọn parser nghiêm ngặt, `page=abc` là HTTP 400 trước khi gọi dịch vụ.
+If the API chooses a strict parser, `page=abc` yields HTTP 400 before invoking the service.
 
-Không dùng số lượng kết quả trả về để kết luận tham số đúng hay sai. Ngược lại, không áp dụng HTTP 404 cho mọi trang rỗng nếu hợp đồng của API chưa quy định như vậy.
+Do not use the number of returned results to conclude whether parameters were valid or invalid. Conversely, do not apply HTTP 404 to every empty page unless the API contract specifies it.
 
-Nếu cần một định dạng lỗi ổn định, hãy chuẩn hóa bằng cơ chế xử lý exception của ứng dụng. `ResponseStatusException` trong ví dụ xác lập mã trạng thái; hình dạng body và việc công khai reason còn phụ thuộc cấu hình xử lý lỗi. Không yêu cầu client dựa vào một chuỗi thông báo tự do chưa được cam kết.
+If a stable error format is needed, standardize it via the application's exception handling mechanism. `ResponseStatusException` in the example sets the status code; body shape and exposing the reason depend on error handling configuration. Do not require clients to rely on an uncommitted free-form message string.
 
-## 13. Ma trận kiểm tra cần có
+## 13. Necessary Verification Matrix
 
-Với endpoint dung thứ, kiểm tra `Pageable` thực sự được truyền vào service. Chỉ kiểm tra HTTP 200 không chứng minh size đã bị giới hạn.
+For permissive endpoints, verify the `Pageable` actually passed into the service. Checking only HTTP 200 does not prove the size was capped.
 
-| Đầu vào | Điều cần xác minh với cấu hình của ví dụ |
+| Input | What to verify with the example configuration |
 | --- | --- |
-| Không có tham số | Page 0, size 20 |
+| No parameters | Page 0, size 20 |
 | `page=2&size=50` | Page 2, size 50, offset 100 |
-| `size=101` | Size hiệu lực bằng 100 |
-| `size=0`, `size=-1`, `size=abc` | Fallback đúng chính sách resolver |
-| `page=-1`, `page=abc` | Không suy đoán HTTP 400; xác minh page hiệu lực |
-| Trang cuối chỉ có vài phần tử | Size khác numberOfElements một cách hợp lệ |
-| Chế độ đầu vào bắt đầu từ 1 | Client page 1 thành Pageable page 0 |
+| `size=101` | Effective size is 100 |
+| `size=0`, `size=-1`, `size=abc` | Fallback matches resolver policy |
+| `page=-1`, `page=abc` | Do not assume HTTP 400; verify effective page |
+| Last page with only a few items | `size` validly differs from `numberOfElements` |
+| 1-based input mode | Client page 1 becomes `Pageable` page 0 |
 
-Với endpoint `/strict-books`:
+For the `/strict-books` endpoint:
 
-| Đầu vào | Kết quả kỳ vọng |
+| Input | Expected result |
 | --- | --- |
-| Không có tham số | Page 0, size 20 |
-| `page=2&size=50` | Chấp nhận |
-| `size=100` | Chấp nhận |
+| No parameters | Page 0, size 20 |
+| `page=2&size=50` | Accepted |
+| `size=100` | Accepted |
 | `size=101` | HTTP 400 |
 | `size=0` | HTTP 400 |
 | `page=-1` | HTTP 400 |
 | `page=abc` | HTTP 400 |
 | `page=` | HTTP 400 |
-| `page=2147483648` | HTTP 400 vì vượt miền int |
-| `page=10001&size=1` | HTTP 400 vì vượt trần page |
-| `page=2000&size=100` | HTTP 400 vì offset 200.000 |
-| `page=0&page=1` | HTTP 400 vì tham số lặp |
-| `limit=20` | HTTP 400 vì tham số ngoài hợp đồng |
-| Trang hợp lệ nhưng không có kết quả | Phản hồi trang rỗng theo hợp đồng |
+| `page=2147483648` | HTTP 400 due to exceeding `int` range |
+| `page=10001&size=1` | HTTP 400 due to exceeding page ceiling |
+| `page=2000&size=100` | HTTP 400 due to offset 200,000 |
+| `page=0&page=1` | HTTP 400 due to repeated parameter |
+| `limit=20` | HTTP 400 due to out-of-contract parameter |
+| Valid page with no results | Empty page response per contract |
 
-Một kiểm tra MVC cho nhánh từ chối có hình dạng:
+An MVC check for the rejection branch looks like:
 
 ~~~java
 mockMvc.perform(get("/strict-books")
@@ -588,36 +588,36 @@ mockMvc.perform(get("/strict-books")
 verifyNoInteractions(service);
 ~~~
 
-Snippet giả định test đã tạo controller, MockMvc và mock `service`, cùng các static import từ thư viện kiểm tra tương ứng. Đây là minh họa cách chứng minh lỗi bị chặn trước truy vấn; không phải toàn bộ test class.
+The snippet assumes the test has set up the controller, `MockMvc`, and a mocked `service`, along with static imports from the corresponding test libraries. This illustrates how to prove invalid input is blocked before querying; it is not a complete test class.
 
-Khi kiểm tra resolver tự động, cần dùng cấu hình MVC có đăng ký đúng Spring Data argument resolver. Một test standalone thiếu resolver có thể không đại diện cho ứng dụng thật.
+When testing the automatic resolver, use an MVC configuration that registers the proper Spring Data argument resolvers. A standalone test missing the resolvers may not represent the real application.
 
-Kiểm tra parser chứng minh quy tắc chuyển đổi; kiểm tra MVC chứng minh đường HTTP dùng quy tắc đó; kiểm tra tích hợp store chứng minh truy vấn hỗ trợ đúng `Pageable`. Không dùng một loại kiểm tra để suy ra mọi lớp còn lại.
+Parser tests prove conversion rules; MVC tests prove the HTTP path uses those rules; store integration tests prove queries properly support `Pageable`. Do not use one kind of test to infer all remaining layers.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Cách làm | Hệ quả | Hướng xử lý |
+| Practice | Consequence | How to handle |
 | --- | --- | --- |
-| Chỉ đặt default size | Client vẫn yêu cầu size lớn hơn | Đặt trần hoặc validation rõ ràng |
-| Nghĩ max size đồng nghĩa HTTP 400 | Client nhận thành công với size bị cắt | Ghi rõ chính sách chuẩn hóa hoặc viết validation nghiêm ngặt |
-| Validate sau khi chỉ còn Pageable | Mất dấu chuỗi sai ban đầu | Kiểm tra query gốc trước chuẩn hóa |
-| Trừ 1 ở cả resolver và service | Lấy sai trang | Chuyển đổi chỉ số đúng một lần |
-| Trả chỉ số nội bộ cho API cam kết bắt đầu từ 1 | Request và response không thống nhất | Chuyển đổi ở DTO biên web |
-| Coi size 0 hoặc -1 là lấy hết | Chính sách không rõ hoặc lỗi tạo PageRequest | Thiết kế luồng xuất dữ liệu riêng |
-| Nhân page và size bằng int | Có thể tràn số | Chuyển sang long trước phép nhân |
-| Giới hạn size nhưng cho page rất sâu | Truy vấn vẫn tốn kém | Cân nhắc trần offset và API cuộn phù hợp |
-| Dùng Map một giá trị để phát hiện query lặp | Không giữ đầy đủ đầu vào | Dùng MultiValueMap hoặc request API tương đương |
-| Trả nguyên size client gửi | Metadata không phản ánh giới hạn đã áp dụng | Trả thông tin từ kết quả hiệu lực |
+| Setting only default size | Clients can still request larger sizes | Set a ceiling or explicit validation |
+| Thinking max size means HTTP 400 | Clients receive success with a capped size | Document normalization policy or write strict validation |
+| Validating only when only `Pageable` remains | Loses track of the original invalid string | Validate raw query before normalization |
+| Subtracting 1 in both resolver and service | Fetches the wrong page | Convert the index exactly once |
+| Returning internal index for a 1-based API contract | Request and response are inconsistent | Convert at the web-boundary DTO |
+| Treating size 0 or -1 as fetch-all | Unclear policy or `PageRequest` creation error | Design a dedicated data export flow |
+| Multiplying page and size as `int` | Can overflow | Cast to `long` before multiplying |
+| Capping size while allowing very deep pages | Queries remain expensive | Consider offset ceilings and suitable scrolling APIs |
+| Using a single-value `Map` to detect duplicate params | Loses full input | Use `MultiValueMap` or equivalent request API |
+| Echoing client's raw size | Metadata does not reflect applied cap | Return info from the effective result |
 
-## 15. Bài thực hành
+## 15. Practice Exercises
 
-1. Chọn một endpoint tìm sách của ứng dụng và mô tả rõ page, size, quy ước chỉ số cùng thứ tự mặc định.
-2. Cấu hình size mặc định 20 và trần 100 trên resolver thực sự được ứng dụng dùng.
-3. Quan sát size hiệu lực khi gửi 101, 0, chuỗi rỗng và một chuỗi không phải số.
-4. Tạo một endpoint nghiêm ngặt, trả HTTP 400 cho đầu vào sai trước khi gọi service.
-5. Thêm kiểm tra tham số lặp và chuỗi số vượt miền int.
-6. Đặt giới hạn độ sâu có ý nghĩa cho ứng dụng, đồng thời tính offset bằng long.
-7. Kiểm tra metadata trên trang đầu, trang cuối và trang rỗng.
-8. Nếu chuyển hợp đồng sang bắt đầu từ 1, cập nhật đồng bộ request, response và liên kết điều hướng.
+1. Pick a book search endpoint in an application and clearly describe `page`, `size`, indexing convention, and default order.
+2. Configure default size 20 and ceiling 100 on the resolver actually used by the application.
+3. Observe the effective size when sending 101, 0, an empty string, and a non-numeric string.
+4. Build a strict endpoint that returns HTTP 400 for invalid input before invoking the service.
+5. Add checks for repeated parameters and numeric strings exceeding the `int` range.
+6. Set a meaningful depth limit for the application while computing offset using `long`.
+7. Inspect metadata on the first page, last page, and an empty page.
+8. If switching the contract to 1-based indexing, update requests, responses, and navigation links together.
 
-Bài thực hành đạt yêu cầu khi bạn giải thích được **mặc định**, **trần kích thước**, **chuẩn hóa**, **từ chối đầu vào** và **quy đổi chỉ số trang** là những quyết định riêng; đồng thời chứng minh được endpoint thực thi đúng chính sách đã công bố.
+The practice is satisfactory when you can explain that **defaults**, **size ceilings**, **normalization**, **input rejection**, and **page index conversion** are separate decisions—and prove the endpoint enforces the exact policy it publishes.

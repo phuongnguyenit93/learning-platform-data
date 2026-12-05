@@ -1,23 +1,23 @@
-# Micrometer Timer cho `RabbitTemplate` và `@RabbitListener` trong Spring AMQP
+# Micrometer Timer for `RabbitTemplate` and `@RabbitListener` in Spring AMQP
 
-Một hệ thống RabbitMQ có thể vẫn đang gửi và nhận message nhưng xử lý ngày càng chậm. Chỉ nhìn số message trong queue chưa cho biết thời gian bị tiêu tốn ở đâu: lúc ứng dụng publish, trong broker, khi listener thực thi logic nghiệp vụ hay trong quá trình gọi một hệ thống bên ngoài. **Micrometer Timer** là công cụ đo **thời gian thực thi và số lần thực hiện** một thao tác, từ đó tạo cơ sở để phân tích độ trễ, throughput và tỷ lệ lỗi.
+A RabbitMQ system may still be sending and receiving messages while growing steadily slower. Looking only at the number of messages in a queue does not tell you where time is being spent: when the application publishes, inside the broker, when the listener runs business logic, or while calling an external system. A **Micrometer Timer** measures **execution duration and invocation count** for an operation, providing a foundation for analyzing latency, throughput, and error rates.
 
-Trong chương **Quan sát hệ thống** của **SPRING_AMQP**, bài học này tập trung vào Timer ở hai điểm:
+In the **Observability** chapter of **SPRING_AMQP**, this lesson focuses on Timers at two points:
 
-1. **`RabbitTemplate`:** thời gian thực thi thao tác gửi qua API của Spring AMQP.
-2. **Listener container / `@RabbitListener`:** thời gian xử lý một lần gọi listener.
+1. **`RabbitTemplate`:** execution duration of send operations through the Spring AMQP API.
+2. **Listener container / `@RabbitListener`:** duration of processing a single listener invocation.
 
-Ngoài ra, bài viết chỉ ra cách cấu hình Micrometer với Spring Boot Actuator, xem metric bằng Prometheus, tự tạo Timer cho nghiệp vụ và tránh những cách diễn giải sai về publisher confirm, acknowledgement, retry và dead-letter. Giám sát thời gian chỉ có ý nghĩa khi người vận hành hiểu **chính xác điểm bắt đầu và kết thúc phép đo**.
+In addition, the article shows how to configure Micrometer with Spring Boot Actuator, inspect metrics with Prometheus, build custom business Timers, and avoid common misinterpretations around publisher confirms, acknowledgements, retries, and dead-lettering. Timing metrics are only meaningful when operators understand **exactly where a measurement begins and ends**.
 
-## 1. Timer đo gì và không đo gì?
+## 1. What Does a Timer Measure and What Does It Not?
 
-Một `Timer` trong Micrometer ghi nhận:
+A Micrometer `Timer` records:
 
-- **Số lần đo** (`count`): có bao nhiêu thao tác đã được Timer ghi nhận.
-- **Tổng thời gian** (`total time`): tổng thời lượng các lần đo.
-- **Phân phối thời gian**: tùy cấu hình registry, có thể thu được các bucket histogram, percentile hoặc giá trị cực đại theo cửa sổ thống kê.
+- **Invocation count** (`count`): how many operations the Timer has recorded.
+- **Total time** (`total time`): the sum of durations across recorded operations.
+- **Time distribution**: depending on registry configuration, histogram buckets, percentiles, or sliding-window max values may be available.
 
-Nếu một Timer ghi bốn lần thực thi với thời gian 10 ms, 20 ms, 30 ms và 40 ms thì:
+If a Timer records four executions lasting 10 ms, 20 ms, 30 ms, and 40 ms:
 
 ```text
 count                 = 4
@@ -25,11 +25,11 @@ total                 = 100 ms
 average               = 100 ms / 4 = 25 ms
 ```
 
-**Timer không tự đo “thời gian message ở trong queue”**. Muốn biết message chờ bao lâu trước khi được consumer nhận, cần đo riêng thời điểm publish/receive, theo dõi độ trễ hàng đợi hoặc sử dụng dữ liệu từ hệ thống broker/tracing phù hợp.
+**A Timer does not automatically measure "time a message spends in the queue"**. To know how long a message waited before a consumer received it, measure publish/receive timestamps separately, track queue delay, or use data from the broker or an appropriate tracing setup.
 
-**Timer cũng không tự chứng minh message được xử lý thành công đúng một lần.** Một event có thể được retry ba lần và Timer đếm ba lần gọi listener, dù chỉ có một sự kiện nghiệp vụ logic. Phải đọc metric trong ngữ cảnh ack, retry, redelivery và idempotency.
+**A Timer also does not prove that a message was processed successfully exactly once.** One event may be retried three times and the Timer counts three listener invocations, even though there is only one logical business event. Metrics must be read alongside ack, retry, redelivery, and idempotency semantics.
 
-### Các mốc thời gian trong một luồng bất đồng bộ
+### Timing Milestones in an Asynchronous Flow
 
 ```mermaid
 sequenceDiagram
@@ -37,52 +37,52 @@ sequenceDiagram
     participant T as RabbitTemplate
     participant B as RabbitMQ
     participant L as @RabbitListener
-    participant D as Database / API ngoài
+    participant D as Database / External API
     P->>T: convertAndSend(event)
     T->>B: basic.publish
-    T-->>P: Lệnh gửi trả về
-    Note over P,T: Timer cho template thường kết thúc tại đây
-    B-->>P: Publisher confirm (nếu bật; có thể đến sau)
-    Note over B: Message có thể chờ trong queue
+    T-->>P: Send call returns
+    Note over P,T: Template Timer typically ends here
+    B-->>P: Publisher confirm (if enabled; may arrive later)
+    Note over B: Message may wait in the queue
     B->>L: Delivery
-    L->>D: Xử lý nghiệp vụ
-    D-->>L: Kết quả
-    Note over L,D: Timer listener đo phần thực thi được instrument
-    L-->>B: Consumer ack theo cấu hình
+    L->>D: Business processing
+    D-->>L: Result
+    Note over L,D: Listener Timer measures the instrumented execution
+    L-->>B: Consumer ack per configuration
 ```
 
-Khi ứng dụng cần một chỉ số **end-to-end latency** từ lúc tạo event tới lúc xử lý thành công, phải thiết kế phép đo bổ sung có quan hệ theo `eventId`. Cộng đơn giản hai Timer template và listener **không cho ra** độ trễ đầu cuối, vì còn thời gian truyền, queue waiting, scheduling, retry và có thể là broker confirm bất đồng bộ.
+When an application needs an **end-to-end latency** metric from event creation to successful completion, it must design an additional measurement correlated by `eventId`. Simply adding the template Timer and listener Timer **does not yield** end-to-end latency, because transport time, queue waiting, scheduling, retries, and possibly asynchronous broker confirms are not covered.
 
-## 2. Micrometer và các mức quan sát trong Spring AMQP
+## 2. Micrometer and Observation Levels in Spring AMQP
 
-Spring AMQP có khả năng tích hợp Micrometer để đo listener và `RabbitTemplate`. Trong các phiên bản hỗ trợ tính năng Timer, framework có thể đăng ký Timer tự động khi Micrometer hiện diện và instrumentation tương ứng được bật. Tên metric thường gặp:
+Spring AMQP integrates with Micrometer to measure listeners and `RabbitTemplate`. In versions supporting Timer instrumentation, the framework can register Timers automatically when Micrometer is on the classpath and the corresponding instrumentation is enabled. Common metric names:
 
-| Đối tượng | Tên meter Micrometer thường gặp | Điều quan sát |
+| Subject | Common Micrometer meter name | What is observed |
 |---|---|---|
-| `RabbitTemplate` | `spring.rabbitmq.template` | Thời gian lời gọi thao tác template được instrument |
-| Listener container | `spring.rabbitmq.listener` | Thời gian thực thi lời gọi listener được instrument |
-| Nghiệp vụ tự định nghĩa | Ví dụ `app.order.processing` | Thời gian logic mà ứng dụng quyết định đo |
+| `RabbitTemplate` | `spring.rabbitmq.template` | Duration of instrumented template operation calls |
+| Listener container | `spring.rabbitmq.listener` | Execution duration of instrumented listener invocations |
+| Custom business work | e.g., `app.order.processing` | Duration of application logic you explicitly choose to measure |
 
-**Lưu ý về phiên bản:** tên meter, tập tags mặc định, trạng thái bật/tắt instrumentation và cách kết hợp với Micrometer Observation có thể khác giữa các phiên bản Spring AMQP/Spring Boot. Khi nâng cấp, hãy xem meter thực sự được đăng ký qua `/actuator/metrics` hoặc `MeterRegistry` thay vì tự giả định mọi phiên bản đều tạo cùng một chuỗi metric.
+**Version note:** meter names, default tag sets, enabled/disabled defaults, and how they interact with Micrometer Observation can vary across Spring AMQP and Spring Boot versions. When upgrading, inspect the actual registered meters via `/actuator/metrics` or `MeterRegistry` instead of assuming every version produces the exact same metric series.
 
-### Timer truyền thống và Observation không phải hai lớp đo cần cộng dồn
+### Legacy Timers and Observation Are Not Two Layers to Sum Together
 
-Spring AMQP hiện đại hỗ trợ **Micrometer Observation** cho template và listener. Observation có thể tạo metric và trace/span thông qua các handler đã cấu hình. Với đường code đã bật Observation, các Timer Micrometer truyền thống tương ứng thường **bị vô hiệu hóa để tránh đo trùng**.
+Modern Spring AMQP supports **Micrometer Observation** for templates and listeners. Observation can generate metrics and traces/spans through configured handlers. On code paths where Observation is enabled, the corresponding legacy Micrometer Timers are typically **disabled to avoid double-measuring**.
 
-Vì vậy hãy chọn chủ đích:
+So choose deliberately:
 
-- **Chỉ cần Timer/Prometheus:** dùng instrumentation Timer của Spring AMQP và các metric nghiệp vụ bổ sung.
-- **Cần metric kết hợp tracing:** dùng Observation với `ObservationRegistry`, exporter/handler phù hợp và kiểm tra tên metric thực tế thu được.
+- **Only need Timers/Prometheus:** use Spring AMQP's Timer instrumentation plus custom business metrics.
+- **Need metrics combined with tracing:** use Observation with `ObservationRegistry`, an appropriate exporter/handler, and verify the resulting metric names.
 
-Đừng bật nhiều cơ chế rồi cho rằng `spring.rabbitmq.listener` xuất hiện hai lần là hai giai đoạn riêng biệt. Mục tiêu là **một phép đo có định nghĩa rõ ràng**, không phải càng nhiều metric tương tự càng tốt.
+Do not enable multiple mechanisms and assume two appearances of `spring.rabbitmq.listener` represent two distinct stages. The goal is **one clearly defined measurement**, not as many similar metrics as possible.
 
-## 3. Thiết lập Spring Boot Actuator và Micrometer
+## 3. Setting Up Spring Boot Actuator and Micrometer
 
-Ví dụ dùng **Spring Boot 3.x, Java 17+, Spring AMQP** và RabbitMQ cục bộ.
+This example uses **Spring Boot 3.x, Java 17+, Spring AMQP**, and a local RabbitMQ instance.
 
 ### 3.1. Dependencies
 
-Nếu dùng Gradle và Spring Boot dependency management:
+Using Gradle with Spring Boot dependency management:
 
 ```groovy
 dependencies {
@@ -92,9 +92,9 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-actuator` cung cấp tích hợp Micrometer và endpoint giám sát; Prometheus registry xuất dữ liệu ở định dạng scrape của Prometheus. Trong hệ thống không dùng Prometheus, có thể dùng registry khác nhưng **tên/định dạng xuất metric** sẽ khác.
+`spring-boot-starter-actuator` provides Micrometer integration and monitoring endpoints; the Prometheus registry exposes data in Prometheus scrape format. In systems not using Prometheus, another registry can be used, though **exported metric names/formats** will differ.
 
-### 3.2. Cấu hình mẫu
+### 3.2. Sample Configuration
 
 ```yaml
 spring:
@@ -119,11 +119,11 @@ management:
         spring.rabbitmq.template: 10ms,50ms,100ms,500ms
 ```
 
-Đây là cấu hình **học tập**; `guest/guest` thích hợp cho RabbitMQ local theo cấu hình mặc định, không dành cho môi trường production. Khi bật `/actuator/prometheus`, phải bảo vệ endpoint bằng network policy và authentication phù hợp; các metric có thể làm lộ tên queue, listener hoặc thành phần nội bộ.
+This is a **learning** configuration; `guest/guest` suits a default local RabbitMQ setup and is not for production. When enabling `/actuator/prometheus`, protect the endpoint with appropriate network policies and authentication; metrics can reveal queue names, listeners, or internal components.
 
-Các mức `slo` trong ví dụ là **ngưỡng bucket phục vụ thống kê**, chưa phải cam kết SLO thật. Cần dựa vào ngân sách độ trễ và tải thực tế của hệ thống để chọn bucket phù hợp, tránh tạo quá nhiều time series không cần thiết.
+The `slo` values in this example are **histogram bucket boundaries for statistics**, not real SLO commitments. Choose buckets based on your actual latency budget and workload to avoid generating excessive unnecessary time series.
 
-### 3.3. Tạo topology để có dữ liệu đo
+### 3.3. Creating Topology to Generate Measurement Data
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -158,11 +158,11 @@ public class TelemetryTopology {
 }
 ```
 
-Khi dùng auto-declare của `RabbitAdmin`, runtime phải có quyền khai báo topology trên đúng vhost; nếu topology được provision trước, có thể giảm quyền của ứng dụng. Các ví dụ bên dưới gửi String message để không cần converter JSON tùy biến.
+When using `RabbitAdmin` auto-declaration, the runtime needs permissions to declare topology on the target vhost; if topology is pre-provisioned, application permissions can be tighter. The examples below send String messages so no custom JSON converter is needed.
 
-## 4. Timer tự động cho `RabbitTemplate`
+## 4. Automatic Timer for `RabbitTemplate`
 
-Spring AMQP có hỗ trợ ghi Timer cho các thao tác gửi bằng `RabbitTemplate`, thường qua tùy chọn `micrometerEnabled`. Với phiên bản sử dụng Timer truyền thống và `MeterRegistry` có mặt, các Timer này thường được bật theo mặc định; để diễn đạt ý định rõ ràng, có thể bật trên bean:
+Spring AMQP supports recording a Timer for send operations on `RabbitTemplate`, usually via the `micrometerEnabled` option. In versions using legacy Timers with a `MeterRegistry` present, these Timers are often enabled by default; to make intent explicit, you can enable it on the bean:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -183,9 +183,9 @@ public class TelemetryRabbitTemplateConfig {
 }
 ```
 
-Đoạn này sử dụng **Timer mode**; nếu ứng dụng đã bật Observation cho template, hãy dùng một chiến lược nhất quán thay vì giả định cả hai cùng hoạt động. Có thể thêm các tag tùy biến ổn định theo API Spring AMQP của phiên bản đang dùng.
+This snippet uses **Timer mode**; if the application has Observation enabled for the template, stick to one consistent strategy instead of assuming both operate together. You can add stable custom tags using the Spring AMQP API of your version.
 
-Producer gửi event:
+Producer sending events:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -203,7 +203,7 @@ public class TelemetryOrderPublisher {
 
     public void publish(String eventId) {
         if (eventId == null || eventId.isBlank()) {
-            throw new IllegalArgumentException("eventId trống");
+            throw new IllegalArgumentException("eventId is blank");
         }
         template.convertAndSend(
                 TelemetryTopology.EXCHANGE,
@@ -213,7 +213,7 @@ public class TelemetryOrderPublisher {
 }
 ```
 
-Sau khi thực hiện vài lần publish, có thể truy vấn tên meter theo phiên bản:
+After several publishes, query the version-appropriate meter names:
 
 ```bash
 curl -s http://localhost:8080/actuator/metrics
@@ -221,35 +221,35 @@ curl -s http://localhost:8080/actuator/metrics/spring.rabbitmq.template
 curl -s http://localhost:8080/actuator/prometheus
 ```
 
-Endpoint `/actuator/metrics/spring.rabbitmq.template` trả về dạng thống kê cùng các tag khả dụng khi meter đã được đăng ký. Nếu chưa thấy meter, hãy xác nhận đã thực sự gọi `RabbitTemplate`, Micrometer registry đã được tạo, chế độ Timer/Observation và Actuator exposure đúng.
+`/actuator/metrics/spring.rabbitmq.template` returns summary statistics and available tags once the meter is registered. If the meter does not appear, confirm that `RabbitTemplate` was actually invoked, a Micrometer registry exists, and Timer/Observation mode and Actuator exposure are properly configured.
 
-### `RabbitTemplate` Timer không phải publisher confirm latency
+### `RabbitTemplate` Timer Is Not Publisher Confirm Latency
 
-Đây là lỗi diễn giải phổ biến nhất. Phép đo ở thao tác `convertAndSend(...)` tập trung vào **đường thực thi cục bộ của lời gọi template**. Khi dùng publisher confirms bất đồng bộ, broker có thể xác nhận publish **sau khi** phương thức đã return.
+This is the most common misinterpretation. The measurement on `convertAndSend(...)` focuses on the **local execution path of the template call**. When using asynchronous publisher confirms, the broker may confirm the publish **after** the method has returned.
 
-Ví dụ:
+Example:
 
 ```text
-0 ms   : bắt đầu RabbitTemplate.convertAndSend()
-7 ms   : convertAndSend() return
-50 ms  : broker gửi publisher confirm ack
-90 ms  : consumer bắt đầu xử lý
-135 ms : consumer hoàn tất
+0 ms   : RabbitTemplate.convertAndSend() starts
+7 ms   : convertAndSend() returns
+50 ms  : broker sends publisher confirm ack
+90 ms  : consumer starts processing
+135 ms : consumer completes
 
 Template call duration ≈ 7 ms
 Publisher confirm latency ≈ 50 ms
-Queue wait / consumer latency: cần đo riêng
+Queue wait / consumer latency: must be measured separately
 ```
 
-Không được lấy Timer template 7 ms để kết luận rằng message đã durable trên broker hoặc consumer đã xử lý trong 7 ms. Nếu cần **publish-to-confirm latency**, hãy tạo phép đo chuyên biệt bắt đầu trước publish và kết thúc khi nhận callback/future confirm theo `CorrelationData`, đồng thời xử lý `nack` và trạng thái không rõ kết quả khi timeout.
+Do not take a 7 ms template Timer as proof that the message is durable on the broker or that the consumer finished in 7 ms. If you need **publish-to-confirm latency**, build a dedicated measurement starting before publish and ending when the confirm callback/future arrives by `CorrelationData`, while handling `nack` and indeterminate states on timeout.
 
-Một publisher confirm `ack` cũng **không khẳng định message đã được route tới một queue**. Khi có yêu cầu phát hiện unroutable publish, hãy phối hợp `mandatory`/returns hoặc cơ chế định tuyến tương đương. Bộ metric riêng nên theo dõi confirm `ack`, `nack`, returned message và thời gian chờ confirm, thay vì chỉ nhìn Timer template.
+A publisher confirm `ack` also **does not guarantee the message was routed to any queue**. When unroutable publishes must be detected, combine `mandatory`/returns or an equivalent routing check. Dedicated metrics should track confirm `ack`, `nack`, returned messages, and confirm wait time rather than relying only on the template Timer.
 
-## 5. Timer tự động cho listener container
+## 5. Automatic Timer for the Listener Container
 
-Với `@RabbitListener`, listener container là nơi framework nhận delivery và gọi method xử lý. Tính năng Micrometer Timer của container có thể tạo metric thường mang tên `spring.rabbitmq.listener`.
+With `@RabbitListener`, the listener container is where the framework receives deliveries and invokes the handler method. The container's Micrometer Timer feature can produce a metric typically named `spring.rabbitmq.listener`.
 
-Ví dụ dùng factory riêng:
+Example using a dedicated factory:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.EnableRabbit;
@@ -278,9 +278,9 @@ public class TelemetryListenerConfiguration {
 }
 ```
 
-`configurer.configure(...)` giữ lại thiết lập được Spring Boot quản lý cho factory; các setter sau đó thể hiện lựa chọn riêng cho listener này. Nếu đang dùng Observation mode cho listener, không cố bật legacy Timer đồng thời chỉ để có thêm một metric trùng.
+`configurer.configure(...)` preserves Spring Boot-managed defaults on the factory; subsequent setters express choices specific to this listener. If Observation mode is used for listeners, do not try to enable legacy Timers concurrently just to get an extra duplicate metric.
 
-Listener đơn giản:
+Simple listener:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -295,42 +295,42 @@ public class TelemetryOrderListener {
             containerFactory = "telemetryListenerFactory")
     public void receive(String eventId) {
         if (eventId == null || eventId.isBlank()) {
-            throw new IllegalArgumentException("eventId trống");
+            throw new IllegalArgumentException("eventId is blank");
         }
 
-        // Trong ứng dụng thực: ghi DB hoặc gọi service nghiệp vụ idempotent.
+        // In a real application: write to DB or call an idempotent business service.
         System.out.println("Received " + eventId);
     }
 }
 ```
 
-Khi listener thực thi, timer framework có thể ghi nhận thời lượng và kết quả lời gọi. Các tag thường dùng để phân biệt listener, queue, kết quả và exception, nhưng **tên tag và giá trị cụ thể cần được kiểm chứng trên meter của phiên bản đang chạy**.
+When the listener runs, the framework Timer can record call duration and outcome. Tags typically distinguish listener, queue, outcome, and exception, but **exact tag names and values must be verified against the meters emitted by your running version**.
 
-Ví dụ truy vấn:
+Example query:
 
 ```bash
 curl -s http://localhost:8080/actuator/metrics/spring.rabbitmq.listener
 ```
 
-### Điều gì nằm trong khoảng đo listener?
+### What Is Included in the Listener Measurement Window?
 
-Thời lượng listener thường phản ánh phần code được container instrument khi gọi listener, bao gồm việc xử lý diễn ra đồng bộ trong lời gọi đó. Nó **không tự tính** thời gian message nằm chờ trong RabbitMQ trước khi giao tới consumer.
+Listener duration typically reflects the code instrumented by the container when invoking the listener, including synchronous work executed during that call. It **does not include** the time the message waited in RabbitMQ before delivery to the consumer.
 
-Khi listener:
+When the listener:
 
-- **Gọi database đồng bộ:** thời gian chờ database có thể góp vào duration listener.
-- **Ném exception:** phép đo vẫn có thể được ghi nhận với tag kết quả/thất bại theo instrumentation.
-- **Retry ngay trong listener advice:** tổng số lần thử và phạm vi Timer phụ thuộc vào vị trí lời gọi được instrument trong chuỗi advice; cần kiểm tra bằng integration test.
-- **Trả `CompletableFuture`, `Mono` hoặc xử lý bất đồng bộ:** thời điểm kết thúc lời gọi Java và thời điểm nghiệp vụ bất đồng bộ hoàn thành có thể khác nhau. **Không mặc định Timer built-in luôn đo đến khi kết quả async hoàn tất** mà không xác nhận ngữ nghĩa của phiên bản/adapter.
-- **Ack MANUAL:** một method return nhanh không chứng minh ack đã được broker nhận. Timer listener không thay thế metric xác nhận giao nhận.
+- **Calls a database synchronously:** database wait time contributes to listener duration.
+- **Throws an exception:** the measurement may still be recorded with an outcome/failure tag depending on instrumentation.
+- **Retries inside listener advice:** total attempt count and Timer scope depend on where the invocation is instrumented in the advice chain; verify with integration tests.
+- **Returns `CompletableFuture`, `Mono`, or processes asynchronously:** when the Java method returns and when async business work actually completes may differ. **Never assume a built-in Timer measures until async completion** without verifying your version/adapter semantics.
+- **Uses MANUAL ack:** a fast method return does not prove the ack reached the broker. The listener Timer does not replace delivery acknowledgment metrics.
 
-Nếu cần đo chính xác một nghiệp vụ bất đồng bộ từ lúc bắt đầu đến lúc hoàn tất, hãy tự tạo phép đo gắn với tín hiệu completion cuối cùng thay vì phụ thuộc vào duration của method khởi tạo công việc.
+If you need to measure an asynchronous business task accurately from start to finish, create a custom measurement tied to the final completion signal rather than relying on the duration of the method that kicks off the work.
 
-## 6. Tự tạo Timer cho bước nghiệp vụ quan trọng
+## 6. Creating Custom Timers for Key Business Steps
 
-Timer framework thường cho biết “listener chạy bao lâu”. Trong thực tế còn cần biết bước nào làm chậm: kiểm tra dữ liệu, truy vấn database, ghi trạng thái, gọi HTTP API hay xác nhận nghiệp vụ.
+The framework Timer usually tells you "how long the listener ran". In practice you also need to know which step is slow: payload validation, database queries, state writes, external HTTP API calls, or business confirmation.
 
-Ví dụ dưới đây tạo **Timer riêng cho logic xử lý đơn hàng** bằng `MeterRegistry`. Nó khác với Timer tự động cho listener và vì vậy **không nên cộng hai tổng thời gian** như hai giai đoạn nối tiếp: khoảng đo có thể chồng lấp.
+The example below creates a **dedicated Timer for order processing logic** using `MeterRegistry`. It is separate from the automatic listener Timer and therefore **the two totals should not be added** as sequential phases: their measurement windows overlap.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -348,12 +348,12 @@ public class MeasuredOrderListener {
         this.registry = registry;
 
         this.successTimer = Timer.builder("app.orders.processing")
-                .description("Thời gian xử lý nghiệp vụ theo lần gọi")
+                .description("Business processing duration per invocation")
                 .tag("result", "success")
                 .register(registry);
 
         this.failureTimer = Timer.builder("app.orders.processing")
-                .description("Thời gian xử lý nghiệp vụ theo lần gọi")
+                .description("Business processing duration per invocation")
                 .tag("result", "failure")
                 .register(registry);
     }
@@ -365,66 +365,66 @@ public class MeasuredOrderListener {
         Timer.Sample sample = Timer.start(registry);
         try {
             if (eventId == null || eventId.isBlank()) {
-                throw new IllegalArgumentException("eventId trống");
+                throw new IllegalArgumentException("eventId is blank");
             }
 
-            // Ví dụ tối giản: thay bằng lời gọi nghiệp vụ thực.
+            // Minimal example: replace with actual business logic call.
             System.out.println("Processing " + eventId);
             sample.stop(successTimer);
         } catch (RuntimeException ex) {
             sample.stop(failureTimer);
-            throw ex; // Giữ nguyên chính sách retry/reject/DLQ của listener.
+            throw ex; // Preserve the listener's retry/reject/DLQ policy.
         }
     }
 }
 ```
 
-**Lưu ý khi chạy thử:** method `onEvent` ở trên là một **phương án listener khác** với `TelemetryOrderListener` ở mục 5, dùng queue `demo.measure.orders` chưa được khai báo trong topology mẫu. Muốn chạy độc lập, hãy khai báo queue đó hoặc đổi sang `TelemetryTopology.QUEUE` và chỉ bật **một** consumer tương ứng khi so sánh. Nếu cả hai listener nghe cùng một queue, chúng là *competing consumers*: mỗi message được phân phối cho một trong các consumer, không được gửi bản sao tới cả hai.
+**Note when testing:** `onEvent` above is an **alternative listener example** separate from `TelemetryOrderListener` in Section 5, using queue `demo.measure.orders` which is not declared in the sample topology. To run it standalone, declare that queue or switch to `TelemetryTopology.QUEUE` and run only **one** corresponding consumer when comparing. If both listeners listen on the same queue, they act as *competing consumers*: each message is delivered to one of the consumers, not copied to both.
 
-### Tại sao dùng `Timer.Sample`?
+### Why Use `Timer.Sample`?
 
-`Timer.Sample` ghi mốc bắt đầu trước khi biết kết quả. Khi hoàn tất, ta chọn Timer đã có tag `result=success` hoặc `result=failure`. Cách này tránh phải tạo meter theo giá trị tùy ý từ payload.
+`Timer.Sample` captures the start timestamp before the outcome is known. Once finished, you choose the Timer tagged `result=success` or `result=failure`. This avoids creating meters dynamically from arbitrary payload values.
 
-Trong code trên, mỗi nhánh gọi `sample.stop(...)` đúng một lần; exception được ném tiếp để container vẫn áp dụng retry/ack/dead-letter đúng chính sách. Không nên bắt exception rồi return bình thường **chỉ để metric trông đẹp hơn**: như vậy có thể khiến container ack một message chưa được xử lý xong.
+In the code above, each branch calls `sample.stop(...)` once; the exception is rethrown so the container still applies its retry/ack/dead-letter policy. Do not catch an exception and return normally **just to make metrics look cleaner**: doing so can cause the container to ack an unprocessed message.
 
-Với tác vụ thực tế, nên tách riêng những Timer có ý nghĩa nghiệp vụ:
+In production workloads, separate Timers with clear business meaning:
 
-| Tên đề xuất | Khoảng đo | Vì sao hữu ích |
+| Suggested name | Measured scope | Why it helps |
 |---|---|---|
-| `app.orders.validation` | Kiểm tra/deserialize dữ liệu nghiệp vụ | Tìm lỗi xử lý payload bất thường |
-| `app.orders.database` | Giao dịch đọc/ghi database | Phát hiện downstream DB chậm |
-| `app.orders.partner_call` | Gọi HTTP API ngoài | Xác định latency và timeout của đối tác |
-| `app.orders.processing` | Toàn bộ xử lý nghiệp vụ | Theo dõi mục tiêu hiệu năng của listener |
+| `app.orders.validation` | Business data validation/deserialization | Spots abnormal payload parsing errors |
+| `app.orders.database` | Database read/write transactions | Detects slow downstream DB operations |
+| `app.orders.partner_call` | External HTTP API calls | Identifies partner latency and timeouts |
+| `app.orders.processing` | Overall business processing | Tracks listener performance targets |
 
-Các Timer trên có thể **lồng nhau**. Ví dụ `processing` bao gồm cả `database` và `partner_call`; không cộng tổng thời gian của chúng với nhau như những đoạn không giao nhau. Khi muốn đo thời gian xếp hàng tới lúc xử lý, cần metric riêng cho tuổi event/message.
+These Timers can be **nested**. For example, `processing` encompasses both `database` and `partner_call`; do not sum their durations as if they were disjoint segments. To measure queue-to-processing wait time, add a separate metric for event/message age.
 
-## 7. Cách đọc metric bằng Actuator và Prometheus
+## 7. Reading Metrics with Actuator and Prometheus
 
-Micrometer sử dụng một tên meter logic như `spring.rabbitmq.listener`. Registry Prometheus thường chuyển sang tên chuỗi phù hợp với Prometheus, ví dụ:
+Micrometer uses a logical meter name like `spring.rabbitmq.listener`. The Prometheus registry typically converts it to Prometheus-compatible names such as:
 
 ```text
 spring_rabbitmq_listener_seconds_count
 spring_rabbitmq_listener_seconds_sum
-spring_rabbitmq_listener_seconds_bucket   (khi histogram được bật)
+spring_rabbitmq_listener_seconds_bucket   (when histogram is enabled)
 
 spring_rabbitmq_template_seconds_count
 spring_rabbitmq_template_seconds_sum
-spring_rabbitmq_template_seconds_bucket   (khi histogram được bật)
+spring_rabbitmq_template_seconds_bucket   (when histogram is enabled)
 ```
 
-Tên hậu tố và chuỗi đầy đủ cần **kiểm chứng bằng scrape thực tế**, bởi phiên bản Micrometer/Prometheus client và cấu hình Observation có thể ảnh hưởng output. `seconds_count` đếm số phép đo, còn `seconds_sum` cộng tổng thời gian đã quy đổi sang giây; bucket xuất hiện khi có cấu hình phân phối tương ứng.
+Exact suffixes and full metric names must be **verified by scraping your actual endpoint**, because Micrometer/Prometheus client versions and Observation settings affect the output. `seconds_count` counts measurements, while `seconds_sum` sums durations converted to seconds; buckets appear when distribution statistics are configured.
 
-### 7.1. Throughput xử lý từ Timer count
+### 7.1. Processing Throughput from Timer Count
 
-Ví dụ PromQL cho số lần gọi listener được instrument mỗi giây:
+Example PromQL for instrumented listener invocations per second:
 
 ```promql
 sum(rate(spring_rabbitmq_listener_seconds_count[5m]))
 ```
 
-Đây là **tốc độ lần xử lý được đo**, không mặc định là số **event logic duy nhất** xử lý thành công. Nếu retry/redelivery xảy ra, một event có thể tạo nhiều lần đo. Muốn throughput nghiệp vụ thành công, cần lọc tag kết quả thực tế hoặc thêm counter idempotent cho event hoàn tất.
+This is the **rate of measured invocations**, not necessarily the number of **unique logical events** processed successfully. When retries/redeliveries happen, one event can produce multiple measurements. For successful business throughput, filter by actual outcome tags or add an idempotent counter for completed events.
 
-### 7.2. Thời gian trung bình
+### 7.2. Average Duration
 
 ```promql
 sum(rate(spring_rabbitmq_listener_seconds_sum[5m]))
@@ -432,9 +432,9 @@ sum(rate(spring_rabbitmq_listener_seconds_sum[5m]))
 sum(rate(spring_rabbitmq_listener_seconds_count[5m]))
 ```
 
-Kết quả theo **giây trên một lần đo**. Chỉ nên diễn giải khi mẫu đủ nhiều; khi count-rate bằng 0, phép chia có thể không hữu ích cho dashboard.
+The result is in **seconds per measurement**. Interpret it only when sample counts are sufficient; when count rate is 0, division is unhelpful on dashboards.
 
-### 7.3. P95 từ histogram
+### 7.3. P95 from Histogram
 
 ```promql
 histogram_quantile(
@@ -445,13 +445,13 @@ histogram_quantile(
 )
 ```
 
-Đây là **ước lượng phân vị** từ histogram. Muốn truy vấn này hoạt động, phải thực sự có bucket phù hợp trong dữ liệu Prometheus. Không thể tính p95 chính xác chỉ từ `count` và `sum`. Đồng thời tránh gộp nhiều listener có đặc điểm rất khác nhau vào một biểu đồ p95 nếu mục tiêu là chẩn đoán từng loại tác vụ.
+This is a **quantile estimate** from histogram buckets. For it to work, appropriate buckets must actually exist in Prometheus data. You cannot compute accurate p95 from `count` and `sum` alone. Also avoid merging listeners with very different profiles into one p95 chart if your goal is diagnosing specific task types.
 
-### 7.4. Quan sát riêng từng listener
+### 7.4. Inspecting an Individual Listener
 
-Trong thực tế, các timer listener thường có tag nhận diện listener/queue. Sau khi xem tên tag tại `/actuator/metrics/spring.rabbitmq.listener` hoặc Prometheus, hãy lọc bằng **giá trị tag thật** thay vì tự suy đoán.
+In practice, listener Timers usually include tags identifying the listener/queue. After checking tag names at `/actuator/metrics/spring.rabbitmq.listener` or in Prometheus, filter using **real tag values** instead of guessing.
 
-Ví dụ cú pháp minh họa nếu registry có label `listener_id`:
+Illustrative syntax if the registry emits a `listener_id` label:
 
 ```promql
 sum(
@@ -463,81 +463,81 @@ sum(
 )
 ```
 
-**`listener_id` chỉ là tên label minh họa.** Tên label được xuất có thể khác, ví dụ được chuẩn hóa từ tag Micrometer gốc. Hãy kiểm tra một chuỗi mẫu trong `/actuator/prometheus` trước khi áp dụng bộ lọc vào dashboard.
+**`listener_id` is an illustrative label name only.** The actual exported label name may differ, e.g., normalized from the original Micrometer tag. Inspect a sample series in `/actuator/prometheus` before putting filters onto dashboards.
 
-## 8. Thiết kế tag: đủ phân loại, không làm nổ cardinality
+## 8. Tag Design: Enough Detail Without Exploding Cardinality
 
-Micrometer xác định một time series qua **tên meter + tập tag**. Nếu một tag nhận hàng triệu giá trị khác nhau, backend có thể phải lưu hàng triệu series.
+Micrometer identifies a time series by **meter name + tag set**. If a tag takes millions of distinct values, the backend may have to store millions of series.
 
-| Tag | Có nên dùng? | Lý do |
+| Tag | Should you use it? | Reason |
 |---|---|---|
-| `listener` hoặc `listenerId` ổn định | Có | Phân biệt số lượng nhỏ các listener đã khai báo |
-| `queue` đã biết | Có, với số queue được kiểm soát | Hỗ trợ tìm queue gây chậm |
-| `operation` hữu hạn: `publish`/`consume` | Có | Phân biệt các hoạt động |
-| `result`: `success`/`failure` | Có | Tính tỷ lệ thất bại |
-| `exception_category` hữu hạn | Có thể | Ví dụ `validation`/`downstream`/`timeout` |
-| `eventId`, `messageId`, `orderId` | **Không** | Giá trị gần như vô hạn, gây nổ time series |
-| `correlationId` hoặc `traceId` | **Không** | Dùng cho tracing/log, không dùng làm metric label |
-| `exception.getMessage()` | **Không** | Nhiều giá trị, có thể chứa dữ liệu nhạy cảm |
-| `tenantId` nếu hàng chục nghìn tenant | Cần cân nhắc rất kỹ | Có thể tạo cardinality lớn; ưu tiên phân nhóm hữu hạn |
+| Stable `listener` or `listenerId` | Yes | Distinguishes a small set of declared listeners |
+| Known `queue` | Yes, with bounded queue count | Helps pinpoint slow queues |
+| Bounded `operation`: `publish`/`consume` | Yes | Separates operation types |
+| `result`: `success`/`failure` | Yes | Calculates failure ratios |
+| Bounded `exception_category` | Possibly | e.g., `validation`/`downstream`/`timeout` |
+| `eventId`, `messageId`, `orderId` | **No** | Virtually unbounded values, explodes time series |
+| `correlationId` or `traceId` | **No** | Belongs in tracing/logs, not metric labels |
+| `exception.getMessage()` | **No** | High cardinality, may contain sensitive data |
+| `tenantId` with tens of thousands of tenants | Weigh very carefully | Can create massive cardinality; prefer bounded tiers/groups |
 
-Một metric có 10 listener × 5 queue × 3 outcome × 4 môi trường đã có thể tạo hàng trăm series trước khi tính histogram bucket. Với nhiều bucket, số series tăng đáng kể. Vì vậy, histogram nên bật có chọn lọc cho những Timer thật sự cần đo p95/p99.
+A metric with 10 listeners × 5 queues × 3 outcomes × 4 environments already creates hundreds of series before adding histogram buckets. With many buckets, series counts grow rapidly. Enable histograms selectively only on Timers where p95/p99 is truly needed.
 
-**Không lấy email, token, secret, ID người dùng hoặc toàn bộ routing key có giá trị động làm tag.** Các dữ liệu đó thuộc log/tracing đã che thông tin nhạy cảm, không thuộc nhãn metric.
+**Never use emails, tokens, secrets, user IDs, or dynamic routing keys as tags.** That data belongs in scrubbed logs/traces, not metric labels.
 
-## 9. Kết hợp Timer với metric broker và tracing
+## 9. Combining Timers with Broker Metrics and Tracing
 
-Timer ứng dụng không có toàn bộ góc nhìn của RabbitMQ. Để chẩn đoán bottleneck, nên kết hợp:
+Application Timers do not show RabbitMQ's side of the picture. To diagnose bottlenecks, combine:
 
-| Nguồn dữ liệu | Chỉ số/quan sát | Ví dụ kết luận |
+| Data source | Signal / observation | Example conclusion |
 |---|---|---|
-| Timer `RabbitTemplate` | Thời lượng lệnh publish | Producer đang chậm trong gọi API client |
-| Publisher confirm metric | Confirm latency, `ack`/`nack`, timeout | Broker/đường truyền đang chậm xác nhận publish |
-| RabbitMQ broker | Queue ready, unacked, consumer count | Backlog tăng do thiếu consumer hoặc prefetch/ack bị nghẽn |
-| Timer listener | Thời lượng thực thi listener | Một worker/loại event xử lý chậm |
-| Timer downstream | DB/HTTP latency | Nguyên nhân là database hoặc API đối tác |
-| Retry/DLQ | Retry rate, redelivery, dead-letter depth | Hệ thống có lỗi lặp hoặc poison messages |
-| Trace + log theo `eventId` | Hành trình cụ thể của event | Khoanh vùng một trường hợp có độ trễ bất thường |
+| `RabbitTemplate` Timer | Publish call duration | Producer is slow calling the client API |
+| Publisher confirm metric | Confirm latency, `ack`/`nack`, timeouts | Broker/network is slow confirming publishes |
+| RabbitMQ broker | Queue ready, unacked, consumer count | Backlog growing due to missing consumers or prefetch/ack congestion |
+| Listener Timer | Listener execution duration | A specific worker/event type is slow |
+| Downstream Timer | DB/HTTP latency | Root cause is database or partner API |
+| Retry/DLQ | Retry rate, redelivery, dead-letter depth | System has recurring errors or poison messages |
+| Trace + logs by `eventId` | Specific event journey | Isolates an outlier slow case |
 
-Ví dụ diễn giải:
+Example interpretation:
 
 ```text
 RabbitTemplate p95:       8 ms
 Listener p95:           120 ms
-Queue ready:            tăng nhanh
+Queue ready:            rising rapidly
 Consumer count:         1
 External API p95:       110 ms
 
-Nhận định sơ bộ:
-Producer gửi nhanh, listener chờ API ngoài,
-queue bắt đầu tích tụ vì consumer không theo kịp.
+Initial assessment:
+Producer sends quickly, listener waits on external API,
+queue accumulates because the single consumer cannot keep up.
 ```
 
-Không kết luận nguyên nhân chỉ dựa vào các số p95 cộng lại: đó là phân vị của những tập mẫu khác nhau, **không cộng tuyến tính** được. Khi cần điều tra cụ thể, sử dụng tracing để xem các đoạn xử lý trong cùng một sự kiện, cùng với timestamp được đo ở điểm thích hợp.
+Do not deduce root cause merely by adding p95 numbers together: those are percentiles of different sample sets and **do not add linearly**. For specific investigations, use tracing to inspect spans within the same event alongside timestamps recorded at proper points.
 
-### Đo queue wait và end-to-end latency
+### Measuring Queue Wait and End-to-End Latency
 
-Một cách tiếp cận là producer gắn thời điểm tạo sự kiện và consumer đo thời gian từ mốc đó tới lúc nhận/hoàn tất. Nhưng cần chú ý:
+One approach is for the producer to attach an event-creation timestamp and the consumer to measure elapsed time until receive/completion. Watch out for:
 
-- Đồng hồ giữa các host có thể lệch; đo timestamp xuyên host có sai số clock skew.
-- Một event có thể chờ trong producer outbox trước khi publish, hoặc được retry sau nhiều phút.
-- Broker có thể redeliver event; cùng event có nhiều latency quan sát khác nhau.
-- Nếu sự kiện đã tồn tại lâu vì batch/backfill, duration từ lúc tạo có thể không còn đại diện cho queue latency.
+- Host clocks can drift; cross-host timestamp math suffers from clock skew.
+- An event may wait in a producer outbox before publish, or be retried minutes later.
+- The broker may redeliver an event; the same event produces multiple observed latencies.
+- If an event is old due to batching/backfill, age since creation no longer represents queue latency.
 
-Muốn định nghĩa đúng SLI, hãy phân biệt **publish-to-receive**, **receive-to-done** và **event-created-to-done**. Không dùng một Timer mang tên “latency” mà không biết điểm đo.
+To define SLIs accurately, distinguish **publish-to-receive**, **receive-to-done**, and **event-created-to-done**. Do not label a Timer "latency" without stating its measurement boundaries.
 
-## 10. Timer, lỗi và sự bảo đảm giao nhận
+## 10. Timers, Errors, and Delivery Guarantees
 
-Khi listener có exception, Spring AMQP có thể retry, requeue hoặc dead-letter tùy cấu hình. Tác động đến metric:
+When a listener throws an exception, Spring AMQP may retry, requeue, or dead-letter depending on configuration. Impact on metrics:
 
-1. **Lỗi validation:** Timer có thể ghi duration ngắn nhưng vẫn là thất bại; nên có metric kết quả/error classification.
-2. **Lỗi downstream:** Timer dài nếu HTTP/database chậm; cần giám sát timeout và retry count.
-3. **Redelivery:** cùng `eventId` được gọi lại, Timer tăng count; metric count không bằng số event độc nhất.
-4. **Ack MANUAL:** method kết thúc và ghi Timer chưa chắc ack thành công; cần quan sát channel/requeue/unacked.
-5. **Publisher confirm bất đồng bộ:** Timer template kết thúc nhưng broker chưa xác nhận; cần đo confirm riêng.
-6. **DLQ:** số message đến DLQ là tín hiệu lỗi nghiệp vụ/vận hành, không thể suy từ latency Timer.
+1. **Validation errors:** Timer may record a short duration yet still represent a failure; track outcome/error classification metrics.
+2. **Downstream errors:** Timer is long when HTTP/database calls stall; monitor timeouts and retry counts.
+3. **Redelivery:** the same `eventId` is invoked again, incrementing Timer count; metric count does not equal unique events.
+4. **MANUAL ack:** method returning and recording a Timer does not prove ack succeeded; watch channel/requeue/unacked.
+5. **Async publisher confirms:** template Timer finishes before broker confirmation; measure confirms separately.
+6. **DLQ:** messages reaching DLQ signal business/operational failures that cannot be inferred from Timer latency.
 
-Nếu theo dõi retry và kết quả, nên tổ chức metric sao cho **kết quả của mỗi lần thử** và **kết quả cuối cùng của một event logic** được phân biệt. Ví dụ:
+When tracking retries and outcomes, structure metrics so **per-attempt outcomes** and **final logical event outcomes** stay distinct. For example:
 
 ```text
 eventId = evt-9001
@@ -546,19 +546,19 @@ attempt #1 -> listener failure, 150 ms
 attempt #2 -> listener failure, 220 ms
 attempt #3 -> listener success,  90 ms
 
-Listener Timer count = 3 lần đo (trong mô hình mỗi attempt được đo)
-Số event nghiệp vụ hoàn tất duy nhất = 1
+Listener Timer count = 3 measurements (when each attempt is measured)
+Unique completed business events = 1
 ```
 
-Ngay cả ví dụ đếm ba lần cũng phụ thuộc cách retry được instrument; đây là tình huống minh họa để nhấn mạnh rằng **Timer không định nghĩa duy nhất một event nghiệp vụ**.
+Even counting three attempts depends on how retries are instrumented; this illustration underscores that **a Timer does not uniquely identify a business event**.
 
-## 11. Cách kiểm thử instrumentation
+## 11. How to Test Instrumentation
 
-Để biết metric có đúng ý nghĩa, cần kiểm tra cả kết quả thành công và thất bại. Không chỉ tìm thấy một meter và kết luận toàn bộ luồng đã được quan sát đúng.
+To be sure metrics mean what you think they mean, test both success and failure paths. Finding a meter name alone does not prove the whole flow is observed accurately.
 
-### 11.1. Kiểm tra bằng `MeterRegistry` trong test
+### 11.1. Asserting with `MeterRegistry` in Tests
 
-Mẫu kiểm tra mang tính định hướng (khi có Spring test context, broker và instrumentation tương ứng):
+Illustrative test pattern (given a Spring test context, broker, and matching instrumentation):
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -575,7 +575,7 @@ class RabbitMetricsIntegrationTest {
 
     @Test
     void templateAndListenerMetersExistAfterTraffic() {
-        // Bài test tích hợp phải gửi message và chờ listener xử lý trước.
+        // The integration test must send a message and wait for the listener to process it first.
         List<Timer> templateTimers =
                 registry.find("spring.rabbitmq.template").timers();
         List<Timer> listenerTimers =
@@ -589,63 +589,63 @@ class RabbitMetricsIntegrationTest {
 }
 ```
 
-**Đây là phần khẳng định metric, không phải test chạy độc lập:** cần dependency test, test context, broker thực hoặc Testcontainers, một lần publish và cơ chế đợi listener hoàn tất; nếu không có traffic, meter có thể chưa được tạo. Với Observation mode, tên/registry cụ thể phải xác nhận rồi điều chỉnh assertion.
+**This is the metric assertion portion, not a standalone runnable test:** it requires test dependencies, a test context, a real broker or Testcontainers, a publish, and a latch/wait for listener completion; without traffic, meters may not exist yet. In Observation mode, verify the exact meter names/registry and adjust assertions accordingly.
 
-### 11.2. Ma trận thử nghiệm nên thực hiện
+### 11.2. Test Matrix to Execute
 
-| Tình huống | Cần kiểm chứng |
+| Scenario | What to verify |
 |---|---|
-| Gửi String message thành công | Template Timer có count tăng và duration hợp lệ |
-| Listener xử lý xong | Listener Timer xuất hiện, nhận diện đúng listener |
-| Listener ném exception | Có metric kết quả lỗi và hành vi ack/retry như cấu hình |
-| Message được requeue/redeliver | Timer phản ánh số lần xử lý theo phạm vi đo, không đồng nhất với event duy nhất |
-| Broker tạm thời mất kết nối | Template send failure/timeout được phản ánh đúng; consumer recovery có metric riêng nếu cần |
-| Bật Observation | Không double-count timer cũ và metric Observation |
-| Dùng `CompletableFuture` hoặc `Mono` trong listener | Xác nhận thời điểm kết thúc phép đo so với completion thật |
-| Đặt histogram SLO buckets | Endpoint Prometheus xuất `_bucket` cho meter dự kiến |
-| Có nhiều queue/listener | Tag phân biệt đúng, cardinality trong ngưỡng |
-| Retry và DLQ | Dashboard cho thấy lỗi cùng dữ liệu broker; không chỉ nhìn p95 |
+| Successful String message send | Template Timer count increases with valid duration |
+| Listener finishes processing | Listener Timer appears, identifying the right listener |
+| Listener throws exception | Failure outcome metric is recorded and ack/retry behaves as configured |
+| Message requeued/redelivered | Timer reflects invocation count per scope, distinct from unique events |
+| Temporary broker disconnect | Template send failures/timeouts are reflected; consumer recovery tracked separately if needed |
+| Observation enabled | Legacy Timer and Observation metrics are not double-counted |
+| Using `CompletableFuture` or `Mono` in listener | Verify when measurement stops relative to real async completion |
+| Histogram SLO buckets configured | Prometheus endpoint exposes `_bucket` for expected meters |
+| Multiple queues/listeners | Tags differentiate cleanly; cardinality stays bounded |
+| Retries and DLQ | Dashboards show errors alongside broker metrics; not just p95 |
 
-Nên thử trên môi trường có RabbitMQ thực để kiểm chứng instrumentation trong listener container. Gọi trực tiếp method Java ngoài container có thể tạo metric tự định nghĩa nhưng **không bảo đảm meter tích hợp `spring.rabbitmq.listener` được kích hoạt**.
+Test against a real RabbitMQ instance to verify listener container instrumentation. Calling a Java method directly outside the container can trigger custom metrics but **will not trigger the built-in `spring.rabbitmq.listener` meter**.
 
-## 12. Runbook khi không thấy Timer hoặc biểu đồ sai
+## 12. Runbook When Timers Are Missing or Charts Look Wrong
 
-1. **Kiểm tra dependency:** có Actuator, Micrometer registry phù hợp và Spring AMQP đúng phiên bản không?
-2. **Tạo traffic thật:** đã gọi `RabbitTemplate` và có listener nhận ít nhất một message chưa?
-3. **Kiểm tra tên meter:** xem `/actuator/metrics` hoặc `MeterRegistry.getMeters()`; không đoán rằng mọi phiên bản xuất cùng tên.
-4. **Kiểm tra chế độ:** Timer truyền thống bị tắt hay Observation đang bật? Có vô tình instrument hai lần cùng một đoạn code?
-5. **Kiểm tra exposure:** `/actuator/metrics` và `/actuator/prometheus` có được cho phép truy cập trong môi trường kiểm thử không?
-6. **Kiểm tra tags/filters:** `MeterFilter` hoặc policy cardinality có từ chối meter không? Dashboard có dùng sai tên label sau khi chuẩn hóa không?
-7. **Kiểm tra histogram:** có `_count`/`_sum` nhưng không có `_bucket` vì chưa bật phân phối phù hợp?
-8. **Kiểm tra broker và app:** queue backlog tăng có phải do listener không còn consumer, hay do logic xử lý chậm?
-9. **Kiểm tra kết quả:** Timer đếm attempts hay events? Có lọc sai `success`/`failure` hoặc gộp nhiều listener?
-10. **Kiểm tra bảo mật:** endpoint metric chỉ dành cho hệ thống quan sát được ủy quyền, không mở rộng ra Internet để debug.
+1. **Check dependencies:** are Actuator, the right Micrometer registry, and the expected Spring AMQP version present?
+2. **Generate real traffic:** has `RabbitTemplate` been called and has a listener received at least one message?
+3. **Verify meter names:** inspect `/actuator/metrics` or `MeterRegistry.getMeters()`; do not assume every version exports identical names.
+4. **Check instrumentation mode:** are legacy Timers disabled or is Observation enabled? Was the same path accidentally instrumented twice?
+5. **Check exposure:** are `/actuator/metrics` and `/actuator/prometheus` exposed in the test environment?
+6. **Check tags/filters:** is a `MeterFilter` or cardinality policy dropping meters? Is the dashboard using the wrong normalized label name?
+7. **Check histograms:** are `_count`/`_sum` present without `_bucket` because distribution config wasn't enabled?
+8. **Check broker and app:** is queue backlog rising because consumers vanished, or because handler logic is slow?
+9. **Check outcome semantics:** is the Timer counting attempts or events? Are `success`/`failure` filters wrong or unrelated listeners merged?
+10. **Check security:** metrics endpoints belong only to authorized observability systems, never exposed openly to the Internet for debugging.
 
-## 13. Một dashboard tối thiểu cho Spring AMQP
+## 13. A Minimal Dashboard for Spring AMQP
 
-Một dashboard thực tế nên trả lời: producer có gửi được không, consumer có theo kịp không, lỗi có tăng không và thời gian xử lý nằm ở đâu?
+A practical dashboard should answer: can producers send, are consumers keeping up, are errors rising, and where is processing time going?
 
-| Biểu đồ | Nguồn | Mục đích |
+| Chart | Source | Purpose |
 |---|---|---|
-| Publish call rate | `spring.rabbitmq.template` count/rate | Phát hiện bất thường ở phía producer |
-| Publish call p95 | Template Timer histogram | Theo dõi hiệu năng lời gọi gửi |
-| Confirm ack/nack và thời gian chờ | Metric confirm riêng | Xác định publish đã được broker phản hồi ra sao |
-| Listener success/failure rate | Listener Timer tags hoặc counter nghiệp vụ | Đánh giá sức khỏe xử lý |
-| Listener p95/p99 | Listener Timer histogram | Phát hiện xử lý chậm |
-| Queue ready/unacked + consumer count | RabbitMQ metrics | Phân biệt backlog, thiếu consumer và in-flight |
-| Retry/redelivery/DLQ | App + broker metrics | Đánh giá lỗi và nguy cơ xử lý lặp |
-| DB/HTTP downstream p95 | Custom Timer hoặc HTTP client metrics | Tìm nguyên nhân gốc trong nghiệp vụ |
+| Publish call rate | `spring.rabbitmq.template` count/rate | Detects anomalies on the producer side |
+| Publish call p95 | Template Timer histogram | Tracks send call performance |
+| Confirm ack/nack and wait time | Custom confirm metrics | Shows how the broker responds to publishes |
+| Listener success/failure rate | Listener Timer tags or business counters | Evaluates processing health |
+| Listener p95/p99 | Listener Timer histogram | Spots slow processing |
+| Queue ready/unacked + consumer count | RabbitMQ metrics | Separates backlog, missing consumers, and in-flight work |
+| Retry/redelivery/DLQ | App + broker metrics | Assesses error rates and duplicate-processing risk |
+| Downstream DB/HTTP p95 | Custom Timers or HTTP client metrics | Finds root causes inside business dependencies |
 
-Cảnh báo nên gắn với **mức ảnh hưởng** chứ không chỉ một ngưỡng Timer. Ví dụ, p95 listener tăng nhưng throughput vẫn đạt yêu cầu có thể ít nghiêm trọng hơn backlog tăng liên tục, không có consumer và hàng nghìn message quá hạn xử lý.
+Tie alerts to **user/business impact** rather than a single Timer threshold. For example, rising listener p95 while throughput still meets requirements may be less urgent than a continuously growing backlog with zero consumers and thousands of overdue messages.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao Timer của `RabbitTemplate` không mặc nhiên đo đến khi nhận publisher confirm?
-2. Timer listener có đo thời gian một message chờ trong queue không? Muốn biết thời gian đó cần dữ liệu gì?
-3. Sự khác biệt giữa Timer `count` và số business event được xử lý duy nhất là gì khi có retry?
-4. Vì sao không nên dùng `eventId` hoặc `orderId` làm tag Micrometer?
-5. Khi chỉ có `_count` và `_sum`, có tính p95 đáng tin cậy được không?
-6. Khi bật Micrometer Observation, vì sao cần kiểm tra trạng thái legacy Timer để tránh đếm trùng?
-7. Vì sao phải theo dõi cả queue depth, publisher confirm và DLQ bên cạnh Timer template/listener?
+1. Why doesn't `RabbitTemplate`'s Timer automatically measure until publisher confirm arrives?
+2. Does the listener Timer measure how long a message waited in the queue? What data do you need to know that?
+3. What is the difference between Timer `count` and unique business events processed when retries occur?
+4. Why shouldn't `eventId` or `orderId` be used as Micrometer tags?
+5. When only `_count` and `_sum` exist, can you compute a reliable p95?
+6. When enabling Micrometer Observation, why should you check the status of legacy Timers to avoid double-counting?
+7. Why must queue depth, publisher confirms, and DLQ be monitored alongside template/listener Timers?
 
-**Ghi nhớ:** Micrometer Timer giúp đo **thời gian và số lần thực thi thao tác**. Với Spring AMQP, hãy phân biệt Timer của `RabbitTemplate` với publisher confirm latency, Timer của `@RabbitListener` với queue waiting và end-to-end latency. Kết hợp metric ứng dụng, metric broker, tracing và idempotency; đặt tags có cardinality thấp, cấu hình histogram có chọn lọc và kiểm chứng hành vi bằng traffic thực tế trước khi dùng chỉ số để ra quyết định vận hành.
+**Takeaway:** Micrometer Timers measure **operation duration and execution count**. For Spring AMQP, distinguish the `RabbitTemplate` Timer from publisher confirm latency, and the `@RabbitListener` Timer from queue wait time and end-to-end latency. Combine application metrics, broker metrics, tracing, and idempotency; keep tag cardinality low, enable histograms selectively, and validate behavior with real traffic before making operational decisions from metrics.

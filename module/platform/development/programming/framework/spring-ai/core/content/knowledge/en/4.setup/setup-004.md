@@ -1,24 +1,24 @@
-# Cấu trúc dự án tối thiểu cho ứng dụng Spring AI
+# Minimal Project Structure for a Spring AI Application
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Tổ chức một dự án Spring Boot nhỏ có tích hợp Spring AI theo các lớp API, service và cấu hình.
-- Chọn dependency Spring AI tương ứng với provider và quản lý phiên bản bằng BOM.
-- Cấu hình API key và model bên ngoài source code.
-- Tạo `ChatClient`, gọi mô hình từ service và công bố một endpoint đơn giản.
-- Chạy thử ứng dụng, kiểm thử phần nghiệp vụ và nhận biết những phần cần bổ sung trước khi triển khai.
+- Organize a small Spring Boot project with Spring AI integration across API, service, and configuration layers.
+- Choose the Spring AI dependency matching a provider and manage versions with a BOM.
+- Configure the API key and model outside the source code.
+- Create a `ChatClient`, invoke the model from a service, and expose a simple endpoint.
+- Run the application, test the business logic, and identify what needs to be added before deployment.
 
-## Phạm vi của ứng dụng mẫu
+## Scope of the Sample Application
 
-Ứng dụng trong bài là một Spring Boot REST API nhỏ nhận câu hỏi từ client, gửi câu hỏi đến chat model qua Spring AI và trả về câu trả lời. Ví dụ dùng một provider OpenAI để minh họa dependency và cấu hình; có thể thay bằng provider khác nếu starter, model và phiên bản Spring AI tương ứng hỗ trợ.
+The application in this lesson is a small Spring Boot REST API that receives a question from a client, sends the question to a chat model via Spring AI, and returns the answer. The example uses OpenAI as the provider to illustrate dependencies and configuration; it can be replaced with another provider if supported by the corresponding starter, model, and Spring AI version.
 
-Spring AI cung cấp các API nền tảng như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`. Trong cấu trúc tối thiểu này, service dùng `ChatClient` để giữ phần gọi mô hình tập trung. Khi cần kiểm soát trực tiếp prompt hoặc metadata phản hồi, service có thể sử dụng `ChatModel` và các kiểu dữ liệu liên quan.
+Spring AI provides foundational APIs such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`. In this minimal structure, the service uses `ChatClient` to keep model invocation centralized. When direct control over the prompt or response metadata is needed, the service can use `ChatModel` and its related types.
 
-Ứng dụng mẫu không tự lưu lịch sử hội thoại, không truy xuất tài liệu nội bộ và không thực thi tool. Mỗi request chỉ gửi câu hỏi hiện tại. Những khả năng đó cần thêm thành phần lưu trữ, retrieval hoặc callback và quy tắc nghiệp vụ tương ứng.
+The sample application does not persist conversation history, retrieve internal documents, or execute tools. Each request sends only the current question. Those capabilities require adding storage, retrieval, or callbacks and corresponding business rules.
 
-## Cấu trúc thư mục đề xuất
+## Recommended Directory Structure
 
 ```text
 spring-ai-demo/
@@ -51,22 +51,22 @@ spring-ai-demo/
                     └── AiChatServiceTest.java
 ```
 
-Ý nghĩa của các phần:
+Role of each component:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `SpringAiApplication` | Điểm khởi động Spring Boot và component scan. |
-| `config/AiConfiguration` | Tạo bean `ChatClient` từ builder được Spring AI tự cấu hình. |
-| `api/` | Nhận HTTP request, kiểm tra dữ liệu và định dạng response. |
-| `service/` | Chứa nghiệp vụ gọi mô hình và xử lý kết quả AI. |
-| `application.yml` | Cấu hình ứng dụng và tham chiếu thông tin xác thực từ môi trường. |
-| `test/` | Kiểm thử API và nghiệp vụ mà không phụ thuộc vào lời gọi provider thật trong mọi lần chạy. |
+| `SpringAiApplication` | Spring Boot entry point and component scan. |
+| `config/AiConfiguration` | Creates the `ChatClient` bean from the builder auto-configured by Spring AI. |
+| `api/` | Receives HTTP requests, validates input, and formats responses. |
+| `service/` | Contains business logic for calling the model and handling AI results. |
+| `application.yml` | Configures the application and references credentials from the environment. |
+| `test/` | Tests the API and business logic without depending on live provider calls on every run. |
 
-Với dự án nhỏ, có thể bắt đầu bằng các package trên. Khi ứng dụng lớn hơn, hãy tách thêm `domain`, `repository`, `client`, `exception` hoặc `observability` khi có trách nhiệm cụ thể cần quản lý.
+For a small project, you can start with the packages above. As the application grows, split out `domain`, `repository`, `client`, `exception`, or `observability` when specific responsibilities need management.
 
-## Khởi tạo dự án và dependency
+## Initialize the Project and Dependencies
 
-Có thể tạo dự án từ Spring Initializr với Java, Maven, Spring Boot và Spring Web. Sau đó thêm starter Spring AI cho provider cần dùng. Ví dụ Maven dưới đây dùng BOM của Spring AI và starter OpenAI.
+You can generate the project from Spring Initializr with Java, Maven, Spring Boot, and Spring Web. Then add the Spring AI starter for the provider you need. The Maven example below uses the Spring AI BOM and the OpenAI starter.
 
 ```xml
 <modelVersion>4.0.0</modelVersion>
@@ -129,15 +129,15 @@ Có thể tạo dự án từ Spring Initializr với Java, Maven, Spring Boot v
 </build>
 ```
 
-`3.x.y` và `1.x.y` là chỗ giữ chỗ cho phiên bản cụ thể, không phải số phiên bản có thể dùng trực tiếp. Chọn một bản Spring Boot và Spring AI tương thích theo bảng tương thích và tài liệu của release đang triển khai. Không trộn các phiên bản Spring AI khác nhau trong cùng ứng dụng; để BOM quản lý phiên bản các module Spring AI.
+`3.x.y` and `1.x.y` are placeholders for concrete versions, not literal version numbers you can use directly. Choose a compatible Spring Boot and Spring AI version according to the compatibility table and documentation of the release being deployed. Do not mix different Spring AI versions within the same application; let the BOM manage Spring AI module versions.
 
-Tên starter có thể khác giữa các thế hệ Spring AI. Với release dùng starter theo tên `spring-ai-starter-model-*`, hãy dùng đúng artifact được công bố cho provider đã chọn. Nếu dự án đang ở một release cũ hơn, tra tài liệu migration thay vì tự đổi tên dependency theo ví dụ của release mới.
+Starter names may differ across Spring AI generations. For releases using the `spring-ai-starter-model-*` naming convention, use the exact artifact published for your chosen provider. If the project is on an older release, consult the migration guide instead of renaming dependencies blindly based on examples from a newer release.
 
-Nếu dùng Gradle, nguyên tắc vẫn giống nhau: import Spring AI BOM bằng dependency platform và thêm starter tương ứng vào `implementation`. Không cần khai báo riêng phiên bản cho từng module Spring AI khi BOM đã quản lý chúng.
+If using Gradle, the principle remains the same: import the Spring AI BOM via a platform dependency and add the corresponding starter to `implementation`. You do not need to declare individual versions for each Spring AI module when the BOM manages them.
 
-## Cấu hình provider và thông tin xác thực
+## Configure the Provider and Credentials
 
-Trong `src/main/resources/application.yml`, khai báo tên ứng dụng và các thuộc tính provider. Ví dụ:
+In `src/main/resources/application.yml`, declare the application name and provider properties. Example:
 
 ```yaml
 spring:
@@ -155,27 +155,27 @@ server:
   port: 8080
 ```
 
-`OPENAI_API_KEY` và `OPENAI_CHAT_MODEL` được cung cấp từ môi trường chạy. Không ghi API key thật vào `application.yml`, source code, file mẫu được commit hoặc log. Tên property và cấu trúc options phụ thuộc starter/provider cùng phiên bản Spring AI; cần đối chiếu tài liệu của đúng release.
+`OPENAI_API_KEY` and `OPENAI_CHAT_MODEL` are supplied by the runtime environment. Never write real API keys into `application.yml`, source code, committed sample files, or logs. Property names and options structure depend on the starter/provider and Spring AI version; verify against the documentation for the exact release.
 
-Trên PowerShell, có thể đặt biến cho phiên làm việc hiện tại:
+On PowerShell, you can set variables for the current session:
 
 ```powershell
-$env:OPENAI_API_KEY = "<api-key-cua-ban>"
-$env:OPENAI_CHAT_MODEL = "<model-id-duoc-provider-ho-tro>"
+$env:OPENAI_API_KEY = "<your-api-key>"
+$env:OPENAI_CHAT_MODEL = "<provider-supported-model-id>"
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
-export OPENAI_API_KEY="<api-key-cua-ban>"
-export OPENAI_CHAT_MODEL="<model-id-duoc-provider-ho-tro>"
+export OPENAI_API_KEY="<your-api-key>"
+export OPENAI_CHAT_MODEL="<provider-supported-model-id>"
 ```
 
-Thay các giá trị giữ chỗ bằng thông tin do provider cấp. Không đưa các lệnh chứa key thật vào tài liệu nhóm hoặc lịch sử commit. Trong môi trường triển khai, ưu tiên secret manager hoặc cơ chế quản lý secret của nền tảng.
+Replace the placeholders with credentials issued by the provider. Do not include commands containing real keys in team documentation or commit history. In deployment environments, prefer a secret manager or the platform's secret management mechanism.
 
-Nếu đổi provider, cần thay starter, namespace cấu hình và các thuộc tính model tương ứng. Phần nghiệp vụ có thể tiếp tục dùng `ChatClient` nếu provider có adapter tương thích và tính năng cần dùng được hỗ trợ.
+If switching providers, update the starter, configuration namespace, and corresponding model properties. The business logic can continue using `ChatClient` if the provider has a compatible adapter and the required features are supported.
 
-## Tạo lớp khởi động Spring Boot
+## Create the Spring Boot Entry Point Class
 
 File `SpringAiApplication.java`:
 
@@ -194,11 +194,11 @@ public class SpringAiApplication {
 }
 ```
 
-Đặt các package còn lại bên dưới `com.example.springai` để component scan mặc định tìm thấy controller, service và configuration. Nếu chọn package gốc khác, hãy bảo đảm phạm vi scan bao phủ các thành phần đó.
+Place the remaining packages underneath `com.example.springai` so default component scanning finds the controller, service, and configuration. If you choose a different root package, ensure the scan scope covers those components.
 
-## Khai báo `ChatClient`
+## Declare `ChatClient`
 
-Khi starter model được cấu hình đúng, Spring AI Boot auto-configuration tạo các bean kết nối provider, trong đó có `ChatModel` và builder dành cho `ChatClient` theo phiên bản tương ứng. Ta có thể tạo một bean `ChatClient` dùng chung.
+When the model starter is properly configured, Spring AI Boot auto-configuration creates the provider connection beans, including `ChatModel` and the builder for `ChatClient` according to the corresponding version. You can expose a shared `ChatClient` bean.
 
 File `config/AiConfiguration.java`:
 
@@ -215,17 +215,17 @@ public class AiConfiguration {
     @Bean
     ChatClient chatClient(ChatClient.Builder builder) {
         return builder
-            .defaultSystem("Bạn là trợ lý kỹ thuật. Trả lời rõ ràng bằng tiếng Việt.")
+            .defaultSystem("You are a technical assistant. Answer clearly in English.")
             .build();
     }
 }
 ```
 
-`ChatClient.Builder` được cung cấp bởi cấu hình tự động khi điều kiện của starter được đáp ứng. `defaultSystem` đặt chỉ dẫn mặc định cho các request dùng client này. Không đặt bí mật, dữ liệu riêng của người dùng hoặc quy tắc phân quyền trong system message; quyền truy cập phải được kiểm tra ở server.
+`ChatClient.Builder` is provided by auto-configuration when the starter's conditions are met. `defaultSystem` sets the default instruction for requests using this client. Do not place secrets, private user data, or authorization rules inside the system message; access control must be enforced on the server.
 
-Nếu ứng dụng có nhiều provider hoặc nhiều model với mục đích khác nhau, hãy tạo bean riêng có tên rõ ràng và dùng `@Qualifier` tại nơi inject. Điều này giúp tránh việc chọn nhầm model khi context Spring có nhiều bean tương thích.
+If the application has multiple providers or multiple models for different purposes, create clearly named beans and use `@Qualifier` at injection points. This prevents selecting the wrong model when the Spring context contains multiple compatible beans.
 
-## Tạo service gọi mô hình
+## Create the Service Calling the Model
 
 File `service/AiChatService.java`:
 
@@ -253,11 +253,11 @@ public class AiChatService {
 }
 ```
 
-Service nhận chuỗi đã được kiểm tra từ tầng API, tạo prompt và gọi mô hình đồng bộ. `call()` thực hiện request; `content()` lấy nội dung văn bản. Khi cần dùng metadata, token usage hoặc thông tin phản hồi khác, hãy xử lý response đầy đủ theo API của phiên bản Spring AI đang dùng.
+The service receives the validated string from the API layer, constructs the prompt, and calls the model synchronously. `call()` executes the request; `content()` retrieves the text content. When you need metadata, token usage, or other response details, inspect the full response using the API of your Spring AI version.
 
-Giữ lời gọi mô hình trong service giúp controller không phụ thuộc vào provider. Đây cũng là nơi phù hợp để bổ sung prompt template, giới hạn ngữ cảnh, timeout, metric, xử lý lỗi và validation kết quả.
+Keeping model calls inside the service decouples the controller from the provider. It is also the right place to add prompt templates, context limits, timeouts, metrics, error handling, and output validation.
 
-## Tạo DTO và REST controller
+## Create DTOs and the REST Controller
 
 File `api/AskRequest.java`:
 
@@ -312,9 +312,9 @@ public class AiChatController {
 }
 ```
 
-Controller chỉ đảm nhiệm HTTP và validation cơ bản. Service đảm nhiệm lời gọi AI. DTO tạo hợp đồng request/response ổn định cho client, tránh để API phụ thuộc trực tiếp vào các kiểu nội bộ của Spring AI.
+The controller handles only HTTP concerns and basic validation. The service handles the AI call. DTOs establish a stable request/response contract for clients, avoiding direct coupling of the API to Spring AI's internal types.
 
-## Luồng xử lý tổng thể
+## Overall Processing Flow
 
 ```mermaid
 sequenceDiagram
@@ -327,114 +327,114 @@ sequenceDiagram
     C->>R: POST /api/ai/chat
     R->>R: Validate AskRequest
     R->>S: ask(question)
-    S->>A: Tạo prompt và gọi call()
-    A->>P: Gửi request
-    P->>M: Chuyển yêu cầu đến model
-    M-->>P: Nội dung được sinh
+    S->>A: Build prompt and invoke call()
+    A->>P: Send request
+    P->>M: Forward request to model
+    M-->>P: Generated content
     P-->>A: Chat response
     A-->>S: content()
     S-->>R: answer
     R-->>C: AskResponse JSON
 ```
 
-Nếu dữ liệu đầu vào không hợp lệ, validation có thể từ chối request trước khi gọi provider. Nếu provider lỗi hoặc hết quota, service cần chuyển lỗi thành phản hồi API phù hợp. Không nên trả thông tin xác thực, request header hoặc thông báo nội bộ của provider về client.
+If input data is invalid, validation rejects the request before calling the provider. If the provider fails or runs out of quota, the service should translate the failure into an appropriate API response. Do not return credentials, request headers, or internal provider messages to the client.
 
-## Chạy ứng dụng
+## Run the Application
 
-Sau khi tạo Maven wrapper và cấu hình biến môi trường, chạy ứng dụng từ thư mục dự án:
+After setting up the Maven wrapper and configuring environment variables, run the application from the project directory:
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-Nếu máy đã cài Maven và dự án không có wrapper, có thể dùng `mvn spring-boot:run`. Khi khởi động, kiểm tra log để xác nhận Spring Boot đã tạo được bean model/client và ứng dụng đang lắng nghe trên cổng đã cấu hình. Lỗi thiếu API key, model ID không hợp lệ hoặc dependency không tương thích thường xuất hiện trong giai đoạn cấu hình hoặc khi gửi request đầu tiên.
+If Maven is installed locally and the project lacks a wrapper, you can use `mvn spring-boot:run`. During startup, check the logs to confirm Spring Boot created the model/client beans and the application is listening on the configured port. Missing API keys, invalid model IDs, or incompatible dependencies typically surface during configuration or on the first request.
 
-Gửi thử request:
+Send a test request:
 
 ```bash
 curl -X POST http://localhost:8080/api/ai/chat \
   -H "Content-Type: application/json" \
-  -d '{"question":"Spring AI ChatClient dùng để làm gì?"}'
+  -d '{"question":"What is Spring AI ChatClient used for?"}'
 ```
 
-Response thành công có dạng:
+A successful response looks like:
 
 ```json
 {
-  "answer": "ChatClient cung cấp API thuận tiện để xây dựng và gửi yêu cầu đến mô hình hội thoại..."
+  "answer": "ChatClient provides a convenient API for building and sending requests to conversational models..."
 }
 ```
 
-Nội dung `answer` là kết quả do model sinh ra nên có thể thay đổi giữa các lần gọi. Không dùng nguyên văn ví dụ response làm kết quả cố định trong test.
+The `answer` content is generated by the model and may vary across calls. Do not use the literal example response as a fixed assertion in tests.
 
-## Kiểm thử dự án
+## Testing the Project
 
-Giữ unit test độc lập với dịch vụ AI để chạy nhanh và ổn định:
+Keep unit tests independent of the AI service so they run fast and reliably:
 
-- **Controller test:** mock `AiChatService`, gửi request hợp lệ và xác minh status, JSON response; gửi chuỗi rỗng hoặc quá dài để xác minh validation.
-- **Service test:** mock abstraction được service sử dụng hoặc tách một interface nội bộ để kiểm tra prompt, kết quả và cách xử lý lỗi mà không gọi mạng.
-- **Context test:** xác minh các bean Spring được tạo khi cấu hình provider hợp lệ. Dùng cấu hình kiểm thử phù hợp để không yêu cầu API key thật trong unit test.
-- **Integration test:** gọi provider thật trong một profile hoặc pipeline riêng, dùng secret được cấp an toàn, quota giới hạn và dữ liệu không nhạy cảm.
-- **Evaluation test:** đánh giá chất lượng câu trả lời bằng bộ prompt và tiêu chí rõ ràng; kiểm tra thuộc tính đầu ra thay vì so sánh chuỗi tuyệt đối.
+- **Controller test:** mock `AiChatService`, send valid requests, and assert HTTP status and JSON response; send empty or oversized strings to verify validation.
+- **Service test:** mock the abstraction used by the service or extract an internal interface to verify prompt construction, outputs, and error handling without making network calls.
+- **Context test:** verify Spring beans are created when a valid provider configuration is supplied. Use an appropriate test configuration so unit tests do not require a real API key.
+- **Integration test:** call the real provider in a dedicated profile or pipeline using securely provisioned secrets, limited quota, and non-sensitive data.
+- **Evaluation test:** assess answer quality using a test prompt suite and clear criteria; assert output properties rather than exact string equality.
 
-Một cấu trúc test có thể tổ chức theo package `api` và `service` như cây thư mục ở đầu bài. Nếu dùng `@WebMvcTest`, cung cấp mock cho service để controller test không khởi tạo kết nối model. API mock bean có thể khác theo phiên bản Spring Boot; dùng annotation được khuyến nghị trong release của dự án.
+Tests can be organized under `api` and `service` packages as shown in the directory tree at the beginning of this lesson. When using `@WebMvcTest`, provide a mock for the service so the controller test does not initialize model connections. The mock bean annotation may differ by Spring Boot version; use the annotation recommended by your project's release.
 
-## Xử lý lỗi, bảo mật và cấu hình môi trường
+## Error Handling, Security, and Environment Configuration
 
-Ví dụ ban đầu cố ý giữ luồng gọi đơn giản. Trước khi dùng trong ứng dụng thật, cần bổ sung các điểm sau:
+The initial example intentionally keeps the call flow simple. Before using it in a real application, add the following:
 
-**Xử lý lỗi provider:** phân biệt lỗi xác thực, rate limit, timeout, lỗi mạng và lỗi chuyển đổi response. Chỉ retry lỗi tạm thời với số lần giới hạn và backoff; không retry lỗi xác thực hoặc dữ liệu sai. Trả HTTP status và thông báo phù hợp, không để lộ chi tiết nội bộ.
+**Provider error handling:** distinguish authentication errors, rate limits, timeouts, network errors, and response conversion errors. Only retry transient errors with a capped retry count and backoff; never retry authentication failures or malformed inputs. Return appropriate HTTP statuses and messages without exposing internal details.
 
-**Giới hạn đầu vào và tài nguyên:** giới hạn kích thước câu hỏi, số request đồng thời, thời gian chờ và token đầu ra theo nhu cầu. Có thể áp dụng quota theo người dùng hoặc tenant để kiểm soát chi phí.
+**Input and resource limits:** cap question size, concurrent requests, timeouts, and output tokens according to requirements. You can apply per-user or per-tenant quotas to control costs.
 
-**Bảo vệ dữ liệu:** chỉ gửi dữ liệu cần thiết đến provider; loại bỏ hoặc che thông tin nhạy cảm nếu không cần thiết. Xác minh chính sách lưu trữ và xử lý dữ liệu của provider trước khi chọn dịch vụ.
+**Data protection:** send only necessary data to the provider; strip or mask sensitive information when unnecessary. Verify the provider's data retention and processing policies before selecting a service.
 
-**Bảo vệ đầu ra:** xem nội dung model sinh ra là dữ liệu không đáng tin cậy. Escape khi hiển thị, validate khi chuyển thành đối tượng Java và không đưa trực tiếp kết quả vào SQL, shell hoặc thao tác nghiệp vụ.
+**Output protection:** treat model-generated content as untrusted data. Escape it when rendering, validate it when converting to Java objects, and never pass raw output directly into SQL, shell commands, or business actions.
 
-**Quan sát:** ghi nhận request ID, provider, model, thời gian xử lý, usage và loại lỗi nếu có. Tránh ghi API key, toàn bộ prompt hoặc dữ liệu cá nhân vào log. Metric và tracing nên được bổ sung theo khả năng của phiên bản Spring AI và nền tảng quan sát đang dùng.
+**Observability:** log request ID, provider, model, latency, usage, and error type if applicable. Avoid logging API keys, full prompts, or personal data. Add metrics and tracing according to the capabilities of your Spring AI version and observability stack.
 
-**Cấu hình theo môi trường:** dùng profile hoặc biến môi trường cho model, endpoint, timeout và giới hạn phù hợp từng môi trường. Không dùng chung API key phát triển cho production; quản lý secret bằng công cụ của nền tảng triển khai.
+**Environment-specific configuration:** use profiles or environment variables for models, endpoints, timeouts, and limits tailored to each environment. Never share development API keys with production; manage secrets with your deployment platform's tooling.
 
-## Mở rộng cấu trúc khi tính năng tăng lên
+## Expanding the Structure as Features Grow
 
-Khi ứng dụng phát triển, có thể mở rộng theo nhu cầu:
+As the application grows, expand according to need:
 
-| Nhu cầu | Thành phần nên bổ sung |
+| Need | Components to add |
 |---|---|
-| Nhiều prompt hoặc use case | Package `prompt` hoặc các service chuyên biệt cho từng tác vụ. |
-| Nhiều provider/model | Cấu hình bean riêng, `@Qualifier` và chính sách lựa chọn/fallback. |
-| Hội thoại nhiều lượt | `conversation` service và kho lưu lịch sử, có phân tách người dùng/tenant. |
-| Structured output | DTO/record riêng, converter và validation nghiệp vụ. |
-| Tool calling | Package `tools` hoặc application service chứa callback có kiểm tra quyền. |
-| RAG | Thành phần ingestion, embedding, vector store, retrieval và kiểm tra quyền tài liệu. |
-| Streaming | Endpoint streaming phù hợp và cơ chế hủy luồng khi client ngắt kết nối. |
-| Theo dõi vận hành | Metric, tracing, log có kiểm soát và cảnh báo quota/độ trễ. |
+| Multiple prompts or use cases | A `prompt` package or dedicated services per task. |
+| Multiple providers/models | Separate bean configurations, `@Qualifier`, and selection/fallback policies. |
+| Multi-turn conversations | A `conversation` service and history store with user/tenant isolation. |
+| Structured output | Dedicated DTOs/records, converters, and business validation. |
+| Tool calling | A `tools` package or application service containing callbacks with permission checks. |
+| RAG | Ingestion, embedding, vector store, retrieval, and document permission filtering components. |
+| Streaming | Appropriate streaming endpoints and stream cancellation when the client disconnects. |
+| Operational monitoring | Metrics, tracing, controlled logging, and quota/latency alerts. |
 
-Không cần tạo tất cả package ngay từ đầu. Chỉ thêm thành phần khi có use case cụ thể và xác định được trách nhiệm của nó. Với mọi phần mở rộng, giữ nguyên nguyên tắc: controller xử lý giao tiếp, service điều phối nghiệp vụ và Spring AI làm cầu nối đến model.
+There is no need to create all packages upfront. Add components only when there is a concrete use case and a well-defined responsibility. For every extension, preserve the core principle: the controller handles communication, the service orchestrates business logic, and Spring AI bridges to the model.
 
-## Checklist hoàn thành ứng dụng tối thiểu
+## Minimal Application Completion Checklist
 
-- [ ] Chọn phiên bản Spring Boot và Spring AI tương thích.
-- [ ] Thêm BOM và starter cho đúng provider.
-- [ ] Cấu hình API key và model qua môi trường hoặc secret manager.
-- [ ] Xác nhận Spring AI auto-configuration tạo được `ChatModel` và `ChatClient.Builder`.
-- [ ] Tạo bean `ChatClient` và inject vào service.
-- [ ] Tạo DTO có validation và REST endpoint.
-- [ ] Gửi request thử và nhận được response từ provider.
-- [ ] Có unit test không gọi provider thật và integration test riêng khi cần.
-- [ ] Giới hạn dữ liệu đầu vào, timeout, usage và log nhạy cảm trước khi triển khai.
+- [ ] Selected compatible Spring Boot and Spring AI versions.
+- [ ] Added the BOM and starter for the right provider.
+- [ ] Configured the API key and model via environment variables or a secret manager.
+- [ ] Confirmed Spring AI auto-configuration creates `ChatModel` and `ChatClient.Builder`.
+- [ ] Created a `ChatClient` bean and injected it into the service.
+- [ ] Created validated DTOs and a REST endpoint.
+- [ ] Sent a test request and received a response from the provider.
+- [ ] Included unit tests that do not call the live provider and separate integration tests when needed.
+- [ ] Enforced input limits, timeouts, usage caps, and sensitive log protection before deployment.
 
-## Ghi nhớ
+## Takeaways
 
-- Dự án tối thiểu có thể bắt đầu với một provider starter, `ChatClient`, một service và một REST controller.
-- BOM giữ các module Spring AI tương thích về phiên bản; starter cung cấp auto-configuration cho provider đã chọn.
-- API key và model ID phải được cấu hình bên ngoài source code.
-- Controller nhận và kiểm tra request; service gọi `ChatClient`; provider thực hiện suy luận và trả kết quả.
-- Ứng dụng mẫu chưa có memory, RAG hay tool execution; hãy bổ sung lưu trữ, retrieval và kiểm tra quyền khi use case yêu cầu.
-- Trước khi triển khai, cần hoàn thiện kiểm thử, xử lý lỗi, giới hạn tài nguyên, bảo mật dữ liệu và quan sát vận hành.
+- A minimal project can start with one provider starter, `ChatClient`, one service, and one REST controller.
+- The BOM keeps Spring AI modules version-aligned; the starter provides auto-configuration for the chosen provider.
+- API keys and model IDs must be configured outside source code.
+- The controller receives and validates requests; the service calls `ChatClient`; the provider performs inference and returns the result.
+- The sample application does not yet include memory, RAG, or tool execution; add persistence, retrieval, and permission checks when required by the use case.
+- Before deployment, complete testing, error handling, resource limits, data security, and operational observability.

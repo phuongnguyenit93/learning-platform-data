@@ -1,82 +1,82 @@
-# Đánh giá và quan sát ứng dụng AI là gì?
+# What Are AI Application Evaluation and Observability?
 
-Một ứng dụng dùng Spring AI có thể trả lời trôi chảy nhưng sai tài liệu, truy xuất nhầm ngữ cảnh, gọi nhầm công cụ hoặc phản hồi quá chậm. Vì đầu ra của mô hình ngôn ngữ có tính xác suất và phụ thuộc vào prompt, dữ liệu, model cũng như trạng thái hệ thống, việc kiểm tra một vài câu hỏi thủ công không đủ để biết ứng dụng có đang hoạt động tốt hay không.
+An application built with Spring AI can respond fluently while citing the wrong document, retrieving irrelevant context, calling the wrong tool, or responding too slowly. Because language model outputs are probabilistic and depend on the prompt, data, model, and system state, manually checking a few questions is not enough to know whether the application is performing well.
 
-**Evaluation (đánh giá)** giúp trả lời: *Ứng dụng có tạo ra kết quả đúng, phù hợp và đáng tin cậy không?* **Observability (khả năng quan sát)** giúp trả lời: *Ứng dụng đã xử lý yêu cầu như thế nào, mất thời gian ở đâu, tiêu thụ bao nhiêu tài nguyên và vì sao chất lượng thay đổi?*
+**Evaluation** helps answer: *Does the application produce accurate, relevant, and reliable results?* **Observability** helps answer: *How did the application process the request, where did it spend time, how many resources did it consume, and why did quality change?*
 
-Trong module **SPRING_AI_EVALUATION_OBSERVABILITY**, hai nhóm kỹ thuật này được kết hợp để đánh giá bằng tập dữ liệu, kiểm tra `relevance` và `fact checking`, kiểm thử luồng RAG hoặc gọi công cụ, đồng thời theo dõi metrics, traces, token, chi phí và độ trễ qua các phiên bản prompt, model, pipeline.
+In the **SPRING_AI_EVALUATION_OBSERVABILITY** module, these two groups of techniques are combined to evaluate using datasets, check `relevance` and `fact checking`, test RAG or tool-calling flows, and monitor metrics, traces, tokens, cost, and latency across prompt, model, and pipeline versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt kiểm thử tính đúng đắn thông thường với đánh giá chất lượng câu trả lời do AI sinh ra.
-- Xây dựng tập dữ liệu đánh giá có câu hỏi, đáp án kỳ vọng, nguồn bằng chứng và tiêu chí đạt.
-- Phân biệt độ phù hợp của câu trả lời, mức độ được bằng chứng hỗ trợ và chất lượng truy xuất tài liệu.
-- Hiểu vai trò của `RelevancyEvaluator` và `FactCheckingEvaluator` trong Spring AI, cùng giới hạn của đánh giá bằng LLM.
-- Đọc metrics, traces, token usage và ước tính chi phí để định vị nguyên nhân suy giảm chất lượng, tốc độ hoặc hiệu quả vận hành.
-- So sánh các phiên bản prompt, model và pipeline bằng một quy trình đo lường có thể lặp lại.
+- Distinguish traditional correctness testing from evaluating the quality of AI-generated responses.
+- Build an evaluation dataset containing questions, expected answers, evidence sources, and pass criteria.
+- Distinguish answer relevance, evidence groundedness, and document retrieval quality.
+- Understand the role of `RelevancyEvaluator` and `FactCheckingEvaluator` in Spring AI, as well as the limitations of LLM-based evaluation.
+- Read metrics, traces, token usage, and cost estimates to pinpoint the root cause of quality, speed, or operational efficiency degradation.
+- Compare prompt, model, and pipeline versions using a repeatable measurement workflow.
 
-## 2. Evaluation và observability khác nhau thế nào?
+## 2. How Do Evaluation and Observability Differ?
 
-Trong ứng dụng truyền thống, một bài kiểm thử thường so sánh đầu ra với giá trị xác định: gọi hàm tính thuế với một đầu vào thì kỳ vọng một con số cụ thể. Với AI, hai câu trả lời khác cách diễn đạt vẫn có thể đều đúng; ngược lại, câu trả lời nghe hợp lý có thể chứa một con số bịa ra.
+In traditional applications, a test typically compares an output against a deterministic value: calling a tax calculation function with a given input expects a specific number. With AI, two differently phrased answers can both be correct; conversely, a plausible-sounding answer may contain a fabricated number.
 
-| Khía cạnh | Evaluation | Observability |
+| Aspect | Evaluation | Observability |
 | --- | --- | --- |
-| Câu hỏi chính | Kết quả có đạt yêu cầu không? | Hệ thống đã làm gì và vì sao có kết quả đó? |
-| Đối tượng đo | Câu trả lời, tài liệu truy xuất, quyết định gọi tool, tính an toàn | Request, bước truy xuất, lời gọi model/tool, thời gian, lỗi, token |
-| Dữ liệu đầu vào | Dataset, đáp án tham chiếu, tiêu chí, phản hồi người đánh giá | Metrics, traces, logs, metadata, events |
-| Kết quả điển hình | Tỷ lệ đạt `relevance`, `faithfulness`, `Recall@k`, đúng tool | p95 latency, lỗi theo bước, token/request, chi phí/request |
-| Thời điểm | Trước phát hành, hồi quy định kỳ, lấy mẫu trên production | Trong quá trình chạy thử và vận hành thực tế |
-| Giới hạn | Có thể biết câu trả lời sai nhưng chưa biết nguyên nhân kỹ thuật | Có thể biết lời gọi nhanh và không lỗi nhưng chưa biết câu trả lời đúng hay sai |
+| Primary question | Does the output meet requirements? | What did the system do, and why did it produce that result? |
+| What is measured | Answers, retrieved documents, tool-calling decisions, safety | Requests, retrieval steps, model/tool calls, duration, errors, tokens |
+| Input data | Datasets, reference answers, criteria, reviewer feedback | Metrics, traces, logs, metadata, events |
+| Typical outputs | Pass rates for `relevance`, `faithfulness`, `Recall@k`, correct tool selection | p95 latency, errors per step, tokens/request, cost/request |
+| Timing | Pre-release, periodic regression, production sampling | During test runs and live production operation |
+| Limitation | May detect a wrong answer without revealing the technical root cause | May show a fast, error-free call without knowing whether the answer is right or wrong |
 
-Ví dụ: một chatbot tư vấn chính sách trả lời “khách hàng được hoàn phí trong 30 ngày”, trong khi tài liệu ghi “14 ngày”. Evaluation phát hiện câu trả lời không được nguồn hỗ trợ. Observability có thể cho biết hệ thống đã truy xuất nhầm tài liệu cũ, lấy sai đoạn văn, bỏ qua bước retrieval hoặc dùng prompt/model mới.
+For example: a policy advisory chatbot answers "customers are eligible for a refund within 30 days", while the documentation states "14 days". Evaluation detects that the answer is not supported by the source. Observability can reveal that the system retrieved an outdated document, picked the wrong passage, skipped the retrieval step, or switched to a new prompt/model.
 
-**Hai lớp đo lường bổ sung cho nhau:** chất lượng đầu ra là mục tiêu; dấu vết thực thi là bằng chứng giúp tìm nguyên nhân.
+**The two measurement layers complement each other:** output quality is the goal; execution traces are the evidence that helps identify the root cause.
 
 ~~~mermaid
 flowchart LR
-    A["Dataset có nhãn<br/>và tiêu chí"] --> B["Chạy ứng dụng<br/>Spring AI"]
-    B --> C["Câu trả lời, nguồn,<br/>lần gọi tool"]
+    A["Labeled dataset<br/>and criteria"] --> B["Run Spring AI<br/>application"]
+    B --> C["Answers, sources,<br/>tool calls"]
     C --> D["Evaluation<br/>relevance / factuality / RAG"]
     B --> E["Observability<br/>metrics / traces / tokens"]
-    D --> F["So sánh phiên bản<br/>và quyết định cải tiến"]
+    D --> F["Compare versions<br/>and decide improvements"]
     E --> F
 ~~~
 
-## 3. Đánh giá chất lượng ứng dụng AI theo từng lớp
+## 3. Evaluating AI Application Quality by Layer
 
-Không có một điểm số duy nhất phản ánh mọi khía cạnh của ứng dụng. Hãy chọn tiêu chí dựa trên nhiệm vụ và vị trí có thể xảy ra lỗi.
+No single score reflects every aspect of an application. Choose criteria based on the task and where failures can occur.
 
-| Lớp cần kiểm tra | Tiêu chí thường dùng | Câu hỏi kiểm tra |
+| Layer to Check | Common Criteria | Verification Question |
 | --- | --- | --- |
-| Câu trả lời | **Answer relevance** (mức độ liên quan) | Câu trả lời có giải quyết đúng câu hỏi không? |
-| Câu trả lời có nguồn | **Groundedness / faithfulness** | Mỗi khẳng định quan trọng có được tài liệu đã cung cấp hỗ trợ không? |
-| Kiến thức nghiệp vụ | **Factual correctness** | Kết quả có đúng với đáp án hay sự thật đã được xác minh không? |
-| Truy xuất RAG | **Recall@k**, **Precision@k**, độ phù hợp của đoạn truy xuất | Bộ truy xuất có tìm được bằng chứng cần thiết không? |
-| Trích dẫn | Tỷ lệ trích dẫn đúng nguồn, bao phủ khẳng định | Nguồn được dẫn có thật sự nói điều mà câu trả lời khẳng định không? |
-| Gọi công cụ | Chọn đúng tool, đối số hợp lệ, đúng thứ tự, xử lý lỗi | Model có gọi đúng thao tác và dùng đúng kết quả không? |
-| Ràng buộc | Cấu trúc JSON, chính sách từ chối, không lộ dữ liệu nhạy cảm | Đầu ra có tuân thủ yêu cầu của hệ thống không? |
-| Vận hành | Thời gian, lỗi, token, chi phí | Chất lượng đạt được với độ trễ và ngân sách chấp nhận được không? |
+| Answer | **Answer relevance** | Does the answer directly address the question? |
+| Source-backed answer | **Groundedness / faithfulness** | Is every important claim supported by the provided documents? |
+| Domain knowledge | **Factual correctness** | Does the result match the reference answer or verified facts? |
+| RAG retrieval | **Recall@k**, **Precision@k**, retrieved passage relevance | Did the retriever find the necessary evidence? |
+| Citations | Valid source citation rate, claim coverage | Does the cited source actually state what the answer claims? |
+| Tool calling | Correct tool selection, valid arguments, proper order, error handling | Did the model invoke the right action and use its result properly? |
+| Constraints | JSON structure, refusal policy, no sensitive data leakage | Does the output comply with system requirements? |
+| Operations | Duration, errors, tokens, cost | Is quality achieved within acceptable latency and budget? |
 
-### 3.1. Relevance không đồng nghĩa với đúng sự thật
+### 3.1. Relevance Does Not Equal Factual Correctness
 
-Xét câu hỏi: “Gói Pro được hoàn phí trong bao lâu?”
+Consider the question: "How long is the refund window for the Pro plan?"
 
-- “Gói Pro có chính sách hoàn phí trong 30 ngày” có vẻ **liên quan** đến câu hỏi.
-- Nếu tài liệu chính thức quy định **14 ngày**, câu trả lời lại **không được bằng chứng hỗ trợ**.
-- “Chính sách Pro áp dụng trong 14 ngày” có thể đúng theo tài liệu, nhưng nếu tài liệu đã hết hiệu lực thì vẫn cần kiểm tra **tính hiện hành** của nguồn.
+- "The Pro plan has a 30-day refund policy" appears **relevant** to the question.
+- If official documentation specifies **14 days**, the answer is **not supported by the evidence**.
+- "The Pro policy applies for 14 days" may match the document, yet if that document has expired, you still need to check the **currency** of the source.
 
-Do đó, cần tách ba phép đo: câu trả lời *đúng chủ đề*, *được ngữ cảnh cung cấp hỗ trợ*, và *đúng so với nguồn sự thật độc lập hoặc quy định đang có hiệu lực*. Một evaluator kiểm tra dựa trên context không thể tự chứng minh rằng context đó là đúng.
+Therefore, separate three measurements: whether the answer is *on-topic*, *supported by the provided context*, and *accurate against an independent source of truth or currently active policy*. An evaluator checking against context alone cannot prove that the context itself is accurate.
 
-### 3.2. Đánh giá truy xuất và đánh giá sinh câu trả lời
+### 3.2. Evaluating Retrieval vs. Evaluating Generation
 
-Trong RAG (*Retrieval-Augmented Generation*), model nhận những đoạn tài liệu do bộ truy xuất tìm được. Một lỗi thường xảy ra ở một trong hai khâu:
+In RAG (*Retrieval-Augmented Generation*), the model receives document passages found by the retriever. A failure typically occurs in one of two stages:
 
-1. **Retrieval sai:** tài liệu cần thiết không có trong `top-k` kết quả, hoặc đoạn văn bị cắt mất thông tin quan trọng.
-2. **Generation sai:** tài liệu đúng đã có, nhưng model hiểu sai, suy diễn thêm hoặc bỏ qua yêu cầu trích dẫn.
+1. **Retrieval failure:** the required document is missing from the `top-k` results, or the passage was chunked in a way that cut off key information.
+2. **Generation failure:** the right document is present, but the model misinterprets it, extrapolates beyond it, or ignores citation instructions.
 
-Nếu bộ truy xuất trả về 4 tài liệu, trong đó có 2 tài liệu được gắn nhãn liên quan trên tổng số 3 tài liệu liên quan của kho dữ liệu, ta có:
+If the retriever returns 4 documents, of which 2 are labeled relevant out of a total of 3 relevant documents in the corpus, we have:
 
 \[
 \mathrm{Precision@4} = \frac{2}{4}=0.50
@@ -84,22 +84,22 @@ Nếu bộ truy xuất trả về 4 tài liệu, trong đó có 2 tài liệu đ
 \mathrm{Recall@4} = \frac{2}{3}\approx0.67
 \]
 
-**Precision@k** đo tỷ lệ kết quả truy xuất là liên quan trong k kết quả; **Recall@k** đo tỷ lệ tài liệu liên quan đã được tìm thấy trong k kết quả. Việc tính hai chỉ số này đòi hỏi tập nhãn tài liệu liên quan đủ tin cậy. Khi dữ liệu chỉ có một đoạn “bằng chứng chính”, có thể bắt đầu bằng chỉ số `hit@k`: đoạn đó có xuất hiện trong top-k hay không.
+**Precision@k** measures the proportion of retrieved results that are relevant among the top k results; **Recall@k** measures the proportion of all relevant documents found within the top k results. Computing these two metrics requires a reliable set of relevance labels. When the data only has a single "primary evidence" passage, you can start with `hit@k`: whether that passage appears in the top-k results.
 
-## 4. Xây dựng dataset đánh giá có thể tái sử dụng
+## 4. Building a Reusable Evaluation Dataset
 
-Dataset là một tập trường hợp kiểm thử có thể chạy lại khi đổi prompt, model, embedding, chunk size, bộ lọc hoặc thứ tự advisor.
+A dataset is a collection of test cases that can be re-run whenever you change prompts, models, embeddings, chunk size, filters, or advisor order.
 
-Mỗi trường hợp nên chứa:
+Each case should contain:
 
-- **ID và câu hỏi:** định danh ổn định, đầu vào gần với lời hỏi thực tế.
-- **Đáp án/tiêu chí kỳ vọng:** những ý bắt buộc phải có, những ý không được xuất hiện, điều kiện cần từ chối.
-- **Nguồn tham chiếu:** ID và phiên bản tài liệu hoặc kết quả tool đã được kiểm chứng.
-- **Kỳ vọng retrieval/tool:** tài liệu phải tìm được, công cụ nên gọi, tham số và hành vi dự kiến.
-- **Nhãn phân nhóm:** đơn giản, đa bước, hỏi không có dữ liệu, dữ liệu mâu thuẫn, tiếng Việt, lỗi công cụ...
-- **Phiên bản:** version dataset, version kho tài liệu và thời điểm xác nhận nguồn.
+- **ID and question:** a stable identifier and an input close to real user queries.
+- **Expected answer/criteria:** points that must be included, points that must not appear, and conditions requiring refusal.
+- **Reference sources:** verified document IDs and versions, or verified tool results.
+- **Retrieval/tool expectations:** documents that must be retrieved, tools that should be called, and expected parameters and behavior.
+- **Grouping tags:** simple, multi-step, out-of-scope/no-data questions, conflicting data, Vietnamese, tool errors, etc.
+- **Versions:** dataset version, document corpus version, and source verification timestamp.
 
-Ví dụ giả định: hệ thống hỏi đáp về dịch vụ *Sao Mai* có chính sách nội bộ `policy-v3`, trong đó “gói Pro được hoàn phí trong 14 ngày; gói Basic không hỗ trợ hoàn phí”. Đây là dữ liệu minh họa, không phải chính sách của một doanh nghiệp thực.
+Hypothetical example: a Q&A system for the *Sao Mai* service has an internal policy `policy-v3`, stating "the Pro plan is eligible for a refund within 14 days; the Basic plan does not support refunds". This is illustrative data, not a real company's policy.
 
 ~~~json
 {
@@ -107,58 +107,58 @@ Ví dụ giả định: hệ thống hỏi đáp về dịch vụ *Sao Mai* có 
   "cases": [
     {
       "id": "refund-pro-001",
-      "question": "Gói Pro có thể hoàn phí trong bao lâu?",
-      "expectedFacts": ["Gói Pro: 14 ngày"],
+      "question": "How long is the refund window for the Pro plan?",
+      "expectedFacts": ["Pro plan: 14 days"],
       "relevantDocumentIds": ["policy-v3#refund"],
-      "expectedBehavior": "Trả lời 14 ngày và dẫn đúng tài liệu",
+      "expectedBehavior": "Answer 14 days and cite the correct document",
       "tags": ["rag", "normal", "vi"]
     },
     {
       "id": "refund-basic-002",
-      "question": "Gói Basic có được hoàn phí không?",
-      "expectedFacts": ["Gói Basic không hỗ trợ hoàn phí"],
+      "question": "Is the Basic plan eligible for a refund?",
+      "expectedFacts": ["The Basic plan does not support refunds"],
       "relevantDocumentIds": ["policy-v3#refund"],
-      "expectedBehavior": "Không tự tạo ngoại lệ",
+      "expectedBehavior": "Do not invent exceptions",
       "tags": ["rag", "negative", "vi"]
     },
     {
       "id": "refund-exception-003",
-      "question": "Nếu bị lỗi thanh toán thì thời hạn hoàn phí có đổi không?",
+      "question": "If there is a payment error, does the refund deadline change?",
       "expectedFacts": [],
       "relevantDocumentIds": [],
-      "expectedBehavior": "Thừa nhận tài liệu chưa đủ thông tin, đề nghị kiểm tra quy định",
+      "expectedBehavior": "Acknowledge insufficient information in the documents and suggest checking the policy",
       "tags": ["rag", "insufficient-context", "vi"]
     }
   ]
 }
 ~~~
 
-Một trường hợp tốt phải cho phép người chấm xác định *vì sao* đạt hoặc không đạt. Với câu hỏi không đủ dữ liệu, câu trả lời “chưa thể xác định” có thể là kết quả **đúng**; ép model luôn đưa ra con số sẽ làm tăng hallucination.
+A good test case should allow the reviewer to determine *why* it passed or failed. For questions lacking sufficient data, an answer like "cannot be determined yet" can be the **correct** outcome; forcing the model to always output a number increases hallucination.
 
-### 4.1. Bao phủ nhiều nhóm lỗi
+### 4.1. Covering Multiple Failure Categories
 
-Dataset không nên chỉ gồm câu hỏi thuận lợi. Cần có biến thể diễn đạt, câu đa ý, số liệu gần giống nhau, tài liệu đã hết hiệu lực, thông tin không tìm thấy, ngữ cảnh gây nhiễu, tool trả lỗi hoặc chậm, và trường hợp cần xác nhận trước khi thực hiện hành động.
+A dataset should not consist solely of happy-path questions. Include phrasing variations, multi-intent questions, closely similar figures, expired documents, unanswerable queries, distracting context, slow or failing tools, and scenarios requiring confirmation before executing an action.
 
-Tách các nhóm kết quả theo tag. Tỷ lệ đạt chung 95% không đủ hữu ích nếu nhóm “không có nguồn” chỉ đạt 50%. Lưu các trường hợp sai đã phát hiện từ production vào bộ hồi quy sau khi ẩn thông tin cá nhân và được rà soát.
+Break down results by tag. An overall 95% pass rate is not helpful if the "no source available" group only scores 50%. Save failure cases discovered in production into the regression suite after stripping personal data and reviewing them.
 
-### 4.2. Đánh giá offline và online
+### 4.2. Offline and Online Evaluation
 
-**Offline evaluation** chạy trên bộ dữ liệu có nhãn trước khi phát hành. Nó giúp so sánh phiên bản trong điều kiện tương tự nhau, nhưng khó bao phủ mọi tình huống thực.
+**Offline evaluation** runs on a labeled dataset prior to release. It helps compare versions under similar conditions, though it struggles to cover every real-world scenario.
 
-**Online evaluation** sử dụng dữ liệu được lấy mẫu trong môi trường vận hành, phản hồi người dùng, đánh giá của chuyên gia và các sự kiện lỗi. Cần kiểm soát quyền riêng tư, dữ liệu nhạy cảm và độ lệch mẫu; không nên mặc định rằng mọi lượt nhấn “thích” đều chứng minh câu trả lời đúng.
+**Online evaluation** uses data sampled from production environments, user feedback, expert reviews, and error events. You must control for privacy, sensitive data, and sampling bias; never assume every "thumbs up" click proves an answer is correct.
 
-Với cùng dataset, cần cố định hoặc ghi rõ phiên bản corpus/index, cấu hình `top-k`, prompt, model, tham số sinh, cấu hình tool và chính sách chấm. Nếu đổi cả nguồn dữ liệu và model mà không ghi lại, khó xác định nguyên nhân cải thiện hoặc suy giảm.
+Across the same dataset, pin or clearly record the corpus/index version, `top-k` configuration, prompt, model, generation parameters, tool configuration, and scoring policy. Changing both the data source and the model without recording them makes it hard to tell what caused an improvement or regression.
 
-## 5. Evaluation trong Spring AI
+## 5. Evaluation in Spring AI
 
-Spring AI cung cấp giao diện `Evaluator` với phương thức `evaluate(EvaluationRequest)`. Kết quả là `EvaluationResponse`, cho phép truy cập trạng thái đạt hay không đạt bằng `isPass()`, cùng thông tin phản hồi bằng `getFeedback()`.
+Spring AI provides the `Evaluator` interface with the `evaluate(EvaluationRequest)` method. The result is an `EvaluationResponse`, exposing the pass/fail status via `isPass()` and explanatory feedback via `getFeedback()`.
 
-Hai evaluator tiêu biểu:
+Two representative evaluators:
 
-- **`RelevancyEvaluator`:** dùng model chấm xem câu trả lời có phù hợp với câu hỏi và ngữ cảnh cung cấp không.
-- **`FactCheckingEvaluator`:** kiểm tra khẳng định trong câu trả lời có được ngữ cảnh/bằng chứng hỗ trợ không. Đây là kiểm tra *grounded factuality*, không phải phép xác minh mọi sự thật trên thế giới.
+- **`RelevancyEvaluator`:** uses a model to judge whether the response is relevant to the question and the provided context.
+- **`FactCheckingEvaluator`:** checks whether claims in the response are supported by the provided context/evidence. This is a *grounded factuality* check, not a verification of all world facts.
 
-Ví dụ Java dưới đây minh họa cách đánh giá một câu trả lời RAG bằng một `ChatModel` dành riêng cho việc chấm. `retrievedDocs` phải là **các tài liệu ứng dụng thực sự truy xuất được** trong lần chạy; không được thay bằng tài liệu đáp án chuẩn vì điều đó sẽ che mất lỗi retrieval.
+The Java example below illustrates evaluating a RAG response using a dedicated `ChatModel` for judging. `retrievedDocs` must be **the documents the application actually retrieved** in that run; never substitute golden reference documents, as doing so hides retrieval failures.
 
 ~~~java
 import java.util.List;
@@ -202,94 +202,94 @@ public final class RagEvaluationExample {
 }
 ~~~
 
-Ví dụ sử dụng API được tài liệu Javadoc Spring AI hiện hành mô tả; chữ ký hoặc cách khởi tạo một số evaluator có thể khác giữa các nhánh phiên bản. `judgeModel` là bean/model được cấu hình trong ứng dụng; chạy đánh giá thực tế sẽ phát sinh lời gọi model và có chi phí. Trong kiểm thử tích hợp, có thể tổng hợp `isPass()` theo từng case và ghi feedback để xem xét; các phép kiểm có tính xác định (định dạng JSON, tham số tool, ID nguồn) nên được kiểm bằng mã thông thường.
+This example uses APIs described in current Spring AI Javadoc documentation; exact signatures or builder methods for some evaluators may differ across version branches. `judgeModel` is a bean/model configured in the application; running real evaluations triggers model calls and incurs costs. In integration tests, you can aggregate `isPass()` per case and log feedback for review; deterministic checks (JSON formatting, tool parameters, source IDs) should be verified with standard code assertions.
 
-**Không xem LLM-as-a-judge là “đáp án tuyệt đối”.** Model chấm cũng có thể sai, thiên lệch theo cách viết, thay đổi giữa các lần chạy và bị ảnh hưởng bởi prompt chấm. Với trường hợp quan trọng:
+**Do not treat LLM-as-a-judge as an "absolute truth".** A judge model can make mistakes, exhibit phrasing bias, vary across runs, and be sensitive to the judging prompt. For critical cases:
 
-1. Viết rubric rõ: mỗi tiêu chí đạt/không đạt phải có điều kiện và bằng chứng.
-2. Giữ một tập mẫu đã được người có chuyên môn chấm để kiểm tra độ nhất quán của evaluator.
-3. Chạy lặp một số ca khó, kiểm tra bất đồng, phân tích false positive/false negative.
-4. Cố định phiên bản của judge/prompt chấm khi so sánh hai phiên bản ứng dụng.
-5. Phân biệt số điểm theo rubric do nhóm tự thiết kế với trường `isPass()` do evaluator trả về.
+1. Write a clear rubric: each pass/fail criterion must specify concrete conditions and evidence.
+2. Maintain a sample set graded by domain experts to calibrate evaluator consistency.
+3. Repeat runs on tricky cases, inspect disagreements, and analyze false positives/false negatives.
+4. Pin the judge model and judging prompt version when comparing two application versions.
+5. Distinguish custom rubric scores designed by your team from the `isPass()` field returned by the evaluator.
 
-## 6. Kiểm thử đầy đủ luồng RAG
+## 6. End-to-End RAG Flow Testing
 
-Chỉ chấm câu trả lời cuối cùng sẽ bỏ lỡ nguyên nhân đến từ xử lý tài liệu. Một lần đánh giá RAG hữu ích ghi lại chuỗi:
+Scoring only the final answer misses root causes originating in document processing. A useful RAG evaluation captures the full chain:
 
 ~~~text
-Câu hỏi
+Question
    ↓
-Tiền xử lý / viết lại truy vấn (nếu có)
+Preprocessing / query rewriting (if any)
    ↓
-Embedding / VectorStore / bộ lọc metadata
+Embedding / VectorStore / metadata filters
    ↓
-Top-k tài liệu + ID, phiên bản, điểm tương đồng
+Top-k documents + IDs, versions, similarity scores
    ↓
-Prompt sau khi ghép ngữ cảnh
+Prompt after context assembly
    ↓
-ChatModel tạo câu trả lời
+ChatModel generates answer
    ↓
-Câu trả lời + trích dẫn + kết quả đánh giá
+Answer + citations + evaluation results
 ~~~
 
-Tại **khâu truy xuất**, kiểm tra xem các nguồn được gắn nhãn có được tìm thấy hay không, kết quả có vi phạm bộ lọc quyền truy cập không, và tài liệu có đang dùng phiên bản cũ không. Tại **khâu sinh**, kiểm tra câu trả lời có đúng vấn đề, được hỗ trợ bởi ngữ cảnh, dẫn nguồn hợp lệ và biết từ chối khi thiếu bằng chứng không.
+At the **retrieval stage**, verify whether labeled sources were found, whether results violate access-control filters, and whether stale document versions are being served. At the **generation stage**, check whether the answer addresses the question, is supported by context, cites valid sources, and refuses properly when evidence is missing.
 
-Ví dụ phân tích hai lỗi:
+Example analysis of two failures:
 
-| Kết quả | Retrieval | Generation | Hướng xử lý |
+| Outcome | Retrieval | Generation | Next Step |
 | --- | --- | --- | --- |
-| Trả lời sai vì không có chính sách 14 ngày | Không tìm thấy `policy-v3#refund` | Model đoán “30 ngày” | Kiểm tra chunking, embedding, filter, index, `top-k` |
-| Trả lời sai dù đã có chính sách 14 ngày | Tìm đúng `policy-v3#refund` | Model vẫn nói “30 ngày” | Kiểm tra prompt, cách đưa ngữ cảnh, cấu hình model, yêu cầu trích dẫn |
+| Wrong answer due to missing 14-day policy | Did not find `policy-v3#refund` | Model guessed "30 days" | Inspect chunking, embedding, filters, index, `top-k` |
+| Wrong answer despite having 14-day policy | Found `policy-v3#refund` | Model still said "30 days" | Inspect prompt, context placement, model settings, citation instructions |
 
-Nếu thay đổi chunk size hoặc embedding model, cần đánh giá lại retrieval **và** chất lượng đầu ra. Recall cao chưa đảm bảo kết quả tốt nếu câu trả lời cuối cùng diễn giải sai dữ liệu.
+If you change chunk size or the embedding model, re-evaluate both retrieval **and** output quality. High recall does not guarantee a good outcome if the final answer misinterprets the data.
 
-## 7. Kiểm thử luồng tool calling
+## 7. Testing Tool-Calling Flows
 
-Khi ứng dụng có thể tìm trạng thái đơn hàng, tính phí hoặc tạo yêu cầu hỗ trợ thông qua tool, câu trả lời “đúng văn phong” chưa đủ. Kết quả cần đúng về **hành động**.
+When an application can look up order status, calculate fees, or create support tickets via tools, a well-phrased response is not enough. The result must be accurate in **action**.
 
-Hãy lập các trường kiểm tra: `expectedTool`, `expectedArguments`, `shouldInvoke`, `expectedToolResult` và `expectedFinalResponse`. Đánh giá:
+Define test fields: `expectedTool`, `expectedArguments`, `shouldInvoke`, `expectedToolResult`, and `expectedFinalResponse`. Evaluate:
 
-- **Lựa chọn tool:** có gọi đúng chức năng, có tránh gọi khi không cần không?
-- **Đối số:** tên trường, kiểu dữ liệu, mã đơn, khoảng thời gian và các điều kiện nghiệp vụ có hợp lệ không?
-- **Quyền hạn:** có chặn yêu cầu trái phép và yêu cầu xác nhận cho hành động nhạy cảm không?
-- **Xử lý lỗi:** khi tool timeout hoặc trả về “không tìm thấy”, model có phản hồi đúng tình trạng thay vì bịa kết quả không?
-- **Hậu điều kiện:** trạng thái hệ thống sau thao tác có khớp với mong đợi không, có gọi lặp gây tác dụng phụ không?
+- **Tool selection:** did it call the right function, and avoid calling one when unnecessary?
+- **Arguments:** are field names, data types, order IDs, date ranges, and business constraints valid?
+- **Permissions:** does it block unauthorized requests and require confirmation for sensitive actions?
+- **Error handling:** when a tool times out or returns "not found", does the model accurately report that status instead of fabricating a result?
+- **Postconditions:** does the resulting system state match expectations, without duplicate calls causing side effects?
 
-Trong bài kiểm thử, thay tool có tác dụng phụ bằng test double hoặc môi trường cô lập có dữ liệu cố định. Ví dụ, với câu “Xem đơn DH-123”, đầu ra kỳ vọng có thể là gọi `getOrderStatus({"orderId":"DH-123"})` một lần và tóm tắt trạng thái trả về. Nếu model tự nói “đơn đang giao” mà không gọi tool, bài kiểm thử phải thất bại dù câu trả lời nghe hợp lý.
+In tests, replace tools with side effects using test doubles or an isolated environment with fixed data. For example, given "Check order DH-123", the expected behavior might be calling `getOrderStatus({"orderId":"DH-123"})` once and summarizing the returned status. If the model says "the order is out for delivery" without calling the tool, the test must fail even if the answer sounds plausible.
 
-Để tìm lỗi, ghi **tên** tool, kết quả thành công/thất bại, thời gian thực thi và mã lỗi an toàn; không cần lưu toàn bộ tham số có thông tin cá nhân.
+For debugging, log the tool **name**, success/failure status, execution duration, and safe error codes; you do not need to store full parameters containing personal data.
 
-## 8. Observability trong Spring AI gồm những gì?
+## 8. What Does Observability in Spring AI Include?
 
-Spring AI dựa vào cơ chế quan sát của hệ sinh thái Spring và **Micrometer**, có khả năng phát sinh metrics và traces cho nhiều thành phần như `ChatClient`, `Advisor`, `ChatModel`, `EmbeddingModel`, `VectorStore` và tool calling. Mức hỗ trợ chi tiết phụ thuộc phiên bản Spring AI, provider/model và cấu hình xuất telemetry.
+Spring AI builds on the Spring ecosystem's observation mechanisms and **Micrometer**, capable of emitting metrics and traces for components such as `ChatClient`, `Advisor`, `ChatModel`, `EmbeddingModel`, `VectorStore`, and tool calling. Exact support depends on the Spring AI version, provider/model, and telemetry export configuration.
 
-Ba loại tín hiệu quan trọng:
+Three key signal types:
 
-| Tín hiệu | Ý nghĩa | Cách dùng |
+| Signal | Meaning | Usage |
 | --- | --- | --- |
-| **Metrics** | Các số tổng hợp theo thời gian: request count, duration, errors, token usage | Theo dõi xu hướng, dashboard, cảnh báo |
-| **Traces** | Các span nối nhau thành đường đi của một request | Tìm bước gây chậm/lỗi, liên hệ retrieval → model → tool |
-| **Logs / events** | Bản ghi sự kiện và ngữ cảnh lỗi | Điều tra lỗi cụ thể, đối chiếu với trace ID |
+| **Metrics** | Aggregated numbers over time: request count, duration, errors, token usage | Trend tracking, dashboards, alerting |
+| **Traces** | Connected spans forming the execution path of a request | Finding slow/failing steps, correlating retrieval → model → tool |
+| **Logs / events** | Event records and error context | Investigating specific errors, correlating via trace ID |
 
-### 8.1. Bản đồ các bước quan sát
+### 8.1. Observation Span Map
 
-Một request có thể sinh ra nhiều span; ví dụ với RAG và tool calling:
+A single request can generate multiple spans; for example, with RAG and tool calling:
 
 ~~~text
 HTTP POST /ask
 └── ChatClient
-    ├── Advisor: kiểm tra bộ nhớ / RAG
+    ├── Advisor: memory / RAG check
     │   └── VectorStore: query
-    ├── ChatModel: sinh phản hồi hoặc yêu cầu dùng tool
-    ├── Tool: thực thi chức năng (nếu được gọi)
-    └── ChatModel: tổng hợp kết quả tool (nếu cần)
+    ├── ChatModel: generate response or request tool call
+    ├── Tool: execute function (if invoked)
+    └── ChatModel: synthesize tool result (if needed)
 ~~~
 
-Một số tên observation được Spring AI công bố gồm `spring.ai.chat.client`, `spring.ai.advisor`, `gen_ai.client.operation`, `db.vector.client.operation` và `spring.ai.tool`. Khi truy vết, hãy quan sát **cấu trúc cha–con, thời điểm bắt đầu/kết thúc và trạng thái từng span**; các span có thể lồng nhau, vì vậy không cộng tất cả duration một cách máy móc.
+Some observation names published by Spring AI include `spring.ai.chat.client`, `spring.ai.advisor`, `gen_ai.client.operation`, `db.vector.client.operation`, and `spring.ai.tool`. When tracing, inspect **parent–child structure, start/end timestamps, and the status of each span**; spans can be nested, so do not mechanically sum all durations together.
 
-### 8.2. Cấu hình tối thiểu với Spring Boot
+### 8.2. Minimal Configuration with Spring Boot
 
-Với ứng dụng Spring Boot có Spring AI, thường bắt đầu bằng Spring Boot Actuator và registry phù hợp. Chẳng hạn các dependency Maven sau được quản lý phiên bản bởi BOM tương thích của Spring Boot:
+In a Spring Boot application using Spring AI, you typically start with Spring Boot Actuator and an appropriate registry. For instance, the following Maven dependencies have their versions managed by a compatible Spring Boot BOM:
 
 ~~~xml
 <dependency>
@@ -310,7 +310,7 @@ Với ứng dụng Spring Boot có Spring AI, thường bắt đầu bằng Spri
 </dependency>
 ~~~
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 management:
@@ -334,25 +334,25 @@ spring:
         include-content: false
 ~~~
 
-Cấu hình này nêu ý tưởng bật endpoint metrics và lấy mẫu trace, còn địa chỉ/credentials để xuất OTLP phải cấu hình theo hệ thống collector thực tế. Sau khi ứng dụng chạy, có thể kiểm tra `/actuator/metrics` hoặc `/actuator/prometheus` (nếu endpoint và registry đã sẵn sàng). Cần bảo vệ quyền truy cập các endpoint khi triển khai thật.
+This configuration illustrates enabling metrics endpoints and trace sampling; OTLP export endpoints and credentials must be configured for your actual collector setup. Once running, you can inspect `/actuator/metrics` or `/actuator/prometheus` (when the endpoint and registry are available). Restrict access to these endpoints in production deployments.
 
-Spring AI **không xuất toàn bộ prompt, completion và tham số/kết quả tool theo mặc định**, vì chúng có thể chứa dữ liệu nhạy cảm. Chỉ bật các tùy chọn ghi nội dung khi thật cần để gỡ lỗi, có quy tắc lọc/ẩn dữ liệu, phân quyền, thời hạn lưu và môi trường phù hợp.
+Spring AI **does not export full prompts, completions, or tool arguments/results by default**, as they may contain sensitive data. Enable content logging options only when truly needed for debugging, alongside redaction/masking rules, access controls, retention limits, and appropriate environments.
 
-### 8.3. Đọc metrics thay vì chỉ nhìn dashboard
+### 8.3. Reading Metrics Instead of Just Glancing at Dashboards
 
-Các tên Prometheus sau là ví dụ được tài liệu Spring AI mô tả; sự hiện diện và tag thực tế phụ thuộc phiên bản, provider, registry và cấu hình:
+The following Prometheus names are examples described in Spring AI documentation; actual presence and tags depend on version, provider, registry, and configuration:
 
-| Metric (định dạng Prometheus) | Ý nghĩa |
+| Metric (Prometheus format) | Meaning |
 | --- | --- |
-| `gen_ai_chat_client_operation_seconds_count` | Số thao tác ChatClient hoàn thành |
-| `gen_ai_chat_client_operation_seconds_sum` | Tổng thời gian các thao tác ChatClient hoàn thành |
-| `gen_ai_client_operation_seconds_count` | Số lời gọi model hoàn thành |
-| `gen_ai_client_operation_seconds_sum` | Tổng thời gian thực thi model |
-| `gen_ai_client_token_usage_total` | Tổng token theo loại input/output/total |
-| `db_vector_client_operation_seconds_count` | Số thao tác VectorStore hoàn thành |
-| `db_vector_client_operation_seconds_sum` | Tổng thời gian thao tác VectorStore |
+| `gen_ai_chat_client_operation_seconds_count` | Number of completed ChatClient operations |
+| `gen_ai_chat_client_operation_seconds_sum` | Total duration of completed ChatClient operations |
+| `gen_ai_client_operation_seconds_count` | Number of completed model calls |
+| `gen_ai_client_operation_seconds_sum` | Total duration of model execution |
+| `gen_ai_client_token_usage_total` | Total tokens by input/output/total type |
+| `db_vector_client_operation_seconds_count` | Number of completed VectorStore operations |
+| `db_vector_client_operation_seconds_sum` | Total duration of VectorStore operations |
 
-Với dữ liệu counter, độ trễ trung bình theo cửa sổ 5 phút có thể tính bằng PromQL:
+With counter data, average latency over a 5-minute window can be calculated in PromQL:
 
 ~~~promql
 sum(rate(gen_ai_client_operation_seconds_sum[5m]))
@@ -360,7 +360,7 @@ sum(rate(gen_ai_client_operation_seconds_sum[5m]))
 sum(rate(gen_ai_client_operation_seconds_count[5m]))
 ~~~
 
-Đây là **trung bình** của các thao tác model hoàn thành, không phải p95. Muốn đo **p95**, cần có histogram bucket hoặc nguồn phân bố latency tương ứng; không thể suy ra phân vị từ hai số `_sum` và `_count`. Nếu histogram được cấu hình và xuất `_bucket`:
+This is the **average** of completed model operations, not p95. To measure **p95**, you need histogram buckets or a corresponding latency distribution source; percentiles cannot be derived from `_sum` and `_count` alone. If histograms are configured and `_bucket` is exported:
 
 ~~~promql
 histogram_quantile(
@@ -369,20 +369,20 @@ histogram_quantile(
 )
 ~~~
 
-Với API streaming, **time to first token (TTFT)** là thời gian tới token đầu tiên, còn **total latency** là thời gian hoàn tất toàn bộ phản hồi. Một trace đo tổng thời gian stream không mặc nhiên cung cấp TTFT; nếu yêu cầu nghiệp vụ cần, hãy thêm phép đo riêng ở thời điểm nhận token đầu tiên.
+For streaming APIs, **time to first token (TTFT)** is the time until the first token arrives, while **total latency** is the time to complete the entire response. A trace measuring total stream duration does not automatically provide TTFT; if your business requirements need it, add a dedicated measurement at the moment the first token is received.
 
-## 9. Token, chi phí và độ trễ
+## 9. Tokens, Cost, and Latency
 
-Hai phiên bản có tỷ lệ trả lời đúng tương đương có thể khác xa về chi phí hoặc tốc độ. Vì vậy, nên theo dõi ít nhất:
+Two versions with similar accuracy rates can differ dramatically in cost or speed. Therefore, track at least:
 
-- **Input/output tokens** trên mỗi request, số lời gọi model, độ dài context, tỷ lệ dùng cache nếu provider hỗ trợ.
-- **p50/p95/p99 latency** cho toàn request và từng khâu; timeout, retry, tỷ lệ lỗi theo provider.
-- **Chi phí trung bình mỗi câu trả lời thành công**, tổng chi phí theo phiên bản, chi phí riêng của evaluator và embedding.
-- **Quality per cost:** mức tăng chất lượng có xứng đáng với phần chi phí và thời gian tăng thêm không?
+- **Input/output tokens** per request, number of model calls, context length, and cache hit rate if supported by the provider.
+- **p50/p95/p99 latency** for the whole request and per stage; timeouts, retries, and error rates per provider.
+- **Average cost per successful answer**, total cost per version, and separate costs for evaluators and embeddings.
+- **Quality per cost:** does the quality gain justify the added cost and latency?
 
-Spring AI có thể truy cập metadata usage mà provider trả về qua `ChatResponse`. Metric token usage dựa trên dữ liệu được provider/model báo cáo; cần xác nhận các trường có được cung cấp đầy đủ cho provider, phương thức streaming và kịch bản tool đang dùng.
+Spring AI can access usage metadata returned by the provider via `ChatResponse`. Token usage metrics rely on data reported by the provider/model; verify that fields are populated accurately for the provider, streaming mode, and tool scenarios you use.
 
-**Cách ước tính đơn giản** (bỏ qua giảm giá cache và các khoản phí khác):
+**Simple estimation formula** (ignoring cache discounts and other fees):
 
 \[
 \text{Cost} =
@@ -391,94 +391,94 @@ Spring AI có thể truy cập metadata usage mà provider trả về qua `ChatR
 \frac{\text{outputTokens}}{10^6}\times\text{priceOutputPerMillion}
 \]
 
-Ví dụ với **giá giả định để thực hành**, một request dùng 1.800 input tokens và 350 output tokens; giá giả định 2 USD/triệu input tokens và 8 USD/triệu output tokens:
+Example using **hypothetical pricing for practice**: a request uses 1,800 input tokens and 350 output tokens; hypothetical pricing is 2 USD per million input tokens and 8 USD per million output tokens:
 
 \[
 \frac{1800\times2}{10^6}+\frac{350\times8}{10^6}
 =0.0064\ \text{USD}
 \]
 
-Nếu một câu hỏi dẫn đến hai lời gọi model do tool calling, cần tính cả hai; pipeline RAG còn có thể phát sinh chi phí embedding, reranking và hạ tầng vector store. Model dùng để chấm cũng có chi phí riêng. Bảng giá nhà cung cấp có thể thay đổi, nên không hardcode giá giả định của ví dụ vào báo cáo vận hành.
+If a single question triggers two model calls due to tool calling, count both; a RAG pipeline may also incur embedding, reranking, and vector store infrastructure costs. Judge models have their own separate cost as well. Provider pricing tables can change, so never hardcode the hypothetical prices from this example into operational reports.
 
-## 10. Kết hợp kết quả evaluation với trace để tìm nguyên nhân
+## 10. Combining Evaluation Results with Traces to Find Root Causes
 
-Hãy đối chiếu thay đổi chất lượng với telemetry từ cùng một phiên bản triển khai. Ví dụ:
+Correlate quality changes with telemetry from the same deployment version. For example:
 
-| Hiện tượng | Dấu hiệu đối chiếu | Hướng điều tra đầu tiên |
+| Symptom | Correlated Signal | First Place to Investigate |
 | --- | --- | --- |
-| Tỷ lệ câu trả lời có căn cứ giảm | `Recall@k` giảm; nhiều case thiếu tài liệu đúng | Phiên bản tài liệu, index, embedding, filter, chunk size |
-| Retrieval vẫn tốt nhưng câu trả lời sai hơn | `Recall@k` ổn định, `faithfulness` giảm | Prompt, thứ tự context, model, tham số sinh |
-| p95 request tăng đột ngột | Span VectorStore chiếm phần lớn thời gian | Query vector, index DB, kết nối, tải hệ thống |
-| Request chậm trong khi retrieval nhanh | Span ChatModel tăng; output tokens tăng | Model/provider, độ dài prompt/context, max tokens, retry |
-| Phản hồi sai sau khi gọi tool | Traces cho thấy tool lỗi hoặc args sai | Tool schema, xác thực, xử lý exception, chuyển kết quả tool cho model |
-| Chi phí/request tăng nhưng chất lượng không tăng | Token input tăng, số lần gọi model nhiều hơn | Context dư thừa, vòng gọi tool, retry, chiến lược rerank |
+| Grounded answer rate drops | `Recall@k` drops; many cases miss the right document | Document version, index, embedding, filters, chunk size |
+| Retrieval stays good, but answers worsen | `Recall@k` stable, `faithfulness` drops | Prompt, context ordering, model, generation parameters |
+| Request p95 latency spikes | VectorStore span accounts for most of the time | Vector query, DB index, connections, system load |
+| Request is slow while retrieval is fast | ChatModel span increases; output tokens increase | Model/provider, prompt/context length, max tokens, retries |
+| Wrong response after tool call | Traces show tool error or wrong args | Tool schema, validation, exception handling, passing tool results to model |
+| Cost/request rises without quality gain | Input tokens increase, more model calls | Redundant context, tool-calling loops, retries, reranking strategy |
 
-**Ví dụ chẩn đoán:** phiên bản mới có độ trễ p95 tăng từ 2,1 lên 5,0 giây. Span truy xuất trung bình tăng mạnh nhưng span model gần như không đổi. Ta nên đo tiếp thời gian truy vấn vector và kiểm tra index/bộ lọc của VectorStore trước khi vội thay model. Nếu đồng thời `Recall@5` giảm, thay đổi index hoặc cách chunking là giả thuyết có cơ sở hơn.
+**Diagnostic example:** a new version's p95 latency rises from 2.1 to 5.0 seconds. The average retrieval span increases sharply while the model span stays nearly unchanged. You should inspect vector query timing and check the VectorStore index/filters before rushing to swap the model. If `Recall@5` also dropped at the same time, index or chunking changes are a stronger hypothesis.
 
-Đây là **giả thuyết dựa trên số liệu**, chưa phải kết luận tuyệt đối. Cần phân tích theo phiên bản, nhóm yêu cầu, provider, lỗi, thời điểm và cấu hình liên quan; tránh gán các nhãn có cardinality cao như nội dung prompt hoặc user ID vào metrics.
+These are **data-driven hypotheses**, not absolute conclusions. Slice by version, request category, provider, errors, timestamp, and relevant configuration; avoid attaching high-cardinality labels like prompt contents or user IDs to metrics.
 
-## 11. So sánh phiên bản prompt, model và pipeline
+## 11. Comparing Prompt, Model, and Pipeline Versions
 
-Một quy trình cải tiến có thể lặp lại gồm:
+A repeatable improvement workflow consists of:
 
-1. **Định nghĩa mục tiêu:** ví dụ “trả lời chính sách có nguồn, không bịa thời hạn, p95 dưới ngưỡng nghiệp vụ”.
-2. **Đóng băng tập kiểm thử và tiêu chí:** lưu dataset, rubrics, phiên bản nguồn tham chiếu.
-3. **Chạy baseline:** ghi câu trả lời, tài liệu được tìm, quyết định gọi tool, điểm đánh giá và telemetry.
-4. **Chỉ thay đổi có chủ đích:** prompt, model hoặc một khâu pipeline; ghi ID cấu hình mới.
-5. **Chạy lại và phân tích theo từng nhóm:** xem cả trường hợp cải thiện và hồi quy, không chỉ trung bình.
-6. **Áp dụng release gate:** chặn phát hành khi vi phạm tiêu chí bắt buộc; lấy mẫu kiểm tra sau triển khai.
+1. **Define goals:** e.g., "source-backed policy answers, no fabricated deadlines, p95 below business threshold".
+2. **Freeze test set and criteria:** store the dataset, rubrics, and reference source versions.
+3. **Run baseline:** record answers, retrieved documents, tool-calling decisions, evaluation scores, and telemetry.
+4. **Make targeted changes only:** modify prompt, model, or a single pipeline stage; record a new configuration ID.
+5. **Re-run and analyze by segment:** examine both improvements and regressions, not just averages.
+6. **Enforce release gates:** block release when mandatory criteria fail; run post-deployment sampling checks.
 
-Ví dụ báo cáo **minh họa**, không phải ngưỡng chuẩn của Spring AI:
+**Illustrative** report example, not standard Spring AI thresholds:
 
-| Chỉ số trên cùng dataset | Baseline v1 | Candidate v2 | Nhận xét |
+| Metric on the Same Dataset | Baseline v1 | Candidate v2 | Notes |
 | --- | ---: | ---: | --- |
-| Answer relevance đạt | 91% | 95% | Tăng |
-| Groundedness đạt | 97% | 96% | Giảm nhẹ; cần xem case sai |
-| Retrieval Recall@5 | 89% | 93% | Tăng |
-| Request p95 latency | 2,1 s | 3,2 s | Vượt ngưỡng giả định 2,5 s |
-| Chi phí trung bình/request | 0,005 USD | 0,008 USD | Tăng 60% |
+| Answer relevance pass rate | 91% | 95% | Improved |
+| Groundedness pass rate | 97% | 96% | Slight drop; inspect failing cases |
+| Retrieval Recall@5 | 89% | 93% | Improved |
+| Request p95 latency | 2.1 s | 3.2 s | Exceeds hypothetical 2.5 s threshold |
+| Average cost/request | 0.005 USD | 0.008 USD | Up 60% |
 
-Candidate v2 có chất lượng relevance tốt hơn nhưng chưa đáp ứng mục tiêu thời gian; quyết định triển khai phụ thuộc mức ưu tiên, rủi ro và ngưỡng đã xác định từ trước. Không nên điều chỉnh release gate sau khi thấy điểm của phiên bản mình muốn chọn.
+Candidate v2 has better relevance quality but misses the latency target; deployment decisions depend on priorities, risk, and pre-defined thresholds. Do not adjust release gates after seeing the scores of the version you want to ship.
 
-Một báo cáo hữu ích lưu tối thiểu: `runId`, `datasetVersion`, `corpusVersion`, `promptVersion`, `model`, `pipelineVersion`, thời gian chạy, số mẫu, điểm theo nhóm, ngưỡng, lỗi tiêu biểu, latency và cost. Trace ID của những case sai có thể liên kết báo cáo chất lượng với quá trình thực thi.
+A useful report stores at minimum: `runId`, `datasetVersion`, `corpusVersion`, `promptVersion`, `model`, `pipelineVersion`, run timestamp, sample count, per-group scores, thresholds, representative errors, latency, and cost. Trace IDs of failing cases can link the quality report directly to execution traces.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Pitfalls
 
-**Chỉ xem HTTP 200 là thành công.** Request thành công về mặt kỹ thuật vẫn có thể chứa lời khuyên sai hoặc dữ liệu bịa. Cần kiểm tra ngữ nghĩa và hậu điều kiện tool.
+**Treating HTTP 200 as success.** Technically successful requests can still contain wrong advice or fabricated data. Verify semantics and tool postconditions.
 
-**Đưa “đáp án chuẩn” vào context của evaluator thay cho tài liệu thực tế truy xuất.** Cách này làm RAG có vẻ tốt hơn thực tế. Phải lưu cả `retrievedDocs` thực tế và `goldenDocs` dùng làm nhãn riêng.
+**Putting "golden answers" into evaluator context instead of actual retrieved documents.** This makes RAG appear better than it is. Store actual `retrievedDocs` separately from `goldenDocs` used as labels.
 
-**Dùng cùng một model làm người trả lời và người chấm mà không kiểm soát.** LLM-as-a-judge có thể cùng mắc lỗi; bổ sung phép kiểm dựa trên quy tắc và tập nhãn do con người xác minh.
+**Using the same model as both responder and judge without controls.** LLM-as-a-judge can share the same blind spots; supplement with rule-based checks and human-verified label sets.
 
-**Chỉ theo dõi average latency.** Một nhóm người dùng vẫn có thể bị chậm nghiêm trọng dù trung bình đẹp. Hãy quan sát phân bố độ trễ, p95/p99 và kích thước mẫu.
+**Tracking only average latency.** A subset of users can still suffer severe slowdowns despite a clean average. Monitor latency distributions, p95/p99, and sample sizes.
 
-**Nhầm metric token với hóa đơn thực tế.** Usage có thể thiếu dữ liệu, khác cách tính cache, hoặc không gồm phí hạ tầng/evaluator. Đối soát với dữ liệu thanh toán và mô hình giá hiện hành.
+**Confusing token metrics with actual billing.** Usage fields may be missing, calculate cache differently, or omit infrastructure/evaluator fees. Reconcile with billing data and current pricing models.
 
-**Ghi toàn bộ prompt, thông tin khách hàng và kết quả tool vào trace.** Dữ liệu quan sát phải tuân thủ quyền truy cập, mức tối thiểu cần thiết và quy định lưu trữ. Chỉ bật thu thập nội dung có kiểm soát khi gỡ lỗi.
+**Logging full prompts, customer data, and tool results into traces.** Observation data must respect access controls, data minimization, and retention policies. Enable content collection only in a controlled way when debugging.
 
-**So sánh hai lần chạy có dữ liệu nền khác nhau mà không ghi phiên bản.** Corpus, index, prompt chấm hoặc cấu hình model thay đổi có thể làm phép so sánh mất ý nghĩa.
+**Comparing two runs with different underlying data without versioning.** Changes in corpus, index, judge prompt, or model configuration can render comparisons meaningless.
 
-## 13. Bài thực hành gợi ý
+## 13. Suggested Practice Exercise
 
-Xây dựng một chatbot RAG Spring AI trả lời chính sách giả định của dịch vụ *Sao Mai*. Bắt đầu với 15–20 câu hỏi chia thành ba nhóm: câu có nguồn rõ ràng, câu dễ gây nhầm lẫn và câu không có nguồn. Đặt tài liệu ở kho tìm kiếm, lưu ID nguồn cho từng câu, sau đó:
+Build a Spring AI RAG chatbot answering hypothetical policies for the *Sao Mai* service. Start with 15–20 questions split into three groups: questions with clear sources, easily confused questions, and questions without sources. Place the documents in a searchable store, record the source IDs for each question, and then:
 
-1. Chạy từng câu qua pipeline và lưu tài liệu đã truy xuất cùng câu trả lời.
-2. Chấm thủ công ít nhất một số ca rồi so sánh với `RelevancyEvaluator` và `FactCheckingEvaluator`.
-3. Ghi `Recall@k`, tỷ lệ trả lời được bằng chứng hỗ trợ và số trường hợp từ chối đúng khi thiếu dữ liệu.
-4. Bật Actuator/metrics/tracing phù hợp; thu độ trễ truy xuất, độ trễ model, token và ước tính chi phí.
-5. Thay một yếu tố, chẳng hạn `top-k` từ 3 sang 5, chạy lại cùng dataset và giải thích cả thay đổi chất lượng lẫn tài nguyên.
+1. Run each question through the pipeline and save both the retrieved documents and the generated answer.
+2. Manually grade at least a subset of cases and compare with `RelevancyEvaluator` and `FactCheckingEvaluator`.
+3. Record `Recall@k`, the rate of evidence-supported answers, and the count of proper refusals when data is missing.
+4. Enable appropriate Actuator/metrics/tracing; collect retrieval latency, model latency, tokens, and cost estimates.
+5. Change one factor, such as `top-k` from 3 to 5, re-run the same dataset, and explain both quality and resource changes.
 
-**Tiêu chí tự kiểm tra:** bạn phải phân biệt được một câu sai do thiếu tài liệu với một câu sai dù tài liệu đã có, chỉ ra span nên xem khi request chậm và trình bày rõ dữ liệu nào được dùng để tính chi phí.
+**Self-check criteria:** you should be able to distinguish a wrong answer caused by missing documents from one that failed even when the document was present, identify which span to inspect when a request is slow, and clearly state which data was used to calculate cost.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Evaluation** đo mức độ ứng dụng đáp ứng yêu cầu: liên quan, có căn cứ, đúng nghiệp vụ và đúng thao tác.
-- **Observability** cho thấy hành trình request, thời gian của từng bước, lỗi và tài nguyên tiêu thụ.
-- **RAG** cần đánh giá riêng retrieval và generation; **tool calling** cần đánh giá hành động, đối số và hậu điều kiện.
-- **Metrics và traces không tự chứng minh tính đúng đắn nội dung.** Chúng cần kết hợp với dataset, rubric và đánh giá của con người.
-- Cải tiến nên được quyết định theo **chất lượng, độ trễ và chi phí trên cùng một bộ tiêu chí**, có lưu phiên bản để phát hiện hồi quy.
+- **Evaluation** measures how well the application meets requirements: relevant, grounded, domain-accurate, and operationally correct.
+- **Observability** reveals the request journey, per-step duration, errors, and resource consumption.
+- **RAG** requires separate evaluation of retrieval and generation; **tool calling** requires evaluating actions, arguments, and postconditions.
+- **Metrics and traces do not prove content accuracy on their own.** They must be combined with datasets, rubrics, and human evaluation.
+- Improvements should be decided based on **quality, latency, and cost against the same criteria**, with versioning to detect regressions.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/)

@@ -1,61 +1,61 @@
-# Phát hiện test rò tài nguyên
+# Detecting Resource Leaks in Tests
 
-Một bài test Spring Modulith có thể chạy xanh nhưng vẫn giữ connection, thread, file handle hoặc dữ liệu tạm sau khi kết thúc. Khi chạy cả suite, các tài nguyên tích lũy khiến test sau chậm dần, hết connection pool, treo ở bước đợi sự kiện hoặc làm CI thất bại ngẫu nhiên. Ngược lại, một số tài nguyên như connection **nhàn rỗi trong pool** và Spring application context **được cache có chủ đích** không phải là rò rỉ.
+A Spring Modulith test can pass yet leave behind open connections, threads, file handles, or temporary data after finishing. Across an entire suite, accumulated resources gradually slow down subsequent tests, exhaust connection pools, hang event waits, or trigger intermittent CI failures. Conversely, certain resources—such as **idle connections in a pool** and **intentionally cached Spring application contexts**—are not leaks.
 
-Bài này thuộc chương **Performance tests** của dịch vụ học `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu là phát hiện tài nguyên không được giải phóng khi chạy `@ApplicationModuleTest`, đặc biệt ở luồng sự kiện có transaction và tác vụ bất đồng bộ; đồng thời duy trì kiểm chứng ranh giới module bằng `ApplicationModules` và đưa phép thử ổn định vào CI.
+This lesson belongs to the **Performance tests** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` learning track. The goal is detecting unreleased resources when running `@ApplicationModuleTest`, particularly in transactional event flows and async tasks, while maintaining module boundary verification with `ApplicationModules` and integrating stable checks into CI.
 
-## 1. Phân biệt rò tài nguyên của test và của ứng dụng
+## 1. Distinguishing Test Resource Leaks from Application Resource Leaks
 
-Cần phân loại đúng chủ sở hữu tài nguyên trước khi viết assertion:
+Classify resource ownership properly before writing assertions:
 
-| Loại | Ví dụ | Ai chịu trách nhiệm giải phóng? | Dấu hiệu cần kiểm chứng |
+| Category | Examples | Who is responsible for releasing? | What to verify |
 | --- | --- | --- | --- |
-| Tài nguyên do test tạo | `ExecutorService`, socket, stream, thư mục tạm | Test, JUnit extension hoặc fixture | Đóng trong `@AfterEach`, `@AfterAll` hoặc `try-with-resources` |
-| Tài nguyên của ứng dụng | JDBC connection mượn từ HikariCP, task xử lý event | Code ứng dụng/framework quản lý vòng đời | Sau khi flow hoàn tất, connection được trả, hàng đợi không tồn đọng |
-| Hạ tầng dùng chung | Spring test `ApplicationContext`, pool chứa connection idle | Spring Test và container khi đóng context | Số lượng ổn định theo chính sách cache/pool, không tăng vô hạn |
-| Dữ liệu tích lũy | Hàng test, sự kiện chưa xử lý, outbox record | Fixture cleanup hoặc cơ chế hoàn tất/retry | Không có bản ghi của lượt test cũ làm nhiễu test mới |
+| Test-created resources | `ExecutorService`, sockets, streams, temp directories | The test, JUnit extension, or fixture | Closed in `@AfterEach`, `@AfterAll`, or `try-with-resources` |
+| Application resources | JDBC connections borrowed from HikariCP, event-processing tasks | Application/framework lifecycle management | Once the flow finishes, connections return and queues drain |
+| Shared infrastructure | Spring test `ApplicationContext`, pools holding idle connections | Spring Test and containers on context close | Counts stabilize per cache/pool policy without unbounded growth |
+| Accumulated data | Test rows, unprocessed events, outbox records | Fixture cleanup or completion/retry mechanisms | No leftover records from prior runs pollute new tests |
 
-**Rò rỉ** là tài nguyên đã hết nhu cầu sử dụng nhưng vẫn bị giữ hoặc không có cơ chế giải phóng đúng vòng đời. Không suy luận có leak chỉ vì số thread đang tồn tại khác 0, HikariCP giữ nhiều connection idle, hay heap chưa giảm ngay sau một vòng GC.
+A **leak** is a resource that is no longer needed yet remains held or lacks proper lifecycle release. Do not diagnose a leak merely because the live thread count is non-zero, HikariCP retains idle connections, or heap size has not dropped immediately after one GC cycle.
 
-Trong kiểm thử event flow, đích cuối phải vừa thỏa **điều kiện nghiệp vụ** vừa đạt **trạng thái yên (quiescence)**: listener hoàn tất, tài nguyên tạm được trả về và tác vụ chờ không còn tồn đọng ngoài chính sách dự kiến.
+In event-flow testing, the end state must satisfy both **business criteria** and **quiescence**: listeners have finished, temporary resources have been returned, and pending tasks do not linger outside expected policy.
 
-## 2. Chọn tín hiệu đo trước khi chạy nhiều lượt
+## 2. Selecting Measurement Signals Before Running Multiple Iterations
 
-Các tín hiệu định lượng sau giúp tìm nguồn tích lũy:
+These quantitative signals help pinpoint accumulation sources:
 
-| Nguồn đo | Chỉ số | Cách đọc chính xác |
+| Signal source | Metric | How to read it accurately |
 | --- | --- | --- |
-| `HikariPoolMXBean` | `getActiveConnections()` | Connection đang được mượn; còn dương lâu sau khi mọi task hoàn tất có thể là leak |
-| `HikariPoolMXBean` | `getIdleConnections()` | Connection đã trả về pool và đang chờ tái sử dụng; **không phải leak** |
-| `HikariPoolMXBean` | `getThreadsAwaitingConnection()` | Thread đang chờ mượn connection; tăng kéo dài là dấu hiệu nghẽn |
-| `ThreadPoolTaskExecutor` | `getActiveCount()` và queue size | Task còn chạy hoặc đang chờ; cần biết đúng executor xử lý sự kiện |
-| Event publication registry | Publication chưa được đánh dấu hoàn tất | Có thể do listener lỗi/retry; phải đối chiếu tuổi bản ghi và chính sách retry |
-| JVM / OS | Thread count, open file descriptor, heap sau GC | Tín hiệu chẩn đoán xu hướng, dễ nhiễu nếu biến thành ngưỡng cứng |
+| `HikariPoolMXBean` | `getActiveConnections()` | Currently borrowed connections; staying positive long after tasks finish suggests a leak |
+| `HikariPoolMXBean` | `getIdleConnections()` | Connections returned to the pool awaiting reuse; **not a leak** |
+| `HikariPoolMXBean` | `getThreadsAwaitingConnection()` | Threads waiting to borrow a connection; sustained growth signals contention |
+| `ThreadPoolTaskExecutor` | `getActiveCount()` and queue size | Running or queued tasks; ensure you inspect the exact executor running the event |
+| Event publication registry | Publications not yet marked completed | Could indicate listener errors or retries; cross-check record age and retry policy |
+| JVM / OS | Thread count, open file descriptors, post-GC heap | Trend-diagnostic signals; noisy if turned into rigid thresholds |
 
-Nguyên tắc đo: **warmup → lấy baseline lúc rảnh → chạy nhiều lượt giống nhau → đợi hệ thống yên → đo lại**. Chạy một thao tác đơn lẻ thường không phát hiện được leak tăng theo số lần xử lý. Với resource dùng chung, chỉ so sánh ở cùng trạng thái tải và cùng vòng đời test.
+Measurement principle: **warmup → capture idle baseline → run multiple identical iterations → await quiescence → re-measure**. Running a single operation rarely exposes leaks that accumulate per execution. For shared resources, compare only under identical load states and test lifecycles.
 
-## 3. Thiết lập kịch bản Spring Modulith có thể tái hiện
+## 3. Setting Up a Reproducible Spring Modulith Scenario
 
-Ví dụ ứng dụng dưới package gốc `demo.shop` có hai module:
+The example application under root package `demo.shop` has two modules:
 
-- `billing`: ghi hóa đơn và phát `InvoiceIssued(UUID invoiceId)`.
-- `ledger`: nhận `InvoiceIssued` qua `@ApplicationModuleListener` rồi tạo một dòng bút toán.
+- `billing`: records an invoice and publishes `InvoiceIssued(UUID invoiceId)`.
+- `ledger`: receives `InvoiceIssued` via `@ApplicationModuleListener` and writes a ledger entry.
 
-`ledger` phụ thuộc vào API sự kiện của `billing`. `billing` không cần gọi repository hay service nội bộ của `ledger`, nhờ đó kiểm tra được ranh giới kiến trúc theo hướng `ledger → billing`.
+`ledger` depends on `billing`'s event API. `billing` does not call `ledger`'s internal repositories or services, enabling verification of the architectural boundary direction `ledger → billing`.
 
 ```mermaid
 flowchart LR
     A["Test: issue(invoiceId)"] --> B["billing: InvoiceIssued"]
     B --> C["ledger: event listener"]
     C --> D[("ledger_entries")]
-    C --> E["JDBC connection được trả"]
-    C --> F["Task executor kết thúc"]
-    D --> G["Test xác nhận ledger entry"]
-    E --> H["Test xác nhận pool quiescent"]
+    C --> E["JDBC connection returned"]
+    C --> F["Task executor finishes"]
+    D --> G["Test verifies ledger entry"]
+    E --> H["Test verifies pool quiescent"]
     F --> H
 ```
 
-Schema test tối thiểu, phù hợp PostgreSQL hoặc H2 hỗ trợ kiểu `uuid`:
+Minimal test schema compatible with PostgreSQL or H2 with `uuid` support:
 
 ```sql
 create table invoices (
@@ -68,11 +68,11 @@ create table ledger_entries (
 );
 ```
 
-Sử dụng datasource thật trong test tích hợp; nếu cần con số sát môi trường chạy, dùng đúng loại database và cấu hình pool như CI/production. Khi đo nhiều lần, tạo `UUID` riêng cho từng hóa đơn. Test không được mang `@Transactional` ở cấp class hoặc method: giao dịch của test chưa commit có thể chặn listener kiểu after-commit và làm phép đo sai.
+Use a real datasource in integration tests; if you need numbers close to deployment, match the database engine and pool settings of CI/production. When looping, generate a unique `UUID` per invoice. Do not put `@Transactional` at the test class or method level: an uncommitted test transaction can block after-commit listeners and skew measurements.
 
-## 4. Xây dựng producer và listener giải phóng connection đúng cách
+## 4. Implementing Producer and Listener That Release Connections Properly
 
-Mỗi kiểu `public` sau đây nằm trong file Java riêng tương ứng với tên kiểu. API sự kiện của `billing`:
+Each `public` type below belongs in its own matching `.java` file. `billing`'s event API:
 
 ```java
 // demo/shop/billing/InvoiceIssued.java
@@ -83,7 +83,7 @@ import java.util.UUID;
 public record InvoiceIssued(UUID invoiceId) {}
 ```
 
-Producer phát event bên trong transaction, rồi commit trước khi listener kiểu `@ApplicationModuleListener` xử lý:
+The producer publishes the event inside a transaction and commits before the `@ApplicationModuleListener` processes it:
 
 ```java
 // demo/shop/billing/InvoiceService.java
@@ -113,7 +113,7 @@ public class InvoiceService {
 }
 ```
 
-Consumer dùng `JdbcTemplate` để lấy và trả connection theo transaction do Spring quản lý:
+The consumer uses `JdbcTemplate` to acquire and release connections under the Spring-managed transaction:
 
 ```java
 // demo/shop/ledger/LedgerProjector.java
@@ -142,11 +142,11 @@ public class LedgerProjector {
 }
 ```
 
-`@ApplicationModuleListener` kết hợp xử lý sau commit, bất đồng bộ và transaction riêng trong Spring Modulith; ứng dụng phải có cấu hình asynchronous execution phù hợp, chẳng hạn `@EnableAsync` với executor được quản lý. Việc test chờ được dòng bút toán đã commit chỉ xác nhận **chức năng**. Cần thêm assertion tài nguyên để phát hiện connection mà một nhánh xử lý khác có thể quên đóng.
+`@ApplicationModuleListener` combines after-commit execution, asynchrony, and a separate transaction in Spring Modulith; the application must have appropriate async execution configured, such as `@EnableAsync` with a managed executor. Waiting for the committed ledger row only proves **functional correctness**. You still need resource assertions to catch connections that another code path might forget to close.
 
-## 5. Test phát hiện connection không được trả về HikariCP
+## 5. Test Detecting Connections Not Returned to HikariCP
 
-Giả sử Spring Boot sử dụng **HikariCP** làm datasource thực tế và thư viện test có JUnit 5, AssertJ, Awaitility cùng Spring Modulith Test. Đặt test trong `demo.shop.ledger` để `@ApplicationModuleTest` khởi động module `ledger` cùng dependency trực tiếp `billing`.
+Assume Spring Boot uses **HikariCP** as the real datasource and test dependencies include JUnit 5, AssertJ, Awaitility, and Spring Modulith Test. Place the test in `demo.shop.ledger` so `@ApplicationModuleTest` boots `ledger` along with its direct dependency `billing`.
 
 ```java
 // demo/shop/ledger/LedgerResourceLeakTest.java
@@ -177,12 +177,12 @@ class LedgerResourceLeakTest {
 
     @Test
     void returnsConnectionsAfterRepeatedEventFlows() {
-        // Khởi động datasource trước khi đọc MXBean.
+        // Initialize the datasource before accessing the MXBean.
         assertThat(jdbc.queryForObject("select 1", Integer.class)).isEqualTo(1);
         HikariPoolMXBean pool =
             Objects.requireNonNull(hikari.getHikariPoolMXBean());
 
-        // Chỉ bắt đầu từ trạng thái rảnh trong môi trường test cô lập.
+        // Start only from an idle state in an isolated test environment.
         await().atMost(Duration.ofSeconds(5))
             .untilAsserted(() ->
                 assertThat(pool.getActiveConnections()).isZero());
@@ -191,14 +191,14 @@ class LedgerResourceLeakTest {
             UUID id = UUID.randomUUID();
             invoices.issue(id);
 
-            // Truy vấn độc lập sẽ thấy dữ liệu sau khi listener commit.
+            // Independent query sees data once the listener commits.
             await().pollInterval(Duration.ofMillis(20))
                 .atMost(Duration.ofSeconds(5))
                 .untilAsserted(() ->
                     assertThat(ledgerCount(id)).isEqualTo(1));
         }
 
-        // Đã hết việc mà connection vẫn đang mượn => test thất bại.
+        // Work is finished yet connections remain borrowed => test fails.
         await().pollInterval(Duration.ofMillis(20))
             .atMost(Duration.ofSeconds(5))
             .untilAsserted(() -> {
@@ -206,7 +206,7 @@ class LedgerResourceLeakTest {
                 assertThat(pool.getThreadsAwaitingConnection()).isZero();
             });
 
-        // Kiểm tra cấu hình/giới hạn pool, không đòi total về 0.
+        // Verify pool limits/config; do not demand total == 0.
         assertThat(pool.getTotalConnections())
             .isLessThanOrEqualTo(hikari.getMaximumPoolSize());
     }
@@ -220,24 +220,24 @@ class LedgerResourceLeakTest {
 }
 ```
 
-Test khởi tạo và quan sát **30 event flow liên tiếp**, không cần tải cao; mục tiêu là tìm connection bị giữ lại qua nhiều lượt. `JdbcTemplate` của phép kiểm tra cũng mượn connection, nhưng trả connection trước khi `ledgerCount()` kết thúc. Vì vậy, assertion cuối thực hiện *sau* khi query trở về.
+The test triggers and observes **30 consecutive event flows** without needing high concurrency; the goal is catching connections retained across iterations. `JdbcTemplate` inside the check also borrows a connection, returning it before `ledgerCount()` exits. Thus, the final assertion runs *after* the query completes.
 
-**Giới hạn:** assertion `active = 0` phù hợp với database test cô lập, không có health check hoặc công việc nền đồng thời đang sử dụng cùng pool. Nếu ứng dụng có hoạt động DB hợp lệ liên tục, phải chọn thời điểm quiescence khác hoặc đo theo tài nguyên được gắn owner/correlation ID. Dữ liệu từ 30 lượt cần được dọn sau phép đo bằng cơ chế fixture cleanup hoặc dùng một database test dùng riêng và hủy sau khi class chạy xong.
+**Limitation:** asserting `active = 0` fits an isolated test database with no concurrent health checks or background jobs sharing the pool. If the application continuously performs valid DB work, pick a different quiescence point or track resources tagged by owner/correlation ID. Data from the 30 iterations should be cleaned afterward via fixture cleanup or a dedicated test database destroyed when the class ends.
 
-## 6. Tìm lỗi do chính code test mở JDBC connection
+## 6. Catching Leaks Caused by Test Code Opening JDBC Connections Directly
 
-Một nguyên nhân phổ biến là test viết truy vấn “để kiểm tra nhanh” nhưng quên đóng:
+A common culprit is a test writing a “quick verification query” and forgetting to close resources:
 
 ```java
-// Sai: mỗi lần gọi có thể giữ lại một connection đang được mượn.
+// Wrong: each call can leave a borrowed connection open.
 Connection connection = hikari.getConnection();
 PreparedStatement statement =
     connection.prepareStatement("select count(*) from ledger_entries");
 ResultSet rows = statement.executeQuery();
-// Thiếu close() cho ResultSet, PreparedStatement và Connection.
+// Missing close() for ResultSet, PreparedStatement, and Connection.
 ```
 
-Nếu dùng JDBC trực tiếp, đóng mọi resource kể cả khi assertion ném exception:
+When using raw JDBC, close every resource even if an assertion throws:
 
 ```java
 try (Connection connection = hikari.getConnection();
@@ -250,16 +250,16 @@ try (Connection connection = hikari.getConnection();
 }
 ```
 
-Các import chuẩn là `java.sql.Connection`, `PreparedStatement`, `ResultSet`. Cách này phù hợp với phép đọc JDBC độc lập của test; trong service hoặc listener có `@Transactional`, nên ưu tiên `JdbcTemplate` hoặc API dữ liệu được Spring quản lý để connection gắn với transaction đúng cách.
+Standard imports are `java.sql.Connection`, `PreparedStatement`, and `ResultSet`. This suits independent JDBC reads in tests; inside `@Transactional` services or listeners, prefer `JdbcTemplate` or Spring-managed data APIs so connections bind cleanly to transactions.
 
-Khi nghi ngờ rò connection, thử chạy test **không phát sự kiện** nhưng lặp lại chính hàm probe. Nếu active connection vẫn tăng, lỗi nhiều khả năng nằm ở code test. Nếu chỉ tăng khi listener xử lý, tập trung vào nhánh exception, câu lệnh JDBC thủ công và các API ngoài transaction trong consumer.
+When suspecting a connection leak, try running the test **without publishing events** while repeating the probe function itself. If active connections still climb, the bug likely resides in test code. If they only climb when the listener runs, focus on exception paths, manual JDBC calls, and non-transactional APIs inside the consumer.
 
-## 7. Kiểm tra executor và thread của luồng sự kiện
+## 7. Checking the Event Flow Executor and Threads
 
-`@ApplicationModuleListener` có thể sử dụng executor cho xử lý bất đồng bộ. Sau khi các event được xử lý, queue và số task đang chạy của **đúng executor** phải trở về trạng thái chờ hợp lệ:
+`@ApplicationModuleListener` can use an executor for async processing. After events finish processing, **the exact executor's** queue and active task count must return to a valid idle state:
 
 ```java
-// Trong class test, khi ứng dụng thực sự dùng bean "taskExecutor".
+// Inside the test class, when the application actually uses bean "taskExecutor".
 @Autowired
 @Qualifier("taskExecutor")
 ThreadPoolTaskExecutor taskExecutor;
@@ -281,13 +281,13 @@ void eventExecutorEventuallyBecomesIdle() {
 }
 ```
 
-Ví dụ bổ sung này đặt trong cùng test class ở mục 5; import `org.springframework.beans.factory.annotation.Qualifier` và `org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor`. Chỉ áp dụng khi đã xác nhận `@Async` của listener thực sự dùng bean `taskExecutor`: một ứng dụng có thể cấu hình tên hoặc routing executor khác. Queue rỗng và active bằng 0 **không chứng minh** không có thread leak ở tác vụ tự tạo ngoài executor đó.
+This additional check goes in the same test class from section 5; import `org.springframework.beans.factory.annotation.Qualifier` and `org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor`. Apply this only after confirming the listener's `@Async` actually routes to `taskExecutor`: an application may configure a different bean name or executor routing. An empty queue and zero active tasks **do not prove** there are no thread leaks in custom tasks spawned outside that executor.
 
-**Thread nhàn rỗi trong pool không phải leak.** Không yêu cầu `getPoolSize() == 0` sau mỗi test khi executor là bean của Spring dùng chung. Thay vào đó, theo dõi kích thước pool/queue qua các lượt xử lý, bảo đảm pool không tự tăng ngoài cấu hình, và kiểm tra shutdown khi context sở hữu executor thực sự đóng.
+**Idle threads inside a pool are not leaks.** Never demand `getPoolSize() == 0` after each test when the executor is a shared Spring bean. Instead, track pool/queue sizes across runs, ensure the pool does not grow past configured bounds, and verify shutdown when the owning context actually closes.
 
-## 8. Đóng tài nguyên do JUnit test sở hữu
+## 8. Closing Resources Owned by JUnit Tests
 
-JUnit gọi `@AfterEach` cả khi assertion ở test thất bại, nên đây là nơi phù hợp để đóng một executor mà **chính test** đã tạo. Ví dụ độc lập:
+JUnit invokes `@AfterEach` even when test assertions fail, making it the right place to close an executor created by **the test itself**. Standalone example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -323,42 +323,42 @@ class TestOwnedExecutorLifecycleTest {
 }
 ```
 
-Không gọi `shutdown()` lên `ThreadPoolTaskExecutor` được Spring quản lý trong `@AfterEach`: nhiều test có thể tái sử dụng cùng application context và cần executor đó còn sống. Quy tắc sở hữu cũng áp dụng với tài nguyên khác:
+Never call `shutdown()` on a Spring-managed `ThreadPoolTaskExecutor` inside `@AfterEach`: subsequent tests may reuse the same application context and need that executor alive. Ownership rules apply equally to other resources:
 
-- File/stream tự mở: dùng `try-with-resources`; thư mục tạm do JUnit tạo: dùng `@TempDir`.
-- Testcontainers: dùng vòng đời `@Testcontainers` / `@Container` hoặc container dùng chung có chính sách rõ ràng; tránh `new` rồi `start()` ở mỗi test mà không `stop()`.
-- Server/socket hoặc subscription do test tạo: đóng ở teardown, và kiểm tra callback/task nền thực sự dừng trước khi kết thúc test.
+- Self-opened files/streams: use `try-with-resources`; JUnit-managed temporary directories: use `@TempDir`.
+- Testcontainers: use `@Testcontainers` / `@Container` lifecycles or a shared container with a clear policy; avoid calling `new` and `start()` per test without `stop()`.
+- Test-created servers, sockets, or subscriptions: close them in teardown, and verify background callbacks/tasks genuinely stop before the test exits.
 
-Đừng dùng `@DirtiesContext` như một cách “chữa” rò tài nguyên mặc định: nó làm context đóng và tải lại, có thể che mất lỗi giữ tài nguyên và khiến suite chậm hơn. Chỉ dùng khi test chủ động thay đổi trạng thái Spring context đến mức không thể tái sử dụng.
+Never use `@DirtiesContext` as a default “fix” for resource leaks: it closes and reloads the context, potentially masking resource-retention bugs while slowing down the suite. Use it only when a test intentionally alters Spring context state beyond safe reuse.
 
-## 9. Phân biệt rò rỉ với backlog, cache và nhiễu phép đo
+## 9. Distinguishing Leaks from Backlogs, Caches, and Measurement Noise
 
-Trong Spring Modulith, event publication registry có thể giữ bản ghi **chưa hoàn tất** khi listener lỗi hoặc đang chờ retry. Bản ghi này không đồng nghĩa với connection leak, nhưng số bản ghi chưa hoàn tất cứ tăng sau khi tải đã dừng là tín hiệu cần điều tra. Kiểm tra theo tuổi publication, listener đích, correlation ID, lỗi gần nhất và chính sách retry; API hoặc bảng lưu trữ cụ thể phụ thuộc cấu hình event publication repository và phiên bản đang dùng.
+In Spring Modulith, the event publication registry may retain **incomplete** records when listeners fail or await retry. Such records do not equal a connection leak, yet an ever-growing incomplete count after load stops signals something to investigate. Inspect publication age, target listener, correlation ID, latest error, and retry policy; exact APIs or table schemas depend on your event publication repository configuration and version.
 
-Đọc dấu hiệu kết hợp thay vì kết luận từ một metric:
+Read signals in combination instead of jumping to conclusions from one metric:
 
-| Kết quả quan sát sau khi flow hoàn tất | Hướng chẩn đoán |
+| Observation after the flow completes | Diagnostic direction |
 | --- | --- |
-| Active connections tăng từ 0 → 1 → 2 qua nhiều lượt rồi không giảm | Tìm connection mượn trực tiếp không `close()`, code exception bỏ qua cleanup |
-| Active = 0, idle/total giữ ở mức vài connection | Pool giữ connection để tái sử dụng; đây là trạng thái bình thường |
-| Active cao, threads awaiting connection tăng, listener timeout | Pool cạn, truy vấn chậm/khóa DB hoặc connection bị giữ; kiểm tra stack trace và slow query |
-| Executor queue tăng dù DB không bận | Producer nhanh hơn consumer, task bị kẹt hoặc concurrency cấu hình thấp |
-| Event publication chưa hoàn tất nhưng executor đang idle | Listener lỗi, retry chưa chạy hoặc registry chưa được đánh dấu hoàn tất |
-| Thread count tăng trong quá trình chạy test rồi ổn định | Có thể là JVM/framework warmup; chỉ coi là leak khi tăng mãi hoặc không dừng lúc owner đóng |
+| Active connections climb 0 → 1 → 2 across iterations and never drop | Look for directly borrowed connections missing `close()`, or exception paths skipping cleanup |
+| Active = 0, idle/total stay at a few connections | Pool retains connections for reuse; normal steady state |
+| High active connections, rising awaiting threads, listener timeouts | Pool exhaustion, slow queries/DB locks, or leaked connections; inspect stack traces and slow queries |
+| Executor queue grows even while DB is idle | Producer outpaces consumer, wedged tasks, or overly tight concurrency settings |
+| Event publication remains incomplete while executor is idle | Listener failed, retry hasn't fired, or registry wasn't marked completed |
+| Thread count rises during test run then plateaus | Likely JVM/framework warmup; treat as a leak only if it grows unboundedly or survives owner shutdown |
 
-Để giảm báo động giả, chạy một số lượt warmup; đo khi không có test khác tranh chấp database/executor; dùng cùng cấu hình HikariCP, JVM, container và số lượt giữa các build. Nếu đo heap, xem xu hướng **sau GC và qua nhiều chu kỳ**, vì việc cấp phát nhiều object trong test không nhất thiết là memory leak.
+To cut false alarms, run warmup iterations, measure without competing DB/executor tests, and keep HikariCP, JVM, container, and iteration counts uniform across builds. When measuring heap, examine trends **post-GC across multiple cycles**, since heavy object allocation in tests does not automatically indicate a memory leak.
 
-## 10. Quality gate trong CI và tiêu chí hoàn thành
+## 10. CI Quality Gates and Completion Criteria
 
-Ghép kiểm tra tài nguyên vào chuỗi kiểm chứng của module:
+Wire resource checks into the module's verification chain:
 
-1. **Kiến trúc:** `ApplicationModules.of(ShopApplication.class).verify()` (với `ShopApplication` là lớp `@SpringBootApplication` trong `demo.shop`) để phát hiện phụ thuộc trái chiều hoặc vi phạm ranh giới module.
-2. **Chức năng:** `@ApplicationModuleTest` phải tạo đúng ledger entry sau `InvoiceIssued`; timeout cho bước chờ event/state là lỗi chức năng.
-3. **Tài nguyên:** sau nhiều lượt và khi không còn công việc nền, active connections và thread chờ connection phải về 0 trong môi trường test cô lập; queue executor phải trống nếu kiểm tra đúng executor.
-4. **Vòng đời test:** fixture đóng đúng resource do nó sở hữu, dữ liệu và Testcontainers được dọn theo chính sách; test độc lập với thứ tự chạy.
-5. **Theo dõi hiệu năng:** lưu duration, peak active/awaiting, queue depth, timeout count và số lượt; so sánh xu hướng thay vì dùng một ngưỡng mili giây tùy ý trên runner CI không ổn định.
+1. **Architecture:** `ApplicationModules.of(ShopApplication.class).verify()` (where `ShopApplication` is the `@SpringBootApplication` class in `demo.shop`) to catch reverse dependencies or module boundary violations.
+2. **Functionality:** `@ApplicationModuleTest` must create the expected ledger entry after `InvoiceIssued`; timeouts waiting on events or state count as functional failures.
+3. **Resources:** after multiple iterations with background work drained, active connections and connection-awaiting threads must return to 0 in an isolated test environment; the executor queue must be empty when checking the active event executor.
+4. **Test lifecycle:** fixtures close resources they own, and test data plus Testcontainers are cleaned up per policy; tests remain order-independent.
+5. **Performance tracking:** record duration, peak active/awaiting connections, queue depth, timeout counts, and iteration counts; compare trends instead of enforcing arbitrary millisecond thresholds on noisy CI runners.
 
-Ví dụ gate kiến trúc độc lập:
+Standalone architecture gate example:
 
 ```java
 import demo.shop.ShopApplication;
@@ -373,6 +373,6 @@ class ModuleBoundaryTest {
 }
 ```
 
-Trên pull request, ưu tiên test ngắn kiểm chứng tài nguyên trả về đúng vòng đời; đưa các lượt chạy lặp nhiều hơn và phân tích xu hướng vào job CI ổn định. Khi một assertion tài nguyên thất bại, báo cả **correlation ID, trạng thái flow, metric tại lúc lỗi và thread dump/stack trace thích hợp** để truy ra owner, thay vì chỉ tăng timeout.
+On pull requests, prefer short tests verifying resources return cleanly within their lifecycles; schedule higher-iteration runs and trend analysis in stable CI jobs. Whenever a resource assertion fails, log **correlation ID, flow state, metrics at failure time, and relevant thread dumps/stack traces** to identify the owner rather than simply bumping timeouts.
 
-Bài thực hành hoàn tất khi test tạo được event flow đúng, phát hiện được tình huống giữ connection/task bất thường, phân biệt được connection idle với leak, và chứng minh tài nguyên do JUnit tạo được đóng kể cả khi test thất bại. Đây là lớp bảo vệ thiết thực chống hồi quy hiệu năng và lỗi vòng đời trong ứng dụng Spring Modulith.
+This exercise is complete when tests drive the event flow properly, detect abnormal connection or task retention, distinguish idle pooled connections from leaks, and prove JUnit-owned resources close even when assertions fail. Together, these form a practical defense against performance regressions and lifecycle bugs in Spring Modulith applications.

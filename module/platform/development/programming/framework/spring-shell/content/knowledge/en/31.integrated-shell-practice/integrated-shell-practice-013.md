@@ -1,52 +1,52 @@
-# Bài tập tổng hợp từ đặc tả CLI đến công cụ có tài liệu và kiểm thử
+# Capstone Exercise: From CLI Specification to a Documented and Tested Tool
 
-Bài thực hành này đưa các phần của Spring Shell vào một sản phẩm nhỏ có thể chạy, lưu dữ liệu, hỗ trợ người dùng và được kiểm thử trước khi phát hành. Bạn sẽ xây dựng **Project CLI** để quản lý danh sách dự án: tạo dự án, xem chi tiết, liệt kê và lưu trữ dự án. Công cụ phải dùng được trong REPL, chạy một command từ terminal, thực thi script, trả output có cấu trúc, phân biệt lỗi bằng exit code và có hướng dẫn sử dụng.
+This practice exercise brings the pieces of Spring Shell together into a small, runnable product that persists data, guides users, and is tested before release. You will build **Project CLI** to manage a list of projects: create projects, view details, list projects, and archive projects. The tool must work in the REPL, run single commands from the terminal, execute scripts, return structured output, distinguish errors by exit code, and include usage documentation.
 
-Mục tiêu là hoàn thành một vòng phát triển có thể review:
+The goal is to complete a reviewable development cycle:
 
-1. Viết đặc tả CLI và tiêu chí chấp nhận.
-2. Thiết kế domain, service và nơi lưu dữ liệu.
-3. Khai báo command, converter và validation.
-4. Hoàn thiện interactive, non-interactive và script mode.
-5. Quy định output, exception và exit code.
-6. Viết unit test, shell test và process test.
-7. Đóng gói executable JAR và thử trên môi trường sạch.
-8. Viết README, ví dụ script và checklist phát hành.
+1. Write the CLI specification and acceptance criteria.
+2. Design the domain, service, and data persistence layer.
+3. Declare commands, converters, and validation.
+4. Implement interactive, non-interactive, and script modes.
+5. Define output formats, exception handling, and exit codes.
+6. Write unit tests, shell tests, and process tests.
+7. Package an executable JAR and test it in a clean environment.
+8. Write the README, example scripts, and release checklist.
 
-Các ví dụ lấy Spring Shell 3.1.6, Spring Boot 3.1.6 và Java 17 làm mốc. Nếu dự án dùng version khác, hãy đối chiếu API và dependency tương ứng trước khi sao chép mã.
+The examples target Spring Shell 3.1.6, Spring Boot 3.1.6, and Java 17 as a baseline. If your project uses another version, verify the matching APIs and dependencies before copying code.
 
-## 1. Bài toán và phạm vi sản phẩm
+## 1. Problem Statement and Product Scope
 
-Một nhóm phát triển cần một công cụ dòng lệnh nhỏ để theo dõi các dự án nội bộ. Người dùng cần tạo dự án, tìm theo mã, xem danh sách và lưu trữ dự án đã kết thúc. Công cụ phải dùng được khi người vận hành mở REPL, khi CI gọi một command và khi một script chạy nhiều thao tác liên tiếp.
+A development team needs a small command-line tool to track internal projects. Users need to create projects, look them up by code, list them, and archive finished projects. The tool must work when an operator opens the REPL, when CI invokes a single command, and when a script executes multiple sequential operations.
 
-Project CLI quản lý các trường:
+Project CLI manages these fields:
 
-| Trường | Kiểu | Quy tắc |
+| Field | Type | Rules |
 |---|---|---|
-| Code | Chuỗi có định dạng | Bắt buộc, dạng `OPS-1024` |
-| Name | Chuỗi | Bắt buộc, tối đa 60 ký tự |
-| Owner | Chuỗi | Bắt buộc, tối đa 40 ký tự |
-| Priority | Số nguyên | Từ 1 đến 5 |
-| Status | Enum | `ACTIVE` hoặc `ARCHIVED` |
+| Code | Formatted string | Required, format `OPS-1024` |
+| Name | String | Required, up to 60 characters |
+| Owner | String | Required, up to 40 characters |
+| Priority | Integer | Between 1 and 5 |
+| Status | Enum | `ACTIVE` or `ARCHIVED` |
 
-Mã dự án là duy nhất. Tạo trùng mã phải báo lỗi. Lưu trữ dự án không xóa dữ liệu; command chuyển trạng thái sang `ARCHIVED`. Gọi archive lần nữa trên một dự án đã lưu trữ không làm thay đổi kết quả.
+Project codes are unique. Creating a duplicate code must report an error. Archiving a project does not delete data; the command transitions its status to `ARCHIVED`. Calling archive again on an already-archived project leaves the result unchanged.
 
-Để capstone có thể chạy qua nhiều tiến trình, dữ liệu được lưu trong một file JSON. Adapter file phù hợp với công cụ cá nhân hoặc một tiến trình sử dụng tại một thời điểm. Nếu nhiều người hoặc nhiều tiến trình cùng cập nhật dữ liệu, cần thay adapter bằng database có transaction và cơ chế concurrency phù hợp.
+So the capstone can run across multiple processes, data is persisted in a JSON file. A file adapter fits a personal tool or single process operating at a time. If multiple users or concurrent processes update data simultaneously, replace the adapter with a database providing transactions and proper concurrency control.
 
-## 2. Viết đặc tả CLI trước khi viết code
+## 2. Writing the CLI Specification Before Writing Code
 
-Đặc tả phải mô tả cú pháp mà người dùng sẽ gõ, chứ không chỉ mô tả tên method Java.
+The specification must describe the syntax users type, not just Java method names.
 
-### 2.1. Command contract
+### 2.1. Command Contract
 
-| Command | Mục đích | Input | Kết quả thành công |
+| Command | Purpose | Input | Success Output |
 |---|---|---|---|
-| `project create` | Tạo dự án | `--code`, `--name`, `--owner`, `--priority` | Mã dự án và trạng thái |
-| `project show` | Xem một dự án | `--code` | Một bản ghi dự án |
-| `project list` | Liệt kê dự án | `--limit`, `--format` | Bảng hoặc JSON |
-| `project archive` | Lưu trữ dự án | `--code` | Trạng thái `ARCHIVED` |
+| `project create` | Create a project | `--code`, `--name`, `--owner`, `--priority` | Project code and status |
+| `project show` | View one project | `--code` | A single project record |
+| `project list` | List projects | `--limit`, `--format` | Table or JSON |
+| `project archive` | Archive a project | `--code` | Status `ARCHIVED` |
 
-Ví dụ cách gọi:
+Invocation examples:
 
 ~~~text
 project create --code OPS-1024 --name "Inventory API" --owner platform --priority 3
@@ -56,89 +56,89 @@ project list --limit 20 --format JSON
 project archive --code OPS-1024
 ~~~
 
-Command key và option name là giao diện công khai. Khi refactor implementation, giữ các tên này nếu không có quyết định breaking change.
+Command keys and option names form the public interface. When refactoring implementation details, preserve these names unless an explicit breaking change is decided.
 
-### 2.2. Quy tắc input
+### 2.2. Input Rules
 
-- `--code`, `--name`, `--owner` là bắt buộc khi tạo dự án.
-- `--priority` mặc định là `3`, giới hạn từ `1` đến `5`.
-- `--limit` mặc định là `20`, giới hạn từ `1` đến `100`.
-- `--format` mặc định là `TABLE`, nhận `TABLE` hoặc `JSON`.
-- Code được chuẩn hóa thành chữ hoa trước khi lưu.
-- Tên và owner được trim khoảng trắng ở hai đầu.
-- Mã không tồn tại phải được phân biệt với mã đã tồn tại.
-- Input không hợp lệ không được ghi dữ liệu.
+- `--code`, `--name`, and `--owner` are required when creating a project.
+- `--priority` defaults to `3`, bounded from `1` to `5`.
+- `--limit` defaults to `20`, bounded from `1` to `100`.
+- `--format` defaults to `TABLE`, accepting `TABLE` or `JSON`.
+- Codes are normalized to uppercase before saving.
+- Names and owners are trimmed of leading and trailing whitespace.
+- Missing codes must be distinguished from existing codes.
+- Invalid input must never write data.
 
-### 2.3. Quy tắc output và exit code
+### 2.3. Output and Exit Code Rules
 
-| Tình huống | Message | Exit code non-interactive |
+| Scenario | Message | Non-Interactive Exit Code |
 |---|---|---:|
-| Thành công | Kết quả command | 0 |
-| Cú pháp hoặc conversion không hợp lệ | Thông báo input | 2 theo mặc định parser |
-| Không tìm thấy dự án | `Project not found` | 3 |
-| Mã dự án đã tồn tại | `Project already exists` | 4 |
-| Không đọc/ghi được store | `Project store error` | 5 |
-| Lỗi không dự kiến | Thông báo an toàn | 1 |
+| Success | Command output | 0 |
+| Invalid syntax or conversion | Input error message | 2 by parser default |
+| Project not found | `Project not found` | 3 |
+| Project code already exists | `Project already exists` | 4 |
+| Store read/write failure | `Project store error` | 5 |
+| Unexpected error | Safe error message | 1 |
 
-Exit code `3`, `4`, `5` là contract của bài thực hành. Spring Shell 3.1.x có mặc định mã `2` cho lỗi parse option và `1` cho lỗi chung; ta bổ sung mã cho lỗi domain bằng exception resolver.
+Exit codes `3`, `4`, and `5` are this exercise's contract. Spring Shell 3.1.x defaults to `2` for option parsing errors and `1` for general errors; we add domain error codes via an exception resolver.
 
-Exit code chỉ có ý nghĩa với non-interactive process. Trong REPL, command lỗi hiển thị message nhưng người dùng vẫn có thể tiếp tục làm việc.
+Exit codes are meaningful only in non-interactive processes. In the REPL, failing commands display a message while letting the user continue working.
 
-### 2.4. Tiêu chí chấp nhận
+### 2.4. Acceptance Criteria
 
-Bài chỉ hoàn thành khi:
+The exercise is complete only when:
 
-- Có thể tạo dự án và đọc lại dự án sau khi khởi động process mới.
-- Mã trùng không ghi đè dự án cũ.
-- Code sai định dạng bị từ chối trước khi ghi dữ liệu.
-- Name rỗng và priority ngoài giới hạn bị validation từ chối.
-- List trả về đúng thứ tự ổn định và giới hạn số hàng.
-- JSON output parse được bằng công cụ JSON.
-- Archive chuyển trạng thái và có tính idempotent.
-- Cả REPL, non-interactive và script mode đều chạy được.
-- Lỗi domain trả đúng exit code trong process thật.
-- Test bao phủ converter, service, repository, command và process.
-- JAR chạy được từ thư mục làm việc khác nếu store path được cấu hình tuyệt đối.
-- README có đủ hướng dẫn build, chạy, cấu hình, script và xử lý lỗi.
+- You can create a project and read it back after starting a new process.
+- Duplicate codes do not overwrite existing projects.
+- Malformed codes are rejected before writing data.
+- Blank names and out-of-range priorities are rejected by validation.
+- List returns a stable sort order and enforces the row limit.
+- JSON output parses cleanly with standard JSON tools.
+- Archive transitions status and is idempotent.
+- REPL, non-interactive, and script modes all work.
+- Domain errors return the expected exit codes in real processes.
+- Tests cover converters, service, repository, commands, and processes.
+- The JAR runs from another working directory when the store path is configured as an absolute path.
+- README covers build, run, configuration, scripting, and error handling instructions.
 
-## 3. Thiết kế kiến trúc
+## 3. Architectural Design
 
-Tách command adapter khỏi nghiệp vụ và nơi lưu dữ liệu:
+Separate the command adapter from business logic and data storage:
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng / Script / CI"] --> R["Spring Shell runners"]
-    R --> P["Parser và argument binding"]
+    U["User / Script / CI"] --> R["Spring Shell runners"]
+    R --> P["Parser and argument binding"]
     P --> C["ProjectCommands"]
-    C --> CV["Converter và Bean Validation"]
+    C --> CV["Converter and Bean Validation"]
     CV --> S["ProjectService"]
-    S --> D["Domain model và business rules"]
+    S --> D["Domain model and business rules"]
     S --> RP["ProjectRepository"]
     RP --> J["JsonProjectRepository"]
     J --> F["projects.json"]
     C --> EH["CommandExceptionResolver"]
-    EH --> O["Message và exit code"]
+    EH --> O["Message and exit code"]
     C --> OUT["Table / JSON output"]
 ~~~
 
-Các lớp có trách nhiệm riêng:
+Classes have dedicated responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `ProjectCode` | Chuẩn hóa và kiểm tra định dạng code |
-| `Project` | Biểu diễn trạng thái dự án |
-| `ProjectRepository` | Hợp đồng đọc và lưu dự án |
-| `JsonProjectRepository` | Lưu dữ liệu vào file JSON |
-| `ProjectService` | Quy tắc tạo, tìm, liệt kê và archive |
-| `StringToProjectCodeConverter` | Chuyển token thành `ProjectCode` |
-| `ProjectCommands` | Nhận input và trình bày kết quả |
-| `ProjectCommandExceptionResolver` | Đổi lỗi domain thành message và exit code |
+| `ProjectCode` | Normalizes and validates code format |
+| `Project` | Represents project state |
+| `ProjectRepository` | Contract for reading and saving projects |
+| `JsonProjectRepository` | Persists data into a JSON file |
+| `ProjectService` | Rules for creating, finding, listing, and archiving |
+| `StringToProjectCodeConverter` | Converts tokens into `ProjectCode` |
+| `ProjectCommands` | Accepts input and formats output |
+| `ProjectCommandExceptionResolver` | Maps domain errors to messages and exit codes |
 
-Command không đọc/ghi file trực tiếp. Repository không biết terminal. Service không phụ thuộc Spring Shell. Cách phân chia này giúp test nghiệp vụ mà không phải khởi chạy terminal.
+Commands never read or write files directly. The repository knows nothing about terminals. The service has no dependency on Spring Shell. This separation allows testing business logic without starting a terminal.
 
-## 4. Tạo project và khai báo dependency
+## 4. Creating the Project and Declaring Dependencies
 
-Có thể tạo project Gradle với Java 17 và Spring Boot 3.1.6. Ví dụ `build.gradle`:
+You can create a Gradle project with Java 17 and Spring Boot 3.1.6. Example `build.gradle`:
 
 ~~~groovy
 plugins {
@@ -175,9 +175,9 @@ tasks.named('test') {
 }
 ~~~
 
-Spring Shell starter cung cấp parser, runner, terminal và command infrastructure. Validation starter cung cấp Jakarta Bean Validation provider. Test dependencies cung cấp JUnit, Spring test và shell test support.
+The Spring Shell starter supplies the parser, runners, terminal integration, and command infrastructure. The validation starter supplies a Jakarta Bean Validation provider. Test dependencies provide JUnit, Spring test, and shell test support.
 
-Cấu trúc source đề xuất:
+Recommended source layout:
 
 ~~~text
 project-cli/
@@ -216,11 +216,11 @@ project-cli/
             └── process/
 ~~~
 
-Giữ các package trong phạm vi component scan của class application. Nếu đặt class application ở package gốc `com.example.projectcli`, Spring Boot có thể scan các package con.
+Keep packages within the application class's component scan scope. Placing the application class in the root package `com.example.projectcli` allows Spring Boot to scan all subpackages.
 
-## 5. Cấu hình ứng dụng
+## 5. Configuring the Application
 
-Tạo `ProjectCliApplication`:
+Create `ProjectCliApplication`:
 
 ~~~java
 package com.example.projectcli;
@@ -237,7 +237,7 @@ public class ProjectCliApplication {
 }
 ~~~
 
-Cấu hình `application.yml`:
+Configure `application.yml`:
 
 ~~~yaml
 spring:
@@ -256,17 +256,17 @@ project:
     path: ./data/projects.json
 ~~~
 
-Trong Spring Shell 3.1.x, interactive, non-interactive và script runners được bật mặc định; khai báo rõ trong file giúp người bảo trì hiểu mode mà sản phẩm hỗ trợ. Runner sẽ chọn cách chạy phù hợp với input.
+In Spring Shell 3.1.x, interactive, non-interactive, and script runners are enabled by default; declaring them explicitly in the file helps maintainers see which modes the product supports. The runners pick the execution mode matching the incoming arguments.
 
-Đường dẫn store được cấu hình bằng `project.store.path`. Với máy cá nhân có thể dùng thư mục dữ liệu của người dùng; với CI hoặc scheduler nên truyền đường dẫn tuyệt đối bằng environment variable hoặc command-line property để không phụ thuộc working directory. Ví dụ trên dùng đường dẫn tương đối để dễ chạy lần đầu.
+The store path is configured via `project.store.path`. On a local workstation, a user data directory works well; in CI or schedulers, pass an absolute path via environment variable or command-line property to avoid depending on the working directory. The example uses a relative path for convenient first-time execution.
 
-Không đặt dữ liệu dự án trong thư mục build vì lệnh clean hoặc thay artifact có thể xóa dữ liệu. Trong production, cần xác định backup, quyền truy cập file và chính sách lưu trữ.
+Do not place project data inside build directories because clean tasks or artifact replacements can wipe data. In production, establish backup, file permissions, and retention policies.
 
-## 6. Xây dựng domain model
+## 6. Building the Domain Model
 
 ### 6.1. ProjectCode
 
-Code là value object. Constructor chuẩn hóa chữ hoa và từ chối format sai:
+Code is a value object. Its constructor normalizes to uppercase and rejects invalid formats:
 
 ~~~java
 package com.example.projectcli.domain;
@@ -290,9 +290,9 @@ public record ProjectCode(String value) {
 }
 ~~~
 
-Định dạng có ba chữ cái, dấu gạch nối và bốn chữ số. Chuẩn hóa nằm trong domain type để mọi caller đều nhận cùng một quy tắc, kể cả khi service được gọi từ test hoặc adapter khác.
+The format is three letters, a hyphen, and four digits. Normalization lives in the domain type so every caller obeys the same rule, including calls from tests or other adapters.
 
-### 6.2. Project và ProjectStatus
+### 6.2. Project and ProjectStatus
 
 ~~~java
 package com.example.projectcli.domain;
@@ -315,11 +315,11 @@ public record Project(
 }
 ~~~
 
-Repository lưu code ở dạng chuỗi canonical. Nhờ vậy JSON dễ đọc và không phụ thuộc cách Jackson serialize value object.
+The repository stores the code as a canonical string. That keeps JSON human-readable and independent of how Jackson serializes value objects.
 
-## 7. Tạo repository để lưu dữ liệu bền vững
+## 7. Creating the Repository for Persistent Storage
 
-### 7.1. Repository contract
+### 7.1. Repository Contract
 
 ~~~java
 package com.example.projectcli.store;
@@ -339,9 +339,9 @@ public interface ProjectRepository {
 }
 ~~~
 
-Service chỉ phụ thuộc interface này. Sau này có thể thay JSON file bằng JDBC hoặc API mà không cần đổi command.
+The service depends only on this interface. Later you can swap the JSON file for JDBC or an API without changing commands.
 
-### 7.2. Lỗi lưu trữ
+### 7.2. Storage Exception
 
 ~~~java
 package com.example.projectcli.service;
@@ -354,9 +354,9 @@ public class ProjectStoreException extends RuntimeException {
 }
 ~~~
 
-Không trả về danh sách rỗng khi file JSON hỏng. Danh sách rỗng là kết quả nghiệp vụ hợp lệ; file hỏng là lỗi lưu trữ. Hai trường hợp cần được phân biệt để người dùng không hiểu nhầm dữ liệu đã biến mất.
+Never return an empty list when the JSON file is corrupted. An empty list is a valid business result; a corrupted file is a storage failure. Distinguish the two cases so users do not mistakenly think their data vanished.
 
-### 7.3. JSON repository
+### 7.3. JSON Repository
 
 ~~~java
 package com.example.projectcli.store;
@@ -471,13 +471,13 @@ public class JsonProjectRepository implements ProjectRepository {
 }
 ~~~
 
-Repository tạo thư mục cha khi cần. Khi ghi, nó viết vào file tạm cùng thư mục rồi thay file chính bằng move. Nếu filesystem không hỗ trợ atomic move, adapter dùng replace thông thường.
+The repository creates parent directories when needed. When writing, it writes to a temporary file in the same directory and then swaps the main file via move. If the filesystem does not support atomic moves, the adapter falls back to a standard replace.
 
-Các method được đồng bộ trong một instance để tránh hai thread trong cùng process ghi đồng thời. Cơ chế này không khóa giữa nhiều process. Vì vậy, bài thực hành giả định một process Project CLI cập nhật file tại một thời điểm. Không dùng adapter này như một database đồng thời cho nhiều người dùng.
+Methods are synchronized within an instance to prevent two threads in the same process from writing concurrently. This mechanism does not lock across separate OS processes. Therefore, this exercise assumes a single Project CLI process updates the file at a time. Never use this adapter as a concurrent multi-user database.
 
-## 8. Viết service và quy tắc nghiệp vụ
+## 8. Writing the Service and Business Rules
 
-### 8.1. Domain exceptions
+### 8.1. Domain Exceptions
 
 ~~~java
 package com.example.projectcli.service;
@@ -577,13 +577,13 @@ public class ProjectService {
 }
 ~~~
 
-Service chịu trách nhiệm kiểm tra trùng mã, tìm dự án và archive. Validation cú pháp ở command giúp phản hồi sớm; service vẫn kiểm tra quy tắc nghiệp vụ vì service có thể được gọi từ adapter khác.
+The service is responsible for checking duplicate codes, looking up projects, and archiving. Syntax validation on commands gives early feedback; the service still enforces business rules because it can be invoked by other adapters.
 
-Archive idempotent: gọi lại không làm dự án chuyển sang trạng thái khác hoặc tạo bản ghi mới. Đây là tính chất hữu ích cho script retry.
+Archive is idempotent: calling it again neither changes the project to another state nor creates a new record. This property is helpful for script retries.
 
-## 9. Đăng ký converter
+## 9. Registering the Converter
 
-Spring Shell nhận token dưới dạng văn bản và cần chuyển thành ProjectCode. Tạo converter:
+Spring Shell receives tokens as text and needs to convert them to ProjectCode. Create a converter:
 
 ~~~java
 package com.example.projectcli.command;
@@ -604,11 +604,11 @@ public class StringToProjectCodeConverter
 }
 ~~~
 
-Converter được component scan thành bean. ConversionService của Spring sử dụng cặp source/target type để tìm converter phù hợp.
+The converter is component-scanned as a bean. Spring's ConversionService uses the source/target type pair to locate the matching converter.
 
-Converter chỉ chuẩn hóa và kiểm tra định dạng. Nó không truy vấn repository để xác định mã có tồn tại hay không. Tồn tại/không tồn tại là quy tắc nghiệp vụ thuộc service.
+The converter only normalizes and validates format. It does not query the repository to check whether a code exists. Existence or non-existence is a business rule belonging to the service.
 
-## 10. Viết command và định dạng output
+## 10. Writing Commands and Formatting Output
 
 ### 10.1. OutputFormat
 
@@ -750,15 +750,15 @@ public class ProjectCommands {
 }
 ~~~
 
-Command chỉ điều phối service và định dạng kết quả. Nó không biết file JSON nằm ở đâu. Nếu thay repository bằng database, command không cần đổi.
+Commands only coordinate the service and format output. They do not know where the JSON file lives. If the repository is replaced by a database, the commands do not change.
 
-Tên option và default được ghi trực tiếp trong annotation. Bean Validation kiểm tra name, owner và priority sau khi input đã được bind. ProjectCode converter kiểm tra định dạng code trước khi method chạy.
+Option names and defaults are declared directly in annotations. Bean Validation checks name, owner, and priority after inputs bind. The ProjectCode converter validates code format before the method runs.
 
-Nếu format enum không chuyển đổi được theo cách người dùng nhập, hãy quy định rõ TABLE và JSON trong help/README hoặc bổ sung converter riêng. Đừng giả định mọi parser đều tự chuẩn hóa enum theo cùng một quy tắc.
+If the format enum does not convert the way users type it, clearly document TABLE and JSON in help/README or add a custom converter. Never assume every parser normalizes enum casing by the same rules.
 
-## 11. Ánh xạ lỗi thành message và exit code
+## 11. Mapping Errors to Messages and Exit Codes
 
-Spring Shell 3.1.x hỗ trợ CommandExceptionResolver. Resolver trả về CommandHandlingResult có thể chứa message và exit code.
+Spring Shell 3.1.x supports CommandExceptionResolver. The resolver returns a CommandHandlingResult that can hold both a message and an exit code.
 
 ~~~java
 package com.example.projectcli.command;
@@ -798,21 +798,21 @@ public class ProjectCommandExceptionResolver
 }
 ~~~
 
-Trả về null khi resolver này không xử lý exception để resolver tiếp theo tiếp tục. Không bắt mọi exception rồi gán cùng một mã nếu ứng dụng cần phân biệt parse error, domain error và lỗi hệ thống.
+Return null when this resolver does not handle an exception so the next resolver can proceed. Never catch all exceptions and assign a single code when the application needs to distinguish parse errors, domain errors, and system failures.
 
-Trong Spring Shell 3.1.x, exit code của CommandHandlingResult có ý nghĩa ở non-interactive mode. Khi người dùng chạy REPL, resolver hiển thị message để họ tiếp tục. Kiểm tra mã thực tế bằng process test; đừng suy ra từ message.
+In Spring Shell 3.1.x, CommandHandlingResult's exit code takes effect in non-interactive mode. When users run the REPL, the resolver prints the message so they can continue. Verify actual exit codes with process tests rather than inferring them from messages.
 
-Nếu muốn lỗi store không tiết lộ đường dẫn hoặc chi tiết nội bộ, log cause ở phía ứng dụng và chỉ trả message an toàn cho người dùng. Ví dụ trên hiển thị path để thuận tiện cho bài thực hành; sản phẩm thật nên cân nhắc mức thông tin phù hợp.
+If store errors should not expose file paths or internal details, log the cause on the application side and return only a safe message to users. The example prints the path for convenience during this practice exercise; production applications should adjust detail levels accordingly.
 
-## 12. Kiểm tra cấu hình runner và các mode chạy
+## 12. Checking Runner Configuration and Execution Modes
 
-Spring Shell 3.1.x có ba runner:
+Spring Shell 3.1.x provides three runners:
 
-- InteractiveShellRunner mở REPL.
-- NonInteractiveShellRunner chạy command được truyền qua arguments.
-- ScriptShellRunner thực thi các command trong file script.
+- InteractiveShellRunner opens the REPL.
+- NonInteractiveShellRunner runs a command passed via arguments.
+- ScriptShellRunner executes commands from a script file.
 
-Các runner của Spring Shell 3.1.x được bật mặc định; có thể bật/tắt bằng các thuộc tính:
+Spring Shell 3.1.x runners are enabled by default; they can be toggled via properties:
 
 - `spring.shell.interactive.enabled`
 - `spring.shell.noninteractive.enabled`
@@ -820,13 +820,13 @@ Các runner của Spring Shell 3.1.x được bật mặc định; có thể b�
 
 ### 12.1. Interactive REPL
 
-Chạy ứng dụng không kèm command arguments trong terminal:
+Run the application without command arguments in a terminal:
 
 ~~~bash
 java -jar build/libs/project-cli-0.1.0.jar
 ~~~
 
-Sau đó nhập:
+Then type:
 
 ~~~text
 shell:> help
@@ -837,21 +837,21 @@ shell:> project archive --code OPS-1024
 shell:> exit
 ~~~
 
-REPL giữ cùng ApplicationContext trong suốt phiên. Người dùng có thể chạy nhiều command mà không phải khởi động JVM lại.
+The REPL keeps the same ApplicationContext throughout the session. Users can run multiple commands without restarting the JVM.
 
-### 12.2. Non-interactive command
+### 12.2. Non-Interactive Command
 
-Truyền command và option sau tên JAR:
+Pass the command and options after the JAR filename:
 
 ~~~bash
 java -jar build/libs/project-cli-0.1.0.jar project list --limit 20 --format JSON
 ~~~
 
-Một process chạy một command rồi kết thúc. Đây là mode phù hợp cho shell script và CI. Dữ liệu được lưu trong file nên command tiếp theo ở process mới vẫn đọc được dự án đã tạo.
+One process runs one command and exits. This mode fits shell scripts and CI. Because data is persisted to a file, the next command in a new process can still read previously created projects.
 
-### 12.3. Script mode
+### 12.3. Script Mode
 
-Tạo file `scripts/bootstrap.shell`:
+Create `scripts/bootstrap.shell`:
 
 ~~~text
 // Create sample projects
@@ -860,36 +860,36 @@ project create --code OPS-1002 --name "Billing Worker" --owner finance --priorit
 project list --limit 50 --format TABLE
 ~~~
 
-Trong Spring Shell 3.1.6, ScriptShellRunner nhận process argument bắt đầu bằng ký tự `@` và coi phần còn lại là đường dẫn script:
+In Spring Shell 3.1.6, ScriptShellRunner intercepts process arguments starting with `@` and treats the remainder as the script path:
 
 ~~~bash
 java -jar build/libs/project-cli-0.1.0.jar @scripts/bootstrap.shell
 ~~~
 
-Script runner chạy các command theo thứ tự trong file rồi kết thúc process. Bảo đảm script path đúng với working directory hiện tại; khi chạy từ scheduler, nên dùng đường dẫn tuyệt đối hoặc đặt working directory rõ ràng.
+The script runner executes commands in order from the file and then exits the process. Ensure the script path resolves against the current working directory; when running from a scheduler, use an absolute path or set an explicit working directory.
 
-Kiểm tra hành vi khi một command trong script lỗi bằng process test. Không giả định script sẽ dừng hay tiếp tục theo mong muốn nếu chưa xác minh version và runner đang dùng.
+Verify how errors inside a script behave using process tests. Never assume a script will stop or continue as desired without verifying your exact Spring Shell version and runner behavior.
 
-### 12.4. Phân biệt runner với command
+### 12.4. Distinguishing Runners from Commands
 
-Một command có thể được gọi trong nhiều mode, nhưng một số command tương tác chỉ có ý nghĩa trong REPL. Ví dụ command thoát shell không có ý nghĩa như một nghiệp vụ non-interactive.
+A command can be invoked across multiple modes, though certain interactive commands make sense only in the REPL. For example, a shell exit command makes no business sense non-interactively.
 
-Đặc tả mode cho command nếu cần. Với Project CLI, bốn command nghiệp vụ phải hoạt động trong REPL, non-interactive và script.
+Document applicable modes per command if necessary. For Project CLI, all four business commands must work in REPL, non-interactive, and script modes.
 
-## 13. Kiểm thử theo từng lớp
+## 13. Testing Layer by Layer
 
-Không dùng một test duy nhất để kiểm tra toàn bộ sản phẩm. Mỗi lớp cần test phù hợp.
+Do not rely on a single test to verify the entire product. Each layer needs appropriate tests.
 
-| Lớp | Mục tiêu | Công cụ |
+| Layer | Target | Tools |
 |---|---|---|
-| Value object | Format và normalization của ProjectCode | JUnit |
-| Converter | String thành ProjectCode | JUnit |
-| Service | Duplicate, not found, archive idempotent | JUnit/Mockito |
-| Repository | JSON read/write và lỗi file | JUnit, @TempDir |
+| Value object | Format and normalization of ProjectCode | JUnit |
+| Converter | String to ProjectCode | JUnit |
+| Service | Duplicate, not found, idempotent archive | JUnit/Mockito |
+| Repository | JSON read/write and file errors | JUnit, @TempDir |
 | Shell command | Registration, parsing, validation, output | @ShellTest, ShellTestClient |
-| Process | stdout, stderr, exit code và shutdown | ProcessBuilder |
+| Process | stdout, stderr, exit code, and shutdown | ProcessBuilder |
 
-### 13.1. Test ProjectCode và converter
+### 13.1. Testing ProjectCode and Converter
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -913,7 +913,7 @@ class ProjectCodeTests {
 }
 ~~~
 
-Test converter độc lập:
+Standalone converter test:
 
 ~~~java
 class StringToProjectCodeConverterTests {
@@ -935,11 +935,11 @@ class StringToProjectCodeConverterTests {
 }
 ~~~
 
-Hai test này xác minh logic domain và converter. Chúng chưa chứng minh Spring đã đăng ký converter hoặc shell đang dùng ConversionService phù hợp.
+These two tests verify domain and converter logic. They do not yet prove Spring registered the converter or that the shell uses the right ConversionService.
 
-### 13.2. Test service
+### 13.2. Testing the Service
 
-Dùng fake repository đơn giản hoặc Mockito để kiểm tra quy tắc nghiệp vụ:
+Use a simple fake repository or Mockito to verify business rules:
 
 ~~~java
 @Test
@@ -961,7 +961,7 @@ void createRejectsDuplicateCode() {
 }
 ~~~
 
-Test archive idempotent:
+Idempotent archive test:
 
 ~~~java
 @Test
@@ -986,11 +986,11 @@ void archivingArchivedProjectDoesNotWriteAgain() {
 }
 ~~~
 
-Các ví dụ giả định test có helper tạo Project fixture và static imports của Mockito/AssertJ. Trong test thật, giữ fixture rõ ràng để reviewer thấy trạng thái ban đầu.
+These examples assume helper methods for Project fixtures and Mockito/AssertJ static imports. In real tests, keep fixtures explicit so reviewers can clearly see initial state.
 
-### 13.3. Test JSON repository
+### 13.3. Testing the JSON Repository
 
-Dùng thư mục tạm để không ghi vào home directory thật:
+Use a temporary directory so tests never write to the real home directory:
 
 ~~~java
 @TempDir
@@ -1018,17 +1018,17 @@ void savesAndReadsProject() {
 }
 ~~~
 
-Nếu dùng ObjectMapper do Spring Boot cấu hình, test context có thể inject mapper đó thay vì tạo mapper thủ công. Mục tiêu là test được persistence và đảm bảo file được tạo ở đúng path.
+If using Spring Boot's configured ObjectMapper, the test context can inject that mapper instead of instantiating one manually. The goal is verifying persistence and confirming the file is written at the expected path.
 
-Bổ sung test file JSON lỗi hoặc không đọc được. Repository phải ném ProjectStoreException thay vì giả vờ trả về danh sách rỗng.
+Add tests for malformed or unreadable JSON files. The repository must throw ProjectStoreException rather than pretending to return an empty list.
 
-## 14. Shell test với ShellTestClient
+## 14. Shell Tests with ShellTestClient
 
-Spring Shell cung cấp test support để mô phỏng người dùng gửi command và đọc terminal screen.
+Spring Shell provides test support to simulate a user sending commands and inspecting the terminal screen.
 
-Với Spring Shell 3.1.x, non-interactive method có spelling `nonInterative`. Dùng đúng tên API của dependency dự án.
+In Spring Shell 3.1.x, the non-interactive method is spelled `nonInterative`. Use the exact API spelling of your project's dependency version.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -1077,11 +1077,11 @@ class ProjectCommandTests {
 }
 ~~~
 
-Dùng Awaitility vì shell có thể cập nhật screen bất đồng bộ. Không đọc screen ngay sau run rồi giả định output đã hoàn tất.
+Use Awaitility because the shell may update the screen asynchronously. Never inspect the screen immediately after run assuming output is already flushed.
 
-### 14.1. Kiểm tra validation
+### 14.1. Testing Validation
 
-Gửi input không hợp lệ:
+Send invalid input:
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -1126,9 +1126,9 @@ class ProjectValidationCommandTests {
 }
 ~~~
 
-Test này kiểm tra message validation và xác minh service không được gọi. Nếu ứng dụng tùy biến message hoặc locale, thay đoạn text assertion bằng một thông báo ổn định do ứng dụng định nghĩa.
+This test verifies the validation message and confirms the service is never invoked. If the application customizes messages or locales, replace the asserted text with a stable application-defined message.
 
-### 14.2. Kiểm tra converter
+### 14.2. Testing the Converter
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -1174,17 +1174,17 @@ class ProjectCodeConversionCommandTests {
 }
 ~~~
 
-Test này stub service theo ProjectCode canonical và xác minh shell chuyển `ops-1024` thành `OPS-1024` trước khi gọi service. Nhờ vậy test kiểm tra được converter qua đường command thực tế.
+This test stubs the service with the canonical ProjectCode and verifies that the shell converts `ops-1024` to `OPS-1024` before invoking the service. That verifies the converter through the actual command execution path.
 
-### 14.3. Kiểm tra script runner
+### 14.3. Testing the Script Runner
 
-Có thể kiểm tra script runner bằng process integration test dùng file script tạm. Không nên chỉ gọi ScriptShellRunner trực tiếp nếu mục tiêu là xác minh executable đã cấu hình đúng runner.
+You can verify the script runner with a process integration test using a temporary script file. Avoid only calling ScriptShellRunner directly if the goal is confirming the packaged executable is properly configured with the runner.
 
-## 15. Process test cho exit code
+## 15. Process Tests for Exit Codes
 
-ShellTestClient kiểm tra command trong phiên shell giả lập. Để kiểm tra exit code của hệ điều hành, chạy executable trong process riêng.
+ShellTestClient tests commands inside a simulated shell session. To verify operating system exit codes, run the executable in a separate process.
 
-Ví dụ test lỗi not found:
+Not-found error test example:
 
 ~~~java
 @Test
@@ -1216,42 +1216,42 @@ void missingProjectReturnsExitCodeThree() throws Exception {
 }
 ~~~
 
-Test cần cung cấp `javaExecutable`, `cliJar`, `tempDir` và các import tương ứng. Dùng file redirect để tránh deadlock khi process ghi nhiều dữ liệu vào pipe mà test chưa đọc.
+Tests must supply `javaExecutable`, `cliJar`, `tempDir`, and matching imports. Redirect to files to avoid pipe deadlocks if the process writes large output before the test reads it.
 
-Viết thêm test thành công với exit code `0`, lỗi duplicate với `4`, lỗi store với `5` và parser error theo mapping của framework. Không chỉ kiểm tra message: caller của executable thường quyết định hành động tiếp theo dựa vào exit code.
+Add tests for success with exit code `0`, duplicate error with `4`, store error with `5`, and parser errors per framework mappings. Do not check messages alone: callers of the executable decide next steps based on exit codes.
 
-## 16. Xác minh output máy đọc được
+## 16. Verifying Machine-Readable Output
 
-Chạy:
+Run:
 
 ~~~bash
 java -jar build/libs/project-cli-0.1.0.jar project list --format JSON
 ~~~
 
-Output cần là JSON hợp lệ. Kiểm tra bằng công cụ JSON:
+Output must be valid JSON. Verify with a JSON tool:
 
 ~~~bash
 java -jar build/libs/project-cli-0.1.0.jar project list --format JSON > projects.json
 jq . projects.json
 ~~~
 
-Nếu stdout có banner hoặc log, parser có thể thất bại. Tắt banner như cấu hình ở trên và cấu hình logging phù hợp. Nếu cần giữ log chẩn đoán, định tuyến log ra file hoặc stream riêng theo cấu hình đã kiểm tra.
+If stdout contains a banner or logs, the parser will fail. Disable the banner as configured above and configure logging appropriately. If diagnostic logs are needed, route logs to a file or separate stream according to verified configuration.
 
-Một contract output nên ghi rõ:
+An output contract should document:
 
-- JSON schema và tên field.
-- Cách biểu diễn enum.
-- Null và field thiếu.
+- JSON schema and field names.
+- Enum representation.
+- Nulls and missing fields.
 - Encoding.
-- Newline cuối.
-- Diagnostic ở stderr.
-- Có hay không ANSI color.
+- Trailing newline.
+- Diagnostics on stderr.
+- Presence or absence of ANSI colors.
 
-Không dùng snapshot raw toàn màn hình cho JSON nếu có thể parse JSON và so sánh cấu trúc.
+Do not snapshot raw full-screen output for JSON when you can parse JSON and assert structure directly.
 
-## 17. Viết script vận hành
+## 17. Writing Operational Scripts
 
-Ví dụ `scripts/bootstrap.shell`:
+Example `scripts/bootstrap.shell`:
 
 ~~~text
 // Initial data for a new environment
@@ -1260,47 +1260,47 @@ project create --code OPS-1002 --name "Billing Worker" --owner finance --priorit
 project list --limit 100 --format TABLE
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java -jar build/libs/project-cli-0.1.0.jar @scripts/bootstrap.shell
 ~~~
 
-Script có thể chạy lặp lại và gặp lỗi duplicate. Nếu muốn script idempotent, phải thiết kế rõ cách xử lý duplicate: bỏ qua khi đã tồn tại, dùng command upsert, hoặc kiểm tra trước khi create. Không nên âm thầm coi mọi duplicate là thành công nếu caller cần phát hiện cấu hình sai.
+Scripts may be re-run and encounter duplicate errors. If a script should be idempotent, explicitly design how duplicates are handled: skip existing items, add an upsert command, or check before creating. Never silently treat every duplicate as success when callers need to detect misconfiguration.
 
-Khi chạy trong CI:
+When running in CI:
 
-- Dùng working directory xác định.
-- Dùng path tuyệt đối cho script và store nếu cần.
-- Ghi log command và exit code.
-- Không truyền secret trên command line nếu process list có thể hiển thị arguments.
-- Đặt timeout cho job.
-- Lưu artifact hoặc backup nếu command thay đổi dữ liệu quan trọng.
+- Use a known working directory.
+- Use absolute paths for scripts and the store when needed.
+- Log commands and exit codes.
+- Never pass secrets on the command line where process lists can expose arguments.
+- Set job timeouts.
+- Save artifacts or backups when commands mutate critical data.
 
-## 18. Đóng gói executable JAR
+## 18. Packaging the Executable JAR
 
-Build và test:
+Build and test:
 
 ~~~bash
 ./gradlew clean test bootJar
 ~~~
 
-Artifact thường nằm ở:
+The artifact typically lands at:
 
 ~~~text
 build/libs/project-cli-0.1.0.jar
 ~~~
 
-Chạy từ terminal:
+Run from the terminal:
 
 ~~~bash
 java -jar build/libs/project-cli-0.1.0.jar help
 java -jar build/libs/project-cli-0.1.0.jar project list
 ~~~
 
-Kiểm tra executable JAR trên môi trường sạch có Java 17 nhưng không có IDE, không có classpath từ Gradle và không có file cấu hình phát triển ngoài dự kiến.
+Test the executable JAR in a clean environment with Java 17, without an IDE, without Gradle's classpath, and without unexpected development config files.
 
-Nếu cần phân phối ZIP, cấu trúc có thể là:
+If distributing a ZIP archive, a layout could be:
 
 ~~~text
 project-cli-0.1.0/
@@ -1315,11 +1315,11 @@ project-cli-0.1.0/
 └── LICENSE
 ~~~
 
-Không đóng gói file dữ liệu cá nhân hoặc store JSON của môi trường phát triển vào artifact phát hành.
+Do not bundle personal data files or development JSON stores into release artifacts.
 
-### 18.1. Script wrapper cho Linux/macOS
+### 18.1. Wrapper Script for Linux/macOS
 
-Ví dụ `project-cli.sh`:
+Example `project-cli.sh`:
 
 ~~~bash
 #!/usr/bin/env sh
@@ -1329,9 +1329,9 @@ APP_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 exec java -jar "$APP_DIR/project-cli.jar" "$@"
 ~~~
 
-Wrapper xác định thư mục chứa JAR và chuyển tiếp nguyên vẹn arguments. Sau khi đóng gói, cấp quyền thực thi cho file shell script.
+The wrapper locates the JAR directory and forwards arguments intact. After packaging, grant execute permission on the shell script.
 
-### 18.2. Script wrapper cho Windows PowerShell
+### 18.2. Wrapper Script for Windows PowerShell
 
 ~~~powershell
 $AppDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -1339,23 +1339,23 @@ $AppDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 exit $LASTEXITCODE
 ~~~
 
-Wrapper cần giữ exit code của Java process. Nếu PowerShell script luôn trả `0`, CI có thể đánh dấu thành công dù command đã thất bại.
+The wrapper must preserve the Java process's exit code. If a PowerShell script always exits `0`, CI can mark a failed command as successful.
 
-## 19. Viết README cho người dùng
+## 19. Writing a User-Facing README
 
-README nên hướng dẫn người dùng chưa biết source code vẫn cài và sử dụng được.
+The README should enable a user unfamiliar with the source code to install and run the tool.
 
-Một cấu trúc đề xuất:
+Suggested structure:
 
 ~~~markdown
 # Project CLI
 
-Project CLI quản lý dự án từ terminal.
+Project CLI manages projects from the terminal.
 
 ## Requirements
 
-- Java 17 hoặc tương thích với runtime đã build.
-- Quyền đọc/ghi thư mục lưu dữ liệu.
+- Java 17 or compatible with the build runtime.
+- Read/write permissions for the data storage directory.
 
 ## Build
 
@@ -1396,11 +1396,11 @@ java -jar project-cli.jar @scripts/bootstrap.shell
 Check Java version, store path permissions, command help and exit code.
 ~~~
 
-README phải khớp với command key, default và exit code thực tế. Nếu thay option hoặc output schema, cập nhật README cùng test contract.
+The README must match actual command keys, defaults, and exit codes. Whenever options or output schemas change, update the README alongside contract tests.
 
-## 20. Viết help và ví dụ sử dụng
+## 20. Writing Help and Usage Examples
 
-Spring Shell có built-in help. Sau khi chạy REPL:
+Spring Shell provides built-in help. After launching the REPL:
 
 ~~~text
 shell:> help
@@ -1408,128 +1408,128 @@ shell:> help project create
 shell:> help project list
 ~~~
 
-Mỗi command cần description ngắn và option name dễ hiểu. README cung cấp ví dụ hoàn chỉnh; help giải thích cú pháp ngay trong ứng dụng.
+Every command needs a concise description and intuitive option names. The README supplies complete workflows; help explains syntax directly inside the application.
 
-Kiểm tra:
+Verify:
 
-- Command có xuất hiện trong help không?
-- Option có hiển thị đúng tên và kiểu không?
-- Required/optional có dễ nhận ra không?
-- Default có được giải thích không?
-- Ví dụ có chạy được với artifact mới build không?
-- Alias có được ghi trong tài liệu nếu có?
+- Does the command appear in help?
+- Do options display accurate names and types?
+- Are required vs. optional flags clear?
+- Are defaults explained?
+- Do examples work against the newly built artifact?
+- Are aliases documented if any exist?
 
-Không xem help là tài liệu duy nhất. Automation thường dùng README hoặc runbook mà không mở REPL.
+Do not treat help as the sole documentation. Automation authors often consult the README or runbooks without opening the REPL.
 
-## 21. Quy trình hoàn thiện capstone
+## 21. Workflow for Completing the Capstone
 
-Thực hiện theo thứ tự để mỗi giai đoạn có đầu ra review được:
+Work sequentially so each stage yields a reviewable deliverable:
 
-| Giai đoạn | Đầu ra | Điều kiện qua bước |
+| Stage | Deliverable | Gate to Advance |
 |---|---|---|
-| Đặc tả | Command contract và acceptance criteria | Cú pháp, lỗi và output rõ |
-| Thiết kế | Sơ đồ lớp và repository contract | Command không chứa persistence logic |
-| Project setup | Build file và application config | Dependency/runtime đồng bộ |
-| Domain | ProjectCode, Project, status | Format và invariant có test |
-| Persistence | Repository JSON | Dữ liệu còn sau process restart |
-| Service | Create/show/list/archive | Quy tắc nghiệp vụ có unit test |
-| Shell adapter | Commands, converter, validation | Command chạy qua parser |
-| Error policy | Exception resolver và exit code | Process trả đúng mã |
-| Execution | REPL, non-interactive, script | Cả ba mode được kiểm tra |
-| Test | Unit, shell, repository, process | Regression quan trọng được bảo vệ |
-| Packaging | Executable JAR và wrapper | Chạy trên môi trường sạch |
-| Documentation | README, script, help | Người dùng có thể tự chạy |
+| Specification | Command contract and acceptance criteria | Clear syntax, errors, and outputs |
+| Design | Class diagram and repository contract | Commands hold no persistence logic |
+| Project setup | Build file and application config | Dependencies and runtime aligned |
+| Domain | ProjectCode, Project, status | Format and invariants tested |
+| Persistence | JSON repository | Data survives process restarts |
+| Service | Create/show/list/archive | Business rules covered by unit tests |
+| Shell adapter | Commands, converter, validation | Commands run through the parser |
+| Error policy | Exception resolver and exit codes | Process returns right exit codes |
+| Execution | REPL, non-interactive, script | All three modes verified |
+| Tests | Unit, shell, repository, process | Critical regressions guarded |
+| Packaging | Executable JAR and wrappers | Runs in a clean environment |
+| Documentation | README, scripts, help | Users can run independently |
 
-Không bắt đầu đóng gói khi repository chỉ hoạt động bằng dữ liệu test trong memory. Hãy kiểm tra dữ liệu tồn tại sau khi process kết thúc và khởi động lại.
+Do not start packaging while the repository only works with in-memory test data. Verify that data persists across process termination and restart.
 
-## 22. Những lỗi thường gặp khi tích hợp
+## 22. Common Integration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Converter không chạy | Converter không phải bean hoặc sai target type | Test ConversionService và shell command |
-| Validation không chạy | Thiếu provider hoặc constraint sai kiểu | Kiểm tra validation starter và Jakarta imports |
-| Dữ liệu biến mất sau mỗi lần gọi | Repository chỉ dùng memory | Test process restart và file store |
-| Store file không được tạo | Parent directory không có quyền ghi | Kiểm tra path và filesystem permissions |
-| JSON không parse được | Banner/log chen vào stdout | Redirect stdout/stderr và kiểm tra output |
-| Exit code luôn là 0 | Exception resolver không trả CommandHandlingResult đúng | ProcessBuilder test |
-| Script không chạy | Script runner tắt hoặc argument không bắt đầu bằng @ | Kiểm tra runner và đường dẫn file |
-| Script dùng nhầm store | Environment variable hoặc working directory khác | Kiểm tra resolved path trong profile chẩn đoán |
-| Process không thoát | Thread nền hoặc runner sai mode | Kiểm tra context lifecycle và process timeout |
-| Test shell đọc screen quá sớm | Output bất đồng bộ | Dùng Awaitility |
-| Test repository ghi vào home thật | Không dùng @TempDir | Dùng path tạm cho từng test |
-| Hai process ghi đè dữ liệu | File adapter không có inter-process lock | Chỉ cho một writer hoặc chuyển sang database |
+| Converter does not run | Converter is not a bean or target type mismatches | Test ConversionService and shell command |
+| Validation does not run | Missing provider or constraint on wrong type | Check validation starter and Jakarta imports |
+| Data vanishes after each invocation | Repository is in-memory only | Test process restart and file store |
+| Store file cannot be created | Parent directory lacks write permissions | Inspect path and filesystem permissions |
+| JSON fails to parse | Banner/logs injected into stdout | Redirect stdout/stderr and inspect output |
+| Exit code is always 0 | Exception resolver not returning proper CommandHandlingResult | ProcessBuilder test |
+| Script does not run | Script runner disabled or argument lacks `@` prefix | Check runner settings and file path |
+| Script uses wrong store | Different environment variable or working directory | Print resolved path in a diagnostic profile |
+| Process does not exit | Background thread or wrong runner mode | Inspect context lifecycle and process timeout |
+| Shell test reads screen too early | Output arrives asynchronously | Use Awaitility |
+| Repository test writes to real home dir | Missing `@TempDir` | Use temporary path per test |
+| Two processes overwrite data | File adapter lacks inter-process locking | Restrict to one writer or migrate to a database |
 
-## 23. Bài kiểm tra cuối cùng trên môi trường sạch
+## 23. Final Verification in a Clean Environment
 
-Sau khi build, tạo một thư mục làm việc mới và chạy các kịch bản sau:
+After building, create a fresh working directory and run these scenarios:
 
-1. Gọi help và kiểm tra bốn command xuất hiện.
-2. Tạo dự án OPS-1024.
-3. Gọi một process mới để show OPS-1024.
-4. Gọi list với TABLE và JSON.
-5. Dùng JSON parser xác minh output.
-6. Thử tạo lại OPS-1024 và kiểm tra exit code `4`.
-7. Show một code không tồn tại và kiểm tra exit code `3`.
-8. Thử code sai format và kiểm tra lỗi conversion.
-9. Thử name rỗng và priority bằng `0`.
-10. Archive dự án và gọi archive lần thứ hai.
-11. Chạy bootstrap script.
-12. Đổi project.store.path sang một thư mục tạm và xác minh dữ liệu được ghi đúng nơi.
-13. Chạy wrapper Linux/macOS hoặc PowerShell và xác minh exit code được truyền tiếp.
-14. Chạy lại toàn bộ unit, shell và process tests.
+1. Run help and confirm all four commands appear.
+2. Create project OPS-1024.
+3. Run a new process to show OPS-1024.
+4. Run list with both TABLE and JSON.
+5. Verify JSON output using a JSON parser.
+6. Attempt to create OPS-1024 again and check exit code `4`.
+7. Show a nonexistent code and check exit code `3`.
+8. Try a malformed code and check the conversion error.
+9. Try a blank name and priority `0`.
+10. Archive the project and run archive a second time.
+11. Run the bootstrap script.
+12. Point project.store.path to a temporary directory and verify data writes there.
+13. Run the Linux/macOS or PowerShell wrapper and verify exit codes propagate.
+14. Re-run the full unit, shell, and process test suites.
 
-Ghi lại môi trường kiểm tra: Java version, OS, artifact version, store path, command và exit code. Điều này giúp tái hiện lỗi khi phát hành.
+Record the test environment: Java version, OS, artifact version, store path, commands, and exit codes. This makes release issues reproducible.
 
-## 24. Checklist Definition of Done
+## 24. Definition of Done Checklist
 
-- [ ] Đặc tả command và acceptance criteria được lưu.
-- [ ] Bốn command create/show/list/archive được đăng ký.
-- [ ] ProjectCode được chuẩn hóa và converter hoạt động.
-- [ ] Validation kiểm tra name, owner, priority và limit.
-- [ ] Service bảo vệ duplicate, not found và archive idempotency.
-- [ ] Repository JSON lưu dữ liệu bền vững.
-- [ ] File ghi qua temporary file và replace.
-- [ ] Output TABLE và JSON có thể sử dụng.
-- [ ] Exception resolver trả message và exit code đúng.
-- [ ] REPL chạy được trong terminal.
-- [ ] Non-interactive command chạy được từ process mới.
-- [ ] Script runner thực thi file script.
-- [ ] Unit test cho domain, converter và service.
-- [ ] Repository test dùng thư mục tạm.
-- [ ] Shell test kiểm tra parser, validation và output.
-- [ ] Process test kiểm tra exit code và timeout.
-- [ ] Executable JAR được tạo bằng bootJar.
-- [ ] Wrapper giữ nguyên arguments và exit code.
-- [ ] README và script ví dụ khớp với artifact.
-- [ ] Đã thử trên môi trường sạch.
-- [ ] Giới hạn file store một writer được ghi rõ.
+- [ ] Command specification and acceptance criteria are documented.
+- [ ] All four commands create/show/list/archive are registered.
+- [ ] ProjectCode normalizes inputs and converter works.
+- [ ] Validation checks name, owner, priority, and limit.
+- [ ] Service enforces duplicates, not-found, and archive idempotency.
+- [ ] JSON repository persists data reliably.
+- [ ] File writes go through a temporary file and move/replace.
+- [ ] Both TABLE and JSON outputs are usable.
+- [ ] Exception resolver returns accurate messages and exit codes.
+- [ ] REPL runs in a terminal.
+- [ ] Non-interactive commands run from fresh processes.
+- [ ] Script runner executes script files.
+- [ ] Unit tests cover domain, converter, and service.
+- [ ] Repository tests use temporary directories.
+- [ ] Shell tests verify parser, validation, and output.
+- [ ] Process tests verify exit codes and timeouts.
+- [ ] Executable JAR is built with bootJar.
+- [ ] Wrappers preserve arguments and exit codes.
+- [ ] README and sample scripts match the artifact.
+- [ ] Verified in a clean environment.
+- [ ] Single-writer limitation of the file store is documented.
 
-## 25. Mở rộng sau capstone
+## 25. Extending Beyond the Capstone
 
-Sau khi hoàn thành phiên bản đầu, có thể mở rộng theo từng nhu cầu:
+Once the initial version is complete, extend as needed:
 
-- Thay JSON repository bằng Spring Data JDBC hoặc JPA.
-- Thêm search theo owner, status và priority.
-- Thêm pagination và sort.
-- Thêm CSV export và import.
-- Thêm shell completion cho code và status.
-- Thêm availability để chặn command khi chưa cấu hình store.
-- Thêm audit log cho create/archive.
-- Thêm backup và restore.
-- Thêm native image nếu startup/footprint là yêu cầu thực tế.
-- Thêm process-level compatibility tests vào CI.
+- Replace the JSON repository with Spring Data JDBC or JPA.
+- Add filtering by owner, status, and priority.
+- Add pagination and sorting.
+- Add CSV export and import.
+- Add shell completion for project codes and statuses.
+- Add availability checks to block commands when no store is configured.
+- Add audit logging for create/archive operations.
+- Add backup and restore commands.
+- Add native image builds if startup time or footprint requires it.
+- Add process-level compatibility tests to CI.
 
-Mỗi tính năng mới cần cập nhật command contract, help, README và test. Tránh thêm option chỉ vì có thể thêm; chỉ thêm khi có use case và quy tắc rõ.
+Every new feature must update the command contract, help, README, and tests. Avoid adding options just because you can; add them only when backed by a clear use case and rule.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Capstone Project CLI hoàn thành một vòng phát triển Spring Shell từ đặc tả đến công cụ có thể phân phối. Đặc tả định nghĩa command key, option, default, output và lỗi. Domain/service bảo vệ quy tắc nghiệp vụ. Converter và validation xử lý input ở ranh giới shell. Repository lưu dữ liệu qua nhiều lần chạy. Runner hỗ trợ REPL, một command non-interactive và script.
+The Project CLI capstone completes a full Spring Shell development cycle from specification to a distributable tool. The specification defines command keys, options, defaults, outputs, and errors. The domain and service enforce business rules. Converters and validation sanitize inputs at the shell boundary. The repository persists data across runs. Runners support the REPL, single non-interactive commands, and scripts.
 
-Unit test bảo vệ logic nhỏ; shell test xác minh parser, registration và màn hình; process test xác minh exit code, stream và vòng đời executable. Cuối cùng, executable JAR, wrapper và README biến project thành công cụ người khác có thể cài và sử dụng.
+Unit tests guard fine-grained logic; shell tests verify parsing, registration, and rendered screens; process tests verify exit codes, streams, and executable lifecycle. Finally, the executable JAR, wrappers, and README turn the project into a tool others can install and operate.
 
-Hãy xem README, help, command syntax, output schema và exit code là một phần của sản phẩm. Khi một trong các hợp đồng đó thay đổi, hãy cập nhật test và tài liệu trong cùng một thay đổi.
+Treat the README, help, command syntax, output schemas, and exit codes as part of the product. Whenever any of those contracts change, update tests and documentation in the same change.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1.6 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
 - [Spring Shell 3.1 API: ScriptShellRunner](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/jline/ScriptShellRunner.html)
@@ -1539,4 +1539,3 @@ Hãy xem README, help, command syntax, output schema và exit code là một ph�
 - [Spring Boot 3.1 Reference Documentation](https://docs.spring.io/spring-boot/docs/3.1.x/reference/html/)
 - [Spring Framework: Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html)
 - [Spring Framework: Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html)
-

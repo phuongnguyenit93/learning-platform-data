@@ -1,103 +1,103 @@
-# Metric lỗi và retry
+# Error and retry metrics
 
-Metric lỗi và retry giúp nhóm vận hành biết application event đang được xử lý tốt đến đâu, listener nào thường thất bại, publication nào bị tồn đọng và cơ chế thử lại có đưa hệ thống trở về trạng thái bình thường hay không. Một dashboard chỉ đếm số exception là chưa đủ: cần đo cả số lần xử lý, tỷ lệ thành công, số lần lên lịch retry, retry đã cạn ngân sách, tuổi publication chưa hoàn tất và độ trễ từ lúc event được phát đến khi listener hoàn tất.
+Error and retry metrics let operations teams see how well application events are being processed, which listeners fail frequently, which publications are building up, and whether retry mechanisms are returning the system to normal. A dashboard that only counts exceptions is not enough: you need to measure processing counts, success rates, scheduled retries, exhausted retries, age of incomplete publications, and latency from event publication to listener completion.
 
-Trong Spring Modulith, `@ApplicationModuleListener` hỗ trợ giao event bất đồng bộ sau commit; Event Publication Registry theo dõi trạng thái publication đến transactional listener và giúp phát hiện publication chưa hoàn tất. Registry là nguồn thông tin quan trọng về trạng thái giao publication, còn metric ứng dụng mô tả sức khỏe, hiệu năng và chính sách retry. Cần phân biệt hai phần này để không nhầm một publication đang incomplete với một lần retry đã được lên lịch.
+In Spring Modulith, `@ApplicationModuleListener` supports asynchronous post-commit event delivery; the Event Publication Registry tracks publication status to transactional listeners and helps detect incomplete publications. The registry is an important source of truth for publication delivery status, while application metrics describe health, performance, and retry policy behavior. Distinguish these two aspects so an incomplete publication is not mistaken for a scheduled retry.
 
-## 1. Metric trả lời câu hỏi vận hành nào?
+## 1. Which operational questions do metrics answer?
 
-Với mỗi luồng event, nhóm vận hành cần trả lời được:
+For each event flow, the operations team needs to answer:
 
-- Có bao nhiêu lần listener được gọi và bao nhiêu lần thành công?
-- Tỷ lệ lỗi đang tăng hay chỉ có một vài lỗi đơn lẻ?
-- Lỗi tập trung ở listener, event type hay nhóm nguyên nhân nào?
-- Bao nhiêu retry đã được lên lịch, đang chờ, đang chạy hoặc đã hết giới hạn?
-- Publication incomplete lâu nhất đã tồn tại bao lâu?
-- Backlog đang tăng nhanh hơn tốc độ xử lý hay không?
-- Sau một đợt lỗi, event có được xử lý thành công khi retry không?
-- Độ trễ xử lý có còn nằm trong SLO của nghiệp vụ không?
+- How many times was a listener invoked, and how many times did it succeed?
+- Is the error rate rising, or are there only isolated errors?
+- Are errors concentrated in a specific listener, event type, or root-cause category?
+- How many retries are scheduled, waiting, running, or exhausted?
+- How long has the oldest incomplete publication been sitting?
+- Is the backlog growing faster than the processing rate?
+- After an error spike, are events succeeding on retry?
+- Does processing latency remain within the business SLO?
 
-Metric nên đo trạng thái tổng hợp và xu hướng. Để điều tra một event cụ thể, dùng log và trace có `event_id`, `publication_id` hoặc correlation ID. Không đưa các định danh duy nhất này vào nhãn metric vì chúng làm cardinality tăng không giới hạn.
+Metrics should measure aggregated state and trends. To investigate a specific event, use logs and traces with `event_id`, `publication_id`, or correlation ID. Do not put these unique identifiers into metric labels because they cause unbounded cardinality growth.
 
-## 2. Phân biệt attempt, failure, retry và publication incomplete
+## 2. Distinguishing attempt, failure, retry, and incomplete publication
 
-Các khái niệm này liên quan nhưng không đồng nghĩa:
+These concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Metric thường dùng |
+| Concept | Meaning | Common metrics |
 | --- | --- | --- |
-| Attempt | Một lần listener thực sự bắt đầu xử lý publication. | Tổng attempt, thời lượng xử lý. |
-| Success | Một attempt hoàn tất thành công theo transaction boundary đã chọn. | Tổng success, tỷ lệ success. |
-| Failure | Một attempt kết thúc bằng lỗi. | Tổng failure theo nhóm lỗi. |
-| Retry scheduled | Chính sách quyết định sẽ thử lại vào thời điểm sau. | Số retry được lên lịch, retry delay. |
-| Retry executed | Một lần thử lại thực sự bắt đầu. | Số retry attempt, thời lượng retry. |
-| Retry exhausted | Publication hoặc tác vụ đã hết ngân sách retry. | Số lần cạn retry, số event cần can thiệp. |
-| Publication incomplete | Registry chưa ghi nhận listener hoàn tất publication. | Số publication incomplete, tuổi publication lâu nhất. |
+| Attempt | One actual start of listener processing for a publication. | Total attempts, processing duration. |
+| Success | One attempt completing successfully under the chosen transaction boundary. | Total successes, success ratio. |
+| Failure | One attempt ending with an error. | Total failures by error category. |
+| Retry scheduled | Policy decides to try again at a later time. | Scheduled retries, retry delay. |
+| Retry executed | A retry attempt actually starts. | Retry attempts, retry duration. |
+| Retry exhausted | A publication or task has exhausted its retry budget. | Exhausted retry count, events needing intervention. |
+| Incomplete publication | The registry has not yet recorded listener completion for the publication. | Incomplete publication count, oldest publication age. |
 
-Một failure không nhất thiết dẫn đến retry. Lỗi dữ liệu hoặc lỗi hợp đồng có thể bị phân loại là không retry được. Ngược lại, một publication incomplete có thể do tiến trình dừng giữa chừng, kể cả khi không có exception được ghi nhận. Một retry scheduled cũng chưa phải retry executed: tác vụ có thể vẫn đang chờ thời điểm tiếp theo.
+A failure does not necessarily lead to a retry. Data errors or contract errors may be classified as non-retryable. Conversely, an incomplete publication may result from a process stopping mid-flight, even when no exception was recorded. Nor is a scheduled retry the same as an executed retry: the task may still be waiting for its scheduled time.
 
-Không dùng một counter chung tên `event_errors` để đại diện cho tất cả các trạng thái. Tách metric theo ý nghĩa giúp dashboard và alert không đưa ra kết luận sai.
+Do not use a single generic counter named `event_errors` to represent all states. Separating metrics by meaning prevents dashboards and alerts from drawing false conclusions.
 
-## 3. Bộ metric cốt lõi
+## 3. Core metric set
 
-Một bộ metric tối thiểu nên bao gồm các nhóm sau:
+A minimal metric set should include the following groups:
 
-| Nhóm | Metric gợi ý | Loại đo | Mục đích |
+| Group | Suggested metric | Measurement type | Purpose |
 | --- | --- | --- | --- |
-| Xử lý | `application.event.processing` | Timer | Thời gian mỗi attempt; có thể xem count, mean và percentile. |
-| Xử lý | `application.event.failures` | Counter | Số attempt thất bại theo listener và nhóm lỗi. |
-| Xử lý | `application.event.successes` | Counter | Số attempt thành công. |
-| Retry | `application.event.retry.scheduled` | Counter | Số lần chính sách lên lịch retry. |
-| Retry | `application.event.retry.executed` | Counter | Số lần retry thực sự bắt đầu. |
-| Retry | `application.event.retry.exhausted` | Counter | Số tác vụ hết retry budget. |
-| Retry | `application.event.retry.delay` | Timer/Distribution summary | Khoảng thời gian từ failure đến lần thử tiếp theo. |
-| Registry | `application.event.publication.incomplete` | Gauge | Số publication chưa hoàn tất. |
-| Registry | `application.event.publication.oldest.age` | Gauge | Tuổi của publication incomplete lâu nhất. |
-| Queue | `application.event.retry.backlog` | Gauge | Số tác vụ đang chờ retry. |
-| Queue | `application.event.dead_letter` | Counter/Gauge | Số event chuyển vào dead-letter hoặc số bản ghi đang tồn tại. |
-| Năng lực | `application.event.in_flight` | Gauge | Số attempt đang xử lý. |
+| Processing | `application.event.processing` | Timer | Duration of each attempt; provides count, mean, and percentiles. |
+| Processing | `application.event.failures` | Counter | Failed attempts by listener and error category. |
+| Processing | `application.event.successes` | Counter | Successful attempts. |
+| Retry | `application.event.retry.scheduled` | Counter | Number of times policy schedules a retry. |
+| Retry | `application.event.retry.executed` | Counter | Number of retries that actually start. |
+| Retry | `application.event.retry.exhausted` | Counter | Number of tasks exhausting retry budget. |
+| Retry | `application.event.retry.delay` | Timer/Distribution summary | Elapsed time from failure to the next attempt. |
+| Registry | `application.event.publication.incomplete` | Gauge | Number of incomplete publications. |
+| Registry | `application.event.publication.oldest.age` | Gauge | Age of the oldest incomplete publication. |
+| Queue | `application.event.retry.backlog` | Gauge | Number of tasks waiting for retry. |
+| Queue | `application.event.dead_letter` | Counter/Gauge | Number of events moved to dead-letter or currently stored there. |
+| Capacity | `application.event.in_flight` | Gauge | Number of attempts currently executing. |
 
-Tên metric trên là quy ước minh họa cho ứng dụng; hãy thống nhất naming convention với Micrometer, backend metrics và hệ thống dashboard đang dùng. Một số giá trị có thể được cung cấp bởi broker hoặc queue adapter, một số cần instrument ở listener/retry service.
+The metric names above are illustrative application conventions; align naming conventions with Micrometer, the metrics backend, and the dashboard system in use. Some values can be supplied by a broker or queue adapter, while others must be instrumented in the listener/retry service.
 
-## 4. Chọn counter, timer và gauge
+## 4. Choosing counter, timer, and gauge
 
-**Counter** phù hợp với sự kiện chỉ tăng như failure, success, retry scheduled và retry exhausted. Khi hiển thị tốc độ, backend thường tính rate từ counter trong một cửa sổ thời gian; không cần tự reset counter mỗi phút.
+**Counters** fit monotonically increasing events such as failures, successes, retries scheduled, and retries exhausted. When displaying rates, backends typically compute rates from counters over a time window; do not reset counters manually every minute.
 
-**Timer** phù hợp với thời lượng xử lý và độ trễ retry. Timer thường cung cấp count và tổng thời gian, đồng thời có thể cấu hình histogram/percentile theo backend. Nên quan sát p50, p95, p99 cùng số lượng mẫu để tránh kết luận từ percentile khi traffic quá thấp.
+**Timers** fit processing duration and retry delay. Timers typically provide count and total time, and can also configure histograms/percentiles per backend. Observe p50, p95, and p99 alongside sample counts to avoid drawing conclusions from percentiles when traffic is too low.
 
-**Gauge** phù hợp với trạng thái hiện tại như backlog, số publication incomplete, số worker active hoặc tuổi publication cũ nhất. Gauge cần phản ánh giá trị hiện tại, không tăng mãi theo thời gian.
+**Gauges** fit current state such as backlog, incomplete publications, active workers, or oldest publication age. A gauge must reflect the current value rather than growing forever over time.
 
-Không tính tỷ lệ lỗi bằng cách lấy trung bình của các tỷ lệ từng instance. Hãy tính từ tổng số failure và tổng số attempt trong cùng cửa sổ:
+Do not compute failure rate by averaging per-instance rates. Compute it from total failures and total attempts in the same window:
 
 \[
 \text{failure rate} = \frac{\text{failed attempts}}{\text{all attempts}} \times 100\%
 \]
 
-Nếu cần tỷ lệ event thất bại cuối cùng, hãy đo riêng số publication kết thúc ở trạng thái exhausted hoặc dead-letter. Failure rate theo attempt có thể cao trong khi phần lớn event vẫn được retry thành công.
+If you need the terminal event failure rate, measure separately the publications ending in exhausted or dead-letter states. Per-attempt failure rate may be high while most events still succeed on retry.
 
-## 5. Thiết kế nhãn metric với cardinality thấp
+## 5. Designing low-cardinality metric labels
 
-Nhãn giúp lọc metric theo listener, event type hoặc nhóm lỗi. Tuy nhiên, mỗi tổ hợp nhãn tạo ra một time series riêng. Nếu thêm `event_id`, `order_id`, email, user ID hoặc exception message vào tag, số time series có thể tăng theo số event và làm backend metrics quá tải.
+Labels help filter metrics by listener, event type, or error category. However, each label combination creates a distinct time series. Adding `event_id`, `order_id`, email, user ID, or exception message as a tag can grow time series with event volume and overload the metrics backend.
 
-Nhãn thường phù hợp:
+Usually appropriate labels:
 
-- `listener`: tên logic cố định của listener, ví dụ `inventory.order-confirmed`;
-- `event_type`: một trong tập event type đã biết và có giới hạn;
-- `outcome`: `success` hoặc `failure`;
-- `failure_kind`: nhóm lỗi hữu hạn như `transient`, `business`, `contract`, `unknown`;
-- `retryable`: `true` hoặc `false` nếu nhãn này thực sự hữu ích.
+- `listener`: fixed logical listener name, e.g., `inventory.order-confirmed`;
+- `event_type`: one of a known, bounded set of event types;
+- `outcome`: `success` or `failure`;
+- `failure_kind`: finite error groups such as `transient`, `business`, `contract`, `unknown`;
+- `retryable`: `true` or `false` if this label is genuinely useful.
 
-Không dùng các giá trị sau làm tag:
+Do not use the following values as tags:
 
 - event ID, publication ID, aggregate ID;
-- tenant ID, customer ID, email hoặc số điện thoại;
-- exception message, stack trace, URL có tham số;
-- timestamp, retry timestamp hoặc giá trị tự do từ payload.
+- tenant ID, customer ID, email, or phone number;
+- exception message, stack trace, or parameterized URLs;
+- timestamps, retry timestamps, or free-form payload values.
 
-Đưa định danh cụ thể vào log hoặc trace thay vì metric. Nếu event type được tạo động từ dữ liệu, ánh xạ về một tập tên đã kiểm soát trước khi ghi metric.
+Place specific identifiers in logs or traces instead of metrics. If an event type is derived dynamically from data, map it to a controlled set of names before recording the metric.
 
-## 6. Instrument listener bằng Micrometer
+## 6. Instrumenting listeners with Micrometer
 
-Micrometer có thể đo thời lượng và số lần xử lý ở ranh giới listener. Ví dụ sau minh họa cách giữ nhãn hữu hạn và để exception tiếp tục truyền ra ngoài:
+Micrometer can measure duration and execution counts at the listener boundary. The following example shows how to keep labels bounded and let exceptions continue propagating outward:
 
 ```java
 @Component
@@ -158,15 +158,15 @@ public class InventoryEventListener {
 }
 ```
 
-Đây là ví dụ instrument thủ công; `classify` phải ánh xạ exception vào tập nhãn hữu hạn. Trong ứng dụng thực tế nên tách metric recorder khỏi listener để tránh lặp code và thống nhất tên metric. Chỉ tăng success sau khi phần xử lý được xem là hoàn tất theo transaction boundary đã chọn. Nếu commit database có thể thất bại sau khi method trả về, hãy đặt instrumentation ở ranh giới có thể xác nhận commit hoặc kết hợp với metric trạng thái publication.
+This is a manual instrumentation example; `classify` must map exceptions to a bounded label set. In real applications, extract the metric recorder out of listeners to avoid code duplication and standardize metric names. Only increment success after processing is considered complete under the chosen transaction boundary. If the database commit can fail after the method returns, place instrumentation at a boundary that can confirm commit or pair it with publication-status metrics.
 
-Không bắt exception rồi trả về bình thường chỉ để ghi metric. Với transactional listener, việc nuốt exception có thể khiến framework coi publication đã hoàn tất dù nghiệp vụ chưa thành công. Ghi metric rồi ném lại lỗi để cơ chế quản lý publication nhận biết failure.
+Do not catch exceptions and return normally just to record metrics. With transactional listeners, swallowing exceptions can cause the framework to mark the publication complete even though the business work failed. Record the metric and rethrow the error so the publication management mechanism detects the failure.
 
-## 7. Đo retry ở nơi quyết định retry
+## 7. Recording retries where retry decisions are made
 
-Metric retry nên được ghi tại thành phần thực sự đưa ra quyết định retry hoặc lên lịch retry. Không tăng `retry.scheduled` trong mọi catch block nếu chưa biết lỗi có được retry hay không.
+Retry metrics should be recorded in the component that actually makes the retry decision or schedules the retry. Do not increment `retry.scheduled` in every catch block without knowing whether the error will actually be retried.
 
-Một luồng retry minh họa:
+An illustrative retry flow:
 
 ```java
 public void handleFailure(
@@ -191,64 +191,64 @@ public void handleFailure(
 }
 ```
 
-`RetryDecision`, `RetryScheduler`, `DeadLetterStore` và `metrics` là abstraction của ứng dụng. Nếu dùng Event Publication Registry để phục hồi publication incomplete, không nhất thiết phải tự xây một scheduler cho cùng publication. Hãy xác định một nơi làm chủ retry cho mỗi chặng và instrument tại nơi đó.
+`RetryDecision`, `RetryScheduler`, `DeadLetterStore`, and `metrics` are application abstractions. If using the Event Publication Registry to recover incomplete publications, you do not necessarily have to build a separate scheduler for the same publications. Define one retry owner for each stage and instrument at that owner.
 
-Các trạng thái nên được đo riêng:
+States that should be measured separately:
 
-1. `failure`: attempt hiện tại thất bại.
-2. `retry_scheduled`: đã lưu bền vững quyết định thử lại.
-3. `retry_executed`: lần thử tiếp theo thực sự bắt đầu.
-4. `retry_succeeded`: một lần retry hoàn tất thành công.
-5. `retry_exhausted`: không còn được thử tự động theo policy.
-6. `dead_lettered`: event đã được chuyển sang nơi chờ xử lý riêng.
+1. `failure`: current attempt failed.
+2. `retry_scheduled`: decision to try again has been durably persisted.
+3. `retry_executed`: next attempt actually started.
+4. `retry_succeeded`: a retry attempt completed successfully.
+5. `retry_exhausted`: no further automatic attempts allowed by policy.
+6. `dead_lettered`: event moved to a separate holding area for handling.
 
-Nếu listener lưu một retry task bền vững rồi kết thúc bình thường, ứng dụng đã nhận trách nhiệm giao tiếp cho retry worker. Chỉ làm vậy khi task được lưu an toàn, có idempotency và có cơ chế quan sát riêng. Nếu chưa có cơ chế thay thế bảo đảm phục hồi, hãy để exception truyền về cơ chế publication thay vì đánh dấu listener thành công.
+If a listener durably saves a retry task and returns normally, the application has taken over delivery responsibility for the retry worker. Only do this when the task is persisted safely, idempotency is in place, and dedicated observability exists. Without an alternative mechanism guaranteeing recovery, let the exception propagate to the publication mechanism instead of marking the listener successful.
 
-## 8. Chính sách retry và metric cần đi kèm
+## 8. Retry policies and accompanying metrics
 
-Retry phù hợp với lỗi có khả năng tự hết như timeout, mất kết nối ngắn hạn hoặc dịch vụ phụ thuộc tạm thời không khả dụng. Lỗi hợp đồng, payload không hợp lệ hoặc vi phạm quy tắc nghiệp vụ thường không được giải quyết bằng cách thử lại liên tục.
+Retries fit errors likely to self-resolve such as timeouts, brief connection drops, or temporarily unavailable dependencies. Contract errors, invalid payloads, or business rule violations are rarely solved by retrying repeatedly.
 
-Một retry policy cần xác định:
+A retry policy should define:
 
-- nhóm lỗi được retry và nhóm lỗi không retry;
-- số lần thử tối đa hoặc deadline tổng;
-- khoảng chờ cơ sở và khoảng chờ tối đa;
-- exponential backoff và jitter;
-- điều kiện chuyển sang dead-letter/quarantine;
-- cách redrive sau khi nguyên nhân đã được khắc phục.
+- retryable error groups and non-retryable error groups;
+- maximum attempts or total deadline;
+- base wait interval and maximum wait interval;
+- exponential backoff and jitter;
+- conditions for moving to dead-letter/quarantine;
+- how to redrive after the root cause is resolved.
 
-Ví dụ exponential backoff có giới hạn:
+Example of capped exponential backoff:
 
 \[
 d_n = \min(d_{max}, d_0 \times 2^{n-1})
 \]
 
-Sau đó thêm jitter trong khoảng được cấu hình để nhiều event không cùng retry tại một thời điểm. Đây là công thức khái niệm; triển khai cần tránh overflow, áp dụng giới hạn và dùng đồng hồ nhất quán.
+Then add jitter within a configured range so many events do not retry at the exact same instant. This is a conceptual formula; implementations must prevent overflow, enforce bounds, and use a consistent clock.
 
-Metric liên quan gồm retry count theo nhóm lỗi, retry delay, số tác vụ đang chờ, số tác vụ đến hạn nhưng chưa chạy, retry exhausted và tỷ lệ phục hồi thành công sau retry. Không dùng `attemptNumber` làm nhãn nếu số lần thử không có giới hạn nhỏ; ghi nó trong log hoặc histogram nếu cần phân tích.
+Relevant metrics include retry counts by error group, retry delay, pending tasks, overdue tasks not yet started, exhausted retries, and post-retry recovery success rate. Do not use `attemptNumber` as a label unless attempts have a small cap; record it in logs or histograms if analysis is needed.
 
-## 9. Phân loại lỗi để retry đúng
+## 9. Classifying errors for accurate retries
 
-Không phải mọi exception đều nên retry. Phân loại lỗi phải thống nhất giữa listener, retry policy và dashboard.
+Not every exception should be retried. Error classification must be consistent across listeners, retry policies, and dashboards.
 
-| Nhóm lỗi | Ví dụ | Retry | Nhãn metric gợi ý |
+| Error group | Examples | Retry | Suggested metric label |
 | --- | --- | --- | --- |
-| Tạm thời | Timeout, connection reset, dependency tạm ngừng | Có giới hạn, có backoff | `transient` |
-| Quá tải | Rate limit, thread pool đầy, broker throttling | Có thể retry sau thời gian chờ | `overload` |
-| Hợp đồng | Payload sai schema, thiếu trường bắt buộc, event type không hỗ trợ | Thường không retry tự động | `contract` |
-| Nghiệp vụ | Không đủ điều kiện, trạng thái không cho phép | Theo quy tắc nghiệp vụ; thường cần can thiệp hoặc event mới | `business` |
-| Lập trình/cấu hình | Null bất ngờ, mapping sai, thiếu bean hoặc cấu hình | Không retry liên tục; cần sửa lỗi | `programming` |
-| Không xác định | Chưa phân loại được nguyên nhân | Chính sách thận trọng, cảnh báo và giới hạn retry | `unknown` |
+| Transient | Timeouts, connection resets, temporary dependency outages | Bounded, with backoff | `transient` |
+| Overload | Rate limits, full thread pools, broker throttling | May retry after waiting | `overload` |
+| Contract | Schema mismatch payloads, missing required fields, unsupported event type | Usually do not auto-retry | `contract` |
+| Business | Unmet preconditions, disallowed state | Per business rule; often requires intervention or a new event | `business` |
+| Programming/config | Unexpected nulls, bad mapping, missing beans or configuration | Do not retry indefinitely; fix the bug | `programming` |
+| Unknown | Root cause not yet classified | Conservative policy, alerting, and bounded retries | `unknown` |
 
-Metric theo nhóm lỗi giúp nhận ra xu hướng. Ví dụ, `transient` tăng đồng thời với dependency latency cao có thể chỉ ra sự cố dịch vụ ngoài; `contract` tăng sau một lần deploy có thể chỉ ra producer/consumer không tương thích.
+Metrics by error category reveal trends. For example, rising `transient` alongside high dependency latency can indicate an external service outage; rising `contract` after a deployment can indicate producer/consumer incompatibility.
 
-Không dùng exception class đầy đủ hoặc exception message làm nhãn nếu chúng có thể sinh ra nhiều giá trị. Có thể ghi chi tiết exception vào log có kiểm soát, còn metric chỉ giữ nhóm lỗi ổn định.
+Do not use full exception class names or exception messages as labels if they can generate many distinct values. Detailed exceptions belong in controlled logs, while metrics keep only stable error categories.
 
-## 10. Quan sát Event Publication Registry
+## 10. Observing the Event Publication Registry
 
-Event Publication Registry theo dõi publication đến transactional listener. Publication chưa hoàn tất có thể cho biết listener đã thất bại, tiến trình dừng giữa chừng hoặc trạng thái hoàn tất chưa được ghi nhận. Đây là chỉ báo quan trọng cho giao event nội bộ trong Spring Modulith.
+The Event Publication Registry tracks publications to transactional listeners. Incomplete publications can indicate that a listener failed, a process terminated mid-flight, or completion has not been recorded. This is a key indicator for internal event delivery in Spring Modulith.
 
-Có thể dùng API công khai `EventPublicationRegistry` để truy vấn publication incomplete theo phiên bản Spring Modulith đang sử dụng. Ví dụ về hướng quan sát:
+You can use the public `EventPublicationRegistry` API to query incomplete publications per your Spring Modulith version. Example observation approach:
 
 ```java
 @Component
@@ -274,119 +274,119 @@ public class PublicationHealthCollector {
 }
 ```
 
-Đoạn mã chỉ minh họa việc lấy số lượng publication incomplete; không nên đăng ký một Gauge mới trong mỗi lần collect như ví dụ đơn giản này ở production. Hãy giữ một state object ổn định hoặc dùng binder/collector được quản lý vòng đời đúng cách. API và kiểu trả về cần đối chiếu với phiên bản Spring Modulith của ứng dụng.
+This snippet merely illustrates fetching the count of incomplete publications; do not register a new Gauge on every `collect` call like this simplified example in production. Maintain a stable state object or use a properly lifecycle-managed binder/collector. Verify the API and return types against your application's Spring Modulith version.
 
-Registry không phải bộ đếm retry. Nó cho biết publication còn incomplete, không tự cung cấp đầy đủ lịch sử attempt, nguyên nhân lỗi, thời gian backoff hoặc số lần retry theo policy nghiệp vụ. Muốn có các số liệu đó, instrument listener và retry coordinator của ứng dụng. Không truy cập trực tiếp bảng nội bộ hoặc sửa trạng thái registry bằng SQL để làm dashboard.
+The registry is not a retry counter. It tells you which publications remain incomplete, without automatically providing full attempt history, error causes, backoff delays, or business-policy retry counts. To obtain those figures, instrument listeners and your application's retry coordinator. Do not access internal tables directly or mutate registry state via SQL to power dashboards.
 
-## 11. Đo backlog và tuổi publication
+## 11. Measuring backlog and publication age
 
-Số lượng publication incomplete là một tín hiệu, nhưng cần kết hợp với tuổi của publication cũ nhất. Một backlog gồm 500 event mới phát trong vài giây có thể bình thường; một publication tồn tại nhiều giờ có thể là sự cố dù backlog chỉ có một event.
+The count of incomplete publications is one signal, but it must be paired with the age of the oldest publication. A backlog of 500 newly emitted events clearing in a few seconds may be normal; a publication sitting for hours can indicate an incident even when the backlog is only one event.
 
-Các metric hữu ích:
+Useful metrics:
 
-- `publication.incomplete`: số publication đang chờ hoàn tất;
-- `publication.oldest.age`: tuổi của publication incomplete lâu nhất;
-- `retry.backlog`: số retry task đang chờ;
-- `retry.overdue`: số task đã đến hạn nhưng chưa được chạy;
-- `listener.in_flight`: số attempt đang xử lý;
-- `listener.processing`: thời lượng xử lý theo listener và outcome.
+- `publication.incomplete`: number of publications awaiting completion;
+- `publication.oldest.age`: age of the oldest incomplete publication;
+- `retry.backlog`: number of retry tasks waiting;
+- `retry.overdue`: number of tasks past due that have not started;
+- `listener.in_flight`: number of attempts currently processing;
+- `listener.processing`: processing duration by listener and outcome.
 
-Nếu event được externalize qua broker, lấy backlog, consumer lag, unacknowledged messages và DLQ depth từ broker/client metrics. Không suy ra backlog broker chỉ từ trạng thái Event Publication Registry nội bộ: đây là các chặng khác nhau.
+If events are externalized through a broker, collect backlog, consumer lag, unacknowledged messages, and DLQ depth from broker/client metrics. Do not infer broker backlog solely from the internal Event Publication Registry: those are different stages.
 
-Khi đo tuổi, dùng timestamp UTC và đồng hồ hệ thống được đồng bộ. Nếu metric collector không thể truy vấn registry hoặc broker, ghi nhận lỗi collector riêng; không xuất số 0 giả vì dashboard sẽ hiểu nhầm hệ thống đang khỏe.
+When measuring age, use UTC timestamps and synchronized system clocks. If a metric collector fails to query the registry or broker, record a dedicated collector error; do not emit a fake zero, which misleads dashboards into thinking the system is healthy.
 
-## 12. Cảnh báo dựa trên SLO và xu hướng
+## 12. Alerting based on SLOs and trends
 
-Alert tốt tập trung vào ảnh hưởng vận hành, không bắn cảnh báo cho mọi exception. Có thể xây dựng các cảnh báo sau:
+Good alerts focus on operational impact rather than firing on every exception. Consider building alerts such as:
 
-| Cảnh báo | Điều kiện tham khảo | Ý nghĩa |
+| Alert | Reference condition | Meaning |
 | --- | --- | --- |
-| Failure rate tăng | Tỷ lệ failure vượt ngưỡng trong nhiều cửa sổ liên tiếp và có đủ số mẫu | Listener hoặc dependency đang gặp lỗi có tính hệ thống. |
-| Publication quá cũ | Tuổi publication incomplete lâu nhất vượt thời gian xử lý cho phép | Một số event có thể đang bị kẹt. |
-| Retry exhausted | Counter exhausted tăng hoặc có event mới vào DLQ | Cần điều tra hoặc can thiệp. |
-| Retry backlog tăng | Backlog tăng liên tục, số task đến hạn vượt năng lực xử lý | Consumer không theo kịp tốc độ lỗi/phát sinh. |
-| Processing latency cao | p95/p99 vượt SLO trong khoảng thời gian đủ dài | Listener chậm, contention hoặc dependency latency cao. |
-| Không có success | Có traffic/attempt nhưng không có success trong cửa sổ quan sát | Luồng có thể đã ngừng hoạt động. |
-| Collector mất dữ liệu | Không scrape được metrics hoặc registry/broker collector lỗi | Dashboard không còn đủ dữ liệu để kết luận. |
+| Rising failure rate | Failure ratio exceeds threshold across multiple consecutive windows with sufficient samples | Listener or dependency is experiencing systemic failures. |
+| Aged publication | Oldest incomplete publication age exceeds allowed processing time | Some events may be stuck. |
+| Retry exhausted | Exhausted counter increases or new events enter DLQ | Investigation or intervention needed. |
+| Growing retry backlog | Backlog grows steadily, due tasks exceed processing capacity | Consumers cannot keep up with failure/creation rate. |
+| High processing latency | p95/p99 breaches SLO over a sustained period | Slow listener, contention, or high dependency latency. |
+| No successes | Traffic/attempts present but zero successes in observation window | Flow may have stalled. |
+| Collector data loss | Metrics fail to scrape or registry/broker collector errors | Dashboards lack sufficient data to assess health. |
 
-Ngưỡng cụ thể cần dựa trên SLO, lưu lượng bình thường và mức độ quan trọng của event. Dùng `for` duration hoặc nhiều cửa sổ liên tiếp để tránh cảnh báo do một spike ngắn. Với event quan trọng, có thể đặt ngưỡng tuổi publication thấp hơn các event phục vụ báo cáo.
+Specific thresholds should reflect SLOs, normal traffic, and event criticality. Use `for` durations or multiple consecutive windows to avoid paging on brief spikes. Critical events may warrant tighter publication age thresholds than reporting events.
 
-Không chỉ cảnh báo theo tỷ lệ. Khi lưu lượng rất thấp, một failure tạo ra tỷ lệ 100% nhưng có thể chưa phải sự cố hệ thống; kết hợp tỷ lệ với số lượng tuyệt đối và tuổi event.
+Do not alert on ratios alone. At very low traffic, a single failure produces a 100% rate without necessarily indicating a systemic outage; combine ratios with absolute counts and event age.
 
-## 13. Dashboard theo luồng event
+## 13. Dashboards organized by event flow
 
-Một dashboard vận hành có thể chia thành bốn khu vực:
+An operations dashboard can be organized into four areas:
 
-1. **Throughput:** attempt, success, failure theo thời gian và listener.
-2. **Latency:** thời lượng xử lý p50/p95/p99, độ trễ từ event đến completion.
-3. **Recovery:** retry scheduled/executed, retry delay, retry exhausted, DLQ và recovery success.
-4. **Backlog:** publication incomplete, oldest age, retry queue depth, overdue task và broker lag.
+1. **Throughput:** attempts, successes, and failures over time and by listener.
+2. **Latency:** p50/p95/p99 processing duration, time from event creation to completion.
+3. **Recovery:** retries scheduled/executed, retry delay, retries exhausted, DLQ, and recovery successes.
+4. **Backlog:** incomplete publications, oldest age, retry queue depth, overdue tasks, and broker lag.
 
-Bộ lọc nên dùng listener, event type và failure kind có cardinality thấp. Khi người vận hành chọn một listener có lỗi, dashboard dẫn tới log/trace để tra event ID và correlation ID. Không cố hiển thị mọi event ID thành time series.
+Filters should use low-cardinality dimensions such as listener, event type, and failure kind. When an operator selects a failing listener, the dashboard should link to logs/traces to look up event IDs and correlation IDs. Do not attempt to display every event ID as a time series.
 
-Nên có dashboard riêng cho các luồng có SLO khác nhau. Ví dụ, event cập nhật trạng thái thanh toán cần cảnh báo nhanh hơn event xây dựng báo cáo ngày. Tránh gộp tất cả listener thành một tỷ lệ trung bình khiến luồng quan trọng bị che khuất.
+Separate dashboards should exist for flows with different SLOs. For example, payment status update events need faster alerting than daily report generation events. Avoid lumping all listeners into one average ratio that hides critical flows.
 
-## 14. Log và trace bổ sung cho metric
+## 14. Logs and traces complementing metrics
 
-Metric cho biết điều gì đang xảy ra trên diện rộng; log và trace giúp tìm nguyên nhân của một lần xử lý cụ thể.
+Metrics show what is happening at scale; logs and traces pinpoint the root cause of a specific execution.
 
-Log có cấu trúc nên chứa:
+Structured logs should include:
 
-- `event_id` và `publication_id` nếu có;
-- event type và listener name;
-- attempt number và retry policy version;
-- failure kind và exception type đã chuẩn hóa;
+- `event_id` and `publication_id` if available;
+- event type and listener name;
+- attempt number and retry policy version;
+- standardized failure kind and exception type;
 - correlation ID/trace ID;
-- thời điểm bắt đầu, kết thúc và retry scheduled time;
-- outcome như `SUCCESS`, `RETRY_SCHEDULED`, `EXHAUSTED` hoặc `DEAD_LETTERED`.
+- start time, end time, and retry scheduled time;
+- outcome such as `SUCCESS`, `RETRY_SCHEDULED`, `EXHAUSTED`, or `DEAD_LETTERED`.
 
-Không đưa event ID, aggregate ID hoặc exception message thành metric tag. Không log toàn bộ payload nếu có dữ liệu nhạy cảm. Trace có thể liên kết publisher với listener và dependency call; với retry diễn ra sau một khoảng chờ dài, dùng trace link hoặc correlation ID để nối các lần thực thi thay vì giữ một span mở vô thời hạn.
+Do not turn event ID, aggregate ID, or exception message into metric tags. Do not log full payloads if they contain sensitive data. Traces can connect publishers to listeners and dependency calls; for retries occurring after a long wait, use trace links or correlation IDs to link executions rather than keeping a span open indefinitely.
 
-## 15. Tránh đếm metric sai
+## 15. Avoiding inaccurate metric counts
 
-Một số lỗi instrumentation thường làm dashboard khó tin cậy:
+Several instrumentation mistakes commonly undermine dashboard reliability:
 
-- Tăng failure counter trong cả listener và retry coordinator cho cùng một failure, khiến một lỗi bị đếm hai lần.
-- Tăng retry scheduled dù policy quyết định không retry.
-- Tăng success ngay khi method trả về, trong khi transaction commit sau đó có thể rollback.
-- Đếm publication incomplete như số retry attempt.
-- Đếm redelivery từ broker như một event mới.
-- Dùng metric collector không hoạt động nhưng vẫn xuất giá trị zero.
-- Tạo tag động từ event ID hoặc exception message làm cardinality bùng nổ.
-- Không phân biệt retry đã lên lịch với retry thực sự bắt đầu.
+- Incrementing the failure counter in both the listener and the retry coordinator for the same failure, double-counting one error.
+- Incrementing retry scheduled even when policy decides not to retry.
+- Incrementing success as soon as the method returns, while the subsequent transaction commit may still roll back.
+- Counting incomplete publications as retry attempts.
+- Counting broker redeliveries as brand-new events.
+- Emitting zero values from an inactive or broken metric collector.
+- Creating dynamic tags from event IDs or exception messages, causing cardinality explosions.
+- Failing to distinguish scheduled retries from retries that actually started.
 
-Hãy xác định một điểm sở hữu cho mỗi metric. Ví dụ listener sở hữu attempt duration và failure; retry coordinator sở hữu retry scheduled/exhausted; registry collector sở hữu incomplete publication; broker exporter sở hữu consumer lag và queue depth.
+Assign a single owner for each metric. For example, listeners own attempt duration and failure; the retry coordinator owns retry scheduled/exhausted; the registry collector owns incomplete publications; the broker exporter owns consumer lag and queue depth.
 
-## 16. Kiểm thử metric và retry
+## 16. Testing metrics and retries
 
-Kiểm thử nên xác minh metric phản ánh đúng trạng thái và không làm thay đổi semantics của listener:
+Tests should verify that metrics reflect the true state without changing listener semantics:
 
-1. Listener thành công tăng success đúng một lần và ghi duration.
-2. Listener thất bại tăng failure theo nhóm lỗi rồi truyền exception ra ngoài.
-3. Lỗi không retry được không làm tăng retry scheduled.
-4. Lỗi retry được tăng retry scheduled đúng một lần khi task đã được lưu.
-5. Retry thực sự bắt đầu mới tăng retry executed.
-6. Hết retry budget tăng retry exhausted và tạo trạng thái cần can thiệp.
-7. Publication incomplete được đo riêng với retry backlog.
-8. Metric tag không chứa event ID, aggregate ID hoặc exception message.
-9. Transaction commit/rollback được phản ánh đúng trong success metric.
-10. Collector lỗi không xuất số liệu zero giả và có metric sức khỏe riêng.
+1. A successful listener increments success once and records duration.
+2. A failing listener increments failure by error group and propagates the exception outward.
+3. Non-retryable errors do not increment retry scheduled.
+4. Retryable errors increment retry scheduled once when the task is persisted.
+5. Only an actually started retry increments retry executed.
+6. Exhausting the retry budget increments retry exhausted and creates an intervention-needed state.
+7. Incomplete publications are measured separately from retry backlog.
+8. Metric tags do not contain event ID, aggregate ID, or exception message.
+9. Transaction commit/rollback is accurately reflected in success metrics.
+10. Collector errors do not emit fake zeros and have dedicated health metrics.
 
-Với Micrometer, có thể dùng `SimpleMeterRegistry` trong unit test để kiểm tra counter, timer và tag. Kiểm thử tích hợp cần xác nhận metric được export qua registry/backend đang dùng và dashboard query đúng tên/label. Không cần chạy QA chuyên môn trong bước soạn bài này; các ví dụ cần được xác minh ở vòng QA riêng theo quy trình dự án.
+With Micrometer, `SimpleMeterRegistry` can be used in unit tests to verify counters, timers, and tags. Integration tests must confirm metrics are exported via the active registry/backend and that dashboard queries use the exact names and labels. Dedicated QA execution is not needed during authoring of this guide; examples should be verified in a separate QA pass per project workflow.
 
-## 17. Checklist triển khai metric lỗi và retry
+## 17. Implementation checklist for error and retry metrics
 
-- [ ] Phân biệt attempt, success, failure, retry scheduled, retry executed và retry exhausted.
-- [ ] Có timer cho thời lượng xử lý và độ trễ retry.
-- [ ] Có gauge cho publication incomplete, retry backlog và tuổi event cũ nhất.
-- [ ] Nhãn metric là tập giá trị hữu hạn, cardinality thấp.
-- [ ] Event ID, aggregate ID và exception message chỉ nằm trong log/trace có kiểm soát.
-- [ ] Failure được phân loại thống nhất với retry policy.
-- [ ] Retry có backoff, jitter, giới hạn số lần hoặc deadline.
-- [ ] Metric retry được ghi tại nơi thực sự lên lịch và thực thi retry.
-- [ ] Event Publication Registry được dùng để quan sát publication incomplete, không nhầm với retry counter.
-- [ ] Broker lag và DLQ được đo riêng nếu event được externalize.
-- [ ] Alert dựa trên SLO, tỷ lệ, số lượng tuyệt đối và tuổi backlog.
-- [ ] Kiểm thử xác nhận metric không nuốt exception hoặc làm sai transaction semantics.
+- [ ] Distinguish attempt, success, failure, retry scheduled, retry executed, and retry exhausted.
+- [ ] Include timers for processing duration and retry delay.
+- [ ] Include gauges for incomplete publications, retry backlog, and oldest event age.
+- [ ] Keep metric labels to finite, low-cardinality value sets.
+- [ ] Keep event ID, aggregate ID, and exception messages strictly in controlled logs/traces.
+- [ ] Classify failures consistently with the retry policy.
+- [ ] Configure retries with backoff, jitter, attempt caps, or deadlines.
+- [ ] Record retry metrics where retries are actually scheduled and executed.
+- [ ] Use the Event Publication Registry to observe incomplete publications without confusing them with retry counters.
+- [ ] Measure broker lag and DLQ separately if events are externalized.
+- [ ] Base alerts on SLOs, ratios, absolute counts, and backlog age.
+- [ ] Verify via tests that metrics do not swallow exceptions or alter transaction semantics.
 
-Metric lỗi và retry biến quá trình giao event thành một luồng có thể quan sát và điều hành. Trong Spring Modulith, Event Publication Registry cho biết publication nào chưa hoàn tất; Micrometer và metric của retry coordinator cho biết listener thất bại ra sao, retry có được lên lịch và backlog đang tăng hay giảm. Khi mỗi metric có một điểm sở hữu rõ ràng, nhãn có cardinality thấp và alert dựa trên SLO, nhóm vận hành có thể phát hiện sự cố sớm, phân biệt lỗi tạm thời với lỗi cần can thiệp và xác nhận hệ thống đã phục hồi sau retry.
+Error and retry metrics turn event delivery into an observable and operable workflow. In Spring Modulith, the Event Publication Registry shows which publications remain incomplete; Micrometer and retry coordinator metrics show how listeners are failing, whether retries are scheduled, and whether backlogs are growing or shrinking. When each metric has clear ownership, low-cardinality labels, and SLO-based alerts, operations teams can spot issues early, separate transient errors from incidents needing intervention, and verify system recovery after retries.

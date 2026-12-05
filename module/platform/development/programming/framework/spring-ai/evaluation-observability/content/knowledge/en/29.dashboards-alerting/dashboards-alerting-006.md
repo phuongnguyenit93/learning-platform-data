@@ -1,71 +1,71 @@
-# Phân biệt lỗi từng yêu cầu với suy giảm trên cả nhóm
+# Distinguishing Single-Request Failures from Cohort Regressions
 
-## 1. Một lỗi đơn lẻ chưa phải là suy giảm toàn hệ thống
+## 1. One Isolated Failure Is Not a System-Wide Regression
 
-Một người dùng gửi câu hỏi RAG và nhận HTTP 500. Trace cho thấy lần gọi model bị timeout. Đây là một request thất bại cần được điều tra. Nhưng chỉ từ request đó, chưa thể kết luận toàn bộ dịch vụ đang suy giảm.
+A user submits a RAG question and receives HTTP 500. The trace shows the model call timed out. This is a failed request that needs investigation. However, from that single request alone, you cannot conclude the entire service is degrading.
 
-Ở chiều ngược lại, dashboard có thể cho thấy tỷ lệ lỗi toàn hệ thống vẫn chỉ 0,2%, trong khi một route quan trọng hoặc một model family đã tăng lỗi lên 15%. Tổng hợp toàn hệ thống có thể che khuất cohort bị ảnh hưởng.
+Conversely, a dashboard might show a system-wide error rate of only 0.2% while one critical route or model family has jumped to 15% errors. System-wide aggregation can mask an impacted cohort.
 
-Vì vậy, cần phân biệt hai lớp quan sát:
+Therefore, distinguish two layers of observation:
 
-- **Request-level diagnosis:** điều tra một request cụ thể, tìm nguyên nhân trong trace, log có kiểm soát và event record.
-- **Cohort-level monitoring:** phát hiện một nhóm request có hành vi xấu đi theo route, model, prompt version, release, region hoặc loại tác vụ.
+- **Request-level diagnosis:** investigating a specific request to find its root cause in traces, controlled logs, and event records.
+- **Cohort-level monitoring:** detecting a group of requests degrading across a route, model, prompt version, release, region, or task type.
 
-Hai lớp bổ sung cho nhau. Metric tổng hợp phát hiện nơi cần điều tra; trace cụ thể giúp giải thích vì sao request đó thất bại. Không dùng một trace đơn lẻ để kết luận xu hướng, cũng không dùng một tỷ lệ tổng hợp để giải thích nguyên nhân của từng request.
+The two layers complement each other. Aggregate metrics tell you where to look; individual traces explain why a specific request failed. Do not use a single trace to declare a trend, and do not rely solely on an aggregate ratio to explain an individual request failure.
 
-Bài thuộc chương **Dashboard và cảnh báo** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module tập trung đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm theo từng phiên bản prompt, model và pipeline.
+This lesson belongs to the **Dashboards and Alerting** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module focuses on evaluating Spring AI application quality with datasets, relevance and fact-checking criteria, and testing RAG/tool calling; while measuring metrics, traces, cost, and latency to trace degradations across prompt, model, and pipeline versions.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi của một request với regression trên một cohort.
-2. Điều tra request cụ thể bằng trace, span, event và phiên bản thực thi.
-3. Định nghĩa cohort có mẫu số nhất quán và labels hữu hạn.
-4. Phân tích error rate, latency distribution và quality score theo nhóm.
-5. Nhận biết ảnh hưởng của traffic mix, sampling bias và Simpson's paradox.
-6. Chọn baseline, minimum sample size và cách phát hiện thay đổi có ý nghĩa.
-7. Dùng exemplars/traces để đi từ metric tổng hợp tới request đại diện.
-8. Thiết kế alert và runbook phù hợp với phạm vi ảnh hưởng.
+1. Distinguish single-request errors from regressions across a cohort.
+2. Investigate individual requests using traces, spans, events, and execution versions.
+3. Define cohorts with consistent denominators and bounded labels.
+4. Analyze error rates, latency distributions, and quality scores by group.
+5. Recognize the effects of traffic mix, sampling bias, and Simpson's paradox.
+6. Choose baselines, minimum sample sizes, and ways to detect meaningful changes.
+7. Use exemplars/traces to drill down from aggregate metrics to representative requests.
+8. Design alerts and runbooks aligned with scope of impact.
 
-## 2. Hai câu hỏi vận hành khác nhau
+## 2. Two Different Operational Questions
 
-| Câu hỏi | Phạm vi | Bằng chứng chính | Hành động |
+| Question | Scope | Primary Evidence | Action |
 |---|---|---|---|
-| Request này thất bại vì sao? | Một request hoặc một task | Trace, span events, exception class, request outcome | Debug và khắc phục nguyên nhân cụ thể |
-| Cohort này có đang suy giảm không? | Một nhóm request trong cửa sổ | SLI, histogram, counts, baseline và sample size | Alert, giới hạn rollout, rollback hoặc điều tra hệ thống |
-| Chỉ một khách hàng bị ảnh hưởng? | Một tenant hoặc workload được phép quan sát | Support case, trace được cấp quyền, cohort đã ẩn danh | Xử lý theo phạm vi và kiểm tra ảnh hưởng rộng hơn |
-| Một quality case bị fail? | Một evaluation case | Input, reference, response, judge verdict | Review case và evidence |
-| Factuality của một release giảm? | Nhiều cases cùng cohort | Evaluation run, pass rate, confidence interval | Chặn release hoặc rollback candidate |
+| Why did this request fail? | One request or one task | Trace, span events, exception class, request outcome | Debug and fix the specific cause |
+| Is this cohort degrading? | A group of requests over a window | SLI, histogram, counts, baseline, and sample size | Alert, throttle rollout, roll back, or investigate systemically |
+| Is only one customer affected? | One tenant or authorized workload | Support case, authorized trace, anonymized cohort | Handle within scope and check for broader impact |
+| Did one quality case fail? | One evaluation case | Input, reference, response, judge verdict | Review case and evidence |
+| Did factuality drop for a release? | Many cases in the same cohort | Evaluation run, pass rate, confidence interval | Block release or roll back candidate |
 
-Một request lỗi có thể là outlier ngẫu nhiên, input đặc biệt, một provider attempt thất bại nhưng fallback thành công, hoặc dấu hiệu đầu tiên của outage. Cần dùng thêm dữ liệu để phân biệt.
+A failing request may be a random outlier, an edge-case input, a failed provider attempt that later succeeded via fallback, or the first sign of an outage. More evidence is required to tell them apart.
 
-Nếu request liên quan tới an toàn, bảo mật, mất dữ liệu hoặc tác vụ có side effect không thể đảo ngược, một sự kiện đơn lẻ vẫn có thể cần xử lý incident ngay. Quy tắc “không page từ một request” không áp dụng cho mọi loại rủi ro.
+If a request involves safety, security, data loss, or irreversible side effects, a single event can still trigger an immediate incident. The "never page on one request" rule does not apply to every risk category.
 
-## 3. Request-level record cần lưu những gì?
+## 3. What Should a Request-Level Record Store?
 
-Một record đủ để điều tra request nên có các trường vận hành có cấu trúc:
+A record sufficient for request investigation should include structured operational fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| request_id | Tra cứu request trong log/event store |
-| trace_id | Mở distributed trace |
-| route / feature | Xác định user journey |
-| outcome | Kết quả cuối cùng ở user boundary |
-| error_class | Phân loại lỗi ổn định |
-| started_at / duration | Thời điểm và thời lượng |
-| release_version | Phiên bản ứng dụng |
-| prompt_version | Prompt thực thi |
-| requested_model / response_model | Model yêu cầu và model thực tế |
-| retriever/index_version | Phiên bản retrieval/index |
-| tool_set_version | Bộ công cụ và cấu hình |
-| evaluation_run/case reference | Liên kết kết quả đánh giá nếu có |
+| `request_id` | Look up the request in logs/event store |
+| `trace_id` | Open the distributed trace |
+| `route` / `feature` | Identify the user journey |
+| `outcome` | Terminal outcome at the user boundary |
+| `error_class` | Stable error classification |
+| `started_at` / `duration` | Timestamp and duration |
+| `release_version` | Application release version |
+| `prompt_version` | Executed prompt version |
+| `requested_model` / `response_model` | Requested model and actual model |
+| `retriever`/`index_version` | Retrieval/index version |
+| `tool_set_version` | Tool set and configuration |
+| `evaluation_run`/`case` reference | Link to evaluation results if available |
 
-Đây là schema ứng dụng đề xuất, không phải một payload mặc định của Spring AI.
+This is a recommended application schema, not a default Spring AI payload.
 
-Không lưu raw prompt, completion, retrieved document hoặc tool arguments vào metric labels. Nếu nội dung cần thiết cho điều tra, hãy lưu trong hệ thống có quyền truy cập, redaction, retention và audit phù hợp. Một trace ID không nên được đưa thành Prometheus label vì mỗi request có giá trị riêng.
+Do not store raw prompts, completions, retrieved documents, or tool arguments in metric labels. If content is needed for investigation, store it in a system with proper access control, redaction, retention, and auditing. A trace ID should never become a Prometheus label because every request has a unique value.
 
-## 4. Request-level trace: lần theo đường đi của một request
+## 4. Request-Level Trace: Following a Request's Path
 
-Một trace có thể thể hiện request qua nhiều thành phần:
+A trace can show a request flowing across multiple components:
 
 ~~~text
 HTTP POST /rag/answer
@@ -81,22 +81,22 @@ HTTP POST /rag/answer
   └─ async.evaluation.enqueue
 ~~~
 
-Khi một request chậm hoặc thất bại, trace giúp trả lời:
+When a request is slow or fails, the trace helps answer:
 
-- Span nào chiếm phần lớn thời gian?
-- Model operation nào timeout hoặc bị retry?
-- Retrieval có trả quá nhiều context hoặc bị chậm không?
-- Tool nào lỗi, và lỗi đó có làm user request thất bại không?
-- Model fallback có được sử dụng không?
-- Request đã trả kết quả cho người dùng trước khi evaluation chạy chưa?
+- Which span consumed most of the time?
+- Which model operation timed out or retried?
+- Did retrieval return too much context or run slowly?
+- Which tool failed, and did that failure fail the user request?
+- Was a model fallback used?
+- Did the request return to the user before evaluation ran?
 
-Trace là bằng chứng ở cấp execution. Nó không tự cho biết tỷ lệ lỗi của cohort. Cần nối trace với metric qua exemplar hoặc liên kết log có kiểm soát.
+A trace provides execution-level evidence. It does not by itself tell you the cohort's error rate. Link metrics to traces via exemplars or controlled log correlation.
 
-## 5. Phân loại request outcome ở user boundary
+## 5. Classifying Request Outcomes at the User Boundary
 
-Hãy ghi một terminal outcome cho mỗi user request theo contract của endpoint.
+Record one terminal outcome per user request according to the endpoint contract.
 
-Ví dụ:
+Examples:
 
 ~~~text
 good
@@ -110,64 +110,64 @@ rejected_invalid_input
 rejected_unauthorized
 ~~~
 
-Có thể chuẩn hóa thành hai giá trị metric là good/bad và lưu error_class chi tiết trong event store. Nếu cancelled hoặc rejected không nằm trong SLI, phải ghi rõ exclusion policy và vẫn theo dõi chúng riêng.
+You can normalize metric labels into `good`/`bad` while storing detailed `error_class` values in the event store. If `cancelled` or `rejected` requests are excluded from the SLI, document the exclusion policy explicitly and track them separately.
 
-Một request có provider attempt lỗi nhưng fallback thành công có thể là good ở user boundary. Diagnostic metrics vẫn cần ghi provider failure và fallback count để không che khuất dependency đang suy yếu.
+A request whose provider attempt failed yet succeeded via fallback can count as `good` at the user boundary. Diagnostic metrics must still record the provider failure and fallback count so an ailing dependency is not hidden.
 
-Không tăng user request failure counter cho từng model retry. Một request có ba model attempts và một lần fallback thành công vẫn chỉ là một user request outcome.
+Do not increment the user request failure counter on every model retry. A request with three model attempts and one successful fallback still produces a single user request outcome.
 
-## 6. Cohort là gì và vì sao cần định nghĩa rõ?
+## 6. What Is a Cohort and Why Define It Clearly?
 
-Cohort là nhóm events có chung đặc điểm đủ quan trọng để so sánh. Ví dụ:
+A cohort is a group of events sharing characteristics significant enough to compare. Examples:
 
-- Tất cả request RAG trong một region.
-- Request chạy model family A.
-- Request sử dụng prompt version v12.
-- Streaming requests trên route chat.
-- Evaluation cases thuộc factuality của dataset version 4.
+- All RAG requests in one region.
+- Requests running model family A.
+- Requests using prompt version `v12`.
+- Streaming requests on the `chat` route.
+- Factuality evaluation cases from dataset version 4.
 
-Một cohort cần có:
+A cohort requires:
 
-1. Quy tắc membership rõ ràng.
-2. Cùng event unit.
-3. Cùng outcome definition.
-4. Cùng cửa sổ thời gian.
-5. Mẫu số có thể so sánh.
-6. Đủ số mẫu để diễn giải.
+1. Clear membership rules.
+2. The same event unit.
+3. The same outcome definition.
+4. The same time window.
+5. Comparable denominators.
+6. Sufficient sample size for interpretation.
 
-Không so sánh tỷ lệ lỗi của model operations với tỷ lệ lỗi của user requests. Một model operation là một thành phần bên trong request; một request có thể tạo nhiều model operations.
+Do not compare the error rate of model operations against the error rate of user requests. A model operation is an internal step inside a request; one request can trigger multiple model operations.
 
-## 7. Chọn cohort dimensions có ích
+## 7. Choosing Useful Cohort Dimensions
 
-Các dimensions thường hữu ích cho Spring AI:
+Commonly useful dimensions for Spring AI:
 
-| Dimension | Ví dụ | Câu hỏi |
+| Dimension | Examples | Question |
 |---|---|---|
-| route | chat, rag, agent | Route nào bị ảnh hưởng? |
-| feature | support_chat, document_qa | Tính năng nào suy giảm? |
-| model_family | model-small, model-large | Model family nào có lỗi? |
-| prompt_version | prompt-v12, prompt-v13 | Release prompt nào gây thay đổi? |
-| app_release | 2026.11.27-2 | Có liên hệ với deployment không? |
-| region | ap-southeast, eu-west | Có lỗi theo khu vực không? |
-| stream_mode | true, false | Streaming có khác synchronous không? |
-| locale | vi, en, ja | Ngôn ngữ nào bị ảnh hưởng? |
-| task_type | answer, summarize, classify | Loại tác vụ nào suy giảm? |
+| `route` | `chat`, `rag`, `agent` | Which route is affected? |
+| `feature` | `support_chat`, `document_qa` | Which feature is degrading? |
+| `model_family` | `model-small`, `model-large` | Which model family is failing? |
+| `prompt_version` | `prompt-v12`, `prompt-v13` | Which prompt release caused a shift? |
+| `app_release` | `2026.11.27-2` | Is it tied to a deployment? |
+| `region` | `ap-southeast`, `eu-west` | Is there a regional failure? |
+| `stream_mode` | `true`, `false` | Does streaming behave differently from sync? |
+| `locale` | `vi`, `en`, `ja` | Which language is affected? |
+| `task_type` | `answer`, `summarize`, `classify` | Which task type is degrading? |
 
-Chỉ dùng dimensions có tập giá trị hữu hạn và được kiểm soát. Không đưa request ID, trace ID, conversation ID, user ID, raw prompt hoặc document ID vào metric labels.
+Only use dimensions with bounded, controlled value sets. Never put request IDs, trace IDs, conversation IDs, user IDs, raw prompts, or document IDs into metric labels.
 
-Nếu cần phân tích theo một tenant cụ thể, truy vấn event store hoặc hệ thống support có quyền truy cập thay vì tạo một time series cho từng tenant.
+If you need per-tenant analysis, query the event store or an authorized support system rather than creating a Prometheus time series per tenant.
 
-## 8. Đo lỗi theo cohort thay vì chỉ toàn hệ thống
+## 8. Measuring Errors by Cohort Instead of System-Wide Only
 
-Giả sử metric do ứng dụng định nghĩa:
+Assume the application-defined metric:
 
 ~~~text
 app_ai_user_requests_total{route,outcome,eligible,model_family,prompt_version}
 ~~~
 
-Trong SLI request, eligible=true là request hợp lệ thuộc denominator; outcome được chuẩn hóa thành good hoặc bad. Request bị loại theo policy có eligible=false hoặc được ghi ở metric riêng. Các error classes chi tiết được lưu trong event/log/trace, không tạo thêm outcome label tùy ý.
+In the request SLI, `eligible=true` marks valid requests in the denominator; `outcome` is normalized to `good` or `bad`. Policy-excluded requests carry `eligible=false` or go to a separate metric. Detailed error classes are stored in events/logs/traces rather than spawning arbitrary outcome labels.
 
-Tỷ lệ request xấu theo route:
+Bad request ratio by route:
 
 ~~~promql
 sum by (route) (
@@ -179,7 +179,7 @@ sum by (route) (
 )
 ~~~
 
-Tỷ lệ request xấu theo model family:
+Bad request ratio by model family:
 
 ~~~promql
 sum by (model_family) (
@@ -191,7 +191,7 @@ sum by (model_family) (
 )
 ~~~
 
-Tỷ lệ request xấu theo prompt version:
+Bad request ratio by prompt version:
 
 ~~~promql
 sum by (prompt_version) (
@@ -203,39 +203,39 @@ sum by (prompt_version) (
 )
 ~~~
 
-Các query giả định metric được increment một lần cho mỗi terminal user request và mỗi request có đúng một route/model/prompt cohort. Nếu request có nhiều model calls, model_family ở user request metric nên đại diện model chính sách hoặc model cuối cùng theo một quy tắc đã định; để phân tích từng model attempt, dùng metric riêng ở model-operation boundary.
+These queries assume the metric increments once per terminal user request and each request maps to one route/model/prompt cohort. If a request makes multiple model calls, `model_family` on the user-request metric should represent the policy model or final model by a consistent rule; to analyze individual model attempts, use a separate metric at the model-operation boundary.
 
-## 9. Xem cả tỷ lệ và số lượng
+## 9. Inspecting Both Ratios and Counts
 
-Tỷ lệ lỗi không cho biết quy mô tuyệt đối.
+An error rate alone does not convey absolute scale.
 
-Ví dụ:
+Example:
 
-| Cohort | Requests | Bad requests | Error rate |
+| Cohort | Requests | Bad Requests | Error Rate |
 |---|---:|---:|---:|
 | Route A | 100 | 10 | 10% |
-| Route B | 100.000 | 500 | 0,5% |
+| Route B | 100,000 | 500 | 0.5% |
 
-Route A có tỷ lệ cao hơn nhưng Route B tạo ra nhiều bad requests hơn. Mức ưu tiên phụ thuộc impact, severity và khả năng xử lý, không chỉ sort theo error rate.
+Route A has a higher percentage, but Route B produces far more bad requests. Priority depends on impact, severity, and remediation effort—not simply sorting by error rate.
 
-Dashboard nên có ít nhất:
+Dashboards should show at least:
 
 - Total requests.
 - Good requests.
 - Bad requests.
 - Error ratio.
-- Bad request count trong cửa sổ.
-- Cohort share của tổng traffic.
+- Bad request count in the window.
+- Cohort share of total traffic.
 
-Nếu cohort có 1 bad request trên 2 requests, error rate là 50% nhưng sample rất nhỏ. Nếu cohort có 10.000 bad trên 100.000, tỷ lệ chỉ 10% nhưng ảnh hưởng lớn.
+If a cohort has 1 bad request out of 2 requests, the error rate is 50% on a tiny sample. If a cohort has 10,000 bad out of 100,000, the rate is 10% with massive impact.
 
-## 10. Latency của một request và latency của cả nhóm
+## 10. Single-Request Latency vs. Cohort Latency
 
-Request-level latency cho biết một request cụ thể mất bao lâu và span nào chiếm thời gian. Cohort-level latency mô tả phân phối của nhiều requests.
+Request-level latency tells you how long one specific request took and which span consumed the time. Cohort-level latency describes the distribution across many requests.
 
-Không lấy trung bình P95 của từng instance hoặc từng route để tạo P95 toàn hệ thống. Với histogram buckets, hãy cộng bucket rates trước rồi mới tính quantile.
+Do not average per-instance or per-route P95s to obtain a system-wide P95. With histogram buckets, aggregate bucket rates first and then compute the quantile.
 
-P95 theo route:
+P95 by route:
 
 ~~~promql
 histogram_quantile(
@@ -246,7 +246,7 @@ histogram_quantile(
 )
 ~~~
 
-P99 theo model family:
+P99 by model family:
 
 ~~~promql
 histogram_quantile(
@@ -257,26 +257,26 @@ histogram_quantile(
 )
 ~~~
 
-Query P99 theo model family giả định request-level histogram có label model_family theo cùng quy tắc attribution đã nêu cho user request metric. Nếu một request gọi nhiều models và không có model đại diện rõ ràng, hãy đo model-operation histogram riêng thay vì gắn một model tùy ý cho toàn request.
+The P99-by-model-family query assumes the request-level histogram carries `model_family` under the same attribution rule as the user-request metric. If a request invokes multiple models without one clear representative model, monitor a dedicated model-operation histogram instead of tagging the whole request with an arbitrary model.
 
-Histogram phải được bật với bucket boundaries phù hợp. Nếu bucket không có ngưỡng quan trọng cho SLO, hãy cấu hình lại histogram hoặc đo good-event ratio trực tiếp.
+Histograms must be enabled with appropriate bucket boundaries. If buckets lack a critical SLO boundary, reconfigure the histogram or measure the good-event ratio directly.
 
-## 11. Một request chậm không có nghĩa P95 đã xấu
+## 11. One Slow Request Does Not Mean P95 Degraded
 
-P95 là giá trị mà khoảng 95% observations không vượt qua trong cửa sổ đo. Một request 60 giây có thể là outlier trong cohort có hàng nghìn request; nó cần điều tra, nhưng chưa chắc làm P95 thay đổi đáng kể.
+P95 is the value below which roughly 95% of observations fall during the measurement window. A single 60-second request can be an outlier in a cohort of thousands of requests; it merits investigation, yet may barely move P95.
 
-Ngược lại, nhiều request tăng từ 1 giây lên 3 giây có thể làm P95 tăng rõ dù không có request nào timeout.
+Conversely, many requests rising from 1 second to 3 seconds can noticeably lift P95 even if zero requests time out.
 
-Dùng hai góc nhìn:
+Use both views:
 
-- Request trace: tìm nguyên nhân của outlier.
-- Histogram/percentile: xác định tail latency của cohort có thay đổi không.
+- Request trace: find the root cause of an outlier.
+- Histogram/percentile: verify whether the cohort's tail latency shifted.
 
-P95 và P99 cũng cần sample đủ lớn. Khi traffic rất thấp, percentile có thể dao động mạnh hoặc không có ý nghĩa.
+P95 and P99 also require sufficient samples. Under very low traffic, percentiles swing wildly or become meaningless.
 
-## 12. So sánh latency component với user latency
+## 12. Comparing Component Latency Against User Latency
 
-Một request có thể gồm:
+A request may consist of:
 
 ~~~text
 Total user latency
@@ -288,24 +288,24 @@ Total user latency
   + serialization/network
 ~~~
 
-Các thành phần có thể chạy tuần tự hoặc song song; công thức trên chỉ là mô hình phân rã khái niệm.
+Components may execute sequentially or in parallel; the formula above is purely a conceptual decomposition.
 
-Spring AI có observations cho ChatClient, ChatModel, tools và VectorStore. ChatClient operation duration giúp nhìn invocation; model operation duration giúp xem provider; trace cho thấy thứ tự và thời gian của từng span.
+Spring AI provides observations for ChatClient, ChatModel, tools, and VectorStore. ChatClient operation duration shows the invocation; model operation duration shows the provider; traces reveal the sequence and duration of each span.
 
-Nếu user latency tăng nhưng model latency ổn định, hãy xem retrieval, tool, advisor, queue hoặc response serialization. Nếu model latency tăng theo một provider/model family, kiểm tra quota, network, token size, retries và provider status.
+If user latency rises while model latency stays flat, check retrieval, tools, advisors, queues, or response serialization. If model latency rises for one provider/model family, check quotas, network, token sizes, retries, and provider status.
 
-## 13. Chất lượng của một case và chất lượng của cohort
+## 13. Single-Case Quality vs. Cohort Quality
 
-Một evaluation case có thể được xem xét riêng:
+An evaluation case can be inspected individually:
 
-- Query và expected answer.
-- Response thực tế.
+- Query and expected answer.
+- Actual response.
 - Retrieved context/reference.
-- Criterion và rubric.
-- Judge verdict, score và evidence.
-- Human review nếu có.
+- Criterion and rubric.
+- Judge verdict, score, and evidence.
+- Human review, if available.
 
-Cohort quality cần tập hợp nhiều case có cùng tiêu chí và điều kiện so sánh:
+Cohort quality aggregates many cases sharing the same criterion and comparison conditions:
 
 \[
 PassRate_{cohort} =
@@ -313,23 +313,23 @@ PassRate_{cohort} =
 {PASS_{cohort} + FAIL_{cohort}}
 \]
 
-ERROR, INVALID, SKIPPED, NOT_APPLICABLE, INCONCLUSIVE và PENDING không được đưa vào pass-rate denominator. Chúng phải xuất hiện trong coverage và evaluator-health panels.
+`ERROR`, `INVALID`, `SKIPPED`, `NOT_APPLICABLE`, `INCONCLUSIVE`, and `PENDING` must stay out of the pass-rate denominator. They must appear in coverage and evaluator-health panels.
 
-Một case fail cho biết có ít nhất một failure cần review. Chỉ khi tỷ lệ hoặc phân phối trên cohort thay đổi với sample đủ lớn mới kết luận quality regression.
+One failing case indicates at least one failure worth reviewing. Declare a quality regression only when the cohort rate or distribution shifts with a sufficient sample size.
 
-## 14. Cohort quality theo prompt và model version
+## 14. Cohort Quality by Prompt and Model Version
 
-Metric ví dụ:
+Example metric:
 
 ~~~text
 app_ai_eval_cases_total{criterion,outcome,source,prompt_version,model_family}
 ~~~
 
-Factuality pass rate theo prompt version:
+Factuality pass rate by prompt version:
 
 ~~~promql
 sum by (prompt_version) (
-    increase(app_ai_eval_cases_total{
+  increase(app_ai_eval_cases_total{
     criterion="factuality",
     outcome="pass",
     source="offline"
@@ -345,106 +345,106 @@ sum by (prompt_version) (
 )
 ~~~
 
-So sánh prompt versions chỉ có ý nghĩa nếu dataset, criterion, rubric, judge model và sampling policy tương đương. Nếu một phiên bản được chạy trên dataset khác, khác biệt pass rate có thể do cohort composition.
+Comparing prompt versions is meaningful only when dataset, criterion, rubric, judge model, and sampling policy match. If one version runs on a different dataset, pass-rate differences may simply reflect cohort composition.
 
-Với release gate, tốt nhất chạy candidate và baseline trên cùng bộ cases, lưu run ID và phân tích paired outcomes.
+For release gates, run candidate and baseline on the exact same case set, save run IDs, and analyze paired outcomes.
 
-## 15. Traffic mix có thể làm tỷ lệ tổng thay đổi
+## 15. Traffic Mix Can Shift Aggregate Rates
 
-Một tỷ lệ toàn hệ thống phụ thuộc cả chất lượng từng cohort và tỷ trọng traffic của cohort đó.
+A system-wide rate depends on both each cohort's quality and each cohort's share of traffic.
 
-Ví dụ:
+Example:
 
-| Thời kỳ | Request đơn giản | Pass rate đơn giản | Request phức tạp | Pass rate phức tạp | Pass rate chung |
+| Period | Simple Requests | Simple Pass Rate | Complex Requests | Complex Pass Rate | Overall Pass Rate |
 |---|---:|---:|---:|---:|---:|
-| A | 900 | 99% | 100 | 80% | 97,1% |
-| B | 100 | 99% | 900 | 81% | 82,8% |
+| A | 900 | 99% | 100 | 80% | 97.1% |
+| B | 100 | 99% | 900 | 81% | 82.8% |
 
-Pass rate của nhóm đơn giản giữ nguyên; nhóm phức tạp còn cải thiện từ 80% lên 81%. Tuy nhiên pass rate chung giảm mạnh vì traffic chuyển từ nhóm đơn giản sang nhóm phức tạp.
+The simple group's pass rate stayed flat; the complex group even improved from 80% to 81%. Yet overall pass rate plunged because traffic shifted from simple to complex requests.
 
-Đây là ví dụ của **Simpson's paradox**: xu hướng tổng hợp có thể khác với xu hướng trong từng nhóm do tỷ trọng cohort thay đổi.
+This is an example of **Simpson's paradox**: an aggregate trend can diverge from per-group trends when cohort proportions change.
 
-Khi dashboard tổng thể đổi bất thường:
+When overall dashboards shift unexpectedly:
 
-1. Kiểm tra traffic share theo route/task complexity/model.
-2. So tỷ lệ trong từng cohort.
-3. So phân phối mix giữa hai thời kỳ.
-4. Nếu cần, chuẩn hóa theo một traffic mix cố định.
-5. Chỉ kết luận regression sau khi kiểm soát composition.
+1. Check traffic shares by route/task complexity/model.
+2. Compare rates within each cohort.
+3. Compare mix distributions between the two periods.
+4. If needed, standardize against a fixed traffic mix.
+5. Conclude a regression only after controlling for composition.
 
-Không chỉ nhìn aggregate rate để đánh giá prompt hoặc model.
+Never rely solely on an aggregate rate to judge a prompt or model.
 
-## 16. Chuẩn hóa theo traffic mix
+## 16. Standardizing by Traffic Mix
 
-Có thể tính weighted pass rate theo trọng số cohort cố định:
+You can compute a weighted pass rate using fixed cohort weights:
 
 \[
 StandardizedPassRate =
 \sum_{i=1}^{k} w_i \times PassRate_i
 \]
 
-Trong đó:
+Where:
 
-- \(PassRate_i\) là pass rate của cohort i.
-- \(w_i\) là tỷ trọng cố định, tổng các trọng số bằng 1.
-- Cùng một bộ trọng số được áp dụng cho các phiên bản cần so sánh.
+- \(PassRate_i\) is the pass rate of cohort *i*.
+- \(w_i\) is a fixed weight, with weights summing to 1.
+- The exact same weight vector is applied across all compared versions.
 
-Ví dụ dùng tỷ trọng baseline: 70% request đơn giản và 30% request phức tạp. Khi so release B, vẫn dùng 70/30 thay vì traffic mix thực tế 10/90.
+For instance, use baseline shares: 70% simple requests and 30% complex requests. When evaluating release B, still apply 70/30 instead of the live 10/90 traffic mix.
 
-Chuẩn hóa giúp tách ảnh hưởng composition khỏi thay đổi chất lượng trong từng cohort. Nó không thay thế việc báo cáo raw production mix, vì traffic mix thay đổi cũng có thể là tín hiệu sản phẩm quan trọng.
+Standardization isolates composition shifts from quality changes inside each cohort. It does not replace reporting the raw production mix, because a traffic mix shift can itself be an important product signal.
 
-## 17. Chọn baseline để phát hiện suy giảm
+## 17. Choosing a Baseline to Detect Regressions
 
-Một baseline hữu ích cần cùng điều kiện so sánh:
+A useful baseline shares comparable conditions:
 
-- Cùng route hoặc cohort.
-- Cùng outcome contract.
-- Cùng time-of-day/day-of-week nếu traffic có seasonality.
-- Cùng sampling policy.
-- Cùng metric instrumentation.
-- Ghi rõ prompt/model/rubric/release version.
+- Same route or cohort.
+- Same outcome contract.
+- Same time-of-day/day-of-week if traffic is seasonal.
+- Same sampling policy.
+- Same metric instrumentation.
+- Explicit prompt/model/rubric/release versions.
 
-Có thể dùng các kiểu baseline:
+Common baseline options:
 
-| Baseline | Khi phù hợp | Hạn chế |
+| Baseline | When Suitable | Limitation |
 |---|---|---|
-| Previous release | So candidate với bản trước | Traffic mix có thể đổi |
-| Same weekday/hour last week | Workload có seasonality tuần | Sự kiện bất thường có thể làm baseline lệch |
-| Rolling 7/28 days | Theo dõi xu hướng | Có thể làm mờ regression mới |
-| Fixed golden dataset | So chất lượng release | Không đại diện đầy đủ production |
-| Control cohort/canary | So candidate và control đồng thời | Cần chia traffic công bằng |
+| Previous release | Comparing candidate against prior version | Traffic mix may shift |
+| Same weekday/hour last week | Workloads with weekly seasonality | Anomalous events can skew the baseline |
+| Rolling 7/28 days | Trend tracking | Can dilute sudden recent regressions |
+| Fixed golden dataset | Comparing release quality | Does not fully represent production |
+| Control cohort/canary | Comparing candidate and control simultaneously | Requires balanced traffic splitting |
 
-Không chọn baseline sau khi đã thấy kết quả chỉ để làm regression biến mất. Quy tắc baseline cần được định nghĩa trước.
+Never pick a baseline after seeing results just to make a regression disappear. Baseline rules must be defined upfront.
 
-## 18. So sánh candidate và control trong canary
+## 18. Comparing Candidate and Control in a Canary
 
-Một cách phát hiện regression là chạy candidate và control cùng thời điểm trên traffic tương đương.
+One reliable way to catch regressions is running candidate and control side-by-side on equivalent traffic.
 
-Ví dụ:
+Example:
 
-- Control: prompt v12, model family A.
-- Candidate: prompt v13, model family A.
-- Cùng route, region, sampling policy và task type.
-- Chia traffic ngẫu nhiên hoặc theo cơ chế rollout đã kiểm soát.
+- Control: prompt `v12`, model family A.
+- Candidate: prompt `v13`, model family A.
+- Same route, region, sampling policy, and task type.
+- Traffic split randomly or via controlled rollout rules.
 
-So sánh:
+Compare:
 - Request error ratio.
 - P95/P99 latency.
-- Factuality/relevance pass rate.
-- Completion coverage và judge error rate.
+- Factuality/relevance pass rates.
+- Completion coverage and judge error rate.
 - Cost per successful task.
 
-Nếu traffic được chia theo tenant hoặc user, cần xem hai nhóm có cân bằng về locale, task complexity và route hay không. Một canary nhỏ có thể có traffic mix khác ngẫu nhiên với control.
+If traffic is split by tenant or user, check whether the two groups are balanced in locale, task complexity, and route. A small canary can accidentally draw a different traffic mix from control.
 
-Không kết luận candidate tốt hơn chỉ từ raw count khi nhóm candidate có ít requests hơn nhiều. So tỷ lệ, sample size và uncertainty.
+Do not declare the candidate better from raw counts when the candidate receives far fewer requests. Compare ratios, sample sizes, and uncertainty.
 
-## 19. Minimum sample size và độ bất định
+## 19. Minimum Sample Size and Uncertainty
 
-Một tỷ lệ 9/10 (90%) không chắc chắn bằng 900/1.000 (90%). Dashboard phải hiển thị cả numerator và denominator.
+A 9/10 (90%) ratio is far less certain than 900/1,000 (90%). Dashboards must show both numerator and denominator.
 
-Với một tỷ lệ \(\hat p = x/n\), confidence interval giúp thể hiện độ bất định do sample. Wilson interval thường hữu ích hơn xấp xỉ chuẩn đơn giản khi n nhỏ hoặc p gần 0/1.
+For a proportion \(\hat p = x/n\), a confidence interval conveys sampling uncertainty. The Wilson interval is typically preferable to a simple normal approximation when *n* is small or *p* is near 0 or 1.
 
-Công thức Wilson với z-score:
+Wilson formula with z-score:
 
 \[
 \frac{
@@ -456,42 +456,42 @@ z\sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^2}}
 }
 \]
 
-Với confidence level 95%, z thường lấy xấp xỉ 1,96.
+For a 95% confidence level, *z* is commonly approximated as 1.96.
 
-Đừng dùng một ngưỡng sample cố định cho mọi metric. Error rate 1% và P99 latency cần lượng dữ liệu khác nhau. Đặt minimum sample dựa trên mức regression cần phát hiện, baseline và chi phí chấp nhận false alarm.
+Do not apply one fixed sample floor to every metric. A 1% error rate and P99 latency require different data volumes. Choose minimum samples based on the regression magnitude you want to detect, the baseline, and acceptable false-alarm cost.
 
-## 20. Tránh kết luận từ nhiều phép so sánh nhỏ
+## 20. Avoiding False Conclusions from Many Small Comparisons
 
-Nếu dashboard phân rã theo 20 routes, 10 models, 8 prompt versions và 5 regions, sẽ có rất nhiều cohort. Một vài cohort có thể tình cờ có tỷ lệ xấu dù hệ thống không thay đổi.
+If a dashboard slices across 20 routes, 10 models, 8 prompt versions, and 5 regions, it creates huge numbers of cohorts. A few cohorts may look bad purely by chance even when nothing changed.
 
-Khi kiểm tra nhiều cohort cùng lúc:
+When checking many cohorts simultaneously:
 
-- Ưu tiên các nhóm đã được xác định trước là quan trọng.
-- Hiển thị sample size và confidence interval.
-- Xem mức độ ảnh hưởng tuyệt đối, không chỉ p-value.
-- Dùng phương pháp kiểm soát multiple comparisons khi làm phân tích thống kê chính thức.
-- Xác nhận phát hiện trên cửa sổ khác hoặc canary mới.
-- Không page cho mọi cohort nhỏ có một lỗi.
+- Prioritize cohorts pre-designated as critical.
+- Show sample sizes and confidence intervals.
+- Inspect absolute impact, not just p-values.
+- Apply multiple-comparison corrections in formal statistical analyses.
+- Confirm findings in a subsequent window or fresh canary.
+- Do not page for every tiny cohort with a single error.
 
-Dashboard dùng để tìm tín hiệu; quyết định thay đổi production cần bằng chứng và context.
+Dashboards are for spotting signals; production changes require evidence and context.
 
-## 21. Dùng control chart để nhận biết thay đổi quá trình
+## 21. Using Control Charts to Spot Process Shifts
 
-Khi metric có biến động tự nhiên, một ngưỡng tĩnh có thể tạo nhiều cảnh báo giả.
+When a metric fluctuates naturally, a static threshold can trigger many false alarms.
 
-Có thể dùng:
-- **p-chart:** theo dõi tỷ lệ lỗi/pass khi sample size thay đổi.
-- **EWMA:** làm mượt biến động ngắn và phát hiện thay đổi nhỏ kéo dài.
-- **CUSUM:** tích lũy độ lệch để phát hiện drift bền vững.
-- **Seasonal baseline:** so với cùng khung giờ/ngày trong tuần.
+You can use:
+- **p-chart:** monitors error/pass proportions as sample size varies.
+- **EWMA:** smooths short-term noise and catches small sustained shifts.
+- **CUSUM:** accumulates deviations to detect persistent drift.
+- **Seasonal baseline:** compares against the same hour/day of the week.
 
-Với p-chart, giới hạn kiểm soát phụ thuộc tỷ lệ nền và sample size. Khi n thay đổi, upper/lower control limits cũng thay đổi. Control limits mô tả biến động thống kê của quá trình; chúng không tự động là product SLO. Một process có thể nằm trong control limits nhưng vẫn không đạt SLO.
+In a p-chart, control limits depend on the baseline rate and sample size. As *n* changes, upper/lower control limits adjust accordingly. Control limits describe statistical process variation; they are not automatically product SLOs. A process can sit inside control limits and still breach an SLO.
 
-Dùng SLO để định nghĩa mức chấp nhận; dùng control chart để nhận biết quá trình thay đổi khác thường.
+Use SLOs to define what is acceptable; use control charts to spot unusual shifts in process behavior.
 
-## 22. Đo error ratio theo thời gian và cohort
+## 22. Measuring Error Ratio Over Time and Cohort
 
-Tỷ lệ lỗi theo route trong 15 phút:
+Error rate by route over 15 minutes:
 
 ~~~promql
 sum by (route) (
@@ -503,7 +503,7 @@ sum by (route) (
 )
 ~~~
 
-Số bad requests theo route trong 15 phút:
+Bad requests by route over 15 minutes:
 
 ~~~promql
 sum by (route) (
@@ -511,13 +511,13 @@ sum by (route) (
 )
 ~~~
 
-Cả hai query cần được xem cùng total request rate. Một route có error ratio cao nhưng chỉ nhận 2 requests có thể cần xem xét khác với route có hàng nghìn failures.
+Both queries should be viewed alongside total request rate. A route with a high error ratio on only 2 requests needs a different response from a route with thousands of failures.
 
-Nếu không có request trong cửa sổ, tỷ lệ không xác định. Hiển thị no data thay vì 0%.
+If zero requests arrived in the window, the ratio is undefined. Display no data instead of 0%.
 
-## 23. So sánh error ratio với baseline cùng thời điểm
+## 23. Comparing Error Ratio Against a Same-Time Baseline
 
-Ví dụ so error ratio 15 phút hiện tại với cùng khung giờ của tuần trước:
+Example comparing the current 15-minute error ratio with the same window one week ago:
 
 ~~~promql
 (
@@ -541,32 +541,32 @@ Ví dụ so error ratio 15 phút hiện tại với cùng khung giờ của tu�
 )
 ~~~
 
-Kết quả lớn hơn 1 nghĩa error ratio hiện tại cao hơn baseline cùng thời điểm; nhỏ hơn 1 nghĩa thấp hơn.
+A result above 1 means current error ratio exceeds the same-time baseline; below 1 means it is lower.
 
-Query chỉ có ý nghĩa nếu route, instrumentation và traffic pattern có thể so sánh. Nếu baseline không có errors hoặc không có traffic, phép chia không xác định. Trong production, hãy tạo recording rules, xử lý no-data và dùng baseline window đủ ổn định.
+This query is meaningful only if route, instrumentation, and traffic patterns remain comparable. If the baseline had zero errors or zero traffic, division is undefined. In production, build recording rules, handle no-data cases, and use sufficiently stable baseline windows.
 
-Đây là tín hiệu chẩn đoán, không tự động là alert. Cần thêm absolute error ratio, traffic floor và impact.
+This is a diagnostic signal, not an automatic alert. Combine it with absolute error ratios, traffic floors, and impact.
 
-## 24. Tách lỗi kỹ thuật và lỗi chất lượng theo cohort
+## 24. Separating Technical Failures from Quality Failures by Cohort
 
-Một request có thể hoàn tất HTTP thành công nhưng answer quality fail. Một request khác có thể timeout trước khi có response và không thể đánh giá factuality.
+A request may finish HTTP cleanly yet fail answer quality. Another request may time out before producing a response and never undergo factuality evaluation.
 
-Hãy duy trì hai outcome domains:
+Maintain two outcome domains:
 
-| Domain | Ví dụ | SLI |
+| Domain | Examples | SLI |
 |---|---|---|
-| Serving outcome | good, timeout, provider failure, tool failure | Availability/error ratio |
-| Evaluation outcome | pass, fail, error, invalid, skipped, inconclusive | Quality, judge health, coverage |
+| Serving outcome | `good`, `timeout`, `provider failure`, `tool failure` | Availability/error ratio |
+| Evaluation outcome | `pass`, `fail`, `error`, `invalid`, `skipped`, `inconclusive` | Quality, judge health, coverage |
 
-Không gộp evaluator ERROR vào generator FAIL. Không coi evaluation pass là bằng chứng request latency/availability đạt. Hai domain có thể liên kết bằng task/case reference trong event store.
+Never fold evaluator `ERROR` into generator `FAIL`. Never treat an evaluation pass as proof that request latency/availability passed. The two domains can link via task/case references in the event store.
 
-Khi quality cohort xấu đi nhưng serving SLI ổn định, điều tra prompt, context, model behavior, retrieval relevance và rubric. Khi serving SLI xấu nhưng quality pass rate ổn định, kiểm tra timeout, retries và coverage vì chỉ những response đã chấm mới góp vào quality sample.
+When a quality cohort degrades while serving SLIs remain steady, investigate prompts, context, model behavior, retrieval relevance, and rubrics. When serving SLIs degrade while quality pass rate holds steady, inspect timeouts, retries, and coverage, since only scored responses enter the quality sample.
 
-## 25. Exemplar: đi từ metric tới trace đại diện
+## 25. Exemplars: Jumping from Metrics to Representative Traces
 
-Prometheus exemplar cho phép gắn một trace reference với observation trong histogram/counter mà không biến trace ID thành label thông thường.
+Prometheus exemplars attach a trace reference to a histogram/counter observation without turning trace IDs into standard metric labels.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 app_ai_request_duration_seconds_bucket
@@ -575,56 +575,56 @@ app_ai_request_duration_seconds_bucket
     trace_id: 4bf92f3577b34da6a3ce929d0e0e4736
 ~~~
 
-Khi P95 tăng, người trực có thể mở exemplar để xem một trace đại diện. Trace đó giúp hiểu một execution cụ thể, nhưng không phải bằng chứng thống kê cho toàn bộ cohort.
+When P95 climbs, on-call responders can open an exemplar to inspect a representative trace. That trace clarifies one execution, though it is not statistical proof for the whole cohort.
 
-Nếu exemplar chưa được hỗ trợ trong pipeline, có thể dùng log correlation với trace_id và request_id. Hãy giữ sampling policy đủ để có trace đại diện cho lỗi và latency tail; head sampling ngẫu nhiên có thể bỏ lỡ rare failures.
+If exemplars are not yet supported in your pipeline, use log correlation with `trace_id` and `request_id`. Keep trace sampling sufficient to retain representative error and tail-latency traces; random head sampling can miss rare failures.
 
-Tail-based sampling có thể ưu tiên giữ traces có error hoặc latency cao, nhưng cần cân nhắc chi phí, memory và sampling policy. Dù dùng cách nào, metric vẫn phải được ghi cho toàn bộ eligible events theo contract.
+Tail-based sampling can prioritize keeping error or high-latency traces, at the cost of memory, compute, and sampling configuration. Either way, metrics must still record all eligible events per contract.
 
-## 26. Sampling trace khác sampling evaluation
+## 26. Trace Sampling Differs from Evaluation Sampling
 
-Hai loại sampling phục vụ mục tiêu khác nhau:
+The two sampling mechanisms serve different purposes:
 
-- **Trace sampling:** giảm lượng telemetry cần lưu; có thể ưu tiên error/slow traces.
-- **Evaluation sampling:** chọn một phần responses để chấm quality; ảnh hưởng trực tiếp tới cohort được dùng tính pass rate.
+- **Trace sampling:** reduces stored telemetry volume; can prioritize error/slow traces.
+- **Evaluation sampling:** selects a subset of responses for quality scoring; directly shapes the cohort used for pass rates.
 
-Không suy ra evaluation coverage từ trace sampling. Một request không có trace được lưu vẫn có thể được đánh giá; một request có trace không có nghĩa evaluator đã chấm nó.
+Do not infer evaluation coverage from trace sampling. A request without a stored trace can still be evaluated; a request with a trace does not mean an evaluator scored it.
 
-Nếu evaluation sampling không ngẫu nhiên, pass rate có thể bị bias. Ghi sampling policy, cohort và selection rate để diễn giải đúng.
+If evaluation sampling is non-random, pass rates can be biased. Document the sampling policy, cohort, and selection rate for accurate interpretation.
 
-## 27. Phân biệt lỗi đơn lẻ, cohort degradation và dependency incident
+## 27. Distinguishing Single Errors, Cohort Degradation, and Dependency Incidents
 
-| Dấu hiệu | Khả năng | Bước tiếp theo |
+| Signal | Likely Cause | Next Step |
 |---|---|---|
-| Một request lỗi, cohort ổn định | Input đặc biệt hoặc outlier | Mở trace và phân loại nguyên nhân |
-| Nhiều requests cùng route lỗi | Route/pipeline regression | So release, advisor, retrieval và traffic |
-| Nhiều routes cùng provider lỗi | Provider/dependency incident | Kiểm tra provider, quota và network |
-| Chỉ prompt version mới quality giảm | Prompt regression | So failed cases trên cùng dataset |
-| P95 tăng ở mọi model, VectorStore ổn định | Shared infrastructure hoặc network | Xem queue, connection pool và runtime |
-| Judge errors tăng, serving ổn định | Evaluation pipeline incident | Xem judge provider, retry và queue |
-| Aggregate pass rate giảm nhưng cohort rates ổn định | Traffic mix shift | Chuẩn hóa theo cohort weights |
-| Một cohort nhỏ có 100% errors nhưng chỉ 1 case | Sample nhỏ | Điều tra case; chưa kết luận cohort trend |
+| One request fails, cohort stable | Edge-case input or outlier | Open trace and classify cause |
+| Many requests on one route fail | Route/pipeline regression | Compare release, advisors, retrieval, and traffic |
+| Multiple routes using one provider fail | Provider/dependency incident | Check provider, quotas, and network |
+| Only new prompt version drops in quality | Prompt regression | Compare failed cases on the same dataset |
+| P95 rises across all models, VectorStore flat | Shared infrastructure or network | Check queues, connection pools, and runtime |
+| Judge errors climb, serving steady | Evaluation pipeline incident | Check judge provider, retries, and queues |
+| Aggregate pass rate drops while cohort rates hold | Traffic mix shift | Standardize by cohort weights |
+| Small cohort shows 100% errors on 1 case | Tiny sample | Inspect case; do not declare cohort trend |
 
-Đây là các pattern để định hướng, không phải kết luận tự động. Trace và cohort data cần được đối chiếu trước khi quyết định.
+These patterns guide investigation; they are not automatic verdicts. Cross-check traces and cohort data before acting.
 
-## 28. Alert theo phạm vi và mức độ ảnh hưởng
+## 28. Alerting by Scope and Impact
 
-Alert request-level và cohort-level nên có hành vi khác nhau.
+Request-level alerts and cohort-level alerts should behave differently.
 
 | Alert | Trigger | Routing |
 |---|---|---|
-| Critical single event | Security, data loss, unsafe side effect hoặc business invariant bị vi phạm | Incident ngay theo policy |
-| Cohort error ratio | Tỷ lệ lỗi cao, đủ traffic và kéo dài | On-call theo service owner |
-| Model-specific degradation | Một model family tăng timeout/429/latency | Model/provider owner |
-| Prompt quality regression | Quality pass rate giảm trên cohort đủ sample | Release owner / quality owner |
-| Evaluation pipeline degradation | Judge error hoặc coverage giảm | Evaluation pipeline owner |
-| Outlier request | Một request rất chậm nhưng không có systemic signal | Trace review hoặc support workflow |
+| Critical single event | Security, data loss, unsafe side effect, or business invariant breach | Immediate incident per policy |
+| Cohort error ratio | High error rate, sufficient traffic, sustained duration | On-call via service owner |
+| Model-specific degradation | One model family sees rising timeouts/429s/latency | Model/provider owner |
+| Prompt quality regression | Quality pass rate drops on sufficiently sampled cohort | Release owner / quality owner |
+| Evaluation pipeline degradation | Judge errors rise or coverage drops | Evaluation pipeline owner |
+| Outlier request | One very slow request without systemic signals | Trace review or support workflow |
 
-Không page vì một request chậm đơn lẻ nếu không có rủi ro nghiêm trọng. Nhưng không được gộp các sự kiện bảo mật hoặc tác vụ nguy hiểm vào quy tắc percentile thông thường.
+Do not page on a single slow request absent severe risk. However, never subject security incidents or hazardous actions to ordinary percentile rules.
 
-## 29. Prometheus alert cho cohort error rate
+## 29. Prometheus Alert for Cohort Error Rate
 
-Ví dụ alert khi một route có error ratio trên 5%, đủ 100 requests trong 5 phút và duy trì 5 phút:
+Example alert when a route has an error ratio over 5%, at least 100 requests in 5 minutes, sustained for 5 minutes:
 
 ~~~yaml
 groups:
@@ -653,11 +653,11 @@ groups:
           description: "Inspect route cohort, release, model family and representative traces."
 ~~~
 
-Ngưỡng 5%, 100 requests và 5 phút là ví dụ. Hiệu chỉnh theo SLO, traffic và mức độ ảnh hưởng. Với route ít traffic, dùng synthetic checks hoặc cửa sổ dài hơn.
+The 5%, 100-request, and 5-minute thresholds are examples. Tune them to your SLO, traffic, and impact severity. For low-traffic routes, use synthetic checks or longer windows.
 
-## 30. Alert cho quality cohort theo prompt version và model family
+## 30. Alerting on Quality Cohorts by Prompt Version and Model Family
 
-Ví dụ alert factuality giảm dưới 90% trên từng cặp prompt version/model family, tối thiểu 200 evaluated cases:
+Example alert when factuality drops below 90% for a `prompt_version`/`model_family` pair, with at least 200 evaluated cases:
 
 ~~~yaml
 groups:
@@ -698,154 +698,154 @@ groups:
           description: "Compare the candidate with control on the same dataset and judge rubric."
 ~~~
 
-Không gộp nhiều prompt versions nếu mục tiêu là phát hiện version gây regression. Đồng thời theo dõi coverage và judge error theo cùng source/criterion. Với release gate offline, dùng run report trên fixed dataset thay vì rolling window.
+Do not lump multiple prompt versions together if the goal is catching which version caused a regression. Simultaneously monitor coverage and judge errors for the same `source`/`criterion`. For offline release gates, use run reports on a fixed dataset rather than rolling windows.
 
-## 31. Điều tra một request cụ thể
+## 31. Investigating a Specific Request
 
-Khi nhận một request ID hoặc trace ID:
+When given a `request_id` or `trace_id`:
 
-1. Xác nhận quyền truy cập và tìm request record.
-2. Xem outcome cuối cùng ở user boundary.
-3. Mở trace và xác định span lỗi/chậm đầu tiên.
-4. Xem error class, provider status, retry và fallback.
-5. Kiểm tra route, feature, release, prompt version và model thực tế.
-6. Xem retrieval query/result metadata và tool execution status nếu được phép.
-7. Đối chiếu request với cohort cùng route/version/time window.
-8. Xác định đây là outlier, lỗi tái hiện được hay một phần của degradation.
-9. Ghi lại root cause và action.
-10. Nếu phát hiện pattern lặp lại, tạo cohort query/alert để theo dõi.
+1. Verify access authorization and locate the request record.
+2. Check the terminal outcome at the user boundary.
+3. Open the trace and identify the first slow or failing span.
+4. Inspect error class, provider status, retries, and fallbacks.
+5. Check route, feature, release, prompt version, and actual model.
+6. Inspect retrieval query/result metadata and tool execution status if authorized.
+7. Compare the request against its cohort for the same route/version/time window.
+8. Determine whether this is an isolated outlier, reproducible bug, or part of a broader degradation.
+9. Document root cause and remediation action.
+10. If a recurring pattern emerges, create a cohort query/alert to monitor it.
 
-Không dán raw user content vào incident channel nếu chưa có quyền và redaction. Trace ID và request ID chỉ là khóa tra cứu, không phải metric dimension.
+Do not paste raw user content into incident channels without authorization and redaction. Trace IDs and request IDs are lookup keys, not metric dimensions.
 
-## 32. Điều tra một cohort đang suy giảm
+## 32. Investigating a Degrading Cohort
 
-Khi dashboard cho thấy một cohort xấu đi:
+When dashboards indicate a cohort is degrading:
 
-1. Xác nhận denominator, total count và bad count.
-2. So với baseline cùng route, seasonality và sampling policy.
-3. Phân rã theo model family, prompt version, release, region và task type.
-4. Kiểm tra traffic mix và Simpson's paradox.
-5. Xem latency histogram, error class, retry và fallback rate.
-6. Với quality, xem PASS/FAIL, coverage, judge errors và human calibration.
-7. Mở exemplars/traces đại diện ở tail hoặc failed cases.
-8. So sánh candidate/control hoặc chạy lại fixed evaluation dataset.
-9. Xác định dependency hay application regression.
-10. Chọn rollback, canary pause, provider fallback hoặc code/prompt fix.
+1. Verify the denominator, total count, and bad count.
+2. Compare against a baseline sharing the same route, seasonality, and sampling policy.
+3. Slice by model family, prompt version, release, region, and task type.
+4. Check for traffic mix shifts and Simpson's paradox.
+5. Inspect latency histograms, error classes, retries, and fallback rates.
+6. For quality, inspect `PASS`/`FAIL`, coverage, judge errors, and human calibration.
+7. Open representative exemplars/traces in the tail or failed cases.
+8. Compare candidate vs. control or re-run the fixed evaluation dataset.
+9. Distinguish dependency incidents from application regressions.
+10. Decide on rollback, canary pause, provider fallback, or code/prompt fix.
 
-Không bắt đầu bằng cách tăng timeout hoặc retry nếu chưa hiểu nguyên nhân. Retry có thể làm tăng tải và che khuất provider degradation.
+Do not start by raising timeouts or retries before understanding the root cause. Retries can amplify load and mask provider degradation.
 
-## 33. Dashboard đề xuất
+## 33. Recommended Dashboard
 
-Một dashboard để phân biệt request-level và cohort-level nên có các hàng:
+A dashboard separating request-level and cohort-level signals should include these rows:
 
-| Hàng | Panels | Dùng để |
+| Row | Panels | Used For |
 |---|---|---|
-| Global overview | Total requests, good/bad ratio, P95/P99 | Nhìn sức khỏe tổng thể |
-| Cohort breakdown | Error ratio/count by route/model/prompt/release | Tìm nhóm bị ảnh hưởng |
-| Traffic mix | Share by route/task/locale/model | Phát hiện composition shift |
-| Latency | Histogram, P95/P99, slow request count | Phân biệt outlier và tail degradation |
-| Quality | PASS/FAIL, pass rate, coverage by criterion/version | Theo dõi quality regression |
-| Evaluator health | Attempt errors, judge latency, pending queue | Đảm bảo score đáng tin |
-| Dependency | Provider 429/5xx, VectorStore/tool failures | Xác định shared dependency |
-| Trace exemplars | Links tới representative slow/error traces | Điều tra execution cụ thể |
-| Release comparison | Control vs candidate, prompt/model version | Đánh giá rollout |
+| Global overview | Total requests, good/bad ratio, P95/P99 | Overall health check |
+| Cohort breakdown | Error ratio/count by route/model/prompt/release | Identifying affected cohorts |
+| Traffic mix | Share by route/task/locale/model | Spotting composition shifts |
+| Latency | Histogram, P95/P99, slow request count | Separating outliers from tail degradation |
+| Quality | `PASS`/`FAIL`, pass rate, coverage by criterion/version | Tracking quality regressions |
+| Evaluator health | Attempt errors, judge latency, pending queue | Ensuring scores are reliable |
+| Dependency | Provider 429/5xx, VectorStore/tool failures | Identifying shared dependencies |
+| Trace exemplars | Links to representative slow/error traces | Investigating specific executions |
+| Release comparison | Control vs. candidate, prompt/model versions | Evaluating rollouts |
 
-Mọi tỷ lệ cần hiển thị numerator, denominator, time window và sample size. Nếu không có sample, hiển thị no data.
+Every ratio should show numerator, denominator, time window, and sample size. When no samples exist, show no data.
 
-## 34. Những sai lầm thường gặp
+## 34. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng một trace để kết luận toàn hệ thống lỗi | Kết luận quá mức từ outlier | Xem cohort SLI và sample size |
-| Chỉ nhìn aggregate | Che cohort xấu | Phân rã theo route/model/version |
-| Chỉ nhìn error ratio | Không thấy impact tuyệt đối | Hiển thị bad count và traffic |
-| So cohort khác denominator | Tỷ lệ không tương đương | Chuẩn hóa event unit và eligible set |
-| Không xem traffic mix | Nhầm composition shift là regression | Stratify/standardize cohort |
-| Lấy trung bình P95 của instances | Quantile sai | Aggregate histogram buckets trước |
-| Dùng trace ID làm label | Cardinality bùng nổ | Exemplars hoặc log correlation |
-| Sampling trace rồi tính request SLI | Bỏ sót requests không được sample | Metrics ghi trên toàn bộ eligible events |
-| Gộp model retry thành user request | Sai request outcome | Tách attempt và request boundary |
-| Gộp evaluator error thành answer fail | Quality score sai | Tách serving và evaluation outcome |
-| Alert cohort nhỏ | False positive | Minimum sample và confidence |
-| So prompt versions trên dataset khác | Kết luận không công bằng | Fixed dataset và paired evaluation |
+| Using one trace to declare system failure | Overreacting to an outlier | Check cohort SLIs and sample sizes |
+| Viewing only aggregates | Masks degraded cohorts | Break down by route/model/version |
+| Viewing only error ratios | Hides absolute impact | Show bad counts and traffic volume |
+| Comparing cohorts with different denominators | Non-comparable rates | Standardize event units and eligible sets |
+| Ignoring traffic mix | Mistakes composition shifts for regressions | Stratify/standardize cohorts |
+| Averaging per-instance P95s | Mathematically wrong quantiles | Aggregate histogram buckets first |
+| Using trace IDs as metric labels | Cardinality explosion | Use exemplars or log correlation |
+| Computing request SLIs from sampled traces | Misses unsampled requests | Emit metrics across all eligible events |
+| Counting model retries as user requests | Corrupts request outcomes | Separate attempt and request boundaries |
+| Folding evaluator errors into answer fails | Corrupts quality scores | Separate serving and evaluation outcomes |
+| Alerting on tiny cohorts | False positives | Enforce minimum samples and confidence |
+| Comparing prompt versions on different datasets | Unfair comparisons | Use fixed datasets and paired evaluation |
 
-## 35. Bài tập tự kiểm tra
+## 35. Self-Check Exercises
 
-### Bài 1 — Một request timeout
+### Exercise 1 — One Request Timeout
 
-Một request RAG timeout ở model call. Cohort có 5.000 requests trong 15 phút và chỉ một request lỗi. Có thể kết luận toàn cohort suy giảm không?
+One RAG request times out on a model call. The cohort has 5,000 requests in 15 minutes and only that one request failed. Can you conclude the whole cohort is degrading?
 
-**Đáp án:** Chưa. Điều tra trace request đó, xem error ratio/count và baseline cohort. Một lỗi vẫn cần ghi nhận nhưng chưa đủ bằng chứng cho systemic degradation.
+**Answer:** Not yet. Inspect that request's trace, error ratio/count, and cohort baseline. One failure still deserves recording, but is not enough evidence of systemic degradation.
 
-### Bài 2 — Error ratio và impact
+### Exercise 2 — Error Ratio vs. Impact
 
-Route A có 10 lỗi/100 requests; route B có 500 lỗi/100.000 requests. Route nào có error ratio cao hơn và route nào có nhiều bad requests hơn?
+Route A has 10 errors out of 100 requests; Route B has 500 errors out of 100,000 requests. Which route has the higher error ratio and which has more bad requests?
 
-**Đáp án:** A có error ratio 10%, cao hơn B là 0,5%. B có 500 bad requests, nhiều hơn A là 10. Cần xem cả tỷ lệ và impact.
+**Answer:** Route A has a 10% error ratio, higher than Route B's 0.5%. Route B has 500 bad requests, more than Route A's 10. Evaluate both rate and impact.
 
-### Bài 3 — P95 và outlier
+### Exercise 3 — P95 and Outliers
 
-Một request mất 60 giây nhưng 999 requests còn lại đều dưới 2 giây. Điều đó có bắt buộc P95 vượt 2 giây không?
+One request takes 60 seconds while the remaining 999 requests finish under 2 seconds. Does that force P95 above 2 seconds?
 
-**Đáp án:** Không. Một outlier có thể không làm P95 thay đổi đáng kể. Trace vẫn cần được điều tra riêng.
+**Answer:** No. A single outlier may not shift P95 noticeably. The trace still warrants individual investigation.
 
-### Bài 4 — Simpson's paradox
+### Exercise 4 — Simpson's Paradox
 
-Pass rate từng cohort giữ nguyên nhưng aggregate pass rate giảm sau khi traffic chuyển sang nhóm khó hơn. Có phải prompt regression không?
+Each cohort's pass rate stays constant, yet the aggregate pass rate drops after traffic shifts toward harder requests. Is this a prompt regression?
 
-**Đáp án:** Chưa. So tỷ lệ trong từng cohort và chuẩn hóa theo traffic mix cố định trước khi kết luận.
+**Answer:** Not yet. Compare pass rates within each cohort and standardize against a fixed traffic mix before concluding.
 
-### Bài 5 — Prompt version mới
+### Exercise 5 — New Prompt Version
 
-Prompt v13 có factuality 88% trên 100 cases, prompt v12 có 94% trên 2.000 cases nhưng dùng dataset khác. Có thể kết luận v13 kém hơn không?
+Prompt `v13` scores 88% factuality on 100 cases, while prompt `v12` scored 94% on 2,000 cases from a different dataset. Can you conclude `v13` is worse?
 
-**Đáp án:** Chưa đủ. Chạy cả hai versions trên cùng fixed dataset, cùng rubric và judge version; xem sample size và uncertainty.
+**Answer:** Insufficient evidence. Run both versions on the same fixed dataset, rubric, and judge version; inspect sample sizes and uncertainty.
 
-### Bài 6 — Trace sampling
+### Exercise 6 — Trace Sampling
 
-Chỉ 10% traces được lưu nhưng metric request error counter ghi toàn bộ requests. Error rate nên tính từ nguồn nào?
+Only 10% of traces are stored, whereas the request error counter records 100% of requests. Which source should be used to compute error rate?
 
-**Đáp án:** Từ request counter đầy đủ, không tính từ traces được sample. Trace sampling phục vụ điều tra, không thay thế SLI.
+**Answer:** Use the complete request counter, not sampled traces. Trace sampling supports debugging, not SLI calculation.
 
-### Bài 7 — Quality tốt, coverage thấp
+### Exercise 7 — High Quality, Low Coverage
 
-Pass rate là 99%, nhưng completion coverage chỉ 20%. Có thể báo chất lượng production là 99% không?
+Pass rate is 99%, yet completion coverage is only 20%. Can you report production quality as 99%?
 
-**Đáp án:** Không. Chỉ 20% applicable selected cases có verdict hợp lệ. Phải đánh dấu quality data incomplete và điều tra evaluator/queue/sampling.
+**Answer:** No. Only 20% of applicable selected cases have valid verdicts. Mark quality data incomplete and investigate evaluator/queue/sampling issues.
 
-### Bài 8 — Provider incident
+### Exercise 8 — Provider Incident
 
-Ba routes cùng tăng model timeout trên một provider, trong khi VectorStore latency ổn định. Hướng điều tra đầu tiên là gì?
+Three routes simultaneously see rising model timeouts on the same provider, while VectorStore latency stays flat. Where should you look first?
 
-**Đáp án:** Kiểm tra provider status, quota, HTTP client/network, 429/5xx, concurrency và fallback. Đây có thể là shared dependency degradation.
+**Answer:** Check provider status, quotas, HTTP client/network, 429/5xx responses, concurrency, and fallbacks. This points to a shared dependency degradation.
 
-## 36. Checklist trước khi dùng dashboard để kết luận regression
+## 36. Pre-Launch Checklist Before Concluding Regressions from Dashboards
 
-- [ ] Request outcome được ghi một lần tại user boundary?
-- [ ] Model attempts và user requests được đo riêng?
-- [ ] Request record liên kết được với trace?
-- [ ] Cohort dimensions có membership và cardinality rõ?
-- [ ] Mỗi tỷ lệ có numerator, denominator và sample size?
-- [ ] Có cả bad count và error ratio?
-- [ ] Latency được xem bằng histogram/percentile?
-- [ ] Cohort được so với baseline cùng seasonality?
-- [ ] Traffic mix được kiểm tra trước khi kết luận?
-- [ ] Có fixed dataset hoặc control cohort để so prompt/model?
-- [ ] Quality pass rate đi kèm completion coverage và judge health?
-- [ ] Trace sampling không được dùng thay request metrics?
-- [ ] Exemplar/trace link không tạo high-cardinality labels?
-- [ ] Alert có minimum sample, impact threshold và owner?
-- [ ] Có quy trình điều tra request-level và cohort-level riêng?
-- [ ] Có ngoại lệ xử lý ngay cho security/data-loss/safety incidents?
+- [ ] Request outcomes recorded once at the user boundary?
+- [ ] Model attempts and user requests measured separately?
+- [ ] Request records linkable to traces?
+- [ ] Cohort dimensions have clear membership and bounded cardinality?
+- [ ] Every ratio displays numerator, denominator, and sample size?
+- [ ] Both bad counts and error ratios are visible?
+- [ ] Latency is inspected with histograms/percentiles?
+- [ ] Cohorts are compared against seasonality-matched baselines?
+- [ ] Traffic mix is checked before declaring regressions?
+- [ ] Fixed datasets or control cohorts exist for comparing prompts/models?
+- [ ] Quality pass rates are paired with completion coverage and judge health?
+- [ ] Trace sampling is never substituted for request metrics?
+- [ ] Exemplars/trace links do not create high-cardinality labels?
+- [ ] Alerts include minimum samples, impact thresholds, and owners?
+- [ ] Separate investigation playbooks exist for request-level and cohort-level issues?
+- [ ] Immediate escalation exceptions exist for security/data-loss/safety incidents?
 
-## 37. Tài liệu tham khảo
+## 37. References
 
-1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, ChatModel, tool và VectorStore observations.
-2. [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator API và các evaluator có sẵn.
-3. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): tổng hợp histogram và tính quantiles.
-4. [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): counters, labels, request failures và latency.
-5. [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans, trace context và phân tích distributed execution.
-6. [OpenTelemetry — Exemplars](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): liên kết metric observations với trace context.
-7. [Google SRE Book — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/): triệu chứng, metric tổng hợp và cách xây monitoring có ích.
+1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, ChatModel, tool, and VectorStore observations.
+2. [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator API and built-in evaluators.
+3. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram aggregation and quantile calculation.
+4. [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): counters, labels, request failures, and latency.
+5. [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans, trace context, and distributed execution analysis.
+6. [OpenTelemetry — Exemplars](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): linking metric observations to trace context.
+7. [Google SRE Book — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/): symptoms, aggregate metrics, and designing useful monitoring.
 
-*Metric names, labels, cohort rules và thresholds trong bài là ví dụ do ứng dụng định nghĩa. Trước khi kết luận regression, xác nhận event boundary, denominator, traffic mix, sampling policy, sample size và baseline. Dùng trace để giải thích một execution cụ thể; dùng metrics và evaluation cohorts để xác định phạm vi ảnh hưởng.*
+*Metric names, labels, cohort rules, and thresholds in this lesson are illustrative application-defined examples. Before concluding a regression, confirm event boundaries, denominators, traffic mix, sampling policy, sample size, and baseline. Use traces to explain a specific execution; use metrics and evaluation cohorts to determine the scope of impact.*

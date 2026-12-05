@@ -1,61 +1,61 @@
-# Link hỗ trợ
+# Support Links
 
-Khi một REST API trả về lỗi, mã trạng thái HTTP cho biết kết quả tổng quát nhưng chưa chắc giúp client biết phải làm gì tiếp theo. Ví dụ, lỗi thanh toán có thể xảy ra vì số dư không đủ, thông tin thẻ không hợp lệ hoặc tài khoản cần xác minh. Một đường dẫn hỗ trợ phù hợp giúp client hoặc người dùng tìm đúng tài liệu hướng dẫn, trang trợ giúp hay kênh xử lý sự cố.
+When a REST API returns an error, the HTTP status code indicates the general outcome, but it may not tell the client what to do next. For example, a payment error might occur because of insufficient balance, invalid card details, or an account requiring verification. An appropriate support link helps the client or user locate the right guide, help page, or incident-handling channel.
 
-Trong hypermedia, đường dẫn đó được công bố bằng link relation. Relation chuẩn IANA là help, được Spring HATEOAS cung cấp qua IanaLinkRelations.HELP. Với response Problem Details dùng media type application/problem+json, cách phù hợp là gửi link hỗ trợ trong HTTP Link header. Nếu API dùng một error representation dựa trên HAL, có thể thêm link help trực tiếp vào RepresentationModel.
+In hypermedia, that link is advertised via a link relation. The standard IANA relation is `help`, provided by Spring HATEOAS via `IanaLinkRelations.HELP`. For Problem Details responses using the `application/problem+json` media type, the appropriate approach is to send the support link in the HTTP `Link` header. If the API uses a HAL-based error representation, you can add the `help` link directly to the `RepresentationModel`.
 
-Bài học này trình bày cách chọn và công bố link hỗ trợ trong error response, cách kết hợp Spring HATEOAS với Problem Details, và cách kiểm thử để client có thể khám phá hướng dẫn mà không phải phân tích thông điệp lỗi.
+This lesson explains how to choose and advertise support links in error responses, how to combine Spring HATEOAS with Problem Details, and how to test so clients can discover guidance without parsing error message strings.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của link hỗ trợ trong error representation.
-- Sử dụng relation help từ IanaLinkRelations.HELP.
-- Phân biệt link hỗ trợ với problem type URI và problem instance URI.
-- Công bố link hỗ trợ trong HTTP Link header cùng Problem Details.
-- Thêm link hỗ trợ vào error representation dựa trên HAL.
-- Tạo response lỗi tập trung bằng @RestControllerAdvice.
-- Kiểm thử HTTP status, media type, Problem Details và link hỗ trợ.
-- Tránh rò rỉ thông tin nội bộ qua error body và support link.
-- Nhận diện API cũ VndErrors và relation REL_HELP đã deprecated.
+- Explain the role of support links in error representations.
+- Use the `help` relation from `IanaLinkRelations.HELP`.
+- Distinguish a support link from a problem `type` URI and a problem `instance` URI.
+- Advertise a support link in the HTTP `Link` header alongside Problem Details.
+- Add a support link to a HAL-based error representation.
+- Centralize error responses using `@RestControllerAdvice`.
+- Test HTTP status, media type, Problem Details, and support links.
+- Avoid leaking internal information through error bodies and support links.
+- Recognize the legacy `VndErrors` API and the deprecated `REL_HELP` constant.
 
-## Vì sao error response cần link hỗ trợ?
+## Why Do Error Responses Need Support Links?
 
-Giả sử client gửi yêu cầu thanh toán nhưng server từ chối vì tài khoản không đủ số dư. Một response chỉ có status 403 Forbidden cho biết server từ chối request, nhưng chưa cung cấp nơi tìm hiểu cách khắc phục.
+Suppose a client submits a payment request, and the server rejects it due to insufficient account balance. A response with only `403 Forbidden` informs the client that the server denied the request, but does not point to where to learn how to resolve it.
 
-Problem Details có thể mô tả lỗi bằng dữ liệu có cấu trúc:
+Problem Details can describe the error with structured data:
 
 ```json
 {
   "type": "https://api.example.com/problems/out-of-credit",
-  "title": "Không đủ số dư",
+  "title": "Insufficient balance",
   "status": 403,
-  "detail": "Số dư hiện tại không đủ để hoàn tất thanh toán.",
+  "detail": "Your current balance is insufficient to complete the payment.",
   "instance": "https://api.example.com/problem-occurrences/8a9c2d"
 }
 ```
 
-Server có thể công bố thêm một link help trỏ tới trang hướng dẫn xử lý lỗi này. Client có thể tìm link theo relation help, hiển thị liên kết cho người dùng hoặc ghi lại link trong log hỗ trợ.
+The server can additionally advertise a `help` link pointing to a troubleshooting page for this error. Clients can look up the link by the `help` relation, render it for the user, or record it in support logs.
 
-Link hỗ trợ hữu ích khi:
+A support link is useful when:
 
-- Người dùng cần hướng dẫn giải quyết lỗi theo từng loại nghiệp vụ.
-- Client cần chỉ ra nơi xem tài liệu, FAQ hoặc chính sách liên quan.
-- Bộ phận hỗ trợ cần một URI ổn định để yêu cầu người dùng tham khảo.
-- Lỗi có nhiều cách xử lý và thông điệp ngắn trong response không đủ giải thích.
+- Users need resolution instructions tailored to a specific business error type.
+- Clients need to indicate where to view relevant documentation, FAQs, or policies.
+- Support teams need a stable URI to refer users to.
+- An error has multiple remediation paths and a short response message cannot explain them adequately.
 
-Không nên bắt client phân tích chuỗi detail để suy ra URL hoặc hành động. Nội dung detail dành cho giải thích con người; link relation mới là metadata điều hướng có cấu trúc.
+Do not force clients to parse the `detail` string to infer a URL or action. `detail` is meant for human explanation; link relations provide structured navigation metadata.
 
-## Relation help trong Spring HATEOAS
+## The help Relation in Spring HATEOAS
 
-IANA định nghĩa relation help để chỉ tới tài nguyên cung cấp trợ giúp theo ngữ cảnh của resource hiện tại. Spring HATEOAS cung cấp hằng:
+IANA defines the `help` relation to point to a resource providing context-sensitive help for the current resource. Spring HATEOAS provides the constant:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
 ```
 
-Có thể tạo link hỗ trợ bằng Link.of():
+You can create a support link with `Link.of()`:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -67,54 +67,54 @@ Link help = Link.of(
 );
 ```
 
-Link này có hai thành phần:
+This link has two parts:
 
-- URI đích: trang hỗ trợ cho lỗi thanh toán không đủ số dư.
-- Relation help: cho biết đích là tài liệu trợ giúp gắn với ngữ cảnh hiện tại.
+- Target URI: the support page for insufficient-balance payment errors.
+- Relation `help`: indicates the target is help documentation tied to the current context.
 
-Relation mô tả ý nghĩa của link. Client có thể tìm link theo relation mà không cần biết URL được tổ chức theo path nào.
+The relation describes the meaning of the link. Clients can locate the link by relation without needing to know how URLs are organized by path.
 
-Nếu cần metadata hiển thị cho người dùng, có thể thêm tiêu đề và media type:
+If display metadata is needed for users, you can attach a title and media type:
 
 ```java
 Link help = Link.of(
         "https://support.example.com/payments/out-of-credit",
         IanaLinkRelations.HELP)
-    .withTitle("Cách xử lý lỗi không đủ số dư")
+    .withTitle("How to resolve insufficient balance errors")
     .withType("text/html");
 ```
 
-Link là value object bất biến. Các phương thức withTitle() và withType() trả về một instance mới; hãy giữ giá trị trả về như ví dụ.
+`Link` is an immutable value object. The `withTitle()` and `withType()` methods return a new instance; keep the returned value as shown.
 
-## Phân biệt help link, problem type và problem instance
+## Distinguishing help Link, problem type, and problem instance
 
-Problem Details theo RFC 9457 có các thành viên chuẩn với mục đích khác nhau:
+Problem Details under RFC 9457 has standard members with distinct purposes:
 
-| Thành phần | Vai trò | Ví dụ |
+| Member | Role | Example |
 |---|---|---|
-| type | Định danh loại vấn đề; URI có thể trỏ tới tài liệu mô tả loại lỗi | https://api.example.com/problems/out-of-credit |
-| title | Tên ngắn gọn của loại vấn đề | Không đủ số dư |
-| detail | Giải thích cụ thể cho lần lỗi này | Số dư hiện tại không đủ để hoàn tất thanh toán. |
-| instance | Định danh lần xuất hiện cụ thể của lỗi | https://api.example.com/problem-occurrences/8a9c2d |
-| Link relation help | Điều hướng tới tài nguyên trợ giúp theo ngữ cảnh | https://support.example.com/payments/out-of-credit |
+| `type` | Identifies the problem category; URI can point to documentation describing the error type | `https://api.example.com/problems/out-of-credit` |
+| `title` | Short name of the problem category | Insufficient balance |
+| `detail` | Specific explanation for this error occurrence | Your current balance is insufficient to complete the payment. |
+| `instance` | Identifies the specific occurrence of the error | `https://api.example.com/problem-occurrences/8a9c2d` |
+| Link relation `help` | Navigates to a context-sensitive help resource | `https://support.example.com/payments/out-of-credit` |
 
-type và help có thể cùng dẫn tới tài liệu, nhưng chúng không nhất thiết là một URI:
+`type` and `help` may both lead to documentation, but they do not have to be the same URI:
 
-- type là định danh chính của problem type. Nếu là URI có thể truy cập, RFC 9457 khuyến nghị URI đó cung cấp tài liệu dễ đọc về loại lỗi.
-- help là quan hệ điều hướng tới nguồn trợ giúp có liên quan tới response hiện tại. Đích có thể là hướng dẫn khắc phục, trang hỗ trợ hoặc tài liệu vận hành.
-- instance định danh một lần xảy ra lỗi. Nó không mặc nhiên là trang trợ giúp hoặc endpoint để tạo ticket.
+- `type` is the primary identifier of the problem type. If it is a dereferenceable URI, RFC 9457 recommends that it serve human-readable documentation about the error type.
+- `help` is a navigation relation to a help source relevant to the current response. The target can be a troubleshooting guide, support page, or operational documentation.
+- `instance` identifies a single error occurrence. It is not by default a help page or an endpoint for creating a support ticket.
 
-Giữ các vai trò này riêng biệt giúp client không phải đoán ý nghĩa của URI từ cấu trúc path.
+Keeping these roles separate ensures clients do not have to guess a URI's meaning from its path structure.
 
-RFC 9457 khuyến nghị dùng URI tuyệt đối cho type và instance khi có thể. URI instance có thể không dereference được và vẫn chỉ đóng vai trò mã định danh lần xuất hiện; nếu có thể truy cập, server có thể cung cấp thêm thông tin sự cố theo chính sách bảo mật.
+RFC 9457 recommends using absolute URIs for `type` and `instance` whenever possible. An `instance` URI may be non-dereferenceable and simply serve as an occurrence identifier; if dereferenceable, the server can expose additional incident details subject to security policies.
 
-## Vì sao dùng HTTP Link header với Problem Details?
+## Why Use the HTTP Link Header with Problem Details?
 
-Spring HATEOAS cung cấp kiểu Problem trong package org.springframework.hateoas.mediatype.problem. Kiểu này biểu diễn các thuộc tính Problem Details và hỗ trợ thêm extension properties. Tuy nhiên, Problem không kế thừa RepresentationModel và không có API add(Link) như EntityModel hoặc model HAL.
+Spring HATEOAS provides the `Problem` type in the `org.springframework.hateoas.mediatype.problem` package. This type represents Problem Details properties and supports adding extension properties. However, `Problem` does not extend `RepresentationModel` and does not have an `add(Link)` API like `EntityModel` or HAL models.
 
-Javadoc của kiểu Problem trong Spring HATEOAS 3.1.2 vẫn mô tả mô hình RFC 7807. RFC 9457 đã thay thế RFC 7807; các thành viên cốt lõi được dùng trong bài này vẫn tương thích với định dạng Problem Details hiện hành. Khi thiết kế API mới, hãy dùng RFC 9457 làm chuẩn giao tiếp.
+The Javadoc of `Problem` in Spring HATEOAS 3.1.2 still references the RFC 7807 model. RFC 9457 has superseded RFC 7807; the core members used in this lesson remain compatible with the current Problem Details format. When designing new APIs, use RFC 9457 as the communication standard.
 
-Vì vậy, khi response dùng application/problem+json, hãy giữ body theo cấu trúc Problem Details và công bố link hỗ trợ qua HTTP Link header theo RFC 8288:
+Therefore, when a response uses `application/problem+json`, keep the body in the Problem Details structure and advertise the support link via the HTTP `Link` header per RFC 8288:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -123,25 +123,25 @@ Link: <https://support.example.com/payments/out-of-credit>; rel="help"; type="te
 
 {
   "type": "https://api.example.com/problems/out-of-credit",
-  "title": "Không đủ số dư",
+  "title": "Insufficient balance",
   "status": 403,
-  "detail": "Số dư hiện tại không đủ để hoàn tất thanh toán.",
+  "detail": "Your current balance is insufficient to complete the payment.",
   "instance": "https://api.example.com/problem-occurrences/8a9c2d"
 }
 ```
 
-HTTP Link header có thể đi cùng nhiều loại response body. Client không cần biết body là Problem Details, JSON thông thường hay một định dạng khác để nhận diện relation help.
+The HTTP `Link` header can accompany many kinds of response bodies. Clients do not need to know whether the body is Problem Details, plain JSON, or another format to recognize the `help` relation.
 
-Đây cũng là cách giữ ranh giới rõ ràng:
+This also maintains clear boundaries:
 
-- Body Problem Details mô tả vấn đề.
-- HTTP Link header cung cấp liên kết hypermedia theo chuẩn Web Linking.
-- Content-Type xác định định dạng của body.
-- HTTP status mô tả kết quả của request.
+- The Problem Details body describes the issue.
+- The HTTP `Link` header supplies hypermedia links per the Web Linking standard.
+- `Content-Type` identifies the body format.
+- The HTTP status describes the request outcome.
 
-## Xây dựng Problem Details và help header
+## Building Problem Details and the help Header
 
-Ví dụ sau dùng Spring HATEOAS Problem để tạo body và dùng Link cùng IanaLinkRelations.HELP để mô tả đích hỗ trợ. Header được serialize theo cú pháp RFC 8288:
+The following example uses Spring HATEOAS `Problem` to construct the body and uses `Link` with `IanaLinkRelations.HELP` to describe the support target. The header is serialized in RFC 8288 syntax:
 
 ```java
 import java.net.URI;
@@ -161,10 +161,10 @@ class PaymentErrorResponses {
         Problem problem = Problem.create()
             .withType(URI.create(
                 "https://api.example.com/problems/out-of-credit"))
-            .withTitle("Không đủ số dư")
+            .withTitle("Insufficient balance")
             .withStatus(HttpStatus.FORBIDDEN)
             .withDetail(
-                "Số dư hiện tại không đủ để hoàn tất thanh toán.")
+                "Your current balance is insufficient to complete the payment.")
             .withInstance(URI.create(
                 "https://api.example.com/problem-occurrences/" + occurrenceId));
 
@@ -186,19 +186,19 @@ class PaymentErrorResponses {
 }
 ```
 
-Đoạn code sử dụng Link để giữ relation và URI trong mô hình Spring HATEOAS. Khi ghi vào HTTP header, nó tạo chuỗi Link theo cú pháp RFC 8288 bằng getHref() và getRel().value().
+The snippet uses `Link` to hold the relation and URI within the Spring HATEOAS model. When writing to the HTTP header, it constructs the `Link` string in RFC 8288 syntax using `getHref()` and `getRel().value()`.
 
-Nếu muốn bổ sung title hoặc type cho header link, có thể thêm các tham số tương ứng:
+If you want to add `title` or `type` to the header link, append the corresponding parameters:
 
 ```http
-Link: <https://support.example.com/payments/out-of-credit>; rel="help"; type="text/html"; title="Cách xử lý lỗi không đủ số dư"
+Link: <https://support.example.com/payments/out-of-credit>; rel="help"; type="text/html"; title="How to resolve insufficient balance errors"
 ```
 
-Khi tự tạo giá trị header, cần bảo đảm URI và các tham số được escape đúng cú pháp HTTP. Nếu tiêu đề có dấu ngoặc kép hoặc ký tự đặc biệt, hãy escape chúng hoặc bỏ tham số title và để tài liệu đích cung cấp tiêu đề.
+When manually constructing header values, ensure URIs and parameters are properly escaped per HTTP syntax. If a title contains quotes or special characters, escape them or omit the `title` parameter and let the target document provide its own title.
 
-### Dùng MediaTypes của Spring HATEOAS
+### Using Spring HATEOAS MediaTypes
 
-Spring HATEOAS cung cấp hằng media type cho Problem Details:
+Spring HATEOAS provides a media type constant for Problem Details:
 
 ```java
 import org.springframework.hateoas.MediaTypes;
@@ -206,11 +206,11 @@ import org.springframework.hateoas.MediaTypes;
 headers.setContentType(MediaTypes.HTTP_PROBLEM_DETAILS_JSON);
 ```
 
-Dùng hằng này giúp tránh lặp chuỗi application/problem+json trong nhiều controller. Nếu response được tạo bởi Spring Framework ProblemDetail, vẫn có thể dùng cùng media type và HTTP Link header.
+Using this constant avoids repeating the `"application/problem+json"` string across controllers. If the response is built with Spring Framework's `ProblemDetail`, you can still use the same media type and HTTP `Link` header.
 
-## Tạo error response tập trung bằng ControllerAdvice
+## Centralizing Error Responses with ControllerAdvice
 
-Trong ứng dụng thực tế, không nên tự tạo Problem Details và help link lặp lại trong từng controller. Có thể tập trung ánh xạ exception sang error response trong @RestControllerAdvice:
+In real-world applications, avoid duplicating Problem Details and `help` link creation in every controller. You can centralize exception-to-error-response mapping in `@RestControllerAdvice`:
 
 ```java
 import java.net.URI;
@@ -238,10 +238,10 @@ class ApiExceptionHandler {
         Problem problem = Problem.create()
             .withType(URI.create(
                 "https://api.example.com/problems/out-of-credit"))
-            .withTitle("Không đủ số dư")
+            .withTitle("Insufficient balance")
             .withStatus(HttpStatus.FORBIDDEN)
             .withDetail(
-                "Hãy kiểm tra số dư hoặc chọn phương thức thanh toán khác.")
+                "Please check your balance or choose another payment method.")
             .withInstance(URI.create(
                 "https://api.example.com/problem-occurrences/" + occurrenceId));
 
@@ -263,13 +263,13 @@ class ApiExceptionHandler {
 }
 ```
 
-Ví dụ giả định InsufficientBalanceException là exception nghiệp vụ do application service ném ra. Trong ứng dụng thật, có thể dùng một factory hoặc component chuyên tạo Problem Details để chuẩn hóa type URI, title, detail, instance và help link cho từng loại lỗi.
+This example assumes `InsufficientBalanceException` is a business exception thrown by an application service. In a real application, you can use a dedicated factory or component to standardize `type` URI, `title`, `detail`, `instance`, and `help` links for each error type.
 
-Không nên dùng cùng một trang hỗ trợ chung cho tất cả lỗi nếu người dùng cần hướng dẫn khác nhau. Có thể định nghĩa map từ problem type tới help URI hoặc tạo policy service để chọn link dựa trên loại exception.
+Do not use the same generic support page for every error if users need different instructions. You can define a map from problem type to help URI or create a policy service to select links based on exception type.
 
-## Thêm help link vào HAL error representation
+## Adding a help Link to a HAL Error Representation
 
-Một số API muốn error response cũng là hypermedia representation theo HAL. Khi đó, có thể tạo model riêng kế thừa RepresentationModel và thêm relation help trực tiếp:
+Some APIs want error responses to also be HAL hypermedia representations. In that case, you can create a custom model extending `RepresentationModel` and add the `help` relation directly:
 
 ```java
 import org.springframework.hateoas.RepresentationModel;
@@ -294,7 +294,7 @@ class ApiErrorModel extends RepresentationModel<ApiErrorModel> {
 }
 ```
 
-Controller có thể thêm link:
+The controller can attach the link:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -315,7 +315,7 @@ class InventoryController {
 
         ApiErrorModel error = new ApiErrorModel(
             "INVENTORY_UNAVAILABLE",
-            "Sản phẩm hiện không còn hàng.");
+            "The product is currently out of stock.");
 
         error.add(Link.of(
             "https://support.example.com/inventory/unavailable",
@@ -327,12 +327,12 @@ class InventoryController {
 }
 ```
 
-Nếu ứng dụng trả model này dưới dạng HAL, response có thể trông như sau:
+If the application returns this model as HAL, the response looks like:
 
 ```json
 {
   "code": "INVENTORY_UNAVAILABLE",
-  "message": "Sản phẩm hiện không còn hàng.",
+  "message": "The product is currently out of stock.",
   "_links": {
     "help": {
       "href": "https://support.example.com/inventory/unavailable"
@@ -341,15 +341,15 @@ Nếu ứng dụng trả model này dưới dạng HAL, response có thể trôn
 }
 ```
 
-Đây là một error representation riêng của ứng dụng. Content type cần là HAL, ví dụ application/hal+json, nếu client cần hiểu cấu trúc _links.
+This is a custom application error representation. Its content type must be HAL, such as `application/hal+json`, so clients know how to interpret the `_links` structure.
 
-Không nên gắn _links vào body Problem Details rồi vẫn tuyên bố response tuân thủ nguyên dạng application/problem+json, trừ khi phần mở rộng đó được định nghĩa rõ trong hợp đồng problem type. Nếu cần giữ Problem Details chuẩn, ưu tiên HTTP Link header cho relation help.
+Do not attach `_links` to a Problem Details body and still claim the response conforms to plain `application/problem+json`, unless that extension is explicitly defined in the problem type contract. If you want to keep standard Problem Details, prefer the HTTP `Link` header for the `help` relation.
 
-## VndErrors và REL_HELP trong API cũ
+## VndErrors and REL_HELP in Legacy APIs
 
-Các phiên bản Spring HATEOAS cũ có VndErrors và VndErrors.VndError cho media type application/vnd.error+json. Kiểu này kế thừa RepresentationModel, vì vậy có thể gắn link relation help vào error item.
+Older versions of Spring HATEOAS included `VndErrors` and `VndErrors.VndError` for the `application/vnd.error+json` media type. That type extended `RepresentationModel`, making it possible to attach a `help` link relation to error items.
 
-Ví dụ cũ thường dùng:
+Legacy examples often looked like:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -358,43 +358,43 @@ import org.springframework.hateoas.mediatype.vnderrors.VndErrors;
 
 new VndErrors(
     "PAYMENT-42",
-    "Không đủ số dư",
+    "Insufficient balance",
     Link.of(
         "https://support.example.com/payments/out-of-credit",
         IanaLinkRelations.HELP)
 );
 ```
 
-Tuy nhiên, VndErrors và VndErrors.VndError đã deprecated từ Spring HATEOAS 1.1. Tài liệu API khuyến nghị dùng Problem để tạo error message có tính trung lập hơn. Hằng VndErrors.REL_HELP cũng deprecated; thay bằng IanaLinkRelations.HELP.
+However, `VndErrors` and `VndErrors.VndError` have been deprecated since Spring HATEOAS 1.1. The API documentation recommends using `Problem` for more neutral error representations. The `VndErrors.REL_HELP` constant is also deprecated; replace it with `IanaLinkRelations.HELP`.
 
-Khi duy trì API legacy, có thể tiếp tục hỗ trợ application/vnd.error+json trong giai đoạn tương thích đã cam kết. Với API mới, nên ưu tiên Problem Details và công bố link hỗ trợ qua HTTP Link header hoặc qua HAL error representation có hợp đồng riêng.
+When maintaining legacy APIs, you can continue supporting `application/vnd.error+json` during your committed compatibility window. For new APIs, prefer Problem Details and advertise support links via the HTTP `Link` header or via a HAL error representation with its own explicit contract.
 
-## Thiết kế URI cho trang hỗ trợ
+## Designing URIs for Support Pages
 
-Một help link tốt cần ổn định và hữu ích với đúng loại lỗi:
+A good `help` link should be stable and tailored to the error type:
 
-- Dùng HTTPS và URI ổn định.
-- Trỏ tới tài liệu theo problem type hoặc nhóm lỗi nghiệp vụ.
-- Giải thích cách khắc phục, điều kiện cần kiểm tra và bước tiếp theo.
-- Tránh URL chứa token, session ID, email, số tài khoản hoặc dữ liệu nhạy cảm.
-- Nếu tài liệu có nhiều ngôn ngữ, có thể dùng content negotiation hoặc URI theo locale.
-- Nếu cần người dùng liên hệ hỗ trợ, trang đích nên giải thích cách mở ticket và thông tin cần cung cấp.
+- Use HTTPS and stable URIs.
+- Point to documentation organized by problem type or business error group.
+- Explain how to resolve the error, preconditions to check, and next steps.
+- Avoid URLs containing tokens, session IDs, emails, account numbers, or sensitive data.
+- If documentation is multilingual, use content negotiation or locale-based URIs.
+- If users need to contact support, the target page should explain how to open a ticket and what information to provide.
 
-Không nên đưa trực tiếp thông tin lỗi cá nhân vào URI hỗ trợ. Một help URI chung có thể được dùng bởi nhiều lần lỗi; mã tương quan riêng nên nằm trong instance hoặc một mã tham chiếu an toàn.
+Do not embed personal error details directly into a support URI. A shared `help` URI can be reused across many error occurrences; individual correlation codes belong in `instance` or a safe reference code.
 
-### Help link và support ticket
+### Help Links and Support Tickets
 
-Relation help thường trỏ tới tài liệu hoặc trang trợ giúp. Nếu hệ thống cần tạo một yêu cầu hỗ trợ mới, đó là một thao tác khác:
+The `help` relation normally points to documentation or a help center page. If the system needs to create a new support request, that is a separate operation:
 
-- Link help dẫn tới hướng dẫn hoặc trung tâm hỗ trợ.
-- Link create-form có thể dẫn tới form để tạo yêu cầu hỗ trợ nếu API cung cấp form theo semantics đó.
-- Một action tạo ticket có thể được mô tả bằng affordance trong media type hỗ trợ affordance.
+- A `help` link leads to guidance or a help portal.
+- A `create-form` link can lead to a form for creating a support request if the API provides a form with those semantics.
+- A ticket-creation action can be described via an affordance in media types that support affordances.
 
-Không nên dùng help như một cách ngầm định để gửi ticket hoặc thực hiện thao tác thay đổi trạng thái.
+Do not use `help` as an implicit way to submit a ticket or trigger a state-changing operation.
 
-## Client sử dụng help link như thế nào?
+## How Clients Use help Links
 
-Với HTTP Problem Details, client đọc response header Link và tìm link có relation help. Client không cần parse body detail để xây URL:
+With HTTP Problem Details, the client reads the `Link` response header and searches for the link with the `help` relation. The client does not need to parse the `detail` body to construct a URL:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -402,21 +402,21 @@ Content-Type: application/problem+json
 Link: <https://support.example.com/payments/out-of-credit>; rel="help"
 ```
 
-Luồng xử lý ở client:
+Client processing flow:
 
-1. Đọc HTTP status và content type.
-2. Nếu body là Problem Details, đọc type, title, detail và instance.
-3. Phân tích các HTTP Link header.
-4. Tìm relation help.
-5. Hiển thị hoặc lưu URI trợ giúp theo chính sách của client.
+1. Read the HTTP status and content type.
+2. If the body is Problem Details, read `type`, `title`, `detail`, and `instance`.
+3. Parse the HTTP `Link` headers.
+4. Look for the `help` relation.
+5. Display or record the help URI per client policy.
 
-Client nên tiếp tục hoạt động nếu không có link help. Không phải mọi lỗi đều có tài liệu riêng, và một số response có thể được tạo bởi proxy hoặc gateway không biết support URI của ứng dụng.
+Clients should continue functioning gracefully if no `help` link is present. Not every error has dedicated documentation, and some responses may be generated by proxies or gateways unaware of the application's support URIs.
 
-Với response HAL, client tìm relation help trong _links bằng cơ chế link discovery tương ứng với media type.
+With HAL responses, clients locate the `help` relation inside `_links` using the link-discovery mechanism appropriate for that media type.
 
-## Kiểm thử help link
+## Testing help Links
 
-Với response Problem Details, kiểm thử cần xác nhận cả body lẫn HTTP Link header:
+For Problem Details responses, tests should verify both the body and the HTTP `Link` header:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -468,9 +468,9 @@ class PaymentErrorHelpLinkTest {
 }
 ```
 
-Đây là mẫu kiểm thử tích hợp. Endpoint, request body và dữ liệu tài khoản cần được điều chỉnh theo ứng dụng. Nếu có nhiều Link header, hãy kiểm tra header tương ứng thay vì giả định chỉ có một giá trị.
+This is an integration test template. The endpoint, request body, and account fixture data should be adapted to your application. If there are multiple `Link` headers, inspect all header values rather than assuming only one value exists.
 
-Với HAL error representation, kiểm thử relation trong body:
+For HAL error representations, verify the relation in the body:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -486,21 +486,21 @@ mockMvc.perform(get("/inventory/check")
         .value("https://support.example.com/inventory/unavailable"));
 ```
 
-Nên kiểm thử thêm:
+You should also test that:
 
-- Response lỗi giữ đúng HTTP status tương ứng với tình huống nghiệp vụ.
-- Content type là application/problem+json khi trả Problem Details.
-- Relation help có URI tuyệt đối và dùng HTTPS.
-- Link hỗ trợ trỏ tới tài liệu phù hợp với problem type.
-- Response không chứa stack trace, câu lệnh SQL, secret hoặc dữ liệu cá nhân.
-- Client vẫn xử lý được lỗi khi không có link help.
-- Các response HAL và Problem Details không bị trộn cấu trúc hoặc media type.
+- Error responses return the exact HTTP status matching the business scenario.
+- `Content-Type` is `application/problem+json` when returning Problem Details.
+- The `help` relation has an absolute URI using HTTPS.
+- The support link points to documentation matching the problem type.
+- Responses contain no stack traces, SQL statements, secrets, or personal data.
+- Clients still handle errors cleanly when no `help` link is present.
+- HAL and Problem Details responses do not mix structures or media types.
 
-## CORS và HTTP Link header
+## CORS and the HTTP Link Header
 
-Nếu client chạy trong browser và gọi API khác origin, JavaScript có thể không đọc được header Link trừ khi server expose header đó qua CORS.
+If a client runs in a browser and calls a cross-origin API, JavaScript cannot read the `Link` header unless the server exposes it via CORS.
 
-Ví dụ cấu hình Spring MVC:
+Example Spring MVC configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -520,42 +520,42 @@ class ApiCorsConfiguration implements WebMvcConfigurer {
 }
 ```
 
-exposedHeaders("Link") cho phép browser client đọc header Link sau khi CORS policy đã chấp nhận request. Nếu ứng dụng đã cấu hình CORS qua Spring Security hoặc gateway, hãy expose header tại đúng lớp đang quản lý CORS; không cần khai báo trùng lặp.
+`exposedHeaders("Link")` allows browser clients to read the `Link` header once the CORS policy allows the request. If your application configures CORS through Spring Security or an API gateway, expose the header in the layer that actually manages CORS; do not duplicate declarations.
 
-## Bảo mật của error response và help link
+## Security of Error Responses and help Links
 
-Error response là dữ liệu công khai gửi tới client, vì vậy cần kiểm soát nội dung:
+Error responses are public-facing data sent to clients, so their content must be controlled:
 
-- Không gửi stack trace, class name nội bộ, đường dẫn filesystem hoặc SQL query.
-- Không đưa token, session ID, secret hoặc thông tin xác thực vào URI.
-- Không đưa dữ liệu cá nhân vào detail, instance hoặc query string của help link.
-- Không để help URI trở thành một endpoint vượt qua authorization.
-- Không trả thông tin về resource mà caller không được phép biết.
-- Dùng mã occurrence có thể tra cứu trong log nội bộ nhưng không chứa dữ liệu nhạy cảm.
+- Do not send stack traces, internal class names, filesystem paths, or SQL queries.
+- Do not put tokens, session IDs, secrets, or credentials into URIs.
+- Do not put personal data into `detail`, `instance`, or the query string of a `help` link.
+- Do not let a `help` URI act as an endpoint that bypasses authorization.
+- Do not disclose information about resources the caller is not permitted to know about.
+- Use occurrence codes that can be looked up in internal logs without embedding sensitive data.
 
-Nếu support page cho phép tạo ticket hoặc xem dữ liệu tài khoản, endpoint đó vẫn phải xác thực và phân quyền riêng. Biết được help URI không đồng nghĩa có quyền truy cập nội dung nhạy cảm.
+If a support page allows creating tickets or viewing account details, that endpoint must still enforce authentication and authorization independently. Knowing a `help` URI must never grant access to sensitive content.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nhúng link vào chuỗi detail | Client phải parse văn bản và phụ thuộc ngôn ngữ | Dùng relation help trong HTTP Link header hoặc HAL |
-| Dùng relation self cho trang trợ giúp | Client hiểu nhầm URI hỗ trợ là chính resource lỗi | Dùng IanaLinkRelations.HELP |
-| Nhầm type với help link | Mất phân biệt giữa định danh problem type và trang trợ giúp theo ngữ cảnh | Giữ type ổn định, thêm link help riêng khi cần |
-| Cố gọi add(Link) trên Problem | Problem không phải RepresentationModel | Dùng HTTP Link header hoặc một HAL error model riêng |
-| Dùng VndErrors cho API mới | Phụ thuộc API đã deprecated | Dùng Problem Details và relation help |
-| Dùng VndErrors.REL_HELP | Dùng hằng deprecated | Dùng IanaLinkRelations.HELP |
-| Trả body Problem Details nhưng thêm _links tùy tiện | Client theo chuẩn Problem Details có thể không hiểu cấu trúc mở rộng | Dùng HTTP Link header hoặc định nghĩa extension member rõ ràng |
-| Trả HAL nhưng không khai báo media type HAL | Client không biết cách phân tích _links | Dùng content negotiation và application/hal+json |
-| Dùng một help URI không liên quan cho mọi lỗi | Người dùng không tìm được hướng xử lý phù hợp | Ánh xạ problem type tới trang trợ giúp cụ thể |
-| Đưa dữ liệu nhạy cảm vào help URI | Dữ liệu có thể xuất hiện trong log, history hoặc referrer | Dùng URI tài liệu chung và occurrence identifier an toàn |
-| Quên expose Link header qua CORS | JavaScript trong browser không đọc được help link | Thêm Link vào Access-Control-Expose-Headers |
+| Embedding links in the `detail` string | Clients must parse prose text and depend on language | Use the `help` relation in an HTTP `Link` header or HAL |
+| Using the `self` relation for a help page | Clients mistake the support URI for the error resource itself | Use `IanaLinkRelations.HELP` |
+| Confusing `type` with a `help` link | Blurs the distinction between problem type identity and context-sensitive help | Keep `type` stable and add a separate `help` link when needed |
+| Trying to call `add(Link)` on `Problem` | `Problem` is not a `RepresentationModel` | Use the HTTP `Link` header or a dedicated HAL error model |
+| Using `VndErrors` for new APIs | Depends on a deprecated API | Use Problem Details and the `help` relation |
+| Using `VndErrors.REL_HELP` | Uses a deprecated constant | Use `IanaLinkRelations.HELP` |
+| Returning a Problem Details body with arbitrary `_links` | Standard Problem Details clients may not understand the custom structure | Use the HTTP `Link` header or define an explicit extension member |
+| Returning HAL without declaring the HAL media type | Clients do not know how to parse `_links` | Use content negotiation and `application/hal+json` |
+| Using one unrelated `help` URI for all errors | Users cannot find relevant guidance | Map each problem type to its specific support page |
+| Putting sensitive data into a `help` URI | Data can leak into logs, browser history, or referrers | Use generic documentation URIs and safe occurrence identifiers |
+| Forgetting to expose the `Link` header via CORS | Browser JavaScript cannot read the `help` link | Add `Link` to `Access-Control-Expose-Headers` |
 
-## Ghi nhớ
+## Key Takeaways
 
-Link hỗ trợ giúp client khám phá tài liệu hoặc nguồn trợ giúp theo ngữ cảnh của lỗi. Spring HATEOAS cung cấp relation chuẩn IanaLinkRelations.HELP. Với Problem Details, Problem là kiểu dữ liệu mô tả lỗi chứ không phải RepresentationModel, vì vậy hãy công bố link hỗ trợ bằng HTTP Link header theo RFC 8288. Nếu dùng error representation dựa trên HAL, có thể thêm link help trực tiếp vào RepresentationModel và trả đúng media type HAL. Phân biệt help URI với type và instance, kiểm thử cả body lẫn header, và không để error response làm lộ thông tin nội bộ.
+Support links help clients discover documentation or help resources appropriate to an error's context. Spring HATEOAS provides the standard relation `IanaLinkRelations.HELP`. With Problem Details, `Problem` is an error-description data type rather than a `RepresentationModel`, so advertise support links using the HTTP `Link` header per RFC 8288. If using a HAL-based error representation, you can add the `help` link directly to the `RepresentationModel` and return the proper HAL media type. Distinguish the `help` URI from `type` and `instance`, test both the body and headers, and never let error responses leak internal details.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – HTTP Problem Details](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.problem)
 - [Spring HATEOAS – Problem API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/problem/Problem.html)

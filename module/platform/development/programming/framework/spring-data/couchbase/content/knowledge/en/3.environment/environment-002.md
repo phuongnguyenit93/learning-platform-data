@@ -1,108 +1,108 @@
-# Xác minh yêu cầu phiên bản Server cho từng tính năng sử dụng
+# Verifying Server Version Requirements for Each Feature Used
 
-## Mục tiêu
+## Objectives
 
-Trong dự án **Spring Data Couchbase**, việc chọn đúng phiên bản Java, Spring Boot, Spring Data và Couchbase Java SDK mới giải quyết được **phía ứng dụng**. Ở phía cơ sở dữ liệu, mỗi tính năng có thể còn phụ thuộc vào **phiên bản Couchbase Server**, edition, các service đang được triển khai, cấu hình bucket, quyền truy cập và trạng thái nâng cấp cluster. Bài học thuộc chương **Môi trường** này hướng dẫn bạn lập một bảng yêu cầu theo tính năng và kiểm chứng bằng tài liệu chính thức lẫn phép thử thực tế.
+In a **Spring Data Couchbase** project, choosing the right Java, Spring Boot, Spring Data, and Couchbase Java SDK versions only addresses the **application side**. On the database side, each feature can also depend on the **Couchbase Server version**, edition, deployed services, bucket configuration, access permissions, and cluster upgrade state. This lesson in the **Environment** chapter guides you through building a per-feature requirements matrix and verifying it with both official documentation and practical tests.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định yêu cầu Server cho document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, bucket/scope/collection, chỉ mục, TTL, CAS, durability, giao dịch và reactive API.
-- Phân biệt **mốc phiên bản đầu tiên cung cấp tính năng** với **tổ hợp còn được nhà cung cấp hỗ trợ**.
-- Lấy thông tin phiên bản theo từng node, phát hiện cluster đang trong quá trình rolling upgrade, và kiểm tra edition/service/quyền liên quan.
-- Đối chiếu Couchbase Java SDK mà Spring Data sử dụng với ma trận tương thích Server–SDK–feature.
-- Tạo bằng chứng kiểm thử trước khi chấp nhận một môi trường phát triển, staging hoặc production.
+- Identify Server requirements for document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, buckets/scopes/collections, indexes, TTL, CAS, durability, transactions, and reactive APIs.
+- Distinguish between the **first version milestone that introduced a feature** and a **vendor-supported combination**.
+- Retrieve per-node version information, detect whether a cluster is undergoing a rolling upgrade, and verify edition/services/permissions.
+- Cross-check the Couchbase Java SDK used by Spring Data against the Server–SDK–feature compatibility matrix.
+- Produce test evidence before approving a development, staging, or production environment.
 
-> **Phạm vi:** Các mốc trong bài là mốc lịch sử để biết một tính năng bắt đầu có thể dùng từ khi nào. **Không** mặc định rằng phiên bản cũ vẫn đang được bảo trì, an toàn hoặc được hỗ trợ cho sản xuất. Các bảng hỗ trợ và hướng dẫn trên trang `current` của Couchbase có thể được cập nhật sau ngày biên soạn (25/11/2026).
+> **Scope:** The milestones in this lesson are historical reference points showing when a feature first became available. Do **not** assume that older versions are still maintained, secure, or supported for production. Support tables and guidance on Couchbase's `current` docs pages may be updated after the writing date (November 25, 2026).
 
-## 1. "Server hỗ trợ" có ít nhất năm điều kiện
+## 1. "Server Support" Has at Least Five Conditions
 
-Ví dụ một repository Spring Data có thể gọi `findByStatus` và sinh truy vấn SQL++. Để thực thi được, không chỉ cần thư viện Java có phương thức đó; hệ thống còn cần:
+For example, a Spring Data repository might call `findByStatus` and generate a SQL++ query. For it to execute, having that method in the Java library is not enough; the system also needs:
 
-1. **Version:** Server có cú pháp/protocol/feature tương ứng.
-2. **Compatibility:** Phiên bản **Couchbase Java SDK** thực sự tải trong classpath được kiểm thử hoặc tương thích với Server; Spring Data Couchbase được tích hợp với SDK đó.
-3. **Deployment:** Cluster có những service cần thiết: **Data** để lưu document, **Query** để chạy SQL++, **Index** để cung cấp index scan; feature khác có thể cần **Search/Analytics**.
-4. **Configuration & permissions:** Bucket, scope, collection, index, replica, TTL và RBAC phù hợp với câu lệnh/API sẽ dùng.
-5. **Operational state:** Cluster hoàn thành nâng cấp, feature không bị giới hạn bởi edition/tier, bản vá, lifecycle hoặc trạng thái mixed-version.
+1. **Version:** The Server has the corresponding syntax/protocol/feature.
+2. **Compatibility:** The **Couchbase Java SDK** version actually loaded on the classpath is tested or compatible with the Server; Spring Data Couchbase is integrated with that SDK.
+3. **Deployment:** The cluster has the required services: **Data** to store documents, **Query** to run SQL++, **Index** to provide index scans; other features may require **Search/Analytics**.
+4. **Configuration & permissions:** Bucket, scope, collection, index, replica, TTL, and RBAC match the statements/APIs being used.
+5. **Operational state:** The cluster has completed any upgrade, and the feature is not restricted by edition/tier, patch level, lifecycle status, or mixed-version state.
 
-Sơ đồ quyết định:
+Decision flow:
 
 ```mermaid
 flowchart TD
-    A["Liệt kê thao tác mà ứng dụng cần"]
-    B["Tra mốc Server và yêu cầu theo feature"]
-    C["Kiểm tra toàn cluster: version, edition, service"]
-    D["Đối chiếu Java SDK / Spring Data / Server"]
-    E["Kiểm tra bucket, scope, index, quyền, cấu hình"]
-    F["Thử nghiệm trong staging"]
-    G{"Đạt tiêu chí?"}
-    H["Chốt cấu hình và ghi bằng chứng"]
-    I["Khắc phục phiên bản / hạ tầng / cấu hình"]
+    A["List operations the application needs"]
+    B["Look up Server milestones and per-feature requirements"]
+    C["Inspect entire cluster: version, edition, services"]
+    D["Cross-check Java SDK / Spring Data / Server"]
+    E["Check bucket, scope, index, permissions, config"]
+    F["Test in staging"]
+    G{"Meets criteria?"}
+    H["Finalize config and record evidence"]
+    I["Fix version / infrastructure / config"]
     A --> B --> C --> D --> E --> F --> G
-    G -->|Có| H
-    G -->|Không| I --> C
+    G -->|Yes| H
+    G -->|No| I --> C
 ```
 
-**Không suy mốc Server từ tên hàm Java.** Ví dụ `ReactiveCouchbaseTemplate` là lựa chọn API phía client và không đòi hỏi một phiên bản Server riêng chỉ vì nó reactive; ngược lại, gọi SQL++ theo tên collection yêu cầu Server hiểu mô hình scope/collection.
+**Do not infer Server milestones from Java method names.** For example, `ReactiveCouchbaseTemplate` is a client-side API choice and does not require a separate Server version just for being reactive; conversely, running SQL++ by collection name requires a Server that understands the scope/collection model.
 
-## 2. Ma trận yêu cầu theo tính năng
+## 2. Per-Feature Requirements Matrix
 
-Bảng tập trung vào các nhóm khả năng thường dùng trong tầng truy cập Spring Data Couchbase. Với tính năng đã tồn tại từ lâu, bảng ghi **không có mốc mới riêng trong phạm vi 6.5–8.x** thay vì đoán một phiên bản ra mắt chính xác.
+This table focuses on capability groups commonly used in a Spring Data Couchbase data access layer. For long-standing features, the table notes **no separate new milestone within the 6.5–8.x range** instead of guessing an exact debut version.
 
-| Tính năng ứng dụng cần | Mốc Couchbase Server cần lưu ý | Điều kiện bổ sung cần kiểm chứng | Bằng chứng thử nghiệm |
+| Application Feature Needed | Couchbase Server Milestone to Note | Additional Conditions to Verify | Test Evidence |
 | --- | --- | --- | --- |
-| **KV CRUD / document mapping / repository dùng theo ID / `CouchbaseTemplate` dùng KV** | Không có cổng phiên bản mới riêng trong dải Server 6.5–8.x; phụ thuộc ma trận SDK–Server và API thực dùng. | Data Service, bucket mở được, key đúng, RBAC đọc/ghi. | Đọc một key có sẵn; trong staging thử insert/get/replace/remove. |
-| **CAS (optimistic concurrency)** | Cơ chế KV lâu đời; không cần Server 7.0 chỉ vì dùng CAS. | Gửi CAS nhận từ `get`/`MutationResult`; xử lý conflict đúng cách. | Hai luồng sửa cùng document: thao tác mang CAS cũ phải bị từ chối. |
-| **TTL theo từng document; TTL mặc định của bucket** | Cơ chế expiration có từ các Server trước 7.0; kiểm tra semantics theo phiên bản thực tế. | Cấu hình `maxTTL` của bucket và thời điểm mutation. | Ghi document có TTL ngắn trong staging và xác nhận hết hạn đúng kỳ vọng. |
-| **Giữ TTL khi `replace`/`upsert` (`preserveExpiry`)** | Yêu cầu **Server 7.0+** cho tùy chọn `preserveExpiry` của Java SDK. | SDK có API tương ứng; phải truyền tùy chọn, nếu không mutation có thể thay đổi expiry. | Đặt TTL rồi replace với `preserveExpiry(true)`, kiểm tra thời điểm hết hạn giữ nguyên. |
-| **Scope/collection không mặc định; ánh xạ entity vào collection** | **Server 7.0+** hỗ trợ đầy đủ scope/collection. | Scope và collection phải tồn tại; quyền tại scope/collection; SDK và Spring Data phải hỗ trợ API tương ứng. | Truy cập `bucket.scope("commerce").collection("orders")` và đọc/ghi key thử. |
-| **Truy vấn SQL++ theo collection; query context theo scope** | **Server 7.0+** cho mô hình collection và câu query có tên ba cấp. SQL++ truy vấn bucket đã có từ trước. | Query và Index Service, quyền SELECT, index phù hợp, SDK đủ API cho scope-level query. | `EXPLAIN` và thực thi `SELECT` trên `bucket.scope.collection`. |
-| **Secondary index / repository derived query / `@Query`** | SQL++ và index là khả năng có trước 7.0; index **trên collection cụ thể** dựa vào mô hình Server **7.0+**. | Query + Index + Data Service; index hợp lệ và online; quyền tạo index nếu tự provision. | `EXPLAIN` xem plan, đo truy vấn với dữ liệu và tham số thực tế. |
-| **Durable Writes do Server xác nhận** | **Server 6.5+** cho các mức durability đồng bộ phía Server. | Bucket có số replica hợp lý, topology đáp ứng mức `MAJORITY`/mức yêu cầu, SDK hỗ trợ tùy chọn. | Mutation đặt durability; kiểm tra kết quả và lỗi `DurabilityImpossibleException` khi cấu hình không đủ. |
-| **Giao dịch ACID nhiều document qua SDK** | **Server 6.6.1+** theo yêu cầu của Java SDK Transactions; muốn dùng **SQL++ bên trong transaction** phải kiểm tra hỗ trợ tương ứng từ **Server 7.0+**. | Phiên bản Spring Data/SDK có API transaction phù hợp; time sync (NTP), replica, quyền, Query/Index nếu transaction dùng SQL++; metadata ATR. | Integration test commit, rollback, conflict và truy vấn trong giao dịch. |
-| **Collection `maxTTL`** | Phụ thuộc scope/collection từ **Server 7.0+**; **7.6+** cho phép sửa `maxTTL` của collection sau khi tạo và đặt `-1` để miễn TTL kế thừa từ bucket. | SDK/API quản trị hỗ trợ tham số tương ứng; hiểu thứ tự ưu tiên của bucket/collection/document. | Kiểm tra cấu hình collection và expiry thực tế sau ghi/cập nhật. |
-| **KV Range Scan** *(nếu ứng dụng dùng)* | Có từ **Server 7.6+**. | Java SDK đủ mới có API; giới hạn hiệu năng và mục đích khác SQL++/index. | Chạy range scan nhỏ trong staging, kiểm tra endpoint và lượng dữ liệu trả về. |
-| **Vector Search / vector index** *(nếu ứng dụng dùng)* | **Server 7.6+** cho Vector Search; Vector Query thông qua GSI cần kiểm tra theo dòng **8.0** và yêu cầu SDK riêng. | Service/index/cấu hình và Java SDK phù hợp từng loại tìm kiếm. | Thử query/index vector tương ứng, không đánh đồng Search với SQL++ vector GSI. |
-| **Reactive KV/query/repository** | **Không có mốc Server riêng chỉ vì API reactive**; lấy mốc của thao tác thực hiện (KV, SQL++, collection, transaction...). | Spring Data Couchbase reactive + SDK/reactive API, Data/Query/Index tương ứng, cấu hình timeout/backpressure. | Chạy `Mono`/`Flux` trên tác vụ thực, kiểm tra cả kết quả lẫn tải. |
+| **KV CRUD / document mapping / ID-based repository / KV `CouchbaseTemplate`** | No separate new version gate in the Server 6.5–8.x range; depends on the SDK–Server matrix and actual API used. | Data Service, accessible bucket, valid key, read/write RBAC. | Read an existing key; in staging, test insert/get/replace/remove. |
+| **CAS (optimistic concurrency)** | Long-standing KV mechanism; Server 7.0 is not required merely for CAS. | Send the CAS received from `get`/`MutationResult`; handle conflicts properly. | Two concurrent threads modifying the same document: the operation with the stale CAS must be rejected. |
+| **Per-document TTL; bucket default TTL** | Expiration mechanisms existed before Server 7.0; verify semantics for your actual version. | Bucket `maxTTL` configuration and mutation timing. | Write a document with a short TTL in staging and confirm it expires as expected. |
+| **Preserve TTL on `replace`/`upsert` (`preserveExpiry`)** | Requires **Server 7.0+** for the Java SDK `preserveExpiry` option. | SDK exposes the corresponding API; option must be passed, otherwise mutations may change expiry. | Set TTL then replace with `preserveExpiry(true)`, verify the expiration time stays unchanged. |
+| **Non-default scope/collection; mapping entities to collections** | **Server 7.0+** fully supports scopes/collections. | Scope and collection must exist; permissions at scope/collection level; SDK and Spring Data must support the corresponding APIs. | Access `bucket.scope("commerce").collection("orders")` and read/write a test key. |
+| **SQL++ queries on collections; scope-level query context** | **Server 7.0+** for the collection model and three-part qualified names. Bucket-level SQL++ existed earlier. | Query and Index Services, SELECT permissions, suitable index, SDK supports scope-level query APIs. | `EXPLAIN` and execute `SELECT` on `bucket.scope.collection`. |
+| **Secondary index / repository derived query / `@Query`** | SQL++ and indexes existed before 7.0; indexes **on specific collections** rely on the Server **7.0+** model. | Query + Index + Data Services; valid and online index; index-creation permissions if self-provisioning. | Run `EXPLAIN` to inspect the plan, benchmark query with realistic data and parameters. |
+| **Server-acknowledged Durable Writes** | **Server 6.5+** for synchronous server-side durability levels. | Bucket has appropriate replica count, topology satisfies `MAJORITY`/requested level, SDK supports the option. | Mutation with durability set; verify success and `DurabilityImpossibleException` when configuration is insufficient. |
+| **Multi-document ACID transactions via SDK** | **Server 6.6.1+** per Java SDK Transactions requirements; using **SQL++ inside transactions** requires checking corresponding support from **Server 7.0+**. | Spring Data/SDK version has matching transaction APIs; time sync (NTP), replicas, permissions, Query/Index if transactions use SQL++; ATR metadata. | Integration tests for commit, rollback, conflict, and queries inside a transaction. |
+| **Collection `maxTTL`** | Depends on scopes/collections from **Server 7.0+**; **7.6+** allows modifying collection `maxTTL` after creation and setting `-1` to opt out of inheriting bucket TTL. | Admin SDK/API supports the corresponding parameter; understand precedence across bucket/collection/document. | Check collection configuration and actual expiry after write/update. |
+| **KV Range Scan** *(if used by the app)* | Available from **Server 7.6+**. | Java SDK new enough to expose the API; performance limits and use cases differ from SQL++/indexes. | Run a small range scan in staging, verify endpoints and returned data volume. |
+| **Vector Search / vector index** *(if used by the app)* | **Server 7.6+** for Vector Search; Vector Queries via GSI require checking the **8.0** line and separate SDK requirements. | Appropriate services/indexes/config and Java SDK for each search type. | Test the corresponding vector query/index; do not conflate Search with SQL++ vector GSI. |
+| **Reactive KV/query/repository** | **No separate Server milestone just for reactive APIs**; follows the milestone of the underlying operation (KV, SQL++, collection, transaction, etc.). | Spring Data Couchbase reactive + SDK/reactive API, corresponding Data/Query/Index services, timeout/backpressure configuration. | Run `Mono`/`Flux` on real workloads, checking both results and load behavior. |
 
-### Nguồn xác định các mốc trong bảng
+### Sources for the Milestones in the Table
 
-- Scope/collection hỗ trợ đầy đủ từ 7.0: [Couchbase Scopes and Collections](https://docs.couchbase.com/server/current/learn/data/scopes-and-collections.html), [SDK Collections](https://docs.couchbase.com/java-sdk/current/concept-docs/collections.html).
-- SQL++ và các service cần thiết: [Query Data with SQL++](https://docs.couchbase.com/server/current/n1ql/query.html), [Java SDK Query](https://docs.couchbase.com/java-sdk/current/concept-docs/n1ql-query.html).
-- Durable Writes từ 6.5: [Java SDK — Data, Durability & Transactions](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html).
-- Java SDK transactions yêu cầu Server 6.6.1+: [Distributed ACID Transactions from the Java SDK](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html). Phân biệt các khả năng query trong transaction theo [ma trận SDK 3.4](https://docs.couchbase.com/java-sdk/3.4/project-docs/compatibility.html) hoặc release notes đúng phiên bản SDK.
-- `maxTTL`/`maxExpiry` và các thay đổi trong Server 7.6: [Couchbase Expiration](https://docs.couchbase.com/server/current/learn/data/expiration.html), [What's New in 7.6](https://docs.couchbase.com/server/7.6/introduction/whats-new.html).
-- `preserveExpiry` yêu cầu Server 7.0: [Java SDK ReplaceOptions API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/ReplaceOptions.html).
-- KV Range Scan và Vector Search: [What's New in 7.6](https://docs.couchbase.com/server/7.6/introduction/whats-new.html), [Java SDK Compatibility & Feature Matrix](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html).
+- Scopes/collections fully supported from 7.0: [Couchbase Scopes and Collections](https://docs.couchbase.com/server/current/learn/data/scopes-and-collections.html), [SDK Collections](https://docs.couchbase.com/java-sdk/current/concept-docs/collections.html).
+- SQL++ and required services: [Query Data with SQL++](https://docs.couchbase.com/server/current/n1ql/query.html), [Java SDK Query](https://docs.couchbase.com/java-sdk/current/concept-docs/n1ql-query.html).
+- Durable Writes from 6.5: [Java SDK — Data, Durability & Transactions](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html).
+- Java SDK transactions require Server 6.6.1+: [Distributed ACID Transactions from the Java SDK](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html). Distinguish query-in-transaction capabilities per the [SDK 3.4 Matrix](https://docs.couchbase.com/java-sdk/3.4/project-docs/compatibility.html) or release notes for your exact SDK version.
+- `maxTTL`/`maxExpiry` and changes in Server 7.6: [Couchbase Expiration](https://docs.couchbase.com/server/current/learn/data/expiration.html), [What's New in 7.6](https://docs.couchbase.com/server/7.6/introduction/whats-new.html).
+- `preserveExpiry` requires Server 7.0: [Java SDK ReplaceOptions API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/ReplaceOptions.html).
+- KV Range Scan and Vector Search: [What's New in 7.6](https://docs.couchbase.com/server/7.6/introduction/whats-new.html), [Java SDK Compatibility & Feature Matrix](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html).
 
-### Giới hạn quan trọng của bảng
+### Important Limitations of the Table
 
-**Mốc tính năng ≠ mốc hỗ trợ hiện tại.** Chẳng hạn, môi trường Server 7.0 về mặt lịch sử đã có scope/collection, nhưng tài liệu compatibility hiện tại có thể đánh dấu Server 7.0 đã **End of Life**. Vì vậy không thể kết luận "đủ cho production" chỉ bằng phép so sánh `serverVersion >= 7.0`.
+**Feature milestone ≠ current support milestone.** For example, a Server 7.0 environment historically introduced scopes/collections, but current compatibility documentation may mark Server 7.0 as **End of Life**. Therefore, you cannot conclude "production-ready" solely from `serverVersion >= 7.0`.
 
-**Mốc feature ≠ mọi biến thể API.** SQL++ chạy ngoài transaction và SQL++ bên trong transaction không nhất thiết có cùng yêu cầu; thay `maxTTL` trên collection lúc tạo và thay đổi sau khi tạo cũng khác nhau. Khi yêu cầu nói "hỗ trợ TTL" hoặc "hỗ trợ transaction", cần mô tả hành vi cụ thể thay vì một nhãn chung.
+**Feature milestone ≠ all API variants.** SQL++ outside a transaction and SQL++ inside a transaction do not necessarily share the same requirements; setting `maxTTL` on a collection at creation time vs. modifying it afterward also differs. When a requirement says "supports TTL" or "supports transactions," describe the exact behavior rather than using a broad label.
 
-## 3. Xác minh phiên bản Server đang chạy
+## 3. Verifying the Running Server Version
 
-### 3.1. Ghi nhận thông tin từ toàn cluster, không chỉ một node
+### 3.1. Collect Information from the Entire Cluster, Not Just One Node
 
-Với **Couchbase Server tự quản lý**, vào Web Console, kiểm tra phiên bản từng node trong phần **Servers/Nodes**, cùng danh sách service trên node đó. Ghi lại:
+For **self-managed Couchbase Server**, open the Web Console and check each node's version under **Servers/Nodes**, along with the list of services on that node. Record:
 
-- Cluster/environment và cách kết nối; **Server version đầy đủ** (`major.minor.patch`), edition Enterprise/Community và phiên bản từng node.
-- Những service hiện diện: `Data`, `Query`, `Index`; thêm `Search/Analytics` khi dùng.
-- Trạng thái cluster có đang **rebalance**, failover hay **rolling upgrade** không.
-- Tên bucket, scope/collection cần dùng, số replica, thiết lập TTL, loại index và quyền của tài khoản ứng dụng.
+- Cluster/environment and connection details; **full Server version** (`major.minor.patch`), Enterprise/Community edition, and per-node versions.
+- Present services: `Data`, `Query`, `Index`; plus `Search/Analytics` when used.
+- Whether the cluster is currently undergoing **rebalance**, failover, or a **rolling upgrade**.
+- Bucket names, scopes/collections needed, replica counts, TTL settings, index types, and application account permissions.
 
-Nếu có quyền gọi **Cluster Management REST API**, có thể tra thông tin phiên bản từng node qua endpoint chỉ đọc `GET /pools/default`:
+If you have permission to call the **Cluster Management REST API**, you can inspect per-node versions via the read-only endpoint `GET /pools/default`:
 
 ```bash
-# Đặt hostname quản trị thực tế. --user chỉ có username để curl hỏi mật khẩu.
-# Dùng chứng chỉ CA tin cậy; không thêm -k để bỏ qua TLS trong môi trường thực.
+# Set the actual admin hostname. --user has only the username so curl prompts for the password.
+# Use a trusted CA certificate; do not add -k to skip TLS in real environments.
 curl --fail --silent --show-error \
   --user 'cluster-auditor' \
   'https://cb-admin.example.com:18091/pools/default' \
   | jq -r '.nodes[] | [.hostname, .version] | @tsv'
 ```
 
-Ví dụ cấu trúc đầu ra (chỉ để minh họa, không phải kết quả từ cluster thật):
+Sample output structure (for illustration only, not output from a real cluster):
 
 ```text
 cb-node-a.example.com   8.0.1
@@ -110,79 +110,79 @@ cb-node-b.example.com   8.0.1
 cb-node-c.example.com   8.0.1
 ```
 
-Điều kiện chạy: `curl`, `jq`, DNS/mạng đến cổng quản trị TLS và tài khoản có quyền đọc thông tin cluster. Một số môi trường có CA riêng cần truyền `--cacert /path/to/ca.pem`. Nếu nhận HTTP 401/403, không suy ra lỗi phiên bản; hãy kiểm tra tài khoản và quyền. Có thể thay REST bằng Web Console. **Không chèn password vào câu lệnh hoặc log chia sẻ**.
+Prerequisites to run: `curl`, `jq`, DNS/network access to the TLS admin port, and an account with cluster read permissions. Some environments with a private CA require `--cacert /path/to/ca.pem`. If you receive HTTP 401/403, do not assume a version error; check the account and permissions. You can use the Web Console instead of REST. **Never embed passwords in commands or shared logs**.
 
-Endpoint và ví dụ API chính thức: [Couchbase REST — Nodes & Clusters](https://docs.couchbase.com/server/current/rest-api/rest-cluster-intro.html), [General Settings / `GET /pools/default`](https://docs.couchbase.com/server/current/manage/manage-settings/general-settings.html).
+Official API endpoints and examples: [Couchbase REST — Nodes & Clusters](https://docs.couchbase.com/server/current/rest-api/rest-cluster-intro.html), [General Settings / `GET /pools/default`](https://docs.couchbase.com/server/current/manage/manage-settings/general-settings.html).
 
-**Vì sao phải kiểm tra từng node?** Trong khi rolling upgrade, cluster có thể đang ở trạng thái *mixed mode*. Couchbase chỉ hỗ trợ trạng thái đó trong quá trình nâng cấp; tính năng mới có thể chưa được phép dùng cho đến khi **toàn bộ node** nâng xong. Đặc biệt, **scope/collection không dùng được trong mixed mode khi nâng từ phiên bản trước 7.0 lên 7.0+**. Không ghi "PASS" chỉ vì một node trả về số phiên bản mới. Xem [Upgrade](https://docs.couchbase.com/server/current/install/upgrade.html) và [Feature Availability During Upgrade](https://docs.couchbase.com/server/7.6/install/upgrade-feature-availability.html).
+**Why check every node?** During a rolling upgrade, a cluster can be in *mixed mode*. Couchbase only supports that state during the upgrade process; new features may remain unavailable until **all nodes** finish upgrading. In particular, **scopes/collections cannot be used in mixed mode when upgrading from pre-7.0 to 7.0+**. Do not mark "PASS" just because one node reports the new version number. See [Upgrade](https://docs.couchbase.com/server/current/install/upgrade.html) and [Feature Availability During Upgrade](https://docs.couchbase.com/server/7.6/install/upgrade-feature-availability.html).
 
-### 3.2. Riêng Couchbase Capella
+### 3.2. Specifically for Couchbase Capella
 
-Capella là dịch vụ quản lý nên cách xem phiên bản và lịch cập nhật khác Server tự vận hành. Trong Capella Console, kiểm tra **loại deployment/tier, tính năng được mở và cấu hình cluster hiện tại**. Dùng trang [SDK Compatibility with Capella](https://docs.couchbase.com/cloud/reference/sdk-compatibility.html) để xác minh SDK thực tế của ứng dụng; **không giả định** vì đây là Capella mà mọi tùy chọn Server hoặc mọi feature thử nghiệm đều khả dụng.
+Capella is a managed service, so viewing versions and update schedules differs from self-managed Server. In the Capella Console, check the **deployment/tier type, enabled features, and current cluster configuration**. Use [SDK Compatibility with Capella](https://docs.couchbase.com/cloud/reference/sdk-compatibility.html) to verify the application's actual SDK; **do not assume** that because it is Capella, every Server option or experimental feature is enabled.
 
-Đối với Capella, ưu tiên ma trận tương thích/tài liệu tính năng riêng của dịch vụ và kiểm thử được phép trên một môi trường thử nghiệm. Việc Java SDK hỗ trợ một Couchbase Server version không tự động chứng minh rằng cùng tính năng được bật trên Capella tier đó.
+For Capella, prioritize the service's own compatibility matrix/feature documentation and test in an authorized test environment. The fact that the Java SDK supports a given Couchbase Server version does not automatically prove that the same feature is enabled on that Capella tier.
 
-## 4. Kiểm tra phiên bản client đi cùng Server
+## 4. Checking the Client Version Paired with the Server
 
-Spring Data Couchbase dùng **Couchbase Java SDK** bên dưới; ứng dụng Spring Boot thường lấy phiên bản thông qua BOM/starter. Vì vậy hãy ghi **bộ ba**:
+Spring Data Couchbase uses the **Couchbase Java SDK** underneath; Spring Boot applications typically obtain versions via a BOM/starter. Therefore, record the **triplet**:
 
 ```text
 Spring Data Couchbase = <resolved version>
 Couchbase Java SDK    = <resolved version, artifact com.couchbase.client:java-client>
-Couchbase Server      = <version của toàn cluster>
+Couchbase Server      = <version of the entire cluster>
 ```
 
-Trong dự án Maven, xem dependency thực được tải:
+In a Maven project, inspect the actually resolved dependencies:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.data:spring-data-couchbase
 mvn dependency:tree -Dincludes=com.couchbase.client:java-client
 ```
 
-Hoặc Gradle:
+Or Gradle:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-data-couchbase --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency java-client --configuration runtimeClasspath
 ```
 
-**Không chạy các lệnh này trong repo khác chỉ để hoàn thành bài học; chúng là hướng dẫn cho người học chạy trên dự án của họ.** Trên Windows có thể dùng `gradlew.bat`.
+**Do not run these commands in an unrelated repo just to complete the lesson; they are instructions for learners to run on their own projects.** On Windows, you can use `gradlew.bat`.
 
-Sau khi lấy các số thực tế:
+After obtaining the actual numbers:
 
-1. Mở [Java SDK Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html), hoặc **trang tài liệu đúng phiên bản SDK** khi ứng dụng còn ở nhánh cũ.
-2. Phân biệt nhãn **Supported** (đang được kiểm thử và hỗ trợ), **Compatible** (đã từng kiểm thử nhưng không phải tổ hợp khuyến nghị hiện hành) và **Unsupported**.
-3. Đọc tiếp **New Feature Availability Matrix** của SDK: tương thích đường truyền không có nghĩa SDK cũ đã cung cấp API cho một tính năng Server mới.
-4. Đối chiếu Spring Data Couchbase và Spring Boot đang dùng với ma trận của chính các sản phẩm đó; tránh tự nâng SDK một mình mà không kiểm tra tích hợp.
-5. Kiểm tra EOL, phiên bản patch, release notes và giới hạn edition/tier trước khi chốt production.
+1. Open [Java SDK Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html), or the **documentation page for the exact SDK version** if the application is still on an older line.
+2. Distinguish between **Supported** (actively tested and supported), **Compatible** (tested previously, but not a currently recommended combination), and **Unsupported**.
+3. Read the SDK's **New Feature Availability Matrix** next: wire compatibility does not mean an older SDK exposes APIs for a newer Server feature.
+4. Cross-check your Spring Data Couchbase and Spring Boot versions against those products' own matrices; avoid upgrading the SDK alone without verifying integration.
+5. Check EOL, patch versions, release notes, and edition/tier limits before signing off for production.
 
-**Ví dụ phân biệt:** Server 7.6 và SDK 3.8 có thể là một tổ hợp tương thích/hỗ trợ theo ma trận, nhưng nếu muốn chức năng xuất hiện ở SDK đời sau thì vẫn phải kiểm tra cột **feature availability**. Ngược lại, Server 7.0 có scope/collection từ khi phát hành nhưng trạng thái EOL quyết định liệu còn phù hợp để triển khai mới hay không.
+**Example distinction:** Server 7.6 and SDK 3.8 may be a compatible/supported combination in the matrix, yet if you need functionality introduced in a later SDK, you still must check the **feature availability** column. Conversely, Server 7.0 has had scopes/collections since release, but its EOL status determines whether it is still suitable for a new deployment.
 
-## 5. Từ yêu cầu kinh doanh đến các phép thử cụ thể
+## 5. From Business Requirements to Concrete Checks
 
-Giả sử dịch vụ quản lý đơn hàng dùng:
+Suppose an order management service uses:
 
 - Bucket `shop`, scope `commerce`, collection `orders`;
-- Spring Data Repository truy vấn đơn theo `status` bằng SQL++;
-- TTL 30 phút trên một loại document tạm; CAS để tránh ghi đè thay đổi đồng thời;
-- Durable Writes `MAJORITY` cho thao tác quan trọng;
-- Giao dịch cập nhật nhiều document (`order` + `inventory`);
-- Một số endpoint dùng repository/template reactive.
+- A Spring Data Repository querying orders by `status` via SQL++;
+- A 30-minute TTL on a temporary document type; CAS to prevent concurrent overwrite;
+- `MAJORITY` Durable Writes for critical operations;
+- Transactions updating multiple documents (`order` + `inventory`);
+- Some endpoints using reactive repositories/templates.
 
-Với nhóm tính năng này, **mốc feature lịch sử** chịu chi phối bởi scope/collection **7.0+**, Durable Writes **6.5+**, SDK transactions **6.6.1+** và query trong transaction cần kiểm tra thêm. Tuy nhiên, **quyết định môi trường** phải chọn bản Server còn được hỗ trợ với SDK/Spring Data đã chọn, cùng edition/tier, service và cách vận hành thích hợp; không nên đặt sản xuất trên Server 7.0 chỉ vì đạt mốc tính năng.
+For this feature set, the **historical feature floor** is governed by scopes/collections **7.0+**, Durable Writes **6.5+**, SDK transactions **6.6.1+**, plus verifying query-in-transaction support. However, the **environment decision** must choose a Server release that is still supported with the chosen SDK/Spring Data, along with the right edition/tier, services, and operational setup; do not deploy production on Server 7.0 just because it meets the feature milestone.
 
-### 5.1. Kiểm tra scope/collection và khả năng query (không ghi dữ liệu)
+### 5.1. Checking Scope/Collection and Query Capability (Without Writing Data)
 
-Trước tiên kiểm tra bucket/scope/collection và quyền đọc trong console. Sau đó chạy trên **Query Workbench của môi trường thử nghiệm**:
+First verify the bucket/scope/collection and read permissions in the console. Then run in the **Query Workbench of a test environment**:
 
 ```sql
--- Truy vấn collection được định danh đủ 3 cấp.
+-- Query a fully 3-part qualified collection.
 SELECT META(o).id AS documentId, o.status
 FROM `shop`.`commerce`.`orders` AS o
 WHERE o.status = "NEW"
 LIMIT 5;
 
--- Xem truy vấn có dùng index như dự kiến hay không.
+-- Check whether the query uses the expected index.
 EXPLAIN
 SELECT META(o).id AS documentId, o.status
 FROM `shop`.`commerce`.`orders` AS o
@@ -190,19 +190,19 @@ WHERE o.status = "NEW"
 LIMIT 5;
 ```
 
-Các tên bucket, scope và collection trong SQL++ được đặt trong dấu backtick để tránh nhầm với từ khóa hoặc ký tự đặc biệt. Nếu query thất bại, kiểm tra theo thứ tự:
+Bucket, scope, and collection names in SQL++ are wrapped in backticks to avoid collisions with keywords or special characters. If the query fails, check in order:
 
-1. Server hỗ trợ scope/collection? Cluster đã hết mixed mode?
-2. Collection có tồn tại chính xác ở `shop.commerce.orders`?
-3. Query và Index Service có đang phục vụ? User có quyền `Query Select` trên keyspace?
-4. Có index đáp ứng điều kiện truy vấn, trạng thái index đã **online**?
-5. Câu SQL++ có đúng cú pháp và Query Context không?
+1. Does the Server support scopes/collections? Has the cluster exited mixed mode?
+2. Does the collection exist at exactly `shop.commerce.orders`?
+3. Are the Query and Index Services running? Does the user have `Query Select` permission on the keyspace?
+4. Is there an index matching the query predicate, and is its status **online**?
+5. Are the SQL++ syntax and Query Context correct?
 
-**Không tự tạo primary index cho toàn bộ dữ liệu trong production** chỉ để làm query vượt qua lỗi thiếu index. Hãy thiết kế secondary index phù hợp bộ lọc, kiểm tra `EXPLAIN`, và provision theo quy trình vận hành.
+**Do not create a primary index across all data in production** just to make queries pass a missing-index error. Design secondary indexes matching your filters, check `EXPLAIN`, and provision them through your operational process.
 
-### 5.2. Phép thử ghi có TTL, CAS và durability trong staging
+### 5.2. Write Tests with TTL, CAS, and Durability in Staging
 
-Đoạn Java SDK 3.x dưới đây thể hiện loại thao tác cần kiểm thử; giả sử biến `cluster` đã được tạo bằng thông tin kết nối hợp lệ. Hãy dùng **collection thử nghiệm**, quyền giới hạn, key riêng và bucket có replica đủ đáp ứng durability. Ví dụ không phải một class Java độc lập:
+The Java SDK 3.x snippet below illustrates the kinds of operations to test; assume `cluster` has already been created with valid connection details. Use a **test collection**, restricted permissions, dedicated keys, and a bucket with enough replicas to satisfy durability. This example is not a standalone Java class:
 
 ```java
 var orders = cluster.bucket("shop")
@@ -211,7 +211,7 @@ var orders = cluster.bucket("shop")
 
 var id = "preflight::" + java.util.UUID.randomUUID();
 
-// SDK 3.x; dùng các static factory method của các lớp Options.
+// SDK 3.x; use the static factory methods on the Options classes.
 var inserted = orders.upsert(
         id,
         com.couchbase.client.java.json.JsonObject.create()
@@ -233,108 +233,108 @@ var updated = orders.replace(
                 .preserveExpiry(true)
 );
 
-// Dọn key thử sau khi đọc/đối chiếu kết quả.
+// Clean up the test key after reading/verifying the result.
 orders.remove(id);
 ```
 
-**Điều cần đo và ghi lại:** ghi thành công hay nhận lỗi durability; CAS cũ có bị từ chối trong thử nghiệm hai luồng không; `preserveExpiry(true)` có giữ TTL đã đặt không; thao tác vào collection mới có thực hiện được không. Với thử nghiệm TTL, tạo một key khác có TTL rất ngắn và xác minh expiration riêng; **không thể chứng minh TTL chỉ bằng cách ghi rồi xóa key ngay**.
+**What to measure and record:** whether the write succeeds or returns a durability error; whether a stale CAS is rejected in a two-thread test; whether `preserveExpiry(true)` preserves the configured TTL; and whether operations against the new collection work. For TTL testing, create another key with a very short TTL and verify expiration separately; **you cannot prove TTL by writing a key and deleting it immediately**.
 
-**Lưu ý topology:** môi trường một node có bucket cấu hình một replica không tồn tại vật lý có thể gây `DurabilityImpossibleException`; đây là vấn đề topology/cấu hình, không chứng minh rằng Server thiếu feature Durable Writes. Với giao dịch, SDK dùng durable writes và cũng có thể thất bại vì cùng nguyên nhân.
+**Topology note:** a single-node environment with a bucket configured for one replica that does not physically exist can throw `DurabilityImpossibleException`; this is a topology/configuration issue, not proof that the Server lacks the Durable Writes feature. For transactions, the SDK uses durable writes and can fail for the same reason.
 
-### 5.3. Giao dịch và reactive cần những phép thử riêng
+### 5.3. Transactions and Reactive Require Separate Tests
 
-**Transactions:** tạo một integration test chỉ dùng KV để cập nhật hai document trong một giao dịch; thử nhánh commit và nhánh rollback. Nếu hệ thống dùng SQL++ bên trong transaction, bổ sung ca query với Index/Query Service, kiểm tra quyền và trạng thái ATR, sau đó gây xung đột cập nhật để xác nhận chiến lược retry. Theo [Java SDK Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html), cluster cần NTP đồng bộ thời gian và phiên bản Server đủ điều kiện. Chỉ bật giao dịch nhiều document khi nghiệp vụ thật sự đòi hỏi tính nguyên tử vượt phạm vi một document.
+**Transactions:** create a KV-only integration test updating two documents in one transaction; test both commit and rollback paths. If the system uses SQL++ inside transactions, add query cases with the Index/Query Services, verify permissions and ATR state, and then trigger update conflicts to verify the retry strategy. Per [Java SDK Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html), the cluster requires NTP time synchronization and a qualifying Server version. Only enable multi-document transactions when business logic truly requires atomicity beyond a single document.
 
-**Reactive:** dùng `ReactiveCouchbaseRepository` hoặc `ReactiveCouchbaseTemplate` kiểm tra các tác vụ KV/query mà hệ thống sẽ dùng; Server cần hỗ trợ **tác vụ** tương ứng, còn việc reactive hay đồng bộ là quyết định tầng API. Kiểm tra timeout, cancellation, mức đồng thời, quyền và Query/Index Service nếu có SQL++. Không tạo một yêu cầu nâng Server vô căn cứ chỉ vì muốn chuyển sang `Mono`/`Flux`.
+**Reactive:** use `ReactiveCouchbaseRepository` or `ReactiveCouchbaseTemplate` to test the KV/query operations the system will use; the Server needs to support the corresponding **operation**, while reactive vs. synchronous is an API-layer choice. Check timeouts, cancellation, concurrency levels, permissions, and Query/Index Services if SQL++ is involved. Do not create an unfounded Server upgrade requirement merely to adopt `Mono`/`Flux`.
 
-## 6. Mẫu phiếu xác nhận tương thích để lưu cùng dự án
+## 6. Compatibility Sign-Off Template to Keep with the Project
 
-Ghi một phiếu cho **từng môi trường**; dữ liệu bên dưới chỉ là **ví dụ giả lập**, không phản ánh cluster thật:
+Record one sign-off sheet per **environment**; the data below is a **mock example** and does not reflect a real cluster:
 
-| Hạng mục | Giá trị mẫu | Kết quả xác nhận |
+| Item | Sample Value | Verification Result |
 | --- | --- | --- |
-| Môi trường | Staging, self-managed | Đã xác định cluster cụ thể |
-| Server | 3 node cùng bản 8.0.x, không mixed mode | Cần đối chiếu patch và lifecycle hiện tại |
-| Edition/service | Enterprise; Data, Query, Index | Kiểm tra đúng service chạy và quyền truy cập |
-| Client | Spring Data + Java SDK 3.x (lấy từ dependency tree) | Chưa PASS cho đến khi ghi số phiên bản đầy đủ |
-| Collection | `shop.commerce.orders` | Chạy KV read và SQL++ theo ba cấp |
-| Query/index | Query + Index + index trên `status` | Xem `EXPLAIN` và kết quả |
-| TTL/CAS | 5 phút, optimistic locking | Thử expiry và CAS conflict |
-| Durability | `MAJORITY` | Thử mutation với topology giống production |
-| Transactions | KV commit/rollback; SQL++ nếu ứng dụng dùng | Test thành công, rollback, conflict, time sync |
-| Reactive | Reactive repository query | Kiểm tra luồng và timeout |
+| Environment | Staging, self-managed | Specific cluster identified |
+| Server | 3 nodes all on 8.0.x, no mixed mode | Needs patch and current lifecycle cross-check |
+| Edition/services | Enterprise; Data, Query, Index | Verify expected services running and permissions |
+| Client | Spring Data + Java SDK 3.x (from dependency tree) | Not PASS until full version numbers are recorded |
+| Collection | `shop.commerce.orders` | Ran KV read and three-part SQL++ |
+| Query/index | Query + Index + index on `status` | Checked `EXPLAIN` and results |
+| TTL/CAS | 5 minutes, optimistic locking | Tested expiry and CAS conflict |
+| Durability | `MAJORITY` | Tested mutation on production-like topology |
+| Transactions | KV commit/rollback; SQL++ if app uses it | Verified success, rollback, conflict, time sync |
+| Reactive | Reactive repository query | Checked stream behavior and timeouts |
 
-Phiếu chưa điền đầy đủ **không được đánh dấu PASS**. Trạng thái nên là `PASS`, `FAIL` hoặc `NOT_TESTED`, kèm link log/test, thời điểm kiểm tra, phiên bản patch, người phụ trách và issue nếu cần sửa. Đừng chỉ ghi “Server 8” vì một bản vá cụ thể có thể chứa thay đổi hành vi hoặc lỗi đã được sửa ở bản vá tiếp theo.
+An incomplete sheet **must not be marked PASS**. Statuses should be `PASS`, `FAIL`, or `NOT_TESTED`, accompanied by links to logs/tests, check timestamp, patch versions, owner, and tracking issues if fixes are needed. Do not write only "Server 8," because a specific patch may contain behavioral changes or fixes added in a subsequent patch.
 
-### Quy tắc chọn đích khi phải nâng Server
+### Rule for Choosing a Target When a Server Upgrade Is Required
 
-Tính **floor theo tính năng** bằng yêu cầu cao nhất mà ứng dụng thật sự dùng, sau đó chọn **một phiên bản còn được hỗ trợ** và tương thích với SDK đã resolve:
+Compute the **feature-based floor** from the highest requirement the application actually uses, then select a **currently supported version** compatible with the resolved SDK:
 
 ```text
-Ví dụ nghiệp vụ: scope/collection + durable writes + KV transaction
+Business example: scope/collection + durable writes + KV transaction
 
 Feature floors:
   scope/collection   >= 7.0
   durable writes     >= 6.5
   KV transaction     >= 6.6.1
 
-Floor gộp về mặt khả năng: >= 7.0
+Combined capability floor: >= 7.0
 
-Nhưng để chốt môi trường:
-  + kiểm tra SDK/Server matrix
-  + kiểm tra Server patch, edition, EOL
-  + kiểm tra services, RBAC, topology, mixed mode
-  + chạy integration tests trong staging
+To finalize the environment:
+  + check SDK/Server matrix
+  + check Server patch, edition, EOL
+  + check services, RBAC, topology, mixed mode
+  + run integration tests in staging
 ```
 
-Nếu nghiệp vụ bổ sung tính năng chỉ có từ 7.6 (ví dụ KV Range Scan, thay đổi collection `maxTTL` sau khi tạo), **floor sẽ thay đổi**. Khi upgrade qua nhiều major/minor, đọc [Couchbase Upgrade Paths](https://docs.couchbase.com/server/current/install/upgrade.html) thay vì mặc định có thể nhảy trực tiếp từ bất kỳ bản cũ nào lên bản đích.
+If business needs add features only available from 7.6 (for example, KV Range Scan or changing collection `maxTTL` after creation), **the floor shifts**. When upgrading across multiple major/minor versions, read [Couchbase Upgrade Paths](https://docs.couchbase.com/server/current/install/upgrade.html) rather than assuming you can jump directly from any old version to the target version.
 
-## 7. Chẩn đoán khi một phép thử không đạt
+## 7. Diagnosing Failed Checks
 
-| Hiện tượng | Điều cần xác minh trước | Nhóm nguyên nhân |
+| Symptom | What to Verify First | Cause Category |
 | --- | --- | --- |
-| Không tìm được scope/collection | Server dưới 7.0? Cluster đang mixed mode? Scope/collection có thật và đúng tên? | Feature gate, topology nâng cấp hoặc tài nguyên chưa tạo |
-| SQL++ trả lỗi keyspace/index | Đúng tên ba cấp? Có Query + Index Service, quyền SELECT và index online? | Service, RBAC, index; chưa chắc do version |
-| Query trên collection chạy nhưng query bên trong transaction lỗi | Server/SDK đã hỗ trợ phối hợp SQL++ + transaction chưa? Quyền và index có đủ? | Biến thể feature và cấu hình |
-| `DurabilityImpossibleException` | Số replica hiện hữu, bucket setting, node đang khỏe và mức durability yêu cầu | Topology/quorum |
-| Document hết hạn sớm hoặc không hết hạn | `maxTTL` bucket/collection, expiry từng document, `preserveExpiry`; khả năng dùng `-1` từ 7.6 | Semantics TTL theo tầng/version |
-| `CasMismatchException` hoặc lỗi conflict tương đương | Có luồng khác thay document từ lúc đọc CAS? | Kiểm soát đồng thời (thường là hành vi đúng) |
-| Reactive request timeout nhưng synchronous đơn lẻ chạy | Query/index, tải hệ thống, timeout, backpressure, kết nối, Scheduler và giới hạn tài nguyên | Vận hành/hiệu năng, không tự suy version |
-| SDK không có phương thức gọi feature mới | Version `java-client` thực tế và ma trận API/feature; Spring Data có expose chức năng đó không? | SDK/API, không nhất thiết Server |
-| Một node đã lên bản mới nhưng feature vẫn bị khóa | Các node còn lại, trạng thái rolling upgrade/finalize | Mixed mode |
+| Scope/collection not found | Server below 7.0? Cluster in mixed mode? Do scope/collection actually exist with exact names? | Feature gate, upgrade topology, or uncreated resource |
+| SQL++ returns keyspace/index error | Correct three-part name? Are Query + Index Services present, SELECT permission granted, and index online? | Services, RBAC, index; not necessarily version |
+| Query on collection works, but query inside transaction fails | Do Server/SDK support combining SQL++ + transactions? Are permissions and indexes sufficient? | Feature variant and configuration |
+| `DurabilityImpossibleException` | Available replica count, bucket settings, healthy nodes, and requested durability level | Topology/quorum |
+| Document expires too early or never expires | Bucket/collection `maxTTL`, per-document expiry, `preserveExpiry`; availability of `-1` from 7.6 | Layered/versioned TTL semantics |
+| `CasMismatchException` or equivalent conflict error | Did another thread modify the document since reading CAS? | Concurrency control (often expected behavior) |
+| Reactive request times out while single synchronous call succeeds | Query/index, system load, timeouts, backpressure, connections, Schedulers, and resource limits | Operations/performance, do not assume version |
+| SDK lacks method for a new feature | Actual `java-client` version and API/feature matrix; does Spring Data expose it? | SDK/API, not necessarily Server |
+| One node upgraded to new version but feature remains locked | Remaining nodes, rolling upgrade/finalize status | Mixed mode |
 
-**Thứ tự điều tra nên dùng:** đọc thông báo lỗi gốc → xác nhận môi trường và phiên bản thực → kiểm tra feature matrix → kiểm tra services/permissions/config → thử nghiệm tái hiện tối thiểu → quyết định nâng cấp hoặc sửa cấu hình. Tránh gán mọi lỗi timeout, query hoặc transaction cho thiếu phiên bản Server.
+**Recommended investigation order:** read the root error message → confirm the environment and actual versions → check the feature matrix → check services/permissions/config → run a minimal reproduction → decide whether to upgrade or fix config. Avoid blaming every timeout, query, or transaction failure on an insufficient Server version.
 
-## 8. Bài tập áp dụng
+## 8. Practice Exercises
 
-**Bài tập 1.** Cluster Server 6.6.1 đang lưu dữ liệu theo bucket. Ứng dụng Spring Data mới muốn ánh xạ `Order` vào scope `commerce`, collection `orders` và query SQL++ theo ba cấp. Có thể kết luận đáp ứng vì Server đã hỗ trợ transactions không?
+**Exercise 1.** A Server 6.6.1 cluster stores data at the bucket level. A new Spring Data application wants to map `Order` to scope `commerce`, collection `orders` and run three-part SQL++ queries. Can we conclude it meets requirements because the Server already supports transactions?
 
-**Đáp án gợi ý:** Không. Yêu cầu cốt lõi của scope/collection đầy đủ là Server 7.0+. Transaction khả dụng không suy ra collection khả dụng. Cần lên phiên bản còn được hỗ trợ, đối chiếu SDK, hoàn tất nâng cấp toàn cluster, tạo scope/collection/index rồi kiểm thử.
+**Suggested answer:** No. The core requirement for full scopes/collections is Server 7.0+. Transaction availability does not imply collection availability. Move to a currently supported version, cross-check the SDK, complete the cluster-wide upgrade, create the scope/collection/indexes, and then test.
 
-**Bài tập 2.** Cluster Server 7.2 có bucket `maxTTL` = 3.600 giây. Nhóm muốn chỉnh collection `orders` sau khi đã tạo để đặt `maxTTL = -1`, giúp đơn hàng không kế thừa TTL bucket. Cần kiểm tra điều gì?
+**Exercise 2.** A Server 7.2 cluster has a bucket with `maxTTL` = 3,600 seconds. The team wants to alter the existing `orders` collection to set `maxTTL = -1` so orders do not inherit the bucket TTL. What needs to be checked?
 
-**Đáp án gợi ý:** Khả năng đổi `maxTTL` collection sau khi tạo và giá trị `-1` thuộc thay đổi Server 7.6; Server 7.2 không đáp ứng đúng biến thể này. Cần kiểm tra patch Server 7.6+, SDK/API quản trị, trạng thái hỗ trợ hiện hành và thử nghiệm hành vi expiry.
+**Suggested answer:** Modifying a collection's `maxTTL` after creation and using `-1` were introduced in Server 7.6; Server 7.2 does not support this specific variant. Check a Server 7.6+ patch, admin SDK/APIs, current support status, and test expiration behavior.
 
-**Bài tập 3.** Tất cả node chạy Server 8.0.x, nhưng transaction cập nhật hai document gặp `DurabilityImpossibleException` trong môi trường phát triển một node. Có nên nâng Java SDK trước?
+**Exercise 3.** All nodes run Server 8.0.x, yet a two-document transaction throws `DurabilityImpossibleException` in a single-node development environment. Should the team upgrade the Java SDK first?
 
-**Đáp án gợi ý:** Kiểm tra bucket replica và số node thực có trước. Nếu replica được yêu cầu nhưng không tồn tại, durable write/transaction không thể đạt mức an toàn yêu cầu; việc nâng SDK không giải quyết thiếu replica. Dùng topology staging đại diện production để kiểm thử.
+**Suggested answer:** Check the bucket replica count and actual node count first. If a replica is required but does not exist, durable writes/transactions cannot achieve the requested safety level; upgrading the SDK will not fix missing replicas. Use a staging topology representative of production for testing.
 
-**Bài tập 4.** Nhóm đang dùng KV repository đồng bộ, dự kiến chuyển sang reactive repository mà không thay đổi thao tác dữ liệu hay query. Có cần tăng phiên bản Server riêng chỉ vì reactive không?
+**Exercise 4.** A team uses synchronous KV repositories and plans to migrate to reactive repositories without changing data operations or queries. Do they need a separate Server version bump just for reactive?
 
-**Đáp án gợi ý:** Không có mức tối thiểu Server độc lập cho reactive. Cần xác minh phiên bản Spring Data Couchbase, Java SDK, support reactive API, các feature mà lệnh thực sự dùng và khả năng tải/timeout của hệ thống.
+**Suggested answer:** There is no independent Server minimum for reactive. Verify the Spring Data Couchbase and Java SDK versions, reactive API support, the features actually used by the commands, and system load/timeout settings.
 
-## 9. Checklist trước khi phê duyệt môi trường
+## 9. Checklist Before Approving an Environment
 
-- [ ] Đã lập danh sách **thao tác cụ thể**, không chỉ liệt kê công nghệ chung: collection query, Durable Writes, update collection maxTTL, KV/SQL++ transaction, v.v.
-- [ ] Đã xác định **version + patch + edition** của **tất cả node**; cluster không ở mixed mode không được hỗ trợ cho tính năng muốn dùng.
-- [ ] Đã kiểm tra **EOL**, release notes, đường nâng cấp và mức hỗ trợ của **Server–Java SDK–Spring Data**.
-- [ ] Đã xác nhận SDK thực tế qua dependency tree, đối chiếu ma trận feature/API tương ứng.
-- [ ] Đã kiểm tra Data/Query/Index và các service khác ứng dụng cần.
-- [ ] Đã kiểm tra bucket/scope/collection, RBAC, chỉ mục, replica, TTL, đồng bộ thời gian khi dùng transactions.
-- [ ] Đã thực hiện smoke/integration test ở staging với dữ liệu và topology phù hợp.
-- [ ] Đã lưu phiếu xác nhận, kết quả kiểm thử, sai lệch và kế hoạch khắc phục.
+- [ ] Listed **specific operations**, not just broad technology labels: collection queries, Durable Writes, updating collection `maxTTL`, KV/SQL++ transactions, etc.
+- [ ] Identified **version + patch + edition** for **all nodes**; cluster is not in an unsupported mixed mode for the desired features.
+- [ ] Checked **EOL**, release notes, upgrade paths, and support status for **Server–Java SDK–Spring Data**.
+- [ ] Verified the actual SDK via the dependency tree and cross-checked the corresponding feature/API matrix.
+- [ ] Verified Data/Query/Index and any other services required by the application.
+- [ ] Verified bucket/scope/collection, RBAC, indexes, replicas, TTL, and time sync when using transactions.
+- [ ] Executed smoke/integration tests in staging with appropriate data and topology.
+- [ ] Saved the sign-off sheet, test results, discrepancies, and remediation plan.
 
-### Nguồn tài liệu chính thức nên lưu trong phiếu
+### Official Documentation References to Keep in the Sign-Off Sheet
 
 1. [Java SDK — Compatibility & Feature Availability](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html).
 2. [Couchbase Server — Release Notes/Upgrade](https://docs.couchbase.com/server/current/install/upgrade.html).
@@ -345,4 +345,4 @@ Nếu nghiệp vụ bổ sung tính năng chỉ có từ 7.6 (ví dụ KV Range 
 7. [Capella — SDK Compatibility](https://docs.couchbase.com/cloud/reference/sdk-compatibility.html).
 8. [Server Upgrade — Feature Availability During Mixed Mode](https://docs.couchbase.com/server/7.6/install/upgrade-feature-availability.html).
 
-**Thông điệp áp dụng:** Một phiên bản Server chỉ được chấp nhận khi **đúng tính năng, đúng biến thể API, đúng bộ SDK/Spring Data, đủ service/permissions/topology và còn phù hợp để vận hành**. Đối chiếu đủ năm nhóm này trước khi triển khai document mapping, repository, `CouchbaseTemplate`, SQL++, TTL/CAS, giao dịch hoặc reactive trong ứng dụng thực tế.
+**Practical takeaway:** A Server version is only approved when **the feature matches, the API variant matches, the SDK/Spring Data set aligns, services/permissions/topology are sufficient, and the release is operationally viable**. Cross-check all five groups before implementing document mapping, repositories, `CouchbaseTemplate`, SQL++, TTL/CAS, transactions, or reactive flows in a real application.

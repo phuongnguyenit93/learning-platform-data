@@ -1,24 +1,24 @@
-# Khai báo `allowedDependencies` bằng identifier
+# Declaring `allowedDependencies` Using Identifiers
 
-Trong Spring Modulith, `allowedDependencies` mô tả những application module mà một module được phép phụ thuộc. Danh sách này dùng logical module identifier, không dùng tên class hay `displayName`. Nếu chỉ cần API mặc định của module đích, khai báo identifier của module. Nếu cần một Named Interface cụ thể, ghép identifier với tên interface bằng dấu phân cách `::`.
+In Spring Modulith, `allowedDependencies` describes which application modules a module is allowed to depend on. This list uses logical module identifiers, not class names or `displayName`. If only the default API of the target module is needed, declare the module's identifier. If a specific Named Interface is needed, combine the identifier with the interface name using the `::` separator.
 
-Bài thực hành này xây dựng ba module `orders`, `inventory` và `billing`. Module `billing` cần sử dụng API đọc của `orders` và API mặc định của `inventory`. Bạn sẽ đặt logical identifier cho `orders`, khai báo allowlist ở phía `billing`, kiểm tra identifier bằng API Java và chạy module verification để xác nhận dependency hợp lệ.
+This hands-on exercise builds three modules: `orders`, `inventory`, and `billing`. The `billing` module needs to use the read API of `orders` and the default API of `inventory`. You will assign a logical identifier to `orders`, declare the allowlist on `billing`, verify the identifier using the Java API, and run module verification to confirm valid dependencies.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau bài tập, bạn có thể:
+After this exercise, you will be able to:
 
-- Phân biệt package name, logical module identifier và display name.
-- Khai báo identifier riêng bằng `@ApplicationModule(id = …)`.
-- Khai báo `allowedDependencies` bằng module identifier.
-- Giới hạn dependency tới một Named Interface theo cú pháp `moduleIdentifier::interfaceName`.
-- Dùng `ApplicationModuleIdentifier.of(…)` và `ApplicationModule.getIdentifier()` để kiểm tra identifier trong code.
-- Dùng `ApplicationModules.verify()` để phát hiện dependency ngoài allowlist.
-- Giải thích ý nghĩa của identifier mặc định, fully-qualified module name và wildcard `*`/`**`.
+- Distinguish package name, logical module identifier, and display name.
+- Declare a custom identifier using `@ApplicationModule(id = …)`.
+- Declare `allowedDependencies` using module identifiers.
+- Restrict a dependency to a Named Interface with the `moduleIdentifier::interfaceName` syntax.
+- Use `ApplicationModuleIdentifier.of(…)` and `ApplicationModule.getIdentifier()` to inspect identifiers in code.
+- Use `ApplicationModules.verify()` to detect dependencies outside the allowlist.
+- Explain the meaning of the default identifier, fully-qualified module names, and `*`/`**` wildcards.
 
-## 2. Bối cảnh và cấu trúc ban đầu
+## 2. Context and Initial Structure
 
-Xây dựng một ứng dụng bán hàng có cấu trúc sau:
+Build a sales application with the following structure:
 
 ```text
 com.acme.shop
@@ -37,33 +37,33 @@ com.acme.shop
     └── BillingService.java
 ```
 
-Các module có trách nhiệm:
+Module responsibilities:
 
-| Module | Trách nhiệm | Hợp đồng được `billing` sử dụng |
+| Module | Responsibility | Contract used by `billing` |
 | --- | --- | --- |
-| `order` | Quản lý đơn hàng | Named Interface `api` |
-| `inventory` | Kiểm tra tồn kho | API mặc định tại package gốc |
-| `billing` | Tính phí và tạo hóa đơn | Consumer của hai module trên |
+| `order` | Manage orders | Named Interface `api` |
+| `inventory` | Check inventory levels | Default API in root package |
+| `billing` | Calculate charges and issue invoices | Consumer of the two modules above |
 
-Mục tiêu là chỉ cho `billing` truy cập `order::api` và package gốc của `inventory`. `billing` không được phép truy cập các module khác hoặc package nội bộ của `order`.
+The goal is to allow `billing` to access only `order::api` and the root package of `inventory`. `billing` must not access other modules or internal packages of `order`.
 
-## 3. Phân biệt ba loại tên
+## 3. Distinguishing the Three Types of Names
 
-Trước khi khai báo allowlist, cần hiểu ba khái niệm sau:
+Before declaring the allowlist, understand these three concepts:
 
-| Khái niệm | Ví dụ | Công dụng |
+| Concept | Example | Purpose |
 | --- | --- | --- |
-| Package name | `com.acme.shop.order` | Địa chỉ package trong mã nguồn |
-| Logical module identifier | `orders` | Định danh module trong module model và trong `allowedDependencies` |
-| Display name | `Order Management` | Tên thân thiện dùng khi hiển thị hoặc tạo tài liệu |
+| Package name | `com.acme.shop.order` | Package address in source code |
+| Logical module identifier | `orders` | Module identifier in the module model and in `allowedDependencies` |
+| Display name | `Order Management` | Human-friendly name used for display or documentation generation |
 
-Theo mặc định, logical identifier thường lấy từ tên package module cục bộ. Với package `com.acme.shop.order`, identifier mặc định là `order`. Có thể đặt identifier rõ ràng bằng thuộc tính `id` của `@ApplicationModule`.
+By default, the logical identifier is typically derived from the local module package name. For package `com.acme.shop.order`, the default identifier is `order`. You can set an explicit identifier via the `id` attribute of `@ApplicationModule`.
 
-Trong bài này, module `order` sẽ có identifier `orders`, khác với package name `order` và display name `Order Management`.
+In this exercise, the `order` module will have the identifier `orders`, distinct from the package name `order` and the display name `Order Management`.
 
-## 4. Đặt logical identifier cho module cung cấp
+## 4. Setting a Logical Identifier for the Provider Module
 
-Tạo `src/main/java/com/acme/shop/order/package-info.java`:
+Create `src/main/java/com/acme/shop/order/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -73,22 +73,22 @@ Tạo `src/main/java/com/acme/shop/order/package-info.java`:
 package com.acme.shop.order;
 ```
 
-`id` đặt logical identifier của module thành `orders`. `displayName` chỉ phục vụ hiển thị, không phải giá trị để ghi vào `allowedDependencies`.
+`id` sets the module's logical identifier to `orders`. `displayName` is for display only, not a value to put in `allowedDependencies`.
 
-Identifier module không được chứa dấu `::`, vì chuỗi này được Spring Modulith dùng để phân tách module identifier và Named Interface. Ví dụ `id = "orders::api"` là không hợp lệ. Tên Named Interface phải được khai báo riêng trong phần sau.
+Module identifiers must not contain `::`, as Spring Modulith uses that sequence to separate the module identifier from the Named Interface. For example, `id = "orders::api"` is invalid. The Named Interface name must be declared separately in the next step.
 
-Nếu không đặt `id`, module giữ identifier mặc định `order`. Khi đó consumer phải dùng `order` trong allowlist. Không được tự suy ra `orders` chỉ vì display name hoặc tên nghiệp vụ có dạng số nhiều.
+If `id` is omitted, the module keeps its default identifier `order`. Consumers must then use `order` in their allowlist. Do not infer `orders` merely because the display name or business term is plural.
 
-## 5. Công bố Named Interface mà consumer cần
+## 5. Exposing the Named Interface Needed by the Consumer
 
-Module `order` có API mặc định tại package gốc. Để công bố thêm package `order.api`, tạo `src/main/java/com/acme/shop/order/api/package-info.java`:
+The `order` module has a default API in its root package. To also expose the `order.api` package, create `src/main/java/com/acme/shop/order/api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.order.api;
 ```
 
-Tạo DTO công khai `OrderSummary`:
+Create the public DTO `OrderSummary`:
 
 ```java
 package com.acme.shop.order.api;
@@ -103,9 +103,9 @@ public record OrderSummary(
 }
 ```
 
-Package `com.acme.shop.order.api` nay được công bố thành Named Interface tên `api`. Module khác có thể phụ thuộc vào hợp đồng `orders::api` mà không được truy cập `order.internal`.
+The `com.acme.shop.order.api` package is now exposed as a Named Interface named `api`. Other modules can depend on the `orders::api` contract without gaining access to `order.internal`.
 
-Để so sánh, API mặc định của module `order` vẫn nằm trong package gốc `com.acme.shop.order`:
+For comparison, the default API of the `order` module remains in the root package `com.acme.shop.order`:
 
 ```java
 package com.acme.shop.order;
@@ -118,11 +118,11 @@ public interface OrderManagement {
 }
 ```
 
-Trong ví dụ hoàn chỉnh, nếu `OrderManagement` trả về `OrderSummary` từ package con, hãy công bố API theo đúng cách tổ chức mong muốn. Bài tập tập trung vào Named Interface `api`, vì vậy consumer sẽ import DTO từ package đó.
+In a complete example, if `OrderManagement` returns `OrderSummary` from a subpackage, expose the API according to your intended organization. This exercise focuses on the Named Interface `api`, so the consumer imports the DTO from that package.
 
-## 6. Chuẩn bị API của `inventory`
+## 6. Preparing the API of `inventory`
 
-Module `inventory` cung cấp API mặc định tại package gốc:
+The `inventory` module provides its default API in the root package:
 
 ```java
 package com.acme.shop.inventory;
@@ -140,11 +140,11 @@ public interface InventoryManagement {
 }
 ```
 
-Không cần tạo Named Interface cho package gốc. Package gốc của một application module đã là API mặc định của module đó.
+You do not need to create a Named Interface for the root package. An application module's root package is already its default API.
 
-## 7. Khai báo `allowedDependencies` ở module tiêu thụ
+## 7. Declaring `allowedDependencies` on the Consuming Module
 
-Tạo `src/main/java/com/acme/shop/billing/package-info.java`:
+Create `src/main/java/com/acme/shop/billing/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -156,14 +156,14 @@ Tạo `src/main/java/com/acme/shop/billing/package-info.java`:
 package com.acme.shop.billing;
 ```
 
-Đọc từng phần của danh sách:
+Breaking down each entry in the list:
 
-- `orders` là logical identifier của module `order`, được đặt ở bước 4.
-- `api` là tên Named Interface được công bố ở bước 5.
-- `orders::api` chỉ cho phép dependency tới Named Interface `api` của module `orders`.
-- `inventory` cho phép dependency tới API mặc định tại package gốc của module `inventory`.
+- `orders` is the logical identifier of the `order` module, set in step 4.
+- `api` is the Named Interface name exposed in step 5.
+- `orders::api` permits dependencies only on the `api` Named Interface of the `orders` module.
+- `inventory` permits dependencies on the default API in the root package of the `inventory` module.
 
-`allowedDependencies` là `String[]`. Java cho phép truyền một chuỗi trực tiếp nếu chỉ có một phần tử, hoặc dùng mảng khi có nhiều dependency. Có thể khai báo như sau nếu `billing` chỉ cần API của inventory:
+`allowedDependencies` is a `String[]`. Java allows passing a single string directly when there is only one entry, or using an array when there are multiple dependencies. If `billing` only needs the inventory API, you could declare:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -172,11 +172,11 @@ package com.acme.shop.billing;
 package com.acme.shop.billing;
 ```
 
-Allowlist được khai báo ở phía module tiêu thụ. Đặt `allowedDependencies` trên `order` sẽ giới hạn module `order` được phụ thuộc vào đâu; nó không cấp quyền cho `billing` sử dụng `order`.
+The allowlist is declared on the consuming module. Placing `allowedDependencies` on `order` restricts what `order` may depend on; it does not grant `billing` permission to use `order`.
 
-## 8. Sử dụng các API đã được cho phép
+## 8. Using the Permitted APIs
 
-Tạo một service trong `billing` chỉ tham chiếu hai hợp đồng đã khai báo:
+Create a service in `billing` that references only the two declared contracts:
 
 ```java
 package com.acme.shop.billing;
@@ -202,18 +202,18 @@ class BillingService {
     }
 
     void createInvoice(OrderSummary order) {
-        // Tạo hóa đơn từ hợp đồng đọc của order.
+        // Create invoice from order's read contract.
     }
 }
 ```
 
-`BillingService` tham chiếu `InventoryManagement` trong API mặc định của `inventory` và `OrderSummary` trong Named Interface `api` của `orders`. Nếu code chỉ dùng hai vùng này, dependency phù hợp với allowlist.
+`BillingService` references `InventoryManagement` in `inventory`'s default API and `OrderSummary` in `orders`'s `api` Named Interface. As long as the code uses only these two areas, the dependencies match the allowlist.
 
-Nếu `billing` import `com.acme.shop.order.internal.OrderRepository`, module verification vẫn phải báo lỗi internal access. Việc cho phép `orders::api` không mở toàn bộ package con của `order`.
+If `billing` imports `com.acme.shop.order.internal.OrderRepository`, module verification will still report an internal access error. Allowing `orders::api` does not open all subpackages of `order`.
 
-## 9. Kiểm tra identifier bằng `ApplicationModuleIdentifier`
+## 9. Verifying Identifiers with `ApplicationModuleIdentifier`
 
-Trong code Java, `ApplicationModuleIdentifier` là value object đại diện cho logical identifier của application module. Có thể tạo identifier mong đợi bằng `ApplicationModuleIdentifier.of(…)` và so sánh với identifier trong module model.
+In Java code, `ApplicationModuleIdentifier` is the value object representing an application module's logical identifier. You can construct the expected identifier with `ApplicationModuleIdentifier.of(…)` and compare it against the identifier in the module model.
 
 ```java
 package com.acme.shop;
@@ -242,13 +242,13 @@ class ModuleIdentifierTests {
 }
 ```
 
-`ApplicationModuleIdentifier.of("orders")` nhận một identifier không rỗng và không chứa `::`. Nó không nhận chuỗi `orders::api`, vì phần `::api` là Named Interface qualifier chứ không thuộc identifier của module.
+`ApplicationModuleIdentifier.of("orders")` takes a non-empty identifier that does not contain `::`. It does not accept `"orders::api"`, because `::api` is a Named Interface qualifier rather than part of the module's identifier.
 
-Điểm cần phân biệt: annotation `@ApplicationModule(allowedDependencies = …)` nhận `String[]`, không nhận trực tiếp `ApplicationModuleIdentifier[]`. Value object `ApplicationModuleIdentifier` được dùng khi thao tác với module model trong Java API; chuỗi trong annotation vẫn phải theo cú pháp identifier mà Spring Modulith quy định.
+Important distinction: the `@ApplicationModule(allowedDependencies = …)` annotation takes `String[]`, not `ApplicationModuleIdentifier[]` directly. The `ApplicationModuleIdentifier` value object is used when working with the module model in the Java API; strings in the annotation still follow the identifier syntax defined by Spring Modulith.
 
-## 10. Xem allowlist đã được phân tích thành dependency nào
+## 10. Inspecting How the Allowlist Resolves to Dependencies
 
-Có thể đọc các dependency được phép từ module model để kiểm tra target module và Named Interface:
+You can read the allowed dependencies from the module model to inspect target modules and Named Interfaces:
 
 ```java
 package com.acme.shop;
@@ -280,18 +280,18 @@ class AllowedDependencyInspection {
 }
 ```
 
-Kết quả mong đợi có hai mục tương ứng:
+The expected output has two corresponding entries:
 
 ```text
 orders -> api
 inventory -> (base API)
 ```
 
-`getAllowedDependencies(modules)` trả về các dependency được khai báo tường minh cùng những dependency được bổ sung do shared module. Đây là allowlist của module, không phải danh sách dependency thực tế đã được code sử dụng. Muốn xem quan hệ thực tế, hãy xem `getDirectDependencies(modules)` hoặc kết quả module arrangement.
+`getAllowedDependencies(modules)` returns the explicitly declared dependencies along with any dependencies added via shared modules. This is the module's allowlist, not the list of actual dependencies currently used in code. To inspect actual relationships, check `getDirectDependencies(modules)` or the module arrangement output.
 
-## 11. Chạy module verification
+## 11. Running Module Verification
 
-Tạo architecture test:
+Create an architecture test:
 
 ```java
 package com.acme.shop;
@@ -308,13 +308,13 @@ class ModularityTests {
 }
 ```
 
-Khi code trong `billing` chỉ tham chiếu `orders::api` và `inventory`, verification phải chấp nhận các dependency này. Nếu code tham chiếu một module không nằm trong allowlist, test sẽ báo architectural violation.
+When code in `billing` references only `orders::api` and `inventory`, verification must accept those dependencies. If code references a module outside the allowlist, the test reports an architectural violation.
 
-`verify()` kiểm tra các quy tắc module, bao gồm dependency cycle, truy cập package nội bộ và dependency vượt khỏi allowlist nếu module đã khai báo `allowedDependencies`. Nó không chỉ kiểm tra chuỗi trong annotation có đúng cú pháp; nó còn đối chiếu các dependency thực tế của code với danh sách được phép.
+`verify()` checks module rules, including dependency cycles, internal package accesses, and dependencies exceeding the allowlist when a module declares `allowedDependencies`. It does not merely check annotation syntax; it cross-checks actual code dependencies against the allowed list.
 
-## 12. Thử nghiệm âm: tạo dependency ngoài allowlist
+## 12. Negative Experiment: Creating an Out-of-Allowlist Dependency
 
-Để xác nhận allowlist đang có tác dụng, tạo module `customer`:
+To confirm the allowlist is actively enforced, create a `customer` module:
 
 ```java
 package com.acme.shop.customer;
@@ -325,7 +325,7 @@ public interface CustomerManagement {
 }
 ```
 
-Tạm thời inject `CustomerManagement` vào `BillingService`:
+Temporarily inject `CustomerManagement` into `BillingService`:
 
 ```java
 private final CustomerManagement customers;
@@ -338,7 +338,7 @@ BillingService(
 }
 ```
 
-Giữ nguyên allowlist:
+Keep the allowlist unchanged:
 
 ```java
 @ApplicationModule(allowedDependencies = {
@@ -348,33 +348,33 @@ Giữ nguyên allowlist:
 package com.acme.shop.billing;
 ```
 
-Chạy lại `ApplicationModules.verify()`. Kết quả mong đợi là verification báo dependency từ `billing` đến `customer` không được cho phép. Lý do là `customer` chưa có trong allowlist của `billing`.
+Re-run `ApplicationModules.verify()`. The expected result is that verification reports the dependency from `billing` to `customer` as disallowed, because `customer` is not in `billing`'s allowlist.
 
-Sau đó chọn một trong hai hướng:
+Then choose one of two options:
 
-1. Nếu `billing` thực sự cần gọi API của `customer`, thêm `customer` vào `allowedDependencies`.
-2. Nếu `billing` không nên phụ thuộc trực tiếp vào `customer`, loại reference và thiết kế lại luồng tích hợp phù hợp.
+1. If `billing` genuinely needs to call the `customer` API, add `customer` to `allowedDependencies`.
+2. If `billing` should not depend directly on `customer`, remove the reference and redesign the integration flow accordingly.
 
-Sau khi thử nghiệm, xóa reference thử nghiệm hoặc cập nhật allowlist theo quyết định kiến trúc của bài tập.
+After experimenting, remove the experimental reference or update the allowlist according to your exercise's architectural decision.
 
-## 13. Phân biệt module identifier với Named Interface identifier
+## 13. Distinguishing Module Identifiers from Named Interface Identifiers
 
-Chuỗi dependency có thể chứa một hoặc hai phần:
+A dependency string can have one or two parts:
 
-| Identifier expression | Ý nghĩa |
+| Identifier expression | Meaning |
 | --- | --- |
-| `inventory` | API mặc định của module có identifier `inventory` |
-| `orders::api` | Named Interface `api` của module `orders` |
-| `orders::*` | Tất cả Named Interface được khai báo tường minh của `orders`, không gồm API package gốc |
-| `orders::**` | API package gốc và tất cả Named Interface của `orders` |
+| `inventory` | Default API of the module with identifier `inventory` |
+| `orders::api` | Named Interface `api` of the `orders` module |
+| `orders::*` | All explicitly declared Named Interfaces of `orders`, excluding the root package API |
+| `orders::**` | Both the root package API and all Named Interfaces of `orders` |
 
-`orders::*` hữu ích khi consumer cần nhiều Named Interface nhưng không cần API mặc định. `orders::**` cho phép toàn bộ API mà module `orders` công bố. Hãy dùng identifier cụ thể nếu chỉ cần một hợp đồng để giữ allowlist nhỏ và dễ review.
+`orders::*` is useful when a consumer needs multiple Named Interfaces without needing the default API. `orders::**` permits the entire API exposed by the `orders` module. Use a specific identifier when only one contract is needed to keep the allowlist minimal and easy to review.
 
-Không dùng tên class như `OrderManagement`, tên bean, tên bảng database hoặc `displayName` trong `allowedDependencies`. Giá trị trước `::` phải là module identifier; giá trị sau `::` phải là tên Named Interface đã công bố.
+Do not use class names like `OrderManagement`, bean names, database table names, or `displayName` in `allowedDependencies`. The value before `::` must be a module identifier; the value after `::` must be an exposed Named Interface name.
 
-## 14. Khi nào dùng fully-qualified module names?
+## 14. When to Use Fully-Qualified Module Names
 
-Mặc định, module identifier thường là tên cục bộ của package module. Nếu ứng dụng có nhiều root package hoặc nhiều module trùng local name, có thể cấu hình `@Modulithic(useFullyQualifiedModuleNames = true)` trên application class:
+By default, a module identifier is usually the local name of the module package. If an application has multiple root packages or multiple modules sharing the same local name, you can configure `@Modulithic(useFullyQualifiedModuleNames = true)` on the application class:
 
 ```java
 package com.acme.shop;
@@ -388,7 +388,7 @@ public class ShopApplication {
 }
 ```
 
-Với chế độ này, identifier mặc định của module dựa trên fully-qualified package name thay vì local module name. Ví dụ, dependency tới package `com.acme.shop.order` có thể được ghi bằng:
+In this mode, a module's default identifier is based on its fully-qualified package name rather than its local module name. For example, a dependency on package `com.acme.shop.order` can be written as:
 
 ```java
 @ApplicationModule(
@@ -397,66 +397,66 @@ Với chế độ này, identifier mặc định của module dựa trên fully-
 package com.acme.shop.billing;
 ```
 
-Chỉ bật chế độ này khi có nhu cầu phân biệt module từ nhiều root package hoặc tránh trùng tên. Khi bật, hãy kiểm tra identifier thực tế qua `ApplicationModule.getIdentifier()` rồi cập nhật đồng bộ tất cả allowlist, shared module declaration và tài liệu liên quan.
+Only enable this mode when you need to distinguish modules across multiple root packages or avoid name collisions. Once enabled, inspect actual identifiers via `ApplicationModule.getIdentifier()` and update all allowlists, shared module declarations, and related documentation consistently.
 
-Nếu đã đặt `id` tường minh cho module, hãy kiểm tra identifier thực tế trong module model thay vì đoán từ package name. Identifier mà model trả về mới là giá trị cần dùng trong allowlist.
+If you have set an explicit `id` for a module, verify the actual identifier in the module model rather than guessing from the package name. The identifier returned by the model is the value to use in the allowlist.
 
-## 15. Những trường hợp đặc biệt cần hiểu
+## 15. Edge Cases to Understand
 
-### Không khai báo `allowedDependencies`
+### Omitting `allowedDependencies`
 
-Nếu module không khai báo allowlist, Spring Modulith không áp dụng giới hạn dependency tường minh cho module đó. Module vẫn phải tuân thủ các quy tắc khác như không truy cập package nội bộ của closed module và không tạo dependency cycle.
+If a module does not declare an allowlist, Spring Modulith imposes no explicit dependency restriction on that module. The module must still obey other rules such as not accessing internal packages of closed modules and not creating dependency cycles.
 
-### Khai báo mảng rỗng
+### Declaring an Empty Array
 
 ```java
 @ApplicationModule(allowedDependencies = {})
 package com.acme.shop.billing;
 ```
 
-Mảng rỗng có nghĩa allowlist tường minh của module không cho phép dependency tới module khác. Các shared module được khai báo ở cấp ứng dụng vẫn được Spring Modulith tính là dependency được phép. Điều này khác với việc bỏ thuộc tính và để giá trị mặc định, vốn không giới hạn dependency bằng allowlist tường minh.
+An empty array means the module's explicit allowlist permits no dependencies on other modules. Shared modules declared at the application level are still counted by Spring Modulith as permitted dependencies. This differs from omitting the attribute and leaving the default, which imposes no explicit allowlist restriction.
 
-### Shared module
+### Shared Modules
 
-Module được khai báo qua `@Modulithic(sharedModules = …)` hoặc `@Modulith(sharedModules = …)` cũng được tính là dependency được phép. Khi đọc `getAllowedDependencies(modules)`, có thể thấy cả những module được cho phép thông qua shared module declaration.
+Modules declared via `@Modulithic(sharedModules = …)` or `@Modulith(sharedModules = …)` are also counted as permitted dependencies. When inspecting `getAllowedDependencies(modules)`, you will see modules permitted through shared module declarations as well.
 
-### Dependency được phép không làm package internal trở thành API
+### Permitted Dependencies Do Not Make Internal Packages Public API
 
-Allowlist chọn module hoặc Named Interface được phép sử dụng. Nó không mở package nội bộ. Nếu `billing` được phép phụ thuộc `orders::api`, reference tới `orders.internal.OrderRepository` vẫn không hợp lệ.
+An allowlist selects which modules or Named Interfaces are permitted for use. It does not open internal packages. Even if `billing` is permitted to depend on `orders::api`, referencing `orders.internal.OrderRepository` remains invalid.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-Thực hiện các thay đổi sau và ghi lại kết quả mong đợi trước khi chạy verification:
+Make the following changes and note the expected result before running verification:
 
-1. Đổi `id = "orders"` thành `id = "order-management"`. Bạn cần thay những chuỗi nào trong `allowedDependencies` và test identifier?
-2. Đổi `allowedDependencies = { "orders::api", "inventory" }` thành chỉ `"orders::api"`. Reference nào trong `BillingService` sẽ trở thành dependency không được phép?
-3. Thay `orders::api` bằng `orders::*`. Module `billing` có được phép truy cập API package gốc của `orders` không?
-4. Thay `orders::*` bằng `orders::**`. Phạm vi API được phép thay đổi thế nào?
-5. Xóa thuộc tính `allowedDependencies`. Verification còn kiểm tra những quy tắc kiến trúc nào?
-6. Khai báo `allowedDependencies = {}`. Những dependency nào của `billing` sẽ bị từ chối?
+1. Change `id = "orders"` to `id = "order-management"`. Which strings must you update in `allowedDependencies` and the identifier test?
+2. Change `allowedDependencies = { "orders::api", "inventory" }` to only `"orders::api"`. Which reference in `BillingService` becomes a disallowed dependency?
+3. Replace `orders::api` with `orders::*`. Is `billing` allowed to access the root package API of `orders`?
+4. Replace `orders::*` with `orders::**`. How does the permitted API scope change?
+5. Remove the `allowedDependencies` attribute. Which architectural rules does verification still check?
+6. Declare `allowedDependencies = {}`. Which dependencies of `billing` will be rejected?
 
-Đáp án cần dựa trên module identifier và Named Interface thực tế trong module model, không dựa vào tên hiển thị hoặc suy đoán từ package.
+Base your answers on the actual module identifiers and Named Interfaces in the module model, not on display names or guesses from package names.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion Criteria
 
-Bạn hoàn thành bài thực hành khi đáp ứng tất cả điều kiện:
+You have completed this exercise when all conditions are met:
 
-- [ ] Module `order` có logical identifier `orders`.
-- [ ] Package `order.api` được công bố bằng Named Interface tên `api`.
-- [ ] Module `billing` khai báo allowlist gồm `orders::api` và `inventory`.
-- [ ] `ApplicationModuleIdentifier.of("orders")` bằng identifier lấy từ `orders.getIdentifier()`.
-- [ ] Có thể đọc target module và Named Interface từ `billing.getAllowedDependencies(modules)`.
-- [ ] `ApplicationModules.verify()` thành công với dependency hợp lệ.
-- [ ] Thêm reference tới `customer` khi chưa cho phép làm verification thất bại.
-- [ ] Sau khi sửa thử nghiệm, module model lại tuân thủ allowlist đã chọn.
+- [ ] The `order` module has logical identifier `orders`.
+- [ ] Package `order.api` is exposed via a Named Interface named `api`.
+- [ ] The `billing` module declares an allowlist containing `orders::api` and `inventory`.
+- [ ] `ApplicationModuleIdentifier.of("orders")` equals the identifier obtained from `orders.getIdentifier()`.
+- [ ] You can read target modules and Named Interfaces from `billing.getAllowedDependencies(modules)`.
+- [ ] `ApplicationModules.verify()` passes with valid dependencies.
+- [ ] Adding an unpermitted reference to `customer` causes verification to fail.
+- [ ] After reverting the experiment, the module model once again complies with the chosen allowlist.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-`allowedDependencies` là danh sách `String[]` khai báo ở module tiêu thụ. Mỗi chuỗi dùng logical module identifier; nếu cần giới hạn tới Named Interface, dùng định dạng `moduleIdentifier::interfaceName`. `@ApplicationModule(id = "…")` cho phép đặt identifier tường minh, còn `displayName` chỉ phục vụ hiển thị. Identifier không được chứa `::` vì đây là dấu phân cách dành cho Named Interface.
+`allowedDependencies` is a `String[]` list declared on the consuming module. Each entry uses a logical module identifier; to restrict to a Named Interface, use the `moduleIdentifier::interfaceName` format. `@ApplicationModule(id = "…")` sets an explicit identifier, while `displayName` is purely for display. Identifiers must not contain `::` since it is the delimiter reserved for Named Interfaces.
 
-Trong Java API, `ApplicationModuleIdentifier.of("orders")` tạo value object để so sánh với `ApplicationModule.getIdentifier()`. Đối tượng này không thay thế chuỗi trong annotation. Hãy xác nhận identifier từ module model, khai báo allowlist ở phía consumer, kiểm tra Named Interface đã được công bố và chạy `ApplicationModules.verify()` để bảo vệ dependency graph.
+In the Java API, `ApplicationModuleIdentifier.of("orders")` creates a value object to compare with `ApplicationModule.getIdentifier()`. This object does not replace strings in annotations. Verify identifiers from the module model, declare allowlists on the consumer side, ensure Named Interfaces are exposed, and run `ApplicationModules.verify()` to protect the dependency graph.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2 — Fundamentals: Explicit Application Module Dependencies and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — `ApplicationModule` annotation](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)

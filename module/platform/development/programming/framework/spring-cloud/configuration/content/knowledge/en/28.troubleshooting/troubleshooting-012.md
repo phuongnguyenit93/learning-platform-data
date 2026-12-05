@@ -1,24 +1,24 @@
-# Thu thập nguồn gốc thuộc tính và khoanh vùng từng chặng
+# Collecting Property Origins and Isolating Each Stage
 
-## 1. Vì sao phải truy vết một property qua nhiều chặng?
+## 1. Why Trace a Property Across Multiple Stages?
 
-Trong hệ thống Spring Cloud Config, một giá trị cấu hình không đi thẳng từ Git vào bean. Nó đi qua nhiều bước: Git backend, Config Server `EnvironmentRepository`, HTTP response, Config Client `Environment`, các `PropertySource`, Binder và cuối cùng là bean hoặc thành phần runtime sử dụng giá trị.
+In a Spring Cloud Config system, a configuration value does not travel straight from Git into a bean. It passes through multiple stages: the Git backend, Config Server `EnvironmentRepository`, the HTTP response, Config Client `Environment`, `PropertySource`s, the Binder, and finally the bean or runtime component consuming the value.
 
-Khi một ứng dụng dùng timeout `8s` trong khi nhóm vận hành mong đợi `3s`, chỉ nhìn file Git hoặc chỉ nhìn bean đều chưa đủ. Có thể:
+When an application uses an `8s` timeout while the operations team expects `3s`, looking only at the Git file or only at the bean is insufficient. It is possible that:
 
-- Config Server đang đọc branch/label khác.
-- File theo application/profile ghi đè file chung.
-- Config Client gọi sai application name hoặc profile.
-- Environment variable, JVM system property hoặc command-line argument ghi đè remote property.
-- Placeholder `${...}` tham chiếu đến một property khác.
-- Binder chuyển kiểu, áp dụng default hoặc bind vào prefix khác.
-- Bean đã được tạo trước lần refresh và vẫn giữ giá trị cũ.
+- Config Server is reading a different branch/label.
+- An application/profile-specific file overrides a shared file.
+- Config Client requests the wrong application name or profile.
+- An environment variable, JVM system property, or command-line argument overrides the remote property.
+- A `${...}` placeholder references another property.
+- The Binder converts types, applies defaults, or binds to a different prefix.
+- The bean was created before a refresh and still retains the old value.
 
-Mục tiêu của bài là lần theo **nguồn gốc của một khóa cụ thể**, xác định nó đổi giá trị ở chặng nào và thu thập bằng chứng đủ để sửa đúng nguyên nhân.
+The goal of this lesson is to trace the **origin of a specific key**, pinpoint which stage alters its value, and gather enough evidence to fix the exact cause.
 
-## 2. Bản đồ đường đi của cấu hình
+## 2. Configuration Path Map
 
-Một request cấu hình qua Spring Cloud Config có thể được mô tả như sau:
+A configuration request through Spring Cloud Config can be illustrated as follows:
 
 ```mermaid
 flowchart LR
@@ -29,63 +29,63 @@ flowchart LR
     C --> E[Spring Environment]
     E --> B[Binder / @Value]
     B --> P[@ConfigurationProperties bean]
-    P --> U[Code sử dụng giá trị]
+    P --> U[Code using the value]
     L[Local files / env / JVM / CLI] --> E
     X[Defaults / placeholders / custom sources] --> E
 ```
 
-Mỗi chặng trả lời một câu hỏi khác nhau:
+Each stage answers a different question:
 
-| Chặng | Câu hỏi cần trả lời | Bằng chứng nên thu thập |
+| Stage | Question to Answer | Evidence to Collect |
 |---|---|---|
-| Git | File nào chứa khóa, commit nào đang được dùng? | Repository, path, branch/tag, commit SHA, nội dung khóa không nhạy cảm. |
-| Config Server | Server chọn repository và property source nào? | Application/profile/label request, `version`, tên property source, giá trị trong từng source. |
-| HTTP | Server trả response nào cho client? | Status, metadata, `propertySources`, response revision. |
-| Config Client | Client đã import response nào và đang active profile nào? | Config import, `spring.application.name`, profiles, label, Environment. |
-| Environment | Source nào thắng khi nhiều source có cùng key? | `/actuator/env/{property}` và thứ tự `propertySources`. |
-| Binder | Giá trị nào đã bind vào object? | `/actuator/configprops`, prefix, inputs/origin, kiểu dữ liệu. |
-| Runtime | Bean đang dùng giá trị nào ngay lúc này? | Giá trị quan sát được trong bean, lifecycle, lần refresh gần nhất. |
+| Git | Which file contains the key, and which commit is active? | Repository, path, branch/tag, commit SHA, non-sensitive key contents. |
+| Config Server | Which repository and property sources did the server select? | Application/profile/label request, `version`, property source names, values per source. |
+| HTTP | Which response did the server return to the client? | Status, metadata, `propertySources`, response revision. |
+| Config Client | Which response did the client import and which profiles are active? | Config import, `spring.application.name`, profiles, label, Environment. |
+| Environment | Which source wins when multiple sources define the same key? | `/actuator/env/{property}` and `propertySources` order. |
+| Binder | Which value was bound to the object? | `/actuator/configprops`, prefix, inputs/origin, data type. |
+| Runtime | Which value is the bean using right now? | Observed bean value, lifecycle, most recent refresh timestamp. |
 
-Không nên nhảy thẳng từ “Git có giá trị đúng” đến “ứng dụng phải dùng giá trị đó”. Một giá trị có thể bị thay đổi ở bất kỳ chặng nào phía sau.
+Never jump straight from “Git has the right value” to “the application must be using that value.” A value can be altered at any downstream stage.
 
-## 3. Phân biệt ba khái niệm: property source, origin và giá trị hiệu lực
+## 3. Distinguish Three Concepts: Property Source, Origin, and Effective Value
 
-Ba khái niệm này thường bị nhầm lẫn:
+These three concepts are often confused:
 
-1. **Property source** là nguồn cung cấp một hoặc nhiều thuộc tính, ví dụ `systemEnvironment`, `systemProperties`, file `application-prod.yml` hoặc remote Config Server property source.
-2. **Origin** là thông tin mô tả vị trí xuất phát của một giá trị, nếu nguồn có cung cấp, ví dụ tên file và số dòng hoặc biến môi trường.
-3. **Giá trị hiệu lực** là kết quả Spring `Environment` trả về sau khi áp dụng thứ tự ưu tiên, placeholder và quy tắc phân giải.
+1. **Property source** is a source providing one or more properties, such as `systemEnvironment`, `systemProperties`, `application-prod.yml`, or a remote Config Server property source.
+2. **Origin** is metadata describing where a value came from if the source provides it, such as a file name and line number or an environment variable name.
+3. **Effective value** is the result Spring `Environment` returns after applying precedence order, placeholders, and resolution rules.
 
-Ví dụ, cùng một khóa có thể xuất hiện ở ba nơi:
+For example, the same key may appear in three places:
 
-| Property source | Khóa | Giá trị |
+| Property source | Key | Value |
 |---|---|---:|
 | Config Server remote `catalog-service-prod.yml` | `catalog.http.read-timeout` | `8s` |
 | `systemEnvironment` | `CATALOG_HTTP_READTIMEOUT` | `3s` |
 | `commandLineArgs` | `--catalog.http.read-timeout=2s` | `2s` |
 
-Trong ví dụ này, property source có độ ưu tiên cao nhất trong Environment quyết định giá trị mà `Environment.getProperty("catalog.http.read-timeout")` trả về. Chỉ biết file Git chứa `8s` không có nghĩa bean sẽ nhận `8s`.
+In this example, the highest-precedence property source in the Environment determines what `Environment.getProperty("catalog.http.read-timeout")` returns. Knowing the Git file holds `8s` does not mean the bean receives `8s`.
 
-Origin cũng không phải lúc nào cũng chỉ ra commit hoặc dòng Git. Với file local, origin có thể là đường dẫn file và số dòng. Với environment variable, origin có thể là tên biến. Với custom `PropertySource` hoặc một số nguồn remote, origin có thể không có hoặc chỉ có tên nguồn tổng quát.
+Nor does origin always point to a Git commit or line. For local files, origin may be a file path and line number. For environment variables, origin may be the variable name. For custom `PropertySource`s or certain remote sources, origin may be absent or show only a generic source name.
 
-## 4. Bắt đầu bằng một khóa cụ thể và tên chuẩn của nó
+## 4. Start With One Specific Key and Its Canonical Name
 
-Khi điều tra, chọn một property cụ thể thay vì dump toàn bộ cấu hình. Ví dụ:
+During investigation, pick one concrete property instead of dumping the entire configuration. Example:
 
 ```text
 catalog.http.read-timeout
 ```
 
-Ghi lại:
+Record:
 
-- Tên canonical mà code đang đọc.
-- Giá trị mong đợi và đơn vị.
-- Giá trị thực tế quan sát được.
-- Bean/prefix đang sử dụng property.
-- Ứng dụng, profile, label và môi trường triển khai.
-- Instance/pod và thời điểm quan sát.
+- Canonical name read by the code.
+- Expected value and unit.
+- Actual observed value.
+- Bean/prefix consuming the property.
+- Application, profile, label, and deployment environment.
+- Instance/pod and observation timestamp.
 
-Spring hỗ trợ relaxed binding cho nhiều cách viết tên thuộc tính. Ví dụ các dạng sau có thể ánh xạ đến cùng một property trong những ngữ cảnh phù hợp:
+Spring supports relaxed binding across multiple property naming notations. For instance, the following forms can map to the same property in matching contexts:
 
 ```text
 catalog.http.read-timeout
@@ -93,25 +93,25 @@ catalog.http.readTimeout
 CATALOG_HTTP_READTIMEOUT
 ```
 
-Đối với environment variables, quy tắc phổ biến của Spring Boot là thay dấu chấm bằng dấu gạch dưới, bỏ dấu gạch ngang và chuyển thành chữ hoa. Do đó `catalog.http.read-timeout` thường được cung cấp qua `CATALOG_HTTP_READTIMEOUT`.
+For environment variables, Spring Boot's standard rule replaces dots with underscores, strips hyphens, and converts to uppercase. Thus `catalog.http.read-timeout` is typically supplied via `CATALOG_HTTP_READTIMEOUT`.
 
-Khi truy vết, luôn dùng tên canonical trong câu hỏi `/actuator/env/{property.name}` và đối chiếu cả tên biến môi trường thực tế. Tránh tự chuyển đổi bằng cách đoán nếu tên có map key, list index hoặc ký tự đặc biệt.
+When tracing, always use the canonical name when querying `/actuator/env/{property.name}` and check actual environment variable names as well. Avoid guessing conversions manually when names involve map keys, list indices, or special characters.
 
-## 5. Xác minh Config Server nhận đúng application, profile và label
+## 5. Verify Config Server Receives the Right Application, Profile, and Label
 
-Config Server Environment endpoint có dạng:
+The Config Server Environment endpoint has the form:
 
 ```text
 GET /{application}/{profile}/{label}
 ```
 
-Ba tham số có ý nghĩa riêng:
+The three parameters have distinct meanings:
 
-- `application`: thường ánh xạ từ `spring.application.name` của client.
-- `profile`: profile active mà client yêu cầu.
-- `label`: branch, tag hoặc commit mà Config Server dùng để đọc cấu hình Git.
+- `application`: usually mapped from the client's `spring.application.name`.
+- `profile`: active profiles requested by the client.
+- `label`: branch, tag, or commit used by Config Server to read Git configuration.
 
-Ví dụ:
+Example:
 
 ```bash
 curl --fail-with-body \
@@ -119,7 +119,7 @@ curl --fail-with-body \
   "${CONFIG_SERVER_URL}/catalog-service/prod/release-2026-11"
 ```
 
-Kiểm tra metadata trong response:
+Inspect metadata in the response:
 
 ```json
 {
@@ -131,15 +131,15 @@ Kiểm tra metadata trong response:
 }
 ```
 
-Đây là response rút gọn để minh họa. Tên field và dữ liệu cụ thể cần được xác nhận theo phiên bản đang chạy.
+This is an abbreviated example for illustration. Exact field names and payloads must be verified against the running version.
 
-Nếu `name`, `profiles` hoặc `label` không đúng, dừng việc điều tra precedence ở client cho đến khi request đúng. Không thể giải thích một giá trị remote sai bằng cách kiểm tra Environment của một application/profile/label khác.
+If `name`, `profiles`, or `label` are wrong, pause client-side precedence investigation until the request itself is right. You cannot explain a wrong remote value by inspecting the Environment of a different application/profile/label.
 
-## 6. Kiểm tra file nào đã đóng góp property source trên Config Server
+## 6. Check Which Files Contributed Property Sources on Config Server
 
-Với Git backend, Config Server thường nạp các file chung `application*` cùng file theo tên application. File theo application có thể ghi đè file chung; file profile-specific có ưu tiên cao hơn file mặc định. Khi có nhiều profile active, profile cuối cùng trong danh sách có ưu tiên cao hơn profile đứng trước.
+With a Git backend, Config Server usually loads shared `application*` files along with application-named files. Application-specific files can override shared files; profile-specific files take higher precedence than default files. When multiple profiles are active, the last profile in the list has higher precedence than earlier profiles.
 
-Ví dụ repository:
+Repository example:
 
 ```text
 config-repo/
@@ -149,22 +149,22 @@ config-repo/
 └── catalog-service-prod.yml
 ```
 
-Với request `catalog-service/prod/release-2026-11`, một property có thể xuất hiện ở nhiều file:
+For request `catalog-service/prod/release-2026-11`, a property may appear in several files:
 
-| File | Giá trị `catalog.http.read-timeout` |
+| File | Value of `catalog.http.read-timeout` |
 |---|---:|
 | `application.yml` | `12s` |
 | `application-prod.yml` | `10s` |
 | `catalog-service.yml` | `8s` |
 | `catalog-service-prod.yml` | `6s` |
 
-Trong ví dụ file-based repository một search location, source profile-specific của application thường có ưu tiên cao hơn source profile-specific chung, sau đó đến file mặc định theo application và file mặc định chung. Response Environment của server liệt kê property sources theo thứ tự ưu tiên; source đứng trước có độ ưu tiên cao hơn.
+In this single-search-location file-based repository example, the application's profile-specific source usually outranks the shared profile-specific source, followed by the application default file and the shared default file. The server's Environment response lists property sources in order of precedence; earlier sources have higher precedence.
 
-Không tự suy ra thứ tự khi dùng `search-paths`, composite repository, nhiều repository hoặc custom `EnvironmentRepository`. Hãy đọc chính response của server và kiểm tra tên source cùng giá trị trong từng source.
+Do not assume ordering by guesswork when using `search-paths`, composite repositories, multiple repositories, or a custom `EnvironmentRepository`. Read the server's actual response and inspect source names and values in each source.
 
-## 7. Kiểm tra thứ tự propertySources trong response Config Server
+## 7. Inspect the Order of `propertySources` in the Config Server Response
 
-Ví dụ một phần response:
+Partial response example:
 
 ```json
 {
@@ -197,48 +197,48 @@ Ví dụ một phần response:
 }
 ```
 
-Trong response này, giá trị remote hiệu lực là `6s` vì property source đầu tiên chứa khóa đó có độ ưu tiên cao nhất. Những giá trị ở source thấp hơn vẫn được giữ trong response để phục vụ việc kế thừa và chẩn đoán.
+In this response, the effective remote value is `6s` because the first property source containing the key has the highest precedence. Values in lower-precedence sources remain in the response for inheritance and diagnostics.
 
-Nếu Config Server response đã chứa giá trị không đúng, lỗi nằm ở phía server/repository selection hoặc nội dung cấu hình. Chưa cần kiểm tra environment variable của client ở bước này.
+If the Config Server response already has the wrong value, the bug lies on the server/repository-selection side or in configuration content. There is no need to inspect client environment variables at this step yet.
 
-## 8. Hiểu precedence tại hai tầng khác nhau
+## 8. Understand Precedence at Two Distinct Layers
 
-Có hai lần áp dụng precedence:
+Precedence is applied twice:
 
-### Tầng Config Server
+### Config Server Layer
 
-Server kết hợp các file từ `EnvironmentRepository`, profile, application, label, search path và có thể cả composite repository. Kết quả là Environment response với nhiều property source.
+The server combines files from `EnvironmentRepository`, profiles, application, label, search paths, and possibly composite repositories. The result is an Environment response containing multiple property sources.
 
-### Tầng Config Client
+### Config Client Layer
 
-Client đưa remote property sources vào Spring Boot `Environment` cùng các nguồn khác như local config data, OS environment variables, JVM system properties, JSON properties và command-line arguments.
+The client inserts remote property sources into the Spring Boot `Environment` alongside other sources such as local config data, OS environment variables, JVM system properties, JSON properties, and command-line arguments.
 
-Hai tầng không phải một danh sách duy nhất. Một khóa có thể thắng ở tầng Config Server nhưng vẫn bị ghi đè ở tầng client.
+The two layers are not a single flat list. A key can win at the Config Server layer yet still be overridden at the client layer.
 
-Spring Boot có thứ tự nguồn cấu hình xác định. Trong đó command-line arguments, JSON properties, system properties và OS environment variables có thể ghi đè các giá trị file config data theo thứ tự của phiên bản. Vị trí remote config data trong quá trình Config Data import còn phụ thuộc import location và cách ứng dụng nạp cấu hình.
+Spring Boot has a well-defined configuration source order. Command-line arguments, JSON properties, system properties, and OS environment variables can override config data file values according to the version's precedence rules. Where remote config data lands during Config Data import also depends on import location and how the application loads configuration.
 
-Vì thứ tự thực tế chịu ảnh hưởng của phiên bản Spring Boot, Spring Cloud Config, Config Data import và cấu hình bootstrap legacy, hãy dùng `/actuator/env` của chính client để xác nhận thứ tự cuối cùng thay vì chỉ dựa vào một bảng tổng quát.
+Because actual ordering is affected by Spring Boot version, Spring Cloud Config version, Config Data import, and legacy bootstrap setup, use the client's own `/actuator/env` to confirm final ordering rather than relying solely on a generic table.
 
-## 9. Các nguồn local thường ghi đè remote configuration
+## 9. Local Sources That Commonly Override Remote Configuration
 
-Khi remote response đúng nhưng client nhận giá trị khác, kiểm tra lần lượt:
+When the remote response is right yet the client gets a different value, check in order:
 
-| Nguồn | Ví dụ | Cách kiểm tra |
+| Source | Example | How to Check |
 |---|---|---|
-| Environment variable | `CATALOG_HTTP_READTIMEOUT=3s` | Kiểm tra container/pod environment và `/actuator/env`. |
-| JVM system property | `-Dcatalog.http.read-timeout=2s` | Kiểm tra JVM args và `systemProperties` source. |
-| Command-line argument | `--catalog.http.read-timeout=1s` | Kiểm tra entrypoint, deployment args và `commandLineArgs`. |
-| `SPRING_APPLICATION_JSON` | JSON chứa `catalog.http.read-timeout` | Kiểm tra env/launcher/secret injection. |
-| File local ngoài JAR | `./config/application-prod.yml` | Kiểm tra working directory và Config Data locations. |
-| File trong JAR | `application.yml` | Kiểm tra artifact đang chạy và nội dung build. |
-| Test properties | `@SpringBootTest(properties=...)` | Kiểm tra test context, không nhầm với production. |
-| Custom PropertySource | `@PropertySource`, custom initializer hoặc framework integration | Kiểm tra source name và code khởi tạo Environment. |
+| Environment variable | `CATALOG_HTTP_READTIMEOUT=3s` | Check container/pod environment and `/actuator/env`. |
+| JVM system property | `-Dcatalog.http.read-timeout=2s` | Check JVM args and `systemProperties` source. |
+| Command-line argument | `--catalog.http.read-timeout=1s` | Check entrypoint, deployment args, and `commandLineArgs`. |
+| `SPRING_APPLICATION_JSON` | JSON containing `catalog.http.read-timeout` | Check env/launcher/secret injection. |
+| Local file outside JAR | `./config/application-prod.yml` | Check working directory and Config Data locations. |
+| File inside JAR | `application.yml` | Check running artifact and build contents. |
+| Test properties | `@SpringBootTest(properties=...)` | Check test context; do not confuse with production. |
+| Custom `PropertySource` | `@PropertySource`, custom initializer, or framework integration | Check source name and Environment setup code. |
 
-Trong Kubernetes, một biến môi trường có thể đến từ `env`, `envFrom`, ConfigMap, Secret hoặc Downward API. Kiểm tra manifest/Pod spec và giá trị đã được inject vào đúng Pod; ConfigMap được sửa không nhất thiết làm environment variable của Pod đang chạy tự thay đổi.
+On Kubernetes, an environment variable can come from `env`, `envFrom`, ConfigMaps, Secrets, or the Downward API. Check the manifest/Pod spec and the values injected into the actual Pod; editing a ConfigMap does not automatically update environment variables of an already-running Pod.
 
-## 10. Kiểm tra `spring.config.import` và profile activation
+## 10. Check `spring.config.import` and Profile Activation
 
-Với Config Data, client thường khai báo:
+With Config Data, clients typically declare:
 
 ```yaml
 spring:
@@ -246,25 +246,25 @@ spring:
     import: "configserver:https://config.internal"
 ```
 
-Nếu import không có prefix `optional:`, client fail khi không thể kết nối Config Server. Nếu dùng `optional:configserver:`, ứng dụng có thể tiếp tục với các nguồn khác khi remote config không sẵn sàng.
+If the import lacks the `optional:` prefix, the client fails when it cannot reach Config Server. If `optional:configserver:` is used, the application can continue with other sources when remote config is unavailable.
 
-Config Data xử lý profile theo nhiều pha. Spring Boot có thể gọi Config Server lần đầu với profile `default`, sau đó gọi lại khi profile active được xác định. Vì vậy nhiều request trong lúc startup không nhất thiết là lỗi hoặc request trùng.
+Config Data processes profiles in multiple phases. Spring Boot may call Config Server initially with the `default` profile, and then call again once active profiles are resolved. Therefore, multiple requests during startup are not necessarily an error or duplicate bug.
 
-Khi điều tra:
+During investigation:
 
-1. Xác định import nằm trong file nào và có bị khai báo nhiều lần không.
-2. Kiểm tra URL trong import và `spring.cloud.config.uri`; URL trong import có thể có precedence riêng.
-3. Kiểm tra `spring.application.name`, `spring.cloud.config.name`, `spring.cloud.config.profile` và `spring.cloud.config.label`.
-4. Kiểm tra `spring.profiles.active`, `spring.profiles.default` và profile được kích hoạt từ remote config.
-5. Đối chiếu request log ở Config Server với profile/label thực tế.
+1. Identify which file contains the import and whether it is declared multiple times.
+2. Check the URL in the import and `spring.cloud.config.uri`; the URL in the import can have its own precedence.
+3. Check `spring.application.name`, `spring.cloud.config.name`, `spring.cloud.config.profile`, and `spring.cloud.config.label`.
+4. Check `spring.profiles.active`, `spring.profiles.default`, and profiles activated from remote config.
+5. Compare request logs on Config Server with actual profiles/labels.
 
-Với bootstrap legacy, kiểm tra `bootstrap.yml`, `spring.cloud.bootstrap.enabled` và các thuộc tính `spring.cloud.config.*` tương ứng. Không áp dụng giả định Config Data vào ứng dụng vẫn dùng bootstrap context cũ.
+With legacy bootstrap, check `bootstrap.yml`, `spring.cloud.bootstrap.enabled`, and corresponding `spring.cloud.config.*` properties. Do not apply Config Data assumptions to applications still using the legacy bootstrap context.
 
-## 11. Dùng `/actuator/env` để tìm source thắng
+## 11. Use `/actuator/env` to Find the Winning Source
 
-Spring Boot Actuator `env` endpoint hiển thị Spring `Environment`, danh sách active/default profiles và property sources theo thứ tự ưu tiên. Đây thường là điểm bắt đầu tốt nhất khi một property có giá trị không mong đợi.
+Spring Boot Actuator's `env` endpoint displays the Spring `Environment`, active/default profile lists, and property sources in precedence order. This is usually the best starting point when a property has an unexpected value.
 
-Ví dụ chỉ kiểm tra một property:
+Example inspecting a single property:
 
 ```bash
 curl --fail-with-body \
@@ -272,7 +272,7 @@ curl --fail-with-body \
   "${APP_MANAGEMENT_URL}/actuator/env/catalog.http.read-timeout"
 ```
 
-Response của một property có thể gồm:
+A single-property response might look like:
 
 ```json
 {
@@ -301,21 +301,21 @@ Response của một property có thể gồm:
 }
 ```
 
-Response là ví dụ rút gọn; origin và tên source phụ thuộc loại `PropertySource`, phiên bản và khả năng cung cấp origin của nguồn đó.
+This response is an abbreviated example; origin and source names depend on the `PropertySource` type, version, and whether that source supplies origin metadata.
 
-Đọc kết quả theo thứ tự:
+Read the output in order:
 
-1. `activeProfiles` xác nhận profile ứng dụng đang dùng.
-2. `property.source` chỉ ra nguồn được chọn cho property.
-3. `property.value` cho biết giá trị hiện hành sau khi Environment resolve.
-4. `propertySources` cho biết các nguồn đã được xem xét theo thứ tự ưu tiên.
-5. `origin` có thể chỉ ra file/dòng, biến môi trường hoặc vị trí nguồn nếu nguồn hỗ trợ.
+1. `activeProfiles` confirms which profiles the application is running with.
+2. `property.source` identifies the source selected for the property.
+3. `property.value` shows the effective value after Environment resolution.
+4. `propertySources` shows all sources inspected in precedence order.
+5. `origin` can point to the file/line, environment variable, or source location if supported.
 
-Nếu source đầu tiên chứa property là `systemEnvironment`, hãy kiểm tra biến môi trường trước khi sửa Git. Nếu source đầu tiên là remote Config Server, quay lại server API và kiểm tra profile/label/file source.
+If the first source containing the property is `systemEnvironment`, check environment variables before editing Git. If the first source is remote Config Server, go back to the server API and check profile/label/file sources.
 
-## 12. Dùng `/actuator/env` toàn bộ khi cần xem cấu trúc nguồn
+## 12. Use Full `/actuator/env` When You Need the Source Structure
 
-Có thể gọi:
+You can call:
 
 ```bash
 curl --fail-with-body \
@@ -323,9 +323,9 @@ curl --fail-with-body \
   "${APP_MANAGEMENT_URL}/actuator/env"
 ```
 
-Endpoint này hữu ích để xác định có những property source nào, nhưng response có thể rất lớn và chứa tên biến, đường dẫn file, thông tin nội bộ hoặc property nhạy cảm. Trong điều tra thông thường, nên bắt đầu với `/actuator/env/{property.name}` để thu hẹp phạm vi.
+This endpoint is useful for seeing which property sources exist, but the response can be huge and contain variable names, file paths, internal details, or sensitive properties. In routine investigations, start with `/actuator/env/{property.name}` to narrow the scope.
 
-Nếu cần trích riêng tên source và origin bằng `jq`, có thể lọc response của một property:
+If you need to extract only source names and origins with `jq`, filter the single-property response:
 
 ```bash
 curl --silent --show-error \
@@ -334,13 +334,13 @@ curl --silent --show-error \
   | jq '{activeProfiles, property, propertySources}'
 ```
 
-Không lưu response thô vào ticket hoặc artifact công khai. Chỉ chia sẻ tên property không nhạy cảm, source name, origin và giá trị đã được phê duyệt.
+Do not save raw responses into tickets or public artifacts. Share only non-sensitive property names, source names, origins, and approved values.
 
-## 13. Dùng `/actuator/configprops` để xác nhận Binder đã nhận gì
+## 13. Use `/actuator/configprops` to Confirm What the Binder Received
 
-`env` trả lời câu hỏi “Environment đang có giá trị nào và nguồn nào cung cấp nó?”. `configprops` trả lời câu hỏi “Bean `@ConfigurationProperties` đã được bind thành giá trị nào?”.
+`env` answers “what value is in the Environment and which source supplies it?”. `configprops` answers “what value was bound to the `@ConfigurationProperties` bean?”.
 
-Ví dụ:
+Example:
 
 ```bash
 curl --fail-with-body \
@@ -348,9 +348,9 @@ curl --fail-with-body \
   "${APP_MANAGEMENT_URL}/actuator/configprops/catalog"
 ```
 
-Tùy phiên bản, endpoint có thể hỗ trợ lấy toàn bộ bean ở `/actuator/configprops` hoặc lọc theo prefix. Response gồm các context, bean, prefix, `properties` đã bind và `inputs` mô tả origin/value đầu vào cho từng thuộc tính nếu có.
+Depending on the version, the endpoint may support fetching all beans at `/actuator/configprops` or filtering by prefix. The response includes contexts, beans, prefixes, bound `properties`, and `inputs` describing the input origin/value for each field when available.
 
-Ví dụ cấu trúc:
+Structure example:
 
 ```json
 {
@@ -379,17 +379,17 @@ Ví dụ cấu trúc:
 }
 ```
 
-Response minh họa đã rút gọn. Hình dạng JSON cụ thể có thể khác giữa các phiên bản Spring Boot.
+The illustrative response is abbreviated. Exact JSON structure may vary across Spring Boot versions.
 
-Đối chiếu `env` và `configprops`:
+Compare `env` and `configprops`:
 
-- Nếu `env` đã sai, điều tra nguồn và precedence.
-- Nếu `env` đúng nhưng `configprops` sai/thiếu, kiểm tra prefix, Binder, kiểu dữ liệu, cấu trúc nested object và validation.
-- Nếu cả hai đúng nhưng code vẫn dùng giá trị cũ, kiểm tra bean lifecycle, nơi lưu cache hoặc refresh.
+- If `env` is already wrong, investigate sources and precedence.
+- If `env` is right yet `configprops` is wrong/missing, check prefix, Binder, data types, nested object structure, and validation.
+- If both are right yet code still uses the old value, check bean lifecycle, caches, or refreshes.
 
-## 14. Kiểm tra prefix và cấu trúc `@ConfigurationProperties`
+## 14. Check Prefix and `@ConfigurationProperties` Structure
 
-Ví dụ bean:
+Bean example:
 
 ```java
 @Validated
@@ -403,7 +403,7 @@ public record CatalogProperties(
 }
 ```
 
-Các key tương ứng có thể là:
+Matching keys might be:
 
 ```yaml
 catalog:
@@ -412,22 +412,22 @@ catalog:
     read-timeout: 3s
 ```
 
-Nếu code bind prefix `catalog` nhưng file lại đặt `catalog-service.http.read-timeout`, Binder không tự suy ra hai prefix đó là tương đương. Kiểm tra chính xác:
+If code binds prefix `catalog` while the file uses `catalog-service.http.read-timeout`, the Binder does not automatically infer that those two prefixes are equivalent. Verify precisely:
 
 - `@ConfigurationProperties(prefix = ...)`.
-- Bean có được đăng ký qua scan hoặc `@EnableConfigurationProperties` không.
-- Tên field/record component có khớp cấu trúc property không.
-- Có nested object, map, list hoặc collection không.
-- Có getter/setter/constructor binding phù hợp với kiểu bean không.
-- Có default value trong constructor hoặc code khởi tạo không.
+- Whether the bean is registered via scanning or `@EnableConfigurationProperties`.
+- Whether field/record component names match the property hierarchy.
+- Whether nested objects, maps, lists, or collections are involved.
+- Whether getters/setters/constructor binding fit the bean style.
+- Whether default values exist in constructors or initialization code.
 
-Đừng sửa key trong Git khi lỗi thực chất là bean đang bind một prefix khác.
+Do not change keys in Git when the real error is that the bean binds a different prefix.
 
-## 15. Phân biệt giá trị Environment với giá trị đã convert
+## 15. Distinguish Environment Values From Converted Values
 
-Environment thường giữ giá trị nguồn dưới dạng chuỗi hoặc object do nguồn cung cấp. Binder có thể chuyển giá trị sang kiểu Java.
+The Environment usually holds source values as strings or objects provided by the source. The Binder can convert values into Java types.
 
-Ví dụ:
+Example:
 
 ```yaml
 catalog:
@@ -436,28 +436,28 @@ catalog:
   max-response-size: 4MB
 ```
 
-Kết quả bind có thể là:
+The bound result may be:
 
 ```java
 Duration readTimeout; // PT3S
-DataSize maxResponseSize; // đã được chuyển thành số byte theo quy tắc DataSize
+DataSize maxResponseSize; // converted to byte count per DataSize rules
 ```
 
-Vì vậy chuỗi trong `/actuator/env` và biểu diễn trong `/actuator/configprops` có thể khác nhau mà không phải lỗi precedence. So sánh cùng một đơn vị và cùng kiểu trước khi kết luận giá trị sai.
+Therefore, the string in `/actuator/env` and the representation in `/actuator/configprops` can look different without indicating a precedence bug. Compare using the same unit and type before concluding a value is wrong.
 
-Kiểm tra thêm:
+Also check:
 
-- Unit suffix hợp lệ theo kiểu property, ví dụ `ms`, `s`, `m` với `Duration` và `B`, `KB`, `MB`, `GB`, `TB` với `DataSize`.
-- Enum name và case.
+- Valid unit suffixes for the property type, such as `ms`, `s`, `m` for `Duration` and `B`, `KB`, `MB`, `GB`, `TB` for `DataSize`.
+- Enum names and case.
 - Boolean parsing.
-- Number format và overflow.
-- Converter tùy chỉnh.
-- Default value trong code.
-- Validation annotation như `@Min`, `@NotNull` hoặc validator tùy chỉnh phù hợp với kiểu dữ liệu.
+- Number format and overflow.
+- Custom converters.
+- Default values in code.
+- Validation annotations such as `@Min`, `@NotNull`, or custom validators matching the data type.
 
-## 16. Placeholder có thể làm nguồn gốc gián tiếp
+## 16. Placeholders Can Create Indirect Origins
 
-Một property có thể tham chiếu đến property khác:
+A property can reference another property:
 
 ```yaml
 catalog:
@@ -466,34 +466,34 @@ catalog:
   port: 8443
 ```
 
-Giá trị cuối của `catalog.endpoint` phụ thuộc vào `catalog.host` và `catalog.port`. Nếu endpoint không đúng, truy vết cả property gốc lẫn property được tham chiếu.
+The final value of `catalog.endpoint` depends on `catalog.host` and `catalog.port`. If the endpoint is wrong, trace both the original property and the referenced properties.
 
-Ví dụ remote source có:
+For example, a remote source contains:
 
 ```yaml
 catalog:
   endpoint: "${CATALOG_ENDPOINT:https://catalog.default.internal}"
 ```
 
-Kết quả phụ thuộc vào `CATALOG_ENDPOINT` có tồn tại trong Environment hay không. Nếu biến này được inject từ container, nguồn cuối có thể không nằm trong Git.
+The outcome depends on whether `CATALOG_ENDPOINT` exists in the Environment. If this variable is injected from the container, the final origin may not live in Git.
 
-Quy trình:
+Procedure:
 
-1. Xác định property cuối đang được dùng.
-2. Kiểm tra source/origin của property đó.
-3. Nếu giá trị chứa `${...}`, xác định tên property được tham chiếu và default.
-4. Truy vết property tham chiếu qua `/actuator/env/{name}`.
-5. Xác nhận giá trị cuối sau placeholder resolution.
+1. Identify the final property being used.
+2. Check the source/origin of that property.
+3. If the value contains `${...}`, identify the referenced property name and default.
+4. Trace the referenced property via `/actuator/env/{name}`.
+5. Confirm the final value after placeholder resolution.
 
-Không giả định origin của property cuối luôn chỉ đến nơi chứa placeholder. Nguồn của giá trị được tham chiếu có thể nằm ở một property source khác.
+Do not assume the origin of the final property always points to the location holding the placeholder. The referenced value's source can live in a completely different property source.
 
-## 17. Kiểm tra server-side overrides và client override policy
+## 17. Check Server-Side Overrides and Client Override Policy
 
-Spring Cloud Config có một số cơ chế liên quan đến override, cần phân biệt:
+Spring Cloud Config has several override-related mechanisms to distinguish:
 
 ### Config Server `overrides`
 
-Operator có thể khai báo các property áp dụng chung trong:
+Operators can declare globally applied properties under:
 
 ```yaml
 spring:
@@ -504,65 +504,65 @@ spring:
           platform.support-contact: platform-ops@example.internal
 ```
 
-Đây là property source do Config Server thêm vào response cho client. Khi thấy một giá trị xuất hiện từ server dù không có trong Git file, kiểm tra cấu hình runtime của chính Config Server và property source tương ứng.
+This is a property source added by Config Server to client responses. When a value appears from the server even though it is not in any Git file, check Config Server's own runtime configuration and that property source.
 
 ### Client `overrideNone`
 
-Spring Cloud Config có thuộc tính `spring.cloud.config.overrideNone` để điều chỉnh các server overrides theo hướng giống default values hơn, cho phép giá trị phía ứng dụng như environment/system properties ghi đè trong trường hợp được hỗ trợ.
+Spring Cloud Config provides `spring.cloud.config.overrideNone` to adjust server overrides toward behaving more like default values, allowing application-side values such as environment/system properties to override them in supported cases.
 
-### Legacy bootstrap `allowOverride`
+### Legacy Bootstrap `allowOverride`
 
-Trong cơ chế bootstrap legacy, remote property source có thể điều khiển khả năng client override qua các thuộc tính như `spring.cloud.config.allowOverride`, `spring.cloud.config.overrideNone` và `spring.cloud.config.overrideSystemProperties`. Những thuộc tính này cần được đặt ở remote environment theo đúng quy tắc bootstrap.
+In legacy bootstrap mode, remote property sources can control client override capability via properties such as `spring.cloud.config.allowOverride`, `spring.cloud.config.overrideNone`, and `spring.cloud.config.overrideSystemProperties`. These properties must be placed in the remote environment per bootstrap rules.
 
-Không trộn các thuộc tính legacy với Config Data import mà không kiểm tra phiên bản và tài liệu tương ứng. Khi chưa chắc, xem thứ tự `PropertySource` cuối cùng trong `/actuator/env` và response của Config Server.
+Do not mix legacy properties with Config Data import without checking the corresponding version and documentation. When unsure, inspect the final `PropertySource` order in `/actuator/env` and the Config Server response.
 
-## 18. Composite repository và thứ tự backend
+## 18. Composite Repositories and Backend Ordering
 
-Nếu Config Server dùng composite repository, một property có thể xuất hiện trong nhiều backend như Git, Vault, JDBC hoặc native. Thứ tự composite repository ảnh hưởng đến thứ tự property source và nguồn nào thắng.
+If Config Server uses a composite repository, a property may appear in multiple backends such as Git, Vault, JDBC, or native. The composite repository order affects property source ordering and which source wins.
 
-Khi điều tra:
+During investigation:
 
-- Xác định Config Server đang dùng một repository hay composite repository.
-- Kiểm tra thứ tự khai báo backend.
-- Kiểm tra `order` hoặc `Ordered` nếu custom repository có thứ tự riêng.
-- Xem response `propertySources` để nhận biết backend/source name.
-- Đối chiếu cùng một property trong từng backend.
+- Determine whether Config Server uses a single repository or a composite repository.
+- Check the declaration order of backends.
+- Check `order` or `Ordered` if custom repositories define custom ordering.
+- Inspect `propertySources` in the response to identify backend/source names.
+- Compare the same property across each backend.
 
-Không giả định Git luôn có ưu tiên cao nhất chỉ vì Git là nguồn cấu hình chính của tổ chức. Trong composite repository, thứ tự là một phần của thiết kế và phải được xác minh từ cấu hình server cùng response thực tế.
+Do not assume Git always takes highest precedence simply because Git is the organization's primary config source. In a composite repository, ordering is part of the design and must be verified from server configuration and actual responses.
 
-## 19. Kiểm tra label và revision drift giữa các instance
+## 19. Check Label and Revision Drift Across Instances
 
-Nếu hai Pod trả giá trị khác nhau, có thể chúng đang dùng các revision khác nhau dù cùng application/profile.
+If two Pods return different values, they may be using different revisions despite sharing the same application/profile.
 
-Kiểm tra:
+Check:
 
-- `spring.cloud.config.label` hoặc label trong Config Data import.
-- Commit SHA/revision từ Config Server Environment response.
-- Config Server instance nào đã trả request.
-- Git fetch/cache/refresh-rate ở từng Config Server instance.
-- Thời điểm client bootstrap và lần refresh gần nhất.
-- Có instance nào đang giữ Environment cũ sau khi repository đã đổi không.
+- `spring.cloud.config.label` or the label in Config Data import.
+- Commit SHA/revision from the Config Server Environment response.
+- Which Config Server instance served the request.
+- Git fetch/cache/`refresh-rate` on each Config Server instance.
+- Client bootstrap time and most recent refresh timestamp.
+- Whether an instance is still holding an old Environment after the repository changed.
 
-Nên gắn metadata application, profile, label, revision và instance ID vào log/diagnostic info ở dạng không nhạy cảm. Khi so sánh hai instance, phải so sánh cùng một thời điểm hoặc ghi rõ timestamp.
+Attach application, profile, label, revision, and instance ID metadata to logs/diagnostics in non-sensitive form. When comparing two instances, compare at the same point in time or record timestamps explicitly.
 
-## 20. Environment đúng nhưng bean runtime vẫn sai
+## 20. Environment Is Right Yet Runtime Bean Remains Wrong
 
-Khi `/actuator/env` cho giá trị đúng và `/actuator/configprops` cũng cho giá trị đúng, nhưng endpoint nghiệp vụ vẫn dùng giá trị cũ, chuyển sang kiểm tra runtime:
+When `/actuator/env` shows the right value and `/actuator/configprops` also shows the right value, yet the business endpoint still uses the old value, move to runtime checks:
 
-- Bean có được tạo trước lần refresh gần nhất không?
-- Bean có phải singleton giữ field đã copy giá trị từ `Environment` lúc khởi tạo không?
-- Bean có `@RefreshScope` hoặc cơ chế rebind phù hợp không?
-- Có cache nội bộ hoặc client object được tạo từ giá trị cũ không?
-- Có nhiều application context hoặc child context không?
-- Có code nào tự gán lại field sau binding không?
-- Refresh event có đến đúng instance không?
-- Lỗi tạo lại bean có xuất hiện trong log không?
+- Was the bean created before the most recent refresh?
+- Is the bean a singleton holding a field copied from `Environment` at initialization?
+- Does the bean have `@RefreshScope` or a suitable rebind mechanism?
+- Is an internal cache or client object built from the old value?
+- Are there multiple application contexts or child contexts?
+- Does any code manually reassign the field after binding?
+- Did the refresh event reach the right instance?
+- Did bean recreation errors appear in logs?
 
-`Environment` thay đổi không tự động bảo đảm mọi object Java đã được tạo trước đó đều thay đổi. Cần kiểm tra lifecycle và cách bean nhận cấu hình.
+An `Environment` change does not automatically guarantee previously created Java objects update. Inspect lifecycles and how beans receive configuration.
 
-## 21. Bật logging có mục tiêu khi cần biết file nào được nạp
+## 21. Enable Targeted Logging When You Need to Know Which Files Loaded
 
-Khi cần xác minh Config Data locations và profile-specific files, có thể tăng log cho package xử lý Config Data trong môi trường kiểm soát:
+When you need to verify Config Data locations and profile-specific files, you can increase logging for the Config Data package in a controlled environment:
 
 ```yaml
 logging:
@@ -570,17 +570,17 @@ logging:
     org.springframework.boot.context.config: TRACE
 ```
 
-Log này giúp nhận biết file/location nào được xét và nạp trong startup. Nó không thay thế `/actuator/env` để xác định source cuối cùng thắng.
+These logs help reveal which files/locations were considered and loaded during startup. They do not replace `/actuator/env` for determining which source ultimately won.
 
-Với Config Client, có thể bật log phù hợp cho package `org.springframework.cloud.config` trong thời gian ngắn để xem request/config fetch. Với Config Server, xem log `EnvironmentRepository`/Git backend để xác định application, profile, label, repository và revision.
+On Config Client, you can temporarily enable appropriate logging for `org.springframework.cloud.config` to inspect config fetch requests. On Config Server, inspect `EnvironmentRepository`/Git backend logs to verify application, profile, label, repository, and revision.
 
-Không bật HTTP wire logging hoặc log toàn bộ Environment trong production nếu có nguy cơ ghi token, password, private key hoặc ciphertext/plaintext nhạy cảm. Sau khi điều tra, đưa log level về mức vận hành bình thường.
+Never enable HTTP wire logging or full Environment dumps in production if there is any risk of logging tokens, passwords, private keys, or sensitive ciphertext/plaintext. After investigation, return log levels to normal operational settings.
 
-## 22. Bảo vệ Actuator trong khi truy vết
+## 22. Protect Actuator While Tracing
 
-`/actuator/env` và `/actuator/configprops` rất hữu ích nhưng có thể tiết lộ thông tin nhạy cảm. Spring Boot hiện hành sanitize các giá trị của hai endpoint theo mặc định. Nếu thay đổi `show-values`, hãy giới hạn cho người đã xác thực và có role phù hợp.
+`/actuator/env` and `/actuator/configprops` are very useful, yet can reveal sensitive details. Current Spring Boot releases sanitize values on both endpoints by default. If you change `show-values`, restrict it to authenticated users with the right role.
 
-Ví dụ chỉ expose endpoint cần thiết:
+Example exposing only needed endpoints:
 
 ```yaml
 management:
@@ -597,32 +597,32 @@ management:
       roles: config-debug
 ```
 
-Đây là cấu hình cho môi trường quản trị được bảo vệ. Cần cấu hình Spring Security để role `config-debug` chỉ được cấp cho nhóm vận hành có thẩm quyền. Có thể dùng management network riêng, mTLS, VPN hoặc network policy.
+This is a configuration for a secured management environment. Configure Spring Security so the `config-debug` role is granted only to authorized operations groups. Use a dedicated management network, mTLS, VPN, or network policies.
 
-Không bật `show-values: always` trên endpoint công khai. Khi chỉ cần biết nguồn gốc, nhiều trường hợp tên source và origin đã đủ mà không cần lộ giá trị. Sau khi hoàn tất điều tra, thu hồi quyền truy cập tạm thời nếu đã cấp.
+Never enable `show-values: always` on public endpoints. When you only need to know the origin, source names and origin metadata are often sufficient without exposing values. Once the investigation is complete, revoke any temporary access granted.
 
-## 23. Quy trình khoanh vùng từng chặng
+## 23. Stage-by-Stage Isolation Workflow
 
-Khi nhận báo cáo “property X có giá trị sai”, thực hiện theo trình tự:
+When receiving a report that “property X has the wrong value,” follow this order:
 
-1. **Chuẩn hóa câu hỏi**: ghi canonical property name, expected value, actual value, application, profile, label, instance và timestamp.
-2. **Kiểm tra client metadata**: xác nhận `spring.application.name`, active profiles, label và Config Data import.
-3. **Gọi Config Server trực tiếp**: dùng đúng application/profile/label của instance và kiểm tra `version` cùng `propertySources`.
-4. **Xác định server-side winner**: tìm source đầu tiên chứa khóa trong response; kiểm tra Git file, composite repository và server overrides.
-5. **Kiểm tra client Environment**: gọi `/actuator/env/{property.name}` để xem giá trị cuối, source và origin.
-6. **So sánh với remote response**: nếu khác, tìm property source local hoặc nguồn runtime có độ ưu tiên cao hơn.
-7. **Kiểm tra Binder**: dùng `/actuator/configprops/{prefix}` hoặc bean tương ứng để kiểm tra prefix, inputs và giá trị đã bind.
-8. **Kiểm tra conversion/default**: xem đơn vị, kiểu dữ liệu, placeholder, constructor default và validation.
-9. **Kiểm tra bean runtime**: xác định bean có được refresh/recreate hoặc có cache giữ giá trị cũ không.
-10. **So sánh các instance**: đối chiếu label/revision, lần refresh và source winner trên từng Pod.
-11. **Ghi nhận nguyên nhân và sửa đúng chặng**: chỉ thay file, environment, import hoặc bean sau khi đã có bằng chứng.
-12. **Xác minh sau sửa**: gọi lại server API, client env, configprops và endpoint nghiệp vụ.
+1. **Normalize the question**: record canonical property name, expected value, actual value, application, profile, label, instance, and timestamp.
+2. **Check client metadata**: confirm `spring.application.name`, active profiles, label, and Config Data import.
+3. **Call Config Server directly**: use the instance's exact application/profile/label and inspect `version` and `propertySources`.
+4. **Identify the server-side winner**: find the first source containing the key in the response; check Git files, composite repositories, and server overrides.
+5. **Check client Environment**: call `/actuator/env/{property.name}` to view the effective value, source, and origin.
+6. **Compare with remote response**: if different, find higher-precedence local property sources or runtime sources.
+7. **Check the Binder**: use `/actuator/configprops/{prefix}` or the matching bean to verify prefix, inputs, and bound values.
+8. **Check conversion/defaults**: inspect units, data types, placeholders, constructor defaults, and validation.
+9. **Check runtime beans**: determine whether the bean was refreshed/recreated or if a cache holds the old value.
+10. **Compare across instances**: reconcile label/revision, refresh timestamps, and winning sources per Pod.
+11. **Document root cause and fix the right stage**: change files, environment, imports, or beans only after gathering evidence.
+12. **Verify after fixing**: re-check server API, client `env`, `configprops`, and business endpoints.
 
-## 24. Ví dụ hoàn chỉnh: Git đúng nhưng environment variable thắng
+## 24. Complete Example: Git Is Right but Environment Variable Wins
 
-### Tình huống
+### Scenario
 
-Nhóm vận hành đặt trong Git:
+The operations team put in Git:
 
 ```yaml
 catalog:
@@ -630,122 +630,122 @@ catalog:
     read-timeout: 6s
 ```
 
-Config Server endpoint `GET /catalog-service/prod/release-2026-11` trả đúng `6s`. Nhưng `/actuator/env/catalog.http.read-timeout` của Pod lại cho biết source là `systemEnvironment` và giá trị `3s`.
+The Config Server endpoint `GET /catalog-service/prod/release-2026-11` returns `6s` as expected. Yet `/actuator/env/catalog.http.read-timeout` on the Pod reports source `systemEnvironment` and value `3s`.
 
-### Điều tra
+### Investigation
 
-1. Config Server response đúng application, profile, label và commit SHA.
-2. Property source remote chứa `6s`.
-3. Client Environment có `systemEnvironment` đứng trước remote source và cung cấp `CATALOG_HTTP_READTIMEOUT=3s`.
-4. `/actuator/configprops/catalog` cho thấy bean đã bind `PT3S`.
-5. Pod spec cho thấy biến được inject từ ConfigMap cũ.
+1. Config Server response matches the right application, profile, label, and commit SHA.
+2. The remote property source contains `6s`.
+3. Client Environment has `systemEnvironment` ahead of the remote source and supplies `CATALOG_HTTP_READTIMEOUT=3s`.
+4. `/actuator/configprops/catalog` shows the bean bound `PT3S`.
+5. Pod spec shows the variable was injected from an old ConfigMap.
 
-### Kết luận
+### Conclusion
 
-Config Server và Git không có lỗi. Environment variable của workload đang ghi đè remote property. Sửa nguồn inject ở deployment/ConfigMap theo quy trình rollout; sau khi Pod nhận biến mới hoặc bỏ biến đó, kiểm tra lại `env`, `configprops` và hành vi runtime.
+Neither Config Server nor Git is at fault. The workload's environment variable is overriding the remote property. Update the injection source in the deployment/ConfigMap following rollout procedures; once the Pod receives the new variable or removes it, re-verify `env`, `configprops`, and runtime behavior.
 
-## 25. Bảng triệu chứng và chặng cần kiểm tra
+## 25. Symptoms and Stages to Check Table
 
-| Triệu chứng | Chặng nghi ngờ | Bằng chứng đầu tiên |
+| Symptom | Suspected Stage | First Evidence |
 |---|---|---|
-| Config Server trả giá trị sai | Git/repository selection/server precedence | Endpoint `/{application}/{profile}/{label}`, `version`, propertySources. |
-| Config Server đúng nhưng client env sai | Config Client import hoặc local override | `/actuator/env/{property}` và source đứng đầu. |
-| Chỉ một Pod có giá trị khác | Runtime environment/label drift | Pod env, command args, revision và timestamp. |
-| `env` đúng nhưng `configprops` sai | Binder/prefix/conversion | `/actuator/configprops/{prefix}`, class binding và validation. |
-| `env` và `configprops` đúng nhưng nghiệp vụ sai | Bean lifecycle/cache/runtime mutation | Bean instance, refresh log, cache và code sử dụng. |
-| Profile không như mong đợi | Profile activation/import | `activeProfiles`, `spring.profiles.active`, Config Server request. |
-| Giá trị khác sau deploy | Artifact/local config/environment | JAR contents, external config locations, Pod spec. |
-| Giá trị đổi ở một số instance | Refresh/Bus/revision drift | Event delivery, refresh timestamp và revision từng instance. |
-| Source name đúng nhưng không có origin | Source không cung cấp origin metadata | Kiểm tra backend/file và log nạp cấu hình; không coi thiếu origin là thiếu property. |
-| Giá trị bị che thành `******` | Actuator sanitization | Kiểm tra role/show-values theo policy, không tắt sanitize công khai. |
+| Config Server returns wrong value | Git/repository selection/server precedence | `/{application}/{profile}/{label}` endpoint, `version`, `propertySources`. |
+| Config Server is right yet client `env` is wrong | Config Client import or local override | `/actuator/env/{property}` and top source. |
+| Only one Pod has a different value | Runtime environment/label drift | Pod env, command args, revision, and timestamp. |
+| `env` is right yet `configprops` is wrong | Binder/prefix/conversion | `/actuator/configprops/{prefix}`, binding class, and validation. |
+| `env` and `configprops` are right yet business behavior is wrong | Bean lifecycle/cache/runtime mutation | Bean instance, refresh logs, cache, and consuming code. |
+| Profile does not match expectations | Profile activation/import | `activeProfiles`, `spring.profiles.active`, Config Server requests. |
+| Value differs after deploy | Artifact/local config/environment | JAR contents, external config locations, Pod spec. |
+| Value changed on only some instances | Refresh/Bus/revision drift | Event delivery, refresh timestamps, and per-instance revisions. |
+| Source name is right yet origin is missing | Source does not provide origin metadata | Check backend/file and config loading logs; do not treat missing origin as missing property. |
+| Value is masked as `******` | Actuator sanitization | Check role/`show-values` per policy; never disable sanitization publicly. |
 
-## 26. Checklist thu thập bằng chứng
+## 26. Evidence Collection Checklist
 
-- [ ] Canonical property name và prefix bean đã được ghi nhận.
-- [ ] Expected value, actual value, đơn vị và thời điểm quan sát đã rõ.
-- [ ] Application name, active profile, label và revision đã được xác minh.
-- [ ] Config Server API đã được gọi với đúng tham số.
-- [ ] Tên và thứ tự property source ở server đã được kiểm tra.
-- [ ] `spring.cloud.config.server.overrides` và composite repository đã được xem xét.
-- [ ] `/actuator/env/{property}` đã xác định source winner và origin nếu có.
-- [ ] Environment variables, JVM properties, JSON properties và command-line args đã được kiểm tra.
-- [ ] `spring.config.import`, local config locations và profile activation đã được xác nhận.
-- [ ] `/actuator/configprops` đã được dùng để kiểm tra binding khi cần.
-- [ ] Placeholder, type conversion, default và validation đã được kiểm tra.
-- [ ] Bean lifecycle, refresh và cache đã được kiểm tra nếu runtime còn sai.
-- [ ] Các instance đã được so sánh theo revision và timestamp.
-- [ ] Token, password và property nhạy cảm không xuất hiện trong ticket/log/artifact.
+- [ ] Canonical property name and bean prefix are recorded.
+- [ ] Expected value, actual value, unit, and observation timestamp are clear.
+- [ ] Application name, active profile, label, and revision are verified.
+- [ ] Config Server API was called with exact parameters.
+- [ ] Server property source names and ordering were checked.
+- [ ] `spring.cloud.config.server.overrides` and composite repositories were reviewed.
+- [ ] `/actuator/env/{property}` identified the winning source and origin if available.
+- [ ] Environment variables, JVM properties, JSON properties, and command-line args were checked.
+- [ ] `spring.config.import`, local config locations, and profile activation were confirmed.
+- [ ] `/actuator/configprops` was used to inspect binding where needed.
+- [ ] Placeholders, type conversion, defaults, and validation were checked.
+- [ ] Bean lifecycle, refresh, and caches were checked if runtime is still wrong.
+- [ ] Instances were compared by revision and timestamp.
+- [ ] Tokens, passwords, and sensitive properties never appear in tickets/logs/artifacts.
 
-## 27. Bài thực hành
+## 27. Hands-On Lab
 
-### Bước 1: Tạo nhiều nguồn cùng khai báo một property
+### Step 1: Declare One Property in Multiple Sources
 
-Đặt `catalog.http.read-timeout` lần lượt trong `application.yml`, `application-prod.yml`, `catalog-service.yml` và `catalog-service-prod.yml` với các giá trị khác nhau.
+Set `catalog.http.read-timeout` in `application.yml`, `application-prod.yml`, `catalog-service.yml`, and `catalog-service-prod.yml` with distinct values.
 
-**Kết quả cần đạt:** gọi Config Server Environment endpoint và xác định source có độ ưu tiên cao nhất.
+**Expected outcome:** call the Config Server Environment endpoint and identify the highest-precedence source.
 
-### Bước 2: Ghim application/profile/label
+### Step 2: Pin Application/Profile/Label
 
-Gọi endpoint với application `catalog-service`, profile `prod`, label là tag test bất biến. Ghi nhận `name`, `profiles`, `label`, `version` và propertySources.
+Call the endpoint with application `catalog-service`, profile `prod`, and an immutable test tag as label. Record `name`, `profiles`, `label`, `version`, and `propertySources`.
 
-**Kết quả cần đạt:** xác nhận server đọc đúng revision.
+**Expected outcome:** confirm the server reads the intended revision.
 
-### Bước 3: Tạo override ở client
+### Step 3: Introduce a Client-Side Override
 
-Inject `CATALOG_HTTP_READTIMEOUT=3s` vào ứng dụng trong khi remote property là `6s`. Gọi `/actuator/env/catalog.http.read-timeout`.
+Inject `CATALOG_HTTP_READTIMEOUT=3s` into the application while the remote property is `6s`. Call `/actuator/env/catalog.http.read-timeout`.
 
-**Kết quả cần đạt:** nhận biết environment variable là source thắng và origin chỉ ra tên biến nếu được hỗ trợ.
+**Expected outcome:** recognize the environment variable as the winning source and see origin pointing to the variable name if supported.
 
-### Bước 4: Kiểm tra Binder
+### Step 4: Inspect the Binder
 
-Bind property vào `@ConfigurationProperties` có kiểu `Duration`. Gọi `/actuator/configprops/catalog` và so sánh chuỗi Environment với giá trị đã convert.
+Bind the property into a `@ConfigurationProperties` class of type `Duration`. Call `/actuator/configprops/catalog` and compare the Environment string with the converted value.
 
-**Kết quả cần đạt:** phân biệt giá trị nguồn `3s` với biểu diễn `PT3S` trong bean.
+**Expected outcome:** distinguish source value `3s` from `PT3S` representation inside the bean.
 
-### Bước 5: Kiểm tra placeholder
+### Step 5: Inspect Placeholders
 
-Đổi `catalog.endpoint` thành `${catalog.host}:${catalog.port}` và inject `catalog.port` từ môi trường. Truy vết cả ba property.
+Change `catalog.endpoint` to `${catalog.host}:${catalog.port}` and inject `catalog.port` from the environment. Trace all three properties.
 
-**Kết quả cần đạt:** xác định nguồn của giá trị cuối có thể nằm ở nhiều property source.
+**Expected outcome:** verify that the final value's sources can span multiple property sources.
 
-### Bước 6: Mô phỏng refresh không đồng nhất
+### Step 6: Simulate Uneven Refresh
 
-Thay đổi remote value, refresh một instance và giữ instance khác chưa refresh. So sánh Environment, configprops, revision và bean runtime.
+Change the remote value, refresh one instance, and leave the other instance unrefreshed. Compare Environment, `configprops`, revision, and runtime beans.
 
-**Kết quả cần đạt:** nhận biết Environment source, binding và runtime bean có thể chưa đồng bộ.
+**Expected outcome:** observe how Environment sources, binding, and runtime beans can fall out of sync.
 
-### Bước 7: Bảo vệ Actuator
+### Step 7: Secure Actuator
 
-Chỉ expose `health`, `env`, `configprops` trên management interface lab. Bật sanitization mặc định hoặc `when-authorized`, rồi thử truy cập bằng danh tính không có role.
+Expose only `health`, `env`, and `configprops` on the lab management interface. Enable default sanitization or `when-authorized`, then test access with an identity lacking the required role.
 
-**Kết quả cần đạt:** truy vết được nguồn mà không mở rộng quyền đọc cấu hình nhạy cảm.
+**Expected outcome:** trace origins without broadening read access to sensitive configuration.
 
-## 28. Tự kiểm tra
+## 28. Self-Check
 
-1. Property source, origin và effective value khác nhau như thế nào?
-2. Vì sao Git có giá trị đúng nhưng Config Client vẫn nhận giá trị khác?
-3. Config Server Environment endpoint được tham số hóa bởi những giá trị nào?
-4. Trong file-based Git repository, file application/profile-specific có quan hệ precedence ra sao?
-5. Vì sao phải kiểm tra `version` và label khi so sánh hai instance?
-6. Config Server precedence và Config Client precedence khác nhau ở điểm nào?
-7. `/actuator/env/{property.name}` giúp xác định điều gì?
-8. Origin metadata có luôn chứa Git commit và line number không?
-9. `/actuator/configprops` bổ sung thông tin gì so với `/actuator/env`?
-10. Vì sao chuỗi `3s` có thể hiển thị thành `PT3S` sau binding?
-11. Placeholder `${...}` khiến việc truy vết cần mở rộng như thế nào?
-12. `spring.cloud.config.server.overrides` khác local environment override ra sao?
-13. Khi nào cần kiểm tra composite repository order?
-14. Vì sao Environment đúng chưa chắc bean runtime đã dùng giá trị mới?
-15. Làm thế nào truy vết một property mà không expose secret qua Actuator?
+1. How do property source, origin, and effective value differ?
+2. Why can Git hold the right value while Config Client still receives a different value?
+3. Which values parameterize the Config Server Environment endpoint?
+4. In a file-based Git repository, what is the precedence relationship between application and profile-specific files?
+5. Why must you check `version` and label when comparing two instances?
+6. How do Config Server precedence and Config Client precedence differ?
+7. What does `/actuator/env/{property.name}` help identify?
+8. Does origin metadata always contain a Git commit and line number?
+9. What information does `/actuator/configprops` add compared to `/actuator/env`?
+10. Why can the string `3s` appear as `PT3S` after binding?
+11. How do `${...}` placeholders expand what you need to trace?
+12. How does `spring.cloud.config.server.overrides` differ from local environment overrides?
+13. When should you inspect composite repository ordering?
+14. Why does a correct Environment not guarantee runtime beans use the new value?
+15. How can you trace a property without exposing secrets through Actuator?
 
-Khi hoàn thành bài thực hành, người học có thể lần theo một property từ Git qua Config Server và Config Client đến bean runtime, xác định source/origin/precedence ở từng chặng, phân biệt lỗi nạp cấu hình với lỗi binding hoặc refresh, và ghi nhận bằng chứng đủ để sửa đúng nguyên nhân.
+Upon completing the lab, learners can trace a property from Git through Config Server and Config Client to runtime beans, determine source/origin/precedence at every stage, distinguish config loading bugs from binding or refresh issues, and gather sufficient evidence to fix the true root cause.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config – Environment Repository](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html): application/profile/label, property sources và precedence của file chung/profile-specific.
-- [Spring Cloud Config – Client](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data import, application/profile/label và các pha nạp profile.
-- [Spring Cloud Config – Property Overrides](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/property-overrides.html): server-side overrides và `overrideNone`.
-- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): PropertySource precedence, Config Data, environment variables, system properties và command-line arguments.
-- [Spring Boot Actuator – Environment API](https://docs.spring.io/spring-boot/api/rest/actuator/env.html): active/default profiles, property sources, property origin và truy vấn một property.
-- [Spring Boot Actuator – Configuration Properties API](https://docs.spring.io/spring-boot/api/rest/actuator/configprops.html): bean `@ConfigurationProperties`, bound values và `inputs` origin.
-- [Spring Boot Actuator – Endpoints and Sanitization](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure, access control và sanitization của `env`/`configprops`.
+- [Spring Cloud Config – Environment Repository](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html): application/profile/label, property sources, and precedence of shared/profile-specific files.
+- [Spring Cloud Config – Client](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data import, application/profile/label, and profile loading phases.
+- [Spring Cloud Config – Property Overrides](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/property-overrides.html): server-side overrides and `overrideNone`.
+- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): `PropertySource` precedence, Config Data, environment variables, system properties, and command-line arguments.
+- [Spring Boot Actuator – Environment API](https://docs.spring.io/spring-boot/api/rest/actuator/env.html): active/default profiles, property sources, property origin, and single-property queries.
+- [Spring Boot Actuator – Configuration Properties API](https://docs.spring.io/spring-boot/api/rest/actuator/configprops.html): `@ConfigurationProperties` beans, bound values, and `inputs` origin.
+- [Spring Boot Actuator – Endpoints and Sanitization](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure, access control, and sanitization of `env`/`configprops`.

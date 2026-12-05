@@ -1,61 +1,61 @@
-# Đọc lại, tính lại và thử lại khi có xung đột
+# Re-Read, Recompute, and Retry on Conflict
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Spring Data Cassandra, một lệnh cập nhật có điều kiện như `UPDATE ... IF version = ?` có thể thất bại **dù Cassandra không gặp lỗi mạng**. Đây là kết quả bình thường khi một tiến trình khác đã thay đổi dữ liệu trước. Lỗi thiết kế thường gặp là thử lại câu ghi cũ mà không đọc trạng thái mới, hoặc coi mọi thất bại đều giống nhau.
+In Spring Data Cassandra, a conditional update such as `UPDATE ... IF version = ?` can fail **even when Cassandra has no network error**. This is a normal outcome when another process modified the data first. A common design mistake is retrying the old write statement without reading the new state, or treating all failures identically.
 
-Bài này thuộc chương **LWT và khóa lạc quan** của module `SPRING_DATA_CASSANDRA`. Nội dung tập trung vào vòng xử lý khi nhiều request cạnh tranh trên một trạng thái: **đọc phiên bản hiện tại → tính thay đổi từ phiên bản ấy → ghi có điều kiện → nếu xung đột thì đọc lại, tính lại và thử lại trong giới hạn**. Cách truy cập qua repository, `CassandraTemplate`, `CqlTemplate` và CQL vẫn cần tuân thủ thiết kế partition key, consistency, paging và kiểm soát hiệu năng phân tán.
+This lesson belongs to the **LWT and Optimistic Locking** chapter of the `SPRING_DATA_CASSANDRA` module. It focuses on the handling loop when multiple requests contend on shared state: **read current version → compute changes from that version → conditional write → if conflict, re-read, recompute, and retry within limits**. Access via repositories, `CassandraTemplate`, `CqlTemplate`, and CQL must still respect partition key design, consistency, paging, and distributed performance control.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao chỉ đọc và ghi với `QUORUM` vẫn không bảo vệ được thao tác **read-modify-write**.
-- Hiểu LWT với `IF`, kết quả `[applied]`/`wasApplied()` và vai trò của phiên bản dữ liệu.
-- Viết đúng vòng **re-read → recompute → conditional write**, không gửi lại giá trị từ snapshot cũ.
-- Phân biệt **xung đột phiên bản**, **không đủ điều kiện nghiệp vụ**, **timeout chưa rõ kết quả** và **lỗi không thể thử lại**.
-- Thiết kế số lần thử, deadline, backoff, jitter, idempotency và giới hạn điểm nóng.
-- Viết prepared CQL với `CqlSession` do Spring quản lý; cân nhắc `@Version` theo phiên bản Spring Data.
-- Kiểm thử nhiều writer đồng thời, dữ liệu bị xóa, version thiếu, consistency đa datacenter và lỗi giữa nhiều bảng.
+- Explain why merely reading and writing at `QUORUM` does not protect a **read-modify-write** operation.
+- Understand LWT with `IF`, `[applied]`/`wasApplied()` results, and the role of data versions.
+- Implement the **re-read → recompute → conditional write** loop correctly without resubmitting values computed from a stale snapshot.
+- Distinguish **version conflicts**, **unmet business preconditions**, **timeouts with unknown outcomes**, and **non-retryable errors**.
+- Design attempt limits, deadlines, backoff, jitter, idempotency, and hot-spot controls.
+- Write prepared CQL using Spring-managed `CqlSession`, and evaluate `@Version` per your Spring Data version.
+- Test concurrent writers, deleted rows, missing versions, multi-datacenter consistency, and multi-table failures.
 
-## 1. Vì sao read-modify-write có thể mất cập nhật?
+## 1. Why Can Read-Modify-Write Lose Updates?
 
-Giả sử có sản phẩm `SKU-001` với **5 đơn vị tồn kho**. Hai request đồng thời muốn giữ hàng:
+Suppose product `SKU-001` has **5 units in stock**. Two concurrent requests want to reserve inventory:
 
-- Request A giữ 2 đơn vị.
-- Request B giữ 3 đơn vị.
+- Request A reserves 2 units.
+- Request B reserves 3 units.
 
-Nếu mỗi request đọc, tính toán rồi ghi lại mà **không kiểm tra phiên bản**, lịch sử có thể là:
+If each request reads, computes, and writes back **without checking version**, the timeline can be:
 
 ```text
-Thời gian -------------------------------------------------------->
+Time ------------------------------------------------------------->
 
 Request A                 Cassandra                 Request B
    |                         |                         |
    |--- SELECT remaining --->|<--- SELECT remaining ---|
    |<------ 5 --------------|-------------- 5 -------->|
    |                         |                         |
-   |  tính: 5 - 2 = 3        |           tính: 5 - 3 = 2
+   |  computes: 5 - 2 = 3    |        computes: 5 - 3 = 2
    |                         |                         |
    |--- UPDATE remaining=3 ->|<-- UPDATE remaining=2 ---|
    |                         |                         |
-   |     ghi thành công      |          ghi thành công  |
+   |     write succeeds      |        write succeeds   |
 ```
 
-Giá trị cuối có thể là 3 hoặc 2 theo timestamp/quy tắc xung đột của Cassandra. Trong khi đó hai request đều có thể báo giữ hàng thành công. Nghiệp vụ đúng phải trừ **tổng cộng 5 đơn vị**, tức `remaining = 0`.
+The final value could be 3 or 2 depending on Cassandra's timestamps/conflict rules. Meanwhile, both requests may report reservation success. Correct business behavior must deduct **5 units total**, leaving `remaining = 0`.
 
-Đây là **lost update/read-modify-write race**. Chọn `LOCAL_QUORUM` cho cả SELECT và UPDATE thay đổi số replica cần phản hồi; nó **không** biến hai câu lệnh riêng thành một thao tác nguyên tử.
+This is a **lost update / read-modify-write race**. Selecting `LOCAL_QUORUM` for both `SELECT` and `UPDATE` changes how many replicas must respond; it **does not** merge two separate statements into one atomic operation.
 
-| Cơ chế | Câu hỏi nó giải quyết |
+| Mechanism | Question It Solves |
 | --- | --- |
-| Consistency level, ví dụ `ONE`, `LOCAL_QUORUM`, `QUORUM` | Bao nhiêu replica cần phản hồi theo topology và replication? |
-| LWT `UPDATE ... IF ...` | Có được áp dụng thay đổi **nếu điều kiện ở trạng thái hiện tại thỏa** không? |
-| Version/optimistic locking | Snapshot client đã đọc có còn phù hợp để cập nhật không? |
-| Idempotency cấp nghiệp vụ | Một ý định giữ hàng bị gửi lại có làm giữ thêm lần nữa không? |
+| Consistency level, e.g., `ONE`, `LOCAL_QUORUM`, `QUORUM` | How many replicas must respond given topology and replication? |
+| LWT `UPDATE ... IF ...` | Should the change apply **if the condition on current state holds**? |
+| Version/optimistic locking | Is the snapshot the client read still valid to update? |
+| Business-level idempotency | Will resending a reservation intent reserve inventory a second time? |
 
-Quorum, CAS và idempotency bổ sung nhau, nhưng **không thay thế nhau**.
+Quorum, CAS, and idempotency complement each other, but **do not replace each other**.
 
-## 2. Bảng CQL có version làm điều kiện bảo vệ
+## 2. CQL Table with Version as a Guard Condition
 
-Ví dụ dùng một bảng nhỏ với mỗi SKU là một partition:
+The example uses a small table with each SKU as a partition:
 
 ```sql
 CREATE TABLE stock_by_sku (
@@ -66,14 +66,14 @@ CREATE TABLE stock_by_sku (
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `sku`: partition key và định danh trạng thái tồn kho.
-- `remaining`: số lượng còn có thể giữ.
-- `version`: số phiên bản nghiệp vụ tăng sau **mỗi thay đổi được chấp nhận**.
-- `updated_at`: thời điểm nghiệp vụ, **không phải** bộ thay thế cho version.
+- `sku`: partition key and inventory state identifier.
+- `remaining`: remaining reservable quantity.
+- `version`: business version incremented after **every accepted change**.
+- `updated_at`: business timestamp, **not** a substitute for version.
 
-Khởi tạo hàng bằng CQL có điều kiện:
+Initialize a row using conditional CQL:
 
 ```sql
 INSERT INTO stock_by_sku (sku, remaining, version, updated_at)
@@ -81,13 +81,13 @@ VALUES ('SKU-001', 5, 10, '2026-11-25T09:00:00Z')
 IF NOT EXISTS;
 ```
 
-Kết quả LWT có `[applied]`: chỉ khi true mới được nói thao tác tạo mới đã được áp dụng. Khi false, ứng dụng cần đọc hoặc quyết định cách xử lý hàng hiện có.
+The LWT result includes `[applied]`: only when true may you conclude the creation applied. When false, the application must read or decide how to handle the existing row.
 
-**Thiết kế theo truy vấn:** ví dụ dùng khóa đơn để tập trung vào CAS. Trong hệ thống multi-tenant, khóa thường phải gồm tenant hoặc namespace có thể cách ly sản phẩm. Tất cả CAS phải định vị đúng partition; không được để hai tenant cùng sửa một `sku` do thiếu tenant trong khóa.
+**Query-driven design:** the example uses a single key to focus on CAS. In a multi-tenant system, the key typically needs a tenant or namespace to isolate products. Every CAS must locate the right partition; never let two tenants modify the same `sku` due to omitting tenant from the key.
 
-## 3. Conditional update: IF version = ?
+## 3. Conditional Update: IF version = ?
 
-Giả sử client đọc được:
+Suppose a client reads:
 
 ```text
 sku       = SKU-001
@@ -95,14 +95,14 @@ remaining = 5
 version   = 10
 ```
 
-Request A giữ 2 đơn vị, tính:
+Request A reserves 2 units and computes:
 
 ```text
 newRemaining = 5 - 2 = 3
 newVersion   = 10 + 1 = 11
 ```
 
-Thay vì ghi thông thường, A gửi:
+Instead of an unconditional write, A sends:
 
 ```sql
 UPDATE stock_by_sku
@@ -113,16 +113,16 @@ WHERE sku = 'SKU-001'
 IF version = 10;
 ```
 
-Về ý nghĩa, câu này yêu cầu: **chỉ cập nhật nếu version hiện tại vẫn là 10**. Cassandra dùng cơ chế LWT/Paxos để quyết định conditional operation trong phạm vi được hỗ trợ.
+Semantically, this requests: **update only if the current version is still 10**. Cassandra uses LWT/Paxos to decide the conditional operation within its supported scope.
 
-Sau khi A thành công, trạng thái là:
+After A succeeds, the state is:
 
 ```text
 remaining = 3
 version   = 11
 ```
 
-Request B trước đó cũng đọc `(5,10)`, muốn giữ 3 và định gửi:
+Request B, which also previously read `(5, 10)`, wants to reserve 3 and tries to send:
 
 ```sql
 UPDATE stock_by_sku
@@ -132,46 +132,46 @@ WHERE sku = 'SKU-001'
 IF version = 10;
 ```
 
-Lúc này B nhận **`[applied]=false`**, vì version hiện tại không còn là 10. Đây là **kết quả xung đột dữ liệu**, không phải lỗi kết nối.
+B now receives **`[applied]=false`**, because the current version is no longer 10. This is a **data conflict outcome**, not a connection error.
 
-### Đừng bỏ qua [applied]
+### Do Not Ignore [applied]
 
-| Kết quả | Có biết lệnh được áp dụng không? | Bước tiếp |
+| Outcome | Do We Know Whether the Statement Applied? | Next Step |
 | --- | --- | --- |
-| `[applied]=true` | Có, thay đổi điều kiện đã được chấp nhận. | Hoàn tất bước ghi và xử lý kết quả nghiệp vụ. |
-| `[applied]=false` | Có, **lần CAS này** không được áp dụng. | Đọc lại, tính lại, có thể thử lại. |
-| Timeout/không nhận response | **Không chắc** lệnh đã áp dụng hay chưa. | Kiểm tra idempotency/outcome, không retry mù quáng. |
-| Lỗi schema, thiếu quyền, kiểu bind sai | Query không hợp lệ. | Sửa lỗi, không gọi đó là optimistic conflict. |
+| `[applied]=true` | Yes, the conditional change was accepted. | Complete the write step and handle business outcome. |
+| `[applied]=false` | Yes, **this CAS attempt** was not applied. | Re-read, recompute, and potentially retry. |
+| Timeout / no response | **Uncertain** whether the statement applied. | Check idempotency/outcome; do not retry blindly. |
+| Schema error, missing permissions, bad bind type | Invalid query. | Fix the bug; do not call it an optimistic conflict. |
 
-Response `[applied]=false` của conditional statement có thể kèm một số giá trị hiện tại, tùy cú pháp và phiên bản. **Không mặc định response là một entity snapshot đầy đủ**. Trong quy trình minh họa, cách đơn giản và rõ nhất là SELECT lại những cột cần cho phép tính.
+An `[applied]=false` response on a conditional statement may carry some current values depending on syntax and version. **Do not assume the response is a complete entity snapshot.** In this illustrative flow, the simplest and clearest approach is to SELECT the columns needed for the calculation again.
 
-## 4. Vòng đúng: đọc lại → tính lại → thử lại
+## 4. The Right Loop: Re-Read → Recompute → Retry
 
-Nếu B chỉ gửi lại CQL cũ:
+If B merely resends the old CQL:
 
 ```sql
--- Sai: snapshot remaining=5, version=10 đã cũ.
+-- Wrong: snapshot remaining=5, version=10 is stale.
 UPDATE stock_by_sku
 SET remaining = 2, version = 11
 WHERE sku = 'SKU-001'
 IF version = 10;
 ```
 
-thì điều kiện tiếp tục không khớp. Nhưng **chỉ sửa** `IF version=11` rồi giữ `remaining=2` còn nguy hiểm hơn:
+the condition keeps failing. Yet **only changing** `IF version=11` while keeping `remaining=2` is even more dangerous:
 
 ```sql
--- Sai nghiệp vụ: đổi version trong IF nhưng không tính lại remaining.
+-- Business bug: changed version in IF without recomputing remaining.
 UPDATE stock_by_sku
 SET remaining = 2, version = 12
 WHERE sku = 'SKU-001'
 IF version = 11;
 ```
 
-B muốn giữ 3 đơn vị, và sau A còn 3. Kết quả đúng phải là **0**, không phải 2. Vòng xử lý cần có ba bước:
+B wants to reserve 3 units, and after A there are 3 left. The correct result must be **0**, not 2. The handling loop needs three steps:
 
-1. **Đọc lại:** `remaining=3, version=11`.
-2. **Tính lại:** `3-3=0` và `11+1=12`.
-3. **Thử lại:** CAS `IF version=11` với giá trị mới.
+1. **Re-read:** `remaining=3, version=11`.
+2. **Recompute:** `3-3=0` and `11+1=12`.
+3. **Retry:** CAS `IF version=11` with the newly computed values.
 
 ```sql
 UPDATE stock_by_sku
@@ -181,105 +181,105 @@ WHERE sku = 'SKU-001'
 IF version = 11;
 ```
 
-Nếu không có writer mới chen vào và CAS được áp dụng, hai reservation độc lập hoàn tất chính xác:
+Assuming no new writer intervenes and the CAS applies, both independent reservations complete accurately:
 
 ```text
-Ban đầu: remaining=5, version=10
-A giữ 2 -> remaining=3, version=11 -> applied=true
-B đọc lại (3,11), giữ 3
-         -> remaining=0, version=12 -> applied=true
+Initial: remaining=5, version=10
+A reserves 2 -> remaining=3, version=11 -> applied=true
+B re-reads (3,11), reserves 3
+             -> remaining=0, version=12 -> applied=true
 ```
 
-### Khi đọc lại thấy không đủ hàng
+### When Re-Reading Shows Insufficient Stock
 
-Nếu B muốn giữ **4** thay vì 3, sau khi A giữ 2 thì `remaining=3`. B phải **trả OUT_OF_STOCK**, không tìm cách “nâng version cho đến khi thành công”.
+If B wanted **4** instead of 3, after A reserved 2 then `remaining=3`. B must **return OUT_OF_STOCK**, never try to "bump version until it succeeds."
 
-**Retry không có nghĩa phải thành công bằng mọi giá.** Trạng thái mới có thể khiến điều kiện nghiệp vụ không còn hợp lệ.
+**Retrying does not mean succeeding at all costs.** The new state may make the business condition invalid.
 
-### Sơ đồ quyết định
+### Decision Diagram
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu với SKU và quantity"] --> B["Đọc snapshot mới nhất theo khóa"]
-    B --> C{"Row và dữ liệu hợp lệ?"}
-    C -- "Không" --> X["NOT_FOUND hoặc lỗi dữ liệu"]
-    C -- "Có" --> D{"remaining đủ quantity?"}
-    D -- "Không" --> O["OUT_OF_STOCK"]
-    D -- "Có" --> E["Tính newRemaining/newVersion<br/>từ snapshot vừa đọc"]
+    A["Receive request with SKU and quantity"] --> B["Read latest snapshot by key"]
+    B --> C{"Row and data valid?"}
+    C -- "No" --> X["NOT_FOUND or data error"]
+    C -- "Yes" --> D{"remaining >= quantity?"}
+    D -- "No" --> O["OUT_OF_STOCK"]
+    D -- "Yes" --> E["Compute newRemaining/newVersion<br/>from newly read snapshot"]
     E --> F["UPDATE ... IF version = oldVersion"]
-    F --> G{"Kết quả xác định?"}
-    G -- "Timeout" --> U["Outcome unknown;<br/>kiểm tra idempotency"]
-    G -- "Có" --> H{"wasApplied()?"}
-    H -- "true" --> S["Ghi thành công"]
-    H -- "false" --> R{"Còn retry budget?"}
-    R -- "Có" --> B
-    R -- "Không" --> L["CONFLICT_RETRY_EXHAUSTED"]
+    F --> G{"Deterministic result?"}
+    G -- "Timeout" --> U["Outcome unknown;<br/>check idempotency"]
+    G -- "Yes" --> H{"wasApplied()?"}
+    H -- "true" --> S["Write succeeded"]
+    H -- "false" --> R{"Retry budget left?"}
+    R -- "Yes" --> B
+    R -- "No" --> L["CONFLICT_RETRY_EXHAUSTED"]
 ```
 
-**Nhánh `applied=false` khác hoàn toàn nhánh timeout**: một nhánh xác nhận điều kiện không được áp dụng, nhánh kia chưa cho biết outcome.
+**The `applied=false` branch is fundamentally different from the timeout branch**: one confirms the condition was not applied, while the other leaves the outcome unknown.
 
-## 5. Recompute là thực hiện lại quy tắc nghiệp vụ
+## 5. Recompute Means Re-Evaluating Business Rules
 
-“Tính lại” không đơn giản là tăng `version`. Nó nghĩa là **kiểm tra lại toàn bộ tiền đề** của ý định trên snapshot mới.
+"Recomputing" is not simply incrementing `version`. It means **re-checking all preconditions** of the intent against the new snapshot.
 
-| Bài toán | Cần đọc lại | Cần tính/kiểm tra lại |
+| Problem | What to Re-Read | What to Recompute / Re-Check |
 | --- | --- | --- |
-| Giữ hàng | `remaining`, `version`, trạng thái SKU | Có đủ hàng? SKU còn bán? Số lượng mới? |
-| Áp mã giảm giá | Quota, số lượt đã dùng, version | Có vượt giới hạn? Mã còn hợp lệ? |
-| Đổi trạng thái đơn | Status và version | Chuyển tiếp trạng thái còn hợp lệ? |
-| Sửa hồ sơ người dùng | Các field liên quan và version | Merge hay báo conflict khi field khác đã đổi? |
-| Hạn mức API | Quota, cửa sổ thời gian, version | Request có còn được phép thực hiện? |
+| Reserve stock | `remaining`, `version`, SKU status | Enough stock? SKU still active? New quantity? |
+| Apply promo code | Quota, used count, version | Limit exceeded? Code still valid? |
+| Change order status | Status and version | Is the state transition still legal? |
+| Edit user profile | Relevant fields and version | Merge or report conflict when other fields changed? |
+| API rate quota | Quota, time window, version | Is the request still allowed to proceed? |
 
-Ví dụ:
+Example:
 
 ```text
-Ban đầu: order.status=PENDING, version=7
-A xác nhận thanh toán -> PAID, version=8
-B muốn hủy, đã đọc PENDING/v7
+Initial: order.status=PENDING, version=7
+A confirms payment -> PAID, version=8
+B wants to cancel, having read PENDING/v7
 
-B CAS bị conflict.
-B đọc lại thấy PAID/v8.
+B's CAS hits a conflict.
+B re-reads and sees PAID/v8.
 
-Quy tắc nghiệp vụ có thể:
-  - cho phép PAID -> CANCELLATION_REQUESTED;
-  - từ chối hủy trực tiếp;
-  - hoặc yêu cầu một quy trình hoàn tiền.
+Business rules might:
+  - allow PAID -> CANCELLATION_REQUESTED;
+  - reject direct cancellation;
+  - or require a refund workflow.
 
-B không được tự ép status=CANCELLED
-chỉ vì version mới là 8.
+B must not force status=CANCELLED
+just because the new version is 8.
 ```
 
-Đọc lại nhằm xác định **quyết định mới đúng là gì**, không phải để tìm một version dễ thắng.
+Re-reading determines **what the right new decision is**, not how to find an easy version to win with.
 
-## 6. Kết quả không áp dụng là dữ liệu, không nhất thiết là exception
+## 6. Unapplied Outcome Is Data, Not Necessarily an Exception
 
-Java Driver 4.x cung cấp `ResultSet.wasApplied()` cho câu lệnh điều kiện:
+Java Driver 4.x provides `ResultSet.wasApplied()` for conditional statements:
 
 ```java
 ResultSet resultSet = session.execute(boundConditionalUpdate);
 
 if (resultSet.wasApplied()) {
-    // LWT được áp dụng.
+    // LWT was applied.
 } else {
-    // Điều kiện IF không thỏa: đọc lại và tính lại.
+    // IF condition failed: re-read and recompute.
 }
 ```
 
-Không viết:
+Do not write:
 
 ```java
-// Sai vì bỏ qua kết quả điều kiện:
+// Wrong because conditional result is ignored:
 session.execute(boundConditionalUpdate);
 return true;
 ```
 
-Trong API HTTP, `409 Conflict` khi hết retry budget là một lựa chọn thường hợp lý. Nhưng không nên biến “không đủ hàng” thành lỗi hạ tầng, cũng không coi timeout là phiên bản khác của `409`. Hợp đồng API nên có mã lỗi máy đọc được cho từng nhánh.
+In an HTTP API, returning `409 Conflict` when the retry budget is exhausted is often reasonable. However, do not turn "out of stock" into an infrastructure error, and do not treat a timeout as another form of `409`. The API contract should have machine-readable error codes for each branch.
 
-## 7. Triển khai Java với CqlSession và retry có giới hạn
+## 7. Java Implementation with CqlSession and Bounded Retries
 
-Ví dụ sau dùng **Java 17+**, **Java Driver 4.x** và `CqlSession` được Spring inject. Nó tập trung vào việc xử lý xung đột **đã có kết quả xác định**, không tự retry timeout.
+The following example uses **Java 17+**, **Java Driver 4.x**, and a Spring-injected `CqlSession`. It focuses on handling conflicts with a **deterministic result**, without automatically retrying timeouts.
 
-### 7.1. Snapshot và kết quả
+### 7.1. Snapshot and Result Types
 
 ```java
 public record StockSnapshot(int remaining, long version) {
@@ -293,7 +293,7 @@ public enum ReservationResult {
 }
 ```
 
-### 7.2. Gateway với prepared statements
+### 7.2. Gateway with Prepared Statements
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -367,7 +367,7 @@ public final class StockCasGateway {
                 return ReservationResult.RESERVED;
             }
 
-            // Conflict: vòng tiếp theo đọc lại trạng thái và tính lại.
+            // Conflict: next iteration re-reads state and recomputes.
         }
 
         return ReservationResult.CONFLICT_RETRY_EXHAUSTED;
@@ -394,70 +394,70 @@ public final class StockCasGateway {
 }
 ```
 
-**Giả định cần xác nhận khi triển khai:**
+**Assumptions to verify on deployment:**
 
-- Bảng `stock_by_sku` đã được tạo trước khi gateway prepare CQL.
-- Các row tồn kho được khởi tạo với `remaining >= 0` và version khác null.
-- Mọi writer thay đổi tồn kho đều dùng cùng protocol version/CAS.
-- Lựa chọn `LOCAL_QUORUM + LOCAL_SERIAL` phù hợp với kiến trúc **một local DC được điều phối** trong ví dụ. Đây **không phải khuyến nghị mặc định cho mọi triển khai đa DC**.
-- Client có trách nhiệm idempotency khi retry một yêu cầu nghiệp vụ bị timeout.
+- The `stock_by_sku` table is created before the gateway prepares CQL.
+- Stock rows are initialized with `remaining >= 0` and a non-null version.
+- Every writer modifying stock uses the same version/CAS protocol.
+- Choosing `LOCAL_QUORUM + LOCAL_SERIAL` fits the **single coordinated local DC** architecture in this example. It is **not a default recommendation for every multi-DC deployment**.
+- Clients handle idempotency when retrying a timed-out business request.
 
-Mỗi lượt đều tạo `BoundStatement` từ tham số riêng, trong khi `PreparedStatement` và `CqlSession` được tái sử dụng. **Không tự tạo hoặc đóng một session cho mỗi HTTP request**.
+Each iteration creates a `BoundStatement` from fresh parameters while reusing `PreparedStatement` and `CqlSession`. **Never create or close a session per HTTP request.**
 
-### Vì sao ví dụ không catch và retry mọi exception?
+### Why Does This Example Not Catch and Retry Every Exception?
 
-LWT có thể **đã được áp dụng** trước khi một timeout khiến client không nhận phản hồi. Nếu catch mọi exception rồi đọc lại và trừ tiếp, một request giữ hàng có thể trừ hàng **hai lần**. Gateway trên chỉ tự retry khi có kết quả xác định `wasApplied()==false`; lỗi không chắc outcome phải được xử lý theo quy trình idempotency riêng.
+An LWT may **have already been applied** before a timeout prevented the client from receiving the response. Catching every exception, re-reading, and deducting again can cause a reservation request to deduct stock **twice**. The gateway above only retries automatically on a deterministic `wasApplied()==false` outcome; uncertain-outcome errors must go through a dedicated idempotency workflow.
 
-## 8. Phân loại kết quả trước khi quyết định hành động
+## 8. Classifying Outcomes Before Deciding Actions
 
-| Tình huống | Đã biết lần ghi áp dụng chưa? | Hướng xử lý |
+| Scenario | Do We Know If Write Applied? | Handling |
 | --- | --- | --- |
-| `wasApplied()==true` | Có. | Kết thúc lần ghi, không lặp lại ý định. |
-| `wasApplied()==false` | Có, lần CAS này **không** được áp dụng. | SELECT lại, chạy lại luật nghiệp vụ, retry có giới hạn. |
-| SELECT lại thấy hàng không đủ | Có kết quả quan sát về điều kiện nghiệp vụ. | OUT_OF_STOCK, không CAS tiếp. |
-| SELECT không có row | Có kết quả đọc tại thời điểm ấy. | NOT_FOUND hoặc luồng tạo mới riêng với `IF NOT EXISTS`. |
-| Timeout ở câu CAS | **Không chắc**. | Xác minh outcome bằng operation ID/thiết kế idempotent. |
-| Lỗi schema, quyền, bind type | Lỗi không thuộc version conflict. | Sửa schema/config/code, không retry mù quáng. |
-| Không đủ replica đáp ứng CL | Không thể thực hiện theo yêu cầu consistency. | Trả lỗi khả dụng/điều tra topology, không tự hạ CL. |
+| `wasApplied()==true` | Yes. | Finish write; do not repeat intent. |
+| `wasApplied()==false` | Yes, this CAS attempt was **not** applied. | Re-SELECT, re-run business rules, bounded retry. |
+| Re-SELECT shows insufficient stock | Observed result on business precondition. | `OUT_OF_STOCK`, no further CAS. |
+| SELECT returns no row | Read result at that moment. | `NOT_FOUND` or dedicated creation flow with `IF NOT EXISTS`. |
+| Timeout on CAS statement | **Uncertain**. | Verify outcome via operation ID/idempotent design. |
+| Schema, permission, or bind type error | Error unrelated to version conflict. | Fix schema/config/code; do not retry blindly. |
+| Insufficient replicas for CL | Cannot satisfy consistency requirement. | Return availability error / investigate topology; do not lower CL blindly. |
 
-**Không biến timeout thành `applied=false`.** Xung đột và sự cố truyền thông có ngữ nghĩa khác nhau, dù đều khiến client chưa thể trả “thành công”.
+**Never turn a timeout into `applied=false`.** Conflicts and communication failures have different semantics even though both prevent returning "success" yet.
 
-## 9. Timeout có thể khiến giữ hàng hai lần
+## 9. Timeouts Can Cause Double Reservations
 
-Giả sử A gửi:
+Suppose A sends:
 
 ```text
-Đã đọc: remaining=5, version=10
-CAS:     remaining=3, version=11 IF version=10
+Read: remaining=5, version=10
+CAS:  remaining=3, version=11 IF version=10
 ```
 
-Cassandra có thể đã áp dụng LWT, nhưng response bị mất. Client nhận timeout. Nếu ứng dụng coi timeout như conflict:
+Cassandra may have applied the LWT while the response was lost. The client receives a timeout. If the application treats the timeout as a conflict:
 
 ```text
 Timeout
   ↓
-Đọc lại thấy remaining=3, version=11
+Re-reads remaining=3, version=11
   ↓
-Không có operation ID để nhận diện request cũ
+No operation ID to recognize the old request
   ↓
-Lại trừ thêm 2
+Deducts 2 again
   ↓
-CAS còn remaining=1, version=12
+CAS leaves remaining=1, version=12
 ```
 
-Thế là **một ý định giữ 2 đơn vị đã làm trừ 4**. Đây là lỗi ở tầng nghiệp vụ, không phải lỗi so sánh version của từng CAS.
+Thus, **one intent to reserve 2 units deducted 4**. This is a business-layer bug, not a bug in individual CAS version comparisons.
 
-Sau timeout có nhiều khả năng:
+After a timeout, several possibilities exist:
 
-- CAS chưa được áp dụng.
-- CAS đã được áp dụng nhưng phản hồi mất.
-- Quyết định có thể đang được hoàn tất và client thiếu thông tin.
+- CAS was not applied.
+- CAS was applied, but the response was lost.
+- The decision may still be completing while the client lacks info.
 
-Muốn xử lý đúng, hệ thống phải có một **cách xác định ý định nghiệp vụ đã được thực hiện chưa** hoặc một protocol khiến retry cùng ý định trở nên idempotent. Đọc `remaining/version` mới **không đủ** để phân biệt “request A đã thành công” với “một request khác đã trừ số lượng tương tự”.
+To handle this properly, the system must have a **way to determine whether the business intent already executed** or a protocol making retries of the same intent idempotent. Reading the new `remaining/version` alone **is not enough** to distinguish "Request A succeeded" from "another request deducted a similar quantity."
 
-## 10. Idempotency key và sổ ghi nhận thao tác
+## 10. Idempotency Keys and Operation Ledgers
 
-Một API giữ hàng có thể yêu cầu `operationId` ổn định:
+A reservation API can require a stable `operationId`:
 
 ```text
 POST /reservations
@@ -470,64 +470,64 @@ Body:
 }
 ```
 
-Client phải gửi **cùng operation ID** khi thử lại cùng ý định. Nếu mỗi lần retry sinh ID mới, backend khó phân biệt retry với yêu cầu giữ hàng độc lập.
+The client must send **the same operation ID** when retrying the same intent. If each retry generates a new ID, the backend cannot easily distinguish retries from independent reservation requests.
 
-### Chỉ lưu last_operation_id chưa đủ
+### Storing Only last_operation_id Is Not Enough
 
 ```text
-Request A thành công -> last_operation_id=A
-Request B thành công -> last_operation_id=B
-Client A retry sau đó:
-  last_operation_id đã là B
-  không biết A đã từng thành công
+Request A succeeds -> last_operation_id=A
+Request B succeeds -> last_operation_id=B
+Client A retries later:
+  last_operation_id is already B
+  cannot tell whether A ever succeeded
 ```
 
-Một thiết kế bền vững cần **sổ ghi các operation ID đã xử lý**, trạng thái/kết quả của chúng và giao thức gắn việc ghi trạng thái với dấu đã thực hiện. Bởi Cassandra không cung cấp ACID transaction tùy ý qua mọi partition, viết operation record ở một partition rồi CAS stock ở partition khác **không tự động trở thành một giao dịch nguyên tử**.
+A durable design needs a **ledger of processed operation IDs**, their states/outcomes, and a protocol tying state updates to execution markers. Because Cassandra does not provide arbitrary ACID transactions across partitions, writing an operation record in one partition and CAS-updating stock in another partition **does not automatically form an atomic transaction**.
 
-| Hướng tiếp cận | Điểm mạnh | Giới hạn |
+| Approach | Strengths | Limitations |
 | --- | --- | --- |
-| Tạo operation record bằng `IF NOT EXISTS` | Phát hiện ID được gửi lại. | Không tự đảm bảo thay đổi stock ở partition khác đồng thời commit. |
-| Phối hợp dấu operation và state trong phạm vi có CAS nhất quán | Có thể xây protocol ghi nhận kết quả chặt hơn. | Cần thiết kế khóa, hot partition, giới hạn LWT đúng phiên bản. |
-| State machine `PENDING/APPLIED/FAILED` kèm reconciliation | Hỗ trợ partial failure và tiếp tục sau restart. | Tăng độ phức tạp, cần worker/monitoring. |
-| Dịch vụ đặt chỗ chuyên trách | Tập trung điều phối cạnh tranh. | Thêm tầng failover, hàng đợi, điểm nghẽn cần quản lý. |
+| Create operation record via `IF NOT EXISTS` | Detects replayed IDs. | Does not automatically commit stock changes in another partition simultaneously. |
+| Coordinate operation marker and state within a single consistent CAS scope | Enables tighter result-recording protocols. | Requires key design, hot-partition care, and version-scoped LWT limits. |
+| `PENDING/APPLIED/FAILED` state machine with reconciliation | Supports partial failures and crash recovery. | Increases complexity; requires workers/monitoring. |
+| Dedicated reservation service | Centralizes contention coordination. | Adds failover, queueing, and bottleneck management layers. |
 
-**Không hứa exactly-once** chỉ từ hai lệnh CQL có consistency level mạnh; phải phân tích mọi đường lỗi và thử lại trong workflow.
+**Do not promise exactly-once** merely from two CQL statements at strong consistency levels; analyze every failure and retry path in the workflow.
 
-## 11. Retry budget: phải biết dừng
+## 11. Retry Budget: Knowing When to Stop
 
-Một vòng `while(true)` với LWT trên partition nóng có thể tạo:
+An unbounded `while(true)` loop with LWT on a hot partition can cause:
 
-- Nhiều Paxos rounds và lưu lượng phối hợp.
-- Hàng loạt request cùng đọc một version, xung đột rồi đồng loạt thử lại.
-- Latency dài vượt HTTP deadline.
-- Tiêu thụ CPU, kết nối và thread cho những request cuối cùng sẽ bị từ chối.
+- Excessive Paxos rounds and coordination traffic.
+- Herds of requests reading the same version, colliding, and retrying together.
+- Long latencies exceeding HTTP deadlines.
+- Wasted CPU, connections, and threads for requests that will ultimately be rejected.
 
-Nên giới hạn đồng thời:
+Bound multiple dimensions simultaneously:
 
-1. **Số lượt CAS:** ví dụ 3–5 lần cho một request, tùy workload.
-2. **Deadline:** không thử lại khi ngân sách thời gian sắp hết.
-3. **Backoff và jitter:** tránh toàn bộ request retry đúng cùng một thời điểm.
-4. **Rate limit/contending-key controls:** giảm bão truy cập lên cùng partition.
+1. **CAS attempt count:** e.g., 3–5 attempts per request depending on workload.
+2. **Deadline:** stop retrying when the time budget is nearly exhausted.
+3. **Backoff and jitter:** avoid all requests retrying at the exact same instant.
+4. **Rate limits / contending-key controls:** prevent traffic storms on the same partition.
 
-Ví dụ chính sách **chỉ minh họa**, không phải thông số khuyến nghị cố định:
+Illustrative policy example (**illustrative only**, not fixed recommended parameters):
 
 ```text
 Max attempts = 4
 Max elapsed  = 800 ms
-Sau conflict:
-  retry 2: ngẫu nhiên 15..35 ms
-  retry 3: ngẫu nhiên 35..80 ms
-  retry 4: ngẫu nhiên 80..160 ms
+After conflict:
+  retry 2: random 15..35 ms
+  retry 3: random 35..80 ms
+  retry 4: random 80..160 ms
 
-Hết ngân sách:
-  trả CONFLICT_RETRY_EXHAUSTED
+Budget exhausted:
+  return CONFLICT_RETRY_EXHAUSTED
 ```
 
-Nếu dùng reactive/nonblocking execution, không chặn event loop bằng `Thread.sleep`. Dùng cơ chế scheduling phù hợp với kiến trúc. Ngay cả khi mã đồng bộ, phải giữ giới hạn thời gian hợp lý.
+If using reactive/nonblocking execution, do not block the event loop with `Thread.sleep`. Use scheduling mechanisms appropriate to your architecture. Even in synchronous code, enforce strict time bounds.
 
-## 12. Serial consistency và regular consistency
+## 12. Serial Consistency and Regular Consistency
 
-Java Driver cho phép cấu hình trên conditional statement:
+The Java Driver allows configuring both on a conditional statement:
 
 ```java
 BoundStatement write = conditionalUpdate
@@ -537,46 +537,46 @@ BoundStatement write = conditionalUpdate
                 DefaultConsistencyLevel.LOCAL_SERIAL);
 ```
 
-**Regular CL** (như `QUORUM`, `LOCAL_QUORUM`) là ngưỡng phản hồi cho đọc/ghi; **serial CL** (như `SERIAL`, `LOCAL_SERIAL`) liên quan tới giai đoạn LWT/Paxos. Dùng `LOCAL_QUORUM` cho một UPDATE **không có IF** không biến nó thành CAS.
+**Regular CL** (like `QUORUM`, `LOCAL_QUORUM`) governs replica response thresholds for reads/writes; **serial CL** (like `SERIAL`, `LOCAL_SERIAL`) governs the LWT/Paxos phase. Using `LOCAL_QUORUM` on an `UPDATE` **without `IF`** does not turn it into CAS.
 
-### Cần lưu ý trong hệ nhiều datacenter
+### Multi-Datacenter Considerations
 
-Hai quorum cục bộ ở các DC khác nhau không nhất thiết giao nhau. Khi cần thứ tự điều phối mạnh xuyên vùng, phải chọn serial consistency và client routing được thiết kế, kiểm chứng theo topology/phiên bản. **Không trộn tùy tiện `SERIAL` với `LOCAL_SERIAL` cho những writer trên cùng state** rồi khẳng định có một quy tắc tuần tự hóa toàn cụm.
+Two local quorums in different DCs do not necessarily intersect. When strong cross-region coordination order is required, choose serial consistency and client routing designed and verified for your topology/version. **Never arbitrarily mix `SERIAL` and `LOCAL_SERIAL` across writers on the same state** and claim cluster-wide serialization.
 
-Kết quả `applied=false` không được “sửa” bằng hạ consistency level; điều kiện vẫn sai, còn ngưỡng phản hồi yếu hơn có thể làm thay đổi hợp đồng nhất quán mà ứng dụng cần.
+An `applied=false` result cannot be "fixed" by lowering consistency levels; the condition is still false, while weaker response thresholds can break the consistency contract your application needs.
 
-## 13. Mọi writer phải tuân theo cùng một giao thức version
+## 13. Every Writer Must Follow the Same Version Protocol
 
-Gateway CAS ở phần trước chỉ an toàn theo các giả định **về tất cả writer cùng thay đổi trạng thái**. Xét trường hợp một service cũ hoặc script vận hành vẫn ghi:
+The CAS gateway above is safe only under assumptions **about every writer modifying the state**. Consider a legacy service or ops script still writing:
 
 ```sql
--- Phản ví dụ: ghi thường, bỏ qua version.
+-- Anti-pattern: regular write ignoring version.
 UPDATE stock_by_sku
 SET remaining = 100
 WHERE sku = 'SKU-001';
 ```
 
-Nếu script thay `remaining` nhưng **không tăng version**, một gateway đã đọc `version=11` trước đó có thể tiếp tục thực hiện `IF version=11` như thể snapshot chưa bị thay đổi. Khi ấy kiểm tra version không còn đủ đại diện cho mọi thay đổi trạng thái nghiệp vụ.
+If the script updates `remaining` **without incrementing version**, a gateway that previously read `version=11` can continue running `IF version=11` as if the snapshot had not changed. Version checks then no longer represent all business state changes.
 
-Quy tắc triển khai:
+Deployment rules:
 
-1. Liệt kê **mọi** đường ghi vào trạng thái được bảo vệ: REST, job nền, nhập dữ liệu, công cụ quản trị, migration, retry và service cũ.
-2. Buộc mỗi đường ghi liên quan phải dùng cùng chiến lược bảo vệ trạng thái hoặc một protocol tương thích đã được chứng minh.
-3. Không để một luồng dùng CAS, luồng khác dùng `UPDATE` thường trên cùng dữ liệu cần bảo vệ.
-4. Giữ cách khởi tạo `version` nhất quán.
-5. Kiểm thử cạnh tranh **qua nhiều service** chứ không chỉ hai lời gọi cùng một method.
+1. Enumerate **every** write path touching protected state: REST, background jobs, imports, admin tools, migrations, retries, and legacy services.
+2. Require every relevant write path to use the same state-protection strategy or a proven compatible protocol.
+3. Never allow one flow to use CAS while another runs regular `UPDATE` on the same protected data.
+4. Keep `version` initialization consistent.
+5. Test contention **across multiple services**, not just two calls to the same method.
 
-### Tại sao optimistic locking là một quy ước toàn hệ thống?
+### Why Is Optimistic Locking a System-Wide Convention?
 
-Optimistic locking không phải “một tính năng tự bật trên cột `version`”. Nó là **giao thức**: mọi thay đổi có liên quan đều phải kiểm tra snapshot phù hợp và tiến version đúng cách.
+Optimistic locking is not "a feature automatically turned on for a `version` column." It is a **protocol**: every relevant change must check the matching snapshot and advance the version properly.
 
-Không tuân thủ giao thức có thể tạo lỗi âm thầm: mỗi CAS riêng lẻ vẫn trả applied=true đúng điều kiện được đưa ra, nhưng điều kiện ấy không còn đại diện cho trạng thái thực tế của nghiệp vụ.
+Violating the protocol causes silent bugs: each individual CAS still returns `applied=true` for its stated condition, yet that condition no longer reflects true business state.
 
-## 14. Repository và @Version trong Spring Data Cassandra
+## 14. Repositories and @Version in Spring Data Cassandra
 
-Spring Data Cassandra cho phép ánh xạ entity theo `@Table` và `@PrimaryKey`. Các phiên bản hỗ trợ optimistic locking có thể dùng `@Version` để quản lý phiên bản khi ghi entity qua những đường API tương ứng.
+Spring Data Cassandra maps entities via `@Table` and `@PrimaryKey`. Versions supporting optimistic locking can use `@Version` to manage revisions when saving entities via matching API paths.
 
-Entity minh họa:
+Illustrative entity:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -597,7 +597,7 @@ public class Stock {
     @Column("version")
     private Long version;
 
-    // Constructor, getters/setters theo quy ước dự án.
+    // Constructors, getters/setters per project conventions.
 }
 ```
 
@@ -611,14 +611,14 @@ public interface StockRepository
 }
 ```
 
-**Cần kiểm chứng phiên bản:** khả năng và hành vi cụ thể của `@Version` phụ thuộc phiên bản Spring Data Cassandra, đường ghi repository/template, cách khởi tạo entity mới, điều kiện CQL được tạo ra và loại exception khi conflict. Không được mặc định rằng chỉ đặt tên property là `version` sẽ kích hoạt CAS; cũng không tự coi mọi `save(entity)` là LWT nếu không cấu hình hợp lệ.
+**Verify your version:** exact capabilities and behavior of `@Version` depend on the Spring Data Cassandra version, repository/template write path, new-entity initialization, generated CQL conditions, and conflict exception types. Never assume simply naming a property `version` enables CAS; nor assume every `save(entity)` is an LWT without proper configuration.
 
-### Service cần đọc lại entity sau conflict
+### Service Must Re-Read the Entity After a Conflict
 
-Một mẫu sai:
+Broken pattern:
 
 ```java
-// Sai: giữ cùng object đã bị conflict.
+// Wrong: keeps the same conflicted object.
 Stock stock = repository.findById(sku).orElseThrow();
 stock.setRemaining(stock.getRemaining() - quantity);
 
@@ -627,18 +627,18 @@ while (true) {
         repository.save(stock);
         break;
     } catch (OptimisticLockingFailureException ex) {
-        // Không tải lại: vẫn lưu snapshot cũ!
+        // Did not reload: keeps saving the stale snapshot!
     }
 }
 ```
 
-Đây là phản ví dụ. Nó vừa có vòng lặp vô hạn, vừa giữ `remaining/version` từ ảnh chụp cũ.
+This is an anti-pattern. It combines an infinite loop with keeping `remaining/version` from the stale snapshot.
 
-Một hướng pseudocode đúng hơn:
+A better pseudocode direction:
 
 ```java
-// Pseudocode: chỉ đúng khi đã xác nhận optimistic locking
-// của repository trên phiên bản đang dùng.
+// Pseudocode: valid only after confirming repository optimistic locking
+// on your target version.
 for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     Stock fresh = repository.findById(sku).orElseThrow();
     if (fresh.getRemaining() < quantity) {
@@ -651,29 +651,29 @@ for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         repository.save(fresh);
         return RESERVED;
     } catch (OptimisticLockingFailureException conflict) {
-        // Vòng tiếp theo bắt buộc findById() và tính lại.
+        // Next iteration must call findById() and recompute.
     }
 }
 return CONFLICT_RETRY_EXHAUSTED;
 ```
 
-Pseudocode này bỏ qua khai báo import/enum, timeout policy và idempotency nhằm làm rõ **điểm bắt buộc đọc lại**. Trong dự án thật, cần xác nhận exception cụ thể thuộc optimistic locking, phân biệt với timeout và không catch tổng quát mọi `RuntimeException` thành conflict.
+This pseudocode omits imports/enums, timeout policies, and idempotency to highlight the **mandatory re-read step**. In real projects, confirm the exact optimistic-locking exception type, distinguish it from timeouts, and avoid catching every `RuntimeException` as a conflict.
 
-### Khi nào chọn prepared CQL thay vì @Version?
+### When to Choose Prepared CQL Instead of @Version?
 
-| Nhu cầu | Hướng phù hợp hơn |
+| Need | Better Fit |
 | --- | --- |
-| CRUD entity có version với support được xác nhận | Repository/`CassandraTemplate` có optimistic locking. |
-| Muốn điều kiện `IF status = 'PENDING'` hoặc guard tùy chỉnh | Conditional CQL tường minh qua driver/template thích hợp. |
-| Phải kiểm soát regular/serial consistency cho từng request | `CqlSession` và statement options cụ thể. |
-| Muốn phân biệt rõ `[applied]` và giữ nguyên kiểu kết quả | Prepared CQL rồi đọc `wasApplied()`. |
-| Muốn cập nhật đúng một vài cột mà không ghi lại entity thiếu dữ liệu | Lệnh `UPDATE` mục tiêu với khóa/điều kiện đầy đủ. |
+| Versioned entity CRUD with confirmed framework support | Repository/`CassandraTemplate` with optimistic locking. |
+| Custom conditions like `IF status = 'PENDING'` or custom guards | Explicit conditional CQL via appropriate driver/template. |
+| Per-request control over regular/serial consistency | `CqlSession` with explicit statement options. |
+| Clear `[applied]` inspection preserving result shape | Prepared CQL reading `wasApplied()`. |
+| Updating a few specific columns without saving a partial entity | Targeted `UPDATE` statement with full keys and conditions. |
 
-Không có API Java nào thay thế được việc hiểu CQL sẽ được sinh như thế nào.
+No Java API substitutes for understanding what CQL gets generated.
 
-## 15. CassandraTemplate, CqlTemplate và CqlSession: ranh giới trách nhiệm
+## 15. CassandraTemplate, CqlTemplate, and CqlSession: Responsibility Boundaries
 
-Một ứng dụng có thể dùng nhiều abstraction:
+An application can combine multiple abstractions:
 
 ```text
 HTTP / Business Service
@@ -681,303 +681,303 @@ HTTP / Business Service
    +-- SELECT snapshot ------------------------+
    |       Repository / CassandraTemplate      |
    |                                           |
-   +-- Tính và kiểm tra luật nghiệp vụ ---------+
+   +-- Compute & validate business rules ------+
    |                                           |
    +-- UPDATE ... IF version ------------------+
    |       CqlTemplate / CqlSession            |
    |                                           |
-   +-- Nếu applied=false: SELECT lại ----------+
+   +-- If applied=false: re-SELECT ------------+
 ```
 
-`CassandraTemplate` dùng metadata entity mapping; `CqlTemplate` làm việc gần CQL và RowMapper; `CqlSession` là API của Java Driver. Chúng có thể dùng **hạ tầng kết nối Spring quản lý** trong cùng ứng dụng.
+`CassandraTemplate` uses entity mapping metadata; `CqlTemplate` works close to CQL and `RowMapper`; `CqlSession` is the Java Driver API. They can share **Spring-managed connection infrastructure** inside the same application.
 
-Nếu kết hợp nhiều API, hãy xác nhận:
+When combining multiple APIs, verify:
 
-- Cùng **keyspace, bảng và khóa**.
-- Cùng kiểu dữ liệu CQL, converters và semantics của `version`.
-- Không có một repository path khác `save()` mà vô tình ghi thường bỏ qua CAS.
-- Regular/serial CL được chọn có chủ đích.
-- Thứ tự bind parameters chính xác.
-- Không đóng `CqlSession` được Spring inject sau từng request.
+- Same **keyspace, table, and keys**.
+- Same CQL data types, converters, and `version` semantics.
+- No other repository path besides `save()` accidentally writes unconditionally and bypasses CAS.
+- Deliberately chosen regular/serial CLs.
+- Exact bind parameter order.
+- Never closing the Spring-injected `CqlSession` after individual requests.
 
-**Dùng cùng session không gộp SELECT và UPDATE thành transaction.** Lệnh `IF` mới thực hiện điều kiện bảo vệ trạng thái trong đường ghi.
+**Sharing a session does not merge `SELECT` and `UPDATE` into a transaction.** The `IF` clause is what enforces the state guard on the write path.
 
-## 16. Bản ghi chưa tồn tại, bị xóa và dữ liệu legacy
+## 16. Absent Records, Deleted Records, and Legacy Data
 
-Không phải mọi conflict đều đơn giản là “version đã tăng”.
+Not every conflict is simply "version incremented."
 
-### Row chưa tồn tại
+### Row Does Not Exist Yet
 
-Nếu `SELECT` trả không có hàng, service nên quyết định:
+If `SELECT` returns no row, the service should decide:
 
-- Trả `NOT_FOUND`.
-- Hoặc khởi tạo bằng quy trình tạo mới với `INSERT ... IF NOT EXISTS`, khi nghiệp vụ cho phép.
+- Return `NOT_FOUND`.
+- Or initialize via a creation workflow using `INSERT ... IF NOT EXISTS`, when business logic allows.
 
-Không thay mọi nhánh không tồn tại bằng `UPDATE` thường. Trong Cassandra, `UPDATE` có semantics upsert; không có điều kiện bảo vệ, nó có thể tạo giá trị mới trên khóa chưa được khởi tạo đầy đủ.
+Never replace every missing-row branch with a regular `UPDATE`. In Cassandra, `UPDATE` has upsert semantics; without a guard condition, it can create incomplete rows on uninitialized keys.
 
-### Row bị xóa trong lúc cạnh tranh
+### Row Deleted During Contention
 
 ```text
-A đọc row (remaining=3, version=11)
-B xóa row theo quy trình hợp lệ
-A gửi UPDATE ... IF version=11
+A reads row (remaining=3, version=11)
+B deletes row via valid workflow
+A sends UPDATE ... IF version=11
 ```
 
-Ứng dụng cần dựa trên **kết quả LWT thực** và xử lý trường hợp hàng biến mất; không mặc định ảnh chụp cũ cho phép cập nhật thành công. Khi xóa và tạo lại cùng khóa, cũng phải thiết kế cách tránh một yêu cầu cũ ghi vào thế hệ mới của đối tượng; version tăng theo vòng đời hoặc một **generation ID** có thể cần thiết.
+The application must rely on **the actual LWT result** and handle the vanished row; never assume a stale snapshot allows an update to succeed. When deleting and recreating under the same key, also design safeguards so an old request cannot write into a new generation of the object; lifecycle-spanning versions or a **generation ID** may be needed.
 
-### Version bị null hoặc chưa có
+### Null or Missing Version
 
-Dữ liệu legacy/import có thể thiếu `version`:
+Legacy/imported data may lack `version`:
 
 ```text
 remaining = 5
 version   = null
 ```
 
-Không nên đọc bằng getter primitive rồi coi `null` thành 0. Gateway ví dụ ở trên **chặn** trường hợp này và yêu cầu migration/khởi tạo version có chủ đích. Nếu ứng dụng cần hỗ trợ nâng cấp dữ liệu dần, phải thiết kế điều kiện chuyển đổi an toàn và kiểm thử khi nhiều writer cùng migration.
+Do not read via a primitive getter and treat `null` as `0`. The gateway example above **blocks** this case and demands deliberate migration/version initialization. If the application must support gradual data upgrades, design safe transition conditions and test concurrent migration writers.
 
-### Tràn số
+### Overflow
 
-`version` có kiểu `bigint`, mapping thành `long` Java. Khi tăng version, dùng `Math.addExact(...)` để không âm thầm overflow. Với hệ thống có lưu lượng cực lớn, còn cần chiến lược version/generation phù hợp theo vòng đời dữ liệu.
+`version` has type `bigint`, mapped to Java `long`. When incrementing, use `Math.addExact(...)` so it never overflows silently. For ultra-high-volume systems, also plan a version/generation strategy suited to the data lifecycle.
 
-## 17. TTL và tombstone ảnh hưởng đến tính hợp lệ của version
+## 17. How TTL and Tombstones Affect Version Validity
 
-Cassandra hỗ trợ TTL theo cell, xóa logic bằng tombstone và dọn dẹp vật lý qua compaction/repair theo điều kiện tương ứng. Nếu version và dữ liệu nghiệp vụ có **thời hạn sống khác nhau**, có thể xuất hiện:
+Cassandra supports per-cell TTL, logical deletion via tombstones, and physical cleanup via compaction/repair under corresponding rules. If `version` and business data have **different lifetimes**, you can end up with:
 
 ```text
-remaining còn sống
-version đã hết TTL
+remaining still alive
+version expired by TTL
 
-hoặc:
+or:
 
-row đã hết hạn logic
-tombstone còn trong cơ chế lưu trữ
+row logically expired
+tombstones still present in storage
 ```
 
-Nếu `version` là guard của CAS, không được xem việc version hết TTL như chi tiết không đáng kể. Một hàng có remaining còn sống nhưng version null làm protocol không còn xác định rõ.
+If `version` is the CAS guard, never treat TTL expiration of `version` as an insignificant detail. A row with live `remaining` and null `version` leaves the protocol undefined.
 
-Hướng kiểm soát:
+Controls:
 
-1. Quy định trạng thái nào được phép có TTL và TTL áp dụng cho **những cell nào**.
-2. Đừng để cột guard/version biến mất độc lập trong khi dữ liệu mà nó bảo vệ vẫn sống.
-3. Kiểm tra ảnh hưởng của `default_time_to_live` và các lần update.
-4. Xác định hành vi khi một row hết hạn/xóa rồi được tạo lại.
-5. Thử cạnh tranh giữa expiration và conditional update.
+1. Specify which states may have TTL and **which cells** receive TTL.
+2. Never let the guard/version column vanish independently while the data it protects stays alive.
+3. Audit the effects of `default_time_to_live` and subsequent updates.
+4. Define behavior when a row expires/deletes and is later recreated.
+5. Test races between expiration and conditional updates.
 
-Tombstone còn có thể làm query chậm. Dù một truy vấn có đủ partition key, **nhiều dữ liệu hết hạn trong partition lớn vẫn ảnh hưởng chi phí đọc và LWT**. Không chữa bằng retry vô hạn.
+Tombstones can also slow queries down. Even when a query specifies the full partition key, **many expired cells in a large partition degrade read and LWT cost**. Do not try to fix this with infinite retries.
 
-## 18. Invariant trên nhiều partition không được bảo vệ bởi một CAS
+## 18. Cross-Partition Invariants Are Not Protected by One CAS
 
-Một thao tác giữ hàng thực tế có thể gồm:
+A real reservation operation might involve:
 
 ```text
-1) Trừ tồn kho ở stock_by_sku.
-2) Ghi reservation_by_id.
-3) Ghi reservation_by_customer.
-4) Phát sự kiện cho thanh toán/vận chuyển.
+1) Deduct inventory in stock_by_sku.
+2) Write reservation_by_id.
+3) Write reservation_by_customer.
+4) Publish event for payment/shipping.
 ```
 
-Lịch sử có thể xảy ra:
+An execution history could be:
 
 ```text
-CAS stock                 -> applied=true
-INSERT reservation_by_id  -> timeout
-INSERT reservation_by_customer -> chưa chạy
-Send event                -> chưa biết đã phát hay chưa
+CAS stock                      -> applied=true
+INSERT reservation_by_id       -> timeout
+INSERT reservation_by_customer -> not executed
+Send event                     -> unknown if published
 ```
 
-CAS giúp bảo vệ trạng thái **một khóa/partition trong phạm vi được hỗ trợ**, nhưng không làm tất cả các bước khác trở thành một transaction ACID tự rollback.
+CAS protects the state of **one key/partition within its supported scope**, but does not turn all remaining steps into an auto-rollback ACID transaction.
 
-Với hệ thống denormalized theo truy vấn Cassandra:
+For Cassandra query-driven denormalized systems:
 
-- Xác định **nguồn sự thật** của trạng thái reservation.
-- Sử dụng **operation ID ổn định** ở các bước.
-- Có state machine và cơ chế tiếp tục/đối soát sau partial failure.
-- Không báo hoàn thành toàn bộ workflow khi mới có một bước CAS thành công.
-- Thiết kế phát sự kiện/retry phù hợp để downstream không xử lý trùng.
+- Designate the **source of truth** for reservation state.
+- Use a **stable operation ID** across steps.
+- Implement a state machine and continuation/reconciliation after partial failures.
+- Never report the entire workflow complete when only one CAS step succeeded.
+- Design event publishing/retries so downstream consumers do not process duplicates.
 
-`BATCH` của Cassandra có những ngữ nghĩa riêng, **không** được coi là transaction RDBMS với isolation và rollback tùy ý qua nhiều partition. Chọn consistency mạnh hơn cho mỗi bước không tự gộp các bước thành một transaction.
+Cassandra `BATCH` has its own semantics and **must not** be treated as an RDBMS transaction with cross-partition isolation and arbitrary rollback. Choosing stronger consistency per step does not merge separate steps into a single transaction.
 
-## 19. Tranh chấp cao và partition nóng
+## 19. High Contention and Hot Partitions
 
-Giả sử 10.000 người cùng giữ một SKU số lượng rất ít. Cả 10.000 request đồng thời làm:
+Suppose 10,000 users concurrently reserve a very scarce SKU. All 10,000 requests concurrently do:
 
 ```text
-SELECT cùng một stock row
-CAS cùng version
-Nhiều request applied=false
-Đọc lại
-CAS version mới
+SELECT the same stock row
+CAS the same version
+Many requests get applied=false
+Re-read
+CAS new version
 ...
 ```
 
-Đây là một **điểm tranh chấp tập trung**. Nếu mọi request retry quá nhiều, số LWT/Paxos rounds có thể tăng, làm độ trễ nặng hơn và tạo vòng xoáy contention.
+This is a **hot contention point**. If every request retries aggressively, LWT/Paxos rounds multiply, worsening latency and creating a contention spiral.
 
-| Phương án | Khi có thể hữu ích | Đánh đổi |
+| Option | When Helpful | Trade-Off |
 | --- | --- | --- |
-| Bounded retry + jitter | Tranh chấp ngắn hạn ở mức vừa. | Không loại bỏ bottleneck trên một partition. |
-| Rate limit/hạn mức theo key | Chặn bão request vào cùng SKU. | Có thể từ chối một số request hợp lệ khi quá tải. |
-| Queue/serializing worker theo SKU | Nghiệp vụ chấp nhận xếp hàng. | Cần thiết kế failover, ordering và idempotency. |
-| Phân bổ tồn kho theo shard | Có đủ dữ liệu và quy tắc phân bổ quota đúng. | Invariant tổng phức tạp; chia ngẫu nhiên có thể oversell. |
-| Service reservation chuyên trách | Nhiều bước hoặc tác dụng phụ cần điều phối. | Tăng độ phức tạp và chi phí vận hành. |
+| Bounded retry + jitter | Moderate short-term contention. | Does not remove the single-partition bottleneck. |
+| Rate limits / per-key throttling | Stops request storms on one SKU. | May reject valid requests under overload. |
+| Queue / serialized worker per SKU | Business allows queuing. | Requires failover, ordering, and idempotency design. |
+| Sharded inventory allocation | Clear quota-splitting rules and enough stock. | Complex total invariant; naive splitting risks overselling. |
+| Dedicated reservation service | Multiple steps or side effects need coordination. | Higher operational complexity and cost. |
 
-Không tách một số lượng tồn chung thành các partition độc lập rồi cho **mỗi shard bán toàn bộ số lượng ban đầu**. Đó là cách làm mất invariant; phân vùng phải đi cùng kế hoạch phân bổ số lượng.
+Never split a shared stock count into independent partitions and let **each shard sell the full initial count**. That breaks the invariant; sharding must come with a strict quota-allocation plan.
 
-### Chỉ số nên đo
+### Metrics to Measure
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Tỷ lệ `wasApplied=false` | Mức cạnh tranh trên version/guard. |
-| Số attempt trung bình và p95 | Chi phí retry ở tầng ứng dụng. |
-| LWT p95/p99 latency | Chi phí đồng thuận và tác động contention. |
-| Tỷ lệ `CONFLICT_RETRY_EXHAUSTED` | Có cần giảm tải hoặc thay thiết kế không? |
-| Timeout có outcome unknown | Rủi ro idempotency và quy trình đối soát. |
-| Request trùng operation ID | Đánh giá hành vi client retry và chống xử lý lặp. |
-| QPS theo SKU/partition | Nhận diện key nóng. |
-| Partial failure nhiều bảng | Rủi ro lệch trạng thái denormalized. |
+| `wasApplied=false` rate | Contention level on the version/guard. |
+| Average and p95 attempt count | Application-layer retry overhead. |
+| LWT p95/p99 latency | Consensus cost and contention impact. |
+| `CONFLICT_RETRY_EXHAUSTED` rate | Whether load shedding or redesign is needed. |
+| Timeouts with unknown outcome | Idempotency risk and reconciliation workload. |
+| Requests with duplicate operation ID | Client retry behavior and deduplication effectiveness. |
+| QPS per SKU/partition | Identifies hot keys. |
+| Cross-table partial failures | Denormalized state drift risk. |
 
-## 20. Kiểm thử cạnh tranh: không chỉ mock repository
+## 20. Testing Contention: Do Not Just Mock Repositories
 
-Unit test có thể kiểm tra phép tính và retry policy, nhưng không chứng minh server áp dụng Paxos/consistency đúng như mong đợi. Cần **integration test với Cassandra phiên bản triển khai thực tế** để xác nhận đường LWT, driver và mapping.
+Unit tests can verify calculations and retry policies, but cannot prove the server enforces Paxos/consistency as expected. Run **integration tests against your real target Cassandra version** to validate LWT paths, driver behavior, and mappings.
 
-### 20.1. Hai CAS cùng một version
+### 20.1. Two CAS Operations on the Same Version
 
-Chuẩn bị:
+Setup:
 
 ```text
 remaining=5, version=10
-A muốn 2
-B muốn 3
+A wants 2
+B wants 3
 ```
 
-Cho A và B cùng đọc version 10, sau đó cùng gửi:
+Have A and B both read version 10, then both send:
 
 ```sql
--- Câu A:
+-- Statement A:
 UPDATE stock_by_sku
 SET remaining = 3, version = 11
 WHERE sku = 'SKU-001'
 IF version = 10;
 
--- Câu B:
+-- Statement B:
 UPDATE stock_by_sku
 SET remaining = 2, version = 11
 WHERE sku = 'SKU-001'
 IF version = 10;
 ```
 
-Kỳ vọng với protocol LWT đồng nhất: **không thể cả hai cùng được áp dụng trên cùng version ban đầu**. Request nhận false phải đọc lại và tính lại. Nếu A thắng trước, B sẽ tiếp tục với `remaining=3, version=11`, tính `newRemaining=0` và CAS version 11.
+Expected under a consistent LWT protocol: **both cannot apply on the same initial version**. The request receiving false must re-read and recompute. If A wins first, B proceeds with `remaining=3, version=11`, computes `newRemaining=0`, and CAS-updates version 11.
 
-Kết quả cuối khi cả hai ý định độc lập được chấp nhận là `remaining=0, version=12`.
+The final state when both independent intents succeed is `remaining=0, version=12`.
 
-### 20.2. Sau conflict trở thành hết hàng
+### 20.2. Becoming Out of Stock After Conflict
 
-Chuẩn bị `remaining=5`, A giữ 2, B muốn 4. Nếu A thành công trước, B đọc lại thấy 3 và phải trả `OUT_OF_STOCK`, không ghi `remaining=-1`.
+Setup `remaining=5`; A reserves 2, B wants 4. If A succeeds first, B re-reads 3 and must return `OUT_OF_STOCK`, never writing `remaining=-1`.
 
-### 20.3. Conflict lặp lại nhiều lần
+### 20.3. Repeated Conflicts
 
-Tạo nhiều writer cạnh tranh cùng key. Kiểm tra:
+Run many writers contending on the same key. Verify:
 
-- Không có vòng retry vô hạn.
-- Mỗi lần áp dụng tính toán từ snapshot mới.
-- Retry budget/deadline được tôn trọng.
-- Không gửi email, trừ tiền hoặc tạo reservation bên ngoài trước khi chắc bước cần thiết đã được chấp nhận.
+- No infinite retry loops.
+- Every applied write computes from a fresh snapshot.
+- Retry budget/deadline is respected.
+- No emails sent, payments charged, or external reservations created before confirming the required step succeeded.
 
-### 20.4. Timeout sau khi CAS thực sự đã được áp dụng
+### 20.4. Timeout After CAS Actually Applied
 
-Trong môi trường fault injection, làm cho request CAS được server chấp nhận nhưng response không đến client. Kiểm tra:
+In a fault-injection environment, make the server accept the CAS request while dropping the response before it reaches the client. Verify:
 
-1. Service **không** quy timeout thành `applied=false`.
-2. Service không tự trừ lượng tồn lần nữa chỉ vì version mới đã xuất hiện.
-3. Operation ID cho phép đối soát kết quả của ý định ban đầu.
-4. API có trạng thái phù hợp khi outcome còn chưa xác định.
+1. The service **does not** classify timeout as `applied=false`.
+2. The service does not deduct stock a second time merely because a new version appeared.
+3. Operation IDs allow reconciling the outcome of the original intent.
+4. The API exposes an appropriate state when the outcome is still uncertain.
 
-### 20.5. Writer ngoài protocol
+### 20.5. Out-of-Protocol Writer
 
-Cho một code path ghi thường, không tăng version, rồi gọi gateway CAS. Test này cần chứng minh **giao thức toàn hệ thống bị vi phạm**, thay vì kỳ vọng tăng số retry ở gateway sẽ sửa được.
+Have a code path perform a regular write without incrementing version, then call the CAS gateway. This test demonstrates **system-wide protocol violation**, rather than expecting higher gateway retries to fix it.
 
-### 20.6. Dữ liệu legacy, TTL và xóa
+### 20.6. Legacy Data, TTL, and Deletion
 
-Thử các trường hợp `version=null`, version overflow, row bị xóa giữa SELECT và CAS, dữ liệu hết TTL và row được tạo lại cùng ID. Mỗi trường hợp phải có kết quả xác định hoặc được chặn rõ ràng.
+Test `version=null`, version overflow, row deleted between SELECT and CAS, TTL expiration, and row recreation under the same ID. Each case must yield a deterministic outcome or fail explicitly.
 
 ### 20.7. Multi-DC
 
-Nếu production chạy nhiều datacenter, cần test regular/serial consistency đúng cấu hình, routing từ những DC khác nhau và sự cố liên vùng. Không suy ra bảo đảm đa DC từ unit test hoặc Cassandra một node.
+If production runs across multiple datacenters, test properly configured regular/serial consistency, cross-DC routing, and inter-region failures. Do not infer multi-DC guarantees from unit tests or single-node Cassandra.
 
-## 21. Lỗi thường gặp và hướng khắc phục
+## 21. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Remedy |
 | --- | --- | --- |
-| CAS liên tục `applied=false` | Code vẫn dùng old version hoặc nhiều writer tranh chấp. | SELECT lại, tính lại, giới hạn retry và đo contention. |
-| Bản ghi cuối có lượng tồn sai | Đã sửa IF version nhưng giữ remaining tính từ snapshot cũ. | Recompute toàn bộ giá trị `SET` từ snapshot mới. |
-| Hai đơn cùng được xác nhận dù chỉ còn một đơn vị | Read-modify-write không có điều kiện hoặc writer bypass CAS. | Áp CAS nhất quán, kiểm tra mọi đường ghi. |
-| Một request bị trừ hàng hai lần | Timeout bị coi là conflict, retry không có idempotency. | Gắn operation ID và đối soát outcome. |
-| Có `@Version` nhưng vẫn ghi đè | Chưa kiểm chứng hỗ trợ/đường ghi optimistic locking hoặc writer khác bỏ qua. | Kiểm tra CQL thực, cấu hình Spring Data và test cạnh tranh. |
-| Version không có giá trị | Import/migration/TTL tạo row không đủ metadata. | Chặn dữ liệu bất hợp lệ và có quy trình khởi tạo version. |
-| CAS timeout nhiều khi flash sale | Hot partition/LWT contention hoặc node chậm. | Giới hạn tải, backoff, phân tích topology/latency. |
-| LOCAL_SERIAL hoạt động khác giữa các DC | Phạm vi serial consistency/routing không thống nhất. | Xác định bảo đảm cần thiết và cấu hình thống nhất. |
-| Row bị xóa rồi lại “xuất hiện” | Upsert thường, dữ liệu cũ, retry, TTL/tombstone hoặc tái tạo khóa. | Kiểm tra toàn bộ lifecycle dữ liệu và operation semantics. |
-| Stock CAS thành công nhưng thiếu reservation record | Partial failure giữa nhiều partition. | Workflow và reconciliation, không hứa atomicity ngoài phạm vi CAS. |
+| CAS repeatedly returns `applied=false` | Code still uses stale version or heavy writer contention. | Re-SELECT, recompute, bound retries, and measure contention. |
+| Final row has wrong stock count | Updated IF version while keeping remaining from stale snapshot. | Recompute all `SET` values from the fresh snapshot. |
+| Two orders both confirmed when only one unit remained | Unconditional read-modify-write or writer bypassed CAS. | Enforce CAS consistently; audit all write paths. |
+| One request deducts stock twice | Timeout treated as conflict; retries lacked idempotency. | Attach operation IDs and reconcile outcomes. |
+| `@Version` present yet overwrites occur | Unverified optimistic locking support/path or bypassing writer. | Check actual CQL, Spring Data config, and contention tests. |
+| Version has no value | Import/migration/TTL left row with missing metadata. | Reject invalid rows and establish version initialization. |
+| Frequent CAS timeouts during flash sales | Hot partition/LWT contention or slow nodes. | Rate limit, backoff, analyze topology/latency. |
+| `LOCAL_SERIAL` behaves differently across DCs | Inconsistent serial consistency scope/routing. | Define required guarantees and align configuration. |
+| Deleted row "reappears" | Regular upsert, stale data, retries, TTL/tombstones, or key reuse. | Audit full data lifecycle and operation semantics. |
+| Stock CAS succeeds yet reservation record missing | Partial failure across multiple partitions. | Workflow and reconciliation; do not promise atomicity beyond CAS scope. |
 
-### Checklist trước khi phát hành
+### Pre-Release Checklist
 
-1. Primary key có xác định **đúng partition** và ranh giới tenant không?
-2. Dữ liệu nào cần đọc để tính kết quả và kiểm tra luật nghiệp vụ?
-3. Có version/guard bảo vệ **toàn bộ** những thay đổi liên quan không?
-4. Mọi writer có thống nhất protocol và cách tăng version không?
-5. Khi `applied=false`, code **đọc lại và tính lại** hay chỉ retry CQL cũ?
-6. Khi timeout, có operation ID/idempotency hoặc khả năng xác minh outcome không?
-7. Có side effect nào chạy trước khi biết CAS thành công không?
-8. Retry có attempt limit, deadline và backoff/jitter không?
-9. Regular và serial consistency có phù hợp phạm vi cluster/DC không?
-10. Có integration test cho contention, partial failure, TTL/xóa và retry không?
+1. Does the primary key locate **the exact partition** and tenant boundary?
+2. Which fields must be read to compute results and validate business rules?
+3. Does a version/guard protect **all** relevant mutations?
+4. Do all writers agree on the protocol and version increment rules?
+5. On `applied=false`, does code **re-read and recompute** instead of retrying stale CQL?
+6. On timeout, are operation IDs/idempotency or outcome-verification paths present?
+7. Are any side effects executed before confirming CAS success?
+8. Do retries enforce attempt limits, deadlines, and backoff/jitter?
+9. Do regular and serial consistency match cluster/DC scope?
+10. Are there integration tests for contention, partial failures, TTL/deletes, and retries?
 
-## 22. Bài tập vận dụng
+## 22. Applied Exercises
 
-**Câu 1 — Tính lại số lượng.** A và B đọc `remaining=8, version=3`. A giữ 2 và CAS thành công; B muốn giữ 3, nhận `applied=false`. B nên gửi giá trị nào sau khi đọc lại?
+**Question 1 — Recompute Quantity.** A and B read `remaining=8, version=3`. A reserves 2 and CAS succeeds; B wants 3 and receives `applied=false`. What values should B send after re-reading?
 
-**Gợi ý:** Trạng thái mới là `remaining=6, version=4`. B tính `6-3=3`, `newVersion=5`, dùng `IF version=4`; không dùng `8-3=5` từ snapshot cũ.
+**Hint:** The new state is `remaining=6, version=4`. B computes `6-3=3`, `newVersion=5`, using `IF version=4`—never `8-3=5` from the stale snapshot.
 
-**Câu 2 — Hết hàng.** B muốn 4 đơn vị; sau conflict đọc lại chỉ còn 2. Có nên tiếp tục tăng version và retry không?
+**Question 2 — Out of Stock.** B wants 4 units; after conflict, re-reading shows only 2 left. Should B keep incrementing version and retrying?
 
-**Gợi ý:** Không. Đây là kết quả `OUT_OF_STOCK`; nghiệp vụ không còn thỏa.
+**Hint:** No. That is an `OUT_OF_STOCK` outcome; the business precondition no longer holds.
 
-**Câu 3 — Applied false.** `wasApplied()==false` có nghĩa server bị timeout không?
+**Question 3 — Applied False.** Does `wasApplied()==false` mean the server timed out?
 
-**Gợi ý:** Không. Cassandra đã trả kết quả xác định rằng điều kiện của lệnh không được áp dụng. Đọc lại và tính lại, thay vì retry nguyên CQL cũ.
+**Hint:** No. Cassandra returned a deterministic result that the statement's condition did not apply. Re-read and recompute instead of retrying old CQL verbatim.
 
-**Câu 4 — Timeout.** LWT có thể đã trừ 2 đơn vị nhưng response bị mất. Tại sao đọc lại và trừ thêm 2 là sai?
+**Question 4 — Timeout.** The LWT may have deducted 2 units, but the response was lost. Why is re-reading and deducting 2 again wrong?
 
-**Gợi ý:** Có thể thực hiện cùng một ý định hai lần. Cần idempotency key và cơ chế xác định outcome.
+**Hint:** It can execute the same intent twice. You need an idempotency key and outcome verification.
 
-**Câu 5 — Quorum.** SELECT và UPDATE đều dùng `LOCAL_QUORUM`. Vì sao vẫn có lost update?
+**Question 5 — Quorum.** Both `SELECT` and `UPDATE` use `LOCAL_QUORUM`. Why can lost updates still happen?
 
-**Gợi ý:** Cặp read-write là hai thao tác riêng. Consistency level không thay thế `IF`/CAS.
+**Hint:** The read-write pair are two separate operations. Consistency levels do not replace `IF`/CAS.
 
-**Câu 6 — @Version.** Field entity có tên `version`. Có được mặc định mọi `repository.save()` đã dùng LWT không?
+**Question 6 — @Version.** An entity field is named `version`. Can you assume every `repository.save()` uses LWT?
 
-**Gợi ý:** Không. Cần annotation/cơ chế đúng phiên bản, xác nhận CQL có điều kiện và không có writer bypass.
+**Hint:** No. You need proper annotation/version-specific support, verified conditional CQL, and no bypassing writers.
 
-**Câu 7 — Chuyển trạng thái.** Sau conflict, đơn đã `DELIVERED`, trong khi yêu cầu muốn `CANCELLED`. Chỉ nâng version là đủ?
+**Question 7 — State Transitions.** After a conflict, the order is already `DELIVERED`, while the request wants `CANCELLED`. Is bumping version enough?
 
-**Gợi ý:** Không. Phải chạy lại quy tắc trạng thái; có thể cần từ chối hủy hoặc đi qua quy trình hoàn hàng.
+**Hint:** No. Re-run state transition rules; you may need to reject cancellation or start a return/refund workflow.
 
-**Câu 8 — Version thiếu.** Một row cũ có `remaining=5` nhưng `version=null`. Gateway có nên coi nó mặc định là phiên bản 0 không?
+**Question 8 — Missing Version.** A legacy row has `remaining=5` but `version=null`. Should the gateway assume it is version 0 by default?
 
-**Gợi ý:** Không. Cần quy trình migration/khởi tạo version rõ ràng và kiểm thử cạnh tranh.
+**Hint:** No. You need an explicit migration/version initialization process and concurrency tests.
 
-**Câu 9 — Nhiều bảng.** CAS stock thành công nhưng insert reservation bị lỗi. Có thể coi giao dịch đã rollback tự động không?
+**Question 9 — Multiple Tables.** Stock CAS succeeds, but inserting the reservation record fails. Can you assume the transaction rolled back automatically?
 
-**Gợi ý:** Không. Cần workflow, idempotency và đối soát trạng thái giữa các bảng.
+**Hint:** No. You need workflows, idempotency, and cross-table state reconciliation.
 
-**Câu 10 — Hot partition.** 10.000 request cùng tranh một SKU. Tăng retry tối đa lên 100 có chắc tốt hơn không?
+**Question 10 — Hot Partitions.** 10,000 requests contend on one SKU. Is raising max retries to 100 guaranteed to help?
 
-**Gợi ý:** Không. Có thể tạo bão LWT, tăng latency và contention; cần retry budget, rate limit hoặc điều phối khác.
+**Hint:** No. It can cause LWT storms, higher latency, and worse contention; use retry budgets, rate limits, or alternative coordination.
 
-## Tổng kết
+## Summary
 
-Khi dùng **LWT/optimistic locking** trong Spring Data Cassandra, `UPDATE ... IF version = ?` trả **`[applied]=false`** là dấu hiệu rõ ràng rằng snapshot cũ không còn hợp lệ cho lần thử đó. Cách xử lý đúng là **đọc lại trạng thái → kiểm tra và tính lại điều kiện/nghiệp vụ → gửi CAS mới với phiên bản mới**, trong giới hạn số lần thử và deadline. Không được chỉ đổi phiên bản ở điều kiện `IF` mà giữ những giá trị `SET` đã tính từ dữ liệu cũ.
+When using **LWT/optimistic locking** in Spring Data Cassandra, `UPDATE ... IF version = ?` returning **`[applied]=false`** is a clear signal that the stale snapshot is no longer valid for that attempt. The right handling is **re-read state → re-validate and recompute conditions/business logic → send a fresh CAS with the new version**, bounded by attempt limits and deadlines. Never change only the version in `IF` while keeping `SET` values computed from stale data.
 
-Điều quan trọng không kém là **phân biệt xung đột với timeout**. Một LWT timeout có thể đã được áp dụng; retry cùng ý định mà thiếu idempotency có thể gây tác dụng phụ hai lần. Quorum quy định ngưỡng replica phản hồi, còn `IF`/LWT mới bảo vệ điều kiện cập nhật trong phạm vi thích hợp. Khi invariant trải nhiều partition, nhiều bảng hoặc dịch vụ ngoài Cassandra, cần bổ sung workflow và cơ chế đối soát.
+Equally important is **distinguishing conflicts from timeouts**. A timed-out LWT may already have applied; retrying the same intent without idempotency can trigger duplicate side effects. Quorum controls replica response thresholds, whereas `IF`/LWT protects conditional updates within the appropriate scope. When invariants span multiple partitions, tables, or external services, add workflows and reconciliation.
 
-Hãy thiết kế **giao thức version thống nhất cho mọi writer**, dùng đúng partition key, regular/serial consistency, kiểm tra `wasApplied()`, thử nghiệm concurrency và quan sát hot partition. Repository, `CassandraTemplate`, `CqlTemplate` và `CqlSession` là các tầng truy cập khác nhau; tính đúng đắn đến từ **thao tác có điều kiện và quyết định được tính lại trên dữ liệu mới**, không đến từ độ dài hay vẻ đơn giản của câu lệnh Java.
+Design a **unified version protocol across all writers**, use proper partition keys and regular/serial consistency, inspect `wasApplied()`, test concurrency, and monitor hot partitions. Repositories, `CassandraTemplate`, `CqlTemplate`, and `CqlSession` are different access layers; correctness comes from **conditional operations and decisions recomputed on fresh data**, not from the brevity or simplicity of a Java call.

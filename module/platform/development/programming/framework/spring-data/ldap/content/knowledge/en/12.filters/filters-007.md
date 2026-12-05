@@ -1,29 +1,29 @@
-# Tìm kiếm trên thuộc tính nhiều giá trị trong LDAP và Spring Data LDAP
+# Searching Multi-Valued Attributes in LDAP and Spring Data LDAP
 
-Trong một directory LDAP, một thuộc tính (*attribute*) có thể chứa **nhiều giá trị**. Ví dụ một người có hai địa chỉ `mail`, hoặc một nhóm `groupOfNames` chứa nhiều DN trong `member`. Khi viết truy vấn với **Spring Data LDAP** bằng repository hoặc `LdapTemplate`, chúng ta phải hiểu cách server đánh giá LDAP filter trên **tập giá trị** thay vì tưởng tượng mỗi thuộc tính chỉ chứa một chuỗi.
+In an LDAP directory, an *attribute* can hold **multiple values**. For example, a person may have two `mail` addresses, or a `groupOfNames` group may contain multiple DNs in `member`. When writing queries in **Spring Data LDAP** via repositories or `LdapTemplate`, you must understand how the server evaluates LDAP filters against a **set of values** rather than imagining each attribute holds a single string.
 
-Điểm cốt lõi: bộ lọc bình đẳng `(member=<DN>)` thường đúng khi **ít nhất một giá trị** của `member` khớp DN được hỏi. Hai điều kiện bình đẳng kết hợp bằng `AND` trên cùng một thuộc tính có thể do **hai giá trị khác nhau** thỏa mãn. Ngược lại, kết quả trả về cho một entry khớp filter **không tự động chỉ chứa các giá trị đã khớp**: cần phân biệt bước chọn entry với bước lấy thuộc tính.
+The core principle: an equality filter `(member=<DN>)` typically matches when **at least one value** of `member` matches the queried DN. Two equality conditions combined with `AND` on the same attribute can be satisfied by **two different values**. Conversely, the returned result for a matching entry **does not automatically contain only the matched values**: you must distinguish entry selection from attribute retrieval.
 
-Bài học đặt trong phạm vi **Spring Data LDAP**, từ hiểu DN, schema và `objectClass` tới xây filter an toàn, ánh xạ ODM, tìm nhóm/người dùng, cập nhật membership, xử lý giới hạn directory và kiểm thử.
+This lesson sits within **Spring Data LDAP**, covering DNs, schemas, and `objectClass` through safe filter construction, ODM mapping, group/user lookups, membership updates, directory limits, and testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thuộc tính **đơn giá trị** với **đa giá trị**, và lý do schema `SINGLE-VALUE` quyết định giới hạn đó.
-- Giải thích ý nghĩa của `=`, `AND`, `OR`, `NOT`, presence filter và substring filter khi một entry có nhiều giá trị cho cùng attribute.
-- Viết filter tìm nhóm có một hoặc nhiều DN thành viên, tìm người có địa chỉ email bất kỳ và xác định thuộc tính vắng mặt.
-- Biết khi nào `AND` trên cùng thuộc tính đáp ứng yêu cầu **chứa cả A và B**, và khi nào nó **không** thể biểu diễn “hai điều kiện trên cùng một giá trị”.
-- Tạo filter an toàn với `LdapQueryBuilder`, phân biệt **DN escaping** và **LDAP filter escaping**.
-- Đọc **toàn bộ giá trị** bằng `Attributes.get("...").getAll()` hoặc ánh xạ collection với Spring Data LDAP ODM.
-- Thêm/xóa **một giá trị** bằng `ModificationItem` thay vì vô tình thay thế toàn bộ attribute.
-- Xây kiểm thử với directory thật, chú ý ACL, matching rule, giá trị lớn, tính nhất quán và đặc điểm riêng của Active Directory.
+- Distinguish **single-valued** from **multi-valued** attributes, and explain why `SINGLE-VALUE` in the schema enforces that constraint.
+- Explain the semantics of `=`, `AND`, `OR`, `NOT`, presence filters, and substring filters when an entry has multiple values for the same attribute.
+- Write filters to find groups containing one or more member DNs, find people with any email address, and detect absent attributes.
+- Know when `AND` on the same attribute satisfies **"contains both A and B"**, and when it **cannot** express "two conditions on the exact same value".
+- Build safe filters with `LdapQueryBuilder`, distinguishing **DN escaping** from **LDAP filter escaping**.
+- Read **all values** via `Attributes.get("...").getAll()` or collection mapping with Spring Data LDAP ODM.
+- Add or remove **a single value** using `ModificationItem` instead of accidentally replacing the entire attribute.
+- Build tests against a real directory, accounting for ACLs, matching rules, large value sets, consistency, and Active Directory specifics.
 
-## 2. Attribute trong LDAP có thể chứa một tập giá trị
+## 2. An LDAP Attribute Can Hold a Set of Values
 
-Mỗi entry có DN riêng và nhiều attribute. Mỗi attribute type được định nghĩa bởi **schema**, trong đó có cú pháp, matching rule và có thể có giới hạn `SINGLE-VALUE`. Nếu attribute type **không** bị giới hạn single-valued, entry có thể chứa nhiều giá trị của loại đó (trong phạm vi các quy tắc schema/ACL của server).
+Each entry has its own DN and multiple attributes. Each attribute type is defined by the **schema**, including its syntax, matching rules, and an optional `SINGLE-VALUE` constraint. If an attribute type is **not** constrained as single-valued, an entry can hold multiple values of that type (subject to server schema and ACL rules).
 
-Ví dụ người dùng:
+User example:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -38,9 +38,9 @@ mail: alice@example.org
 mail: alice@work.example.org
 ```
 
-Đây là **một entry**, **một attribute type `mail`**, nhưng có **hai giá trị**. Với LDIF, mỗi giá trị được ghi trên một dòng `mail:` riêng. LDAP không quy định rằng giá trị `mail` đầu tiên là “email chính” của Alice; nếu nghiệp vụ cần địa chỉ ưu tiên, phải định nghĩa quy tắc riêng hoặc thuộc tính đại diện phù hợp.
+This is **one entry**, **one attribute type `mail`**, with **two values**. In LDIF, each value is written on its own `mail:` line. LDAP does not define the first `mail` value as Alice's "primary email"; if business logic needs a primary address, define an explicit rule or dedicated attribute.
 
-Ví dụ nhóm:
+Group example:
 
 ```ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -51,33 +51,33 @@ member: uid=alice,ou=people,dc=example,dc=org
 member: uid=bob,ou=people,dc=example,dc=org
 ```
 
-Ở đây `member` có hai giá trị thuộc kiểu **DN**. Những DN đó tham chiếu các entry người dùng, không phải RDN con của group. Entry nhóm và entry người dùng có thể nằm ở hai OU khác nhau.
+Here `member` has two values of **DN** syntax. Those DNs reference user entries—they are not child RDNs beneath the group. Group entries and user entries can reside in completely separate OUs.
 
-### 2.1. Thuộc tính nhiều giá trị không đồng nghĩa nhiều entry
+### 2.1. Multi-Valued Attribute Does Not Mean Multiple Entries
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Entry | `uid=alice,ou=people,dc=example,dc=org` | Một đối tượng LDAP được nhận diện bằng DN. |
-| Attribute type | `mail` | Một loại thuộc tính được schema định nghĩa. |
-| Attribute values | `alice@example.org` và `alice@work.example.org` | Tập giá trị của **cùng** attribute. |
-| Attribute membership | `member=uid=alice,...` và `member=uid=bob,...` | Group có nhiều DN thành viên trực tiếp. |
-| LDAP search result | Entry `cn=backend,...` | Một kết quả **entry**, dù có nhiều giá trị `member` khớp điều kiện. |
+| Entry | `uid=alice,ou=people,dc=example,dc=org` | One LDAP object identified by its DN. |
+| Attribute type | `mail` | One attribute type defined by the schema. |
+| Attribute values | `alice@example.org` and `alice@work.example.org` | Set of values belonging to the **same** attribute. |
+| Attribute membership | `member=uid=alice,...` and `member=uid=bob,...` | Group has multiple direct member DNs. |
+| LDAP search result | Entry `cn=backend,...` | One result **entry**, even if multiple `member` values satisfy the condition. |
 
-Một LDAP search thường trả **entry**, không trả mỗi giá trị như một bản ghi riêng. Nếu một group chứa Alice và Bob, filter khớp cả hai không tự làm group đó xuất hiện hai lần trong kết quả.
+An LDAP search generally returns **entries**, not each attribute value as a separate row. If a group contains both Alice and Bob, a filter matching both does not make that group appear twice in the results.
 
-### 2.2. `MUST`, `MAY` và `SINGLE-VALUE` là các điều khác nhau
+### 2.2. `MUST`, `MAY`, and `SINGLE-VALUE` Are Separate Concepts
 
-- `MUST` trong `objectClass`: một thuộc tính **bắt buộc hiện diện**.
-- `MAY` trong `objectClass`: một thuộc tính **được phép**, nhưng không bắt buộc chỉ vì class đó.
-- `SINGLE-VALUE` ở **attribute type**: thuộc tính không được có nhiều hơn một giá trị.
+- `MUST` in an `objectClass`: an attribute is **required to be present**.
+- `MAY` in an `objectClass`: an attribute is **allowed**, though not required by that class alone.
+- `SINGLE-VALUE` on an **attribute type**: the attribute cannot hold more than one value.
 
-Ví dụ `member` là `MUST` của `groupOfNames` theo schema chuẩn, nhưng **vẫn có thể chứa nhiều thành viên**. Ngược lại, một thuộc tính `MAY` vẫn có thể bị hạn chế một giá trị nếu attribute type có `SINGLE-VALUE`. Không suy ra cardinality từ `MUST`/`MAY`.
+For example, `member` is `MUST` on `groupOfNames` in standard schemas, yet **still allows multiple members**. Conversely, a `MAY` attribute can still be restricted to one value if its attribute type specifies `SINGLE-VALUE`. Never infer cardinality from `MUST`/`MAY`.
 
-## 3. Dữ liệu mẫu dùng xuyên suốt
+## 3. Sample Data Used Throughout
 
-Giả sử đã tồn tại `ou=people` và `ou=groups` bên dưới `dc=example,dc=org`, cùng các entry người dùng hợp lệ theo schema `inetOrgPerson`.
+Assume `ou=people` and `ou=groups` already exist under `dc=example,dc=org`, along with valid user entries under the `inetOrgPerson` schema.
 
-Ba người dùng:
+Three users:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -111,7 +111,7 @@ cn: Charlie Le
 sn: Le
 ```
 
-Ba nhóm:
+Three groups:
 
 ```ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -134,7 +134,7 @@ cn: operations
 member: uid=bob,ou=people,dc=example,dc=org
 ```
 
-Đây là fixture **minh họa** dùng để diễn giải kết quả. Nó chỉ hợp lệ nếu server có naming context, entry cha, schema và quyền tạo entry phù hợp. Không nạp fixture vào directory production.
+This is an **illustrative** fixture used to explain outcomes. It is valid only if the server has the corresponding naming context, parent entries, schemas, and creation permissions. Never load test fixtures into a production directory.
 
 ```mermaid
 flowchart LR
@@ -146,50 +146,50 @@ flowchart LR
     AL --> M2["alice@work.example.org"]
 ```
 
-## 4. Equality filter: một giá trị khớp là đủ
+## 4. Equality Filter: One Matching Value Is Enough
 
-LDAP equality filter có dạng:
+An LDAP equality filter has the form:
 
 ```ldap
 (member=uid=alice,ou=people,dc=example,dc=org)
 ```
 
-Với thuộc tính đa giá trị `member`, điều kiện này khớp một group khi **có ít nhất một giá trị `member`** so khớp với DN của Alice theo **equality matching rule** của attribute type.
+For the multi-valued `member` attribute, this condition matches a group when **at least one `member` value** matches Alice's DN under the attribute type's **equality matching rule**.
 
-Với fixture, filter trên có thể chọn:
+On the fixture, this filter selects:
 
-- `cn=backend,...` vì backend chứa DN Alice.
-- `cn=design,...` vì design cũng chứa DN Alice.
-- Không chọn `cn=operations,...` vì operations chỉ chứa Bob.
+- `cn=backend,...` because backend contains Alice's DN.
+- `cn=design,...` because design also contains Alice's DN.
+- Excludes `cn=operations,...` because operations only contains Bob.
 
-Tương tự:
+Similarly:
 
 ```ldap
 (mail=alice@work.example.org)
 ```
 
-Filter này khớp entry Alice vì **một** trong hai giá trị `mail` bằng địa chỉ được hỏi theo matching rule của `mail`.
+This filter matches Alice's entry because **one** of her two `mail` values equals the queried address per `mail`'s matching rule.
 
-### 4.1. Không cần lặp tên thuộc tính khi chỉ hỏi một giá trị
+### 4.1. No Need to Index the Attribute Name When Checking One Value
 
-Không có cú pháp đặc biệt như `mail[0]`, `mail[1]` hoặc SQL `ANY(mail)` trong LDAP filter cơ bản. Chính equality matching rule áp dụng trên các giá trị của attribute giúp truy vấn một giá trị cụ thể.
+There is no special syntax such as `mail[0]`, `mail[1]`, or SQL `ANY(mail)` in basic LDAP filters. The equality matching rule evaluated across the attribute's values handles matching a specific value directly.
 
-**Mẫu tư duy chính xác:** “Entry có ít nhất một giá trị của attribute A khớp V?” chứ không phải “giá trị thứ nhất của A có bằng V không?”.
+**The right mental model:** "Does the entry have at least one value of attribute A matching V?" rather than "does the first value of A equal V?".
 
-### 4.2. DN được so sánh theo matching rule của server
+### 4.2. DNs Are Compared According to the Server's Matching Rule
 
-Đối với `member` của `groupOfNames`, attribute type sử dụng cú pháp/matching rule thích hợp cho DN. Không nên so sánh DN bằng cách:
+For `member` on `groupOfNames`, the attribute type uses DN syntax and matching rules. Do not compare DNs by writing:
 
 ```java
-// Không dùng như định nghĩa đúng tuyệt đối của LDAP DN equality.
+// Do not treat this as an exact definition of LDAP DN equality.
 boolean same = value1.toLowerCase().equals(value2.toLowerCase());
 ```
 
-DN có cú pháp escape, RDN nhiều thành phần và các quy tắc chuẩn hóa. Trong Java có thể dùng `LdapName` để parse/so sánh DN trong nhiều tình huống; tuy nhiên **server matching rule** mới quyết định filter trên directory thực sự khớp như thế nào.
+DNs have escaping syntax, multi-valued RDNs, and normalization rules. In Java you can use `LdapName` to parse/compare DNs in many scenarios; however, the **server's matching rule** ultimately determines how filters match on the directory.
 
-## 5. AND trên cùng attribute: có thể là hai giá trị khác nhau
+## 5. AND on the Same Attribute: May Match Two Different Values
 
-Giả sử muốn tìm những group chứa **cả Alice lẫn Bob**:
+Suppose you want to find groups containing **both Alice and Bob**:
 
 ```ldap
 (&
@@ -199,56 +199,56 @@ Giả sử muốn tìm những group chứa **cả Alice lẫn Bob**:
 )
 ```
 
-Trong một LDAP filter gửi thực tế, biểu thức có thể viết trên một dòng; phần xuống dòng trên chỉ để dễ đọc.
+In a real LDAP filter sent over the wire, the expression can be on one line; line breaks above are purely for readability.
 
-Với fixture:
+On the fixture:
 
-- `backend` có cả hai DN nên **khớp**.
-- `design` chỉ có Alice nên **không khớp**.
-- `operations` chỉ có Bob nên **không khớp**.
+- `backend` contains both DNs, so it **matches**.
+- `design` contains only Alice, so it **does not match**.
+- `operations` contains only Bob, so it **does not match**.
 
-**Điều quan trọng:** Hai điều kiện `(member=AliceDN)` và `(member=BobDN)` được đánh giá **độc lập trên tập giá trị của cùng thuộc tính**. Chúng không bắt buộc một **giá trị duy nhất** đồng thời bằng cả AliceDN và BobDN.
+**Crucial point:** The two conditions `(member=AliceDN)` and `(member=BobDN)` are evaluated **independently over the attribute's value set**. They do not require a **single value** to simultaneously equal both AliceDN and BobDN.
 
-### 5.1. Công thức trực giác
+### 5.1. Intuitive Formulation
 
-Nếu `Values(entry, member) = {AliceDN, BobDN}`:
+If `Values(entry, member) = {AliceDN, BobDN}`:
 
 ```text
 exists value in member such that value == AliceDN  -> true
 exists value in member such that value == BobDN    -> true
-AND của hai điều kiện                            -> true
+AND of both conditions                             -> true
 ```
 
-Hai điều kiện `AND` này giải quyết yêu cầu **“tập thành viên chứa cả A và B”**. Nó **không** phải biểu thức ràng buộc rằng “cùng một chuỗi member vừa bắt đầu bằng A vừa kết thúc bằng B”.
+These two `AND` conditions solve **"the member set contains both A and B"**. They are **not** a constraint stating that "the same member string starts with A and ends with B".
 
-### 5.2. Một bẫy: “cùng một giá trị thỏa cả hai điều kiện”
+### 5.2. A Trap: "The Same Value Satisfies Both Conditions"
 
-Xét email Alice:
+Consider Alice's emails:
 
 ```ldif
 mail: alice@example.org
 mail: alice@work.example.org
 ```
 
-Nếu dùng:
+If you write:
 
 ```ldap
 (&(mail=alice*)(mail=*@work.example.org))
 ```
 
-LDAP có thể đánh giá điều kiện `mail=alice*` đúng vì một giá trị, và `mail=*@work.example.org` đúng vì một giá trị khác. Bộ lọc này **không tạo một phép kết hợp ràng buộc cùng giá trị** như người viết có thể kỳ vọng ở trường hợp tổng quát.
+LDAP can evaluate `mail=alice*` as true via one value, and `mail=*@work.example.org` as true via a different value. This filter **does not create a binding across the same value** as a developer might generally expect.
 
-Nếu yêu cầu “một địa chỉ bắt đầu bằng `alice` **và** kết thúc bằng `@work.example.org`”, hãy thiết kế **một substring filter phù hợp** khi schema hỗ trợ, chẳng hạn:
+If the requirement is "a single address starting with `alice` **and** ending with `@work.example.org`", design **one appropriate substring filter** when supported by the schema, such as:
 
 ```ldap
 (mail=alice*@work.example.org)
 ```
 
-Biểu thức này kiểm tra **một giá trị `mail`** có dạng prefix `alice` và suffix `@work.example.org` trong cùng một substring assertion. Không ghép hai điều kiện độc lập rồi giả định có sự liên kết giữa các giá trị.
+This expression checks **a single `mail` value** having prefix `alice` and suffix `@work.example.org` in one substring assertion. Never combine two independent conditions and assume they bind to the same value.
 
-## 6. OR, NOT và sự hiện diện của thuộc tính
+## 6. OR, NOT, and Attribute Presence
 
-### 6.1. OR: tìm group chứa Alice hoặc Bob
+### 6.1. OR: Finding Groups Containing Alice or Bob
 
 ```ldap
 (|
@@ -257,59 +257,59 @@ Biểu thức này kiểm tra **một giá trị `mail`** có dạng prefix `ali
 )
 ```
 
-Với fixture, cả ba group `backend`, `design` và `operations` đều khớp vì mỗi group chứa **ít nhất một** trong hai người.
+On the fixture, all three groups `backend`, `design`, and `operations` match because each contains **at least one** of the two people.
 
-**OR** là hợp logic giữa các điều kiện filter, không có nghĩa server trả từng giá trị `member` thành hai entry khác nhau.
+**OR** is a logical union of filter conditions, not a directive for the server to emit each `member` value as a separate entry.
 
-### 6.2. NOT: loại những group có Alice
+### 6.2. NOT: Excluding Groups Containing Alice
 
 ```ldap
 (!(member=uid=alice,ou=people,dc=example,dc=org))
 ```
 
-Điều kiện phủ định loại những entry mà equality filter trên khớp Alice. Với fixture group hợp lệ, `operations` thỏa vì nó không chứa Alice; `backend` và `design` không thỏa.
+The negated condition excludes entries where the inner equality filter matches Alice. On the valid group fixture, `operations` matches because it does not contain Alice; `backend` and `design` do not match.
 
-Cần lưu ý:
+Keep in mind:
 
-- `NOT` **phủ định kết quả điều kiện trên entry**, không có nghĩa “tồn tại một giá trị `member` khác Alice”. Group backend có Bob khác Alice **nhưng vẫn bị loại** vì nó cũng chứa Alice.
-- Nếu lọc trên attribute tùy chọn, entry thiếu attribute cũng có thể ảnh hưởng kết quả phủ định. Không giả định mô hình `NULL` của SQL áp dụng y nguyên cho LDAP; filter có các quy tắc ba giá trị `TRUE/FALSE/Undefined` tùy loại đánh giá và server/schema.
-- Nếu yêu cầu group vừa **có thành viên** vừa **không chứa Alice**, có thể kết hợp presence với phủ định: `(&(member=*)(!(member=AliceDN)))`. Với `groupOfNames` chuẩn, `member` là `MUST` nên sự hiện diện đã được schema bảo đảm.
+- `NOT` **negates the filter match outcome on the entry**; it does not mean "there exists a `member` value other than Alice". The `backend` group has Bob (different from Alice) **yet is still excluded** because it also contains Alice.
+- When filtering on optional attributes, entries missing the attribute can also affect negation outcomes. Do not assume SQL's `NULL` model applies identically to LDAP; filters obey three-valued `TRUE/FALSE/Undefined` rules depending on evaluation and server/schema.
+- If you need groups that both **have members** and **do not contain Alice**, combine presence with negation: `(&(member=*)(!(member=AliceDN)))`. On standard `groupOfNames`, `member` is `MUST`, so presence is already guaranteed by the schema.
 
-### 6.3. Presence filter: có bất kỳ giá trị nào
+### 6.3. Presence Filter: Has Any Value
 
 ```ldap
 (mail=*)
 ```
 
-Filter này tìm những entry **có thuộc tính `mail` hiện diện**, không cần biết nó có một hay nhiều giá trị. Với ba người mẫu:
+This filter finds entries **where the `mail` attribute is present**, regardless of whether it has one or many values. On the three sample users:
 
-- Alice có hai giá trị `mail` → khớp.
-- Bob có một giá trị `mail` → khớp.
-- Charlie không có `mail` → không khớp.
+- Alice has two `mail` values → matches.
+- Bob has one `mail` value → matches.
+- Charlie has no `mail` → does not match.
 
-Phủ định presence:
+Negating presence:
 
 ```ldap
 (!(mail=*))
 ```
 
-Có thể dùng để tìm những người không có `mail`, ví dụ Charlie. **Không** hiểu nó là “có giá trị mail rỗng”. Trường vắng mặt và thuộc tính có giá trị chuỗi rỗng là hai trường hợp khác nhau; server có thể không cho phép chuỗi rỗng theo cú pháp.
+Can be used to find people lacking `mail`, such as Charlie. Do **not** read it as "has an empty mail value". An absent field and an attribute holding an empty string are distinct cases; the server may forbid empty strings per syntax.
 
-### 6.4. Không có toán tử đếm giá trị chuẩn trong filter cơ bản
+### 6.4. No Standard Value-Counting Operator in Basic Filters
 
-`(mail=*)` không có nghĩa “có đúng một email” hay “có ít nhất hai email”. LDAP filter cơ bản **không cung cấp một toán tử tổng quát, portable để đếm số lượng giá trị attribute**.
+`(mail=*)` does not mean "has exactly one email" or "has at least two emails". Basic LDAP filters **do not provide a general, portable operator to count attribute values**.
 
-Nếu nghiệp vụ yêu cầu kiểm tra chính xác số giá trị, hãy:
+If business logic requires checking the exact number of values:
 
-1. Đọc attribute với quyền thích hợp và bảo đảm danh sách không bị rút gọn.
-2. Đếm các giá trị đã nhận được.
-3. Nếu chuẩn bị cập nhật trong môi trường cạnh tranh, dùng cơ chế ghi có điều kiện hoặc chính sách server tương ứng, vì **đọc rồi đếm rồi ghi** có thể bị TOCTOU.
+1. Read the attribute with appropriate permissions and ensure the list is not truncated.
+2. Count the received values.
+3. If updating under concurrency, use conditional writes or appropriate server mechanisms, because **read-then-count-then-write** is vulnerable to TOCTOU races.
 
-Các extension cụ thể của directory có thể có khả năng khác, nhưng không được coi chúng là một phần của cú pháp filter LDAP portable.
+Directory-specific extensions may offer other capabilities, but do not treat them as part of portable LDAP filter syntax.
 
-## 7. Substring filter trên attribute nhiều giá trị
+## 7. Substring Filters on Multi-Valued Attributes
 
-Khi attribute type có **substring matching rule**, một substring filter có thể khớp nếu **ít nhất một giá trị** phù hợp pattern. Ví dụ tìm người có địa chỉ `mail` kết thúc bằng `@example.org`:
+When an attribute type has a **substring matching rule**, a substring filter matches if **at least one value** fits the pattern. For example, finding people with a `mail` address ending in `@example.org`:
 
 ```ldap
 (mail=*@example.org)
@@ -317,38 +317,38 @@ Khi attribute type có **substring matching rule**, một substring filter có t
 
 Fixture:
 
-| Người | Giá trị `mail` | Filter `(mail=*@example.org)` |
+| Person | `mail` values | Filter `(mail=*@example.org)` |
 | --- | --- | --- |
-| Alice | `alice@example.org`, `alice@work.example.org` | Khớp vì giá trị thứ nhất. |
-| Bob | `bob@example.org` | Khớp. |
-| Charlie | Không có `mail` | Không khớp. |
+| Alice | `alice@example.org`, `alice@work.example.org` | Matches via first value. |
+| Bob | `bob@example.org` | Matches. |
+| Charlie | No `mail` | Does not match. |
 
-Các wildcard:
+Wildcards:
 
-| Filter | Ý nghĩa |
+| Filter | Meaning |
 | --- | --- |
-| `(mail=alice*)` | Một email bắt đầu với `alice`. |
-| `(mail=*@example.org)` | Một email kết thúc với `@example.org`. |
-| `(mail=*work*)` | Một email chứa `work` ở đâu đó. |
-| `(mail=alice*@work.example.org)` | Một email đáp ứng cả prefix và suffix trong **cùng giá trị**. |
+| `(mail=alice*)` | An email starting with `alice`. |
+| `(mail=*@example.org)` | An email ending with `@example.org`. |
+| `(mail=*work*)` | An email containing `work` anywhere. |
+| `(mail=alice*@work.example.org)` | An email satisfying both prefix and suffix in the **same value**. |
 
-**Giới hạn:** việc server cho phép substring filter phụ thuộc định nghĩa attribute type và matching rule. `member` chứa **DN**; khi tìm một DN thành viên cụ thể, hãy ưu tiên **equality filter** `(member=DN)`, không tự thiết kế filter `(member=*alice*)` như cách tìm theo chuỗi văn bản. Cú pháp DN và tính tương thích substring có thể khác nhau, hoặc không được server hỗ trợ.
+**Limitation:** whether the server allows substring filters depends on the attribute type definition and matching rule. `member` stores **DNs**; when searching for a specific member DN, prefer an **equality filter** `(member=DN)` rather than crafting `(member=*alice*)` like a plain-text search. DN syntax and substring compatibility can vary or be unsupported by the server.
 
-### 7.1. `*` làm wildcard khác `*` literal
+### 7.1. Wildcard `*` Differs from Literal `*`
 
-Trong LDAP filter theo RFC 4515:
+In RFC 4515 LDAP filters:
 
 ```text
-(mail=*)          presence: có mail
-(mail=a*)         substring: bắt đầu bằng a
-(mail=a\2ab)      equality: giá trị chứa ký tự * literal ở giữa
+(mail=*)          presence: has mail
+(mail=a*)         substring: starts with a
+(mail=a\2ab)      equality: value contains literal * character in the middle
 ```
 
-Ký tự `*` literal được escape thành `\2a` trong filter. Bên cạnh `*`, các ký tự `(`, `)`, `\` và NUL cũng cần xử lý theo cú pháp assertion value. Không nối trực tiếp input không tin cậy vào chuỗi filter vì điều đó có thể đổi nghĩa truy vấn.
+A literal `*` is escaped as `\2a` in filters. Alongside `*`, `(`, `)`, `\`, and NUL must also be handled per assertion value syntax. Never concatenate untrusted input directly into filter strings, as it can alter the query's meaning.
 
-## 8. Xây filter an toàn với `LdapQueryBuilder`
+## 8. Building Safe Filters with `LdapQueryBuilder`
 
-Khi code Spring LDAP nhận DN từ nghiệp vụ, hãy để query builder **escape giá trị filter**. Ví dụ một service tìm nhóm có Alice:
+When Spring LDAP code receives a DN from business logic, let the query builder **escape the filter value**. Example of a service finding groups containing Alice:
 
 ```java
 package com.example.directory;
@@ -372,7 +372,7 @@ public class GroupSearchService {
     }
 
     public List<String> groupsContaining(String fullMemberDn) {
-        // Caller đã xác định DN của principal được phép kiểm tra.
+        // Caller has already resolved a principal DN authorized for inspection.
         LdapQuery q = query()
                 .base("ou=groups")
                 .searchScope(SearchScope.ONELEVEL)
@@ -388,17 +388,17 @@ public class GroupSearchService {
 }
 ```
 
-Với `spring.ldap.base=dc=example,dc=org`, `base("ou=groups")` là DN tương đối. `fullMemberDn` là **DN đầy đủ được lưu trong `member`**, ví dụ `uid=alice,ou=people,dc=example,dc=org`. Nó không được biến thành `uid=alice,ou=people` chỉ vì context có base DN: **giá trị trong attribute `member` là DN tham chiếu đầy đủ theo schema**.
+With `spring.ldap.base=dc=example,dc=org`, `base("ou=groups")` is a relative DN. `fullMemberDn` is the **full DN stored in `member`**, such as `uid=alice,ou=people,dc=example,dc=org`. It must not be shortened to `uid=alice,ou=people` merely because the context has a base DN: **values stored in the `member` attribute are full reference DNs per the schema**.
 
-Tầng service gọi:
+Service layer invocation:
 
 ```java
 List<String> groups = groupSearchService.groupsContaining(
         "uid=alice,ou=people,dc=example,dc=org");
-// Fixture: backend và design (không giả định thứ tự).
+// Fixture: backend and design (do not assume order).
 ```
 
-### 8.1. Tìm nhóm chứa cả hai người
+### 8.1. Finding Groups Containing Both People
 
 ```java
 public List<String> groupsContainingBoth(
@@ -418,15 +418,15 @@ public List<String> groupsContainingBoth(
 }
 ```
 
-Đây là **một method bổ sung trong `GroupSearchService`** ở ví dụ trước, không phải một class riêng. Với fixture, nó tìm `backend` vì group có **hai giá trị `member` riêng** cho Alice và Bob.
+This is an **additional method inside `GroupSearchService`** from the previous example, not a separate class. On the fixture, it finds `backend` because that group holds **two separate `member` values** for Alice and Bob.
 
-**Lưu ý về tính đúng đắn:** nếu hai tham số bằng nhau, `AND` của hai equality filters tương đương một điều kiện, **không** chứng minh attribute chứa hai giá trị trùng nhau. LDAP attribute đa giá trị có tính **tập**, không phải danh sách cho phép cùng giá trị lặp vô hạn.
+**Correctness note:** if both arguments are identical, `AND` of two equality filters is equivalent to one condition—it does **not** prove the attribute contains two duplicate values. Multi-valued LDAP attributes behave as **sets**, not lists allowing unbounded duplicate values.
 
-### 8.2. Filter OR và NOT khi điều kiện phức tạp
+### 8.2. OR and NOT Filters for Complex Conditions
 
-Có thể xây tổ hợp filter bằng các lớp `AndFilter`, `OrFilter`, `NotFilter`, `EqualsFilter` và `PresentFilter` của Spring LDAP (tùy phiên bản và API), thay vì tự ghép dấu ngoặc/chèn input.
+Composite filters can be built using Spring LDAP's `AndFilter`, `OrFilter`, `NotFilter`, `EqualsFilter`, and `PresentFilter` classes (depending on version and API), instead of manually concatenating parentheses or interpolating input.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 import org.springframework.ldap.filter.AndFilter;
@@ -445,24 +445,24 @@ String encodedFilter = filter.encode();
 // (&(objectClass=groupOfNames)(|(member=<escapedDN1>)(member=<escapedDN2>)))
 ```
 
-`firstMemberDn` và `secondMemberDn` là biến đã được kiểm tra, không phải các literal `<escapedDN1>` trong comment. `EqualsFilter` giúp mã hóa **assertion value** theo ngữ cảnh LDAP filter; các tên attribute `member`/`objectClass` được cố định trong code tin cậy.
+`firstMemberDn` and `secondMemberDn` are validated variables, not the literal `<escapedDN1>` comment placeholders. `EqualsFilter` encodes the **assertion value** in the LDAP filter context; the attribute names `member` and `objectClass` are fixed in trusted code.
 
-Nếu ứng dụng cho phép người dùng chọn trường tìm kiếm, hãy dùng **enum/allowlist thuộc tính** được phép, không truyền tên attribute, dấu ngoặc hay toàn bộ filter từ request vào API builder.
+If the application lets users choose searchable fields, use an **allowlist/enum of permitted attributes** rather than passing raw attribute names, parentheses, or entire filters from requests into builder APIs.
 
-## 9. Phân biệt DN escaping và LDAP filter escaping
+## 9. Distinguishing DN Escaping from LDAP Filter Escaping
 
-Đây là một nguyên nhân phổ biến gây lỗi và LDAP injection.
+Mixing these up is a common source of bugs and LDAP injection.
 
-| Ngữ cảnh | Ví dụ | Công cụ phù hợp |
+| Context | Example | Appropriate Tool |
 | --- | --- | --- |
-| **Xây DN** của entry từ RDN | `cn=R&D Team,ou=groups,...` | `LdapNameBuilder`/`LdapName`; DN escaping theo RFC 4514. |
-| **Giá trị DN trong filter** | `(member=cn=R&D Team,ou=groups,...)` | `LdapQueryBuilder.where("member").is(dn)` hoặc `EqualsFilter`; filter escaping theo RFC 4515. |
-| **Đặt điều kiện substring** | `(mail=alice*@example.org)` | API hỗ trợ substring được kiểm tra đầu vào; wildcard do **code** kiểm soát. |
-| **Tên thuộc tính** | `member`, `mail` | Tên cố định hoặc allowlist; không lấy raw input client. |
+| **Building an entry DN** from RDNs | `cn=R&D Team,ou=groups,...` | `LdapNameBuilder`/`LdapName`; DN escaping per RFC 4514. |
+| **DN value inside a filter** | `(member=cn=R&D Team,ou=groups,...)` | `LdapQueryBuilder.where("member").is(dn)` or `EqualsFilter`; filter escaping per RFC 4515. |
+| **Substring condition** | `(mail=alice*@example.org)` | Input-validated substring API; wildcards controlled by **code**. |
+| **Attribute name** | `member`, `mail` | Fixed names or allowlist; never raw client input. |
 
-Không áp dụng một hàm escape chung cho cả DN và filter. Một chuỗi có dấu phẩy, dấu cộng hoặc dấu `*` có thể được biểu diễn khác nhau tùy vị trí nó xuất hiện.
+Never apply a single escape function for both DNs and filters. A string containing commas, plus signs, or `*` can require different escaping depending on where it appears.
 
-**Ví dụ DN có ký tự đặc biệt:**
+**Example DN with special characters:**
 
 ```java
 import javax.naming.Name;
@@ -476,22 +476,22 @@ Name groupDn = LdapNameBuilder.newInstance()
         .build();
 ```
 
-Lưu ý thứ tự `LdapNameBuilder.add(...)` và cách xây các thành phần có thể thay đổi theo code cụ thể; điều cần giữ là **không nối RDN chứa input người dùng thành raw DN string**. Khi muốn tìm entry có `member` bằng DN vừa tạo, truyền `groupDn.toString()` như **giá trị của `EqualsFilter`**, không nối nó vào filter.
+Note that `LdapNameBuilder.add(...)` ordering and component construction can vary in specific codebases; the essential rule is **never concatenate RDNs containing user input into a raw DN string**. When searching for entries whose `member` equals the constructed DN, pass `groupDn.toString()` as the **value of `EqualsFilter`**, never string-concatenated into the filter.
 
-### 9.1. Đừng tìm theo chuỗi con của DN khi cần membership chính xác
+### 9.1. Do Not Search by DN Substring When Exact Membership Is Required
 
-`(member=*alice*)` không phải cách đúng để kiểm tra quyền của Alice. DN chứa `alice` có thể nằm trong một OU, một RDN hoặc một nhóm khác; thậm chí query substring có thể không được hỗ trợ cho attribute DN. Hãy dùng equality trên **DN đã được xác minh đúng danh tính**, và xử lý **nhóm lồng nhau** bằng thuật toán hoặc khả năng riêng của directory nếu nghiệp vụ yêu cầu.
+`(member=*alice*)` is not the right way to check Alice's permissions. A DN containing `alice` might reside in a different OU, RDN, or group; moreover, substring queries may not even be supported on DN-syntax attributes. Use equality on a **verified identity DN**, and resolve **nested groups** using a traversal algorithm or directory-specific capability if required by business logic.
 
-## 10. Lấy toàn bộ giá trị của một attribute bằng `LdapTemplate`
+## 10. Reading All Values of an Attribute with `LdapTemplate`
 
-Khi tìm thấy một group, ứng dụng có thể cần **danh sách tất cả DN thành viên**. Một sai lầm điển hình:
+Once a group is found, the application may need the **list of all member DNs**. A typical mistake:
 
 ```java
-// Chỉ lấy một giá trị tùy thuộc provider, KHÔNG đọc toàn bộ membership.
+// Reads only one value depending on the provider, NOT the full membership.
 String firstMember = String.valueOf(attrs.get("member").get());
 ```
 
-Để đọc toàn bộ giá trị trả về, dùng `Attribute.getAll()` và duyệt `NamingEnumeration`:
+To read every returned value, call `Attribute.getAll()` and iterate the `NamingEnumeration`:
 
 ```java
 package com.example.directory;
@@ -517,7 +517,7 @@ public class GroupMemberReader {
 
     public Set<String> readMembers(String groupCn) {
         if (groupCn == null || groupCn.isBlank()) {
-            throw new IllegalArgumentException("Tên nhóm không được rỗng");
+            throw new IllegalArgumentException("Group name must not be blank");
         }
 
         var dn = LdapNameBuilder.newInstance()
@@ -552,28 +552,28 @@ public class GroupMemberReader {
 }
 ```
 
-**Giả định:** `spring.ldap.base=dc=example,dc=org` và `groupCn` là tên RDN đã được cấp quyền truy cập. `LdapNameBuilder` dựng DN tương đối tới `cn=<name>,ou=groups`. Nếu user request tự do chọn tên nhóm, service phải kiểm tra authorization trước khi trả danh sách thành viên.
+**Assumptions:** `spring.ldap.base=dc=example,dc=org` and `groupCn` is an authorized RDN name. `LdapNameBuilder` constructs the relative DN `cn=<name>,ou=groups`. If user requests can freely pick group names, the service must verify authorization before returning membership lists.
 
-`Set.copyOf(...)` phản ánh mục tiêu **không dựa vào thứ tự**; LDAP không bảo đảm thứ tự các giá trị đa trị. Nếu ứng dụng muốn hiển thị tên theo thứ tự chữ cái, hãy sắp xếp **tại tầng trình bày** theo quy tắc rõ ràng, không coi thứ tự server trả về là ổn định.
+`Set.copyOf(...)` reinforces **not relying on order**; LDAP does not guarantee the order of multi-valued attributes. If the application wants alphabetical display, sort **at the presentation layer** using explicit rules rather than treating server return order as stable.
 
-**Cảnh báo:** `getAll()` duyệt **mọi giá trị đã được server trả về trong thuộc tính**. Nó **không chứng minh** kết quả đầy đủ khi server áp dụng ACL, range retrieval hoặc giới hạn vận hành. Với Active Directory và group rất lớn, cần xem mục 13.
+**Warning:** `getAll()` iterates over **every value returned by the server for that attribute**. It **does not prove** completeness when the server applies ACLs, range retrieval, or operational limits. For Active Directory and very large groups, see section 13.
 
-### 10.1. Projection khác với filter
+### 10.1. Projection Differs from Filtering
 
-Hai thao tác:
+Two operations:
 
 ```text
 Search: (&(objectClass=groupOfNames)(member=AliceDN))
 Return attributes: cn, member
 ```
 
-LDAP filter chọn **entry nhóm** chứa Alice. Nếu server trả `member`, nó thường trả **các giá trị được phép đọc của attribute đó**, **không chỉ riêng AliceDN**. Vì vậy nếu backend chứa cả Alice và Bob, kết quả có thể kèm cả AliceDN và BobDN.
+The LDAP filter selects the **group entry** containing Alice. If the server returns `member`, it normally returns **all readable values of that attribute**, **not just AliceDN alone**. Thus if `backend` contains both Alice and Bob, the response can include both AliceDN and BobDN.
 
-Nếu API chỉ cần **tên group**, chỉ yêu cầu `cn` như `GroupSearchService`. Việc yêu cầu `member` có thể tiết lộ thông tin về các thành viên khác và tăng tải mạng. Không đánh đồng “filter chọn entry” với “filter giá trị trong attribute được trả về”.
+If an API needs only **group names**, request only `cn` as in `GroupSearchService`. Requesting `member` may expose information about other members and increase network payload. Do not conflate "filtering which entries match" with "filtering values inside a returned attribute".
 
-## 11. Ánh xạ thuộc tính nhiều giá trị bằng Spring Data LDAP ODM
+## 11. Mapping Multi-Valued Attributes with Spring Data LDAP ODM
 
-Spring Data LDAP cho phép ánh xạ một entry LDAP thành entity Java. Ví dụ:
+Spring Data LDAP lets you map an LDAP entry to a Java entity. Example:
 
 ```java
 package com.example.directory;
@@ -599,7 +599,7 @@ public class DirectoryGroup {
     private Set<String> memberDns;
 
     protected DirectoryGroup() {
-        // Dành cho ODM.
+        // For ODM.
     }
 
     public Name getDn() { return dn; }
@@ -608,35 +608,35 @@ public class DirectoryGroup {
 }
 ```
 
-Với một `LdapRepository<DirectoryGroup>`, các phương thức đọc entity có thể được dùng để lấy collection member tùy khả năng mapping/phiên bản Spring Data LDAP đang sử dụng. Nhưng cần hiểu:
+With an `LdapRepository<DirectoryGroup>`, entity read methods can retrieve the member collection depending on your Spring Data LDAP version's mapping support. However, understand that:
 
-- `@Attribute(name="member")` chỉ mô tả **mapping**; nó không tự đếm số thành viên, kiểm tra vòng lặp hoặc giải quyết nhóm lồng nhau.
-- Collection nên thể hiện **tập giá trị**. LDAP không bảo đảm có thứ tự hay khái niệm “thành viên thứ nhất”.
-- Một DN trong `member` không bắt buộc server bảo đảm entry đích tồn tại nếu không có cơ chế referential integrity được cấu hình.
-- `@Id` chứa **DN của chính group**, khác với các DN tham chiếu **bên trong `member`**.
-- Khi ghi lại cả entity, cần thận trọng tránh mất giá trị được người khác bổ sung từ lúc đọc; cập nhật một member riêng thường an toàn hơn một lệnh replace toàn bộ thuộc tính.
+- `@Attribute(name="member")` only describes **mapping**; it does not count members, detect cycles, or resolve nested groups.
+- Collections should model a **set of values**. LDAP guarantees neither order nor a "first member" concept.
+- A DN inside `member` does not automatically guarantee the target entry exists unless referential integrity is configured on the server.
+- `@Id` holds **the group's own DN**, distinct from the reference DNs **inside `member`**.
+- When saving back the entire entity, be careful not to overwrite values added concurrently since reading; adding/removing a single member is usually safer than replacing the entire attribute.
 
-### 11.1. Kiểm tra nhiều giá trị trong entity
+### 11.1. Inspecting Multi-Valued Fields in an Entity
 
 ```java
-DirectoryGroup group = /* kết quả đọc từ repository */;
+DirectoryGroup group = /* result read from repository */;
 Set<String> members = group.getMemberDns();
 
 if (members != null) {
     for (String memberDn : members) {
-        // Dùng LdapName nếu cần xử lý DN theo cấu trúc.
-        // Không coi memberDn là một uid trần.
+        // Use LdapName if structured DN handling is needed.
+        // Do not treat memberDn as a bare uid.
     }
 }
 ```
 
-Với mapping thực tế, test nên xác minh Alice và Bob đều hiện diện, kể cả khi thứ tự trả về khác nhau; nếu cần so DN một cách cấu trúc, parse chúng thành `LdapName` thay vì chỉ dựa vào chữ hoa/thường của chuỗi.
+With real mappings, tests should assert that both Alice and Bob are present regardless of return order; if structural DN comparison is needed, parse them into `LdapName` rather than relying solely on string casing.
 
-## 12. Thêm hoặc xóa một giá trị: đừng replace cả thuộc tính
+## 12. Adding or Removing a Single Value: Do Not Replace the Whole Attribute
 
-Tìm kiếm và ghi multi-valued attributes thường đi cùng nhau. Ví dụ người quản trị muốn thêm Charlie vào nhóm backend. Nếu code đọc toàn bộ `member`, sửa `Set` rồi gọi `REPLACE_ATTRIBUTE` với cả danh sách, một request đồng thời khác vừa thêm một member có thể bị **ghi đè và mất**.
+Searching and writing multi-valued attributes often go hand in hand. Suppose an administrator wants to add Charlie to the `backend` group. If the code reads all `member` values, mutates the `Set`, and calls `REPLACE_ATTRIBUTE` with the full list, another concurrent request adding a different member can be **overwritten and lost**.
 
-Để thêm **một** DN mới:
+To add **one** new DN:
 
 ```java
 import javax.naming.Name;
@@ -661,7 +661,7 @@ ldapTemplate.modifyAttributes(
         new ModificationItem[]{addCharlie});
 ```
 
-Để xóa **đúng giá trị Charlie**:
+To remove **only Charlie's value**:
 
 ```java
 ModificationItem removeCharlie = new ModificationItem(
@@ -673,84 +673,84 @@ ldapTemplate.modifyAttributes(
         new ModificationItem[]{removeCharlie});
 ```
 
-Đoạn code này là **minh họa trong một service đã inject `LdapTemplate`**. `backendDn` là DN **tương đối** với `spring.ldap.base=dc=example,dc=org`; `charlieFullDn` là **giá trị DN đầy đủ** của thuộc tính `member`.
+This snippet is **illustrative inside a service injected with `LdapTemplate`**. `backendDn` is **relative** to `spring.ldap.base=dc=example,dc=org`; `charlieFullDn` is the **full DN value** of the `member` attribute.
 
-Điều cần lưu ý:
+Things to watch out for:
 
-| Tình huống | Khả năng server phản hồi |
+| Scenario | Likely Server Response |
 | --- | --- |
-| Thêm một giá trị `member` chưa tồn tại. | Thành công nếu DN/value hợp schema và account có quyền. |
-| Thêm lại giá trị đã có theo matching rule. | Có thể báo `attributeOrValueExists (20)`. |
-| Xóa một giá trị `member` không tồn tại. | Có thể báo `noSuchAttribute (16)`. |
-| Xóa **giá trị cuối cùng** của `member` khỏi `groupOfNames`. | Có thể vi phạm `MUST member` và bị từ chối (thường `objectClassViolation (65)`). |
-| Replace toàn bộ `member` từ snapshot cũ. | Có rủi ro lost update khi người khác đã thay đổi cùng entry. |
+| Adding a `member` value that does not yet exist. | Succeeds if the DN/value obeys schema and the account has permission. |
+| Adding a value already present per matching rule. | May report `attributeOrValueExists (20)`. |
+| Removing a `member` value that does not exist. | May report `noSuchAttribute (16)`. |
+| Removing the **last value** of `member` from `groupOfNames`. | May violate `MUST member` and be rejected (typically `objectClassViolation (65)`). |
+| Replacing all `member` values from an old snapshot. | Risks lost updates when others modified the same entry concurrently. |
 
-Một LDAP `ModifyRequest` trên một entry có tính nguyên tử theo giao thức, nhưng **không tự giải quyết toàn bộ logic nghiệp vụ** khi nhiều người cùng đổi membership. Nếu cần “chỉ thêm/xóa khi phiên bản entry đúng”, cân nhắc Assertion Control RFC 4528 hoặc cơ chế CAS tương ứng được server hỗ trợ. Không dùng `lookup` rồi `modifyAttributes` tách rời như một transaction.
+An LDAP `ModifyRequest` on a single entry is atomic at the protocol level, but **does not automatically solve all business concurrency** when multiple actors edit membership simultaneously. If you need "add/remove only if entry version matches", consider RFC 4528 Assertion Control or server-supported CAS mechanisms. Never treat a separate `lookup` followed by `modifyAttributes` as a transaction.
 
-## 13. Khả năng server, giới hạn và đặc điểm riêng của Active Directory
+## 13. Server Capabilities, Limits, and Active Directory Specifics
 
-### 13.1. Attribute rất lớn và giới hạn trả về
+### 13.1. Very Large Attributes and Return Limits
 
-Một group có hàng nghìn đến hàng chục nghìn thành viên có thể khiến:
+A group with thousands to tens of thousands of members can cause:
 
-- Response LDAP chứa rất nhiều giá trị `member`, tăng bộ nhớ và độ trễ.
-- ACL hạn chế thành viên được đọc.
-- Provider áp dụng giới hạn về số giá trị, response hoặc cơ chế **range retrieval**.
+- LDAP responses containing huge `member` value lists, increasing memory and latency.
+- ACLs restricting which members are readable.
+- Providers enforcing limits on value count, response size, or **range retrieval**.
 
-Microsoft Active Directory có cách trả các thuộc tính đa trị lớn theo **range**, ví dụ:
+Microsoft Active Directory returns large multi-valued attributes in **ranges**, such as:
 
 ```text
 member;range=0-1499
 member;range=1500-*
 ```
 
-Đây là **cơ chế riêng của Active Directory**, không phải cú pháp chuẩn của mọi LDAP directory. Nếu mapper chỉ gọi `attrs.get("member")` trong một tình huống AD trả `member;range=0-1499`, nó có thể không nhìn thấy dữ liệu đầy đủ hoặc thấy thiếu trường. Cần thiết kế client có hiểu range retrieval, kiểm tra tên attribute được trả về và tiếp tục đọc các range theo tài liệu AD khi nghiệp vụ cần **toàn bộ thành viên**.
+This is an **Active Directory-specific mechanism**, not standard syntax across all LDAP directories. If a mapper simply calls `attrs.get("member")` when AD returns `member;range=0-1499`, it may miss data or see a missing field. Clients must be designed to recognize range retrieval, inspect returned attribute names, and fetch subsequent ranges per AD documentation when business logic requires **all members**.
 
-Đừng kết luận rằng `attrs.getAll()` một lần luôn trả mọi thành viên của mọi group lớn; cần kiểm thử trên server đúng nhà cung cấp, với account/ACL và dữ liệu thật sự tương đương.
+Never conclude that a single `attrs.getAll()` call always returns every member of every large group; test against the real vendor server with equivalent accounts, ACLs, and scale.
 
-### 13.2. Paging của search không phải paging của giá trị
+### 13.2. Search Paging Is Not Value Paging
 
-`Simple Paged Results Control` (RFC 2696) giúp chia **các entry của kết quả search** thành các trang. Nó **không** tự chia hàng nghìn giá trị `member` của **một entry** thành các trang. Đây là hai bài toán khác nhau: server-side pagination cho danh sách entry, và range retrieval/giới hạn giá trị trong một entry.
+`Simple Paged Results Control` (RFC 2696) paginates **the entries of a search result**. It does **not** paginate thousands of `member` values inside **a single entry**. These are two distinct problems: server-side pagination across entries versus range retrieval/value limits within one entry.
 
-### 13.3. `memberOf` và nhóm lồng nhau
+### 13.3. `memberOf` and Nested Groups
 
-`memberOf` có thể là backlink hoặc thuộc tính vận hành/được server tính tùy provider/plugin. **Không** mặc định mỗi LDAP server duy trì `memberOf` khi một group có `member`. Một filter `(memberOf=<groupDN>)` (nếu provider hỗ trợ) thường nói về membership trực tiếp theo semantics server; không mặc định bao gồm **nhóm lồng nhau**.
+`memberOf` may be a backlink or operational/computed attribute depending on provider or plugin. **Do not** assume every LDAP server maintains `memberOf` whenever a group has `member`. A filter `(memberOf=<groupDN>)` (if supported by the provider) typically checks direct membership under server semantics; do not assume it includes **nested groups**.
 
-Trong **Active Directory Domain Services**, matching rule `LDAP_MATCHING_RULE_IN_CHAIN` có OID:
+In **Active Directory Domain Services**, the `LDAP_MATCHING_RULE_IN_CHAIN` matching rule has OID:
 
 ```text
 1.2.840.113556.1.4.1941
 ```
 
-Nó có thể hỗ trợ kiểm tra quan hệ DN qua nhiều cấp trong các trường hợp phù hợp, nhưng **không portable** cho OpenLDAP/ApacheDS. Không tự ghép extended match filter với DN từ client; cần kiểm tra escaping, phiên bản server, scope, ACL và cách giải quyết primary group/replication theo nghiệp vụ.
+It can evaluate multi-level DN chains in appropriate scenarios, but is **not portable** to OpenLDAP or ApacheDS. Never concatenate client-supplied DNs into an extensible match filter; verify escaping, server version, scope, ACLs, and primary-group/replication behavior against business rules.
 
-### 13.4. Index, matching rule và matching cost
+### 13.4. Indexes, Matching Rules, and Matching Cost
 
-Equality trên `member` có thể được index tùy cấu hình directory, nhưng không có bảo đảm chung rằng mọi attribute đều đã index. Với attribute nhiều giá trị, một equality filter có thể có chi phí thấp khi index phù hợp; substring trên dữ liệu lớn có thể rất đắt hoặc không được hỗ trợ. Cần đo truy vấn trên directory test mô phỏng dữ liệu và dùng search base hẹp, scope phù hợp, chỉ trả những thuộc tính cần thiết.
+Equality on `member` can be indexed depending on directory configuration, though there is no universal guarantee that every attribute is indexed. On multi-valued attributes, an equality filter can be cheap with an appropriate index; substring matching over large datasets can be very expensive or unsupported. Benchmark queries against a realistic test directory and use narrow search bases, appropriate scopes, and minimal returned attributes.
 
-## 14. Kiểm thử với directory thật
+## 14. Testing Against a Real Directory
 
-Unit test có mock `LdapTemplate` chỉ xác nhận Java xây query, không kiểm tra server **thực sự** đánh giá equality trên đa giá trị, matching rule hoặc ACL. Nên dùng integration test với fixture ở mục 3 trên **directory test**.
+Unit tests mocking `LdapTemplate` only confirm Java builds a query—they do not test how the server **actually** evaluates equality on multi-valued attributes, matching rules, or ACLs. Use integration tests with the fixture from section 3 on a **test directory**.
 
-### 14.1. Các tình huống cần có
+### 14.1. Scenarios to Cover
 
-| Trường hợp | Filter hoặc thao tác | Kết quả kỳ vọng theo fixture |
+| Case | Filter or Operation | Expected Result on Fixture |
 | --- | --- | --- |
-| Một member | `(member=AliceDN)` | backend, design. |
-| Hai member AND | `(&(member=AliceDN)(member=BobDN))` | backend. |
-| Một trong hai OR | `(\|(member=AliceDN)(member=BobDN))` | backend, design, operations. |
-| Không có Alice | `(!(member=AliceDN))` trên tập group | operations. |
-| Email bằng alias | `(mail=alice@work.example.org)` | Alice. |
-| Mail hiện diện | `(mail=*)` | Alice và Bob. |
-| Mail vắng mặt | `(!(mail=*))` | Charlie. |
-| Email suffix | `(mail=*@example.org)` | Alice và Bob nếu substring matching rule áp dụng. |
-| Đọc group bằng `getAll()` | `lookup backend member` | Hai DN Alice, Bob; không phụ thuộc thứ tự. |
-| Thêm một giá trị member | `ADD CharlieDN` | Backend có thêm Charlie, không mất Alice/Bob. |
-| Xóa một giá trị member | `REMOVE CharlieDN` | Chỉ Charlie bị gỡ, Alice/Bob vẫn còn. |
+| Single member | `(member=AliceDN)` | backend, design. |
+| Two members AND | `(&(member=AliceDN)(member=BobDN))` | backend. |
+| Either member OR | `(\|(member=AliceDN)(member=BobDN))` | backend, design, operations. |
+| Without Alice | `(!(member=AliceDN))` across groups | operations. |
+| Email alias match | `(mail=alice@work.example.org)` | Alice. |
+| Mail present | `(mail=*)` | Alice and Bob. |
+| Mail absent | `(!(mail=*))` | Charlie. |
+| Email suffix | `(mail=*@example.org)` | Alice and Bob if substring matching rule applies. |
+| Read group via `getAll()` | `lookup backend member` | Both Alice and Bob DNs; order-independent. |
+| Add single member value | `ADD CharlieDN` | Backend gains Charlie without losing Alice/Bob. |
+| Remove single member value | `REMOVE CharlieDN` | Only Charlie is removed; Alice/Bob remain. |
 
-**Ghi chú bảng:** Trong ô OR, ký tự `\|` được escape để Markdown không tách sai cột bảng; cú pháp filter LDAP thực tế dùng `(|(...) (...))`, không có dấu backslash trước `|`. Test nên so sánh **tập DN/uid/group name**, không suy ra thứ tự LDAP search result ổn định.
+**Table note:** In the OR row, `\|` is escaped so Markdown does not split the table column; actual LDAP filter syntax uses `(|(...) (...))` with no backslash before `|`. Tests should compare **sets of DNs/uids/group names**, rather than assuming stable LDAP search result ordering.
 
-### 14.2. Khung integration test Spring Boot + JUnit 5
+### 14.2. Spring Boot + JUnit 5 Integration Test Skeleton
 
 ```java
 package com.example.directory;
@@ -794,88 +794,88 @@ class MultiValueFilterIT {
 }
 ```
 
-Các test giả định thư mục test chỉ chứa fixture đã nêu, schema đã bật, tài khoản có quyền đọc, và `spring.ldap.base=dc=example,dc=org`. Nếu group list có entry ngoài fixture, cần cô lập naming context/OU riêng hoặc reset directory trước suite.
+These tests assume the test directory contains only the stated fixture, schemas are enabled, the account has read permissions, and `spring.ldap.base=dc=example,dc=org`. If the group list includes extra entries, isolate a dedicated naming context/OU or reset the directory before the suite.
 
-### 14.3. Kiểm tra các giá trị và lỗi cạnh
+### 14.3. Edge Values and Error Cases to Test
 
-1. **Literal wildcard:** người dùng nhập `*`, `(`, `)`, `\` hoặc Unicode; đảm bảo bộ dựng filter không biến literal thành điều kiện khác.
-2. **DN tương đương:** cùng DN nhưng khác cách viết/escape/hoa thường; so theo semantics server và `LdapName` phù hợp.
-3. **Attribute không tồn tại:** Charlie không có `mail`; phân biệt với giá trị rỗng, NULL ở Java.
-4. **Duplicate member:** thêm DN đã tồn tại; xử lý lỗi theo matching rule, không cố biểu diễn membership như list có phần tử trùng.
-5. **Remove member cuối:** kiểm tra schema `groupOfNames` từ chối trạng thái thiếu `member` khi áp dụng.
-6. **Access control:** service account chỉ đọc thuộc tính được phép. Đừng đồng nhất “filter khớp entry” với “caller được xem toàn bộ `member`”.
-7. **Large group:** thử với số thành viên đủ lớn để phát hiện truncation/range retrieval của provider.
-8. **Concurrent writes:** một writer thêm Alice, writer khác thêm Bob; tránh `REPLACE_ATTRIBUTE` từ snapshot cũ làm mất thay đổi.
+1. **Literal wildcard:** user enters `*`, `(`, `)`, `\`, or Unicode; ensure filter builders do not turn literals into operators.
+2. **Equivalent DNs:** same DN with different formatting/escaping/casing; verify against server semantics and `LdapName`.
+3. **Absent attribute:** Charlie lacks `mail`; distinguish from empty strings and Java `null`.
+4. **Duplicate member:** adding an already-present DN; handle the matching-rule error instead of treating membership as a list with duplicates.
+5. **Removing last member:** verify `groupOfNames` schema rejects missing `member` when applicable.
+6. **Access control:** service account can read only permitted attributes. Never equate "filter matched entry" with "caller may view all `member` values".
+7. **Large group:** test with enough members to trigger provider truncation or range retrieval.
+8. **Concurrent writes:** one writer adds Alice while another adds Bob; avoid `REPLACE_ATTRIBUTE` from stale snapshots losing updates.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Pitfalls and How to Fix Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `(member=AliceDN)` trả group có nhiều thành viên, dù chỉ tìm Alice. | Filter chọn **entry** nếu một giá trị khớp. | Đúng semantics; trả projection phù hợp hoặc chỉ hiển thị giá trị được phép. |
-| `AND` của hai equality filters trả backend dù AliceDN ≠ BobDN. | Mỗi điều kiện khớp **một giá trị riêng**. | Hiểu AND trên entry; không đòi cùng một giá trị. |
-| `(&(mail=a*)(mail=*org))` khớp ngoài ý muốn. | Hai substring có thể được thỏa bởi hai giá trị `mail` khác nhau. | Dùng một substring filter cho một giá trị khi nghiệp vụ yêu cầu cùng chuỗi. |
-| `NOT member=AliceDN` vẫn trả group có Bob. | NOT kiểm tra Alice **không hiện diện**, không phải “có member khác Alice”. | Phân biệt phủ định với yêu cầu có ít nhất một giá trị khác. |
-| Chỉ đọc được một DN từ `member`. | Dùng `Attribute.get()` thay vì `getAll()`. | Duyệt toàn bộ giá trị, lưu theo tập, không dựa vào thứ tự. |
-| Filter theo DN thất bại dù nhìn chuỗi giống nhau. | Sai ngữ cảnh escape hoặc DN/RDN không hợp lệ. | Dùng `LdapNameBuilder` cho DN và `LdapQueryBuilder`/`EqualsFilter` cho filter. |
-| `member` nhận giá trị `uid=alice` thay vì full DN. | Trộn naming convention với kiểu attribute DN. | Dùng DN đầy đủ theo schema và context directory. |
-| `Replace member` làm mất thành viên được thêm đồng thời. | Ghi cả tập giá trị từ snapshot cũ. | Ưu tiên ADD/REMOVE một giá trị; dùng CAS khi cần điều kiện mạnh. |
-| Xóa member cuối không được. | `groupOfNames` yêu cầu `MUST member`. | Thay đổi mô hình group hoặc quy trình đúng schema; không tắt schema tùy ý. |
-| Search trả đủ entry nhưng mapper chỉ thấy một phần member ở AD. | Range retrieval hoặc giới hạn/ACL. | Xử lý `member;range=...` theo provider và kiểm thử large groups. |
-| Tính phân trang không giải quyết thuộc tính thành viên quá lớn. | Paging chia entry, không chia giá trị của entry. | Xử lý giá trị lớn bằng cơ chế provider/đổi kiến trúc truy vấn. |
-| Không tìm được nhóm tổ tiên của Alice. | Equality trên `member` chỉ tìm nhóm **trực tiếp**. | Duyệt transitive membership hoặc dùng server feature phù hợp. |
+| `(member=AliceDN)` returns a group with many members even though searching only for Alice. | Filter selects the **entry** if one value matches. | Expected semantics; adjust projection or display only permitted values. |
+| `AND` of two equality filters returns `backend` even though `AliceDN ≠ BobDN`. | Each condition matches **a separate value**. | Understand entry-level AND; it does not require the same single value. |
+| `(&(mail=a*)(mail=*org))` matches unexpectedly. | Two substrings can be satisfied by two different `mail` values. | Use one substring filter for one value when business rules require the same string. |
+| `NOT member=AliceDN` still returns groups containing Bob. | NOT checks that Alice is **absent**, not "has a member other than Alice". | Distinguish negation from requiring at least one other value. |
+| Only one DN is read from `member`. | Used `Attribute.get()` instead of `getAll()`. | Iterate all values, store in a set, and do not rely on order. |
+| DN filter fails even though strings look identical. | Wrong escaping context or invalid DN/RDN. | Use `LdapNameBuilder` for DNs and `LdapQueryBuilder`/`EqualsFilter` for filters. |
+| `member` receives `uid=alice` instead of full DN. | Confusing relative naming with DN-syntax attributes. | Use full DNs per schema and directory context. |
+| `Replace member` drops concurrently added members. | Writing full value set from a stale snapshot. | Prefer single-value ADD/REMOVE; use CAS when strong preconditions are needed. |
+| Cannot remove the last member. | `groupOfNames` requires `MUST member`. | Change the group model or schema-compliant workflow; never disable schema checks arbitrarily. |
+| Search returns entry, but mapper sees only partial members on AD. | Range retrieval or provider limits/ACLs. | Handle `member;range=...` per provider and test with large groups. |
+| Pagination does not solve oversized member attributes. | Paging splits entries, not values inside an entry. | Handle large values via provider mechanisms or redesign query architecture. |
+| Cannot find Alice's ancestor groups. | Equality on `member` finds **direct** groups only. | Traverse transitive membership or use supported server-side features. |
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-**Bài 1.** `backend.member` có AliceDN và BobDN. Filter `(member=AliceDN)` trả về bao nhiêu entry backend?
+**Exercise 1.** `backend.member` contains `AliceDN` and `BobDN`. How many `backend` entries does `(member=AliceDN)` return?
 
-**Đáp án:** **Một entry backend**, vì filter tìm entry có ít nhất một giá trị khớp. Không phải hai dòng kết quả cho hai thành viên.
+**Answer:** **One `backend` entry**, because the filter matches entries with at least one matching value—not two result rows for two members.
 
-**Bài 2.** Có thể dùng `(&(member=AliceDN)(member=BobDN))` để tìm group chứa cả Alice và Bob không?
+**Exercise 2.** Can `(&(member=AliceDN)(member=BobDN))` be used to find groups containing both Alice and Bob?
 
-**Đáp án:** Có. Hai equality filters được đánh giá độc lập trên cùng attribute đa giá trị, nên backend có thể khớp cả hai bằng **hai giá trị khác nhau**.
+**Answer:** Yes. Two equality filters are evaluated independently on the same multi-valued attribute, so `backend` matches both via **two different values**.
 
-**Bài 3.** Alice có `mail: alice@example.org` và `mail: alice@work.example.org`. Nếu muốn một giá trị email vừa bắt đầu `alice` vừa kết thúc `@work.example.org`, tại sao AND của hai substring filter có thể chưa đủ?
+**Exercise 3.** Alice has `mail: alice@example.org` and `mail: alice@work.example.org`. If you want a single email starting with `alice` and ending with `@work.example.org`, why might ANDing two substring filters fall short?
 
-**Đáp án:** Hai điều kiện có thể do **hai giá trị khác nhau** thỏa mãn. Dùng một substring assertion trên cùng giá trị, ví dụ `(mail=alice*@work.example.org)`, nếu schema hỗ trợ.
+**Answer:** The two conditions can be satisfied by **two different values**. Use a single substring assertion on the same value, such as `(mail=alice*@work.example.org)`, if supported by the schema.
 
-**Bài 4.** `groupOfNames.member` là `MUST`. Có thể xóa tất cả member bằng một Modify mà vẫn giữ group hợp lệ không?
+**Exercise 4.** `groupOfNames.member` is `MUST`. Can you remove all members in one Modify and keep the group valid?
 
-**Đáp án:** Thông thường không. Thiếu `member` sẽ vi phạm schema. Cần một mô hình group/schema phù hợp nhu cầu nhóm rỗng hoặc thay đổi quy trình; không ép directory bỏ kiểm tra schema.
+**Answer:** Usually no. Having no `member` violates the schema. Choose a group model/schema suited to empty groups or adjust the workflow; never force the directory to disable schema checks.
 
-**Bài 5.** Muốn đọc hết các thành viên backend, `attrs.get("member").get()` đã đủ chưa?
+**Exercise 5.** To read all members of `backend`, is `attrs.get("member").get()` sufficient?
 
-**Đáp án:** Chưa. `get()` chỉ lấy một giá trị. Hãy dùng `getAll()`, kiểm tra các giới hạn/ACL/range retrieval của server, và không giả định thứ tự.
+**Answer:** No. `get()` returns only one value. Use `getAll()`, account for server limits/ACLs/range retrieval, and do not assume ordering.
 
-**Bài 6.** Vì sao không nên nối `"(member=" + userDn + ")"` để truy vấn?
+**Exercise 6.** Why shouldn't you concatenate `"(member=" + userDn + ")"` to query?
 
-**Đáp án:** `userDn` có thể chứa ký tự đặc biệt của LDAP filter; nối raw input có thể tạo filter sai hoặc injection. Dùng `LdapQueryBuilder.where("member").is(userDn)` hoặc `EqualsFilter`, và validate danh tính/ngữ cảnh DN trước khi dùng cho authorization.
+**Answer:** `userDn` may contain special LDAP filter characters; concatenating raw input can produce malformed filters or injection. Use `LdapQueryBuilder.where("member").is(userDn)` or `EqualsFilter`, and validate identity/DN context before using it for authorization.
 
-**Bài 7.** Tại sao `Simple Paged Results Control` không giải quyết việc một entry group có rất nhiều `member`?
+**Exercise 7.** Why doesn't `Simple Paged Results Control` solve a group entry having very many `member` values?
 
-**Đáp án:** Paged Results chia **các entry của search result**, không chia các giá trị trong một attribute của một entry. Với Active Directory phải xem range retrieval; với directory khác cần cơ chế phù hợp nhà cung cấp.
+**Answer:** Paged Results paginates **entries in search results**, not values within one attribute of a single entry. For Active Directory, use range retrieval; for other directories, use provider-specific mechanisms.
 
-**Bài 8.** Một group chứa `cn=subgroup,ou=groups,...`, và subgroup chứa AliceDN. Filter `(member=AliceDN)` có tự tìm group cha không?
+**Exercise 8.** A group contains `cn=subgroup,ou=groups,...`, and that subgroup contains `AliceDN`. Does `(member=AliceDN)` automatically find the parent group?
 
-**Đáp án:** Không. Equality chỉ xét giá trị `member` của entry đang lọc, tức membership **trực tiếp**. Cần duyệt nhóm lồng nhau hoặc matching rule server-side được hỗ trợ để tìm gián tiếp.
+**Answer:** No. Equality only inspects `member` values on the entry being filtered—i.e., **direct** membership. You need nested-group traversal or a supported server-side matching rule to find indirect membership.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- LDAP attribute có thể chứa **nhiều giá trị** theo schema; `MUST`/`MAY` không quyết định single-valued hay multi-valued.
-- Equality trên attribute đa trị khớp nếu **có ít nhất một giá trị phù hợp**. `AND` của hai equality filters có thể được thỏa bởi **hai giá trị khác nhau**.
-- `OR` hợp các điều kiện; `NOT` phủ định sự khớp trên entry. Presence `(mail=*)` chỉ hỏi attribute có mặt, **không đếm giá trị**.
-- Khi muốn **một giá trị** thỏa cả prefix và suffix, dùng **một substring filter** thích hợp, không giả định hai filter `AND` ràng buộc cùng giá trị.
-- DN có quy tắc escape riêng; filter có quy tắc escape riêng. Dùng `LdapNameBuilder` để xây DN và `LdapQueryBuilder`/`EqualsFilter` để truyền giá trị an toàn.
-- `LdapTemplate`/ODM có thể đọc collection đa trị; dùng `Attribute.getAll()`, không chỉ `get()`, và **không dựa vào thứ tự** giá trị.
-- Tìm thấy entry không đồng nghĩa được phép trả mọi giá trị attribute. Giới hạn projection, quyền đọc, scope và lượng dữ liệu trả về.
-- Thêm/xóa **một** giá trị bằng Modify thường phù hợp hơn replace toàn bộ collection từ snapshot cũ; kiểm tra schema, xung đột và khả năng server.
-- LDAP paging là paging **entry**. Với group lớn và Active Directory, có thể cần **range retrieval** để đọc đầy đủ giá trị.
+- LDAP attributes can hold **multiple values** per schema; `MUST`/`MAY` do not determine single-valued vs. multi-valued.
+- Equality on a multi-valued attribute matches if **at least one value matches**. An `AND` of two equality filters can be satisfied by **two different values**.
+- `OR` combines conditions; `NOT` negates entry-level matching. Presence `(mail=*)` checks only whether the attribute exists; it **does not count values**.
+- When **one value** must satisfy both prefix and suffix, use **one appropriate substring filter**, never assuming two `AND`ed filters bind to the same value.
+- DNs have their own escaping rules; filters have their own escaping rules. Use `LdapNameBuilder` to construct DNs and `LdapQueryBuilder`/`EqualsFilter` to pass values safely.
+- `LdapTemplate`/ODM can read multi-valued collections; use `Attribute.getAll()`, not just `get()`, and **do not rely on value order**.
+- Matching an entry does not mean callers are allowed to see every attribute value. Constrain projections, read permissions, scope, and returned payload size.
+- Adding/removing **one** value via Modify is usually preferable to replacing an entire collection from a stale snapshot; check schemas, concurrency, and server capabilities.
+- LDAP paging paginates **entries**. For large groups on Active Directory, **range retrieval** may be needed to read all values.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): filter, search, modify và kết quả.
-- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): cú pháp filter và cách escape assertion value.
-- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html): matching rule và so sánh giá trị.
-- [RFC 4519 — Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html): `groupOfNames`, `member` cùng các thuộc tính danh bạ phổ biến.
-- [RFC 4524 — COSINE LDAP/X.500 Schema](https://www.rfc-editor.org/rfc/rfc4524.html): định nghĩa thuộc tính `mail` thường dùng cho email.
-- [Spring LDAP — Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, query/filter builder và ODM.
-- [Microsoft Learn — Search Filter Syntax](https://learn.microsoft.com/en-us/windows/win32/adsi/search-filter-syntax): filter LDAP và các điểm mở rộng trong môi trường Active Directory.
+- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): filters, search, modify, and results.
+- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): filter syntax and assertion value escaping.
+- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html): matching rules and value comparison.
+- [RFC 4519 — Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html): `groupOfNames`, `member`, and common directory attributes.
+- [RFC 4524 — COSINE LDAP/X.500 Schema](https://www.rfc-editor.org/rfc/rfc4524.html): definition of the `mail` attribute commonly used for email.
+- [Spring LDAP — Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, query/filter builders, and ODM.
+- [Microsoft Learn — Search Filter Syntax](https://learn.microsoft.com/en-us/windows/win32/adsi/search-filter-syntax): LDAP filters and extensions in Active Directory environments.

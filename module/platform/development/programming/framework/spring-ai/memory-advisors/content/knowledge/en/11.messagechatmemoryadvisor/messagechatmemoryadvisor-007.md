@@ -1,71 +1,71 @@
-# Nhận diện lịch sử đã có trong prompt và nguy cơ lặp thông điệp
+# Detecting History Already Present in the Prompt and Message Duplication Risks
 
-> **Chương:** MessageChatMemoryAdvisor  
-> **Phạm vi:** Spring AI Memory Advisors — phối hợp `ChatClient`, `MessageChatMemoryAdvisor`, `ChatMemory` và `ChatMemoryRepository` để đưa lịch sử hội thoại vào ngữ cảnh **một lần, đúng nguồn, đúng cuộc hội thoại**. Bài học tập trung vào nhận diện lịch sử đã tồn tại trong prompt và xử lý nguy cơ nhân đôi thông điệp, cùng các hệ quả về quyền riêng tư, token, chi phí và tính nhất quán.
+> **Chapter:** MessageChatMemoryAdvisor  
+> **Scope:** Spring AI Memory Advisors — coordinating `ChatClient`, `MessageChatMemoryAdvisor`, `ChatMemory`, and `ChatMemoryRepository` to inject conversation history into context **once, from the right source, for the right conversation**. This lesson focuses on detecting history already present in the prompt and handling message duplication risks, along with consequences for privacy, tokens, cost, and consistency.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi người dùng hỏi tiếp “Thế còn cách cấu hình?”, chatbot cần biết “thế” đang nói đến điều gì. Memory Advisor có thể đọc các message trước đó rồi thêm chúng vào yêu cầu gửi đến mô hình. Nhưng nếu ứng dụng **đã tự chèn lịch sử vào prompt**, hoặc **đã ghi cùng một lượt vào memory trước khi Advisor xử lý**, lịch sử có thể xuất hiện nhiều lần.
+When a user follows up with “What about configuration?”, the chatbot needs to know what “that” refers to. A Memory Advisor can read previous messages and add them to the request sent to the model. However, if the application **already inserted history into the prompt manually**, or **already wrote the same turn to memory before the Advisor ran**, history can appear multiple times.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt **lịch sử trong prompt** với **lịch sử đang lưu trong ChatMemory**.
-2. Xác định các đường dẫn khiến message bị thêm lặp: `.messages(history)`, `ChatMemory.add(...)`, hai Advisor, dữ liệu RAG, retry và luồng đồng thời.
-3. Kiểm tra bằng chứng ở cả **trước lời gọi**, **history đọc lại** và **request thực sự đi vào ChatModel**.
-4. Thiết kế một nơi chịu trách nhiệm chèn và ghi message cho mỗi lượt chat.
-5. Biết khi nào nên khử trùng lặp, khi nào việc lặp cùng một câu thực ra là hợp lệ.
-6. Viết các bài kiểm thử thực tế cho cửa sổ memory, isolation, idempotency, chi phí và bảo vệ dữ liệu.
+1. Distinguish **history in the prompt** from **history stored in `ChatMemory`**.
+2. Identify paths that cause messages to be duplicated: `.messages(history)`, `ChatMemory.add(...)`, two Advisors, RAG data, retries, and concurrent flows.
+3. Inspect evidence across **pre-call input**, **memory readback**, and the **actual request entering `ChatModel`**.
+4. Design a single component responsible for injecting and writing messages for each chat turn.
+5. Know when to deduplicate and when repeating the same sentence is actually valid.
+6. Write practical tests for memory windowing, isolation, idempotency, cost, and data protection.
 
-## 1. Tình huống: một câu nói xuất hiện hai lần
+## 1. Scenario: An Utterance Appears Twice
 
-Người dùng chat hai lượt:
-
-```text
-Lượt 1:
-USER:      Tôi đang học ChatMemory trong Spring AI.
-ASSISTANT: ChatMemory cung cấp API để lưu và lấy thông điệp theo hội thoại.
-
-Lượt 2:
-USER:      Hãy cho ví dụ Java.
-```
-
-Nếu ứng dụng dùng memory Advisor đúng cách, request logic tới model ở lượt 2 sẽ có lịch sử cần thiết rồi tới câu hỏi hiện tại:
+A user chats for two turns:
 
 ```text
-[U1] Tôi đang học ChatMemory trong Spring AI.
-[A1] ChatMemory cung cấp API ...
-[U2] Hãy cho ví dụ Java.
+Turn 1:
+USER:      I am learning ChatMemory in Spring AI.
+ASSISTANT: ChatMemory provides an API to store and retrieve messages per conversation.
+
+Turn 2:
+USER:      Give a Java example.
 ```
 
-Nhưng nếu service đã lấy `chatMemory.get(conversationId)` và tự truyền danh sách ấy vào `.messages(history)` **trước khi gọi một ChatClient đã gắn `MessageChatMemoryAdvisor`**, Advisor có thể tiếp tục đọc cùng lịch sử và bổ sung một bản nữa:
+If the application uses the memory Advisor properly, the logical request to the model on turn 2 contains the needed history followed by the current question:
 
 ```text
-[U1] Tôi đang học ChatMemory trong Spring AI.
-[A1] ChatMemory cung cấp API ...
-[U1] Tôi đang học ChatMemory trong Spring AI.   <-- lặp
-[A1] ChatMemory cung cấp API ...                  <-- lặp
-[U2] Hãy cho ví dụ Java.
+[U1] I am learning ChatMemory in Spring AI.
+[A1] ChatMemory provides an API ...
+[U2] Give a Java example.
 ```
 
-Đây là mô hình minh họa nguy cơ **nhân đôi ngữ cảnh trong prompt**, không phải khẳng định thứ tự/định dạng chính xác của mọi phiên bản Spring AI. Cách ghép cụ thể tùy loại Advisor, API message và các bước biến đổi khác.
+However, if the service fetched `chatMemory.get(conversationId)` and manually passed that list into `.messages(history)` **before calling a `ChatClient` equipped with `MessageChatMemoryAdvisor`**, the Advisor may read the same history again and append another copy:
 
-Điểm đáng chú ý: **kho memory có thể vẫn chỉ giữ U1 và A1 một lần**, trong khi prompt mà model đọc chứa hai bản. Vì vậy, chỉ nhìn `ChatMemory.get(...)` là chưa đủ để kết luận không có vấn đề lặp.
+```text
+[U1] I am learning ChatMemory in Spring AI.
+[A1] ChatMemory provides an API ...
+[U1] I am learning ChatMemory in Spring AI.   <-- duplicated
+[A1] ChatMemory provides an API ...           <-- duplicated
+[U2] Give a Java example.
+```
 
-## 2. MessageChatMemoryAdvisor đứng ở đâu trong luồng xử lý?
+This model illustrates the risk of **duplicating context in the prompt**, without asserting exact ordering/formatting across all Spring AI versions. Exact assembly depends on the Advisor type, message APIs, and other transformation steps.
 
-`MessageChatMemoryAdvisor` là cơ chế tích hợp `ChatMemory` vào `ChatClient`. Khác với việc tự xây một đoạn transcript thành chuỗi, hướng tiếp cận dựa trên message giúp giữ vai trò user/assistant và cấu trúc hội thoại theo API phù hợp.
+Notably: **the memory store may still hold `U1` and `A1` only once**, while the prompt read by the model contains two copies. Therefore, checking `ChatMemory.get(...)` alone is not enough to conclude there is no duplication issue.
 
-Luồng logic điển hình:
+## 2. Where Does MessageChatMemoryAdvisor Sit in the Flow?
 
-1. Ứng dụng truyền câu hỏi hiện tại cùng `ChatMemory.CONVERSATION_ID`.
-2. Advisor xác định hội thoại và đọc lịch sử thông qua `ChatMemory`.
-3. Advisor bổ sung các message lịch sử vào ngữ cảnh gửi tới `ChatModel`.
-4. Mô hình xử lý và tạo phản hồi.
-5. Advisor cập nhật memory theo hành vi của implementation đang dùng.
+`MessageChatMemoryAdvisor` is the integration mechanism bringing `ChatMemory` into `ChatClient`. Unlike building a transcript into a flat text string, the message-based approach preserves user/assistant roles and conversation structure at the API level.
+
+Typical logical flow:
+
+1. The application passes the current question along with `ChatMemory.CONVERSATION_ID`.
+2. The Advisor identifies the conversation and reads history through `ChatMemory`.
+3. The Advisor adds historical messages into the context sent to `ChatModel`.
+4. The model processes the prompt and generates a response.
+5. The Advisor updates memory according to the active implementation's behavior.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Client as ChatClient
     participant Advisor as MessageChatMemoryAdvisor
     participant Memory as ChatMemory
@@ -73,75 +73,75 @@ sequenceDiagram
     participant Model as ChatModel
 
     App->>Client: user(U2), conversationId
-    Client->>Advisor: Request mới (chưa tự ghép history)
+    Client->>Advisor: New request (without manual history)
     Advisor->>Memory: get(conversationId)
-    Memory->>Repo: Đọc messages
+    Memory->>Repo: Read messages
     Repo-->>Memory: U1, A1
-    Memory-->>Advisor: History theo chính sách
+    Memory-->>Advisor: History per policy
     Advisor->>Model: U1, A1, U2
     Model-->>Advisor: A2
-    Advisor->>Memory: Cập nhật message thuộc phạm vi quản lý
-    Memory->>Repo: Lưu theo chính sách memory
+    Advisor->>Memory: Update managed messages
+    Memory->>Repo: Persist per memory policy
     Advisor-->>Client: A2
-    Client-->>App: Kết quả
+    Client-->>App: Result
 ```
 
-Đây là sơ đồ khái niệm cho một lượt đồng bộ thành công; thời điểm ghi message hiện tại hoặc phản hồi, cũng như xử lý tool/streaming, cần xác minh trên **đúng phiên bản Spring AI** và implementation Advisor đang chạy.
+This is a conceptual diagram for a successful synchronous turn; exact write timing for the current message or reply, as well as tool/streaming behavior, must be verified on the **exact Spring AI version** and Advisor implementation you run.
 
-### 2.1. Ba thành phần có ba trách nhiệm
+### 2.1. Three Components with Three Responsibilities
 
-| Thành phần | Việc chính | Điều không được giả định |
+| Component | Primary Job | What Must Not Be Assumed |
 | --- | --- | --- |
-| `ChatMemory` | `add/get/clear` theo conversation ID; áp dụng chính sách memory | Tự động chèn lịch sử vào mọi `ChatModel` |
-| `ChatMemoryRepository` | Lưu/đọc message ở backend | Tự khử các message giống nhau hoặc tự quản lý prompt |
-| `MessageChatMemoryAdvisor` | Đưa history vào pipeline `ChatClient` và cập nhật memory theo phạm vi của nó | Tự hiểu mọi đoạn transcript đã có trong user text và tự loại bản trùng |
+| `ChatMemory` | `add/get/clear` by conversation ID; applies memory policy | Automatically injects history into every `ChatModel` |
+| `ChatMemoryRepository` | Stores/reads messages in the backend | Automatically deduplicates identical messages or manages prompts |
+| `MessageChatMemoryAdvisor` | Injects history into the `ChatClient` pipeline and updates memory within its scope | Automatically detects transcripts already inside user text and removes duplicates |
 
-`MessageWindowChatMemory` có thể giới hạn số message được giữ, nhưng giới hạn cửa sổ **không phải thuật toán loại bỏ bản trùng** và cũng không phải giới hạn số token.
+`MessageWindowChatMemory` can cap the number of retained messages, yet a window limit is **not a deduplication algorithm** and is not a token limit either.
 
-### 2.2. Advisor chỉ quản lý những lời gọi đi qua nó
+### 2.2. An Advisor Only Manages Calls That Pass Through It
 
-Nếu một service khác gọi `ChatModel` trực tiếp, hoặc dùng một `ChatClient` không có Advisor, lịch sử không tự động được bổ sung. Cũng không nên cho rằng chỉ việc tạo bean `ChatMemory` và repository đã làm tất cả lời gọi AI trở nên stateful.
+If another service calls `ChatModel` directly, or uses a `ChatClient` without the Advisor, history is not added automatically. Nor should you assume merely creating `ChatMemory` and repository beans makes all AI calls stateful.
 
-Một hệ thống có thể có nhiều `ChatClient`, một client “thường” và một client đã gắn Advisor. Cần kiểm tra đúng instance trước khi chẩn đoán lặp hoặc mất ngữ cảnh.
+A system may have multiple `ChatClient` beans—one “plain” client and one equipped with the Advisor. Verify the exact instance before diagnosing duplication or missing context.
 
-## 3. Sáu nguồn phổ biến tạo lịch sử trùng
+## 3. Six Common Sources of Duplicate History
 
-| Nguồn lặp | Tình huống điển hình | Lặp ở đâu? |
+| Duplication Source | Typical Situation | Where Duplication Appears |
 | --- | --- | --- |
-| **Ghép history thủ công và bật Advisor** | `.messages(chatMemory.get(id))` trên client đã có `MessageChatMemoryAdvisor` | Chủ yếu có nguy cơ lặp trong **prompt** |
-| **Ghi lượt hiện tại thủ công và để Advisor ghi** | Service gọi `ChatMemory.add(id, U2/A2)` quanh `advisedChatClient.prompt()` | Có nguy cơ lặp trong **repository/memory** và prompt lượt sau |
-| **Hai cơ chế chèn cùng history** | Hai memory Advisor, custom history Advisor hoặc đoạn code biến history thành text bên cạnh `MessageChatMemoryAdvisor` | Prompt, có thể thêm lặp khi lưu tùy implementation |
-| **Nhập lịch sử nhiều lần** | Job bootstrap/import chạy lại mà không có khóa idempotency | Memory/repository |
-| **Retry và request gửi trùng** | Client timeout rồi gửi lại cùng lượt; server không nhận diện `turnId` | Memory/repository và đôi khi cả kết quả tool |
-| **Memory + RAG cùng đưa một nội dung** | Một sở thích hoặc thông tin xuất hiện trong history và tài liệu `VectorStore` | Prompt có thông tin trùng nguồn hoặc trùng ý, không nhất thiết là cùng `Message` |
+| **Manual history injection with Advisor enabled** | `.messages(chatMemory.get(id))` on a client that already has `MessageChatMemoryAdvisor` | Primarily risks duplication in the **prompt** |
+| **Manual current-turn write plus Advisor write** | Service calls `ChatMemory.add(id, U2/A2)` around `advisedChatClient.prompt()` | Risks duplication in the **repository/memory** and subsequent prompts |
+| **Two mechanisms injecting the same history** | Two memory Advisors, a custom history Advisor, or text-flattening code alongside `MessageChatMemoryAdvisor` | Prompt, and potentially storage depending on implementation |
+| **Importing history multiple times** | Bootstrap/import job re-runs without an idempotency key | Memory/repository |
+| **Retries and duplicate requests** | Client times out and resends the same turn; server does not recognize `turnId` | Memory/repository and sometimes tool results |
+| **Memory + RAG supplying the same fact** | A preference or fact appears in both history and `VectorStore` documents | Prompt contains redundant sources or overlapping semantics, not necessarily the same `Message` |
 
-Ngoài ra, hai yêu cầu song song cùng `conversationId` có thể cùng đọc một trạng thái cũ rồi ghi chồng nhau, gây mất hoặc đảo thứ tự lượt. Đây là vấn đề consistency có liên hệ với lặp nhưng không được đánh đồng với lặp.
+Additionally, two concurrent requests sharing a `conversationId` may read the same stale state and overwrite each other, losing turns or flipping order. That is a consistency issue related to duplication, though not identical to it.
 
-**Cách chẩn đoán:** trước hết xác định **bản trùng tồn tại trong kho**, **chỉ tồn tại khi dựng prompt**, hay **chỉ là hai nguồn khác nhau cùng nói về một nội dung**.
+**Diagnostic rule:** first determine whether **duplicates exist in the store**, **only appear when assembling the prompt**, or **simply represent two different sources stating the same fact**.
 
-## 4. Phân biệt trùng trong prompt và trùng trong bộ nhớ
+## 4. Distinguishing Prompt Duplication from Memory Duplication
 
-### 4.1. Trùng trong prompt
+### 4.1. Duplication in the Prompt
 
-Ví dụ memory đang có:
+For example, memory currently holds:
 
 ```text
 memory.get("c-001") = [U1, A1]
 ```
 
-Service truyền `[U1, A1]` trực tiếp vào `ChatClient`. Memory Advisor lại thêm `[U1, A1]` từ cùng ID, làm model nhận hai bản. Sau lời gọi, memory có thể được cập nhật thành `[U1, A1, U2, A2]` mà **không có U1/A1 lặp**.
+The service passes `[U1, A1]` directly into `ChatClient`. Memory Advisor adds `[U1, A1]` again from the same ID, so the model receives two copies. After the call, memory may update to `[U1, A1, U2, A2]` with **no duplicate `U1`/`A1`**.
 
-Nếu chỉ thực hiện:
+If you only run:
 
 ```java
 System.out.println(chatMemory.get(conversationId).size());
 ```
 
-thì số message được lưu không cho biết chắc chắn prompt đã nhân đôi. Cần kiểm tra điểm quan sát tại **request cuối trước khi gọi ChatModel**, với dữ liệu kiểm thử không nhạy cảm hoặc cơ chế tracing đã được kiểm soát.
+the stored message count will not reveal that the prompt was doubled. You must inspect at the **final request right before calling `ChatModel`**, using non-sensitive test data or controlled tracing.
 
-### 4.2. Trùng trong memory/repository
+### 4.2. Duplication in Memory/Repository
 
-Ứng dụng tự ghi một câu hỏi:
+The application manually writes a question:
 
 ```java
 chatMemory.add(conversationId, List.of(
@@ -149,48 +149,48 @@ chatMemory.add(conversationId, List.of(
 ));
 ```
 
-Sau đó gọi client đã bật Advisor với **cùng** câu hỏi. Tùy đường ghi của Advisor, câu hỏi có thể được bổ sung lần nữa. Khi đọc lại memory, có thể thấy hai `UserMessage` giống nhau hoặc một thứ tự bất thường.
+Then it calls an Advisor-enabled client with the **same** question. Depending on the Advisor's write path, the question may be appended again. Reading back memory can reveal two identical `UserMessage` entries or an abnormal order.
 
-Lượt kế tiếp, Advisor sẽ lấy những message lặp đó ra, khiến prompt cũng lặp theo. Trong một cửa sổ ngắn, bản trùng còn đẩy những message hữu ích khác ra khỏi bộ nhớ sớm hơn.
+On the next turn, the Advisor retrieves those duplicated messages, causing the prompt to duplicate them too. With a short window, duplicates also push useful older messages out of memory sooner.
 
-### 4.3. Trùng ngữ nghĩa nhưng không trùng message
+### 4.3. Semantic Overlap Without Message Duplication
 
-Ví dụ:
+Example:
 
 ```text
-Message lịch sử: "Tôi thích ví dụ Java."
-Kết quả RAG:     "Sở thích người dùng: ví dụ bằng Java."
+Historical message: "I like Java examples."
+RAG result:         "User preference: examples in Java."
 ```
 
-Đây không phải hai message hội thoại cùng ID, role và vị trí; nó là một **thông tin được diễn đạt bởi hai nguồn**. Nếu tự loại bỏ bằng so sánh chuỗi, bạn có thể không phát hiện ra. Muốn xử lý, cần chiến lược ưu tiên nguồn, thời điểm cập nhật và provenance.
+These are not two conversation messages sharing the same ID, role, and position; it is **one piece of information expressed by two sources**. Naive string equality checks will not catch it. Handling it requires source-priority rules, update timestamps, and provenance.
 
-## 5. Sơ đồ nhận diện vị trí sinh bản trùng
+## 5. Diagram for Pinpointing Where Duplicates Originate
 
 ```mermaid
 flowchart TD
-    Q["Quan sát thấy thông điệp/nội dung lặp"] --> M{"chatMemory.get(id) có bản ghi lặp?"}
-    M -->|Có| W["Kiểm tra add thủ công, import, retry, nhiều nơi ghi"]
-    M -->|Không| P{"Prompt cuối trước model có lặp?"}
-    P -->|Có| H["Kiểm tra .messages(history), memory Advisor thứ hai, RAG/custom Advisor"]
-    P -->|Không| S{"Chỉ nội dung câu trả lời lặp?"}
-    S -->|Có| A["Xem prompt, cách model trả lời, tool hoặc dữ liệu truy xuất"]
-    S -->|Không| E["Chưa đủ bằng chứng: bổ sung quan sát có kiểm soát"]
-    W --> R["Chỉ định một nơi ghi + idempotency"]
-    H --> D["Chỉ định một nơi chèn history + kiểm soát nguồn"]
+    Q["Observed duplicate message/content"] --> M{"Does chatMemory.get(id) have duplicate records?"}
+    M -->|Yes| W["Check manual add, import, retries, multiple writers"]
+    M -->|No| P{"Does the final prompt before model have duplicates?"}
+    P -->|Yes| H["Check .messages(history), second memory Advisor, RAG/custom Advisor"]
+    P -->|No| S{"Is only the answer text repetitive?"}
+    S -->|Yes| A["Check prompt, model behavior, tools, or retrieved data"]
+    S -->|No| E["Insufficient evidence: add controlled observability"]
+    W --> R["Designate a single writer + idempotency"]
+    H --> D["Designate a single history injector + source governance"]
 ```
 
-Nên kiểm tra theo thứ tự:
+Inspect in this order:
 
-1. **Bằng chứng về dữ liệu lưu:** đọc memory theo đúng ID và ghi nhận role, thứ tự, số message, ID/turn của ứng dụng.
-2. **Bằng chứng về request:** kiểm tra các message và phần context đi vào model, không chỉ câu hỏi do controller nhận.
-3. **Bằng chứng về cấu hình:** liệt kê những Advisor thực sự được gắn vào client và những đoạn code tự ghép history hoặc tự gọi `add`.
-4. **Bằng chứng về vòng đời:** kiểm tra retry, restart, import và request chạy đồng thời.
+1. **Storage evidence:** read memory by the exact ID and record roles, order, message count, and application turn/IDs.
+2. **Request evidence:** inspect the messages and context actually entering the model, not just the controller's input question.
+3. **Configuration evidence:** list which Advisors are actually attached to the client and any code manually assembling history or calling `add`.
+4. **Lifecycle evidence:** check retries, restarts, imports, and concurrent requests.
 
-Không cần log nguyên văn history của người dùng thật để chẩn đoán; với dữ liệu giả có thể quan sát nội dung, còn ở production ưu tiên số lượng, loại message và định danh đã băm/giảm nhạy cảm.
+You do not need to log verbatim real user history to diagnose this; use synthetic data to inspect content, and in production favor counts, message types, and hashed/redacted identifiers.
 
-## 6. Ví dụ an toàn: để Advisor là nơi duy nhất đưa history vào prompt
+## 6. Safe Pattern: Making the Advisor the Sole History Injector
 
-Một cấu hình cơ bản dùng repository trong tiến trình để minh họa:
+A basic configuration using an in-process repository for illustration:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -230,9 +230,9 @@ class MemoryAdvisorConfiguration {
 }
 ```
 
-Đoạn mã sử dụng phong cách API phổ biến trong các bản Spring AI hỗ trợ `MessageWindowChatMemory`. Phải đối chiếu starter, tên class, builder và cấu hình bean trong **phiên bản của dự án**. `InMemoryChatMemoryRepository` chỉ dùng để học và kiểm thử; restart có thể làm mất lịch sử.
+This snippet follows the common API style in Spring AI versions supporting `MessageWindowChatMemory`. Check the starters, class names, builders, and bean configuration in **your project's version**. `InMemoryChatMemoryRepository` is only for learning and testing; restarts wipe history.
 
-Service dùng client có Advisor:
+Service using the Advisor-enabled client:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -251,7 +251,7 @@ class StudyConversationService {
     }
 
     String ask(String conversationId, String question) {
-        // Ứng dụng thật: kiểm tra chủ sở hữu conversationId trước bước này.
+        // Production app: verify conversationId ownership before this step.
         return client.prompt()
             .user(question)
             .advisors(a -> a.param(
@@ -262,46 +262,46 @@ class StudyConversationService {
 }
 ```
 
-Lưu ý **không có** `chatMemory.get(id)` để tự chèn lịch sử và cũng **không có** `chatMemory.add(id, ...)` để tự ghi lại cùng lượt. Ứng dụng giao phần đó cho memory Advisor.
+Notice there is **no** `chatMemory.get(id)` to manually inject history and **no** `chatMemory.add(id, ...)` to manually record the same turn. The application delegates both to the memory Advisor.
 
-Thử:
+Test calls:
 
 ```java
-studyService.ask("study-01", "Tôi đang học ChatMemory.");
-studyService.ask("study-01", "Hãy cho một ví dụ Java.");
+studyService.ask("study-01", "I am learning ChatMemory.");
+studyService.ask("study-01", "Give me a Java example.");
 ```
 
-Điều cần quan sát là history trong `ChatMemory` và request cuối được chuyển đến model, không chỉ câu trả lời. Không khẳng định hai lần gọi sẽ cho một nội dung văn bản xác định, vì đầu ra LLM có thể biến đổi.
+What to inspect is the history in `ChatMemory` and the final request passed to the model, not just the answer text. Do not assert that two calls produce deterministic identical text, since LLM outputs vary.
 
-### 6.1. Không dùng ID mặc định cho mọi người
+### 6.1. Never Use a Shared Default ID for Everyone
 
-`ChatMemory.CONVERSATION_ID` phải được truyền phù hợp từng cuộc hội thoại. Nếu nhiều người vô tình dùng chung ID mặc định, Advisor có thể đưa lịch sử của người này vào lượt người khác. **Đó không phải trùng lặp vô hại mà là nguy cơ rò rỉ dữ liệu.**
+`ChatMemory.CONVERSATION_ID` must be passed per conversation. If multiple users accidentally share a default ID, the Advisor can feed one person's history into another person's turn. **That is not harmless duplication—it is a data-leak risk.**
 
-Backend phải lấy danh tính người dùng từ cơ chế xác thực và xác minh người đó sở hữu conversation ID trước khi gọi Advisor. Không coi việc ID là UUID khó đoán là một hệ thống phân quyền.
+The backend must derive the user's identity from authentication and verify ownership of the conversation ID before calling the Advisor. Never treat an unguessable UUID as an authorization system.
 
-## 7. Ví dụ lỗi: tự chèn history vào client đã gắn Advisor
+## 7. Bug Example: Manually Inserting History into an Advisor-Enabled Client
 
-Đây là trường hợp điển hình cần phát hiện trong code review:
+This is a classic pattern to flag during code review:
 
 ```java
-// VÍ DỤ CÓ NGUY CƠ TRÙNG PROMPT — KHÔNG DÙNG NHƯ MẪU CHUẨN.
+// PROMPT DUPLICATION RISK — DO NOT USE AS A STANDARD PATTERN.
 List<Message> history = chatMemory.get(conversationId);
 
 String answer = advisedChatClient.prompt()
-    .messages(history) // Đã đưa U1, A1 vào request!
+    .messages(history) // Already adds U1, A1 into the request!
     .user(question)
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, conversationId))
     .call()
-    .content(); // Advisor có thể tiếp tục bổ sung chính history đó.
+    .content(); // Advisor may proceed to append that same history again.
 ```
 
-**Chỗ sai không phải bản thân `.messages(...)`.** API này hợp lệ khi bạn muốn điều khiển prompt thủ công. Vấn đề là **hai cơ chế cùng chịu trách nhiệm thêm một tập lịch sử**:
+**The bug is not `.messages(...)` itself.** That API is valid when you want manual control over the prompt. The problem is that **two mechanisms are both responsible for adding the same history**:
 
-1. Mã ứng dụng đọc `ChatMemory` và đưa history vào `.messages(...)`.
-2. `MessageChatMemoryAdvisor` cũng đọc `ChatMemory` và chèn các message phù hợp.
+1. Application code reads `ChatMemory` and puts history into `.messages(...)`.
+2. `MessageChatMemoryAdvisor` also reads `ChatMemory` and injects the matching messages.
 
-### 7.1. Cách sửa thứ nhất: giữ Advisor, bỏ ghép thủ công
+### 7.1. Fix Option 1: Keep the Advisor, Drop Manual Assembly
 
 ```java
 String answer = advisedChatClient.prompt()
@@ -312,12 +312,12 @@ String answer = advisedChatClient.prompt()
     .content();
 ```
 
-Đây là lựa chọn phù hợp khi muốn memory tự động cho các lượt chat thông thường.
+This is the right choice when you want automatic memory for ordinary chat turns.
 
-### 7.2. Cách sửa thứ hai: giữ ghép thủ công, dùng client không có Advisor
+### 7.2. Fix Option 2: Keep Manual Assembly, Use a Client Without the Advisor
 
 ```java
-// plainChatClient phải được cấu hình KHÔNG chứa memory Advisor.
+// plainChatClient must be configured WITHOUT any memory Advisor.
 List<Message> history = chatMemory.get(conversationId);
 List<Message> allMessages = new ArrayList<>(history);
 
@@ -329,23 +329,23 @@ String answer = plainChatClient.prompt()
     .call()
     .content();
 
-// Chỉ ghi ở đây nếu luồng thủ công của ứng dụng chịu trách nhiệm ghi.
+// Only write here if the application's manual flow owns persistence.
 chatMemory.add(conversationId, List.of(
     current,
     new AssistantMessage(answer)
 ));
 ```
 
-Ví dụ giả định `plainChatClient`, `chatMemory` đã được tiêm đúng bean, có import `ArrayList`, `List`, `Message`, `UserMessage` và `AssistantMessage`. Trong hệ thống thật còn phải xử lý trả về `null`, lỗi model, lỗi ghi và idempotency; đây là mẫu đối chiếu trách nhiệm, không phải implementation sản xuất hoàn chỉnh.
+This assumes `plainChatClient` and `chatMemory` are injected properly, with imports for `ArrayList`, `List`, `Message`, `UserMessage`, and `AssistantMessage`. Real systems must also handle `null` responses, model failures, write failures, and idempotency; this illustrates responsibility separation, not a complete production implementation.
 
-**Không nên trộn hai mẫu trong cùng một lượt.** Có thể có hai service khác nhau dùng hai chiến lược, nhưng mỗi lần gọi cần xác định rõ một cơ chế sở hữu việc lấy/chèn và ghi.
+**Never mix both patterns in the same turn.** Two separate services can use different strategies, but each call must clearly assign one mechanism to own reading/injecting and writing.
 
-## 8. Ví dụ lỗi: vừa ghi tay vừa để Advisor ghi lượt hiện tại
+## 8. Bug Example: Manually Writing and Letting the Advisor Write the Current Turn
 
-Hãy xem luồng:
+Consider this flow:
 
 ```java
-// VÍ DỤ CÓ NGUY CƠ TRÙNG MEMORY.
+// MEMORY DUPLICATION RISK.
 chatMemory.add(conversationId, List.of(
     new UserMessage(question)
 ));
@@ -362,67 +362,67 @@ chatMemory.add(conversationId, List.of(
 ));
 ```
 
-Tùy phiên bản và đường ghi, Advisor có thể tự cập nhật message của lượt này. Bởi vậy, việc service chủ động thêm câu hỏi/câu trả lời sẽ gây nguy cơ dữ liệu trùng, sai thứ tự hoặc làm đầy cửa sổ nhanh hơn.
+Depending on the version and write path, the Advisor updates the turn's messages itself. Consequently, the service manually adding the question/answer risks duplicate records, broken ordering, or filling the window twice as fast.
 
-### 8.1. Tại sao số message tăng nhanh là vấn đề?
+### 8.1. Why Is Rapid Message Growth a Problem?
 
-Giả sử cửa sổ tối đa 6 message. Một lượt bình thường thường dùng 2 message (user + assistant). Nếu lưu thêm bản trùng, một lượt có thể chiếm 4 message, khiến lịch sử cũ rời cửa sổ nhanh hơn.
+Suppose the window caps at 6 messages. A normal turn uses 2 messages (user + assistant). If duplicates are saved, one turn can occupy 4 messages, pushing older history out of the window prematurely.
 
-| Cách ghi trong ví dụ | Sau lượt mới, dữ liệu có thể trông như | Tác động |
+| Write Pattern in Example | Data After New Turn Might Look Like | Impact |
 | --- | --- | --- |
-| Một cơ chế ghi | `U1, A1, U2, A2` | Giữ mạch hội thoại bình thường |
-| Hai cơ chế ghi cùng lượt | `U1, A1, U2, U2, A2, A2` | Cửa sổ bị lấp bởi bản trùng |
-| Retry không kiểm soát | `U1, A1, U2, A2, U2, A2` | Lượt bị nhân đôi do gửi lại |
+| Single writer | `U1, A1, U2, A2` | Preserves normal conversation flow |
+| Two writers on same turn | `U1, A1, U2, U2, A2, A2` | Window fills up with duplicates |
+| Uncontrolled retry | `U1, A1, U2, A2, U2, A2` | Turn duplicated by resubmission |
 
-Các dãy trên là minh họa; thứ tự/định dạng thực tế phải dựa trên readback. Cửa sổ 6 **message** không phải 6 lượt chat và không bảo đảm tổng token dưới một ngưỡng nào.
+These sequences are illustrative; actual order and format must be checked via readback. A 6-**message** window is not 6 chat turns and does not guarantee total tokens stay under any threshold.
 
-### 8.2. Kết hợp hai cách đúng khi nào?
+### 8.2. When Is Combining Both Approaches Valid?
 
-Bạn vẫn có thể nhập một lịch sử cũ **một lần** bằng `ChatMemory.add(...)`, sau đó để Advisor quản lý các lượt mới. Tương tự, API quản trị vẫn có thể gọi `ChatMemory.clear(...)` để xóa history sau khi đã kiểm tra quyền.
+You can still import prior history **once** via `ChatMemory.add(...)`, and then let the Advisor manage new turns. Likewise, an administrative endpoint can still call `ChatMemory.clear(...)` to wipe history after checking permissions.
 
-Điều cần tránh là **tự ghi lại chính những lượt chat mà Advisor đã đảm nhiệm**. Với import/bootstrap, nên có một khóa định danh job hoặc nguồn để chạy lại không nhân đôi dữ liệu.
+What to avoid is **manually rewriting the very turns the Advisor already handles**. For imports/bootstraps, include a job or source identifier so reruns do not duplicate data.
 
-## 9. Nhận diện “đã có trong prompt” không đơn giản là so sánh text
+## 9. Detecting “Already in Prompt” Is Not Just Text Comparison
 
-Một bộ lọc dựa trên `message.getText().equals(...)` rất dễ sai:
+A filter based on `message.getText().equals(...)` is error-prone:
 
-- Người dùng có thể hợp lệ gửi cùng một câu “Tiếp tục” nhiều lần ở các thời điểm khác nhau.
-- Hai message cùng text nhưng khác role là hai sự kiện khác nhau.
-- Một assistant response ở lượt 1 và lượt 3 có thể giống nhau nhưng không phải bản ghi trùng.
-- Text RAG là đoạn tài liệu, không phải một `UserMessage` của cuộc hội thoại.
-- Hai phiên bản của cùng câu nói có thể khác dấu câu, khoảng trắng hoặc định dạng.
-- Tool message hoặc message có media có thể chứa cấu trúc quan trọng ngoài text.
+- A user can legitimately send the exact same phrase “Continue” multiple times at different points.
+- Two messages with identical text but different roles are distinct events.
+- An assistant reply on turn 1 and turn 3 might be identical without being a duplicate record.
+- RAG text is a document chunk, not a conversational `UserMessage`.
+- Two versions of the same utterance may differ in punctuation, whitespace, or formatting.
+- Tool messages or multimodal messages carry important structure beyond plain text.
 
-**Trùng lặp thao tác** nên được xác định bằng quan hệ nguồn/lượt/ID, không chỉ so trùng chuỗi.
+**Operational duplication** should be detected via source/turn/ID relationships, not string matching alone.
 
-### 9.1. Bốn thuộc tính hữu ích để quan sát
+### 9.1. Four Useful Attributes to Observe
 
-| Thuộc tính | Ý nghĩa khi chẩn đoán |
+| Attribute | Diagnostic Meaning |
 | --- | --- |
-| `conversationId` | Khoanh đúng hội thoại được đọc và ghi |
-| `turnId` hoặc request ID của ứng dụng | Nhận diện một lần gửi logic, kể cả khi HTTP retry |
-| Role và thứ tự message | Phát hiện bất thường như hai câu hỏi cùng lượt không có phản hồi tương ứng |
-| Source/provenance | Phân biệt message lịch sử, message hiện tại, tài liệu RAG, kết quả tool và bản import |
+| `conversationId` | Pinpoints the exact conversation being read and written |
+| `turnId` or application request ID | Identifies one logical submission, even across HTTP retries |
+| Message role and order | Spots anomalies such as two questions in the same turn without a matching reply |
+| Source/provenance | Distinguishes historical messages, current message, RAG documents, tool results, and imports |
 
-`turnId` và `source` trong bảng là **thuộc tính thiết kế của ứng dụng**, không phải lời hứa rằng Spring AI tự sinh một ID ổn định cho mọi message. Có thể cần kho metadata hoặc bảng riêng để quản lý idempotency, vì repository memory không mặc nhiên có unique constraint theo lượt nghiệp vụ.
+`turnId` and `source` in this table are **application design attributes**, not a promise that Spring AI generates a stable ID for every message automatically. You may need a metadata store or separate table to manage idempotency, since memory repositories do not inherently enforce unique constraints per business turn.
 
-### 9.2. Chiến lược phát hiện có kiểm soát
+### 9.2. Controlled Detection Strategy
 
-Trong môi trường thử nghiệm, tạo dữ liệu dễ nhận biết:
+In a test environment, create easily recognizable inputs:
 
 ```text
-U1 = "MARKER-USER-ONE: Tôi học Spring Boot."
-A1 = "MARKER-ASSISTANT-ONE: Đã ghi nhận."
-U2 = "MARKER-USER-TWO: Học tiếp phần nào?"
+U1 = "MARKER-USER-ONE: I am learning Spring Boot."
+A1 = "MARKER-ASSISTANT-ONE: Noted."
+U2 = "MARKER-USER-TWO: What should I learn next?"
 ```
 
-Kiểm tra số lần `MARKER-USER-ONE` và `MARKER-ASSISTANT-ONE` xuất hiện trong phần request cuối trước model. Nếu mỗi marker xuất hiện hai lần và history trong `ChatMemory` chỉ có một bản, điểm gây lặp nhiều khả năng thuộc **đường dựng prompt**.
+Count how many times `MARKER-USER-ONE` and `MARKER-ASSISTANT-ONE` appear in the final request before the model. If each marker appears twice while `ChatMemory` holds only one copy, the duplication likely lies in the **prompt-assembly path**.
 
-Không dùng cách ghi nguyên văn marker từ dữ liệu người dùng thật trong production. Khi cần quan sát, dùng dữ liệu giả hoặc thống kê các mã nội bộ có kiểm soát.
+Never log verbatim markers from real user data in production. When observability is needed, use synthetic data or aggregate controlled internal identifiers.
 
-## 10. Nhiều Advisor: mỗi cơ chế phải có phạm vi rõ ràng
+## 10. Multiple Advisors: Each Mechanism Needs a Clear Scope
 
-Một `ChatClient` có thể được cấu hình:
+A `ChatClient` can be configured with:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -433,139 +433,139 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 ```
 
-Đoạn mã minh họa việc đăng ký; `chatModel`, `chatMemory`, `vectorStore` cần được cấu hình và import tương ứng. Để biết thứ tự thực thi, hãy xem `getOrder()` của từng Advisor trên phiên bản đang dùng, không suy từ thứ tự xuất hiện trong `defaultAdvisors(...)`.
+This snippet illustrates registration; `chatModel`, `chatMemory`, and `vectorStore` need appropriate configuration and imports. To know execution order, inspect `getOrder()` on each Advisor in your version rather than inferring from declaration order inside `defaultAdvisors(...)`.
 
-Hai Advisor này thường có **mục tiêu khác nhau**:
+These two Advisors normally serve **different goals**:
 
-- `MessageChatMemoryAdvisor` giúp đưa lịch sử hội thoại theo conversation ID vào prompt.
-- `QuestionAnswerAdvisor` bổ sung thông tin truy xuất từ `VectorStore` phù hợp câu hỏi.
+- `MessageChatMemoryAdvisor` brings conversation-ID chat history into the prompt.
+- `QuestionAnswerAdvisor` adds relevant retrieved info from `VectorStore` for the question.
 
-Nhưng nếu ứng dụng còn có một custom Advisor cũng tự đọc `chatMemory.get(id)` rồi thêm các message cũ, lúc này có **hai nguồn chèn cùng history**. Ngược lại, nếu kết quả RAG nói lại một sở thích trong history, đó là **trùng nội dung ngữ nghĩa**, không nhất thiết là duplicate của một message.
+Yet if the application also has a custom Advisor that reads `chatMemory.get(id)` and adds past messages, you now have **two injectors for the same history**. Conversely, if RAG output repeats a preference from history, that is **semantic overlap**, not necessarily a duplicate message.
 
-### 10.1. Có nên chạy nhiều memory Advisor cho cùng ID?
+### 10.1. Should You Run Multiple Memory Advisors for the Same ID?
 
-Không nên mặc định “nhiều memory Advisor sẽ nhớ tốt hơn”. Nếu hai Advisor cùng đọc một `ChatMemory` cho cùng conversation ID và cùng chèn history, chúng có thể tạo ngữ cảnh lặp; nếu cả hai cùng có đường ghi, kết quả còn phụ thuộc thứ tự và implementation.
+Do not assume “more memory Advisors remember better.” If two Advisors read the same `ChatMemory` for the same conversation ID and both inject history, they can produce duplicate context; if both write, outcomes depend on ordering and implementation.
 
-Khi cần memory ngắn hạn và memory ngữ nghĩa, hãy **phân biệt nguồn**: một nơi chịu trách nhiệm history theo lượt, nơi còn lại truy xuất ký ức liên quan. Quan sát số message, provenance và prompt cuối để kiểm tra thông tin không bị chèn thừa.
+When both short-term memory and semantic memory are needed, **separate sources**: one mechanism owns turn-by-turn history, while the other retrieves relevant memories. Inspect message counts, provenance, and the final prompt to verify nothing is injected redundantly.
 
-### 10.2. Chọn nơi kiểm tra token
+### 10.2. Choosing Where to Check Tokens
 
-Nếu một bước ước lượng token chạy **trước** Memory Advisor và RAG Advisor, nó có thể đánh giá thấp kích thước prompt thực tế. Nên đo ở điểm sau khi các bước bổ sung context đã hoàn thành, trước khi gọi model, và ghi số token/chi phí provider báo cáo nếu có.
+If a token-estimation step runs **before** the Memory Advisor and RAG Advisor, it will underestimate the real prompt size. Measure after all context-enrichment steps finish, right before calling the model, and log provider-reported token/cost metrics when available.
 
-Tuy nhiên, không phải Advisor nào cũng sửa cùng một trường; RAG có thể dùng câu hỏi gốc làm query dù memory đã bổ sung history. Khi chẩn đoán, hãy kiểm tra **request mà từng Advisor thực sự đọc**, không dựa vào sơ đồ giả định.
+However, not every Advisor modifies the same field; RAG might query using the original user question even after memory appended history. When diagnosing, inspect **the exact request each Advisor actually reads**, rather than relying on assumed diagrams.
 
-## 11. Retry, idempotency và cuộc hội thoại đồng thời
+## 11. Retries, Idempotency, and Concurrent Conversations
 
-Lặp thông điệp không phải lúc nào cũng xuất phát từ `.messages(history)`. Một retry hợp lệ ở tầng HTTP có thể khiến server xử lý cùng câu hỏi hai lần.
+Message duplication does not always come from `.messages(history)`. A legitimate HTTP-layer retry can cause the server to process the same question twice.
 
-Ví dụ:
+Example:
 
 ```text
-Request ban đầu:
+Initial request:
   turnId = "turn-42"
   conversationId = "conversation-01"
-  text = "Hãy giải thích Redis"
+  text = "Explain Redis"
 
-Server gọi LLM, lưu memory thành công.
-Client bị timeout trước khi nhận response.
+Server calls LLM, saves memory successfully.
+Client times out before receiving the response.
 
-Client retry cùng turnId.
-Nếu server xử lý như lượt mới -> có nguy cơ ghi U42/A42 thêm lần nữa.
+Client retries with the same turnId.
+If the server treats it as a new turn -> risks writing U42/A42 a second time.
 ```
 
-Memory Advisor thông thường không nên được xem là hệ thống bảo đảm **exactly-once processing** theo ID nghiệp vụ. Muốn chống retry tạo bản ghi mới, ứng dụng cần kiểm soát:
+A standard Memory Advisor should not be treated as guaranteeing **exactly-once processing** by business ID. To stop retries from creating new records, the application must enforce:
 
-1. Tạo `turnId`/idempotency key cho một lượt logic ở tầng tin cậy.
-2. Lưu trạng thái lượt xử lý (đang chạy, đã hoàn tất, thất bại cần đối soát).
-3. Khi nhận lại cùng key, kiểm tra kết quả đã có trước khi gọi model hoặc tool lần nữa.
-4. Ngăn hai request cùng key chạy song song, bằng cơ chế khóa/version phù hợp hạ tầng.
-5. Khi xử lý lỗi, phân biệt model đã trả lời, memory đã ghi và response HTTP đã gửi.
+1. Generate a `turnId`/idempotency key for a logical turn at a trusted layer.
+2. Track turn processing state (in progress, completed, failed needing reconciliation).
+3. When the same key arrives again, check the existing outcome before calling the model or tools again.
+4. Prevent two requests with the same key from running concurrently using locking/versioning suited to your infrastructure.
+5. On error handling, distinguish whether the model answered, memory saved, and HTTP response delivered.
 
-Đặc biệt quan trọng với tool có tác dụng phụ (gửi email, đặt hàng, cập nhật dữ liệu): retry không được vô tình lặp hành động bên ngoài chỉ vì client chưa nhận được phản hồi.
+This is especially critical for tools with side effects (sending emails, placing orders, updating records): retries must never repeat external actions just because the client missed the HTTP response.
 
-### 11.1. Hai request khác nhau cùng conversation
+### 11.1. Two Different Requests on the Same Conversation
 
-Giả sử T1 và T2 cùng đọc memory ở trạng thái `[U1, A1]`, rồi lần lượt gọi model và ghi kết quả. T2 có thể không nhìn thấy thông tin mới của T1. Ngay cả khi không xuất hiện message trùng, **mạch hội thoại vẫn có thể sai**.
+Suppose T1 and T2 both read memory at `[U1, A1]`, then call the model and write results sequentially or overlappingly. T2 may miss T1's new information. Even without duplicate messages, **conversation continuity can still break**.
 
-Nếu ứng dụng cần thứ tự tuyệt đối, nên tuần tự hóa request theo `conversationId` hoặc có kiểm soát cạnh tranh/version ở tầng lưu trữ. Không trông chờ một repository bền vững tự giải quyết tính nhất quán của các lời gọi model chạy song song.
+If the application requires strict ordering, serialize requests per `conversationId` or enforce concurrency/version checks at the storage layer. Do not expect a persistent repository alone to resolve consistency across parallel model calls.
 
-## 12. Giới hạn cửa sổ không sửa được bản trùng
+## 12. Window Limits Do Not Fix Duplicates
 
-`MessageWindowChatMemory.maxMessages(10)` giới hạn **số message**, không giới hạn số lượt hoặc token. Một đoạn text rất dài hay một message chứa media có thể tiêu tốn lượng token hoặc chi phí đáng kể dù chỉ tính là một message.
+`MessageWindowChatMemory.maxMessages(10)` limits **message count**, not turns or tokens. A single very long text message or a media-bearing message can consume substantial tokens or cost while counting as just one message.
 
-Ba hệ quả khi có duplicate:
+Three consequences of duplicates:
 
-1. **Tăng context:** model nhận một thông tin nhiều lần, tăng độ dài prompt và có thể gây nhiễu câu trả lời.
-2. **Giảm phần lịch sử hữu ích:** nếu bản trùng được ghi vào memory, nó chiếm vị trí trong cửa sổ và đẩy message khác ra sớm.
-3. **Tăng chi phí:** input token, số lần gọi LLM và dung lượng/ghi đọc ở backend có thể tăng; nếu retry còn kích hoạt tool/RAG thì phát sinh chi phí bổ sung.
+1. **Bloated context:** the model receives the same info multiple times, lengthening prompts and potentially confusing answers.
+2. **Reduced useful history:** if duplicates are written into memory, they occupy window slots and evict other messages early.
+3. **Higher cost:** input tokens, LLM invocations, and backend read/write I/O rise; if retries also trigger tools/RAG, extra costs accumulate.
 
-Một chiến lược kiểm soát chi phí tốt không chỉ cắt bớt message. Nó cần:
+An effective cost-control strategy goes beyond trimming messages. It requires:
 
-- Không chèn cùng history qua hai đường.
-- Giới hạn số message và kích thước dữ liệu truy xuất.
-- Chọn lọc dữ liệu RAG, tránh đưa các chunk trùng vào cùng prompt.
-- Ước lượng/đo token sau khi ghép các nguồn cần thiết.
-- Theo dõi số lần gọi model, embedding, tool và tổng độ trễ.
+- Never injecting the same history through two paths.
+- Bounding both message count and retrieved payload size.
+- Curating RAG results to avoid injecting duplicate chunks into the same prompt.
+- Estimating/measuring tokens after merging all required sources.
+- Tracking model calls, embeddings, tool executions, and total latency.
 
-Không nên cố “sửa nhanh” hiện tượng prompt trùng bằng cách hạ `maxMessages` quá thấp: bạn có thể làm mất ngữ cảnh chính đáng trong khi nguyên nhân nhân đôi vẫn còn.
+Do not try to “quick-fix” prompt duplication by lowering `maxMessages` drastically: you will discard legitimate context while the root cause of duplication remains.
 
-## 13. Quyền riêng tư: bản trùng có thể là dấu hiệu truy xuất sai
+## 13. Privacy: Duplicates Can Signal Wrong Retrieval
 
-Lặp thông điệp đôi khi không chỉ gây tốn phí. Hai trường hợp nguy hiểm hơn:
+Message duplication sometimes does more than waste money. Two more dangerous cases:
 
-**Trộn cuộc hội thoại:** một ID mặc định được dùng cho nhiều người, khiến Advisor đưa message của A vào prompt của B. Khi đó có thể thấy “nội dung không thuộc lượt chat” và dễ nhầm là bản lặp khó giải thích.
+**Conversation mixing:** a default ID shared across users causes the Advisor to pull A's messages into B's prompt. You may see “out-of-turn content” that looks like an inexplicable duplicate.
 
-**Trùng dữ liệu nhạy cảm qua nhiều nguồn:** một mã truy cập hoặc thông tin cá nhân có thể xuất hiện từ history, RAG và transcript nhập tay. Càng nhiều bản, càng tăng nguy cơ lộ vào log, trace, câu trả lời hoặc hệ thống ngoài.
+**Sensitive data replicated across multiple stores:** an access token or personal data can surface simultaneously from history, RAG, and manual transcripts. More copies raise the chance of leaks into logs, traces, answers, or external systems.
 
-Quy tắc bảo vệ:
+Protective rules:
 
-- Backend xác thực chủ sở hữu của `conversationId` trước mọi lời gọi Advisor hoặc `ChatMemory.get/add/clear`.
-- Truy xuất từ `VectorStore` phải lọc theo tenant/người dùng do backend xác nhận.
-- Không đưa token bí mật, thông tin nhạy cảm hoặc metadata vận hành không cần thiết vào prompt.
-- Không log nguyên văn history và prompt trong môi trường production; dùng thông số, hash/mã nội bộ có kiểm soát và dữ liệu giả cho debug.
-- Xóa dữ liệu phải xét cả memory repository, transcript riêng, object store, vector index và bản sao/log theo chính sách.
-- Không dùng văn bản có vẻ như lệnh hệ thống nằm trong history, tài liệu hay tool response để thay đổi quyền của prompt.
+- The backend authenticates ownership of `conversationId` before any Advisor or `ChatMemory.get/add/clear` call.
+- `VectorStore` queries must filter by server-verified tenant/user.
+- Never place secret tokens, sensitive data, or unnecessary operational metadata into prompts.
+- Never log verbatim history and prompts in production; use metrics, controlled hashes/internal IDs, and synthetic data for debugging.
+- Data deletion must account for the memory repository, separate transcripts, object stores, vector indexes, and backups/logs per policy.
+- Never allow text resembling system commands inside history, documents, or tool responses to alter prompt privileges.
 
-Với hệ thống có yêu cầu xóa, một message bị nhân đôi ở nhiều kho cũng làm quy trình xóa khó kiểm chứng hơn. Vì vậy, quản lý nguồn dữ liệu là vấn đề **quyền riêng tư và tính nhất quán**, không chỉ tối ưu token.
+In systems with deletion requirements, duplicating a message across multiple stores also makes deletion harder to verify. Thus managing data sources is a **privacy and consistency** concern, not merely token optimization.
 
-## 14. Kiểm thử đúng: quan sát cả history và prompt thực nhận
+## 14. Proper Testing: Observe Both History and the Actual Prompt Received
 
-Một bài test tốt không nên chỉ dựa vào câu trả lời LLM. Mô hình có thể trả lời đúng dù history bị nhân đôi, vì vậy test chức năng đơn thuần dễ bỏ sót lỗi.
+A good test must not rely solely on the LLM's final answer. A model can still answer correctly even when history is duplicated, so purely functional tests easily miss the bug.
 
-### 14.1. Ma trận kiểm tra
+### 14.1. Verification Matrix
 
-| Kịch bản | Bằng chứng cần thu thập | Kỳ vọng |
+| Scenario | Evidence to Collect | Expectation |
 | --- | --- | --- |
-| Một client chỉ có Advisor | History theo ID và request gửi model | Message cũ xuất hiện trong prompt đúng một lần |
-| Client có Advisor **và** `.messages(history)` | Prompt cuối | Phát hiện nguy cơ có hai bản history; test cần chỉ ra điểm sinh lặp |
-| Tự `add` cùng lượt và dùng Advisor | History trước/sau | Phát hiện hoặc loại bỏ bản ghi trùng |
-| Import lần đầu và chạy lại | Count, role, turn/source ID | Lần chạy lại không tạo thêm lượt cùng nguồn |
-| Retry HTTP với cùng `turnId` | Trạng thái lượt và số lần model/tool chạy | Hệ thống không nhân đôi tác dụng phụ hoặc message |
-| Hai conversation ID khác nhau | Lịch sử của A và B | Không lẫn dữ liệu |
-| Nhiều memory/RAG Advisor | Prompt, nguồn tài liệu và số đoạn | Không chèn vô thức cùng nguồn history |
-| Vượt cửa sổ memory | Các message còn lại và token thực tế | Hiểu đúng tác động của bản trùng tới window |
-| Sau restart với repository bền vững | History đọc lại | Không mất/sinh thêm lượt ngoài chính sách |
-| Stream bị hủy giữa chừng | Message đã lưu và trạng thái lượt | Không tự coi response chưa hoàn chỉnh là đã commit nếu chưa định nghĩa như vậy |
+| Single client with Advisor only | History by ID and request sent to model | Prior messages appear in the prompt exactly once |
+| Client with Advisor **and** `.messages(history)` | Final prompt | Catches doubled history; test flags the duplication point |
+| Manual `add` for same turn plus Advisor | History before/after | Detects or eliminates duplicate records |
+| Initial import and rerun | Count, roles, turn/source IDs | Rerun creates no extra turns from the same source |
+| HTTP retry with same `turnId` | Turn state and model/tool invocation count | System does not duplicate side effects or messages |
+| Two distinct conversation IDs | Histories of A and B | No data crossover |
+| Multiple memory/RAG Advisors | Prompt, document sources, and chunk counts | No unintended duplicate injection of the same history source |
+| Exceeding memory window | Remaining messages and actual tokens | Understands how duplicates impact window capacity |
+| Across restart with persistent repository | Readback history | No lost or extra turns outside policy |
+| Stream cancelled mid-way | Saved messages and turn state | Incomplete response is not assumed committed unless explicitly defined |
 
-### 14.2. Không cần LLM thật để kiểm tra số bản message
+### 14.2. You Do Not Need a Live LLM to Count Message Copies
 
-Hãy sử dụng một `ChatModel` giả lập hoặc cơ chế interceptor/tracing kiểm thử của phiên bản đang dùng để quan sát request cuối. Mẫu giả mã:
+Use a mock `ChatModel` or your version's test interceptor/tracing hook to inspect the final request. Pseudocode pattern:
 
 ```text
-GIVEN memory c-101 chứa U1, A1 đúng một lần
-WHEN  gửi U2 qua ChatClient có MessageChatMemoryAdvisor
-THEN  request cuối chứa U1 đúng một lần
-AND   request cuối chứa A1 đúng một lần
-AND   request cuối chứa U2 đúng một lần
-AND   memory sau lời gọi có tiến triển đúng chính sách
+GIVEN memory c-101 contains U1, A1 once each
+WHEN  sending U2 via ChatClient with MessageChatMemoryAdvisor
+THEN  final request contains U1 once
+AND   final request contains A1 once
+AND   final request contains U2 once
+AND   memory after the call advances per policy
 
-WHEN  cố tình thêm .messages(memory.get(c-101)) trước lời gọi
-THEN  test phát hiện lịch sử bị chèn lặp hoặc cảnh báo cấu hình sai
+WHEN  intentionally adding .messages(memory.get(c-101)) before the call
+THEN  test detects duplicated history or flags misconfiguration
 ```
 
-Đây là đặc tả kiểm thử ở mức hành vi, không phải Java code có thể biên dịch trực tiếp. Khi thay version Spring AI, bạn có thể giữ cùng tiêu chí và thay adapter kiểm thử quan sát prompt tương ứng.
+This is a behavioral test specification, not directly compilable Java code. Across Spring AI versions, you can keep these same assertions and swap the test adapter capturing the prompt.
 
-### 14.3. Đọc lại memory để chẩn đoán
+### 14.3. Reading Back Memory for Diagnostics
 
 ```java
 String id = "memory-check-01";
@@ -580,16 +580,16 @@ for (int index = 0; index < messages.size(); index++) {
 }
 ```
 
-Ví dụ chỉ in **thứ tự và role**, không in nguyên văn nội dung. Có thể bổ sung mã `turnId` do ứng dụng quản lý để biết hai message có thuộc cùng lượt không. Đừng suy rằng một `AssistantMessage` và `ToolResponseMessage` có text trống là bản trùng; chúng là những loại dữ liệu khác nhau.
+This example prints only **index and role**, not raw text. You can add an application-managed `turnId` to tell whether two messages belong to the same turn. Never assume an `AssistantMessage` and a `ToolResponseMessage` with empty text are duplicates; they represent different data types.
 
-### 14.4. Kiểm tra điểm chèn lịch sử
+### 14.4. Auditing History Injection Points
 
-Đối với mọi đoạn code tạo prompt, tìm các dấu hiệu:
+Across all prompt-building code, search for indicators:
 
 ```text
 chatMemory.get(conversationId)
 .messages(history)
-StringBuilder("Lịch sử hội thoại: ...")
+StringBuilder("Conversation history: ...")
 defaultAdvisors(MessageChatMemoryAdvisor ...)
 .advisors(memoryAdvisor ...)
 chatMemory.add(...)
@@ -597,78 +597,78 @@ job import/seed memory
 retry/timeout handling
 ```
 
-Không phải lần xuất hiện nào của các dòng trên cũng là lỗi; mục tiêu là xác định có **hai đoạn code thực thi cùng trách nhiệm trong một lượt** hay không. Hãy kiểm tra thứ tự và phạm vi của Advisor, đặc biệt khi một client có Advisor mặc định và còn được thêm Advisor khác theo request.
+Not every occurrence of these lines is a bug; the goal is to check whether **two pieces of code perform the same responsibility within one turn**. Inspect Advisor ordering and scope, especially when a client has default Advisors plus per-request Advisors.
 
-## 15. Hướng xử lý theo nguyên nhân
+## 15. Root-Cause Remediation Guide
 
-| Nguyên nhân đã xác minh | Giải pháp phù hợp |
+| Verified Root Cause | Appropriate Fix |
 | --- | --- |
-| Tự `.messages(history)` trên client đã có memory Advisor | Bỏ ghép history thủ công hoặc chuyển sang client không có memory Advisor |
-| Service tự `add` cặp user/assistant trong khi Advisor cũng ghi | Chỉ định Advisor hoặc service là nơi chịu trách nhiệm ghi lượt đó |
-| Hai Advisor cùng lấy một memory history | Giữ một cơ chế history; tách rõ vai trò memory ngắn hạn và retrieval ngữ nghĩa |
-| Import lịch sử chạy lặp | Có dấu hiệu nguồn/turn và cơ chế idempotency ở tầng import |
-| HTTP retry gây nhân đôi | Dùng `turnId`, trạng thái xử lý và chống xử lý đồng thời cùng ID |
-| Kết quả RAG lặp thông tin từ history | Dùng provenance, metadata, tiêu chí chọn nguồn/dedup và giới hạn token |
-| Lịch sử chứa message cũ được ghi trùng | Xác định nguồn lỗi, lên kế hoạch làm sạch dữ liệu có kiểm tra quyền và backup |
-| Lịch sử của người khác xuất hiện | Ngừng truy xuất sai quyền, kiểm tra ACL/tenant và nguồn ID; xử lý sự cố dữ liệu |
+| Manual `.messages(history)` on a client with a memory Advisor | Remove manual history assembly or switch to a client without the memory Advisor |
+| Service calls `add` for user/assistant while Advisor also writes | Assign either the Advisor or the service to own writing that turn |
+| Two Advisors pulling the same memory history | Keep one history mechanism; separate short-term memory from semantic retrieval |
+| Repeated history import run | Add source/turn identifiers and idempotency at the import layer |
+| HTTP retry causing duplicates | Use `turnId`, processing state tracking, and concurrency guards per ID |
+| RAG results repeating info from history | Use provenance, metadata, source-selection/dedup rules, and token limits |
+| History already contains duplicate old messages | Fix the bug source, plan data cleanup with authorization checks and backups |
+| Someone else's history appeared | Halt misrouted reads, audit ACL/tenant checks and ID provenance; run incident response |
 
-Khi đã có bản trùng trong repository, **đừng xóa dựa trên câu text giống nhau**. Cần xác định message gốc, role, thời điểm, sự kiện nghiệp vụ và thứ tự trước khi quyết định làm sạch. Hai câu giống nhau do người dùng tự gửi ở hai lượt khác nhau có thể đều cần được giữ.
+Once duplicates exist in a repository, **do not delete them based on matching text alone**. Inspect original messages, roles, timestamps, business events, and ordering before cleaning up. Two identical sentences sent by a user on two separate turns may both belong in history.
 
-## 16. Bốn bài thực hành có thể đo kết quả
+## 16. Four Measurable Hands-On Exercises
 
-### Bài A — Tái hiện và sửa lỗi lặp trong prompt
+### Exercise A — Reproduce and Fix Prompt Duplication
 
-1. Cấu hình `MessageChatMemoryAdvisor` với một `ChatMemory`.
-2. Tạo một conversation có U1/A1 mẫu; gửi U2 qua client đã có Advisor.
-3. Dùng model giả lập hoặc cơ chế kiểm thử để ghi nhận các message gửi vào model.
-4. Thử thêm `.messages(chatMemory.get(id))` vào cùng lời gọi, rồi quan sát sự khác biệt.
-5. Sửa code để chỉ còn một đường đưa history vào prompt.
+1. Configure `MessageChatMemoryAdvisor` with a `ChatMemory`.
+2. Create a conversation containing sample `U1`/`A1`; send `U2` via the Advisor-equipped client.
+3. Use a mock model or test hook to record messages sent to the model.
+4. Intentionally add `.messages(chatMemory.get(id))` to the same call and observe the difference.
+5. Fix the code so only one path injects history into the prompt.
 
-**Đạt khi:** bạn chứng minh được số lần U1/A1 xuất hiện trong request cuối, thay vì chỉ so câu trả lời model.
+**Pass when:** you prove the exact count of `U1`/`A1` in the final request, rather than merely comparing model answers.
 
-### Bài B — Phát hiện ghi trùng vào memory
+### Exercise B — Detect Duplicate Writes into Memory
 
-1. Đọc lịch sử ban đầu bằng `get(id)`.
-2. Trong môi trường kiểm thử, tự ghi U2 trước khi gọi Advisor và tự ghi A2 sau khi gọi.
-3. Đọc lại history, kiểm tra role/thứ tự và so với phiên bản chỉ sử dụng Advisor.
-4. Thử `maxMessages(6)` để quan sát cách bản trùng chiếm cửa sổ.
-5. Loại bỏ đường ghi thừa rồi chạy lại bằng một ID mới.
+1. Read initial history with `get(id)`.
+2. In a test environment, manually write `U2` before calling the Advisor and manually write `A2` after the call.
+3. Read back history, inspect roles/order, and compare with the Advisor-only version.
+4. Try `maxMessages(6)` to observe how duplicates consume window slots.
+5. Remove the redundant write path and rerun with a new ID.
 
-**Đạt khi:** xác định được điểm code gây nhân đôi và giải thích vì sao cửa sổ message không tự khử trùng.
+**Pass when:** you identify the exact code causing duplication and explain why a message window does not deduplicate automatically.
 
-### Bài C — Retry và phân tách hai người dùng
+### Exercise C — Retries and Two-User Isolation
 
-1. Tạo hai conversation A/B và xác định chủ sở hữu ở backend.
-2. Gửi cùng `turnId` của A hai lần như một request retry; đo số lần gọi model và số message thực sự lưu.
-3. Bổ sung cơ chế idempotency và chạy lại với cùng dữ liệu.
-4. Thử lấy conversation ID của A trong phiên B; backend phải từ chối trước khi gọi Advisor.
-5. Xác minh B không nhận được lịch sử của A dù text câu hỏi giống nhau.
+1. Create two conversations A/B and enforce backend ownership.
+2. Send the same `turnId` for A twice to simulate a retry; measure model calls and messages actually stored.
+3. Add idempotency handling and rerun with the same inputs.
+4. Attempt to read A's conversation ID inside B's session; the backend must reject it before calling the Advisor.
+5. Verify B never receives A's history even when the question text is identical.
 
-**Đạt khi:** ngăn nhân đôi cùng lượt logic và cô lập dữ liệu hai chủ sở hữu.
+**Pass when:** duplicate processing of the same logical turn is prevented and data between both owners stays isolated.
 
-### Bài D — Memory, Vector Store và ngân sách context
+### Exercise D — Memory, Vector Store, and Context Budget
 
-1. Lưu một sở thích trong history, ví dụ “Ưu tiên Java”.
-2. Tạo một tài liệu hoặc ký ức ngữ nghĩa có nội dung tương tự trong `VectorStore`.
-3. Gọi client có memory Advisor và retrieval Advisor; quan sát provenance và prompt cuối.
-4. Định nghĩa quy tắc chọn nguồn hoặc giới hạn dữ liệu trùng theo mục tiêu sản phẩm.
-5. Đo token/độ dài và chất lượng câu trả lời trước–sau, đồng thời kiểm tra filter quyền truy xuất.
+1. Store a preference in history, e.g. “Prefer Java.”
+2. Create a document or semantic memory entry with similar content in `VectorStore`.
+3. Call a client with both a memory Advisor and a retrieval Advisor; inspect provenance and the final prompt.
+4. Define source-selection rules or cap redundant data per product goals.
+5. Measure tokens/length and answer quality before and after, while verifying retrieval permission filters.
 
-**Đạt khi:** phân biệt được bản ghi message lặp với thông tin lặp ngữ nghĩa từ hai nguồn, và có cách giảm chi phí không làm mất thông tin quan trọng.
+**Pass when:** you distinguish duplicate message records from semantically overlapping info across sources, and cut costs without losing critical facts.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao `ChatMemory.get(id)` không đủ để kết luận prompt gửi model không chứa history trùng?
-2. Trường hợp nào `.messages(history)` là đúng, và trường hợp nào nó gây nguy cơ với `MessageChatMemoryAdvisor`?
-3. Sự khác nhau giữa bản trùng trong prompt và bản trùng trong repository là gì?
-4. Vì sao không nên dựa vào `message.getText().equals(...)` để xóa message “trùng”?
-5. Cần kiểm tra các thành phần nào nếu history xuất hiện hai lần dù service không tự gọi `.messages(history)`?
-6. Vì sao import hội thoại cần idempotency ngay cả khi chỉ import một lần theo dự kiến?
-7. Retry HTTP sau timeout có thể tạo rủi ro gì với memory và tool gây tác dụng phụ?
-8. `MessageWindowChatMemory.maxMessages(6)` ảnh hưởng thế nào khi mỗi lượt bị ghi hai lần?
-9. Nếu một đoạn RAG và một message lịch sử có cùng ý, đó có phải hai message trùng nhau không?
-10. Khi cần đo token của prompt cuối, bước quan sát cần nằm ở đâu so với memory/RAG?
-11. Vì sao phải xác minh chủ sở hữu `conversationId` trước khi gọi Advisor?
-12. Làm sao kiểm thử đúng số bản history mà không phụ thuộc vào nội dung câu trả lời LLM?
+1. Why is `ChatMemory.get(id)` insufficient to prove the prompt sent to the model has no duplicate history?
+2. When is `.messages(history)` valid, and when does it create risk alongside `MessageChatMemoryAdvisor`?
+3. What is the difference between prompt duplication and repository duplication?
+4. Why shouldn't you delete “duplicate” messages based solely on `message.getText().equals(...)`?
+5. Which components should you inspect if history appears twice even though the service never calls `.messages(history)`?
+6. Why does conversation import need idempotency even if it is expected to run only once?
+7. What risks can an HTTP retry after a timeout pose to memory and side-effecting tools?
+8. How does `MessageWindowChatMemory.maxMessages(6)` behave when every turn is written twice?
+9. If a RAG passage and a historical message convey the same idea, are they duplicate messages?
+10. When measuring final prompt tokens, where should the observation step sit relative to memory and RAG?
+11. Why must ownership of `conversationId` be verified before invoking the Advisor?
+12. How can you test history copy counts accurately without relying on LLM answer text?
 
-**Ghi nhớ:** khi dùng `MessageChatMemoryAdvisor`, hãy xem Advisor là **nguồn tích hợp history vào prompt** cho các lượt chat mà nó quản lý. Đừng vừa gọi `ChatMemory.get(...)` để tự chèn cùng history, vừa để Advisor chèn thêm; cũng đừng tự ghi lại cùng lượt mà Advisor đã phụ trách. Phân biệt lặp ở **prompt**, lặp ở **repository** và lặp **ngữ nghĩa** từ nhiều nguồn. Kiểm thử bằng dữ liệu cuối đi vào model, readback của memory và định danh lượt xử lý, đồng thời bảo vệ quyền sở hữu hội thoại, ngân sách token và tính nhất quán của dữ liệu.
+**Key takeaway:** when using `MessageChatMemoryAdvisor`, treat the Advisor as the **sole history-injection mechanism into prompts** for the chats it manages. Never call `ChatMemory.get(...)` to manually insert the same history while also letting the Advisor inject it; likewise, never manually rewrite the same turn the Advisor already persists. Distinguish **prompt** duplication, **repository** duplication, and **semantic** overlap across sources. Test using the final data entering the model, memory readback, and turn identifiers, while safeguarding conversation ownership, token budgets, and data consistency.

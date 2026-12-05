@@ -1,54 +1,54 @@
-# Chọn starter và mô hình có hỗ trợ gọi công cụ
+# Choosing a Starter and Model with Tool Calling Support
 
-Để một ứng dụng Spring AI gọi được công cụ, cần chọn đúng cả thư viện tích hợp nhà cung cấp và mô hình chat. Starter cung cấp implementation `ChatModel` cùng cấu hình tự động cho một nhà cung cấp; mô hình được chọn phải hỗ trợ tool calling ở API và phiên bản đang sử dụng. Sau đó ứng dụng mới đăng ký `ToolCallback` hoặc đối tượng có phương thức `@Tool` để Spring AI chuyển yêu cầu của mô hình thành lời gọi mã ứng dụng.
+For a Spring AI application to call tools, you need to select both the right provider integration library and the right chat model. The starter provides the `ChatModel` implementation along with auto-configuration for a provider; the selected model must support tool calling on the API and version in use. Only then does the application register a `ToolCallback` or an object with `@Tool` methods so Spring AI can translate model requests into application code invocations.
 
-Ba điều kiện này liên quan nhưng độc lập. Có starter không đồng nghĩa mọi mô hình của nhà cung cấp đều hỗ trợ gọi công cụ. Một mô hình có hỗ trợ tool calling cũng chưa đủ nếu endpoint, API version hoặc integration mà ứng dụng đang dùng không hỗ trợ tính năng đó. Cuối cùng, việc mô hình yêu cầu gọi công cụ không tự cấp quyền thực hiện hành động nghiệp vụ.
+These three conditions are related but independent. Having a starter does not mean every model from that provider supports tool calling. A model supporting tool calling is also not enough if the endpoint, API version, or integration your application uses does not support that feature. Finally, a model requesting a tool call does not automatically grant permission to perform business actions.
 
-## Xác định yêu cầu trước khi chọn
+## Identify requirements before choosing
 
-Trước khi thêm dependency, hãy xác định cách ứng dụng sẽ sử dụng công cụ:
+Before adding dependencies, determine how the application will use tools:
 
-- Ứng dụng chỉ cần mô hình yêu cầu một công cụ rồi chờ kết quả, hay cần nhiều lượt gọi liên tiếp để hoàn thành một yêu cầu?
-- Có cần một phản hồi chứa nhiều tool call, gọi song song, hoặc ép mô hình chọn một công cụ cụ thể không?
-- Công cụ chỉ đọc dữ liệu hay có thể tạo, cập nhật, xóa dữ liệu hoặc gây tác động bên ngoài?
-- Dữ liệu có được phép gửi đến dịch vụ mô hình bên ngoài không, hay phải chạy trong hạ tầng riêng?
-- Ứng dụng cần thời gian phản hồi, giới hạn chi phí, khu vực lưu trữ và mức độ sẵn sàng như thế nào?
+- Does the application only need the model to request one tool and wait for the result, or does it require multiple consecutive turns to fulfill a request?
+- Does it need multiple tool calls in one response, parallel calls, or forcing the model to choose a specific tool?
+- Are the tools read-only, or can they create, update, delete data, or cause external side effects?
+- Is data allowed to be sent to an external model service, or must it run inside private infrastructure?
+- What response time, cost limits, data residency, and availability levels does the application require?
 
-Các câu trả lời này giúp thu hẹp lựa chọn nhà cung cấp và model. Với một bài thực hành đầu tiên, nên bắt đầu bằng một mô hình chat có tài liệu xác nhận hỗ trợ function/tool calling, một công cụ chỉ đọc đơn giản và một tập dữ liệu thử nghiệm không nhạy cảm.
+These answers help narrow down the choice of provider and model. For a first hands-on exercise, start with a chat model documented as supporting function/tool calling, a simple read-only tool, and a non-sensitive test dataset.
 
-## Bốn lớp cần tương thích
+## Four layers that must be compatible
 
-| Lớp | Cần xác nhận | Vì sao cần xác nhận |
+| Layer | What to confirm | Why it matters |
 | --- | --- | --- |
-| Spring Boot và Spring AI | Phiên bản Spring AI tương thích với phiên bản Spring Boot của dự án | Starter và API có thể thay đổi giữa các dòng phiên bản. |
-| Starter/provider integration | Integration có hỗ trợ tool calling cho loại API đang sử dụng | Starter tạo `ChatModel`, ánh xạ request/response và truyền định nghĩa công cụ đến nhà cung cấp. |
-| Model hoặc deployment | Model cụ thể hỗ trợ tool calling trên endpoint và API version được cấu hình | Tính năng có thể khác nhau giữa các model, deployment hoặc endpoint trong cùng một nhà cung cấp. |
-| Công cụ của ứng dụng | Schema đầu vào, callback và chính sách quyền được thiết kế đúng | Mô hình chỉ tạo yêu cầu; ứng dụng chịu trách nhiệm xác thực và thực thi. |
+| Spring Boot and Spring AI | The Spring AI version is compatible with the project's Spring Boot version | Starters and APIs can change across version lines. |
+| Starter/provider integration | The integration supports tool calling for the API type in use | The starter creates `ChatModel`, maps requests/responses, and sends tool definitions to the provider. |
+| Model or deployment | The specific model supports tool calling on the configured endpoint and API version | Capabilities can differ between models, deployments, or endpoints within the same provider. |
+| Application tools | Input schemas, callbacks, and authorization policies are designed properly | The model only generates requests; the application is responsible for validation and execution. |
 
-Không nên suy ra khả năng gọi công cụ từ tên nhà cung cấp hoặc tên starter. Hãy kiểm tra ma trận tính năng và tài liệu của đúng model, đúng endpoint và đúng phiên bản integration trước khi quyết định.
+Do not infer tool calling capability from the provider name or starter name. Check the feature matrix and documentation for the exact model, endpoint, and integration version before deciding.
 
-## Chọn starter theo nhà cung cấp
+## Choosing a starter by provider
 
-Spring AI cung cấp starter riêng cho các integration mô hình. Với Spring AI 1.x, một số artifact thường gặp gồm:
+Spring AI provides dedicated starters for model integrations. With Spring AI 1.x, common artifacts include:
 
-| Nhà cung cấp / môi trường | Maven artifact | Điều cần kiểm tra |
+| Provider / environment | Maven artifact | What to check |
 | --- | --- | --- |
-| OpenAI | `spring-ai-starter-model-openai` | Model chat và endpoint được chọn có hỗ trợ tool calling; tài khoản có quyền dùng model đó. |
-| Azure OpenAI | `spring-ai-starter-model-azure-openai` | Deployment trỏ đến model hỗ trợ tool calling; API version và cấu hình Azure tương thích. |
-| Anthropic | `spring-ai-starter-model-anthropic` | Model Claude được chọn có hỗ trợ tool use và integration đang dùng hỗ trợ các tham số cần thiết. |
-| Ollama | `spring-ai-starter-model-ollama` | Phiên bản Ollama và model cục bộ cụ thể có hỗ trợ tool calling; khả năng có thể khác nhau giữa các model. |
+| OpenAI | `spring-ai-starter-model-openai` | Selected chat model and endpoint support tool calling; the account has access to that model. |
+| Azure OpenAI | `spring-ai-starter-model-azure-openai` | Deployment points to a tool-capable model; API version and Azure configuration are compatible. |
+| Anthropic | `spring-ai-starter-model-anthropic` | Selected Claude model supports tool use and the active integration supports the required parameters. |
+| Ollama | `spring-ai-starter-model-ollama` | Ollama version and the specific local model support tool calling; capabilities can vary across models. |
 
-Tên artifact có thể khác ở các dòng Spring AI cũ. Nếu dự án đang dùng phiên bản trước 1.x, hãy tra đúng tài liệu của phiên bản đó thay vì sao chép tên starter 1.x. Không trộn starter từ nhiều dòng phiên bản trong cùng một ứng dụng.
+Artifact names may differ in older Spring AI lines. If your project uses a pre-1.x version, consult that version's documentation instead of copying 1.x starter names. Do not mix starters from different version lines in the same application.
 
-### Lựa chọn khởi đầu đề xuất
+### Recommended starting choice
 
-Với ứng dụng thử nghiệm cần kiểm chứng luồng gọi công cụ nhanh, có thể bắt đầu bằng OpenAI starter và một model chat được tài liệu của nhà cung cấp xác nhận hỗ trợ function calling. Cách này có cấu hình tương đối trực tiếp: API key, model ID và một `ChatClient` được tạo từ `ChatModel` tự động cấu hình.
+For a prototype application that needs to validate a tool calling flow quickly, you can start with the OpenAI starter and a chat model confirmed in provider documentation to support function calling. This setup is relatively straightforward: an API key, a model ID, and a `ChatClient` built from the auto-configured `ChatModel`.
 
-Nếu hệ thống đang vận hành trên Azure, cần quản trị deployment tập trung hoặc có yêu cầu về mạng và danh tính trong Azure, hãy chọn Azure OpenAI starter. Nếu dữ liệu phải ở trong hạ tầng riêng, có thể đánh giá Ollama, nhưng phải thử chính model cục bộ dự kiến triển khai; việc Ollama hỗ trợ tool calling không có nghĩa mọi model tải về đều hỗ trợ. Với Anthropic, cần xác nhận model cụ thể có tool use và endpoint đang sử dụng đáp ứng yêu cầu của ứng dụng.
+If the system runs on Azure, needs centralized deployment governance, or has Azure networking and identity requirements, choose the Azure OpenAI starter. If data must stay inside private infrastructure, you can evaluate Ollama, but you must test the exact local model intended for deployment; Ollama supporting tool calling does not mean every pulled model supports it. With Anthropic, confirm that the specific model supports tool use and the endpoint you use meets the application's requirements.
 
-## Quản lý phiên bản bằng Spring AI BOM
+## Managing versions with the Spring AI BOM
 
-Hãy dùng Spring AI BOM để các dependency trong cùng hệ sinh thái có phiên bản đồng bộ. Ví dụ Maven dưới đây minh họa cách thêm OpenAI starter; giá trị phiên bản cần được chọn theo ma trận tương thích Spring Boot và Spring AI của dự án.
+Use the Spring AI BOM so dependencies within the same ecosystem have aligned versions. The Maven example below demonstrates adding the OpenAI starter; the version value must be chosen from your project's Spring Boot and Spring AI compatibility matrix.
 
 ```xml
 <properties>
@@ -75,7 +75,7 @@ Hãy dùng Spring AI BOM để các dependency trong cùng hệ sinh thái có p
 </dependencies>
 ```
 
-Với Gradle Kotlin DSL, ý tưởng tương đương:
+With Gradle Kotlin DSL, the equivalent configuration is:
 
 ```kotlin
 dependencies {
@@ -84,11 +84,11 @@ dependencies {
 }
 ```
 
-Không tự đặt một phiên bản riêng cho starter nếu BOM đã quản lý phiên bản. Khi nâng Spring AI, cần nâng BOM và kiểm tra lại API, starter name, thuộc tính cấu hình cũng như khả năng tool calling của provider integration.
+Do not specify a separate version for the starter when the BOM already manages versions. When upgrading Spring AI, upgrade the BOM and re-check the APIs, starter names, configuration properties, and the provider integration's tool calling support.
 
-## Cấu hình model và thông tin xác thực
+## Configuring model and credentials
 
-Ví dụ cấu hình OpenAI trong `application.yml`:
+Example OpenAI configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -101,22 +101,22 @@ spring:
           temperature: 0.2
 ```
 
-`OPENAI_API_KEY` là biến môi trường chứa khóa API. `OPENAI_CHAT_MODEL` là model ID mà tài khoản và endpoint đang sử dụng được phép gọi, đồng thời phải hỗ trợ tool calling. Có thể đặt model ID trong cấu hình môi trường để chuyển model giữa môi trường phát triển, kiểm thử và triển khai mà không sửa mã Java.
+`OPENAI_API_KEY` is the environment variable holding the API key. `OPENAI_CHAT_MODEL` is a model ID permitted for your active account and endpoint, and it must support tool calling. Keeping the model ID in environment configuration lets you switch models across development, testing, and deployment without editing Java code.
 
-Ví dụ thiết lập biến môi trường trong PowerShell:
+Example setting environment variables in PowerShell:
 
 ```powershell
 $env:OPENAI_API_KEY = "your-api-key"
 $env:OPENAI_CHAT_MODEL = "your-tool-capable-chat-model"
 ```
 
-Không đưa API key vào Git, file cấu hình dùng chung, log hoặc ảnh chụp màn hình. Trong môi trường triển khai, lấy khóa từ secret manager hoặc cơ chế quản lý bí mật của nền tảng. Nếu dùng Azure OpenAI, Anthropic hoặc Ollama, hãy sử dụng nhóm thuộc tính kết nối tương ứng với starter đã chọn; không sao chép nguyên cấu hình `spring.ai.openai` sang provider khác.
+Do not put API keys into Git, shared configuration files, logs, or screenshots. In deployment environments, retrieve keys from a secret manager or the platform's secret management mechanism. If using Azure OpenAI, Anthropic, or Ollama, use the connection property group corresponding to the chosen starter; do not copy `spring.ai.openai` settings verbatim to another provider.
 
-Model ID phải là định danh được endpoint chấp nhận. Với Azure OpenAI, giá trị cấu hình thường liên quan đến tên deployment do tổ chức tạo, không nhất thiết trùng tên model gốc. Với Ollama, cần bảo đảm model đã được tải và runtime đang lắng nghe tại địa chỉ mà ứng dụng cấu hình.
+The model ID must be an identifier accepted by the endpoint. With Azure OpenAI, the configured value typically corresponds to the deployment name created by your organization, not necessarily the underlying base model name. With Ollama, ensure the model is already pulled and the runtime is listening at the address configured by the application.
 
-## Tạo ChatClient từ starter
+## Creating ChatClient from the starter
 
-Khi starter và cấu hình hợp lệ, Spring Boot tự cấu hình một `ChatModel` cho provider. Có thể tạo `ChatClient` từ builder được Spring AI cung cấp:
+When the starter and configuration are valid, Spring Boot auto-configures a `ChatModel` for the provider. You can create a `ChatClient` from the builder provided by Spring AI:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -133,13 +133,13 @@ class AiConfiguration {
 }
 ```
 
-Nếu ứng dụng có nhiều `ChatModel`, hãy cấu hình rõ model nào được dùng để tạo từng `ChatClient`, tránh phụ thuộc vào lựa chọn bean mặc định không chủ ý. Cũng nên giữ cấu hình provider ở ngoài lớp nghiệp vụ để có thể thay đổi endpoint hoặc model mà không phải sửa logic công cụ.
+If the application has multiple `ChatModel` beans, explicitly configure which model builds each `ChatClient` to avoid relying on unintended default bean selection. Also keep provider configuration outside business classes so endpoints or models can change without modifying tool logic.
 
-## Kiểm chứng model có gọi được công cụ
+## Verifying that the model can call tools
 
-Một lần chat trả về văn bản thành công chưa chứng minh tool calling hoạt động. Hãy thực hiện một phép thử có callback được kiểm soát để xác nhận cả ba việc: định nghĩa công cụ được gửi đến model, callback thực sự được thực thi và kết quả callback được đưa trở lại hội thoại.
+A chat call returning text successfully does not prove tool calling works. Run a test with a controlled callback to confirm all three things: the tool definition is sent to the model, the callback is actually executed, and the callback result is returned to the conversation.
 
-Ví dụ một công cụ chỉ đọc:
+Example of a read-only tool:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -149,74 +149,74 @@ import org.springframework.stereotype.Component;
 @Component
 class DemoCatalogTools {
 
-    @Tool(description = "Tra cứu tên sản phẩm theo mã SKU")
+    @Tool(description = "Look up a product name by SKU code")
     public String findProductName(
-            @ToolParam(description = "Mã SKU cần tra cứu") String sku) {
+            @ToolParam(description = "SKU code to look up") String sku) {
         if (!"SKU-100".equals(sku)) {
-            return "Không tìm thấy sản phẩm";
+            return "Product not found";
         }
-        return "Bàn phím cơ thử nghiệm";
+        return "Test mechanical keyboard";
     }
 }
 ```
 
-Đăng ký công cụ trong một yêu cầu `ChatClient`:
+Registering the tool in a `ChatClient` request:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Hãy tra cứu tên sản phẩm có mã SKU-100 rồi trả lời tôi.")
+    .user("Please look up the product name for SKU-100 and reply to me.")
     .tools(demoCatalogTools)
     .call()
     .content();
 ```
 
-Trong ví dụ này, `demoCatalogTools` là bean được inject vào service chứa đoạn gọi `ChatClient`. Các import và API cụ thể cần khớp với phiên bản Spring AI của dự án. Khi kiểm thử, nên dùng một callback có thể quan sát số lần gọi hoặc mock service phía sau callback; không chỉ kiểm tra câu trả lời có nhắc đến tên sản phẩm.
+In this example, `demoCatalogTools` is a bean injected into the service containing the `ChatClient` call. Specific imports and APIs must match your project's Spring AI version. When testing, use a callback whose invocation count can be observed or mock the service behind the callback; do not merely assert that the answer mentions the product name.
 
-Mô hình có quyền quyết định có cần gọi công cụ hay không dựa trên yêu cầu và mô tả công cụ. Vì vậy, một câu prompt không rõ ràng hoặc không cần dữ liệu từ công cụ có thể khiến model trả lời trực tiếp. Để kiểm chứng, hãy yêu cầu một thông tin chỉ callback thử nghiệm mới cung cấp và xác nhận callback đã được gọi.
+The model decides whether to call a tool based on the request and the tool description. Therefore, an unclear prompt or one that does not need tool data may cause the model to answer directly. To verify, ask for information that only the test callback provides and confirm the callback was invoked.
 
-## Tiêu chí đánh giá model trước khi chốt
+## Criteria for evaluating a model before finalizing
 
-| Tiêu chí | Câu hỏi đánh giá | Cách kiểm tra |
+| Criterion | Evaluation question | How to test |
 | --- | --- | --- |
-| Tool calling cơ bản | Model có tạo tool call theo schema đã cung cấp không? | Gọi một công cụ chỉ đọc với tham số đơn giản. |
-| Chất lượng tham số | Model có điền đúng kiểu, trường bắt buộc và giá trị giới hạn không? | Thử đầu vào tự nhiên có nhiều cách diễn đạt và trường dễ nhầm. |
-| Nhiều công cụ | Model có chọn đúng công cụ khi có nhiều mô tả gần nhau không? | Đăng ký hai công cụ có mục đích khác nhau và thử nhiều yêu cầu. |
-| Nhiều lượt | Model có dùng kết quả công cụ trước để quyết định bước tiếp theo không? | Thiết kế một kịch bản cần tra cứu rồi mới tính toán hoặc tổng hợp. |
-| Khả năng song song | Provider, model và integration có hỗ trợ nhiều tool call trong một phản hồi không? | Kiểm tra tài liệu và chạy thử; không suy ra từ việc hỗ trợ một tool call. |
-| Schema nâng cao | Có hỗ trợ các kiểu dữ liệu và ràng buộc schema mà ứng dụng cần không? | Thử schema thực tế, bao gồm trường tùy chọn, enum và cấu trúc lồng nhau. |
-| Vận hành | Độ trễ, chi phí, giới hạn tốc độ và độ ổn định có đáp ứng không? | Đo trên tập yêu cầu đại diện và môi trường gần với triển khai. |
-| Quyền riêng tư | Dữ liệu gửi đến provider có đáp ứng chính sách tổ chức không? | Đối chiếu hợp đồng, vùng xử lý dữ liệu và chính sách nội bộ. |
+| Basic tool calling | Does the model generate tool calls matching the provided schema? | Invoke a read-only tool with simple parameters. |
+| Parameter quality | Does the model populate correct types, required fields, and bounded values? | Test natural-language inputs with varied phrasing and easily confused fields. |
+| Multiple tools | Does the model pick the right tool when multiple descriptions are similar? | Register two tools with distinct purposes and test multiple requests. |
+| Multi-turn | Does the model use prior tool results to decide the next step? | Design a scenario requiring a lookup before performing a calculation or summary. |
+| Parallel capability | Do the provider, model, and integration support multiple tool calls in one response? | Check documentation and run a test; do not infer from single-tool-call support. |
+| Advanced schemas | Are the data types and schema constraints needed by the application supported? | Test realistic schemas, including optional fields, enums, and nested structures. |
+| Operations | Do latency, cost, rate limits, and stability meet requirements? | Measure on a representative request set in an environment close to production. |
+| Privacy | Does data sent to the provider comply with organizational policies? | Review contracts, data processing regions, and internal policies. |
 
-Model tốt cho hội thoại thông thường chưa chắc là model phù hợp cho luồng tool calling. Cần đánh giá trên các công cụ, schema và câu hỏi gần với nghiệp vụ thực tế. Nếu ứng dụng cần nhiều tool call, schema phức tạp hoặc kết quả ổn định, hãy đưa các tình huống đó vào bộ kiểm thử lựa chọn model.
+A model that excels at ordinary conversation is not necessarily suitable for tool calling flows. Evaluate using tools, schemas, and queries close to real business scenarios. If the application requires multiple tool calls, complex schemas, or consistent outputs, include those cases in your model selection test suite.
 
-## Các lỗi thường gặp khi cấu hình
+## Common configuration errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Không tìm thấy starter hoặc dependency | Artifact name không đúng dòng Spring AI đang dùng hoặc BOM chưa được cấu hình | Đối chiếu đúng tài liệu phiên bản; dùng BOM và starter cùng dòng. |
-| Không tạo được `ChatModel` hoặc `ChatClient.Builder` | Starter thiếu, cấu hình provider chưa hợp lệ hoặc auto-configuration không được kích hoạt | Kiểm tra dependency, cấu hình endpoint, API key và điều kiện auto-configuration. |
-| Gọi chat thường thành công nhưng không có tool call | Model/deployment không hỗ trợ, endpoint không hỗ trợ, công cụ chưa được gắn vào request hoặc prompt không cần công cụ | Kiểm tra ma trận hỗ trợ, đúng model ID/API version, đăng ký `.tools(...)` và thử prompt yêu cầu dữ liệu chỉ công cụ có. |
-| Provider từ chối request có tools | Schema hoặc tham số không tương thích, model không hỗ trợ tính năng, hoặc API version sai | Đọc lỗi trả về, giản lược schema để cô lập nguyên nhân và đối chiếu giới hạn của provider. |
-| Không xác thực được | API key sai, thiếu quyền, endpoint hoặc deployment không đúng | Kiểm tra secret, quyền truy cập, địa chỉ endpoint và tên deployment; không ghi khóa vào log. |
-| Ứng dụng gọi công cụ nhiều lần ngoài dự kiến | Prompt không rõ, mô tả công cụ trùng lặp hoặc kết quả công cụ không đủ để mô hình kết thúc | Làm rõ mô tả, chuẩn hóa kết quả và giới hạn số vòng gọi ở tầng điều phối. |
+| Starter or dependency not found | Artifact name does not match the active Spring AI line or BOM is not configured | Cross-check docs for the exact version; use a BOM and starter from the same line. |
+| Cannot create `ChatModel` or `ChatClient.Builder` | Missing starter, invalid provider configuration, or auto-configuration not activated | Check dependencies, endpoint configuration, API key, and auto-configuration conditions. |
+| Normal chat succeeds but no tool calls occur | Model/deployment unsupported, endpoint unsupported, tools not attached to request, or prompt does not need a tool | Check support matrix, exact model ID/API version, `.tools(...)` registration, and test with a prompt requiring tool-only data. |
+| Provider rejects request containing tools | Incompatible schema or parameters, model lacks the feature, or wrong API version | Read the returned error, simplify the schema to isolate the cause, and check provider limits. |
+| Authentication fails | Wrong API key, insufficient permissions, or incorrect endpoint/deployment | Verify secret, access permissions, endpoint URL, and deployment name; never log keys. |
+| Application calls tools unexpectedly many times | Unclear prompt, overlapping tool descriptions, or tool output insufficient for the model to finish | Clarify descriptions, standardize outputs, and enforce loop limits in the orchestration layer. |
 
-Khi model trả lời bằng văn bản thay vì tool call, không nên kết luận ngay provider bị lỗi. Trước hết xác nhận callback có được cung cấp trong chính request, mô tả công cụ có dễ hiểu, yêu cầu có thật sự cần công cụ và model có hỗ trợ tool calling trên endpoint hiện tại hay không.
+When the model responds with text instead of a tool call, do not immediately assume the provider is broken. First confirm that the callback was attached to that exact request, the tool description is clear, the request genuinely requires a tool, and the model supports tool calling on the active endpoint.
 
-## Kiểm soát quyền ngay từ bước chọn công cụ
+## Access control starting from tool selection
 
-Starter và model quyết định cách ứng dụng giao tiếp với nhà cung cấp. Chúng không phải lớp phân quyền nghiệp vụ. Chỉ đăng ký những công cụ cần thiết cho từng luồng; không đưa callback quản trị hoặc callback có quyền rộng vào mọi yêu cầu.
+The starter and model determine how the application communicates with the provider. They are not a business authorization layer. Only register the tools needed for each flow; do not expose administrative or broadly privileged callbacks to every request.
 
-Với công cụ đọc dữ liệu, callback phải xác định người dùng và tenant từ ngữ cảnh đáng tin cậy do ứng dụng truyền vào. Với công cụ có tác động phụ như tạo đơn, hủy giao dịch hoặc gửi thông báo, cần kiểm tra quyền ở service, xác nhận hành động khi nghiệp vụ yêu cầu và bảo vệ thao tác lặp bằng idempotency phù hợp. Không dùng prompt, mô tả công cụ hay JSON Schema làm cơ chế bảo mật.
+For read-only tools, the callback must identify the user and tenant from trusted context passed by the application. For tools with side effects such as creating orders, canceling transactions, or sending notifications, enforce permissions in the service layer, require confirmation when business rules demand it, and protect repeated actions with appropriate idempotency. Do not rely on prompts, tool descriptions, or JSON Schema as a security mechanism.
 
-## Quy trình chọn và xác nhận cấu hình
+## Process for selecting and validating configuration
 
-1. Chốt phiên bản Spring Boot và chọn dòng Spring AI tương thích.
-2. Chọn provider dựa trên yêu cầu triển khai, quyền riêng tư, chi phí và độ trễ.
-3. Thêm đúng starter của provider và quản lý phiên bản bằng Spring AI BOM.
-4. Chọn model hoặc deployment có tài liệu xác nhận hỗ trợ tool calling trên endpoint sẽ sử dụng.
-5. Cấu hình API key, endpoint và model ID qua biến môi trường hoặc secret manager.
-6. Tạo `ChatClient` và gắn một callback thử nghiệm chỉ đọc.
-7. Kiểm chứng callback được thực thi và kết quả quay lại hội thoại; thử cả tham số sai, lỗi service và trường hợp người dùng thiếu quyền.
-8. Đo chất lượng, độ trễ và chi phí trên các kịch bản nghiệp vụ trước khi chốt model cho môi trường triển khai.
+1. Lock the Spring Boot version and choose a compatible Spring AI line.
+2. Select a provider based on deployment requirements, privacy, cost, and latency.
+3. Add the matching provider starter and manage versions via the Spring AI BOM.
+4. Pick a model or deployment documented to support tool calling on the target endpoint.
+5. Configure the API key, endpoint, and model ID via environment variables or a secret manager.
+6. Create `ChatClient` and attach a read-only test callback.
+7. Verify the callback executes and its result returns to the conversation; also test invalid parameters, service errors, and unauthorized user cases.
+8. Measure quality, latency, and cost across business scenarios before finalizing the model for deployment.
 
-Khi hoàn thành các bước này, dự án có nền tảng tương thích để triển khai các công cụ nghiệp vụ. Việc chọn đúng starter giúp Spring AI kết nối với provider; việc chọn đúng model bảo đảm provider có thể nhận yêu cầu tool calling; còn tính đúng đắn và an toàn của thao tác vẫn do ứng dụng kiểm soát.
+Completing these steps gives your project a compatible foundation for implementing business tools. Choosing the right starter lets Spring AI connect to the provider; choosing the right model ensures the provider accepts tool calling requests; and the correctness and safety of operations remain under the application's control.

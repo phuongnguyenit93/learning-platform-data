@@ -1,22 +1,22 @@
-# Gợi ý tên lệnh, lệnh con và tùy chọn khi nhấn Tab
+# Suggesting Command Names, Subcommands, and Options on Tab Press
 
-## 1. Tự hoàn thành giúp người dùng khám phá command
+## 1. Autocompletion Helps Users Discover Commands
 
-Trong một ứng dụng CLI có nhiều command, người dùng khó nhớ chính xác tên lệnh, lệnh con và option. Spring Shell tích hợp cơ chế tự hoàn thành (completion) trong shell dựa trên JLine. Khi đang nhập lệnh, người dùng nhấn **Tab** để yêu cầu shell đề xuất phần còn thiếu.
+In a CLI application with many commands, it is difficult for users to remember the exact names of commands, subcommands, and options. Spring Shell integrates an autocompletion mechanism in the shell based on JLine. While typing a command, users press **Tab** to ask the shell to suggest the remaining part.
 
-Completion giúp:
+Completion helps:
 
-- Khám phá những command đã đăng ký.
-- Hoàn thành các tên command nhiều từ, chẳng hạn `user create` hoặc `user disable`.
-- Gợi ý option hợp lệ của command hiện tại, ví dụ `--email`, `--role` hoặc `--force`.
-- Gợi ý giá trị option như môi trường triển khai, trạng thái, enum hoặc tên tệp.
-- Giảm lỗi chính tả và giúp người dùng làm quen với cú pháp mà không phải mở tài liệu liên tục.
+- Discover registered commands.
+- Complete multi-word command names, such as `user create` or `user disable`.
+- Suggest valid options for the current command, for example `--email`, `--role`, or `--force`.
+- Suggest option values such as deployment environments, statuses, enums, or file names.
+- Reduce typos and help users become familiar with syntax without having to constantly open documentation.
 
-Spring Shell 4.x có completion mặc định dựa trên nội dung đang nhập. Với những giá trị động hoặc phụ thuộc ngữ cảnh, ứng dụng có thể bổ sung `CompletionProvider` riêng cho command.
+Spring Shell 4.x provides default completion based on the text being typed. For dynamic or context-dependent values, an application can add a custom `CompletionProvider` for a command.
 
-## 2. Thử completion trong shell tương tác
+## 2. Trying Completion in the Interactive Shell
 
-Giả sử ứng dụng đăng ký các command:
+Suppose the application registers the following commands:
 
 ~~~text
 user list
@@ -25,20 +25,20 @@ user disable
 user enable
 ~~~
 
-Khi người dùng nhập một phần tên command rồi nhấn Tab, shell có thể hiển thị hoặc hoàn thành các tên phù hợp với tiền tố hiện tại.
+When the user types part of a command name and presses Tab, the shell can display or complete the names that match the current prefix.
 
-| Nội dung đang nhập | Gợi ý có thể nhận được |
+| Current input | Possible suggestions |
 |---|---|
-| `u` rồi nhấn Tab | Các command bắt đầu bằng `u`, ví dụ `user ...`. |
-| `user ` rồi nhấn Tab | Các command có tiền tố `user`, ví dụ `user list`, `user create`, `user disable`. |
-| `user cr` rồi nhấn Tab | `user create` nếu đây là kết quả duy nhất phù hợp. |
-| `user create --` rồi nhấn Tab | Các option của `user create`, ví dụ `--email`, `--role`. |
+| `u` then press Tab | Commands starting with `u`, for example `user ...`. |
+| `user ` then press Tab | Commands with the prefix `user`, for example `user list`, `user create`, `user disable`. |
+| `user cr` then press Tab | `user create` if this is the only matching result. |
+| `user create --` then press Tab | Options of `user create`, for example `--email`, `--role`. |
 
-Kết quả cụ thể phụ thuộc vào những command đã đăng ký và phần văn bản đang có trong buffer. Nếu chỉ có một kết quả khớp, shell có thể hoàn thành trực tiếp; nếu có nhiều kết quả, shell hiển thị các lựa chọn để người dùng tiếp tục nhập.
+The exact result depends on the registered commands and the text currently in the buffer. If there is only one match, the shell can complete it directly; if there are multiple matches, the shell displays the choices for the user to continue typing.
 
-### Ví dụ khai báo command có lệnh con
+### Example of Declaring Commands with Subcommands
 
-Trong Spring Shell 4.x, có thể khai báo tên command gồm nhiều phần bằng thuộc tính `name` của `@Command`:
+In Spring Shell 4.x, you can declare a multi-part command name using the `name` attribute of `@Command`:
 
 ~~~java
 package com.example.users;
@@ -50,31 +50,31 @@ import org.springframework.stereotype.Component;
 @Component
 public class UserCommands {
 
-    @Command(name = "user list", description = "Liệt kê tài khoản")
+    @Command(name = "user list", description = "List accounts")
     public String list() {
-        return "Danh sách tài khoản";
+        return "Account list";
     }
 
-    @Command(name = "user create", description = "Tạo tài khoản mới")
+    @Command(name = "user create", description = "Create a new account")
     public String create(
             @Option(longName = "email", required = true) String email,
             @Option(longName = "role", defaultValue = "USER") String role) {
-        return "Đã tạo tài khoản " + email + " với vai trò " + role;
+        return "Created account " + email + " with role " + role;
     }
 
-    @Command(name = "user disable", description = "Vô hiệu hóa tài khoản")
+    @Command(name = "user disable", description = "Disable an account")
     public String disable(
             @Option(longName = "id", required = true) long id) {
-        return "Đã vô hiệu hóa tài khoản " + id;
+        return "Disabled account " + id;
     }
 }
 ~~~
 
-Khi các phương thức nằm trong Spring bean và được Spring Shell khám phá, command sẽ xuất hiện trong danh mục command. Cơ chế completion mặc định sử dụng các command đã đăng ký để đề xuất tên phù hợp. Bạn không cần tự viết một provider chỉ để liệt kê lại các tên command tĩnh.
+When methods reside in a Spring bean and are discovered by Spring Shell, the commands appear in the command catalog. The default completion mechanism uses the registered commands to suggest matching names. You do not need to write a custom provider just to re-list static command names.
 
-## 3. Gợi ý tên option
+## 3. Suggesting Option Names
 
-Sau khi shell nhận diện được command, completion có thể đề xuất các option được khai báo trên command đó. Ví dụ:
+Once the shell recognizes a command, completion can suggest the options declared on that command. For example:
 
 ~~~text
 shell:>user create --<Tab>
@@ -82,33 +82,33 @@ shell:>user create --<Tab>
 --role
 ~~~
 
-Các option đến từ metadata của command, vì vậy hãy khai báo tên và mô tả rõ ràng bằng `@Option`:
+Options come from the command's metadata, so declare clear names and descriptions using `@Option`:
 
 ~~~java
-@Command(name = "user create", description = "Tạo tài khoản mới")
+@Command(name = "user create", description = "Create a new account")
 public String create(
         @Option(longName = "email", required = true,
-                description = "Địa chỉ email của tài khoản") String email,
+                description = "Email address of the account") String email,
         @Option(longName = "role", defaultValue = "USER",
-                description = "Vai trò của tài khoản") UserRole role) {
-    return "Đã tạo tài khoản " + email + " với vai trò " + role;
+                description = "Role of the account") UserRole role) {
+    return "Created account " + email + " with role " + role;
 }
 ~~~
 
-Completion giúp chọn tên option; trợ giúp (`help user create`) cung cấp mô tả và cú pháp đầy đủ. Hai cơ chế bổ trợ cho nhau: completion hỗ trợ nhập nhanh, còn help giải thích ý nghĩa và cách sử dụng.
+Completion helps select option names; help (`help user create`) provides full descriptions and syntax. The two mechanisms complement each other: completion supports fast input, while help explains meaning and usage.
 
-## 4. Gợi ý giá trị enum và tên tệp
+## 4. Suggesting Enum Values and File Names
 
-Spring Shell 4.x có sẵn một số `CompletionProvider` thường dùng:
+Spring Shell 4.x includes several commonly used `CompletionProvider` implementations:
 
-| Provider | Công dụng |
+| Provider | Purpose |
 |---|---|
-| `DefaultCompletionProvider` | Hỗ trợ completion mặc định cho option và giá trị của option kiểu enum. |
-| `EnumCompletionProvider` | Đề xuất các hằng số của một enum; có thể thêm tiền tố như `--mode` trước giá trị. |
-| `FileNameCompletionProvider` | Đề xuất tên tệp và thư mục trên hệ thống tệp hiện tại. |
-| `CompositeCompletionProvider` | Kết hợp nhiều provider để trả về một tập đề xuất chung. |
+| `DefaultCompletionProvider` | Provides default completion for options and enum-typed option values. |
+| `EnumCompletionProvider` | Suggests constants of an enum; can prepend a prefix such as `--mode` before the value. |
+| `FileNameCompletionProvider` | Suggests file and directory names on the current filesystem. |
+| `CompositeCompletionProvider` | Combines multiple providers to return a unified set of proposals. |
 
-Ví dụ enum mô tả chế độ triển khai:
+Example enum describing the deployment mode:
 
 ~~~java
 public enum DeployMode {
@@ -118,34 +118,34 @@ public enum DeployMode {
 }
 ~~~
 
-Khai báo command có option enum:
+Declaring a command with an enum option:
 
 ~~~java
-@Command(name = "deploy start", description = "Bắt đầu triển khai")
+@Command(name = "deploy start", description = "Start deployment")
 public String start(
         @Option(longName = "mode", defaultValue = "ROLLING") DeployMode mode) {
-    return "Chế độ triển khai: " + mode;
+    return "Deployment mode: " + mode;
 }
 ~~~
 
-`DefaultCompletionProvider` có thể lấy các giá trị enum từ kiểu tham số để đề xuất khi người dùng đang nhập option tương ứng. Nếu muốn tự cấu hình provider riêng cho enum, có thể dùng `EnumCompletionProvider`:
+`DefaultCompletionProvider` can obtain enum values from the parameter type to suggest when the user is typing the corresponding option. If you want to configure a dedicated provider for an enum, you can use `EnumCompletionProvider`:
 
 ~~~java
 CompletionProvider modeCompletion =
         new EnumCompletionProvider(DeployMode.class, "--mode");
 ~~~
 
-Provider này tạo các đề xuất gắn với option `--mode`. Không cần kết hợp đồng thời nhiều provider cùng đề xuất một enum nếu điều đó tạo ra các kết quả trùng lặp.
+This provider generates proposals tied to the `--mode` option. Do not combine multiple providers that both suggest the same enum if doing so produces duplicate results.
 
-Với option nhận đường dẫn, có thể dùng `FileNameCompletionProvider` để đề xuất tệp và thư mục. Việc hoàn thành đường dẫn giúp giảm lỗi gõ, nhưng ứng dụng vẫn phải kiểm tra quyền truy cập, sự tồn tại và loại tệp trước khi thực hiện thao tác.
+For options that accept a path, you can use `FileNameCompletionProvider` to suggest files and directories. Path completion helps reduce typing errors, but the application must still verify permissions, existence, and file type before performing operations.
 
-## 5. CompletionProvider tùy chỉnh cho giá trị động
+## 5. Custom CompletionProvider for Dynamic Values
 
-Giá trị cần gợi ý đôi khi đến từ cấu hình hoặc dữ liệu đang thay đổi. Ví dụ, command triển khai cần đề xuất các môi trường hiện được phép triển khai như `development`, `staging` và `production`.
+Values to suggest sometimes come from configuration or changing data. For example, a deployment command needs to suggest environments currently allowed for deployment, such as `development`, `staging`, and `production`.
 
-Spring Shell 4.x dùng `CompletionProvider` ở cấp command. Đây là functional interface nhận `CompletionContext` và trả về danh sách `CompletionProposal`. Context cho biết command, option hiện tại, các từ đã nhập và vị trí con trỏ. Mỗi proposal chứa nội dung được chèn vào dòng lệnh; có thể bổ sung mô tả hoặc nhóm để hiển thị thông tin hữu ích hơn.
+Spring Shell 4.x uses `CompletionProvider` at the command level. It is a functional interface that accepts a `CompletionContext` and returns a list of `CompletionProposal` instances. The context indicates the command, current option, typed words, and cursor position. Each proposal contains the text inserted into the command line; you can add a description or group to display more useful information.
 
-### Khai báo command
+### Declaring the Command
 
 ~~~java
 package com.example.deploy;
@@ -165,24 +165,24 @@ public class DeployCommands {
 
     @Command(
             name = "deploy start",
-            description = "Bắt đầu triển khai ứng dụng",
+            description = "Start application deployment",
             group = "Deployment",
             completionProvider = "deployCompletionProvider")
     public String start(
             @Option(longName = "environment", required = true,
-                    description = "Môi trường đích") String environment,
+                    description = "Target environment") String environment,
             @Option(longName = "mode", defaultValue = "ROLLING",
-                    description = "Chiến lược triển khai") DeployMode mode,
+                    description = "Deployment strategy") DeployMode mode,
             @Option(longName = "config",
-                    description = "Đường dẫn tệp cấu hình") String config) {
+                    description = "Configuration file path") String config) {
 
         DeployReceipt receipt = deployService.start(environment, mode, config);
-        return "Đã tạo yêu cầu triển khai " + receipt.requestId();
+        return "Created deployment request " + receipt.requestId();
     }
 }
 ~~~
 
-### Đăng ký provider
+### Registering the Provider
 
 ~~~java
 package com.example.deploy;
@@ -214,7 +214,7 @@ public class DeployCompletionConfiguration {
             return environmentCatalog.findDeployableEnvironments().stream()
                     .map(environment -> new CompletionProposal(
                             "--environment=" + environment)
-                            .description("Môi trường " + environment))
+                            .description("Environment " + environment))
                     .toList();
         };
 
@@ -225,25 +225,25 @@ public class DeployCompletionConfiguration {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. `@Command(completionProvider = "deployCompletionProvider")` tham chiếu đến bean provider theo tên.
-2. `CompletionContext.getCommandOption()` cho biết option đang được hoàn thành. Nếu context không gắn với option hoặc option hiện tại không phải `environment`, provider tùy chỉnh trả về danh sách rỗng.
-3. `EnvironmentCatalog` lấy danh sách môi trường hiện được phép triển khai.
-4. Mỗi môi trường được chuyển thành `CompletionProposal`, có nội dung chèn `--environment=<giá-trị>` và mô tả hiển thị.
-5. `CompositeCompletionProvider` kết hợp provider tùy chỉnh với `DefaultCompletionProvider`, giữ các gợi ý mặc định cho option và enum.
+1. `@Command(completionProvider = "deployCompletionProvider")` references the provider bean by name.
+2. `CompletionContext.getCommandOption()` indicates the option currently being completed. If the context is not attached to an option or the current option is not `environment`, the custom provider returns an empty list.
+3. `EnvironmentCatalog` retrieves the list of environments currently permitted for deployment.
+4. Each environment is converted into a `CompletionProposal`, containing the text to insert `--environment=<value>` and a display description.
+5. `CompositeCompletionProvider` combines the custom provider with `DefaultCompletionProvider`, keeping the default suggestions for options and enums.
 
-`EnvironmentCatalog` và `DeployService` là thành phần nghiệp vụ của ứng dụng ví dụ, cần được định nghĩa trong project. Nên giữ truy vấn completion nhanh và chỉ đọc; không khởi chạy triển khai hoặc thay đổi trạng thái chỉ vì người dùng nhấn Tab. Nếu danh sách môi trường cần gọi hệ thống bên ngoài, hãy dùng cache có thời hạn hợp lý và vẫn xác thực lại môi trường trong `DeployService` khi command thực thi.
+`EnvironmentCatalog` and `DeployService` are business components of the example application and need to be defined in the project. Keep completion queries fast and read-only; do not trigger deployments or mutate state simply because the user pressed Tab. If the environment list requires calling an external system, use a cache with a reasonable TTL and still re-validate the environment in `DeployService` when the command executes.
 
-### Kết quả mong đợi
+### Expected Result
 
-Khi người dùng nhập:
+When the user types:
 
 ~~~text
 shell:>deploy start --environment=<Tab>
 ~~~
 
-shell có thể đề xuất các giá trị như:
+the shell can suggest values such as:
 
 ~~~text
 --environment=development
@@ -251,36 +251,36 @@ shell có thể đề xuất các giá trị như:
 --environment=production
 ~~~
 
-Sau đó người dùng chọn một giá trị và tiếp tục nhập `--mode`. Giá trị được đề xuất chỉ giúp nhập nhanh; service vẫn phải xác nhận môi trường tồn tại, đang hoạt động và người gọi có quyền triển khai.
+Then the user selects a value and continues typing `--mode`. Suggested values only assist with fast input; the service must still verify that the environment exists, is active, and the caller has permission to deploy.
 
-## 6. CompletionProvider nhận biết ngữ cảnh như thế nào?
+## 6. How CompletionProvider Recognizes Context
 
-`CompletionContext` cung cấp các thông tin hữu ích:
+`CompletionContext` provides useful information:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getWords()` | Danh sách các từ trong buffer, không gồm các từ tạo thành tên command. |
-| `getWordIndex()` | Chỉ số từ mà con trỏ đang đứng. |
-| `getPosition()` | Vị trí con trỏ bên trong từ hiện tại. |
-| `currentWord()` | Toàn bộ từ tại vị trí con trỏ; có thể là `null` nếu con trỏ nằm sau từ cuối. |
-| `currentWordUpToCursor()` | Phần của từ hiện tại tính từ đầu từ đến vị trí con trỏ. |
-| `getCommand()` | Command đang được hoàn thành, nếu đã xác định được. |
-| `getCommandOption()` | Metadata của option hiện tại, nếu con trỏ đang ở ngữ cảnh option. |
-| `upToCursor()` | Nội dung buffer từ đầu đến vị trí con trỏ. |
+| `getWords()` | List of words in the buffer, excluding the words that form the command name. |
+| `getWordIndex()` | Index of the word where the cursor is positioned. |
+| `getPosition()` | Cursor position within the current word. |
+| `currentWord()` | Full word at the cursor position; may be `null` if the cursor is after the last word. |
+| `currentWordUpToCursor()` | Portion of the current word from the start of the word up to the cursor position. |
+| `getCommand()` | The command being completed, if already identified. |
+| `getCommandOption()` | Metadata of the current option, if the cursor is in an option context. |
+| `upToCursor()` | Buffer contents from the beginning up to the cursor position. |
 
-Ví dụ, provider có thể dùng `getCommandOption().longName()` để quyết định danh sách giá trị cần đề xuất. Với command có nhiều option phụ thuộc lẫn nhau, `getWords()` và `upToCursor()` có thể giúp phân tích các lựa chọn người dùng đã nhập trước đó.
+For example, a provider can use `getCommandOption().longName()` to decide the list of values to suggest. For commands with multiple interdependent options, `getWords()` and `upToCursor()` can help inspect choices the user previously entered.
 
-Không giả định `getCommand()` hoặc `getCommandOption()` luôn khác `null`. Khi người dùng mới nhập tiền tố command hoặc đang ở giữa một token chưa được phân tích thành option, provider phải xử lý trường hợp chưa có metadata.
+Do not assume `getCommand()` or `getCommandOption()` are always non-`null`. When the user has only typed a command prefix or is in the middle of a token not yet parsed into an option, the provider must handle the case where metadata is absent.
 
-## 7. Kết hợp nhiều provider
+## 7. Combining Multiple Providers
 
-Một command có thể cần nhiều loại gợi ý. Ví dụ:
+A command may require multiple types of suggestions. For example:
 
-- `--environment`: môi trường từ `EnvironmentCatalog`.
-- `--mode`: giá trị enum `DeployMode`.
-- `--config`: tên tệp cấu hình.
+- `--environment`: environments from `EnvironmentCatalog`.
+- `--mode`: `DeployMode` enum values.
+- `--config`: configuration file name.
 
-Giả sử command `deploy start` cũng khai báo option tùy chọn `--config` để nhận đường dẫn tệp. Có thể ghép các provider bằng `CompositeCompletionProvider`. Đoạn mã sau là phiên bản mở rộng thay thế bean `deployCompletionProvider` ở phần 5; chỉ đăng ký một bean có tên này trong ứng dụng:
+Suppose the `deploy start` command also declares an optional `--config` option to accept a file path. You can combine providers using `CompositeCompletionProvider`. The following code is an extended version replacing the `deployCompletionProvider` bean in section 5; register only one bean with this name in the application:
 
 ~~~java
 import java.util.List;
@@ -318,11 +318,11 @@ CompletionProvider deployCompletionProvider(EnvironmentCatalog catalog) {
 }
 ~~~
 
-Các provider trong composite cùng nhận một `CompletionContext`; kết quả được tổng hợp thành các đề xuất. Vì vậy, mỗi provider tùy chỉnh nên kiểm tra đúng option hoặc ngữ cảnh mà nó phụ trách và trả danh sách rỗng khi không liên quan. Tránh để nhiều provider cùng tạo các proposal giống nhau.
+Providers inside a composite receive the same `CompletionContext`; their results are aggregated into the final proposals. Therefore, each custom provider should check the exact option or context it is responsible for and return an empty list when unrelated. Avoid having multiple providers generate identical proposals.
 
-## 8. Completion với command khai báo bằng Builder
+## 8. Completion with Commands Declared via Builder
 
-Nếu ứng dụng định nghĩa command bằng API programmatic, có thể gắn provider bằng `Command.Builder.completionProvider(...)`:
+If an application defines commands using the programmatic API, you can attach a provider via `Command.Builder.completionProvider(...)`:
 
 ~~~java
 import org.springframework.shell.core.command.Command;
@@ -335,23 +335,23 @@ Command deployStartCommand(CompletionProvider deployCompletionProvider,
 
     return Command.builder()
             .name("deploy start")
-            .description("Bắt đầu triển khai ứng dụng")
+            .description("Start application deployment")
             .options(
                     CommandOption.with()
                             .longName("environment")
-                            .description("Môi trường đích")
+                            .description("Target environment")
                             .required(true)
                             .type(String.class)
                             .build(),
                     CommandOption.with()
                             .longName("mode")
-                            .description("Chiến lược triển khai")
+                            .description("Deployment strategy")
                             .defaultValue("ROLLING")
                             .type(DeployMode.class)
                             .build(),
                     CommandOption.with()
                             .longName("config")
-                            .description("Đường dẫn tệp cấu hình")
+                            .description("Configuration file path")
                             .type(String.class)
                             .build())
             .completionProvider(deployCompletionProvider)
@@ -362,55 +362,55 @@ Command deployStartCommand(CompletionProvider deployCompletionProvider,
                 DeployReceipt receipt = deployService.start(
                         environment, DeployMode.valueOf(mode), config);
                 context.outputWriter().println(
-                        "Đã tạo yêu cầu triển khai " + receipt.requestId());
+                        "Created deployment request " + receipt.requestId());
             });
 }
 ~~~
 
-Ví dụ minh họa vị trí cấu hình provider trong builder. Khi định nghĩa command programmatic, cần khai báo cả metadata option bằng `CommandOption` hoặc builder API tương ứng để parser và completion biết những option nào tồn tại. Đừng chỉ gắn provider mà bỏ qua việc khai báo option của command.
+This example illustrates where to configure the provider in the builder. When defining a programmatic command, you must also declare option metadata using `CommandOption` or the corresponding builder API so the parser and completion know which options exist. Do not attach only a provider while omitting the command's option declarations.
 
-## 9. Completion trong shell tương tác và shell của hệ điều hành
+## 9. Completion in the Interactive Shell and the OS Shell
 
-Completion bằng phím Tab trong bài này là completion của **JLine-based interactive shell**. Khi người dùng chạy ứng dụng ở chế độ non-interactive bằng cách truyền command qua tham số tiến trình, không có phiên JLine để nhận phím Tab.
+Tab completion in this article refers to completion in the **JLine-based interactive shell**. When users run the application in non-interactive mode by passing commands as process arguments, there is no JLine session to handle Tab presses.
 
-Spring Shell 4.x cũng đã loại bỏ built-in command `completion` dùng để sinh script completion cho hệ điều hành. Nếu muốn hoàn thành lệnh trực tiếp tại Bash hoặc Zsh, cần cấu hình tích hợp theo cơ chế completion của shell hệ điều hành mà người dùng chọn. Đây là luồng cấu hình riêng với `CompletionProvider` trong phiên JLine.
+Spring Shell 4.x has also removed the built-in `completion` command used to generate completion scripts for the operating system. If you want command completion directly in Bash or Zsh, you must configure integration according to the completion mechanism of the user's chosen OS shell. That is a separate configuration flow from `CompletionProvider` in a JLine session.
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-**Nhấn Tab nhưng không có gợi ý:** kiểm tra ứng dụng đang chạy shell dựa trên JLine và command đã được đăng ký hay chưa. Completion của bài này không hoạt động trong một tiến trình non-interactive không có phiên nhập tương tác.
+**Pressing Tab produces no suggestions:** check whether the application is running the JLine-based shell and whether the command has been registered. Completion in this article does not work in a non-interactive process without an interactive input session.
 
-**Tên command không xuất hiện:** kiểm tra lớp chứa phương thức `@Command` có phải Spring bean và nằm trong phạm vi component scanning hay không. Kiểm tra `name` có được khai báo đúng và không bị ẩn ngoài ý muốn.
+**Command name does not appear:** check whether the class containing the `@Command` method is a Spring bean and lies within component scanning scope. Verify that `name` is declared properly and not unintentionally hidden.
 
-**Option không được gợi ý:** kiểm tra option đã được khai báo bằng `@Option` hoặc metadata programmatic tương ứng. Tên option trong lệnh phải khớp với tên được đăng ký.
+**Option is not suggested:** verify that the option is declared with `@Option` or the corresponding programmatic metadata. The option name in the command must match the registered name.
 
-**Giá trị động không xuất hiện:** kiểm tra `@Command` tham chiếu đúng tên bean `completionProvider`, provider trả danh sách `CompletionProposal` và `getCommandOption()` đang nhận đúng option. Nếu provider trả danh sách rỗng, JLine không có giá trị tùy chỉnh để hiển thị.
+**Dynamic values do not appear:** check that `@Command` references the exact `completionProvider` bean name, the provider returns a list of `CompletionProposal`, and `getCommandOption()` receives the expected option. If the provider returns an empty list, JLine has no custom values to display.
 
-**Gợi ý xuất hiện ở option khác:** provider chưa kiểm tra ngữ cảnh. Hãy kiểm tra `context.getCommandOption()` và chỉ trả proposal khi option hiện tại thuộc trách nhiệm của provider.
+**Suggestions appear on another option:** the provider is not checking the context. Inspect `context.getCommandOption()` and only return proposals when the current option belongs to the provider's responsibility.
 
-**Gợi ý trùng lặp:** nhiều provider đang đề xuất cùng một giá trị. Hãy phân chia trách nhiệm rõ ràng hoặc lọc các proposal trùng trước khi trả kết quả.
+**Duplicate suggestions:** multiple providers are proposing the same values. Separate responsibilities clearly or filter duplicate proposals before returning the result.
 
-**Nhấn Tab làm ứng dụng chậm:** provider đang gọi database hoặc dịch vụ mạng quá lâu. Hãy giảm số lần truy vấn, giới hạn số lượng đề xuất và cân nhắc cache dữ liệu chỉ đọc. Không chạy tác vụ nghiệp vụ trong provider.
+**Pressing Tab slows down the application:** the provider is calling a database or network service for too long. Reduce query frequency, limit the number of proposals, and consider caching read-only data. Never execute business operations inside a provider.
 
-**Dùng API cũ của Spring Shell 3.x:** Spring Shell 4.x dùng `CompletionProvider` cấp command và thuộc tính `completionProvider` của `@Command`. `ValueProvider` và `@ShellOption(valueProvider = ...)` là mô hình cũ; `@OptionValues` đã bị loại bỏ. Hãy kiểm tra phiên bản trước khi sao chép ví dụ từ tài liệu 3.x.
+**Using legacy Spring Shell 3.x APIs:** Spring Shell 4.x uses command-level `CompletionProvider` and the `completionProvider` attribute of `@Command`. `ValueProvider` and `@ShellOption(valueProvider = ...)` belong to the legacy model; `@OptionValues` has been removed. Check the version before copying examples from 3.x documentation.
 
-## 11. Quy trình triển khai completion
+## 11. Completion Implementation Workflow
 
-Khi bổ sung gợi ý cho command, thực hiện theo thứ tự:
+When adding suggestions for a command, follow these steps in order:
 
-1. Đăng ký command với tên và option rõ ràng.
-2. Thử completion mặc định cho tên command, tên lệnh con và option.
-3. Xác định option nào cần gợi ý giá trị enum, tệp hoặc dữ liệu động.
-4. Dùng `DefaultCompletionProvider`, `EnumCompletionProvider` hoặc `FileNameCompletionProvider` nếu phù hợp.
-5. Viết `CompletionProvider` riêng cho dữ liệu động và gắn bằng `@Command(completionProvider = "...")`.
-6. Dùng `CompositeCompletionProvider` khi cần kết hợp nhiều nguồn gợi ý.
-7. Kiểm tra provider xử lý đúng context, không trả gợi ý cho option khác và không thực hiện tác dụng phụ.
-8. Thử các trường hợp không có kết quả, nhiều kết quả, tiền tố một phần và dữ liệu nguồn tạm thời không sẵn sàng.
+1. Register the command with clear names and options.
+2. Test default completion for command names, subcommand names, and options.
+3. Identify which options need suggestions for enum values, files, or dynamic data.
+4. Use `DefaultCompletionProvider`, `EnumCompletionProvider`, or `FileNameCompletionProvider` where appropriate.
+5. Write a custom `CompletionProvider` for dynamic data and attach it with `@Command(completionProvider = "...")`.
+6. Use `CompositeCompletionProvider` when combining multiple suggestion sources.
+7. Verify that the provider handles context properly, does not return suggestions for other options, and performs no side effects.
+8. Test cases with no matches, multiple matches, partial prefixes, and temporarily unavailable data sources.
 
-## Kết luận
+## Conclusion
 
-Spring Shell 4.x cung cấp completion mặc định cho command và option trong JLine-based shell, giúp người dùng khám phá tên lệnh, lệnh con và cú pháp bằng phím Tab. Khi cần gợi ý giá trị, có thể dùng các provider có sẵn cho enum và tên tệp hoặc tạo `CompletionProvider` riêng dựa trên `CompletionContext`. Kết hợp nhiều nguồn bằng `CompositeCompletionProvider` giúp command hỗ trợ cả gợi ý mặc định lẫn dữ liệu động. Completion chỉ hỗ trợ nhập liệu; command và service vẫn phải xác thực mọi giá trị trước khi thực thi nghiệp vụ.
+Spring Shell 4.x provides default completion for commands and options in the JLine-based shell, helping users discover command names, subcommands, and syntax with the Tab key. When value suggestions are needed, you can use built-in providers for enums and file names or create a custom `CompletionProvider` based on `CompletionContext`. Combining multiple sources with `CompositeCompletionProvider` enables a command to support both default suggestions and dynamic data. Completion only assists with input; commands and services must still validate all values before executing business logic.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 – Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html)
 - [Spring Shell 4.0.3 API – CompletionProvider](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html)

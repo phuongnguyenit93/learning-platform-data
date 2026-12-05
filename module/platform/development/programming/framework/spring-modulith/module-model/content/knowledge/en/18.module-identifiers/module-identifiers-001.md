@@ -1,22 +1,22 @@
-# ApplicationModuleIdentifier biểu diễn tên logic
+# ApplicationModuleIdentifier Represents the Logical Name
 
-Trong Spring Modulith, `ApplicationModuleIdentifier` là value object biểu diễn định danh logic của một application module. Nó cho biết module được gọi bằng tên nào trong mô hình kiến trúc, trong khi package nền cho biết module nằm ở đâu trong mã nguồn và display name cung cấp tên dễ đọc cho tài liệu. Ba khái niệm này có liên quan nhưng không thay thế cho nhau.
+In Spring Modulith, `ApplicationModuleIdentifier` is a value object representing the logical identifier of an application module. It indicates what name the module is referred to by in the architectural model, whereas the base package indicates where the module resides in the source code and the display name provides a human-readable name for documentation. These three concepts are related but not interchangeable.
 
-Khi cần ghi log, tra cứu module, khai báo dependency hoặc đối chiếu module trong test, nên dùng identifier được trả về từ `ApplicationModule.getIdentifier()`. Từ Spring Modulith 1.3, `getName()` đã deprecated và được thay bằng `getIdentifier()`. Identifier cũng là phần tên module được dùng trong các biểu thức dependency như `inventory::api`.
+When logging, looking up modules, declaring dependencies, or matching modules in tests, you should use the identifier returned from `ApplicationModule.getIdentifier()`. Since Spring Modulith 1.3, `getName()` has been deprecated and replaced by `getIdentifier()`. The identifier is also the module name portion used in dependency expressions such as `inventory::api`.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, hiểu đúng `ApplicationModuleIdentifier` giúp nhóm quản lý ranh giới nghiệp vụ, API công khai và phụ thuộc giữa package trong một ứng dụng Spring Boot. Nó là định danh của module trong mô hình Spring Modulith, không phải tên class Java, tên database, tên Maven artifact hay tên hiển thị trên giao diện.
+Within the scope of **SPRING_MODULITH_MODULE_MODEL**, properly understanding `ApplicationModuleIdentifier` helps the team manage business boundaries, public APIs, and dependencies between packages in a Spring Boot application. It is the identifier of a module in the Spring Modulith model, not a Java class name, database name, Maven artifact name, or UI display name.
 
-## 1. Ba giá trị cần phân biệt
+## 1. Three Values to Distinguish
 
-Một application module có ít nhất ba thông tin dễ bị nhầm lẫn:
+An application module has at least three pieces of information that are easily confused:
 
-| Khái niệm | Kiểu dữ liệu | Ví dụ | Mục đích |
+| Concept | Data type | Example | Purpose |
 |---|---|---|---|
-| Base package | `JavaPackage` | `com.acme.shop.inventory` | Xác định vùng package Java mà module sở hữu |
-| Logical identifier | `ApplicationModuleIdentifier` | `inventory` hoặc `stock` | Định danh module trong mô hình và các tham chiếu kiến trúc |
-| Display name | `String` | `Inventory Management` | Tên con người đọc trong tài liệu hoặc sơ đồ |
+| Base package | `JavaPackage` | `com.acme.shop.inventory` | Identifies the Java package region owned by the module |
+| Logical identifier | `ApplicationModuleIdentifier` | `inventory` or `stock` | Identifies the module in the model and architectural references |
+| Display name | `String` | `Inventory Management` | Human-readable name in documentation or diagrams |
 
-Ví dụ module có package `com.acme.shop.inventory`:
+Example of a module with package `com.acme.shop.inventory`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -26,7 +26,7 @@ Ví dụ module có package `com.acme.shop.inventory`:
 package com.acme.shop.inventory;
 ```
 
-Khi Spring Modulith tạo model, các giá trị tương ứng là:
+When Spring Modulith builds the model, the corresponding values are:
 
 ```text
 Base package:       com.acme.shop.inventory
@@ -34,11 +34,11 @@ Logical identifier: stock
 Display name:       Inventory Management
 ```
 
-`ApplicationModuleIdentifier` đại diện cho `stock`. Nó không lưu toàn bộ package name và cũng không phải `displayName`. Vì vậy, nếu package được di chuyển hoặc display name được đổi, identifier có thể vẫn giữ nguyên khi nhóm đã khai báo `id` tường minh.
+`ApplicationModuleIdentifier` represents `stock`. It does not store the full package name and is not the `displayName` either. Therefore, if the package is moved or the display name is changed, the identifier can remain unchanged when the team has explicitly declared `id`.
 
-## 2. Identifier được tạo ra như thế nào?
+## 2. How Is an Identifier Created?
 
-Spring Modulith cần một tên logic cho mỗi module được phát hiện. Nếu không khai báo `id`, identifier thường được suy ra từ tên package module tương ứng với application root. Ví dụ, với root package `com.acme.shop`:
+Spring Modulith needs a logical name for each discovered module. If `id` is not declared, the identifier is usually derived from the module package name relative to the application root. For example, with root package `com.acme.shop`:
 
 ```text
 com.acme.shop
@@ -48,29 +48,29 @@ com.acme.shop
 └── customers
 ```
 
-Các identifier mặc định thường là `orders`, `inventory` và `customers`.
+The default identifiers are usually `orders`, `inventory`, and `customers`.
 
-Nếu ứng dụng bật `useFullyQualifiedModuleNames`, tên mặc định có thể sử dụng tên package đầy đủ, chẳng hạn `com.acme.shop.inventory`. Cấu hình này ảnh hưởng cách suy ra tên mặc định; nó không thay đổi package Java.
+If the application enables `useFullyQualifiedModuleNames`, the default name may use the full package name, such as `com.acme.shop.inventory`. This configuration affects how default names are derived; it does not change the Java package.
 
-Khi cần tên logic ổn định hoặc muốn tách tên module khỏi tên package, khai báo `id` trên `@ApplicationModule`:
+When a stable logical name is needed or you want to decouple the module name from the package name, declare `id` on `@ApplicationModule`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(id = "stock")
 package com.acme.shop.inventory;
 ```
 
-Sau đó, module vẫn có base package `com.acme.shop.inventory`, nhưng logical identifier là `stock`. Đây là cách giữ các tham chiếu kiến trúc ổn định khi nhóm đổi tên package hoặc muốn dùng một tên module ngắn, có ý nghĩa nghiệp vụ hơn.
+After that, the module still has the base package `com.acme.shop.inventory`, while the logical identifier is `stock`. This is how architectural references are kept stable when the team renames packages or wants to use a shorter, more business-meaningful module name.
 
-## 3. ApplicationModuleIdentifier là một value object
+## 3. ApplicationModuleIdentifier Is a Value Object
 
-Kiểu `ApplicationModuleIdentifier` nằm trong package `org.springframework.modulith.core`. Nó đại diện cho định danh của một `ApplicationModule` và cung cấp các thao tác giá trị:
+The `ApplicationModuleIdentifier` type resides in the `org.springframework.modulith.core` package. It represents the identifier of an `ApplicationModule` and provides value operations:
 
-- `of(String)` tạo identifier từ một chuỗi.
-- `toString()` trả về dạng chuỗi của identifier.
-- `equals()` và `hashCode()` cho phép so sánh và dùng identifier làm key trong collection.
-- `compareTo()` cho phép sắp xếp identifier.
+- `of(String)` creates an identifier from a string.
+- `toString()` returns the string representation of the identifier.
+- `equals()` and `hashCode()` allow comparing identifiers and using them as keys in collections.
+- `compareTo()` allows sorting identifiers.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.modulith.core.ApplicationModuleIdentifier;
@@ -85,13 +85,13 @@ System.out.println(ordersId); // orders
 System.out.println(ordersId.equals(anotherOrdersId)); // true
 ```
 
-`ApplicationModuleIdentifier.of(...)` không chấp nhận giá trị `null`, chuỗi rỗng hoặc chuỗi chứa `::`. Dấu `::` được Spring Modulith dùng làm dấu phân cách giữa module identifier và tên named interface, vì vậy không được đặt dấu này bên trong identifier.
+`ApplicationModuleIdentifier.of(...)` does not accept `null`, an empty string, or a string containing `::`. The `::` delimiter is used by Spring Modulith to separate the module identifier from the named interface name, so it must not be placed inside the identifier.
 
-`ApplicationModuleIdentifier` không cung cấp một getter kiểu `getValue()` trong API hiện hành. Khi cần biểu diễn thành chuỗi, dùng `toString()`. Khi cần so sánh hai identifier, ưu tiên `equals()` thay vì tự so sánh chuỗi ở nhiều nơi.
+`ApplicationModuleIdentifier` does not provide a getter like `getValue()` in the current API. When a string representation is needed, use `toString()`. When comparing two identifiers, prefer `equals()` instead of manually comparing strings in multiple places.
 
-## 4. Đọc identifier từ ApplicationModule
+## 4. Reading the Identifier from ApplicationModule
 
-Tạo mô hình module từ lớp ứng dụng và lấy module theo logical name:
+Create the module model from the application class and retrieve the module by its logical name:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -107,7 +107,7 @@ System.out.println(inventory.getBasePackage().getName());
 System.out.println(inventory.getDisplayName());
 ```
 
-Đầu ra minh họa:
+Sample output:
 
 ```text
 stock
@@ -115,13 +115,13 @@ com.acme.shop.inventory
 Inventory Management
 ```
 
-`getIdentifier()` trả về `ApplicationModuleIdentifier`; `getBasePackage()` trả về package nền; `getDisplayName()` trả về tên dùng cho hiển thị. Khi cần log hoặc serialize identifier trong một báo cáo nội bộ, chuyển nó sang chuỗi bằng `toString()`.
+`getIdentifier()` returns `ApplicationModuleIdentifier`; `getBasePackage()` returns the base package; `getDisplayName()` returns the name used for display. When logging or serializing the identifier in an internal report, convert it to a string using `toString()`.
 
-Không nên tiếp tục dùng `getName()` trong code mới. API này đã deprecated từ Spring Modulith 1.3 để chuyển sang `getIdentifier()`, giúp thể hiện rõ kiểu dữ liệu và ý nghĩa của giá trị được trả về.
+Do not continue using `getName()` in new code. This API was deprecated in Spring Modulith 1.3 in favor of `getIdentifier()`, which makes the return type and the meaning of the returned value clearer.
 
-## 5. Tra cứu module và so sánh identifier
+## 5. Looking Up Modules and Comparing Identifiers
 
-`ApplicationModules.getModuleByName(String)` nhận tên logic dưới dạng `String` và trả về `Optional<ApplicationModule>`. Khi đang có một `ApplicationModuleIdentifier`, có thể dùng `toString()` để tra cứu:
+`ApplicationModules.getModuleByName(String)` accepts a logical name as a `String` and returns `Optional<ApplicationModule>`. When you already have an `ApplicationModuleIdentifier`, you can use `toString()` to look it up:
 
 ```java
 ApplicationModuleIdentifier identifier =
@@ -133,20 +133,20 @@ ApplicationModule module = modules.getModuleByName(identifier.toString())
     ));
 ```
 
-Vì `getModuleByName()` nhận chuỗi, cần truyền đúng logical identifier hiện hành. Nếu module đã khai báo `id = "stock"`, truyền `"inventory"` chỉ vì đó là tên package có thể không tìm thấy module.
+Because `getModuleByName()` accepts a string, you must pass the current logical identifier. If the module has declared `id = "stock"`, passing `"inventory"` simply because that is the package name may fail to find the module.
 
-Để xác định một type thuộc module nào, dùng `getModuleByType(...)`; để xác định package thuộc module nào, dùng `getModuleForPackage(...)`. Đây là các truy vấn theo vị trí của type/package, khác với `getModuleByName(...)` vốn tra cứu theo identifier.
+To determine which module a type belongs to, use `getModuleByType(...)`; to determine which module a package belongs to, use `getModuleForPackage(...)`. These are queries by type/package location, different from `getModuleByName(...)`, which looks up by identifier.
 
-## 6. Identifier trong allowedDependencies và Named Interface
+## 6. Identifiers in allowedDependencies and Named Interfaces
 
-Logical identifier là phần đầu của biểu thức dependency có qualified named interface. Giả sử module `inventory` có identifier `stock` và công khai named interface `api`:
+The logical identifier is the first part of a dependency expression with a qualified named interface. Suppose the `inventory` module has identifier `stock` and exposes a named interface `api`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.inventory.api;
 ```
 
-Module `orders` có thể giới hạn dependency tới named interface đó:
+The `orders` module can restrict dependencies to that named interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -155,35 +155,35 @@ Module `orders` có thể giới hạn dependency tới named interface đó:
 package com.acme.shop.orders;
 ```
 
-Biểu thức `stock::api` có hai thành phần:
+The expression `stock::api` has two parts:
 
-- `stock`: logical identifier của module cung cấp API.
-- `api`: tên named interface được module đó công khai.
+- `stock`: the logical identifier of the module providing the API.
+- `api`: the named interface name exposed by that module.
 
-Nếu đổi identifier từ `inventory` thành `stock`, các `allowedDependencies` đang tham chiếu `inventory::api` phải được rà soát và cập nhật thành `stock::api`. Tên named interface `api` không tự đổi theo identifier.
+If the identifier is changed from `inventory` to `stock`, any `allowedDependencies` referencing `inventory::api` must be reviewed and updated to `stock::api`. The named interface name `api` does not automatically change with the identifier.
 
-Đây là một lý do quan trọng để phân biệt identifier với package. Java import vẫn dùng package `com.acme.shop.inventory.api`, trong khi quy tắc kiến trúc dùng `stock::api`.
+This is an important reason to distinguish the identifier from the package. Java imports still use the package `com.acme.shop.inventory.api`, while the architectural rule uses `stock::api`.
 
-## 7. Identifier trong shared modules và module tests
+## 7. Identifiers in Shared Modules and Module Tests
 
-Một số cấu hình Spring Modulith cũng dùng tên logic để tham chiếu module. Ví dụ, `sharedModules` trên metadata ứng dụng khai báo các module được xem là shared và luôn được đưa vào một số module test bootstrap. Các giá trị này phải khớp với identifier mà mô hình nhận diện.
+Some Spring Modulith configurations also use logical names to reference modules. For example, `sharedModules` on application metadata declares modules considered shared and always included in certain module test bootstraps. These values must match the identifier recognized by the model.
 
-Tương tự, `@ApplicationModuleTest(module = "...")` có thể chỉ định module được bootstrap khi test nằm ngoài package của module. Khi identifier được tùy chỉnh, dùng tên logic mới trong thuộc tính này.
+Similarly, `@ApplicationModuleTest(module = "...")` can specify the module to bootstrap when the test resides outside the module's package. When the identifier is customized, use the new logical name in this attribute.
 
-Ví dụ, nếu module tồn kho có identifier `stock`:
+For example, if the inventory module has identifier `stock`:
 
 ```java
 @org.springframework.modulith.test.ApplicationModuleTest(module = "stock")
 class InventoryIntegrationTests {
-    // Kiểm thử module inventory.
+    // Test the inventory module.
 }
 ```
 
-Không phải mọi bài test đều cần chỉ định `module`; khi test nằm trong package module, Spring Modulith có thể xác định module theo vị trí package. Nhưng với cấu hình tham chiếu tên logic, hãy tránh dùng tên package cũ sau khi identifier đã được đổi.
+Not every test needs to specify `module`; when a test resides inside the module package, Spring Modulith can determine the module by package location. However, for configurations that reference the logical name, avoid using the old package name after the identifier has been changed.
 
-## 8. Dùng identifier trong báo cáo và collection
+## 8. Using Identifiers in Reports and Collections
 
-Vì `ApplicationModuleIdentifier` hỗ trợ equality, hash code và natural ordering, có thể dùng nó để nhóm hoặc sắp xếp module trong báo cáo:
+Because `ApplicationModuleIdentifier` supports equality, hash code, and natural ordering, you can use it to group or sort modules in reports:
 
 ```java
 import java.util.Map;
@@ -195,22 +195,22 @@ import org.springframework.modulith.core.ApplicationModules;
 
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 
-// Key là ApplicationModuleIdentifier, value là module tương ứng.
+// Key is ApplicationModuleIdentifier, value is the corresponding module.
 Map<ApplicationModuleIdentifier, ApplicationModule> modulesById =
     modules.stream().collect(Collectors.toMap(
         ApplicationModule::getIdentifier,
         module -> module
     ));
 
-// Hai identifier được tạo từ cùng một chuỗi có thể so sánh bằng nhau.
+// Two identifiers created from the same string compare equal.
 ApplicationModule stock = modulesById.get(
     ApplicationModuleIdentifier.of("stock")
 );
 ```
 
-Hai lần tạo `ApplicationModuleIdentifier.of("stock")` tạo các giá trị bằng nhau theo `equals()`, nên identifier mới có thể tra cứu phần tử được lưu với identifier trước đó trong `Map`.
+Two calls to `ApplicationModuleIdentifier.of("stock")` produce values that are equal according to `equals()`, so the new identifier can look up an entry previously stored with an earlier identifier in a `Map`.
 
-Có thể sắp xếp danh sách module theo identifier:
+You can sort the list of modules by identifier:
 
 ```java
 modules.stream()
@@ -221,51 +221,51 @@ modules.stream()
     ));
 ```
 
-Khi hiển thị, nên trình bày cả identifier và base package nếu người đọc cần phân biệt tên logic với vị trí mã nguồn. Nếu chỉ hiển thị display name, hai module có tên hiển thị giống nhau có thể khó phân biệt trong báo cáo kỹ thuật.
+When displaying, it is good practice to present both the identifier and the base package if readers need to distinguish the logical name from the source code location. If only the display name is shown, two modules with similar display names may be hard to tell apart in technical reports.
 
-## 9. Đổi identifier có tác động gì?
+## 9. What Is the Impact of Changing an Identifier?
 
-Đổi `id` không tự đổi package Java. Tuy nhiên, mọi cấu hình hoặc code tham chiếu logical identifier cũ cần được kiểm tra.
+Changing `id` does not automatically rename Java packages. However, any configuration or code referencing the old logical identifier must be checked.
 
-Giả sử module chuyển từ identifier `inventory` sang `stock`:
+Suppose a module switches from identifier `inventory` to `stock`:
 
-| Vị trí | Trước | Sau |
+| Location | Before | After |
 |---|---|---|
 | `@ApplicationModule(id = ...)` | `inventory` | `stock` |
 | `getModuleByName(...)` | `"inventory"` | `"stock"` |
 | `allowedDependencies` | `inventory::api` | `stock::api` |
 | `sharedModules` | `inventory` | `stock` |
 | `@ApplicationModuleTest(module = ...)` | `inventory` | `stock` |
-| Base package | `com.acme.shop.inventory` | Không đổi nếu chỉ đổi ID |
-| Java import | `com.acme.shop.inventory.api.*` | Không đổi nếu chỉ đổi ID |
+| Base package | `com.acme.shop.inventory` | Unchanged if only the ID changes |
+| Java import | `com.acme.shop.inventory.api.*` | Unchanged if only the ID changes |
 
-Hãy tìm các tham chiếu identifier trong source, test và cấu hình ứng dụng. Nếu identifier được dùng trong metadata runtime, observability hoặc tích hợp module-aware, cần kiểm tra cách những thành phần đó tiêu thụ tên module. Đổi ID không tự di chuyển dữ liệu, đổi tên bảng, đổi Maven artifact hoặc sửa chuỗi cấu hình do ứng dụng tự quản lý.
+Search for identifier references across source code, tests, and application configuration. If the identifier is used in runtime metadata, observability, or module-aware integrations, check how those components consume the module name. Changing the ID does not automatically migrate data, rename tables, rename Maven artifacts, or modify application-managed configuration strings.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-- **“ApplicationModuleIdentifier là package name.”** Không đúng. Package nền và logical identifier là hai thuộc tính riêng; identifier có thể được tùy chỉnh bằng `@ApplicationModule(id = "...")`.
-- **“Identifier là display name.”** `displayName` dành cho hiển thị; identifier dùng để tham chiếu module trong mô hình và cấu hình kiến trúc.
-- **“ApplicationModule.getName() vẫn là API nên dùng.”** Phương thức này deprecated từ 1.3; code mới nên dùng `getIdentifier()`.
-- **“ApplicationModuleIdentifier có getValue().”** API hiện hành cung cấp `of(String)`, `toString()`, `equals()`, `hashCode()` và `compareTo()`; không có getter `getValue()`.
-- **“Identifier có thể chứa `::`.”** Không được, vì `::` phân cách module với named interface trong dependency expression.
-- **“Đổi package tự động cập nhật mọi dependency.”** Nếu identifier mặc định suy ra từ package, tên logic có thể đổi theo; các chuỗi tham chiếu vẫn phải được rà soát. Nếu ID được khai báo tường minh, có thể giữ nó ổn định khi di chuyển package.
-- **“Dùng `getModuleByName()` với base package.”** Phương thức này tra cứu tên logic. Muốn tìm module từ package, dùng `getModuleForPackage()`.
-- **“Identifier là ID bền vững của database.”** Đây là định danh trong mô hình Spring Modulith; không mặc định xem nó là khóa dữ liệu hoặc mã định danh công khai cho hệ thống bên ngoài.
+- **“ApplicationModuleIdentifier is the package name.”** Incorrect. The base package and logical identifier are two separate properties; the identifier can be customized via `@ApplicationModule(id = "...")`.
+- **“The identifier is the display name.”** `displayName` is for display; the identifier is used to reference the module in the model and architectural configuration.
+- **“ApplicationModule.getName() is still the API to use.”** This method was deprecated in 1.3; new code should use `getIdentifier()`.
+- **“ApplicationModuleIdentifier has getValue().”** The current API provides `of(String)`, `toString()`, `equals()`, `hashCode()`, and `compareTo()`; there is no `getValue()` getter.
+- **“An identifier can contain `::`.”** Not allowed, because `::` separates the module from the named interface in dependency expressions.
+- **“Changing a package automatically updates all dependencies.”** If the default identifier is derived from the package, the logical name may change accordingly; reference strings must still be reviewed. If the ID is declared explicitly, it can be kept stable when moving packages.
+- **“Use `getModuleByName()` with the base package.”** This method looks up by logical name. To find a module from a package, use `getModuleForPackage()`.
+- **“The identifier is a persistent database ID.”** This is an identifier in the Spring Modulith model; do not assume it is a data key or a public identifier for external systems.
 
-## 11. Quy trình sử dụng identifier an toàn
+## 11. Safe Workflow for Using Identifiers
 
-Khi thiết kế hoặc thay đổi module identifier, hãy thực hiện:
+When designing or changing a module identifier, follow these steps:
 
-1. **Xác định base package.** Kiểm tra package nền mà Spring Modulith phát hiện cho module.
-2. **Chọn logical identifier.** Dùng tên ngắn, rõ nghĩa, duy nhất trong ứng dụng và không chứa `::`.
-3. **Khai báo ID tường minh nếu cần.** Đặt `id` trong `@ApplicationModule` khi muốn tách tên logic khỏi package.
-4. **Đọc identifier từ model.** Dùng `ApplicationModule.getIdentifier()` thay vì tự nối chuỗi từ package hoặc gọi API deprecated `getName()`.
-5. **Cập nhật tham chiếu.** Rà soát `allowedDependencies`, `getModuleByName`, `sharedModules`, module test và tích hợp có sử dụng tên logic.
-6. **Kiểm tra qualified dependency.** Bảo đảm phần trước `::` là identifier mới và phần sau là named interface đúng.
-7. **Viết test.** So sánh với `ApplicationModuleIdentifier.of(...)`, kiểm tra module lookup và chạy `ApplicationModules.verify()`.
-8. **Cập nhật báo cáo.** Hiển thị identifier cùng base package hoặc display name để người đọc hiểu đúng từng giá trị.
+1. **Identify the base package.** Check the base package that Spring Modulith discovers for the module.
+2. **Choose the logical identifier.** Use a short, meaningful name that is unique within the application and does not contain `::`.
+3. **Declare an explicit ID if needed.** Set `id` in `@ApplicationModule` when you want to decouple the logical name from the package.
+4. **Read the identifier from the model.** Use `ApplicationModule.getIdentifier()` instead of manually concatenating strings from the package or calling the deprecated `getName()` API.
+5. **Update references.** Review `allowedDependencies`, `getModuleByName`, `sharedModules`, module tests, and integrations that use the logical name.
+6. **Verify qualified dependencies.** Ensure the part before `::` is the new identifier and the part after is the correct named interface.
+7. **Write tests.** Compare against `ApplicationModuleIdentifier.of(...)`, verify module lookups, and run `ApplicationModules.verify()`.
+8. **Update reports.** Display the identifier alongside the base package or display name so readers understand each value accurately.
 
-Ví dụ kiểm thử:
+Testing example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -295,13 +295,13 @@ class ModuleIdentifierTests {
 }
 ```
 
-Test đầu chứng minh logical identifier `stock` có thể khác base package `com.acme.shop.inventory`. Test thứ hai kiểm tra dependency và ranh giới kiến trúc theo mô hình đã phát hiện.
+The first test proves that the logical identifier `stock` can differ from the base package `com.acme.shop.inventory`. The second test checks dependencies and architectural boundaries according to the discovered model.
 
-## Kết luận
+## Conclusion
 
-`ApplicationModuleIdentifier` là value object biểu diễn tên logic của một application module. Lấy nó từ `ApplicationModule.getIdentifier()`, tạo giá trị từ chuỗi bằng `ApplicationModuleIdentifier.of(...)`, so sánh bằng `equals()` và chuyển sang chuỗi bằng `toString()` khi cần. Hãy giữ riêng logical identifier, base package và display name; dùng identifier trong tra cứu module, `allowedDependencies`, shared modules và module test. Khi đổi ID, rà soát mọi tham chiếu tên logic rồi chạy kiểm thử và `ApplicationModules.verify()` để bảo đảm mô hình kiến trúc vẫn nhất quán.
+`ApplicationModuleIdentifier` is a value object representing the logical name of an application module. Retrieve it from `ApplicationModule.getIdentifier()`, create values from strings with `ApplicationModuleIdentifier.of(...)`, compare with `equals()`, and convert to a string with `toString()` when needed. Keep the logical identifier, base package, and display name distinct; use the identifier in module lookups, `allowedDependencies`, shared modules, and module tests. When changing an ID, review all references to the logical name and run tests along with `ApplicationModules.verify()` to ensure the architectural model remains consistent.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — ApplicationModuleIdentifier API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleIdentifier.html)
 - [Spring Modulith — ApplicationModule API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html)

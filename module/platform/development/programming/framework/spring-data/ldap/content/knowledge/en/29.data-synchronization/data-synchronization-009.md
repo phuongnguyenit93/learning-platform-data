@@ -1,34 +1,34 @@
-# Đối soát dữ liệu và xử lý xung đột giữa nhiều nguồn ghi
+# Data Reconciliation and Conflict Resolution Across Multiple Write Sources
 
-> **Chương:** Đồng bộ dữ liệu  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP bằng repository và ánh xạ entry phân cấp sang đối tượng Java. Người học hiểu DN, objectClass, schema, truy vấn repository/LdapTemplate, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Data Synchronization  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directory services via Spring Data LDAP using repositories and mapping hierarchical entries to Java objects. Learners understand DNs, `objectClass`, schemas, repository/`LdapTemplate` queries, CRUD, safe filters, connection security, and directory testing.
 
-Một hệ thống nhân sự có thể nhận thay đổi hồ sơ từ nhiều nơi: ứng dụng quản trị ghi vào JDBC, bộ phận IT sửa trực tiếp LDAP, hệ thống HR đồng bộ dữ liệu nhân viên, và một job import nhận dữ liệu từ nhà cung cấp bên ngoài. Khi hai nguồn cùng sửa một thuộc tính, hệ thống phải quyết định giá trị nào được giữ, cách phát hiện dữ liệu đã lệch và cách đưa các bản sao về trạng thái nhất quán.
+An HR system may receive profile changes from multiple sources: an admin app writes to JDBC, IT edits LDAP directly, an HR system syncs employee data, and an import job ingests records from an external provider. When two sources modify the same attribute, the system must decide which value wins, how to detect drifted data, and how to bring replicas back to a consistent state.
 
-Đây là bài toán **đối soát dữ liệu và giải quyết xung đột**. Việc chạy một job đồng bộ định kỳ hoặc gọi repository.save() không tự giải quyết xung đột. Ứng dụng cần định nghĩa nguồn dữ liệu có thẩm quyền, quyền sở hữu từng trường, identity ổn định, quy tắc merge, version, cách xử lý delete và quy trình audit/retry.
+This is the **data reconciliation and conflict resolution** problem. Running a periodic sync job or calling `repository.save()` does not automatically resolve conflicts. The application must define authoritative data sources, per-field ownership, stable identities, merge rules, versioning, deletion handling, and audit/retry workflows.
 
-LDAP có các cơ chế hỗ trợ kiểm tra điều kiện khi ghi và thông báo thay đổi, nhưng cần phân biệt chúng với chính sách nghiệp vụ. Assertion Control có thể bảo vệ một thao tác ghi khỏi việc cập nhật trên phiên bản cũ; LDAP Content Synchronization có thể giúp phát hiện entry thay đổi. Không cơ chế nào tự biết rằng dữ liệu HR phải thắng dữ liệu nhập từ hệ thống khác.
+LDAP provides mechanisms to check write conditions and notify on changes, but you must distinguish them from business policies. Assertion Control can protect a write from updating a stale version; LDAP Content Synchronization can help detect changed entries. Neither mechanism inherently knows that HR data must win over data imported from another system.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt đồng bộ một chiều, đồng bộ hai chiều, replication của directory và reconciliation ở tầng nghiệp vụ.
-2. Xác định system of record và quyền sở hữu từng attribute.
-3. Dùng business key ổn định thay cho việc xem DN là identity bất biến.
-4. Phân loại conflict do ghi đồng thời, dữ liệu cũ, format khác nhau, delete và replication.
-5. Chọn chiến lược xử lý: single writer, field ownership, source priority, merge, version hoặc manual review.
-6. Giải thích vì sao last-write-wins theo timestamp có thể chọn sai dữ liệu.
-7. Dùng revision và LDAP Assertion Control khi server hỗ trợ.
-8. Phân biệt RFC 4528 Assertion Control với RFC 4533 Content Synchronization.
-9. Thiết kế tombstone, change cursor, checkpoint và incremental reconciliation.
-10. Viết luồng Spring LDAP/Spring Data LDAP có idempotency, audit và retry.
-11. Kiểm thử race condition, event trùng/lệch thứ tự, DN rename và partial failure.
-12. Theo dõi mức độ lệch dữ liệu mà không làm lộ thông tin nhạy cảm.
+1. Distinguish unidirectional sync, bidirectional sync, directory replication, and business-layer reconciliation.
+2. Identify the system of record and per-attribute ownership.
+3. Use a stable business key instead of treating DN as an immutable identity.
+4. Classify conflicts caused by concurrent writes, stale data, format mismatches, deletions, and replication.
+5. Choose resolution strategies: single writer, field ownership, source priority, merge, versioning, or manual review.
+6. Explain why timestamp-based last-write-wins can pick the wrong data.
+7. Use revisions and LDAP Assertion Control when supported by the server.
+8. Distinguish RFC 4528 Assertion Control from RFC 4533 Content Synchronization.
+9. Design tombstones, change cursors, checkpoints, and incremental reconciliation.
+10. Write Spring LDAP/Spring Data LDAP flows with idempotency, auditing, and retries.
+11. Test race conditions, duplicate/out-of-order events, DN renames, and partial failures.
+12. Monitor data drift without exposing sensitive information.
 
-## 2. Bối cảnh: nhiều nguồn cùng ghi một nhân viên
+## 2. Context: Multiple Sources Writing to One Employee
 
-Giả sử một nhân viên có dữ liệu ở ba hệ thống:
+Suppose an employee has data across three systems:
 
 ~~~text
              HR application
@@ -47,60 +47,60 @@ Giả sử một nhân viên có dữ liệu ở ba hệ thống:
            (mail, phone, groups)
 ~~~
 
-Một ngày có các thay đổi sau:
+On a given day, the following changes happen:
 
-- HR đổi phòng ban và trạng thái hợp đồng trong JDBC.
-- IT cập nhật số điện thoại trực tiếp trong LDAP.
-- Một import job ghi email mới từ hệ thống bên ngoài.
-- Job đồng bộ cũ chạy trễ và ghi lại email của ngày hôm trước.
+- HR updates department and contract status in JDBC.
+- IT updates the telephone number directly in LDAP.
+- An import job writes a new email from an external system.
+- An older sync job runs late and writes yesterday's email.
 
-Nếu job chỉ copy toàn bộ object từ JDBC sang LDAP, thay đổi số điện thoại do IT vừa thực hiện có thể bị ghi đè. Nếu job copy ngược toàn bộ LDAP sang JDBC, HR có thể mất giá trị phòng ban mới nhất.
+If a job blindly copies the whole object from JDBC to LDAP, the phone number IT just updated gets overwritten. If a job copies all of LDAP back to JDBC, HR can lose the latest department value.
 
-Giải pháp bắt đầu từ việc trả lời: **trường nào do hệ thống nào quản lý?**
+The solution starts by answering: **which system manages which field?**
 
-## 3. Phân biệt bốn khái niệm
+## 3. Distinguishing Four Concepts
 
-| Khái niệm | Phạm vi | Ví dụ |
+| Concept | Scope | Example |
 |---|---|---|
-| Data synchronization | Chuyển thay đổi giữa các hệ thống | Cập nhật mail từ HR sang LDAP |
-| Reconciliation | So sánh trạng thái thực tế với trạng thái mong muốn và sửa lệch | LDAP thiếu employeeStatus thì tạo lại |
-| Directory replication | Đồng bộ thay đổi giữa các LDAP replica/server | OpenLDAP syncrepl, AD replication |
-| Conflict resolution | Quyết định kết quả khi nhiều thay đổi không tương thích | HR và IT cùng sửa mail |
+| Data synchronization | Propagating changes between systems | Updating `mail` from HR to LDAP |
+| Reconciliation | Comparing actual state against desired state and repairing drift | Recreating `employeeStatus` if missing in LDAP |
+| Directory replication | Syncing changes across LDAP replicas/servers | OpenLDAP `syncrepl`, AD replication |
+| Conflict resolution | Deciding the outcome when incompatible changes collide | HR and IT both edit `mail` |
 
-Replication của LDAP server có quy tắc riêng về change sequence, metadata và conflict resolution. Nó không thay thế quy tắc nghiệp vụ giữa HR, JDBC, ứng dụng và LDAP. Tương tự, một reconciliation job không nên tự ý thay đổi cơ chế replication nội bộ của directory.
+LDAP server replication has its own rules for change sequences, metadata, and conflict resolution. It does not replace business rules across HR, JDBC, applications, and LDAP. Likewise, a reconciliation job must not arbitrarily alter the directory's internal replication mechanism.
 
-## 4. Chọn system of record và quyền sở hữu theo trường
+## 4. Choosing the System of Record and Per-Field Ownership
 
-Không nên tuyên bố một hệ thống là nguồn chân lý cho mọi attribute nếu các bộ phận khác nhau quản lý các phần dữ liệu khác nhau.
+Never declare a single system as the source of truth for every attribute if different teams manage different subsets of data.
 
-Ví dụ một ownership matrix:
+Example ownership matrix:
 
-| Attribute nghiệp vụ | Nguồn có thẩm quyền | Hướng đồng bộ | Ai được ghi trực tiếp? |
+| Business Attribute | Authoritative Source | Sync Direction | Who Writes Directly? |
 |---|---|---|---|
-| employeeId | HR/JDBC | JDBC → LDAP | HR |
-| departmentNumber | HR/JDBC | JDBC → LDAP | HR |
-| employeeStatus | HR/JDBC | JDBC → LDAP | HR |
-| mail | HR hoặc directory admin theo policy | Một hướng được quy định | Chủ sở hữu đã chọn |
-| telephoneNumber | IT directory admin | LDAP → JDBC hoặc chỉ LDAP | IT |
-| group membership | Identity governance | Theo workflow cấp quyền | Identity service |
-| modifyTimestamp | LDAP server | Chỉ đọc để quan sát | Directory server |
+| `employeeId` | HR/JDBC | JDBC → LDAP | HR |
+| `departmentNumber` | HR/JDBC | JDBC → LDAP | HR |
+| `employeeStatus` | HR/JDBC | JDBC → LDAP | HR |
+| `mail` | HR or directory admin per policy | Single defined direction | Designated owner |
+| `telephoneNumber` | IT directory admin | LDAP → JDBC or LDAP-only | IT |
+| group membership | Identity governance | Per provisioning workflow | Identity service |
+| `modifyTimestamp` | LDAP server | Read-only observation | Directory server |
 
-Với mỗi field, tài liệu thiết kế phải nêu:
+For each field, the design document must specify:
 
-- Owner/source of truth.
-- Hệ thống nào được phép ghi.
-- Các hệ thống nhận bản sao.
-- Quy tắc format/canonicalization.
-- Cách phát hiện thay đổi.
-- Quy tắc conflict và tie-break.
-- Hành vi khi owner unavailable.
-- Ai được phép sửa conflict thủ công.
+- Owner / source of truth.
+- Which system is allowed to write.
+- Which systems receive replicas.
+- Formatting/canonicalization rules.
+- How changes are detected.
+- Conflict and tie-break rules.
+- Behavior when the owner is unavailable.
+- Who is authorized to resolve conflicts manually.
 
-**Single-writer theo attribute** thường là cách đơn giản và dễ kiểm soát nhất. Ví dụ HR là writer duy nhất của employeeStatus, còn IT là writer duy nhất của telephoneNumber. Nếu cần nhiều writer, hãy định nghĩa merge/version rõ ràng trước khi triển khai.
+**Single-writer per attribute** is usually the simplest and easiest strategy to govern. For example, HR is the sole writer for `employeeStatus`, while IT is the sole writer for `telephoneNumber`. If multiple writers are necessary, define explicit merge/versioning rules before implementation.
 
-## 5. Identity ổn định: business key khác DN
+## 5. Stable Identity: Business Key Differs from DN
 
-DN xác định vị trí entry trong Directory Information Tree. DN có thể đổi khi đổi RDN hoặc chuyển entry sang OU khác.
+A DN locates an entry within the Directory Information Tree. The DN can change when the RDN changes or the entry moves to another OU.
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
@@ -110,108 +110,108 @@ uid=lan,ou=people,dc=example,dc=org
 uid=lan,ou=employees,dc=example,dc=org
 ~~~
 
-Nếu JDBC lưu DN như khóa identity duy nhất, việc rename có thể làm bản ghi JDBC trỏ tới DN cũ. Với đồng bộ nhiều nguồn, nên có business key ổn định như employeeId:
+If JDBC stores the DN as the sole identity key, a rename leaves the JDBC record pointing to a stale DN. For multi-source sync, use a stable business key such as `employeeId`:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| employeeId | Identity nghiệp vụ ổn định, duy nhất theo domain |
-| uid | Login name; có thể đổi theo policy |
-| DN | Địa chỉ hiện tại của entry trong DIT |
-| entryUUID/objectGUID | Identity kỹ thuật do directory cấp, semantics phụ thuộc server |
+| `employeeId` | Stable business identity, unique within the domain |
+| `uid` | Login name; may change per policy |
+| `DN` | Current entry address in the DIT |
+| `entryUUID`/`objectGUID` | Technical identity assigned by the directory; semantics depend on server |
 
-Trong LDAP schema, có thể lưu employeeId bằng attribute tùy biến đã được schema cho phép. Không tự giả định attribute này có sẵn trong inetOrgPerson. Với Active Directory, objectGUID là identity kỹ thuật của object; với OpenLDAP, entryUUID có vai trò tương tự trong các cơ chế sync. Hãy xác định rõ nguồn cấp, format và khả năng giữ identity khi export/import.
+In the LDAP schema, `employeeId` can be stored using a custom attribute permitted by the schema. Never assume this attribute exists out of the box in `inetOrgPerson`. With Active Directory, `objectGUID` is the object's technical identity; with OpenLDAP, `entryUUID` plays a similar role in sync mechanisms. Clearly establish issuance, formatting, and identity preservation during export/import.
 
-Khi reconciliation tìm entry, ưu tiên lookup theo business key duy nhất trong search base được kiểm soát. Nếu tìm thấy nhiều entry cho cùng employeeId, đó là conflict identity cần quarantine/manual review, không chọn kết quả đầu tiên.
+When reconciliation looks up an entry, prefer looking up by the unique business key within a controlled search base. If multiple entries share the same `employeeId`, treat it as an identity conflict requiring quarantine/manual review—never pick the first result.
 
-## 6. Chuẩn hóa dữ liệu trước khi so sánh
+## 6. Canonicalizing Data Before Comparison
 
-Hai giá trị có thể khác chuỗi nhưng tương đương theo quy tắc nghiệp vụ hoặc schema. Ngược lại, hai chuỗi nhìn gần giống nhau có thể khác ý nghĩa.
+Two values can differ as strings yet be equivalent under business or schema rules. Conversely, two nearly identical strings can carry different meanings.
 
-Ví dụ:
+Examples:
 
-- LAN@example.org và lan@example.org có thể được ứng dụng coi tương đương theo policy email.
-- DN có cách biểu diễn thành phần khác nhau nhưng có thể tương đương theo quy tắc so sánh DN.
-- Số điện thoại có dấu cách, dấu gạch hoặc mã quốc gia khác nhau.
-- Chuỗi rỗng và attribute không tồn tại là hai trạng thái khác nhau.
-- Multi-valued attribute có thể trả các giá trị theo thứ tự khác nhau.
+- `LAN@example.org` and `lan@example.org` may be treated as equivalent by email policy.
+- DNs may format components differently yet be equivalent under DN matching rules.
+- Phone numbers vary in spaces, dashes, or country codes.
+- An empty string and an absent attribute are two different states.
+- Multi-valued attributes may return values in arbitrary order.
 
-Tạo canonicalization riêng cho từng field:
+Define field-specific canonicalization:
 
-| Field | Quy tắc so sánh gợi ý | Cần tránh |
+| Field | Suggested Comparison Rule | What to Avoid |
 |---|---|---|
-| DN | Parse thành LdapName, so sánh theo semantics DN | So sánh raw string đơn giản |
-| employeeId | Trim/format theo hợp đồng mã nhân viên | Tự đổi hoa/thường nếu mã phân biệt |
-| mail | Policy domain/application đã xác nhận | Áp dụng case folding tùy tiện lên local-part |
-| telephoneNumber | Chuẩn hóa theo kế hoạch đánh số và extension | Xóa mọi ký tự mà không giữ extension |
-| group membership | So sánh tập DN đã parse/normalize | So sánh thứ tự List |
-| timestamp | Parse về Instant/offset có timezone rõ | So sánh chuỗi format khác nhau |
+| `DN` | Parse into `LdapName`, compare by DN semantics | Naive raw string comparison |
+| `employeeId` | Trim/format per employee-code contract | Arbitrary case folding if IDs are case-sensitive |
+| `mail` | Confirmed domain/application policy | Blind case folding on the local-part |
+| `telephoneNumber` | Normalize per numbering plan and extension | Stripping all characters without preserving extensions |
+| group membership | Compare sets of parsed/normalized DNs | Comparing `List` order |
+| timestamp | Parse into `Instant`/offset with explicit timezone | Comparing strings in different formats |
 
-Canonicalization phải được áp dụng đồng nhất ở nơi ghi, nơi đọc và nơi reconciliation. Không sửa dữ liệu nguồn chỉ để làm phép so sánh dễ hơn nếu chưa có migration.
+Canonicalization must be applied consistently at write time, read time, and reconciliation time. Do not mutate source data solely to make comparisons easier without a proper migration.
 
-## 7. Phân loại conflict
+## 7. Classifying Conflicts
 
-| Loại conflict | Ví dụ | Câu hỏi cần trả lời |
+| Conflict Type | Example | Question to Answer |
 |---|---|---|
-| Concurrent update | Hai admin cùng đổi mail | Ai có quyền ghi field này? |
-| Stale write | Job cũ ghi snapshot trước đó | Revision nào đã được đọc? |
-| Source conflict | HR và CRM cung cấp hai số điện thoại | Nguồn nào có thẩm quyền? |
-| Format conflict | Một nguồn gửi ACTIVE, nguồn khác active | Canonical value là gì? |
-| Identity conflict | Hai entry có cùng employeeId | Có duplicate hoặc DN rename chưa được xử lý? |
-| Delete/update conflict | Một nguồn xóa user, nguồn khác cập nhật mail | Delete có ưu tiên hay phải giữ lại? |
-| Multi-valued conflict | Hai nguồn thay đổi membership | Merge theo union, remove-wins hay policy khác? |
-| Replication conflict | Hai writable replica nhận thay đổi gần đồng thời | Quy tắc server/vendor nào quyết định? |
-| Schema conflict | Một nguồn gửi attribute không được phép | Sửa schema, mapping hay reject dữ liệu? |
+| Concurrent update | Two admins edit `mail` simultaneously | Who has write authority over this field? |
+| Stale write | An old job writes an earlier snapshot | Which revision was read? |
+| Source conflict | HR and CRM supply two different phone numbers | Which source is authoritative? |
+| Format conflict | One source sends `ACTIVE`, another sends `active` | What is the canonical value? |
+| Identity conflict | Two entries share the same `employeeId` | Is there a duplicate or an unhandled DN rename? |
+| Delete/update conflict | One source deletes a user while another updates `mail` | Does delete win or should it be retained? |
+| Multi-valued conflict | Two sources modify membership | Merge by union, remove-wins, or another policy? |
+| Replication conflict | Two writable replicas accept near-simultaneous edits | Which server/vendor rule decides? |
+| Schema conflict | A source sends a disallowed attribute | Update schema/mapping or reject data? |
 
-Không dùng một thuật toán duy nhất cho mọi loại conflict. Ví dụ, union hợp lý cho một tập nhãn không nhất thiết hợp lý cho group membership, vì thêm quyền và thu hồi quyền có tác động bảo mật.
+Do not apply one algorithm to every conflict type. For instance, set union makes sense for low-risk tags but not necessarily for group membership, where granting versus revoking permissions carries security impact.
 
-## 8. Các chiến lược giải quyết conflict
+## 8. Conflict Resolution Strategies
 
-| Chiến lược | Cách làm | Phù hợp khi | Rủi ro |
+| Strategy | How It Works | Best Suited When | Risks |
 |---|---|---|---|
-| Single writer | Một nguồn duy nhất được ghi field | Dữ liệu có owner rõ | Cần chặn writer ngoài policy |
-| Field ownership | Mỗi nguồn sở hữu một nhóm attribute | Nhiều hệ thống quản lý các phần khác nhau | Cần schema/contract rõ |
-| Source priority | Nguồn ưu tiên cao thắng | Có thứ bậc nghiệp vụ cố định | Nguồn ưu tiên có thể gửi dữ liệu cũ |
-| Version-based | Chỉ ghi nếu revision còn đúng | Có version đáng tin và conditional write | Cần hỗ trợ control/lock |
-| Merge | Kết hợp các thay đổi theo quy tắc | Tập dữ liệu có semantics merge rõ | Xung đột remove/add cần policy |
-| Last-write-wins | Chọn timestamp mới hơn | Có clock và event time tin cậy | Clock skew, precision, replay |
-| Manual resolution | Đưa vào hàng đợi xử lý | Quyền nhạy cảm hoặc identity conflict | Tăng thời gian xử lý |
+| Single writer | Only one source may write the field | Data has a clear owner | Must block out-of-policy writers |
+| Field ownership | Each source owns a subset of attributes | Multiple systems manage distinct parts | Requires clear schema/contract |
+| Source priority | Higher-priority source wins | Fixed business hierarchy exists | Higher-priority source could still emit stale data |
+| Version-based | Write only if expected revision matches | Reliable versions and conditional writes exist | Requires control/lock support |
+| Merge | Combine changes via rules | Dataset has clean merge semantics | Add/remove collisions need explicit policy |
+| Last-write-wins | Pick newer timestamp | Reliable clocks and event timestamps exist | Clock skew, precision limits, replays |
+| Manual resolution | Route to an operator queue | Sensitive privileges or identity conflicts | Increases resolution latency |
 
-### Ví dụ field ownership
+### Field Ownership Example
 
-Nếu HR sở hữu employeeStatus, LDAP chỉ là bản chiếu. Khi IT sửa employeeStatus trực tiếp trên LDAP, reconciliation phát hiện khác biệt và ghi lại giá trị HR. Có thể audit lần sửa LDAP là external drift để điều tra, nhưng không biến thay đổi đó thành nguồn chân lý.
+If HR owns `employeeStatus`, LDAP is merely a projection. When IT edits `employeeStatus` directly in LDAP, reconciliation detects the mismatch and restores the HR value. You can audit the LDAP edit as external drift for investigation, without elevating that edit into a source of truth.
 
-Nếu IT sở hữu telephoneNumber, thay đổi LDAP cần được đồng bộ về JDBC. HR không được gửi snapshot toàn bộ employee để ghi đè trường này.
+If IT owns `telephoneNumber`, LDAP changes should sync back to JDBC. HR must not push full employee snapshots that overwrite this field.
 
-## 9. Vì sao last-write-wins không đơn giản?
+## 9. Why Last-Write-Wins Is Not Simple
 
-Last-write-wins (LWW) chọn giá trị có timestamp lớn nhất. Cách này chỉ đáng tin nếu timestamp phản ánh đúng thứ tự nghiệp vụ và các nguồn có clock/precision đủ tốt.
+Last-write-wins (LWW) selects the value with the highest timestamp. This is trustworthy only when timestamps accurately reflect business order and sources share reliable clocks and precision.
 
-Ví dụ:
+Example:
 
 ~~~text
-09:00:00.900 HR ghi mail A
-09:00:01.100 IT ghi mail B
-09:00:00.500 Job cũ phát lại mail C
+09:00:00.900 HR writes mail A
+09:00:01.100 IT writes mail B
+09:00:00.500 Old job replays mail C
 ~~~
 
-Nếu timestamp do client gửi, job cũ có thể mang thời gian mới hơn do clock sai hoặc retry sau. Nếu timestamp chỉ chính xác đến giây, hai thay đổi khác nhau có thể có cùng timestamp.
+If timestamps are client-supplied, an old job can carry a newer timestamp due to clock skew or late retries. If timestamps have only second-level precision, two distinct edits can share the exact same timestamp.
 
-LWW cần định nghĩa:
+LWW requires defining:
 
-- Timestamp là thời gian sự kiện xảy ra hay thời gian server nhận dữ liệu?
-- Ai cấp timestamp và clock được đồng bộ ra sao?
-- Độ chính xác timestamp là gì?
-- Hai event cùng timestamp thì tie-break thế nào?
-- Event đến trễ có được phép ghi đè không?
-- Có phân biệt user edit với batch replay không?
+- Is the timestamp event creation time or server receipt time?
+- Who issues timestamps and how are clocks synchronized?
+- What is the timestamp precision?
+- How are ties broken when two events share the same timestamp?
+- Are late-arriving events allowed to overwrite?
+- Are user edits distinguished from batch replays?
 
-Không dùng LDAP operational attribute modifyTimestamp như một version toàn cục giữa nhiều server. Nó hữu ích cho quan sát thay đổi, nhưng không phải một distributed logical clock hay compare-and-swap token chuẩn.
+Never use the LDAP operational attribute `modifyTimestamp` as a global version across multiple servers. It helps observe modifications, but is not a distributed logical clock or standard compare-and-swap token.
 
-Nếu cần thứ tự đáng tin, ưu tiên revision/sequence do owner cấp và được kiểm tra nguyên tử ở nơi ghi. Với nhiều writer độc lập, có thể cần version vector hoặc conflict ledger, nhưng độ phức tạp tăng đáng kể.
+When reliable ordering is needed, prefer owner-issued revisions/sequences checked atomically at write time. With multiple independent writers, version vectors or conflict ledgers may be required, though complexity rises significantly.
 
-## 10. Revision và optimistic concurrency
+## 10. Revisions and Optimistic Concurrency
 
-Một cách phát hiện stale write là lưu revision do ứng dụng quản lý, ví dụ attribute tùy biến appRevision:
+One way to detect stale writes is storing an application-managed revision, such as a custom `appRevision` attribute:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -227,54 +227,54 @@ appRevision: 41
 employeeStatus: active
 ~~~
 
-appRevision là ví dụ custom attribute. Directory test phải khai báo attribute và auxiliary objectClass tương ứng; không mặc định schema chuẩn có field này.
+`appRevision` is an example custom attribute. Your test directory must declare the attribute and corresponding auxiliary `objectClass`; do not assume standard schemas include it.
 
-Luồng optimistic concurrency:
+Optimistic concurrency flow:
 
-1. Client đọc entry và nhận revision 41.
-2. Client tính thay đổi.
-3. Client gửi Modify có điều kiện revision vẫn bằng 41.
-4. Cùng ModifyRequest cập nhật field và đặt revision thành 42.
-5. Nếu revision không còn 41, server từ chối toàn bộ operation.
-6. Client đọc lại, phân tích conflict và quyết định merge/retry.
+1. Client reads entry and receives revision `41`.
+2. Client computes the update.
+3. Client sends a conditional Modify requiring revision to still equal `41`.
+4. The same `ModifyRequest` updates the field and sets revision to `42`.
+5. If revision is no longer `41`, the server rejects the entire operation.
+6. Client re-reads, analyzes the conflict, and decides whether to merge/retry.
 
-Nếu client chỉ đọc revision rồi gửi Modify thông thường, một writer khác vẫn có thể thay đổi entry giữa hai bước. Đó chỉ là check-then-act với race condition, chưa phải optimistic concurrency nguyên tử.
+If a client simply reads the revision and then sends an unconditional Modify, another writer can mutate the entry between the two steps. That is check-then-act with a race condition, not atomic optimistic concurrency.
 
-Tất cả writer cần tuân thủ quy ước tăng revision. Nếu một admin hoặc ứng dụng khác thay đổi field nhưng không tăng appRevision, cơ chế sẽ không phát hiện được stale write đó.
+All writers must obey the convention of incrementing the revision. If an admin or another application updates a field without bumping `appRevision`, that stale write goes undetected.
 
-## 11. LDAP Assertion Control: conditional update tại server
+## 11. LDAP Assertion Control: Server-Side Conditional Updates
 
-RFC 4528 định nghĩa LDAP Assertion Control với OID 1.3.6.1.1.12. Client gửi một LDAP filter BER-encoded làm điều kiện. Server chỉ thực hiện update nếu assertion đúng trên entry đích; nếu sai hoặc không xác định, server trả result code assertionFailed (122) và không thực hiện operation.
+RFC 4528 defines the LDAP Assertion Control with OID `1.3.6.1.1.12`. The client sends a BER-encoded LDAP filter as a precondition. The server executes the update only if the assertion evaluates true against the target entry; if false or undefined, the server returns result code `assertionFailed` (`122`) and skips the operation.
 
-Ví dụ điều kiện:
+Example condition:
 
 ~~~text
 (appRevision=41)
 ~~~
 
-Client muốn sửa employeeStatus và revision:
+The client wants to update `employeeStatus` and revision:
 
 ~~~text
-Assertion: appRevision phải bằng 41
+Assertion: appRevision must equal 41
 
 Modify:
   REPLACE employeeStatus = suspended
   REPLACE appRevision = 42
 ~~~
 
-Assertion được đánh giá như một phần nguyên tử của update. Điều này giúp thực hiện test-and-set cho một entry mà không có cửa sổ race giữa lần đọc revision và lần ghi.
+The assertion is evaluated atomically as part of the update. This enables test-and-set on a single entry with zero race window between reading the revision and writing.
 
-### Server support và criticality
+### Server Support and Criticality
 
-- Kiểm tra Root DSE attribute supportedControl có OID 1.3.6.1.1.12.
-- Nếu control là critical, server không hỗ trợ phải từ chối operation thay vì âm thầm bỏ qua.
-- Nếu control không critical và server bỏ qua nó, update có thể chạy mà không có điều kiện. Với optimistic concurrency, đây là hành vi nguy hiểm.
-- Assertion chỉ bảo vệ operation trên entry đích; nó không tạo transaction cho nhiều DN.
-- Control không thay thế authorization/ACL.
+- Check RootDSE `supportedControl` for OID `1.3.6.1.1.12`.
+- When the control is marked critical, an unsupported server must reject the operation rather than ignoring it silently.
+- If the control is non-critical and the server ignores it, the update executes unconditionally—dangerous for optimistic concurrency.
+- The assertion protects only the single target-entry operation; it does not create a multi-DN transaction.
+- The control does not replace authorization/ACLs.
 
-### Dùng LdapTemplate để truy cập LdapContext
+### Using `LdapTemplate` to Access `LdapContext`
 
-Spring LDAP cung cấp LdapTemplate.executeReadWrite(ContextExecutor) để chạy thao tác trên một DirContext do template quản lý. Nếu JNDI provider trả về LdapContext, có thể gắn request control vào context rồi thực hiện Modify trên cùng context:
+Spring LDAP provides `LdapTemplate.executeReadWrite(ContextExecutor)` to run operations on a template-managed `DirContext`. When the JNDI provider returns an `LdapContext`, you can attach request controls and run Modify on that same context:
 
 ~~~java
 private static final String ASSERTION_OID = "1.3.6.1.1.12";
@@ -327,36 +327,36 @@ public void updateStatusIfRevisionMatches(
 }
 ~~~
 
-Đây là mẫu tích hợp; assertionFilterEncoder là adapter cần triển khai bằng một LDAP SDK/BER encoder đã được kiểm thử. Control value phải là BER encoding của LDAP Filter theo RFC 4528, **không phải UTF-8 bytes của chuỗi filter**. Không tự đặt byte array bằng filter string rồi cho rằng server hiểu.
+This is an integration pattern; `assertionFilterEncoder` is an adapter you must implement using a tested LDAP SDK/BER encoder. The control value must be the BER encoding of an LDAP Filter per RFC 4528, **not UTF-8 bytes of the filter string**. Never pass raw filter string bytes assuming the server will understand them.
 
-BasicControl giữ OID, criticality và BER control value. setRequestControls áp dụng controls cho operation tiếp theo trên context. Mẫu lưu và phục hồi controls cũ trong finally để tránh ảnh hưởng thao tác khác nếu context được tái sử dụng. Nếu provider không cung cấp LdapContext hoặc không hỗ trợ assertion control, fail closed và chuyển sang chiến lược lock/serialization khác.
+`BasicControl` holds the OID, criticality, and BER control value. `setRequestControls` applies controls to the next operation on the context. The pattern saves and restores previous controls in `finally` to avoid leaking onto subsequent operations if the context is pooled. If the provider does not expose `LdapContext` or lacks assertion control support, fail closed and switch to another locking/serialization strategy.
 
-### Xử lý assertionFailed
+### Handling `assertionFailed`
 
-Khi server trả assertionFailed (122):
+When the server returns `assertionFailed` (`122`):
 
-1. Không retry cùng modification với revision cũ.
-2. Đọc lại entry và revision.
-3. So sánh các field thay đổi từ nguồn nào.
-4. Áp dụng ownership/merge policy.
-5. Tạo modification mới với revision mới nếu conflict có thể tự giải quyết.
-6. Nếu không thể giải quyết, ghi conflict ledger và đưa vào manual review.
+1. Do not retry the same modification with the stale revision.
+2. Re-read the entry and its current revision.
+3. Inspect which fields changed and from which source.
+4. Apply ownership/merge policy.
+5. Construct a new modification with the new revision if the conflict auto-resolves.
+6. Otherwise, write to the conflict ledger and route to manual review.
 
-Không chuyển assertionFailed thành lỗi tạm thời thông thường. Đây là tín hiệu concurrency conflict có chủ đích.
+Never treat `assertionFailed` as an ordinary transient fault. It is an intentional concurrency-conflict signal.
 
-## 12. Repository và LdapTemplate có vai trò khác nhau trong reconciliation
+## 12. Repository and `LdapTemplate` Play Different Roles in Reconciliation
 
-LdapRepository phù hợp với CRUD và truy vấn entity thông thường. LdapTemplate hữu ích khi cần:
+`LdapRepository` fits routine CRUD and entity queries. `LdapTemplate` shines when you need to:
 
-- Chọn chính xác attribute cần đọc.
-- Tạo query/filter theo điều kiện.
-- Gửi ModificationItem cho một số attribute.
-- Dùng callback truy cập JNDI context/control.
-- Xử lý operation theo DN và kiểm soát result code.
+- Select exact attributes to read.
+- Build conditional queries/filters.
+- Send `ModificationItem` updates for targeted attributes.
+- Access JNDI contexts/controls via callbacks.
+- Execute DN-based operations and inspect result codes.
 
-Không giả định repository.save(entity) tự kiểm tra version hoặc giải quyết conflict nhiều nguồn. Nếu yêu cầu conditional update, cần cơ chế được xác minh ở tầng LDAP protocol/server, hoặc một writer service duy nhất điều phối tất cả thay đổi.
+Never assume `repository.save(entity)` automatically checks versions or resolves multi-source conflicts. When conditional updates are required, use a mechanism verified at the LDAP protocol/server layer or funnel all writes through a single writer service.
 
-Ví dụ sửa một field có chủ đích:
+Example targeting a single owned field:
 
 ~~~java
 ModificationItem[] changes = {
@@ -368,49 +368,49 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(personDn, changes);
 ~~~
 
-Không đọc entity đầy đủ, thay một field rồi save toàn bộ nếu các field khác có thể vừa được nguồn khác sửa. Ghi đúng attribute do workflow sở hữu giúp giảm overwrite ngoài ý muốn. Tuy nhiên, targeted modify một mình vẫn không chống được hai writer cùng sửa đúng field; dùng revision/assertion hoặc single-writer nếu cần.
+Avoid reading an entire entity, modifying one field, and saving the whole entity if other fields may have just been modified by another source. Writing only attributes owned by the workflow reduces accidental overwrites. Still, targeted modify alone cannot stop two writers editing the exact same field; add revisions/assertions or a single writer where needed.
 
-## 13. Merge cho multi-valued attribute
+## 13. Merging Multi-Valued Attributes
 
-Với attribute nhiều giá trị, phải xác định semantics của từng phần tử.
+For multi-valued attributes, define per-element semantics.
 
-Ví dụ group membership:
+Group membership example:
 
 ~~~text
-Trạng thái đã đọc: {lan, binh}
-Nguồn A thêm minh: {lan, binh, minh}
-Nguồn B xóa binh: {lan}
+Read state:        {lan, binh}
+Source A adds minh: {lan, binh, minh}
+Source B removes binh: {lan}
 ~~~
 
-Nếu chỉ lấy union, kết quả là {lan, binh, minh} và thao tác xóa của B bị mất. Nếu remove-wins, kết quả có thể là {lan, minh}. Nếu add-wins, phần tử bị xóa có thể xuất hiện lại.
+If you blindly take the union, the result is `{lan, binh, minh}` and B's removal is lost. Under remove-wins, the result can be `{lan, minh}`. Under add-wins, a removed item might reappear.
 
-Một số chiến lược:
+Common policies:
 
-| Policy | Kết quả khi add và remove cùng phần tử | Phù hợp |
+| Policy | Outcome When Adding & Removing Same Element | Best Suited For |
 |---|---|---|
-| Add-wins | Giữ phần tử | Tập nhãn/metadata ít nhạy cảm |
-| Remove-wins | Xóa phần tử | Một số quyền cần ưu tiên thu hồi |
-| Source owner wins | Nguồn sở hữu membership quyết định | Group do identity governance quản lý |
-| Explicit operation log | Xử lý theo event/version và actor | Membership có audit nghiêm ngặt |
-| Manual conflict | Không tự merge | Quyền đặc biệt/high impact |
+| Add-wins | Keeps the element | Low-sensitivity tags/metadata |
+| Remove-wins | Removes the element | Privileges where revocation takes priority |
+| Source owner wins | Membership-owning source decides | Groups managed by identity governance |
+| Explicit operation log | Processed per event/version and actor | Strictly audited memberships |
+| Manual conflict | Does not auto-merge | High-impact / privileged entitlements |
 
-Với quyền truy cập, policy phải được security owner phê duyệt. Không dùng union mặc định nếu điều đó có thể giữ lại quyền đã bị thu hồi.
+For access permissions, the policy must be signed off by the security owner. Never default to union if it could preserve a revoked entitlement.
 
-Nếu chỉ thêm/xóa một giá trị trong LDAP, dùng ADD_ATTRIBUTE hoặc REMOVE_ATTRIBUTE trên giá trị cụ thể để tránh replace toàn bộ snapshot. Nhưng nếu có hai writer đồng thời, vẫn cần policy/version để xử lý duplicate, add/remove ordering và quyền sở hữu.
+When adding or removing a single value in LDAP, use `ADD_ATTRIBUTE` or `REMOVE_ATTRIBUTE` on that specific value instead of replacing the entire set. Even then, with two concurrent writers, you still need policies/versions for duplicates, add/remove ordering, and ownership.
 
-## 14. Delete conflict và tombstone
+## 14. Delete Conflicts and Tombstones
 
-Delete thường khó đối soát hơn update vì entry biến mất, trong khi một nguồn khác có thể vẫn giữ bản ghi cũ.
+Deletions are harder to reconcile than updates because the entry disappears while another source may still hold an old record.
 
-Ví dụ:
+Example:
 
-1. HR chấm dứt hợp đồng và yêu cầu disable tài khoản.
-2. Job cũ chạy trễ, thấy employee vẫn còn trong snapshot.
-3. Job cũ tạo lại LDAP entry đã bị xóa.
+1. HR terminates a contract and requests account disablement.
+2. A lagging old job still sees the employee in an older snapshot.
+3. The old job recreates the deleted LDAP entry.
 
-Không nên dùng “entry không tìm thấy” để suy luận rằng nghiệp vụ yêu cầu tạo lại. Cần một trạng thái lifecycle rõ ràng.
+Never interpret "entry not found" as a business requirement to recreate it. Maintain an explicit lifecycle state.
 
-Một cách là soft delete/tombstone nghiệp vụ:
+One approach is a business soft-delete / tombstone:
 
 ~~~text
 employeeId: E-1042
@@ -419,90 +419,90 @@ deletedAt: 2026-11-26T10:15:00Z
 sourceRevision: 83
 ~~~
 
-Tombstone có thể nằm trong JDBC hoặc một event ledger bền vững. Nó giữ thông tin rằng identity đã bị deprovision để job cũ không tạo lại entry.
+The tombstone can reside in JDBC or a durable event ledger. It records that the identity was deprovisioned so stale jobs never resurrect the entry.
 
-Quy trình xóa:
+Deletion workflow:
 
-1. Ghi trạng thái DEPROVISIONED và revision mới tại nguồn có thẩm quyền.
-2. Phát event disable/delete.
-3. Worker kiểm tra revision và identity.
-4. Disable hoặc xóa LDAP entry theo retention policy.
-5. Ghi kết quả và giữ tombstone đủ lâu để mọi consumer vượt qua event cũ.
-6. Chỉ purge tombstone sau thời hạn replay/reconciliation được quy định.
+1. Record `DEPROVISIONED` state and new revision at the authoritative source.
+2. Emit disable/delete event.
+3. Worker validates revision and identity.
+4. Disable or delete the LDAP entry per retention policy.
+5. Record outcome and keep the tombstone long enough for all consumers to pass stale events.
+6. Purge the tombstone only after the configured replay/reconciliation window.
 
-LDAP không có một soft-delete semantics phổ quát cho mọi server. Tombstone và deleted object trong Active Directory có cơ chế riêng. Ứng dụng nên tách lifecycle nghiệp vụ khỏi việc entry hiện đang tồn tại trong DIT.
+LDAP has no single universal soft-delete semantics across all servers. Tombstones and deleted objects in Active Directory follow vendor-specific mechanics. Applications should decouple business lifecycle from whether an entry currently exists in the DIT.
 
-## 15. Rename/move và conflict identity
+## 15. Renames/Moves and Identity Conflicts
 
-DN có thể thay đổi do rename hoặc move. Reconciliation cần phân biệt:
+DNs can change via renames or moves. Reconciliation must distinguish:
 
-- Cùng một identity chuyển sang DN mới.
-- Một entry cũ bị xóa và entry mới được tạo.
-- Hai entry khác nhau vô tình dùng cùng business key.
-- Job cũ ghi vào DN cũ sau khi rename.
+- The same identity moving to a new DN.
+- An old entry deleted and a new entry created.
+- Two different entries accidentally sharing the same business key.
+- A stale job writing to an old DN after a rename.
 
-Nên lưu mapping:
+Persist a mapping:
 
-| Business key | Directory identity | Current DN | Revision |
+| Business Key | Directory Identity | Current DN | Revision |
 |---|---|---|---|
-| E-1042 | entryUUID/objectGUID | uid=lan,ou=employees,... | 83 |
+| `E-1042` | `entryUUID`/`objectGUID` | `uid=lan,ou=employees,...` | `83` |
 
-Khi DN thay đổi:
+When the DN changes:
 
-1. Resolve theo business key hoặc stable directory identifier.
-2. Xác minh entry đích thực sự là cùng identity.
-3. Cập nhật mapping DN trong JDBC.
-4. Phát event đổi DN cho các consumer phụ thuộc.
-5. Vô hiệu cache theo DN cũ.
-6. Không tự tạo entry mới chỉ vì lookup DN cũ không thấy.
+1. Resolve by business key or stable directory identifier.
+2. Confirm the target entry is genuinely the same identity.
+3. Update the DN mapping in JDBC.
+4. Emit a DN-change event to dependent consumers.
+5. Invalidate caches keyed by the old DN.
+6. Never auto-create a new entry simply because an old DN lookup returned nothing.
 
-Nếu directory không cung cấp stable identifier có thể dùng qua vòng đời, ứng dụng cần quy tắc rename/move và mapping ledger riêng.
+If a directory lacks a lifecycle-stable identifier, the application needs dedicated rename/move rules and its own mapping ledger.
 
-## 16. Operational attributes và version marker theo sản phẩm
+## 16. Product-Specific Operational Attributes and Version Markers
 
-Không có một thuộc tính version chuẩn duy nhất dùng được giống nhau trên mọi LDAP server.
+No single standard version attribute works identically across every LDAP server.
 
-| Directory | Metadata thường gặp | Cách dùng và giới hạn |
+| Directory | Common Metadata | Usage and Limitations |
 |---|---|---|
-| LDAP generic | modifyTimestamp, createTimestamp | Operational timestamps; hữu ích quan sát, không phải global revision/lock |
-| OpenLDAP | entryCSN, contextCSN | Change sequence metadata gắn với syncrepl/replication; không nên xem như app-level version portable |
-| Active Directory | uSNChanged | USN do từng DC cấp; không replicated, không so trực tiếp giữa các DC |
-| Active Directory | whenChanged, replication metadata | Hữu ích kiểm tra/audit theo semantics AD; không thay assertion/version contract của ứng dụng |
-| Ứng dụng | appRevision/custom version | Có thể làm optimistic token nếu mọi writer cùng tuân thủ và server hỗ trợ conditional update |
+| Generic LDAP | `modifyTimestamp`, `createTimestamp` | Operational timestamps; helpful for observation, not global revisions/locks |
+| OpenLDAP | `entryCSN`, `contextCSN` | Change sequence metadata tied to `syncrepl`/replication; should not be treated as a portable app-level version |
+| Active Directory | `uSNChanged` | Per-DC USN; not replicated, cannot be compared directly across DCs |
+| Active Directory | `whenChanged`, replication metadata | Useful for inspection/audits under AD semantics; does not replace app assertion/version contracts |
+| Application | `appRevision` / custom version | Can serve as an optimistic token if all writers comply and the server supports conditional updates |
 
-### Active Directory uSNChanged
+### Active Directory `uSNChanged`
 
-Microsoft mô tả uSNChanged là update sequence number do domain controller cục bộ cấp. Giá trị tăng theo thay đổi trên DC đó và **không được replicate**. Vì vậy, không so uSNChanged của hai DC như một global order. Khi dùng làm change tracking, phải gắn watermark với đúng DC/invocation context và tuân theo hướng dẫn AD.
+Microsoft documents `uSNChanged` as an update sequence number assigned by the local domain controller. It increments per change on that DC and is **not replicated**. Never compare `uSNChanged` across two DCs as a global ordering. When using it for change tracking, bind the watermark to the specific DC/invocation context and follow AD guidance.
 
-### OpenLDAP entryCSN/contextCSN
+### OpenLDAP `entryCSN` / `contextCSN`
 
-OpenLDAP dùng entryCSN để theo dõi thay đổi entry và contextCSN để biểu diễn trạng thái đồng bộ của naming context trong syncrepl. Các giá trị này phục vụ replication engine; không thay thế business revision hoặc policy phân xử field conflict giữa JDBC và LDAP.
+OpenLDAP uses `entryCSN` to track entry changes and `contextCSN` to represent naming-context sync state in `syncrepl`. These values serve the replication engine; they do not replace business revisions or conflict-arbitration policies between JDBC and LDAP.
 
-## 17. LDAP Content Synchronization và incremental change feed
+## 17. LDAP Content Synchronization and Incremental Change Feeds
 
-RFC 4533 mô tả LDAP Content Synchronization Operation. Client có thể:
+RFC 4533 defines the LDAP Content Synchronization Operation. Clients can:
 
-- Thực hiện refreshOnly để lấy bản ban đầu hoặc poll thay đổi.
-- Dùng syncCookie để tiếp tục một synchronization session.
-- Dùng refreshAndPersist để nhận thông báo khi entry thay đổi.
-- Nhận trạng thái add, modify, delete theo sync controls.
+- Run `refreshOnly` for an initial pull or to poll changes.
+- Pass `syncCookie` to resume a sync session.
+- Use `refreshAndPersist` to receive notifications as entries change.
+- Receive `add`, `modify`, and `delete` states via sync controls.
 
-RFC 4533 đang ở trạng thái **Experimental**, không phải Internet Standards Track. Server phải hỗ trợ extension và client phải triển khai các controls tương ứng. Không giả định mọi directory hoặc Spring Data LDAP repository tự cung cấp abstraction đồng bộ này.
+RFC 4533 is **Experimental**, not an Internet Standards Track RFC. The server must support the extension and the client must implement the controls. Do not assume every directory or Spring Data LDAP repository provides this sync abstraction automatically.
 
-Điểm quan trọng:
+Key points:
 
-- Sync cookie là trạng thái tiếp tục đồng bộ; lưu bền vững và cập nhật có thứ tự.
-- DN có thể thay đổi; RFC 4533 dùng entry UUID để nhận diện entry ổn định hơn DN trong luồng sync.
-- Server có thể yêu cầu refresh lại nếu không thể tiếp tục incremental sync.
-- Thông báo thay đổi giúp cập nhật bản sao, nhưng không quyết định nguồn nào có thẩm quyền cho business field.
-- Refresh/persist không tạo transaction với JDBC.
-- Cần giữ cùng base, scope, filter và attribute selection trong một sync session theo yêu cầu protocol.
+- Sync cookies hold resumption state; store durably and update in order.
+- DNs can change; RFC 4533 uses entry UUIDs to identify entries more stably than DNs within the sync stream.
+- The server may request a full refresh if incremental sync cannot continue.
+- Change notifications update replicas, but do not decide which source owns a business field.
+- Refresh/persist does not form a transaction with JDBC.
+- Keep the same base, scope, filter, and attribute projection within a sync session per protocol rules.
 
-OpenLDAP syncrepl triển khai LDAP Sync với cookie, entryCSN/contextCSN và refreshOnly/refreshAndPersist. Đây là khả năng directory server, không phải một tính năng CRUD mặc định của LdapRepository.
+OpenLDAP `syncrepl` implements LDAP Sync with cookies, `entryCSN`/`contextCSN`, and `refreshOnly`/`refreshAndPersist`. That is a directory-server capability, not an out-of-the-box `LdapRepository` CRUD feature.
 
-## 18. Kiến trúc reconciliation loop
+## 18. Reconciliation Loop Architecture
 
-Một reconciliation loop có thể chia thành các bước:
+A reconciliation loop can be structured into these steps:
 
 ~~~mermaid
 flowchart TD
@@ -526,24 +526,24 @@ flowchart TD
     J -->|Assertion failed / stale| M --> B
 ~~~
 
-Mỗi vòng lặp cần:
+Each iteration must:
 
-1. Đọc snapshot có revision từ nguồn authoritative.
-2. Đọc trạng thái LDAP hiện tại theo business key.
-3. Kiểm tra identity và duplicate.
-4. Canonicalize các field trước khi so sánh.
-5. Áp dụng ownership/merge policy.
-6. Tạo diff chỉ gồm attribute được workflow sở hữu.
-7. Ghi có điều kiện nếu có version token.
-8. Đọc lại hoặc xác minh kết quả.
-9. Lưu audit/checkpoint.
-10. Đưa conflict không tự giải quyết vào queue.
+1. Read a revision-tagged snapshot from the authoritative source.
+2. Read current LDAP state by business key.
+3. Verify identity and check for duplicates.
+4. Canonicalize fields before comparing.
+5. Apply ownership/merge policies.
+6. Build a diff containing only workflow-owned attributes.
+7. Perform conditional writes when version tokens exist.
+8. Read back or verify the result.
+9. Persist audit records and checkpoints.
+10. Route unresolvable conflicts to a review queue.
 
-Nếu không có conditional write, hãy serialize tất cả writer qua một service/queue duy nhất hoặc chấp nhận khả năng race và thực hiện reconciliation lại. Không giả định read-then-write là atomic.
+If conditional writes are unavailable, serialize all writers through a single service/queue or accept race conditions and re-reconcile. Never assume read-then-write is atomic.
 
-## 19. Incremental sync, watermark và checkpoint
+## 19. Incremental Sync, Watermarks, and Checkpoints
 
-Khi dữ liệu lớn, không nên full scan liên tục nếu có change feed đáng tin cậy. Có thể dùng watermark:
+At scale, avoid continuous full scans when a reliable change feed exists. You can use a watermark:
 
 ~~~text
 lastCompletedWatermark = 5000
@@ -553,85 +553,85 @@ Apply each change idempotently
 Persist new checkpoint only after durable application
 ~~~
 
-Checkpoint phải có scope:
+Checkpoints must be scoped by:
 
 - Source system/instance.
-- Directory server/DC hoặc replication provider.
-- Search base, scope, filter và attribute projection.
-- Sync cookie hoặc sequence/watermark.
-- Thời điểm cập nhật.
-- Phiên bản parser/mapping.
+- Directory server/DC or replication provider.
+- Search base, scope, filter, and attribute projection.
+- Sync cookie or sequence/watermark.
+- Update timestamp.
+- Parser/mapping version.
 
-Quy tắc quan trọng:
+Critical rules:
 
-- Chỉ advance checkpoint sau khi mọi thay đổi trước checkpoint đã được ghi bền vững hoặc đưa vào conflict/dead-letter ledger.
-- Nếu event trùng, xử lý idempotent.
-- Nếu event đến sai thứ tự, dùng revision/source sequence để loại stale update.
-- Nếu cookie hết hạn hoặc server trả refresh-required, chạy full refresh có kiểm soát.
-- Nếu filter/scope thay đổi, thường phải tạo synchronization session mới và reconcile lại nội dung tương ứng.
-- Không dùng một watermark từ DC này để tiếp tục polling trên DC khác nếu semantics server không cho phép.
+- Advance the checkpoint only after every prior change is durably persisted or routed to the conflict/dead-letter ledger.
+- Handle duplicate events idempotently.
+- When events arrive out of order, use revision/source sequence to drop stale updates.
+- When a cookie expires or the server requests refresh-required, run a controlled full refresh.
+- Changing filters/scopes usually requires starting a new sync session and reconciling corresponding content.
+- Never reuse a watermark from one DC to continue polling another DC unless server semantics explicitly allow it.
 
-## 20. Conflict ledger và audit trail
+## 20. Conflict Ledger and Audit Trail
 
-Không nên chỉ ghi log exception rồi bỏ qua conflict. Hãy lưu một record có thể điều tra và replay:
+Never just log an exception and drop a conflict. Store an investigable, replayable record:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| conflictId | Identity duy nhất của conflict |
-| businessKey | Nhân viên/đối tượng liên quan |
-| sourceSystem | Nguồn phát thay đổi |
-| targetSystem | Hệ thống bị đối soát |
-| attributeName | Field xung đột |
-| observedSourceVersion | Revision nguồn |
-| observedTargetVersion | Revision đích |
-| sourceValueHash | Hash/định danh giá trị nguồn nếu cần |
-| targetValueHash | Hash/định danh giá trị đích |
-| policy | Quy tắc đã áp dụng hoặc cần phê duyệt |
-| status | OPEN, RESOLVED, REJECTED, RETRY |
-| createdAt/resolvedAt | Thời điểm điều tra |
-| resolutionActor | Service hoặc người phê duyệt |
+| `conflictId` | Unique conflict identifier |
+| `businessKey` | Affected employee/object |
+| `sourceSystem` | Source emitting the change |
+| `targetSystem` | Reconciled target system |
+| `attributeName` | Conflicting field |
+| `observedSourceVersion` | Source revision |
+| `observedTargetVersion` | Target revision |
+| `sourceValueHash` | Hash/identifier of source value if needed |
+| `targetValueHash` | Hash/identifier of target value |
+| `policy` | Policy applied or awaiting approval |
+| `status` | `OPEN`, `RESOLVED`, `REJECTED`, `RETRY` |
+| `createdAt`/`resolvedAt` | Investigation timeline |
+| `resolutionActor` | Service or human approver |
 
-Tránh lưu plaintext của password, token, certificate hoặc PII đầy đủ nếu không cần thiết. Nếu cần lưu snapshot để audit, áp dụng encryption, access control và retention.
+Avoid storing plaintext passwords, tokens, certificates, or full PII unnecessarily. If snapshots must be kept for auditing, enforce encryption, access control, and retention.
 
-Một conflict đã resolve cần giữ policy và version dùng để resolve. Điều này giúp giải thích vì sao dữ liệu hiện tại có giá trị đó và tránh cùng một conflict quay lại vô hạn.
+Resolved conflicts should retain the policy and version used to resolve them. This explains why current data holds its value and prevents the same conflict from looping endlessly.
 
-## 21. Idempotency và xử lý event trùng
+## 21. Idempotency and Handling Duplicate Events
 
-Incremental sync, queue và retry thường có at-least-once delivery. Cùng một event có thể đến nhiều lần.
+Incremental sync, queues, and retries typically provide at-least-once delivery. The same event may arrive multiple times.
 
-Một consumer idempotent nên:
+An idempotent consumer should:
 
-1. Dùng eventId/sourceRevision làm deduplication key.
-2. Lưu lastAppliedRevision theo business key và source.
-3. Bỏ qua event có revision nhỏ hơn hoặc bằng revision đã áp dụng.
-4. Nếu revision nhảy có gap, kiểm tra có cần fetch snapshot mới không.
-5. Chỉ đánh dấu applied sau khi LDAP state đã được xác minh hoặc operation được chấp nhận theo hợp đồng.
-6. Lưu kết quả theo event để retry không tạo side effect lặp.
+1. Use `eventId`/`sourceRevision` as the deduplication key.
+2. Track `lastAppliedRevision` per business key and source.
+3. Ignore events whose revision is less than or equal to the already-applied revision.
+4. When revisions jump with a gap, check whether a fresh snapshot fetch is needed.
+5. Mark applied only after LDAP state is verified or the operation is accepted per contract.
+6. Record outcomes per event so retries never repeat side effects.
 
-Không dùng timestamp đơn thuần làm dedup key nếu nhiều event có thể cùng thời điểm hoặc event được replay.
+Never rely solely on timestamps as dedup keys when multiple events can share a timestamp or events are replayed.
 
-Với Add entry, nếu nhận entryAlreadyExists, đọc lại và so business key/desired state. Với Delete, noSuchObject có thể là trạng thái đích đã đạt. Với Modify, timeout là unknown outcome; đọc lại trước khi gửi lại.
+For Add entry, if `entryAlreadyExists` occurs, re-read and compare business key/desired state. For Delete, `noSuchObject` may mean the target state is already achieved. For Modify, a timeout is an unknown outcome—re-read before re-sending.
 
-## 22. Xử lý conflict khi nhiều replica LDAP cùng ghi
+## 22. Handling Conflicts When Multiple LDAP Replicas Accept Writes
 
-Nếu nhiều LDAP server writable, replication conflict resolution là một tầng riêng.
+When multiple LDAP servers are writable, replication conflict resolution operates as a separate layer.
 
-Ví dụ Active Directory multi-master replication có metadata theo attribute và quy tắc version/time/originating invocation để xử lý update. OpenLDAP multi-provider replication dùng CSN và SID theo cơ chế syncrepl. Các chi tiết này khác nhau giữa sản phẩm và version.
+For instance, Active Directory multi-master replication maintains per-attribute metadata and version/time/originating-invocation rules to resolve updates. OpenLDAP multi-provider replication uses CSNs and SIDs via `syncrepl`. Details vary across products and versions.
 
-Ứng dụng nên:
+Applications should:
 
-- Ghi qua endpoint được thiết kế cho writable updates và theo topology vận hành.
-- Không đọc từ replica chậm rồi ghi snapshot cũ vào writer khác.
-- Hiểu replication convergence và độ trễ đọc-sau-ghi.
-- Không tự so metadata nội bộ vendor như thể chúng là version portable.
-- Sau khi ghi, xác minh ở writer/replica phù hợp với consistency requirement.
-- Nếu nhiều hệ thống cùng là writer, có ownership/version ở tầng nghiệp vụ.
+- Write through endpoints designed for writable updates matching the operational topology.
+- Avoid reading from a lagging replica and writing stale snapshots to another writer.
+- Understand replication convergence and read-after-write lag.
+- Never compare vendor-internal metadata as if they were portable versions.
+- Verify writes against a writer/replica aligned with consistency requirements.
+- Enforce business-layer ownership/versioning whenever multiple systems act as writers.
 
-Reconciliation giữa JDBC và LDAP cần phân biệt conflict do app dual-write với conflict do replication nội bộ. Nếu không, ứng dụng có thể liên tục “sửa” một trạng thái mà directory replication vẫn đang hội tụ.
+Reconciliation between JDBC and LDAP must distinguish app dual-write conflicts from internal directory replication conflicts. Otherwise, the app can endlessly "correct" state that directory replication is still converging on.
 
-## 23. Mô hình code service: reconcile một field có ownership
+## 23. Service Code Pattern: Reconciling an Owned Field
 
-Ví dụ HR sở hữu employeeStatus. Service đọc trạng thái mong muốn từ nguồn và so với LDAP; nếu khác, nó chỉ sửa attribute này.
+Suppose HR owns `employeeStatus`. The service reads desired state from the source and compares against LDAP; if they differ, it updates only this attribute.
 
 ~~~java
 public ReconcileResult reconcileEmployeeStatus(
@@ -656,7 +656,7 @@ public ReconcileResult reconcileEmployeeStatus(
 }
 ~~~
 
-Đoạn code trên chỉ tính quyết định, chưa ghi LDAP. Service ghi theo policy:
+The snippet above only computes a decision without writing to LDAP. The service writes per policy:
 
 ~~~java
 ModificationItem[] changes = {
@@ -667,176 +667,176 @@ ModificationItem[] changes = {
                     decision.desired().directoryValue()))
 };
 
-// Nếu có assertion control, đính kèm expected revision vào cùng Modify.
+// If an assertion control is available, attach the expected revision to the same Modify.
 ldapTemplate.modifyAttributes(personDn, changes);
 ~~~
 
-Nếu nguồn HR là owner duy nhất và tất cả thay đổi LDAP đều được xem là drift, có thể sửa lại giá trị theo HR snapshot. Nếu có writer khác được phép thay đổi cùng field, phải bổ sung revision/assertion hoặc đưa conflict vào review. Không dùng kết quả read hiện tại làm bằng chứng rằng nó vẫn đúng tại thời điểm Modify.
+If HR is the sole owner and all LDAP edits are treated as drift, you can overwrite with the HR snapshot value. If another writer is allowed to edit the same field, add revisions/assertions or route conflicts to review. Never treat an earlier read result as proof that the state is still unchanged at Modify time.
 
-## 24. Observability và vận hành
+## 24. Observability and Operations
 
-Theo dõi reconciliation bằng các metric không chứa PII:
+Monitor reconciliation using PII-free metrics:
 
-- reconciliation_runs_total{source,target,result}
-- reconciliation_entries_scanned
-- reconciliation_entries_changed
-- reconciliation_conflicts_total{attribute,policy}
-- reconciliation_assertion_failed_total
-- reconciliation_stale_events_total
-- reconciliation_retry_total{reason}
-- reconciliation_dead_letter_total
-- reconciliation_checkpoint_age_seconds
-- reconciliation_lag_seconds
+- `reconciliation_runs_total{source,target,result}`
+- `reconciliation_entries_scanned`
+- `reconciliation_entries_changed`
+- `reconciliation_conflicts_total{attribute,policy}`
+- `reconciliation_assertion_failed_total`
+- `reconciliation_stale_events_total`
+- `reconciliation_retry_total{reason}`
+- `reconciliation_dead_letter_total`
+- `reconciliation_checkpoint_age_seconds`
+- `reconciliation_lag_seconds`
 
-Tên trên là metric gợi ý, không phải metric mặc định của Spring LDAP.
+The names above are suggested metrics, not built-in Spring LDAP metrics.
 
-Dashboard nên cho biết:
+Dashboards should display:
 
-- Số conflict đang mở và tuổi conflict lớn nhất.
-- Tỷ lệ conflict tự giải quyết/manual.
-- Số event trễ, trùng và stale bị bỏ qua.
-- Checkpoint hiện tại và thời điểm full refresh gần nhất.
-- Tỷ lệ assertionFailed.
-- Số entry duplicate theo business key.
-- Thời gian hội tụ sau một thay đổi nguồn.
-- Số lượng tombstone đang giữ.
+- Open conflict count and oldest conflict age.
+- Ratio of auto-resolved vs. manual conflicts.
+- Late, duplicate, and stale events skipped.
+- Current checkpoint and time of the latest full refresh.
+- `assertionFailed` rate.
+- Entries with duplicate business keys.
+- Convergence time after a source change.
+- Active tombstone count.
 
-Không dùng DN, email hoặc employeeId làm metric label có cardinality cao. Log có thể chứa correlation ID/conflict ID và business key đã được bảo vệ theo policy.
+Never use DNs, emails, or `employeeId` values as high-cardinality metric labels. Logs may include correlation IDs/conflict IDs and policy-protected business keys.
 
-## 25. Bảo mật và quyền ghi
+## 25. Security and Write Permissions
 
-Reconciliation job thường có quyền rộng vì nó đọc và sửa nhiều entry. Cần giảm phạm vi quyền:
+Reconciliation jobs often hold broad privileges because they read and update many entries. Minimize permissions:
 
-- Bind identity chỉ đọc/ghi các OU và attribute thuộc trách nhiệm của job.
-- Không cho job sửa attribute do nguồn khác sở hữu.
-- Tách quyền đọc và quyền ghi nếu policy yêu cầu.
-- Dùng TLS và xác minh certificate.
-- Validate business key rồi dựng DN bằng API DN phù hợp.
-- Dùng filter builder hoặc LDAP SDK để encode filter assertion.
-- Không nhận raw LDAP filter từ người dùng.
-- Bảo vệ conflict ledger và outbox khỏi truy cập trái phép.
-- Audit thao tác manual resolution, actor, lý do và revision.
-- Có kill switch để dừng reconciliation nếu phát hiện job đang ghi sai diện rộng.
+- Bind identity can read/write only the OUs and attributes within the job's responsibility.
+- Prevent the job from modifying attributes owned by other sources.
+- Separate read credentials from write credentials if policy requires.
+- Use TLS and verify certificates.
+- Validate business keys before constructing DNs via proper DN APIs.
+- Use filter builders or an LDAP SDK to encode assertion filters.
+- Never accept raw LDAP filters from users.
+- Protect the conflict ledger and outbox from unauthorized access.
+- Audit manual resolutions with actor, reason, and revision.
+- Provide a kill switch to halt reconciliation if widespread erroneous writes occur.
 
-Một lỗi mapping hoặc ownership policy có thể gây overwrite hàng nghìn entry. Trước khi bật job trên production, chạy dry-run, giới hạn số entry mỗi batch, canary theo OU và có phương án dừng/khôi phục.
+A single mapping or ownership-policy bug can overwrite thousands of entries. Before enabling in production, run dry-runs, cap per-batch entry counts, canary by OU, and prepare stop/rollback procedures.
 
-## 26. Kiểm thử đối soát và conflict
+## 26. Testing Reconciliation and Conflicts
 
-### Ma trận test chức năng
+### Functional Test Matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Hai nguồn cập nhật field khác owner | Mỗi field theo đúng owner |
-| Event cũ đến sau event mới | Stale event bị bỏ qua |
-| Event gửi hai lần | Không tạo side effect lặp |
-| Hai writer cùng revision | Chỉ một conditional modify thành công |
-| Assertion revision không còn đúng | assertionFailed, đọc lại và resolve |
-| LDAP không hỗ trợ assertion control | Fail closed hoặc chuyển writer queue |
-| Hai entry có cùng business key | Conflict identity, không chọn tùy tiện |
-| DN được rename | Mapping business key cập nhật, không tạo duplicate |
-| Attribute absent và empty | Được phân biệt theo contract |
-| Add và remove cùng membership | Policy add-wins/remove-wins/owner được áp dụng |
-| Delete đến trước update cũ | Tombstone ngăn tái tạo entry |
-| Sync cookie không còn hợp lệ | Full refresh theo quy trình |
-| Replica chưa hội tụ | Không ghi đè bằng snapshot stale |
-| Manual resolution | Có audit actor, policy và revision |
+| Two sources update differently owned fields | Each field follows its respective owner |
+| Old event arrives after newer event | Stale event is ignored |
+| Duplicate event delivered twice | Zero repeated side effects |
+| Two writers use same revision | Only one conditional modify succeeds |
+| Assertion revision is stale | `assertionFailed`; re-read and resolve |
+| LDAP lacks assertion control support | Fail closed or route through writer queue |
+| Two entries share same business key | Identity conflict; never pick arbitrarily |
+| DN is renamed | Business-key mapping updates; no duplicate created |
+| Absent attribute vs. empty string | Distinguished per contract |
+| Concurrent add and remove on membership | Configured add-wins/remove-wins/owner policy applies |
+| Delete arrives before stale update | Tombstone prevents entry resurrection |
+| Sync cookie becomes invalid | Controlled full refresh executes |
+| Lagging replica | Does not overwrite with stale snapshot |
+| Manual resolution | Audits actor, policy, and revision |
 
-### Race condition test với Assertion Control
+### Race Condition Test with Assertion Control
 
-1. Tạo entry revision 10.
-2. Hai client cùng đọc revision 10.
-3. Client A gửi Modify có assertion revision=10 và đổi revision thành 11.
-4. Client B gửi Modify có assertion revision=10.
-5. Xác nhận A thành công, B nhận assertionFailed.
-6. B đọc lại revision 11 và tính lại conflict.
-7. Kiểm tra không có update nào từ B bị ghi một phần.
+1. Create an entry at revision `10`.
+2. Two clients both read revision `10`.
+3. Client A sends Modify with assertion `revision=10` and updates revision to `11`.
+4. Client B sends Modify with assertion `revision=10`.
+5. Confirm A succeeds and B receives `assertionFailed`.
+6. B re-reads revision `11` and re-evaluates the conflict.
+7. Verify zero partial updates from B were persisted.
 
-Test cần chạy với LDAP server thực có hỗ trợ Assertion Control; mock LdapTemplate không chứng minh server thực thi control nguyên tử.
+Run tests against a real LDAP server supporting Assertion Control; mocking `LdapTemplate` does not prove the server enforces atomic control evaluation.
 
-### Test incremental sync
+### Testing Incremental Sync
 
-Nếu triển khai RFC 4533 hoặc vendor-specific change feed:
+If implementing RFC 4533 or a vendor-specific change feed:
 
 - Test initial refresh.
 - Test add/modify/delete notifications.
 - Test DN rename.
-- Test reconnect và cookie resume.
-- Test cookie không hợp lệ/refresh-required.
-- Test event trùng và out-of-order.
-- Test checkpoint chỉ tiến sau khi thay đổi đã được apply bền vững.
-- Test thay đổi search base/filter tạo session mới.
+- Test reconnect and cookie resume.
+- Test invalid cookie / refresh-required.
+- Test duplicate and out-of-order events.
+- Test that checkpoints advance only after durable apply.
+- Test that changing search base/filter starts a new session.
 
-## 27. Các lỗi thường gặp
+## 27. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Root Cause | Resolution |
 |---|---|---|
-| Job đồng bộ ghi đè field của IT | Không có field ownership | Tạo ownership matrix và chỉ update field thuộc owner |
-| Snapshot cũ ghi đè dữ liệu mới | Không có revision/conditional write | Assertion Control hoặc single-writer |
-| Timestamp mới hơn nhưng dữ liệu cũ | Clock skew hoặc event replay | Dùng source revision/sequence |
-| So sánh DN sai | So raw string | Parse bằng LdapName |
-| Rename tạo duplicate | Dùng DN làm business identity | Dùng business key/stable directory ID |
-| Delete xong entry xuất hiện lại | Event cũ tái tạo entry | Tombstone và revision |
-| Group membership mất thay đổi | Replace toàn bộ set | Operation log/policy và add/remove có điều kiện |
-| uSNChanged khác giữa DC | Attribute local, không replicated | Gắn watermark với đúng DC |
-| entryCSN bị dùng như app version | Nhầm metadata replication với business version | Tạo appRevision riêng |
-| Sync cookie bị từ chối | Session/cookie không còn hợp lệ | Full refresh có kiểm soát |
-| Assertion Control bị bỏ qua | Control không critical hoặc server không hỗ trợ | Kiểm tra supportedControl và fail closed |
-| Conflict loop lặp vô hạn | Không ghi ledger hoặc không có policy | Lưu conflict state, retry có giới hạn |
-| Reconciliation sửa nhầm replica | Không hiểu topology/replication lag | Chọn writer và consistency policy |
-| Manual sửa không audit | Không có conflict ledger | Ghi actor, reason và revision |
+| Sync job overwrites IT-managed field | Missing field ownership | Create ownership matrix and update only owned fields |
+| Stale snapshot overwrites newer data | Missing revisions / conditional writes | Assertion Control or single-writer |
+| Newer timestamp holds older data | Clock skew or event replay | Use source revision/sequence |
+| Broken DN comparison | Comparing raw strings | Parse with `LdapName` |
+| Rename creates duplicates | Using DN as business identity | Use business key / stable directory ID |
+| Deleted entry reappears | Stale event recreates entry | Tombstones and revisions |
+| Group membership drops changes | Replacing entire set | Operation log/policy and conditional add/remove |
+| `uSNChanged` differs across DCs | Local non-replicated attribute | Scope watermarks per DC |
+| `entryCSN` used as app version | Confusing replication metadata with business version | Introduce dedicated `appRevision` |
+| Sync cookie rejected | Session/cookie expired | Controlled full refresh |
+| Assertion Control ignored | Non-critical control or unsupported server | Check `supportedControl` and fail closed |
+| Infinite conflict loop | Missing ledger or policy | Persist conflict state and bound retries |
+| Reconciliation repairs wrong replica | Misunderstanding topology/replication lag | Pick writer and consistency policy carefully |
+| Unaudited manual edits | Missing conflict ledger | Record actor, reason, and revision |
 
-## 28. Bài tập thực hành
+## 28. Practical Exercise
 
-**Bối cảnh:** hệ thống nhân sự có JDBC là nguồn dữ liệu chính cho employeeId, departmentNumber và employeeStatus. LDAP được IT quản lý cho telephoneNumber và group membership. Một job đồng bộ hai chiều chạy mỗi 5 phút.
+**Context:** An HR system uses JDBC as the authoritative source for `employeeId`, `departmentNumber`, and `employeeStatus`. LDAP is managed by IT for `telephoneNumber` and group membership. A bidirectional sync job runs every 5 minutes.
 
-Thực hiện trên database và directory test:
+Execute against a test database and test directory:
 
-1. Viết ownership matrix cho ít nhất sáu attribute.
-2. Tạo custom attribute employeeId và appRevision trong schema test, hoặc dùng attribute đã được tổ chức phê duyệt.
-3. Tạo một user entry và lưu mapping employeeId ↔ DN ↔ stable directory identifier.
-4. Viết canonicalizer cho DN, email, phone và multi-valued membership.
-5. Tạo hai nguồn cùng cập nhật employeeStatus và telephoneNumber; xác nhận field ownership quyết định nguồn thắng.
-6. Mô phỏng stale event đến sau event mới; dùng sourceRevision để bỏ qua event cũ.
-7. Kiểm tra Root DSE supportedControl cho OID Assertion Control 1.3.6.1.1.12.
-8. Dùng LdapTemplate.executeReadWrite và JNDI LdapContext để gửi conditional Modify; dùng BER encoder đã kiểm thử.
-9. Chạy hai client cùng revision; xác nhận chỉ một update thành công.
-10. Thêm conflict ledger cho assertionFailed, duplicate identity và manual review.
-11. Mô phỏng DN rename; xác nhận reconciliation không tạo entry mới.
-12. Mô phỏng delete và event cũ; kiểm tra tombstone ngăn tái tạo.
-13. Tạo multi-valued membership conflict; áp dụng add-wins/remove-wins hoặc owner policy đã chọn.
-14. Nếu directory hỗ trợ LDAP Content Sync, thử initial refresh, cookie, modify/delete và reconnect; ghi rõ RFC 4533 là Experimental.
-15. Viết job full reconciliation và incremental reconciliation có checkpoint.
-16. Mô phỏng replica lag và kiểm tra job không ghi snapshot cũ ngược lại writer.
-17. Đo conflict count, stale event count, checkpoint age, convergence lag và số lần manual review.
-18. Viết runbook dừng job, replay event và xử lý conflict diện rộng.
+1. Write an ownership matrix covering at least six attributes.
+2. Add custom `employeeId` and `appRevision` attributes to the test schema, or use organization-approved attributes.
+3. Create a user entry and persist the `employeeId ↔ DN ↔ stable directory identifier` mapping.
+4. Write canonicalizers for DN, email, phone, and multi-valued membership.
+5. Have two sources concurrently update `employeeStatus` and `telephoneNumber`; verify field ownership decides the winner.
+6. Simulate a stale event arriving after a newer event; use `sourceRevision` to discard the stale event.
+7. Inspect RootDSE `supportedControl` for Assertion Control OID `1.3.6.1.1.12`.
+8. Use `LdapTemplate.executeReadWrite` and JNDI `LdapContext` to send a conditional Modify using a tested BER encoder.
+9. Run two concurrent clients with the same revision; confirm only one update succeeds.
+10. Add a conflict ledger tracking `assertionFailed`, duplicate identities, and manual reviews.
+11. Simulate a DN rename; confirm reconciliation does not create a duplicate entry.
+12. Simulate a delete followed by a stale event; verify the tombstone prevents recreation.
+13. Create a multi-valued membership conflict; apply the chosen add-wins/remove-wins or owner policy.
+14. If your directory supports LDAP Content Sync, test initial refresh, cookies, modify/delete, and reconnect; note RFC 4533's Experimental status.
+15. Implement full reconciliation and checkpointed incremental reconciliation jobs.
+16. Simulate replica lag and verify the job never writes a stale snapshot back to a writer.
+17. Measure conflict count, stale event count, checkpoint age, convergence lag, and manual review count.
+18. Write a runbook for halting jobs, replaying events, and resolving widespread conflicts.
 
-**Tiêu chí hoàn thành:** người học giải thích được nguồn dữ liệu có thẩm quyền theo từng field, phát hiện stale/concurrent write, dùng revision và assertion control đúng điều kiện, phân biệt change feed với conflict resolution, và xây được reconciliation có audit, tombstone, checkpoint và kiểm thử race condition.
+**Completion criteria:** learners can explain authoritative sources per field, detect stale/concurrent writes, apply revisions and conditional assertion controls properly, distinguish change feeds from conflict resolution, and build reconciliation with auditing, tombstones, checkpoints, and race-condition tests.
 
-## 29. Tổng kết và tài liệu tham khảo
+## 29. Summary and References
 
-Đối soát dữ liệu không chỉ là tìm hai giá trị khác nhau rồi chọn một. Hệ thống phải biết **ai sở hữu field, hai giá trị thuộc cùng identity hay không, phiên bản nào mới hơn theo quy tắc tin cậy, và thay đổi có được ghi nguyên tử với điều kiện đã đọc hay không**.
+Data reconciliation is more than finding two differing values and picking one. A system must know **who owns each field, whether two values belong to the same identity, which version is newer by trusted rules, and whether updates apply atomically against what was read**.
 
-Các nguyên tắc cần nhớ:
+Principles to remember:
 
-- Định nghĩa system of record và field ownership trước khi đồng bộ.
-- Dùng business key/stable identifier; DN có thể đổi.
-- Canonicalize theo schema và contract từng field.
-- Không dựa vào client timestamp như global ordering nếu chưa bảo đảm clock và semantics.
-- Dùng revision và LDAP Assertion Control cho conditional update khi server hỗ trợ.
-- Không nhầm assertion control với LDAP transaction hay change synchronization.
-- Giữ tombstone để ngăn event cũ tái tạo entry đã deprovision.
-- Lưu sync cookie/checkpoint bền vững và chỉ advance sau khi apply thành công.
-- Phân biệt application conflict với replication conflict của directory server.
-- Có conflict ledger, audit, retry, reconciliation và manual review.
-- Kiểm thử race condition trên LDAP server thực, không chỉ mock repository.
+- Define the system of record and field ownership before syncing.
+- Use business keys / stable identifiers; DNs can change.
+- Canonicalize according to each field's schema and contract.
+- Never rely on client timestamps as global ordering without guaranteed clocks and semantics.
+- Use revisions and LDAP Assertion Control for conditional updates when supported by the server.
+- Never confuse assertion control with LDAP transactions or change synchronization.
+- Retain tombstones to prevent stale events from recreating deprovisioned entries.
+- Persist sync cookies/checkpoints durably and advance only after successful apply.
+- Distinguish application-level conflicts from directory-server replication conflicts.
+- Maintain a conflict ledger, auditing, retries, reconciliation, and manual review.
+- Test race conditions against a real LDAP server, not solely mocked repositories.
 
-Tài liệu tham khảo:
+References:
 
-- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528): conditional operation, atomic assertion evaluation và result code assertionFailed.
-- [RFC 4533 — LDAP Content Synchronization Operation](https://www.rfc-editor.org/rfc/rfc4533): refreshOnly, refreshAndPersist, syncCookie và trạng thái add/modify/delete; RFC đang ở trạng thái Experimental.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): executeReadWrite và truy cập DirContext có quản lý.
-- [Spring LDAP — ContextExecutor API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/ContextExecutor.html): callback thực hiện thao tác trên DirContext.
-- [OpenLDAP 2.6 Administrator's Guide — Replication](https://openldap.org/doc/admin26/replication.html): syncrepl, entryCSN, contextCSN, refreshOnly và refreshAndPersist.
-- [Microsoft Learn — Polling for Changes Using uSNChanged](https://learn.microsoft.com/en-us/windows/win32/ad/polling-for-changes-using-usnchanged): cách dùng uSNChanged và giới hạn do giá trị không replicated giữa các DC.
-- [Microsoft Open Specifications — uSNChanged](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adls/b2bce146-f6e3-4d68-8348-3b71aeafdc9d): thuộc tính USN do local directory cấp và không replicated.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository abstraction và cấu hình Spring Data LDAP.
+- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528): conditional operations, atomic assertion evaluation, and the `assertionFailed` result code.
+- [RFC 4533 — LDAP Content Synchronization Operation](https://www.rfc-editor.org/rfc/rfc4533): `refreshOnly`, `refreshAndPersist`, `syncCookie`, and add/modify/delete states; currently Experimental status.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `executeReadWrite` and managed `DirContext` access.
+- [Spring LDAP — ContextExecutor API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/ContextExecutor.html): callback executing operations on `DirContext`.
+- [OpenLDAP 2.6 Administrator's Guide — Replication](https://openldap.org/doc/admin26/replication.html): `syncrepl`, `entryCSN`, `contextCSN`, `refreshOnly`, and `refreshAndPersist`.
+- [Microsoft Learn — Polling for Changes Using uSNChanged](https://learn.microsoft.com/en-us/windows/win32/ad/polling-for-changes-using-usnchanged): using `uSNChanged` and limitations because values are not replicated across DCs.
+- [Microsoft Open Specifications — uSNChanged](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adls/b2bce146-f6e3-4d68-8348-3b71aeafdc9d): USN attribute assigned by the local directory and not replicated.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository abstraction and Spring Data LDAP configuration.

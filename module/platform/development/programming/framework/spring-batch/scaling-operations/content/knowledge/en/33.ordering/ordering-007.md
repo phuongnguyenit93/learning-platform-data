@@ -1,27 +1,27 @@
-# Eventual order trong remote chunking của Spring Batch
+# Eventual Order in Spring Batch Remote Chunking
 
-> **Chương:** Ordering
+> **Chapter:** Ordering
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và xử lý phân tán phù hợp. Bài học đặt trọng tâm vào thứ tự khi nhiều worker xử lý chunk đồng thời, khả năng retry/restart, độ chính xác của side effect và việc lựa chọn kiến trúc theo tài nguyên thực tế.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and suitable distributed processing. This lesson focuses on ordering when multiple workers process chunks concurrently, retry/restart safety, side-effect accuracy, and choosing an architecture based on actual resources.
 
-Trong một step tuần tự, người học dễ hình dung item được đọc, xử lý và ghi lần lượt. Khi triển khai **remote chunking**, manager đọc input rồi gửi các chunk qua middleware tới nhiều worker, mỗi worker có tốc độ, độ trễ và lỗi riêng. Chunk gửi trước **không nhất thiết hoàn tất trước**, và reply đến trước **không chứng minh** kết quả nghiệp vụ của chunk đó được phép công bố trước.
+In a sequential step, it is easy to picture items being read, processed, and written one after another. When deploying **remote chunking**, the manager reads inputs and sends chunks over middleware to multiple workers, each with its own speed, latency, and failures. A chunk dispatched first **does not necessarily finish first**, and a reply arriving first **does not prove** that chunk's business result may be published first.
 
-**Eventual order** trong bài này là tên gọi thực dụng cho mô hình **cho phép xử lý/nhận kết quả tạm thời lệch thứ tự, sau đó sắp xếp, kiểm tra hoặc áp dụng theo một quy tắc nghiệp vụ được định nghĩa**. Đây **không phải một bảo đảm thứ tự mặc định** của Spring Batch hay một consistency level chuẩn của broker. Ta phải nêu rõ muốn giữ thứ tự ở đâu: **thứ tự file đầu ra**, **thứ tự thay đổi trạng thái của một đơn hàng**, **thứ tự commit**, hay **thứ tự người dùng nhìn thấy**.
+**Eventual order** in this lesson is a pragmatic term for a model that **allows intermediate processing/results to arrive out of order, then sorts, validates, or applies them according to a defined business rule**. It is **not a default ordering guarantee** of Spring Batch or a standard broker consistency level. You must state explicitly where order is preserved: **output file order**, **state transition order of an order entity**, **commit order**, or **order observed by users**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt thứ tự **input/read**, **chunk dispatch**, **broker delivery**, **worker processing**, **business commit**, **reply arrival** và **publish**.
-2. Giải thích vì sao remote chunking nhiều worker không tự bảo đảm global ordering, kể cả khi reader đọc file theo `ORDER BY`.
-3. Chọn giữa **không cần thứ tự**, **per-key order**, **thứ tự khi xuất file** và **global strict order** theo bất biến nghiệp vụ.
-4. Thiết kế **event ID + aggregate key + sequence/version + durable inbox + ordered projector** để chịu out-of-order, duplicate và gap.
-5. Tổ chức retry, rollback, timeout, redelivery và restart mà không bỏ qua event đến muộn hoặc tạo side effect kép.
-6. Đo backlog/reorder lag, head-of-line blocking, throughput và xây test cạnh tranh với các thứ tự hoàn thành cố ý bị đảo.
+1. Distinguish **input/read**, **chunk dispatch**, **broker delivery**, **worker processing**, **business commit**, **reply arrival**, and **publish** order.
+2. Explain why multi-worker remote chunking does not automatically guarantee global ordering, even when the reader queries with `ORDER BY`.
+3. Choose among **no ordering**, **per-key order**, **output-file order**, and **global strict order** based on business invariants.
+4. Design **event ID + aggregate key + sequence/version + durable inbox + ordered projector** to tolerate out-of-order arrivals, duplicates, and gaps.
+5. Structure retries, rollbacks, timeouts, redeliveries, and restarts without dropping late events or producing double side effects.
+6. Measure backlog/reorder lag, head-of-line blocking, and throughput, and build concurrency tests with deliberately inverted completion orders.
 
-## 1. Bài toán: manager đọc đúng thứ tự nhưng workers hoàn tất lệch
+## 1. Problem: Manager Reads in Order, Yet Workers Finish Skewed
 
-Giả sử một job đọc file thay đổi trạng thái đơn hàng đã được sắp theo sequence:
+Suppose a job reads an order state-change file already sorted by sequence:
 
 ~~~text
 Input:
@@ -32,19 +32,19 @@ Input:
   event 105: order-55 CANCELLED
 ~~~
 
-Manager gửi:
+The manager sends:
 
 ~~~text
-Chunk C-01 -> [101, 102] -> worker A (xử lý chậm)
-Chunk C-02 -> [103, 104] -> worker B (xử lý nhanh)
+Chunk C-01 -> [101, 102] -> worker A (slow processing)
+Chunk C-02 -> [103, 104] -> worker B (fast processing)
 Chunk C-03 -> [105]      -> worker C
 
-Thứ tự dispatch:  C-01, C-02, C-03
-Thứ tự hoàn tất:  C-02, C-03, C-01
-Thứ tự reply:     C-03, C-02, C-01 (cũng có thể khác)
+Dispatch order:   C-01, C-02, C-03
+Completion order: C-02, C-03, C-01
+Reply order:      C-03, C-02, C-01 (could also differ)
 ~~~
 
-Nếu worker B ghi ngay `SHIPPED` trong khi worker A chưa ghi `CREATED`/`PAID`, trạng thái đích có thể đi ngược logic. Nếu cả ba workers ghi vào một file chung, thứ tự dòng cũng có thể bị đảo hoặc dữ liệu ghi chồng lấn.
+If worker B immediately writes `SHIPPED` before worker A writes `CREATED`/`PAID`, target state can move backward logically. If all three workers write to one shared file, line order can also invert or writes can overlap.
 
 ~~~mermaid
 sequenceDiagram
@@ -62,48 +62,48 @@ sequenceDiagram
     B-->>M: Reply C-02
     A->>D: Commit C-01 later
     A-->>M: Reply C-01
-    Note over M,D: Đọc đúng thứ tự không đồng nghĩa commit đúng thứ tự
+    Note over M,D: Reading in order does not mean committing in order
 ~~~
 
-**Không được suy ra** “thứ tự item đúng vì manager có một `ItemReader`” khi worker xử lý đồng thời. Một chunk bản thân cũng có thể chứa nhiều item, và thứ tự thực thi side effects bên trong chunk còn phụ thuộc processor/writer và concurrency ứng dụng.
+**Never deduce** “item order is preserved because the manager has one `ItemReader`” when workers process concurrently. A chunk itself can hold multiple items, and side-effect execution order inside a chunk still depends on processor/writer logic and application concurrency.
 
-## 2. Bảy loại thứ tự cần phân biệt
+## 2. Seven Kinds of Order to Distinguish
 
-| Loại | Diễn giải | Có được bảo đảm khi tăng remote workers? |
+| Type | Explanation | Guaranteed When Scaling Remote Workers? |
 | --- | --- | --- |
-| **Source order** | Vị trí vật lý/logical của item trong snapshot | Có thể biết nếu nguồn có key/sort ổn định; không đồng nghĩa thứ tự hoàn tất |
-| **Read order** | Thứ tự reader trả item cho manager | Phụ thuộc reader/SQL/snapshot; cần `ORDER BY` hoặc thứ tự file |
-| **Dispatch order** | Manager gửi các chunk requests theo thứ tự nào | Có thể có thứ tự tại producer; middleware/concurrency có thể làm delivery khác |
-| **Delivery order** | Worker nhận requests theo thứ tự nào | Tùy broker/partition/consumer/ack/redelivery |
-| **Completion/commit order** | Worker nào hoàn tất xử lý và commit trước | **Không** được bảo đảm khi nhiều workers độc lập |
-| **Reply arrival order** | Manager nhận xác nhận nào trước | Phụ thuộc network, broker, concurrency; **không** là commit order |
-| **Publish/visible order** | Kết quả được downstream nhìn thấy theo thứ tự nào | Phải thiết kế riêng nếu nghiệp vụ yêu cầu |
+| **Source order** | Physical/logical item position in the snapshot | Knowable if source has stable key/sort; does not imply completion order |
+| **Read order** | Order the reader returns items to the manager | Depends on reader/SQL/snapshot; needs `ORDER BY` or file order |
+| **Dispatch order** | Order the manager sends chunk requests | Can be ordered at producer; middleware/concurrency can change delivery |
+| **Delivery order** | Order workers receive requests | Depends on broker/partition/consumer/ack/redelivery |
+| **Completion/commit order** | Which worker finishes and commits first | **Not** guaranteed across independent workers |
+| **Reply arrival order** | Which acknowledgement the manager receives first | Depends on network, broker, concurrency; **not** commit order |
+| **Publish/visible order** | Order downstream observes results | Must be designed explicitly if business requires it |
 
-Ví dụ, trong một hệ thống Kafka, thứ tự được định nghĩa **trong một topic partition**, không có global FIFO giữa mọi partitions. Ngay cả khi broker deliver message theo offset trong một partition, việc ứng dụng xử lý **song song sau khi nhận** hoặc retry/redelivery vẫn có thể làm side effects hoàn tất khác thứ tự.
+For instance, in Kafka, order is defined **within a single topic partition**, with no global FIFO across partitions. Even when the broker delivers messages by offset within a partition, **parallel application processing after receipt** or retries/redeliveries can still complete side effects out of order.
 
-Với RabbitMQ, một queue có thể giao các deliveries theo thứ tự nhất định tùy consumer setup, nhưng **nhiều consumers, prefetch, requeue và xử lý bất đồng bộ** không cho phép coi business commits là global FIFO. Cần kiểm tra hợp đồng của broker/adapter **và** cách worker thực thi.
+With RabbitMQ, a queue can dispatch deliveries in a certain order depending on consumer setup, yet **multiple consumers, prefetch, requeues, and async processing** forbid treating business commits as global FIFO. Verify both the broker/adapter contract **and** worker execution behavior.
 
-### Reader SQL cũng phải có thứ tự xác định
+### Reader SQL Must Also Be Deterministically Ordered
 
 ~~~sql
--- Nên có sort key ổn định; created_at một mình có thể trùng.
+-- A stable sort key is recommended; created_at alone can have duplicates.
 SELECT id, aggregate_id, aggregate_seq, payload
 FROM input_event
 WHERE source_version = :sourceVersion
 ORDER BY aggregate_id, aggregate_seq, id;
 ~~~
 
-`ORDER BY` tạo thứ tự truy vấn; nếu input thay đổi giữa nhiều chunk/page, thứ tự hoặc tập item có thể **drift**. Dùng snapshot/manifest, watermark và key ổn định phù hợp. Dù reader trả đúng thứ tự, việc **worker commit** vẫn có thể lệch.
+`ORDER BY` defines query order; if inputs mutate across chunks/pages, item order or membership can **drift**. Use appropriate snapshots/manifests, watermarks, and stable keys. Even when the reader returns rows in order, **worker commits** can still skew.
 
-## 3. Remote chunking hoạt động ở mức nào?
+## 3. At What Level Does Remote Chunking Operate?
 
-Theo mô hình Spring Batch Integration remote chunking thông dụng:
+Under the common Spring Batch Integration remote chunking pattern:
 
-1. Manager giữ `ItemReader` và tạo các chunk từ items đọc được.
-2. Manager gửi **chunk requests** tới middleware.
-3. Worker nhận chunk, chạy phần xử lý/ghi bằng các thành phần thích hợp.
-4. Worker phản hồi kết quả để manager điều phối tiến độ/trạng thái.
-5. `JobRepository`/`StepExecution` phản ánh lifecycle của step theo cấu hình và phiên bản đang dùng.
+1. The manager owns the `ItemReader` and assembles chunks from read items.
+2. The manager sends **chunk requests** to middleware.
+3. Workers receive chunks and run processing/writing using configured components.
+4. Workers reply with outcomes so the manager coordinates progress/status.
+5. `JobRepository`/`StepExecution` reflects step lifecycle according to configuration and version.
 
 ~~~mermaid
 flowchart LR
@@ -122,34 +122,34 @@ flowchart LR
     Q --> M["Manager step"]
 ~~~
 
-**Không** đồng nhất remote chunking với remote partitioning:
+**Do not equate** remote chunking with remote partitioning:
 
-| Mô hình | Ai đọc input? | Đơn vị gửi đi | Ý nghĩa với ordering |
+| Pattern | Who Reads Input? | Dispatched Unit | Ordering Implication |
 | --- | --- | --- | --- |
-| **Remote chunking** | Thông thường manager | Chunk items | Chunk được dispatch tuần tự nhưng worker completion có thể lệch |
-| **Remote partitioning** | Worker step | StepExecution/ExecutionContext theo partition | Mỗi partition đọc phạm vi riêng, không có total order giữa partitions |
-| **Local multi-threaded step** | Một step với các chunk threads | Chunk task trong JVM | Có thể lệch thứ tự dù không có broker |
-| **Parallel steps** | Mỗi step/flow có reader riêng | Flow/step execution | Không có thứ tự giữa các flows trừ khi có dependency rõ |
+| **Remote chunking** | Typically manager | Chunk items | Chunks dispatch sequentially, yet worker completion can skew |
+| **Remote partitioning** | Worker step | `StepExecution`/`ExecutionContext` per partition | Each partition reads its own slice; no total order across partitions |
+| **Local multi-threaded step** | One step with chunk threads | Chunk tasks in JVM | Can skew order even without a broker |
+| **Parallel steps** | Each step/flow has its own reader | Flow/step executions | No order across flows without explicit dependencies |
 
-Các kiểu message request/reply, correlation, timeout và transaction phụ thuộc **Spring Batch/Spring Integration version và adapter**. Không dựa vào một tên class/field `sequence` giả định để suy ra framework có bộ **reorder business events** tự động.
+Request/reply message types, correlation, timeouts, and transactions depend on **Spring Batch/Spring Integration versions and adapters**. Never infer from an assumed `sequence` class/field name that the framework provides an automatic **business event reorderer**.
 
-## 4. Định nghĩa thứ tự đúng theo nghiệp vụ
+## 4. Defining Order Accurately by Business Domain
 
-Trước khi chọn giải pháp, phải trả lời câu hỏi **“thứ tự của cái gì?”**.
+Before choosing a solution, answer **“order of what?”**.
 
-### 4.1. Không cần thứ tự
+### 4.1. No Ordering Needed
 
-Ví dụ mỗi item cập nhật một khách hàng độc lập, kết quả là một tập rows không quan trọng vị trí. Khi đó:
+For example, each item updates an independent customer, yielding a set of rows whose order does not matter. Then:
 
-- Worker có thể commit theo bất kỳ thứ tự nào.
-- Cần unique business key/idempotency để replay không tạo trùng.
-- Trước publish, kiểm tra **đủ tập input/output**, không cần ép commit FIFO.
+- Workers can commit in any order.
+- Unique business keys / idempotency prevent duplicates on replay.
+- Before publishing, verify **full input/output coverage** rather than forcing FIFO commits.
 
-**Đây thường là lựa chọn scale tốt nhất** nếu yêu cầu nghiệp vụ cho phép.
+**This is usually the most scalable option** when business rules permit.
 
-### 4.2. Per-key order
+### 4.2. Per-Key Order
 
-Ví dụ các sự kiện của **cùng orderId**:
+For example, events for **the same `orderId`**:
 
 ~~~text
 order-42, seq 1: CREATED
@@ -157,46 +157,46 @@ order-42, seq 2: PAID
 order-42, seq 3: SHIPPED
 ~~~
 
-Mục tiêu:
+Goal:
 
 ~~~text
-Với mỗi (tenantId, orderId):
-  áp dụng seq=1 trước seq=2 trước seq=3.
-Không yêu cầu order-42 và order-55 phải đồng bộ thứ tự với nhau.
+For each (tenantId, orderId):
+  apply seq=1 before seq=2 before seq=3.
+No requirement that order-42 and order-55 synchronize order with each other.
 ~~~
 
-Đây là **thứ tự theo aggregate key**. Có thể shard/route theo key, giữ một worker tuần tự cho từng key, hoặc **nhận events lệch thứ tự rồi xếp lại** tại một inbox/sequencer bền vững.
+This is **per-aggregate-key ordering**. Shard/route by key, keep one sequential worker per key, or **accept out-of-order arrivals and re-order them** in a durable inbox/sequencer.
 
-### 4.3. Thứ tự file/report đầu ra
+### 4.3. Output File/Report Order
 
-Nếu cần một CSV cuối cùng sắp theo `(businessDate, orderId)`, workers **không cần commit theo thứ tự**. Họ có thể ghi nhiều staged objects/rows riêng, rồi một bước merge/sort cuối tạo report có thứ tự ổn định.
+If a single final CSV must be sorted by `(businessDate, orderId)`, workers **do not need to commit in order**. They can write separate staged objects/rows, and a final merge/sort step produces the deterministically ordered report.
 
-### 4.4. Global strict order
+### 4.4. Global Strict Order
 
-Một số workflow yêu cầu **tất cả side effects** phải xảy ra đúng thứ tự 1, 2, 3, ... trên toàn hệ thống.
+Some workflows require **all side effects** to happen strictly in global order 1, 2, 3, ... system-wide.
 
-Đó là ràng buộc mạnh; phải dùng **sequencer/serial execution hoặc một giao thức ordering tập trung** phù hợp, có thể hạn chế parallelism. Không thể đạt global strict business commit order chỉ bằng cách đọc FIFO rồi phân phối công việc tự do cho 20 workers.
+That is a strong constraint; use an appropriate **sequencer/serial execution or centralized ordering protocol**, accepting constrained parallelism. You cannot achieve strict global business commit order merely by reading FIFO and scattering chunks freely to 20 workers.
 
-### 4.5. “Eventual order” không đồng nghĩa eventual consistency
+### 4.5. “Eventual Order” Is Not Eventual Consistency
 
-- *Eventual consistency* nói về trạng thái các bản sao/điểm đọc cuối cùng hội tụ theo hợp đồng hệ thống.
-- *Out-of-order processing* nói về **thứ tự quan sát/thực thi** các sự kiện.
-- *Eventual ordered publication* trong bài này là **một thiết kế ứng dụng**: tạm lưu kết quả rồi công bố/áp dụng theo sequence khi đủ điều kiện.
+- *Eventual consistency* describes replica/read convergence under system contracts.
+- *Out-of-order processing* describes **execution/observation order** of events.
+- *Eventual ordered publication* in this lesson is **an application design**: durably buffer results and publish/apply them in sequence when preconditions hold.
 
-**Một hệ thống có thể eventually consistent nhưng vẫn áp dụng sai thứ tự vĩnh viễn** nếu không có sequence và logic reconciliation. Ngược lại, có thể xử lý chunks lệch thứ tự nhưng tạo output cuối cùng đúng order bằng bước merge.
+**A system can be eventually consistent yet stay permanently misordered** without sequence tracking and reconciliation logic. Conversely, you can process chunks out of order yet produce a properly ordered final output via a merge step.
 
-## 5. Vì sao không nên dựa vào timestamp làm thứ tự?
+## 5. Why Not Rely on Timestamps as Ordering?
 
-Giả sử hai producers tạo events:
+Suppose two producers emit events:
 
 ~~~text
 2026-11-26T08:15:10.001Z event A
 2026-11-26T08:15:10.001Z event B
 ~~~
 
-Timestamp trùng; clocks khác nhau có drift; network delay khiến event đến muộn. `eventTime` hữu ích cho analytics và windowing, nhưng **không phải total order duy nhất** trừ khi giao thức nghiệp vụ đã định nghĩa rõ tie-breaker và producer consistency.
+Timestamps collide; clocks drift across hosts; network delays cause late arrivals. `eventTime` is useful for analytics and windowing, yet **is not a unique total order** unless the business protocol explicitly defines tie-breakers and producer consistency.
 
-### Metadata khuyến nghị
+### Recommended Metadata
 
 ~~~json
 {
@@ -212,53 +212,53 @@ Timestamp trùng; clocks khác nhau có drift; network delay khiến event đế
 }
 ~~~
 
-Đây là mẫu dữ liệu minh họa; `payloadHash` là placeholder, không phải SHA-256 hợp lệ. Hệ thống thật cần canonical payload representation và source identity ổn định.
+This is an illustrative data sample; `payloadHash` is a placeholder, not a valid SHA-256 digest. Real systems need canonical payload representations and stable source identities.
 
-**Một event cần có:**
+**Every event needs:**
 
-- `eventId` ổn định qua retry/redelivery.
-- `aggregateId` (và tenant/namespace) để biết **mỗi chuỗi có thứ tự riêng**.
-- `sequence` hoặc version do **nguồn có thẩm quyền** cấp theo luật nhất quán.
-- `sourceVersion`/manifest nếu cần đóng băng tập nguồn cho restart.
-- Payload fingerprint để phát hiện **cùng eventId nhưng payload thay đổi**.
+- `eventId` stable across retries/redeliveries.
+- `aggregateId` (plus tenant/namespace) indicating **which chain has its own order**.
+- `sequence` or version issued by **an authoritative source** under consistent rules.
+- `sourceVersion`/manifest if the source set must be frozen for restarts.
+- Payload fingerprint to detect **same `eventId` with mutated payload**.
 
-### Sequence có cần liên tiếp không?
+### Must Sequences Be Contiguous?
 
-Không phải luồng dữ liệu nào cũng phát số 1, 2, 3 liên tiếp. Một CDC offset toàn cục có thể nhảy đối với từng aggregate. Nếu không có sequence liên tiếp **cho từng aggregate**, không thể lấy quy tắc `lastSeq+1` một cách máy móc.
+Not every data stream emits contiguous 1, 2, 3 numbers. A global CDC offset can jump relative to a single aggregate. Without contiguous per-aggregate sequences, you cannot mechanically apply a `lastSeq+1` rule.
 
-Các lựa chọn cần định nghĩa:
+Options to define explicitly:
 
-1. Cấp sequence **liên tục per aggregate** tại nguồn.
-2. Gắn `previousEventId` hoặc predecessor version để biết dependencies.
-3. Dùng một watermark/end-of-stream/manifest đã chốt và sắp theo key có thứ tự, với cách phát hiện các events còn thiếu.
+1. Issue **contiguous per-aggregate sequences** at the source.
+2. Attach `previousEventId` or predecessor version to declare dependencies.
+3. Use a frozen watermark/end-of-stream/manifest and sort by ordered key, with checks for missing events.
 
-**Đừng coi “seq mới lớn hơn” là đủ** nếu một sự kiện ở giữa có side effect bắt buộc.
+**Never assume “higher seq is enough”** when an intermediate event carries a mandatory side effect.
 
-## 6. Anti-pattern: worker cập nhật trạng thái order trực tiếp
+## 6. Anti-Pattern: Workers Updating Order State Directly
 
-Ví dụ processor nhận từng event, writer làm:
+Suppose the processor receives an event and the writer runs:
 
 ~~~java
-// NGUY HIỂM nếu event 3 đến trước event 1, 2:
+// DANGEROUS if event 3 arrives before events 1, 2:
 jdbc.update(
     "UPDATE orders SET status=? WHERE tenant_id=? AND order_id=?",
     event.newStatus(), event.tenantId(), event.orderId());
 ~~~
 
-Kịch bản:
+Scenario:
 
 ~~~text
-Worker B ghi order-42 SHIPPED (seq 3)
-Worker A ghi order-42 PAID    (seq 2) đến muộn
+Worker B writes order-42 SHIPPED (seq 3)
+Worker A writes order-42 PAID    (seq 2) arriving late
 
-Trạng thái cuối có thể bị hạ từ SHIPPED về PAID.
+Final state can regress from SHIPPED back to PAID.
 ~~~
 
-Thêm `synchronized` trong một worker JVM **không** bảo vệ các worker JVM khác. Unique key trên `eventId` cũng **không đủ**, vì event 2 và event 3 là **hai sự kiện khác nhau, đều hợp lệ**, chỉ bị đảo thứ tự.
+Adding `synchronized` inside one worker JVM **does not** protect other worker JVMs. A unique constraint on `eventId` is also **insufficient**, because event 2 and event 3 are **two distinct valid events** that merely arrived out of order.
 
-### Khi nào conditional monotonic version update đủ?
+### When Is a Conditional Monotonic Version Update Enough?
 
-Nếu mỗi event là **snapshot đầy đủ trạng thái mới** và nghiệp vụ cho phép bỏ qua state cũ khi state mới đã áp dụng, có thể dùng:
+If each event carries **a complete snapshot of the new state** and business rules permit skipping old states once a newer state has applied, you can use:
 
 ~~~sql
 UPDATE orders
@@ -268,49 +268,49 @@ WHERE tenant_id = :tenantId
   AND last_version < :newVersion;
 ~~~
 
-Nhưng đây là mô hình **last-version-wins**:
+However, this is **last-version-wins**:
 
-- Event version 3 có thể áp dụng trước 2, sau đó version 2 bị bỏ qua.
-- Điều đó **chỉ hợp lệ** nếu event 2 không mang tác dụng nghiệp vụ bắt buộc (ví dụ thanh toán, ghi ledger, gửi email).
-- Nếu events là **commands/deltas** cần thực hiện tuần tự, bỏ event 2 gây mất tác dụng.
+- Version 3 can apply before 2, after which version 2 is ignored.
+- This is **valid only** if event 2 carries no mandatory side effect (e.g., payment capture, ledger entry, email).
+- If events are **commands/deltas** that must execute sequentially, dropping event 2 loses effects.
 
-**Không áp dụng last-version-wins cho giao dịch tài chính** nếu mỗi event biểu diễn một thay đổi tiền độc lập. Muốn an toàn, phải giữ từng operation và thứ tự của nó theo contract.
+**Never use last-version-wins for financial transactions** where each event represents an independent monetary change. Preserve every operation and its contractual sequence.
 
-## 7. Giải pháp A: xử lý tuần tự theo aggregate key
+## 7. Solution A: Sequential Processing per Aggregate Key
 
-Một thiết kế có thể chọn:
+One possible design:
 
 ~~~text
 Route key = (tenantId, orderId)
 
-Mọi events của cùng orderId
-  -> cùng một logical shard/consumer
-  -> xử lý tuần tự theo source sequence
+All events for the same orderId
+  -> same logical shard/consumer
+  -> processed sequentially in source sequence order
 
-Các orderId khác nhau
-  -> nhiều shards/consumers xử lý song song
+Different orderIds
+  -> multiple shards/consumers running in parallel
 ~~~
 
-### Điều kiện để thật sự giữ order
+### Conditions to Truly Preserve Order
 
-| Điều kiện | Vì sao |
+| Condition | Why |
 | --- | --- |
-| Producer cấp sequence có thẩm quyền | Worker biết event nào phải đi trước |
-| Cùng aggregate key vào cùng ordered lane | Không có hai workers độc lập cạnh tranh event của cùng aggregate |
-| Một lane không thực thi side effects đồng thời | Delivery FIFO không tự đảm bảo commit FIFO |
-| Retry event lỗi không cho event sau vượt lên | Tránh bỏ qua predecessor |
-| Worker failover giữ checkpoint và lock ownership | Worker cũ và mới không cùng áp dụng |
-| Business writer idempotent | Redelivery/ACK loss vẫn có thể gửi lại |
+| Authoritative producer sequences | Workers know which event must go first |
+| Same aggregate key enters same ordered lane | No two independent workers race on the same aggregate |
+| One lane does not run concurrent side effects | Delivery FIFO does not guarantee commit FIFO |
+| Retrying a failed event blocks later events | Avoids skipping predecessors |
+| Worker failover preserves checkpoints and lock ownership | Old and new workers never apply concurrently |
+| Business writer is idempotent | Redelivery / lost ACKs can still replay events |
 
-**Lưu ý:** Remote chunking manager chia theo **kích thước chunk của chuỗi đọc**, không mặc nhiên gom tất cả events của một `orderId` vào cùng broker partition hoặc cùng worker. Đặt Kafka message key chỉ theo `chunkId` sẽ không tự bảo vệ per-order ordering nếu một order trải qua nhiều chunks.
+**Note:** Remote chunking managers split by **read chunk size**, not automatically grouping all events of one `orderId` into the same broker partition or worker. Setting Kafka message keys solely to `chunkId` will not protect per-order ordering if an order spans chunks.
 
-### Nếu routing không thể bảo đảm
+### When Routing Cannot Be Guaranteed
 
-Khi order events nằm xen kẽ trong file và nhiều chunk workers cùng xử lý, việc ép một worker/aggregate qua một adapter tùy chỉnh có thể phức tạp. **Durable inbox + ordered projector** thường dễ giải thích và kiểm thử hơn: remote workers xử lý chunk để **stage** events, còn một tầng riêng áp dụng chúng đúng thứ tự theo key.
+When order events interleave in a file and multiple chunk workers process concurrently, forcing one worker/aggregate via custom adapters can be complex. **Durable inbox + ordered projector** is often simpler to reason about and test: remote workers process chunks to **stage** events, while a separate layer applies them in per-key order.
 
-## 8. Giải pháp B: nhận bất kỳ thứ tự, lưu durable inbox rồi apply theo sequence
+## 8. Solution B: Receive in Any Order, Persist to Durable Inbox, Then Apply in Sequence
 
-Đây là một kiến trúc thực dụng khi remote chunking cần throughput cao nhưng đích yêu cầu **per-order state transitions đúng thứ tự**.
+This is a practical architecture when remote chunking needs high throughput while the target requires **ordered per-order state transitions**.
 
 ~~~mermaid
 flowchart LR
@@ -326,29 +326,29 @@ flowchart LR
     P --> M["Reconciliation / publish gate"]
 ~~~
 
-**Ý tưởng cốt lõi:**
+**Core idea:**
 
-1. Manager/worker có thể vận chuyển và nhận events lệch thứ tự.
-2. Remote worker **chỉ lưu event có identity bền vững** vào inbox bằng transaction, chống ghi trùng.
-3. Ordered projector đọc **event kế tiếp cần áp dụng** của từng aggregate, khóa trạng thái/claim đúng cách và commit hiệu ứng.
-4. Event tương lai đến sớm được lưu `PENDING`; không tự bỏ qua predecessor.
-5. Việc một chunk remote hoàn tất có thể chỉ chứng minh **đã stage inbox**, chưa chứng minh trạng thái nghiệp vụ cuối đã được áp dụng đủ.
+1. Manager/workers may transport and receive events out of order.
+2. Remote workers **only persist events with durable identities** into the inbox transactionally, preventing duplicate writes.
+3. The ordered projector reads **the next applicable event** per aggregate, locks state/claims properly, and commits effects.
+4. Early future events remain `PENDING`; predecessors are never skipped automatically.
+5. A remote chunk finishing proves only **inbox staging**, not yet that final business state has applied completely.
 
-### Hai tiêu chí hoàn tất khác nhau
+### Two Different Completion Criteria
 
-| Stage | Hoàn thành khi | Có thể báo gì? |
+| Stage | Complete When | What Can Be Reported? |
 | --- | --- | --- |
-| **Remote chunk ingestion** | Tất cả items của snapshot được ghi vào inbox/đã phân loại theo contract | `INGESTED` hoặc bước Batch ingestion `COMPLETED` |
-| **Ordered projection** | Mọi event phải áp dụng đã được apply đúng predecessor, không còn gap/unknown | `APPLIED/RECONCILED` |
-| **Publication** | Kiểm toán dữ liệu và side effects đạt quality gate | Có thể publish cho downstream |
+| **Remote chunk ingestion** | All snapshot items are persisted in inbox / classified per contract | `INGESTED` or ingestion Batch step `COMPLETED` |
+| **Ordered projection** | All applicable events applied after predecessors; no unresolved gaps | `APPLIED/RECONCILED` |
+| **Publication** | Data audit and side effects pass quality gates | Safe to publish downstream |
 
-Nếu người dùng nghiệp vụ hiểu `BatchStatus.COMPLETED` là “đơn hàng đã ở trạng thái cuối”, **không** để job chỉ hoàn tất ingestion rồi báo nghiệp vụ thành công. Tạo orchestration/step kiểm tra projection hoặc một trạng thái workflow tách biệt với tên rõ ràng.
+If business users interpret `BatchStatus.COMPLETED` as “orders are in their final state”, **do not** let the job finish ingestion alone and report business success. Add orchestration/steps checking projection completeness or separate clearly named workflow states.
 
-## 9. Thiết kế PostgreSQL inbox và projection
+## 9. PostgreSQL Inbox and Projection Design
 
-Để minh họa, giả sử source bảo đảm `sequence` **liên tiếp từ 1 cho mỗi (tenantId, orderId)**. Nếu nguồn không bảo đảm điều này, phải đổi thuật toán dựa trên predecessor/watermark thay vì sao chép `last_sequence+1`.
+For illustration, assume the source guarantees **contiguous `sequence` starting from 1 per `(tenantId, orderId)`**. If the source does not guarantee this, switch to predecessor/watermark algorithms rather than copying `last_sequence+1`.
 
-### 9.1. Bảng nhận events bất kể arrival order
+### 9.1. Table Receiving Events Regardless of Arrival Order
 
 ~~~sql
 CREATE TABLE order_event_inbox (
@@ -370,14 +370,14 @@ ON order_event_inbox (tenant_id, order_id, event_seq)
 WHERE applied_at IS NULL;
 ~~~
 
-Hai constraints phục vụ mục đích khác nhau:
+The two constraints serve distinct purposes:
 
-- `PRIMARY KEY(tenant_id, event_id)` ngăn **cùng event** được nhận lặp.
-- `UNIQUE(tenant_id, order_id, event_seq)` chặn **hai event khác nhau cùng chiếm một vị trí thứ tự** của một order.
+- `PRIMARY KEY(tenant_id, event_id)` blocks **the same event** from duplicate ingestion.
+- `UNIQUE(tenant_id, order_id, event_seq)` blocks **two different events from claiming the same sequence slot** of an order.
 
-Không tự `ON CONFLICT DO NOTHING` cho tất cả ràng buộc, vì cùng sequence nhưng event ID/payload khác nhau là **identity conflict**, cần điều tra.
+Never blindly `ON CONFLICT DO NOTHING` across all constraints, because same sequence with differing event ID/payload is an **identity conflict** requiring investigation.
 
-### 9.2. Bảng trạng thái hiện hành
+### 9.2. Current State Table
 
 ~~~sql
 CREATE TABLE order_projection (
@@ -390,23 +390,23 @@ CREATE TABLE order_projection (
 );
 ~~~
 
-`last_sequence` là **watermark đã apply**, không phải sequence lớn nhất đã nhận. Nếu inbox có seq 3 nhưng chưa có seq 2, `last_sequence` vẫn là 1.
+`last_sequence` is the **applied watermark**, not the highest received sequence. If the inbox holds seq 3 without seq 2, `last_sequence` stays at 1.
 
-### 9.3. Ví dụ trạng thái khi nhận lệch
+### 9.3. State Evolution Example Under Skewed Arrival
 
-| Thời điểm | Inbox mới nhận | `last_sequence` | Projection |
+| Time | Newly Received Inbox Event | `last_sequence` | Projection |
 | --- | --- | ---: | --- |
-| T0 | Chưa có | 0 | `UNINITIALIZED` |
-| T1 | seq 3 (`SHIPPED`) | 0 | Chưa apply |
+| T0 | None | 0 | `UNINITIALIZED` |
+| T1 | seq 3 (`SHIPPED`) | 0 | Not applied yet |
 | T2 | seq 1 (`CREATED`) | 1 | `CREATED` |
-| T3 | seq 2 (`PAID`) | 3 sau khi drain 2 rồi 3 | `SHIPPED` |
-| T4 | redelivery seq 2 | 3 | Duplicate no-op (payload phải khớp) |
+| T3 | seq 2 (`PAID`) | 3 after draining 2 then 3 | `SHIPPED` |
+| T4 | redelivery seq 2 | 3 | Duplicate no-op (payload must match) |
 
-Đây là kết quả **của projector được thiết kế trong bài**, không phải Spring Batch tự động reorder chunks.
+This is an outcome **of the projector designed here**, not Spring Batch automatically reordering chunks.
 
-## 10. ItemWriter của remote worker chỉ ghi inbox idempotent
+## 10. Remote Worker `ItemWriter` Writes Only Idempotently to Inbox
 
-Ví dụ Java 17, Spring Batch 5.x, Spring JDBC và PostgreSQL:
+Java 17, Spring Batch 5.x, Spring JDBC, and PostgreSQL example:
 
 ~~~java
 public record OrderStatusEvent(
@@ -419,7 +419,7 @@ public record OrderStatusEvent(
         String payloadHash) {}
 ~~~
 
-Các trường trên phải đến từ **nguồn đã được xác thực/chốt**; không tự tạo `eventId = UUID.randomUUID()` mỗi lần `process(...)` nếu cùng business event có thể được gửi lại.
+These fields must come from a **validated/frozen source**; never generate `eventId = UUID.randomUUID()` inside `process(...)` if the same business event can be resent.
 
 ~~~java
 import org.springframework.batch.item.Chunk;
@@ -455,7 +455,7 @@ public final class OrderInboxWriter
                     event.payloadHash());
 
             if (inserted == 1) {
-                continue; // Event mới, chưa có nghĩa đã apply.
+                continue; // New event, does not mean already applied.
             }
 
             Boolean same = jdbc.queryForObject(
@@ -479,49 +479,49 @@ public final class OrderInboxWriter
 
             if (!Boolean.TRUE.equals(same)) {
                 throw new IllegalStateException(
-                        "Trùng eventId với payload/sequence khác");
+                        "Duplicate eventId with different payload/sequence");
             }
-            // Delivery trùng hợp lệ: giữ nguyên applied_at.
+            // Valid duplicate delivery: preserve existing applied_at.
         }
     }
 }
 ~~~
 
-**Giới hạn và điều kiện:**
+**Limits and conditions:**
 
-1. Hai public top-level types ở hai code blocks cần đặt trong **các file Java riêng**; đây là ví dụ không chứa mọi bean/imports.
-2. Writer phải được gọi bên trong **transaction phù hợp với datasource của bảng inbox**; timeout/rollback cần được test trên database thực tế.
-3. `ON CONFLICT (tenant_id,event_id) DO NOTHING` chỉ xử lý đúng duplicate key; nếu `UNIQUE(tenant_id,order_id,event_seq)` bị vi phạm bởi event khác thì transaction fail — đó là một tín hiệu conflict **không tự skip**.
-4. Trường hợp duplicate đã commit trước đó, kiểm tra payload phải **phù hợp** mới được no-op. Không xóa hoặc reset `applied_at` sau restart.
-5. Với isolation/driver khác nhau, kiểm thử concurrent inserts và visibility; ví dụ không phải câu SQL portable sang mọi DBMS.
-6. `ItemWriter.write` trả về không đồng nghĩa transaction đã commit. Chỉ sau commit mới có thể coi event đã được inbox nhận bền vững.
-7. Đây là **ingestion writer**, chưa thực thi side effects của trạng thái order. Projector ở bước sau mới quyết định apply.
+1. The two public top-level types in the two code blocks belong in **separate Java files**; this snippet omits full beans and imports.
+2. The writer must run inside a **transaction bound to the inbox table's DataSource**; test timeouts/rollbacks on the real database.
+3. `ON CONFLICT (tenant_id,event_id) DO NOTHING` handles only duplicate keys; if `UNIQUE(tenant_id,order_id,event_seq)` fails due to another event, the transaction fails — a conflict signal **never to skip automatically**.
+4. For previously committed duplicates, verify payloads **match** before no-op. Never clear or reset `applied_at` on restart.
+5. Test concurrent inserts and visibility under your exact isolation level/driver; this SQL is not portable across every DBMS.
+6. `ItemWriter.write` returning does not mean the transaction committed. Only after commit is the event durably in the inbox.
+7. This is an **ingestion writer**, not yet executing order-state side effects. The downstream projector decides when to apply.
 
-### Vì sao không lưu received count làm sequence?
+### Why Not Store Received Count as Sequence?
 
-`event_seq` do nguồn nghiệp vụ quyết định thứ tự; `arrived_at`/identity column trong DB chỉ phản ánh **thứ tự đến**, có thể đảo khi transport/retry. Nếu lấy số thứ tự insert làm “sequence mới”, bạn đang hợp thức hóa out-of-order thành một thứ tự sai.
+`event_seq` expresses source business order; `arrived_at` or a DB identity column reflects only **arrival order**, which transport/retries can scramble. Using insertion order as a “new sequence” legitimizes out-of-order delivery into permanent wrong order.
 
-## 11. Ordered projector: chỉ apply next expected sequence
+## 11. Ordered Projector: Apply Only Next Expected Sequence
 
-Trong ví dụ này, `order_projection.last_sequence` khởi tạo bằng 0. Một projector dành cho từng aggregate xử lý các events đã nhận nhưng chưa apply:
+In this example, `order_projection.last_sequence` initializes to 0. A per-aggregate projector processes received-but-unapplied events:
 
 ~~~sql
--- PostgreSQL, giả lập một transaction APPLY cho một order.
+-- PostgreSQL, simulating an APPLY transaction for one order.
 BEGIN;
 
--- Tạo row trạng thái ban đầu nếu chưa có.
+-- Create initial state row if missing.
 INSERT INTO order_projection
     (tenant_id, order_id, last_sequence, current_status)
 VALUES (:tenantId, :orderId, 0, 'UNINITIALIZED')
 ON CONFLICT (tenant_id, order_id) DO NOTHING;
 
--- Khóa row của aggregate để projector khác không apply đồng thời.
+-- Lock the aggregate row so another projector cannot apply concurrently.
 SELECT last_sequence
 FROM order_projection
 WHERE tenant_id = :tenantId AND order_id = :orderId
 FOR UPDATE;
 
--- Ứng dụng lấy last_sequence, tính next = last_sequence + 1.
+-- Application extracts last_sequence and computes next = last_sequence + 1.
 SELECT event_id, event_seq, new_status
 FROM order_event_inbox
 WHERE tenant_id = :tenantId
@@ -530,7 +530,7 @@ WHERE tenant_id = :tenantId
   AND applied_at IS NULL
 FOR UPDATE;
 
--- Chỉ nếu tìm thấy event kế tiếp và validate transition hợp lệ:
+-- Only if next event is found and transition validates:
 UPDATE order_projection
 SET current_status = :newStatus,
     last_sequence = :nextSequence,
@@ -548,89 +548,89 @@ WHERE tenant_id = :tenantId
 COMMIT;
 ~~~
 
-Đây là **trình tự SQL minh họa**, không phải một script chạy độc lập: `:nextSequence`, `:previousSequence` và `:eventId` do ứng dụng tính từ kết quả `SELECT`; nếu không có event kế tiếp phải **không chạy UPDATE** và kết thúc/commit transaction an toàn. Ứng dụng phải kiểm tra update row counts và transaction outcome; không coi `UPDATE ... WHERE last_sequence=...` trả 0 rows là thành công.
+This is an **illustrative SQL sequence**, not a standalone runnable script: `:nextSequence`, `:previousSequence`, and `:eventId` are computed by the application from `SELECT` results; if no next event exists, **skip the UPDATEs** and end/commit cleanly. Always check affected row counts and transaction outcomes; never treat `UPDATE ... WHERE last_sequence=...` affecting 0 rows as success.
 
-### Vì sao cần khóa row aggregate?
+### Why Lock the Aggregate Row?
 
-Nếu projector A và B cùng thấy `last_sequence=1` rồi đều áp dụng seq 2, một effect có thể chạy hai lần. `SELECT ... FOR UPDATE` trên **cùng row projection** cùng transaction giúp serialize các cập nhật của aggregate đó. Những aggregates khác nhau có thể xử lý song song.
+If projectors A and B both read `last_sequence=1` and apply seq 2, an effect can run twice. `SELECT ... FOR UPDATE` on **the same projection row** inside the transaction serializes updates for that aggregate, while distinct aggregates run in parallel.
 
-Khi một aggregate chưa có row, việc `INSERT ... ON CONFLICT DO NOTHING` kết hợp với khóa sau đó giúp thống nhất row cần lock. Cần test tương tác concurrent inserts/transactions trên PostgreSQL thật.
+When an aggregate lacks a row yet, `INSERT ... ON CONFLICT DO NOTHING` followed by locking establishes the exact row to lock. Test concurrent inserts/transactions on real PostgreSQL.
 
-### Validate state transition, không chỉ số thứ tự
+### Validate State Transitions, Not Only Sequence Numbers
 
 ~~~text
 CREATED -> PAID -> SHIPPED
 
-CREATED -> SHIPPED có thể không hợp lệ
-SHIPPED -> PAID cũng có thể không hợp lệ
+CREATED -> SHIPPED may be invalid
+SHIPPED -> PAID may also be invalid
 ~~~
 
-Ngay cả khi seq 2 đến đúng sau seq 1, event type/payload vẫn có thể trái domain rule. Nếu projector gặp event không hợp lệ, phải lưu lỗi nghiệp vụ rõ ràng và có quarantine/review; **không âm thầm tăng last_sequence** rồi bỏ qua event bắt buộc.
+Even when seq 2 follows seq 1, event types/payloads can still violate domain rules. If the projector hits an invalid event, record a clear business error and route to quarantine/review; **never silently increment `last_sequence`** and skip a mandatory event.
 
-### Draining nhiều events
+### Draining Multiple Events
 
-Sau khi apply seq 2, nếu seq 3 đã chờ trong inbox, projector có thể:
+After applying seq 2, if seq 3 already waits in the inbox, the projector can:
 
-- Áp dụng seq 3 trong một transaction tiếp theo, hoặc
-- Áp dụng một dãy liên tiếp trong một transaction ngắn phù hợp.
+- Apply seq 3 in the next transaction, or
+- Apply a short contiguous batch inside an appropriately bounded transaction.
 
-Đừng giữ một transaction/lock cực dài cho hàng triệu events của một hot order. Cân bằng lock duration, batch size, throughput và khả năng retry; đo **head-of-line blocking** trên từng aggregate.
+Never hold one massive transaction/lock across millions of events for a hot order. Balance lock duration, batch size, throughput, and retryability; measure **head-of-line blocking** per aggregate.
 
-### Side effects ngoài cùng database
+### Side Effects Outside the Database
 
-Nếu seq 2 còn cần gọi payment API hoặc publish Kafka:
+If seq 2 also calls a payment API or publishes to Kafka:
 
-- Không gọi external side effect trực tiếp dưới row lock mà giả định `ROLLBACK` sẽ hoàn tác nó.
-- Ghi **outbox/durable intent** trong cùng transaction apply trạng thái DB, sau đó dispatcher phát với **stable operation ID/idempotency key**.
-- Downstream vẫn có thể nhận event lặp; cần inbox/dedupe/ordering của consumer.
-- Nếu provider chưa xác nhận, đừng đánh dấu business outcome `CONFIRMED` chỉ vì một HTTP request được gửi.
+- Never invoke external side effects directly under the row lock assuming `ROLLBACK` will undo them.
+- Persist an **outbox / durable intent** in the same transaction as the DB state update, then have a dispatcher emit it with a **stable operation ID / idempotency key**.
+- Downstream may still receive duplicate events; consumer inbox/dedup/ordering remains necessary.
+- Before provider confirmation, never mark business outcome `CONFIRMED` merely because an HTTP request was sent.
 
-**Ordering và idempotency là hai thuộc tính khác nhau.** Một operation có thể đúng thứ tự nhưng bị áp dụng hai lần; hoặc mỗi event chỉ áp dụng một lần nhưng thứ tự sai.
+**Ordering and idempotency are two distinct properties.** An operation can run in order yet twice; or each event can run once yet out of order.
 
-## 12. Gap, late arrival và head-of-line blocking
+## 12. Gaps, Late Arrivals, and Head-of-Line Blocking
 
-Giả sử `order-42` đã apply seq 10, nhận seq 12 nhưng chưa có seq 11:
+Suppose `order-42` applied seq 10 and received seq 12 without seq 11:
 
 ~~~text
 lastSequence = 10
 inbox        = {12}
 nextExpected = 11
 
-Quyết định an toàn:
-  - giữ 12 ở PENDING;
-  - ghi nhận gap 11;
-  - không áp dụng 12 nếu cần strict per-key order;
-  - điều tra hoặc yêu cầu replay seq 11.
+Safe decision:
+  - keep 12 as PENDING;
+  - record gap at 11;
+  - do not apply 12 when strict per-key order is required;
+  - investigate or request replay of seq 11.
 ~~~
 
-### Không có một timeout gap phù hợp mọi nghiệp vụ
+### No Single Gap Timeout Fits Every Business
 
-| Lựa chọn | Khi nào hợp lý? | Rủi ro |
+| Option | When Reasonable? | Risk |
 | --- | --- | --- |
-| **Chờ predecessor** | State transitions bắt buộc theo thứ tự | Hot aggregate có thể kẹt lâu |
-| **Yêu cầu replay từ nguồn** | Nguồn giữ event log/manifest đáng tin | Nguồn có thể hết retention |
-| **Quarantine và human review** | Sự kiện thiếu không thể đoán | Tăng độ trễ; cần runbook rõ |
-| **Cho phép skip khoảng trống có chứng cứ** | Nguồn xác nhận sequence đó không tồn tại/đã void | Không được tự đoán “số bị mất không quan trọng” |
-| **Rebuild projection từ immutable snapshot** | Có full source history/snapshot | Tốn compute; vẫn cần publish gate |
-| **Apply max version** | Event là full-state snapshot và hợp đồng cho phép | Mất intermediate effects nếu dùng sai |
+| **Wait for predecessor** | State transitions strictly require order | Hot aggregates can stall for a long time |
+| **Request replay from source** | Source keeps reliable event log/manifest | Source retention may expire |
+| **Quarantine and human review** | Missing event cannot be inferred | Adds latency; needs a clear runbook |
+| **Skip gap with proof** | Source confirms that sequence never existed / was voided | Never guess “missing number doesn't matter” |
+| **Rebuild projection from immutable snapshot** | Full source history/snapshot exists | Compute-heavy; still needs publish gate |
+| **Apply max version** | Events are full-state snapshots and contract allows it | Drops intermediate side effects if misused |
 
-### Head-of-line blocking
+### Head-of-Line Blocking
 
-Nếu order-42 đang đợi seq 11, các event 12..500 có thể đọng lại. Nhưng các orders khác **vẫn có thể tiếp tục** nếu sequencer khóa theo aggregate, không giữ một global mutex cho toàn hệ thống.
+If `order-42` waits on seq 11, events 12..500 accumulate behind it. Yet other orders **keep progressing** as long as the sequencer locks per aggregate rather than holding a global mutex.
 
-Các tín hiệu nên theo dõi:
+Signals to watch:
 
-- `next_expected_seq` và `max_received_seq`.
-- Thời gian gap lâu nhất.
-- Số aggregate đang bị block.
-- Số inbox events chưa apply và tuổi cao nhất.
-- Throughput apply theo key/shard.
+- `next_expected_seq` and `max_received_seq`.
+- Age of the oldest gap.
+- Number of blocked aggregates.
+- Count and max age of unapplied inbox events.
+- Apply throughput per key/shard.
 
-Đừng lấy `MAX(event_seq)` làm “đã xử lý tới” khi còn gap.
+Never treat `MAX(event_seq)` as “processed up to” while gaps exist.
 
-## 13. Reply đến lệch thứ tự không phải lỗi
+## 13. Out-of-Order Replies Are Not Errors
 
-Trong remote chunking, manager có thể nhận reply chunk C-02 trước C-01. Nếu hệ thống/adapter hỗ trợ nhiều request đang in flight, đây có thể là **hành vi bình thường**:
+In remote chunking, the manager can receive a reply for chunk C-02 before C-01. If the system/adapter permits multiple in-flight requests, this can be **normal behavior**:
 
 ~~~text
 Dispatch:
@@ -640,31 +640,31 @@ Reply arrival:
   C-02 <- C-03 <- C-01
 
 Business inbox:
-  mỗi chunk đã commit events của mình theo transaction.
+  each chunk committed its own events transactionally.
 ~~~
 
-Không được:
+Do not:
 
-- Ghép reply C-02 vào checkpoint của C-01 chỉ vì đó là reply đến đầu tiên.
-- Dùng “reply #2” thay cho **request correlation ID**.
-- Coi reply đến trễ là một **business event mới**.
-- Dùng reply arrival order làm thứ tự ghi vào final report.
+- Match C-02's reply to C-01's checkpoint merely because it arrived first.
+- Substitute “reply #2” for **request correlation ID**.
+- Treat a late reply as a **new business event**.
+- Use reply arrival order as the write order of a final report.
 
-### Những định danh cần phân biệt
+### Identifiers to Keep Distinct
 
-| ID | Phạm vi | Dùng để |
+| ID | Scope | Purpose |
 | --- | --- | --- |
-| `JobInstanceId` | Logical job + identifying parameters | Liên kết các lượt restart |
-| `JobExecutionId` | Một lượt chạy job | Tracing một attempt |
-| `StepExecutionId` | Một execution của step | Metadata/counters/checkpoint |
-| `chunkRequestId`/sequence logic | Request chunk theo adapter/application | Match reply đúng request |
-| `messageId` | Delivery của broker | Điều tra transport/redelivery |
-| `eventId` | Business event | Dedupe inbox qua retry/restart |
-| `aggregateId + sequence` | Thứ tự nghiệp vụ | Project đúng event kế tiếp |
+| `JobInstanceId` | Logical job + identifying parameters | Links restarts together |
+| `JobExecutionId` | One job run attempt | Traces an attempt |
+| `StepExecutionId` | One step execution | Metadata/counters/checkpoints |
+| `chunkRequestId`/logical sequence | Chunk request per adapter/application | Matches reply to request |
+| `messageId` | Broker delivery | Investigates transport/redelivery |
+| `eventId` | Business event | Deduplicates inbox across retries/restarts |
+| `aggregateId + sequence` | Business order | Projects the exact next event |
 
-`chunkRequestId` ở đây là tên khái niệm, **không khẳng định** mọi phiên bản Spring Batch có một field mang đúng tên như vậy. Dùng các ID/correlation và sequence mà adapter Spring Batch Integration thực tế cung cấp.
+`chunkRequestId` here is a conceptual name, **not an assertion** that every Spring Batch version exposes a field with that exact name. Use the IDs/correlations and sequences provided by your actual Spring Batch Integration adapter.
 
-### Tình huống reply thất lạc
+### Lost Reply Scenario
 
 ~~~mermaid
 sequenceDiagram
@@ -677,105 +677,105 @@ sequenceDiagram
     W->>I: INSERT events (transaction)
     I-->>W: COMMIT
     W--xM: Reply/ACK lost
-    Note over M: Timeout không chứng minh commit thất bại
-    B->>W: Redelivery (nếu transport yêu cầu)
-    W->>I: INSERT cùng event IDs
-    I-->>W: Duplicate cùng payload -> no-op
+    Note over M: Timeout does not prove commit failed
+    B->>W: Redelivery (if transport requires)
+    W->>I: INSERT same event IDs
+    I-->>W: Duplicate with matching payload -> no-op
     W-->>M: Correlated reply
 ~~~
 
-Hành vi broker redelivery/ACK chính xác phụ thuộc middleware/configuration. **Không** dựa vào sơ đồ như cam kết rằng adapter luôn tự redeliver và manager luôn auto-reconcile. Phải test quy trình thật.
+Exact broker redelivery/ACK behavior depends on middleware/configuration. **Do not** treat the diagram as a guarantee that every adapter always redelivers and the manager always auto-reconciles. Test the real flow.
 
-## 14. Retry, rollback, restart: thứ tự không được phá khi phát lại
+## 14. Retry, Rollback, Restart: Ordering Must Hold Across Replays
 
-### Retry trong worker
+### Worker Retry
 
-Nếu worker gặp lỗi DB tạm thời và retry một chunk:
+If a worker hits a transient DB error and retries a chunk:
 
-- Có thể chạy lại `ItemProcessor`/`ItemWriter` cho các items.
-- Các item trong chunk không trở thành **business event mới**.
-- Giữ `eventId`/`aggregate_seq` ổn định.
-- Nếu inbox commit lần đầu rồi reply mất, lần hai phải nhận diện duplicate.
+- It may re-run `ItemProcessor`/`ItemWriter` for those items.
+- Items in the chunk do not become **new business events**.
+- Keep `eventId`/`aggregate_seq` stable.
+- If the inbox committed on the first try and the reply was lost, the second try must recognize duplicates.
 
-### Rollback trong transaction
+### Transaction Rollback
 
-Nếu worker ghi vào cùng business database transaction và rollback trước commit, inbox rows chưa commit sẽ không tồn tại. Retry có thể insert lại. Nhưng nếu writer đã gọi API, publish message hoặc ghi database khác **ngoài transaction**, rollback không hoàn tác side effect đó.
+If the worker writes into the same business database transaction and rolls back before commit, uncommitted inbox rows vanish. Retries can re-insert them. However, if the writer called external APIs, published messages, or wrote another database **outside the transaction**, rollback does not undo those side effects.
 
-### Restart cùng JobInstance
+### Restarting the Same `JobInstance`
 
-`JobExecutionId`/`StepExecutionId` có thể đổi. Reader của manager có thể đọc lại một số items theo checkpoint và cách middleware xác nhận chunk requests. **Tập event identity phải giữ nguyên** vì mỗi event đã được định nghĩa từ source snapshot:
+`JobExecutionId`/`StepExecutionId` can change. The manager's reader may re-read some items depending on checkpoints and how middleware confirms chunk requests. **Event identities must stay identical** because each event originates from the source snapshot:
 
 ~~~text
 Before restart:
   eventId=event-42-v2, seq=2
 
 After restart:
-  eventId=event-42-v2, seq=2    (không đổi)
+  eventId=event-42-v2, seq=2    (unchanged)
 
-JobExecutionId / StepExecutionId có thể đổi.
+JobExecutionId / StepExecutionId may change.
 ~~~
 
-Không dùng `UUID.randomUUID()` mỗi lần processor chạy hoặc `StepExecutionId` làm event ID; điều này biến duplicate delivery thành một event mới có thể áp dụng hai lần.
+Never generate `UUID.randomUUID()` per processor call or use `StepExecutionId` as the event ID; doing so turns a duplicate delivery into a brand-new event that can apply twice.
 
-### Partitioned input và ordering
+### Partitioned Input and Ordering
 
-Nếu đầu vào là một tập event log theo order:
+If input is an ordered event log:
 
-- Phải xác định **snapshot/watermark** để không đổi nội dung giữa các lần chạy.
-- Nếu phân vùng nguồn theo business aggregate, cùng một aggregate cần kế hoạch worker ownership nhất quán.
-- Nếu các chunks chứa event trộn nhiều aggregates, ordered projector sẽ phải điều phối theo key sau ingestion.
-- Một partition `COMPLETED` trong Batch không chứng minh mọi downstream projection đã apply khi ingestion và projection là hai pha.
+- Fix a **snapshot/watermark** so contents never shift across runs.
+- If partitioning sources by business aggregate, each aggregate needs consistent worker ownership.
+- If chunks mix events from multiple aggregates, the ordered projector must coordinate by key post-ingestion.
+- A `COMPLETED` Batch partition does not prove all downstream projections applied when ingestion and projection are separate phases.
 
-## 15. Định nghĩa atomic completion và publish gate
+## 15. Defining Atomic Completion and Publish Gates
 
-Một hệ thống thường có ba câu hỏi khác nhau:
+A system typically has three separate questions:
 
-1. **Đã nhận đủ input?** Tất cả events trong snapshot có inbox row hợp lệ hoặc một outcome được phép.
-2. **Đã apply đúng thứ tự?** Mỗi aggregate có contiguous applied sequence tới target watermark, không có gap quan trọng.
-3. **Đã publish kết quả?** Downstream thấy một snapshot/report nhất quán và được duyệt.
+1. **Received all inputs?** Every event in the snapshot has a valid inbox row or permitted outcome.
+2. **Applied in order?** Every aggregate has contiguous applied sequences up to its target watermark with no critical gaps.
+3. **Published results?** Downstream sees a consistent, approved snapshot/report.
 
 ~~~mermaid
 flowchart TD
     S["Sealed source manifest / expected events"] --> I["Remote chunk ingestion"]
     I --> A["Inbox reconciliation"]
     A --> G{"Expected events received?<br/>duplicates/conflicts resolved?"}
-    G -- "Không" --> H["Fail/hold + replay missing events"]
-    G -- "Có" --> P["Ordered projector"]
+    G -- "No" --> H["Fail/hold + replay missing events"]
+    G -- "Yes" --> P["Ordered projector"]
     P --> O{"All aggregate watermarks reached?<br/>no blocking gaps?"}
-    O -- "Không" --> H
-    O -- "Có" --> V["Validate business output"]
+    O -- "No" --> H
+    O -- "Yes" --> V["Validate business output"]
     V --> U{"Quality gate passed?"}
-    U -- "Không" --> H
-    U -- "Có" --> M["Publish / accept"]
+    U -- "No" --> H
+    U -- "Yes" --> M["Publish / accept"]
 ~~~
 
-### Bất biến đối soát
+### Reconciliation Invariants
 
-Với một snapshot đã chốt:
+For a frozen snapshot:
 
 ~~~text
 Expected source event IDs
     = received distinct event IDs
-      ∪ explicitly rejected event IDs (nếu chính sách cho phép)
+      ∪ explicitly rejected event IDs (if policy permits)
 
 Applied per aggregate:
-    [1 .. targetSequence]  (khi source quy định seq liên tiếp)
+    [1 .. targetSequence]  (when source specifies contiguous seq)
 
-Không:
-    eventId A bị applied hai lần
-    sequence 3 applied trước sequence 2 khi strict order là bắt buộc
-    event đã nhận nhưng không có outcome
+Forbidden:
+    eventId A applied twice
+    sequence 3 applied before sequence 2 when strict order is required
+    event received with no recorded outcome
 ~~~
 
-Nếu một event có thể sinh nhiều business operations, phải mở rộng bất biến theo operation keys; không lấy một eventId làm bằng chứng tất cả downstream side effects đều đã hoàn tất.
+If one event spawns multiple business operations, extend invariants across operation keys; never use one `eventId` as proof that all downstream side effects completed.
 
-### Không đánh đồng Step COMPLETED với publish COMPLETED
+### Never Equate Step `COMPLETED` With Publish `COMPLETED`
 
-Một manager step đã hoàn tất gửi/nhận các chunk theo semantics của adapter vẫn có thể chỉ đạt **ingestion complete**. Nếu nghiệp vụ cần ordered projection và report cuối, dùng **bước kiểm tra sau ingestion** hoặc một workflow orchestrator tách biệt, với trạng thái rõ ràng, thay vì hiển thị “đơn hàng cập nhật hoàn tất” khi inbox còn gap.
+A manager step that finishes sending/receiving chunks per adapter semantics may have achieved only **ingestion complete**. If the business needs ordered projections and a final report, use a **post-ingestion verification step** or separate workflow orchestrator with clear status names instead of displaying “order updates complete” while inbox gaps remain.
 
-## 16. Report/CSV cuối cùng: có thể sắp thứ tự ở bước merge
+## 16. Final Report/CSV: Sorting Can Happen at the Merge Step
 
-Một trường hợp phổ biến là **chỉ file cuối cần được sắp xếp**, không có side effect theo event order. Khi đó không cần khóa mọi workers:
+A common scenario is needing **only the final file sorted**, with no event-order side effects. You do not need to serialize all workers:
 
 ~~~text
 Worker A -> staging/attempt-501/chunk-C01.csv
@@ -793,51 +793,51 @@ Publisher:
   point final manifest to verified report
 ~~~
 
-### Những điều phải kiểm tra
+### What Must Be Verified
 
-- Dữ liệu có sort key **ổn định và unique tie-breaker** không?
-- Có đủ tập source records/events theo manifest không?
-- Một chunk được gửi lại có tạo hai staged files không? Cần chọn một accepted result.
-- Sort có đủ RAM không? Với hàng triệu records, dùng external merge sort, staging table/index hoặc data processing framework phù hợp.
-- Output store có hỗ trợ atomic publish của một manifest/pointer không? Không coi copy nhiều objects là transaction đa file.
-- Bước merge **không thể sửa** side effects ở external system đã bị áp dụng sai thứ tự trước đó.
+- Does data have a **stable sort key and unique tie-breaker**?
+- Are all source records/events from the manifest present?
+- Did a re-dispatched chunk create two staged files? Pick one accepted result.
+- Is there enough RAM for sorting? For millions of records, use external merge sort, a staging table/index, or an appropriate data-processing framework.
+- Does the output store support atomic manifest/pointer publication? Never treat multi-object copies as a multi-file transaction.
+- A merge step **cannot fix** external side effects already applied out of order earlier.
 
-**Tách output order khỏi commit order** có thể tăng throughput rõ rệt khi nghiệp vụ chỉ quan tâm cách trình bày dữ liệu, không yêu cầu các worker ghi theo global FIFO.
+**Decoupling output order from commit order** significantly increases throughput when the business cares only about data presentation rather than global FIFO worker writes.
 
-## 17. Hiệu năng: thứ tự càng chặt, parallelism càng bị giới hạn
+## 17. Performance: Stricter Ordering Bounds Parallelism
 
-Giả sử 12 worker có thể xử lý trung bình 1.000 events/s mỗi worker khi không phải chờ predecessor. Global serial coordinator xử lý tối đa 1.500 events/s.
+Suppose 12 workers each average 1,000 events/s when not waiting on predecessors. A global serial coordinator caps at 1,500 events/s.
 
 ~~~text
-Tiềm năng workers (lý thuyết):
-  12 × 1.000 = 12.000 events/s
+Worker potential (theoretical):
+  12 × 1,000 = 12,000 events/s
 
-Nếu mọi event bắt buộc đi qua một sequencer 1.500 events/s:
-  throughput end-to-end ≤ 1.500 events/s
+If every event must pass through one 1,500 events/s sequencer:
+  end-to-end throughput ≤ 1,500 events/s
 ~~~
 
-Con số là ví dụ giả định để minh họa **bottleneck cuối**, không phải benchmark Spring Batch. Có thể shard sequencer **theo aggregate key** nếu thứ tự chỉ bắt buộc per-key. Một aggregate quá nóng vẫn có thể bị giới hạn bởi một ordered lane.
+These numbers are hypothetical illustrations of **final bottlenecks**, not Spring Batch benchmarks. You can shard the sequencer **by aggregate key** if ordering is required only per key. A very hot aggregate remains bounded by its single ordered lane.
 
-### Head-of-line blocking tại các tầng
+### Head-of-Line Blocking Across Layers
 
-| Tầng | Nguyên nhân | Biện pháp |
+| Layer | Cause | Mitigation |
 | --- | --- | --- |
-| Manager | Chờ reply/chunk trước để tiến tiếp theo adapter | Đo outstanding requests, timeout, thiết kế correlation |
-| Broker | Một queue/partition có message bị giữ/retry | Poison-message policy, partitioning, backpressure |
-| Worker | HTTP/DB chậm trong một chunk | Timeout, bounded retries, tách operations nếu hợp đồng cho phép |
-| Inbox | Thiếu event predecessor | Replay gap, source watermark, quarantine |
-| Sequencer | Hot aggregate/row lock | Shard theo key, batch contiguous events trong giới hạn |
-| Output merge | External sort/IO | Parallel sort rồi merge có thứ tự, tối ưu staging |
-| Publish | Chưa đạt quality gate | Phát hiện sớm lỗi/quarantine thay vì đợi đến cuối |
+| Manager | Waits on earlier chunk/reply per adapter | Track outstanding requests, timeouts, correlation design |
+| Broker | One queue/partition stuck retrying a message | Poison-message policy, partitioning, backpressure |
+| Worker | Slow HTTP/DB inside a chunk | Timeouts, bounded retries, split ops if contract allows |
+| Inbox | Missing predecessor event | Replay gaps, source watermarks, quarantine |
+| Sequencer | Hot aggregate / row lock | Shard by key, batch contiguous events within bounds |
+| Output merge | External sort/I/O | Parallel sort then ordered merge, optimize staging |
+| Publish | Quality gate unmet | Detect errors/quarantine early rather than waiting until the end |
 
-### Chọn chunk size có tác động gì?
+### What Impact Does Chunk Size Have?
 
-- Chunk lớn giảm message overhead nhưng tăng thời gian xử lý mỗi request và chi phí replay khi lỗi.
-- Chunk nhỏ giúp phân phối đều hơn nhưng tăng broker requests, metadata/correlation và overhead.
-- Chunk size **không tự tạo thứ tự commit**. C-01 nhỏ và C-02 lớn vẫn có thể hoàn tất theo thứ tự bất kỳ nếu workload khác nhau.
-- Nếu một chunk trộn nhiều aggregates, rollback do một event có thể làm chậm nhiều aggregates không liên quan; cần đo coupling.
+- Larger chunks cut messaging overhead yet lengthen per-request execution and replay cost on failure.
+- Smaller chunks balance distribution better yet increase broker traffic, metadata/correlation, and overhead.
+- Chunk size **does not enforce commit order**. Small C-01 and large C-02 can still finish in any order if workloads differ.
+- If a chunk mixes many aggregates, rolling back for one event delays unrelated aggregates; measure coupling.
 
-### Không mở concurrency vô hạn
+### Never Open Unbounded Concurrency
 
 ~~~text
 Manager active chunk requests
@@ -845,30 +845,30 @@ Manager active chunk requests
   × concurrent DB/HTTP calls per worker
 ~~~
 
-Đây là hình dung về tải, không phải công thức chính xác số connections. Hãy đo DB pool, lock waits, broker lag, worker CPU, outbox/inbox table write IOPS và downstream quotas. Tăng workers trong khi sequencer bị nghẽn chỉ làm backlog tăng.
+This illustrates load amplification, not an exact connection formula. Measure DB pools, lock waits, broker lag, worker CPU, inbox/outbox write IOPS, and downstream quotas. Adding workers while the sequencer is saturated only inflates backlogs.
 
-## 18. Quan sát eventual order bằng metrics và logs
+## 18. Observing Eventual Order With Metrics and Logs
 
-Các metrics cần phản ánh **thu nhận, sắp thứ tự và áp dụng** như ba hoạt động khác nhau:
+Metrics should separate **ingestion, sequencing, and application** as three distinct activities:
 
-| Metric/tín hiệu | Ý nghĩa |
+| Metric / Signal | Meaning |
 | --- | --- |
-| `chunk_requests_dispatched_total` | Số request manager gửi |
-| `chunk_replies_received_total` | Số reply nhận được, có thể gồm attempt/lặp tùy adapter |
-| `chunk_inflight_count` | Work units chưa có kết quả xác nhận |
-| `chunk_reply_out_of_order_total` | Reply đến khác dispatch order; **không mặc định là lỗi** |
-| `inbox_unique_events_total` | Event identities đã commit trong inbox |
-| `inbox_duplicate_deliveries_total` | Duplicate hợp lệ đã dedupe |
-| `inbox_identity_conflicts_total` | Cùng ID/seq nhưng payload khác |
-| `ordered_events_applied_total` | Events đã apply hợp lệ |
-| `ordering_gap_aggregates_count` | Số aggregates đang thiếu predecessor |
-| `ordering_gap_age_seconds` | Thời gian gap tồn tại |
-| `max_received_minus_applied_seq` | Khoảng cách sequence, chỉ có ý nghĩa nếu source semantics phù hợp |
-| `reconciliation_mismatch_total` | Sai lệch input/inbox/projection/output |
-| `worker_retry_exhausted_total` | Số worker requests hết retry budget |
-| `publish_blocked_total` | Lượt publish bị chặn vì thiếu/outcome không chắc chắn |
+| `chunk_requests_dispatched_total` | Requests sent by manager |
+| `chunk_replies_received_total` | Replies received (may include retries/duplicates per adapter) |
+| `chunk_inflight_count` | Unconfirmed work units |
+| `chunk_reply_out_of_order_total` | Replies arriving out of dispatch order; **not automatically an error** |
+| `inbox_unique_events_total` | Unique event identities committed to inbox |
+| `inbox_duplicate_deliveries_total` | Valid duplicates deduplicated |
+| `inbox_identity_conflicts_total` | Same ID/seq with differing payloads |
+| `ordered_events_applied_total` | Validly applied events |
+| `ordering_gap_aggregates_count` | Aggregates currently missing predecessors |
+| `ordering_gap_age_seconds` | Age of existing gaps |
+| `max_received_minus_applied_seq` | Sequence distance, meaningful only under matching source semantics |
+| `reconciliation_mismatch_total` | Discrepancies across input/inbox/projection/output |
+| `worker_retry_exhausted_total` | Worker requests exhausting retry budgets |
+| `publish_blocked_total` | Publications blocked by missing/uncertain outcomes |
 
-### Event logging có correlation đúng
+### Event Logging With Proper Correlation
 
 ~~~json
 {
@@ -886,15 +886,15 @@ Các metrics cần phản ánh **thu nhận, sắp thứ tự và áp dụng** n
 }
 ~~~
 
-Đây là **schema log do ứng dụng thiết kế**, không phải fields Spring Batch tự phát sinh. `aggregateId` hoặc `orderId` có thể là thông tin nhạy cảm/identifier có cardinality cao; áp dụng masking và quyền truy cập phù hợp.
+This is an **application-designed log schema**, not fields emitted automatically by Spring Batch. `aggregateId` or `orderId` may be sensitive/high-cardinality identifiers; apply masking and proper access controls.
 
-**Không** gắn mỗi `aggregateId`, `eventId` hoặc `StepExecutionId` làm nhãn Prometheus không giới hạn. Dùng metrics tổng hợp theo job/errorCode/shard, còn dữ liệu identity chi tiết nằm trong logs/audit/inbox có index và retention được quản lý.
+**Never** attach unbounded `aggregateId`, `eventId`, or `StepExecutionId` labels to Prometheus metrics. Aggregate metrics by job/errorCode/shard, keeping detailed identity records in indexed, retention-managed logs/audits/inboxes.
 
-## 19. Kiểm thử với hoàn tất chunk cố ý đảo thứ tự
+## 19. Testing With Intentionally Inverted Chunk Completion
 
-Test một worker tuần tự không chứng minh remote ordering. Cần kích hoạt **hai workers/connections thật** hoặc môi trường broker tương đương, dùng latches/fault injection tạo thứ tự hoàn tất khác dispatch.
+Testing a single sequential worker proves nothing about remote ordering. Spin up **two real workers/connections** or an equivalent broker setup, using latches/fault injection to invert completion order relative to dispatch.
 
-### 19.1. Fixture có kết quả mong đợi
+### 19.1. Fixture With Expected Outcomes
 
 ~~~text
 Source snapshot:
@@ -904,25 +904,25 @@ Source snapshot:
   order-B seq 1 CREATED
   order-B seq 2 CANCELLED
 
-Workers nhận:
+Workers receive:
   C-1 -> order-A seq 1, order-B seq 1
   C-2 -> order-A seq 2, order-B seq 2
   C-3 -> order-A seq 3
 
-Ép completion:
+Force completion:
   C-3, C-2, C-1
 
 Expected inbox:
-  đủ 5 event IDs unique
+  all 5 unique event IDs present
 
-Expected projection sau drain:
+Expected projection after drain:
   order-A: lastSeq=3, status=SHIPPED
   order-B: lastSeq=2, status=CANCELLED
 ~~~
 
-### 19.2. Unit test writer nhận duplicate
+### 19.2. Unit Test for Duplicate-Receiving Writer
 
-Với database test có schema ở trên:
+Against a test database with the schema above:
 
 ~~~java
 @Test
@@ -950,145 +950,145 @@ void cungEventIdDuocGhiInboxMotLan() {
 }
 ~~~
 
-Đây là snippet **integration test minh họa**, cần JUnit 5, Spring JDBC, `TransactionTemplate`, `Chunk`, `List` và database schema/beans thật. Hai `transactionTemplate.executeWithoutResult` tạo hai giao dịch commit độc lập theo cấu hình, thay vì che lỗi bằng một test transaction luôn rollback. Test thêm cùng `eventId` nhưng `payloadHash` khác phải **fail**.
+This is an **illustrative integration test snippet**, requiring JUnit 5, Spring JDBC, `TransactionTemplate`, `Chunk`, `List`, and real database schema/beans. Two `transactionTemplate.executeWithoutResult` calls create two independent committed transactions rather than masking bugs inside a single rolled-back test transaction. Also test that the same `eventId` with a different `payloadHash` **fails**.
 
-### 19.3. Kiểm thử sequencer khi gap
+### 19.3. Testing the Sequencer With Gaps
 
-1. Insert inbox seq 3 trước seq 1 và 2.
-2. Chạy projector: `last_sequence` không được nhảy từ 0 sang 3.
-3. Insert seq 1, chạy projector: chỉ đến 1.
-4. Insert seq 2, chạy projector: đến 2, rồi 3 nếu drain cho phép.
-5. Redeliver seq 2, status vẫn ở seq 3, không nhân đôi side effect.
-6. Insert event khác cùng `(tenant,order,seq=2)`, unique constraint phải báo conflict.
+1. Insert inbox seq 3 ahead of seq 1 and 2.
+2. Run projector: `last_sequence` must not jump from 0 to 3.
+3. Insert seq 1, run projector: advances only to 1.
+4. Insert seq 2, run projector: advances to 2, then 3 if draining permits.
+5. Redeliver seq 2: status remains at seq 3 with zero duplicate side effects.
+6. Insert a different event for `(tenant,order,seq=2)`: unique constraint must flag conflict.
 
-### 19.4. Kiểm thử cạnh tranh hai projector
+### 19.4. Contention Test With Two Projectors
 
-Chạy hai connections/transactions cùng xử lý `order-42`, sử dụng barrier/latch để chúng bắt đầu gần đồng thời:
+Run two connections/transactions processing `order-42` using a barrier/latch so they start nearly simultaneously:
 
-- Không cùng apply event seq 2 hai lần.
-- `last_sequence` tăng đúng 1 cho mỗi event.
-- Row lock/transaction được thực thi đúng trên DBMS production.
-- Nếu một transaction rollback hoặc process crash, event vẫn còn trong inbox để tiếp tục.
-- Không có lock giữ qua HTTP request ngoài transaction khi không thật sự cần.
+- Never apply seq 2 twice.
+- `last_sequence` increments by exactly 1 per event.
+- Row locks/transactions enforce serialization on the production DBMS.
+- If one transaction rolls back or crashes, the event stays in the inbox for continuation.
+- No lock is held across external HTTP calls outside the transaction unnecessarily.
 
-Một mock `ConcurrentHashMap` không chứng minh được uniqueness/locking giữa các JVM.
+A mocked `ConcurrentHashMap` cannot prove cross-JVM uniqueness or locking.
 
-### 19.5. Ma trận fault injection
+### 19.5. Fault-Injection Matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | What Must Be Proven |
 | --- | --- |
-| C-02 commit trước C-01 | Inbox vẫn đủ, business projection đúng per-key order |
-| Reply C-03 đến trước C-02 | Manager ghép đúng correlation, không tráo request |
-| Broker redelivery cùng C-02 | Không thêm business event duplicate |
-| Worker crash sau inbox commit, trước ACK | Redelivery/restart no-op theo eventId |
-| Worker crash trước inbox commit | Lần sau có thể ghi lại events chưa commit |
-| Event seq 5 đến khi thiếu 4 | Seq 5 ở pending, không skip predecessor |
-| Event thiếu kéo dài quá SLA | Có alert/replay/review; không tự nhảy sequence |
-| Cùng eventId nhưng payload khác | Identity conflict, không “last writer wins” |
-| Cùng aggregate sequence nhưng event IDs khác | Unique constraint phát hiện mâu thuẫn |
-| Hai projector cùng aggregate | Lock/version bảo vệ trạng thái |
-| Worker cũ sống sau timeout | Claim/fencing/idempotency chặn double effect |
-| Manager restart với checkpoint cũ | Event IDs/sequence giữ nguyên |
-| Source snapshot thay đổi giữa restart | Fail/version check, không tráo input |
-| External API timeout sau commit | UNKNOWN/reconciliation, retry cùng operation key |
-| Output CSV cần thứ tự nhưng chunks lệch | Sort/merge cuối cho đúng thứ tự |
-| Publish khi còn gap/unknown | Quality gate chặn |
-| Hot aggregate có 10.000 events | Throughput/lag đo được, không khóa mọi aggregate khác |
-| DB connection pool quá tải | Backpressure/bounded retry, không chuyển sang skip |
+| C-02 commits before C-01 | Inbox complete, business projection follows per-key order |
+| Reply C-03 arrives before C-02 | Manager correlates accurately without mixing requests |
+| Broker redelivers C-02 | No duplicate business events added |
+| Worker crashes after inbox commit, before ACK | Redelivery/restart is no-op by `eventId` |
+| Worker crashes before inbox commit | Next attempt cleanly writes uncommitted events |
+| Event seq 5 arrives while 4 is missing | Seq 5 stays pending; predecessor never skipped |
+| Missing event exceeds SLA | Alert/replay/review triggered; sequence never jumps |
+| Same `eventId` with differing payload | Identity conflict flagged; no “last writer wins” |
+| Same aggregate sequence with differing event IDs | Unique constraint detects conflict |
+| Two projectors on same aggregate | Locks/versions protect state |
+| Stale worker still alive after timeout | Claim/fencing/idempotency blocks double effects |
+| Manager restarts from old checkpoint | Event IDs and sequences remain unchanged |
+| Source snapshot mutates across restart | Fails version check rather than mixing inputs |
+| External API times out after commit | UNKNOWN/reconciliation, retry with same operation key |
+| Final CSV needs ordering despite skewed chunks | Final sort/merge produces exact order |
+| Publish attempted with gaps/unknowns | Quality gate blocks publication |
+| Hot aggregate with 10,000 events | Throughput/lag measurable without blocking other aggregates |
+| DB connection pool saturated | Backpressure / bounded retries, never switches to skip |
 
-### 19.6. Kiểm thử remote thực sự
+### 19.6. Real Remote Testing
 
-Local unit tests không mô phỏng đầy đủ broker redelivery, transport serialization hoặc reply timeout. Ít nhất một bộ integration test nên có:
+Local unit tests do not fully simulate broker redeliveries, transport serialization, or reply timeouts. Include at least one integration test suite with:
 
-- Manager và workers ở **process/container khác nhau**.
-- Broker/adapters cùng loại với môi trường triển khai.
-- Business DB với unique constraints thật, `JobRepository` phù hợp.
-- Inject delay phía worker, kill worker sau commit, drop/duplicate reply hoặc mô phỏng tương đương.
-- Verify cả **StepExecution statuses** và **business output**, không chỉ log đếm chunks.
+- Manager and workers in **separate processes/containers**.
+- Broker/adapters matching production deployment.
+- Business DB with real unique constraints and an actual `JobRepository`.
+- Injected worker delays, post-commit worker kills, dropped/duplicated replies, or equivalent simulations.
+- Verification of both **`StepExecution` statuses** and **business outputs**, not merely chunk log counts.
 
-## 20. Runbook khi xuất hiện trạng thái sai thứ tự
+## 20. Runbook When Out-of-Order State Appears
 
-1. **Định danh dữ liệu:** Chốt `JobInstance`, `JobExecution`, sourceVersion/manifest, aggregate ID và expected sequence.
-2. **Kiểm tra input:** Reader đã thấy những event IDs nào? Source có bảo đảm sequence liên tiếp hay predecessor metadata?
-3. **Kiểm tra dispatch:** Chunk requests/IDs, broker partition/queue, message correlations và worker owners.
-4. **Kiểm tra completion/reply:** Chunk nào commit, reply nào đến, retry/redelivery nào đã xảy ra? Không coi arrival order là commit order.
-5. **Đọc inbox:** Event missing, duplicate, sequence conflict, payload mismatch và `applied_at`.
-6. **Đọc projection:** `last_sequence`, current state, expected next event và transaction/lock failures.
-7. **Kiểm tra external side effects:** API/ledger/outbox có operation nào đã thực hiện nhưng ACK/response mất?
-8. **Khoanh vùng:** Sự cố một aggregate, một chunk, một worker hay nhiều partitions/DB/broker?
-9. **Dừng publish nếu cần:** Không đưa dữ liệu đã xử lý lệch bắt buộc ra downstream.
-10. **Khôi phục từ nguồn có thẩm quyền:** Replay missing predecessor, sửa identity conflict qua quy trình đã duyệt; không tự bịa event.
-11. **Restart đúng đường:** Giữ identifying parameters, checkpoint và business keys; không mở JobInstance mới bằng timestamp để né lỗi.
-12. **Đối soát rồi publish:** Expected event IDs, applied contiguous watermarks, business state/output và các operations UNKNOWN.
-13. **Bổ sung test:** Reproduce delay, reply loss, out-of-order, rollback và concurrency gây lỗi.
+1. **Identify the data:** pin `JobInstance`, `JobExecution`, `sourceVersion`/manifest, aggregate ID, and expected sequence.
+2. **Inspect inputs:** which `eventId`s did the reader observe? Does the source guarantee contiguous sequences or predecessor metadata?
+3. **Inspect dispatch:** chunk requests/IDs, broker partitions/queues, message correlations, and worker owners.
+4. **Inspect completion/replies:** which chunks committed, which replies arrived, and what retries/redeliveries occurred? Never treat arrival order as commit order.
+5. **Inspect inbox:** missing events, duplicates, sequence conflicts, payload mismatches, and `applied_at`.
+6. **Inspect projection:** `last_sequence`, current state, expected next event, and transaction/lock failures.
+7. **Inspect external side effects:** did any API/ledger/outbox operation execute while its ACK/response was lost?
+8. **Scope the blast radius:** one aggregate, one chunk, one worker, or multiple partitions/DBs/brokers?
+9. **Halt publication if needed:** never release data with violated mandatory ordering downstream.
+10. **Recover from authoritative sources:** replay missing predecessors, resolve identity conflicts via approved workflows; never fabricate events.
+11. **Restart cleanly:** preserve identifying parameters, checkpoints, and business keys; never open a new `JobInstance` with a timestamp to bypass errors.
+12. **Reconcile before publishing:** expected `eventId`s, contiguous applied watermarks, business state/output, and UNKNOWN operations.
+13. **Add tests:** reproduce the delay, lost reply, out-of-order execution, rollback, and concurrency bug.
 
-### Những cách “sửa nhanh” cần tránh
+### “Quick Fixes” to Avoid
 
-- Đặt `Thread.sleep` cố định giữa hai chunks và coi đó là cam kết ordering.
-- Tin rằng một broker FIFO queue tự đảm bảo **worker commit order** khi có nhiều consumers.
-- Sắp xếp replies theo chunk ID rồi coi external API side effects đã được đảo ngược đúng thứ tự.
-- Cập nhật `last_sequence = MAX(received_sequence)` khi còn gap.
-- Dùng event timestamp làm sequence duy nhất khi có nhiều producers.
-- Chỉ chống duplicate theo `chunkId` mà không chống trùng **per-item eventId**.
-- Khi timeout, gửi lại payment bằng operation ID mới.
-- Skip một event đến muộn chỉ vì nó có sequence thấp hơn giá trị đã ghi sai.
-- Xóa các inbox pending events để dashboard hết backlog.
+- Adding a fixed `Thread.sleep` between chunks and calling it an ordering guarantee.
+- Assuming a broker FIFO queue guarantees **worker commit order** with multiple consumers.
+- Sorting replies by chunk ID and assuming external API side effects ran in reverse/correct order.
+- Setting `last_sequence = MAX(received_sequence)` while gaps remain.
+- Using event timestamps as unique sequences across multiple producers.
+- Deduplicating solely by `chunkId` without deduplicating **per-item `eventId`**.
+- Resending a timed-out payment under a brand-new operation ID.
+- Skipping a late-arriving event merely because its sequence is lower than a wrongly written value.
+- Deleting pending inbox events just to clear dashboard backlogs.
 
-## 21. Checklist lựa chọn giải pháp
+## 21. Solution Selection Checklist
 
-| Câu hỏi | Quyết định / kiểm chứng |
+| Question | Decision / Verification |
 | --- | --- |
-| Mọi items có phụ thuộc thứ tự không? | Nếu không, cho phép out-of-order và tối ưu throughput |
-| Chỉ cần per-key order? | Shard/serialize theo aggregate key hoặc durable ordered projector |
-| Chỉ cần output file sorted? | Stage riêng rồi external sort/merge trước publish |
-| Cần global strict commit order? | Chọn sequencer/serial path, chấp nhận bottleneck |
-| Source có eventId và sequence ổn định? | Không thì bổ sung ở nguồn/manifest trước khi scale |
-| Sequence có liên tiếp theo key? | Xác định rõ trước khi dùng `lastSeq+1` |
-| Broker có thể redeliver? | Thiết kế dedupe/replay, test transport cụ thể |
-| Worker có side effect ngoài DB? | Outbox/durable intent/provider idempotency + reconciliation |
-| Có input snapshot bất biến? | Giữ `sourceVersion`, restart đúng JobInstance |
-| Inbox đủ bền vững và có unique constraints? | Kiểm thử concurrency và payload conflict |
-| Khi còn gap/unknown có được publish? | Đặt quality gate theo hợp đồng nghiệp vụ |
-| Backlog/lag đo được? | Dashboard theo shard/error reason, alerts và runbook |
+| Do items depend on each other's order? | If not, allow out-of-order execution and maximize throughput |
+| Is only per-key order needed? | Shard/serialize by aggregate key or use a durable ordered projector |
+| Is only a sorted output file needed? | Stage separately then external sort/merge before publish |
+| Is global strict commit order needed? | Use a sequencer/serial path and accept the bottleneck |
+| Does the source supply stable `eventId` and sequence? | If not, add them at source/manifest before scaling |
+| Are sequences contiguous per key? | Verify before adopting `lastSeq+1` |
+| Can the broker redeliver? | Design dedupe/replay and test your exact transport |
+| Do workers cause non-DB side effects? | Outbox/durable intent/provider idempotency + reconciliation |
+| Is there an immutable input snapshot? | Preserve `sourceVersion` and restart the right `JobInstance` |
+| Is the inbox durable with unique constraints? | Test concurrency and payload conflicts |
+| Can publication happen with gaps/unknowns? | Enforce quality gates per business contract |
+| Are backlogs and lags observable? | Dashboards by shard/error reason, alerts, and runbooks |
 
-## 22. Bài tập tình huống
+## 22. Case Study Exercise
 
-Một job Spring Batch đọc **30 triệu CDC events** đã sort theo `(orderId, sequence)`. Manager tạo chunk size 500 và phân phát qua RabbitMQ cho **20 remote chunk workers**. Workers cập nhật trực tiếp bảng `orders.status`. Trên production:
+A Spring Batch job reads **30 million CDC events** sorted by `(orderId, sequence)`. The manager builds 500-item chunks and distributes them over RabbitMQ to **20 remote chunk workers**. Workers directly update `orders.status`. In production:
 
-- Worker B nhận chunk có `order-77 seq 9` và hoàn tất trước worker A đang xử lý `seq 8`.
-- Trạng thái `SHIPPED` của seq 9 bị ghi đè thành `PAID` do seq 8 đến muộn.
-- Manager bị mất reply từ B, broker redeliver chunk cũ; một email gửi hai lần.
-- Nhóm kỹ thuật định sửa bằng cách tăng `prefetch=1`, dùng `synchronized` trong mỗi JVM, và sau cùng `ORDER BY` khi đọc bảng output.
-- Một worker đã `FAILED` được restart với `run.id` mới; source snapshot đang tiếp tục thay đổi.
+- Worker B receives a chunk with `order-77 seq 9` and finishes before worker A handling `seq 8`.
+- `SHIPPED` from seq 9 gets overwritten by `PAID` from late seq 8.
+- The manager loses worker B's reply, the broker redelivers the old chunk, and an email is sent twice.
+- Engineering plans to fix it by setting `prefetch=1`, adding `synchronized` inside each JVM, and adding `ORDER BY` when querying the output table.
+- A `FAILED` worker job is restarted with a fresh `run.id`, while the source snapshot continues mutating.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao `ORDER BY` ở manager không bảo đảm worker commit order?
-2. `prefetch=1` ở broker và `synchronized` trong từng JVM có đủ không? Phụ thuộc cấu hình gì?
-3. Cần những định danh nào để phân biệt chunk reply, event duplicate và per-order sequence?
-4. Nếu seq 9 đến trước seq 8, phải lưu/apply như thế nào khi cả hai side effects đều quan trọng?
-5. Có thể sửa trạng thái đã bị ghi sai thứ tự bằng cách sort bảng output vào cuối job không?
-6. Làm gì để email không bị gửi hai lần sau ACK/reply loss?
-7. Nếu một order thiếu seq 8 mãi mãi, làm gì với seq 9 và publish gate?
-8. Khi restart, JobInstance/sourceVersion/partition plan phải được giữ ra sao?
-9. Những integration tests và metrics nào chứng minh giải pháp hoạt động khi tăng lên 40 workers?
+1. Why does `ORDER BY` on the manager not guarantee worker commit order?
+2. Are broker `prefetch=1` and per-JVM `synchronized` enough? What do they depend on?
+3. Which identifiers are needed to separate chunk replies, event duplicates, and per-order sequences?
+4. If seq 9 arrives before seq 8, how should both be stored/applied when both side effects matter?
+5. Can out-of-order states already written be fixed by sorting the output table at job end?
+6. How do you prevent sending the email twice after ACK/reply loss?
+7. If an order permanently lacks seq 8, what happens to seq 9 and the publish gate?
+8. On restart, how must `JobInstance`/`sourceVersion`/partition plans be preserved?
+9. Which integration tests and metrics prove the solution holds when scaling to 40 workers?
 
-**Định hướng trả lời:** Reading/dispatch order không quyết định completion/commit order. Broker prefetch và local synchronization chỉ là các yếu tố thực thi, không bảo đảm invariant phân tán; nếu business cần per-order state transitions, nguồn cấp `eventId + orderId + contiguous sequence` hoặc predecessor metadata. Worker stage events vào **durable inbox có unique constraints**, projector khóa aggregate row và apply **next expected sequence** theo transaction. Event tương lai đợi predecessor; gap cần replay/review, không skip mù. Email/API dùng outbox, stable operation IDs và idempotent downstream; sort cuối chỉ sửa **thứ tự trình bày**, không hoàn tác side effects đã sai. Restart giữ JobInstance/input snapshot và event identities, đánh giá dữ liệu thực trước publish. Test đảo chunk completion, duplicate reply, worker crash, sequence gap, concurrency và reconciliation.
+**Answer guidance:** Read/dispatch order does not dictate completion/commit order. Broker prefetch and local synchronization are execution details, not distributed invariants; when business rules require per-order state transitions, the source must supply `eventId + orderId + contiguous sequence` or predecessor metadata. Workers stage events into a **durable inbox with unique constraints**, and a projector locks the aggregate row to apply the **next expected sequence** transactionally. Future events wait on predecessors; gaps require replay/review rather than blind skipping. Email/APIs use an outbox, stable operation IDs, and idempotent downstreams; end-of-job sorting fixes only **presentation order**, never undoing corrupted side effects. Restarts keep `JobInstance`/input snapshots and event identities intact, validating real data before publication. Test inverted chunk completion, duplicate replies, worker crashes, sequence gaps, concurrency, and reconciliation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, partitioning và các vấn đề concurrency.
-- [Spring Batch Reference — Remote Chunking](https://docs.spring.io/spring-batch/reference/spring-batch-integration/remote-chunking.html): mô hình manager/worker request-reply.
-- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): mô hình remote chunking/partitioning.
-- [Spring Batch Reference — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): commit chunks và transaction.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints và phát lại sau failure.
-- [Spring Batch Reference — JobRepository Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): metadata, `StepExecution` và counters.
-- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): message channels, correlation và transport adapters.
-- [Apache Kafka Documentation — Consumer Concepts](https://kafka.apache.org/documentation/): ordering trong một topic partition và consumer semantics.
-- [RabbitMQ Documentation — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): prefetch và concurrent consumers.
-- [RabbitMQ Documentation — Message Ordering](https://www.rabbitmq.com/docs/queues#message-ordering): ordering, redelivery và các ngoại lệ.
-- [PostgreSQL Documentation — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transaction visibility/concurrency.
-- [PostgreSQL Documentation — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row locks, deadlocks và transaction boundaries.
-- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction scopes và external side effects.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, and concurrency concerns.
+- [Spring Batch Reference — Remote Chunking](https://docs.spring.io/spring-batch/reference/spring-batch-integration/remote-chunking.html): manager/worker request-reply model.
+- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking/partitioning models.
+- [Spring Batch Reference — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): chunk commits and transactions.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints and post-failure replay.
+- [Spring Batch Reference — JobRepository Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): metadata, `StepExecution`, and counters.
+- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): message channels, correlation, and transport adapters.
+- [Apache Kafka Documentation — Consumer Concepts](https://kafka.apache.org/documentation/): in-partition ordering and consumer semantics.
+- [RabbitMQ Documentation — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): prefetch and concurrent consumers.
+- [RabbitMQ Documentation — Message Ordering](https://www.rabbitmq.com/docs/queues#message-ordering): ordering, redelivery, and exceptions.
+- [PostgreSQL Documentation — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transaction visibility and concurrency.
+- [PostgreSQL Documentation — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row locks, deadlocks, and transaction boundaries.
+- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction scopes and external side effects.
 
-> **Ghi nhớ:** Remote chunking mang lại throughput nhờ cho phép nhiều chunks xử lý đồng thời, vì vậy **dispatch order, commit order và reply order có thể khác nhau**. Hãy xác định rõ nghiệp vụ cần **per-key order, global order hay chỉ output sorted**. Với event phụ thuộc thứ tự, cần **stable event identity, sequence/predecessor contract, durable inbox, ordered application, idempotency và reconciliation**. Không coi broker FIFO, `ORDER BY` của reader hay một `JobExecution` hoàn tất là cam kết các side effects đã xảy ra đúng thứ tự.
+> **Remember:** Remote chunking achieves throughput by allowing multiple chunks to process concurrently, so **dispatch order, commit order, and reply order can all diverge**. Define explicitly whether the business needs **per-key order, global order, or merely sorted output**. For order-dependent events, enforce **stable event identities, sequence/predecessor contracts, durable inboxes, ordered application, idempotency, and reconciliation**. Never treat broker FIFO, reader `ORDER BY`, or a completed `JobExecution` as proof that side effects occurred in order.

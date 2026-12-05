@@ -1,29 +1,29 @@
-# Không kiểm tra event sau transaction commit
+# Not Testing Events After Transaction Commit
 
-> **Phạm vi:** Bài thuộc `SPRING_MODULITH_VERIFICATION_TESTING`, tập trung vào kiểm chứng ranh giới kiến trúc và hành vi tích hợp của Spring Modulith. Lỗi cần khắc phục ở đây là **test chỉ nhìn thấy event được phát trong transaction nhưng không xác nhận listener đã thực thi thành công sau khi transaction commit**. Các ví dụ dùng Java 17+, JUnit Jupiter, Spring Boot, Spring Modulith và cơ sở dữ liệu giao dịch.
+> **Scope:** This lesson belongs to `SPRING_MODULITH_VERIFICATION_TESTING`, focusing on verifying architectural boundaries and integration behavior in Spring Modulith. The mistake addressed here is **tests observing only that an event was published inside a transaction without confirming that listeners executed successfully after the transaction committed**. Examples use Java 17+, JUnit Jupiter, Spring Boot, Spring Modulith, and a transactional database.
 
-Trong hệ thống đặt hàng, module `orders` phát `OrderPaid` khi thanh toán thành công. Module `receipts` nhận event bằng `@ApplicationModuleListener` và ghi biên lai. Test chỉ xác nhận `OrderPaid` đã được publish vẫn có thể xanh khi listener không được gọi, ghi DB thất bại, hoặc ứng dụng dừng trước khi xử lý xong. Cần phân biệt ba mốc:
+In an ordering system, the `orders` module emits `OrderPaid` when payment succeeds. The `receipts` module receives the event via `@ApplicationModuleListener` and writes a receipt. A test confirming only that `OrderPaid` was published can still stay green when the listener is never invoked, DB persistence fails, or the application shuts down before processing completes. Three milestones must be distinguished:
 
 ```text
-Transaction của orders: BEGIN -> UPDATE order -> publish OrderPaid -> COMMIT
+Transaction of orders: BEGIN -> UPDATE order -> publish OrderPaid -> COMMIT
                                                          |
-                                  nếu COMMIT thành công: AFTER_COMMIT
+                                      if COMMIT succeeds: AFTER_COMMIT
                                                          |
-                                  listener của receipts (bất đồng bộ)
+                                      receipts listener (asynchronous)
                                                          |
-                                  transaction mới -> INSERT receipt -> COMMIT
+                                      new transaction -> INSERT receipt -> COMMIT
 ```
 
-**Hợp đồng cần kiểm chứng:** trước commit không được có tác dụng phụ cần chờ commit; sau commit thành công, tác dụng phụ cuối cùng phải quan sát được bằng một truy vấn độc lập; sau rollback thì không được xử lý; khi listener lỗi phải có cơ chế quan sát và khôi phục rõ ràng. `ApplicationModules.verify()` phát hiện vi phạm phụ thuộc tĩnh giữa module, nhưng **không chứng minh** hợp đồng runtime này.
+**Contract to verify:** before commit, no side effect that must wait for commit may occur; after a successful commit, the final side effect must be observable via an independent query; after a rollback, it must not be processed; when a listener fails, there must be a clear observability and recovery mechanism. `ApplicationModules.verify()` detects static dependency violations between modules, yet **does not prove** this runtime contract.
 
-## 1. Chỉ assert `PublishedEvents` rồi kết luận listener đã chạy
+## 1. Asserting Only `PublishedEvents` and Concluding the Listener Ran
 
-**Triệu chứng:** test kiểm tra đúng một `OrderPaid` và được báo thành công, nhưng bảng `receipts` vẫn trống. `PublishedEvents` và `AssertablePublishedEvents` ghi nhận sự kiện được publish trong lúc test chạy; chúng không thay thế assertion về kết quả **sau commit** của consumer.
+**Symptom:** the test checks for one `OrderPaid` event and reports success, yet the `receipts` table remains empty. `PublishedEvents` and `AssertablePublishedEvents` record events published while the test runs; they do not replace assertions on the consumer's **post-commit** outcome.
 
-Ví dụ dưới đây là phép kiểm chứng hữu ích cho *producer*, nhưng chưa đủ cho luồng tích hợp:
+The example below is a useful check for the *producer*, but insufficient for the integration flow:
 
 ```java
-// Đặt trong test của module orders; checkout và dữ liệu đầu vào là fixture ứng dụng.
+// Place in the orders module test; checkout and input data are application fixtures.
 @Test
 void emitsOrderPaid(PublishedEvents events) {
     UUID orderId = givenUnpaidOrder();
@@ -35,13 +35,13 @@ void emitsOrderPaid(PublishedEvents events) {
 }
 ```
 
-Nếu đổi `@ApplicationModuleListener` thành listener không được scan, hoặc listener luôn ném exception sau commit, assertion trên vẫn có thể đúng. Tách hai mục tiêu: test producer khẳng định *event có loại, khóa tương quan và payload đúng*; test consumer khẳng định *kết quả cuối cùng đã được commit*. Đừng dùng `verify(mockListener).on(...)` làm bằng chứng duy nhất vì lời gọi mock không khẳng định transaction ghi dữ liệu đã thành công.
+If `@ApplicationModuleListener` is replaced with an unscanned listener, or the listener always throws an exception after commit, the assertion above can still pass. Separate the two goals: the producer test affirms *the event has the right type, correlation key, and payload*; the consumer test affirms *the final outcome was committed*. Do not use `verify(mockListener).on(...)` as sole proof, because a mock call does not confirm that a data-writing transaction succeeded.
 
-## 2. Dùng `@Transactional` cho test rồi để Spring Test tự rollback
+## 2. Putting `@Transactional` on the Test and Letting Spring Test Auto-Rollback
 
-Spring Test thường rollback transaction của test có `@Transactional` ở cuối phương thức. Khi đó `@TransactionalEventListener` với pha mặc định `AFTER_COMMIT` không được gọi. `repository.flush()` hoặc `saveAndFlush()` chỉ đẩy SQL xuống DB trong transaction hiện tại, **không phải commit**.
+Spring Test normally rolls back a `@Transactional` test's transaction at the end of the method. When that happens, `@TransactionalEventListener` with its default `AFTER_COMMIT` phase is never invoked. Calling `repository.flush()` or `saveAndFlush()` only pushes SQL to the DB inside the current transaction—it is **not a commit**.
 
-Kiểm tra có chủ đích bằng `TestTransaction` nếu muốn giữ cấu trúc test có `@Transactional`:
+Test intentionally using `TestTransaction` if you want to keep a `@Transactional` test structure:
 
 ```java
 @Test
@@ -53,21 +53,21 @@ void doesNotHandleEventUntilActualCommit() {
     assertThat(receipts.findById(orderId)).isEmpty();
 
     TestTransaction.flagForCommit();
-    TestTransaction.end(); // kích hoạt commit và callback AFTER_COMMIT
+    TestTransaction.end(); // triggers commit and AFTER_COMMIT callback
 
     await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
         assertThat(receipts.findById(orderId)).isPresent());
 }
 ```
 
-Ở ví dụ này, `events` là `ApplicationEventPublisher` và `receipts` là repository thật của module nhận event. Import `TestTransaction` từ `org.springframework.test.context.transaction`; `await()` từ Awaitility. Dọn dữ liệu bằng fixture riêng sau test, vì đã commit thì dữ liệu **không còn** được rollback tự động. Không nên gắn `@Transactional` lên cả lớp test và mặc định mọi event sẽ có `AFTER_COMMIT`.
+In this example, `events` is `ApplicationEventPublisher` and `receipts` is the real repository of the receiving module. Import `TestTransaction` from `org.springframework.test.context.transaction`; `await()` from Awaitility. Clean up data with a dedicated post-test fixture, because once committed, data is **no longer** rolled back automatically. Avoid putting `@Transactional` on the whole test class and assuming every event gets `AFTER_COMMIT`.
 
-## 3. Không kiểm tra đúng loại listener, đúng pha và transaction đang hoạt động
+## 3. Failing to Check Listener Type, Phase, and Active Transaction
 
-`@EventListener` xử lý đồng bộ theo mặc định tại thời điểm publish, nên có thể chạy **trước** commit. `@TransactionalEventListener` mặc định chạy ở `TransactionPhase.AFTER_COMMIT`. Nếu không có transaction đang hoạt động, transactional listener mặc định **bỏ qua event** (trừ khi bật `fallbackExecution = true`). `@ApplicationModuleListener` của Modulith là lối viết gọn cho listener bất đồng bộ, sau commit, trong transaction `REQUIRES_NEW`.
+`@EventListener` runs synchronously by default at publish time, so it can execute **before** commit. `@TransactionalEventListener` defaults to `TransactionPhase.AFTER_COMMIT`. If there is no active transaction, a transactional listener by default **skips the event** (unless `fallbackExecution = true` is enabled). Spring Modulith's `@ApplicationModuleListener` is a shorthand for an asynchronous, after-commit listener running in a `REQUIRES_NEW` transaction.
 
 ```java
-// Phù hợp với consumer cần tồn tại độc lập với transaction của orders.
+// Suitable for a consumer that must exist independently of the orders transaction.
 @Component
 class ReceiptListener {
 
@@ -84,16 +84,16 @@ class ReceiptListener {
 }
 ```
 
-**Kiểm chứng:** phát event trong một transaction chưa kết thúc và khẳng định chưa có biên lai, sau đó commit và chờ biên lai xuất hiện (mục 2). Thêm test phát event **ngoài transaction** để chứng minh chính sách mặc định là không xử lý; nếu nghiệp vụ cho phép phát ngoài transaction, phải thiết kế và test `fallbackExecution` hoặc ranh giới transaction tường minh. Đừng bật `fallbackExecution` chỉ để làm test xanh vì nó thay đổi ngữ nghĩa sản xuất.
+**Verification:** publish an event inside an unfinished transaction and assert no receipt exists yet, then commit and await the receipt (Section 2). Add a test publishing the event **outside a transaction** to prove the default policy does not process it; if the business allows publishing outside a transaction, explicitly design and test `fallbackExecution` or transaction boundaries. Never enable `fallbackExecution` just to make a test green because it alters production semantics.
 
-## 4. Test producer nhưng không khởi động đúng module chứa consumer
+## 4. Testing the Producer Without Bootstrapping the Consumer Module
 
-`@ApplicationModuleTest` mặc định bootstrap module chứa lớp test (`STANDALONE`). Test đặt dưới `example.orders` có thể kiểm tra publish `OrderPaid` nhưng hoàn toàn không khởi tạo bean `ReceiptListener` ở `example.receipts`. Tăng bootstrap mode một cách mù quáng cũng dễ che dấu coupling giữa module.
+`@ApplicationModuleTest` defaults to bootstrapping only the module containing the test class (`STANDALONE`). A test under `example.orders` can verify publishing `OrderPaid` without ever instantiating the `ReceiptListener` bean in `example.receipts`. Blindly raising the bootstrap mode also easily hides coupling between modules.
 
-Với consumer, đặt test trong chính package của module `receipts` và publish event thuộc public API của module `orders`. Hãy giữ event ở một API hoặc named interface hợp lệ để vượt qua kiểm chứng phụ thuộc kiến trúc.
+For the consumer, place the test in the `receipts` module's own package and publish an event belonging to the `orders` module's public API. Keep the event in a valid API or named interface so it passes architectural dependency verification.
 
 ```java
-// File example/orders/OrderPaid.java — event là hợp đồng công khai.
+// File example/orders/OrderPaid.java — the event is a public contract.
 package example.orders;
 
 import java.math.BigDecimal;
@@ -103,7 +103,7 @@ public record OrderPaid(UUID orderId, BigDecimal paidAmount) {}
 ```
 
 ```java
-// File example/receipts/Receipt.java (rút gọn để thấy side effect cần assert).
+// File example/receipts/Receipt.java (abbreviated to show the side effect to assert).
 package example.receipts;
 
 import jakarta.persistence.Column;
@@ -135,13 +135,13 @@ class Receipt {
 interface ReceiptRepository extends JpaRepository<Receipt, UUID> {}
 ```
 
-Trong dự án thật, có thể dùng `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` khi bean của module đang test thực sự cần direct dependencies; nhưng đó không phải điều kiện bắt buộc để consumer nhận một event type từ module khác. Kiểm tra log bootstrap hoặc bean hiện diện trong context trước khi quy một test xanh cho luồng liên module.
+In a real project, `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` can be used when the module under test genuinely needs direct dependencies' beans; however, that is not a prerequisite for a consumer to receive an event type from another module. Inspect bootstrap logs or verify beans present in the context before attributing a green test to a cross-module flow.
 
-## 5. Assert ngay sau `publishEvent()` dù listener chạy bất đồng bộ
+## 5. Asserting Immediately After `publishEvent()` Even Though the Listener Runs Asynchronously
 
-`@ApplicationModuleListener` mang `@Async`; để xử lý thực sự bất đồng bộ, context cần bật async execution (ví dụ `@EnableAsync`). Nếu không, handler có thể chạy đồng bộ trong callback sau commit, làm test bỏ qua tình huống concurrency của production. Khi async đã bật, thứ tự chạy của test thread và thread listener không được đảm bảo. `assertThat(receipts.findById(id)).isPresent()` ngay sau publish có thể thất bại ngẫu nhiên trên CI hoặc xanh do chạy nhanh trên máy cá nhân. `Thread.sleep(1000)` vừa làm suite chậm vừa không tạo ràng buộc đúng về trạng thái.
+`@ApplicationModuleListener` carries `@Async`; for execution to actually be asynchronous, the context must enable async execution (such as `@EnableAsync`). Otherwise, the handler may run synchronously in the after-commit callback, causing tests to miss production concurrency issues. When async is enabled, the ordering between the test thread and listener thread is not guaranteed. `assertThat(receipts.findById(id)).isPresent()` right after publish may fail intermittently on CI or pass locally due to fast execution. `Thread.sleep(1000)` both slows the suite and fails to establish an accurate state constraint.
 
-Sử dụng `Scenario` của `spring-modulith-starter-test` để kích hoạt **transaction thực sự commit** rồi chờ trạng thái quan sát được. Đây là test consumer hoàn chỉnh cho ví dụ đã nêu (đặt trong package `example.receipts`):
+Use `Scenario` from `spring-modulith-starter-test` to trigger a **genuinely committing transaction** and wait for an observable state change. Here is a complete consumer test for the example above (placed in package `example.receipts`):
 
 ```java
 package example.receipts;
@@ -179,11 +179,11 @@ class ReceiptAfterCommitTests {
 }
 ```
 
-`Scenario.publish(...)` tạo một transaction mới cho stimulus và commit để giao event tới transactional listener, kể cả khi method test đang nằm trong transaction khác. `andWaitForStateChange` chờ một kết quả khác `null`; trong ví dụ này là entity được đọc từ DB **sau** transaction consumer. `andCleanup` dọn bản ghi đã commit; nếu có Event Publication Registry, cần có cơ chế reset dữ liệu registry trong test database. Không dùng kết quả của `Scenario` để suy rằng dữ liệu đã được tự rollback.
+`Scenario.publish(...)` creates a new transaction for the stimulus and commits to deliver the event to transactional listeners, even if the test method itself sits inside another transaction. `andWaitForStateChange` waits for a non-`null` result—in this example, the entity read from the DB **after** the consumer transaction. `andCleanup` removes the committed record; if using the Event Publication Registry, also ensure a mechanism resets registry entries in the test database. Do not interpret `Scenario` results as automatically rolled back.
 
-## 6. Chỉ chờ một event thứ cấp mà không kiểm tra dữ liệu được commit
+## 6. Waiting Only for a Secondary Event Without Checking Committed Data
 
-Giả sử listener phát tiếp `ReceiptGenerated` ngay sau `receipts.save(...)`. Test dùng:
+Suppose the listener also emits `ReceiptGenerated` right after `receipts.save(...)`. The test uses:
 
 ```java
 scenario.publish(new OrderPaid(orderId, amount))
@@ -192,20 +192,20 @@ scenario.publish(new OrderPaid(orderId, amount))
     .toArrive();
 ```
 
-Đây là kiểm tra **có event thứ cấp**, không chắc đó là xác nhận commit thành công của transaction ghi receipt: event có thể được publish khi transaction xử lý listener còn đang mở. Khi hợp đồng là "receipt tồn tại bền vững", hãy chờ `ReceiptRepository.findById(...)` như mục 5, đồng thời kiểm tra payload `amount` và khóa `orderId`. Nếu cần cả hai tín hiệu, kiểm tra event thứ cấp ở một test riêng; test lưu trữ phải đi qua truy vấn ở transaction/persistence context độc lập. Với JPA, tránh assert bằng entity vẫn nằm trong first-level cache của transaction phát event.
+This checks **the presence of a secondary event**, which does not necessarily confirm that the receipt-writing transaction committed successfully: the event can be published while the listener's transaction is still open. When the contract is “the receipt exists durably,” wait on `ReceiptRepository.findById(...)` as in Section 5, and also verify the `amount` payload and `orderId` key. If you need both signals, verify the secondary event in a separate test; storage tests must query through an independent transaction/persistence context. With JPA, avoid asserting against an entity still sitting in the event-publishing transaction's first-level cache.
 
-## 7. Ghi database trong callback `AFTER_COMMIT` mà không mở transaction mới
+## 7. Writing to the Database in an `AFTER_COMMIT` Callback Without Starting a New Transaction
 
-Ở callback sau commit, transaction của publisher đã kết thúc, nhưng tài nguyên JDBC/JPA vẫn có thể tạm thời gắn với thread. Một lệnh `save(...)` tưởng như thành công có thể không được commit sau đó. Đây là lỗi rất dễ lọt qua unit test mock repository hoặc test chỉ `verify(repository).save(...)`.
+In an after-commit callback, the publisher's transaction has ended, yet JDBC/JPA resources may still remain temporarily bound to the thread. A `save(...)` call that appears to succeed might never commit afterward. This bug easily slips past unit tests mocking repositories or tests that only `verify(repository).save(...)`.
 
 ```java
-// Dễ sai khi handler cần ghi DB:
+// Easy to get wrong when the handler must write to DB:
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 void on(OrderPaid event) {
     receipts.save(new Receipt(event.orderId(), event.paidAmount()));
 }
 
-// Cách tường minh nếu không dùng @ApplicationModuleListener:
+// Explicit approach if not using @ApplicationModuleListener:
 @Async
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -214,11 +214,11 @@ void onSafely(OrderPaid event) {
 }
 ```
 
-Hai method trên là **hai phương án minh họa loại trừ nhau**, không đăng ký cả hai trong cùng hệ thống vì sẽ xử lý trùng event. Kiểm chứng đúng bằng test DB thật: sau khi producer commit, đọc biên lai bằng repository/connection mới; sau đó khởi tạo một transaction đọc mới và xác nhận dữ liệu còn tồn tại. `@ApplicationModuleListener` (mục 3) đóng gói sẵn `@Async` + `REQUIRES_NEW` + `@TransactionalEventListener` cho trường hợp phổ biến.
+The two methods above are **mutually exclusive illustrative options**—do not register both in the same system or events will be processed twice. Verify properly using a real DB test: after the producer commits, read the receipt via a new repository/connection; then start a new read transaction and confirm the data persists. `@ApplicationModuleListener` (Section 3) packages `@Async` + `REQUIRES_NEW` + `@TransactionalEventListener` out of the box for the common case.
 
-## 8. Không có test rollback để chặn side effect phát sinh trước commit
+## 8. Lacking a Rollback Test to Prevent Pre-Commit Side Effects
 
-Luồng sau commit phải đáp ứng điều kiện phủ định: nếu transaction gốc rollback, listener không được tạo receipt. Test chỉ có đường thành công không phát hiện việc ai đó vô tình thay `@TransactionalEventListener` bằng `@EventListener`, làm gửi email/ghi bản ghi sớm rồi transaction gốc thất bại.
+An after-commit flow must satisfy a negative condition: if the original transaction rolls back, the listener must not create a receipt. Happy-path-only tests fail to catch someone accidentally replacing `@TransactionalEventListener` with `@EventListener`, causing emails to be sent or records written prematurely before the original transaction fails.
 
 ```java
 @Test
@@ -237,16 +237,16 @@ void rollbackMustNotCreateReceipt() {
 }
 ```
 
-Test trên cần bean thật, transaction manager và môi trường DB giống các test trong mục 2. `during(...)` yêu cầu trạng thái "không có receipt" giữ nguyên trong một khoảng quan sát; tăng ngưỡng theo thời gian xử lý thực tế để tránh kết luận âm tính quá sớm. Nếu side effect là HTTP/email, dùng fake adapter hoặc recorder đo lượt gọi, nhưng giữ transactional listener thật. `Scenario.publish(...)` **không dùng cho test rollback** vì chính nó tạo transaction và commit stimulus.
+The test above requires real beans, a transaction manager, and a DB environment like the tests in Section 2. `during(...)` requires the “no receipt” state to hold continuously over an observation window; tune the threshold to actual processing times to avoid premature negative conclusions. If the side effect is HTTP/email, use a fake adapter or call recorder while keeping the real transactional listener. `Scenario.publish(...)` **cannot be used for rollback tests** because it creates and commits the stimulus transaction itself.
 
-## 9. Listener ném exception sau commit nhưng không kiểm tra publication còn thiếu
+## 9. Listener Throws Post-Commit Without Checking Incomplete Publications
 
-Khi commit của `orders` đã xong, lỗi `receipts` không thể rollback ngược thanh toán. Nếu chỉ assert trạng thái đơn hàng, suite vẫn xanh dù receipt không được tạo. Với `spring-modulith-starter-jpa` hoặc `spring-modulith-starter-jdbc`, Event Publication Registry lưu publication cho từng transactional listener trong transaction ban đầu và đánh dấu hoàn tất khi listener xử lý thành công. Bản ghi lỗi/chưa hoàn tất giúp phát hiện sự kiện cần retry; starter test **không** tự thay thế starter lưu registry.
+Once `orders` commits, a failure in `receipts` cannot roll back the payment. If tests only assert the order state, the suite stays green even though no receipt was created. With `spring-modulith-starter-jpa` or `spring-modulith-starter-jdbc`, the Event Publication Registry persists a publication record per transactional listener in the initial transaction and marks it completed when the listener succeeds. Incomplete/failed records expose events needing retry; the test starter does **not** substitute for the registry persistence starter.
 
-Một kịch bản tích hợp nên dùng gateway giả có thể điều khiển kết quả: lần đầu cố ý ném exception, lần sau trả thành công. Sau khi phát `OrderPaid` và commit, xác minh publication chưa hoàn tất **đúng event/đúng listener**, và không có receipt; sau khi retry, chờ receipt xuất hiện và kiểm tra publication đã hoàn tất. Phần quan sát ban đầu có thể viết:
+An integration scenario should use a controllable fake gateway: throwing an exception on the first attempt and returning success on the next. After publishing `OrderPaid` and committing, verify the incomplete publication **for the right event/listener** and confirm no receipt exists; after retry, await the receipt and verify the publication completed. The initial observation can be written as:
 
 ```java
-// Trong test tích hợp có event publication starter và bean registry thật:
+// In an integration test with an event publication starter and real registry bean:
 @Autowired EventPublicationRegistry publications;
 
 void assertStillIncomplete(UUID orderId) {
@@ -258,57 +258,57 @@ void assertStillIncomplete(UUID orderId) {
 }
 ```
 
-`EventPublicationRegistry` ở `org.springframework.modulith.events.core`; `findIncompletePublications()` cần được lọc theo event ID vì những test khác có thể tạo publication. Từ Spring Modulith 2.0 có `FailedEventPublications.resubmit(ResubmissionOptions.defaults())` và trạng thái `PUBLISHED`, `PROCESSING`, `FAILED`, `COMPLETED`, `RESUBMITTED`. Không khẳng định mọi publication chưa hoàn tất đều là `FAILED` ngay lập tức: listener có thể đang chạy. Cấu hình tự republish khi khởi động là **tùy chọn**, không mặc định; khi kiểm chứng phải xác định rõ cơ chế retry thật của ứng dụng.
+`EventPublicationRegistry` is in `org.springframework.modulith.events.core`; `findIncompletePublications()` must be filtered by event ID because other tests may create publications. Starting in Spring Modulith 2.0, `FailedEventPublications.resubmit(ResubmissionOptions.defaults())` and statuses `PUBLISHED`, `PROCESSING`, `FAILED`, `COMPLETED`, `RESUBMITTED` are available. Do not assume every incomplete publication is immediately `FAILED`: the listener may still be running. Automatic republishing on startup is **optional**, not default; when verifying, check the application's actual retry mechanism.
 
-## 10. Không kiểm chứng redelivery và consumer có xử lý lặp an toàn
+## 10. Failing to Verify Redelivery and Idempotent Consumer Handling
 
-Giữa lúc ghi tác dụng phụ và đánh dấu publication thành công, tiến trình có thể chết. Khi retry, cùng một event có thể được giao lại. Hệ thống không nên giả định exactly-once chỉ vì event được phát một lần từ producer. Ví dụ tạo receipt, ghi nhận theo khóa nghiệp vụ cố định `orderId` và đặt ràng buộc duy nhất ở DB; nếu gửi yêu cầu ra dịch vụ ngoài, dùng idempotency key hoặc bảng outbox/inbox tương ứng.
+Between writing the side effect and marking the publication completed, the process may crash. Upon retry, the same event may be redelivered. Systems must not assume exactly-once execution just because the producer published the event once. For receipt creation, key on the fixed business key `orderId` and enforce a database unique constraint; if calling an external service, use an idempotency key or an appropriate outbox/inbox table.
 
-Thiết kế test gồm hai lượt xử lý cùng `OrderPaid(orderId, amount)`: lượt đầu tạo receipt; lượt tiếp theo mô phỏng replay thông qua cơ chế resubmit hoặc publication lần hai, **chờ listener hoàn thành** rồi assert:
+Design a test that executes two deliveries of the same `OrderPaid(orderId, amount)`: the first creates the receipt; the next simulates replay via resubmission or a second publication, **waits for the listener to finish**, and then asserts:
 
 ```java
-// Assertion sau khi cả hai lượt giao event đã kết thúc:
+// Assertion after both event deliveries have finished:
 assertThat(receipts.findById(orderId)).isPresent();
 assertThat(receipts.countByOrderId(orderId)).isEqualTo(1);
 assertThat(externalGateway.callsFor(orderId)).isEqualTo(1);
 ```
 
-`countByOrderId` và `callsFor` là API fixture/adapter cần tạo trong ứng dụng đang kiểm tra; đoạn trên mô tả assertion, không phải API có sẵn của Spring Modulith. Kiểm tra thêm trường hợp một listener thành công còn listener khác lỗi: registry theo dõi **publication của từng listener**, không cho phép kết luận "event xử lý xong" chỉ vì một consumer đã ghi được dữ liệu. Đối với HTTP/email, kết quả bền vững phải được đo ở ranh giới adapter, không dùng số lần gọi method nội bộ làm chỉ báo duy nhất.
+`countByOrderId` and `callsFor` are fixture/adapter APIs to build in the tested application; the snippet illustrates assertions rather than built-in Spring Modulith APIs. Also test the case where one listener succeeds while another fails: the registry tracks **per-listener publications**, so you must not conclude “event processing finished” just because one consumer wrote data. For HTTP/email, durable outcomes must be measured at the adapter boundary, not solely by internal method call counts.
 
-## 11. Bỏ qua kiểm thử commit khi chạy quality gate trong CI
+## 11. Skipping Commit Verification in the CI Quality Gate
 
-Test chỉ chạy trên mock/in-memory không hỗ trợ transaction thật có thể bỏ sót lifecycle `AFTER_COMMIT`, transaction riêng của consumer hoặc lỗi serialization trong event registry. Hãy có một nhóm integration test dùng transaction manager và database thực tế phù hợp (ví dụ Testcontainers cho DB production), với dữ liệu độc lập cho mỗi lần chạy. Các trường hợp tối thiểu:
+Tests running only on mocks or in-memory stores without real transactions can miss the `AFTER_COMMIT` lifecycle, consumer-specific transactions, or serialization errors in the event registry. Maintain a group of integration tests using a realistic transaction manager and database (e.g., Testcontainers matching the production DB), with isolated data per run. Minimum cases:
 
-| Tình huống | Bằng chứng bắt buộc |
+| Scenario | Mandatory evidence |
 | --- | --- |
-| Producer commit | Một `OrderPaid` có đúng ID, amount; receipt xuất hiện **sau commit** |
-| Producer rollback | Không có receipt và không có external side effect |
-| Phát ngoài transaction | Listener không chạy theo cấu hình mặc định, hoặc hành vi fallback được nêu rõ |
-| Listener chạy chậm | Test chờ có deadline, không dùng `sleep` |
-| Listener lỗi | Receipt chưa có; publication chưa hoàn tất/FAILED theo lifecycle đang dùng |
-| Retry/redelivery | Side effect xuất hiện cuối cùng một lần theo khóa idempotency |
-| Hai consumer | Kết quả và publication của **từng** consumer được kiểm tra độc lập |
+| Producer commit | One `OrderPaid` with exact ID and amount; receipt appears **after commit** |
+| Producer rollback | No receipt and no external side effect |
+| Published outside transaction | Listener does not run under default config, or fallback behavior is explicitly documented |
+| Slow listener | Test waits with a bounded deadline, never `sleep` |
+| Listener failure | No receipt yet; publication remains incomplete/`FAILED` per active lifecycle |
+| Retry/redelivery | Side effect ends up recorded once per idempotency key |
+| Two consumers | Outcome and publication for **each** consumer verified independently |
 
-Chặn merge nếu nhóm test sau commit thất bại. Với dự án Maven dùng JUnit Jupiter và Surefire đã cấu hình, có thể chạy riêng bài test ví dụ bằng:
+Block merges if the post-commit test group fails. In a Maven project with configured JUnit Jupiter and Surefire, you can run the example test individually with:
 
 ```bash
 mvn -B -Dtest=ReceiptAfterCommitTests test
 ```
 
-Trong pipeline đầy đủ, chạy cả test kiến trúc `ApplicationModules.verify()` và suite tích hợp giao dịch. Test kiến trúc phát hiện dependency sai; test sau commit phát hiện sai lệch runtime. Hai lớp kiểm chứng bổ sung nhau nhưng không thay thế nhau.
+In the full pipeline, run both `ApplicationModules.verify()` architecture tests and the transactional integration suite. Architecture tests catch invalid dependencies; post-commit tests catch runtime discrepancies. The two verification layers complement each other and cannot replace each other.
 
-### Checklist đọc kết quả test
+### Checklist for Interpreting Test Results
 
-- **Chứng cứ commit:** có mốc commit của transaction producer; `flush` không được coi là commit.
-- **Chứng cứ listener:** listener thật trong application context của đúng module; phase `AFTER_COMMIT` và transaction của consumer được xác nhận.
-- **Chứng cứ side effect:** truy vấn mới thấy dữ liệu đã commit hoặc adapter đích xác nhận; không chỉ nhìn vào `PublishedEvents`.
-- **Chứng cứ phủ định:** rollback và không có transaction đều có kỳ vọng tường minh.
-- **Chứng cứ phục hồi:** lỗi có thể quan sát được, retry có giới hạn và consumer idempotent.
+- **Commit evidence:** a producer transaction commit boundary is explicitly reached; `flush` does not count as commit.
+- **Listener evidence:** the real listener runs inside the right module's application context; `AFTER_COMMIT` phase and the consumer's transaction are verified.
+- **Side-effect evidence:** a fresh query sees committed data or the target adapter confirms it; do not rely solely on `PublishedEvents`.
+- **Negative evidence:** both rollback and outside-transaction execution have explicit expectations.
+- **Recovery evidence:** failures are observable, retries are bounded, and consumers are idempotent.
 
-### Tài liệu đối chiếu
+### Reference Documentation
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, commit stimulus, `andWaitForStateChange` và cleanup.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, `PublishedEvents`, Event Publication Registry và retry.
-- [Spring Framework — TransactionalEventListener](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): thời điểm xử lý, transaction bị rollback và `fallbackExecution`.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, commit stimulus, `andWaitForStateChange`, and cleanup.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, `PublishedEvents`, Event Publication Registry, and retries.
+- [Spring Framework — TransactionalEventListener](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): execution timing, rolled-back transactions, and `fallbackExecution`.
 
-> **Giới hạn của ví dụ:** các đoạn `ReceiptAfterCommitTests` và entity là cấu trúc mẫu để ghép vào ứng dụng có JPA, Spring Modulith và transaction manager. Các snippet có tên fixture như `givenUnpaidOrder()`, `countByOrderId()` hoặc `externalGateway` cần hiện thực theo domain thật; chúng minh họa tiêu chí assertion. Chưa chạy build của một ứng dụng cụ thể ở bước soạn học liệu này.
+> **Example scope:** the `ReceiptAfterCommitTests` and entity snippets are template structures for integration into an application with JPA, Spring Modulith, and a transaction manager. Snippets referencing fixture helpers such as `givenUnpaidOrder()`, `countByOrderId()`, or `externalGateway` must be implemented against your real domain; they illustrate assertion criteria. No project-specific build was executed while authoring this learning material.

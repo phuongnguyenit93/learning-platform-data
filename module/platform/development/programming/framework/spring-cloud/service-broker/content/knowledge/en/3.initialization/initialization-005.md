@@ -1,29 +1,29 @@
-# Khởi tạo ứng dụng và đăng ký các Spring bean nghiệp vụ
+# Application Initialization and Registering Business Spring Beans
 
-Một service broker dùng Spring Cloud Open Service Broker thường được triển khai như một ứng dụng Spring Boot. Khi ứng dụng khởi động, Spring tạo application context, nạp cấu hình, khởi tạo các thành phần tích hợp của framework và đăng ký những bean do broker cung cấp. Các bean này đảm nhiệm catalog, vòng đời service instance, service binding và những nghiệp vụ hỗ trợ như lưu trạng thái, gọi nhà cung cấp hạ tầng hoặc phát tác vụ nền.
+A service broker using Spring Cloud Open Service Broker is typically deployed as a Spring Boot application. When the application starts, Spring creates the application context, loads configuration, initializes the framework's integration components, and registers the beans provided by the broker. These beans handle the catalog, service instance lifecycle, service bindings, and supporting business capabilities such as persisting state, calling infrastructure providers, or dispatching background jobs.
 
-Khởi tạo ứng dụng vì thế không chỉ là viết hàm `main`. Cần tổ chức package để component scan tìm thấy các lớp, khai báo dependency tương thích, cung cấp cấu hình môi trường và đăng ký đúng các implementation mà framework cần. Khi những phần này được tách rõ, ứng dụng có thể khởi động ổn định, kiểm thử độc lập và mở rộng từng nghiệp vụ mà không làm lớp giao tiếp OSB API trở nên phức tạp.
+Initializing the application is therefore more than writing a `main` method. You must organize packages so component scanning discovers your classes, declare compatible dependencies, supply environment configuration, and register the exact implementations required by the framework. When these parts are clearly separated, the application can start reliably, be tested independently, and extend individual business capabilities without complicating the OSB API transport layer.
 
-## 1. Luồng khởi động của một broker Spring Boot
+## 1. Startup Flow of a Spring Boot Broker
 
-Ở mức tổng quát, quá trình khởi động diễn ra theo các bước sau:
+At a high level, the startup sequence proceeds as follows:
 
-1. JVM gọi phương thức `main` của lớp ứng dụng.
-2. `SpringApplication.run(...)` tạo và khởi động Spring application context.
-3. Spring Boot đọc cấu hình, xử lý auto-configuration và component scan theo package của lớp ứng dụng.
-4. Các bean được khai báo bằng annotation như `@Component`, `@Service`, `@Repository`, `@Configuration` hoặc phương thức `@Bean` được phát hiện và đăng ký.
-5. Spring giải quyết dependency qua constructor, tạo các bean theo thứ tự phụ thuộc và thực hiện các bước khởi tạo vòng đời.
-6. Các thành phần của Spring Cloud Open Service Broker kết nối với những service bean mà broker cung cấp để xử lý các yêu cầu OSB API.
-7. Ứng dụng hoàn tất khởi động và sẵn sàng nhận request theo cấu hình máy chủ, bảo mật và readiness.
+1. The JVM invokes the `main` method of the application class.
+2. `SpringApplication.run(...)` creates and starts the Spring application context.
+3. Spring Boot loads configuration, processes auto-configuration, and performs component scanning starting from the application class's package.
+4. Beans declared via annotations such as `@Component`, `@Service`, `@Repository`, `@Configuration`, or `@Bean` methods are discovered and registered.
+5. Spring resolves dependencies via constructors, instantiates beans in dependency order, and runs lifecycle initialization steps.
+6. Spring Cloud Open Service Broker components wire up with the service beans provided by the broker to handle OSB API requests.
+7. The application finishes starting up and becomes ready to accept requests according to server, security, and readiness configurations.
 
-Sơ đồ dưới đây mô tả mối quan hệ giữa lớp khởi động, cấu hình, bean nghiệp vụ và framework:
+The diagram below illustrates the relationship between the bootstrap class, configuration, business beans, and the framework:
 
 ```mermaid
 flowchart TD
     M[main] --> S[SpringApplication.run]
     S --> C[Spring application context]
     C --> A[Spring Boot auto-configuration]
-    C --> P[Component scan và @Bean]
+    C --> P[Component scan and @Bean]
     P --> B1[CatalogService bean]
     P --> B2[ServiceInstanceService bean]
     P --> B3[ServiceInstanceBindingService bean]
@@ -33,16 +33,16 @@ flowchart TD
     B3 --> F
     D --> B2
     D --> B3
-    F --> H[OSB API endpoints sẵn sàng]
+    F --> H[OSB API endpoints ready]
 ```
 
-Framework đảm nhiệm lớp tích hợp giao thức và cung cấp các điểm mở rộng. Spring quản lý vòng đời object và dependency. Ứng dụng broker cung cấp những bean triển khai nghiệp vụ cụ thể. Cả ba phần phải được cấu hình đúng để endpoint có thể hoạt động.
+The framework handles the protocol integration layer and provides extension points. Spring manages object lifecycles and dependencies. The broker application provides the beans implementing concrete business logic. All three parts must be configured properly for endpoints to function.
 
-## 2. Khai báo dependency và điểm bắt đầu ứng dụng
+## 2. Declaring Dependencies and the Application Entry Point
 
-### 2.1 Thêm dependency của Spring Cloud Open Service Broker
+### 2.1 Adding the Spring Cloud Open Service Broker Dependency
 
-Ứng dụng cần có Spring Boot và dependency của Spring Cloud Open Service Broker. Với Maven, dependency starter thường được khai báo như sau; phiên bản cụ thể cần lấy từ Spring Cloud release train tương thích với phiên bản Spring Boot của dự án:
+The application needs Spring Boot and the Spring Cloud Open Service Broker dependency. With Maven, the starter dependency is typically declared as follows; the exact version should come from a Spring Cloud release train compatible with your project's Spring Boot version:
 
 ```xml
 <dependency>
@@ -51,13 +51,13 @@ Framework đảm nhiệm lớp tích hợp giao thức và cung cấp các đi�
 </dependency>
 ```
 
-Nếu dự án quản lý phiên bản bằng Spring Cloud BOM, hãy import BOM phù hợp trong `dependencyManagement` và tránh tự đặt một phiên bản thư viện broker không tương thích. Không nên trộn tùy tiện các phiên bản Spring Boot, Spring Framework và Spring Cloud vì có thể gây lỗi classpath, lỗi auto-configuration hoặc lỗi khi khởi tạo application context.
+If the project manages versions using a Spring Cloud BOM, import the appropriate BOM in `dependencyManagement` and avoid setting an incompatible broker library version manually. Never mix arbitrary versions of Spring Boot, Spring Framework, and Spring Cloud, as this can cause classpath errors, auto-configuration failures, or application context startup failures.
 
-Starter giúp đưa các thành phần tích hợp cần thiết vào classpath. Tuy nhiên, dependency không tự định nghĩa catalog hay chính sách cấp phát. Ứng dụng vẫn phải cung cấp các implementation nghiệp vụ mà broker cần. Khi nâng cấp thư viện, cần kiểm tra release notes và chữ ký interface của phiên bản đang dùng, đặc biệt với các API đồng bộ hoặc reactive.
+The starter puts the required integration components onto the classpath. However, the dependency does not define your catalog or provisioning policies by itself. The application must still supply the business implementations the broker needs. When upgrading the library, check the release notes and interface signatures for the version in use, especially for synchronous vs. reactive APIs.
 
-### 2.2 Tạo lớp ứng dụng
+### 2.2 Creating the Application Class
 
-Lớp chứa `@SpringBootApplication` thường được đặt ở package gốc của broker để component scan bao phủ các package con.
+The class annotated with `@SpringBootApplication` is typically placed in the broker's root package so component scanning covers all sub-packages.
 
 ```java
 package com.example.broker;
@@ -74,30 +74,30 @@ public class ServiceBrokerApplication {
 }
 ```
 
-`@SpringBootApplication` kết hợp cấu hình ứng dụng, auto-configuration và component scan. Đặt lớp này trong package `com.example.broker` giúp Spring tìm thấy các lớp ở `com.example.broker.catalog`, `com.example.broker.instance`, `com.example.broker.binding`, `com.example.broker.persistence` và các package con khác.
+`@SpringBootApplication` combines application configuration, auto-configuration, and component scanning. Placing this class in `com.example.broker` enables Spring to discover classes in `com.example.broker.catalog`, `com.example.broker.instance`, `com.example.broker.binding`, `com.example.broker.persistence`, and other sub-packages.
 
-Nếu đặt lớp ứng dụng quá sâu, các bean nằm ngoài nhánh package được scan có thể không được phát hiện. Khi cần scan một package khác, có thể cấu hình `scanBasePackages`, nhưng nên cân nhắc lại cấu trúc package trước khi mở rộng phạm vi scan quá rộng. Scan nhầm package có thể kéo bean không liên quan vào context hoặc tạo xung đột bean.
+If the application class is placed too deep, beans outside the scanned package tree may not be discovered. When you need to scan another package, you can configure `scanBasePackages`, but reconsider your package structure before widening the scan scope too broadly. Scanning unintended packages can pull unrelated beans into the context or cause bean conflicts.
 
-## 3. Phân loại các bean cần có trong broker
+## 3. Categorizing the Beans Needed in a Broker
 
-Không phải mọi lớp Java đều cần đăng ký trực tiếp với Spring. Nên phân chia bean theo vai trò để dễ hiểu luồng xử lý và dễ kiểm thử.
+Not every Java class needs to be registered directly with Spring. Group beans by responsibility to keep processing flows clear and easy to test.
 
-| Nhóm bean | Vai trò | Cách đăng ký thường dùng |
+| Bean Group | Role | Common Registration |
 |---|---|---|
-| Catalog | Cung cấp danh sách service và plan | `@Service` triển khai `CatalogService` |
-| Service instance | Xử lý provision, update, deprovision và truy vấn trạng thái | `@Service` triển khai `ServiceInstanceService` |
-| Service binding | Xử lý bind và unbind | `@Service` triển khai `ServiceInstanceBindingService` khi service hỗ trợ binding |
-| Application service / use case | Thực hiện quy tắc nghiệp vụ độc lập với giao thức | `@Service` |
-| Repository | Đọc và ghi instance, binding, operation | `@Repository` hoặc bean do Spring Data tạo |
-| Provider client / adapter | Gọi API của database, storage, network hoặc nền tảng khác | `@Component` hoặc `@Bean` |
-| Worker / publisher / listener | Thực hiện hoặc điều phối công việc bất đồng bộ | `@Component`, `@Service` hoặc cấu hình listener chuyên biệt |
-| Cấu hình | Khai báo client, serializer, policy hoặc bean dùng chung | `@Configuration` và `@Bean` |
+| Catalog | Provides the list of services and plans | `@Service` implementing `CatalogService` |
+| Service instance | Handles provision, update, deprovision, and status queries | `@Service` implementing `ServiceInstanceService` |
+| Service binding | Handles bind and unbind | `@Service` implementing `ServiceInstanceBindingService` when the service supports binding |
+| Application service / use case | Executes business rules independent of protocol | `@Service` |
+| Repository | Reads and writes instances, bindings, operations | `@Repository` or Spring Data-generated bean |
+| Provider client / adapter | Calls APIs of databases, storage, networks, or other platforms | `@Component` or `@Bean` |
+| Worker / publisher / listener | Executes or coordinates asynchronous jobs | `@Component`, `@Service`, or dedicated listener configuration |
+| Configuration | Declares clients, serializers, policies, or shared beans | `@Configuration` and `@Bean` |
 
-Các interface của framework là điểm nối với OSB API. Application service chứa quy tắc miền. Repository và provider adapter phụ trách tích hợp hạ tầng. Cách chia này giúp một use case có thể được gọi từ handler OSB API, tác vụ nền hoặc công cụ quản trị mà không phải sao chép logic.
+Framework interfaces serve as the bridge to the OSB API. Application services hold domain rules. Repositories and provider adapters handle infrastructure integration. This separation lets a use case be invoked from an OSB API handler, a background job, or an admin tool without duplicating logic.
 
-## 4. Đăng ký bean xử lý catalog
+## 4. Registering the Catalog Bean
 
-Catalog mô tả những dịch vụ và plan mà broker công bố. Framework cần một bean cung cấp catalog để endpoint tương ứng có thể trả lời nền tảng. Có thể dùng `@Service` cho implementation:
+The catalog describes the services and plans advertised by the broker. The framework requires a bean providing the catalog so the corresponding endpoint can respond to the platform. You can use `@Service` for the implementation:
 
 ```java
 package com.example.broker.catalog;
@@ -122,15 +122,15 @@ public class BrokerCatalogService implements CatalogService {
 }
 ```
 
-`CatalogFactory` là thành phần của ứng dụng, chịu trách nhiệm tạo đối tượng catalog từ cấu hình hoặc nguồn dữ liệu đã được quản lý. Cách tạo `Catalog`, `ServiceDefinition` và `Plan` cần theo builder và model của phiên bản thư viện đang dùng. Ví dụ trên tập trung vào cách Spring phát hiện bean và cách bean phụ thuộc vào factory, không cố định chi tiết builder giữa các phiên bản.
+`CatalogFactory` is an application component responsible for constructing the catalog object from managed configuration or a data source. Constructing `Catalog`, `ServiceDefinition`, and `Plan` must follow the builders and models of your library version. The example above focuses on how Spring discovers the bean and injects the factory rather than locking down builder details across versions.
 
-Catalog nên được kiểm tra khi khởi động hoặc trong kiểm thử để phát hiện sớm các lỗi như ID service bị trùng, plan thiếu định danh, plan không hợp lệ hoặc khai báo khả năng binding không khớp với implementation. Nếu catalog ít thay đổi, có thể tạo một lần và tái sử dụng thay vì dựng lại từ nguồn dữ liệu trong mọi request.
+The catalog should be validated at startup or in tests to catch issues early, such as duplicate service IDs, plans missing identifiers, invalid plans, or `bindable` declarations mismatching the implementation. If the catalog changes infrequently, it can be constructed once and reused rather than rebuilt from a data source on every request.
 
-## 5. Đăng ký bean cho vòng đời service instance
+## 5. Registering the Service Instance Lifecycle Bean
 
-Service instance đại diện cho một tài nguyên đã được nền tảng yêu cầu broker quản lý. Các thao tác phổ biến gồm tạo instance, đọc thông tin instance, cập nhật, thu hồi và truy vấn trạng thái thao tác. Bean xử lý các thao tác này nên đóng vai trò adapter giữa model request của OSB API và use case của ứng dụng.
+A service instance represents a resource the platform has asked the broker to manage. Common operations include creating an instance, reading instance details, updating, deprovisioning, and querying operation status. The bean handling these operations should act as an adapter between OSB API request models and application use cases.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```java
 package com.example.broker.instance;
@@ -157,18 +157,18 @@ public class BrokerServiceInstanceService implements ServiceInstanceService {
         this.instanceQuery = instanceQuery;
     }
 
-    // Cài đặt các phương thức của ServiceInstanceService theo phiên bản thư viện.
-    // Mỗi phương thức chuyển request OSB thành command và gọi use case tương ứng.
+    // Implement ServiceInstanceService methods according to the library version.
+    // Each method converts the OSB request into a command and calls the matching use case.
 }
 ```
 
-Đoạn mã thể hiện cách tổ chức bean; phần phương thức được lược bỏ vì kiểu trả về và chữ ký có thể khác giữa các phiên bản thư viện, đặc biệt khi dùng API reactive. Khi triển khai thật, lớp phải cài đặt đầy đủ các phương thức mà interface của dependency đang sử dụng yêu cầu.
+This snippet demonstrates bean organization; method implementations are omitted because return types and signatures can vary across library versions, especially when using reactive APIs. In a real implementation, the class must implement all methods required by the interface of the dependency in use.
 
-Không nên đặt toàn bộ quy tắc cấp phát tài nguyên vào bean adapter này. Ví dụ, `ProvisionInstanceUseCase` có thể kiểm tra service và plan, kiểm tra quota, ghi nhận instance ở trạng thái `provisioning` rồi gửi job cho worker. Bean `BrokerServiceInstanceService` chỉ chuyển đổi request và kết quả giữa framework với use case.
+Avoid placing all resource provisioning rules inside this adapter bean. For instance, `ProvisionInstanceUseCase` can validate the service and plan, check quotas, record the instance in the `provisioning` state, and submit a job to a worker. The `BrokerServiceInstanceService` bean only translates requests and results between the framework and the use cases.
 
-## 6. Đăng ký bean cho service binding
+## 6. Registering the Service Binding Bean
 
-Nếu service hỗ trợ binding, broker cần implementation xử lý vòng đời binding. Bean này phối hợp với use case để tạo credential, gán quyền truy cập, lưu thông tin binding cần thiết và thu hồi quyền khi unbind.
+If a service supports binding, the broker needs an implementation handling the binding lifecycle. This bean coordinates with use cases to generate credentials, assign access permissions, persist necessary binding details, and revoke permissions on unbind.
 
 ```java
 package com.example.broker.binding;
@@ -190,17 +190,17 @@ public class BrokerServiceInstanceBindingService
         this.deleteBinding = deleteBinding;
     }
 
-    // Cài đặt các phương thức bind/unbind theo phiên bản thư viện.
+    // Implement bind/unbind methods according to the library version.
 }
 ```
 
-Bean binding chỉ nên được đăng ký khi broker thực sự hỗ trợ hành vi binding đã công bố trong catalog. Nếu catalog khai báo service có thể bind nhưng ứng dụng thiếu handler tương ứng, nền tảng có thể gọi một thao tác mà broker không xử lý được. Ngược lại, nếu service không hỗ trợ binding, catalog và hành vi endpoint cần nhất quán với giới hạn đó.
+The binding bean should only be registered when the broker actually supports the binding behavior advertised in the catalog. If the catalog declares a service as bindable while the application lacks the corresponding handler, the platform may invoke an operation the broker cannot process. Conversely, if a service does not support binding, the catalog and endpoint behavior must stay consistent with that constraint.
 
-Credential phải được tạo và lưu theo chính sách bảo mật. Không đưa secret vào log hoặc exception message. Nếu cần lưu credential để trả lại trong trường hợp request lặp, cần dùng kho lưu trữ phù hợp và giới hạn người có thể đọc dữ liệu đó.
+Credentials must be generated and stored according to security policies. Never include secrets in logs or exception messages. If credentials must be stored to return them on idempotent retry requests, use an appropriate store and restrict who can read that data.
 
-## 7. Đăng ký dependency nghiệp vụ bằng constructor injection
+## 7. Registering Business Dependencies with Constructor Injection
 
-Spring quản lý các bean và tự cung cấp dependency qua constructor. Đây là cách nên dùng cho các thành phần bắt buộc vì đối tượng không thể được tạo hợp lệ nếu thiếu dependency.
+Spring manages beans and supplies dependencies automatically through constructors. This is the preferred approach for required components because an object cannot be validly constructed if a dependency is missing.
 
 ```java
 @Service
@@ -221,26 +221,26 @@ public class ProvisionInstanceUseCase {
 
     public ProvisionResult execute(ProvisionCommand command) {
         ServicePlan plan = planRegistry.require(command.planId());
-        // Kiểm tra chính sách, ghi trạng thái và điều phối cấp phát.
+        // Check policies, persist state, and orchestrate provisioning.
         return providerProvisioner.provision(command, plan, instanceRepository);
     }
 }
 ```
 
-Các thành phần như `PlanRegistry`, `InstanceRepository` và `ProviderProvisioner` cũng phải là bean mà Spring có thể tìm thấy hoặc được cung cấp qua cấu hình. Nếu một dependency không được đăng ký, ứng dụng thường thất bại ngay trong lúc tạo application context với lỗi không tìm thấy bean phù hợp.
+Components such as `PlanRegistry`, `InstanceRepository`, and `ProviderProvisioner` must also be beans that Spring can find or that are supplied via configuration. If a dependency is not registered, the application usually fails immediately when creating the application context with a missing bean error.
 
-Constructor injection có một số lợi ích thực tế:
+Constructor injection offers several practical advantages:
 
-- Thể hiện rõ dependency bắt buộc của lớp.
-- Cho phép khai báo field `final`, hạn chế trạng thái thay đổi ngoài ý muốn.
-- Giúp unit test tạo đối tượng với dependency giả lập mà không cần khởi động Spring.
-- Giúp Spring phát hiện sớm dependency bị thiếu hoặc vòng phụ thuộc giữa các bean.
+- Makes a class's required dependencies explicit.
+- Allows fields to be declared `final`, preventing unintended state mutation.
+- Enables unit tests to instantiate objects with mock dependencies without starting Spring.
+- Helps Spring detect missing dependencies or circular dependencies between beans early.
 
-Tránh field injection vì nó che giấu dependency và khiến unit test khó kiểm soát. Cũng không nên tự gọi `new` cho repository, provider client hoặc use case mà Spring cần quản lý; làm vậy sẽ bỏ qua dependency injection, proxy transaction, cấu hình và các cơ chế vòng đời của Spring.
+Avoid field injection because it hides dependencies and makes unit testing harder to control. Also avoid calling `new` manually for repositories, provider clients, or use cases that Spring should manage; doing so bypasses dependency injection, transaction proxies, configuration, and Spring lifecycle mechanisms.
 
-## 8. Dùng `@Configuration` và `@Bean` cho thành phần cần khởi tạo tường minh
+## 8. Using `@Configuration` and `@Bean` for Components Requiring Explicit Instantiation
 
-Không phải mọi dependency đều có thể gắn annotation lên lớp. Với HTTP client, SDK của nhà cung cấp hoặc một object cần tham số cấu hình, có thể khai báo bean trong lớp `@Configuration`.
+Not every dependency can be annotated directly on the class. For HTTP clients, provider SDKs, or objects requiring configuration parameters, declare beans inside a `@Configuration` class.
 
 ```java
 package com.example.broker.config;
@@ -268,13 +268,13 @@ public class ProviderConfiguration {
 }
 ```
 
-`ProviderClient`, `ProviderProperties` và builder trong ví dụ là kiểu minh họa thuộc ứng dụng. Trong dự án thật, thay chúng bằng client và cấu hình của nhà cung cấp đang tích hợp. Spring gọi phương thức `@Bean`, quản lý object trả về và tiêm nó vào các bean cần dùng.
+`ProviderClient`, `ProviderProperties`, and the builder in this example are illustrative application types. In a real project, replace them with the client and configuration of the provider being integrated. Spring invokes the `@Bean` methods, manages the returned objects, and injects them into dependent beans.
 
-Nên dùng `@Configuration` khi việc tạo object có logic hoặc cần kết hợp nhiều cấu hình. Dùng `@Component` hoặc `@Service` khi lớp là thành phần ứng dụng có thể được phát hiện trực tiếp qua component scan. Không đăng ký cùng một implementation bằng cả annotation và một phương thức `@Bean` nếu điều đó tạo ra hai bean trùng vai trò.
+Use `@Configuration` when object construction involves logic or combines multiple configuration settings. Use `@Component` or `@Service` when a class is an application component that can be discovered directly by component scanning. Do not register the same implementation via both a stereotype annotation and a `@Bean` method if that creates two duplicate beans for the same role.
 
-## 9. Quản lý cấu hình theo môi trường
+## 9. Managing Environment-Specific Configuration
 
-Thông tin như endpoint nhà cung cấp, timeout, giới hạn tài nguyên, tên hàng đợi và chế độ vận hành nên nằm trong cấu hình thay vì hard-code trong lớp nghiệp vụ. Có thể nhóm cấu hình bằng `@ConfigurationProperties`:
+Values such as provider endpoints, timeouts, resource limits, queue names, and operating modes belong in configuration rather than hard-coded in business classes. You can group configuration with `@ConfigurationProperties`:
 
 ```java
 package com.example.broker.config;
@@ -290,7 +290,7 @@ public record ProviderProperties(
 }
 ```
 
-Đăng ký configuration properties bằng `@ConfigurationPropertiesScan` trên lớp ứng dụng hoặc `@EnableConfigurationProperties(ProviderProperties.class)` trong một lớp cấu hình. Sau đó có thể khai báo giá trị trong `application.yml`:
+Register configuration properties via `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties(ProviderProperties.class)` on a configuration class. Then you can specify values in `application.yml`:
 
 ```yaml
 spring:
@@ -307,13 +307,13 @@ broker:
     read-timeout: 15s
 ```
 
-Ví dụ dùng biến môi trường cho endpoint để cùng một artifact có thể chạy ở nhiều môi trường. Token, mật khẩu và private key cũng cần lấy từ secret manager hoặc cơ chế quản lý secret của nền tảng triển khai; không commit secret vào repository hay đặt giá trị bí mật mặc định trong file cấu hình.
+The example uses an environment variable for the endpoint so the same artifact can run across environments. Tokens, passwords, and private keys must likewise come from a secret manager or the deployment platform's secret management mechanism; never commit secrets to the repository or place default secret values in configuration files.
 
-Có thể dùng profile như `application-local.yml`, `application-test.yml` và `application-prod.yml` để điều chỉnh endpoint, logging hoặc adapter phù hợp. Profile không nên trở thành cách che giấu các dependency bắt buộc: ứng dụng production vẫn cần cấu hình đầy đủ để khởi động và kiểm tra readiness.
+You can use profiles such as `application-local.yml`, `application-test.yml`, and `application-prod.yml` to adjust endpoints, logging, or adapters appropriately. Profiles should not hide required dependencies: the production application must still have complete configuration to start and pass readiness checks.
 
-## 10. Tổ chức package và tránh lỗi đăng ký bean
+## 10. Package Organization and Avoiding Bean Registration Errors
 
-Một cấu trúc package ban đầu có thể như sau:
+An initial package structure might look like this:
 
 ```text
 com.example.broker
@@ -341,22 +341,22 @@ com.example.broker
     └── ProviderProvisioner.java
 ```
 
-Các package nằm dưới package gốc nên được component scan mặc định tìm thấy. Với cấu trúc này, lớp tích hợp OSB API ở `catalog`, `instance` và `binding` phụ thuộc vào use case; use case phụ thuộc vào abstraction lưu trữ và provider. Domain không cần phụ thuộc vào Spring MVC hoặc JSON của OSB API.
+Packages under the root package are discovered by default component scanning. With this structure, the OSB API integration layer in `catalog`, `instance`, and `binding` depends on use cases; use cases depend on persistence and provider abstractions. The domain layer does not need to depend on Spring MVC or OSB API JSON models.
 
-Một số lỗi thường gặp khi đăng ký bean:
+Common bean registration mistakes:
 
-- **Không tìm thấy bean:** lớp nằm ngoài component scan, thiếu annotation hoặc quên khai báo phương thức `@Bean`.
-- **Có nhiều bean cùng kiểu:** hai implementation cùng được scan hoặc một lớp được đăng ký lặp bằng annotation và `@Bean`. Khi có chủ ý dùng nhiều implementation, cần xác định rõ bean được chọn bằng `@Qualifier` hoặc một cơ chế lựa chọn phù hợp.
-- **Vòng phụ thuộc:** bean A cần B trong khi B lại cần A. Nên tách phần trách nhiệm chung sang một service thứ ba hoặc điều chỉnh hướng phụ thuộc.
-- **Khởi tạo có side effect:** constructor gọi API tạo tài nguyên, mở job dài hoặc thực hiện thao tác không thể lặp an toàn. Constructor nên chủ yếu lưu dependency; các thao tác nghiệp vụ phải diễn ra khi use case được gọi.
-- **Cấu hình thiếu:** endpoint hoặc credential không tồn tại ở môi trường triển khai. Dùng validation cho configuration properties để báo lỗi rõ ràng ngay khi khởi động.
-- **Sai chữ ký interface:** code được viết theo ví dụ của phiên bản thư viện khác. Cần biên dịch với đúng dependency và cài đặt đầy đủ phương thức của phiên bản đang dùng.
+- **Bean not found:** the class lies outside component scan scope, lacks an annotation, or a `@Bean` method was forgotten.
+- **Multiple beans of the same type:** two implementations are scanned simultaneously or a class is registered twice via both an annotation and a `@Bean`. When multiple implementations are intentional, disambiguate with `@Qualifier` or an appropriate selection mechanism.
+- **Circular dependency:** bean A requires B while B requires A. Extract shared responsibilities into a third service or adjust dependency direction.
+- **Side effects during initialization:** a constructor calls a resource creation API, starts a long-running job, or performs non-idempotent actions. Constructors should primarily store dependencies; business actions must execute when a use case is called.
+- **Missing configuration:** an endpoint or credential is absent in the deployment environment. Use validation on configuration properties to fail fast with clear messages at startup.
+- **Wrong interface signature:** code was written against an example from another library version. Compile against your exact dependency and implement every method required by the active version.
 
-Không nên dùng `@Lazy` hoặc `@Primary` chỉ để che một lỗi thiết kế bean. Chúng hữu ích trong trường hợp có chủ đích, nhưng không thay thế việc xác định rõ trách nhiệm và dependency của từng thành phần.
+Do not use `@Lazy` or `@Primary` solely to mask a bean design flaw. They are useful when intentional, but they are no substitute for clearly defining component responsibilities and dependencies.
 
-## 11. Khởi tạo worker và các thành phần bất đồng bộ
+## 11. Initializing Workers and Asynchronous Components
 
-Nếu broker hỗ trợ provision hoặc update kéo dài, ứng dụng có thể cần worker hoặc message listener để xử lý tác vụ nền. Worker cũng là bean Spring và nên nhận repository, provider adapter, transaction manager và các dependency khác qua constructor.
+If the broker supports long-running provision or update operations, the application may need workers or message listeners to execute background jobs. A worker is also a Spring bean and should receive repositories, provider adapters, transaction managers, and other dependencies via constructor injection.
 
 ```java
 @Component
@@ -373,36 +373,36 @@ public class ProvisioningWorker {
     }
 
     public void process(ProvisioningJob job) {
-        // Đọc operation, thực hiện hoặc đối soát tài nguyên,
-        // sau đó lưu trạng thái thành công hay thất bại.
+        // Read the operation, provision or reconcile the resource,
+        // then persist the succeeded or failed state.
     }
 }
 ```
 
-Đoạn mã chỉ minh họa cách đăng ký worker. Cơ chế gọi `process` có thể là message listener, scheduler hoặc executor tùy kiến trúc. Cần cấu hình rõ concurrency, retry, backoff, dead-letter handling và shutdown. Không nên khởi chạy một vòng lặp vô hạn trong constructor hoặc `@PostConstruct`.
+This snippet only illustrates how to register a worker. The mechanism invoking `process` can be a message listener, scheduler, or executor depending on the architecture. Explicitly configure concurrency, retries, backoff, dead-letter handling, and graceful shutdown. Avoid starting an infinite loop inside a constructor or `@PostConstruct`.
 
-Việc ghi trạng thái operation và phát message cần được phối hợp để tránh trường hợp bản ghi đã commit nhưng message không được gửi. Với hệ thống cần độ tin cậy cao, có thể dùng transactional outbox hoặc cơ chế tương đương. Worker phải có khả năng nhận lại message và xử lý idempotent, vì hàng đợi thường có thể giao lại một message sau timeout hoặc lỗi kết nối.
+Persisting operation state and publishing messages must be coordinated so you do not end up with a committed record whose message was never sent. For systems requiring high reliability, consider a transactional outbox or equivalent mechanism. Workers must handle message redelivery idempotently because queues can redeliver a message after timeouts or connection drops.
 
-## 12. Bảo mật và readiness trong giai đoạn khởi tạo
+## 12. Security and Readiness During Initialization
 
-Đăng ký bean handler không tự động bảo vệ broker. Ứng dụng cần cấu hình cơ chế xác thực và phân quyền phù hợp với nền tảng gọi OSB API, giới hạn endpoint quản trị, bật TLS ở nơi phù hợp và quản lý secret an toàn. Nếu dùng Spring Security, cấu hình filter chain phải khớp với endpoint broker và chính sách xác thực của môi trường triển khai.
+Registering handler beans does not automatically secure the broker. The application must configure authentication and authorization suitable for the platform calling the OSB API, restrict management endpoints, enable TLS where appropriate, and manage secrets safely. If using Spring Security, filter chain configuration must match the broker endpoints and the deployment environment's authentication policy.
 
-Không nên công khai các endpoint quản trị hoặc actuator nhạy cảm chỉ vì chúng được bật trong môi trường phát triển. Chỉ công bố các health indicator cần thiết; readiness nên phản ánh những dependency thiết yếu để broker nhận request, chẳng hạn cơ sở dữ liệu trạng thái hoặc kết nối cần thiết đến provider. Một provider tạm thời không khả dụng có thể ảnh hưởng thao tác provision mà không nhất thiết làm mọi endpoint đọc catalog ngừng hoạt động, vì vậy health policy nên phản ánh mục tiêu vận hành thực tế.
+Do not expose sensitive management or actuator endpoints publicly just because they are enabled in development. Publish only necessary health indicators; readiness should reflect essential dependencies needed for the broker to accept requests, such as the state database or required provider connectivity. A temporarily unavailable provider might impact provisioning without necessarily stopping all catalog read endpoints, so health policies should reflect real operational goals.
 
-Các kiểm tra lúc khởi động có thể xác minh cấu hình bắt buộc, schema database và khả năng kết nối tối thiểu. Chúng nên có timeout và thông báo lỗi rõ ràng. Không thực hiện provision thật hoặc tạo credential thật chỉ để kiểm tra application context.
+Startup checks can verify required configuration, database schema, and minimal connectivity. They should have timeouts and clear error messages. Never perform real resource provisioning or create real credentials merely to test the application context.
 
-## 13. Kiểm tra việc khởi tạo và đăng ký bean
+## 13. Verifying Initialization and Bean Registration
 
-Có thể kiểm tra theo nhiều lớp:
+You can verify across multiple layers:
 
-1. **Biên dịch:** xác nhận dependency và các implementation khớp với phiên bản Spring Cloud Open Service Broker đã chọn.
-2. **Unit test:** kiểm thử use case với repository và provider giả lập, không cần khởi động toàn bộ Spring context.
-3. **Context test:** dùng `@SpringBootTest` để xác minh application context khởi động và các bean bắt buộc được đăng ký.
-4. **Kiểm tra catalog:** gọi bean catalog và xác minh service ID, plan ID, thuộc tính bindable cùng các tính năng công bố.
-5. **Kiểm thử tích hợp:** gọi endpoint OSB API với request mẫu để xác minh framework kết nối đúng handler và phản hồi đúng hợp đồng.
-6. **Kiểm tra môi trường:** xác minh cấu hình, secret, bảo mật, readiness và worker trong profile triển khai dự kiến.
+1. **Compilation:** confirm dependencies and implementations match the selected Spring Cloud Open Service Broker version.
+2. **Unit tests:** test use cases with mocked repositories and providers without booting the full Spring context.
+3. **Context tests:** use `@SpringBootTest` to verify the application context starts and required beans are registered.
+4. **Catalog verification:** invoke the catalog bean and verify service IDs, plan IDs, `bindable` flags, and advertised capabilities.
+5. **Integration tests:** call OSB API endpoints with sample requests to confirm the framework routes to the right handlers and responds per contract.
+6. **Environment checks:** verify configuration, secrets, security, readiness, and workers in the intended deployment profile.
 
-Ví dụ kiểm tra sự tồn tại của các bean nghiệp vụ:
+Example verifying the presence of business beans:
 
 ```java
 @SpringBootTest
@@ -421,22 +421,22 @@ class BrokerApplicationContextTest {
 }
 ```
 
-Ví dụ trên giả định broker có đúng một implementation cho mỗi interface được kiểm tra và dùng AssertJ. Nếu kiến trúc có nhiều catalog hoặc nhiều implementation có chủ đích, điều chỉnh assertion theo cấu hình thực tế. Có thể kiểm tra thêm bean binding khi service công bố khả năng binding.
+The example above assumes the broker has exactly one implementation per checked interface and uses AssertJ. If your architecture intentionally has multiple catalogs or multiple implementations, adjust assertions to match your actual setup. You can also verify the binding bean when services advertise binding support.
 
-Một context test thành công chưa chứng minh thao tác cấp phát hoạt động với nhà cung cấp thật. Nó chỉ xác nhận rằng ứng dụng có thể tạo context và các bean được đăng ký. Cần kiểm thử tích hợp riêng để xác minh lời gọi provider, lưu trạng thái, xử lý request lặp và thu hồi tài nguyên.
+A passing context test does not prove that provisioning works against a real provider. It only confirms that the application can build its context and register its beans. Separate integration tests are needed to verify provider calls, state persistence, idempotent retries, and resource cleanup.
 
-## 14. Trình tự triển khai khuyến nghị
+## 14. Recommended Implementation Sequence
 
-Khi bắt đầu một broker mới, có thể thực hiện theo thứ tự sau:
+When starting a new broker, you can follow this sequence:
 
-1. Chọn phiên bản Spring Boot và Spring Cloud tương thích, sau đó khai báo starter Open Service Broker và BOM tương ứng.
-2. Tạo lớp `@SpringBootApplication` ở package gốc, kiểm tra component scan.
-3. Định nghĩa cấu hình có kiểu cho endpoint, timeout, quota và các tham số môi trường; đưa secret ra khỏi mã nguồn.
-4. Đăng ký bean catalog và xác minh catalog được tạo hợp lệ.
-5. Đăng ký bean service instance, sau đó tách các use case provision, update, deprovision và query thành thành phần riêng.
-6. Nếu service hỗ trợ binding, đăng ký bean binding và triển khai việc cấp, thu hồi credential.
-7. Đăng ký repository, provider adapter, worker và các dependency cần thiết qua constructor injection hoặc `@Bean`.
-8. Cấu hình bảo mật, health/readiness và logging phù hợp với môi trường.
-9. Viết context test và integration test để xác minh framework gọi đúng các bean nghiệp vụ.
+1. Choose compatible Spring Boot and Spring Cloud versions, then declare the Open Service Broker starter and matching BOM.
+2. Create the `@SpringBootApplication` class in the root package and verify component scanning.
+3. Define typed configuration for endpoints, timeouts, quotas, and environment parameters; keep secrets out of source code.
+4. Register the catalog bean and verify the generated catalog is valid.
+5. Register the service instance bean, then separate provision, update, deprovision, and query use cases into dedicated components.
+6. If services support binding, register the binding bean and implement credential issuance and revocation.
+7. Register repositories, provider adapters, workers, and required dependencies via constructor injection or `@Bean`.
+8. Configure security, health/readiness, and logging appropriately for the environment.
+9. Write context tests and integration tests to verify the framework invokes your business beans correctly.
 
-Khi ứng dụng khởi động thành công, Spring application context đã tạo được các thành phần cần thiết và framework có thể sử dụng những bean handler mà broker đăng ký. Từ nền tảng này, nhóm phát triển có thể triển khai sâu từng nghiệp vụ cấp phát, cập nhật, binding và thu hồi, đồng thời giữ phần tích hợp OSB API gọn và dễ kiểm thử.
+Once the application starts successfully, the Spring application context has created the necessary components and the framework can invoke the handler beans registered by the broker. From this foundation, the development team can implement each provisioning, update, binding, and deprovisioning flow in depth while keeping the OSB API integration layer clean and testable.

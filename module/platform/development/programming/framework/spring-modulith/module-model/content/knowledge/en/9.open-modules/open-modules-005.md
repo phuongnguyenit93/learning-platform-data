@@ -1,12 +1,12 @@
-# Open module hữu ích khi di chuyển ứng dụng legacy
+# Open modules are useful when migrating legacy applications
 
-Bài này thuộc chương **Open modules** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith giúp xác định ranh giới nghiệp vụ, API công khai và phụ thuộc giữa các package trong một ứng dụng Spring Boot. Khi đưa một ứng dụng legacy vào mô hình module, việc đóng ngay toàn bộ package nội bộ có thể làm lộ ra rất nhiều phụ thuộc chéo cần xử lý cùng lúc.
+This lesson belongs to the **Open modules** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith helps define business boundaries, public APIs, and dependencies between packages in a Spring Boot application. When bringing a legacy application into a module model, immediately closing every internal package can expose a large number of cross-package dependencies that need to be addressed all at once.
 
-**Open module** là một lựa chọn chuyển tiếp hữu ích: module vẫn được Spring Modulith nhận diện như một application module, nhưng cho phép module khác phụ thuộc vào các kiểu nằm trong package nội bộ của nó. Nhờ đó, nhóm có thể bắt đầu mô hình hóa kiến trúc hiện tại, sau đó từng bước đưa các phụ thuộc về API công khai và đóng module lại khi sẵn sàng.
+An **open module** is a useful transitional option: the module is still recognized by Spring Modulith as an application module, yet allows other modules to depend on types inside its internal packages. This lets the team start modeling the existing architecture, then incrementally move dependencies onto public APIs and close the module when ready.
 
-## 1. Vấn đề thường gặp trong ứng dụng legacy
+## 1. Common problems in legacy applications
 
-Một ứng dụng Spring Boot phát triển lâu năm thường có nhiều lớp được tổ chức theo technical layer hoặc được gọi xuyên package:
+A long-lived Spring Boot application often has classes organized by technical layers or called across packages:
 
 ~~~text
 com.acme.shop
@@ -25,19 +25,19 @@ com.acme.shop
     └── ShippingRepository.java
 ~~~
 
-Theo thời gian, module shipping có thể import trực tiếp `OrderEntity` hoặc `OrderRepository`; inventory có thể gọi một service nội bộ của order; nhiều lớp được dùng chung mà không có hợp đồng rõ ràng.
+Over time, the `shipping` module may directly import `OrderEntity` or `OrderRepository`; `inventory` may call an internal service of `order`; many classes become shared without clear contracts.
 
-Nếu áp dụng ngay quy tắc đóng của Spring Modulith, các truy cập vào package nội bộ của module khác có thể trở thành lỗi kiến trúc. Trong một codebase lớn, số lượng lỗi như vậy có thể rất nhiều. Việc sửa tất cả trong một lần vừa tốn công vừa làm tăng rủi ro thay đổi hành vi nghiệp vụ.
+If Spring Modulith's closed module rules are enforced immediately, accesses to another module's internal packages become architectural violations. In a large codebase, the number of such violations can be huge. Fixing everything in one pass is both costly and increases the risk of altering business behavior.
 
-Open module giúp nhóm bắt đầu từ cấu trúc hiện hữu, ghi nhận các module và tiếp tục tái cấu trúc theo từng bước có thể kiểm soát.
+Open modules help the team start from the current state, register the modules, and continue refactoring in manageable steps.
 
-## 2. Open module là gì?
+## 2. What is an open module?
 
-Theo quy ước mặc định, application module có API công khai ở package gốc và giữ các package con ở phạm vi nội bộ. Module khác chỉ nên phụ thuộc vào kiểu được cung cấp qua API mặc định hoặc named interface.
+By default convention, an application module has its public API in the base package and keeps sub-packages internal. Other modules should only depend on types provided through the default API or named interfaces.
 
-Một module được khai báo là **OPEN** cho phép các module khác truy cập cả những kiểu nằm trong package con nội bộ của nó. Nói cách khác, module mở rộng bề mặt có thể được phụ thuộc để tương thích với cấu trúc codebase hiện tại.
+A module declared as **OPEN** allows other modules to access even types located in its internal sub-packages. In other words, the module expands the surface that can be depended on to stay compatible with the existing codebase structure.
 
-Có thể đánh dấu module bằng annotation `@ApplicationModule` trong file `package-info.java` của package gốc:
+You can mark a module with `@ApplicationModule` in the base package's `package-info.java` file:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -46,7 +46,7 @@ Có thể đánh dấu module bằng annotation `@ApplicationModule` trong file 
 package com.acme.shop.order;
 ~~~
 
-Hoặc viết với import để dễ đọc:
+Or write it with an import for readability:
 
 ~~~java
 import org.springframework.modulith.ApplicationModule;
@@ -55,13 +55,13 @@ import org.springframework.modulith.ApplicationModule;
 package com.acme.shop.order;
 ~~~
 
-Khi đó, các module khác có thể phụ thuộc vào các kiểu trong package con của `com.acme.shop.order`, kể cả các package thường được xem là internal như `order.persistence` hoặc `order.internal`.
+With that in place, other modules can depend on types in sub-packages of `com.acme.shop.order`, including packages commonly treated as internal such as `order.persistence` or `order.internal`.
 
-Open module vẫn là một application module trong mô hình Spring Modulith. Việc mở module nới lỏng quy tắc đóng gói API của chính module đó; nó không biến package thành một dịch vụ độc lập và cũng không làm mất ý nghĩa của cấu trúc module.
+An open module is still an application module in the Spring Modulith model. Opening a module relaxes the API encapsulation rules of that specific module; it does not turn the package into an independent service and does not invalidate the module structure.
 
-## 3. Open module giải quyết điều gì khi migration?
+## 3. What do open modules solve during migration?
 
-Giả sử module shipping hiện đang truy cập trực tiếp vào entity của order:
+Suppose the `shipping` module currently accesses `order`'s entity directly:
 
 ~~~java
 package com.acme.shop.shipping;
@@ -83,7 +83,7 @@ class ShippingService {
 }
 ~~~
 
-Nếu order được đóng theo mặc định, việc shipping phụ thuộc vào package nội bộ của order sẽ vi phạm ranh giới module. Trong giai đoạn đầu của migration, nhóm có thể đánh dấu order là OPEN để mô hình kiến trúc chấp nhận những phụ thuộc đang tồn tại:
+If `order` is closed by default, `shipping` depending on `order`'s internal package violates module boundaries. In the early stages of migration, the team can mark `order` as `OPEN` so the architecture model accepts those existing dependencies:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -92,40 +92,40 @@ Nếu order được đóng theo mặc định, việc shipping phụ thuộc v�
 package com.acme.shop.order;
 ~~~
 
-Cách làm này có một số lợi ích:
+This approach offers several benefits:
 
-- **Bắt đầu từ hiện trạng:** nhóm có thể đưa package hiện có vào mô hình module mà chưa cần sửa toàn bộ import xuyên package.
-- **Tạo mốc kiến trúc:** application module được nhận diện và có tên rõ ràng trong khi nhóm đang khảo sát các phụ thuộc.
-- **Migration theo từng capability:** có thể chọn một nhóm use case hoặc một module để làm sạch trước, thay vì thực hiện thay đổi lớn trên toàn ứng dụng.
-- **Giảm rủi ro thay đổi đồng loạt:** mỗi đợt refactor có thể tập trung vào một hợp đồng và một nhóm consumer cụ thể.
-- **Giữ được khả năng kiểm tra:** nhóm có thể tiếp tục sử dụng mô hình Spring Modulith để phát hiện các vấn đề kiến trúc khác trong quá trình chuyển đổi.
+- **Start from the current state:** the team can bring existing packages into the module model without having to fix all cross-package imports right away.
+- **Establish an architectural baseline:** application modules are recognized and clearly named while the team surveys dependencies.
+- **Migrate capability by capability:** you can pick a single group of use cases or one module to clean up first, instead of making sweeping changes across the entire application.
+- **Reduce bulk change risk:** each refactoring pass can focus on a single contract and a specific group of consumers.
+- **Retain verification capability:** the team can keep using the Spring Modulith model to detect other architectural issues during the transition.
 
-Open module là một cơ chế hỗ trợ chuyển tiếp. Nếu giữ trạng thái OPEN mãi mãi, nhóm vẫn có thể có cấu trúc module nhưng không tận dụng được đầy đủ lợi ích của việc bảo vệ API công khai.
+An open module is a transitional support mechanism. If kept in the `OPEN` state forever, the team can still have a module structure, but misses out on the full benefits of protecting the public API.
 
-## 4. OPEN không có nghĩa là bỏ mọi quy tắc kiến trúc
+## 4. OPEN does not mean dropping all architectural rules
 
-Cần hiểu đúng phạm vi của module mở:
+It is important to understand the scope of an open module:
 
-| Quy tắc hoặc đặc điểm | Khi module được đánh dấu OPEN |
+| Rule or characteristic | When the module is marked OPEN |
 |---|---|
-| Module được nhận diện từ package | Vẫn được nhận diện như application module. |
-| Module khác truy cập package con nội bộ | Được cho phép bởi tính chất OPEN của module. |
-| Module có API mặc định | Vẫn có package gốc và các hợp đồng công khai. |
-| Named interface | Vẫn có thể được sử dụng để mô tả các hợp đồng cụ thể, nhưng OPEN làm ranh giới nội bộ của module rộng hơn. |
-| Vòng phụ thuộc giữa các module | OPEN không phải cách giải quyết vòng phụ thuộc; cần xử lý hướng phụ thuộc riêng. |
-| Ranh giới tiến trình hoặc bảo mật | OPEN không tạo ra cách ly runtime hay ranh giới bảo mật. |
+| Module recognized from package | Still recognized as an application module. |
+| Other modules accessing internal sub-packages | Allowed due to the module's OPEN nature. |
+| Module has a default API | Still has a base package and public contracts. |
+| Named interface | Can still be used to describe specific contracts, though OPEN widens the module's internal boundary. |
+| Circular dependencies between modules | OPEN is not a fix for dependency cycles; dependency direction must be addressed separately. |
+| Process or security boundaries | OPEN does not create runtime isolation or security boundaries. |
 
-Open module nới lỏng quy tắc đóng gói đối với các consumer. Nó không có nghĩa mọi quan hệ phụ thuộc đều tốt, không có nghĩa module nên phụ thuộc ngược lẫn nhau và cũng không phải cơ chế để bỏ qua thiết kế capability.
+An open module relaxes encapsulation rules for consumers. It does not mean every dependency relationship is good, does not mean modules should mutually depend on each other, and is not a mechanism to skip capability design.
 
-Nếu một module mở đang tạo vòng phụ thuộc với module khác, nhóm vẫn cần xem lại trách nhiệm và hướng phối hợp. Nếu một module có phụ thuộc không hợp lý về nghiệp vụ, việc đánh dấu OPEN không làm phụ thuộc đó trở nên đúng.
+If an open module is forming a dependency cycle with another module, the team still needs to review responsibilities and coordination direction. If a module has a business-wise unreasonable dependency, marking it `OPEN` does not make that dependency right.
 
-## 5. Migration từng bước từ open module về module đóng
+## 5. Step-by-step migration from open module to closed module
 
-Một chiến lược thực tế là bắt đầu với module OPEN, quan sát các phụ thuộc đang tồn tại, rồi giảm dần bề mặt API được sử dụng.
+A practical strategy is to start with an `OPEN` module, observe existing dependencies, and gradually shrink the API surface in use.
 
-### Bước 1: Xác định package gốc và module
+### Step 1: Identify root and module packages
 
-Chọn package gốc ứng dụng và xác định các package con trực tiếp đại diện cho capability. Ví dụ:
+Choose the application root package and identify direct sub-packages that represent capabilities. For example:
 
 ~~~text
 com.acme.shop
@@ -136,11 +136,11 @@ com.acme.shop
 └── customer
 ~~~
 
-Đảm bảo các module có tên và trách nhiệm có thể giải thích được. Nếu package hiện tại chưa phản ánh capability, hãy ghi nhận đó là một phần của kế hoạch tái cấu trúc.
+Ensure modules have explainable names and responsibilities. If current packages do not yet reflect capabilities, record that as part of the refactoring plan.
 
-### Bước 2: Đánh dấu module legacy là OPEN
+### Step 2: Mark legacy modules as OPEN
 
-Với module có nhiều phụ thuộc nội bộ đang được sử dụng từ bên ngoài, khai báo:
+For a module with many internal dependencies currently used from outside, declare:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -149,24 +149,24 @@ Với module có nhiều phụ thuộc nội bộ đang được sử dụng t�
 package com.acme.shop.order;
 ~~~
 
-Mục đích là cho phép mô hình kiến trúc chấp nhận những truy cập hiện tại vào package con của module order trong giai đoạn migration.
+The goal is to let the architecture model accept current accesses into the `order` module's sub-packages during the migration phase.
 
-Không nhất thiết phải mở tất cả module. Chỉ đánh dấu OPEN cho module có nhu cầu tương thích thực tế. Những module mới hoặc đã có ranh giới tốt có thể tiếp tục dùng quy ước đóng mặc định.
+You do not have to open all modules. Only mark `OPEN` for modules with a practical compatibility need. New modules or modules that already have clean boundaries can continue using the default closed convention.
 
-### Bước 3: Thu thập các phụ thuộc xuyên vào nội bộ
+### Step 3: Collect dependencies crossing into internals
 
-Dùng kiểm tra kiến trúc và tìm kiếm import để xác định module nào đang sử dụng package nội bộ của order. Phân loại các phụ thuộc theo nhu cầu:
+Use architecture verification and import searches to identify which modules are using `order`'s internal packages. Classify dependencies by need:
 
-- Consumer cần gọi một hành vi nghiệp vụ.
-- Consumer chỉ cần một dữ liệu kết quả.
-- Consumer đang truy cập repository hoặc entity để đọc/ghi dữ liệu.
-- Consumer đang phụ thuộc vào một chi tiết kỹ thuật có thể thay đổi.
+- The consumer needs to invoke a business behavior.
+- The consumer only needs result data.
+- The consumer is accessing a repository or entity to read/write data.
+- The consumer is depending on a technical detail that is likely to change.
 
-Mỗi loại cần một cách xử lý khác nhau. Ví dụ, nhu cầu gọi hành vi nên được chuyển thành API/use case; nhu cầu dữ liệu có thể cần một DTO hoặc query contract; truy cập trực tiếp repository thường cần xem lại quyền sở hữu dữ liệu.
+Each category requires a different treatment. For instance, behavioral calls should become an API/use case; data needs may call for a DTO or query contract; direct repository access usually requires revisiting data ownership.
 
-### Bước 4: Tạo API công khai theo nhu cầu thực tế
+### Step 4: Create public APIs based on actual needs
 
-Giả sử shipping chỉ cần mã đơn và trạng thái giao hàng. Thay vì import entity và repository nội bộ, order có thể công khai một hợp đồng nhỏ:
+Suppose `shipping` only needs the order ID and shipping status. Instead of importing internal entities and repositories, `order` can expose a small contract:
 
 ~~~java
 package com.acme.shop.order;
@@ -180,7 +180,7 @@ public interface OrderShippingDetails {
 }
 ~~~
 
-Module shipping sử dụng hợp đồng:
+The `shipping` module uses the contract:
 
 ~~~java
 package com.acme.shop.shipping;
@@ -197,42 +197,42 @@ class ShippingService {
 
     void prepareShipment(String orderId) {
         var order = orders.findForShipping(orderId);
-        // Lập kế hoạch giao hàng từ dữ liệu được công khai.
+        // Plan shipment from the exposed data.
     }
 }
 ~~~
 
-Phần triển khai của `OrderShippingDetails` vẫn có thể sử dụng repository và entity nội bộ. Consumer chỉ biết hợp đồng mà order sở hữu.
+The implementation of `OrderShippingDetails` can still use internal repositories and entities. The consumer only knows the contract owned by `order`.
 
-### Bước 5: Chuyển consumer sang API công khai
+### Step 5: Migrate consumers to the public API
 
-Thực hiện từng consumer một:
+Proceed one consumer at a time:
 
-1. Xác định kiểu nội bộ mà consumer đang import.
-2. Xác định hành vi hoặc dữ liệu consumer thực sự cần.
-3. Thiết kế hợp đồng công khai nhỏ, ổn định trong module provider.
-4. Cập nhật consumer để sử dụng hợp đồng.
-5. Chạy các bài test phù hợp và kiểm tra lại dependency.
-6. Gỡ các import trực tiếp vào package nội bộ khi không còn cần thiết.
+1. Identify the internal types the consumer is importing.
+2. Identify the behavior or data the consumer actually needs.
+3. Design a small, stable public contract in the provider module.
+4. Update the consumer to use the contract.
+5. Run relevant tests and re-verify dependencies.
+6. Remove direct imports to internal packages once no longer needed.
 
-Giữ thay đổi nhỏ giúp dễ xác định nguyên nhân nếu hành vi thay đổi. Không nên tạo một API khổng lồ chỉ để bao bọc toàn bộ entity hoặc repository hiện có; API nên phản ánh nhu cầu của consumer.
+Keeping changes small makes it easier to pinpoint causes if behavior shifts. Avoid creating a giant API just to wrap every existing entity or repository; the API should reflect consumer needs.
 
-### Bước 6: Đóng module khi đã sẵn sàng
+### Step 6: Close the module when ready
 
-Khi các consumer không còn phụ thuộc vào package nội bộ, bỏ cấu hình OPEN để module quay về quy ước đóng mặc định:
+Once consumers no longer depend on internal packages, remove the `OPEN` configuration so the module returns to the default closed convention:
 
 ~~~java
 package com.acme.shop.order;
 ~~~
 
-Nếu module cần công khai thêm một package con có chủ đích, hãy đánh dấu package đó bằng `@NamedInterface` và khai báo phụ thuộc cụ thể ở module consumer. Ví dụ, order có thể công khai named interface `shipping`:
+If the module needs to intentionally expose an additional sub-package, mark that package with `@NamedInterface` and declare the specific dependency on the consumer module. For example, `order` can expose a named interface `shipping`:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("shipping")
 package com.acme.shop.order.shipping;
 ~~~
 
-Module shipping có thể giới hạn phụ thuộc:
+The `shipping` module can restrict its dependency:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -241,11 +241,11 @@ Module shipping có thể giới hạn phụ thuộc:
 package com.acme.shop.shipping;
 ~~~
 
-Sau khi đóng module, chạy kiểm tra kiến trúc để xác nhận không còn consumer nào truy cập package nội bộ ngoài hợp đồng đã công khai.
+After closing the module, run architecture verification to confirm no consumer accesses internal packages outside the exposed contracts.
 
-## 6. Dùng kiểm tra kiến trúc trong suốt quá trình migration
+## 6. Using architecture verification throughout migration
 
-Có thể đặt kiểm tra Spring Modulith trong test suite:
+You can place Spring Modulith verification in your test suite:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -260,65 +260,65 @@ class ModularityTests {
 }
 ~~~
 
-Trong giai đoạn module còn OPEN, kiểm tra vẫn giúp nhóm phát hiện các vấn đề kiến trúc khác mà mô hình đang kiểm soát, chẳng hạn các vòng phụ thuộc. Sau khi đóng module, các truy cập vào package nội bộ của module đó sẽ trở thành vi phạm cần xử lý.
+While a module is still `OPEN`, verification still helps the team detect other architectural issues controlled by the model, such as dependency cycles. Once the module is closed, accesses to that module's internal packages become violations to resolve.
 
-Một vòng lặp migration hữu ích:
+A useful migration loop:
 
 ~~~text
-Đưa module legacy vào mô hình
+Bring legacy module into the model
              |
              v
-       Đánh dấu OPEN
+         Mark OPEN
              |
              v
-   Quan sát dependency hiện tại
+  Observe current dependencies
              |
              v
-    Tạo API theo nhu cầu
+   Create APIs based on needs
              |
              v
-  Chuyển từng consumer sang API
+ Migrate consumers to API one by one
              |
              v
-    Không còn truy cập nội bộ?
+   No internal accesses left?
           /       \
-        Chưa       Rồi
-         |           |
-         v           v
-    Tiếp tục      Đóng module
-    refactor          |
-                      v
-              Chạy verify() trong CI
+        No        Yes
+         |         |
+         v         v
+     Continue   Close module
+    refactoring      |
+                     v
+             Run verify() in CI
 ~~~
 
-Điểm quan trọng là kiểm tra kiến trúc cần được chạy lặp lại trong quá trình chuyển đổi. Nếu chỉ chạy một lần ở cuối, nhóm có thể phát hiện nhiều vi phạm cùng lúc và khó truy ra thay đổi nào đã tạo ra chúng.
+The key point is that architecture verification needs to run repeatedly during the transition. If run only once at the end, the team may discover many violations at once and struggle to trace which change introduced them.
 
-## 7. Rủi ro nếu giữ module OPEN quá lâu
+## 7. Risks of keeping a module OPEN for too long
 
-Open module có thể hữu ích trong giai đoạn chuyển đổi, nhưng có một số chi phí cần quản lý:
+Open modules can be helpful during transition, but there are costs to manage:
 
-- **Bề mặt phụ thuộc rộng:** consumer có thể tiếp tục import các kiểu nội bộ, khiến module khó thay đổi.
-- **Phụ thuộc vào chi tiết triển khai:** entity, repository hoặc adapter có thể trở thành hợp đồng ngầm mà module khác dựa vào.
-- **Khó xác định quyền sở hữu:** nhiều module có thể cùng thao tác dữ liệu hoặc quy tắc mà lẽ ra một module nên kiểm soát.
-- **Migration bị trì hoãn:** nếu không có mục tiêu đóng module, trạng thái chuyển tiếp có thể trở thành trạng thái vĩnh viễn.
-- **Tăng chi phí refactor:** mỗi consumer mới sử dụng nội bộ sẽ làm tăng số nơi cần cập nhật khi muốn đóng module.
+- **Wide dependency surface:** consumers can keep importing internal types, making the module hard to change.
+- **Dependence on implementation details:** entities, repositories, or adapters can become implicit contracts that other modules rely on.
+- **Unclear ownership:** multiple modules may end up manipulating data or rules that a single module ought to control.
+- **Delayed migration:** without a goal to close the module, the transitional state can become permanent.
+- **Higher refactoring cost:** every new consumer using internals increases the number of places to update when closing the module.
 
-Để tránh những vấn đề đó, hãy ghi nhận lý do mở module, danh sách nhóm phụ thuộc cần xử lý, mục tiêu đóng và người chịu trách nhiệm. Không cần đặt một thời hạn giống nhau cho mọi module; mức độ phức tạp và số consumer sẽ quyết định lộ trình phù hợp.
+To avoid these issues, document the reason for opening the module, the list of dependency groups to resolve, the closing target, and the owner. You do not need the same deadline for every module; complexity and consumer count will determine the right roadmap.
 
-## 8. Khi nào không nên dùng open module?
+## 8. When should you avoid using open modules?
 
-Không nên chọn OPEN chỉ để làm cho kiểm tra kiến trúc hết lỗi mà không xem xét nguyên nhân. Trước khi mở module, hãy tự hỏi:
+You should not choose `OPEN` just to make architecture tests pass without investigating the root cause. Before opening a module, ask yourself:
 
-- Có phải module đang được nhận diện từ package chưa phù hợp?
-- Có phải các consumer đang truy cập nhầm package nội bộ vì thiếu API?
-- Có thể tạo named interface nhỏ cho capability cần thiết không?
-- Phụ thuộc chéo có cho thấy ranh giới nghiệp vụ chưa rõ hoặc vòng phụ thuộc không?
-- Module đã có ranh giới tốt và có thể giữ quy ước đóng mặc định không?
+- Is the module being detected from an inappropriate package?
+- Are consumers accidentally accessing internal packages due to a missing API?
+- Can a small named interface be created for the needed capability?
+- Do cross-dependencies indicate unclear business boundaries or dependency cycles?
+- Does the module already have sound boundaries and can it keep the default closed convention?
 
-Nếu một module mới có API rõ ràng, hãy giữ nó đóng ngay từ đầu. Nếu chỉ một nhóm hợp đồng con cần được chia sẻ, named interface thường diễn đạt ý định chính xác hơn việc mở toàn bộ module.
+If a new module has a clear API, keep it closed from the start. If only a subset of contracts needs sharing, named interfaces usually express intent more accurately than opening the entire module.
 
-## Ghi nhớ
+## Key takeaways
 
-Open module cho phép module khác truy cập các kiểu trong package con nội bộ của một application module. Đây là công cụ hữu ích khi đưa codebase legacy vào mô hình Spring Modulith mà chưa thể xử lý toàn bộ phụ thuộc chéo ngay lập tức.
+An open module allows other modules to access types in internal sub-packages of an application module. It is a useful tool when bringing a legacy codebase into the Spring Modulith model without being able to resolve all cross-dependencies immediately.
 
-Hãy dùng OPEN như một trạng thái chuyển tiếp có mục tiêu: nhận diện module, quan sát dependency, thiết kế API theo nhu cầu consumer, chuyển từng phụ thuộc về hợp đồng công khai rồi đóng module và kiểm chứng lại. Khi kết thúc migration, các module đóng với API rõ ràng sẽ giúp bảo vệ quyền sở hữu và khả năng thay đổi độc lập của từng capability.
+Use `OPEN` as a purposeful transitional state: identify modules, observe dependencies, design APIs around consumer needs, migrate each dependency onto public contracts, then close the module and re-verify. Once migration finishes, closed modules with clear APIs protect ownership and independent evolvability for each capability.

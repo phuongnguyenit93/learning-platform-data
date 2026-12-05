@@ -1,53 +1,53 @@
-# Hành vi khi không có terminal hoặc đầu vào đã kết thúc
+# Behavior When There Is No Terminal or Input Has Ended
 
-Một ứng dụng Spring Shell có thể được chạy từ terminal thật, cửa sổ Run của IDE, pipeline CI, cron, Docker, SSH hoặc một lệnh có stdin/stdout được chuyển hướng. Trong những môi trường đó, ứng dụng không phải lúc nào cũng có terminal để hiển thị prompt và nhận phím. Tuy nhiên, không có terminal không đồng nghĩa với không có dữ liệu đầu vào: stdin vẫn có thể nhận nội dung từ pipe hoặc file. Ngược lại, một terminal đang mở vẫn có thể gửi EOF khi người dùng kết thúc luồng nhập.
+A Spring Shell application can run from a real terminal, an IDE Run window, a CI pipeline, cron, Docker, SSH, or a command with redirected stdin/stdout. In those environments, the application does not always have a terminal to display prompts and receive keystrokes. However, having no terminal does not mean having no input data: stdin can still receive content from a pipe or a file. Conversely, an open terminal can still send EOF when the user ends the input stream.
 
-Muốn command không treo hoặc xử lý nhầm dữ liệu, cần phân biệt bốn trạng thái: chế độ interactive của Spring Shell, khả năng PTY của terminal, dữ liệu hiện có trên stdin và trạng thái EOF. Khi không thể hỏi người dùng, command phải nhận đủ tham số qua option/config/script hoặc kết thúc với thông báo rõ ràng. Khi luồng dữ liệu kết thúc, command cần dừng đọc đúng lúc và xử lý phần dữ liệu đã nhận theo hợp đồng nghiệp vụ.
+To prevent commands from hanging or mishandling data, distinguish four states: Spring Shell's interactive mode, the terminal's PTY capability, data available on stdin, and the EOF state. When you cannot prompt the user, the command must receive all required parameters via options/config/scripts or terminate with a clear message. When the data stream ends, the command must stop reading in time and process the received data according to the business contract.
 
-## Phân biệt terminal, PTY, stdin và EOF
+## Distinguishing Terminal, PTY, stdin, and EOF
 
-Các khái niệm này liên quan nhưng không thay thế cho nhau:
+These concepts are related but not interchangeable:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Terminal | Thiết bị/giao diện cung cấp nhập phím và hiển thị văn bản | Windows Terminal, macOS Terminal, GNOME Terminal |
-| TTY/PTY | Giao diện terminal của hệ điều hành; PTY là pseudo-terminal do chương trình khác tạo | Terminal SSH, terminal giả lập trong test hoặc container `-t` |
-| stdin | Luồng byte mà process đọc làm đầu vào chuẩn | Bàn phím, file được redirect hoặc pipe từ process khác |
-| stdout | Luồng đầu ra chuẩn | Terminal hoặc file nhận kết quả command |
-| stderr | Luồng lỗi chuẩn | Terminal hoặc file nhận thông báo chẩn đoán |
-| EOF | Tín hiệu cho biết luồng đầu vào đã kết thúc, không còn byte để đọc | Người dùng gửi EOF, file đã đọc hết hoặc process ghi vào pipe đóng luồng |
-| Interactive mode | Chế độ runner của Spring Shell giữ phiên shell để người dùng tiếp tục nhập command | REPL có prompt và history |
-| Non-interactive mode | Runner thực thi command từ đối số khởi chạy rồi kết thúc | `java -jar app.jar customer-list` |
+| Terminal | Device/interface providing keyboard input and text display | Windows Terminal, macOS Terminal, GNOME Terminal |
+| TTY/PTY | Operating system terminal interface; a PTY is a pseudo-terminal created by another program | SSH terminal, simulated terminal in tests, or container `-t` |
+| stdin | Byte stream read by a process as standard input | Keyboard, redirected file, or pipe from another process |
+| stdout | Standard output stream | Terminal or file receiving command results |
+| stderr | Standard error stream | Terminal or file receiving diagnostic messages |
+| EOF | Signal indicating the input stream has ended, with no more bytes to read | User sends EOF, file is fully read, or pipe writer closes the stream |
+| Interactive mode | Spring Shell runner mode that keeps the shell session alive for further commands | REPL with prompt and history |
+| Non-interactive mode | Runner that executes a command from startup arguments and exits | `java -jar app.jar customer-list` |
 
-Một số trường hợp thường gặp:
+Common scenarios:
 
-| Môi trường | Có PTY? | stdin có thể có dữ liệu? | Có thể hỏi prompt? |
+| Environment | Has PTY? | Can stdin have data? | Can prompt? |
 |---|---:|---:|---:|
-| Terminal hệ điều hành mở trực tiếp | Thường có | Có, từ bàn phím | Có |
-| IDE Run console | Tùy IDE, thường không đủ terminal capability | Có thể nhận text | Không nên giả định |
-| `cat file.csv | java -jar ...` | Không | Có, từ pipe | Không |
-| `java -jar ... < input.txt` | Không | Có, từ file | Không |
-| CI job không cấp terminal | Không | Có thể có pipe/file hoặc rỗng | Không |
-| `docker run -it ...` | Có PTY được cấp | Có | Có thể |
-| `docker run ...` không có `-t` | Không | Có thể có nếu dùng pipe/redirect | Không |
-| Script file đã đọc hết | Không cần PTY | Script provider đã tới cuối file | Không cần hỏi |
+| OS terminal opened directly | Usually yes | Yes, from keyboard | Yes |
+| IDE Run console | Varies by IDE, often lacks full terminal capabilities | May receive text | Should not assume |
+| `cat file.csv \| java -jar ...` | No | Yes, from pipe | No |
+| `java -jar ... < input.txt` | No | Yes, from file | No |
+| CI job without terminal allocation | No | May have pipe/file or be empty | No |
+| `docker run -it ...` | PTY allocated | Yes | Possible |
+| `docker run ...` without `-t` | No | Possible if using pipe/redirect | No |
+| Script file fully read | No PTY needed | Script provider reached end of file | No prompt needed |
 
-Điểm cần nhớ: `hasPty() == false` cho biết không có terminal tương tác phù hợp; nó không chứng minh stdin rỗng. Một pipe có thể chứa hàng triệu byte dù process không có PTY.
+Key point: `hasPty() == false` indicates there is no suitable interactive terminal; it does not prove stdin is empty. A pipe can hold millions of bytes even when the process has no PTY.
 
-## Phân biệt InteractionMode và khả năng PTY trong Spring Shell 3.x
+## Distinguishing InteractionMode and PTY Capability in Spring Shell 3.x
 
-Spring Shell 3.x cung cấp `ShellContext` để command biết shell đang chạy ở chế độ nào và terminal có PTY hay không:
+Spring Shell 3.x provides `ShellContext` so commands know which mode the shell is running in and whether the terminal has a PTY:
 
-| API | Giá trị | Ý nghĩa |
+| API | Value | Meaning |
 |---|---|---|
-| `getInteractionMode()` | `INTERACTIVE` | Shell đang chạy phiên tương tác và dự kiến tiếp tục sống để nhận command |
-| `getInteractionMode()` | `NONINTERACTIVE` | Shell thực thi command rồi kết thúc |
-| `hasPty()` | `true` | Terminal có PTY và các khả năng tương tác phù hợp |
-| `hasPty()` | `false` | Không có PTY; ví dụ output bị pipe vào file hoặc chạy trong CI không có người dùng |
+| `getInteractionMode()` | `INTERACTIVE` | The shell is running an interactive session and expects to stay alive for commands |
+| `getInteractionMode()` | `NONINTERACTIVE` | The shell executes a command and exits |
+| `hasPty()` | `true` | The terminal has a PTY and appropriate interactive capabilities |
+| `hasPty()` | `false` | No PTY; for example, output is piped to a file or running in CI without a user |
 
-Hai thông tin này độc lập. Có thể runner đang được cấu hình interactive nhưng môi trường khởi chạy không cung cấp PTY. Ngược lại, một process có PTY nhưng command được yêu cầu chạy một lần rồi kết thúc vẫn có thể đi theo luồng non-interactive.
+These two pieces of information are independent. A runner may be configured as interactive while the launch environment provides no PTY. Conversely, a process may have a PTY while a command is invoked to run once and exit via a non-interactive flow.
 
-Lấy `ShellContext` từ `CommandContext`:
+Obtain `ShellContext` from `CommandContext`:
 
 ```java
 import org.springframework.shell.command.CommandContext;
@@ -61,21 +61,21 @@ boolean canPrompt(CommandContext commandContext) {
 }
 ```
 
-Chỉ gọi `ComponentFlow`, `StringInput`, selector hoặc prompt nhập password khi `canPrompt(...)` trả `true`. Nếu không, nhận giá trị từ option/config/secret provider hoặc báo lỗi hướng dẫn. Không dùng riêng `getInteractionMode()` để quyết định có thể đọc phím.
+Only invoke `ComponentFlow`, `StringInput`, selectors, or password prompts when `canPrompt(...)` returns `true`. Otherwise, obtain values from options/config/secret providers or report a helpful error. Do not rely on `getInteractionMode()` alone to decide whether keystrokes can be read.
 
-`ShellContext.hasPty()` được mô tả trong API Spring Shell 3.x; kiểm tra Javadoc của minor version đang dùng nếu ứng dụng còn ở dòng cũ hơn. Không suy diễn khả năng terminal từ việc process có `System.in` hay không.
+`ShellContext.hasPty()` is documented in the Spring Shell 3.x API; check the Javadoc of your exact minor version if the application is on an older line. Do not infer terminal capability from whether the process has `System.in`.
 
-## Chọn ShellRunner phù hợp
+## Choosing the Right ShellRunner
 
-Spring Shell 3.x có ba runner chính:
+Spring Shell 3.x has three primary runners:
 
-| Runner | Nhiệm vụ | Khi dùng |
+| Runner | Responsibility | When to Use |
 |---|---|---|
-| `InteractiveShellRunner` | Mở REPL và lấy command từ input tương tác | Người dùng thao tác trong terminal |
-| `NonInteractiveShellRunner` | Thực thi command từ process arguments mà không mở REPL | Script, CI, cron và command chạy một lần |
-| `ScriptShellRunner` | Đọc tên file script bắt đầu bằng `@`, thực thi các command trong file rồi kết thúc | Batch gồm nhiều command |
+| `InteractiveShellRunner` | Opens a REPL and takes commands from interactive input | Users interacting in a terminal |
+| `NonInteractiveShellRunner` | Executes commands from process arguments without opening a REPL | Scripts, CI, cron, and one-shot commands |
+| `ScriptShellRunner` | Reads a script filename starting with `@`, runs commands in the file, then exits | Batches of multiple commands |
 
-Từ Spring Shell 3.3.x, chỉ `NonInteractiveShellRunner` được bật mặc định. Muốn bật interactive hoặc startup script, cấu hình rõ:
+Since Spring Shell 3.3.x, only `NonInteractiveShellRunner` is enabled by default. To enable interactive or startup script execution, configure them explicitly:
 
 ```yaml
 spring:
@@ -88,27 +88,27 @@ spring:
       enabled: true
 ```
 
-Các phiên bản đến 3.2.x có mặc định runner khác: cả ba runner được bật mặc định. Vì vậy, khi nâng từ 3.2 lên 3.3, hãy kiểm tra cấu hình runner thay vì giả định REPL hoặc `@script` vẫn tự chạy.
+Versions up to 3.2.x had different runner defaults: all three runners were enabled by default. Therefore, when upgrading from 3.2 to 3.3, check runner configuration rather than assuming REPL or `@script` will still run automatically.
 
-### Chạy một command không cần terminal
+### Running a Command Without a Terminal
 
-Với non-interactive runner, command được truyền ngay khi khởi chạy:
+With the non-interactive runner, the command is passed at startup:
 
 ```bash
 java -jar customer-cli.jar customer-list --status ACTIVE --limit 20
 ```
 
-Process thực thi command và kết thúc. Không có prompt để hỏi thêm option còn thiếu. Command phải validate tham số và trả lỗi có hướng dẫn nếu dữ liệu bắt buộc chưa được cung cấp.
+The process executes the command and exits. There are no prompts to ask for missing options. Commands must validate parameters and return an instructive error if required data was not supplied.
 
-### Chạy script file
+### Running a Script File
 
-`ScriptShellRunner` nhận đối số bắt đầu bằng `@` và coi phần còn lại là đường dẫn file script:
+`ScriptShellRunner` accepts an argument starting with `@` and treats the remainder as a script file path:
 
 ```bash
 java -jar customer-cli.jar @release-check.shell
 ```
 
-Ví dụ nội dung `release-check.shell`:
+Example contents of `release-check.shell`:
 
 ```text
 version
@@ -116,33 +116,33 @@ health-check --target staging
 customer-count --status ACTIVE
 ```
 
-Script file là nguồn command lines; stdin vẫn là một luồng riêng. Khi script tới cuối file, runner kết thúc quá trình đọc script. Không đặt prompt cần bàn phím vào giữa script nếu mục tiêu là chạy tự động.
+The script file is the source of command lines; stdin remains a separate stream. When the script reaches the end of the file, the runner stops reading the script. Do not place prompts requiring keyboard input in the middle of a script if the goal is unattended execution.
 
-Lưu ý: built-in `script` command trong một phiên REPL và `ScriptShellRunner` xử lý đối số `@file` là hai cách gọi khác nhau. Runner `@file` phải được bật bằng `spring.shell.script.enabled=true` trong Spring Shell 3.3.x.
+Note: the built-in `script` command inside a REPL session and `ScriptShellRunner` handling `@file` arguments are two different invocation mechanisms. The `@file` runner must be enabled with `spring.shell.script.enabled=true` in Spring Shell 3.3.x.
 
-## Không có terminal nhưng stdin vẫn có dữ liệu
+## No Terminal, Yet stdin Still Has Data
 
-Một command import có thể nhận dữ liệu CSV qua pipe. Khi đó command line chứa cú pháp command và option, còn stdin chứa nội dung file:
+An import command can receive CSV data via a pipe. In that case, the command line carries the command syntax and options, while stdin carries the file content:
 
 ```bash
 cat customers.csv | java -jar customer-cli.jar customer-import --stdin
 ```
 
-Hoặc redirect từ file:
+Or redirected from a file:
 
 ```bash
 java -jar customer-cli.jar customer-import --stdin < customers.csv
 ```
 
-Để cách này hoạt động ổn định:
+For this to work reliably:
 
-- Chạy command bằng non-interactive runner; không để JLine REPL đọc cùng stdin trước command.
-- Định nghĩa rõ option như `--stdin` để command biết nó sở hữu luồng stdin.
-- Không hiển thị prompt hoặc chờ Enter khi đang đọc pipe.
-- Tách kết quả command khỏi dữ liệu máy đọc; tránh in banner hoặc bảng vào stdout nếu caller cần CSV/JSON.
-- Xác định encoding, giới hạn kích thước, xử lý dòng lỗi và chính sách khi input rỗng.
+- Run the command with the non-interactive runner; do not let the JLine REPL read from the same stdin before the command.
+- Define an explicit option such as `--stdin` so the command knows it owns the stdin stream.
+- Do not display prompts or wait for Enter while reading from a pipe.
+- Separate command results from machine-readable data; avoid printing banners or tables to stdout if the caller expects CSV/JSON.
+- Define encoding, size limits, malformed-line handling, and empty-input policy.
 
-Ví dụ đọc stdin theo từng dòng trong một command dành cho non-interactive mode:
+Example reading stdin line by line in a command intended for non-interactive mode:
 
 ```java
 import java.io.BufferedReader;
@@ -170,7 +170,7 @@ class CustomerImportCommands {
 
         if (!fromStdin) {
             throw new IllegalArgumentException(
-                    "Hãy cung cấp --stdin hoặc dùng option --file.");
+                    "Please provide --stdin or use the --file option.");
         }
 
         int imported = 0;
@@ -186,55 +186,55 @@ class CustomerImportCommands {
                 imported++;
             }
         } catch (IOException ex) {
-            throw new IOException("Không thể đọc dữ liệu từ stdin.", ex);
+            throw new IOException("Unable to read data from stdin.", ex);
         }
 
         if (imported == 0) {
-            throw new IllegalArgumentException("stdin đã kết thúc nhưng không có bản ghi.");
+            throw new IllegalArgumentException("stdin ended with no records.");
         }
-        return "Đã nhập " + imported + " bản ghi.";
+        return "Imported " + imported + " records.";
     }
 }
 ```
 
-Ví dụ này minh họa cách đọc dữ liệu theo dòng, không phải một parser CSV đầy đủ. `System.in` được dùng trực tiếp vì command được thiết kế cho process non-interactive; không dùng cùng cách này trong REPL đang lấy command từ chính stdin. Code không đóng `System.in` để tránh đóng luồng do process sở hữu trước khi ứng dụng kết thúc. Với dữ liệu lớn, service nên xử lý theo batch và có giới hạn bộ nhớ.
+This example illustrates line-by-line reading, not a full CSV parser. `System.in` is used directly because the command is designed for a non-interactive process; do not use this same pattern in a REPL reading commands from stdin itself. The code does not close `System.in` so it avoids closing a process-owned stream before the application finishes. For large datasets, the service should process in batches and enforce memory limits.
 
-## Khi stdin đã kết thúc: hiểu đúng EOF
+## When stdin Ends: Understanding EOF Properly
 
-EOF (End Of File/End Of Stream) là trạng thái luồng không còn dữ liệu để đọc. Nó không phải một dòng trống.
+EOF (End Of File / End Of Stream) is the state where a stream has no more data to read. It is not a blank line.
 
-| Tình huống | Kết quả |
+| Situation | Outcome |
 |---|---|
-| Người dùng nhấn Enter trên dòng trống | Nhận một dòng có độ dài 0; stream vẫn mở |
-| File có một dòng trống ở cuối | Reader nhận dòng trống, sau đó có thể tiếp tục đọc |
-| File đã đọc hết | Lần đọc tiếp theo trả EOF |
-| Process ghi vào pipe đóng output | Reader phía nhận thấy EOF sau khi buffer đã được đọc hết |
-| Người dùng gửi ký tự EOF của terminal | Terminal/reader báo kết thúc input theo cấu hình terminal |
-| `Ctrl+C` | Tín hiệu ngắt/cancel; không phải EOF |
+| User presses Enter on an empty line | Receives a length-0 line; stream remains open |
+| File has a trailing blank line | Reader receives the blank line, then can continue reading |
+| File has been completely read | Next read returns EOF |
+| Process writing to pipe closes output | Receiving reader sees EOF after buffered data is drained |
+| User sends terminal EOF character | Terminal/reader signals end of input per terminal configuration |
+| `Ctrl+C` | Interrupt/cancel signal; not EOF |
 
-Không dùng `line.isBlank()` để phát hiện EOF. Dùng giá trị trả về hoặc exception theo API đang đọc.
+Do not use `line.isBlank()` to detect EOF. Use the return value or exception defined by the reading API.
 
-### BufferedReader: EOF trả về null
+### BufferedReader: EOF Returns null
 
-Với `BufferedReader.readLine()`, kết quả `null` nghĩa là hết luồng. Chuỗi `""` là một dòng trống hợp lệ:
+With `BufferedReader.readLine()`, a `null` result means end of stream. The string `""` is a valid blank line:
 
 ```java
 String line;
 while ((line = reader.readLine()) != null) {
     if (line.isBlank()) {
-        // Chính sách cho dòng trống, không phải EOF.
+        // Policy for blank lines, not EOF.
         continue;
     }
     process(line);
 }
-// Đến đây reader đã hết dữ liệu.
+// Here the reader has exhausted all data.
 ```
 
-Sau khi nhận `null`, không lặp lại lệnh đọc trong vòng `while (true)` mà không có điều kiện thoát. Nếu làm vậy, command có thể quay vòng liên tục mà không nhận thêm dữ liệu.
+After receiving `null`, do not repeat the read call in a `while (true)` loop without an exit condition. Doing so can cause the command to spin continuously without receiving further data.
 
-### JLine LineReader: EOF ném EndOfFileException
+### JLine LineReader: EOF Throws EndOfFileException
 
-JLine 3 `LineReader.readLine(...)` có thể ném `EndOfFileException` khi input kết thúc; tài liệu dùng Ctrl+D làm ví dụ. `UserInterruptException` biểu thị người dùng nhấn Ctrl+C. Xử lý riêng hai trường hợp:
+JLine 3 `LineReader.readLine(...)` can throw `EndOfFileException` when input ends; documentation uses Ctrl+D as an example. `UserInterruptException` indicates the user pressed Ctrl+C. Handle the two cases separately:
 
 ```java
 import org.jline.reader.EndOfFileException;
@@ -247,35 +247,35 @@ void runPrompt(LineReader reader) {
             String line = reader.readLine("customer> ");
             processCommand(line);
         } catch (EndOfFileException eof) {
-            // EOF: kết thúc REPL một cách bình thường.
+            // EOF: exit the REPL cleanly.
             return;
         } catch (UserInterruptException interrupted) {
-            // Ctrl+C: hủy thao tác hiện tại hoặc quay về prompt theo policy.
+            // Ctrl+C: cancel current operation or return to prompt per policy.
             cancelCurrentOperation();
         }
     }
 }
 ```
 
-Đoạn mã trên minh họa cách xử lý khi tự quản lý `LineReader`; ứng dụng Spring Shell dùng runner có thể đã xử lý vòng đọc và EOF ở tầng framework. Không tự tạo thêm một vòng đọc JLine bên trong command nếu không có lý do rõ ràng.
+The snippet above illustrates handling when managing `LineReader` directly; Spring Shell applications using runners may already handle the read loop and EOF at the framework level. Do not create an extra JLine read loop inside a command without a clear reason.
 
-Phím gửi EOF phụ thuộc terminal, shell và cấu hình control character. Trên nhiều terminal POSIX, Ctrl+D thường là VEOF; một số Windows console dùng Ctrl+Z rồi Enter cho input được redirect. Với JLine, key binding và provider đang dùng có thể thay đổi hành vi. Tài liệu vận hành nên nêu đúng tổ hợp phím đã kiểm thử trên môi trường mục tiêu thay vì coi một phím là chuẩn chung.
+Which key sends EOF depends on the terminal, shell, and control-character configuration. On many POSIX terminals, Ctrl+D is typically VEOF; some Windows consoles use Ctrl+Z followed by Enter for redirected input. With JLine, active key bindings and providers can also alter behavior. Operational documentation should specify the exact key combination tested on the target environment rather than treating one key as universal.
 
-## Phân biệt EOF, Ctrl+C và lỗi I/O
+## Distinguishing EOF, Ctrl+C, and I/O Errors
 
-| Trạng thái | Ý nghĩa | Hành động phù hợp |
+| Condition | Meaning | Appropriate Action |
 |---|---|---|
-| EOF | Không còn dữ liệu đầu vào | Dừng vòng đọc; hoàn tất hoặc báo input không đủ theo hợp đồng |
-| Ctrl+C / interrupt | Người dùng muốn hủy thao tác | Hủy an toàn, giải phóng tài nguyên và trả prompt/exit theo policy |
-| IOException | Lỗi đọc luồng, thiết bị hoặc pipe | Dừng thao tác, báo lỗi kỹ thuật và giữ nguyên dữ liệu đã xử lý theo transaction policy |
-| Dòng trống | Một record/dòng không có nội dung | Bỏ qua, chấp nhận hoặc báo validation theo định dạng dữ liệu |
-| Timeout | Không có dữ liệu trong khoảng thời gian quy định | Áp dụng timeout/cancel riêng; không tự coi là EOF nếu stream còn mở |
+| EOF | No more input data | Stop the read loop; complete or report incomplete input per contract |
+| Ctrl+C / interrupt | User wants to cancel the operation | Cancel safely, release resources, and return to prompt/exit per policy |
+| IOException | Error reading stream, device, or pipe | Stop operation, report technical error, and preserve processed data per transaction policy |
+| Blank line | A record/line with no content | Skip, accept, or report validation error per data format |
+| Timeout | No data within the specified interval | Apply separate timeout/cancel handling; do not treat as EOF while stream stays open |
 
-Không bắt `Exception` rồi trả về thành công cho mọi trường hợp. EOF bình thường có thể là kết thúc hợp lệ của file; EOF trước khi nhận đủ header hoặc record bắt buộc có thể là input không hoàn chỉnh. Quyết định này thuộc hợp đồng command.
+Do not catch `Exception` and return success for every case. A normal EOF may be a valid end of file; an EOF before receiving required headers or records may represent incomplete input. That decision belongs to the command contract.
 
-## Xử lý prompt khi không có PTY
+## Handling Prompts When There Is No PTY
 
-Command hỗ trợ cả terminal và CI nên có đường fallback rõ ràng. Ví dụ command cho phép người dùng chọn file trong interactive mode nhưng yêu cầu `--file` khi chạy tự động:
+Commands supporting both terminals and CI should have a clear fallback path. For example, a command lets users pick a file in interactive mode but requires `--file` when run automatically:
 
 ```java
 import org.springframework.shell.command.CommandContext;
@@ -307,7 +307,7 @@ class ImportCommands {
 
         if (file == null && !canPrompt) {
             throw new IllegalArgumentException(
-                    "Thiếu --file. Ví dụ: customer-import-file --file customers.csv");
+                    "Missing --file. Example: customer-import-file --file customers.csv");
         }
 
         if (file == null) {
@@ -316,40 +316,40 @@ class ImportCommands {
 
         validateReadableFile(file);
         importFromFile(file);
-        return "Đã nhập dữ liệu từ " + file;
+        return "Imported data from " + file;
     }
 
     private void validateReadableFile(String file) {
-        // Kiểm tra đường dẫn, quyền đọc và định dạng.
+        // Validate path, read permission, and format.
     }
 
     private void importFromFile(String file) {
-        // Gọi service nghiệp vụ.
+        // Call business service.
     }
 }
 ```
 
-Ví dụ dùng `ShellOption.NULL` để option có thể vắng mặt, giúp method được gọi và tự quyết định có thể hỏi hay không. Nếu parser bắt buộc option trước khi gọi method, command không có cơ hội mở prompt. Dùng cú pháp optional phù hợp với annotation model/version của ứng dụng.
+The example uses `ShellOption.NULL` so the option can be omitted, allowing the method to be invoked and decide for itself whether it can prompt. If the parser requires the option before calling the method, the command never gets a chance to open a prompt. Use the optional syntax appropriate for your application's annotation model/version.
 
-Không tự chọn một giá trị mặc định nguy hiểm khi không có PTY. Với thao tác xóa, triển khai production hoặc ghi đè dữ liệu, yêu cầu option xác nhận tường minh như `--yes` và vẫn kiểm tra authorization/precondition.
+Do not pick a dangerous default value when there is no PTY. For destructive operations, production deployments, or data overwrites, require an explicit confirmation option such as `--yes` and still verify authorization/preconditions.
 
-## JLine khi stdin/stdout được chuyển hướng
+## JLine When stdin/stdout Are Redirected
 
-JLine tạo system terminal dựa trên terminal mà JVM dùng khi khởi chạy. Khi process được chạy với stdin/stdout là pipe hoặc file, JLine có thể không nhận diện được TTY và fallback sang dumb terminal. Trong trường hợp đó, line editing, completion, terminal size và điều khiển cursor có thể không hoạt động như trong terminal thật.
+JLine creates a system terminal based on the terminal the JVM was launched with. When the process runs with stdin/stdout attached to a pipe or file, JLine may fail to detect a TTY and fall back to a dumb terminal. In that case, line editing, completion, terminal size, and cursor control may not behave like a real terminal.
 
-Trên POSIX, JLine có thể được cấu hình dùng `/dev/tty` để truy cập controlling terminal dù stdin/stdout đang được redirect:
+On POSIX, JLine can be configured to use `/dev/tty` to access the controlling terminal even when stdin/stdout are redirected:
 
 ```bash
 java -Dorg.jline.terminal.devtty=true -jar customer-cli.jar
 ```
 
-Chỉ bật fallback này khi ứng dụng thực sự cần hỏi người dùng qua controlling terminal trong khi stdin/stdout đang dành cho dữ liệu khác. Nó không tạo ra terminal cho một CI runner không có controlling terminal, không giải quyết EOF của pipe và không nên được dùng để ép prompt trong batch job.
+Only enable this fallback when the application genuinely needs to prompt the user over the controlling terminal while stdin/stdout carry other data. It does not conjure a terminal for a CI runner that has no controlling terminal, does not solve pipe EOF, and should not be used to force prompts in batch jobs.
 
-Nếu mục tiêu là chạy tự động, hãy chọn `NonInteractiveShellRunner` và dùng arguments/file/pipe. Nếu mục tiêu là có REPL, hãy khởi chạy từ terminal có PTY. Không cố chữa mọi lỗi no-TTY bằng cách ép `TERM=xterm` hoặc bật `/dev/tty`; khai báo terminal type sai có thể khiến ứng dụng gửi control sequence không được hỗ trợ.
+If the goal is automated execution, choose `NonInteractiveShellRunner` and use arguments/files/pipes. If the goal is a REPL, launch from a terminal with a PTY. Do not try to fix every no-TTY issue by forcing `TERM=xterm` or enabling `/dev/tty`; declaring the wrong terminal type can cause the application to emit unsupported control sequences.
 
-## Kiểm tra môi trường chạy
+## Inspecting the Runtime Environment
 
-Trên Linux/macOS, có thể kiểm tra stdin và stdout có phải terminal không:
+On Linux/macOS, you can check whether stdin and stdout are terminals:
 
 ```bash
 if [ -t 0 ]; then
@@ -367,11 +367,11 @@ fi
 tty
 ```
 
-`test -t 0` và `test -t 1` kiểm tra hai file descriptor riêng. stdin có thể là pipe trong khi stdout vẫn là terminal, hoặc ngược lại. Đây là lý do không nên dùng một phép kiểm tra duy nhất để suy ra toàn bộ môi trường.
+`test -t 0` and `test -t 1` inspect two separate file descriptors. stdin can be a pipe while stdout is still a terminal, or vice versa. That is why a single check should not be used to deduce the entire environment.
 
-Trong Java, `System.console() == null` là một dấu hiệu JVM không có console được gắn trực tiếp, nhưng không mô tả đầy đủ trạng thái của mọi pipe/PTY. Với Spring Shell 3.x, ưu tiên dùng `ShellContext.hasPty()` cho quyết định về khả năng prompt; dùng kiểm tra stream riêng khi command cần đọc dữ liệu.
+In Java, `System.console() == null` is one sign that the JVM has no directly attached console, but it does not fully describe the state of every pipe/PTY. In Spring Shell 3.x, prefer `ShellContext.hasPty()` when deciding prompt capability; use dedicated stream checks when a command needs to read data.
 
-Ví dụ kiểm tra hai điều kiện ở command:
+Example checking both conditions in a command:
 
 ```java
 ShellContext shellContext = commandContext.getShellContext();
@@ -380,36 +380,36 @@ boolean interactiveMode =
 boolean terminalAvailable = shellContext.hasPty();
 
 if (interactiveMode && terminalAvailable) {
-    // Có thể dùng prompt, history, completion và component tương tác.
+    // Can use prompts, history, completion, and interactive components.
 } else {
-    // Yêu cầu input qua option, file hoặc pipe; không chờ bàn phím.
+    // Require input via options, files, or pipes; do not wait for keyboard input.
 }
 ```
 
-## Kiểm thử các trường hợp không có terminal và EOF
+## Testing No-Terminal and EOF Scenarios
 
-Kiểm thử phải bao phủ cả trạng thái không có PTY nhưng stdin có dữ liệu, và trường hợp stdin kết thúc ngay từ đầu. Không gộp hai trường hợp này thành một test “non-interactive”.
+Tests must cover both the state where there is no PTY yet stdin has data, and the state where stdin ends immediately from the start. Do not collapse both into a single "non-interactive" test.
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Interactive + PTY | Prompt xuất hiện và command nhận được input |
-| Interactive mode nhưng không PTY | Command không gọi prompt; thiếu option thì báo hướng dẫn |
-| Non-interactive + stdin có pipe data | Command đọc hết dữ liệu và xử lý đúng số record |
-| Non-interactive + stdin rỗng | Command báo input rỗng hoặc hoàn tất 0 record theo hợp đồng |
-| File có dòng trống | Dòng trống được xử lý theo policy; không bị coi là EOF |
-| EOF sau một số record hợp lệ | Dừng đọc và giữ kết quả đã commit theo transaction policy |
-| EOF giữa record/header bắt buộc | Báo dữ liệu không hoàn chỉnh, không giả vờ thành công |
-| Ctrl+C trong khi đọc | Hủy thao tác, giải phóng tài nguyên và không nhầm với EOF |
-| Pipe producer lỗi | Lỗi I/O được báo, không bị đổi thành thành công |
-| Script `@file` hết dòng | Runner kết thúc đọc script và process kết thúc đúng |
-| Script có command lỗi | Exit/status tuân theo policy tiếp tục hay dừng của ứng dụng |
-| Output redirect | Không in prompt/ANSI vào dữ liệu máy đọc |
-| Docker có `-it` và không có `-t` | Hành vi interactive/non-interactive đúng mục đích |
-| Terminal raw mode | Attributes được khôi phục sau EOF, interrupt và exception |
+| Interactive + PTY | Prompt appears and command receives input |
+| Interactive mode without PTY | Command does not invoke prompt; missing option returns guidance |
+| Non-interactive + piped stdin data | Command reads all data and processes the exact record count |
+| Non-interactive + empty stdin | Command reports empty input or completes 0 records per contract |
+| File with blank lines | Blank lines are handled per policy; not treated as EOF |
+| EOF after valid records | Stops reading and preserves committed results per transaction policy |
+| EOF mid-record or missing required header | Reports incomplete data instead of pretending success |
+| Ctrl+C while reading | Cancels operation, releases resources, and is not confused with EOF |
+| Pipe producer error | I/O error is reported rather than turned into success |
+| `@file` script finishes lines | Runner finishes reading script and process exits cleanly |
+| Script with failing command | Exit/status follows the application's continue-or-halt policy |
+| Redirected output | No prompts/ANSI codes printed into machine-readable output |
+| Docker with `-it` and without `-t` | Interactive/non-interactive behavior works as intended |
+| Terminal raw mode | Attributes are restored after EOF, interrupt, and exceptions |
 
-Với test unit, dùng `StringReader("")` hoặc `ByteArrayInputStream(new byte[0])` để mô phỏng EOF ngay lập tức; dùng một stream có dữ liệu rồi kết thúc để mô phỏng pipe. Với test Spring Shell, dùng non-interactive session để xác nhận command không chờ input bàn phím và dùng interactive session cho luồng prompt. Chọn API test theo minor version Spring Shell đang dùng.
+In unit tests, use `StringReader("")` or `ByteArrayInputStream(new byte[0])` to simulate immediate EOF; use a stream with data followed by termination to simulate a pipe. In Spring Shell tests, use a non-interactive session to verify commands do not wait for keyboard input and an interactive session for prompt flows. Choose test APIs according to the Spring Shell minor version in use.
 
-Ví dụ kiểm thử một reader thuần Java:
+Example pure-Java reader test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -436,11 +436,11 @@ class InputReaderTests {
 }
 ```
 
-## Khôi phục terminal và giải phóng tài nguyên
+## Restoring the Terminal and Releasing Resources
 
-Nếu ứng dụng tự thay đổi terminal attributes, chuyển sang raw mode hoặc tắt echo, phải khôi phục trạng thái ban đầu trong `finally`. Nếu process kết thúc khi terminal còn raw mode, người dùng có thể không thấy ký tự mình gõ, con trỏ biến mất hoặc Ctrl+C không hoạt động như mong đợi.
+If the application modifies terminal attributes directly, enters raw mode, or disables echo, it must restore the original state in `finally`. If the process exits while the terminal remains in raw mode, users may not see characters they type, the cursor may vanish, or Ctrl+C may not work as expected.
 
-Ví dụ với JLine:
+Example with JLine:
 
 ```java
 import org.jline.terminal.Attributes;
@@ -454,59 +454,59 @@ void readRawInput(Terminal terminal) {
         raw.setLocalFlag(Attributes.LocalFlag.ECHO, false);
         raw.setLocalFlag(Attributes.LocalFlag.ISIG, false);
         terminal.setAttributes(raw);
-        // Đọc input ở chế độ raw.
+        // Read input in raw mode.
     } finally {
         terminal.setAttributes(original);
     }
 }
 ```
 
-Đây là minh họa cho code tự điều khiển terminal; nếu dùng JLine `LineReader` hoặc Spring Shell runner, để thư viện quản lý mode của nó. Không gọi `enterRawMode()` chỉ để đọc một dòng thông thường.
+This illustrates code that directly controls the terminal; if using JLine `LineReader` or a Spring Shell runner, let the library manage its own mode. Do not call `enterRawMode()` just to read a regular line.
 
-Khi nhận EOF, Ctrl+C hoặc lỗi I/O, đóng file, socket, stream do ứng dụng sở hữu và giải phóng lock/transaction phù hợp. Không đóng `System.in` trong một command của REPL nếu shell còn cần dùng nó cho command tiếp theo.
+Upon receiving EOF, Ctrl+C, or an I/O error, close application-owned files, sockets, and streams, and release locks/transactions appropriately. Do not close `System.in` inside a REPL command if the shell still needs it for subsequent commands.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Command treo trong CI | Vẫn gọi prompt hoặc interactive component khi không có PTY | Kiểm tra `InteractionMode` và `hasPty()`; yêu cầu option/config |
-| `hasPty()` false nhưng pipe có dữ liệu | Nhầm không có PTY với stdin rỗng | Đọc stdin theo hợp đồng non-interactive |
-| Command coi dòng trống là EOF | Dùng `isBlank()` thay vì kiểm tra `null`/EOF exception | Phân biệt empty line và end-of-stream |
-| Vòng đọc chạy mãi sau EOF | Không thoát khi `readLine()` trả `null` hoặc không bắt `EndOfFileException` | Kết thúc vòng đọc đúng lúc |
-| Ctrl+C bị xử lý như EOF | Gộp interrupt và end-of-stream vào cùng catch | Xử lý `UserInterruptException` riêng |
-| REPL không mở sau khi nâng lên 3.3.x | `InteractiveShellRunner` không còn bật mặc định | Bật `spring.shell.interactive.enabled=true` |
-| `@script` không chạy | `ScriptShellRunner` chưa bật | Bật `spring.shell.script.enabled=true` |
-| JLine chỉ hiển thị dumb terminal | stdin/stdout bị redirect hoặc thiếu terminal provider | Chạy trong terminal có PTY hoặc chọn non-interactive mode |
-| `/dev/tty` fallback không hoạt động trong CI | Không có controlling terminal để mở | Dùng command arguments, script file hoặc pipe |
-| Prompt ăn mất dữ liệu pipe | REPL và command cùng đọc stdin | Chọn một owner cho stdin; dùng non-interactive runner khi command đọc payload |
-| Output CSV chứa prompt/banner | Command ghi thông báo vào stdout cùng dữ liệu | Tách output máy đọc và thông báo chẩn đoán |
-| Terminal không gõ được sau exception | Raw mode/attributes chưa được khôi phục | Lưu attributes và restore trong `finally` |
-| EOF giữa file import vẫn báo thành công | Không kiểm tra record/header bắt buộc | Validate completeness trước khi commit hoặc báo partial result |
+| Command hangs in CI | Still calling prompts or interactive components without a PTY | Check `InteractionMode` and `hasPty()`; require options/config |
+| `hasPty()` is false yet pipe has data | Confusing lack of PTY with empty stdin | Read stdin according to non-interactive contract |
+| Command treats blank lines as EOF | Using `isBlank()` instead of checking `null`/EOF exception | Distinguish empty lines from end-of-stream |
+| Read loop spins forever after EOF | Not exiting when `readLine()` returns `null` or not catching `EndOfFileException` | Terminate the read loop properly |
+| Ctrl+C handled like EOF | Lumping interrupt and end-of-stream into one catch block | Handle `UserInterruptException` separately |
+| REPL does not open after upgrading to 3.3.x | `InteractiveShellRunner` is no longer enabled by default | Enable `spring.shell.interactive.enabled=true` |
+| `@script` does not run | `ScriptShellRunner` is not enabled | Enable `spring.shell.script.enabled=true` |
+| JLine only shows dumb terminal | stdin/stdout redirected or terminal provider missing | Run in a terminal with PTY or choose non-interactive mode |
+| `/dev/tty` fallback fails in CI | No controlling terminal to open | Use command arguments, script files, or pipes |
+| Prompt consumes piped data | REPL and command both reading stdin | Designate one stdin owner; use non-interactive runner when command reads payload |
+| CSV output contains prompts/banners | Command writes messages to stdout alongside data | Separate machine-readable output from diagnostic messages |
+| Terminal cannot be typed into after exception | Raw mode/attributes were not restored | Save attributes and restore in `finally` |
+| EOF mid-import still reports success | Missing check for required records/headers | Validate completeness before committing or report partial result |
 
-## Quy trình xử lý no-terminal và EOF
+## Workflow for Handling No-Terminal and EOF
 
-1. Xác định runner cần dùng: interactive REPL, non-interactive command hay script runner.
-2. Kiểm tra `InteractionMode` và `ShellContext.hasPty()` trước khi mở prompt.
-3. Xác định command đọc dữ liệu từ option, file, pipe hay terminal; không dùng chung stdin cho hai mục đích.
-4. Khi đọc `BufferedReader`, coi `null` là EOF; khi dùng JLine, xử lý `EndOfFileException`.
-5. Xử lý Ctrl+C/interrupt riêng với EOF và lỗi I/O.
-6. Quy định rõ input rỗng, dòng trống và EOF giữa record được xử lý ra sao.
-7. Không chờ prompt trong CI; thiếu dữ liệu bắt buộc thì trả lỗi có ví dụ cách gọi.
-8. Chỉ bật `/dev/tty` fallback khi có lý do tương tác cụ thể trên POSIX.
-9. Khôi phục terminal attributes và giải phóng tài nguyên ở mọi đường thoát.
-10. Kiểm thử terminal thật, pipe có dữ liệu, pipe rỗng, script hết file, interrupt và output redirect.
+1. Identify the runner to use: interactive REPL, non-interactive command, or script runner.
+2. Check `InteractionMode` and `ShellContext.hasPty()` before opening prompts.
+3. Decide whether the command reads data from options, files, pipes, or the terminal; never share stdin for two purposes.
+4. When reading with `BufferedReader`, treat `null` as EOF; when using JLine, handle `EndOfFileException`.
+5. Handle Ctrl+C/interrupt separately from EOF and I/O errors.
+6. Specify clearly how empty input, blank lines, and mid-record EOF are handled.
+7. Never wait for prompts in CI; if required data is missing, return an error with an invocation example.
+8. Only enable `/dev/tty` fallback when there is a specific interactive reason on POSIX.
+9. Restore terminal attributes and release resources on every exit path.
+10. Test with a real terminal, populated pipe, empty pipe, finished script file, interrupt, and redirected output.
 
-Không có terminal chỉ có nghĩa là không thể dựa vào giao diện nhập phím thông thường. Dữ liệu vẫn có thể đến qua stdin, file hoặc process arguments. EOF mới là tín hiệu luồng đã kết thúc. Khi tách bạch hai khái niệm này và chọn đúng ShellRunner, command Spring Shell có thể chạy ổn định trong terminal, script và CI mà không treo hoặc xử lý nhầm dữ liệu.
+Having no terminal simply means you cannot rely on ordinary keyboard UI. Data can still arrive via stdin, files, or process arguments. EOF is the signal that the stream has ended. By keeping these two concepts separate and choosing the right ShellRunner, Spring Shell commands can run reliably in terminals, scripts, and CI without hanging or mishandling data.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): `InteractiveShellRunner`, `NonInteractiveShellRunner`, `ScriptShellRunner` và thay đổi mặc định từ 3.3.x.
-- [Spring Shell 3.3.0 API — ShellContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/context/ShellContext.html): `getInteractionMode()` và `hasPty()`.
-- [Spring Shell 3.3.0 API — CommandContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandContext.html): lấy `ShellContext` qua `getShellContext()`.
-- [Spring Shell 3.4.2 API — NonInteractiveShellRunner](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/NonInteractiveShellRunner.html): thực thi command mà không vào interactive shell.
-- [Spring Shell 3.4.3 API — ScriptShellRunner](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/ScriptShellRunner.html): nhận đối số `@file` để chạy script rồi kết thúc.
-- [Spring Shell 3.4.3 API — FileInputProvider](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/FileInputProvider.html): `readInput()` trả `null` khi hết dữ liệu và yêu cầu shell thoát.
-- [JLine 3.x — Line Reading](https://jline.org/versions/3.x/docs/line-reader/): `LineReader.readLine()`, `EndOfFileException`, `UserInterruptException` và vòng đọc REPL.
-- [JLine 3.x — Terminal](https://jline.org/versions/3.x/docs/terminal/): system terminal, terminal capabilities, pipe redirection và `/dev/tty` fallback.
-- [JLine 3.x — Terminal Attributes](https://jline.org/versions/3.x/docs/advanced/terminal-attributes/): VEOF, VINTR, canonical/raw mode và khôi phục attributes.
-- [JLine 3.x — Troubleshooting](https://jline.org/versions/3.x/docs/troubleshooting/): giới hạn terminal non-interactive, terminal size và các vấn đề terminal provider.
+- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): `InteractiveShellRunner`, `NonInteractiveShellRunner`, `ScriptShellRunner`, and default changes since 3.3.x.
+- [Spring Shell 3.3.0 API — ShellContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/context/ShellContext.html): `getInteractionMode()` and `hasPty()`.
+- [Spring Shell 3.3.0 API — CommandContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandContext.html): retrieving `ShellContext` via `getShellContext()`.
+- [Spring Shell 3.4.2 API — NonInteractiveShellRunner](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/NonInteractiveShellRunner.html): executing commands without entering an interactive shell.
+- [Spring Shell 3.4.3 API — ScriptShellRunner](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/ScriptShellRunner.html): accepting `@file` arguments to run a script and exit.
+- [Spring Shell 3.4.3 API — FileInputProvider](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/FileInputProvider.html): `readInput()` returning `null` when data ends and requesting shell exit.
+- [JLine 3.x — Line Reading](https://jline.org/versions/3.x/docs/line-reader/): `LineReader.readLine()`, `EndOfFileException`, `UserInterruptException`, and REPL read loops.
+- [JLine 3.x — Terminal](https://jline.org/versions/3.x/docs/terminal/): system terminal, terminal capabilities, pipe redirection, and `/dev/tty` fallback.
+- [JLine 3.x — Terminal Attributes](https://jline.org/versions/3.x/docs/advanced/terminal-attributes/): VEOF, VINTR, canonical/raw mode, and restoring attributes.
+- [JLine 3.x — Troubleshooting](https://jline.org/versions/3.x/docs/troubleshooting/): non-interactive terminal limitations, terminal size, and terminal provider issues.

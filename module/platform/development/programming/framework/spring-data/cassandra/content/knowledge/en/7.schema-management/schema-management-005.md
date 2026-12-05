@@ -1,12 +1,12 @@
-# Giới hạn của tạo lược đồ tự động khi bảng đã tồn tại
+# Limitations of Automatic Schema Generation When Tables Already Exist
 
-Trong **Spring Data Cassandra**, entity mapping giúp ứng dụng Java đọc và ghi dữ liệu Apache Cassandra qua repository, `CassandraTemplate` hoặc truy vấn CQL. Spring Boot có thể khởi tạo một phần lược đồ từ metadata của entity khi ứng dụng chạy. Điều này hữu ích ở môi trường học tập và thử nghiệm, nhưng dễ gây hiểu nhầm: **tạo bảng tự động không phải là cơ chế migration đáng tin cậy cho một bảng đã tồn tại**.
+In **Spring Data Cassandra**, entity mapping helps Java applications read and write Apache Cassandra data via repositories, `CassandraTemplate`, or CQL queries. Spring Boot can initialize part of the schema from entity metadata at application startup. This is helpful in learning and testing environments, yet easily misunderstood: **automatic table generation is not a reliable migration mechanism for an existing table**.
 
-Bài thuộc chương **Quản lý lược đồ** của module **SPRING_DATA_CASSANDRA**. Ta sẽ xét chính xác điều gì xảy ra khi entity được sửa nhưng bảng Cassandra vẫn giữ cấu trúc cũ, tại sao partition key và clustering columns cần được quản lý có kế hoạch, và cách triển khai thay đổi schema mà vẫn bảo vệ dữ liệu cũng như truy vấn đang chạy.
+This lesson belongs to the **Schema Management** chapter of the **SPRING_DATA_CASSANDRA** module. We will examine exactly what happens when an entity is modified while the Cassandra table retains its old structure, why partition keys and clustering columns must be managed deliberately, and how to roll out schema changes while protecting both existing data and live queries.
 
-## 1. Auto schema creation giải quyết bài toán nào?
+## 1. What Problem Does Auto Schema Creation Solve?
 
-Spring Data Cassandra có cơ chế **schema action** để kiểm soát ứng dụng có thực hiện thao tác quản lý lược đồ dựa trên metadata của các mapped entity hay không. Trong ứng dụng Spring Boot 3.x, cấu hình minh họa:
+Spring Data Cassandra provides a **schema action** mechanism to control whether the application performs schema management operations based on mapped entity metadata. In a Spring Boot 3.x application, an illustrative configuration is:
 
 ~~~yaml
 spring:
@@ -18,22 +18,22 @@ spring:
     schema-action: none
 ~~~
 
-Tên datacenter, endpoint và keyspace phải khớp với cluster thực tế. Phần lớn ứng dụng production nên chủ động quản lý schema riêng, vì thế `schema-action: none` là lựa chọn khởi đầu phù hợp khi bảng đã được tạo bởi quy trình triển khai.
+The datacenter name, endpoints, and keyspace must match the actual cluster. Most production applications should manage schemas independently and explicitly; thus `schema-action: none` is the appropriate starting choice when tables have already been provisioned by a deployment workflow.
 
-Các chế độ dưới đây thường gặp trong các phiên bản Spring Data Cassandra hỗ trợ `SchemaAction`; tên và hành vi chính xác cần được kiểm tra theo phiên bản Spring Boot/Spring Data thực tế:
+The modes below are commonly encountered in Spring Data Cassandra versions supporting `SchemaAction`; exact names and behavior should be checked against your actual Spring Boot/Spring Data version:
 
-| Schema action | Ý định chính | Điều cần cảnh giác |
+| Schema Action | Primary Intent | What to Watch Out For |
 | --- | --- | --- |
-| `NONE` | Không yêu cầu Spring Data tạo/sửa schema khi khởi động | Bảng, keyspace và kiểu dữ liệu cần được chuẩn bị trước |
-| `CREATE_IF_NOT_EXISTS` | Tạo các đối tượng schema cần thiết nếu chưa có | **Không đồng bộ mọi thay đổi** của entity vào bảng đã tồn tại |
-| `RECREATE` | Tạo lại schema mà framework quản lý | Có thể làm mất dữ liệu, không dùng tùy tiện trên môi trường chứa dữ liệu thật |
-| `RECREATE_DROP_UNUSED` | Tạo lại và xử lý cả những đối tượng không còn được mapping quản lý, tùy phiên bản | Nguy cơ phá hủy dữ liệu/đối tượng không được kỳ vọng |
+| `NONE` | Do not instruct Spring Data to create/alter schema at startup | Tables, keyspaces, and data types must be prepared beforehand |
+| `CREATE_IF_NOT_EXISTS` | Create required schema objects if they do not exist | **Does not synchronize all entity changes** into existing tables |
+| `RECREATE` | Recreate schema managed by the framework | Can cause data loss; do not use casually on environments with real data |
+| `RECREATE_DROP_UNUSED` | Recreate and also act on objects no longer managed by mappings, depending on version | Risk of destroying unexpected data/objects |
 
-**Điểm cốt lõi:** các chế độ có yếu tố **recreate/drop** không phải cách “tự động sửa bảng an toàn”. Chúng có thể phá hủy dữ liệu. Với bảng sản xuất đã tồn tại, cần migration CQL được thiết kế và chạy có kiểm soát, thay vì cho mọi instance ứng dụng tự tái tạo lược đồ.
+**Core point:** modes involving **recreate/drop** are not a way to "auto-fix tables safely." They can destroy data. For existing production tables, you need controlled, deliberately designed CQL migrations rather than letting every application instance recreate schemas on its own.
 
-## 2. Vì sao `CREATE TABLE IF NOT EXISTS` không phải migration?
+## 2. Why Is `CREATE TABLE IF NOT EXISTS` Not a Migration?
 
-Giả sử ban đầu hệ thống đọc đơn hàng **theo tenant và ngày**, từ mới tới cũ:
+Suppose the system initially reads orders **by tenant and day**, newest first:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS commerce_ks
@@ -53,12 +53,12 @@ CREATE TABLE IF NOT EXISTS commerce_ks.orders_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (placed_at DESC, order_id DESC);
 ~~~
 
-Đây là **schema V1**. Lệnh `CREATE TABLE IF NOT EXISTS` chỉ giúp tránh lỗi “bảng đã tồn tại”. Nếu bảng thực tế đã có, Cassandra **không so sánh toàn bộ định nghĩa hiện tại** với câu `CREATE TABLE` mới rồi tự động áp dụng phần chênh lệch.
+This is **schema V1**. The `CREATE TABLE IF NOT EXISTS` statement only prevents an "already exists" error. If the physical table already exists, Cassandra **does not compare the entire current definition** against the new `CREATE TABLE` statement and automatically apply the diff.
 
-Ví dụ nhóm phát triển thay entity V2 để thêm thuộc tính `channel`. Họ có thể nghĩ rằng khởi động lại ứng dụng ở chế độ `CREATE_IF_NOT_EXISTS` sẽ làm Cassandra thêm cột tương ứng. Tuy nhiên **bảng V1 đã tồn tại** nên không thể dựa vào thao tác tạo bảng để nâng nó thành V2.
+For example, suppose the team modifies entity V2 to add a `channel` property. They might assume restarting the app in `CREATE_IF_NOT_EXISTS` mode will make Cassandra add the corresponding column. However, **the V1 table already exists**, so you cannot rely on table creation to upgrade it to V2.
 
 ~~~text
-Entity V2 (Java)                        Bảng V1 (Cassandra)
+Entity V2 (Java)                        Table V1 (Cassandra)
 ----------------------------------      -------------------------------
 tenantId        -> tenant_id            tenant_id
 orderDay        -> order_day            order_day
@@ -66,34 +66,34 @@ placedAt        -> placed_at            placed_at
 orderId         -> order_id             order_id
 amount          -> amount               amount
 status          -> status               status
-channel         -> channel       X      không có cột channel
+channel         -> channel       X      no channel column
 
-                     MAPPING LỆCH SCHEMA
+                    ENTITY-SCHEMA MISMATCH
 ~~~
 
-Tùy thao tác và cách phát sinh CQL, lỗi có thể chỉ xuất hiện khi query hoặc ghi thực sự dùng cột mới, chẳng hạn thông báo kiểu **undefined/unknown column** từ Cassandra. Sự kiện ứng dụng khởi động thành công **không chứng minh** mọi entity và bảng đã tương thích.
+Depending on the operation and generated CQL, errors may only surface when a query or write actually references the new column—such as an **undefined/unknown column** message from Cassandra. The fact that the application starts up without error **does not prove** that all entities and tables are compatible.
 
-## 3. Hai lớp schema cần được phân biệt
+## 3. Two Schema Layers That Must Be Distinguished
 
-| Lớp | Ví dụ | Ai quyết định? |
+| Layer | Examples | Who Decides? |
 | --- | --- | --- |
-| **Entity mapping Java** | `@Table`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@Column` | Mã nguồn Spring Data Cassandra |
-| **Schema CQL thực tế** | `CREATE TABLE`, partition/clustering key, kiểu cột, index, table options | Cassandra cluster |
+| **Java entity mapping** | `@Table`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@Column` | Spring Data Cassandra source code |
+| **Actual CQL schema** | `CREATE TABLE`, partition/clustering keys, column types, indexes, table options | Cassandra cluster |
 
-Entity mapping mô tả cách Spring Data ánh xạ dữ liệu. Cassandra thực thi truy vấn dựa trên **schema hiện đang được cluster lưu và đồng thuận**, không dựa vào source code Java của một instance.
+Entity mapping describes how Spring Data maps data. Cassandra executes queries against **the schema currently stored and agreed upon by the cluster**, not based on the Java source code of a single instance.
 
-Điều này đặc biệt quan trọng với hệ thống phân tán:
+This is especially important in distributed systems:
 
-- Nhiều instance có thể chạy **hai phiên bản code** trong một đợt rolling deployment.
-- CQL schema thay đổi cần được các node nhận biết; **schema agreement** không phải lúc nào cũng tức thì.
-- DDL thường ảnh hưởng toàn bộ bảng/keyspace; nó không chỉ tác động tới một repository của ứng dụng.
-- Thay đổi tên hoặc kiểu khóa có thể khiến truy vấn không còn định tuyến đúng partition, dù entity vẫn compile thành công.
+- Multiple instances may run **two code versions** concurrently during a rolling deployment.
+- CQL schema changes must propagate to nodes; **schema agreement** is not always instantaneous.
+- DDL usually affects the entire table/keyspace, not just a single repository in one application.
+- Changing key names or types can cause queries to stop routing to the right partitions, even though the entity still compiles.
 
-Vì vậy, so sánh Java class trước/sau **chưa đủ**. Cần xem CQL schema thực tế, dữ liệu hiện có, các consumer đang dùng, và kế hoạch triển khai.
+Therefore, comparing Java classes before and after is **not enough**. You must inspect the actual CQL schema, existing data, active consumers, and deployment plan.
 
-## 4. Ví dụ entity V1 và V2 không đồng nghĩa bảng được cập nhật
+## 4. V1 and V2 Entity Examples Do Not Imply Table Updates
 
-Entity Java rút gọn tương ứng bảng V1:
+Abbreviated Java entity matching the V1 table:
 
 ~~~java
 @PrimaryKeyClass
@@ -117,7 +117,7 @@ public class OrderKey implements Serializable {
                       ordering = Ordering.DESCENDING)
     private UUID orderId;
 
-    // Constructor, getter/setter, equals và hashCode theo mapping thực tế.
+    // Constructors, getters/setters, equals, and hashCode per actual mapping.
 }
 
 @Table("orders_by_tenant_day")
@@ -134,46 +134,46 @@ public class OrderRow {
 }
 ~~~
 
-Ở V2, nhóm phát triển bổ sung:
+In V2, the team adds:
 
 ~~~java
 @Column("channel")
 private String channel;
 ~~~
 
-Đây là thay đổi **metadata ở phía Java**. Để lưu cột mới trong Cassandra, một migration schema tường minh có thể là:
+This is a **metadata change on the Java side**. To store the new column in Cassandra, an explicit schema migration looks like:
 
 ~~~sql
 ALTER TABLE commerce_ks.orders_by_tenant_day
 ADD channel text;
 ~~~
 
-Sau khi schema được áp dụng và các node đạt agreement, code mới có thể đọc/ghi `channel`. Những hàng cũ chưa có giá trị cột này thường được mapping thành `null`; nếu nghiệp vụ yêu cầu giá trị không rỗng, cần **backfill có giới hạn** hoặc dùng giá trị mặc định ở lớp ứng dụng. Cassandra không tự gán giá trị cho mọi hàng cũ chỉ vì field Java mới được thêm.
+Once the schema is applied and nodes reach agreement, new code can read/write `channel`. Existing rows lacking this column are typically mapped to `null`; if business logic requires a non-null value, you need a **bounded backfill** or an application-layer default. Cassandra does not automatically populate existing rows simply because a Java field was added.
 
-**Đừng dựa vào việc khởi động lại N instance** để chạy lặp DDL. Migration được điều phối rõ ràng giúp tránh cuộc đua giữa các phiên bản code và dễ theo dõi lỗi hơn.
+**Do not rely on restarting N instances** to repeatedly execute DDL. Coordinated migrations avoid races between code versions and make failure tracking far easier.
 
-## 5. Đổi partition key hoặc clustering key không phải thêm field bình thường
+## 5. Changing Partition Keys or Clustering Keys Is Not Like Adding a Regular Field
 
-Xét primary key V1:
+Consider the V1 primary key:
 
 ~~~sql
 PRIMARY KEY ((tenant_id, order_day), placed_at, order_id)
 ~~~
 
-Trong đó:
+Where:
 
-- `(tenant_id, order_day)` là **composite partition key** quyết định dữ liệu thuộc partition nào.
-- `placed_at` và `order_id` là **clustering columns** xác định hàng và thứ tự bên trong partition.
+- `(tenant_id, order_day)` is the **composite partition key** determining which partition owns the data.
+- `placed_at` and `order_id` are **clustering columns** determining row identity and ordering within the partition.
 
-Giả sử V2 cần chia nhỏ partition hơn, chuyển sang:
+Suppose V2 needs to subdivide partitions further, switching to:
 
 ~~~sql
 PRIMARY KEY ((tenant_id, order_day, shard), placed_at, order_id)
 ~~~
 
-Điều này làm thay đổi **vị trí dữ liệu và cách định tuyến truy vấn**. Không thể an toàn “thêm `shard` vào primary key” của bảng đã chứa dữ liệu bằng cách đổi annotation hoặc dùng auto schema creation. Cassandra không hỗ trợ thay đổi tự do cấu trúc primary key của bảng hiện có như sửa một cột bình thường.
+This alters **data placement and query routing**. You cannot safely "add `shard` to the primary key" of a table already containing data merely by editing annotations or using auto schema creation. Cassandra does not support arbitrarily altering the primary key structure of an existing table the way you add a regular column.
 
-Hướng xử lý thường là tạo **bảng V2 mới**, nạp dữ liệu có kiểm soát, chuyển việc ghi/đọc và chỉ loại bỏ bảng cũ khi chắc chắn:
+The standard approach is to create a **new V2 table**, load data in a controlled manner, cut over writes/reads, and drop the old table only when certain:
 
 ~~~sql
 CREATE TABLE commerce_ks.orders_by_tenant_day_v2 (
@@ -189,31 +189,31 @@ CREATE TABLE commerce_ks.orders_by_tenant_day_v2 (
 ) WITH CLUSTERING ORDER BY (placed_at DESC, order_id DESC);
 ~~~
 
-Với V2, mọi truy vấn theo một partition phải biết đủ `tenant_id`, `order_day` và `shard`. Khi hiển thị tất cả đơn của một tenant trong ngày, ứng dụng có thể phải truy vấn nhiều shard rồi **merge theo thứ tự clustering**. Chọn khóa mới vừa là bài toán schema, vừa là bài toán thiết kế truy vấn và hiệu năng.
+With V2, every single-partition query must supply `tenant_id`, `order_day`, and `shard`. When displaying all orders for a tenant on a given day, the application may need to query multiple shards and **merge them in clustering order**. Choosing a new key is both a schema problem and a query/performance design problem.
 
-Tương tự, thay đổi thứ tự các clustering column hoặc thiết kế lại cách sắp xếp không thể mặc định xử lý như một migration thêm cột. Chọn bảng mới và luồng chuyển dữ liệu thường rõ ràng, an toàn hơn.
+Similarly, changing clustering column order or redesigning sort behavior cannot be treated as an add-column migration by default. Choosing a new table and data migration pipeline is usually clearer and safer.
 
-## 6. Những thay đổi thường gặp trên bảng đã tồn tại
+## 6. Common Changes on Existing Tables
 
-| Thay đổi mong muốn | Có thể chỉ sửa entity? | Cách tiếp cận |
+| Desired Change | Can You Just Edit the Entity? | Approach |
 | --- | --- | --- |
-| Thêm một cột thường như `channel text` | **Không** | Migration `ALTER TABLE ... ADD` rồi cập nhật mapping/ứng dụng |
-| Đổi tên cột thường hoặc đổi ý nghĩa dữ liệu | Không | Đánh giá hạn chế CQL theo version; thường thêm cột mới, chuyển dữ liệu và loại cũ có kiểm soát |
-| Đổi kiểu dữ liệu cột | Không | Xác minh giới hạn CQL/compatibility; với thay đổi lớn thường tạo cột/bảng mới và chuyển đổi |
-| Đổi partition key, clustering key | Không | Tạo bảng mới với primary key mới, backfill/cutover |
-| Đổi thứ tự clustering | Không | Thường cần bảng mới, vì cấu trúc sắp xếp thuộc schema của bảng |
-| Thêm/chỉnh index | Không tự suy ra từ field Java | Cân nhắc khả năng/chi phí index theo phiên bản, dùng DDL và theo dõi tác động |
-| Thay TTL/compaction/table options | Không | DDL thay đổi option thích hợp và kiểm thử tác động; thay option không đồng nghĩa dữ liệu cũ được viết lại |
-| Đổi replication factor của keyspace | Không | `ALTER KEYSPACE` và quy trình vận hành/repair tương ứng, không sửa entity |
-| Xóa cột hoặc bảng không còn dùng | Không | Chỉ thực hiện sau khi hết consumer và có phương án rollback/backup |
+| Add a regular column like `channel text` | **No** | Run `ALTER TABLE ... ADD` migration, then update mapping/application |
+| Rename a regular column or change data semantics | No | Check version-specific CQL limits; typically add a new column, migrate data, and retire old column cleanly |
+| Change a column's data type | No | Verify CQL/compatibility limits; for major changes, create a new column/table and convert |
+| Change partition key or clustering key | No | Create a new table with the new primary key, backfill/cut over |
+| Change clustering order | No | Usually requires a new table, since ordering is part of table schema |
+| Add/adjust an index | Not inferred automatically from Java fields | Evaluate index capabilities/cost per version, apply DDL, and monitor impact |
+| Change TTL/compaction/table options | No | Apply appropriate option DDL and test impact; changing options does not rewrite old data automatically |
+| Change keyspace replication factor | No | `ALTER KEYSPACE` and corresponding operational/repair steps, not entity edits |
+| Drop unused columns or tables | No | Execute only after zero consumers remain and backup/rollback options exist |
 
-Mức hỗ trợ `ALTER TABLE`, `RENAME` và thay đổi kiểu phụ thuộc **phiên bản Cassandra** và ràng buộc schema cụ thể. Không nên xem ví dụ SQL bất kỳ trên Internet là thao tác có thể chạy nguyên vẹn ở production.
+Support for `ALTER TABLE`, `RENAME`, and type changes depends on the **Cassandra version** and specific schema constraints. Do not treat arbitrary SQL examples found online as safe to run verbatim in production.
 
-**Lưu ý:** trong Cassandra, thay đổi schema không tự giải quyết chuyện dữ liệu phân tán, consistency và paging. Một cột mới có thể tồn tại ở schema nhưng truy vấn quét nhiều partition hoặc partition khổng lồ vẫn là vấn đề về data model.
+**Note:** in Cassandra, schema changes do not automatically solve distributed data layout, consistency, or paging issues. A new column may exist in the schema, yet queries scanning many partitions or huge partitions remain a data-modeling issue.
 
-## 7. Vì sao `RECREATE` không phải đường nâng cấp?
+## 7. Why Is `RECREATE` Not an Upgrade Path?
 
-Giả sử bảng `orders_by_tenant_day` đã chứa hàng triệu đơn. Một người muốn “đồng bộ schema nhanh” bằng cách bật:
+Suppose `orders_by_tenant_day` already holds millions of orders. Someone wants to "sync the schema quickly" by enabling:
 
 ~~~yaml
 spring:
@@ -221,56 +221,56 @@ spring:
     schema-action: recreate
 ~~~
 
-Đây là **một cấu hình nguy hiểm nếu dùng trên dữ liệu cần giữ**. Chế độ recreate mang ý nghĩa tái tạo các đối tượng schema mà Spring Data quản lý, có thể xóa rồi tạo lại, tức **dữ liệu hiện hữu có nguy cơ bị mất**. Chế độ recreate/drop-unused cũng có nguy cơ ảnh hưởng những đối tượng khác, tùy cách framework xác định phạm vi quản lý.
+This is **a dangerous configuration when applied to data you need to keep**. Recreate mode means rebuilding schema objects managed by Spring Data—potentially dropping and recreating them—which puts **existing data at risk of loss**. `RECREATE_DROP_UNUSED` also risks affecting other objects depending on how the framework determines its management scope.
 
-Trong môi trường dev/test dùng dữ liệu giả có thể chấp nhận tái tạo để khởi động nhanh. Trong production, thay đổi schema phải là hoạt động độc lập, có kế hoạch và có thể đánh giá trước khi thực thi.
+In dev/test environments with synthetic data, recreating tables for fast startup may be acceptable. In production, schema changes must be an independent, planned activity that can be evaluated prior to execution.
 
-Không dùng `RECREATE` để sửa tình trạng “mapping thiếu một cột” nếu mục tiêu là bảo toàn dữ liệu. Một DDL có kiểm soát hoặc kế hoạch bảng V2 sẽ có phạm vi tác động rõ ràng hơn nhiều.
+Never use `RECREATE` to fix a "mapping missing a column" state if preserving data is the goal. Controlled DDL or a V2 table plan has a far clearer blast radius.
 
-## 8. Quy trình migration an toàn theo từng giai đoạn
+## 8. Safe Phased Migration Workflow
 
-Một cách làm thực tế là **expand → migrate/backfill → switch → contract**:
+A practical approach is **expand → migrate/backfill → switch → contract**:
 
 ~~~text
-Code V1 + Schema V1 đang phục vụ
+Code V1 + Schema V1 serving traffic
         |
         v
-EXPAND: thêm cột hoặc tạo bảng V2, không phá V1
+EXPAND: add column or create V2 table without breaking V1
         |
         v
-MIGRATE: backfill/dual-write có kiểm soát nếu cần
+MIGRATE: controlled backfill/dual-write if needed
         |
         v
-SWITCH: chuyển reader/writer, kiểm tra dữ liệu và hiệu năng
+SWITCH: cut over readers/writers, verify data and performance
         |
         v
-CONTRACT: dừng dùng cấu trúc cũ, dọn khi đã đủ điều kiện
+CONTRACT: stop using old structure, clean up once conditions are met
 ~~~
 
-### Bước 1 — Khảo sát và định nghĩa thay đổi
+### Step 1 — Audit and Define the Change
 
-Ghi rõ version schema đang có, các bảng được sử dụng, kiểu cột và khóa; xác định những repository, `CassandraTemplate` và CQL thủ công nào đang tham chiếu bảng. Thống kê cả job batch, reporting và hệ thống khác có thể đọc cùng dữ liệu.
+Document the current schema version, tables in use, column types, and keys; identify which repositories, `CassandraTemplate` calls, and manual CQL queries reference the table. Also inventory batch jobs, reporting pipelines, and external systems reading the same data.
 
-Đối chiếu truy vấn thực tế: chúng có cung cấp đủ partition key? Có đọc khoảng thời gian bằng nhiều partition? Có paging dựa trên paging state không? Thay đổi primary key thường kéo theo **thay đổi hợp đồng đọc/ghi**, không chỉ thay đổi DDL.
+Cross-check real queries: do they provide the full partition key? Do they read time ranges across multiple partitions? Do they rely on paging state? Primary key changes often entail **changing the read/write contract**, not just DDL.
 
-### Bước 2 — Expand schema trước khi deploy code phụ thuộc
+### Step 2 — Expand Schema Before Deploying Dependent Code
 
-Với thay đổi thêm cột, chạy migration tường minh trong một quy trình quản lý tập trung:
+For adding a column, run an explicit migration through a centralized management process:
 
 ~~~sql
 ALTER TABLE commerce_ks.orders_by_tenant_day
 ADD channel text;
 ~~~
 
-Nếu cột có thể đã được tạo trước đó, migration runner phải kiểm tra trạng thái hoặc dùng cú pháp idempotent **được phiên bản Cassandra hỗ trợ**. Không tự giả định mọi lệnh `ALTER TABLE` đều có `IF NOT EXISTS`.
+If the column might already have been created previously, the migration runner must check state or use idempotent syntax **supported by your Cassandra version**. Do not assume every `ALTER TABLE` supports `IF NOT EXISTS`.
 
-Với thay đổi khóa, tạo `orders_by_tenant_day_v2` trước, xác minh keyspace, replication, table options và schema của bảng mới.
+For key changes, create `orders_by_tenant_day_v2` first, verifying the keyspace, replication, table options, and new table schema.
 
-### Bước 3 — Chờ schema agreement và xác minh
+### Step 3 — Wait for Schema Agreement and Verify
 
-Cassandra phân tán thông tin schema giữa các node. Sau DDL, cần kiểm tra các node đã đạt **schema agreement** trước khi cho nhiều writer dùng cột/bảng mới; công cụ driver/quản trị có cơ chế kiểm tra phù hợp với phiên bản.
+Cassandra distributes schema information across nodes. After DDL, verify that nodes have reached **schema agreement** before allowing multiple writers to use the new column or table; driver and admin tools provide version-appropriate checks.
 
-Có thể kiểm tra cấu trúc bảng qua CQL schema metadata:
+You can inspect table structure through CQL schema metadata:
 
 ~~~sql
 SELECT column_name, kind, position, type
@@ -279,35 +279,35 @@ WHERE keyspace_name = 'commerce_ks'
   AND table_name = 'orders_by_tenant_day';
 ~~~
 
-Đồng thời có thể dùng `DESCRIBE TABLE commerce_ks.orders_by_tenant_day;` trong **cqlsh** để xem DDL đã được biểu diễn; `DESCRIBE` là lệnh tiện ích của cqlsh, không phải câu CQL thông thường nên không gửi nguyên văn qua mọi API driver.
+At the same time, you can run `DESCRIBE TABLE commerce_ks.orders_by_tenant_day;` in **cqlsh** to inspect the rendered DDL; `DESCRIBE` is a `cqlsh` utility command, not a standard CQL statement to send verbatim through every driver API.
 
-### Bước 4 — Backfill và triển khai tương thích
+### Step 4 — Backfill and Compatible Rollout
 
-Với cột `channel` mới: dữ liệu cũ có thể thiếu channel. Nếu cần tra cứu theo channel, tạo quy trình backfill theo partition có giới hạn và đo tải trước khi quét dữ liệu. Không quét toàn bộ bảng với `SELECT *` hoặc `ALLOW FILTERING` vô điều kiện trên cluster bận.
+For the new `channel` column: older rows may lack a channel value. If lookups by channel are needed, build a partition-bounded backfill process and measure load before scanning data. Never run full-table `SELECT *` or unconditional `ALLOW FILTERING` on a busy cluster.
 
-Với bảng V2 mới: chia backfill thành các partition/bucket rõ ràng, có checkpoint và khả năng tiếp tục; nếu dữ liệu tiếp tục thay đổi, cân nhắc dual-write hoặc cơ chế đồng bộ chênh lệch. Tính đến ngữ nghĩa upsert/timestamp, retry, TTL, tombstone và consistency của Cassandra để tránh bản ghi bị ghi đè sai hoặc hết hạn lệch.
+For a new V2 table: partition the backfill into clear buckets/partitions with checkpoints and resumability; if data continues changing, consider dual-writes or controlled delta sync. Account for Cassandra upsert/timestamp semantics, retries, TTLs, tombstones, and consistency to avoid stale overwrites or mismatched expirations.
 
-Thực hiện rolling deployment sao cho **code V1 vẫn chạy được khi schema được expand**, và code V2 không chạy trước các DDL bắt buộc. Đừng xóa cột/bảng cũ khi còn instance V1 hoặc consumer bên ngoài sử dụng.
+Execute rolling deployments so that **V1 code still runs cleanly against the expanded schema**, and V2 code never starts before mandatory DDL completes. Do not drop old columns or tables while V1 instances or external consumers remain active.
 
-### Bước 5 — Cutover và contract
+### Step 5 — Cutover and Contract
 
-Chuyển luồng đọc sang schema V2 khi kết quả và performance đã được đối chiếu. Theo dõi độ trễ p95/p99, lỗi CQL, partition size, paging, write amplification và khác biệt số bản ghi.
+Shift the read path to the V2 schema once results and performance are reconciled. Monitor p95/p99 latency, CQL errors, partition size, paging, write amplification, and record-count discrepancies.
 
-Chỉ loại bỏ dữ liệu/bảng cũ sau khi hoàn tất kiểm chứng, có kế hoạch rollback và thời gian bảo lưu phù hợp. “Rollback code” không nhất thiết rollback được một lệnh DDL phá hủy hoặc dữ liệu đã di chuyển.
+Only remove old data or tables after completing verification, with a rollback plan and an appropriate retention buffer. "Rolling back code" does not necessarily roll back destructive DDL or migrated data.
 
-## 9. Quản lý migration riêng với vòng đời ứng dụng
+## 9. Separating Migration Management from the Application Lifecycle
 
-Trong production, hướng tổ chức khuyến nghị:
+In production, the recommended organizational approach is:
 
-1. **DDL được version hóa:** lưu các thay đổi CQL có mô tả mục tiêu và điều kiện chạy, đi qua review giống code.
-2. **Một workflow áp dụng schema:** triển khai migration trước hoặc trong bước release có thứ tự rõ ràng, tránh tất cả instance tự tranh nhau thực thi DDL lúc startup.
-3. **Cơ chế kiểm soát trạng thái:** ghi migration nào đã áp dụng; xác minh schema hiện tại trước và sau.
-4. **Quyền hạn phân tách:** tài khoản runtime ứng dụng chủ yếu có quyền DML cần thiết, còn tài khoản migration có quyền DDL theo phạm vi được phép.
-5. **Thử nghiệm tương thích:** kiểm tra các phiên bản code chạy song song với schema ở các giai đoạn trung gian; đo thời gian schema propagation và tác động lên cluster.
+1. **Versioned DDL:** store CQL changes with clear goals and preconditions, going through code review like application code.
+2. **Single schema-application workflow:** apply migrations before or during a strictly ordered release step, avoiding all instances racing to execute DDL at startup.
+3. **State tracking:** record which migrations have been applied; verify current schema before and after.
+4. **Separated privileges:** the application runtime account mainly holds required DML permissions, while the migration account holds scoped DDL permissions.
+5. **Compatibility testing:** test code versions running concurrently against intermediate schemas; measure schema propagation time and cluster impact.
 
-Có thể dùng migration framework/công cụ tổ chức hỗ trợ Cassandra hoặc hệ thống release nội bộ, miễn là nó **thực sự quản lý CQL, thứ tự, trạng thái và lỗi**. Không nên cho rằng mọi công cụ migration dành cho JDBC/SQL quan hệ đều hiểu Cassandra giống nhau.
+You can use a migration framework/tool that supports Cassandra or an internal release system, provided it **actually manages CQL, ordering, state, and failures**. Do not assume every migration tool built for relational JDBC/SQL databases understands Cassandra the same way.
 
-Ví dụ cấu hình ứng dụng runtime:
+Example runtime application configuration:
 
 ~~~yaml
 spring:
@@ -318,25 +318,25 @@ spring:
     schema-action: none
 ~~~
 
-Khi đó **schema đã được chuẩn bị trước bởi migration**, ứng dụng chỉ sử dụng nó. Tên thuộc tính ở đây phù hợp kiểu cấu hình Spring Boot 3.x; các dự án Boot đời cũ có thể sử dụng namespace `spring.data.cassandra.*`, cần đối chiếu theo version.
+Here, **the schema has already been prepared by migrations**, and the application simply uses it. These property names match Spring Boot 3.x conventions; older Boot projects may use the `spring.data.cassandra.*` namespace, so verify against your version.
 
-## 10. Chú ý dữ liệu cũ, TTL, index và UDT
+## 10. Watch Out for Legacy Data, TTLs, Indexes, and UDTs
 
-Các thay đổi sau dễ gây hiểu lầm ngay cả khi DDL đã chạy thành công:
+The following changes often mislead teams even when DDL succeeds:
 
-**Cột mới trên hàng cũ:** Cassandra không mặc định tự quét để điền giá trị cho tất cả hàng. Khi query một hàng không có giá trị cột mới, ứng dụng cần xử lý giá trị thiếu; với ràng buộc nghiệp vụ bắt buộc có giá trị, cần chính sách backfill.
+**New columns on existing rows:** Cassandra does not scan and backfill values across all existing rows by default. When querying rows without a value for the new column, the application must handle missing/null values; if business rules require a value, establish a backfill policy.
 
-**TTL:** sửa `default_time_to_live` thường tác động tới **các ghi mới** theo cấu hình, không tự “gia hạn” hoặc “rút ngắn” TTL đã được thiết lập trên dữ liệu trước đó. Xóa/hết TTL tạo tombstone; dung lượng đĩa được giải phóng qua compaction theo điều kiện thực tế, không ngay khi metadata thay đổi.
+**TTL:** modifying `default_time_to_live` typically affects **new writes** per configuration and does not automatically "extend" or "shorten" TTLs already set on existing data. Deletions and TTL expirations generate tombstones; disk space is reclaimed during compaction under real cluster conditions, not immediately upon metadata changes.
 
-**Index:** thêm index không biến mọi truy vấn theo mọi cột thành truy vấn rẻ. Cần xem phân phối giá trị, độ chọn lọc, kích thước partition và hệ thống index hỗ trợ ở phiên bản Cassandra hiện dùng; index cũng có chi phí duy trì.
+**Indexes:** adding an index does not make querying by arbitrary columns cheap. Evaluate value distribution, selectivity, partition size, and the indexing features supported in your Cassandra version; indexes also carry maintenance overhead.
 
-**UDT và collection:** đổi định nghĩa user-defined type hoặc kiểu dữ liệu tổ hợp có thể ảnh hưởng mapping và độ tương thích của dữ liệu cũ. Cần thử nghiệm schema và driver codec; không chỉ sửa Java class rồi kỳ vọng Cassandra tự chuyển đổi.
+**UDTs and collections:** changing a user-defined type definition or composite data type can affect mappings and compatibility with historical data. Test both the schema and driver codecs; do not simply edit a Java class and expect Cassandra to convert data automatically.
 
-**Clustering order:** cấu hình `WITH CLUSTERING ORDER BY (...)` của bảng chi phối thứ tự đọc cục bộ theo khóa. Một thay đổi annotation Spring Data không tự cập nhật thứ tự clustering của bảng tồn tại.
+**Clustering order:** a table's `WITH CLUSTERING ORDER BY (...)` setting governs local on-disk key ordering. Changing a Spring Data annotation does not automatically update the clustering order of an existing table.
 
-## 11. Tương thích với repository, CassandraTemplate và truy vấn CQL
+## 11. Compatibility with Repositories, CassandraTemplate, and CQL Queries
 
-Giả sử repository V2 yêu cầu cột mới:
+Suppose the V2 repository requires the new column:
 
 ~~~java
 public interface OrderRepository
@@ -353,72 +353,72 @@ public interface OrderRepository
 }
 ~~~
 
-Đoạn mã dùng cú pháp **Java text block** (Java 15+); nếu dự án dùng Java cũ hơn, viết chuỗi nối thông thường. Ví dụ giả định ứng dụng đã cấu hình keyspace mặc định `commerce_ks`.
+This snippet uses **Java text block** syntax (Java 15+); if the project uses an older Java version, use regular string concatenation. The example assumes the application is configured with the default keyspace `commerce_ks`.
 
-Nếu `channel` chưa tồn tại, câu CQL có thể thất bại ngay khi được chuẩn bị/thực thi. `CassandraTemplate` và `ReactiveCassandraTemplate` cũng chịu giới hạn schema tương tự; chúng **không tự ALTER TABLE** để sửa cột thiếu.
+If `channel` does not exist yet, the CQL statement can fail immediately when prepared or executed. `CassandraTemplate` and `ReactiveCassandraTemplate` are subject to the exact same schema constraints; they **do not run `ALTER TABLE` automatically** to fix missing columns.
 
-Reactive repository trả `Mono`/`Flux` thay vì chặn thread, nhưng không miễn trừ yêu cầu schema đã triển khai hoặc partition key phù hợp. Thay đổi bảng và CQL query phải được phối hợp với cả đường đọc đồng bộ lẫn phản ứng nếu hai mô hình cùng được sử dụng.
+Reactive repositories return `Mono`/`Flux` instead of blocking threads, but they are not exempt from requiring a deployed schema or an appropriate partition key. Table changes and CQL queries must be coordinated across both imperative and reactive read paths if both models are used.
 
-Ngoài tên cột, kiểm tra cả tên keyspace/bảng được tham chiếu, kiểu CQL và Java codec, giá trị null, metadata primary key, và truy vấn viết tay nằm ngoài repository. Mapping “compile được” không đủ đảm bảo chạy đúng ở runtime.
+Beyond column names, verify referenced keyspace/table names, CQL and Java codec types, null handling, primary key metadata, and hand-written queries outside repositories. Mapping code that "compiles cleanly" is not enough to guarantee runtime correctness.
 
-## 12. Kiểm thử migration và phương án khi deploy lỗi
+## 12. Testing Migrations and Handling Failed Deployments
 
-Trước khi thay đổi bảng chứa dữ liệu thật, nên có những kiểm tra phù hợp:
+Before altering a table holding real data, run appropriate checks:
 
-| Kiểm tra | Điều cần chứng minh |
+| Check | What It Must Prove |
 | --- | --- |
-| Schema trước migration | Đúng keyspace, bảng, columns, primary key và options dự kiến |
-| Chạy migration trên dữ liệu mẫu V1 | Thay đổi thành công và không làm mất hàng cần giữ |
-| Khởi chạy code V1 trên schema đã expand | V1 vẫn đọc/ghi được trong rolling deployment |
-| Khởi chạy code V2 sau migration | V2 hoạt động với cột/bảng mới |
-| Dữ liệu lịch sử | Các trường mới nullable/default/backfill được xử lý |
-| Truy vấn theo partition key | Không tạo quét dữ liệu ngoài dự kiến |
-| Paging và consistency | Trang dữ liệu, thứ tự, CL vẫn phù hợp |
-| Tình huống deploy thất bại | Có cách rollback code/cutover mà không yêu cầu phục hồi dữ liệu đã xóa |
+| Pre-migration schema | Matches expected keyspace, tables, columns, primary key, and options |
+| Run migration on V1 sample data | Change succeeds without losing rows that must be preserved |
+| Run V1 code against expanded schema | V1 still reads/writes properly during rolling deployment |
+| Run V2 code after migration | V2 works with the new columns/tables |
+| Historical data | New fields handle null/default/backfill properly |
+| Queries by partition key | Do not trigger unintended scans |
+| Paging and consistency | Result pages, ordering, and CL remain valid |
+| Failed deployment scenario | Code/cutover can roll back without requiring recovery of deleted data |
 
-Ví dụ hai kiểu lỗi và hướng xử lý:
+Examples of failure types and responses:
 
-**Lỗi A — Code V2 chạy quá sớm:** instance mới query `channel` nhưng DDL chưa được áp dụng; hệ thống báo cột không tồn tại. Cách xử lý là đưa schema về trạng thái tương thích trước, hoặc tạm rollback code V2 trong khi chuẩn bị migration. Chỉ bật `CREATE_IF_NOT_EXISTS` không đủ nếu bảng vốn đã tồn tại.
+**Failure A — V2 code runs too early:** new instances query `channel` before DDL has been applied; the system reports an unknown column. Fix by bringing the schema to a compatible state first, or temporarily rolling back V2 code while preparing the migration. Enabling `CREATE_IF_NOT_EXISTS` alone will not help if the table already exists.
 
-**Lỗi B — Đổi primary key bằng cách sửa annotation:** code V2 ghi với `shard` nhưng bảng V1 không có shard trong primary key. Không thể giải quyết bằng restart. Cần tạo bảng V2, chuyển dữ liệu và đổi đường truy cập đúng kế hoạch.
+**Failure B — Changing primary key by editing annotations:** V2 code writes with `shard`, while the V1 table lacks `shard` in its primary key. Restarting will not solve this. You must create the V2 table, migrate data, and switch access paths properly.
 
-**Lỗi C — Chọn recreate trên production:** nguy cơ mất dữ liệu đã lưu. Phương án xử lý phụ thuộc backup, snapshot và trạng thái cluster; không được giả định có rollback schema tức thì. Đây là lý do kiểm soát quyền chạy DDL và review cấu hình môi trường là cần thiết.
+**Failure C — Choosing recreate in production:** risk of losing stored data. Recovery depends on backups, snapshots, and cluster state; do not assume an instant schema rollback exists. This is why controlling DDL privileges and reviewing environment configs are essential.
 
-## 13. Checklist trước khi chọn schema action
+## 13. Pre-Flight Checklist Before Choosing a Schema Action
 
-- [ ] Đã biết rõ phiên bản Spring Boot, Spring Data Cassandra và Apache Cassandra.
-- [ ] Đã kiểm tra schema thực tế trên cluster, không chỉ đọc entity Java.
-- [ ] Đã phân biệt thao tác **tạo bảng mới** với **nâng cấp bảng đã có dữ liệu**.
-- [ ] Đã xác định thay đổi chỉ liên quan cột thường hay ảnh hưởng primary key/clustering.
-- [ ] Đã có migration script/quy trình được version hóa nếu là production.
-- [ ] Đã kiểm tra schema agreement trước khi bật code cần cột/bảng mới.
-- [ ] Đã tính đến dữ liệu cũ, TTL, tombstone, index, query và paging.
-- [ ] Đã thử tương thích trong rolling deployment và có phương án rollback.
-- [ ] Ứng dụng production không vô tình bật `RECREATE` hoặc các chế độ xóa schema.
-- [ ] Sau triển khai có monitoring lỗi CQL, độ trễ, kích thước partition và replica.
+- [ ] Clearly identified the versions of Spring Boot, Spring Data Cassandra, and Apache Cassandra.
+- [ ] Inspected the actual schema on the cluster rather than reading only Java entities.
+- [ ] Distinguished **creating new tables** from **upgrading tables with existing data**.
+- [ ] Determined whether the change affects only regular columns or impacts the primary key/clustering.
+- [ ] Prepared versioned migration scripts/procedures for production.
+- [ ] Verified schema agreement before enabling code that relies on new columns/tables.
+- [ ] Accounted for historical data, TTLs, tombstones, indexes, queries, and paging.
+- [ ] Tested compatibility during rolling deployments and prepared a rollback plan.
+- [ ] Verified production apps do not accidentally enable `RECREATE` or schema-dropping modes.
+- [ ] Enabled post-deploy monitoring for CQL errors, latency, partition sizes, and replicas.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Câu 1.** Bảng `orders_by_tenant_day` đã tồn tại, entity bổ sung `channel`. Bật `CREATE_IF_NOT_EXISTS` có chắc chắn tạo thêm cột không?
+**Question 1.** Table `orders_by_tenant_day` already exists, and the entity adds `channel`. Does enabling `CREATE_IF_NOT_EXISTS` guarantee the new column will be added?
 
-**Đáp án:** Không. Chế độ này hướng tới tạo đối tượng chưa tồn tại; không phải migration tổng quát để đồng bộ mọi cột của bảng đã có. Cần kiểm tra và áp dụng migration phù hợp.
+**Answer:** No. This mode targets creating objects that do not exist yet; it is not a general migration mechanism to synchronize all columns of an existing table. You must inspect the schema and apply an appropriate migration.
 
-**Câu 2.** Có thể đổi từ `PRIMARY KEY ((tenant_id, order_day), placed_at)` sang `PRIMARY KEY ((tenant_id, order_day, shard), placed_at)` chỉ bằng annotation không?
+**Question 2.** Can you change from `PRIMARY KEY ((tenant_id, order_day), placed_at)` to `PRIMARY KEY ((tenant_id, order_day, shard), placed_at)` using annotations alone?
 
-**Đáp án:** Không. Đây là thay đổi cấu trúc phân vùng và cách định tuyến dữ liệu. Thường phải tạo bảng mới và chuyển dữ liệu/đường truy vấn.
+**Answer:** No. This changes the partitioning structure and data routing. You typically have to create a new table and migrate data and query paths.
 
-**Câu 3.** Vì sao application startup thành công chưa đủ chứng minh schema V2 tương thích?
+**Question 3.** Why is a successful application startup insufficient to prove V2 schema compatibility?
 
-**Đáp án:** Lỗi mismatch có thể chỉ xuất hiện khi ứng dụng thực thi truy vấn hay ghi cột cụ thể. Bảng đã tồn tại cũng không bị Spring Data tự nâng cấp tương ứng với mọi thay đổi entity.
+**Answer:** Mismatch errors may only surface when the application executes a query or writes a specific column. Existing tables are also not automatically upgraded by Spring Data to match every entity change.
 
-**Câu 4.** Muốn thêm cột thường vào bảng đang phục vụ production, thứ tự an toàn cơ bản là gì?
+**Question 4.** To add a regular column to a table serving production traffic, what is the basic safe sequence?
 
-**Đáp án:** Tạo migration mở rộng schema → kiểm tra schema agreement → triển khai code tương thích → backfill nếu cần → chuyển luồng xử lý và theo dõi → chỉ dọn cấu trúc cũ sau khi hết consumer.
+**Answer:** Run an expand migration → verify schema agreement → deploy compatible code → backfill if needed → shift processing and monitor → clean up old structures only after zero consumers remain.
 
-**Câu 5.** Đổi starter từ đồng bộ sang reactive có sửa được schema thiếu cột hoặc partition key sai không?
+**Question 5.** Does switching from the imperative starter to the reactive starter fix a missing-column schema or wrong partition key?
 
-**Đáp án:** Không. Cả hai đều thực thi CQL dựa trên schema thực tế của cluster; reactive chỉ thay đổi cách xử lý I/O trong ứng dụng.
+**Answer:** No. Both execute CQL against the cluster's actual schema; reactive only changes how I/O is handled inside the application.
 
 ---
 
-**Ghi nhớ:** tạo lược đồ tự động hữu ích khi **khởi tạo môi trường mới**, nhưng **bảng Cassandra đã tồn tại không tự tiến hóa theo entity Java**. Với production, thường nên để `schema-action: none` và quản lý thay đổi CQL riêng, có kiểm tra schema agreement, khả năng tương thích code V1/V2, kế hoạch dữ liệu và rollback. Đặc biệt, thay đổi **partition key hoặc clustering key** là thay đổi thiết kế dữ liệu và truy vấn; không phải một thao tác auto schema đơn giản.
+**Key takeaway:** automatic schema generation is useful when **bootstrapping new environments**, but **existing Cassandra tables do not automatically evolve with Java entities**. In production, you should usually set `schema-action: none` and manage CQL changes separately, checking schema agreement, V1/V2 code compatibility, data plans, and rollbacks. In particular, changing a **partition key or clustering key** is a data-modeling and query-design change, not a simple auto-schema operation.

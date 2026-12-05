@@ -1,14 +1,14 @@
-# Kiểm thử thiếu, trùng hoặc thay đổi entry giữa các trang LDAP
+# Testing for Missing, Duplicate, or Modified Entries Between LDAP Pages
 
-Một chức năng duyệt danh bạ có thể lấy trang đầu gồm 50 nhân viên, sau đó tiếp tục trang thứ hai và thứ ba bằng LDAP Paged Results. Nếu trong thời gian đó người khác **thêm, xóa, đổi tên hoặc di chuyển entry**, liệu toàn bộ phiên duyệt có còn trả về mỗi người đúng một lần?
+A directory browsing feature might fetch the first page of 50 employees and then continue to the second and third pages using LDAP Paged Results. If someone **adds, deletes, renames, or moves entries** in the meantime, will the entire traversal still return every person exactly once?
 
-Câu trả lời là **không thể mặc định như vậy**. **RFC 2696** mô tả rằng một chuỗi kết quả phân trang có thể bị **lặp entry hoặc bỏ sót entry khi tập kết quả thay đổi** giữa các request. Cookie phân trang giúp server tiếp tục nơi đã dừng, nhưng **không tự bảo đảm snapshot bất biến**. Khi kết hợp với Server-Side Sorting, thay đổi thuộc tính sắp xếp hoặc khóa sort không duy nhất còn làm bài toán phức tạp hơn.
+The answer is **you cannot assume that by default**. **RFC 2696** notes that a paged result sequence can experience **duplicated entries or omitted entries when the result set changes** between requests. Paging cookies let the server resume where it left off, but they **do not guarantee an immutable snapshot**. When combined with Server-Side Sorting, modifying sort attributes or using non-unique sort keys complicates things further.
 
-Bài thuộc chương **Phân trang và sorting** của **SPRING_LDAP**. Chúng ta sẽ thiết kế bộ kiểm thử phát hiện **entry thiếu, entry trùng, entry thay đổi khi duyệt**, triển khai một bộ thu thập kết quả với `LdapTemplate`, giữ cùng kết nối cho cookie, tạo các tình huống cạnh tranh có kiểm soát, phân biệt test thuần Java và test với LDAP server, và chọn cơ chế xử lý thích hợp theo mức độ nhất quán mà ứng dụng cần.
+This lesson belongs to the **Pagination and Sorting** chapter of **SPRING_LDAP**. We will design tests to detect **missing entries, duplicate entries, and modified entries during traversal**, implement a collector with `LdapTemplate`, hold the same connection for cookies, create controlled race conditions, distinguish pure Java unit tests from LDAP server integration tests, and select appropriate handling mechanisms based on the consistency level the application requires.
 
-## 1. Bối cảnh: một lần quét LDAP gồm nhiều request
+## 1. Context: A Single LDAP Scan Spans Multiple Requests
 
-Giả sử LDAP server có thư mục:
+Suppose an LDAP server has this directory tree:
 
 ~~~text
 dc=example,dc=org
@@ -19,43 +19,43 @@ dc=example,dc=org
 │   ├── uid=dung
 │   ├── uid=ha
 │   ├── uid=lan
-│   └── ... hàng nghìn entry
+│   └── ... thousands of entries
 ├── ou=groups
 └── ou=services
 ~~~
 
-Mỗi nhân viên có `objectClass=inetOrgPerson`, `uid`, `cn` và một định danh nội bộ được ứng dụng kiểm soát, ví dụ `employeeNumber`.
+Each employee has `objectClass=inetOrgPerson`, `uid`, `cn`, and an application-controlled internal identifier such as `employeeNumber`.
 
-Ứng dụng muốn liệt kê tất cả nhân viên dưới `ou=people,dc=example,dc=org`. Nếu có 6 entry và kích thước trang là 3, một chuỗi lý tưởng khi dữ liệu **không thay đổi** sẽ là:
+The application wants to list all employees under `ou=people,dc=example,dc=org`. With 6 entries and a page size of 3, an ideal run when data **does not change** looks like:
 
 ~~~text
-Tập dữ liệu ổn định, sắp theo khóa đã kiểm chứng:
+Stable dataset, sorted by a verified key:
 [An, Binh, Chi, Dung, Ha, Lan]
 
-Trang 1: [An, Binh, Chi]       cookie C1
-Trang 2: [Dung, Ha, Lan]      cookie rỗng
-Kết quả tổng hợp: 6 entry, không trùng, không thiếu
+Page 1: [An, Binh, Chi]       cookie C1
+Page 2: [Dung, Ha, Lan]       empty cookie
+Combined result: 6 entries, no duplicates, none missing
 ~~~
 
-Để một phép quét thành công về mặt kỹ thuật, không chỉ cần “API trả danh sách”:
+For a scan to be technically sound, "the API returned a list" is not enough:
 
-| Thành phần | Cần xác nhận |
+| Component | What to Verify |
 | --- | --- |
-| Search base | Đúng nhánh `ou=people` tương đối với `ContextSource.base` |
-| Search scope | `SUBTREE_SCOPE` hay `ONELEVEL_SCOPE` theo yêu cầu |
-| Filter | Chọn đúng tập, ví dụ `(objectClass=inetOrgPerson)` |
-| Projection | Đã yêu cầu **ID để kiểm tra trùng** và các thuộc tính cần đọc |
-| Sort | Server hỗ trợ control sắp xếp, rule và khóa phù hợp |
-| Cookie | Dùng đúng cookie mới nhất cho cùng chuỗi request |
-| Kết nối | Chuỗi paging dùng cùng underlying connection theo yêu cầu client/server |
-| Dữ liệu | Tập entry có thay đổi trong lúc duyệt hay không |
-| Kết quả test | Kiểm tra ID trùng, ID thiếu, giá trị thay đổi, lỗi control |
+| Search base | Correct `ou=people` branch relative to `ContextSource.base` |
+| Search scope | `SUBTREE_SCOPE` or `ONELEVEL_SCOPE` as required |
+| Filter | Selects the right set, e.g., `(objectClass=inetOrgPerson)` |
+| Projection | Requested **ID for duplicate detection** and needed attributes |
+| Sort | Server supports sort control, appropriate rule, and key |
+| Cookie | Uses exact latest cookie for the same request chain |
+| Connection | Paging chain uses the same underlying connection as required by client/server |
+| Data | Whether the entry set changed during traversal |
+| Test assertions | Check duplicate IDs, missing IDs, mutated values, and control errors |
 
-Một trang trả đủ 3 entry **không** chứng minh toàn bộ quá trình không trùng hoặc không sót.
+A page returning a full 3 entries **does not** prove the overall scan has no duplicates or omissions.
 
-## 2. Phân trang LDAP theo RFC 2696 bảo đảm điều gì?
+## 2. What Does RFC 2696 LDAP Paging Guarantee?
 
-**Simple Paged Results Control**, OID `1.2.840.113556.1.4.319`, cho phép client yêu cầu server trả kết quả tìm kiếm thành nhiều phần nhỏ.
+**Simple Paged Results Control**, OID `1.2.840.113556.1.4.319`, allows a client to ask the server to return search results in smaller chunks.
 
 ~~~mermaid
 sequenceDiagram
@@ -63,134 +63,134 @@ sequenceDiagram
     participant LDAP as LDAP server
     App->>LDAP: Search + PagedResults(pageSize=3, cookie="")
     LDAP-->>App: An, Binh, Chi + cookie C1
-    App->>LDAP: Search giống trước + cookie C1
-    LDAP-->>App: Dung, Ha, Lan + cookie rỗng
-    App->>App: Hết trang; kiểm tra ID và tổng hợp
+    App->>LDAP: Same search + cookie C1
+    LDAP-->>App: Dung, Ha, Lan + empty cookie
+    App->>App: End of pages; audit IDs and aggregate
 ~~~
 
-Các quy tắc cốt lõi của RFC 2696:
+Core RFC 2696 rules:
 
-1. Request đầu dùng **cookie rỗng** và kích thước trang được chọn.
-2. Server trả một trang cùng cookie opaque khi còn kết quả; **cookie rỗng** khi không còn.
-3. Request tiếp phải giữ các thành phần tìm kiếm giống request đầu, ngoại trừ message ID, cookie và kích thước trang nếu có thay đổi được cho phép.
-4. Client phải dùng **cookie từ response mới nhất**, không dùng lại cookie cũ tùy tiện.
-5. Khi chuỗi đã hết, cookie không còn giá trị; không được tái sử dụng để “đi về trang trước”.
-6. Giá trị tổng số do server trả về có thể chỉ là **ước lượng** hoặc `0` nếu không biết.
-7. **Khi tập kết quả thay đổi từ lúc bắt đầu**, client có thể nhận **một entry nhiều lần hoặc không nhận đủ các entry**.
+1. The first request uses an **empty cookie** and the chosen page size.
+2. The server returns a page plus an opaque cookie while more results remain; an **empty cookie** when none remain.
+3. Subsequent requests must keep search parameters identical to the first request, except message ID, cookie, and page size if changes are permitted.
+4. The client must send the **cookie from the latest response**, never reusing stale cookies arbitrarily.
+5. Once the sequence ends, the cookie has no further validity; it cannot be reused to "go back to the previous page".
+6. The total size returned by the server may be only an **estimate** or `0` if unknown.
+7. **When the result set changes after the sequence starts**, the client may receive **an entry multiple times or miss entries**.
 
-Điều cuối cùng rất quan trọng: đây là đặc điểm được giao thức thừa nhận, **không phải bằng chứng Spring LDAP triển khai sai**.
+That last rule is crucial: it is behavior acknowledged by the protocol, **not evidence that Spring LDAP implemented paging incorrectly**.
 
-### “Phân trang” không đồng nghĩa “snapshot”
+### "Paging" Does Not Mean "Snapshot"
 
-| Cơ chế | Cung cấp | Không mặc định cung cấp |
+| Mechanism | Provides | Does Not Provide by Default |
 | --- | --- | --- |
-| RFC 2696 paging | Trả từng phần, cookie tiếp tục | Snapshot giao dịch bất biến, random access |
-| Server-Side Sort (RFC 2891) | Server sắp kết quả theo khóa đã yêu cầu | Ổn định thứ tự khi entry thay đổi hay khóa bị trùng |
-| VLV | Cửa sổ ở vị trí trong danh sách đã sort nếu server hỗ trợ | Bảo đảm không đổi, phân trang tuần tự kiểu RFC 2696 |
-| `LdapTemplate.search(...)` | Gọi LDAP và ánh xạ kết quả | Khóa dữ liệu toàn thư mục qua nhiều request |
-| Dedupe theo ID | Không xử lý cùng ID hai lần ở tầng ứng dụng | Tự tìm được entry **đã bị bỏ sót** |
+| RFC 2696 paging | Incremental delivery, continuation cookie | Immutable transactional snapshot, random access |
+| Server-Side Sort (RFC 2891) | Server sorts results by requested keys | Stable order when entries mutate or keys tie |
+| VLV | Positional window over a sorted list if supported by server | Immutability, RFC 2696 sequential paging |
+| `LdapTemplate.search(...)` | Calls LDAP and maps results | Directory-wide locking across requests |
+| Deduplication by ID | Avoids processing the same ID twice at the app layer | Recovering entries that **were skipped** |
 
-**Không suy từ việc server trả một cookie hợp lệ rằng server đã khóa tập dữ liệu.** Một số server có thể có cơ chế giữ trạng thái đặc biệt, nhưng chỉ được dựa vào nó nếu được tài liệu nhà cung cấp xác nhận và kiểm thử.
+**Never infer from a valid server cookie that the server locked the dataset.** Some servers may offer special state-retention mechanisms, but rely on them only if confirmed by vendor documentation and verified by tests.
 
-## 3. Ba loại vấn đề phải phân biệt khi viết test
+## 3. Three Distinct Issues to Separate When Writing Tests
 
-| Vấn đề | Triệu chứng | Dữ liệu cần quan sát |
+| Issue | Symptom | Data to Observe |
 | --- | --- | --- |
-| **Trùng entry giữa trang** | Cùng một entry xuất hiện ở trang 1 và trang 2 | ID ổn định và danh sách số trang của ID đó |
-| **Thiếu entry** | Entry thuộc tập mong đợi nhưng không xuất hiện ở bất cứ trang nào | **Tập ID kỳ vọng** từ fixture/snapshot độc lập |
-| **Entry thay đổi** | Cùng ID nhưng `cn`, `uid`, OU hoặc trạng thái khác | ID bất biến, giá trị trước/sau, thời điểm thay đổi |
+| **Duplicate entry across pages** | Same entry appears on both page 1 and page 2 | Stable ID and the list of page numbers where that ID appeared |
+| **Missing entry** | Entry belongs to expected set but never appears on any page | **Expected ID set** from an independent fixture/snapshot |
+| **Modified entry** | Same ID, but `cn`, `uid`, OU, or status changed | Immutable ID, before/after values, mutation timestamp |
 
-### Chọn khóa nhận diện đúng
+### Choosing the Right Identity Key
 
-Trong LDAP, **DN không nhất thiết bất biến**: rename/move làm DN thay đổi. Một `uid` cũng có thể được đổi tên hoặc không duy nhất trong toàn bộ DIT nếu ứng dụng không áp ràng buộc.
+In LDAP, **a DN is not necessarily immutable**: a rename/move changes the DN. A `uid` can also be renamed or may not be unique across the entire DIT if the application does not enforce uniqueness.
 
-Vì vậy:
+Therefore:
 
-- Với test **không rename/move**, DN có thể làm khóa tạm để xác minh trùng.
-- Với test **có rename/move**, cần ID ổn định hơn: `entryUUID` (nếu directory hỗ trợ/cho đọc), `objectGUID` của hệ thống phù hợp, hoặc **ID nghiệp vụ bất biến** được cấp phát và kiểm soát tính duy nhất.
-- Giá trị `objectGUID` có thể là dữ liệu nhị phân; không ép trực tiếp bằng `(String) attrs.get("objectGUID").get()`.
-- `employeeNumber` trong ví dụ **chỉ** được coi là ID ổn định khi fixture hoặc hệ thống có cơ chế bảo đảm duy nhất/bất biến; tên attribute tự nó không cung cấp bảo đảm.
+- For tests **without rename/move**, DN can serve as a temporary key to detect duplicates.
+- For tests **with rename/move**, use a more stable ID: `entryUUID` (if supported/readable), `objectGUID` on applicable systems, or an **immutable business ID** provisioned with enforced uniqueness.
+- `objectGUID` values may be binary; never cast them directly with `(String) attrs.get("objectGUID").get()`.
+- In these examples, `employeeNumber` is treated as a stable ID **only** when the fixture or system enforces uniqueness/immutability; an attribute name alone provides no guarantee.
 
-Nếu test dùng `uid` làm ID rồi đổi `uid` giữa hai trang, nó có thể báo “entry cũ bị mất, entry mới xuất hiện” dù vẫn là **một đối tượng LDAP**. Đó là cách đo sai danh tính, không chứng minh server đã nhân đôi entry.
+If a test uses `uid` as the ID and renames `uid` between pages, it may report "old entry lost, new entry appeared" even though it is still **one LDAP object**. That is a flawed identity check, not proof that the server duplicated an entry.
 
-## 4. Cách trùng hoặc thiếu xảy ra khi dữ liệu thay đổi
+## 4. How Duplicates or Omissions Happen When Data Mutates
 
-Các ví dụ sau dùng **mô hình chia lát theo vị trí** để giải thích nguy cơ, không phải cam kết rằng mọi server xử lý RFC 2696 theo đúng thuật toán offset này. Server có thể lưu cursor/state riêng, và hành vi cụ thể khi dữ liệu đổi cần integration test.
+The examples below use a **positional slicing model** to explain the risk—not a claim that every server implements RFC 2696 using this exact offset algorithm. Servers maintain their own cursors/state, and exact behavior under mutations requires integration testing.
 
-### Tình huống A — thêm entry trước ranh giới trang
+### Scenario A — Adding an Entry Before the Page Boundary
 
-Ban đầu, danh sách đã sắp:
+Initially, the sorted list is:
 
 ~~~text
 [An, Chi, Dung, Ha, Lan, Minh]
-Trang 1 (3): [An, Chi, Dung]
+Page 1 (3): [An, Chi, Dung]
 ~~~
 
-Giữa hai lần lấy trang, có thêm `Binh`:
+Between page fetches, `Binh` is inserted:
 
 ~~~text
-Tập hiện tại: [An, Binh, Chi, Dung, Ha, Lan, Minh]
-Nếu server tiếp tục theo vị trí của tập mới:
-Trang 2: [Dung, Ha, Lan]
-                  ^^^^
-Dung đã có trong trang 1 → TRÙNG
+Current set: [An, Binh, Chi, Dung, Ha, Lan, Minh]
+If the server resumes by position in the updated set:
+Page 2: [Dung, Ha, Lan]
+         ^^^^
+Dung already appeared on page 1 → DUPLICATE
 ~~~
 
-Kết quả phụ thuộc cơ chế cursor/server; ví dụ cho thấy **tại sao không thể lấy sort order động làm snapshot bất biến**.
+Actual results depend on server/cursor mechanics; this example shows **why dynamic sort order cannot be treated as an immutable snapshot**.
 
-### Tình huống B — xóa entry trước ranh giới
+### Scenario B — Deleting an Entry Before the Boundary
 
-Ban đầu:
+Initially:
 
 ~~~text
 [An, Binh, Chi, Dung, Ha, Lan]
-Trang 1 (3): [An, Binh, Chi]
+Page 1 (3): [An, Binh, Chi]
 ~~~
 
-Một tác nhân xóa `Binh` trước khi trang 2 được lấy:
+Another actor deletes `Binh` before page 2 is fetched:
 
 ~~~text
-Tập hiện tại: [An, Chi, Dung, Ha, Lan]
-Nếu tiếp tục từ vị trí thứ 4 của danh sách mới:
-Trang 2: [Ha, Lan]
+Current set: [An, Chi, Dung, Ha, Lan]
+If resuming from position 4 of the new list:
+Page 2: [Ha, Lan]
          ^^^
-Dung có thể bị BỎ SÓT
+Dung can be SKIPPED
 ~~~
 
-Nếu test lấy **tập kỳ vọng ban đầu**, `Binh` vẫn được thấy ở trang 1 dù nó đã bị xóa sau đó. Cần ghi rõ “kỳ vọng theo thời điểm nào”; nếu không, bài test có thể vừa báo mất entry đã xóa vừa báo thừa entry đã nhìn thấy.
+If the test uses the **initial expected set**, `Binh` was still seen on page 1 even though it was deleted afterward. Document explicitly "expected as of which point in time"; otherwise a test could contradictorily report both missing deleted entries and unexpected seen entries.
 
-### Tình huống C — đổi thuộc tính sort
+### Scenario C — Changing the Sort Attribute
 
-Ban đầu:
+Initially:
 
 ~~~text
-Sort theo cn:
+Sorted by cn:
 [An, Binh, Chi, Dung, Ha, Lan]
-Trang 1: [An, Binh, Chi]
+Page 1: [An, Binh, Chi]
 ~~~
 
-Giữa hai trang, người dùng `Lan` được đổi `cn` thành `Bao`. Entry ấy có thể chuyển lên **trước** ranh giới của trang đầu; nếu server tiếp tục dựa trên danh sách mới, entry có thể **không xuất hiện trong những trang còn lại**.
+Between pages, `Lan`'s `cn` is updated to `Bao`. That entry moves **ahead of** the first page boundary; if the server resumes based on the updated list, the entry may **never appear on the remaining pages**.
 
-Ngược lại, đổi `cn` của entry đã xem từ `An` thành `Zan` có thể khiến nó xuất hiện thêm lần nữa ở vùng trang sau.
+Conversely, changing an already-seen entry's `cn` from `An` to `Zan` can cause it to appear a second time on a later page.
 
-**Vì thế:** test thay đổi sort key cần lưu **ID bất biến** và ghi nhận cả giá trị `cn` trước/sau.
+**Therefore:** tests that mutate sort keys must record an **immutable ID** alongside both before and after `cn` values.
 
-### Tình huống D — move hoặc rename entry
+### Scenario D — Moving or Renaming an Entry
 
-Một entry chuyển:
+An entry moves:
 
 ~~~text
-DN cũ: uid=chi,ou=people,dc=example,dc=org
-DN mới: uid=chi,ou=contractors,dc=example,dc=org
+Old DN: uid=chi,ou=people,dc=example,dc=org
+New DN: uid=chi,ou=contractors,dc=example,dc=org
 ~~~
 
-Nếu search base là `ou=people`, entry này rời **tập kết quả của filter/scope**. Nếu search base là `dc=example,dc=org` với `SUBTREE_SCOPE`, entry có thể vẫn thuộc tập nhưng DN đã đổi.
+If the search base is `ou=people`, this entry leaves the **filter/scope result set**. If the search base is `dc=example,dc=org` with `SUBTREE_SCOPE`, the entry may stay in the set while its DN changes.
 
-Không dùng so sánh DN thuần để khẳng định đó là hai người khác nhau. Đồng thời, không mặc định việc giữ old RDN attribute value khi rename làm DN cũ còn truy cập được.
+Never compare DNs alone to claim two entries are different people. Also, do not assume keeping the old RDN attribute value during a rename keeps the old DN addressable.
 
-## 5. Sorting: thiếu khóa ổn định có thể gây sai lệch ngay cả khi không ghi dữ liệu
+## 5. Sorting: Lacking a Stable Key Causes Drift Even Without Writes
 
-Trong một ứng dụng hiển thị danh sách người, sort theo `cn` thường không tạo thứ tự duy nhất:
+In a people-directory application, sorting by `cn` often fails to produce a unique order:
 
 ~~~ldif
 dn: uid=an1,ou=people,dc=example,dc=org
@@ -202,73 +202,73 @@ cn: Nguyen Van An
 uid: an2
 ~~~
 
-Hai entry có **cùng khóa sắp xếp**. Nếu server không quy định thứ tự phụ ổn định, vị trí tương đối của chúng có thể không được bảo đảm qua các lần search. Vì vậy, bài kiểm thử phải bao gồm:
+Both entries share the **same sort key**. If the server does not enforce a deterministic tie-breaker, their relative positions are not guaranteed across searches. Tests should therefore cover:
 
-- Nhiều entry có **cùng `cn`**.
-- Các tên có hoa/thường hoặc Unicode theo matching rule thật của server.
-- Entry thiếu thuộc tính sắp xếp (nếu schema/ACL cho phép).
-- Một attribute sort có nhiều giá trị, nếu server hỗ trợ và quy tắc chưa rõ.
-- Trường hợp server từ chối sort request hoặc không trả sort response hợp lệ.
+- Multiple entries with the **same `cn`**.
+- Mixed case or Unicode names under the server's actual matching rule.
+- Entries missing the sort attribute (if schema/ACLs permit).
+- Multi-valued sort attributes, if supported by the server and rules are non-obvious.
+- Cases where the server rejects the sort request or omits a valid sort response.
 
-### Server-Side Sorting không phải `Collections.sort(...)`
+### Server-Side Sorting Is Not `Collections.sort(...)`
 
-LDAP Server-Side Sort request dùng OID `1.2.840.113556.1.4.473` và response OID `1.2.840.113556.1.4.474`, được mô tả trong **RFC 2891**.
+LDAP Server-Side Sort uses request OID `1.2.840.113556.1.4.473` and response OID `1.2.840.113556.1.4.474`, defined in **RFC 2891**.
 
-Nếu code chỉ lấy từng trang rồi sắp trong Java, nó **không sắp toàn bộ tập kết quả trước khi chia trang**. Như vậy một entry ở trang sau có thể có khóa sắp nhỏ hơn một entry ở trang trước.
+If code fetches each page and sorts in Java, it **does not sort the whole result set prior to pagination**. Consequently, an entry on a later page can have a smaller sort key than one on an earlier page.
 
 ~~~text
-Sai: lấy P1 rồi sort P1; lấy P2 rồi sort P2
-Đúng theo mục tiêu: LDAP server sort toàn tập rồi mới chọn trang
+Wrong: fetch P1 then sort P1; fetch P2 then sort P2
+Goal:  LDAP server sorts the full set, then slices pages
 ~~~
 
-Nhưng Sort control cũng **không đóng băng toàn bộ thư mục**. Ngay cả khi server xác nhận sort thành công, một tập kết quả đã thay đổi vẫn có thể khiến các trang tiếp theo không còn phản ánh cùng một thời điểm.
+Yet the Sort control **does not freeze the entire directory** either. Even when the server confirms sorting succeeded, a mutating result set can still keep subsequent pages from reflecting the same point in time.
 
-Nếu API/server hỗ trợ nhiều sort key, cân nhắc khóa phụ ổn định và duy nhất theo chính sách. Nếu chỉ hỗ trợ một khóa trong processor đang dùng, phải ghi rõ giới hạn này, không tự giả định sắp `cn` luôn tạo tổng thứ tự ổn định.
+If the API/server supports multiple sort keys, include a stable, policy-unique secondary key. If the processor only supports a single key, document that limitation rather than assuming sorting by `cn` guarantees a deterministic total order.
 
-## 6. Cookie và kết nối: điều kiện phải kiểm thử riêng
+## 6. Cookies and Connections: Conditions to Test Explicitly
 
-RFC 2696 yêu cầu client coi cookie là **opaque**. Nó có thể chứa trạng thái do server tự quản lý; client không được parse, sửa, đoán cấu trúc hoặc tái dùng cookie từ response cũ.
+RFC 2696 requires clients to treat cookies as **opaque**. They may encode server-managed state; clients must never parse, modify, guess their layout, or reuse cookies from stale responses.
 
-Trong Spring LDAP, tài liệu `PagedResultsDirContextProcessor`/paging hiện đại nêu thêm một điều kiện thực thi quan trọng: **các request thuộc cùng chuỗi paging cần sử dụng cùng underlying LDAP connection**. `LdapTemplate` thường đóng context sau mỗi lời gọi search; nếu ứng dụng vô tình đổi kết nối, cookie có thể không tiếp tục được.
+In Spring LDAP, modern `PagedResultsDirContextProcessor`/paging docs emphasize a critical runtime condition: **requests belonging to the same paging sequence must share the same underlying LDAP connection**. `LdapTemplate` normally closes the context after every search call; if an application inadvertently switches connections, cookie continuation can fail.
 
-Spring LDAP có **`SingleContextSource.doWithSingleContext(...)`** và hỗ trợ qua `TransactionAwareContextSourceProxy`/`ContextSourceTransactionManager` để giúp duy trì context trong phạm vi thích hợp.
+Spring LDAP provides **`SingleContextSource.doWithSingleContext(...)`** as well as `TransactionAwareContextSourceProxy`/`ContextSourceTransactionManager` to preserve context within an appropriate scope.
 
-| Sai lầm | Hậu quả |
+| Mistake | Consequence |
 | --- | --- |
-| Mỗi trang tạo một context/connection khác nhau | Cookie có thể không còn hợp lệ |
-| Dùng cookie của trang 1 để gọi lại trang 3 | Trình tự paging không được bảo đảm |
-| Thay filter/sort/base giữa các trang | Chuỗi query không còn tương thích |
-| Đổi bind identity trong lúc duyệt | Quyền và tập kết quả có thể khác |
-| Cookie cũ sau khi hết trang | Không được dùng để tiếp tục |
-| Cookie bị lộ cho request khác | Rủi ro lẫn phiên truy vấn/dữ liệu |
-| Pool cho request kế tiếp chạy trên backend khác | Có thể không tiếp tục được cookie cũ |
+| Creating a different context/connection per page | Cookie may become invalid |
+| Using page 1's cookie to jump back to page 3 | Paging sequence is not guaranteed |
+| Changing filter/sort/base between pages | Query chain is no longer compatible |
+| Switching bind identity mid-traversal | Permissions and result set may differ |
+| Reusing an old cookie after pages are exhausted | Invalid for continuation |
+| Sharing a cookie across different requests | Cross-session/data leakage risk |
+| Pool routes next request to a different backend | May fail to continue with the old cookie |
 
-**Không sử dụng cookie phân trang như một HTTP access token.** Nếu trang web cần tiếp tục duyệt giữa nhiều request, session/server-side state phải được thiết kế rõ, ràng buộc với người dùng, truy vấn, quyền và lifecycle kết nối. Không nghĩ chỉ lưu cookie là có thể tái tạo cùng một snapshot vô thời hạn.
+**Never use a paging cookie as an HTTP access token.** If a web UI needs pagination across HTTP requests, explicitly design server-side session state bound to user, query, permissions, and connection lifecycle. Do not assume storing a cookie lets you reproduce the same snapshot indefinitely.
 
-### Root DSE và capability
+### Root DSE and Capabilities
 
-Có thể kiểm tra `supportedControl` của Root DSE tại **DN rỗng của server**:
+You can inspect `supportedControl` on the Root DSE at the **server's empty DN**:
 
 ~~~bash
 ldapsearch -x -H "ldaps://ldap.example.org:636" \
   -s base -b "" supportedControl
 ~~~
 
-Các OID nên kiểm tra:
+OIDs to check:
 
-| Cơ chế | OID |
+| Mechanism | OID |
 | --- | --- |
 | Simple Paged Results | `1.2.840.113556.1.4.319` |
 | Server-Side Sort request | `1.2.840.113556.1.4.473` |
-| Virtual List View request (nếu cần so sánh) | `2.16.840.1.113730.3.4.9` |
+| Virtual List View request (for comparison) | `2.16.840.1.113730.3.4.9` |
 
-Root DSE không phải entry `dc=example,dc=org`. Chỉ thấy OID công bố khả năng, **chưa chứng minh** truy vấn cụ thể sẽ được phục vụ với mọi sort key/index/ACL và giới hạn server.
+The Root DSE is not the `dc=example,dc=org` entry. Seeing an advertised OID indicates capability, **not proof** that a specific query will succeed across all sort keys, indexes, ACLs, and server limits.
 
-## 7. Spring LDAP: duyệt trang với cùng kết nối
+## 7. Spring LDAP: Scanning Pages on the Same Connection
 
-Ví dụ sau sử dụng API **`PagedResultsControlExchangeDirContextProcessor`** có trong nhánh Spring LDAP mới (được giới thiệu ở 4.1), minh họa cơ chế trên cùng kết nối. Dự án dùng Spring LDAP 3.x/4.0 có thể sử dụng **`PagedResultsDirContextProcessor`** với `hasMore()` và `getCookie()`; lưu ý class cũ được đánh dấu deprecated ở API mới.
+The example below uses **`PagedResultsControlExchangeDirContextProcessor`** from newer Spring LDAP versions (introduced in 4.1) to demonstrate sharing the same connection. Projects on Spring LDAP 3.x/4.0 can use **`PagedResultsDirContextProcessor`** with `hasMore()` and `getCookie()`; note the older class is deprecated in newer APIs.
 
-Fixture lab quy định `employeeNumber` là **ID duy nhất/bất biến**; ví dụ chỉ truy cập dữ liệu được phép đọc.
+The lab fixture designates `employeeNumber` as the **unique/immutable ID**; the example reads only authorized attributes.
 
 ~~~java
 import java.util.ArrayList;
@@ -303,7 +303,7 @@ public class PagingAuditService {
 
     public ScanSummary scanLabPeople() {
         final int pageSize = 25;
-        final int maxPages = 200;  // Bảo vệ môi trường test.
+        final int maxPages = 200;  // Guardrail for test environment.
         final int maxRows = 5000;
 
         return SingleContextSource.doWithSingleContext(
@@ -372,84 +372,85 @@ public class PagingAuditService {
 }
 ~~~
 
-### Vì sao đoạn code dùng `SingleContextSource`?
+### Why Does This Code Use `SingleContextSource`?
 
-Toàn bộ vòng `do/while` được thực thi trong một callback có **cùng underlying connection**; Spring LDAP đóng context đã bao bọc đúng lúc callback kết thúc. Việc tạo một processor paging cho chuỗi truy vấn và tái sử dụng nó qua các trang giúp giữ cookie mới nhất do server trả.
+The entire `do/while` loop runs inside one callback on **the same underlying connection**; Spring LDAP closes the wrapped context when the callback finishes. Instantiating one paging processor per scan and reusing it across pages preserves the latest server-issued cookie.
 
-**Không chuyển processor hoặc context mutable sang singleton dùng chung giữa nhiều thread.** Mỗi phiên scan cần trạng thái riêng và phải giới hạn thời gian giữ kết nối.
+**Never turn a mutable processor or context into a singleton shared across threads.** Each scan needs isolated state and bounded connection hold time.
 
-### Mã trên kiểm tra được gì — và chưa kiểm tra được gì?
+### What Does the Code Above Verify — and What Does It Not?
 
-Nó xác nhận **ID đọc được từ các trang**, số trang, số hàng và ID xuất hiện hơn một lần. Nó **không** tự chứng minh không thiếu entry: muốn xác định thiếu phải biết **tập ID kỳ vọng**, điều không thể suy ra chỉ từ các trang nhận được.
+It verifies **the IDs read from pages**, page count, row count, and any ID seen more than once. It does **not** prove by itself that no entries are missing: detecting omissions requires knowing the **expected ID set**, which cannot be inferred solely from the returned pages.
 
-Ngoài ra, ví dụ không gắn Sort control; vì vậy không thể tuyên bố các trang được **sắp theo `cn`**. Khi ứng dụng yêu cầu sorting, cần thêm **Server-Side Sort request** bằng API phù hợp với phiên bản Spring LDAP và xác minh response sort thành công; không dùng `seen` như một phép kiểm tra sort.
+Furthermore, the example attaches no Sort control, so it cannot claim pages are **sorted by `cn`**. When sorting is required, add a **Server-Side Sort request** using your Spring LDAP version's API and verify sort confirmation; never treat `seen` as a sort check.
 
-**Hạn chế phiên bản:** class `PagedResultsControlExchangeDirContextProcessor` có mặt từ Spring LDAP 4.1. Trong Spring LDAP 3.x/4.0, triển khai tương ứng bằng `PagedResultsDirContextProcessor` hoặc API tương đương; đối chiếu dependency của dự án thay vì copy import vào phiên bản không có class.
+**Version note:** `PagedResultsControlExchangeDirContextProcessor` was introduced in Spring LDAP 4.1. In Spring LDAP 3.x/4.0, use `PagedResultsDirContextProcessor` or the equivalent API; check your project dependencies rather than copying imports into a version lacking that class.
 
-## 8. Test không trùng là cần thiết nhưng chưa đủ
+## 8. Testing for No Duplicates Is Necessary but Insufficient
 
-Giả sử kết quả quét:
+Suppose a scan yields:
 
 ~~~text
-Trang 1: [A, B, C]
-Trang 2: [E, F]
+Page 1: [A, B, C]
+Page 2: [E, F]
 Seen IDs = {A, B, C, E, F}
 Duplicates = {}
 ~~~
 
-Nếu test chỉ kiểm tra `duplicates.isEmpty()`, nó **PASS**. Nhưng nếu tập phải có `{A, B, C, D, E, F}`, entry **D đã bị bỏ sót**.
+If a test checks only `duplicates.isEmpty()`, it **PASSES**. Yet if the set ought to be `{A, B, C, D, E, F}`, entry **D was skipped**.
 
-Để phát hiện cả **missing** và **unexpected**, cần so hai tập:
+To detect both **missing** and **unexpected** entries, compare two sets:
 
 ~~~text
-expected = tập ID từ fixture/snapshot độc lập
-actual   = tập ID xuất hiện qua mọi trang
+expected = ID set from an independent fixture/snapshot
+actual   = ID set observed across all pages
 
 missing    = expected - actual
 unexpected = actual - expected
-duplicates = những ID được quan sát > 1 lần
+duplicates = IDs observed > 1 time
 ~~~
 
-| Kết quả | Diễn giải |
+| Outcome | Interpretation |
 | --- | --- |
-| `missing = {}`, `unexpected = {}`, `duplicates = {}` | Đúng với tập kỳ vọng đã cho |
-| `duplicates != {}` | Ít nhất một ID được trả nhiều lần |
-| `missing != {}` | Có ID kỳ vọng không được thấy |
-| `unexpected != {}` | Có ID chưa thuộc tập kỳ vọng, có thể do tạo thêm entry hoặc fixture không đồng nhất |
-| `received != unique.size()` | Có trùng ID hoặc vi phạm giả định ID ổn định |
-| Không đọc được ID bất biến | Không thể kết luận chắc chắn về danh tính xuyên rename |
+| `missing = {}`, `unexpected = {}`, `duplicates = {}` | Exact match against the given expected set |
+| `duplicates != {}` | At least one ID was returned multiple times |
+| `missing != {}` | An expected ID was never seen |
+| `unexpected != {}` | An ID outside the expected set appeared, e.g., from concurrent inserts or dirty fixture |
+| `received != unique.size()` | Duplicate IDs occurred or stable-ID assumption was violated |
+| Unreadable immutable ID | Cannot reliably track identity across renames |
 
-Trong test **không có thay đổi**, `expected` được tạo từ bộ fixture do test tự nạp trước khi bắt đầu quét. Với test **có thay đổi**, phải ghi rõ snapshot ở thời điểm T0/T1 hoặc event log; nếu không, `expected` không đại diện cho một phiên bản dữ liệu nào rõ ràng.
+In a **static** test, `expected` comes from the fixture loaded by the test before starting the scan. In a **mutating** test, record explicit T0/T1 snapshots or an event log; otherwise `expected` does not represent a well-defined state of the data.
 
-### Vì sao so tổng số chưa đủ?
+### Why Is Comparing Totals Not Enough?
 
 ~~~text
 expected.size() = 6
 received = 6
 
-Trang 1: [A, B, C]
-Trang 2: [C, E, F]
+Page 1: [A, B, C]
+Page 2: [C, E, F]
 
-Có 6 kết quả nhưng C lặp, D vắng.
+6 results received, yet C is duplicated and D is missing.
 ~~~
 
-Đếm `6 == 6` vẫn cho kết quả giả **thành công**. Cần so **tập ID** và đếm **mức độ xuất hiện** của từng ID.
+Checking `6 == 6` gives a false **PASS**. You must compare **ID sets** and count **per-ID occurrences**.
 
-## 9. Định nghĩa đúng mục tiêu consistency cho từng loại ứng dụng
+## 9. Defining Consistency Targets by Application Type
 
-| Ứng dụng | Mục tiêu phù hợp | Phương án |
+| Application | Appropriate Goal | Strategy |
 | --- | --- | --- |
-| UI danh bạ “Next” | Dữ liệu gần thời điểm hiện tại; chấp nhận thay đổi nhẹ | Paging + sort có kiểm tra, xử lý duplicate khi cần |
-| Trang quản trị có chuyển vị trí | Cửa sổ đã sort và metadata hợp lệ | VLV + Server-Side Sort nếu server hỗ trợ |
-| Đồng bộ nhân viên sang hệ thống ngoài | Không bỏ sót thay đổi quan trọng | Kết hợp phân trang với cơ chế change tracking/changelog phù hợp |
-| Xuất dữ liệu phục vụ kiểm toán | Tập dữ liệu xác định theo thời điểm | Snapshot/export do server/hạ tầng hỗ trợ hoặc cơ chế nhất quán riêng |
-| Batch update từng entry | Không xử lý một ID hai lần ngoài ý muốn | Dedupe, idempotency, checkpoint và version check |
-| Tìm một người theo UID | Không cần quét toàn directory | Filter equality hẹp, search base phù hợp |
+| Directory "Next" UI | Near-current data; minor drift acceptable | Paging + verified sorting, deduplicate if needed |
+| Admin page with positional jumping | Sorted window with valid metadata | VLV + Server-Side Sort if supported by server |
+| Syncing employees to external systems | Do not miss critical changes | Combine paging with server-appropriate change tracking/changelog |
+| Audit data export | Point-in-time deterministic dataset | Server/infrastructure-supported snapshot/export or dedicated consistency mechanism |
+| Per-entry batch update | Never process the same ID twice unintentionally | Deduplication, idempotency, checkpoints, and version checks |
+| Lookup one person by UID | No full directory scan needed | Narrow equality filter with appropriate search base |
 
-**Không nên nâng yêu cầu của một UI thông thường thành snapshot transaction nếu hạ tầng không hỗ trợ.** Nhưng với bài toán cần đủ mọi thay đổi, chỉ loại trùng ở phía Java là **không đủ**.
-## 10. Bộ so sánh có thể unit test độc lập với LDAP
+**Do not inflate a standard UI requirement into a transactional snapshot if the infrastructure does not support it.** Conversely, for sync problems requiring every change, Java-side deduplication alone is **not enough**.
 
-Trước khi tạo lỗi trên server thật, viết một bộ kiểm tra chỉ nhận **danh sách các trang chứa ID** và **tập ID kỳ vọng**. Bộ này không phụ thuộc LDAP, nên dễ tái hiện tình huống trùng, thiếu hoặc có ID ngoài tập.
+## 10. A Comparator You Can Unit-Test Independently of LDAP
+
+Before inducing failures on a real server, write an evaluator taking only **the list of page ID lists** and **the expected ID set**. Because it has no LDAP dependency, it easily reproduces duplicates, omissions, and unexpected IDs.
 
 ~~~java
 import java.util.ArrayList;
@@ -512,9 +513,9 @@ public final class PageAuditCalculator {
 }
 ~~~
 
-Ở đây, `duplicateIds` có thể chứa một ID nhiều lần nếu nó xuất hiện ba lần trở lên. Nếu nghiệp vụ muốn báo cáo mỗi ID trùng chỉ một lần, có thể chuyển danh sách sang một tập riêng trong tầng hiển thị. Không dùng việc loại trùng để **âm thầm** biến một scan thiếu dữ liệu thành PASS.
+Here, `duplicateIds` may list an ID multiple times if it appeared three or more times. If reporting needs each duplicated ID listed once, convert the list to a separate set in the presentation layer. Never use deduplication to **silently** turn an incomplete scan into a PASS.
 
-### JUnit 5: quét ổn định
+### JUnit 5: Stable Scan
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -550,7 +551,7 @@ class PageAuditCalculatorTest {
                         List.of("A", "B", "C"),
                         List.of("C", "E", "F")));
 
-        assertEquals(6, result.received()); // Count vẫn trùng!
+        assertEquals(6, result.received()); // Count still matches!
         assertEquals(Set.of("D"), result.missing());
         assertEquals(List.of("C"), result.duplicateIds());
         assertFalse(result.isExactMatch());
@@ -582,11 +583,11 @@ class PageAuditCalculatorTest {
 }
 ~~~
 
-Những test trên **luôn có kết quả xác định** vì trang là dữ liệu giả lập. Chúng chứng minh **bộ phát hiện** hoạt động, không chứng minh server LDAP thực tế sẽ phát sinh cùng mẫu thiếu/trùng sau một thay đổi cụ thể.
+These tests are **always deterministic** because the pages are synthetic data. They prove the **detector** works, not that a real LDAP server will exhibit the exact same missing/duplicate pattern after a given mutation.
 
-## 11. Test trình tự trang với thay đổi được chèn giữa hai lần fetch
+## 11. Testing Page Sequences with Mutations Injected Between Fetches
 
-Một test đơn vị khác là mô phỏng nguồn trả trang. Ta chèn một “mutation” vào thời điểm **sau khi đã lấy trang 1, trước khi lấy trang 2**. Mục tiêu là kiểm tra thuật toán ứng dụng phản ứng đúng khi dữ liệu nguồn thay đổi.
+Another unit test simulates a page source by injecting a "mutation" **after fetching page 1 and before fetching page 2**. The goal is to verify how application logic reacts when underlying data shifts.
 
 ~~~java
 import java.util.List;
@@ -598,10 +599,10 @@ public final class ScriptedPagingScenario {
         Set<String> expectedAtStart =
                 Set.of("An", "Chi", "Dung", "Ha", "Lan", "Minh");
 
-        // Trang đầu trước khi Binh được thêm vào tập đã sort.
+        // First page before Binh was inserted into the sorted set.
         List<String> first = List.of("An", "Chi", "Dung");
 
-        // Mô phỏng thuật toán tiếp tục theo vị trí ở tập mới:
+        // Simulating an algorithm continuing by position in the new set:
         // [An, Binh, Chi, Dung, Ha, Lan, Minh]
         List<String> second = List.of("Dung", "Ha", "Lan");
         List<String> third = List.of("Minh");
@@ -613,40 +614,40 @@ public final class ScriptedPagingScenario {
 }
 ~~~
 
-Kỳ vọng từ bộ audit:
+Expected audit output:
 
-- `duplicateIds` có `Dung`.
-- `unexpected` trống vì chỉ so các ID của tập T0, không đưa `Binh` vào các trang giả lập.
-- Nếu so với tập T1, `Binh` sẽ là ID thiếu. Điều này minh họa rằng phải chọn **thời điểm snapshot kỳ vọng** trước khi kết luận thiếu.
+- `duplicateIds` contains `Dung`.
+- `unexpected` is empty because we compared only against T0 IDs and did not include `Binh` in the simulated pages.
+- If compared against T1, `Binh` would be reported missing. This demonstrates why you must pick the **expected snapshot time** before declaring omissions.
 
-### Thời điểm T0/T1 phải được ghi rõ
+### T0/T1 Timestamps Must Be Explicit
 
-Một kịch bản kiểm thử đổi dữ liệu cần ít nhất hai trạng thái được biết:
+A mutating-data test scenario needs at least two known states:
 
 ~~~text
-T0: Fixture trước khi bắt đầu scan
-T1: Sau khi tác vụ ghi thực hiện thay đổi
-T2: Sau khi toàn bộ trang đã được trả về
+T0: Fixture before the scan begins
+T1: After the writer performs the mutation
+T2: After all pages have been returned
 ~~~
 
-Nếu `expectedAtT0` khác `expectedAtT1`, hai phép so với kết quả scan có ý nghĩa khác nhau:
+When `expectedAtT0` differs from `expectedAtT1`, the two comparisons answer different questions:
 
-| So với tập nào? | Muốn trả lời câu hỏi gì? |
+| Compared Against | Question Answered |
 | --- | --- |
-| `expectedAtT0` | Scan có phản ánh đủ những entry tồn tại lúc bắt đầu không? |
-| `expectedAtT1` | Scan có phản ánh đủ những entry có ở thời điểm cập nhật không? |
-| Snapshot được server bảo đảm | Scan có đọc đúng một phiên bản nhất quán không? |
-| Không có snapshot/fixture độc lập | **Không thể khẳng định chính xác ID nào bị thiếu** chỉ từ dữ liệu đã nhận |
+| `expectedAtT0` | Did the scan capture all entries existing when it began? |
+| `expectedAtT1` | Did the scan capture all entries present at the update point? |
+| Server-guaranteed snapshot | Did the scan read a single consistent version? |
+| No independent snapshot/fixture | **Cannot determine exactly which IDs were missed** from received data alone |
 
-Với LDAP thường không có snapshot transaction mặc định xuyên nhiều page, yêu cầu “đúng toàn bộ tại T0” là một **mục tiêu kinh doanh cần cơ chế hỗ trợ bổ sung**, không phải lời hứa của Simple Paged Results.
+Because LDAP typically lacks a default multi-page snapshot transaction, "exact state at T0" is a **business goal requiring extra mechanisms**, not a promise of Simple Paged Results.
 
-## 12. Kịch bản integration test trên LDAP server thật
+## 12. Integration Test Scenario on a Real LDAP Server
 
-Cần một LDAP lab có quyền tạo, sửa, đổi tên và xóa **chỉ entry thử nghiệm**. Đừng dùng directory sản xuất.
+Use a lab LDAP server where you are permitted to create, modify, rename, and delete **test entries only**. Never run against a production directory.
 
-### Chuẩn bị fixture có ID ổn định
+### Preparing a Fixture with Stable IDs
 
-Ví dụ dùng OU riêng `ou=paging-lab,dc=lab,dc=example,dc=org`, bên dưới tạo ít nhất 12 entry với ID bất biến:
+For example, create a dedicated OU `ou=paging-lab,dc=lab,dc=example,dc=org` with at least 12 entries carrying immutable IDs:
 
 ~~~ldif
 dn: uid=lab-001,ou=paging-lab,dc=lab,dc=example,dc=org
@@ -660,11 +661,11 @@ sn: Employee
 employeeNumber: TEST-001
 ~~~
 
-Tạo các entry tương tự với `employeeNumber: TEST-002` đến `TEST-012`, chỉ dùng dữ liệu giả. Các ID phải duy nhất theo quy ước fixture. Với `pageSize=3`, nếu dữ liệu không đổi, một chuỗi quét có thể trả bốn trang.
+Create similar entries for `employeeNumber: TEST-002` through `TEST-012` using dummy data only. IDs must be unique per fixture convention. With `pageSize=3` and no mutations, a scan returns four pages.
 
-Đặt `ContextSource.base=dc=lab,dc=example,dc=org` và search base tương đối `ou=paging-lab`, dùng `SUBTREE_SCOPE`. Đảm bảo server cho đọc `employeeNumber`, `cn` và attribute sort mong muốn.
+Set `ContextSource.base=dc=lab,dc=example,dc=org` and relative search base `ou=paging-lab` with `SUBTREE_SCOPE`. Ensure the server grants read access to `employeeNumber`, `cn`, and your desired sort attribute.
 
-### Trình tự integration test có điểm đồng bộ
+### Synchronized Integration Test Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -672,81 +673,81 @@ sequenceDiagram
     participant Reader as Reader (connection A)
     participant Writer as Writer (connection B)
     participant LDAP as LDAP server
-    Test->>Reader: Bắt đầu scan với pageSize=3
-    Reader->>LDAP: Search trang 1 + cookie rỗng
-    LDAP-->>Reader: IDs trang 1 + cookie C1
-    Reader-->>Test: Đã có trang 1, tạm dừng
-    Test->>Writer: Thêm/xóa/đổi cn/rename một entry trong OU lab
+    Test->>Reader: Start scan with pageSize=3
+    Reader->>LDAP: Search page 1 + empty cookie
+    LDAP-->>Reader: Page 1 IDs + cookie C1
+    Reader-->>Test: Page 1 done, pause
+    Test->>Writer: Add/delete/edit cn/rename an entry in lab OU
     Writer->>LDAP: Modify/Add/Delete/ModifyDN
-    LDAP-->>Writer: Success hoặc lỗi xác định
-    Writer-->>Test: Mutation hoàn tất
-    Test->>Reader: Tiếp tục với cùng search và cookie C1
-    Reader->>LDAP: Search trang 2
-    LDAP-->>Reader: Trang 2 + cookie mới
-    Reader-->>Test: Các trang còn lại và báo cáo ID
-    Test->>Test: So T0/T1, duplicates, missing, values
+    LDAP-->>Writer: Success or expected error
+    Writer-->>Test: Mutation complete
+    Test->>Reader: Continue with same search and cookie C1
+    Reader->>LDAP: Search page 2
+    LDAP-->>Reader: Page 2 + new cookie
+    Reader-->>Test: Remaining pages and report IDs
+    Test->>Test: Compare T0/T1, duplicates, missing, values
 ~~~
 
-**Điểm cốt lõi về kết nối:** reader phải giữ cùng LDAP connection cho chuỗi paging, còn writer phải dùng **một connection khác** để tạo thay đổi đồng thời. Không chia sẻ một `DirContext` mutable giữa hai thread mà không có hợp đồng thread-safety được xác minh.
+**Key connection rule:** the reader must keep the same LDAP connection across the paging sequence, while the writer must use **a separate connection** to introduce concurrent mutations. Never share a mutable `DirContext` across two threads without a verified thread-safety contract.
 
-Để test ổn định, dùng một tín hiệu đồng bộ rõ ràng như `CountDownLatch` hoặc callback “sau trang đầu”, không dựa vào `Thread.sleep(1000)` để đoán khi nào server hoàn thành page 1. Sau khi writer nhận success, mới cho reader lấy page 2.
+For deterministic tests, use an explicit synchronization signal like `CountDownLatch` or an "after first page" callback rather than `Thread.sleep(1000)` to guess when page 1 finished. Only let the reader fetch page 2 after the writer receives success.
 
-### Không nên hardcode kết quả thiếu/trùng của server
+### Do Not Hardcode One Server's Missing/Duplicate Behavior
 
-Các LDAP server có thể dùng cursor, paging state, sort index hoặc snapshot riêng. Với một thay đổi cụ thể, server có thể:
+LDAP servers use different cursors, paging state, sort indexes, or snapshot designs. Given a specific mutation, a server may:
 
-- Trả entry bị trùng hoặc bỏ sót.
-- Trả đầy đủ danh sách cũ dù dữ liệu mới đã thay đổi.
-- Trả lỗi cookie/constraint hoặc không cho tiếp tục.
-- Áp dụng một hành vi được nhà cung cấp mô tả riêng.
+- Return duplicate or skipped entries.
+- Return the complete old list despite recent mutations.
+- Return a cookie/constraint error or refuse continuation.
+- Exhibit vendor-documented custom behavior.
 
-**Integration test cần ghi nhận điều đã quan sát**, kiểm tra API không xử lý sai hoặc báo thành công giả. Không đặt assertion “cứ thêm Binh thì Dung chắc chắn phải trùng” cho mọi server; đó là hành vi của một mô hình lý giải, không phải bảo đảm giao thức.
+**Integration tests should record what was observed**, verifying the API never mishandles errors or reports false success. Never assert "inserting Binh must always duplicate Dung" across every server; that describes one conceptual model, not a protocol mandate.
 
-## 13. Ma trận kiểm thử cần thực hiện
+## 13. Test Matrix to Execute
 
-| Test | Can thiệp giữa trang | Quan sát quan trọng | Kiểm tra |
+| Test | Mid-Page Intervention | Key Observation | Verification |
 | --- | --- | --- | --- |
-| **S0 — Không đổi** | Không có tác vụ ghi | Tính đầy đủ và duy nhất | `missing=unexpected=duplicates=∅` |
-| **S1 — Thêm trước ranh giới** | Add entry có khóa sort nhỏ | Lặp, thiếu, thay đổi count | So tập T0/T1 và ID |
-| **S2 — Thêm sau ranh giới** | Add entry có khóa sort lớn | Có thấy entry mới không | Ghi rõ thời điểm kỳ vọng |
-| **S3 — Xóa entry đã đọc** | Delete sau trang 1 | Lặp/thiếu khi cursor dịch | So tập T0/T1 |
-| **S4 — Xóa entry chưa đọc** | Delete trước trang chứa nó | Entry có còn xuất hiện không | Không coi thiếu entry vừa bị xóa là bug mặc định |
-| **S5 — Đổi `cn` lên đầu** | Modify khóa sort trước ranh giới | Mất entry ở trang sau | ID ổn định, CN trước/sau |
-| **S6 — Đổi `cn` xuống cuối** | Modify khóa sort của entry đã đọc | Có thể lặp cùng ID | Dedupe và audit |
-| **S7 — Rename/move trong scope** | Đổi DN nhưng còn thuộc tập | Dedupe bằng DN có thể sai | ID bất biến và DN trước/sau |
-| **S8 — Move ra ngoài scope** | Entry rời search base | Tập kỳ vọng thay đổi | So T0/T1 rõ ràng |
-| **S9 — Sort key bằng nhau** | Có nhiều entry cùng `cn` | Thứ tự giữa các trang | Sort response và khóa phụ nếu có |
-| **S10 — Filter thay đổi** | Đổi một giá trị quyết định filter | Entry rời/vào tập | Ghi lại filter và trạng thái |
-| **S11 — Cookie sai** | Đưa cookie của truy vấn khác hoặc hết hạn | Lỗi và phục hồi | Không tiếp tục âm thầm |
-| **S12 — Connection đổi** | Mở context khác giữa hai trang | Cookie có thể vô hiệu | Kiểm tra quản lý kết nối |
-| **S13 — ACL thay đổi** | Quyền đọc entry/attribute thay đổi | ID thiếu do ACL | Phân loại lỗi/thiếu dữ liệu |
-| **S14 — Backend đổi** | Request tiếp sang replica khác | Khác trạng thái/capability | Ghi endpoint, không reuse cookie tùy tiện |
-| **S15 — Không có paging control** | Server không công bố RFC2696 | Client xử lý unsupported | Không lặp đọc toàn DIT vào RAM |
+| **S0 — Unchanged** | No writes | Completeness and uniqueness | `missing=unexpected=duplicates=∅` |
+| **S1 — Insert before boundary** | Add entry with smaller sort key | Duplicates, skips, count shifts | Compare T0/T1 sets and IDs |
+| **S2 — Insert after boundary** | Add entry with larger sort key | Whether new entry appears | Document expected timestamp |
+| **S3 — Delete already-read entry** | Delete after page 1 | Duplicates/skips if cursor shifts | Compare T0/T1 sets |
+| **S4 — Delete unread entry** | Delete before its page arrives | Whether entry still appears | Do not treat missing deleted entry as an automatic bug |
+| **S5 — Update `cn` toward front** | Modify sort key before boundary | Entry dropped from later pages | Stable ID, before/after CN |
+| **S6 — Update `cn` toward end** | Modify sort key of already-read entry | Same ID may repeat | Dedupe and audit |
+| **S7 — Rename/move within scope** | DN changes while staying in set | Dedupe by DN fails | Immutable ID and before/after DN |
+| **S8 — Move out of scope** | Entry leaves search base | Expected set changes | Clear T0/T1 comparison |
+| **S9 — Equal sort keys** | Multiple entries share `cn` | Order across pages | Sort response and tie-breaker key if any |
+| **S10 — Filter membership changes** | Change attribute determining filter match | Entry enters/leaves set | Record filter and state |
+| **S11 — Wrong cookie** | Supply another query's or expired cookie | Error and recovery | Never continue silently |
+| **S12 — Connection switches** | Open new context between pages | Cookie may invalidate | Check connection management |
+| **S13 — ACL changes** | Read access to entry/attribute changes | IDs missing due to ACL | Classify access/missing data errors |
+| **S14 — Backend changes** | Next request hits different replica | Different state/capabilities | Log endpoint; never reuse cookies blindly |
+| **S15 — Missing paging control** | Server does not advertise RFC 2696 | Client handles unsupported state | Never load entire DIT into RAM |
 
-Với **S0**, bộ fixture phải được cố định: không có job đồng bộ hoặc tác nhân khác ghi vào OU lab. Nếu chưa kiểm soát được môi trường, `S0` không thể dùng làm bằng chứng về tính ổn định.
+For **S0**, the fixture must be frozen: no sync jobs or other writers touching the lab OU. Without a controlled environment, `S0` cannot serve as evidence of stability.
 
-### Test sorting riêng
+### Dedicated Sorting Tests
 
-Một test sorting nên kiểm tra cả:
+A sorting test should check all of the following:
 
-1. Server công bố và **xử lý thành công** Sort control (không chỉ nhận request).
-2. Thứ tự các giá trị theo matching/ordering rule thực tế của attribute.
-3. Thứ tự ở **ranh giới giữa các trang**, không chỉ bên trong từng page.
-4. Hành vi khi sort key trùng, thiếu hoặc thay đổi.
-5. Kết quả sau khi áp index hoặc thay đổi schema/config ở server.
+1. The server advertises and **successfully executes** the Sort control (not merely accepting the request).
+2. Value ordering follows the attribute's actual matching/ordering rule.
+3. Ordering holds across **page boundaries**, not just within individual pages.
+4. Behavior when sort keys tie, are missing, or mutate.
+5. Results after adding indexes or changing server schema/config.
 
-Không so trực tiếp kết quả theo Java `String.compareTo` rồi khẳng định server sort sai nếu server dùng matching rule/collation khác, đặc biệt với tiếng Việt và Unicode.
+Never compare results directly against Java `String.compareTo` and claim the server sorted incorrectly if the server uses a different matching rule or collation—especially for Vietnamese and Unicode text.
 
-## 14. Gắn Server-Side Sort cùng paging trong Spring LDAP
+## 14. Combining Server-Side Sort with Paging in Spring LDAP
 
-Trong Spring LDAP 3.x/4.0, có thể kết hợp `SortControlDirContextProcessor` với `PagedResultsDirContextProcessor` bằng `AggregateDirContextProcessor`:
+In Spring LDAP 3.x/4.0, you can combine `SortControlDirContextProcessor` with `PagedResultsDirContextProcessor` via `AggregateDirContextProcessor`:
 
 ~~~java
 import org.springframework.ldap.control.PagedResultsDirContextProcessor;
 import org.springframework.ldap.control.SortControlDirContextProcessor;
 import org.springframework.ldap.core.support.AggregateDirContextProcessor;
 
-// Một tập processor cho một chuỗi scan.
+// One processor bundle per scan sequence.
 PagedResultsDirContextProcessor paging =
         new PagedResultsDirContextProcessor(25);
 
@@ -759,101 +760,101 @@ AggregateDirContextProcessor processors =
 processors.addDirContextProcessor(sort);
 processors.addDirContextProcessor(paging);
 
-// Truyền 'processors' vào overload search nhận DirContextProcessor:
+// Pass 'processors' to the search overload accepting DirContextProcessor:
 // operations.search(base, filter, controls, mapper, processors);
-// Lặp các trang trên cùng connection và dựa vào paging.hasMore().
-// Kiểm tra sort.isSorted() / sort.getResultCode() sau search.
+// Loop pages on the same connection and rely on paging.hasMore().
+// Check sort.isSorted() / sort.getResultCode() after search.
 ~~~
 
-Đoạn mã chỉ minh họa phần **kết hợp controls**, không phải một phương thức Java độc lập. Vẫn cần tạo `SearchControls`, mapper, duy trì `SingleContextSource` và quản lý vòng đời paging giống các mục trước.
+This snippet illustrates only **combining controls**, not a standalone Java method. You still need `SearchControls`, a mapper, `SingleContextSource`, and full paging lifecycle management as shown earlier.
 
-Trong API Spring LDAP mới, `PagedResultsDirContextProcessor` và `SortControlDirContextProcessor` có thể đã được đánh dấu deprecated để chuyển sang các class **`ControlExchangeDirContextProcessor`** và exchange tương ứng. Do đó, kiểm tra **version của dự án** trước khi chọn API. Điều quan trọng bất kể version là cả paging và sorting được **server chấp nhận**, trong cùng search; response sort phải được kiểm tra.
+In newer Spring LDAP APIs, `PagedResultsDirContextProcessor` and `SortControlDirContextProcessor` may be deprecated in favor of **`ControlExchangeDirContextProcessor`** and their corresponding exchange classes. Check your **project's version** before choosing an API. Regardless of version, what matters is that both paging and sorting are **accepted by the server** on the same search, and the sort response is explicitly verified.
 
-### Những bẫy trong code dùng sorting
+### Common Pitfalls in Sorting Code
 
-- Sort control **không luôn thành công** chỉ vì search trả một danh sách.
-- Một số server không hỗ trợ sort theo thuộc tính không có ordering rule phù hợp.
-- Sort key do người dùng chọn phải nằm trong **allowlist**, không cho HTTP request gửi tên thuộc tính tùy ý.
-- Không thể chữa “sort không ổn định” bằng cách sort từng page ở Java.
-- Sort nhiều khóa có thể cần API đặc thù; một constructor nhận một `String` không mặc định biểu diễn nhiều khóa.
-- Nếu đổi sort key giữa hai page, phải bắt đầu **một chuỗi paging mới**, không tiếp tục cookie cũ.
+- A sort control **did not necessarily succeed** just because the search returned a list.
+- Some servers refuse sorting on attributes lacking an appropriate ordering rule.
+- User-selected sort keys must come from an **allowlist**; never let HTTP requests supply arbitrary attribute names.
+- You cannot fix "unstable sorting" by sorting each page in Java.
+- Multi-key sorting may require specific APIs; a single-`String` constructor does not automatically parse multiple keys.
+- If changing the sort key between pages, start **a new paging sequence** rather than continuing with the old cookie.
 
-## 15. Phân biệt phát hiện sai lệch với khắc phục sai lệch
+## 15. Distinguishing Anomaly Detection from Anomaly Remediation
 
-Phát hiện trùng không tự làm cho kết quả đầy đủ. Hãy tách ba chiến lược:
+Detecting duplicates does not make results complete. Separate three strategies:
 
-### A. Dedupe cho UI hoặc tác vụ idempotent
+### A. Deduplication for UI or Idempotent Jobs
 
-Khi cùng ID xuất hiện hai lần, ứng dụng có thể chỉ hiển thị một lần hoặc bỏ qua lần xử lý thứ hai. Nhưng cần ghi nhận duplicate trong audit.
+When the same ID appears twice, the application may display it once or skip the second occurrence—while still recording the duplicate in audit logs.
 
 ~~~java
 Set<String> processedIds = new java.util.HashSet<>();
 
 for (EmployeeRow row : page) {
     if (!processedIds.add(row.id())) {
-        // Trùng ID: ghi nhận, không xử lý lần hai.
+        // Duplicate ID: record it and skip reprocessing.
         continue;
     }
-    // Xử lý idempotent, có kiểm soát quyền.
+    // Idempotent, permission-checked processing.
 }
 ~~~
 
-Mã trên tránh xử lý cùng ID hai lần **trong một tiến trình đang chạy**, nhưng:
+This prevents processing the same ID twice **within one running process**, yet:
 
-- Không khôi phục những ID chưa được server trả về.
-- Bộ `processedIds` có thể rất lớn với tập dữ liệu lớn; cân nhắc checkpoint/dedup storage.
-- Khi tiến trình crash, một tác vụ chưa có checkpoint bền vững vẫn có thể xử lý lại.
-- Bản ghi cùng ID nhưng có version khác có thể cần xử lý theo logic update, không bỏ qua mù.
+- It does not recover IDs the server never returned.
+- `processedIds` can grow very large on big datasets; consider checkpoint/dedup storage.
+- If the process crashes without durable checkpoints, jobs may still reprocess entries on restart.
+- Records with the same ID but a newer version may need update handling rather than blind skipping.
 
-### B. Reconciliation sau khi scan
+### B. Post-Scan Reconciliation
 
-Với dữ liệu quan trọng, sau lượt quét có thể:
+For critical data, after a scan you can:
 
-1. So tập ID đã thấy với nguồn chuẩn hoặc dữ liệu snapshot được hỗ trợ.
-2. Nếu không có snapshot, dùng một cơ chế change tracking/LDAP changelog/DirSync/syncrepl tùy server và nghiệp vụ để thu thập thay đổi từ thời điểm bắt đầu.
-3. Áp dụng sự kiện và đối chiếu lại ID/version một cách idempotent.
-4. Đánh dấu checkpoint chỉ khi dữ liệu được xử lý và lưu bền vững.
-5. Khi không thể xác nhận tính đầy đủ, **báo trạng thái chưa chắc chắn**, không tuyên bố đã đồng bộ hoàn tất.
+1. Compare observed IDs against an authoritative source or supported snapshot.
+2. Without snapshots, use a server/business-appropriate change-tracking mechanism (LDAP changelog/DirSync/syncrepl) to capture changes since the scan started.
+3. Apply events and reconcile IDs/versions idempotently.
+4. Advance checkpoints only after data is processed and durably persisted.
+5. When completeness cannot be verified, **report an uncertain status** rather than claiming a complete sync.
 
-Một lượt search thứ hai cũng có thể bị ghi đồng thời; **quét hai lần không tự tạo snapshot nguyên tử**. Reconciliation là quy trình được thiết kế dựa trên bằng chứng thay đổi và tính nhất quán của nguồn.
+A second search pass can also suffer concurrent writes; **scanning twice does not create an atomic snapshot**. Reconciliation is an engineered process grounded in change evidence and source consistency.
 
-### C. Chọn cơ chế khác khi nghiệp vụ yêu cầu snapshot
+### C. Choosing Another Mechanism When Snapshots Are Required
 
-Đối với xuất dữ liệu “chính xác tại thời điểm T”, cần khả năng snapshot/export có bảo đảm từ directory hoặc hạ tầng. Với đồng bộ liên tục, cân nhắc cơ chế theo dõi thay đổi thực sự của server. Không cam kết có thể cung cấp kết quả transactionally consistent chỉ bằng RFC 2696 + SSS.
+For "exact as of time T" exports, use snapshot/export capabilities guaranteed by the directory or infrastructure. For continuous sync, consider true server-side change tracking. Never promise transactionally consistent results using RFC 2696 + SSS alone.
 
-## 16. Xử lý lỗi và tình huống kết quả chưa chắc chắn
+## 16. Handling Errors and Uncertain Result States
 
-| Dấu hiệu | Nguyên nhân có thể | Phản ứng thích hợp |
+| Symptom | Possible Cause | Appropriate Response |
 | --- | --- | --- |
-| Không còn cookie | Đã hết trang | Kết thúc scan và đối chiếu ID |
-| Cookie không hợp lệ | Hết hạn, đổi connection, backend hoặc query | Đóng phiên và bắt đầu lại có kiểm soát |
-| `unavailableCriticalExtension (12)` | Server không hỗ trợ control critical | Dùng fallback hoặc báo không hỗ trợ |
-| `timeLimitExceeded (3)` | Query/sort quá tốn thời gian | Thu hẹp base/filter, index, timeout |
-| `sizeLimitExceeded (4)` hoặc `adminLimitExceeded (11)` | Bị giới hạn server | Giảm phạm vi, thay chiến lược; không bỏ qua phần bị cắt |
-| `noSuchObject (32)` | Base không còn tồn tại | Kiểm tra OU và `ContextSource.base` |
-| `insufficientAccessRights (50)` | Không đủ quyền hoặc ACL đổi | Không nâng quyền vô điều kiện |
-| Sort response thất bại | Sort key/rule/giới hạn server | Không coi trang được sort đúng |
-| Nhiều entry trùng ID | Cùng entry được trả hai lần, hoặc ID nghiệp vụ không duy nhất | Phân biệt **lỗi scan** và **lỗi thiết kế ID** |
-| Thấy ít entry hơn page size nhưng còn cookie | Server trả phần nhỏ do xử lý/giới hạn | Kiểm tra cookie; **không dừng chỉ vì trang ngắn** |
-| Không thấy ID ổn định | Projection, schema hoặc ACL | Không kiểm thử dedupe bằng khóa thiếu |
-| Mất kết nối ở trang giữa | Trạng thái scan chưa hoàn tất | Không báo hoàn thành; xử lý restart/checkpoint |
-| Một entry thay đổi nội dung | Cập nhật đồng thời | So version/timestamp theo khả năng server |
+| No cookie remaining | End of pages | Finish scan and reconcile IDs |
+| Invalid cookie | Expired, connection switched, backend or query changed | Close session and restart cleanly |
+| `unavailableCriticalExtension (12)` | Server does not support critical control | Use approved fallback or report unsupported |
+| `timeLimitExceeded (3)` | Query/sort too expensive | Narrow base/filter, add indexes, tune timeout |
+| `sizeLimitExceeded (4)` or `adminLimitExceeded (11)` | Hit server cap | Reduce scope or change strategy; never ignore truncation |
+| `noSuchObject (32)` | Base no longer exists | Check OU and `ContextSource.base` |
+| `insufficientAccessRights (50)` | Lacks permissions or ACL changed | Never escalate privileges unconditionally |
+| Sort response failed | Sort key/rule/server limit | Do not treat page as properly sorted |
+| Multiple entries share ID | Same entry returned twice, or non-unique business ID | Distinguish **scan error** from **ID design flaw** |
+| Fewer entries than page size with non-empty cookie | Server returned partial batch due to limits/processing | Follow cookie; **do not stop just because page is short** |
+| Missing stable ID | Projection, schema, or ACLs | Do not run dedup tests using a missing key |
+| Connection lost mid-page | Scan incomplete | Do not report complete; handle restart/checkpoint |
+| Entry content changed | Concurrent update | Compare version/timestamp if supported by server |
 
-**Không lấy `result.size() < pageSize` làm điều kiện kết thúc duy nhất.** Theo RFC 2696, dấu hiệu kết thúc là **cookie rỗng** trong response; server có thể có hành vi phân trang và giới hạn riêng. Không chỉ dựa vào số hàng khi đã dùng paging.
+**Never use `result.size() < pageSize` as your sole termination condition.** Per RFC 2696, the termination signal is an **empty cookie** in the response; servers may enforce their own paging behaviors and caps. Never rely solely on row count when using paging.
 
-### Khi thất bại ở giữa phiên scan
+### When Failure Strikes Mid-Scan
 
-Nếu đã xử lý 10 trang rồi trang 11 lỗi, trạng thái ứng dụng không nên là `COMPLETED`. Một chiến lược hợp lý là:
+If 10 pages succeeded and page 11 failed, the application status must not be `COMPLETED`. A sound strategy:
 
-- Ghi nhận scan ID, tham số base/filter/scope/sort, checkpoint và lỗi theo chính sách bảo mật.
-- Không đưa cookie LDAP vào log hoặc coi nó dùng được vô hạn sau reconnect.
-- Nếu tác vụ có thể chạy lại, thiết kế **idempotent processing** theo ID và version.
-- Quyết định chạy lại từ đầu, resume bằng cơ chế được server cho phép hoặc reconciliation.
-- Không sửa state của nhiều entry khi chưa có quyền nghiệp vụ tương ứng.
+- Log scan ID, base/filter/scope/sort parameters, checkpoint, and error in accordance with security policy.
+- Never log raw LDAP cookies or assume they work indefinitely after reconnect.
+- If the job can rerun, design **idempotent processing** keyed by ID and version.
+- Choose between restarting from scratch, resuming via a server-supported mechanism, or reconciling.
+- Never mutate multiple entries' state without appropriate business authorization.
 
-## 17. Quan sát vận hành và bảo mật
+## 17. Operational Observability and Security
 
-Khi kiểm thử trên LDAP server, có thể lưu một báo cáo kỹ thuật ở dạng:
+When testing against an LDAP server, record a technical report such as:
 
 ~~~text
 scanId: lab-scan-042
@@ -872,61 +873,61 @@ mutationType: NONE
 result: PASS
 ~~~
 
-Đây là dữ liệu **giả lập**, không phải báo cáo đã chạy. Nếu test cố tình có mutation, bổ sung thời điểm ghi, loại thay đổi, entry test ID và phiên bản dữ liệu T0/T1 được kiểm soát.
+This is **synthetic sample data**, not a live execution report. For intentional mutation tests, also record write timestamp, mutation type, test entry ID, and controlled T0/T1 data versions.
 
-Nên thu thập thêm:
+Useful metrics to collect:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Thời gian mỗi page và toàn scan | Phát hiện query chậm, sort/index thiếu |
-| Số page và số result entry | Phát hiện hành vi bất thường |
-| Tỉ lệ duplicate theo ID | Theo dõi kết quả quét bị lặp |
-| Tỉ lệ missing chỉ khi có fixture/snapshot đáng tin | Tránh kết luận sai từ số ước lượng |
-| Kết quả Sort control | Không tưởng nhầm các page đã được sort |
-| Cookie reset/restart | Phát hiện lỗi session/connection |
-| LDAP endpoint/replica | Điều tra khác biệt giữa backend |
-| Lỗi ACL/TLS/timeout | Điều tra lỗi truy cập và vận hành |
+| Per-page and full-scan latency | Detect slow queries and missing sort/filter indexes |
+| Page count and result entry count | Spot anomalous behavior |
+| Duplicate rate by ID | Track repeated entries during scans |
+| Missing rate (only with reliable fixture/snapshot) | Avoid false conclusions from estimates |
+| Sort control result | Avoid mistaking unsorted pages for sorted ones |
+| Cookie resets/restarts | Detect session/connection failures |
+| LDAP endpoint/replica | Investigate backend discrepancies |
+| ACL/TLS/timeout errors | Diagnose access and operational failures |
 
-**Bảo mật:** dùng LDAPS hoặc StartTLS đã kiểm chứng certificate/hostname, tài khoản chỉ đọc khi quét, chỉ cấp quyền ghi trong OU lab cho test thay đổi, không dùng dữ liệu cá nhân production. Không log mật khẩu, cookie raw, DN đầy đủ hoặc thuộc tính nhạy cảm khi không cần.
+**Security:** use LDAPS or StartTLS with verified certificates/hostnames, read-only bind accounts for scanning, write permissions restricted solely to the lab OU for mutation tests, and no production personal data. Never log passwords, raw cookies, full DNs, or sensitive attributes unnecessarily.
 
-Cookie paging **không phải bằng chứng về quyền truy cập**; dù ứng dụng giữ cookie, server vẫn áp chính sách của danh tính bind. Nếu frontend có cursor, ứng dụng phải ràng buộc session/cursor với người gọi và điều kiện truy vấn, không cho sửa bytes của cookie.
+A paging cookie is **not proof of access rights**; even while holding a cookie, the server enforces the bind identity's policies. If a frontend holds a cursor, bind the session/cursor to the caller and query conditions, and never allow tampering with cookie bytes.
 
-## 18. Bài thực hành: chọn assertion đúng
+## 18. Practice Exercise: Choosing the Right Assertions
 
-Giả sử test fixture ở T0 có sáu ID:
+Suppose a test fixture at T0 has six IDs:
 
 ~~~text
 expectedAtT0 = {A, B, C, D, E, F}
 pageSize = 3
 ~~~
 
-### Phần A — Không thay đổi
+### Part A — Unchanged
 
-Server trả:
+Server returns:
 
 ~~~text
 P1 = [A, B, C]
 P2 = [D, E, F]
-cookie sau P2 = rỗng
+cookie after P2 = empty
 ~~~
 
-Hãy tính `received`, `unique`, `missing`, `duplicates` và xác định PASS/FAIL.
+Compute `received`, `unique`, `missing`, `duplicates`, and determine PASS/FAIL.
 
-### Phần B — Vừa trùng vừa thiếu
+### Part B — Both Duplicate and Missing
 
-Server giả lập trả:
+Mock server returns:
 
 ~~~text
 P1 = [A, B, C]
 P2 = [C, E, F]
-cookie sau P2 = rỗng
+cookie after P2 = empty
 ~~~
 
-Hai trang vẫn có tổng cộng 6 hàng. Vì sao test chỉ dùng `received == expected.size()` là sai?
+Both pages still total 6 rows. Why is asserting `received == expected.size()` alone wrong?
 
-### Phần C — Có entry mới
+### Part C — New Entry Inserted
 
-Giữa hai trang, người khác thêm G, khiến một response có:
+Between pages, someone inserts G, causing responses:
 
 ~~~text
 P1 = [A, B, C]
@@ -934,81 +935,80 @@ P2 = [D, E, F]
 P3 = [G]
 ~~~
 
-So với T0, G là gì? Nếu mục tiêu là “dữ liệu chính xác tại T0”, có thể chấp nhận G không? Nếu mục tiêu là “cập nhật gần hiện tại”, cần thêm điều kiện nào?
+Relative to T0, what is G? If the goal is "exact data as of T0", is G acceptable? If the goal is "near-real-time updates", what else is required?
 
-### Phần D — Rename
+### Part D — Rename
 
-Entry có ID bất biến `E104` đổi:
+An entry with immutable ID `E104` changes:
 
 ~~~text
-DN cũ: uid=an,ou=people,dc=example,dc=org
-DN mới: uid=an2,ou=people,dc=example,dc=org
-Stable ID: E104 (không đổi)
+Old DN: uid=an,ou=people,dc=example,dc=org
+New DN: uid=an2,ou=people,dc=example,dc=org
+Stable ID: E104 (unchanged)
 ~~~
 
-Nếu dùng DN làm khóa dedupe, điều gì có thể xảy ra? Nếu dùng E104 thì sao?
+If using DN as the dedup key, what can happen? What happens if using E104?
 
-### Phần E — Cookie
+### Part E — Cookie
 
-Một worker dùng cookie từ trang 1 sau khi một request khác đổi filter `(departmentNumber=DEV)` thành `(departmentNumber=HR)`. Có được tiếp tục cookie đó không? Vì sao?
+A worker reuses page 1's cookie after another request changes the filter from `(departmentNumber=DEV)` to `(departmentNumber=HR)`. Can it continue with that cookie? Why?
 
-### Đáp án
+### Answer Key
 
-| Phần | Đáp án |
+| Part | Answer |
 | --- | --- |
-| A | `received=6`, `unique=6`, `missing=∅`, `duplicates=∅`, PASS với fixture không đổi |
-| B | `received=6` nhưng `unique=5`, `missing={D}`, `duplicates={C}`; chỉ đếm hàng không đủ |
-| C | G là `unexpected` so với T0; không thuộc snapshot T0. Với mục tiêu gần hiện tại, phải xác định chính sách consistency và so với trạng thái T1/version |
-| D | DN có thể khiến một entry bị tính thành hai ID; ID E104 cho phép nhận ra cùng một entry dù tên đổi |
-| E | Không. RFC 2696 yêu cầu request tiếp giữ các thành phần tìm kiếm tương thích; filter mới phải bắt đầu chuỗi mới |
+| A | `received=6`, `unique=6`, `missing=∅`, `duplicates=∅`, PASS for unchanged fixture |
+| B | `received=6` yet `unique=5`, `missing={D}`, `duplicates={C}`; row count alone is insufficient |
+| C | G is `unexpected` relative to T0; not part of the T0 snapshot. For near-real-time goals, define a consistency policy and compare against T1/versioned state |
+| D | DN changes can count one entry as two IDs; ID E104 recognizes the same entry across renames |
+| E | No. RFC 2696 requires continuation requests to preserve compatible search parameters; a new filter requires starting a new sequence |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Có thể kết luận “không thiếu entry” chỉ bằng cách kiểm tra không có ID trùng không?
-2. Vì sao `PagedResultsCookie` không bảo đảm snapshot bất biến?
-3. Vì sao các request paging trong Spring LDAP cần duy trì cùng connection?
-4. Sort theo `cn` có luôn tạo thứ tự duy nhất không?
-5. Một entry bị xóa sau khi trang 1 đã chứa nó thì so với snapshot T0 phải diễn giải ra sao?
-6. Khi cần scan tuyệt đối đầy đủ, ngoài paging cần thiết kế thành phần gì?
+1. Can you conclude "no missing entries" simply by checking there are no duplicate IDs?
+2. Why does `PagedResultsCookie` not guarantee an immutable snapshot?
+3. Why must paging requests in Spring LDAP maintain the same connection?
+4. Does sorting by `cn` always produce a unique order?
+5. How should an entry deleted after appearing on page 1 be interpreted relative to the T0 snapshot?
+6. When a strictly complete scan is required, what additional component is needed beyond paging?
 
-**Đáp án ngắn:** (1) Không; (2) tập kết quả có thể đổi; (3) cookie/context server có thể gắn connection; (4) không; (5) phải ghi rõ thời điểm kỳ vọng; (6) snapshot/version hoặc change tracking/reconciliation có bảo đảm.
+**Short answers:** (1) No; (2) the result set can change; (3) server cookie/context state may be bound to the connection; (4) no; (5) document the expected point-in-time reference clearly; (6) guaranteed snapshots/versions or change tracking/reconciliation.
 
-## 19. Checklist kiểm thử thiếu, trùng và thay đổi entry
+## 19. Checklist for Testing Missing, Duplicate, and Mutated Entries
 
-- [ ] Đã định nghĩa rõ mục tiêu: UI gần hiện tại, batch idempotent, đồng bộ hay snapshot kiểm toán.
-- [ ] `ContextSource.base`, search base, scope, filter, projection đúng; có quyền đọc ID ổn định.
-- [ ] Server công bố Simple Paged Results; nếu có sort, kiểm tra SSS capability và response thực tế.
-- [ ] Cookie mới nhất được giữ trong đúng chuỗi, cùng connection, không tái sử dụng sau khi hết.
-- [ ] Không đổi base/filter/scope/sort/identity giữa các page.
-- [ ] Không dừng chỉ vì page có ít hàng hơn page size; dừng khi cookie rỗng hoặc xử lý lỗi.
-- [ ] Test fixture không đổi so sánh **ID đầy đủ** chứ không chỉ tổng số lượng.
-- [ ] Test mutation có T0/T1 rõ, ID bất biến và đồng bộ sau trang 1 trước trang 2.
-- [ ] Có test insert, delete, đổi sort key, đổi filter, rename/move và sort key trùng.
-- [ ] Không hardcode rằng mọi server chắc chắn bỏ sót/trùng khi có một mutation.
-- [ ] Phân biệt trùng do server/page với trùng **ID nghiệp vụ** do dữ liệu không duy nhất.
-- [ ] Khi scan thất bại hoặc cookie hết hạn, không công bố hoàn tất; có restart/reconciliation rõ ràng.
-- [ ] Không coi dedupe là bằng chứng không bỏ sót.
-- [ ] Dùng directory lab, quyền tối thiểu, TLS, giới hạn trang/tài nguyên và dọn entry test an toàn.
+- [ ] Clearly defined consistency goal: near-current UI, idempotent batch, sync, or audit snapshot.
+- [ ] `ContextSource.base`, search base, scope, filter, and projection are correct; readable stable ID is permitted.
+- [ ] Server advertises Simple Paged Results; if sorting, SSS capability and actual sort responses are verified.
+- [ ] Latest cookie is preserved in the same chain, on the same connection, and never reused once exhausted.
+- [ ] Base/filter/scope/sort/identity never change between pages.
+- [ ] Loop never stops solely because a page has fewer rows than page size; stops on empty cookie or error handling.
+- [ ] Static-fixture tests compare **complete ID sets**, not merely total counts.
+- [ ] Mutation tests define explicit T0/T1 states, immutable IDs, and synchronize after page 1 before page 2.
+- [ ] Tests cover inserts, deletes, sort-key edits, filter changes, renames/moves, and duplicate sort keys.
+- [ ] Tests do not hardcode that every server must drop/duplicate entries on a mutation.
+- [ ] Distinguish server/page duplicates from **business ID** collisions caused by non-unique data.
+- [ ] When a scan fails or a cookie expires, never report completion; provide clear restart/reconciliation.
+- [ ] Never treat deduplication as proof that no entries were skipped.
+- [ ] Use a lab directory, least privilege, TLS, page/resource limits, and safe test-entry cleanup.
 
-## 20. Những điểm cần ghi nhớ
+## 20. Key Takeaways
 
-- **RFC 2696 Simple Paged Results** chia kết quả LDAP thành nhiều trang bằng cookie, nhưng **khi tập kết quả thay đổi, client có thể nhận trùng hoặc thiếu entry**.
-- **Phải kiểm tra theo ID ổn định**, không chỉ DN/UID có thể đổi và không chỉ so tổng số hàng.
-- **Có trùng** có thể phát hiện từ dữ liệu trả về; **không thiếu** đòi hỏi tập ID kỳ vọng độc lập hoặc cơ chế snapshot/change tracking phù hợp.
-- **Server-Side Sorting** giúp sắp tập kết quả, nhưng khóa không duy nhất và cập nhật sort key vẫn có thể làm thứ tự trang không ổn định.
-- **Spring LDAP cần giữ cùng underlying connection cho chuỗi paging**; sử dụng `SingleContextSource` hoặc cơ chế tương đương của framework.
-- **Unit test mô phỏng trang** xác minh thuật toán phát hiện; **integration test có mutation được đồng bộ** xác minh hành vi của server/provider đang dùng. Không áp đặt một biểu hiện trùng/thiếu lên mọi LDAP server.
-- **Dedupe không phải snapshot**. Khi nghiệp vụ cần dữ liệu chính xác/đầy đủ, thiết kế reconciliation hoặc change tracking và checkpoint idempotent.
-- **Bảo mật và giới hạn tài nguyên** vẫn quan trọng: LDAPS/StartTLS, ACL tối thiểu, filter an toàn, sort key allowlist và không log cookie/secret.
+- **RFC 2696 Simple Paged Results** divides LDAP results into pages via cookies, yet **when the result set changes, clients can receive duplicate or missing entries**.
+- **Audit using stable IDs**, not mutable DNs/UIDs or total row counts alone.
+- **Duplicates** can be detected from returned data; **no omissions** requires an independent expected ID set or proper snapshot/change-tracking mechanisms.
+- **Server-Side Sorting** orders the result set, yet non-unique keys and sort-key updates can still cause page-boundary drift.
+- **Spring LDAP must preserve the same underlying connection across a paging sequence**; use `SingleContextSource` or an equivalent framework mechanism.
+- **Page-simulating unit tests** verify detection logic; **synchronized mutation integration tests** verify your actual server/provider behavior without assuming one duplicate/skip pattern fits all LDAP servers.
+- **Deduplication is not a snapshot.** When business requirements demand accurate completeness, design reconciliation or change tracking with idempotent checkpoints.
+- **Security and resource limits** remain essential: LDAPS/StartTLS, least-privilege ACLs, safe filters, sort-key allowlists, and never logging cookies or secrets.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696)
 - [RFC 2891 — LDAP Control Extension for Server Side Sorting of Search Results](https://www.rfc-editor.org/rfc/rfc2891)
 - [Spring LDAP — Processing the DirContext, Paged Search Results](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html)
 - [Spring LDAP — PagedResultsControlExchangeDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html)
-- [Spring LDAP — PagedResultsDirContextProcessor (API cho phiên bản cũ)](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/control/PagedResultsDirContextProcessor.html)
+- [Spring LDAP — PagedResultsDirContextProcessor (legacy API)](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/control/PagedResultsDirContextProcessor.html)
 - [Spring LDAP — SingleContextSource](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/SingleContextSource.html)
 - [Spring LDAP — AggregateDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AggregateDirContextProcessor.html)
 - [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512)
-

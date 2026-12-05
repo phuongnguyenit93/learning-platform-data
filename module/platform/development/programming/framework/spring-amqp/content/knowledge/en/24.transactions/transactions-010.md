@@ -1,34 +1,34 @@
-# Chi phí hiệu năng và lựa chọn thay thế bằng outbox
+# Performance Overhead and the Outbox Alternative
 
-Một ứng dụng dùng **Spring AMQP** thường phải làm hai việc liên quan: lưu dữ liệu nghiệp vụ trong cơ sở dữ liệu và phát sự kiện lên **RabbitMQ** bằng `RabbitTemplate` để các `@RabbitListener` khác xử lý bất đồng bộ. Ví dụ, khi đơn hàng được tạo thành công, hệ thống ghi đơn hàng vào database và phát `OrderCreated` để dịch vụ hóa đơn, kho và email cùng nhận thông tin.
+An application using **Spring AMQP** often has to do two related things: store business data in a database and emit an event to **RabbitMQ** via `RabbitTemplate` for other `@RabbitListener`s to process asynchronously. For example, when an order is created successfully, the system writes the order to the database and publishes `OrderCreated` so billing, inventory, and email services all receive the update.
 
-Nhìn qua, bật transaction cho cả database và RabbitMQ có vẻ đủ để bảo đảm *hoặc cả hai cùng thành công, hoặc cả hai cùng thất bại*. Nhưng **RabbitMQ channel transaction không phải giao dịch phân tán XA với database**, còn việc commit từng message có chi phí đáng kể. **Transactional outbox** là một thiết kế thay thế khi mục tiêu thực sự là: *không được làm mất sự kiện tương ứng với dữ liệu nghiệp vụ đã commit*.
+At first glance, enabling transactions for both the database and RabbitMQ looks enough to guarantee *either both succeed or both fail*. However, **a RabbitMQ channel transaction is not a distributed XA transaction with the database**, and committing per message carries significant overhead. The **transactional outbox** is an alternative design when the real goal is: *never lose the event corresponding to committed business data*.
 
-Bài này nằm trong chương **Giao dịch** của module **SPRING_AMQP**. Ta sẽ phân biệt chi phí của transaction, publisher confirms, đồng bộ transaction ở Spring, sau đó triển khai outbox với SQL, `@Transactional`, `RabbitTemplate`, confirm/return, retry, idempotency và quan sát vận hành. Các ví dụ tập trung vào sự an toàn của hệ thống khi có lỗi, không chỉ vào việc code chạy ở trường hợp thành công.
+This lesson is part of the **Transactions** chapter of the **SPRING_AMQP** module. We will compare the costs of transactions, publisher confirms, and Spring transaction synchronization, then implement an outbox with SQL, `@Transactional`, `RabbitTemplate`, confirms/returns, retries, idempotency, and operational observability. The examples focus on system safety under failures, not merely happy-path execution.
 
-## 1. Ba bảo đảm khác nhau thường bị nhầm
+## 1. Three Different Guarantees Often Confused
 
-Trước khi chọn cơ chế, phải tách ba câu hỏi:
+Before picking a mechanism, separate three questions:
 
-1. **Đơn vị RabbitMQ đã chấp nhận publish chưa?** Broker có thể xác nhận publish bằng **publisher confirms**. Với message không định tuyến được, cần kết hợp `mandatory` và **publisher returns**.
-2. **Thay đổi trong database đã commit chưa?** Database transaction bảo đảm tính nguyên tử của các thao tác SQL trong *cùng* database và transaction.
-3. **Consumer đã thực hiện tác dụng nghiệp vụ chưa?** Publisher confirm không chứng minh consumer đã nhận, xử lý hoặc ACK message. Consumer cần logic xử lý riêng, thông thường với redelivery và idempotency.
+1. **Did RabbitMQ accept the publish?** The broker can confirm publishes via **publisher confirms**. For unroutable messages, combine `mandatory` with **publisher returns**.
+2. **Did the database change commit?** A database transaction guarantees atomicity for SQL operations within the *same* database and transaction.
+3. **Did the consumer execute the business effect?** A publisher confirm does not prove a consumer received, processed, or ACKed the message. The consumer needs its own processing logic, typically with redelivery and idempotency.
 
-Ví dụ:
+Example:
 
 ~~~text
-1. DB commit: order #123 đã được tạo.
-2. RabbitMQ chưa nhận OrderCreated(#123).
-3. API trả thành công cho khách hàng.
+1. DB commit: order #123 was created.
+2. RabbitMQ has not received OrderCreated(#123).
+3. API returns success to the customer.
 
-=> Trạng thái DB hợp lệ, nhưng các dịch vụ downstream không hề biết sự kiện.
+=> DB state is valid, yet downstream services know nothing about the event.
 ~~~
 
-Ngược lại, nếu RabbitMQ đã nhận sự kiện nhưng DB transaction bị rollback, downstream có thể nhận thông báo về đơn hàng không tồn tại. Hai hướng lỗi này là nguồn gốc của bài toán **dual write**.
+Conversely, if RabbitMQ already received the event while the DB transaction rolled back, downstream services may be notified about an order that does not exist. These two failure directions are the root of the **dual write** problem.
 
-## 2. RabbitMQ channel transaction tốn chi phí gì?
+## 2. What Overhead Do RabbitMQ Channel Transactions Have?
 
-AMQP 0-9-1 hỗ trợ lệnh `tx.select`, `tx.commit` và `tx.rollback` trên **channel**. Trong Spring AMQP, `RabbitTemplate` có thuộc tính `channelTransacted` để sử dụng transaction trên channel khi gửi message; listener container cũng có thể được cấu hình channel transaction.
+AMQP 0-9-1 supports `tx.select`, `tx.commit`, and `tx.rollback` on a **channel**. In Spring AMQP, `RabbitTemplate` exposes `channelTransacted` to use channel transactions when sending messages; listener containers can also be configured with channel transactions.
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -47,42 +47,42 @@ class RabbitTransactionConfiguration {
 }
 ~~~
 
-Nếu không có Spring transaction bao ngoài, `RabbitTemplate` có thể tạo transaction AMQP cục bộ cho thao tác của nó. Nếu có một transaction Spring đang hoạt động, commit hoặc rollback trên AMQP channel có thể được đồng bộ với transaction đó. **Sự đồng bộ này không biến hai tài nguyên thành một giao dịch nguyên tử chung**.
+If there is no outer Spring transaction, `RabbitTemplate` may open a local AMQP transaction for its operation. If a Spring transaction is active, committing or rolling back on the AMQP channel can be synchronized with that transaction. **This synchronization does not turn two resources into a single shared atomic transaction**.
 
-### 2.1. Chi phí lệnh và network round trip
+### 2.1. Command and Network Round-Trip Overhead
 
-Với producer đồng bộ, một vòng transaction thường đòi hỏi broker xử lý `tx.commit` rồi trả lời; ứng dụng phải chờ để biết kết quả. Khi commit sau *mỗi* publish, độ trễ round trip và xử lý broker lặp lại nhiều lần. Trong khi đó, publisher confirms cho phép gửi **nhiều message đang chờ xác nhận cùng lúc**, rồi xử lý ACK/NACK từ broker theo correlation data. Cách này thường có thông lượng tốt hơn giao dịch commit từng message.
+For a synchronous producer, one transaction cycle typically requires the broker to process `tx.commit` and reply; the application must wait to learn the outcome. Committing after *every* publish repeats round-trip latency and broker processing many times. By contrast, publisher confirms let you send **multiple messages awaiting confirmation simultaneously**, then process broker ACKs/NACKs via correlation data. This generally yields better throughput than per-message transaction commits.
 
-| Chi phí / tính chất | Channel transaction | Publisher confirms |
+| Cost / Property | Channel Transaction | Publisher Confirms |
 |---|---|---|
-| Cơ chế | `tx.select` + publish + `tx.commit`/`tx.rollback` | Publish + broker gửi confirm ACK/NACK |
-| Ứng dụng có phải đợi kết quả? | Thường chờ kết quả commit | Có thể theo dõi bất đồng bộ, giữ nhiều publish in-flight |
-| Overhead khi một commit cho mỗi message | Cao; thêm round trip/điều phối transaction | Thường thấp hơn khi pipeline nhiều message |
-| Có thể nhóm nhiều publish để giảm overhead? | Có, nhưng mở rộng phạm vi transaction và không loại bỏ điểm chờ commit | Có, theo dõi nhiều correlation data |
-| Biết message *không được route đến queue*? | Không chỉ nhờ transaction | Cần `mandatory=true` + publisher returns |
-| Làm DB + RabbitMQ commit nguyên tử? | **Không** | **Không** |
-| Dùng cùng channel với cơ chế còn lại? | **Không**: channel ở transaction mode không dùng publisher confirms | **Không**: channel ở confirm mode không dùng transactions |
+| Mechanism | `tx.select` + publish + `tx.commit`/`tx.rollback` | Publish + broker sends confirm ACK/NACK |
+| Must the application wait for the outcome? | Typically waits for commit result | Can track asynchronously, keeping many publishes in flight |
+| Overhead with one commit per message | High; extra round-trips / transaction coordination | Usually lower when pipelining many messages |
+| Can multiple publishes be batched to reduce overhead? | Yes, though it widens the transaction scope and does not remove the commit wait | Yes, tracking multiple correlation data instances |
+| Detects messages *not routed to any queue*? | Not from transactions alone | Requires `mandatory=true` + publisher returns |
+| Makes DB + RabbitMQ commit atomically? | **No** | **No** |
+| Usable on the same channel as the other mechanism? | **No**: a channel in transaction mode cannot use publisher confirms | **No**: a channel in confirm mode cannot use transactions |
 
-Không nên khẳng định một con số TPS/latency chung: chi phí thay đổi theo RTT, queue type, độ bền message, số binding/queue, tải broker, kích thước payload và số lần commit. Cần đo trên workload thật hoặc mô hình gần với production.
+Never quote a universal TPS/latency figure: overhead varies with RTT, queue type, message persistence, number of bindings/queues, broker load, payload size, and commit frequency. Measure on realistic workloads or a production-like model.
 
-### 2.2. Kích thước transaction, ACK và độ trễ
+### 2.2. Transaction Size, ACKs, and Latency
 
-Transaction lớn hơn giảm số lượt `tx.commit` nhưng tăng số message nằm trong phạm vi chưa commit hoặc cần xử lý lại khi xảy ra lỗi. Ở consumer, SMLC có `batchSize` ảnh hưởng việc gom ACK/transaction khi cấu hình tương ứng; DMLC không có cơ chế gom transaction bằng `batchSize`. Không nên lấy cấu hình batch acknowledgment làm bằng chứng về **giao dịch chung với database**.
+Larger transactions reduce the number of `tx.commit` round-trips, but increase the number of messages remaining uncommitted or needing reprocessing when an error happens. On consumers, SMLC has `batchSize` affecting ACK/transaction batching when configured accordingly; DMLC has no `batchSize`-based transaction batching. Never treat batch acknowledgment settings as evidence of a **shared transaction with the database**.
 
-Ngoài overhead trực tiếp, transaction đồng bộ có thể khiến thread gọi `RabbitTemplate` chờ broker. Khi broker gặp sự cố hoặc mạng chậm, các API/request thread, pool kết nối và các transaction DB bên ngoài có thể bị giữ lâu hơn. Nếu gọi RabbitMQ ngay trong một transaction SQL, thời gian giữ lock DB càng dài.
+Beyond direct overhead, synchronous transactions can make threads calling `RabbitTemplate` block waiting on the broker. During broker issues or slow networks, API/request threads, connection pools, and outer DB transactions can be held longer. Calling RabbitMQ directly inside a SQL transaction holds DB locks even longer.
 
-### 2.3. Giới hạn ngữ nghĩa
+### 2.3. Semantic Limitations
 
-- `tx.rollback` chỉ có ý nghĩa với các thao tác trên AMQP channel trong phạm vi transaction; nó **không đảo ngược SQL commit**, HTTP call hoặc email đã gửi.
-- RabbitMQ transaction không cung cấp XA/two-phase commit nguyên tử xuyên database và broker.
-- Connection có thể đứt sau khi broker đã xử lý commit nhưng trước khi client nhận kết quả. Client không thể luôn suy ra chắc chắn “chưa publish” chỉ từ timeout hoặc mất kết nối.
-- RabbitMQ transaction không nên được diễn giải như đầy đủ mọi bảo đảm ACID của một database quan hệ, đặc biệt khi liên quan nhiều queue, consumer và kết quả bên ngoài broker.
+- `tx.rollback` applies only to AMQP channel operations within the transaction scope; it **does not undo committed SQL**, HTTP calls, or sent emails.
+- RabbitMQ transactions do not provide atomic XA/two-phase commit across databases and the broker.
+- Connections can drop after the broker processed commit yet before the client receives the reply. The client cannot always conclude "not published" solely from a timeout or disconnect.
+- RabbitMQ transactions must not be interpreted as offering full relational database ACID guarantees, especially when multiple queues, consumers, and external results are involved.
 
-**Sử dụng channel transaction vẫn hợp lý** khi nghiệp vụ chỉ cần nhóm thao tác AMQP trên cùng channel, lưu lượng không lớn và bạn hiểu rõ điều kiện rollback/redelivery. Nó không giải bài toán nhất quán của **DB + RabbitMQ**.
+**Using channel transactions remains reasonable** when business logic only needs to group AMQP operations on the same channel, traffic is modest, and you understand rollback/redelivery behavior. They do not solve **DB + RabbitMQ** consistency.
 
-## 3. `@Transactional` kết hợp `channelTransacted` vẫn có cửa sổ lỗi
+## 3. `@Transactional` Plus `channelTransacted` Still Has a Failure Window
 
-Xét mã:
+Consider:
 
 ~~~java
 @Transactional
@@ -94,7 +94,7 @@ public void createOrder(CreateOrderRequest request) {
 }
 ~~~
 
-Giả sử `RabbitTemplate` đã bật `channelTransacted=true` và đang tham gia một transaction Spring có database transaction manager. Spring AMQP thường đồng bộ AMQP transaction với Spring transaction theo kiểu **best efforts one-phase commit**: database commit trước, rồi đến thao tác commit tài nguyên AMQP liên quan. Đây không phải là giao dịch phân tán nguyên tử.
+Suppose `RabbitTemplate` has `channelTransacted=true` and participates in a Spring transaction backed by a database transaction manager. Spring AMQP typically synchronizes the AMQP transaction with the Spring transaction using **best efforts one-phase commit**: the database commits first, followed by committing the associated AMQP resource. This is not an atomic distributed transaction.
 
 ~~~mermaid
 sequenceDiagram
@@ -104,23 +104,23 @@ sequenceDiagram
     A->>D: INSERT orders
     A->>R: publish OrderCreated (AMQP tx)
     A->>D: COMMIT DB
-    D-->>A: Thành công
+    D-->>A: Success
     A->>R: COMMIT AMQP
-    alt Rabbit commit thành công
+    alt Rabbit commit succeeds
         R-->>A: Commit OK
-    else Rabbit commit lỗi hoặc không rõ kết quả
-        R--xA: Lỗi / mất kết nối
-        Note over A,D: DB đã commit, không rollback lại được
+    else Rabbit commit fails or outcome unknown
+        R--xA: Error / connection lost
+        Note over A,D: DB committed, cannot roll back
     end
 ~~~
 
-**Cửa sổ lỗi cốt lõi:** database commit thành công nhưng RabbitMQ commit thất bại hoặc không có kết quả xác định. Đơn hàng tồn tại, còn sự kiện có thể đã mất hoặc không rõ đã đến broker chưa. Nếu đảo thứ tự publish/commit, vẫn có cửa sổ ngược lại: broker nhận sự kiện trong khi DB rollback.
+**Core failure window:** the database commit succeeds while the RabbitMQ commit fails or yields an indeterminate outcome. The order exists, whereas the event may be lost or its arrival at the broker unknown. Reversing publish/commit order merely creates the opposite window: the broker receives the event while the DB rolls back.
 
-Đây cũng là lý do không thể giải quyết dual write chỉ bằng cách đặt `@Transactional` lên method chứa cả thao tác SQL và `RabbitTemplate.convertAndSend`. `@Transactional` mặc định điều khiển transaction manager mà ứng dụng chọn, và mỗi tài nguyên có quy tắc commit riêng.
+This is also why dual writes cannot be solved simply by putting `@Transactional` on a method containing both SQL operations and `RabbitTemplate.convertAndSend`. `@Transactional` by default drives the chosen transaction manager, and each resource has its own commit rules.
 
-## 4. Khi chỉ cần publish đáng tin cậy: publisher confirms
+## 4. When Only Reliable Publishing Is Needed: Publisher Confirms
 
-Nếu không có yêu cầu cập nhật database và publish sự kiện trong **một bước nghiệp vụ**, publisher confirms thường là lựa chọn nhẹ hơn AMQP channel transaction.
+If there is no requirement to update a database and publish an event in **one business step**, publisher confirms are usually a lighter choice than AMQP channel transactions.
 
 ~~~yaml
 spring:
@@ -147,18 +147,18 @@ public void publish(RabbitTemplate template, byte[] body) throws Exception {
             correlation.getFuture().get(10, TimeUnit.SECONDS);
 
     if (!confirm.isAck() || correlation.getReturned() != null) {
-        throw new IllegalStateException("Publish không được xác nhận/định tuyến");
+        throw new IllegalStateException("Publish was not confirmed/routed");
     }
 }
 ~~~
 
-Ví dụ này dùng `byte[]` để minh họa API; ứng dụng thực có thể đặt content type, message ID và persistent delivery mode qua message converter/post-processor. Bên nhận cần có durable queue, exchange/binding hợp lệ và chiến lược ACK phù hợp.
+This example uses `byte[]` to illustrate the API; real applications can set content type, message ID, and persistent delivery mode via a message converter/post-processor. The receiving side needs durable queues, valid exchanges/bindings, and a sound ACK strategy.
 
-**Broker ACK không có nghĩa consumer đã xử lý.** Ngay cả khi confirm thành công, consumer vẫn có thể chết trước khi ACK và RabbitMQ giao lại message. Thiết kế end-to-end thường chấp nhận **at-least-once** và khử trùng lặp bằng event ID. Publisher confirms cũng **không giữ lại bản ghi cần gửi** nếu process bị dừng trước khi gọi publish hoặc sau khi database đã commit mà chưa tạo được message. Đây là phần outbox giải quyết.
+**Broker ACK does not mean consumer processed.** Even after a successful confirm, a consumer can die before ACKing and RabbitMQ will redeliver the message. End-to-end designs typically accept **at-least-once** delivery and deduplicate using event IDs. Nor do publisher confirms **persist the pending record** if the process stops before calling publish or after the database committed without emitting the message. That is what an outbox solves.
 
-## 5. Transactional outbox giải quyết điều gì?
+## 5. What Does a Transactional Outbox Solve?
 
-**Transactional outbox** lưu **thay đổi nghiệp vụ và một bản ghi sự kiện cần phát** trong **cùng database transaction**. Một thành phần riêng gọi là *relay* hoặc *publisher worker* đọc outbox, gửi message qua RabbitMQ, chờ confirm/return rồi mới đánh dấu đã publish.
+A **transactional outbox** persists **the business change and a pending event record** within **the same database transaction**. A separate component called a *relay* or *publisher worker* reads the outbox, sends messages through RabbitMQ, waits for confirm/return, and only then marks them published.
 
 ~~~mermaid
 flowchart LR
@@ -171,21 +171,21 @@ flowchart LR
     EX --> Q["Durable queue"]
     Q --> CON["@RabbitListener"]
     CON --> INB["Inbox / idempotency key"]
-    RT -->|"ACK + không return"| SENT["Đánh dấu SENT"]
-    RT -->|"NACK, return, timeout"| RETRY["Retry sau, giữ outbox"]
+    RT -->|"ACK + no return"| SENT["Mark SENT"]
+    RT -->|"NACK, return, timeout"| RETRY["Retry later, keep outbox"]
 ~~~
 
-Với mô hình này, trạng thái DB và ý định publish được tạo cùng lúc. Nếu transaction SQL rollback, **cả đơn hàng lẫn outbox row đều biến mất**; nếu commit, **cả hai tồn tại bền vững**. Khi RabbitMQ tạm ngừng, outbox row vẫn ở database và có thể được gửi lại.
+With this pattern, DB state and publish intent are created together. If the SQL transaction rolls back, **both the order and the outbox row vanish**; if it commits, **both exist durably**. When RabbitMQ is temporarily down, the outbox row stays in the database and can be resent.
 
-Đổi lại, hệ thống chấp nhận **eventual consistency**: sau khi API trả thành công, có thể có khoảng chờ trước khi downstream nhận sự kiện. Relay cần được giám sát, còn consumer phải xử lý được message trùng lặp.
+In return, the system accepts **eventual consistency**: after the API returns success, there may be a delay before downstream receives the event. The relay must be monitored, and consumers must handle duplicate messages.
 
-### Định nghĩa bảo đảm
+### Defining the Guarantee
 
-Outbox cung cấp nền tảng cho **at-least-once publish** khi database và relay hoạt động đúng, có chính sách retry, quyền truy cập broker hợp lệ và không xóa sự kiện chưa gửi. **Nó không bảo đảm exactly-once delivery**: một sự kiện có thể được publish hơn một lần. Tính duy nhất của *tác dụng nghiệp vụ* đến từ idempotency/transaction ở consumer, không đến từ việc publisher chỉ cố gửi một lần.
+An outbox provides the foundation for **at-least-once publishing** when the database and relay operate properly, with retry policies, valid broker permissions, and no premature deletion of unsent events. **It does not guarantee exactly-once delivery**: an event can be published more than once. Uniqueness of *business effects* comes from consumer-side idempotency/transactions, not from the publisher attempting to send only once.
 
-## 6. Thiết kế bảng outbox
+## 6. Designing the Outbox Table
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE outbox_event (
@@ -212,23 +212,23 @@ CREATE INDEX outbox_aggregate_idx
     ON outbox_event (aggregate_type, aggregate_id, created_at);
 ~~~
 
-Mỗi trường phục vụ một trách nhiệm:
+Each column serves a clear responsibility:
 
-| Trường | Mục đích |
+| Column | Purpose |
 |---|---|
-| `event_id` | ID bất biến để correlation, audit và consumer dedup |
-| `aggregate_type` + `aggregate_id` | Biết sự kiện thuộc entity nào; hỗ trợ quy tắc ordering theo aggregate |
-| `event_type` + `payload_json` | Hợp đồng dữ liệu được publish; cần quản lý schema version |
-| `status` | `PENDING`: chưa gửi; `CLAIMED`: worker đang giữ lease; `SENT`: có confirm hợp lệ |
-| `next_attempt_at` + `attempts` | Điều khiển retry có backoff; tránh gửi dồn vô hạn |
-| `claimed_by` + `locked_until` | Nhiều relay không xử lý trùng một row tại cùng thời điểm; lease hết hạn để phục hồi khi worker chết |
-| `created_at` + `published_at` | Đo độ trễ từ commit đến publish, hỗ trợ quan sát và dọn dữ liệu |
+| `event_id` | Immutable ID for correlation, auditing, and consumer deduplication |
+| `aggregate_type` + `aggregate_id` | Identifies which entity owns the event; supports per-aggregate ordering rules |
+| `event_type` + `payload_json` | Published data contract; requires schema version management |
+| `status` | `PENDING`: unsent; `CLAIMED`: worker holds lease; `SENT`: valid confirm received |
+| `next_attempt_at` + `attempts` | Drives backoff retries; prevents unbounded tight-loop sending |
+| `claimed_by` + `locked_until` | Prevents multiple relays from processing one row simultaneously; lease expires for recovery if a worker dies |
+| `created_at` + `published_at` | Measures commit-to-publish lag, aiding observability and retention cleanup |
 
-`payload_json` nên chứa **đủ thông tin downstream cần**, nhưng cần cân nhắc dữ liệu nhạy cảm và kích thước message. Có thể thêm `schema_version`, `trace_id` hoặc `tenant_id` nếu nghiệp vụ yêu cầu. Không cập nhật nội dung event sau khi DB đã commit; nếu dữ liệu thay đổi, hãy tạo sự kiện mới.
+`payload_json` should hold **everything downstream needs**, while weighing sensitive data and message size. You can add `schema_version`, `trace_id`, or `tenant_id` if business rules require. Never mutate event contents after the DB commits; if data changes, emit a new event.
 
-## 7. Ghi nghiệp vụ và outbox trong một transaction SQL
+## 7. Writing Business Data and Outbox in One SQL Transaction
 
-Trọng tâm của outbox là việc **không gọi RabbitMQ bên trong transaction này**. Transaction chỉ ghi dữ liệu của **một database**:
+The crux of the outbox pattern is **never calling RabbitMQ inside this transaction**. The transaction writes only to **one database**:
 
 ~~~java
 import java.util.UUID;
@@ -250,7 +250,7 @@ public class OrderApplicationService {
     @Transactional
     public UUID createOrder(CreateOrderRequest request) {
         UUID orderId = UUID.randomUUID();
-        orderRepository.insert(orderId, request);  // Cùng DataSource/DB.
+        orderRepository.insert(orderId, request);  // Same DataSource/DB.
 
         UUID eventId = UUID.randomUUID();
         String payload = """
@@ -261,20 +261,20 @@ public class OrderApplicationService {
                 eventId, "Order", orderId.toString(),
                 "OrderCreated", payload);
 
-        return orderId; // Commit SQL sau khi method kết thúc thành công.
+        return orderId; // Commit SQL after method finishes successfully.
     }
 }
 ~~~
 
-`OrderRepository` và `OutboxRepository` là interface minh họa cho thao tác SQL; việc cài đặt phải sử dụng **cùng database transaction** (cùng transaction manager/DataSource). Nếu chúng vô tình truy cập hai database độc lập, bảo đảm nguyên tử nói trên không còn đúng.
+`OrderRepository` and `OutboxRepository` are illustrative interfaces for SQL operations; their implementations must use **the same database transaction** (same transaction manager/DataSource). If they accidentally touch two independent databases, the atomicity guarantee above no longer holds.
 
-Đối với dữ liệu production, dùng JSON serializer của ứng dụng thay cho nối chuỗi thủ công, có schema version và bảo đảm escaping. `@Transactional` không cam kết việc publish đã xảy ra; API chỉ cam kết order và outbox row đã được commit cùng nhau.
+For production data, use the application's JSON serializer instead of manual string formatting, include schema versions, and ensure proper escaping. `@Transactional` does not promise publishing has happened; the API only guarantees the order and the outbox row committed together.
 
-## 8. Relay gửi outbox qua RabbitTemplate
+## 8. Relay Publishing the Outbox via RabbitTemplate
 
-### 8.1. Claim một nhóm row trong transaction ngắn
+### 8.1. Claiming a Batch of Rows in a Short Transaction
 
-Nếu có nhiều relay workers, không nên để tất cả cùng đọc và gửi một bản ghi. Với PostgreSQL, có thể claim một nhóm row bằng `FOR UPDATE SKIP LOCKED` trong **một transaction ngắn**:
+When running multiple relay workers, do not let all of them read and send the same row. With PostgreSQL, claim a batch using `FOR UPDATE SKIP LOCKED` in **a short transaction**:
 
 ~~~sql
 WITH due AS (
@@ -296,13 +296,13 @@ WHERE o.event_id = due.event_id
 RETURNING o.*;
 ~~~
 
-Sau khi **commit transaction claim**, relay gửi message ra RabbitMQ bên ngoài DB transaction; không giữ row lock trong thời gian chờ mạng. Nếu worker chết, `locked_until` hết hạn và worker khác có thể claim lại. Lưu ý: nếu thời gian publish vượt lease, hai worker vẫn có thể phát cùng một sự kiện. Lease giảm tranh chấp, **không loại bỏ duplicate**.
+After **committing the claim transaction**, the relay sends messages to RabbitMQ outside any DB transaction; never hold row locks across network waits. If a worker dies, `locked_until` expires and another worker can reclaim the row. Note: if publish duration exceeds the lease, two workers can still emit the same event. Leases reduce contention—they **do not eliminate duplicates**.
 
-`FOR UPDATE SKIP LOCKED` là cú pháp PostgreSQL; với MySQL hoặc hệ quản trị khác cần điều chỉnh SQL và xem xét mức isolation. Khi cần giữ thứ tự sự kiện theo từng aggregate, `SKIP LOCKED` cùng nhiều worker có thể gây **đảo thứ tự publish**; cần thiết kế partition/sequence và giới hạn worker cho từng aggregate.
+`FOR UPDATE SKIP LOCKED` is PostgreSQL syntax; for MySQL or other databases, adjust the SQL and verify isolation levels. When per-aggregate event order must be preserved, `SKIP LOCKED` across multiple workers can **reorder publishes**; design partitioning/sequencing and constrain concurrency per aggregate.
 
-### 8.2. Gửi, đợi confirm/return, đánh dấu SENT
+### 8.2. Sending, Waiting for Confirm/Return, Marking SENT
 
-Cấu hình producer:
+Producer configuration:
 
 ~~~yaml
 spring:
@@ -313,7 +313,7 @@ spring:
       mandatory: true
 ~~~
 
-Đoạn mã minh họa thao tác cho **một outbox row đã claim**:
+Code snippet illustrating operations for **one claimed outbox row**:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -359,13 +359,13 @@ public class OutboxPublisher {
             CorrelationData.Confirm confirm =
                     correlation.getFuture().get(10, TimeUnit.SECONDS);
 
-            // RabbitMQ vẫn có thể ACK một publish không route được!
+            // RabbitMQ can still ACK an unroutable publish!
             if (!confirm.isAck() || correlation.getReturned() != null) {
                 throw new IllegalStateException(
-                        "Broker NACK hoặc message không được định tuyến");
+                        "Broker NACK or unroutable message");
             }
 
-            // SQL update riêng, có điều kiện worker còn sở hữu claim.
+            // Separate SQL update, conditional on worker still owning the claim.
             repository.markSentIfClaimed(
                     event.eventId(), workerId);
 
@@ -381,32 +381,32 @@ public class OutboxPublisher {
 }
 ~~~
 
-Giả định `OutboxEvent` có các accessor `eventId()`, `eventType()` và `payloadJson()`; repository cung cấp hai phương thức cập nhật có điều kiện. Ví dụ trên tập trung vào thứ tự các thao tác và xử lý lỗi, còn scheduling/claiming được triển khai ở worker riêng (ví dụ `@Scheduled`) để dễ thay đổi thời gian quét.
+Assume `OutboxEvent` exposes `eventId()`, `eventType()`, and `payloadJson()`; the repository provides the two conditional update methods. This example focuses on operation ordering and error handling, while scheduling/claiming belongs in a separate worker (e.g., `@Scheduled`) so polling cadence is easy to tune.
 
-**Yêu cầu đối với repository:**
+**Repository requirements:**
 
-- `markSentIfClaimed(id, workerId)` chỉ đổi sang `SENT` nếu row vẫn ở `CLAIMED` và `claimed_by` đúng worker, đồng thời ghi `published_at`.
-- `scheduleRetryIfClaimed` đặt lại `PENDING`, tính `next_attempt_at` bằng exponential backoff có jitter và lưu thông tin lỗi; nếu DB update thất bại, lease tự hết hạn để worker khác thử lại.
-- Không xóa outbox row trước khi có confirm hợp lệ. Trường hợp ACK broker đến nhưng lệnh SQL `markSent` lỗi sẽ gây **publish lại**, nên consumer cần dedup.
-- Nếu không có cấu hình returns + mandatory, message **không có binding đến queue** vẫn có thể được confirm ACK ở tầng broker. Chỉ dùng confirm để quyết định `SENT` sẽ là thiếu kiểm tra routing.
+- `markSentIfClaimed(id, workerId)` transitions to `SENT` only if the row is still `CLAIMED` and `claimed_by` matches the worker, while recording `published_at`.
+- `scheduleRetryIfClaimed` resets to `PENDING`, computes `next_attempt_at` with jittered exponential backoff, and saves error details; if the DB update fails, the lease expires naturally so another worker can retry.
+- Never delete an outbox row before receiving a valid confirm. If the broker ACK arrives yet the `markSent` SQL fails, the event will be **republished**, so consumers need deduplication.
+- Without returns + mandatory configured, a message **with no binding to any queue** can still receive a broker confirm ACK. Deciding `SENT` solely from confirms skips routing verification.
 
-Các class minh họa là những phần của một thiết kế Spring Boot; ứng dụng cần cung cấp schema, repository và cấu hình executor/scheduler cụ thể. **Không bật `channelTransacted` trên publisher channel đang dùng publisher confirms**.
+These sample classes form parts of a Spring Boot design; the application must supply the schema, repository, and concrete executor/scheduler setup. **Do not enable `channelTransacted` on a publisher channel using publisher confirms**.
 
-### 8.3. Retry, giới hạn và quarantine
+### 8.3. Retries, Limits, and Quarantine
 
-Nếu broker ngừng hoạt động, outbox tích lũy thay vì khiến lệnh tạo đơn hàng liên tục phải đợi broker. Relay cần có backoff và giới hạn số lần thử theo chính sách vận hành; sau nhiều lỗi có thể chuyển trạng thái sang `FAILED` hoặc hệ thống kiểm soát lỗi tương đương và phát cảnh báo. Nếu bổ sung `FAILED`, cập nhật constraint của schema tương ứng.
+If the broker stops working, the outbox buffers events instead of forcing order-creation requests to wait on the broker. The relay needs backoff and attempt limits per operational policy; after repeated failures, transition to a `FAILED` state or equivalent error control and alert. If adding `FAILED`, update the schema check constraint accordingly.
 
-Ở đầu nhận, consumer cũng có thể thất bại vì lỗi dữ liệu. Khi đó, dùng retry hữu hạn và dead-letter/quarantine queue. **Outbox retry ở phía publisher và DLQ retry ở phía consumer là hai vòng đời khác nhau**; một message được broker confirm không đồng nghĩa consumer đã ACK.
+On the receiving side, the consumer can also fail due to data errors. There, use bounded retries and a dead-letter/quarantine queue. **Outbox retries on the publisher and DLQ retries on the consumer are two distinct lifecycles**; a broker-confirmed message does not imply the consumer ACKed it.
 
-## 9. Vì sao outbox vẫn cần idempotent consumer?
+## 9. Why Does an Outbox Still Need an Idempotent Consumer?
 
-Các tình huống rất phổ biến:
+These scenarios are very common:
 
-1. Broker nhận sự kiện, nhưng kết nối mất trước khi relay thấy confirm. Relay thử lại sau timeout.
-2. Broker confirm thành công, nhưng database không ghi được `SENT`. Relay gửi lại khi lease hết hạn.
-3. Broker giao message cho consumer, consumer đã ghi DB thành công nhưng chết trước ACK. RabbitMQ giao lại sau khi kết nối bị đóng.
+1. The broker receives the event, but the connection drops before the relay sees the confirm. The relay retries after a timeout.
+2. The broker confirm succeeds, but the database fails to record `SENT`. The relay resends once the lease expires.
+3. The broker delivers the message to a consumer; the consumer commits its DB update successfully, then dies before ACKing. RabbitMQ redelivers after the connection closes.
 
-Vì vậy, **eventId** phải giữ nguyên trong mỗi lần gửi lại cùng sự kiện. Consumer ghi “đã xử lý event ID này” trong **cùng database transaction** với tác dụng nghiệp vụ:
+Therefore, **`eventId`** must stay identical on every resend of the same event. The consumer records "already processed this event ID" in **the same database transaction** as the business effect:
 
 ~~~sql
 CREATE TABLE processed_event (
@@ -436,7 +436,7 @@ public class OrderCreatedConsumer {
     @Transactional
     @RabbitListener(queues = "invoices.orders-created.q")
     public void onEvent(OrderCreated event) {
-        // INSERT ... ON CONFLICT DO NOTHING; trả false nếu event đã xử lý.
+        // INSERT ... ON CONFLICT DO NOTHING; returns false if event already handled.
         if (!inbox.insertIfAbsent("invoice-service", event.eventId())) {
             return;
         }
@@ -445,81 +445,81 @@ public class OrderCreatedConsumer {
 }
 ~~~
 
-Ví dụ giả định JSON converter chuyển body thành `OrderCreated` và container mặc định dùng `AUTO` acknowledgment. Trong mô hình thông thường, Spring kết thúc DB transaction của method trước khi listener adapter đánh dấu xử lý thành công. Nếu DB rollback, exception phải tiếp tục đi ra khỏi method để broker xử lý NACK/retry theo cấu hình.
+This example assumes a JSON converter deserializes the body into `OrderCreated` and the container defaults to `AUTO` acknowledgment. In the standard setup, Spring completes the method's DB transaction before the listener adapter marks processing complete. If the DB rolls back, the exception must keep propagating out of the method so the broker handles NACK/retry per configuration.
 
-Để tránh race condition, thao tác `insertIfAbsent` dựa vào **unique constraint** trên bảng `processed_event`; thao tác ghi invoice và insert inbox phải dùng **cùng transaction DB**. Nếu cần gọi API bên ngoài, truyền `eventId` làm idempotency key nếu API hỗ trợ, hoặc thiết kế thêm outbox cho tác dụng phụ đó. DB-only dedup không tự động bảo đảm một HTTP call không bao giờ lặp.
+To prevent race conditions, `insertIfAbsent` relies on a **unique constraint** on `processed_event`; writing the invoice and inserting into the inbox must share **the same DB transaction**. If calling an external API is required, pass `eventId` as an idempotency key if the API supports it, or design another outbox for that side effect. DB-only deduplication does not automatically guarantee an HTTP call never repeats.
 
-## 10. Ma trận lỗi: điều gì được bảo đảm?
+## 10. Failure Matrix: What Is Guaranteed?
 
-| Thời điểm lỗi | Channel transaction ghép với DB | Transactional outbox |
+| Failure Timing | Channel Transaction Paired with DB | Transactional Outbox |
 |---|---|---|
-| Lỗi trước khi DB commit | Có thể rollback SQL; còn phụ thuộc trạng thái publish/AMQP tx | Rollback cả đơn hàng và outbox row |
-| DB commit xong, RabbitMQ chưa nhận sự kiện | Có nguy cơ mất sự kiện khi AMQP commit lỗi | Outbox vẫn còn, relay sẽ thử publish |
-| RabbitMQ không truy cập được vài phút | Thread/request có thể bị block hoặc fail nếu publish ngay trong request | API vẫn có thể ghi DB; backlog outbox tăng, relay retry sau |
-| Broker ACK publish, SQL đánh dấu đã gửi thất bại | Không có bản ghi outbox đủ tin cậy để phát lại có kiểm soát | Có thể publish trùng; eventId ổn định cho dedup |
-| Message không có queue đích | Transaction/confirm riêng lẻ chưa đủ xác nhận route | Mandatory returns phát hiện; không đánh dấu `SENT` |
-| Consumer chết sau DB commit nhưng trước ACK | Vẫn có khả năng redelivery | Vẫn có khả năng redelivery; inbox/idempotency xử lý |
-| Process relay chết giữa claim và publish | Không có cơ chế relay ở mô hình trực tiếp | Lease hết hạn; worker khác tiếp tục |
-| Nhiều sự kiện cho cùng một aggregate | Phụ thuộc trình tự publish và commit | Phải thiết kế ordering; nhiều worker có thể làm đảo thứ tự |
+| Failure before DB commit | Can roll back SQL; still depends on publish/AMQP tx state | Rolls back both order and outbox row |
+| DB committed, RabbitMQ has not received event | Risk of losing the event if AMQP commit fails | Outbox remains; relay will attempt publishing |
+| RabbitMQ unreachable for several minutes | Request threads may block or fail if publishing inline | API can still commit DB; outbox backlog grows and relay retries later |
+| Broker ACKs publish, SQL mark-sent fails | No durable outbox record for controlled replay | May duplicate publish; stable `eventId` enables deduplication |
+| Message has no target queue | Standalone transaction/confirm does not verify routing | Mandatory returns detect it; not marked `SENT` |
+| Consumer dies after DB commit but before ACK | Redelivery still possible | Redelivery still possible; inbox/idempotency handles it |
+| Relay process dies between claim and publish | No relay mechanism in direct-send model | Lease expires; another worker continues |
+| Multiple events for the same aggregate | Depends on publish and commit order | Must design ordering; multiple workers can reorder |
 
-Outbox không làm lỗi biến mất. Nó **chuyển một khoảng mất dữ liệu khó phục hồi thành một hàng đợi bền vững trong database**, để có thể retry, theo dõi và điều tra. Đổi lại, có chi phí database và độ trễ bất đồng bộ.
+An outbox does not make failures disappear. It **turns a hard-to-recover data-loss window into a durable queue inside the database**, where it can be retried, monitored, and investigated. In exchange, it introduces database cost and asynchronous lag.
 
-## 11. So sánh chi phí hiệu năng và vận hành
+## 11. Comparing Performance and Operational Overhead
 
-| Tiêu chí | AMQP transaction + publish trực tiếp | Publisher confirms trực tiếp | Transactional outbox + confirms |
+| Criterion | AMQP Transaction + Direct Publish | Direct Publisher Confirms | Transactional Outbox + Confirms |
 |---|---|---|---|
-| Chi phí phía request | Có thể đợi transaction commit RabbitMQ | Có thể đợi confirm, tùy synchronous/async | Thêm SQL INSERT outbox trong cùng DB transaction |
-| Chi phí phía RabbitMQ | `tx.select`/`tx.commit`, độ trễ commit | Confirm cho nhiều publish in-flight | Confirm giống publisher thông thường, do relay thực hiện |
-| Chi phí database | Không nhất thiết cần bảng bổ sung | Không nhất thiết cần bảng bổ sung | Thêm outbox table, index, scan/claim, update, dọn lưu trữ |
-| Thời gian từ DB commit tới sự kiện | Gần tức thời nếu broker khỏe, nhưng có cửa sổ dual write | Gần tức thời nếu gửi trực tiếp, vẫn có dual write | Có lag do poll/CDC và tải relay |
-| Chịu sự cố broker lúc request | Có thể làm request fail/chậm | Cần tầng lưu trữ ngoài nếu muốn retry bền vững | Event đã được commit trong DB, gửi lại khi broker phục hồi |
-| Khả năng duplicate | Có | Có | **Có**, thiết kế idempotency là bắt buộc |
-| Bảo đảm DB + event | Không nguyên tử xuyên hai tài nguyên | Không nguyên tử xuyên hai tài nguyên | Nguyên tử giữa DB state và **outbox row**; publish cuối cùng là at-least-once |
-| Độ phức tạp hệ thống | Ít thành phần nhưng có góc lỗi khó xử lý | Ít thành phần, cần quản lý confirm | Cần relay, schema, retry, cleanup, metric và runbook |
+| Request-path overhead | May wait for RabbitMQ transaction commit | May wait for confirm, depending on sync/async | Adds SQL INSERT into outbox in the same DB transaction |
+| RabbitMQ overhead | `tx.select`/`tx.commit`, commit latency | Confirms across multiple in-flight publishes | Same confirm overhead as regular publisher, handled by relay |
+| Database overhead | No extra tables required | No extra tables required | Adds outbox table, indexes, scan/claim, updates, archival cleanup |
+| Time from DB commit to event | Near-instant when broker is healthy, with dual-write window | Near-instant when sent directly, still has dual-write window | Lag from polling/CDC and relay load |
+| Broker outage during request | Can fail or slow down requests | Requires external storage for durable retries | Event is committed in DB, sent when broker recovers |
+| Duplicate possibility | Yes | Yes | **Yes**; idempotent design is mandatory |
+| DB + event guarantee | Not atomic across two resources | Not atomic across two resources | Atomic between DB state and **outbox row**; eventual publish is at-least-once |
+| System complexity | Fewer components but subtle failure corners | Fewer components, requires confirm tracking | Requires relay, schema, retries, cleanup, metrics, and runbooks |
 
-### Polling và CDC
+### Polling and CDC
 
-Có hai cách phổ biến để chuyển row outbox thành RabbitMQ message:
+There are two common ways to turn outbox rows into RabbitMQ messages:
 
-- **Polling relay:** một worker định kỳ claim các row `PENDING`, publish, chờ confirm rồi đánh dấu `SENT`. Dễ xây với Spring Boot/`@Scheduled` và `JdbcTemplate`/JPA, nhưng gây truy vấn lặp, cần tuning index, batch size, interval và lease.
-- **Change Data Capture (CDC):** một hệ thống đọc database change log rồi đưa event đi tiếp. Có thể giảm nhu cầu poll và phản ứng nhanh, nhưng thêm hạ tầng, cấu hình connector, vận hành offset/restart và bài toán duplicate/ordering. CDC cũng phải được thiết kế để giữ event ID và bảo đảm đường publish tới RabbitMQ.
+- **Polling relay:** a worker periodically claims `PENDING` rows, publishes, waits for confirms, and marks `SENT`. Simple to build with Spring Boot/`@Scheduled` and `JdbcTemplate`/JPA, though it adds recurring queries and requires tuning indexes, batch sizes, intervals, and leases.
+- **Change Data Capture (CDC):** a system tails the database change log and forwards events. It can reduce polling load and react quickly, yet adds infrastructure, connector configuration, offset/restart operations, and duplicate/ordering concerns. CDC must also preserve event IDs and ensure reliable publishing to RabbitMQ.
 
-Chọn polling khi quy mô và độ trễ cho phép, cần triển khai đơn giản trong dịch vụ Spring hiện có. Xem xét CDC khi số lượng event lớn, polling gây tải DB hoặc cần xây một luồng sự kiện chung cho nhiều dịch vụ. **CDC không biến toàn bộ đường truyền thành exactly-once**.
+Choose polling when scale and latency permit and you want a simple implementation inside an existing Spring service. Consider CDC when event volume is high, polling strains the DB, or you are building a shared event stream for multiple services. **CDC does not turn the entire pipeline into exactly-once**.
 
-### Giảm chi phí outbox khi tải tăng
+### Reducing Outbox Overhead Under Growing Load
 
-1. Claim theo batch vừa phải, có giới hạn số event concurrent và số publish đang chờ confirm.
-2. Dùng index cho trạng thái/`next_attempt_at`; không scan toàn bảng hoặc giữ transaction SQL mở trong khi đợi broker.
-3. Lưu payload đủ dùng, có schema rõ ràng; có thể tách hoặc nén payload lớn nếu thực sự cần.
-4. Dọn/partition các row `SENT` theo retention đã duyệt; **không dọn `PENDING` chỉ vì row quá cũ**.
-5. Dùng backoff có jitter để tránh relay đồng loạt gửi bão publish ngay khi broker phục hồi.
-6. Giữ `eventId` bất biến và quan sát log/traces qua database, exchange, queue và consumer.
+1. Claim in moderate batches, bounding concurrent events and in-flight confirms.
+2. Index status/`next_attempt_at`; never full-scan the table or hold SQL transactions open while waiting on the broker.
+3. Store right-sized payloads with explicit schemas; split or compress large payloads only if truly necessary.
+4. Purge/partition `SENT` rows per approved retention; **never purge `PENDING` rows merely because they are old**.
+5. Use jittered backoff so relays do not stampede the broker with a publish storm upon recovery.
+6. Keep `eventId` immutable and trace logs/metrics across database, exchange, queue, and consumer.
 
-## 12. Kiểm thử trước khi đưa vào production
+## 12. Pre-Production Testing
 
-| Kịch bản | Cách giả lập | Kết quả mong đợi |
+| Scenario | How to Simulate | Expected Outcome |
 |---|---|---|
-| Rollback nghiệp vụ | Ném exception trước commit SQL | Không có order và không có outbox row |
-| DB commit thành công | Tạo order hợp lệ | Có cả order và `PENDING` event trước khi relay gửi |
-| RabbitMQ tạm ngừng | Dừng broker trước khi relay chạy | Row vẫn chưa `SENT`; không mất event |
-| Publish không có binding | Cố ý cấu hình routing key sai | Publisher return; row không bị đánh dấu `SENT` |
-| Broker NACK | Mô phỏng fail publish | Row được retry/backoff; có metric thất bại |
-| Mất kết nối sau publish | Ngắt client khi chờ confirm | Relay có thể gửi lại; cùng `eventId`; consumer dedup |
-| Lỗi SQL sau confirm | Làm `markSent` ném lỗi | Row được gửi lại khi phục hồi; không tạo tác dụng nghiệp vụ hai lần |
-| Worker chết sau claim | Dừng relay khi row ở `CLAIMED` | Lease hết hạn; worker khác claim được |
-| Hai relay tranh cùng row | Chạy worker song song | Claim dùng lock/lease; chấp nhận duplicate khi lease hết hạn |
-| Consumer chết trước ACK | Dừng consumer sau commit DB | RabbitMQ redeliver; inbox unique key chặn duplicate effect |
-| Nhiều event cùng aggregate | Publish có nhiều worker và delay | Kiểm tra thứ tự; áp dụng sequence/partition nếu cần |
-| Backlog kéo dài | Dừng relay rồi khởi động lại | Outbox lag giảm, không quá tải broker, có cảnh báo backlog |
+| Business rollback | Throw exception before SQL commit | Neither order nor outbox row exists |
+| DB commit succeeds | Create a valid order | Both order and `PENDING` event exist before relay runs |
+| RabbitMQ temporarily down | Stop broker before relay runs | Row stays un-`SENT`; no event lost |
+| Publish without binding | Intentionally configure wrong routing key | Publisher return fires; row is not marked `SENT` |
+| Broker NACK | Simulate publish failure | Row retries with backoff; failure metric increments |
+| Disconnect after publish | Disconnect client while awaiting confirm | Relay may resend; same `eventId`; consumer deduplicates |
+| SQL error after confirm | Make `markSent` throw an error | Row is resent upon recovery; business effect executes only once |
+| Worker dies after claim | Stop relay while row is `CLAIMED` | Lease expires; another worker claims it |
+| Two relays contend for same row | Run parallel workers | Claim uses locks/leases; duplicates on lease expiry are tolerated |
+| Consumer dies before ACK | Stop consumer after DB commit | RabbitMQ redelivers; inbox unique key blocks duplicate effect |
+| Multiple events per aggregate | Publish with multiple workers and delays | Verify ordering; apply sequencing/partitioning if required |
+| Sustained backlog | Stop relay then restart | Outbox lag drains without overwhelming broker; backlog alert fires |
 
-Ngoài các test chức năng, đo **p50/p95/p99 latency của API**, thời gian commit database, round trip publish/confirm, throughput broker, `outbox pending count`, tuổi của row chưa publish lâu nhất, `publish lag = published_at - created_at`, tỷ lệ retry và duplicate ở consumer. So sánh các phương án dưới cùng kích thước message, queue type, prefetch, số connection và tải database; đừng so bằng TPS thu được từ hai cấu hình môi trường khác nhau.
+Beyond functional tests, measure **API p50/p95/p99 latency**, database commit duration, publish/confirm round-trip time, broker throughput, `outbox pending count`, age of the oldest unpublished row, `publish lag = published_at - created_at`, retry rates, and consumer duplicate rates. Compare approaches under identical message size, queue type, prefetch, connection count, and database load; never compare TPS across mismatched environments.
 
-## 13. Chọn giải pháp theo bài toán
+## 13. Choosing a Solution by Problem
 
-- **Chỉ publish message, không có cùng một nghiệp vụ cần commit DB:** dùng `RabbitTemplate` với publisher confirms/returns, durable topology và retry/idempotency phù hợp. Không nhất thiết cần outbox.
-- **Cần giao dịch AMQP cục bộ trên một channel, lưu lượng vừa phải:** `channelTransacted` có thể phù hợp, nhưng phải chấp nhận độ trễ commit và giới hạn ngữ nghĩa.
-- **Cập nhật DB và bắt buộc có một event tương ứng:** dùng **transactional outbox** để commit dữ liệu nghiệp vụ và ý định publish trong cùng SQL transaction; relay chịu trách nhiệm gửi tới RabbitMQ.
-- **Đường xử lý từ consumer sang database:** cần xử lý duplicate bằng inbox/idempotency và bảo đảm kết thúc DB transaction trước ACK. Outbox hữu ích khi consumer còn phải phát *sự kiện tiếp theo* tương ứng với thay đổi DB vừa ghi.
-- **Yêu cầu trật tự nghiêm ngặt theo entity:** thêm sequence/partition và quy tắc một luồng publish theo aggregate; bản thân outbox hoặc nhiều relay không tự đảm bảo thứ tự.
+- **Only publishing messages, no shared business DB commit:** use `RabbitTemplate` with publisher confirms/returns, durable topology, and appropriate retries/idempotency. An outbox is not strictly needed.
+- **Need local AMQP transactions on one channel, moderate throughput:** `channelTransacted` can fit, provided you accept commit latency and semantic limits.
+- **Updating DB and requiring a corresponding event:** use a **transactional outbox** to commit business data and publish intent in the same SQL transaction; the relay handles delivery to RabbitMQ.
+- **Consumer-to-database processing path:** handle duplicates via inbox/idempotency and finish the DB transaction before ACKing. An outbox helps when the consumer must also emit *downstream events* tied to the DB change it just wrote.
+- **Strict per-entity ordering required:** add sequencing/partitioning and single-stream publishing rules per aggregate; neither an outbox nor multiple relays guarantee ordering on their own.
 
-**Tổng kết:** transaction RabbitMQ giúp điều phối thao tác trên AMQP channel nhưng phải trả chi phí commit và không thể gộp nguyên tử với database chỉ bằng `@Transactional`. Publisher confirms rẻ hơn cho publish độc lập, song vẫn chưa xử lý được cửa sổ lỗi của dual write. **Transactional outbox** đổi chi phí của một bảng DB, relay và độ trễ bất đồng bộ để có trạng thái sự kiện bền vững cùng commit nghiệp vụ. Giữ publisher confirms + returns, retry hữu hạn, theo dõi backlog và consumer idempotent thì hệ thống Spring AMQP mới có thể phục hồi an toàn trước các tình huống mất kết nối, crash và giao lại message.
+**Summary:** RabbitMQ transactions coordinate operations on an AMQP channel but incur commit overhead and cannot atomically merge with a database via `@Transactional` alone. Publisher confirms are cheaper for standalone publishes, yet leave the dual-write failure window open. A **transactional outbox** trades a DB table, a relay, and asynchronous lag for durable event state aligned with business commits. Pair publisher confirms + returns, bounded retries, backlog monitoring, and idempotent consumers so a Spring AMQP system recovers safely from disconnects, crashes, and redeliveries.

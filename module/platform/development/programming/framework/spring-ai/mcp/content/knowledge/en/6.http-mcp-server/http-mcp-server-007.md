@@ -1,56 +1,56 @@
-# Tích hợp reverse proxy với streaming và thời gian chờ phù hợp
+# Integrating a Reverse Proxy with Streaming and Appropriate Timeouts
 
-> **Chương:** Triển khai MCP Server qua HTTP  
+> **Chapter:** Deploying an MCP Server over HTTP  
 > **Module:** SPRING_AI_MCP  
-> **Bối cảnh:** Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI truy cập tools, resources và prompts. Khi MCP Server được công bố qua HTTP sau Nginx, ingress hoặc load balancer, cấu hình reverse proxy quyết định client có nhận được dữ liệu streaming đúng lúc, giữ được phiên làm việc và xử lý timeout đáng tin cậy hay không.
+> **Context:** Spring AI implements the Model Context Protocol (MCP) so AI applications can access tools, resources, and prompts. When an MCP Server is exposed over HTTP behind Nginx, an ingress, or a load balancer, reverse proxy configuration determines whether clients receive streamed data on time, retain sessions, and handle timeouts reliably.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả đường đi của request/response giữa MCP Client, reverse proxy và MCP Server qua **Streamable HTTP**.
-2. Phân biệt phản hồi JSON thông thường với **SSE (Server-Sent Events)** và giải thích vì sao proxy buffering có thể làm hỏng trải nghiệm streaming.
-3. Thiết lập thời gian chờ kết nối, đọc dữ liệu, gửi dữ liệu và giới hạn phiên phù hợp với hành vi tool.
-4. Cấu hình Nginx mẫu, hiểu cách kiểm thử khi ứng dụng chạy sau ingress hoặc load balancer.
-5. Xử lý session, header, chuyển tiếp xác thực và các ranh giới an toàn khi công bố MCP Server.
-6. Kiểm chứng bằng MCP Client và phép đo thời điểm nhận dữ liệu, bao gồm lỗi bị ngắt giữa luồng và tool chạy lâu.
+1. Describe the request/response path between MCP Client, reverse proxy, and MCP Server over **Streamable HTTP**.
+2. Distinguish regular JSON responses from **SSE (Server-Sent Events)** and explain why proxy buffering can break streaming.
+3. Configure connection, read, send, and session timeouts aligned with tool behavior.
+4. Write a sample Nginx configuration and understand how to test when running behind an ingress or load balancer.
+5. Handle sessions, headers, authentication forwarding, and security boundaries when exposing an MCP Server.
+6. Verify with an MCP Client and event-arrival timing measurements, including mid-stream drops and long-running tools.
 
-## 1. Reverse proxy nằm ở đâu trong kiến trúc MCP HTTP?
+## 1. Where Does a Reverse Proxy Sit in an HTTP MCP Architecture?
 
-Trong hệ thống thực tế, ứng dụng Java thường không trực tiếp mở cổng cho mọi MCP Client. Một reverse proxy như Nginx, gateway hoặc Kubernetes ingress nhận kết nối công khai và chuyển tiếp tới MCP Server.
+In real systems, a Java application rarely opens ports directly to all MCP Clients. A reverse proxy such as Nginx, a gateway, or a Kubernetes ingress accepts public connections and forwards them to the MCP Server.
 
 ~~~mermaid
 flowchart LR
-    U["Ứng dụng AI<br/>Spring AI ChatClient"] --> C["Spring AI MCP Client"]
-    C -->|"HTTPS POST/GET"| P["Reverse proxy<br/>TLS, auth, routing, timeout"]
-    P -->|"HTTP nội bộ"| S["Spring AI MCP Server"]
+    U["AI Application<br/>Spring AI ChatClient"] --> C["Spring AI MCP Client"]
+    C -->|"HTTPS POST/GET"| P["Reverse proxy<br/>TLS, auth, routing, timeouts"]
+    P -->|"Internal HTTP"| S["Spring AI MCP Server"]
     S --> T["Tools, resources, prompts"]
     T --> S
-    S -->|"JSON hoặc SSE"| P
-    P -->|"JSON hoặc SSE"| C
+    S -->|"JSON or SSE"| P
+    P -->|"JSON or SSE"| C
 ~~~
 
-Reverse proxy có thể cung cấp TLS, routing, giới hạn truy cập và quan sát lưu lượng. Nhưng nó cũng có thể:
+A reverse proxy can provide TLS, routing, access restrictions, and traffic observability. However, it can also:
 
-- **Đệm response** trước khi chuyển cho client.
-- Tự đóng kết nối nếu không nhận dữ liệu trong khoảng thời gian cấu hình.
-- Thay đổi hoặc loại bỏ header liên quan đến session, content type hoặc ủy quyền.
-- Chuyển request sang một backend khác trong khi session được lưu trong bộ nhớ của backend cũ.
-- Nén hoặc biến đổi nội dung, khiến dữ liệu không được giao ngay khi server phát.
+- **Buffer responses** before forwarding them to the client.
+- Close idle connections if no bytes arrive within a configured interval.
+- Alter or strip headers related to sessions, content types, or authorization.
+- Route a request to a different backend while the session lives in the previous backend's memory.
+- Compress or transform payloads so data is not delivered immediately when emitted by the server.
 
-Đối với MCP, các lỗi này thường xuất hiện dưới dạng **tool call treo, stream đột ngột dừng, session không tồn tại, hoặc client báo timeout**. Chúng dễ bị nhầm thành lỗi Spring AI hoặc lỗi JSON-RPC.
+For MCP, these issues commonly appear as **hanging tool calls, abrupt stream drops, missing sessions, or client timeouts**. They are easily mistaken for Spring AI or JSON-RPC bugs.
 
-## 2. Hiểu đúng Streamable HTTP và SSE
+## 2. Understanding Streamable HTTP and SSE Properly
 
-**Streamable HTTP** là một transport MCP trong đó client gửi JSON-RPC tới endpoint HTTP bằng request, điển hình là `POST`. Tùy loại thông điệp và khả năng server, response có thể là:
+**Streamable HTTP** is an MCP transport where the client sends JSON-RPC to an HTTP endpoint via requests, typically `POST`. Depending on the message type and server capabilities, the response can be:
 
-- **`application/json`**: một phản hồi JSON-RPC thông thường.
-- **`text/event-stream`**: một chuỗi SSE có thể mang nhiều thông điệp JSON-RPC trong cùng response.
-- **HTTP thành công không kèm response body** trong những tình huống giao thức quy định, chẳng hạn thông báo một chiều đã được chấp nhận.
+- **`application/json`**: a standard single JSON-RPC response.
+- **`text/event-stream`**: an SSE stream capable of carrying multiple JSON-RPC messages within the same response.
+- **HTTP success with no response body** in protocol-defined situations, such as an accepted one-way notification.
 
-Server có thể hỗ trợ `GET` để mở SSE stream nhận thông điệp từ server; khả năng này phụ thuộc bản MCP/server đang triển khai và **không phải mọi GET đều bắt buộc trả SSE**. Server có thể từ chối GET theo đặc tả. Client cần xử lý cả response JSON, SSE và các status hợp lệ của transport.
+The server may support `GET` to open an SSE stream for server-initiated messages; this capability depends on the MCP/server version deployed, and **not every GET is required to return SSE**. A server may reject GET per the specification. Clients must handle JSON responses, SSE, and valid transport status codes.
 
-Một request khởi tạo minh họa:
+An illustrative initialization request:
 
 ~~~http
 POST /mcp HTTP/1.1
@@ -73,7 +73,7 @@ Accept: application/json, text/event-stream
 }
 ~~~
 
-Phản hồi có thể là JSON:
+The response may be JSON:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -82,29 +82,29 @@ Content-Type: application/json
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"orders","version":"1.0.0"}}}
 ~~~
 
-Hoặc, khi server chọn streaming cho request thích hợp, phần body HTTP mang dạng SSE:
+Or, when the server chooses streaming for an appropriate request, the HTTP body uses SSE format:
 
 ~~~text
 event: message
-data: {"jsonrpc":"2.0","id":12,"result":{"content":[{"type":"text","text":"Hoàn tất"}]}}
+data: {"jsonrpc":"2.0","id":12,"result":{"content":[{"type":"text","text":"Completed"}]}}
 
 ~~~
 
-Trong SSE, một event kết thúc khi có **dòng trống**. `data:` mang nội dung; `id:` hoặc `event:` chỉ xuất hiện khi server có sử dụng. Ví dụ bên trên minh họa hình dạng SSE; client thực phải dựa vào parser và transport MCP thích hợp, không tự ghép dòng tùy tiện.
+In SSE, an event ends with a **blank line**. `data:` carries the payload; `id:` or `event:` appear only when used by the server. The snippet above illustrates SSE framing; a real client must rely on an appropriate MCP parser and transport rather than ad-hoc line concatenation.
 
-**Khác biệt quyết định:** một JSON response được hoàn tất rồi gửi về có thể chấp nhận một mức buffering nhất định. Với SSE, client cần nhận **từng event sớm sau khi server phát**, nên proxy buffering có thể phá vỡ tính streaming dù byte cuối cùng vẫn đúng.
+**Decisive difference:** a JSON response completed all at once can tolerate some buffering. With SSE, the client needs **each event promptly as the server emits it**, so proxy buffering breaks streaming even if the final byte count is intact.
 
-### 2.1. Streaming không đồng nghĩa mọi tool trả kết quả từng phần
+### 2.1. Streaming Does Not Mean Every Tool Returns Incremental Results
 
-MCP Server có thể sử dụng SSE để gửi nhiều thông điệp, thông báo hoặc cập nhật tùy khả năng giao thức. Tuy nhiên, một tool Java trả về một giá trị cuối cùng sau 40 giây **không tự biến thành 40 giây nội dung SSE liên tục**. Để tránh idle timeout, cần xem client/server có thực sự phát event hoặc heartbeat hợp lệ trong thời gian chờ không.
+An MCP Server can use SSE to send multiple messages, notifications, or updates depending on protocol capabilities. However, a Java tool that returns a single final value after 40 seconds **does not magically turn into 40 seconds of continuous SSE events**. To avoid idle timeouts, check whether client/server genuinely emit valid events or heartbeats during the wait.
 
-Đừng tự in ký tự giữ kết nối hoặc JSON ngẫu nhiên vào luồng phản hồi từ Spring AI. Việc tạo heartbeat/event phải phù hợp với HTTP/SSE và MCP transport đang sử dụng.
+Never print arbitrary keep-alive characters or random JSON into a response stream managed by Spring AI. Any heartbeat/event emission must conform to HTTP/SSE and the MCP transport in use.
 
-## 3. Ba nguồn gây trễ thường gặp ở proxy
+## 3. Three Common Sources of Proxy Latency and Drops
 
-### 3.1. Response buffering
+### 3.1. Response Buffering
 
-Nhiều reverse proxy có thể thu thập các chunk từ upstream vào bộ đệm rồi mới gửi xuống client. Điều này có lợi cho nội dung tĩnh, nhưng làm mất ưu điểm của SSE.
+Many reverse proxies accumulate chunks from upstream into a buffer before flushing downstream to the client. This benefits static assets, yet defeats SSE.
 
 ~~~mermaid
 sequenceDiagram
@@ -112,49 +112,49 @@ sequenceDiagram
     participant P as Reverse proxy
     participant S as MCP Server
     C->>P: POST /mcp (Accept: JSON, SSE)
-    P->>S: Chuyển request
+    P->>S: Forward request
     S-->>P: SSE event A
-    Note over P: Buffering bật: giữ event A
+    Note over P: Buffering enabled: holds event A
     S-->>P: SSE event B
-    Note over P: Chờ đủ buffer hoặc kết thúc
-    P-->>C: A + B đến muộn
+    Note over P: Waits for full buffer or end of stream
+    P-->>C: A + B arrive late
 ~~~
 
-Điều cần kiểm tra là **thời gian từ khi server flush event tới khi client nhận event**, không chỉ tổng thời gian request hoàn tất.
+What to measure is the **time from when the server flushes an event to when the client receives it**, not merely total request completion time.
 
-### 3.2. Idle timeout
+### 3.2. Idle Timeouts
 
-Một proxy hoặc load balancer có thể chờ tối đa N giây **giữa hai lần nhận dữ liệu** từ phía upstream. Nếu tool xử lý lâu và không có dữ liệu truyền qua, thiết bị trung gian có thể cắt kết nối dù server vẫn đang tính toán.
+A proxy or load balancer may wait at most N seconds **between consecutive reads** from upstream. If a tool works silently for a long period with no bytes transmitted, the intermediary may sever the connection even while the server is still computing.
 
-Cần phân biệt:
+Distinguish among:
 
-| Loại timeout | Nó đo gì? | Rủi ro với MCP |
+| Timeout Type | What Does It Measure? | Risk to MCP |
 | --- | --- | --- |
-| **Connect timeout** | Thời gian thiết lập kết nối proxy → backend | Backend khởi động chậm hoặc mất mạng gây lỗi kết nối |
-| **Read/idle timeout** | Khoảng không có dữ liệu đọc từ backend | SSE bị cắt khi chưa có event tiếp theo |
-| **Send timeout** | Khoảng chờ khi chuyển request đến backend/client tùy thiết bị | Request body hoặc client chậm dẫn tới đóng kết nối |
-| **Request/total duration timeout** | Tổng thời gian tối đa của một request | Tool dài có thể bị ngắt dù có heartbeat |
-| **Session timeout** | Thời gian session MCP không hoạt động hoặc không còn hợp lệ | Các request sau trả lỗi thiếu/hết session |
-| **Client tool timeout** | Thời gian MCP Client chờ kết quả tool | Client hủy trước khi proxy/server hoàn tất |
+| **Connect timeout** | Time to establish proxy → backend connection | Slow backend startup or network loss causes connect failures |
+| **Read/idle timeout** | Gap with no data read from backend | SSE is cut while waiting for the next event |
+| **Send timeout** | Wait between writes when forwarding to backend/client depending on device | Slow request bodies or slow clients trigger connection closure |
+| **Request/total duration timeout** | Maximum total lifetime of a single request | Long tools may be cut even when heartbeats are sent |
+| **Session timeout** | Duration an MCP session sits idle or expires | Later requests fail with missing/expired session |
+| **Client tool timeout** | Time the MCP Client waits for a tool result | Client cancels before proxy/server finish |
 
-Tên chính xác và cách đếm thời gian khác nhau giữa Nginx, ingress, CDN, gateway và MCP SDK. Ví dụ, `proxy_read_timeout` của Nginx là khoảng **giữa các lần đọc liên tiếp từ upstream**, không phải giới hạn tổng thời lượng response.
+Exact names and timer semantics differ across Nginx, ingresses, CDNs, gateways, and MCP SDKs. For instance, Nginx `proxy_read_timeout` measures the interval **between two successive read operations from upstream**, not a cap on total response duration.
 
-### 3.3. Chọn sai backend cho session
+### 3.3. Routing a Session to the Wrong Backend
 
-Nếu server dùng session trong bộ nhớ, request `initialize` có thể tới backend A, còn `tools/list` tới backend B. Backend B không biết `Mcp-Session-Id` đã tạo, dẫn đến lỗi phiên.
+If the server stores sessions in memory, `initialize` may hit backend A while `tools/list` lands on backend B. Backend B has no knowledge of the created `Mcp-Session-Id`, causing a session error.
 
-Giải pháp phải phù hợp kiến trúc: **routing có tính gắn phiên**, state chia sẻ có hỗ trợ thực sự, hoặc chế độ stateless nếu transport/server của phiên bản đó hỗ trợ và bài toán phù hợp. Không tự giả định đặt nhiều pod sau load balancer sẽ tự có session phân tán.
+The solution must fit the architecture: **session-sticky routing**, genuinely supported shared state, or stateless mode if supported by that version's transport/server and suited to the workload. Never assume putting multiple pods behind a load balancer automatically provides distributed sessions.
 
-## 4. Ví dụ cấu hình Nginx cho MCP Server qua Streamable HTTP
+## 4. Example Nginx Configuration for MCP Server over Streamable HTTP
 
-Giả sử:
+Assume:
 
-- Spring AI MCP Server lắng nghe ở `127.0.0.1:8080`, endpoint giả định `/mcp`.
-- Nginx là reverse proxy ở phía trước.
-- Cả hai tiến trình nằm trong mạng tin cậy của môi trường thử nghiệm.
-- Ở môi trường công khai, TLS/xác thực được cấu hình thêm ở biên.
+- The Spring AI MCP Server listens on `127.0.0.1:8080` with illustrative endpoint `/mcp`.
+- Nginx sits in front as a reverse proxy.
+- Both processes reside within a trusted test network.
+- In public environments, TLS and authentication are enforced at the edge.
 
-Ví dụ `nginx.conf` hoặc một server block tương đương:
+Example `nginx.conf` or equivalent server block:
 
 ~~~nginx
 upstream spring_ai_mcp {
@@ -163,8 +163,8 @@ upstream spring_ai_mcp {
 }
 
 server {
-    # Cổng HTTP minh họa cho môi trường thử nghiệm.
-    # Khi công bố bên ngoài, dùng HTTPS và cấu hình TLS chuẩn.
+    # Illustrative HTTP port for test environments.
+    # When exposing externally, use HTTPS and standard TLS configuration.
     listen 8081;
     server_name localhost;
 
@@ -172,20 +172,20 @@ server {
         proxy_pass http://spring_ai_mcp;
         proxy_http_version 1.1;
 
-        # Giữ thông tin host/protocol và chuỗi địa chỉ đã đi qua proxy.
+        # Preserve host/protocol info and proxy forwarding chain.
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
-        # Không chuyển Connection: close/upgrade của client một cách tùy tiện.
+        # Do not arbitrarily forward client Connection: close/upgrade headers.
         proxy_set_header Connection "";
 
-        # Quan trọng khi upstream phản hồi bằng SSE.
+        # Critical when upstream responds with SSE.
         proxy_buffering off;
         proxy_cache off;
         gzip off;
 
-        # Giá trị mẫu, phải điều chỉnh theo workload và giới hạn ở mọi tầng.
+        # Sample values; tune for actual workload and limits across all layers.
         proxy_connect_timeout 10s;
         proxy_read_timeout 600s;
         proxy_send_timeout 120s;
@@ -193,93 +193,93 @@ server {
 }
 ~~~
 
-**Ý nghĩa các chỉ thị chính:**
+**Meaning of key directives:**
 
-| Chỉ thị | Tác dụng | Điều cần nhớ |
+| Directive | Effect | Important Note |
 | --- | --- | --- |
-| `proxy_buffering off` | Giảm việc Nginx tích lũy response trước khi chuyển tiếp | Trọng tâm để SSE event tới client kịp thời |
-| `proxy_cache off` | Không cache response MCP động | Tránh phát lại nội dung của session/request khác |
-| `gzip off` | Tránh nén tại Nginx cho location này | Giảm nguy cơ giữ chunk trong buffer nén |
-| `proxy_http_version 1.1` | Sử dụng HTTP/1.1 tới upstream | Client ngoài có thể kết nối frontend bằng HTTP/2; hai phía độc lập |
-| `proxy_set_header Connection ""` | Không ép header `Connection` sai ở upstream | Không tự đặt `Connection: upgrade` cho SSE |
-| `proxy_read_timeout 600s` | Cho phép khoảng yên lặng tới 600 giây khi đọc upstream | Không phải thời lượng tool tối đa; chọn dựa trên nghiệp vụ |
-| `proxy_send_timeout 120s` | Giới hạn chờ giữa các lần gửi dữ liệu từ proxy đến upstream | Khác với thời gian chờ response |
-| `proxy_connect_timeout 10s` | Giới hạn kết nối proxy tới backend | Cần phù hợp độ trễ mạng thực tế |
+| `proxy_buffering off` | Prevents Nginx from accumulating responses before forwarding | Essential for timely SSE event delivery to clients |
+| `proxy_cache off` | Disables caching for dynamic MCP responses | Prevents replaying responses across sessions/requests |
+| `gzip off` | Disables Nginx compression for this location | Reduces risk of chunks getting stuck in compression buffers |
+| `proxy_http_version 1.1` | Uses HTTP/1.1 to upstream | External clients may still connect over HTTP/2; both sides are independent |
+| `proxy_set_header Connection ""` | Avoids forwarding wrong `Connection` headers upstream | Do not inject `Connection: upgrade` for SSE |
+| `proxy_read_timeout 600s` | Allows up to 600s of silence while reading from upstream | Not a maximum tool runtime; choose based on workload |
+| `proxy_send_timeout 120s` | Wait limit between writes from proxy to upstream | Distinct from response read timeout |
+| `proxy_connect_timeout 10s` | Proxy-to-backend connection timeout | Match realistic network latency |
 
-**Không copy các số timeout như giá trị chuẩn cho mọi hệ thống.** Chúng chỉ minh họa cách cấu hình. Hãy chọn dựa vào thời lượng tool thực, chu kỳ event/heartbeat và giới hạn của tất cả thiết bị trung gian. Một tầng CDN đóng kết nối ở 60 giây sẽ không được cứu chỉ bằng `proxy_read_timeout 600s` tại Nginx phía trong.
+**Do not copy these timeout numbers as universal defaults for every system.** They only illustrate how to configure directives. Base values on actual tool durations, event/heartbeat intervals, and limits across all intermediaries. An outer CDN cutting connections at 60 seconds will not be saved by `proxy_read_timeout 600s` on an inner Nginx.
 
-Một số MCP Server hoặc ứng dụng SSE có thể trả header `X-Accel-Buffering: no` để đề nghị Nginx không buffer response. Đây là tín hiệu bổ sung khi được hỗ trợ, không nên thay thế việc kiểm tra cấu hình proxy/ingress thật sự. **Không tự đặt các header HTTP tùy tiện thành thông điệp MCP.**
+Some MCP Servers or SSE apps emit `X-Accel-Buffering: no` to ask Nginx not to buffer responses. Treat this as a supplementary hint where supported, not a substitute for verifying real proxy/ingress configuration. **Do not turn arbitrary HTTP headers into MCP messages.**
 
-### 4.1. Khi nào cần tắt request buffering?
+### 4.1. When Should Request Buffering Be Disabled?
 
-`proxy_request_buffering off` liên quan tới **body client gửi tới upstream**, khác với `proxy_buffering off` ở response. Với MCP Streamable HTTP thông thường, request JSON-RPC POST có kích thước hữu hạn, nên response buffering mới thường là trọng tâm. Chỉ cân nhắc tắt request buffering nếu có lý do cụ thể về luồng request body, sau khi đánh giá hiệu năng và rủi ro tài nguyên.
+`proxy_request_buffering off` governs the **client-to-upstream request body**, unlike `proxy_buffering off` on responses. In typical MCP Streamable HTTP, JSON-RPC POST requests are bounded in size, so response buffering is usually the primary focus. Disable request buffering only for concrete request-streaming needs after evaluating performance and resource risks.
 
-### 4.2. Không biến SSE thành WebSocket
+### 4.2. Do Not Turn SSE into WebSockets
 
-SSE là HTTP response liên tục, **không cần** WebSocket upgrade. Không thêm `Upgrade: websocket` hay `Connection: upgrade` chỉ để “bật streaming”. Các header của WebSocket không giúp SSE và có thể làm proxy/server hiểu sai kết nối.
+SSE is a continuous HTTP response and **does not require** WebSocket upgrade. Never add `Upgrade: websocket` or `Connection: upgrade` just to “enable streaming”. WebSocket headers do not help SSE and can confuse proxies/servers.
 
-## 5. Tính thời gian chờ theo hành vi tool
+## 5. Sizing Timeouts Around Tool Behavior
 
-Không tồn tại một timeout lý tưởng cho mọi MCP Server. Cần bắt đầu từ hai câu hỏi:
+There is no single ideal timeout for every MCP Server. Start with two questions:
 
-1. Tool nào có thời gian xử lý lâu nhất ở phần lớn các lần gọi? Ví dụ công cụ tìm tài liệu có thể nhanh, còn công cụ tổng hợp báo cáo có thể lâu.
-2. Trong thời gian chờ, server có gửi event/heartbeat hợp lệ không, và các tầng trung gian cho phép một request tồn tại tối đa bao lâu?
+1. Which tool takes the longest on typical calls? For example, a doc search tool may be fast, whereas a report compiler may run much longer.
+2. While waiting, does the server send valid events/heartbeats, and what is the maximum request duration permitted by intermediate layers?
 
-### 5.1. Ví dụ định cỡ
+### 5.1. Sizing Example
 
-Giả sử trong môi trường thử nghiệm:
+Suppose in a test environment:
 
-- `lookup_order` thường dưới 2 giây.
-- `generate_report` có thể mất 90 giây.
-- Ở chế độ streaming phù hợp, server có thể gửi một event hợp lệ mỗi 20 giây trong lúc xử lý.
-- Một load balancer ở phía trước đóng kết nối sau 60 giây **không nhận dữ liệu**.
+- `lookup_order` usually completes in under 2 seconds.
+- `generate_report` can take 90 seconds.
+- In an appropriate streaming mode, the server emits a valid event every 20 seconds while working.
+- A front load balancer drops connections after 60 seconds **without receiving data**.
 
-Nếu heartbeat thực sự đến client **trước 60 giây**, kết nối có thể duy trì qua giới hạn idle của load balancer. Nhưng nếu `generate_report` chỉ tạo một response cuối ở giây 90 thì request có thể bị ngắt ở giây 60. Khi đó cần tăng giới hạn của tầng trung gian (nếu được phép) hoặc đổi thiết kế tác vụ dài, chẳng hạn trả mã công việc rồi cho client truy vấn trạng thái bằng tool khác.
+If heartbeats genuinely reach the client **before 60 seconds**, the connection can survive the load balancer's idle cap. However, if `generate_report` produces only a single final response at second 90, the request will be severed at second 60. In that case, raise intermediary limits (if permitted) or redesign long tasks—for example, returning a job ID and letting the client poll status with another tool.
 
-Ví dụ lựa chọn theo giả định đã đo:
+Example choices based on measured assumptions:
 
-| Thành phần | Giá trị minh họa | Lý do |
+| Component | Illustrative Value | Rationale |
 | --- | --- | --- |
-| Chu kỳ heartbeat/event | 20 giây | Nhỏ hơn idle timeout 60 giây, nếu server thực sự hỗ trợ |
-| Idle timeout của load balancer | 60 giây | Giới hạn có sẵn của hạ tầng minh họa |
-| Nginx `proxy_read_timeout` | 120 giây | Dự phòng khi event lệch nhịp; vẫn phải xem giới hạn của LB |
-| MCP Client tool timeout | 150 giây | Có thể chờ tool 90 giây và thời gian mạng dự phòng |
-| Tổng request timeout ở các tầng | Cần xác minh | Heartbeat không giúp nếu có giới hạn tổng không thể vượt |
+| Heartbeat/event interval | 20 seconds | Shorter than the 60s idle timeout, if genuinely supported by server |
+| Load balancer idle timeout | 60 seconds | Existing limit in the illustrative infrastructure |
+| Nginx `proxy_read_timeout` | 120 seconds | Margin for jitter between events; still constrained by LB limits |
+| MCP Client tool timeout | 150 seconds | Accommodates 90s tool execution plus network overhead |
+| Total request timeout across layers | Must verify | Heartbeats cannot bypass a hard total-duration cap |
 
-Những con số này **không phải khuyến nghị mặc định**. Ngưỡng và thứ tự timeout phải được lựa chọn từ số liệu thực, chính sách API và tính chất tác vụ. Nếu request có tác dụng phụ, khi client timeout không nên tự phát lại ngay: server có thể đã xử lý thành công dù đường truyền kết quả bị mất.
+These numbers are **not default recommendations**. Thresholds and timeout ordering must come from real measurements, API policies, and task characteristics. If a request has side effects, do not automatically replay it on client timeout: the server may have succeeded even though the return path broke.
 
-### 5.2. Heartbeat phải thực sự đi qua mọi tầng
+### 5.2. Heartbeats Must Actually Traverse Every Layer
 
-SSE có thể dùng comment event để giữ kết nối:
+SSE can use comment lines to keep connections alive:
 
 ~~~text
 : keep-alive
 
 ~~~
 
-Đây là ví dụ **cú pháp SSE**, không phải một thông điệp JSON-RPC độc lập. Việc gửi heartbeat thuộc trách nhiệm của transport/server có hỗ trợ; không tự chèn comment vào body do Spring AI MCP SDK đang quản lý.
+This is an **SSE syntax** example, not a standalone JSON-RPC message. Emitting heartbeats is the responsibility of a supporting transport/server; never inject comments manually into bodies managed by the Spring AI MCP SDK.
 
-Nếu bật buffering, heartbeat có thể bị proxy giữ lại và **không đạt mục đích**. Vì vậy cần kiểm tra cả khả năng server flush và cấu hình proxy. Với backend không tạo heartbeat, đừng giả định client nhận các byte giữ kết nối chỉ vì cấu hình `proxy_read_timeout` lớn.
+If buffering is enabled, heartbeats may get trapped inside the proxy and **fail their purpose**. Always test both server flush behavior and proxy settings. If the backend emits no heartbeats, do not assume clients receive keep-alive bytes just because `proxy_read_timeout` is large.
 
-## 6. Header, session và hành vi HTTP cần được giữ nguyên
+## 6. Headers, Sessions, and HTTP Semantics That Must Be Preserved
 
-Một proxy có thể chuyển tiếp chính xác JSON nhưng làm mất ý nghĩa phiên hoặc xác thực. Khi triển khai Streamable HTTP, cần quan sát các header:
+A proxy can forward JSON intact while breaking session or authentication semantics. When deploying Streamable HTTP, inspect these headers:
 
-| Header | Mục đích | Cách xử lý qua proxy |
+| Header | Purpose | Proxy Handling |
 | --- | --- | --- |
-| `Content-Type` | `application/json` hoặc `text/event-stream` tùy response | Giữ đúng; tránh ép mọi response thành JSON |
-| `Accept` | Client có thể chấp nhận JSON và SSE | Chuyển tiếp đến backend |
-| `Mcp-Session-Id` | ID session khi server dùng session | Chuyển cả chiều response và request trong các request tiếp theo |
-| `MCP-Protocol-Version` | Báo phiên bản MCP trên những request sau khi khởi tạo theo đặc tả áp dụng | Giữ nguyên khi client gửi |
-| `Authorization` | Thông tin xác thực khi triển khai dùng cơ chế này | Xử lý đúng chính sách auth và tin cậy của proxy |
-| `Origin` | Hỗ trợ kiểm tra nguồn yêu cầu và chống DNS rebinding theo transport | Không bỏ qua kiểm tra Origin ở ranh giới bảo mật |
-| `Last-Event-ID` | Phục vụ nối lại stream khi server hỗ trợ resumability | Chuyển tiếp nếu cơ chế resume được triển khai |
+| `Content-Type` | `application/json` or `text/event-stream` depending on response | Preserve accurately; never force all responses to JSON |
+| `Accept` | Client accepts JSON and SSE | Forward to backend |
+| `Mcp-Session-Id` | Session ID when server uses sessions | Forward in both response and subsequent requests |
+| `MCP-Protocol-Version` | Announces MCP version on post-init requests per applicable spec | Preserve when sent by client |
+| `Authorization` | Credentials when deployment uses token auth | Handle per auth policy and proxy trust rules |
+| `Origin` | Supports origin validation and DNS rebinding protection per transport | Never bypass Origin checks at security boundaries |
+| `Last-Event-ID` | Supports stream resumption when server implements resumability | Forward when resumption is deployed |
 
-Tên và sự bắt buộc của một số header phụ thuộc **phiên bản MCP và chế độ server**. Không tự phát sinh `Mcp-Session-Id` giả hoặc giả định mọi MCP Server đều stateful.
+Exact names and whether certain headers are mandatory depend on **MCP version and server mode**. Never fabricate a fake `Mcp-Session-Id` or assume every MCP Server is stateful.
 
-### 6.1. Vòng đời session
+### 6.1. Session Lifecycle
 
-Một phiên có thể bắt đầu khi client gửi `initialize`. Nếu server phát `Mcp-Session-Id`, client phải lưu giá trị đó và gửi lại trên các request tiếp theo theo đặc tả phiên bản đang dùng. Server có thể từ chối ID sai, hết hạn hoặc thiếu; proxy không được xóa header.
+A session may begin when the client sends `initialize`. If the server issues `Mcp-Session-Id`, the client must store it and send it back on subsequent requests per the active spec version. The server may reject invalid, expired, or missing IDs; the proxy must not strip the header.
 
 ~~~mermaid
 sequenceDiagram
@@ -288,39 +288,39 @@ sequenceDiagram
     participant S as MCP Server
     C->>P: POST initialize
     P->>S: POST initialize
-    S-->>P: Kết quả + Mcp-Session-Id (nếu có)
-    P-->>C: Chuyển nguyên header/session
+    S-->>P: Result + Mcp-Session-Id (if any)
+    P-->>C: Forward headers/session intact
     C->>P: POST tools/list + Mcp-Session-Id
-    P->>S: Chuyển session chính xác
-    S-->>P: JSON hoặc SSE
-    P-->>C: JSON hoặc SSE
+    P->>S: Route to matching session
+    S-->>P: JSON or SSE
+    P-->>C: JSON or SSE
 ~~~
 
-Nếu dùng nhiều instance, lựa chọn thường gặp:
+With multiple instances, common options are:
 
-- **Sticky routing** khi session được giữ riêng trong một tiến trình; phải có chiến lược khi pod bị thay thế.
-- **Quản lý session chia sẻ** khi framework/server thực sự hỗ trợ; không tự gắn database vào session nếu SDK không có cơ chế tương ứng.
-- **Stateless** trong những tình huống được transport và ứng dụng hỗ trợ; vẫn cần xác thực và kiểm soát công cụ.
+- **Sticky routing** when sessions live inside a single process; requires a strategy when pods rotate.
+- **Shared session management** when genuinely supported by framework/server; do not bolt a database onto sessions if the SDK lacks a matching mechanism.
+- **Stateless** in scenarios supported by the transport and application; still requires authentication and tool access controls.
 
-Không dùng `Mcp-Session-Id` thay cho token phân quyền. Một ID session không chứng minh người gọi được phép thực hiện mọi tool.
+Never use `Mcp-Session-Id` in place of an authorization token. A session ID does not prove the caller is allowed to run every tool.
 
-### 6.2. Endpoint và đường dẫn
+### 6.2. Endpoints and Paths
 
-Ví dụ bài này dùng `/mcp`, nhưng đường dẫn thực tế phụ thuộc Spring AI starter, web stack và cấu hình server đã chọn. Nếu proxy thêm hoặc bỏ prefix, hãy xác minh `POST`, `GET` (nếu có), `DELETE` (nếu có) và các đường API liên quan đi đúng endpoint. Không tự đổi path chỉ ở proxy mà quên cấu hình client.
+This lesson uses `/mcp` as an example, though the actual path depends on your chosen Spring AI starter, web stack, and server config. If the proxy adds or strips a prefix, verify that `POST`, `GET` (if used), `DELETE` (if used), and related API paths reach the right endpoint. Never change a path only in the proxy while forgetting to update the client.
 
-Đối với Streamable HTTP, thường cùng một MCP endpoint phục vụ các method của transport. Các transport HTTP/SSE cũ có thể dùng đường dẫn khác; **không coi cấu hình SSE cũ là tương đương Streamable HTTP** khi chưa kiểm tra phiên bản và tài liệu.
+With Streamable HTTP, a single MCP endpoint typically serves the transport's methods. Older HTTP/SSE transports may use different paths; **do not treat legacy SSE configs as equivalent to Streamable HTTP** without checking versions and documentation.
 
-## 7. Tích hợp với Spring AI MCP Server
+## 7. Integrating with Spring AI MCP Server
 
-Spring AI MCP Server có thể chạy trên WebMVC hoặc WebFlux tùy starter và phiên bản. Khi dùng HTTP thay vì STDIO, bạn cần:
+Spring AI MCP Server can run on WebMVC or WebFlux depending on the starter and version. When using HTTP instead of STDIO, you need to:
 
-1. Chọn Spring AI/MCP starter có hỗ trợ **Streamable HTTP** ở dòng phát hành mục tiêu.
-2. Cấu hình endpoint và các thuộc tính server/transport theo tài liệu **đúng phiên bản dependency**.
-3. Đăng ký công cụ (ví dụ `get_order_status`), tài nguyên và prompt mà server có trách nhiệm công bố.
-4. Thiết lập xác thực và phân quyền cho truy cập từ xa; kiểm tra quyền ở thời điểm gọi tool.
-5. Cho reverse proxy chuyển tiếp HTTP/SSE theo đúng hợp đồng và đo hành vi thực.
+1. Select a Spring AI/MCP starter supporting **Streamable HTTP** in your target release line.
+2. Configure the endpoint and server/transport properties per docs for **that exact dependency version**.
+3. Register the tools (e.g., `get_order_status`), resources, and prompts the server is responsible for exposing.
+4. Configure authentication and authorization for remote access; enforce permissions at tool execution time.
+5. Configure the reverse proxy to forward HTTP/SSE per contract and measure actual behavior.
 
-Ví dụ một tool nghiệp vụ tối giản:
+Example of a minimal business tool:
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -330,24 +330,24 @@ public class OrderTools {
 
     @Tool(
         name = "get_order_status",
-        description = "Tra cứu trạng thái đơn hàng."
+        description = "Look up order status."
     )
     public String getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId) {
-        return "Đơn " + orderId + " đang được giao.";
+            @ToolParam(description = "Order ID") String orderId) {
+        return "Order " + orderId + " is in transit.";
     }
 }
 ~~~
 
-Đoạn Java minh họa **logic công cụ**. Việc đăng ký bean/tool callback vào MCP Server và thuộc tính chọn HTTP/WebMVC/WebFlux cần dùng API của bản Spring AI thực tế. Đặc biệt, không thể suy từ một method Java thông thường rằng nó sẽ phát sự kiện SSE từng phần. Tool trên chỉ trả một kết quả khi hoàn tất.
+This Java snippet illustrates **tool logic**. Registering beans/tool callbacks with the MCP Server and configuring HTTP/WebMVC/WebFlux properties must use the API of your actual Spring AI version. Specifically, never infer from a normal Java method that it will emit partial SSE events. The tool above returns a single result upon completion.
 
-Nếu server đặt sau Nginx hoặc ingress, cần quan sát cùng một request qua cả ba tầng: **MCP Client → proxy → MCP Server**. Lỗi streaming có thể không xuất hiện nếu chỉ chạy client trực tiếp tới địa chỉ backend nội bộ.
+When the server sits behind Nginx or an ingress, observe the same request across all three tiers: **MCP Client → proxy → MCP Server**. Streaming bugs may remain hidden if you only test the client directly against the internal backend address.
 
-## 8. Kiểm thử bằng curl và MCP Client thật
+## 8. Testing with curl and a Real MCP Client
 
-### 8.1. Gửi request initialize qua proxy
+### 8.1. Sending an initialize Request Through the Proxy
 
-Trong môi trường thử nghiệm được cấp quyền, có thể dùng curl để xem header, status và kiểu phản hồi:
+In an authorized test environment, use curl to inspect headers, statuses, and response types:
 
 ~~~bash
 curl --http1.1 --no-buffer -i \
@@ -357,19 +357,19 @@ curl --http1.1 --no-buffer -i \
   --data-binary '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"proxy-diagnostic","version":"1.0.0"}}}'
 ~~~
 
-Các điểm cần kiểm tra:
+Things to check:
 
-- Status HTTP và `Content-Type` của response.
-- Body là **JSON** hoặc **SSE** theo kiểu mà server chọn.
-- `protocolVersion` và capability mà server đã thương lượng.
-- Header `Mcp-Session-Id` nếu server thực sự tạo session.
-- Không xuất hiện trang HTML của proxy, banner, log hoặc response bị cache.
+- HTTP status and response `Content-Type`.
+- Body is **JSON** or **SSE** as chosen by the server.
+- `protocolVersion` and capabilities negotiated by the server.
+- `Mcp-Session-Id` header if the server actually created a session.
+- Absence of proxy HTML error pages, banners, logs, or cached responses.
 
-**Lưu ý:** khi một request tạo ra SSE stream dài, lệnh có thể tiếp tục giữ kết nối. `--no-buffer` chỉ hạn chế buffering phía **curl**; nó **không tự tắt buffering ở reverse proxy**.
+**Note:** when a request opens a long SSE stream, curl keeps the connection open. `--no-buffer` only disables buffering in **curl**; it **does not disable buffering on the reverse proxy**.
 
-Để hoàn tất vòng đời, MCP Client phải gửi notification `notifications/initialized` rồi thực hiện `tools/list` hoặc `tools/call`. Nếu server sử dụng session, các request tiếp theo cần kèm session ID trả về; tùy phiên bản, cũng cần header phiên bản MCP. Vì vậy curl đơn lẻ để xem initialize **chưa thay thế kiểm thử end-to-end**.
+To complete the lifecycle, the MCP Client must send `notifications/initialized` and then perform `tools/list` or `tools/call`. If the server uses sessions, subsequent requests must include the returned session ID; depending on version, the MCP protocol version header is also required. Thus, a standalone curl for initialize **does not replace end-to-end testing**.
 
-### 8.2. Thử SSE bằng GET khi server hỗ trợ
+### 8.2. Testing SSE via GET When Supported
 
 ~~~bash
 curl --http1.1 --no-buffer -i \
@@ -377,128 +377,128 @@ curl --http1.1 --no-buffer -i \
   'http://localhost:8081/mcp'
 ~~~
 
-Nếu server yêu cầu `Mcp-Session-Id` và `MCP-Protocol-Version`, hãy bổ sung giá trị hợp lệ từ phiên đã khởi tạo. Nếu server không hỗ trợ GET SSE, một HTTP status từ chối phù hợp là hành vi có thể chấp nhận; **không được kết luận proxy sai chỉ vì GET không mở stream**.
+If the server requires `Mcp-Session-Id` and `MCP-Protocol-Version`, add valid values from an initialized session. If the server does not support GET SSE, an appropriate HTTP rejection status is acceptable behavior; **never conclude the proxy is misconfigured simply because GET does not open a stream**.
 
-### 8.3. Phân biệt buffering từ thời điểm nhận event
+### 8.3. Detecting Buffering via Event Arrival Timestamps
 
-Đặt một MCP Server thử nghiệm có khả năng phát ít nhất hai SSE event hợp lệ cách nhau vài giây. Kiểm tra:
+Set up a test MCP Server capable of emitting at least two valid SSE events spaced several seconds apart. Check:
 
-- **Kết nối trực tiếp** tới backend.
-- **Kết nối qua reverse proxy** cùng endpoint, cùng request.
-- Timestamp event được server ghi nhận và thời điểm client quan sát dữ liệu.
+- **Direct connection** to the backend.
+- **Proxied connection** to the same endpoint with the same request.
+- Event timestamps logged by the server vs. arrival timestamps observed by the client.
 
-Nếu trực tiếp client thấy event đều nhưng qua proxy chỉ nhận một cụm cuối cùng, cần nghi ngờ response buffering, nén, CDN hoặc gateway. Đừng kết luận chỉ từ số byte cuối cùng: một response được gửi trễ vẫn có thể đúng nội dung JSON.
+If direct clients see steady events while proxied clients receive one final burst at the end, suspect response buffering, compression, CDN, or gateway interference. Do not judge solely by final byte counts: a delayed response can still hold valid JSON content.
 
-Với SSE, kiểm tra rằng mỗi event kết thúc bằng dòng trống và không bị thay đổi định dạng. Khi nhiều request đang xử lý, đối chiếu `id` JSON-RPC để xác định response nào thuộc request nào.
+For SSE, verify that each event ends with a blank line and remains uncorrupted. When multiple requests are in flight, correlate JSON-RPC `id`s to match responses to requests.
 
-### 8.4. Ma trận kiểm thử thực tế
+### 8.4. Practical Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| `initialize` qua proxy | Trả phiên bản/capability hợp lệ; session header được giữ nếu có |
-| `tools/list` sau khởi tạo | Client nhìn thấy các tool được phép và không mất session |
-| `tools/call` dưới 1 giây | Kết quả đúng, không bị cache sang phiên khác |
-| Tool chạy lâu hơn idle timeout mặc định | Không bị cắt nếu kiến trúc đã bảo đảm streaming/timeout phù hợp |
-| SSE có nhiều event | Client nhận các event đúng thứ tự và kịp thời |
-| Không hỗ trợ GET SSE | Client xử lý HTTP status phù hợp, không gọi là lỗi streaming |
-| Backend bị ngắt giữa stream | Client phát hiện lỗi và xử lý theo chính sách retry/resume phù hợp |
-| Thiếu token hoặc thiếu quyền | Bị từ chối theo chính sách; không mở bypass ở proxy |
-| Session ID sai/hết hạn | Lỗi rõ ràng; không chuyển tới session của người khác |
-| Backend A/B đổi đích | Session không mất hoặc client nhận lỗi có thể chẩn đoán |
-| Đường truyền chậm | Không mất event do buffer/timeout không phù hợp |
-| Tool có tác dụng phụ bị timeout | Không tự chạy lại gây thao tác trùng |
+| `initialize` through proxy | Returns valid version/capabilities; session header preserved if present |
+| `tools/list` after init | Client sees permitted tools without losing session |
+| `tools/call` under 1 second | Accurate result, never cached across sessions |
+| Tool running longer than default idle timeout | Not severed if architecture guarantees appropriate streaming/timeouts |
+| Multi-event SSE | Client receives events in order and on time |
+| GET SSE unsupported | Client handles HTTP status cleanly without calling it a streaming failure |
+| Backend drops mid-stream | Client detects error and applies retry/resume policy appropriately |
+| Missing token or insufficient permissions | Rejected per policy; no proxy bypass allowed |
+| Invalid/expired session ID | Clear error; never switches into another user's session |
+| Backend A/B target swap | Session preserved or client receives diagnosable error |
+| Slow network link | No lost events due to mismatched buffers or timeouts |
+| Side-effecting tool times out | No automatic replay causing duplicate operations |
 
-## 9. Lỗi phổ biến và cách chẩn đoán
+## 9. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Việc cần kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| SSE đến thành một cụm khi kết thúc | Proxy buffering hoặc nén | `proxy_buffering`, gzip, CDN, timestamp event |
-| Kết nối bị cắt sau một khoảng cố định | Idle/total timeout của một tầng trung gian | Nginx, ingress, load balancer, client timeout |
-| Client nhận HTTP 502/504 | Backend lỗi hoặc proxy không chờ được | Upstream connectivity, proxy error log, timeout |
-| Client nhận HTML thay vì JSON/SSE | Redirect, auth page, error page của gateway | Status, `Content-Type`, cấu hình route/auth |
-| Client mất session sau `initialize` | Header bị bỏ hoặc routing backend không ổn định | `Mcp-Session-Id` hai chiều, load balancing |
-| Client parse lỗi SSE | Proxy sửa body hoặc backend gửi event sai | `Content-Type`, framing, newline, compression |
-| GET trả 405 hoặc status từ chối | Server không hỗ trợ GET stream | Kiểm tra đặc tả và transport của server |
-| POST notification không có JSON response | Có thể là phản hồi hợp lệ của notification | Xem loại bản tin và HTTP status |
-| `tools/call` thành công trực tiếp nhưng lỗi qua proxy | Khác header, session, auth hoặc timeout | So sánh request qua hai đường |
-| `401`/`403` | Thiếu quyền hoặc token sai | Xác thực ở proxy và backend; scope của tool |
+| SSE arrives all at once at the end | Proxy buffering or compression | `proxy_buffering`, gzip, CDN, event timestamps |
+| Connection drops after a fixed interval | Idle/total timeout at an intermediate hop | Nginx, ingress, load balancer, client timeout |
+| Client receives HTTP 502/504 | Backend failure or proxy wait timeout | Upstream connectivity, proxy error logs, timeouts |
+| Client receives HTML instead of JSON/SSE | Redirect, login page, or gateway error page | Status, `Content-Type`, route/auth configuration |
+| Client loses session after `initialize` | Stripped header or unstable backend routing | Bidirectional `Mcp-Session-Id`, load balancing |
+| Client fails parsing SSE | Proxy altered body or backend emitted malformed events | `Content-Type`, framing, newlines, compression |
+| GET returns 405 or rejection status | Server does not support GET streaming | Check server spec and transport config |
+| POST notification has no JSON response | Likely valid notification acknowledgement | Check message type and HTTP status |
+| `tools/call` works directly but fails via proxy | Differing headers, session, auth, or timeouts | Compare requests across both paths |
+| `401`/`403` | Missing permissions or bad token | Auth at proxy and backend; tool scopes |
 
-Trình tự chẩn đoán hữu ích:
+Useful diagnostic sequence:
 
 ~~~mermaid
 flowchart TD
-    A["Lỗi MCP HTTP / stream bị chậm"] --> B["Ghi status, headers và timeline"]
-    B --> C{"Gọi backend trực tiếp có lỗi?"}
-    C -- "Có" --> D["Kiểm tra MCP Server, tool và protocol"]
-    C -- "Không" --> E["So sánh với đường proxy"]
-    E --> F{"Event bị dồn hoặc đến muộn?"}
-    F -- "Có" --> G["Kiểm tra buffering / compression"]
-    F -- "Không" --> H{"Ngắt ở thời điểm cố định?"}
-    H -- "Có" --> I["Kiểm tra idle/total timeout mọi tầng"]
-    H -- "Không" --> J["Kiểm tra session, header và auth"]
-    D --> K["Kiểm thử lại qua client thật"]
+    A["MCP HTTP error / sluggish stream"] --> B["Capture status, headers, and timeline"]
+    B --> C{"Does calling backend directly fail?"}
+    C -- "Yes" --> D["Inspect MCP Server, tool, and protocol"]
+    C -- "No" --> E["Compare against proxy path"]
+    E --> F{"Are events bunched or delayed?"}
+    F -- "Yes" --> G["Check buffering / compression"]
+    F -- "No" --> H{"Cut at fixed timestamp?"}
+    H -- "Yes" --> I["Check idle/total timeouts at every hop"]
+    H -- "No" --> J["Check session, headers, and auth"]
+    D --> K["Retest through real client"]
     G --> K
     I --> K
     J --> K
 ~~~
 
-Cần xem **cả log proxy lẫn log MCP Server** nhưng che token và dữ liệu nhạy cảm. Ghi thời gian bắt đầu, thời gian gửi event, thời gian nhận ở client, backend xử lý, status, tool name và request ID hợp lệ. Không log toàn bộ arguments hoặc nội dung resource chứa bí mật.
+Inspect **both proxy logs and MCP Server logs**, redacting tokens and sensitive data. Record start time, event send time, client receipt time, backend duration, status, tool name, and valid request IDs. Never log full arguments or secret-bearing resource contents.
 
-## 10. Bảo mật khi MCP Server công bố qua HTTP
+## 10. Security When Exposing an MCP Server over HTTP
 
-Reverse proxy là thành phần tiếp xúc mạng, nên ngoài streaming phải đảm bảo:
+The reverse proxy is network-facing, so beyond streaming it must enforce:
 
-- **TLS/HTTPS:** bảo vệ trao đổi trên đường công khai; HTTP nội bộ chỉ phù hợp trong phạm vi tin cậy có kiểm soát.
-- **Xác thực:** áp dụng cơ chế được sản phẩm sử dụng; không xóa `Authorization` theo cách khiến backend mất hoặc hiểu sai danh tính.
-- **Phân quyền:** kiểm tra quyền thực thi tool và đọc resource ở backend, kể cả khi proxy đã xác thực.
-- **Origin validation:** theo đặc tả và mô hình triển khai, kiểm tra `Origin` thích hợp để giảm nguy cơ DNS rebinding; không nới wildcard thiếu kiểm soát.
-- **Giới hạn tài nguyên:** kiểm soát số stream đồng thời, kích thước body, rate limit, thời gian mở kết nối và chi phí công cụ.
-- **Bảo vệ session:** không lấy session ID làm bằng chứng đủ về quyền; tránh lộ session trong log.
-- **Không cache/biến đổi response động:** đặc biệt khi dữ liệu khác nhau theo người dùng, tenant và session.
+- **TLS/HTTPS:** protect public traffic; internal plaintext HTTP is only suitable inside controlled trusted boundaries.
+- **Authentication:** apply the mechanism used by your product; never strip or alter `Authorization` in a way that drops or confuses backend identity.
+- **Authorization:** check tool execution and resource read permissions at the backend, even when the proxy already authenticated the caller.
+- **Origin validation:** per spec and deployment model, enforce `Origin` checks to mitigate DNS rebinding risks; avoid overly broad wildcards.
+- **Resource limits:** cap concurrent streams, body sizes, rate limits, connection lifetimes, and tool cost.
+- **Session protection:** never treat session IDs as sufficient proof of authorization; keep sessions out of logs.
+- **Do not cache/mutate dynamic responses:** especially when data varies per user, tenant, and session.
 
-Nếu backend chỉ có quyền phục vụ mạng nội bộ, không nên cho client vượt qua reverse proxy để truy cập trực tiếp. Đồng thời kiểm tra cách server xử lý các header `Forwarded` hoặc `X-Forwarded-*`: chỉ tin giá trị do proxy đáng tin cậy đặt, không tin tùy tiện dữ liệu client tự gửi.
+If the backend is meant only for internal network access, prevent clients from bypassing the reverse proxy to hit it directly. Also inspect how the server handles `Forwarded` or `X-Forwarded-*` headers: trust values only from trusted proxies, never arbitrary client-supplied headers.
 
-## 11. Tình huống thực hành
+## 11. Practice Scenario
 
-Một ứng dụng `support-chat-client` dùng Spring AI `ChatClient` và MCP Client gọi MCP Server qua `https://mcp.example.test/mcp`. Server có tool `search_docs` trả kết quả nhanh và `compile_report` đôi lúc chạy 90 giây. Sau khi đặt Nginx ở phía trước, lời gọi nhanh vẫn thành công nhưng lời gọi dài bị ngắt ở khoảng 60 giây; client trực tiếp đến backend ít bị lỗi.
+A `support-chat-client` app uses Spring AI `ChatClient` and MCP Client to call an MCP Server at `https://mcp.example.test/mcp`. The server exposes a fast `search_docs` tool and a `compile_report` tool that occasionally runs for 90 seconds. After placing Nginx in front, fast calls still succeed, but long calls get cut around 60 seconds; direct-to-backend clients rarely fail.
 
-### Bài toán
+### Tasks
 
-1. Vẽ đường đi client → proxy → backend, chỉ rõ từng tầng có timeout riêng.
-2. Kiểm tra proxy có đang buffer SSE hay nén response không, và ghi lại thời gian event đến client.
-3. Đo xem `compile_report` phát event/heartbeat hợp lệ trong thời gian xử lý hay chỉ trả kết quả cuối.
-4. Điều chỉnh `proxy_read_timeout` và các giới hạn của ingress/LB/client từ số liệu đo được; nếu LB có tổng thời gian cố định, đề xuất thiết kế tác vụ nền có công cụ truy vấn trạng thái.
-5. Xác nhận `Mcp-Session-Id`, protocol version, authorization và routing nhiều backend hoạt động đúng qua proxy.
-6. Thử timeout ở bước thực thi có tác dụng phụ; tránh retry khi chưa xác định thao tác đã hoàn thành hay chưa.
-7. Kiểm thử `initialize`, `tools/list`, `tools/call` sau khi cập nhật, xác nhận client nhận event đúng lúc.
+1. Diagram the client → proxy → backend path, marking each layer with its own timeout.
+2. Check whether the proxy is buffering SSE or compressing responses, and record client event arrival times.
+3. Measure whether `compile_report` emits valid events/heartbeats during processing or only returns a final result.
+4. Tune `proxy_read_timeout` and ingress/LB/client limits from measured data; if the LB enforces an unchangeable total cap, propose a background-task design with a status-query tool.
+5. Verify `Mcp-Session-Id`, protocol version, authorization, and multi-backend routing work properly through the proxy.
+6. Test timeouts during side-effecting steps; avoid retrying before verifying whether the action already completed.
+7. Test `initialize`, `tools/list`, and `tools/call` after updates, confirming timely event delivery to the client.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Một bản cấu hình đạt yêu cầu khi: các request MCP hợp lệ vẫn hoạt động qua proxy; response SSE thực sự truyền dần nếu server phát event; header/session được bảo toàn; thời gian chờ phù hợp workload và hạ tầng; xác thực và phân quyền được duy trì; các tình huống ngắt luồng có thể chẩn đoán, phục hồi an toàn khi được hỗ trợ.
+A configuration passes when: valid MCP requests succeed through the proxy; SSE responses stream progressively when the server emits events; headers/sessions are preserved; timeouts match workload and infrastructure; authentication and authorization remain enforced; and stream-drop scenarios are diagnosable and safely recoverable where supported.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Vì sao gọi trực tiếp backend thấy SSE cập nhật đều nhưng qua Nginx nhận tất cả ở cuối?  
-**Trả lời:** Nghi ngờ response buffering hoặc compression ở Nginx/một tầng trung gian. Kiểm tra `proxy_buffering off`, các tầng cache/nén và thời điểm nhận event.
+**Question 1.** Why does calling the backend directly show steady SSE updates while going through Nginx delivers everything at the end?  
+**Answer:** Suspect response buffering or compression at Nginx or another intermediary. Check `proxy_buffering off`, caching/compression layers, and event arrival timestamps.
 
-**Câu 2.** `proxy_read_timeout 600s` có bảo đảm tool được chạy 600 giây không?  
-**Trả lời:** Không. Nó chủ yếu giới hạn khoảng không có dữ liệu đọc từ upstream; còn timeout client, load balancer và tổng thời lượng request ở các tầng khác.
+**Question 2.** Does `proxy_read_timeout 600s` guarantee a tool can run for 600 seconds?  
+**Answer:** No. It primarily limits silent gaps between upstream reads; client, load balancer, and total request-duration limits still apply at other layers.
 
-**Câu 3.** SSE có cần header `Upgrade: websocket`?  
-**Trả lời:** Không. SSE là streaming trên HTTP response. Không cấu hình WebSocket upgrade cho SSE.
+**Question 3.** Does SSE require the `Upgrade: websocket` header?  
+**Answer:** No. SSE streams over a standard HTTP response. Never configure WebSocket upgrades for SSE.
 
-**Câu 4.** Proxy có thể bỏ `Mcp-Session-Id` vì token xác thực đã đủ chưa?  
-**Trả lời:** Không, nếu server dùng session MCP thì client cần chuyển session ID đúng cách. Token xác thực và session phục vụ hai mục đích khác nhau.
+**Question 4.** Can the proxy strip `Mcp-Session-Id` if an auth token is already present?  
+**Answer:** No—if the server uses MCP sessions, the client must pass the session ID properly. Auth tokens and sessions serve two distinct purposes.
 
-**Câu 5.** Mọi MCP Server đều bắt buộc trả SSE khi GET `/mcp`?  
-**Trả lời:** Không. Khả năng GET SSE phụ thuộc transport/phiên bản triển khai; một server có thể từ chối theo đặc tả.
+**Question 5.** Must every MCP Server return SSE on `GET /mcp`?  
+**Answer:** No. GET SSE support depends on the transport/implementation version; a server may reject it per spec.
 
-**Câu 6.** Tool xử lý 90 giây, proxy idle timeout 60 giây, không có event nào. Chỉ tắt buffering có đủ không?  
-**Trả lời:** Không. Tắt buffering chỉ giúp chuyển event đang có. Cần thay giới hạn timeout hợp lệ, có streaming/heartbeat đúng giao thức hoặc thiết kế tác vụ dài theo cách khác.
+**Question 6.** A tool runs for 90 seconds, proxy idle timeout is 60 seconds, and no events are sent. Is disabling buffering enough?  
+**Answer:** No. Disabling buffering only forwards events that actually exist. You need valid timeout limits, protocol-compliant streaming/heartbeats, or an asynchronous job design.
 
-**Câu 7.** Sau timeout, client có nên gửi lại lệnh chuyển tiền/hủy đơn ngay?  
-**Trả lời:** Không nên tự động. Timeout không chứng minh backend chưa thực thi. Cần xác minh trạng thái và dùng cơ chế idempotency phù hợp trước khi retry.
+**Question 7.** After a timeout, should the client immediately resend a money-transfer or order-cancellation command?  
+**Answer:** Never automatically. A timeout does not prove the backend failed to execute. Query status and enforce idempotency before retrying.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong mô hình **Spring AI MCP Server qua HTTP**, reverse proxy phải **chuyển tiếp JSON và SSE đúng thời điểm**, giữ nguyên header/session cần thiết, chọn timeout theo workload và giới hạn của **tất cả** các tầng mạng. Với Nginx, `proxy_buffering off` là điểm quan trọng cho streaming; `proxy_read_timeout` chỉ xử lý một loại chờ và không thay thế cấu hình client, ingress hay load balancer. Kiểm tra bằng MCP Client thật, so sánh đường trực tiếp và đường proxy, đồng thời duy trì HTTPS, xác thực, phân quyền và retry an toàn.
+In the **Spring AI MCP Server over HTTP** architecture, the reverse proxy must **forward JSON and SSE promptly**, preserve essential headers/sessions, and size timeouts around workload and limits across **all** network hops. With Nginx, `proxy_buffering off` is crucial for streaming; `proxy_read_timeout` addresses only one wait type and does not replace client, ingress, or load balancer settings. Test with a real MCP Client, compare direct vs. proxied paths, and maintain HTTPS, authentication, authorization, and safe retry practices.

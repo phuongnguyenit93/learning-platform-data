@@ -1,32 +1,32 @@
-# Phân biệt sự kiện thao tác dữ liệu với cơ chế auditing cần cấu hình riêng
+# Distinguishing Data Operation Events from Auditing That Requires Separate Configuration
 
-Spring Data KeyValue có thể phát sự kiện khi template chèn hoặc cập nhật một entity. Những sự kiện như `KeyValueEvent.BeforeInsertEvent`, `KeyValueEvent.AfterInsertEvent`, `KeyValueEvent.BeforeUpdateEvent` và `KeyValueEvent.AfterUpdateEvent` cho biết một thao tác dữ liệu đang diễn ra ở giai đoạn nào. Chúng hữu ích để quan sát, ghi log hoặc gắn xử lý phụ trợ vào luồng thao tác.
+Spring Data KeyValue can publish events when the template inserts or updates an entity. Events such as `KeyValueEvent.BeforeInsertEvent`, `KeyValueEvent.AfterInsertEvent`, `KeyValueEvent.BeforeUpdateEvent`, and `KeyValueEvent.AfterUpdateEvent` indicate which phase a data operation is in. They are useful for observing, logging, or attaching auxiliary processing to the operation flow.
 
-Auditing giải quyết một câu hỏi khác: **ai đã tạo hoặc sửa entity, và việc đó xảy ra lúc nào?** Spring Data Commons cung cấp metadata như `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate` và `@LastModifiedDate`, cùng các thành phần như `AuditorAware` và `DateTimeProvider`. Để các trường này tự động được điền, ứng dụng phải đăng ký auditing infrastructure phù hợp với store đang dùng. Chỉ khai báo annotation hoặc lắng nghe event không tự động kích hoạt toàn bộ cơ chế auditing.
+Auditing answers a different question: **who created or modified an entity, and when did it happen?** Spring Data Commons provides metadata annotations such as `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate`, and `@LastModifiedDate`, along with components such as `AuditorAware` and `DateTimeProvider`. For these fields to be populated automatically, the application must register auditing infrastructure appropriate for the store in use. Declaring annotations or listening to events alone does not automatically enable the full auditing mechanism.
 
-## 1. Hai cơ chế có mục đích khác nhau
+## 1. Two Mechanisms with Different Purposes
 
-| Cơ chế | Trả lời câu hỏi | Thành phần điển hình | Kết quả |
+| Mechanism | Question Answered | Typical Components | Result |
 |---|---|---|---|
-| Lifecycle event | Thao tác insert/update nào đang xảy ra và ở thời điểm nào? | `KeyValueEvent.BeforeInsertEvent`, `AfterInsertEvent`, `BeforeUpdateEvent`, `AfterUpdateEvent` | Phát tín hiệu để listener quan sát hoặc xử lý. |
-| Auditing | Ai tạo/sửa entity và thời điểm tạo/sửa là khi nào? | `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate`, `@LastModifiedDate`, `AuditorAware`, `DateTimeProvider` | Điền metadata kiểm toán vào entity trước khi lưu. |
+| Lifecycle event | Which insert/update operation is happening and when? | `KeyValueEvent.BeforeInsertEvent`, `AfterInsertEvent`, `BeforeUpdateEvent`, `AfterUpdateEvent` | Emits signals for listeners to observe or process. |
+| Auditing | Who created/modified the entity and when did creation/modification occur? | `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate`, `@LastModifiedDate`, `AuditorAware`, `DateTimeProvider` | Populates auditing metadata on the entity before saving. |
 
-Ví dụ, `AfterUpdateEvent` cho biết template vừa hoàn tất thao tác update theo luồng của adapter. Nó không tự ghi `lastModifiedAt` hoặc `lastModifiedBy` vào entity. Muốn lưu những giá trị đó, ứng dụng cần auditing infrastructure hoặc một xử lý trước ghi được cấu hình có chủ đích.
+For example, `AfterUpdateEvent` indicates that the template just finished an update operation in the adapter flow. It does not automatically write `lastModifiedAt` or `lastModifiedBy` onto the entity. To store those values, the application needs auditing infrastructure or an intentionally configured pre-write handler.
 
-Lifecycle event cũng có thể được dùng để tự xây một cơ chế auditing đơn giản. Khi đó, chính listener của ứng dụng sẽ đọc actor và thời gian rồi cập nhật các trường trước khi adapter ghi dữ liệu. Đây là tích hợp do ứng dụng chịu trách nhiệm; không nên nhầm nó với việc annotation auditing đã tự hoạt động.
+Lifecycle events can also be used to build a simple custom auditing mechanism. In that case, the application's own listener reads the actor and timestamp and updates the fields before the adapter writes the data. That is an application-owned integration; do not confuse it with auditing annotations working automatically.
 
-## 2. Metadata auditing của Spring Data Commons
+## 2. Spring Data Commons Auditing Metadata
 
-Spring Data Commons định nghĩa các annotation phổ biến sau:
+Spring Data Commons defines the following common annotations:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| `@CreatedBy` | Người dùng hoặc actor tạo entity. |
-| `@LastModifiedBy` | Người dùng hoặc actor sửa entity gần nhất. |
-| `@CreatedDate` | Thời điểm tạo entity. |
-| `@LastModifiedDate` | Thời điểm sửa entity gần nhất. |
+| `@CreatedBy` | The user or actor who created the entity. |
+| `@LastModifiedBy` | The user or actor who most recently modified the entity. |
+| `@CreatedDate` | When the entity was created. |
+| `@LastModifiedDate` | When the entity was most recently modified. |
 
-Ví dụ một entity có metadata auditing:
+Example of an entity with auditing metadata:
 
 ```java
 import java.time.Instant;
@@ -58,22 +58,22 @@ public class Document {
     @LastModifiedDate
     private Instant lastModifiedAt;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
-Các annotation mô tả ý nghĩa của property cho auditing infrastructure. Chúng không phải setter tự động và không tự lấy user hiện tại hoặc đồng hồ hệ thống nếu chưa có infrastructure được đăng ký.
+These annotations describe property semantics to the auditing infrastructure. They are not automatic setters and do not retrieve the current user or system clock unless auditing infrastructure is registered.
 
-Các kiểu thời gian được Spring Data Commons hỗ trợ gồm các kiểu ngày giờ JDK, `long`, `Long`, `java.util.Date` và `Calendar`. Hãy kiểm tra kiểu dữ liệu được hỗ trợ trong phiên bản Spring Data đang dùng nếu entity sử dụng kiểu tùy chỉnh.
+Time types supported by Spring Data Commons include JDK date/time types, `long`, `Long`, `java.util.Date`, and `Calendar`. Check the supported types in the Spring Data version you use if the entity uses custom types.
 
-## 3. AuditorAware và DateTimeProvider
+## 3. AuditorAware and DateTimeProvider
 
-Auditing cần hai nguồn thông tin:
+Auditing requires two sources of information:
 
-- **Actor hiện tại:** `AuditorAware<T>` cung cấp người dùng hoặc tiến trình đang thực hiện thao tác. Kiểu `T` phải tương thích với property được đánh dấu `@CreatedBy` và `@LastModifiedBy`.
-- **Thời gian hiện tại:** `DateTimeProvider` cung cấp thời điểm để ghi vào các property ngày giờ. Mặc định Spring Data Commons dùng `CurrentDateTimeProvider`; ứng dụng có thể cung cấp provider khác khi cấu hình auditing.
+- **Current actor:** `AuditorAware<T>` supplies the user or process executing the operation. Type `T` must be compatible with properties annotated with `@CreatedBy` and `@LastModifiedBy`.
+- **Current time:** `DateTimeProvider` supplies the timestamp written to date/time properties. By default, Spring Data Commons uses `CurrentDateTimeProvider`; the application can supply another provider when configuring auditing.
 
-Ví dụ `AuditorAware` đơn giản cho ứng dụng có actor được xác định ở tầng bảo mật:
+Example of a simple `AuditorAware` for an application whose actor is determined at the security layer:
 
 ```java
 import java.util.Optional;
@@ -86,55 +86,55 @@ class CurrentActorProvider implements AuditorAware<String> {
 
     @Override
     public Optional<String> getCurrentAuditor() {
-        // Lấy actor từ SecurityContext hoặc request context đã xác thực.
+        // Retrieve actor from SecurityContext or authenticated request context.
         return Optional.of("service-user");
     }
 }
 ```
 
-`"service-user"` chỉ là giá trị minh họa. Trong ứng dụng thật, không lấy `createdBy` hoặc `lastModifiedBy` trực tiếp từ một trường request do client tự khai báo. Actor phải đến từ nguồn danh tính đã xác thực, hoặc một định danh hệ thống được ứng dụng kiểm soát.
+`"service-user"` is only an illustrative value. In real applications, do not take `createdBy` or `lastModifiedBy` directly from a client-supplied request field. The actor must come from an authenticated identity source or an application-controlled system identifier.
 
-Nếu ứng dụng chỉ cần thời gian tạo/sửa mà không cần lưu người thực hiện, không bắt buộc phải cung cấp `AuditorAware`. Nếu cần ghi người tạo hoặc người sửa, phải có nguồn actor tương ứng.
+If the application only needs creation/modification timestamps without storing the actor, providing `AuditorAware` is not mandatory. If you need to record the creator or modifier, a corresponding actor source is required.
 
-## 4. Auditing phải được kích hoạt riêng theo store
+## 4. Auditing Must Be Enabled Separately per Store
 
-Spring Data Commons yêu cầu auditing infrastructure được đăng ký bằng cấu hình annotation hoặc XML. Cách bật cụ thể phụ thuộc module dữ liệu. Ví dụ, JPA có `@EnableJpaAuditing`; các module khác có annotation cấu hình riêng của chúng.
+Spring Data Commons requires auditing infrastructure to be registered via annotation or XML configuration. The exact activation mechanism depends on the data module. For example, JPA has `@EnableJpaAuditing`; other modules have their own configuration annotations.
 
-Với Spring Data KeyValue, cần phân biệt rõ:
+With Spring Data KeyValue, make a clear distinction:
 
-- `@EnableMapRepositories` kích hoạt Map repositories và cấu hình việc tạo repository.
-- `KeyValueTemplate` hỗ trợ phát application event qua `ApplicationEventPublisher`.
-- Các khả năng trên không đồng nghĩa auditing metadata đã được tự động điền.
+- `@EnableMapRepositories` enables Map repositories and configures repository creation.
+- `KeyValueTemplate` supports publishing application events via `ApplicationEventPublisher`.
+- These capabilities do not mean auditing metadata is populated automatically.
 
-Tài liệu Spring Data KeyValue hiện hành trình bày auditing ở phần Spring Data Commons dùng chung và yêu cầu xem cấu hình riêng theo store. Không nên tự suy ra có một annotation `@EnableKeyValueAuditing` chỉ từ việc module có `@CreatedDate` hoặc `@CreatedBy`. Hãy xác minh annotation/callback thực sự có trong phiên bản và adapter dự án đang sử dụng. Cũng không dùng `@EnableJpaAuditing` hoặc annotation của module khác để cấu hình Map adapter.
+Current Spring Data KeyValue documentation covers auditing in the shared Spring Data Commons section and instructs checking store-specific configuration. Do not assume an `@EnableKeyValueAuditing` annotation exists merely because `@CreatedDate` or `@CreatedBy` are available. Verify which annotations/callbacks actually exist in the project's version and adapter. Also do not use `@EnableJpaAuditing` or another module's annotation to configure the Map adapter.
 
-Nếu không có auditing integration riêng cho adapter KeyValue đang dùng, có hai hướng rõ ràng:
+When there is no dedicated auditing integration for the KeyValue adapter in use, there are two clear paths:
 
-1. Cập nhật audit fields trong service trước khi gọi `insert` hoặc `update`.
-2. Tự kết nối auditing với lifecycle event trước ghi của `KeyValueTemplate`, như ví dụ ở phần sau.
+1. Update audit fields in the service before calling `insert` or `update`.
+2. Wire auditing to `KeyValueTemplate`'s pre-write lifecycle events, as shown in the example below.
 
-## 5. Lifecycle event của KeyValueTemplate
+## 5. KeyValueTemplate Lifecycle Events
 
-Các event KeyValue là nested class bên trong `KeyValueEvent`, thuộc package `org.springframework.data.keyvalue.core.event`. Ví dụ:
+KeyValue events are nested classes inside `KeyValueEvent`, in the `org.springframework.data.keyvalue.core.event` package. Example:
 
 ```java
 import org.springframework.data.keyvalue.core.event.KeyValueEvent;
 ```
 
-Các event ghi dữ liệu thường dùng:
+Commonly used write events:
 
-| Thao tác | Event trước | Event sau |
+| Operation | Before Event | After Event |
 |---|---|---|
 | Insert | `KeyValueEvent.BeforeInsertEvent` | `KeyValueEvent.AfterInsertEvent` |
 | Update | `KeyValueEvent.BeforeUpdateEvent` | `KeyValueEvent.AfterUpdateEvent` |
 
-`BeforeInsertEvent` và `BeforeUpdateEvent` có `getPayload()` để lấy entity liên quan. Payload có thể null theo hợp đồng API, vì vậy listener nên kiểm tra null trước khi sử dụng. Event cũng mang thông tin key, keyspace và kiểu entity để listener có thể lọc đúng đối tượng.
+`BeforeInsertEvent` and `BeforeUpdateEvent` provide `getPayload()` to access the associated entity. Payloads may be null per the API contract, so listeners should check for null before using them. Events also carry key, keyspace, and entity type information so listeners can filter for the right objects.
 
-`KeyValueTemplate` triển khai `ApplicationEventPublisherAware`. Khi template được Spring quản lý trong `ApplicationContext`, Spring có thể inject `ApplicationEventPublisher`. `setEventTypesToPublish(...)` cho phép giới hạn những event type được phát; truyền `null` hoặc tập rỗng sẽ tắt việc phát event theo API của template.
+`KeyValueTemplate` implements `ApplicationEventPublisherAware`. When the template is managed by Spring inside `ApplicationContext`, Spring can inject `ApplicationEventPublisher`. `setEventTypesToPublish(...)` lets you restrict which event types are published; passing `null` or an empty set disables event publishing per the template API.
 
-Nếu tự tạo template ngoài Spring context, bạn phải kết nối publisher phù hợp nếu muốn listener nhận được event. Nếu template đã cấu hình lọc event, hãy chắc chắn các event trước ghi mà listener cần vẫn nằm trong danh sách được phát.
+If you instantiate the template manually outside the Spring context, you must wire an appropriate publisher if you want listeners to receive events. If the template already configures event filtering, make sure the pre-write events needed by your listener remain in the published list.
 
-Ví dụ cấu hình template chỉ phát hai event trước ghi để listener auditing xử lý:
+Example configuring a template to publish only the two pre-write events for an auditing listener:
 
 ```java
 import java.util.Set;
@@ -162,11 +162,11 @@ class MapConfiguration {
 }
 ```
 
-Vì `KeyValueTemplate` là bean do Spring quản lý và triển khai `ApplicationEventPublisherAware`, container sẽ inject publisher vào bean. `keyValueTemplateRef` bảo đảm Map repositories dùng đúng template đã cấu hình. Nếu dùng template mặc định do registrar tạo, hãy kiểm tra cách cấu hình tương ứng trong phiên bản đang dùng.
+Because `KeyValueTemplate` is a Spring-managed bean implementing `ApplicationEventPublisherAware`, the container injects the publisher into the bean. `keyValueTemplateRef` ensures Map repositories use this configured template. If using the default template created by the registrar, check the corresponding configuration approach in your version.
 
-## 6. Tự điền audit fields bằng listener trước ghi
+## 6. Populating Audit Fields Manually via Pre-Write Listeners
 
-Với adapter KeyValue chưa có auditing integration riêng, có thể dùng `BeforeInsertEvent` và `BeforeUpdateEvent` để cập nhật metadata ngay trước thao tác adapter. Ví dụ sau dùng một interface để xác định entity nào cần audit:
+For a KeyValue adapter without built-in auditing integration, you can use `BeforeInsertEvent` and `BeforeUpdateEvent` to update metadata right before the adapter operation. The following example uses an interface to identify which entities require auditing:
 
 ```java
 import java.time.Instant;
@@ -180,7 +180,7 @@ interface AuditedRecord {
 }
 ```
 
-Entity có thể triển khai interface này:
+An entity can implement this interface:
 
 ```java
 import java.time.Instant;
@@ -212,11 +212,11 @@ public class Document implements AuditedRecord {
     @Override
     public void setLastModifiedBy(String value) { this.lastModifiedBy = value; }
 
-    // Getter và constructor được lược bỏ.
+    // Getters and constructors omitted.
 }
 ```
 
-Listener cập nhật các trường theo loại thao tác:
+The listener updates fields according to the operation type:
 
 ```java
 import java.time.Clock;
@@ -265,13 +265,13 @@ class KeyValueAuditListener {
 }
 ```
 
-Đây là cơ chế auditing do ứng dụng tự xây. Giá trị fallback `"system"` là một lựa chọn chính sách; ứng dụng có thể chọn cách xử lý khác khi không xác định được actor. Điểm quan trọng là giữ `createdAt` và `createdBy` khi update, chỉ thay `lastModifiedAt` và `lastModifiedBy`.
+This is an application-built auditing mechanism. The `"system"` fallback value is a policy choice; the application may choose another behavior when the actor cannot be determined. The key is preserving `createdAt` and `createdBy` on update while changing only `lastModifiedAt` and `lastModifiedBy`.
 
-Ví dụ dùng entity mutable vì listener sửa trực tiếp object nhận được qua event payload. Nếu entity bất biến, listener không thể trả một instance mới thay thế payload qua chữ ký `@EventListener` thông thường. Khi đó, hãy tạo entity mới đã có audit metadata trong service trước khi gọi template, hoặc triển khai callback/hook tùy chỉnh có khả năng trả lại instance đã biến đổi.
+This example uses a mutable entity because the listener mutates the object received from the event payload in place. If the entity is immutable, a listener cannot return a new instance replacing the payload through a standard `@EventListener` signature. In that case, construct the new entity with audit metadata in the service before calling the template, or implement a custom callback/hook capable of returning the transformed instance.
 
-## 7. Vì sao phải xử lý ở event trước ghi?
+## 7. Why Process on Pre-Write Events?
 
-Nếu mục tiêu là lưu audit metadata cùng entity, các trường phải được cập nhật trước khi adapter ghi dữ liệu:
+If the goal is to store audit metadata together with the entity, the fields must be updated before the adapter writes the data:
 
 ```text
 Service
@@ -283,56 +283,56 @@ KeyValueTemplate.insert/update
 BeforeInsertEvent / BeforeUpdateEvent
   |
   v
-Audit listener cập nhật metadata
+Audit listener updates metadata
   |
   v
-KeyValueAdapter ghi entity
+KeyValueAdapter writes entity
   |
   v
 AfterInsertEvent / AfterUpdateEvent
 ```
 
-Listener sau ghi phù hợp để quan sát kết quả, ghi metric hoặc phát tín hiệu nội bộ. Nếu chỉ cập nhật `lastModifiedAt` trong `AfterUpdateEvent`, thay đổi đó xảy ra sau thao tác ghi và có thể chưa được lưu cùng entity. Muốn ghi lại lần nữa, listener phải gọi một thao tác ghi khác; việc này dễ tạo vòng lặp event và không nên làm một cách vô điều kiện.
+Post-write listeners are suited for observing results, recording metrics, or emitting internal signals. If you only update `lastModifiedAt` in `AfterUpdateEvent`, that change occurs after the write operation and may not be persisted with the entity. To write it again, the listener would have to trigger another write operation, which easily causes an event loop and should not be done unconditionally.
 
-## 8. Repository save và event thực tế
+## 8. Repository Save and Actual Events
 
-Repository `save(entity)` là abstraction theo miền. Việc nó dẫn tới insert hay update phụ thuộc cách repository xác định entity mới/cũ và implementation của phiên bản đang dùng. Khi auditing dựa trên hai event này, listener cần xử lý cả hai đường:
+Repository `save(entity)` is a domain-level abstraction. Whether it leads to insert or update depends on how the repository determines new vs. existing entities and the implementation of the version in use. When auditing relies on these two events, listeners must handle both paths:
 
-- Entity mới được lưu qua insert: đặt cả created fields và modified fields.
-- Entity đã tồn tại được lưu qua update: giữ nguyên created fields, cập nhật modified fields.
+- New entity saved via insert: set both created fields and modified fields.
+- Existing entity saved via update: preserve created fields and update modified fields.
 
-Không nên chỉ kiểm tra tên phương thức `save` rồi mặc định luôn có `BeforeInsertEvent`. Hãy xác nhận quy tắc `isNew`/ID và test event thực tế khi lưu entity mới cũng như entity đã tồn tại.
+Do not look solely at the `save` method name and assume `BeforeInsertEvent` will always fire. Verify the `isNew`/ID rules and test actual events when saving both new and existing entities.
 
-Nếu ứng dụng gọi trực tiếp adapter thay vì đi qua `KeyValueTemplate`, đừng mặc định application event của template sẽ được phát. Tương tự, các thao tác bulk hoặc đường ghi tùy chỉnh cần được kiểm tra riêng để bảo đảm audit metadata không bị bỏ sót.
+If the application calls the adapter directly instead of going through `KeyValueTemplate`, do not assume the template's application events will be published. Similarly, bulk operations or custom write paths should be inspected separately to ensure audit metadata is not missed.
 
-## 9. Những giới hạn và rủi ro cần quản lý
+## 9. Limitations and Risks to Manage
 
-**Event không phải transaction hook.** `AfterInsertEvent` hoặc `AfterUpdateEvent` chỉ cho biết thao tác template đã qua bước adapter tương ứng. Nó không tự bảo đảm commit, durability, replication hoặc rollback.
+**Events are not transaction hooks.** `AfterInsertEvent` or `AfterUpdateEvent` only indicates that the template operation passed through the corresponding adapter step. It does not guarantee commit, durability, replication, or rollback.
 
-**Listener có thể làm thay đổi thời gian ghi.** Listener đồng bộ chạy trong luồng publish event và có thể kéo dài thao tác ghi. Giữ logic audit ngắn, tránh gọi dịch vụ từ xa trong listener trước ghi.
+**Listeners can affect write latency.** Synchronous listeners run in the event-publishing flow and can lengthen write operations. Keep audit logic short and avoid remote service calls in pre-write listeners.
 
-**Listener lỗi có thể ảnh hưởng luồng ghi.** Nếu listener trước ghi ném exception, thao tác có thể không tiếp tục tới adapter. Nếu listener sau ghi ném exception, dữ liệu có thể đã được adapter thay đổi trước khi caller nhận lỗi. Cần kiểm thử và xác định chính sách xử lý.
+**Failing listeners can disrupt the write flow.** If a pre-write listener throws an exception, the operation may not proceed to the adapter. If a post-write listener throws an exception, data may already have been modified by the adapter before the caller receives the error. Test and define your handling policy.
 
-**Không ghi lại cùng entity vô điều kiện từ listener.** Gọi `insert` hoặc `update` trong listener của chính event đó có thể phát thêm event và tạo vòng lặp.
+**Do not unconditionally re-write the same entity from a listener.** Calling `insert` or `update` inside a listener for that same event can publish additional events and create a loop.
 
-**Auditing không thay thế audit trail.** Bốn trường created/modified chỉ giữ trạng thái gần nhất. Nếu cần lịch sử đầy đủ từng lần thay đổi, hãy lưu bản ghi audit riêng hoặc dùng event log có schema và chính sách retention rõ ràng.
+**Auditing does not replace an audit trail.** The four created/modified fields only retain the most recent state. If a complete history of every change is needed, store separate audit records or use an event log with a clear schema and retention policy.
 
-**Map adapter không có độ bền sau khi tiến trình dừng.** Audit fields có thể được điền đúng trong object và Map đang chạy, nhưng vẫn mất cùng dữ liệu khi Map trong bộ nhớ bị giải phóng. Muốn lưu audit lâu dài, backend phải có persistence phù hợp.
+**The Map adapter has no durability after the process stops.** Audit fields may be populated accurately on objects and in the running Map, yet still be lost along with the data when the in-memory Map is released. For long-term audit storage, the backend must support proper persistence.
 
-## 10. Kiểm thử auditing và lifecycle event
+## 10. Testing Auditing and Lifecycle Events
 
-Nên kiểm thử các tình huống sau với cùng `ApplicationContext`, `KeyValueTemplate` và adapter:
+Test the following scenarios using the same `ApplicationContext`, `KeyValueTemplate`, and adapter:
 
-1. Insert entity mới: `createdAt`, `createdBy`, `lastModifiedAt`, `lastModifiedBy` đều được điền.
-2. Update entity: `createdAt` và `createdBy` giữ nguyên; hai trường last-modified thay đổi.
-3. Entity không triển khai `AuditedRecord`: listener bỏ qua an toàn.
-4. Payload null: listener không ném `NullPointerException`.
-5. Không có actor: fallback hoặc chính sách lỗi được áp dụng nhất quán.
-6. Template bị cấu hình tắt event: test xác nhận listener không được gọi và tài liệu cấu hình ghi rõ hệ quả.
-7. Repository save entity mới và entity cũ: xác nhận event insert/update tương ứng trong phiên bản đang dùng.
-8. Listener ném exception: xác định thao tác adapter đã xảy ra hay chưa.
+1. Insert new entity: `createdAt`, `createdBy`, `lastModifiedAt`, and `lastModifiedBy` are all populated.
+2. Update entity: `createdAt` and `createdBy` remain unchanged; the two last-modified fields change.
+3. Entity not implementing `AuditedRecord`: listener safely skips it.
+4. Null payload: listener does not throw `NullPointerException`.
+5. Missing actor: fallback or error policy is applied consistently.
+6. Template configured with events disabled: tests confirm listeners are not called and configuration docs clearly state the consequence.
+7. Repository save of new and existing entities: confirm corresponding insert/update events in the version being used.
+8. Listener throws exception: verify whether the adapter operation occurred.
 
-Có thể inject một `Clock` cố định trong test để kiểm tra thời gian chính xác:
+You can inject a fixed `Clock` in tests to assert exact timestamps:
 
 ```java
 import java.time.Instant;
@@ -348,36 +348,36 @@ Clock auditClock() {
 }
 ```
 
-Với test update, dùng một thời điểm khác hoặc thay clock trong fixture để xác nhận `lastModifiedAt` thay đổi trong khi `createdAt` được giữ nguyên. Không dùng `Thread.sleep` để kiểm tra thời gian; clock cố định giúp test nhanh và xác định.
+For update tests, use a different instant or swap the clock in the test fixture to confirm `lastModifiedAt` changes while `createdAt` is preserved. Do not use `Thread.sleep` to test time; a fixed clock keeps tests fast and deterministic.
 
-## 11. Bài tập và checklist
+## 11. Exercises and Checklist
 
-**Bài 1 — Phân biệt event và audit metadata:** tạo listener ghi log `BeforeInsertEvent`/`AfterInsertEvent`, sau đó giải thích vì sao các trường `createdAt` không tự thay đổi chỉ vì listener đã nhận event.
+**Exercise 1 — Distinguish events and audit metadata:** create a listener logging `BeforeInsertEvent`/`AfterInsertEvent`, then explain why `createdAt` fields do not change automatically just because the listener received the event.
 
-**Bài 2 — Audit insert:** tạo `AuditedRecord`, `AuditorAware` và listener trước insert. Xác nhận created và modified metadata có cùng giá trị lúc tạo.
+**Exercise 2 — Audit insert:** create `AuditedRecord`, `AuditorAware`, and a pre-insert listener. Verify that created and modified metadata have the same values at creation time.
 
-**Bài 3 — Audit update:** cập nhật entity đã lưu. Xác nhận created fields được giữ nguyên và modified fields được cập nhật.
+**Exercise 3 — Audit update:** update a saved entity. Verify that created fields remain unchanged and modified fields are updated.
 
-**Bài 4 — Event publishing:** cấu hình template chỉ phát hai event trước ghi cần thiết; kiểm tra các event sau ghi không còn được phát và giải thích vì sao điều đó không ảnh hưởng đến việc cập nhật audit fields.
+**Exercise 4 — Event publishing:** configure the template to publish only the two required pre-write events; verify post-write events are no longer published and explain why that does not affect updating audit fields.
 
-**Bài 5 — Immutable entity:** thiết kế một entity bất biến và so sánh cách cập nhật audit metadata trong service với cách listener sửa mutable object.
+**Exercise 5 — Immutable entity:** design an immutable entity and compare updating audit metadata in the service versus mutating a mutable object in a listener.
 
-**Bài 6 — Lịch sử thay đổi:** mở rộng ví dụ để ghi một bản ghi audit riêng cho mỗi lần update; thiết kế ID, thời gian, actor và nội dung thay đổi cần lưu.
+**Exercise 6 — Change history:** extend the example to write a separate audit record for each update; design the ID, timestamp, actor, and change details to store.
 
-- [ ] Tôi phân biệt được lifecycle event với auditing metadata.
-- [ ] Tôi biết `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate` và `@LastModifiedDate` chỉ có tác dụng khi auditing infrastructure được kích hoạt.
-- [ ] Tôi hiểu vai trò của `AuditorAware` và `DateTimeProvider`.
-- [ ] Tôi không nhầm `@EnableMapRepositories` với cấu hình auditing.
-- [ ] Tôi biết event KeyValue là nested class của `KeyValueEvent`.
-- [ ] Tôi kiểm tra `KeyValueTemplate` có publisher và event types phù hợp.
-- [ ] Tôi cập nhật audit fields trước thao tác ghi.
-- [ ] Tôi giữ nguyên created metadata khi update.
-- [ ] Tôi kiểm thử entity mới, entity cũ, actor vắng mặt và listener lỗi.
-- [ ] Tôi không xem event là transaction commit hoặc bảo đảm durability.
+- [ ] I can distinguish lifecycle events from auditing metadata.
+- [ ] I know `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate`, and `@LastModifiedDate` take effect only when auditing infrastructure is enabled.
+- [ ] I understand the roles of `AuditorAware` and `DateTimeProvider`.
+- [ ] I do not confuse `@EnableMapRepositories` with auditing configuration.
+- [ ] I know KeyValue events are nested classes of `KeyValueEvent`.
+- [ ] I verify that `KeyValueTemplate` has an appropriate publisher and event types.
+- [ ] I update audit fields before the write operation.
+- [ ] I preserve created metadata on update.
+- [ ] I test new entities, existing entities, missing actors, and failing listeners.
+- [ ] I do not treat events as transaction commits or durability guarantees.
 
-Lifecycle event cho biết thao tác KeyValue đang diễn ra; auditing ghi lại ai và khi nào dữ liệu được tạo hoặc sửa. Khi cần audit metadata, hãy cấu hình auditing infrastructure tương thích với store hoặc chủ động tích hợp qua event trước ghi. Việc tách bạch hai trách nhiệm này giúp dữ liệu kiểm toán được điền có chủ đích, dễ kiểm thử và không phụ thuộc vào giả định rằng event tự động cập nhật entity.
+Lifecycle events indicate that a KeyValue operation is occurring; auditing records who created or modified data and when. When audit metadata is needed, configure store-compatible auditing infrastructure or integrate intentionally through pre-write events. Separating these two responsibilities ensures audit data is populated deliberately, remains easy to test, and does not rely on false assumptions that events automatically update entities.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/keyvalue/reference/data-commons/auditing.html)
 - [Spring Data KeyValue — KeyValueTemplate API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueTemplate.html)

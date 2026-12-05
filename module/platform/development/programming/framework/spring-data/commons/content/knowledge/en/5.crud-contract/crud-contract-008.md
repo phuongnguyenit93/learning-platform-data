@@ -1,73 +1,73 @@
-# Phát hiện entity mới, version và khả năng optimistic locking
+# New-Entity Detection, Versioning, and Optimistic Locking Capabilities
 
-Một đối tượng Java vừa được tạo bằng `new` chưa chắc được Spring Data nhận diện là entity mới. Một entity có ID khác null cũng chưa chắc đã tồn tại trong kho dữ liệu. Và một lời gọi `save` thành công trong luồng đơn lẻ chưa chứng minh nó được bảo vệ trước cập nhật đồng thời.
+A Java object just created with `new` is not necessarily recognized by Spring Data as a new entity. An entity with a non-null ID does not necessarily already exist in the data store. And a `save` call succeeding in a single-threaded flow does not prove it is protected against concurrent updates.
 
-Trong chương **Hợp đồng CRUD** của Spring Data Commons (`SPRING_DATA_COMMONS`), bài này nối ba khái niệm có liên quan nhưng có trách nhiệm khác nhau: **phát hiện entity mới**, **thuộc tính version** và **optimistic locking**. Commons cung cấp abstraction và metadata dùng chung; cách một module dùng chúng để lưu dữ liệu và phát hiện xung đột cần được hiểu theo khả năng của store.
+In the **CRUD Contract** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), this lesson connects three related concepts with distinct responsibilities: **new-entity detection**, **version properties**, and **optimistic locking**. Commons supplies shared abstractions and metadata; how a module uses them to store data and detect conflicts must be understood in terms of the store's capabilities.
 
-Ví dụ cụ thể dùng Spring Data JPA với Jakarta Persistence. Những phần có `EntityManager`, `persist`, `merge` hoặc annotation JPA thuộc đường triển khai JPA. Không áp dụng nguyên các chi tiết đó cho JDBC, MongoDB hay repository reactive chỉ vì chúng cùng xuất hiện trong hệ sinh thái Spring Data.
+Concrete examples use Spring Data JPA with Jakarta Persistence. Parts involving `EntityManager`, `persist`, `merge`, or JPA annotations belong to the JPA implementation path. Do not carry those details wholesale over to JDBC, MongoDB, or reactive repositories merely because they appear in the Spring Data ecosystem.
 
-## 1. Ba câu hỏi khác nhau trong một lần lưu
+## 1. Three Different Questions in One Save
 
-Giả sử ứng dụng quản lý lượng hàng có thể đặt của một mặt hàng:
+Suppose an application manages reservable inventory for an item:
 
 ```text
 StockItem
-├── id: định danh mặt hàng được quản lý
-├── sku: mã hàng
-├── available: lượng còn có thể đặt
-└── version: phiên bản dùng cho cơ chế kiểm soát đồng thời
+├── id: managed item identifier
+├── sku: item code
+├── available: quantity still available to reserve
+└── version: version used for concurrency control
 ```
 
-Khi gọi `save(item)`, có ít nhất ba câu hỏi cần phân biệt:
+When calling `save(item)`, there are at least three distinct questions:
 
-| Câu hỏi | Trách nhiệm |
+| Question | Responsibility |
 | --- | --- |
-| Đối tượng này được coi là mới hay đã có trạng thái persistence? | Cơ chế nhận diện mới của module và metadata của mô hình. |
-| Đối tượng mang phiên bản nào của dữ liệu? | Thuộc tính version và trạng thái đã được đọc hoặc cấp khi lưu. |
-| Dữ liệu có bị thay đổi kể từ phiên bản người gọi đang giữ không? | Điều kiện ghi và cơ chế optimistic locking được store thực thi. |
+| Is this object treated as new or already persisted? | The module's new-entity detection mechanism and model metadata. |
+| Which version of the data does the object carry? | The version property and state read or assigned on save. |
+| Has the data changed since the version the caller holds? | Write condition and optimistic locking enforced by the store. |
 
-Một giá trị version có thể tham gia cả việc nhận diện mới lẫn kiểm tra xung đột. Điều đó không có nghĩa hai bước là một:
+A version value can participate in both new-entity detection and conflict checking. That does not make the two steps the same:
 
-- Nhận diện mới thường quyết định trước hoặc trong quá trình chọn đường lưu.
-- Kiểm tra optimistic locking phải đối chiếu với trạng thái trong store theo cách tránh được khoảng trống cạnh tranh ở thao tác ghi.
+- New-entity detection generally decides before or during choosing the save path.
+- Optimistic locking checks must compare against stored state in a way that closes the race window on the write operation.
 
 ```mermaid
 flowchart TD
-    SAVE[Nhận yêu cầu save] --> NEW[Đánh giá trạng thái mới theo module]
-    NEW --> CREATE[Đường tạo mới]
-    NEW --> UPDATE[Đường lưu trạng thái đã có]
-    CREATE --> RESULT[Kết quả lưu hoặc lỗi]
-    UPDATE --> CHECK[Kiểm tra điều kiện ghi và version nếu được hỗ trợ]
+    SAVE[Receive save request] --> NEW[Evaluate new status per module]
+    NEW --> CREATE[Creation path]
+    NEW --> UPDATE[Save path for existing state]
+    CREATE --> RESULT[Save result or error]
+    UPDATE --> CHECK[Check write condition and version if supported]
     CHECK --> RESULT
 ```
 
-Sơ đồ mô tả trách nhiệm khái niệm. Nó không khẳng định mỗi module đều có đúng hai câu lệnh database hoặc cùng một thuật toán nội bộ.
+The diagram illustrates conceptual responsibilities. It does not claim every module executes exactly two database statements or uses the same internal algorithm.
 
-## 2. Entity mới không đồng nghĩa vừa tạo instance Java
+## 2. A New Entity Is Not the Same as a Newly Created Java Instance
 
-### 2.1. Instance mới có thể đại diện dữ liệu đã có
+### 2.1. A New Instance Can Represent Existing Data
 
-Một request có thể được chuyển thành một instance Java mới chứa ID và version của dữ liệu đã đọc trước đó. Instance này mới trong bộ nhớ, nhưng nghiệp vụ đang yêu cầu cập nhật một bản ghi có sẵn.
+A request can be mapped into a freshly allocated Java instance holding the ID and version of previously read data. That instance is new in memory, yet business logic is requesting an update to an existing record.
 
-Ngược lại, ứng dụng có thể cấp UUID cho một aggregate ngay từ constructor. Instance ấy có ID khác null trước khi được lưu lần đầu.
+Conversely, an application can assign a UUID to an aggregate right in its constructor. That instance already has a non-null ID before being saved for the first time.
 
 ```text
-Tình huống A: new object + ID rỗng       -> có thể là yêu cầu tạo mới
-Tình huống B: new object + ID được cấp  -> vẫn có thể là yêu cầu tạo mới
-Tình huống C: new object + ID/version cũ -> có thể đại diện dữ liệu đã tồn tại
+Scenario A: new object + empty ID          -> may be a creation request
+Scenario B: new object + pre-assigned ID   -> can still be a creation request
+Scenario C: new object + existing ID/ver   -> may represent existing data
 ```
 
-Không dùng thời điểm cấp phát đối tượng Java để thay cho chiến lược nhận diện persistence.
+Do not use Java object allocation timing in place of a persistence detection strategy.
 
-### 2.2. ID là tín hiệu, không phải truy vấn chứng minh tồn tại
+### 2.2. ID Is a Signal, Not an Existence Proof Query
 
-Hạ tầng Spring Data có các chiến lược nhận diện mới dựa trên metadata, chẳng hạn xem xét ID, version hoặc ủy quyền cho `Persistable.isNew()`. Chi tiết và thứ tự ưu tiên phải được xác định ở module đang dùng.
+Spring Data infrastructure has metadata-based new-entity detection strategies, such as inspecting the ID, version, or delegating to `Persistable.isNew()`. Details and precedence must be checked for the module in use.
 
-Với chiến lược dựa trên ID, một ID tham chiếu bằng null thường là tín hiệu mới; khi ID là kiểu nguyên thủy số, một số hạ tầng sử dụng giá trị không như tín hiệu mặc định. Không đồng nhất `Long` bằng `0L` với một ID nguyên thủy `long` bằng `0`, và không suy rộng quy tắc này sang mọi mapping.
+Under ID-based strategies, a null reference ID is typically a new-entity signal; when the ID is a numeric primitive, some infrastructure uses zero as the default signal. Do not equate a `Long` equal to `0L` with a primitive `long` ID equal to `0`, and do not generalize this rule across all mappings.
 
-Quan trọng hơn, nhận diện từ metadata không nhất thiết thực hiện `existsById` trước mỗi lần lưu. “Không mới” theo chiến lược không phải bằng chứng rằng bản ghi chắc chắn còn tồn tại ở thời điểm ghi.
+More importantly, metadata-based detection does not necessarily run `existsById` before every save. Being "not new" under the strategy is not proof that the record definitely still exists at write time.
 
-### 2.3. Tự kiểm tra tồn tại cũng không xóa được cuộc đua
+### 2.3. Checking Existence Yourself Does Not Eliminate Races Either
 
 ```java
 if (repository.existsById(id)) {
@@ -75,13 +75,13 @@ if (repository.existsById(id)) {
 }
 ```
 
-Giữa hai lời gọi, một luồng khác có thể sửa hoặc xóa dữ liệu. Nếu yêu cầu là ghi dựa trên một phiên bản đã đọc, cần điều kiện ghi hoặc cơ chế kiểm soát đồng thời thích hợp, không chỉ một phép kiểm tra tồn tại tách rời.
+Between the two calls, another thread can modify or delete the data. If the requirement is to write based on a previously read version, you need a write condition or proper concurrency control, not just a detached existence check.
 
-## 3. Spring Data JPA nhận diện mới như thế nào?
+## 3. How Does Spring Data JPA Detect New Entities?
 
-Với chiến lược mặc định của Spring Data JPA, một thuộc tính version **không phải kiểu nguyên thủy** được xem xét trước. Nếu có thuộc tính đó và giá trị là null, entity được coi là mới. Khi không có version phù hợp cho cách kiểm tra này, việc xem xét ID được sử dụng theo cơ chế tương ứng.
+Under Spring Data JPA's default strategy, a **non-primitive** version property is inspected first. If such a property exists and its value is null, the entity is considered new. When no version property qualifies for this check, ID inspection is used via the corresponding mechanism.
 
-Ví dụ một entity có:
+Example of an entity with:
 
 ```java
 @Id
@@ -92,59 +92,59 @@ private Long id;
 private Long version;
 ```
 
-Cách đọc những trạng thái thường gặp:
+How to interpret common states:
 
-| Trạng thái mô hình | Cách hiểu theo chiến lược JPA nêu trên |
+| Model state | Interpretation under the JPA strategy above |
 | --- | --- |
-| `id == null`, `version == null` | Entity được nhận diện là mới. |
-| ID đã được ứng dụng gán, `version == null` | Version nullable vẫn có thể giúp nhận diện mới, nếu mapping dùng ID gán sẵn phù hợp. |
-| ID đã có, version đã được persistence provider thiết lập | Entity thường đi theo đường không mới. |
-| ID đã có, không khai báo version dùng được cho nhận diện mới | Cơ chế nhận diện dựa vào ID cần được xem xét. |
-| ID đã có, version cũ so với database | Không mới; đây có thể là tình huống xung đột khi ghi, không phải một yêu cầu tạo mới. |
+| `id == null`, `version == null` | Entity is detected as new. |
+| ID already assigned by application, `version == null` | Nullable version can still mark it as new, if mapping uses assigned IDs properly. |
+| ID present, version already set by persistence provider | Entity typically follows the non-new path. |
+| ID present, no version declared usable for new detection | ID-based detection mechanism must be examined. |
+| ID present, version stale compared to database | Not new; this may be a write conflict rather than a creation request. |
 
-Hàng về ID gán sẵn là một phương án mapping khác với field `@GeneratedValue` trong đoạn mã đầu. Không vừa yêu cầu provider sinh ID vừa tùy tiện gán ID để thử một chiến lược khác.
+The assigned-ID row represents a different mapping strategy from the `@GeneratedValue` field in the initial snippet. Do not simultaneously ask the provider to generate an ID and arbitrarily assign an ID to test another strategy.
 
-Spring Data JPA thường dùng `EntityManager.persist` cho đường mới và `EntityManager.merge` cho đường không mới. Đây không phải cam kết rằng `persist` luôn phát SQL ngay hoặc `merge` luôn chỉ có đúng một câu `UPDATE`.
+Spring Data JPA typically uses `EntityManager.persist` for the new path and `EntityManager.merge` for the non-new path. That is not a promise that `persist` always emits SQL immediately or that `merge` always issues exactly one `UPDATE`.
 
-### 3.1. Vì sao version nullable có ích?
+### 3.1. Why Is a Nullable Version Useful?
 
-Một thuộc tính `Long version` có thể biểu diễn trạng thái chưa được persistence provider thiết lập bằng null. Sau khi đã lưu và nạp trạng thái phù hợp, nó có một giá trị version do provider quản lý.
+A `Long version` property can represent the "not yet set by the persistence provider" state using null. After saving and reloading state appropriately, it holds a provider-managed version value.
 
 ```java
 @Version
 private Long version;
 ```
 
-Không tự khởi tạo field này bằng `0L` chỉ để tránh null. Với chiến lược nhận diện nêu trên, giá trị khác null có thể làm entity mới bị nhận diện là không mới.
+Do not initialize this field to `0L` manually just to avoid null. Under the detection strategy above, a non-null value can cause a new entity to be detected as not new.
 
-Cũng không viết nghiệp vụ dựa trên giả định mọi provider và store đều cấp cùng một version ban đầu. Trong ví dụ cập nhật, ta chỉ cần biết version đã được thiết lập và được cơ chế hỗ trợ quản lý đúng.
+Nor should you write business logic assuming every provider and store assigns the same initial version number. In the update example, we only need to know that the version was set and is properly managed by the supporting mechanism.
 
-### 3.2. Version nguyên thủy cần được phân biệt
+### 3.2. Primitive Versions Must Be Distinguished
 
 ```java
 @Version
 private long version;
 ```
 
-Trong JPA, giá trị không có thể là một version đầu tiên hợp lệ. Spring Data JPA không dùng version nguyên thủy theo cách kiểm tra null để nhận diện mới; nó quay về cơ chế nhận diện phù hợp khác, chẳng hạn ID.
+In JPA, zero can be a valid initial version. Spring Data JPA does not use a primitive version's null check to detect newness; it falls back to another suitable detection mechanism, such as the ID.
 
-Vì vậy, không dùng quy tắc “version bằng không thì chắc chắn mới” cho JPA. Điều này khác với những chiến lược metadata có thể coi số không là tín hiệu mặc định trong một số module hoặc kiểu thuộc tính khác.
+Therefore, do not apply a rule "zero version definitely means new" for JPA. This differs from metadata strategies that may treat zero as a default signal in certain other modules or property types.
 
-### 3.3. Nhận diện mới sai có thể gây hậu quả gì?
+### 3.3. What Can Mis-Detecting Newness Cause?
 
-- Một entity mới với ID gán sẵn nhưng không có chiến lược phù hợp có thể đi vào đường merge ngoài ý định, tạo thêm truy cập hoặc hành vi phụ thuộc mapping/provider.
-- Một entity đã tồn tại bị đánh dấu mới có thể đi vào đường tạo mới và gặp lỗi định danh hoặc ràng buộc.
-- Một đối tượng dựng thiếu version có thể bị coi là mới thay vì được xem như bản cập nhật hợp lệ.
+- A new entity with an assigned ID and no suitable strategy can unintentionally take the `merge` path, creating extra queries or mapping/provider-dependent behavior.
+- An existing entity marked as new can take the creation path and fail with identifier or constraint errors.
+- A reconstructed object missing its version can be treated as new instead of a valid update.
 
-Không chữa những tình huống này bằng cách sửa version thủ công đến khi hết lỗi. Cần kiểm tra nguồn của đối tượng, cơ chế cấp ID và chiến lược nhận diện mới.
+Do not fix these situations by manually tweaking version numbers until errors stop. Inspect where the object came from, the ID-allocation strategy, and the new-entity detection strategy.
 
-## 4. Khi nào cần `Persistable.isNew()`?
+## 4. When Is `Persistable.isNew()` Needed?
 
-`Persistable<ID>` là abstraction Commons cho phép mô hình cung cấp ID và tín hiệu mới. Trong module có hỗ trợ cơ chế này, hạ tầng có thể ủy quyền việc nhận diện cho `isNew()`.
+`Persistable<ID>` is a Commons abstraction allowing a model to provide its ID and newness signal. In modules supporting this mechanism, infrastructure can delegate detection to `isNew()`.
 
-Một trường hợp thường gặp là ID được gán từ ứng dụng trước khi lưu, trong khi mô hình không dùng version nullable để hỗ trợ nhận diện mới.
+A common case is when IDs are assigned by the application before saving while the model does not use a nullable version to assist new-entity detection.
 
-Ví dụ một lớp cơ sở dành riêng cho JPA:
+Example of a JPA-specific base class:
 
 ```java
 import java.util.Objects;
@@ -190,39 +190,39 @@ public abstract class AssignedIdEntity implements Persistable<UUID> {
 }
 ```
 
-Đây là lớp cơ sở; entity cụ thể cần kế thừa, được mapping và đáp ứng yêu cầu của JPA. Do field ID mang annotation trên field, ví dụ dùng kiểu truy cập field của JPA. `newEntity` là trạng thái hỗ trợ vòng đời, không được mapping thành cột.
+This is a base class; concrete entities must extend it, be mapped, and satisfy JPA requirements. Because the ID field carries field annotations, the example uses JPA field access. `newEntity` is lifecycle helper state and is not mapped to a column.
 
-Các annotation `PostPersist`, `PostLoad` và `Transient` trong ví dụ thuộc JPA. Với module khác, phải thiết kế cơ chế chuyển trạng thái tương ứng, không mang nguyên callback JPA sang đó.
+The `PostPersist`, `PostLoad`, and `Transient` annotations in the example belong to JPA. For other modules, design the corresponding state-transition mechanism rather than copying JPA callbacks verbatim.
 
-### 4.1. Trách nhiệm đi kèm với cờ mới
+### 4.1. Responsibilities Accompanying the New Flag
 
-- Entity do ứng dụng tạo để lưu lần đầu có cờ phù hợp với yêu cầu tạo mới.
-- Entity được nạp từ persistence chuyển sang trạng thái không mới.
-- Không trả `true` vĩnh viễn chỉ vì muốn tránh đường cập nhật.
-- Khi dựng lại đối tượng từ request hoặc message, không mặc định constructor với cờ mới phản ánh đúng mục đích cập nhật.
+- An entity created by the application for initial save carries a flag matching creation intent.
+- An entity loaded from persistence transitions to non-new state.
+- Do not return `true` forever merely to avoid the update path.
+- When reconstructing an object from a request or message, do not assume a constructor setting the new flag reflects update intent accurately.
 
-`PostPersist` cũng không phải thông báo rằng toàn bộ giao dịch đã commit. Nếu giao dịch rollback sau callback, trạng thái trong instance có thể không còn phản ánh sự tồn tại thực tế trong database. Không tái sử dụng mù quáng instance đó cho lần thử tiếp theo.
+`PostPersist` is also not a notification that the entire transaction committed. If the transaction rolls back after the callback, the state on the instance may no longer reflect real database existence. Do not blindly reuse that instance for a subsequent attempt.
 
-### 4.2. `isNew()` không cung cấp optimistic locking
+### 4.2. `isNew()` Does Not Provide Optimistic Locking
 
-Cờ mới chỉ giúp chọn đường xử lý trạng thái persistence. Nó không kiểm tra một người khác đã sửa dữ liệu hay chưa.
+The new flag only helps choose the persistence state-handling path. It does not check whether someone else modified the data.
 
-Nếu entity vừa implement `Persistable` vừa có version, cần phân biệt hai vai trò: `isNew()` có thể quyết định nhận diện mới theo cơ chế module, còn version tham gia kiểm soát cập nhật khi store hỗ trợ. Không thêm `Persistable` chỉ với mục đích “bật khóa lạc quan”.
+If an entity both implements `Persistable` and has a version, keep the two roles distinct: `isNew()` can drive new-entity detection under the module's mechanism, while `version` participates in update control when the store supports it. Do not add `Persistable` merely to "enable optimistic locking."
 
-## 5. Optimistic locking giải quyết lost update như thế nào?
+## 5. How Does Optimistic Locking Solve Lost Updates?
 
-Giả sử lượng hàng ban đầu là `10`, version minh họa là `7`. Hai yêu cầu đọc cùng trạng thái trước khi yêu cầu nào ghi:
+Suppose initial stock is `10` and the illustrative version is `7`. Two requests read the same state before either writes:
 
-| Bước | Yêu cầu A | Yêu cầu B | Database |
+| Step | Request A | Request B | Database |
 | --- | --- | --- | --- |
-| 1 | Đọc `available=10`, `version=7` | | `10`, version `7` |
-| 2 | | Đọc `available=10`, `version=7` | Chưa đổi |
-| 3 | Đặt 3, muốn ghi lượng còn `7` | | Ghi thành công, version đổi |
-| 4 | | Đặt 4 từ bản đọc cũ, muốn ghi lượng còn `6` | Version đã khác `7` |
+| 1 | Reads `available=10`, `version=7` | | `10`, version `7` |
+| 2 | | Reads `available=10`, `version=7` | Unchanged |
+| 3 | Reserves 3, wants to write remaining `7` | | Write succeeds, version changes |
+| 4 | | Reserves 4 from stale read, wants to write remaining `6` | Version is no longer `7` |
 
-Nếu B ghi đè không có điều kiện phù hợp, database có thể kết thúc ở `6`, làm mất tác động của lần đặt 3 từ A. Đây là một dạng lost update.
+If B overwrites without an appropriate condition, the database can end at `6`, losing the effect of A reserving 3. That is a form of lost update.
 
-Với optimistic locking bằng version, ý tưởng ghi thường có dạng:
+With version-based optimistic locking, the write idea typically takes the shape:
 
 ```sql
 UPDATE stock_items
@@ -232,27 +232,27 @@ WHERE id = :id
   AND version = :expected_version;
 ```
 
-Câu SQL chỉ minh họa điều kiện ghi trên kho quan hệ, không phải SQL chính xác bắt buộc của mọi provider. Nếu không có hàng nào còn khớp version kỳ vọng, triển khai có cơ sở phát hiện xung đột thay vì coi thao tác là cập nhật thành công bình thường.
+This SQL only illustrates the write condition in a relational store, not mandatory exact SQL for every provider. If zero rows still match the expected version, the implementation has grounds to detect a conflict rather than treating the operation as a normal successful update.
 
-Điểm quyết định là **điều kiện version gắn với thao tác ghi**. Đọc version trước rồi thực hiện một lệnh ghi không có điều kiện không tạo ra cùng bảo đảm: vẫn có thể có thay đổi xen vào giữa.
+The decisive factor is **attaching the version condition to the write operation**. Reading the version beforehand and then running an unconditional write does not create the same guarantee: changes can still slip in between.
 
-### 5.1. Version không phải số lần người dùng bấm lưu
+### 5.1. Version Is Not How Many Times a User Clicked Save
 
-Version phục vụ cơ chế persistence và kiểm soát đồng thời. Không dùng nó làm số hóa đơn, thứ tự nghiệp vụ hoặc bộ đếm mà ứng dụng tùy ý tăng.
+Version serves persistence and concurrency control. Do not use it as an invoice number, business sequence, or a counter incremented arbitrarily by application logic.
 
-Một lần nghiệp vụ có thể tạo ra những đường đồng bộ khác nhau. Cách cấp và tăng version phải do cơ chế được module hỗ trợ quản lý, trừ khi đang chủ đích xây dựng một thao tác tùy biến với đầy đủ điều kiện và trách nhiệm tương ứng.
+One business operation can produce different synchronization paths. Version allocation and increments should be managed by the module-supported mechanism, unless you are intentionally building a custom operation with full corresponding conditions and responsibilities.
 
-### 5.2. Xung đột không chỉ đến từ hai người sửa cùng lúc
+### 5.2. Conflicts Do Not Only Come from Two People Editing Simultaneously
 
-Một đối tượng có thể giữ version cũ do nằm trong bộ nhớ lâu, do một message đến trễ hoặc do bản ghi đã bị thay đổi/xóa trước đó. Cơ chế không cần hai luồng đang chạy đúng cùng một mili giây mới phát hiện được trạng thái cũ.
+An object can carry a stale version from sitting in memory for a long time, from a delayed message, or because the record was previously modified or deleted. The mechanism does not require two threads running at the exact same millisecond to detect stale state.
 
-Version cũng khác auditing: thời điểm sửa và người sửa giúp truy vết, nhưng không tự tạo điều kiện cập nhật nguyên tử như cơ chế version hỗ trợ.
+Version also differs from auditing: modification timestamps and actors help with traceability, but do not automatically create atomic update conditions the way version mechanisms support.
 
-## 6. Ví dụ JPA: lưu lượng hàng với version
+## 6. JPA Example: Saving Stock Quantities with Version
 
-Các đoạn mã sau thuộc một ứng dụng đã có Spring Data JPA, JPA provider, driver và cấu hình database phù hợp. Chúng minh họa mô hình và đường ghi, không phải toàn bộ project.
+The following snippets belong to an application that already has Spring Data JPA, a JPA provider, a driver, and suitable database configuration. They illustrate the model and write path, not an entire project.
 
-### 6.1. Entity có version do provider quản lý
+### 6.1. Entity with Provider-Managed Version
 
 ```java
 package com.example.inventory;
@@ -287,10 +287,10 @@ public class StockItem {
 
     public StockItem(String sku, int available) {
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("SKU không được rỗng");
+            throw new IllegalArgumentException("SKU must not be blank");
         }
         if (available < 0) {
-            throw new IllegalArgumentException("Lượng hàng không được âm");
+            throw new IllegalArgumentException("Stock quantity must not be negative");
         }
         this.sku = sku;
         this.available = available;
@@ -298,7 +298,7 @@ public class StockItem {
 
     public void reserve(int quantity) {
         if (quantity <= 0 || quantity > available) {
-            throw new IllegalArgumentException("Số lượng đặt không hợp lệ");
+            throw new IllegalArgumentException("Invalid reservation quantity");
         }
         available -= quantity;
     }
@@ -321,9 +321,9 @@ public class StockItem {
 }
 ```
 
-Không cung cấp setter nghiệp vụ để tùy ý sửa version. Đối tượng mới có ID và version null; persistence provider quản lý các giá trị ấy theo mapping.
+Do not expose a business setter to arbitrarily modify `version`. A new object has null ID and version; the persistence provider manages those values according to mapping.
 
-### 6.2. Repository và service
+### 6.2. Repository and Service
 
 ```java
 package com.example.inventory;
@@ -352,32 +352,32 @@ public class InventoryService {
     @Transactional
     public void reserve(Long id, int quantity) {
         StockItem item = items.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy mặt hàng"));
+            .orElseThrow(() -> new IllegalArgumentException("Item not found"));
         item.reserve(quantity);
         items.save(item);
     }
 }
 ```
 
-Service thể hiện ý định nghiệp vụ: đọc lượng hàng, kiểm tra yêu cầu, thay đổi và lưu trong một ranh giới giao dịch phù hợp. Trong JPA, entity đang managed còn có dirty checking; lời gọi `save` ở đây giữ đường điều phối rõ ràng, không biến dirty checking thành bảo đảm chung của Commons.
+The service expresses business intent: read stock, validate the request, mutate, and save inside an appropriate transaction boundary. In JPA, managed entities also have dirty checking; the `save` call here keeps the orchestration path explicit without turning dirty checking into a universal Commons guarantee.
 
-Nếu hai giao dịch đọc cùng version rồi ghi cạnh tranh, cơ chế JPA/version có thể làm một giao dịch thất bại khi đồng bộ hoặc commit. Chỉ kiểm tra `quantity <= available` trong bộ nhớ chưa đủ để phát hiện mọi thay đổi đã xảy ra sau lần đọc.
+If two transactions read the same version and write concurrently, the JPA/version mechanism can cause one transaction to fail at synchronization or commit. Checking `quantity <= available` in memory alone is not enough to detect changes that occurred after the read.
 
-Không xây phản hồi với giả định version mới luôn đã có ngay sau `save` trong thân giao dịch. Thời điểm đồng bộ và tăng version có thể phụ thuộc provider; nếu cần công bố trạng thái sau ghi, thiết kế điểm quan sát phù hợp với ranh giới hoàn tất giao dịch.
+Do not build responses assuming the new version is always immediately present right after `save` inside the transaction body. Synchronization and version increment timing can depend on the provider; if you need to publish post-write state, design the observation point around transaction completion boundaries.
 
-## 7. Kiểm chứng xung đột bằng hai bản đọc cũ
+## 7. Verifying Conflicts with Two Stale Reads
 
-Không cần dùng thời gian chờ hoặc hai luồng khó điều khiển để kiểm tra trường hợp version cũ. Có thể đọc hai snapshot trước, ghi snapshot A thành công rồi thử ghi snapshot B.
+You do not need sleeps or hard-to-control two-thread timing to test the stale-version case. You can read two snapshots first, save snapshot A successfully, and then attempt to save snapshot B.
 
-Đoạn test sau giả định:
+The test snippet below assumes:
 
-- Có application context JPA quét được entity và repository ở trên.
-- Profile `test` kết nối database dành riêng cho kiểm thử, schema đã được chuẩn bị.
-- Có JUnit Jupiter, AssertJ và thư viện test Spring Boot phù hợp.
-- Không có giao dịch test bao ngoài; mỗi lần dùng `TransactionTemplate` bên dưới tạo một ranh giới riêng trong bối cảnh này.
-- Không chạy các thao tác cleanup cạnh tranh trên cùng database.
+- A JPA application context exists that scans the entity and repository above.
+- Profile `test` connects to a dedicated test database with schema prepared.
+- JUnit Jupiter, AssertJ, and appropriate Spring Boot test libraries are present.
+- There is no outer test transaction; each `TransactionTemplate` call below creates a separate boundary in this context.
+- No concurrent cleanup tasks run against the same database.
 
-Ví dụ cấu hình cho database H2 nhúng ở môi trường test có thể dùng `generate-unique-name: true` và `ddl-auto: create-drop`, với H2 trên test classpath và không có URL bên ngoài ghi đè. Chỉ áp dụng chính sách tạo/xóa schema cho dữ liệu test có thể bỏ đi.
+Example configuration for an embedded H2 database in the test environment could use `generate-unique-name: true` and `ddl-auto: create-drop`, with H2 on the test classpath and no external URL override. Only apply create/drop schema policies to disposable test data.
 
 ```java
 package com.example.inventory;
@@ -453,168 +453,168 @@ class StockOptimisticLockTest {
 }
 ```
 
-Trong cấu hình JPA/Spring thông dụng của ví dụ, lỗi provider được dịch sang hệ thống ngoại lệ Spring, nên assertion kiểm tra `OptimisticLockingFailureException`. Khi thay cấu hình persistence hoặc ranh giới gọi, cần xác minh kiểu ngoại lệ thực sự được công bố và thời điểm nó xuất hiện.
+In the example's standard JPA/Spring setup, provider errors are translated into Spring's exception hierarchy, so the assertion checks `OptimisticLockingFailureException`. When changing persistence configuration or invocation boundaries, verify the actual exception type exposed and when it occurs.
 
-### 7.1. Vì sao không đặt `@Transactional` lên test này?
+### 7.1. Why Not Put `@Transactional` on This Test?
 
-Nếu test có một giao dịch bao ngoài và các transaction template tham gia giao dịch đó theo propagation mặc định, các bước có thể không còn là những giao dịch riêng như dự định. Persistence context cũng có thể giữ lại cùng entity, làm hai lần đọc không tạo ra hai snapshot tách biệt.
+If the test has an enclosing transaction and the transaction templates join it under default propagation, the steps may no longer be separate transactions as intended. The persistence context can also keep returning the same entity, preventing the two reads from producing two independent snapshots.
 
-Ví dụ chủ đích không có giao dịch test bao ngoài. Mỗi lần đọc kết thúc giao dịch trước bước tiếp theo; các đối tượng mang trạng thái cũ được sử dụng để tái hiện xung đột một cách xác định.
+The example intentionally avoids an enclosing test transaction. Each read finishes its transaction before the next step; objects carrying stale state are used to deterministically reproduce the conflict.
 
-Phép kiểm tra này xác nhận đường xử lý stale version. Nó không thay thế stress test với nhiều luồng hoặc kiểm tra những mức isolation khác nhau.
+This check verifies the stale-version handling path. It does not replace multi-threaded stress tests or testing different isolation levels.
 
-### 7.2. Vì sao không so version với một số cố định?
+### 7.2. Why Not Compare Version Against a Fixed Number?
 
-Test giữ lại version đã đọc, rồi kiểm tra version hiện tại khác nó sau cập nhật thành công. Không cần khẳng định version ban đầu phải là `0` hay một số khác để chứng minh xung đột đã được phát hiện.
+The test captures the read version, then verifies the current version differs from it after the successful update. There is no need to assert that the initial version must be `0` or another fixed number to prove a conflict was detected.
 
-Đồng thời, phép kiểm tra lượng hàng `7` chứng minh lần ghi cũ từ B không làm ghi đè kết quả A thành `6`. Chỉ kiểm tra “có ngoại lệ” mà không đọc lại trạng thái sẽ thiếu một phần bằng chứng về dữ liệu còn lại sau thất bại.
+At the same time, checking that remaining stock is `7` proves B's stale write did not overwrite A's result to `6`. Asserting only "an exception occurred" without re-reading state misses half the evidence about what data remained after failure.
 
-### 7.3. Vì sao không tiếp tục quan sát instance cũ của A?
+### 7.3. Why Not Keep Inspecting A's Old Instance?
 
-JPA có thể merge trạng thái detached vào một instance managed khác. Kết quả `save` cần được dùng nếu muốn tiếp tục với trạng thái sau lưu trong bối cảnh phù hợp; không mặc định instance đầu vào đã có version mới.
+JPA may merge detached state into another managed instance. The result of `save` should be used if you want to continue with post-save state in the right context; do not assume the input instance already has the new version.
 
-Ở test này, sau khi ghi A, ta chủ đích đọc lại database trong một giao dịch khác để quan sát kết quả đã commit. Không dùng version trên instance detached của A làm bằng chứng thay thế.
+In this test, after saving A, we intentionally re-read the database in another transaction to observe the committed result. We do not use the version on A's detached instance as substitute evidence.
 
-## 8. Khả năng optimistic locking phụ thuộc module và đường ghi
+## 8. Optimistic Locking Capabilities Depend on Module and Write Path
 
-Có annotation version trong project chưa đủ để kết luận mọi thao tác đều được bảo vệ như nhau.
+Having a version annotation in the project is not enough to conclude every operation is protected equally.
 
-| Đường lưu trữ | Cần xác định |
+| Storage path | What to verify |
 | --- | --- |
-| Spring Data JPA | Annotation `jakarta.persistence.Version`, mapping/provider, entity managed hay detached và thời điểm flush/commit. |
-| Spring Data JDBC | Metadata version theo module relational, cách lưu aggregate và điều kiện ghi tương ứng; không dựa vào persistence context của JPA. |
-| Spring Data MongoDB | Annotation/version được module hỗ trợ, thao tác nào tham gia kiểm tra version và cấu hình xác nhận ghi phù hợp. |
-| Module reactive có hỗ trợ version | Cơ chế cập nhật của module, driver và thời điểm publisher được thực thi, phát lỗi. |
-| Mã truy cập trực tiếp hoặc bulk tùy biến | Có tự đưa version vào điều kiện, cập nhật version và xử lý số kết quả ghi đúng không? |
+| Spring Data JPA | `jakarta.persistence.Version` annotation, mapping/provider, managed vs. detached entity, and flush/commit timing. |
+| Spring Data JDBC | Relational-module version metadata, aggregate persistence style, and corresponding write conditions; do not rely on a JPA persistence context. |
+| Spring Data MongoDB | Module-supported version annotation, which operations participate in version checks, and appropriate write-acknowledgment configuration. |
+| Reactive modules with version support | Module update mechanism, driver, and when the publisher executes and emits errors. |
+| Direct access or custom bulk code | Does it include version in conditions, increment version, and handle affected-row counts properly? |
 
-Với các module sử dụng annotation Spring Data, có thể gặp `org.springframework.data.annotation.Version`. Nó khác `jakarta.persistence.Version`. Chọn import theo module đang mapping mô hình, không theo việc IDE gợi ý annotation nào trước.
+In modules using Spring Data annotations, you may encounter `org.springframework.data.annotation.Version`. It is different from `jakarta.persistence.Version`. Choose the import matching the module mapping your model, not whichever annotation the IDE suggests first.
 
-Trong MongoDB, việc quan sát xung đột còn liên quan đến write concern có xác nhận phù hợp. Không suy ra một đường ghi không chờ xác nhận sẽ cung cấp cùng khả năng báo lỗi như đường ghi được module yêu cầu cho optimistic locking.
+In MongoDB, observing conflicts also relates to having an appropriately acknowledged write concern. Do not infer that an unacknowledged write path provides the same error-reporting guarantees required by the module for optimistic locking.
 
-Với repository reactive, việc nhận được publisher chưa phải bằng chứng thao tác đã hoàn tất. Lỗi version xuất hiện theo vòng đời thực thi reactive, không nhất thiết tại dòng tạo publisher.
+With reactive repositories, receiving a publisher is not proof the operation has finished. Version errors appear according to the reactive execution lifecycle, not necessarily on the line creating the publisher.
 
-### 8.1. Cập nhật bulk hoặc trực tiếp có thể đi vòng cơ chế entity
+### 8.1. Bulk or Direct Updates Can Bypass Entity Mechanisms
 
-Một câu JPQL bulk, SQL trực tiếp hoặc API bulk của store có thể không đi qua cùng vòng đời kiểm tra version, callback và auditing như `save` một entity.
+A bulk JPQL query, direct SQL, or store bulk API may not go through the same version-checking, callback, and auditing lifecycle as saving a single entity.
 
-Nếu chọn đường cập nhật tùy biến, cần quyết định rõ:
+If choosing a custom update path, decide clearly:
 
-1. Có điều kiện version kỳ vọng trong thao tác ghi không?
-2. Có cập nhật version theo thiết kế nhất quán không?
-3. Trường hợp không có dữ liệu khớp được xem là không tồn tại hay xung đột?
-4. Những entity đang nằm trong bộ nhớ hoặc persistence context có trở nên cũ không?
+1. Is the expected version included as a condition in the write operation?
+2. Is the version updated consistently per the design?
+3. Is zero matching rows treated as nonexistence or a conflict?
+4. Do entities currently in memory or a persistence context become stale?
 
-Không thực hiện ghi trực tiếp bỏ qua version rồi kỳ vọng những lần `save` khác vẫn phát hiện được toàn bộ thay đổi đó.
+Do not perform direct writes bypassing version and still expect other `save` calls to detect all of those modifications.
 
-### 8.2. Version ở root không tự khóa mọi thành phần của aggregate
+### 8.2. A Root Version Does Not Automatically Lock Every Aggregate Component
 
-Một aggregate có thể gồm nhiều entity hoặc nhiều biểu diễn lưu trữ. Version trên root bảo vệ những thao tác mà module và mapping thực sự gắn với root đó; nó không tự động bảo đảm mọi thay đổi ở bảng, document hoặc entity con đều làm version root tăng.
+An aggregate can span multiple entities or multiple storage representations. A version on the root protects operations that the module and mapping actually tie to that root; it does not automatically ensure every change in child tables, documents, or child entities increments the root version.
 
-Nếu quy tắc yêu cầu toàn bộ aggregate cùng một ranh giới nhất quán, phải kiểm tra đường ghi từng thành phần, giao dịch và cách phát hiện xung đột. Đừng chỉ nhìn thấy field `version` trên root rồi coi thiết kế đã hoàn tất.
+If business rules require the whole aggregate to share one consistency boundary, inspect the write path of each component, transactions, and conflict detection. Do not merely spot a `version` field on the root and assume the design is finished.
 
-## 9. Xử lý xung đột bằng ý định nghiệp vụ
+## 9. Handling Conflicts Through Business Intent
 
-Khi B thất bại trong ví dụ đặt hàng, có hai dữ liệu khác nhau:
+When B fails in the reservation example, there are two distinct pieces of data:
 
 ```text
-Trạng thái cũ B đã tính: available = 6
-Ý định của B: đặt thêm 4 đơn vị
+Stale state B computed: available = 6
+B's intent:             reserve 4 more units
 ```
 
-Nếu đọc lại lượng hàng `7` rồi áp dụng lại ý định đặt `4`, kết quả có thể là `3`, sau khi kiểm tra lại quy tắc. Nếu chỉ ghi lại con số cũ `6` bằng version mới, ứng dụng đang tiếp tục một phép tính dựa trên dữ liệu lỗi thời.
+If you re-read stock `7` and re-apply the intent to reserve `4`, the result can be `3` after re-checking business rules. If you merely re-write the old number `6` with the new version, the application is continuing a calculation based on stale data.
 
-Một quy trình xử lý có thể là:
+A possible handling workflow is:
 
-1. Để giao dịch thất bại kết thúc và rollback theo cơ chế của nó.
-2. Phân loại xung đột và quyết định có cho phép thử lại hay cần người dùng xem lại dữ liệu.
-3. Nếu thử lại, mở một giao dịch mới và đọc trạng thái hiện tại.
-4. Kiểm tra lại ý định cùng quy tắc nghiệp vụ trên trạng thái mới.
-5. Thực hiện ghi, với số lần thử được giới hạn theo chính sách ứng dụng.
+1. Let the failed transaction end and roll back according to its mechanism.
+2. Classify the conflict and decide whether to allow a retry or ask the user to review the data.
+3. If retrying, open a new transaction and read the current state.
+4. Re-verify the business intent and rules against the fresh state.
+5. Execute the write, with retry attempts bounded by application policy.
 
-Không tiếp tục một giao dịch đã bị đánh dấu rollback-only như thể chỉ cần sửa field version là có thể commit. Không dùng lại mù quáng entity có trạng thái hoặc cờ `isNew` đã đi qua một lần lưu thất bại.
+Do not continue a transaction already marked rollback-only as if tweaking the version field would allow it to commit. Do not blindly reuse an entity whose state or `isNew` flag already went through a failed save attempt.
 
-### 9.1. Không bắt lỗi chỉ quanh `save` rồi bỏ qua commit
+### 9.1. Do Not Catch Errors Only Around `save` and Ignore Commit
 
-Trong JPA, lỗi version có thể được phát hiện ở merge, flush hoặc khi hoàn tất giao dịch. Nếu cần xử lý ở tầng điều phối, đặt điểm xử lý nơi có thể quan sát kết quả của toàn bộ ranh giới giao dịch tương ứng.
+In JPA, version errors can be detected at merge, flush, or transaction completion. If handling belongs at an orchestration layer, place the handler where it can observe the outcome of the entire transaction boundary.
 
-Một khối `try/catch` bên trong thân phương thức `@Transactional` không chắc nhìn thấy mọi lỗi phát sinh sau khi thân phương thức kết thúc. Việc retry phải bảo đảm lần thử sau có giao dịch và trạng thái mới phù hợp.
+A `try/catch` block inside a `@Transactional` method body may not see errors raised after the method body finishes. Any retry must ensure the next attempt has a fresh transaction and fresh state.
 
-### 9.2. Tránh mặc định mọi thao tác đều nên tự retry
+### 9.2. Avoid Assuming Every Operation Should Auto-Retry
 
-Cập nhật giá trị từ màn hình cũ có thể cần báo xung đột để người dùng quyết định. Một yêu cầu điều chỉnh số lượng có thể phù hợp với việc đọc lại rồi tính lại, nếu các điều kiện nghiệp vụ cho phép.
+Updating values from a stale screen may need to report a conflict so the user decides. A quantity adjustment request may fit re-reading and recomputing if business conditions allow.
 
-Nếu ca sử dụng có tác động bên ngoài database, rollback database không tự hoàn tác các tác động đó. Chính sách thử lại phải xét cả tính lặp lại an toàn của ca sử dụng, không chỉ việc câu `save` có thể chạy thêm lần nữa.
+If the use case has side effects outside the database, a database rollback does not automatically undo them. Retry policies must account for safe idempotency of the whole use case, not just whether `save` can run again.
 
-### 9.3. Version từ client có vai trò riêng
+### 9.3. Client-Supplied Versions Have a Distinct Role
 
-Giả sử người dùng đọc một bản dữ liệu rồi sửa sau nhiều phút. Nếu server luôn đọc bản mới nhất và ghi đè theo request mà không kiểm tra version người dùng đã xem, `@Version` vẫn có thể bảo vệ cuộc đua trong khoảng đọc/ghi của server, nhưng không tự phát hiện toàn bộ quyết định dựa trên màn hình cũ.
+Suppose a user reads a record and submits an edit several minutes later. If the server always reads the latest record and overwrites per request without checking the version the user saw, `@Version` can still guard against races during the server's read/write window, yet it will not catch decisions made on a stale screen.
 
-Khi nghiệp vụ yêu cầu điều đó, đưa version kỳ vọng hoặc một cơ chế điều kiện tương đương vào hợp đồng cập nhật. So sánh với trạng thái đang đọc để phát hiện bản nhìn cũ; đồng thời vẫn giữ cơ chế version ở thao tác ghi để chống thay đổi tiếp theo sau bước so sánh.
+When business logic requires that check, include the expected version or an equivalent condition in the update contract. Compare it against the read state to detect a stale view, while keeping the version mechanism on the write operation to guard against further changes after the comparison.
 
-Không gán version do client gửi lên vào entity managed chỉ để làm cho một bản cập nhật trông hợp lệ. Version là điều kiện cần kiểm chứng, không phải giá trị để tùy ý chỉnh cho vượt kiểm tra.
+Do not copy a client-supplied version onto a managed entity merely to make an update look valid. Version is a condition to verify, not a value to tweak just to pass validation.
 
-## 10. Những tình huống nên kiểm tra trước khi sử dụng rộng hơn
+## 10. Scenarios to Verify Before Broader Use
 
-| Tình huống | Kỳ vọng cần xác định |
+| Scenario | Expectation to confirm |
 | --- | --- |
-| Entity mới có ID do store sinh | Được nhận diện mới, ID/version sau lưu có trạng thái phù hợp. |
-| Entity mới có ID do ứng dụng cấp | Đường tạo mới được chọn theo chiến lược có chủ đích. |
-| Entity đã tải rồi được cập nhật | ID giữ danh tính, version được quản lý đúng theo module. |
-| Hai snapshot có cùng version, ghi lần lượt | Lần ghi cũ không âm thầm ghi đè kết quả mới. |
-| Bản ghi bị xóa sau khi được đọc | Ứng dụng xử lý kết quả thiếu hoặc xung đột theo khả năng store. |
-| Giao dịch rollback sau callback persistence | Không dùng cờ trên instance làm bằng chứng dữ liệu đã tồn tại. |
-| Cập nhật trực tiếp hoặc bulk | Điều kiện version và trạng thái bộ nhớ được xử lý nhất quán nếu cần. |
-| Ghi từ một bản nhìn cũ của client | Version kỳ vọng của client được kiểm chứng theo hợp đồng cập nhật. |
+| New entity with store-generated ID | Detected as new; post-save ID/version have proper state. |
+| New entity with application-assigned ID | Creation path is chosen per an intentional strategy. |
+| Loaded entity that is updated | ID keeps identity; version is managed properly per module. |
+| Two snapshots with the same version saved sequentially | Stale write does not silently overwrite the newer result. |
+| Record deleted after being read | Application handles absence or conflict per store capabilities. |
+| Transaction rolls back after persistence callbacks | Instance flags are not treated as proof data persisted. |
+| Direct or bulk update | Version condition and in-memory state are handled consistently if needed. |
+| Write from a stale client view | Client's expected version is validated per update contract. |
 
-Đọc lại dữ liệu ở bối cảnh phù hợp giúp phân biệt trạng thái trong bộ nhớ với trạng thái đã được store chấp nhận. Không chỉ kiểm tra một field version đổi trên object rồi kết luận toàn bộ giao dịch đã commit.
+Re-reading data in the right context helps distinguish in-memory state from state accepted by the store. Do not merely check that a version field changed on an object and conclude the whole transaction committed.
 
-Khi kiểm tra JPA, chú ý persistence context và giao dịch bao ngoài của test. Khi dùng module khác, thay kỹ thuật quan sát bằng cơ chế tương ứng; không sao chép việc flush/clear của `EntityManager` sang một store không có JPA.
+When testing JPA, watch the persistence context and outer test transactions. When using another module, substitute its corresponding observation mechanism; do not copy `EntityManager` flush/clear patterns to a non-JPA store.
 
-## 11. Các nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu phù hợp |
+| Misconception | Accurate understanding |
 | --- | --- |
-| Có ID nghĩa là đã có trong database. | ID có thể được cấp trước lần lưu đầu; tồn tại còn phụ thuộc dữ liệu thực tế. |
-| Version bằng không luôn nghĩa là mới. | Quy tắc phụ thuộc kiểu và module; version nguyên thủy của JPA không dùng phép kiểm tra null. |
-| `isNew()` đã kiểm tra xung đột. | Nó phục vụ nhận diện trạng thái mới; optimistic locking là trách nhiệm khác. |
-| Có annotation version thì mọi câu cập nhật đều được bảo vệ. | Cần xem thao tác đó có đi qua cơ chế version hay không. |
-| Tự tăng version trước `save` sẽ tránh lỗi. | Có thể làm sai điều kiện kỳ vọng và vòng đời persistence. |
-| Có `@Transactional` là mọi lost update tự biến mất. | Giao dịch, isolation và cơ chế kiểm soát đồng thời phải được chọn đúng. |
-| Auditing timestamp thay thế được version. | Truy vết thao tác không tự tạo điều kiện ghi nguyên tử. |
-| Retry bằng cách lưu lại cùng snapshot cũ. | Cần đọc lại và áp dụng ý định trên trạng thái mới theo chính sách. |
-| Version root tự bao phủ mọi entity con. | Ranh giới bảo vệ phụ thuộc đường ghi, mapping và store. |
-| Lỗi chỉ có thể xuất hiện tại dòng `save`. | Có thể xuất hiện khi đồng bộ hoặc hoàn tất giao dịch. |
+| Having an ID means it already exists in the database. | IDs can be assigned before the first save; existence still depends on actual stored data. |
+| Version equal to zero always means new. | Rules depend on type and module; JPA primitive versions do not use a null check. |
+| `isNew()` already checks for conflicts. | It serves new-state detection; optimistic locking is a separate responsibility. |
+| Having a version annotation protects every update statement. | Check whether the operation actually goes through the version mechanism. |
+| Incrementing version manually before `save` avoids errors. | Can break expected conditions and the persistence lifecycle. |
+| `@Transactional` makes all lost updates disappear. | Transaction, isolation, and concurrency control must be chosen appropriately. |
+| Auditing timestamps can replace version. | Tracking who/when does not create atomic write conditions. |
+| Retry by re-saving the same stale snapshot. | Re-read and re-apply business intent on fresh state per policy. |
+| Root version automatically covers every child entity. | Protection boundaries depend on write paths, mapping, and store. |
+| Errors can only appear on the `save` line. | They can appear at synchronization or transaction completion. |
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercises
 
-### Bài 1: UUID đã có trước lần lưu đầu
+### Exercise 1: UUID Already Set Before First Save
 
-Một entity được tạo với UUID khác null, không có version nullable và chưa implement `Persistable`. `save` đi vào đường không mới ngoài dự định.
+An entity is created with a non-null UUID, no nullable version, and does not implement `Persistable`. `save` unexpectedly takes the non-new path.
 
-**Gợi ý:** Xem cơ chế nhận diện của module, chiến lược cấp ID và việc dùng version nullable hoặc `Persistable` có phù hợp không. Không kết luận có UUID là đã tồn tại.
+**Hint:** Check the module's detection mechanism, ID-allocation strategy, and whether a nullable version or `Persistable` fits. Do not assume having a UUID means it already exists.
 
-### Bài 2: khởi tạo `Long version = 0L`
+### Exercise 2: Initializing `Long version = 0L`
 
-Một mô hình JPA đặt giá trị mặc định như trên để tránh null. Điều gì có thể thay đổi trong nhận diện mới?
+A JPA model sets that default value to avoid nulls. What might change in new-entity detection?
 
-**Gợi ý:** Với chiến lược dùng version nullable, giá trị khác null làm mất tín hiệu chưa được persistence provider thiết lập. Không tùy ý gán version của provider.
+**Hint:** Under the nullable-version strategy, a non-null value removes the "not yet set by the persistence provider" signal. Do not arbitrarily initialize the provider's version.
 
-### Bài 3: snapshot cũ muốn ghi lượng hàng
+### Exercise 3: Stale Snapshot Wants to Write Stock Quantity
 
-A và B cùng đọc lượng `10`. A đặt `3` thành công. B đặt `4` từ snapshot cũ và bị lỗi version. Nếu thử lại, nên lấy con số `6` hay ý định đặt `4` làm cơ sở?
+A and B both read quantity `10`. A reserves `3` successfully. B tries to reserve `4` from the stale snapshot and hits a version error. On retry, should B base its calculation on `6` or on the intent to reserve `4`?
 
-**Gợi ý:** Đọc trạng thái hiện tại rồi xét lại ý định. Con số `6` đã được tính từ trạng thái cũ và có thể tiếp tục gây lost update.
+**Hint:** Read current state and re-evaluate the intent. The number `6` was computed from stale state and would continue causing a lost update.
 
-### Bài 4: test không thấy xung đột
+### Exercise 4: Test Sees No Conflict
 
-Hai lần đọc đều chạy bên trong một test `@Transactional` và dùng cùng persistence context. Vì sao test chưa chắc tạo ra hai snapshot độc lập?
+Both reads run inside a single `@Transactional` test and share one persistence context. Why might the test fail to produce two independent snapshots?
 
-**Gợi ý:** Context có thể trả cùng entity managed, còn các giao dịch con mặc định có thể tham gia giao dịch test. Thiết kế các ranh giới riêng có chủ đích.
+**Hint:** The context can return the same managed entity, and default sub-transactions may join the test transaction. Design intentionally separate transaction boundaries.
 
-### Bài 5: cập nhật SQL trực tiếp
+### Exercise 5: Direct SQL Update
 
-Một công cụ sửa `available` nhưng giữ nguyên version. Những lần `save` khác có chắc phát hiện đầy đủ thay đổi đó không?
+A tool updates `available` while leaving `version` unchanged. Will other `save` calls reliably detect all of those changes?
 
-**Gợi ý:** Nếu đường ghi bỏ qua cơ chế version, giả định xung đột dựa trên version có thể bị phá vỡ. Tất cả đường ghi liên quan phải tuân thủ chính sách nhất quán hoặc được thiết kế phối hợp phù hợp.
+**Hint:** If a write path bypasses the version mechanism, version-based conflict assumptions can break. All relevant write paths must follow a consistent policy or be designed in coordination.
 
-Phát hiện entity mới giúp chọn đường lưu; version mô tả trạng thái cần đối chiếu; optimistic locking bảo vệ những đường ghi mà store thực sự hỗ trợ. Giữ rõ ba trách nhiệm này giúp sử dụng hợp đồng CRUD của Commons đúng hơn, đặc biệt khi có ID gán sẵn, nhiều người cùng cập nhật hoặc nhu cầu chuyển giữa các module lưu trữ.
+New-entity detection selects the save path; version describes the state to compare; optimistic locking protects the write paths the store genuinely supports. Keeping these three responsibilities distinct helps you apply the Commons CRUD contract accurately, especially with pre-assigned IDs, concurrent updates, or moving between storage modules.

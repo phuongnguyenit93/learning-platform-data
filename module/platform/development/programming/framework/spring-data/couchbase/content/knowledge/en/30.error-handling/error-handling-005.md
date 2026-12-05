@@ -1,63 +1,63 @@
-# Lỗi xác thực, phân quyền, DNS và chứng chỉ trong Spring Data Couchbase
+# Authentication, Authorization, DNS, and Certificate Errors in Spring Data Couchbase
 
-> **Mục tiêu:** Nhận diện và xử lý có hệ thống các lỗi **authentication**, **authorization/RBAC**, **DNS và DNS-SRV**, **network bootstrap**, **TLS/CA/hostname/certificate rotation** khi dùng Spring Data Couchbase hoặc Java SDK. Sau bài học, người đọc biết xác minh ranh giới lỗi, cấu hình kết nối an toàn, thiết kế quyền tối thiểu cho Repository, `CouchbaseTemplate` và SQL++, xử lý reactive error, logging an toàn, readiness, retry và kiểm thử fault injection mà **không vô hiệu hóa TLS hoặc cấp quyền admin để che lỗi**.
+> **Goal:** Systematically recognize and handle **authentication**, **authorization/RBAC**, **DNS and DNS-SRV**, **network bootstrap**, and **TLS/CA/hostname/certificate rotation** errors when using Spring Data Couchbase or the Java SDK. After this lesson, you will know how to verify error boundaries, configure secure connections, design least-privilege roles for Repositories, `CouchbaseTemplate`, and SQL++, handle reactive errors, implement safe logging, readiness checks, retries, and fault-injection testing **without disabling TLS or granting admin privileges to mask errors**.
 
-Trong module **SPRING_DATA_COUCHBASE**, ứng dụng Java sử dụng document mapping, Spring Data Repository, `CouchbaseTemplate` và Couchbase Java SDK để làm việc với bucket/scope/collection. Các truy vấn SQL++ cần Query Service, thường sử dụng chỉ mục (một số phiên bản Server hỗ trợ sequential scan khi đủ điều kiện); hoạt động KV cần Data Service; TTL, CAS, durability, transaction và API reactive đặt thêm yêu cầu lên quyền, kết nối và cách xử lý lỗi. Sự cố xác thực hoặc TLS thường diễn ra **trước khi ứng dụng đọc được một document**, nên không được biến chúng thành “không có Product” hoặc tự tạo collection/index.
+In the **SPRING_DATA_COUCHBASE** module, Java applications use document mapping, Spring Data Repositories, `CouchbaseTemplate`, and the Couchbase Java SDK to work with buckets/scopes/collections. SQL++ queries require the Query Service and typically use indexes (some Server versions support sequential scans when eligible); KV operations require the Data Service; TTL, CAS, durability, transactions, and reactive APIs place additional requirements on permissions, connections, and error handling. Authentication or TLS failures usually happen **before the application reads a single document**, so they must never be turned into "no Product found" or trigger ad-hoc creation of collections/indexes.
 
-**Bối cảnh xuyên suốt:** một ứng dụng thương mại điện tử kết nối Couchbase và lưu Product ở `catalog.commerce.products`. API `GET /products/{id}` có thể đọc theo KV, trong khi `GET /products?category=keyboard` dùng SQL++. Sau khi đổi mật khẩu service account hoặc xoay chứng chỉ, chỉ một nhóm API lỗi. Muốn chữa đúng, phải trả lời lần lượt: **đã tìm đúng endpoint chưa? bắt tay TLS có thành công không? credential có được server chấp nhận không? account có đúng quyền cho thao tác đó không?**
+**Running context:** An e-commerce application connects to Couchbase and stores Products in `catalog.commerce.products`. `GET /products/{id}` reads via KV, while `GET /products?category=keyboard` uses SQL++. After rotating a service account password or certificate, only one group of APIs fails. To fix it accurately, answer in order: **did we resolve the right endpoint? did the TLS handshake succeed? did the server accept our credentials? does the account have the right permission for that operation?**
 
-## 1. Bốn ranh giới lỗi không được trộn lẫn
+## 1. Four Error Boundaries That Must Not Be Mixed Up
 
 ```mermaid
 flowchart TD
     A["Spring Data Repository / CouchbaseTemplate / SDK"] --> B["DNS A/AAAA/SRV, seed nodes"]
-    B --> C{"Tìm được endpoint và kết nối TCP?"}
-    C -->|Không| D["DNS / network / allowlist / alternate address"]
-    C -->|Có| E{"TLS handshake và server identity hợp lệ?"}
-    E -->|Không| F["CA / truststore / SAN / hết hạn / protocol"]
-    E -->|Có| G{"Xác thực service account / client cert thành công?"}
-    G -->|Không| H["Authentication: user / password / certificate identity"]
-    G -->|Có| I{"Được cấp quyền trên đúng keyspace/service?"}
-    I -->|Không| J["Authorization / RBAC: KV / Query / Index / management"]
-    I -->|Có| K["Thực thi KV / SQL++ và xử lý dữ liệu"]
-    K --> L["Document không tồn tại, index, CAS, TTL, conversion..."]
+    B --> C{"Endpoint resolved and TCP connected?"}
+    C -->|No| D["DNS / network / allowlist / alternate address"]
+    C -->|Yes| E{"TLS handshake and server identity valid?"}
+    E -->|No| F["CA / truststore / SAN / expired / protocol"]
+    E -->|Yes| G{"Service account / client cert auth succeeded?"}
+    G -->|No| H["Authentication: user / password / certificate identity"]
+    G -->|Yes| I{"Authorized on target keyspace/service?"}
+    I -->|No| J["Authorization / RBAC: KV / Query / Index / management"]
+    I -->|Yes| K["Execute KV / SQL++ and process data"]
+    K --> L["Document missing, index, CAS, TTL, conversion..."]
 ```
 
-Đây là sơ đồ chẩn đoán, không khẳng định một request SDK luôn đi qua các trạng thái tuần tự quan sát được ở Java. TLS, network và service discovery có thể thực hiện trong giai đoạn bootstrap hoặc tạo kết nối đến từng node/dịch vụ. Một lần `Cluster.connect` trả object **không luôn chứng minh** mọi service socket đã sẵn sàng hay quyền của account đủ cho mọi thao tác.
+This is a diagnostic diagram; it does not assert that every SDK request passes through these states sequentially in Java. TLS, networking, and service discovery may happen during bootstrap or while opening connections to individual nodes/services. A `Cluster.connect` call returning an object **does not guarantee** all service sockets are ready or that the account holds sufficient permissions for every operation.
 
-| Nhóm lỗi | Câu hỏi chính | Ví dụ tín hiệu |
+| Error group | Core question | Example signals |
 | --- | --- | --- |
-| **DNS/service discovery** | Hostname/SRV có resolve đúng danh sách node? | `UnknownHostException`, DNS SRV warning, timeout |
-| **Network** | Client có tới được TCP endpoint được cluster quảng bá? | Connection refused, timeout, `RequestCanceledException` |
-| **TLS/trust** | Client xác minh được danh tính server và chain certificate? | `SSLHandshakeException`, `PKIX path building failed`, hostname mismatch |
-| **Authentication** | Server công nhận credential/client identity? | SDK `AuthenticationFailureException`, SASL/auth error |
-| **Authorization** | Identity đó có quyền KV/Query/Index trên resource này? | Access denied, permission error, Query authorization failure |
-| **Domain/data** | Hạ tầng an toàn đã truy cập được nhưng dữ liệu có hợp lệ? | `Optional.empty()`, `DocumentNotFoundException`, CAS conflict |
+| **DNS/service discovery** | Do hostnames/SRV resolve to the right node list? | `UnknownHostException`, DNS SRV warning, timeout |
+| **Network** | Can the client reach the TCP endpoints advertised by the cluster? | Connection refused, timeout, `RequestCanceledException` |
+| **TLS/trust** | Can the client verify server identity and certificate chain? | `SSLHandshakeException`, `PKIX path building failed`, hostname mismatch |
+| **Authentication** | Does the server recognize the credentials/client identity? | SDK `AuthenticationFailureException`, SASL/auth error |
+| **Authorization** | Does that identity hold KV/Query/Index rights on this resource? | Access denied, permission error, Query authorization failure |
+| **Domain/data** | Secure infra was reached, so is the data valid? | `Optional.empty()`, `DocumentNotFoundException`, CAS conflict |
 
-**Cần lưu ý:** lớp exception nhìn thấy ở ứng dụng có thể là **lỗi SDK được bọc** (ví dụ `CouchbaseException` với `ErrorContext`) thay vì `UnknownHostException`/`SSLHandshakeException` nằm ở lớp ngoài cùng. Cần xem **cause chain** và request context, không parse duy nhất phần chữ trong `getMessage()`.
+**Note:** the top-level exception seen in the application may be a **wrapped SDK error** (e.g., `CouchbaseException` with `ErrorContext`) rather than an outer `UnknownHostException`/`SSLHandshakeException`. Always inspect the **cause chain** and request context rather than parsing text solely from `getMessage()`.
 
-## 2. Bộ dữ liệu và đường truy cập minh họa
+## 2. Sample Dataset and Access Paths
 
-Giả sử môi trường test có:
+Suppose the test environment has:
 
-| Thành phần | Giá trị giả định | Vai trò |
+| Component | Assumed value | Role |
 | --- | --- | --- |
-| Cluster endpoint | `cb.example.internal` hoặc Capella endpoint được cấp | DNS seed / TLS name |
-| Bucket | `catalog` | Nơi lưu dữ liệu |
-| Scope | `commerce` | Namespace nghiệp vụ |
-| Collection | `products` | Document Product |
-| Key | `product::KB-101` | Dùng với KV `get` |
-| Service account | `svc_catalog_api` | Identity Couchbase của ứng dụng |
-| Query index | `idx_products_tenant_category` | Hỗ trợ tìm theo tenant/category |
-| Tenant nghiệp vụ | `shop-a` | Authorization tại ứng dụng, **không tự bằng DB user** |
+| Cluster endpoint | `cb.example.internal` or provisioned Capella endpoint | DNS seed / TLS name |
+| Bucket | `catalog` | Data storage |
+| Scope | `commerce` | Business namespace |
+| Collection | `products` | Product documents |
+| Key | `product::KB-101` | Used with KV `get` |
+| Service account | `svc_catalog_api` | Application's Couchbase identity |
+| Query index | `idx_products_tenant_category` | Supports queries by tenant/category |
+| Business tenant | `shop-a` | Application-level authorization, **never equal to DB user** |
 
-Document mẫu có ID `product::KB-101`:
+Sample document with ID `product::KB-101`:
 
 ```json
 {
   "_class": "catalog-product",
   "sku": "KB-101",
-  "name": "Bàn phím cơ TKL",
+  "name": "TKL Mechanical Keyboard",
   "tenantId": "shop-a",
   "category": "keyboard",
   "priceMinor": 1450000,
@@ -65,9 +65,9 @@ Document mẫu có ID `product::KB-101`:
 }
 ```
 
-Document key và CAS là metadata của Couchbase, không nhất thiết xuất hiện dưới field `id`/`version`. Trường `_class` là type discriminator giả định của mapping; tên thật có thể khác theo cấu hình Spring Data. **Không dùng `tenantId` hay `_class` như chứng cứ duy nhất rằng HTTP caller có quyền đọc document.**
+Document key and CAS are Couchbase metadata and do not necessarily appear as `id`/`version` JSON fields. `_class` is an illustrative mapping type discriminator; actual field names depend on Spring Data configuration. **Never treat `tenantId` or `_class` alone as proof that an HTTP caller is authorized to read the document.**
 
-### Entity và Repository
+### Entity and Repository
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -95,7 +95,7 @@ public class Product {
     public String getId() { return id; }
     public String getTenantId() { return tenantId; }
     public String getSku() { return sku; }
-    // Các getter/setter còn lại theo convention của dự án.
+    // Remaining getters/setters per project conventions.
 }
 ```
 
@@ -117,9 +117,9 @@ public interface ProductRepository
 }
 ```
 
-`findById(id)` thường đi đường KV; phương thức `findForTenant` dùng SQL++ và có thể cần **Quyền Query Select + plan/index/scan**. Cả hai cùng sử dụng identity kết nối Couchbase, nhưng các quyền cần thiết **không giống nhau**.
+`findById(id)` typically uses the KV path; `findForTenant` uses SQL++ and requires **Query Select permission + plan/index/scan**. Both share the same Couchbase connection identity, yet the permissions they need **are not identical**.
 
-### SDK trực tiếp cùng keyspace
+### Direct SDK on the same keyspace
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -132,30 +132,30 @@ Collection products = cluster.bucket("catalog")
 var result = products.get("product::KB-101");
 ```
 
-**Không nhầm** `cluster.bucket("catalog").defaultCollection()` với `catalog.commerce.products`: khi đọc sai collection, một document đúng ID có thể cho `DocumentNotFoundException`, không liên quan authentication.
+**Do not confuse** `cluster.bucket("catalog").defaultCollection()` with `catalog.commerce.products`: reading the wrong collection throws `DocumentNotFoundException` for a valid ID, completely unrelated to authentication.
 
-## 3. Authentication, authorization và bảo mật ở tầng người dùng
+## 3. Authentication, Authorization, and User-Level Security
 
-**Authentication (xác thực)** trả lời: *client kết nối Couchbase là ai?* Thường là username/password của service account hoặc chứng chỉ client X.509 nếu được cấu hình.
+**Authentication** answers: *who is the client connecting to Couchbase?* Typically a service account's username/password or an X.509 client certificate if configured.
 
-**Authorization (phân quyền)** trả lời: *identity đã xác thực được phép làm thao tác nào trên tài nguyên nào?* Couchbase Server dùng RBAC, gồm quyền riêng cho KV, SQL++, quản trị index, quản trị scope/collection...
+**Authorization (RBAC)** answers: *which operations on which resources is the authenticated identity allowed to run?* Couchbase Server uses RBAC with distinct permissions for KV, SQL++, index management, scope/collection management, etc.
 
-**User authorization của ứng dụng** trả lời: *HTTP user hoặc tenant này có được xem Product KB-101 không?* Đây là luật nghiệp vụ ở service, không tự có chỉ vì Couchbase đã chấp nhận mật khẩu `svc_catalog_api`.
+**Application user authorization** answers: *is this HTTP user or tenant allowed to view Product KB-101?* That is a service-layer business rule—it is not automatically enforced simply because Couchbase accepted `svc_catalog_api`'s password.
 
-| Tình huống | Ý nghĩa đúng | HTTP response thường phù hợp |
+| Scenario | True meaning | Usually appropriate HTTP response |
 | --- | --- | --- |
-| Người dùng HTTP chưa đăng nhập | Xác thực người dùng ứng dụng thất bại | `401` theo security framework |
-| Người dùng HTTP không được sửa Product | Domain authorization thất bại | `403`/`404` theo chính sách tránh lộ tồn tại |
-| Couchbase service account sai mật khẩu | Backend authentication/config lỗi | `5xx`/readiness fail, **không** bảo người dùng đăng nhập lại |
-| Couchbase service account thiếu Query Select | Backend RBAC lỗi với SQL++ | `5xx` nội bộ/degraded search, không coi category không có |
-| CA/hostname TLS sai | Không xác minh được server identity | Không phát dữ liệu; sửa trust/DNS/cert |
-| KV key không tồn tại sau kết nối hợp lệ | Dữ liệu vắng mặt | `404` nếu contract yêu cầu |
+| HTTP user not logged in | Application user authentication failed | `401` per security framework |
+| HTTP user forbidden to edit Product | Domain authorization failed | `403`/`404` per non-disclosure policy |
+| Couchbase service account has wrong password | Backend authentication/config failure | `5xx`/readiness fail; **do not** ask the user to log in again |
+| Couchbase service account lacks Query Select | Backend RBAC failure for SQL++ | Internal `5xx`/degraded search; never report empty category |
+| Wrong TLS CA/hostname | Unable to verify server identity | Serve no data; fix trust/DNS/cert |
+| KV key absent over valid connection | Data absent | `404` if contract requires |
 
-**Không “chữa” lỗi database bằng cấp Full Administrator cho application user.** Cách đó che thiếu role nhưng mở khả năng đọc/ghi/quản trị trên phạm vi quá lớn. Hãy điều chỉnh role nhỏ nhất sau khi xác minh thao tác/keyspace thực tế.
+**Never "fix" database permission errors by granting Full Administrator to the application user.** That hides missing roles while exposing excessive read/write/admin blast radius. Grant the least-privilege role only after verifying exact operations and keyspaces.
 
-## 4. Xác thực bằng username/password và cấu hình Spring Boot
+## 4. Username/Password Authentication and Spring Boot Configuration
 
-Ví dụ `application.yml` cho Spring Boot 3.x (đối chiếu property theo version dự án):
+Example `application.yml` for Spring Boot 3.x (verify properties against your project version):
 
 ```yaml
 spring:
@@ -168,11 +168,11 @@ spring:
       bucket-name: catalog
 ```
 
-Ba biểu thức trong YAML là **Spring property placeholders** lấy từ biến môi trường của tiến trình. Không nhập mật khẩu vào Git, sample hay log; dùng Secret Manager/Kubernetes Secret với phương án rotation, kiểm soát quyền đọc và audit.
+These three YAML expressions are **Spring property placeholders** resolved from process environment variables. Never commit passwords into Git, samples, or logs; use a Secret Manager or Kubernetes Secrets with rotation, restricted read permissions, and auditing.
 
-**Cảnh báo:** Nếu ứng dụng kế thừa `AbstractCouchbaseConfiguration` hoặc tự tạo `Cluster`/`CouchbaseClientFactory`, đường cấu hình Java có thể override hoặc thay thế auto-configuration. Khi debug, phải biết **bean/runtime configuration đang hoạt động** chứ không chỉ xem file `application.yml`.
+**Warning:** If the application extends `AbstractCouchbaseConfiguration` or builds `Cluster`/`CouchbaseClientFactory` beans manually, Java configuration can override or replace auto-configuration. When debugging, inspect the **active runtime beans/configuration**, not only `application.yml`.
 
-### Kết nối Java SDK trực tiếp
+### Direct Java SDK connection
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -191,37 +191,37 @@ Cluster cluster = Cluster.connect(
 cluster.waitUntilReady(Duration.ofSeconds(10));
 ```
 
-Đoạn trên giả định environment variables đã tồn tại và hợp lệ, cluster đã provision, và ứng dụng chịu trách nhiệm `cluster.disconnect()` khi kết thúc. Chỉ chờ readiness không xác nhận **tài khoản có đủ role trên mọi collection**: cần thực hiện phép KV/SQL++ có kiểm soát với đúng application principal.
+This snippet assumes environment variables exist and are valid, the cluster is provisioned, and the application calls `cluster.disconnect()` on shutdown. Waiting for readiness alone does not confirm **the account holds required roles on every collection**: run controlled KV/SQL++ checks with the exact application principal.
 
-### Tài khoản dịch vụ không phải tài khoản quản trị
+### Service accounts are not admin accounts
 
-Tài liệu SDK dùng `Administrator` trong nhiều ví dụ vì dễ chạy lab, nhưng production nên:
+SDK documentation often uses `Administrator` in lab examples for brevity, yet production should:
 
-- Dùng account riêng cho **mỗi workload/cấp quyền** khi khả thi.
-- Cấp RBAC trên bucket/scope/collection **đúng phạm vi** thay vì wildcard.
-- Tách **runtime app account** với **migration/DDL account**.
-- Lưu secret qua kho chuyên dụng, không log giá trị secret, không đưa vào URI query string.
-- Có lịch xoay credential, rollback và kiểm tra readiness sau thay đổi.
-- Không dùng một credential chung cho mọi môi trường dev/staging/prod.
+- Use separate accounts per **workload/privilege tier** where feasible.
+- Scope RBAC tightly to specific buckets/scopes/collections instead of wildcards.
+- Separate the **runtime app account** from the **migration/DDL account**.
+- Store secrets in a dedicated secret store, never log secret values, and never embed them in URI query strings.
+- Maintain rotation schedules, rollback plans, and post-rotation readiness checks.
+- Never share one credential across dev, staging, and production.
 
-### Sai username/password khác thiếu quyền
+### Wrong username/password vs. missing permissions
 
-| Tình huống | Dấu hiệu thường thấy | Cách giải quyết |
+| Scenario | Typical symptom | Resolution |
 | --- | --- | --- |
-| Username không tồn tại hoặc password sai | `AuthenticationFailureException`/SASL auth failure | Xác minh secret, identity source, mật khẩu |
-| Secret cũ sau rotation | Pod mới OK, pod cũ auth fail | Kiểm tra rollout/secret refresh và reconnect |
-| Account bị disable/delete | Auth fail sau deploy hoặc thay đổi RBAC | Audit user management |
-| Account được xác thực nhưng thiếu role | KV/Query báo permission denied | Cấp **quyền đúng operation/keyspace**, không đổi password mù |
-| LDAP authentication thay đổi | SASL mechanism/LDAP connectivity | Kiểm tra cấu hình LDAP, TLS và cơ chế auth SDK |
-| Client certificate không ánh xạ user | Client-cert authentication failure | Xem certificate identity mapping và RBAC server |
+| Non-existent username or wrong password | `AuthenticationFailureException`/SASL auth failure | Verify secret, identity source, password |
+| Stale secret after rotation | New pods work, old pods fail auth | Check rollout/secret refresh and reconnects |
+| Account disabled/deleted | Auth fails after deploy or RBAC edit | Audit user management |
+| Account authenticated yet lacks role | KV/Query reports permission denied | Grant **exact operation/keyspace role**; do not blindly reset password |
+| LDAP auth changed | SASL mechanism/LDAP connectivity failure | Check LDAP config, TLS, and SDK auth settings |
+| Client certificate unmapped to user | Client-cert authentication failure | Check cert identity mapping and server RBAC |
 
-**Đừng phân biệt authentication và authorization chỉ bằng HTTP status của Query Service** mà không xem đầy đủ SDK error category. Một lỗi quyền có thể bị bọc dưới exception khác tùy SDK/query code và server version. Log loại lỗi, operation, service và trace ID — không parse thông điệp chứa secret.
+**Never distinguish authentication from authorization solely by Query Service HTTP status** without inspecting the full SDK error category. A permission error may be wrapped in another exception depending on SDK/query codes and server versions. Log error type, operation, service, and trace ID—never parse messages containing secrets.
 
-## 5. `AuthenticationFailureException` và source của credential
+## 5. `AuthenticationFailureException` and Credential Sources
 
-SDK Java có ngoại lệ `com.couchbase.client.core.error.AuthenticationFailureException`; một số lỗi về xác thực từ các service có thể đi tới lớp này hoặc dạng `CouchbaseException` với error context khác nhau.
+The Java SDK defines `com.couchbase.client.core.error.AuthenticationFailureException`; authentication errors from services may surface as this class or as `CouchbaseException` with varying error contexts.
 
-### Mẫu adapter phân loại lỗi khởi tạo/KV
+### Adapter pattern classifying initialization/KV errors
 
 ```java
 import com.couchbase.client.core.error.AuthenticationFailureException;
@@ -252,54 +252,54 @@ public final class ProductKvAdapter {
 }
 ```
 
-`BackendIdentityException` và `ProductStorageException` là **lỗi ứng dụng tự định nghĩa**, không thuộc Java SDK. Ngoại lệ xác thực có thể phát sinh **trong bootstrap trước khi adapter gọi get()**, nên catch ở phương thức này **không đủ để bao trùm toàn vòng đời kết nối**; bổ sung readiness/startup error classification riêng.
+`BackendIdentityException` and `ProductStorageException` are **application-defined exceptions**, not part of the Java SDK. Authentication exceptions can occur **during bootstrap before the adapter calls `get()`**, so catching inside this method **does not cover the full connection lifecycle**; add dedicated startup/readiness error classification.
 
-### Tại sao sai password không nên retry request liên tục?
+### Why shouldn't wrong-password errors be retried repeatedly per request?
 
-Nếu secret sai, mọi lần retry cùng secret thường đều thất bại; retry nhanh nhiều lần có thể:
+When credentials are invalid, every retry with the same secret fails; rapid retries can:
 
-- gây tải auth service/cluster;
-- làm ngập log/cảnh báo;
-- che sự cố secret rotation;
-- kéo dài thời gian trả lỗi 5xx mà không thêm thông tin chẩn đoán.
+- overload the auth service/cluster;
+- flood logs and alerts;
+- mask a secret-rotation incident;
+- delay 5xx responses without adding diagnostic value.
 
-Với lỗi auth rõ ràng, nên **fail readiness/fail fast**, điều tra cấu hình/secret, và chỉ thử kết nối lại sau khi identity/config có thay đổi hoặc trong chính sách backoff có kiểm soát. **Không log hoặc gửi lại mật khẩu** để “chứng minh credential đúng”.
+On clear auth failures, **fail readiness / fail fast**, investigate configuration/secrets, and reconnect only after identity/config changes or under a controlled backoff policy. **Never log or echo passwords** to "prove the credentials are valid".
 
-### LDAP và SASL là một tình huống riêng
+### LDAP and SASL are a special case
 
-Couchbase SDK có `PasswordAuthenticator` và cơ chế SASL. Với cấu hình LDAP, server có thể yêu cầu SASL PLAIN; tài liệu SDK nêu khả năng bật qua `onlyEnablePlainSaslMechanism()` khi phù hợp. Nhưng **PLAIN không an toàn trên kết nối không mã hóa**, nên cách triển khai được khuyến nghị là bật **TLS `couchbases://`** và cấu hình auth theo tài liệu của hệ thống.
+The Couchbase SDK provides `PasswordAuthenticator` and SASL mechanisms. Under LDAP configurations, the server may require SASL PLAIN; SDK docs note enabling it via `onlyEnablePlainSaslMechanism()` when appropriate. However, **PLAIN is unsafe over unencrypted connections**, so the recommended deployment enables **TLS `couchbases://`** and configures authentication per official docs.
 
-Không dùng “bật PLAIN” như một mẹo chung cho mọi `AuthenticationFailureException`. Trước tiên phải xác minh backend thực sự dùng LDAP, server yêu cầu cơ chế gì và kết nối có TLS bảo mật không.
+Never treat "enable PLAIN" as a universal trick for every `AuthenticationFailureException`. First confirm whether the backend genuinely uses LDAP, what mechanism the server requires, and whether TLS encrypts the link.
 
-### Chống lộ secret trong mã lỗi
+### Prevent secret leaks in error messages
 
 ```java
-// Không khuyến nghị:
+// Not recommended:
 logger.error("Couchbase login failed for {} with {}", username, password);
 ```
 
-Thay bằng structured logging chứa **mã instance/service account alias đã kiểm soát** (nếu cần), loại exception, trace ID và môi trường. Không đưa password, private key, full connection string có userinfo hoặc raw token vào log.
+Instead, use structured logging containing a **controlled instance/service-account alias** (if needed), exception class, trace ID, and environment. Never log passwords, private keys, full connection strings containing userinfo, or raw tokens.
 
-## 6. RBAC: một account có thể đọc KV nhưng không chạy SQL++
+## 6. RBAC: An Account Can Read KV Yet Fail SQL++
 
-Couchbase RBAC tách các quyền theo thao tác. Với collection `catalog.commerce.products`:
+Couchbase RBAC separates privileges by operation. For `catalog.commerce.products`:
 
-| Công việc | Role Couchbase thường cần | Phạm vi nên giới hạn |
+| Task | Typical Couchbase role | Scope to restrict to |
 | --- | --- | --- |
 | `collection.get(id)` | `data_reader` | `catalog.commerce.products` |
 | `collection.insert/replace/remove` | `data_writer` | `catalog.commerce.products` |
 | SQL++ `SELECT ... FROM products` | `query_select` | `catalog.commerce.products` |
-| SQL++ `INSERT/UPDATE/DELETE` | `query_insert`/`query_update`/`query_delete` phù hợp | Đúng collection |
-| Tạo/drop/build index | `query_manage_index` và quyền liên quan | Migration/provisioner |
-| Quản lý bucket/scope/collection | Role quản trị tài nguyên phù hợp | Chỉ automation quản trị |
-| Query fallback không index | `query_use_sequential_scans` khi điều kiện hỗ trợ | Đúng keyspace, kiểm soát tải |
+| SQL++ `INSERT/UPDATE/DELETE` | Appropriate `query_insert`/`query_update`/`query_delete` | Target collection |
+| Create/drop/build indexes | `query_manage_index` and related roles | Migration/provisioner |
+| Manage bucket/scope/collection | Appropriate resource admin role | Admin automation only |
+| Indexless fallback queries | `query_use_sequential_scans` where supported | Target keyspace, load-controlled |
 
-Tên/role thực tế cần đối chiếu **Couchbase Server/Capella edition và phiên bản**. `data_reader` chỉ cho phép KV read, **không tự bao gồm SQL++ Query Select**; `data_writer` không tự cho phép SQL++ `UPDATE`. Đừng suy đoán quyền Query từ việc `Repository.findById` đọc được.
+Verify exact role names against your **Couchbase Server/Capella edition and version**. `data_reader` grants KV reads and **does not automatically include SQL++ Query Select**; `data_writer` does not automatically allow SQL++ `UPDATE`. Never infer Query privileges just because `Repository.findById` works.
 
-### Ví dụ chẩn đoán đường KV và SQL++ khác quyền
+### Diagnosing diverging KV vs. SQL++ permissions
 
 ```java
-// KV: Data Reader đủ cho GET theo ID.
+// KV: Data Reader suffices for GET by ID.
 var product = cluster.bucket("catalog")
     .scope("commerce")
     .collection("products")
@@ -307,42 +307,42 @@ var product = cluster.bucket("catalog")
 ```
 
 ```sql
--- SQL++: cần Query Select cho named collection.
+-- SQL++: requires Query Select on the named collection.
 SELECT p.sku, p.category
 FROM `catalog`.`commerce`.`products` AS p
 WHERE p.tenantId = "shop-a";
 ```
 
-KV có thể thành công trong khi SQL++ bị từ chối nếu account thiếu `query_select`. Ngược lại, một tài khoản có quyền Query Select nhưng không được cấp KV Data Reader có thể chạy query nhưng `get(id)` fail. **Đừng chữa bằng đổi SQL++ sang KV nếu chức năng thực sự cần lọc nhiều document theo thuộc tính**; hãy cấp đúng quyền theo nhu cầu.
+KV can succeed while SQL++ is denied if the account lacks `query_select`. Conversely, an account holding Query Select without KV Data Reader can run queries while `get(id)` fails. **Do not "fix" this by rewriting attribute queries into KV** when the feature genuinely needs multi-document filtering; grant the required role properly.
 
-### Role của application và role của migration
+### Application roles vs. migration roles
 
-| Tài khoản | Chức năng | Cấp quyền nên tránh |
+| Account | Purpose | Roles to AVOID |
 | --- | --- | --- |
-| `svc_catalog_api` | KV đọc/ghi Product, SELECT theo category | Full Administrator, index DDL |
-| `svc_catalog_reporting` | SQL++ SELECT báo cáo | KV writer, DELETE, cluster admin |
-| `svc_catalog_migration` | Provision/index/schema migration theo CI/CD | Credential tồn tại trong API runtime |
-| `svc_catalog_ops` | Chẩn đoán trạng thái, đọc metadata có kiểm soát | Dùng làm user cho mọi microservice |
+| `svc_catalog_api` | KV read/write Product, SELECT by category | Full Administrator, index DDL |
+| `svc_catalog_reporting` | Read-only SQL++ reporting | KV writer, DELETE, cluster admin |
+| `svc_catalog_migration` | CI/CD provisioning/index/schema migrations | Credentials mounted in runtime APIs |
+| `svc_catalog_ops` | Status diagnostics, controlled metadata reads | Shared user across all microservices |
 
-**Least privilege** vừa hạn chế thiệt hại khi lộ credential, vừa giúp phân biệt bug security với bug truy vấn. Khi phải cấp quyền tạm thời để kiểm tra, thực hiện trong quy trình thay đổi có audit và **thu hồi đúng hạn**, không để lại quyền wildcard vô thời hạn.
+**Least privilege** limits blast radius if credentials leak and distinguishes security bugs from query bugs. If temporary elevated rights are ever granted for troubleshooting, track them through an audited change workflow and **revoke on schedule**—never leave wildcard roles active indefinitely.
 
-## 7. DNS: hostname không resolve được không phải sai mật khẩu
+## 7. DNS: Unresolvable Hostnames Are Not Wrong Passwords
 
-Trước khi xác thực, client phải tìm địa chỉ mạng của cluster. DNS có một số loại record liên quan:
+Before authenticating, the client must discover the cluster's network addresses. Relevant DNS record types include:
 
-| Record | Chức năng | Chú ý |
+| Record | Purpose | Notes |
 | --- | --- | --- |
-| `A` | Hostname → IPv4 | SDK có thể dùng khi bootstrap trực tiếp |
-| `AAAA` | Hostname → IPv6 | Cần mạng/route hỗ trợ IPv6 nếu được trả về |
-| `SRV` | Tên dịch vụ → danh sách bootstrap nodes/ports | Hữu ích với Capella và self-managed |
-| `CNAME` | Alias trỏ hostname khác | DNS-SRV targets theo tài liệu Couchbase nên trỏ A, không trỏ CNAME |
-| `TXT` | Metadata DNS tùy hệ thống | Không tự thay thế record SRV cho SDK |
+| `A` | Hostname → IPv4 | Used by SDK during direct bootstrap |
+| `AAAA` | Hostname → IPv6 | Requires IPv6 routing if returned |
+| `SRV` | Service name → list of bootstrap nodes/ports | Useful for Capella and self-managed clusters |
+| `CNAME` | Alias pointing to another hostname | Per Couchbase docs, DNS-SRV targets should point to A records, not CNAMEs |
+| `TXT` | System-specific DNS metadata | Does not replace SRV records for the SDK |
 
-Khi DNS không resolve được seed hostname, có thể gặp `UnknownHostException` trong cause, warning bootstrap hoặc request timeout/cancellation phía ngoài. **Không đổi credential hoặc bật quyền admin chỉ để chữa DNS**.
+When DNS fails to resolve the seed hostname, you may see `UnknownHostException` in the cause chain, bootstrap warnings, or outer request timeouts/cancellations. **Never rotate credentials or grant admin roles to fix DNS.**
 
-### Ví dụ chẩn đoán từ máy chạy ứng dụng
+### Diagnostic commands from the application host
 
-Trên môi trường được cấp quyền:
+In an authorized environment:
 
 ```powershell
 Resolve-DnsName cb.example.internal -Type A
@@ -350,7 +350,7 @@ Resolve-DnsName cb.example.internal -Type AAAA
 Resolve-DnsName _couchbases._tcp.cb.example.internal -Type SRV
 ```
 
-Trên Linux dùng `dig`/`nslookup` tương ứng:
+On Linux, use `dig`/`nslookup` equivalently:
 
 ```bash
 dig A cb.example.internal
@@ -358,24 +358,24 @@ dig AAAA cb.example.internal
 dig SRV _couchbases._tcp.cb.example.internal
 ```
 
-Đây là **lệnh chẩn đoán gợi ý**, không phải kết quả đã chạy trong bài. Phải chạy từ **chính container/pod/VPC** nơi ứng dụng chạy, vì máy dev và pod có thể dùng resolver/network khác nhau. Trong container tối giản không có `dig`, dùng công cụ chẩn đoán được phê duyệt thay vì cài package ngẫu nhiên vào production.
+These are **suggested diagnostic commands**, not executed results. Run them from the **actual container/pod/VPC** hosting the application, because developer laptops and cluster pods often use different resolvers and networks. In minimal containers lacking `dig`, use approved debug tooling instead of installing ad-hoc packages in production.
 
-### Câu hỏi điều tra DNS
+### DNS investigation questions
 
-1. Tên trong connection string có chính xác, không chứa khoảng trắng, ký tự lạ hoặc host nhầm region không?
-2. Resolver của pod có nhận được response A/AAAA/SRV không?
-3. Có private DNS zone, split-horizon DNS, VPN, conditional forwarding hoặc search-domain làm thay đổi kết quả không?
-4. TTL cache và số node được trả về có tương ứng với cluster hiện tại không?
-5. A/AAAA target có định tuyến được không? Một DNS resolve thành công **không bảo đảm TCP connect thành công**.
-6. TLS certificate có SAN khớp **hostname client thực sự dùng** không? Dùng IP thay FQDN có thể phá xác minh TLS.
+1. Is the hostname in the connection string exact—no whitespace, typos, or wrong-region host?
+2. Does the pod's resolver receive A/AAAA/SRV responses?
+3. Are private DNS zones, split-horizon DNS, VPNs, conditional forwarding, or search domains altering resolution?
+4. Do DNS TTL caches and returned node lists match the current cluster?
+5. Are the resolved A/AAAA targets routable? Successful DNS resolution **does not guarantee TCP connectivity**.
+6. Does the TLS certificate SAN match the **actual hostname used by the client**? Using an IP instead of an FQDN can break TLS verification.
 
-### DNS lỗi có thể chỉ xảy ra khi scale
+### DNS failures that only surface when scaling
 
-Một pod chạy ở node A có DNS resolver và network tốt, pod ở node B dùng DNS config sai. Load balancer phân phối traffic giữa các pod khiến API lúc được, lúc lỗi. Cần nhóm lỗi theo **pod/host/zone/region**, không chỉ tổng số timeout toàn hệ thống.
+A pod on node A has healthy DNS resolution and networking, while a pod on node B has broken DNS config. The load balancer splits traffic across pods, causing intermittent errors. Group failures by **pod/host/zone/region**, not solely global timeout counts.
 
-## 8. DNS-SRV cho Couchbase Java SDK
+## 8. DNS-SRV for the Couchbase Java SDK
 
-Java SDK hỗ trợ **DNS-SRV bootstrap**, đặc biệt hữu ích khi Couchbase Capella cung cấp một endpoint. Với TLS, ví dụ tên record:
+The Java SDK supports **DNS-SRV bootstrap**, especially useful when Couchbase Capella supplies a single endpoint. For TLS, an example record looks like:
 
 ```text
 _couchbases._tcp.cb.example.internal.
@@ -384,16 +384,16 @@ _couchbases._tcp.cb.example.internal.
   SRV 0 0 11207 node3.example.internal.
 ```
 
-Đây là minh họa zone file/record view, không phải cú pháp đầy đủ của mọi DNS provider. Với kết nối không TLS, tiền tố SRV có thể là `_couchbase._tcp` và KV port mặc định `11210`; **production nên dùng TLS nếu môi trường hỗ trợ**, đặc biệt kết nối cloud.
+This illustrates a zone/record view, not exact syntax for every DNS provider. For non-TLS connections, the SRV prefix may be `_couchbase._tcp` with default KV port `11210`; **production should use TLS wherever supported**, especially for cloud links.
 
-### Điều kiện để SDK dùng SRV
+### Conditions for the SDK to use SRV
 
-Theo tài liệu Java SDK:
+Per Java SDK documentation:
 
-- Connection string phải có **một seed hostname**, không chỉ định port tường minh, ví dụ `couchbases://cb.example.internal`.
-- `io.enableDnsSrv` phải bật; Java SDK hiện đại mặc định bật tính năng này.
-- DNS server trả đúng record `_couchbases._tcp...` với targets hợp lệ.
-- Có nhiều seed hosts hoặc hostname + explicit port có thể khiến SDK **không thực hiện SRV bootstrap**.
+- The connection string must specify **a single seed hostname** without an explicit port, e.g., `couchbases://cb.example.internal`.
+- `io.enableDnsSrv` must be enabled (enabled by default in modern Java SDKs).
+- The DNS server must return valid `_couchbases._tcp...` records with valid targets.
+- Supplying multiple seed hosts or a hostname + explicit port causes the SDK **not to perform SRV bootstrap**.
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -408,31 +408,31 @@ Cluster cluster = Cluster.connect(
 );
 ```
 
-`username`/`password` là biến secret lấy từ Secret Manager hoặc cấu hình an toàn; ví dụ không có literal credential. Với Capella, hãy dùng connection string **được cluster cung cấp**, không thay bằng hostname/IP suy đoán.
+`username`/`password` are secret variables retrieved from a Secret Manager or secure config; no literal credentials are shown. For Capella, always use the connection string **supplied by the cluster**, never guessed hostnames/IPs.
 
-### SRV thất bại nhưng bootstrap vẫn có thể tiếp tục
+### SRV fails yet bootstrap may continue
 
-SDK có thể log kiểu:
+The SDK may log:
 
 ```text
 DNS SRV lookup failed, proceeding with normal bootstrap.
 ```
 
-Khi SRV lookup không dùng được, SDK có thể thử **A-record bootstrap** trên seed hostname. Vì vậy một warning SRV không luôn là nguyên nhân trực tiếp khiến mọi request thất bại; có hệ thống vẫn kết nối được. Nhưng nếu cluster/Capella đòi thông tin node qua SRV hoặc chỉ A-record trả endpoint không phù hợp, fallback sẽ không cứu được.
+When SRV lookup fails, the SDK can fall back to **A-record bootstrap** on the seed hostname. Thus an SRV warning is not always the direct cause of a total outage; some setups still connect. However, if Capella/the cluster relies on SRV for node discovery or the A-record returns unreachable endpoints, fallback will not save it.
 
-**Chẩn đoán đúng:** xem SRV record, A/AAAA fallback, bootstrap logs, topology returned và đường network tới các target, không chỉ tìm một chuỗi “DNS SRV failed” rồi kết luận 100%.
+**Proper diagnosis:** inspect SRV records, A/AAAA fallback, bootstrap logs, returned topology, and network paths to targets—never conclude 100% root cause from the string "DNS SRV failed" alone.
 
-### SRV record cho self-managed cluster
+### SRV records for self-managed clusters
 
-Tài liệu Couchbase khuyến nghị target của SRV là hostname có A record, không dùng CNAME target. SRV priority/weight thường không điều khiển thứ tự node SDK dùng như một bộ cân bằng tải HTTP. Không tự thêm SRV của dịch vụ khác, hay trỏ tới load balancer không hỗ trợ các kết nối node mà SDK cần.
+Couchbase recommends SRV targets point to hostnames with A records rather than CNAME targets. SRV priority/weight generally do not act like an HTTP load balancer across SDK nodes. Never invent SRV records for other services or point them at load balancers unable to handle the node-level connections the SDK requires.
 
-### Private networking và Capella
+### Private networking and Capella
 
-Capella có thể yêu cầu network allowlist hoặc private endpoint/VPC peering tùy topology. Nếu DNS resolve được nhưng firewall/allowlist chặn, dấu hiệu có thể là timeout kết nối — **không phải AuthenticationFailureException**. Kiểm tra allowed IP/NAT egress và TLS endpoint đúng vùng; không công khai IP/port cluster vào kênh không cần thiết.
+Capella may require IP allowlists or private endpoints/VPC peering depending on topology. If DNS resolves yet a firewall/allowlist drops packets, the symptom is a connection timeout—**not `AuthenticationFailureException`**. Verify allowed IPs/NAT egress and regional TLS endpoints; never expose cluster IPs/ports unnecessarily.
 
-## 9. Bootstrap nhiều node và alternate addresses
+## 9. Multi-Node Bootstrap and Alternate Addresses
 
-Couchbase SDK không hoạt động giống một HTTP client gọi mãi một hostname. Sau bootstrap, SDK có thể nhận **cluster topology** và kết nối tới nhiều node có các service/ports tương ứng.
+The Couchbase SDK does not behave like an HTTP client talking forever to one hostname. After bootstrap, the SDK receives **cluster topology** and connects directly to multiple nodes hosting their respective services/ports.
 
 ```mermaid
 sequenceDiagram
@@ -441,25 +441,25 @@ sequenceDiagram
     participant Seed as Bootstrap Endpoint
     participant KV as KV Node
     participant Query as Query Node
-    App->>DNS: A/AAAA và DNS-SRV lookup
+    App->>DNS: A/AAAA and DNS-SRV lookup
     DNS-->>App: Seed host(s)
-    App->>Seed: TCP + TLS + xác thực bootstrap
+    App->>Seed: TCP + TLS + bootstrap auth
     Seed-->>App: Cluster topology / service addresses
     App->>KV: KV connection
     App->>Query: Query connection
-    Note over App,Query: Mỗi node/service phải reachable + TLS hợp lệ
+    Note over App,Query: Every node/service must be reachable + TLS valid
 ```
 
-**Một port TCP mở trên seed node không chứng minh tất cả node/Query Service reachable.** Có thể:
+**An open TCP port on a seed node does not prove all nodes or the Query Service are reachable.** Common scenarios:
 
-- Startup/readiness ban đầu thành công, nhưng query đến một node khác timeout.
-- App chạy bên ngoài VPC nhận internal IP từ cluster, không route được.
-- Chuyển từ private endpoint sang public endpoint nhưng vẫn dùng network resolution cũ.
-- TLS cert hợp lệ cho hostname A nhưng cluster topology quảng bá hostname/IP B không có trong SAN/cert chain.
+- Initial startup/readiness succeeds, yet queries routed to another node time out.
+- An app outside the VPC receives internal cluster IPs that are unroutable.
+- Switching between private and public endpoints while keeping stale network resolution settings.
+- TLS certificates include SANs for hostname A, while cluster topology advertises hostname/IP B omitted from SANs/cert chains.
 
-### Network resolution trong SDK
+### Network resolution in the SDK
 
-SDK có `io.networkResolution` với các chế độ như `AUTO`, `DEFAULT` và `EXTERNAL`. Cấu hình đúng phụ thuộc **alternate address mapping** của cluster:
+The SDK offers `io.networkResolution` with modes such as `AUTO`, `DEFAULT`, and `EXTERNAL`. Proper selection depends on the cluster's **alternate address mapping**:
 
 ```java
 import com.couchbase.client.core.env.NetworkResolution;
@@ -475,110 +475,110 @@ Cluster cluster = Cluster.connect(
 );
 ```
 
-Chỉ đặt `EXTERNAL` nếu cluster đã cấu hình alternate addresses phù hợp cho client bên ngoài. Không copy cố định tùy chọn này vào mọi ứng dụng; `AUTO` thường là điểm khởi đầu hợp lý. Khi network topology thay đổi, cần xem toàn bộ đường kết nối và chứng chỉ cho các hostname được quảng bá.
+Set `EXTERNAL` only if the cluster is configured with alternate addresses for external clients. Never copy this option blindly into every app; `AUTO` is usually the sensible starting point. When network topology changes, review full routing and TLS certificates for every advertised hostname.
 
-### Kiểm tra TCP socket theo nhiệm vụ
+### Checking TCP sockets by service role
 
-Các port điển hình tùy deployment:
+Typical ports depending on deployment:
 
-| Dịch vụ/đường | Port thường thấy khi self-managed | Vai trò |
+| Service/path | Typical self-managed port | Role |
 | --- | --- | --- |
-| KV không TLS | `11210` | Data Service |
-| KV TLS | `11207` | Data Service bảo mật |
-| Cluster management không TLS | `8091` | Bootstrap/admin |
-| Cluster management TLS | `18091` | Bootstrap/admin bảo mật |
-| Query không TLS | `8093` | Query Service |
-| Query TLS | `18093` | Query Service bảo mật |
+| KV non-TLS | `11210` | Data Service |
+| KV TLS | `11207` | Secure Data Service |
+| Cluster management non-TLS | `8091` | Bootstrap/admin |
+| Cluster management TLS | `18091` | Secure bootstrap/admin |
+| Query non-TLS | `8093` | Query Service |
+| Query TLS | `18093` | Secure Query Service |
 
-Đây là **các port thông thường**, không phải danh sách firewall đầy đủ cho mọi deployment. Capella/private endpoints, alternate ports, proxy và cấu hình cluster có thể khác. Không mở các port công khai theo bảng khi chưa có network policy chính thức.
+These are **common ports**, not a complete firewall list for every deployment. Capella/private endpoints, alternate ports, proxies, and cluster configs may differ. Never open public ports solely from this table without an approved network policy.
 
-Ví dụ PowerShell chẩn đoán kết nối TCP:
+PowerShell TCP connectivity check example:
 
 ```powershell
 Test-NetConnection node1.example.internal -Port 11207
 Test-NetConnection node1.example.internal -Port 18093
 ```
 
-Kiểm tra TCP thành công **không kiểm chứng TLS handshake, quyền Query hay dữ liệu được trả**. Đường từ nơi chạy Java ứng dụng mới là điều cần đo, không phải chỉ laptop của developer.
+A passing TCP check **does not validate TLS handshakes, Query permissions, or returned data**. Measure from where the Java app actually runs, not only from a developer's laptop.
 
-## 10. Định vị lỗi network, DNS, TLS và auth theo thứ tự
+## 10. Isolating Network, DNS, TLS, and Auth Errors in Order
 
-Một lỗi `RequestCanceledException` hoặc timeout có thể xuất hiện khi bootstrap thất bại do nguyên nhân thấp hơn:
+A `RequestCanceledException` or timeout may surface when bootstrap fails at a lower layer:
 
-| Tín hiệu | Hướng điều tra trước | Không nên làm |
+| Signal | Where to look first | What NOT to do |
 | --- | --- | --- |
-| `UnknownHostException`, NXDOMAIN | Hostname, DNS resolver, SRV/A/AAAA | Thay password |
-| `Connection refused` | Port/service không lắng nghe, firewall reject | Cấp Full Administrator |
-| TCP timeout | Route/allowlist/NAT/firewall, advertised node | Tắt TLS |
-| `SSLHandshakeException` | Trust chain, SAN, hết hạn, protocol, client cert | Bỏ xác minh CA |
-| `AuthenticationFailureException` | Account/password/client identity | Tăng Query timeout |
-| KV read OK, SQL++ auth error | Query Select RBAC | Tạo index chỉ để né RBAC |
-| SDK handle có nhưng operation fail | Bootstrap/lazy connection | Tin handle chứng minh readiness |
-| Một pod lỗi sau rotation | Secret/truststore được mount/refresh khác nhau | Retry vô hạn toàn cluster |
+| `UnknownHostException`, NXDOMAIN | Hostname, DNS resolver, SRV/A/AAAA | Change password |
+| `Connection refused` | Port/service not listening, firewall reject | Grant Full Administrator |
+| TCP timeout | Routes/allowlists/NAT/firewalls, advertised nodes | Disable TLS |
+| `SSLHandshakeException` | Trust chain, SAN, expiry, protocol, client cert | Skip CA verification |
+| `AuthenticationFailureException` | Account/password/client identity | Increase Query timeout |
+| KV read OK, SQL++ auth error | Query Select RBAC | Create indexes to dodge RBAC |
+| SDK handle exists, operation fails | Bootstrap/lazy connection | Assume handle proves readiness |
+| Single pod fails after rotation | Secrets/truststores mounted/refreshed unevenly | Infinite cluster-wide retries |
 
-### Chẩn đoán bắt đầu từ môi trường thật
+### Diagnose from the real runtime environment
 
-1. Lấy **service name/trace ID/pod ID/deployment version**, không cần xem password.
-2. Xác minh connection string **được diễn giải ở runtime** (mask thông tin nhạy cảm).
-3. Kiểm tra A/AAAA/SRV trong pod và cluster topology sau bootstrap.
-4. Kiểm tra route/allowlist tới đúng node/port.
-5. Kiểm tra TLS chain, trust, SAN, hạn chứng chỉ.
-6. Kiểm tra account auth, rồi RBAC **với thao tác thật**.
-7. Chỉ sau khi vượt qua các lớp đó mới phân tích query plan/index/document mapping.
+1. Capture **service name / trace ID / pod ID / deployment version** without exposing passwords.
+2. Verify the **runtime-resolved** connection string (masking sensitive parts).
+3. Check A/AAAA/SRV from inside the pod and inspect post-bootstrap cluster topology.
+4. Check routes/allowlists to every target node and port.
+5. Verify TLS chain, truststore, SANs, and certificate validity dates.
+6. Verify account authentication, then RBAC **with real operations**.
+7. Only after clearing those layers should you analyze query plans, indexes, and document mapping.
 
-**Đừng tăng timeout lên 60 giây khi một hostname viết sai**: điều đó chỉ tăng độ trễ và số request chờ. Timeout là triệu chứng quan sát, không tự chỉ ra DNS, TLS hay auth là nguyên nhân gốc.
+**Never raise timeouts to 60 seconds for a misspelled hostname**: that only adds latency and queues waiting requests. Timeouts are observable symptoms; they do not by themselves identify DNS, TLS, or auth as root cause.
 
-## 11. TLS: mã hóa kết nối khác xác minh danh tính
+## 11. TLS: Connection Encryption Differs from Identity Verification
 
-`TLS (Transport Layer Security)` cung cấp kênh mã hóa và giúp client kiểm tra danh tính server. Trên Couchbase Java SDK, `couchbases://` là connection string scheme được khuyến nghị để bật TLS (ký tự **s** cuối). `couchbase://` là scheme không tự bật TLS.
+`TLS (Transport Layer Security)` provides an encrypted channel and lets the client verify the server's identity. In the Couchbase Java SDK, `couchbases://` is the recommended scheme to enable TLS (note the trailing **s**). `couchbase://` does not enable TLS automatically.
 
-Đối với Couchbase Server self-managed, phải xác minh edition/cấu hình có hỗ trợ TLS; Couchbase Capella hỗ trợ TLS. Không dùng `couchbase://` không mã hóa để chữa lỗi certificate trong production.
+For self-managed Couchbase Server, confirm edition/configuration supports TLS; Couchbase Capella supports TLS. Never drop down to unencrypted `couchbase://` to "fix" certificate errors in production.
 
-### Ba điều cần đúng khi client xác minh server
+### Three requirements for client verification of the server
 
-1. **Chứng chỉ server có chuỗi tin cậy** (chain) dẫn tới CA mà SDK/JVM trust.
-2. **Hostname mà client dùng khớp Subject Alternative Name (SAN)** của server certificate theo quy tắc xác minh; dùng IP khi cert cấp cho DNS name có thể fail.
-3. **Chứng chỉ còn hiệu lực** về ngày bắt đầu/kết thúc, signature/protocol phù hợp và server cung cấp chain đúng.
+1. **The server certificate has a trust chain** leading to a CA trusted by the SDK/JVM.
+2. **The hostname used by the client matches a Subject Alternative Name (SAN)** on the server certificate per verification rules; connecting by IP when the cert lists only DNS names fails.
+3. **The certificate is currently valid** (notBefore/notAfter dates, signature/protocol), and the server presents the complete chain.
 
 ```mermaid
 flowchart TD
-    A["Client: couchbases://cb.example.internal"] --> B["TCP tới node/endpoint"]
-    B --> C["Server trình X.509 certificate chain"]
-    C --> D{"CA được tin cậy?"}
-    D -->|Không| E["PKIX / trust anchor / unknown CA"]
-    D -->|Có| F{"Hostname khớp SAN?"}
-    F -->|Không| G["Hostname verification failure"]
-    F -->|Có| H{"Certificate hợp lệ ngày/protocol?"}
-    H -->|Không| I["Expired / not yet valid / handshake"]
-    H -->|Có| J["TLS handshake thành công"]
-    J --> K["SASL password hoặc client-cert authentication"]
-    K --> L["RBAC cho KV / Query"]
+    A["Client: couchbases://cb.example.internal"] --> B["TCP to node/endpoint"]
+    B --> C["Server presents X.509 certificate chain"]
+    C --> D{"CA trusted?"}
+    D -->|No| E["PKIX / trust anchor / unknown CA"]
+    D -->|Yes| F{"Hostname matches SAN?"}
+    F -->|No| G["Hostname verification failure"]
+    F -->|Yes| H{"Certificate valid dates/protocol?"}
+    H -->|No| I["Expired / not yet valid / handshake"]
+    H -->|Yes| J["TLS handshake succeeded"]
+    J --> K["SASL password or client-cert authentication"]
+    K --> L["RBAC for KV / Query"]
 ```
 
-Một TLS handshake thành công **không tự chứng minh** username/password đúng; tương tự một account có role Query Select không giúp client bỏ qua lỗi trust CA.
+A successful TLS handshake **does not prove** username/password validity; likewise, holding Query Select does not bypass CA trust errors.
 
-### Phân biệt các lỗi TLS phổ biến
+### Distinguishing common TLS errors
 
-| Dấu hiệu trong cause chain | Nguyên nhân thường gặp | Cách xử lý |
+| Clue in cause chain | Common cause | Fix |
 | --- | --- | --- |
-| `PKIX path building failed` | CA chain không thuộc trust anchors của JVM/SDK | Cài đúng CA của cluster qua trusted channel |
-| `unable to find valid certification path` | Thiếu root/intermediate CA | Kiểm tra truststore và chain server |
-| `CertificateExpiredException` | Cert hết hạn | Xoay certificate đúng chính sách |
-| `CertificateNotYetValidException` | Cert chưa tới `notBefore` hoặc clock sai | Kiểm tra certificate validity và thời gian máy |
-| Hostname/IP mismatch | SAN không chứa tên được kết nối | Dùng đúng FQDN hoặc cấp cert hợp lệ |
-| `SSLHandshakeException` | Lỗi bắt tay chung | Xem cause: CA, protocol, cipher, client-auth |
-| `bad_certificate` / client cert rejected | mTLS identity/chain/client key lỗi | Kiểm tra client certificate và mapping |
-| `handshake_failure` | Không chung TLS protocol/cipher hoặc mTLS config | Xem policies và server/client versions |
+| `PKIX path building failed` | CA chain missing from JVM/SDK trust anchors | Install cluster CA via a trusted channel |
+| `unable to find valid certification path` | Missing root/intermediate CA | Check truststore and server chain |
+| `CertificateExpiredException` | Certificate expired | Rotate certificate per policy |
+| `CertificateNotYetValidException` | Before `notBefore` or skewed system clock | Check cert validity and host clock |
+| Hostname/IP mismatch | SAN omits the connected name/IP | Use matching FQDN or issue valid cert |
+| `SSLHandshakeException` | General handshake failure | Inspect cause: CA, protocol, cipher, client-auth |
+| `bad_certificate` / client cert rejected | mTLS identity/chain/client key mismatch | Check client cert and server mapping |
+| `handshake_failure` | No shared TLS protocol/cipher or mTLS mismatch | Review policies and server/client versions |
 
-**Không dựa vào một chuỗi exception message làm logic nghiệp vụ.** Bảng là công cụ chẩn đoán; một lỗi trust có thể xuất hiện trong `CouchbaseException`/`RequestCanceledException` với cause chain chứa lỗi TLS phía dưới.
+**Never make exception message substrings part of business logic.** This table is a diagnostic aid; a trust error may surface wrapped in `CouchbaseException`/`RequestCanceledException` with the TLS error deep in the cause chain.
 
-## 12. Cấu hình Java SDK TLS và trust CA
+## 12. Configuring Java SDK TLS and CA Trust
 
-### Trường hợp 1: Capella hoặc CA đã được SDK/JVM tin cậy
+### Case 1: Capella or a CA already trusted by SDK/JVM
 
-Tài liệu Java SDK nêu rằng các SDK hiện đại **đóng gói certificate root tiêu chuẩn của Capella**; khi kết nối Capella thông thường, chỉ cần dùng connection string được cung cấp với `couchbases://` và credential hợp lệ.
+Java SDK docs note that modern SDKs **bundle Capella's standard root certificates**; when connecting to Capella normally, supply the provided `couchbases://` connection string and valid credentials.
 
-Với Couchbase Server và CA nằm trong **JVM truststore**, SDK 3.4+ có thể sử dụng CA được trust mà không cần cài thêm `trustCertificate` cụ thể. Nhưng các bản SDK cũ hơn hoặc private CA có thể cần cấu hình tường minh.
+With Couchbase Server and a CA present in the **JVM truststore**, SDK 3.4+ can trust it without explicit `trustCertificate` calls. Older SDKs or private CAs may require explicit configuration.
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -590,11 +590,11 @@ Cluster cluster = Cluster.connect(
 );
 ```
 
-Đây là mẫu connection; hostname và certificate hợp lệ phải thuộc hệ thống được cấp quyền. Không thay bằng `127.0.0.1`/IP nếu cert không chứa IP đó trong SAN.
+This is a connection template; hostnames and valid certificates must belong to authorized infrastructure. Never substitute `127.0.0.1`/an IP unless that IP is present in the cert's SAN.
 
-### Trường hợp 2: Private CA được cấp qua file đáng tin cậy
+### Case 2: Private CA supplied via trusted file
 
-Nếu cluster dùng private CA không được JVM trust, cấu hình CA của server:
+If the cluster uses a private CA not in the JVM truststore, configure the server CA explicitly:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -613,7 +613,7 @@ Cluster cluster = Cluster.connect(
 );
 ```
 
-Ví dụ theo cách dùng `SecurityConfig.trustCertificate(Path)` trong tài liệu Java SDK. Một số phiên bản cho phép cấu hình bằng lambda:
+This follows `SecurityConfig.trustCertificate(Path)` from the Java SDK docs. Some versions allow lambda configuration:
 
 ```java
 .environment(env -> env.securityConfig(
@@ -621,64 +621,64 @@ Ví dụ theo cách dùng `SecurityConfig.trustCertificate(Path)` trong tài li�
 ))
 ```
 
-**CA file không phải private key của client.** Nó chứa certificate mà client dùng để xác minh server; dữ liệu vẫn cần được phân phối từ nguồn tin cậy qua kênh bảo mật. Đừng tải một certificate tùy ý từ endpoint đang bị nghi ngờ rồi tự đánh dấu trust, vì có thể hợp thức hóa máy chủ giả.
+**A CA file is not a client private key.** It contains the certificate clients use to verify servers, and must still be distributed from a trusted source over a secure channel. Never download an arbitrary certificate from a suspect endpoint and blindly trust it—that legitimizes rogue servers.
 
-### Có nhiều CA
+### Multiple CAs
 
-SDK có lựa chọn `trustCertificates(List<X509Certificate>)` hoặc `trustManagerFactory(TrustManagerFactory)` để cấu hình trust roots theo nhu cầu. Chọn **một** cơ chế tin cậy phù hợp và kiểm soát rõ truststore; không gom mọi certificate không xác minh được vào truststore chỉ để connection thành công.
+The SDK offers `trustCertificates(List<X509Certificate>)` or `trustManagerFactory(TrustManagerFactory)` to configure trust roots as needed. Pick **one** clear trust mechanism and govern the truststore tightly; never dump unverified certificates into a truststore just to force a connection through.
 
-### Truststore của JVM trong container
+### JVM truststores inside containers
 
-Java có cơ chế truststore JDK (ví dụ `cacerts`). Một chứng chỉ có thể được trust trên laptop nhưng không được trust trong image Docker/Kubernetes vì:
+Java uses JDK truststores (such as `cacerts`). A certificate might be trusted on a laptop yet untrusted inside a Docker/Kubernetes image because:
 
-- bản JDK khác;
-- image dùng truststore khác hoặc thiếu corporate root CA;
-- secret CA mount sai path/permissions;
-- CA mới đã được mount nhưng JVM/SDK connection pool vẫn dùng trust context cũ;
-- CA chain của proxy khác với chain ở môi trường production.
+- JDK versions differ;
+- the container image uses a different truststore or omits the corporate root CA;
+- the CA secret is mounted at the wrong path or lacks read permissions;
+- a new CA was mounted on disk while the running JVM/SDK pool still holds the old trust context;
+- a proxy's CA chain differs from production.
 
-Vì vậy kiểm tra **runtime truststore của đúng pod/image**. Không coi lệnh `keytool` chạy thành công trên máy dev là bằng chứng production đã trust CA.
+Always inspect the **runtime truststore inside the actual pod/image**. A `keytool` command passing on a developer workstation does not prove production trusts the CA.
 
-## 13. Hostname verification và vấn đề dùng IP
+## 13. Hostname Verification and the IP Address Trap
 
-Giả sử chứng chỉ server có SAN `DNS:cb.example.internal`. Ứng dụng dùng:
+Suppose the server certificate lists SAN `DNS:cb.example.internal`. Using:
 
 ```text
 couchbases://cb.example.internal
 ```
 
-có thể hợp lệ nếu DNS/CA/connection đúng. Nhưng đổi thành:
+succeeds when DNS, CA, and network match. Switching to:
 
 ```text
 couchbases://10.0.2.15
 ```
 
-không mặc nhiên hợp lệ; certificate cần có SAN kiểu IP tương ứng (hoặc hostname được dùng phải có trong SAN và routing đúng). **Dùng IP để “bỏ qua DNS” có thể tạo lỗi TLS identity hoặc khiến client kết nối sai node.**
+is not automatically valid; the certificate would need a matching IP SAN (or the hostname in use must appear in the SAN with proper routing). **Using IPs to "bypass DNS" triggers TLS identity errors or routes clients to the wrong node.**
 
-### Các sai sót khác
+### Other common mistakes
 
-- Cert chỉ có SAN cho seed FQDN nhưng không bao phủ advertised node names được SDK mở kết nối.
-- Load balancer/proxy terminate TLS bằng certificate cho tên khác.
-- Đổi private/public endpoint nhưng chưa đổi certificate/domain.
-- Cập nhật DNS đến cluster mới trước khi TLS certificate mới sẵn sàng.
-- Certificate wildcard không bao phủ các cấp hostname sâu hơn theo quy tắc TLS.
+- The cert includes a SAN for the seed FQDN only, omitting advertised node names that the SDK connects to later.
+- A load balancer/proxy terminates TLS using a certificate for a different name.
+- Switching between private/public endpoints without updating certificates/domains.
+- Pointing DNS at a new cluster before its TLS certificates are deployed.
+- Wildcard certificates not matching deeper subdomains per TLS matching rules.
 
-### Không tắt xác minh chứng chỉ
+### Never disable certificate verification
 
-Không đặt `trustAll`, insecure trust manager, bỏ hostname verification hoặc downgrade sang plaintext `couchbase://` trong production. Các cách đó có thể cho phép một endpoint giả mạo đọc credential hoặc thay đổi kết quả query. Nếu cần chẩn đoán riêng, sử dụng công cụ kiểm tra chain/hostname trên môi trường lab mà **không thay cấu hình bảo mật của ứng dụng vận hành**.
+Never enable `trustAll`, insecure trust managers, disabled hostname verification, or downgrade to plaintext `couchbase://` in production. Doing so lets spoofed endpoints steal credentials or tamper with query results. If diagnostics require inspecting a chain/hostname, use lab inspection tools **without altering production security settings**.
 
-Để sửa hostname mismatch: xác định endpoint được phép, DNS/topology thật và SAN; sau đó dùng FQDN đúng hoặc cấp certificate hợp lệ thông qua quy trình PKI, thay vì vô hiệu hóa kiểm tra danh tính.
+To fix a hostname mismatch: verify authorized endpoints, DNS/topology, and SANs; then use the proper FQDN or issue a valid certificate through PKI instead of disabling identity checks.
 
-## 14. Client certificate authentication (mTLS)
+## 14. Client Certificate Authentication (mTLS)
 
-**Server certificate trust** và **client certificate authentication** là hai chức năng khác nhau:
+**Server certificate trust** and **client certificate authentication** serve two different roles:
 
-- Server certificate: giúp **client xác minh server** mà nó đang kết nối.
-- Client certificate: giúp **Couchbase Server xác minh identity của client**, khi cluster cấu hình certificate authentication.
+- Server certificate: lets the **client verify the server** it connects to.
+- Client certificate: lets **Couchbase Server verify the client's identity** when certificate authentication is enabled.
 
-Couchbase Server Enterprise hỗ trợ client X.509 certificate authentication. SDK Java có `CertificateAuthenticator`. Một deployment mTLS có thể cần cả server CA và client certificate/private key, cùng cơ chế ánh xạ identity → Couchbase user/role ở phía server.
+Couchbase Server Enterprise supports X.509 client certificate authentication, and the Java SDK provides `CertificateAuthenticator`. An mTLS deployment typically needs both server CA trust and a client certificate/private key, paired with server-side identity → Couchbase user/role mapping.
 
-### Ví dụ SDK dùng keystore client
+### SDK example using a client keystore
 
 ```java
 import com.couchbase.client.core.env.CertificateAuthenticator;
@@ -687,7 +687,7 @@ import com.couchbase.client.java.ClusterOptions;
 import java.security.KeyStore;
 import java.nio.file.Path;
 
-// Hàm này do dự án triển khai, tải KeyStore từ secret volume.
+// Application helper loading KeyStore from a secured secret volume.
 KeyStore clientKeyStore = loadClientKeyStoreSecurely();
 
 CertificateAuthenticator auth =
@@ -707,58 +707,58 @@ Cluster cluster = Cluster.connect(
 );
 ```
 
-`loadClientKeyStoreSecurely()` và `keyStorePassword` là **hàm/biến minh họa**, không phải API có sẵn. Tài liệu SDK còn hỗ trợ tạo `CertificateAuthenticator` từ đường dẫn keystore, private key/certificate chain hoặc key manager factory theo version.
+`loadClientKeyStoreSecurely()` and `keyStorePassword` are **illustrative placeholders**, not built-in APIs. Depending on SDK version, `CertificateAuthenticator` can also be built from a keystore path, private key/certificate chain, or key manager factory.
 
-### Các lỗi mTLS đặc thù
+### mTLS-specific failure modes
 
-| Vấn đề | Dấu hiệu | Khắc phục |
+| Issue | Symptom | Remediation |
 | --- | --- | --- |
-| Client cert hết hạn | TLS handshake/client authentication fail | Rotate cert/client identity đúng lịch |
-| Client private key không khớp cert | Không tạo TLS client-auth context hoặc handshake fail | Provision keystore đúng cặp |
-| Keystore password sai | Lỗi load keystore/key | Kiểm tra secret/format đúng loại |
-| Cluster không trust CA cấp client cert | Server từ chối client certificate | Cài client-auth CA đúng |
-| Identity mapping sai | TLS có thể OK nhưng auth/RBAC fail | Kiểm tra mapping subject/username, role |
-| Client cert có quyền quá rộng | Tăng blast radius khi key bị lộ | Least privilege, key rotation, audit |
+| Client cert expired | TLS handshake/client auth fails | Rotate client cert/identity on schedule |
+| Client private key mismatches cert | Cannot build TLS client-auth context or handshake fails | Provision matching keystore pair |
+| Wrong keystore password | Keystore/key load fails | Verify secret and keystore format |
+| Cluster does not trust client-cert CA | Server rejects client certificate | Install proper client-auth CA on server |
+| Wrong identity mapping | TLS succeeds while auth/RBAC fails | Check subject/username mapping and roles |
+| Client cert holds overly broad roles | Larger blast radius on key compromise | Least privilege, key rotation, auditing |
 
-**Không đặt private key trong source code, logs, exception response hoặc image public.** Secret volume cần permissions hạn chế, rotation và kiểm toán. Client certificate auth không có nghĩa mọi user HTTP đều được phân quyền giống nhau.
+**Never place private keys in source code, logs, exception responses, or public container images.** Secret volumes require strict file permissions, rotation, and auditing. Client certificate auth does not imply all HTTP users share identical permissions.
 
-## 15. Xoay CA, certificate và password an toàn
+## 15. Rotating CAs, Certificates, and Passwords Safely
 
-Một rollout certificate rotation kém có thể làm toàn bộ microservice mất kết nối, đặc biệt khi có pod đang giữ CA cũ trong memory hoặc nhiều node dùng certificate khác nhau.
+A poorly executed certificate rotation can disconnect entire microservices, especially if pods cache old CAs in memory or nodes serve mismatched certificates.
 
-### Quy trình overlap trust root (khung tham khảo)
+### Trust-root overlap workflow (reference pattern)
 
-1. **Inventory:** ghi nhận CA hiện tại, node/service names, SAN, thời hạn hiệu lực, SDK/JVM versions và nơi phân phối truststore.
-2. **Chuẩn bị CA mới:** phân phối CA mới song song CA cũ tới các ứng dụng có trust policy phù hợp, nếu PKI và SDK cho phép.
-3. **Xác minh ở staging:** DNS, TLS handshake, certificate chain, node topology và KV/SQL++ bằng account quyền tối thiểu.
-4. **Thay server certificate** theo kế hoạch cluster/proxy, đảm bảo certificate SAN đầy đủ và chain đúng.
-5. **Roll/reconnect các pod:** bảo đảm instance mới đọc truststore/secret đúng; theo dõi handshake failures.
-6. **Kiểm tra bằng cả đường KV và Query**, kể cả node/zone khác nhau; giám sát error rate và latency.
-7. **Thu hồi CA cũ** sau thời gian overlap được phê duyệt, theo dõi các client chưa cập nhật.
+1. **Inventory:** record current CAs, node/service names, SANs, expiration dates, SDK/JVM versions, and truststore distribution paths.
+2. **Prepare new CA:** distribute the new CA alongside the old CA to applications under appropriate trust policies, where PKI and SDK allow.
+3. **Verify in staging:** test DNS, TLS handshakes, certificate chains, node topology, and KV/SQL++ using least-privilege accounts.
+4. **Rotate server certificates** per cluster/proxy plan, ensuring complete SANs and chains.
+5. **Roll/reconnect pods:** verify new instances load updated truststores/secrets; watch handshake failures.
+6. **Verify both KV and Query paths**, across nodes/zones; monitor error rates and latency.
+7. **Retire old CA** after the approved overlap window while monitoring for straggler clients.
 
-### Password rotation cũng cần tránh cắt ngang
+### Password rotation also needs zero-downtime planning
 
-Nếu database chỉ chấp nhận một password tại một thời điểm, cập nhật secret và restart pod **không bảo đảm zero downtime** nếu chưa có phương án rollover. Có thể dùng hai service accounts quyền tương đương trong cửa sổ xoay có kiểm soát, chuyển từng nhóm instance sang identity mới rồi thu hồi account cũ khi đã kiểm chứng.
+If the database accepts only one password per user at a time, updating the secret and restarting pods **does not guarantee zero downtime** without a rollover plan. Use two equivalently scoped service accounts during a controlled window, migrate instance groups to the new identity, and revoke the old account after verification.
 
-**Không dùng một account Admin phụ làm fallback** nếu tài khoản runtime sai credential. Cần rollback/rotation rõ ràng và audit, không làm biến đổi quyền trong im lặng.
+**Never use a secondary Admin account as a fallback** when runtime credentials fail. Maintain clear rollback/rotation procedures and audits rather than silently escalating privileges.
 
-## 16. Spring Data exception translation và cause chain
+## 16. Spring Data Exception Translation and Cause Chains
 
-Spring Data Couchbase cung cấp `CouchbaseExceptionTranslator` để chuyển **một số lỗi data access phù hợp** của Couchbase SDK vào họ `org.springframework.dao.DataAccessException`. Việc dịch phụ thuộc loại lỗi, điểm gọi và phiên bản thư viện; không có hợp đồng nói **mọi** lỗi TLS/DNS đều được dịch thành một subclass Spring duy nhất.
+Spring Data Couchbase provides `CouchbaseExceptionTranslator` to convert **eligible data-access errors** from the Couchbase SDK into `org.springframework.dao.DataAccessException`. Translation depends on error type, call site, and library version; there is no guarantee that **every** TLS/DNS failure maps to one fixed Spring subclass.
 
-| Đường gọi | Exception/application behavior cần xét |
+| Call path | Exception/application behavior to examine |
 | --- | --- |
-| `Cluster.connect(...)`/`waitUntilReady(...)` | SDK/bootstrap exception, timeout, TLS/cause chain |
-| `collection.get(id)` SDK trực tiếp | `CouchbaseException`/authentication/KV error, không tự đi qua Repository translator |
-| `ProductRepository.findById` | Spring Data data access exception hoặc exception gốc được bọc/truyền tùy tình huống |
-| `CouchbaseTemplate` | Spring Data mapping và exception handling theo API Template |
-| `ProductRepository.findForTenant` | Query Service, permission/query error, có thể được translator xử lý |
-| `ReactiveCouchbaseRepository` | Publisher error signal, có thể là Spring class/SDK cause |
-| SDK `ReactiveCollection` | SDK error signal, không mặc định dịch qua Spring |
+| `Cluster.connect(...)`/`waitUntilReady(...)` | SDK/bootstrap exceptions, timeouts, TLS/cause chains |
+| Direct SDK `collection.get(id)` | `CouchbaseException`/auth/KV errors; does not pass through Repository translator |
+| `ProductRepository.findById` | Spring Data access exception or wrapped/propagated native exception depending on case |
+| `CouchbaseTemplate` | Spring Data mapping and template exception handling |
+| `ProductRepository.findForTenant` | Query Service, permission/query errors; may be handled by translator |
+| `ReactiveCouchbaseRepository` | Publisher error signal, potentially Spring class/SDK cause |
+| SDK `ReactiveCollection` | SDK error signal; not translated by Spring by default |
 
-### Không bỏ qua root cause
+### Never ignore the root cause
 
-Giả sử ở production stack trace có:
+Suppose production logs show a stack trace:
 
 ```text
 DataAccessResourceFailureException
@@ -767,11 +767,11 @@ DataAccessResourceFailureException
       caused by ValidatorException: PKIX path building failed
 ```
 
-Đây là **chuỗi minh họa**, không phải guarantee một stack trace cố định. Nếu chỉ đọc tên lớp ngoài cùng `DataAccessResourceFailureException`, developer có thể nghĩ “cluster quá tải”, tăng timeout rồi không giải quyết thiếu CA.
+This is an **illustrative chain**, not a guaranteed fixed trace. Reading only the outermost `DataAccessResourceFailureException` might mislead a developer into thinking "the cluster is overloaded", raising timeouts, and leaving the missing CA unfixed.
 
-Một exception khác có `AuthenticationFailureException` và context cho biết user bị từ chối. Khi đó sửa CA không có ích nếu TLS đã thành công; cần kiểm tra credential/identity source.
+Another exception shows `AuthenticationFailureException` with context indicating user rejection. Fixing the CA will not help if TLS already succeeded; inspect credential/identity sources instead.
 
-### Helper đọc chuỗi cause cho chẩn đoán nội bộ
+### Helper to inspect cause chains for internal diagnostics
 
 ```java
 import java.util.ArrayList;
@@ -798,25 +798,25 @@ public final class ExceptionClassifier {
 }
 ```
 
-Đoạn này **chỉ liệt kê class name**, không in thông điệp có thể chứa credential/endpoint hoặc body. Nó không phải classifier đầy đủ: một số lỗi SDK còn có `ErrorContext`, suppressed exceptions, nhiều request con; luôn kết hợp với operation, service và dấu hiệu network/TLS thật.
+This helper **lists only class names**, avoiding messages that could leak credentials, endpoints, or payloads. It is not a full classifier by itself: SDK errors may carry `ErrorContext`, suppressed exceptions, and sub-requests; combine it with operation, service, and real network/TLS signals.
 
-### Hành động theo tầng
+### Actions by verified layer
 
-| Kết luận đã xác minh | Hành động |
+| Verified finding | Action |
 | --- | --- |
-| Sai DNS/SRV hoặc advertised node unreachable | Sửa resolver/routing/allowlist/topology |
-| TLS không tin CA hoặc SAN sai | Sửa trust/cert/hostname qua PKI |
-| Credential từ secret sai | Rotate/cập nhật đúng identity |
-| RBAC thiếu cho Query/collection | Cấp role nhỏ nhất qua quy trình quyền |
-| Bucket/collection không có | Provision/migration hoặc incident recovery |
-| SQL++ không có hàng | Xem predicate/type filter/index consistency |
-| Document ID thiếu | Domain not found theo hợp đồng |
+| Bad DNS/SRV or unreachable advertised node | Fix resolver/routing/allowlists/topology |
+| Untrusted TLS CA or mismatched SAN | Fix trust/cert/hostname via PKI |
+| Wrong secret credentials | Rotate/update the right identity |
+| Missing RBAC for Query/collection | Grant least-privilege role via access workflow |
+| Missing bucket/collection | Provision/migrate or run incident recovery |
+| SQL++ returns no rows | Check predicates/type filter/index consistency |
+| Missing document ID | Domain not found per contract |
 
-**Không dùng một `catch (RuntimeException)` chung để trả HTTP 404**; điều đó che lỗi hạ tầng thành “không có Product”, làm giảm khả năng phát hiện sự cố bảo mật.
+**Never use a catch-all `catch (RuntimeException)` returning HTTP 404**; that masks infrastructure and security incidents as "Product missing".
 
-## 17. Reactive: lỗi DNS/TLS/Auth thường là onError, không phải empty
+## 17. Reactive: DNS/TLS/Auth Errors Are `onError`, Not Empty
 
-Trong mô hình Reactor, `ReactiveCouchbaseRepository`/`ReactiveCouchbaseTemplate` và SDK reactive phát lỗi qua **error signal**. Không tìm thấy document ID là trường hợp khác:
+In Reactor, `ReactiveCouchbaseRepository`/`ReactiveCouchbaseTemplate` and the reactive SDK emit failures via **error signals**. A missing document ID is different:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -836,17 +836,17 @@ public Mono<Product> requireProduct(String id) {
 }
 ```
 
-`ProductNotFoundException` là class ứng dụng tự định nghĩa. `findById` không thấy document thường trả `Mono.empty()`. Nếu lỗi TLS, DNS, credential, Query permission, cluster unavailable, publisher cần giữ **error signal**, không biến thành empty.
+`ProductNotFoundException` is an application-defined class. `findById` normally emits `Mono.empty()` when absent. On TLS, DNS, credential, Query permission, or cluster-unavailable failures, the publisher must preserve the **error signal** instead of turning into empty.
 
-### Phản diện: bọc mọi lỗi thành không tìm thấy
+### Anti-pattern: masking every error as not found
 
 ```java
-// KHÔNG làm: mọi lỗi hạ tầng thành dữ liệu vắng mặt.
+// Do NOT do this: turns all infrastructure failures into absent data.
 return reactiveProductRepository.findById(id)
     .onErrorResume(ex -> Mono.empty());
 ```
 
-### Phân loại một lỗi xác thực rõ ràng
+### Mapping a clear authentication error
 
 ```java
 import com.couchbase.client.core.error.AuthenticationFailureException;
@@ -863,9 +863,9 @@ return reactiveProductRepository.findById(id)
     ));
 ```
 
-Code giả định SDK exception gốc được truyền tới điểm này. **Nếu Spring Data đã bọc nó trong `DataAccessException`**, `onErrorMap(AuthenticationFailureException.class, ...)` không match trực tiếp; cần phân loại ở adapter/cause chain được kiểm chứng. Không viết logic dựa duy nhất vào `ex.getMessage().contains("auth")`.
+This assumes the raw SDK exception reaches this operator. **If Spring Data wrapped it inside `DataAccessException`**, `onErrorMap(AuthenticationFailureException.class, ...)` will not match directly; classify inside a verified adapter or cause-chain predicate. Never rely solely on `ex.getMessage().contains("auth")`.
 
-### `doOnError` cho observability
+### `doOnError` for observability
 
 ```java
 return reactiveProductRepository.findById(id)
@@ -876,9 +876,9 @@ return reactiveProductRepository.findById(id)
     .switchIfEmpty(Mono.error(new ProductNotFoundException(id)));
 ```
 
-`logger` là logger ứng dụng. `doOnError` quan sát **không chữa lỗi**. Khi publisher có retry, cần kiểm soát để một lỗi tạo ra hàng nghìn log lặp; dùng sampling/metrics theo loại operation và trace ID.
+`logger` is the application logger. `doOnError` observes **without fixing the error**. When publishers retry, control log volume via sampling/metrics by operation type and trace ID instead of printing thousands of duplicate entries.
 
-### SDK reactive vs Repository reactive
+### Reactive SDK vs. reactive Repository
 
 ```java
 import com.couchbase.client.java.ReactiveCollection;
@@ -890,9 +890,9 @@ public Mono<String> rawSku(ReactiveCollection collection, String id) {
 }
 ```
 
-Đây là SDK reactive; nó không áp dụng Spring Data `MappingCouchbaseConverter`/`CouchbaseExceptionTranslator` chỉ vì caller có Spring Boot. Bất kỳ `CouchbaseException` nào (kể cả auth, timeout) đều là candidate để phân loại riêng tại gateway.
+This uses the reactive SDK directly; it does not apply Spring Data's `MappingCouchbaseConverter`/`CouchbaseExceptionTranslator` simply because Spring Boot is present. Any `CouchbaseException` (including auth or timeouts) must be classified explicitly at the gateway.
 
-### Retry reactive phải có điều kiện
+### Reactive retries must be conditional
 
 ```java
 import java.time.Duration;
@@ -905,28 +905,28 @@ return reactiveProductRepository.findById(id)
     );
 ```
 
-`isRetryableReadFault` do ứng dụng triển khai dựa trên exception classes, request context và hoạt động đọc idempotent. **Không retry lỗi credential sai, TLS không trust, DNS NXDOMAIN cố định hoặc RBAC bị từ chối**. Nếu SDK đã retry nội bộ, hãy tính cả budget của SDK và deadline HTTP, tránh retry storm. Với mutation có ambiguous timeout, không dùng `retry()` vô điều kiện.
+`isRetryableReadFault` is application-implemented based on exception classes, request context, and idempotent read semantics. **Never retry invalid credentials, untrusted TLS, permanent DNS NXDOMAIN, or RBAC denials.** Account for internal SDK retries and HTTP deadlines to prevent retry storms. Never attach unconditional `retry()` to mutations facing ambiguous timeouts.
 
-## 18. API error handling: lỗi Couchbase không phải lỗi đăng nhập HTTP
+## 18. API Error Handling: Couchbase Errors Are Not HTTP Login Errors
 
-Thiết kế error boundary nên chuyển thông tin kỹ thuật thành mã lỗi ổn định cho client:
+An error boundary should translate technical signals into stable client error codes:
 
-| Vấn đề | Mã ứng dụng gợi ý | HTTP status thường phù hợp |
+| Issue | Suggested application code | Usually appropriate HTTP status |
 | --- | --- | --- |
-| HTTP user chưa xác thực | `USER_NOT_AUTHENTICATED` | `401` |
-| HTTP user bị từ chối xem Product | `PRODUCT_FORBIDDEN` | `403` hoặc `404` theo policy |
-| SDK service account sai password | `BACKEND_IDENTITY_INVALID` | `500`/`503` theo mức độ và API contract |
-| RBAC thiếu trên collection/SQL++ | `BACKEND_PERMISSION_DENIED` | `500`/`503` nội bộ |
-| DNS/TLS/trust không ổn | `BACKEND_CONNECTION_UNAVAILABLE` | `503` hoặc `500` tùy nguyên nhân |
-| Product ID không tồn tại trong keyspace hợp lệ | `PRODUCT_NOT_FOUND` | `404` |
-| SDK mutation ambiguous timeout | `WRITE_OUTCOME_UNKNOWN` | Trạng thái đối soát/response riêng |
+| HTTP user unauthenticated | `USER_NOT_AUTHENTICATED` | `401` |
+| HTTP user forbidden from viewing Product | `PRODUCT_FORBIDDEN` | `403`, or `404` per policy |
+| SDK service account wrong password | `BACKEND_IDENTITY_INVALID` | `500`/`503` per severity and API contract |
+| Missing RBAC on collection/SQL++ | `BACKEND_PERMISSION_DENIED` | Internal `500`/`503` |
+| Broken DNS/TLS/trust | `BACKEND_CONNECTION_UNAVAILABLE` | `503` or `500` depending on cause |
+| Product ID absent in valid keyspace | `PRODUCT_NOT_FOUND` | `404` |
+| SDK mutation ambiguous timeout | `WRITE_OUTCOME_UNKNOWN` | Reconciliation status / dedicated response |
 
-**HTTP 401** có nghĩa caller của HTTP request phải xác thực đúng với **ứng dụng**; **SDK AuthenticationFailure** lại nói backend của ứng dụng bị Couchbase từ chối. Không gửi `WWW-Authenticate` cho HTTP user chỉ vì database password bị rotate.
+**HTTP 401** means the HTTP caller must authenticate with the **application**; **SDK AuthenticationFailure** means the application's backend was rejected by Couchbase. Never send `WWW-Authenticate` to HTTP users simply because a database password rotated.
 
-### Domain exception ví dụ
+### Example domain exceptions
 
 ```java
-// Trong project, mỗi public class ở file Java riêng.
+// In a real project, each public class lives in its own Java file.
 public class BackendIdentityException extends RuntimeException {
     public BackendIdentityException(String message, Throwable cause) {
         super(message, cause);
@@ -946,9 +946,9 @@ public class ProductNotFoundException extends RuntimeException {
 }
 ```
 
-Các exception trên **do ứng dụng tạo**, không phải class Spring/SDK. `cause` được giữ để điều tra nội bộ; thông điệp public do API handler quyết định.
+These exceptions are **application-defined**, not Spring/SDK classes. `cause` is preserved for internal investigation; public messages are controlled by the API handler.
 
-### `ProblemDetail` an toàn
+### Safe `ProblemDetail`
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -978,86 +978,86 @@ public class ProductErrorAdvice {
 }
 ```
 
-Đây là **mẫu tối giản**, không xử lý mọi exception; thực tế cần thêm DNS/TLS/RBAC classification, trace ID, validation và error fallback theo security policy. Không trả `ex.getMessage()` hoặc `ErrorContext` nguyên văn cho HTTP caller; chúng có thể chứa hostname, keyspace, document ID hoặc thông tin hạ tầng.
+This is a **minimal pattern**, not exhaustive handling; production needs DNS/TLS/RBAC classification, trace IDs, validation, and fallbacks aligned with security policy. Never return `ex.getMessage()` or verbatim `ErrorContext` to HTTP callers; they may expose hostnames, keyspaces, document IDs, or infrastructure internals.
 
-### Trả 503 hay 500?
+### Return 503 or 500?
 
-Một mất kết nối tạm thời có thể phù hợp `503 Service Unavailable`. Một cấu hình cố định sai từ deploy (CA/credential/hostname) có thể được xem là **server misconfiguration** và trả `500`, tùy contract API. Quan trọng hơn mã HTTP cụ thể là **không nhầm** lỗi backend security với 401/403 user và có mã/trace giúp vận hành tìm đúng nguyên nhân.
+A transient disconnection fits `503 Service Unavailable`. A permanent deployment misconfiguration (CA/credentials/hostname) may be treated as **server misconfiguration** and return `500`, depending on API contract. More important than the specific 5xx code is **never confusing backend security failures with user 401/403** and attaching codes/traces so operators pinpoint the root cause.
 
-## 19. Readiness: kiểm tra kết nối đúng với feature cần phục vụ
+## 19. Readiness: Verify Connectivity Matching Actual Features
 
-Ứng dụng khởi động thành công không có nghĩa Couchbase đã sẵn sàng cho toàn bộ nghiệp vụ. `Cluster.connect(...)` có thể khởi tạo client trước khi tất cả service được khám phá. Java SDK cung cấp `waitUntilReady(Duration)` để chờ trạng thái bootstrap/readiness trong deadline hữu hạn.
+A successful application startup does not mean Couchbase is ready for all business flows. `Cluster.connect(...)` can initialize the client before all services are discovered. The Java SDK provides `waitUntilReady(Duration)` to wait for bootstrap/readiness within a bounded deadline.
 
 ```java
 import com.couchbase.client.java.Cluster;
 import com.couchbase.client.java.Bucket;
 import java.time.Duration;
 
-Cluster cluster = /* bean hoặc SDK instance cấu hình an toàn */;
+Cluster cluster = /* securely configured bean or SDK instance */;
 cluster.waitUntilReady(Duration.ofSeconds(15));
 
 Bucket bucket = cluster.bucket("catalog");
 bucket.waitUntilReady(Duration.ofSeconds(15));
 ```
 
-`waitUntilReady` chỉ xác minh trạng thái các dịch vụ phù hợp theo SDK; nó **không tự chạy mọi thao tác KV/SQL++ trên toàn bộ collection** và cũng không thay authorization test. Một app có thể:
+`waitUntilReady` checks service readiness per SDK rules; it **does not test every KV/SQL++ operation across every collection** and does not replace authorization testing. An app can still:
 
-- Chờ cluster/bucket ready nhưng account thiếu `Query Select` → search fail.
-- Có KV ready nhưng Query node/endpoint chưa reachable → read-by-ID OK, search fail.
-- Kết nối Capella được từ pod A nhưng pod B thiếu IP allowlist → readiness không đồng đều.
-- Chạy với CA trust cũ trong một số pod sau rotate → TLS fail không đồng loạt.
-- Đã đổi password trong Secret Manager nhưng app không reload/reconnect → auth fail đến khi lifecycle được xử lý.
+- Pass cluster/bucket readiness while lacking `Query Select` → search fails.
+- Have KV ready while Query nodes/endpoints remain unreachable → read-by-ID works, search fails.
+- Connect to Capella from pod A while pod B lacks IP allowlisting → uneven readiness.
+- Hold stale CA trust in some pods after rotation → partial TLS failures.
+- Rotate passwords in Secret Manager without reloading/reconnecting → auth fails until lifecycle refresh runs.
 
-### Readiness khác liveness
+### Readiness differs from liveness
 
-| Signal | Câu hỏi | Phản ứng thông thường |
+| Signal | Question | Typical response |
 | --- | --- | --- |
-| **Liveness** | JVM/process còn hoạt động đúng hay bị deadlock? | Restart khi thật sự cần |
-| **Readiness** | Pod có nên nhận traffic cho feature phụ thuộc Couchbase? | Không phân phối traffic tới pod chưa sẵn sàng |
-| **Startup** | Đã provision config, TLS, identity và keyspace chưa? | Gate rollout/migration |
-| **Feature health** | KV checkout còn tốt, nhưng search SQL++ có lỗi RBAC? | Degrade tính năng thích hợp |
+| **Liveness** | Is the JVM/process still healthy or deadlocked? | Restart only when genuinely stuck |
+| **Readiness** | Should this pod receive traffic for Couchbase-dependent features? | Stop routing traffic to unready pods |
+| **Startup** | Have configs, TLS, identities, and keyspaces been provisioned? | Gate rollouts/migrations |
+| **Feature health** | KV checkout works, while SQL++ search hits RBAC error? | Degrade affected feature appropriately |
 
-Không gộp mọi lỗi backend transient thành liveness failure để Kubernetes liên tục restart pod và gây reconnect storm. Với lỗi auth/cert **cố định** sau deploy, restart không khắc phục nếu secret/CA/config chưa được sửa.
+Never collapse transient backend failures into liveness failures, which triggers Kubernetes restart loops and reconnect storms. For **persistent** post-deploy auth/cert errors, restarting will not help until secrets/CAs/configs are corrected.
 
-### Quy trình startup gợi ý
+### Recommended startup workflow
 
 ```mermaid
 flowchart TD
-    A["Load config và secrets từ nguồn được cấp quyền"] --> B["Kiểm tra host/TLS config"]
-    B --> C["SDK connect + waitUntilReady bounded"]
-    C --> D{"Connect/TLS/Auth thành công?"}
-    D -->|Không| E["Fail readiness + alert, giữ lỗi nội bộ"]
-    D -->|Có| F["Smoke test KV trên collection cần thiết"]
-    F --> G["Smoke test SQL++ read-only nếu feature cần"]
-    G --> H{"RBAC và query plan đáp ứng?"}
-    H -->|Không| E
-    H -->|Có| I["Đánh dấu readiness theo feature"]
+    A["Load config and secrets from authorized source"] --> B["Verify host/TLS configuration"]
+    B --> C["SDK connect + bounded waitUntilReady"]
+    C --> D{"Connect/TLS/Auth succeeded?"}
+    D -->|No| E["Fail readiness + alert; keep error internal"]
+    D -->|Yes| F["Smoke test KV on required collections"]
+    F --> G["Read-only SQL++ smoke test if feature needs it"]
+    G --> H{"RBAC and query plan satisfied?"}
+    H -->|No| E
+    H -->|Yes| I["Mark feature readiness passing"]
 ```
 
-Smoke test phải **an toàn và ít tốn tài nguyên**: không tự tạo Product giả trên production mỗi lần probe, không gọi full collection scan, không in dữ liệu thực ra log. Quyền metadata/index management nên thuộc migration/provisioner, không cấp cho readiness identity chỉ để kiểm tra.
+Smoke tests must be **safe and lightweight**: never insert fake Products in production on every probe, never run full collection scans, and never log real business records. Metadata/index management rights belong to migrations/provisioners, not readiness accounts.
 
-## 20. Logging và metrics cho sự cố security/connectivity
+## 20. Logging and Metrics for Security/Connectivity Incidents
 
-Một incident “Không kết nối được Couchbase” cần được phân tách theo **lớp lỗi**. Chỉ có metric `couchbase_error_total` sẽ không cho biết nên gọi đội DNS, IAM, PKI hay database operator.
+An incident saying "Cannot connect to Couchbase" must be split by **failure layer**. A single `couchbase_error_total` metric cannot tell whether to page the DNS, IAM, PKI, or database operations team.
 
-### Metric đề xuất
+### Suggested metrics
 
-| Tên metric ví dụ | Nội dung đo | Điều cần tránh |
+| Example metric name | What it measures | What to avoid |
 | --- | --- | --- |
-| `couchbase_dns_failure_total` | A/AAAA/SRV resolution failures | Không label bằng user input hostname tùy ý |
-| `couchbase_bootstrap_failure_total` | Khởi tạo cluster không thành công | Không quy luôn về auth |
-| `couchbase_tls_handshake_failure_total` | TLS failures | Không log certificate private data |
-| `couchbase_certificate_expiry_days` | Số ngày còn lại của certificate đang triển khai | Theo dõi đủ từng endpoint/CA |
-| `couchbase_backend_auth_failure_total` | Backend credential/client identity failures | Không label bằng password |
-| `couchbase_rbac_denied_total` | Permission denied theo operation/service | Không lộ key/data |
-| `couchbase_kv_latency` | KV latency histogram | Không label document ID |
-| `couchbase_sqlpp_latency` | SQL++ latency histogram | Không label nguyên query text |
-| `couchbase_retry_total` | Retry count/reasons theo lớp SDK | Tránh label cardinality cao |
-| `couchbase_readiness_failure_total` | Probe không đạt theo feature | Không tạo sự cố alert storm |
+| `couchbase_dns_failure_total` | A/AAAA/SRV resolution failures | Do not label with arbitrary user-supplied hostnames |
+| `couchbase_bootstrap_failure_total` | Cluster initialization failures | Do not assume all are auth |
+| `couchbase_tls_handshake_failure_total` | TLS failures | Never log private cert material |
+| `couchbase_certificate_expiry_days` | Days remaining on deployed certificates | Monitor every endpoint and CA |
+| `couchbase_backend_auth_failure_total` | Backend credential/client identity failures | Never label with passwords |
+| `couchbase_rbac_denied_total` | Permission denials by operation/service | Do not expose keys/data |
+| `couchbase_kv_latency` | KV latency histogram | Do not label document IDs |
+| `couchbase_sqlpp_latency` | SQL++ latency histogram | Do not label raw query text |
+| `couchbase_retry_total` | Retry counts/reasons per SDK category | Avoid high-cardinality labels |
+| `couchbase_readiness_failure_total` | Failed readiness probes per feature | Avoid alert storms |
 
-Đây là **tên metric đề xuất**, không phải metric mặc định của Couchbase Java SDK, Spring Data hay Micrometer. Cần kiểm tra integration Micrometer/OpenTelemetry của dự án để quyết định tên/labels thực.
+These are **suggested metric names**, not defaults built into the Couchbase Java SDK, Spring Data, or Micrometer. Align actual names and labels with your project's Micrometer/OpenTelemetry setup.
 
-### Log nên có gì?
+### What should logs contain?
 
 ```text
 traceId        = <correlation-id>
@@ -1066,16 +1066,16 @@ operation      = product.findForTenant
 backendService = QUERY
 failureLayer   = RBAC
 errorCategory  = QUERY_PERMISSION_DENIED
-clusterAlias   = catalog-prod   # Không phải full URL chứa secret
+clusterAlias   = catalog-prod   # Not a full URL containing secrets
 deployment     = release-2026-11-25
 actionRequired = verify_query_select
 ```
 
-Đây là dữ liệu **minh họa cho cấu trúc log**; `failureLayer` cần được phân loại dựa trên bằng chứng thật, không tự gán “RBAC” chỉ vì exception mang chữ `Authentication`. `QUERY_PERMISSION_DENIED` là **mã phân loại do ứng dụng đặt**, không phải tên exception Java do SDK bảo đảm. Không log cả username lẫn dữ liệu người dùng nếu không có nhu cầu vận hành được phép.
+This illustrates **a sample log structure**; `failureLayer` must be assigned from verified evidence rather than labeling "RBAC" just because an exception mentions `Authentication`. `QUERY_PERMISSION_DENIED` is an **application-defined category**, not a guaranteed SDK class name. Avoid logging usernames or user data unless operationally required and permitted.
 
-### `ErrorContext` có hữu ích gì?
+### How is `ErrorContext` helpful?
 
-SDK `CouchbaseException` thường có `context()` để hỗ trợ phân tích operation, dịch vụ, retry reasons và endpoint. Context **có thể `null`** và schema thay đổi theo loại request. Ví dụ ghi log loại context mà không in raw:
+SDK `CouchbaseException` typically provides `context()` to examine operations, services, retry reasons, and endpoints. Context **may be `null`** and schemas vary by request type. Example logging context type without raw dumps:
 
 ```java
 import com.couchbase.client.core.error.CouchbaseException;
@@ -1099,84 +1099,84 @@ public final class CouchbaseErrorLogger {
 }
 ```
 
-Khi cần debug sâu, trích xuất các field đã được phê duyệt, mask thông tin nhạy cảm, giới hạn retention và quyền truy cập; không đưa `ctx.toString()` trực tiếp vào API response.
+When deep investigation is needed, extract approved fields, mask sensitive values, enforce retention and access controls, and never return `ctx.toString()` in API responses.
 
-### Không dùng string matching để quyết định auth
+### Never use string matching to drive auth decisions
 
 ```java
-// Phản diện: message SDK/Server có thể thay đổi theo version.
+// Anti-pattern: SDK/Server messages can change across versions.
 if (ex.getMessage().contains("certificate")) {
     return Mono.empty();
 }
 ```
 
-Lỗi TLS không phải “document rỗng”. Dựa trên exception class/cause chain, TLS handshake events, SDK error context, operation và cấu hình. Mọi lần thay đổi mã phân loại nên có unit test với lỗi được bọc nhiều tầng.
+A TLS failure is not an "empty document". Rely on exception classes/cause chains, TLS handshake events, SDK error contexts, operations, and configuration. Unit test every classification change against multi-layered wrapped errors.
 
-## 21. Bảng chẩn đoán nhanh theo triệu chứng
+## 21. Quick Diagnostic Table by Symptom
 
-| Triệu chứng | Khả năng ưu tiên | Bước xác minh |
+| Symptom | Primary suspect | Verification steps |
 | --- | --- | --- |
-| Mọi pod lỗi ngay sau secret rotation | Password/CA mới không đồng bộ | Secret mounts, config version, reconnect |
-| Chỉ pod ở zone B timeout | DNS resolver/routing/allowlist của zone | Test từ pod, egress NAT và topology |
-| `UnknownHostException` khi startup | DNS A/AAAA không resolve | Tên endpoint, private zone, resolver |
-| SRV warning nhưng KV vẫn chạy | SRV fallback sang A bootstrap | Kiểm tra seed/topology, không vội tuyên bố outage |
-| SRV có host nhưng target không kết nối | Route/firewall/allowlist/alternate address | TCP tới node và service ports |
-| `PKIX path building failed` | Root/intermediate CA không được trust | Truststore/CA bundle đúng runtime |
-| Hostname mismatch | SAN không khớp hostname/IP | Cert SAN và connection string |
-| `CertificateExpiredException` | Cert hết hạn/rotation bị bỏ lỡ | Hạn cert, PKI change records |
-| Mỗi pod TLS lỗi sau base image update | Truststore JDK đổi | JDK version/cacerts image |
-| TLS OK, auth fail | Username/password/client identity sai | Service account và secret config |
-| KV get OK, SQL++ SELECT bị từ chối | Thiếu Query Select trên collection | RBAC theo đúng scope/collection |
-| SQL++ SELECT OK, KV get bị từ chối | Thiếu Data Reader | RBAC KV |
-| Insert fail, get OK | Thiếu Data Writer hoặc CAS/domain error khác | Class SDK, permission, operation |
-| DDL CREATE INDEX bị từ chối | Thiếu quyền quản trị index | Dùng migration principal |
-| TLS tới seed OK, query node timeout | Advertised topology/network/TLS trên node khác | Alternate addresses, node SAN |
-| Capella connection timeout | IP allowlist/private endpoint, egress, DNS-SRV | VPC/allowed IP/SSL route |
-| `findById` empty, không có exception | Document ID không có | Đúng keyspace/TTL; không đổi CA |
-| `@Query` trả empty dù KV thấy document | Discriminator/predicate/index consistency | `#n1ql.filter`, tenant filter, Query context |
-| Reactive API trả 404 khi TLS fail | `onErrorResume(...Mono.empty())` quá rộng | Sửa error signal handling |
-| Sau retry liên tục vẫn auth fail | Lỗi cấu hình cố định | Fail readiness, sửa identity/trust |
+| All pods fail right after secret rotation | New password/CA out of sync | Secret mounts, config versions, reconnects |
+| Only zone B pods time out | Zone DNS resolver/routing/allowlist | Test from pod, egress NAT, and topology |
+| `UnknownHostException` on startup | DNS A/AAAA fails to resolve | Endpoint name, private zone, resolver |
+| SRV warning yet KV still runs | SRV fell back to A bootstrap | Check seeds/topology before declaring outage |
+| SRV returns hosts yet targets fail | Routing/firewall/allowlist/alternate address | TCP to nodes and service ports |
+| `PKIX path building failed` | Root/intermediate CA untrusted | Runtime truststore / CA bundle |
+| Hostname mismatch | SAN omits connected hostname/IP | Cert SANs and connection string |
+| `CertificateExpiredException` | Expired cert / missed rotation | Cert expiry dates, PKI records |
+| Pods fail TLS after base image update | JDK truststore changed | JDK version / image `cacerts` |
+| TLS OK, auth fails | Wrong username/password/client identity | Service account and secret config |
+| KV get OK, SQL++ SELECT denied | Missing Query Select on collection | RBAC for exact scope/collection |
+| SQL++ SELECT OK, KV get denied | Missing Data Reader | KV RBAC |
+| Insert fails, get OK | Missing Data Writer or CAS/domain error | SDK class, permissions, operation |
+| DDL CREATE INDEX denied | Lacks index management role | Use migration principal |
+| TLS to seed OK, query node times out | Advertised topology/network/TLS on other node | Alternate addresses, node SANs |
+| Capella connection times out | IP allowlist/private endpoint, egress, DNS-SRV | VPC/allowed IPs/SSL route |
+| `findById` empty, no exception | Document ID absent | Right keyspace/TTL; do not touch CA |
+| `@Query` empty while KV sees doc | Discriminator/predicate/index consistency | `#n1ql.filter`, tenant filter, Query context |
+| Reactive API returns 404 on TLS failure | Broad `onErrorResume(...Mono.empty())` | Fix error signal handling |
+| Still failing auth after endless retries | Persistent misconfiguration | Fail readiness; fix identity/trust |
 
-**Thứ tự chẩn đoán khuyến nghị:** DNS → TCP/routing → TLS/CA/SAN → Backend authentication → RBAC của operation/keyspace → bucket/scope/collection → Query/index → dữ liệu/mapping. Một lỗi ở tầng trước có thể tạo timeout ở tầng sau; **phải tìm nguyên nhân gốc**, không chỉ thay thông số timeout.
+**Recommended diagnostic order:** DNS → TCP/routing → TLS/CA/SAN → Backend authentication → Operation/keyspace RBAC → bucket/scope/collection → Query/index → data/mapping. A failure in an earlier layer can surface as a timeout in a later layer; **find the root cause** instead of merely tweaking timeouts.
 
-## 22. Lỗi tạm thời và retry: khi nào được phép?
+## 22. Transient Errors and Retries: When Are They Allowed?
 
-| Nhóm lỗi | Retry ngay trong request? | Lý do |
+| Error group | Retry immediately in request? | Reason |
 | --- | --- | --- |
-| DNS NXDOMAIN do hostname sai cố định | Không | Retry không sửa cấu hình |
-| DNS resolver tạm unavailable | Có thể retry bounded trong bootstrap/read | Chỉ khi có dấu hiệu tạm thời |
-| TCP connect timeout khi rebalance | Có thể retry có backoff tùy operation | Tránh retry storm |
-| TLS CA không được trust | Không | Cần sửa trust policy/cert |
-| TLS handshake lỗi do cert hết hạn | Không | Cần rotation |
-| Sai DB username/password | Không | Cần identity/config change |
-| RBAC permission denied | Không | Cần cấp đúng role qua quy trình |
-| KV read timeout tạm thời | Có thể bounded retry | Read idempotent, deadline hợp lý |
-| KV write ambiguous timeout | **Không retry mù** | Write có thể đã áp dụng |
-| `@Query` không có rows | Không coi là lỗi | 0 rows là kết quả hợp lệ |
+| DNS NXDOMAIN from fixed wrong hostname | No | Retrying does not fix config |
+| Temporarily unavailable DNS resolver | Bounded retry in bootstrap/read possible | Only with evidence of transience |
+| TCP connect timeout during rebalance | Backoff retry possible per operation | Avoid retry storms |
+| Untrusted TLS CA | No | Fix trust policy/cert |
+| Expired-cert TLS handshake failure | No | Rotate certificate |
+| Wrong DB username/password | No | Fix identity/config |
+| RBAC permission denied | No | Grant proper role via governance |
+| Transient KV read timeout | Bounded retry possible | Idempotent read, valid deadline |
+| KV write ambiguous timeout | **Do not retry blindly** | Write may already have applied |
+| `@Query` returns zero rows | Not an error | 0 rows is a valid result |
 
-SDK có retry strategy nội bộ và một số error may be ambiguous. Khi application thêm retry, phải xét **idempotency, side effect, deadline tổng, số lần tối đa, backoff/jitter**. Với transaction/order/payment, còn phải bảo đảm idempotency ở cấp nghiệp vụ; không suy diễn “retry an toàn” chỉ vì exception là subclass của `RuntimeException`.
+The SDK runs an internal retry strategy and some errors may be ambiguous. When application code adds retries, account for **idempotency, side effects, overall deadlines, max attempts, and backoff/jitter**. For transactions/orders/payments, enforce business-level idempotency; never assume "retrying is safe" just because an exception subclasses `RuntimeException`.
 
-## 23. Bộ công cụ kiểm tra từ môi trường chạy ứng dụng
+## 23. Diagnostic Toolkit from the Application Runtime Environment
 
-Một bài học về DNS/TLS không thể chỉ có `try/catch` trong Java. Vấn đề có thể nằm ở hệ điều hành, container image, DNS resolver, firewall, mạng private endpoint hoặc certificate trust chain.
+Troubleshooting DNS and TLS requires more than Java `try/catch` blocks. Root causes may live in the OS, container image, DNS resolver, firewall, private endpoint routing, or certificate trust chain.
 
-### Kiểm tra DNS bằng command line
+### Checking DNS from the command line
 
 ```bash
-# Từ đúng pod/máy có vấn đề, trong môi trường được cấp quyền:
+# From the affected pod/host, in an authorized environment:
 getent hosts cb.example.internal
 dig A cb.example.internal
 dig SRV _couchbases._tcp.cb.example.internal
 ```
 
-Các lệnh là ví dụ cho môi trường Linux. `getent` theo resolver NSS của container có thể cho kết quả khác `dig` nếu có `/etc/hosts`/search path/lookup configuration; điều này hữu ích khi điều tra.
+These commands apply to Linux environments. `getent` uses the container's NSS resolver and can return different results than `dig` when `/etc/hosts`/search paths/lookup settings are involved—a useful diagnostic clue.
 
-Với container thiếu công cụ CLI, dùng image debug được phê duyệt và network namespace có phạm vi tương đương; **không chạy thay đổi DNS trực tiếp trên cluster production để thử may rủi**.
+In minimal containers lacking CLI utilities, use an approved debug image sharing the same network namespace; **never tweak production DNS live just to experiment**.
 
-### Kiểm tra TLS chain và hostname
+### Checking TLS chains and hostnames
 
 ```bash
-# Chẩn đoán TLS tới endpoint được cấp quyền.
+# Diagnose TLS to an authorized endpoint.
 openssl s_client \
   -connect cb.example.internal:11207 \
   -servername cb.example.internal \
@@ -1184,29 +1184,29 @@ openssl s_client \
   -showcerts < /dev/null
 ```
 
-Kết quả có thể giúp xác định chain, thời hạn và hostname mismatch. `openssl s_client` chỉ thử handshake tới **một endpoint**; SDK vẫn có thể kết nối các node/service khác mà phép thử này không bao phủ. Không nhập password Couchbase, private key hoặc thông tin nhạy cảm vào command line chẩn đoán vô tình bị ghi history/log.
+Output helps identify chains, validity dates, and hostname mismatches. `openssl s_client` tests a handshake to **one endpoint only**; the SDK still connects to other nodes/services not covered by that single test. Never pass Couchbase passwords, private keys, or sensitive values on diagnostic command lines that may land in shell history or logs.
 
-### Kiểm tra certificate dates/SAN từ file được cấp quyền
+### Checking certificate dates/SANs from an authorized file
 
 ```bash
 openssl x509 -in /etc/couchbase/tls/cluster-ca.pem \
   -noout -subject -issuer -dates
 ```
 
-Lệnh trên kiểm tra **CA certificate file** đang mount, không tự chứng minh server đang trình đúng leaf certificate hoặc JVM đang trust CA ấy. Để xem server leaf certificate, cần kiểm tra handshake/SAN của endpoint tương ứng.
+This inspects the mounted **CA certificate file**; it does not by itself prove the server presents the right leaf certificate or that the JVM trusts that CA. To inspect the server's leaf certificate, verify the endpoint handshake and SANs.
 
-### Kiểm tra JVM truststore
+### Inspecting a JVM truststore
 
 ```bash
 keytool -list -keystore /path/to/truststore.p12 \
   -storetype PKCS12
 ```
 
-Ví dụ yêu cầu password hoặc secret access đã được cấp quyền; không ghi password tường minh trong lệnh như `-storepass actualSecret` vì có thể lộ qua shell history/process inspection. Đừng chỉnh sửa truststore của base image production tại chỗ: cập nhật image/secret cấu hình và rollout có kiểm chứng.
+This requires authorized keystore passwords/secret access; avoid passing passwords verbatim on the command line like `-storepass actualSecret` where shell history or process inspection can leak them. Never edit a production base image's truststore in place: update the image/secret config and roll out cleanly.
 
-### Kiểm tra quyền với application principal
+### Checking permissions with the application principal
 
-Một lệnh SQL++ read-only an toàn nếu account có Query Select:
+A safe read-only SQL++ check if the account holds Query Select:
 
 ```sql
 SELECT META(p).id AS documentId, p.sku
@@ -1215,51 +1215,51 @@ WHERE p.tenantId = "shop-a"
 LIMIT 1;
 ```
 
-Trong bài lab có thể dùng bind parameters cho tenant. Với production, dùng tenant context tin cậy, không truy vấn hoặc in dữ liệu khách hàng ra màn hình debug thiếu kiểm soát. **Một Query admin chạy thành công không chứng minh application principal có cùng quyền.**
+In labs you may bind tenant parameters. In production, use a trusted tenant context and avoid querying or printing customer data to uncontrolled debug screens. **An Admin query succeeding does not prove the application principal holds the same privilege.**
 
-### Các phép thử phải độc lập theo tầng
+### Each check validates one layer independently
 
-| Kiểm tra | Chứng minh được | Không chứng minh được |
+| Check | Proves | Does NOT prove |
 | --- | --- | --- |
-| DNS A/SRV lookup | Resolver trả record | TCP/TLS/auth thành công |
-| TCP port check | Socket có thể connect | Cert/credential/SQL++ role đúng |
-| OpenSSL handshake | TLS với một endpoint cụ thể | SDK topology/Query RBAC mọi node |
-| SDK `waitUntilReady` | SDK báo readiness theo mức yêu cầu | Mọi collection và role đều đúng |
-| KV `get` với account thật | KV đọc được key trong collection | `query_select` hoặc quyền DDL |
-| SQL++ `SELECT` với account thật | Query read được keyspace | KV Data Writer hoặc index create |
-| Integration test client cert | mTLS identity hoạt động ở test | Cert production chưa hết hạn |
+| DNS A/SRV lookup | Resolver returns records | TCP/TLS/auth succeed |
+| TCP port check | Socket connects | Certs/credentials/SQL++ roles match |
+| OpenSSL handshake | TLS to one specific endpoint | Full SDK topology or Query RBAC across nodes |
+| SDK `waitUntilReady` | SDK reached requested readiness level | Every collection and role is right |
+| KV `get` with real account | KV reads key in collection | `query_select` or DDL rights |
+| SQL++ `SELECT` with real account | Query reads keyspace | KV Data Writer or index creation |
+| Client-cert integration test | mTLS identity works in test | Production cert is unexpired |
 
-## 24. Kế hoạch kiểm thử tích hợp an toàn
+## 24. Safe Integration Testing Plan
 
-**Không thực hiện các thao tác phá kết nối hoặc thu hồi quyền trong production chỉ để test.** Dựng environment test có cluster/keyspace/service account/CA riêng, và mock phân loại exception ở unit test.
+**Never break connectivity or revoke permissions in production just to test.** Provision isolated test environments with dedicated clusters/keyspaces/service accounts/CAs, and mock exception classification in unit tests.
 
-### Ma trận kiểm thử theo lớp
+### Layered testing matrix
 
-| Test | Thiết lập môi trường cách ly | Kết quả phải quan sát |
+| Test | Isolated environment setup | Expected observation |
 | --- | --- | --- |
-| Mật khẩu sai | Test user + secret giả | Auth fail, không bị 404 |
-| User không tồn tại | Test user name không được provision | Auth fail, không retry vô hạn |
-| User không có Data Reader | Bỏ role KV trên test collection | KV get bị từ chối |
-| Có Data Reader nhưng thiếu Query Select | Chỉ cấp KV read | KV OK, SQL++ SELECT fail |
-| Có Query Select nhưng thiếu Data Reader | Chỉ cấp query role | SQL++ SELECT OK, KV GET bị từ chối |
-| Không có Data Writer | Cấp read-only trên test collection | KV insert/replace bị từ chối |
-| Không có Query Manage Index | Tài khoản ứng dụng quyền tối thiểu | Index DDL bị từ chối |
-| DNS hostname sai | Test endpoint không có record | DNS/bootstrap fail, không auth fail giả |
-| SRV record sai | Test private DNS zone | Warning/fallback hoặc bootstrap lỗi |
-| TCP firewall chặn | Test namespace/network policy | Timeout, không tự nâng quyền |
-| Trust thiếu CA | Test cluster private CA | TLS handshake fail, không kết nối plaintext |
-| SAN không khớp FQDN | Test certificate hợp lệ nhưng khác hostname | Hostname verification fail |
-| Certificate hết hạn | Test certificate đã hết hạn trong lab | TLS fail, alert expiry |
-| Client keystore sai | Test mTLS với private key không khớp | Client-auth/handshake failure |
-| Rotation CA có overlap | Old/new CA cùng được trust trong cửa sổ chuyển | Pod cũ/mới còn hoạt động |
-| Rotation password có rollout | Hai test identities theo plan | Không outage nếu plan được thiết kế |
-| Reactive TLS error | Stub Publisher phát error | Không biến thành `Mono.empty()` |
-| HTTP backend auth failure | Stub gateway ném domain backend error | Response 5xx public không lộ secret |
-| DNS một zone lỗi | Hai nhóm test pods | Error được gắn pod/zone |
+| Wrong password | Test user + bogus secret | Auth fails, not turned into 404 |
+| Non-existent user | Unprovisioned test username | Auth fails, no infinite retries |
+| Missing Data Reader | Omit KV role on test collection | KV get denied |
+| Data Reader without Query Select | Grant KV read only | KV OK, SQL++ SELECT fails |
+| Query Select without Data Reader | Grant query role only | SQL++ SELECT OK, KV GET denied |
+| Missing Data Writer | Read-only role on test collection | KV insert/replace denied |
+| Missing Query Manage Index | Least-privilege app account | Index DDL denied |
+| Wrong DNS hostname | Endpoint with no record | DNS/bootstrap failure, not bogus auth failure |
+| Wrong SRV record | Test private DNS zone | Warning/fallback or bootstrap failure |
+| Blocked by TCP firewall | Test namespace/network policy | Timeout, no privilege escalation |
+| Missing CA trust | Test cluster private CA | TLS handshake fails, no plaintext downgrade |
+| SAN mismatches FQDN | Valid test cert for different host | Hostname verification fails |
+| Expired certificate | Expired test cert in lab | TLS fails, expiry alert |
+| Wrong client keystore | mTLS with mismatched private key | Client-auth/handshake failure |
+| Overlapping CA rotation | Both old/new CAs trusted in window | Old and new pods keep working |
+| Rolling password rotation | Two planned test identities | Zero outage when plan followed |
+| Reactive TLS error | Stub publisher emits error | Never becomes `Mono.empty()` |
+| HTTP backend auth failure | Stub gateway throws domain backend error | Public 5xx response leaks no secrets |
+| Single-zone DNS failure | Two test pod groups | Errors attributed by pod/zone |
 
-### Unit test: backend identity không phải Product not found
+### Unit test: backend identity is not Product not found
 
-Một test cho `ProductErrorAdvice` có thể gọi handler trực tiếp mà không khởi động Couchbase:
+A unit test for `ProductErrorAdvice` can invoke the handler directly without starting Couchbase:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1291,9 +1291,9 @@ class ProductErrorAdviceTest {
 }
 ```
 
-Test này xác minh **policy của handler** chứ không chứng minh SDK thực tế luôn phát một class exception. Với Spring MVC/WebFlux, bổ sung controller/web test để kiểm tra đúng response headers/content type/trace ID.
+This verifies **handler policy**, not that the real SDK always throws a single exception class. With Spring MVC/WebFlux, add web-layer tests to verify response headers, content types, and trace IDs.
 
-### Unit test: reactive error không bị nuốt
+### Unit test: reactive errors are never swallowed
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1322,139 +1322,139 @@ class ReactiveAuthErrorTest {
 }
 ```
 
-Đoạn test cần dependency `reactor-test`. Nó chứng minh `switchIfEmpty` không che error signal; không chứng minh đường mạng TLS/SDK. Không viết test “để luôn pass” bằng `onErrorResume(ex -> Mono.empty())`.
+This snippet requires the `reactor-test` dependency. It proves `switchIfEmpty` does not mask error signals, though it does not test real TLS/SDK networking. Never write tests that "pass" by calling `onErrorResume(ex -> Mono.empty())`.
 
-### Kịch bản integration với hai API
+### Dual-API integration scenario
 
-1. Ghi một Product mẫu vào **collection test** bằng account có quyền quản trị test, sau đó đóng kết nối test admin.
-2. Kết nối bằng `svc_catalog_api_test` có `data_reader` trên collection.
-3. Kiểm chứng KV `get(id)` chạy được; `@Query` SQL++ bị từ chối nếu chưa có `query_select`.
-4. Cấp thêm `query_select` **chỉ trên test collection**, mở connection/session mới theo plan, kiểm chứng SQL++ SELECT chạy được.
-5. Đọc bằng Spring Data Repository và SDK trực tiếp; xác minh lỗi map đúng domain và HTTP policy.
-6. Thu hồi vai trò test sau khi hoàn thành; kiểm tra audit.
+1. Write a sample Product to a **test collection** using a test admin account, then close the admin connection.
+2. Connect as `svc_catalog_api_test` holding `data_reader` on the collection.
+3. Verify KV `get(id)` succeeds while SQL++ `@Query` is denied without `query_select`.
+4. Grant `query_select` **only on the test collection**, open a fresh connection/session per test plan, and verify SQL++ SELECT succeeds.
+5. Read via both Spring Data Repository and direct SDK, verifying domain mapping and HTTP policy.
+6. Revoke test roles on teardown and inspect audit logs.
 
-Để không làm hỏng môi trường test dùng chung, chọn account và collection riêng theo test suite, có cleanup/teardown chắc chắn và lock các bài test cùng thay đổi roles.
+To avoid breaking shared test environments, isolate accounts and collections per test suite, enforce reliable teardown, and lock tests that mutate shared roles.
 
-### Test certificate rotation
+### Certificate rotation test
 
-- Dùng CA test và một server certificate có SAN khớp hostname test.
-- Chạy một pod/client chỉ trust CA cũ, một client trust cả CA cũ và mới.
-- Đổi server certificate được ký bởi CA mới theo quy trình được phê duyệt trong lab.
-- Xác minh client đã trust CA mới tiếp tục kết nối; client chỉ trust CA cũ bị từ chối như kỳ vọng.
-- Kết thúc bằng rollout truststore đúng, không bỏ hostname verification để làm test “đạt”.
+- Use a test CA and a server certificate whose SAN matches the test hostname.
+- Run one pod/client trusting only the old CA and another trusting both old and new CAs.
+- Swap to a server certificate signed by the new CA via an approved lab procedure.
+- Verify the client trusting the new CA stays connected while the old-CA-only client fails as expected.
+- Conclude with a proper truststore rollout—never disable hostname verification just to make tests "pass".
 
-**Đây là kế hoạch kiểm thử được đề xuất**, chưa phải các test đã thực thi trong quá trình soạn bài.
+**This is a proposed test plan**, not tests executed during the authoring of this guide.
 
-## 25. Bài thực hành có đáp án
+## 25. Hands-On Exercises with Answers
 
-Các bài tập dùng môi trường giả định `catalog.commerce.products`, account `svc_catalog_api` và endpoint `cb.example.internal`. Nếu thao tác thật với cluster, chỉ dùng **lab cách ly**. Mọi mật khẩu, certificate path và hostname trong code đều là ví dụ; **không đưa secret thật vào bài nộp/log**.
+Exercises assume `catalog.commerce.products`, account `svc_catalog_api`, and endpoint `cb.example.internal`. When running against a real cluster, use an **isolated lab** only. All passwords, certificate paths, and hostnames in snippets are examples; **never include real secrets in submissions or logs**.
 
-### Bài 1 — Sai mật khẩu hay không có document?
+### Exercise 1 — Wrong password or missing document?
 
-**Đầu bài:** `repository.findById("product::KB-101")` ném lỗi SDK authentication sau khi service account đổi mật khẩu. Frontend muốn hiển thị “Product không tồn tại”.
+**Prompt:** `repository.findById("product::KB-101")` throws an SDK authentication error after a service account password change. The frontend wants to display "Product does not exist".
 
-**Đáp án:** Sai. Chưa đọc được document thì không thể kết luận ID vắng mặt. Phải kiểm tra secret nguồn, rotation, user status và kết nối. Backend nên fail readiness hoặc trả `5xx` theo API policy; không trả 404 Product.
+**Answer:** Incorrect. Without reading the document, absence cannot be concluded. Inspect secret sources, rotation state, user status, and connectivity. The backend should fail readiness or return `5xx` per API policy—never Product 404.
 
-### Bài 2 — Backend authentication có phải HTTP 401?
+### Exercise 2 — Is backend authentication HTTP 401?
 
-**Đầu bài:** Account `svc_catalog_api` bị Couchbase từ chối, nhưng HTTP caller vẫn có access token ứng dụng hợp lệ.
+**Prompt:** Account `svc_catalog_api` is rejected by Couchbase while the HTTP caller still carries a valid application access token.
 
-**Đáp án:** Không tự trả HTTP 401 cho caller. `AuthenticationFailureException` nói về **identity kết nối database**, khác authentication của HTTP user. Xử lý như backend availability/configuration incident và giữ thông điệp public.
+**Answer:** Do not return HTTP 401 to the caller. `AuthenticationFailureException` concerns the **database connection identity**, distinct from HTTP user authentication. Handle it as a backend availability/configuration incident with a public message.
 
-### Bài 3 — KV đọc được, `@Query` bị từ chối
+### Exercise 3 — KV reads work, `@Query` denied
 
-**Đầu bài:** Account có `data_reader` cho `commerce.products`. `findById` OK, `findForTenant` bằng SQL++ báo permission denied.
+**Prompt:** The account holds `data_reader` for `commerce.products`. `findById` works, yet SQL++ `findForTenant` fails with permission denied.
 
-**Đáp án:** `data_reader` cho KV không cấp `query_select`. Yêu cầu quản trị cấp đúng role Query Select trên **collection cụ thể**, không nâng lên Full Administrator. Sau đó kiểm tra query plan/index và tenant filter riêng.
+**Answer:** KV `data_reader` does not grant `query_select`. Request the exact Query Select role on the **specific collection**—never escalate to Full Administrator. Afterward, verify query plans/indexes and tenant filters separately.
 
-### Bài 4 — SQL++ đọc được, KV update lỗi
+### Exercise 4 — SQL++ reads work, KV update fails
 
-**Đầu bài:** Reporting account có `query_select` nhưng một tác vụ dùng `collection.replace` bị từ chối.
+**Prompt:** A reporting account holds `query_select`, yet a task calling `collection.replace` is denied.
 
-**Đáp án:** Query Select không có nghĩa KV Data Writer. Hỏi trước liệu reporting account **có nên ghi dữ liệu hay không**. Nếu không, loại bỏ thao tác ghi; nếu cần, tách identity và cấp `data_writer` đúng keyspace qua quy trình phê duyệt.
+**Answer:** Query Select does not grant KV Data Writer. First ask whether the reporting account **should ever mutate data**. If not, remove the write; if genuinely needed, isolate identities and grant `data_writer` on the exact keyspace through approval.
 
-### Bài 5 — Có cần cấp `query_manage_index` cho API?
+### Exercise 5 — Should `query_manage_index` be granted to the API?
 
-**Đầu bài:** `@Query` chậm vì thiếu index, developer muốn cấp quyền quản trị index cho `svc_catalog_api` để tự chạy `CREATE INDEX`.
+**Prompt:** `@Query` is slow due to a missing index, and a developer wants to grant index management rights to `svc_catalog_api` so it can run `CREATE INDEX`.
 
-**Đáp án:** Không. Chuyển DDL sang migration/provisioner có tài khoản riêng. Chọn index theo `EXPLAIN`, chờ `online` rồi mới mở traffic. API runtime không tự thay đổi index schema khi request thất bại.
+**Answer:** No. Keep DDL inside a separate migration/provisioner account. Design indexes via `EXPLAIN`, wait for `online`, and then open traffic. Runtime APIs must never alter index schemas on failed requests.
 
-### Bài 6 — Không resolve DNS nhưng đổi password
+### Exercise 6 — DNS fails to resolve, developer resets password
 
-**Đầu bài:** Cause chain chứa `UnknownHostException` với hostname `cb.example.internal`. Developer đề xuất reset password Couchbase.
+**Prompt:** The cause chain shows `UnknownHostException` for `cb.example.internal`. A developer proposes resetting the Couchbase password.
 
-**Đáp án:** Sai lớp lỗi. Kiểm tra `A/AAAA/SRV` bằng resolver từ pod, private DNS, split horizon, network namespace, tên endpoint. Password chỉ có ý nghĩa **sau khi client tới được server** và vào bước xác thực.
+**Answer:** Wrong layer. Check `A/AAAA/SRV` from the pod's resolver, private DNS, split horizon, network namespaces, and endpoint spelling. Passwords matter **only after the client reaches the server** and starts authentication.
 
-### Bài 7 — DNS-SRV warning nhưng service vẫn chạy
+### Exercise 7 — DNS-SRV warning yet service still runs
 
-**Đầu bài:** SDK log `DNS SRV lookup failed, proceeding with normal bootstrap`; KV get vẫn thành công.
+**Prompt:** The SDK logs `DNS SRV lookup failed, proceeding with normal bootstrap`, while KV `get` still succeeds.
 
-**Đáp án:** SDK có thể fallback sang A-record bootstrap. Chưa thể kết luận incident dừng dịch vụ. Tuy nhiên phải kiểm tra vì sao SRV fail, seed fallback có đúng/topology đầy đủ không và liệu khi node đổi/scale có gây outage không.
+**Answer:** The SDK fell back to A-record bootstrap. It is not an immediate outage, yet you must investigate why SRV failed, whether the fallback seed exposes the full topology, and whether node replacements/scaling could later cause an outage.
 
-### Bài 8 — SRV không hoạt động khi dùng nhiều seed hosts
+### Exercise 8 — SRV inactive with multiple seed hosts
 
-**Đầu bài:** Connection string `couchbases://node1.example.com,node2.example.com`, nhưng nhóm mong SDK hỏi một DNS-SRV record.
+**Prompt:** The connection string is `couchbases://node1.example.com,node2.example.com`, and the team expects the SDK to query a DNS-SRV record.
 
-**Đáp án:** Theo tài liệu Java SDK, DNS-SRV bootstrap cần **một seed hostname** và không có port tường minh. Nhiều seed hosts khiến SDK đi đường bootstrap thông thường. Nếu dùng Capella/SRV, lấy đúng endpoint có record được cung cấp.
+**Answer:** Per Java SDK docs, DNS-SRV bootstrap requires a **single seed hostname** with no explicit port. Listing multiple seed hosts puts the SDK on the standard bootstrap path. For Capella/SRV, use the exact single endpoint provided.
 
-### Bài 9 — Dùng IP để né DNS
+### Exercise 9 — Using an IP to bypass DNS
 
-**Đầu bài:** Cert SAN chỉ có `DNS:cb.example.internal`, developer đổi connection string thành `couchbases://10.0.2.15`.
+**Prompt:** The cert SAN lists only `DNS:cb.example.internal`, so a developer switches the connection string to `couchbases://10.0.2.15`.
 
-**Đáp án:** TLS hostname verification có thể fail vì certificate không có `IP:10.0.2.15` trong SAN. Sửa DNS/FQDN hoặc certificate được cấp phù hợp; **không tắt xác minh danh tính**.
+**Answer:** TLS hostname verification fails because the certificate lacks `IP:10.0.2.15` in its SAN. Fix DNS/FQDN resolution or issue a proper certificate; **never disable identity verification**.
 
-### Bài 10 — `PKIX path building failed`
+### Exercise 10 — `PKIX path building failed`
 
-**Đầu bài:** Sau cập nhật base image, tất cả pod trên image mới báo lỗi PKIX; pod image cũ còn hoạt động.
+**Prompt:** After updating the container base image, all pods on the new image throw PKIX errors while old-image pods keep running.
 
-**Đáp án:** So sánh JDK/truststore, CA bundles và mount path trong **image thật**. Có thể root/intermediate CA của cluster không còn được trust. Cài CA được tổ chức cấp qua kênh tin cậy rồi rollout; không bật insecure trust manager.
+**Answer:** Compare JDKs, truststores, CA bundles, and mount paths inside the **actual images**. The cluster's root/intermediate CA is likely missing from the new truststore. Distribute the organization-approved CA securely and roll out; never enable insecure trust managers.
 
-### Bài 11 — Certificate hết hạn khác password hết hạn
+### Exercise 11 — Expired certificate vs. expired password
 
-**Đầu bài:** `SSLHandshakeException` có cause `CertificateExpiredException`, service account vẫn có password đúng.
+**Prompt:** `SSLHandshakeException` wraps `CertificateExpiredException`, while the service account's password is still valid.
 
-**Đáp án:** Vấn đề ở **TLS certificate validity**, không phải password. Xoay certificate ở endpoint/client theo PKI, kiểm tra chain/SAN và thời gian hệ thống. Không reset password như biện pháp duy nhất.
+**Answer:** The failure is **TLS certificate validity**, not the password. Rotate the endpoint/client certificate via PKI and verify chains/SANs and host clocks. Resetting passwords will not help.
 
-### Bài 12 — Cert hợp lệ nhưng hostname mismatch
+### Exercise 12 — Valid cert yet hostname mismatch
 
-**Đầu bài:** Certificate còn hạn và ký bởi CA đúng, nhưng client vẫn gặp hostname mismatch sau khi thay load balancer.
+**Prompt:** The certificate is unexpired and signed by the right CA, yet clients hit hostname mismatch after swapping load balancers.
 
-**Đáp án:** “Cert còn hạn” chỉ giải quyết một điều kiện. Kiểm tra SAN, hostname trong connection string, proxy TLS termination, SRV targets và alternate addresses. Dùng tên được cấp trong SAN hoặc cấp certificate mới đúng tên.
+**Answer:** "Unexpired" satisfies only one condition. Inspect SANs, connection-string hostnames, proxy TLS termination, SRV targets, and alternate addresses. Connect using a name listed in the SAN or issue a certificate matching the active name.
 
-### Bài 13 — mTLS có cần trust server CA không?
+### Exercise 13 — Does mTLS still need server CA trust?
 
-**Đầu bài:** SDK dùng `CertificateAuthenticator` từ client keystore chứa cert/private key, nhưng server dùng private CA.
+**Prompt:** The SDK uses `CertificateAuthenticator` with a client keystore holding cert/private key, while the server uses a private CA.
 
-**Đáp án:** Có thể vẫn cần **server CA trust** để client xác minh server. Client cert phục vụ chiều server xác minh client; nó không thay thế CA trust ở chiều ngược lại. Khi server không trust client CA/identity mapping sai, handshake/auth cũng có thể fail.
+**Answer:** Yes, **server CA trust** is still needed so the client verifies the server. The client cert authenticates the client to the server; it does not replace server verification in the opposite direction. Handshake/auth will also fail if the server lacks the client CA or identity mapping.
 
-### Bài 14 — Client keystore password sai
+### Exercise 14 — Wrong client keystore password
 
-**Đầu bài:** Mã Java không tạo được `KeyStore` trước khi gọi `Cluster.connect`.
+**Prompt:** Java code fails to construct `KeyStore` before calling `Cluster.connect`.
 
-**Đáp án:** Kiểm tra keystore format, mount file, password và quyền đọc file. Đây có thể là lỗi **load private key/cert cục bộ** trước khi SDK gửi request, không phải `DocumentNotFoundException` hoặc lỗi index. Không log keystore password.
+**Answer:** Check keystore format, mounted file path, password, and file read permissions. This is a **local private-key/cert loading error** before the SDK sends any request—not `DocumentNotFoundException` or an index error. Never log the keystore password.
 
-### Bài 15 — Capella DNS OK nhưng connection timeout
+### Exercise 15 — Capella DNS works yet connection times out
 
-**Đầu bài:** `dig SRV` trả targets, nhưng SDK không kết nối được từ Kubernetes.
+**Prompt:** `dig SRV` returns valid targets, yet the SDK cannot connect from Kubernetes.
 
-**Đáp án:** DNS chỉ là một bước. Kiểm tra Capella allowed IP, egress NAT, private endpoint/VPC routing, firewall/proxy, advertised node ports và TLS. Test từ đúng pod và account; không giả định DNS OK nghĩa là authentication fail.
+**Answer:** DNS is only one step. Check Capella allowed IPs, egress NAT, private endpoint/VPC routing, firewalls/proxies, advertised node ports, and TLS. Test from the actual pod and account; never assume working DNS implies authentication failed.
 
-### Bài 16 — Một Query node lỗi, KV vẫn OK
+### Exercise 16 — One Query node unreachable while KV stays healthy
 
-**Đầu bài:** `get(id)` chạy được, `findForTenant` timeout. Cluster có nhiều node và deployment sử dụng alternate addresses.
+**Prompt:** `get(id)` succeeds while `findForTenant` times out. The cluster has multiple nodes using alternate addresses.
 
-**Đáp án:** Ngoài RBAC/Query index, cần kiểm tra route tới **Query Service node**, network resolution `AUTO/EXTERNAL/DEFAULT`, endpoint được topology quảng bá và TLS certificate trên node đó. Một seed node reachable không chứng minh mọi service node reachable.
+**Answer:** Beyond RBAC/Query indexes, check routing to the **Query Service node**, `io.networkResolution` (`AUTO/EXTERNAL/DEFAULT`), topology-advertised endpoints, and TLS certificates on that node. Reachability to one seed node does not guarantee all service nodes are reachable.
 
-### Bài 17 — Reactive đang nuốt lỗi TLS
+### Exercise 17 — Reactive pipeline swallowing TLS errors
 
-**Đầu bài:**
+**Prompt:**
 
 ```java
 return reactiveProductRepository.findById(id)
     .onErrorResume(ex -> Mono.empty());
 ```
 
-**Đáp án:** Mọi lỗi, kể cả TLS handshake/auth/RBAC, bị biến thành Publisher empty và có thể thành HTTP 404. Đúng hơn:
+**Answer:** Every error—including TLS handshake, auth, and RBAC—becomes an empty Publisher and likely HTTP 404. Prefer:
 
 ```java
 return reactiveProductRepository.findById(id)
@@ -1463,82 +1463,82 @@ return reactiveProductRepository.findById(id)
     ));
 ```
 
-Đối với các lỗi cụ thể, dùng `onErrorMap`/adapter phân loại và giữ cause/tracing. Không catch rộng để giả kết quả dữ liệu rỗng.
+For specific failures, use `onErrorMap`/adapter classification while preserving causes and tracing. Never catch broadly to fake empty data.
 
-### Bài 18 — Secret rotation giữa các pod
+### Exercise 18 — Secret rotation mid-rollout across pods
 
-**Đầu bài:** Ba pod đọc secret mới và kết nối được, hai pod còn giữ password cũ; hệ thống lỗi ngẫu nhiên theo load balancer.
+**Prompt:** Three pods pick up the new secret and connect, while two pods keep the old password; the load balancer produces sporadic errors.
 
-**Đáp án:** Gắn metric/log theo pod/deployment/config secret version (không log giá trị secret), xác minh lifecycle reload/reconnect, triển khai rotation có overlap hoặc hai identities và rollout có kiểm soát. Không tăng SDK timeout cho mọi pod.
+**Answer:** Tag metrics/logs by pod/deployment/secret-version (never logging secret values), inspect lifecycle reload/reconnect logic, and use overlapping rotation or dual identities with controlled rollouts. Never raise SDK timeouts across pods.
 
-### Bài 19 — Backend auth fail có nên retry mãi?
+### Exercise 19 — Should backend auth failures retry forever?
 
-**Đầu bài:** SDK ném `AuthenticationFailureException` và ứng dụng thêm `Retry.backoff(1000, ...)` cho mọi request.
+**Prompt:** The SDK throws `AuthenticationFailureException`, and the application wraps every request in `Retry.backoff(1000, ...)`.
 
-**Đáp án:** Không. Sai credential là lỗi cố định cho tới khi secret/user được sửa. Fail readiness, cảnh báo, tránh retry storm; nếu có workflow rotate, retry ở startup/reconnect phải có budget rõ và theo dõi thay đổi cấu hình.
+**Answer:** No. Bad credentials fail deterministically until secrets/users are fixed. Fail readiness, alert operators, and avoid retry storms; if automated rotation exists, keep startup/reconnect retries bounded and tied to config reloads.
 
-### Bài 20 — Bảo vệ log
+### Exercise 20 — Protecting logs
 
-**Đầu bài:** Developer đề xuất ghi `connectionString` đầy đủ, username/password và toàn `ErrorContext` vào log production.
+**Prompt:** A developer proposes logging the full `connectionString`, username/password, and entire `ErrorContext` in production.
 
-**Đáp án:** Không. Credential/private key và các trường context nhạy cảm có thể bị lộ. Log **mã lỗi, service, operation, trace ID, node alias đã mask, lớp exception và retry reason được phê duyệt**, giới hạn quyền truy cập và retention. Không đưa raw secret vào metric labels.
+**Answer:** No. Credentials, private keys, and sensitive context fields can leak. Log **approved error codes, service, operation, trace ID, masked node alias, exception class, and retry reasons**, restricting log access and retention. Never put raw secrets into metric labels.
 
-### Bài 21 — Chọn phương án sửa RBAC đúng phạm vi
+### Exercise 21 — Scoping RBAC properly
 
-**Đầu bài:** App chỉ cần đọc KV Product và SELECT category trong `catalog.commerce.products`; admin đề nghị role wildcard trên toàn cluster.
+**Prompt:** An app only needs KV Product reads and category SELECTs in `catalog.commerce.products`; an admin proposes cluster-wide wildcard roles.
 
-**Đáp án:** Cấp `data_reader` và `query_select` cho **named collection đúng phạm vi**, cùng các quyền khác chỉ khi có use case cụ thể. Không cấp Data Writer/Query Manage Index/Full Administrator nếu app không cần.
+**Answer:** Grant `data_reader` and `query_select` scoped strictly to the **named collection**, adding other privileges only for proven use cases. Never grant Data Writer, Query Manage Index, or Full Administrator if unneeded.
 
-### Bài 22 — Quy trình debug sau xoay CA
+### Exercise 22 — Post-CA-rotation debugging steps
 
-**Đầu bài:** Vừa thay CA của Couchbase self-managed. SDK version hiện đại, `couchbases://` vẫn đúng nhưng một phần pod báo TLS lỗi.
+**Prompt:** A self-managed Couchbase CA was just rotated. The SDK is modern and `couchbases://` is set, yet some pods report TLS errors.
 
-**Đáp án:** Kiểm tra CA cũ/mới có overlap chưa, leaf chain và SAN của từng node, secret mount/truststore phiên bản pod, JDK/SDK version, reconnect behavior, network topology. Nếu thiếu CA, phân phối CA được xác minh và rollout; không downgrade sang plaintext hoặc tắt hostname verification.
+**Answer:** Verify old/new CA overlap, leaf chains and SANs on every node, pod secret mounts/truststore versions, JDK/SDK versions, reconnect behavior, and network topology. Where a CA is missing, distribute the verified CA and roll out—never downgrade to plaintext or disable hostname verification.
 
-## 26. Ca sự cố tổng hợp: sau khi rotate certificate, chỉ trang tìm kiếm bị lỗi
+## 26. Comprehensive Incident Study: Only Search Failed After Certificate Rotation
 
-### Hiện tượng
+### Symptoms
 
-Hệ thống `catalog-api` có hai endpoint:
+Service `catalog-api` exposes two endpoints:
 
-- `GET /products/{id}` dùng Spring Data Repository đọc KV.
-- `GET /products?category=keyboard` dùng `@Query`/Query Service.
+- `GET /products/{id}` reads KV via Spring Data Repository.
+- `GET /products?category=keyboard` queries via `@Query`/Query Service.
 
-Sau một đợt xoay chứng chỉ và chuyển private endpoint, KV theo ID vẫn hoạt động ở phần lớn pod nhưng API search báo `503`/timeout. Một nhóm developer nhận thấy SQL++ chạy tốt ở Query Workbench bằng tài khoản Administrator nên kết luận “lỗi index” và đề xuất tạo primary index mới.
+After a certificate rotation and private-endpoint migration, KV lookups still succeeded on most pods, while the search API returned `503`/timeouts. Developers saw SQL++ working in Query Workbench under the Administrator account, concluded "index bug", and proposed creating a new primary index.
 
-### Ba thay đổi xảy ra cùng lúc
+### Three simultaneous changes
 
-1. PKI phát certificate mới cho các hostname `cb-node*.example.internal` nhưng certificate mới chưa được triển khai đồng đều trên mọi node.
-2. Private DNS/alternate address đổi target của Query node; một nhóm pod dùng resolver/cache cũ.
-3. `svc_catalog_api` được thay role, mất `query_select` trên `catalog.commerce.products` trong lúc giữ `data_reader` cho KV.
+1. PKI issued new certificates for `cb-node*.example.internal`, yet rollout across nodes was uneven.
+2. Private DNS/alternate addresses updated Query node targets, while some pods held stale resolver caches.
+3. `svc_catalog_api`'s roles were modified, dropping `query_select` on `catalog.commerce.products` while retaining `data_reader` for KV.
 
-**Kết luận:** Có thể có **nhiều lỗi đồng thời**, không phải một exception duy nhất. KV hoạt động không phủ nhận lỗi TLS/route riêng của Query node, còn Workbench Admin chạy được không chứng minh `svc_catalog_api` được cấp đúng RBAC.
+**Conclusion:** **Multiple overlapping failures** can occur at once rather than a single exception. Working KV does not rule out Query-node TLS/routing errors, and Admin success in Workbench does not prove `svc_catalog_api` has RBAC rights.
 
-### Ma trận bằng chứng
+### Evidence matrix
 
-| Quan sát | Bằng chứng cung cấp | Không chứng minh |
+| Observation | What it proves | What it does NOT prove |
 | --- | --- | --- |
-| KV `get(id)` OK ở pod A | KV connection/auth/role tới node liên quan OK | Query role hoặc Query node TLS OK |
-| Workbench Admin SELECT OK | Keyspace/index/query chạy được cho Admin | Application user có quyền |
-| SRV trả node mới | DNS SRV service discovery có record | A/AAAA target, TCP và TLS hợp lệ |
-| Một số pod `PKIX failed` | Có vấn đề chain/trust ở các kết nối đó | Password sai |
-| App account Query permission denied | RBAC thiếu hoặc role sai phạm vi | Certificate đã hết hạn |
-| Index online | Query planner có index khả dụng | Network/credential đến Query Service OK |
+| KV `get(id)` OK on pod A | KV connection/auth/roles to involved nodes work | Query roles or Query-node TLS work |
+| Workbench Admin SELECT OK | Keyspace/index/query work for Admin | Application user holds permission |
+| SRV returns new nodes | DNS SRV discovery has records | A/AAAA targets, TCP, and TLS are valid |
+| Some pods hit `PKIX failed` | Trust/chain issue on those connections | Password is wrong |
+| App account Query permission denied | Missing RBAC or mis-scoped role | Certificate expired |
+| Index online | Query planner has a usable index | Network/credentials to Query Service work |
 
-### Runbook khắc phục theo thứ tự
+### Ordered recovery runbook
 
-1. **Giữ nguyên an toàn:** không mở Full Administrator cho runtime, không tắt TLS, không tự xóa/tạo index ở production.
-2. **Phân nhóm pod/zone:** so sánh config, secret version, image/JDK, resolver response và trace ID.
-3. **DNS/network:** từ pod bị lỗi, kiểm tra A/AAAA/SRV, private endpoint routing, alternate address và TCP tới advertised Query nodes.
-4. **TLS:** xác minh CA trust trong từng pod, certificate chain/SAN/expiry của seed và Query nodes, thực hiện rollback/roll-forward PKI theo plan.
-5. **Identity:** xác minh `svc_catalog_api` auth với secret đang chạy, không yêu cầu client gửi password cho support.
-6. **RBAC:** thử SQL++ SELECT **bằng application principal** trên named collection; phục hồi `query_select` đúng phạm vi khi thiếu.
-7. **Query/index:** chỉ sau khi lớp trên đã đạt mới xem `EXPLAIN`/index state nếu search còn chậm hoặc fail.
-8. **Readiness:** giữ pod chưa đạt readiness ra khỏi traffic, triển khai lại truststore/secret/SDK config và kiểm chứng ở mọi zone.
-9. **Quan sát:** đối chiếu TLS/auth/RBAC error counts, latency, search success rate và số request pending/timeout.
-10. **Hậu kiểm:** cập nhật rotation checklist, service account role manifest, DNS/PKI smoke tests và alert trước ngày certificate hết hạn.
+1. **Stay safe:** do not grant Full Administrator at runtime, do not disable TLS, and do not blindly create/drop production indexes.
+2. **Group by pod/zone:** compare configs, secret versions, container images/JDKs, resolver outputs, and trace IDs.
+3. **DNS/network:** from failing pods, test A/AAAA/SRV, private endpoint routing, alternate addresses, and TCP to advertised Query nodes.
+4. **TLS:** verify CA trust inside each pod, inspect seed and Query-node chains/SANs/expiry, and execute PKI roll-forward/rollback per plan.
+5. **Identity:** verify `svc_catalog_api` authenticates with the active secret without asking support users for passwords.
+6. **RBAC:** test read-only SQL++ SELECT **as the application principal** on the named collection; restore scoped `query_select` if missing.
+7. **Query/index:** only after clearing the layers above should you inspect `EXPLAIN`/index states if search remains slow or failing.
+8. **Readiness:** keep unready pods out of traffic, redeploy truststores/secrets/SDK configs, and validate across all zones.
+9. **Observe:** compare TLS/auth/RBAC error counts, latency, search success rates, and pending/timeout counts.
+10. **Postmortem:** update rotation checklists, service-account role manifests, DNS/PKI smoke tests, and certificate-expiry alerts.
 
-### Điều không được làm
+### What NOT to do
 
 ```text
 Wrong fixes:
@@ -1550,86 +1550,86 @@ Wrong fixes:
   - replace couchbases:// with couchbase:// in production
 ```
 
-Những biện pháp đó có thể làm triệu chứng tạm biến mất nhưng tăng rủi ro đánh cắp credential, truy cập trái phép, mất dữ liệu hoặc che một incident đang diễn ra.
+Those shortcuts may hide symptoms temporarily while raising the risk of credential theft, unauthorized access, data loss, or masking an active incident.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. **Authentication trả lời câu hỏi gì?** Identity Couchbase mà client dùng có được server công nhận không?
-2. **Authorization/RBAC trả lời câu hỏi gì?** Identity đã xác thực có quyền thao tác trên keyspace/service nào?
-3. **HTTP 401 có luôn phù hợp khi SDK `AuthenticationFailureException` không?** Không; backend auth khác HTTP user auth.
-4. **`data_reader` có quyền SQL++ SELECT không?** Không mặc định; cần `query_select`.
-5. **`data_writer` có tự cấp SQL++ UPDATE không?** Không; SQL++ DML có role riêng.
-6. **`query_select` có nghĩa KV `get(id)` được phép không?** Không tự suy ra.
-7. **Ứng dụng runtime nên có quyền `query_manage_index` không?** Không nếu chỉ cần truy vấn; tách DDL principal.
-8. **DNS resolve thành công có chứng minh TLS thành công không?** Không.
-9. **TCP connect được có chứng minh password đúng không?** Không.
-10. **`UnknownHostException` gợi ý lớp nào?** DNS/service discovery.
-11. **`PKIX path building failed` gợi ý lớp nào?** Certificate chain/trust CA.
-12. **`SSLHandshakeException` luôn do CA không được trust?** Không; có thể SAN, cert expiry, protocol/mTLS.
-13. **Dùng IP thay hostname có thể ảnh hưởng TLS không?** Có, nếu SAN không khớp IP.
-14. **`couchbases://` khác `couchbase://` ở đâu?** Scheme trước yêu cầu TLS secure connection.
-15. **Capella thường cần cấu hình CA riêng ở SDK mới không?** Thường không với root chuẩn Capella đã bundled; ngoại lệ có thể do custom proxy/CA/SDK version.
-16. **Private CA tự cấp có nên trust mà không xác minh nguồn không?** Không.
-17. **Server CA certificate có thay client private key trong mTLS không?** Không.
-18. **mTLS client cert có thay RBAC không?** Không; identity vẫn cần role.
-19. **Vì sao SRV warning chưa chắc làm outage?** SDK có thể fallback sang A-record bootstrap.
-20. **SRV với hai seed hosts có chắc được dùng không?** Không; Java SDK SRV yêu cầu một seed hostname không port.
-21. **Một seed TCP reachable có chứng minh Query node reachable không?** Không.
-22. **`io.networkResolution` giải quyết nhóm vấn đề nào?** Chọn alternate addresses trong topology; không sửa RBAC/cert sai.
-23. **`Cluster.connect` thành công có đồng nghĩa mọi Query đã được cấp quyền không?** Không.
-24. **`waitUntilReady` có thay smoke test RBAC không?** Không.
-25. **`Mono.empty()` có nghĩa backend auth lỗi không?** Không; Repository empty thường biểu diễn vắng mặt dữ liệu.
-26. **Có nên dùng `onErrorResume(ex -> Mono.empty())` cho mọi lỗi không?** Không.
-27. **Retry authentication failure có chữa password sai không?** Không nếu config không đổi.
-28. **Có thể log raw `ErrorContext`/password không?** Không nên; kiểm soát dữ liệu nhạy cảm.
-29. **DB credential lỗi do rotation nên ai xử lý?** Đội vận hành ứng dụng/DB/secret/PKI theo runbook, không đẩy gánh nặng sang HTTP user.
-30. **Bước đầu khi KV OK nhưng SQL++ bị từ chối là gì?** Xác minh Query permission, Query endpoint và error class bằng application identity trước khi sửa index.
+1. **What question does Authentication answer?** Does the server recognize the Couchbase identity presented by the client?
+2. **What question does Authorization/RBAC answer?** Which operations on which keyspaces/services is the authenticated identity allowed to perform?
+3. **Is HTTP 401 always appropriate on SDK `AuthenticationFailureException`?** No; backend auth differs from HTTP user auth.
+4. **Does `data_reader` allow SQL++ SELECT?** Not by default; `query_select` is required.
+5. **Does `data_writer` automatically grant SQL++ UPDATE?** No; SQL++ DML has separate roles.
+6. **Does `query_select` imply KV `get(id)` is permitted?** Not automatically.
+7. **Should a runtime API account hold `query_manage_index`?** No if it only queries; separate the DDL principal.
+8. **Does successful DNS resolution prove TLS will succeed?** No.
+9. **Does a passing TCP connect prove the password is right?** No.
+10. **Which layer does `UnknownHostException` point to?** DNS/service discovery.
+11. **Which layer does `PKIX path building failed` point to?** Certificate chain / CA trust.
+12. **Is `SSLHandshakeException` always caused by an untrusted CA?** No; it can be SANs, expired certs, or protocols/mTLS.
+13. **Can using an IP instead of a hostname break TLS?** Yes, if the SAN does not match the IP.
+14. **How does `couchbases://` differ from `couchbase://`?** The former enforces TLS secure connections.
+15. **Does Capella usually require custom CA setup on modern SDKs?** Usually no thanks to bundled standard Capella roots; exceptions include custom proxies/CAs or older SDKs.
+16. **Should a self-signed private CA be trusted without verifying its origin?** No.
+17. **Does a server CA certificate replace a client private key in mTLS?** No.
+18. **Does an mTLS client certificate replace RBAC?** No; the mapped identity still needs roles.
+19. **Why might an SRV warning not cause an outage?** The SDK can fall back to A-record bootstrap.
+20. **Will SRV definitely run with two seed hosts?** No; Java SDK SRV requires a single seed hostname without a port.
+21. **Does one TCP-reachable seed prove the Query node is reachable?** No.
+22. **Which problem does `io.networkResolution` address?** Selecting alternate addresses in cluster topology; it does not fix bad RBAC or certs.
+23. **Does `Cluster.connect` succeeding mean every Query is authorized?** No.
+24. **Does `waitUntilReady` replace RBAC smoke tests?** No.
+25. **Does `Mono.empty()` mean backend auth failed?** No; Repository empty normally represents absent data.
+26. **Is `onErrorResume(ex -> Mono.empty())` safe for all errors?** No.
+27. **Will retrying an authentication failure fix a wrong password?** No if configuration stays unchanged.
+28. **Should raw `ErrorContext`/passwords be logged?** No; guard sensitive data carefully.
+29. **Who handles DB credential failures caused by rotation?** App/DB/secret/PKI operations teams following runbooks—never push it onto HTTP users.
+30. **What is the first step when KV works yet SQL++ is denied?** Verify Query permissions, Query endpoints, and exact error classes using the application identity before touching indexes.
 
-## 28. Checklist review bảo mật và xử lý lỗi
+## 28. Security and Error-Handling Review Checklist
 
-- [ ] Connection string dùng đúng endpoint chính thức, `couchbases://` trong môi trường yêu cầu TLS.
-- [ ] Không hardcode credential hoặc để password/client private key trong log/source.
-- [ ] Spring Boot runtime/Java config dùng đúng secret và bucket theo environment.
-- [ ] Service account tách khỏi tài khoản admin và được cấp role nhỏ nhất.
-- [ ] KV `data_reader/data_writer` và SQL++ `query_select/query_update` được kiểm tra riêng.
-- [ ] Quyền DDL/index management thuộc migration principal, không thuộc API runtime.
-- [ ] Tenant authorization được kiểm tra ở service, không chỉ dựa vào RBAC chung của database.
-- [ ] DNS A/AAAA/SRV được kiểm tra từ pod/container thực, không chỉ máy developer.
-- [ ] DNS-SRV seed hostname dùng đúng định dạng và target, không nhầm fallback.
-- [ ] Endpoint/advertised nodes có routing và firewall/allowlist phù hợp.
-- [ ] Alternate address/`io.networkResolution` được kiểm chứng theo topology thực.
-- [ ] TLS certificate chain được trust qua CA đáng tin cậy; không có `trustAll`/TLS downgrade.
-- [ ] SAN certificate khớp FQDN/endpoint được SDK sử dụng.
-- [ ] Certificate validity/expiry được theo dõi và cảnh báo trước khi hết hạn.
-- [ ] Client cert/mTLS (nếu có) lưu private key trong secret store, role mapping đúng.
-- [ ] Rotation CA/credential có quy trình overlap/rollback và xác minh lại pod/JDK truststore.
-- [ ] SDK `waitUntilReady` có deadline hữu hạn; feature smoke tests kiểm tra đúng KV/SQL++ quyền.
-- [ ] Readiness và liveness không bị gộp gây restart storm.
-- [ ] Spring Data exception translation không làm mất cause/context; SDK direct được phân loại riêng.
-- [ ] Reactive giữ error signal, không nuốt TLS/auth/RBAC thành `Mono.empty()`.
-- [ ] Retry có backoff, deadline và idempotency; không retry mãi lỗi cấu hình cố định.
-- [ ] HTTP 401/403 của user được phân biệt backend 5xx và Product not found 404.
-- [ ] ProblemDetail không lộ stack trace, credential, IP nội bộ hoặc raw `ErrorContext`.
-- [ ] Metrics/log gắn lớp lỗi DNS/TLS/auth/RBAC, trace ID/pod/zone mà không chứa PII.
-- [ ] Các kiểm thử certificate/RBAC/DNS được thực hiện trên lab cách ly, có rollback.
+- [ ] Connection strings use official endpoints, with `couchbases://` wherever TLS is required.
+- [ ] No hardcoded credentials, passwords, or client private keys in source code or logs.
+- [ ] Spring Boot runtime/Java config loads the right secrets and buckets per environment.
+- [ ] Service accounts are separate from admin accounts and granted least-privilege roles.
+- [ ] KV `data_reader/data_writer` and SQL++ `query_select/query_update` are verified independently.
+- [ ] DDL/index management rights belong to migration principals, not runtime APIs.
+- [ ] Tenant authorization is enforced in services rather than relying on shared DB RBAC.
+- [ ] DNS A/AAAA/SRV checks are run from real pods/containers, not only developer laptops.
+- [ ] DNS-SRV seed hostnames follow required format and target rules without relying blindly on fallback.
+- [ ] Endpoints and advertised nodes have valid routing and firewall/allowlist rules.
+- [ ] Alternate addresses/`io.networkResolution` are verified against real network topology.
+- [ ] TLS certificate chains are trusted via verified CAs; no `trustAll` or plaintext downgrades.
+- [ ] Certificate SANs match the FQDNs/endpoints used by the SDK.
+- [ ] Certificate validity/expiration is monitored with advance alerts before expiry.
+- [ ] Client certs/mTLS (if used) store private keys in secret stores with proper role mapping.
+- [ ] CA/credential rotations follow overlap/rollback plans and verify pod/JDK truststores.
+- [ ] SDK `waitUntilReady` uses bounded deadlines; feature smoke tests verify actual KV/SQL++ rights.
+- [ ] Readiness and liveness are kept separate to prevent restart storms.
+- [ ] Spring Data exception translation preserves causes/context; direct SDK errors are classified explicitly.
+- [ ] Reactive streams preserve error signals without swallowing TLS/auth/RBAC into `Mono.empty()`.
+- [ ] Retries enforce backoff, deadlines, and idempotency; permanent config errors are never retried endlessly.
+- [ ] User HTTP 401/403 stays distinct from backend 5xx and Product not found 404.
+- [ ] `ProblemDetail` never leaks stack traces, credentials, internal IPs, or raw `ErrorContext`.
+- [ ] Metrics/logs capture DNS/TLS/auth/RBAC error layers, trace IDs, and pods/zones without PII.
+- [ ] Certificate/RBAC/DNS fault tests run in isolated labs with clean rollback.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): `couchbases://`, trust CA, DNS-SRV, alternate addresses, bootstrap/readiness.
+- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): `couchbases://`, trusting CAs, DNS-SRV, alternate addresses, bootstrap/readiness.
 - [Couchbase Java SDK — Client Settings](https://docs.couchbase.com/java-sdk/current/ref/client-settings.html): `security.enableTls`, `trustCertificate`, `trustCertificates`, `trustManagerFactory`, `io.enableDnsSrv`, `io.networkResolution`.
-- [Couchbase Java SDK — Authentication](https://docs.couchbase.com/java-sdk/current/howtos/sdk-authentication.html): password/SASL, `PasswordAuthenticator`, LDAP, client certificate, `CertificateAuthenticator` và RBAC.
-- [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): SDK error categories như AuthenticationFailure, timeout và request cancellation.
-- [Couchbase Java SDK — Troubleshooting Cloud Connections](https://docs.couchbase.com/java-sdk/current/howtos/troubleshooting-cloud-connections.html): Capella DNS-SRV, allowlist, TLS và proxy.
-- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): `ErrorContext`, retry strategy, timeout semantics.
-- [Couchbase Server — Roles](https://docs.couchbase.com/server/current/learn/security/roles.html): Data Reader, Data Writer, Query Select/Update, query index roles và RBAC.
-- [Couchbase Server — Manage Users, Groups, and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html): cấp quyền đúng bucket/scope/collection.
-- [Couchbase Server — GRANT Statement](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/grant.html): cấp role keyspace theo quy trình quản trị.
-- [Couchbase Server — Query without Indexes](https://docs.couchbase.com/server/current/indexes/query-without-index.html): sequential scan và quyền Query Use Sequential Scans.
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entity, scope/collection, metadata ID/CAS.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): Repository, `@Query`, type filter và SQL++.
-- [Spring Data Couchbase — CouchbaseExceptionTranslator API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/CouchbaseExceptionTranslator.html): boundary dịch ngoại lệ.
-- [Spring Framework — Data Access Exception Hierarchy](https://docs.spring.io/spring-framework/reference/data-access/dao.html): ý nghĩa `DataAccessException`.
-- [Spring Framework — REST Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): `ProblemDetail` và xử lý ngoại lệ HTTP.
+- [Couchbase Java SDK — Authentication](https://docs.couchbase.com/java-sdk/current/howtos/sdk-authentication.html): password/SASL, `PasswordAuthenticator`, LDAP, client certificates, `CertificateAuthenticator`, and RBAC.
+- [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): SDK error categories including `AuthenticationFailure`, timeouts, and request cancellation.
+- [Couchbase Java SDK — Troubleshooting Cloud Connections](https://docs.couchbase.com/java-sdk/current/howtos/troubleshooting-cloud-connections.html): Capella DNS-SRV, allowlists, TLS, and proxies.
+- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): `ErrorContext`, retry strategies, and timeout semantics.
+- [Couchbase Server — Roles](https://docs.couchbase.com/server/current/learn/security/roles.html): Data Reader, Data Writer, Query Select/Update, query index roles, and RBAC.
+- [Couchbase Server — Manage Users, Groups, and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html): scoping permissions by bucket/scope/collection.
+- [Couchbase Server — GRANT Statement](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/grant.html): granting keyspace roles via admin workflows.
+- [Couchbase Server — Query without Indexes](https://docs.couchbase.com/server/current/indexes/query-without-index.html): sequential scans and the `Query Use Sequential Scans` permission.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entities, scope/collection, ID/CAS metadata.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): Repositories, `@Query`, type filters, and SQL++.
+- [Spring Data Couchbase — CouchbaseExceptionTranslator API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/CouchbaseExceptionTranslator.html): exception translation boundary.
+- [Spring Framework — Data Access Exception Hierarchy](https://docs.spring.io/spring-framework/reference/data-access/dao.html): meaning of `DataAccessException`.
+- [Spring Framework — REST Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): `ProblemDetail` and HTTP exception handling.
 - [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `Mono.empty`/`onErrorMap`/`onErrorResume`/`doOnError`.
 
-**Ghi nhớ:** Để chẩn đoán lỗi **xác thực, phân quyền, DNS và chứng chỉ** trong Spring Data Couchbase, hãy đi từ **DNS → TCP/network → TLS/CA/SAN → service account authentication → RBAC của KV/SQL++ → tài nguyên dữ liệu**. `AuthenticationFailureException` của backend không phải HTTP 401 của người dùng; `data_reader` không tự cấp `query_select`; DNS-SRV warning chưa chắc là outage; cert được trust vẫn phải khớp hostname; mTLS client cert không thay role; `Cluster.connect` có handle không chứng minh mọi service đã sẵn sàng. **Không disable TLS, không cấp Full Administrator để né lỗi và không nuốt reactive error thành empty**. Dùng CA đáng tin cậy, credential/role tối thiểu, readiness có deadline, retries có giới hạn và observability phân lớp để phục hồi an toàn.
+**Key takeaway:** To diagnose **authentication, authorization, DNS, and certificate** errors in Spring Data Couchbase, trace from **DNS → TCP/network → TLS/CA/SAN → service account authentication → KV/SQL++ RBAC → data resources**. Backend `AuthenticationFailureException` is not user HTTP 401; `data_reader` does not grant `query_select`; DNS-SRV warnings are not necessarily outages; trusted certs must still match hostnames; mTLS client certs do not replace roles; and a `Cluster.connect` handle does not prove every service is ready. **Never disable TLS, never grant Full Administrator to bypass errors, and never swallow reactive errors into empty.** Use trusted CAs, least-privilege credentials/roles, bounded readiness checks, capped retries, and layered observability to recover safely.

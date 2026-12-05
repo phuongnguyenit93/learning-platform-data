@@ -1,57 +1,57 @@
-# PagingState và cơ chế đọc tiếp về phía trước trong Spring Data Cassandra
+# PagingState and Forward-Only Reading in Spring Data Cassandra
 
-**PagingState** là thông tin do Cassandra/Java driver trả về để tiếp tục một truy vấn đọc ở **trang kế tiếp**. Khác với `OFFSET` trong nhiều hệ cơ sở dữ liệu quan hệ, Cassandra ưu tiên **phân trang tiến (forward-only pagination)**: đọc trang đầu, giữ trạng thái tiếp tục, rồi sử dụng trạng thái đó để đọc trang sau với **cùng truy vấn và cùng các giá trị ràng buộc**.
+**PagingState** is the continuation metadata returned by Cassandra and the Java driver to resume a read query at the **next page**. Unlike `OFFSET` in many relational databases, Cassandra favors **forward-only pagination**: read the first page, keep the continuation state, and pass that state to read the next page with **the exact same query and bound parameters**.
 
-Trong **Spring Data Cassandra**, nguyên tắc này xuất hiện khi dùng `CassandraRepository` trả `Slice<T>`, `CassandraPageRequest`, `CassandraTemplate` hoặc trực tiếp Java driver. Hiểu đúng PagingState giúp xây API danh sách ổn định về mặt hiệu năng, tránh tải cả partition vào bộ nhớ và tránh nhầm **kích thước trang** với **giới hạn tổng số hàng**.
+In **Spring Data Cassandra**, this principle applies when using a `CassandraRepository` returning `Slice<T>`, `CassandraPageRequest`, `CassandraTemplate`, or the Java driver directly. Understanding `PagingState` properly helps you build list APIs with predictable performance, avoid loading whole partitions into memory, and avoid confusing **page size** with **total row limits**.
 
-Bài học thuộc chương **Chiếu và phân trang**, trong module **SPRING_DATA_CASSANDRA**: truy cập Cassandra bằng entity mapping, repository, template và CQL theo mô hình dữ liệu phân tán.
+This lesson belongs to the **Projections and Pagination** chapter in the **SPRING_DATA_CASSANDRA** module: accessing Cassandra via entity mapping, repositories, templates, and CQL in a distributed data model.
 
-## 1. Vì sao Cassandra không dùng OFFSET như RDBMS?
+## 1. Why doesn't Cassandra use OFFSET like an RDBMS?
 
-Với cơ sở dữ liệu quan hệ, một API có thể dùng lối phân trang:
+In a relational database, an API might paginate like this:
 
 ```sql
--- Minh họa tư duy SQL quan hệ; KHÔNG phải cú pháp phân trang CQL.
+-- Illustrative relational SQL mindset; NOT CQL pagination syntax.
 SELECT *
 FROM orders
 ORDER BY created_at DESC
 LIMIT 20 OFFSET 10000;
 ```
 
-Ở trang 501, hệ thống phải bỏ qua 10.000 hàng trước khi trả 20 hàng. Trên Cassandra, dữ liệu được chia theo **partition key** và phân bố trên các replica; việc bỏ qua một số hàng tùy ý thường yêu cầu đọc hoặc quét đáng kể dữ liệu trước đó.
+For page 501, the engine has to skip 10,000 rows before returning 20. In Cassandra, data is distributed by **partition key** across replicas; skipping an arbitrary number of rows typically requires reading or scanning substantial prior data.
 
-CQL không cung cấp `OFFSET` tổng quát như kiểu SQL trên. Thay vào đó:
+CQL does not provide a general-purpose SQL-style `OFFSET`. Instead:
 
-1. Client gửi truy vấn `SELECT` hợp lệ với partition key và thiết lập **page size**.
-2. Cassandra trả một phần kết quả, kèm trạng thái để tiếp tục nếu còn dữ liệu.
-3. Driver dùng trạng thái đó khi lấy trang tiếp theo.
-4. Client lặp lại cho đến khi hết kết quả hoặc đạt ngân sách đọc.
+1. The client sends a valid `SELECT` query with a partition key and configures a **page size**.
+2. Cassandra returns part of the result set along with continuation state if more data exists.
+3. The driver uses that state when fetching the next page.
+4. The client repeats until results are exhausted or its read budget is reached.
 
 ```mermaid
 flowchart LR
-    Q["SELECT + partition key"] --> P1["Trang 1"]
-    P1 -->|"PagingState A"| P2["Trang 2"]
-    P2 -->|"PagingState B"| P3["Trang 3"]
-    P3 -->|"Không còn state"| END["Kết thúc"]
+    Q["SELECT + partition key"] --> P1["Page 1"]
+    P1 -->|"PagingState A"| P2["Page 2"]
+    P2 -->|"PagingState B"| P3["Page 3"]
+    P3 -->|"No state left"| END["End"]
 ```
 
-Đây là hành trình **tiến lên từ một truy vấn đã thực hiện**, không phải phép toán “nhảy ngay đến trang số 501”.
+This is a journey **moving forward from an already executed query**, not an operation that "jumps straight to page 501".
 
-| Tiêu chí | Offset-based pagination | Cassandra PagingState |
+| Criterion | Offset-based pagination | Cassandra PagingState |
 | --- | --- | --- |
-| Cách xác định phần tiếp theo | `OFFSET`/số trang. | Trạng thái tiếp nối opaque từ lần đọc trước. |
-| Đi đến trang N tùy ý | Có thể yêu cầu, nhưng offset lớn có thể rất tốn. | Không thể tự tính token của trang N từ số N. |
-| Đọc tuần tự | Có. | Có, là mô hình tự nhiên nhất. |
-| Đi lùi | Có thể dùng offset. | Cần giữ cursor/trang trước hoặc thiết kế truy vấn khác. |
-| Khả năng dữ liệu thay đổi giữa các trang | Có thể dẫn đến trùng/bỏ sót. | Cũng có thể dẫn đến trùng/bỏ sót; **không có snapshot tự động**. |
-| Định tuyến dữ liệu | Theo cơ chế của DB quan hệ. | Vẫn theo partition key và topology Cassandra. |
+| How the next slice is identified | `OFFSET`/page number. | Opaque continuation state from the previous read. |
+| Jumping to an arbitrary page N | Can be requested, though large offsets can be very costly. | Cannot compute page N's token from the number N. |
+| Sequential reading | Yes. | Yes—the most natural model. |
+| Going backward | Can use offset. | Requires retaining prior cursors/pages or designing another query. |
+| Concurrent data changes between pages | Can cause duplicates or skipped rows. | Can also cause duplicates or skipped rows; **no automatic snapshot**. |
+| Data routing | Follows relational DB mechanisms. | Follows partition keys and Cassandra topology. |
 
-## 2. Thiết kế CQL trước khi bàn đến paging
+## 2. Design the CQL before discussing paging
 
-Giả sử hệ thống multi-tenant cần hiển thị nhật ký sự kiện theo **tenant và ngày**, mới nhất ở trước.
+Suppose a multi-tenant system needs to display an event log by **tenant and day**, newest first.
 
 ```sql
--- Giả sử keyspace commerce đã tồn tại.
+-- Assumes keyspace commerce already exists.
 CREATE TABLE commerce.events_by_tenant_day (
     tenant_id text,
     event_day date,
@@ -63,14 +63,14 @@ CREATE TABLE commerce.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Phân tích:
+Analysis:
 
-- `(tenant_id, event_day)` là **partition key ghép**. Một cặp tenant/ngày định vị một partition logic.
-- `occurred_at` và `event_id` là **clustering columns**, quyết định thứ tự và định danh hàng trong partition.
-- `event_type` và `payload` là cột thường. Có thể chỉ lấy những cột cần hiển thị để giảm lượng dữ liệu truyền.
-- Truy vấn phân trang nên giữ **cùng partition key** giữa các trang.
+- `(tenant_id, event_day)` is the **composite partition key**. A tenant/day pair locates a logical partition.
+- `occurred_at` and `event_id` are **clustering columns**, defining ordering and row identity within the partition.
+- `event_type` and `payload` are regular columns. You can fetch only the columns needed for display to reduce transferred data.
+- Paginated queries should keep the **same partition key** across pages.
 
-Ví dụ CQL:
+CQL example:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -79,66 +79,66 @@ WHERE tenant_id = 'shop-42'
   AND event_day = '2026-11-25';
 ```
 
-Câu truy vấn này khớp thiết kế bảng và có thứ tự clustering theo schema. Việc chỉ chọn ba cột được gọi là **projection ở mức CQL**; nó giúp giảm dữ liệu được trả về so với `SELECT *` có cả `payload`, nhưng **không tạo paging tự động**, cũng không thay đổi vị trí partition.
+This query matches the table design and follows the schema's clustering order. Selecting only three columns is **CQL-level projection**; it reduces returned data compared to `SELECT *` with `payload`, yet it **does not create automatic paging** and does not alter partition placement.
 
-Ngược lại, câu sau **không** thành một truy vấn hiệu quả nhờ đặt page size nhỏ:
+Conversely, the following query does **not** become efficient merely by setting a small page size:
 
 ```sql
--- Thiếu event_day, không có full composite partition key.
+-- Missing event_day; lacks the full composite partition key.
 SELECT * FROM commerce.events_by_tenant_day
 WHERE tenant_id = 'shop-42';
 ```
 
-Cassandra vẫn yêu cầu mô hình truy vấn hợp lệ. `PagingState` không thay thế partition key, index hay thiết kế bảng theo query.
+Cassandra still requires a valid query model. `PagingState` does not replace partition keys, indexes, or query-driven table design.
 
-## 3. PagingState thực chất là gì?
+## 3. What actually is PagingState?
 
-PagingState là một **giá trị mờ (opaque token)** do Cassandra trả về thông qua driver để biết nên tiếp tục truy vấn ở đâu. Client **không được tự phân tích, suy đoán hoặc sửa các byte** bên trong token như thể đó là số hàng đã đọc.
+`PagingState` is an **opaque token** returned by Cassandra through the driver so it knows where to resume a query. The client **must never parse, guess, or modify the bytes** inside the token as though it were a row count.
 
-Có ba khái niệm cần phân biệt:
+Distinguish three concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Page size / fetch size** | Quy mô mục tiêu của một lần lấy dữ liệu; driver/server có thể trả số hàng khác kỳ vọng tùy tình huống. | 20 hoặc 50 hàng/trang. |
-| **PagingState** | Dữ liệu tiếp nối cho trang sau của **cùng truy vấn**. | Opaque binary state/token. |
-| **CQL LIMIT** | Giới hạn **tổng số hàng** truy vấn được phép trả. | `LIMIT 100`. |
+| **Page size / fetch size** | Target size of a single fetch; driver/server may return a different row count depending on conditions. | 20 or 50 rows/page. |
+| **PagingState** | Continuation data for the next page of the **exact same query**. | Opaque binary state/token. |
+| **CQL LIMIT** | Cap on the **total number of rows** a query is allowed to return. | `LIMIT 100`. |
 
-Một trang không nhất thiết có **chính xác** `pageSize` hàng. Khi server phải xử lý tombstone, phạm vi đọc, giới hạn nội bộ hoặc các tình huống khác, số hàng trả về có thể thấp hơn giá trị mục tiêu. **Điều kiện kết thúc đúng** là tín hiệu không còn trang tiếp theo từ API, không phải quy tắc “trang có ít hơn 20 hàng thì chắc đã hết”.
+A page is not guaranteed to contain **exactly** `pageSize` rows. When the server encounters tombstones, range boundaries, internal limits, or other conditions, the returned row count may be smaller than the target. **The proper termination condition** is the API's signal that no more pages exist, not a rule like "fewer than 20 rows means we reached the end".
 
-### 3.1. PagingState gắn với truy vấn nào?
+### 3.1. What is PagingState bound to?
 
-Khi gửi yêu cầu cho trang tiếp theo, phải giữ nhất quán:
+When requesting the next page, keep these consistent:
 
-- Câu CQL và cấu trúc statement; không đổi `SELECT`, `WHERE`, `ORDER BY` hoặc `LIMIT` giữa chừng.
-- Các giá trị bind như `tenant_id`, `event_day` và ranh giới thời gian.
-- Cách ánh xạ/giải mã paging state và các thiết lập cần thiết của driver; thông thường cũng nên giữ nguyên page size trong toàn hành trình.
-- Ngữ cảnh bảo mật: cùng tenant/người dùng và quyền truy cập đã được kiểm tra ở API.
+- The CQL text and statement structure; do not change `SELECT`, `WHERE`, `ORDER BY`, or `LIMIT` mid-stream.
+- Bound values such as `tenant_id`, `event_day`, and time boundaries.
+- Paging state decoding and required driver settings; typically also keep the page size consistent throughout the traversal.
+- Security context: the same tenant/user and API-verified access permissions.
 
-Một state tạo khi đọc tenant `shop-42` không phải “cursor chung” để chuyển sang `shop-99`. Với một số phiên bản driver, việc dùng state của một câu truy vấn khác có thể bị phát hiện và từ chối; **không dựa vào khả năng từ chối của driver làm lớp phân quyền ứng dụng**.
+A state produced while reading tenant `shop-42` is not a "shared cursor" to switch over to `shop-99`. In some driver versions, applying a state to a different query may be detected and rejected; **never rely on driver rejection as your application authorization layer**.
 
-### 3.2. PagingState không phải snapshot dữ liệu
+### 3.2. PagingState is not a data snapshot
 
-Giả sử người dùng đọc trang 1 lúc 10:00, rồi đọc trang 2 lúc 10:02. Trong khoảng đó, có một sự kiện mới được ghi hoặc một hàng cũ bị xóa. Cassandra không tự khóa toàn bộ kết quả đọc lại đến khi người dùng duyệt xong.
+Suppose a user reads page 1 at 10:00, then reads page 2 at 10:02. Meanwhile, a new event is written or an older row is deleted. Cassandra does not lock the entire result set until the user finishes paging.
 
-Do đó:
+Consequently:
 
-- Có thể xuất hiện **bỏ sót hoặc trùng lặp** khi tập dữ liệu thay đổi trong lúc phân trang, tùy vị trí ghi/xóa và thứ tự.
-- Mỗi lần fetch là một request có thể chịu consistency và trạng thái replica tại thời điểm đó.
-- Một kết quả trang 2 không bảo đảm là “phần còn lại của snapshot lúc 10:00”.
-- PagingState không phải transaction identifier hay mã phiên snapshot nhất quán.
+- **Skipped or duplicated items** can occur when the dataset changes during pagination, depending on write/delete positions and sort order.
+- Each fetch is a separate request subject to the consistency level and replica state at that moment.
+- Page 2 is not guaranteed to be "the remainder of the 10:00 snapshot".
+- `PagingState` is not a transaction identifier or a consistent snapshot session ID.
 
-Khi nghiệp vụ yêu cầu snapshot mạnh, cần thiết kế riêng (ví dụ cố định tập dữ liệu đầu vào theo mốc thời gian/phiên xuất báo cáo), không mặc định paging tự giải quyết.
+When business requirements demand a strict snapshot, design for it explicitly (for example, pinning the input dataset to a timestamp cutoff or an immutable export job), rather than assuming paging provides it.
 
-## 4. Cơ chế forward-only ở Java driver 4.x
+## 4. Forward-only mechanics in Java driver 4.x
 
-Java driver 4.x có hai cách sử dụng phổ biến:
+Java driver 4.x has two common usage modes:
 
-- **Đồng bộ:** `ResultSet` có thể tự động lấy tiếp các trang trong lúc ứng dụng duyệt hàng. Rất tiện, nhưng nếu duyệt hết một result set lớn sẽ phát sinh nhiều request và có nguy cơ tải/quét nhiều dữ liệu hơn dự kiến.
-- **Bất đồng bộ:** `AsyncResultSet` cho phép xử lý **trang hiện tại** và chủ động gọi `fetchNextPage()` để lấy trang sau.
+- **Synchronous:** `ResultSet` can automatically fetch subsequent pages as the application iterates rows. Convenient, but iterating through a large result set issues many requests and risks reading more data than intended.
+- **Asynchronous:** `AsyncResultSet` lets you process the **current page** and explicitly call `fetchNextPage()` to obtain the next page.
 
-Điều quan trọng là **không coi một lời gọi `execute` trả về result set đồng nghĩa đã tải tất cả hàng**; driver có thể tiếp tục fetch khi ứng dụng tiêu thụ dữ liệu.
+Crucially, **never treat an `execute` call returning a result set as meaning all rows are already loaded**; the driver may continue fetching as the application consumes rows.
 
-### 4.1. Ví dụ: đọc từng trang với AsyncResultSet
+### 4.1. Example: reading page by page with AsyncResultSet
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -148,7 +148,7 @@ import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.Row;
 import java.time.LocalDate;
 
-// session là CqlSession dùng chung do Spring quản lý.
+// session is the shared CqlSession managed by Spring.
 PreparedStatement prepared = session.prepare(
     "SELECT occurred_at, event_id, event_type " +
     "FROM commerce.events_by_tenant_day " +
@@ -165,7 +165,7 @@ AsyncResultSet page = session.executeAsync(statement)
 
 int processedPages = 0;
 while (true) {
-    // currentPage(): chỉ những hàng thuộc trang vừa được fetch.
+    // currentPage(): only the rows in the just-fetched page.
     for (Row row : page.currentPage()) {
         System.out.println(
             row.getInstant("occurred_at") + " " +
@@ -176,33 +176,33 @@ while (true) {
 
     processedPages++;
 
-    // Ví dụ minh họa giới hạn tối đa 2 trang cho một lượt.
+    // Illustrative limit of at most 2 pages in one pass.
     if (!page.hasMorePages() || processedPages >= 2) {
         break;
     }
 
-    // Chủ động yêu cầu trang kế tiếp, không nhảy tới một trang bất kỳ.
+    // Explicitly request the next page; do not jump to an arbitrary page.
     page = page.fetchNextPage().toCompletableFuture().join();
 }
 ```
 
-Đoạn mã trên có chủ đích dừng sau tối đa hai trang; nếu muốn xử lý toàn bộ kết quả, điều kiện dừng sẽ khác. Trong production, đừng dùng `join()` không giới hạn bên trong luồng xử lý có yêu cầu non-blocking. Có thể xây chuỗi `CompletionStage` để xử lý trang và fetch tiếp mà không chặn event loop.
+This snippet intentionally stops after at most two pages; if you want to process the full result set, the termination condition differs. In production, avoid unbounded `join()` calls inside threads that require non-blocking execution. You can chain `CompletionStage` stages to process each page and fetch the next without blocking the event loop.
 
-**Ý nghĩa các phương thức:**
+**Method meanings:**
 
-- `executeAsync(statement)` bắt đầu đọc truy vấn.
-- `currentPage()` duyệt các hàng trong trang hiện tại.
-- `hasMorePages()` cho biết driver có thể tiếp tục fetch.
-- `fetchNextPage()` lấy trang tiếp theo và trả về một `AsyncResultSet` mới.
-- `setPageSize(20)` ảnh hưởng kích thước trang, **không giới hạn tổng số kết quả của query**.
+- `executeAsync(statement)` initiates the query read.
+- `currentPage()` iterates rows in the current page.
+- `hasMorePages()` indicates whether the driver can fetch further pages.
+- `fetchNextPage()` fetches the next page and returns a new `AsyncResultSet`.
+- `setPageSize(20)` affects page size, **not the query's total result count**.
 
-### 4.2. Dùng lại PagingState qua hai HTTP request
+### 4.2. Reusing PagingState across two HTTP requests
 
-Trong một vòng lặp `fetchNextPage()`, driver tự chuyển trạng thái cần thiết. Nhưng nếu trang 1 được trả trong một HTTP response và trang 2 chỉ được yêu cầu sau đó, API cần một **continuation token**.
+Inside a `fetchNextPage()` loop, the driver carries the state forward automatically. However, if page 1 is returned in one HTTP response and page 2 is requested later, the API needs a **continuation token**.
 
-Ở tầng driver 4.x, thông tin tiếp nối được cung cấp thông qua **execution information / paging state** của truy vấn. Có thể tạo statement có paging state được chấp nhận bởi driver để chạy tiếp. Loại dữ liệu cụ thể và cách serialize/deserialze được quy định bởi phiên bản Java driver đang dùng; **không tự chế một số offset hoặc tự giải mã cấu trúc token**.
+At the driver 4.x level, continuation data is exposed through the query's **execution information / paging state**. You can build a statement carrying a driver-accepted paging state to resume execution. The exact type and serialization/deserialization APIs depend on your Java driver version; **do not invent an offset number or decode the token internals yourself**.
 
-Luồng thiết kế:
+Design flow:
 
 ```mermaid
 sequenceDiagram
@@ -212,29 +212,29 @@ sequenceDiagram
     participant Cass as Cassandra
     Client->>API: GET /events?tenant=shop-42&day=2026-11-25
     API->>Driver: SELECT + pageSize=20
-    Driver->>Cass: Trang đầu
+    Driver->>Cass: First page
     Cass-->>Driver: Rows + paging state
     Driver-->>API: Rows + next state
     API-->>Client: items + nextCursor
     Client->>API: GET /events?...&cursor=nextCursor
-    API->>API: Xác minh cursor, tenant, query
-    API->>Driver: Cùng SELECT + state đã kiểm tra
-    Driver->>Cass: Trang kế tiếp
-    Cass-->>API: Rows + state tiếp theo (nếu còn)
+    API->>API: Verify cursor, tenant, query
+    API->>Driver: Same SELECT + verified state
+    Driver->>Cass: Next page
+    Cass-->>API: Rows + next state (if any)
     API-->>Client: items + nextCursor/null
 ```
 
-Ở đây `nextCursor` là **định dạng API tự định nghĩa** chứa hoặc tham chiếu đến trạng thái tiếp nối, không phải một trường CQL có tên `nextCursor`.
+Here `nextCursor` is an **API-defined format** embedding or referencing the continuation state—not a CQL field named `nextCursor`.
 
-## 5. Spring Data Cassandra: Slice và CassandraPageRequest
+## 5. Spring Data Cassandra: Slice and CassandraPageRequest
 
-Khi làm việc với entity, `CassandraRepository` và `CassandraTemplate` giúp tránh phải tự xử lý từng `Row`. Spring Data Cassandra cung cấp cách phân trang với `Pageable`/`Slice<T>` và đối tượng như `CassandraPageRequest`, tùy API và phiên bản đang dùng.
+When working with entities, `CassandraRepository` and `CassandraTemplate` avoid manual `Row` handling. Spring Data Cassandra provides pagination via `Pageable`/`Slice<T>` and types like `CassandraPageRequest`, depending on the API and version in use.
 
-Một điểm khác với phân trang kiểu quan hệ: **`Slice` phù hợp hơn `Page` khi chỉ cần biết có trang sau hay không**. Cassandra không có thao tác đếm tất cả hàng trong mọi partition với chi phí thấp như một câu truy vấn theo primary key.
+One key difference from relational pagination: **`Slice` is better suited than `Page` when you only need to know whether a next page exists**. Cassandra cannot count all rows across partitions as cheaply as a primary-key lookup.
 
-### 5.1. Entity và khóa ghép
+### 5.1. Entity and composite key
 
-Ánh xạ bảng phần 2 bằng full primary key gồm hai partition columns và hai clustering columns:
+Mapping the table from Section 2 with its full primary key containing two partition columns and two clustering columns:
 
 ```java
 import java.io.Serializable;
@@ -325,9 +325,9 @@ public class TenantEvent {
 }
 ```
 
-Vì bảng đã được tạo bằng CQL, thứ tự clustering `occurred_at DESC, event_id ASC` nằm ở schema. Nếu dùng tính năng sinh schema từ annotation, cần cấu hình ordering tương ứng; chỉ đặt `@PrimaryKeyColumn` chưa thể hiện hết thứ tự `DESC` đó.
+Because the table is already created via CQL, the clustering order `occurred_at DESC, event_id ASC` lives in the schema. If you use annotation-based schema generation, configure the corresponding `ordering` attributes; `@PrimaryKeyColumn` alone does not express the `DESC` ordering.
 
-### 5.2. Repository trả Slice
+### 5.2. Repository returning Slice
 
 ```java
 import java.time.LocalDate;
@@ -349,11 +349,11 @@ public interface TenantEventRepository
 }
 ```
 
-Repository method khai báo **hai giá trị partition key** và một tham số `Pageable` điều khiển việc đọc trang. `Pageable` không phải bind value thứ ba trong `WHERE`. Spring Data sử dụng metadata của truy vấn, entity mapping và Cassandra paging để dựng kết quả `Slice`.
+The repository method declares **two partition key values** and a `Pageable` parameter controlling pagination. `Pageable` is not a third bind value in `WHERE`. Spring Data uses query metadata, entity mapping, and Cassandra paging to assemble the `Slice` result.
 
-### 5.3. Đọc trang đầu, rồi đọc trang tiếp theo
+### 5.3. Reading the first page, then reading the next page
 
-Với Spring Data Cassandra có API `CassandraPageRequest.first(int)`, luồng thường có dạng:
+In Spring Data Cassandra versions providing `CassandraPageRequest.first(int)`, the flow typically looks like:
 
 ```java
 import java.time.LocalDate;
@@ -367,46 +367,46 @@ Pageable request = CassandraPageRequest.first(20);
 Slice<TenantEvent> slice =
     repository.findInDay("shop-42", day, request);
 
-// Xử lý slice.getContent() làm trang đầu.
+// Process slice.getContent() as the first page.
 for (TenantEvent event : slice.getContent()) {
     System.out.println(event.getEventType());
 }
 
-// Chỉ yêu cầu tiếp khi slice thông báo còn trang.
+// Request more only when slice signals another page exists.
 if (slice.hasNext()) {
     Pageable next = slice.nextPageable();
     Slice<TenantEvent> second =
         repository.findInDay("shop-42", day, next);
-    // Xử lý second.getContent() theo nhu cầu.
+    // Process second.getContent() as needed.
 }
 ```
 
-Phần minh họa này sử dụng API phân trang Spring Data Cassandra phổ biến; **đối chiếu phiên bản đang dùng** cho package/chữ ký của `CassandraPageRequest` và cơ chế phát hành `nextPageable()`. Trong sản phẩm thật, thường gộp các phương thức vào một service, kiểm soát số trang tối đa mỗi request và chỉ trả dữ liệu cần thiết.
+This illustration uses standard Spring Data Cassandra pagination APIs; **verify against your version** for exact package/method signatures of `CassandraPageRequest` and how `nextPageable()` is issued. In production services, these calls are typically wrapped inside a service that caps the maximum pages per request and returns only the needed fields.
 
-Điều khác biệt so với:
+Contrast this with:
 
 ```java
-// Không phải cách đúng để nhảy thẳng đến trang thứ 100 trong Cassandra.
+// Not the right way to jump directly to page 100 in Cassandra.
 Pageable request = PageRequest.of(99, 20);
 ```
 
-`PageRequest.of(99, 20)` mang tư duy “bỏ qua 99 * 20 hàng”. Cassandra không có `OFFSET` tổng quát; để đọc trang 100 cần trạng thái tiếp nối của hành trình trước hoặc thiết kế phương pháp seek/keyset phù hợp.
+`PageRequest.of(99, 20)` reflects a "skip 99 * 20 rows" mindset. Cassandra has no general-purpose `OFFSET`; reaching page 100 requires stepping through prior continuation states or designing an appropriate seek/keyset approach.
 
-**Lưu ý:** Đừng truyền `nextPageable` của `shop-42` cho truy vấn `shop-99` hoặc đổi ngày/điều kiện lọc. State được tạo cho truy vấn cũ, không phải cursor toàn cục.
+**Note:** Never pass `shop-42`'s `nextPageable` into a query for `shop-99` or change the date/filter predicates. The state belongs to the original query, not a global cursor.
 
-## 6. Slice, Page, List và projection: chọn kết quả phù hợp
+## 6. Slice, Page, List, and projections: choosing the right result type
 
-Các kiểu trả về không mang cùng ý nghĩa:
+Different return types carry different semantics:
 
-| Kiểu kết quả | Khi dùng | Điểm cần lưu ý |
+| Result type | When to use | Points to watch |
 | --- | --- | --- |
-| `List<T>` | Tập kết quả có giới hạn nhỏ, một lần đọc. | Nếu truy vấn không giới hạn, có thể gom rất nhiều hàng. |
-| `Slice<T>` | API “Load more” hoặc “Next” chỉ cần biết còn trang sau. | Phù hợp forward-only; không hứa biết tổng số trang. |
-| `Page<T>` | API yêu cầu tổng số bản ghi và tổng số trang. | Tổng đếm có thể tốn kém hoặc không được hỗ trợ hiệu quả bởi Cassandra; không mặc định dùng. |
-| Driver `AsyncResultSet` | Xử lý từng page/Row với quyền điều khiển thấp. | Tự quản lý conversion, fetch và giới hạn tài nguyên. |
-| Projection DTO/interface | Chỉ lấy/trình bày các trường cần thiết. | Giảm payload, nhưng không làm thay đổi quy tắc partition/paging. |
+| `List<T>` | Small, bounded result set read in one pass. | If the query is unbounded, it can accumulate huge numbers of rows. |
+| `Slice<T>` | "Load more" or "Next" APIs needing only to know if another page exists. | Fits forward-only paging; does not promise a total page count. |
+| `Page<T>` | APIs requiring total record count and total pages. | Total counts can be very costly or unsupported efficiently in Cassandra; avoid by default. |
+| Driver `AsyncResultSet` | Low-level per-page/`Row` processing with fine control. | You manage conversion, fetching, and resource budgets manually. |
+| Projection DTO/interface | Fetching/exposing only needed fields. | Shrinks payload, yet does not change partition/paging rules. |
 
-Ví dụ UI chỉ hiển thị thời gian và loại sự kiện, không cần `payload`. Ở tầng CQL có thể dùng:
+For example, if the UI displays only timestamp and event type, it does not need `payload`. At the CQL layer you can use:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -415,15 +415,15 @@ WHERE tenant_id = 'shop-42'
   AND event_day = '2026-11-25';
 ```
 
-Giảm số cột được truyền thường có lợi cho I/O và băng thông, nhất là khi `payload` lớn. Tuy nhiên, cần bảo đảm cách mapping/projection nhận được đầy đủ trường phục vụ định danh/sắp xếp, và không nhầm “projection ít cột” với “chỉ đọc ít hàng”.
+Reducing transferred columns benefits I/O and bandwidth, especially when `payload` is large. Still, ensure the mapping/projection receives all fields needed for identity and ordering, and do not confuse "narrow-column projection" with "reading fewer rows".
 
-**Không dùng** `COUNT(*)` trên một phạm vi dữ liệu lớn chỉ để vẽ “Trang 1/9.999” nếu workload không có bảng tổng hợp được thiết kế sẵn cho việc đếm. Một UI “Xem thêm” thường hợp với cơ chế Cassandra hơn.
+**Do not run** `COUNT(*)` over a large data range merely to render "Page 1 of 9,999" if the workload has no dedicated summary/counter table designed for counting. A "Load more" UI usually aligns much better with Cassandra.
 
-## 7. LIMIT và page size: hai tầng giới hạn
+## 7. LIMIT and page size: two distinct bounds
 
-Giả sử dữ liệu của `('shop-42', 2026-11-25)` chứa 3.000 hàng.
+Suppose `('shop-42', 2026-11-25)` contains 3,000 rows.
 
-**Tình huống A — chỉ đặt page size:**
+**Scenario A — setting only page size:**
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -431,9 +431,9 @@ FROM commerce.events_by_tenant_day
 WHERE tenant_id = 'shop-42' AND event_day = '2026-11-25';
 ```
 
-Nếu driver dùng page size 20, nó có thể lần lượt fetch nhiều page cho đến hết 3.000 hàng; **không phải kết quả tổng cộng chỉ có 20 hàng**.
+If the driver uses page size 20, it can fetch page after page until all 3,000 rows are read; **total results are not capped at 20**.
 
-**Tình huống B — đặt thêm LIMIT:**
+**Scenario B — also adding LIMIT:**
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -443,26 +443,26 @@ WHERE tenant_id = 'shop-42'
 LIMIT 100;
 ```
 
-Với page size 20, truy vấn này có thể cần nhiều trang nhưng **tổng số hàng không vượt 100** theo giới hạn CQL. Trang cuối của truy vấn có thể ngắn hơn page size; số trang thực tế cũng có thể khác dự kiến.
+With page size 20, this query may still take multiple pages, yet **the total row count will not exceed 100** due to the CQL cap. The final page may be shorter than page size, and the actual number of pages may differ from expectations.
 
-| Thuộc tính | Page size 20 | `LIMIT 100` |
+| Property | Page size 20 | `LIMIT 100` |
 | --- | --- | --- |
-| Vai trò | Kích thước trang khi fetch. | Trần tổng số hàng kết quả. |
-| Có tự dừng ở 20 kết quả không? | Không. | Không; dừng ở tối đa 100. |
-| Có giúp tránh một request trả dữ liệu cực lớn? | Có nếu ứng dụng chỉ xử lý/trả từng page. | Có, bằng trần tổng số hàng. |
-| Có thay thế điều kiện partition key không? | Không. | Không. |
+| Role | Target page size per fetch. | Ceiling on total rows returned. |
+| Stops automatically at 20 results? | No. | No; caps at 100 maximum. |
+| Prevents a single request from returning huge data? | Yes, if the app processes/returns one page at a time. | Yes, by capping total rows. |
+| Replaces the partition key predicate? | No. | No. |
 
-Trong API, ngoài page size, hãy đặt **giới hạn tổng công việc** cho mỗi lần gọi và giới hạn số trang một client được phép duyệt trong một khoảng thời gian.
+In APIs, beyond page size, enforce **a total work budget** per call and limit how many pages a client can traverse within a time window.
 
-## 8. Thiết kế nextCursor cho REST API
+## 8. Designing nextCursor for a REST API
 
-API giao tiếp với trình duyệt thường muốn:
+Browser-facing APIs often look like:
 
 ```text
 GET /api/events?tenantId=shop-42&day=2026-11-25&size=20
 ```
 
-Response minh họa (giá trị cursor chỉ là placeholder, không phải state thật):
+Illustrative response (cursor value is a placeholder, not real state):
 
 ```json
 {
@@ -477,81 +477,81 @@ Response minh họa (giá trị cursor chỉ là placeholder, không phải stat
 }
 ```
 
-Khi không còn trang, `nextCursor` có thể là `null`. Client **không tự sửa, tăng hoặc giảm** nội dung token.
+When no more pages remain, `nextCursor` can be `null`. Clients **must never edit, increment, or decrement** the token contents.
 
-### 8.1. Cursor ở tầng API cần ràng buộc gì?
+### 8.1. What constraints should an API-layer cursor enforce?
 
-Có thể thiết kế token ở hai dạng:
+Tokens can be designed in two ways:
 
-- **Stateful:** client chỉ giữ một ID ngắn; server lưu paging state, query fingerprint, tenant, user và expiry ở cache có TTL.
-- **Stateless:** token có payload đã bảo vệ toàn vẹn (ví dụ ký MAC/AEAD), gồm driver paging state hoặc thông tin tham chiếu; server xác minh trước khi dùng.
+- **Stateful:** the client holds only a short ID; the server stores paging state, query fingerprint, tenant, user, and expiry in a TTL-backed cache.
+- **Stateless:** the token carries an integrity-protected payload (e.g., MAC/AEAD-signed) containing the driver paging state or reference data; the server verifies it before use.
 
-Những ràng buộc nên có:
+Recommended bindings:
 
-1. **Danh tính/tenant:** cursor chỉ dùng được với người dùng và tenant mà nó được cấp, tùy chính sách bảo mật.
-2. **Query fingerprint:** hàm băm hoặc mô tả cố định của CQL, bind values, sort/filter và giới hạn trang; không dùng một state cho query khác.
-3. **Expiry:** có thời hạn hợp lý, tránh token tồn tại vô hạn khi schema và dữ liệu thay đổi.
-4. **Version:** cho phép xử lý thay đổi contract API, driver/schema.
-5. **Size:** đặt cận trên cho độ dài cursor; từ chối token quá lớn hoặc sai format trước khi đưa cho driver.
-6. **Bảo mật và log:** tránh log nguyên state, tránh để cursor chứa thông tin nhạy cảm chưa bảo vệ; cân nhắc mã hóa nếu payload cần bí mật.
+1. **Identity/tenant:** the cursor is valid only for the user and tenant to whom it was issued, per security policy.
+2. **Query fingerprint:** a hash or fixed descriptor of the CQL, bound values, sort/filters, and page limit; never reuse state for a different query.
+3. **Expiry:** a reasonable TTL so tokens do not live indefinitely across schema and data changes.
+4. **Version:** handles changes in API contract, driver, or schema.
+5. **Size:** cap maximum cursor length; reject oversized or malformed tokens before passing anything to the driver.
+6. **Security and logging:** avoid logging raw state, and avoid putting unprotected sensitive fields in cursors; encrypt if payload confidentiality is needed.
 
-**Ký token không tự tạo phân quyền.** Server vẫn phải xác minh user có quyền truy cập tenant/partition được yêu cầu, kể cả khi token có MAC hợp lệ.
+**Signing a token does not automatically enforce authorization.** The server must still verify the user is authorized to access the requested tenant/partition even when the token carries a valid MAC.
 
-### 8.2. Không nhận raw paging state từ nguồn không đáng tin cậy mà không kiểm soát
+### 8.2. Never accept raw paging state from untrusted sources unchecked
 
-Paging state là dữ liệu opaque của hệ thống lưu trữ. Không nên đơn giản mã hóa Base64 một chuỗi state rồi chấp nhận mọi token mà client gửi lại. Ngoài việc state có thể không tương thích với query, các driver có những cảnh báo về khả năng token bị giả mạo hoặc dùng sai phạm vi.
+Paging state is opaque storage-layer data. Never simply Base64-encode raw state and blindly accept whatever token the client sends back. Beyond incompatibility with other queries, driver docs warn about token tampering and scope misuse.
 
-Đường xử lý an toàn:
+Safe processing path:
 
 ```mermaid
 flowchart TD
-    IN["HTTP cursor được gửi lại"] --> AUTH["Xác thực người dùng + kiểm tra tenant"]
-    AUTH --> VERIFY{"Xác minh chữ ký/phiên, expiry, query fingerprint?"}
-    VERIFY -->|"Không"| ERR["400/403 tùy loại lỗi"]
-    VERIFY -->|"Có"| RESTORE["Khôi phục PagingState hợp lệ"]
-    RESTORE --> EXEC["Chạy cùng CQL + bind params + page size"]
-    EXEC --> OUT["Trả items và nextCursor mới"]
+    IN["Incoming HTTP cursor"] --> AUTH["Authenticate user + verify tenant"]
+    AUTH --> VERIFY{"Verify signature/session, expiry, query fingerprint?"}
+    VERIFY -->|"No"| ERR["400/403 depending on failure"]
+    VERIFY -->|"Yes"| RESTORE["Restore valid PagingState"]
+    RESTORE --> EXEC["Run identical CQL + bind params + page size"]
+    EXEC --> OUT["Return items and new nextCursor"]
 ```
 
-Nếu cursor hết hạn, schema đã đổi hoặc driver từ chối state, trả lỗi có thể xử lý (thường yêu cầu client **bắt đầu lại từ trang đầu**) thay vì im lặng chuyển cursor sang một truy vấn khác.
+If the cursor has expired, the schema changed, or the driver rejects the state, return a handleable error (typically instructing the client to **restart from page one**) rather than silently applying the cursor to another query.
 
-## 9. Các tình huống không ổn định khi đọc nhiều trang
+## 9. Instabilities when reading across multiple pages
 
-### 9.1. Ghi mới trong lúc phân trang
+### 9.1. New writes during pagination
 
-Giả sử bảng sắp xếp `occurred_at DESC`. Sau khi khách hàng đọc trang 1, có một sự kiện mới xuất hiện ở đầu partition. Khi yêu cầu trang 2, state tiếp tục theo hành trình query cũ trong một dataset đã đổi. Không có bảo đảm snapshot toàn bộ kết quả.
+Suppose the table orders by `occurred_at DESC`. After a client reads page 1, a new event is inserted at the head of the partition. When requesting page 2, the state resumes the old query against an altered dataset. There is no snapshot across the entire result set.
 
-Nếu UI cần trải nghiệm ổn định hơn, có thể:
+If the UI needs a steadier experience, you can:
 
-- Chốt một **mốc thời gian trần** khi bắt đầu (ví dụ `occurred_at <= snapshotTime`) và giữ cố định trong các trang; điều này giúp loại trừ dữ liệu *được ghi với timestamp sự kiện sau mốc*, nhưng không ngăn backfill hoặc thay đổi các hàng cũ.
-- Tránh mutate các trường clustering; primary key không thể cập nhật tại chỗ.
-- Với yêu cầu snapshot tuyệt đối, dùng một dataset hoặc job xuất báo cáo bất biến theo phiên.
+- Pin an **upper timestamp bound** at the start (e.g., `occurred_at <= snapshotTime`) and hold it constant across pages; this excludes data *written with an event timestamp after the cutoff*, though it does not prevent backfills or updates to older rows.
+- Avoid mutating clustering keys; primary keys cannot be updated in place.
+- For strict snapshot requirements, use an immutable dataset or session-based export job.
 
-### 9.2. Xóa, TTL và tombstone
+### 9.2. Deletes, TTL, and tombstones
 
-Nếu một số hàng hết TTL hoặc bị xóa giữa các trang, dữ liệu đọc tiếp có thể thay đổi. Tombstone cũng có thể làm tăng chi phí scan trong một partition, nên page size không nhất thiết tương ứng số hàng “live” thu được.
+If rows expire via TTL or are deleted between pages, subsequent reads may shift. Tombstones can also raise scan costs within a partition, so page size does not necessarily equal the number of live rows returned.
 
-**Không dừng chỉ vì trang hiện tại ít hàng hơn page size.** Hãy dựa vào `hasMorePages()`/`Slice.hasNext()` hoặc trạng thái tiếp nối của API.
+**Never stop merely because the current page returned fewer rows than page size.** Rely on `hasMorePages()`/`Slice.hasNext()` or the API's continuation flag.
 
-### 9.3. Các trang có CL/replica khác nhau
+### 9.3. Pages hitting replicas at different states / CL
 
-Cassandra replication và consistency ảnh hưởng đến các kết quả đọc. Nếu một client có thể truy cập nhiều replica chưa hoàn toàn hội tụ, các trang có thể chứng kiến trạng thái khác nhau. Việc tăng page size không phải giải pháp cho consistency; cần xác định CL, sửa dữ liệu và cơ chế repair phù hợp theo yêu cầu nghiệp vụ.
+Cassandra replication and consistency affect read results. If a client hits replicas that have not fully converged, pages can observe differing states. Raising page size is not a fix for consistency; choose an appropriate CL, repair strategy, and data model for business requirements.
 
-### 9.4. Thay đổi schema, driver hoặc query
+### 9.4. Schema, driver, or query changes
 
-Một opaque state có thể mất hiệu lực sau khi thay CQL, schema, driver/protocol hoặc ngữ cảnh thực thi. Không coi token là định danh lâu dài như primary key. Với API public, quy định **cursor TTL ngắn**, xử lý lỗi stale cursor và khả năng restart từ đầu.
+An opaque state can become invalid after changing CQL, schema, driver/protocol version, or execution context. Do not treat the token as a durable identifier like a primary key. For public APIs, enforce a **short cursor TTL**, handle stale-cursor errors cleanly, and support restarting from the beginning.
 
-## 10. Khi nào chọn PagingState, khi nào chọn keyset/seek?
+## 10. When to choose PagingState vs. keyset/seek?
 
-Có hai hướng phân trang dễ gặp khi thiết kế API:
+Two pagination patterns commonly arise in API design:
 
-**PagingState** phù hợp khi người dùng muốn tiếp tục một truy vấn Cassandra cụ thể, server/driver giữ ngữ cảnh query và chỉ cần điều hướng **Next**. Đây là cách tự nhiên để đọc dần dữ liệu lớn, không tự thiết kế cách tìm row ranh giới.
+**PagingState** fits when users continue through a specific Cassandra query, the server/driver preserves the query context, and only **Next** navigation is needed. It is the natural way to read large result sets incrementally without designing custom boundary predicates.
 
-**Keyset/seek pagination** có thể phù hợp khi muốn cursor dựa trên **giá trị khóa sắp xếp** mà ứng dụng kiểm soát, ví dụ mốc `occurred_at` và một khóa tie-breaker. Ứng dụng sẽ gửi query mới với điều kiện clustering phù hợp:
+**Keyset/seek pagination** fits when you want cursors built from **sort key values** controlled by the application—for instance, an `occurred_at` boundary plus a tie-breaker key. The application issues a fresh query with clustering predicates:
 
 ```sql
--- Chỉ minh họa seek đơn giản theo timestamp, chưa xử lý
--- các sự kiện có cùng occurred_at.
+-- Illustrates simple seek by timestamp only; does not yet handle
+-- multiple events sharing the same occurred_at.
 SELECT occurred_at, event_id, event_type
 FROM commerce.events_by_tenant_day
 WHERE tenant_id = 'shop-42'
@@ -560,52 +560,52 @@ WHERE tenant_id = 'shop-42'
 LIMIT 20;
 ```
 
-**Cảnh báo:** Điều kiện trên có thể **bỏ sót** hàng có cùng `occurred_at` với hàng cuối trang trước. Nếu cần thứ tự toàn phần, hãy thiết kế và kiểm tra chính xác điều kiện seek với toàn bộ clustering key và `CLUSTERING ORDER BY`, bao gồm trường hợp timestamp trùng, hướng sắp xếp hỗn hợp và giới hạn CQL. Không tự đoán cú pháp so sánh tuple hoặc điều kiện `OR` như SQL quan hệ.
+**Warning:** The predicate above can **skip** rows sharing the exact same `occurred_at` as the last row of the previous page. If you need a total order, carefully design and test the seek predicate across the entire clustering key and `CLUSTERING ORDER BY`, accounting for duplicate timestamps, mixed sort directions, and CQL restrictions. Never guess tuple comparisons or relational `OR` predicates.
 
-| Tiêu chí | PagingState | Keyset/seek |
+| Criterion | PagingState | Keyset/seek |
 | --- | --- | --- |
-| Biểu diễn cursor | Opaque state của server/driver. | Giá trị khóa/sort do ứng dụng định nghĩa. |
-| Cần giữ cùng statement? | Có, về nguyên tắc. | Query mới theo ranh giới khóa. |
-| Điều hướng tự nhiên | Tiến theo trang kế tiếp. | Tiến theo khóa sắp xếp; đôi khi hỗ trợ đi ngược bằng query khác. |
-| Độ phức tạp của ứng dụng | Thấp ở driver/Slice, cao hơn nếu phát token API an toàn. | Phải xác định thứ tự toàn phần và ranh giới đúng CQL. |
-| Snapshot tự động | Không. | Cũng không. |
-| Khả năng sống qua thay đổi driver | Không được bảo đảm. | Phụ thuộc hợp đồng ứng dụng/schema, có thể dễ kiểm soát hơn. |
+| Cursor representation | Server/driver opaque state. | Application-defined key/sort values. |
+| Must keep the same statement? | Yes, in principle. | Fresh query using key boundaries. |
+| Natural navigation | Forward to the next page. | Forward by sort key; sometimes backward via an inverted query. |
+| Application complexity | Low with driver/Slice; higher when issuing secure API tokens. | Must define total order and CQL-valid boundary conditions. |
+| Automatic snapshot | No. | Also no. |
+| Resilience across driver upgrades | Not guaranteed. | Depends on app/schema contract; often easier to control. |
 
-Không có lựa chọn thắng tuyệt đối. **PagingState thích hợp nhất cho phân trang liên tục trong một truy vấn Cassandra cụ thể**; seek thích hợp khi access pattern cho phép xác định ranh giới bằng khóa clustering ổn định và ứng dụng cần quyền kiểm soát cursor.
+Neither wins universally. **`PagingState` is best for continuous pagination of a specific Cassandra query**; seek works well when the access pattern allows defining boundaries via stable clustering keys and the application wants explicit cursor control.
 
-## 11. Chẩn đoán lỗi và tối ưu hiệu năng
+## 11. Troubleshooting and performance tuning
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 | --- | --- | --- |
-| Truy vấn trang đầu chạy, trang tiếp theo lỗi | Cursor sai query, bind value, version hoặc state đã hỏng. | Kiểm tra fingerprint/expiry, trả lỗi yêu cầu bắt đầu lại. |
-| Cố gọi trang số 50 trực tiếp | Cassandra không có random-access `OFFSET`. | Dùng state tuần tự hoặc thiết kế seek phù hợp. |
-| Đổi ngày/tenant nhưng giữ cursor cũ | PagingState gắn với truy vấn trước. | Reset cursor khi filter thay đổi. |
-| API trả quá nhiều dữ liệu | Nhầm page size với `LIMIT` hoặc gọi hết iterator. | Trả từng trang, đặt ngân sách request, streaming phù hợp. |
-| UI đòi tổng số trang | Cassandra không tự cung cấp cheap count trên dữ liệu lớn. | Dùng “Load more”, hoặc bảng tổng hợp riêng nếu nghiệp vụ cần tổng. |
-| Một trang ít hơn page size nhưng vẫn có trang sau | Server/driver có thể trả trang ngắn trong tình huống đọc phức tạp. | Kiểm tra `hasMorePages`, không chỉ kích thước list. |
-| Dữ liệu bị lặp/thiếu khi phân trang | Ghi/xóa đồng thời; không có snapshot. | Chốt filter/range ổn định, giải quyết idempotency phía UI khi cần. |
-| Latency cao dù page size nhỏ | Hot partition, tombstone, payload lớn, CL hoặc nhiều round-trip. | Đo partition size, truy vấn theo khóa, giảm cột và benchmark page size. |
-| Token cursor không hợp lệ sau deploy | Thay schema, query, driver hoặc định dạng token. | Versioning, TTL, xử lý stale cursor rõ ràng. |
-| Người dùng A dùng cursor của B | Thiếu kiểm soát quyền/query binding ở API. | Xác minh tenant, user, chữ ký và query fingerprint. |
+| First page succeeds, next page fails | Cursor mismatches query, bind values, version, or state is corrupt. | Check fingerprint/expiry; return an error asking to restart. |
+| Trying to jump straight to page 50 | Cassandra lacks random-access `OFFSET`. | Use sequential state or design a seek query. |
+| Changed day/tenant while keeping old cursor | `PagingState` belongs to the prior query. | Reset cursor whenever filters change. |
+| API returns far too much data | Confused page size with `LIMIT` or consumed entire iterator. | Return one page at a time; enforce request budgets and bounded streaming. |
+| UI demands total page count | Cassandra does not offer cheap counts over large datasets. | Use "Load more", or a dedicated summary table if business needs totals. |
+| Page has fewer rows than page size yet more pages remain | Server/driver can return short pages during complex reads. | Check `hasMorePages`, not just list size. |
+| Duplicate or missing items while paging | Concurrent writes/deletes; no snapshot. | Pin stable filters/ranges; handle UI idempotency if needed. |
+| High latency despite small page size | Hot partition, tombstones, large payloads, high CL, or many round trips. | Measure partition size, query by key, trim columns, and benchmark page size. |
+| Cursor tokens fail right after deployment | Schema, query, driver, or token format changed. | Version tokens, set short TTLs, handle stale cursors explicitly. |
+| User A uses User B's cursor | Missing authorization/query binding at the API. | Verify tenant, user, signature, and query fingerprint. |
 
-### Checklist trước khi triển khai
+### Pre-deployment checklist
 
-1. `WHERE` có **đầy đủ partition key** hay mô hình truy vấn hợp lệ khác không?
-2. Thứ tự clustering có xác định rõ hành trình xem dữ liệu không?
-3. Có đang dùng `Slice`/`AsyncResultSet` hoặc API đọc từng trang thay vì gom cả bảng vào `List`?
-4. Page size dựa trên benchmark hay là một con số tùy ý?
-5. Có quy định `LIMIT`/ngân sách tổng số hàng hoặc số trang được đọc không?
-6. Có phân biệt `hasNext`/`hasMorePages` với số hàng của trang hiện tại không?
-7. Cursor được ràng buộc với query, tenant, user, expiry và version chưa?
-8. Có xử lý cursor sai/hết hạn và reset trang đầu khi đổi filter không?
-9. Đã thử dữ liệu được ghi mới, xóa và hết TTL trong lúc paging chưa?
-10. Có đánh giá hot partition, tombstone, consistency và ảnh hưởng của projection đến băng thông chưa?
+1. Does `WHERE` include the **full partition key** or another valid access pattern?
+2. Does clustering order cleanly define the traversal path?
+3. Are you using `Slice`/`AsyncResultSet` or page-by-page APIs instead of loading an entire table into a `List`?
+4. Is page size backed by benchmarks rather than an arbitrary guess?
+5. Is there a `LIMIT` or budget on total rows/pages read?
+6. Do you distinguish `hasNext`/`hasMorePages` from the current page's row count?
+7. Is the cursor bound to the query, tenant, user, expiry, and version?
+8. Are invalid/expired cursors handled and cursors reset when filters change?
+9. Have you tested concurrent inserts, deletes, and TTL expirations during paging?
+10. Have you evaluated hot partitions, tombstones, consistency levels, and how projections affect bandwidth?
 
-## 12. Thực hành và bài tập
+## 12. Practice and exercises
 
-### Bài thực hành: đọc tiếp không bị lẫn tenant
+### Practice exercise: paging without tenant leakage
 
-Chuẩn bị dữ liệu:
+Seed data:
 
 ```sql
 INSERT INTO commerce.events_by_tenant_day
@@ -629,50 +629,50 @@ VALUES ('shop-99', '2026-11-25', '2026-11-25T09:30:00Z',
         44444444-4444-4444-4444-444444444444, 'OTHER_TENANT');
 ```
 
-Dùng page size nhỏ, ví dụ 2, để buộc một truy vấn `shop-42` phải đi qua ít nhất hai lượt đọc nếu môi trường/driver phân trang theo đúng số hàng mục tiêu. Khi đọc tiếp, cần kiểm tra:
+Use a small page size, such as 2, to make a `shop-42` query span at least two reads when the environment/driver pages by the target row count. While reading subsequent pages, verify:
 
-- `shop-99` không có trong các trang của `shop-42`.
-- Các trang diễn ra theo thứ tự clustering `occurred_at DESC`.
-- Dùng state của `shop-42` cho `shop-99` bị chặn ở tầng API thay vì chuyển thẳng xuống Cassandra.
-- Đổi `event_day` thì cursor cũ bị bỏ đi.
-- Khi hết dữ liệu, API trả `nextCursor = null` hoặc tương đương.
+- `shop-99` never appears in `shop-42`'s pages.
+- Pages arrive in `occurred_at DESC` clustering order.
+- Reusing `shop-42`'s state for `shop-99` is blocked at the API layer before reaching Cassandra.
+- Changing `event_day` discards the old cursor.
+- Once data is exhausted, the API returns `nextCursor = null` or equivalent.
 
-Không chỉ so sánh tổng số hàng: cần kiểm tra **định danh, thứ tự và ràng buộc tenant**.
+Do not check only total row counts: verify **identities, ordering, and tenant isolation**.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Vì sao Cassandra không thể dùng `PageRequest.of(99, 20)` để nhảy hiệu quả tới trang thứ 100 như một truy vấn SQL có OFFSET?
+**Question 1.** Why can't Cassandra use `PageRequest.of(99, 20)` to jump efficiently to page 100 like a SQL query with `OFFSET`?
 
-**Câu 2.** Sự khác nhau giữa page size 20 và CQL `LIMIT 20` là gì?
+**Question 2.** What is the difference between page size 20 and CQL `LIMIT 20`?
 
-**Câu 3.** Có thể tái sử dụng PagingState của `('shop-42', 2026-11-25)` cho `('shop-99', 2026-11-25)` không? Vì sao?
+**Question 3.** Can you reuse the `PagingState` of `('shop-42', 2026-11-25)` for `('shop-99', 2026-11-25)`? Why or why not?
 
-**Câu 4.** Nếu `AsyncResultSet.currentPage()` trả 15 hàng khi `pageSize=20`, có thể kết luận đã hết dữ liệu chưa?
+**Question 4.** If `AsyncResultSet.currentPage()` returns 15 rows when `pageSize=20`, can you conclude the data is exhausted?
 
-**Câu 5.** Vì sao `Slice<T>` thường phù hợp với nút “Xem thêm” hơn `Page<T>` khi đọc Cassandra?
+**Question 5.** Why is `Slice<T>` usually a better fit for a "Load more" button than `Page<T>` when reading from Cassandra?
 
-**Câu 6.** Một client mở lại trang 2 sau ba ngày từ cursor cũ. Điều gì có thể sai và API nên phản hồi thế nào?
+**Question 6.** A client reopens page 2 after three days using an old cursor. What can go wrong and how should the API respond?
 
-**Câu 7.** Vì sao một báo cáo yêu cầu snapshot bất biến không thể chỉ dựa trên PagingState?
+**Question 7.** Why can't a report requiring an immutable snapshot rely solely on `PagingState`?
 
-**Câu 8.** Khi seek theo `occurred_at < lastTimestamp`, rủi ro nào xuất hiện nếu nhiều sự kiện có cùng timestamp?
+**Question 8.** When seeking with `occurred_at < lastTimestamp`, what risk appears if multiple events share the exact same timestamp?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. PagingState không suy ra từ số trang, còn Cassandra không hỗ trợ `OFFSET` tùy ý; muốn đến trang 100 thường phải đi qua các trạng thái tiếp nối.
-2. Page size là kích thước trang khi fetch; `LIMIT` là giới hạn tổng số hàng câu CQL có thể trả.
-3. Không. State gắn với truy vấn/bind parameters, và API phải giữ ràng buộc tenant/quyền truy cập.
-4. Chưa. Phải dựa vào `hasMorePages()` hoặc tín hiệu trang tiếp theo, không chỉ đếm số hàng trang hiện tại.
-5. `Slice` cho biết nội dung trang và có trang sau hay không, không đòi tổng số trang/đếm toàn cục tốn kém.
-6. State có thể hết hạn theo chính sách, không tương thích query/schema/driver hoặc dữ liệu đã thay đổi. API nên từ chối có kiểm soát và yêu cầu bắt đầu lại.
-7. Các request đọc trang là những thời điểm khác nhau; có thể có insert, update, delete và TTL giữa các request.
-8. Có thể bỏ sót hàng cùng timestamp ở ranh giới; cần một thứ tự toàn phần/tie-breaker và điều kiện CQL chính xác.
+1. `PagingState` cannot be derived from a page number, and Cassandra does not support arbitrary `OFFSET`; reaching page 100 typically requires stepping through prior continuation states.
+2. Page size targets how many rows are fetched per page; `LIMIT` caps the total rows a CQL query can return.
+3. No. State is tied to the query and bind parameters, and the API must preserve tenant and authorization boundaries.
+4. No. Rely on `hasMorePages()` or the next-page signal, not merely counting rows in the current page.
+5. `Slice` returns page contents and whether another page exists without requiring expensive global counts or total page counts.
+6. The state may have expired per policy, become incompatible with the query/schema/driver, or the data may have changed. The API should reject it cleanly and ask the client to start over.
+7. Page requests execute at different points in time; inserts, updates, deletes, and TTL expirations can occur between requests.
+8. Rows sharing the boundary timestamp can be skipped; you need a total order/tie-breaker and a matching CQL predicate.
 
-**Ghi nhớ:** PagingState là **cursor opaque dùng để đọc tiếp**, không phải số trang hay OFFSET. Với Spring Data Cassandra, hãy ưu tiên cách đọc **forward-only** bằng `Slice`/`CassandraPageRequest` hoặc driver `AsyncResultSet`, giữ nguyên query và bind values giữa các trang, giới hạn số dữ liệu phải tải, bảo vệ cursor ở API và luôn nhớ rằng phân trang **không tự cung cấp snapshot nhất quán**.
+**Takeaway:** `PagingState` is an **opaque continuation cursor**, not a page number or `OFFSET`. In Spring Data Cassandra, favor **forward-only** reading with `Slice`/`CassandraPageRequest` or the driver's `AsyncResultSet`, keep the query and bound values identical across pages, cap total data loaded, protect cursors at the API boundary, and remember that pagination **does not automatically provide a consistent snapshot**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Data Cassandra — Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html)
-- [Spring Data Cassandra — Repository API và paging](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories.html)
+- [Spring Data Cassandra — Repository API and paging](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories.html)
 - [Apache Cassandra Java Driver 4.x — Paging](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/paging/)
 - [Apache Cassandra — CQL](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/index.html)

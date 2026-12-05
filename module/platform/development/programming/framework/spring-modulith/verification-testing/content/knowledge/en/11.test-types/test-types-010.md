@@ -1,97 +1,97 @@
-# Chi phí khởi động context ở từng loại test
+# Context Startup Cost Across Test Types
 
-> **Chương:** Test types  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Trọng tâm:** Đánh giá chi phí khởi tạo Spring TestContext theo từng loại test, lựa chọn phạm vi kiểm thử cho Spring Modulith và tối ưu thời gian CI mà không đánh mất bằng chứng về dependency, database, event hay giao tiếp giữa module.
+> **Chapter:** Test types  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING`  
+> **Focus:** Evaluating Spring TestContext startup costs per test type, choosing test scopes for Spring Modulith, and optimizing CI duration without losing evidence about dependencies, databases, events, or cross-module communication.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **khởi động JVM/test engine**, **tạo Spring ApplicationContext**, **chuẩn bị database/container** và **thực thi bài test**.
-2. Giải thích vì sao unit test không khởi tạo Spring nhanh hơn về chi phí môi trường, còn slice/module/integration/E2E test tạo những context có phạm vi khác nhau.
-3. Lựa chọn `@WebMvcTest`, `@DataJpaTest`, `@JsonTest`, `@ApplicationModuleTest`, `@SpringBootTest` hoặc architectural test theo **bằng chứng cần thu**, không chỉ theo thời gian chạy.
-4. Dự đoán tác động của `BootstrapMode.STANDALONE`, `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES` trong Spring Modulith.
-5. Hiểu và quan sát **Spring TestContext cache**: cache key, hit/miss, eviction, `@DirtiesContext`, test profiles và bean overrides.
-6. Thiết kế phép đo *cold/warm*, tách độ trễ container và build overhead, tránh kết luận bằng một lần chạy đơn lẻ.
-7. Xây dựng quality gate CI có nhiều lớp kiểm thử, phân bổ chi phí phù hợp với rủi ro kiến trúc và hành vi.
+1. Distinguish **JVM/test engine startup**, **Spring `ApplicationContext` creation**, **database/container provisioning**, and **test method execution**.
+2. Explain why unit tests without Spring incur lower environment overhead, whereas slice/module/integration/E2E tests build differently scoped contexts.
+3. Choose `@WebMvcTest`, `@DataJpaTest`, `@JsonTest`, `@ApplicationModuleTest`, `@SpringBootTest`, or architectural tests based on **required evidence**, not solely execution speed.
+4. Predict the impact of `BootstrapMode.STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES` in Spring Modulith.
+5. Understand and observe the **Spring TestContext cache**: cache keys, hits/misses, eviction, `@DirtiesContext`, test profiles, and bean overrides.
+6. Design *cold/warm* measurements, separate container latency from build overhead, and avoid conclusions from a single run.
+7. Build a multi-layered CI quality gate allocating test cost proportionally to architectural and behavioral risk.
 
-**Thông điệp quan trọng:** Test nhỏ thường cho phản hồi nhanh hơn, nhưng **nhanh không đồng nghĩa đủ bằng chứng**. Nếu cần chứng minh listener xử lý sự kiện sau commit hay PostgreSQL unique constraint hoạt động, không thể thay bằng mock chỉ để giảm vài giây khởi động.
+**Key message:** Smaller tests typically give faster feedback, yet **fast does not mean sufficient evidence**. If you need to prove an after-commit event listener or a PostgreSQL unique constraint works, you cannot substitute a mock just to shave off a few seconds of startup.
 
-## 2. Chi phí nào thực sự được gọi là “khởi động context”?
+## 2. What Costs Actually Count as "Context Startup"?
 
-Trong JUnit/Spring Test, thời gian toàn bộ suite có nhiều thành phần:
+In JUnit/Spring Test, total suite runtime has several components:
 
 ~~~mermaid
 flowchart LR
-    J["Khởi động JVM<br/>Gradle/JUnit"] --> C["Tạo hoặc lấy lại<br/>ApplicationContext"]
-    C --> B["Khởi tạo bean,<br/>proxy, auto-config"]
+    J["JVM startup<br/>Gradle/JUnit"] --> C["Create or retrieve<br/>ApplicationContext"]
+    C --> B["Initialize beans,<br/>proxies, auto-config"]
     B --> D["Database/container,<br/>schema, migration"]
-    D --> T["Chạy từng test method"]
+    D --> T["Run each test method"]
     T --> X["Cleanup/teardown"]
 ~~~
 
-Sơ đồ là cách phân rã khái niệm; **các bước thực tế có thể đan xen**. Ví dụ container có thể bắt đầu trước khi context yêu cầu datasource, và migration có thể chạy trong lúc context khởi tạo.
+This diagram is a conceptual breakdown; **actual steps may overlap**. For example, a container might start before the context requests a datasource, and migrations may execute during context initialization.
 
-Có thể mô hình hóa tổng thời gian gần đúng:
+Total duration can be approximated as:
 
 \[
 T_{\text{suite}} \approx T_{\text{JVM/engine}} + \sum_{c \in C_{\text{unique}}} T_{\text{context},c} + T_{\text{external infrastructure}} + \sum_{i=1}^{n} T_{\text{test},i} + T_{\text{cleanup}}
 \]
 
-Trong đó:
+Where:
 
-- `C_unique` là tập những **Spring test context khác nhau phải tạo** trong một tiến trình test, không nhất thiết bằng số class.
-- `T_context,c` bao gồm tìm cấu hình, component scanning, auto-configuration, tạo bean, proxy và những bước được kích hoạt trong quá trình refresh context.
-- `T_external infrastructure` bao gồm khởi chạy PostgreSQL/Kafka/Testcontainers hoặc hạ tầng test khác; một phần thời gian này có thể trùng lặp với `T_context,c` khi đo theo wall-clock, nên **không cộng thô số liệu log**.
-- `T_test,i` là thời gian thực thi fixture, assertion, HTTP call, chờ event, transaction và database query của từng test.
-- `T_cleanup` bao gồm dọn dữ liệu, đóng tài nguyên và dừng container khi cần.
+- `C_unique` is the set of **distinct Spring test contexts that must be created** within a test process, not necessarily equal to the number of test classes.
+- `T_context,c` covers configuration discovery, component scanning, auto-configuration, bean creation, proxying, and steps triggered during context refresh.
+- `T_external infrastructure` covers starting PostgreSQL/Kafka/Testcontainers or other test infrastructure; part of this time can overlap with `T_context,c` in wall-clock measurements, so **never add raw log numbers naively**.
+- `T_test,i` is execution time for fixtures, assertions, HTTP calls, event waits, transactions, and database queries per test.
+- `T_cleanup` includes data cleanup, resource closing, and container shutdown when needed.
 
-Mô hình trên giúp suy luận, **không phải công thức đo thời gian chính xác**. Cách đo theo thời gian thực tế vẫn phải ghi lại điểm bắt đầu/kết thúc và các điều kiện môi trường.
+This model helps reason about costs; it is **not an exact timing formula**. Real-world measurements must still record start/end timestamps and environmental conditions.
 
-### Cold start và warm start
+### Cold Start vs. Warm Start
 
-**Cold start:** Một context chưa có trong Spring TestContext cache của tiến trình; framework phải tạo và refresh context.
+**Cold start:** A context is not yet in the process's Spring TestContext cache; the framework must construct and refresh it.
 
-**Warm reuse:** Một test khác yêu cầu đúng cấu hình đã cache và context chưa bị invalidated/evicted; framework có thể tái sử dụng context, nên không trả lại toàn bộ chi phí khởi tạo.
+**Warm reuse:** Another test requests the exact same cached configuration and the context has not been invalidated/evicted; the framework reuses the context, avoiding the full startup cost again.
 
-Vì vậy, nhận định “mỗi `@SpringBootTest` tốn một lần khởi động ứng dụng” **không luôn đúng**. Hai class test có cùng cache key trong cùng JVM có thể dùng chung context. Ngược lại, mười class test trông gần giống nhau nhưng có `@ActiveProfiles` hoặc `@MockitoBean` khác nhau có thể làm sinh nhiều context.
+Consequently, claiming "every `@SpringBootTest` pays a full application startup" is **not always true**. Two test classes sharing the same cache key inside one JVM can share a context. Conversely, ten test classes that look nearly identical yet differ in `@ActiveProfiles` or `@MockitoBean` can spawn multiple contexts.
 
-## 3. Đừng gán một con số cố định cho từng annotation
+## 3. Never Assign a Fixed Number to Each Annotation
 
-Thời gian khởi động chịu ảnh hưởng từ:
+Startup time is influenced by:
 
-- Số bean được đưa vào context, auto-configuration và component scanning.
-- Số application module/dependency thực sự được bootstrap.
-- Flyway/Liquibase migration, JPA entity scanning, Hibernate metadata và query validation.
-- Kết nối database, pool connection, network, DNS, TLS và dịch vụ ngoài nếu có.
-- Cấu hình Spring Security, messaging, scheduling, async executor.
-- Máy developer so với CI, CPU/RAM, filesystem, cache, I/O và container image.
-- Version Spring Boot/Spring Modulith/JDK; AOT hay native image nếu dự án sử dụng.
-- Spring TestContext cache hit/miss, số JVM fork, số class và thứ tự chạy test.
+- Number of beans loaded into the context, auto-configuration, and component scanning.
+- Number of application modules/dependencies actually bootstrapped.
+- Flyway/Liquibase migrations, JPA entity scanning, Hibernate metadata, and query validation.
+- Database connections, connection pools, networking, DNS, TLS, and external services if present.
+- Spring Security, messaging, scheduling, and async executor configuration.
+- Developer laptops vs. CI runners, CPU/RAM, filesystem, caches, I/O, and container images.
+- Spring Boot/Spring Modulith/JDK versions; AOT or native images if used.
+- Spring TestContext cache hits/misses, JVM fork count, class count, and test execution order.
 
-Do đó, bảng so sánh dưới đây chỉ dùng **mức chi phí tương đối**, không phải lời hứa test sẽ hoàn tất trong một số mili giây cụ thể.
+Therefore, the comparison table below uses **relative cost levels**, not a promise that tests will finish in a specific number of milliseconds.
 
-| Loại test | Có Spring ApplicationContext? | Mức chi phí khởi tạo thường thấy | Bằng chứng chính |
+| Test type | Has Spring `ApplicationContext`? | Typical startup cost | Primary evidence |
 | --- | --- | --- | --- |
-| **Unit test thuần Java** | Không | Thấp nhất về context | Thuật toán, validation, domain rule |
-| **Architectural test `ApplicationModules.verify()`** | Không cần Spring context | Thấp đến vừa do phân tích class/module | Package API, vòng và whitelist dependency |
-| **`@JsonTest`** | Có, slice hẹp | Thường thấp | Jackson serialization/deserialization |
-| **`@WebMvcTest`** | Có, web slice | Thấp đến vừa | Controller, MVC mapping, validation, security slice |
-| **`@DataJpaTest`** | Có, persistence slice | Vừa; có thể tăng do JPA/schema/database | Repository, entity mapping, query |
-| **`@RestClientTest`** | Có, client slice | Thường thấp đến vừa | HTTP client adapter và mapping |
-| **`@ApplicationModuleTest(STANDALONE)`** | Có, theo module | Phụ thuộc quy mô module và auto-config | Service, wiring, transaction, event, persistence của module |
-| **`@ApplicationModuleTest(DIRECT_DEPENDENCIES)`** | Có, module + dependency trực tiếp | Có thể lớn hơn `STANDALONE` | Hành vi kết hợp dependency trực tiếp |
-| **`@ApplicationModuleTest(ALL_DEPENDENCIES)`** | Có, thêm dependency bắc cầu | Có thể lớn hơn hai mode trên | Luồng cần chuỗi dependency |
-| **`@SpringBootTest(webEnvironment = NONE)`** | Có, toàn ứng dụng | Thường lớn hơn slice | Logic tích hợp nhiều module, không mở server |
-| **`@SpringBootTest(RANDOM_PORT)`** | Có, toàn ứng dụng + HTTP server thật | Thường cao hơn `NONE` | Request/response qua mạng và luồng API |
-| **Test có Testcontainers/broker** | Tùy annotation nền | Có chi phí hạ tầng bổ sung đáng kể | Hành vi với engine/dịch vụ thật trong phạm vi test |
+| **Pure Java unit test** | No | Lowest context cost | Algorithms, validation, domain rules |
+| **Architectural test `ApplicationModules.verify()`** | No Spring context needed | Low to moderate from class/module analysis | Package APIs, cycles, and dependency whitelists |
+| **`@JsonTest`** | Yes, narrow slice | Usually low | Jackson serialization/deserialization |
+| **`@WebMvcTest`** | Yes, web slice | Low to moderate | Controllers, MVC mapping, validation, security slice |
+| **`@DataJpaTest`** | Yes, persistence slice | Moderate; can grow with JPA/schema/database | Repositories, entity mappings, queries |
+| **`@RestClientTest`** | Yes, client slice | Usually low to moderate | HTTP client adapters and mappings |
+| **`@ApplicationModuleTest(STANDALONE)`** | Yes, module-scoped | Depends on module size and auto-config | Module services, wiring, transactions, events, persistence |
+| **`@ApplicationModuleTest(DIRECT_DEPENDENCIES)`** | Yes, module + direct dependencies | Can exceed `STANDALONE` | Behavior combined with direct dependencies |
+| **`@ApplicationModuleTest(ALL_DEPENDENCIES)`** | Yes, plus transitive dependencies | Can exceed the two modes above | Flows requiring the dependency chain |
+| **`@SpringBootTest(webEnvironment = NONE)`** | Yes, full application | Typically larger than slices | Cross-module integration logic without starting a server |
+| **`@SpringBootTest(RANDOM_PORT)`** | Yes, full app + real HTTP server | Typically higher than `NONE` | Network request/response and API flows |
+| **Tests with Testcontainers/brokers** | Depends on base annotation | Significant extra infrastructure cost | Behavior with real engines/services in test scope |
 
-**Không suy diễn thứ tự tuyệt đối:** Một `@DataJpaTest` chạy migration lớn với database ngoài có thể chậm hơn `@SpringBootTest` đơn giản có context đã cache. Một `@ApplicationModuleTest` có JPA và nhiều dependency cũng không mặc nhiên rẻ hơn mọi `@SpringBootTest`.
+**Do not assume a strict total ordering:** A `@DataJpaTest` running heavy migrations against an external database can be slower than a simple `@SpringBootTest` hitting a cached context. An `@ApplicationModuleTest` with JPA and several dependencies is also not automatically cheaper than every `@SpringBootTest`.
 
-## 4. Unit test: loại bỏ hẳn chi phí Spring context khi không cần
+## 4. Unit Tests: Eliminating Spring Context Overhead When Unneeded
 
-Giả sử domain có quy tắc tính tổng tiền:
+Suppose the domain has a total calculation rule:
 
 ~~~java
 package com.acme.shop.orders.internal.domain;
@@ -114,7 +114,7 @@ public final class OrderTotalCalculator {
 }
 ~~~
 
-Một JUnit test tương ứng:
+A corresponding JUnit test:
 
 ~~~java
 package com.acme.shop.orders.internal.domain;
@@ -140,28 +140,28 @@ class OrderTotalCalculatorTest {
 }
 ~~~
 
-Không có `@SpringBootTest`, `@ExtendWith(SpringExtension.class)` hay bean injection. JUnit vẫn cần engine/JVM, nhưng **không có chi phí tạo Spring ApplicationContext**.
+There is no `@SpringBootTest`, `@ExtendWith(SpringExtension.class)`, or bean injection. JUnit still needs the engine/JVM, but **incurs zero Spring `ApplicationContext` creation cost**.
 
-**Bằng chứng đủ:** Phép tính số thập phân trả đúng kết quả cho input đã thử.
+**Sufficient evidence:** Decimal multiplication yields the right result for tested inputs.
 
-**Bằng chứng còn thiếu:** Service có thực sự dùng calculator này, cấu hình transaction có đúng, dữ liệu đi qua repository hoặc HTTP có bị sửa sai không. Những mệnh đề ấy cần test ở cấp cao hơn.
+**Missing evidence:** Whether the real service uses this calculator, whether transaction configuration is right, or whether data passing through repositories or HTTP is corrupted. Those claims require higher-level tests.
 
-### Sai lầm hiệu năng phổ biến
+### Common Performance Mistake
 
 ~~~java
 @SpringBootTest
 class OrderTotalCalculatorTest {
-    // Chỉ new OrderTotalCalculator() và gọi calculate(...)
+    // Only calls new OrderTotalCalculator() and calculate(...)
 }
 ~~~
 
-Nếu test không dùng Spring, annotation này chỉ làm context phải khởi tạo hoặc lấy cache, tăng chi phí mà **không tăng bằng chứng** về phép tính. Bỏ annotation là một tối ưu đúng vì không đánh mất hành vi cần kiểm tra.
+If a test does not use Spring, this annotation forces context startup or cache lookup, adding cost **without adding evidence** about the calculation. Removing the annotation is a sound optimization because no tested behavior is lost.
 
-## 5. Slice test: chỉ khởi tạo phần hạ tầng thuộc hợp đồng
+## 5. Slice Tests: Starting Only the Contract's Infrastructure
 
-Spring Boot cung cấp các test slice giới hạn bean và auto-configuration theo mục tiêu. Chúng thường khởi tạo nhanh hơn context đầy đủ, nhưng không phải “unit test không Spring”.
+Spring Boot provides test slices that narrow beans and auto-configuration to a target layer. They typically initialize faster than a full context, yet they are not "Spring-free unit tests".
 
-### 5.1. Web slice với @WebMvcTest
+### 5.1. Web Slice with @WebMvcTest
 
 ~~~java
 package com.acme.shop.orders.internal.web;
@@ -199,13 +199,13 @@ class OrderControllerTest {
 }
 ~~~
 
-Đây là **trích đoạn phụ thuộc vào `OrderController` có `@Valid` và request DTO phù hợp**, không phải ứng dụng hoàn chỉnh. `@MockitoBean` có từ Spring Framework 6.2 (thường Spring Boot 3.4+); Boot cũ hơn có thể dùng `@MockBean`. Chọn đúng API cho version của dự án.
+This is a **snippet depending on `OrderController` having `@Valid` and a matching request DTO**, not a complete application. `@MockitoBean` is available from Spring Framework 6.2 (typically Spring Boot 3.4+); older Boot versions may use `@MockBean`. Choose the API matching your project version.
 
-**Vì sao slice nhanh hơn?** Không bắt buộc tạo mọi service, repository và module khác. Test quan sát request mapping, JSON, validation, MVC infrastructure và những security filter được nạp trong slice.
+**Why is the slice faster?** It avoids creating all services, repositories, and other modules. The test observes request mapping, JSON, validation, MVC infrastructure, and any security filters loaded into the slice.
 
-**Không chứng minh:** JPA repository và consumer của `OrderPlaced` hoạt động. Dùng mock `OrderManagement` trong web slice là hợp lý **vì hợp đồng đang kiểm tra là controller**, không phải service.
+**Does not prove:** That JPA repositories and `OrderPlaced` consumers work. Mocking `OrderManagement` in a web slice is sound **because the contract under test is the controller**, not the service.
 
-### 5.2. JPA slice với @DataJpaTest
+### 5.2. JPA Slice with @DataJpaTest
 
 ~~~java
 package com.acme.shop.orders.internal.persistence;
@@ -235,38 +235,38 @@ class OrderRepositoryTest {
 }
 ~~~
 
-Trích đoạn giả định `OrderEntity` có constructor `OrderEntity(String customerId)` và repository dùng JPA. `@DataJpaTest` có thể cấu hình transaction rollback mặc định và embedded datasource nếu phù hợp. **Chi phí** gồm tạo phần persistence context, DataSource/JPA metadata và database/schema. Với nhiều entity, migration hoặc database thật, slice có thể khởi tạo chậm hơn dự đoán.
+This snippet assumes `OrderEntity` has constructor `OrderEntity(String customerId)` and the repository uses JPA. `@DataJpaTest` may configure default transaction rollbacks and an embedded datasource when applicable. **Costs** include creating the persistence context, DataSource/JPA metadata, and database/schema. With many entities, migrations, or real databases, the slice can start slower than expected.
 
-**Không chứng minh:** HTTP endpoint hoạt động hoặc transaction hoàn tất ngoài transaction rollback của test. Nếu cần kiểm tra native SQL/locking theo PostgreSQL production, thay database thử nghiệm bằng PostgreSQL Testcontainers phù hợp.
+**Does not prove:** That HTTP endpoints work or transactions commit outside the test's rollback transaction. When you need to test production PostgreSQL native SQL or locking, swap the test database for PostgreSQL Testcontainers.
 
-### 5.3. JSON/client slices
+### 5.3. JSON/Client Slices
 
-`@JsonTest` chỉ cần serialization/deserialization và cấu hình mapper liên quan; `@RestClientTest` nhắm tới adapter gọi HTTP ra ngoài với mock server. Hai loại test này thường không cần tạo toàn bộ Spring Modulith application. Tuy nhiên, một client adapter có OAuth, SSL hoặc custom configuration phức tạp có thể vẫn có chi phí đáng kể.
+`@JsonTest` needs only serialization/deserialization and relevant mapper configuration; `@RestClientTest` targets outbound HTTP client adapters against a mock server. Neither needs to boot the full Spring Modulith application. Still, a client adapter with complex OAuth, SSL, or custom configuration can carry noticeable startup cost.
 
-**Nguyên tắc chọn slice:** Giữ hạ tầng **quyết định câu trả lời của assertion** là thật; các thành phần nằm ngoài ranh giới đó có thể được thay bằng fake/mock.
+**Slice selection principle:** Keep real the infrastructure **that determines your assertion's answer**; components outside that boundary can be replaced with fakes/mocks.
 
-## 6. @ApplicationModuleTest: chi phí phụ thuộc module và bootstrap mode
+## 6. @ApplicationModuleTest: Costs Based on Module Scope and Bootstrap Mode
 
-Với Spring Modulith, `@ApplicationModuleTest` khởi tạo context cho module gắn với package test, có thể thêm các module dependency theo mode. Nó thường là lựa chọn cân bằng giữa unit/slice test và tích hợp toàn ứng dụng.
+With Spring Modulith, `@ApplicationModuleTest` initializes a context for the module matching the test's package, optionally adding module dependencies per mode. It typically offers a balanced middle ground between unit/slice tests and full-application integration.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~text
 com.acme.shop
 ├── ShopApplication.java
 ├── orders/
-│   ├── OrderManagement.java             # API công khai
-│   ├── OrderPlaced.java                 # event công khai
+│   ├── OrderManagement.java             # public API
+│   ├── OrderPlaced.java                 # public event
 │   └── internal/
 │       ├── OrderApplicationService.java
 │       └── persistence/OrderRepository.java
 ├── inventory/
-│   └── StockAvailability.java          # API công khai
+│   └── StockAvailability.java          # public API
 └── fulfillment/
     └── internal/OrderPlacedListener.java
 ~~~
 
-Test đặt trong package `com.acme.shop.orders`:
+Test placed in package `com.acme.shop.orders`:
 
 ~~~java
 package com.acme.shop.orders;
@@ -292,17 +292,17 @@ class OrdersModuleTest {
 }
 ~~~
 
-Đây là **khung minh họa**: `OrderManagement.placeOrder` và persistence/test datasource phải có implementation đúng với dự án. Nếu chỉ cần assert `id > 0`, bằng chứng còn yếu; bài test hoàn chỉnh nên đọc lại trạng thái qua API module và kiểm tra event khi hợp đồng yêu cầu.
+This is an **illustrative skeleton**: `OrderManagement.placeOrder` and persistence/test datasource must be implemented in the project. Asserting only `id > 0` provides weak evidence; a complete test should read state back through the module API and check events when required by the contract.
 
-### 6.1. Ba chế độ bootstrap
+### 6.1. Three Bootstrap Modes
 
-| Mode | Phạm vi application module | Tác động chi phí và bằng chứng |
+| Mode | Application module scope | Cost and evidence impact |
 | --- | --- | --- |
-| `STANDALONE` (mặc định) | Module chứa test | Thường ít bean ứng dụng hơn; phù hợp module hoạt động độc lập hoặc dependency ngoài biên được cấp có chủ đích |
-| `DIRECT_DEPENDENCIES` | Module chứa test và những module mà nó phụ thuộc trực tiếp | Tăng phạm vi để kiểm tra bean thật ở dependency trực tiếp |
-| `ALL_DEPENDENCIES` | Module chứa test và chuỗi dependency bắc cầu | Context lớn hơn; chỉ dùng khi hợp đồng thực sự cần cây dependency |
+| `STANDALONE` (default) | Test's module | Typically fewer application beans; suits standalone modules or dependencies explicitly stubbed at the boundary |
+| `DIRECT_DEPENDENCIES` | Test's module and its direct dependencies | Widens scope to test against real beans in direct dependencies |
+| `ALL_DEPENDENCIES` | Test's module and its transitive dependency chain | Larger context; use only when the contract genuinely requires the dependency tree |
 
-Ví dụ khai báo:
+Example declaration:
 
 ~~~java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -310,25 +310,25 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrdersWithInventoryTest {
-    // Đặt dưới package orders, kiểm tra luồng cần inventory thật.
+    // Placed under package orders, testing flows needing real inventory.
 }
 ~~~
 
-Việc nạp nhiều module hơn **thường** làm tăng số bean và chi phí, nhưng không có thứ tự tuyệt đối vì auto-configuration, context caching và hạ tầng đi kèm. Một class `STANDALONE` phải tạo context lạnh trong khi `DIRECT_DEPENDENCIES` dùng context đã cache có thể hoàn thành nhanh hơn tại một lần đo cụ thể.
+Loading more modules **usually** increases bean counts and startup cost, though there is no strict invariant ordering because of auto-configuration, context caching, and attached infrastructure. A `STANDALONE` class building a cold context can finish slower on a specific run than a `DIRECT_DEPENDENCIES` class reusing a cached context.
 
-### 6.2. Chiều dependency không trùng chiều event runtime
+### 6.2. Static Dependency Direction Does Not Match Runtime Event Flow
 
-Nếu `fulfillment` import kiểu `orders.OrderPlaced`, dependency tĩnh là `fulfillment → orders`. Test đặt trong `orders` với `DIRECT_DEPENDENCIES` không tự nạp `fulfillment`, vì fulfillment là **consumer phụ thuộc vào orders**, không phải dependency của orders.
+If `fulfillment` imports `orders.OrderPlaced`, the static dependency is `fulfillment → orders`. A test in `orders` with `DIRECT_DEPENDENCIES` does not automatically load `fulfillment`, because `fulfillment` is a **consumer depending on orders**, not a dependency of orders.
 
-Để chứng minh consumer xử lý thành công, hãy dùng test đặt trong `fulfillment` với mode phù hợp hoặc integration test bao gồm cả hai module. **Không tối ưu context bằng cách vô tình loại bean cần có để thu bằng chứng.**
+To prove the consumer processes events properly, place a test in `fulfillment` with the right mode or write an integration test including both modules. **Never optimize a context by accidentally excluding beans needed to gather evidence.**
 
-### 6.3. Không phải mọi chi phí chỉ đến từ số module
+### 6.3. Costs Do Not Come Solely from Module Count
 
-Một module duy nhất nhưng dùng JPA, Flyway, Kafka adapter hoặc remote client vẫn có thể nạp hạ tầng nặng. Ngược lại nhiều module nhỏ thuần Java không nhất thiết làm context nặng tương đương. Hãy đo số context thực, bean được nạp, auto-configuration và các tài nguyên khởi tạo thay vì chỉ đếm package.
+A single module using JPA, Flyway, Kafka adapters, or remote clients can still load heavy infrastructure. Conversely, several small pure-Java modules do not necessarily produce an equally heavy context. Measure actual context counts, loaded beans, auto-configuration, and initialized resources rather than merely counting packages.
 
-## 7. Architectural test: kiểm chứng cấu trúc mà không bootstrap Spring
+## 7. Architectural Tests: Verifying Structure Without Bootstrapping Spring
 
-Để bắt phụ thuộc sai giữa module, **không cần Spring ApplicationContext**.
+To catch invalid cross-module dependencies, **no Spring `ApplicationContext` is needed**.
 
 ~~~java
 package com.acme.shop;
@@ -345,60 +345,60 @@ class ArchitectureVerificationTest {
 }
 ~~~
 
-`ApplicationModules.verify()` xác minh các quy tắc kiến trúc theo mô hình Spring Modulith, bao gồm vòng phụ thuộc, truy cập ngoài API module và giới hạn dependency được khai báo nếu có.
+`ApplicationModules.verify()` enforces architectural rules under the Spring Modulith model, including dependency cycles, access outside module APIs, and declared dependency limits if configured.
 
-Chi phí ở đây chủ yếu là **phân tích class/package và dependency graph**, không phải tạo bean, mở datasource hay chạy servlet container. Test này thường là ứng viên tốt cho quality gate chạy trên mọi pull request.
+The cost here is primarily **analyzing classes/packages and the dependency graph**, not instantiating beans, opening datasources, or starting servlet containers. This test is typically a prime candidate for a quality gate running on every pull request.
 
-**Bằng chứng thu được:** Module `orders` không import implementation nội bộ của `inventory`, quan hệ dependency theo cấu hình hợp lệ.
+**Evidence obtained:** The `orders` module does not import `inventory`'s internal implementation, and configured dependency relationships are valid.
 
-**Không chứng minh:** Application context khởi động thành công; service được inject; SQL đúng; listener sau commit chạy. Architecture test rất nhanh không thể thay thế những bài kiểm thử cần runtime.
+**Does not prove:** That the application context starts cleanly; services inject; SQL is right; or after-commit listeners execute. Fast architectural tests cannot replace runtime tests.
 
-### Tối ưu sai cần tránh
+### Optimization Mistake to Avoid
 
-Nếu xóa `ApplicationModules.verify()` để tiết kiệm thời gian nhưng vẫn giữ E2E test, một import sai tới `inventory.internal` vẫn có thể compile và E2E xanh. Việc bỏ architectural test làm **mất bằng chứng về ranh giới module** mà không chắc tiết kiệm đáng kể.
+If you delete `ApplicationModules.verify()` to save time while keeping E2E tests, an invalid import into `inventory.internal` can still compile and leave E2E green. Dropping architectural tests **loses module boundary evidence** with negligible real time savings.
 
-## 8. @SpringBootTest: toàn bộ ứng dụng và HTTP server
+## 8. @SpringBootTest: Full Application and HTTP Server
 
-### 8.1. Không mở HTTP server nếu mục tiêu không cần HTTP
+### 8.1. Do Not Start an HTTP Server When HTTP Is Not Needed
 
 ~~~java
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class OrdersFulfillmentIntegrationTest {
-    // Inject các API module và kiểm tra event/DB.
+    // Inject module APIs and verify events/DB.
 }
 ~~~
 
-`NONE` cho phép kiểm tra nhiều bean/module trong context của ứng dụng mà **không khởi động embedded HTTP server**. Đây là lựa chọn khi điểm quan sát là API Java và trạng thái trong database sau event.
+`NONE` lets you verify multiple beans/modules inside the application context **without starting an embedded HTTP server**. Choose this when your observation points are Java APIs and database state after events.
 
-`WebEnvironment.MOCK` (mặc định của `@SpringBootTest`) chuẩn bị mock web environment khi phù hợp nhưng không mở server trên cổng mạng. Nó không tương đương `RANDOM_PORT`. Nếu không cần MVC/web, `NONE` giúp bỏ phần hạ tầng web không cần thiết.
+`WebEnvironment.MOCK` (the default for `@SpringBootTest`) prepares a mock web environment when applicable without opening a network port. It is not equivalent to `RANDOM_PORT`. If MVC/web layers are unneeded, `NONE` avoids unnecessary web infrastructure.
 
-### 8.2. RANDOM_PORT khi HTTP thật thuộc bằng chứng
+### 8.2. RANDOM_PORT When Real HTTP Is Part of the Evidence
 
 ~~~java
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class OrderHttpE2ETest {
-    // Gửi HTTP request qua TestRestTemplate hoặc WebTestClient
-    // tùy loại ứng dụng và thư viện.
+    // Send HTTP requests via TestRestTemplate or WebTestClient
+    // depending on application type and libraries.
 }
 ~~~
 
-`RANDOM_PORT` khởi động embedded server trên một cổng ngẫu nhiên; test gửi request qua giao thức HTTP thật. Đây là phạm vi phù hợp khi muốn xác nhận routing, Jackson, validation, filters/security và toàn bộ đường đi từ HTTP entry point đến kết quả.
+`RANDOM_PORT` boots an embedded server on a random port; tests send requests over real HTTP. This scope fits when you want to verify routing, Jackson, validation, filters/security, and the full path from HTTP entry point to final outcome.
 
-**Chi phí bổ sung** có thể gồm server startup, bind port, web infrastructure và network calls. Tuy nhiên E2E test còn có thể đợi event, database và dịch vụ ngoài — phần lớn thời gian đó **không phải khởi động context**.
+**Additional costs** can include server startup, port binding, web infrastructure, and network calls. Still, E2E tests also wait on events, databases, and external services—and most of that time **is not context startup**.
 
-### 8.3. Giá trị của test context tải toàn ứng dụng
+### 8.3. Value of Full-Context Startup Tests
 
-Một bài `contextLoads` có thể phát hiện ứng dụng không bootstrap được; đó là một bằng chứng hữu ích trong một số tình huống. Nhưng tạo hàng chục class `@SpringBootTest` riêng chỉ để lặp lại cùng assertion “context loads” thường gây chi phí trùng, nhất là nếu mỗi class khác cấu hình, profile hoặc mock.
+A `contextLoads` test can catch broken application bootstrapping; that is useful evidence in certain situations. However, creating dozens of separate `@SpringBootTest` classes merely repeating "context loads" creates duplicate overhead, especially when each class tweaks configurations, profiles, or mocks.
 
-**Không thay mọi test bằng full context:** Test logic Java vẫn nên là unit test; controller validation nên là web slice khi không cần tầng sâu; module-level wiring nên là `@ApplicationModuleTest` khi đủ phạm vi.
+**Do not replace every test with full context:** Keep pure Java logic in unit tests; keep controller validation in web slices when deeper layers are unnecessary; keep module-level wiring in `@ApplicationModuleTest` when its scope suffices.
 
-## 9. Testcontainers và database: chi phí hạ tầng không đồng nhất với context
+## 9. Testcontainers and Databases: Infrastructure Cost Differs from Context Cost
 
-Testcontainers thường làm test chạy lâu hơn do pull image (lần đầu), khởi động container, chờ readiness, mở kết nối và chạy migration. **Đó là chi phí hạ tầng test**, cần phân biệt với Spring context cache.
+Testcontainers often lengthens test runs due to image pulls (first run), container startup, readiness waits, connection setup, and migrations. **This is test infrastructure cost** and must be separated from the Spring context cache.
 
-Ví dụ khung với PostgreSQL:
+Skeleton example with PostgreSQL:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -420,83 +420,83 @@ class OrdersPostgresIntegrationTest {
 
     @Test
     void persists_with_postgres() {
-        // Inject API module, ghi/đọc dữ liệu rồi assert.
+        // Inject module API, write/read data, then assert.
     }
 }
 ~~~
 
-Đây là khung cấu hình, không phải một test hoàn chỉnh. Cần dependencies Testcontainers Jupiter/PostgreSQL, Spring Boot Testcontainers, JDBC driver và runtime container. `@ServiceConnection` có trong Spring Boot hiện đại (từ Boot 3.1), cần dùng phiên bản tương thích.
+This is a configuration skeleton, not a complete test. It requires Testcontainers Jupiter/PostgreSQL dependencies, Spring Boot Testcontainers, a JDBC driver, and a container runtime. `@ServiceConnection` exists in modern Spring Boot (from Boot 3.1), requiring compatible versions.
 
-### 9.1. Một lần tạo context không đồng nghĩa một lần tạo container
+### 9.1. One Context Creation Does Not Equal One Container Creation
 
-Hai cơ chế tái sử dụng khác nhau:
+Two distinct reuse mechanisms exist:
 
-- **Spring TestContext cache:** lưu các `ApplicationContext` theo cấu hình trong một JVM test.
-- **Testcontainers lifecycle:** quản lý container theo khai báo và vòng đời do Testcontainers/Test framework điều khiển.
+- **Spring TestContext cache:** caches `ApplicationContext` instances by configuration inside one test JVM.
+- **Testcontainers lifecycle:** manages containers according to declarations and lifecycles controlled by Testcontainers/the test framework.
 
-Không được mặc định rằng context cache sẽ giữ container sống, hoặc container đang sống sẽ khiến context tự được tái sử dụng. Nếu dùng `@Container` static trong từng test class, container thường sống trong vòng đời class đó. **Cảnh báo:** Khi nhiều test class dùng cùng một cached Spring context nhưng container của class trước đã bị dừng, datasource có thể trỏ tới container không còn tồn tại. Cần thống nhất lifecycle container và context; có thể chọn singleton-container pattern hoặc cấu trúc fixture dùng chung được quản lý rõ ràng, thay vì pha trộn vòng đời một cách ngẫu nhiên.
+Never assume the context cache keeps a container alive, or that a live container automatically causes context reuse. When using static `@Container` fields inside individual test classes, containers usually live for that class's lifecycle. **Warning:** If multiple test classes share a cached Spring context whose earlier class's container was stopped, the datasource can point at a dead container. Align container and context lifecycles—such as via a singleton-container pattern or explicitly managed shared fixtures—rather than mixing lifecycles haphazardly.
 
-### 9.2. Khi nào chi phí hạ tầng là cần thiết?
+### 9.2. When Is Infrastructure Cost Necessary?
 
-| Claim | Hạ tầng hợp lý | Lý do |
+| Claim | Appropriate infrastructure | Reason |
 | --- | --- | --- |
-| Nhân `BigDecimal` đúng | Không cần DB | DB không thuộc claim |
-| Controller trả `400` cho request sai | MockMvc web slice | Không cần DB nếu validation nằm ở web |
-| Repository chạy native PostgreSQL JSONB query | PostgreSQL Testcontainers | H2 có thể khác dialect |
-| Event consumer ghi task sau commit | Database thật/test DB phù hợp | Cần transaction và state quan sát được |
-| Event publication sống qua restart | Durable registry và restart scenario | In-memory event không đủ |
-| HTTP request được route đúng qua port | `RANDOM_PORT` | Cần embedded server thật |
+| Exact `BigDecimal` multiplication | No DB needed | DB is outside the claim |
+| Controller returns `400` for bad requests | MockMvc web slice | No DB needed when validation lives in web layer |
+| Repository runs native PostgreSQL JSONB queries | PostgreSQL Testcontainers | H2 may differ in dialect |
+| Event consumer writes task after commit | Real/matching test DB | Requires real transactions and observable state |
+| Event publication survives restarts | Durable registry and restart scenario | In-memory events are insufficient |
+| HTTP requests route properly over a port | `RANDOM_PORT` | Requires real embedded server |
 
-**Không dùng database thật chỉ để chứng minh một phép tính**, và cũng **không mock database** khi cần kiểm tra SQL, constraint hoặc transaction thật.
+**Do not spin up a real database just to prove a calculation**, and **do not mock the database** when verifying real SQL, constraints, or transactions.
 
-## 10. Spring TestContext cache: “đòn bẩy” quan trọng nhất của suite
+## 10. Spring TestContext Cache: The Suite's Biggest Lever
 
-Spring TestContext Framework có cache tĩnh cho `ApplicationContext` trong phạm vi tiến trình test phù hợp. Mục tiêu là tránh khởi động lại cùng một cấu hình context cho mỗi test class.
+The Spring TestContext Framework maintains a static `ApplicationContext` cache per test process. Its goal is avoiding rebuilding an identical context configuration for every test class.
 
 ~~~mermaid
 flowchart TD
-    A["JUnit test class"] --> K["Tạo cache key từ cấu hình test"]
-    K --> H{"Có context trong cache?"}
-    H -- "Hit" --> R["Dùng lại ApplicationContext"]
-    H -- "Miss" --> N["Khởi tạo và cache context mới"]
+    A["JUnit test class"] --> K["Build cache key from test config"]
+    K --> H{"Context in cache?"}
+    H -- "Hit" --> R["Reuse ApplicationContext"]
+    H -- "Miss" --> N["Create and cache new context"]
     N --> R
-    R --> T["Chạy test methods"]
-    T --> D{"@DirtiesContext hoặc eviction?"}
-    D -- "Có" --> X["Đóng/loại context khi phù hợp"]
-    D -- "Không" --> P["Giữ context để tái sử dụng"]
+    R --> T["Execute test methods"]
+    T --> D{"@DirtiesContext or eviction?"}
+    D -- "Yes" --> X["Close/evict context when appropriate"]
+    D -- "No" --> P["Retain context for reuse"]
 ~~~
 
-### 10.1. Những yếu tố có thể tạo cache key khác nhau
+### 10.1. Factors That Produce Distinct Cache Keys
 
-Theo Spring TestContext Framework, cache key được xác định bởi cấu hình test, gồm những yếu tố như:
+In the Spring TestContext Framework, the cache key is determined by test configuration, including factors such as:
 
-- `@ContextConfiguration`: classes, locations, context initializer, loader, parent.
-- Các **context customizer**, bao gồm bean overrides như `@MockitoBean` / `@MockBean`, `@DynamicPropertySource` và các cấu hình test tích hợp khác.
+- `@ContextConfiguration`: classes, locations, context initializers, loaders, parents.
+- **Context customizers**, including bean overrides like `@MockitoBean` / `@MockBean`, `@DynamicPropertySource`, and other test integration settings.
 - `@ActiveProfiles`.
-- `@TestPropertySource`: property sources và các thuộc tính inline.
-- `@WebAppConfiguration`: resource base path khi áp dụng.
+- `@TestPropertySource`: property sources and inline properties.
+- `@WebAppConfiguration`: resource base paths where applicable.
 
-Vì vậy, hai test class khác nhau vẫn **có thể cache hit** nếu cấu hình thực tế giống nhau. Nhưng một profile thêm vào, một mock bean khác tên/kiểu, hoặc thay đổi property có thể tạo context thứ hai.
+Thus, two distinct test classes can still achieve a **cache hit** if their effective configuration matches. Yet adding a profile, a differently named/typed mock bean, or changing a property creates a second context.
 
-**Không được kết luận “hai lớp có cùng annotation là có cùng cache key”.** Trong Spring Modulith, phạm vi module và bootstrap mode còn ảnh hưởng cách context được cấu hình. Hãy xem thống kê cache thay vì đoán chỉ từ dòng `@ApplicationModuleTest`.
+**Do not conclude "two classes with the same annotation share a cache key."** In Spring Modulith, module scope and bootstrap mode also affect how the context is configured. Check cache statistics rather than guessing solely from `@ApplicationModuleTest`.
 
-### 10.2. Ví dụ gây cache fragmentation
+### 10.2. Examples Causing Cache Fragmentation
 
 ~~~java
 @SpringBootTest(properties = "feature.shipping=false")
 class OrdersFeatureOffTest {
-    // Context cấu hình A
+    // Context configuration A
 }
 
 @SpringBootTest(properties = "feature.shipping=true")
 class OrdersFeatureOnTest {
-    // Context cấu hình B: khác inline property
+    // Context configuration B: different inline property
 }
 ~~~
 
-Hai cấu hình này phục vụ **hai mệnh đề khác nhau** nên việc có hai context là hợp lý. Nhưng nếu mỗi test class dùng một tập property hoặc mock không cần thiết, suite sẽ tạo nhiều context chỉ vì cách viết test.
+These two configurations serve **two distinct claims**, so having two contexts is justified. However, if every test class introduces unnecessary properties or mocks, the suite spawns many contexts purely from test authoring style.
 
-Ví dụ khác:
+Another example:
 
 ~~~java
 @ActiveProfiles("test")
@@ -510,11 +510,11 @@ class OrdersTestB {
 }
 ~~~
 
-Khác active profiles có thể tạo cache key khác nhau. Hãy chuẩn hóa profile và test properties khi mục tiêu giống nhau; **không gộp context** nếu việc đó làm mất phân biệt hành vi cần chứng minh.
+Different active profiles produce different cache keys. Standardize profiles and test properties when tests share the same environment needs; **do not merge contexts** if doing so erases behavioral distinctions you need to prove.
 
-### 10.3. @DirtiesContext: chỉ dùng khi context thực sự bị “bẩn”
+### 10.3. @DirtiesContext: Use Only When the Context Is Truly "Dirty"
 
-`@DirtiesContext` báo Spring TestContext không tái sử dụng context theo semantics của annotation, khiến context phải được loại bỏ/đóng và có thể phải khởi tạo lại.
+`@DirtiesContext` instructs Spring TestContext not to reuse a context per the annotation's semantics, forcing context disposal/closing and subsequent recreation.
 
 ~~~java
 import org.springframework.test.annotation.DirtiesContext;
@@ -523,19 +523,19 @@ import org.springframework.test.annotation.DirtiesContext;
         DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest
 class MutatesGlobalBeanConfigurationTest {
-    // Ví dụ chỉ khi test thực sự làm context không an toàn để dùng lại.
+    // Example only when the test genuinely makes the context unsafe to reuse.
 }
 ~~~
 
-Dùng `@DirtiesContext` để “dọn database sau mỗi test” thường là giải pháp đắt và sai trọng tâm. **Dữ liệu test** có thể dọn bằng transaction rollback phù hợp, fixture độc lập, truncate có kiểm soát hoặc schema riêng; **Spring context** không nhất thiết phải bị xóa.
+Using `@DirtiesContext` merely to "clean the database after each test" is usually an expensive and misplaced workaround. **Test data** can be cleaned via appropriate transaction rollbacks, isolated fixtures, controlled truncation, or separate schemas; the **Spring context** does not need to be torn down.
 
-Một số test event sau commit **không nên** dùng rollback ở test method vì listener chỉ chạy sau commit. Trong trường hợp đó, hãy thiết kế dữ liệu unique, cleanup theo hợp đồng và cơ chế cô lập phù hợp thay vì bật `@Transactional` hoặc `@DirtiesContext` một cách máy móc.
+Some after-commit event tests **should not** roll back on the test method because listeners run only after commit. In those cases, design unique test data, contract-based cleanup, and proper isolation rather than reflexively adding `@Transactional` or `@DirtiesContext`.
 
-### 10.4. Cache size, eviction và JVM forks
+### 10.4. Cache Size, Eviction, and JVM Forks
 
-Spring TestContext cache có kích thước tối đa mặc định **32 context** và dùng cơ chế eviction khi vượt giới hạn. Có thể cấu hình qua system property `spring.test.context.cache.maxSize`, chẳng hạn khi thực sự quan sát thấy nhiều context hợp lệ bị evict.
+The Spring TestContext cache defaults to a maximum of **32 contexts** and evicts entries when exceeded. This can be configured via system property `spring.test.context.cache.maxSize`, for instance when you actually observe valid contexts being evicted.
 
-Ví dụ truyền property vào JVM chạy Gradle test:
+Example passing the property to the Gradle test JVM:
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -544,186 +544,186 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-**Cẩn trọng:** Tăng cache size có thể tăng mức giữ bộ nhớ vì nhiều context còn sống. Nó không tự làm test nhanh hơn nếu bộ nhớ CI không đủ hoặc test bị chậm do database. Thay đổi chỉ nên dựa trên thống kê cache hit/miss, eviction và RAM.
+**Caution:** Increasing cache size raises memory retention because more contexts stay alive. It will not speed up tests if CI lacks RAM or tests are bottlenecked by databases. Any adjustment should rest on observed cache hit/miss rates, evictions, and RAM usage.
 
-Context cache là **static trong tiến trình**. Nếu build chạy nhiều JVM test worker/fork, những tiến trình đó không cùng chia sẻ cache. Việc chia test thành nhiều job/machine cũng làm cache tách biệt. Tăng `maxParallelForks` có thể rút ngắn wall-clock khi hạ tầng đủ, nhưng cũng tăng số context được khởi tạo song song và áp lực tài nguyên.
+The context cache is **static per process**. If a build spawns multiple JVM test workers/forks, those processes do not share caches. Splitting tests across multiple CI jobs/machines likewise separates caches. Increasing `maxParallelForks` can reduce wall-clock time when infrastructure has headroom, while increasing parallel cold context startups and resource pressure.
 
-## 11. Đo cache hit/miss thay vì suy đoán
+## 11. Measure Cache Hits/Misses Instead of Guessing
 
-Có thể bật DEBUG cho Spring TestContext cache để xem các thống kê như kích thước cache, số hit và miss.
+You can enable DEBUG logging for the Spring TestContext cache to inspect statistics such as cache size, hits, and misses.
 
-Ví dụ cấu hình logging test:
+Example test logging configuration:
 
 ~~~properties
-# src/test/resources/application-test.properties (minh họa)
+# src/test/resources/application-test.properties (illustrative)
 logging.level.org.springframework.test.context.cache=DEBUG
 ~~~
 
-Hoặc cấu hình logging tương ứng trong Logback/test runner, bảo đảm cấu hình được áp dụng từ giai đoạn TestContext hoạt động. Các log cụ thể thay đổi theo phiên bản Spring; không dựa cứng vào đúng một chuỗi output.
+Or configure equivalent logging in Logback/your test runner, ensuring it applies when TestContext runs. Exact log lines vary across Spring versions; do not hardcode expectations on one exact log string.
 
-### Những tín hiệu cần ghi lại
+### Signals to Record
 
-| Số liệu | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | How to interpret |
 | --- | --- | --- |
-| **Cache hit count** | Số lần yêu cầu context tìm thấy context có thể dùng lại | Nhiều hit thường tích cực, nhưng không tự nói test đủ bằng chứng |
-| **Cache miss count** | Số lần cần tạo mới theo key chưa có/không còn | Miss tăng nhanh có thể do cấu hình phân mảnh |
-| **Cache size** | Số context đang giữ | So với giới hạn và RAM |
-| **Eviction/close** | Context bị loại hoặc đóng | Xem `@DirtiesContext`, cache cap và lifecycle |
-| **Spring startup log** | Context/application startup tương ứng | Dùng để phân tích tương đối, không đồng nhất với tổng test |
-| **Suite wall-clock** | Người dùng/CI phải chờ bao lâu | Bao gồm JVM, build overhead, container và method |
+| **Cache hit count** | Context requests satisfied by a reusable cached context | High hits are usually positive, though they say nothing about evidence sufficiency |
+| **Cache miss count** | Requests requiring a new context for an unseen/evicted key | Rapidly climbing misses may indicate configuration fragmentation |
+| **Cache size** | Number of currently retained contexts | Compare against max cap and available RAM |
+| **Eviction/close** | Contexts evicted or closed | Check `@DirtiesContext`, cache limits, and lifecycle |
+| **Spring startup log** | Per-context/application startup duration | Useful for relative analysis, not equal to total suite runtime |
+| **Suite wall-clock** | How long developers/CI wait | Includes JVM, build overhead, containers, and test methods |
 
-Một số log DEBUG rất nhiều dòng. Chỉ bật khi cần chẩn đoán hoặc trong job đo hiệu năng; không nhất thiết để mức DEBUG trong mọi CI run vì log volume cũng có chi phí.
+Some DEBUG logs are verbose. Enable them during diagnostics or dedicated measurement runs rather than leaving DEBUG enabled on every CI run where log volume carries overhead.
 
-## 12. Phép đo công bằng: cold, warm và tầng chi phí
+## 12. Fair Measurement: Cold, Warm, and Cost Layers
 
-Để so sánh hai lựa chọn test, phải chạy **cùng môi trường** và ghi điều kiện thí nghiệm.
+To compare two test approaches, run in **the same environment** and record experimental conditions.
 
-### 12.1. Thí nghiệm ba lớp
+### 12.1. Three-Layer Experiment
 
-**Lớp A — Cold isolated:** Chạy riêng một test class trong tiến trình JVM mới; ghi wall-clock và startup information. Điều này ước lượng cái giá “khởi tạo lần đầu” bao gồm overhead test runner.
+**Tier A — Cold isolated:** Run a single test class in a fresh JVM process; record wall-clock and startup details. This estimates the "first-run startup" price including test-runner overhead.
 
-**Lớp B — Warm context reuse:** Chạy nhiều class với **cấu hình context tương thích** trong cùng test process; xem cache hit/miss và tổng suite time. Điều này phản ánh lợi ích reuse.
+**Tier B — Warm context reuse:** Run multiple classes with **compatible context configurations** in the same test process; inspect cache hits/misses and total suite time. This captures reuse benefits.
 
-**Lớp C — Full CI representative:** Chạy suite theo cách CI chạy thật, kể cả Testcontainers, migration, test fork và parallel settings. Đây là con số quan trọng cho quyết định quality gate.
+**Tier C — Full CI representative:** Run the suite exactly as CI executes it, including Testcontainers, migrations, test forks, and parallelism settings. This is the key number for quality gate decisions.
 
-Ví dụ Gradle (không chạy các lệnh này trong bài học):
+Gradle examples (do not run these commands inside this lesson):
 
 ~~~bash
-# Một class test: dùng để so sánh tương đối.
+# Single test class: useful for relative comparison.
 ./gradlew test --tests "com.acme.shop.orders.OrdersModuleTest" --rerun-tasks
 
-# Một class architecture test không cần Spring context.
+# Architecture test class without a Spring context.
 ./gradlew test --tests "com.acme.shop.ArchitectureVerificationTest" --rerun-tasks
 
-# Toàn bộ suite sau khi đã cấu hình Gradle test task.
+# Full suite after configuring the Gradle test task.
 ./gradlew test --rerun-tasks
 ~~~
 
-`--rerun-tasks` yêu cầu Gradle chạy lại task thay vì dùng task output đã up-to-date; **nó không tự bảo đảm hoàn toàn lạnh các cache JVM, filesystem, Docker image hay Spring context nếu test framework chạy trong cùng tiến trình như một phần của suite**. Muốn kiểm tra cold start, cần quản lý điều kiện fork/tiến trình và hạ tầng phù hợp.
+`--rerun-tasks` tells Gradle to re-execute tasks rather than reusing up-to-date task outputs; **it does not guarantee cold JVM, filesystem, Docker image, or Spring context caches if the test framework runs inside the same process as part of a suite**. To measure cold starts, control fork/process boundaries and infrastructure explicitly.
 
-Trên Windows, có thể dùng `gradlew.bat test ...`. Lệnh Gradle trả về thời gian toàn task, **không phải thời gian chỉ riêng ApplicationContext**, nên phải đối chiếu log Spring và dữ liệu container.
+On Windows, you can use `gradlew.bat test ...`. Gradle reports total task duration, **not solely `ApplicationContext` startup time**, so cross-reference Spring logs and container metrics.
 
-### 12.2. Mẫu bảng đo cần điền số thực
+### 12.2. Measurement Table Template for Real Numbers
 
-| Lần chạy | Test type | JVM fork | Cache hits/misses | Container startup | Tổng wall-clock | Ghi chú |
+| Run | Test type | JVM fork | Cache hits/misses | Container startup | Total wall-clock | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Unit | Mới | Không áp dụng | Không | *Đo thực tế* | Logic thuần |
-| 2 | `@WebMvcTest` | Mới | *Ghi log* | Không | *Đo thực tế* | MVC slice |
-| 3 | `@ApplicationModuleTest(STANDALONE)` | Mới | *Ghi log* | Tùy | *Đo thực tế* | Orders |
-| 4 | `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` | Mới | *Ghi log* | Tùy | *Đo thực tế* | Orders + inventory |
-| 5 | `@SpringBootTest(NONE)` | Mới | *Ghi log* | Tùy | *Đo thực tế* | Cross-module |
-| 6 | `@SpringBootTest(RANDOM_PORT)` | Mới | *Ghi log* | Tùy | *Đo thực tế* | HTTP E2E |
-| 7 | Full suite | Theo CI | *Ghi log* | Theo CI | *Đo thực tế* | Reuse/parallel |
+| 1 | Unit | Fresh | N/A | None | *Measure* | Pure logic |
+| 2 | `@WebMvcTest` | Fresh | *Log* | None | *Measure* | MVC slice |
+| 3 | `@ApplicationModuleTest(STANDALONE)` | Fresh | *Log* | Optional | *Measure* | Orders |
+| 4 | `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` | Fresh | *Log* | Optional | *Measure* | Orders + inventory |
+| 5 | `@SpringBootTest(NONE)` | Fresh | *Log* | Optional | *Measure* | Cross-module |
+| 6 | `@SpringBootTest(RANDOM_PORT)` | Fresh | *Log* | Optional | *Measure* | HTTP E2E |
+| 7 | Full suite | Per CI | *Log* | Per CI | *Measure* | Reuse/parallel |
 
-**Không điền số giả** vào bảng vì kết quả phụ thuộc dự án và phần cứng. Nếu benchmark được chạy lặp lại, báo trung vị và độ biến động (ví dụ p95 hoặc min/max) thay vì chọn một lần nhanh nhất.
+**Never fill the table with fake numbers** because results depend on project and hardware. If benchmarks run repeatedly, report median and variance (e.g., p95 or min/max) rather than cherry-picking the fastest single run.
 
-### 12.3. Một số điều kiện phải giữ nguyên
+### 12.3. Conditions to Hold Constant
 
-- Cùng JDK, Spring Boot/Modulith version và Gradle/JUnit setup.
-- Cùng cấu hình RAM/CPU, container runtime và chính sách tải hình ảnh.
-- Cùng dữ liệu/migration và mức tải máy.
-- Cùng số thread/fork/parallel settings hoặc báo rõ khác biệt.
-- Cùng cache state khi so sánh cold với cold, warm với warm.
-- Đo số context thực sự khởi tạo, không chỉ số test class.
+- Same JDK, Spring Boot/Modulith versions, and Gradle/JUnit setup.
+- Same RAM/CPU allocation, container runtime, and image-pull policy.
+- Same dataset/migrations and machine load.
+- Same thread/fork/parallelism settings, or explicitly document differences.
+- Same cache state when comparing cold-to-cold and warm-to-warm.
+- Count actually initialized contexts, not merely test class count.
 
-Khi có nhiều context được reuse, tổng thời gian suite có thể thấp hơn tổng thời gian chạy riêng từng class vì **khởi động context được trả giá một lần**.
+When contexts are heavily reused, total suite time can be much lower than the sum of individual class runtimes because **context startup is paid once**.
 
-## 13. Mô hình chi phí của một suite Spring Modulith
+## 13. Cost Model of a Spring Modulith Suite
 
-Giả sử một ứng dụng có:
+Suppose an application has:
 
-- 60 unit tests thuần Java.
+- 60 pure Java unit tests.
 - 20 web/JPA slice tests.
-- 12 `@ApplicationModuleTest` cho `orders`, `inventory`, `fulfillment`.
-- 4 cross-module integration tests với PostgreSQL.
+- 12 `@ApplicationModuleTest` classes across `orders`, `inventory`, `fulfillment`.
+- 4 cross-module integration tests with PostgreSQL.
 - 2 HTTP E2E tests.
 
-**Không thể suy ra số ApplicationContext chỉ từ 98 test methods**. Ví dụ:
+**You cannot infer the number of `ApplicationContext`s solely from 98 test methods.** For example:
 
-| Cách tổ chức | Context có thể cần tạo | Đặc điểm |
+| Organization style | Contexts likely created | Characteristics |
 | --- | --- | --- |
-| Nhiều class module test cùng module/mode/profile | Có thể reuse context | Ít cold start hơn nếu cache key trùng |
-| Mỗi class thêm một mock/inline property khác nhau | Dễ sinh nhiều context | Cache miss tăng dù hành vi gần giống |
-| Nhiều class sử dụng `@DirtiesContext` | Context bị invalidated | Tốn khởi tạo lại |
-| Chạy trong nhiều Gradle forks | Cache riêng từng JVM | Có thể tăng cold context song song |
-| Dùng Testcontainers per-class | Có thêm container lifecycle | Khác với context cache |
-| Tách hết test sang các job độc lập | Mỗi job có JVM/cache riêng | Có thể giảm wall-clock tổng nếu đủ tài nguyên nhưng tăng tổng tài nguyên |
+| Multiple module test classes sharing module/mode/profile | Can reuse context | Fewer cold starts when cache keys match |
+| Each class adds a different mock or inline property | Spawns many contexts | Cache misses climb despite similar behavior |
+| Multiple classes use `@DirtiesContext` | Contexts invalidated | Repeated re-initialization cost |
+| Running across multiple Gradle forks | Separate cache per JVM | Can increase parallel cold contexts |
+| Per-class Testcontainers | Extra container lifecycles | Distinct from context cache |
+| Splitting tests into independent CI jobs | Each job has its own JVM/cache | Can lower total wall-clock if resources allow, while raising total compute |
 
-### Ví dụ suy luận chi phí
+### Cost Reasoning Example
 
-Giả sử (chỉ là ký hiệu, **không phải số liệu đo**) một context `C_orders` cần khởi tạo một lần, các class test tiếp theo đều reuse nó:
+Suppose (symbolically, **not measured data**) a context `C_orders` initializes once and subsequent test classes reuse it:
 
 ~~~text
-Không reuse:
+Without reuse:
     6 × T_start(C_orders) + Σ T_methods
 
-Có reuse:
+With reuse:
     1 × T_start(C_orders) + Σ T_methods
 ~~~
 
-Đây là cơ sở để **gom cấu hình tương thích**, nhưng không phải lý do ép các bài test có hợp đồng khác nhau dùng cùng context. Một context chung chứa nhiều mock có thể nhanh hơn về khởi động song lại vô hiệu hóa bằng chứng wiring thật.
+This justifies **standardizing compatible configurations**, not forcing tests with differing contracts to share one context. A shared context stuffed with mocks can start faster while invalidating real wiring evidence.
 
-### Đánh đổi: tốc độ, độ tin cậy và khả năng chẩn đoán
+### Trade-Offs: Speed, Confidence, and Diagnosability
 
-Một test `@SpringBootTest` lớn có thể kiểm tra nhiều bước, nhưng khi thất bại phải tìm trong web, service, database, event và consumer. Một chuỗi unit/slice/module test tập trung thường cho tín hiệu lỗi gần nguyên nhân hơn. Nên giữ **ít test E2E quan trọng** để chứng minh đường đi toàn cục, đồng thời tăng độ bao phủ logic ở những lớp nhanh hơn.
+One large `@SpringBootTest` can cover many steps, yet when it fails you must debug across web, service, database, events, and consumers. A focused pyramid of unit/slice/module tests usually surfaces failures closer to their root cause. Keep **a small set of critical E2E tests** to prove end-to-end journeys while maximizing logic coverage at faster layers.
 
-## 14. Tối ưu mà không làm mất bằng chứng
+## 14. Optimizing Without Losing Evidence
 
-### 14.1. Những tối ưu thường an toàn
+### 14.1. Usually Safe Optimizations
 
-1. Bỏ `@SpringBootTest` khỏi unit test thuần Java.
-2. Dùng `@WebMvcTest` cho validation/mapping độc lập với database, `@DataJpaTest` cho repository mapping và query.
-3. Dùng `@ApplicationModuleTest(STANDALONE)` khi mệnh đề nằm trong một module; mở rộng dependency khi test cần hành vi thật của module khác.
-4. Dùng architecture test không Spring để chặn dependency sai, thay vì bootstrap toàn bộ ứng dụng chỉ để kiểm tra import.
-5. Chuẩn hóa `@ActiveProfiles` và test properties cho các test có cùng yêu cầu môi trường.
-6. Giảm `@DirtiesContext` nếu nguyên nhân thực sự là dữ liệu test; dọn dữ liệu bằng chiến lược riêng.
-7. Điều chỉnh JVM forks và Testcontainers lifecycle khi đã đo được bottleneck, không chỉ theo cảm giác.
-8. Chạy test cấp thấp và architecture trên mọi PR; giữ integration/E2E bắt buộc cho các luồng có rủi ro tương ứng.
+1. Remove `@SpringBootTest` from pure Java unit tests.
+2. Use `@WebMvcTest` for database-independent validation/mapping, and `@DataJpaTest` for repository mappings and queries.
+3. Use `@ApplicationModuleTest(STANDALONE)` when the claim stays inside one module; expand dependencies when real behavior from other modules is required.
+4. Use Spring-free architectural tests to block invalid dependencies instead of booting the entire app just to check imports.
+5. Standardize `@ActiveProfiles` and test properties for tests sharing identical environment needs.
+6. Reduce `@DirtiesContext` when the real issue is test data cleanup; clean data with dedicated strategies.
+7. Tune JVM forks and Testcontainers lifecycles after measuring bottlenecks, not by intuition.
+8. Run low-level and architecture tests on every PR; keep integration/E2E tests mandatory for corresponding high-risk flows.
 
-### 14.2. Những “tối ưu” làm mất bằng chứng
+### 14.2. "Optimizations" That Destroy Evidence
 
-| Cách làm | Có thể nhanh hơn? | Vì sao không hợp lệ với claim |
+| Practice | Potentially faster? | Why invalid for the claim |
 | --- | --- | --- |
-| Mock `OrderRepository` khi muốn kiểm tra JPA mapping | Có | Không thực thi SQL/JPA thật |
-| Mock `OrderManagement` khi muốn kiểm tra service + transaction | Có | Không kiểm tra wiring/logic service thật |
-| Chỉ assert `PublishedEvents` khi muốn chứng minh consumer đã commit | Có | Không quan sát side effect của consumer |
-| Chuyển PostgreSQL integration thành H2 khi test native SQL/locking | Có | Không giữ cùng dialect/semantics |
-| Bỏ `ApplicationModules.verify()` vì E2E xanh | Có thể | Mất kiểm tra package/dependency |
-| Dùng `Thread.sleep` rất ngắn để chờ async | Có thể | Tạo flakiness và false negative |
-| Tắt Security filter trong E2E xác thực | Có | Không kiểm tra boundary bảo mật thực |
-| Dùng `ALL_DEPENDENCIES` để mọi bean đều có mặt | Thường không | Tăng chi phí và làm mờ phạm vi test |
+| Mocking `OrderRepository` when verifying JPA mapping | Yes | Real SQL/JPA never executes |
+| Mocking `OrderManagement` when verifying service + transactions | Yes | Real service wiring/logic never runs |
+| Asserting only `PublishedEvents` when proving the consumer committed | Yes | Consumer side effect is never observed |
+| Switching PostgreSQL integration to H2 when testing native SQL/locking | Yes | Dialects and semantics differ |
+| Dropping `ApplicationModules.verify()` because E2E passed | Possibly | Loses package/dependency verification |
+| Using very short `Thread.sleep` for async waits | Possibly | Creates flakiness and false negatives |
+| Disabling Security filters in auth E2E tests | Yes | Fails to verify real security boundaries |
+| Using `ALL_DEPENDENCIES` so every bean exists | Usually not | Increases cost and blurs test scope |
 
-**Câu hỏi phải trả lời trước khi tối ưu:** Thành phần bị loại khỏi context có thuộc **bằng chứng** cần chứng minh không? Nếu có, tối ưu đó không được phép.
+**Question to answer before optimizing:** Does the component removed from the context belong to the **evidence** required by the claim? If yes, that optimization is not permitted.
 
-## 15. Context và event-driven test: cạm bẫy riêng của Modulith
+## 15. Contexts and Event-Driven Tests: Modulith-Specific Pitfalls
 
-Event-driven module test cần phân biệt ít nhất ba mệnh đề:
+Event-driven module tests must separate at least three claims:
 
-1. Producer **publish** `OrderPlaced` đúng payload.
-2. Transaction producer **commit** và listener sau commit được kích hoạt.
-3. Consumer hoàn tất **side effect** trong database, có thể bất đồng bộ.
+1. Producer **publishes** `OrderPlaced` with the right payload.
+2. Producer transaction **commits** and after-commit listeners trigger.
+3. Consumer completes its **side effect** in the database, potentially asynchronously.
 
-Phạm vi tối thiểu khác nhau:
+Minimum scopes differ:
 
-| Mệnh đề | Lựa chọn | Chi phí cần chấp nhận |
+| Claim | Choice | Acceptable cost |
 | --- | --- | --- |
-| Publish đúng event | `@ApplicationModuleTest` + `PublishedEvents` | Context producer, có thể có DB |
-| Consumer nhận và tạo task sau commit | Integration test cả producer + consumer | Context có listener, transaction, DB và async wait |
-| Sự kiện không mất qua restart | Reliability test với durable publication registry | Storage bền vững, failure/restart và replay |
-| Consumer không import repository nội bộ của producer | `ApplicationModules.verify()` | Phân tích module graph, không cần DB |
+| Right event published | `@ApplicationModuleTest` + `PublishedEvents` | Producer context, possibly with DB |
+| Consumer receives and creates task after commit | Integration test with producer + consumer | Context with listener, transactions, DB, and async wait |
+| Events survive restarts | Reliability test with durable publication registry | Durable storage, failure/restart, and replay |
+| Consumer does not import producer's internal repository | `ApplicationModules.verify()` | Module graph analysis, no DB needed |
 
-### Vì sao “test chạy nhanh” có thể sai về transaction?
+### Why Can a "Fast Test" Mislead About Transactions?
 
-Nếu test được đánh dấu `@Transactional` và framework rollback transaction sau test, listener `@TransactionalEventListener(phase = AFTER_COMMIT)` hoặc `@ApplicationModuleListener` có thể **không chạy** vì không có commit thật. Test không kiểm chứng được giao tiếp sau commit dù context có đủ bean.
+If a test is marked `@Transactional` and the framework rolls back afterward, `@TransactionalEventListener(phase = AFTER_COMMIT)` or `@ApplicationModuleListener` listeners **may not run** because no real commit occurred. The test fails to verify after-commit communication even though all beans are present in the context.
 
-Ngược lại, bỏ rollback để cho commit thật rồi không dọn dữ liệu có thể khiến suite bị nhiễu. Giải pháp đúng là **dữ liệu unique/cô lập, cleanup phù hợp** và assertion chờ kết quả có timeout, không phải xóa mọi context bằng `@DirtiesContext`.
+Conversely, removing rollback to allow real commits without cleaning up data can pollute the suite. The proper solution is **unique/isolated data, proper cleanup**, and timeout-bounded assertions—not wiping every context with `@DirtiesContext`.
 
-### Async timeout thuộc chi phí test method, không phải startup
+### Async Timeouts Are Test Method Cost, Not Startup Cost
 
-Một test dùng Awaitility chờ `fulfillment.hasTask(orderId)` tối đa 10 giây có thể tốn thời gian vì consumer, connection pool hay scheduler — dù Spring context đã được reuse. Khi thấy test chậm, đừng mặc định “Spring khởi động chậm”. Hãy phân tách:
+A test using Awaitility to wait up to 10 seconds for `fulfillment.hasTask(orderId)` can take time in the consumer, connection pool, or scheduler—even when the Spring context was reused from cache. When a test feels slow, never assume "Spring starts slowly." Break down the time:
 
 ~~~text
-Tổng test: 12.0 s (minh họa)
+Total test: 12.0 s (illustrative)
     Context startup/cache lookup: ? s
     Container + migration: ? s
     Business method: ? s
@@ -731,29 +731,29 @@ Tổng test: 12.0 s (minh họa)
     Cleanup: ? s
 ~~~
 
-Các dấu hỏi phải được thay bằng **số đo**, không suy ra từ tổng 12,0 giây minh họa.
+Each question mark must be replaced with **real measurements**, not inferred from an illustrative 12.0 seconds total.
 
-## 16. Troubleshooting: suite chậm do đâu?
+## 16. Troubleshooting: Why Is the Suite Slow?
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra |
+| Symptom | Likely cause | How to inspect |
 | --- | --- | --- |
-| Test class đầu tiên chậm, class sau nhanh | Cold context, cache reuse | Xem Spring startup log và cache hit |
-| Mỗi class `@SpringBootTest` đều khởi động lại | Khác cache key, `@DirtiesContext` hoặc tách JVM forks | So sánh profiles, properties, mocks và cache stats |
-| Context miss liên tục dù test “giống nhau” | Context customizer/bean override khác | Kiểm tra `@MockitoBean`, `@DynamicPropertySource` và cấu hình |
-| Suite chậm sau khi thêm `ALL_DEPENDENCIES` | Tăng số module/bean hoặc hạ tầng | So sánh startup log, scope và actual bean count |
-| JPA slice chạy chậm | Hibernate metadata, schema/migration hoặc datasource | Đo riêng DB readiness/migration và query |
-| Testcontainers chỉ chậm ở lần chạy đầu | Pull image/start container/readiness | Kiểm tra container logs, image cache và lifecycle |
-| Cache hit nhưng test vẫn chậm | Phương thức test, SQL, async wait, I/O | Instrument riêng từng bước của test |
-| CI chậm hơn local nhiều | CPU/RAM, I/O, network, concurrency | So sánh môi trường và thời gian theo pha |
-| Suite dùng nhiều RAM sau tăng cache size | Giữ nhiều context sống | Quan sát heap và giảm fragmentation/forks |
-| Event integration test treo | Listener fail/rollback/không đăng ký, Awaitility timeout | Xem log consumer, transaction, state database |
-| Test xanh riêng lẻ nhưng fail khi chạy chung | Dữ liệu chia sẻ, thứ tự chạy, container lifecycle | Cô lập fixture và kiểm tra resource ownership |
+| First test class slow, subsequent ones fast | Cold context, then cache reuse | Check Spring startup logs and cache hits |
+| Every `@SpringBootTest` class restarts context | Different cache keys, `@DirtiesContext`, or separate JVM forks | Compare profiles, properties, mocks, and cache stats |
+| Continuous cache misses across "similar" tests | Different context customizers/bean overrides | Check `@MockitoBean`, `@DynamicPropertySource`, and configuration |
+| Suite slows down after adding `ALL_DEPENDENCIES` | More modules/beans or attached infrastructure | Compare startup logs, scope, and actual bean counts |
+| JPA slice runs slowly | Hibernate metadata, schema/migrations, or datasource | Measure DB readiness/migrations and queries separately |
+| Testcontainers slow only on first run | Image pull / container startup / readiness | Check container logs, image cache, and lifecycle |
+| Cache hits yet tests remain slow | Test methods, SQL, async waits, I/O | Instrument individual test steps |
+| CI much slower than local | CPU/RAM, I/O, network, concurrency | Compare environments and phased timings |
+| Suite consumes high RAM after raising cache size | Keeping many live contexts in memory | Monitor heap and reduce fragmentation/forks |
+| Event integration test hangs | Listener failure/rollback/not registered, Awaitility timeout | Check consumer logs, transactions, and database state |
+| Tests pass individually yet fail together | Shared data, execution order, container lifecycle | Isolate fixtures and verify resource ownership |
 
-Khi lỗi đến từ database migration hoặc container, thay annotation Spring thường không xử lý nguyên nhân. Khi lỗi đến từ context cache miss, tối ưu SQL cũng chưa giải quyết được phần thời gian bootstrap. **Chẩn đoán đúng tầng chi phí trước khi tối ưu.**
+When bottlenecks come from database migrations or containers, changing Spring annotations will not address the root cause. When delays come from context cache misses, tuning SQL will not fix bootstrap overhead. **Diagnose the right cost layer before optimizing.**
 
-## 17. Thiết kế quality gate CI theo chi phí và rủi ro
+## 17. Designing a Cost- and Risk-Aligned CI Quality Gate
 
-Một quality gate thực tế có thể chia theo lớp nhưng vẫn buộc những phép thử quan trọng được thực thi:
+A practical quality gate can layer checks while ensuring critical verifications still run:
 
 ~~~mermaid
 flowchart LR
@@ -761,110 +761,110 @@ flowchart LR
     F --> M["Module gate<br/>slice + @ApplicationModuleTest"]
     M --> I["Integration gate<br/>DB + event"]
     I --> E["Critical E2E<br/>HTTP + workflow"]
-    E --> G{"Bắt buộc xanh?"}
-    G -- "Có" --> OK["Cho phép merge/release"]
-    G -- "Không" --> NO["Chẩn đoán và sửa"]
+    E --> G{"Mandatory pass?"}
+    G -- "Yes" --> OK["Allow merge/release"]
+    G -- "No" --> NO["Diagnose and fix"]
 ~~~
 
-| Gate | Rủi ro được bảo vệ | Đề xuất tần suất |
+| Gate | Risk protected | Suggested cadence |
 | --- | --- | --- |
-| Unit tests | Logic domain | Mọi PR |
-| `ApplicationModules.verify()` | Vòng/vi phạm API/dependency | Mọi PR, bắt buộc |
-| Slice tests | MVC/JPA/JSON/client adapter | Mọi PR |
-| `@ApplicationModuleTest` | Bean wiring và use case trong module | Mọi PR với module thay đổi |
-| Cross-module integration | Transaction, event, database và consumer | Mọi PR cho luồng quan trọng |
-| Reliability tests | Retry, rollback, idempotency, registry | CI có hạ tầng, theo mức rủi ro |
-| API E2E | HTTP entry point và kết quả cuối luồng | Chọn luồng thiết yếu làm gate |
+| Unit tests | Domain logic | Every PR |
+| `ApplicationModules.verify()` | Cycles/API/dependency violations | Every PR, mandatory |
+| Slice tests | MVC/JPA/JSON/client adapters | Every PR |
+| `@ApplicationModuleTest` | Module bean wiring and use cases | Every PR touching the module |
+| Cross-module integration | Transactions, events, database, and consumers | Every PR for critical flows |
+| Reliability tests | Retries, rollbacks, idempotency, registry | Infra-enabled CI, risk-based |
+| API E2E | HTTP entry points and end-of-flow outcomes | Selected essential flows as gate |
 
-Chia job có thể giúp chạy song song, nhưng **mỗi job có cache/JVM/hạ tầng riêng**; tổng tài nguyên và cold startup có thể tăng. So sánh đồng thời ba số: *thời gian chờ PR*, *tổng CPU/container cost* và *độ ổn định của test*.
+Splitting jobs enables parallel execution, yet **each job brings its own cache/JVM/infrastructure**; total compute and cold startups may increase. Evaluate three metrics together: *PR wait time*, *total CPU/container cost*, and *test stability*.
 
-Không đặt quy tắc “E2E chậm nên luôn bỏ khỏi PR” cho mọi hệ thống. Nếu một luồng có rủi ro nghiêm trọng, bảo vệ nó trước merge/release quan trọng hơn tối ưu vài giây. Ngược lại, không cần một E2E khổng lồ để kiểm tra mọi nhánh tính toán vốn có thể xác nhận nhanh bằng unit test.
+Do not adopt a blanket rule like "E2E is slow so always drop it from PRs" for every system. If a flow carries severe business risk, protecting it before merge/release outweighs saving a few seconds. Conversely, you do not need a giant E2E test to verify calculation branches already covered quickly by unit tests.
 
-### Baseline và cảnh báo hồi quy hiệu năng
+### Baselines and Performance Regression Alerts
 
-Một nhóm có thể theo dõi:
+A team can track:
 
-- **Cold context startup** của các nhóm test đại diện.
-- **Tổng suite wall-clock** tại PR gate.
-- **Cache hit/miss và số context khác nhau**.
-- **Container startup/migration time**.
-- **p50/p95** thời gian của nhóm integration/E2E.
-- **Tỷ lệ flaky/retry** của các test bất đồng bộ.
+- **Cold context startup** for representative test groups.
+- **Total suite wall-clock** at the PR gate.
+- **Cache hits/misses and distinct context counts**.
+- **Container startup/migration times**.
+- **p50/p95** durations for integration/E2E groups.
+- **Flaky/retry rates** for asynchronous tests.
 
-Ngưỡng cảnh báo phải dựa trên baseline đã đo của chính repository và CI. Ví dụ mục tiêu “không tăng quá 20% so với baseline trong các lần chạy ổn định” có thể dùng như một chính sách tùy chọn, **không phải chuẩn bắt buộc của Spring Modulith**. Trước khi fail một PR chỉ do performance, kiểm tra môi trường CI có thay đổi hoặc đang chịu tải bất thường hay không.
+Alert thresholds should rest on measured baselines from your own repository and CI. For instance, a target like "do not regress more than 20% above baseline across stable runs" can serve as an optional team policy, **not a mandatory Spring Modulith standard**. Before failing a PR solely on performance, check whether CI runners changed or experienced abnormal contention.
 
-## 18. Bài thực hành
+## 18. Hands-On Exercises
 
-### Bài A — Phân loại chi phí
+### Exercise A — Classifying Costs
 
-Với mỗi bài kiểm thử sau, hãy xác định có Spring ApplicationContext không, hạ tầng nào được khởi tạo và bằng chứng thu được:
+For each test below, determine whether a Spring `ApplicationContext` is created, what infrastructure starts, and what evidence is gathered:
 
-1. JUnit tính tổng `BigDecimal`.
+1. JUnit calculating a `BigDecimal` total.
 2. `ApplicationModules.of(ShopApplication.class).verify()`.
-3. `@WebMvcTest(OrderController.class)` với `MockMvc`.
-4. `@DataJpaTest` dùng H2.
-5. `@ApplicationModuleTest` cho module `orders`.
-6. `@SpringBootTest(NONE)` cho `orders → fulfillment`.
-7. `@SpringBootTest(RANDOM_PORT)` kết hợp PostgreSQL Testcontainers.
+3. `@WebMvcTest(OrderController.class)` with `MockMvc`.
+4. `@DataJpaTest` using H2.
+5. `@ApplicationModuleTest` for the `orders` module.
+6. `@SpringBootTest(NONE)` for `orders → fulfillment`.
+7. `@SpringBootTest(RANDOM_PORT)` combined with PostgreSQL Testcontainers.
 
-### Bài B — Thiết kế benchmark
+### Exercise B — Designing a Benchmark
 
-Viết bảng kết quả theo mẫu ở mục 12, chạy ít nhất ba lần trong cùng môi trường cho mỗi test type. Ghi:
+Build a results table following Section 12's template, running at least three repetitions in the same environment for each test type. Record:
 
-- JVM/fork và cache state.
-- Context hit/miss.
-- Có sử dụng Testcontainers không.
-- Total wall-clock.
-- Vị trí phần thời gian tốn nhất.
+- JVM/fork and cache state.
+- Context hits/misses.
+- Whether Testcontainers was used.
+- Total wall-clock time.
+- Where most time was spent.
 
-So sánh cold với cold, warm với warm. Không kết luận “annotation A luôn nhanh hơn B” chỉ từ một lần đo.
+Compare cold-to-cold and warm-to-warm. Never conclude "annotation A is always faster than B" from a single measurement.
 
-### Bài C — Điều tra cache fragmentation
+### Exercise C — Investigating Cache Fragmentation
 
-Tạo hai class test gần như giống nhau nhưng khác một `@TestPropertySource`. Xem thống kê Spring TestContext cache, rồi thử chuẩn hóa cấu hình khi hai class thực sự có cùng mục tiêu.
+Create two nearly identical test classes differing by one `@TestPropertySource`. Inspect Spring TestContext cache stats, then standardize configurations when both classes genuinely share the same goal.
 
-**Giải thích:** Vì sao chúng có cache key khác nhau, và khi nào việc giữ hai context riêng là đúng?
+**Explain:** Why did they get different cache keys, and when is keeping two separate contexts the right choice?
 
-### Bài D — Sử dụng @DirtiesContext
+### Exercise D — Using @DirtiesContext
 
-Chọn một test đang dùng `@DirtiesContext` để dọn database. Thiết kế lại fixture bằng dữ liệu unique và cleanup/rollback phù hợp. Sau đó đo cache miss và suite time trước/sau. Không dùng rollback cho bài event `AFTER_COMMIT` nếu chính commit là hành vi cần kiểm chứng.
+Pick a test currently using `@DirtiesContext` to wipe the database. Redesign fixtures using unique data and proper cleanup/rollback. Measure cache misses and suite duration before and after. Do not use rollback on `AFTER_COMMIT` event tests when committing itself is the behavior under verification.
 
-### Bài E — So sánh bootstrap mode của Spring Modulith
+### Exercise E — Comparing Spring Modulith Bootstrap Modes
 
-Đặt module test trong `orders`, lần lượt thử `STANDALONE`, `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES`. Ghi các dependency được đưa vào context và thời gian cold. Giải thích vì sao mode có nhiều module hơn chưa chắc cần thiết cho test về `PublishedEvents` của riêng producer.
+Place a module test in `orders`, and try `STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES` in turn. Record which dependencies enter the context and cold startup durations. Explain why modes loading more modules are not necessarily needed for producer-only `PublishedEvents` tests.
 
-### Bài F — Tối ưu có giữ bằng chứng
+### Exercise F — Optimizing While Preserving Evidence
 
-Một test hiện tại dùng `@SpringBootTest(RANDOM_PORT)` chỉ để kiểm tra phép nhân tổng tiền. Hãy chuyển thành unit test, ghi nhận bằng chứng không mất đi. Sau đó xét một test `orders → fulfillment` cần listener sau commit: có được chuyển sang unit test mock publisher để giảm chi phí không? Giải thích phần bằng chứng sẽ bị mất.
+An existing test uses `@SpringBootTest(RANDOM_PORT)` merely to test a total multiplication. Convert it to a unit test and document that no evidence was lost. Next, consider an `orders → fulfillment` test requiring an after-commit listener: may it be converted into a unit test mocking the publisher to cut costs? Explain what evidence would be lost.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao số lượng test class **không bằng** số lần tạo ApplicationContext?
-2. `@SpringBootTest(NONE)` và `RANDOM_PORT` khác nhau ở thành phần và bằng chứng nào?
-3. Một `@DataJpaTest` có luôn nhanh hơn mọi `@SpringBootTest` không?
-4. `@DirtiesContext` làm gì với khả năng tái sử dụng context?
-5. Khi tăng `maxParallelForks`, Spring TestContext cache có chia sẻ giữa các JVM không?
-6. Vì sao Testcontainers lifecycle và TestContext cache không phải cùng một cơ chế?
-7. Khi `PublishedEvents` có event, điều gì vẫn chưa được chứng minh về listener và transaction?
-8. Nếu architectural test rất nhanh, vì sao vẫn cần integration test có database?
+1. Why does the number of test classes **not equal** the number of `ApplicationContext` creations?
+2. How do `@SpringBootTest(NONE)` and `RANDOM_PORT` differ in components and evidence?
+3. Is a `@DataJpaTest` always faster than every `@SpringBootTest`?
+4. What does `@DirtiesContext` do to context reuse?
+5. When increasing `maxParallelForks`, is the Spring TestContext cache shared across JVMs?
+6. Why are Testcontainers lifecycles and the TestContext cache not the same mechanism?
+7. When `PublishedEvents` contains an event, what remains unproven about listeners and transactions?
+8. If architectural tests are very fast, why are database-backed integration tests still required?
 
-## 19. Checklist trước khi chọn hoặc tối ưu test type
+## 19. Checklist Before Choosing or Optimizing a Test Type
 
-- [ ] Mệnh đề cần chứng minh được mô tả rõ.
-- [ ] Assertion quan sát đúng kết quả, không chỉ quan sát mock.
-- [ ] Đã xác định thành phần Spring/hạ tầng bắt buộc phải thật.
-- [ ] Đã chọn unit, slice, module, integration hay E2E ở phạm vi nhỏ nhất **đủ bằng chứng**.
-- [ ] Đã phân biệt context startup với container/database startup và thời gian test method.
-- [ ] Đã quan sát cold/warm và Spring TestContext cache hit/miss nếu nghi ngờ chậm do context.
-- [ ] Profile, test properties, bean overrides nhất quán khi test dùng cùng cấu hình.
-- [ ] Không dùng `@DirtiesContext` chỉ để xóa dữ liệu khi có lựa chọn tốt hơn.
-- [ ] Event test có commit thật, quan sát async có timeout và dữ liệu cô lập.
-- [ ] Các rule `ApplicationModules.verify()` vẫn được chạy trong CI.
-- [ ] Test có hạ tầng đắt tiền vẫn được giữ nếu hạ tầng đó thuộc bằng chứng phải thu.
-- [ ] Những điều test chưa chứng minh được ghi nhận rõ.
+- [ ] The claim to prove is clearly stated.
+- [ ] Assertions observe real outcomes, not just mocks.
+- [ ] Mandatory Spring/infrastructure components that must be real are identified.
+- [ ] The smallest scope among unit, slice, module, integration, or E2E with **sufficient evidence** is chosen.
+- [ ] Context startup is distinguished from container/database startup and test method duration.
+- [ ] Cold/warm runs and Spring TestContext cache hits/misses are observed if context overhead is suspected.
+- [ ] Profiles, test properties, and bean overrides are consistent across tests sharing a configuration.
+- [ ] `@DirtiesContext` is not used merely to wipe data when better options exist.
+- [ ] Event tests use real commits, bounded async waits, and isolated data.
+- [ ] `ApplicationModules.verify()` rules still run in CI.
+- [ ] Expensive-infrastructure tests are kept whenever that infrastructure belongs to required evidence.
+- [ ] What the test does not prove is clearly documented.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**Chi phí khởi động context** không chỉ phụ thuộc annotation mà còn phụ thuộc số bean, auto-configuration, phạm vi module, transaction/database, container lifecycle, Spring TestContext cache và JVM fork. Unit/architectural test tránh được việc tạo Spring context; slice test chỉ nạp phần công nghệ liên quan; `@ApplicationModuleTest` giới hạn theo application module và bootstrap mode; `@SpringBootTest` dùng cho tích hợp rộng và `RANDOM_PORT` khi HTTP server thật thuộc hợp đồng.
+**Context startup cost** depends not only on annotations, but also on bean counts, auto-configuration, module scope, transactions/databases, container lifecycles, the Spring TestContext cache, and JVM forks. Unit and architectural tests avoid creating a Spring context; slice tests load only relevant technology layers; `@ApplicationModuleTest` scopes by application module and bootstrap mode; `@SpringBootTest` serves broader integration, with `RANDOM_PORT` when a real HTTP server is part of the contract.
 
-Khi tối ưu suite Spring Modulith, hãy **đo cold/warm và cache hit/miss trước**, giảm context không cần thiết nhưng **không mock hoặc loại bỏ thành phần quyết định bằng chứng**. Kết hợp `ApplicationModules.verify()` với module test, event/database integration và một số E2E quan trọng trong **quality gate CI** để vừa có vòng phản hồi nhanh, vừa ngăn phụ thuộc sai và hồi quy hành vi.
+When optimizing a Spring Modulith test suite, **measure cold/warm runs and cache hits/misses first**, trim unnecessary contexts, and **never mock or drop components essential to your evidence**. Combine `ApplicationModules.verify()` with module tests, event/database integration tests, and key E2E tests in your **CI quality gate** to keep feedback fast while blocking invalid dependencies and behavioral regressions.

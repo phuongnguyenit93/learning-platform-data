@@ -1,19 +1,19 @@
-# Quy ước tên, phát hiện fragment và ghép giao diện
+# Naming Conventions, Fragment Discovery, and Interface Composition
 
-Spring Data Neo4j (SDN) cho phép mở rộng repository bằng các fragment: những interface nhỏ mô tả một nhóm hành vi riêng và lớp triển khai tương ứng. Spring Data phát hiện implementation theo quy ước tên, sau đó ghép fragment vào repository proxy. Nhờ vậy, repository có thể kết hợp CRUD có sẵn với các thao tác truy vấn hoặc xử lý dữ liệu đặc thù.
+Spring Data Neo4j (SDN) lets you extend repositories with fragments: small interfaces describing a distinct group of behaviors and their corresponding implementation classes. Spring Data discovers implementations by naming convention and then composes the fragments into the repository proxy. As a result, a repository can combine built-in CRUD with specialized query or data-processing operations.
 
-Để cơ chế này hoạt động ổn định, cần hiểu ba việc: tên implementation được suy ra từ tên fragment interface, package phải nằm trong phạm vi phát hiện của repository infrastructure, và repository interface phải kế thừa fragment muốn sử dụng. Một class có tên gần giống nhưng không đúng quy ước sẽ không tự động được ghép vào repository.
+For this mechanism to work reliably, you need to understand three things: the implementation name is derived from the fragment interface name, the package must lie within the repository infrastructure's discovery scope, and the repository interface must extend the fragment it wants to use. A class with a similar name that does not follow the convention will not be automatically composed into the repository.
 
-## 1. Repository fragment là gì?
+## 1. What Is a Repository Fragment?
 
-Một repository thường kế thừa base interface của Spring Data Neo4j:
+A repository typically extends Spring Data Neo4j's base interface:
 
 ~~~java
 public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-`Neo4jRepository` cung cấp các thao tác dữ liệu cơ bản. Khi cần thêm một khả năng riêng, ví dụ tìm kiếm theo prefix hoặc chạy một truy vấn đồ thị chuyên biệt, có thể khai báo fragment interface:
+`Neo4jRepository` provides basic data operations. When you need to add a specific capability, such as prefix search or running a specialized graph query, you can declare a fragment interface:
 
 ~~~java
 import java.util.Collection;
@@ -23,21 +23,21 @@ public interface PersonSearch {
 }
 ~~~
 
-Fragment interface chỉ mô tả hợp đồng. Nó không cần kế thừa `Neo4jRepository`, cũng không cần tự tạo proxy. Spring Data sẽ ghép implementation của fragment vào repository chính khi phát hiện cấu trúc đúng.
+The fragment interface only describes the contract. It does not need to extend `Neo4jRepository` or create a proxy itself. Spring Data composes the fragment implementation into the main repository when the proper structure is detected.
 
-Một repository có thể kết hợp nhiều fragment, mỗi fragment phụ trách một nhóm hành vi có ranh giới rõ ràng: tìm kiếm, thống kê, bulk update hoặc một tích hợp đặc thù.
+A repository can combine multiple fragments, with each fragment responsible for a clearly bounded group of behaviors: search, statistics, bulk updates, or a specialized integration.
 
-## 2. Quy ước tên implementation mặc định
+## 2. Default Implementation Naming Convention
 
-Theo mặc định, Spring Data dùng hậu tố `Impl` để tìm lớp triển khai của fragment. Tên lớp được tạo bằng cách nối tên fragment interface với hậu tố này:
+By default, Spring Data uses the `Impl` suffix to locate a fragment's implementation class. The class name is formed by appending this suffix to the fragment interface name:
 
-| Fragment interface | Implementation mặc định |
+| Fragment interface | Default implementation |
 | --- | --- |
 | `PersonSearch` | `PersonSearchImpl` |
 | `PersonStatistics` | `PersonStatisticsImpl` |
 | `AuditOperations` | `AuditOperationsImpl` |
 
-Ví dụ implementation của `PersonSearch`:
+Example implementation of `PersonSearch`:
 
 ~~~java
 import java.util.Collection;
@@ -71,19 +71,19 @@ public class PersonSearchImpl implements PersonSearch {
 }
 ~~~
 
-Ở đây, `PersonSearchImpl` phải khớp chính xác với `PersonSearch` cộng hậu tố `Impl`. Spring Data phát hiện implementation và đưa nó vào repository composition. Constructor injection cho phép implementation dùng `Neo4jClient`, `Neo4jTemplate` hoặc các bean Spring khác.
+Here, `PersonSearchImpl` must match `PersonSearch` plus the `Impl` suffix exactly. Spring Data discovers the implementation and includes it in the repository composition. Constructor injection allows the implementation to use `Neo4jClient`, `Neo4jTemplate`, or other Spring beans.
 
-Ví dụ dùng DTO record:
+Example using a DTO record:
 
 ~~~java
 public record PersonSummary(String id, String name) {}
 ~~~
 
-Với custom fragment, không bắt buộc implementation phải chỉ dùng repository abstraction. Fragment có thể dùng `Neo4jClient` cho Cypher tùy chỉnh hoặc `Neo4jTemplate` khi cần các thao tác mapping của SDN.
+With custom fragments, the implementation does not have to use only repository abstractions. A fragment can use `Neo4jClient` for custom Cypher or `Neo4jTemplate` when SDN's entity mapping operations are needed.
 
-## 3. Package và phạm vi phát hiện
+## 3. Package and Discovery Scope
 
-Để tránh lỗi phát hiện implementation, hãy đặt fragment interface và lớp implementation trong package của repository hoặc trong package con nằm trong phạm vi cấu hình repository. Ví dụ:
+To avoid implementation discovery failures, place the fragment interface and implementation class in the repository's package or in a subpackage within the repository configuration's scope. Example:
 
 ~~~text
 com.example.people.repository
@@ -93,13 +93,13 @@ com.example.people.repository
     PersonSummary.java
 ~~~
 
-Khi repository nằm trong `com.example.people.repository`, đặt fragment và implementation cùng package là cách đơn giản, dễ kiểm tra nhất. Nếu chia package theo module, hãy bảo đảm package implementation được bao phủ bởi phạm vi scan mà Spring Data sử dụng.
+When the repository resides in `com.example.people.repository`, placing the fragment and implementation in the same package is the simplest and easiest layout to verify. If you split packages by module, make sure the implementation package is covered by the scan scope Spring Data uses.
 
-Spring Boot thường phát hiện repository từ package của lớp cấu hình ứng dụng chính. Nếu repository nằm ngoài phạm vi mặc định, có thể cấu hình `@EnableNeo4jRepositories` với `basePackages` hoặc `basePackageClasses` phù hợp. Không nên khai báo scan rộng toàn bộ project nếu không cần thiết vì có thể phát hiện nhầm repository hoặc implementation.
+Spring Boot usually discovers repositories starting from the main application configuration class's package. If repositories lie outside the default scope, you can configure `@EnableNeo4jRepositories` with appropriate `basePackages` or `basePackageClasses`. Avoid declaring an overly broad scan across the entire project unnecessarily, as it may accidentally pick up unintended repositories or implementations.
 
-## 4. Ghép fragment vào repository interface
+## 4. Composing Fragments into the Repository Interface
 
-Repository chính phải kế thừa fragment interface. Chỉ có class `PersonSearchImpl` trong package là chưa đủ nếu `PersonRepository` không mở rộng `PersonSearch`.
+The main repository must extend the fragment interface. Simply having the `PersonSearchImpl` class in the package is not enough if `PersonRepository` does not extend `PersonSearch`.
 
 ~~~java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -110,18 +110,18 @@ public interface PersonRepository extends
 }
 ~~~
 
-Spring Data tạo repository proxy từ các thành phần đã ghép:
+Spring Data builds the repository proxy from the composed parts:
 
 ~~~mermaid
 flowchart TD
     A["PersonRepository"] --> B["Neo4jRepository base implementation"]
     A --> C["PersonSearch fragment"]
     C --> D["PersonSearchImpl"]
-    B --> E["Repository proxy được ghép"]
+    B --> E["Composed repository proxy"]
     D --> E
 ~~~
 
-Caller chỉ cần inject `PersonRepository`; có thể gọi cả method CRUD và method của fragment:
+Callers only need to inject `PersonRepository`; they can invoke both CRUD methods and fragment methods:
 
 ~~~java
 Person person = personRepository.findById(personId).orElseThrow();
@@ -129,7 +129,7 @@ Collection<PersonSummary> matches =
     personRepository.searchByNamePrefix("An");
 ~~~
 
-Nếu repository kết hợp nhiều fragment, mỗi interface bổ sung một nhóm method:
+If a repository combines multiple fragments, each interface adds a group of methods:
 
 ~~~java
 public interface PersonStatistics {
@@ -143,11 +143,11 @@ public interface PersonRepository extends
 }
 ~~~
 
-Implementation tương ứng là `PersonSearchImpl` và `PersonStatisticsImpl`. Spring Data phát hiện từng fragment độc lập rồi ghép cả hai vào repository.
+The corresponding implementations are `PersonSearchImpl` and `PersonStatisticsImpl`. Spring Data discovers each fragment independently and composes both into the repository.
 
-## 5. Tùy chỉnh hậu tố implementation
+## 5. Customizing the Implementation Suffix
 
-Nếu dự án cần một hậu tố khác, có thể cấu hình `repositoryImplementationPostfix` trên `@EnableNeo4jRepositories`. Ví dụ dùng hậu tố `Custom`:
+If the project requires a different suffix, you can configure `repositoryImplementationPostfix` on `@EnableNeo4jRepositories`. Example using the `Custom` suffix:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -162,41 +162,41 @@ public class Neo4jRepositoryConfiguration {
 }
 ~~~
 
-Với cấu hình này, implementation của `PersonSearch` cần tên `PersonSearchCustom`. Hậu tố phải thống nhất với cách đặt tên của các fragment implementation trong phạm vi repository configuration đó.
+With this configuration, the implementation of `PersonSearch` must be named `PersonSearchCustom`. The suffix must match how fragment implementations are named within that repository configuration scope.
 
-Chỉ đổi hậu tố khi có lý do rõ ràng, chẳng hạn quy ước chung của codebase hoặc tránh trùng tên với một class khác. Nếu đổi cấu hình nhưng quên đổi tên implementation, fragment sẽ không được phát hiện và repository có thể khởi tạo lỗi khi method tùy chỉnh được yêu cầu.
+Only change the suffix when there is a clear reason, such as an established codebase convention or avoiding a name collision with another class. If you change the configuration but forget to rename the implementation, the fragment will not be discovered and repository initialization may fail when the custom method is expected.
 
-## 6. Phân biệt fragment implementation với tên RepositoryImpl cũ
+## 6. Distinguishing Fragment Implementations from the Legacy RepositoryImpl Name
 
-Một quy ước cũ là tạo class tên `PersonRepositoryImpl` để triển khai tùy chỉnh cho `PersonRepository`. Cách này gắn implementation trực tiếp với tên repository interface, khiến việc chia nhiều hành vi tùy chỉnh và tái sử dụng giữa các repository khó rõ ràng hơn.
+An older convention was creating a class named `PersonRepositoryImpl` to provide custom implementation for `PersonRepository`. This ties the implementation directly to the repository interface name, making it less clear how to separate multiple custom behaviors and reuse them across repositories.
 
-Cách tiếp cận fragment hiện đại gắn implementation với tên fragment interface:
+The modern fragment approach ties the implementation to the fragment interface name:
 
-| Cách tổ chức | Tên implementation | Đặc điểm |
+| Organization style | Implementation name | Characteristics |
 | --- | --- | --- |
-| Fragment-based | `PersonSearchImpl` | Mỗi fragment có hợp đồng và implementation riêng; có thể ghép vào repository |
-| Repository-named implementation kiểu cũ | `PersonRepositoryImpl` | Gắn custom implementation vào một repository cụ thể; khó phân tách nhiều hành vi |
+| Fragment-based | `PersonSearchImpl` | Each fragment has its own contract and implementation; composable into repositories |
+| Legacy repository-named implementation | `PersonRepositoryImpl` | Ties custom implementation to one specific repository; harder to separate multiple behaviors |
 
-Ưu tiên fragment-based khi thêm chức năng mới. Chỉ giữ kiểu repository-named implementation khi đang bảo trì code cũ và đã xác nhận cơ chế phát hiện tương ứng của phiên bản Spring Data đang dùng. Tránh tạo đồng thời hai cơ chế cho cùng một method vì có thể khiến việc phân giải implementation khó đoán.
+Prefer the fragment-based approach when adding new functionality. Keep the repository-named implementation style only when maintaining legacy code and after verifying the discovery behavior of your Spring Data version. Avoid using both mechanisms simultaneously for the same method, as implementation resolution can become unpredictable.
 
-## 7. Thứ tự ưu tiên và xung đột method
+## 7. Precedence Order and Method Conflicts
 
-Custom fragment có thể cung cấp method trùng chữ ký với method từ base repository hoặc repository aspect. Trong repository composition, implementation fragment được ưu tiên hơn base implementation và repository aspects; điều này cho phép ứng dụng thay đổi hành vi của method kế thừa khi có chủ đích.
+A custom fragment can provide a method with the same signature as one from the base repository or a repository aspect. In repository composition, fragment implementations take precedence over the base implementation and repository aspects; this allows the application to intentionally alter inherited method behavior.
 
-Tuy nhiên, không nên để nhiều fragment cùng định nghĩa một method với chữ ký giống nhau nếu không có quy ước rõ ràng. Khi nhiều fragment cùng cung cấp method trùng, thứ tự composition có thể ảnh hưởng implementation được gọi. Hãy tránh xung đột bằng cách:
+However, avoid having multiple fragments define methods with the same signature unless there is a clear convention. When multiple fragments provide colliding methods, composition order can affect which implementation gets called. Avoid conflicts by:
 
-- Đặt tên method theo hành vi cụ thể, ví dụ `searchByNamePrefix` hoặc `rebuildSearchIndex`.
-- Không khai báo cùng một chữ ký ở nhiều fragment độc lập.
-- Nếu cố ý override method base, ghi rõ lý do và kiểm thử repository proxy thực tế.
-- Giữ danh sách fragment trong repository interface ngắn và có ý nghĩa.
+- Naming methods after specific behaviors, such as `searchByNamePrefix` or `rebuildSearchIndex`.
+- Not declaring the same signature across multiple independent fragments.
+- If intentionally overriding a base method, documenting the reason clearly and testing the actual repository proxy.
+- Keeping the fragment list in the repository interface short and meaningful.
 
-Đừng nhầm việc một fragment có method tên giống method CRUD với việc nó tự động thay thế mọi hành vi mặc định. Chữ ký, kiểu generic, khả năng phát hiện và thứ tự composition đều ảnh hưởng kết quả.
+Do not assume that having a fragment method with the same name as a CRUD method automatically replaces all default behavior. Parameter signatures, generic types, discoverability, and composition order all affect the outcome.
 
-## 8. Tái sử dụng fragment và generic base repository
+## 8. Reusing Fragments and Generic Base Repositories
 
-Một fragment có thể được dùng bởi nhiều repository nếu hành vi của nó thật sự chung. Ví dụ, một fragment cung cấp tìm kiếm theo một tiêu chí thống nhất có thể được ghép vào nhiều repository, nhưng implementation cần được thiết kế generic hoặc có dependency phù hợp với từng domain.
+A fragment can be used by multiple repositories if its behavior is genuinely shared. For example, a fragment providing search by a common criterion can be composed into multiple repositories, though the implementation needs to be designed generically or have dependencies suited to each domain.
 
-Với interface repository trung gian dùng generic type, hãy đánh dấu `@NoRepositoryBean` để Spring Data không cố tạo bean cho interface nền:
+For intermediate repository interfaces using generic types, annotate them with `@NoRepositoryBean` so Spring Data does not try to instantiate a bean for the base interface itself:
 
 ~~~java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -204,11 +204,11 @@ import org.springframework.data.neo4j.repository.Neo4jRepository;
 
 @NoRepositoryBean
 public interface BaseGraphRepository<T, ID> extends Neo4jRepository<T, ID> {
-    // Chỉ khai báo những method thực sự dùng chung.
+    // Declare only methods that are truly shared.
 }
 ~~~
 
-Repository cụ thể kế thừa base interface cùng các fragment riêng:
+Concrete repositories extend the base interface along with specific fragments:
 
 ~~~java
 public interface PersonRepository extends
@@ -217,27 +217,27 @@ public interface PersonRepository extends
 }
 ~~~
 
-`@NoRepositoryBean` chỉ ngăn việc tạo repository bean cho interface trung gian; nó không phải annotation để phát hiện fragment implementation. Hai cơ chế có mục đích khác nhau.
+`@NoRepositoryBean` only prevents creating a repository bean for the intermediate interface; it is not an annotation for fragment implementation discovery. The two mechanisms serve different purposes.
 
-Nếu mục tiêu là thay đổi cách triển khai một nhóm method cơ sở cho mọi repository, có thể cân nhắc custom repository base class qua cấu hình `repositoryBaseClass`. Fragment phù hợp hơn khi muốn bổ sung một khả năng độc lập mà không thay đổi toàn bộ base repository.
+If the goal is to change how a set of base methods is implemented across all repositories, consider a custom repository base class via `repositoryBaseClass`. Fragments are better suited when adding an independent capability without changing the entire base repository.
 
-## 9. Các lỗi thường gặp khi fragment không được phát hiện
+## 9. Common Errors When Fragments Are Not Discovered
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| Không tìm thấy method fragment khi biên dịch | Repository interface chưa kế thừa fragment | Kiểm tra danh sách `extends` của repository |
-| Repository không khởi tạo được | Implementation không được phát hiện hoặc thiếu dependency | Kiểm tra tên class, package và constructor dependencies |
-| Spring báo thiếu implementation cho method tùy chỉnh | Tên implementation không theo hậu tố đã cấu hình | So sánh tên fragment interface và implementation |
-| Đổi postfix nhưng fragment vẫn không hoạt động | Class vẫn dùng hậu tố cũ | Kiểm tra `repositoryImplementationPostfix` và tên file/class |
-| Có nhiều bean implementation không mong muốn | Component scan và repository fragment discovery đăng ký cùng class theo hai cách không nhất quán | Kiểm tra cấu hình scan và bean definition |
-| Method gọi nhầm implementation | Có nhiều fragment/base method trùng chữ ký | Loại bỏ trùng lặp hoặc làm rõ thứ tự composition |
-| Repository ngoài package không được tạo | Package không nằm trong repository scan | Cấu hình `basePackages` hoặc `basePackageClasses` |
+| Fragment method not found at compile time | Repository interface does not extend the fragment | Check the repository's `extends` list |
+| Repository fails to initialize | Implementation not discovered or missing dependency | Check class name, package, and constructor dependencies |
+| Spring reports missing implementation for custom method | Implementation name does not match configured suffix | Compare fragment interface name and implementation name |
+| Fragment still does not work after changing postfix | Class still uses the old suffix | Check `repositoryImplementationPostfix` and file/class name |
+| Unexpected duplicate implementation beans | Component scan and repository fragment discovery register the same class inconsistently | Check scan configuration and bean definitions |
+| Method invokes the wrong implementation | Multiple fragments/base methods have colliding signatures | Remove duplicates or clarify composition order |
+| Repository outside package is not created | Package is outside repository scan scope | Configure `basePackages` or `basePackageClasses` |
 
-Lỗi fragment thường xuất hiện khi Spring tạo repository proxy lúc khởi động. Đọc phần `Caused by` trong stack trace để phân biệt lỗi không phát hiện implementation với lỗi dependency trong constructor của implementation.
+Fragment errors usually surface when Spring creates the repository proxy at startup. Inspect the `Caused by` section of the stack trace to distinguish between an undiscovered implementation and a dependency error in the implementation's constructor.
 
-## 10. Kiểm thử việc phát hiện và ghép fragment
+## 10. Testing Fragment Discovery and Composition
 
-Một kiểm thử tích hợp nên xác minh cả ba phần: Spring tạo repository bean, fragment method có thể được gọi và method thực thi đúng truy vấn Neo4j.
+An integration test should verify all three parts: Spring creates the repository bean, the fragment method can be invoked, and the method executes the expected Neo4j query.
 
 ~~~java
 @DataNeo4jTest
@@ -248,7 +248,7 @@ class PersonRepositoryFragmentTest {
 
     @Test
     void findsPeopleByNamePrefix() {
-        // Chuẩn bị node Person trong database kiểm thử.
+        // Prepare Person nodes in the test database.
         Collection<PersonSummary> result =
             personRepository.searchByNamePrefix("An");
 
@@ -259,34 +259,34 @@ class PersonRepositoryFragmentTest {
 }
 ~~~
 
-Ví dụ giả định test fixture đã tạo một node `Person` có tên `An Nguyen`. Ngoài kết quả nghiệp vụ, cần xác nhận application context khởi tạo thành công với đúng implementation class. Nếu kiểm thử chỉ gọi trực tiếp `new PersonSearchImpl(...)`, nó không kiểm tra được cơ chế fragment discovery và repository composition.
+This example assumes the test fixture created a `Person` node named `An Nguyen`. Beyond the business result, verify that the application context starts cleanly with the expected implementation class. If a test only calls `new PersonSearchImpl(...)` directly, it does not test fragment discovery or repository composition.
 
-## 11. Quy trình thêm một fragment mới
+## 11. Workflow for Adding a New Fragment
 
-1. Xác định một nhóm hành vi riêng chưa phù hợp với derived query hoặc `@Query` thông thường.
-2. Tạo fragment interface với tên thể hiện khả năng mà nó cung cấp.
-3. Tạo implementation theo tên fragment cộng hậu tố đã cấu hình, mặc định là `Impl`.
-4. Đặt interface và implementation trong package được repository infrastructure phát hiện.
-5. Cho repository cụ thể kế thừa fragment interface.
-6. Inject dependency bằng constructor và triển khai thao tác bằng `Neo4jClient`, `Neo4jTemplate` hoặc thành phần phù hợp.
-7. Khởi động Spring context và kiểm thử method qua repository proxy.
+1. Identify a distinct group of behaviors not well suited to derived queries or standard `@Query`.
+2. Create a fragment interface named after the capability it provides.
+3. Create an implementation named after the fragment plus the configured suffix, defaulting to `Impl`.
+4. Place both interface and implementation in a package discovered by the repository infrastructure.
+5. Have the concrete repository extend the fragment interface.
+6. Inject dependencies via constructor and implement operations using `Neo4jClient`, `Neo4jTemplate`, or other appropriate components.
+7. Start the Spring context and test the method through the repository proxy.
 
-Không tạo fragment chỉ để bọc một derived query đơn giản. Các method như `findByStatus` hoặc truy vấn ổn định có thể biểu diễn trực tiếp trong repository. Fragment phù hợp khi có logic truy vấn hoặc thao tác riêng, cần nhiều bước, tái sử dụng hoặc cần phối hợp với API khác.
+Do not create a fragment merely to wrap a simple derived query. Methods like `findByStatus` or straightforward queries can be expressed directly on the repository. Fragments fit best when there is custom query or processing logic, multiple steps, reuse across repositories, or coordination with other APIs.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Fragment interface khác repository interface kế thừa `Neo4jRepository` ở vai trò nào?
-2. Với fragment `PersonSearch`, tên implementation mặc định phải là gì?
-3. Vì sao chỉ tạo `PersonSearchImpl` mà không cho `PersonRepository` kế thừa `PersonSearch` thì method không xuất hiện trong repository?
-4. `repositoryImplementationPostfix` ảnh hưởng đến việc phát hiện class ra sao?
-5. Custom fragment có thể ảnh hưởng thế nào đến method trùng chữ ký từ base repository?
-6. `@NoRepositoryBean` giải quyết vấn đề gì và khác fragment discovery như thế nào?
-7. Khi nào nên dùng fragment, khi nào chỉ cần derived query hoặc `@Query`?
-8. Vì sao cần kiểm thử method thông qua repository proxy thay vì chỉ khởi tạo implementation class trực tiếp?
+1. How does a fragment interface differ in role from a repository interface that extends `Neo4jRepository`?
+2. For the `PersonSearch` fragment, what must the default implementation name be?
+3. Why does creating `PersonSearchImpl` without having `PersonRepository` extend `PersonSearch` prevent the method from appearing on the repository?
+4. How does `repositoryImplementationPostfix` affect class discovery?
+5. How can a custom fragment affect a method with a matching signature from the base repository?
+6. What problem does `@NoRepositoryBean` solve, and how does it differ from fragment discovery?
+7. When should you use a fragment versus a derived query or `@Query`?
+8. Why should methods be tested through the repository proxy rather than only instantiating the implementation class directly?
 
-Khi hoàn thành bài học, bạn cần tổ chức được fragment interface và implementation theo đúng quy ước tên, đặt chúng trong phạm vi phát hiện, ghép nhiều hành vi vào repository interface và xử lý xung đột method có chủ đích. Cách tổ chức này giúp repository SDN mở rộng theo từng khả năng mà vẫn dễ đọc, tái sử dụng và kiểm thử.
+Upon completing this lesson, you should be able to organize fragment interfaces and implementations following the naming conventions, place them within the discovery scope, compose multiple behaviors into a repository interface, and handle method conflicts intentionally. This structure allows SDN repositories to scale per capability while remaining readable, reusable, and testable.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data – Custom repository implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html)
 - [Spring Data Neo4j – Repository configuration](https://docs.spring.io/spring-data/neo4j/reference/repositories/index.html)

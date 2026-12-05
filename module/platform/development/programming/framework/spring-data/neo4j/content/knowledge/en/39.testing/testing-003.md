@@ -1,32 +1,32 @@
-# @DataNeo4jTest và phạm vi cấu hình được nạp
+# @DataNeo4jTest and Loaded Configuration Scope
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `@DataNeo4jTest` là một test slice chuyên cho Spring Data Neo4j (SDN).
-- Biết những auto-configuration, entity, repository và bean nào được nạp mặc định.
-- Phân biệt cấu hình Neo4j được tự động tạo với database Neo4j mà test phải tự cung cấp.
-- Bổ sung service, converter, test bean và `@ConfigurationProperties` khi test cần chúng.
-- Chọn giữa `@DataNeo4jTest` và `@SpringBootTest` theo phạm vi cần kiểm thử.
-- Cấu hình test với Neo4j Testcontainers hoặc test harness.
-- Hiểu transaction rollback mặc định và giới hạn khi kiểm thử reactive repository.
+- Explain `@DataNeo4jTest` as a test slice dedicated to Spring Data Neo4j (SDN).
+- Know which auto-configurations, entities, repositories, and beans are loaded by default.
+- Distinguish between auto-configured Neo4j infrastructure and the Neo4j database that the test must provide itself.
+- Add services, converters, test beans, and `@ConfigurationProperties` when a test needs them.
+- Choose between `@DataNeo4jTest` and `@SpringBootTest` based on the scope to verify.
+- Configure tests with Neo4j Testcontainers or a test harness.
+- Understand default transaction rollback and limitations when testing reactive repositories.
 
-## 1. @DataNeo4jTest dùng để làm gì?
+## 1. What Is @DataNeo4jTest Used For?
 
-`@DataNeo4jTest` là annotation kiểm thử theo lát cắt (test slice) của Spring Boot dành cho các thành phần truy cập Neo4j. Nó tạo một Spring `ApplicationContext` đã được giới hạn vào phần data access cần thiết để kiểm tra mapping, repository và truy vấn.
+`@DataNeo4jTest` is Spring Boot's slice testing annotation for Neo4j data-access components. It creates a Spring `ApplicationContext` scoped to the data-access layer required to test mapping, repositories, and queries.
 
-Một bài test thường cần các thành phần:
+A test typically needs these components:
 
-- Entity được ánh xạ bằng `@Node` và `@RelationshipProperties`.
+- Entities mapped with `@Node` and `@RelationshipProperties`.
 - Spring Data Neo4j repositories.
-- `Neo4jClient` để chạy Cypher trực tiếp.
-- `Neo4jTemplate` hoặc `ReactiveNeo4jTemplate`.
-- Driver và transaction infrastructure tương ứng.
+- `Neo4jClient` for running Cypher directly.
+- `Neo4jTemplate` or `ReactiveNeo4jTemplate`.
+- The corresponding Driver and transaction infrastructure.
 
-`@DataNeo4jTest` giúp Spring Boot tự cấu hình các thành phần Neo4j liên quan, đồng thời giới hạn component scanning để test khởi động nhanh và tập trung vào data layer.
+`@DataNeo4jTest` lets Spring Boot auto-configure Neo4j-related components while limiting component scanning so tests start quickly and stay focused on the data layer.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,18 +41,18 @@ class MovieRepositoryTest {
 }
 ```
 
-Với JUnit Jupiter, không cần thêm `@ExtendWith(SpringExtension.class)` vì annotation đã tích hợp Spring Test extension. Với JUnit 4, cần dùng `@RunWith(SpringRunner.class)`.
+With JUnit Jupiter, there is no need to add `@ExtendWith(SpringExtension.class)` because the annotation already integrates the Spring Test extension. With JUnit 4, `@RunWith(SpringRunner.class)` is required.
 
-## 2. Chú ý package annotation theo Spring Boot version
+## 2. Note the Annotation Package by Spring Boot Version
 
-Package của `@DataNeo4jTest` đã thay đổi trong quá trình modularization của Spring Boot 4. Cần import đúng package theo phiên bản Boot của dự án.
+The package of `@DataNeo4jTest` changed during Spring Boot 4's modularization. Import the exact package matching the project's Boot version.
 
-| Spring Boot | Package của annotation | Module chứa annotation |
+| Spring Boot | Annotation Package | Containing Module |
 | --- | --- | --- |
-| Boot 3.x | `org.springframework.boot.test.autoconfigure.data.neo4j.DataNeo4jTest` | `spring-boot-test-autoconfigure`, thường được kéo vào qua `spring-boot-starter-test` |
+| Boot 3.x | `org.springframework.boot.test.autoconfigure.data.neo4j.DataNeo4jTest` | `spring-boot-test-autoconfigure`, usually pulled in via `spring-boot-starter-test` |
 | Boot 4.x | `org.springframework.boot.data.neo4j.test.autoconfigure.DataNeo4jTest` | `spring-boot-data-neo4j-test` |
 
-Ví dụ dependency test với Spring Boot 3:
+Test dependency example with Spring Boot 3:
 
 ```gradle
 dependencies {
@@ -60,7 +60,7 @@ dependencies {
 }
 ```
 
-Với Spring Boot 4, thêm module test Neo4j cùng các thư viện test thông thường:
+With Spring Boot 4, add the Neo4j test module alongside the standard test libraries:
 
 ```gradle
 dependencies {
@@ -69,39 +69,39 @@ dependencies {
 }
 ```
 
-Các ví dụ Java trong bài dùng package Boot 4 để thống nhất với cấu trúc module hiện tại. Nếu dự án dùng Boot 3, thay import `org.springframework.boot.data.neo4j.test.autoconfigure.DataNeo4jTest` bằng `org.springframework.boot.test.autoconfigure.data.neo4j.DataNeo4jTest`. Các phiên bản Spring Boot nên được quản lý đồng bộ bằng Spring Boot dependency management hoặc BOM.
+The Java examples in this lesson use the Boot 4 package for consistency with the current module structure. If the project uses Boot 3, replace the import `org.springframework.boot.data.neo4j.test.autoconfigure.DataNeo4jTest` with `org.springframework.boot.test.autoconfigure.data.neo4j.DataNeo4jTest`. Spring Boot versions should be managed consistently through Spring Boot dependency management or a BOM.
 
-## 3. Những cấu hình nào được nạp?
+## 3. Which Configurations Are Loaded?
 
-`@DataNeo4jTest` tìm cấu hình ứng dụng chính (`@SpringBootConfiguration`, thường là class có `@SpringBootApplication`) theo package của test rồi áp dụng bộ lọc test slice. Nó chỉ bật auto-configuration phù hợp với kiểm thử Neo4j.
+`@DataNeo4jTest` locates the main application configuration (`@SpringBootConfiguration`, typically the class with `@SpringBootApplication`) based on the test's package and then applies the test slice filters. It enables only the auto-configurations relevant to Neo4j testing.
 
-Nhóm hạ tầng chính gồm:
+The main infrastructure groups include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Neo4j Driver auto-configuration | Tạo Driver từ connection details hoặc `spring.neo4j.*` properties |
-| SDN data auto-configuration | Tạo mapping context, conversions, client và template |
-| Repository auto-configuration | Phát hiện và đăng ký Neo4j repositories |
-| Reactive Neo4j auto-configuration | Cung cấp reactive client/template/repository khi reactive dependencies phù hợp hiện diện |
-| Transaction auto-configuration | Cấu hình transaction infrastructure liên quan |
-| Test service connection integration (nếu có module) | Nhận connection details từ Testcontainers `@ServiceConnection` |
+| Neo4j Driver auto-configuration | Creates the Driver from connection details or `spring.neo4j.*` properties |
+| SDN data auto-configuration | Creates mapping context, conversions, client, and template |
+| Repository auto-configuration | Discovers and registers Neo4j repositories |
+| Reactive Neo4j auto-configuration | Provides reactive client/template/repositories when the appropriate reactive dependencies are present |
+| Transaction auto-configuration | Configures the relevant transaction infrastructure |
+| Test service connection integration (if module present) | Receives connection details from Testcontainers `@ServiceConnection` |
 
-Danh sách class auto-configuration cụ thể có khác biệt giữa Boot 3 và Boot 4 do tên package và cấu trúc module thay đổi. Ví dụ, Boot 3.5 sử dụng các lớp như `Neo4jAutoConfiguration`, `Neo4jDataAutoConfiguration`, `Neo4jRepositoriesAutoConfiguration` và các reactive variant. Boot 4 chuyển chúng sang các package `org.springframework.boot.neo4j.autoconfigure` và `org.springframework.boot.data.neo4j.autoconfigure`.
+The exact list of auto-configuration classes differs between Boot 3 and Boot 4 due to package name and module structure changes. For example, Boot 3.5 uses classes such as `Neo4jAutoConfiguration`, `Neo4jDataAutoConfiguration`, `Neo4jRepositoriesAutoConfiguration`, and their reactive variants. Boot 4 moves them into packages `org.springframework.boot.neo4j.autoconfigure` and `org.springframework.boot.data.neo4j.autoconfigure`.
 
-Điều quan trọng là hiểu nhóm chức năng được bật, thay vì phụ thuộc vào tên class nội bộ của một phiên bản Boot cụ thể.
+What matters is understanding the enabled functional groups rather than relying on internal class names of a specific Boot version.
 
-## 4. Component scanning được giới hạn ra sao?
+## 4. How Is Component Scanning Restricted?
 
-Mặc định, test slice quét các thành phần thuộc Neo4j data layer:
+By default, the test slice scans components belonging to the Neo4j data layer:
 
-- Node entity có `@Node`.
-- Relationship properties có `@RelationshipProperties`.
-- Các interface repository được SDN hỗ trợ và nằm trong phạm vi package scan.
-- Những cấu hình auto-configuration liên quan đến Neo4j.
+- Node entities annotated with `@Node`.
+- Relationship properties annotated with `@RelationshipProperties`.
+- Repository interfaces supported by SDN within the package scan scope.
+- Auto-configurations related to Neo4j.
 
-Các bean ứng dụng thông thường như `@Component`, `@Service`, `@Controller` và các class `@ConfigurationProperties` không được component scan như trong ứng dụng đầy đủ.
+Regular application beans such as `@Component`, `@Service`, `@Controller`, and `@ConfigurationProperties` classes are not component-scanned as they would be in a full application.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -115,22 +115,22 @@ public class MovieService {
 }
 ```
 
-Nếu chỉ dùng `@DataNeo4jTest`, `MovieService` không tự động xuất hiện trong context chỉ vì nó có `@Service`. Repository mà service phụ thuộc vẫn được tạo, nhưng service cần được import rõ ràng nếu test muốn kiểm tra nó.
+With `@DataNeo4jTest` alone, `MovieService` does not automatically appear in the context simply because it is annotated with `@Service`. The repository that the service depends on is still created, but the service must be explicitly imported if the test wants to verify it.
 
-Tương tự, một bean cấu hình riêng:
+Similarly, a custom configuration bean:
 
 ```java
 @Configuration
 public class MovieSearchConfiguration {
-    // Các bean cấu hình cho ứng dụng
+    // Configuration beans for the application
 }
 ```
 
-không nên được kỳ vọng sẽ tự động nạp toàn bộ như khi dùng `@SpringBootTest`. Hãy bổ sung đúng cấu hình cần thiết bằng `@Import` hoặc `@TestConfiguration`.
+should not be expected to load automatically in full as with `@SpringBootTest`. Add only the required configurations using `@Import` or `@TestConfiguration`.
 
-## 5. Bổ sung service và cấu hình cần thiết bằng @Import
+## 5. Adding Required Services and Configurations with @Import
 
-Nếu muốn kiểm thử service cùng repository trong phạm vi slice, có thể import service trực tiếp:
+If you want to test a service together with a repository within the slice scope, you can import the service directly:
 
 ```java
 import org.springframework.boot.data.neo4j.test.autoconfigure.DataNeo4jTest;
@@ -149,9 +149,9 @@ class MovieServiceTest {
 }
 ```
 
-`@Import` đưa đúng class cần thiết vào test context. Các dependency constructor của service, chẳng hạn repository đã được slice tạo, sẽ được inject bình thường.
+`@Import` brings the exact needed class into the test context. The service's constructor dependencies, such as repositories created by the slice, are injected normally.
 
-Nếu cần bean chỉ dùng trong test, có thể khai báo `@TestConfiguration`:
+If you need beans only for testing, you can declare a `@TestConfiguration`:
 
 ```java
 import java.time.Clock;
@@ -169,7 +169,7 @@ class MovieTestConfiguration {
 }
 ```
 
-Sau đó import cấu hình:
+Then import the configuration:
 
 ```java
 @DataNeo4jTest
@@ -182,11 +182,11 @@ class MovieServiceTest {
 }
 ```
 
-Cách này giúp test context có service và test bean cần thiết mà không phải bật toàn bộ component scan của ứng dụng.
+This keeps the required service and test beans in the test context without enabling component scanning across the entire application.
 
-## 6. Bổ sung @ConfigurationProperties
+## 6. Adding @ConfigurationProperties
 
-Nếu service hoặc converter cần một class cấu hình có `@ConfigurationProperties`, hãy đăng ký class đó bằng `@EnableConfigurationProperties`:
+If a service or converter needs a configuration class annotated with `@ConfigurationProperties`, register that class using `@EnableConfigurationProperties`:
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -199,7 +199,7 @@ public record MovieProperties(
 }
 ```
 
-Trong test:
+In the test:
 
 ```java
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -218,41 +218,41 @@ class MovieRepositoryTest {
 }
 ```
 
-`@EnableConfigurationProperties` đăng ký class properties cụ thể. Nếu không khai báo, không nên giả định `@ConfigurationProperties` sẽ được phát hiện tự động trong test slice.
+`@EnableConfigurationProperties` registers the specific properties class. Without declaring it, do not assume `@ConfigurationProperties` will be automatically discovered in the test slice.
 
-Có thể dùng thuộc tính `properties` của `@DataNeo4jTest` để thêm giá trị vào Spring Environment của riêng test. Với bộ cấu hình dài hoặc dùng chung, có thể đặt trong file `application-test.properties` và kích hoạt profile test nếu cấu trúc ứng dụng yêu cầu.
+You can use the `properties` attribute of `@DataNeo4jTest` to add values to the test's Spring Environment. For longer or shared configuration sets, place them in an `application-test.properties` file and activate the test profile if the application structure requires it.
 
-## 7. Điều chỉnh phạm vi bằng các thuộc tính của annotation
+## 7. Adjusting Scope with Annotation Attributes
 
-Ngoài `properties`, annotation có một số thuộc tính để tinh chỉnh test slice:
+Beyond `properties`, the annotation provides several attributes to fine-tune the test slice:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| `includeFilters` | Thêm các loại bean vốn bị bộ lọc slice loại khỏi component scan |
-| `excludeFilters` | Loại thêm bean khỏi phạm vi scan |
-| `useDefaultFilters` | Điều khiển việc dùng bộ lọc mặc định của component scanning |
-| `excludeAutoConfiguration` | Loại một hoặc nhiều auto-configuration khỏi test |
-| `properties` | Thêm property trực tiếp vào Environment của test |
+| `includeFilters` | Adds bean types normally excluded from component scanning by the slice filter |
+| `excludeFilters` | Excludes additional beans from the scan scope |
+| `useDefaultFilters` | Controls whether default component scanning filters are used |
+| `excludeAutoConfiguration` | Excludes one or more auto-configurations from the test |
+| `properties` | Adds properties directly to the test Environment |
 
-Có thể dùng `excludeAutoConfiguration` để loại một auto-configuration cụ thể theo class thực tế của phiên bản Boot đang dùng. Chỉ làm vậy khi biết rõ bean nào không cần và không làm mất hạ tầng mà repository đang phụ thuộc. Nếu test thiếu bean do component scan bị giới hạn, ưu tiên `@Import` hoặc `@EnableConfigurationProperties` trước khi thay đổi bộ lọc toàn cục.
+You can use `excludeAutoConfiguration` to exclude a specific auto-configuration using the actual class for your Boot version. Only do so when you know clearly which beans are unneeded and will not remove infrastructure the repository relies on. If a test is missing a bean due to restricted component scanning, prefer `@Import` or `@EnableConfigurationProperties` before changing global filters.
 
-## 8. @DataNeo4jTest không tạo Neo4j database
+## 8. @DataNeo4jTest Does Not Create a Neo4j Database
 
-Một điểm rất dễ nhầm: test slice tạo Spring infrastructure, nhưng **không tự khởi động hoặc provision Neo4j database** và không tự tạo URI, username hay password kết nối.
+A very common point of confusion: the test slice creates Spring infrastructure, but **does not automatically start or provision a Neo4j database** and does not generate a connection URI, username, or password.
 
-Ứng dụng vẫn cần một database có thể kết nối được. Có thể chọn:
+The application still needs a reachable database. Options include:
 
-- Neo4j Testcontainers: chạy Neo4j trong Docker, phù hợp với integration test gần môi trường thật.
-- Neo4j test harness: khởi chạy Neo4j embedded trong cùng JVM, tiện cho kiểm thử một số extension hoặc procedure; hiệu năng và timing không đại diện chính xác cho server production.
-- Một Neo4j server test đã được cấp sẵn: cấu hình URI và credential riêng cho môi trường test.
+- Neo4j Testcontainers: runs Neo4j in Docker, well suited for integration tests close to production.
+- Neo4j test harness: launches an embedded Neo4j instance inside the same JVM, convenient for testing certain extensions or procedures; performance and timing do not accurately represent a production server.
+- A pre-provisioned test Neo4j server: configure a dedicated URI and credentials for the test environment.
 
-Không trỏ test vào database phát triển hoặc production dùng chung. Các test ghi dữ liệu có thể tạo, cập nhật hoặc xóa node và relationship.
+Do not point tests at shared development or production databases. Write tests can create, update, or delete nodes and relationships.
 
-### 8.1. Cấu hình bằng Spring Boot Service Connection và Testcontainers
+### 8.1. Configuring with Spring Boot Service Connection and Testcontainers
 
-Với Spring Boot hỗ trợ `@ServiceConnection`, có thể để Boot lấy connection details từ Neo4j container. Cần thêm module Testcontainers của Spring Boot và module Neo4j của Testcontainers.
+With Spring Boot supporting `@ServiceConnection`, Boot can obtain connection details directly from the Neo4j container. Add Spring Boot's Testcontainers module and the Testcontainers Neo4j module.
 
-Ví dụ với Testcontainers 2.x và Spring-managed container:
+Example with Testcontainers 2.x and a Spring-managed container:
 
 ```gradle
 dependencies {
@@ -262,7 +262,7 @@ dependencies {
 }
 ```
 
-Ví dụ test:
+Test example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -309,13 +309,13 @@ class MovieRepositoryTest {
 }
 ```
 
-`@ServiceConnection` tạo connection details mà Neo4j auto-configuration có thể sử dụng. Vì container được khai báo như Spring bean, Spring quản lý việc khởi động và dừng container cùng ApplicationContext; điều này phù hợp với cơ chế cache context giữa nhiều test class. Test không cần tự ghi URI và password vào property nếu connection factory nhận được service connection đó.
+`@ServiceConnection` produces connection details that Neo4j auto-configuration can consume. Because the container is declared as a Spring bean, Spring manages starting and stopping the container alongside the ApplicationContext; this integrates smoothly with context caching across multiple test classes. Tests do not need to manually set URI and password properties if the connection factory receives that service connection.
 
-Package của `Neo4jContainer` phụ thuộc major version Testcontainers. Ví dụ trên dùng Testcontainers 2.x; Testcontainers 1.x dùng package cũ `org.testcontainers.containers.Neo4jContainer` và artifact tương ứng. Hãy giữ các module Testcontainers cùng major version.
+The package of `Neo4jContainer` depends on the Testcontainers major version. The example above uses Testcontainers 2.x; Testcontainers 1.x uses the older `org.testcontainers.containers.Neo4jContainer` package and corresponding artifact. Keep Testcontainers modules on the same major version.
 
-### 8.2. Cấu hình bằng DynamicPropertySource
+### 8.2. Configuring with DynamicPropertySource
 
-Nếu không dùng `@ServiceConnection`, có thể đăng ký connection properties động:
+If not using `@ServiceConnection`, you can register connection properties dynamically:
 
 ```java
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -332,13 +332,13 @@ static void neo4jProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Các property được thêm trước khi Spring tạo Driver. Tên property phải khớp cấu hình Spring Boot đang dùng. Nếu test dùng một database có tên riêng, có thể bổ sung `spring.neo4j.database`.
+Properties are added before Spring creates the Driver. Property names must match the Spring Boot configuration in use. If the test uses a named database, you can add `spring.neo4j.database`.
 
-Nếu quản lý container bằng JUnit Testcontainers extension, hãy chú ý vòng đời container và việc Spring cache ApplicationContext giữa các test class. Không để context được tái sử dụng giữ Driver trỏ tới container đã bị dừng. Có thể quản lý container theo vòng đời Spring context hoặc cấu hình test context phù hợp.
+If managing the container with the JUnit Testcontainers extension, pay attention to container lifecycle and Spring caching the ApplicationContext across test classes. Never let a reused context hold a Driver pointing to a container that has already stopped. You can tie the container lifecycle to the Spring context or configure the test context appropriately.
 
-## 9. Ví dụ entity, repository và test slice
+## 9. Entity, Repository, and Test Slice Example
 
-Entity đơn giản:
+Simple entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -413,40 +413,40 @@ class MovieRepositoryTest {
 }
 ```
 
-Test này kiểm tra mapping entity, lưu node và derived query trên database thật. Trong ví dụ thực tế, thêm Testcontainers, test harness hoặc cấu hình Neo4j test server trước khi chạy.
+This test verifies entity mapping, node saving, and derived queries against a real database. In a real project, add Testcontainers, a test harness, or a Neo4j test server configuration before running.
 
-Dùng `@GeneratedValue` trong ví dụ để SDN quản lý ID. Nếu entity dùng business ID do ứng dụng gán, cần thiết kế `@Version` theo quy tắc optimistic locking của SDN; không bỏ qua yêu cầu version chỉ để làm ví dụ test ngắn hơn.
+The example uses `@GeneratedValue` so SDN manages the ID. If an entity uses an application-assigned business ID, design `@Version` according to SDN's optimistic locking rules; do not skip versioning requirements just to shorten a test example.
 
-## 10. Các bean có thể inject trong test slice
+## 10. Beans Available for Injection in the Test Slice
 
-Các bean phổ biến mà test Neo4j có thể sử dụng:
+Common beans a Neo4j test can use:
 
-| Bean | Khi nào dùng |
+| Bean | When to Use |
 | --- | --- |
-| Repository interface | Kiểm tra CRUD, derived query, custom `@Query` |
-| `Neo4jClient` | Chạy Cypher trực tiếp và kiểm tra kết quả thấp hơn tầng repository |
-| `Neo4jTemplate` | Kiểm tra mapping và thao tác entity qua template |
-| `Neo4jMappingContext` | Kiểm tra metadata entity hoặc cấu hình mapping chuyên biệt |
-| `Neo4jTransactionManager` | Kiểm tra transaction imperative |
-| Reactive client/template/repository | Kiểm thử reactive data access nếu dependencies và auto-configuration phù hợp |
+| Repository interface | Testing CRUD, derived queries, custom `@Query` |
+| `Neo4jClient` | Executing Cypher directly and checking results below the repository layer |
+| `Neo4jTemplate` | Testing entity mapping and operations through the template |
+| `Neo4jMappingContext` | Inspecting entity metadata or specialized mapping configuration |
+| `Neo4jTransactionManager` | Testing imperative transactions |
+| Reactive client/template/repository | Testing reactive data access when appropriate dependencies and auto-configurations are present |
 
-Không cần tự khai báo các bean này nếu auto-configuration đã cung cấp chúng. Nếu một bean không được tạo, kiểm tra dependency trên classpath, property kết nối, package scan và các điều kiện của auto-configuration trước khi thêm bean thủ công.
+There is no need to declare these beans manually if auto-configuration already provides them. If a bean is not created, check classpath dependencies, connection properties, package scanning, and auto-configuration conditions before adding a manual bean.
 
-## 11. Transaction mặc định của @DataNeo4jTest
+## 11. Default Transaction Behavior of @DataNeo4jTest
 
-`@DataNeo4jTest` có `@Transactional` ở cấp annotation. Với imperative test, mỗi test method chạy trong test-managed transaction và mặc định rollback khi kết thúc.
+`@DataNeo4jTest` is meta-annotated with `@Transactional`. For imperative tests, each test method runs inside a test-managed transaction and rolls back by default when it finishes.
 
-Điều này giúp test độc lập:
+This keeps tests independent:
 
-1. Test tạo node và relationship.
-2. Repository đọc lại dữ liệu trong cùng transaction.
-3. Assertion kiểm tra kết quả.
-4. Spring rollback transaction sau test.
-5. Test kế tiếp không nhìn thấy thay đổi đã rollback.
+1. The test creates nodes and relationships.
+2. The repository reads the data back within the same transaction.
+3. Assertions verify the results.
+4. Spring rolls back the transaction after the test.
+5. The next test does not see the rolled-back changes.
 
-Không cần xóa dữ liệu trong `@AfterEach` nếu toàn bộ thao tác ghi tham gia đúng test transaction. Tuy nhiên, nếu test dùng Driver/session riêng, transaction thủ công hoặc gọi tới hệ thống ngoài transaction manager, thay đổi có thể không rollback cùng test transaction.
+There is no need to delete data in `@AfterEach` if all write operations properly participate in the test transaction. However, if a test uses a separate Driver/session, manual transactions, or calls external systems outside the transaction manager, changes might not roll back with the test transaction.
 
-Có thể tắt transaction mặc định cho test cần xác minh commit thật hoặc chạy quy trình nhiều transaction:
+You can disable the default transaction for tests that need to verify real commits or run multi-transaction flows:
 
 ```java
 import org.springframework.transaction.annotation.Propagation;
@@ -458,21 +458,21 @@ class NonTransactionalMovieRepositoryTest {
 }
 ```
 
-Khi đã tắt test transaction, test cần tự quản lý dữ liệu: dùng database/container riêng, dọn dữ liệu theo khóa test hoặc tạo database mới cho từng nhóm test. Không dựa vào rollback mặc định nữa.
+Once the test transaction is disabled, the test must manage its own data: use a separate database/container, clean up data by test keys, or recreate the database for each test group. Do not rely on default rollback anymore.
 
-## 12. Lưu ý riêng khi kiểm thử reactive access
+## 12. Special Notes When Testing Reactive Access
 
-SDN có imperative và reactive programming model. Tuy nhiên, transaction test được áp dụng ngầm bởi `@DataNeo4jTest` là imperative transaction. Nó không tự bao bọc publisher reactive để rollback các thao tác reactive.
+SDN supports both imperative and reactive programming models. However, the test transaction implicitly applied by `@DataNeo4jTest` is an imperative transaction. It does not automatically wrap reactive publishers to roll back reactive operations.
 
-Với reactive repository:
+For reactive repositories:
 
-- Không giả định `@Transactional` ở cấp test sẽ rollback các thao tác reactive.
-- Tắt imperative test transaction bằng `@Transactional(propagation = Propagation.NOT_SUPPORTED)`.
-- Nếu cần xác minh reactive transaction, dùng `TransactionalOperator` hoặc service reactive có `@Transactional` với return type `Mono`/`Flux` và reactive transaction manager đúng.
-- Kiểm tra context có `ReactiveNeo4jTransactionManager` hay chưa. Không giả định chỉ cần có reactive repository là reactive transaction manager cũng tự động được tạo; nếu thiếu, khai báo bean này và tạo `TransactionalOperator` từ nó.
-- Subscribe publisher trong test bằng `StepVerifier`; không gọi `block()` để thay thế kiểm thử reactive pipeline.
+- Do not assume test-level `@Transactional` will roll back reactive operations.
+- Disable the imperative test transaction with `@Transactional(propagation = Propagation.NOT_SUPPORTED)`.
+- If you need to verify reactive transactions, use `TransactionalOperator` or a reactive service with `@Transactional` returning `Mono`/`Flux` and the proper reactive transaction manager.
+- Check whether the context has a `ReactiveNeo4jTransactionManager`. Do not assume having a reactive repository automatically creates the reactive transaction manager; if it is missing, declare this bean and build a `TransactionalOperator` from it.
+- Subscribe to publishers in tests using `StepVerifier`; do not call `block()` as a substitute for testing a reactive pipeline.
 
-Ví dụ test không có imperative test transaction:
+Example test without an imperative test transaction:
 
 ```java
 import org.springframework.boot.data.neo4j.test.autoconfigure.DataNeo4jTest;
@@ -487,9 +487,9 @@ class ReactiveMovieRepositoryTest {
 }
 ```
 
-Nếu test cần kiểm tra một nhóm thao tác reactive cùng rollback, có thể dùng `TransactionalOperator`:
+If a test needs to verify a group of reactive operations rolling back together, you can use `TransactionalOperator`:
 
-Ví dụ sau giả định test đã inject `reactiveMovieRepository` và `transactionalOperator`, đồng thời có một `movie` chưa được lưu:
+The following example assumes the test has injected `reactiveMovieRepository` and `transactionalOperator`, and has an unsaved `movie`:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -504,28 +504,28 @@ StepVerifier.create(transactionalOperator.transactional(work))
     .verify();
 ```
 
-Sau khi publisher kết thúc, dùng reactive repository đọc lại dữ liệu để xác nhận transaction đã rollback. Test phải được cấu hình reactive transaction manager phù hợp; không dùng imperative `Neo4jTransactionManager` để thay thế.
+After the publisher completes, use the reactive repository to read the data back and confirm the transaction rolled back. The test must be configured with the appropriate reactive transaction manager; do not use the imperative `Neo4jTransactionManager` as a substitute.
 
-## 13. Khi nào cần @SpringBootTest thay cho @DataNeo4jTest?
+## 13. When to Choose @SpringBootTest Instead of @DataNeo4jTest?
 
-Chọn annotation theo phạm vi muốn xác minh:
+Choose the annotation based on the scope you want to verify:
 
-| Nhu cầu | Annotation phù hợp |
+| Need | Appropriate Annotation |
 | --- | --- |
-| Mapping node/relationship, repository CRUD và query | `@DataNeo4jTest` |
-| Repository kết hợp với `Neo4jClient` hoặc template | `@DataNeo4jTest` |
-| Service nghiệp vụ có thể import riêng vào test slice | `@DataNeo4jTest` + `@Import` |
-| Controller, security, web filter và HTTP endpoint | `@SpringBootTest` hoặc `@WebMvcTest`/`@WebFluxTest` kết hợp cấu hình phù hợp |
-| Kiểm tra toàn bộ application context và wiring giữa nhiều module | `@SpringBootTest` |
-| Kiểm tra cấu hình production gần như nguyên vẹn cùng database thật | `@SpringBootTest` + Testcontainers |
+| Node/relationship mapping, repository CRUD, and queries | `@DataNeo4jTest` |
+| Repository combined with `Neo4jClient` or template | `@DataNeo4jTest` |
+| Business service that can be imported individually into the test slice | `@DataNeo4jTest` + `@Import` |
+| Controllers, security, web filters, and HTTP endpoints | `@SpringBootTest` or `@WebMvcTest`/`@WebFluxTest` with appropriate configuration |
+| Verifying the full application context and wiring across multiple modules | `@SpringBootTest` |
+| Testing near-production configuration against a real database | `@SpringBootTest` + Testcontainers |
 
-`@SpringBootTest` tạo context rộng hơn, thường bao gồm component scan của ứng dụng và các auto-configuration liên quan đến toàn bộ application. Nó phù hợp với integration test ở cấp ứng dụng nhưng thời gian khởi động và số dependency cần chuẩn bị thường lớn hơn.
+`@SpringBootTest` creates a broader context, usually including application component scanning and auto-configurations across the whole application. It suits application-level integration tests, though startup time and required dependencies are typically larger.
 
-Nếu chỉ cần kiểm tra repository, dùng full context có thể làm test chậm và khiến lỗi của web, security hoặc một service không liên quan che khuất lỗi data layer.
+If you only need to test a repository, using a full context can slow down tests and let failures in web, security, or unrelated services obscure data-layer issues.
 
-## 14. Kiểm tra chính phạm vi context được nạp
+## 14. Verifying the Loaded Context Scope Directly
 
-Khi không chắc một bean có được đưa vào slice hay không, có thể kiểm tra trực tiếp ApplicationContext:
+When unsure whether a bean is included in the slice, you can inspect the ApplicationContext directly:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -552,73 +552,73 @@ class Neo4jSliceScopeTest {
 }
 ```
 
-Đoạn test minh họa hành vi mặc định khi `MovieService` không được import và không có filter bổ sung. Nếu class service được import bởi một cấu hình khác, assertion thứ hai cần phản ánh cấu hình thực tế.
+This snippet illustrates the default behavior when `MovieService` is not imported and no extra filters are configured. If the service class is imported by another configuration, the second assertion should reflect the actual configuration.
 
-Có thể dùng cách tương tự để xác minh converter, configuration properties hoặc bean test đã được import đúng chưa. Đây là cách chẩn đoán trực tiếp khi test fail với lỗi `NoSuchBeanDefinitionException`.
+You can use the same approach to verify whether converters, configuration properties, or test beans were imported properly. It is a direct diagnostic when a test fails with `NoSuchBeanDefinitionException`.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 | --- | --- | --- |
-| Không import được `DataNeo4jTest` | Dùng package của Boot 3 trong dự án Boot 4 hoặc thiếu module test | Kiểm tra Boot version và dependency |
-| Repository không được inject | Repository nằm ngoài package scan hoặc không được bật | Đặt test dưới package gốc phù hợp hoặc cấu hình repository scan |
-| Service không được inject | `@Service` thông thường bị slice filter loại | Dùng `@Import(Service.class)` |
-| Converter hoặc custom config không có | Cấu hình không thuộc phạm vi mặc định | Import cấu hình cần thiết |
-| `@ConfigurationProperties` bean bị thiếu | Test slice không tự scan properties class | Dùng `@EnableConfigurationProperties` |
-| Test context khởi động nhưng không kết nối được Neo4j | Chưa cấu hình URI/credential hoặc database chưa chạy | Dùng Testcontainers, harness hoặc server test |
-| Nghĩ test slice tạo embedded database | Nhầm test infrastructure với database runtime | Cung cấp database riêng |
-| Dữ liệu test còn lại sau khi chạy | Thao tác ghi không tham gia test transaction hoặc đã tắt rollback | Kiểm tra transaction manager và cleanup |
-| Reactive test không rollback | Test transaction mặc định là imperative | Dùng NOT_SUPPORTED và TransactionalOperator |
-| Test context tải quá nhiều bean | Dùng `@SpringBootTest` cho bài test repository đơn giản | Dùng `@DataNeo4jTest` |
-| Context giữ connection tới container đã dừng | Container lifecycle ngắn hơn Spring context cache | Quản lý container theo context hoặc điều chỉnh cache/lifecycle |
-| Test chạy được riêng nhưng fail cả suite | Dữ liệu dùng chung hoặc test phụ thuộc thứ tự | Cô lập database và loại bỏ shared mutable state |
+| Cannot import `DataNeo4jTest` | Using Boot 3 package in a Boot 4 project or missing the test module | Check Boot version and dependencies |
+| Repository not injected | Repository is outside the package scan or not enabled | Place test under the right root package or configure repository scanning |
+| Service not injected | Regular `@Service` is excluded by slice filters | Use `@Import(Service.class)` |
+| Converter or custom config missing | Configuration is outside default slice scope | Import the required configuration |
+| `@ConfigurationProperties` bean missing | Test slice does not automatically scan properties classes | Use `@EnableConfigurationProperties` |
+| Test context starts but cannot connect to Neo4j | URI/credentials not configured or database not running | Use Testcontainers, harness, or test server |
+| Assuming test slice creates an embedded database | Confusing test infrastructure with database runtime | Provision a separate database |
+| Test data remains after execution | Writes did not join the test transaction or rollback was disabled | Check transaction manager and cleanup |
+| Reactive test does not roll back | Default test transaction is imperative | Use NOT_SUPPORTED and TransactionalOperator |
+| Test context loads too many beans | Using `@SpringBootTest` for a simple repository test | Use `@DataNeo4jTest` |
+| Context holds connection to stopped container | Container lifecycle is shorter than Spring context cache | Manage container with context or adjust cache/lifecycle |
+| Tests pass individually but fail in a suite | Shared data or test order dependency | Isolate database and eliminate shared mutable state |
 
-## 16. Quy trình chọn và cấu hình test slice
+## 16. Process for Choosing and Configuring the Test Slice
 
-Khi tạo test cho một tính năng SDN, có thể đi theo trình tự:
+When creating tests for an SDN feature, you can follow this sequence:
 
-1. Xác định chỉ cần test mapping/repository hay cần toàn bộ application context.
-2. Chọn `@DataNeo4jTest` nếu phạm vi chính là Neo4j data layer.
-3. Kiểm tra package annotation và module test theo Spring Boot version.
-4. Đặt test trong package có thể tìm thấy `@SpringBootConfiguration` của ứng dụng.
-5. Xác nhận repository và entity thuộc package scan.
-6. Bổ sung service/configuration bằng `@Import`; bổ sung properties bằng `@EnableConfigurationProperties`.
-7. Cấp Neo4j test database riêng qua Testcontainers, test harness hoặc server test.
-8. Kiểm tra test imperative có rollback đúng không.
-9. Nếu dùng reactive, tắt imperative test transaction và thiết lập reactive transaction test riêng.
-10. Chỉ chuyển sang `@SpringBootTest` khi test cần xác minh wiring hoặc hành vi ở cấp ứng dụng.
+1. Determine whether you only need to test mapping/repositories or the entire application context.
+2. Choose `@DataNeo4jTest` if the primary scope is the Neo4j data layer.
+3. Verify the annotation package and test module for your Spring Boot version.
+4. Place the test in a package where it can locate the application's `@SpringBootConfiguration`.
+5. Confirm repositories and entities are within the package scan.
+6. Add services/configurations via `@Import`; add properties via `@EnableConfigurationProperties`.
+7. Provide a dedicated Neo4j test database via Testcontainers, test harness, or a test server.
+8. Verify that imperative tests roll back properly.
+9. If using reactive, disable the imperative test transaction and set up dedicated reactive transaction tests.
+10. Only switch to `@SpringBootTest` when tests need to verify application-level wiring or behavior.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. `@DataNeo4jTest` là test slice hay full application context?
-2. Annotation tự động quét những loại entity nào?
-3. Vì sao một class `@Service` không được inject mặc định?
-4. Làm thế nào import một service vào test slice?
-5. Làm thế nào đăng ký `@ConfigurationProperties` trong test?
-6. Package của `@DataNeo4jTest` khác nhau thế nào giữa Boot 3 và Boot 4?
-7. Những nhóm auto-configuration Neo4j nào được bật trong slice?
-8. Vì sao test context không đồng nghĩa Neo4j database đã được khởi động?
-9. Testcontainers `@ServiceConnection` giúp cấu hình kết nối thế nào?
-10. Vì sao imperative test transaction rollback khi test kết thúc?
-11. Vì sao rollback mặc định không áp dụng cho reactive access?
-12. Khi nào nên chọn `@SpringBootTest` thay vì `@DataNeo4jTest`?
-13. Làm thế nào xác minh một bean có thực sự nằm trong ApplicationContext?
-14. Vì sao cần cô lập database khi chạy test song song?
+1. Is `@DataNeo4jTest` a test slice or a full application context?
+2. Which entity types does the annotation automatically scan?
+3. Why is a `@Service` class not injected by default?
+4. How do you import a service into the test slice?
+5. How do you register `@ConfigurationProperties` in a test?
+6. How does the package of `@DataNeo4jTest` differ between Boot 3 and Boot 4?
+7. Which Neo4j auto-configuration groups are enabled in the slice?
+8. Why does having a test context not mean a Neo4j database has been started?
+9. How does Testcontainers `@ServiceConnection` help configure the connection?
+10. Why does an imperative test transaction roll back when a test finishes?
+11. Why does default rollback not apply to reactive access?
+12. When should you choose `@SpringBootTest` instead of `@DataNeo4jTest`?
+13. How do you verify whether a bean is actually present in the ApplicationContext?
+14. Why do you need database isolation when running tests in parallel?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot 3.5 – DataNeo4jTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/data/neo4j/DataNeo4jTest.html)
 - [Spring Boot 4.0 – DataNeo4jTest API](https://docs.spring.io/spring-boot/4.0/api/java/org/springframework/boot/data/neo4j/test/autoconfigure/DataNeo4jTest.html)
-- [Spring Boot 3.5 – Test Slices và auto-configuration](https://docs.spring.io/spring-boot/3.5/appendix/test-auto-configuration/slices.html)
-- [Spring Boot 4.0 – Test Slices và auto-configuration](https://docs.spring.io/spring-boot/4.0/appendix/test-auto-configuration/slices.html)
+- [Spring Boot 3.5 – Test Slices and Auto-configuration](https://docs.spring.io/spring-boot/3.5/appendix/test-auto-configuration/slices.html)
+- [Spring Boot 4.0 – Test Slices and Auto-configuration](https://docs.spring.io/spring-boot/4.0/appendix/test-auto-configuration/slices.html)
 - [Spring Data Neo4j – Testing with Spring Boot and @DataNeo4jTest](https://docs.spring.io/spring-data/neo4j/reference/testing/testing-with-spring-boot.html)
-- [Spring Boot – Testcontainers và Service Connections](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html)
+- [Spring Boot – Testcontainers and Service Connections](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html)
 - [Spring Boot – Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)
 
-## Kết luận
+## Conclusion
 
-`@DataNeo4jTest` tạo một test slice tập trung vào SDN: nó nạp auto-configuration liên quan đến Neo4j, quét entity và repository, đồng thời cung cấp client, template và transaction infrastructure phù hợp. Các service, component và `@ConfigurationProperties` thông thường không tự động được đưa vào context; hãy import hoặc bật đúng class mà test cần.
+`@DataNeo4jTest` creates a focused test slice for SDN: it loads Neo4j-related auto-configurations, scans entities and repositories, and provides the appropriate client, template, and transaction infrastructure. Regular services, components, and `@ConfigurationProperties` are not automatically included in the context; import or enable the exact classes the test needs.
 
-Test slice không khởi động hoặc provision Neo4j database. Hãy cấp một Neo4j test database riêng bằng Testcontainers, test harness hoặc server test và cấu hình connection details trước khi Spring tạo Driver. Với imperative access, test transaction mặc định rollback khi kết thúc; với reactive access, cần tắt imperative test transaction và quản lý reactive transaction bằng `TransactionalOperator` khi cần kiểm tra atomicity.
+The test slice does not start or provision a Neo4j database. Supply a dedicated Neo4j test database via Testcontainers, a test harness, or a test server and configure connection details before Spring creates the Driver. For imperative access, test transactions roll back by default when tests finish; for reactive access, disable the imperative test transaction and manage reactive transactions with `TransactionalOperator` when testing atomicity.
 
-Chọn `@DataNeo4jTest` cho mapping và repository, mở rộng context có chủ đích khi cần service hoặc converter, và dùng `@SpringBootTest` cho các kiểm thử cần toàn bộ ứng dụng. Hiểu rõ ranh giới cấu hình giúp test nhanh hơn, dễ chẩn đoán hơn và phản ánh đúng thành phần mà bài test muốn xác minh.
+Choose `@DataNeo4jTest` for mapping and repositories, deliberately expand the context when services or converters are needed, and use `@SpringBootTest` for tests requiring the entire application. Understanding configuration boundaries keeps tests faster, easier to diagnose, and accurately targeted at the component being verified.

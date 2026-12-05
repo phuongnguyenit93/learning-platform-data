@@ -1,12 +1,12 @@
-# Vai trò SortAccessor và bộ so sánh thuộc tính
+# Role of SortAccessor and Property Comparators
 
-Trong Spring Data KeyValue, `Sort` mô tả thứ tự mà ứng dụng muốn nhận, còn `Comparator` là thành phần thực hiện phép so sánh giữa hai entity. `SortAccessor` đứng giữa hai phần này: nó đọc cấu hình sort từ `KeyValueQuery` và chuyển cấu hình đó thành dạng mà `QueryEngine` có thể sử dụng.
+In Spring Data KeyValue, `Sort` describes the order the application wants to receive, while `Comparator` is the component that performs the comparison between two entities. `SortAccessor` sits between these two parts: it reads the sort configuration from `KeyValueQuery` and converts that configuration into a form usable by `QueryEngine`.
 
-Sự phân tách này giúp cùng một ý định sắp xếp có thể được chuyển đổi theo cách phù hợp với query engine. Với luồng mặc định dùng SpEL, Spring Data KeyValue tạo `SpelPropertyComparator`. Khi dùng accessor dựa trên Spring Data `PropertyPath`, comparator có thể đọc giá trị theo đường dẫn thuộc tính mà không cần diễn giải đường dẫn bằng SpEL.
+This separation allows the same sort intent to be translated in a way suited to the query engine. With the default SpEL-based flow, Spring Data KeyValue creates a `SpelPropertyComparator`. When using an accessor based on Spring Data `PropertyPath`, the comparator can read values along a property path without interpreting the path via SpEL.
 
-## Sort và Comparator giải quyết hai việc khác nhau
+## Sort and Comparator Solve Two Different Problems
 
-`Sort` là mô tả khai báo gồm một hoặc nhiều `Sort.Order`. Mỗi order xác định property, chiều tăng/giảm và các tùy chọn như xử lý chữ hoa/thường hoặc giá trị null. Ví dụ:
+`Sort` is a declarative description consisting of one or more `Sort.Order` instances. Each order specifies a property, ascending/descending direction, and options such as case sensitivity or null value handling. For example:
 
 ~~~java
 Sort sort = Sort.by(
@@ -16,25 +16,25 @@ Sort sort = Sort.by(
 );
 ~~~
 
-Đoạn mã yêu cầu sắp xếp theo tên danh mục tăng dần, giá giảm dần và ID tăng dần. Thứ tự các `Sort.Order` xác định mức ưu tiên: tiêu chí sau chỉ được dùng khi các tiêu chí trước cho kết quả bằng nhau.
+This snippet requests sorting by ascending category name, descending price, and ascending ID. The order of `Sort.Order` instances determines priority: subsequent criteria are only used when preceding criteria yield equal values.
 
-`Comparator<T>` là hợp đồng Java nhận hai đối tượng và trả về số âm, số dương hoặc 0 để biểu thị thứ tự tương đối. Nó cần lấy giá trị từ từng entity theo property được yêu cầu, so sánh hai giá trị và áp dụng chiều sắp xếp. `Sort` không tự đọc thuộc tính và `Comparator` không tự biết cấu hình sort nào cần thực hiện.
+`Comparator<T>` is a Java contract that takes two objects and returns a negative number, positive number, or 0 to represent relative order. It must extract the value from each entity for the requested property, compare the two values, and apply the sort direction. `Sort` does not read properties by itself, and `Comparator` does not know on its own which sort configuration needs to be executed.
 
-## SortAccessor nằm ở đâu trong luồng truy vấn?
+## Where Does SortAccessor Sit in the Query Flow?
 
-`KeyValueQuery` giữ criteria và có thể mang thêm một đối tượng `Sort`. Khi template chuyển query xuống query engine, sort accessor đọc phần sort đó và chuyển đổi nó thành representation mà query engine mong đợi.
+`KeyValueQuery` holds the criteria and can carry a `Sort` object. When the template passes the query down to the query engine, the sort accessor reads that sort portion and converts it into the representation expected by the query engine.
 
 ~~~mermaid
 flowchart TD
     A["Sort.by(...)"] --> B["KeyValueQuery.setSort(...)"]
     B --> C["SortAccessor.resolve(query)"]
-    C --> D["Comparator hoặc sort representation"]
+    C --> D["Comparator or sort representation"]
     D --> E["QueryEngine"]
-    E --> F["Sắp xếp các entity phù hợp"]
-    F --> G["Kết quả trả về"]
+    E --> F["Sort matching entities"]
+    F --> G["Returned result"]
 ~~~
 
-Interface có dạng tổng quát:
+The interface has the general form:
 
 ~~~java
 public interface SortAccessor<T> {
@@ -42,28 +42,28 @@ public interface SortAccessor<T> {
 }
 ~~~
 
-Kiểu `T` biểu diễn kết quả chuyển đổi mà query engine sử dụng. Các accessor dựng sẵn của Spring Data KeyValue trả về `Comparator<?>`. Nếu query không khai báo `Sort`, `resolve(query)` trả về `null`, báo hiệu không có comparator sort được chỉ định.
+The type `T` represents the converted result used by the query engine. Built-in Spring Data KeyValue accessors return `Comparator<?>`. If the query does not declare a `Sort`, `resolve(query)` returns `null`, indicating no sort comparator was specified.
 
-Vì `SortAccessor` không buộc mọi query engine dùng cùng một kiểu representation, adapter hoặc query engine tùy chỉnh có thể chuyển `Sort` sang dạng riêng phù hợp với backend. Một backend có thể chuyển sort xuống câu lệnh native; adapter trong bộ nhớ có thể cần comparator để sắp xếp các object đã đọc.
+Because `SortAccessor` does not force every query engine to use the same representation type, a custom adapter or query engine can translate `Sort` into a backend-specific format. One backend might push sorting down to native commands; an in-memory adapter might need a comparator to sort already-read objects.
 
-## Hai accessor dựng sẵn
+## Two Built-In Accessors
 
-Spring Data KeyValue cung cấp hai implementation đáng chú ý:
+Spring Data KeyValue provides two notable implementations:
 
-| Accessor | Comparator được tạo | Cách đọc thuộc tính |
+| Accessor | Created Comparator | How Properties Are Read |
 |---|---|---|
-| `SpelSortAccessor` | `SpelPropertyComparator` | Dùng biểu thức Spring Expression Language |
-| `PathSortAccessor` | `PropertyPathComparator` | Dùng Spring Data `PropertyPath` để lấy giá trị |
+| `SpelSortAccessor` | `SpelPropertyComparator` | Uses Spring Expression Language expressions |
+| `PathSortAccessor` | `PropertyPathComparator` | Uses Spring Data `PropertyPath` to fetch values |
 
-`SpelSortAccessor` nhận một `SpelExpressionParser`. Khi giải quyết sort, nó tạo comparator có khả năng đánh giá đường dẫn thuộc tính bằng SpEL. Đây là cách phù hợp với query engine SpEL và cũng là cách sắp xếp được mô tả trong cấu hình Template mặc định.
+`SpelSortAccessor` takes a `SpelExpressionParser`. When resolving sort, it creates a comparator capable of evaluating property paths via SpEL. This fits the SpEL query engine and is also the sorting approach described in the default Template configuration.
 
-`PathSortAccessor` được cung cấp từ Spring Data KeyValue 3.1.10. Nó tạo comparator dựa trên `PropertyPath`, tức đường dẫn thuộc tính đã được phân tích theo quy tắc Spring Data. Cách này hữu ích khi query engine muốn đọc thuộc tính bằng cơ chế property path của Spring Data.
+`PathSortAccessor` is provided starting from Spring Data KeyValue 3.1.10. It creates a comparator based on `PropertyPath`, i.e., a property path parsed according to Spring Data rules. This approach is useful when the query engine wants to read properties using Spring Data's property path mechanism.
 
-Không nên thay accessor chỉ vì tên class có vẻ phù hợp. Accessor phải tương thích với query engine đang thực thi query. Nếu query engine mong đợi một representation khác, việc cấu hình sai accessor có thể làm sort không được áp dụng hoặc khiến truy vấn thất bại.
+Do not swap accessors simply because a class name looks appealing. The accessor must be compatible with the query engine executing the query. If the query engine expects a different representation, misconfiguring the accessor can cause sorting to be skipped or make queries fail.
 
-## SpelPropertyComparator: so sánh bằng biểu thức SpEL
+## SpelPropertyComparator: Comparing via SpEL Expressions
 
-`SpelPropertyComparator<T>` triển khai `Comparator<T>` và sử dụng `SpelExpression` để đọc giá trị theo property path. Constructor nhận đường dẫn thuộc tính cùng `SpelExpressionParser`:
+`SpelPropertyComparator<T>` implements `Comparator<T>` and uses `SpelExpression` to read values along a property path. The constructor takes the property path and a `SpelExpressionParser`:
 
 ~~~java
 import org.springframework.data.keyvalue.core.SpelPropertyComparator;
@@ -76,13 +76,13 @@ Comparator<Product> byPrice =
         ).asc();
 ~~~
 
-Comparator có thể đặt chiều bằng `asc()` hoặc `desc()`; các phương thức `nullsFirst()` và `nullsLast()` mô tả vị trí của giá trị null. Trong ứng dụng thông thường, không cần tự tạo comparator nếu query engine đã được cấu hình với `SpelSortAccessor`; `Sort` trong query là đủ để engine tạo comparator phù hợp.
+The comparator can set direction with `asc()` or `desc()`; `nullsFirst()` and `nullsLast()` describe null value placement. In typical applications, you do not need to instantiate comparators manually if the query engine is already configured with `SpelSortAccessor`; `Sort` in the query is enough for the engine to create the appropriate comparator.
 
-SpEL cũng cho phép đường dẫn lồng nhau. Ví dụ `category.name` đọc `name` từ đối tượng `Category` được tham chiếu bởi entity `Product`. Khi dùng SpEL để sắp xếp, tài liệu Spring Data KeyValue yêu cầu entity có getter và setter cho các thuộc tính được truy cập. Hãy kiểm tra cả root property lẫn property ở các object lồng nhau.
+SpEL also supports nested paths. For example, `category.name` reads `name` from the `Category` object referenced by the `Product` entity. When using SpEL for sorting, Spring Data KeyValue documentation requires entities to have getters and setters for accessed properties. Check both root properties and properties on nested objects.
 
-## PropertyPathComparator: so sánh theo PropertyPath
+## PropertyPathComparator: Comparing via PropertyPath
 
-`PropertyPathComparator<T>` cũng triển khai `Comparator<T>`, nhưng lấy giá trị theo một `PropertyPath` rồi so sánh hai giá trị đó. Ví dụ tạo comparator theo đường dẫn lồng nhau:
+`PropertyPathComparator<T>` also implements `Comparator<T>`, but fetches values along a `PropertyPath` and compares those two values. Example creating a comparator for a nested path:
 
 ~~~java
 import org.springframework.data.keyvalue.core.PropertyPathComparator;
@@ -91,13 +91,13 @@ Comparator<Product> byCategoryName =
         new PropertyPathComparator<Product>("category.name").asc();
 ~~~
 
-Comparator này có các tùy chọn `asc()`, `desc()`, `nullsFirst()` và `nullsLast()`. Nó tập trung vào việc phân giải đường dẫn thuộc tính bằng Spring Data thay vì tạo biểu thức SpEL cho đường dẫn.
+This comparator provides `asc()`, `desc()`, `nullsFirst()`, and `nullsLast()` options. It focuses on resolving property paths using Spring Data rather than constructing SpEL expressions for paths.
 
-Property path phải hợp lệ đối với kiểu entity. Với đường dẫn `category.name`, `Product` phải có property `category`, kiểu của property đó phải có property `name`, và các giá trị cần so sánh phải tương thích. Đường dẫn sai hoặc giá trị không thể so sánh có thể làm quá trình sort thất bại khi comparator được thực thi.
+The property path must be valid for the entity type. For the path `category.name`, `Product` must have a `category` property, that property's type must have a `name` property, and compared values must be compatible. Invalid paths or incomparable values can cause sorting to fail when the comparator executes.
 
-## Áp dụng Sort vào KeyValueTemplate
+## Applying Sort to KeyValueTemplate
 
-Khi dùng `KeyValueTemplate`, ứng dụng mô tả thứ tự trên `KeyValueQuery`, sau đó truyền query cùng kiểu entity cho operations:
+When using `KeyValueTemplate`, the application specifies ordering on `KeyValueQuery`, then passes the query and entity type to operations:
 
 ~~~java
 import java.util.List;
@@ -118,13 +118,13 @@ query.setSort(Sort.by(
 List<Product> products = operations.find(query, Product.class);
 ~~~
 
-Ở đây, criteria chọn sản phẩm đang hoạt động; sort xác định thứ tự của tập kết quả. Khi không tùy chỉnh query engine, Template API mô tả việc sắp xếp bằng `SpelPropertyComparator` được tạo từ phần `Sort`. Vì vậy, getter và setter cần có cho các property mà SpEL truy cập.
+Here, criteria select active products; sort determines the order of the result set. Without customizing the query engine, the Template API handles sorting via `SpelPropertyComparator` created from the `Sort` part. Therefore, getters and setters are required for properties accessed by SpEL.
 
-Sort có thể được đặt trực tiếp bằng `Sort.by`, ghép nhiều order hoặc truyền qua API repository có tham số `Sort`. Dù dùng cách nào, thứ tự cuối cùng vẫn phụ thuộc accessor, query engine và khả năng của adapter.
+Sort can be set directly using `Sort.by`, by chaining multiple orders, or passed through repository APIs with a `Sort` parameter. Regardless of the approach, the final order still depends on the accessor, query engine, and adapter capabilities.
 
-## Cấu hình SortAccessor cho Map Repository
+## Configuring SortAccessor for Map Repositories
 
-`@EnableMapRepositories` có thuộc tính `sortAccessor` để cấu hình accessor dùng khi sắp xếp kết quả. Thuộc tính này có từ phiên bản 3.1.10:
+`@EnableMapRepositories` has a `sortAccessor` attribute to configure the accessor used when sorting results. This attribute has been available since version 3.1.10:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -140,13 +140,13 @@ public class MapRepositoryConfiguration {
 }
 ~~~
 
-Ví dụ chọn `PathSortAccessor` cho cấu hình repository Map. Query engine factory phải sử dụng accessor đã cấu hình; khi cả query engine factory và sort accessor được cấu hình, Spring Data truyền accessor đó vào quá trình tạo query engine. Nếu đang dùng cấu hình query engine riêng, hãy xác nhận factory của bạn thực sự tiếp nhận và sử dụng accessor.
+This example selects `PathSortAccessor` for the Map repository configuration. The query engine factory must use the configured accessor; when both a query engine factory and a sort accessor are configured, Spring Data passes that accessor into query engine creation. If using a custom query engine configuration, confirm that your factory actually accepts and uses the accessor.
 
-Với Template được tạo thủ công, có thể cấu hình query engine bằng accessor phù hợp. Ví dụ `SpelQueryEngine` có constructor nhận `SortAccessor`; `SpelSortAccessor` có constructor nhận `SpelExpressionParser`. Chọn cặp engine/accessor đồng nhất thay vì kết hợp tùy ý các implementation.
+For a manually constructed Template, you can configure the query engine with a suitable accessor. For instance, `SpelQueryEngine` has a constructor taking `SortAccessor`; `SpelSortAccessor` has a constructor taking `SpelExpressionParser`. Choose a matching engine/accessor pair instead of arbitrarily mixing implementations.
 
-## Chiều sắp xếp, nhiều thuộc tính và tie-breaker
+## Sort Direction, Multiple Properties, and Tie-Breakers
 
-Mỗi `Sort.Order` có thể khai báo chiều tăng hoặc giảm. Nhiều order được áp dụng theo thứ tự ưu tiên:
+Each `Sort.Order` can declare an ascending or descending direction. Multiple orders are applied in priority order:
 
 ~~~java
 Sort sort = Sort.by(
@@ -156,73 +156,73 @@ Sort sort = Sort.by(
 );
 ~~~
 
-Ví dụ này xếp mức ưu tiên cao trước, sau đó thời điểm tạo cũ trước, cuối cùng dùng ID tăng dần để phân định những bản ghi còn bằng nhau. Tiêu chí phụ duy nhất giúp kết quả có thứ tự toàn phần, đặc biệt hữu ích khi kết hợp với phân trang.
+This example puts higher priorities first, then older creation timestamps first, and finally uses ascending ID to break ties among remaining equal records. A unique secondary criterion gives results a total order, which is especially useful when combined with pagination.
 
-Nếu chỉ sort theo `priority`, hai entity cùng mức ưu tiên có thể có thứ tự tương đối không xác định. Không nên dựa vào thứ tự duyệt của Map để phá hòa. Hãy thêm thuộc tính duy nhất như ID làm order cuối.
+If sorting only by `priority`, two entities with the same priority may have an undefined relative order. Do not rely on Map iteration order to break ties. Add a unique property such as ID as the final order.
 
-## Giá trị null và kiểu dữ liệu có thể so sánh
+## Null Values and Comparable Data Types
 
-Comparator cần biết cách xử lý khi giá trị của property là null. Spring Data KeyValue cung cấp `nullsFirst()` và `nullsLast()` trên các comparator thuộc tính; `Sort.Order` cũng có thể mô tả gợi ý xử lý null. Hãy kiểm thử trên accessor và adapter thực tế vì backend khác nhau có thể diễn giải null theo cách riêng.
+The comparator needs to know how to handle a `null` property value. Spring Data KeyValue provides `nullsFirst()` and `nullsLast()` on property comparators; `Sort.Order` can also express null-handling hints. Test on the actual accessor and adapter because different backends may interpret nulls in their own ways.
 
-Các giá trị lấy ra từ property cũng phải có thể so sánh. Ví dụ:
+Extracted property values must also be comparable. For example:
 
-- Giá tiền nên dùng kiểu số như `BigDecimal`, tránh lưu số dưới dạng chuỗi rồi so sánh từ điển.
-- Ngày giờ cần dùng kiểu thời gian nhất quán và thống nhất múi giờ.
-- Chuỗi cần quy định rõ phân biệt hoa/thường và quy tắc locale nếu kết quả ảnh hưởng nghiệp vụ.
-- Property lồng nhau cần xử lý trường hợp object trung gian null.
+- Prices should use numeric types such as `BigDecimal`; avoid storing numbers as strings and comparing lexicographically.
+- Dates and times need a consistent time type and unified timezone convention.
+- Strings require clear specification of case sensitivity and locale rules if ordering affects business logic.
+- Nested properties must handle null intermediate objects.
 
-Nếu accessor dùng SpEL, hãy kiểm tra getter/setter và đường dẫn property. Nếu dùng PropertyPath, hãy kiểm tra đường dẫn được phân giải đúng theo metadata của Spring Data. Không giả định việc tạo được `Sort` đồng nghĩa mọi đường dẫn đều hợp lệ.
+If the accessor uses SpEL, check getters/setters and property paths. If using PropertyPath, verify the path resolves properly against Spring Data metadata. Do not assume that constructing a `Sort` means every path is valid.
 
-## SortAccessor và hiệu năng
+## SortAccessor and Performance
 
-Sort accessor chỉ chuyển mô tả sort thành comparator hoặc representation khác; nó không tự tạo index và cũng không quyết định backend sắp xếp ở đâu. Query engine cùng adapter quyết định cách thực thi.
+The sort accessor only converts the sort description into a comparator or another representation; it does not create indexes and does not decide where the backend sorts. The query engine together with the adapter determines execution.
 
-Với Map adapter cơ bản, dữ liệu thường nằm trong Map dựa trên `ConcurrentHashMap`. Map không bảo đảm thứ tự duyệt theo thuộc tính entity. Khi cần sort, query engine có thể phải xét các entity phù hợp và thực hiện so sánh trong bộ nhớ. Chi phí phụ thuộc số lượng phần tử, số tiêu chí sort và cách comparator đọc property.
+With the basic Map adapter, data typically resides in a `ConcurrentHashMap`-backed Map. A Map does not guarantee iteration order by entity property. When sorting is required, the query engine may have to inspect matching entities and compare them in memory. Cost depends on the number of elements, number of sort criteria, and how the comparator reads properties.
 
-Với backend có khả năng sort native, adapter có thể chuyển yêu cầu xuống backend để tận dụng index hoặc cơ chế sắp xếp riêng. Vì vậy, không thể suy ra chi phí sort của backend chỉ từ việc ứng dụng dùng cùng interface `Sort`.
+With a backend capable of native sorting, the adapter can push the request down to the backend to leverage indexes or native sorting mechanisms. Thus, you cannot infer backend sorting cost solely from the fact that the application uses the same `Sort` interface.
 
-Một số nguyên tắc thực tế:
+Some practical guidelines:
 
-1. Chỉ sắp xếp trên các property có ý nghĩa nghiệp vụ và cần thiết cho kết quả.
-2. Dùng ID hoặc khóa duy nhất làm tiêu chí cuối nếu kết quả cần ổn định.
-3. Hạn chế sort theo đường dẫn lồng nhau sâu khi keyspace lớn.
-4. Kiểm thử null, kiểu dữ liệu không đồng nhất và object trung gian null.
-5. Đo thời gian và bộ nhớ trên số lượng dữ liệu gần với môi trường triển khai.
-6. Nếu sort động đến từ request, ánh xạ sang danh sách property được cho phép thay vì chuyển nguyên chuỗi đầu vào thành property path.
+1. Only sort on properties that have business meaning and are necessary for the result.
+2. Use ID or a unique key as the final criterion if stable ordering is needed.
+3. Limit sorting by deeply nested paths when the keyspace is large.
+4. Test nulls, inconsistent data types, and null intermediate objects.
+5. Measure time and memory on data volumes close to production.
+6. If dynamic sorting comes from requests, map to an allowed property list instead of converting raw input strings directly into property paths.
 
-## Kiểm thử SortAccessor và comparator
+## Testing SortAccessor and Comparators
 
-Nên tách kiểm thử comparator khỏi kiểm thử tích hợp query engine:
+Separate comparator unit tests from query engine integration tests:
 
-| Phạm vi | Nội dung cần kiểm tra |
+| Scope | What to Test |
 |---|---|
-| Comparator đơn | Hai giá trị khác nhau được so sánh đúng chiều |
-| Nhiều tiêu chí | Tiêu chí thứ hai chỉ được dùng khi tiêu chí đầu bằng nhau |
-| Property lồng nhau | Đường dẫn như `category.name` được đọc đúng |
-| Null | Giá trị null ở đầu/cuối theo cấu hình |
-| Không có Sort | Accessor trả về null và query không có yêu cầu sắp xếp |
-| SpEL accessor | Getter/setter và SpEL path hoạt động với entity thực tế |
-| Path accessor | PropertyPath phân giải được trên kiểu domain |
-| Query engine | Engine nhận đúng comparator/representation từ accessor |
-| Adapter | Thứ tự kết quả thực tế đúng với backend đang sử dụng |
+| Single comparator | Two distinct values are compared in the right direction |
+| Multiple criteria | Secondary criterion is only used when primary criterion is equal |
+| Nested property | Paths like `category.name` are read accurately |
+| Nulls | Null values appear first/last as configured |
+| No Sort | Accessor returns null and query has no sorting requirement |
+| SpEL accessor | Getters/setters and SpEL paths work with real entities |
+| Path accessor | PropertyPath resolves against the domain type |
+| Query engine | Engine receives the expected comparator/representation from accessor |
+| Adapter | Actual result order matches expectations on the backend in use |
 
-Ví dụ dữ liệu kiểm thử cho sort `price ASC, id ASC`:
+Example test data for sorting `price ASC, id ASC`:
 
-| ID | Price | Vị trí mong đợi |
+| ID | Price | Expected Position |
 |---|---:|---:|
 | P-01 | 100 | 1 |
 | P-03 | 100 | 2 |
 | P-02 | 150 | 3 |
 
-Hai sản phẩm cùng giá được sắp xếp tiếp theo ID. Nếu kiểm thử chỉ có các giá khác nhau, test sẽ không phát hiện trường hợp thiếu tie-breaker.
+Two products with the same price are ordered next by ID. If tests only contain distinct prices, they will fail to catch a missing tie-breaker.
 
-Một unit test cho `PropertyPathComparator` hoặc `SpelPropertyComparator` xác nhận phép so sánh ở mức Java. Integration test cần xác nhận `SortAccessor` đã được query engine sử dụng và adapter trả kết quả theo đúng thứ tự. Không dùng kết quả từ một adapter để kết luận mọi adapter có cùng hành vi.
+A unit test for `PropertyPathComparator` or `SpelPropertyComparator` verifies comparison at the Java level. Integration tests must verify that `SortAccessor` was actually used by the query engine and that the adapter returns results in the right order. Do not use results from one adapter to conclude all adapters behave identically.
 
-## Tóm tắt
+## Summary
 
-`Sort` mô tả thứ tự; `SortAccessor` chuyển mô tả đó thành dạng query engine hiểu; comparator đọc property và quyết định thứ tự giữa hai entity. `SpelSortAccessor` tạo `SpelPropertyComparator`, còn `PathSortAccessor` tạo comparator dựa trên `PropertyPath`. Hãy chọn accessor phù hợp với query engine, xác minh property path và kiểu giá trị, định nghĩa null cùng tie-breaker rõ ràng, rồi kiểm thử trên adapter thực tế.
+`Sort` describes ordering; `SortAccessor` translates that description into a form the query engine understands; the comparator reads properties and determines order between two entities. `SpelSortAccessor` creates `SpelPropertyComparator`, whereas `PathSortAccessor` creates a comparator based on `PropertyPath`. Choose an accessor compatible with the query engine, verify property paths and value types, define nulls and tie-breakers clearly, and test on the actual adapter.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue - Template API](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
 - [SortAccessor API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/SortAccessor.html)

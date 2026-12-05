@@ -1,19 +1,19 @@
-# Relation cho association trong Spring HATEOAS
+# Relations for Associations in Spring HATEOAS
 
-Trong một domain model, tài nguyên thường có quan hệ với nhau: đơn hàng thuộc về khách hàng, đơn hàng có nhiều dòng hàng, sản phẩm thuộc nhiều danh mục hoặc người dùng tham gia nhiều nhóm. Khi công bố các quan hệ đó qua REST API, Spring HATEOAS dùng link relation (`rel`) để mô tả ý nghĩa của từng liên kết trong representation.
+In a domain model, resources typically relate to each other: an order belongs to a customer, an order has many line items, a product belongs to many categories, or a user participates in many groups. When exposing those relationships via a REST API, Spring HATEOAS uses link relations (`rel`) to describe the meaning of each link in a representation.
 
-Relation cho client biết một link dẫn tới loại tài nguyên hoặc khả năng nào. Ví dụ, relation `customer` có thể dẫn từ đơn hàng tới khách hàng sở hữu đơn; relation `items` dẫn tới collection các dòng hàng. Client dựa vào relation để khám phá API mà không cần tự ghép URI từ tên thuộc tính Java hoặc cấu trúc database.
+A relation tells the client what kind of resource or capability a link leads to. For example, the `customer` relation can lead from an order to the customer who owns it; the `items` relation leads to the line-item collection. Clients rely on relations to explore the API without constructing URIs from Java property names or database structures.
 
-Bài học này giải thích cách chọn relation cho association một-một, nhiều-một, một-nhiều và nhiều-nhiều; cách tạo link bằng Spring HATEOAS; khi nào nên nhúng dữ liệu; và cách giữ tên relation ổn định trong hợp đồng API.
+This lesson explains how to choose relations for one-to-one, many-to-one, one-to-many, and many-to-many associations; how to build links with Spring HATEOAS; when to embed data; and how to keep relation names stable in the API contract.
 
-## 1. Relation mô tả quan hệ giữa tài nguyên và link đích
+## 1. Relations Describe the Relationship Between Resource and Target Link
 
-Một hypermedia link có hai thành phần quan trọng:
+A hypermedia link has two essential parts:
 
-- `href`: URI của tài nguyên đích.
-- `rel`: quan hệ giữa representation hiện tại và tài nguyên tại URI đó.
+- `href`: the URI of the target resource.
+- `rel`: the relationship between the current representation and the resource at that URI.
 
-Ví dụ representation đơn hàng:
+Example order representation:
 
 ```json
 {
@@ -33,15 +33,15 @@ Ví dụ representation đơn hàng:
 }
 ```
 
-Ở đây, `self` trỏ tới chính đơn hàng; `customer` mô tả quan hệ từ đơn hàng tới khách hàng; `items` mô tả quan hệ tới collection các dòng hàng của đơn. Relation không phải tên bảng, tên field hay annotation quan hệ ORM. Nó là một phần của hợp đồng hypermedia mà client dùng để hiểu link.
+Here, `self` points to the order itself; `customer` describes the relationship from the order to the customer; `items` describes the relationship to the order's collection of line items. A relation is not a table name, field name, or ORM relationship annotation. It is part of the hypermedia contract that clients use to interpret links.
 
-Relation cũng không tự mô tả toàn bộ thao tác HTTP. Một link HAL thông thường cung cấp relation và URI; client cần hợp đồng API hoặc affordance phù hợp để biết method, payload và điều kiện thao tác khi những thông tin đó không hiển nhiên.
+A relation also does not describe full HTTP operations on its own. A plain HAL link provides a relation and a URI; clients need an API contract or suitable affordances to learn the method, payload, and preconditions when those details are not self-evident.
 
-## 2. Association trong domain không quyết định trực tiếp relation của API
+## 2. Domain Associations Do Not Directly Dictate API Relations
 
-Một quan hệ trong Java/JPA mô tả cách ứng dụng lưu trữ hoặc truy cập dữ liệu. Relation trong representation mô tả cách client khám phá tài nguyên. Hai khái niệm có liên quan nhưng không bắt buộc trùng nhau.
+A relationship in Java/JPA describes how the application stores or accesses data. A relation in a representation describes how clients discover resources. The two concepts are related, yet do not have to mirror each other.
 
-Ví dụ domain model:
+Example domain model:
 
 ```java
 class Order {
@@ -54,13 +54,13 @@ class Customer {
 }
 ```
 
-API có thể công bố:
+The API can expose:
 
-- Từ `Order` tới `Customer` bằng relation `customer`.
-- Từ `Order` tới collection `OrderItem` bằng relation `items`.
-- Từ `Customer` tới collection `Order` bằng relation `orders`.
+- From `Order` to `Customer` with relation `customer`.
+- From `Order` to the `OrderItem` collection with relation `items`.
+- From `Customer` to the `Order` collection with relation `orders`.
 
-Không cần serialize trực tiếp object graph hai chiều. Representation của đơn hàng có thể có link `customer`; representation của khách hàng có link `orders`. Client chỉ tải tài nguyên liên quan khi cần.
+There is no need to serialize the bidirectional object graph directly. The order representation can have a `customer` link; the customer representation can have an `orders` link. Clients only fetch related resources when needed.
 
 ```mermaid
 flowchart LR
@@ -69,43 +69,43 @@ flowchart LR
     C -->|orders| OC[Customer orders collection]
 ```
 
-## 3. Chọn relation cho association một-một và nhiều-một
+## 3. Choosing Relations for One-to-One and Many-to-One Associations
 
-Với quan hệ một-một hoặc nhiều-một, tài nguyên hiện tại thường liên kết tới một tài nguyên đích. Hãy dùng tên relation mô tả vai trò của tài nguyên đích trong ngữ cảnh hiện tại.
+For a one-to-one or many-to-one relationship, the current resource usually links to a single target resource. Use a relation name that describes the target resource's role in the current context.
 
-Ví dụ:
+Examples:
 
-| Tài nguyên hiện tại | Association | Relation gợi ý | URI đích |
+| Current resource | Association | Suggested relation | Target URI |
 | --- | --- | --- | --- |
-| Order | Khách hàng sở hữu đơn | `customer` | `/customers/7` |
-| Order | Địa chỉ giao hàng | `shipping-address` | `/addresses/18` |
-| Invoice | Đơn hàng liên quan | `order` | `/orders/42` |
-| Employee | Phòng ban | `department` | `/departments/3` |
+| Order | Owning customer | `customer` | `/customers/7` |
+| Order | Shipping address | `shipping-address` | `/addresses/18` |
+| Invoice | Related order | `order` | `/orders/42` |
+| Employee | Department | `department` | `/departments/3` |
 
-Relation nên dùng danh từ có nghĩa với client. Ví dụ `customer` dễ hiểu hơn `customerId`, vì link dẫn tới tài nguyên khách hàng chứ không chỉ cung cấp một giá trị ID.
+Relations should use nouns that are meaningful to clients. For example, `customer` is clearer than `customerId`, because the link leads to the customer resource rather than merely providing an ID value.
 
-Nếu association là tùy chọn, chỉ thêm link khi tài nguyên liên quan thực sự tồn tại và client được phép khám phá nó. Nếu association bắt buộc, link thường có thể xuất hiện trên mọi representation của loại tài nguyên đó.
+If the association is optional, only add the link when the related resource actually exists and the client is permitted to discover it. If the association is required, the link can usually appear on every representation of that resource type.
 
-## 4. Chọn relation cho association một-nhiều
+## 4. Choosing Relations for One-to-Many Associations
 
-Với quan hệ một-nhiều, tài nguyên hiện tại liên kết tới một collection. Dùng relation số nhiều hoặc tên collection thể hiện tập tài nguyên đích.
+For a one-to-many relationship, the current resource links to a collection. Use a plural relation or collection name representing the target set of resources.
 
-Ví dụ:
+Examples:
 
-| Tài nguyên hiện tại | Association | Relation gợi ý | URI đích |
+| Current resource | Association | Suggested relation | Target URI |
 | --- | --- | --- | --- |
-| Order | Các dòng hàng | `items` | `/orders/42/items` |
-| Customer | Các đơn hàng | `orders` | `/customers/7/orders` |
-| Department | Nhân viên thuộc phòng ban | `employees` | `/departments/3/employees` |
-| Blog | Các bài viết | `articles` | `/blogs/5/articles` |
+| Order | Line items | `items` | `/orders/42/items` |
+| Customer | Orders | `orders` | `/customers/7/orders` |
+| Department | Department employees | `employees` | `/departments/3/employees` |
+| Blog | Articles | `articles` | `/blogs/5/articles` |
 
-Một link tới collection không có nghĩa tất cả item phải được nhúng trong representation hiện tại. Client có thể theo relation để lấy collection, rồi tiếp tục theo self link của từng item.
+A link to a collection does not mean every item must be embedded in the current representation. Clients can follow the relation to fetch the collection, then follow each item's self link.
 
-Nếu collection được nhúng trực tiếp, cần xác định relation embedded và giới hạn số lượng hoặc độ sâu dữ liệu. Đối với danh sách lớn, link tới endpoint collection thường phù hợp hơn việc nhúng toàn bộ.
+If a collection is embedded directly, define the embedded relation and bound item count or nesting depth. For large lists, linking to a collection endpoint is usually preferable to embedding everything.
 
-## 5. Chọn relation cho association nhiều-nhiều
+## 5. Choosing Relations for Many-to-Many Associations
 
-Với quan hệ nhiều-nhiều, mỗi phía có thể liên kết tới collection tài nguyên ở phía kia. Ví dụ một sản phẩm thuộc nhiều danh mục và một danh mục chứa nhiều sản phẩm:
+For a many-to-many relationship, each side can link to the collection of resources on the other side. For example, a product belongs to many categories and a category contains many products:
 
 ```mermaid
 flowchart LR
@@ -113,33 +113,33 @@ flowchart LR
     C[Category] -->|products| CP[Category products]
 ```
 
-Relation nên được đặt theo hướng nhìn từ tài nguyên hiện tại:
+Relations should be named from the viewpoint of the current resource:
 
-- Từ sản phẩm tới collection danh mục: `categories`.
-- Từ danh mục tới collection sản phẩm: `products`.
+- From a product to its category collection: `categories`.
+- From a category to its product collection: `products`.
 
-Không nên đặt một relation chung như `associations` cho mọi quan hệ nếu client cần phân biệt ý nghĩa. Relation cụ thể giúp client biết link nào dẫn tới danh mục, link nào dẫn tới sản phẩm mà không phải suy luận từ URI.
+Do not use a generic relation such as `associations` for every relationship if clients need to distinguish their meanings. Specific relations let clients tell which link leads to categories and which leads to products without guessing from URIs.
 
-Nếu association nhiều-nhiều có thuộc tính riêng, chẳng hạn vai trò của người dùng trong nhóm hoặc thứ tự sản phẩm trong danh mục, hãy cân nhắc biểu diễn association đó thành một tài nguyên riêng. Khi đó link có thể trỏ tới collection các association resource thay vì chỉ tới hai đầu quan hệ.
+If a many-to-many association has its own attributes, such as a user's role in a group or a product's position in a category, consider representing that association as its own resource. Links can then point to the collection of association resources rather than only to the two endpoints of the relationship.
 
-## 6. Dùng relation chuẩn khi có ý nghĩa phù hợp
+## 6. Using Standard Relations When Semantics Match
 
-Spring HATEOAS cung cấp `IanaLinkRelations` cho các relation đã đăng ký phổ biến, ví dụ `SELF`, `NEXT`, `PREV` và `RELATED`. Dùng relation chuẩn khi ngữ nghĩa của link thực sự khớp với định nghĩa của relation đó.
+Spring HATEOAS provides `IanaLinkRelations` for common registered relations such as `SELF`, `NEXT`, `PREV`, and `RELATED`. Use standard relations when a link's semantics truly match that relation's definition.
 
-Ví dụ self link:
+Example self link:
 
 ```java
 model.add(linkTo(methodOn(OrderController.class).one(orderId))
         .withRel(IanaLinkRelations.SELF));
 ```
 
-Với association cụ thể như khách hàng hoặc dòng hàng, một relation có tên miền nghiệp vụ như `customer` hoặc `items` thường diễn đạt tốt hơn relation chung `related`. `related` có thể dùng khi chỉ cần nói tài nguyên có liên quan mà không có vai trò cụ thể hơn, nhưng nếu client cần hiểu association thì hãy ưu tiên relation đặc tả rõ.
+For specific associations like customer or line items, a domain-specific relation such as `customer` or `items` usually communicates better than the generic `related` relation. `related` works when you only need to indicate a resource is related without a more specific role, but when clients need to understand the association, prefer explicit domain relations.
 
-Không gán `self` cho link tới tài nguyên liên quan. `self` luôn trỏ tới chính tài nguyên đang được biểu diễn; link từ đơn hàng tới khách hàng cần relation `customer`.
+Never assign `self` to a link pointing to a related resource. `self` always points to the resource currently being represented; a link from an order to a customer needs the `customer` relation.
 
-## 7. Tạo association link bằng WebMvcLinkBuilder
+## 7. Creating Association Links with WebMvcLinkBuilder
 
-Trong Spring MVC, `WebMvcLinkBuilder` tạo URI dựa trên mapping controller. Ví dụ các endpoint đọc đơn hàng, khách hàng và dòng hàng:
+In Spring MVC, `WebMvcLinkBuilder` builds URIs from controller mappings. Example endpoints for reading orders, customers, and line items:
 
 ```java
 @RestController
@@ -148,7 +148,7 @@ class OrderController {
 
     @GetMapping("/{id}")
     EntityModel<OrderView> one(@PathVariable UUID id) {
-        // Trả representation đơn hàng.
+        // Return order representation.
     }
 }
 
@@ -158,7 +158,7 @@ class CustomerController {
 
     @GetMapping("/{id}")
     EntityModel<CustomerView> one(@PathVariable UUID id) {
-        // Trả representation khách hàng.
+        // Return customer representation.
     }
 }
 
@@ -169,12 +169,12 @@ class OrderItemController {
     @GetMapping
     CollectionModel<EntityModel<OrderItemView>> byOrder(
             @PathVariable UUID orderId) {
-        // Trả collection dòng hàng của đơn.
+        // Return order's line-item collection.
     }
 }
 ```
 
-Assembler tạo link cho các association:
+The assembler creates links for the associations:
 
 ```java
 @Component
@@ -202,65 +202,65 @@ class OrderModelAssembler
 }
 ```
 
-`methodOn(...)` tham chiếu method controller để dựng URI theo mapping và tham số. Nó không thực thi endpoint. Khi mapping thay đổi, link được tạo theo mapping mới. Các class DTO và domain trong ví dụ đại diện cho kiểu của ứng dụng.
+`methodOn(...)` references the controller method to construct the URI from its mapping and parameters. It does not execute the endpoint. When mappings change, generated links reflect the updated mappings. The DTO and domain classes in the example represent application types.
 
-## 8. Tên relation nên mô tả vai trò, không lộ chi tiết triển khai
+## 8. Relation Names Should Describe Roles, Not Expose Implementation Details
 
-Tên relation là hợp đồng giữa server và client. Một relation tốt có các đặc điểm:
+Relation names are part of the contract between server and client. Good relation names share these traits:
 
-- Mô tả vai trò của tài nguyên đích trong ngữ cảnh hiện tại.
-- Ổn định khi đổi tên class, field, bảng hoặc repository.
-- Dùng nhất quán giữa các endpoint.
-- Phân biệt được association khác nhau.
-- Không chứa thông tin nội bộ như tên bảng hoặc tên package Java.
+- Describe the target resource's role in the current context.
+- Stay stable when classes, fields, tables, or repositories are renamed.
+- Are used consistently across endpoints.
+- Distinguish different associations clearly.
+- Do not contain internal details like table names or Java package names.
 
-Ví dụ nên dùng:
+Examples to follow:
 
-| Tên nên tránh | Relation dễ hiểu hơn |
+| Names to avoid | Clearer relation |
 | --- | --- |
 | `customerEntity` | `customer` |
 | `order_customer_fk` | `customer` |
 | `orderItemsList` | `items` |
-| `productCategoryJoin` | `categories` hoặc `products` theo hướng association |
+| `productCategoryJoin` | `categories` or `products` depending on association direction |
 | `getCustomerById` | `customer` |
 
-Relation không nhất thiết phải giống tên property trong Java. Nếu domain field là `buyerAccount`, API vẫn có thể dùng `customer` nếu đó là thuật ngữ ổn định mà client hiểu. Điều quan trọng là tài liệu hợp đồng giải thích ý nghĩa và server không đổi tên tùy tiện.
+A relation does not have to match a Java property name. If the domain field is `buyerAccount`, the API can still use `customer` if that is the stable term clients understand. What matters is that contract documentation explains the meaning and the server does not rename it arbitrarily.
 
-## 9. Relation tùy chỉnh và khả năng tương tác
+## 9. Custom Relations and Interoperability
 
-Các relation như `customer`, `items` hoặc `orders` thường được dùng trong API nội bộ hoặc hệ sinh thái client do cùng nhóm kiểm soát. Khi thiết kế API công khai cần khả năng tương tác rộng, hãy cân nhắc dùng relation đã đăng ký hoặc extension relation có định danh URI tuyệt đối theo quy ước Web Linking.
+Relations like `customer`, `items`, or `orders` are commonly used in internal APIs or client ecosystems controlled by the same team. When designing public APIs requiring broad interoperability, consider registered relations or extension relations with absolute URI identifiers following Web Linking conventions.
 
-Extension relation dùng URI giúp tránh xung đột tên giữa các API khác nhau. Với HAL, CURIE có thể cung cấp dạng viết tắt cho URI relation dài. Spring HATEOAS hỗ trợ cấu hình `CurieProvider` để ánh xạ prefix ngắn sang URI tài liệu relation. Khi dùng CURIE, hãy bảo đảm client có thể hiểu prefix và tài liệu relation giải thích ngữ nghĩa của association.
+Extension relations using URIs prevent naming collisions across different APIs. With HAL, CURIEs can provide shorthand syntax for long relation URIs. Spring HATEOAS supports configuring a `CurieProvider` to map short prefixes to relation documentation URIs. When using CURIEs, ensure clients understand the prefix and that relation documentation explains association semantics.
 
-Không nên thay đổi một relation ngắn thành một URI hoặc prefix mới mà không xem xét client đang tiêu thụ hợp đồng cũ. Nếu cần đổi tên, có thể duy trì relation cũ trong giai đoạn chuyển tiếp hoặc phát hành phiên bản hợp đồng mới theo chính sách tương thích của API.
+Do not switch a short relation to a new URI or prefix without considering existing clients consuming the old contract. If renaming is necessary, maintain the old relation during a transition period or release a new contract version according to your API compatibility policy.
 
-## 10. Relation của link association và embedded resource
+## 10. Relations for Association Links and Embedded Resources
 
-Link và embedded resource giải quyết hai nhu cầu khác nhau:
+Links and embedded resources address two different needs:
 
-| Cách biểu diễn | Ý nghĩa | Khi phù hợp |
+| Representation style | Meaning | When appropriate |
 | --- | --- | --- |
-| Link `customer` | Công bố URI của khách hàng liên quan. | Client có thể tải khách hàng khi cần. |
-| Embedded customer summary | Đưa một phần dữ liệu khách hàng vào response hiện tại. | Client thường xuyên cần vài trường tóm tắt. |
-| Link `items` | Công bố URI collection dòng hàng. | Collection có thể lớn hoặc cần phân trang. |
-| Embedded item collection | Đưa các item vào representation hiện tại. | Collection nhỏ, giới hạn và cần ngay trong cùng response. |
+| `customer` link | Exposes the URI of the related customer. | Clients can fetch the customer when needed. |
+| Embedded customer summary | Includes partial customer data in the current response. | Clients frequently need a few summary fields. |
+| `items` link | Exposes the URI of the line-item collection. | The collection may be large or need pagination. |
+| Embedded item collection | Includes items directly in the current representation. | The collection is small, bounded, and needed immediately in the same response. |
 
-Một representation có thể vừa nhúng dữ liệu tóm tắt vừa công bố link tới tài nguyên đầy đủ. Khi đó, relation embedded và link cần có ý nghĩa nhất quán. Tránh nhúng toàn bộ object graph hai chiều vì có thể gây vòng tham chiếu, response lớn và truy vấn ORM dư thừa.
+A single representation can both embed summary data and expose a link to the full resource. In that case, the embedded relation and link relation must have consistent semantics. Avoid embedding entire bidirectional object graphs, which can cause reference cycles, bloated responses, and redundant ORM queries.
 
-Nếu dùng HAL, các embedded resources nằm dưới `_embedded`; các link association nằm dưới `_links`. Không phải object property lồng nhau nào cũng tự động trở thành embedded resource HAL. Hãy kiểm tra serializer và response thực tế.
+When using HAL, embedded resources reside under `_embedded`; association links reside under `_links`. Not every nested object property automatically becomes a HAL embedded resource. Inspect the serializer configuration and actual response output.
 
-## 11. Xử lý association tùy chọn và quyền truy cập
+## 11. Handling Optional Associations and Access Control
 
-Không phải association nào cũng luôn tồn tại hoặc luôn hiển thị cho mọi client. Ví dụ đơn hàng có thể chưa gắn địa chỉ giao hàng; khách hàng có thể không được phép xem thông tin thanh toán của một đơn.
+Not every association always exists or is always visible to every client. For instance, an order might not yet have a shipping address attached; a customer might not be allowed to view an order's payment details.
 
-Một số nguyên tắc:
+Some principles:
 
-- Nếu association không tồn tại, không tạo link tới URI giả hoặc tài nguyên không có.
-- Nếu tài nguyên liên quan tồn tại nhưng client không được phép khám phá, áp dụng chính sách công bố link nhất quán với bảo mật ứng dụng.
-- Nếu client cần biết association chưa được gán, mô tả trạng thái đó bằng trường dữ liệu hoặc affordance phù hợp; đừng tạo link `self` tới tài nguyên không tồn tại.
-- Endpoint đích luôn phải xác thực và phân quyền khi request đến. Việc link xuất hiện không cấp quyền truy cập.
+- If an association does not exist, do not create links to fake URIs or nonexistent resources.
+- If the related resource exists yet the client is not allowed to discover it, apply a link-exposure policy consistent with application security.
+- If clients need to know an association is unassigned, express that state with a data field or appropriate affordance; never create a `self` link to a nonexistent resource.
+- Target endpoints must always authenticate and authorize incoming requests. A link's presence grants no access rights.
 
-Ví dụ thêm link khách hàng khi association có giá trị:
+Example adding the customer link when the association has a value:
 
 ```java
 OrderView view = new OrderView(
@@ -281,13 +281,13 @@ if (order.getCustomer() != null) {
 return model;
 ```
 
-Nếu model được xây dựng cho người dùng có quyền khác nhau, việc quyết định công bố link có thể cần một policy/service chuyên trách. Không nên rải điều kiện phân quyền phức tạp trong nhiều assembler.
+If models are built for users with varying permissions, deciding which links to expose may need a dedicated policy/service. Avoid scattering complex authorization conditionals across many assemblers.
 
-## 12. Kiểm thử relation của association
+## 12. Testing Association Relations
 
-Kiểm thử nên xác nhận cả relation lẫn URI đích. Chỉ kiểm tra `hasLink("customer")` là chưa đủ nếu link có thể trỏ nhầm khách hàng.
+Tests should verify both the relation and the target URI. Checking only `hasLink("customer")` is insufficient if the link could point to the wrong customer.
 
-Unit test assembler:
+Assembler unit test:
 
 ```java
 @Test
@@ -303,9 +303,9 @@ void exposesCustomerAndItemsAssociations() {
 }
 ```
 
-`anOrderWithCustomerAndItems` đại diện cho fixture của dự án. Nếu link builder cần request context, hãy thiết lập context trong unit test hoặc xác nhận URI qua kiểm thử HTTP.
+`anOrderWithCustomerAndItems` represents a project test fixture. If link builders require a request context, set up the context in unit tests or verify URIs via HTTP tests.
 
-Kiểm thử response HAL bằng MockMvc:
+Testing HAL responses with MockMvc:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -318,39 +318,39 @@ mockMvc.perform(get("/orders/{id}", orderId)
             .value(endsWith("/orders/" + orderId + "/items")));
 ```
 
-Ngoài ra, nên kiểm thử association không tồn tại, collection rỗng, quyền truy cập và các link của từng item trong collection. Nếu relation có nhiều link cùng tên, HAL có thể serialize thành mảng; test cần xác nhận cardinality và nội dung theo hợp đồng.
+In addition, test missing associations, empty collections, access permissions, and links on individual items inside collections. If a relation has multiple links under the same name, HAL may serialize them as an array; tests must assert cardinality and contents according to the contract.
 
-## 13. Các lỗi thường gặp khi đặt relation cho association
+## 13. Common Mistakes When Naming Association Relations
 
-**Dùng `self` cho tài nguyên liên quan.** Link từ đơn hàng tới khách hàng không phải self link của đơn hàng; hãy dùng relation `customer`.
+**Using `self` for related resources.** A link from an order to a customer is not the order's self link; use the `customer` relation.
 
-**Dùng một relation chung cho mọi association.** `related` không giúp client phân biệt khách hàng, dòng hàng và địa chỉ giao hàng. Dùng tên cụ thể khi có thể.
+**Using one generic relation for all associations.** `related` does not help clients distinguish customer, line items, and shipping address. Use specific names whenever possible.
 
-**Đặt relation theo tên bảng hoặc field database.** Điều đó làm hợp đồng API phụ thuộc vào chi tiết triển khai. Chọn tên theo ngữ nghĩa tài nguyên.
+**Naming relations after database tables or fields.** That couples the API contract to implementation details. Name relations by resource semantics.
 
-**Dùng số ít cho collection hoặc số nhiều cho một item mà không có quy ước.** Chọn tên nhất quán: `customer` cho một khách hàng, `items` cho collection dòng hàng.
+**Using singular for collections or plural for single items without convention.** Keep naming consistent: `customer` for one customer, `items` for a collection of line items.
 
-**Cho rằng relation mô tả cardinality hoặc HTTP method.** Relation chỉ mô tả mối quan hệ; URI đích và hợp đồng endpoint xác định tài nguyên cùng cách truy cập.
+**Assuming relations describe cardinality or HTTP methods.** A relation only describes the relationship; target URIs and endpoint contracts define the resource and how to access it.
 
-**Nhầm link association với embedded data.** Link công bố đường điều hướng; embedded resource đưa dữ liệu vào response. Chọn theo nhu cầu client và kích thước dữ liệu.
+**Confusing association links with embedded data.** Links publish navigation paths; embedded resources inline data into the response. Choose based on client needs and payload size.
 
-**Đổi relation tùy tiện.** Client có thể tìm link bằng tên relation. Đổi tên là thay đổi hợp đồng và cần chính sách tương thích.
+**Changing relations arbitrarily.** Clients look up links by relation name. Renaming is a contract change and requires a compatibility policy.
 
-**Công bố link không kiểm tra quyền.** Endpoint đích vẫn phải bảo vệ tài nguyên độc lập với việc link có xuất hiện hay không.
+**Exposing links without checking permissions.** Target endpoints must still protect resources regardless of whether a link appears.
 
-## 14. Bài tập thực hành và tiêu chí hoàn thành
+## 14. Practice Exercise and Completion Criteria
 
-Hãy thiết kế API cho `Order`, `Customer`, `OrderItem`, `Product` và `Category`:
+Design an API for `Order`, `Customer`, `OrderItem`, `Product`, and `Category`:
 
-1. Xác định association một-một, nhiều-một, một-nhiều và nhiều-nhiều trong domain.
-2. Chọn relation theo hướng nhìn từ từng tài nguyên: `customer`, `items`, `orders`, `product`, `categories`, `products`.
-3. Viết controller GET cho tài nguyên liên quan và collection tương ứng.
-4. Dùng `WebMvcLinkBuilder` để tạo link bằng `linkTo(methodOn(...))`.
-5. Thêm association link vào representation bằng assembler.
-6. Phân biệt link tới collection với embedded collection.
-7. Xử lý association tùy chọn và không tạo link tới tài nguyên không tồn tại.
-8. Kiểm tra relation cùng `href` bằng JUnit và MockMvc.
-9. Đổi tên một mapping controller và xác nhận URI mới được sinh tự động trong khi relation giữ ổn định.
-10. Viết tài liệu ngắn giải thích ý nghĩa từng relation cho client.
+1. Identify one-to-one, many-to-one, one-to-many, and many-to-many associations in the domain.
+2. Choose relations from each resource's perspective: `customer`, `items`, `orders`, `product`, `categories`, `products`.
+3. Write GET controllers for related resources and corresponding collections.
+4. Use `WebMvcLinkBuilder` to create links via `linkTo(methodOn(...))`.
+5. Add association links to representations in assemblers.
+6. Distinguish collection links from embedded collections.
+7. Handle optional associations without creating links to nonexistent resources.
+8. Verify relations and `href` values with JUnit and MockMvc.
+9. Rename a controller mapping and confirm new URIs are generated automatically while relations remain stable.
+10. Write short documentation explaining each relation's meaning to clients.
 
-Bạn đã hiểu relation cho association khi có thể chọn tên relation phản ánh vai trò của tài nguyên đích, biểu diễn đúng quan hệ một hoặc nhiều tài nguyên, tạo URI từ mapping controller, phân biệt link với embedded resource và kiểm thử hợp đồng HAL. Các relation được đặt tốt giúp client khám phá các quan hệ nghiệp vụ mà không phụ thuộc vào cấu trúc domain hoặc database của server.
+You have mastered association relations when you can pick relation names reflecting the target resource's role, accurately represent single and multi-resource relationships, generate URIs from controller mappings, distinguish links from embedded resources, and test the HAL contract. Well-chosen relations let clients explore business relationships without depending on the server's domain or database structure.

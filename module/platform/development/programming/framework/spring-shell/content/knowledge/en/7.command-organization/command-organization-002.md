@@ -1,24 +1,24 @@
-# Lệnh nhiều từ, tiền tố và cấu trúc lệnh con
+# Multi-Word Commands, Prefixes, and Subcommand Structure
 
-Khi CLI có nhiều chức năng, việc đặt mọi command thành một danh sách tên rời rạc khiến người dùng khó tìm và khó nhớ cú pháp. Spring Shell cho phép tổ chức tên lệnh thành nhiều từ, dùng tiền tố chung cho một nhóm thao tác và gom các command liên quan trong phần trợ giúp. Ví dụ, thay vì tạo những tên khó liên hệ như `create-user`, `delete-user` và `list-users`, ứng dụng có thể cung cấp một họ lệnh nhất quán: `user create`, `user delete` và `user list`.
+When a CLI has many features, placing every command into a flat list of unrelated names makes commands hard to discover and syntax hard to remember. Spring Shell lets you organize command names into multiple words, share a common prefix across a group of operations, and cluster related commands in help output. For example, instead of creating loosely related names like `create-user`, `delete-user`, and `list-users`, an application can offer a consistent command family: `user create`, `user delete`, and `user list`.
 
-Trong module `SPRING_SHELL`, cấu trúc command ảnh hưởng trực tiếp đến khả năng khám phá lệnh, xử lý đối số, validation, trợ giúp và tự hoàn thành. Một cây lệnh rõ ràng cũng giúp script và pipeline gọi CLI ổn định khi ứng dụng phát triển thêm chức năng.
+In the `SPRING_SHELL` module, command structure directly affects command discoverability, argument handling, validation, help, and completion. A clear command tree also keeps scripts and pipelines calling the CLI stable as the application adds features.
 
-## 1. Các khái niệm cần phân biệt
+## 1. Concepts to distinguish
 
-Một command có thể được mô tả bằng đường dẫn gồm một hoặc nhiều thành phần. Ví dụ `user create` có hai thành phần: `user` là tiền tố, `create` là thao tác. Từ góc nhìn người dùng, các thành phần này tạo thành một cấu trúc phân cấp.
+A command can be described as a path of one or more parts. For instance, `user create` has two parts: `user` is the prefix, and `create` is the action. From the user's perspective, these parts form a hierarchical structure.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Lệnh nhiều từ (multi-word command) | Tên command chứa từ hai thành phần trở lên | `user create` |
-| Tiền tố (prefix) | Thành phần chung đứng trước nhiều command để tạo ngữ cảnh | `user` trong `user create` và `user list` |
-| Lệnh con (subcommand) | Command nằm dưới một tiền tố hoặc command path chung | `create`, `list`, `delete` dưới `user` |
-| Nhóm trợ giúp (command group) | Nhãn gom command liên quan trong kết quả `help` | `User Management` |
-| Bí danh (alias) | Tên thay thế để gọi cùng một command | `users` gọi command `user list` nếu được khai báo |
+| Multi-word command | A command name containing two or more parts | `user create` |
+| Prefix | A shared leading token placed before multiple commands to set context | `user` in `user create` and `user list` |
+| Subcommand | A command located under a shared prefix or command path | `create`, `list`, `delete` under `user` |
+| Command group | A label that groups related commands in `help` output | `User Management` |
+| Alias | An alternative name for invoking the same command | `users` invoking `user list` if declared |
 
-Tiền tố và nhóm trợ giúp có mục đích khác nhau. Tiền tố là một phần của cú pháp người dùng phải nhập; nhóm trợ giúp chỉ ảnh hưởng cách command được trình bày trong `help`. Đặt hai command vào cùng nhóm `User Management` không tự tạo ra tiền tố `user`.
+Prefixes and command groups serve different purposes. A prefix is part of the syntax users must type; a command group only affects how commands are presented in `help`. Placing two commands into the same `User Management` group does not automatically create a `user` prefix.
 
-Ví dụ về cây lệnh:
+Example of a command tree:
 
 ```mermaid
 flowchart TD
@@ -31,7 +31,7 @@ flowchart TD
     C --> H[deploy]
 ```
 
-Người dùng có thể đọc cấu trúc này như các thao tác trên từng loại tài nguyên:
+Users can read this structure as operations on each resource type:
 
 ```text
 user create --username linh
@@ -42,13 +42,13 @@ project build --name storefront
 project deploy --environment staging
 ```
 
-## 2. Chọn cách tổ chức tên command
+## 2. Choose how to organize command names
 
-Không phải CLI nào cũng cần cây lệnh sâu. Hãy chọn cấu trúc theo số lượng thao tác, mối quan hệ nghiệp vụ và cách người dùng tìm command.
+Not every CLI needs a deep command tree. Choose a structure based on the number of operations, domain relationships, and how users look up commands.
 
-### Tên command phẳng
+### Flat command names
 
-Với ứng dụng nhỏ, tên command đơn có thể đủ rõ:
+For small applications, single command names can be clear enough:
 
 ```text
 version
@@ -56,11 +56,11 @@ health
 config-show
 ```
 
-Cách này dễ khai báo và dễ gọi. Khi số command tăng, các tên phẳng có thể trở nên dài và không nhất quán vì mỗi nhóm tự chọn một quy ước.
+This approach is easy to declare and invoke. As the number of commands grows, flat names can become long and inconsistent because each team picks its own convention.
 
-### Tên command nhiều từ
+### Multi-word command names
 
-Khi nhiều thao tác cùng tác động lên một loại tài nguyên, dùng danh từ làm tiền tố và động từ làm thao tác:
+When multiple operations act on the same resource type, use a noun as the prefix and a verb as the action:
 
 ```text
 user create
@@ -69,11 +69,11 @@ user disable
 user delete
 ```
 
-Người dùng chỉ cần nhớ từ `user` để tìm các thao tác liên quan. Các từ tiếp theo mô tả hành động cụ thể.
+Users only need to remember the word `user` to find related operations. The following words describe the specific action.
 
-### Cây lệnh nhiều cấp
+### Multi-level command trees
 
-Một command path có thể chứa nhiều thành phần khi nghiệp vụ thật sự có nhiều cấp:
+A command path can contain multiple parts when the domain genuinely has multiple levels:
 
 ```text
 project environment create
@@ -81,22 +81,22 @@ project environment list
 project environment delete
 ```
 
-Chỉ nên thêm cấp khi nó làm rõ mối quan hệ giữa các thao tác. Cây quá sâu khiến người dùng phải nhớ nhiều từ trước khi đến phần option; trong nhiều trường hợp, hai cấp là đủ.
+Only add another level when it clarifies the relationship between operations. A tree that is too deep forces users to remember many words before reaching options; in many cases, two levels are enough.
 
-### Dùng alias cho thao tác thường gặp
+### Use aliases for frequent operations
 
-Alias giúp rút ngắn một command dài hoặc duy trì cú pháp quen thuộc:
+Aliases shorten a long command or preserve familiar syntax:
 
 ```text
 user list
 users
 ```
 
-Hai cách gọi có thể cùng thực hiện một thao tác nếu `users` được đăng ký làm alias. Alias phải dễ nhớ và không trùng với command khác. Tránh tạo quá nhiều alias vì chúng làm tăng số cú pháp cần tài liệu hóa và kiểm thử.
+Both invocations can execute the same operation if `users` is registered as an alias. An alias must be memorable and must not collide with another command. Avoid creating too many aliases because they increase the number of syntaxes to document and test.
 
-## 3. Khai báo lệnh nhiều từ trong Spring Shell 3.x
+## 3. Declare multi-word commands in Spring Shell 3.x
 
-Trong mô hình annotation mới của Spring Shell 3.x, `@Command` có thể đặt trên lớp và phương thức. Thuộc tính `command` xác định tên command; khi được khai báo ở cấp lớp, giá trị đó trở thành tiền tố cho các command ở cấp phương thức.
+In the new annotation model of Spring Shell 3.x, `@Command` can be placed on both classes and methods. The `command` attribute specifies the command name; when declared at the class level, that value becomes a prefix for method-level commands.
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -107,47 +107,47 @@ import org.springframework.stereotype.Component;
 @Command(command = "user", group = "User Management")
 public class UserCommands {
 
-    @Command(command = "create", description = "Tạo người dùng mới.")
+    @Command(command = "create", description = "Create a new user.")
     public String create(
             @Option(longNames = "username") String username) {
-        return "Đã tạo người dùng " + username;
+        return "Created user " + username;
     }
 
-    @Command(command = "list", description = "Liệt kê người dùng.")
+    @Command(command = "list", description = "List users.")
     public String list() {
-        return "Danh sách người dùng";
+        return "User list";
     }
 
-    @Command(command = "delete", description = "Xóa người dùng theo mã.")
+    @Command(command = "delete", description = "Delete a user by ID.")
     public String delete(@Option(longNames = "id") long id) {
-        return "Đã yêu cầu xóa người dùng " + id;
+        return "Requested deletion for user " + id;
     }
 }
 ```
 
-Tiền tố ở cấp lớp kết hợp với tên ở cấp phương thức. Người dùng gọi `user create`, `user list` và `user delete`. Group `User Management` gom chúng trong phần trợ giúp. Nếu một phương thức cần xuất hiện trong nhóm khác, có thể khai báo `group` ở cấp phương thức để ghi đè group được kế thừa.
+The class-level prefix combines with the method-level name. Users invoke `user create`, `user list`, and `user delete`. The `User Management` group gathers them together in help. If one method needs to appear in a different group, you can declare `group` at the method level to override the inherited group.
 
-Nếu không muốn dùng tiền tố ở cấp lớp, có thể khai báo toàn bộ đường dẫn trên từng phương thức:
+If you do not want a class-level prefix, you can declare the full path on each method:
 
 ```java
-@Command(command = "user create", description = "Tạo người dùng mới.")
+@Command(command = "user create", description = "Create a new user.")
 public String create() {
-    return "Đã tạo người dùng";
+    return "Created user";
 }
 
-@Command(command = "user list", description = "Liệt kê người dùng.")
+@Command(command = "user list", description = "List users.")
 public String list() {
-    return "Danh sách người dùng";
+    return "User list";
 }
 ```
 
-Cách khai báo tường minh này hữu ích khi một lớp chứa command thuộc nhiều nhánh khác nhau hoặc khi muốn tránh phụ thuộc vào tiền tố cấp lớp.
+This explicit declaration is useful when a class contains commands belonging to different branches or when you want to avoid relying on a class-level prefix.
 
-Trong API legacy của Spring Shell 3.x, có thể đăng ký tên nhiều từ bằng `@ShellMethod(key = "user create")`. `@ShellCommandGroup` hoặc thuộc tính `group` của `@ShellMethod` chỉ định nhóm hiển thị trong trợ giúp. Đây là mô hình cũ; không dùng lẫn `@ShellMethod` và `@Command` trong cùng một ví dụ nếu không có chủ đích duy trì hai API riêng.
+In the legacy API of Spring Shell 3.x, multi-word names can be registered with `@ShellMethod(key = "user create")`. `@ShellCommandGroup` or the `group` attribute of `@ShellMethod` specifies the display group in help. That is the older model; do not mix `@ShellMethod` and `@Command` in the same example unless you intentionally maintain two separate APIs.
 
-## 4. Khai báo tiền tố và nhóm trong Spring Shell 4.x
+## 4. Declare prefixes and groups in Spring Shell 4.x
 
-Spring Shell 4.x thay đổi cách tổ chức annotation. `@Command` chỉ đặt trên phương thức và dùng thuộc tính `name`. Từ Spring Shell 4.0.2, `@CommandGroup` cung cấp tiền tố chung và tên nhóm cho các command trong một lớp.
+Spring Shell 4.x changes how annotations are organized. `@Command` is placed only on methods and uses the `name` attribute. Starting in Spring Shell 4.0.2, `@CommandGroup` provides a shared prefix and group name for commands in a class.
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -157,107 +157,107 @@ import org.springframework.shell.core.command.annotation.Option;
 @CommandGroup(
     prefix = "user",
     name = "User Management",
-    description = "Các thao tác quản lý người dùng"
+    description = "User management operations"
 )
 public class UserCommands {
 
-    @Command(name = "create", description = "Tạo người dùng mới.")
+    @Command(name = "create", description = "Create a new user.")
     public String create(
             @Option(longName = "username", required = true) String username) {
-        return "Đã tạo người dùng " + username;
+        return "Created user " + username;
     }
 
-    @Command(name = "list", description = "Liệt kê người dùng.")
+    @Command(name = "list", description = "List users.")
     public String list() {
-        return "Danh sách người dùng";
+        return "User list";
     }
 
-    @Command(name = "delete", description = "Xóa người dùng theo mã.")
+    @Command(name = "delete", description = "Delete a user by ID.")
     public String delete(@Option(longName = "id", required = true) long id) {
-        return "Đã yêu cầu xóa người dùng " + id;
+        return "Requested deletion for user " + id;
     }
 }
 ```
 
-Các phương thức được gọi bằng `user create`, `user list` và `user delete`. `@CommandGroup` đồng thời cung cấp tên nhóm `User Management` cho trợ giúp. Annotation này là Spring component stereotype, vì vậy lớp được đăng ký như một bean khi nằm trong phạm vi component scan.
+These methods are invoked as `user create`, `user list`, and `user delete`. `@CommandGroup` also provides the `User Management` group name for help. This annotation is a Spring component stereotype, so the class is registered as a bean when within component scan scope.
 
-Nếu dự án dùng Spring Shell 4.0.0 hoặc 4.0.1, `@CommandGroup` chưa có. Hãy khai báo đầy đủ đường dẫn trong từng method, ví dụ `@Command(name = {"user", "create"})`, hoặc nâng lên phiên bản từ 4.0.2 có hỗ trợ `@CommandGroup`.
+If the project uses Spring Shell 4.0.0 or 4.0.1, `@CommandGroup` is not yet available. Declare the full path on each method, such as `@Command(name = {"user", "create"})`, or upgrade to version 4.0.2 or later where `@CommandGroup` is supported.
 
-Đối với Spring Shell 3.x, không sao chép cú pháp `name` và `@CommandGroup` của 4.x vào mã 3.x: API mới của 3.x dùng `command` và có thể đặt `@Command` trên lớp. Ngược lại, khi đã chuyển sang 4.x, không giữ `@Command(command = ...)` ở cấp lớp.
+For Spring Shell 3.x, do not copy the 4.x `name` and `@CommandGroup` syntax into 3.x code: the new 3.x API uses `command` and allows `@Command` on classes. Conversely, once migrated to 4.x, do not retain class-level `@Command(command = ...)`.
 
-## 5. Nhóm trợ giúp không phải là tiền tố
+## 5. Help groups are not prefixes
 
-Một nhóm trợ giúp có thể chứa những command không cùng tiền tố, và một tiền tố có thể được dùng cho các command thuộc cùng một nhóm. Hai cơ chế này giải quyết hai nhu cầu khác nhau:
+A help group can contain commands with different prefixes, and a prefix can be used for commands across the same group. These two mechanisms solve two different needs:
 
 ```java
 @Command(name = "user list", group = "Administration")
 public String listUsers() {
-    return "Danh sách người dùng";
+    return "User list";
 }
 
 @Command(name = "project list", group = "Administration")
 public String listProjects() {
-    return "Danh sách dự án";
+    return "Project list";
 }
 
 @Command(name = "system status", group = "Diagnostics")
 public String status() {
-    return "Hệ thống đang hoạt động";
+    return "System is running";
 }
 ```
 
-Trong ví dụ này, `Administration` gom hai command ở hai tiền tố khác nhau; `Diagnostics` chứa command `system status`. Khi người dùng gõ command, họ vẫn phải nhập đường dẫn như `user list` hoặc `system status`. Tên group không tham gia phân giải command.
+In this example, `Administration` gathers two commands under two different prefixes; `Diagnostics` contains the `system status` command. When users type a command, they still enter the path such as `user list` or `system status`. Group names do not participate in command resolution.
 
-Trong Spring Shell 3.x, `group` có thể đặt trên `@Command` cấp lớp hoặc phương thức; group ở phương thức có độ ưu tiên cao hơn. Trong Spring Shell 4.x, group có thể đặt trực tiếp trên `@Command` hoặc thông qua `@CommandGroup` cho cả lớp. Hãy chọn một quy tắc phân nhóm thống nhất để `help` không trở thành danh sách khó hiểu.
+In Spring Shell 3.x, `group` can be set on class-level or method-level `@Command`; method-level `group` takes higher precedence. In Spring Shell 4.x, `group` can be set directly on `@Command` or via `@CommandGroup` for the whole class. Choose a consistent grouping rule so `help` does not turn into a confusing list.
 
-## 6. Cách Spring Shell phân giải đường dẫn command
+## 6. How Spring Shell resolves command paths
 
-Spring Shell nhận diện tên command và các thành phần con trước khi liên kết option và argument. Có thể hình dung cú pháp tổng quát như sau:
+Spring Shell identifies the command name and subparts before binding options and arguments. The general syntax can be pictured as:
 
 ```text
 CommandName [SubCommandName ...] [Option | Argument ...]
 ```
 
-Ví dụ:
+For example:
 
 ```text
 user create --username=linh --role editor
 ```
 
-được chia thành các thành phần:
+is split into the following parts:
 
-| Thành phần | Giá trị | Vai trò |
+| Part | Value | Role |
 | --- | --- | --- |
-| Command path | `user create` | Xác định command cần gọi |
-| Long option | `--username=linh` | Truyền tên đăng nhập |
-| Long option | `--role editor` | Truyền vai trò |
+| Command path | `user create` | Identifies the command to invoke |
+| Long option | `--username=linh` | Passes the username |
+| Long option | `--role editor` | Passes the role |
 
-Parser của Spring Shell hỗ trợ option dạng `--key=value` hoặc `--key value`, và dạng ngắn `-k=value` hoặc `-k value`. Option và argument có thể xuất hiện theo thứ tự được parser hỗ trợ. Khi có subcommand, nên ưu tiên option có tên thay vì nhiều argument vị trí để tránh nhầm phần đường dẫn với dữ liệu.
+Spring Shell's parser supports options in `--key=value` or `--key value` form, and short form `-k=value` or `-k value`. Options and arguments can appear in any order supported by the parser. When subcommands exist, prefer named options instead of multiple positional arguments to avoid confusing path tokens with data.
 
-Giá trị có khoảng trắng cần được đặt trong dấu nháy:
+Values containing spaces need to be enclosed in quotes:
 
 ```text
 user create --display-name "Nguyen Van Linh"
 ```
 
-Dấu nháy giúp parser coi cả cụm là một giá trị. Nếu command được gọi từ script, cần kiểm tra thêm quy tắc quoting của shell hệ điều hành vì dấu nháy có thể được xử lý trước khi chuỗi đến Spring Shell.
+Quotes instruct the parser to treat the entire phrase as one value. If a command is invoked from a script, also check the OS shell's quoting rules because quotes may be processed before the string reaches Spring Shell.
 
-## 7. Thiết kế nhánh lệnh để tránh xung đột
+## 7. Design command branches to avoid conflicts
 
-Một cây lệnh tốt có đường dẫn duy nhất, tên dễ đoán và không tạo ra các trường hợp khó phân giải. Hãy áp dụng các nguyên tắc sau:
+A good command tree has unique paths, predictable names, and avoids hard-to-resolve ambiguities. Apply these principles:
 
-- Dùng danh từ làm tiền tố và động từ làm thao tác: `user create`, `user disable`, `user list`.
-- Giữ số cấp vừa đủ. Chỉ thêm `project environment` nếu môi trường thực sự là một khái niệm con có nhiều thao tác riêng.
-- Không đăng ký hai command có cùng đường dẫn; alias cũng phải duy nhất trong phạm vi command registry.
-- Tránh để một token vừa có thể là command con vừa có thể là argument đầu tiên.
-- Ưu tiên option có tên khi command có nhiều tham số hoặc có subcommand.
-- Đặt các command cần chia sẻ trạng thái hoặc collaborator vào cùng lớp khi điều đó làm thiết kế đơn giản hơn; tách lớp khi nhóm chức năng có trách nhiệm khác nhau.
+- Use nouns as prefixes and verbs as actions: `user create`, `user disable`, `user list`.
+- Keep depth reasonable. Only add `project environment` if environment is truly a sub-concept with its own distinct operations.
+- Do not register two commands with the same path; aliases must also be unique within the command registry.
+- Avoid letting a token serve as both a subcommand and the first positional argument.
+- Prefer named options when a command has multiple parameters or subcommands.
+- Place commands that need to share state or collaborators into the same class when doing so simplifies the design; split classes when feature groups have distinct responsibilities.
 
-### Lưu ý về command cha và command con sâu hơn
+### Note on parent commands and deeper subcommands
 
-Tài liệu kỹ thuật của Spring Shell 3.4 ghi rõ một giới hạn trong mô hình đăng ký: không hỗ trợ đồng thời đăng ký một command làm parent tường minh và một command con sâu hơn dưới chính parent đó. Ví dụ, không thể đăng ký cả `project environment` như một command thực thi và `project environment create` như một command con theo cách này.
+The Spring Shell 3.4 technical documentation explicitly notes a limitation in the registration model: registering both a command as an explicit parent and a deeper subcommand beneath that same parent is not supported simultaneously. For example, you cannot register both `project environment` as an executable command and `project environment create` as a subcommand in this way.
 
-Nếu cần cả hai thao tác, hãy thiết kế lại đường dẫn để tránh xung đột, chẳng hạn:
+If both operations are needed, redesign the path to avoid conflicts, for example:
 
 ```text
 project environment-show
@@ -265,13 +265,13 @@ project environment create
 project environment list
 ```
 
-Hoặc dùng một command gốc có tên riêng và các command con dưới một nhánh khác. Với phiên bản khác 3.4, hãy xác nhận giới hạn tương ứng trong tài liệu/API của đúng phiên bản trước khi dựa vào cấu trúc đó.
+Or use a separately named root command and place subcommands under another branch. For versions other than 3.4, confirm the corresponding limitation in the documentation/API of that exact version before relying on that structure.
 
-## 8. Tổ chức lớp command theo miền nghiệp vụ
+## 8. Organize command classes by domain
 
-Đặt mọi command trong một lớp lớn khiến class khó đọc và làm các dependency không liên quan bị gom chung. Ngược lại, tạo một lớp cho từng command nhỏ cũng có thể khiến cấu hình và component scan rời rạc.
+Putting every command in one giant class makes the class hard to read and pulls unrelated dependencies together. Conversely, creating one class per small command can fragment configuration and component scanning.
 
-Một cách cân bằng là tổ chức lớp theo miền nghiệp vụ:
+A balanced approach is organizing classes by domain:
 
 ```text
 commands/
@@ -281,44 +281,44 @@ commands/
   SystemCommands.java
 ```
 
-Mỗi lớp chứa các thao tác cùng tài nguyên và dùng chung những collaborator cần thiết. Ví dụ `UserCommands` có thể phụ thuộc vào `UserService`; `ProjectCommands` phụ thuộc `ProjectService`. Logic nghiệp vụ vẫn nằm trong service để có thể được gọi từ web API, batch job hoặc test mà không cần đi qua shell.
+Each class holds operations for the same resource and shares the required collaborators. For instance, `UserCommands` can depend on `UserService`; `ProjectCommands` depends on `ProjectService`. Business logic stays in services so it can be invoked from web APIs, batch jobs, or tests without going through the shell.
 
-Không nên lưu trạng thái nghiệp vụ quan trọng trong field mutable của command class chỉ vì các phương thức cùng lớp có thể truy cập field đó. Command bean thường được quản lý trong application context; nếu cần trạng thái phiên làm việc, hãy dùng một component chuyên trách với vòng đời và quy tắc đồng bộ rõ ràng.
+Do not store important business state in mutable fields of a command class just because methods in the same class can access that field. Command beans are typically managed in the application context; if session state is needed, use a dedicated component with clear lifecycle and synchronization rules.
 
-## 9. Kiểm tra cây lệnh và trợ giúp
+## 9. Verify the command tree and help
 
-Sau khi khai báo command, hãy xác nhận cả cách gọi lẫn cách hiển thị. Một command có thể chạy đúng nhưng được nhóm sai trong `help`; ngược lại, command xuất hiện trong trợ giúp nhưng đường dẫn gọi không như mong đợi do prefix bị ghép sai.
+After declaring commands, verify both invocation and display. A command might run properly yet be grouped under the wrong heading in `help`; conversely, a command might appear in help while the invocation path behaves unexpectedly because the prefix was assembled incorrectly.
 
-Checklist kiểm tra:
+Verification checklist:
 
-1. Gọi từng command bằng đường dẫn đầy đủ, gồm cả tiền tố và các thành phần con.
-2. Kiểm tra alias nếu có; xác nhận alias gọi đúng một command và không đè tên command khác.
-3. Chạy `help` để kiểm tra group, mô tả và cú pháp hiển thị.
-4. Thử command không có option, thiếu option bắt buộc và truyền option sai kiểu.
-5. Thử giá trị có dấu cách và gọi cùng command từ script.
-6. Thử command con không tồn tại và đường dẫn bị thiếu thành phần để xác nhận thông báo lỗi dễ hiểu.
-7. Kiểm tra tự hoàn thành nếu ứng dụng bật completion cho command và option.
+1. Invoke every command by its full path, including both prefixes and subparts.
+2. Test aliases if present; verify each alias invokes the exact right command and does not shadow another command name.
+3. Run `help` to check groups, descriptions, and displayed syntax.
+4. Test commands with no options, missing required options, and invalid option types.
+5. Test values with spaces and invoke the same command from a script.
+6. Test nonexistent subcommands and incomplete paths to confirm error messages are clear.
+7. Check auto-completion if the application enables completion for commands and options.
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| `user create` không được nhận diện | Prefix hoặc tên command con không khớp với cấu hình | Kiểm tra `command` trong 3.x hoặc `name`/`prefix` trong 4.x |
-| Command xuất hiện sai nhóm trong `help` | Group cấp phương thức ghi đè group cấp lớp hoặc group chưa được đặt | Kiểm tra thứ tự ưu tiên metadata theo phiên bản |
-| Nhập `user` nhưng shell báo không tìm thấy command | Chỉ có command con `user create`, chưa có command `user` độc lập | Gọi command con hoặc đăng ký command gốc nếu cần thao tác riêng |
-| Alias gọi nhầm command | Alias trùng hoặc quá giống tên khác | Chọn alias duy nhất, mô tả và kiểm thử |
-| Đường dẫn nhiều cấp bị nhập nhằng | Một command cha và command con dùng chung phần đường dẫn trong mô hình không hỗ trợ | Thiết kế lại tên command và kiểm tra giới hạn của phiên bản |
+| `user create` is not recognized | Prefix or subcommand name does not match configuration | Check `command` in 3.x or `name`/`prefix` in 4.x |
+| Command appears in the wrong group in `help` | Method-level group overrides class-level group or group was not set | Check metadata precedence rules for your version |
+| Typing `user` makes the shell report command not found | Only subcommand `user create` exists, with no standalone `user` command | Invoke the subcommand or register a root command if a standalone action is needed |
+| Alias invokes the wrong command | Alias conflicts or is too similar to another name | Choose a unique alias, document it, and test |
+| Multi-level path is ambiguous | A parent command and subcommand share a path segment in an unsupported model | Redesign command names and verify version limitations |
 
-## 10. Checklist thiết kế cấu trúc command
+## 10. Command structure design checklist
 
-- Tên command thể hiện rõ tài nguyên và hành động.
-- Tiền tố dùng nhất quán giữa các thao tác cùng miền nghiệp vụ.
-- Group trợ giúp được dùng để tổ chức hiển thị, không nhầm với cú pháp gọi lệnh.
-- Số cấp lệnh vừa đủ; đường dẫn không trùng và alias không nhập nhằng.
-- Option có tên được ưu tiên khi command có nhiều tham số hoặc subcommand.
-- Cấu trúc annotation khớp phiên bản Spring Shell đang dùng.
-- Trợ giúp, completion, script và tài liệu hướng dẫn phản ánh cùng một command path.
-- Cây lệnh đã được kiểm tra với trường hợp hợp lệ và các đường dẫn sai.
+- Command names clearly express the resource and action.
+- Prefixes are used consistently across operations in the same domain.
+- Help groups are used to organize display and are not confused with invocation syntax.
+- Command depth is appropriate; paths do not collide and aliases are unambiguous.
+- Named options are preferred when commands have multiple parameters or subcommands.
+- Annotation structure matches the Spring Shell version in use.
+- Help, completion, scripts, and user documentation reflect the exact same command paths.
+- The command tree has been tested with both valid cases and invalid paths.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 — Command Annotation API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/Command.html)
 - [Spring Shell 3.4 — Command Registration](https://docs.spring.io/spring-shell/reference/3.4/appendices/techintro/registration.html)

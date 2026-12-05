@@ -1,12 +1,12 @@
-# verify() ném exception khi có vi phạm
+# verify() Throws an Exception on Violations
 
-`ApplicationModules.verify()` là điểm kiểm tra các quy tắc kiến trúc của Spring Modulith. Khi mô hình module có vi phạm, phương thức này ném `org.springframework.modulith.core.Violations`. Đây là một exception kế thừa `RuntimeException`, chứa thông tin về các vi phạm được phát hiện. Vì vậy, một kiểm thử gọi `verify()` sẽ thất bại ngay tại lời gọi nếu cấu trúc module không đáp ứng quy tắc.
+`ApplicationModules.verify()` is the checkpoint for Spring Modulith's architectural rules. When the module model has violations, this method throws `org.springframework.modulith.core.Violations`. It is an exception extending `RuntimeException` that holds information about the detected violations. Therefore, a test calling `verify()` fails immediately at the call if the module structure does not satisfy the rules.
 
-Điều này biến quy ước kiến trúc thành một điều kiện có thể kiểm tra tự động trong test và build. Thay vì chỉ nhìn dependency graph rồi tự đánh giá, nhóm phát triển có thể để Spring Modulith phát hiện chu trình, truy cập package nội bộ hoặc phụ thuộc ngoài danh sách cho phép.
+This turns architectural conventions into an automatically testable condition during tests and builds. Instead of manually inspecting a dependency graph, the development team can rely on Spring Modulith to detect cycles, internal package access, or dependencies outside the allowed list.
 
-## 1. Gọi verify() để xác nhận mô hình module
+## 1. Calling verify() to Validate the Module Model
 
-Tạo mô hình từ lớp Spring Boot application rồi gọi `verify()`:
+Build the model from the Spring Boot application class and call `verify()`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -16,9 +16,9 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.verify();
 ```
 
-Nếu không có vi phạm, `verify()` trả về chính `ApplicationModules` để có thể tiếp tục sử dụng mô hình. Nếu có vi phạm kiến trúc, phương thức ném `Violations` và luồng thực thi tại lời gọi bị dừng, trừ khi exception được xử lý ở phía gọi.
+If there are no violations, `verify()` returns the `ApplicationModules` instance itself so you can continue working with the model. If there are architectural violations, the method throws `Violations` and execution stops at the call unless the exception is caught by the caller.
 
-Trong dự án thực tế, nên đặt lệnh này trong một architecture test:
+In real projects, place this call inside an architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -33,43 +33,43 @@ class ModuleVerificationTests {
 }
 ```
 
-JUnit đánh dấu test là failed nếu `Violations` thoát khỏi phương thức test. Khi chạy trong Gradle hoặc Maven, lỗi test sẽ làm task kiểm thử thất bại và có thể chặn pipeline CI.
+JUnit marks the test as failed if `Violations` escapes the test method. When run via Gradle or Maven, the test failure fails the test task and can block the CI pipeline.
 
-## 2. Exception cụ thể là Violations
+## 2. The Specific Exception Is Violations
 
-`Violations` không phải tên gọi chung cho mọi lỗi của ứng dụng. Đây là kiểu exception riêng của Spring Modulith, có khai báo kế thừa `RuntimeException` và dùng để tập hợp các vi phạm kiến trúc.
+`Violations` is not a generic name for any application error. It is a dedicated Spring Modulith exception type declared as a subclass of `RuntimeException` and used to aggregate architectural violations.
 
-API cung cấp các phương thức hữu ích:
+The API provides useful methods:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `getMessage()` | Thông điệp tổng hợp của exception |
-| `getMessages()` | Danh sách thông điệp của từng vi phạm |
-| `hasViolations()` | Cho biết tập hợp có vi phạm hay không |
-| `filter(predicate)` | Tạo tập hợp mới chỉ gồm các vi phạm khớp điều kiện |
-| `throwIfPresent()` | Ném chính exception nếu tập hợp còn vi phạm |
+| `getMessage()` | Aggregated message of the exception |
+| `getMessages()` | List of messages for individual violations |
+| `hasViolations()` | Indicates whether the collection contains any violations |
+| `filter(predicate)` | Creates a new collection containing only violations matching the predicate |
+| `throwIfPresent()` | Throws the exception itself if the collection still contains violations |
 
-Một lần kiểm tra có thể phát hiện nhiều vấn đề. `Violations` gom chúng vào một kết quả để developer xem được nhiều nguyên nhân trong cùng một lần chạy, thay vì phải sửa lần lượt từng lỗi chỉ vì lần kiểm tra đầu tiên dừng sớm.
+A single verification run can detect multiple issues. `Violations` collects them into one result so developers can inspect multiple root causes in the same run rather than fixing them one at a time because the first check aborted early.
 
-## 3. Những quy tắc verify() kiểm tra
+## 3. Rules Checked by verify()
 
-Spring Modulith kiểm tra các quy tắc chính sau trên mô hình module đã phát hiện:
+Spring Modulith checks the following primary rules against the detected module model:
 
-| Quy tắc | Ví dụ vi phạm |
+| Rule | Example violation |
 |---|---|
-| Không có chu trình phụ thuộc giữa các module | `orders` phụ thuộc `catalog`, đồng thời `catalog` phụ thuộc ngược `orders` |
-| Module chỉ truy cập API được công khai của module khác | `orders` import type từ `catalog.internal` trong khi `catalog` là module `CLOSED` |
-| Tuân thủ `allowedDependencies` nếu được khai báo | `orders` chỉ cho phép `catalog` nhưng code lại tham chiếu `customers` |
+| No dependency cycles between modules | `orders` depends on `catalog`, while `catalog` depends back on `orders` |
+| Modules only access exposed APIs of other modules | `orders` imports a type from `catalog.internal` while `catalog` is a `CLOSED` module |
+| Compliance with `allowedDependencies` when declared | `orders` only allows `catalog`, yet code references `customers` |
 
-Với quy tắc truy cập API, package gốc và named interface là các bề mặt được công khai theo cấu hình module. Package nội bộ của module `CLOSED` không được module khác tham chiếu. Module `OPEN` có quy tắc truy cập nội bộ rộng hơn theo cấu hình của nó.
+For API access rules, the root package and named interfaces are the surfaces exposed according to module configuration. Internal packages of a `CLOSED` module cannot be referenced by other modules. An `OPEN` module has broader internal access rules according to its configuration.
 
-`allowedDependencies` là tùy chọn. Nếu module không khai báo allowlist, quy tắc giới hạn phụ thuộc theo danh sách không được áp dụng cho module đó. Khi đã khai báo, các phụ thuộc tới module khác phải khớp các entry được cho phép. Các quy tắc shared module và named interface vẫn được xử lý theo metadata tương ứng.
+`allowedDependencies` is optional. If a module does not declare an allowlist, the list-based dependency restriction is not applied to that module. When declared, dependencies on other modules must match the permitted entries. Shared module and named interface rules are still handled according to their respective metadata.
 
-Nếu thư viện jMolecules ArchUnit có trên classpath, Spring Modulith còn tự động chạy các quy tắc xác minh kiến trúc và Domain-Driven Design mà integration đó cung cấp. Vì vậy, kết quả có thể bao gồm kiểm tra bổ sung tùy dependency của dự án.
+If the jMolecules ArchUnit library is on the classpath, Spring Modulith also automatically runs the architectural and Domain-Driven Design verification rules provided by that integration. Therefore, results may include additional checks depending on the project's dependencies.
 
-## 4. Hiểu điều gì xảy ra khi verify() ném exception
+## 4. Understanding What Happens When verify() Throws
 
-Giả sử module `orders` được phép dùng API của `catalog`, nhưng một class lại import implementation nội bộ:
+Suppose the `orders` module is permitted to use `catalog`'s API, yet one class imports an internal implementation:
 
 ```java
 package com.acme.shop.orders;
@@ -88,26 +88,26 @@ class OrderQuery {
 }
 ```
 
-Java có thể biên dịch đoạn code nếu `ProductRepository` và constructor tương ứng có khả năng truy cập phù hợp. Nhưng khả năng truy cập theo ngôn ngữ Java không đồng nghĩa với quyền phụ thuộc giữa application module. Khi chạy:
+Java can compile this snippet if `ProductRepository` and the corresponding constructor have sufficient visibility. However, Java-level accessibility does not imply dependency permission between application modules. When running:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Spring Modulith phát hiện `orders` truy cập package nội bộ của `catalog` và ném `Violations`. Test architecture thất bại, chỉ ra rằng code đang vượt qua ranh giới API đã thiết lập.
+Spring Modulith detects that `orders` accesses an internal package of `catalog` and throws `Violations`. The architecture test fails, indicating that code is bypassing the established API boundary.
 
-Một số nguyên nhân thường gặp khác:
+Other common causes include:
 
-- Một module thêm dependency mới nhưng không cập nhật `allowedDependencies`.
-- Một thay đổi package khiến type công khai chuyển vào package nội bộ hoặc ngược lại.
-- Hai module bắt đầu tham chiếu lẫn nhau và tạo chu trình.
-- Một named interface bị đổi tên nhưng module tiêu thụ vẫn tham chiếu cấu hình cũ.
+- A module adds a new dependency without updating `allowedDependencies`.
+- A package move places a public type into an internal package or vice versa.
+- Two modules begin referencing each other and form a cycle.
+- A named interface is renamed while a consumer module still references the old configuration.
 
-Exception cho biết kiểm tra kiến trúc thất bại. Nó không tự sửa dependency hoặc quyết định module nào nên sở hữu hợp đồng. Developer cần truy lại source code, xác định hướng phụ thuộc mong muốn rồi điều chỉnh package, API hoặc cấu hình module.
+The exception signals that architectural verification failed. It does not automatically fix dependencies or decide which module should own a contract. Developers need to trace back to the source code, determine the intended dependency direction, and adjust packages, APIs, or module metadata.
 
-## 5. Lấy danh sách vi phạm mà không ném ngay
+## 5. Retrieving Violations Without Throwing Immediately
 
-Nếu cần hiển thị hoặc xử lý các vi phạm trước khi quyết định ném exception, dùng `detectViolations()` thay cho `verify()`:
+If you need to display or process violations before deciding to throw, use `detectViolations()` instead of `verify()`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -123,13 +123,13 @@ if (violations.hasViolations()) {
 }
 ```
 
-`detectViolations()` trả về `Violations` kể cả khi không có lỗi. Khi không có vi phạm, `hasViolations()` trả về `false` và `throwIfPresent()` không ném exception. Khi có lỗi, `getMessages()` cho phép ghi lại từng thông điệp trước khi ném.
+`detectViolations()` returns a `Violations` object even when there are no errors. When no violations exist, `hasViolations()` returns `false` and `throwIfPresent()` does not throw. When errors exist, `getMessages()` lets you log each message before throwing.
 
-Một điểm khác biệt quan trọng: `detectViolations()` luôn thực hiện lại các bước kiểm tra. `verify()` chỉ thực hiện kiểm tra nếu chúng chưa được chạy trước đó trên instance `ApplicationModules` đó. Khi cần chủ động chạy lại sau khi thay đổi điều kiện hoặc khi đang thử nghiệm bộ lọc, dùng `detectViolations()`.
+One important difference: `detectViolations()` always re-runs the verification steps. `verify()` only runs checks if they have not already been executed on that `ApplicationModules` instance. When you need to actively re-run after changing conditions or experimenting with filters, use `detectViolations()`.
 
-## 6. Lọc vi phạm trước khi throwIfPresent()
+## 6. Filtering Violations Before throwIfPresent()
 
-`Violations.filter(...)` cho phép chỉ giữ lại những vi phạm cần xử lý theo một chính sách cụ thể. Ví dụ sau giữ lại các vi phạm có thông điệp nhắc đến module `orders`:
+`Violations.filter(...)` lets you retain only the violations that need handling under a specific policy. The following example keeps violations whose messages mention the `orders` module:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
@@ -139,15 +139,15 @@ modules.detectViolations()
         .throwIfPresent();
 ```
 
-`filter()` không sửa cấu trúc module và cũng không làm cho vi phạm biến mất khỏi codebase. Nó chỉ tạo một tập hợp kết quả đã lọc. Nếu predicate loại bỏ một vi phạm, `throwIfPresent()` sẽ không ném exception cho vi phạm đã bị loại.
+`filter()` does not fix module structure and does not remove violations from the codebase. It only produces a filtered result set. If the predicate excludes a violation, `throwIfPresent()` will not throw for the excluded violation.
 
-Chỉ nên lọc khi có chính sách rõ ràng, chẳng hạn một nhóm vi phạm đã được chấp thuận tạm thời trong quá trình migration. Không nên lọc chỉ để làm test xanh, vì như vậy pipeline không còn bảo vệ đúng ranh giới kiến trúc. Hãy ghi lại lý do, phạm vi và điều kiện loại bỏ ngoại lệ tạm thời.
+Filter only when there is a clear policy, such as a set of violations temporarily approved during a migration. Do not filter merely to turn a test green, as the pipeline will no longer properly protect architectural boundaries. Document the reason, scope, and removal criteria for any temporary exception.
 
-## 7. Tùy chỉnh VerificationOptions
+## 7. Customizing VerificationOptions
 
-`verify()` và `detectViolations()` có overload nhận `VerificationOptions`. Options cho phép điều chỉnh các bước kiểm tra bổ sung được chạy theo classpath và đăng ký thêm quy tắc kiến trúc.
+`verify()` and `detectViolations()` have overloads accepting `VerificationOptions`. Options allow adjusting additional checks executed according to the classpath and registering extra architectural rules.
 
-Ví dụ tài liệu Spring Modulith sử dụng quy tắc Hexagonal Architecture của jMolecules:
+For example, the Spring Modulith documentation uses jMolecules' Hexagonal Architecture rules:
 
 ```java
 var hexagonal = JMoleculesArchitectureRules.ensureHexagonal(
@@ -159,65 +159,65 @@ var options = VerificationOptions.defaults()
 ApplicationModules.of(ShopApplication.class).verify(options);
 ```
 
-Ví dụ này yêu cầu dependency jMolecules phù hợp và các import tương ứng. Nếu dự án không dùng jMolecules, có thể dùng `VerificationOptions.defaults()` và các quy tắc kiểm tra module tiêu chuẩn của Spring Modulith.
+This example requires the appropriate jMolecules dependency and imports. If the project does not use jMolecules, you can use `VerificationOptions.defaults()` and Spring Modulith's standard module verification rules.
 
-Khi thay đổi options, hãy xác định rõ bạn đang bổ sung, thay thế hay tắt một bước xác minh. Tùy chỉnh quá rộng có thể khiến một số kiểm tra mặc định không còn chạy. Hãy kiểm tra API và tài liệu của đúng phiên bản Spring Modulith mà dự án đang sử dụng.
+When changing options, be explicit about whether you are adding, replacing, or disabling a verification step. Overly broad customization can stop some default checks from running. Check the API and documentation for the exact Spring Modulith version used by your project.
 
-## 8. Đưa verify() vào quy trình phát triển
+## 8. Integrating verify() into the Development Workflow
 
-Một architecture test nhỏ có thể chạy cùng unit test và được thực thi ở mọi pull request:
+A small architecture test can live alongside unit tests and execute on every pull request:
 
 ```text
-Developer thay đổi code
+Developer changes code
         │
         ▼
-Architecture test gọi ApplicationModules.verify()
+Architecture test calls ApplicationModules.verify()
         │
-        ├── Không có vi phạm ──> Test PASS ──> CI tiếp tục
+        ├── No violations ────> Test PASS ──> CI continues
         │
-        └── Có vi phạm ────────> Violations ──> Test FAIL ──> CI dừng
+        └── Violations found ─> Violations ──> Test FAIL ──> CI stops
 ```
 
-Nên đặt test trong source set test thông thường để build tool tự chạy. Khi test thất bại, đọc toàn bộ thông điệp của `Violations`, nhóm lỗi theo module nguồn và module đích, rồi sửa nguyên nhân ở package hoặc hợp đồng API.
+Place the test in the regular test source set so the build tool runs it automatically. When the test fails, read all messages in `Violations`, group errors by source and target module, and fix the root cause in packages or API contracts.
 
-Quy trình xử lý thực tế:
+Practical resolution workflow:
 
-1. Chạy lại architecture test để thu thông điệp mới nhất.
-2. Xác định quy tắc bị vi phạm: chu trình, truy cập internal hay `allowedDependencies`.
-3. Tìm type nguồn và type đích liên quan trong code.
-4. Quyết định giữ dependency, công khai hợp đồng bằng named interface, chuyển sang event hoặc đảo lại quyền sở hữu.
-5. Cập nhật package/API/metadata tương ứng.
-6. Chạy lại `verify()` và các test nghiệp vụ liên quan.
+1. Re-run the architecture test to gather the latest messages.
+2. Identify the violated rule: cycle, internal access, or `allowedDependencies`.
+3. Locate the source type and target type involved in the code.
+4. Decide whether to keep the dependency, expose a contract via a named interface, switch to events, or invert ownership.
+5. Update packages, APIs, or metadata accordingly.
+6. Re-run `verify()` and related business tests.
 
-Không nên bắt `Violations` rồi bỏ qua trong architecture test. Nếu test bắt exception để kiểm tra một trường hợp vi phạm có chủ đích, assertion phải xác nhận đúng exception và đúng thông điệp hoặc điều kiện vi phạm cần kiểm tra.
+Do not catch and ignore `Violations` in an architecture test. If a test catches the exception to verify an intentional violation scenario, the assertion must verify the exact exception and the expected message or violation condition.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| `verify()` chỉ trả về boolean | Nó trả về `ApplicationModules` khi thành công và ném `Violations` khi có vi phạm |
-| Mỗi vi phạm tạo một exception riêng | `Violations` là tập hợp exception tổng hợp nhiều vi phạm kiến trúc |
-| `Violations` là checked exception | Đây là subclass của `RuntimeException` |
-| `detectViolations()` tự ném exception ngay | Nó trả về tập hợp; gọi `throwIfPresent()` nếu muốn ném khi còn lỗi |
-| `verify()` luôn chạy lại mọi kiểm tra | `verify()` bỏ qua lần chạy nếu kiểm tra đã được thực hiện trên instance; `detectViolations()` luôn chạy |
-| Code compile được nghĩa là verify() sẽ thành công | Java compiler không kiểm tra đầy đủ ranh giới application module |
-| Bắt exception là đã xử lý vi phạm | Phải sửa cấu trúc hoặc có chính sách ngoại lệ được kiểm soát |
-| Test architecture thành công chứng minh nghiệp vụ đúng | Nó kiểm tra quy tắc kiến trúc, không thay thế unit test hoặc integration test nghiệp vụ |
+| `verify()` only returns a boolean | It returns `ApplicationModules` on success and throws `Violations` when violations exist |
+| Each violation produces a separate exception | `Violations` is an exception aggregating multiple architectural violations |
+| `Violations` is a checked exception | It is a subclass of `RuntimeException` |
+| `detectViolations()` throws immediately by itself | It returns the collection; call `throwIfPresent()` if you want to throw when errors remain |
+| `verify()` always re-runs every check | `verify()` skips re-running if checks already executed on that instance; `detectViolations()` always runs |
+| Compiling code means `verify()` will pass | The Java compiler does not fully enforce application module boundaries |
+| Catching the exception resolves the violation | You must fix the structure or establish a controlled exception policy |
+| Passing architecture tests proves business logic is right | It verifies architectural rules, not unit or business integration tests |
 
-## 10. Checklist khi xử lý Violations
+## 10. Checklist When Handling Violations
 
-- [ ] Architecture test gọi `ApplicationModules.of(...).verify()`.
-- [ ] Khi test fail, đã đọc toàn bộ `Violations.getMessages()`.
-- [ ] Đã phân loại lỗi theo chu trình, truy cập API/internal hoặc `allowedDependencies`.
-- [ ] Đã xác định module nguồn, module đích và type liên quan.
-- [ ] Đã sửa nguyên nhân ở package, hợp đồng hoặc metadata module.
-- [ ] Nếu dùng `detectViolations().filter(...)`, đã ghi rõ lý do và phạm vi của predicate.
-- [ ] Không bắt và bỏ qua `Violations` trong pipeline kiểm tra kiến trúc.
-- [ ] Đã chạy lại architecture test sau khi sửa.
+- [ ] Architecture test calls `ApplicationModules.of(...).verify()`.
+- [ ] When the test fails, all `Violations.getMessages()` entries have been read.
+- [ ] Failures have been classified into cycles, API/internal access, or `allowedDependencies`.
+- [ ] Source module, target module, and involved types have been identified.
+- [ ] Root cause has been fixed in packages, contracts, or module metadata.
+- [ ] If using `detectViolations().filter(...)`, the reason and scope of the predicate are documented.
+- [ ] `Violations` is never caught and ignored in the architecture verification pipeline.
+- [ ] Architecture test has been re-run after fixing.
 
-`verify()` ném `Violations` là cơ chế phản hồi rõ ràng khi code không còn tuân thủ ranh giới module. Kết hợp architecture test với `detectViolations()` khi cần chẩn đoán giúp nhóm phát hiện lỗi sớm, hiểu nguyên nhân và giữ các quy tắc kiến trúc có hiệu lực trong CI.
+`verify()` throwing `Violations` provides clear feedback when code no longer respects module boundaries. Combining architecture tests with `detectViolations()` for diagnostics helps teams catch issues early, understand root causes, and keep architectural rules enforced in CI.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

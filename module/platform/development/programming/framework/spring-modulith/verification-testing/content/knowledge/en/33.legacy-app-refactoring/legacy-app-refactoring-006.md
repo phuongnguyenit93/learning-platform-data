@@ -1,36 +1,36 @@
-# Viết test public API trước khi tái cấu trúc
+# Writing Public API Tests Before Refactoring
 
-Trong giai đoạn **Refactoring an existing app**, thay đổi cấu trúc package, tách repository hay chuyển lời gọi sang sự kiện đều có thể làm ứng dụng biên dịch thành công nhưng thay đổi hành vi mà các module khác đang phụ thuộc. Trước khi dịch chuyển implementation, hãy đặt một lớp kiểm thử ở **public API của module**: cùng đầu vào và cùng điều kiện nghiệp vụ phải tạo ra kết quả, lỗi và sự kiện đã được thỏa thuận.
+During **Refactoring an existing app**, changing package structures, splitting repositories, or migrating calls to events can leave an application compiling cleanly while altering behaviors other modules depend on. Before moving implementations, place a test layer over **the module's public API**: identical inputs and business conditions must produce the agreed outcomes, errors, and events.
 
-Bài thuộc **SPRING_MODULITH_VERIFICATION_TESTING**. Ta dùng **`@ApplicationModuleTest` với JUnit** để cố định hành vi; dùng kiểm thử dữ liệu, sự kiện và tích hợp khi hành vi đi qua giao dịch; sau đó dùng **`ApplicationModules.verify()`** để bảo vệ ranh giới phụ thuộc và đưa các bài test phù hợp vào quality gate CI. Trọng tâm ở đây là **viết phép đo trước rồi mới refactor**, không phải tối ưu tất cả các module hay kiểm thử mọi dòng implementation.
+This lesson belongs to **SPRING_MODULITH_VERIFICATION_TESTING**. We use **`@ApplicationModuleTest` with JUnit** to pin down behavior; use data, event, and integration tests when behavior spans transactions; and then use **`ApplicationModules.verify()`** to guard dependency boundaries and wire appropriate tests into CI quality gates. The focus here is **measuring first and refactoring second**, not optimizing every module or testing every internal line.
 
-Ví dụ xuyên suốt là module `members` của ứng dụng quản lý hội viên. Public API cho phép đăng ký, tra cứu hội viên và phát sự kiện khi đăng ký. Mọi mã minh họa giả định ứng dụng hiện có hành vi được xác nhận trong mục 3; cần điều chỉnh tên lớp, quy tắc và fixture theo hệ thống thực tế.
+The running example is the `members` module of a membership management application. Its public API supports registering members, looking up members, and publishing an event on registration. All illustrative code assumes the application currently exhibits the behavior confirmed in section 3; adjust class names, rules, and fixtures to your actual system.
 
-## 1. Khóa hợp đồng trước khi thay đổi mã nội bộ
+## 1. Lock the contract before changing internal code
 
-**Public API** trong bài này là tập kiểu và thao tác mà module khác được phép sử dụng: interface/service công khai, tham số, kiểu trả về, ngoại lệ nghiệp vụ và sự kiện công khai. Với Spring Modulith và cách phát hiện module mặc định, các kiểu ở package gốc của application module thường tạo nên API của module; package con như `internal` được dành cho triển khai trừ khi được công bố thành named interface có chủ đích.
+**Public API** in this lesson means the set of types and operations other modules are permitted to use: public interfaces/services, parameters, return types, business exceptions, and public events. With Spring Modulith and default module detection, types in an application module's root package typically form its API; sub-packages such as `internal` are reserved for implementation unless explicitly exposed as a named interface.
 
-Một test bảo vệ public API phải trả lời được những câu hỏi quan sát được:
+A test guarding the public API must answer observable questions:
 
-- **Thành công:** gọi API trả về gì và trạng thái nào có thể được truy vấn qua API sau đó?
-- **Thất bại:** input không hợp lệ hoặc trùng dữ liệu tạo ngoại lệ hay giá trị kết quả nào? Có ghi dữ liệu ngoài dự kiến không?
-- **Sự kiện:** khi nào publish, kiểu sự kiện và payload công khai có giữ nguyên không?
-- **Giao dịch:** kết quả đã tồn tại sau commit hay chỉ thấy trong một persistence context đang mở?
-- **Phụ thuộc:** caller có cần import entity, repository hoặc service trong `internal` không?
+- **Success:** what does calling the API return, and what state can subsequently be queried through the API?
+- **Failure:** what exception or result value does invalid input or duplicate data produce? Is any unexpected data written?
+- **Events:** when are they published, and do the event type and public payload stay intact?
+- **Transactions:** do results persist after commit, or are they visible only inside an open persistence context?
+- **Dependencies:** do callers need to import entities, repositories, or services from `internal`?
 
-Test characterization thường phải **xanh trên code cũ** để tạo mốc hành vi trước khi refactor. Khi phát hiện hành vi cũ không rõ hoặc có lỗi, cần xác nhận với yêu cầu nghiệp vụ rồi mới xác định kỳ vọng. Không nên vô tình “đóng băng” một bug chỉ vì chạy lại hệ thống cũ thấy nó như vậy.
+Characterization tests normally need to **pass on the old code** to establish a behavioral baseline before refactoring. If you uncover unclear or buggy legacy behavior, confirm it against business requirements before setting expectations. Never accidentally "freeze" a bug merely because running the old system happened to behave that way.
 
-Ví dụ: nếu yêu cầu đã thống nhất rằng email hội viên được chuẩn hóa về chữ thường, hãy viết assertion cho email chuẩn hóa. Nếu chưa có quy tắc đó, ghi lại câu hỏi cần quyết định; đừng tự đổi chuẩn hóa cùng lúc với refactor package.
+For example, if requirements already agree that member emails are normalized to lowercase, assert the normalized email. If no rule has been decided yet, record the open question; never change normalization rules at the same time as refactoring packages.
 
-## 2. Khoanh đúng điểm vào public API
+## 2. Isolate the right public API entry points
 
-Giả sử hệ thống ban đầu có một service lớn chứa cả xử lý đăng ký, SQL và thông báo:
+Suppose the original system has a large service holding registration, SQL, and notifications together:
 
 ```text
 com.example.club
 ├── ClubApplication.java
 ├── members
-│   ├── MemberDirectory.java       ← API mà caller được phép dùng
+│   ├── MemberDirectory.java       ← API callers are allowed to use
 │   ├── MemberView.java
 │   ├── MemberRegistered.java
 │   └── internal
@@ -41,9 +41,9 @@ com.example.club
     └── ...
 ```
 
-Nếu ứng dụng cũ chưa có `MemberDirectory`, có thể tạo **một facade mỏng chỉ chuyển tiếp đến code cũ**, vẫn giữ nguyên hành vi; sau đó viết test qua facade và chưa vội chuyển logic. Đó là một thay đổi nhỏ để tạo đường vào ổn định.
+If the legacy app does not yet have `MemberDirectory`, you can introduce **a thin façade simply forwarding to the old code**, preserving exact behavior; then write tests against that façade before moving logic. That is a small change to create a stable entry point.
 
-Đồ thị mong muốn:
+Target graph:
 
 ```mermaid
 flowchart LR
@@ -52,35 +52,35 @@ flowchart LR
     I --> D[("member data")]
 ```
 
-Từ module `subscriptions`, việc dùng `MemberDirectory` và `MemberView` là hợp lệ về mục tiêu thiết kế. Import `members.internal.MemberRepository` hoặc `MemberEntity` làm caller bị ràng buộc vào chi tiết persistence và sẽ dễ hỏng khi refactor.
+From `subscriptions`, using `MemberDirectory` and `MemberView` aligns with the target design. Importing `members.internal.MemberRepository` or `MemberEntity` couples callers to persistence details and makes them fragile during refactoring.
 
-Để biết API nào cần khóa trước, tìm các caller thực tế của module và lập danh sách chữ ký mà họ đang dùng. Ưu tiên điểm vào có giao dịch hoặc sự kiện quan trọng; không cần đưa mọi helper nội bộ vào test contract. Nếu có HTTP endpoint là API bên ngoài hệ thống, bổ sung request/response contract test cho endpoint đó, nhưng không thay thế test ranh giới application module bên dưới.
+To know which APIs to lock first, locate actual callers of the module and list the signatures they rely on. Prioritize entry points with critical transactions or events; you do not need to put every internal helper under contract tests. If external HTTP endpoints serve as the system's outer API, add request/response contract tests for those endpoints, without treating them as a substitute for application module boundary tests underneath.
 
-## 3. Chốt ma trận hành vi có thể kiểm chứng
+## 3. Lock a verifiable behavior matrix
 
-Với module `members` minh họa, nhóm đã xác nhận những kỳ vọng nghiệp vụ sau:
+For the illustrative `members` module, the team confirmed the following business expectations:
 
-| Trường hợp | Đầu vào / điều kiện | Kỳ vọng public API |
+| Case | Input / condition | Public API expectation |
 | --- | --- | --- |
-| Đăng ký mới | Email có khoảng trắng và chữ hoa | Trả ID mới, lưu email đã trim và chuyển chữ thường |
-| Tra cứu tồn tại | ID vừa đăng ký | Trả `MemberView` với ID, email chuẩn hóa, `active=true` |
-| Tra cứu không tồn tại | ID chưa tạo | Trả `Optional.empty()` |
-| Đăng ký trùng | Email đã đăng ký | Ném `DuplicateMemberException`, không tạo hội viên thứ hai |
-| Xuất bản event | Đăng ký thành công | Có `MemberRegistered` chứa đúng ID và email chuẩn hóa |
-| Độ bền dữ liệu | Đăng ký đã commit | Một giao dịch mới vẫn đọc được hội viên qua API |
+| New registration | Email with spaces and uppercase | Returns new ID, stores trimmed lowercase email |
+| Existing lookup | Newly registered ID | Returns `MemberView` with ID, normalized email, `active=true` |
+| Missing lookup | Non-existent ID | Returns `Optional.empty()` |
+| Duplicate registration | Already registered email | Throws `DuplicateMemberException`, creates no second member |
+| Event publication | Successful registration | Emits `MemberRegistered` with right ID and normalized email |
+| Data durability | Registration committed | A new transaction can read the member back via the API |
 
-Đây là **hợp đồng giả định của ví dụ**, không phải chuẩn bắt buộc cho mọi ứng dụng Spring Modulith. Khi làm với dự án thật, đổi mỗi hàng thành điều kiện và đầu ra đã được chấp thuận, nêu rõ trường hợp nào chưa thống nhất và lấy ví dụ dữ liệu tối thiểu có thể tái lập.
+This is an **illustrative example contract**, not a mandatory standard for every Spring Modulith app. On a real project, replace each row with approved conditions and outputs, flag any undecided cases, and pick minimal reproducible fixture data.
 
-Chia test thành hai nhóm:
+Split tests into two groups:
 
-1. **Contract tests:** gọi qua public API và chỉ assert các kết quả được công khai; được giữ nguyên khi implementation chuyển từ service cũ sang repository hoặc adapter mới.
-2. **Kiểm thử dữ liệu/tích hợp:** xác nhận commit, schema, event consumer và tương tác ngoài module; chúng chứng minh các giả định mà contract test trong một giao dịch chưa thể chứng minh.
+1. **Contract tests:** invoke through the public API and assert only publicly exposed outcomes; remain unchanged as implementation migrates from legacy services to new repositories or adapters.
+2. **Data/integration tests:** verify commits, schemas, event consumers, and cross-module interactions; prove assumptions that single-transaction contract tests cannot establish.
 
-Một test có hàng chục assertion vào bảng nội bộ hoặc phương thức private rất dễ bị phá vỡ bởi chính refactor mà nó cần hỗ trợ. Hãy đo **hành vi được bảo đảm**, không đo chi tiết chỉ tình cờ đúng.
+A test packed with dozens of assertions against internal tables or private methods is easily shattered by the very refactoring it is meant to support. Measure **guaranteed behavior**, not incidental implementation details.
 
-## 4. Định nghĩa contract Java tối thiểu và ổn định
+## 4. Define a minimal and stable Java contract
 
-Ở package `com.example.club.members`, các file public API của ví dụ có thể là:
+In `com.example.club.members`, the example's public API files can be:
 
 **`MemberDirectory.java`**
 
@@ -140,13 +140,13 @@ public class DuplicateMemberException extends RuntimeException {
 }
 ```
 
-Ví dụ giả định trong module đã có một Spring bean triển khai `MemberDirectory`, hiện đang gọi logic của `LegacyMemberService`. **Bốn kiểu trên là hợp đồng; không tự tạo implementation mới chỉ để làm test xanh.** Khi refactor, ta thay đổi lớp triển khai nằm trong `internal`, còn những kiểu mà caller đã dùng sẽ được giữ ổn định trừ khi có quyết định thay đổi API có chủ đích.
+The example assumes the module already has a Spring bean implementing `MemberDirectory` that currently delegates to `LegacyMemberService` logic. **The four types above are the contract; do not write a brand-new implementation just to make tests pass.** During refactoring, you modify the implementation class inside `internal`, while types already consumed by callers stay stable unless an intentional API change is decided.
 
-Lưu ý `MemberView` là DTO của module, không phải JPA entity; việc đưa entity vào chữ ký API sẽ làm migration persistence lan sang consumer. Ngoại lệ `DuplicateMemberException` cũng là một phần contract nếu caller có xử lý nó; nên kiểm tra kiểu ngoại lệ, không phụ thuộc nguyên văn message trừ khi message được cam kết là API.
+Note that `MemberView` is a module DTO, not a JPA entity; leaking entities into API signatures propagates persistence migrations to consumers. `DuplicateMemberException` is also part of the contract if callers catch it; assert exception types rather than exact message strings unless messages are guaranteed API.
 
-## 5. Viết JUnit test qua API khi implementation vẫn còn nguyên
+## 5. Write JUnit tests against the API while the implementation is untouched
 
-Tạo test trong `src/test/java/com/example/club/members/MemberDirectoryContractTests.java`. Đặt nó trong package của module giúp Spring Modulith xác định module cần bootstrap.
+Create the test at `src/test/java/com/example/club/members/MemberDirectoryContractTests.java`. Placing it in the module's package lets Spring Modulith identify which module to bootstrap.
 
 ```java
 package com.example.club.members;
@@ -197,17 +197,17 @@ class MemberDirectoryContractTests {
 }
 ```
 
-Các bài test chỉ nhìn qua `MemberDirectory`, `MemberView` và `DuplicateMemberException`. Chúng không gọi `MemberRepository`, không assert tên bảng và không mock phương thức nội bộ. Email chứa UUID ngẫu nhiên để hạn chế xung đột khi test DB có dữ liệu cũ; trong môi trường test chia sẻ, vẫn cần cách ly dữ liệu hoặc cleanup phù hợp.
+These tests interact strictly through `MemberDirectory`, `MemberView`, and `DuplicateMemberException`. They never call `MemberRepository`, assert table names, or mock internal methods. Emails include a random UUID to reduce collisions if the test DB holds stale data; in shared test environments, still ensure proper data isolation or cleanup.
 
-`@ApplicationModuleTest` khởi tạo Spring context cho phạm vi application module; với mode mặc định, test hướng đến module riêng thay vì bootstrap mọi module phụ thuộc. Nó có thể vẫn dùng auto-configuration cần thiết như datasource/JPA, và **không có nghĩa là một unit test không cần Spring**.
+`@ApplicationModuleTest` starts a Spring context scoped to the application module; in default mode, it targets the isolated module without bootstrapping all dependent modules. It still uses necessary auto-configuration such as datasource/JPA, and **is not a Spring-free unit test**.
 
-Nếu code cũ chưa boot được ở phạm vi này vì inject trực tiếp service của module khác, hãy ghi lại phụ thuộc làm test thất bại. Có thể tạm thời khai báo fake adapter ở cấu hình test hoặc mở rộng phạm vi test có chủ đích, nhưng đó là nợ cần giải quyết trong refactor; tránh mở toàn bộ app chỉ để che nguyên nhân.
+If legacy code fails to boot at this scope because it directly injects services from other modules, document the failing dependency. You can temporarily declare fake adapters in test configuration or deliberately expand test scope, treating that as debt to settle during refactoring; avoid booting the entire application just to mask root causes.
 
-Một bài test characterization có giá trị trước refactor khi nó **đã chạy xanh ít nhất một lần trên implementation cũ**. Test mới viết mà chưa chạy không phải bằng chứng giữ hành vi.
+A characterization test provides pre-refactoring value only once it has **passed at least once on the old implementation**. A freshly written test that has never run is not evidence of preserved behavior.
 
-## 6. Kiểm tra dữ liệu đã tồn tại qua ranh giới giao dịch
+## 6. Verify persisted data across transaction boundaries
 
-Test vừa đăng ký xong rồi gọi `find` trong cùng một transaction có thể chỉ thấy dữ liệu đang nằm trong persistence context. Để bảo vệ hành vi “đăng ký thành công thì có thể đọc lại sau commit”, hãy thực thi hai giao dịch khác nhau và gọi **cùng public API**.
+A test that calls `register` and then `find` inside the same transaction might only read state cached in an open persistence context. To protect the contract "a successful registration can be read back after commit," execute two separate transactions and call **the same public API**.
 
 ```java
 package com.example.club.members;
@@ -249,17 +249,17 @@ class MemberPersistenceContractTests {
 }
 ```
 
-Bài test này **không đặt `@Transactional` trên class hoặc method test**, vì transaction bao ngoài do framework test tạo có thể khiến `TransactionTemplate` tham gia cùng giao dịch chưa commit. Với đoạn mã trên và transaction manager thông thường, mỗi lần `execute` tạo một giao dịch mới và hoàn tất trước lần tiếp theo.
+This test **places no `@Transactional` on the class or test method**, because an outer test-framework transaction would cause `TransactionTemplate` to join the same uncommitted transaction. With the code above and a standard transaction manager, each `execute` runs a separate transaction that commits before the next begins.
 
-Để chạy được test cần datasource kiểm thử riêng, schema/migration và repository thực của module; với JPA có thể dùng database test qua Testcontainers hoặc cấu hình database tương thích. Test này chứng minh khả năng đọc lại **qua API sau transaction boundary**, không chứng minh mọi tình huống đồng thời, isolation level hoặc chính sách retry.
+Running this test requires a dedicated test datasource, schema/migrations, and the module's real repository; with JPA, use a test database via Testcontainers or compatible configuration. This test proves readability **through the API across a transaction boundary**; it does not prove all concurrency scenarios, isolation levels, or retry policies.
 
-Nếu nghiệp vụ yêu cầu rằng đăng ký trùng **không ghi thêm bản ghi**, hãy bổ sung kiểm thử riêng có assertion ổn định ở mức dữ liệu/aggregate mà module sở hữu; không nên chỉ suy ra từ exception. Những kiểm tra liên quan đến số dòng SQL hoặc tên bảng thuộc bộ kiểm thử persistence nội bộ, có thể cần cập nhật khi schema thay đổi có chủ đích.
+If business rules state duplicate registration **must not insert extra records**, add a dedicated test asserting stability at the data/aggregate level owned by the module rather than inferring it solely from the exception. Checks tied to SQL row counts or table names belong in internal persistence tests, which may need updates when schemas intentionally evolve.
 
-## 7. Khóa hợp đồng sự kiện mà không lẫn với hiệu ứng sau commit
+## 7. Lock the event contract without confusing it with after-commit effects
 
-Một hệ thống legacy có thể publish event đồng bộ trong transaction, còn module khác nhận event sau commit. Hai hành vi này cần hai phép thử khác nhau.
+A legacy system may publish an event synchronously within a transaction while another module consumes it after commit. Those two behaviors require two distinct checks.
 
-**Kiểm tra event được publish** qua `PublishedEvents`:
+**Verify published events** with `PublishedEvents`:
 
 ```java
 package com.example.club.members;
@@ -295,56 +295,56 @@ class MemberEventsContractTests {
 }
 ```
 
-`PublishedEvents` là công cụ test của Spring Modulith để quan sát những application event đã được publish trong quá trình test. Assertion trên chỉ chứng minh **event có kiểu và payload kỳ vọng đã được phát**. Nó chưa chứng minh rằng một `@ApplicationModuleListener` trong module khác đã xử lý thành công, hoặc event đã đi qua broker tới một hệ thống ngoài.
+`PublishedEvents` is Spring Modulith's test utility for observing application events published during a test. The assertion above proves only that **an event of the expected type and payload was published**. It does not prove an `@ApplicationModuleListener` in another module processed it successfully, or that the event traversed a broker to an external system.
 
-Nếu thực tế có listener sau commit, integration test nên:
+If after-commit listeners exist in practice, integration tests should:
 
-1. Bootstrap cả publisher và consumer cần kiểm chứng.
-2. Chạy thao tác qua API trong transaction **thực sự commit**.
-3. Quan sát trạng thái cuối cùng ở API/DB của consumer.
-4. Chờ có giới hạn nếu xử lý bất đồng bộ, rồi assert cả nhánh lỗi/retry khi cần.
+1. Bootstrap both the publisher and the consumer being verified.
+2. Invoke the operation through the API inside a transaction that **genuinely commits**.
+3. Observe final state in the consumer's API or DB.
+4. Wait with bounded timeouts if asynchronous, then assert error/retry paths where needed.
 
-Không dùng `Thread.sleep(...)` cố định làm bằng chứng. Test có `@Transactional` và tự rollback có thể ngăn listener phụ thuộc vào after-commit chạy; dùng transaction rõ ràng hoặc test context thích hợp. Để kiểm tra listener ổn định có thể dùng Awaitility hoặc hỗ trợ scenario của Spring Modulith theo phiên bản dự án.
+Never rely on fixed `Thread.sleep(...)` as proof. Auto-rolling-back `@Transactional` tests can prevent after-commit listeners from firing; use explicit transactions or an appropriate test context. For stable listener testing, use Awaitility or Spring Modulith's scenario support depending on your project version.
 
-## 8. Refactor từng lát mỏng, luôn chạy lại bài test ban đầu
+## 8. Refactor in thin slices, always re-running baseline tests
 
-Khi bộ contract test đã xanh trên code cũ, tiến hành refactor theo lát nhỏ. Ví dụ:
+Once contract tests pass on the legacy code, refactor in small slices. For example:
 
-| Lát refactor | Thay đổi được phép | Điều phải giữ |
+| Refactoring slice | Permitted change | Must preserve |
 | --- | --- | --- |
-| 1. Tách facade | Đưa route gọi hiện tại vào `MemberDirectory` | Giá trị trả về và ngoại lệ |
-| 2. Cô lập persistence | Chuyển SQL/JPA sang `members.internal` | Độ bền dữ liệu và trạng thái qua API |
-| 3. Loại phụ thuộc sai | Đổi caller sang DTO/contract API | Caller không import `internal` |
-| 4. Chuẩn hóa sự kiện | Tập trung publish `MemberRegistered` | Thời điểm nghiệp vụ, payload và số lần phát theo yêu cầu |
-| 5. Dọn code cũ | Xóa lớp/đường gọi không còn ai dùng | Contract test và integration test vẫn xanh |
+| 1. Extract façade | Route current call path behind `MemberDirectory` | Return values and exceptions |
+| 2. Isolate persistence | Move SQL/JPA into `members.internal` | Data durability and state via API |
+| 3. Remove bad dependencies | Migrate callers to DTOs/contract API | Callers do not import `internal` |
+| 4. Standardize events | Centralize publishing `MemberRegistered` | Business timing, payload, and emission count per requirements |
+| 5. Clean up legacy code | Delete unused classes/call paths | Contract tests and integration tests remain green |
 
-Quy trình mỗi lát:
+Per-slice workflow:
 
 ```mermaid
 flowchart LR
-    G["Contract tests xanh trên code cũ"]
-    R["Refactor một lát"]
-    T{"Chạy lại tests"}
-    F["Tìm regression và sửa"]
-    N["Xác nhận rồi chuyển lát kế"]
+    G["Contract tests green on old code"]
+    R["Refactor one slice"]
+    T{"Re-run tests"}
+    F["Find regression and fix"]
+    N["Verify and move to next slice"]
     G --> R --> T
-    T -->|"Đỏ"| F --> T
-    T -->|"Xanh"| N
+    T -->|"Red"| F --> T
+    T -->|"Green"| N
 ```
 
-Nếu test đỏ, phân biệt:
+When a test fails, distinguish:
 
-- **Regression không chủ đích:** sửa implementation để quay lại contract.
-- **Thay đổi nghiệp vụ có chủ đích:** xác nhận yêu cầu, sửa contract/test với lý do và xem xét consumer bị ảnh hưởng.
-- **Test gắn chặt vào implementation:** chỉnh test nếu nó assert một chi tiết không thuộc public API, nhưng vẫn giữ assertion về kết quả nghiệp vụ.
+- **Unintended regression:** fix the implementation to restore the contract.
+- **Intentional business change:** confirm requirements, update contracts/tests with justification, and inspect affected consumers.
+- **Overly coupled test:** adjust the test if it asserted a detail outside the public API, while keeping assertions on business outcomes.
 
-Không sửa assertion chỉ để build xanh. Cũng không mở rộng chữ ký public API theo tình cờ của lớp JPA mới khi không có nhu cầu từ caller.
+Never alter assertions just to make a build green. Equally, never widen public API signatures based on incidental details of a new JPA class when callers have no need for them.
 
-## 9. Ghép kiểm thử hành vi với kiểm chứng kiến trúc
+## 9. Pair behavioral tests with architectural verification
 
-Các test ở mục 5–7 xác nhận **module làm đúng việc**. Spring Modulith còn có một câu hỏi khác: **các module có gọi nhau qua ranh giới hợp lệ hay không?**
+The tests in sections 5–7 verify **the module does the right work**. Spring Modulith asks a second question: **do modules call each other only across valid boundaries?**
 
-Tạo JUnit 5 test trong package gốc ứng dụng:
+Create a JUnit 5 test in the application's root package:
 
 ```java
 package com.example.club;
@@ -361,15 +361,15 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ClubApplication` là class `@SpringBootApplication` của ví dụ. `ApplicationModules.verify()` kiểm chứng các quy tắc Spring Modulith hỗ trợ trên **tập application module được phát hiện**, bao gồm cycle, sử dụng API module và những giới hạn phụ thuộc được khai báo. Test này không khởi động Spring context đầy đủ để chạy nghiệp vụ.
+`ClubApplication` is the example's `@SpringBootApplication` class. `ApplicationModules.verify()` validates Spring Modulith rules across the **detected application modules**, including cycles, module API usage, and declared dependency restrictions. This test does not boot a full Spring context to run business logic.
 
-Giả sử `subscriptions` import `members.internal.MemberRepository`: public API contract test có thể xanh nhưng architecture test cần phát hiện vi phạm truy cập ranh giới. Ngược lại, nếu refactor làm mất email chuẩn hóa mà không đổi hướng phụ thuộc, architecture test có thể vẫn xanh; contract test mới phát hiện lỗi hành vi.
+Suppose `subscriptions` imports `members.internal.MemberRepository`: public API contract tests may stay green, yet the architecture test must catch the boundary violation. Conversely, if a refactoring drops email normalization without changing dependency directions, the architecture test stays green while contract tests catch the behavioral regression.
 
-Trong legacy app, `verify()` có thể đỏ vì cycle ở module khác không liên quan. Hãy lưu baseline và xử lý từng vi phạm; không coi test module xanh là bằng chứng architecture toàn hệ thống đã sạch. `@ApplicationModule(allowedDependencies = ...)` dùng để siết phụ thuộc được phép, **không xóa cycle và không thay thế kiểm thử hành vi**.
+In legacy apps, `verify()` may fail due to unrelated cycles in other modules. Save a baseline and fix violations incrementally; never treat passing isolated module tests as proof that whole-system architecture is clean. `@ApplicationModule(allowedDependencies = ...)` constrains allowed dependencies; **it does not break cycles or replace behavioral testing**.
 
-## 10. Đưa test vào CI theo mức độ phản hồi
+## 10. Wire tests into CI by feedback speed
 
-Để mỗi pull request có kết quả nhanh, chạy contract tests cho module trước. Ví dụ dự án dùng Maven Wrapper và các class đúng như mã ở trên:
+To keep pull request feedback fast, run module contract tests first. Example for a project using Maven Wrapper and the exact class names above:
 
 ```bash
 ./mvnw -B \
@@ -377,7 +377,7 @@ Trong legacy app, `verify()` có thể đỏ vì cycle ở module khác không l
   test
 ```
 
-Bước GitHub Actions tương ứng có thể viết thành:
+The corresponding GitHub Actions step can be written as:
 
 ```yaml
 - name: Members public API contract
@@ -387,7 +387,7 @@ Bước GitHub Actions tương ứng có thể viết thành:
     test
 ```
 
-Với Gradle, chỉ rõ các class cần chạy:
+With Gradle, specify the classes to run:
 
 ```bash
 ./gradlew test --tests "*MemberDirectoryContractTests" \
@@ -395,32 +395,31 @@ Với Gradle, chỉ rõ các class cần chạy:
   --tests "*MemberEventsContractTests"
 ```
 
-Sau khi xử lý các vi phạm kiến trúc hiện hữu, bổ sung architecture gate:
+Once existing architectural violations are resolved, add the architecture gate:
 
 ```bash
 ./mvnw -B -Dtest=ModuleArchitectureTests test
 ```
 
-Trong hệ thống vẫn đang có cycle cũ, có thể chạy architecture test để **ghi nhận lỗi đang tồn tại**, rồi đưa vào điều kiện chặn merge sau khi đã sửa và có baseline xanh. Không báo gate kiến trúc thành công chỉ vì tạm bỏ test khỏi pipeline.
+While legacy cycles remain, you can run the architecture test to **track existing violations**, then turn it into a merge-blocking gate once fixed and baseline green. Never report an architecture gate as passing merely because the test was temporarily removed from the pipeline.
 
-Đối với module kết nối broker, DB ngoài hoặc listener sau commit, bổ sung nhóm integration test chạy trên môi trường kiểm thử có đủ phụ thuộc. Một pull request lý tưởng thể hiện được cả **khả năng giữ hợp đồng public API** và **không thêm vi phạm ranh giới**.
+For modules connecting to brokers, external DBs, or after-commit listeners, add an integration test group running in a test environment with full dependencies. An ideal pull request demonstrates both **preserving the public API contract** and **introducing zero new boundary violations**.
 
-## 11. Checklist thực hành và tiêu chí nghiệm thu
+## 11. Practice checklist and acceptance criteria
 
-Trước khi bắt đầu thay đổi implementation, kiểm tra:
+Before changing implementations, verify:
 
-- [ ] Đã xác định các caller thực tế của module, chữ ký public API, ngoại lệ và event mà họ sử dụng.
-- [ ] Đã xác nhận bảng hành vi với nghiệp vụ; các trường hợp chưa rõ được ghi nhận, không tự suy đoán.
-- [ ] `MemberDirectory` hoặc API tương đương đã có implementation hiện hữu hoặc facade mỏng chuyển tiếp; chưa thay logic nghiệp vụ.
-- [ ] `@ApplicationModuleTest` đặt trong package đúng module và bootstrapping với phạm vi có lý do.
-- [ ] Contract test bao phủ thành công, tra cứu thiếu và ít nhất một nhánh lỗi quan trọng.
-- [ ] Có test kiểm tra dữ liệu được đọc qua giao dịch mới sau commit, khi persistence là phần của contract.
-- [ ] Có `PublishedEvents` nếu module cam kết phát event; consumer sau commit có integration test riêng khi cần.
-- [ ] Bộ test đã được chạy **xanh trên implementation cũ** trước khi refactor.
-- [ ] Sau mỗi lát refactor, chạy lại test; thay đổi contract có chủ đích được review riêng.
-- [ ] `ApplicationModules.verify()` được chạy và các vi phạm kiến trúc liên quan được xử lý; CI có gate phù hợp.
+- [ ] Identified actual callers of the module and the public API signatures, exceptions, and events they rely on.
+- [ ] Confirmed the behavior matrix with business stakeholders; open questions documented rather than guessed.
+- [ ] `MemberDirectory` or equivalent API has either an existing implementation or a thin forwarding façade; business logic untouched so far.
+- [ ] `@ApplicationModuleTest` placed in the exact module package and bootstrapped with justified scope.
+- [ ] Contract tests cover success, missing lookup, and at least one critical error branch.
+- [ ] A test verifies persisted data can be read in a new transaction after commit when persistence is part of the contract.
+- [ ] `PublishedEvents` verifies events if promised by the module; post-commit consumers have separate integration tests when needed.
+- [ ] The test suite ran **green on the legacy implementation** before refactoring.
+- [ ] After each refactoring slice, re-run tests; deliberate contract changes are reviewed separately.
+- [ ] `ApplicationModules.verify()` executes and related architectural violations are resolved; CI enforces matching gates.
 
-**Bài thực hành 40–60 phút:** Chọn một public method đang được module khác dùng. Ghi lại 3 tình huống (thành công, không tồn tại, lỗi nghiệp vụ), xây dựng `@ApplicationModuleTest` chỉ gọi API đó và chạy trên code cũ. Nếu phương thức ghi dữ liệu, bổ sung test giao dịch mới; nếu phát event, kiểm tra payload qua `PublishedEvents`. Sau đó đưa một câu truy vấn hoặc xử lý nội bộ sang lớp mới trong package `internal`, chạy lại toàn bộ test và `ApplicationModules.verify()`.
+**40–60 minute exercise:** Pick a public method already used by another module. Document 3 scenarios (success, not found, business error), build an `@ApplicationModuleTest` calling only that API, and run it against the legacy code. If the method writes data, add a second-transaction test; if it emits an event, assert the payload via `PublishedEvents`. Next, move a query or internal handler to a new class inside `internal`, then re-run all tests and `ApplicationModules.verify()`.
 
-**Tiêu chí hoàn thành:** có bằng chứng test **xanh trước và sau refactor** cho cùng public API, một case thất bại được giữ nguyên, và ranh giới module không bị phá vỡ. Kết quả không chỉ là mã nguồn được tổ chức lại mà còn là hành vi được bảo vệ bằng kiểm thử có thể lặp lại và đưa vào CI.
-
+**Completion criteria:** you have evidence of tests **passing before and after refactoring** for the same public API, one failure case preserved intact, and module boundaries unbroken. The outcome is not just reorganized source files, but behavior protected by repeatable tests integrated into CI.

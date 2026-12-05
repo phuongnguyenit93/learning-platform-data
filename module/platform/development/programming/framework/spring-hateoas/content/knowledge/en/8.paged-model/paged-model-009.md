@@ -1,64 +1,64 @@
-# Trang rỗng
+# Empty Pages
 
-## Mục tiêu
+## Objectives
 
-Một API phân trang có thể trả về trang không có phần tử. Trường hợp này xuất hiện khi bộ lọc không tìm thấy bản ghi, collection chưa có dữ liệu hoặc client yêu cầu một số trang nằm ngoài phạm vi hiện tại. Với Spring HATEOAS, PagedModel có thể biểu diễn trang rỗng cùng metadata phân trang và các liên kết điều hướng phù hợp.
+A paginated API can return a page with zero elements. This occurs when filters find no matching records, a collection has no data yet, or a client requests a page number beyond the current range. With Spring HATEOAS, PagedModel can represent an empty page alongside pagination metadata and appropriate navigation links.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt collection rỗng, trang rỗng và request tới tài nguyên không tồn tại.
-- Tạo PagedModel rỗng nhưng vẫn giữ PageMetadata.
-- Cung cấp fallback type để serializer xác định kiểu phần tử và relation HAL.
-- Xử lý trang không có kết quả và trang vượt quá phạm vi dữ liệu.
-- Kiểm thử metadata, links và cấu trúc HAL của response rỗng.
+- Distinguish an empty collection, an empty page, and a request to a non-existent resource.
+- Create an empty PagedModel while preserving PageMetadata.
+- Provide a fallback type so the serializer can resolve element types and HAL relations.
+- Handle zero-result pages and out-of-range pages.
+- Test metadata, links, and HAL structure of empty responses.
 
-## Các tình huống tạo ra trang rỗng
+## Scenarios that produce an empty page
 
-Trang rỗng không nhất thiết có nghĩa là lỗi. Có hai trường hợp thường gặp:
+An empty page does not necessarily mean an error. There are two common cases:
 
-| Trường hợp | Ví dụ | Metadata |
+| Case | Example | Metadata |
 |---|---|---|
-| Không có bản ghi phù hợp | Tìm đơn hàng theo trạng thái CANCELLED nhưng chưa có đơn nào bị hủy. | totalElements = 0, totalPages = 0; page number thường là trang client yêu cầu. |
-| Trang được yêu cầu vượt quá phạm vi | Có 45 đơn hàng, mỗi trang 20 phần tử, client yêu cầu page=5. | totalElements = 45, totalPages = 3, number = 5; content rỗng. |
+| No matching records | Searching orders with status CANCELLED when no orders have been cancelled yet. | totalElements = 0, totalPages = 0; page number is usually the page requested by the client. |
+| Requested page exceeds range | There are 45 orders, 20 elements per page, and the client requests page=5. | totalElements = 45, totalPages = 3, number = 5; empty content. |
 
-Hai trường hợp đều có content rỗng, nhưng ý nghĩa khác nhau. Trường hợp đầu tiên không có phần tử phù hợp trong toàn bộ kết quả. Trường hợp thứ hai có dữ liệu nhưng không có phần tử ở vị trí trang được yêu cầu. Giữ đúng metadata giúp client hiểu sự khác biệt và quyết định quay về trang đầu, điều chỉnh bộ lọc hoặc thông báo không có kết quả.
+Both cases have empty content, but their meanings differ. The first case has no matching elements across the entire result set. The second case has data, but no elements at the requested page position. Keeping accurate metadata helps clients understand the difference and decide whether to return to the first page, adjust filters, or report no results.
 
-Một collection resource vẫn tồn tại ngay cả khi chưa có phần tử. Vì vậy, với endpoint trả danh sách, response 200 OK cùng PagedModel rỗng thường phù hợp hơn 404 Not Found. 404 thường dành cho URI của một tài nguyên không tồn tại. API có thể chọn chính sách riêng cho page index vượt giới hạn, nhưng cần nhất quán và ghi rõ trong hợp đồng.
+A collection resource still exists even when it has no elements yet. Therefore, for list endpoints, a 200 OK response with an empty PagedModel is generally more appropriate than 404 Not Found. 404 is normally reserved for the URI of a non-existent resource. An API may adopt a specific policy for out-of-bounds page indices, but it must be consistent and documented in the contract.
 
-Không nên dùng 204 No Content nếu client cần nhận page metadata hoặc links. Status 204 không có response body, trong khi trang rỗng thường cần body để mô tả page size, số trang, tổng số phần tử và đường dẫn điều hướng.
+Do not use 204 No Content if the client needs to receive page metadata or links. Status 204 carries no response body, whereas an empty page typically needs a body to describe page size, page number, total elements, and navigation paths.
 
-## PagedModel rỗng vẫn cần metadata
+## Empty PagedModel still needs metadata
 
-PagedModel<T> là collection representation có thêm metadata phân trang. Metadata được biểu diễn bằng PagedModel.PageMetadata với bốn giá trị:
+PagedModel<T> is a collection representation with additional pagination metadata. Metadata is represented by PagedModel.PageMetadata with four values:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| size | Số phần tử tối đa trong một trang theo yêu cầu phân trang. |
-| number | Số thứ tự trang hiện tại, bắt đầu từ 0 trong mô hình Pageable của Spring Data. |
-| totalElements | Tổng số phần tử của toàn bộ kết quả sau khi áp dụng bộ lọc. |
-| totalPages | Tổng số trang dựa trên kích thước trang và tổng số phần tử. |
+| size | Maximum number of elements per page according to the pagination request. |
+| number | Current page ordinal, starting from 0 in Spring Data's Pageable model. |
+| totalElements | Total number of elements across the entire result after applying filters. |
+| totalPages | Total number of pages based on page size and total elements. |
 
-Với kết quả không có bản ghi, totalElements và totalPages bằng 0. size vẫn giữ kích thước trang được yêu cầu. number vẫn phản ánh trang đang được xử lý, thường là 0 khi client yêu cầu trang đầu tiên.
+With zero-record results, totalElements and totalPages equal 0. size still retains the requested page size. number still reflects the page being processed, usually 0 when the client requests the first page.
 
-Ví dụ metadata cho trang đầu không có kết quả:
+Example metadata for a first page with no results:
 
 ~~~java
 PagedModel.PageMetadata metadata =
         new PagedModel.PageMetadata(20, 0, 0, 0);
 ~~~
 
-Đối với trang vượt phạm vi, metadata phải phản ánh kết quả truy vấn thực tế. Ví dụ client yêu cầu trang số 5, trong khi kết quả có 45 phần tử và page size là 20:
+For an out-of-range page, metadata must reflect the actual query result. For example, a client requests page 5 when results have 45 elements and page size is 20:
 
 ~~~java
 PagedModel.PageMetadata metadata =
         new PagedModel.PageMetadata(20, 5, 45, 3);
 ~~~
 
-Content của trang này có thể rỗng, nhưng không được thay totalElements và totalPages thành 0. Nếu làm vậy, client sẽ hiểu nhầm rằng toàn bộ collection không có dữ liệu.
+This page's content may be empty, but you must not change totalElements and totalPages to 0. Doing so would mislead the client into thinking the entire collection has no data.
 
-## Tạo PagedModel rỗng
+## Creating an empty PagedModel
 
-Khi tạo PagedModel thủ công, có thể dùng factory method empty cùng PageMetadata. Nếu serializer cần biết kiểu phần tử để xác định relation cho collection rỗng, cung cấp fallback type:
+When creating PagedModel manually, you can use the empty factory method with PageMetadata. If the serializer needs to know the element type to resolve the relation for an empty collection, provide a fallback type:
 
 ~~~java
 import org.springframework.hateoas.PagedModel;
@@ -70,11 +70,11 @@ PagedModel<OrderModel> response =
         PagedModel.empty(metadata, OrderModel.class);
 ~~~
 
-Trong ví dụ, OrderModel là kiểu phần tử dự kiến của trang. Nếu OrderModel có annotation @Relation, fallback type giúp relation resolver có đủ thông tin kiểu ngay cả khi content không có phần tử. Điều này hữu ích khi API cần relation nhất quán giữa trang có dữ liệu và trang rỗng.
+In the example, OrderModel is the expected element type of the page. If OrderModel carries the @Relation annotation, the fallback type gives the relation resolver sufficient type information even when content has no elements. This is useful when an API requires consistent relations across populated and empty pages.
 
-Fallback type cung cấp thông tin kiểu cho quá trình serialization; nó không tạo ra phần tử giả và không thay đổi totalElements. Cũng không nên mặc định rằng serializer luôn phát ra một mảng _embedded rỗng. Hình dạng cụ thể phụ thuộc serializer và relation được xác định; hãy kiểm thử JSON thực tế mà API công bố.
+The fallback type provides type information for serialization; it does not fabricate dummy elements and does not alter totalElements. Also do not assume the serializer always emits an empty _embedded array. The exact shape depends on the serializer and configured relations; test the actual JSON published by the API.
 
-Nếu cần tự tạo links cấp trang, có thể thêm chúng vào PagedModel:
+If you need to create page-level links manually, you can add them to PagedModel:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -87,11 +87,11 @@ response.add(linkTo(methodOn(OrderController.class)
         .findAll(pageable)).withSelfRel());
 ~~~
 
-Trong ví dụ, findAll là handler method nhận Pageable. Khi thêm link, cần giữ các tham số page, size, sort và filter có liên quan để client có thể tái tạo request tương ứng. Với collection phân trang thực tế, ưu tiên dùng PagedResourcesAssembler để tạo model và links theo Page, Pageable cùng mapping của controller thay vì tự dựng toàn bộ links.
+In the example, findAll is a handler method accepting Pageable. When adding links, preserve relevant page, size, sort, and filter parameters so clients can reproduce the corresponding request. For real paginated collections, prefer PagedResourcesAssembler to generate the model and links from Page, Pageable, and controller mappings rather than constructing all links manually.
 
-## Dùng Spring Data PagedResourcesAssembler
+## Using Spring Data PagedResourcesAssembler
 
-Khi service hoặc repository trả về org.springframework.data.domain.Page<T>, PagedResourcesAssembler có thể chuyển Page thành PagedModel và tạo metadata, links phân trang:
+When a service or repository returns org.springframework.data.domain.Page<T>, PagedResourcesAssembler can convert Page into PagedModel and generate metadata and pagination links:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -125,22 +125,22 @@ class OrderController {
 }
 ~~~
 
-Khi Page không có content, assembler vẫn có thể lấy page size, page number, totalElements và totalPages từ Page để xây metadata. Assembler cũng tạo các links điều hướng tương ứng với trang hiện tại. Đây thường là cách phù hợp khi ứng dụng đã dùng Spring Data và muốn giữ links đồng bộ với Pageable.
+When Page has no content, the assembler can still extract page size, page number, totalElements, and totalPages from Page to construct metadata. The assembler also creates navigation links corresponding to the current page. This is usually the right approach when the application already uses Spring Data and wants links kept in sync with Pageable.
 
-Nếu ứng dụng không dùng Spring Data, có thể tạo PagedModel thủ công từ kết quả truy vấn và PageMetadata. Khi đó, chính ứng dụng chịu trách nhiệm tính toán đúng totalElements, totalPages, page number và các links điều hướng. Không tính totalPages chỉ từ số phần tử trong trang hiện tại vì trang rỗng không cung cấp đủ thông tin về tổng tập kết quả.
+If the application does not use Spring Data, you can create PagedModel manually from query results and PageMetadata. In that case, the application itself is responsible for accurately computing totalElements, totalPages, page number, and navigation links. Do not compute totalPages solely from the number of elements in the current page, because an empty page does not provide enough information about the total result set.
 
-## Links trên trang rỗng
+## Links on an empty page
 
-Một trang rỗng vẫn có thể có link self. Các links first, prev, next và last chỉ nên xuất hiện khi chúng có ý nghĩa theo chính sách phân trang và vị trí trang:
+An empty page can still have a self link. The first, prev, next, and last links should only appear when they are meaningful according to the pagination policy and page position:
 
-- Trang đầu tiên của collection rỗng thường chỉ cần self; không có trang trước hoặc trang tiếp theo.
-- Trang rỗng do bộ lọc không có kết quả vẫn có thể có link tới endpoint collection hoặc link xóa/bỏ bộ lọc nếu API cung cấp điều hướng đó.
-- Trang vượt phạm vi có thể cung cấp self và link quay về trang hợp lệ gần nhất hoặc trang đầu tiên, nếu API chọn chính sách điều hướng như vậy.
-- Trang cuối cùng có dữ liệu thường không có next; trang đầu tiên thường không có prev.
+- The first page of an empty collection usually only needs self; there is no previous or next page.
+- An empty page caused by a filter with no results may still include a link to the collection endpoint or a link to clear/remove filters if the API provides such navigation.
+- An out-of-range page may provide self and a link back to the nearest valid page or the first page, if the API adopts that navigation policy.
+- The last page with data usually has no next; the first page usually has no prev.
 
-Không tạo next link cho một trang rỗng chỉ vì client yêu cầu page index lớn. Làm vậy có thể tạo chuỗi request vô hạn đến những trang tiếp theo cũng rỗng. Link phải phản ánh tập kết quả và chính sách phân trang hiện tại.
+Do not generate a next link for an empty page merely because the client requested a large page index. Doing so can trigger an infinite chain of requests to subsequent pages that are also empty. Links must reflect the actual result set and current pagination policy.
 
-Ví dụ representation HAL minh họa cho kết quả rỗng:
+Illustrative HAL representation example for an empty result:
 
 ~~~json
 {
@@ -158,11 +158,11 @@ Ví dụ representation HAL minh họa cho kết quả rỗng:
 }
 ~~~
 
-Đây là hình dạng minh họa khi collection không có phần tử; phần _embedded có thể không xuất hiện. Với trang vượt phạm vi, page metadata sẽ giữ tổng số phần tử và tổng số trang thực tế, thay vì dùng metadata của collection rỗng hoàn toàn.
+This is an illustrative shape when a collection has no elements; the _embedded section may not appear. For an out-of-range page, page metadata retains the actual total elements and total pages, rather than using the metadata of a completely empty collection.
 
-## Kiểm thử trang rỗng
+## Testing empty pages
 
-Kiểm thử cần xác minh status, media type, metadata và links. Ví dụ với MockMvc:
+Tests must verify status, media type, metadata, and links. Example with MockMvc:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -185,28 +185,28 @@ mockMvc.perform(get("/api/orders")
         .andExpect(jsonPath("$.page.number").value(0));
 ~~~
 
-Nên có thêm test cho trang vượt phạm vi. Với 45 phần tử và page size 20, request page=5 có content rỗng nhưng metadata phải giữ totalElements=45 và totalPages=3. Nếu ứng dụng chọn trả 404 cho trang vượt phạm vi, hãy kiểm thử chính sách đó và bảo đảm client có thể phân biệt nó với collection không có kết quả.
+Add tests for out-of-range pages as well. With 45 elements and page size 20, requesting page=5 has empty content, yet metadata must retain totalElements=45 and totalPages=3. If the application chooses to return 404 for out-of-range pages, test that policy and ensure clients can distinguish it from a collection with zero results.
 
-Nếu dùng @Relation hoặc fallback type để kiểm soát relation HAL, kiểm thử serializer ở cả trang có phần tử và trang rỗng. Đừng chỉ kiểm tra status 200; thay đổi relation hoặc mất page metadata có thể phá client dù endpoint vẫn trả thành công.
+If using @Relation or a fallback type to control HAL relations, test the serializer on both populated pages and empty pages. Do not only check status 200; a changed relation or missing page metadata can break clients even when the endpoint returns success.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-- **Coi trang rỗng là tài nguyên không tồn tại:** collection có thể tồn tại nhưng không có phần tử phù hợp. Dùng response rỗng với metadata phù hợp theo hợp đồng.
-- **Đặt totalPages bằng 0 cho mọi trang không có content:** trang vượt phạm vi vẫn có thể thuộc collection có nhiều trang. Giữ metadata thật từ kết quả truy vấn.
-- **Bỏ page metadata:** client không biết kích thước trang, tổng phần tử hoặc trang hiện tại để điều hướng.
-- **Không cung cấp fallback type:** serializer có thể không xác định được relation mong muốn khi collection không có item.
-- **Tạo phần tử giả để giữ relation:** dữ liệu giả làm sai totalElements và khiến client hiển thị bản ghi không tồn tại. Dùng fallback type.
-- **Tạo next link vô hạn cho trang rỗng:** links phải dựa trên phạm vi trang thực tế và chính sách điều hướng.
-- **Dùng 204 khi client cần metadata:** response 204 không có body nên không thể mang PageMetadata hoặc links.
-- **Tính tổng trang từ content hiện tại:** trang rỗng không cho biết tổng số phần tử. Dùng tổng đếm từ truy vấn hoặc metadata Page.
+- **Treating an empty page as a non-existent resource:** a collection may exist while having no matching elements. Use an empty response with metadata matching the contract.
+- **Setting totalPages to 0 for every page without content:** an out-of-range page can still belong to a multi-page collection. Preserve real metadata from the query result.
+- **Omitting page metadata:** clients will not know page size, total elements, or current page for navigation.
+- **Omitting fallback type:** the serializer may fail to resolve the desired relation when the collection has no items.
+- **Fabricating dummy elements to preserve the relation:** dummy data corrupts totalElements and causes clients to display non-existent records. Use a fallback type.
+- **Generating endless next links for empty pages:** links must be based on actual page bounds and navigation policy.
+- **Using 204 when clients need metadata:** a 204 response has no body, so it cannot carry PageMetadata or links.
+- **Calculating total pages from current content:** an empty page does not reveal the total element count. Use the query total count or Page metadata.
 
-## Quy trình xử lý trang rỗng
+## Workflow for handling empty pages
 
-1. Xác định collection có tổng số phần tử bằng 0 hay chỉ trang được yêu cầu nằm ngoài phạm vi.
-2. Giữ nguyên page size, page number, totalElements và totalPages từ kết quả truy vấn.
-3. Tạo PagedModel rỗng với PageMetadata; cung cấp fallback type nếu cần xác định relation HAL.
-4. Thêm self và chỉ thêm links phân trang có ý nghĩa theo vị trí trang.
-5. Ưu tiên PagedResourcesAssembler khi chuyển Spring Data Page thành PagedModel.
-6. Kiểm thử collection không có dữ liệu, trang vượt phạm vi và representation HAL được serialize.
+1. Determine whether the collection has totalElements equal to 0 or only the requested page is out of range.
+2. Preserve page size, page number, totalElements, and totalPages from the query result.
+3. Build an empty PagedModel with PageMetadata; provide a fallback type if needed to resolve HAL relations.
+4. Add self and only add pagination links that are meaningful for the page position.
+5. Prefer PagedResourcesAssembler when converting Spring Data Page into PagedModel.
+6. Test zero-data collections, out-of-range pages, and the serialized HAL representation.
 
-Trang rỗng là một trạng thái bình thường của collection phân trang. Khi PagedModel giữ đúng metadata, fallback type và links điều hướng, client vẫn hiểu được kết quả truy vấn và có thể tiếp tục tương tác với API mà không cần suy đoán từ một response không có phần tử.
+An empty page is a normal state for a paginated collection. When PagedModel preserves accurate metadata, fallback type, and navigation links, clients still understand the query result and can continue interacting with the API without guessing from a response with zero elements.

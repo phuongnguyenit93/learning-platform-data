@@ -1,16 +1,16 @@
-# EntityModel lồng nhau
+# Nested EntityModel
 
-Trong REST API, một tài nguyên thường liên quan đến những tài nguyên khác. Đơn hàng có các dòng hàng, khách hàng có địa chỉ, bài viết có bình luận. Khi client đọc một tài nguyên cha, API có thể cung cấp liên kết để khám phá tài nguyên con hoặc trả về một tập hợp tài nguyên con trong cùng luồng điều hướng.
+In a REST API, one resource often relates to other resources. An order has line items, a customer has addresses, a post has comments. When a client reads a parent resource, the API can provide links to discover child resources or return a collection of child resources within the same navigation flow.
 
-Spring HATEOAS dùng EntityModel để bọc biểu diễn của một tài nguyên cùng các liên kết của nó. Khi cần biểu diễn nhiều tài nguyên con, có thể dùng CollectionModel<EntityModel<T>>: CollectionModel mô tả tập hợp, còn mỗi EntityModel mô tả một phần tử có dữ liệu và liên kết riêng. Đây là cấu trúc quan trọng khi thiết kế các mối quan hệ lồng nhau trong API.
+Spring HATEOAS uses EntityModel to wrap a single resource's representation along with its links. When you need to represent multiple child resources, you can use CollectionModel<EntityModel<T>>: CollectionModel describes the collection, while each EntityModel describes an individual item with its own data and links. This is an important structure when designing nested relationships in an API.
 
-Bài học này sử dụng ví dụ đơn hàng và dòng hàng để giải thích cách tạo EntityModel cha, cách mô hình hóa các EntityModel con, cách công bố quan hệ trong HAL, khi nào nên nhúng dữ liệu và cách kiểm thử cấu trúc trả về.
+This lesson uses an order and order-items example to explain how to create a parent EntityModel, how to model child EntityModels, how to expose relationships in HAL, when to embed data, and how to test the returned structure.
 
-## 1. EntityModel đại diện cho một resource
+## 1. EntityModel represents a single resource
 
-EntityModel<T> là wrapper của Spring HATEOAS dành cho một đối tượng nội dung. Nó kế thừa khả năng chứa liên kết từ RepresentationModel, vì vậy có thể biểu diễn dữ liệu và các đường dẫn liên quan trong cùng một mô hình.
+EntityModel<T> is a Spring HATEOAS wrapper for a single content object. It inherits the ability to hold links from RepresentationModel, so it can represent data and related paths in the same model.
 
-Ví dụ, một đơn hàng có dữ liệu:
+For example, an order has data:
 
 ~~~java
 public record OrderDto(
@@ -21,7 +21,7 @@ public record OrderDto(
 }
 ~~~
 
-Assembler có thể bọc DTO thành EntityModel và gắn link:
+An assembler can wrap the DTO into EntityModel and attach links:
 
 ~~~java
 EntityModel<OrderDto> model = EntityModel.of(
@@ -33,7 +33,7 @@ EntityModel<OrderDto> model = EntityModel.of(
 );
 ~~~
 
-Khi controller trả EntityModel<OrderDto> và ứng dụng đã cấu hình HAL, phản hồi có thể có dạng:
+When the controller returns EntityModel<OrderDto> and the application has HAL configured, the response might look like:
 
 ~~~json
 {
@@ -51,18 +51,18 @@ Khi controller trả EntityModel<OrderDto> và ứng dụng đã cấu hình HAL
 }
 ~~~
 
-Trong ví dụ, EntityModel bao bọc một tài nguyên đơn hàng. Link self dẫn đến chính đơn hàng; link orders dẫn đến tập hợp đơn hàng. EntityModel không tự tạo URI và cũng không quyết định nghiệp vụ; controller hoặc assembler phải cung cấp các link phù hợp.
+In this example, EntityModel wraps an order resource. The self link leads to the order itself; the orders link leads to the order collection. EntityModel does not generate URIs on its own and does not decide business logic; the controller or assembler must supply the appropriate links.
 
-## 2. Hiểu cấu trúc cha và con
+## 2. Understanding parent and child structure
 
-Giả sử một đơn hàng có nhiều dòng hàng. Mỗi dòng hàng có mã, tên sản phẩm, số lượng và giá tại thời điểm đặt hàng. Một client có thể cần:
+Suppose an order has multiple line items. Each line item has an ID, product name, quantity, and price at the time of ordering. A client may need to:
 
-- Đọc thông tin chung của đơn hàng.
-- Khám phá tập hợp dòng hàng thuộc đơn hàng.
-- Mở một dòng hàng cụ thể.
-- Theo liên kết từ dòng hàng trở lại đơn hàng.
+- Read general information about the order.
+- Discover the collection of line items belonging to the order.
+- Open a specific line item.
+- Follow a link from a line item back to the order.
 
-Có thể mô hình hóa quan hệ đó như sau:
+This relationship can be modeled as follows:
 
 ~~~mermaid
 flowchart TD
@@ -79,21 +79,21 @@ flowchart TD
     I2 -->|"rel: order"| O
 ~~~
 
-Trong cấu trúc này:
+In this structure:
 
-- EntityModel<OrderDto> biểu diễn đơn hàng cha.
-- CollectionModel<EntityModel<OrderItemDto>> biểu diễn tập hợp dòng hàng.
-- Mỗi EntityModel<OrderItemDto> là một tài nguyên con, có link self và link order.
+- EntityModel<OrderDto> represents the parent order.
+- CollectionModel<EntityModel<OrderItemDto>> represents the collection of line items.
+- Each EntityModel<OrderItemDto> is a child resource with its own self link and order link.
 
-CollectionModel là lớp bao cho tập hợp. Các phần tử của tập hợp là EntityModel riêng biệt, do đó từng phần tử có thể có link relation khác nhau. Đây là mẫu phổ biến để biểu diễn một collection gồm các resource con trong Spring HATEOAS.
+CollectionModel is the wrapper for the collection. The collection's elements are separate EntityModel instances, so each item can carry different link relations. This is a common pattern for representing a collection of child resources in Spring HATEOAS.
 
-Không cần tạo EntityModel<EntityModel<OrderDto>> để thể hiện quan hệ cha-con. Bọc một EntityModel bên trong một EntityModel khác thường làm cấu trúc dữ liệu khó hiểu và không diễn đạt rõ collection relation. Hãy chọn kiểu wrapper theo số lượng resource: EntityModel cho một resource, CollectionModel<EntityModel<T>> cho một tập hợp resource.
+Do not create EntityModel<EntityModel<OrderDto>> to express parent-child relationships. Wrapping an EntityModel inside another EntityModel usually makes the data structure confusing and fails to express collection relations clearly. Choose the wrapper type by resource cardinality: EntityModel for a single resource, CollectionModel<EntityModel<T>> for a collection of resources.
 
-## 3. Thiết kế DTO cho tài nguyên cha và con
+## 3. Designing DTOs for parent and child resources
 
-Domain model và representation không nhất thiết có cùng cấu trúc. DTO giúp kiểm soát dữ liệu được công bố cho client.
+Domain models and representations do not need to share the exact same structure. DTOs help control the data exposed to clients.
 
-Ví dụ domain model rút gọn:
+Condensed domain model example:
 
 ~~~java
 import java.util.List;
@@ -115,7 +115,7 @@ public record Order(
 }
 ~~~
 
-DTO của đơn hàng:
+Order DTO:
 
 ~~~java
 public record OrderDto(
@@ -126,7 +126,7 @@ public record OrderDto(
 }
 ~~~
 
-DTO của dòng hàng:
+Order item DTO:
 
 ~~~java
 import org.springframework.hateoas.server.core.Relation;
@@ -141,13 +141,13 @@ public record OrderItemDto(
 }
 ~~~
 
-Annotation Relation cho phép chỉ định tên relation dùng khi Spring HATEOAS biểu diễn collection trong định dạng hypermedia. Ở đây collection các OrderItemDto được đặt tên items. Nếu không chỉ định, tên relation có thể được suy ra từ kiểu nội dung và quy tắc rel provider đang cấu hình; với API công khai, nên xác định tên quan hệ có chủ đích và kiểm thử kết quả.
+The Relation annotation allows specifying the relation name used when Spring HATEOAS represents the collection in a hypermedia format. Here the collection of OrderItemDto is named items. If unspecified, the relation name may be inferred from the content type and the configured rel provider rules; for public APIs, explicitly define relation names and verify the output with tests.
 
-Trong dự án Java thực tế, mỗi kiểu public ở ví dụ trên được đặt trong file nguồn riêng. Các lớp được đặt chung một khối để minh họa mối quan hệ giữa chúng.
+In a real Java project, each public type in the example above is placed in its own source file. The classes are grouped together here to illustrate their relationships.
 
-## 4. Tạo EntityModel cho từng tài nguyên con
+## 4. Creating EntityModel for each child resource
 
-Assembler của dòng hàng chuyển OrderItem thành OrderItemDto và thêm các liên kết cần thiết:
+The line-item assembler converts OrderItem into OrderItemDto and adds the required links:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -181,13 +181,13 @@ public class OrderItemModelAssembler
 }
 ~~~
 
-Mỗi dòng hàng có link self đến endpoint chi tiết của chính nó và link order dẫn ngược về đơn hàng cha. Nhờ đó, client có thể điều hướng từ collection đến một item rồi quay lại resource cha bằng quan hệ được công bố.
+Each line item has a self link to its own detail endpoint and an order link pointing back to the parent order. As a result, clients can navigate from the collection to an item and then back to the parent resource using advertised relations.
 
-Assembler chỉ chịu trách nhiệm chuyển đổi và tạo link. Nó không nên truy vấn repository hoặc quyết định một dòng hàng có được phép sửa hay không. Các quy tắc đó thuộc application service và domain model.
+The assembler is only responsible for conversion and link creation. It should not query repositories or decide whether a line item is editable. Those rules belong to the application service and domain model.
 
-## 5. Tạo EntityModel cho resource cha
+## 5. Creating EntityModel for the parent resource
 
-Assembler của đơn hàng có thể công bố link đến tập hợp dòng hàng:
+The order assembler can advertise a link to the line-item collection:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -222,15 +222,15 @@ public class OrderModelAssembler
 }
 ~~~
 
-Đơn hàng cha không cần nhúng tất cả dòng hàng vào DTO. Link items cho biết client có thể khám phá tập hợp con qua một endpoint riêng. Cách này phù hợp khi danh sách con có thể lớn, cần phân trang hoặc được truy cập độc lập.
+The parent order does not need to embed all line items inside its DTO. The items link indicates that clients can discover the child collection through a separate endpoint. This fits well when the child list can be large, needs pagination, or is accessed independently.
 
-Nếu dòng hàng ít và luôn được hiển thị cùng đơn hàng, API có thể chọn nhúng các trường tóm tắt như productName và quantity trong OrderDto. Khi đó, dữ liệu con là một phần của representation cha, không phải mỗi dòng hàng là một resource hypermedia độc lập. Nếu từng dòng hàng cần link riêng, hãy biểu diễn chúng thành các EntityModel trong collection.
+If line items are few and always displayed together with the order, the API can choose to embed summary fields such as productName and quantity inside OrderDto. In that case, child data is part of the parent representation rather than each line item being an independent hypermedia resource. If each line item needs its own links, represent them as EntityModels inside a collection.
 
-## 6. Tạo CollectionModel chứa các EntityModel con
+## 6. Creating a CollectionModel containing child EntityModels
 
-Spring HATEOAS cung cấp toCollectionModel trong RepresentationModelAssembler. Phương thức này chuyển một iterable thành CollectionModel có các phần tử do toModel tạo ra.
+Spring HATEOAS provides toCollectionModel in RepresentationModelAssembler. This method converts an iterable into a CollectionModel whose elements are produced by toModel.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 import java.util.List;
@@ -241,7 +241,7 @@ public interface OrderService {
 }
 ~~~
 
-Controller có thể cung cấp resource cha, collection con và item con:
+The controller can expose the parent resource, child collection, and individual child item:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -315,20 +315,20 @@ public class OrderController {
 }
 ~~~
 
-Ví dụ tập trung vào cách tạo mô hình. Trong ứng dụng thực tế, nên có phương thức service lấy một dòng hàng theo cả orderId và itemId để tránh tải toàn bộ collection chỉ để tìm một phần tử. Service cũng cần xác nhận item thực sự thuộc order được yêu cầu và ánh xạ lỗi thành HTTP status phù hợp.
+The example focuses on how models are built. In a real application, provide a service method that fetches a single line item by both orderId and itemId to avoid loading the entire collection just to find one element. The service must also verify that the item actually belongs to the requested order and map errors to appropriate HTTP statuses.
 
-Khi client gọi GET /api/orders/42, API trả EntityModel<OrderDto> cùng link items. Client theo href của items để lấy collection. Phản hồi collection có các phần tử EntityModel riêng, mỗi phần tử chứa link self và order. Client có thể theo self để mở một dòng hàng cụ thể.
+When a client calls GET /api/orders/42, the API returns EntityModel<OrderDto> with an items link. The client follows the items href to retrieve the collection. The collection response contains individual EntityModel elements, each carrying self and order links. The client can follow self to open a specific line item.
 
-## 7. HAL thể hiện resource lồng nhau
+## 7. How HAL represents nested resources
 
-Với controller trả CollectionModel<EntityModel<OrderItemDto>> và HAL được cấu hình, collection được biểu diễn qua vùng _embedded. Ví dụ:
+When a controller returns CollectionModel<EntityModel<OrderItemDto>> and HAL is configured, the collection is represented through the _embedded section. Example:
 
 ~~~http
 GET /api/orders/42/items
 Accept: application/hal+json
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -375,48 +375,48 @@ Phản hồi minh họa:
 }
 ~~~
 
-Trong HAL:
+In HAL:
 
-- _embedded chứa các resource con được nhúng trong representation của collection.
-- Mỗi phần tử có các trường dữ liệu riêng và _links riêng.
-- _links ở cấp collection mô tả collection và quan hệ với resource cha.
-- Tên items đến từ quy tắc relation của kiểu nội dung, có thể tùy chỉnh bằng @Relation.
+- _embedded holds the child resources embedded inside the collection representation.
+- Each element has its own data fields and its own _links.
+- _links at the collection level describes the collection and its relationship to the parent resource.
+- The name items comes from the content type's relation rules, customizable with @Relation.
 
-Đây là một cấu trúc lồng nhau theo quan hệ resource: collection chứa các EntityModel con và mỗi con mang link. Việc collection được nhúng trong response của endpoint items không có nghĩa nó tự động nằm bên trong JSON body của resource order. Resource order công bố liên kết items; client theo liên kết để lấy representation của collection.
+This is a nested structure following resource relationships: the collection contains child EntityModels and each child carries links. The collection being embedded in the items endpoint response does not mean it automatically lives inside the JSON body of the order resource. The order resource advertises the items link; the client follows the link to fetch the collection representation.
 
-## 8. Phân biệt link đến resource con và nhúng dữ liệu con
+## 8. Distinguishing links to child resources from embedded child data
 
-Hai cách biểu diễn này giải quyết nhu cầu khác nhau:
+These two representations address different needs:
 
-| Cách biểu diễn | Kết quả | Phù hợp khi |
+| Representation | Outcome | Suitable when |
 | --- | --- | --- |
-| Link đến collection con | Parent có rel items trỏ đến endpoint collection | Collection lớn, cần phân trang hoặc được truy cập độc lập |
-| Nhúng dữ liệu con đơn giản | Parent chứa mảng DTO con trong nội dung | Client luôn cần dữ liệu tóm tắt cùng parent |
-| CollectionModel<EntityModel<T>> | Collection có các phần tử con với link riêng | Mỗi phần tử cần định danh và điều hướng độc lập |
+| Link to child collection | Parent has rel items pointing to collection endpoint | Collection is large, needs pagination, or is accessed independently |
+| Simple embedded child data | Parent includes a child DTO array in its content | Clients always need summary data alongside the parent |
+| CollectionModel<EntityModel<T>> | Collection contains child items with individual links | Each item needs independent identification and navigation |
 
-Một trường List<OrderItemDto> bên trong OrderDto là dữ liệu lồng nhau thông thường. Nó không tự động tương đương với một collection hypermedia có link self cho từng item. Nếu client cần điều hướng đến từng dòng hàng, hãy cung cấp EntityModel cho mỗi item và một CollectionModel bao quanh chúng.
+A List<OrderItemDto> field inside OrderDto is ordinary nested data. It is not automatically equivalent to a hypermedia collection with per-item self links. If clients need to navigate to individual line items, provide an EntityModel for each item and a CollectionModel wrapping them.
 
-Nếu muốn nhúng collection con trực tiếp vào representation cha, cần thiết kế kiểu representation và cơ chế HAL serialization có chủ đích. Không nên giả định mọi thuộc tính Java chứa EntityModel hoặc CollectionModel sẽ tự động được tuần tự hóa thành _embedded đúng quan hệ. Hãy kiểm tra JSON thực tế bằng kiểm thử tích hợp. Với nhiều API, link đến collection con là cách đơn giản và dễ kiểm soát hơn.
+If you want to embed a child collection directly inside a parent representation, design the representation type and HAL serialization mechanism intentionally. Do not assume any Java property holding EntityModel or CollectionModel will automatically serialize into _embedded with the right relation. Verify the actual JSON with integration tests. For many APIs, linking to the child collection is simpler and easier to control.
 
-## 9. Đặt tên relation cho collection và item
+## 9. Naming relations for collections and items
 
-Relation cho biết một link hoặc một collection embedded có ý nghĩa gì. Các quan hệ chuẩn như self, next, prev, first và last có ý nghĩa phổ biến. Quan hệ items hoặc order trong ví dụ là quan hệ do API định nghĩa.
+Relations indicate what a link or an embedded collection means. Standard relations such as self, next, prev, first, and last have universal meanings. Relations like items or order in the example are API-defined relations.
 
-Với kiểu nội dung dùng trong collection, @Relation(collectionRelation = "items") giúp đặt tên collection relation rõ ràng. Nếu không tùy chỉnh, Spring HATEOAS dùng relation provider để suy ra tên từ kiểu nội dung. Kết quả phụ thuộc cấu hình relation provider và quy ước đặt tên của ứng dụng.
+For content types used in collections, @Relation(collectionRelation = "items") explicitly sets the collection relation name. Without customization, Spring HATEOAS uses a relation provider to infer the name from the content type. The result depends on the relation provider configuration and the application's naming conventions.
 
-Các nguyên tắc đặt tên:
+Naming principles:
 
-1. Dùng tên ngắn, mô tả đúng quan hệ và nhất quán giữa các endpoint.
-2. Không dùng tên relation để tiết lộ tên lớp Java hoặc tên bảng persistence.
-3. Không đổi ý nghĩa của relation đã được client sử dụng.
-4. Với API công khai hoặc cần tránh xung đột tên, cân nhắc URI relation cho quan hệ mở rộng.
-5. Kiểm thử tên relation trong HAL output thay vì chỉ dựa vào suy đoán từ tên class.
+1. Use short names that accurately describe the relationship and stay consistent across endpoints.
+2. Do not use relation names that leak Java class names or persistence table names.
+3. Do not change the meaning of a relation already used by clients.
+4. For public APIs or to avoid naming collisions, consider relation URIs for extension relations.
+5. Test relation names in actual HAL output rather than guessing from class names.
 
-## 10. Phân trang collection con
+## 10. Paginating child collections
 
-Collection con có thể tăng nhanh theo thời gian. Ví dụ một đơn hàng có lịch sử thay đổi hoặc các sự kiện xử lý lớn. Khi đó, endpoint items hoặc events nên hỗ trợ phân trang.
+Child collections can grow rapidly over time. For example, an order with a long change history or processing events. In such cases, the items or events endpoint should support pagination.
 
-Với Spring Data, PagedResourcesAssembler có thể chuyển Page<OrderItem> thành PagedModel<EntityModel<OrderItemDto>>:
+With Spring Data, PagedResourcesAssembler can convert Page<OrderItem> into PagedModel<EntityModel<OrderItemDto>>:
 
 ~~~java
 @GetMapping(
@@ -435,13 +435,13 @@ public PagedModel<EntityModel<OrderItemDto>> items(
 }
 ~~~
 
-Đoạn mã giả định OrderService có phương thức findItems(Long, Pageable) trả về Page<OrderItem> và ứng dụng đã tích hợp Spring Data Web. PagedModel chứa metadata trang và các liên kết điều hướng phù hợp như first, prev, next, last. Mỗi item vẫn được tạo bởi itemAssembler, do đó các link self và order được giữ nhất quán.
+This snippet assumes OrderService has a findItems(Long, Pageable) method returning Page<OrderItem> and the application integrates Spring Data Web. PagedModel includes page metadata and appropriate navigation links such as first, prev, next, and last. Each item is still built by itemAssembler, so self and order links remain consistent.
 
-Khi collection được phân trang, client nên theo link next hoặc prev mà server trả về. Client không nên tự cộng số trang hoặc tự tạo URI theo cấu trúc query parameter.
+When a collection is paginated, clients should follow the next or prev links returned by the server. Clients should not increment page numbers manually or construct URIs from query parameter structures.
 
-## 11. Kiểm thử EntityModel lồng nhau
+## 11. Testing nested EntityModels
 
-Kiểm thử cần xác nhận cấu trúc collection, relation name và link của từng phần tử. Ví dụ kiểm tra endpoint items bằng MockMvc:
+Tests need to verify collection structure, relation names, and individual item links. Example testing the items endpoint with MockMvc:
 
 ~~~java
 import static org.mockito.Mockito.when;
@@ -498,40 +498,40 @@ class OrderItemsControllerTest {
 }
 ~~~
 
-Đây là ví dụ minh họa cho cấu trúc test slice. Các kiểu Order, OrderItem, OrderService và controller cần được đặt trong package mà test có thể truy cập. @Import đăng ký các assembler trong WebMvcTest; service được mock để kiểm soát dữ liệu.
+This illustrates a test slice structure. Order, OrderItem, OrderService, and the controller must reside in packages accessible to the test. @Import registers the assemblers in WebMvcTest; the service is mocked to control test data.
 
-Ngoài trường hợp collection có dữ liệu, nên kiểm thử:
+Beyond a populated collection, also test:
 
-- Collection rỗng vẫn trả về cấu trúc HAL và link collection đúng.
-- Resource cha không tồn tại trả về status phù hợp, thường là 404.
-- Item không thuộc order được yêu cầu không được trả về.
-- Relation name trong _embedded giữ đúng là items.
-- Mỗi item có self và order link trỏ đúng resource.
-- Client yêu cầu media type không được hỗ trợ nhận phản hồi lỗi theo hợp đồng.
-- Collection phân trang có metadata và link điều hướng chính xác.
+- Empty collections still return valid HAL structure and proper collection links.
+- A missing parent resource returns an appropriate status, typically 404.
+- Items not belonging to the requested order are never returned.
+- The relation name inside _embedded remains items.
+- Each item has self and order links pointing to the right resources.
+- Clients requesting an unsupported media type receive an error response per the contract.
+- Paginated collections have accurate metadata and navigation links.
 
-Nên kiểm tra rel và hành vi mà client cần dựa vào. Hostname, cổng và context path có thể khác giữa môi trường, vì vậy không nên khóa test vào một URL tuyệt đối nếu điều đó không phải yêu cầu của hợp đồng.
+Test relations and behavior that clients rely on. Hostname, port, and context path can differ across environments, so avoid locking tests to an absolute URL unless required by the contract.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-**Bọc EntityModel nhiều tầng không cần thiết.** EntityModel<EntityModel<T>> không phải cấu trúc mặc định để diễn tả quan hệ cha-con. Dùng EntityModel cho một resource và CollectionModel<EntityModel<T>> cho collection con.
+**Unnecessary multi-level EntityModel wrapping.** EntityModel<EntityModel<T>> is not the standard structure for expressing parent-child relationships. Use EntityModel for a single resource and CollectionModel<EntityModel<T>> for a child collection.
 
-**Chỉ nhúng List DTO nhưng kỳ vọng mỗi phần tử có link.** DTO thuần không có link relation riêng. Khi mỗi item cần được điều hướng, hãy dùng EntityModel cho item.
+**Embedding only a DTO List while expecting per-item links.** Plain DTOs have no individual link relations. When each item needs to be navigable, use EntityModel for items.
 
-**Gắn link collection nhưng không gắn link self cho từng item.** Client có thể biết collection ở đâu nhưng không thể khám phá ổn định URI của từng item. Hãy thêm self link trong item assembler.
+**Adding collection links without adding self links for each item.** Clients may know where the collection is but cannot reliably discover the URI of each item. Add self links in the item assembler.
 
-**Không xác định relation name.** Tên collection có thể được suy ra theo quy tắc mặc định và khác với tên client mong đợi. Dùng @Relation khi cần tên rõ ràng và kiểm thử HAL output.
+**Failing to specify relation names.** Collection names may be inferred using default rules and differ from what clients expect. Use @Relation when explicit names are needed and verify HAL output.
 
-**Nhúng collection lớn vào parent.** Phản hồi có thể phình to và khó phân trang. Cung cấp link đến collection con khi danh sách lớn hoặc được truy cập độc lập.
+**Embedding large collections in the parent.** Responses can bloat and become difficult to paginate. Provide a link to the child collection when lists are large or accessed independently.
 
-**Cho rằng embedded resource thay thế kiểm tra quyền.** Client có thể lưu URI và gọi lại sau khi quyền hoặc trạng thái đã thay đổi. Endpoint vẫn phải xác thực và kiểm tra nghiệp vụ.
+**Assuming embedded resources replace permission checks.** Clients can store URIs and call them later after permissions or state have changed. Endpoints must still authenticate and enforce business rules.
 
-**Để assembler truy vấn dữ liệu.** Assembler nên nhận domain object hoặc DTO đã được service chuẩn bị, sau đó chuyển đổi và tạo link. Truy vấn và nghiệp vụ thuộc application service.
+**Letting assemblers query data.** Assemblers should receive domain objects or DTOs prepared by services, then convert them and build links. Queries and business logic belong in application services.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-EntityModel<T> bọc một resource cùng các liên kết. CollectionModel<EntityModel<T>> biểu diễn một tập hợp mà mỗi phần tử là một resource độc lập có thể mang link self và các quan hệ khác. Trong ví dụ đơn hàng, EntityModel<OrderDto> công bố link items; endpoint items trả CollectionModel<EntityModel<OrderItemDto>>, còn từng dòng hàng có link self và order.
+EntityModel<T> wraps a single resource along with its links. CollectionModel<EntityModel<T>> represents a collection where each element is an independent resource that can carry self and other relation links. In the order example, EntityModel<OrderDto> advertises the items link; the items endpoint returns CollectionModel<EntityModel<OrderItemDto>>, and each line item has self and order links.
 
-HAL dùng _embedded để thể hiện các phần tử của collection và _links để thể hiện liên kết điều hướng. @Relation có thể tùy chỉnh tên collection relation. Nhúng dữ liệu DTO đơn giản phù hợp khi client chỉ cần snapshot; dùng EntityModel cho từng phần tử khi client cần điều hướng đến chúng như resource độc lập. Nếu cần nhúng collection trực tiếp vào representation cha, hãy thiết kế kiểu biểu diễn và xác minh kết quả tuần tự hóa thực tế.
+HAL uses _embedded to represent collection elements and _links to represent navigation links. @Relation can customize the collection relation name. Embedding simple DTO data fits when clients only need a snapshot; using EntityModel for each item fits when clients need to navigate to them as independent resources. If you need to embed a collection directly inside a parent representation, design the representation type intentionally and verify actual serialization output.
 
-Hãy giữ assembler tập trung vào chuyển đổi và tạo link, service chịu trách nhiệm truy vấn và nghiệp vụ, controller công bố các representation theo HTTP. Kiểm thử cả cấu trúc _embedded, tên relation, link của từng item và hành vi khi resource cha hoặc con không tồn tại.
+Keep assemblers focused on conversion and link creation, keep services responsible for queries and business logic, and let controllers expose representations over HTTP. Test the _embedded structure, relation names, per-item links, and behavior when parent or child resources do not exist.

@@ -1,12 +1,12 @@
-# Ảnh hưởng của dữ liệu thay đổi trong lúc lọc, đếm và phân trang
+# Impact of Changing Data During Filtering, Counting, and Pagination
 
-Khi dữ liệu được thêm, xóa hoặc cập nhật đồng thời với lúc ứng dụng lọc, đếm và phân trang, các lần đọc có thể quan sát những trạng thái khác nhau của cùng một tập dữ liệu. Một truy vấn trả về đúng kết quả tại thời điểm nó chạy không có nghĩa những truy vấn tiếp theo sẽ tiếp tục nhìn thấy cùng tập kết quả. Vì vậy, tổng số bản ghi, nội dung trang hiện tại và nội dung trang kế tiếp có thể không khớp hoàn toàn nếu dữ liệu thay đổi giữa các thao tác.
+When data is added, deleted, or updated concurrently while an application filters, counts, and paginates, reads may observe different states of the same dataset. A query returning the exact result at the moment it runs does not mean subsequent queries will continue seeing the same result set. Therefore, the total record count, current page content, and next page content may not align completely if data changes between operations.
 
-Spring Data KeyValue cung cấp API truy vấn, sắp xếp, đếm và phân trang thông qua `KeyValueTemplate`, repository, `QueryEngine` và adapter. Các abstraction này không tự tạo một snapshot xuyên suốt nhiều request. Mức độ nhất quán trong một thao tác phụ thuộc adapter và backend; muốn có một góc nhìn nhất quán qua nhiều lần đọc, ứng dụng cần dùng snapshot/transaction mà backend hỗ trợ hoặc thiết kế một mốc dữ liệu cố định.
+Spring Data KeyValue provides querying, sorting, counting, and pagination APIs through `KeyValueTemplate`, repositories, `QueryEngine`, and adapters. These abstractions do not automatically create a snapshot spanning multiple requests. Consistency within a single operation depends on the adapter and backend; to get a consistent view across multiple reads, the application must use backend-supported snapshots/transactions or design a fixed data boundary.
 
-## 1. Vì sao dữ liệu thay đổi làm kết quả phân trang lệch nhau?
+## 1. Why Does Changing Data Cause Pagination Results to Drift?
 
-Giả sử danh sách khách hàng đang hoạt động được sắp xếp theo `createdAt` tăng dần, sau đó theo `id`. Ứng dụng lấy trang có 10 phần tử:
+Suppose an active customer list is sorted by `createdAt` ascending, then by `id`. The application retrieves a 10-element page:
 
 ```java
 Sort sort = Sort.by(
@@ -23,21 +23,21 @@ KeyValueQuery<String> query = new KeyValueQuery<>(
 Iterable<Customer> firstPage = keyValues.find(query, Customer.class);
 ```
 
-Sau khi hiển thị trang đầu, ứng dụng lấy trang tiếp theo với `offset = 10`. Nếu trong khoảng thời gian đó một khách hàng mới được thêm vào vị trí đầu danh sách, các vị trí của những khách hàng cũ bị dịch xuống. Trang tiếp theo có thể chứa một khách hàng đã xuất hiện ở trang đầu. Nếu một khách hàng ở trước offset bị xóa, một khách hàng có thể bị đẩy lên và bị bỏ qua.
+After displaying the first page, the application fetches the next page with `offset = 10`. If in the meantime a new customer is added at the start of the list, existing customers' positions shift downward. The next page may contain a customer that already appeared on the first page. If a customer before the offset is deleted, a customer may shift upward and be skipped.
 
-Vấn đề không nằm ở phép tính `offset` sai. Offset luôn được tính trên tập kết quả mà truy vấn nhìn thấy tại thời điểm thực thi. Khi tập kết quả thay đổi, cùng một offset có thể trỏ tới những entity khác nhau.
+The issue is not a buggy `offset` calculation. Offset is always calculated over the result set visible to the query at execution time. When the result set changes, the same offset can point to different entities.
 
-## 2. Phân biệt một truy vấn với nhiều lần đọc
+## 2. Distinguishing a Single Query from Multiple Reads
 
-Có ba phạm vi cần phân biệt:
+Three scopes must be distinguished:
 
-| Phạm vi | Điều có thể bảo đảm | Điều không nên mặc định |
+| Scope | What Can Be Guaranteed | What Should Not Be Assumed |
 | --- | --- | --- |
-| Một thao tác đọc | Adapter thực hiện thao tác theo semantics của chính nó. | Mọi adapter đều đọc từ một snapshot nguyên tử. |
-| Nhiều thao tác trong cùng request, ví dụ `count()` rồi `find()` | Cả hai thao tác dùng cùng cấu hình adapter và kiểu entity. | Hai kết quả phản ánh đúng cùng một thời điểm dữ liệu. |
-| Nhiều request lấy các trang khác nhau | Mỗi request có thể dùng cùng filter và sort. | Các trang cùng thuộc một snapshot cố định nếu backend không cung cấp cơ chế đó. |
+| Single read operation | The adapter executes the operation according to its own semantics. | Every adapter reads from an atomic snapshot. |
+| Multiple operations in the same request, e.g., `count()` then `find()` | Both operations use the same adapter configuration and entity type. | Both results reflect the exact same point-in-time data. |
+| Multiple requests fetching different pages | Each request can use the same filter and sort. | Pages belong to a single fixed snapshot unless the backend provides that mechanism. |
 
-Ví dụ một service thực hiện hai lời gọi riêng:
+For example, a service performs two separate calls:
 
 ```java
 long total = keyValues.count(Customer.class);
@@ -50,42 +50,42 @@ Iterable<Customer> page = keyValues.findInRange(
 );
 ```
 
-Giữa `count()` và `findInRange()`, một request khác có thể thêm hoặc xóa khách hàng. Khi đó `total` và `page` có thể mô tả hai trạng thái khác nhau. Nếu backend không thực hiện cả hai thao tác trong cùng một transaction snapshot, không có cơ sở để xem chúng là một kết quả thống kê nguyên tử.
+Between `count()` and `findInRange()`, another request may add or delete customers. In that case, `total` and `page` may describe two different states. If the backend does not execute both operations within the same snapshot transaction, there is no basis to treat them as an atomic statistical result.
 
-Tương tự, `Page<T>` có thể cần lấy nội dung trang và thực hiện thêm thao tác đếm để tạo `totalElements`/`totalPages`. Tùy cách xây dựng page và implementation repository, thao tác đếm có thể được thực thi riêng. Nếu dữ liệu đổi giữa hai thao tác, metadata tổng số có thể không tương ứng chính xác với nội dung trang vừa lấy.
+Similarly, `Page<T>` may need to fetch page content and execute an extra count operation to build `totalElements`/`totalPages`. Depending on how the page is constructed and the repository implementation, the count operation may execute separately. If data changes between the two operations, total metadata may not correspond precisely to the retrieved page content.
 
-## 3. Các thay đổi dữ liệu và ảnh hưởng của chúng
+## 3. Data Changes and Their Effects
 
-### Thêm entity trước vị trí hiện tại
+### Inserting an Entity Before the Current Position
 
-Giả sử trang đầu chứa các entity `A` đến `J`, trang kế tiếp dùng `offset = 10`. Một entity `X` được thêm vào đầu thứ tự trước khi trang thứ hai được đọc:
+Suppose the first page contains entities `A` through `J`, and the next page uses `offset = 10`. An entity `X` is inserted at the start of the order before the second page is read:
 
-| Thời điểm | Thứ tự đầu danh sách | Kết quả với offset 10 |
+| Time | Start of List Order | Result with Offset 10 |
 | --- | --- | --- |
-| Đọc trang đầu | A, B, C, D, E, F, G, H, I, J, K, L… | Trang đầu: A–J |
-| Sau khi thêm X | X, A, B, C, D, E, F, G, H, I, J, K… | Trang hai: J, K, L… |
+| Reading first page | A, B, C, D, E, F, G, H, I, J, K, L… | First page: A–J |
+| After inserting X | X, A, B, C, D, E, F, G, H, I, J, K… | Second page: J, K, L… |
 
-`J` xuất hiện lặp lại vì nó đã dịch từ vị trí thứ 10 sang vị trí thứ 11.
+`J` appears twice because it shifted from position 10 to position 11.
 
-### Xóa entity trước vị trí hiện tại
+### Deleting an Entity Before the Current Position
 
-Nếu `A` bị xóa sau khi trang đầu đã được hiển thị, các entity phía sau dịch lên một vị trí. Trang thứ hai với `offset = 10` có thể bắt đầu từ `L`, khiến `K` không xuất hiện ở trang nào trong phiên duyệt đó.
+If `A` is deleted after the first page is displayed, trailing entities shift up by one position. The second page with `offset = 10` may start at `L`, causing `K` to never appear on any page during that browsing session.
 
-### Entity đi vào hoặc rời khỏi điều kiện lọc
+### Entity Entering or Leaving Filter Criteria
 
-Với filter `status == 'ACTIVE'`, cập nhật `status` từ `INACTIVE` sang `ACTIVE` làm entity đi vào tập kết quả. Cập nhật theo chiều ngược lại làm entity rời tập kết quả. Nếu thay đổi xảy ra trước khi trang tiếp theo được lấy, các vị trí có thể dịch chuyển và gây lặp hoặc bỏ sót tương tự thao tác thêm/xóa.
+With filter `status == 'ACTIVE'`, updating `status` from `INACTIVE` to `ACTIVE` brings an entity into the result set. Updating in the opposite direction removes an entity from the result set. If the change occurs before the next page is fetched, positions can shift and cause duplicates or omissions just like inserts/deletes.
 
-### Thay đổi thuộc tính sắp xếp
+### Modifying a Sort Property
 
-Nếu `createdAt`, `priority` hoặc một thuộc tính sort khác bị cập nhật, entity có thể di chuyển từ trang này sang trang khác. Một entity đã hiển thị có thể xuất hiện lại ở trang sau; một entity chưa được hiển thị có thể dịch lên trước offset và bị bỏ qua.
+If `createdAt`, `priority`, or another sort property is updated, the entity may move from one page to another. An already-displayed entity may reappear on a later page; an undisplayed entity may move ahead of the offset and be skipped.
 
-### Thay đổi dữ liệu trong khi đếm
+### Data Changing During Counting
 
-Nếu có ghi/xóa đồng thời, số lượng mà `count()` trả về có thể phản ánh trạng thái quan sát được trong quá trình đếm. Với backend không cung cấp snapshot, không nên coi con số đó là tổng chính xác tại một mốc nghiệp vụ được khóa.
+During concurrent writes/deletes, the count returned by `count()` may reflect states observed while counting is in progress. On backends that do not provide snapshots, do not treat that number as an exact total at a locked business point in time.
 
-## 4. Sorting ổn định giúp gì và không giải quyết điều gì?
+## 4. What Stable Sorting Helps With and What It Does Not Solve
 
-Sắp xếp rõ ràng là yêu cầu cơ bản của phân trang. Ví dụ:
+Explicit sorting is a basic requirement for pagination. For example:
 
 ```java
 Sort sort = Sort.by(
@@ -94,135 +94,135 @@ Sort sort = Sort.by(
 );
 ```
 
-`createdAt` xác định thứ tự nghiệp vụ; `id` làm tie-breaker để hai entity có cùng thời điểm vẫn có thứ tự xác định. Điều này tránh phụ thuộc vào thứ tự duyệt Map hoặc thứ tự ngẫu nhiên do adapter/backend trả về.
+`createdAt` defines business order; `id` serves as a tie-breaker so two entities with the same timestamp still have a deterministic order. This avoids depending on Map iteration order or arbitrary ordering returned by the adapter/backend.
 
-Tuy nhiên, sort ổn định chỉ xác định thứ tự của tập dữ liệu tại mỗi lần truy vấn. Nó không ngăn một entity mới được chèn vào, một entity cũ bị xóa hoặc một thuộc tính sort bị cập nhật. Do đó, sort ổn định giảm bất định do thứ tự nhưng không tạo snapshot và không ngăn offset bị dịch chuyển.
+However, stable sorting only defines the order of the dataset at each query execution. It does not prevent a new entity from being inserted, an old entity from being deleted, or a sort property from being updated. Thus, stable sorting reduces ordering non-determinism, yet does not create a snapshot and does not prevent offset shifting.
 
-Đối với dữ liệu thay đổi liên tục, cần kết hợp sort với một chiến lược duyệt phù hợp, chẳng hạn cursor/keyset hoặc snapshot theo mốc thời gian.
+For continuously changing data, combine sorting with an appropriate traversal strategy, such as cursor/keyset pagination or a time-based snapshot.
 
-## 5. Offset pagination và hiện tượng lặp/bỏ sót
+## 5. Offset Pagination and Duplicates/Skips
 
-Offset pagination chọn đoạn dữ liệu bằng cách bỏ qua một số lượng phần tử trong tập kết quả hiện tại:
+Offset pagination selects a slice of data by skipping a number of elements in the current result set:
 
 \[
 \text{offset} = \text{pageIndex} \times \text{pageSize}
 \]
 
-Nó dễ dùng với `KeyValueQuery.skip(offset).limit(rows)` hoặc `findInRange(offset, rows, type)`. Nhưng offset phụ thuộc vào vị trí, mà vị trí thay đổi khi tập dữ liệu bị thêm/xóa hoặc khi thứ tự thay đổi.
+It is easy to use with `KeyValueQuery.skip(offset).limit(rows)` or `findInRange(offset, rows, type)`. However, offset depends on position, and positions change when the dataset experiences inserts/deletes or when order changes.
 
-Ví dụ với page size bằng 3:
+Example with a page size of 3:
 
-| Lần đọc | Dữ liệu tại thời điểm đọc | Offset | Kết quả |
+| Read | Data at Read Time | Offset | Result |
 | --- | --- | ---: | --- |
-| Trang 0 | A, B, C, D, E, F | 0 | A, B, C |
-| Có entity X được thêm đầu danh sách | X, A, B, C, D, E, F | — | — |
-| Trang 1 | X, A, B, C, D, E, F | 3 | C, D, E |
+| Page 0 | A, B, C, D, E, F | 0 | A, B, C |
+| Entity X added at list start | X, A, B, C, D, E, F | — | — |
+| Page 1 | X, A, B, C, D, E, F | 3 | C, D, E |
 
-Entity `C` bị lặp. Nếu `A` bị xóa thay vì thêm `X`, trang 1 với offset 3 sẽ là `E, F` và `D` có thể bị bỏ qua.
+Entity `C` is duplicated. If `A` were deleted instead of adding `X`, page 1 at offset 3 would be `E, F` and `D` could be skipped.
 
-Với tập dữ liệu ít thay đổi, điều này có thể chấp nhận được. Với luồng dữ liệu biến động nhanh, offset pagination có thể không phù hợp cho quy trình cần duyệt hết mỗi entity đúng một lần.
+For slowly changing datasets, this may be acceptable. For rapidly changing data streams, offset pagination may be unsuitable for workflows that must visit every entity exactly once.
 
-## 6. Keyset/cursor pagination giảm ảnh hưởng của dịch chuyển vị trí
+## 6. Keyset/Cursor Pagination Reduces Position-Shift Impact
 
-Keyset pagination xác định trang tiếp theo dựa trên giá trị của entity cuối cùng đã đọc, thay vì số lượng phần tử cần bỏ qua. Nếu sort theo `id` tăng dần và ID có thứ tự phù hợp với luồng duyệt, cursor có thể lưu ID cuối trang trước:
+Keyset pagination determines the next page based on values of the last read entity, rather than the number of elements to skip. If sorting by ascending `id` and IDs match the traversal order, the cursor can store the last ID of the previous page:
 
 ```text
-Trang đầu:  id > ""           ORDER BY id ASC LIMIT 20
-Trang sau:  id > "customer-20" ORDER BY id ASC LIMIT 20
+First page: id > ""            ORDER BY id ASC LIMIT 20
+Next page:  id > "customer-20" ORDER BY id ASC LIMIT 20
 ```
 
-Với sort nhiều thuộc tính, cursor phải lưu toàn bộ tuple sort. Ví dụ sort theo `createdAt ASC, id ASC`, điều kiện tiếp tục về mặt logic là:
+With multi-property sorting, the cursor must store the entire sort tuple. For example, sorting by `createdAt ASC, id ASC`, the logical continuation condition is:
 
 ```text
 createdAt > lastCreatedAt
 OR (createdAt = lastCreatedAt AND id > lastId)
 ```
 
-Điều kiện tuple này tránh phụ thuộc offset và thường ổn định hơn khi có entity mới được thêm trước cursor. Tuy nhiên, keyset không tạo snapshot:
+This tuple condition avoids offset dependency and is usually more stable when new entities are inserted before the cursor. However, keyset pagination does not create a snapshot:
 
-- Entity được thêm sau cursor có thể xuất hiện ở trang sau.
-- Entity được thêm trước cursor sẽ không xuất hiện trong phần duyệt còn lại.
-- Entity bị xóa trước khi đọc sẽ không còn trong kết quả.
-- Entity thay đổi thuộc tính filter hoặc sort có thể đi vào/ra luồng duyệt.
+- Entities inserted after the cursor can appear on later pages.
+- Entities inserted before the cursor will not appear in the remaining traversal.
+- Entities deleted before being read will no longer appear in results.
+- Entities whose filter or sort properties change can enter or leave the traversal stream.
 
-Keyset phù hợp khi cần tiếp tục từ vị trí đã đọc và chấp nhận dữ liệu mới ở phía sau cursor theo quy tắc đã chọn. Nó không thay thế transaction snapshot nếu nghiệp vụ yêu cầu toàn bộ các trang phải phản ánh đúng cùng một trạng thái dữ liệu.
+Keyset is appropriate when you need to continue from the last read position and accept new data after the cursor under the chosen rules. It does not replace a snapshot transaction if business logic requires all pages to reflect the exact same data state.
 
-Không phải mọi `KeyValueAdapter` đều cung cấp cursor native. Với Map adapter, ứng dụng có thể xây dựng điều kiện tiếp tục nếu query engine hỗ trợ các phép so sánh cần thiết, nhưng phải đánh giá chi phí và semantics thực tế. Đừng giả định `Pageable` tự chuyển thành keyset pagination.
+Not every `KeyValueAdapter` provides native cursors. With the Map adapter, the application can construct continuation predicates if the query engine supports the required comparisons, though actual cost and semantics must be evaluated. Do not assume `Pageable` automatically turns into keyset pagination.
 
-## 7. Dùng watermark hoặc mốc thời gian để cố định phạm vi
+## 7. Using Watermarks or Timestamps to Bound Scope
 
-Một cách giảm biến động là cố định một mốc thời gian khi bắt đầu tác vụ. Ví dụ, khi bắt đầu xuất báo cáo, lấy `asOf = now()` và chỉ chọn entity có `createdAt <= asOf`:
+One way to reduce drift is to fix a timestamp when starting a job. For example, when starting a report export, capture `asOf = now()` and only select entities with `createdAt <= asOf`:
 
 ```java
 Instant asOf = clock.instant();
 
-// Mọi trang của báo cáo đều dùng cùng mốc asOf.
-// Criteria logic: status == ACTIVE AND createdAt <= asOf
+// All pages of the report use the same asOf timestamp.
+// Logical criteria: status == ACTIVE AND createdAt <= asOf
 ```
 
-Watermark giúp loại các entity được tạo sau khi tác vụ bắt đầu khỏi tập báo cáo. Nhưng chỉ lọc theo `createdAt` chưa đủ nếu các entity cũ vẫn có thể bị xóa hoặc cập nhật trạng thái. Muốn kết quả tái lập, cần thêm các điều kiện phù hợp:
+A watermark excludes entities created after the job begins from the report set. However, filtering solely by `createdAt` is insufficient if older entities can still be deleted or have their status updated. For reproducible results, additional conditions are needed:
 
-- Các thuộc tính lọc và sort không đổi trong thời gian chạy báo cáo, hoặc dữ liệu có version lịch sử.
-- Entity không bị xóa vật lý trước khi tác vụ đọc tới, hoặc backend giữ tombstone/version.
-- Mọi trang dùng cùng watermark và cùng điều kiện filter.
-- Quy tắc xử lý bản ghi đến muộn được xác định rõ.
+- Filter and sort properties do not change while the report runs, or data is historically versioned.
+- Entities are not physically deleted before the job reads them, or the backend retains tombstones/versions.
+- All pages use the same watermark and filter conditions.
+- Rules for handling late-arriving records are clearly defined.
 
-Watermark là cách cố định phạm vi nghiệp vụ theo thời gian; nó không tự tạo snapshot vật lý của dữ liệu.
+A watermark bounds business scope by time; it does not automatically create a physical snapshot of data.
 
-## 8. Khi nào cần snapshot thật sự?
+## 8. When Is a True Snapshot Needed?
 
-Nếu yêu cầu là “mọi trang và tổng số phải phản ánh cùng một trạng thái dữ liệu”, cần một cơ chế snapshot được backend bảo đảm. Tùy công nghệ, có thể dùng:
+If the requirement is "every page and total count must reflect the exact same data state," a backend-guaranteed snapshot mechanism is necessary. Depending on technology, you can use:
 
-- Transaction với isolation level cung cấp consistent snapshot cho các lần đọc liên quan.
-- Snapshot/read timestamp của database nếu backend hỗ trợ.
-- Materialized snapshot: chụp danh sách ID hoặc dữ liệu cần xuất vào một vùng lưu trữ riêng rồi phân trang trên snapshot đó.
-- Versioned data hoặc event log để tái dựng trạng thái tại một thời điểm xác định.
+- Transactions with an isolation level providing a consistent snapshot for related reads.
+- Database snapshots/read timestamps if supported by the backend.
+- Materialized snapshots: copy the list of IDs or export data into a separate storage area and paginate over that snapshot.
+- Versioned data or event logs to reconstruct state at a specific point in time.
 
-Spring Data KeyValue là abstraction truy cập dữ liệu; không nên giả định `KeyValueTemplate` tự mở transaction snapshot trên mọi adapter. Nếu backend hoặc adapter không hỗ trợ transaction/snapshot, ứng dụng cần chọn phương án materialize hoặc chấp nhận consistency yếu hơn.
+Spring Data KeyValue is a data access abstraction; do not assume `KeyValueTemplate` automatically opens a snapshot transaction on every adapter. If the backend or adapter lacks transaction/snapshot support, the application must choose materialization or accept weaker consistency.
 
-Với Map adapter trong một JVM, có thể tạm ngừng ghi và sao chép tập ID/value sang một collection riêng để tạo snapshot cho tác vụ ngắn. Việc này tiêu thụ bộ nhớ theo kích thước snapshot và chỉ nhất quán nếu quá trình sao chép được bảo vệ trước các thao tác ghi đồng thời bằng một cơ chế đồng bộ phù hợp. Cách khóa cục bộ không bảo vệ được các tiến trình khác vì mỗi tiến trình có Map riêng.
+With an in-JVM Map adapter, you can temporarily pause writes and copy the ID/value set into a separate collection to build a snapshot for a short-lived job. This consumes memory proportional to snapshot size and is only consistent if copying is protected against concurrent writes via an appropriate synchronization mechanism. Local locking does not protect across separate processes because each process has its own Map.
 
-## 9. Xử lý `count` và nội dung trang như hai thông tin có thời điểm khác nhau
+## 9. Treating `count` and Page Content as Values from Different Times
 
-Khi trả dữ liệu cho API, hãy cân nhắc ý nghĩa của `totalElements`. Nếu backend không cung cấp snapshot, tổng số có thể thay đổi ngay sau khi trả response. Một client có thể nhận `totalElements = 100`, nhưng khi yêu cầu trang kế tiếp thì chỉ còn 99 entity.
+When returning data for an API, consider what `totalElements` means. If the backend does not provide snapshots, the total count can change immediately after returning a response. A client might receive `totalElements = 100`, yet when requesting the next page only 99 entities remain.
 
-Các lựa chọn thiết kế:
+Design options:
 
-| Nhu cầu sản phẩm | Cách biểu diễn phù hợp |
+| Product Need | Appropriate Representation |
 | --- | --- |
-| Danh sách vận hành thông thường, dữ liệu có thể đổi | Trả page content và total hiện tại; chấp nhận total có thể thay đổi ở request sau. |
-| Chỉ cần biết còn dữ liệu để tải tiếp | Dùng `Slice`/hasNext hoặc cursor nếu repository/adapter hỗ trợ, tránh phụ thuộc total chính xác. |
-| Báo cáo cần con số chính xác tại một thời điểm | Dùng transaction snapshot, read timestamp hoặc materialized snapshot của backend. |
-| Export cần xử lý hết tập dữ liệu không lặp | Tạo snapshot ID/version hoặc dùng keyset trên dữ liệu có quy tắc cập nhật phù hợp. |
-| Dashboard chấp nhận số liệu gần đúng | Ghi rõ thời điểm thống kê và tần suất làm mới. |
+| General operational lists where data can change | Return current page content and total; accept that total may change on subsequent requests. |
+| Only need to know if more data can be loaded | Use `Slice`/hasNext or a cursor if supported by the repository/adapter, avoiding reliance on exact totals. |
+| Reports requiring exact figures at a point in time | Use a backend transaction snapshot, read timestamp, or materialized snapshot. |
+| Exports needing to process the full dataset without duplicates | Create an ID/version snapshot or use keyset pagination on data with suitable update rules. |
+| Dashboards accepting approximate figures | Clearly state the statistics timestamp and refresh frequency. |
 
-Không nên dùng `totalElements` để điều khiển một quy trình tài chính hoặc đối soát chính xác nếu backend không bảo đảm snapshot cho cả count và dữ liệu. Với các nghiệp vụ đó, cần thiết kế transaction hoặc snapshot ở tầng lưu trữ.
+Do not use `totalElements` to drive a financial workflow or exact reconciliation if the backend does not guarantee a snapshot covering both count and data. For such workflows, design transactions or snapshots at the storage layer.
 
-## 10. Map adapter và cập nhật đồng thời
+## 10. Map Adapter and Concurrent Updates
 
-Map adapter mặc định giữ dữ liệu trong bộ nhớ của tiến trình. Cấu trúc Map được sử dụng hỗ trợ truy cập đồng thời ở mức collection, nhưng thread safety của collection không đồng nghĩa với snapshot isolation cho query.
+The default Map adapter stores data in process memory. The underlying Map structure supports concurrent collection-level access, yet collection thread safety does not equate to snapshot isolation for queries.
 
-Với cấu trúc dựa trên `ConcurrentHashMap`, iterator có tính *weakly consistent*: iterator không ném `ConcurrentModificationException` chỉ vì map bị thay đổi đồng thời, và có thể quan sát một số thay đổi xảy ra trong lúc duyệt. Nó không hứa rằng toàn bộ vòng duyệt nhìn thấy đúng một trạng thái nguyên tử tại một thời điểm. Các thao tác như `size()` trong khi có cập nhật đồng thời cũng không nên được hiểu là snapshot chính xác cho một mốc nghiệp vụ.
+With a `ConcurrentHashMap`-backed structure, iterators are *weakly consistent*: iterators do not throw `ConcurrentModificationException` merely because the map is modified concurrently, and may observe some changes made during traversal. They do not promise that the entire traversal sees one atomic state at a single point in time. Operations such as `size()` during concurrent updates should likewise not be treated as an exact snapshot for a business checkpoint.
 
-Điều này có ý nghĩa khi query engine lọc hoặc đếm các entry trong lúc thread khác đang ghi/xóa. Kết quả có thể phản ánh trạng thái quan sát được trong quá trình thực thi, tùy implementation. Không suy ra transaction hoặc tính nhất quán snapshot chỉ từ việc Map adapter sử dụng cấu trúc thread-safe.
+This matters when the query engine filters or counts entries while another thread writes or deletes. Results may reflect states observed during execution, depending on implementation. Do not infer transaction or snapshot consistency solely because the Map adapter uses a thread-safe data structure.
 
-Ngoài ra, Map store của mỗi JVM là độc lập. Nếu ứng dụng chạy nhiều instance, mỗi instance có thể trả về count và page khác nhau vì dữ liệu không tự chia sẻ giữa các Map trong bộ nhớ. Muốn nhiều instance nhìn thấy cùng trạng thái, cần một backend dùng chung.
+Additionally, each JVM's Map store is independent. If an application runs multiple instances, each instance can return different counts and pages because in-memory Maps are not automatically shared. For multiple instances to see the same state, a shared backend is required.
 
-## 11. Các chiến lược giảm sai lệch trong ứng dụng
+## 11. Application-Level Strategies to Reduce Drift
 
-Chọn biện pháp theo mức nhất quán mà nghiệp vụ yêu cầu:
+Choose measures according to the consistency level required by business logic:
 
-1. **Luôn sort ổn định:** thêm ID hoặc khóa duy nhất làm tie-breaker để thứ tự không phụ thuộc iteration order.
-2. **Giữ filter nhất quán:** lưu lại criteria, tenant, trạng thái và watermark trong token phân trang để các request dùng cùng phạm vi.
-3. **Giới hạn thời gian duyệt:** với tác vụ đọc lô, xử lý nhanh và checkpoint cursor để giảm khoảng thời gian dữ liệu có thể thay đổi.
-4. **Dùng keyset/cursor khi thích hợp:** tránh dịch chuyển do offset lớn và các insert trước vị trí đã đọc.
-5. **Dùng snapshot cho nghiệp vụ cần chính xác:** chọn transaction/read timestamp hoặc materialize dữ liệu.
-6. **Phân biệt số liệu hiện tại với số liệu snapshot:** trả thời điểm tính count hoặc đánh dấu kết quả là dữ liệu gần thời gian thực.
-7. **Không dựa vào check-then-act:** nếu quy trình yêu cầu uniqueness hoặc đếm rồi cập nhật chính xác, dùng thao tác nguyên tử/transaction do backend cung cấp.
+1. **Always use stable sorting:** add ID or a unique key as a tie-breaker so order does not depend on iteration order.
+2. **Keep filters consistent:** store criteria, tenant, status, and watermark in the pagination token so requests use the same scope.
+3. **Bound traversal duration:** for batch reading jobs, process quickly and checkpoint cursors to shrink the window in which data can change.
+4. **Use keyset/cursor when appropriate:** avoid shifts from large offsets and inserts prior to already-read positions.
+5. **Use snapshots for accuracy-critical workflows:** choose transactions/read timestamps or materialize data.
+6. **Distinguish live figures from snapshot figures:** return the count calculation timestamp or mark results as near-real-time data.
+7. **Do not rely on check-then-act:** if a workflow requires uniqueness or exact count-then-update, use atomic operations/transactions provided by the backend.
 
-## 12. Ví dụ token phân trang có cursor và watermark
+## 12. Example Pagination Token with Cursor and Watermark
 
-Một API có thể trả về token chứa mốc tiếp tục và thời điểm bắt đầu tác vụ:
+An API can return a token containing the continuation marker and job start timestamp:
 
 ```json
 {
@@ -234,62 +234,62 @@ Một API có thể trả về token chứa mốc tiếp tục và thời điể
 }
 ```
 
-Request tiếp theo gửi lại token này. Server dùng cùng `status`, `asOf` và sort tuple để tạo điều kiện tiếp tục sau `(lastCreatedAt, lastId)`. Token nên được ký hoặc xác thực nếu client không được phép tự sửa filter, tenant hay mốc dữ liệu. Token chỉ lưu vị trí tiếp tục và phạm vi logic; nó không tự lưu snapshot của entity.
+The next request sends this token back. The server uses the same `status`, `asOf`, and sort tuple to build a continuation condition after `(lastCreatedAt, lastId)`. Tokens should be signed or validated if clients are not permitted to alter filters, tenants, or data boundaries. The token only stores continuation position and logical scope; it does not store an entity snapshot by itself.
 
-Nếu backend hỗ trợ snapshot ID hoặc transaction token, có thể đưa định danh snapshot vào token để mọi trang đọc cùng snapshot. Nếu backend không có khả năng đó, phải mô tả rõ kết quả là cursor trên dữ liệu đang thay đổi, không phải snapshot.
+If the backend supports snapshot IDs or transaction tokens, you can include the snapshot identifier in the token so all pages read from the same snapshot. If the backend lacks that capability, explicitly document the result as a cursor over changing data, not a snapshot.
 
-## 13. Kiểm thử khi dữ liệu thay đổi giữa các lần đọc
+## 13. Testing When Data Changes Between Reads
 
-Các bài test nên mô phỏng thay đổi ở đúng thời điểm giữa count và page hoặc giữa hai page. Ví dụ với offset pagination:
+Tests should simulate changes precisely between count and page fetches or between two pages. Example with offset pagination:
 
-Ví dụ giả định entity test `Customer` có `@KeySpace("customers")`, thuộc tính `id` được đánh dấu `@Id` và constructor `Customer(String id, String email, String status)`.
+The example assumes a test entity `Customer` with `@KeySpace("customers")`, an `id` property annotated with `@Id`, and a constructor `Customer(String id, String email, String status)`.
 
 ```java
-// Bước 1: tạo A, B, C, D, E, F theo thứ tự ID.
+// Step 1: create A, B, C, D, E, F in ID order.
 Iterable<Customer> page0 = keyValues.findInRange(
         0, 3, Sort.by(Sort.Order.asc("id")), Customer.class);
 
-// Bước 2: chèn entity có ID đứng trước các entity cũ.
+// Step 2: insert an entity with an ID preceding existing entities.
 keyValues.insert(new Customer("00", "new@example.test", "ACTIVE"));
 
-// Bước 3: đọc trang tiếp theo trên tập dữ liệu đã thay đổi.
+// Step 3: read the next page on the modified dataset.
 Iterable<Customer> page1 = keyValues.findInRange(
         3, 3, Sort.by(Sort.Order.asc("id")), Customer.class);
 ```
 
-Với dữ liệu ban đầu `A, B, C, D, E, F`, trang đầu chứa `A, B, C`. Sau khi thêm `00`, thứ tự là `00, A, B, C, D, E, F`; trang thứ hai với offset 3 bắt đầu bằng `C`, vì vậy `C` bị lặp.
+With initial data `A, B, C, D, E, F`, the first page contains `A, B, C`. After inserting `00`, the order becomes `00, A, B, C, D, E, F`; the second page at offset 3 starts with `C`, so `C` is duplicated.
 
-Nên có các test riêng cho:
+Add dedicated tests for:
 
-- Chèn entity trước offset giữa hai trang.
-- Xóa entity trước offset giữa hai trang.
-- Cập nhật thuộc tính filter khiến entity đi vào/ra tập kết quả.
-- Cập nhật thuộc tính sort khiến entity di chuyển giữa các trang.
-- Thêm/xóa entity giữa `count()` và `find()`.
-- Hai request đồng thời thực hiện query trên cùng Map store.
-- Cursor/keyset khi thêm entity trước và sau cursor.
-- Snapshot/materialized result khi cần bảo đảm kết quả tái lập.
+- Inserting an entity before the offset between two pages.
+- Deleting an entity before the offset between two pages.
+- Updating a filter property so an entity enters/leaves the result set.
+- Updating a sort property so an entity moves between pages.
+- Adding/deleting an entity between `count()` and `find()`.
+- Two concurrent requests querying the same Map store.
+- Cursor/keyset when adding entities before and after the cursor.
+- Snapshot/materialized results when reproducible output must be guaranteed.
 
-Test cần xác nhận hành vi mà ứng dụng chấp nhận, không nên khẳng định một kết quả concurrent cụ thể nếu adapter không cung cấp contract snapshot. Với Map adapter, có thể kiểm tra các kịch bản thay đổi tuần tự giữa hai lời gọi để tái hiện dịch chuyển offset một cách xác định.
+Tests should verify behavior acceptable to the application and should not assert a specific concurrent outcome if the adapter does not provide a snapshot contract. With the Map adapter, you can test sequential mutation scenarios between two calls to deterministically reproduce offset shifts.
 
-## 14. Checklist thiết kế lọc, đếm và phân trang trên dữ liệu biến động
+## 14. Checklist for Designing Filtering, Counting, and Pagination on Mutable Data
 
-- Xác định endpoint cần dữ liệu gần thời gian thực hay snapshot nhất quán.
-- Dùng sort ổn định và tie-breaker duy nhất.
-- Dùng cùng filter và watermark trong suốt một phiên duyệt.
-- Hiểu rằng count và page content có thể được đọc ở các thời điểm khác nhau.
-- Không giả định `Page<T>` tự cung cấp snapshot transaction.
-- Chọn offset cho tập dữ liệu ít biến động; cân nhắc cursor/keyset cho luồng thay đổi thường xuyên.
-- Dùng transaction snapshot hoặc materialize khi nghiệp vụ cần kết quả chính xác tại một thời điểm.
-- Với Map adapter, phân biệt thread-safe collection với snapshot isolation.
-- Khi chạy nhiều instance, dùng backend chung nếu cần cùng một góc nhìn dữ liệu.
-- Viết test mô phỏng insert, delete và update giữa các lần đọc.
+- Determine whether the endpoint needs near-real-time data or a consistent snapshot.
+- Use stable sorting and a unique tie-breaker.
+- Keep the same filter and watermark throughout a browsing session.
+- Understand that count and page content may be read at different points in time.
+- Do not assume `Page<T>` provides a snapshot transaction by itself.
+- Choose offset for slowly changing datasets; consider cursor/keyset for frequently changing streams.
+- Use snapshot transactions or materialization when business logic requires exact point-in-time results.
+- With the Map adapter, distinguish thread-safe collections from snapshot isolation.
+- When running multiple instances, use a shared backend if a unified data view is required.
+- Write tests simulating inserts, deletes, and updates between reads.
 
-Lọc, đếm và phân trang trên dữ liệu thay đổi là các thao tác đọc những trạng thái có thể khác nhau. Sort ổn định giúp xác định thứ tự; cursor giảm lệch do vị trí offset; watermark cố định một phần phạm vi; snapshot backend mới có thể bảo đảm nhiều lần đọc cùng phản ánh một trạng thái. Hãy chọn mức nhất quán dựa trên yêu cầu nghiệp vụ và khả năng thật sự của adapter/backend.
+Filtering, counting, and paginating over changing data are operations that read potentially differing states. Stable sorting establishes order; cursors reduce offset position drift; watermarks bound part of the scope; only backend snapshots can guarantee multiple reads reflect a single state. Choose the consistency level based on business requirements and the true capabilities of the adapter/backend.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data KeyValue — Template API, querying, sorting và pagination](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
+- [Spring Data KeyValue — Template API, querying, sorting, and pagination](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
 - [Spring Data KeyValue — Repository query methods](https://docs.spring.io/spring-data/keyvalue/reference/repositories/query-methods-details.html)
 - [Java API — `ConcurrentHashMap` consistency guarantees](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
 - [Spring Data KeyValue — `KeyValueOperations` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueOperations.html)

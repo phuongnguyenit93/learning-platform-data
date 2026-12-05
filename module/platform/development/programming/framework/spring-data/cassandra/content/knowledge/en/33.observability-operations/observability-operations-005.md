@@ -1,19 +1,19 @@
-# Quan sát heap, GC, compaction và áp lực lưu trữ
+# Observing Heap, GC, Compaction, and Storage Pressure
 
-Trong ứng dụng **Spring Data Cassandra**, một request chậm không nhất thiết bắt nguồn từ truy vấn CQL viết sai. Độ trễ có thể tăng vì **heap của ứng dụng Java bị áp lực**, **Garbage Collection (GC) dừng luồng quá lâu**, **node Cassandra đang compaction nhiều SSTable**, hoặc **ổ đĩa gần đầy** khiến các tác vụ nền cạnh tranh I/O với đọc/ghi. Các yếu tố này có quan hệ qua lại, nên quan sát hiệu năng phải kết nối **application → Java Driver → Cassandra coordinator/replica → disk**.
+In a **Spring Data Cassandra** application, a slow request does not necessarily originate from a poorly written CQL query. Latency can climb because the **Java application heap is under pressure**, **Garbage Collection (GC) pauses threads for too long**, a **Cassandra node is compacting many SSTables**, or **disks are nearly full**, causing background tasks to contend with reads/writes for I/O. Because these factors interact, performance observability must connect **application → Java Driver → Cassandra coordinator/replica → disk**.
 
-Bài học thuộc chương **Quan sát và vận hành** của **SPRING_DATA_CASSANDRA**. Mục tiêu là xác định đúng thành phần cần đo, đọc được các tín hiệu về heap/GC/compaction/storage, phân tích tình huống thực tế, và chọn cách xử lý an toàn với mô hình dữ liệu phân tán của Cassandra. Các tên metric và khả năng công cụ có thể khác theo phiên bản Cassandra, Java Driver, Spring Boot và hệ thống giám sát; hãy đối chiếu với phiên bản đang triển khai.
+This lesson belongs to the **Observability and Operations** chapter of **SPRING_DATA_CASSANDRA**. Its goal is to identify the right components to measure, interpret heap/GC/compaction/storage signals, analyze realistic scenarios, and choose remediation actions safe for Cassandra's distributed data model. Specific metric names and tool capabilities can vary by Cassandra, Java Driver, Spring Boot, and monitoring system versions; verify them against your deployed versions.
 
-## 1. Bốn nhóm tín hiệu liên quan với nhau như thế nào?
+## 1. How Do the Four Signal Groups Relate?
 
-Hình dung một service ghi sự kiện, tra cứu theo tenant và trả dữ liệu qua repository:
+Imagine a service writing events, querying by tenant, and returning data through a repository:
 
 ```text
 HTTP request
     |
     v
 Spring Service / CassandraRepository / CassandraTemplate
-    |               JVM ỨNG DỤNG
+    |               APPLICATION JVM
     |               - heap / allocation / GC pause
     |               - pool / driver timeouts
     v
@@ -21,12 +21,12 @@ CqlSession / Cassandra Java Driver
     |
     v
 Cassandra Coordinator
-    |               JVM NODE CASSANDRA
+    |               CASSANDRA NODE JVM
     |               - heap / off-heap / GC
     |               - request queues / read latency
     v
 Replica(s)
-    |               LƯU TRỮ & TÁC VỤ NỀN
+    |               STORAGE & BACKGROUND TASKS
     |               - memtable, commit log
     |               - SSTables, compaction, tombstones
     |               - disk space / disk I/O
@@ -34,59 +34,59 @@ Replica(s)
 Read / Write result
 ```
 
-Một chuỗi vấn đề điển hình:
+A typical cascading issue:
 
-1. Ứng dụng liên tục xóa hoặc cập nhật nhiều dữ liệu, tạo thêm **tombstone** và SSTable mới.
-2. Compaction cần đọc và ghi lại SSTable; khi phát sinh quá nhiều, compaction backlog tăng.
-3. Ổ đĩa bận hoặc dung lượng khả dụng giảm, read/write latency tăng.
-4. Driver phải chờ lâu hơn; request đang chờ tích tụ ở ứng dụng.
-5. Ứng dụng giữ thêm object, response buffer hoặc context request; allocation và GC pressure có thể tăng.
-6. p99 ở API tăng, dù logic của repository và CQL chưa thay đổi.
+1. The application continuously deletes or updates large amounts of data, creating extra **tombstones** and new SSTables.
+2. Compaction must read and rewrite SSTables; when generated too rapidly, the compaction backlog grows.
+3. Disks become busy or available capacity drops, causing read/write latency to rise.
+4. The driver waits longer; pending requests accumulate in the application.
+5. The application retains more objects, response buffers, or request contexts; allocation and GC pressure can increase.
+6. API p99 increases, even though repository logic and CQL have not changed.
 
-Chiều ngược lại cũng xảy ra: ứng dụng trả một tập kết quả quá lớn, mapping rất nhiều entity và gây **GC ở JVM ứng dụng**, trong khi Cassandra node vẫn khỏe. Vì vậy, khi thấy biểu đồ “heap cao”, câu hỏi đầu tiên là: **heap của tiến trình nào?**
+The reverse happens too: the application returns an oversized result set, maps huge numbers of entities, and triggers **GC in the application JVM**, while Cassandra nodes remain healthy. Therefore, when you see a "high heap" chart, the first question is: **which process's heap?**
 
-| Nhóm | Nơi quan sát | Tín hiệu quan trọng | Câu hỏi chẩn đoán |
+| Group | Where to observe | Key signals | Diagnostic question |
 | --- | --- | --- | --- |
-| JVM ứng dụng | Spring Boot / Micrometer / JFR | Heap used/committed/max, allocation, GC pause, thread count | API chậm do mapping, buffering hoặc GC của service? |
-| JVM Cassandra | JMX / exporter / GC log | Heap, GC pause/frequency, CPU, off-heap/direct memory | Node bị dừng hoặc thiếu tài nguyên để phục vụ request? |
-| Compaction | JMX / `nodetool compactionstats` | Pending tasks, running compactions, bytes processed, thời gian | SSTable mới có được hợp nhất kịp tốc độ ghi/TTL không? |
-| Lưu trữ | Host/container metrics / `nodetool tablestats` | Disk used/free, IOPS, latency, SSTable size/count, snapshots | Còn chỗ cho ghi mới, compaction, streaming và phục hồi? |
-| Đường truy vấn | Driver + server metrics | p95/p99, timeout, retries, tombstones read, partitions | Vấn đề gắn với query/partition nào? |
+| Application JVM | Spring Boot / Micrometer / JFR | Heap used/committed/max, allocation, GC pauses, thread count | Is the API slow due to mapping, buffering, or service GC? |
+| Cassandra JVM | JMX / exporter / GC logs | Heap, GC pause/frequency, CPU, off-heap/direct memory | Is the node paused or starved of resources to serve requests? |
+| Compaction | JMX / `nodetool compactionstats` | Pending tasks, running compactions, bytes processed, duration | Are new SSTables being merged fast enough for write/TTL rates? |
+| Storage | Host/container metrics / `nodetool tablestats` | Disk used/free, IOPS, latency, SSTable size/count, snapshots | Is there room for new writes, compaction, streaming, and recovery? |
+| Query path | Driver + server metrics | p95/p99, timeouts, retries, tombstones read, partitions | Which query/partition is tied to the pressure? |
 
-## 2. Phân biệt heap, off-heap, page cache và dung lượng đĩa
+## 2. Distinguishing Heap, Off-Heap, Page Cache, and Disk Space
 
-**Heap JVM** là vùng bộ nhớ được GC quản lý. Nhưng bộ nhớ của một tiến trình Cassandra không chỉ gồm heap:
+The **JVM heap** is the memory region managed by GC. However, a Cassandra process's memory footprint is not just heap:
 
-- **Heap**: nhiều cấu trúc Java, đối tượng request và metadata; cách sử dụng tùy phiên bản và cấu hình.
-- **Off-heap/direct/native memory**: một số bộ đệm, bộ nhớ native và thành phần Cassandra/driver; không phản ánh đầy đủ trong biểu đồ `jvm_memory_used_bytes{area="heap"}`.
-- **OS page cache**: RAM do hệ điều hành dùng để cache dữ liệu SSTable trên đĩa; phần này có thể rất quan trọng với đọc Cassandra.
-- **Disk**: commit log, SSTable, index, snapshot, dữ liệu đang streaming và các file tạm trong quá trình vận hành.
+- **Heap**: many Java structures, request objects, and metadata; usage depends on version and configuration.
+- **Off-heap/direct/native memory**: certain caches, native allocations, and Cassandra/driver components; not fully captured by `jvm_memory_used_bytes{area="heap"}`.
+- **OS page cache**: RAM used by the operating system to cache SSTable data on disk; this can be critical for Cassandra reads.
+- **Disk**: commit logs, SSTables, indexes, snapshots, streaming data, and temporary operational files.
 
-Đừng kết luận “node còn nhiều heap nên còn nhiều RAM”: hệ điều hành và native buffers vẫn có thể thiếu RAM. Cũng đừng kết luận “RAM used gần 100%” là xấu nếu phần lớn là page cache có thể thu hồi. Cần tách **process RSS, JVM heap, off-heap và OS memory available**.
+Do not conclude "the node has plenty of heap, so it has plenty of RAM": the OS and native buffers can still run short of RAM. Likewise, do not assume "RAM used near 100%" is bad if most of it is reclaimable page cache. Separate **process RSS, JVM heap, off-heap, and OS available memory**.
 
-Trong Spring Data Cassandra, application JVM cũng có các tầng bộ nhớ: entity được materialize bởi `CassandraTemplate`, collections trả về từ repository, object DTO và buffer của Java Driver. Một truy vấn đọc hàng trăm nghìn dòng rồi gọi `toList()` có thể tạo pressure ngay ở service, kể cả khi câu CQL trên server chạy hợp lệ.
+In Spring Data Cassandra, the application JVM also has memory layers: entities materialized by `CassandraTemplate`, collections returned by repositories, DTOs, and Java Driver buffers. A query reading hundreds of thousands of rows and calling `toList()` can create immediate memory pressure in the service, even when the CQL statement runs cleanly on the server.
 
-### Bộ chỉ số tối thiểu về bộ nhớ
+### Minimal Set of Memory Metrics
 
-| Chỉ số | Ý nghĩa | Cách đọc thận trọng |
+| Metric | Meaning | Careful interpretation |
 | --- | --- | --- |
-| Heap used / max | Mức chiếm dụng heap tại thời điểm đo | “Used cao” sau warmup chưa đủ chứng minh rò rỉ; xem đồ thị sau GC và xu thế. |
-| Old generation / live set sau GC | Khối lượng object tồn tại lâu | Tăng đều sau nhiều chu kỳ GC là tín hiệu cần điều tra. |
-| Allocation rate | Số byte object mới/giây | Tăng đột ngột có thể đến từ query mapping, page size hoặc traffic. |
-| GC pause p95/p99, tổng thời gian GC | Tần suất và thời gian luồng bị dừng | So mốc pause với spike latency/timeouts. |
-| Direct / off-heap / RSS | Bộ nhớ ngoài heap hoặc tổng footprint | Phát hiện áp lực RAM không thể hiện trong heap. |
-| OS available memory / page faults | Khả năng phục vụ workload và cache | Swapping hoặc major page faults tăng làm latency xấu đi. |
+| Heap used / max | Heap occupancy at measurement time | "High used" after warmup is not proof of a leak; examine post-GC curves and trends. |
+| Old generation / live set after GC | Volume of long-lived objects | Steady growth across many GC cycles is a signal to investigate. |
+| Allocation rate | Bytes of new objects per second | Sudden spikes may stem from query mapping, page size, or traffic. |
+| GC pause p95/p99, total GC time | Frequency and duration threads are paused | Correlate pause timestamps with latency/timeout spikes. |
+| Direct / off-heap / RSS | Memory outside heap or total footprint | Surfaces RAM pressure not visible inside heap. |
+| OS available memory / page faults | Capacity to serve workload and cache | Rising swapping or major page faults degrades latency. |
 
-Không có một tỷ lệ heap dùng cố định nào là “an toàn” cho mọi collector. Cần nhìn **chu kỳ giải phóng heap, GC overhead, khoảng dự phòng và tải thực tế**.
+There is no single fixed heap usage percentage that is universally "safe" for every collector. Look at **heap reclamation cycles, GC overhead, headroom, and actual load**.
 
-## 3. Quan sát JVM của ứng dụng Spring Data Cassandra
+## 3. Observing the Spring Data Cassandra Application JVM
 
-Nếu ứng dụng dùng Spring Boot với Actuator và Micrometer, có thể xuất metric JVM qua endpoint cho Prometheus hoặc hệ giám sát tương đương.
+If the application uses Spring Boot with Actuator and Micrometer, JVM metrics can be exposed via an endpoint for Prometheus or an equivalent monitoring system.
 
-Ví dụ cấu hình định hướng:
+Guiding configuration example:
 
 ```yaml
-# application.yml — ví dụ, cần có actuator + registry tương ứng
+# application.yml — example, requires actuator + matching registry
 management:
   endpoints:
     web:
@@ -97,12 +97,12 @@ management:
       application: order-service
 ```
 
-Cấu hình endpoint `prometheus` phụ thuộc dependency registry và chính sách bảo mật. Trong production cần giới hạn truy cập, tránh công khai health details/metrics nhạy cảm ra Internet. Những meter có thể quan sát gồm bộ nhớ, GC, CPU và thread; tên cụ thể thay đổi theo registry/binder và phiên bản.
+Exposing the `prometheus` endpoint depends on registry dependencies and security policies. In production, restrict access and avoid exposing sensitive health details/metrics to the Internet. Observable meters include memory, GC, CPU, and threads; exact names vary by registry/binder and version.
 
-Các nhóm metric Micrometer/Prometheus thường gặp:
+Common Micrometer/Prometheus metric groups:
 
 ```promql
-# Ví dụ tên metric phổ biến; kiểm tra tên thật sau khi scrape.
+# Common metric name examples; verify actual names after scraping.
 jvm_memory_used_bytes{area="heap"}
 jvm_memory_max_bytes{area="heap"}
 jvm_gc_pause_seconds_count
@@ -111,23 +111,23 @@ process_resident_memory_bytes
 process_cpu_usage
 ```
 
-**Lưu ý về biểu đồ:** đếm `jvm_gc_pause_seconds_count` là số sự kiện GC, còn `jvm_gc_pause_seconds_sum` là tổng thời gian GC. `rate(...[5m])` cho biết tần suất hoặc thời gian GC trên mỗi giây quan sát; nó **không phải p99 GC pause**. Để đọc percentiles, cần histogram/phân phối phù hợp hoặc công cụ phân tích GC/JFR, thay vì chỉ lấy tổng chia số lần.
+**Charting note:** `jvm_gc_pause_seconds_count` counts GC events, while `jvm_gc_pause_seconds_sum` sums GC duration. `rate(...[5m])` gives event frequency or GC time per wall-clock second; it is **not p99 GC pause**. To read percentiles, you need appropriate histograms/distributions or GC/JFR analysis tools rather than dividing sum by count.
 
-Một tỷ số tham khảo:
+A reference ratio:
 
 ```promql
-# Tỷ lệ heap used / max của một ứng dụng.
-# Chỉ có ý nghĩa khi các series tương ứng cùng nhãn và max hữu hạn.
+# Heap used / max ratio of an application.
+# Meaningful only when corresponding series share labels and max is finite.
 sum by (instance) (jvm_memory_used_bytes{area="heap"})
 /
 sum by (instance) (jvm_memory_max_bytes{area="heap"})
 ```
 
-Không gộp mọi instance thành một giá trị trung bình nếu mục tiêu là tìm **một instance** bị GC hoặc memory pressure. Khi đặt dashboard, phân nhóm tối thiểu theo ứng dụng, instance/pod và môi trường triển khai.
+Do not aggregate all instances into a single average if your goal is finding **one instance** suffering from GC or memory pressure. On dashboards, break down at least by application, instance/pod, and deployment environment.
 
-### Đo từng thao tác truy cập Cassandra ở tầng ứng dụng
+### Measuring Individual Cassandra Operations at the Application Layer
 
-Spring Data repository có thể gọi nhiều query hoặc materialize nhiều object. Tạo meter ứng dụng với **tag cardinality thấp** để tìm thao tác gây áp lực:
+A Spring Data repository call may execute multiple queries or materialize many objects. Create application meters with **low-cardinality tags** to locate pressure-inducing operations:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -165,24 +165,24 @@ public final class EventQueryFacade {
 }
 ```
 
-Ở đây `EventReader`, `EventView` là những interface/DTO do ứng dụng tự định nghĩa. Đoạn code minh họa vị trí đặt timer; không thay thế việc đo cả đường HTTP. **Không đặt `tenantId`, primary key, câu CQL nguyên văn hoặc exception message làm metric label** vì cardinality rất cao và có thể làm lộ dữ liệu.
+Here `EventReader` and `EventView` are application-defined interfaces/DTOs. The snippet illustrates timer placement; it does not replace measuring the full HTTP path. **Never put `tenantId`, primary keys, raw CQL text, or exception messages as metric labels**, as cardinality is very high and sensitive data can leak.
 
-Kết hợp ba góc nhìn để định vị áp lực:
+Combine three perspectives to localize pressure:
 
-- HTTP p99 tăng, `app.cassandra.read.duration` vẫn thấp, app GC pause tăng → kiểm tra mapping ngoài đoạn timer, serialization, thread pool và request processing.
-- `app.cassandra.read.duration` tăng, driver timeout tăng, app GC bình thường → điều tra Cassandra node, network, consistency và query.
-- Cả app GC và Cassandra latency tăng → có thể có tương quan hai chiều; cần xem chuỗi thời gian và thay đổi workload trước khi kết luận nguyên nhân.
+- HTTP p99 rises, `app.cassandra.read.duration` stays low, app GC pauses rise → check mapping outside the timer, serialization, thread pools, and request processing.
+- `app.cassandra.read.duration` rises, driver timeouts rise, app GC is normal → investigate Cassandra nodes, network, consistency, and queries.
+- Both app GC and Cassandra latency rise → bidirectional correlation may exist; examine timelines and workload shifts before concluding root cause.
 
-## 4. Quan sát heap và GC trên node Cassandra
+## 4. Observing Heap and GC on Cassandra Nodes
 
-Cassandra chạy trên JVM riêng với ứng dụng. Thu thập JVM metrics cho **từng node**, không chỉ coordinator hoặc một máy đại diện. Những nguồn chính:
+Cassandra runs on its own JVM separate from the application. Collect JVM metrics for **each node**, not just a coordinator or representative node. Primary sources:
 
-1. **JMX** của Cassandra, qua exporter/agent được quản trị vận hành cấu hình.
-2. **GC logs** của JVM đang chạy, thu thập và phân tích các pause dài, allocation và độ thường xuyên.
-3. **JFR/JVM tooling** nếu phiên bản JVM và chính sách triển khai cho phép.
-4. **OS metrics**: CPU, available memory, RSS, swap, disk I/O, file descriptor, network.
+1. Cassandra **JMX**, via an exporter/agent configured by operations.
+2. **GC logs** of the running JVM, collected and analyzed for long pauses, allocations, and frequency.
+3. **JFR/JVM tooling** if JVM version and deployment policies allow.
+4. **OS metrics**: CPU, available memory, RSS, swap, disk I/O, file descriptors, network.
 
-Ví dụ các MBean chuẩn của Java:
+Examples of standard Java MBeans:
 
 ```text
 java.lang:type=Memory
@@ -191,153 +191,153 @@ java.lang:type=GarbageCollector,name=...
 java.nio:type=BufferPool,name=direct
 ```
 
-Cassandra còn xuất metrics riêng qua JMX, chẳng hạn các nhóm **ClientRequest**, **Table/Keyspace**, **Compaction** và **ThreadPools**. **Tên MBean/counter chính xác cần kiểm tra ở phiên bản đang chạy**, đặc biệt khi dùng JMX exporter map chúng sang Prometheus.
+Cassandra also exposes its own metrics via JMX, such as **ClientRequest**, **Table/Keyspace**, **Compaction**, and **ThreadPools** groups. **Exact MBean/counter names must be checked on your running version**, especially when using a JMX exporter mapping them to Prometheus.
 
-### Đọc đúng biểu đồ GC
+### Reading GC Charts Correctly
 
-Một đồ thị heap dạng “răng cưa” — tăng khi allocation, giảm sau GC — thường là hành vi bình thường. Cần xem:
+A "sawtooth" heap graph—rising with allocations and dropping after GC—is usually normal behavior. Watch for:
 
-- **Tần suất GC**: cùng traffic nhưng GC xảy ra dày hơn hay không?
-- **Pause duration**: p95/p99 và pause cực đại có trùng với timeout/app latency spike không?
-- **Old generation/live set sau GC**: có dần tăng theo thời gian mặc dù tải đã giảm?
-- **CPU spent on GC**: collector có tiêu thụ tỷ lệ CPU bất thường, cạnh tranh với request processing?
-- **Bộ nhớ ngoài heap và RSS**: áp lực RAM có thể hiện ở server GC hay đến từ native/page cache?
-- **Restart/OOM**: tăng heap đơn giản có thể che dấu chứ chưa giải quyết phân bố dữ liệu hoặc query gây allocation cao.
+- **GC frequency**: at the same traffic level, is GC happening much more often?
+- **Pause duration**: do p95/p99 and max pauses align with timeouts/app latency spikes?
+- **Old generation/live set after GC**: is it creeping upward over time even after load drops?
+- **CPU spent on GC**: is the collector consuming an abnormal CPU share, competing with request processing?
+- **Off-heap memory and RSS**: is RAM pressure manifesting in server GC or coming from native/page cache?
+- **Restarts/OOM**: simply enlarging heap may mask rather than fix data distribution or high-allocation queries.
 
-Không mặc định “cứ tăng `-Xmx` là sửa được GC”. Tăng heap có thể tăng headroom, nhưng cũng thu hẹp RAM dành cho page cache hoặc tác động đến hành vi GC, phụ thuộc collector/JVM. Cấu hình heap cần dựa trên kích thước dataset, tải, RAM vật lý, container limit và hướng dẫn phù hợp phiên bản Cassandra.
+Do not assume "increasing `-Xmx` always fixes GC". Raising heap can add headroom, yet it shrinks RAM available for page cache or alters GC pause behavior depending on collector and JVM. Heap sizing must reflect dataset size, workload, physical RAM, container limits, and guidance for your Cassandra version.
 
-### Ví dụ thu thập GC logs
+### Example: Collecting GC Logs
 
-Với JVM hỗ trợ Unified Logging (chẳng hạn Java 11/17), cấu hình dạng sau minh họa việc xoay vòng log:
+With a JVM supporting Unified Logging (such as Java 11/17), a configuration like this illustrates log rotation:
 
 ```text
 -Xlog:gc*,safepoint:file=/var/log/cassandra/gc.log:time,uptime,level,tags:filecount=10,filesize=20M
 ```
 
-Đây là **ví dụ JVM option**, không phải lệnh chạy trực tiếp trên node đang phục vụ traffic. Đường dẫn, quyền ghi file, tên service, Java version và cấu hình logging hiện tại cần được kiểm tra trước khi áp dụng; việc đổi JVM arguments thường đòi hỏi kế hoạch restart phù hợp.
+This is an **example JVM option**, not a command to run live on a traffic-serving node. Paths, file write permissions, service names, Java version, and existing logging configuration must be verified before applying; changing JVM arguments typically requires a planned restart.
 
-Một dòng GC pause dài chỉ là **triệu chứng**. Phân tích cùng timestamp của request timeout, compaction activity, allocation, disk I/O và workload mới đưa tới nguyên nhân đáng tin.
+A single long GC pause log line is only a **symptom**. Correlating it with timestamps of request timeouts, compaction activity, allocations, disk I/O, and workload leads to reliable root causes.
 
-## 5. Compaction là gì và tại sao ảnh hưởng hiệu năng?
+## 5. What Is Compaction and Why Does It Affect Performance?
 
-Cassandra ghi dữ liệu qua cơ chế LSM-tree: cập nhật đi vào memtable/commit log rồi flush thành SSTable bất biến. Theo thời gian, một logical row có thể xuất hiện trong nhiều SSTable. **Compaction** đọc và ghi lại các SSTable theo chiến lược cấu hình để hợp nhất phiên bản dữ liệu, quản lý tombstone và cải thiện read path.
+Cassandra writes data via an LSM-tree mechanism: updates enter memtable/commit log and flush into immutable SSTables. Over time, a single logical row may span multiple SSTables. **Compaction** reads and rewrites SSTables according to the configured strategy to merge data versions, manage tombstones, and optimize the read path.
 
-Những việc compaction có thể tiêu tốn:
+Resources compaction can consume:
 
-- **Disk I/O**: đọc SSTable cũ, ghi SSTable mới.
-- **CPU và memory**: xử lý key, metadata, nén/giải nén tùy cấu hình.
-- **Disk headroom**: SSTable đầu ra cần được ghi trước khi file đầu vào đủ điều kiện xóa.
-- **Băng thông lưu trữ** cạnh tranh với read/write/streaming.
+- **Disk I/O**: reading old SSTables, writing new SSTables.
+- **CPU and memory**: processing keys, metadata, and compression/decompression depending on settings.
+- **Disk headroom**: output SSTables must be written before input files become eligible for deletion.
+- **Storage bandwidth** competing with reads, writes, and streaming.
 
-Vì vậy, một node có **heap chưa đầy** vẫn có thể chậm do compaction làm nghẽn I/O. Một node có rất nhiều SSTable cũng có thể phải đọc nhiều cấu trúc dữ liệu hơn để trả lời một truy vấn.
+Thus, a node with **plenty of free heap** can still be slow because compaction saturates I/O. A node with many SSTables may also need to read more data structures to answer a single query.
 
-### Các chiến lược compaction và cách đọc workload
+### Compaction Strategies and Workload Patterns
 
-| Chiến lược | Đặc điểm tổng quát | Khi quan sát cần chú ý |
+| Strategy | General characteristics | What to watch when observing |
 | --- | --- | --- |
-| STCS (SizeTieredCompactionStrategy) | Nhóm SSTable kích thước gần nhau, thường hợp lý với một số write-heavy workload | Số SSTable, read amplification, disk headroom khi compaction |
-| LCS (LeveledCompactionStrategy) | Sắp xếp dữ liệu thành level để kiểm soát overlap | Write amplification, pending work, ổn định read latency |
-| TWCS (TimeWindowCompactionStrategy) | Gom SSTable theo cửa sổ thời gian | Phù hợp với một số workload time-series/TTL nếu ghi và hết hạn theo thời gian đủ nhất quán; chú ý dữ liệu đến trễ/timestamp |
+| STCS (SizeTieredCompactionStrategy) | Groups similarly sized SSTables; often fits certain write-heavy workloads | SSTable count, read amplification, disk headroom during compaction |
+| LCS (LeveledCompactionStrategy) | Organizes data into levels to bound overlap | Write amplification, pending work, read latency stability |
+| TWCS (TimeWindowCompactionStrategy) | Groups SSTables by time windows | Fits certain time-series/TTL workloads when writes and expirations align cleanly over time; watch out-of-order/late timestamps |
 
-**Không chọn TWCS chỉ vì bảng có cột timestamp.** Việc có cập nhật cũ, xóa không đồng đều hoặc phân phối TTL phức tạp có thể làm hành vi compaction/tombstone khác dự kiến. Cần xem workload, phiên bản Cassandra và thực nghiệm trước khi đổi chiến lược.
+**Do not choose TWCS just because a table has a timestamp column.** Retroactive updates, uneven deletes, or mixed TTL distributions can cause compaction/tombstone behavior to diverge from expectations. Evaluate workload, Cassandra version, and test benchmarks before changing strategy.
 
-### Xem công việc compaction bằng nodetool
+### Viewing Compaction Work with nodetool
 
 ```bash
-# Chạy trên host/pod Cassandra với quyền phù hợp
+# Run on Cassandra host/pod with appropriate permissions
 nodetool compactionstats
 
-# Thống kê lưu trữ/SSTable/tombstone theo bảng
+# Per-table storage/SSTable/tombstone statistics
 nodetool tablestats perf.events_by_tenant_day
 
-# Tình trạng thread pool / pending và dropped tasks
+# Thread pool status / pending and dropped tasks
 nodetool tpstats
 ```
 
-Các lệnh trên chủ yếu phục vụ **quan sát**, không khởi động major compaction hoặc thay dữ liệu. Cách hiển thị, đơn vị và field cụ thể thay đổi theo phiên bản. Đặc biệt, **pending compaction tasks** là số công việc đang chờ tại một thời điểm, **không phải thời gian chờ còn lại**.
+These commands are primarily for **observation**; they do not start major compactions or mutate data. Formatting, units, and specific fields vary by version. In particular, **pending compaction tasks** is a point-in-time count of queued tasks, **not remaining wait time**.
 
-Tín hiệu compaction pressure mạnh hơn khi xuất hiện đồng thời:
+Signals of compaction pressure are stronger when they occur together:
 
-1. Pending compaction tăng bền vững qua nhiều khoảng đo.
-2. Khối lượng SSTable và số SSTable liên quan tiếp tục tăng.
-3. Disk I/O utilization/latency tăng cao hoặc throughput I/O đã bão hòa.
-4. Read/write p95/p99 và timeout tăng theo cùng cửa sổ thời gian.
-5. Free disk giảm nhanh hơn dự kiến từ tốc độ ghi nghiệp vụ.
+1. Pending compactions rise steadily across multiple observation intervals.
+2. SSTable volume and relevant SSTable counts keep climbing.
+3. Disk I/O utilization/latency climbs high or I/O throughput saturates.
+4. Read/write p95/p99 and timeouts rise in the same time window.
+5. Free disk drops faster than expected from business write rates.
 
-Một spike pending tasks ngắn sau flush nhiều memtable chưa chắc là vấn đề. Điều đáng lo hơn là **tốc độ phát sinh công việc > tốc độ xử lý ổn định trong thời gian dài**.
+A brief spike in pending tasks right after flushing multiple memtables is not necessarily a problem. More concerning is when **task generation rate exceeds steady processing rate over a prolonged period**.
 
-## 6. Quan sát áp lực lưu trữ chính xác
+## 6. Measuring Storage Pressure Accurately
 
-Một node Cassandra có nhiều loại dữ liệu trên disk: SSTable của bảng và index, commit log, snapshots, streaming data và các file liên quan tới hệ thống. Bốn con số không thể thay thế nhau:
+A Cassandra node holds several types of data on disk: table and index SSTables, commit logs, snapshots, streaming data, and system files. Four numbers are not interchangeable:
 
-- **Dung lượng logic**: dữ liệu nghiệp vụ theo ước lượng và schema.
-- **Data load** mà Cassandra báo qua `nodetool status`: số liệu về lượng dữ liệu mà node quản lý, không phải tỷ lệ `df` của filesystem.
-- **Disk used/free**: số liệu thực của từng volume/mount chứa Cassandra data.
-- **Disk I/O latency/throughput**: hiệu năng thực của thiết bị hoặc hệ lưu trữ; có thể nghẽn trước khi đầy.
+- **Logical size**: estimated business data per schema.
+- **Data load** reported by Cassandra via `nodetool status`: data volume managed by the node, not filesystem `df` utilization.
+- **Disk used/free**: actual usage on each volume/mount storing Cassandra data.
+- **Disk I/O latency/throughput**: actual performance of the device or storage system; can bottleneck well before disk fills up.
 
-Lệnh quan sát cơ bản:
+Basic inspection commands:
 
 ```bash
-# Trạng thái cụm, ownership và thông tin load do Cassandra hiển thị
+# Cluster status, ownership, and load info reported by Cassandra
 nodetool status
 
-# Kích thước, SSTables và một số thống kê của từng bảng
+# Size, SSTables, and per-table statistics
 nodetool tablestats perf.events_by_tenant_day
 
-# Dung lượng trống và mức sử dụng mount thực tế
+# Actual mount free space and usage
 df -h
 
-# Liệt kê snapshot được Cassandra quản lý
+# List snapshots managed by Cassandra
 nodetool listsnapshots
 ```
 
-`df -h` phải chạy trên **host/container gắn volume dữ liệu thực**. Nếu pod dùng PersistentVolume, cần hiểu mount và cách hệ thống lưu trữ báo quota; filesystem của container root có thể không phải nơi chứa SSTable. Bên cạnh Cassandra data directory còn phải xem commitlog/snapshot nếu đặt ở các volume khác.
+`df -h` must run on **the host/container mounting the actual data volume**. If a pod uses a PersistentVolume, understand the mount point and how storage reports quotas; the container root filesystem may not be where SSTables live. Aside from the Cassandra data directory, also check commitlog/snapshot volumes if mounted separately.
 
-### Vì sao không nên để disk sát 100%?
+### Why Should Disk Never Approach 100%?
 
-Trong compaction, Cassandra có thể cần duy trì **file đầu vào và file đầu ra cùng tồn tại tạm thời**. Ngoài ra, streaming, bootstrap, repair, snapshot và tăng trưởng dữ liệu thường ngày đều cần headroom. Khi disk gần đầy:
+During compaction, Cassandra may need to keep **both input and output files temporarily on disk simultaneously**. Furthermore, streaming, bootstrap, repair, snapshots, and normal data growth all need headroom. When disk nears full:
 
-1. Compaction có thể không có đủ không gian để hoàn tất.
-2. SSTable cũ tiếp tục tồn tại; read amplification hoặc dung lượng tiêu thụ không giảm như kỳ vọng.
-3. Ghi mới, flush hoặc maintenance có thể thất bại, ảnh hưởng tính sẵn sàng.
-4. Nếu các node cùng thiếu không gian, di chuyển tải hoặc streaming có thể không khả thi.
+1. Compaction may lack sufficient space to finish.
+2. Old SSTables persist; read amplification and space usage fail to drop as expected.
+3. New writes, flushes, or maintenance may fail, impacting availability.
+4. If multiple nodes run short of space together, load rebalancing or streaming may become impossible.
 
-Không có một mốc “80% luôn nguy hiểm” hay “còn 20 GB luôn đủ” cho mọi cụm. Hãy dự báo **disk growth rate**, kích thước compaction cần chạy, giới hạn volume, độ lệch dữ liệu giữa node và khoảng dự phòng cho failure/rebuild. Với bảng lớn hoặc traffic ghi cao, lượng trống tuyệt đối quan trọng không kém tỷ lệ phần trăm.
+There is no universal "80% is always dangerous" or "20 GB free is always enough" rule across every cluster. Forecast **disk growth rate**, size of compactions needed, volume limits, data skew across nodes, and headroom for failures/rebuilds. For large tables or heavy write traffic, absolute free bytes matter as much as percentages.
 
-### Ảnh hưởng của TTL, delete, tombstone và snapshot
+### Impact of TTL, Deletes, Tombstones, and Snapshots
 
-Cassandra đánh dấu xóa bằng tombstone. Dữ liệu hết TTL không nhất thiết giải phóng disk ngay lập tức: SSTable bất biến và quy tắc tombstone/compaction quyết định khi nào byte có thể được thu hồi. Việc có bản sao chưa nhìn thấy tombstone ở replica khác cũng liên quan đến an toàn xóa và cơ chế sửa chữa/repair.
+Cassandra marks deletions with tombstones. TTL-expired data does not necessarily free disk space immediately: immutable SSTables and tombstone/compaction rules dictate when bytes can be reclaimed. Copies on other replicas that have not yet seen a tombstone also tie into deletion safety and repair processes.
 
-Snapshot thường sử dụng hard links hoặc cơ chế tương đương theo hệ thống tệp và phiên bản; số liệu “dung lượng snapshot” không nên cộng một cách máy móc với kích thước SSTable khi ước tính disk thực. Tuy nhiên, snapshot có thể giữ các SSTable cũ không được giải phóng sau compaction. Khi disk tăng bất thường, kiểm tra snapshot và retention policy; **không tự ý xóa trực tiếp file SSTable/snapshot trên filesystem**.
+Snapshots typically use hard links or equivalent mechanisms depending on filesystem and version; reported "snapshot size" should not be mechanically added to SSTable size when estimating actual disk usage. However, snapshots can retain old SSTables that would otherwise be freed after compaction. When disk usage grows unexpectedly, check snapshots and retention policies; **never manually delete SSTable/snapshot files directly on the filesystem**.
 
-Các dấu hiệu tombstone pressure thường xuất hiện ở query đọc nhiều dữ liệu đã bị xóa hoặc hết hạn; hãy quan sát read latency, tombstone-related metrics/warnings và schema/time bucket. Không sử dụng `ALLOW FILTERING` hoặc chỉ giảm page size để che giấu truy vấn có read amplification lớn.
+Tombstone pressure typically surfaces in queries reading large amounts of deleted or expired data; monitor read latency, tombstone-related metrics/warnings, and schema/time-bucket design. Do not use `ALLOW FILTERING` or merely shrink page size to mask a query with heavy read amplification.
 
-## 7. Ghép telemetry thành một dashboard phục vụ vận hành
+## 7. Assembling Telemetry into an Operations Dashboard
 
-Một dashboard hữu ích nên có cùng mốc thời gian và phân cấp theo **application → Cassandra cluster → node → keyspace/table**. Ví dụ bố cục:
+A useful dashboard aligns on a shared timeline and drills down **application → Cassandra cluster → node → keyspace/table**. Example layout:
 
-| Panel | Series / chỉ số | Giá trị khi điều tra |
+| Panel | Series / metrics | Value during investigation |
 | --- | --- | --- |
-| Trải nghiệm người dùng | API request rate, p95/p99, error/timeout | Xác định lúc nào tác động đến người dùng bắt đầu |
-| Ứng dụng Spring | Heap, allocation, GC pause, thread/CPU, driver in-flight/errors | Phân biệt bottleneck client với server |
-| Cassandra request | Read/write latency, timeouts, unavailable, failures theo node | Xác định vấn đề phát sinh ở DB |
-| JVM Cassandra | Heap used/max, GC pause, CPU, RSS/off-heap | Phát hiện pressure tại node cụ thể |
-| Compaction | Pending/running tasks, bytes processed, SSTable count | Có tồn đọng nền và read amplification hay không? |
-| Disk | Used/free, IOPS, throughput, I/O latency, filesystem saturation | Có thiếu headroom hay nghẽn I/O? |
-| Data model | Partition size, tombstones, row/cell reads, table stats | Truy vấn/bảng nào kích hoạt công việc lớn? |
-| Hoạt động vận hành | Deploy, schema change, repair, bootstrap, compaction config change | Tìm thay đổi trùng thời điểm sự cố |
+| User experience | API request rate, p95/p99, errors/timeouts | Pinpoints when user impact began |
+| Spring application | Heap, allocation, GC pauses, threads/CPU, driver in-flight/errors | Separates client bottlenecks from server bottlenecks |
+| Cassandra requests | Read/write latency, timeouts, unavailable, per-node failures | Identifies DB-side issues |
+| Cassandra JVM | Heap used/max, GC pauses, CPU, RSS/off-heap | Detects pressure on specific nodes |
+| Compaction | Pending/running tasks, bytes processed, SSTable count | Shows background backlogs and read amplification |
+| Disk | Used/free, IOPS, throughput, I/O latency, filesystem saturation | Reveals lack of headroom or I/O bottlenecks |
+| Data model | Partition size, tombstones, row/cell reads, table stats | Shows which query/table drives heavy work |
+| Operations events | Deploys, schema changes, repair, bootstrap, compaction config changes | Correlates changes with incident onset |
 
-### Prometheus/JMX exporter: lưu ý tên metric
+### Prometheus/JMX Exporter: Metric Naming Caveats
 
-Prometheus không mặc định biết mọi metric Cassandra. Cần có **JMX exporter hoặc hệ thu thập tương ứng** với rule mapping, rồi xác nhận tên series thật qua endpoint. Các nhóm JMX như `org.apache.cassandra.metrics:type=Compaction,name=PendingTasks` hay metrics của bảng có thể được exporter đổi thành tên khác. Vì thế các truy vấn PromQL sau chỉ minh họa **cấu trúc phân tích**, không phải lời hứa rằng metric tồn tại trong mọi cluster:
+Prometheus does not know every Cassandra metric by default. You need a **JMX exporter or equivalent collector** with mapping rules, then confirm actual series names via the endpoint. JMX groups like `org.apache.cassandra.metrics:type=Compaction,name=PendingTasks` or table metrics may be renamed by the exporter. Thus, the following PromQL queries illustrate **analytical structure**, not a guarantee those exact metric names exist in every cluster:
 
 ```promql
-# Application JVM: GC pause tổng (giây GC / giây thực).
+# Application JVM: total GC pause rate (GC seconds / wall-clock second).
 sum by (instance) (
   rate(jvm_gc_pause_seconds_sum{application="order-service"}[5m])
 )
 
-# Application JVM: heap usage ratio theo instance.
+# Application JVM: heap usage ratio by instance.
 sum by (instance) (
   jvm_memory_used_bytes{application="order-service",area="heap"}
 )
@@ -347,54 +347,54 @@ sum by (instance) (
 )
 ```
 
-Đối với Cassandra, tìm đúng các series exporter sinh cho **heap/GC, compaction pending, read latency và disk I/O** rồi viết dashboard tương tự; không bịa tên Prometheus cụ thể khi chưa biết exporter mapping. Bật scrape per-node và chọn label có cardinality kiểm soát được; tránh label theo `tenant_id`, partition key hay CQL chứa dữ liệu người dùng.
+For Cassandra, find the exact series your exporter emits for **heap/GC, pending compaction, read latency, and disk I/O** and build corresponding dashboard panels; never invent specific Prometheus names without knowing the exporter mapping. Scrape per node and choose bounded-cardinality labels; avoid labeling by `tenant_id`, partition key, or CQL containing user data.
 
-Dashboard phải thể hiện **mức tải đồng thời**. Khi RPS tăng gấp đôi, GC cycles và IOPS tăng chưa chắc là lỗi; tỷ lệ lỗi, p99 và tốc độ tăng backlog giúp phân biệt tăng tải bình thường với mất cân bằng tài nguyên.
+Dashboards must show **concurrent load**. When RPS doubles, more GC cycles and higher IOPS are not necessarily errors; error rates, p99, and backlog growth rates distinguish healthy scaling from resource exhaustion.
 
-## 8. Quy trình chẩn đoán sự cố: bắt đầu từ tác động, tìm bằng chứng
+## 8. Incident Diagnosis Workflow: Start from Impact, Gather Evidence
 
-Dùng một luồng điều tra có thể lặp lại, hạn chế thao tác phá hủy trước khi biết nguyên nhân.
+Use a repeatable investigation flow and avoid destructive actions before knowing the root cause.
 
-### Bước 1 — Xác nhận triệu chứng
+### Step 1 — Confirm Symptoms
 
-Xác định khoảng thời gian, ứng dụng/endpoint bị ảnh hưởng, tỷ lệ request lỗi, p95/p99, consistency level, loại query và node nào xử lý request. So với cùng giờ/ngày trước đó và xem deploy hoặc thay đổi schema.
+Determine the timeframe, affected applications/endpoints, error rate, p95/p99, consistency level, query type, and handling nodes. Compare against the same hour/day previously and check recent deployments or schema changes.
 
-### Bước 2 — Tách ứng dụng và Cassandra
+### Step 2 — Separate Application from Cassandra
 
-- Nếu **HTTP p99 tăng nhưng driver/server latency không đổi**, kiểm tra app heap/GC, thread starvation, serialization hoặc gọi dịch vụ khác.
-- Nếu **driver latency, server latency và timeout cùng tăng**, chuyển trọng tâm sang Cassandra/network.
-- Nếu chỉ một app instance chậm, kiểm tra instance đó trước khi kết luận cả cluster có vấn đề.
-- Nếu chỉ một node Cassandra chậm, xem token ownership, hotspot partition, disk và GC ở node đó.
+- If **HTTP p99 rises while driver/server latency stays flat**, inspect app heap/GC, thread starvation, serialization, or calls to other services.
+- If **driver latency, server latency, and timeouts rise together**, shift focus to Cassandra/network.
+- If only one app instance is slow, inspect that instance before blaming the whole cluster.
+- If only one Cassandra node is slow, check token ownership, hot partitions, disk, and GC on that node.
 
-### Bước 3 — Ghép heap/GC với compaction và disk
+### Step 3 — Correlate Heap/GC with Compaction and Disk
 
 ```text
-API p99 tăng / timeout tăng
+API p99 rises / timeouts rise
              |
              v
-  App GC pause tăng?
+  App GC pauses rising?
       /              \
-    Có               Không
+    Yes               No
     |                  |
-Kiểm tra entity,      Driver/DB latency tăng?
+Check entities,       Driver/DB latency rising?
 page size, allocation      /         \
-& buffering              Không        Có
+& buffering               No          Yes
                           |            |
                       Network/pool    Cassandra node:
-                      khác/scheduler  GC? compaction? disk?
+                      other/scheduler GC? compaction? disk?
                                          |
                                  +-------+-------+
                                  |               |
-                           Compaction backlog   Disk gần đầy
-                           + I/O bão hòa        hoặc I/O chậm
+                           Compaction backlog   Disk nearly full
+                           + I/O saturated      or slow I/O
                                  |               |
-                          Schema / write rate   Headroom / snapshot /
+                          Schema / write rate   Headroom / snapshots /
                           TTL / SSTables        capacity / streaming
 ```
 
-Đây là cây hỏi đáp để **khoanh vùng**, không phải phép suy luận rằng mỗi triệu chứng chỉ có một nguyên nhân. Ví dụ, GC và compaction có thể cùng tăng bởi workload ghi lớn.
+This decision tree is for **narrowing scope**, not claiming every symptom has a single cause. For example, GC and compaction can rise together under heavy write workloads.
 
-### Bước 4 — Kiểm tra bằng lệnh đọc trạng thái
+### Step 4 — Inspect Status via Read-Only Commands
 
 ```bash
 nodetool status
@@ -404,163 +404,163 @@ nodetool tablestats perf.events_by_tenant_day
 df -h
 ```
 
-Đọc kết quả theo thời gian: snapshot ngay lúc sự cố và 5–15 phút sau (hoặc khoảng phù hợp) để biết backlog đang giảm hay tăng. Không dựa chỉ vào một lần `nodetool status` rồi kết luận “disk còn đủ”. Ngoài lệnh đọc trạng thái, xem metrics host về I/O latency, CPU, RSS/GC logs và logs ứng dụng.
+Compare results over time: take a snapshot during the incident and 5–15 minutes later (or an appropriate interval) to see whether backlogs are shrinking or growing. Never rely on a single `nodetool status` call to conclude "disk has enough room". Alongside read-only commands, check host metrics for I/O latency, CPU, RSS/GC logs, and application logs.
 
-### Bước 5 — Kiểm tra query và data model
+### Step 5 — Check Query and Data Model
 
-Nếu pressure tập trung vào một bảng/truy vấn:
+If pressure centers on a specific table/query:
 
-- Xác minh CQL có đầy đủ partition key, clustering restriction hợp lệ, không ép `ALLOW FILTERING`.
-- Xem partition size, hot keys (từ telemetry an toàn) và số hàng/tombstone mà read path phải xét.
-- Xem ứng dụng đã giới hạn kết quả, dùng paging và có timeout phù hợp hay chưa.
-- Kiểm tra thay đổi TTL, xóa dữ liệu, thời gian giữ dữ liệu và compaction strategy.
-- Nếu một vài tenant/bucket quá lớn, cân nhắc bucket nhỏ hơn hoặc bảng đọc khác theo access pattern; mô hình này cần benchmark và migration plan riêng.
+- Verify CQL includes the full partition key, valid clustering restrictions, and does not rely on `ALLOW FILTERING`.
+- Inspect partition sizes, hot keys (from safe telemetry), and rows/tombstones traversed on the read path.
+- Check whether the application bounds results, uses paging, and enforces appropriate timeouts.
+- Check recent changes in TTL, deletions, data retention windows, and compaction strategy.
+- If a few tenants/buckets are oversized, consider smaller buckets or an alternative query-driven read table; such modeling requires separate benchmarking and a migration plan.
 
-### Bước 6 — Chọn giải pháp tương ứng với nguyên nhân
+### Step 6 — Choose Remediation Matching the Cause
 
-Thay đổi read path, tối ưu dữ liệu, giảm tải có kiểm soát hoặc thêm capacity theo bằng chứng. Không ưu tiên tăng heap/restart node như phản xạ đầu tiên vì có thể che đi compaction debt hoặc disk pressure. Mọi thay đổi topology/compaction/repair cần tuân theo quy trình vận hành riêng và kiểm chứng khả năng phục hồi của cụm.
+Modify read paths, optimize data, shed load cleanly, or add capacity based on evidence. Avoid jumping first to enlarging heap or restarting nodes, as that can mask compaction debt or disk pressure. Any changes to topology, compaction, or repair must follow dedicated operational procedures and verify cluster recovery capacity.
 
-## 9. Ba tình huống vận hành minh họa
+## 9. Three Illustrative Operational Scenarios
 
-### Tình huống A — Ứng dụng hết headroom heap khi đọc trang lớn
+### Scenario A — Application Exhausts Heap Headroom Reading Large Pages
 
-**Bối cảnh:** một endpoint Spring Data Cassandra mới thay query có giới hạn thành `repository.findAll()` rồi chuyển toàn bộ entity sang DTO và trả JSON.
+**Context:** A Spring Data Cassandra endpoint recently replaced a bounded query with `repository.findAll()`, converted every entity to a DTO, and returned JSON.
 
-**Quan sát:**
+**Observations:**
 
-- HTTP p99 tăng ở vài application pod.
-- `jvm_memory_used_bytes` và allocation rate của app tăng mạnh; GC pause ở app trùng request chậm.
-- Cassandra node heap/GC và server read latency không tăng tương ứng.
-- Số object và kích thước response tăng.
+- HTTP p99 spikes across several application pods.
+- App `jvm_memory_used_bytes` and allocation rate surge; app GC pauses align with slow requests.
+- Cassandra node heap/GC and server read latency show no matching spike.
+- Object counts and response payload sizes grow.
 
-**Giả thuyết mạnh:** ứng dụng materialize quá nhiều entity vào heap, tạo pressure cho garbage collector. Cần kiểm tra heap dump/JFR trong môi trường và cách thu thập phù hợp.
+**Strong hypothesis:** The application materializes too many entities on the heap, creating garbage collector pressure. Confirm via heap dumps/JFR using appropriate environment tooling.
 
-**Hướng xử lý:** giới hạn kết quả, thiết kế paging/cursor cho API, tránh giữ cả tập kết quả trong `List` nếu không cần; chỉ select cột cần thiết và đo lại allocation/p99. **Page size của driver không tự giới hạn tổng số hàng** nếu code vẫn duyệt hết kết quả.
+**Remediation:** Bound results, implement API paging/cursors, avoid holding entire result sets in a `List` unnecessarily; select only needed columns and re-measure allocation and p99. **Driver page size does not limit total rows** if application code still iterates through the whole result set.
 
-### Tình huống B — Write burst tạo compaction backlog
+### Scenario B — Write Burst Creates Compaction Backlog
 
-**Bối cảnh:** lượng ghi tăng lớn trong một khoảng ngắn, nhiều flush/SSTable mới xuất hiện.
+**Context:** Write volume surges over a short period, producing many flushes and new SSTables.
 
-**Quan sát:**
+**Observations:**
 
-- `nodetool compactionstats` cho thấy pending tasks tăng qua nhiều lần kiểm tra.
-- Disk I/O latency và utilization tăng, read latency p99 tăng.
-- SSTable count hoặc dung lượng bảng tăng.
-- Node heap có thể bình thường; GC pause không nhất thiết là yếu tố chính.
+- `nodetool compactionstats` shows pending tasks climbing across repeated checks.
+- Disk I/O latency and utilization rise, and read p99 climbs.
+- SSTable count or table disk size grows.
+- Node heap may look normal; GC pauses are not necessarily the primary factor.
 
-**Giả thuyết mạnh:** tốc độ tạo SSTable lớn hơn khả năng compaction kịp thời hoặc lưu trữ đang bão hòa.
+**Strong hypothesis:** SSTable creation rate outpaces compaction throughput or storage I/O is saturated.
 
-**Hướng xử lý:** kiểm tra write rate, compaction strategy, kích thước partition, khả năng I/O và dung lượng dự phòng. Có thể điều tiết ingestion nếu hợp đồng nghiệp vụ cho phép; lập kế hoạch thêm tài nguyên hoặc tối ưu schema/workload. Tránh tự chạy **major compaction** trên cụm đang thiếu I/O/disk: thao tác đó có thể tăng tải và cần nhiều không gian hơn.
+**Remediation:** Inspect write rate, compaction strategy, partition sizes, I/O capacity, and free disk headroom. Throttle ingestion if business SLAs allow; plan additional capacity or schema/workload optimization. Avoid manually running **major compaction** on an I/O- or disk-constrained cluster: it can increase load and temporarily demand even more disk space.
 
-### Tình huống C — Disk tăng dù số hàng đang sống giảm
+### Scenario C — Disk Usage Grows Even Though Live Row Count Drops
 
-**Bối cảnh:** bảng có TTL, hệ thống vừa tăng số lần xóa dữ liệu; người vận hành kỳ vọng disk giảm ngay.
+**Context:** A table uses TTL, and the system recently increased delete frequency; operators expect disk usage to fall immediately.
 
-**Quan sát:**
+**Observations:**
 
-- Dung lượng filesystem tiếp tục tăng hoặc không giảm.
-- SSTable/tombstone và compaction activity tăng.
-- Có snapshot cũ chưa hết retention hoặc tồn tại compaction backlog.
-- Query trên partition có nhiều dữ liệu hết hạn bắt đầu chậm.
+- Filesystem usage keeps growing or fails to shrink.
+- SSTables/tombstones and compaction activity rise.
+- Old snapshots remain within retention, or a compaction backlog exists.
+- Queries on partitions with heavy expired data start slowing down.
 
-**Giả thuyết cần kiểm chứng:** dung lượng chưa được thu hồi vì dữ liệu/tombstone còn trong SSTable, compaction chưa xử lý đủ, hoặc snapshot giữ file cũ. Không thể khẳng định chỉ từ thông tin “TTL đã hết”.
+**Hypotheses to verify:** Space has not been reclaimed because data/tombstones still reside in SSTables, compaction has not caught up, or snapshots retain old files. You cannot assume space frees up solely because "TTL expired".
 
-**Hướng xử lý:** xem `tablestats`, snapshot retention, gc grace/repair policy và compaction state. Xem lại mô hình time bucket/TTL và chiến lược compaction. Chỉ xóa snapshot/điều chỉnh retention qua quy trình đã được phê duyệt; **không xóa trực tiếp SSTable hay rút ngắn cơ chế an toàn tombstone tùy tiện**, vì có nguy cơ ảnh hưởng tính toàn vẹn dữ liệu.
+**Remediation:** Check `tablestats`, snapshot retention, `gc_grace_seconds`/repair policies, and compaction state. Review time-bucket/TTL modeling and compaction strategy. Only purge snapshots or adjust retention through approved procedures; **never delete SSTables manually or arbitrarily shorten tombstone safety mechanisms**, as this risks data integrity.
 
-## 10. Alerting dựa trên xu hướng và tác động
+## 10. Alerting Based on Trends and Impact
 
-Cảnh báo tốt nên kết hợp **symptom hướng người dùng** với **tài nguyên và backlog**. Những ví dụ sau là định hướng, không phải threshold mặc định áp dụng cho mọi hệ thống.
+Good alerts pair **user-facing symptoms** with **resources and backlogs**. The following examples are directional, not universal default thresholds for every system.
 
-| Tín hiệu cảnh báo | Điều kiện mang tính định hướng | Tránh báo động giả |
+| Alert signal | Directional condition | Avoiding false positives |
 | --- | --- | --- |
-| API read/write p99 tăng | Vượt SLO trong một cửa sổ đủ dài, kèm tăng error/timeout | So với RPS và thay đổi release |
-| Cassandra request timeout | Tỷ lệ timeout/unavailable tăng liên tục | Tách lỗi mạng/driver khỏi server |
-| GC pause cao | GC time/pause vượt baseline và trùng latency spike | Phân biệt spike ngắn lúc warmup với GC kéo dài |
-| Heap live set tăng | Mức heap còn lại sau GC tăng dần nhiều chu kỳ | Xem traffic và allocation đồng thời |
-| Compaction debt | Pending tasks tăng liên tục trong khi throughput không theo kịp | Kiểm tra có phải flush burst ngắn |
-| Disk headroom thấp | Free disk dự báo không đủ cho compaction/streaming/growth | Xem dung lượng tuyệt đối và từng volume |
-| Disk I/O saturation | Latency I/O tăng cùng read/write p99 | Tách throughput cao nhưng vẫn đáp ứng tốt |
-| Hot partition / tombstones | Query chậm theo một bảng/partition, warnings/metrics tăng | Không kết luận từ một sample đơn lẻ |
+| API read/write p99 rising | Exceeds SLO over a sustained window alongside rising errors/timeouts | Compare with RPS and recent releases |
+| Cassandra request timeouts | Sustained rise in timeout/unavailable rate | Separate network/driver issues from server issues |
+| High GC pauses | GC time/pauses exceed baseline and coincide with latency spikes | Distinguish brief warmup spikes from prolonged GC |
+| Rising heap live set | Post-GC retained heap trends upward across multiple cycles | Inspect traffic and allocation concurrently |
+| Compaction debt | Pending tasks climb steadily while throughput falls behind | Check for brief flush bursts |
+| Low disk headroom | Forecasted free disk insufficient for compaction/streaming/growth | Track absolute free bytes per volume |
+| Disk I/O saturation | I/O latency climbs alongside read/write p99 | Separate high throughput that remains responsive |
+| Hot partitions / tombstones | Slow queries on a specific table/partition, warnings/metrics rising | Do not conclude from a single sample |
 
-Đối với disk pressure, nên ghi rõ **thời gian dự kiến đến ngưỡng nguy hiểm** từ tốc độ tăng trưởng, biến động theo thời gian và dự phòng maintenance. Với GC và compaction, threshold nên được xây dựng từ baseline của chính cluster ở tải bình thường. Tự đặt con số đẹp nhưng không gắn với SLO và dữ liệu sẽ tạo alert fatigue.
+For disk pressure, compute **estimated time until dangerous threshold** from growth rate, variance over time, and maintenance headroom. For GC and compaction, calibrate thresholds from your cluster's own baseline under normal traffic. Picking arbitrary neat numbers unconnected to SLOs and real data leads to alert fatigue.
 
-Khi alert kích hoạt, runbook nên nêu: panel/link truy cập, lệnh kiểm tra an toàn, cách xác định node/partition, ai chịu trách nhiệm, những thao tác cần phê duyệt, và dấu hiệu xác nhận sự cố đã giảm. Không cần đặt toàn bộ quyền thao tác vận hành vào ứng dụng Spring.
+When an alert fires, the runbook should specify: dashboard links, safe inspection commands, how to identify affected nodes/partitions, owner, actions requiring approval, and confirmation criteria showing the incident has subsided. Do not put operational cluster control permissions into the Spring application itself.
 
-## 11. Những thao tác cần tránh khi chưa đủ bằng chứng
+## 11. Actions to Avoid Without Sufficient Evidence
 
-| Phản xạ dễ gây rủi ro | Vì sao có thể làm tình hình xấu hơn | Hành động trước tiên |
+| Risky reflex | Why it can worsen the situation | First action to take instead |
 | --- | --- | --- |
-| Tăng heap Cassandra ngay khi p99 tăng | Có thể làm giảm page cache, thay đổi GC mà không sửa disk I/O | Xem GC pause, RSS, page cache và disk metrics |
-| Restart node vì pending compaction cao | Mất tiến độ/tăng xáo trộn, không xóa nguyên nhân backlog | Xem xu hướng pending, tốc độ ghi, I/O và khả năng phục hồi |
-| Chạy major compaction khi disk sát đầy | Có thể cần thêm không gian và gây I/O lớn | Đo headroom, chiến lược compaction và lên kế hoạch bảo trì |
-| Xóa file SSTable hoặc snapshot bằng tay | Có thể phá dữ liệu/metadata và vi phạm retention policy | Dùng cơ chế quản trị được hỗ trợ, có kiểm tra backup |
-| Giảm GC grace không xét repair/replication | Có thể ảnh hưởng an toàn xóa/tombstone trong trường hợp replica chậm | Xem repair policy và mô hình replication |
-| Bật CQL tracing mọi request | Tăng overhead, sinh dữ liệu chẩn đoán lớn | Trace có chọn lọc query đại diện |
-| Đổ lỗi cho Cassandra khi app heap tăng | Có thể là entity mapping hoặc trả List quá lớn | So application GC, driver, server latency đồng thời |
-| Kết luận từ `nodetool status` “Load” | Load không phải dung lượng free của filesystem | Xem disk used/free ở đúng mount |
+| Enlarging Cassandra heap as soon as p99 rises | May shrink page cache and alter GC without fixing disk I/O | Inspect GC pauses, RSS, page cache, and disk metrics |
+| Restarting nodes because pending compactions are high | Loses progress/adds churn without removing backlog cause | Check pending trends, write rate, I/O, and recovery headroom |
+| Running major compaction when disk is nearly full | Can require extra space and generate heavy I/O | Measure headroom, compaction strategy, and schedule maintenance |
+| Manually deleting SSTable or snapshot files | Can corrupt data/metadata and violate retention policies | Use supported administrative tools after checking backups |
+| Lowering GC grace without checking repair/replication | Can break deletion/tombstone safety if replicas lag | Review repair policy and replication model |
+| Enabling CQL tracing on every request | Adds overhead and generates massive diagnostic data | Trace representative queries selectively |
+| Blaming Cassandra when app heap rises | Could be entity mapping or returning oversized Lists | Compare app GC, driver, and server latency together |
+| Drawing conclusions from `nodetool status` "Load" | Load is not filesystem free space | Check actual disk used/free on the proper mount |
 
-Không mặc định rằng một câu lệnh `nodetool` an toàn chỉ vì tên quen thuộc. Những lệnh đọc trạng thái ở bài này chỉ phục vụ điều tra; lệnh thay đổi schema, compaction, cleanup, snapshot, repair hoặc topology có tác động vận hành riêng và cần quy trình phù hợp.
+Do not assume a `nodetool` command is safe just because its name looks familiar. The read-only status commands in this lesson are for investigation; commands changing schema, compaction, cleanup, snapshots, repair, or topology carry operational impacts and require proper change procedures.
 
-## 12. Kiểm thử cảnh báo và năng lực quan sát
+## 12. Testing Alerts and Observability Readiness
 
-Không nên chờ tới sự cố production đầu tiên mới phát hiện rằng dashboard thiếu dữ liệu. Có thể kiểm thử theo ba mức:
+Do not wait until the first production outage to discover your dashboards are missing data. Test at three levels:
 
-### Mức 1 — Telemetry contract
+### Level 1 — Telemetry Contract
 
-Xác minh mỗi application instance và Cassandra node đều có metric hiện diện:
+Verify every application instance and Cassandra node emits required metrics:
 
-- Ứng dụng: heap/GC, request latency, errors/timeouts, mức tải.
+- Application: heap/GC, request latency, errors/timeouts, traffic level.
 - Database: heap/GC, compaction metrics, table stats, read/write latency.
-- Hạ tầng: available RAM, RSS, disk used/free, I/O latency.
-- Nhãn: environment, cluster, node/instance, service; không tạo nhãn theo từng partition key.
+- Infrastructure: available RAM, RSS, disk used/free, I/O latency.
+- Labels: environment, cluster, node/instance, service; never create labels per partition key.
 
-Kiểm tra scrape gaps, label thay đổi theo phiên bản exporter và dashboard không vô tình gộp p99 của mọi node thành một đồ thị che mất node xấu.
+Check for scrape gaps, label changes across exporter versions, and dashboards that accidentally average p99 across all nodes into one chart hiding a failing node.
 
-### Mức 2 — Workload thử nghiệm
+### Level 2 — Controlled Test Workloads
 
-Với môi trường test đủ tài nguyên, thực hiện workload có kiểm soát:
+In a suitably resourced test environment, run controlled workloads:
 
-1. **Read nhiều hàng** qua repository/Template, xem heap/allocation của app và tác động page size.
-2. **Write burst** trên bảng thử, quan sát SSTable và compaction pending thay đổi theo thời gian.
-3. **TTL/delete** trên bộ dữ liệu thử, xem dung lượng/tombstone/compaction; lưu ý một bài test ngắn không chứng minh toàn bộ vòng đời dữ liệu.
-4. **Query partition lớn** so với partition nhỏ; xem read latency và tombstone warnings.
-5. **Load tăng dần** với mức concurrency cố định từng pha, ghi p95/p99, error, node CPU/I/O và GC.
+1. **Multi-row reads** via repository/Template, observing app heap/allocation and page size effects.
+2. **Write burst** on a test table, observing SSTable and pending compaction behavior over time.
+3. **TTL/deletes** on a test dataset, inspecting space/tombstones/compaction; note a short test does not cover the full data lifecycle.
+4. **Large partition vs. small partition queries**; observe read latency and tombstone warnings.
+5. **Stepwise load ramp** with fixed concurrency per phase, recording p95/p99, errors, node CPU/I/O, and GC.
 
-Không chạy phép thử đẩy disk tới mức nguy hiểm trên production. Mục tiêu là xác nhận dashboard và runbook phản ánh đúng thay đổi được tạo ra, không phải phá hủy môi trường.
+Never run tests that push production disks to dangerous levels. The goal is verifying dashboards and runbooks accurately reflect induced changes, not breaking the environment.
 
-### Mức 3 — Diễn tập chẩn đoán
+### Level 3 — Diagnostic Drills
 
-Mô phỏng một cảnh báo bằng dữ liệu thử hoặc replay metrics, yêu cầu người trực vận hành:
+Simulate an alert with test data or replayed metrics and ask on-call operators to:
 
-- Chỉ rõ **ứng dụng nào, node nào, thời điểm nào** bị ảnh hưởng.
-- Dựa trên chuỗi thời gian phân biệt app GC, Cassandra GC và compaction I/O.
-- Cung cấp bằng chứng từ dashboard + lệnh đọc trạng thái.
-- Đề xuất hành động có thể đảo ngược và tiêu chí kiểm tra hiệu quả.
-- Ghi lại những chỉ số còn thiếu để cải thiện telemetry.
+- Pinpoint **which application, which node, and which timestamp** are affected.
+- Use timelines to distinguish app GC, Cassandra GC, and compaction I/O.
+- Supply evidence from dashboards plus read-only status commands.
+- Propose reversible actions and verification criteria.
+- Record any missing metrics to improve telemetry.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-**Bài tập 1 — Hai JVM, một request chậm.** Tạo một API dùng `CassandraRepository` và đo p99 cùng heap/GC tại ứng dụng. So sánh khi API trả 20 entity và khi trả 20.000 entity trên môi trường test. Giải thích vì sao Cassandra server có thể bình thường dù app GC tăng.
+**Exercise 1 — Two JVMs, One Slow Request.** Build an API using `CassandraRepository` and measure p99 plus app heap/GC. Compare returning 20 entities versus 20,000 entities in a test environment. Explain why Cassandra servers can remain healthy while app GC spikes.
 
-**Bài tập 2 — Dashboard heap/GC.** Tạo panel hiển thị heap used/max, GC pause rate và p99 theo instance. Thiết kế logic để phân biệt heap used ổn định sau GC với live set tăng liên tục; viết cảnh báo có gắn với tác động latency, không đặt ngưỡng tuyệt đối tùy tiện.
+**Exercise 2 — Heap/GC Dashboard.** Create panels showing heap used/max, GC pause rate, and p99 per instance. Design logic distinguishing stable post-GC heap usage from a steadily climbing live set; write alerts tied to latency impact rather than arbitrary absolute thresholds.
 
-**Bài tập 3 — Compaction backlog.** Trong cụm thử, nạp dữ liệu theo các đợt lớn vào bảng có compaction strategy được ghi rõ. Thu thập `nodetool compactionstats`, số SSTable, disk I/O và read p99 trước/sau đợt ghi. Mô tả lúc backlog trở về baseline và những yếu tố gây sai lệch.
+**Exercise 3 — Compaction Backlog.** In a test cluster, load data in large batches into a table with an explicitly noted compaction strategy. Collect `nodetool compactionstats`, SSTable counts, disk I/O, and read p99 before and after the write burst. Describe when the backlog returns to baseline and what factors distort measurements.
 
-**Bài tập 4 — TTL và disk.** Với dữ liệu thử và snapshot policy minh bạch, tạo các bản ghi có TTL, đo disk và số SSTable qua thời gian. Giải thích vì sao hết TTL không lập tức làm filesystem trống, và vì sao không nên xóa SSTable bằng tay.
+**Exercise 4 — TTL and Disk.** Using test data and a clear snapshot policy, insert TTL records and measure disk and SSTable counts over time. Explain why TTL expiration does not immediately free filesystem space, and why SSTables must never be deleted manually.
 
-**Bài tập 5 — Tìm root cause.** Một hệ thống có p99 tăng, pending compaction tăng, app heap ổn, nhưng disk free liên tục giảm. Lập giả thuyết, liệt kê ít nhất sáu metric/lệnh cần kiểm tra, và đề xuất cách thu thập bằng chứng trước khi thực hiện thay đổi vận hành.
+**Exercise 5 — Finding Root Cause.** A system exhibits rising p99, climbing pending compactions, stable app heap, yet steadily shrinking free disk. Formulate hypotheses, list at least six metrics/commands to check, and describe how to gather evidence before taking operational action.
 
-## 14. Checklist vận hành
+## 14. Operational Checklist
 
-- [ ] Tách biệt được metric của **application JVM** và **Cassandra JVM**.
-- [ ] Có heap used/max, GC pause/frequency, allocation hoặc live set, RSS/off-heap và OS memory.
-- [ ] Có read/write latency, p95/p99, throughput, timeout và error rate ở cả client/server khi phù hợp.
-- [ ] Theo dõi pending compaction, active compaction, SSTable count và disk I/O theo node/bảng.
-- [ ] Đọc đúng disk free/used của volume chứa dữ liệu, commit log và snapshot khi cần.
-- [ ] Hiểu partition key, clustering key, tombstone, TTL và paging của query đang điều tra.
-- [ ] Có dashboard theo node, timestamp deploy/schema change và ngưỡng cảnh báo theo baseline/SLO.
-- [ ] Biết khi nào `nodetool status`, `compactionstats` và `tablestats` cung cấp bằng chứng; không suy diễn quá khả năng của từng lệnh.
-- [ ] Không thực hiện major compaction, xóa SSTable hoặc đổi cấu hình GC/repair chỉ từ một biểu đồ.
-- [ ] Có thử nghiệm và runbook xác minh alert trước khi xử lý production.
+- [ ] Metrics clearly separate **application JVM** from **Cassandra JVM**.
+- [ ] Heap used/max, GC pause/frequency, allocation or live set, RSS/off-heap, and OS memory are collected.
+- [ ] Read/write latency, p95/p99, throughput, timeouts, and error rates are tracked on both client and server as appropriate.
+- [ ] Pending compactions, active compactions, SSTable counts, and disk I/O are tracked per node/table.
+- [ ] Disk free/used is checked accurately on the actual volumes holding data, commit logs, and snapshots when applicable.
+- [ ] Partition keys, clustering keys, tombstones, TTLs, and paging behavior of investigated queries are understood.
+- [ ] Dashboards include per-node views, deploy/schema change markers, and baseline/SLO-grounded alert thresholds.
+- [ ] Operators know when `nodetool status`, `compactionstats`, and `tablestats` provide evidence without over-inferring beyond each command's scope.
+- [ ] Major compaction, SSTable deletion, or GC/repair reconfiguration are never triggered from a single chart alone.
+- [ ] Alerts and runbooks are tested prior to handling production incidents.
 
-**Ghi nhớ:** quan sát **heap, GC, compaction và áp lực lưu trữ** là một bài toán liên kết nhiều lớp. Spring Data Cassandra cho phép ứng dụng truy cập Cassandra bằng repository, entity mapping, `CassandraTemplate` và CQL, nhưng chất lượng vận hành còn phụ thuộc cách phân vùng dữ liệu, mức consistency, paging và khả năng xử lý của các node. Bằng cách kết hợp application metrics, JVM/GC trên Cassandra, compaction, SSTable/tombstone và dung lượng đĩa theo cùng trục thời gian, nhóm vận hành có thể phân biệt triệu chứng với nguyên nhân và chọn phương án khắc phục phù hợp với hệ phân tán.
+**Key takeaway:** Observing **heap, GC, compaction, and storage pressure** is a multi-layer problem. Spring Data Cassandra enables applications to access Cassandra via repositories, entity mapping, `CassandraTemplate`, and CQL, yet operational quality still depends on data partitioning, consistency levels, paging, and node processing capacity. By aligning application metrics, Cassandra JVM/GC, compaction, SSTables/tombstones, and disk space along a shared timeline, operations teams can separate symptoms from causes and pick fixes appropriate for a distributed system.

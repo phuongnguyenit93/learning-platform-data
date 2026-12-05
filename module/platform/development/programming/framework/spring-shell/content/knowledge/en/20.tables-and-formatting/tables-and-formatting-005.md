@@ -1,94 +1,94 @@
-# Chia dòng, cắt gọn hoặc phân trang theo quyết định của ứng dụng
+# Wrapping, Truncating, or Paginating by Application Decision
 
-Một bảng CLI thường phải hiển thị dữ liệu có độ dài rất khác nhau. Mã đơn hàng ngắn, tên khách hàng có thể dài, còn mô tả hoặc địa chỉ có thể chiếm nhiều dòng. Nếu mọi cột đều giữ chiều rộng theo nội dung dài nhất, bảng dễ vượt khỏi màn hình. Nếu cắt mọi giá trị theo một giới hạn chung, người dùng có thể mất thông tin quan trọng.
+A CLI table often needs to display data of widely varying lengths. Order IDs are short, customer names can be long, and descriptions or addresses may span multiple lines. If every column expands to fit its longest value, the table easily overflows the screen. If every value is cut to a single fixed limit, users may lose critical information.
 
-Spring Shell 3.3 cung cấp API bảng trong package `org.springframework.shell.table` để định dạng dữ liệu theo chiều rộng terminal. Ứng dụng có thể chọn cách chia dòng theo dấu phân cách, đặt chiều rộng cố định hoặc cung cấp `TextWrapper` riêng để cắt gọn nội dung. Với tập dữ liệu lớn, phân trang là quyết định ở tầng ứng dụng hoặc service: API bảng nhận một `TableModel` để hiển thị, còn ứng dụng quyết định lấy trang nào và bao nhiêu dòng.
+Spring Shell 3.3 provides a table API in the `org.springframework.shell.table` package to format data within a terminal width. Applications can wrap lines by delimiter, enforce fixed column widths, or supply a custom `TextWrapper` to truncate content. For large datasets, pagination is an application- or service-layer decision: the table API accepts a `TableModel` to render, while the application decides which page and how many rows to fetch.
 
-Bài này tập trung vào bốn chiến lược:
+This lesson focuses on four strategies:
 
-- **Chia dòng (wrap):** giữ toàn bộ nội dung và hiển thị thành nhiều dòng trong cùng ô.
-- **Cắt gọn (truncate):** giới hạn chiều rộng và thay phần bị bỏ bằng dấu ba chấm hoặc ký hiệu khác.
-- **Không chia dòng (no-wrap):** giữ nội dung trên một dòng; chỉ phù hợp khi cột có giá trị ngắn hoặc bảng đủ rộng.
-- **Phân trang (pagination):** lấy một phần bản ghi theo trang, hiển thị vị trí hiện tại và cho phép người dùng yêu cầu trang tiếp theo.
+- **Wrapping:** preserves all content and displays it across multiple lines inside the same cell.
+- **Truncating:** bounds width and replaces omitted text with an ellipsis or another indicator.
+- **No-wrap:** keeps content on a single line; suitable only when a column has short values or the table has plenty of width.
+- **Pagination:** fetches a slice of records per page, displays the current position, and lets users request the next page.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu quy trình định dạng, tính chiều rộng, chia dòng và căn chỉnh của Spring Shell Table.
-- Dùng `AutoSizeConstraints` và `DelimiterTextWrapper` để chia dòng theo từ.
-- Chọn một cột bằng `CellMatchers` và áp dụng chiến lược riêng.
-- Dùng `AbsoluteWidthSizeConstraints` để giới hạn chiều rộng cột.
-- Dùng `NoWrapSizeConstraints` khi cần giữ nguyên dòng.
-- Tự triển khai `TextWrapper` để cắt gọn và thêm dấu ba chấm.
-- Phân trang dữ liệu ở service và hiển thị trang hiện tại trong command.
-- Chọn kích thước trang hợp lý và xử lý trang rỗng hoặc trang vượt giới hạn.
+- Understand Spring Shell Table's pipeline for formatting, sizing, wrapping, and alignment.
+- Use `AutoSizeConstraints` and `DelimiterTextWrapper` to wrap lines at word boundaries.
+- Target a column with `CellMatchers` and apply a dedicated strategy.
+- Use `AbsoluteWidthSizeConstraints` to constrain column width.
+- Use `NoWrapSizeConstraints` when lines must stay intact.
+- Implement a custom `TextWrapper` to truncate text and append an ellipsis.
+- Paginate data in the service layer and display the current page in a command.
+- Choose sensible page sizes and handle empty or out-of-range pages.
 
-> Các ví dụ sử dụng API bảng Spring Shell 3.3.x. Không nhầm API bảng legacy trong `org.springframework.shell.table` với package table của Spring Shell 4.x.
+> The examples use the Spring Shell 3.3.x table API. Do not confuse the legacy table API in `org.springframework.shell.table` with Spring Shell 4.x's table package.
 
-## 1. Spring Shell định dạng bảng theo những bước nào?
+## 1. What Steps Does Spring Shell Use to Format a Table?
 
-`Table` được tạo từ `TableModel` chứa dữ liệu thô. Khi render, framework áp dụng các chiến lược theo thứ tự:
+`Table` is built from a `TableModel` containing raw data. When rendering, the framework applies strategies in order:
 
-1. **Formatter:** chuyển giá trị thành văn bản. Ví dụ, số được định dạng theo locale hoặc map được chuyển thành các dòng key-value.
-2. **Size constraints:** tính chiều rộng phù hợp cho từng ô/cột dựa trên dữ liệu và chiều rộng tổng.
-3. **Text wrapper:** chia dòng hoặc cắt nội dung theo chiều rộng đã tính.
-4. **Aligner:** căn lề ngang và dọc để các ô tạo thành bảng dễ đọc.
+1. **Formatter:** converts values to text. For instance, numbers are formatted per locale or maps are turned into key-value lines.
+2. **Size constraints:** computes appropriate widths for each cell/column based on data and total available width.
+3. **Text wrapper:** wraps or crops content to match the calculated width.
+4. **Aligner:** applies horizontal and vertical alignment so cells form a readable grid.
 
-Các bước có thể được tùy chỉnh theo từng cell bằng `CellMatcher`. Ví dụ, cột mô tả có thể được chia dòng trong khi cột ID được giữ trên một dòng hoặc cắt gọn.
+Each step can be customized per cell using `CellMatcher`. For example, a description column can wrap while an ID column stays on a single line or gets truncated.
 
 ~~~mermaid
 flowchart TD
-    A[TableModel: dữ liệu thô] --> B[Formatter]
-    B --> C[SizeConstraints]
-    C --> D[TextWrapper]
-    D --> E[Aligner]
-    E --> F[Table.render: chuỗi bảng]
-    G[CellMatcher] -.-> B
+    A["TableModel: raw data"] --> B["Formatter"]
+    B --> C["SizeConstraints"]
+    C --> D["TextWrapper"]
+    D --> E["Aligner"]
+    E --> F["Table.render: table string"]
+    G["CellMatcher"] -.-> B
     G -.-> C
     G -.-> D
     G -.-> E
 ~~~
 
-`TableBuilder` mặc định dùng `toString()` để định dạng, cố gắng sử dụng chiều rộng có sẵn, chia dòng tại dấu cách và căn trái. Đây là lựa chọn hợp lý cho bảng đơn giản. Khi dữ liệu có cột dài hoặc nhiều loại giá trị, nên chỉ định chiến lược cho những cột cần cách xử lý khác.
+By default, `TableBuilder` formats with `toString()`, attempts to use available width, wraps lines at spaces, and left-aligns. This is a reasonable choice for simple tables. When data includes wide columns or mixed value types, specify strategies for columns that need different handling.
 
-## 2. Chọn chiến lược theo loại dữ liệu
+## 2. Choosing a Strategy by Data Type
 
-| Dữ liệu | Chiến lược thường phù hợp | Lý do |
+| Data | Typically suitable strategy | Reason |
 |---|---|---|
-| Mô tả, ghi chú, địa chỉ | Wrap | Người dùng cần đọc toàn bộ nội dung |
-| ID, mã đơn hàng, mã giao dịch | No-wrap hoặc truncate | Giá trị thường cần được nhận diện nhanh và không nên bị tách tùy tiện |
-| URL, token tham chiếu dài | Truncate hoặc hiển thị riêng | Một chuỗi dài không có dấu cách có thể làm cột tràn |
-| Ngày giờ, trạng thái, số lượng | No-wrap | Giá trị ngắn, cấu trúc ổn định |
-| Danh sách hàng trăm hoặc hàng nghìn dòng | Pagination | Giữ output gọn và giảm lượng dữ liệu cần truy vấn |
-| Nội dung nhiều dòng có cấu trúc | Wrap tùy chỉnh | Cần giữ ranh giới dòng hoặc dấu phân cách riêng |
+| Descriptions, notes, addresses | Wrap | Users need to read the entire text |
+| IDs, order codes, transaction IDs | No-wrap or truncate | Values must be recognized quickly and should not split arbitrarily |
+| Long URLs, reference tokens | Truncate or display separately | A long unspaced string can blow out column width |
+| Timestamps, statuses, quantities | No-wrap | Values are short with stable length |
+| Lists of hundreds or thousands of rows | Pagination | Keeps output concise and reduces query volume |
+| Structured multi-line content | Custom wrap | Needs to preserve line boundaries or custom delimiters |
 
-Hãy cân nhắc mức độ quan trọng của phần nội dung bị ẩn. Mô tả có thể chia thành nhiều dòng; mã định danh nếu bị cắt thì cần có cách xem giá trị đầy đủ, chẳng hạn command `customer show --id ...`. Với dữ liệu cần sao chép chính xác, không nên chỉ hiển thị một chuỗi đã bị rút gọn.
+Consider how important the hidden portion is. Descriptions can wrap across lines; if an identifier is truncated, provide a way to view the full value, such as `customer show --id ...`. For data that must be copied verbatim, never show only a truncated string.
 
-## 3. Chia dòng theo từ với DelimiterTextWrapper
+## 3. Wrapping at Word Boundaries with DelimiterTextWrapper
 
-`DelimiterTextWrapper` triển khai `TextWrapper` và chia nội dung tại ranh giới từ. Mặc định, dấu phân cách là khoảng trắng. Có thể truyền một ký tự khác nếu nội dung có quy ước phân tách phù hợp.
+`DelimiterTextWrapper` implements `TextWrapper` and breaks content at word boundaries. By default, the delimiter is a space. You can pass another character if the content uses a suitable separator convention.
 
-Ví dụ dữ liệu:
-
-~~~text
-ID    Tên       Mô tả
-101   Hoa       Khách hàng đăng ký gói dịch vụ doanh nghiệp và cần hỗ trợ nhập dữ liệu ban đầu
-102   Minh      Đang chờ xác nhận thanh toán
-~~~
-
-Khi chiều rộng cột mô tả bị giới hạn, nội dung có thể được hiển thị thành nhiều dòng thay vì kéo cả bảng rộng ra:
+Example data:
 
 ~~~text
-+-----+-------+------------------------------+
-| ID  | Tên   | Mô tả                        |
-+-----+-------+------------------------------+
-| 101 | Hoa   | Khách hàng đăng ký gói dịch  |
-|     |       | vụ doanh nghiệp và cần hỗ    |
-|     |       | trợ nhập dữ liệu ban đầu     |
-| 102 | Minh  | Đang chờ xác nhận thanh toán |
-+-----+-------+------------------------------+
+ID    Name      Description
+101   Hoa       Customer subscribed to the enterprise plan and needs initial data import support
+102   Minh      Awaiting payment confirmation
 ~~~
 
-Ví dụ cấu hình một cột:
+When the description column width is constrained, content can wrap across multiple lines instead of stretching the whole table:
+
+~~~text
++-----+------+--------------------------------+
+| ID  | Name | Description                    |
++-----+------+--------------------------------+
+| 101 | Hoa  | Customer subscribed to the     |
+|     |      | enterprise plan and needs      |
+|     |      | initial data import support    |
+| 102 | Minh | Awaiting payment confirmation  |
++-----+------+--------------------------------+
+~~~
+
+Example configuring one column:
 
 ~~~java
 import org.springframework.shell.table.AbsoluteWidthSizeConstraints;
@@ -99,10 +99,10 @@ import org.springframework.shell.table.Table;
 import org.springframework.shell.table.TableBuilder;
 
 Object[][] rows = {
-        {"ID", "Tên", "Mô tả"},
+        {"ID", "Name", "Description"},
         {"101", "Hoa",
-                "Khách hàng đăng ký gói dịch vụ doanh nghiệp và cần hỗ trợ nhập dữ liệu ban đầu"},
-        {"102", "Minh", "Đang chờ xác nhận thanh toán"}
+                "Customer subscribed to the enterprise plan and needs initial data import support"},
+        {"102", "Minh", "Awaiting payment confirmation"}
 };
 
 TableBuilder builder = new TableBuilder(new ArrayTableModel(rows));
@@ -116,37 +116,37 @@ Table table = builder.build();
 String rendered = table.render(70);
 ~~~
 
-Chỉ số cột trong ví dụ bắt đầu từ 0: cột 0 là ID, cột 1 là Tên và cột 2 là Mô tả. `AbsoluteWidthSizeConstraints(30)` đặt chiều rộng cột mô tả là 30 ký tự; `DelimiterTextWrapper` chia nội dung theo dấu cách và trả về các dòng đã đệm đủ chiều rộng.
+Column indices in the example start at 0: column 0 is ID, column 1 is Name, and column 2 is Description. `AbsoluteWidthSizeConstraints(30)` sets the description column width to 30 characters; `DelimiterTextWrapper` wraps text on spaces and returns lines padded to the full width.
 
-`Table.render(70)` yêu cầu render trong chiều rộng tổng 70. Ứng dụng nên lấy chiều rộng terminal thực tế hoặc chọn giới hạn phù hợp với môi trường chạy; nếu đặt chiều rộng lớn hơn terminal, bảng vẫn có thể tràn màn hình.
+`Table.render(70)` requests rendering within a total width of 70. The application should read the actual terminal width or pick a limit appropriate for the runtime environment; passing a width wider than the terminal can still overflow the screen.
 
-### Chia theo dấu phân cách khác
+### Wrapping on Other Delimiters
 
-Với nội dung có dấu gạch nối, có thể cấu hình:
+For hyphenated content, you can configure:
 
 ~~~java
 new DelimiterTextWrapper('-')
 ~~~
 
-Điều này hữu ích với mã hoặc chuỗi có cấu trúc theo dấu gạch nối. Hãy chọn delimiter mà việc ngắt tại đó không làm mất ý nghĩa dữ liệu. Không nên chia tùy tiện một mã định danh mà người dùng cần sao chép nguyên vẹn.
+This is useful for codes or hyphen-structured strings. Choose a delimiter where breaking does not obscure the data's meaning. Avoid arbitrarily splitting identifiers that users need to copy intact.
 
-### Giới hạn của wrap theo từ
+### Limitations of Word Wrapping
 
-`DelimiterTextWrapper` chia tại ranh giới từ. Một token không có dấu cách, chẳng hạn URL dài hoặc mã hash, có thể không được chia như mô tả thông thường. Với nội dung đó, hãy chọn delimiter phù hợp, cắt gọn bằng wrapper riêng hoặc hiển thị chi tiết ở một command khác.
+`DelimiterTextWrapper` splits at word boundaries. A token without spaces, such as a long URL or hash, may not wrap like normal prose. For such content, choose an appropriate delimiter, truncate with a custom wrapper, or show full details in a separate command.
 
-## 4. Chọn cell hoặc cột bằng CellMatchers
+## 4. Selecting Cells or Columns with CellMatchers
 
-`CellMatchers` cung cấp các matcher thường dùng:
+`CellMatchers` provides common matchers:
 
-| Matcher | Phạm vi |
+| Matcher | Scope |
 |---|---|
-| `CellMatchers.table()` | Tất cả ô |
-| `CellMatchers.column(2)` | Mọi ô trong cột có chỉ số 2 |
-| `CellMatchers.row(0)` | Mọi ô trong dòng có chỉ số 0 |
-| `CellMatchers.at(1, 2)` | Một ô tại dòng 1, cột 2 |
-| `CellMatchers.ofType(String.class)` | Ô có giá trị thuộc kiểu được chỉ định |
+| `CellMatchers.table()` | All cells |
+| `CellMatchers.column(2)` | Every cell in column index 2 |
+| `CellMatchers.row(0)` | Every cell in row index 0 |
+| `CellMatchers.at(1, 2)` | Single cell at row 1, column 2 |
+| `CellMatchers.ofType(String.class)` | Cells whose values belong to the specified type |
 
-Ví dụ: giữ hàng tiêu đề theo chiều rộng tự nhiên, còn cột mô tả có giới hạn:
+Example: keep the header row at its natural width while constraining the description column:
 
 ~~~java
 TableBuilder builder = new TableBuilder(new ArrayTableModel(rows));
@@ -161,13 +161,13 @@ builder.on(CellMatchers.row(0))
         .and();
 ~~~
 
-Một matcher có thể được dùng để thêm formatter, sizer, wrapper hoặc aligner. Khi nhiều matcher cùng áp dụng lên một ô, hãy kiểm tra thứ tự và sự tương thích của các chiến lược. Ví dụ, wrapper có thể chia nội dung thành nhiều dòng trong khi aligner quyết định cách căn các dòng đó trong ô.
+A matcher can be used to attach a formatter, sizer, wrapper, or aligner. When multiple matchers apply to the same cell, verify the order and compatibility of the strategies. For example, a wrapper may split text into multiple lines while the aligner controls how those lines are positioned inside the cell.
 
-## 5. Không chia dòng với NoWrapSizeConstraints
+## 5. Preventing Line Wrapping with NoWrapSizeConstraints
 
-`NoWrapSizeConstraints` tính chiều rộng dựa trên dòng dài nhất của ô. Chiến lược này giữ nguyên một dòng, không cố ép cột vào khoảng nhỏ bằng cách chia tại dấu cách.
+`NoWrapSizeConstraints` calculates width from the cell's longest line. This strategy preserves a single line without trying to squeeze the column by breaking at spaces.
 
-Ví dụ:
+Example:
 
 ~~~java
 builder.on(CellMatchers.column(0))
@@ -175,15 +175,15 @@ builder.on(CellMatchers.column(0))
         .and();
 ~~~
 
-No-wrap phù hợp với cột có giá trị ngắn và ổn định như trạng thái, mã ngắn hoặc số lượng. Nếu cột có chuỗi dài, chiều rộng tự nhiên có thể làm toàn bộ bảng rộng hơn terminal.
+No-wrap works well for columns with short, consistent values such as statuses, short codes, or quantities. If the column contains long strings, its natural width can make the whole table wider than the terminal.
 
-`NoWrapSizeConstraints` là chiến lược tính kích thước; nó không phải cơ chế phân trang và cũng không tự cắt nội dung. Nếu muốn giới hạn chiều rộng nhưng không chia dòng, cần dùng chiều rộng cố định cùng một `TextWrapper` có hành vi cắt gọn.
+`NoWrapSizeConstraints` is a sizing strategy; it is not a pagination mechanism and does not truncate content on its own. To cap width without wrapping lines, pair a fixed width with a truncating `TextWrapper`.
 
-## 6. Cắt gọn với chiều rộng cố định và TextWrapper riêng
+## 6. Truncating with Fixed Width and a Custom TextWrapper
 
-Spring Shell cung cấp interface `TextWrapper` để tùy chỉnh cách chia hoặc cắt văn bản theo chiều rộng ô. Trong các wrapper tích hợp của package bảng 3.3, `DelimiterTextWrapper` chia theo ranh giới từ và `KeyValueTextWrapper` hỗ trợ định dạng key-value. Nếu cần dấu ba chấm, có thể triển khai wrapper riêng.
+Spring Shell provides the `TextWrapper` interface to customize how text wraps or truncates to cell width. Among built-in wrappers in the 3.3 table package, `DelimiterTextWrapper` splits on word boundaries and `KeyValueTextWrapper` supports key-value formatting. If you want ellipses, implement a custom wrapper.
 
-Ví dụ sau cắt từng dòng theo chiều rộng cột và thêm dấu `...`. Đoạn minh họa dùng chuỗi ASCII để phép đo bằng `String.length()` dễ hiểu:
+The following example truncates each line to the column width and appends `...`. It uses ASCII strings so measuring with `String.length()` stays straightforward:
 
 ~~~java
 import java.util.Arrays;
@@ -194,7 +194,7 @@ public class EllipsisTextWrapper implements TextWrapper {
     @Override
     public String[] wrap(String[] original, int columnWidth) {
         if (columnWidth < 1) {
-            throw new IllegalArgumentException("columnWidth phải lớn hơn 0.");
+            throw new IllegalArgumentException("columnWidth must be greater than 0.");
         }
 
         return Arrays.stream(original)
@@ -212,7 +212,7 @@ public class EllipsisTextWrapper implements TextWrapper {
 }
 ~~~
 
-Áp dụng wrapper:
+Applying the wrapper:
 
 ~~~java
 builder.on(CellMatchers.column(1))
@@ -221,51 +221,51 @@ builder.on(CellMatchers.column(1))
         .and();
 ~~~
 
-`AbsoluteWidthSizeConstraints(18)` cấp chiều rộng 18 cho cột; wrapper giữ mỗi dòng đúng chiều rộng đó và thay phần dư bằng `...`. Ví dụ này minh họa một chính sách cắt đơn giản; trong ứng dụng thực tế, có thể thay dấu ba chấm hoặc bổ sung cách hiển thị toàn bộ giá trị.
+`AbsoluteWidthSizeConstraints(18)` allocates a width of 18 to the column; the wrapper keeps every line at that exact width and replaces excess text with `...`. This example demonstrates a simple truncation policy; in real applications, you can customize the ellipsis or add a way to display the full value.
 
-### Lưu ý về Unicode và độ rộng terminal
+### Notes on Unicode and Terminal Width
 
-`String.length()` đếm đơn vị UTF-16, không phải số cột hiển thị trên terminal. Chữ có dấu tổ hợp, emoji, ký tự Đông Á và ký tự có độ rộng kép có thể làm phép cắt theo độ dài chuỗi lệch khỏi chiều rộng thực tế. Đoạn code trên phù hợp để minh họa với dữ liệu ASCII. Với dữ liệu tiếng Việt hoặc Unicode nói chung, hãy dùng phép đo độ rộng hiển thị theo terminal và cắt ở ranh giới code point/grapheme; không cắt giữa surrogate pair hoặc cụm ký tự kết hợp.
+`String.length()` counts UTF-16 code units, not terminal display columns. Combining accents, emoji, East Asian characters, and double-width characters can cause length-based slicing to diverge from visual width. The code above is meant for ASCII illustration. For Vietnamese or Unicode text in general, measure terminal display width and slice at code point/grapheme boundaries; never cut inside a surrogate pair or combining character sequence.
 
-Nếu giá trị cần chính xác tuyệt đối, hãy hiển thị một phần để nhận diện và cung cấp command chi tiết để xem toàn bộ nội dung.
+If exact values matter, show enough of the value to identify it and provide a detail command to view the full content.
 
-## 7. Phân biệt wrap, truncate và no-wrap
+## 7. Comparing Wrap, Truncate, and No-Wrap
 
-| Chiến lược | Giữ đủ nội dung? | Giữ một dòng? | Nguy cơ chính |
+| Strategy | Preserves full content? | Keeps one line? | Main risk |
 |---|---:|---:|---|
-| Wrap | Có | Không | Bảng cao hơn, người dùng phải đọc nhiều dòng |
-| Truncate | Không | Có | Nội dung bị ẩn; cần cách xem đầy đủ |
-| No-wrap | Có | Có | Cột dài có thể làm bảng tràn chiều rộng |
+| Wrap | Yes | No | Taller table; users read across multiple lines |
+| Truncate | No | Yes | Content is hidden; requires a way to inspect full values |
+| No-wrap | Yes | Yes | Long columns can overflow table width |
 
-Có thể kết hợp các chiến lược trong cùng bảng:
+You can mix strategies within the same table:
 
-- ID: truncate hoặc no-wrap nếu độ dài được giới hạn.
-- Tên: wrap hoặc truncate theo yêu cầu hiển thị.
-- Mô tả: wrap để giữ toàn bộ nội dung.
-- Trạng thái: no-wrap.
-- Đường dẫn: truncate, kèm command `file show --path ...` để xem đầy đủ.
+- ID: truncate or no-wrap if length is bounded.
+- Name: wrap or truncate depending on display needs.
+- Description: wrap to preserve full content.
+- Status: no-wrap.
+- Path: truncate, paired with a `file show --path ...` command to view the full path.
 
-Không nên dùng wrap cho mọi cột. Một dòng mô tả có thể chia tốt ở dấu cách, nhưng ID hoặc URL bị chia giữa chừng sẽ khó sao chép và nhận diện.
+Avoid using wrap for every column. A prose description breaks cleanly at spaces, whereas an ID or URL split mid-string is hard to copy and recognize.
 
-## 8. Phân trang là trách nhiệm của ứng dụng
+## 8. Pagination Is the Application's Responsibility
 
-API bảng Spring Shell 3.3 tập trung vào mô hình dữ liệu và render theo chiều rộng. `TableModel` cung cấp số dòng, số cột và giá trị của từng ô; `Table.render(width)` tạo chuỗi bảng. API này không tự quyết định trang dữ liệu hiện tại, không truy vấn database theo offset và không cung cấp điều khiển trang tiếp theo.
+Spring Shell 3.3's table API focuses on data modeling and width-constrained rendering. `TableModel` supplies row counts, column counts, and cell values; `Table.render(width)` builds the table string. The API does not choose the active data page, query a database by offset, or provide next-page controls.
 
-Ứng dụng cần chọn trang trước khi tạo `TableModel`:
+The application must select the page before constructing `TableModel`:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng gọi orders --page 0 --size 20] --> B[Command kiểm tra page và size]
-    B --> C[Service truy vấn dữ liệu của trang]
-    C --> D[Trả items và totalElements]
-    D --> E[Tạo TableModel từ items]
-    E --> F[Render bảng]
-    F --> G[Hiển thị trang hiện tại và tổng số trang]
-    G --> H[Người dùng yêu cầu trang tiếp theo]
+    A["User invokes orders --page 0 --size 20"] --> B["Command validates page and size"]
+    B --> C["Service queries data for the page"]
+    C --> D["Returns items and totalElements"]
+    D --> E["Build TableModel from items"]
+    E --> F["Render table"]
+    F --> G["Display current page and total pages"]
+    G --> H["User requests next page"]
     H --> A
 ~~~
 
-Ví dụ command:
+Example commands:
 
 ~~~text
 orders list --page 0 --size 20
@@ -273,23 +273,23 @@ orders list --page 1 --size 20
 orders list --page 2 --size 20
 ~~~
 
-Trong ví dụ này, page bắt đầu từ 0. Trang 0 chứa các mục đầu tiên, trang 1 chứa nhóm tiếp theo. Cần ghi rõ quy ước này trong help của command để người dùng không nhầm với cách đánh số trang bắt đầu từ 1.
+In this example, `page` starts at 0. Page 0 holds the first items, and page 1 holds the next batch. Document this convention clearly in command help so users do not confuse it with 1-based page numbering.
 
-### Giới hạn kích thước trang
+### Bounding Page Size
 
-Không nên để người dùng yêu cầu kích thước tùy ý. Ví dụ:
+Do not let users request an arbitrary page size. For example:
 
-- Mặc định 20 dòng.
-- Tối thiểu 1 dòng.
-- Tối đa 100 dòng.
+- Default 20 rows.
+- Minimum 1 row.
+- Maximum 100 rows.
 
-Giới hạn này bảo vệ thời gian truy vấn và kích thước output. Mức cụ thể tùy vào độ rộng mỗi dòng, chi phí lấy dữ liệu và môi trường terminal.
+These bounds protect query latency and output size. Exact limits depend on row width, data-fetching cost, and the terminal environment.
 
-## 9. Truy vấn trang ở service thay vì tải toàn bộ dữ liệu
+## 9. Paginating in the Service Instead of Loading Everything
 
-Với dữ liệu nhỏ đã có trong bộ nhớ, ứng dụng có thể dùng `subList` để lấy một phần danh sách. Với bảng lớn, hãy truyền page/size xuống service và để database trả đúng phần dữ liệu cần hiển thị. Không tải hàng chục nghìn bản ghi về JVM chỉ để cắt ra 20 dòng.
+For small in-memory lists, an application can use `subList` to slice the list. For large tables, pass `page` and `size` down to the service and let the database return only the rows needed for display. Never load tens of thousands of records into the JVM just to slice out 20 rows.
 
-Một hợp đồng service đơn giản:
+A simple service contract:
 
 ~~~java
 import java.util.List;
@@ -316,142 +316,142 @@ public interface OrderQueryService {
 }
 ~~~
 
-Service cần truy vấn database với offset/limit hoặc cơ chế cursor, sau đó trả đúng các dòng của trang cùng tổng số bản ghi phù hợp.
+The service queries the database using offset/limit or a cursor mechanism, then returns just the page's rows along with the total matching record count.
 
-Command kiểm tra đầu vào và hiển thị thông tin trang:
+The command validates inputs and displays page metadata:
 
 ~~~java
-@ShellMethod(key = "orders list", value = "Liệt kê đơn hàng theo trang.")
+@ShellMethod(key = "orders list", value = "List orders by page.")
 public String list(
         @ShellOption(value = "--page", defaultValue = "0") int page,
         @ShellOption(value = "--size", defaultValue = "20") int size) {
 
     if (page < 0) {
-        throw new IllegalArgumentException("page phải lớn hơn hoặc bằng 0.");
+        throw new IllegalArgumentException("page must be greater than or equal to 0.");
     }
     if (size < 1 || size > 100) {
-        throw new IllegalArgumentException("size phải nằm trong khoảng 1 đến 100.");
+        throw new IllegalArgumentException("size must be between 1 and 100.");
     }
 
     PageResult<Order> result = orderService.findOrders(page, size);
     String table = orderTableRenderer.render(result.items());
     if (result.totalElements() == 0) {
-        return "Không có đơn hàng phù hợp.";
+        return "No matching orders found.";
     }
     if (result.items().isEmpty()) {
-        return "Trang được yêu cầu vượt quá trang cuối. Tổng số trang: "
+        return "Requested page exceeds the last page. Total pages: "
                 + result.totalPages();
     }
 
     return table + System.lineSeparator()
-            + "Trang " + (result.page() + 1)
+            + "Page " + (result.page() + 1)
             + " / " + result.totalPages()
-            + " — tổng " + result.totalElements() + " đơn hàng";
+            + " — total " + result.totalElements() + " orders";
 }
 ~~~
 
-`orderTableRenderer` chịu trách nhiệm tạo bảng từ danh sách trang hiện tại. Khi `totalElements` bằng 0, hiển thị thông báo không có dữ liệu; khi `page` vượt quá trang cuối, có thể trả trang rỗng kèm tổng số trang hoặc báo người dùng chọn trang hợp lệ.
+`orderTableRenderer` builds the table from the current page's item list. When `totalElements` is 0, return a no-data message; when `page` exceeds the last page, return an empty-page notice with the total page count or ask the user to choose a valid page.
 
-### Offset pagination và cursor pagination
+### Offset Pagination and Cursor Pagination
 
-Offset pagination phù hợp với danh sách thông thường và cho phép người dùng yêu cầu trực tiếp trang số N. Với dữ liệu rất lớn hoặc thay đổi liên tục, offset cao có thể tốn chi phí và kết quả có thể dịch chuyển giữa các lần truy vấn.
+Offset pagination works well for typical lists and lets users jump directly to page N. For very large or rapidly changing datasets, high offsets can become expensive and rows may shift between queries.
 
-Cursor pagination dùng một khóa ổn định, chẳng hạn `createdAt` kết hợp `id`, để lấy các bản ghi sau mục cuối của trang trước. Nó phù hợp với luồng dữ liệu liên tục hoặc danh sách lớn, nhưng thường không hỗ trợ nhảy thẳng tới trang số N. Command có thể nhận `--after <cursor>` hoặc trả cursor kế tiếp cho người dùng.
+Cursor pagination uses a stable key, such as `createdAt` combined with `id`, to fetch records after the previous page's last item. It suits continuous streams or large tables, though it usually does not support jumping straight to page N. Commands can accept `--after <cursor>` or return the next cursor to the user.
 
-Chọn phương pháp theo cách người dùng duyệt dữ liệu. Không nên mặc định phân trang luôn là offset/limit nếu tập dữ liệu rất lớn hoặc thường xuyên thay đổi.
+Choose the approach based on how users browse data. Do not assume pagination must always use offset/limit if the dataset is huge or changes frequently.
 
-## 10. Phân trang tương tác và script
+## 10. Interactive Pagination and Scripting
 
-Trong interactive shell, có thể thiết kế command `orders browse` để hiển thị từng trang rồi hỏi người dùng:
+In an interactive shell, you can design an `orders browse` command that prints one page at a time and prompts the user:
 
 ~~~text
-Trang 1 / 8
-Hiển thị 20 đơn hàng
+Page 1 / 8
+Showing 20 orders
 
-[n] Trang tiếp theo  [p] Trang trước  [q] Thoát
+[n] Next page  [p] Previous page  [q] Quit
 ~~~
 
-Với command chạy non-interactive hoặc được gọi từ script, không nên chờ phím bấm. Hãy nhận page/size qua option và trả kết quả của đúng trang. Cách này dễ tự động hóa:
+For commands run non-interactively or invoked by scripts, never wait for keystrokes. Accept `page` and `size` via options and return that exact page's result. This is straightforward to automate:
 
 ~~~text
 orders list --page 0 --size 50
 orders list --page 1 --size 50
 ~~~
 
-Nếu cần xuất toàn bộ dữ liệu, cung cấp command export riêng ghi ra CSV/JSON hoặc file khác. Không bắt người dùng tăng page size lên một giá trị rất lớn để lấy toàn bộ kết quả trong một lần.
+If users need to export the entire dataset, provide a dedicated export command writing CSV/JSON or an output file. Never force users to pass a huge page size just to retrieve all results in one call.
 
-## 11. Xử lý bảng rộng và dữ liệu dài
+## 11. Handling Wide Tables and Long Values
 
-Ngay cả khi wrap hoặc truncate đúng, tổng chiều rộng của tất cả cột cộng border vẫn có thể vượt chiều rộng terminal. Một số cách giảm chiều rộng:
+Even with proper wrapping or truncation, the sum of all column widths plus borders can still exceed terminal width. Ways to reduce overall width include:
 
-- Bỏ cột ít quan trọng khỏi bảng mặc định.
-- Chỉ hiển thị các cột cần thiết cho thao tác hiện tại.
-- Rút gọn tên header nhưng giữ nhãn dễ hiểu.
-- Dùng chiều rộng cố định cho cột dài và wrap/truncate phù hợp.
-- Cung cấp option `--columns` nếu người dùng cần chọn cột.
-- Tạo command `show` để xem chi tiết một bản ghi.
+- Removing less important columns from the default table.
+- Showing only columns needed for the current task.
+- Shortening header names while keeping labels clear.
+- Setting fixed widths for wide columns with appropriate wrapping/truncation.
+- Offering a `--columns` option if users need to choose columns.
+- Providing a `show` command to inspect a single record in detail.
 
-Không nên cố nhồi mọi thuộc tính của entity vào một bảng. Bảng danh sách giúp so sánh nhanh; màn hình chi tiết hoặc command riêng giúp đọc nội dung dài.
+Do not cram every entity attribute into a single table. List tables support quick comparison; detail views or dedicated commands handle long content.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Một cột làm bảng quá rộng | Dùng no-wrap hoặc chiều rộng tự động theo giá trị dài nhất | Đặt width, wrap hoặc truncate cho cột đó |
-| Mô tả bị cắt giữa từ | Dùng wrapper không phù hợp hoặc cắt theo ký tự | Dùng `DelimiterTextWrapper` với dấu cách |
-| URL không chia dòng | URL không có dấu cách | Dùng delimiter khác, wrapper cắt gọn hoặc command xem chi tiết |
-| Bảng bị tràn dù từng cột đã giới hạn | Tổng chiều rộng cột, border và padding vượt terminal | Giảm số cột hoặc tính lại tổng width |
-| Dấu ba chấm làm lệch cột | Wrapper không trả dòng có đúng `columnWidth` | Tuân thủ hợp đồng `TextWrapper.wrap()` và đệm khoảng trắng |
-| Ký tự tiếng Việt/emoji bị cắt sai | `String.length()` không bằng độ rộng hiển thị terminal | Cắt theo display width và ranh giới code point/grapheme |
-| Command tải quá nhiều bản ghi | Phân trang sau khi tải toàn bộ danh sách | Đẩy page/size xuống repository hoặc dùng cursor |
-| Trang cuối hiển thị rỗng bất ngờ | Page index vượt tổng số trang hoặc dữ liệu thay đổi | Kiểm tra tổng số trang và xử lý trang vượt giới hạn |
-| Dữ liệu trùng hoặc thiếu giữa các trang | Sắp xếp không ổn định khi dùng offset | Dùng thứ tự có khóa duy nhất hoặc cursor |
-| Script bị dừng để chờ chọn trang | Command dùng prompt tương tác | Nhận page/size qua option trong non-interactive mode |
+| One column makes the table too wide | Using no-wrap or auto-sizing to the longest value | Set a width, wrap, or truncate that column |
+| Descriptions split mid-word | Wrong wrapper or character-based slicing | Use `DelimiterTextWrapper` with spaces |
+| URL does not wrap | URL contains no spaces | Use another delimiter, a truncating wrapper, or a detail command |
+| Table overflows even though each column is bounded | Total width of columns, borders, and padding exceeds terminal | Reduce column count or recalculate total width |
+| Ellipsis misaligns columns | Wrapper does not return lines of exact `columnWidth` | Follow the `TextWrapper.wrap()` contract and pad spaces |
+| Vietnamese characters/emoji cut incorrectly | `String.length()` differs from terminal display width | Slice by display width and code point/grapheme boundaries |
+| Command loads too many records | Paginating after loading the full list | Push page/size down to the repository or use a cursor |
+| Last page unexpectedly appears empty | Page index exceeds total pages or data changed | Check total pages and handle out-of-range pages |
+| Duplicate or missing rows across pages | Unstable sort order when using offset | Sort by a unique tie-breaker key or use a cursor |
+| Script hangs waiting for page input | Command uses an interactive prompt | Accept page/size via options in non-interactive mode |
 
-## 13. Checklist lựa chọn
+## 13. Selection Checklist
 
-- Xác định người dùng cần đọc đầy đủ hay chỉ nhận diện nhanh giá trị.
-- Dùng wrap cho mô tả và nội dung có thể chia theo từ.
-- Dùng no-wrap cho cột ngắn, có độ dài ổn định.
-- Dùng truncate cho ID/URL dài khi có cách xem chi tiết.
-- Giới hạn chiều rộng cột bằng `AbsoluteWidthSizeConstraints` khi cần.
-- Dùng `CellMatchers` để áp dụng chiến lược riêng cho từng cột/ô.
-- Bảo đảm wrapper trả các dòng có chiều rộng đúng theo hợp đồng.
-- Tính cả border và khoảng đệm khi chọn chiều rộng tổng.
-- Đẩy phân trang xuống service/database cho tập dữ liệu lớn.
-- Đặt giới hạn page size và xử lý trang rỗng/vượt giới hạn.
-- Dùng thứ tự sắp xếp ổn định khi phân trang.
-- Cung cấp cách xuất toàn bộ dữ liệu nếu người dùng cần xử lý ngoài terminal.
-- Kiểm tra Unicode và độ rộng hiển thị trên terminal mục tiêu.
+- Determine whether users need to read full text or only scan/identify values quickly.
+- Use wrapping for descriptions and word-breakable text.
+- Use no-wrap for short, fixed-length columns.
+- Use truncation for long IDs/URLs when a detail view exists.
+- Bound column widths with `AbsoluteWidthSizeConstraints` when needed.
+- Use `CellMatchers` to apply tailored strategies per column or cell.
+- Ensure custom wrappers return lines matching the exact contract width.
+- Include borders and padding when budgeting total width.
+- Push pagination down to the service/database for large datasets.
+- Enforce page size limits and handle empty or out-of-range pages.
+- Use deterministic sorting when paginating.
+- Provide a full-dataset export path if users process data outside the terminal.
+- Verify Unicode and display width on target terminals.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Tạo command `orders list` hiển thị danh sách đơn hàng:
+Create an `orders list` command that displays a list of orders:
 
-1. Bắt đầu với các cột ID, khách hàng, trạng thái và mô tả.
-2. Dùng `ArrayTableModel` và `TableBuilder` để dựng bảng.
-3. Cấu hình cột mô tả rộng 30 ký tự và dùng `DelimiterTextWrapper`.
-4. Cấu hình cột ID rộng 14 ký tự với một `TextWrapper` cắt gọn có dấu ba chấm.
-5. Thử `NoWrapSizeConstraints` trên cột trạng thái và quan sát khi dữ liệu dài hơn dự kiến.
-6. Thêm `--page` mặc định 0 và `--size` mặc định 20, giới hạn size tối đa 100.
-7. Đẩy page/size xuống service để database chỉ trả các dòng của trang cần hiển thị.
-8. Hiển thị số trang hiện tại, tổng số trang và tổng số đơn hàng.
-9. Kiểm tra trường hợp không có dữ liệu, trang cuối ít dòng và page vượt giới hạn.
-10. Chạy command trong interactive shell và qua script để xác nhận không có prompt chặn chế độ tự động.
-11. Thử dữ liệu có dấu tiếng Việt, emoji và URL dài; ghi lại điểm cần xử lý theo display width.
+1. Start with columns for ID, customer, status, and description.
+2. Use `ArrayTableModel` and `TableBuilder` to build the table.
+3. Configure the description column to 30 characters wide with `DelimiterTextWrapper`.
+4. Configure the ID column to 14 characters wide with a `TextWrapper` that truncates with an ellipsis.
+5. Try `NoWrapSizeConstraints` on the status column and observe what happens when values are longer than expected.
+6. Add `--page` defaulting to 0 and `--size` defaulting to 20, capped at a maximum size of 100.
+7. Push `page`/`size` down to the service so the database returns only rows for the requested page.
+8. Display the current page number, total pages, and total order count.
+9. Test empty data, a partially filled last page, and an out-of-range page.
+10. Run the command in the interactive shell and via a script to verify no prompt blocks automation.
+11. Test data with Vietnamese diacritics, emoji, and long URLs; note what needs display-width handling.
 
-Khi hoàn thành, giải thích vì sao wrap, truncate và pagination là ba quyết định khác nhau, và vì sao pagination nên được áp dụng trước khi tạo `TableModel`.
+When finished, explain why wrap, truncate, and pagination are three distinct decisions, and why pagination should be applied before constructing `TableModel`.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Package org.springframework.shell.table](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/package-summary.html): các thành phần xây dựng và render bảng.
-- [Spring Shell 3.3 – TableBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/TableBuilder.html): cấu hình formatter, sizer, wrapper, aligner và border.
-- [Spring Shell 3.3 – Table API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/Table.html): render bảng theo chiều rộng tổng.
-- [Spring Shell 3.3 – TextWrapper API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/TextWrapper.html): hợp đồng chia dòng hoặc cắt nội dung theo chiều rộng ô.
-- [Spring Shell 3.3 – DelimiterTextWrapper API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/DelimiterTextWrapper.html): chia dòng tại ranh giới từ hoặc delimiter chỉ định.
-- [Spring Shell 3.3 – SizeConstraints API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/SizeConstraints.html): chiến lược tính kích thước cột.
-- [Spring Shell 3.3 – AutoSizeConstraints API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/AutoSizeConstraints.html): tự tính chiều rộng theo ranh giới dấu cách.
-- [Spring Shell 3.3 – AbsoluteWidthSizeConstraints API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/AbsoluteWidthSizeConstraints.html): cố định chiều rộng theo số ký tự.
-- [Spring Shell 3.3 – NoWrapSizeConstraints API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/NoWrapSizeConstraints.html): chọn chiều rộng theo dòng dài nhất.
-- [Spring Shell 3.3 – CellMatchers API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/CellMatchers.html): chọn cell, dòng, cột hoặc kiểu dữ liệu để áp dụng tùy chỉnh.
-- [Spring Shell 3.3 – TableModel API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/TableModel.html): hợp đồng dữ liệu mà bảng sử dụng khi render.
+- [Spring Shell 3.3 – Package org.springframework.shell.table](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/package-summary.html): components for building and rendering tables.
+- [Spring Shell 3.3 – TableBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/TableBuilder.html): configuring formatters, sizers, wrappers, aligners, and borders.
+- [Spring Shell 3.3 – Table API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/Table.html): rendering tables to a total width.
+- [Spring Shell 3.3 – TextWrapper API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/TextWrapper.html): contract for wrapping or cropping content to cell width.
+- [Spring Shell 3.3 – DelimiterTextWrapper API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/DelimiterTextWrapper.html): wrapping lines at word boundaries or a specified delimiter.
+- [Spring Shell 3.3 – SizeConstraints API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/SizeConstraints.html): column size calculation strategies.
+- [Spring Shell 3.3 – AutoSizeConstraints API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/AutoSizeConstraints.html): automatic width calculation using space boundaries.
+- [Spring Shell 3.3 – AbsoluteWidthSizeConstraints API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/AbsoluteWidthSizeConstraints.html): fixed character width constraint.
+- [Spring Shell 3.3 – NoWrapSizeConstraints API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/NoWrapSizeConstraints.html): sizing width to the longest line.
+- [Spring Shell 3.3 – CellMatchers API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/CellMatchers.html): targeting cells, rows, columns, or data types for customization.
+- [Spring Shell 3.3 – TableModel API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/TableModel.html): data contract used by the table when rendering.

@@ -1,54 +1,54 @@
-# Vì sao queue durable và message persistent chưa đủ bảo đảm hoàn tất nghiệp vụ
+# Why Durable Queues and Persistent Messages Are Not Enough to Guarantee Business Completion
 
-Trong RabbitMQ, nhiều ứng dụng bắt đầu bằng hai cấu hình quen thuộc: khai báo **queue durable** và gửi **message persistent**. Đây là nền tảng quan trọng để giảm mất dữ liệu khi broker khởi động lại, nhưng chưa đủ để khẳng định một đơn hàng đã được tạo hóa đơn, một khoản thanh toán đã được ghi nhận, hay một email đã được gửi thành công.
+In RabbitMQ, many applications start with two familiar settings: declaring a **durable queue** and sending **persistent messages**. This is an important foundation for reducing data loss when the broker restarts, but it is not enough to guarantee that an order has had an invoice generated, a payment has been recorded, or an email has been sent successfully.
 
-Để có **độ tin cậy đầu cuối** (end-to-end reliability), phải xét toàn bộ hành trình từ giao dịch tạo sự kiện, `RabbitTemplate` publish, exchange định tuyến vào queue, `@RabbitListener` xử lý, transaction nghiệp vụ commit, cho tới consumer acknowledgement và khả năng phục hồi sau sự cố. Mỗi chặng có một loại xác nhận và một khoảng lỗi riêng.
+To achieve **end-to-end reliability**, you must examine the entire journey from the transaction that creates the event, `RabbitTemplate` publishing, exchange routing to the queue, `@RabbitListener` processing, business transaction commit, through to consumer acknowledgement and failure recovery. Each leg has its own kind of confirmation and its own failure window.
 
-Bài học thuộc module **SPRING_AMQP**, tập trung vào việc tích hợp RabbitMQ với Spring AMQP qua exchange, queue, binding, publisher confirm/return, consumer ack, retry, dead-letter và transaction để xây hệ thống xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **SPRING_AMQP** module and focuses on integrating RabbitMQ with Spring AMQP via exchanges, queues, bindings, publisher confirms/returns, consumer acks, retries, dead-lettering, and transactions to build reliable asynchronous processing systems.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nêu chính xác durable queue và persistent message bảo vệ điều gì, cũng như các việc chúng **không bảo vệ**.
-- Phân biệt **broker nhận message**, **message được định tuyến**, **consumer nhận delivery**, **nghiệp vụ commit** và **client biết kết quả**.
-- Chỉ ra những khoảng lỗi làm **mất message** hoặc khiến message được xử lý **nhiều lần**.
-- Thiết kế luồng thực tế bằng **publisher confirms/returns, transactional outbox, manual ack, idempotent consumer, retry có giới hạn và DLQ**.
-- Đưa ra tiêu chí kiểm chứng độ tin cậy bằng các kịch bản mô phỏng lỗi thay vì chỉ kiểm tra cấu hình queue.
+- State accurately what durable queues and persistent messages protect against, as well as what they **do not protect**.
+- Distinguish between **the broker accepting a message**, **the message being routed**, **the consumer receiving a delivery**, **business transaction commit**, and **the client knowing the outcome**.
+- Identify the failure gaps that cause **message loss** or cause messages to be processed **multiple times**.
+- Design practical flows using **publisher confirms/returns, transactional outbox, manual ack, idempotent consumers, bounded retries, and DLQs**.
+- Define reliability verification criteria using fault-injection scenarios instead of checking queue configuration alone.
 
-## 1. Định nghĩa đúng: “Đã hoàn tất” nghĩa là gì?
+## 1. Defining It Right: What Does "Completed" Mean?
 
-Giả sử dịch vụ Order nhận một yêu cầu tạo đơn hàng. Nó lưu đơn hàng vào cơ sở dữ liệu và publish sự kiện `OrderCreated`. Dịch vụ Invoice đọc sự kiện để tạo hóa đơn. Người dùng chỉ xem quy trình thành công khi hóa đơn xuất hiện đúng một lần.
+Suppose the Order service receives a request to create an order. It saves the order to the database and publishes an `OrderCreated` event. The Invoice service reads the event to create an invoice. Users only consider the workflow successful when the invoice appears exactly once.
 
 ```mermaid
 flowchart LR
-    U["Client đặt hàng"] --> O["Order service<br/>DB: đơn hàng"]
+    U["Client places order"] --> O["Order service<br/>DB: order"]
     O --> P["RabbitTemplate<br/>publish OrderCreated"]
     P --> X["orders.events<br/>exchange"]
     X --> Q["invoices.order-created<br/>queue"]
     Q --> L["@RabbitListener<br/>Invoice service"]
-    L --> D["DB: ghi hóa đơn"]
+    L --> D["DB: write invoice"]
     D --> A["Consumer ACK"]
     A --> Q
 ```
 
-Điểm cần làm rõ: RabbitMQ chỉ biết đến **message/delivery**, không biết business rule rằng “mỗi đơn hàng phải có một hóa đơn hợp lệ”. Nếu message đã vào queue nhưng Invoice service lỗi mãi, broker có thể vẫn lưu message rất bền vững trong khi nghiệp vụ **chưa hoàn tất**.
+Point to clarify: RabbitMQ only knows about **messages/deliveries**; it does not know the business rule that "every order must have one valid invoice." If the message has entered the queue but the Invoice service keeps failing, the broker may still store the message very durably while the business process remains **incomplete**.
 
-Vì vậy, hãy tách thành ít nhất năm trạng thái:
+Therefore, separate this into at least five states:
 
-| Trạng thái | Ai xác định? | Điều được khẳng định |
+| State | Who determines it? | What is asserted |
 | --- | --- | --- |
-| `ORDER_COMMITTED` | Transaction của Order DB | Đơn hàng được ghi bền vững |
-| `EVENT_PUBLISHED` | Publisher confirm và kiểm tra return | Broker đã chấp nhận publish và request được định tuyến theo topology mong đợi |
-| `DELIVERED_TO_CONSUMER` | RabbitMQ giao delivery | Consumer đã nhận một bản giao; có thể bị giao lại |
-| `INVOICE_COMMITTED` | Transaction của Invoice DB | Hóa đơn đã được ghi và bất biến nghiệp vụ được đáp ứng |
-| `PROCESSING_ACKED` | Consumer `basicAck` | Broker đã nhận yêu cầu xác nhận delivery; không đồng nghĩa kết quả nghiệp vụ đúng nếu code ack sai thời điểm |
+| `ORDER_COMMITTED` | Order DB transaction | The order has been durably written |
+| `EVENT_PUBLISHED` | Publisher confirm and return check | The broker accepted the publish and the request was routed according to the expected topology |
+| `DELIVERED_TO_CONSUMER` | RabbitMQ delivers the message | The consumer received a delivery; it may be redelivered |
+| `INVOICE_COMMITTED` | Invoice DB transaction | The invoice has been written and business invariants are satisfied |
+| `PROCESSING_ACKED` | Consumer `basicAck` | The broker received the delivery acknowledgement; does not imply a correct business outcome if code acks at the wrong time |
 
-**“Đã ACK” không phải là “đã hoàn tất nghiệp vụ”.** Ngược lại, **“đã commit nghiệp vụ” không đảm bảo broker đã nhận ACK**. Đây là nguyên nhân cốt lõi khiến các hệ thống xử lý qua message phải hỗ trợ phát lại an toàn.
+**"ACKed" does not mean "business completed."** Conversely, **"business committed" does not guarantee the broker received the ACK**. This is the root reason why message-driven systems must support safe replay.
 
-## 2. Durable queue và persistent message thực sự bảo vệ điều gì?
+## 2. What Do Durable Queues and Persistent Messages Actually Protect?
 
-### 2.1. Durable queue: định nghĩa queue tồn tại qua khởi động lại
+### 2.1. Durable queue: the queue definition survives restarts
 
-Một queue với `durable=true` được khai báo theo cách để **định nghĩa queue** có thể được khôi phục sau khi broker restart. Nó không tự biến mọi message trong queue thành persistent, không đảm bảo có consumer khỏe mạnh, và không bảo vệ dữ liệu trước việc operator xóa queue hoặc thay đổi chính sách lưu giữ.
+A queue with `durable=true` is declared so that the **queue definition** can be recovered after a broker restart. It does not automatically make every message in the queue persistent, does not guarantee healthy consumers, and does not protect data if an operator deletes the queue or changes retention policies.
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -57,11 +57,11 @@ import org.springframework.amqp.core.QueueBuilder;
 Queue queue = QueueBuilder.durable("invoices.order-created").build();
 ```
 
-Khai báo trên tạo một **durable classic queue** nếu không có cấu hình loại queue khác can thiệp. Nếu yêu cầu nâng khả năng chịu lỗi node, có thể chủ động lựa chọn quorum queue cho use case phù hợp; **durable không đồng nghĩa queue có nhiều replica**.
+The declaration above creates a **durable classic queue** unless another queue-type configuration intervenes. If higher node-fault tolerance is required, you can explicitly choose a quorum queue for suitable use cases; **durable does not mean the queue has multiple replicas**.
 
-### 2.2. Persistent message: yêu cầu broker lưu message bền vững
+### 2.2. Persistent message: requesting the broker to store messages durably
 
-AMQP 0-9-1 có thuộc tính `deliveryMode`. Đặt `PERSISTENT` (giá trị 2) yêu cầu message được lưu bền vững khi nằm trong queue phù hợp:
+AMQP 0-9-1 defines the `deliveryMode` property. Setting `PERSISTENT` (value 2) requests that the message be stored durably when placed in an appropriate queue:
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -79,25 +79,25 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-Đoạn ví dụ giả định `rabbitTemplate` và `orderCreatedPayload` đã được ứng dụng tạo. Một persistent message trong durable queue có khả năng sống sót sau broker restart tốt hơn message transient, nhưng **không có nghĩa lời gọi `convertAndSend` đã chờ broker ghi an toàn**. Đó là vấn đề của **publisher confirm**.
+This snippet assumes `rabbitTemplate` and `orderCreatedPayload` have already been created by the application. A persistent message in a durable queue has a better chance of surviving a broker restart than a transient message, but **that does not mean the `convertAndSend` call waited for the broker to write it safely**. That is the concern of **publisher confirms**.
 
-Để message tồn tại sau restart, cần xét **cả tính bền vững của queue, tính bền vững của message và kết quả publish**. Ngoài ra, tính bền vững không đồng nghĩa tính sẵn sàng khi mất node: quorum queue dùng cơ chế sao chép/đa số khác với classic queue.
+For a message to survive a restart, you must consider **queue durability, message persistence, and the publish result together**. Furthermore, persistence does not equal availability during node loss: quorum queues use a replication/majority mechanism that differs from classic queues.
 
-### 2.3. Hai cờ cấu hình chỉ bảo vệ một đoạn đường
+### 2.3. Two configuration flags only protect one segment of the path
 
-| Thành phần | Có ích cho | Không đủ để bảo đảm |
+| Component | Useful for | Not enough to guarantee |
 | --- | --- | --- |
-| `queue durable` | Queue vẫn được khai báo sau broker restart | Producer đã publish thành công; consumer đã xử lý; queue còn tồn tại nếu bị xóa thủ công |
-| `message persistent` | Message đủ điều kiện được lưu bền vững | Exchange định tuyến đến queue đúng; message đã được xác nhận lưu; ứng dụng commit |
-| `quorum queue` | Sao chép dữ liệu và duy trì queue khi còn quorum | Message chưa được publish, business transaction, idempotency |
-| `publisher confirm` | Broker ACK/NACK lần publish | Consumer nhận/xử lý message; business commit; reply đã đến client |
-| `publisher return` + `mandatory` | Phát hiện publish không định tuyến được tới queue theo routing thông thường | Queue có consumer, consumer thành công, mọi kiểu định tuyến fallback |
-| `consumer ack` | Broker biết consumer đã xác nhận delivery | Database commit đúng, dịch vụ ngoài hoàn tất, downstream nhận message |
-| `retry` + DLQ | Có đường xử lý lỗi và điều tra | Tự động đảm bảo cuối cùng thành công; hoàn toàn không có duplicate |
+| `queue durable` | Queue remains declared after broker restart | Producer published successfully; consumer processed it; queue still exists if manually deleted |
+| `message persistent` | Message is eligible for durable storage | Exchange routes to the right queue; message write is confirmed; application commits |
+| `quorum queue` | Replicating data and keeping the queue available while quorum holds | Unpublished messages, business transactions, idempotency |
+| `publisher confirm` | Broker ACK/NACK for the publish operation | Consumer received/processed the message; business commit; reply reached the client |
+| `publisher return` + `mandatory` | Detecting publishes unroutable to any queue via normal routing | Queue has consumers, consumer succeeds, all fallback routing types |
+| `consumer ack` | Broker knows consumer acknowledged the delivery | Database committed properly, external service completed, downstream received message |
+| `retry` + DLQ | Providing an error-handling and investigation path | Automatic eventual success; total absence of duplicates |
 
-## 3. Bản đồ những khoảng lỗi trên hành trình sự kiện
+## 3. Mapping Failure Gaps Along the Event Journey
 
-Mỗi mũi tên trong sơ đồ đều là một **điểm có thể đứt gãy**:
+Every arrow in the diagram is a **potential breaking point**:
 
 ```mermaid
 sequenceDiagram
@@ -106,47 +106,47 @@ sequenceDiagram
     participant B as RabbitMQ
     participant I as Invoice listener
     participant D2 as Invoice DB
-    O->>D1: 1. COMMIT đơn hàng
+    O->>D1: 1. COMMIT order
     O->>B: 2. Publish OrderCreated
     B-->>O: 3. Confirm / return
     B->>I: 4. Deliver message
-    I->>D2: 5. COMMIT hóa đơn
+    I->>D2: 5. COMMIT invoice
     I-->>B: 6. basicAck
-    Note over O,D1: Nếu chết giữa (1) và (2):<br/>đơn hàng có nhưng event mất
-    Note over I,D2: Nếu chết sau (5) trước (6):<br/>hóa đơn đã có, message bị giao lại
+    Note over O,D1: If crash between (1) and (2):<br/>order exists but event is lost
+    Note over I,D2: If crash after (5) before (6):<br/>invoice exists, message is redelivered
 ```
 
-| Thời điểm lỗi | Điều có thể xảy ra | Vì sao durable + persistent không giải quyết |
+| Failure timing | What can happen | Why durable + persistent does not solve it |
 | --- | --- | --- |
-| DB đã commit, producer chết **trước publish** | Đơn hàng tồn tại nhưng không có `OrderCreated` | Broker chưa từng thấy sự kiện |
-| Producer publish nhưng mất kết nối **trước nhận confirm** | Không biết message đã được broker nhận hay chưa | Một lần gửi mơ hồ có thể cần retry và gây duplicate |
-| Exchange tồn tại nhưng routing key/binding sai | Message không tới queue nghiệp vụ, có thể bị bỏ | Tính bền vững không tạo ra binding |
-| Message ở queue, responder/consumer ngừng hoạt động | Nghiệp vụ đứng chờ vô hạn | Queue bền vững không tự chạy code xử lý |
-| Message bị TTL/overflow/purge hoặc bị reject không có DLX | Message rời queue mà nghiệp vụ chưa xong | Cấu hình thời hạn/chính sách và consumer điều khiển vòng đời message |
-| Consumer ack **trước khi DB commit**, sau đó DB lỗi | Broker đã loại message; nghiệp vụ chưa xong | Persistent không giúp phục hồi message đã được ack |
-| DB commit, consumer chết **trước broker nhận ack** | Message được redeliver; xử lý có thể lặp | Broker không biết commit của DB |
-| Consumer gọi dịch vụ thanh toán bên ngoài, rồi crash | Có thể tính tiền lại khi retry | Local DB transaction không tự bao trùm API bên ngoài |
-| Message lỗi nhiều lần, vào DLQ | Message được cách ly nhưng nghiệp vụ vẫn chưa hoàn thành | DLQ là điểm xử lý lỗi, không phải tín hiệu thành công |
+| DB committed, producer crashes **before publish** | Order exists without `OrderCreated` | Broker never saw the event |
+| Producer publishes but loses connection **before receiving confirm** | Unknown whether the broker received the message | An ambiguous send may require retry and cause duplicates |
+| Exchange exists but routing key/binding is wrong | Message does not reach the business queue and may be dropped | Durability does not create bindings |
+| Message in queue, responder/consumer stopped | Business flow stalls indefinitely | A durable queue does not run processing code by itself |
+| Message hits TTL/overflow/purge or is rejected without DLX | Message leaves the queue before business logic finishes | Expiry/policy settings and consumer control message lifecycle |
+| Consumer acks **before DB commit**, then DB fails | Broker already removed the message; business logic is incomplete | Persistence cannot recover an already-acked message |
+| DB commits, consumer crashes **before broker receives ack** | Message is redelivered; processing may repeat | Broker does not know about the DB commit |
+| Consumer calls external payment service, then crashes | May double-charge on retry | Local DB transactions do not span external APIs automatically |
+| Message fails repeatedly and enters DLQ | Message is isolated, but business process is still incomplete | DLQ is an error-handling destination, not a success signal |
 
-Nhận xét then chốt: **độ tin cậy của hệ thống không thể mạnh hơn chặng yếu nhất**. Một queue rất bền vững không cứu được transaction dữ liệu đã commit nhưng chưa có event, và cũng không cứu được consumer ack sai.
+Key takeaway: **a system's reliability cannot be stronger than its weakest link**. A highly durable queue cannot save a committed data transaction that never emitted an event, nor can it save an incorrect consumer ack.
 
-## 4. Nhầm lẫn phổ biến: producer gửi xong tức là broker đã nhận
+## 4. Common Misconception: Producer Returning Means the Broker Received It
 
-`RabbitTemplate.convertAndSend(...)` thông thường thực hiện publish nhưng việc hàm trở về **không tự chứng minh** broker đã lưu message hoặc đã route đúng queue. Đặc biệt, mạng có thể đứt ở thời điểm nhạy cảm.
+`RabbitTemplate.convertAndSend(...)` normally performs a publish, yet the method returning **does not by itself prove** that the broker stored the message or routed it to the right queue. In particular, the network can drop at a sensitive moment.
 
-### 4.1. Publisher confirm và return giải quyết hai câu hỏi khác nhau
+### 4.1. Publisher confirms and returns answer two different questions
 
-| Tín hiệu | Ý nghĩa | Ví dụ |
+| Signal | Meaning | Example |
 | --- | --- | --- |
-| Confirm `ack=true` | Broker xác nhận đã chấp nhận lần publish theo loại queue/đích | Message persistent đã được xác nhận ở mức broker |
-| Confirm `ack=false` | Broker không chấp nhận lần publish | Cần phân loại lỗi và thử lại theo chính sách |
-| Không nhận confirm | **Trạng thái chưa biết** | Broker có thể đã nhận trước khi kết nối đứt |
-| `basic.return` khi `mandatory=true` | Message không có queue đích theo routing thông thường | Sai routing key; exchange hiện hữu nhưng không có binding |
-| Không có return | Không có lỗi `basic.return` được quan sát | Chưa chứng minh consumer đã xử lý, cần xét topology/alternate exchange |
+| Confirm `ack=true` | Broker confirms it accepted the publish according to queue/target type | Persistent message confirmed at the broker level |
+| Confirm `ack=false` | Broker did not accept the publish | Must classify the error and retry per policy |
+| No confirm received | **Unknown status** | Broker might have received it before the connection dropped |
+| `basic.return` when `mandatory=true` | Message has no target queue under normal routing | Wrong routing key; exchange exists with no matching binding |
+| No return | No `basic.return` error observed | Does not prove a consumer processed it; must consider topology/alternate exchange |
 
-Một request **không route** vẫn có thể có confirm `ack=true`; broker đã xử lý publish, nhưng chưa có queue nhận. Vì vậy cần phối hợp **correlated publisher confirms** và **publisher returns** khi cần biết trạng thái gửi.
+An **unrouted** request can still receive confirm `ack=true`; the broker handled the publish, even though no queue received it. Therefore, **correlated publisher confirms** and **publisher returns** must be combined when you need to know the send status.
 
-Ứng dụng Spring Boot có thể cấu hình:
+A Spring Boot application can configure:
 
 ```yaml
 spring:
@@ -157,7 +157,7 @@ spring:
     publisher-returns: true
 ```
 
-Với một `RabbitTemplate` dành cho publish sự kiện một chiều, bật thêm `mandatory`:
+For a `RabbitTemplate` dedicated to one-way event publishing, also enable `mandatory`:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -176,42 +176,42 @@ class EventPublisherConfig {
 }
 ```
 
-`publisher-confirm-type=correlated` cho phép sử dụng `CorrelationData` để ghép confirm với đúng lần publish. `publisher-returns=true` và `mandatory=true` giúp nhận returned message khi không tìm được queue nhận. **Hai loại xác nhận này vẫn không cho biết invoice đã được tạo.**
+`publisher-confirm-type=correlated` enables using `CorrelationData` to match confirms to the exact publish attempt. `publisher-returns=true` and `mandatory=true` allow receiving returned messages when no target queue is found. **Neither confirmation tells you whether the invoice has been created.**
 
-### 4.2. Confirm cũng không thay thế tính nhất quán giữa DB và broker
+### 4.2. Confirms do not replace consistency between the DB and the broker
 
-Giả sử code thực hiện:
+Suppose the code does:
 
 ```java
-// Minh họa cách triển khai chưa an toàn:
-orderRepository.save(order);           // Transaction database
-rabbitTemplate.convertAndSend(         // Publish lên broker
+// Illustrating an unsafe implementation:
+orderRepository.save(order);           // Database transaction
+rabbitTemplate.convertAndSend(         // Publish to broker
         "orders.events", "order.created", payload);
 ```
 
-Nếu database đã commit nhưng tiến trình chết trước lệnh publish, không có message nào để RabbitMQ lưu. Ngược lại, nếu publish trước khi database commit, consumer có thể nhìn thấy event của một đơn hàng cuối cùng bị rollback.
+If the database commits and the process dies before the publish call, there is no message for RabbitMQ to store. Conversely, if publishing happens before the database commits, a consumer may observe an event for an order that ultimately rolls back.
 
-Ngay cả khi gọi publish trong một phương thức có `@Transactional`, **transaction database và transaction AMQP không mặc nhiên là một giao dịch nguyên tử phân tán**. Chỉ dùng `channelTransacted=true` cũng không loại bỏ hoàn toàn khoảng mất đồng bộ giữa hai hệ thống.
+Even if publishing is called inside a `@Transactional` method, **a database transaction and an AMQP transaction are not automatically a distributed atomic transaction**. Using `channelTransacted=true` alone does not completely eliminate the synchronization gap between the two systems.
 
-## 5. Cách bảo vệ chặng DB → RabbitMQ: transactional outbox
+## 5. Protecting the DB → RabbitMQ Leg: Transactional Outbox
 
-**Transactional outbox** thay đổi cách ghi nhận ý định gửi event: cùng một transaction database sẽ lưu cả thay đổi nghiệp vụ lẫn một bản ghi **outbox** chưa publish.
+**Transactional outbox** changes how the intent to send an event is recorded: the same database transaction saves both the business change and an unpublished **outbox** record.
 
 ```mermaid
 flowchart LR
-    A["HTTP: tạo đơn"] --> B["DB transaction"]
+    A["HTTP: create order"] --> B["DB transaction"]
     B --> C["orders"]
     B --> D["outbox_events<br/>PENDING"]
     D --> R["Outbox relay"]
     R -->|"RabbitTemplate"| X["orders.events"]
     X --> Q["invoices.order-created"]
-    R -.->|"Confirm ACK và không bị return"| S["Đánh dấu PUBLISHED"]
-    R -.->|"Lỗi / chưa rõ trạng thái"| D
+    R -.->|"Confirm ACK and no return"| S["Mark PUBLISHED"]
+    R -.->|"Error / unknown status"| D
 ```
 
-Nếu ứng dụng chết sau DB commit nhưng trước publish, bản ghi `PENDING` vẫn còn để relay gửi tiếp. Nếu broker nhận event nhưng relay chết trước khi đánh dấu `PUBLISHED`, relay có thể publish lại; vì vậy outbox giúp đạt **ít nhất một lần gửi có kiểm soát**, cần idempotent consumer để xử lý duplicate.
+If the application crashes after DB commit but before publishing, the `PENDING` record remains for the relay to send later. If the broker receives the event but the relay crashes before marking `PUBLISHED`, the relay may republish; thus the outbox achieves **controlled at-least-once delivery**, requiring an idempotent consumer to handle duplicates.
 
-### 5.1. Cấu trúc dữ liệu minh họa (PostgreSQL)
+### 5.1. Illustrative data schema (PostgreSQL)
 
 ```sql
 CREATE TABLE orders (
@@ -235,7 +235,7 @@ CREATE INDEX outbox_pending_idx
     WHERE state = 'PENDING';
 ```
 
-Ví dụ service Spring sử dụng **cùng transaction manager của database** cho hai thao tác. `OrderRepository` và `OutboxRepository` là các interface/repository do ứng dụng triển khai:
+Example Spring service using **the same database transaction manager** for both operations. `OrderRepository` and `OutboxRepository` are application-implemented interfaces/repositories:
 
 ```java
 import java.util.UUID;
@@ -266,11 +266,11 @@ public class OrderService {
 }
 ```
 
-Nếu một trong hai lệnh ghi database lỗi, **toàn bộ transaction rollback**. Đoạn trên chưa gửi message ngay; relay chịu trách nhiệm publish sau.
+If either database write fails, **the entire transaction rolls back**. The snippet above does not send the message immediately; the relay is responsible for publishing it afterward.
 
-### 5.2. Relay publish và chỉ đánh dấu hoàn tất sau confirm hợp lệ
+### 5.2. Relay publishing and marking complete only after a valid confirm
 
-Đoạn dưới là ví dụ cơ chế **polling relay** được chạy bởi một worker nền có quản lý. Nó không phải HTTP handler và mỗi lần xử lý một bản ghi đã được chọn/khóa hợp lệ từ outbox:
+The snippet below is an example of a **polling relay** mechanism run by a managed background worker. It is not an HTTP handler, and each run processes a properly selected/locked record from the outbox:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -292,8 +292,8 @@ public class OutboxRelay {
         this.outbox = outbox;
     }
 
-    // Gọi từ worker nền. OutboxEvent và OutboxRepository là
-    // kiểu do ứng dụng cung cấp; không chạy trong transaction tạo đơn.
+    // Called from a background worker. OutboxEvent and OutboxRepository are
+    // application-provided types; not executed inside the order creation transaction.
     public boolean publishOne(OutboxEvent event) {
         CorrelationData correlation =
                 new CorrelationData(event.eventId().toString());
@@ -309,7 +309,7 @@ public class OutboxRelay {
                 },
                 correlation);
 
-            // Giới hạn thời gian đợi cho worker relay.
+            // Bounded wait time for the relay worker.
             CorrelationData.Confirm confirm =
                     correlation.getFuture().get(5, TimeUnit.SECONDS);
 
@@ -317,43 +317,43 @@ public class OutboxRelay {
                 outbox.markPublishedIfPending(event.eventId());
                 return true;
             }
-            return false; // NACK hoặc unroutable: vẫn phải retry sau
+            return false; // NACK or unroutable: must still retry later
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             return false;
         } catch (Exception ex) {
-            // Publish lỗi/timeout: trạng thái gửi có thể chưa biết.
-            // Giữ outbox PENDING, ghi log và retry có backoff.
+            // Publish error/timeout: send status may be unknown.
+            // Keep outbox PENDING, log, and retry with backoff.
             return false;
         }
     }
 }
 ```
 
-Giả định `spring.rabbitmq.publisher-confirm-type=correlated`, `publisher-returns=true` và `eventTemplate.setMandatory(true)` đã được bật. Khi broker trả unroutable message, returned message được liên kết với `CorrelationData`; consumer của relay **không được** chỉ kiểm tra `confirm.isAck()` rồi kết luận đã route.
+Assume `spring.rabbitmq.publisher-confirm-type=correlated`, `publisher-returns=true`, and `eventTemplate.setMandatory(true)` are enabled. When the broker returns an unroutable message, the returned message is attached to `CorrelationData`; the relay consumer **must not** check only `confirm.isAck()` and conclude it was routed.
 
-**Những việc phải bổ sung khi triển khai relay thật:** một cách claim/lease bản ghi cho nhiều worker (ví dụ khóa hàng với `FOR UPDATE SKIP LOCKED`, lease timeout và recovery), giới hạn số bản ghi mỗi lượt, backoff, thống kê lỗi, dọn dẹp lịch sử và khả năng xử lý bản ghi bị kẹt. Không giữ một DB transaction mở trong lúc đợi network confirm nếu có thể tránh. Tình huống broker nhận message nhưng relay timeout **phải được phép retry với cùng `eventId`**.
+**Things that must be added in a real relay implementation:** a claim/lease mechanism for multiple workers (e.g., row locking with `FOR UPDATE SKIP LOCKED`, lease timeouts, and recovery), batch size limits per pass, backoff, failure metrics, history cleanup, and handling stuck records. Avoid keeping a DB transaction open while waiting for a network confirm if possible. The scenario where the broker received the message but the relay timed out **must allow retrying with the same `eventId`**.
 
-Với nhu cầu lưu thứ tự sự kiện cho cùng `aggregateId`, cần thêm quy tắc phát theo thứ tự (aggregate sequence hoặc per-key ordering). Outbox tự nó không bảo đảm thứ tự khi nhiều relay xử lý song song.
+If you need to preserve event ordering for the same `aggregateId`, add ordered dispatch rules (aggregate sequence or per-key ordering). An outbox by itself does not guarantee ordering when multiple relays process concurrently.
 
-## 6. Cách bảo vệ chặng RabbitMQ → nghiệp vụ: ack sau commit
+## 6. Protecting the RabbitMQ → Business Leg: Ack After Commit
 
-Khi `@RabbitListener` nhận message, có hai thứ phải phối hợp:
+When `@RabbitListener` receives a message, two things must coordinate:
 
-1. **Kết quả transaction nghiệp vụ:** event đã tạo hóa đơn thành công trong database hay chưa?
-2. **Consumer acknowledgement:** broker đã được phép xóa delivery khỏi queue hay chưa?
+1. **Business transaction outcome:** did the event successfully create the invoice in the database?
+2. **Consumer acknowledgement:** is the broker allowed to remove the delivery from the queue?
 
-### 6.1. Ack sớm có thể làm mất tác vụ
+### 6.1. Early acks can lose work
 
 ```java
-// Cách làm SAI:
+// WRONG approach:
 channel.basicAck(tag, false);
-invoiceService.createInvoice(orderId); // Nếu lỗi, broker không giao lại!
+invoiceService.createInvoice(orderId); // If this fails, the broker will not redeliver!
 ```
 
-Nếu ack thành công rồi transaction tạo hóa đơn rollback, broker không còn delivery để phát lại. **Không có cấu hình durable/persistent nào khôi phục tự động một message đã bị ack**.
+If the ack succeeds and the invoice creation transaction rolls back, the broker no longer has the delivery to resend. **No durable/persistent setting can automatically recover an already-acked message**.
 
-### 6.2. Ack sau commit có thể bị redelivery, nên phải idempotent
+### 6.2. Acking after commit can cause redelivery, so processing must be idempotent
 
 ```mermaid
 sequenceDiagram
@@ -361,20 +361,20 @@ sequenceDiagram
     participant L as Invoice listener
     participant D as Invoice DB
     B->>L: Deliver OrderCreated(eventId=E42)
-    L->>D: Transaction: ghi hóa đơn + processed_events
+    L->>D: Transaction: write invoice + processed_events
     D-->>L: COMMIT
-    Note over L,B: Tiến trình chết trước khi basicAck tới broker
+    Note over L,B: Process dies before basicAck reaches broker
     B->>L: Redeliver OrderCreated(eventId=E42)
-    L->>D: Kiểm tra processed_events(E42)
-    D-->>L: Đã xử lý, không làm lại side effect
+    L->>D: Check processed_events(E42)
+    D-->>L: Already processed, skip repeating side effect
     L-->>B: basicAck
 ```
 
-Đây là thực tế của **at-least-once delivery**: giữ an toàn trước mất dữ liệu bằng cách cho phép phát lại, sau đó kiểm soát duplicate ở tầng nghiệp vụ. Không nên dùng `redelivered` hoặc `deliveryTag` làm khóa idempotency; chúng không thay thế định danh event ổn định.
+This is the reality of **at-least-once delivery**: stay safe against data loss by allowing replays, then control duplicates at the business layer. Do not use `redelivered` or `deliveryTag` as an idempotency key; they do not replace a stable event identifier.
 
-### 6.3. Mẫu inbox/processed-events và manual acknowledgement
+### 6.3. Inbox/processed-events pattern and manual acknowledgement
 
-Với PostgreSQL, tạo bảng đánh dấu event đã được xử lý **trong cùng transaction với thao tác tạo hóa đơn**:
+With PostgreSQL, create a table marking processed events **in the same transaction as creating the invoice**:
 
 ```sql
 CREATE TABLE processed_events (
@@ -391,24 +391,24 @@ CREATE TABLE invoices (
 );
 ```
 
-Ý tưởng cốt lõi:
+Core idea:
 
 ```sql
--- Trong CÙNG transaction PostgreSQL với thao tác tạo hóa đơn:
+-- In the SAME PostgreSQL transaction as creating the invoice:
 INSERT INTO processed_events (consumer_name, event_id)
 VALUES ('invoice-consumer', :eventId)
 ON CONFLICT (consumer_name, event_id) DO NOTHING
 RETURNING event_id;
 
--- Chỉ khi INSERT trả về một hàng mới thì thực hiện:
+-- Only when the INSERT returns a new row, execute:
 INSERT INTO invoices (invoice_id, order_id, status)
 VALUES (:invoiceId, :orderId, 'CREATED')
 ON CONFLICT (order_id) DO NOTHING;
 ```
 
-Nếu câu lệnh chèn `processed_events` không trả về hàng, event này đã được ghi nhận và nên bỏ qua side effect. Nếu transaction cập nhật hóa đơn thất bại, marker `processed_events` phải **rollback cùng transaction**; tuyệt đối không đánh dấu đã xử lý trong một transaction riêng, trước khi tạo hóa đơn.
+If the `processed_events` insert returns no row, this event has already been recorded and side effects should be skipped. If the invoice update transaction fails, the `processed_events` marker must **roll back with the same transaction**; never mark an event as processed in a separate transaction before creating the invoice.
 
-Phần consumer minh họa:
+Illustrative consumer code:
 
 ```java
 import java.io.IOException;
@@ -441,48 +441,48 @@ public class OrderCreatedListener {
             }
 
             UUID eventId = UUID.fromString(eventIdText);
-            // processOnce nằm ở BEAN KHÁC và có @Transactional:
-            // return bình thường chỉ sau khi transaction đã commit.
+            // processOnce is on ANOTHER BEAN and has @Transactional:
+            // returns normally only after the transaction has committed.
             invoiceProcessor.processOnce(eventId, message.getBody());
             channel.basicAck(tag, false);
 
         } catch (IllegalArgumentException ex) {
-            // Payload/ID vĩnh viễn không hợp lệ -> dead-letter.
+            // Permanently invalid payload/ID -> dead-letter.
             channel.basicReject(tag, false);
 
         } catch (TransientDataAccessException ex) {
-            // Ví dụ đơn giản cho lỗi tạm thời; production cần backoff.
+            // Simple example for a transient error; production needs backoff.
             channel.basicNack(tag, false, true);
         }
     }
 }
 ```
 
-`InvoiceProcessor` là service do ứng dụng tự triển khai. Phương thức `processOnce` được đánh dấu `@Transactional`, kiểm tra/chèn unique `(consumer_name,event_id)` và tạo invoice trong **cùng database transaction**, chỉ trả về sau commit. Đoạn listener không phải sản phẩm copy-paste hoàn chỉnh: cần cấu hình JSON deserialization, lỗi nghiệp vụ riêng, quản lý retry, DLQ và cơ chế xử lý các exception không được catch. Khi `basicAck` không đến broker, redelivery vẫn phải an toàn.
+`InvoiceProcessor` is an application-implemented service. Its `processOnce` method is annotated with `@Transactional`, checks/inserts the unique `(consumer_name,event_id)` pair and creates the invoice in **the same database transaction**, returning only after commit. This listener snippet is not a complete copy-paste production component: it requires JSON deserialization setup, domain-specific error handling, retry management, DLQ configuration, and handling for uncaught exceptions. When `basicAck` fails to reach the broker, redelivery must still be safe.
 
-**Chú ý phạm vi lỗi:** `IllegalArgumentException` trong ví dụ được coi là lỗi payload vĩnh viễn. Trong hệ thống thật, phân loại lỗi rõ ràng để không vô tình dead-letter một lỗi code cần sửa hoặc requeue một message mãi mãi. Với ack thủ công, không để listener nuốt exception mà quên ack/nack một delivery đang pending.
+**Note on error scoping:** `IllegalArgumentException` in the example is treated as a permanent payload error. In real systems, classify errors clearly so you do not accidentally dead-letter a code bug that needs fixing or requeue a bad message forever. With manual ack, never let a listener swallow an exception and forget to ack/nack a pending delivery.
 
-## 7. Retry và DLQ là quy trình xử lý lỗi, không phải bằng chứng hoàn tất
+## 7. Retry and DLQ Are Error-Handling Workflows, Not Proof of Completion
 
-Một message persistent trong durable queue vẫn có thể không bao giờ đạt kết quả nghiệp vụ nếu consumer liên tục gặp lỗi. Vì vậy cần chính sách xử lý poison message và lỗi phụ thuộc:
+A persistent message in a durable queue can still fail to achieve a business outcome if the consumer keeps failing. Therefore, you need policies for poison messages and dependency failures:
 
-| Loại lỗi | Ví dụ | Chính sách phù hợp |
+| Error type | Example | Appropriate policy |
 | --- | --- | --- |
-| Lỗi tạm thời | Database quá tải, HTTP 503 | Retry có backoff, jitter, giới hạn số lần và giám sát |
-| Lỗi dữ liệu vĩnh viễn | Thiếu khóa đơn hàng, schema không hợp lệ | Reject `requeue=false`, chuyển DLQ để phân tích và sửa dữ liệu |
-| Lỗi code/deployment | Consumer không hiểu schema mới | Cô lập, rollback/sửa code, replay sau khi sửa |
-| Lỗi thứ tự | Sự kiện cập nhật đến trước sự kiện tạo | Retry theo khóa, phiên bản hoặc chờ phụ thuộc; tránh làm sai state |
-| Lỗi tài nguyên kéo dài | Disk thấp, mất quorum | Backpressure, khôi phục hạ tầng, theo dõi backlog |
+| Transient error | Database overloaded, HTTP 503 | Retry with backoff, jitter, retry limit, and monitoring |
+| Permanent data error | Missing order key, invalid schema | Reject with `requeue=false`, route to DLQ for analysis and data fix |
+| Code/deployment bug | Consumer does not understand new schema | Isolate, rollback/fix code, replay after fix |
+| Ordering error | Update event arrives before create event | Retry by key, version, or wait for dependency; avoid corrupting state |
+| Prolonged resource failure | Low disk, lost quorum | Backpressure, restore infrastructure, monitor backlog |
 
-Với `basicNack(tag, false, true)`, message được yêu cầu requeue; nó có thể được giao lại **ngay**, gây vòng lặp nóng. Muốn delay hoặc giới hạn retry cần cơ chế bổ sung: retry queue + TTL/DLX, cơ chế retry phù hợp với phiên bản RabbitMQ, hoặc xử lý retry tại application theo ngân sách rõ ràng. Một DLQ cuối cùng nên có người/automation chịu trách nhiệm phân tích, sửa và replay.
+With `basicNack(tag, false, true)`, the message is requested to be requeued; it may be redelivered **immediately**, causing a hot loop. To add delays or retry limits, you need extra mechanisms: retry queues + TTL/DLX, retry features suited to your RabbitMQ version, or application-level retries with an explicit budget. A final DLQ should have an owner or automation responsible for analyzing, fixing, and replaying messages.
 
-Không phải mọi bước dead-letter đều có bảo đảm như nhau. Với classic queue và quorum queue mặc định, việc publish nội bộ sang DLX có thể là `at-most-once`. Quorum queue nguồn có thể cấu hình **at-least-once dead-lettering** khi thỏa điều kiện policy phù hợp, nhưng vẫn phải chấp nhận duplicate và theo dõi việc chuyển message đang chờ confirm.
+Not every dead-lettering step has the same guarantees. With classic queues and default quorum queues, internal publishing to a DLX can be `at-most-once`. A source quorum queue can be configured for **at-least-once dead-lettering** when matching policy conditions are met, though you must still tolerate duplicates and track messages awaiting confirmation.
 
-**DLQ không đồng nghĩa “đã hoàn thành”.** Số message trong DLQ cần được coi là **nghĩa vụ nghiệp vụ chưa được giải quyết**. Replay từ DLQ cũng phải dùng cùng `eventId` để bộ lọc idempotency quyết định an toàn.
+**DLQ does not mean "completed."** Messages in a DLQ must be treated as **unresolved business obligations**. Replaying from a DLQ must also reuse the same `eventId` so the idempotency filter can decide safely.
 
-## 8. Cấu hình topology Spring AMQP mẫu
+## 8. Sample Spring AMQP Topology Configuration
 
-Ví dụ dùng exchange `orders.events`, routing key `order.created`, queue đích `invoices.order-created` và DLX `invoices.dlx`. Ở đây chọn **quorum queue** để minh họa khả năng sao chép ở phía broker; nếu dùng classic queue, phải điều chỉnh giả định chịu lỗi node.
+This example uses the `orders.events` exchange, `order.created` routing key, target queue `invoices.order-created`, and DLX `invoices.dlx`. Here, a **quorum queue** is chosen to illustrate broker-side replication; if you use a classic queue, adjust your node-fault tolerance assumptions.
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -535,7 +535,7 @@ class InvoiceTopology {
 }
 ```
 
-Cấu hình DLX của queue nguồn nên được quản lý bằng **broker policy** để có thể sửa vận hành mà không cần xóa/redeclare queue. Ví dụ môi trường thử nghiệm (quyền và vhost phù hợp):
+The source queue's DLX configuration should be managed via a **broker policy** so operations can adjust it without deleting/redeclaring the queue. Test environment example (with appropriate permissions and vhost):
 
 ```bash
 rabbitmqctl set_policy invoices-dlx '^invoices\.order-created$' \
@@ -544,94 +544,94 @@ rabbitmqctl set_policy invoices-dlx '^invoices\.order-created$' \
   --apply-to queues
 ```
 
-Ví dụ này đặt đường chuyển dead-letter nhưng **chưa bật at-least-once dead-lettering**. Nếu bài toán yêu cầu không mất message khi đích DLQ tạm thời không nhận, cần thêm policy đáng tin cậy đúng cho quorum queue nguồn và các điều kiện liên quan như `overflow=reject-publish`. Đồng thời phải xét publisher confirms, retry, idempotent consumer và kết quả nghiệp vụ: thay loại queue không tự giải quyết toàn bộ hành trình.
+This example sets up the dead-letter path but **does not yet enable at-least-once dead-lettering**. If your requirements forbid losing messages when the DLQ destination is temporarily unavailable, add the appropriate reliable policy for the source quorum queue along with related conditions such as `overflow=reject-publish`. Also account for publisher confirms, retries, idempotent consumers, and business outcomes: changing the queue type does not solve the entire journey by itself.
 
-## 9. Một ma trận bảo đảm cần có trước khi đưa vào production
+## 9. An Assurance Matrix Required Before Production
 
-| Chặng | Điều cần bảo đảm | Cơ chế tiêu biểu | Khi lỗi, hệ thống biết điều gì? |
+| Leg | What to guarantee | Typical mechanism | When an error occurs, what does the system know? |
 | --- | --- | --- | --- |
-| HTTP/API → Order DB | Đơn hàng được commit đúng một lần theo khóa yêu cầu | Unique request ID, DB transaction | Đã commit hoặc chưa; nếu mất phản hồi API cần tra cứu idempotency key |
-| Order DB → Event intent | Mọi đơn hàng hợp lệ đều có event pending | Transactional outbox | Relay có thể gửi lại event chưa hoàn tất |
-| Relay → RabbitMQ | Publish được broker chấp nhận và route | Publisher confirms, returns, `mandatory` | ACK/NACK/unroutable/unknown được phân biệt |
-| Queue → Consumer | Delivery có thể phục hồi khi consumer mất kết nối | Durable/persistent, quorum nếu phù hợp, manual ack | Delivery chưa ack có thể redeliver |
-| Consumer → Invoice DB | Hóa đơn không bị tạo trùng khi redelivery | Transaction + unique key + inbox/processed-events | Event đã thực hiện hay cần xử lý |
-| Consumer → Broker | Chỉ xác nhận sau khi DB commit | `basicAck` sau transaction thành công | Ack mất vẫn an toàn nhờ idempotency |
-| Retry/DLQ → Kết quả cuối | Lỗi có chủ sở hữu và cách khôi phục | Backoff, DLQ, alert, replay procedure | Có backlog/pending chứ chưa phải thành công |
-| Invoice DB → Người dùng | Biết trạng thái nghiệp vụ cuối cùng | API tra cứu trạng thái, webhook/event kết quả, SLA | Người dùng nhận `COMPLETED`, `FAILED` hoặc `PENDING` theo dữ liệu thực |
+| HTTP/API → Order DB | Order is committed once per request key | Unique request ID, DB transaction | Committed or not; if API response is lost, look up by idempotency key |
+| Order DB → Event intent | Every valid order has a pending event | Transactional outbox | Relay can resend unfinished events |
+| Relay → RabbitMQ | Publish is accepted by broker and routed | Publisher confirms, returns, `mandatory` | ACK/NACK/unroutable/unknown are distinguished |
+| Queue → Consumer | Delivery can recover if consumer disconnects | Durable/persistent, quorum where appropriate, manual ack | Unacked deliveries can be redelivered |
+| Consumer → Invoice DB | Invoice is not duplicated on redelivery | Transaction + unique key + inbox/processed-events | Whether the event was already executed or needs processing |
+| Consumer → Broker | Acknowledge only after DB commit | `basicAck` after transaction succeeds | Lost ack remains safe thanks to idempotency |
+| Retry/DLQ → Final outcome | Errors have owners and recovery paths | Backoff, DLQ, alerts, replay procedure | Backlog/pending exists rather than false success |
+| Invoice DB → User | Final business status is known | Status query API, result webhook/event, SLA | User receives `COMPLETED`, `FAILED`, or `PENDING` per actual data |
 
-**At-least-once delivery + idempotent processing** thường là mục tiêu thực tiễn hơn việc tuyên bố toàn hệ thống `exactly-once`. Unique constraint giúp ngăn duplicate tại một database cụ thể; với side effect ngoài database, cần thêm cơ chế idempotency từ hệ thống đích, reconciliation hoặc saga.
+**At-least-once delivery + idempotent processing** is usually a more practical goal than claiming system-wide `exactly-once`. Unique constraints prevent duplicates in a specific database; for side effects outside the database, you need idempotency from the target system, reconciliation, or a saga.
 
-## 10. Side effect ngoài database và vấn đề “đã tính tiền nhưng mất reply”
+## 10. External Side Effects Beyond the Database and the "Charged but Lost Reply" Problem
 
-Giả sử listener:
+Suppose a listener:
 
-1. Gọi Payment API và được phản hồi thanh toán thành công.
-2. Tiến trình chết trước khi lưu kết quả vào database hoặc gửi `basicAck`.
-3. RabbitMQ giao lại cùng `OrderCreated`.
-4. Listener gọi Payment API lần nữa.
+1. Calls the Payment API and receives a payment-succeeded response.
+2. Crashes before saving the result to the database or sending `basicAck`.
+3. RabbitMQ redelivers the same `OrderCreated` message.
+4. The listener calls the Payment API again.
 
-Không có cấu hình durable, persistent, quorum hay publisher confirm nào tự bảo vệ việc **tính tiền hai lần**. Cần gửi **idempotency key** ổn định cho Payment API (nếu API hỗ trợ), lưu transaction ID phía đối tác, tra cứu kết quả khi không rõ trạng thái, rồi mới hoàn tất local workflow.
+No durable, persistent, quorum, or publisher confirm setting automatically prevents **double charging**. You must pass a stable **idempotency key** to the Payment API (if supported), store the partner transaction ID, query the status when the outcome is unknown, and only then complete the local workflow.
 
-Với tác vụ dài hoặc nhiều bước, mô hình **saga/state machine** giúp lưu rõ `PENDING_PAYMENT`, `PAYMENT_CONFIRMED`, `INVOICE_CREATED`, `FAILED_COMPENSATION_REQUIRED`... để các lần retry đi tiếp từ trạng thái đã biết. Cần có reconciliation nếu hệ thống bên ngoài trả kết quả không chắc chắn.
+For long-running or multi-step tasks, a **saga/state machine** model explicitly persists `PENDING_PAYMENT`, `PAYMENT_CONFIRMED`, `INVOICE_CREATED`, `FAILED_COMPENSATION_REQUIRED`, etc., so retries continue from a known state. Reconciliation is needed whenever an external system returns uncertain results.
 
-**Yêu cầu “client thấy kết quả chính xác một lần” lại là một bài toán khác.** Người dùng có thể mất kết nối HTTP ngay sau khi server commit, rồi gửi yêu cầu tạo đơn lần nữa. API cũng cần **idempotency key** và API tra cứu kết quả, tương tự consumer cần idempotency khi RabbitMQ redeliver.
+**Requiring "the client sees the result exactly once" is yet another problem.** A user may lose the HTTP connection right after the server commits and resend the order creation request. The API also needs an **idempotency key** and a status lookup endpoint, just as the consumer needs idempotency when RabbitMQ redelivers.
 
-## 11. Kiểm chứng độ tin cậy bằng lỗi có chủ đích
+## 11. Verifying Reliability with Intentional Fault Injection
 
-Chỉ nhìn một queue còn nguyên sau restart là **chưa đủ**. Hãy kiểm tra các ranh giới lỗi trong môi trường tích hợp, với kết quả kỳ vọng cụ thể.
+Simply checking that a queue remains intact after a restart is **not enough**. Test failure boundaries in an integration environment with concrete expected outcomes.
 
-| Kịch bản thử | Cách mô phỏng | Điều phải chứng minh |
+| Test scenario | How to simulate | What must be proven |
 | --- | --- | --- |
-| Service Order chết sau DB commit trước publish | Dừng process giữa transaction outbox commit và relay | Đơn hàng và outbox pending vẫn tồn tại; relay publish khi chạy lại |
-| Broker nhận nhưng relay không nhận confirm | Ngắt kết nối đúng lúc publish trong môi trường thử | Relay retry cùng event ID; Invoice DB vẫn không sinh hóa đơn trùng |
-| Binding sai | Tạm tháo binding `order.created` | `mandatory` + returns phát hiện unroutable; outbox chưa được đánh dấu published |
-| Consumer chết sau commit trước ack | Dừng listener ngay sau transaction invoice | Message redeliver; unique event ID ngăn tính lại nghiệp vụ |
-| Ack trước commit (chỉ thử để chứng minh phản ví dụ) | Mô phỏng sai trình tự trong bản test cô lập | Message có thể mất dù queue durable/message persistent |
-| Payload không hợp lệ | Gửi event sai schema | Message tới DLQ theo chính sách; hệ thống báo cần can thiệp, không báo business success |
-| RabbitMQ mất một node | Trong cluster quorum thử nghiệm, dừng một replica | Kiểm tra điều kiện còn quorum và xác nhận lại luồng publish/consume |
-| Phụ thuộc bên ngoài trả kết quả không chắc | Timeout Payment API sau khi đối tác đã xử lý | Idempotency key, tra cứu trạng thái và reconciliation ngăn lặp side effect |
+| Order service dies after DB commit before publish | Stop process between outbox transaction commit and relay | Order and pending outbox record still exist; relay publishes on restart |
+| Broker receives message but relay misses confirm | Drop connection right during publish in test env | Relay retries with same event ID; Invoice DB still produces no duplicate invoice |
+| Wrong binding | Temporarily remove the `order.created` binding | `mandatory` + returns detects unroutable; outbox is not marked published |
+| Consumer dies after commit before ack | Stop listener immediately after invoice transaction | Message redelivers; unique event ID prevents repeating business work |
+| Ack before commit (test only as counterexample) | Simulate wrong ordering in an isolated test | Message can be lost even with durable queue and persistent message |
+| Invalid payload | Send malformed schema event | Message goes to DLQ per policy; system signals intervention needed, not business success |
+| RabbitMQ loses one node | Stop one replica in a test quorum cluster | Verify quorum holds and re-verify publish/consume flow |
+| External dependency returns uncertain outcome | Timeout Payment API after partner processed it | Idempotency key, status lookup, and reconciliation prevent duplicate side effects |
 
-Các chỉ báo cần theo dõi cùng lúc:
+Metrics to monitor together:
 
-- **Ở producer:** số bản ghi outbox `PENDING`, tuổi bản ghi cũ nhất, publish confirm ACK/NACK, return `NO_ROUTE`, số lần retry và tỷ lệ trạng thái gửi `UNKNOWN`.
-- **Ở broker:** `messages_ready`, `messages_unacknowledged`, tốc độ deliver/ack/redeliver, trạng thái quorum, backlog DLQ, TTL/overflow và tài nguyên disk.
-- **Ở consumer:** số transaction thành công/thất bại, duplicate được chặn, số lần retry, thời gian xử lý p95/p99, số message mất khả năng xử lý và số exception khi ack.
-- **Ở nghiệp vụ:** tỷ lệ đơn hàng đã tạo nhưng chưa có hóa đơn sau SLA, số đơn đang `PENDING` quá hạn, trạng thái thanh toán không rõ, số lần reconciliation tìm ra dữ liệu lệch.
+- **At producer:** count of `PENDING` outbox records, age of oldest record, publish confirm ACK/NACK, `NO_ROUTE` returns, retry counts, and rate of `UNKNOWN` send states.
+- **At broker:** `messages_ready`, `messages_unacknowledged`, deliver/ack/redeliver rates, quorum status, DLQ backlog, TTL/overflow, and disk resources.
+- **At consumer:** transaction success/failure counts, blocked duplicates, retry counts, p95/p99 processing time, unprocessable messages, and ack exceptions.
+- **At business level:** rate of created orders without an invoice after SLA, count of overdue `PENDING` orders, unknown payment states, and discrepancies found by reconciliation.
 
-Nên gắn một **event ID** cố định cho mỗi business event, một **business request ID** cho API và một trace/correlation ID cho đường đi hệ thống. Đừng dùng `deliveryTag` làm danh tính sự kiện vì tag chỉ tồn tại trong phạm vi channel và có thể thay đổi sau redelivery.
+Attach a fixed **event ID** to every business event, a **business request ID** to every API request, and a trace/correlation ID across the system path. Never use `deliveryTag` as an event identity because the tag is channel-scoped and can change after redelivery.
 
-## 12. Các bất biến vận hành cần viết rõ
+## 12. Operational Invariants to State Explicitly
 
-Một thiết kế đáng tin cậy có thể được đánh giá qua những **bất biến** sau:
+A reliable design can be evaluated against these **invariants**:
 
-1. **Không tạo đơn hàng mà thiếu ý định gửi event:** mỗi đơn đã commit phải có bản ghi outbox tương ứng trong cùng database transaction.
-2. **Không đánh dấu outbox hoàn tất chỉ vì đã gọi `convertAndSend`:** phải có broker confirm hợp lệ và không có returned message khi yêu cầu route tới queue.
-3. **Không ack trước khi trạng thái nghiệp vụ đã commit:** listener chỉ ack sau khi transaction của mình hoàn tất; rollback phải dẫn đến retry hoặc dead-letter.
-4. **Không tạo side effect trùng khi broker redeliver:** consumer kiểm tra event ID qua unique constraint/transaction; API ngoài phải có idempotency hoặc bù trừ.
-5. **Không coi DLQ là thành công:** message dead-letter còn được theo dõi, phân loại, sửa và replay có kiểm soát.
-6. **Không tuyên bố hoàn thành chỉ nhờ một chỉ số broker:** trạng thái cuối được đo bằng dữ liệu nghiệp vụ thực và SLA.
+1. **No order created without an intent to emit an event:** every committed order must have a corresponding outbox record in the same database transaction.
+2. **Never mark an outbox record complete just for calling `convertAndSend`:** there must be a valid broker confirm and no returned message when routing to a queue is required.
+3. **Never ack before business state has committed:** the listener only acks after its transaction completes; rollback must lead to retry or dead-lettering.
+4. **Never produce duplicate side effects on broker redelivery:** the consumer checks event ID via a unique constraint/transaction; external APIs must support idempotency or compensation.
+5. **Never treat a DLQ as success:** dead-lettered messages remain monitored, triaged, fixed, and replayed in a controlled manner.
+6. **Never declare completion from a single broker metric:** final status is measured by actual business data and SLAs.
 
-Khi cân nhắc tối ưu hiệu năng, giữ nguyên các bất biến này trước rồi mới tăng prefetch, concurrency, batch size hoặc đổi chế độ ack. Những tối ưu đó có thể làm rộng phạm vi redelivery và tăng áp lực lên hệ thống nếu chưa có idempotency.
+When optimizing performance, preserve these invariants first before increasing prefetch, concurrency, batch size, or changing ack modes. Those optimizations widen the redelivery window and increase system pressure if idempotency is not yet in place.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao `durable=true` chỉ bảo vệ sự tồn tại của queue mà chưa chứng minh một message đã vào queue?
-2. Nếu message persistent được gửi vào durable queue nhưng publisher mất kết nối trước confirm, người gửi có thể kết luận message chắc chắn thất lạc không? Nếu retry, rủi ro gì xuất hiện?
-3. Một Order service commit đơn hàng thành công rồi chết trước khi publish event. Publisher confirms hoặc quorum queue có cứu được sự kiện chưa được gửi không? Cơ chế nào phù hợp?
-4. `@RabbitListener` tạo invoice thành công rồi mất kết nối trước `basicAck`. Lần redelivery tiếp theo phải xử lý thế nào để không tạo hai invoice?
-5. Vì sao `basicAck` thành công trước khi transaction database commit có thể tạo mất nghiệp vụ vĩnh viễn?
-6. Nếu message vào DLQ, có thể báo khách hàng rằng nghiệp vụ đã hoàn tất không? Nên thể hiện trạng thái nào và ai chịu trách nhiệm xử lý?
-7. Nếu Payment API đã tính tiền nhưng trả về timeout, làm cách nào để retry message an toàn?
-8. Phân biệt `publisher confirm`, `publisher return`, `consumer ack`, `database commit` và `business success` trong một câu cho mỗi loại.
+1. Why does `durable=true` only protect a queue's existence without proving that a message entered the queue?
+2. If a persistent message is sent to a durable queue and the publisher loses connection before the confirm, can the sender conclude the message was definitely lost? If it retries, what risk arises?
+3. An Order service commits an order successfully and crashes before publishing the event. Can publisher confirms or a quorum queue save the unsent event? Which mechanism is appropriate?
+4. `@RabbitListener` successfully creates an invoice and loses connection before `basicAck`. How must the next redelivery be handled so two invoices are not created?
+5. Why can a `basicAck` succeeding before the database transaction commits cause permanent business loss?
+6. If a message enters a DLQ, can you tell the customer the business process is complete? What status should be shown and who owns handling it?
+7. If the Payment API has already charged the customer but returned a timeout, how do you retry the message safely?
+8. Distinguish `publisher confirm`, `publisher return`, `consumer ack`, `database commit`, and `business success` in one sentence each.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): mô hình lỗi, khôi phục và xử lý message trùng.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): khác biệt giữa publisher confirm và consumer acknowledgement.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue durability, message persistence và quản lý queue.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): sao chép, mức bảo đảm queue và các giới hạn.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): routing message lỗi và các mức bảo đảm khi dead-letter.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): publish, confirms, returns và `CorrelationData`.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener` và consumer acknowledgement.
-- [Transactional Outbox — Pattern](https://microservices.io/patterns/data/transactional-outbox.html): phối hợp giao dịch database và phát sự kiện.
-- [Idempotent Consumer — Pattern](https://microservices.io/patterns/communication-style/idempotent-consumer.html): xử lý an toàn khi message được giao lại.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): failure models, recovery, and handling duplicate messages.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): differences between publisher confirms and consumer acknowledgements.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue durability, message persistence, and queue management.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication, queue guarantees, and limitations.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): routing failed messages and dead-lettering guarantees.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): publishing, confirms, returns, and `CorrelationData`.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener` and consumer acknowledgements.
+- [Transactional Outbox — Pattern](https://microservices.io/patterns/data/transactional-outbox.html): coordinating database transactions and event publishing.
+- [Idempotent Consumer — Pattern](https://microservices.io/patterns/communication-style/idempotent-consumer.html): safe handling when messages are redelivered.

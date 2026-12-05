@@ -1,69 +1,69 @@
-# QueryCreationException hoặc query lookup không tìm thấy triển khai
+# QueryCreationException or query lookup finding no implementation
 
-## 1. Lỗi tạo query khác lỗi không có dữ liệu
+## 1. Query creation errors differ from missing data
 
-Một repository đã được phát hiện vẫn có thể không khởi tạo được vì Spring Data không tìm thấy cách thực thi một phương thức hoặc không tạo được query hợp lệ cho phương thức đó. Ở nhiều đường tích hợp, lỗi xuất hiện dưới dạng `QueryCreationException`, có thể bị bọc trong lỗi tạo bean rồi lỗi dependency của service.
+A repository that was detected can still fail initialization because Spring Data cannot find how to execute a method or cannot construct a valid query for it. Along many integration paths, the error surfaces as `QueryCreationException`, possibly wrapped in a bean creation error and then a service dependency error.
 
-Điều cần chẩn đoán không chỉ là tên exception, mà là ba câu hỏi:
+What needs diagnosing is not just the exception name, but three questions:
 
-1. Phương thức nào đang được xử lý?
-2. Framework dự kiến thực thi nó bằng base implementation, fragment hay query?
-3. Nếu đi theo query, chiến lược lookup đang tìm query khai báo hay tạo query từ tên?
+1. Which method is being processed?
+2. Does the framework expect to execute it via a base implementation, a fragment, or a query?
+3. If taking the query path, is the lookup strategy searching for a declared query or deriving a query from the name?
 
-Một truy vấn hợp lệ trả về danh sách rỗng hoặc `Optional.empty()` không phải lỗi tạo query. Tương tự, lỗi kết nối hoặc lỗi dữ liệu khi thực thi có thể thuộc giai đoạn khác, dù cuối cùng service cũng không nhận được kết quả.
+A valid query returning an empty list or `Optional.empty()` is not a query creation error. Similarly, a connection error or data error at execution time may belong to a different stage, even though the service ultimately receives no results either way.
 
-Trong Spring Data Commons, query method và query lookup là các abstraction dùng chung. Cú pháp truy vấn, từ khóa, mapping, validation và thời điểm tạo query cụ thể vẫn phụ thuộc module như JPA, MongoDB, JDBC hoặc R2DBC.
+In Spring Data Commons, query methods and query lookup are shared abstractions. Specific query syntax, keywords, mapping, validation, and query creation timing still depend on the module such as JPA, MongoDB, JDBC, or R2DBC.
 
-## 2. Xác định một method đi vào nhánh thực thi nào
+## 2. Identify which execution branch a method enters
 
-Một repository proxy có thể kết hợp nhiều nguồn hành vi:
+A repository proxy can combine multiple sources of behavior:
 
 ```text
-Lời gọi repository
-    -> phương thức cơ sở hoặc khả năng do module cung cấp
-    -> implementation fragment tùy chỉnh đã được ghép
-    -> default method có phần thân khi phù hợp
-    -> query method cần được lookup hoặc tạo
+Repository invocation
+    -> base method or capability provided by the module
+    -> composed custom fragment implementation
+    -> default method with a body when applicable
+    -> query method needing lookup or derivation
 ```
 
-Sơ đồ thể hiện các nguồn hành vi, không phải một thuật toán ưu tiên đầy đủ áp dụng cho mọi chữ ký. Composition, phương thức dành riêng và query method có quy tắc nhận diện cụ thể.
+This diagram shows the sources of behavior, not a complete precedence algorithm applying to every signature. Composition, reserved methods, and query methods follow specific recognition rules.
 
-Ví dụ:
+For example:
 
-| Khai báo | Hướng cần kiểm tra |
+| Declaration | Direction to inspect |
 | --- | --- |
-| `findById(id)` kế thừa từ repository cơ sở | Hợp đồng CRUD và implementation của module |
-| `findByEmail(email)` | Có thể là derived query hoặc query khai báo |
-| Method được gắn `@Query` của module | Query khai báo và chiến lược lookup |
-| `loadForTenant(id, tenantId)` thuộc fragment | Fragment có thực sự được phát hiện và ghép không? |
-| Default method có thân gọi các method khác | Thân method và các lời gọi bên trong |
+| `findById(id)` inherited from base repository | CRUD contract and module implementation |
+| `findByEmail(email)` | Could be a derived query or a declared query |
+| Method annotated with the module's `@Query` | Declared query and lookup strategy |
+| `loadForTenant(id, tenantId)` belonging to a fragment | Was the fragment actually detected and composed? |
+| Default method with a body calling other methods | Method body and inner calls |
 
-Nếu fragment không được ghép, một method mà người viết xem là “đã có implementation” có thể bị xử lý như query method. Khi framework cố suy ra thuộc tính từ tên method tùy chỉnh, lỗi nhận được có thể trông như lỗi derived query.
+If the fragment is not composed, a method the author regards as "already implemented" may be treated as a query method. When the framework tries to infer properties from the custom method name, the resulting error may look like a derived query failure.
 
-Vì vậy, đừng đổi tên một nghiệp vụ tùy chỉnh chỉ để parser thôi báo lỗi trước khi xác định nó có nên đi qua parser hay không.
+Therefore, do not rename a custom business method just to stop the parser from failing before verifying whether it should go through the parser at all.
 
-## 3. Hiểu ba chiến lược query lookup
+## 3. Understand the three query lookup strategies
 
-Spring Data định nghĩa các key trong `QueryLookupStrategy.Key`. Khả năng hỗ trợ và cấu hình của từng key cần được xác nhận cho module đang dùng.
+Spring Data defines keys in `QueryLookupStrategy.Key`. Support and configuration for each key must be confirmed for the module in use.
 
-| Chiến lược | Ý nghĩa chính | Dạng thất bại đáng chú ý |
+| Strategy | Main meaning | Notable failure mode |
 | --- | --- | --- |
-| `CREATE` | Tạo query từ tên method theo cơ chế của module | Tên, thuộc tính, toán tử hoặc chữ ký không tạo được query |
-| `USE_DECLARED_QUERY` | Tìm query đã khai báo theo các cơ chế module hỗ trợ | Không có query khai báo phù hợp hoặc query khai báo không hợp lệ |
-| `CREATE_IF_NOT_FOUND` | Tìm query khai báo; nếu không có thì thử tạo từ tên method | Query khai báo lỗi, hoặc nhánh tạo từ tên cũng thất bại |
+| `CREATE` | Build query from method name via the module's mechanism | Name, property, operator, or signature cannot form a query |
+| `USE_DECLARED_QUERY` | Look up a declared query via mechanisms supported by the module | No matching declared query or invalid declared query |
+| `CREATE_IF_NOT_FOUND` | Look up a declared query; if absent, try deriving from method name | Declared query is broken, or the name-derivation branch also fails |
 
-`CREATE_IF_NOT_FOUND` là lựa chọn mặc định phổ biến trong cấu hình repository Spring Data. Tuy nhiên, cần kiểm tra cấu hình và khả năng thực tế, không suy ra mọi module/API đều hỗ trợ mọi chiến lược giống nhau.
+`CREATE_IF_NOT_FOUND` is a common default in Spring Data repository configurations. Still, verify actual settings and capabilities rather than assuming every module/API supports all strategies identically.
 
-### Không có query khác với có query nhưng query sai
+### Missing query vs. existing but invalid query
 
-Với nhánh tìm query khai báo, hai tình huống cần phân biệt:
+In the declared-query branch, distinguish two situations:
 
-- **Không tìm thấy khai báo:** chiến lược có fallback có thể chuyển sang tạo query từ tên.
-- **Tìm thấy khai báo nhưng không tạo/validate được:** không nên kỳ vọng framework bỏ qua query sai rồi âm thầm dùng derived query.
+- **No declaration found:** a strategy with fallback can move on to deriving a query from the name.
+- **Declaration found but fails creation/validation:** do not expect the framework to skip an invalid query and silently fall back to a derived query.
 
-Ví dụ một `@Query` JPA viết sai JPQL vẫn cần được sửa. Fallback không phải cơ chế che lỗi cú pháp của query đã được chọn.
+For instance, a JPA `@Query` with invalid JPQL still needs fixing. Fallback is not a mechanism to hide syntax errors in a selected query.
 
-### Ví dụ cấu hình riêng cho JPA
+### JPA-specific configuration example
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -75,96 +75,96 @@ class CustomerRepositoryConfiguration {
 }
 ```
 
-Ví dụ dùng `org.springframework.data.repository.query.QueryLookupStrategy`, lược bỏ các import khác. Class cấu hình phải được nạp và hạ tầng JPA phải được cung cấp phù hợp.
+This example uses `org.springframework.data.repository.query.QueryLookupStrategy`, omitting other imports. The configuration class must be loaded and suitable JPA infrastructure supplied.
 
-Với cấu hình này, một method có tên suy ra hợp lệ như `findByEmail` vẫn cần query khai báo theo cơ chế được hỗ trợ. Thêm một tên method đúng ngữ pháp không giải quyết yêu cầu của chiến lược `USE_DECLARED_QUERY`.
+With this configuration, even a syntactically valid derivable method like `findByEmail` still requires a declared query through a supported mechanism. Crafting a grammatically valid method name will not satisfy the `USE_DECLARED_QUERY` strategy.
 
-## 4. Đọc exception từ method tới nguyên nhân cụ thể
+## 4. Read the exception from the method down to the specific cause
 
-Một chuỗi lỗi có thể được hình dung như sau:
+An error chain can be visualized as:
 
 ```text
-Không tạo được service vì thiếu dependency hoạt động được
-    -> không tạo được repository
-    -> không tạo được query cho một Java method cụ thể
-    -> không phân giải được thuộc tính hoặc query khai báo không hợp lệ
+Could not create service due to missing working dependency
+    -> could not create repository
+    -> could not create query for a specific Java method
+    -> could not resolve property or declared query is invalid
 ```
 
-Tên class exception và số lớp bọc phụ thuộc module cùng đường thực thi. Không cần chuỗi lỗi phải giống chính xác sơ đồ mới bắt đầu chẩn đoán.
+Exception class names and wrapper depth depend on the module and execution path. An error chain does not need to match the diagram literally before starting diagnosis.
 
-Thông tin nên ghi nhận:
+Details worth recording:
 
-- Tên đầy đủ của repository interface.
-- Chữ ký method, gồm tham số và kiểu trả về.
-- Domain type và module đang xử lý method.
-- Query lookup strategy có hiệu lực.
-- Query được chọn: annotation, named query hay derived query.
-- Nguyên nhân giải thích trực tiếp phần không thể xử lý.
+- Full name of the repository interface.
+- Method signature, including parameters and return type.
+- Domain type and module processing the method.
+- Effective query lookup strategy.
+- Chosen query source: annotation, named query, or derived query.
+- Root cause directly explaining the unprocessable part.
 
-`QueryCreationException` là dấu hiệu thuộc đường tạo query, không phải một chẩn đoán hoàn chỉnh. Đọc cause giúp phân biệt sai property path, thiếu tham số, query language sai hoặc tính năng không được module hỗ trợ.
+`QueryCreationException` indicates the query-creation path, not a complete diagnosis. Reading the cause helps distinguish bad property paths, missing parameters, wrong query language, or features unsupported by the module.
 
-## 5. Nhánh derived query: tên đúng ý định nhưng có thể sai mô hình
+## 5. Derived query branch: right intent, possibly wrong model
 
-### 5.1. Lỗi chính tả và tên thuộc tính Java
+### 5.1. Typos and Java property names
 
-Giả sử model có `email` nhưng method là:
+Suppose the model has `email` but the method is:
 
 ```java
 Optional<Customer> findByEamil(String email);
 ```
 
-Parser không tìm được thuộc tính phù hợp. Lỗi như `PropertyReferenceException` có thể xuất hiện trực tiếp hoặc trong chuỗi nguyên nhân của lỗi tạo query.
+The parser cannot find a matching property. An error such as `PropertyReferenceException` may appear directly or inside the cause chain of a query creation error.
 
-Sửa tên theo thuộc tính Java:
+Fix the name to match the Java property:
 
 ```java
 Optional<Customer> findByEmail(String email);
 ```
 
-Nếu dữ liệu được lưu dưới tên `email_address` nhưng Java property là `emailAddress`, derived query vẫn dựa trên `EmailAddress`, không dựa trực tiếp vào tên cột hoặc field lưu trữ.
+If data is stored under `email_address` while the Java property is `emailAddress`, the derived query still relies on `EmailAddress`, not directly on the column or storage field name.
 
-### 5.2. Đường dẫn lồng nhau và field che khuất
+### 5.2. Nested paths and shadowing fields
 
-Mô hình có thể đồng thời chứa:
+A model might simultaneously contain:
 
 ```text
 Customer.addressZipCode
 Customer.address.zipCode
 ```
 
-`findByAddressZipCode` có thể được hiểu là thuộc tính trực tiếp khi thuộc tính đó tồn tại. Nếu muốn phân tách rõ đường đi, có thể dùng:
+`findByAddressZipCode` can be interpreted as the direct property when that property exists. To delimit the path explicitly, you can use:
 
 ```java
 List<Customer> findByAddress_ZipCode(String zipCode);
 ```
 
-Một số lỗi xuất hiện vì parser chọn nhánh camel case khác mong muốn, chẳng hạn gặp `addressZip` trước khi xét phần tiếp theo. Không nên chỉ nối thêm từ vào tên method mà không kiểm tra đường dẫn thực tế.
+Some errors arise because the parser takes a different camel-case branch than intended, such as matching `addressZip` before examining the rest. Do not just append more words to the method name without checking the actual resolved path.
 
-Ngay cả khi parser chấp nhận đường dẫn Java, module vẫn có thể không hỗ trợ truy vấn qua mapping đó. Parse thành công và tạo được query cho datastore là hai mức kiểm tra khác nhau.
+Even when the parser accepts the Java path, the module may still not support querying across that mapping. Successful parsing and building a datastore query are two separate checks.
 
-### 5.3. Chữ ký không khớp predicate
+### 5.3. Signature does not match the predicate
 
-Ví dụ method yêu cầu hai điều kiện nhưng chỉ có một giá trị:
+For example, a method specifies two conditions yet takes only one value:
 
 ```java
 List<Customer> findByEmailAndStatus(String email);
 ```
 
-Tên thuộc tính có thể đúng, nhưng chữ ký thiếu dữ liệu cho predicate. Method cần có tham số tương ứng hoặc cần thay đổi yêu cầu truy vấn.
+The property names may be right, yet the signature lacks data for the predicate. The method needs corresponding parameters or a revised query requirement.
 
-Những trường hợp khác gồm:
+Other cases include:
 
-- `Between` không có đủ hai giá trị phù hợp.
-- `IsNull` bị thêm một tham số predicate không đúng nhu cầu.
-- `In` dùng kiểu tham số mà module không chấp nhận.
-- Nhầm `Pageable` hoặc `Sort` với giá trị cần bind cho điều kiện.
-- Toán tử không phù hợp kiểu thuộc tính hoặc không được store hỗ trợ.
+- `Between` lacking two suitable values.
+- `IsNull` given an unnecessary predicate parameter.
+- `In` using a parameter type the module rejects.
+- Confusing `Pageable` or `Sort` with values bound to filter conditions.
+- Operator incompatible with the property type or unsupported by the store.
 
-Không phải tất cả lỗi chữ ký đều xuất hiện cùng một exception hoặc cùng thời điểm. Cần đọc nguyên nhân cụ thể của module thay vì chỉ đếm tham số bằng mắt.
+Not every signature error produces the same exception or fails at the same time. Read the module's concrete cause instead of only counting parameters by eye.
 
-## 6. Nhánh query khai báo: kiểm tra đúng ngôn ngữ và đúng annotation
+## 6. Declared query branch: verify the right language and right annotation
 
-### 6.1. Ví dụ JPA có named parameter
+### 6.1. JPA example with named parameters
 
 ```java
 import org.springframework.data.jpa.repository.Query;
@@ -183,40 +183,40 @@ interface CustomerRepository extends JpaRepository<Customer, Long> {
 }
 ```
 
-Ví dụ dùng JPQL, giả định entity tên `Customer` có các property tương ứng và Java hỗ trợ text block. Các import còn lại cùng mapping được lược bỏ.
+This example uses JPQL, assuming an entity named `Customer` with corresponding properties and Java supporting text blocks. Remaining imports and mapping are omitted.
 
-Annotation `@Query` thuộc module cụ thể. Annotation JPA không phải một annotation query dùng chung cho mọi repository MongoDB hoặc R2DBC.
+The `@Query` annotation belongs to a specific module. JPA's annotation is not a universal query annotation shared across MongoDB or R2DBC repositories.
 
-### 6.2. JPQL dùng entity và property, không dùng tên bảng theo SQL
+### 6.2. JPQL uses entities and properties, not SQL table names
 
-Đoạn sau là SQL, không phải JPQL:
+The following is SQL, not JPQL:
 
 ```sql
 select * from customer where email_address = :email
 ```
 
-Nếu đặt nó vào query được cấu hình là JPQL, provider có thể không tạo được query. Có hai hướng thiết kế khác nhau:
+If placed in a query configured as JPQL, the provider may fail to build the query. There are two different design paths:
 
-- Viết JPQL theo entity name và Java property đúng.
-- Chủ động dùng native query khi module hỗ trợ, với cấu hình và mapping kết quả phù hợp.
+- Write JPQL using proper entity names and Java properties.
+- Deliberately use a native query where supported by the module, with appropriate configuration and result mapping.
 
-Đổi sang native query chỉ để tránh lỗi parser không bảo đảm câu SQL đúng. Lỗi schema, tên bảng, cú pháp dialect hoặc mapping kết quả có thể chỉ được phát hiện khi datastore thực thi.
+Switching to a native query solely to bypass parser errors does not guarantee the SQL is valid. Schema, table name, dialect syntax, or result mapping errors may surface only when the datastore executes it.
 
-Nếu entity dùng tên tùy chỉnh qua annotation, tên JPQL cần khớp entity name đó. Không suy ra tên entity luôn bằng tên bảng hoặc tên class đơn giản.
+If an entity uses a custom name via annotation, the JPQL name must match that entity name. Do not assume the entity name always equals the table name or simple class name.
 
-### 6.3. Binding tham số cần nhất quán
+### 6.3. Parameter binding must be consistent
 
-Kiểm tra tên trong query và `@Param`, số thứ tự của positional parameter, cùng các tham số đặc biệt của repository API. Không trộn các cách bind một cách tùy tiện.
+Check parameter names in the query against `@Param`, positional parameter numbers, and special repository API parameters. Do not mix binding styles arbitrarily.
 
-Một refactor đổi tên annotation parameter nhưng giữ nguyên query có thể làm việc tạo query thất bại. Dùng `@Param` rõ ràng trong ví dụ giúp ý định không phụ thuộc việc Java parameter name có được giữ trong artifact hay không.
+A refactoring that renames an annotated parameter while leaving the query untouched can break query creation. Using `@Param` explicitly in the example keeps intent independent of whether Java parameter names are preserved in the compiled artifact.
 
-Kiểu trả về cũng cần phù hợp với hình dạng select. Query trả scalar, entity hay DTO không thể được dùng thay thế nhau chỉ bằng cách sửa chữ ký method. Một số lỗi projection/constructor được phát hiện sớm, số khác chỉ xuất hiện khi có kết quả thực tế.
+Return types must also fit the selection shape. Queries returning scalars, entities, or DTOs cannot be swapped simply by editing the method signature. Some projection/constructor errors are caught early, while others appear only when actual results arrive.
 
-## 7. Named query không được tìm thấy
+## 7. Named query not found
 
-Trong Spring Data JPA, một quy ước thường gặp cho named query là tên domain class đơn giản ghép với tên method, chẳng hạn `Customer.findByEmail`. Ứng dụng cũng có thể dùng cách chọn named query tường minh theo API tương ứng.
+In Spring Data JPA, a common convention for named queries is the simple domain class name combined with the method name, such as `Customer.findByEmail`. Applications can also select an explicit named query via the corresponding API.
 
-Ví dụ khai báo JPA:
+JPA declaration example:
 
 ```java
 @NamedQuery(
@@ -225,27 +225,27 @@ Ví dụ khai báo JPA:
 )
 @Entity
 class Customer {
-    // ID, property và constructor theo mapping JPA.
+    // ID, properties, and constructor per JPA mapping.
 }
 ```
 
-Khi named query không được tìm thấy, cần xem:
+When a named query is not found, inspect:
 
-1. Tên khai báo có khớp tên mà repository đang tìm không?
-2. Entity hoặc nơi khai báo named query có thực sự thuộc persistence unit không?
-3. Tài nguyên cấu hình query có nằm trong artifact và vị trí module thực sự nạp không?
-4. Repository có đang dùng entity manager factory khác với nơi named query được đăng ký không?
-5. Có annotation hoặc cấu hình khác chọn một tên query tường minh không?
+1. Does the declared name match the name the repository looks up?
+2. Does the entity or named query declaration actually belong to the persistence unit?
+3. Are query configuration resources present in the artifact and in the location the module actually loads?
+4. Is the repository using a different entity manager factory from where the named query is registered?
+5. Is another annotation or setting selecting a different explicit query name?
 
-Với `USE_DECLARED_QUERY`, thiếu query khai báo là vấn đề cần giải quyết trực tiếp. Với chiến lược có fallback, method có thể tiếp tục chạy bằng derived query, khiến việc thiếu named query khó nhận ra nếu chỉ kiểm tra ứng dụng khởi động.
+With `USE_DECLARED_QUERY`, a missing declared query must be resolved directly. With a fallback strategy, the method might continue running via a derived query, making the missing named query hard to spot if you only check that the application starts.
 
-Nếu nghiệp vụ cần chính query khai báo đó, test nên kiểm tra hành vi và các điều kiện đặc thù của nó. Không chỉ dựa vào việc method có trả dữ liệu.
+If business logic relies on that specific declared query, tests should verify its behavior and specific conditions rather than relying merely on whether the method returns data.
 
-## 8. Method tùy chỉnh không được nối với fragment
+## 8. Custom method not wired to a fragment
 
-### 8.1. Một method không có `By` có thể vốn không phải derived query
+### 8.1. A method without `By` may not be a derived query at all
 
-Giả sử repository muốn có nghiệp vụ đọc khách hàng trong tenant:
+Suppose a repository needs a tenant-scoped customer lookup:
 
 ```java
 interface CustomerScopedAccess {
@@ -259,7 +259,7 @@ interface CustomerRepository
 }
 ```
 
-Implementation theo quy ước fragment mặc định có thể là:
+An implementation following the default fragment convention could be:
 
 ```java
 class CustomerScopedAccessImpl implements CustomerScopedAccess {
@@ -285,30 +285,30 @@ class CustomerScopedAccessImpl implements CustomerScopedAccess {
 }
 ```
 
-Ví dụ lược bỏ import; `EntityManager` thuộc persistence API phù hợp và phải được nối đúng persistence unit. Kết quả được lấy thành list rồi mới tạo stream Java trong bộ nhớ. Model giả định ID duy nhất; kiểm tra quyền truy cập vẫn thuộc trách nhiệm thiết kế nghiệp vụ.
+Imports are omitted; `EntityManager` belongs to the appropriate persistence API and must connect to the right persistence unit. Results are fetched as a list and then turned into an in-memory Java stream. The model assumes unique IDs; access control remains the responsibility of business design.
 
-### 8.2. Nếu implementation không được ghép
+### 8.2. When the implementation is not composed
 
-Khi `CustomerScopedAccessImpl` không được tìm thấy hoặc không được ghép đúng, framework có thể xử lý `loadForTenant` như query method. Với nhánh tạo từ tên, thông báo có thể nói không tìm được một property suy ra từ tên method. Với nhánh chỉ dùng query khai báo, lỗi có thể là không có query khai báo tương ứng.
+When `CustomerScopedAccessImpl` is not found or not composed properly, the framework may treat `loadForTenant` as a query method. On the name-derivation branch, the message may say it cannot find a property inferred from the method name. On the declared-query-only branch, the error may be that no corresponding declared query exists.
 
-Điểm cần kiểm tra là:
+Items to inspect:
 
-- Repository có thực sự kế thừa interface fragment không?
-- Implementation có implement đúng interface và chữ ký không?
-- Tên cùng hậu tố có khớp cấu hình fragment không?
-- Package và runtime classpath có cho phép phát hiện implementation không?
-- Có nhiều implementation hoặc bean name gây lựa chọn ngoài ý định không?
-- Dependency của implementation có được tạo đúng không?
+- Does the repository actually extend the fragment interface?
+- Does the implementation implement the right interface and signature?
+- Does the name and postfix match fragment configuration?
+- Do packages and runtime classpath allow discovering the implementation?
+- Are multiple implementations or bean names causing unintended selection?
+- Are the implementation's dependencies created properly?
 
-Đừng đổi `loadForTenant` thành một tên derived query rất dài chỉ để che việc fragment không được phát hiện. Nếu chọn chuyển hẳn sang derived query hoặc `@Query`, đó phải là quyết định thiết kế có chủ đích và được kiểm chứng lại.
+Do not turn `loadForTenant` into a very long derived query name just to hide the fact that the fragment was not detected. If you choose to switch completely to a derived query or `@Query`, let that be an intentional design decision and re-verify it.
 
-Cũng không mặc định thêm `@Repository` lên bất kỳ class nào là repository composition sẽ tự nối đúng. Quy tắc phát hiện fragment và cấu hình module mới quyết định đường ghép thực tế.
+Nor should you assume adding `@Repository` to any class makes repository composition wire it automatically. Fragment discovery rules and module configuration determine the actual composition path.
 
-## 9. Query nội dung đúng nhưng count query sai
+## 9. Content query is valid, but count query is wrong
 
-Một method trả `Page<T>` có thể cần query đếm để cung cấp metadata tổng. Với query phức tạp, việc tạo hoặc kiểm tra count query có thể là nơi thất bại, dù query lấy nội dung trông hợp lệ.
+A method returning `Page<T>` may require a count query to provide total metadata. For complex queries, creating or validating the count query can be the point of failure even when the content query looks valid.
 
-Ví dụ JPA có thể khai báo hai phần rõ ràng:
+A JPA example can declare both parts explicitly:
 
 ```java
 @Query(
@@ -321,61 +321,61 @@ Page<Customer> findPageForStatus(
 );
 ```
 
-Ví dụ đơn giản nhằm chỉ ra hai query cần nhất quán. Với join, distinct, grouping hoặc native query, cần xác định tổng đang đếm đơn vị nghiệp vụ nào. Một count query chạy được nhưng đếm sai vẫn là lỗi.
+This simple example shows that the two queries must be consistent. With joins, distinct, grouping, or native queries, determine which business unit the total is counting. A count query that runs without error yet counts the wrong thing is still a bug.
 
-Nếu giao diện chỉ cần biết còn dữ liệu tiếp hay không, `Slice` có thể là hợp đồng khác phù hợp. Tuy nhiên, không đổi `Page` sang `Slice` chỉ để bỏ một count query đang sai khi sản phẩm vẫn cần tổng chính xác.
+If the UI only needs to know whether more data exists, `Slice` can be a suitable alternative contract. However, do not switch `Page` to `Slice` merely to drop a broken count query when the product still needs an accurate total.
 
-## 10. Thời điểm lỗi và khác biệt theo store
+## 10. Error timing and differences across stores
 
-| Giai đoạn | Lỗi có thể gặp | Hướng xác nhận |
+| Stage | Possible errors | Verification direction |
 | --- | --- | --- |
-| Tạo repository hoặc query object | Không tìm query khai báo, property path sai, chữ ký không phù hợp | Đọc method và lookup strategy |
-| Validation của provider | JPQL, kiểu select hoặc mapping không hợp lệ | Đọc cause thuộc provider và model |
-| Lần gọi đầu khi bootstrap trì hoãn | Query chưa được tạo sớm | Gọi method liên quan trong test phù hợp |
-| Thực thi ở datastore | SQL/native syntax, collection/schema, quyền hoặc kết nối | Xem thao tác thực tế và lỗi store |
-| Đọc và chuyển kết quả | DTO constructor, converter hoặc kiểu trả về không phù hợp | Kiểm thử với kết quả có dữ liệu |
+| Creating repository or query object | Declared query not found, bad property path, mismatched signature | Inspect method and lookup strategy |
+| Provider validation | Invalid JPQL, select type, or mapping | Read provider and model causes |
+| First call under deferred bootstrap | Query was not built eagerly | Invoke the method in an appropriate test |
+| Execution on datastore | SQL/native syntax, collection/schema, permissions, or connection | Inspect actual operation and store error |
+| Reading and converting results | Incompatible DTO constructor, converter, or return type | Test with non-empty results |
 
-Không phải mọi lỗi query đều là `QueryCreationException`. Một số query được tạo thành công nhưng chỉ sai khi thực thi với dữ liệu hoặc datastore thật.
+Not every query error is a `QueryCreationException`. Some queries are constructed cleanly yet fail only when executed against real data or a real datastore.
 
-Với repository reactive, lỗi thực thi có thể chỉ được phát ra khi publisher được subscribe. Tạo được `Mono`/`Flux` chưa chứng minh query chạy thành công. Với bootstrap lazy ở mô hình khác, lỗi cũng có thể được dời đến lần gọi đầu.
+With reactive repositories, execution errors may only emit when the publisher is subscribed. Creating a `Mono`/`Flux` does not prove the query runs successfully. Under lazy bootstrap in other models, errors can also be deferred until first call.
 
-Một từ khóa được parser Commons nhận diện không bảo đảm query creator của mọi store hỗ trợ nó. Cần phân biệt lỗi ngữ pháp tên, lỗi mapping và giới hạn khả năng của module để chọn cách sửa phù hợp.
+A keyword recognized by the Commons parser does not guarantee every store's query creator supports it. Distinguish name grammar errors, mapping errors, and module capability limits to choose the right fix.
 
-## 11. Quy trình chẩn đoán theo bằng chứng
+## 11. Evidence-based diagnostic workflow
 
-### Bước 1: Khoanh đúng method
+### Step 1: Isolate the exact method
 
-Lấy chữ ký method từ exception, xác nhận repository và domain type. Nếu có nhiều store, xác định factory nào đang xử lý nó.
+Extract the method signature from the exception, confirming the repository and domain type. If multiple stores exist, identify which factory is processing it.
 
-### Bước 2: Xác định nguồn implementation mong muốn
+### Step 2: Determine the intended implementation source
 
-Method thuộc CRUD, fragment, default method hay query? Nếu fragment đáng ra xử lý nhưng query lookup lại xuất hiện, kiểm tra composition trước.
+Does the method belong to CRUD, a fragment, a default method, or a query? If a fragment should handle it yet query lookup appears, check composition first.
 
-### Bước 3: Xác nhận lookup strategy có hiệu lực
+### Step 3: Confirm the effective lookup strategy
 
-Đọc cấu hình thực sự được nạp. Đừng suy ra chiến lược chỉ từ một class cấu hình có trong source nhưng đang bị profile hoặc phạm vi scan loại bỏ.
+Inspect the configuration that is actually loaded. Do not infer the strategy solely from a configuration class in source that is excluded by a profile or scan scope.
 
-### Bước 4: Theo đúng nhánh được chọn
+### Step 4: Follow the selected branch
 
-Với derived query, kiểm tra property path, từ khóa, tham số và kiểu trả về. Với query khai báo, kiểm tra annotation đúng module, named query, cú pháp, binding và mapping kết quả.
+For derived queries, check property paths, keywords, parameters, and return type. For declared queries, check the right module's annotation, named query, syntax, binding, and result mapping.
 
-### Bước 5: Phân biệt thiếu khai báo với khai báo sai
+### Step 5: Distinguish missing declarations from invalid declarations
 
-Thiếu query có thể cho phép fallback; query đã được chọn nhưng không hợp lệ cần sửa tại nguồn. Không dựa vào fallback để lờ lỗi.
+A missing query may allow fallback; a query already selected that is invalid must be fixed at its source. Do not rely on fallback to ignore errors.
 
-### Bước 6: Tái hiện trong phạm vi nhỏ phù hợp
+### Step 6: Reproduce in an appropriately small scope
 
-Dùng repository và model liên quan cùng hạ tầng store kiểm thử cần thiết. Giữ dữ liệu có thể chứng minh các điều kiện quan trọng như tenant, trạng thái và cardinality.
+Use the relevant repository and model along with the required test store infrastructure. Keep data capable of proving important conditions such as tenant, status, and cardinality.
 
-### Bước 7: Kiểm chứng cả khởi tạo và hành vi
+### Step 7: Verify both initialization and behavior
 
-Context hoặc repository được tạo thành công chỉ là một mốc. Gọi method với dữ liệu đại diện để kiểm tra kết quả, tham số và trường hợp biên. Với method trả `Page`, kiểm tra cả nội dung và tổng.
+A context or repository initializing successfully is only one milestone. Call the method with representative data to verify results, parameters, and edge cases. For methods returning `Page`, verify both content and total count.
 
-## 12. Kiểm thử giúp phân biệt nguyên nhân
+## 12. Tests that help distinguish causes
 
-### Parser test cho tên method
+### Parser test for method names
 
-Có thể dùng `PartTree` để kiểm tra tên và đường dẫn Java trong một test đơn vị:
+You can use `PartTree` to test Java names and paths in a unit test:
 
 ```java
 assertThrows(
@@ -384,15 +384,15 @@ assertThrows(
 );
 ```
 
-Ví dụ dùng API parser của Spring Data Commons và JUnit Jupiter, giả định model có `tenantId` và `email`. Test này không validate JPQL, không tìm named query và không chứng minh fragment được ghép.
+This example uses Spring Data Commons' parser API and JUnit Jupiter, assuming the model has `tenantId` and `email`. This test does not validate JPQL, does not look up named queries, and does not prove a fragment is composed.
 
 ### Repository integration test
 
-Với JPA, test slice như `@DataJpaTest` có thể giúp xác nhận query và mapping nếu model, scan và hạ tầng phù hợp. Với store khác, dùng cơ chế kiểm thử của module tương ứng.
+For JPA, a slice test like `@DataJpaTest` can help verify queries and mapping if the model, scanning, and infrastructure match. For other stores, use the corresponding module's testing support.
 
-Dữ liệu đối chứng nên có hai khách hàng cùng email ở hai tenant để phát hiện query quên tenant. Nếu method trả một phần tử, cần xác định dữ liệu nào là duy nhất; nhiều kết quả khi thực thi là vấn đề cardinality, không nhất thiết là lỗi query lookup.
+Contrasting data should include two customers with the same email across two tenants so a query forgetting the tenant filter is caught. If a method returns a single element, ensure the data establishes uniqueness; multiple results at execution time are a cardinality issue, not necessarily a query lookup error.
 
-Với query phân trang, có thể kiểm tra:
+For paginated queries, you can check:
 
 ```java
 assertThat(page.getContent())
@@ -402,61 +402,61 @@ assertThat(page.getContent())
 assertThat(page.getTotalElements()).isEqualTo(expectedTotal);
 ```
 
-Ví dụ chỉ minh họa assertion, giả định thứ tự truy vấn đã được xác định và fixture đã được chuẩn bị. Không cần so sánh toàn bộ SQL sinh ra nếu mục tiêu là hành vi query.
+The example illustrates assertions only, assuming query ordering is defined and fixtures are prepared. There is no need to compare all generated SQL when the goal is query behavior.
 
-### Context test cho chiến lược lookup
+### Context test for lookup strategy
 
-Nếu thiết kế cố ý yêu cầu `USE_DECLARED_QUERY`, có thể tạo cấu hình test riêng chứng minh method thiếu khai báo bị phát hiện. Cần kiểm tra nguyên nhân đúng là thiếu query, không phải database test không sẵn sàng.
+If the design intentionally requires `USE_DECLARED_QUERY`, create an isolated test configuration proving a method lacking a declaration is caught. Confirm the actual cause is the missing query, not an unavailable test database.
 
-Repository fixture cố ý sai nên được cách ly khỏi scan của các test khác. Không để một interface sai làm mọi context kiểm thử thất bại ngoài ý muốn.
+Intentionally broken repository fixtures should be isolated from other tests' scans. Do not let one broken interface cause every test context to fail unintentionally.
 
-## 13. Những cách sửa dễ che nguyên nhân
+## 13. Fixes that tend to mask the cause
 
-| Cách sửa | Điều có thể bị che |
+| Fix | What can be masked |
 | --- | --- |
-| Chuyển toàn bộ sang `CREATE_IF_NOT_FOUND` | Named query bắt buộc đang bị thiếu |
-| Thêm `@Query` vào method vốn thuộc fragment | Composition vẫn hỏng, logic tùy chỉnh khác chưa được nối |
-| Chuyển JPQL sai thành native query mà không kiểm chứng | Lỗi bị dời sang runtime hoặc mapping kết quả |
-| Đổi mọi kiểu trả về thành `List` | Cardinality và hợp đồng API bị thay đổi |
-| Bật lazy bootstrap để startup qua | Query lỗi chỉ chuyển tới lần gọi đầu |
-| Chỉ mock repository trong test | Không chạy query lookup và validation thực tế |
-| Mở rộng package scan rất rộng | Có thể thêm cấu hình, repository hoặc implementation ngoài ý định |
-| Bắt mọi exception rồi trả danh sách rỗng | Lỗi hệ thống bị hiểu thành không có dữ liệu |
+| Switching everything to `CREATE_IF_NOT_FOUND` | A required named query is missing |
+| Adding `@Query` to a method belonging to a fragment | Composition remains broken; other custom logic is unwired |
+| Turning invalid JPQL into a native query without verification | Errors shift to runtime or result mapping |
+| Changing every return type to `List` | Cardinality and API contract are altered |
+| Enabling lazy bootstrap to get past startup | Query failure merely moves to first call |
+| Only mocking repositories in tests | Actual query lookup and validation never run |
+| Widening package scan very broadly | Can pull in unintended configurations, repositories, or implementations |
+| Catching all exceptions and returning an empty list | System errors get mistaken for empty data |
 
-Nên sửa đúng nhánh đang thất bại, giữ nguyên hợp đồng dữ liệu và dùng test phù hợp để xác nhận. Một thay đổi làm ứng dụng khởi động không tự chứng minh truy vấn đang dùng implementation mong muốn.
+Fix the specific failing branch, preserve data contracts, and verify with suitable tests. A change that lets the application start does not prove the query uses the intended implementation.
 
-## 14. Tình huống thực hành
+## 14. Practical scenario
 
-Một repository JPA vừa chuyển sang `USE_DECLARED_QUERY`. Nó có ba method:
+A JPA repository recently switched to `USE_DECLARED_QUERY`. It has three methods:
 
-1. `findByEmail` trước đây hoạt động bằng derived query nhưng chưa có query khai báo.
-2. `findForTenantByEmail` có `@Query`, nhưng dùng tên cột SQL trong JPQL.
-3. `loadForTenant` thuộc fragment, nhưng implementation bị chuyển ra ngoài phạm vi phát hiện.
+1. `findByEmail` previously worked via derived query but has no declared query yet.
+2. `findForTenantByEmail` has `@Query`, yet uses SQL column names in JPQL.
+3. `loadForTenant` belongs to a fragment, yet its implementation was moved outside the discovery scope.
 
-Ba method có thể làm repository thất bại vì ba nguyên nhân khác nhau:
+The three methods can make the repository fail for three different reasons:
 
-- Method thứ nhất không đáp ứng chiến lược chỉ dùng query khai báo.
-- Method thứ hai có query được chọn nhưng nội dung không đúng ngôn ngữ/mapping.
-- Method thứ ba đáng ra phải có custom implementation nhưng lại rơi vào query lookup.
+- The first method does not satisfy the declared-query-only strategy.
+- The second method has a selected query, yet its body uses the wrong language or mapping.
+- The third method should have a custom implementation, yet fell into query lookup.
 
-Cách xử lý cần quyết định rõ chính sách cho từng method: bổ sung khai báo hoặc chọn chiến lược phù hợp, sửa JPQL, và khôi phục fragment composition. Không có một annotation chung có thể thay thế cả ba quyết định.
+The fix must decide the explicit policy for each method: add a declaration or choose a suitable strategy, fix the JPQL, and restore fragment composition. No single general annotation can substitute for all three decisions.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercise
 
-Một ứng dụng báo `QueryCreationException` khi tạo repository. Log nêu một method tùy chỉnh và một tên thuộc tính không tồn tại. Nhóm phát triển đề xuất đổi method thành `findBy...`, trong khi thiết kế ban đầu đã có một fragment chứa nghiệp vụ tenant. Đồng thời, một named query cũ đã bị mất khỏi persistence unit và một query phân trang có tổng không đúng.
+An application reports `QueryCreationException` during repository creation. Logs mention a custom method and a nonexistent property name. The team proposes renaming the method to `findBy...`, whereas the original design already included a fragment containing tenant logic. At the same time, an old named query went missing from the persistence unit and a paginated query reports an inaccurate total.
 
-Hãy xác định:
+Determine:
 
-1. Cần bằng chứng gì để biết method tùy chỉnh đang bị xử lý nhầm thành query method?
-2. Khi nào fallback là hành vi hợp lệ, khi nào nó che việc thiếu query khai báo?
-3. Cách tách lỗi content query khỏi count query và lỗi dữ liệu trả về.
-4. Test nào kiểm tra parser, test nào kiểm tra composition và test nào cần store thật?
-5. Vì sao không nên biến mọi lỗi thành danh sách rỗng hoặc chỉ dời lỗi sang lần gọi đầu?
+1. What evidence shows the custom method is mistakenly being treated as a query method?
+2. When is fallback valid behavior, and when does it hide a missing declared query?
+3. How to separate content query errors from count query errors and returned data bugs?
+4. Which tests verify the parser, which verify composition, and which require a real store?
+5. Why should you not turn every error into an empty list or merely defer the error to first invocation?
 
-Một lời giải tốt phải lần theo nguồn implementation mong muốn và lookup strategy, rồi chứng minh query cuối cùng thực hiện đúng điều kiện nghiệp vụ.
+A solid solution must trace the intended implementation source and lookup strategy, then prove the final query enforces the right business conditions.
 
-## 16. Điểm cần nhớ
+## 16. Key takeaways
 
-`QueryCreationException` là điểm bắt đầu để tìm method và nguyên nhân, không phải kết luận rằng mọi lỗi đều do tên method. Query lookup có thể thất bại vì thiếu khai báo, khai báo sai, derived query không hợp lệ hoặc một fragment chưa được ghép khiến method đi sai nhánh.
+`QueryCreationException` is a starting point to locate the failing method and cause, not a conclusion that every error stems from method names. Query lookup can fail due to a missing declaration, an invalid declaration, an invalid derived query, or an uncomposed fragment routing a method down the wrong branch.
 
-Chẩn đoán hiệu quả cần xác định nguồn implementation, chiến lược lookup và khả năng module đang dùng. Sau khi repository tạo được, vẫn phải kiểm tra kết quả, binding, cardinality và metadata phân trang trên đường truy cập store thực tế.
+Effective diagnosis identifies the implementation source, lookup strategy, and capabilities of the module in use. Even after the repository initializes, you must still verify results, bindings, cardinality, and pagination metadata on the real store access path.

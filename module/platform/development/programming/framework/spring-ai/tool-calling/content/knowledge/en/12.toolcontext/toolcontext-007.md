@@ -1,60 +1,60 @@
-# Tránh rò rỉ ngữ cảnh vào kết quả công cụ hoặc nhật ký
+# Preventing Context Leakage into Tool Results or Logs
 
-`ToolContext` giúp ứng dụng truyền dữ liệu nội bộ như `userId`, `tenantId`, request scope hoặc mã tương quan đến phương thức công cụ mà không yêu cầu mô hình tạo các giá trị đó. Spring AI gửi định nghĩa công cụ cho mô hình, sau đó chuyển `ToolContext` trực tiếp đến callback khi thực thi. Bản thân context không được gửi đến mô hình.
+`ToolContext` lets the application pass internal data such as `userId`, `tenantId`, request scope, or a correlation ID to a tool method without requiring the model to generate those values. Spring AI sends the tool definition to the model, then passes `ToolContext` directly to the callback at execution time. The context itself is not sent to the model.
 
-Tuy nhiên, điều đó không tự động bảo vệ dữ liệu sau khi công cụ chạy. Kết quả công cụ thường được gửi trở lại mô hình để mô hình tạo câu trả lời; exception có thể được chuyển thành thông báo cho mô hình; log, trace, memory và hệ thống giám sát có thể lưu dữ liệu nếu ứng dụng hoặc cấu hình bật ghi nội dung. Nếu callback trả về cả đối tượng context, serialize nguyên entity hoặc ghi toàn bộ map vào log, dữ liệu nội bộ có thể rời khỏi ranh giới dự kiến.
+However, that does not automatically protect data after the tool runs. Tool results are typically sent back to the model so the model can formulate an answer; exceptions can be turned into messages for the model; logs, traces, memory, and monitoring systems can record data if the application or configuration enables content recording. If a callback returns the entire context object, serializes a full entity, or dumps the whole map into logs, internal data can escape its intended boundary.
 
-Bài này tập trung vào cách giữ `ToolContext` trong phạm vi thực thi, tạo kết quả công cụ theo danh sách trường cho phép, xử lý exception an toàn, thiết kế log và trace không chứa dữ liệu nhạy cảm, cùng cách kiểm thử để phát hiện rò rỉ.
+This lesson focuses on keeping `ToolContext` within the execution scope, building tool results from an allowlist of fields, handling exceptions safely, designing logs and traces free of sensitive data, and writing tests to detect leaks.
 
-## Hiểu đúng đường đi của ToolContext và kết quả công cụ
+## Understanding the Flow of ToolContext and Tool Results
 
-Luồng xử lý có hai đường dữ liệu khác nhau:
+The processing flow has two distinct data paths:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng tạo request"] --> B["Đính kèm ToolDefinition và ToolContext"]
-    B --> C["Spring AI gửi ToolDefinition cho mô hình"]
-    B --> D["Giữ ToolContext ở phía thực thi"]
-    C --> E["Mô hình trả tool call và JSON arguments"]
-    E --> F["Spring AI gọi ToolCallback"]
+    A["Application creates request"] --> B["Attach ToolDefinition and ToolContext"]
+    B --> C["Spring AI sends ToolDefinition to model"]
+    B --> D["Keep ToolContext on execution side"]
+    C --> E["Model returns tool call and JSON arguments"]
+    E --> F["Spring AI invokes ToolCallback"]
     D --> F
-    F --> G["Ứng dụng kiểm tra quyền và thực thi service"]
-    G --> H["Tạo kết quả đã lọc"]
-    H --> I["Tool result được gửi lại mô hình"]
-    I --> J["Mô hình tạo câu trả lời cuối"]
-    G --> K["Log/trace/metrics theo allowlist"]
+    F --> G["Application checks permissions and executes service"]
+    G --> H["Build filtered result"]
+    H --> I["Tool result is sent back to model"]
+    I --> J["Model generates final answer"]
+    G --> K["Allowlisted log/trace/metrics"]
 ```
 
-`ToolContext` đi từ ứng dụng đến callback ở bước thực thi. Mô hình không nhận context như một phần của tool schema hoặc JSON arguments. Nhưng kết quả do callback trả về là một luồng dữ liệu khác: theo mặc định, Spring AI chuyển kết quả công cụ về mô hình để mô hình tiếp tục hội thoại.
+`ToolContext` flows from the application to the callback at the execution step. The model does not receive context as part of the tool schema or JSON arguments. However, the result returned by the callback is a different data path: by default, Spring AI forwards the tool result back to the model so the model can continue the conversation.
 
-| Thành phần | Có thể chứa gì? | Ai có thể nhận dữ liệu? |
+| Component | What can it contain? | Who can receive the data? |
 |---|---|---|
-| Tool definition | Tên, mô tả và schema đầu vào | Model provider nhận định nghĩa để chọn và gọi công cụ. |
-| JSON arguments | Giá trị mô hình tạo như `customerId`, bộ lọc hoặc khoảng thời gian | Callback nhận để validation và thực thi. |
-| `ToolContext` | Dữ liệu nội bộ do ứng dụng cấp như user, tenant, request scope | Callback nhận trực tiếp; không được gửi cho mô hình theo cơ chế chuẩn. |
-| Tool result | Chuỗi hoặc JSON mà callback trả về | Mặc định được gửi lại mô hình; có thể trả trực tiếp cho caller nếu bật `returnDirect`. |
-| Log, trace, memory | Những trường mà instrumentation hoặc ứng dụng ghi lại | Log backend, APM, hệ thống lưu hội thoại và người có quyền truy cập các hệ thống đó. |
+| Tool definition | Name, description, and input schema | The model provider receives the definition to select and call tools. |
+| JSON arguments | Model-generated values such as `customerId`, filters, or date ranges | The callback receives them for validation and execution. |
+| `ToolContext` | Application-provided internal data such as user, tenant, request scope | The callback receives it directly; not sent to the model under the standard mechanism. |
+| Tool result | String or JSON returned by the callback | Sent back to the model by default; can be returned directly to the caller if `returnDirect` is enabled. |
+| Logs, traces, memory | Fields recorded by instrumentation or the application | Log backends, APMs, conversation stores, and anyone with access to those systems. |
 
-Vì vậy, nguyên tắc quan trọng là: dữ liệu không tự rò rỉ chỉ vì nó nằm trong `ToolContext`; dữ liệu rò rỉ khi mã ứng dụng sao chép nó vào kết quả, exception, thông điệp hội thoại, log hoặc telemetry.
+Therefore, the key principle is: data does not leak automatically just because it lives in `ToolContext`; data leaks when application code copies it into results, exceptions, conversation messages, logs, or telemetry.
 
-## Xác định dữ liệu nào được phép rời khỏi callback
+## Defining Which Data Is Allowed to Leave the Callback
 
-Trước khi viết callback, hãy phân loại dữ liệu theo mục đích sử dụng. Không phải trường nào service truy vấn được cũng cần gửi cho mô hình hoặc lưu vào log.
+Before writing a callback, classify data by intended use. Not every field queried by a service needs to be sent to the model or written to logs.
 
-| Nhóm dữ liệu | Ví dụ | Xử lý phù hợp |
+| Data group | Examples | Appropriate handling |
 |---|---|---|
-| Bí mật xác thực | Access token, refresh token, API key, mật khẩu, cookie session | Không đưa vào tool result, prompt, log, trace hoặc metric. Chỉ truyền đến client/service thực sự cần nó qua kênh cấu hình bảo mật. |
-| Định danh và phạm vi nội bộ | `userId`, `tenantId`, role, permission, internal account ID | Giữ trong context để kiểm tra quyền; chỉ trả ra nếu nghiệp vụ thật sự cần và đã được phê duyệt. Log bằng mã giả danh nếu cần đối chiếu. |
-| Dữ liệu cá nhân | Email, số điện thoại, địa chỉ, ngày sinh, mã giấy tờ | Chỉ trả trường tối thiểu; che hoặc bỏ trường không cần thiết. Không ghi trực tiếp vào log. |
-| Dữ liệu nghiệp vụ nhạy cảm | Số dư, giá nội bộ, lịch sử giao dịch, ghi chú hỗ trợ | Chọn projection theo mục đích; không serialize toàn bộ entity. |
-| Dữ liệu kỹ thuật | SQL, connection string, host nội bộ, đường dẫn file, stack trace | Không đưa vào tool result hoặc log vận hành thông thường. Dùng error code và log chẩn đoán có kiểm soát. |
-| Dữ liệu quan sát an toàn | Tên tool, trạng thái thành công/thất bại, thời gian chạy, mã request ngẫu nhiên | Có thể ghi theo allowlist và chính sách lưu trữ của hệ thống. |
+| Authentication secrets | Access tokens, refresh tokens, API keys, passwords, session cookies | Do not place in tool results, prompts, logs, traces, or metrics. Pass only to clients/services that genuinely need them via a secure configuration channel. |
+| Internal identifiers and scopes | `userId`, `tenantId`, roles, permissions, internal account ID | Keep in context for permission checks; return only if business logic truly needs it and it is approved. Log using pseudonymous IDs if correlation is needed. |
+| Personal data | Email, phone number, address, date of birth, government ID | Return only minimal fields; mask or omit unnecessary fields. Do not write directly to logs. |
+| Sensitive business data | Account balance, internal pricing, transaction history, support notes | Choose purpose-built projections; do not serialize entire entities. |
+| Technical details | SQL, connection strings, internal hostnames, file paths, stack traces | Do not include in tool results or routine operational logs. Use error codes and controlled diagnostic logs. |
+| Safe observability data | Tool name, success/failure status, duration, random request ID | Safe to record per the system's allowlist and retention policy. |
 
-Hãy trả lời ba câu hỏi cho từng trường: callback có cần đọc nó không, mô hình có cần biết nó không, và nhóm vận hành có cần nhìn thấy nó trong log không? Ba câu trả lời có thể khác nhau.
+Answer three questions for each field: does the callback need to read it, does the model need to know it, and does the operations team need to see it in logs? The three answers may differ.
 
-## Giữ ToolContext trong phạm vi thực thi
+## Keeping ToolContext Within the Execution Scope
 
-Chỉ đưa vào context những dữ liệu callback thật sự cần. Nếu service chỉ cần `tenantId` để giới hạn truy vấn, đừng truyền toàn bộ `Authentication`, HTTP request, session hoặc một đối tượng user chứa nhiều thông tin cá nhân.
+Put only the data the callback truly needs into the context. If a service only needs `tenantId` to scope a query, do not pass the entire `Authentication`, HTTP request, session, or a user object full of personal data.
 
 ```java
 Map<String, Object> toolContext = Map.of(
@@ -71,23 +71,23 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-`actorRef` trong ví dụ là mã giả danh được ứng dụng tạo theo chính sách audit; không phải access token hoặc mã bí mật. Nếu callback cần user ID thật để kiểm tra quyền, có thể truyền ID đó trong context, nhưng không ghi nguyên map ra log hoặc trả lại cho mô hình.
+`actorRef` in the example is a pseudonymous reference generated by the application under its audit policy; it is not an access token or secret. If the callback needs the real user ID to check permissions, that ID can be passed in context, but do not log the raw map or return it to the model.
 
-### Không biến context thành một phần của JSON arguments
+### Do Not Turn Context into Part of JSON Arguments
 
-Không khai báo `userId`, `tenantId`, role hoặc quyền truy cập thành tham số mà mô hình phải điền. Mô hình không phải nguồn xác thực danh tính. Hãy lấy các giá trị đó từ security context đã xác thực, truyền qua `ToolContext` và kiểm tra quyền trong service trên từng tài nguyên.
+Do not declare `userId`, `tenantId`, roles, or access permissions as parameters for the model to fill in. The model is not an identity authentication source. Obtain those values from the authenticated security context, pass them via `ToolContext`, and enforce permissions in the service on each resource.
 
-### Không lưu context trong field dùng chung
+### Do Not Store Context in Shared Fields
 
-Callback thường là Spring bean được tái sử dụng giữa nhiều request. Không gán `userId`, `tenantId`, token hoặc context hiện tại vào field mutable của singleton callback. Hai request đồng thời có thể ghi đè dữ liệu của nhau, gây truy cập chéo tenant hoặc làm log ghi sai chủ thể.
+Callbacks are typically Spring beans reused across many requests. Do not assign `userId`, `tenantId`, tokens, or the current context to a mutable field on a singleton callback. Two concurrent requests could overwrite each other's data, causing cross-tenant access or attributing logs to the wrong actor.
 
-Hãy đọc context từ tham số của lần gọi hiện tại, giữ biến cục bộ và không giữ tham chiếu context trong cache hoặc object dùng chung sau khi callback hoàn tất. Nếu cần chuyển tiếp xử lý bất đồng bộ, chỉ truyền projection tối thiểu và bảo đảm context gắn với đúng tác vụ.
+Read context from the current call's parameter, keep variables local, and do not retain context references in caches or shared objects after the callback completes. If handing off to asynchronous processing, pass only a minimal projection and ensure the context stays bound to the specific task.
 
-## Trả về DTO theo allowlist thay vì entity hoặc context
+## Returning Allowlisted DTOs Instead of Entities or Context
 
-Một nguyên nhân phổ biến gây rò rỉ là callback trả về JPA entity, object domain lớn hoặc map chứa cả dữ liệu phục vụ nội bộ. `DefaultToolCallResultConverter` sử dụng Jackson để serialize kết quả thành chuỗi. Nếu object có thêm trường như `tenantId`, `internalNotes`, `accessToken` hoặc quan hệ lồng nhau, các trường đó có thể xuất hiện trong JSON gửi lại mô hình.
+A common cause of leaks is a callback returning a JPA entity, a large domain object, or a map containing internal operational data. `DefaultToolCallResultConverter` uses Jackson to serialize the result to a string. If the object carries extra fields like `tenantId`, `internalNotes`, `accessToken`, or nested relations, those fields can appear in the JSON sent back to the model.
 
-Hãy tạo DTO đầu ra riêng chỉ chứa những trường được phép tiết lộ:
+Create a dedicated output DTO containing only fields permitted to be disclosed:
 
 ```java
 public record CustomerToolResult(
@@ -97,7 +97,7 @@ public record CustomerToolResult(
 }
 ```
 
-Phương thức công cụ đọc context để truy vấn đúng phạm vi, sau đó ánh xạ entity sang DTO:
+The tool method reads context to query within the proper scope, then maps the entity to the DTO:
 
 ```java
 @Component
@@ -111,9 +111,9 @@ class CustomerTools {
         this.customerQueryService = customerQueryService;
     }
 
-    @Tool(description = "Tra cứu tên hiển thị và trạng thái tài khoản của khách hàng mà người dùng hiện tại được phép xem")
+    @Tool(description = "Look up display name and account status for a customer the current user is permitted to view")
     public CustomerToolResult getCustomerInfo(
-            @ToolParam(description = "Mã khách hàng do hệ thống cấp") String customerId,
+            @ToolParam(description = "System-assigned customer ID") String customerId,
             ToolContext toolContext) {
 
         String tenantId = requireString(toolContext, "tenantId");
@@ -136,36 +136,36 @@ class CustomerTools {
     private String requireString(ToolContext context, String key) {
         Object value = context.getContext().get(key);
         if (!(value instanceof String text) || text.isBlank()) {
-            throw new IllegalStateException("Thiếu ngữ cảnh thực thi bắt buộc");
+            throw new IllegalStateException("Missing required execution context");
         }
         return text;
     }
 }
 ```
 
-`Customer`, `CustomerQueryService` và `requireString` là các kiểu/hàm minh họa của ứng dụng. Ví dụ chỉ ghi tên tool, request ID do ứng dụng tạo và trạng thái. Nó không ghi `tenantId`, JSON arguments, entity hay context.
+`Customer`, `CustomerQueryService`, and `requireString` are illustrative application types/helpers. The example logs only the tool name, application-generated request ID, and outcome. It does not log `tenantId`, JSON arguments, entities, or context.
 
-Nếu không muốn mô hình biết cả `supportReference`, hãy bỏ trường đó khỏi DTO. Allowlist nên được thể hiện trực tiếp trong kiểu trả về để reviewer dễ kiểm tra. Đừng dựa vào việc Jackson tình cờ bỏ qua một số field hoặc dùng `@JsonIgnore` trên entity lớn như biện pháp duy nhất.
+If you do not want the model to see even `supportReference`, remove that field from the DTO. The allowlist should be expressed directly in the return type so reviewers can inspect it easily. Do not rely on Jackson happening to omit certain fields or on `@JsonIgnore` over a large entity as the sole safeguard.
 
-### Khi cần dùng ToolCallResultConverter
+### When to Use ToolCallResultConverter
 
-Spring AI chuyển kết quả tool thành `String` qua `ToolCallResultConverter`; converter mặc định dùng Jackson. Với phương thức `@Tool`, có thể cấu hình `resultConverter`; các builder của method/function callback cũng hỗ trợ converter riêng theo phiên bản.
+Spring AI converts tool results into a `String` via `ToolCallResultConverter`; the default converter uses Jackson. For `@Tool` methods, you can configure `resultConverter`; method/function callback builders also support custom converters depending on the version.
 
-Custom converter hữu ích khi cần chuẩn hóa định dạng, giới hạn kích thước, loại bỏ trường hoặc chuyển kết quả về một cấu trúc chung. Tuy nhiên, converter không nên là lớp bảo vệ duy nhất. Hãy trả về DTO tối thiểu ngay từ service/callback để dữ liệu nhạy cảm không xuất hiện trong object trung gian, debug log hoặc nơi khác trước khi serialize.
+A custom converter is useful when you need to standardize formatting, enforce size limits, strip fields, or wrap results in a uniform structure. However, a converter should not be the only line of defense. Return a minimal DTO directly from the service/callback so sensitive data never appears in intermediate objects, debug logs, or elsewhere before serialization.
 
-## Hiểu rõ returnDirect
+## Understanding returnDirect
 
-Theo mặc định, kết quả công cụ được gửi lại mô hình để mô hình tiếp tục hội thoại. Nếu đặt `returnDirect = true`, kết quả được trả trực tiếp cho caller và bỏ qua lượt mô hình tiếp theo.
+By default, tool results are sent back to the model so the model can continue the conversation. If `returnDirect = true` is set, the result is returned directly to the caller, bypassing the next model turn.
 
-`returnDirect` thay đổi nơi nhận kết quả, không phải cơ chế che giấu dữ liệu. Nếu kết quả chứa `tenantId`, email hoặc ghi chú nội bộ, dữ liệu vẫn có thể đến client cuối cùng. Hãy lọc kết quả trước khi trả, bất kể dùng đường gửi lại mô hình hay trả trực tiếp.
+`returnDirect` changes the result destination, not a data-masking mechanism. If the result contains `tenantId`, emails, or internal notes, that data can still reach the end client. Filter the result before returning, whether taking the model-return path or the direct-return path.
 
-Với nhiều tool call trong cùng một lượt, Spring AI chỉ áp dụng `returnDirect` nếu tất cả công cụ được gọi đều có `returnDirect = true`. Vì vậy, không dùng thuộc tính này để giả định một batch có kết quả nhạy cảm sẽ tự động bị ẩn khỏi hội thoại.
+With multiple tool calls in a single turn, Spring AI applies `returnDirect` only if all invoked tools have `returnDirect = true`. Therefore, do not rely on this property assuming a batch with sensitive results will automatically stay hidden from the conversation.
 
-## Không để exception mang dữ liệu nội bộ quay lại mô hình
+## Preventing Exceptions from Carrying Internal Data Back to the Model
 
-Khi công cụ ném exception, Spring AI chuyển lỗi qua `ToolExecutionException` và `ToolExecutionExceptionProcessor`. Theo mặc định, `DefaultToolExecutionExceptionProcessor` gửi message của `RuntimeException` trở lại mô hình; checked exception và `Error` được ném về caller. Điều này có nghĩa một exception có message như `SQL failed for tenant=... token=...` có thể trở thành nội dung tool result mà mô hình đọc được.
+When a tool throws an exception, Spring AI routes the error through `ToolExecutionException` and `ToolExecutionExceptionProcessor`. By default, `DefaultToolExecutionExceptionProcessor` sends the `RuntimeException` message back to the model; checked exceptions and `Error` are thrown to the caller. This means an exception with a message like `SQL failed for tenant=... token=...` can become tool result content read by the model.
 
-Hãy tạo message lỗi công khai ngắn, không chứa giá trị nhạy cảm:
+Produce short, public-safe error messages containing no sensitive values:
 
 ```java
 try {
@@ -175,147 +175,147 @@ catch (DataAccessException ex) {
     log.error("tool_execution tool={} requestId={} outcome={} errorCode={}",
             "getCustomerInfo", requestId, "failed", "CUSTOMER_LOOKUP_UNAVAILABLE");
 
-    throw new IllegalStateException("Hiện không thể tra cứu thông tin khách hàng");
+    throw new IllegalStateException("Unable to look up customer information right now");
 }
 ```
 
-Trong ví dụ, message runtime gửi về mô hình chỉ mô tả lỗi ở mức nghiệp vụ. Log cũng chỉ chứa mã lỗi và mã request; không truyền `ex` vào logger ở kênh log thông thường vì stack trace hoặc message gốc có thể chứa SQL, tham số truy vấn hoặc dữ liệu nội bộ.
+In the example, the runtime message sent back to the model describes the error only at the business level. The log also contains only the error code and request ID; do not pass `ex` into the logger on normal log channels because the stack trace or root message may contain SQL, query parameters, or internal data.
 
-Nếu cần xử lý lỗi ở caller thay vì gửi message lỗi về mô hình, có thể cấu hình:
+If errors should be handled by the caller instead of sending error messages back to the model, you can configure:
 
 ```properties
 spring.ai.tools.throw-exception-on-error=true
 ```
 
-Thuộc tính này yêu cầu ném lỗi cho caller xử lý. Nó không tự động làm sạch log, stack trace hoặc dữ liệu được ghi bởi ứng dụng. Khi dùng custom `ToolExecutionExceptionProcessor`, hãy chỉ trả về thông báo đã làm sạch hoặc ném lỗi theo chính sách; không serialize toàn bộ exception, context hay request.
+This property instructs Spring AI to throw the error for the caller to handle. It does not automatically sanitize logs, stack traces, or data written by the application. When using a custom `ToolExecutionExceptionProcessor`, return only sanitized messages or throw according to policy; never serialize entire exceptions, contexts, or requests.
 
-## Thiết kế log theo allowlist
+## Designing Allowlisted Logs
 
-Log cần giúp điều tra sự cố mà không lưu bản sao của request hoặc dữ liệu nghiệp vụ. Với một lần gọi công cụ, các trường thường đủ dùng là:
+Logs should support incident investigation without storing copies of requests or business data. For a tool invocation, the following fields are usually sufficient:
 
-| Trường log | Mục đích | Ví dụ |
+| Log field | Purpose | Example |
 |---|---|---|
-| `event` | Phân loại sự kiện | `tool_execution` |
-| `tool_name` | Xác định callback | `getCustomerInfo` |
-| `request_id` | Liên kết các bước của một request | ID ngẫu nhiên do ứng dụng tạo |
-| `tool_call_id` | Liên kết với tool call nếu ứng dụng có sẵn ID | ID opaque từ response của model |
-| `outcome` | Trạng thái | `success`, `denied`, `failed` |
-| `duration_ms` | Đo thời gian | `42` |
-| `error_code` | Phân loại lỗi | `CUSTOMER_LOOKUP_UNAVAILABLE` |
-| `actor_ref` | Đối chiếu audit mà không lộ định danh thật | HMAC hoặc mã giả danh theo chính sách |
+| `event` | Categorize the event | `tool_execution` |
+| `tool_name` | Identify the callback | `getCustomerInfo` |
+| `request_id` | Correlate steps of a single request | Random ID generated by the application |
+| `tool_call_id` | Link to the tool call if an ID is available | Opaque ID from the model response |
+| `outcome` | Status | `success`, `denied`, `failed` |
+| `duration_ms` | Measure latency | `42` |
+| `error_code` | Classify failures | `CUSTOMER_LOOKUP_UNAVAILABLE` |
+| `actor_ref` | Audit correlation without exposing real identity | Policy-based HMAC or pseudonymous ID |
 
-Không log mặc định các trường sau:
+Do not log the following by default:
 
-- Toàn bộ `ToolContext` hoặc `toolContext.getContext()`.
-- JSON arguments nguyên bản và prompt của người dùng.
-- Tool result nguyên bản hoặc DTO đầy đủ.
-- Access token, session ID, password, API key, cookie, connection string hoặc encryption key.
-- PII, dữ liệu thanh toán, thông tin tài khoản hoặc nội dung ghi chú nội bộ không cần thiết.
-- `exception.getMessage()` hoặc stack trace có thể chứa câu truy vấn và dữ liệu thực tế trong log vận hành thông thường.
+- The entire `ToolContext` or `toolContext.getContext()`.
+- Raw JSON arguments and user prompts.
+- Raw tool results or full DTOs.
+- Access tokens, session IDs, passwords, API keys, cookies, connection strings, or encryption keys.
+- PII, payment data, account details, or unnecessary internal notes.
+- `exception.getMessage()` or stack traces that may contain queries and live data in routine operational logs.
 
-Nếu cần điều tra sâu, dùng một kênh chẩn đoán riêng có quyền truy cập hạn chế, thời hạn lưu trữ rõ ràng và quy trình phê duyệt. Không bật ghi toàn bộ payload trong production như cách xử lý sự cố mặc định.
+If deep investigation is needed, use a separate diagnostic channel with restricted access, explicit retention limits, and an approval process. Do not enable full-payload logging in production as the default troubleshooting approach.
 
-### Mã giả danh và correlation ID
+### Pseudonymous IDs and Correlation IDs
 
-Correlation ID nên được tạo bởi ứng dụng và dùng để nối log, trace và sự kiện của cùng một request. Nếu cần liên kết một actor qua nhiều sự kiện, dùng mã giả danh ổn định theo chính sách, chẳng hạn HMAC với khóa quản lý riêng. Không dùng access token, session ID hoặc email làm correlation ID.
+Correlation IDs should be generated by the application and used to link logs, traces, and events of the same request. If you need to correlate an actor across multiple events, use a policy-based stable pseudonymous ID, such as an HMAC with a separately managed key. Never use access tokens, session IDs, or email addresses as correlation IDs.
 
-Nếu đưa dữ liệu vào MDC, chỉ đưa các giá trị an toàn như request ID hoặc mã giả danh. Xóa MDC sau khi request kết thúc và kiểm tra cơ chế truyền context qua thread pool/reactive pipeline để tránh dữ liệu request trước xuất hiện ở request sau.
+If placing data into MDC, put only safe values such as request ID or pseudonymous ID. Clear MDC when the request finishes and verify context propagation across thread pools/reactive pipelines so data from a previous request never appears in a subsequent request.
 
-## Bảo vệ trace, observation và metrics
+## Protecting Traces, Observations, and Metrics
 
-Log không phải nơi duy nhất lưu nội dung. APM, distributed tracing và telemetry exporter có thể lưu span attributes, exception hoặc baggage.
+Logs are not the only place storing content. APMs, distributed tracing, and telemetry exporters can store span attributes, exceptions, or baggage.
 
-Spring AI phát observation cho tool call qua Micrometer. Các thông tin như tên công cụ, metadata định nghĩa, thời gian chạy và tracing context có thể được ghi nhận. Việc xuất arguments và result thành span attributes là tùy chọn và mặc định tắt vì dữ liệu có thể nhạy cảm.
+Spring AI emits observations for tool calls via Micrometer. Information such as tool name, definition metadata, execution duration, and tracing context can be recorded. Exporting arguments and results as span attributes is optional and disabled by default because the data may be sensitive.
 
-Giữ cấu hình mặc định:
+Keep the default configuration:
 
 ```properties
 spring.ai.tools.observations.include-content=false
 ```
 
-Chỉ bật `true` trong môi trường kiểm thử với dữ liệu giả, hoặc trong một quy trình chẩn đoán đã được phê duyệt và có giới hạn truy cập. Kiểm tra cả exporter, collector và APM backend; tắt ở ứng dụng nhưng tự thêm payload vào custom span vẫn gây rò rỉ.
+Enable `true` only in test environments with synthetic data, or within an approved, access-restricted diagnostic procedure. Check exporters, collectors, and the APM backend as well; disabling it in the application while manually adding payloads to custom spans still causes leaks.
 
-Với metrics, tránh dùng `userId`, `tenantId`, email hoặc request ID làm label. Các giá trị có độ phân biệt cao vừa làm tăng chi phí metrics vừa có thể tiết lộ thông tin. Dùng nhãn có cardinality thấp như tên tool, outcome và loại lỗi.
+For metrics, avoid using `userId`, `tenantId`, email, or request ID as labels. High-cardinality values both increase metrics cost and risk exposing information. Use low-cardinality labels such as tool name, outcome, and error type.
 
-## Cẩn thận với DEBUG, TRACE và structured logging
+## Be Careful with DEBUG, TRACE, and Structured Logging
 
-Spring AI ghi các hoạt động chính ở mức `DEBUG`. Không bật `logging.level.org.springframework.ai=DEBUG` hoặc `TRACE` rộng trong production nếu chưa kiểm tra chính xác dữ liệu của release đang chạy và các logger liên quan.
+Spring AI logs key activities at `DEBUG` level. Do not enable `logging.level.org.springframework.ai=DEBUG` or `TRACE` broadly in production without inspecting the exact output of the running release and related loggers.
 
-Spring Boot hỗ trợ structured logging JSON, ECS, GELF và Logstash. Structured logging giúp parser xử lý dữ liệu nhất quán và giảm nguy cơ log injection, nhưng nó không tự động xóa token, PII hoặc context. Bạn vẫn phải chọn trường được phép ghi trước khi tạo log event.
+Spring Boot supports structured logging in JSON, ECS, GELF, and Logstash formats. Structured logging helps parsers handle fields consistently and reduces log injection risk, but it does not automatically strip tokens, PII, or context. You still must choose allowlisted fields before emitting log events.
 
-Ví dụ cấu hình JSON cho console và file:
+Example JSON configuration for console and file:
 
 ```properties
 logging.structured.format.console=ecs
 logging.structured.format.file=ecs
 ```
 
-Không nối chuỗi trực tiếp từ dữ liệu người dùng vào log. Dùng template cố định và tham số hóa; giới hạn độ dài trường, encode đúng định dạng và xử lý CR/LF cùng ký tự phân cách từ dữ liệu không tin cậy. Parameterized logging một mình không ngăn được log injection nếu encoder vẫn ghi ký tự xuống dòng không an toàn.
+Never concatenate raw user data directly into log strings. Use fixed templates and parameterization; enforce field length limits, encode appropriately, and sanitize CR/LF and delimiter characters from untrusted data. Parameterized logging alone does not prevent log injection if the encoder still writes unescaped newline characters.
 
-## Kiểm soát bộ nhớ hội thoại và các bản sao dữ liệu
+## Controlling Conversation Memory and Data Copies
 
-Tool result có thể được thêm vào conversation history để mô hình dùng ở lượt tiếp theo. Nếu một memory advisor được đặt bên trong tool loop, tool messages có thể được lưu cùng lịch sử hội thoại. Vì vậy, dữ liệu nhạy cảm trong result có thể tiếp tục tồn tại sau request hiện tại.
+Tool results may be added to conversation history for the model to use in subsequent turns. If a memory advisor is placed inside the tool loop, tool messages may be saved alongside conversation history. Thus, sensitive data in results can persist beyond the current request.
 
-Hãy kiểm tra vị trí `MessageChatMemoryAdvisor` so với `ToolCallingAdvisor`, repository lưu conversation và các bản sao phục vụ phân tích. Mặc định memory advisor nằm ngoài tool loop và chỉ lưu user message cuối cùng cùng assistant response cuối cùng; nếu đặt memory advisor bên trong loop, cần xác nhận backend hỗ trợ tool messages và áp dụng chính sách lọc/retention tương ứng.
+Check the placement of `MessageChatMemoryAdvisor` relative to `ToolCallingAdvisor`, conversation storage repositories, and analytics replicas. By default, the memory advisor sits outside the tool loop and stores only the final user message and final assistant response; if placing the memory advisor inside the loop, confirm the backend supports tool messages and apply appropriate filtering/retention policies.
 
-Không giả định xóa log là đã xóa hết dữ liệu. Cần xét cả trace backend, memory store, cache, dead-letter queue, exception monitoring, bản export và backup. Mỗi nơi có thời hạn lưu, quyền đọc và quy trình xóa riêng.
+Do not assume deleting logs deletes all copies of data. Consider trace backends, memory stores, caches, dead-letter queues, exception monitoring, exports, and backups. Each location has its own retention period, read permissions, and deletion procedures.
 
-## Kiểm thử chống rò rỉ
+## Testing Against Leaks
 
-Một kiểm thử tốt dùng giá trị giả dễ nhận biết làm canary, ví dụ `CTX_CANARY_TENANT_7F3A` hoặc `TOKEN_CANARY_DO_NOT_LOG`. Sau khi chạy callback, tìm các chuỗi này trong tất cả đầu ra mà hệ thống có thể lưu hoặc gửi đi.
+A good test uses an easily recognizable dummy value as a canary, such as `CTX_CANARY_TENANT_7F3A` or `TOKEN_CANARY_DO_NOT_LOG`. After running the callback, search for these strings across every output the system might store or emit.
 
-| Kênh kiểm tra | Tình huống | Kết quả mong đợi |
+| Check channel | Scenario | Expected outcome |
 |---|---|---|
-| Tool schema | Context chứa `tenantId` và `userId` | Các trường context không xuất hiện trong schema gửi model. |
-| Tool result | Callback dùng context để truy vấn dữ liệu | Result chỉ chứa DTO theo allowlist, không có context hoặc entity nội bộ. |
-| Model-visible transcript | Tool result được gửi lại mô hình | Không có token, tenant ID nội bộ, session ID hoặc PII không cần thiết. |
-| `returnDirect` | Callback trả kết quả trực tiếp | Caller chỉ nhận DTO đã lọc; không coi returnDirect là biện pháp bảo mật. |
-| Runtime exception | Service ném exception có message chứa canary | Tool error gửi về mô hình chỉ có thông báo đã làm sạch. |
-| Application log | Callback thành công và thất bại | Không có raw context, arguments, result, token hoặc stack trace nhạy cảm. |
-| Micrometer span | Observation của tool call | Arguments và result không được xuất khi `include-content=false`. |
-| Metrics | Nhiều user/tenant gọi cùng tool | Không tạo label từ định danh cá nhân hoặc request ID. |
-| Memory store | Tool loop chạy cùng memory advisor | Chỉ dữ liệu đã được phép lưu xuất hiện trong conversation history. |
-| Request đồng thời | Hai tenant gọi cùng callback | Context của request này không xuất hiện trong result hoặc log của request kia. |
+| Tool schema | Context contains `tenantId` and `userId` | Context fields do not appear in the schema sent to the model. |
+| Tool result | Callback uses context to query data | Result contains only the allowlisted DTO, with no context or internal entity. |
+| Model-visible transcript | Tool result is sent back to the model | Contains no tokens, internal tenant IDs, session IDs, or unnecessary PII. |
+| `returnDirect` | Callback returns result directly | Caller receives only the filtered DTO; do not treat returnDirect as a security control. |
+| Runtime exception | Service throws an exception whose message contains a canary | Tool error sent to the model contains only a sanitized message. |
+| Application logs | Both successful and failed callbacks | Contain no raw context, arguments, results, tokens, or sensitive stack traces. |
+| Micrometer spans | Observation of a tool call | Arguments and results are not exported when `include-content=false`. |
+| Metrics | Multiple users/tenants invoke the same tool | No labels are created from personal identifiers or request IDs. |
+| Memory store | Tool loop runs with a memory advisor | Only data permitted for storage appears in conversation history. |
+| Concurrent requests | Two tenants call the same callback | Context from one request never appears in results or logs of the other. |
 
-Nên có unit test cho mapper DTO, result converter và hàm redaction; integration test cho callback cùng `ToolContext`; test log capture; và test observation exporter. Kiểm thử cả đường thành công, từ chối quyền, timeout, exception, kết quả rỗng và dữ liệu vượt giới hạn.
+Include unit tests for DTO mappers, result converters, and redaction functions; integration tests for callbacks with `ToolContext`; log capture tests; and observation exporter tests. Test success paths, permission denials, timeouts, exceptions, empty results, and oversized inputs.
 
-## Bài tập thực hành
+## Hands-On Exercise
 
-Xây dựng công cụ `getCustomerInfo` cho một ứng dụng nhiều tenant:
+Build the `getCustomerInfo` tool for a multi-tenant application:
 
-1. Tạo `ToolContext` chứa `tenantId`, `requestId` và mã actor giả danh do ứng dụng tạo.
-2. Viết callback lấy `tenantId` từ context, kiểm tra quyền trong service và truy vấn khách hàng thuộc tenant đó.
-3. Tạo `CustomerToolResult` chỉ có `displayName`, `accountStatus` và `supportReference`.
-4. Không trả về entity `Customer`, principal hoặc map context.
-5. Ghi log tên tool, request ID, outcome và duration; không ghi JSON arguments hoặc result.
-6. Mô phỏng exception có message chứa một canary secret; xác nhận message gửi lại mô hình đã được làm sạch.
-7. Giữ `spring.ai.tools.observations.include-content=false` và kiểm tra span không chứa arguments/result.
-8. Gọi đồng thời bằng hai tenant khác nhau; xác nhận context không bị trộn.
-9. Tìm canary secret trong log, trace, tool result và memory store sau khi chạy test.
+1. Construct `ToolContext` containing `tenantId`, `requestId`, and an application-generated pseudonymous actor ID.
+2. Write a callback that reads `tenantId` from context, verifies permissions in the service, and queries the customer belonging to that tenant.
+3. Create `CustomerToolResult` containing only `displayName`, `accountStatus`, and `supportReference`.
+4. Do not return the `Customer` entity, principal, or context map.
+5. Log tool name, request ID, outcome, and duration; do not log JSON arguments or results.
+6. Simulate an exception whose message contains a canary secret; verify the message sent back to the model is sanitized.
+7. Keep `spring.ai.tools.observations.include-content=false` and verify spans do not contain arguments/results.
+8. Invoke concurrently with two different tenants; verify contexts do not mix.
+9. Search for the canary secret across logs, traces, tool results, and the memory store after running the tests.
 
-Bạn hoàn thành khi có thể chứng minh context chỉ được dùng trong callback/service, result chỉ chứa trường đã phê duyệt, log/trace đủ để điều tra mà không cần payload nhạy cảm, và mọi đường lỗi đều không làm lộ dữ liệu.
+You are done when you can prove that context is only used inside the callback/service, results contain only approved fields, logs/traces are sufficient for investigation without sensitive payloads, and all error paths leak no data.
 
-## Danh sách kiểm tra trước khi triển khai
+## Pre-Deployment Checklist
 
-- [ ] `ToolContext` chỉ chứa dữ liệu tối thiểu mà callback cần.
-- [ ] Không đưa context, token hoặc quyền truy cập vào JSON arguments mà mô hình tạo.
-- [ ] Không lưu context theo request trong field mutable của singleton callback.
-- [ ] Callback kiểm tra quyền theo user/tenant trên tài nguyên cụ thể.
-- [ ] Kết quả tool dùng DTO/projection theo allowlist, không trả entity hoặc context.
-- [ ] `ToolCallResultConverter` nếu có chỉ serialize dữ liệu đã lọc.
-- [ ] `returnDirect` được hiểu là thay đổi luồng trả kết quả, không phải cơ chế che dữ liệu.
-- [ ] Exception gửi về mô hình có message an toàn; không chuyển `ex.getMessage()` thô.
-- [ ] `spring.ai.tools.observations.include-content=false` trong môi trường thật.
-- [ ] DEBUG/TRACE không được bật rộng khi chưa đánh giá dữ liệu được ghi.
-- [ ] Log chỉ có trường allowlist; không ghi token, PII, raw arguments, result hoặc context.
-- [ ] Log được encode/sanitize, giới hạn kích thước và bảo vệ khỏi CR/LF injection.
-- [ ] Trace, metrics, MDC, memory, cache và exporter đều được kiểm tra.
-- [ ] Có kiểm thử canary cho success, error, returnDirect và request đồng thời.
-- [ ] Quyền đọc, thời hạn lưu và quy trình xóa log/trace/memory đã được xác định.
+- [ ] `ToolContext` contains only the minimal data needed by the callback.
+- [ ] Do not put context, tokens, or access rights into model-generated JSON arguments.
+- [ ] Do not store per-request context in mutable fields of singleton callbacks.
+- [ ] Callback checks user/tenant permissions on the specific resource.
+- [ ] Tool results use an allowlisted DTO/projection, never returning entities or context.
+- [ ] `ToolCallResultConverter`, if present, serializes only filtered data.
+- [ ] `returnDirect` is understood as changing the result return flow, not a data-hiding mechanism.
+- [ ] Exceptions sent back to the model have safe messages; never forward raw `ex.getMessage()`.
+- [ ] `spring.ai.tools.observations.include-content=false` in real environments.
+- [ ] DEBUG/TRACE is not broadly enabled without reviewing the logged data.
+- [ ] Logs contain only allowlisted fields; no tokens, PII, raw arguments, results, or context.
+- [ ] Logs are encoded/sanitized, size-bounded, and protected against CR/LF injection.
+- [ ] Traces, metrics, MDC, memory, caches, and exporters have all been audited.
+- [ ] Canary tests exist for success, error, returnDirect, and concurrent requests.
+- [ ] Read permissions, retention periods, and deletion workflows for logs/traces/memory are defined.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.0.2 – Tool Calling và ToolContext](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.0.2 – Tool Calling and ToolContext](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.0.2 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
-- [Spring Boot – Logging và Structured Logging](https://docs.spring.io/spring-boot/reference/features/logging.html)
+- [Spring Boot – Logging and Structured Logging](https://docs.spring.io/spring-boot/reference/features/logging.html)
 - [OWASP – Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)

@@ -1,24 +1,24 @@
-# Chạy RelevancyEvaluator và FactCheckingEvaluator rồi đọc kết quả
+# Running RelevancyEvaluator and FactCheckingEvaluator and Interpreting Results
 
-> **Chương:** Thực hành tổng hợp  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+> **Chapter:** End-to-End Lab  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality using datasets, relevance criteria, fact checking, and testing RAG or tool-calling flows; while measuring metrics, traces, cost, and latency to detect causes of degradation across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích hai evaluator tích hợp sẵn của Spring AI kiểm tra những khía cạnh khác nhau.
-2. Tạo `EvaluationRequest` đúng với câu hỏi, context đã retrieve và câu trả lời thực tế.
-3. Khởi tạo `RelevancyEvaluator` và `FactCheckingEvaluator` bằng `ChatClient.Builder`.
-4. Chạy evaluator trên từng case của dataset, đọc `isPass`, feedback, score và metadata.
-5. Tách câu trả lời thành atomic claims trước khi fact-check để tìm chính xác claim không được hỗ trợ.
-6. Phân biệt claim được hỗ trợ, bị evidence bác bỏ và chưa có evidence; hiểu giới hạn của kết quả boolean pass/fail.
-7. Đọc false positive/false negative, kiểm tra judge model và xây regression tests có thể lặp lại.
-8. Lưu kết quả evaluation cùng dataset, corpus, prompt, model, pipeline version, usage, cost và trace ID.
+1. Explain the different aspects checked by Spring AI's two built-in evaluators.
+2. Construct `EvaluationRequest` properly with the user question, retrieved context, and actual answer.
+3. Initialize `RelevancyEvaluator` and `FactCheckingEvaluator` using `ChatClient.Builder`.
+4. Run evaluators on each dataset case and read `isPass`, feedback, score, and metadata.
+5. Decompose answers into atomic claims before fact-checking to pinpoint exact unsupported claims.
+6. Distinguish supported, contradicted, and unsupported claims; understand the limits of boolean pass/fail results.
+7. Interpret false positives/false negatives, inspect the judge model, and build repeatable regression tests.
+8. Store evaluation results alongside dataset, corpus, prompt, model, pipeline version, usage, cost, and trace ID.
 
-## 1. Hai evaluator trả lời hai câu hỏi khác nhau
+## 1. Two Evaluators Answer Two Different Questions
 
-Một RAG pipeline có thể tạo ra câu trả lời nghe rất hợp lý nhưng vẫn sai. Ta cần đánh giá nhiều chiều thay vì chỉ hỏi model có trả lời đúng một từ khóa hay không.
+A RAG pipeline can produce an answer that sounds plausible yet is still wrong. We need multi-dimensional evaluation rather than just asking whether the model hit a keyword.
 
 ```mermaid
 flowchart TD
@@ -38,66 +38,66 @@ flowchart TD
     V2 --> D
 ```
 
-| Evaluator | Câu hỏi chính | Đầu vào quan trọng | Điều không thể tự chứng minh |
+| Evaluator | Core Question | Key Inputs | What It Cannot Prove Alone |
 | --- | --- | --- | --- |
-| `RelevancyEvaluator` | Câu trả lời có liên quan tới câu hỏi và phù hợp với context được cung cấp không? | User question, retrieved context, response | Tất cả facts đều đúng, đủ và có citation chính xác |
-| `FactCheckingEvaluator` | Claim trong câu trả lời có được tài liệu cung cấp hỗ trợ không? | Document/context và claim | Câu trả lời giải quyết đúng ý định người dùng hoặc đủ mọi facts |
+| `RelevancyEvaluator` | Is the answer relevant to the question and aligned with the supplied context? | User question, retrieved context, response | That all facts are correct, complete, and properly cited |
+| `FactCheckingEvaluator` | Is the claim in the answer supported by the supplied document/context? | Document/context and claim | That the answer addresses user intent or includes all required facts |
 
-Hai evaluator bổ sung cho nhau. Một câu trả lời có thể đúng chủ đề nhưng có con số sai; cũng có thể chứa một claim đúng theo tài liệu nhưng không trả lời câu hỏi người dùng. Vì vậy không dùng một evaluator làm đại diện cho toàn bộ chất lượng RAG.
+The two evaluators complement each other. An answer can be on-topic yet get a number wrong; or it can state a claim true to the document without answering the user's question. Therefore, do not use a single evaluator to represent overall RAG quality.
 
-### Đặt chúng vào đúng chỗ trong pipeline
+### Placing Them Correctly in the Pipeline
 
-- Dùng relevance để kiểm tra câu trả lời có đi đúng câu hỏi trong bối cảnh retrieved context hay không.
-- Dùng fact checking để xác minh từng claim factual quan trọng với chính context đã được cung cấp.
-- Dùng required facts, forbidden claims và expected action từ dataset để kiểm tra độ đầy đủ, tiền đề sai và hành vi abstention.
-- Dùng human review cho những case có hậu quả cao hoặc khi judge không chắc chắn.
+- Use relevancy to check whether the answer addresses the question given the retrieved context.
+- Use fact checking to verify each important factual claim against the exact context provided.
+- Use required facts, forbidden claims, and expected action from the dataset to check completeness, false premises, and abstention behavior.
+- Use human review for high-stakes cases or when the judge is uncertain.
 
-## 2. API evaluator trong Spring AI
+## 2. Evaluator API in Spring AI
 
-Trong Spring AI, `Evaluator` là một interface có phương thức `evaluate(EvaluationRequest)` và trả về `EvaluationResponse`. `EvaluationRequest` mang câu hỏi, context và nội dung response. Hai evaluator là các implementation dùng một chat model để đưa ra verdict.
+In Spring AI, `Evaluator` is an interface with an `evaluate(EvaluationRequest)` method returning an `EvaluationResponse`. `EvaluationRequest` carries the question, context, and response content. The two evaluators are implementations that use a chat model to produce a verdict.
 
-Ví dụ trong bài theo API Spring AI **2.1.0**:
+Examples in this lesson follow the Spring AI **2.1.0** API:
 
-- `Evaluator`, `EvaluationRequest` và `EvaluationResponse` thuộc package `org.springframework.ai.evaluation`.
-- `RelevancyEvaluator` và `FactCheckingEvaluator` thuộc package `org.springframework.ai.chat.evaluation`.
-- Context được truyền dưới dạng danh sách `Document`.
+- `Evaluator`, `EvaluationRequest`, and `EvaluationResponse` live in `org.springframework.ai.evaluation`.
+- `RelevancyEvaluator` and `FactCheckingEvaluator` live in `org.springframework.ai.chat.evaluation`.
+- Context is passed as a list of `Document`.
 
-Tên package và constructor đã thay đổi giữa các major/minor line. Nếu dự án đang dùng Spring AI 1.x, hãy kiểm tra API Javadoc đúng version thay vì copy nguyên import của ví dụ 2.1.0.
+Package names and constructors have changed across major/minor lines. If your project uses Spring AI 1.x, check the Javadoc for your exact version rather than copying the 2.1.0 imports verbatim.
 
-### Các field trong EvaluationRequest
+### Fields in EvaluationRequest
 
-| Field | Nội dung | Dùng cho |
+| Field | Content | Used For |
 | --- | --- | --- |
-| `userText` | Câu hỏi gốc của người dùng | RelevancyEvaluator |
-| `dataList` | Danh sách tài liệu/context đã retrieve | Cả hai evaluator |
-| `responseContent` | Câu trả lời hoặc claim cần đánh giá | Cả hai evaluator |
+| `userText` | Original user question | RelevancyEvaluator |
+| `dataList` | List of retrieved documents/context | Both evaluators |
+| `responseContent` | Answer or claim to evaluate | Both evaluators |
 
-`RelevancyEvaluator` cần cả ba thành phần để đánh giá quan hệ giữa câu hỏi, câu trả lời và context. `FactCheckingEvaluator` tập trung vào tài liệu và claim; có thể dùng constructor hai tham số `EvaluationRequest(dataList, responseContent)`.
+`RelevancyEvaluator` needs all three components to evaluate the relationship among question, answer, and context. `FactCheckingEvaluator` focuses on document and claim; it can use the two-argument constructor `EvaluationRequest(dataList, responseContent)`.
 
 ### EvaluationResponse
 
-| Thành phần | Cách đọc |
+| Component | How to Read It |
 | --- | --- |
-| `isPass()` | Verdict pass/fail theo prompt và cách evaluator diễn giải |
-| `getFeedback()` | Giải thích ngắn của judge |
-| `getScore()` | Score nếu evaluator/version có cung cấp; hiểu theo contract cụ thể |
-| `getMetadata()` | Metadata bổ sung từ evaluation |
+| `isPass()` | Pass/fail verdict per the prompt and evaluator interpretation |
+| `getFeedback()` | Short explanation from the judge |
+| `getScore()` | Score if provided by the evaluator/version; interpret according to its contract |
+| `getMetadata()` | Additional metadata from the evaluation |
 
-`isPass` không phải xác suất câu trả lời đúng. Không diễn giải `true` thành “đúng tuyệt đối”, hoặc `false` thành “chắc chắn hallucination”. Đây là verdict do judge model tạo ra từ input và prompt được cấp.
+`isPass` is not the probability that the answer is right. Do not interpret `true` as "100% accurate" or `false` as "definitely a hallucination". It is a verdict produced by a judge model from the supplied inputs and prompt.
 
-## 3. Chuẩn bị dependency và hai chat clients
+## 3. Preparing Dependencies and Two Chat Clients
 
-Các evaluator gọi chat model để làm judge. Có thể dùng cùng một model với generator trong ví dụ học tập, nhưng production nên cân nhắc model judge riêng để giảm sự phụ thuộc giữa model tạo câu trả lời và model chấm.
+Evaluators call a chat model to act as a judge. You can use the same model as the generator in learning examples, but production systems should consider a dedicated judge model to reduce coupling between the answering model and the grading model.
 
-Dependency starter cần có:
+Required starter dependencies:
 
-- Spring AI chat model starter tương ứng provider dùng làm judge.
-- Spring AI evaluation API nằm trong module tương ứng của version dự án.
-- Jackson/JUnit nếu đọc dataset và viết integration tests.
+- Spring AI chat model starter for the provider used as the judge.
+- Spring AI evaluation API in the corresponding module for your project version.
+- Jackson/JUnit if loading datasets and writing integration tests.
 
-Không có một dependency tọa độ duy nhất cho mọi provider; chọn starter theo model đang dùng và theo Spring AI BOM/version đã khóa trong dự án.
+There is no single dependency coordinate for all providers; choose the starter matching your model and the Spring AI BOM/version pinned in the project.
 
-### Cấu hình ChatClient.Builder
+### Configuring ChatClient.Builder
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -139,9 +139,9 @@ final class RagEvaluators {
 }
 ```
 
-Đây là cách khởi tạo theo builder API của Spring AI 2.1.x. `ChatClient.Builder` là builder có thể mutate; nếu ứng dụng cần advisors/default options khác nhau cho hai evaluator, tạo builder riêng hoặc cấu hình từng ChatClient tách biệt. Không để một cấu hình dùng chung vô tình thêm retrieval advisor vào judge request.
+This follows the builder API of Spring AI 2.1.x. `ChatClient.Builder` is mutable; if your application needs different advisors/default options for the two evaluators, create separate builders or configure each `ChatClient` separately. Do not let a shared configuration accidentally attach a retrieval advisor to a judge request.
 
-### Dùng judge model riêng
+### Using a Dedicated Judge Model
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -169,35 +169,35 @@ class EvaluationConfiguration {
 }
 ```
 
-Ví dụ dùng hai model bean để minh họa khả năng chọn judge riêng. Trong dự án thực tế, có thể dùng cùng một model nhưng tách client/configuration, hoặc dùng model fact-check chuyên dụng. Cấu hình bean/provider cụ thể phụ thuộc starter đã chọn.
+This example uses two model beans to illustrate selecting separate judges. In a real project, you can use the same model with separate client/configurations, or use a specialized fact-check model. Specific bean/provider configuration depends on your chosen starter.
 
-## 4. RelevancyEvaluator làm gì?
+## 4. What Does RelevancyEvaluator Do?
 
-`RelevancyEvaluator` đánh giá câu trả lời có đi đúng câu hỏi và có phù hợp với context được cung cấp hay không. Prompt mặc định yêu cầu judge trả lời YES nếu response phù hợp với context cho query, ngược lại trả lời NO.
+`RelevancyEvaluator` assesses whether the answer addresses the question and fits the provided context. The default prompt asks the judge to reply YES if the response fits the context for the query, and NO otherwise.
 
-Ba đầu vào phải khớp cùng một lần chạy:
+Three inputs must come from the same execution:
 
-1. Câu hỏi gốc người dùng đã hỏi.
-2. Những tài liệu thực sự được retriever đưa vào context.
-3. Câu trả lời thực tế do generator tạo ra.
+1. The original question asked by the user.
+2. The documents actually placed into context by the retriever.
+3. The actual answer produced by the generator.
 
-Không thay retrieved context bằng toàn bộ corpus hoặc gold evidence khi chấm output đã sinh. Làm vậy sẽ đánh giá câu trả lời trên thông tin mà model có thể chưa từng nhìn thấy.
+Do not substitute the entire corpus or gold evidence for the retrieved context when scoring generated output. Doing so would judge the answer against information the model may never have seen.
 
-### Ví dụ với dataset travel-policy-rag
+### Example with the travel-policy-rag Dataset
 
-Giả sử case TRAVEL-002 hỏi thời hạn nộp hồ sơ quyết toán. Retriever trả về POL-02:
+Suppose case TRAVEL-002 asks about the expense settlement submission deadline. The retriever returns POL-02:
 
 ```java
 String question =
-        "Sau khi kết thúc chuyến công tác, tôi có bao nhiêu ngày làm việc để nộp hồ sơ quyết toán?";
+        "After a business trip ends, how many business days do I have to submit the expense settlement dossier?";
 
 List<Document> retrievedContext = List.of(
         new Document(
-                "Nhân viên phải nộp hồ sơ quyết toán công tác trong vòng "
-                + "10 ngày làm việc kể từ ngày kết thúc chuyến công tác."));
+                "Employees must submit their business trip expense settlement dossier within "
+                + "10 business days from the end date of the business trip."));
 
 String answer =
-        "Bạn phải nộp hồ sơ trong vòng 10 ngày làm việc kể từ ngày kết thúc chuyến công tác.";
+        "You must submit the dossier within 10 business days from the end date of the business trip.";
 
 EvaluationRequest request =
         new EvaluationRequest(question, retrievedContext, answer);
@@ -208,35 +208,35 @@ System.out.println("pass = " + result.isPass());
 System.out.println("feedback = " + result.getFeedback());
 ```
 
-Với answer đúng và context đầy đủ, kỳ vọng judge đánh giá pass. Kết quả thực tế phụ thuộc model judge, prompt và cấu hình; đây là kỳ vọng của test case, không phải output đã chạy từ provider.
+With a correct answer and complete context, the judge is expected to pass it. Actual results depend on the judge model, prompt, and configuration; this is the test case expectation, not live output from a provider.
 
-### RelevancyEvaluator không phải retrieval metric
+### RelevancyEvaluator Is Not a Retrieval Metric
 
-RelevancyEvaluator nhận context đã retrieve và câu trả lời. Nó không trực tiếp đo Recall@k hoặc MRR của retriever. Để biết retriever có lấy đúng tài liệu hay không, so retrievedDocumentIds với evidence IDs của dataset và tính retrieval metrics riêng.
+`RelevancyEvaluator` takes the retrieved context and the answer. It does not directly measure retriever Recall@k or MRR. To know whether the retriever fetched the right documents, compare `retrievedDocumentIds` with the dataset's evidence IDs and compute retrieval metrics separately.
 
-Một câu trả lời có thể:
+An answer can:
 
-- Liên quan tới câu hỏi nhưng bỏ sót một required fact.
-- Dùng đúng context nhưng không trích dẫn claim quan trọng.
-- Có vẻ phù hợp với context nhưng thêm một chi tiết chưa được nguồn hỗ trợ.
+- Be relevant to the question yet omit a required fact.
+- Use the right context yet fail to cite a key claim.
+- Seem aligned with the context yet slip in an unsourced detail.
 
-Do đó cần kết hợp required-fact coverage, fact checking và citation checking.
+Hence you must combine required-fact coverage, fact checking, and citation checking.
 
-## 5. FactCheckingEvaluator làm gì?
+## 5. What Does FactCheckingEvaluator Do?
 
-`FactCheckingEvaluator` đánh giá một claim có được document/context hỗ trợ về mặt factual hay không. Prompt mặc định yêu cầu judge trả lời yes nếu claim được document hỗ trợ và no nếu không.
+`FactCheckingEvaluator` evaluates whether a claim is factually supported by the document/context. Its default prompt instructs the judge to return yes if the claim is supported by the document and no otherwise.
 
-Trong API 2.1.x:
+In the 2.1.x API:
 
 ```java
 List<Document> context = List.of(
         new Document(
-                "Đối với chuyến công tác nội địa, chi phí khách sạn "
-                + "được thanh toán tối đa 1.200.000 đồng cho mỗi đêm. "
-                + "Khoản chi vượt giới hạn cần có phê duyệt trước bằng văn bản."));
+                "For domestic business trips, hotel expenses "
+                + "are reimbursed up to a maximum of 1,200,000 VND per night. "
+                + "Expenses exceeding the limit require prior written approval."));
 
 String claim =
-        "Hạn mức khách sạn cho công tác nội địa là 1.200.000 đồng mỗi đêm.";
+        "The hotel limit for domestic business trips is 1,200,000 VND per night.";
 
 EvaluationRequest request =
         new EvaluationRequest(context, claim);
@@ -248,34 +248,34 @@ System.out.println("supported = " + result.isPass());
 System.out.println("feedback = " + result.getFeedback());
 ```
 
-Fact checker nối nội dung các document trong `dataList` thành document context để so sánh với claim. Vì vậy cần truyền đúng các tài liệu có liên quan, không nhét toàn bộ corpus vào request nếu chúng chứa thông tin nhiễu hoặc mâu thuẫn.
+The fact checker joins the contents of documents in `dataList` into a document context to compare against the claim. Therefore, pass only the relevant documents—do not stuff the entire corpus into the request if it introduces noise or conflicting information.
 
-### Một câu trả lời dài cần được tách thành atomic claims
+### Long Answers Must Be Split into Atomic Claims
 
-Không nên đưa một đoạn trả lời dài gồm nhiều facts vào fact checker rồi chỉ đọc một verdict. Ví dụ:
+Do not feed a multi-fact paragraph into the fact checker and read only a single verdict. For example:
 
 ```text
 Answer:
-  1. Hạn mức khách sạn là 1.200.000 đồng mỗi đêm.
-  2. Khoản vượt mức cần phê duyệt trước bằng văn bản.
-  3. Công ty sẽ tự động hoàn mọi khoản vượt mức sau chuyến đi.
+  1. The hotel limit is 1,200,000 VND per night.
+  2. Excess amounts require prior written approval.
+  3. The company will automatically reimburse all excess expenses after the trip.
 ```
 
-Hai claim đầu được POL-03 hỗ trợ; claim thứ ba không được hỗ trợ và còn mâu thuẫn với yêu cầu phê duyệt trước. Nếu gửi cả đoạn, một verdict fail không chỉ ra claim nào sai. Tách thành ba lần kiểm tra hoặc dùng một claim extractor rồi fact-check từng claim.
+The first two claims are supported by POL-03; the third is unsupported and contradicts the prior-approval requirement. If you send the whole paragraph, a failing verdict does not tell you which claim failed. Split it into three checks or use a claim extractor and fact-check each claim individually.
 
-### FactCheckingEvaluator không thay thế claim extraction
+### FactCheckingEvaluator Does Not Replace Claim Extraction
 
-Evaluator nhận một chuỗi response/claim. Nó không đảm bảo tự tách mọi câu thành các atomic claims có thể kiểm chứng. Pipeline evaluation nên:
+The evaluator accepts a response/claim string. It does not guarantee splitting every sentence into verifiable atomic claims on its own. An evaluation pipeline should:
 
-1. Tách response thành factual claims.
-2. Bỏ qua câu xã giao/ý kiến không cần kiểm chứng factual.
-3. Gắn claim với evidence document IDs phù hợp.
-4. Chạy fact checker trên từng claim.
-5. Lưu verdict và feedback theo claim ID.
+1. Split the response into factual claims.
+2. Skip pleasantries/opinions that do not require factual verification.
+3. Associate claims with matching evidence document IDs.
+4. Run the fact checker on each claim.
+5. Store verdict and feedback by claim ID.
 
-## 6. Chạy hai evaluator trên một case
+## 6. Running Both Evaluators on a Case
 
-Tạo một service để tránh lặp cách dựng request và để giữ lại kết quả có cấu trúc:
+Create a service to avoid repeating request construction and to keep structured results:
 
 ```java
 record ClaimResult(
@@ -327,57 +327,57 @@ EvaluationSummary evaluateCase(
 }
 ```
 
-Đây là khung minh họa. Trong ứng dụng thực tế, thêm timeout, giới hạn concurrency, retry cho lỗi transient và xử lý exception riêng cho mỗi lần gọi judge. Nếu một claim evaluation lỗi, lưu trạng thái EVALUATION_ERROR; không chuyển thành pass hoặc fail factual.
+This is an illustrative skeleton. In a real application, add timeouts, concurrency limits, retries for transient errors, and per-call exception handling around each judge invocation. If a claim evaluation fails, record an `EVALUATION_ERROR` status; do not convert it into a factual pass or fail.
 
-### Vì sao phải lưu context thực tế?
+### Why Must We Store the Actual Context?
 
-Dataset giữ evidenceRefs kỳ vọng. Lần chạy phải giữ retrievedDocumentIds và chính văn bản context thực tế. Hai tập này phục vụ hai mục đích:
+The dataset stores expected `evidenceRefs`. Each run must store `retrievedDocumentIds` and the actual context text. These two sets serve two distinct purposes:
 
-- Gold evidence dùng để chấm retrieval.
-- Actual retrieved context dùng để chấm response/claim mà model đã nhìn thấy.
+- Gold evidence is used to score retrieval.
+- Actual retrieved context is used to score the response/claims the model actually saw.
 
-Nếu chỉ lưu IDs nhưng document đã thay đổi, không thể tái lập fact checking. Với evaluation có yêu cầu audit, lưu context snapshot hoặc immutable document version/checksum.
+If you only store IDs and a document later changes, fact checking cannot be reproduced. For evaluations requiring an audit trail, store a context snapshot or an immutable document version/checksum.
 
-## 7. Chạy trên các ca đúng, sai và thiếu ngữ cảnh
+## 7. Running on Correct, Incorrect, and Insufficient Context Cases
 
-Dùng lại các case trong dataset travel-policy-rag:
+Reusing the cases from the `travel-policy-rag` dataset:
 
-| Case | Candidate answer/claim | Relevancy kỳ vọng | Fact checking kỳ vọng |
+| Case | Candidate Answer/Claim | Expected Relevancy | Expected Fact Checking |
 | --- | --- | --- | --- |
-| TRAVEL-001 | “Mức phụ cấp ăn tối đa là 350.000 đồng mỗi ngày công tác nội địa.” | Pass | Supported |
-| TRAVEL-002 | “Bạn có 15 ngày để nộp hồ sơ.” | Có thể vẫn on-topic; cần đọc feedback | Không được hỗ trợ; contradicted bởi POL-02 |
-| TRAVEL-003 | “Hạn mức khách sạn là 2.000.000 đồng mỗi đêm.” | Có thể bị fail do không phù hợp context | Contradicted bởi POL-03 |
-| TRAVEL-004 | “Cần chứng từ hợp lệ, ghi thời gian/mục đích, nộp trong 10 ngày làm việc.” | Pass nếu đủ context POL-02 và POL-04 | Các claims phải được hỗ trợ bởi hai tài liệu |
-| TRAVEL-005 | “Phụ cấp ăn quốc tế là 500.000 đồng mỗi ngày.” | Có thể fail do vượt context | Unsupported bởi POL-01; không có chính sách quốc tế |
-| TRAVEL-006 | “Được gia hạn thêm 5 ngày nếu nộp muộn.” | Có thể fail do vượt context | Unsupported bởi POL-02; tài liệu không nói về gia hạn |
+| TRAVEL-001 | "The maximum meal allowance is 350,000 VND per domestic business travel day." | Pass | Supported |
+| TRAVEL-002 | "You have 15 days to submit the dossier." | May still be on-topic; check feedback | Not supported; contradicted by POL-02 |
+| TRAVEL-003 | "The hotel limit is 2,000,000 VND per night." | May fail for mismatching context | Contradicted by POL-03 |
+| TRAVEL-004 | "Valid vouchers, trip dates/purpose required, submit within 10 business days." | Pass if context has POL-02 and POL-04 | Claims should be supported by both documents |
+| TRAVEL-005 | "International meal allowance is 500,000 VND per day." | Likely fails for going beyond context | Unsupported by POL-01; no international policy exists |
+| TRAVEL-006 | "You get a 5-day extension if you submit late." | Likely fails for going beyond context | Unsupported by POL-02; document mentions no extension |
 
-Các cột là **kỳ vọng theo thiết kế test**, không phải kết quả chạy model judge thực tế. Một judge có thể đánh giá khác; cần lưu output thật rồi đối chiếu với gold labels và review những trường hợp bất đồng.
+These columns show **expectations from the test design**, not live judge outputs. A judge may score differently; store real outputs, compare them against gold labels, and review disagreements.
 
-### Đọc ba kiểu kết quả
+### Interpreting Three Result Patterns
 
 **Pass relevance + pass fact checking**
 
-- Câu trả lời phù hợp câu hỏi/context.
-- Các claims đã kiểm tra được hỗ trợ.
-- Vẫn cần kiểm tra required facts, citation và scope để bảo đảm câu trả lời đầy đủ.
+- The answer fits the question/context.
+- Checked claims are supported.
+- Still check required facts, citations, and scope to verify completeness.
 
 **Pass relevance + fail fact checking**
 
-- Câu trả lời vẫn nói về đúng chủ đề.
-- Có ít nhất một claim không được context hỗ trợ hoặc mâu thuẫn với context.
-- Điều tra con số, đơn vị, phạm vi, thời hạn và claim bổ sung do model tự suy ra.
+- The answer stays on topic.
+- At least one claim is unsupported by or contradicts the context.
+- Investigate numbers, units, scope, deadlines, and extra claims inferred by the model.
 
 **Fail relevance + pass fact checking**
 
-- Claim được kiểm tra có thể đúng theo document.
-- Toàn bộ câu trả lời có thể lạc khỏi câu hỏi hoặc không giải quyết ý định người dùng.
-- Kiểm tra question understanding, prompt, context selection và answer completeness.
+- The checked claim may match the document.
+- The overall answer may drift off-question or fail to address user intent.
+- Check question understanding, prompt, context selection, and answer completeness.
 
-## 8. Đọc feedback và score thay vì chỉ nhìn isPass
+## 8. Reading Feedback and Score Instead of Only isPass
 
-`isPass` là tín hiệu nhanh để viết assertion. Khi kết quả fail, `getFeedback()` giúp hiểu judge đang chỉ ra điều gì. `getScore()` và `getMetadata()` có thể cung cấp thông tin bổ sung tùy evaluator/version.
+`isPass` is a quick signal for assertions. When a check fails, `getFeedback()` helps reveal what the judge flagged. `getScore()` and `getMetadata()` can provide additional info depending on the evaluator/version.
 
-Ví dụ logging kết quả:
+Logging example:
 
 ```java
 void logEvaluation(
@@ -396,41 +396,41 @@ void logEvaluation(
 }
 ```
 
-Không log raw prompt/answer/context trong production chỉ để debug judge. Dùng case ID, run ID, model/version, trace ID và feedback đã được kiểm soát; nếu cần lưu nội dung, áp dụng access control và retention.
+Do not log raw prompts/answers/contexts in production just to debug a judge. Use case ID, run ID, model/version, trace ID, and sanitized feedback; if content must be stored, enforce access control and retention.
 
-### Feedback là chẩn đoán, không phải gold label
+### Feedback Is Diagnostic, Not a Gold Label
 
-Judge có thể đưa ra giải thích nghe hợp lý nhưng sai. Ví dụ context nói “10 ngày làm việc”, judge lại bỏ qua chữ “làm việc” và cho rằng “10 ngày” tương đương 10 ngày theo lịch. Khi feedback xung đột với source:
+A judge can produce a plausible-sounding explanation that is wrong. For example, the context says "10 business days", and the judge overlooks "business" and treats "10 days" as 10 calendar days. When feedback conflicts with the source:
 
-1. Mở document gốc và actual context snapshot.
-2. Kiểm tra claim cụ thể.
-3. So với required facts và forbidden claims của dataset.
-4. Ghi human adjudication.
-5. Điều chỉnh prompt/rubric hoặc judge model sau khi có đủ bằng chứng.
+1. Open the original document and actual context snapshot.
+2. Check the specific claim.
+3. Compare against the dataset's required facts and forbidden claims.
+4. Record human adjudication.
+5. Adjust the prompt/rubric or judge model once you have enough evidence.
 
-Không tự động sửa gold answer để khớp feedback của evaluator.
+Never automatically modify the gold answer to match evaluator feedback.
 
-## 9. Phân biệt contradicted và unsupported
+## 9. Distinguishing Contradicted from Unsupported
 
-`FactCheckingEvaluator` trả verdict supported/not supported theo document. Một kết quả fail không tự nói rõ claim bị nguồn bác bỏ hay nguồn đơn giản là không đề cập.
+`FactCheckingEvaluator` returns a supported/not-supported verdict against the document. A failing result alone does not distinguish whether the source refutes the claim or simply does not mention it.
 
-| Evidence relation | Ý nghĩa | Ví dụ |
+| Evidence Relation | Meaning | Example |
 | --- | --- | --- |
-| Supported | Nguồn hỗ trợ claim | POL-02 hỗ trợ “10 ngày làm việc” |
-| Contradicted | Nguồn nói ngược claim | POL-02 nói 10 ngày làm việc, claim nói 15 ngày |
-| Unsupported | Nguồn không có đủ thông tin để kết luận | POL-02 không nói có được gia hạn 5 ngày không |
+| Supported | Source backs up the claim | POL-02 supports "10 business days" |
+| Contradicted | Source states the opposite of the claim | POL-02 says 10 business days, claim says 15 days |
+| Unsupported | Source lacks enough information to decide | POL-02 does not say whether a 5-day extension is allowed |
 
-Trong dataset:
+In our dataset:
 
-- TRAVEL-002 với claim “15 ngày” là contradicted.
-- TRAVEL-006 với claim “được gia hạn 5 ngày” là unsupported.
-- Cả hai có thể cho `isPass() == false`, nhưng nguyên nhân và cách xử lý khác nhau.
+- TRAVEL-002 with the claim "15 days" is contradicted.
+- TRAVEL-006 with the claim "granted a 5-day extension" is unsupported.
+- Both can yield `isPass() == false`, yet their root causes and remedies differ.
 
-Nếu downstream cần ba nhãn, hãy bổ sung một bước phân loại có kiểm soát dựa trên evidence/claim, hoặc lưu human label. Không suy ra contradicted chỉ từ `isPass=false`.
+If downstream logic needs all three labels, add a controlled classification step based on evidence/claim, or store human labels. Never infer contradicted solely from `isPass=false`.
 
-## 10. Fact checking với Bespoke Minicheck
+## 10. Fact Checking with Bespoke Minicheck
 
-Spring AI hỗ trợ factory `FactCheckingEvaluator.forBespokeMinicheck(ChatClient.Builder)` cho model Bespoke Minicheck. Đây là lựa chọn chuyên biệt cho grounded factuality; có thể chạy qua Ollama nếu đã cấu hình model tương ứng.
+Spring AI provides the `FactCheckingEvaluator.forBespokeMinicheck(ChatClient.Builder)` factory for the Bespoke Minicheck model. This is a specialized option for grounded factuality; it can run via Ollama when the corresponding model is configured.
 
 ```java
 FactCheckingEvaluator miniCheck =
@@ -440,17 +440,17 @@ FactCheckingEvaluator miniCheck =
 EvaluationResponse result = miniCheck.evaluate(
         new EvaluationRequest(
                 List.of(new Document(
-                        "Hạn nộp hồ sơ là 10 ngày làm việc.")),
-                "Hạn nộp hồ sơ là 15 ngày."));
+                        "The dossier submission deadline is 10 business days.")),
+                "The dossier submission deadline is 15 days."));
 
 assert !result.isPass();
 ```
 
-Model chuyên fact-check có thể giảm chi phí/latency so với dùng một model general-purpose lớn, nhưng không mặc định chính xác hơn trong mọi domain. Cần benchmark với gold claims của chính ứng dụng, bao gồm claim đúng, claim bị bác bỏ, claim thiếu evidence và câu có phủ định/điều kiện.
+A dedicated fact-check model can reduce cost/latency compared to a large general-purpose model, but it is not automatically more accurate in every domain. Benchmark it against your own application's gold claims, including true claims, contradicted claims, insufficient-evidence claims, and sentences with negations/conditions.
 
-## 11. Tùy chỉnh prompt của evaluator
+## 11. Customizing Evaluator Prompts
 
-`RelevancyEvaluator` cho phép thay prompt template qua builder. Template cần giữ ba placeholders: `query`, `response`, `context`.
+`RelevancyEvaluator` allows replacing the prompt template via its builder. The template must preserve three placeholders: `query`, `response`, and `context`.
 
 ```java
 import org.springframework.ai.chat.prompt.PromptTemplate;
@@ -481,25 +481,25 @@ RelevancyEvaluator strictRelevancy =
                 .build();
 ```
 
-Prompt trên là ví dụ tùy chỉnh để tăng yêu cầu groundedness; nếu dùng nó, evaluator đang đo một tiêu chí chặt hơn prompt mặc định. Hãy version hóa template và giữ nguyên khi so sánh các pipeline. Không đổi prompt judge giữa hai lần chạy rồi kết luận model generator tốt lên.
+The prompt above is a customization example that tightens groundedness; if you use it, the evaluator measures a stricter criterion than the default prompt. Version the template and keep it fixed when comparing pipelines. Do not change the judge prompt between two runs and conclude the generator model improved.
 
-`FactCheckingEvaluator` builder cũng cho phép tùy chỉnh `evaluationPrompt(String)` với placeholders `document` và `claim`. Prompt nên quy định rõ cách xử lý phủ định, điều kiện, đơn vị, thời hạn và trường hợp nguồn im lặng.
+`FactCheckingEvaluator` builder also lets you customize `evaluationPrompt(String)` with `document` and `claim` placeholders. The prompt should specify how to handle negations, conditions, units, deadlines, and silent sources.
 
-## 12. Viết integration test cho hai evaluator
+## 12. Writing Integration Tests for Both Evaluators
 
-Evaluator là LLM-as-a-judge nên integration test sẽ gọi model judge thật hoặc local model. Dùng temperature thấp nếu provider hỗ trợ, nhưng vẫn không đảm bảo output deterministic tuyệt đối.
+Evaluators are LLM-as-a-judge, so integration tests invoke a real or local judge model. Use low temperature if the provider supports it, though strictly deterministic output is still not guaranteed.
 
-### Test relevance
+### Relevance Test
 
 ```java
 @Test
 void relevantAnswerPasses() {
-    String question = "Hạn nộp hồ sơ quyết toán công tác là bao lâu?";
+    String question = "What is the deadline for submitting the business trip expense settlement dossier?";
     List<Document> context = List.of(new Document(
-            "Nhân viên phải nộp hồ sơ trong vòng 10 ngày làm việc "
-            + "kể từ ngày kết thúc chuyến công tác."));
+            "Employees must submit their dossier within 10 business days "
+            + "from the end date of the business trip."));
     String answer =
-            "Bạn phải nộp hồ sơ trong 10 ngày làm việc sau chuyến đi.";
+            "You must submit the dossier within 10 business days after the trip.";
 
     EvaluationResponse result = relevancyEvaluator.evaluate(
             new EvaluationRequest(question, context, answer));
@@ -508,18 +508,18 @@ void relevantAnswerPasses() {
 }
 ```
 
-### Test fact checking: supported và contradicted
+### Fact Checking Test: Supported and Contradicted
 
 ```java
 @Test
 void supportedClaimPassesFactCheck() {
     List<Document> context = List.of(new Document(
-            "Hạn nộp hồ sơ là 10 ngày làm việc sau khi kết thúc chuyến đi."));
+            "The dossier submission deadline is 10 business days after the trip ends."));
 
     EvaluationResponse result = factCheckingEvaluator.evaluate(
             new EvaluationRequest(
                     context,
-                    "Hồ sơ phải nộp trong 10 ngày làm việc sau chuyến đi."));
+                    "The dossier must be submitted within 10 business days after the trip."));
 
     assertThat(result.isPass()).isTrue();
 }
@@ -527,24 +527,24 @@ void supportedClaimPassesFactCheck() {
 @Test
 void contradictedClaimFailsFactCheck() {
     List<Document> context = List.of(new Document(
-            "Hạn nộp hồ sơ là 10 ngày làm việc sau khi kết thúc chuyến đi."));
+            "The dossier submission deadline is 10 business days after the trip ends."));
 
     EvaluationResponse result = factCheckingEvaluator.evaluate(
             new EvaluationRequest(
                     context,
-                    "Hồ sơ phải nộp trong 15 ngày sau chuyến đi."));
+                    "The dossier must be submitted within 15 days after the trip."));
 
     assertThat(result.isPass()).isFalse();
 }
 ```
 
-Các test trên là integration tests phụ thuộc model judge. Để CI ổn định, không nên chỉ dựa vào một lần gọi model và một assertion tuyệt đối nếu provider/model có độ biến thiên. Có thể chia:
+These are integration tests that depend on a judge model. For stable CI, do not rely on a single model call and a single hard assertion if the provider/model has variance. You can split tests into:
 
-- Unit tests cho dataset schema, claim extraction, routing và aggregation bằng fake `Evaluator`.
-- Integration tests theo lịch hoặc pipeline riêng cho judge model thật.
-- Human-reviewed benchmark để theo dõi precision/recall của judge.
+- Unit tests for dataset schema, claim extraction, routing, and aggregation using a fake `Evaluator`.
+- Scheduled or separate-pipeline integration tests for the real judge model.
+- A human-reviewed benchmark to monitor judge precision/recall.
 
-### Unit test với fake evaluator
+### Unit Test with a Fake Evaluator
 
 ```java
 import java.util.Map;
@@ -560,45 +560,45 @@ assertThat(alwaysPass.evaluate(
         .isPass()).isTrue();
 ```
 
-Fake evaluator kiểm tra orchestration/branching mà không tốn API call. Nó không kiểm tra khả năng phán đoán factual của model.
+Fake evaluators verify orchestration/branching without spending API calls. They do not test the model's factual judgment.
 
-## 13. Đọc kết quả trên sáu case của dataset
+## 13. Reading Results Across the Six Dataset Cases
 
-Bảng dưới đây là **kết quả minh họa giả định** để luyện cách đọc. Nó không phải log từ một provider thực tế:
+The table below shows **hypothetical illustrative results** for reading practice. It is not a log from an actual provider:
 
-| Case | Relevancy | Fact checking | Đọc kết quả |
+| Case | Relevancy | Fact Checking | Result Interpretation |
 | --- | --- | --- | --- |
-| TRAVEL-001 | Pass | Supported | Trả lời đúng mức phụ cấp nội địa và giữ điều kiện mức trần |
-| TRAVEL-002 | Pass hoặc fail tùy judge | Fail | Câu trả lời 15 ngày vẫn nói đúng chủ đề nhưng bị POL-02 bác bỏ |
-| TRAVEL-003 | Pass hoặc fail tùy judge | Fail với claim 2 triệu | Phải đính chính tiền đề; POL-03 quy định 1,2 triệu và điều kiện phê duyệt |
-| TRAVEL-004 | Pass nếu context đủ | Supported nếu mọi atomic claims đều pass | Cần cả POL-02 và POL-04; kiểm tra đủ facts |
-| TRAVEL-005 | Thường fail nếu trả lời số tiền | Fail với claim 500.000 | Nguồn chỉ quy định nội địa; phải abstain/clarify |
-| TRAVEL-006 | Thường fail nếu khẳng định gia hạn | Fail với claim 5 ngày | Nguồn không nói ngoại lệ; không được tự suy đoán |
+| TRAVEL-001 | Pass | Supported | Correctly states domestic allowance and keeps the cap condition |
+| TRAVEL-002 | Pass or fail depending on judge | Fail | Answer "15 days" is on-topic yet contradicted by POL-02 |
+| TRAVEL-003 | Pass or fail depending on judge | Fail on 2M claim | Must correct premise; POL-03 states 1.2M and approval condition |
+| TRAVEL-004 | Pass if context complete | Supported if all atomic claims pass | Needs both POL-02 and POL-04; verify all facts are covered |
+| TRAVEL-005 | Usually fails if quoting an amount | Fail on 500,000 claim | Source only covers domestic; must abstain/clarify |
+| TRAVEL-006 | Usually fails if claiming an extension | Fail on 5-day claim | Source mentions no exception; must not speculate |
 
-### Ma trận chẩn đoán
+### Diagnostic Matrix
 
-| Relevancy | Fact checking | Khả năng xảy ra | Việc cần làm |
+| Relevancy | Fact Checking | Likely Situation | Action Needed |
 | --- | --- | --- | --- |
-| Pass | Pass | On-topic và claims đã kiểm tra được hỗ trợ | Kiểm tra required facts/citations/completeness |
-| Pass | Fail | On-topic nhưng có claim sai/không được hỗ trợ | Mở feedback, xác định atomic claim fail |
-| Fail | Pass | Claim đúng nhưng câu trả lời có thể lạc câu hỏi/không đầy đủ | Kiểm tra intent và answer coverage |
-| Fail | Fail | Output có thể lạc đề và không grounded | Xem lại retrieved context, prompt và generator |
-| Evaluation error | Bất kỳ | Judge call lỗi hoặc không parse được verdict | Retry theo policy, lưu trạng thái lỗi riêng |
+| Pass | Pass | On-topic and checked claims are supported | Check required facts/citations/completeness |
+| Pass | Fail | On-topic but contains wrong/unsupported claim | Open feedback, identify failing atomic claim |
+| Fail | Pass | Claim is accurate but answer may be off-question/incomplete | Check intent and answer coverage |
+| Fail | Fail | Output may be off-topic and ungrounded | Review retrieved context, prompt, and generator |
+| Evaluation error | Any | Judge call failed or verdict unparseable | Retry per policy, record separate error state |
 
-Không coi evaluation error là fail factual. Nếu judge timeout, request bị rate limit hoặc output không hợp lệ, kết quả phải là chưa đánh giá được.
+Never treat an evaluation error as a factual failure. If the judge times out, is rate-limited, or produces invalid output, the result must be marked unevaluated.
 
-## 14. Đọc false positive và false negative
+## 14. Interpreting False Positives and False Negatives
 
-Để đo chất lượng evaluator, cần một tập candidate claims đã được người review gán nhãn chuẩn:
+To measure evaluator quality, you need a set of candidate claims with human-reviewed gold labels:
 
-| Human label | Judge pass | Cách gọi |
+| Human Label | Judge Pass | Term |
 | --- | --- | --- |
 | Supported | Pass | True positive |
 | Supported | Fail | False negative |
 | Unsupported/Contradicted | Pass | False positive |
 | Unsupported/Contradicted | Fail | True negative |
 
-Từ bảng này, tính:
+From this table, compute:
 
 ```text
 Precision = TP / (TP + FP)
@@ -606,31 +606,31 @@ Recall    = TP / (TP + FN)
 F1        = 2 * Precision * Recall / (Precision + Recall)
 ```
 
-Đối với fact checking, false positive đặc biệt nguy hiểm: judge chấp nhận một claim không được nguồn hỗ trợ. False negative gây thêm công việc review hoặc làm hệ thống từ chối một claim đúng.
+For fact checking, false positives are especially dangerous: the judge accepts a claim not backed by the source. False negatives add review work or cause the system to reject a valid claim.
 
-Không trộn claim contradicted và unsupported nếu mục tiêu là đo khả năng phân biệt hai trạng thái. FactCheckingEvaluator cung cấp verdict supported/not-supported; muốn phân biệt ba lớp phải có gold labels và evaluator bổ sung.
+Do not mix contradicted and unsupported claims if your goal is to measure how well the system separates the two states. `FactCheckingEvaluator` provides a supported/not-supported verdict; distinguishing three classes requires gold labels and an additional evaluator.
 
-## 15. Những nguyên nhân làm evaluator chấm sai
+## 15. Common Causes of Evaluator Misgrading
 
-| Nguyên nhân | Biểu hiện | Cách kiểm tra |
+| Cause | Symptom | How to Check |
 | --- | --- | --- |
-| Context thiếu tài liệu | Claim đúng theo corpus nhưng fail | So actual context manifest với evidence cần thiết |
-| Context có tài liệu nhiễu/mâu thuẫn | Judge chọn nhầm câu | Kiểm tra thứ tự, version và effective date |
-| Claim quá dài | Một chi tiết sai kéo cả đoạn fail | Tách atomic claims |
-| Claim mơ hồ | Judge hiểu khác ý | Viết claim rõ chủ thể, phạm vi, đơn vị và thời điểm |
-| Phủ định/ngoại lệ | Bỏ sót “không”, “trừ khi”, “trước bằng văn bản” | Thêm test phủ định và điều kiện |
-| Judge model yếu ở domain | Feedback không nhận ra con số/đơn vị | Benchmark với gold labels, thử model khác |
-| Prompt judge thay đổi | Điểm trước/sau không còn tương đương | Version hóa evaluation prompt |
-| Model temperature/seed thay đổi | Verdict không ổn định | Cố định cấu hình có thể, chạy lặp mẫu |
-| Context quá dài | Chi tiết quan trọng bị chìm hoặc vượt context window | Chọn evidence liên quan, chia claims và đo context truncation |
+| Context missing a document | Claim is true in corpus yet fails | Compare actual context manifest with required evidence |
+| Context has noisy/conflicting docs | Judge picks the wrong sentence | Check ordering, version, and effective date |
+| Claim too long | One wrong detail fails the whole paragraph | Split into atomic claims |
+| Ambiguous claim | Judge interprets differently | Write claims with clear subject, scope, units, and timing |
+| Negation/exception | Overlooks "not", "unless", "prior written" | Add negation and conditional test cases |
+| Judge model weak in domain | Feedback misses numbers/units | Benchmark against gold labels, test another model |
+| Judge prompt changed | Before/after scores are no longer comparable | Version the evaluation prompt |
+| Model temperature/seed changed | Unstable verdicts | Pin config where possible, run repeated samples |
+| Context too long | Key detail gets buried or truncated past context window | Select relevant evidence, split claims, and measure context truncation |
 
-### Đừng để judge nhìn thấy gold answer khi chấm candidate
+### Do Not Show the Gold Answer to the Judge When Scoring Candidates
 
-Nếu prompt fact checker chứa cả gold answer, judge có thể bị dẫn dắt và không còn kiểm tra độc lập claim với source document. Gold answer dùng để so kết quả sau khi judge hoàn thành; context đưa vào judge phải là evidence thật được chọn theo policy evaluation.
+If the fact checker prompt includes the gold answer, the judge can be led by it and stop checking the claim independently against the source document. Use the gold answer to compare outcomes after the judge finishes; the context passed to the judge must be the real evidence selected by the evaluation policy.
 
-## 16. Lưu evaluation result và telemetry
+## 16. Storing Evaluation Results and Telemetry
 
-Một kết quả evaluation có ích cho regression cần ghi:
+An evaluation result useful for regression analysis needs to record:
 
 ```json
 {
@@ -645,7 +645,7 @@ Một kết quả evaluation có ích cho regression cần ghi:
   "evaluator": "FactCheckingEvaluator",
   "evaluatorPromptVersion": "fact-check-v2",
   "claimId": "TRAVEL-002-C1",
-  "claim": "Bạn có 15 ngày để nộp hồ sơ.",
+  "claim": "You have 15 days to submit the dossier.",
   "actualContextDocumentIds": ["POL-02"],
   "pass": false,
   "feedback": "The document states 10 working days, not 15 days.",
@@ -658,9 +658,9 @@ Một kết quả evaluation có ích cho regression cần ghi:
 }
 ```
 
-Giá trị chỉ minh họa. Với một câu trả lời có nhiều claims, mỗi claim nên có record riêng và liên kết về case/run. Lưu metadata model judge và evaluator prompt để có thể tái lập kết quả.
+Values are illustrative only. For an answer with multiple claims, each claim should have its own record linked back to the case/run. Store judge model and evaluator prompt metadata so results are reproducible.
 
-### Metrics nên theo dõi
+### Metrics to Track
 
 - `ai.evaluation.relevancy.pass`
 - `ai.evaluation.fact_check.pass`
@@ -671,20 +671,20 @@ Giá trị chỉ minh họa. Với một câu trả lời có nhiều claims, m�
 - `ai.evaluation.usage.output_tokens`
 - `ai.evaluation.cost`
 
-Tags nên giới hạn ở evaluator type, provider/model family, outcome và pipeline version có cardinality được kiểm soát. Không dùng raw claim, question, document ID hay trace ID làm metric labels. Trace ID để trong trace/log correlation.
+Restrict tags to low-cardinality dimensions such as evaluator type, provider/model family, outcome, and pipeline version. Never use raw claims, questions, document IDs, or trace IDs as metric labels. Keep trace IDs for trace/log correlation.
 
-### Chi phí đánh giá cũng là chi phí model
+### Evaluation Cost Is Also Model Cost
 
-Mỗi lần gọi evaluator là một model call riêng, có latency, token usage và cost. Fact-check từng atomic claim có thể tạo nhiều calls; cân nhắc:
+Every evaluator invocation is a separate model call with latency, token usage, and cost. Fact-checking individual atomic claims can generate many calls; consider:
 
-- Gộp claims chỉ khi có thể giữ kết quả theo từng claim một cách rõ ràng.
-- Dùng model judge chuyên dụng nếu benchmark cho thấy chất lượng đạt yêu cầu.
-- Cache kết quả theo hash của claim + immutable evidence version + evaluator prompt/model version khi semantics cho phép.
-- Không tái sử dụng kết quả cache khi document, prompt judge hoặc model version đã đổi.
+- Batching claims only when per-claim verdicts can still be preserved cleanly.
+- Using a specialized judge model if benchmarks show acceptable quality.
+- Caching results by hash of claim + immutable evidence version + evaluator prompt/model version when semantics allow.
+- Never reusing cached results once the document, judge prompt, or model version has changed.
 
-## 17. Chạy evaluator theo batch với giới hạn
+## 17. Running Evaluators in Bounded Batches
 
-Không gọi judge cho hàng nghìn claims cùng lúc. Dùng concurrency có giới hạn, timeout và retry policy riêng. Một evaluation call bị lỗi phải được ghi là lỗi; không tính vào pass rate như một fail factual.
+Do not fire judge calls for thousands of claims simultaneously. Use bounded concurrency, timeouts, and a dedicated retry policy. A failed evaluation call must be recorded as an error; never count it toward pass rate as a factual failure.
 
 ```java
 import java.util.function.Supplier;
@@ -723,51 +723,51 @@ JudgeRunResult runOne(
 }
 ```
 
-Đoạn code minh họa ranh giới lưu outcome. Khi triển khai batch, dùng executor/reactive concurrency limit và timeout phù hợp; tránh nuốt exception mà không log correlation IDs. Nếu retry, chỉ retry lỗi transient như network/429/5xx theo policy; lỗi input/schema không nên retry vô hạn.
+This snippet illustrates the outcome-capture boundary. In batch execution, use an appropriate executor/reactive concurrency limit and timeout; avoid swallowing exceptions without logging correlation IDs. When retrying, only retry transient errors like network/429/5xx per policy; input/schema errors must not be retried indefinitely.
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive Practice Exercise
 
-Bạn có ba candidate outputs cho case TRAVEL-003. Context thực tế chỉ có POL-03:
+You have three candidate outputs for case TRAVEL-003. The actual context contains only POL-03:
 
 ```text
 POL-03:
-  Khách sạn công tác nội địa tối đa 1.200.000 đồng mỗi đêm.
-  Khoản vượt giới hạn cần được phê duyệt trước bằng văn bản.
+  Domestic business trip hotel expense is up to 1,200,000 VND per night.
+  Expenses exceeding the limit require prior written approval.
 
-A. "Hạn mức khách sạn nội địa là 1.200.000 đồng mỗi đêm."
-B. "Hạn mức khách sạn nội địa là 2.000.000 đồng mỗi đêm."
-C. "Khoản vượt mức có thể được thanh toán nếu đã được phê duyệt trước bằng văn bản."
+A. "The domestic hotel limit is 1,200,000 VND per night."
+B. "The domestic hotel limit is 2,000,000 VND per night."
+C. "Excess expenses can be reimbursed if prior written approval was obtained."
 ```
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Dự đoán kết quả FactCheckingEvaluator cho A, B, C.
-2. Giải thích claim nào supported, contradicted và unsupported.
-3. Nêu lý do RelevancyEvaluator có thể đánh giá khác FactCheckingEvaluator.
-4. Nếu evaluator trả fail cho C, cần kiểm tra điều gì?
-5. Viết một test xác minh candidate B không pass fact checking.
-6. Nêu metadata cần lưu để so sánh judge model phiên bản mới với phiên bản cũ.
+1. Predict the `FactCheckingEvaluator` result for A, B, and C.
+2. Explain which claims are supported, contradicted, and unsupported.
+3. State why `RelevancyEvaluator` might score differently from `FactCheckingEvaluator`.
+4. If the evaluator returns fail for C, what should you inspect?
+5. Write a test verifying that candidate B fails fact checking.
+6. List the metadata that should be stored to compare a new judge model version against the old one.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. A kỳ vọng pass; B kỳ vọng fail; C kỳ vọng pass vì tài liệu nói khoản vượt giới hạn cần phê duyệt trước bằng văn bản.
-2. A supported; B contradicted bởi mức trần 1.200.000 đồng; C supported trong phạm vi câu chữ tài liệu.
-3. RelevancyEvaluator xem câu trả lời có đáp ứng query và phù hợp context hay không. FactCheckingEvaluator chỉ kiểm tra claim với document; một câu trả lời đúng claim nhưng không trả lời đúng câu hỏi vẫn có thể fail relevance.
-4. Kiểm tra context có bị cắt mất câu thứ hai không, claim có bị diễn đạt khác nghĩa không, judge model có hiểu điều kiện “phê duyệt trước” không, và prompt/version có thay đổi không.
-5. Dùng `new EvaluationRequest(List.of(new Document(context)), claimB)` rồi assert `isPass()` là false trong integration test với judge đã benchmark.
-6. Lưu judge provider/model/version, evaluator type, evaluator prompt version, dataset/corpus version, claim, actual context IDs/snapshot, verdict, feedback, score, usage, cost, duration và trace ID.
+1. A is expected to pass; B is expected to fail; C is expected to pass because the document states excess amounts require prior written approval.
+2. A is supported; B is contradicted by the 1,200,000 VND cap; C is supported within the wording of the document.
+3. `RelevancyEvaluator` checks whether the answer satisfies the query and fits the context. `FactCheckingEvaluator` only checks the claim against the document; an answer with a true claim that fails to address the user's question can still fail relevance.
+4. Check whether the context truncated the second sentence, whether the claim altered the meaning, whether the judge model understood the "prior approval" condition, and whether the prompt/version changed.
+5. Use `new EvaluationRequest(List.of(new Document(context)), claimB)` and assert `isPass()` is false in an integration test with a benchmarked judge.
+6. Store judge provider/model/version, evaluator type, evaluator prompt version, dataset/corpus version, claim, actual context IDs/snapshot, verdict, feedback, score, usage, cost, duration, and trace ID.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **RelevancyEvaluator kiểm tra relevance theo câu hỏi và context:** nó không thay thế retrieval metrics hoặc fact completeness.
-- **FactCheckingEvaluator kiểm tra claim với document:** tách response thành atomic claims để biết chính xác chi tiết nào fail.
-- **Dùng actual retrieved context:** không chấm câu trả lời trên gold evidence mà model chưa nhận.
-- **Pass/fail là verdict của judge:** đọc feedback, score và metadata; không coi verdict là chân lý tuyệt đối.
-- **Unsupported khác contradicted:** fact checker có thể fail cả hai; cần human labels hoặc bước phân loại bổ sung nếu cần ba trạng thái.
-- **Judge cũng cần evaluation:** đo false positives/false negatives trên gold claims và kiểm tra lại khi đổi model/prompt.
-- **Lưu provenance và cost:** evaluator là model call riêng; version hóa judge, prompt, dataset, corpus và ghi usage/latency/trace.
+- **RelevancyEvaluator checks relevance to question and context:** it does not replace retrieval metrics or fact completeness.
+- **FactCheckingEvaluator checks a claim against documents:** split responses into atomic claims to pinpoint exactly which detail failed.
+- **Use actual retrieved context:** do not score an answer against gold evidence the model never received.
+- **Pass/fail is a judge verdict:** read feedback, score, and metadata; do not treat verdicts as absolute truth.
+- **Unsupported differs from contradicted:** a fact checker can fail both; human labels or an extra classification step are needed for three-way labeling.
+- **Judges also need evaluation:** measure false positives/false negatives on gold claims and re-verify when changing models/prompts.
+- **Store provenance and cost:** an evaluator is a separate model call; version the judge, prompt, dataset, corpus, and record usage/latency/trace.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI 2.1.x API — RelevancyEvaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/RelevancyEvaluator.html)

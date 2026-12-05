@@ -1,42 +1,42 @@
-# Spring Boot starter cho truy cập Cassandra đồng bộ và phản ứng
+# Spring Boot starters for synchronous and reactive Cassandra access
 
-Khi phát triển ứng dụng **Spring Data Cassandra**, lựa chọn đầu tiên là cách kết nối và truy cập **Apache Cassandra**: gọi theo kiểu **đồng bộ (synchronous/blocking)** hay **phản ứng (reactive/nonblocking)**. Spring Boot cung cấp starter để quản lý thư viện, tạo bean kết nối, cấu hình Spring Data và tích hợp repository/template. Chọn starter đúng giúp tập trung vào entity mapping, thiết kế bảng theo truy vấn, CQL, partition key, consistency, paging và hiệu năng của hệ thống phân tán thay vì tự ghép toàn bộ hạ tầng kết nối.
+When developing a **Spring Data Cassandra** application, the first choice is how to connect to and access **Apache Cassandra**: calling it in a **synchronous/blocking** style or a **reactive/nonblocking** style. Spring Boot provides starters to manage libraries, create connection beans, configure Spring Data, and integrate repositories/templates. Choosing the right starter lets you focus on entity mapping, query-driven table design, CQL, partition keys, consistency, paging, and distributed system performance rather than manually wiring the entire connection infrastructure.
 
-Bài thuộc chương **Cấu hình kết nối**. Nội dung sử dụng cách đặt cấu hình và tên starter phổ biến của **Spring Boot 3.x / Spring Data Cassandra tương thích**. Phiên bản Spring Boot khác có thể đổi namespace thuộc tính, dependency hoặc API; cần đối chiếu tài liệu đúng version thực tế trước khi áp dụng nguyên văn.
+This article belongs to the **Connection Configuration** chapter. The content uses configuration conventions and starter names common to **Spring Boot 3.x / compatible Spring Data Cassandra**. Other Spring Boot versions may change property namespaces, dependencies, or APIs; check the documentation for your actual version before applying verbatim.
 
-## 1. Starter làm được gì, không làm được gì?
+## 1. What a starter can and cannot do
 
-Một **Spring Boot starter** là tập phụ thuộc đã được lựa chọn để dùng cùng nhau, cộng với cơ chế auto-configuration của Spring Boot. Sau khi thêm starter và cung cấp cấu hình Cassandra, ứng dụng thường có thể nhận các bean của tầng truy cập dữ liệu qua dependency injection.
+A **Spring Boot starter** is a curated set of dependencies designed to work together, plus Spring Boot's auto-configuration mechanism. After adding a starter and providing Cassandra configuration, the application can typically receive data access layer beans via dependency injection.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Spring Boot starter | Kéo các thư viện tương thích vào classpath và kích hoạt auto-configuration theo điều kiện |
-| Java Driver for Apache Cassandra | Kết nối cluster, xác thực, gửi CQL, định tuyến tới replica, quản lý connection pool, timeout và retry |
-| Spring Data Cassandra | Mapping đối tượng Java với bảng, repository và template |
-| Ứng dụng | Xác định schema, partition key, truy vấn CQL, giới hạn paging và chính sách nhất quán phù hợp |
+| Spring Boot starter | Pulls compatible libraries onto the classpath and enables conditional auto-configuration |
+| Java Driver for Apache Cassandra | Connects to the cluster, authenticates, sends CQL, routes to replicas, and manages connection pools, timeouts, and retries |
+| Spring Data Cassandra | Maps Java objects to tables, repositories, and templates |
+| Application | Defines schemas, partition keys, CQL queries, paging limits, and appropriate consistency policies |
 
-Starter **không tự tạo cluster Cassandra**, không bảo đảm keyspace đã tồn tại và không biến một truy vấn thiếu partition key thành truy vấn hiệu quả. Nó cũng không biến Cassandra thành cơ sở dữ liệu quan hệ: thiết kế bảng thường bắt đầu từ **những truy vấn ứng dụng cần thực hiện**, không từ mô hình JOIN.
+A starter **does not create a Cassandra cluster**, does not guarantee that the keyspace already exists, and does not turn a query missing a partition key into an efficient query. Nor does it turn Cassandra into a relational database: table design generally starts from **the queries the application needs to execute**, not from a JOIN model.
 
-## 2. Hai starter: synchronous và reactive
+## 2. Two starters: synchronous and reactive
 
-Trong các bản Spring Boot 3.x, hai starter thường dùng là:
+In Spring Boot 3.x releases, the two commonly used starters are:
 
-| Nhu cầu | Maven artifact | API chính | Kiểu kết quả |
+| Need | Maven artifact | Primary APIs | Result types |
 | --- | --- | --- | --- |
-| Truy cập **đồng bộ** | `spring-boot-starter-data-cassandra` | `CassandraRepository`, `CassandraTemplate`, `CassandraOperations` | Đối tượng, `List<T>`, `Optional<T>`… |
-| Truy cập **phản ứng** | `spring-boot-starter-data-cassandra-reactive` | `ReactiveCassandraRepository`, `ReactiveCassandraTemplate`, `ReactiveCassandraOperations` | `Mono<T>`, `Flux<T>` |
+| **Synchronous** access | `spring-boot-starter-data-cassandra` | `CassandraRepository`, `CassandraTemplate`, `CassandraOperations` | Objects, `List<T>`, `Optional<T>`, … |
+| **Reactive** access | `spring-boot-starter-data-cassandra-reactive` | `ReactiveCassandraRepository`, `ReactiveCassandraTemplate`, `ReactiveCassandraOperations` | `Mono<T>`, `Flux<T>` |
 
-**Đồng bộ (blocking):** khi gọi repository hoặc `CassandraTemplate`, luồng gọi thường chờ thao tác I/O hoàn tất rồi mới tiếp tục. Mô hình này phù hợp ứng dụng Spring MVC, batch jobs hoặc code nghiệp vụ tuần tự, đơn giản.
+**Synchronous (blocking):** when calling a repository or `CassandraTemplate`, the calling thread typically waits for the I/O operation to complete before continuing. This model fits Spring MVC applications, batch jobs, or straightforward sequential business logic.
 
-**Phản ứng (reactive):** API trả `Mono` hoặc `Flux`, xây dựng luồng xử lý bất đồng bộ dựa trên các khả năng nonblocking của driver và Reactor. Phù hợp hệ thống đã dùng WebFlux hoặc cần phối hợp nhiều I/O không chặn luồng với mức đồng thời cao.
+**Reactive:** the API returns `Mono` or `Flux`, building an asynchronous processing pipeline based on the nonblocking capabilities of the driver and Reactor. It fits systems that already use WebFlux or need to coordinate many nonblocking I/O operations at high concurrency.
 
-**Không có kết luận “reactive luôn nhanh hơn”.** Với truy vấn đơn lẻ, độ trễ chủ yếu còn phụ thuộc thiết kế partition, kết nối mạng, replica, consistency level và kích thước kết quả. Reactive có thể cải thiện khả năng sử dụng luồng khi có nhiều yêu cầu đồng thời, nhưng làm tăng yêu cầu quản lý backpressure và chuỗi xử lý bất đồng bộ.
+**There is no rule that "reactive is always faster."** For a single query, latency still depends primarily on partition design, network connectivity, replicas, consistency level, and result size. Reactive can improve thread utilization under high concurrent load, but it increases the requirements for managing backpressure and asynchronous processing chains.
 
-Hai starter đều làm việc với **cùng dữ liệu Cassandra**, không phải hai giao thức lưu trữ khác nhau. Nếu dự án thực sự cần cả hai API, có thể cấu hình chúng cùng tồn tại theo khả năng của phiên bản; tuy nhiên nên chọn một mô hình chủ đạo, tránh vô tình gọi repository blocking trên luồng xử lý reactive.
+Both starters work with the **same Cassandra data**, not two different storage protocols. If a project genuinely needs both APIs, they can be configured to coexist depending on version capabilities; however, you should pick one primary model and avoid accidentally calling a blocking repository on a reactive processing thread.
 
-## 3. Thêm dependency bằng Maven hoặc Gradle
+## 3. Adding dependencies with Maven or Gradle
 
-Ví dụ Maven cho ứng dụng **synchronous** có Spring Boot quản lý phiên bản dependency:
+Maven example for a **synchronous** application with Spring Boot managing dependency versions:
 
 ~~~xml
 <dependency>
@@ -45,7 +45,7 @@ Ví dụ Maven cho ứng dụng **synchronous** có Spring Boot quản lý phiê
 </dependency>
 ~~~
 
-Nếu ứng dụng sử dụng **reactive**, chọn starter tương ứng:
+If the application uses **reactive**, choose the corresponding starter:
 
 ~~~xml
 <dependency>
@@ -54,24 +54,24 @@ Nếu ứng dụng sử dụng **reactive**, chọn starter tương ứng:
 </dependency>
 ~~~
 
-Ví dụ Gradle Groovy DSL:
+Gradle Groovy DSL example:
 
 ~~~groovy
-// Chọn một trong hai theo cách truy cập dữ liệu chính.
+// Choose one of the two based on your primary data access model.
 implementation 'org.springframework.boot:spring-boot-starter-data-cassandra'
-// Hoặc:
+// Or:
 // implementation 'org.springframework.boot:spring-boot-starter-data-cassandra-reactive'
 ~~~
 
-Nếu tạo REST API, `spring-boot-starter-web` thường đi cùng mô hình MVC đồng bộ; `spring-boot-starter-webflux` thường đi cùng mô hình reactive. WebFlux không bắt buộc chỉ để dùng một `ReactiveCassandraRepository` trong tầng service; ngược lại, chỉ thêm WebFlux cũng **không làm** `CassandraRepository` trở thành nonblocking.
+If building a REST API, `spring-boot-starter-web` usually pairs with the synchronous MVC model; `spring-boot-starter-webflux` usually pairs with the reactive model. WebFlux is not mandatory just to use a `ReactiveCassandraRepository` in the service layer; conversely, adding WebFlux alone **does not make** `CassandraRepository` nonblocking.
 
-Trong dự án do Spring Boot quản lý dependency, tránh tự gắn phiên bản không tương thích cho Spring Data, Cassandra driver hoặc Reactor nếu chưa có lý do rõ ràng. Nếu gặp `ClassNotFoundException` hoặc `NoSuchMethodError` sau khi thêm starter, hãy kiểm tra xung đột phiên bản trong dependency tree trước khi sửa logic truy vấn.
+In a project whose dependencies are managed by Spring Boot, avoid manually pinning incompatible versions for Spring Data, the Cassandra driver, or Reactor without a clear reason. If you encounter `ClassNotFoundException` or `NoSuchMethodError` after adding a starter, inspect version conflicts in the dependency tree before modifying query logic.
 
-## 4. Chuẩn bị Cassandra và keyspace
+## 4. Preparing Cassandra and the keyspace
 
-Trước khi chạy ứng dụng, cần có Cassandra cluster hoạt động, port CQL có thể truy cập, **datacenter name** đúng và keyspace mà ứng dụng được phép sử dụng.
+Before running the application, you need a running Cassandra cluster, an accessible CQL port, the correct **datacenter name**, and a keyspace that the application is permitted to use.
 
-Ví dụ dùng Cassandra một datacenter cho **môi trường học tập**: giả sử datacenter thực tế tên `datacenter1`. Tạo keyspace và bảng bằng `cqlsh` hoặc công cụ quản trị tương đương:
+Example using a single-datacenter Cassandra setup for a **learning environment**: assume the actual datacenter is named `datacenter1`. Create the keyspace and table using `cqlsh` or an equivalent administration tool:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS training_ks
@@ -90,15 +90,15 @@ CREATE TABLE IF NOT EXISTS training_ks.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ~~~
 
-Ví dụ chọn **RF = 1 chỉ cho cụm học tập**; hệ thống production phải chọn replication phù hợp với số node, datacenter, khả năng chịu lỗi và yêu cầu vận hành. Không mặc định tên datacenter là `datacenter1`: phải kiểm tra cấu hình thực tế của cluster rồi thay ở cả CQL và Spring Boot.
+The example chooses **RF = 1 only for a learning cluster**; production systems must choose replication appropriate for the number of nodes, datacenters, fault tolerance, and operational requirements. Do not assume the datacenter name is `datacenter1`: check the cluster's actual configuration and update it in both CQL and Spring Boot.
 
-Trong bảng trên, `(tenant_id, event_day)` là **composite partition key**; `occurred_at` và `event_id` là clustering columns. Một tenant trong một ngày là một partition; ngày khác đi vào partition khác. Đây là ví dụ có thể dùng chung để so sánh đồng bộ và reactive.
+In the table above, `(tenant_id, event_day)` is the **composite partition key**; `occurred_at` and `event_id` are clustering columns. One tenant on one day is a single partition; another day goes into a different partition. This is a shared example we can use to compare synchronous and reactive access.
 
-Nếu keyspace chưa tồn tại, ứng dụng không nhất thiết tự tạo nó khi startup. Ở production, quản lý schema bằng quy trình triển khai/migration được kiểm soát, với quyền ứng dụng giới hạn theo chức năng.
+If the keyspace does not exist yet, the application does not necessarily have to create it on startup. In production, manage schemas through a controlled deployment/migration process, with application privileges scoped to its functional needs.
 
-## 5. Cấu hình kết nối Spring Boot
+## 5. Configuring the Spring Boot connection
 
-Ví dụ `application.yml` cho **Spring Boot 3.x** và cluster CQL nội bộ:
+Example `application.yml` for **Spring Boot 3.x** and a local CQL cluster:
 
 ~~~yaml
 spring:
@@ -110,23 +110,23 @@ spring:
     schema-action: none
 ~~~
 
-Giải thích từng thuộc tính:
+Explanation of each property:
 
-| Thuộc tính | Ý nghĩa và kiểm tra |
+| Property | Meaning and verification |
 | --- | --- |
-| `spring.cassandra.contact-points` | Địa chỉ các node seed/contact point mà driver có thể kết nối khi khởi tạo |
-| `spring.cassandra.port` | Port CQL của contact point, thường là `9042` nếu cluster dùng cấu hình mặc định |
-| `spring.cassandra.local-datacenter` | Datacenter của ứng dụng; phải khớp **tên datacenter thực** mà driver nhìn thấy |
-| `spring.cassandra.keyspace-name` | Keyspace mặc định cho mapping và các CQL không ghi đủ keyspace |
-| `spring.cassandra.schema-action` | Chọn cách Spring Data quản lý schema; `none` giúp ứng dụng không tự sửa schema khi khởi động |
+| `spring.cassandra.contact-points` | Addresses of the seed/contact point nodes the driver can connect to at startup |
+| `spring.cassandra.port` | CQL port of the contact points, typically `9042` if the cluster uses default settings |
+| `spring.cassandra.local-datacenter` | The application's datacenter; must match the **actual datacenter name** seen by the driver |
+| `spring.cassandra.keyspace-name` | Default keyspace for mapping and CQL statements without an explicit keyspace |
+| `spring.cassandra.schema-action` | Controls how Spring Data manages the schema; `none` prevents the application from modifying the schema at startup |
 
-**Lưu ý tương thích phiên bản:** ví dụ trên dùng namespace `spring.cassandra.*` của Spring Boot 3.x. Một số dự án cũ dùng `spring.data.cassandra.*`; không sao chép xen lẫn cấu hình giữa các phiên bản. Hãy kiểm tra phiên bản Spring Boot đang chạy và configuration metadata tương ứng.
+**Version compatibility note:** the example above uses the `spring.cassandra.*` namespace from Spring Boot 3.x. Some older projects use `spring.data.cassandra.*`; do not mix configuration properties across versions. Check your running Spring Boot version and its corresponding configuration metadata.
 
-Trong môi trường mạng/container, `127.0.0.1` là địa chỉ bên trong **process/container của ứng dụng**. Nếu Cassandra chạy ở container hoặc host khác, cần dùng tên host/IP có thể phân giải từ **nơi ứng dụng thực sự chạy**; `localhost` trong container ứng dụng không tự trỏ tới container Cassandra.
+In networked/containerized environments, `127.0.0.1` refers to the address inside the **application's process/container**. If Cassandra runs in another container or host, use a hostname/IP resolvable from **where the application actually runs**; `localhost` inside the application container does not automatically point to the Cassandra container.
 
-### Xác thực bằng secrets và kết nối mã hóa
+### Authentication with secrets and encrypted connections
 
-Nếu cluster yêu cầu username/password, có thể cung cấp qua biến môi trường hoặc secret manager thay vì ghi thông tin nhạy cảm vào mã nguồn:
+If the cluster requires a username/password, provide them via environment variables or a secret manager instead of hardcoding sensitive values in source code:
 
 ~~~yaml
 spring:
@@ -135,13 +135,13 @@ spring:
     password: ${CASSANDRA_PASSWORD}
 ~~~
 
-Trong ví dụ, `CASSANDRA_USERNAME` và `CASSANDRA_PASSWORD` là tên các biến môi trường phải được cấp khi chạy ứng dụng. Không commit giá trị thật vào Git, log hoặc tài liệu.
+In the example, `CASSANDRA_USERNAME` and `CASSANDRA_PASSWORD` are environment variable names that must be supplied when running the application. Never commit real credentials to Git, logs, or documentation.
 
-Với Cassandra cloud hoặc cluster yêu cầu TLS/mTLS, certificate trust, secure connect bundle, proxy hay cách xác thực riêng, dùng **hướng dẫn của nhà cung cấp và driver phiên bản đang chạy**. Chỉ cấu hình `contact-points` và `port` không đủ cho mọi dịch vụ Cassandra được quản lý. Không tắt xác minh chứng chỉ để xử lý lỗi kết nối ở production.
+For cloud Cassandra or clusters requiring TLS/mTLS, certificate trust, a secure connect bundle, proxies, or custom authentication mechanisms, follow the **provider's guide and the running driver version's documentation**. Configuring only `contact-points` and `port` is not sufficient for every managed Cassandra service. Do not disable certificate verification to work around connection errors in production.
 
-## 6. Auto-configuration tạo những gì?
+## 6. What does auto-configuration create?
 
-Khi Spring Boot thấy starter, cấu hình hợp lệ và các điều kiện classpath phù hợp, quá trình tự động cấu hình có thể cung cấp:
+When Spring Boot detects the starter, valid configuration, and matching classpath conditions, auto-configuration can provide:
 
 ~~~text
 application.yml / environment / secrets
@@ -163,19 +163,19 @@ application.yml / environment / secrets
        Cassandra cluster / replicas
 ~~~
 
-Đây là sơ đồ **khái niệm**, không có nghĩa cả hai template và hai repository luôn cùng được tạo trong mọi ứng dụng. Những bean thực tế phụ thuộc starter, cấu hình repository scan, phiên bản Spring Data và các bean tùy biến do dự án cung cấp.
+This is a **conceptual** diagram—it does not mean both templates and both repositories are always created together in every application. The actual beans created depend on the starter, repository scan configuration, Spring Data version, and any custom beans provided by the project.
 
-**Driver session:** `CqlSession` của Java Driver quản lý giao tiếp với cluster và có khả năng gửi truy vấn đồng bộ hoặc bất đồng bộ. Tái sử dụng session do Spring quản lý; đừng tạo một session mới ở mỗi HTTP request.
+**Driver session:** the Java Driver's `CqlSession` manages communication with the cluster and can execute both synchronous and asynchronous queries. Reuse the Spring-managed session; never create a new session per HTTP request.
 
-**Template:** `CassandraTemplate` và `ReactiveCassandraTemplate` cung cấp tầng thao tác dữ liệu theo Spring Data, có thể hỗ trợ query tùy chỉnh. Chúng dùng cho những tình huống repository method không tiện thể hiện logic CQL.
+**Template:** `CassandraTemplate` and `ReactiveCassandraTemplate` provide a Spring Data operation layer that supports custom queries. They are used when repository methods cannot conveniently express the CQL logic.
 
-**Repository:** Spring Data tạo implementation từ interface khai báo phù hợp, cho phép viết CRUD và các query có cấu trúc rõ ràng. Dù dùng repository, điều kiện truy vấn vẫn phải tuân thủ **quy tắc partition/clustering key** của Cassandra.
+**Repository:** Spring Data generates implementations from properly declared interfaces, enabling clean CRUD and structured queries. Even when using repositories, query conditions must still obey Cassandra's **partition/clustering key rules**.
 
-Trong đa số dự án có cấu trúc package chuẩn dưới `@SpringBootApplication`, Boot có thể tự tìm component và repository. Nếu entity/repository ở package ngoài phạm vi quét mặc định, cần cấu hình quét rõ ràng phù hợp với phiên bản; tránh thêm annotation bật repository một cách máy móc khi auto-configuration đã làm việc đúng.
+In most projects with a standard package layout under `@SpringBootApplication`, Boot can automatically discover components and repositories. If entities/repositories live in packages outside the default scan scope, configure scanning explicitly according to your version; avoid mechanically adding annotations to enable repositories when auto-configuration already handles it properly.
 
-## 7. Entity mapping dùng chung cho hai cách truy cập
+## 7. Shared entity mapping for both access styles
 
-Để minh họa hai starter, ta dùng một entity duy nhất khớp với bảng `training_ks.events_by_tenant_day` đã tạo.
+To illustrate both starters, we use a single entity matching the `training_ks.events_by_tenant_day` table created earlier.
 
 ~~~java
 @PrimaryKeyClass
@@ -207,7 +207,7 @@ public class EventKey implements Serializable {
         ordering = Ordering.DESCENDING)
     private UUID eventId;
 
-    // Constructor, getter/setter, equals/hashCode phù hợp với mapping.
+    // Constructor, getters/setters, equals/hashCode matching the mapping.
 }
 
 @Table("events_by_tenant_day")
@@ -219,17 +219,17 @@ public class EventRow {
     @Column("description")
     private String description;
 
-    // Constructor và accessor phù hợp với mapping.
+    // Constructor and accessors matching the mapping.
 }
 ~~~
 
-Các import được lược bỏ để tập trung vào cấu trúc: `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@PrimaryKey`, `@Table`, `@Column` thuộc Spring Data Cassandra; `PrimaryKeyType` và `Ordering` thuộc hỗ trợ CQL. Entity thực tế cần constructor/accessor và giá trị khóa phù hợp với cơ chế mapping của phiên bản đang dùng.
+Imports are omitted to focus on structure: `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@PrimaryKey`, `@Table`, and `@Column` belong to Spring Data Cassandra; `PrimaryKeyType` and `Ordering` belong to CQL support. A real entity needs constructors/accessors and key values compatible with the mapping mechanism of the version in use.
 
-Điểm quan trọng nhất: **hai cột `tenant_id` và `event_day` cùng là partition key**. Nếu truy vấn chỉ theo `event_day` hoặc chỉ theo `description`, dù repository method có vẻ hợp lệ trong Java, Cassandra có thể từ chối truy vấn hoặc yêu cầu lọc rất tốn kém.
+Key takeaway: **both `tenant_id` and `event_day` together form the partition key**. If a query filters only by `event_day` or only by `description`, even if the repository method looks valid in Java, Cassandra may reject the query or require very expensive filtering.
 
-## 8. Truy cập đồng bộ với CassandraRepository và CassandraTemplate
+## 8. Synchronous access with CassandraRepository and CassandraTemplate
 
-Nếu chọn `spring-boot-starter-data-cassandra`, repository trả kết quả kiểu Java đồng bộ.
+When choosing `spring-boot-starter-data-cassandra`, the repository returns synchronous Java result types.
 
 ~~~java
 public interface SyncEventRepository
@@ -241,7 +241,7 @@ public interface SyncEventRepository
 }
 ~~~
 
-Ví dụ service:
+Service example:
 
 ~~~java
 @Service
@@ -258,9 +258,9 @@ public class SyncEventService {
 }
 ~~~
 
-Khi `recent(...)` được gọi, luồng hiện tại chờ kết quả truy vấn được hoàn thành. Điều này dễ hiểu trong ứng dụng MVC nhưng cần giới hạn số request đồng thời, connection pool và timeout khi triển khai tải lớn.
+When `recent(...)` is called, the current thread waits for the query result to complete. This is straightforward in MVC applications, but under heavy load you must bound concurrent requests, connection pool size, and timeouts.
 
-Với thao tác theo khóa đầy đủ, có thể dùng `CassandraTemplate`:
+For full-key operations, you can use `CassandraTemplate`:
 
 ~~~java
 @Service
@@ -277,11 +277,11 @@ public class SyncEventLookup {
 }
 ~~~
 
-Ví dụ template minh họa cách đọc theo toàn bộ primary key. Nếu cần logic truy vấn CQL phức tạp hơn, nên tạo query có **điều kiện partition key đầy đủ** và dùng API query/template phù hợp; đừng giả định Spring sẽ tự phân phối truy vấn lọc tùy ý tới đúng partition.
+The template example demonstrates reading by the full primary key. If you need more complex CQL query logic, build queries with a **complete partition key condition** and use the appropriate query/template API; do not assume Spring will automatically route arbitrary filter queries to the right partition.
 
-## 9. Truy cập phản ứng với ReactiveCassandraRepository và ReactiveCassandraTemplate
+## 9. Reactive access with ReactiveCassandraRepository and ReactiveCassandraTemplate
 
-Nếu chọn `spring-boot-starter-data-cassandra-reactive`, repository trả `Mono` hoặc `Flux` để chuỗi xử lý tiếp tục theo mô hình Reactor:
+When choosing `spring-boot-starter-data-cassandra-reactive`, the repository returns `Mono` or `Flux` so the processing pipeline continues in the Reactor model:
 
 ~~~java
 public interface ReactiveEventRepository
@@ -293,7 +293,7 @@ public interface ReactiveEventRepository
 }
 ~~~
 
-Service có thể biến đổi dữ liệu mà không chặn luồng chờ truy vấn:
+The service can transform data without blocking a thread waiting on the query:
 
 ~~~java
 @Service
@@ -311,9 +311,9 @@ public class ReactiveEventService {
 }
 ~~~
 
-Ví dụ giả định entity có getter `getDescription()`. `Flux` mô tả luồng kết quả, còn `Mono` mô tả tối đa một phần tử. Khi được subscribe theo cách phù hợp (ví dụ qua pipeline WebFlux), truy vấn và xử lý tiếp tục theo semantics phản ứng.
+The example assumes the entity has a `getDescription()` getter. `Flux` represents a stream of results, while `Mono` represents at most one element. When subscribed to properly (for example via a WebFlux pipeline), the query and downstream processing proceed with reactive semantics.
 
-Ví dụ tương đương với template:
+Equivalent example with the template:
 
 ~~~java
 @Service
@@ -330,59 +330,59 @@ public class ReactiveEventLookup {
 }
 ~~~
 
-Trong một handler WebFlux, nên **trả Publisher cho framework** thay vì gọi `subscribe()` thủ công rồi quên quản lý lifecycle, lỗi và kết quả. Tránh gọi `block()`/`blockFirst()` trên event-loop; tương tự, bọc repository đồng bộ bằng `Mono.just(repository.find...)` **không làm I/O trở thành nonblocking**. Việc chuyển một call blocking qua scheduler có thể là biện pháp tương thích trong một số trường hợp, nhưng không tương đương driver reactive thực sự.
+In a WebFlux handler, **return the Publisher to the framework** rather than calling `subscribe()` manually and losing track of lifecycle, errors, and results. Avoid calling `block()`/`blockFirst()` on an event-loop thread; likewise, wrapping a synchronous repository call with `Mono.just(repository.find...)` **does not make the I/O nonblocking**. Offloading a blocking call onto a scheduler can serve as a compatibility measure in some cases, but it is not equivalent to a true reactive driver.
 
-Reactive stream có thể truyền tín hiệu backpressure, nhưng backpressure **không loại bỏ** chi phí đọc partition lớn, tombstone, CQL thiếu khóa hoặc quá nhiều trang dữ liệu. Giới hạn tổng lượng công việc, concurrency và kích thước response vẫn cần được thiết kế.
+Reactive streams propagate backpressure signals, but backpressure **does not eliminate** the cost of reading large partitions, tombstones, CQL queries missing keys, or excessive result pages. Total work, concurrency, and response size still need to be bounded by design.
 
-## 10. So sánh luồng xử lý một HTTP request
+## 10. Comparing the processing flow of an HTTP request
 
 ~~~text
-Đồng bộ:
+Synchronous:
 HTTP request -> MVC thread -> CassandraRepository
-             -> driver gửi CQL -> đợi kết quả
-             -> trả List/EventRow -> HTTP response
+             -> driver sends CQL -> waits for result
+             -> returns List/EventRow -> HTTP response
 
-Phản ứng:
+Reactive:
 HTTP request -> WebFlux handler -> ReactiveCassandraRepository
-             -> Mono/Flux -> driver gửi CQL nonblocking
-             -> dữ liệu phát qua pipeline -> HTTP response
+             -> Mono/Flux -> driver sends nonblocking CQL
+             -> data flows through pipeline -> HTTP response
 ~~~
 
-| Tiêu chí | Đồng bộ | Reactive |
+| Criterion | Synchronous | Reactive |
 | --- | --- | --- |
-| Cách viết service | Phương thức trả giá trị trực tiếp | Phương thức trả `Mono`/`Flux` |
-| Thread khi chờ I/O | Thường bị chiếm để chờ | Có thể phục vụ công việc khác khi I/O đang chờ |
-| Độ khó debug | Dễ lần stack lời gọi tuần tự | Cần hiểu chuỗi Publisher và signal lỗi |
-| Paging | Điều hướng từng trang/kết quả qua driver hoặc API Spring Data | Điều hướng dòng kết quả và paging qua API reactive phù hợp |
-| Hạn chế dữ liệu | Vẫn cần partition key và giới hạn kết quả | Vẫn cần partition key và giới hạn kết quả |
-| Hợp với | Spring MVC, batch hoặc nghiệp vụ tuần tự | WebFlux, nhiều I/O bất đồng bộ, concurrency cao |
+| How services are written | Methods return values directly | Methods return `Mono`/`Flux` |
+| Thread while waiting for I/O | Typically occupied waiting | Can serve other work while I/O is pending |
+| Debugging difficulty | Easy to trace sequential call stacks | Requires understanding Publisher chains and error signals |
+| Paging | Navigates pages/results via driver or Spring Data APIs | Navigates result streams and paging via reactive APIs |
+| Data constraints | Still requires partition keys and result limits | Still requires partition keys and result limits |
+| Best suited for | Spring MVC, batch, or sequential business logic | WebFlux, many async I/O operations, high concurrency |
 
-Chọn mô hình dựa trên **toàn bộ call chain**. Nếu controller và service đang xử lý nhiều lời gọi JPA/JDBC blocking, đổi riêng Cassandra repository sang reactive không tự biến hệ thống thành nonblocking. Ngược lại, nếu API đã đi theo WebFlux, nên tránh để thao tác Cassandra đồng bộ chặn event-loop.
+Choose a model based on the **entire call chain**. If controllers and services are executing many blocking JPA/JDBC calls, switching only the Cassandra repository to reactive does not automatically make the system nonblocking. Conversely, if the API already uses WebFlux, avoid letting synchronous Cassandra operations block the event loop.
 
-## 11. Connection pool, timeout, retry và consistency
+## 11. Connection pool, timeout, retry, and consistency
 
-Cấu hình `contact-points` đủ cho bản demo, nhưng không đủ để đánh giá vận hành. Cassandra driver quản lý phiên kết nối đến node, discovery/topology, request timeout, retry và các option khác. Các tùy chọn nâng cao thường được cung cấp qua cấu hình driver và/hoặc customizer của Spring Boot, tùy phiên bản.
+Configuring `contact-points` is enough for a demo, but not enough for operational readiness. The Cassandra driver manages node connections, discovery/topology, request timeouts, retries, and other options. Advanced options are typically provided via driver configuration and/or Spring Boot customizers, depending on the version.
 
-Các quyết định cần được xác định theo workload:
+Decisions to determine based on your workload:
 
-| Nhóm cấu hình | Vấn đề giải quyết | Lưu ý |
+| Configuration area | Problem addressed | Notes |
 | --- | --- | --- |
-| Contact points và local datacenter | Khởi tạo kết nối, định tuyến | Sai `local-datacenter` có thể khiến session không tạo được |
-| Authentication và TLS | Truy cập cluster an toàn | Tài khoản/secret/certificate phải khớp môi trường |
-| Request timeout | Thời gian chờ thao tác CQL | Timeout quá ngắn gây thất bại giả; quá dài giữ request quá lâu |
-| Pool/concurrency | Kiểm soát kết nối, yêu cầu đồng thời | Không tăng vô hạn; đo p95/p99 và sức chịu tải của node |
-| Retry policy | Xử lý một số lỗi tạm thời | Chỉ retry khi hiểu tính idempotent, mức tải và tác động duplicate |
-| Consistency level | Số replica cần phản hồi đọc/ghi | Phụ thuộc RF, datacenter và SLA |
+| Contact points and local datacenter | Connection initialization, routing | A wrong `local-datacenter` can prevent the session from initializing |
+| Authentication and TLS | Secure cluster access | Accounts/secrets/certificates must match the environment |
+| Request timeout | Wait time for CQL operations | Too short causes false failures; too long holds requests open |
+| Pool/concurrency | Controlling connections and concurrent requests | Do not raise indefinitely; measure p95/p99 and node capacity |
+| Retry policy | Handling certain transient errors | Only retry when you understand idempotency, load, and duplicate impact |
+| Consistency level | Number of replicas required to acknowledge reads/writes | Depends on RF, datacenters, and SLA |
 
-**Replication factor (RF)** là số replica mục tiêu của partition trong datacenter; **consistency level (CL)** là yêu cầu phản hồi của thao tác. Ví dụ production RF = 3 trong một datacenter, `LOCAL_QUORUM` đòi hỏi phản hồi từ đa số replica cục bộ (2 trong 3); `ONE` yêu cầu ít phản hồi hơn. Không đặt `ALL` chỉ vì “an toàn” mà bỏ qua bài toán tính sẵn sàng. Các lựa chọn CL cụ thể phải dựa trên yêu cầu đọc/ghi, khả năng chịu lỗi và mô hình nhất quán Cassandra.
+**Replication factor (RF)** is the target number of replicas for a partition in a datacenter; **consistency level (CL)** is the acknowledgment requirement of an operation. For example, in production with RF = 3 in one datacenter, `LOCAL_QUORUM` requires responses from a majority of local replicas (2 out of 3); `ONE` requires fewer responses. Do not set `ALL` just for "safety" while ignoring availability trade-offs. Specific CL choices must be based on read/write requirements, fault tolerance, and Cassandra's consistency model.
 
-Đối với thao tác ghi có thể bị retry, hãy thiết kế **primary key ổn định** để tránh tạo hàng logic mới ngoài ý muốn. Tuy nhiên Cassandra dùng timestamp và last-write-wins ở các trường hợp thông thường; retry không thể được đánh đồng với giao dịch ACID tuyến tính hóa.
+For write operations that may be retried, design a **stable primary key** to avoid unintentionally creating new logical rows. However, Cassandra uses timestamps and last-write-wins in typical cases; retries cannot be equated with linearizable ACID transactions.
 
-Các ví dụ trong bài không cố định property tùy biến timeout/pool vì **tên thuộc tính ở tầng Java Driver và cách tích hợp vào Spring Boot thay đổi theo version**. Khi triển khai, hãy lấy đúng tài liệu Java Driver đang sử dụng và xác nhận các setting thực sự được nạp; tránh đưa các khóa YAML chưa được Spring/driver nhận diện vào production.
+The examples in this article do not pin specific timeout/pool custom properties because **Java Driver property names and Spring Boot integration hooks change across versions**. When implementing, consult the documentation for your exact Java Driver version and verify that settings actually take effect; avoid putting unrecognized YAML keys into production.
 
-## 12. Paging và thiết kế truy vấn có ảnh hưởng gì tới kết nối?
+## 12. How do paging and query design affect connections?
 
-Cả repository đồng bộ lẫn reactive đều không sửa được một CQL thiếu partition key. Với bảng ví dụ, truy vấn hiệu quả thường có dạng:
+Neither synchronous nor reactive repositories can fix a CQL query that lacks a partition key. For the example table, an efficient query typically looks like:
 
 ~~~sql
 SELECT occurred_at, event_id, description
@@ -392,63 +392,63 @@ WHERE tenant_id = ?
 LIMIT 50;
 ~~~
 
-Nó xác định rõ một partition của một tenant/ngày. Ngược lại, tìm mọi sự kiện có cùng `description` nhưng không biết tenant/ngày không phù hợp bảng này. Dùng `ALLOW FILTERING` để “cho chạy được” có thể khiến hệ thống phải đọc và lọc quá nhiều dữ liệu, tạo request chậm bất kể đã bật reactive.
+It clearly targets a single partition for one tenant/day. Conversely, finding all events with the same `description` without knowing the tenant/day does not fit this table. Using `ALLOW FILTERING` "just to make it run" can force the system to read and filter excessive data, producing slow requests regardless of whether reactive is enabled.
 
-**Phân trang Cassandra** chủ yếu dựa trên trạng thái trang (paging state) của driver, không phải random-access offset rẻ như một số hệ cơ sở dữ liệu quan hệ. Có ba điểm cần nhớ:
+**Cassandra paging** relies primarily on the driver's paging state, not cheap random-access offsets as in some relational databases. Three points to keep in mind:
 
-1. `LIMIT 50` giới hạn tổng số hàng trả về cho câu truy vấn minh họa; còn fetch/page size điều chỉnh cách driver nhận dữ liệu theo từng đợt.
-2. Paging state cần gắn với truy vấn và tham số đã dùng; không thể thay keyspace, điều kiện hoặc sort rồi tái sử dụng tùy ý.
-3. Kết quả đang được ghi/xóa song song không nhất thiết là snapshot bất biến qua nhiều lần lấy trang; reactive `Flux` cũng không bảo đảm điều đó.
+1. `LIMIT 50` caps the total number of rows returned by the illustrative query, while fetch/page size controls how the driver retrieves data in batches.
+2. The paging state is tied to the query and parameters used; you cannot change the keyspace, conditions, or sort order and arbitrarily reuse it.
+3. Results undergoing concurrent writes/deletes are not necessarily an immutable snapshot across multiple page fetches; reactive `Flux` does not guarantee that either.
 
-Đối với lịch sử nhiều ngày, mỗi `event_day` là một partition riêng. Ứng dụng phải xác định các bucket cần đọc, giới hạn số partition, hợp nhất thứ tự và quản lý continuation state; không nên giả định một `PageRequest` offset sẽ tự thực hiện việc này an toàn và nhanh.
+For multi-day history, each `event_day` is a separate partition. The application must determine which buckets to read, bound the number of partitions, merge ordering, and manage continuation state; do not assume an offset-based `PageRequest` will handle this safely and quickly.
 
-## 13. Các lỗi cấu hình thường gặp và cách chẩn đoán
+## 13. Common configuration errors and how to diagnose them
 
-| Biểu hiện | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Ứng dụng báo không kết nối được contact point | Cassandra chưa chạy, DNS/port sai hoặc network không thông | Kiểm tra endpoint CQL từ **máy/container chạy ứng dụng** |
-| `local-datacenter` không khớp hoặc không nhận node | Datacenter trong cấu hình khác tên cluster | Kiểm tra tên datacenter do driver/cluster báo |
-| `Unauthorized`/authentication error | Sai tài khoản, thiếu quyền keyspace/bảng | Kiểm tra secret, policy, quyền CQL |
-| Lỗi TLS/handshake | Truststore/certificate/hostname mismatch | Kiểm tra certificate và cấu hình kết nối mã hóa |
-| `Keyspace ... does not exist` | Chưa tạo keyspace hoặc sai tên | Kiểm tra keyspace tồn tại và cấu hình `keyspace-name` |
-| Mapping lỗi tên cột/kiểu dữ liệu | Entity không khớp CQL schema | Kiểm tra tên bảng, tên cột, primary key và kiểu Java/CQL |
-| Repository không được tạo | Package không nằm trong vùng scan, thiếu starter/điều kiện auto-config | Xem dependency, component scan và auto-configuration |
-| `NoSuchMethodError` ở driver/Spring Data | Phụ thuộc phiên bản không tương thích | Kiểm tra dependency tree/BOM và starter |
-| Truy vấn chạy nhưng chậm | Partition lớn, tombstone, nhiều bucket, CL hoặc tải node cao | Kiểm tra CQL, partition size, metrics, p95/p99 |
-| Reactive endpoint không cải thiện concurrency | Có `block()` hoặc thư viện blocking trong chain | Kiểm tra luồng xử lý end-to-end, thread và operator Reactor |
+| Application fails to connect to contact point | Cassandra is not running, wrong DNS/port, or network unreachable | Test the CQL endpoint from the **machine/container running the application** |
+| `local-datacenter` mismatch or no nodes recognized | Configured datacenter differs from cluster name | Check the datacenter name reported by the driver/cluster |
+| `Unauthorized` / authentication error | Wrong credentials, missing keyspace/table permissions | Check secrets, policies, and CQL permissions |
+| TLS/handshake error | Truststore/certificate/hostname mismatch | Inspect certificates and encrypted connection configuration |
+| `Keyspace ... does not exist` | Keyspace not created or wrong name | Verify keyspace existence and `keyspace-name` setting |
+| Column name / data type mapping error | Entity does not match CQL schema | Verify table name, column names, primary key, and Java/CQL types |
+| Repository bean not created | Package outside scan scope, missing starter/auto-config conditions | Inspect dependencies, component scan, and auto-configuration |
+| `NoSuchMethodError` in driver/Spring Data | Incompatible dependency versions | Inspect dependency tree/BOM and starters |
+| Query runs but is slow | Large partition, tombstones, many buckets, CL, or high node load | Inspect CQL, partition size, metrics, and p95/p99 latency |
+| Reactive endpoint does not improve concurrency | `block()` or blocking library in the chain | Inspect end-to-end execution flow, threads, and Reactor operators |
 
-Để phân biệt **lỗi kết nối** với **lỗi thiết kế query**, hãy kiểm tra theo trình tự: cluster có thể truy cập từ nơi chạy ứng dụng → xác thực/TLS → local DC và keyspace → startup/mapping → CQL theo partition key → độ trễ, timeout và metrics. Không tăng timeout liên tục để che giấu truy vấn quét dữ liệu.
+To distinguish **connection errors** from **query design issues**, check in order: cluster reachable from where the app runs → authentication/TLS → local DC and keyspace → startup/mapping → CQL by partition key → latency, timeouts, and metrics. Do not keep raising timeouts to mask data-scanning queries.
 
-## 14. Tình huống lựa chọn starter
+## 14. Starter selection scenarios
 
-**Tình huống A — Spring MVC quản lý lịch sử đơn hàng.** Ứng dụng phục vụ lưu lượng vừa phải, service chủ yếu tuần tự, các thư viện khác cũng blocking. Chọn `spring-boot-starter-data-cassandra`, `CassandraRepository` và `CassandraTemplate` thường đơn giản hơn để phát triển và vận hành.
+**Scenario A — Spring MVC managing order history.** The application serves moderate traffic, services are mostly sequential, and other libraries are also blocking. Choosing `spring-boot-starter-data-cassandra`, `CassandraRepository`, and `CassandraTemplate` is usually simpler to develop and operate.
 
-**Tình huống B — WebFlux cung cấp luồng sự kiện cho nhiều client.** API đã dùng Reactor/WebFlux, truy vấn theo tenant và ngày, muốn không chiếm thread trong lúc chờ I/O Cassandra. Chọn `spring-boot-starter-data-cassandra-reactive`, `ReactiveCassandraRepository` và `ReactiveCassandraTemplate`; giới hạn mức đồng thời, số hàng, paging và chuỗi xử lý.
+**Scenario B — WebFlux streaming events to many clients.** The API already uses Reactor/WebFlux, queries by tenant and day, and aims not to hold threads while waiting on Cassandra I/O. Choose `spring-boot-starter-data-cassandra-reactive`, `ReactiveCassandraRepository`, and `ReactiveCassandraTemplate`; bound concurrency, row counts, paging, and processing pipelines.
 
-**Tình huống C — Đội ngũ chỉ muốn đổi starter để hết lỗi timeout.** Nếu cùng CQL đang đọc partition khổng lồ hoặc quét nhiều partition, đổi sang reactive không xử lý nguyên nhân. Trước hết đánh giá lại partition key, phạm vi truy vấn, dữ liệu/tombstone, paging, CL và trạng thái replica.
+**Scenario C — The team only wants to swap starters to stop timeout errors.** If the same CQL is reading a huge partition or scanning across many partitions, switching to reactive will not fix the root cause. First re-evaluate the partition key, query scope, data/tombstones, paging, CL, and replica health.
 
-### Tự kiểm tra
+### Self-check
 
-**Câu 1.** Ứng dụng dùng Spring MVC, muốn gọi repository và nhận `List<EventRow>` trực tiếp. Starter nào phù hợp?
+**Question 1.** An application uses Spring MVC and wants to call a repository and receive `List<EventRow>` directly. Which starter is appropriate?
 
-**Đáp án:** `spring-boot-starter-data-cassandra` với `CassandraRepository` đồng bộ.
+**Answer:** `spring-boot-starter-data-cassandra` with a synchronous `CassandraRepository`.
 
-**Câu 2.** Service WebFlux cần trả luồng sự kiện mà không chặn I/O chờ Cassandra. API nào phù hợp?
+**Question 2.** A WebFlux service needs to return a stream of events without blocking I/O while waiting for Cassandra. Which API is appropriate?
 
-**Đáp án:** `ReactiveCassandraRepository`/`ReactiveCassandraTemplate` với `Flux` hoặc `Mono` trong một pipeline reactive.
+**Answer:** `ReactiveCassandraRepository`/`ReactiveCassandraTemplate` returning `Flux` or `Mono` within a reactive pipeline.
 
-**Câu 3.** Vì sao khai báo `spring.cassandra.local-datacenter: datacenter1` có thể thất bại dù port 9042 đang mở?
+**Question 3.** Why can declaring `spring.cassandra.local-datacenter: datacenter1` fail even when port 9042 is open?
 
-**Đáp án:** Cluster thực tế có thể dùng tên datacenter khác; driver cần cấu hình datacenter phù hợp với topology.
+**Answer:** The actual cluster may use a different datacenter name; the driver needs a datacenter configuration that matches the topology.
 
-**Câu 4.** Nếu đã dùng reactive repository, có thể truy vấn mọi event theo `description` trên bảng `events_by_tenant_day` mà bỏ qua `tenant_id` và `event_day` không?
+**Question 4.** If you already use a reactive repository, can you query all events by `description` on `events_by_tenant_day` while omitting `tenant_id` and `event_day`?
 
-**Đáp án:** Không mặc định. Khả năng định tuyến theo partition key và chi phí CQL không thay đổi vì API Java trở thành reactive.
+**Answer:** Not by default. Partition key routing and CQL execution cost do not change just because the Java API becomes reactive.
 
-**Câu 5.** Thêm `schema-action: none` mang ý nghĩa gì?
+**Question 5.** What does setting `schema-action: none` mean?
 
-**Đáp án:** Không yêu cầu Spring Data tự tạo/chỉnh sửa schema khi khởi động; người vận hành phải chuẩn bị keyspace và bảng đúng phiên bản schema.
+**Answer:** It tells Spring Data not to automatically create or modify the schema at startup; operators must prepare the keyspace and tables at the correct schema version.
 
 ---
 
-**Ghi nhớ:** dùng starter đồng bộ khi cần cách viết tuần tự và kết quả trực tiếp; dùng starter reactive khi luồng ứng dụng và nhu cầu concurrency phù hợp với `Mono`/`Flux`. Cả hai cần cùng những điều kiện nền: Cassandra cluster sẵn sàng, `local-datacenter`/keyspace chính xác, credential và TLS đúng môi trường, entity mapping khớp CQL, truy vấn theo partition key, paging có giới hạn và consistency/timeout được đo theo workload thực tế.
+**Remember:** use the synchronous starter when you want sequential code and direct return values; use the reactive starter when your application flow and concurrency needs align with `Mono`/`Flux`. Both share the same foundational requirements: a ready Cassandra cluster, accurate `local-datacenter`/keyspace settings, environment-appropriate credentials and TLS, entity mapping matching CQL, partition-key-based queries, bounded paging, and consistency/timeouts measured under real workloads.

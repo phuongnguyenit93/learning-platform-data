@@ -1,21 +1,21 @@
-# Gọi mô hình bằng Prompt và nhận ChatResponse
+# Calling a Model with Prompt and Receiving ChatResponse
 
-`ChatModel` là abstraction cốt lõi của Spring AI để gửi một yêu cầu hội thoại đến mô hình và nhận kết quả. Ứng dụng chuẩn bị `Prompt`, gọi `ChatModel.call(...)`, sau đó đọc `ChatResponse` để lấy nội dung do mô hình sinh và metadata mà provider cung cấp. Nắm được luồng này giúp ta hiểu rõ phần việc của ứng dụng, Spring AI và model, đồng thời tạo nền tảng để dùng `ChatClient` ở mức trừu tượng cao hơn.
+`ChatModel` is Spring AI's core abstraction for sending a conversational request to a model and receiving the result. The application prepares a `Prompt`, calls `ChatModel.call(...)`, and then reads `ChatResponse` to extract the model-generated content and provider-supplied metadata. Understanding this flow clarifies what responsibilities belong to the application, Spring AI, and the model, while building the foundation for using `ChatClient` at a higher level of abstraction.
 
-Trong `SPRING_AI_CORE`, `ChatModel` thường được Spring Boot tự cấu hình từ starter của provider đã chọn. Mã nghiệp vụ chỉ cần phụ thuộc vào interface `ChatModel`; provider adapter xử lý giao thức cụ thể. Các ví dụ Java dưới đây theo API phổ biến của Spring AI 1.x. Tên package, tùy chọn provider và một số chữ ký có thể thay đổi giữa các phiên bản, nên cần đối chiếu dependency BOM đang dùng.
+In `SPRING_AI_CORE`, `ChatModel` is typically auto-configured by Spring Boot from the selected provider starter. Business code only needs to depend on the `ChatModel` interface; the provider adapter handles the specific protocol. The Java examples below follow common Spring AI 1.x APIs. Package names, provider options, and some signatures may change across versions, so check them against the dependency BOM in use.
 
-## 1. ChatModel làm nhiệm vụ gì?
+## 1. What Does ChatModel Do?
 
-`ChatModel` đại diện cho một mô hình hội thoại có thể nhận prompt và trả phản hồi. Nó tách code ứng dụng khỏi chi tiết gọi API của từng nhà cung cấp. Ví dụ, ứng dụng có thể dùng một `ChatModel` được cấu hình cho OpenAI, Ollama hoặc provider khác mà phần service vẫn gọi cùng phương thức ở mức abstraction.
+`ChatModel` represents a conversational model capable of receiving a prompt and returning a response. It decouples application code from provider-specific API call details. For example, an application can use a `ChatModel` configured for OpenAI, Ollama, or another provider while the service layer calls the same methods at the abstraction level.
 
-Luồng xử lý cơ bản:
+Basic processing flow:
 
-1. Ứng dụng nhận yêu cầu và kiểm tra dữ liệu, quyền truy cập.
-2. Ứng dụng tạo `Prompt` từ các message và tùy chọn cần thiết.
-3. `ChatModel` chuyển prompt qua provider adapter.
-4. Adapter gửi request đến model server hoặc dịch vụ từ xa.
-5. Model thực hiện suy luận và provider trả kết quả.
-6. Spring AI chuyển phản hồi thành `ChatResponse` để ứng dụng xử lý.
+1. The application receives a request and validates data and access permissions.
+2. The application constructs a `Prompt` from the necessary messages and options.
+3. `ChatModel` passes the prompt through the provider adapter.
+4. The adapter sends the request to the model server or remote service.
+5. The model performs inference and the provider returns the result.
+6. Spring AI converts the response into a `ChatResponse` for the application to process.
 
 ```mermaid
 sequenceDiagram
@@ -23,40 +23,40 @@ sequenceDiagram
     participant M as ChatModel
     participant A as Provider adapter
     participant P as Model provider
-    C->>C: Kiểm tra quyền và chuẩn bị dữ liệu
+    C->>C: Check permissions and prepare data
     C->>M: call(Prompt)
-    M->>A: Chuyển prompt thành request provider
-    A->>P: Gửi request
-    P-->>A: Nội dung sinh và metadata
+    M->>A: Convert prompt to provider request
+    A->>P: Send request
+    P-->>A: Generated content and metadata
     A-->>M: ChatResponse
     M-->>C: ChatResponse
-    C->>C: Kiểm tra và chuyển đổi kết quả
+    C->>C: Validate and transform result
 ```
 
-`ChatModel` thực hiện lời gọi suy luận. Nó không tự lấy dữ liệu nghiệp vụ từ database, không xác thực quyền người dùng và không đảm bảo câu trả lời luôn đúng. Những trách nhiệm đó thuộc về ứng dụng.
+`ChatModel` performs the inference call. It does not fetch business data from a database on its own, does not authenticate user permissions, and does not guarantee that answers are always accurate. Those responsibilities belong to the application.
 
-## 2. Phân biệt ChatModel, Prompt và ChatResponse
+## 2. Distinguishing ChatModel, Prompt, and ChatResponse
 
-| Thành phần | Vai trò | Câu hỏi mà nó trả lời |
+| Component | Role | Question it answers |
 |---|---|---|
-| `ChatModel` | Interface gọi mô hình hội thoại | Gửi yêu cầu đến mô hình bằng cách nào? |
-| `Prompt` | Đầu vào của lần suy luận | Gửi những message và tùy chọn nào? |
-| `Message` | Một phần nội dung hội thoại có vai trò cụ thể | Ai đang nói và nội dung là gì? |
-| `ChatOptions` | Các tùy chọn sinh chung hoặc theo provider | Mô hình được cấu hình sinh như thế nào? |
-| `ChatResponse` | Phản hồi tổng thể từ lần gọi | Mô hình trả những kết quả và metadata nào? |
-| `Generation` | Một kết quả sinh trong phản hồi | Một phương án đầu ra cụ thể là gì? |
+| `ChatModel` | Interface for calling a conversational model | How is the request sent to the model? |
+| `Prompt` | Input for an inference call | Which messages and options are sent? |
+| `Message` | A piece of conversational content with a specific role | Who is speaking and what is the content? |
+| `ChatOptions` | Portable or provider-specific generation options | How is the model configured to generate? |
+| `ChatResponse` | Overall response from the call | Which results and metadata did the model return? |
+| `Generation` | A single generated result in the response | What is one specific output candidate? |
 
-`Prompt` thường chứa danh sách message và có thể kèm tùy chọn. `ChatResponse` có thể chứa một hoặc nhiều `Generation`, cùng metadata của phản hồi. Trong trường hợp phổ biến chỉ lấy một kết quả, `getResult()` là cách truy cập nhanh đến generation đầu tiên; nếu cần xử lý nhiều phương án, hãy duyệt `getResults()`.
+`Prompt` typically holds a list of messages and may include options. `ChatResponse` can hold one or more `Generation` instances along with response metadata. In the common case where only a single result is needed, `getResult()` is a shortcut to the first generation; if you need to process multiple candidates, iterate over `getResults()`.
 
-## 3. Tạo Prompt từ message
+## 3. Creating a Prompt from Messages
 
-Một prompt hội thoại có thể gồm nhiều message với vai trò khác nhau:
+A conversational prompt can contain multiple messages with different roles:
 
-- `SystemMessage`: chỉ dẫn ổn định về vai trò, giới hạn và cách trả lời.
-- `UserMessage`: yêu cầu hoặc dữ liệu của người dùng.
-- `AssistantMessage`: nội dung assistant đã có trong lịch sử, nếu ứng dụng gửi hội thoại nhiều lượt.
+- `SystemMessage`: stable instructions regarding role, boundaries, and how to respond.
+- `UserMessage`: the user's request or data.
+- `AssistantMessage`: prior assistant content in the history, if the application sends a multi-turn conversation.
 
-Ví dụ tạo prompt với system message và user message:
+Example of creating a prompt with a system message and a user message:
 
 ```java
 import java.util.List;
@@ -66,24 +66,24 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 
 Prompt prompt = new Prompt(List.of(
-    new SystemMessage("Bạn là trợ lý kỹ thuật. Trả lời rõ ràng bằng tiếng Việt."),
-    new UserMessage("Giải thích sự khác nhau giữa ChatModel và ChatClient.")
+    new SystemMessage("You are a technical assistant. Answer clearly in English."),
+    new UserMessage("Explain the difference between ChatModel and ChatClient.")
 ));
 ```
 
-Tách vai trò giúp mô hình hiểu đâu là quy tắc chung và đâu là yêu cầu cụ thể. Khi ứng dụng duy trì hội thoại, cần thêm lịch sử có liên quan theo đúng thứ tự. Không gửi toàn bộ lịch sử một cách vô hạn; hãy giới hạn độ dài, chọn phần có ích và tuân thủ quyền truy cập dữ liệu.
+Separating roles helps the model distinguish general rules from specific requests. When the application maintains a conversation, relevant history must be appended in order. Do not send the entire history unboundedly; cap length, select useful parts, and respect data access permissions.
 
-Có thể tạo prompt ngắn hơn bằng constructor nhận chuỗi:
+A shorter prompt can be created using the string constructor:
 
 ```java
-Prompt prompt = new Prompt("Hãy giải thích ngắn gọn dependency injection trong Spring.");
+Prompt prompt = new Prompt("Briefly explain dependency injection in Spring.");
 ```
 
-Constructor chuỗi tiện cho thử nghiệm hoặc yêu cầu đơn giản. Với ứng dụng cần kiểm soát vai trò, lịch sử và định dạng, nên tạo message rõ ràng.
+The string constructor is convenient for experiments or simple requests. For applications that need control over roles, history, and formatting, construct messages explicitly.
 
-## 4. Gọi ChatModel và đọc nội dung phản hồi
+## 4. Calling ChatModel and Reading Response Content
 
-Provider starter thường tự cấu hình bean `ChatModel`. Có thể inject interface này vào service bằng constructor injection:
+The provider starter typically auto-configures the `ChatModel` bean. You can inject this interface into a service via constructor injection:
 
 ```java
 package com.example.ai;
@@ -123,21 +123,21 @@ public class TechnicalAnswerService {
 }
 ```
 
-Phương thức `call(Prompt)` là lời gọi đồng bộ: luồng gọi chờ provider phản hồi hoặc ném lỗi. Sau khi nhận `ChatResponse`, service kiểm tra có generation hay không rồi đọc nội dung văn bản từ `Generation` → `AssistantMessage` → `getText()`.
+The `call(Prompt)` method is a synchronous call: the calling thread waits for the provider to respond or throw an error. After receiving `ChatResponse`, the service checks whether generations exist and then reads the text content from `Generation` → `AssistantMessage` → `getText()`.
 
-Trong ứng dụng thực tế, cần kiểm tra đầu vào trước khi tạo prompt và xử lý lỗi provider ở ranh giới service. Không nên trả stack trace hoặc thông tin xác thực ra API. Ví dụ trên cố ý ném lỗi khi response không có nội dung để caller có thể chuyển nó thành lỗi nghiệp vụ hoặc HTTP response phù hợp.
+In real applications, validate input before building the prompt and handle provider errors at the service boundary. Do not expose stack traces or credentials via the API. The example above intentionally throws an exception when the response has no content so the caller can translate it into an appropriate business error or HTTP response.
 
-## 5. Đọc ChatResponse và Generation
+## 5. Reading ChatResponse and Generation
 
-`ChatResponse` là đối tượng phản hồi tổng thể. Những phần thường cần quan tâm:
+`ChatResponse` is the overall response object. The parts most commonly of interest are:
 
-- `getResults()`: danh sách các generation mà model trả về.
-- `getResult()`: generation đầu tiên, tiện cho trường hợp thông thường.
-- `getMetadata()`: metadata cấp phản hồi, có thể chứa thông tin model, usage hoặc dữ liệu do provider cung cấp.
+- `getResults()`: list of generations returned by the model.
+- `getResult()`: the first generation, convenient for standard cases.
+- `getMetadata()`: response-level metadata, which may contain model info, usage, or provider-supplied data.
 
-Mỗi `Generation` chứa output message và metadata riêng của phương án sinh đó. Output thường là `AssistantMessage`, có thể đọc nội dung bằng `getText()`. Generation metadata có thể cung cấp finish reason hoặc thông tin liên quan tùy phiên bản và provider.
+Each `Generation` holds an output message and metadata specific to that generation candidate. The output is usually an `AssistantMessage`, whose text can be read with `getText()`. Generation metadata may provide a finish reason or related information depending on the version and provider.
 
-Ví dụ duyệt tất cả generation:
+Example of iterating over all generations:
 
 ```java
 ChatResponse response = chatModel.call(prompt);
@@ -148,24 +148,24 @@ for (Generation generation : response.getResults()) {
 }
 ```
 
-Trong sản phẩm, không nên `System.out.println` nội dung có thể chứa dữ liệu nhạy cảm. Hãy dùng logging đã được cấu hình, che thông tin nhạy cảm và chỉ ghi những trường thực sự cần cho chẩn đoán.
+In production, avoid `System.out.println` for content that might contain sensitive data. Use configured logging, mask sensitive information, and log only fields truly needed for diagnostics.
 
-Nếu ứng dụng yêu cầu một kết quả duy nhất, hãy xác định rõ chính sách chọn generation. Không nên mặc định rằng mọi provider luôn trả đúng một generation hoặc rằng các generation là các token nối tiếp nhau. Chúng là các phương án đầu ra riêng biệt.
+If the application requires a single result, define an explicit policy for selecting a generation. Do not assume every provider always returns exactly one generation or that generations are sequential tokens. They are distinct output candidates.
 
-## 6. Đọc metadata và usage
+## 6. Reading Metadata and Usage
 
-Ngoài nội dung, `ChatResponse` có thể cung cấp metadata hữu ích để quan sát và kiểm soát chi phí:
+Beyond content, `ChatResponse` can provide useful metadata for observability and cost control:
 
-| Thông tin | Ý nghĩa | Cách sử dụng |
+| Information | Meaning | How to use |
 |---|---|---|
-| Model | Model hoặc model ID được dùng nếu provider trả về | Ghi nhận để so sánh chất lượng và truy nguyên thay đổi |
-| Usage | Số token đầu vào, đầu ra hoặc tổng token nếu provider cung cấp | Ước tính chi phí và phát hiện prompt quá dài |
-| Finish reason | Lý do generation kết thúc nếu provider cung cấp | Phát hiện kết quả bị dừng do giới hạn token hoặc điều kiện khác |
-| Provider metadata | Thông tin đặc thù của adapter/provider | Chẩn đoán hành vi tích hợp khi cần |
+| Model | Model or model ID used if returned by the provider | Record to compare quality and trace changes |
+| Usage | Input, output, or total token counts if supplied by the provider | Estimate costs and detect overly long prompts |
+| Finish reason | Reason generation stopped if supplied by the provider | Detect outputs truncated by token limits or other conditions |
+| Provider metadata | Adapter/provider-specific details | Diagnose integration behavior when needed |
 
-Không phải provider nào cũng trả đầy đủ metadata. Trường usage có thể vắng mặt, khác nhau giữa model hoặc được cập nhật theo phiên bản API. Vì vậy, ứng dụng cần xử lý metadata theo hướng tùy chọn; không dùng một trường usage thiếu làm lý do khiến toàn bộ chức năng trả lời thất bại.
+Not all providers return complete metadata. Usage fields may be absent, differ across models, or evolve with API versions. Therefore, applications should treat metadata as optional; never let a missing usage field cause the entire answer feature to fail.
 
-Ví dụ truy cập metadata tổng thể:
+Example of accessing overall metadata:
 
 ```java
 ChatResponse response = chatModel.call(prompt);
@@ -174,18 +174,18 @@ var metadata = response.getMetadata();
 var usage = metadata.getUsage();
 
 if (usage != null) {
-    // Gửi các số liệu usage có sẵn đến metrics/telemetry.
-    // Tên accessor cụ thể phụ thuộc phiên bản Spring AI.
+    // Send available usage metrics to metrics/telemetry.
+    // Exact accessor names depend on the Spring AI version.
 }
 ```
 
-Khi ghi telemetry, nên lưu model/provider, thời gian, trạng thái, usage nếu có và correlation ID. Không ghi API key, header xác thực hoặc toàn bộ prompt/response nếu chúng có thể chứa dữ liệu cá nhân hay bí mật nghiệp vụ.
+When recording telemetry, store the model/provider, duration, status, usage if available, and correlation ID. Do not log API keys, authorization headers, or full prompts/responses if they may contain personal data or business secrets.
 
-## 7. Truyền tùy chọn cho lần gọi
+## 7. Passing Options to a Call
 
-`Prompt` có thể mang `ChatOptions`. Tùy chọn chung biểu diễn các tham số phổ biến như model, temperature hoặc giới hạn đầu ra nếu abstraction và provider hỗ trợ. Provider có thể cung cấp lớp options riêng với những thuộc tính đặc thù.
+`Prompt` can carry `ChatOptions`. Portable options represent common parameters such as model, temperature, or output limits when supported by the abstraction and provider. Providers may supply their own options class with provider-specific properties.
 
-Ví dụ minh họa với OpenAI options trong Spring AI 1.x:
+Illustrative example with OpenAI options in Spring AI 1.x:
 
 ```java
 import java.util.List;
@@ -201,47 +201,47 @@ OpenAiChatOptions options = OpenAiChatOptions.builder()
     .build();
 
 Prompt prompt = new Prompt(
-    List.of(new UserMessage("Tóm tắt vai trò của ChatModel trong 3 câu.")),
+    List.of(new UserMessage("Summarize the role of ChatModel in 3 sentences.")),
     options
 );
 
 ChatResponse response = chatModel.call(prompt);
 ```
 
-Đây là ví dụ theo API OpenAI của một dòng Spring AI 1.x; model ID, tên tùy chọn và giới hạn có thể thay đổi theo provider hoặc phiên bản. Không phải model nào cũng hỗ trợ mọi tham số. Nếu truyền tùy chọn không được provider hỗ trợ, request có thể bị từ chối hoặc provider có thể bỏ qua chúng.
+This is an example following the OpenAI API of a Spring AI 1.x release; model IDs, option names, and limits may vary by provider or version. Not every model supports every parameter. If unsupported options are passed, the request may be rejected or the provider may ignore them.
 
-Temperature ảnh hưởng đến cách lấy mẫu trong các provider hỗ trợ; nó không kiểm soát trực tiếp độ dài hoặc tính đúng đắn. Giới hạn token đầu ra kiểm soát lượng nội dung sinh, nhưng đặt quá thấp có thể làm câu trả lời hoặc cấu trúc JSON bị cắt. Hãy chọn giá trị theo use case và kiểm thử với model thực tế.
+Temperature affects sampling in supported providers; it does not directly control length or accuracy. The output token limit caps generated content volume, but setting it too low can truncate answers or JSON structures. Choose values based on the use case and test with the actual model.
 
-## 8. Phân biệt ChatModel và ChatClient
+## 8. Distinguishing ChatModel and ChatClient
 
-`ChatModel` là abstraction trực tiếp để làm việc với `Prompt` và `ChatResponse`. `ChatClient` là API fluent cấp cao hơn, giúp ghép message, template, advisors, tool và chuyển đổi kết quả thuận tiện.
+`ChatModel` is the direct abstraction for working with `Prompt` and `ChatResponse`. `ChatClient` is a higher-level fluent API that makes composing messages, templates, advisors, tools, and result conversions convenient.
 
-| Tiêu chí | ChatModel | ChatClient |
+| Criterion | ChatModel | ChatClient |
 |---|---|---|
-| Mức trừu tượng | Thấp hơn, gần request/response của model | Cao hơn, tập trung vào cách xây dựng yêu cầu |
-| Đầu vào | `Prompt` | Builder fluent cho system/user message và tùy chọn |
-| Đầu ra | `ChatResponse` | Có thể lấy `.content()`, `.entity(...)` hoặc response tùy API |
-| Khi nên dùng | Cần kiểm soát prompt, generation và metadata trực tiếp | Cần code hội thoại dễ đọc, template, advisor hoặc tool calling |
+| Abstraction level | Lower, closer to the model's request/response | Higher, focused on building requests fluently |
+| Input | `Prompt` | Fluent builder for system/user messages and options |
+| Output | `ChatResponse` | Can retrieve `.content()`, `.entity(...)`, or response depending on API |
+| When to use | Need direct control over prompt, generations, and metadata | Need readable conversational code, templates, advisors, or tool calling |
 
-Hai abstraction có thể dùng chung provider được cấu hình. Chọn `ChatModel` khi cần hiểu hoặc xử lý response ở mức thấp; chọn `ChatClient` khi cần API thuận tiện cho luồng nghiệp vụ. Không cần tạo hai kết nối model riêng chỉ vì dùng hai abstraction này.
+Both abstractions can share the configured provider. Choose `ChatModel` when you need to inspect or handle the response at a low level; choose `ChatClient` when you want a convenient API for business flows. There is no need to create two separate model connections just because you use both abstractions.
 
-## 9. Xử lý lỗi khi gọi model
+## 9. Error Handling When Calling the Model
 
-Lời gọi `chatModel.call(prompt)` có thể thất bại vì cấu hình, mạng, xác thực, quota hoặc lỗi từ provider. Hãy phân loại lỗi ở tầng tích hợp:
+Calling `chatModel.call(prompt)` can fail due to configuration, network, authentication, quota, or provider errors. Classify errors at the integration layer:
 
-| Nhóm lỗi | Ví dụ | Cách xử lý |
+| Error category | Examples | How to handle |
 |---|---|---|
-| Cấu hình | Thiếu bean, model ID không hợp lệ | Phát hiện khi khởi động và báo lỗi cấu hình rõ ràng |
-| Xác thực/quyền | API key sai, không có quyền dùng model | Không retry tự động; kiểm tra secret và quyền ở provider |
-| Giới hạn sử dụng | Rate limit, quota hoặc billing limit | Giới hạn đồng thời, backoff có giới hạn và theo dõi quota |
-| Mạng/dịch vụ | Timeout, DNS, TLS, provider tạm ngừng | Timeout rõ ràng, retry có điều kiện và fallback nếu use case cho phép |
-| Phản hồi | Không có generation, nội dung rỗng hoặc bị cắt | Kiểm tra response và finish reason; xử lý theo hợp đồng đầu ra |
+| Configuration | Missing bean, invalid model ID | Detect at startup and report a clear configuration error |
+| Authentication/permissions | Invalid API key, lacking model permissions | Do not auto-retry; verify secrets and permissions with the provider |
+| Usage limits | Rate limit, quota, or billing limit | Limit concurrency, use bounded backoff, and monitor quota |
+| Network/service | Timeout, DNS, TLS, temporary provider outage | Explicit timeouts, conditional retry, and fallback if use case allows |
+| Response | No generations, empty content, or truncated output | Inspect response and finish reason; handle per output contract |
 
-Một số lỗi tạm thời có thể thử lại với exponential backoff và jitter. Không retry vô hạn, không retry lỗi xác thực hoặc lỗi request không hợp lệ, và không gửi lại thao tác có tác động nếu chưa đảm bảo idempotency. Khi lỗi được trả về người dùng, hãy dùng thông báo đã chuẩn hóa, không lộ stack trace hoặc nội dung nội bộ của provider.
+Some transient errors can be retried with exponential backoff and jitter. Do not retry indefinitely, do not retry authentication or invalid request errors, and do not re-send side-effecting operations without ensuring idempotency. When returning errors to users, use standardized messages without exposing stack traces or internal provider details.
 
-## 10. Gọi streaming khi cần nhận kết quả theo luồng
+## 10. Streaming Calls When Incremental Results Are Needed
 
-Ngoài `call(Prompt)` đồng bộ, `ChatModel` trong các API Spring AI 1.x thường cung cấp `stream(Prompt)` trả về `Flux<ChatResponse>`. Cách này phù hợp khi giao diện muốn hiển thị nội dung dần trong lúc model sinh.
+In addition to synchronous `call(Prompt)`, `ChatModel` in Spring AI 1.x APIs typically provides `stream(Prompt)` returning `Flux<ChatResponse>`. This fits UIs that want to display content progressively while the model generates.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -253,28 +253,28 @@ public Flux<String> answerStream(Prompt prompt) {
 }
 ```
 
-Mỗi phần tử trong stream là một phản hồi/chunk theo cách adapter triển khai; không nên giả định mỗi phần tử luôn tương ứng đúng một token. Provider có thể phát các chunk rỗng hoặc metadata riêng. Ứng dụng cần xử lý lỗi giữa luồng, client hủy kết nối, timeout và giải phóng tài nguyên. Khả năng streaming phải được xác nhận với provider/model đang dùng.
+Each item in the stream is a response/chunk according to how the adapter implements it; do not assume each item always corresponds to exactly one token. Providers may emit empty chunks or metadata-only items. The application must handle mid-stream errors, client disconnects, timeouts, and resource cleanup. Streaming capability must be confirmed with the provider/model in use.
 
-## 11. Kiểm thử service sử dụng ChatModel
+## 11. Testing Services That Use ChatModel
 
-Nên tách kiểm thử thành hai lớp:
+Testing should be split into two layers:
 
-1. **Unit test:** mock `ChatModel` để kiểm tra service tạo prompt và xử lý response rỗng, response hợp lệ hoặc exception. Không cần gọi provider thật.
-2. **Integration test:** dùng provider thật hoặc runtime cục bộ trong môi trường kiểm soát để xác minh credential, model ID, kết nối, metadata và khả năng sinh nội dung.
+1. **Unit tests:** mock `ChatModel` to verify that the service constructs prompts and handles empty responses, valid responses, or exceptions. No real provider call is needed.
+2. **Integration tests:** use a real provider or local runtime in a controlled environment to verify credentials, model ID, connectivity, metadata, and generation capability.
 
-Unit test nên kiểm tra những hành vi xác định được, chẳng hạn service từ chối câu hỏi rỗng, chuyển đúng message vào model và không trả nội dung rỗng. Integration test có thể tiêu thụ token hoặc tài nguyên máy; hãy gắn tag riêng, chạy có chủ đích và không đưa secret vào source control.
+Unit tests should verify deterministic behaviors, such as the service rejecting empty questions, forwarding the expected messages to the model, and not returning blank content. Integration tests may consume tokens or compute resources; tag them separately, run them intentionally, and never commit secrets to source control.
 
-Vì đầu ra model không tất định, không nên yêu cầu integration test so sánh nguyên văn câu trả lời với một chuỗi cố định. Thay vào đó, kiểm tra response có nội dung, có cấu trúc hợp lệ và đáp ứng tiêu chí chất lượng phù hợp.
+Because model outputs are non-deterministic, do not require integration tests to match an answer verbatim against a fixed string. Instead, verify that the response has content, valid structure, and meets appropriate quality criteria.
 
-## 12. Quy trình gọi model trong ứng dụng
+## 12. Workflow for Calling a Model in an Application
 
-1. Nhận yêu cầu và xác thực người dùng, quyền truy cập.
-2. Kiểm tra dữ liệu đầu vào và giới hạn kích thước.
-3. Chuẩn bị message, lịch sử liên quan và `Prompt`.
-4. Chọn `ChatOptions` phù hợp với provider và use case.
-5. Gọi `ChatModel.call(prompt)` hoặc `stream(prompt)`.
-6. Kiểm tra generation, nội dung, metadata và trạng thái kết thúc.
-7. Xác thực đầu ra theo hợp đồng nghiệp vụ trước khi trả cho caller.
-8. Ghi telemetry an toàn để theo dõi độ trễ, usage và lỗi.
+1. Receive the request and authenticate the user and access permissions.
+2. Validate input data and size limits.
+3. Prepare messages, relevant history, and the `Prompt`.
+4. Select `ChatOptions` appropriate for the provider and use case.
+5. Call `ChatModel.call(prompt)` or `stream(prompt)`.
+6. Inspect generations, content, metadata, and finish status.
+7. Validate the output against the business contract before returning it to the caller.
+8. Record safe telemetry to monitor latency, usage, and errors.
 
-`ChatModel` cung cấp điểm gọi thống nhất giữa ứng dụng Spring Boot và các provider AI. `Prompt` xác định đầu vào của lần suy luận; `ChatResponse` cho biết mô hình đã trả về những generation và metadata nào. Khi đọc và kiểm tra phản hồi một cách có chủ đích, ứng dụng có thể xử lý kết quả tin cậy hơn, quan sát được chi phí và lỗi, đồng thời giữ logic nghiệp vụ độc lập với chi tiết của nhà cung cấp.
+`ChatModel` provides a unified invocation point between Spring Boot applications and AI providers. `Prompt` defines the input for an inference call; `ChatResponse` tells you which generations and metadata the model returned. By reading and validating responses intentionally, the application can handle results more reliably, observe costs and errors, and keep business logic independent of provider details.

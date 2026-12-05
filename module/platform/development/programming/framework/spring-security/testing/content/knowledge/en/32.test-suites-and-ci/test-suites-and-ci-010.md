@@ -1,28 +1,28 @@
-# Chạy song song mà không dùng chung phiên, cổng hoặc dữ liệu khả biến
+# Running in Parallel Without Sharing Sessions, Ports, or Mutable Data
 
-Một test bảo mật chạy xanh khi thực thi riêng lẻ nhưng thất bại khi CI chạy nhiều bài cùng lúc thường không chứng minh được rằng Spring Security hoạt động sai. Nguyên nhân có thể là test A dùng lại `MockHttpSession` của test B, hai mock Identity Provider cùng tranh cổng `9090`, một bài xóa toàn bộ bảng dữ liệu khi bài khác đang truy vấn, hoặc `SecurityContext` của user này bị giữ trong một biến `static` cho user khác đọc. Đây không chỉ là lỗi “test flaky”: các phép thử mất tính độc lập sẽ che khuất lỗi phân quyền và làm ta tin nhầm rằng một người dùng có thể hoặc không thể truy cập tài nguyên.
+A security test that passes when run alone yet fails when CI runs multiple tests concurrently usually does not prove that Spring Security is broken. The culprit may be test A reusing test B's `MockHttpSession`, two mock Identity Providers fighting over port `9090`, one test wiping an entire table while another queries it, or one user's `SecurityContext` lingering in a `static` field for another user to read. This is not merely a "flaky test" annoyance: tests that lose independence mask authorization bugs and mislead us into thinking a user can or cannot access resources.
 
-Trong chương **Bộ kiểm thử và CI** của module **SPRING_SECURITY_TESTING**, bài này trình bày cách tổ chức và chạy bộ kiểm thử Spring Security song song **mà không chia sẻ phiên, cổng cố định hoặc dữ liệu khả biến giữa các ca chạy đồng thời**. Mục tiêu của module là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế trên cả **Servlet** với `MockMvc` lẫn **Reactive** với `WebTestClient`. Chúng ta sử dụng `spring-security-test`, `@WithMockUser`, `SecurityContext`, các principal JWT/OAuth2/OIDC giả lập và các ca được phép/bị từ chối; đồng thời xác định ranh giới giữa mock principal test và kiểm thử đăng nhập/token thực.
+In the **Test Suites and CI** chapter of the **SPRING_SECURITY_TESTING** module, this lesson shows how to structure and run a Spring Security test suite in parallel **without sharing sessions, fixed ports, or mutable data across concurrent executions**. The module aims to verify authentication, authorization, and real HTTP protection across both **Servlet** with `MockMvc` and **Reactive** with `WebTestClient`. We use `spring-security-test`, `@WithMockUser`, `SecurityContext`, simulated JWT/OAuth2/OIDC principals, and allow/deny cases, while keeping a crisp boundary between mock-principal tests and real login/token tests.
 
-## 1. Cần cô lập cái gì khi bật parallel?
+## 1. What must be isolated when enabling parallelism?
 
-JUnit chạy hai test cùng lúc không có nghĩa chúng phải chia sẻ dữ liệu. Mỗi ca cần một **phạm vi sở hữu rõ ràng** cho state có thể thay đổi. Các bean Spring thường là singleton và Spring TestContext có thể cache application context, nên không thể chỉ giả định mỗi method nhận một ứng dụng mới.
+Running two JUnit tests concurrently does not mean they may share data. Each case needs an **explicit ownership scope** for mutable state. Spring beans are normally singletons and Spring TestContext can cache application contexts, so you cannot assume each method gets a brand-new application.
 
-| Tài nguyên | Rủi ro khi chạy song song | Chiến lược ưu tiên |
+| Resource | Risk when running in parallel | Preferred strategy |
 |---|---|---|
-| `MockHttpSession` / Servlet session | User A thấy giỏ dữ liệu hoặc đăng nhập của B | Session mới cho từng ca; cùng session chỉ bên trong kịch bản có chủ đích |
-| WebFlux `WebSession`/cookie | Callback OAuth2 dùng nhầm session/state | Cookie jar hoặc session fixture độc lập; không giữ cookie trong biến static |
-| `SecurityContextHolder` | ThreadLocal còn user từ thao tác test thủ công | Spring Security Test quản lý context; nếu tự set thì dọn bằng `clearContext()` |
-| Reactor Context | Publisher được cache hoặc subscribe ngoài request | Gắn authentication theo subscription; không cache dữ liệu identity dùng chung |
-| `MockWebServer` / WireMock / mock IdP | Cổng cố định trùng nhau; queue response bị rút bởi test khác | Bind cổng `0` và lấy cổng thực; server riêng theo phạm vi; dispatcher có định tuyến |
-| Application HTTP server | Hai JVM cùng cố bind `8080` | `RANDOM_PORT` hoặc port do runtime cấp; không đoán “port còn trống” |
-| Database / repository | Test A cleanup dữ liệu test B | Database/schema riêng hoặc bản ghi có namespace riêng và cleanup có phạm vi |
-| Cache, token store, clock | Authorities/token hết hạn/giá trị từ test trước còn lưu | Cache fixture tách biệt, clock inject, reset có kiểm soát |
-| Test data builder / `Map`/`List` | Mutate chung làm assertion không ổn định | Factory tạo object mới, copy immutable collections |
-| Spring application context | Test này thay singleton bean mà test khác đang dùng | Không mutate singleton; tách context khi cấu hình khác |
-| File tạm, log và artifact | Hai jobs ghi đè cùng tên file | `@TempDir` hoặc workspace/job-specific directory |
+| `MockHttpSession` / Servlet session | User A sees user B's cart or login | Fresh session per case; share a session only inside an intentional scenario |
+| WebFlux `WebSession`/cookie | OAuth2 callback uses wrong session/state | Independent cookie jar or session fixture; never hold cookies in static fields |
+| `SecurityContextHolder` | ThreadLocal retains user from manual test setup | Let Spring Security Test manage context; if set manually, clear with `clearContext()` |
+| Reactor Context | Cached publisher or subscription outside request | Bind authentication per subscription; never cache shared identity data |
+| `MockWebServer` / WireMock / mock IdP | Fixed port collisions; queued responses popped by another test | Bind port `0` and read actual port; scoped server; routing dispatcher |
+| Application HTTP server | Two JVMs both try to bind `8080` | `RANDOM_PORT` or runtime-assigned port; never guess a "free port" |
+| Database / repository | Test A deletes test B's data | Separate database/schema or namespaced records with scoped cleanup |
+| Cache, token store, clock | Stale authorities/expired tokens/values from earlier test | Isolated cache fixtures, injected clock, controlled resets |
+| Test data builders / `Map`/`List` | Shared mutation breaks assertions | Factories producing fresh objects, immutable copies |
+| Spring application context | One test mutates a singleton bean another test reads | Keep singletons immutable; separate contexts when configs differ |
+| Temp files, logs, and artifacts | Two jobs overwrite the same filename | `@TempDir` or workspace/job-specific directories |
 
-Hai câu hỏi quan trọng cho mọi fixture là: **Ai sở hữu tài nguyên?** và **khi nào nó bị dọn?** Nếu câu trả lời chỉ là “tất cả test dùng chung để nhanh hơn”, khả năng cao fixture đó không an toàn khi parallel.
+Two essential questions for every fixture are: **Who owns the resource?** and **when is it cleaned up?** If the answer is simply "all tests share it to be faster", that fixture is likely unsafe in parallel.
 
 ```mermaid
 flowchart TB
@@ -31,41 +31,41 @@ flowchart TB
     F1 --> T1["Test: alice / tenant-a"]
     F1 --> T2["Test: bob / tenant-b"]
     F2 --> T3["Test: OIDC callback"]
-    T1 --> S1["Session A + dữ liệu A"]
-    T2 --> S2["Session B + dữ liệu B"]
+    T1 --> S1["Session A + data A"]
+    T2 --> S2["Session B + data B"]
     T3 --> S3["Session C + mock IdP C"]
-    T1 -.->|"Không mutate chung"| T2
-    T2 -.->|"Không tranh cổng cố định"| T3
+    T1 -.->|"No shared mutation"| T2
+    T2 -.->|"No fixed port contention"| T3
 ```
 
-Parallel có thể xảy ra ở **nhiều tầng đồng thời**: JUnit Jupiter chạy method/class đồng thời trong một JVM, Gradle/Maven tạo nhiều JVM fork, và CI chạy nhiều job/agent. Lock hoặc `ThreadLocal` trong một JVM **không** bảo vệ tài nguyên dùng chung ở JVM/agent khác.
+Parallelism can occur at **multiple layers simultaneously**: JUnit Jupiter running methods/classes concurrently in one JVM, Gradle/Maven spawning multiple JVM forks, and CI running multiple jobs/agents. Locks or `ThreadLocal`s in one JVM do **not** protect resources shared across other JVMs/agents.
 
-## 2. “Độc lập” nghĩa là gì trong security test?
+## 2. What does "independent" mean in security tests?
 
-Hai bài test độc lập phải cho kết quả giống nhau dù:
+Two independent tests must yield the exact same outcome whether:
 
-1. Chạy một mình.
-2. Chạy cùng test suite theo thứ tự khác.
-3. Chạy song song với test có principal/role/tenant khác.
-4. Chạy nhiều lần liên tiếp trên cùng máy/CI worker.
-5. Chạy khi mock IdP và database từ test khác cũng đang hoạt động.
+1. Run alone.
+2. Run in the suite in a different order.
+3. Run concurrently with tests having different principals/roles/tenants.
+4. Run repeatedly on the same machine/CI worker.
+5. Run while mock IdPs and databases from other tests are also active.
 
-Ví dụ, một test authorization với `jwt()`/`mockJwt()` phải kiểm **principal và authorities mà chính request đó được cấp**, không đọc principal từ một biến toàn cục do test trước đặt.
+For example, an authorization test with `jwt()`/`mockJwt()` must verify **the principal and authorities granted to that specific request**, rather than reading a principal from a global variable set by an earlier test.
 
-| Ca kiểm thử | Principal / session | Data fixture | Kết quả mong muốn |
+| Test case | Principal / session | Data fixture | Expected outcome |
 |---|---|---|---|
-| Alice đọc hóa đơn tenant A | Alice, `SCOPE_invoices.read`, session riêng hoặc Bearer identity riêng | Hóa đơn A | Được phép |
-| Bob đọc hóa đơn tenant A | Bob, tenant B, authority đọc hợp lệ | Cùng loại hóa đơn nhưng fixture riêng | Từ chối theo policy tenant |
-| Anonymous đọc hóa đơn | Không có Authentication | Fixture độc lập | 401 hoặc redirect theo entry point |
-| Alice thiếu scope | Alice, scope ghi nhưng không có scope đọc | Hóa đơn A | 403 |
-| OIDC callback của Alice | State/cookie của flow Alice | Code/token fixture Alice | Chỉ flow Alice thành công |
-| OIDC callback của Bob | State/cookie của flow Bob | Code/token fixture Bob | Không dùng được state/cookie Alice |
+| Alice reads tenant A invoice | Alice, `SCOPE_invoices.read`, dedicated session or Bearer identity | Invoice A | Allowed |
+| Bob reads tenant A invoice | Bob, tenant B, valid read authority | Same invoice type, isolated fixture | Denied per tenant policy |
+| Anonymous reads invoice | No Authentication | Independent fixture | 401 or redirect per entry point |
+| Alice lacks scope | Alice, write scope but no read scope | Invoice A | 403 |
+| Alice's OIDC callback | Alice flow's state/cookie | Alice's code/token fixture | Only Alice's flow succeeds |
+| Bob's OIDC callback | Bob flow's state/cookie | Bob's code/token fixture | Cannot use Alice's state/cookie |
 
-Đừng chỉ xác nhận tất cả ca trả đúng mã HTTP. Với ca được phép, nên assert response mang **đúng user hoặc tenant của ca đó**; với ca từ chối, assert không có dữ liệu nhạy cảm lọt ra. Nếu tất cả request trả 403 vì một database bị reset giữa chừng, test “thiếu quyền bị chặn” có thể xanh do nguyên nhân sai.
+Do not check only that every case returns the right HTTP code. For allow cases, assert the response carries **that case's exact user or tenant**; for deny cases, assert zero sensitive data leaks. If every request returns 403 because a database was wiped mid-flight, a "missing permission blocked" test might turn green for the wrong reason.
 
-## 3. Bật JUnit Jupiter parallel có chủ đích
+## 3. Enabling JUnit Jupiter parallelism deliberately
 
-JUnit Jupiter có thể cấu hình parallel qua `junit-platform.properties` trong test resources:
+JUnit Jupiter can configure parallelism via `junit-platform.properties` in test resources:
 
 ```properties
 junit.jupiter.execution.parallel.enabled = true
@@ -75,7 +75,7 @@ junit.jupiter.execution.parallel.config.strategy = fixed
 junit.jupiter.execution.parallel.config.fixed.parallelism = 4
 ```
 
-Đây là **ví dụ cấu hình**, không phải lời khuyên luôn chạy 4 thread. Parallelism phải phù hợp CPU, database pool, dung lượng mock servers và tài nguyên CI. Nếu chỉ muốn chạy **các class song song** nhưng **methods trong một class tuần tự**, có thể cấu hình:
+This is an **example configuration**, not advice to always run 4 threads. Parallelism must fit CPU, database pools, mock server capacity, and CI resources. To run **classes in parallel** while keeping **methods within a class sequential**, configure:
 
 ```properties
 junit.jupiter.execution.parallel.enabled = true
@@ -83,9 +83,9 @@ junit.jupiter.execution.parallel.mode.default = same_thread
 junit.jupiter.execution.parallel.mode.classes.default = concurrent
 ```
 
-Chế độ thứ hai có thể là bước chuyển tiếp an toàn hơn cho integration tests có một mock server dùng queue responses **trong cùng class**. Nó không làm những tài nguyên toàn cục trở nên tự động cô lập: hai class vẫn chạy đồng thời.
+The second mode can serve as a safer stepping stone for integration tests sharing a mock server with queued responses **inside the same class**. It does not automatically isolate global resources: two classes still run concurrently.
 
-### Ghi đè tại từng class
+### Overriding per class
 
 ```java
 import org.junit.jupiter.api.parallel.Execution;
@@ -93,42 +93,42 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 
 @Execution(ExecutionMode.CONCURRENT)
 class StatelessAuthorizationTests {
-    // Chỉ dùng fixtures mới cho mỗi method.
+    // Uses only fresh fixtures per method.
 }
 
 @Execution(ExecutionMode.SAME_THREAD)
 class IdpFlowWithSharedQueueTests {
-    // Tạm thời tuần tự hóa methods vì fixture queue có state theo thứ tự.
+    // Temporarily serializes methods because queue fixture has ordered state.
 }
 ```
 
-`@Execution(SAME_THREAD)` là **giải pháp kiểm soát phạm vi**, không thay thế việc loại bỏ shared mutable state. Nếu các class khác cùng truy cập queue, file hay database đó, annotation trên một class không đủ.
+`@Execution(SAME_THREAD)` is a **scope-control workaround**, not a substitute for removing shared mutable state. If other classes access the same queue, file, or database, annotating one class is insufficient.
 
-### @TestInstance và state của test object
+### `@TestInstance` and test-object state
 
-JUnit Jupiter thường tạo một instance test class cho từng method theo lifecycle mặc định `PER_METHOD`. Nếu dùng `@TestInstance(PER_CLASS)`, các method có thể chia sẻ fields của cùng một instance; cần đặc biệt cẩn thận trước khi chạy concurrent.
+JUnit Jupiter normally creates a test class instance per method under the default `PER_METHOD` lifecycle. If using `@TestInstance(PER_CLASS)`, methods can share instance fields; exercise extreme care before running concurrently.
 
 ```java
-// RỦI RO nếu methods chạy song song:
+// RISKY if methods run concurrently:
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Execution(ExecutionMode.CONCURRENT)
 class SharedStateExample {
-    private String currentUser; // Mutable state dùng chung.
+    private String currentUser; // Shared mutable state.
 }
 ```
 
-Không lưu principal, session hoặc request body của “test hiện tại” trong field của test class có nhiều execution song song. Dùng biến cục bộ trong từng test hoặc object fixture mới cho từng method. `@BeforeEach` **không tự biến mọi static field hoặc shared singleton thành độc lập**.
+Never store the "current test's" principal, session, or request body in a field of a test class with concurrent execution. Use local variables inside each test or fresh fixture objects per method. `@BeforeEach` **does not automatically make static fields or shared singletons independent**.
 
-## 4. Servlet: mỗi request và mỗi test có session riêng
+## 4. Servlet: every request and every test gets its own session
 
-Một `MockHttpSession` là đối tượng mô phỏng HTTP session và chứa state có thể thay đổi. Không đặt nó ở `static final` để tiện tái sử dụng:
+A `MockHttpSession` simulates an HTTP session and holds mutable state. Never place it in a `static final` field for convenience:
 
 ```java
-// SAI: hai test có thể vô tình dùng chung session và SecurityContext.
+// WRONG: two tests can accidentally share a session and SecurityContext.
 static final MockHttpSession SHARED_SESSION = new MockHttpSession();
 ```
 
-Khi test controller chỉ cần principal giả, gắn identity **ngay trên request**:
+When testing a controller that only needs a simulated principal, attach the identity **directly on the request**:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -144,30 +144,30 @@ mockMvc.perform(get("/api/me")
     .andExpect(jsonPath("$.name").value("alice"));
 ```
 
-Trong request khác, dùng `user("bob")`. Điều quan trọng không phải tên helper mà là **mỗi request tự định nghĩa Authentication của nó**, thay vì đọc một user từ global mutable holder.
+In another request, use `user("bob")`. What matters is not the helper name, but that **each request defines its own Authentication** instead of reading a user from a global mutable holder.
 
-### Khi cần kiểm session persistence thật
+### When real session persistence must be verified
 
-Nếu yêu cầu là “đăng nhập một lần, request thứ hai cùng session vẫn xác thực”, phải cho Spring Security thực hiện login thật trong test và giữ phiên **trong chính kịch bản**. Post-processor `user()` và annotation `@WithMockUser` chủ yếu tạo Authentication giả cho request; chúng không tự chứng minh username/password login hoặc session persistence.
+If the requirement is "log in once, a second request on the same session stays authenticated", let Spring Security perform real login in the test and keep the session **within that scenario**. The `user()` post-processor and `@WithMockUser` annotation primarily build simulated Authentication for requests; they do not prove username/password login or session persistence.
 
-Ví dụ mô hình của một test session-based:
+Model of a session-based test:
 
 ```java
-// Mỗi method tạo hoặc nhận một session mới trong fixture của chính mình.
+// Each method creates or receives a fresh session in its own fixture.
 MockHttpSession aliceSession = new MockHttpSession();
 MockHttpSession bobSession = new MockHttpSession();
 
 assertThat(aliceSession).isNotSameAs(bobSession);
-// Test login thực cho Alice sử dụng aliceSession và cookie/state tương ứng.
-// Test login thực cho Bob sử dụng bobSession và cookie/state tương ứng.
-// Không lưu cả hai vào một biến static để callback dùng chung.
+// Real login test for Alice using aliceSession and matching cookie/state.
+// Real login test for Bob using bobSession and matching cookie/state.
+// Never store either in a static variable shared by callbacks.
 ```
 
-**Không** kết luận login persistence chỉ vì gọi `mockMvc.perform(...with(user("alice")).session(aliceSession))` hai lần: mỗi request vẫn được cấp authentication giả. Để kiểm phiên thật, gửi login form/OIDC callback qua đúng filter chain và sau đó thử endpoint bảo vệ **không gắn `user()`** ở request thứ hai.
+**Do not** conclude login persistence works just because calling `mockMvc.perform(...with(user("alice")).session(aliceSession))` twice succeeds: each request was still injected with simulated authentication. To verify real sessions, submit the login form/OIDC callback through the real filter chain and then hit a protected endpoint **without attaching `user()`** on the second request.
 
-## 5. @WithMockUser, SecurityContextHolder và dọn trạng thái
+## 5. `@WithMockUser`, `SecurityContextHolder`, and state cleanup
 
-Spring Security Test dùng test execution listeners để thiết lập rồi dọn security context trong các test được hỗ trợ. `@WithMockUser` hữu ích cho những test cố định principal:
+Spring Security Test uses test execution listeners to populate and clear the security context around supported tests. `@WithMockUser` is convenient for tests with a fixed principal:
 
 ```java
 @Test
@@ -178,9 +178,9 @@ void aliceCanReadProfile() throws Exception {
 }
 ```
 
-Khi dùng `@WithMockUser`, đừng tự thêm logic biến `SecurityContextHolder` thành static field nhằm “tiết kiệm” setup. Trong Servlet, chiến lược lưu context thường dựa trên `ThreadLocal`; mỗi test thread phải được quản lý và dọn đúng sau khi sử dụng.
+When using `@WithMockUser`, do not add custom logic turning `SecurityContextHolder` into a static field to "save setup". In Servlet, context storage defaults to `ThreadLocal`; each test thread must be managed and cleared cleanly after use.
 
-Với **unit test chủ động set context**, phải cleanup kể cả khi assertion thất bại:
+For **unit tests that set context manually**, clean up even if assertions fail:
 
 ```java
 import org.junit.jupiter.api.AfterEach;
@@ -192,17 +192,17 @@ void clearSecurityContextCreatedManually() {
 }
 ```
 
-`clearContext()` ở đây dành cho test tự gọi `setContext(...)` hoặc thay strategy theo cách thủ công. Nó không thay thế quản lý session repository, không xóa session thực của user, và không làm sạch Reactor Context trong một publisher reactive.
+`clearContext()` here is for tests that manually call `setContext(...)` or change the strategy. It does not replace session repository management, invalidate a user's real session, or clear Reactor Context in a reactive publisher.
 
-### Thread mới không kế thừa @WithMockUser một cách mặc định
+### New threads do not inherit `@WithMockUser` by default
 
-Nếu một test gọi `CompletableFuture.supplyAsync(...)` để thực hiện `MockMvc.perform(...)` từ worker thread, đừng mặc định `@WithMockUser` của test thread được truyền sang worker. Sử dụng `.with(user(...))`, `.with(jwt(...))` trên **từng request** khi muốn kiểm concurrency identity, hoặc cơ chế propagation test được kiểm soát rõ.
+If a test calls `CompletableFuture.supplyAsync(...)` to run `MockMvc.perform(...)` from a worker thread, do not assume the test thread's `@WithMockUser` propagates to the worker. Use `.with(user(...))`/`.with(jwt(...))` on **each request** when testing identity concurrency, or an explicitly controlled test propagation mechanism.
 
-Không chuyển mọi test sang `SecurityContextHolder.MODE_INHERITABLETHREADLOCAL` để “chữa” việc thiếu principal; chiến lược đó có thể khiến context bị truyền ngoài ý muốn qua thread pools. Với các bài test controller/authorization, truyền principal ở cấp request là cách rõ ràng hơn.
+Never switch all tests to `SecurityContextHolder.MODE_INHERITABLETHREADLOCAL` as a "quick fix" for missing principals; that strategy can accidentally leak context across thread pools. For controller/authorization tests, passing principals at the request level is far clearer.
 
-## 6. MockMvc concurrency test: Alice và Bob không nhìn thấy nhau
+## 6. MockMvc concurrency test: Alice and Bob never see each other
 
-Giả sử `GET /api/me` trả JSON chứa tên từ `Authentication.getName()`, và SecurityFilterChain yêu cầu authenticated user. Ví dụ dùng hai task thực thi đồng thời để phát hiện test nào phụ thuộc vào biến identity toàn cục:
+Suppose `GET /api/me` returns JSON containing `Authentication.getName()` and `SecurityFilterChain` requires an authenticated user. Example using two concurrent tasks to catch tests relying on a global identity variable:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -223,7 +223,7 @@ import static org.springframework.test.web.servlet.result
 
 class ConcurrentIdentityMvcTest {
 
-    @Autowired MockMvc mvc; // Trong @SpringBootTest/@AutoConfigureMockMvc phù hợp.
+    @Autowired MockMvc mvc; // Inside a suitable @SpringBootTest/@AutoConfigureMockMvc.
 
     @Test
     void concurrentRequestsKeepTheirOwnPrincipal() throws Exception {
@@ -262,15 +262,15 @@ class ConcurrentIdentityMvcTest {
 }
 ```
 
-Đây là **method minh họa bên trong test context đã có `MockMvc`, endpoint `/api/me` và security filters**. Nó chứng minh rằng principal cấp trên từng request không bị hoán đổi giữa hai request chạy đồng thời; **chưa** chứng minh persistence qua session hay việc xử lý password/JWT thật. Đối với JSON, có thể thay assertion `contains(...)` bằng `ObjectMapper` đọc trường `name` để kiểm chặt hơn.
+This is an **illustrative method inside a test context that already has `MockMvc`, endpoint `/api/me`, and security filters**. It proves request-level principals are not swapped between two concurrent requests; it does **not** prove session persistence or real password/JWT handling. For JSON, you can replace `contains(...)` with `ObjectMapper` reading the `name` field for stricter checks.
 
-Test có `CountDownLatch` để hai task bắt đầu gần đồng thời; không dùng `Thread.sleep(...)` rồi suy ra chắc chắn có overlap. Timeout trong `Future.get(...)` giúp phát hiện deadlock, nhưng nếu CI quá chậm cần điều chỉnh phù hợp thay vì tăng vô hạn. Không để executor tạo thread còn sống sau khi test kết thúc.
+The test uses `CountDownLatch` so both tasks start near-simultaneously; never use `Thread.sleep(...)` and assume overlap. Timeouts in `Future.get(...)` help catch deadlocks, though on very slow CI runners adjust reasonably rather than raising infinitely. Never leave executor threads alive after the test ends.
 
-**Lưu ý:** Chính ứng dụng được test vẫn cần thread-safe. Nếu controller singleton lưu `currentUser` vào field rồi trả về field đó, hai request có thể trộn user dù test fixtures đúng. Bài test concurrency là cách phát hiện loại lỗi state dùng chung này.
+**Note:** The application under test itself must be thread-safe. If a singleton controller stores `currentUser` in a field and returns it, two requests can mix users even with proper test fixtures. Concurrency tests catch this exact shared-state bug.
 
-## 7. Reactive: WebTestClient và Reactor Context theo subscription
+## 7. Reactive: `WebTestClient` and per-subscription Reactor Context
 
-Trong WebFlux, security context được truyền trong **Reactor Context**, không nên dùng một `SecurityContextHolder` ThreadLocal toàn cục để đại diện cho request. Khi test HTTP, dùng configurer Reactive theo request/test client:
+In WebFlux, the security context travels in **Reactor Context**; never use a global `SecurityContextHolder` ThreadLocal to represent a request. When testing HTTP, use Reactive configurers per request/test client:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -302,13 +302,13 @@ bobClient.get().uri("/api/me").exchange()
         .jsonPath("$.name").isEqualTo("bob");
 ```
 
-Đoạn ví dụ giả định `baseClient` đã gắn `SecurityWebFilterChain`, endpoint trả tên/tenant theo authentication, và các policy phù hợp. `mutateWith(...)` tạo client được cấu hình thêm cho kịch bản; không mutate một singleton chứa principal rồi để test khác đọc.
+This snippet assumes `baseClient` attaches `SecurityWebFilterChain`, the endpoint returns name/tenant from authentication, and matching policies exist. `mutateWith(...)` creates a client configured for that scenario; never mutate a singleton holding a principal for another test to read.
 
-`mockJwt()` giả Authentication, **không gọi `ReactiveJwtDecoder`** hoặc kiểm JWT signature/JWKS. Khi mục tiêu là kiểm token thật, gửi Bearer JWT qua live HTTP server có decoder/JWKS test riêng.
+`mockJwt()` simulates `Authentication`, **never calling `ReactiveJwtDecoder`** or checking JWT signatures/JWKS. When verifying real tokens, send Bearer JWTs over a live HTTP server with dedicated test decoder/JWKS.
 
-### Hai Reactor subscriptions không dùng chung identity
+### Two Reactor subscriptions never share identity
 
-Với một service đọc `ReactiveSecurityContextHolder`, dùng `StepVerifier` để kiểm context theo subscription:
+For a service reading `ReactiveSecurityContextHolder`, use `StepVerifier` to check per-subscription context:
 
 ```java
 import java.util.List;
@@ -349,53 +349,53 @@ StepVerifier.create(Mono.zip(a, b))
         .verifyComplete();
 ```
 
-`Mono.zip` subscribe vào hai publishers có context riêng; `subscribeOn` giúp công việc được sắp lịch trên scheduler Reactor. Test này kiểm **cách ly context của hai subscriptions**, không phải test cookie/HTTP session. Bản thân `publishOn`/`subscribeOn` trong cùng một reactive chain không mặc nhiên làm Reactor Context biến mất.
+`Mono.zip` subscribes to both publishers with independent contexts; `subscribeOn` schedules work onto Reactor schedulers. This test verifies **context isolation across two subscriptions**, not cookies/HTTP sessions. Using `publishOn`/`subscribeOn` within the same reactive chain does not by itself erase Reactor Context.
 
-Một anti-pattern cần tránh:
+An anti-pattern to avoid:
 
 ```java
-// SAI nếu Mono phụ thuộc người dùng được lưu và tái sử dụng toàn cục.
+// WRONG if a user-dependent Mono is stored and reused globally.
 static final Mono<String> CACHED_USER =
         ReactiveSecurityContextHolder.getContext()
             .map(ctx -> ctx.getAuthentication().getName())
             .cache();
 ```
 
-Subscriber đầu có thể khiến `cache()` giữ kết quả theo identity rồi trả kết quả đó cho subscriber khác. Nguyên nhân là **cache giá trị có phạm vi user thành dữ liệu toàn cục**, không phải Reactor Context tự bị “rò rỉ” vô cớ. Nếu cần cache, phân vùng theo identity/tenant và đánh giá security implications; không cache kết quả username trong singleton chung.
+The first subscriber causes `cache()` to retain the result for its identity and return that value to later subscribers. The cause is **caching a user-scoped value globally**, not Reactor Context "leaking" spontaneously. If caching is needed, partition by identity/tenant and evaluate security implications; never cache username results in a shared singleton.
 
-## 8. Cookie và WebSession: cô lập từng browser flow
+## 8. Cookies and WebSession: isolating each browser flow
 
-Trong WebFlux, tên session cookie thường là `SESSION` theo cấu hình WebSession mặc định nhưng có thể thay đổi. Trong Servlet, có thể dùng `JSESSIONID` hoặc tên riêng. Đối với login OIDC, request bắt đầu tạo authorization request có `state`, và callback cần gửi **đúng cookie của flow đó**.
+In WebFlux, the default `WebSession` cookie name is usually `SESSION`, though it can be customized. In Servlet, it may be `JSESSIONID` or a custom name. For OIDC login, the initiation request creates an authorization request with `state`, and the callback must send **that exact flow's cookie**.
 
 ```text
-Flow Alice:
+Alice flow:
   GET /oauth2/authorization/corporate
   cookie jar A, state-A, code-A
   GET /login/oauth2/code/corporate?code=code-A&state=state-A
 
-Flow Bob:
+Bob flow:
   GET /oauth2/authorization/corporate
   cookie jar B, state-B, code-B
   GET /login/oauth2/code/corporate?code=code-B&state=state-B
 ```
 
-**Không** lưu cookie jar, `MockHttpSession`, `WebSession` hoặc value của `state` trong field static rồi để hai flow cùng sử dụng. Nếu callback Alice nhận session của Bob, Spring Security cần từ chối vì authorization request/state không khớp; test nên có ca negative để kiểm điều đó.
+**Never** store a cookie jar, `MockHttpSession`, `WebSession`, or `state` value in a static field shared by both flows. If Alice's callback carries Bob's session, Spring Security must reject it because the authorization request/state mismatches; tests should include negative cases verifying this.
 
-Một test browser-flow đúng nên giữ session **bên trong cùng test**, nhưng hai test khác nhau có cookie store riêng. Đừng hiểu “không dùng chung phiên” là không bao giờ tái sử dụng phiên ở *hai request của cùng một kịch bản*: chính bài test login persistence cần hai request cùng phiên. Quy tắc là **không dùng chung phiên giữa các execution độc lập**.
+A proper browser-flow test keeps a session **within that same test**, while two separate tests get separate cookie stores. Do not misinterpret "never share sessions" as never reusing a session across *two requests in the same scenario*: login-persistence tests specifically need two requests on one session. The rule is **never share sessions across independent executions**.
 
-## 9. Cổng động: đừng cố định 8080, 9090 hoặc “tìm cổng trống”
+## 9. Dynamic ports: never hardcode 8080, 9090, or "probe for a free port"
 
-Giả sử hai CI forks đều cố khởi động mock IdP trên `http://localhost:9090`. Chúng có thể gặp `BindException: Address already in use`; tệ hơn, nếu chỉ một server tồn tại, test ở fork còn lại có thể vô tình gọi vào server **của test khác** và nhận dữ liệu sai.
+Suppose two CI forks both try to start a mock IdP on `http://localhost:9090`. They can hit `BindException: Address already in use`; worse, if one server is already up, a test in the other fork may accidentally call **the other test's server** and receive wrong data.
 
-Không nên thực hiện:
+Avoid doing this:
 
 ```java
-// RỦI RO khi CI chạy song song:
+// RISKY when CI runs in parallel:
 mockIdp.start(9090);
-// Hoặc cấu hình spring boot test server ở port 8080 cố định.
+// Or configuring the Spring Boot test server on fixed port 8080.
 ```
 
-Với Spring Boot web integration test, ưu tiên để runtime cấp cổng:
+In Spring Boot web integration tests, let the runtime assign the port:
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -408,50 +408,50 @@ class LiveHttpSecurityTest {
     @LocalServerPort
     int localPort;
 
-    // HTTP client sẽ gọi localhost:localPort,
-    // không tự đoán port trước khi app bắt đầu.
+    // HTTP client calls localhost:localPort,
+    // never guessing a port before the app starts.
 }
 ```
 
-`RANDOM_PORT` thường thiết lập `server.port=0` để hệ điều hành chọn một cổng còn trống lúc server bind. `@LocalServerPort` nhận cổng **sau khi server được khởi động**. Đó là giải pháp chống tranh cổng giữa những server instance độc lập.
+`RANDOM_PORT` typically sets `server.port=0` so the OS picks an available port at bind time. `@LocalServerPort` receives the port **after the server starts**. That prevents port conflicts across independent server instances.
 
-**Ngoại lệ quan trọng:** Spring TestContext có thể cache và **tái sử dụng cùng ApplicationContext**, do đó nhiều test class chia sẻ một HTTP server và cùng cổng thực nếu dùng chung context. Bản thân việc cùng gọi **một server đã được khởi động một lần** không gây lỗi bind; vấn đề là dữ liệu/session/beans của các test có bị dùng chung không. Nếu yêu cầu của suite là **mỗi ca có server và cổng riêng**, phải thiết kế context/server độc lập; chỉ ghi `RANDOM_PORT` **không bảo đảm một port mới cho mọi method**.
+**Important exception:** Spring TestContext can cache and **reuse the same `ApplicationContext`**, so multiple test classes share one HTTP server and the same live port when sharing a context. Calling **an already-started server** does not cause bind errors; what matters is whether data/sessions/beans across tests are shared. If your suite requires **each case to own its own server and port**, design independent contexts/servers; `RANDOM_PORT` alone **does not guarantee a fresh port per method**.
 
-### Vì sao “lấy cổng trống rồi đóng socket” không an toàn?
+### Why is "find a free port then close the socket" unsafe?
 
 ```text
-Test A: mở ServerSocket(0) để biết cổng 51234
-Test A: đóng socket
-Test B: bind cổng 51234
-Test A: cố start mock IdP tại 51234 -> FAIL
+Test A: opens ServerSocket(0) to discover port 51234
+Test A: closes socket
+Test B: binds port 51234
+Test A: tries to start mock IdP on 51234 -> FAIL
 ```
 
-Đó là lỗi **time-of-check vs time-of-use**. Cách đúng là để chính server đang dùng bind cổng 0 và **giữ socket đó**. Không giữ một danh sách cổng được cho là trống trong file hoặc biến static giữa nhiều JVM.
+That is a **time-of-check vs. time-of-use** race. The right approach is having the actual server bind port `0` and **keep that socket open**. Never maintain a list of "free ports" in a file or static variable across JVMs.
 
-## 10. MockWebServer cho OAuth2/OIDC: tách server và response state
+## 10. `MockWebServer` for OAuth2/OIDC: separating server and response state
 
-Với OkHttp MockWebServer, có thể để hệ điều hành cấp cổng:
+With OkHttp `MockWebServer`, let the OS allocate the port:
 
 ```java
 import java.io.IOException;
 import okhttp3.mockwebserver.MockWebServer;
 
 try (MockWebServer idp = new MockWebServer()) {
-    idp.start(); // Bind cổng ngẫu nhiên do OS chọn.
+    idp.start(); // Binds an OS-chosen random port.
 
     String tokenEndpoint = idp.url("/token").toString();
     String userInfoEndpoint = idp.url("/userinfo").toString();
 
-    // Dựng ClientRegistration cho riêng kịch bản này.
-    // Thực hiện code exchange hoặc gọi client đã được cấu hình.
+    // Build ClientRegistration exclusively for this scenario.
+    // Perform code exchange or invoke the configured client.
 }
 ```
 
-`MockWebServer` trong ví dụ dùng package `okhttp3.mockwebserver`; vòng đời `try-with-resources` áp dụng cho phiên bản thư viện có hỗ trợ `AutoCloseable`. Nếu dùng version không hỗ trợ, hãy chủ động `shutdown()` trong `finally`. Không hardcode mock IdP URL rồi dùng lại giữa nhiều CI workers.
+`MockWebServer` here uses package `okhttp3.mockwebserver`; the `try-with-resources` pattern applies to versions implementing `AutoCloseable`. On versions without it, call `shutdown()` explicitly in `finally`. Never hardcode a mock IdP URL and reuse it across multiple CI workers.
 
-### Trong @SpringBootTest với @DynamicPropertySource
+### In `@SpringBootTest` with `@DynamicPropertySource`
 
-Khi application context cần biết token URL **trong quá trình tạo bean**, có thể đăng ký dynamic property từ một mock server được khởi động trước:
+When the application context needs the token URL **during bean creation**, register dynamic properties from a pre-started mock server:
 
 ```java
 import java.io.IOException;
@@ -494,26 +494,26 @@ class OAuth2TestWithClassScopedIdp {
 }
 ```
 
-Đây là **mảnh cấu hình test**, cần được đặt trong một test class có Spring TestContext, client registration trỏ đến provider `test` và một fixture OAuth2/OIDC hoàn chỉnh. Tùy OIDC setup, cần thêm JWKS/issuer/ID token hợp lệ; không bật issuer discovery qua URL production trong unit test.
+This is a **test configuration fragment**, meant to live inside a test class with Spring TestContext, a client registration pointing to provider `test`, and a complete OAuth2/OIDC fixture. Depending on OIDC setup, also configure valid test JWKS/issuer/ID tokens; never enable issuer discovery against production URLs in unit tests.
 
-Lợi ích của server theo **test class** là các class độc lập có thể có **cổng và hàng đợi riêng**. Nhưng những methods trong **chính class đó vẫn chia sẻ server**: nếu chúng chạy đồng thời và cùng gọi `IDP.enqueue(...)`, response có thể được lấy theo thứ tự đến ngẫu nhiên.
+The advantage of a **test-class-scoped** server is that independent classes get **their own ports and queues**. However, methods **within that same class still share the server**: if they run concurrently and both call `IDP.enqueue(...)`, responses are popped in arbitrary arrival order.
 
-### Queue FIFO không an toàn khi các request song song
+### FIFO queues are unsafe for parallel requests
 
 ```java
-// RỦI RO khi Alice/Bob chạy đồng thời trên cùng mock server:
+// RISKY when Alice/Bob run concurrently against the same mock server:
 idp.enqueue(responseForAlice);
 idp.enqueue(responseForBob);
-// Test Alice không thể giả định POST /token đến trước Bob.
+// Alice's test cannot assume its POST /token arrives before Bob's.
 ```
 
-Có ba phương án:
+There are three options:
 
-1. **Server riêng cho mỗi test thực sự chạy đồng thời** (ví dụ dựng fixture/client trong từng method hoặc context độc lập).
-2. **Dispatcher theo request**: server được chia sẻ nhưng response được chọn dựa trên đường dẫn, code, client ID hoặc một khóa request có kiểm soát, không dựa vào FIFO.
-3. **Tuần tự hóa các methods dùng queue** bằng `@Execution(SAME_THREAD)` trong class đó, trong khi những class độc lập khác vẫn có thể chạy concurrent.
+1. **A separate server per concurrently running test** (e.g., constructing fixtures/clients inside each method or independent context).
+2. **Request-routing `Dispatcher`**: the server is shared, yet responses are selected by path, code, client ID, or a controlled request key rather than FIFO order.
+3. **Serialize queue-using methods** with `@Execution(SAME_THREAD)` in that class, while other independent classes still run concurrently.
 
-Ví dụ dispatcher cho một mock token endpoint (OAuth2 không phải OIDC):
+Example `Dispatcher` for a mock token endpoint (OAuth2, not OIDC):
 
 ```java
 import okhttp3.mockwebserver.Dispatcher;
@@ -548,32 +548,32 @@ idp.setDispatcher(new Dispatcher() {
 });
 ```
 
-Đoạn minh họa trên phù hợp với **các authorization code giả chỉ chứa ký tự an toàn như `alice-code`**, và server giả dùng riêng trong test. Trong fixture nghiêm túc, parse form theo `application/x-www-form-urlencoded`, kiểm `grant_type`, `redirect_uri`, `client authentication`, PKCE khi dùng và **giá trị code một lần**. Không dùng substring mơ hồ để quyết định quyền thực của token. Với OAuth2 Login còn cần stub UserInfo nếu client yêu cầu; OIDC cần ID token/JWKS test hợp lệ.
+The snippet fits **dummy authorization codes containing safe characters like `alice-code`** against a test-only fake server. In a rigorous fixture, parse the form as `application/x-www-form-urlencoded`, check `grant_type`, `redirect_uri`, `client authentication`, PKCE if used, and **single-use code values**. Never use loose substring checks to decide real token permissions. For OAuth2 Login, also stub UserInfo if required by the client; OIDC needs valid test ID tokens/JWKS.
 
-### Lifecycle mock server và Spring TestContext cache
+### Mock server lifecycle and the Spring TestContext cache
 
-Một vấn đề tinh tế: test class kết thúc và `@AfterAll` đóng mock IdP, nhưng **ApplicationContext còn nằm trong cache**. Nếu một class khác tái sử dụng context ấy trong khi provider URL vẫn trỏ tới server đã đóng, test có thể fail ngẫu nhiên.
+A subtle pitfall: a test class finishes and `@AfterAll` shuts down the mock IdP, yet **the `ApplicationContext` stays cached**. If another class reuses that context while provider URLs still point at the closed server, tests fail intermittently.
 
-Để tránh:
+To avoid this:
 
-- Đặt mock server và context ở **cùng phạm vi sở hữu** nếu context có thể được dùng lại.
-- Khi dynamic properties khác nhau giữa những class, bảo đảm context cache key phân biệt đúng cấu hình hoặc tạo context riêng một cách có chủ đích.
-- Nếu nhiều class có chung một base test và kế thừa `@DynamicPropertySource` nhưng cần địa chỉ mock server khác nhau, xem xét `@DirtiesContext` ở cấp class theo tình huống để tránh dùng lại context sai.
-- Không đóng một mock server khi một test khác còn dùng nó; nếu không thể đảm bảo ownership thì không chạy các ca đó đồng thời.
+- Keep the mock server and context at **the same ownership scope** if the context can be reused.
+- When dynamic properties differ across classes, ensure the context cache key distinguishes configs properly or deliberately isolate contexts.
+- If multiple classes extend a base test inheriting `@DynamicPropertySource` yet need different mock server addresses, consider class-level `@DirtiesContext` where appropriate to prevent stale context reuse.
+- Never shut down a mock server while another test is still using it; if ownership cannot be guaranteed, do not run those cases concurrently.
 
-`@DirtiesContext` có chi phí và có thể gây xung đột nếu một cached context đang được test khác dùng đồng thời. Nó **không phải cơ chế lock**; nên ưu tiên thiết kế test contexts/fixtures đúng phạm vi hơn là đánh dấu mọi class dirty.
+`@DirtiesContext` carries overhead and can conflict if another test concurrently uses the same cached context. It is **not a locking mechanism**; prefer scoping test contexts/fixtures cleanly over marking every class dirty.
 
-## 11. Dữ liệu miền: đừng xóa sạch database khi có test khác đang đọc
+## 11. Domain data: never wipe the database while other tests are reading
 
-Xét ứng dụng nhiều tenant có bảng `invoice`. Nếu mỗi test đều chạy:
+Consider a multi-tenant app with an `invoice` table. If every test runs:
 
 ```sql
 DELETE FROM invoice;
 ```
 
-thì khi chạy parallel, test A có thể xóa bản ghi test B vừa tạo. Một test kiểm phân quyền tenant có thể thất bại với 404 (không tìm thấy dữ liệu) thay vì 403 (đúng bản ghi nhưng bị từ chối); một negative test chỉ assert “không trả 200” có thể **xanh vì lý do sai**.
+then under parallel runs, test A can delete a record test B just inserted. A tenant-authorization test may fail with 404 (record missing) instead of 403 (record exists but denied); a negative test asserting only "not 200" may **turn green for the wrong reason**.
 
-Ưu tiên **dữ liệu riêng cho từng test**:
+Prefer **per-test dedicated data**:
 
 ```java
 record Invoice(
@@ -585,96 +585,96 @@ Invoice bobInvoice = new Invoice(
         "inv-test-bob-001", "tenant-test-b", "bob", 200_000);
 ```
 
-Trong unit test, mỗi method có thể tạo một `Map` bất biến riêng chứa bản ghi của chính mình. Trong integration test với database dùng chung, cần ID/tenant namespace không va chạm giữa những ca cùng lúc. Một hậu tố ngẫu nhiên hợp lệ cũng có thể được dùng, nhưng hãy **ghi ID đã tạo vào thông báo lỗi của test** để tái hiện và cleanup.
+In unit tests, each method can build its own immutable `Map` containing only its records. In integration tests with a shared database, use non-colliding ID/tenant namespaces across concurrent cases. A valid random suffix can also work, provided you **log the generated ID in test failure messages** for reproduction and cleanup.
 
-### Cleanup theo phạm vi sở hữu
+### Ownership-scoped cleanup
 
 ```java
 String invoiceId = "inv-" + UUID.randomUUID();
 try {
     invoiceRepository.save(
         new Invoice(invoiceId, "tenant-test-a", "alice", 120_000));
-    // Gọi HTTP endpoint và assert quyền/data.
+    // Call HTTP endpoint and assert permissions/data.
 } finally {
     invoiceRepository.deleteById(invoiceId);
 }
 ```
 
-Đây là mẫu minh họa cho repository đồng bộ có các method tương ứng. Với reactive repository, các lời gọi `save`/`deleteById` là publishers cần được subscribe theo test harness; đừng gọi chúng rồi bỏ qua Mono vì chưa có tác dụng. Trong integration suite, cleanup có thể nằm trong `@AfterEach` hoặc fixture manager ghi nhớ tất cả ID đã tạo; quan trọng là **chỉ xóa dữ liệu của test mình**, không dùng `deleteAll()` giữa những ca concurrent.
+This template illustrates a synchronous repository with matching methods. With a reactive repository, `save`/`deleteById` return publishers that must be subscribed to by the test harness; never invoke them and discard the `Mono` as it will have no effect. In an integration suite, cleanup can live in `@AfterEach` or a fixture manager tracking all created IDs; the key is **deleting only your own test's data**, never calling `deleteAll()` among concurrent cases.
 
-Với test repository thật, có thể lựa chọn **database/schema/container riêng theo class hoặc fork** để cô lập mạnh hơn. Điều này tốn tài nguyên nhưng rõ ràng hơn việc chia sẻ một database và cố tự xử lý mọi collision.
+With real repositories, you can opt for **a dedicated database/schema/container per class or fork** for stronger isolation. That costs more resources yet is cleaner than sharing one database and trying to guard every collision manually.
 
-### Transaction rollback không phải bùa hộ mệnh
+### Transaction rollback is not a silver bullet
 
-`@Transactional` trên test có thể rollback transaction được quản lý bởi **test thread**. Nhưng với `@SpringBootTest(webEnvironment=RANDOM_PORT)`, HTTP request đi qua server thread với transaction riêng; rollback của test method không mặc định rollback những gì server đã commit. Với Reactive, transaction gắn với subscriber/reactive flow có cơ chế riêng.
+`@Transactional` on a test rolls back transactions managed by **the test thread**. With `@SpringBootTest(webEnvironment=RANDOM_PORT)`, HTTP requests run on server threads with separate transactions; rolling back the test method does not roll back what the server committed. With Reactive, transactions follow subscriber/reactive flow semantics of their own.
 
-Vì vậy:
+Therefore:
 
-- Với repository unit/integration chạy ngay trong transaction test phù hợp: rollback có thể hữu ích.
-- Với live HTTP tests: dùng cleanup chủ động hoặc database tách riêng.
-- Với WebFlux/R2DBC: test theo reactive transaction semantics thực, không suy từ `ThreadLocal` của imperative transaction.
-- Với fixture shared database: tránh `TRUNCATE` hoặc reset sequence toàn cục khi các test khác đang thực thi.
+- For repository unit/integration tests running inside the test's own transaction: rollback can help.
+- For live HTTP tests: use explicit cleanup or isolated databases.
+- For WebFlux/R2DBC: test under real reactive transaction semantics rather than assuming imperative `ThreadLocal` transactions.
+- For shared database fixtures: avoid `TRUNCATE` or global sequence resets while other tests run.
 
-## 12. Cache, authorized client store và singleton beans
+## 12. Caches, authorized client stores, and singleton beans
 
-Không phải dữ liệu dùng chung nào cũng nằm trong database. Ứng dụng Spring thường có singleton cache, `OAuth2AuthorizedClientService`, `ReactiveOAuth2AuthorizedClientService`, user-details cache, rate limiter hoặc test double có state.
+Not all shared data lives in a database. Spring apps commonly hold singleton caches, `OAuth2AuthorizedClientService`, `ReactiveOAuth2AuthorizedClientService`, user-details caches, rate limiters, or stateful test doubles.
 
-| Thành phần | Một lỗi parallel điển hình | Cách cô lập |
+| Component | Typical parallel failure | Isolation approach |
 |---|---|---|
-| In-memory cache | User A đọc kết quả cache theo key thiếu tenant | Key gồm user/tenant hoặc cache riêng từng test |
-| OAuth2 authorized-client service | Hai test cùng registration/principal ID và ghi đè token | Principal/registration ID riêng, store riêng hoặc context riêng |
-| JWT decoder/JWKS cache | Test lỗi tải JWKS dùng khóa cache từ test thành công | Decoder/cache fixture riêng cho kịch bản |
-| `@MockBean`/`@MockitoBean` chung context | Test A reset mock trong lúc B đang stub/verify | Không thay behavior của cùng mock trong parallel; tách context hoặc tuần tự hóa |
-| Clock mutable dùng chung | Test A đổi thời gian khiến token B hết hạn | `Clock.fixed(...)` cho mỗi fixture hoặc bean không thay đổi |
-| In-memory fake repository | `ConcurrentHashMap` chia sẻ nhưng mọi test gọi `clear()` | Tạo fake repository riêng hoặc namespace records |
-| Rate limiter global | Test A tiêu quota khiến B bị 429 | Key/quota fixture riêng, reset đúng phạm vi |
+| In-memory cache | User A reads cache entry keyed without tenant | Include user/tenant in key or use per-test cache |
+| OAuth2 authorized-client service | Two tests share registration/principal ID and overwrite tokens | Distinct principal/registration IDs, separate store, or separate context |
+| JWT decoder/JWKS cache | JWKS-failure test reads key cached by earlier passing test | Separate decoder/cache fixture per scenario |
+| `@MockBean`/`@MockitoBean` in shared context | Test A resets mock while B is stubbing/verifying | Never mutate the same mock in parallel; split context or serialize |
+| Shared mutable `Clock` | Test A shifts time causing test B's token to expire | Per-fixture `Clock.fixed(...)` or immutable bean |
+| In-memory fake repository | Shared `ConcurrentHashMap` while every test calls `clear()` | Create per-test fake repositories or namespace records |
+| Global rate limiter | Test A exhausts quota causing B to get 429 | Separate key/quota fixtures, scoped resets |
 
-**Lưu ý:** Dùng `ConcurrentHashMap` chỉ bảo đảm một số thao tác thread-safe; nó **không bảo đảm cách ly dữ liệu nghiệp vụ**. Hai test cùng ghi key `alice` vẫn có thể ghi đè nhau. Tương tự, một mock Mockito có thể thread-safe về vài mặt gọi method nhưng **stubbing/reset đồng thời giữa nhiều test không phải thiết kế ổn định**.
+**Note:** Using `ConcurrentHashMap` only makes individual operations thread-safe; it **does not isolate business data**. Two tests writing key `alice` still overwrite each other. Likewise, a Mockito mock may be thread-safe for certain calls, yet **concurrent stubbing/resetting across tests is not a stable design**.
 
-Trong Servlet, `SecurityContextHolder` thường lưu thông tin theo thread trong request. Trong Reactive, `ReactiveSecurityContextHolder` dùng Reactor Context theo subscription. Cả hai đều không bảo vệ một singleton field như:
+In Servlet, `SecurityContextHolder` normally stores identity per thread during a request. In Reactive, `ReactiveSecurityContextHolder` uses Reactor Context per subscription. Neither protects a singleton field like:
 
 ```java
-// SAI: singleton service lưu danh tính của request hiện tại.
+// WRONG: singleton service storing the current request's identity.
 class UnsafeProfileService {
     private String currentUsername;
 
     String read(Authentication auth) {
         currentUsername = auth.getName();
-        return currentUsername; // Có thể đã bị request khác ghi đè.
+        return currentUsername; // May already be overwritten by another request.
     }
 }
 ```
 
-Thay bằng biến cục bộ, tham số tường minh hoặc lấy identity từ đúng context của request. Dùng **parallel test với hai user khác nhau** để phát hiện sai sót này.
+Replace with local variables, explicit parameters, or reading identity from the request's context. Use **a parallel test with two distinct users** to catch this bug.
 
-## 13. Spring TestContext cache: lợi ích và giới hạn
+## 13. Spring TestContext caching: benefits and limits
 
-Spring TestContext Framework cache `ApplicationContext` để các test có cấu hình tương thích không phải khởi tạo lại toàn bộ bean graph. Đây là cách tăng tốc hợp lý, đặc biệt với Spring Security integration tests. Nhưng:
+The Spring TestContext Framework caches `ApplicationContext` instances so tests with compatible configurations avoid rebuilding the entire bean graph. This is a valid speedup, particularly for Spring Security integration tests. However:
 
-- **Cached context không có nghĩa test fixture độc lập.** Các singleton beans, in-memory repositories, mocks và caches trong context có thể được tái sử dụng.
-- Hai test class có configuration tương đương có thể chia sẻ **cùng ApplicationContext**, bao gồm cả embedded server khi có.
-- `@BeforeEach` chỉ làm sạch những đối tượng mà method đó thực sự reset; nó không reset mọi session, database hay cache bên ngoài.
-- Thay `System.setProperty(...)` trong lúc app contexts khác đang tạo bean có thể làm việc đọc cấu hình không ổn định; system properties là state JVM-wide.
-- Đóng mock IdP/JWKS server trong khi cached context khác còn trỏ tới URI của nó có thể gây lỗi mạng khó tái hiện.
+- **A cached context does not mean independent test fixtures.** Singleton beans, in-memory repositories, mocks, and caches in the context can be reused.
+- Two test classes with equivalent configurations can share **the same `ApplicationContext`**, including any embedded server.
+- `@BeforeEach` only cleans objects it explicitly resets; it does not reset arbitrary sessions, databases, or external caches.
+- Calling `System.setProperty(...)` while other app contexts are creating beans makes configuration reading unstable; system properties are JVM-wide state.
+- Shutting down a mock IdP/JWKS server while another cached context still points to its URI causes hard-to-reproduce network errors.
 
-### Khi nào nên tạo context riêng?
+### When should you create a separate context?
 
-Khi hai kịch bản thật sự khác các thông số chi phối authentication/authorization (ví dụ hai `JwtDecoder` sử dụng JWKS khác nhau, session repository khác nhau hoặc client registrations khác nhau), cân nhắc context riêng với property/configuration khác biệt rõ ràng.
+When two scenarios genuinely differ in parameters governing authentication/authorization (for example, two `JwtDecoder`s using different JWKS, different session repositories, or different client registrations), consider separate contexts with clear property/config differences.
 
-Khi chỉ khác **dữ liệu user/tenant**, thường không cần tạo lại toàn bộ context: cấp principal và records riêng theo từng test. Tách context để chạy parallel **không thể thay thế** việc tránh shared database và static mutable data ngoài context.
+When only **user/tenant data** differs, rebuilding the whole context is rarely needed: supply distinct principals and records per test. Splitting contexts to run in parallel **cannot substitute** for avoiding shared databases and static mutable data outside the context.
 
-`@DirtiesContext` có thể buộc TestContext loại cached context sau/giữa test, nhưng:
+`@DirtiesContext` can force TestContext to evict a cached context after/between tests, yet:
 
-1. Chi phí tạo lại context có thể cao.
-2. Các test đang dùng cùng cached context đồng thời có thể chịu ảnh hưởng của việc đóng context.
-3. Nó không tự cô lập external database, fixed port, process-wide properties hay container dùng chung.
-4. Vì vậy nó là công cụ cho **state thực sự thuộc context**, không phải cách “sửa mọi flaky test” bằng một annotation.
+1. Rebuilding the context can be expensive.
+2. Tests concurrently using the same cached context can be disrupted by context closure.
+3. It does not isolate external databases, fixed ports, process-wide properties, or shared containers.
+4. Hence it is a tool for **state truly belonging to the context**, not a "fix every flaky test" magic annotation.
 
-Một quy tắc hữu ích: **hãy giữ application context bất biến trong quá trình test chạy song song**. Những thay đổi hành vi chỉ cần trong một request nên truyền qua request/fixture; những thay đổi cấu hình bean nên nằm trong test context có ownership rõ ràng.
+A helpful rule: **keep the application context immutable during parallel test execution**. Behavior changes needed for a single request should pass through the request/fixture; bean-configuration changes belong in test contexts with clear ownership.
 
-## 14. ResourceLock, SAME_THREAD và @Isolated: dùng đúng phạm vi
+## 14. `ResourceLock`, `SAME_THREAD`, and `@Isolated`: using the right scope
 
-Không phải thư viện hoặc hệ thống cũ nào cũng dễ cô lập ngay. JUnit Jupiter có `@ResourceLock` để ngăn các test thuộc **cùng một tiến trình JUnit** truy cập đồng thời vào tài nguyên có tên chung.
+Not every legacy library or system is trivial to isolate immediately. JUnit Jupiter provides `@ResourceLock` to prevent tests within **the same JUnit process** from concurrently accessing a named shared resource.
 
 ```java
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
@@ -684,25 +684,25 @@ import org.junit.jupiter.api.parallel.ResourceLock;
     value = "legacy-shared-test-database",
     mode = ResourceAccessMode.READ_WRITE)
 class LegacyDatabaseSecurityTests {
-    // Các tests này không chạy đồng thời với tests
-    // đang giữ cùng resource lock trong JUnit process.
+    // These tests do not run concurrently with tests
+    // holding the same resource lock in the JUnit process.
 }
 ```
 
-Với một class dùng mock IdP FIFO, `@Execution(SAME_THREAD)` đảm bảo các methods của chính class đó không chạy song song với nhau theo execution mode tương ứng. Với một số class phải độc quyền toàn bộ tiến trình JUnit, `@Isolated` của JUnit Jupiter có thể là công cụ thích hợp, nhưng cần kiểm phiên bản JUnit đang dùng.
+For a class using a FIFO mock IdP, `@Execution(SAME_THREAD)` prevents methods of that class from running concurrently with each other per the execution mode. For classes requiring exclusive access to the whole JUnit process, JUnit Jupiter's `@Isolated` can fit, though check your JUnit version.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- `@ResourceLock` và `@Isolated` chỉ điều phối các bài test trong cùng cơ chế/JVM JUnit có hỗ trợ, **không khóa tài nguyên giữa Gradle forks, Maven forks hay CI agents**.
-- Đặt lock trên một class nhưng class khác dùng cùng database mà không khai báo lock thì vẫn có race.
-- Lock không dọn dữ liệu cũ; nó chỉ điều phối thời điểm truy cập.
-- Cần tránh lấy nhiều lock theo những cách khiến suite bị deadlock hoặc giảm tốc độ không cần thiết.
+- `@ResourceLock` and `@Isolated` coordinate tests only within the supported JUnit engine/JVM; **they do not lock resources across Gradle forks, Maven forks, or CI agents**.
+- Putting a lock on one class while another class hits the same database without declaring the lock still leaves a race.
+- Locks do not clean stale data; they only serialize access timing.
+- Avoid acquiring multiple locks in ways that deadlock or needlessly throttle the suite.
 
-Ưu tiên **loại bỏ shared mutable state**; chỉ khóa khi có lý do thực sự và có kế hoạch cải thiện fixture. Một suite chạy tuần tự và xanh không đồng nghĩa nó đã sẵn sàng chạy parallel.
+Prefer **eliminating shared mutable state**; lock only with genuine reason and a plan to improve fixtures. A suite that passes sequentially is not automatically ready for parallel execution.
 
-## 15. @TempDir và các tài nguyên bên ngoài database
+## 15. `@TempDir` and resources outside the database
 
-Test bảo mật còn có thể dùng file khóa JWT/keystore, truststore, export report, audit log hoặc ảnh chụp lỗi HTTP. Đừng để các test cùng ghi vào `build/test-output/token.pem` hay một file tên cố định.
+Security tests may also write JWT key/keystore files, truststores, exported reports, audit logs, or HTTP error dumps. Never have tests all write to `build/test-output/token.pem` or a fixed filename.
 
 ```java
 import java.nio.file.Files;
@@ -723,13 +723,13 @@ class IsolatedTestFiles {
 }
 ```
 
-`@TempDir` tạo phạm vi temp directory do JUnit quản lý; cách cụ thể phụ thuộc cấu hình cleanup của framework. Với **khóa ký JWT dùng để test validation thật**, cần tạo/cấp khóa test hợp lệ bằng fixture an toàn, không dùng lại secret production. Không để nhiều test cùng sửa một keystore hay file credential trên đĩa.
+`@TempDir` scopes a temporary directory managed by JUnit; exact cleanup depends on framework configuration. For **JWT signing keys used to test real validation**, generate/provision valid test keys via safe fixtures and never reuse production secrets. Never let multiple tests concurrently modify one keystore or credential file on disk.
 
-Khi chạy nhiều CI jobs trên cùng workspace (hoặc build cache/artifact store), đặt đường dẫn output theo job ID/fork/test case; không để job B xóa thư mục mà job A đang dùng.
+When running multiple CI jobs on shared workspaces (or build caches/artifact stores), scope output paths by job ID/fork/test case; never let job B delete a directory job A is actively using.
 
-## 16. Gradle: kết hợp threads JUnit và process forks
+## 16. Gradle: combining JUnit threads and process forks
 
-Ví dụ cấu hình Gradle Kotlin DSL:
+Example Gradle Kotlin DSL configuration:
 
 ```kotlin
 tasks.test {
@@ -746,38 +746,38 @@ tasks.test {
     systemProperty(
         "junit.jupiter.execution.parallel.config.fixed.parallelism", "4")
 
-    // Số JVM Gradle có thể chạy đồng thời cho task test.
+    // Number of Gradle JVMs allowed to run concurrently for the test task.
     maxParallelForks = 2
 }
 ```
 
-`maxParallelForks = 2` là **hai test JVM có thể chạy đồng thời**, không phải “chỉ hai test threads”. Nếu mỗi fork chạy tối đa bốn threads JUnit, số lượng các execution đồng thời có thể cao hơn hai; rồi CI lại có thể chạy nhiều jobs. Những giới hạn tài nguyên cần tính cho **cả ba tầng**.
+`maxParallelForks = 2` means **two test JVMs can run concurrently**, not "only two test threads". If each fork runs up to four JUnit threads, total concurrent executions exceed two; and CI may run multiple jobs as well. Resource budgets must account for **all three tiers**.
 
-Ví dụ ước lượng kế hoạch tài nguyên:
+Example resource capacity estimate:
 
 ```text
-JUnit threads mỗi fork : 4
-Gradle forks mỗi job   : 2
-CI jobs cùng runner    : 3
-Lượng đồng thời lý thuyết có thể lên tới: 4 x 2 x 3 = 24
+JUnit threads per fork : 4
+Gradle forks per job   : 2
+CI jobs on same runner : 3
+Theoretical concurrency up to: 4 x 2 x 3 = 24
 ```
 
-Đây là cách hình dung mức độ đồng thời, **không phải cam kết 24 test luôn chạy cùng lúc**. Scheduling, độ dài tests và giới hạn runner có thể làm số thực tế nhỏ hơn. Dù vậy, nếu mỗi test mở một database container hoặc 10 connections, runner có thể hết RAM/connection trước khi CPU được sử dụng hiệu quả.
+This illustrates concurrency scale, **not a guarantee that 24 tests always run simultaneously**. Scheduling, test durations, and runner limits may lower the actual number. Still, if each test opens a database container or 10 connections, the runner can exhaust RAM/connections before CPU is effectively utilized.
 
-Nên phân loại suite:
+Categorize the suite:
 
-- **Unit/authorization tests với mocks độc lập:** mức concurrency cao.
-- **MockMvc/WebTestClient integration với context cache ổn định:** concurrency vừa phải, dữ liệu/session riêng.
-- **OIDC callback/JWKS/mock IdP nhiều bước:** fixture riêng hoặc queue/dispatcher được kiểm soát; không mù quáng tăng workers.
-- **Live proxy/browser E2E:** giới hạn parallel dựa vào browser instances, IdP test accounts, external services và tài nguyên thực.
+- **Unit/authorization tests with independent mocks:** high concurrency.
+- **MockMvc/WebTestClient integration with stable context cache:** moderate concurrency, isolated data/sessions.
+- **Multi-step OIDC callback/JWKS/mock IdP:** dedicated fixtures or controlled queues/dispatchers; do not blindly increase workers.
+- **Live proxy/browser E2E:** cap concurrency by browser instances, test IdP accounts, external services, and real hardware resources.
 
-Không cần ép toàn bộ dự án dùng cùng cấu hình parallelism. Có thể tách Gradle test tasks/suites để unit tests chạy nhanh, còn integration/E2E có giới hạn riêng.
+You do not have to force the entire project into one parallelism setting. Split Gradle test tasks/suites so unit tests run fast while integration/E2E tests carry separate caps.
 
-## 17. Maven và JUnit: phân biệt parallel framework với forks
+## 17. Maven and JUnit: distinguishing framework parallelism from forks
 
-Với Maven Surefire, cấu hình JUnit 5 parallel thường thông qua `junit-platform.properties` hoặc JUnit configuration parameters. Maven Surefire còn có cấu hình `forkCount`/`reuseForks` ở mức plugin, độc lập với số threads Jupiter.
+With Maven Surefire, JUnit 5 parallelism is typically set via `junit-platform.properties` or JUnit configuration parameters. Maven Surefire also has plugin-level `forkCount`/`reuseForks`, independent of Jupiter thread count.
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ```xml
 <plugin>
@@ -790,13 +790,13 @@ Ví dụ cấu hình khái niệm:
 </plugin>
 ```
 
-Ví dụ này phải đặt trong phần `build/plugins` của POM và cần phiên bản Surefire tương thích với JUnit Jupiter của dự án. Việc bật forks **không tự bật parallel execution trong một fork**; sử dụng properties Jupiter tương ứng nếu cần. Maven Failsafe có thể dành cho integration tests với cổng/containers thực, tùy quy ước dự án.
+This belongs inside the POM's `build/plugins` section and requires a Surefire version compatible with your project's JUnit Jupiter. Enabling forks **does not automatically enable intra-fork parallel execution**; set the matching Jupiter properties if needed. Maven Failsafe can handle integration tests using real ports/containers per project conventions.
 
-Trong cả Gradle và Maven, **không** xem một process lock hoặc `@ResourceLock` là cơ chế phân quyền tài nguyên giữa nhiều forks. Nếu các forks dùng cùng một database schema hoặc fixed port, hãy cô lập bằng external namespace/port do OS cấp, hoặc giới hạn số forks của suite đó.
+In both Gradle and Maven, **never** treat a process lock or `@ResourceLock` as cross-fork resource synchronization. If forks share a database schema or fixed port, isolate via external namespaces/OS-assigned ports, or restrict forks on that suite.
 
-## 18. Bộ kiểm thử nhiều tầng trong CI
+## 18. Multi-tier test suites in CI
 
-Một pipeline đáng tin thường có nhiều tầng với phạm vi rõ:
+A reliable pipeline typically has multiple tiers with crisp scopes:
 
 ```mermaid
 flowchart TB
@@ -804,60 +804,60 @@ flowchart TB
     B --> C["MockMvc / WebTestClient: HTTP 401/403/200"]
     C --> D["Integration: dynamic DB / mock IdP / JWKS"]
     D --> E["Live HTTPS proxy + browser E2E"]
-    E --> F["Publish test report (đã che secrets)"]
-    B -.->|"Có thể song song khi fixtures độc lập"| C
-    C -.->|"Parallel giới hạn và context ổn định"| D
-    D -.->|"Giới hạn resource-heavy tests"| E
+    E --> F["Publish test report (secrets scrubbed)"]
+    B -.->|"Parallel when fixtures independent"| C
+    C -.->|"Bounded parallel + stable context"| D
+    D -.->|"Cap resource-heavy tests"| E
 ```
 
-| Tầng | Chính sách parallel gợi ý | Điều tối thiểu phải kiểm |
+| Tier | Suggested parallel policy | Minimum checks required |
 |---|---|---|
-| Unit permission/domain | Method concurrency nếu fixture độc lập | User/role/tenant/scope đối chứng |
-| Spring MVC MockMvc | Class/method concurrency theo thiết kế context | Không chia sẻ session/cached mutable fixture |
-| Spring WebFlux WebTestClient | Concurrency với Reactor Context riêng | Không cache principal/authorization của user khác |
-| Mock IdP integration | Server/dispatcher/cổng động | State/code/token của flow này không bị flow khác tiêu thụ |
-| DB/Testcontainers integration | Per-job container/schema hoặc namespace + cleanup | Không có cross-test record deletion |
-| Browser/proxy E2E | Giới hạn theo số browser/IdP accounts | Cookie/session/TLS/redirect và negative cases |
+| Unit permission/domain | Method concurrency when fixtures are independent | User/role/tenant/scope controls |
+| Spring MVC MockMvc | Class/method concurrency matching context design | No shared sessions/cached mutable fixtures |
+| Spring WebFlux WebTestClient | Concurrency with dedicated Reactor Context | Never cache another user's principal/authorization |
+| Mock IdP integration | Dynamic servers/dispatchers/ports | Flow A's state/code/token never consumed by flow B |
+| DB/Testcontainers integration | Per-job container/schema or namespace + cleanup | Zero cross-test record deletions |
+| Browser/proxy E2E | Capped by browser/IdP account capacity | Cookies/sessions/TLS/redirects and negative cases |
 
-Để test authorization ổn định, nên có:
+For stable authorization testing, include:
 
 ```text
-Anonymous              -> 401 hoặc redirect phù hợp
+Anonymous                      -> 401 or matching redirect
 Authenticated wrong role/scope -> 403
-Authenticated correct scope    -> 200
-Correct scope, wrong tenant    -> 403/404 theo domain policy
-Same principal, separate session -> không rò rỉ state
-Two principals concurrently    -> mỗi response trả đúng user
+Authenticated right scope      -> 200
+Right scope, wrong tenant      -> 403/404 per domain policy
+Same principal, fresh session  -> zero state leakage
+Two principals concurrently    -> each response matches its own user
 ```
 
-Ca negative phải xác nhận **nguyên nhân từ chối** ở lớp thích hợp, không chỉ “khác 200”: một request 404 vì test B vừa xóa record không chứng minh Spring Security đã chặn truy cập tenant khác.
+Negative cases must confirm **the cause of denial** at the right layer, not merely "not 200": a 404 caused by test B deleting the record does not prove Spring Security blocked cross-tenant access.
 
-### Khi nào nên rerun flaky test?
+### When should a flaky test be rerun?
 
-Rerun có thể hữu ích để **thu thập bằng chứng lỗi không ổn định**, nhưng không nên được dùng để biến test vừa thất bại thành pipeline xanh mà không điều tra nguyên nhân. Lưu seed, test IDs, cổng actual, tên fixture và message exception; không lưu token/cookie/credentials thật. Nếu chỉ khi bật parallel test mới fail, hãy xem shared state, cache, response queue, DB cleanup và cổng trước khi gán nguyên nhân cho “CI chậm”.
+Rerunning can help **gather evidence of intermittent bugs**, yet must never turn a failing test into a green pipeline without investigating root cause. Record seed, test IDs, actual ports, fixture names, and exception messages; never log real tokens/cookies/credentials. If failures appear only when parallelism is enabled, inspect shared state, caches, response queues, DB cleanup, and ports before blaming "slow CI".
 
-## 19. Hướng dẫn debug lỗi chỉ xuất hiện trên CI
+## 19. Debugging guide for CI-only failures
 
-| Triệu chứng | Giả thuyết ưu tiên | Kiểm chứng |
+| Symptom | First hypothesis | Verification |
 |---|---|---|
-| `BindException: Address already in use` | Cổng mock server/app cố định | Chuyển sang bind 0, đọc actual port |
-| OIDC callback `invalid_state` ngẫu nhiên | Session/cookie chung, IdP queue lẫn, replica khác | Log correlation ID và state presence (không log giá trị), kiểm cookie jar |
-| `invalid_grant` chỉ khi chạy parallel | Mock IdP trả response sai code hoặc code reuse | Dispatcher theo code, one-time code fixture riêng |
-| Bob nhận response của Alice | Shared mutable principal/cache/session, key thiếu tenant | Test hai user đồng thời, kiểm response exact |
-| 404 thay cho 403 khi test cross-tenant | Test khác đã xóa dữ liệu | Namespace records, không `deleteAll()` |
-| JWT test pass đơn lẻ, fail khi suite | JWKS/decoder cache hoặc mock server đã shutdown | Isolate decoder/idp/context lifetime |
-| `@WithMockUser` không có trong worker thread | ThreadLocal không được truyền tự động | Gắn `user()`/`jwt()` theo request |
-| Unit test WebFlux thấy user cũ | `cache()` trên Mono phụ thuộc identity | Không cache value per-user toàn cục |
-| Test pass với một fork, fail với hai forks | ResourceLock chỉ hiệu lực trong JVM; external DB/port chung | Isolate external resources per fork |
-| Test hết hạn token có khi fail | `Instant.now()` không được điều khiển | Clock fixture và expiry margin |
-| Mock verification fail ngẫu nhiên | Hai tests dùng cùng Mockito mock/reset behavior | Mocks/context riêng, không reset chung khi concurrent |
-| Quá nhiều timeout | CPU, thread pool, DB pool hoặc Testcontainers quá tải | Giảm parallelism, đo resource limits |
+| `BindException: Address already in use` | Fixed mock server/app port | Switch to binding port 0, read actual port |
+| Intermittent OIDC callback `invalid_state` | Shared session/cookie, mixed IdP queue, different replica | Log correlation ID and state presence (not value), check cookie jar |
+| `invalid_grant` only in parallel | Mock IdP returned wrong code's response or code reused | Dispatch by code, per-flow one-time code fixtures |
+| Bob receives Alice's response | Shared mutable principal/cache/session, key missing tenant | Concurrent two-user test, inspect exact response |
+| 404 instead of 403 on cross-tenant test | Another test deleted the data | Namespace records, eliminate `deleteAll()` |
+| JWT test passes alone, fails in suite | JWKS/decoder cache or mock server already shut down | Isolate decoder/idp/context lifetimes |
+| `@WithMockUser` missing in worker thread | ThreadLocal not automatically propagated | Attach `user()`/`jwt()` per request |
+| WebFlux unit test sees stale user | `cache()` on identity-dependent `Mono` | Never cache per-user values globally |
+| Passes with 1 fork, fails with 2 forks | `ResourceLock` only works within one JVM; shared external DB/port | Isolate external resources per fork |
+| Token expiration test intermittently fails | Uncontrolled `Instant.now()` | Clock fixtures and expiry margins |
+| Intermittent mock verification failures | Two tests share Mockito mock/reset behavior | Dedicated mocks/contexts, never reset concurrently |
+| Excessive timeouts | Saturated CPU, thread pool, DB pool, or Testcontainers | Reduce parallelism, measure resource limits |
 
-**Thứ tự điều tra:** trước hết chứng minh resources có được cô lập không; tiếp theo kiểm điều kiện chạy đồng thời; cuối cùng mới xét bugs logic authentication/authorization. Không sửa mọi lỗi bằng `Thread.sleep(500)` hoặc timeout rất lớn: những cách đó thường chỉ che giấu race.
+**Investigation order:** first prove resources are isolated; next inspect concurrent execution conditions; only then check authentication/authorization logic bugs. Never paper over failures with `Thread.sleep(500)` or huge timeouts: those usually just hide races.
 
-### Log hữu ích mà không lộ bí mật
+### Useful logs without leaking secrets
 
-Nên ghi một lượng metadata an toàn:
+Log safe metadata:
 
 ```text
 testCase=alice-can-read
@@ -870,108 +870,108 @@ actualStatus=200
 identityType=JwtAuthenticationToken
 ```
 
-Không ghi `Authorization` header, bearer token, session ID, authorization code, client secret hoặc private signing key vào log CI. Nếu test cần so token value, so trong bộ nhớ bằng giá trị fixture và chỉ báo pass/fail.
+Never log `Authorization` headers, bearer tokens, session IDs, authorization codes, client secrets, or private signing keys in CI logs. If a test must compare token values, compare in memory against the fixture value and report only pass/fail.
 
-## 20. Quy trình chuyển một test suite cũ sang parallel
+## 20. Migrating a legacy test suite to parallel execution
 
-Đừng bật đồng thời mọi cấu hình concurrency trong một lần rồi cố sửa hàng trăm lỗi. Một quy trình có kiểm soát:
+Do not flip on every concurrency setting at once and try fixing hundreds of failures. Follow a controlled process:
 
-**Giai đoạn A — Khảo sát tài nguyên**
+**Phase A — Resource audit**
 
-Liệt kê những điểm dùng `static`/singleton mutable state, `MockHttpSession`, cookie jar, `System.setProperty`, cổng cố định, `deleteAll()`/`TRUNCATE`, mock server response queue, mock bean bị reset, cache và tệp tạm cùng tên. Đặc biệt với security tests, tìm mọi nơi gán Authentication bằng tay hoặc cast principal từ biến dùng chung.
+List all uses of `static`/singleton mutable state, `MockHttpSession`, cookie jars, `System.setProperty`, fixed ports, `deleteAll()`/`TRUNCATE`, mock server response queues, reset mock beans, caches, and identically named temp files. For security tests specifically, locate every manual `Authentication` assignment or principal cast from a shared variable.
 
-**Giai đoạn B — Cô lập đầu vào**
+**Phase B — Input isolation**
 
-Đảm bảo test factory cho user/JWT/OIDC/domain tạo dữ liệu mới; mỗi test có tenant/record namespace riêng, request-specific principal và session/cookie scope của chính nó. Dùng cổng 0, `RANDOM_PORT` và test-owned server lifecycle. Thay hardcoded clock bằng `Clock` test khi nghiệp vụ có hạn dùng.
+Ensure user/JWT/OIDC/domain test factories emit fresh data; give each test its own tenant/record namespace, request-scoped principals, and dedicated session/cookie scopes. Use port 0, `RANDOM_PORT`, and test-owned server lifecycles. Replace hardcoded clocks with a test `Clock` whenever business logic checks expiration.
 
-**Giai đoạn C — Chạy nhóm ít state trước**
+**Phase C — Enable concurrency on low-state groups first**
 
-Cho phép concurrency với unit tests và authorization tests có fixture bất biến. Chạy chúng lặp lại ở các thứ tự khác nhau để phát hiện phụ thuộc thứ tự. Sau đó mới bật concurrency cho MockMvc/WebTestClient integration và mock IdP. Các kịch bản thực sự phụ thuộc shared queue cần chuyển sang dispatcher hoặc tạm thời cùng-thread.
+Enable concurrency for unit tests and authorization tests with immutable fixtures. Re-run repeatedly in varied orders to uncover ordering dependencies. Only then turn on concurrency for MockMvc/WebTestClient integration and mock IdPs. Scenarios truly needing a shared queue must switch to a `Dispatcher` or temporarily stay single-threaded.
 
-**Giai đoạn D — Mở rộng sang CI forks và jobs**
+**Phase D — Scale to CI forks and jobs**
 
-Nếu suite ổn trong một JVM nhưng fail khi tăng `maxParallelForks` hoặc `forkCount`, kiểm external state: database schema, ports, files, cache, user accounts của IdP test và job artifacts. Resource locks trong JUnit không phối hợp giữa forks hoặc CI machines.
+If the suite is stable inside one JVM yet fails when raising `maxParallelForks` or `forkCount`, check external state: database schemas, ports, files, caches, test IdP user accounts, and job artifacts. JUnit resource locks do not coordinate across forks or CI machines.
 
-**Giai đoạn E — Rà soát giá trị bảo mật của assertion**
+**Phase E — Re-verify assertion security value**
 
-Giữ cả ca cho phép và bị từ chối. Nếu test mong 403 nhưng nhận 404, đừng nới assertion thành “khác 200” nếu chưa xác định lý do. Sau khi giải quyết race, giữ regression test giúp phát hiện việc trộn user hoặc tenant trong tương lai.
+Keep both allow and deny cases. If a test expects 403 yet gets 404, never relax the assertion to "not 200" before finding why. After eliminating races, retain regression tests that detect future user or tenant mix-ups.
 
 ```mermaid
 flowchart TD
-    A["Audit shared state"] --> B["Factories + sessions + ports riêng"]
-    B --> C["JUnit concurrency trong 1 JVM"]
-    C --> D{"Ổn định với nhiều thứ tự?"}
-    D -->|"Không"| E["Phân tích race và sở hữu tài nguyên"]
+    A["Audit shared state"] --> B["Dedicated factories + sessions + ports"]
+    B --> C["JUnit concurrency in 1 JVM"]
+    C --> D{"Stable across orders?"}
+    D -->|"No"| E["Analyze races and resource ownership"]
     E --> B
-    D -->|"Có"| F["Gradle/Maven forks"]
+    D -->|"Yes"| F["Gradle/Maven forks"]
     F --> G["CI jobs + DB/IdP/browser isolation"]
-    G --> H["Giữ negative security cases + artifacts an toàn"]
+    G --> H["Retain negative security cases + safe artifacts"]
 ```
 
-## 21. Checklist trước khi đánh dấu suite “parallel-safe”
+## 21. Checklist before marking a suite "parallel-safe"
 
-Hãy dùng checklist như điều kiện nghiệm thu, không chỉ là danh sách thẩm mỹ:
+Treat this checklist as acceptance criteria, not a cosmetic list:
 
-- [ ] Không có `static MockHttpSession`, cookie jar, `SecurityContext` hoặc mutable test principal dùng chung giữa các ca đồng thời.
-- [ ] Mọi test HTTP có principal xác định cho chính request, hoặc test login thật với session được giữ **chỉ trong kịch bản đó**.
-- [ ] Không dùng `@WithMockUser` của test thread như một giả định ngầm rằng worker threads cũng có authentication.
-- [ ] Reactive test không tự `subscribe()` để mang identity đi ngoài publisher; không cache `Mono` chứa user name/authorities ở phạm vi singleton.
-- [ ] Mock IdP và embedded HTTP servers không tranh cổng cố định; cổng được đọc sau khi server bind.
-- [ ] Mock server responses không dựa vào thứ tự FIFO của hai flow đang chạy đồng thời, hoặc methods dùng queue đã được tuần tự hóa có chủ đích.
-- [ ] Không đóng mock IdP/JWKS server khi cached ApplicationContext khác vẫn đang cần URL của nó.
-- [ ] Dữ liệu DB có namespace hoặc store riêng, cleanup chỉ xóa records do test sở hữu.
-- [ ] Không dùng reset mock/cache/clock toàn cục trong lúc test khác đang truy cập.
-- [ ] `@DirtiesContext` và `@ResourceLock` chỉ được áp dụng đúng phạm vi; không bị hiểu nhầm là bảo vệ giữa nhiều forks/JVM.
-- [ ] Đường dẫn file output/temp tách biệt; CI jobs không ghi đè hay xóa dữ liệu của nhau.
-- [ ] Số JUnit threads, build forks và CI jobs phù hợp với CPU, RAM, database pool và browser resources.
-- [ ] Có test concurrent users để chứng minh principal/tenant không bị trộn.
-- [ ] Các ca 401/403/200 hoặc redirect có assertion về **nguyên nhân**, không chỉ phủ định 200.
-- [ ] Token/cookie/secret production không xuất hiện trong fixture hoặc CI logs.
-- [ ] Suite chạy ổn định khi chạy riêng lẻ, chạy cả bộ, đổi thứ tự và tăng concurrency trong phạm vi hỗ trợ.
+- [ ] No `static MockHttpSession`, cookie jar, `SecurityContext`, or mutable test principal shared across concurrent cases.
+- [ ] Every HTTP test carries an explicit per-request principal, or tests real login keeping the session **only within that scenario**.
+- [ ] Never rely on test-thread `@WithMockUser` as an implicit assumption that worker threads hold authentication.
+- [ ] Reactive tests never `subscribe()` manually to carry identity outside publishers; never cache a `Mono` holding usernames/authorities in a singleton.
+- [ ] Mock IdPs and embedded HTTP servers never contend on fixed ports; ports are read after server bind.
+- [ ] Mock server responses never depend on FIFO ordering across two concurrent flows, or queue-using methods are deliberately serialized.
+- [ ] Never shut down a mock IdP/JWKS server while another cached `ApplicationContext` still points to its URL.
+- [ ] Database records use isolated namespaces or stores; cleanup deletes only test-owned rows.
+- [ ] Never run global mock/cache/clock resets while another test is reading them.
+- [ ] `@DirtiesContext` and `@ResourceLock` are applied strictly within their real scope; never mistaken for cross-fork/JVM protection.
+- [ ] Output/temp file paths are separated; CI jobs never overwrite or delete each other's data.
+- [ ] JUnit thread counts, build forks, and CI jobs fit available CPU, RAM, DB pools, and browser resources.
+- [ ] Concurrent-user tests exist to prove principals/tenants never mix.
+- [ ] 401/403/200 or redirect cases assert **the cause**, not merely "status != 200".
+- [ ] Production tokens/cookies/secrets never appear in fixtures or CI logs.
+- [ ] The suite runs reliably standalone, full-suite, reordered, and under higher supported concurrency.
 
-## 22. Bài thực hành: tăng tốc suite mà không phá cô lập bảo mật
+## 22. Practice exercise: speeding up a suite without breaking security isolation
 
-Một ứng dụng có ba nhóm kiểm thử:
+An application has three test groups:
 
-- **Group A:** 100 bài MockMvc kiểm quyền `ROLE_READER` và JWT scope `SCOPE_invoices.read`.
-- **Group B:** 20 bài WebFlux kiểm `mockJwt()`, `ReactiveSecurityContextHolder` và business tenant rules.
-- **Group C:** 10 bài OAuth2/OIDC Login integration, hiện dùng một `MockWebServer` cố định tại `localhost:9090` và một database test chung.
+- **Group A:** 100 MockMvc tests verifying `ROLE_READER` and JWT scope `SCOPE_invoices.read`.
+- **Group B:** 20 WebFlux tests verifying `mockJwt()`, `ReactiveSecurityContextHolder`, and business tenant rules.
+- **Group C:** 10 OAuth2/OIDC Login integration tests currently using a fixed `MockWebServer` on `localhost:9090` and one shared test database.
 
-Hãy triển khai tuần tự:
+Implement step by step:
 
-1. Viết `junit-platform.properties` cho phép chạy class song song nhưng method trong từng class tuần tự. Ghi rõ lý do chọn chế độ này trước khi thử method concurrency.
-2. Tìm và loại bỏ các field `static` giữ `MockHttpSession`, principal, token response queue hoặc test domain objects mutable.
-3. Tạo fixture cho Alice/tenant-a và Bob/tenant-b. Viết test MockMvc hai request đồng thời bằng `ExecutorService`, cho mỗi request principal riêng và assert kết quả đúng từng user.
-4. Tạo hai Reactor publishers đọc `ReactiveSecurityContextHolder`, gắn authentication khác nhau bằng `contextWrite(...)` và kiểm bằng `StepVerifier.create(Mono.zip(...))` rằng không trộn identity.
-5. Chuyển MockWebServer sang bind cổng 0; lấy `server.url("/token")` làm URL thực. Không dùng cấu hình cổng mặc định cố định.
-6. Dùng dispatcher phân route theo authorization code test hoặc tạo mock IdP riêng cho flow; loại bỏ giả định callback Alice luôn gọi token endpoint trước Bob.
-7. Tạo records riêng bằng fixture ID/tenant có namespace; thử chạy test “xóa dữ liệu” cùng lúc test “đọc hóa đơn” và thay `deleteAll()` bằng cleanup theo ID.
-8. Viết một test OAuth2 callback với session Alice, một test callback với session Bob. Đảm bảo tráo `state` hoặc cookie giữa hai flow **không tạo Authentication**.
-9. Chạy suite qua Gradle với 2 forks và JUnit parallelism giới hạn; sau đó tăng từng thông số trong khả năng tài nguyên CI. Ghi lại số failures, loại lỗi, thời gian thực thi và tài nguyên tiêu thụ.
-10. Nếu một nhóm legacy buộc dùng chung database không thể phân vùng, dùng `@ResourceLock` trong **một JVM** hoặc cấu hình một fork riêng cho nhóm đó; giải thích vì sao lock không đủ khi hai CI jobs cùng truy cập DB.
-11. Thêm ca negative với JWT sai scope và user sai tenant. Đừng chỉ assert “status không phải 200” mà kiểm đúng 401/403/404 theo contract và dữ liệu không lộ.
-12. Định nghĩa tiêu chí “parallel-safe” cho từng group và document ownership của session, port, DB, mock IdP, cache, filesystem.
+1. Write `junit-platform.properties` enabling class-level parallelism while keeping methods within each class sequential. Document why you start in this mode before enabling method concurrency.
+2. Locate and eliminate `static` fields holding `MockHttpSession`, principals, token response queues, or mutable test domain objects.
+3. Build fixtures for Alice/tenant-a and Bob/tenant-b. Write a MockMvc test sending two concurrent requests via `ExecutorService`, assigning separate per-request principals and asserting each response matches its user.
+4. Create two Reactor publishers reading `ReactiveSecurityContextHolder`, attach different authentications via `contextWrite(...)`, and verify via `StepVerifier.create(Mono.zip(...))` that identities never mix.
+5. Switch `MockWebServer` to bind port `0`; read `server.url("/token")` as the live URL. Remove all hardcoded default port configs.
+6. Use a `Dispatcher` routing by test authorization code or give each flow its own mock IdP; eliminate the assumption that Alice's callback always calls `/token` before Bob's.
+7. Namespace records by fixture ID/tenant; run a "delete data" test concurrently with a "read invoice" test and replace `deleteAll()` with ID-scoped cleanup.
+8. Write one OAuth2 callback test with Alice's session and one with Bob's session. Confirm swapping `state` or cookies between the two flows **creates no Authentication**.
+9. Run the suite via Gradle with 2 forks and bounded JUnit parallelism; then raise each parameter within CI resource limits. Record failure counts, error types, execution times, and resource usage.
+10. If a legacy group is forced onto a single unpartitionable database, use `@ResourceLock` within **one JVM** or configure a separate single fork for it; explain why the lock is insufficient when two CI jobs hit the DB together.
+11. Add negative cases with a wrong-scope JWT and a wrong-tenant user. Never assert merely "status is not 200"; verify exact 401/403/404 per contract with zero leaked data.
+12. Define "parallel-safe" criteria for each group and document ownership of sessions, ports, DBs, mock IdPs, caches, and filesystem paths.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Hai test đều dùng `@SpringBootTest(RANDOM_PORT)` nhưng cùng cached ApplicationContext. Chúng có chắc chắn sở hữu hai cổng khác nhau không?
+**Question 1.** Two tests both use `@SpringBootTest(RANDOM_PORT)` yet share a cached `ApplicationContext`. Are they guaranteed to own two different ports?
 
-**Trả lời:** Không. Context được cache có thể mang cùng HTTP server/cổng. Điều cần kiểm thêm là data/session/beans có độc lập; nếu yêu cầu port riêng phải tạo server/context riêng.
+**Answer:** No. A cached context can share the same HTTP server/port. What must also be checked is whether data/sessions/beans are independent; if separate ports are required, separate servers/contexts must be created.
 
-**Câu 2.** `@ResourceLock("db")` có ngăn một Gradle fork thứ hai chạy query trên cùng DB không?
+**Question 2.** Does `@ResourceLock("db")` stop a second Gradle fork from querying the same DB concurrently?
 
-**Trả lời:** Không. ResourceLock của JUnit chỉ điều phối những execution trong phạm vi engine/JVM tương ứng; cần cô lập DB/namespace hoặc điều phối ở cấp cao hơn giữa forks/jobs.
+**Answer:** No. JUnit's `ResourceLock` only coordinates executions within that engine/JVM scope; cross-fork/job coordination requires DB/namespace isolation or higher-level orchestration.
 
-**Câu 3.** Tại sao `MockWebServer.enqueue(...)` dễ làm OAuth2 test flaky khi hai callback chạy cùng lúc?
+**Question 3.** Why does `MockWebServer.enqueue(...)` make OAuth2 tests flaky when two callbacks run concurrently?
 
-**Trả lời:** Queue FIFO tiêu thụ response theo thứ tự request **đến server**, không theo thứ tự test đã enqueue. Dùng dispatcher theo code/registration hoặc server độc lập để response không bị nhận nhầm.
+**Answer:** A FIFO queue pops responses in the order requests **arrive at the server**, not the order tests called `enqueue`. Use a `Dispatcher` keyed by code/registration or independent servers so responses never go to the wrong caller.
 
-**Câu 4.** Vì sao test `@WithMockUser` pass trong test thread nhưng HTTP request thực thi ở worker thread lại anonymous?
+**Question 4.** Why does a `@WithMockUser` test pass on the test thread while an HTTP request executed on a worker thread becomes anonymous?
 
-**Trả lời:** Authentication đặt qua test listener/ThreadLocal không tự động được truyền sang mọi executor thread. Cấp identity ngay trên request bằng Spring Security Test post-processor hoặc thiết lập cơ chế propagation có chủ đích, không dùng biến static.
+**Answer:** Authentication placed by the test listener/`ThreadLocal` is not automatically propagated to arbitrary executor threads. Attach identity per request via a Spring Security Test post-processor or set up explicit propagation rather than using static variables.
 
-**Câu 5.** Một test cross-tenant mong 403 nhưng gặp 404 vì test khác vừa xóa bản ghi. Có nên chấp nhận 404 để suite xanh?
+**Question 5.** A cross-tenant test expects 403 yet gets 404 because another test just deleted the record. Should we accept 404 to turn the suite green?
 
-**Trả lời:** Chỉ khi 404 là **security contract có chủ đích** và dữ liệu vẫn tồn tại theo fixture. Nếu record biến mất do race, test đã mất tiền điều kiện và không kiểm chứng được chính sách tenant. Cần sửa isolation.
+**Answer:** Only when 404 is an **intentional security contract** and the record still exists in the fixture. If the record vanished due to a race, the test lost its precondition and no longer verifies tenant policy. Fix isolation instead.
 
-**Tiêu chí hoàn thành:** Các test có **session/cookie và principal riêng**, mock IdP/app dùng **cổng được runtime cấp và state được quản lý đúng phạm vi**, fixtures/DB/cache/files không bị ghi đè giữa các ca đồng thời; có test đối chứng bảo đảm **không rò rỉ danh tính hoặc tenant**. Suite chạy được ở các mức JUnit threads, build forks và CI jobs đã chọn, và vẫn giữ nguyên ý nghĩa của các ca được phép/bị từ chối thay vì chỉ che dấu flaky failures.
+**Completion criteria:** Tests own **separate sessions/cookies and principals**, mock IdPs/apps use **runtime-allocated ports and properly scoped state**, and fixtures/DB/caches/files are never overwritten across concurrent cases; control tests prove **zero identity or tenant leakage**. The suite runs reliably at the chosen JUnit thread, build fork, and CI job levels while preserving the full meaning of allow/deny cases instead of merely masking flaky failures.

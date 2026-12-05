@@ -1,43 +1,43 @@
-# Context propagation khi xử lý event đồng bộ và bất đồng bộ trong Spring Modulith
+# Context Propagation When Processing Synchronous and Asynchronous Events in Spring Modulith
 
-## 1. Vì sao context propagation quan trọng?
+## 1. Why does context propagation matter?
 
-Trong module học **SPRING_MODULITH_APPLICATION_EVENTS**, một module như `orders` có thể dùng `ApplicationEventPublisher` để phát `OrderPlaced`. Module `notifications` và `reporting` xử lý sự kiện mà không cần publisher biết chi tiết triển khai của họ. Đây là cách giảm phụ thuộc và bảo vệ ranh giới nghiệp vụ trong Spring Modulith.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** learning module, a module such as `orders` can use `ApplicationEventPublisher` to publish `OrderPlaced`. The `notifications` and `reporting` modules handle the event without the publisher needing to know their implementation details. This reduces coupling and protects business boundaries in Spring Modulith.
 
-Khi mọi thứ chạy **đồng bộ trên cùng thread**, các thông tin gắn với thread hiện tại thường còn sẵn cho listener: mã tương quan của request trong logging MDC, thông tin xác thực trong `SecurityContextHolder`, locale của request hoặc transaction đang hoạt động. Nhưng với **listener bất đồng bộ**, công việc chuyển sang thread khác; những thông tin ấy không mặc nhiên đi cùng event.
+When everything runs **synchronously on the same thread**, thread-bound information is usually available to the listener: request correlation IDs in logging MDC, authentication details in `SecurityContextHolder`, request locale, or an active transaction. However, with **asynchronous listeners**, work shifts to another thread; those values do not travel with the event by default.
 
-**Context propagation** là việc chủ động chuyển những phần ngữ cảnh cần thiết qua ranh giới thực thi (thread, executor, callback, transaction hoặc tiến trình), để một tác vụ vẫn có đủ thông tin cho logging, tracing và nghiệp vụ. Điều này **khác với việc truyền payload sự kiện** và không có nghĩa phải sao chép tất cả `ThreadLocal` từ thread phát.
+**Context propagation** is the deliberate transfer of necessary context across execution boundaries (threads, executors, callbacks, transactions, or processes) so that a task retains sufficient information for logging, tracing, and business logic. This **differs from passing the event payload** and does not mean copying every `ThreadLocal` from the publishing thread.
 
-Vấn đề thường gặp:
+Common issues:
 
-- Listener chạy thành công nhưng log không có `traceId` hoặc `correlationId`, nên không truy được yêu cầu gốc.
-- `SecurityContextHolder.getContext().getAuthentication()` trả về `null` trong thread xử lý bất đồng bộ.
-- `RequestContextHolder` không chứa request vì HTTP request đã kết thúc.
-- Handler tưởng còn transaction của publisher trong khi nó đang chạy sau commit hoặc trong transaction riêng.
-- Retry sau khi ứng dụng restart không còn MDC, security context hoặc context từ request gốc.
+- The listener succeeds, yet logs lack `traceId` or `correlationId`, making it impossible to trace back to the originating request.
+- `SecurityContextHolder.getContext().getAuthentication()` returns `null` on the async worker thread.
+- `RequestContextHolder` holds no request because the HTTP request has already finished.
+- A handler assumes the publisher's transaction is still active while it is actually running post-commit or in its own transaction.
+- A retry after an application restart no longer has the original request's MDC, security context, or request context.
 
-**Mục tiêu bài:** phân biệt context nào nên chuyển, context nào không thể hoặc không nên chuyển; thực hành Java, `@Async`, `@TransactionalEventListener`, `@ApplicationModuleListener`, MDC, TaskDecorator và kiểm thử việc truyền context an toàn.
+**Lesson goal:** distinguish which contexts should be propagated from those that cannot or should not be; practice Java, `@Async`, `@TransactionalEventListener`, `@ApplicationModuleListener`, MDC, `TaskDecorator`, and safely testing context propagation.
 
-## 2. Phân loại context trước khi lựa chọn cách truyền
+## 2. Classify contexts before choosing how to propagate them
 
-Không có một “context” duy nhất trong Spring. Mỗi loại có phạm vi sống và ý nghĩa riêng:
+There is no single "context" in Spring. Each type has its own lifetime and meaning:
 
-| Context | Nguồn thông thường | Nhu cầu điển hình của listener | Có thể sao chép nguyên vẹn? |
+| Context | Typical source | Typical listener need | Can it be copied verbatim? |
 | --- | --- | --- | --- |
-| **Business context** | Payload: `orderId`, `eventId`, `tenantId`, `actorId` khi cần | Xử lý đúng nghiệp vụ, chống trùng, đối soát | Truyền dữ liệu tối thiểu, bất biến và có ngữ nghĩa rõ |
-| **Logging MDC** | `org.slf4j.MDC`, thường dựa vào `ThreadLocal` | Gắn `correlationId`/`eventId` vào log | Có thể sao chép những key được phép và khôi phục/cleanup sau task |
-| **Tracing/Observation** | Micrometer Observation/Tracing hoặc tracing SDK | Liên hệ span, đánh dấu latency và error | Dùng cơ chế context propagation được hỗ trợ, có cấu hình accessor |
-| **Security context** | Spring Security `SecurityContextHolder` | Actor/audit hoặc kiểm tra quyền | Không mặc nhiên chuyển toàn bộ Authentication; ưu tiên contract nghiệp vụ |
-| **Transaction context** | Spring `TransactionSynchronizationManager` | Gắn công việc vào transaction hiện tại | **Không** copy transaction gốc sang thread khác |
-| **Request context** | `RequestContextHolder`, request attributes | HTTP headers hoặc locale cho xử lý request | Không giữ nguyên request object sau khi request kết thúc |
-| **Locale/time zone** | `LocaleContextHolder`, thông tin người dùng | Định dạng thông báo cho đúng người nhận | Truyền giá trị locale/time zone nếu cần, tránh dựa vào thread hiện tại |
-| **Reactive context** | Reactor `Context` | Tracing, security và transaction trong pipeline reactive | Không phải `ThreadLocal`; dùng cơ chế propagation reactive phù hợp |
+| **Business context** | Payload: `orderId`, `eventId`, `tenantId`, `actorId` when needed | Correct business handling, deduplication, reconciliation | Pass minimal, immutable, semantically clear data |
+| **Logging MDC** | `org.slf4j.MDC`, usually `ThreadLocal`-backed | Attach `correlationId`/`eventId` to logs | Allowed keys can be copied and restored/cleaned up after task |
+| **Tracing/Observation** | Micrometer Observation/Tracing or tracing SDK | Link spans, record latency and errors | Use supported context-propagation mechanisms with configured accessors |
+| **Security context** | Spring Security `SecurityContextHolder` | Actor/audit or permission checks | Do not blindly copy full `Authentication`; prefer business contracts |
+| **Transaction context** | Spring `TransactionSynchronizationManager` | Bind work to current transaction | **Never** copy the source transaction to another thread |
+| **Request context** | `RequestContextHolder`, request attributes | HTTP headers or locale for request handling | Do not retain request objects after request completion |
+| **Locale/time zone** | `LocaleContextHolder`, user preferences | Format notifications for the recipient | Pass locale/time zone values if needed; avoid relying on current thread |
+| **Reactive context** | Reactor `Context` | Tracing, security, and transactions in reactive pipelines | Not `ThreadLocal`; use appropriate reactive propagation mechanisms |
 
-Điểm cần nhớ: **business context quan trọng cho tính đúng đắn phải nằm trong event contract hoặc nguồn bền vững**. Logging/tracing context chỉ phục vụ khả năng quan sát có thể được copy ở thời điểm chuyển thread, nhưng không thay thế dữ liệu cần để retry sau restart.
+Key point: **business context critical for correctness belongs in the event contract or a durable source**. Logging/tracing context purely for observability can be copied across thread hops, yet does not replace data needed for retries after a restart.
 
-## 3. Context thay đổi ở những ranh giới nào?
+## 3. At which boundaries does context change?
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 sequenceDiagram
@@ -47,27 +47,27 @@ sequenceDiagram
     participant EX as Async executor
     participant N as notifications listener
     R->>O: placeOrder (MDC/security/request)
-    O->>TX: Lưu đơn
+    O->>TX: Persist order
     O->>O: publishEvent(OrderPlaced)
     O->>TX: Commit
-    Note over R,EX: ThreadLocal không tự chuyển qua executor
-    O-->>EX: Lên lịch xử lý sau commit
+    Note over R,EX: ThreadLocals do not transfer automatically to the executor
+    O-->>EX: Schedule post-commit processing
     EX-->>N: on(OrderPlaced)
-    Note over N: Context được dựng lại từ event và cơ chế propagation
-    N->>N: Xử lý trong transaction riêng nếu cấu hình
+    Note over N: Context is reconstructed from event and propagation mechanisms
+    N->>N: Process in separate transaction if configured
 ```
 
-Có ít nhất ba ranh giới khác nhau:
+There are at least three distinct boundaries:
 
-1. **Thread:** từ thread đang publish sang một thread của executor. `ThreadLocal` mặc định không được truyền qua.
-2. **Transaction:** khi publisher commit, transaction đó đã kết thúc; listener sau commit không thể tiếp tục giao dịch gốc như một transaction đang mở.
-3. **Thời gian/vòng đời ứng dụng:** khi publication được lưu và xử lý lại sau restart, mọi context chỉ có trong bộ nhớ đã biến mất.
+1. **Thread:** from the publishing thread to an executor thread. `ThreadLocal` values are not transferred by default.
+2. **Transaction:** once the publisher commits, that transaction is finished; a post-commit listener cannot continue the original transaction as an open transaction.
+3. **Time/application lifecycle:** when a publication is persisted and reprocessed after a restart, any in-memory-only context has vanished.
 
-Không nên nhầm việc executor có khả năng copy MDC với việc copy transaction, và cũng không nên nhầm `traceId` có trong log với bằng chứng sự kiện đã được lưu bền.
+Do not confuse an executor's ability to copy MDC with copying a transaction, and do not mistake a `traceId` in logs for proof that an event was durably persisted.
 
-## 4. Listener đồng bộ: context có sẵn nhưng có nhiều coupling
+## 4. Synchronous listeners: context is available, at the cost of coupling
 
-Trong cấu hình `ApplicationEventMulticaster` mặc định, `@EventListener` thường chạy **đồng bộ** trên thread gọi `publishEvent(...)`:
+In the default `ApplicationEventMulticaster` configuration, `@EventListener` normally runs **synchronously** on the thread calling `publishEvent(...)`:
 
 ```java
 package com.example.shop.orders.internal;
@@ -83,26 +83,26 @@ class LocalAuditListener {
     @EventListener
     void on(OrderPlaced event) {
         String correlationId = MDC.get("correlationId");
-        // Thường là giá trị đang có trên thread của publisher.
+        // Usually the value present on the publisher's thread.
         auditLog.record(event.orderId(), correlationId);
     }
 }
 ```
 
-`auditLog` là dependency minh họa cần khai báo/tiêm trong chương trình thực tế. Ví dụ trên chỉ minh họa việc đọc MDC khi listener đồng bộ.
+`auditLog` is an illustrative dependency to declare/inject in a real program. The example only demonstrates reading MDC in a synchronous listener.
 
-Nếu publisher đang ở trong `@Transactional`, listener đồng bộ có thể chạy **trước commit** và thấy transaction của publisher trên cùng thread. Khi đó:
+If the publisher is inside `@Transactional`, a synchronous listener can run **before commit** and observe the publisher's transaction on the same thread. In that case:
 
-- Listener chậm làm tăng thời gian xử lý request.
-- Exception không được bắt có thể lan về publisher và làm transaction thất bại, tùy cấu hình multicaster và error handling.
-- Nếu listener gọi email/HTTP bên ngoài, tác dụng phụ đó không rollback được chỉ vì transaction database rollback sau đó.
-- Các thành phần chia sẻ thread-local context, nhưng sự chia sẻ ấy là **coupling theo cách thực thi**, không phải contract nghiệp vụ bền vững.
+- Slow listeners increase request processing time.
+- Uncaught exceptions can propagate back to the publisher and fail the transaction, depending on multicaster and error-handling configuration.
+- If the listener triggers external email/HTTP calls, those side effects cannot roll back merely because the database transaction rolls back later.
+- Components share thread-local context, yet that sharing is **execution-time coupling**, not a durable business contract.
 
-**Ngoại lệ:** nếu ứng dụng cấu hình `ApplicationEventMulticaster` dùng một `TaskExecutor` bất đồng bộ, không được mặc định mọi `@EventListener` chạy trên thread publisher. Với các transactional event listener, việc đăng ký callback gắn với transaction phải tuân theo khả năng hỗ trợ async của listener/multicaster; không chuyển toàn bộ callback sang executor tùy tiện rồi giả định transaction vẫn còn.
+**Exception:** if the application configures `ApplicationEventMulticaster` with an asynchronous `TaskExecutor`, do not assume every `@EventListener` runs on the publisher thread. For transactional event listeners, transaction-bound callback registration must respect listener/multicaster async support; never blindly push all callbacks to an executor while assuming the transaction remains active.
 
-## 5. `@Async` làm mất những ThreadLocal nào?
+## 5. Which `ThreadLocal` values does `@Async` lose?
 
-`@Async` thường lên lịch method chạy trên một executor. Thread worker có thể là thread được tái sử dụng từ pool, không phải thread xử lý HTTP ban đầu.
+`@Async` typically schedules the method on an executor. The worker thread may be a pooled thread reused across tasks rather than the original HTTP request thread.
 
 ```java
 package com.example.shop.notifications.internal;
@@ -120,15 +120,15 @@ class AsyncOrderAuditListener {
     @EventListener
     public void on(OrderPlaced event) {
         String correlationId = MDC.get("correlationId");
-        // Có thể null nếu executor không có chính sách propagation.
+        // May be null if the executor has no propagation policy.
         auditLog.record(event.orderId(), correlationId);
     }
 }
 ```
 
-Đây là đoạn minh họa: cần bật `@EnableAsync`, khai báo bean `eventExecutor` và tiêm `auditLog`. Quan trọng hơn, **`@Async` không có nghĩa là xử lý sau commit**. Method có thể chạy khi publisher chưa commit, nên consumer có thể truy vấn một đơn chưa xuất hiện trong transaction của mình hoặc gây tác dụng phụ cho giao dịch sau đó rollback.
+This is an illustrative snippet: `@EnableAsync`, the `eventExecutor` bean, and injecting `auditLog` are required. More importantly, **`@Async` does not mean post-commit processing**. The method can run before the publisher commits, so the consumer may query an order not yet visible to its transaction or trigger side effects for a transaction that later rolls back.
 
-Nếu cần sau commit, có thể kết hợp:
+When post-commit execution is needed, you can combine them:
 
 ```java
 @Async("eventExecutor")
@@ -138,11 +138,11 @@ public void on(OrderPlaced event) {
 }
 ```
 
-Trong ví dụ này, `@TransactionalEventListener` đăng ký xử lý tại pha transaction phù hợp; `@Async` chuyển việc **chạy callback đã đủ điều kiện** sang executor. Nó không mang transaction publisher qua thread, và cũng không bảo đảm message được lưu bền nếu ứng dụng crash. Event phải được phát bên trong transaction phù hợp; khi không có transaction, transactional listener theo mặc định không chạy, trừ khi bật `fallbackExecution`.
+In this example, `@TransactionalEventListener` registers handling at the right transaction phase; `@Async` offloads **execution of the qualified callback** to the executor. It does not carry the publisher's transaction across threads, nor does it guarantee message durability if the application crashes. The event must be published inside an active transaction; without a transaction, transactional listeners do not run by default unless `fallbackExecution` is enabled.
 
-## 6. `@ApplicationModuleListener` và việc mất context
+## 6. `@ApplicationModuleListener` and context loss
 
-Spring Modulith cung cấp `@ApplicationModuleListener` cho giao tiếp giữa các module. Annotation này kết hợp semantics listener **bất đồng bộ, xử lý sau commit và transaction riêng**; nó thích hợp cho tác vụ như gửi thông báo hoặc xây projection.
+Spring Modulith provides `@ApplicationModuleListener` for inter-module communication. This annotation combines **asynchronous, post-commit, and separate-transaction** listener semantics; it suits tasks such as sending notifications or building projections.
 
 ```java
 package com.example.shop.notifications.internal;
@@ -166,28 +166,28 @@ class OrderNotificationListener {
 }
 ```
 
-`ConfirmationSender.sendOnce(...)` là API ví dụ và phải được triển khai với idempotency phù hợp. Hai ranh giới cần tách biệt:
+`ConfirmationSender.sendOnce(...)` is an example API that must implement proper idempotency. Keep two boundaries separate:
 
-- **Thread context:** phương thức có thể chạy trên worker thread, nơi MDC, security hay request thread-local ban đầu không hiện diện nếu chưa được propagate.
-- **Transaction context:** listener xử lý với transaction **của chính nó**, không phải transaction publisher đã commit.
+- **Thread context:** the method can run on a worker thread where the original MDC, security, or request thread-locals are absent unless propagated.
+- **Transaction context:** the listener executes with **its own transaction**, not the publisher's committed transaction.
 
-Event Publication Registry có thể theo dõi publication của các transactional listener được hỗ trợ khi đã cấu hình storage cần thiết. Nếu cần retry/replay, event phải chứa dữ liệu cần thiết để consumer xử lý lại; **registry không lưu thay toàn bộ ThreadLocal của HTTP request hoặc một Authentication object**.
+The Event Publication Registry can track publications for supported transactional listeners once the required storage is configured. For retries/replays, the event must contain the data the consumer needs to reprocess; **the registry does not store all HTTP request `ThreadLocal` values or an `Authentication` object on your behalf**.
 
-## 7. Đừng truyền transaction của publisher sang thread mới
+## 7. Do not pass the publisher's transaction to a new thread
 
-Transaction dùng tài nguyên như connection, persistence context và synchronization gắn với execution context. Sao chép thủ công `TransactionSynchronizationManager` hoặc truyền `EntityManager` qua thread để “giữ lại transaction” là một thiết kế không an toàn.
+Transactions use resources such as connections, persistence contexts, and synchronizations bound to an execution context. Manually copying `TransactionSynchronizationManager` or passing an `EntityManager` across threads to "preserve the transaction" is an unsafe design.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```java
 @Async
 public void handle(OrderPlaced event) {
-    // Không được giả định transaction của nơi publish vẫn mở ở đây.
+    // Do not assume the publisher's transaction is still open here.
     entityManager.find(OrderEntity.class, event.orderId());
 }
 ```
 
-Hãy để module nhận thao tác qua API công khai, hoặc dùng repository thuộc module của nó trong transaction mới. Nếu listener cần query database, cấu hình transaction của **consumer** theo nhu cầu:
+Let the receiving module operate through public APIs, or use its own repository in a new transaction. If the listener needs to query the database, configure the **consumer's** transaction as required:
 
 ```java
 @Service
@@ -205,15 +205,15 @@ class ReportingService {
 }
 ```
 
-`OrderProjectionRepository` và `upsertFromEvent` là abstraction minh họa của module nhận, phải được triển khai. Với `@ApplicationModuleListener`, bản thân listener đã có ngữ nghĩa transaction riêng; ví dụ `ReportingService` cho thấy nguyên tắc **khai báo ranh giới transaction ở nơi xử lý**, không sao chép transaction gốc.
+`OrderProjectionRepository` and `upsertFromEvent` are illustrative abstractions of the receiving module that must be implemented. With `@ApplicationModuleListener`, the listener itself already carries separate transaction semantics; the `ReportingService` example illustrates the principle of **declaring transaction boundaries where work executes**, rather than copying the original transaction.
 
-Đối với listener chạy đồng bộ ở `AFTER_COMMIT`, tài nguyên giao dịch của publisher có thể còn bị ràng buộc tới thread trong giai đoạn callback; nếu thực hiện **một giao dịch ghi mới**, hãy mở transaction mới thích hợp (chẳng hạn `REQUIRES_NEW`) thay vì giả định transaction đã commit có thể commit lần nữa.
+For a synchronous listener running at `AFTER_COMMIT`, the publisher's transaction resources may still be bound to the thread during the callback phase; if performing **a new write transaction**, open an appropriate new transaction (such as `REQUIRES_NEW`) instead of assuming an already-committed transaction can commit again.
 
-## 8. Truyền MDC qua executor bằng `TaskDecorator`
+## 8. Propagating MDC through an executor via `TaskDecorator`
 
-MDC giúp thêm `correlationId`, `traceId`, `eventId` vào log. Với `@Async`, nếu muốn giữ một số MDC ở **thời điểm submit task**, có thể dùng `TaskDecorator` của Spring.
+MDC helps attach `correlationId`, `traceId`, and `eventId` to logs. With `@Async`, if you want to retain certain MDC keys at **task submission time**, you can use Spring's `TaskDecorator`.
 
-Ví dụ sau sao chép MDC từ thread submit sang task, sau đó **khôi phục MDC trước đó của worker** trong `finally` để tránh rò rỉ giữa các task dùng chung thread:
+The following example copies MDC from the submitting thread to the task and then **restores the worker's prior MDC** in `finally` to prevent leaks between tasks sharing the thread:
 
 ```java
 package com.example.shop.config;
@@ -249,7 +249,7 @@ public final class MdcTaskDecorator implements TaskDecorator {
 }
 ```
 
-Đăng ký decorator vào executor dành cho handler:
+Register the decorator on the handler's executor:
 
 ```java
 package com.example.shop.config;
@@ -277,7 +277,7 @@ class EventAsyncConfiguration {
 }
 ```
 
-Và chỉ định executor tại listener:
+And specify the executor on the listener:
 
 ```java
 @Async("eventExecutor")
@@ -287,25 +287,25 @@ public void on(OrderPlaced event) {
 }
 ```
 
-Đoạn trên là một ví dụ hoàn chỉnh về **nguyên tắc chuyển MDC qua executor**, không phải cấu hình mặc định của mọi Spring Boot hoặc Spring Modulith version. Cần bổ sung import, logger và bean liên quan khi tích hợp mã vào dự án.
+The snippet above is a complete example of the **principle of passing MDC across an executor**, not the default configuration of every Spring Boot or Spring Modulith version. Add the relevant imports, logger, and beans when integrating into a project.
 
-Những giới hạn quan trọng:
+Important limitations:
 
-1. Decorator **chỉ sao chép MDC ở thời điểm task được submit**; nếu lúc ấy MDC đã bị xóa, nó không thể khôi phục correlation của request gốc.
-2. Decorator này **không** chuyển transaction, Spring Security context, locale hoặc toàn bộ trace/observation context.
-3. `MDC.getCopyOfContextMap()` phụ thuộc SLF4J backend có hỗ trợ MDC; cần kiểm thử với cấu hình logging thật.
-4. Không nên sao chép bí mật, access token hoặc dữ liệu cá nhân vào MDC rồi nhân bản sang nhiều thread.
-5. Nếu executor bị bão hòa/từ chối task, context propagation không giải quyết được việc **tác vụ có được thực thi không**; cần theo dõi queue, exception và chính sách phục hồi publication.
+1. The decorator **only copies MDC at task submission time**; if MDC was already cleared by then, it cannot recover the original request's correlation.
+2. This decorator **does not** propagate transactions, Spring Security context, locale, or full trace/observation context.
+3. `MDC.getCopyOfContextMap()` requires an SLF4J backend supporting MDC; test with your actual logging configuration.
+4. Do not copy secrets, access tokens, or personal data into MDC and replicate them across threads.
+5. If the executor saturates or rejects tasks, context propagation does not solve **whether the task actually executes**; monitor queues, exceptions, and publication recovery policies.
 
-## 9. Micrometer Context Propagation và tracing
+## 9. Micrometer Context Propagation and tracing
 
-Trong các ứng dụng Spring Framework có tích hợp Micrometer, có thể sử dụng `ContextPropagatingTaskDecorator` (có từ Spring Framework 6.1) để chuyển những **context đã được đăng ký ThreadLocal accessor** qua executor.
+In Spring Framework applications with Micrometer integration, `ContextPropagatingTaskDecorator` (available since Spring Framework 6.1) can be used to transfer **contexts with registered `ThreadLocal` accessors** across executors.
 
 ```java
 import org.springframework.core.task.support.ContextPropagatingTaskDecorator;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
-// Khi tạo executor:
+// When creating the executor:
 ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
 executor.setCorePoolSize(2);
 executor.setMaxPoolSize(8);
@@ -313,45 +313,45 @@ executor.setTaskDecorator(new ContextPropagatingTaskDecorator());
 executor.initialize();
 ```
 
-Cách này phù hợp để phối hợp Micrometer Observation/Tracing, với điều kiện có **dependency, ContextRegistry và các accessor liên quan** trong môi trường thực tế. Nó không mặc nhiên sao chép mọi `ThreadLocal` tùy biến hoặc đảm bảo MDC được truyền nếu chưa có cơ chế accessor tương ứng.
+This works well for Micrometer Observation/Tracing provided **the required dependencies, `ContextRegistry`, and relevant accessors** are present at runtime. It does not automatically copy arbitrary custom `ThreadLocal` values or guarantee MDC propagation without a matching accessor mechanism.
 
-Chọn cách áp dụng:
+Choosing an approach:
 
-| Mục đích | Lựa chọn |
+| Goal | Option |
 | --- | --- |
-| Chỉ copy một số key MDC đơn giản | `MdcTaskDecorator` như ví dụ, khôi phục `finally` |
-| Truyền tracing/observation context đã đăng ký | Micrometer Context Propagation + `ContextPropagatingTaskDecorator` |
-| Truyền thông tin actor của Spring Security cho tác vụ có vòng đời ngắn | Cơ chế ủy quyền `SecurityContext` của Spring Security khi thật sự cần |
-| Phục hồi event sau restart hoặc qua broker | Dữ liệu hợp đồng bền vững: `eventId`, `correlationId`, ID nghiệp vụ và metadata tối thiểu |
+| Copy only a few simple MDC keys | `MdcTaskDecorator` as shown, restoring in `finally` |
+| Propagate registered tracing/observation contexts | Micrometer Context Propagation + `ContextPropagatingTaskDecorator` |
+| Pass Spring Security actor info for short-lived work | Spring Security's `SecurityContext` delegation utilities when genuinely needed |
+| Recover events after restart or across a broker | Durable contract data: `eventId`, `correlationId`, business IDs, and minimal metadata |
 
-Không nên vô tình cấu hình nhiều decorator cùng sửa một context với quy tắc cleanup mâu thuẫn. Chọn một chính sách thống nhất, đo được bằng test, và hiểu rằng observation span khi replay có thể phải là **span mới có liên kết với event gốc**, không phải “giữ sống” span của request đã kết thúc.
+Avoid accidentally configuring multiple decorators that mutate the same context with conflicting cleanup rules. Pick one consistent strategy, verify it with tests, and recognize that an observation span on replay may need to be a **new span linked to the original event**, rather than "keeping alive" the finished request's span.
 
-## 10. Security context: lan truyền khi cần, không lấy đó làm nguồn sự thật
+## 10. Security context: propagate when needed, do not treat it as source of truth
 
-Spring Security thường đặt `SecurityContextHolder` theo thread. Vì thế trong listener bất đồng bộ:
+Spring Security normally stores `SecurityContextHolder` per thread. Hence in an async listener:
 
 ```java
 Authentication authentication =
         SecurityContextHolder.getContext().getAuthentication();
-// Có thể null hoặc không phản ánh request gốc trên worker thread.
+// May be null or fail to reflect the original request on a worker thread.
 ```
 
-Spring Security có những wrapper executor như `DelegatingSecurityContextAsyncTaskExecutor` giúp chạy task với một `SecurityContext` được nắm bắt hoặc cung cấp theo cấu hình. Đây là cơ chế có ích cho **tác vụ ngắn trong cùng tiến trình** khi cần danh tính người gọi.
+Spring Security provides executor wrappers such as `DelegatingSecurityContextAsyncTaskExecutor` to run tasks with a captured or configured `SecurityContext`. This is useful for **short-lived in-process tasks** that need the caller's identity.
 
-Tuy nhiên, với event có thể được lưu để retry:
+However, for events that may be persisted for retry:
 
-- Khi xử lý lại sau vài giờ, phiên đăng nhập của người thao tác có thể đã hết hạn hoặc quyền đã thay đổi.
-- Sao chép nguyên `Authentication` hoặc credential vào payload tạo rủi ro bảo mật và làm contract phụ thuộc implementation Spring Security.
-- Truyền `SecurityContextHolder` của thread gốc không mang lại quyền giao dịch hay transaction của request sang listener.
-- Consumer cần có **chính sách ủy quyền riêng**: quyền tại thời điểm phát, quyền hiện hành, hay quyền của service để hoàn thành side effect?
+- When reprocessed hours later, the operator's login session may have expired or permissions may have changed.
+- Copying raw `Authentication` objects or credentials into payloads creates security risks and couples contracts to Spring Security internals.
+- Passing the original thread's `SecurityContextHolder` does not grant database transactionality or transfer the request's transaction to the listener.
+- The consumer needs **its own authorization policy**: permissions at publish time, current permissions, or service-level permissions to complete the side effect?
 
-Khi nghiệp vụ cần biết **ai thực hiện hành động**, hãy cân nhắc một `actorId` hoặc thông tin audit được phép trong event, kèm kiểm tra quyền khi yêu cầu ban đầu được chấp nhận. Consumer không nên mặc định `actorId` là credential để thực hiện thao tác đặc quyền.
+When business rules need to know **who performed an action**, consider an `actorId` or permitted audit metadata in the event, coupled with authorization checks when the initial request is accepted. The consumer should not blindly treat `actorId` as a credential for privileged actions.
 
-Với multi-tenant, nếu cần `tenantId` để đọc/ghi đúng phân vùng, cần đưa giá trị đó vào contract hoặc nguồn dữ liệu đáng tin cậy, xác minh tenant scope tại consumer, và không chỉ đọc từ một tenant ThreadLocal vốn có thể biến mất khi chuyển thread.
+In multi-tenant systems, if `tenantId` is needed to read/write the right partition, include that value in the contract or a trusted data source, verify tenant scope in the consumer, and do not rely solely on a tenant `ThreadLocal` that can vanish across thread hops.
 
-## 11. Request context, locale và dữ liệu đầu vào không nên giữ lâu
+## 11. Request context, locale, and input data should not be retained long
 
-Một request HTTP có thể chứa `HttpServletRequest`, `RequestAttributes`, locale, timezone, headers hoặc session. Những thứ này gắn với vòng đời request; một listener sau commit hoặc sau restart **không được phụ thuộc** vào việc request object còn sống.
+An HTTP request can carry `HttpServletRequest`, `RequestAttributes`, locale, timezone, headers, or a session. These belong to the request lifecycle; a post-commit or post-restart listener **must not depend** on the request object still being alive.
 
 **Anti-pattern:**
 
@@ -359,12 +359,12 @@ Một request HTTP có thể chứa `HttpServletRequest`, `RequestAttributes`, l
 @ApplicationModuleListener
 void on(OrderPlaced event) {
     var attributes = RequestContextHolder.currentRequestAttributes();
-    // Có thể ném IllegalStateException trên thread khác,
-    // hoặc request gốc đã kết thúc.
+    // May throw IllegalStateException on another thread,
+    // or the original request may have already ended.
 }
 ```
 
-Đúng hơn là chốt các giá trị nghiệp vụ cần thiết **trước khi phát**:
+Instead, capture the necessary business values **before publishing**:
 
 ```java
 public record OrderPlaced(
@@ -375,15 +375,15 @@ public record OrderPlaced(
 ) {}
 ```
 
-`notificationLocale` có thể là mã BCP 47 như `vi-VN`, nếu yêu cầu thông báo tại thời điểm đặt cần lưu ngôn ngữ. Nếu hệ thống muốn dùng **ngôn ngữ hiện tại của khách**, chỉ cần ID khách và đọc qua API công khai phù hợp. Phải chọn rõ snapshot hay trạng thái hiện hành, tránh đưa object request hoặc toàn bộ headers vào event.
+`notificationLocale` can be a BCP 47 tag like `vi-VN` if notification requirements dictate preserving the language at placement time. If the system wants the **customer's current preferred language**, pass only the customer ID and read it via an appropriate public API. Explicitly choose between snapshot and current state, and avoid putting request objects or full headers into events.
 
-Các headers như `Authorization`, cookie hoặc session token **không nên sao chép vào event**. Với dữ liệu được đưa vào log, hạn chế field nhạy cảm và quy định thời gian lưu.
+Headers such as `Authorization`, cookies, or session tokens **must never be copied into events**. For data written to logs, restrict sensitive fields and define retention policies.
 
-## 12. Correlation ID bền vững hơn việc chờ MDC tự đi theo
+## 12. Durable correlation IDs beat waiting for MDC to follow automatically
 
-Một mẫu thiết kế hữu ích là đặt `eventId`, `orderId` và `correlationId` trực tiếp vào event contract. Listener có thể tự dựng MDC **mỗi lần xử lý**, kể cả khi được retry bởi publication registry hoặc xử lý trên thread khác.
+A useful pattern is placing `eventId`, `orderId`, and `correlationId` directly into the event contract. The listener can rebuild MDC **on every execution**, even when retried by the publication registry or run on a different thread.
 
-### 12.1. Định nghĩa event
+### 12.1. Defining the event
 
 ```java
 package com.example.shop.orders;
@@ -407,9 +407,9 @@ public record OrderPlaced(
 }
 ```
 
-Hợp đồng này lưu danh tính nghiệp vụ; không lưu `MDC`, `SecurityContext` hoặc `EntityManager` như object Java. `correlationId` có thể được tạo ở HTTP boundary nếu request chưa có định danh đáng tin cậy; cần chuẩn hóa/kiểm soát độ dài và nội dung giá trị nhập từ ngoài để tránh giả mạo correlation hoặc log injection.
+This contract stores business identity; it does not store `MDC`, `SecurityContext`, or `EntityManager` as Java objects. `correlationId` can be generated at the HTTP boundary if the request lacks a trusted identifier; normalize and bound length/content of external inputs to prevent correlation spoofing or log injection.
 
-### 12.2. Publisher lấy correlation tại biên và đưa vào event
+### 12.2. Publisher extracts correlation at the boundary and puts it in the event
 
 ```java
 package com.example.shop.orders.internal;
@@ -453,9 +453,9 @@ class OrderPlacementService {
 }
 ```
 
-`OrderRepository` và `PlaceOrderCommand` là abstraction minh họa, `Clock` cần có bean phù hợp. Quan trọng: `correlationId` đã được xác định trước khi publish; chính event giữ lại ID khi callback chuyển thread hoặc registry phát lại. Một retry **cùng sự kiện** phải giữ lại `eventId` và `correlationId`, không tạo một event ID mới ở mỗi lần giao.
+`OrderRepository` and `PlaceOrderCommand` are illustrative abstractions, and `Clock` requires an appropriate bean. Crucially, `correlationId` is resolved before publishing; the event itself carries the ID across thread hops or registry replays. Retrying **the same event** must preserve `eventId` and `correlationId`, never generating a new event ID on each delivery attempt.
 
-### 12.3. Listener tự dựng MDC và luôn cleanup
+### 12.3. Listener rebuilds MDC and always cleans up
 
 ```java
 package com.example.shop.notifications.internal;
@@ -493,92 +493,92 @@ class ConfirmationListener {
 }
 ```
 
-`ConfirmationSender.sendOnce(...)` là API minh họa và phải xử lý idempotency/đối soát thực sự cho email. Phần dựng MDC có giá trị cho **logging**; nó không cấu hình trace span hoặc business transaction. Đối với tracing, nên khởi tạo span/observation bằng công cụ đo đạc đang dùng và liên kết với `correlationId` hoặc `eventId` theo chính sách của hệ thống.
+`ConfirmationSender.sendOnce(...)` is an illustrative API and must perform real idempotency/reconciliation for emails. Setting MDC serves **logging**; it does not configure a trace span or business transaction. For tracing, start a span/observation using your instrumentation tool and link it with `correlationId` or `eventId` per system policy.
 
-**Ưu điểm của cách này:** ngay cả khi không truyền được ThreadLocal tại lúc enqueue, listener vẫn có các khóa truy vết quan trọng. Đây cũng là hướng đáng tin hơn cho retry, vì business metadata bền hơn vòng đời của một HTTP request.
+**Advantage of this approach:** even if `ThreadLocal` values could not be propagated at enqueue time, the listener still has the essential correlation keys. It is also much more reliable for retries because business metadata outlives an HTTP request.
 
-## 13. Retry, replay và restart: context gốc không còn tồn tại
+## 13. Retries, replays, and restarts: the original context is gone
 
-Khi sử dụng Event Publication Registry với persistence phù hợp, một publication chưa hoàn tất có thể được xem xét và resubmit theo cơ chế được cấu hình. Khi listener chạy lại:
+When using the Event Publication Registry with suitable persistence, an incomplete publication can be inspected and resubmitted according to the configured mechanism. When the listener runs again:
 
 ```text
-Request lúc 09:00
+Request at 09:00
   MDC: correlationId=c-123, user session, trace span, locale
   publish OrderPlaced(eventId=e-456, correlationId=c-123)
   commit
-  → Listener lỗi / app restart
+  → Listener fails / app restarts
 
-Phục hồi lúc 10:00
-  Thread mới, không còn request/session/transaction gốc
-  đọc OrderPlaced(eventId=e-456, correlationId=c-123)
-  → tái dựng log context từ payload
-  → mở transaction consumer mới
-  → xử lý idempotent
+Recovery at 10:00
+  New thread, original request/session/transaction are gone
+  read OrderPlaced(eventId=e-456, correlationId=c-123)
+  → reconstruct log context from payload
+  → open new consumer transaction
+  → process idempotently
 ```
 
-Không nên cố lưu toàn bộ `SecurityContext`, MDC, request attributes hay transaction synchronization vào publication để “giữ lại” context. Những object đó có vòng đời ngắn và có thể chứa bí mật; việc serialize cũng có thể không khả thi.
+Do not try to store the entire `SecurityContext`, MDC, request attributes, or transaction synchronizations in the publication to "keep" context. Those objects are short-lived and may contain secrets; serializing them may not even be possible.
 
-Thay vào đó:
+Instead:
 
-- **Business context:** lưu ID nghiệp vụ, `eventId`, actor/tenant khi thật sự cần, snapshot phù hợp và version phục vụ đúng đắn.
-- **Correlation:** lưu định danh ổn định để nối các lần xử lý khác nhau.
-- **Trace:** lần retry là một hoạt động mới, có thể tạo observation/span mới và liên kết với event gốc.
-- **Security:** consumer xác thực/ủy quyền theo service và contract, không dựa vào session đã kết thúc.
-- **Transaction:** mỗi lần retry là một lần xử lý mới với transaction riêng.
-- **Idempotency:** xác định rõ event đã được áp dụng chưa trước khi tác động database hoặc dịch vụ ngoài.
+- **Business context:** persist business IDs, `eventId`, actor/tenant when truly needed, appropriate snapshots, and versions for correctness.
+- **Correlation:** persist stable identifiers to connect separate processing attempts.
+- **Tracing:** a retry is a new operation; create a new observation/span linked to the original event.
+- **Security:** consumers authenticate/authorize via service identity and contracts, not expired sessions.
+- **Transaction:** each retry is a fresh execution with its own transaction.
+- **Idempotency:** verify clearly whether the event was already applied before mutating databases or external services.
 
-Registry chỉ phục vụ loại publication và listener được hỗ trợ theo cấu hình thực tế. Không được suy luận mọi `@EventListener` được lưu lại, tự phục hồi hoặc được giao đúng một lần.
+The registry serves only supported publication and listener types under the actual configuration. Never assume every `@EventListener` is persisted, self-recovering, or delivered exactly once.
 
-## 14. Lỗi thường gặp khi propagate context
+## 14. Common mistakes when propagating context
 
-### Lỗi 1: Dùng `InheritableThreadLocal` để chữa mất context trong thread pool
+### Mistake 1: Using `InheritableThreadLocal` to fix lost context in a thread pool
 
-`InheritableThreadLocal` chỉ kế thừa context trong những trường hợp tạo **thread con mới** theo cơ chế của Java; với thread pool, thread có thể được tạo trước yêu cầu hiện tại và tái sử dụng cho nhiều request. Cách này có thể giữ **context cũ hoặc không đúng user**, nguy hiểm với security và tenant isolation.
+`InheritableThreadLocal` only inherits context when creating **new child threads** per Java's mechanism; in thread pools, threads may be created before the current request and reused across many requests. This can retain **stale or wrong-user context**, endangering security and tenant isolation.
 
-### Lỗi 2: Sao chép mọi thứ sang worker
+### Mistake 2: Copying everything to the worker
 
-Copy transaction resources, request object, principal kèm credential, toàn bộ MDC hoặc servlet headers làm tăng rủi ro rò rỉ và coupling. Chỉ truyền context cần thiết qua cơ chế hỗ trợ, ưu tiên dữ liệu bất biến trong event.
+Copying transaction resources, request objects, principals with credentials, the entire MDC, or servlet headers increases leak risks and coupling. Propagate only necessary context via supported mechanisms, preferring immutable data in the event.
 
-### Lỗi 3: Quên cleanup MDC
+### Mistake 3: Forgetting to clean up MDC
 
-Executor dùng lại thread; nếu handler gọi `MDC.put(...)` mà không xóa/khôi phục, log của event sau có thể mang `orderId` hoặc `tenantId` trước đó. Dùng `try/finally` và kiểm thử liên tiếp nhiều task trên **cùng worker thread**.
+Executors reuse threads; if a handler calls `MDC.put(...)` without clearing or restoring it, subsequent event logs can carry the previous `orderId` or `tenantId`. Use `try/finally` and test consecutive tasks on **the same worker thread**.
 
-### Lỗi 4: Nhầm `@Async` với `AFTER_COMMIT`
+### Mistake 4: Confusing `@Async` with `AFTER_COMMIT`
 
-Chuyển task sang executor không đảm bảo transaction gốc đã commit. Consumer có thể thấy dữ liệu chưa có hoặc gây tác dụng phụ không thể rollback. Chọn `@TransactionalEventListener` hoặc `@ApplicationModuleListener` đúng với yêu cầu.
+Moving a task to an executor does not ensure the original transaction has committed. Consumers may see missing data or cause non-rollbackable side effects. Choose `@TransactionalEventListener` or `@ApplicationModuleListener` matching your requirements.
 
-### Lỗi 5: Tin rằng propagate MDC giúp khôi phục event
+### Mistake 5: Believing MDC propagation makes events recoverable
 
-MDC chỉ tồn tại trong bộ nhớ; nếu process crash, task decorator không giúp publication tồn tại. Cần Event Publication Registry/outbox phù hợp cho công việc quan trọng, cùng chiến lược retry và idempotency.
+MDC exists only in memory; if the process crashes, a task decorator cannot preserve publications. Critical work requires an appropriate Event Publication Registry/outbox along with retry and idempotency strategies.
 
-### Lỗi 6: Mang nguyên quyền người dùng vào xử lý muộn
+### Mistake 6: Carrying raw user permissions into delayed processing
 
-Authentication có thể hết hạn hoặc quyền đã đổi trước khi event được retry. Consumer cần chính sách quyền rõ ràng và audit actor theo dữ liệu được phép, không mặc định sử dụng session cũ.
+Authentication can expire or permissions can change before an event is retried. Consumers need explicit authorization rules and actor auditing via permitted data, never blindly relying on old sessions.
 
-### Lỗi 7: Trộn correlation với bảo đảm thứ tự
+### Mistake 7: Confusing correlation with ordering guarantees
 
-`correlationId` nhóm các hoạt động thuộc một luồng, nhưng không bảo đảm thứ tự event. Nếu projection có thể nhận event sai thứ tự, cần version/sequence đáng tin cậy hoặc đọc lại trạng thái hiện tại.
+`correlationId` groups operations in a flow, yet does not guarantee event order. If projections can receive events out of order, rely on trustworthy versions/sequences or re-read current state.
 
-## 15. Kiểm thử context propagation và độ tin cậy
+## 15. Testing context propagation and reliability
 
-Các test nên bao phủ **hai mặt riêng biệt**: context được cung cấp đúng khi chuyển thread, và business event vẫn xử lý đúng khi context gốc không tồn tại.
+Tests should cover **two distinct aspects**: context is provided accurately across thread hops, and business events still process correctly when the original context no longer exists.
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to prove |
 | --- | --- |
-| `@EventListener` đồng bộ mặc định | Với multicaster đồng bộ, MDC trên cùng thread hiện diện; hiểu coupling với transaction |
-| `@Async` không decorator | Không giả định MDC, request hoặc security context tự xuất hiện |
-| `@Async` có MDC decorator | Key mong đợi được chụp tại lúc submit và khôi phục sau task |
-| Hai task liên tiếp cùng worker | Task sau không thừa kế nhầm `eventId`/tenant của task trước |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Rollback publisher không kích hoạt side effect |
-| `@ApplicationModuleListener` | Listener chạy với transaction riêng theo cấu hình; không dùng transaction publisher |
-| Event phát ngoài transaction | Transactional listener có hành vi như contract đã chọn, không âm thầm mất |
-| Request hoàn tất trước khi xử lý | Listener vẫn tìm được business/correlation ID từ event |
-| Retry sau restart | Không cần HTTP request hay `SecurityContextHolder` cũ; event vẫn đủ dữ liệu xử lý |
-| Xử lý duplicate | Cùng `eventId` không tạo tác dụng phụ trùng |
-| Tracing context | Có span/observation đúng theo cơ chế accessor, không giả định MDC tự đủ |
-| Tenant/actor context | Không nhầm tenant/người dùng khi chuyển thread hoặc replay |
+| Default synchronous `@EventListener` | Under standard sync multicaster, publisher-thread MDC is present; transaction coupling understood |
+| `@Async` without decorator | Do not assume MDC, request, or security context appears automatically |
+| `@Async` with MDC decorator | Expected keys captured at submission and restored after task completion |
+| Two consecutive tasks on same worker | Second task does not inherit `eventId`/tenant from first task |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Publisher rollback does not trigger side effects |
+| `@ApplicationModuleListener` | Listener runs in its own configured transaction; does not use publisher transaction |
+| Event published outside transaction | Transactional listener behaves per chosen contract rather than disappearing silently |
+| Request finishes before processing | Listener still retrieves business/correlation IDs from event |
+| Retry after restart | Works without old HTTP request or `SecurityContextHolder`; event has enough data |
+| Duplicate delivery | Same `eventId` causes no duplicate side effects |
+| Tracing context | Span/observation works via accessor mechanism without assuming MDC alone suffices |
+| Tenant/actor context | No tenant/user mix-up across thread hops or replays |
 
-Ví dụ unit test cho decorator MDC, với logging backend hỗ trợ MDC:
+Example unit test for an MDC decorator, with an MDC-supporting logging backend:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -605,7 +605,7 @@ class MdcTaskDecoratorTest {
             Future<?> first = pool.submit(decorated);
             first.get();
 
-            // Kiểm tra task kế tiếp trên chính worker không bị rò rỉ MDC.
+            // Verify the next task on the same worker suffers no MDC leakage.
             Future<String> second = pool.submit(() ->
                     MDC.get("correlationId"));
             assertNull(second.get());
@@ -617,22 +617,22 @@ class MdcTaskDecoratorTest {
 }
 ```
 
-Test giả định executor được tạo mới và worker không có MDC trước tác vụ đầu. Trong dự án thật, hãy kiểm thử thêm MDC vốn tồn tại trên worker, các exception trong task và cấu hình tracing/security mà ứng dụng sử dụng.
+This test assumes a freshly created executor whose worker has no prior MDC before the first task. In real projects, also test workers with pre-existing MDC, exceptions inside tasks, and your application's actual tracing/security configuration.
 
-**Integration test** với Spring phải xác minh rằng `@Async` thực sự đi qua executor được trang trí; test chỉ gọi trực tiếp method listener sẽ bỏ qua proxy/dispatch và không phát hiện lỗi propagation. Test restart/registry cần backend lưu publication thật hoặc gần production, không được xem unit test MDC là bằng chứng về khả năng phục hồi.
+**Integration tests** with Spring must verify that `@Async` genuinely executes via the decorated executor; tests invoking the listener method directly bypass the proxy/dispatcher and miss propagation bugs. Restart/registry tests need a real or production-like publication storage backend—do not treat an MDC unit test as proof of recoverability.
 
-## 16. Quy trình chọn chiến lược context propagation
+## 16. Workflow for choosing a context propagation strategy
 
-Một trình tự thực hành hữu ích khi thêm handler bất đồng bộ:
+A practical checklist when adding an asynchronous handler:
 
-1. **Liệt kê context** mà handler đang đọc (`MDC`, trace, security, tenant, locale, request, transaction).
-2. **Phân loại mục đích**: dữ liệu nào quyết định kết quả nghiệp vụ, dữ liệu nào chỉ phục vụ logging/observability?
-3. **Đưa context nghiệp vụ thiết yếu vào contract** hoặc một nguồn dữ liệu bền vững, với ID và snapshot tối thiểu.
-4. **Chọn đúng listener**: đồng bộ khi thật sự cần cùng lời gọi/transaction, sau commit khi side effect không nên xảy ra trước commit, và bất đồng bộ khi cho phép hoàn thành muộn.
-5. **Cấu hình executor** và decorator/propagator phù hợp cho MDC, tracing hoặc security; kiểm tra accessor và cleanup.
-6. **Không kéo transaction/request sang thread khác**. Định nghĩa transaction và quyền truy cập ở consumer.
-7. **Thiết kế xử lý lại**: ID event ổn định, idempotency, Event Publication Registry/outbox nếu cần và cách tái dựng log context sau restart.
-8. **Kiểm thử cả đường lỗi**: rollback, executor rejection, context leak giữa các task, replay, tenant sai và consumer chạy không có request gốc.
-9. **Quan sát**: liên kết log qua `eventId`/`correlationId`, đo latency và publication chưa hoàn tất mà không log dữ liệu nhạy cảm.
+1. **List the contexts** the handler reads (`MDC`, trace, security, tenant, locale, request, transaction).
+2. **Classify purpose**: which data determines business outcomes, and which is solely for logging/observability?
+3. **Put essential business context in the contract** or a durable data source, using minimal IDs and snapshots.
+4. **Pick the right listener**: synchronous when genuinely needing the same call/transaction, post-commit when side effects must not precede commit, and asynchronous when deferred completion is acceptable.
+5. **Configure the executor** and appropriate decorator/propagator for MDC, tracing, or security; verify accessors and cleanup.
+6. **Do not drag transactions or requests across threads**. Define transactions and access control on the consumer side.
+7. **Design for reprocessing**: stable event IDs, idempotency, Event Publication Registry/outbox as needed, and rebuilding log context after restarts.
+8. **Test failure paths**: rollbacks, executor rejections, cross-task context leaks, replays, wrong tenants, and consumers running without the original request.
+9. **Observe**: link logs via `eventId`/`correlationId`, and measure latency and incomplete publications without logging sensitive data.
 
-**Ghi nhớ:** Context propagation không phải “copy toàn bộ môi trường của publisher sang listener”. Trong Spring Modulith, listener đồng bộ có thể chia sẻ thread-local context; listener bất đồng bộ tạo **ranh giới thread**, còn listener sau commit tạo **ranh giới transaction** (không nhất thiết là thread mới nếu chạy đồng bộ). Hãy dùng TaskDecorator hoặc Micrometer cho những context ngắn hạn như MDC/tracing khi phù hợp; giữ **business context bất biến và bền vững trong event contract** để retry, khôi phục và đối soát. Tính đúng đắn nghiệp vụ vẫn cần ranh giới module rõ ràng, transaction phù hợp, Event Publication Registry, idempotency và kiểm thử.
+**Key takeaway:** Context propagation does not mean "copy the publisher's entire environment to the listener." In Spring Modulith, synchronous listeners can share thread-local context; asynchronous listeners introduce a **thread boundary**, while post-commit listeners introduce a **transaction boundary** (not necessarily a new thread if running synchronously). Use `TaskDecorator` or Micrometer for short-lived contexts like MDC/tracing when appropriate; keep **immutable, durable business context in the event contract** for retries, recovery, and reconciliation. Business correctness still requires clear module boundaries, proper transactions, the Event Publication Registry, idempotency, and thorough testing.

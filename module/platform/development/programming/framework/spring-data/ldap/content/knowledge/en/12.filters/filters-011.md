@@ -1,66 +1,66 @@
-# Xử lý bộ lọc tùy chọn mà không vô tình mở rộng phạm vi tìm kiếm
+# Handling Optional Filters Without Unintentionally Broadening Search Scope
 
-Trong một màn hình tra cứu directory, người dùng thường chỉ nhập một vài tiêu chí: UID, họ, email hoặc trạng thái. Những tiêu chí chưa nhập được gọi là **bộ lọc tùy chọn**. Khi xây LDAP filter động, ứng dụng thường bỏ qua điều kiện tương ứng với giá trị rỗng. Cách làm này tiện lợi, nhưng nếu bỏ qua mọi điều kiện mà vẫn chạy search, truy vấn có thể chỉ còn `objectClass` hoặc một điều kiện rất rộng và trả về hàng nghìn entry.
+In a directory lookup screen, users typically enter only a few criteria: UID, surname, email, or status. Criteria left blank are called **optional filters**. When building dynamic LDAP filters, applications commonly omit conditions corresponding to empty values. This is convenient, but if all optional conditions are omitted and the search still executes, the query may reduce to only `objectClass` or a very broad predicate and return thousands of entries.
 
-Với **Spring Data LDAP**, cần thiết kế rõ ranh giới giữa **điều kiện bắt buộc**, **điều kiện tùy chọn**, **search base**, **search scope** và **quyền truy cập**. Bài này hướng dẫn xây filter động bằng Spring LDAP Filter API, xử lý `null`/chuỗi trắng, kết hợp AND/OR, giới hạn thuộc tính được tìm, từ chối truy vấn không đủ điều kiện và kiểm thử để bảo đảm bỏ trống một ô tìm kiếm không vô tình mở rộng dữ liệu mà người gọi có thể truy cập.
+With **Spring Data LDAP**, you must clearly define the boundaries between **mandatory conditions**, **optional conditions**, **search base**, **search scope**, and **access permissions**. This lesson shows how to construct dynamic filters using the Spring LDAP Filter API, handle `null`/whitespace strings, combine AND/OR, constrain searchable attributes, reject underspecified queries, and write tests confirming that leaving a search box blank never unintentionally expands the data accessible to callers.
 
-Trong phạm vi **SPRING_DATA_LDAP**, các ví dụ dùng directory phân cấp với DN, `objectClass`, schema và service Java/Spring. Bộ lọc được thực thi qua `LdapTemplate`; repository vẫn phù hợp với query method cố định, còn truy vấn động có nhiều tổ hợp điều kiện thường dễ kiểm soát hơn khi tách thành một query builder riêng.
+Within **SPRING_DATA_LDAP**, examples use a hierarchical directory with DNs, `objectClass`, schemas, and Java/Spring services. Filters are executed via `LdapTemplate`; repositories remain well-suited for fixed query methods, whereas dynamic queries with many condition combinations are usually easier to control when isolated into a dedicated query builder.
 
-> **Nguyên tắc:** thiếu một tiêu chí tùy chọn chỉ được bỏ qua chính tiêu chí đó. Nó không được làm thay đổi base DN, scope, tenant boundary, ACL hoặc các điều kiện bắt buộc. Nếu người dùng không cung cấp tiêu chí đủ để thực hiện nghiệp vụ tra cứu, hãy từ chối yêu cầu hoặc chuyển sang một luồng browse riêng đã được phân quyền và giới hạn.
+> **Principle:** missing an optional criterion may only omit that criterion itself. It must never alter the base DN, scope, tenant boundary, ACLs, or mandatory conditions. If a user provides insufficient criteria to perform a lookup, reject the request or route to a separate, explicitly authorized and bounded browse workflow.
 
-## 1. Vì sao bộ lọc tùy chọn có thể mở rộng kết quả?
+## 1. Why Can Optional Filters Broaden Results?
 
-Giả sử trang quản trị tìm nhân viên theo ba trường:
+Suppose an admin page searches employees by three fields:
 
 - UID.
-- Họ.
+- Surname.
 - Email.
 
-Người dùng nhập UID `u1001`, để trống họ và email. Truy vấn dự kiến chỉ cần điều kiện UID:
+A user enters UID `u1001` and leaves surname and email blank. The expected query needs only the UID condition:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(uid=u1001))
 ```
 
-Nếu cả ba trường đều rỗng mà code vẫn dựng filter, kết quả có thể chỉ còn:
+If all three fields are empty and the code still builds a filter, the result might become just:
 
 ```ldap
 (objectClass=inetOrgPerson)
 ```
 
-Đây là một truy vấn hợp lệ về cú pháp, nhưng có thể trả về toàn bộ người dùng trong search base. Khi base là một naming context lớn và scope là `SUBTREE`, số entry có thể rất lớn.
+This is a syntactically valid query, yet it can return every user under the search base. When the base is a large naming context and scope is `SUBTREE`, the entry count can be huge.
 
-Một lỗi khác là biến giá trị rỗng thành wildcard:
+Another mistake is turning empty values into wildcards:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(mail=*))
 ```
 
-Điều kiện `mail=*` có nghĩa attribute `mail` hiện diện. Nó không có nghĩa người dùng muốn tìm tất cả nhân viên. Việc thay `null`/blank thành wildcard làm thay đổi ý nghĩa nghiệp vụ.
+The condition `mail=*` means the `mail` attribute is present. It does not mean the user asked for all employees. Turning `null`/blank into a wildcard alters business semantics.
 
-### Hậu quả
+### Consequences
 
-- Search tốn tài nguyên LDAP server và connection pool.
-- Người dùng nhận nhiều dữ liệu hơn nhu cầu.
-- Có thể lộ thông tin trong những nhánh directory không cần thiết.
-- API trả kết quả lớn, tăng memory và latency.
-- Search có thể chạm size/time limit và tạo cảm giác dữ liệu bị thiếu.
-- Một lỗi UI gửi form rỗng có thể biến thành thao tác liệt kê directory.
+- Searches consume excessive LDAP server and connection pool resources.
+- Users receive far more data than needed.
+- Data in unintended directory branches may be exposed.
+- APIs return oversized payloads, increasing memory usage and latency.
+- Searches may hit size/time limits and create the illusion of missing data.
+- A UI bug submitting an empty form can turn into a directory enumeration endpoint.
 
-Vì vậy, kiểm soát filter tùy chọn là một phần của correctness, authorization và performance.
+Therefore, controlling optional filters is part of correctness, authorization, and performance.
 
-## 2. Tách bốn lớp điều kiện
+## 2. Separate Four Condition Layers
 
-Một truy vấn an toàn cần phân biệt các lớp sau:
+A safe query distinguishes the following layers:
 
-| Lớp | Ví dụ | Ai kiểm soát? |
+| Layer | Example | Who Controls It? |
 |---|---|---|
-| **Search base** | `ou=people` | Cấu hình ứng dụng hoặc scope resolver đã xác thực |
-| **Search scope** | `ONELEVEL`, `SUBTREE` | Use case/service |
-| **Điều kiện bắt buộc** | `objectClass=inetOrgPerson`, tenant boundary | Schema và policy ứng dụng |
-| **Điều kiện tùy chọn** | UID, họ, email, trạng thái | Input đã validate từ người dùng |
+| **Search base** | `ou=people` | Application configuration or validated scope resolver |
+| **Search scope** | `ONELEVEL`, `SUBTREE` | Use case / service |
+| **Mandatory conditions** | `objectClass=inetOrgPerson`, tenant boundary | Schema and application policy |
+| **Optional conditions** | UID, surname, email, status | Validated user input |
 
-Ví dụ filter đầy đủ:
+Example complete filter:
 
 ```ldap
 (&
@@ -71,103 +71,103 @@ Ví dụ filter đầy đủ:
 )
 ```
 
-Trong ví dụ:
+In this example:
 
-- Base DN và scope xác định nhánh directory được phép tìm.
-- `objectClass` giới hạn loại entry.
-- `tenantId` là điều kiện phân vùng bắt buộc nếu schema/thiết kế directory dùng thuộc tính này.
-- UID và mail là điều kiện nghiệp vụ tùy chọn theo yêu cầu màn hình.
+- Base DN and scope determine which directory branch is searchable.
+- `objectClass` restricts entry type.
+- `tenantId` is a mandatory partitioning condition if the directory schema/design uses this attribute.
+- UID and mail are optional business criteria driven by the screen.
 
-Không phải directory nào cũng có `tenantId`; khi đó ranh giới tenant có thể được thể hiện bằng DN/OU riêng. Chọn cơ chế theo schema thực tế, nhưng không bỏ ranh giới truy cập chỉ vì request không truyền tenant.
+Not every directory has `tenantId`; tenant boundaries may instead be modeled using separate DNs/OUs. Choose the mechanism matching your actual schema, but never drop access boundaries merely because a request omits a tenant parameter.
 
-## 3. Quy tắc logic khi bỏ qua điều kiện
+## 3. Logical Rules When Omitting a Condition
 
-Bỏ một điều kiện khỏi biểu thức có ảnh hưởng khác nhau tùy phép logic.
+Dropping a condition from an expression has different effects depending on the logical operator.
 
-### 3.1 Điều kiện nằm trong nhóm AND
+### 3.1 Condition Inside an AND Group
 
-Với:
+Given:
 
 ```ldap
 (&(A)(B)(C))
 ```
 
-Nếu bỏ B, biểu thức còn:
+If B is omitted, the expression becomes:
 
 ```ldap
 (&(A)(C))
 ```
 
-Tập kết quả thường **rộng hơn hoặc bằng** tập ban đầu vì entry chỉ cần thỏa ít điều kiện hơn. Đây là lý do bỏ qua tất cả trường tìm kiếm có thể làm search rộng đột ngột.
+The result set is generally **larger than or equal to** the original set because entries need to satisfy fewer conditions. That is why omitting every search field can suddenly broaden a search.
 
-### 3.2 Điều kiện nằm trong nhóm OR
+### 3.2 Condition Inside an OR Group
 
-Với:
+Given:
 
 ```ldap
 (|(A)(B)(C))
 ```
 
-Nếu bỏ B, biểu thức còn:
+If B is omitted, the expression becomes:
 
 ```ldap
 (|(A)(C))
 ```
 
-Tập kết quả thường **hẹp hơn hoặc bằng** tập ban đầu vì mất một nhánh có thể khớp. Nếu không còn nhánh nào, không tạo một OR rỗng và không thay bằng wildcard.
+The result set is generally **smaller than or equal to** the original set because one matching branch is removed. If no branches remain, never create an empty OR and never substitute a wildcard.
 
-### 3.3 NOT cần được xử lý riêng
+### 3.3 NOT Must Be Handled Separately
 
-Filter:
+The filter:
 
 ```ldap
 (!(mail=blocked@example.org))
 ```
 
-có thể khớp cả entry không có `mail`. Nếu nghiệp vụ yêu cầu có email và không phải email bị chặn, phải viết:
+can match entries that do not have `mail` at all. If business rules require having an email that is not blocked, write:
 
 ```ldap
 (&(mail=*)(!(mail=blocked@example.org)))
 ```
 
-Không tự động biến điều kiện vắng mặt thành NOT; hai trường hợp mang nghĩa khác nhau.
+Never automatically turn an absent condition into NOT; the two have completely different meanings.
 
-**Kết luận về logic:** bỏ điều kiện chỉ là thao tác cấu trúc. Trước khi bỏ, phải biết điều kiện nằm trong AND, OR hay NOT và tập kết quả sẽ thay đổi theo hướng nào.
+**Logical conclusion:** omitting a condition is a structural operation. Before dropping it, know whether it sits inside AND, OR, or NOT and which direction the result set shifts.
 
-## 4. Xác định hợp đồng input: null, blank và wildcard
+## 4. Define an Input Contract: `null`, Blank, and Wildcards
 
-Một API tìm kiếm nên định nghĩa rõ ý nghĩa của từng dạng input:
+A search API should explicitly define the meaning of every input shape:
 
-| Input | Cách xử lý khuyến nghị |
+| Input | Recommended Handling |
 |---|---|
-| `null` | Không cung cấp tiêu chí; bỏ qua nếu field là optional |
-| `""` | Coi là không cung cấp hoặc từ chối theo contract |
-| Chuỗi chỉ có whitespace | Coi là không cung cấp hoặc từ chối |
-| Chuỗi có giá trị | Trim/normalize theo quy tắc nghiệp vụ rồi validate |
-| `"*"` | Không tự hiểu là “tìm tất cả”; từ chối hoặc xử lý trong mode wildcard riêng |
-| Chuỗi quá dài | Từ chối trước khi gọi LDAP |
-| Attribute name tùy ý | Từ chối; chỉ chấp nhận field trong allowlist |
-| Base DN/scope do client gửi | Không nhận trực tiếp; lấy từ policy/cấu hình đã xác thực |
+| `null` | Criterion not supplied; omit if field is optional |
+| `""` | Treat as not supplied or reject per contract |
+| Whitespace-only string | Treat as not supplied or reject |
+| Non-empty string | Trim/normalize per business rules, then validate |
+| `"*"` | Do not interpret as "match all"; reject or handle in a dedicated wildcard mode |
+| Overly long string | Reject before calling LDAP |
+| Arbitrary attribute name | Reject; accept only fields in an allowlist |
+| Client-supplied base DN/scope | Never accept directly; derive from validated policy/configuration |
 
-### Vì sao không dùng empty string làm wildcard?
+### Why Not Use Empty Strings as Wildcards?
 
-Trong LDAP, equality với giá trị rỗng và presence filter có semantics riêng. Chuỗi rỗng không phải ký hiệu chung để nói “bỏ qua điều kiện”. Nếu ứng dụng muốn bỏ qua tiêu chí, hãy **không tạo filter node**.
+In LDAP, empty-value equality and presence filters have distinct semantics. An empty string is not a generic token meaning "ignore condition". When an application wants to skip a criterion, **do not create a filter node**.
 
-### Chuẩn hóa input có chủ đích
+### Intentional Input Normalization
 
-Có thể dùng `String.strip()` để bỏ whitespace đầu/cuối (Java 11+). Tuy nhiên, không phải field nào cũng nên normalize giống nhau. UID có thể cần lowercase theo quy tắc hệ thống; common name có thể cần giữ nguyên Unicode. Chỉ chuẩn hóa theo quy tắc login/schema đã thống nhất, không tự thay đổi dữ liệu tùy tiện.
+You can use `String.strip()` to remove leading/trailing whitespace (Java 11+). However, not all fields should be normalized identically. UIDs may require lowercasing per account rules; common names may need to preserve Unicode characters. Normalize strictly according to agreed login/schema rules without mutating data arbitrarily.
 
-## 5. Giữ base DN và scope cố định
+## 5. Keep Base DN and Scope Fixed
 
-Không để việc một input tùy chọn bị bỏ qua làm thay đổi vị trí tìm kiếm.
+Never let omitting an optional input alter where the search executes.
 
-Ví dụ service chỉ tìm trong nhánh:
+For example, a service searches only within:
 
 ```text
 ou=people,dc=example,dc=org
 ```
 
-Với `ContextSource` có base `dc=example,dc=org`, query có thể dùng base tương đối `ou=people`:
+With `ContextSource` having base `dc=example,dc=org`, the query can use relative base `ou=people`:
 
 ```java
 LdapQuery request = query()
@@ -176,38 +176,38 @@ LdapQuery request = query()
         .filter(filter);
 ```
 
-Cần lưu ý:
+Keep in mind:
 
-- `base("ou=people")` là search base tương đối theo context base trong cấu hình tương ứng.
-- `SUBTREE` tìm base và các descendant; nó không có nghĩa tìm mọi domain/forest.
-- Nếu user thuộc OU khác, service này không tự mở rộng sang root naming context.
-- Không đổi sang `SUBTREE` chỉ vì `ONELEVEL` không tìm thấy kết quả.
-- Không nhận base DN từ request để người gọi tự mở rộng vùng tìm kiếm.
+- `base("ou=people")` is a search base relative to the configured context base.
+- `SUBTREE` searches the base and its descendants; it does not search across all domains/forests.
+- If a user resides in a different OU, this service must not automatically widen to the root naming context.
+- Never switch to `SUBTREE` solely because `ONELEVEL` returned no results.
+- Never accept a base DN from a request letting callers expand the search region.
 
-Nếu ứng dụng đa tenant, base DN cần được resolve từ danh tính đã xác thực hoặc tenant mapping tin cậy. Giá trị `tenantId` do client gửi không tự chứng minh caller có quyền truy cập tenant đó.
+In multi-tenant applications, the base DN must be resolved from the authenticated principal or a trusted tenant mapping. A client-supplied `tenantId` does not prove the caller is authorized to access that tenant.
 
-## 6. Phân biệt điều kiện bắt buộc và tùy chọn trong thiết kế
+## 6. Distinguish Mandatory and Optional Conditions in Design
 
-Trước khi viết code, lập bảng cho use case:
+Before writing code, build a table for the use case:
 
-| Field | Bắt buộc? | Ý nghĩa khi thiếu | Nguồn giá trị |
+| Field | Mandatory? | Meaning When Missing | Source of Value |
 |---|---|---|---|
-| `objectClass` | Có | Không được bỏ | Cấu hình/schema |
-| Search base | Có | Không thực hiện search | Cấu hình/scope resolver |
-| Scope | Có | Không thực hiện search | Service policy |
-| Tenant/OU boundary | Có nếu ứng dụng phân vùng | Không được bỏ | Principal đã xác thực |
-| UID | Không | Bỏ qua điều kiện UID | Request |
-| Họ | Không | Bỏ qua điều kiện họ | Request |
-| Email | Không | Bỏ qua điều kiện email | Request |
-| Search mode | Có nếu có exact/prefix/browse | Không tự suy diễn | API contract/permission |
+| `objectClass` | Yes | Cannot be omitted | Configuration / schema |
+| Search base | Yes | Do not run search | Configuration / scope resolver |
+| Scope | Yes | Do not run search | Service policy |
+| Tenant/OU boundary | Yes if app is partitioned | Cannot be omitted | Authenticated principal |
+| UID | No | Omit UID condition | Request |
+| Surname | No | Omit surname condition | Request |
+| Email | No | Omit email condition | Request |
+| Search mode | Yes if exact/prefix/browse exist | Do not guess | API contract / permissions |
 
-Một nguyên tắc dễ kiểm tra: **mọi query phải có các điều kiện bắt buộc, và phải có ít nhất một tiêu chí nghiệp vụ nếu use case là tìm kiếm theo tiêu chí**.
+An easy rule to check: **every query must include its mandatory conditions, and must include at least one business criterion if the use case is criteria-based search**.
 
-Nếu sản phẩm cần chức năng “xem danh sách nhân viên”, hãy xây một use case browse riêng có quyền riêng, paging và giới hạn. Không để một form search rỗng vô tình trở thành browse endpoint.
+If the product needs an "list employees" feature, build a dedicated browse use case with separate permissions, paging, and limits. Never let an empty search form accidentally become a browse endpoint.
 
-## 7. Biểu diễn tiêu chí tìm kiếm bằng DTO
+## 7. Represent Search Criteria with a DTO
 
-Không truyền raw LDAP filter từ controller. Controller nhận một DTO có các field nghiệp vụ đã biết:
+Never pass raw LDAP filters from a controller. The controller accepts a DTO with known business fields:
 
 ```java
 public record PeopleSearchCriteria(
@@ -217,19 +217,19 @@ public record PeopleSearchCriteria(
 ) {}
 ```
 
-Một DTO rõ ràng giúp:
+A clear DTO helps:
 
-- Tách API contract khỏi LDAP syntax.
-- Biết field nào optional.
-- Validate độ dài/định dạng từng field.
-- Không cho client chọn tùy ý attribute hoặc operator.
-- Có thể thay đổi schema mà không làm API lộ chi tiết directory.
+- Decouple the API contract from LDAP syntax.
+- Make explicit which fields are optional.
+- Validate the length and format of each field.
+- Prevent clients from choosing arbitrary attributes or operators.
+- Allow schema evolution without leaking directory internals in the API.
 
-Nếu cần thêm chế độ prefix, hãy biểu diễn bằng một field/mode riêng đã được allowlist. Không nhận chuỗi filter như `(&(uid=...)(...))` từ client.
+If a prefix mode is needed, represent it with a dedicated allowlisted field/mode. Never accept filter strings like `(&(uid=...)(...))` from clients.
 
-## 8. Chuẩn hóa và kiểm tra tiêu chí tùy chọn
+## 8. Normalize and Validate Optional Criteria
 
-Một helper có thể chuyển `null`, chuỗi rỗng và whitespace thành “không có giá trị”:
+A helper can turn `null`, empty strings, and whitespace into "no value":
 
 ```java
 private static String optionalValue(String raw, int maxLength) {
@@ -251,19 +251,19 @@ private static String optionalValue(String raw, int maxLength) {
 }
 ```
 
-Helper này chỉ thực hiện quy tắc chung. Từng field vẫn cần validation riêng:
+This helper only enforces shared rules. Individual fields still need specific validation:
 
-- UID có thể chỉ cho phép ký tự theo quy tắc tài khoản.
-- Email nên được kiểm tra định dạng ở mức nghiệp vụ.
-- Họ/tên có thể chứa Unicode và dấu cách bên trong.
-- Prefix search cần giới hạn wildcard.
-- Không ghi giá trị nhạy cảm vào exception message.
+- UIDs may allow only characters valid under account policies.
+- Emails should undergo business-level format validation.
+- Surnames/given names may contain Unicode and internal spaces.
+- Prefix searches need wildcard restrictions.
+- Never include sensitive values in exception messages.
 
-Đừng âm thầm chuyển một giá trị không hợp lệ thành `null`. Ví dụ, email quá dài phải bị từ chối; nếu chuyển thành null, ứng dụng lại chạy search với ít điều kiện hơn và kết quả rộng hơn.
+Never silently convert an invalid value into `null`. For instance, an overly long email must be rejected; turning it into `null` causes the application to run a search with fewer conditions and broader results.
 
-## 9. Từ chối khi tất cả tiêu chí tìm kiếm đều vắng mặt
+## 9. Reject When All Search Criteria Are Absent
 
-Đây là guard quan trọng nhất:
+This is the most critical guard:
 
 ```java
 String uid = optionalValue(criteria.uid(), 64);
@@ -279,13 +279,13 @@ if (!hasSearchCriterion) {
 }
 ```
 
-Guard phải chạy **trước khi gọi LDAP**. Không đợi query trả quá nhiều kết quả rồi mới cắt danh sách trong Java; lúc đó server đã phải xử lý search rộng.
+The guard must execute **before calling LDAP**. Never wait for the query to return too many entries and then truncate the list in Java; by then, the server has already borne the cost of the broad search.
 
-Một lựa chọn khác là trả lỗi validation của API, ví dụ HTTP 400. Nếu nghiệp vụ cho phép browse, hãy yêu cầu mode browse tường minh và kiểm tra quyền riêng. Không tự động coi form trống là browse.
+Another option is returning an API validation error, such as HTTP 400. If business logic permits browsing, require an explicit browse mode and enforce separate permissions. Never automatically treat an empty form as browse.
 
-## 10. Xây nhóm AND từ các tiêu chí đã có
+## 10. Build an AND Group from Present Criteria
 
-Với màn hình có ý nghĩa “tất cả tiêu chí được nhập đều phải khớp”, dùng AND:
+For a screen meaning "all entered criteria must match", use AND:
 
 ```java
 import org.springframework.ldap.filter.AndFilter;
@@ -302,11 +302,11 @@ public final class PeopleFilterFactory {
 
         AndFilter root = new AndFilter();
 
-        // Điều kiện bắt buộc do ứng dụng kiểm soát.
+        // Mandatory condition controlled by the application.
         root.and(new EqualsFilter(
                 "objectClass", "inetOrgPerson"));
 
-        // Các điều kiện tùy chọn.
+        // Optional conditions.
         if (uid != null) {
             root.and(new EqualsFilter("uid", uid));
         }
@@ -324,13 +324,13 @@ public final class PeopleFilterFactory {
 }
 ```
 
-Nếu chỉ có UID, filter sẽ gồm `objectClass` và UID. Nếu có UID và họ, cả hai điều kiện đều được thêm. Mỗi điều kiện được tạo bằng Filter class, nên giá trị được encode theo ngữ cảnh LDAP filter.
+If only UID is provided, the filter contains `objectClass` and UID. If UID and surname are provided, both conditions are added. Each condition is built with a `Filter` class, so values are encoded for the LDAP filter context.
 
-Tuy nhiên, hàm này **không thay thế guard ở phần 9**. Nếu cả ba tham số đều null, root chỉ còn `objectClass`, có thể rất rộng. Hãy kiểm tra có tiêu chí nghiệp vụ trước khi gọi factory hoặc thực hiện query.
+However, this factory method **does not replace the guard in section 9**. If all three arguments are `null`, `root` contains only `objectClass`, which can be overly broad. Verify at least one business criterion exists before calling the factory or executing the query.
 
-## 11. Một service hoàn chỉnh có guard và giới hạn search
+## 11. Complete Service with Guards and Search Limits
 
-Ví dụ sau kết hợp chuẩn hóa, guard, base/scope cố định, filter bắt buộc và giới hạn kết quả:
+The following example combines normalization, guards, fixed base/scope, mandatory filter, and result limits:
 
 ```java
 import java.util.List;
@@ -430,13 +430,13 @@ public final class DirectoryPeopleSearchService {
 }
 ```
 
-Đây là ví dụ minh họa với schema `inetOrgPerson`, base `ou=people` và context base đã cấu hình. Trong ứng dụng thật, thay tên attribute, base và scope theo directory đích; bổ sung validation email/UID theo contract. Không expose `SearchCriteria` như một cách chọn raw attribute.
+This example illustrates the `inetOrgPerson` schema, base `ou=people`, and a preconfigured context base. In real applications, adjust attribute names, base, and scope to match your target directory, and add email/UID validation per your contract. Never expose `SearchCriteria` as a way to select raw attributes.
 
-**Điểm quan trọng:** guard chạy trước khi tạo filter và trước khi gọi `ldapTemplate.search`. `countLimit(100)` và `timeLimit(3000)` là giới hạn bổ sung, không phải cách sửa một truy vấn quá rộng.
+**Key point:** the guard runs before constructing the filter and before calling `ldapTemplate.search`. `countLimit(100)` and `timeLimit(3000)` are supplementary safeguards, not a fix for an overly broad query.
 
-## 12. Khi nào dùng OR cho các tiêu chí tùy chọn?
+## 12. When to Use OR for Optional Criteria?
 
-Một màn hình khác có thể có ý nghĩa “tìm theo bất kỳ định danh nào đã nhập”: UID **hoặc** email. Khi đó cần OR:
+Another screen might mean "find by any entered identifier": UID **or** email. That requires OR:
 
 ```ldap
 (&
@@ -445,7 +445,7 @@ Một màn hình khác có thể có ý nghĩa “tìm theo bất kỳ định d
 )
 ```
 
-Chỉ thêm nhánh tương ứng với giá trị đã có:
+Add only the branches whose values are present:
 
 ```java
 import org.springframework.ldap.filter.OrFilter;
@@ -468,13 +468,13 @@ if (branchCount == 0) {
 }
 ```
 
-Nếu chỉ có một nhánh, có thể dùng trực tiếp filter đó; không cần tạo OR một nhánh. Nếu không có nhánh, từ chối thay vì tạo một OR rỗng hoặc filter wildcard.
+If only one branch is present, you can use that filter directly without wrapping it in a single-branch OR. If zero branches are present, reject the request rather than creating an empty OR or wildcard filter.
 
-**AND và OR là lựa chọn nghiệp vụ, không phải tối ưu hóa kỹ thuật.** Không tự chuyển từ AND sang OR khi người dùng nhập ít tiêu chí vì điều đó làm thay đổi ý nghĩa tìm kiếm và có thể mở rộng kết quả.
+**AND and OR are business decisions, not technical optimizations.** Never switch from AND to OR just because a user supplied fewer criteria, as doing so changes search semantics and can broaden results.
 
-## 13. Kết hợp điều kiện bắt buộc với nhóm OR tùy chọn
+## 13. Combining Mandatory Conditions with an Optional OR Group
 
-Ví dụ tìm nhân viên thuộc `inetOrgPerson`, có email, và UID hoặc email khớp:
+Example: find employees belonging to `inetOrgPerson`, having an email, whose UID or email matches:
 
 ```java
 AndFilter root = new AndFilter();
@@ -511,18 +511,18 @@ Filter logic:
   (|(uid=u1001)(mail=an@example.org)))
 ```
 
-Nếu nghiệp vụ chỉ yêu cầu tìm UID **hoặc** email, điều kiện `mail=*` có thể khiến nhánh UID loại người không có email. Đó là lý do phải xác định rõ điều kiện nào thật sự bắt buộc, không sao chép ví dụ rồi thêm presence một cách máy móc.
+If the business requirement is strictly finding UID **or** email, adding `mail=*` would cause the UID branch to exclude people without an email. That is why you must verify which conditions are truly mandatory rather than copying examples and adding presence checks mechanically.
 
-## 14. Xử lý filter tùy chọn lồng nhau
+## 14. Handling Nested Optional Filters
 
-Giả sử màn hình cho phép:
+Suppose a screen allows:
 
-- Bắt buộc thuộc `inetOrgPerson`.
-- Họ là Nguyen hoặc tên là An.
-- Nếu người dùng nhập trạng thái, trạng thái phải là active.
-- Nếu người dùng nhập email, email phải khớp chính xác.
+- Must be `inetOrgPerson`.
+- Surname is Nguyen or given name is An.
+- If the user enters status, status must be active.
+- If the user enters email, email must match exactly.
 
-Có thể xây:
+You can build:
 
 ```java
 AndFilter root = new AndFilter();
@@ -543,24 +543,24 @@ if (email != null) {
 }
 ```
 
-Điều kiện tên là nhóm OR bắt buộc của use case này, vì vậy phải bảo đảm ít nhất một trong `surname` hoặc `givenName` được cung cấp trước khi tạo nhóm. Nếu cả hai rỗng, không được để OR rỗng hoặc bỏ cả nhóm rồi tiếp tục query chỉ theo objectClass.
+The name condition is the mandatory OR group of this use case, so verify at least one of `surname` or `givenName` is supplied before constructing the group. If both are empty, never leave an empty OR or drop the entire group and continue querying by `objectClass` alone.
 
-Nếu trạng thái và email đều optional, bỏ chúng có thể mở rộng tập kết quả. Điều đó chỉ hợp lệ khi tiêu chí tên vẫn đủ chọn lọc và giới hạn truy cập không đổi.
+When status and email are optional, omitting them can broaden the result set. That is acceptable only when the name criterion remains sufficiently selective and access limits stay unchanged.
 
-## 15. Tên attribute và toán tử phải nằm trong allowlist
+## 15. Attribute Names and Operators Must Be Allowlisted
 
-Giá trị của filter có thể được encode, nhưng tên attribute và loại toán tử không phải dữ liệu tự do.
+Filter values can be encoded, but attribute names and operator types are not free-form data.
 
-Không làm:
+Never do this:
 
 ```java
-// Không an toàn: client điều khiển tên attribute.
+// Unsafe: client controls attribute name.
 Filter filter = new EqualsFilter(
         request.attributeName(),
         request.value());
 ```
 
-Thay vào đó, ánh xạ field API sang LDAP attribute cố định:
+Instead, map API fields to fixed LDAP attributes:
 
 ```java
 public enum PeopleSearchField {
@@ -581,27 +581,27 @@ public enum PeopleSearchField {
 }
 ```
 
-Tương tự, nếu API hỗ trợ exact/prefix/contains, hãy dùng enum hoặc endpoint riêng để chọn operator. Không nhận một chuỗi operator tùy ý rồi biến nó thành cú pháp filter.
+Similarly, if an API supports exact/prefix/contains modes, use an enum or separate endpoints to pick the operator. Never accept an arbitrary operator string and turn it into filter syntax.
 
-Allowlist giúp ứng dụng biết attribute nào tồn tại trong schema và được phép tìm kiếm. Tuy nhiên, allowlist không thay thế ACL của directory server.
+Allowlists ensure the application queries only schema-valid, permitted attributes. However, an allowlist does not replace directory server ACLs.
 
-## 16. Prefix và wildcard là chế độ tìm kiếm riêng
+## 16. Prefix and Wildcards Are Separate Search Modes
 
-Exact match và prefix search có ý nghĩa khác nhau:
+Exact match and prefix search have different meanings:
 
-- `EqualsFilter("uid", "u1001")` tìm giá trị bằng chính xác.
-- `LikeFilter("cn", "An*")` tìm tên bắt đầu bằng An.
-- `PresentFilter("mail")` tìm entry có mail.
+- `EqualsFilter("uid", "u1001")` finds an exact value match.
+- `LikeFilter("cn", "An*")` finds names starting with An.
+- `PresentFilter("mail")` finds entries having mail.
 
-Không biến chuỗi rỗng thành `LikeFilter("cn", "*")`. Nếu muốn prefix search:
+Never turn an empty string into `LikeFilter("cn", "*")`. When supporting prefix search:
 
-1. Yêu cầu prefix có độ dài tối thiểu theo nghiệp vụ.
-2. Không cho người dùng tự cung cấp wildcard nếu không cần.
-3. Chỉ thêm wildcard do ứng dụng kiểm soát ở cuối.
-4. Giới hạn base/scope và số kết quả.
-5. Kiểm tra index/matching rule trên server.
+1. Require a minimum prefix length per business rules.
+2. Disallow user-supplied wildcards unless needed.
+3. Append wildcards only at the end under application control.
+4. Restrict base/scope and result counts.
+5. Check indexes and matching rules on the server.
 
-Ví dụ:
+Example:
 
 ```java
 if (prefix == null || prefix.length() < 2
@@ -613,22 +613,22 @@ if (prefix == null || prefix.length() < 2
 Filter prefixFilter = new LikeFilter("cn", prefix + "*");
 ```
 
-Ký tự filter đặc biệt trong giá trị vẫn phải được encode đúng theo API. Việc cấm `*` ở input là quy tắc riêng để caller không tự mở rộng pattern.
+Special filter characters in the value must still be escaped per the API. Rejecting `*` in input is an additional rule so callers cannot broaden the pattern themselves.
 
-## 17. Phân biệt “không nhập tiêu chí” với “muốn browse”
+## 17. Distinguish "No Criteria Entered" from "Want to Browse"
 
-Hai use case này nên có contract riêng:
+These two use cases should have separate contracts:
 
-| Use case | Hành vi |
+| Use Case | Behavior |
 |---|---|
-| Search theo tiêu chí | Yêu cầu ít nhất một tiêu chí; thiếu tất cả thì trả validation error |
-| Browse danh sách | Cho phép không có tiêu chí theo quyền riêng; luôn paging và giới hạn |
-| Export directory | Quy trình đặc quyền, audit, phê duyệt và giới hạn rõ ràng |
-| Admin lookup theo DN | DN phải được xác thực/allowlist và chỉ đọc trong phạm vi được phép |
+| Criteria-based search | Requires at least one criterion; returns a validation error if all are missing |
+| List browse | Allows no criteria under separate permissions; always paged and bounded |
+| Directory export | Privileged workflow with auditing, approvals, and strict limits |
+| Admin lookup by DN | DN must be validated/allowlisted and read strictly within permitted scope |
 
-Nếu cần browse, hãy tạo method riêng như `browsePeople(PageRequest page)` với base/scope cố định, quyền riêng, paging và giới hạn page size. Không dùng cùng `search(criteria)` rồi diễn giải mọi trường rỗng là browse.
+If browsing is needed, create a dedicated method such as `browsePeople(PageRequest page)` with a fixed base/scope, dedicated authorization, paging, and page size limits. Never reuse `search(criteria)` and interpret all-empty fields as browse.
 
-Một giới hạn kết quả đơn giản:
+A simple page size bound:
 
 ```java
 private static final int MAX_PAGE_SIZE = 100;
@@ -642,160 +642,160 @@ public int validatePageSize(int requested) {
 }
 ```
 
-Đây chỉ là validation page size; cần triển khai LDAP paged-results control phù hợp. `countLimit` không phải offset pagination.
+This validates only page size; pair it with an appropriate LDAP paged-results control. `countLimit` is not offset pagination.
 
-## 18. Multi-tenant: không để optional tenant mở rộng phạm vi
+## 18. Multi-Tenant: Never Let an Optional Tenant Broaden Scope
 
-Với ứng dụng nhiều tenant, ranh giới tenant phải đến từ principal/session đã xác thực hoặc một authorization service tin cậy:
+In multi-tenant applications, tenant boundaries must come from the authenticated principal/session or a trusted authorization service:
 
-- Tenant A chỉ search base/OU của A.
-- Tenant B chỉ search base/OU của B.
-- Request không được gửi `tenantId` tùy ý để chọn tenant.
-- Nếu principal không có tenant scope hợp lệ, từ chối search.
-- Optional UID/email không được thay đổi tenant base.
-- Không fallback lên `dc=example,dc=org` khi tenant OU không tìm thấy kết quả.
+- Tenant A searches only A's base/OU.
+- Tenant B searches only B's base/OU.
+- Requests must never supply an arbitrary `tenantId` to choose a tenant.
+- If the principal has no valid tenant scope, reject the search.
+- Optional UID/email must never change the tenant base.
+- Never fall back to `dc=example,dc=org` if a tenant OU yields no results.
 
-Có thể dùng một `DirectoryScopeResolver` nhận principal đã xác thực và trả `Name`/base DN được phép. Query builder dùng base đã resolve đó. Resolver phải kiểm tra quyền; không chỉ ghép `ou=` với một chuỗi request.
+You can use a `DirectoryScopeResolver` that accepts the authenticated principal and returns the permitted `Name`/base DN. The query builder uses that resolved base. The resolver must verify authorization rather than merely concatenating `ou=` with a request string.
 
-**Không có kết quả trong phạm vi tenant hiện tại không phải lý do để thử lại ở root directory.**
+**Finding zero results within the current tenant scope is never a reason to retry at the directory root.**
 
-## 19. Giới hạn search và kết quả không đầy đủ
+## 19. Search Limits and Incomplete Results
 
-Ngay cả query đã có guard vẫn cần giới hạn:
+Even guarded queries still require limits:
 
-- `countLimit` giới hạn số entry trong search request.
-- `timeLimit` giới hạn thời gian search theo JNDI controls.
-- `attributes(...)` chỉ yêu cầu những field cần dùng.
-- Paged results control phù hợp khi cần duyệt tập lớn.
-- Base/scope và filter cần đủ chọn lọc.
-- Server có thể áp dụng size/time limit thấp hơn hoặc trả referral/partial result.
+- `countLimit` caps entry count in the search request.
+- `timeLimit` caps search duration per JNDI controls.
+- `attributes(...)` requests only necessary fields.
+- Paged results controls handle large sets properly when needed.
+- Base/scope and filters should remain selective.
+- The server may enforce stricter size/time limits or return referrals/partial results.
 
-Không coi danh sách trả về là đầy đủ nếu operation kết thúc bằng size-limit/time-limit error hoặc partial result. Không bắt exception rồi trả danh sách một phần như kết quả thành công mà không đánh dấu trạng thái. Một truy vấn rộng bị cắt không đồng nghĩa với một truy vấn chính xác.
+Never treat a returned list as complete if the operation terminates with a size-limit/time-limit error or partial result. Never catch an exception and return a partial list as a complete success without flagging status. A truncated broad query is not an accurate query.
 
-## 20. Kiểm thử để chứng minh không mở rộng ngoài ý muốn
+## 20. Testing to Prove No Unintended Scope Expansion
 
-Cần kiểm tra cả **filter được tạo**, **việc có gọi LDAP hay không**, **base/scope** và **kết quả thực tế**.
+Verify **generated filters**, **whether LDAP is called at all**, **base/scope**, and **actual directory results**.
 
-### 20.1 Unit test cho guard
+### 20.1 Unit Tests for Guards
 
-Các trường hợp tối thiểu:
+Minimum test cases:
 
-| UID | Họ | Email | Kết quả mong đợi |
+| UID | Surname | Email | Expected Result |
 |---|---|---|---|
-| `u1001` | null | null | Có query theo UID |
-| null | `Nguyen` | null | Có query theo họ |
-| null | null | `an@example.org` | Có query theo email |
-| `u1001` | `Nguyen` | null | AND gồm UID và họ |
-| null | `""` | whitespace | Từ chối vì không có tiêu chí |
-| null | null | null | Từ chối, không gọi LDAP |
-| UID quá dài | null | null | Validation error, không gọi LDAP |
-| UID chứa ký tự filter | null | null | Encode thành literal equality value |
+| `u1001` | null | null | Queries by UID |
+| null | `Nguyen` | null | Queries by surname |
+| null | null | `an@example.org` | Queries by email |
+| `u1001` | `Nguyen` | null | AND of UID and surname |
+| null | `""` | whitespace | Rejected for missing criteria |
+| null | null | null | Rejected, LDAP not called |
+| Overlong UID | null | null | Validation error, LDAP not called |
+| UID with filter characters | null | null | Encoded as literal equality value |
 
-Nếu dùng Mockito, test trường hợp tất cả input rỗng nên xác minh `ldapTemplate.search(...)` **không được gọi**. Đây là assertion quan trọng hơn việc chỉ kiểm tra exception.
+When using Mockito, the all-empty input test should verify `ldapTemplate.search(...)` is **never called**. That assertion matters even more than checking the exception type alone.
 
-### 20.2 Unit test cho logic AND/OR
+### 20.2 Unit Tests for AND/OR Logic
 
-- AND có hai criteria phải encode cả hai nhánh.
-- Bỏ một optional field chỉ bỏ nhánh đó.
-- OR có một nhánh thì không tạo OR rỗng.
-- OR không có nhánh thì từ chối.
-- NOT phải có semantics rõ khi attribute vắng mặt.
-- Mandatory `objectClass` luôn có trong mọi filter của use case.
+- AND with two criteria encodes both branches.
+- Omitting an optional field removes only that branch.
+- Single-branch OR does not produce an empty OR wrapper.
+- Zero-branch OR is rejected.
+- NOT has clear semantics when attributes are absent.
+- Mandatory `objectClass` is present in every filter for the use case.
 
-### 20.3 Integration test với LDAP test server
+### 20.3 Integration Tests with an LDAP Test Server
 
-Chuẩn bị các entry:
+Prepare entries:
 
 | DN | UID | SN | Mail | OU |
 |---|---|---|---|---|
 | `uid=u1001,ou=people,...` | u1001 | Nguyen | an@example.org | people |
-| `uid=u1002,ou=people,...` | u1002 | Nguyen | Không có | people |
+| `uid=u1002,ou=people,...` | u1002 | Nguyen | Not present | people |
 | `uid=u1003,ou=people,...` | u1003 | Tran | tran@example.org | people |
 | `uid=u1004,ou=contractors,ou=people,...` | u1004 | Le | le@example.org | contractors |
 | `uid=svc1,ou=service-accounts,...` | svc1 | Service | svc@example.org | service-accounts |
 
-Xác minh:
+Verify:
 
-1. Search theo UID chỉ trả đúng entry.
-2. Bỏ email không làm base/scope thay đổi.
-3. Tất cả tiêu chí rỗng bị từ chối trước search.
-4. Entry service account không xuất hiện do base/scope và objectClass policy.
-5. ONELEVEL/SUBTREE trả kết quả khác nhau theo cấu trúc cây dự kiến.
-6. Ký tự `*`, `(`, `)`, backslash và Unicode không làm thay đổi cấu trúc filter.
-7. Tenant A không thể search tenant B.
-8. Search vượt size/time limit được báo không đầy đủ.
-9. Browse endpoint yêu cầu quyền và page size riêng.
+1. Search by UID returns only the exact matching entry.
+2. Omitting email does not alter base/scope.
+3. All-empty criteria are rejected prior to search.
+4. Service account entries never appear due to base/scope and `objectClass` policies.
+5. `ONELEVEL`/`SUBTREE` return distinct results matching tree structure.
+6. `*`, `(`, `)`, backslashes, and Unicode do not alter filter structure.
+7. Tenant A cannot search tenant B.
+8. Searches exceeding size/time limits are flagged incomplete.
+9. Browse endpoints enforce separate permissions and page size bounds.
 
-### 20.4 Kiểm thử trên đúng directory server
+### 20.4 Testing on the Target Directory Server
 
-Mock hữu ích cho logic service. Tuy nhiên, schema, matching rule, ACL, referral, paging và limit khác nhau giữa OpenLDAP, Active Directory và các directory thương mại. Chạy integration test trên đúng sản phẩm/version triển khai.
+Mocks help test service logic. However, schemas, matching rules, ACLs, referrals, paging, and limits differ across OpenLDAP, Active Directory, and commercial directories. Run integration tests against your exact deployment product and version.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why It Is Dangerous | Fix |
 |---|---|---|
-| Bỏ mọi criteria rỗng rồi vẫn search | Chỉ còn filter bắt buộc quá rộng | Guard ít nhất một search criterion |
-| Chuyển blank thành `*` | Biến input rỗng thành presence/wildcard | Không tạo node cho field vắng mặt |
-| Dùng `OR` thay `AND` để “dễ tìm hơn” | Thay đổi nghiệp vụ, có thể tăng kết quả | Chốt semantics theo use case |
-| Không giữ `objectClass` | Có thể tìm nhầm loại entry | Thêm mandatory filter phù hợp |
-| Bỏ tenant filter khi tenant input rỗng | Có thể vượt tenant boundary | Resolve tenant từ principal, không từ request |
-| Đổi base lên root khi không có kết quả | Mở rộng vùng dữ liệu | Giữ base cố định |
-| Đổi ONELEVEL thành SUBTREE tự động | Tìm thêm OU con ngoài dự kiến | Scope do service policy quyết định |
-| Cho client chọn attribute | Có thể truy vấn field nhạy cảm/không hỗ trợ | Allowlist field |
-| Dùng LikeFilter cho exact search | Wildcard có thể trả nhiều entry | Dùng EqualsFilter |
-| Tự động browse khi form rỗng | Search endpoint trở thành directory enumeration | Tách browse use case và quyền riêng |
-| Cắt danh sách sau khi LDAP trả về | Server vẫn phải xử lý search rộng | Giới hạn query ngay từ LDAP |
-| Nuốt partial-result exception | Trả dữ liệu thiếu như thể đầy đủ | Phân loại và báo incomplete |
+| Omitting all empty criteria and still searching | Leaves only an overly broad mandatory filter | Guard requiring at least one search criterion |
+| Turning blank into `*` | Turns empty input into presence/wildcard | Omit the node for absent fields |
+| Switching `AND` to `OR` to "find more" | Changes business semantics and inflates results | Lock semantics per use case |
+| Dropping `objectClass` | Can return wrong entry types | Include mandatory schema filter |
+| Dropping tenant filter when tenant input is empty | Can cross tenant boundaries | Resolve tenant from principal, never from request |
+| Falling back to root base on empty results | Expands accessible data region | Keep base fixed |
+| Switching `ONELEVEL` to `SUBTREE` automatically | Pulls in unintended child OUs | Scope is fixed by service policy |
+| Letting clients pick attributes | Can query sensitive/unsupported fields | Allowlist fields |
+| Using `LikeFilter` for exact search | Wildcards can match multiple entries | Use `EqualsFilter` |
+| Auto-browsing on empty form | Turns search into directory enumeration | Separate browse use case and authorization |
+| Truncating list after LDAP returns | Server still executes the broad scan | Bound the query at LDAP level |
+| Swallowing partial-result exceptions | Returns incomplete data as complete | Classify and flag incomplete results |
 
-## 22. Bài tập thực hành
+## 22. Practice Exercise
 
-Một ứng dụng quản trị nhân sự có form tìm kiếm gồm UID, họ và email. Người dùng có thể nhập một hoặc nhiều trường. Yêu cầu:
+An HR admin application has a search form with UID, surname, and email. Users may fill in one or more fields. Requirements:
 
-- Chỉ tìm trong `ou=people`.
-- Chỉ lấy `inetOrgPerson`.
-- Các trường được nhập phải khớp theo AND.
-- Không có tiêu chí nào thì trả lỗi validation.
-- Chỉ trả `uid`, `cn`, `mail`.
-- Giới hạn 100 entry và 3 giây.
-- Không cho người dùng tự chọn attribute, base DN hoặc scope.
+- Search only inside `ou=people`.
+- Select only `inetOrgPerson`.
+- Entered fields must match with AND.
+- If no criteria are provided, return a validation error.
+- Return only `uid`, `cn`, and `mail`.
+- Limit to 100 entries and 3 seconds.
+- Never allow users to choose attributes, base DN, or scope.
 
-Hãy thực hiện:
+Tasks:
 
-1. Tạo DTO `PeopleSearchCriteria`.
-2. Viết helper xử lý null/blank và giới hạn độ dài.
-3. Viết guard từ chối khi mọi tiêu chí đều vắng mặt.
-4. Tạo `AndFilter` với mandatory `objectClass`.
-5. Thêm `EqualsFilter` tương ứng với từng optional field có giá trị.
-6. Tạo `LdapQuery` với base và scope cố định.
-7. Thực thi bằng `LdapTemplate.search` và mapper DTO.
-8. Viết unit test xác minh search không được gọi khi criteria rỗng.
-9. Viết integration test với entry có/không có mail và entry nằm ở OU con.
-10. Thử payload có wildcard/ngoặc và xác minh không thể mở rộng filter.
-11. Tạo một browse endpoint riêng nếu sản phẩm thật sự cần liệt kê toàn bộ người dùng.
-12. Viết test phân quyền để chứng minh tenant boundary không phụ thuộc request parameter.
+1. Create a `PeopleSearchCriteria` DTO.
+2. Write a helper handling `null`/blank values and length bounds.
+3. Write a guard rejecting requests when all criteria are missing.
+4. Create an `AndFilter` with mandatory `objectClass`.
+5. Append `EqualsFilter` nodes for each present optional field.
+6. Build `LdapQuery` with fixed base and scope.
+7. Execute via `LdapTemplate.search` and map to a DTO.
+8. Write unit tests verifying `search` is not called when criteria are empty.
+9. Write integration tests with entries having/missing `mail` and living in child OUs.
+10. Test payloads containing wildcards/parentheses and confirm filters cannot be broadened.
+11. Build a separate browse endpoint if the product genuinely needs to list all users.
+12. Write authorization tests proving tenant boundaries do not depend on request parameters.
 
-**Gợi ý:** bắt đầu từ mandatory conditions và guard. Sau đó mới thêm optional nodes. Đừng viết query bằng cách nối chuỗi rồi tìm cách sửa các trường hợp đặc biệt về sau.
+**Hint:** start with mandatory conditions and guards, then append optional nodes. Do not construct queries via string concatenation and try to patch edge cases later.
 
-## 23. Checklist trước khi phát hành
+## 23. Pre-Release Checklist
 
-- [ ] Đã phân loại rõ điều kiện bắt buộc và tùy chọn.
-- [ ] Đã định nghĩa ý nghĩa của null, empty, whitespace và wildcard.
-- [ ] Giá trị không hợp lệ bị từ chối, không bị âm thầm chuyển thành tiêu chí vắng mặt.
-- [ ] Nếu mọi optional criteria đều vắng mặt, search endpoint từ chối trước khi gọi LDAP.
-- [ ] `objectClass` và tenant/OU boundary bắt buộc không bị bỏ.
-- [ ] Base DN và scope do service/cấu hình/scope resolver kiểm soát.
-- [ ] AND/OR/NOT có semantics được ghi rõ và test.
-- [ ] Attribute name và operator nằm trong allowlist.
-- [ ] Giá trị filter được encode qua Filter objects hoặc API tham số.
-- [ ] Wildcard search là chế độ riêng, có giới hạn.
-- [ ] Có count/time limit và paging khi cần.
-- [ ] Mapper chỉ trả các attribute được phép.
-- [ ] Partial result, referral và server limit không bị coi là thành công đầy đủ.
-- [ ] Browse/export là use case riêng có quyền, audit và giới hạn.
-- [ ] Unit test xác minh không gọi LDAP khi input rỗng.
-- [ ] Integration test xác minh base, scope, ACL và tenant boundary trên server phù hợp.
+- [ ] Clearly separated mandatory and optional conditions.
+- [ ] Defined exact behavior for `null`, empty, whitespace, and wildcards.
+- [ ] Invalid values are rejected rather than silently treated as absent criteria.
+- [ ] When all optional criteria are absent, the search endpoint rejects before calling LDAP.
+- [ ] Mandatory `objectClass` and tenant/OU boundaries are never omitted.
+- [ ] Base DN and scope are controlled by service/config/scope resolver.
+- [ ] AND/OR/NOT semantics are documented and tested.
+- [ ] Attribute names and operators are allowlisted.
+- [ ] Filter values are encoded via `Filter` objects or parameterized APIs.
+- [ ] Wildcard search is a separate, bounded mode.
+- [ ] Count/time limits and paging are configured as needed.
+- [ ] Mappers return only permitted attributes.
+- [ ] Partial results, referrals, and server limits are never treated as complete success.
+- [ ] Browse/export are separate use cases with authorization, auditing, and limits.
+- [ ] Unit tests verify LDAP is not called on empty inputs.
+- [ ] Integration tests verify base, scope, ACLs, and tenant boundaries on the target server.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html).
 - [Spring LDAP API — LdapQueryBuilder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html).
@@ -806,4 +806,4 @@ Hãy thực hiện:
 - [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511).
 - [RFC 4515 — LDAP Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515).
 
-**Kết luận:** xử lý filter tùy chọn an toàn bắt đầu bằng việc xác định điều kiện bắt buộc, hợp đồng input và ý nghĩa AND/OR. Chỉ bỏ node tương ứng với một field thực sự vắng mặt; từ chối search khi mọi tiêu chí đều trống; giữ base DN, scope và tenant boundary cố định; encode giá trị bằng Filter API; giới hạn kết quả và kiểm thử rằng LDAP không được gọi trong trường hợp không hợp lệ. Nếu cần liệt kê dữ liệu, hãy thiết kế browse riêng với quyền và paging phù hợp.
+**Conclusion:** handling optional filters safely starts by defining mandatory conditions, the input contract, and AND/OR semantics. Only omit the node for a genuinely absent field; reject searches when all criteria are empty; keep base DN, scope, and tenant boundaries fixed; encode values with the Filter API; bound results; and write tests proving LDAP is never invoked on invalid inputs. Whenever listing data is required, design a separate browse workflow with dedicated authorization and paging.

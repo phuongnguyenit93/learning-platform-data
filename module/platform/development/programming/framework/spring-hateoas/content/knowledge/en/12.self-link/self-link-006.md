@@ -1,20 +1,20 @@
-# Self link trong nested resource
+# Self Links in Nested Resources
 
-Một tài nguyên có thể nằm trong ngữ cảnh của tài nguyên cha. Ví dụ, một đơn hàng (`Order`) chứa nhiều dòng hàng (`OrderItem`), một dự án chứa các tác vụ, hoặc một bài viết chứa các bình luận. Khi API biểu diễn một tài nguyên con, self link của nó phải nhận diện đúng tài nguyên con trong ngữ cảnh mà API đã công bố.
+A resource can exist within the context of a parent resource. For example, an order (`Order`) contains multiple line items (`OrderItem`), a project contains tasks, or a post contains comments. When an API represents a child resource, its self link must accurately identify that child resource within the context published by the API.
 
-Với Spring HATEOAS, có thể tạo self link cho tài nguyên con bằng `linkTo(...)` và `methodOn(...)`, truyền cả định danh của tài nguyên cha lẫn tài nguyên con vào method controller. Nếu route là `/api/orders/{orderId}/items/{itemId}`, link của một dòng hàng cần chứa đúng `orderId` và `itemId`. Link đến collection `/api/orders/{orderId}/items` và link đến đơn hàng cha `/api/orders/{orderId}` là các quan hệ khác, không phải self link của dòng hàng.
+With Spring HATEOAS, you can build a self link for a child resource using `linkTo(...)` and `methodOn(...)` by passing both the parent resource identifier and the child resource identifier into the controller method. If the route is `/api/orders/{orderId}/items/{itemId}`, a line item's link must contain the exact `orderId` and `itemId`. The link to the collection `/api/orders/{orderId}/items` and the link to the parent order `/api/orders/{orderId}` are separate relations, not the line item's self link.
 
-## Nhận diện đúng từng cấp tài nguyên
+## Identifying each resource level accurately
 
-Giả sử đơn hàng `o-42` chứa hai dòng hàng `i-17` và `i-18`. API có ba cấp địa chỉ:
+Suppose order `o-42` contains two line items `i-17` and `i-18`. The API has three levels of addresses:
 
-| Tài nguyên | URI ví dụ | Relation khi được liên kết |
+| Resource | Example URI | Relation when linked |
 | --- | --- | --- |
-| Đơn hàng cha | `/api/orders/o-42` | `order` hoặc `self` khi đang biểu diễn đơn hàng |
-| Collection dòng hàng của đơn hàng | `/api/orders/o-42/items` | `items` khi liên kết từ đơn hàng; `self` khi biểu diễn collection |
-| Một dòng hàng | `/api/orders/o-42/items/i-17` | `self` khi biểu diễn dòng hàng |
+| Parent order | `/api/orders/o-42` | `order`, or `self` when representing the order |
+| Order's line-item collection | `/api/orders/o-42/items` | `items` when linked from the order; `self` when representing the collection |
+| Individual line item | `/api/orders/o-42/items/i-17` | `self` when representing the line item |
 
-Sơ đồ điều hướng:
+Navigation diagram:
 
 ```mermaid
 flowchart TD
@@ -25,20 +25,20 @@ flowchart TD
     I2 -->|order| O
 ```
 
-Self link thay đổi theo representation hiện tại. Trong response của đơn hàng, `self` trỏ đến đơn hàng; trong response của collection dòng hàng, `self` trỏ đến collection; trong representation của `i-17`, `self` trỏ đến chính dòng hàng `i-17`. Không dùng self link của cha hoặc collection làm self link của item con.
+The self link changes depending on the current representation. In the order response, `self` points to the order; in the line-item collection response, `self` points to the collection; in the representation of `i-17`, `self` points to line item `i-17` itself. Never use the parent's or collection's self link as a child item's self link.
 
-## Thiết kế route cho nested resource
+## Designing routes for nested resources
 
-Một route lồng nhau thể hiện rằng item con được truy cập trong phạm vi item cha:
+A nested route expresses that the child item is accessed within the scope of the parent item:
 
 ```text
 GET /api/orders/{orderId}/items/{itemId}
 GET /api/orders/{orderId}/items
 ```
 
-`orderId` xác định đơn hàng; `itemId` xác định dòng hàng trong đơn hàng đó. Cách thiết kế này hữu ích khi dòng hàng không có ý nghĩa độc lập ngoài đơn hàng hoặc khi ID dòng hàng chỉ duy nhất trong phạm vi một đơn hàng.
+`orderId` identifies the order; `itemId` identifies the line item within that order. This design is useful when a line item has no independent meaning outside an order or when line-item IDs are only unique within an order.
 
-Controller có thể định nghĩa endpoint chi tiết như sau:
+A controller can define the detail endpoint as follows:
 
 ```java
 import java.util.UUID;
@@ -74,13 +74,13 @@ class OrderItemController {
 }
 ```
 
-Điểm quan trọng là `findItem(orderId, itemId)` phải truy xuất dòng hàng trong đúng đơn hàng. Ví dụ, tầng repository có thể truy vấn theo cả hai điều kiện `item.id = itemId` và `item.order.id = orderId`. Nếu dòng hàng tồn tại nhưng thuộc một đơn hàng khác, endpoint không được trả representation dưới URI của đơn hàng hiện tại.
+The critical detail is that `findItem(orderId, itemId)` must retrieve the line item belonging to that exact order. For example, the repository layer can query with both `item.id = itemId` and `item.order.id = orderId`. If the line item exists but belongs to a different order, the endpoint must not return a representation under the current order's URI.
 
-Kiểm tra quan hệ cha-con trong tầng service bảo đảm URI nested có ý nghĩa nhất quán. Chỉ đưa cả hai ID vào link mà không kiểm tra quan hệ thực tế có thể tạo ra một self link dẫn đến tài nguyên không thuộc parent đã nêu.
+Verifying the parent-child relationship in the service layer ensures nested URIs have consistent semantics. Putting both IDs into a link without checking the actual relationship could produce a self link pointing to a resource that does not belong to the stated parent.
 
-## Tạo resource model cho item con
+## Building a resource model for child items
 
-Resource model của dòng hàng mang dữ liệu công khai và link đến chính nó cùng đơn hàng cha:
+The line item resource model carries public data along with links to itself and the parent order:
 
 ```java
 import java.util.UUID;
@@ -115,11 +115,11 @@ public class OrderItemResource extends RepresentationModel<OrderItemResource> {
 }
 ```
 
-`@Relation` đặt tên cho item và collection khi các dòng hàng được nhúng trong HAL. Nó không tạo self link; assembler chịu trách nhiệm thêm link vào resource model. `OrderItemResource` cũng không cần chứa toàn bộ đối tượng `Order` hoặc JPA relationship. Dữ liệu cần thiết có thể được chuyển từ domain object sang resource một cách tường minh.
+`@Relation` specifies the item and collection relation names when line items are embedded in HAL. It does not create a self link; the assembler is responsible for adding links to the resource model. `OrderItemResource` also does not need to hold the entire `Order` entity or JPA relationships. Needed fields can be copied explicitly from the domain object to the resource.
 
-## Tạo self link với cả parent ID và child ID
+## Creating a self link with both parent ID and child ID
 
-Assembler cần nhận `orderId` cùng `OrderItem`, vì route nested yêu cầu cả hai tham số. Ví dụ:
+The assembler must accept `orderId` alongside `OrderItem`, because the nested route requires both parameters. Example:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -147,17 +147,17 @@ class OrderItemResourceAssembler {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `one(orderId, item.getId())` là method controller đọc một dòng hàng trong phạm vi đơn hàng cha.
-- `withSelfRel()` đánh dấu URI đó là self link của dòng hàng.
-- `one(orderId)` của `OrderController` tạo link `order` để client quay lại đơn hàng cha.
+- `one(orderId, item.getId())` is the controller method that reads a line item within the parent order's scope.
+- `withSelfRel()` marks that URI as the line item's self link.
+- `one(orderId)` on `OrderController` creates the `order` link so clients can navigate back to the parent order.
 
-Assembler nhận parent ID rõ ràng thay vì tự suy ra từ một URL hoặc ghép chuỗi. Nếu dùng `RepresentationModelAssembler<OrderItem, OrderItemResource>`, phương thức `toModel(item)` mặc định chỉ nhận item; có thể tạo assembler có method overload nhận thêm parent ID như trên, hoặc thiết kế model/service sao cho parent context được cung cấp rõ ràng. Không nên giấu parent ID trong biến toàn cục hay request state không tường minh.
+The assembler accepts the parent ID explicitly instead of inferring it from a URL or concatenating strings. If you implement `RepresentationModelAssembler<OrderItem, OrderItemResource>`, the standard `toModel(item)` method only accepts the item; you can add an overloaded method accepting the parent ID as shown above, or design the model/service so the parent context is supplied explicitly. Avoid hiding the parent ID in global variables or implicit request state.
 
-## Trả collection con và self link cho từng item
+## Returning the child collection and a self link per item
 
-Endpoint collection dùng route nested và trả về `CollectionModel<OrderItemResource>`:
+The collection endpoint uses the nested route and returns `CollectionModel<OrderItemResource>`:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -171,7 +171,7 @@ import org.springframework.hateoas.MediaTypes;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 
-// Đặt trong OrderItemController đã khai báo ở trên.
+// Place inside the OrderItemController declared above.
 @GetMapping(value = "/{orderId}/items", produces = MediaTypes.HAL_JSON_VALUE)
 CollectionModel<OrderItemResource> items(@PathVariable UUID orderId) {
     List<OrderItemResource> resources = service.findItems(orderId).stream()
@@ -184,9 +184,9 @@ CollectionModel<OrderItemResource> items(@PathVariable UUID orderId) {
 }
 ```
 
-Collection có self link đến `/api/orders/{orderId}/items`. Mỗi phần tử trong collection có self link đến `/api/orders/{orderId}/items/{itemId}` và link `order` quay về parent. Vì vậy, client có thể đi từ đơn hàng đến collection dòng hàng, rồi từ collection đến một dòng hàng cụ thể.
+The collection has a self link to `/api/orders/{orderId}/items`. Each element in the collection has a self link to `/api/orders/{orderId}/items/{itemId}` and an `order` link back to the parent. Thus, clients can navigate from the order to the line-item collection, and from the collection to a specific line item.
 
-Trong `OrderController`, có thể công bố link đến collection con ngay trong representation của đơn hàng:
+In `OrderController`, you can publish the link to the child collection directly in the order's representation:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -225,11 +225,11 @@ class OrderController {
 }
 ```
 
-Đoạn code trên minh họa link `items` từ resource cha đến collection con. `OrderDto` là DTO ví dụ gồm mã đơn và trạng thái; các kiểu `Order`, `OrderService`, `OrderItem`, `OrderItemService` đại diện cho domain và tầng nghiệp vụ của ứng dụng. Khi ghép vào dự án thực tế, controller và assembler cần dùng đúng service, DTO và constructor của dự án.
+The snippet above illustrates the `items` link from the parent resource to the child collection. `OrderDto` is an example DTO containing order ID and status; `Order`, `OrderService`, `OrderItem`, and `OrderItemService` represent the application's domain and service layers. When integrating into a real project, controllers and assemblers should use your project's actual services, DTOs, and constructors.
 
-## Hình dạng HAL của nested resource
+## HAL shape of a nested resource
 
-Response collection dòng hàng có thể có dạng:
+The line-item collection response can look like this:
 
 ```json
 {
@@ -261,24 +261,24 @@ Response collection dòng hàng có thể có dạng:
 }
 ```
 
-`_embedded.orderItems` chứa các dòng hàng. Self link trong từng item nhận diện chính item đó; self link ở cấp ngoài nhận diện collection. Link `order` cho phép client quay về tài nguyên cha. Ba loại link này có vai trò khác nhau và không nên dùng thay thế nhau.
+`_embedded.orderItems` holds the line items. The self link inside each item identifies that item itself; the outer self link identifies the collection. The `order` link lets clients return to the parent resource. These three link types serve distinct roles and should not be used interchangeably.
 
-## Nested URI hay canonical URI?
+## Nested URI or canonical URI?
 
-Không phải mọi tài nguyên con đều phải có self URI lồng trong URI của parent. Hãy chọn URI theo danh tính và vòng đời nghiệp vụ:
+Not every child resource needs a self URI nested inside the parent's URI. Choose the URI based on identity and domain lifecycle:
 
-| Cách thiết kế | Ví dụ self URI của item | Phù hợp khi |
+| Design choice | Example item self URI | Suitable when |
 | --- | --- | --- |
-| Nested URI | `/api/orders/{orderId}/items/{itemId}` | Item chỉ có ý nghĩa trong đơn hàng hoặc định danh item cần parent context. |
-| Canonical URI | `/api/order-items/{itemId}` | Item có danh tính độc lập, được tham chiếu hoặc thao tác từ nhiều ngữ cảnh. |
+| Nested URI | `/api/orders/{orderId}/items/{itemId}` | The item only makes sense within an order or identifying the item requires parent context. |
+| Canonical URI | `/api/order-items/{itemId}` | The item has an independent identity and is referenced or manipulated from multiple contexts. |
 
-Nếu dùng canonical URI, collection vẫn có thể được truy cập qua `/api/orders/{orderId}/items`, nhưng self link của mỗi item trỏ đến `/api/order-items/{itemId}`. Item vẫn có thể cung cấp link `order` để quay lại đơn hàng cha. Cách này hữu ích khi một tài nguyên có thể được liên kết từ nhiều parent hoặc có vòng đời riêng.
+If you use a canonical URI, the collection can still be accessed via `/api/orders/{orderId}/items`, while each item's self link points to `/api/order-items/{itemId}`. The item can still provide an `order` link back to the parent order. This is helpful when a resource can be linked from multiple parents or has its own lifecycle.
 
-Nếu dùng nested URI, việc item chuyển sang parent khác có thể làm thay đổi URI nhận diện. Khi đó, client cần lấy self link mới từ representation sau khi chuyển. Nếu URI của item phải ổn định qua các thay đổi quan hệ cha-con, hãy cân nhắc canonical URI.
+If you use a nested URI, moving an item to a different parent can change its identifying URI. Clients then need to read the new self link from the representation after the move. If an item's URI must remain stable across parent-child changes, consider a canonical URI.
 
-## Kiểm tra parent-child scope
+## Checking parent-child scope
 
-Nested self link chỉ đúng khi item thật sự thuộc parent trong URI. Endpoint phải xác minh quan hệ này ở mỗi request. Ví dụ, service có thể truy vấn theo cả `orderId` và `itemId` rồi trả `NotFound` nếu không có kết quả trong phạm vi đơn hàng:
+A nested self link is only valid when the item genuinely belongs to the parent in the URI. The endpoint must verify this relationship on every request. For example, the service can query by both `orderId` and `itemId` and throw `NotFound` if no match exists within that order's scope:
 
 ```java
 OrderItem findItem(UUID orderId, UUID itemId) {
@@ -287,13 +287,13 @@ OrderItem findItem(UUID orderId, UUID itemId) {
 }
 ```
 
-Tên phương thức repository phụ thuộc vào cách ánh xạ dữ liệu. Điều cần bảo đảm là truy vấn áp dụng đồng thời hai điều kiện, hoặc service kiểm tra `item.getOrder().getId().equals(orderId)` trước khi trả dữ liệu. Không nên chỉ tìm item theo ID rồi tạo URL với một parent ID do client truyền lên.
+The repository method name depends on how your data layer maps entities. What matters is ensuring the query enforces both conditions, or the service checks `item.getOrder().getId().equals(orderId)` before returning data. Never look up an item solely by ID and construct a URL using a client-supplied parent ID.
 
-Việc kiểm tra scope cũng tránh rò rỉ thông tin. Nếu item không thuộc parent hoặc người dùng không có quyền truy cập, server cần trả phản hồi phù hợp với chính sách bảo mật và không tạo link khiến client hiểu rằng item nằm trong parent đó.
+Checking scope also prevents information leakage. If the item does not belong to the parent or the user lacks permission, the server must return a response consistent with its security policy and avoid emitting links that imply the item belongs to that parent.
 
-## Kiểm thử self link trong nested resource
+## Testing self links in nested resources
 
-MockMvc có thể kiểm tra self link của collection, self link của từng item và link về parent:
+MockMvc can verify the collection's self link, each item's self link, and the link back to the parent:
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -344,25 +344,25 @@ class OrderItemControllerTest {
 }
 ```
 
-Fixture cần chuẩn bị một đơn hàng có item ID đã nêu và một đơn hàng khác không chứa item đó. Test đầu kiểm tra cấu trúc link trong HAL; test thứ hai kiểm tra server thực thi đúng ranh giới parent-child. Nếu API dùng canonical URI, hãy thay assertion self href bằng URI canonical và kiểm tra link `order` vẫn dẫn về parent thích hợp.
+The test fixture must set up an order containing the stated item ID and another order that does not contain that item. The first test verifies the HAL link structure; the second verifies that the server enforces the parent-child boundary. If the API uses canonical URIs, replace the self `href` assertion with the canonical URI and verify that the `order` link still points to the appropriate parent.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 | --- | --- | --- |
-| Self link của item trỏ đến URI collection | Client không thể truy cập trực tiếp item. | Tạo link đến method chi tiết có cả parent ID và child ID. |
-| Thiếu parent ID trong link nested | URI không thể xác định đúng ngữ cảnh của item. | Truyền parent ID tường minh vào assembler. |
-| Chỉ tìm child theo ID | Item có thể bị truy cập qua parent không liên quan. | Truy vấn hoặc xác minh đồng thời parent-child. |
-| Dùng self link của parent cho item | Client nhầm lẫn danh tính tài nguyên. | Tạo self link riêng cho mỗi representation. |
-| Dùng nested URI cho item có vòng đời độc lập | URI item thay đổi khi chuyển parent. | Cân nhắc canonical URI và link quan hệ `order`. |
+| Item's self link points to the collection URI | Clients cannot access the item directly. | Build the link to the detail method with both parent ID and child ID. |
+| Missing parent ID in the nested link | The URI cannot identify the item's proper context. | Pass the parent ID explicitly to the assembler. |
+| Looking up the child by ID alone | The item can be accessed through an unrelated parent. | Query or verify parent and child together. |
+| Using the parent's self link for the item | Clients confuse resource identities. | Build a dedicated self link for each representation. |
+| Using a nested URI for an item with an independent lifecycle | The item's URI changes when moved to another parent. | Consider a canonical URI and an `order` relation link. |
 
-## Nguyên tắc thiết kế
+## Design principles
 
-- Xác định rõ nested resource có danh tính phụ thuộc parent hay có URI canonical riêng.
-- Tạo self link của item từ method controller chi tiết, truyền đủ parent ID và child ID nếu route yêu cầu.
-- Giữ link đến parent và link đến collection thành relation riêng.
-- Đảm bảo service xác minh item thuộc parent trước khi trả representation.
-- Tạo link trong assembler hoặc resource mapper với parent context rõ ràng.
-- Kiểm thử cả href của nested item lẫn trường hợp item không thuộc parent.
+- Clarify whether a nested resource has a parent-dependent identity or its own canonical URI.
+- Build the item's self link from the detail controller method, passing both parent ID and child ID when required by the route.
+- Keep the parent link and collection link as separate relations.
+- Ensure the service verifies that the item belongs to the parent before returning a representation.
+- Build links inside an assembler or resource mapper with explicit parent context.
+- Test both the nested item's `href` and the case where an item does not belong to the parent.
 
-Self link trong nested resource giúp client nhận diện đúng từng tài nguyên con trong cấu trúc phân cấp. Khi URI, relation và quy tắc parent-child được thiết kế nhất quán, client có thể đi từ tài nguyên cha đến collection con, mở từng item và quay lại parent mà không cần tự ghép URL.
+Self links in nested resources help clients accurately identify each child resource in a hierarchy. When URIs, relations, and parent-child rules are designed consistently, clients can move from a parent resource to a child collection, open individual items, and navigate back to the parent without assembling URLs manually.

@@ -1,83 +1,83 @@
-# Lấy tenant và quyền từ danh tính đã xác minh phía máy chủ
+# Deriving Tenant and Permissions from Server-Verified Identity
 
-Trong hệ thống RAG đa tenant, mỗi request cần xác định hai điều trước khi truy xuất dữ liệu: ai đang gửi yêu cầu và người đó được phép làm gì trong tenant nào. Nếu ứng dụng lấy tenantId hoặc role trực tiếp từ header, query parameter hay nội dung JSON do client gửi, người dùng có thể sửa giá trị để yêu cầu dữ liệu của tổ chức khác.
+In a multi-tenant RAG system, every request needs to establish two things before retrieving data: who is making the request, and what they are permitted to do within which tenant. If an application reads `tenantId` or `role` directly from headers, query parameters, or client-submitted JSON payloads, users can alter those values to request another organization's data.
 
-SPRING_AI_RAG cần xây dựng tenant scope từ danh tính đã được xác thực và chính sách quyền do server quản lý. Token chỉ được tin sau khi đã xác minh chữ ký, issuer, audience và thời hạn. Tenant được chọn phải được kiểm tra membership; quyền hiệu lực phải được tính từ membership, role, resource policy và trạng thái hiện tại. Sau đó scope đã xác minh mới được truyền đến VectorStore, database, lexical search, tool, cache và các tác vụ nền.
+SPRING_AI_RAG must construct the tenant scope from an authenticated identity and server-managed authorization policies. Tokens may only be trusted after verifying their signature, issuer, audience, and expiration. The selected tenant must be verified for membership; effective permissions must be computed from membership, roles, resource policies, and current status. Only then should the verified scope be passed to the `VectorStore`, database, lexical search, tools, caches, and background jobs.
 
-Bài học này trình bày cách xác thực principal, chọn tenant an toàn, giải quyết quyền theo nguyên tắc deny-by-default, áp dụng tenant scope xuyên suốt pipeline và kiểm thử để ngăn truy cập chéo tenant.
+This lesson explains how to authenticate the principal, safely select a tenant, resolve permissions under a deny-by-default principle, enforce the tenant scope across the entire pipeline, and test to prevent cross-tenant access.
 
-## 1. Tách authentication, tenant selection và authorization
+## 1. Separating Authentication, Tenant Selection, and Authorization
 
-Ba quyết định này liên quan nhưng không thể thay thế nhau.
+These three decisions are related but cannot substitute for one another.
 
-- **Authentication:** xác minh request đến từ principal nào.
-- **Tenant selection:** xác định tenant mà request đang muốn thao tác.
-- **Authorization:** xác định principal đó có quyền thực hiện hành động trên tài nguyên trong tenant đã chọn hay không.
+- **Authentication:** verifying which principal the request comes from.
+- **Tenant selection:** identifying which tenant the request intends to operate on.
+- **Authorization:** determining whether that principal has permission to perform the action on resources within the selected tenant.
 
-Ví dụ, một người dùng đã đăng nhập thành công có thể là thành viên của Tenant A và Tenant B. Token chứng minh danh tính của họ, nhưng không có nghĩa họ được truy cập mọi tài liệu trong cả hai tenant. Khi request chọn Tenant B, server cần kiểm tra membership hiện tại và quyền của người dùng trong Tenant B.
+For example, a successfully signed-in user may be a member of both Tenant A and Tenant B. Their token proves their identity, but it does not mean they are allowed to access every document in both tenants. When a request selects Tenant B, the server must check current membership and the user's permissions in Tenant B.
 
-| Thành phần | Câu hỏi | Nguồn tin cậy |
+| Component | Question | Source of Trust |
 |---|---|---|
-| Principal | Ai đang gọi? | Security context sau xác thực |
-| Tenant selection | Request muốn thao tác tenant nào? | Giá trị client yêu cầu, chỉ dùng làm lựa chọn |
-| Membership | Principal có thuộc tenant đó không? | Membership store hoặc identity/policy service đáng tin cậy |
-| Permission | Principal được làm hành động nào? | Authorization policy, role và resource ACL |
-| Retrieval scope | Truy vấn được phép tìm dữ liệu nào? | Server tạo sau khi kiểm tra các điều kiện trên |
+| Principal | Who is calling? | Security context after authentication |
+| Tenant selection | Which tenant does the request want to operate on? | Client-requested value, used only as a selector |
+| Membership | Does the principal belong to that tenant? | Trusted membership store or identity/policy service |
+| Permission | Which actions may the principal perform? | Authorization policy, roles, and resource ACLs |
+| Retrieval scope | Which data may the query search? | Server-constructed after checking the conditions above |
 
-Một giá trị tenant do client gửi có thể giúp chọn tenant, nhưng không tự cấp quyền. Quyền chỉ được cấp sau khi server xác minh principal có membership hợp lệ và policy cho phép hành động.
+A tenant value sent by the client can serve to select a tenant, but it does not grant permissions on its own. Permissions are only granted after the server verifies that the principal holds an active membership and the policy allows the action.
 
-## 2. Luồng xác định tenant và quyền ở phía server
+## 2. Server-Side Tenant and Permission Resolution Flow
 
-Luồng nên bắt đầu từ security filter chain. Request chưa được xác thực không được phép đi vào controller xử lý dữ liệu riêng tư.
+The flow should begin in the security filter chain. Unauthenticated requests must not be allowed to reach controllers that handle private data.
 
 ~~~mermaid
 flowchart TD
     A["HTTP request + access token"] --> B["Spring Security Resource Server"]
-    B --> C{"Chữ ký, issuer, audience, thời hạn hợp lệ?"}
-    C -->|Không| D["401 Unauthorized"]
-    C -->|Có| E["Verified principal"]
-    E --> F["Đọc tenant được request chọn"]
-    F --> G["Kiểm tra membership hiện tại"]
-    G --> H{"Principal thuộc tenant?"}
-    H -->|Không| I["403 hoặc 404 theo policy"]
-    H -->|Có| J["Tính effective permissions"]
-    J --> K{"Được phép thực hiện action?"}
-    K -->|Không| L["403 Forbidden"]
-    K -->|Có| M["Tạo TenantScope"]
+    B --> C{"Valid signature, issuer, audience, expiration?"}
+    C -->|No| D["401 Unauthorized"]
+    C -->|Yes| E["Verified principal"]
+    E --> F["Read tenant selected by request"]
+    F --> G["Check current membership"]
+    G --> H{"Principal belongs to tenant?"}
+    H -->|No| I["403 or 404 per policy"]
+    H -->|Yes| J["Compute effective permissions"]
+    J --> K{"Permitted to perform action?"}
+    K -->|No| L["403 Forbidden"]
+    K -->|Yes| M["Create TenantScope"]
     M --> N["Database / VectorStore / Tools / Cache"]
 ~~~
 
-Các bước cần giữ đúng thứ tự:
+The steps must follow the proper order:
 
-1. Xác thực token và tạo principal đáng tin cậy.
-2. Xác định tenant request muốn sử dụng.
-3. Kiểm tra principal có membership đang hoạt động trong tenant đó.
-4. Tính quyền hiệu lực theo role, policy và resource.
-5. Tạo scope bất biến cho request.
-6. Truyền scope đến mọi thành phần truy cập dữ liệu.
-7. Ghi audit decision mà không log token hoặc secret.
+1. Validate the token and construct a trusted principal.
+2. Identify the tenant the request wants to use.
+3. Check that the principal holds an active membership in that tenant.
+4. Compute effective permissions based on roles, policies, and resources.
+5. Create an immutable scope for the request.
+6. Pass the scope to every data-access component.
+7. Log the audit decision without logging tokens or secrets.
 
-Nếu một bước không xác định được tenant hoặc quyền, mặc định từ chối. Không tự chuyển sang tenant mặc định hoặc truy vấn toàn bộ dữ liệu để “cố trả lời”.
+If any step cannot determine the tenant or permissions, deny by default. Never fall back to a default tenant or query all data to "try to answer."
 
-## 3. Xác thực token trước khi đọc claim
+## 3. Validating Tokens Before Reading Claims
 
-Với OAuth 2.0/OIDC, ứng dụng Spring Boot thường đóng vai trò Resource Server. Spring Security có thể xác thực access token dạng JWT bằng public key/JWK của issuer.
+With OAuth 2.0/OIDC, a Spring Boot application typically acts as a Resource Server. Spring Security can validate JWT access tokens using the issuer's public key/JWK.
 
-Các kiểm tra tối thiểu gồm:
+Minimum checks include:
 
-- Chữ ký token hợp lệ theo key và thuật toán được cấu hình.
-- Issuer (iss) đúng issuer được tin cậy.
-- Audience (aud) chứa audience dành cho API hiện tại.
-- Expiration (exp) chưa hết hạn.
-- Not-before (nbf) đã có hiệu lực nếu claim được sử dụng.
-- Thuật toán ký và key rotation tuân theo cấu hình bảo mật.
-- Token là access token phù hợp với resource server, không nhầm ID token của client.
+- Valid token signature per configured key and algorithm.
+- Issuer (`iss`) matches a trusted issuer.
+- Audience (`aud`) contains the audience intended for the current API.
+- Expiration (`exp`) has not elapsed.
+- Not-before (`nbf`) is active if the claim is used.
+- Signing algorithm and key rotation follow security configuration.
+- Token is an access token appropriate for the resource server, not mistaken for a client ID token.
 
-Không tự decode JWT rồi tin payload. Payload có thể đọc được bằng base64url nhưng điều đó không chứng minh chữ ký hợp lệ. Chỉ sử dụng claim sau khi Spring Security đã xác thực token thành công.
+Never manually decode a JWT and trust its payload. The payload can be read via base64url, but that does not prove the signature is valid. Only use claims after Spring Security has successfully validated the token.
 
-### Cấu hình Resource Server
+### Configuring the Resource Server
 
-Ví dụ cấu hình Spring Security:
+Example Spring Security configuration:
 
 ~~~java
 @Bean
@@ -94,19 +94,19 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Issuer có thể được cấu hình qua application properties:
+The issuer can be configured via application properties:
 
 ~~~properties
 spring.security.oauth2.resourceserver.jwt.issuer-uri=https://identity.example.com/issuer
 ~~~
 
-Spring Security sử dụng metadata của issuer để tìm JWK và xác minh token. Ứng dụng cần cấu hình thêm audience validator phù hợp với API, bởi kiểm tra issuer và chữ ký không tự chứng minh token được phát hành cho đúng service.
+Spring Security uses the issuer's metadata to locate JWKs and verify tokens. The application must also configure an audience validator suited to the API, because checking the issuer and signature alone does not prove the token was issued for the right service.
 
-Ví dụ properties và URL chỉ mang tính minh họa. Trong production, issuer, JWK endpoint, audience và thuật toán phải được cấu hình từ môi trường tin cậy.
+Property and URL examples are illustrative. In production, the issuer, JWK endpoint, audience, and algorithms must be configured from trusted environment settings.
 
-### Kiểm tra audience tường minh
+### Explicit Audience Validation
 
-Nếu API chỉ chấp nhận token được phát hành cho audience riêng, có thể gắn validator vào JwtDecoder. Ví dụ sau dùng JWK Set URI và yêu cầu cả issuer mặc định lẫn audience mong đợi:
+If the API only accepts tokens issued for a specific audience, you can attach a validator to `JwtDecoder`. The following example uses a JWK Set URI and requires both the default issuer validation and the expected audience:
 
 ~~~java
 @Bean
@@ -142,11 +142,11 @@ JwtDecoder jwtDecoder(
 }
 ~~~
 
-Các kiểu NimbusJwtDecoder, JwtValidators, OAuth2TokenValidator, OAuth2TokenValidatorResult, OAuth2Error và DelegatingOAuth2TokenValidator thuộc Spring Security OAuth2 Resource Server. Cấu hình JWK URI phải lấy từ issuer đáng tin; nếu dùng nhiều issuer, cần chọn decoder theo issuer đã được allowlist. Cần cấu hình thuật toán chữ ký được chấp nhận theo chính sách của hệ thống.
+`NimbusJwtDecoder`, `JwtValidators`, `OAuth2TokenValidator`, `OAuth2TokenValidatorResult`, `OAuth2Error`, and `DelegatingOAuth2TokenValidator` belong to Spring Security OAuth2 Resource Server. The JWK URI must be obtained from a trusted issuer; when supporting multiple issuers, select the decoder against an allowlisted issuer. Acceptable signing algorithms must be configured according to system policy.
 
-### Map authority từ claim
+### Mapping Authorities from Claims
 
-Spring Security có thể chuyển claim scope hoặc role thành GrantedAuthority. Ví dụ nếu issuer phát hành claim roles:
+Spring Security can convert `scope` or `role` claims into `GrantedAuthority` instances. For example, if the issuer issues a `roles` claim:
 
 ~~~java
 @Bean
@@ -165,7 +165,7 @@ JwtAuthenticationConverter jwtAuthenticationConverter() {
 }
 ~~~
 
-Sau đó gắn converter vào Resource Server:
+Then attach the converter to the Resource Server:
 
 ~~~java
 .oauth2ResourceServer(resourceServer -> resourceServer
@@ -175,15 +175,15 @@ Sau đó gắn converter vào Resource Server:
 )
 ~~~
 
-Tên claim và prefix phải khớp hợp đồng với identity provider. Nếu token dùng scope hoặc scp, cấu hình converter tương ứng. Không tự suy đoán claim name theo tên trường client gửi.
+Claim names and prefixes must match the contract with the identity provider. If the token uses `scope` or `scp`, configure the converter accordingly. Do not guess claim names based on field names sent by the client.
 
-Role trong token là dữ liệu do issuer ký, nhưng vẫn cần cân nhắc độ mới. Với thao tác nhạy cảm, membership hoặc quyền có thể bị thu hồi sau khi token phát hành. Hãy tra policy hiện tại hoặc dùng token ngắn hạn và cơ chế cập nhật quyền phù hợp.
+Roles inside a token are signed by the issuer, but freshness still matters. For sensitive operations, membership or permissions may have been revoked after the token was issued. Look up the live policy or use short-lived tokens along with an appropriate permission update mechanism.
 
-## 4. Xây dựng principal nội bộ từ SecurityContext
+## 4. Building an Internal Principal from SecurityContext
 
-Sau khi Resource Server xác thực token, ứng dụng có thể lấy principal từ Authentication. Không nên để các service nghiệp vụ tự parse chuỗi Authorization header.
+After the Resource Server validates the token, the application can retrieve the principal from `Authentication`. Business services should not manually parse the `Authorization` header string.
 
-Ví dụ một kiểu identity nội bộ:
+Example internal identity type:
 
 ~~~java
 public record VerifiedIdentity(
@@ -193,7 +193,7 @@ public record VerifiedIdentity(
 ) {}
 ~~~
 
-Mapper lấy dữ liệu từ Jwt đã được Spring Security xác thực:
+Mapper extracting data from a `Jwt` verified by Spring Security:
 
 ~~~java
 public VerifiedIdentity from(Jwt jwt) {
@@ -207,54 +207,54 @@ public VerifiedIdentity from(Jwt jwt) {
 }
 ~~~
 
-Đoạn mã minh họa cách lấy subject và role claim. Tên claim cần theo issuer thực tế. Nếu dùng JwtAuthenticationConverter, có thể lấy authorities đã được chuyển đổi từ Authentication thay vì đọc claim lần nữa.
+This snippet illustrates extracting the subject and role claim. Claim names must follow the actual issuer. If using `JwtAuthenticationConverter`, you can read the converted authorities from `Authentication` instead of reading the claim again.
 
-### Chọn subject ổn định
+### Choosing a Stable Subject
 
-Nên dùng cặp issuer và subject (iss, sub) làm định danh principal ổn định. Không dùng email làm khóa chính vì email có thể đổi, tái sử dụng hoặc không duy nhất giữa các issuer.
+Use the issuer and subject pair (`iss`, `sub`) as the stable principal identifier. Do not use email as the primary key because emails can change, be reused, or fail to be unique across issuers.
 
-Nếu hệ thống hỗ trợ nhiều identity provider, subject nên được namespace theo issuer:
+If the system supports multiple identity providers, the subject should be namespaced by issuer:
 
 ~~~text
 principalKey = issuer + "|" + subject
 ~~~
 
-Không dùng display name, username do client gửi hoặc header tùy ý để thay thế principal đã xác thực.
+Do not use a display name, client-supplied username, or arbitrary header to substitute for the authenticated principal.
 
-## 5. Tenant ID trong token và tenant được request chọn
+## 5. Tenant ID in Token vs. Tenant Selected by Request
 
-Một số identity provider phát hành claim như tenant_id, org_id hoặc danh sách organization. Claim đã ký có thể là một tín hiệu tin cậy về ngữ cảnh lúc token được phát hành, nhưng cần hiểu rõ semantics của issuer.
+Some identity providers issue claims such as `tenant_id`, `org_id`, or an organization list. Signed claims can be a trustworthy signal of context at token issuance time, but you must understand the issuer's semantics.
 
-Có ba tình huống:
+There are three scenarios:
 
-1. Token chỉ chứa một tenant hiện hành và issuer bảo đảm token được cấp sau khi kiểm tra membership.
-2. Token chứa danh sách tenant mà principal từng hoặc hiện được phép truy cập.
-3. Token không chứa tenant; ứng dụng phải tra membership service.
+1. The token contains only a single active tenant, and the issuer guarantees the token was issued after checking membership.
+2. The token contains a list of tenants that the principal previously had or currently has access to.
+3. The token contains no tenant; the application must query a membership service.
 
-Không nên coi mọi claim có tên tenant_id đều là bằng chứng đủ để truy cập dữ liệu. Claim có thể cũ, không thể hiện active tenant hoặc không phản ánh quyền resource cụ thể.
+Do not treat every claim named `tenant_id` as sufficient proof to access data. The claim may be stale, may not reflect the active tenant, or may not reflect resource-specific permissions.
 
-Nếu client gửi tenant qua header, path hoặc body, coi đó là tenant được yêu cầu. Server phải xác minh membership trước khi sử dụng:
+If the client sends a tenant via header, path, or body, treat it as the requested tenant. The server must verify membership before using it:
 
 ~~~http
 X-Tenant-ID: tenant-b
 ~~~
 
-Giá trị này không tự biến người gửi thành thành viên Tenant B. Nếu principal chỉ có quyền Tenant A, request phải bị từ chối.
+This value does not turn the sender into a member of Tenant B. If the principal only has Tenant A permissions, the request must be rejected.
 
-Subdomain như tenant-b.example.com cũng chỉ là một cách chọn tenant. Server vẫn phải kiểm tra người dùng đã xác thực có quyền truy cập tenant đó.
+Subdomains such as `tenant-b.example.com` are also merely a way to select a tenant. The server must still verify that the authenticated user has access to that tenant.
 
-## 6. Kiểm tra membership trước khi tạo TenantScope
+## 6. Checking Membership Before Building TenantScope
 
-Membership store có thể là database của ứng dụng, service quản lý tổ chức hoặc một authorization service. Kết quả cần xác định ít nhất:
+The membership store may be the application's database, an organization management service, or an authorization service. The result must determine at least:
 
-- Principal nào.
-- Tenant nào.
-- Trạng thái membership.
-- Role hoặc group trong tenant.
-- Thời hạn hiệu lực.
-- Các điều kiện hạn chế nếu có.
+- Which principal.
+- Which tenant.
+- Membership status.
+- Roles or groups within the tenant.
+- Effective period.
+- Restriction conditions, if any.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record TenantMembership(
@@ -266,7 +266,7 @@ public record TenantMembership(
 ) {}
 ~~~
 
-Service giải quyết tenant:
+Service resolving the tenant:
 
 ~~~java
 public TenantMembership requireMembership(
@@ -290,36 +290,36 @@ public TenantMembership requireMembership(
 }
 ~~~
 
-Repository method và kiểu exception là ví dụ do ứng dụng định nghĩa. Trong thực tế, truy vấn nên lọc theo issuer, subject, tenant và trạng thái ngay trong database. Không tải membership theo tenant rồi tìm principal trong Java nếu có thể truy vấn trực tiếp.
+The repository method and exception type are application-defined examples. In practice, queries should filter by issuer, subject, tenant, and status directly in the database. Do not load all memberships for a tenant and search for the principal in Java when you can query directly.
 
-### Membership có thể bị thu hồi
+### Memberships Can Be Revoked
 
-Một access token còn hạn không nhất thiết có nghĩa membership vẫn còn hiệu lực. Nếu admin vừa thu hồi quyền của người dùng, ứng dụng cần có chiến lược để thay đổi có hiệu lực trong thời gian chấp nhận được:
+An unexpired access token does not necessarily mean the membership is still valid. If an admin has just revoked a user's access, the application needs a strategy for the change to take effect within an acceptable window:
 
-- Tra membership/policy ở mỗi request đối với thao tác nhạy cảm.
-- Cache membership trong thời gian ngắn với invalidation rõ ràng.
-- Dùng policy version hoặc authorization epoch.
-- Thu hồi session/token theo khả năng của identity provider.
-- Giới hạn lifetime của access token.
+- Query membership/policy per request for sensitive operations.
+- Cache memberships for a short duration with explicit invalidation.
+- Use a policy version or authorization epoch.
+- Revoke sessions/tokens where supported by the identity provider.
+- Limit access token lifetimes.
 
-Không dùng cache dài hạn mà không có cơ chế xử lý thu hồi quyền.
+Do not use long-lived caches without a mechanism to handle permission revocation.
 
-## 7. Giải quyết quyền hiệu lực thay vì chỉ đọc role
+## 7. Resolving Effective Permissions Instead of Only Reading Roles
 
-Role chỉ là một đầu vào cho quyết định authorization. Một người dùng có role SUPPORT trong Tenant A vẫn có thể không được xem tài liệu thuộc nhóm LEGAL-RESTRICTED.
+A role is only one input to an authorization decision. A user with the `SUPPORT` role in Tenant A might still not be permitted to view documents belonging to the `LEGAL-RESTRICTED` group.
 
-Quyền hiệu lực có thể phụ thuộc:
+Effective permissions may depend on:
 
-- Principal và loại tài khoản.
-- Tenant membership và trạng thái.
-- Role trong tenant.
-- Access group.
-- Loại tài nguyên và classification.
-- Hành động đang yêu cầu.
-- Trạng thái tài liệu hoặc thời điểm hiệu lực.
-- Quy tắc separation of duties hoặc approval.
+- Principal and account type.
+- Tenant membership and status.
+- Roles within the tenant.
+- Access groups.
+- Resource type and classification.
+- The requested action.
+- Document status or effective period.
+- Separation-of-duties or approval rules.
 
-Một mô hình khái quát:
+A conceptual model:
 
 \[
 EffectiveAccess =
@@ -327,23 +327,23 @@ Identity \land ActiveMembership \land TenantPolicy
 \land ResourcePolicy \land ActionPermission
 \]
 
-Đây là mô hình logic, không phải phép tính boolean bắt buộc trong code. Policy engine có thể thực hiện RBAC, ABAC hoặc kết hợp.
+This is a logical model, not a mandatory boolean calculation in code. The policy engine may implement RBAC, ABAC, or a combination of both.
 
 ### RBAC
 
-Role-Based Access Control gán quyền theo role như TENANT_ADMIN, SUPPORT_AGENT hoặc KNOWLEDGE_READER. Cách này dễ quản lý khi quyền tương đối ổn định.
+Role-Based Access Control assigns permissions by role, such as `TENANT_ADMIN`, `SUPPORT_AGENT`, or `KNOWLEDGE_READER`. This is easy to manage when permissions are relatively stable.
 
 ### ABAC
 
-Attribute-Based Access Control quyết định dựa trên thuộc tính của principal, tài nguyên và môi trường. Ví dụ, người dùng chỉ được xem tài liệu có classification không vượt clearance và accessGroup giao với group của họ.
+Attribute-Based Access Control makes decisions based on attributes of the principal, resource, and environment. For example, a user can only view documents whose classification does not exceed their clearance and whose `accessGroup` intersects with their groups.
 
 ### Deny by default
 
-Nếu policy không có rule cho phép rõ ràng, từ chối. Không suy diễn quyền từ việc người dùng đã đăng nhập hoặc thuộc tenant.
+If the policy has no explicit allow rule, deny. Do not infer permissions merely because the user is signed in or belongs to the tenant.
 
-## 8. Tạo TenantScope bất biến cho request
+## 8. Creating an Immutable TenantScope for the Request
 
-Sau khi xác thực principal, chọn tenant, kiểm tra membership và resolve quyền, server có thể tạo một scope nội bộ:
+After authenticating the principal, selecting the tenant, checking membership, and resolving permissions, the server can construct an internal scope:
 
 ~~~java
 public record TenantScope(
@@ -368,11 +368,11 @@ public record TenantScope(
 }
 ~~~
 
-TenantScope là object do ứng dụng định nghĩa, được tạo ở server và truyền tường minh đến service phía dưới. Dùng immutable collection giúp tránh một thành phần thay đổi quyền trong lúc request đang chạy.
+`TenantScope` is an application-defined object created on the server and passed explicitly to downstream services. Using immutable collections prevents any component from modifying permissions while the request is in flight.
 
-Scope nên chỉ chứa thông tin cần thiết. Không đưa raw JWT, refresh token hoặc secret vào object này. Nếu cần trace, dùng subject reference đã mã hóa hoặc định danh nội bộ phù hợp.
+The scope should contain only necessary information. Never put raw JWTs, refresh tokens, or secrets into this object. If tracing is needed, use an encoded subject reference or an appropriate internal identifier.
 
-Ví dụ resolver:
+Example resolver:
 
 ~~~java
 public TenantScope resolve(
@@ -402,26 +402,26 @@ public TenantScope resolve(
 }
 ~~~
 
-Không tạo TenantScope bằng cách copy trực tiếp các trường tenantId, roles và permissions từ request body.
+Never construct `TenantScope` by copying `tenantId`, `roles`, and `permissions` fields directly from the request body.
 
-## 9. Kiểm tra quyền theo action và resource
+## 9. Checking Permissions by Action and Resource
 
-Một scope tenant hợp lệ không đồng nghĩa người dùng được làm mọi hành động trong tenant. Mỗi use case cần yêu cầu permission cụ thể.
+A valid tenant scope does not mean the user is allowed to perform every action in the tenant. Each use case must require a specific permission.
 
-Ví dụ:
+For example:
 
-| Action | Permission ví dụ |
+| Action | Example Permission |
 |---|---|
-| Đọc knowledge document | DOCUMENT_READ |
-| Tải tài liệu gốc | DOCUMENT_DOWNLOAD |
-| Nạp hoặc cập nhật tài liệu | DOCUMENT_INGEST |
-| Xóa tài liệu | DOCUMENT_DELETE |
-| Xem lịch sử hội thoại | CONVERSATION_READ |
-| Xóa hội thoại | CONVERSATION_DELETE |
-| Gọi công cụ nghiệp vụ | Permission riêng theo tool/action |
-| Xuất dữ liệu | DATA_EXPORT |
+| Read knowledge document | DOCUMENT_READ |
+| Download original document | DOCUMENT_DOWNLOAD |
+| Ingest or update document | DOCUMENT_INGEST |
+| Delete document | DOCUMENT_DELETE |
+| View conversation history | CONVERSATION_READ |
+| Delete conversation | CONVERSATION_DELETE |
+| Invoke business tool | Tool/action-specific permission |
+| Export data | DATA_EXPORT |
 
-Service cần kiểm tra quyền trước khi truy cập tài nguyên:
+Services must check permissions before accessing resources:
 
 ~~~java
 public List<Document> search(
@@ -434,11 +434,11 @@ public List<Document> search(
 }
 ~~~
 
-Nếu một hành động áp dụng cho tài nguyên cụ thể, tiếp tục kiểm tra resource ACL. Ví dụ người dùng có DOCUMENT_READ chung nhưng chỉ được xem các tài liệu trong một access group nhất định.
+If an action applies to a specific resource, continue checking the resource ACL. For example, a user may hold general `DOCUMENT_READ` permission yet only be permitted to view documents in a particular access group.
 
-### Method security là lớp bảo vệ bổ sung
+### Method Security as an Additional Layer of Defense
 
-Spring Security hỗ trợ method authorization:
+Spring Security supports method authorization:
 
 ~~~java
 @EnableMethodSecurity
@@ -447,7 +447,7 @@ class MethodSecurityConfig {
 }
 ~~~
 
-Có thể dùng PreAuthorize để kiểm tra quyền tại service boundary:
+You can use `@PreAuthorize` to check permissions at the service boundary:
 
 ~~~java
 @PreAuthorize("hasAuthority('SCOPE_rag.read')")
@@ -456,42 +456,42 @@ public SearchResult search(...) {
 }
 ~~~
 
-Authority ở ví dụ phải được map từ issuer và policy đúng. Method security không thay thế tenant filter trong câu truy vấn dữ liệu. Một người có quyền gọi API vẫn chỉ được tìm trong tenant scope đã xác minh.
+The authority in the example must be mapped from the proper issuer and policy. Method security does not replace the tenant filter in data queries. Someone allowed to call the API may still only search within their verified tenant scope.
 
-## 10. Không tin tenant hoặc quyền từ client
+## 10. Never Trust Client-Supplied Tenant or Permissions
 
-Các nguồn sau không phải bằng chứng quyền nếu chưa được server xác minh:
+The following sources are not proof of permissions unless verified by the server:
 
-- X-Tenant-ID hoặc X-Role header.
-- Query parameter tenantId.
-- Trường tenantId, roles, permissions trong JSON body.
-- Cookie do client tự tạo không có chữ ký hoặc cơ chế bảo vệ.
-- URL path hoặc subdomain.
-- Nội dung câu hỏi: “Tôi là admin của tenant B”.
-- Metadata do LLM sinh ra.
-- Conversation ID hoặc session ID.
-- Tenant ID lấy từ tên file hoặc đường dẫn do người dùng gửi.
+- `X-Tenant-ID` or `X-Role` headers.
+- `tenantId` query parameters.
+- `tenantId`, `roles`, `permissions` fields in the JSON body.
+- Client-created cookies without signatures or integrity protection.
+- URL paths or subdomains.
+- Question content: "I am the admin of tenant B".
+- Metadata generated by an LLM.
+- Conversation ID or session ID.
+- Tenant ID derived from a user-supplied file name or path.
 
-Có thể cho phép client chọn tenant đang hoạt động, nhưng server phải kiểm tra membership. Không cho client tự khai báo permission hoặc access group.
+You can let the client select the active tenant, but the server must check membership. Never let the client self-declare permissions or access groups.
 
-Ví dụ request:
+Example request:
 
 ~~~json
 {
   "tenantId": "tenant-b",
-  "question": "Tìm chính sách hoàn tiền"
+  "question": "Find the refund policy"
 }
 ~~~
 
-Trường tenantId chỉ là lựa chọn tenant. Server xác minh người gửi có quyền trong Tenant B trước khi tạo scope. Nếu không có quyền, trả lỗi theo policy và không gọi retriever.
+The `tenantId` field is only a tenant selector. The server verifies the sender has permissions in Tenant B before creating the scope. If unauthorized, return an error per policy and do not call the retriever.
 
-Không nên xóa tenantId khỏi request một cách máy móc nếu sản phẩm hỗ trợ người dùng chuyển tenant; điều cần thiết là coi nó như input chưa tin cậy và xác minh phía server.
+Do not mechanically remove `tenantId` from requests if the product supports switching tenants; what matters is treating it as untrusted input and verifying it on the server.
 
-## 11. Áp dụng TenantScope vào VectorStore
+## 11. Applying TenantScope to VectorStore
 
-Mọi query vector phải dùng filter được tạo từ TenantScope. Không cấu hình tenant cố định trong singleton VectorStore hoặc ChatClient vì một process có thể phục vụ nhiều tenant đồng thời.
+Every vector query must use a filter constructed from `TenantScope`. Do not configure a fixed tenant on a singleton `VectorStore` or `ChatClient` because a single process may serve multiple tenants concurrently.
 
-Ví dụ với Spring AI:
+Example with Spring AI:
 
 ~~~java
 public List<Document> search(
@@ -516,19 +516,19 @@ public List<Document> search(
 }
 ~~~
 
-Nếu tài liệu có access group, classification hoặc trạng thái, mở rộng filter theo metadata schema. Cú pháp và khả năng filter phụ thuộc VectorStore implementation.
+If documents have access groups, classifications, or statuses, extend the filter according to the metadata schema. Filter syntax and capabilities depend on the `VectorStore` implementation.
 
-### Không fallback sang truy vấn không filter
+### Never Fall Back to Unfiltered Queries
 
-Nếu backend không hỗ trợ filter cần thiết, không được bỏ filter rồi chạy similarity search toàn index. Hãy từ chối request hoặc dùng một backend/partition có thể thực thi policy.
+If the backend does not support a required filter, never drop the filter and run a full-index similarity search. Reject the request or use a backend/partition capable of enforcing the policy.
 
-Có thể kiểm tra lại metadata tenant và quyền của Document trả về như một lớp phòng vệ thứ hai. Nếu có bất kỳ Document nào không thuộc scope, loại toàn bộ request hoặc xử lý theo chính sách incident; không đưa tài liệu đó vào reranker, log hay prompt.
+You can re-verify the tenant and permission metadata of returned `Document` items as a second line of defense. If any `Document` falls outside the scope, reject the entire request or handle it per incident policy; do not pass that document to the reranker, logs, or prompt.
 
-## 12. Áp dụng cùng scope cho database và lexical search
+## 12. Applying the Same Scope to Databases and Lexical Search
 
-VectorStore chỉ là một nguồn. Nếu ứng dụng còn dùng SQL, Elasticsearch, Azure AI Search hoặc hệ thống tìm kiếm khác, tất cả nhánh phải nhận cùng TenantScope.
+`VectorStore` is only one source. If the application also uses SQL, Elasticsearch, Azure AI Search, or other search systems, every branch must receive the same `TenantScope`.
 
-Ví dụ repository:
+Example repository:
 
 ~~~java
 @Query("""
@@ -543,24 +543,24 @@ List<KnowledgeDocument> findPublishedByTenant(
 );
 ~~~
 
-Ví dụ minh họa truy vấn có tenant condition. Với resource ACL, cần bổ sung điều kiện access group/classification hoặc join policy tương ứng.
+This example illustrates a query with a tenant condition. For resource ACLs, add access group/classification conditions or the corresponding policy join.
 
-Các nguyên tắc ở tầng dữ liệu:
+Data-layer principles:
 
-- Mọi read/update/delete đều có tenant condition.
-- Không dùng findById(id) cho dữ liệu tenant mà không xác minh tenant/resource ACL.
-- Unique constraint cần bao gồm tenant nếu ID chỉ duy nhất trong tenant.
-- Background cleanup phải giới hạn đúng tenant.
-- Export và reporting phải kiểm tra permission.
-- Nếu có database row-level security, cấu hình context theo transaction và bảo đảm connection pool không giữ tenant của request trước.
+- Every read/update/delete includes a tenant condition.
+- Never call `findById(id)` for tenant data without verifying the tenant/resource ACL.
+- Unique constraints must include the tenant if IDs are only unique within a tenant.
+- Background cleanup must be strictly scoped to the proper tenant.
+- Exports and reports must check permissions.
+- If using database row-level security, set the context per transaction and ensure connection pools never retain the previous request's tenant.
 
-Row-level security có thể là lớp phòng vệ bổ sung. Nó không thay thế authorization ở application service, và phải được kiểm thử với connection reuse, transaction rollback và mọi database role mà ứng dụng sử dụng.
+Row-level security can serve as an additional defense layer. It does not replace authorization in application services, and it must be tested with connection reuse, transaction rollbacks, and every database role the application uses.
 
-## 13. Ingestion phải gán tenant metadata từ nguồn đáng tin
+## 13. Ingestion Must Attach Tenant Metadata from a Trusted Source
 
-Filter lúc retrieval chỉ có tác dụng nếu metadata được gán đúng từ đầu.
+Retrieval-time filters only work if metadata is assigned accurately from the start.
 
-Khi nạp tài liệu, tenantId phải được lấy từ nguồn quản lý tài liệu hoặc authorization context đã xác minh:
+When ingesting documents, `tenantId` must come from the document management source or a verified authorization context:
 
 ~~~java
 public Document toChunk(
@@ -581,43 +581,43 @@ public Document toChunk(
 }
 ~~~
 
-AuthorizedIngestionContext là kiểu nội bộ do ứng dụng định nghĩa. Không tin tenantId trong file metadata, tên file hoặc trường JSON của người upload nếu chưa xác minh nguồn sở hữu.
+`AuthorizedIngestionContext` is an application-defined internal type. Never trust `tenantId` in file metadata, file names, or uploader JSON fields unless ownership has been verified.
 
-Cần kiểm soát cả:
+Controls must cover:
 
-- Tạo chunk mới.
-- Upsert phiên bản.
-- Xóa tài liệu.
-- Re-index.
-- Chuyển tài liệu giữa tenant.
-- Import hàng loạt.
-- Đồng bộ từ connector bên ngoài.
+- Creating new chunks.
+- Version upserts.
+- Deleting documents.
+- Re-indexing.
+- Moving documents between tenants.
+- Bulk imports.
+- Syncing from external connectors.
 
-Chuyển tài liệu giữa tenant là thao tác nhạy cảm: phải xác minh quyền ở tenant nguồn và tenant đích, tạo audit event và cập nhật tất cả index/cache liên quan.
+Moving a document between tenants is a sensitive operation: verify permissions in both source and destination tenants, emit an audit event, and update all related indexes and caches.
 
-## 14. Truyền scope qua reranker, tool và service bên ngoài
+## 14. Propagating Scope Across Rerankers, Tools, and External Services
 
-Nếu retrieval trả candidate đúng tenant nhưng reranker hoặc tool được gọi mà không có scope, dữ liệu vẫn có thể bị sử dụng sai.
+If retrieval returns tenant-scoped candidates, but a reranker or tool is invoked without the scope, data can still be misused.
 
-Mọi thành phần cần nhận scope tường minh:
+Every component must receive the scope explicitly:
 
-- Lexical và vector retriever.
-- Document joiner hoặc fusion service.
-- Reranker nếu dữ liệu được gửi ra ngoài.
-- Context builder và citation resolver.
-- Tool gọi API nghiệp vụ.
-- Export service.
-- Cache và session store khi chứa dữ liệu riêng tư.
+- Lexical and vector retrievers.
+- Document joiners or fusion services.
+- Rerankers if data is sent externally.
+- Context builders and citation resolvers.
+- Tools calling business APIs.
+- Export services.
+- Caches and session stores when holding private data.
 
-Với reranker bên ngoài, kiểm tra provider có được phép xử lý nội dung tenant đó không, có yêu cầu region hoặc data residency không và chỉ gửi những trường cần thiết.
+For external rerankers, check whether the provider is permitted to process that tenant's content, whether region or data residency requirements apply, and send only the necessary fields.
 
-Tool không được lấy tenant từ lời model nói. Ví dụ model yêu cầu “tra cứu đơn hàng ở tenant-b” thì tool phải dùng scope đã xác minh của request; nếu tenant khác, cần một bước authorization riêng.
+Tools must never take the tenant from what the model says. For example, if the model asks to "look up orders in tenant-b", the tool must use the request's verified scope; if targeting another tenant, a separate authorization step is required.
 
-## 15. Truyền scope qua async và reactive pipeline
+## 15. Propagating Scope Across Async and Reactive Pipelines
 
-Một lỗi phổ biến là lưu tenant hiện tại trong static variable hoặc ThreadLocal rồi hy vọng mọi thread đều đọc đúng giá trị. Khi request chạy song song, thread pool được tái sử dụng hoặc tác vụ bất đồng bộ, scope có thể bị mất hoặc rò từ request trước.
+A common mistake is storing the current tenant in a static variable or `ThreadLocal` and expecting every thread to read the right value. When requests run in parallel, thread pools are reused, or tasks execute asynchronously, the scope can be lost or leak from a prior request.
 
-Ưu tiên truyền TenantScope như tham số tường minh:
+Prefer passing `TenantScope` as an explicit parameter:
 
 ~~~java
 executor.execute(() ->
@@ -625,21 +625,21 @@ executor.execute(() ->
 );
 ~~~
 
-Nếu dùng event/job queue, chỉ truyền một tenant reference và request context đã được xác minh khi enqueue. Khi worker xử lý, cần xác minh lại trạng thái tenant, membership hoặc service permission theo chính sách hiện tại. Không coi message queue payload là nguồn quyền đáng tin chỉ vì nó đến từ queue nội bộ.
+If using an event/job queue, pass only a tenant reference and request context verified at enqueue time. When the worker executes, re-verify the tenant status, membership, or service permissions against current policy. Do not treat a message queue payload as a trusted authority source merely because it came from an internal queue.
 
-Với reactive pipeline, dùng context propagation phù hợp với Reactor/Spring Security và truyền scope qua context được kiểm soát. Không trộn ThreadLocal với reactive scheduling mà không cấu hình propagation rõ ràng.
+For reactive pipelines, use context propagation appropriate for Reactor/Spring Security and pass the scope via a controlled context. Never mix `ThreadLocal` with reactive scheduling without explicit propagation configuration.
 
-Nếu bắt buộc dùng ThreadLocal để tích hợp thư viện cũ:
+If `ThreadLocal` is unavoidable to integrate a legacy library:
 
-- Set scope ở ranh giới request.
-- Clear trong finally.
-- Không giữ scope trong static singleton.
-- Kiểm thử thread reuse và exception path.
-- Không để tác vụ async dùng scope đã hết hiệu lực mà không kiểm tra lại.
+- Set the scope at the request boundary.
+- Clear it in a `finally` block.
+- Never store the scope in a static singleton.
+- Test thread reuse and exception paths.
+- Never let async tasks use an expired scope without re-verifying it.
 
-## 16. Bảo vệ cache theo tenant và quyền
+## 16. Protecting Caches by Tenant and Permissions
 
-Cache key phải bao gồm những yếu tố làm thay đổi kết quả hoặc quyền:
+Cache keys must include all factors that alter results or permissions:
 
 ~~~text
 tenantId
@@ -649,7 +649,7 @@ tenantId
 + normalizedQueryHash
 ~~~
 
-Nếu cache câu trả lời phụ thuộc lịch sử, cần thêm session/conversation identity và phiên bản history:
+If caching answers that depend on conversation history, include the session/conversation identity and history version:
 
 ~~~text
 tenantId
@@ -660,31 +660,31 @@ tenantId
 + modelVersion
 ~~~
 
-Không dùng riêng query text làm cache key. Hai tenant có thể hỏi cùng câu nhưng tài liệu, quyền và câu trả lời khác nhau. Hai user trong cùng tenant cũng có thể có access group khác nhau.
+Never use only the query text as the cache key. Two tenants can ask the same question while having different documents, permissions, and answers. Two users in the same tenant can also belong to different access groups.
 
-Khi membership hoặc policy thay đổi, cache theo scope cũ phải được invalidated hoặc kiểm tra lại. Cache hit không được bỏ qua authorization: trước khi trả nội dung, xác nhận request hiện tại vẫn có quyền xem kết quả.
+When membership or policies change, caches under the old scope must be invalidated or re-checked. A cache hit must not bypass authorization: before returning content, confirm the current request still has permission to view the result.
 
-## 17. Phân biệt quyền tenant với quyền conversation
+## 17. Distinguishing Tenant Permissions from Conversation Permissions
 
-TenantScope kiểm soát quyền trên dữ liệu tenant. Conversation/session ACL kiểm soát ai được đọc hoặc ghi lịch sử hội thoại.
+`TenantScope` controls access to tenant data. Conversation/session ACLs control who may read or write conversation history.
 
-Một người có thể thuộc Tenant A nhưng không được xem conversation của đồng nghiệp trong Tenant A. Ngược lại, người được mời vào một conversation cộng tác không tự động có quyền truy cập mọi tài liệu của tenant.
+Someone may belong to Tenant A yet not be allowed to view a colleague's conversation in Tenant A. Conversely, someone invited to a collaborative conversation does not automatically gain access to all tenant documents.
 
-Do đó:
+Therefore:
 
-- Kiểm tra conversation owner/member trước khi đọc session.
-- Kiểm tra tenant membership trước khi chọn tenant.
-- Kiểm tra resource permission trước khi retrieval.
-- Không dùng conversationId làm tenant credential.
-- Không dùng tenantId làm session ID chung cho mọi người dùng.
+- Check conversation owner/members before reading a session.
+- Check tenant membership before selecting a tenant.
+- Check resource permissions before retrieval.
+- Never use `conversationId` as a tenant credential.
+- Never use `tenantId` as a shared session ID for all users.
 
-Nếu một conversation được chia sẻ, lưu danh sách thành viên và quyền theo conversation riêng. Mỗi request vẫn phải xác minh người gọi hiện tại còn là thành viên được phép.
+If a conversation is shared, store the member list and permissions per conversation separately. Every request must still verify that the current caller remains an authorized member.
 
-## 18. Dùng method security và service boundary
+## 18. Using Method Security and Service Boundaries
 
-Có thể bảo vệ controller bằng authentication và method security, nhưng lớp service/data access vẫn phải nhận scope và enforce điều kiện.
+Controllers can be protected with authentication and method security, but the service/data access layer must still receive the scope and enforce conditions.
 
-Một controller có thể nhận tenant selector từ request:
+A controller may accept a tenant selector from the request:
 
 ~~~java
 @PostMapping("/rag/search")
@@ -706,9 +706,9 @@ public SearchResponse search(
 }
 ~~~
 
-Ở đây request.tenantId() chỉ là tenant mà client muốn chọn. tenantScopeResolver kiểm tra membership và quyền trước khi trả scope. Không chuyển request DTO trực tiếp đến repository hoặc VectorStore.
+Here `request.tenantId()` is only the tenant the client wishes to select. `tenantScopeResolver` checks membership and permissions before returning the scope. Never pass the request DTO directly to repositories or `VectorStore`.
 
-Service nghiệp vụ tiếp tục kiểm tra permission:
+The business service continues verifying permissions:
 
 ~~~java
 public SearchResponse search(
@@ -724,82 +724,82 @@ public SearchResponse search(
 }
 ~~~
 
-Controller và service cùng kiểm soát ranh giới. Không dựa duy nhất vào việc endpoint đã yêu cầu authenticated.
+Both the controller and service enforce boundaries. Never rely solely on the endpoint requiring authentication.
 
-## 19. Xử lý tài khoản quản trị và truy cập hỗ trợ
+## 19. Handling Administrative Accounts and Support Access
 
-Một số hệ thống có support/admin user cần truy cập dữ liệu của nhiều tenant. Đây là quyền đặc biệt, không nên được suy ra chỉ từ role tên ADMIN.
+Some systems have support/admin users who need access to multiple tenants' data. This is a privileged permission and should not be inferred merely from a role named `ADMIN`.
 
-Có thể yêu cầu:
+Requirements may include:
 
-- Quyền cross-tenant riêng, ví dụ TENANT_SUPPORT_ACCESS.
-- Lý do truy cập hoặc ticket reference.
-- Chọn tenant tường minh và kiểm tra policy.
-- Giới hạn thời gian hoặc phạm vi dữ liệu.
-- Audit event bắt buộc.
-- Phê duyệt bổ sung cho dữ liệu nhạy cảm.
-- Giao diện hiển thị rõ tenant đang được truy cập.
+- A dedicated cross-tenant permission, such as `TENANT_SUPPORT_ACCESS`.
+- Access reason or ticket reference.
+- Explicit tenant selection and policy validation.
+- Time limits or data scope restrictions.
+- Mandatory audit events.
+- Additional approval for sensitive data.
+- A UI that clearly displays which tenant is currently being accessed.
 
-Không tạo một tenant scope wildcard cho mọi admin theo mặc định. Nếu có chế độ support, hãy biểu diễn rõ trong scope và kiểm tra ở từng service. Mọi truy cập cross-tenant phải có audit trail và được rà soát theo chính sách.
+Never create a wildcard tenant scope for all admins by default. If a support mode exists, represent it explicitly in the scope and verify it in every service. Every cross-tenant access must have an audit trail and be reviewed per policy.
 
-## 20. Audit và observability của quyết định quyền
+## 20. Auditing and Observability of Authorization Decisions
 
-Một log audit hữu ích cần cho biết ai đã yêu cầu hành động gì trong tenant nào và policy nào quyết định cho phép/từ chối.
+A useful audit log shows who requested what action in which tenant and which policy decided allow/deny.
 
-Có thể ghi:
+Fields to record:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| requestId | Định danh request |
-| subjectRef | Principal reference, có thể pseudonymize |
-| tenantId | Tenant được chọn |
-| action | Hành động được yêu cầu |
-| resourceType/resourceRef | Loại và định danh tài nguyên |
-| decision | ALLOW hoặc DENY |
-| policyVersion | Phiên bản policy |
-| reasonCode | Mã lý do có kiểm soát |
-| timestamp | Thời điểm quyết định |
-| sourceService | Thành phần thực hiện quyết định |
+| requestId | Request identifier |
+| subjectRef | Principal reference, optionally pseudonymized |
+| tenantId | Selected tenant |
+| action | Requested action |
+| resourceType/resourceRef | Resource type and identifier |
+| decision | ALLOW or DENY |
+| policyVersion | Policy version |
+| reasonCode | Controlled reason code |
+| timestamp | Decision timestamp |
+| sourceService | Component making the decision |
 
-Không ghi raw access token, refresh token, secret hoặc toàn bộ nội dung tài liệu vào audit log. Tránh log claim nhạy cảm không cần thiết.
+Never write raw access tokens, refresh tokens, secrets, or full document contents into audit logs. Avoid logging sensitive claims unnecessarily.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Authorization allow/deny count theo action.
-- Membership lookup latency và error rate.
-- Tenant filter missing count — mục tiêu bằng 0.
+- Authorization allow/deny counts by action.
+- Membership lookup latency and error rate.
+- Missing tenant filter count — target zero.
 - Cross-tenant access attempt count.
-- Unauthorized document returned count — mục tiêu bằng 0.
-- Policy cache age và invalidation delay.
-- Scope propagation failure.
-- Tool authorization denial.
+- Unauthorized document returned count — target zero.
+- Policy cache age and invalidation delay.
+- Scope propagation failures.
+- Tool authorization denials.
 
-Không dùng tenantId làm metric label có cardinality không giới hạn nếu hệ thống có rất nhiều tenant. Có thể dùng log/trace có kiểm soát hoặc nhóm theo tenant tier thay vì tạo một time series cho từng ID.
+Do not use `tenantId` as an unbounded-cardinality metric label if the system has very many tenants. Use controlled logs/traces or group by tenant tier instead of creating a time series per ID.
 
-## 21. Kiểm thử chống tenant spoofing và truy cập chéo
+## 21. Testing Against Tenant Spoofing and Cross-Tenant Access
 
-Cần kiểm thử cả happy path và negative path. Một request bị từ chối phải bị chặn trước khi retriever hoặc tool truy cập dữ liệu.
+Test both happy paths and negative paths. A denied request must be blocked before any retriever or tool accesses data.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Token hợp lệ, membership Tenant A active | Resolve scope Tenant A |
-| Token của A gửi X-Tenant-ID: B | Từ chối nếu A không có membership B |
-| Token của user thuộc A và B chọn B | Chỉ cho phép nếu membership và policy ở B hợp lệ |
-| Sửa roles trong JSON body | Không thay đổi quyền |
-| Token sai chữ ký/issuer/audience | 401 trước controller |
-| Token hết hạn hoặc chưa có hiệu lực | 401 |
-| Membership vừa bị thu hồi | Từ chối theo freshness policy |
-| User có role nhưng không có resource ACL | Từ chối tài liệu bị hạn chế |
-| Vector filter thiếu tenant | Test phải thất bại |
-| Lexical branch bỏ qua scope | Test phải phát hiện và chặn |
-| Cache query trùng giữa A và B | Không trả cache chéo tenant |
-| Async job nhận tenant payload giả | Worker xác minh lại và từ chối |
-| Conversation ID thuộc user khác | Không đọc history |
-| Admin support truy cập tenant | Yêu cầu quyền riêng và audit |
+| Valid token, active Tenant A membership | Resolve Tenant A scope |
+| A's token sends X-Tenant-ID: B | Deny if A lacks B membership |
+| User belonging to A and B selects B | Allow only if membership and policy in B are valid |
+| Modifying roles in JSON body | No change to permissions |
+| Token with invalid signature/issuer/audience | 401 before controller |
+| Expired or not-yet-valid token | 401 |
+| Recently revoked membership | Deny per freshness policy |
+| User has role but lacks resource ACL | Deny restricted document |
+| Vector filter missing tenant | Test must fail |
+| Lexical branch ignores scope | Test must detect and block |
+| Identical cached query between A and B | Never serve cross-tenant cache |
+| Async job receives spoofed tenant payload | Worker re-verifies and denies |
+| Conversation ID belongs to another user | Do not read history |
+| Support admin accesses tenant | Require dedicated permission and audit |
 
-### Integration test nên kiểm tra điểm chặn
+### Integration Tests Should Verify the Interception Point
 
-Không chỉ assert HTTP 403. Hãy xác minh retriever, repository hoặc tool không được gọi khi authorization thất bại:
+Do not assert only HTTP 403. Verify that the retriever, repository, or tool is never invoked when authorization fails:
 
 ~~~java
 mockMvc.perform(post("/rag/search")
@@ -811,7 +811,7 @@ mockMvc.perform(post("/rag/search")
         .content("""
             {
               "tenantId": "tenant-b",
-              "question": "Tìm chính sách nội bộ"
+              "question": "Find internal policies"
             }
             """))
     .andExpect(status().isForbidden());
@@ -819,79 +819,79 @@ mockMvc.perform(post("/rag/search")
 verifyNoInteractions(vectorStore);
 ~~~
 
-Đây là ví dụ minh họa dùng Spring Security Test. Cấu hình mock JWT không kiểm tra chữ ký thật; cần thêm integration test với test issuer/JWK để xác minh Resource Server thực sự kiểm tra issuer, audience và signature. Test authorization và test token validation là hai lớp khác nhau.
+This is an illustrative example using Spring Security Test. Mock JWT configuration does not test real signature validation; add integration tests with a test issuer/JWK to verify the Resource Server actually checks issuer, audience, and signature. Authorization tests and token validation tests are two distinct layers.
 
-## 22. Lỗi thường gặp
+## 22. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Người dùng đổi header để xem tenant khác | Tin X-Tenant-ID như nguồn quyền | Dùng header chỉ làm tenant selector rồi kiểm tra membership |
-| JWT hợp lệ nhưng quyền đã bị thu hồi | Chỉ tin role claim trong token | Resolve membership/policy hiện tại hoặc giới hạn thời gian stale |
-| Token của ứng dụng khác được chấp nhận | Không kiểm tra audience | Cấu hình audience validator cho resource server |
-| Decode JWT rồi dùng claim ngay | Không xác minh chữ ký và issuer | Dùng Spring Security Resource Server |
-| User thuộc tenant nhưng xem được mọi tài liệu | Chỉ kiểm tra membership, bỏ resource ACL | Kết hợp role, access group và document policy |
-| Vector search an toàn nhưng SQL bị lộ | Chỉ áp filter ở VectorStore | Enforce tenant ở mọi data access path |
-| Cache trả dữ liệu tenant khác | Cache key thiếu scope | Partition cache theo tenant và permission fingerprint |
-| Async task dùng nhầm tenant | Dựa vào ThreadLocal hoặc payload không xác minh | Truyền scope tường minh và revalidate worker |
-| Admin có thể xem mọi tenant không audit | Role admin quá rộng | Quyền support riêng, time-bound và audit |
-| Ingestion gắn tenant từ file upload | Tin metadata do client điều khiển | Gán tenant từ authorized source registry |
-| Test chỉ kiểm tra response 403 | Không kiểm tra retriever đã bị gọi chưa | Assert data layer không có interaction |
-| Permission cache giữ quyền cũ | TTL dài hoặc thiếu invalidation | Version hóa policy và rút ngắn cache lifetime |
+| User changes header to view another tenant | Trusting X-Tenant-ID as permission source | Use header only as tenant selector and verify membership |
+| Valid JWT but permissions were revoked | Trusting only role claims in token | Resolve live membership/policy or bound staleness window |
+| Token from another app accepted | Missing audience check | Configure audience validator on resource server |
+| Decoding JWT and using claims directly | Skipping signature and issuer validation | Use Spring Security Resource Server |
+| User in tenant can view all documents | Checking only membership, skipping resource ACL | Combine roles, access groups, and document policies |
+| Vector search safe but SQL leaks | Applying filter only on VectorStore | Enforce tenant across every data access path |
+| Cache returns another tenant's data | Cache key missing scope | Partition cache by tenant and permission fingerprint |
+| Async task uses wrong tenant | Relying on ThreadLocal or unverified payload | Pass scope explicitly and revalidate in worker |
+| Admin can view all tenants without audit | Overly broad admin role | Dedicated, time-bound, audited support permission |
+| Ingestion tags tenant from uploaded file | Trusting client-controlled metadata | Assign tenant from authorized source registry |
+| Test checks only 403 response | Not verifying whether retriever was called | Assert zero interactions with data layer |
+| Permission cache keeps stale permissions | Long TTL or missing invalidation | Version policies and shorten cache lifetime |
 
-## 23. Bài thực hành: bảo vệ endpoint RAG đa tenant
+## 23. Hands-On Exercise: Securing a Multi-Tenant RAG Endpoint
 
-Xây dựng một ứng dụng thử nghiệm có hai tenant, hai người dùng và một knowledge base chứa tài liệu riêng của mỗi tenant.
+Build a test application with two tenants, two users, and a knowledge base containing tenant-specific documents.
 
-1. Cấu hình Spring Security Resource Server với issuer tin cậy.
-2. Cấu hình audience validator cho API RAG.
-3. Tạo test token cho user A và user B với subject riêng.
-4. Tạo membership store ghi user A thuộc Tenant A, user B thuộc Tenant B.
-5. Tạo service resolve tenant membership và effective permissions.
-6. Định nghĩa TenantScope bất biến, không chứa raw token.
-7. Tạo endpoint nhận tenant selector và câu hỏi.
-8. Xác minh membership trước khi gọi RagSearchService.
-9. Gắn tenant metadata vào Document khi ingestion.
-10. Tạo VectorStore search filter từ TenantScope.
-11. Thêm một lexical retriever và xác nhận cùng scope được áp dụng.
-12. Tạo cache key chứa tenant và authorization scope fingerprint.
-13. Thử gửi tenant B từ token của user A; xác nhận bị từ chối trước retrieval.
-14. Thử sửa role/permission trong body; xác nhận không ảnh hưởng.
-15. Thu hồi membership và kiểm tra request kế tiếp bị từ chối theo policy.
-16. Thử chạy async retrieval và xác nhận scope được truyền đúng.
-17. Ghi audit event cho cả quyết định ALLOW và DENY.
-18. Kiểm tra log không chứa raw token hoặc nội dung nhạy cảm.
+1. Configure Spring Security Resource Server with a trusted issuer.
+2. Configure an audience validator for the RAG API.
+3. Generate test tokens for user A and user B with distinct subjects.
+4. Create a membership store recording user A in Tenant A and user B in Tenant B.
+5. Create a service that resolves tenant membership and effective permissions.
+6. Define an immutable `TenantScope` without raw tokens.
+7. Create an endpoint accepting a tenant selector and a question.
+8. Verify membership before calling `RagSearchService`.
+9. Attach tenant metadata to `Document` objects during ingestion.
+10. Build a `VectorStore` search filter from `TenantScope`.
+11. Add a lexical retriever and confirm the same scope is applied.
+12. Construct cache keys containing tenant and authorization scope fingerprint.
+13. Try sending tenant B using user A's token; confirm rejection before retrieval.
+14. Try modifying role/permission fields in the body; confirm no effect.
+15. Revoke membership and verify the next request is rejected per policy.
+16. Run async retrieval and confirm the scope propagates accurately.
+17. Record audit events for both ALLOW and DENY decisions.
+18. Verify logs do not contain raw tokens or sensitive content.
 
-Bài thực hành đạt khi tenant được resolve từ principal đã xác thực và membership hiện tại; mọi data access path dùng cùng scope; request spoof tenant bị chặn trước retrieval; và audit có thể giải thích vì sao một hành động được cho phép hoặc từ chối.
+The exercise succeeds when tenants are resolved from the authenticated principal and live membership; every data access path enforces the same scope; tenant-spoofing requests are blocked before retrieval; and audits explain why an action was allowed or denied.
 
-## 24. Checklist trước khi phát hành
+## 24. Pre-Release Checklist
 
-- [ ] Resource Server xác minh chữ ký, issuer và thời hạn token.
-- [ ] Audience được kiểm tra cho đúng API.
-- [ ] Không tự decode JWT rồi tin claim.
-- [ ] Principal dùng issuer và subject ổn định.
-- [ ] Tenant từ request chỉ được coi là tenant selector.
-- [ ] Membership được kiểm tra phía server.
-- [ ] Có chiến lược xử lý membership và permission bị thu hồi.
-- [ ] Effective permissions được tính theo tenant, role và resource policy.
-- [ ] Authorization mặc định từ chối nếu không có rule cho phép.
-- [ ] TenantScope là object nội bộ bất biến, không chứa token.
-- [ ] Service kiểm tra permission theo action.
-- [ ] VectorStore và lexical retriever đều áp dụng tenant filter.
-- [ ] Database read/update/delete có tenant condition.
-- [ ] Ingestion gán tenant metadata từ nguồn được xác minh.
-- [ ] Reranker, tool, export và citation resolver nhận cùng scope.
-- [ ] Async worker xác minh lại quyền theo chính sách.
-- [ ] Cache key chứa tenant và authorization scope fingerprint.
-- [ ] Conversation ACL được kiểm tra riêng với tenant ACL.
-- [ ] Cross-tenant admin có quyền riêng, giới hạn và audit.
-- [ ] Audit ghi decision và policy version nhưng không lưu secret.
-- [ ] Integration test kiểm tra data layer không bị gọi khi bị từ chối.
-- [ ] Có test token signature, issuer, audience và expiry.
-- [ ] Có kiểm thử tenant spoofing, cache isolation và async propagation.
+- [ ] Resource Server verifies token signature, issuer, and expiration.
+- [ ] Audience is validated for the exact API.
+- [ ] JWTs are never manually decoded and trusted without verification.
+- [ ] Principals use stable issuer and subject identifiers.
+- [ ] Request-supplied tenant is treated solely as a tenant selector.
+- [ ] Membership is verified server-side.
+- [ ] Strategy exists for revoked memberships and permissions.
+- [ ] Effective permissions are computed from tenant, roles, and resource policies.
+- [ ] Authorization denies by default when no allow rule matches.
+- [ ] `TenantScope` is an internal immutable object containing no tokens.
+- [ ] Services enforce action-level permissions.
+- [ ] Both `VectorStore` and lexical retrievers apply the tenant filter.
+- [ ] Database reads, updates, and deletes include tenant conditions.
+- [ ] Ingestion assigns tenant metadata from a verified source.
+- [ ] Rerankers, tools, exports, and citation resolvers receive the same scope.
+- [ ] Async workers re-verify permissions per policy.
+- [ ] Cache keys include tenant and authorization scope fingerprint.
+- [ ] Conversation ACLs are checked separately from tenant ACLs.
+- [ ] Cross-tenant admins have dedicated, scoped, and audited permissions.
+- [ ] Audits record decisions and policy versions without storing secrets.
+- [ ] Integration tests verify the data layer is not called on denial.
+- [ ] Tests verify token signature, issuer, audience, and expiry.
+- [ ] Tests cover tenant spoofing, cache isolation, and async propagation.
 
-Danh tính đã xác minh cho biết ai đang gọi; membership cho biết người đó có thuộc tenant; authorization policy quyết định họ được làm gì. Trong SPRING_AI_RAG, hãy thực hiện ba bước này ở phía server rồi tạo TenantScope để truyền đến mọi thành phần truy cập dữ liệu. Khi tenant và quyền không phụ thuộc vào header, body hoặc lời model tự khai, ứng dụng có thể phục vụ nhiều tổ chức trên cùng hạ tầng mà vẫn kiểm soát được truy xuất, hội thoại, cache, tool và citation.
+A verified identity tells you who is calling; membership tells you whether they belong to the tenant; authorization policy decides what they may do. In SPRING_AI_RAG, execute these three steps on the server and create a `TenantScope` to pass to every data-access component. When tenant and permissions never depend on headers, bodies, or model claims, the application can serve multiple organizations on shared infrastructure while maintaining strict control over retrieval, conversations, caches, tools, and citations.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
 - Spring Security Reference — OAuth 2.0 Resource Server JWT: https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html
 - Spring Security Reference — Authorization: https://docs.spring.io/spring-security/reference/servlet/authorization/index.html
@@ -900,4 +900,3 @@ Danh tính đã xác minh cho biết ai đang gọi; membership cho biết ngư�
 - Spring AI Reference — Vector Stores and Metadata Filters: https://docs.spring.io/spring-ai/reference/api/vectordbs.html
 - OAuth 2.0 Security Best Current Practice (RFC 9700): https://www.rfc-editor.org/rfc/rfc9700
 - OpenID Connect Core 1.0: https://openid.net/specs/openid-connect-core-1_0.html
-

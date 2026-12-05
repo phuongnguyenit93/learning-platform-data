@@ -1,97 +1,97 @@
-# Gọi tên dịch vụ bằng HTTP client đã tích hợp LoadBalancer
+# Calling Service Names with a LoadBalancer-Integrated HTTP Client
 
-## Mục tiêu và bối cảnh
+## Goal and context
 
-Trong chương **Cân bằng tải** của module **SPRING_CLOUD_KUBERNETES**, ứng dụng có thể gọi một dịch vụ bằng tên logic thay vì gắn cố định IP của từng Pod:
-
-~~~text
-http://catalog-api/products/42
-~~~
-
-HTTP client đã tích hợp Spring Cloud LoadBalancer sẽ sử dụng tên `catalog-api` để tìm ứng viên, chọn đích và gửi request. Bài này hướng dẫn cấu hình client, sử dụng đúng bean và kiểm tra đường gọi thực tế.
-
-Ví dụ dùng ứng dụng `order-service` gọi Kubernetes Service `catalog-api` trong namespace `demo`. Các Pod đích phục vụ HTTP trên cổng `8080`. IP và kết quả trả về trong bài chỉ là minh họa.
-
-Ví dụ chính dùng Java 17 và `RestClient`. Dự án cần bộ phiên bản Spring Boot/Spring Cloud tương thích, có Spring Framework từ 6.1 trở lên và phiên bản Spring Cloud hỗ trợ tích hợp LoadBalancer với `RestClient.Builder`. Phần `WebClient` là lựa chọn cho luồng reactive.
-
-## 1. Một URL, hai cách xử lý tên rất khác nhau
-
-Xét cùng URL:
+In the **Load Balancing** chapter of the **SPRING_CLOUD_KUBERNETES** module, an application can call a service by a logical name instead of hardcoding individual Pod IPs:
 
 ~~~text
 http://catalog-api/products/42
 ~~~
 
-| Client thực hiện lời gọi | Cách hiểu phần host |
+An HTTP client integrated with Spring Cloud LoadBalancer uses the name `catalog-api` to find candidates, pick a target, and send the request. This lesson walks through configuring the client, using the proper bean, and verifying the live call path.
+
+The examples use the `order-service` application calling the `catalog-api` Kubernetes Service in the `demo` namespace. Target Pods serve HTTP on port `8080`. IPs and returned responses in the lesson are illustrative only.
+
+The primary example uses Java 17 and `RestClient`. The project needs a compatible Spring Boot/Spring Cloud version set, with Spring Framework 6.1 or newer and a Spring Cloud version supporting LoadBalancer integration with `RestClient.Builder`. The `WebClient` section covers the reactive option.
+
+## 1. One URL, two very different ways of handling the name
+
+Consider the same URL:
+
+~~~text
+http://catalog-api/products/42
+~~~
+
+| Client making the call | How the host part is interpreted |
 | --- | --- |
-| HTTP client thông thường | Host cần được resolver/DNS xử lý |
-| HTTP client đã tích hợp Spring Cloud LoadBalancer | Tên dịch vụ để LoadBalancer lấy và chọn đích |
+| Regular HTTP client | Hostname to be handled by resolver/DNS |
+| Spring Cloud LoadBalancer-integrated HTTP client | Service name for LoadBalancer to look up and select a target |
 
-Trong Kubernetes, HTTP client thông thường có thể phân giải `catalog-api` thành ClusterIP nếu namespace và DNS phù hợp. Request vẫn thành công, nhưng đó chưa phải bằng chứng Spring Cloud LoadBalancer đã chọn một instance.
+In Kubernetes, a regular HTTP client may resolve `catalog-api` to a ClusterIP if namespace and DNS match. The request still succeeds, yet that is not proof that Spring Cloud LoadBalancer selected an instance.
 
-Với client đã tích hợp, tên logic được xử lý trước khi transport kết nối tới đích được chọn:
+With an integrated client, the logical name is resolved before the transport connects to the chosen target:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Mã nghiệp vụ
-    participant Client as HTTP client tích hợp LoadBalancer
+    participant App as Business code
+    participant Client as LoadBalancer-integrated HTTP client
     participant LB as Spring Cloud LoadBalancer
-    participant Source as Nguồn danh sách instance
-    participant Target as Đích được chọn
+    participant Source as Instance list source
+    participant Target as Selected target
     App->>Client: GET http://catalog-api/products/42
-    Client->>LB: Chọn đích cho catalog-api
-    LB->>Source: Lấy danh sách ứng viên
-    Source-->>LB: host, port và metadata
-    LB-->>Client: Một instance được chọn
+    Client->>LB: Pick target for catalog-api
+    LB->>Source: Get candidate list
+    Source-->>LB: host, port, and metadata
+    LB-->>Client: One selected instance
     Client->>Target: GET /products/42
-    Target-->>Client: Phản hồi HTTP
-    Client-->>App: Dữ liệu sản phẩm
+    Target-->>Client: HTTP response
+    Client-->>App: Product data
 ~~~
 
-Trong mô hình này, cần đủ ba phần: **HTTP client được tích hợp, LoadBalancer có mặt và nguồn ứng viên hoạt động**. Chỉ có một trong ba chưa đủ.
+In this model, all three parts are required: **an integrated HTTP client, LoadBalancer present, and a working candidate source**. Having just one of the three is not enough.
 
-Spring Cloud Commons hỗ trợ client tích hợp qua `@LoadBalanced` cho các loại client tương ứng; URL dùng tên dịch vụ logic để tạo địa chỉ gọi thực tế. [Tài liệu tích hợp HTTP client của Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html)
+Spring Cloud Commons supports integrated clients via `@LoadBalanced` for the respective client types; URLs use logical service names to build the actual target address. [Spring Cloud Commons HTTP client integration docs](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html)
 
-## 2. POD và SERVICE quyết định đích mà client chọn
+## 2. POD and SERVICE decide the target selected by the client
 
-Spring Cloud Kubernetes LoadBalancer có hai chế độ:
+Spring Cloud Kubernetes LoadBalancer has two modes:
 
-| Chế độ | Ý nghĩa trong đường gọi |
+| Mode | Meaning in the call path |
 | --- | --- |
-| `POD` | Dùng DiscoveryClient để tìm instance cho tên dịch vụ và chọn đích từ danh sách đó |
-| `SERVICE` | Tìm Kubernetes Service phù hợp và tạo đích theo tên DNS cùng cổng Service |
+| `POD` | Uses DiscoveryClient to find instances for the service name and picks a target from that list |
+| `SERVICE` | Finds the matching Kubernetes Service and constructs the target from its DNS name and Service port |
 
-Trong ví dụ POD:
+In the POD example:
 
 ~~~text
-URL logic:
+Logical URL:
 http://catalog-api/products/42
 
-Ứng viên:
+Candidates:
 10.42.1.21:8080
 10.42.2.35:8080
 
-Một đích sau lựa chọn:
+One target after selection:
 http://10.42.2.35:8080/products/42
 ~~~
 
-Trong mô hình SERVICE, đích có thể có dạng:
+In the SERVICE model, the target can look like:
 
 ~~~text
 http://catalog-api.demo.svc.cluster.local:8080/products/42
 ~~~
 
-Sau đó cơ chế Service của Kubernetes tham gia chuyển tiếp tới backend. Miền `cluster.local` ở đây là giả định; cụm có thể dùng miền khác. [Tài liệu Kubernetes LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html)
+Kubernetes Service networking then participates in forwarding to a backend. The `cluster.local` domain here is assumed; a cluster may use another domain. [Kubernetes LoadBalancer documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html)
 
-Hai chế độ không đồng nghĩa Spring luôn lựa chọn trực tiếp từng Pod. Muốn giải thích phân phối request, phải biết chế độ và đích thực tế được tạo ra.
+The two modes do not mean Spring always selects individual Pods directly. To explain request distribution, you must know the active mode and the actual generated target.
 
-Cũng cần phân biệt `type: LoadBalancer` của Kubernetes Service với Spring Cloud LoadBalancer. Một bên là cách Kubernetes công bố Service qua hạ tầng tương ứng; bên kia là thành phần lựa chọn đích trong ứng dụng Spring. Ví dụ trong bài dùng Service loại ClusterIP.
+Also distinguish Kubernetes Service `type: LoadBalancer` from Spring Cloud LoadBalancer. One is how Kubernetes exposes a Service via cluster infrastructure; the other is the target-selection component inside a Spring application. The examples in this lesson use a ClusterIP Service.
 
-## 3. Chuẩn bị dịch vụ và nguồn discovery
+## 3. Preparing the service and discovery source
 
-### 3.1. Service đích
+### 3.1. Target Service
 
-Giả định đã có các Pod `catalog-api` mang label `app: catalog-api`, lắng nghe `8080` và triển khai API sản phẩm. Service có thể được khai báo:
+Assume `catalog-api` Pods already exist with label `app: catalog-api`, listening on `8080` and serving the product API. The Service can be declared as:
 
 ~~~yaml
 apiVersion: v1
@@ -109,13 +109,13 @@ spec:
       targetPort: 8080
 ~~~
 
-Manifest này chỉ tạo đối tượng Service; nó không tự tạo ứng dụng đích.
+This manifest creates only the Service object; it does not create the target application by itself.
 
-Tên logic trong URL là `metadata.name` của Service mà discovery tìm thấy. Không mặc định lấy tên Deployment hoặc `spring.application.name` của ứng dụng đích nếu các giá trị đó khác tên Service.
+The logical name in the URL is the `metadata.name` of the Service discovered. Do not assume the Deployment name or the target application's `spring.application.name` is used if those values differ from the Service name.
 
-### 3.2. Dependency phía gọi
+### 3.2. Caller-side dependencies
 
-Ví dụ chọn triển khai Fabric8 của Kubernetes LoadBalancer và Spring MVC cho ứng dụng gọi:
+The example chooses the Fabric8 Kubernetes LoadBalancer implementation and Spring MVC for the caller application:
 
 ~~~xml
 <dependency>
@@ -129,7 +129,7 @@ Ví dụ chọn triển khai Fabric8 của Kubernetes LoadBalancer và Spring MV
 </dependency>
 ~~~
 
-Version phải được quản lý bởi bộ dependency tương thích của dự án. Nếu dùng Kubernetes Java Client, chọn starter tương ứng:
+Versions must be managed by the project's compatible dependency set. If using Kubernetes Java Client, select the corresponding starter:
 
 ~~~xml
 <dependency>
@@ -138,11 +138,11 @@ Version phải được quản lý bởi bộ dependency tương thích của d�
 </dependency>
 ~~~
 
-Hai starter Kubernetes trên là hai lựa chọn triển khai; không thêm cả hai theo thói quen. Kiểm tra dependency thực tế để bảo đảm có LoadBalancer và discovery cần thiết, tránh nhiều triển khai cùng được kích hoạt ngoài ý muốn.
+These two Kubernetes starters are two implementation options; do not add both out of habit. Inspect actual dependencies to verify LoadBalancer and required discovery are present while avoiding multiple implementations activating unintentionally.
 
-Nếu kiến trúc dùng HTTP DiscoveryClient qua Discovery Server, nguồn discovery và dependency sẽ khác ví dụ Fabric8 trực tiếp này. Cần bảo đảm LoadBalancer lấy đúng danh sách từ nguồn đã chọn; không tự thêm một Kubernetes client trực tiếp chỉ để sửa mọi lỗi của đường HTTP discovery.
+If the architecture uses HTTP DiscoveryClient via Discovery Server, the discovery source and dependencies will differ from this direct Fabric8 example. Ensure LoadBalancer pulls the list from the intended source; do not add a direct Kubernetes client just to patch over every issue on the HTTP discovery path.
 
-### 3.3. Cấu hình minh họa
+### 3.3. Illustrative configuration
 
 ~~~yaml
 spring:
@@ -161,19 +161,19 @@ spring:
         mode: POD
 ~~~
 
-Cấu hình chọn namespace `demo`, nguồn EndpointSlice ở phiên bản hỗ trợ và cổng chính có tên `http`. ServiceAccount của ứng dụng đọc trực tiếp Kubernetes API phải có quyền tương ứng với Service, EndpointSlice và những tài nguyên khác mà tính năng được bật yêu cầu.
+The configuration selects namespace `demo`, EndpointSlice on supported versions, and primary port name `http`. The ServiceAccount of an application reading the Kubernetes API directly must have permissions covering Services, EndpointSlices, and any other resources required by enabled features.
 
-Nếu chuyển sang Endpoints, quyền và cấu hình phải phù hợp với nguồn đó. Nếu dùng Discovery Server, cấu hình phạm vi đọc Kubernetes và quyền đọc nguồn nằm ở server. [Tài liệu Kubernetes DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
+If switching to Endpoints, permissions and config must match that source. If using Discovery Server, Kubernetes read scope and read permissions live on the server. [Kubernetes DiscoveryClient documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
 
-Ví dụ giả định ứng dụng chạy trong môi trường kích hoạt cấu hình Kubernetes phù hợp. Laptop đọc được danh sách PodIP qua API không có nghĩa mạng của laptop gọi được các IP đó.
+The example assumes the application runs in an environment activating the proper Kubernetes configuration. A laptop being able to read PodIPs through the API does not mean the laptop's network can call those IPs.
 
-## 4. Ví dụ chính: RestClient đã tích hợp LoadBalancer
+## 4. Primary example: LoadBalancer-integrated RestClient
 
-`RestClient` là HTTP client đồng bộ. `WebClient` phục vụ mô hình reactive; `RestTemplate` xuất hiện trong nhiều hệ thống cũ. Chọn theo bộ phiên bản và mô hình xử lý của ứng dụng. [Tài liệu REST client của Spring Framework](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html)
+`RestClient` is a synchronous HTTP client. `WebClient` serves reactive flows; `RestTemplate` appears in many legacy systems. Choose according to the application's framework version and processing model. [Spring Framework REST clients documentation](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html)
 
-### 4.1. Khai báo builder do Spring quản lý
+### 4.1. Declaring Spring-managed builders
 
-Tạo configuration trong package thuộc phạm vi component scan:
+Create a configuration class inside a package covered by component scan:
 
 ~~~java
 package example.catalog;
@@ -201,13 +201,13 @@ public class HttpClientsConfiguration {
 }
 ~~~
 
-`@LoadBalanced` đánh dấu builder cần được hạ tầng Spring tích hợp LoadBalancer. Builder còn lại dành cho URL được gọi theo resolver/DNS thông thường. `@Primary` chọn builder thông thường khi có injection không chỉ định qualifier; mã gọi nội bộ vẫn phải chỉ định rõ bean cần dùng.
+`@LoadBalanced` marks the builder for Spring's LoadBalancer infrastructure integration. The other builder is for URLs resolved through standard DNS/resolvers. `@Primary` selects the regular builder when injection omits a qualifier; internal calling code must explicitly specify the bean to use.
 
-Ví dụ giữ cấu hình tối thiểu để làm rõ đường gọi. Với ứng dụng thực tế, kết hợp các cơ chế cấu hình builder của Spring Boot phù hợp phiên bản để giữ timeout, observability và customizer cần thiết.
+The example keeps configuration minimal to highlight the call path. In real applications, integrate Spring Boot's builder customization mechanisms for your version to retain timeouts, observability, and necessary customizers.
 
-Không tạo mới builder ngoài container rồi kỳ vọng annotation ở một nơi khác sẽ tự áp dụng cho nó.
+Do not instantiate a new builder outside the container and expect an annotation elsewhere to apply to it automatically.
 
-### 4.2. Tạo client nghiệp vụ từ đúng builder
+### 4.2. Building the business client from the right builder
 
 ~~~java
 package example.catalog;
@@ -239,7 +239,7 @@ public class CatalogClient {
 }
 ~~~
 
-Đối tượng dữ liệu:
+Data record:
 
 ~~~java
 package example.catalog;
@@ -248,7 +248,7 @@ public record Product(long id, String name) {
 }
 ~~~
 
-Giả định API đích có contract:
+Assume the target API has the contract:
 
 ~~~http
 GET /products/42
@@ -257,21 +257,21 @@ GET /products/42
 ~~~json
 {
   "id": 42,
-  "name": "Bàn phím"
+  "name": "Keyboard"
 }
 ~~~
 
-Các điểm chính:
+Key points:
 
-- Constructor nhận builder đã được Spring quản lý và tích hợp.
-- `@Qualifier` chỉ đích danh builder nội bộ.
-- `clone()` tạo builder cho cấu hình client cụ thể, tránh sửa base URL trên builder dùng chung.
-- `baseUrl("http://catalog-api")` giữ tên logic của Service.
-- `/products/{id}` là đường dẫn API nghiệp vụ, không phải đường dẫn discovery.
+- The constructor receives a Spring-managed, integrated builder.
+- `@Qualifier` explicitly selects the internal builder.
+- `clone()` creates a builder for this specific client configuration, avoiding mutating the base URL on the shared builder.
+- `baseUrl("http://catalog-api")` keeps the Service's logical name.
+- `/products/{id}` is the business API path, not a discovery path.
 
-Không tạo mới `RestClient` cho từng request. Ví dụ tạo một client dùng lại trong component.
+Do not instantiate a new `RestClient` per request. The example creates a single reusable client inside the component.
 
-### 4.3. Gọi từ controller phía order-service
+### 4.3. Calling from the order-service controller
 
 ~~~java
 package example.catalog;
@@ -296,26 +296,26 @@ public class ProductLookupController {
 }
 ~~~
 
-Ứng dụng cần lớp khởi động Spring Boot thông thường quét được package `example.catalog` cùng cấu hình discovery tương ứng.
+The application needs a standard Spring Boot entry class that scans package `example.catalog` along with the corresponding discovery configuration.
 
-Khi người dùng gọi `GET /demo/products/42` vào `order-service`:
+When a user sends `GET /demo/products/42` to `order-service`:
 
 ~~~text
 ProductLookupController
     -> CatalogClient
-    -> RestClient đã tích hợp
-    -> LoadBalancer chọn đích cho catalog-api
-    -> GET /products/42 tới đích
-    -> giải mã JSON thành Product
+    -> integrated RestClient
+    -> LoadBalancer chooses target for catalog-api
+    -> GET /products/42 to target
+    -> deserializes JSON into Product
 ~~~
 
-Đoạn mã chưa bổ sung chính sách lỗi nghiệp vụ riêng. Mục đích là thể hiện đường gọi thành công và nơi diễn ra lựa chọn đích.
+The snippet does not yet add specific business error policies. Its purpose is to demonstrate a successful call path and where target selection occurs.
 
-## 5. Phương án WebClient cho luồng reactive
+## 5. WebClient option for reactive flows
 
-Nếu dùng `WebClient`, dự án cần WebFlux client và Spring Cloud LoadBalancer phù hợp. Có thể dùng webflux starter theo kiến trúc dự án; việc dùng `WebClient` không tự buộc toàn bộ server phải đổi sang mô hình reactive.
+If using `WebClient`, the project needs WebFlux client support and compatible Spring Cloud LoadBalancer integration. You can include the webflux starter per project architecture; using `WebClient` does not automatically force the entire server to switch to the reactive model.
 
-Khai báo builder:
+Builder declaration:
 
 ~~~java
 package example.catalog;
@@ -336,7 +336,7 @@ public class ReactiveHttpClientsConfiguration {
 }
 ~~~
 
-Client nghiệp vụ:
+Business client:
 
 ~~~java
 package example.catalog;
@@ -370,15 +370,15 @@ public class ReactiveCatalogClient {
 }
 ~~~
 
-Nếu dùng trong controller reactive, trả `Mono<Product>` để framework thực hiện subscription theo luồng xử lý. Chỉ tạo một `Mono` rồi bỏ đi không đồng nghĩa request HTTP đã được gửi.
+If used in a reactive controller, return `Mono<Product>` so the framework manages subscription along the execution flow. Merely creating a `Mono` and discarding it does not send the HTTP request.
 
-Không gọi `block()` trên event loop để biến ví dụ thành đồng bộ. Nếu cần mô hình đồng bộ, dùng client đồng bộ ở nơi phù hợp.
+Do not call `block()` on the event loop to turn the example synchronous. If you need a synchronous model, use a synchronous client in the appropriate place.
 
-Đây là lựa chọn thay thế cho `CatalogClient` chính khi xây luồng gọi tương ứng. Không cần triển khai cả hai chỉ để gọi cùng một API.
+This is an alternative to the primary `CatalogClient` when building a reactive call flow. There is no need to implement both just to call the same API.
 
-### Nhận diện RestTemplate trong mã hiện có
+### Recognizing RestTemplate in existing code
 
-Với dự án đang dùng `RestTemplate`, nguyên tắc tương tự là tạo bean được đánh dấu `@LoadBalanced` và inject đúng bean:
+For projects currently using `RestTemplate`, the same principle applies: define a bean annotated with `@LoadBalanced` and inject the right bean:
 
 ~~~java
 @Bean("internalRestTemplate")
@@ -388,7 +388,7 @@ public RestTemplate internalRestTemplate() {
 }
 ~~~
 
-Đoạn trên đặt trong lớp `@Configuration`, dùng `RestTemplate` từ `org.springframework.web.client` cùng các annotation đã nêu. Lời gọi có dạng:
+The snippet sits inside a `@Configuration` class, using `RestTemplate` from `org.springframework.web.client` with the annotations shown. A call looks like:
 
 ~~~java
 restTemplate.getForObject(
@@ -397,53 +397,53 @@ restTemplate.getForObject(
         id);
 ~~~
 
-Chọn hướng dùng mới và lộ trình nâng cấp theo phiên bản framework của dự án. Tránh sao chép nhiều cơ chế client khi chỉ một cơ chế đáp ứng yêu cầu.
+Choose newer clients and upgrade paths based on the project's framework version. Avoid duplicating multiple client mechanisms when a single mechanism meets requirements.
 
-## 6. Tên dịch vụ, namespace, cổng và đường dẫn phải đúng
+## 6. Service name, namespace, port, and path must be right
 
-### 6.1. Tên logic không mặc nhiên là FQDN
+### 6.1. A logical name is not an FQDN by default
 
-Với ví dụ discovery, dùng:
+For the discovery example, use:
 
 ~~~text
 http://catalog-api/products/42
 ~~~
 
-Không mặc định đổi thành:
+Do not blindly change it to:
 
 ~~~text
 http://catalog-api.demo.svc.cluster.local/products/42
 ~~~
 
-rồi kỳ vọng LoadBalancer vẫn tra tên `catalog-api`. Với client đã tích hợp, phần host có thể được lấy làm service ID nguyên vẹn; chuỗi FQDN đó không tự được tách thành Service và namespace như resolver Kubernetes.
+and expect LoadBalancer to still look up `catalog-api`. With an integrated client, the entire host portion can be taken verbatim as the service ID; that FQDN string is not automatically split into Service and namespace like a Kubernetes resolver.
 
-Để chọn namespace, cấu hình nguồn discovery đúng phạm vi. Nếu muốn gọi một FQDN bằng DNS thông thường, sử dụng client phù hợp với đường gọi đó.
+To select a namespace, configure the discovery source with the proper scope. If you want to call an FQDN via standard DNS, use a client suited to that call path.
 
-### 6.2. Không gắn cố định PodIP
+### 6.2. Do not hardcode a PodIP
 
-URL sau bỏ qua ý nghĩa tra cứu Service mong muốn:
+The following URL bypasses the intended Service lookup:
 
 ~~~text
 http://10.42.1.21:8080/products/42
 ~~~
 
-Nếu dùng client thông thường, nó gắn vào một Pod cụ thể và không tự theo việc Pod được thay thế. Nếu dùng client LoadBalancer, host IP còn có thể bị hiểu thành service ID cần tìm.
+With a regular client, it pins calls to a specific Pod and will not follow Pod replacements. With a LoadBalancer client, the IP host may even be treated as a service ID to look up.
 
-Dùng địa chỉ cụ thể chỉ khi đó là chủ đích của thao tác chẩn đoán hoặc thiết kế, với đúng loại client.
+Use a concrete address only when intentionally diagnosing or by design, with the matching client type.
 
-### 6.3. Cổng lấy từ đâu?
+### 6.3. Where does the port come from?
 
-Trong chế độ POD, cần quan sát `host:port` của instance được discovery cung cấp. Trong chế độ SERVICE, cổng Service được lựa chọn theo cấu hình tương ứng.
+In POD mode, inspect `host:port` of the instance supplied by discovery. In SERVICE mode, the Service port is chosen by its corresponding config.
 
-Ví dụ Service `port: 80` và `targetPort: 8080` không có nghĩa bạn phải thêm `:80` vào mọi URL logic hoặc mọi URL PodIP. Điểm kết nối thực tế quyết định cổng hợp lệ.
+A Service with `port: 80` and `targetPort: 8080` does not mean you must append `:80` to every logical URL or every PodIP URL. The actual connection endpoint determines the valid port.
 
-Ở bài này, cả Service và backend đều dùng `8080` để tránh trộn vấn đề lựa chọn cổng vào ví dụ tích hợp client. Khi có nhiều cổng, đặt tên và cấu hình chọn cổng rõ ràng.
+In this lesson, both Service and backend use `8080` to avoid mixing port-selection issues into the client integration example. When multiple ports exist, configure explicit port names and selection rules.
 
-### 6.4. Đường dẫn và query vẫn là contract nghiệp vụ
+### 6.4. Path and query remain part of the business contract
 
-LoadBalancer xử lý việc chọn đích, không tự biết API phải là `/products/42` hay `/api/v1/products/42`. Sai đường dẫn vẫn có thể gây 404 sau khi đã chọn instance thành công.
+LoadBalancer handles target selection; it does not know whether the API path is `/products/42` or `/api/v1/products/42`. A wrong path still produces 404 after successfully choosing an instance.
 
-Dùng URI template và cơ chế tạo URI của client để truyền giá trị, thay vì nối chuỗi không kiểm soát:
+Use URI templates and the client's URI-building mechanism to pass values instead of uncontrolled string concatenation:
 
 ~~~java
 restClient.get()
@@ -452,11 +452,11 @@ restClient.get()
         .body(Product.class);
 ~~~
 
-Đây là biến thể lời gọi nếu API đích hỗ trợ query `currency`.
+This is a call variant when the target API supports a `currency` query parameter.
 
-## 7. Những cách vô tình bỏ qua hoặc dùng sai tích hợp
+## 7. Ways integration is accidentally bypassed or misused
 
-### Tạo client mới ngay trong phương thức nghiệp vụ
+### Creating a new client inside a business method
 
 ~~~java
 RestClient client = RestClient.create();
@@ -466,59 +466,59 @@ return client.get()
         .body(Product.class);
 ~~~
 
-Đây là phản ví dụ so với cấu hình ở phần trước: client mới này không được tạo từ builder nội bộ đã tích hợp. Request có thể thành công nhờ DNS, khiến lỗi tích hợp bị che khuất.
+This is an anti-example compared to the earlier configuration: this new client is not built from the integrated internal builder. Requests may succeed via DNS, hiding the integration mistake.
 
-### Đặt annotation trên một phương thức tùy ý
+### Placing the annotation on an arbitrary method
 
-`@LoadBalanced` không phải lệnh cho mọi URL trong ứng dụng. Việc đánh dấu một phương thức nghiệp vụ hoặc có annotation ở một client khác không biến client được tạo thủ công thành client LoadBalancer.
+`@LoadBalanced` is not a global directive for every URL in the application. Annotating a business method or putting the annotation on a different client does not convert a manually constructed client into a LoadBalancer client.
 
-### Inject nhầm builder
+### Injecting the wrong builder
 
-Nếu có builder nội bộ và builder thông thường, injection không rõ ràng có thể chọn builder `@Primary`. Với cấu hình trong bài, đó là builder bên ngoài, nên lời gọi nội bộ cần qualifier.
+When both an internal builder and a regular builder exist, unqualified injection may select the `@Primary` builder. With this lesson's config, that is the external builder, so internal callers require a qualifier.
 
-### Gọi URL bên ngoài bằng client nội bộ
+### Calling an external URL with the internal client
 
 ~~~text
 https://api.partner.example/payments
 ~~~
 
-Nếu đưa URL này qua client LoadBalancer, host có thể bị coi là service ID `api.partner.example`. Discovery không nhất thiết có ID đó, dù DNS của host hoạt động bình thường.
+If this URL passes through a LoadBalancer client, the host may be treated as service ID `api.partner.example`. Discovery will not necessarily have that ID, even when host DNS resolves normally.
 
-Dùng client thông thường cho URL bên ngoài, trừ khi kiến trúc đã chủ động đăng ký và định tuyến tên đó qua discovery.
+Use a regular client for external URLs unless the architecture intentionally registers and routes that name through discovery.
 
-### Làm mất interceptor hoặc filter trong khi tùy biến
+### Dropping interceptors or filters during customization
 
-Việc thay danh sách interceptor/filter bằng một danh sách mới có thể làm mất tích hợp đã có. Khi bổ sung authentication, logging, timeout hoặc tracing, cần giữ các thành phần LoadBalancer và kiểm chứng đường chọn đích sau thay đổi.
+Replacing the interceptor/filter list with a new list can strip existing integration. When adding authentication, logging, timeouts, or tracing, preserve the LoadBalancer components and re-verify the target-selection path after changes.
 
-## 8. Lựa chọn đích không thay thế readiness, timeout và xử lý lỗi
+## 8. Target selection does not replace readiness, timeouts, and error handling
 
-Một lần gọi qua LoadBalancer vẫn có thể thất bại tại các bước khác nhau:
+A call routed through LoadBalancer can still fail at various steps:
 
-| Dấu hiệu | Tầng cần xem trước |
+| Symptom | Layer to inspect first |
 | --- | --- |
-| Không có instance cho tên dịch vụ | Tên logic, namespace, bộ lọc, RBAC và dữ liệu discovery |
-| UnknownHostException của tên logic | Client chưa đi qua tích hợp, hoặc đích được chọn thực sự dùng DNS và DNS lỗi |
-| Connection refused tới PodIP | Cổng, tiến trình ứng dụng và vòng đời Pod |
-| Connect/read timeout | Đường mạng, tài nguyên và thời gian phản hồi đích |
-| HTTP 404 | Đích đã nhận request nhưng contract đường dẫn có thể sai |
-| HTTP 401/403 từ ứng dụng đích | Authentication/authorization của API nghiệp vụ |
-| Lỗi giải mã JSON | Contract dữ liệu hoặc nội dung trả về không đúng kỳ vọng |
+| No instances for service name | Logical name, namespace, filters, RBAC, and discovery data |
+| UnknownHostException on logical name | Client bypassed integration, or selected target uses DNS and DNS failed |
+| Connection refused to PodIP | Port, application process, and Pod lifecycle |
+| Connect/read timeout | Network path, resources, and target response time |
+| HTTP 404 | Target received request, but path contract may be wrong |
+| HTTP 401/403 from target application | Business API authentication/authorization |
+| JSON deserialization error | Data contract or returned payload differs from expectations |
 
-Kiểu exception hoặc HTTP status khi không tìm được instance có thể khác giữa client và phiên bản. Giữ nguyên nhân lỗi để chẩn đoán; không biến mọi lỗi thành `null` hoặc danh sách rỗng.
+The exception type or HTTP status when no instance is found can vary across clients and versions. Preserve the root cause for diagnostics; do not turn every error into `null` or an empty list.
 
-Readiness giúp nguồn discovery loại bớt backend chưa sẵn sàng theo chính sách, nhưng dữ liệu cập nhật có độ trễ. Một Pod vừa bị dừng vẫn có thể xuất hiện trong một bản danh sách cũ. Phải kết hợp cập nhật discovery, timeout và hành vi shutdown phù hợp.
+Readiness lets the discovery source exclude unready backends per policy, yet data updates carry latency. A recently stopped Pod may still appear in a stale list. Combine discovery updates, timeouts, and proper shutdown behavior.
 
-Cần đặt timeout cho transport thực tế mà client dùng. `@LoadBalanced` không tự tạo một ngân sách thời gian chờ phù hợp với nghiệp vụ.
+Configure timeouts on the actual transport used by the client. `@LoadBalanced` does not automatically create a business-appropriate timeout budget.
 
-Retry cũng là cấu hình riêng. Không suy ra request thất bại sẽ luôn được chuyển sang Pod khác. Nếu bật retry, giới hạn số lần thử, tổng thời gian và loại lỗi; với thao tác tạo đơn hoặc thanh toán, phải xét tính idempotent để tránh lặp tác dụng nghiệp vụ.
+Retry is also a separate configuration. Do not assume a failed request will always shift to another Pod. When enabling retries, bound attempt count, total duration, and eligible error types; for order-creation or payment operations, account for idempotency to prevent duplicate business side effects.
 
-HTTPS cần scheme, cổng, trạng thái secure của đích và chứng chỉ phù hợp. Gọi trực tiếp PodIP có thể tạo yêu cầu xác thực chứng chỉ khác với gọi tên Service; đổi thuật toán cân bằng tải không sửa lỗi TLS.
+HTTPS requires matching scheme, port, target secure status, and certificates. Calling a PodIP directly can impose different certificate verification requirements than calling a Service name; changing the load-balancing algorithm will not fix a TLS error.
 
-## 9. Kiểm chứng client thực sự dùng LoadBalancer
+## 9. Verifying the client actually uses LoadBalancer
 
-Các bước dưới đây dành cho môi trường thực hành đã có ứng dụng gọi, dịch vụ đích và quyền truy cập phù hợp.
+The steps below are for a lab environment with the caller app, target service, and appropriate access already in place.
 
-### Bước 1: Xác nhận dữ liệu Kubernetes
+### Step 1: Confirm Kubernetes data
 
 ~~~sh
 kubectl -n demo get service catalog-api -o yaml
@@ -526,26 +526,26 @@ kubectl -n demo get pods -l app=catalog-api -o wide
 kubectl -n demo get endpointslices -l kubernetes.io/service-name=catalog-api -o yaml
 ~~~
 
-Đối chiếu selector, tên cổng, địa chỉ, điều kiện readiness và namespace. Nếu client đọc Endpoints, xem đúng tài nguyên đó thay vì chỉ kiểm tra EndpointSlice.
+Cross-check selector, port names, addresses, readiness conditions, and namespace. If the client reads Endpoints, inspect that resource rather than only checking EndpointSlices.
 
-### Bước 2: Xem danh sách mà discovery cung cấp
+### Step 2: Inspect the list supplied by discovery
 
-Trong mã chẩn đoán, có thể đọc:
+In diagnostic code, you can read:
 
 ~~~java
 List<ServiceInstance> candidates =
         discoveryClient.getInstances("catalog-api");
 ~~~
 
-Các kiểu trên thuộc `java.util.List` và `org.springframework.cloud.client`; `discoveryClient` là bean `DiscoveryClient` được inject. Chỉ ghi các trường cần thiết như service ID, host và port.
+These types belong to `java.util.List` and `org.springframework.cloud.client`; `discoveryClient` is an injected `DiscoveryClient` bean. Log only necessary fields such as service ID, host, and port.
 
-Ở chế độ POD, danh sách này giúp đối chiếu nguồn đích cho LoadBalancer. Nếu có cache, bộ lọc hoặc supplier tùy chỉnh sau discovery, danh sách ứng viên cuối có thể đã thay đổi; cần xem cả cấu hình đó.
+In POD mode, this list helps cross-check the target source for LoadBalancer. If caches, filters, or custom suppliers sit downstream of discovery, the final candidate list may differ; inspect those configs as well.
 
-### Bước 3: Kiểm tra bean client đang được dùng
+### Step 3: Check which client bean is being used
 
-Xác nhận `CatalogClient` nhận `internalRestClientBuilder` và không có dòng tạo client mới trong đường gọi. Kiểm tra dependency và điều kiện auto-configuration nếu tích hợp không được kích hoạt.
+Verify `CatalogClient` receives `internalRestClientBuilder` and no new client creation appears in the call path. Check dependencies and auto-configuration conditions if integration is not active.
 
-Có thể tạm bật log phù hợp cho nhóm:
+You can temporarily enable appropriate logging for the package:
 
 ~~~yaml
 logging:
@@ -553,11 +553,11 @@ logging:
     org.springframework.cloud.loadbalancer: DEBUG
 ~~~
 
-Nội dung log phụ thuộc phiên bản; không mặc định log này luôn in URL cuối. Khi cần, dùng instrumentation hoặc điểm quan sát của client/LoadBalancer để ghi instance được chọn.
+Log contents depend on version; do not assume this logger always prints the final URL. When needed, use instrumentation or client/LoadBalancer observation points to record the selected instance.
 
-### Bước 4: Quan sát Pod nhận request
+### Step 4: Observe which Pod receives requests
 
-Ứng dụng đích có thể cung cấp endpoint quan sát trong môi trường thử nghiệm:
+The target application can provide an observation endpoint in a test environment:
 
 ~~~java
 package example.catalog;
@@ -579,24 +579,24 @@ public class ReplicaInspectionController {
 }
 ~~~
 
-Đoạn này nằm ở ứng dụng `catalog-api`. Nó giả định `HOSTNAME` phản ánh tên host/Pod trong môi trường thực hành; nếu môi trường không cung cấp như vậy, truyền tên Pod bằng cơ chế phù hợp hoặc xem log backend.
+This snippet lives in `catalog-api`. It assumes `HOSTNAME` reflects the host/Pod name in the lab environment; if the environment does not supply it that way, pass the Pod name via a suitable mechanism or inspect backend logs.
 
-Gửi request tới `/internal/whoami` qua đúng HTTP client đã tích hợp và đối chiếu kết quả với log lựa chọn đích. Không thay client bằng lệnh curl trực tiếp rồi coi đó là phép kiểm chứng cùng đường gọi.
+Send requests to `/internal/whoami` through the integrated HTTP client itself and compare results against target-selection logs. Do not replace the client with a direct curl command and treat it as verifying the same call path.
 
-### Bước 5: Quan sát nhiều lần và khi danh sách thay đổi
+### Step 5: Observe multiple calls and list changes
 
-Gửi nhiều request qua `CatalogClient` hoặc đường quan sát tương đương. Xem đích được chọn, Pod nhận request và lỗi ở từng lần.
+Send multiple requests through `CatalogClient` or an equivalent observation path. Inspect the selected target, receiving Pod, and errors on each call.
 
-Không yêu cầu hai request liên tiếp luôn phải đi hai Pod khác nhau. Thuật toán, nhiều tiến trình caller, cache, retry, chế độ SERVICE và kết nối có thể làm kết quả quan sát khác một chuỗi luân phiên đơn giản.
+Do not expect two consecutive requests to always hit two different Pods. Algorithms, multiple caller processes, caches, retries, SERVICE mode, and connections can make observed behavior differ from simple strict alternation.
 
-Trong môi trường thử nghiệm, quan sát thêm khi một backend không còn đủ điều kiện nhận traffic. Chờ dữ liệu hội tụ theo cơ chế thực tế và xác nhận client cập nhật đích. Một lần gọi thành công không đủ chứng minh khả năng theo dõi thay đổi danh sách.
+In the test environment, also observe when a backend becomes ineligible to receive traffic. Wait for data to converge via the actual mechanism and confirm the client updates its target. A single successful call does not prove list-change tracking works.
 
-## 10. Áp dụng đúng phạm vi tính năng Spring Cloud Kubernetes
+## 10. Applying Spring Cloud Kubernetes features within the right scope
 
-Để gọi tên dịch vụ qua HTTP client đã tích hợp LoadBalancer, cần có lý do cho việc ứng dụng lựa chọn đích, chẳng hạn dùng danh sách instance hoặc chính sách theo metadata.
+Calling a service name through a LoadBalancer-integrated HTTP client requires a reason for the application to choose targets, such as using the instance list or metadata-driven policies.
 
-Nếu chỉ cần gửi request qua một Kubernetes Service ổn định, HTTP client thông thường cùng DNS có thể đáp ứng yêu cầu. Khi đó, không dùng thành công của DNS để kết luận hạ tầng Spring Cloud LoadBalancer đã được tích hợp.
+If you only need to send requests through a stable Kubernetes Service, a regular HTTP client with DNS may meet the requirement. In that case, do not use DNS success to conclude Spring Cloud LoadBalancer infrastructure is integrated.
 
-ConfigMap hoặc Secret có thể cung cấp base URL, cấu hình client hay thông tin xác thực khi kiến trúc cần. Tuy nhiên, cập nhật cấu hình không tự tạo bean đã tích hợp, và việc file cấu hình đổi không bảo đảm một client đã build sẽ tự nhận base URL mới. Configuration Watcher cần được xem xét theo cơ chế nạp lại cấu hình thực tế của ứng dụng.
+ConfigMap or Secret can provide base URLs, client settings, or credentials when required by the architecture. However, config updates do not create an integrated bean by themselves, and changing a config file does not guarantee an already-built client picks up a new base URL automatically. Configuration Watcher must be evaluated against the application's actual configuration reload mechanism.
 
-Trước khi coi đường gọi đã hoàn tất, hãy kiểm tra bốn điểm: **URL dùng đúng service ID, mã nghiệp vụ inject đúng client, nguồn ứng viên cung cấp đích hợp lệ và request thực sự đi tới đích được chọn với đúng cổng cùng đường dẫn**.
+Before considering the call path complete, verify four points: **the URL uses the right service ID, business code injects the right client, the candidate source provides valid targets, and requests actually reach the selected target with the proper port and path**.

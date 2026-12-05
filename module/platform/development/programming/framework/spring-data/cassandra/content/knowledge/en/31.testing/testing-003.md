@@ -1,22 +1,22 @@
-# `@DataCassandraTest` và phạm vi cấu hình được nạp
+# `@DataCassandraTest` and the Loaded Configuration Scope
 
-Trong module **SPRING_DATA_CASSANDRA**, ứng dụng dùng Spring Data Cassandra để truy cập Apache Cassandra qua entity mapping, repository, `CassandraTemplate` và CQL. Khi kiểm thử, ta cần xác minh lớp ánh xạ và truy vấn thực sự chạy đúng trên Cassandra, đồng thời hạn chế những thành phần ứng dụng không liên quan để kết quả dễ chẩn đoán.
+In the **SPRING_DATA_CASSANDRA** module, applications use Spring Data Cassandra to access Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL. During testing, we need to verify that the mapping layer and queries actually execute properly against Cassandra, while limiting unrelated application components so results are easy to diagnose.
 
-Bài học thuộc chương **Kiểm thử**, tập trung vào **`@DataCassandraTest` và phạm vi cấu hình được nạp**: test slice này khởi tạo những bean nào, bỏ qua những bean nào, cách kết nối Cassandra thật trong môi trường test và khi nào phải mở rộng context. Phần thực hành dùng mô hình bảng theo truy vấn, partition key, repository và `CassandraTemplate`; các lưu ý về paging, tính nhất quán và hiệu năng được đặt trong đúng phạm vi của kiểm thử dữ liệu phân tán.
+This lesson belongs to the **Testing** chapter and focuses on **`@DataCassandraTest` and the loaded configuration scope**: which beans this test slice initializes, which beans it excludes, how to connect to real Cassandra in a test environment, and when to expand the context. The hands-on portion uses query-driven table modeling, partition keys, repositories, and `CassandraTemplate`; considerations around paging, consistency, and performance are framed within the proper scope of distributed data testing.
 
-## 1. Vì sao cần một test slice cho Cassandra?
+## 1. Why Do We Need a Test Slice for Cassandra?
 
-Giả sử ứng dụng có các lớp sau:
+Suppose an application has the following classes:
 
-- `Inventory` được ánh xạ bằng `@Table` vào bảng Cassandra.
-- `InventoryRepository` kế thừa `CassandraRepository`.
-- `InventoryService` dùng repository để xử lý quy tắc giữ hàng.
-- `InventoryController` nhận HTTP request.
-- Một số component khác kết nối Kafka, gọi HTTP, chạy scheduler hoặc cấu hình bảo mật.
+- `Inventory` mapped with `@Table` to a Cassandra table.
+- `InventoryRepository` extending `CassandraRepository`.
+- `InventoryService` using the repository to handle stock reservation rules.
+- `InventoryController` receiving HTTP requests.
+- Several other components connecting to Kafka, making HTTP calls, running schedulers, or configuring security.
 
-Ta muốn kiểm chứng câu hỏi **“entity và repository có lưu/đọc đúng bảng Cassandra không?”**. Khởi chạy mọi controller, service, message consumer và integration client sẽ làm bài kiểm thử tốn tài nguyên, khó cô lập nguyên nhân và có thể thất bại vì một dependency không liên quan.
+We want to verify the question **"do the entity and repository save/read the right Cassandra table?"**. Booting every controller, service, message consumer, and integration client makes tests resource-heavy, hard to isolate, and prone to failing due to an unrelated dependency.
 
-`@DataCassandraTest` là một **test slice** do Spring Boot cung cấp. Nó cấu hình phần ứng dụng liên quan đến Spring Data Cassandra thay vì nạp toàn bộ các auto-configuration và component thông thường của ứng dụng.
+`@DataCassandraTest` is a **test slice** provided by Spring Boot. It configures the parts of the application related to Spring Data Cassandra instead of loading all normal application auto-configurations and components.
 
 ```mermaid
 flowchart TD
@@ -24,77 +24,77 @@ flowchart TD
     B --> C["Cassandra connection / CqlSession"]
     B --> D["Mapping, conversion, CassandraTemplate"]
     B --> E["Entity @Table + Cassandra repository"]
-    B -. "Không quét mặc định" .-> F["Controller / Service / component thông thường"]
-    B -. "Không khởi động" .-> G["Web server và toàn bộ tích hợp ứng dụng"]
-    C --> H[("Cassandra thật: container hoặc cluster test")]
+    B -. "Not scanned by default" .-> F["Controller / Service / regular components"]
+    B -. "Not started" .-> G["Web server and full application integrations"]
+    C --> H[("Real Cassandra: container or test cluster")]
     D --> H
     E --> H
 ```
 
-**Hai ranh giới cần tách biệt:**
+**Two boundaries to separate:**
 
-1. **Ranh giới Spring ApplicationContext:** `@DataCassandraTest` giới hạn bean và auto-configuration được nạp.
-2. **Ranh giới hệ thống dữ liệu:** test slice vẫn thực thi CQL trên một Cassandra có thể kết nối tới. Một context nhỏ **không đồng nghĩa** sử dụng cơ sở dữ liệu giả hoặc chạy hoàn toàn trong bộ nhớ.
+1. **Spring ApplicationContext boundary:** `@DataCassandraTest` restricts which beans and auto-configurations are loaded.
+2. **Data system boundary:** the test slice still executes CQL against a reachable Cassandra instance. A small context **does not mean** using a fake database or running completely in memory.
 
-Vì thế, đây thường là **integration test theo lát cắt tầng persistence**, không phải unit test thuần túy. Nếu cần kiểm tra riêng thuật toán Java, ta vẫn nên dùng unit test không cần khởi tạo Spring context.
+Therefore, this is usually a **persistence-layer slice integration test**, not a pure unit test. If you need to test pure Java algorithms in isolation, you should still use unit tests without starting a Spring context.
 
-## 2. Bean nào được nạp, bean nào bị loại?
+## 2. Which Beans Are Loaded, and Which Are Excluded?
 
-### 2.1. Những thành phần thường được nạp
+### 2.1. Components Typically Loaded
 
-Theo tài liệu Spring Boot, `@DataCassandraTest` mặc định cấu hình `CassandraTemplate`, tìm các entity `@Table` và cấu hình Spring Data Cassandra repository. Phía dưới chúng, những auto-configuration tương ứng có thể thiết lập kết nối Cassandra, session, mapping context, converter và các bean hạ tầng cần thiết.
+According to the Spring Boot documentation, `@DataCassandraTest` configures `CassandraTemplate`, discovers `@Table` entities, and configures Spring Data Cassandra repositories by default. Underneath them, the corresponding auto-configurations can set up the Cassandra connection, session, mapping context, converters, and required infrastructure beans.
 
-| Nhóm | Hành vi mặc định | Mục đích kiểm thử |
+| Group | Default Behavior | Testing Purpose |
 | --- | --- | --- |
-| Entity đánh dấu `@Table` | Được nhận diện trong phạm vi quét entity của slice. | Xác minh tên bảng, partition/clustering key và conversion. |
-| Spring Data Cassandra repository | Được tạo từ các interface repository phù hợp phạm vi quét. | Kiểm tra `save`, `findById`, query method và CQL khai báo. |
-| `CassandraTemplate` | Được tự động cấu hình khi điều kiện phụ thuộc phù hợp. | Kiểm tra thao tác mapping/CQL thông qua template. |
-| `CqlSession` / cấu hình kết nối | Hạ tầng Cassandra được cấu hình để truy cập cluster. | Chạy CQL, tạo dữ liệu nền hoặc dọn dữ liệu test. |
-| Mapping/converter và các bean hỗ trợ | Được cấu hình theo khả năng của Spring Data và classpath. | Xác minh serializing, deserializing và custom conversion. |
-| Reactive Cassandra | Có thể được cấu hình nếu các thư viện và điều kiện cần thiết hiện diện. | Test `ReactiveCassandraRepository` / `ReactiveCassandraTemplate` trong ứng dụng reactive. |
+| Entities annotated with `@Table` | Detected within the slice's entity scan scope. | Verify table names, partition/clustering keys, and conversions. |
+| Spring Data Cassandra repositories | Created from repository interfaces within the scan scope. | Test `save`, `findById`, query methods, and declared CQL. |
+| `CassandraTemplate` | Auto-configured when dependency conditions are met. | Test mapping/CQL operations through the template. |
+| `CqlSession` / connection configuration | Cassandra infrastructure is configured to access the cluster. | Run CQL, set up baseline data, or clean up test data. |
+| Mapping/converters and supporting beans | Configured according to Spring Data capabilities and classpath. | Verify serializing, deserializing, and custom conversions. |
+| Reactive Cassandra | May be configured if the required libraries and conditions are present. | Test `ReactiveCassandraRepository` / `ReactiveCassandraTemplate` in reactive apps. |
 
-Không nên coi mọi tên bean trong bảng là bảo đảm vô điều kiện: danh sách thực tế còn phụ thuộc **phiên bản Spring Boot, Spring Data, dependency trên classpath và cấu hình dự án**. Ví dụ, nếu dự án không thêm hỗ trợ reactive thì không thể kỳ vọng reactive repository xuất hiện.
+Do not treat every bean name in the table as an unconditional guarantee: the actual list also depends on the **Spring Boot version, Spring Data version, classpath dependencies, and project configuration**. For example, if the project does not include reactive support, do not expect reactive repositories to appear.
 
-### 2.2. Những thành phần không được quét thông thường
+### 2.2. Components Not Scanned by Default
 
-| Thành phần | Mặc định trong slice | Cách xử lý khi thật sự cần |
+| Component | Default in Slice | How to Handle When Truly Needed |
 | --- | --- | --- |
-| `@Service` như `InventoryService` | Không tự động được component scan để nạp toàn bộ nghiệp vụ. | `@Import` lớp cụ thể hoặc chọn `@SpringBootTest` nếu kiểm thử luồng đầy đủ. |
-| `@RestController`, MVC endpoint, security filter | Không có toàn bộ web application context. | `@WebMvcTest` cho web slice, `@SpringBootTest` cho tích hợp toàn ứng dụng. |
-| `@Component` thông thường | Không được quét mặc định chỉ vì có annotation. | `@Import` hoặc cấu hình test có chủ đích. |
-| `@ConfigurationProperties` tùy biến | Không được quét mặc định như một bean ứng dụng. | `@EnableConfigurationProperties(MyProperties.class)`. |
-| Integration Kafka, message listener, scheduler, HTTP client | Không được bật như trong full application chỉ do chúng có mặt trong project. | Tách integration test phù hợp; chỉ thêm dependency cần kiểm tra. |
-| Toàn bộ `@Configuration` của ứng dụng | Không mặc nhiên nạp toàn bộ cấu hình riêng của app. | Import cấu hình tối thiểu, chú ý cấu hình nhập gián tiếp. |
+| `@Service` such as `InventoryService` | Not automatically component-scanned to load all business logic. | `@Import` the specific class or choose `@SpringBootTest` if testing the full flow. |
+| `@RestController`, MVC endpoints, security filters | No full web application context. | `@WebMvcTest` for web slice, `@SpringBootTest` for full-app integration. |
+| Regular `@Component` | Not scanned by default solely due to the annotation. | `@Import` or intentional test configuration. |
+| Custom `@ConfigurationProperties` | Not scanned by default as an application bean. | `@EnableConfigurationProperties(MyProperties.class)`. |
+| Kafka integration, message listeners, schedulers, HTTP clients | Not enabled as in the full application just by being present in the project. | Separate appropriate integration tests; add only dependencies under test. |
+| All application `@Configuration` classes | Not loaded automatically in full for app-specific configs. | Import minimal config, watching out for transitive imports. |
 
-**Ngoại lệ quan trọng:** Một bean không nằm trong slice mặc định vẫn có thể xuất hiện nếu được đưa vào bằng `@Import`, `@TestConfiguration`, cơ chế auto-configuration được bật, bean definition đặc biệt hoặc cấu hình của ứng dụng. Vì vậy câu “`@Service` không bao giờ được nạp trong `@DataCassandraTest`” là quá tuyệt đối.
+**Important exception:** A bean outside the default slice can still appear if brought in via `@Import`, `@TestConfiguration`, enabled auto-configurations, special bean definitions, or application configurations. Thus, saying "`@Service` is never loaded in `@DataCassandraTest`" is too absolute.
 
-### 2.3. Annotation làm gì bên dưới?
+### 2.3. What Does the Annotation Do Underneath?
 
-Ở các thế hệ Spring Boot thường gặp, `@DataCassandraTest` kết hợp hạ tầng Spring Test, một bootstrapper cho Cassandra slice, bộ lọc loại component không thuộc phạm vi, lệnh **tắt auto-configuration đầy đủ** và chỉ import những auto-configuration liên quan Cassandra.
+In common Spring Boot generations, `@DataCassandraTest` combines the Spring Test infrastructure, a Cassandra slice bootstrapper, component type exclusion filters, a directive to **disable full auto-configuration**, and imports only Cassandra-related auto-configurations.
 
-Một số thành phần thường nằm trong danh sách auto-configuration của slice:
+Several components typically appear in the slice's auto-configuration list:
 
-- Auto-configuration cho kết nối/session Cassandra.
-- Spring Data Cassandra mapping, template, repository.
-- Các biến thể reactive có điều kiện.
-- Một số cấu hình hỗ trợ như SSL; ở một số phiên bản có thêm cache auto-configuration.
-- Tích hợp `ServiceConnectionAutoConfiguration` từ Testcontainers nếu dependency tương ứng có mặt và được sử dụng.
+- Auto-configuration for Cassandra connection/session.
+- Spring Data Cassandra mapping, template, and repositories.
+- Conditional reactive variants.
+- Certain supporting configurations such as SSL; in some versions, cache auto-configuration as well.
+- `ServiceConnectionAutoConfiguration` integration from Testcontainers if the corresponding dependency is present and used.
 
-Tên package và danh sách chính xác **thay đổi giữa Spring Boot 3.x và 4.x**. Không nên sao chép nguyên danh sách class auto-configuration của một phiên bản vào dự án dùng phiên bản khác. Phụ lục **Test Slices** của đúng phiên bản Spring Boot là nguồn kiểm tra cuối cùng.
+Exact package names and lists **change between Spring Boot 3.x and 4.x**. Do not copy an auto-configuration class list verbatim from one version into a project running another version. The **Test Slices** appendix of your exact Spring Boot version is the definitive reference.
 
-## 3. Chuẩn bị dependency và import theo phiên bản
+## 3. Preparing Dependencies and Imports by Version
 
-API của `@DataCassandraTest` khác về **package import** khi chuyển từ Spring Boot 3.x sang 4.x; trong Spring Boot 4.x test slice được cung cấp qua module test Cassandra chuyên biệt.
+The `@DataCassandraTest` API differs in **package import** when moving from Spring Boot 3.x to 4.x; in Spring Boot 4.x, the test slice is provided through a dedicated Cassandra test module.
 
-| Hạng mục | Spring Boot 3.x | Spring Boot 4.x |
+| Item | Spring Boot 3.x | Spring Boot 4.x |
 | --- | --- | --- |
-| Import annotation | `org.springframework.boot.test.autoconfigure.data.cassandra.DataCassandraTest` | `org.springframework.boot.data.cassandra.test.autoconfigure.DataCassandraTest` |
-| Test dependency | Thường có qua `spring-boot-starter-test` và test autoconfigure tương ứng. | Bổ sung module `spring-boot-data-cassandra-test` theo cấu trúc dependency của Boot 4. |
-| Tầng dữ liệu | `spring-boot-starter-data-cassandra`. | Dependency Spring Data Cassandra phù hợp với BOM/starter của Boot 4. |
-| Testcontainers | Có thể dùng `@ServiceConnection` từ Boot 3.1+ nếu đã thêm `spring-boot-testcontainers`. | Tiếp tục dùng Service Connection theo module Boot 4 phù hợp. |
-| Package Testcontainers | Phụ thuộc major version Testcontainers; ví dụ 1.x dùng `org.testcontainers.containers.CassandraContainer`. | Testcontainers 2.x dùng artifact/package module Cassandra mới; phải kiểm tra bản đang quản lý. |
+| Annotation import | `org.springframework.boot.test.autoconfigure.data.cassandra.DataCassandraTest` | `org.springframework.boot.data.cassandra.test.autoconfigure.DataCassandraTest` |
+| Test dependency | Usually included via `spring-boot-starter-test` and test autoconfigure. | Add the `spring-boot-data-cassandra-test` module per Boot 4 dependency layout. |
+| Data layer | `spring-boot-starter-data-cassandra`. | Spring Data Cassandra dependency matching the Boot 4 BOM/starter. |
+| Testcontainers | Can use `@ServiceConnection` from Boot 3.1+ if `spring-boot-testcontainers` is added. | Continue using Service Connection via the appropriate Boot 4 module. |
+| Testcontainers package | Depends on Testcontainers major version; e.g., 1.x uses `org.testcontainers.containers.CassandraContainer`. | Testcontainers 2.x uses new Cassandra module artifacts/packages; check the managed version. |
 
-Ví dụ **Gradle, Spring Boot 3.x**:
+Example **Gradle, Spring Boot 3.x**:
 
 ```groovy
 dependencies {
@@ -107,17 +107,17 @@ dependencies {
 }
 ```
 
-Các dependency này mô tả cơ chế, không pin phiên bản. Để Spring Boot dependency management/BOM giải quyết phiên bản tương thích. Với Boot 4.x và Testcontainers 2.x, thay artifact và import theo BOM tương ứng; đặc biệt cần module `spring-boot-data-cassandra-test`.
+These dependencies illustrate the mechanism without pinning versions. Let Spring Boot dependency management/BOM resolve compatible versions. With Boot 4.x and Testcontainers 2.x, update artifacts and imports according to the corresponding BOM; in particular, the `spring-boot-data-cassandra-test` module is required.
 
-**Không thêm `@AutoConfigureTestDatabase` để mong thay Cassandra bằng H2.** Cơ chế thay DataSource trong test quan hệ không biến CQL và Cassandra repository thành SQL repository. Một `@DataCassandraTest` kết nối Cassandra phải có endpoint Cassandra thật: ví dụ Testcontainers, cluster local hoặc môi trường test được cấp riêng.
+**Do not add `@AutoConfigureTestDatabase` expecting to replace Cassandra with H2.** The relational test DataSource replacement mechanism does not turn CQL and Cassandra repositories into SQL repositories. A `@DataCassandraTest` connecting to Cassandra must have a real Cassandra endpoint: such as Testcontainers, a local cluster, or a dedicated test environment.
 
-## 4. Ví dụ hoàn chỉnh: kiểm thử repository trên Cassandra bằng Testcontainers
+## 4. Complete Example: Testing a Repository Against Cassandra with Testcontainers
 
-Ta xây dựng một phép thử từ đầu đến cuối ở **tầng persistence**, nhưng chỉ nạp Cassandra slice. Ví dụ này hướng tới **Spring Boot 3.x + Testcontainers 1.x + JUnit Jupiter**. Với Boot 4, thay các import/dependency vừa nêu.
+Let us build an end-to-end test at the **persistence layer**, loading only the Cassandra slice. This example targets **Spring Boot 3.x + Testcontainers 1.x + JUnit Jupiter**. For Boot 4, replace the imports/dependencies noted above.
 
-### 4.1. Entity được ánh xạ với bảng theo khóa truy vấn
+### 4.1. Entity Mapped to a Table by Query Key
 
-Giả sử nghiệp vụ cần tìm tồn kho theo SKU; mỗi SKU là một khóa độc lập.
+Suppose the business needs to look up inventory by SKU; each SKU is an independent key.
 
 ```java
 import org.springframework.data.cassandra.core.mapping.PrimaryKey;
@@ -157,7 +157,7 @@ public class Inventory {
 }
 ```
 
-Ở đây, `sku` là partition key cũng như primary key một cột. Test cần kiểm tra cách mapping và round trip thực tế; chỉ kiểm tra object Java trong bộ nhớ không chứng minh được mapping Cassandra.
+Here, `sku` is both the partition key and single-column primary key. Tests must verify the actual mapping and round trip; merely testing Java objects in memory does not prove Cassandra mapping.
 
 Repository:
 
@@ -169,11 +169,11 @@ public interface InventoryRepository
 }
 ```
 
-`@DataCassandraTest` đủ để tạo repository proxy, mapping và template nếu các lớp nằm đúng phạm vi quét. Không cần import `InventoryService` hoặc khởi động HTTP server.
+`@DataCassandraTest` is enough to create the repository proxy, mapping, and template as long as the classes are in the proper scan scope. There is no need to import `InventoryService` or start an HTTP server.
 
-### 4.2. Tạo keyspace và bảng rõ ràng
+### 4.2. Explicitly Creating Keyspace and Table
 
-Đặt file `src/test/resources/cql/inventory-schema.cql`:
+Create `src/test/resources/cql/inventory-schema.cql`:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS learning_test
@@ -188,11 +188,11 @@ CREATE TABLE IF NOT EXISTS learning_test.inventory_by_sku (
 );
 ```
 
-Đây là schema dành cho **một node Cassandra test**, không phải đề xuất replication factor cho production. `SimpleStrategy` và RF=1 phù hợp ví dụ container đơn giản; triển khai nhiều data center phải chọn replication strategy, RF và consistency level theo yêu cầu thực tế.
+This schema is for a **single-node test Cassandra**, not a replication factor recommendation for production. `SimpleStrategy` and RF=1 fit a simple container example; multi-datacenter deployments must choose replication strategy, RF, and consistency levels according to real requirements.
 
-Điểm quan trọng: `@Table` là thông tin mapping, **không phải lời hứa rằng Cassandra tự có keyspace/table**. Có thể dùng schema initialization khác, nhưng một test đáng tin nên kiểm soát schema một cách tường minh. Ví dụ dưới dùng `withInitScript` của Testcontainers để tạo schema trước khi Spring Data thực thi repository query.
+Important point: `@Table` is mapping metadata, **not a guarantee that Cassandra automatically has the keyspace/table**. Other schema initialization approaches exist, but a reliable test should manage the schema explicitly. The example below uses Testcontainers' `withInitScript` to create the schema before Spring Data executes repository queries.
 
-### 4.3. Chạy test slice với container
+### 4.3. Running the Test Slice with a Container
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -250,20 +250,20 @@ class InventoryRepositorySliceTest {
 }
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-1. `@Testcontainers` kết hợp `@Container` quản lý vòng đời container cho test class. Container static được chia sẻ giữa các test method trong class.
-2. `@ServiceConnection` tạo thông tin kết nối Cassandra cho Spring Boot từ container (cần `spring-boot-testcontainers`), tránh hard-code host/port vốn thay đổi theo lần chạy.
-3. Property `spring.cassandra.keyspace-name` chọn keyspace mặc định. Service connection chủ yếu cung cấp connection details; **schema/keyspace vẫn phải được khởi tạo**.
-4. `CassandraTemplate` và repository dùng cùng cấu hình Spring Data Cassandra trong slice. Kiểm thử round trip sẽ phát hiện lỗi tên bảng, loại cột, khóa và conversion.
-5. `TRUNCATE` giúp dữ liệu ban đầu của từng test rõ ràng. Đây là cách đơn giản cho **test class chạy tuần tự**; không nên dùng chung bảng với test chạy song song rồi truncate lẫn nhau.
-6. Test này cần Docker/Testcontainers và thời gian khởi động Cassandra. Nó không phải một unit test không phụ thuộc môi trường.
+1. `@Testcontainers` combined with `@Container` manages the container lifecycle for the test class. A static container is shared across test methods in the class.
+2. `@ServiceConnection` supplies Cassandra connection details to Spring Boot from the container (requires `spring-boot-testcontainers`), avoiding hardcoded host/port values that change across runs.
+3. The `spring.cassandra.keyspace-name` property selects the default keyspace. Service connection primarily provides connection details; **the schema/keyspace must still be initialized**.
+4. `CassandraTemplate` and the repository share the same Spring Data Cassandra configuration in the slice. Round-trip tests catch table name, column type, key, and conversion bugs.
+5. `TRUNCATE` gives each test a clean initial state. This is straightforward for **sequentially run test classes**; do not share a table across parallel tests that truncate over each other.
+6. This test requires Docker/Testcontainers and Cassandra startup time. It is not an environment-independent unit test.
 
-**Chú ý tương thích:** Với Testcontainers 2.x, namespace `CassandraContainer` và artifact module đã thay đổi. Khi chuyển ví dụ sang Spring Boot 4, sửa đồng thời import Spring Boot, module test slice và Testcontainers theo BOM dự án.
+**Compatibility note:** With Testcontainers 2.x, the `CassandraContainer` namespace and module artifact have changed. When porting the example to Spring Boot 4, update Spring Boot imports, the test slice module, and Testcontainers dependencies together according to the project BOM.
 
-### 4.4. Nếu không dùng `@ServiceConnection`
+### 4.4. When Not Using `@ServiceConnection`
 
-Có thể đăng ký thuộc tính kết nối bằng `@DynamicPropertySource`. Đây là phương án rõ ràng khi dự án chưa dùng Service Connection hoặc cần kiểm soát địa chỉ/port theo môi trường:
+You can register connection properties using `@DynamicPropertySource`. This is an explicit alternative when a project does not yet use Service Connection or needs environment-specific host/port control:
 
 ```java
 @Testcontainers
@@ -290,15 +290,15 @@ class InventoryWithDynamicPropertiesTest {
 }
 ```
 
-Đoạn trích này cần import các annotation/test class như ví dụ trước, thêm `org.springframework.test.context.DynamicPropertyRegistry` và `DynamicPropertySource`. Với Testcontainers 1.x, `CassandraContainer` cung cấp thông tin datacenter và mapped port; giá trị không nên được đoán cố định.
+This snippet requires importing the same annotations/test classes as the previous example, plus `org.springframework.test.context.DynamicPropertyRegistry` and `DynamicPropertySource`. With Testcontainers 1.x, `CassandraContainer` provides datacenter and mapped port details; values should not be guessed statically.
 
-Chọn **một cơ chế cấp connection details làm nguồn chính** để tránh cấu hình gây khó hiểu. Nếu dùng `@ServiceConnection`, Spring Boot ưu tiên connection details do nó cung cấp so với các connection property tương ứng. Các property khác như keyspace vẫn cần được chỉ định khi cần.
+Choose **one primary mechanism for providing connection details** to avoid confusing configurations. When `@ServiceConnection` is used, Spring Boot prioritizes the connection details it provides over the corresponding connection properties. Other properties such as keyspace still need to be specified when necessary.
 
-## 5. Nạp thêm bean mà không biến slice thành full context
+## 5. Loading Extra Beans Without Turning the Slice into a Full Context
 
-Nhu cầu thường gặp: repository dùng custom converter, entity callback hoặc một helper đơn giản mà slice mặc định không quét. Có vài cách rõ ràng để bổ sung đúng phần cần thiết.
+A common need: a repository uses a custom converter, entity callback, or simple helper that the default slice does not scan. There are clear ways to add only what is needed.
 
-### 5.1. `@Import` một cấu hình hoặc bean cụ thể
+### 5.1. `@Import` a Specific Configuration or Bean
 
 ```java
 @DataCassandraTest
@@ -309,11 +309,11 @@ class InventoryMappingTest {
 }
 ```
 
-Trong ví dụ này, `InventoryCassandraMappingConfig` là một cấu hình có thật của ứng dụng, chỉ đăng ký mapping/conversion liên quan đến test. Spring có thể đưa cả dependency của cấu hình đó vào context; vì vậy nên chọn cấu hình nhỏ, không kéo theo HTTP client, broker hoặc toàn bộ service layer.
+In this example, `InventoryCassandraMappingConfig` is a real application configuration that only registers mapping/conversion beans relevant to the test. Spring may also bring that configuration's dependencies into the context; therefore, choose small configurations that do not pull in HTTP clients, brokers, or the entire service layer.
 
-Nếu một repository cần một callback tùy biến (ví dụ chuẩn hóa dữ liệu trước ghi), việc import callback thật có thể cần thiết để test phản ánh hành vi production. Ngược lại, nếu test mục tiêu là **mapping mặc định**, không nên tự động import hàng loạt cấu hình không liên quan.
+If a repository requires a custom callback (such as normalizing data before writes), importing the real callback may be necessary so the test reflects production behavior. Conversely, if the test targets **default mapping**, avoid automatically importing batches of unrelated configurations.
 
-### 5.2. `@TestConfiguration` cho bean chỉ phục vụ test
+### 5.2. `@TestConfiguration` for Test-Only Beans
 
 ```java
 @DataCassandraTest
@@ -334,11 +334,11 @@ class InventoryWithClockTest {
 }
 ```
 
-Cần import `Clock`, `Instant`, `ZoneOffset` từ `java.time` và `@Bean`, `@TestConfiguration` từ Spring tương ứng. Cấu hình nested này minh họa cách cấp một dependency có kiểm soát khi bài test thật sự dùng nó. **Không tạo bean giả chỉ để khiến context khởi động** nếu việc thiếu bean đang báo hiệu thiết kế phụ thuộc chưa phù hợp.
+Import `Clock`, `Instant`, and `ZoneOffset` from `java.time`, and `@Bean`, `@TestConfiguration` from Spring accordingly. This nested configuration illustrates providing a controlled dependency when the test genuinely uses it. **Do not create dummy beans just to make the context start** if a missing bean signals an unsuitable dependency design.
 
-### 5.3. Nạp `@ConfigurationProperties` có chủ đích
+### 5.3. Intentionally Loading `@ConfigurationProperties`
 
-Theo tài liệu Spring Boot, bean `@ConfigurationProperties` thông thường không được scan trong `@DataCassandraTest`. Nếu custom Cassandra mapper cần một properties object:
+Per Spring Boot documentation, regular `@ConfigurationProperties` beans are not scanned in `@DataCassandraTest`. If a custom Cassandra mapper needs a properties object:
 
 ```java
 @DataCassandraTest
@@ -349,11 +349,11 @@ class InventoryPropertiesTest {
 }
 ```
 
-Đây là ví dụ cấu trúc: `MyMappingProperties` phải là lớp `@ConfigurationProperties` đã khai báo trong ứng dụng. Việc Boot bind các property nội bộ `spring.cassandra.*` cho auto-configuration **không có nghĩa** tất cả custom properties class cũng được scan.
+This is a structural example: `MyMappingProperties` must be a `@ConfigurationProperties` class declared in the application. The fact that Boot binds internal `spring.cassandra.*` properties for auto-configuration **does not mean** all custom properties classes are scanned as well.
 
-### 5.4. `includeFilters` / `excludeFilters` dùng khi cần kiểm soát scan
+### 5.4. Using `includeFilters` / `excludeFilters` When Scan Control Is Needed
 
-`@DataCassandraTest` cung cấp `includeFilters` và `excludeFilters` để điều chỉnh các bean đi qua component scan; `excludeAutoConfiguration` để loại auto-configuration cụ thể. Ví dụ:
+`@DataCassandraTest` provides `includeFilters` and `excludeFilters` to adjust which beans pass through component scanning, and `excludeAutoConfiguration` to exclude specific auto-configurations. For example:
 
 ```java
 @DataCassandraTest(
@@ -363,17 +363,17 @@ class InventoryPropertiesTest {
     )
 )
 class InventoryWithHelperTest {
-    // CustomMappingHelper phải nằm trong phạm vi quét phù hợp.
+    // CustomMappingHelper must be within an appropriate scan scope.
 }
 ```
 
-`includeFilters` không phải giải pháp cho mọi vấn đề thiếu bean: hiệu lực phụ thuộc component scan, package boundary và bộ lọc của test slice. Khi chỉ cần một lớp cụ thể, `@Import` thường dễ đọc và dễ kiểm soát hơn.
+`includeFilters` is not a universal fix for every missing-bean issue: its effectiveness depends on component scan roots, package boundaries, and the test slice's filters. When only one specific class is needed, `@Import` is usually easier to read and control.
 
-**Tránh dùng `@SpringBootApplication` trên cấu hình test phụ** hoặc tự khai báo `@ComponentScan` quá rộng mà không hiểu TypeExcludeFilter; việc đó có thể đưa các bean service/controller và tích hợp ngoài dự kiến vào slice.
+**Avoid placing `@SpringBootApplication` on auxiliary test configurations** or manually declaring overly broad `@ComponentScan` without understanding `TypeExcludeFilter`; doing so can pull service/controller beans and unintended integrations into the slice.
 
-## 6. Xác minh thực tế phạm vi ApplicationContext
+## 6. Verifying the Actual ApplicationContext Scope
 
-Đừng chỉ dựa vào tên annotation. Có thể kiểm tra bean thật sự tồn tại hoặc bị loại trong test:
+Do not rely solely on annotation names. You can verify which beans actually exist or are excluded in a test:
 
 ```java
 @DataCassandraTest
@@ -397,30 +397,30 @@ class CassandraSliceBoundaryTest {
 }
 ```
 
-Các đoạn test này giả định `InventoryRepository` nằm trong package được quét và `InventoryService` là `@Service` thông thường không bị `@Import` thủ công. Cần import `ApplicationContext` và các lớp JUnit/Spring/AssertJ tương ứng.
+These test snippets assume `InventoryRepository` resides in a scanned package and `InventoryService` is a normal `@Service` not manually `@Import`ed. Import `ApplicationContext` and the corresponding JUnit/Spring/AssertJ classes.
 
-Nếu `InventoryService` vô tình xuất hiện, hãy kiểm tra:
+If `InventoryService` unexpectedly appears, check:
 
-- `@Import` hoặc `@TestConfiguration` trong lớp test hay base test class.
-- `@ComponentScan` và `@EnableCassandraRepositories` khai báo thủ công trong cấu hình ứng dụng.
-- Các cấu hình được import gián tiếp từ `@SpringBootConfiguration` được tìm thấy.
-- Auto-configuration hoặc bean definition đặc biệt do thư viện cung cấp.
+- `@Import` or `@TestConfiguration` in the test class or base test class.
+- Manual `@ComponentScan` and `@EnableCassandraRepositories` declarations in application configuration.
+- Configurations transitively imported from the discovered `@SpringBootConfiguration`.
+- Special auto-configurations or bean definitions provided by libraries.
 
-Một slice cần đủ cấu hình để chạy phần persistence, nhưng phải có **ranh giới phụ thuộc có thể giải thích được**. Cố “vá” test bằng cách nạp toàn bộ ứng dụng sẽ làm mất lợi ích phát hiện coupling sai tầng.
+A slice needs enough configuration to run the persistence layer, while maintaining **explainable dependency boundaries**. Trying to "patch" a test by loading the entire application defeats the benefit of catching improper layer coupling.
 
-## 7. Nên kiểm thử gì trong `@DataCassandraTest`?
+## 7. What Should Be Tested in `@DataCassandraTest`?
 
-### 7.1. Entity mapping và khóa dữ liệu
+### 7.1. Entity Mapping and Data Keys
 
-Một test có ý nghĩa cần phát hiện mapping sai, chẳng hạn:
+A meaningful test should catch mapping mistakes, such as:
 
-- `@Table` trỏ sai bảng hoặc keyspace.
-- `@PrimaryKey`, `@PrimaryKeyClass`, `@PrimaryKeyColumn` không khớp cấu trúc primary key của Cassandra.
-- Clustering column có thứ tự/sort order không đúng với truy vấn cần phục vụ.
-- Java type và Cassandra type không tương thích; converter custom bị thiếu.
-- Tên cột CQL và tên field Java không được ánh xạ đúng.
+- `@Table` pointing to the wrong table or keyspace.
+- `@PrimaryKey`, `@PrimaryKeyClass`, or `@PrimaryKeyColumn` not matching Cassandra's primary key structure.
+- Clustering columns having the wrong order or sort direction for the query to be served.
+- Incompatible Java and Cassandra types; missing custom converters.
+- CQL column names and Java field names not mapped properly.
 
-Ví dụ với bảng theo user:
+Example with a user-keyed table:
 
 ```sql
 CREATE TABLE learning_test.orders_by_customer (
@@ -432,19 +432,19 @@ CREATE TABLE learning_test.orders_by_customer (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Nếu entity dùng composite key, một bài test chỉ gọi constructor không thể phát hiện việc code xác định sai `customer_id` là partition key hoặc đảo thứ tự clustering key. Hãy lưu nhiều hàng, rồi chạy truy vấn theo `customer_id` và kiểm tra thứ tự trả về phù hợp thiết kế bảng; nếu có phân trang, kiểm tra cả việc đi tiếp bằng paging state/cơ chế paging của API đang dùng.
+If an entity uses a composite key, a test that only calls the constructor cannot catch code that misidentifies `customer_id` as a non-partition key or reverses the clustering key order. Save multiple rows, query by `customer_id`, and verify that the returned order matches the table design; if paging is used, verify advancing with the paging state / API paging mechanism as well.
 
-### 7.2. Repository query và CQL
+### 7.2. Repository Queries and CQL
 
-Nên có test cho các thao tác quan trọng:
+Tests should cover key operations:
 
-1. `save` và `findById` round trip.
-2. Query method hoặc `@Query` chạy đúng với khóa truy vấn thực tế.
-3. Các thao tác trả nhiều dòng có paging/sort đúng với partition/clustering key.
-4. Truy vấn CQL có điều kiện (`IF NOT EXISTS` hoặc `IF ...`) được xử lý qua kết quả `[applied]`, không chỉ xem có exception.
-5. Các loại dữ liệu đặc biệt (timestamp, UUID, collection, enum/converter) được chuyển đổi chính xác.
+1. `save` and `findById` round trip.
+2. Query methods or `@Query` executing properly with real query keys.
+3. Multi-row operations with paging/sorting matching partition/clustering keys.
+4. Conditional CQL queries (`IF NOT EXISTS` or `IF ...`) handled via the `[applied]` result, not merely checking for exceptions.
+5. Special data types (timestamp, UUID, collections, enums/converters) converting accurately.
 
-Ví dụ `@Query` đơn giản, chỉ truy vấn theo partition key đã có:
+Example of a simple `@Query`, querying strictly by an existing partition key:
 
 ```java
 public interface InventoryRepository
@@ -455,106 +455,106 @@ public interface InventoryRepository
 }
 ```
 
-Khi chạy thật trên Cassandra, truy vấn không hợp lệ theo mô hình partition/clustering key có thể thất bại; đó chính là loại sai sót mà mock repository không phát hiện.
+When executed against real Cassandra, queries invalid for the partition/clustering key model can fail; those are precisely the defects a mocked repository misses.
 
-### 7.3. Phân biệt “đã ghi” và “đã thấy” khi kiểm thử
+### 7.3. Distinguishing "Written" from "Visible" When Testing
 
-Cassandra là hệ thống phân tán. Một bài test chạy container đơn node có thể chứng minh mapping và CQL nhưng **không chứng minh** được hành vi consistency khi replica/network phân tán. Muốn đánh giá `LOCAL_QUORUM`, `LOCAL_ONE`, serial consistency, failover và availability, cần topology test thích hợp và trường hợp lỗi thực tế.
+Cassandra is a distributed system. A test running against a single-node container can prove mapping and CQL, but **cannot prove** consistency behavior when replicas/networks are distributed. Evaluating `LOCAL_QUORUM`, `LOCAL_ONE`, serial consistency, failover, and availability requires an appropriate test topology and real failure cases.
 
-Tương tự, test slice không tự chứng minh:
+Similarly, a test slice does not by itself prove:
 
-- Độ trễ p95/p99 ở tải production.
-- Không có hot partition khi hàng triệu bản ghi dùng chung partition key.
-- Một luồng nhiều dịch vụ có rollback nguyên tử.
-- Không trùng giao dịch thanh toán khi client retry qua HTTP.
-- Paging ổn định dưới mọi mẫu ghi đồng thời trên nhiều partition.
+- p95/p99 latency under production load.
+- Absence of hot partitions when millions of records share a partition key.
+- Atomic rollback across a multi-service flow.
+- No duplicate payment transactions when clients retry over HTTP.
+- Stable paging under arbitrary concurrent writes across multiple partitions.
 
-Các yêu cầu ấy cần bổ sung kiểm thử tải, concurrency, integration xuyên dịch vụ và fault injection theo từng mục tiêu.
+Those requirements need supplementary load testing, concurrency testing, cross-service integration testing, and fault injection aligned with each goal.
 
-## 8. Dữ liệu test, isolation và vấn đề rollback
+## 8. Test Data, Isolation, and the Rollback Question
 
-Một khác biệt quan trọng so với `@DataJpaTest`: không được giả định `@DataCassandraTest` sẽ mở transaction cho mỗi test rồi tự rollback dữ liệu.
+An important difference compared to `@DataJpaTest`: never assume `@DataCassandraTest` opens a transaction per test and automatically rolls back data.
 
-| Điều dễ hiểu nhầm | Sự thật đối với Cassandra slice | Hành động phù hợp |
+| Common Misconception | Reality for the Cassandra Slice | Appropriate Action |
 | --- | --- | --- |
-| “Có `@DataCassandraTest` nên mỗi test tự rollback.” | Slice không cấp transaction ACID/rollback Cassandra kiểu JDBC. | Chủ động xóa/ghi đè dữ liệu hoặc dùng keyspace test cô lập. |
-| “`@DirtiesContext` sẽ xóa bản ghi Cassandra.” | Annotation này làm Spring không tái sử dụng context; dữ liệu ở Cassandra là tài nguyên ngoài. | Dọn dữ liệu bằng CQL hoặc thay dataset/keyspace. |
-| “Mọi test chạy chung container và keyspace đều độc lập.” | Test khác có thể nhìn thấy dữ liệu hoặc `TRUNCATE` của nhau. | Dùng khóa test độc nhất, keyspace riêng hoặc tuần tự hóa test phá dữ liệu. |
-| “Có thể chạy test trên keyspace dev/prod mà chỉ cần rollback.” | CQL write/truncate là tác động thật trên cluster đang kết nối. | Dùng container hay cluster test được cấp riêng, profile tách biệt. |
+| "Because of `@DataCassandraTest`, each test rolls back automatically." | The slice does not provide JDBC-style ACID transactions or Cassandra rollbacks. | Explicitly delete/overwrite data or use an isolated test keyspace. |
+| "`@DirtiesContext` will delete Cassandra records." | That annotation prevents Spring from reusing the context; data in Cassandra is external state. | Clean data via CQL or swap dataset/keyspace. |
+| "All tests sharing a container and keyspace are isolated." | Other tests can observe each other's data or `TRUNCATE` calls. | Use unique test keys, separate keyspaces, or serialize destructive tests. |
+| "We can run tests on dev/prod keyspaces since they roll back." | CQL writes/truncates are real side effects on the connected cluster. | Use a dedicated test container or test cluster and separate profiles. |
 
-Một số cách thiết kế dữ liệu test:
+Several approaches to designing test data:
 
-- **Key duy nhất từng test:** thêm UUID vào SKU/partition key; dọn đúng các khóa do test tạo ra ở phần cleanup.
-- **`TRUNCATE` tuần tự:** dễ hiểu, phù hợp ví dụ, nhưng chỉ an toàn khi không có test khác dùng cùng bảng đồng thời.
-- **Keyspace/container riêng mỗi nhóm test:** mạnh về isolation, chi phí khởi tạo cao hơn.
-- **Fixture CQL có version:** quản lý schema/seed rõ ràng; tránh phụ thuộc thứ tự chạy giữa các test.
+- **Unique key per test:** include a UUID in the SKU/partition key; delete the specific keys created by the test during cleanup.
+- **Sequential `TRUNCATE`:** easy to understand and suitable for examples, but safe only when no other test uses the same table concurrently.
+- **Separate keyspace/container per test group:** strong isolation, higher startup overhead.
+- **Versioned CQL fixtures:** manage schema/seeds explicitly; avoid execution-order dependencies between tests.
 
-Không nên sử dụng `Thread.sleep(...)` để “chờ Cassandra nhất quán” như phương án mặc định. Nếu bất biến cần kiểm chứng có tính eventually consistent, hãy định nghĩa điều kiện chờ, deadline và khả năng thất bại có thể chẩn đoán. Với query đồng bộ cùng một node, chèn sleep thường chỉ che giấu lỗi cấu hình hoặc xử lý bất đồng bộ của ứng dụng.
+Avoid using `Thread.sleep(...)` to "wait for Cassandra consistency" as a default practice. If the invariant under test is eventually consistent, define explicit wait conditions, deadlines, and diagnosable failure reporting. For synchronous single-node queries, inserting sleeps usually hides configuration mistakes or broken asynchronous handling in the application.
 
-## 9. Chẩn đoán lỗi test slice thường gặp
+## 9. Diagnosing Common Test Slice Errors
 
-| Triệu chứng | Nguyên nhân cần kiểm tra trước | Hướng giải quyết |
+| Symptom | Cause to Check First | Resolution |
 | --- | --- | --- |
-| `NoSuchBeanDefinitionException` cho `InventoryService` | `@Service` không được quét mặc định. | Chọn `@Import` nếu cần một collaborator thật, hoặc `@SpringBootTest` nếu muốn full flow. |
-| `NoSuchBeanDefinitionException` cho repository | Package test/app không bao phủ repository, thiếu starter hoặc repository không hợp lệ. | Kiểm tra cấu trúc package, dependency và scan boundary. |
-| Không tìm thấy `@SpringBootConfiguration` | Test nằm ngoài nhánh package mà bootstrapper tìm cấu hình ứng dụng. | Đặt test đúng package hoặc khai báo cấu hình context tối thiểu rõ ràng. |
-| Kết nối đến `localhost:9042` thất bại | Không có cluster chạy; Testcontainers hoặc property kết nối chưa được nạp. | Kiểm tra Docker, `@Container`, `@ServiceConnection`/`@DynamicPropertySource` và port. |
-| `InvalidQueryException: Keyspace ... does not exist` | Keyspace chưa tạo hoặc tên sai. | Tạo keyspace trong init script trước khi test context thực hiện query. |
-| `unconfigured table` | CQL DDL chưa chạy, bảng khác keyspace hoặc mapping sai tên. | Kiểm tra script, thứ tự khởi tạo và `@Table`. |
-| Query thất bại do primary key/filter | Truy vấn không phù hợp partition/clustering key hoặc schema. | Sửa thiết kế bảng theo query pattern; không bật `ALLOW FILTERING` chỉ để test xanh. |
-| Test chạy riêng lẻ pass, chạy suite fail | Chia sẻ keyspace, `TRUNCATE`, static container hay fixture phụ thuộc thứ tự. | Cô lập dữ liệu, cân nhắc context cache và lifecycle container. |
-| Test chậm bất thường | Cassandra startup, migration/schema chậm, quá nhiều context không tái sử dụng. | Tách unit test, chia sẻ fixture có kiểm soát, đo thời gian setup và chạy query. |
-| `@ConfigurationProperties` của ứng dụng không xuất hiện | Slice không scan custom properties mặc định. | `@EnableConfigurationProperties` cho đúng lớp. |
-| Test bắt đầu nạp web/service ngoài dự kiến | `@ComponentScan`/`@Import` quá rộng. | Thu hẹp cấu hình, xác minh bean trong context. |
+| `NoSuchBeanDefinitionException` for `InventoryService` | `@Service` is not scanned by default. | Choose `@Import` if a real collaborator is needed, or `@SpringBootTest` for full flows. |
+| `NoSuchBeanDefinitionException` for repository | Test/app packages do not cover the repository, missing starter, or invalid repository. | Check package structure, dependencies, and scan boundaries. |
+| Unable to find `@SpringBootConfiguration` | Test is outside the package tree where the bootstrapper searches for app config. | Place the test in the proper package or declare minimal context config explicitly. |
+| Connection to `localhost:9042` failed | No cluster running; Testcontainers or connection properties not loaded. | Check Docker, `@Container`, `@ServiceConnection`/`@DynamicPropertySource`, and port. |
+| `InvalidQueryException: Keyspace ... does not exist` | Keyspace not created or misspelled. | Create the keyspace in an init script before the test context executes queries. |
+| `unconfigured table` | CQL DDL has not run, table is in another keyspace, or mapped name is wrong. | Check scripts, initialization order, and `@Table`. |
+| Query fails due to primary key/filter | Query does not fit the partition/clustering key or schema. | Fix table design for the query pattern; do not enable `ALLOW FILTERING` just to make tests pass. |
+| Tests pass individually, fail as a suite | Shared keyspace, `TRUNCATE`, static container, or order-dependent fixtures. | Isolate data, watch context caching and container lifecycle. |
+| Unusually slow tests | Cassandra startup, slow migrations/schema, too many uncached contexts. | Separate unit tests, share fixtures thoughtfully, measure setup and query time. |
+| Application `@ConfigurationProperties` missing | Slice does not scan custom properties by default. | Add `@EnableConfigurationProperties` for the target class. |
+| Test starts loading unexpected web/service beans | `@ComponentScan`/`@Import` is too broad. | Narrow configuration and assert beans in the context. |
 
-### Vì sao context cache có thể gây bất ngờ?
+### Why Can Context Caching Cause Surprises?
 
-Spring TestContext có cơ chế **cache ApplicationContext** để tránh khởi tạo lặp. Một container static do JUnit quản lý có thể được dừng sau khi test class kết thúc, trong khi Spring context đủ điều kiện được dùng lại ở test class khác. Nếu context còn giữ kết nối trỏ đến container đã dừng, test sau có thể lỗi ngắt quãng.
+Spring TestContext caches **ApplicationContext** instances to avoid repeated initialization. A static container managed by JUnit may be stopped after its test class finishes, while an eligible Spring context gets reused by another test class. If the cached context holds connections pointing to a stopped container, later tests can fail intermittently.
 
-Với test suite lớn, cần thống nhất vòng đời container và context: dùng container được quản lý theo context hoặc cơ chế Testcontainers import phù hợp, thiết kế chia sẻ fixture có chủ đích, và tránh thay đổi connection properties làm lẫn cấu hình cache. Nếu chọn `@DirtiesContext` để giải quyết lifecycle, cần nhớ nó tăng chi phí khởi tạo và **không xóa dữ liệu Cassandra**.
+For large test suites, align container and context lifecycles: use context-managed containers or the appropriate Testcontainers import mechanism, design fixture sharing deliberately, and avoid varying connection properties in ways that fragment cache keys. If you choose `@DirtiesContext` to solve lifecycle issues, remember it increases startup overhead and **does not clear Cassandra data**.
 
-## 10. Chọn loại test đúng mục tiêu
+## 10. Choosing the Right Test Type for the Goal
 
-| Mục tiêu | Lựa chọn phù hợp | Khả năng bao phủ |
+| Goal | Appropriate Choice | Coverage |
 | --- | --- | --- |
-| Kiểm tra thuật toán tính tồn kho thuần Java | JUnit + Mockito, không khởi Spring | Logic nhanh, không kiểm tra CQL/mapping. |
-| Kiểm tra entity mapping, repository, `CassandraTemplate` | **`@DataCassandraTest` + Cassandra test** | Persistence thật, context nhỏ. |
-| Kiểm tra controller serialization, validation, HTTP route | `@WebMvcTest` và mock dependency | Web slice, không kiểm tra Cassandra thật. |
-| Kiểm tra service + repository + cấu hình app kết hợp | `@SpringBootTest` + Cassandra test | Nhiều bean, wiring toàn ứng dụng, chậm hơn. |
-| Kiểm tra HTTP → service → Cassandra → event broker | `@SpringBootTest` và các dependency thật/test container cần thiết | Hành trình tích hợp liên hệ nhiều hệ thống. |
-| Kiểm tra quorum, failover, contention, latency tải lớn | Integration/performance test với cluster topology phù hợp | Thuộc tính vận hành phân tán; vượt phạm vi slice thông thường. |
+| Test pure Java stock calculation logic | JUnit + Mockito, no Spring startup | Fast logic check, does not test CQL/mapping. |
+| Test entity mapping, repository, `CassandraTemplate` | **`@DataCassandraTest` + test Cassandra** | Real persistence, small context. |
+| Test controller serialization, validation, HTTP routes | `@WebMvcTest` and mocked dependencies | Web slice, does not test real Cassandra. |
+| Test combined service + repository + app configuration | `@SpringBootTest` + test Cassandra | More beans, full app wiring, slower. |
+| Test HTTP → service → Cassandra → event broker | `@SpringBootTest` and required real/container dependencies | Cross-system integration journey. |
+| Test quorum, failover, contention, high-load latency | Integration/performance tests with matching cluster topology | Distributed operational traits; beyond normal slice scope. |
 
-`@DataCassandraTest` là lựa chọn hợp lý khi **đối tượng cần xác minh nằm ở tầng dữ liệu Cassandra**. Nếu mục tiêu là nghiệp vụ dịch vụ, hãy xác định phần nào kiểm tra bằng unit test và phần nào phải kiểm tra bằng integration test. Việc chuyển mọi phép thử thành `@SpringBootTest` khiến thời gian chạy lâu và khó hiểu lỗi, còn mock hết repository trong test slice lại bỏ qua chính phần mà slice cần chứng minh.
+`@DataCassandraTest` is the right choice when **what you need to verify lives in the Cassandra data layer**. If the target is service business logic, decide what to test via unit tests and what must be tested via integration tests. Turning every check into `@SpringBootTest` slows runs and obscures failures, while mocking out every repository inside the test slice skips the very thing the slice exists to prove.
 
-## 11. Quy trình thực hành cho dự án Spring Data Cassandra
+## 11. Practical Workflow for a Spring Data Cassandra Project
 
-Trước khi thêm một lớp `@DataCassandraTest`, có thể đi qua các bước sau:
+Before adding a `@DataCassandraTest` class, walk through these steps:
 
-1. **Xác nhận phiên bản.** Kiểm tra Spring Boot major version, package annotation và dependency test slice/Testcontainers tương thích.
-2. **Chọn bất biến kỹ thuật cần kiểm thử.** Mapping cột/khóa, repository query, `CassandraTemplate`, conversion, paging hay CQL có điều kiện?
-3. **Cung cấp Cassandra test thật.** Dùng Testcontainers hoặc cluster riêng; cung cấp contact points, local datacenter, keyspace và credentials nếu cần.
-4. **Chuẩn bị schema minh bạch.** Tạo keyspace và bảng theo mô hình query thực, tránh phụ thuộc cấu hình/schema còn sót ở máy người chạy.
-5. **Để slice nạp mức tối thiểu.** Chỉ import custom converter/configuration/props có liên quan; không kéo mọi service vào để sửa lỗi thiếu bean.
-6. **Quản lý fixture và isolation.** Dùng khóa duy nhất, cleanup hoặc keyspace riêng; không dựa vào rollback tự động.
-7. **Kiểm tra kết quả lưu/đọc thực.** Viết assert dựa trên hàng đã ghi và truy vấn repository/template, kể cả trường hợp sai/empty/boundary.
-8. **Mở rộng bài test theo rủi ro.** Concurrency, consistency level, multi-node, performance và end-to-end được kiểm chứng bằng loại test có môi trường phù hợp.
+1. **Confirm versions.** Verify Spring Boot major version, annotation package, and compatible test slice/Testcontainers dependencies.
+2. **Select the technical invariant to test.** Column/key mapping, repository query, `CassandraTemplate`, conversions, paging, or conditional CQL?
+3. **Provide real test Cassandra.** Use Testcontainers or a dedicated cluster; supply contact points, local datacenter, keyspace, and credentials if required.
+4. **Prepare transparent schema.** Create keyspace and tables matching the real query model, avoiding reliance on leftover config/schema on the runner machine.
+5. **Keep the slice minimal.** Import only relevant custom converters/configurations/properties; do not pull in every service just to silence missing-bean errors.
+6. **Manage fixtures and isolation.** Use unique keys, cleanup, or dedicated keyspaces; never rely on automatic rollbacks.
+7. **Assert real persisted/read results.** Write assertions against stored rows and repository/template queries, including invalid/empty/boundary cases.
+8. **Expand tests by risk.** Concurrency, consistency levels, multi-node behavior, performance, and end-to-end flows are verified with test types that have suitable environments.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `@DataCassandraTest` có tự động nạp `@Service` và `@RestController` bình thường không? Khi nào một bean như vậy vẫn có thể xuất hiện?
-2. Khi autowire `CassandraTemplate` thành công, có thể kết luận keyspace và tất cả bảng đã tồn tại chưa?
-3. Vì sao một bài test repository dùng Mockito thay cho Cassandra thật không chứng minh được cấu trúc partition key và CQL query?
-4. Sau khi test gọi `repository.save(...)`, có được kỳ vọng Spring rollback dữ liệu Cassandra khi test kết thúc không?
-5. Nếu một test cần custom converter và `@ConfigurationProperties`, làm thế nào thêm đúng các bean mà vẫn giữ phạm vi slice?
-6. Tại sao test Cassandra đơn node chạy pass chưa thể chứng minh tính nhất quán và tính sẵn sàng trong cluster nhiều replica?
-7. Spring Boot 3.x và 4.x khác nhau ở điểm nào khi import và thêm dependency cho `@DataCassandraTest`?
+1. Does `@DataCassandraTest` automatically load regular `@Service` and `@RestController` beans? When can such a bean still appear?
+2. When `CassandraTemplate` autowires successfully, can you conclude that the keyspace and all tables already exist?
+3. Why does a repository test using Mockito instead of real Cassandra fail to prove partition key structure and CQL queries?
+4. After a test calls `repository.save(...)`, should you expect Spring to roll back Cassandra data when the test finishes?
+5. If a test needs a custom converter and `@ConfigurationProperties`, how do you add just those beans while preserving the slice scope?
+6. Why does a passing single-node Cassandra test not prove consistency and availability in a multi-replica cluster?
+7. How do Spring Boot 3.x and 4.x differ when importing and adding dependencies for `@DataCassandraTest`?
 
-### Tài liệu đối chiếu
+### References
 
-- [Spring Boot — Auto-configured Data Cassandra Tests (tài liệu hiện hành)](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)
+- [Spring Boot — Auto-configured Data Cassandra Tests (current documentation)](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)
 - [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
-- [Spring Boot — Test Slices, danh sách auto-configuration](https://docs.spring.io/spring-boot/appendix/test-auto-configuration/slices.html)
-- [Spring Boot — Testcontainers và Service Connections](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html)
+- [Spring Boot — Test Slices, auto-configuration list](https://docs.spring.io/spring-boot/appendix/test-auto-configuration/slices.html)
+- [Spring Boot — Testcontainers and Service Connections](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html)
 - [Testcontainers for Java — Cassandra module](https://java.testcontainers.org/modules/databases/cassandra/)
 
-**Điểm cần nắm:** `@DataCassandraTest` tạo một **Spring context tập trung vào Cassandra**, gồm entity mapping, template và repository cùng hạ tầng dữ liệu cần thiết, trong khi hạn chế component nghiệp vụ/web. Nó vẫn cần Cassandra thật và dữ liệu test được quản lý rõ ràng; không tự cung cấp rollback như transaction quan hệ. Muốn kiểm thử đáng tin cậy, hãy xác định đúng **phạm vi bean, phiên bản dependency, schema, connection và isolation** trước khi viết assertion.
+**Key points to remember:** `@DataCassandraTest` creates a **Cassandra-focused Spring context**, containing entity mapping, template, repositories, and required data infrastructure while excluding business/web components. It still requires real Cassandra and explicitly managed test data; it does not automatically provide rollbacks like relational transactions. For reliable testing, establish **bean scope, dependency versions, schema, connection, and isolation** before writing assertions.

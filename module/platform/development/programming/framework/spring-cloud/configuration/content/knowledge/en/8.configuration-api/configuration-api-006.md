@@ -1,29 +1,29 @@
-# Placeholder và phân giải giá trị trong nội dung được trả về
+# Placeholders and Value Resolution in Returned Content
 
-Trong kho cấu hình Spring Cloud Config, một thuộc tính có thể tham chiếu tới thuộc tính khác thay vì lặp lại một giá trị cố định. Ví dụ, URL của một dịch vụ có thể được tạo từ scheme, hostname và port được khai báo ở nơi khác. Spring dùng placeholder để biểu diễn tham chiếu này, thường theo dạng ${property.name} hoặc ${property.name:defaultValue}.
+In a Spring Cloud Config repository, one property can reference another instead of repeating a fixed value. For example, a service URL can be built from a scheme, hostname, and port declared elsewhere. Spring uses placeholders to represent this reference, typically in the form ${property.name} or ${property.name:defaultValue}.
 
-Khi Config Client lấy cấu hình từ Config Server, nội dung trả về có thể vẫn chứa chuỗi placeholder. Spring Environment ở phía ứng dụng phân giải các tham chiếu dựa trên những property source mà ứng dụng đang có. Vì vậy, cần hiểu rõ giá trị nào được trả về từ server, giá trị nào được thay thế ở client, nguồn nào cung cấp giá trị tham chiếu và thứ tự ưu tiên ảnh hưởng tới kết quả cuối cùng.
+When a Config Client fetches configuration from Config Server, the returned content may still contain placeholder strings. The client-side Spring Environment resolves these references based on the property sources available to the application. Therefore, it is important to understand which values are returned by the server, which are substituted on the client, which source supplies the referenced value, and how precedence order affects the final result.
 
-Bài học này trình bày cú pháp placeholder, luồng phân giải trong Spring Cloud Config, cách kết hợp cấu hình chung với cấu hình riêng, cách dùng giá trị mặc định, cách phát hiện placeholder chưa được giải quyết hoặc tham chiếu vòng và cách kiểm tra giá trị thực tế mà ứng dụng sử dụng.
+This lesson covers placeholder syntax, the resolution flow in Spring Cloud Config, combining shared and specific configuration, using default values, detecting unresolved or circular references, and verifying the actual values used by the application.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc và viết placeholder trong YAML hoặc Properties.
-- Giải thích sự khác nhau giữa giá trị thô trong response của Config Server và giá trị đã được Spring phân giải.
-- Xác định property source có thể cung cấp giá trị cho placeholder.
-- Dùng placeholder để tái sử dụng cấu hình chung và ghi đè theo profile hoặc dịch vụ.
-- Xử lý giá trị mặc định, placeholder lồng nhau, tham chiếu thiếu và tham chiếu vòng.
-- Kiểm tra giá trị cuối cùng bằng Spring Environment, Actuator và kiểm thử ứng dụng.
+- Read and write placeholders in YAML or Properties.
+- Explain the difference between raw values in the Config Server response and values resolved by Spring.
+- Identify which property source can supply the value for a placeholder.
+- Use placeholders to reuse shared configuration and override by profile or service.
+- Handle default values, nested placeholders, missing references, and circular references.
+- Verify final values using Spring Environment, Actuator, and application tests.
 
-## 1. Placeholder là gì?
+## 1. What Is a Placeholder?
 
-Placeholder là một biểu thức đặt trong giá trị cấu hình để tham chiếu tới một thuộc tính khác. Spring thường dùng cú pháp:
+A placeholder is an expression placed inside a configuration value to reference another property. Spring typically uses the syntax:
 
 ~~~text
 ${property.name}
 ~~~
 
-Ví dụ, một tệp có thể khai báo hostname và port riêng, rồi tạo URL từ hai thuộc tính đó:
+For example, a file can declare hostname and port separately, then construct a URL from those two properties:
 
 ~~~yaml
 inventory:
@@ -32,24 +32,24 @@ inventory:
   base-url: https://${inventory.host}:${inventory.port}
 ~~~
 
-Thuộc tính <code>inventory.base-url</code> có giá trị được tính từ hai thuộc tính khác. Khi Spring phân giải placeholder, kết quả có thể là:
+The <code>inventory.base-url</code> property has a value computed from two other properties. When Spring resolves the placeholder, the result can be:
 
 ~~~text
 https://inventory.internal:8443
 ~~~
 
-Lợi ích của cách này:
+Benefits of this approach:
 
-- Không phải lặp lại cùng hostname hoặc port ở nhiều nơi.
-- Có thể thay đổi một giá trị nguồn và để các thuộc tính phụ thuộc sử dụng giá trị mới.
-- Có thể dùng cấu hình chung làm mặc định rồi ghi đè ở phạm vi ứng dụng hoặc profile.
-- Làm rõ quan hệ giữa các thuộc tính thay vì lưu nhiều chuỗi đã ghép sẵn.
+- Avoids repeating the same hostname or port in multiple places.
+- Allows changing a single source value and letting dependent properties use the new value.
+- Allows using shared configuration as defaults and overriding at the application or profile scope.
+- Makes relationships between properties explicit instead of storing many pre-concatenated strings.
 
-Placeholder là tham chiếu ở thời điểm Spring đọc và phân giải cấu hình. Nó không phải cú pháp nội suy của Git, YAML parser hay shell. Việc một tệp YAML có cú pháp hợp lệ không có nghĩa mọi placeholder trong tệp đã được giải quyết.
+A placeholder is a reference evaluated when Spring reads and resolves configuration. It is not interpolation syntax of Git, a YAML parser, or the shell. A syntactically valid YAML file does not mean every placeholder inside it has been resolved.
 
-## 2. Cú pháp cơ bản và giá trị mặc định
+## 2. Basic Syntax and Default Values
 
-### Tham chiếu bắt buộc
+### Required References
 
 ~~~yaml
 orders:
@@ -57,11 +57,11 @@ orders:
     base-url: https://${inventory.host}:${inventory.port}
 ~~~
 
-Ở đây, Spring cần tìm được cả <code>inventory.host</code> và <code>inventory.port</code>. Nếu một giá trị không tồn tại và không có mặc định, quá trình phân giải có thể thất bại khi thuộc tính được truy cập hoặc bind, tùy nơi và thời điểm sử dụng.
+Here, Spring needs to find both <code>inventory.host</code> and <code>inventory.port</code>. If a value does not exist and has no default, resolution can fail when the property is accessed or bound, depending on where and when it is used.
 
-### Tham chiếu có giá trị mặc định
+### References with Default Values
 
-Có thể đặt giá trị mặc định sau dấu hai chấm:
+You can provide a default value after a colon:
 
 ~~~yaml
 orders:
@@ -69,33 +69,33 @@ orders:
     base-url: ${inventory.base-url:http://localhost:8082}
 ~~~
 
-Nếu không tìm thấy <code>inventory.base-url</code>, Spring dùng giá trị mặc định <code>http://localhost:8082</code>.
+If <code>inventory.base-url</code> is not found, Spring uses the default value <code>http://localhost:8082</code>.
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
 ${property.name:defaultValue}
 ~~~
 
-Giá trị mặc định chỉ được dùng khi không phân giải được khóa tham chiếu theo quy tắc placeholder. Nó không thay thế validation nghiệp vụ. Ví dụ, dùng localhost làm mặc định cho production có thể khiến dịch vụ kết nối nhầm đích. Với thuộc tính bắt buộc hoặc nhạy cảm, thường nên để thiếu giá trị trở thành lỗi rõ ràng thay vì đặt một mặc định không an toàn.
+The default value is only used when the referenced key cannot be resolved according to placeholder rules. It does not replace business validation. For example, using localhost as a default for production can cause a service to connect to the wrong destination. For required or sensitive properties, it is usually better to let a missing value fail clearly rather than providing an unsafe default.
 
-Nếu giá trị mặc định chứa dấu hai chấm, ví dụ URL có scheme, Spring vẫn phân tích phần mặc định theo cú pháp placeholder. Nên đặt biểu thức trong chuỗi YAML có trích dẫn khi nội dung có ký tự đặc biệt:
+If the default value contains a colon, such as a URL with a scheme, Spring still parses the default part according to placeholder syntax. Put the expression inside a quoted YAML string when the content contains special characters:
 
 ~~~yaml
 inventory:
   base-url: "${inventory.base-url:https://inventory.internal:8443}"
 ~~~
 
-Việc trích dẫn giúp YAML đọc chuỗi rõ ràng. Nó không làm thay đổi cơ chế phân giải placeholder của Spring.
+Quoting helps YAML parse the string unambiguously. It does not change Spring's placeholder resolution mechanism.
 
-## 3. Config Server trả gì và placeholder được phân giải ở đâu?
+## 3. What Does Config Server Return and Where Are Placeholders Resolved?
 
-Cần tách luồng thành hai giai đoạn.
+Separate the flow into two stages.
 
-1. **Config Server đọc và trả property source.** Server đọc repository, xác định application/profile/label và tạo phản hồi Environment gồm các property source. Giá trị trong repository có thể vẫn là chuỗi chứa placeholder.
-2. **Config Client nạp property source vào Spring Environment.** Khi ứng dụng đọc thuộc tính qua cơ chế của Spring như <code>Environment</code>, <code>@Value</code> hoặc binding cấu hình, Spring có thể phân giải placeholder dựa trên Environment của client.
+1. **Config Server reads and returns property sources.** The server reads the repository, determines application/profile/label, and builds the Environment response containing property sources. Values from the repository may still be strings containing placeholders.
+2. **Config Client loads property sources into Spring Environment.** When the application reads properties through Spring mechanisms such as <code>Environment</code>, <code>@Value</code>, or configuration binding, Spring can resolve placeholders against the client's Environment.
 
-Ví dụ repository có:
+For example, the repository contains:
 
 ~~~yaml
 # application.yml
@@ -112,24 +112,24 @@ orders:
     base-url: https://${platform.inventory.host}:${platform.inventory.port}
 ~~~
 
-Client của <code>orders-service</code> yêu cầu cấu hình từ Config Server. Response có thể chứa giá trị thô:
+The <code>orders-service</code> client requests configuration from Config Server. The response may contain the raw value:
 
 ~~~text
 orders.inventory.base-url =
 https://${platform.inventory.host}:${platform.inventory.port}
 ~~~
 
-Sau khi property source được nạp vào Spring Environment, ứng dụng có thể phân giải thành:
+After the property sources are loaded into Spring Environment, the application can resolve it to:
 
 ~~~text
 https://inventory.internal:8443
 ~~~
 
-Điều quan trọng là giá trị tham chiếu phải có mặt trong Environment tại thời điểm phân giải. Nếu property source dùng chung không được nạp, hoặc một nguồn khác thay đổi giá trị tham chiếu, kết quả có thể khác dự kiến.
+It is crucial that the referenced value is present in the Environment at resolution time. If the shared property source is not loaded, or another source alters the referenced value, the result can differ from expectations.
 
-### Không đồng nhất môi trường của server với môi trường của client
+### Do Not Conflate the Server's Environment with the Client's Environment
 
-Một placeholder được lưu trong repository không nên được hiểu là tự động lấy biến môi trường của tiến trình Config Server. Ví dụ:
+A placeholder stored in the repository should not be assumed to automatically pull environment variables from the Config Server process. For example:
 
 ~~~yaml
 orders:
@@ -137,19 +137,19 @@ orders:
     base-url: ${INVENTORY_BASE_URL}
 ~~~
 
-Khi ứng dụng Spring Boot nạp property source, Spring tìm thuộc tính tương ứng trong Environment của client. Nếu biến môi trường chỉ tồn tại ở máy Config Server mà không có trong môi trường client, client không thể dựa vào biến đó như thể nó là biến cục bộ của mình.
+When a Spring Boot application loads property sources, Spring looks up the corresponding property in the client's Environment. If the environment variable exists only on the Config Server machine and not in the client's environment, the client cannot rely on that variable as if it were its own local variable.
 
-Nếu muốn giá trị được cấp cho ứng dụng, hãy cung cấp nó qua một property source mà client nhận được hoặc qua biến môi trường/secret mount của chính tiến trình client. Không dựa vào việc Config Server tình cờ có một biến môi trường cùng tên.
+If you want a value supplied to the application, provide it via a property source the client receives or via an environment variable/secret mount on the client process itself. Do not rely on Config Server happening to have an environment variable with the same name.
 
-### Consumer không phải Spring
+### Non-Spring Consumers
 
-Nếu một hệ thống khác gọi REST endpoint của Config Server và tự đọc JSON, nó có thể nhìn thấy chuỗi placeholder chưa được thay thế. Hệ thống đó cần có cơ chế phân giải tương ứng hoặc phải nhận cấu hình đã được xử lý theo hợp đồng riêng. Không nên giả định mọi consumer HTTP đều tự động có hành vi giống Spring Config Client.
+If another system calls Config Server's REST endpoint and reads the JSON directly, it may see unsubstituted placeholder strings. That system needs an equivalent resolution mechanism or must receive pre-processed configuration under an explicit contract. Do not assume every HTTP consumer automatically behaves like a Spring Config Client.
 
-## 4. Placeholder tham chiếu giữa cấu hình chung và cấu hình riêng
+## 4. Placeholders Referencing Between Shared and Specific Configuration
 
-Một cách tổ chức phổ biến là khai báo giá trị nền trong <code>application.yml</code> và dùng placeholder trong tệp của từng dịch vụ.
+A common organization pattern is declaring baseline values in <code>application.yml</code> and using placeholders in each service's file.
 
-Ví dụ:
+Example:
 
 ~~~text
 config-repo/
@@ -159,7 +159,7 @@ config-repo/
 └── inventory-service.yml
 ~~~
 
-Cấu hình chung:
+Shared configuration:
 
 ~~~yaml
 # application.yml
@@ -169,7 +169,7 @@ platform:
     port: 8082
 ~~~
 
-Cấu hình riêng của đơn hàng:
+Order-specific configuration:
 
 ~~~yaml
 # orders-service.yml
@@ -179,7 +179,7 @@ orders:
     connect-timeout: 1s
 ~~~
 
-Với profile production, có thể thay đổi host/port ở tệp chung theo profile:
+With the production profile, host/port can be changed in the profile-specific shared file:
 
 ~~~yaml
 # application-prod.yml
@@ -189,13 +189,13 @@ platform:
     port: 8443
 ~~~
 
-Client <code>orders-service</code> hoạt động với profile <code>prod</code> sẽ nhận các property source phù hợp. Khi placeholder được phân giải trong Environment, URL có thể thành:
+The <code>orders-service</code> client running with profile <code>prod</code> receives the matching property sources. When placeholders are resolved in the Environment, the URL can become:
 
 ~~~text
 http://inventory.prod.internal:8443
 ~~~
 
-Nếu muốn HTTPS, cần khai báo scheme phù hợp trong thuộc tính URL hoặc đưa scheme thành một thuộc tính riêng. Ví dụ:
+If HTTPS is desired, declare the appropriate scheme in the URL property or make scheme a separate property. For example:
 
 ~~~yaml
 platform:
@@ -211,13 +211,13 @@ orders:
     base-url: ${platform.inventory.scheme}://${platform.inventory.host}:${platform.inventory.port}
 ~~~
 
-Việc đặt scheme, host và port riêng có ích khi nhiều dịch vụ cùng dùng một endpoint. Tuy nhiên, không nên tách nhỏ mọi chuỗi thành quá nhiều thuộc tính nếu chúng luôn thay đổi cùng nhau và không có nhu cầu tái sử dụng. Thiết kế tốt cần làm rõ phạm vi sở hữu và đơn vị thay đổi của từng giá trị.
+Separating scheme, host, and port is helpful when multiple services share an endpoint. However, do not split every string into too many tiny properties if they always change together and have no reuse need. Good design clarifies ownership scope and the unit of change for each value.
 
-## 5. Thứ tự ưu tiên và nguồn cung cấp giá trị placeholder
+## 5. Precedence Order and Sources Providing Placeholder Values
 
-Placeholder được tìm trong các property source của Spring Environment. Nguồn có độ ưu tiên cao hơn có thể cung cấp giá trị tham chiếu ngay cả khi placeholder được khai báo trong cấu hình từ Config Server.
+Placeholders are looked up across Spring Environment property sources. A higher-precedence source can supply the referenced value even when the placeholder is declared in configuration from Config Server.
 
-Ví dụ, Config Server trả về:
+For example, Config Server returns:
 
 ~~~yaml
 platform:
@@ -228,33 +228,33 @@ orders:
     base-url: http://${platform.inventory.host}:8082
 ~~~
 
-Nhưng môi trường chạy client có biến:
+However, the client's runtime environment has the variable:
 
 ~~~text
 PLATFORM_INVENTORY_HOST=inventory-canary.internal
 ~~~
 
-Nếu biến môi trường client có độ ưu tiên cao hơn property source từ xa theo thứ tự cấu hình hiện tại, placeholder có thể được phân giải thành:
+If the client environment variable has higher precedence than the remote property source under the current configuration order, the placeholder can resolve to:
 
 ~~~text
 http://inventory-canary.internal:8082
 ~~~
 
-Do đó, cần phân biệt:
+Therefore, distinguish:
 
-- **Nguồn chứa placeholder:** nơi khai báo biểu thức cần phân giải.
-- **Nguồn cung cấp giá trị tham chiếu:** nơi chứa khóa được nhắc tới trong biểu thức.
-- **Giá trị cuối cùng:** kết quả sau khi Spring phân giải trong Environment.
+- **Source containing the placeholder:** where the expression to resolve is declared.
+- **Source providing the referenced value:** where the key named in the expression resides.
+- **Final value:** the result after Spring resolves it in the Environment.
 
-Thứ tự ưu tiên giữa Config Server và nguồn cục bộ phụ thuộc cách nạp Config Data và chính sách ghi đè đã cấu hình. Những thuộc tính như <code>spring.cloud.config.allowOverride</code>, <code>spring.cloud.config.overrideNone</code> và <code>spring.cloud.config.overrideSystemProperties</code> có thể ảnh hưởng việc nguồn cục bộ được phép ghi đè nguồn từ xa như thế nào. Cần kiểm tra theo phiên bản Spring Cloud đang dùng.
+Precedence between Config Server and local sources depends on how Config Data is loaded and the configured override policy. Properties such as <code>spring.cloud.config.allowOverride</code>, <code>spring.cloud.config.overrideNone</code>, and <code>spring.cloud.config.overrideSystemProperties</code> can affect how local sources are allowed to override remote sources. Verify against the Spring Cloud version in use.
 
-Khi kết quả không như dự kiến, hãy xem giá trị tham chiếu đến từ đâu thay vì chỉ kiểm tra tệp chứa placeholder. Một biến môi trường cũ có thể khiến URL trỏ sang hệ thống khác dù Git repository đã được cập nhật đúng.
+When the result is unexpected, inspect where the referenced value comes from rather than only checking the file containing the placeholder. A stale environment variable can cause a URL to point to a different system even though the Git repository was updated properly.
 
-## 6. Placeholder lồng nhau và tham chiếu nhiều bước
+## 6. Nested Placeholders and Multi-Step References
 
-Một placeholder có thể tham chiếu tới thuộc tính mà chính nó lại chứa placeholder khác.
+A placeholder can reference a property that itself contains another placeholder.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 platform:
@@ -269,15 +269,15 @@ orders:
     endpoint: ${platform.inventory.base-url}
 ~~~
 
-Kết quả cuối cùng của <code>orders.inventory.endpoint</code> có thể là:
+The final result for <code>orders.inventory.endpoint</code> can be:
 
 ~~~text
 https://inventory.internal:8443
 ~~~
 
-Spring hỗ trợ phân giải placeholder lồng nhau trong các cơ chế cấu hình thông thường. Tuy nhiên, chuỗi tham chiếu càng sâu thì càng khó hiểu và khó truy vết. Nên giới hạn số tầng và dùng tên thuộc tính mô tả rõ ý nghĩa.
+Spring supports resolving nested placeholders in standard configuration mechanisms. However, deeper reference chains are harder to understand and trace. Limit nesting depth and use property names that clearly describe their meaning.
 
-Tránh tạo chuỗi phụ thuộc vòng:
+Avoid creating circular dependency chains:
 
 ~~~yaml
 service:
@@ -285,20 +285,20 @@ service:
   second: ${service.first}
 ~~~
 
-Hai thuộc tính này phụ thuộc lẫn nhau và không có giá trị nền để phân giải. Tùy cách truy cập và cơ chế phân giải, kết quả có thể là lỗi vòng lặp hoặc placeholder không được giải quyết. Cần thiết kế đồ thị tham chiếu một chiều, có điểm bắt đầu là các giá trị cụ thể.
+These two properties depend on each other and have no base value to resolve. Depending on how they are accessed and the resolution mechanism, the result may be a circular reference error or an unresolved placeholder. Design a one-way reference graph rooted in concrete values.
 
-Một quy tắc dễ bảo trì:
+A maintainable rule of thumb:
 
-- Các giá trị nền như host, port, scheme được khai báo ở một nơi.
-- Các giá trị ghép như base URL tham chiếu tới giá trị nền.
-- Thuộc tính nghiệp vụ của dịch vụ tham chiếu tới base URL.
-- Không để một thuộc tính nền phụ thuộc ngược lại thuộc tính nghiệp vụ của dịch vụ.
+- Base values such as host, port, and scheme are declared in one place.
+- Composite values such as base URL reference base values.
+- Service business properties reference the base URL.
+- Never let a base property depend back on a service's business property.
 
-## 7. Placeholder thiếu, mặc định và lỗi phân giải
+## 7. Missing Placeholders, Defaults, and Resolution Errors
 
-Khi một placeholder không tìm thấy khóa tham chiếu, hành vi phụ thuộc vào việc biểu thức có giá trị mặc định hay không và cách ứng dụng sử dụng thuộc tính.
+When a placeholder cannot find its referenced key, behavior depends on whether the expression has a default value and how the application uses the property.
 
-Ví dụ không có mặc định:
+Example without default:
 
 ~~~yaml
 orders:
@@ -306,9 +306,9 @@ orders:
     base-url: http://${platform.inventory.host}:8082
 ~~~
 
-Nếu <code>platform.inventory.host</code> không tồn tại, Spring có thể báo lỗi khi phân giải thuộc tính. Lỗi có thể xuất hiện lúc khởi tạo bean, bind <code>@ConfigurationProperties</code> hoặc khi gọi <code>Environment.getProperty</code> với cơ chế resolve placeholder.
+If <code>platform.inventory.host</code> does not exist, Spring can report an error when resolving the property. The error may surface during bean creation, <code>@ConfigurationProperties</code> binding, or when calling <code>Environment.getProperty</code> with placeholder resolution enabled.
 
-Ví dụ có mặc định:
+Example with default:
 
 ~~~yaml
 orders:
@@ -316,41 +316,41 @@ orders:
     base-url: http://${platform.inventory.host:localhost}:8082
 ~~~
 
-Nếu không tìm thấy host, Spring dùng <code>localhost</code>. Điều này hữu ích cho cấu hình phát triển nhưng có thể nguy hiểm khi production vô tình nhận giá trị mặc định.
+If host is not found, Spring uses <code>localhost</code>. This is useful for development configuration but can be dangerous if production accidentally falls back to the default value.
 
-Nên chọn mặc định theo mục đích:
+Choose defaults according to purpose:
 
-| Loại thuộc tính | Cách xử lý gợi ý |
+| Property Type | Recommended Handling |
 |---|---|
-| Host dịch vụ bắt buộc trong production | Không dùng mặc định localhost; validation phải thất bại khi thiếu |
-| Mức log | Có thể dùng mặc định an toàn |
-| Cổng nội bộ cố định của môi trường phát triển | Có thể có mặc định dev rõ ràng |
-| Secret, token hoặc mật khẩu | Không dùng chuỗi giả làm mặc định để che thiếu secret |
-| Cờ tính năng tùy chọn | Đặt mặc định an toàn và ghi rõ hành vi khi tắt |
+| Required service host in production | Do not use a localhost default; validation must fail when missing |
+| Log level | Can use a safe default |
+| Fixed internal port in development | Can have an explicit dev default |
+| Secret, token, or password | Do not use dummy strings as defaults to mask missing secrets |
+| Optional feature flag | Set a safe default and document disabled behavior |
 
-Không nên thêm mặc định chỉ để ứng dụng khởi động bằng mọi giá. Mặc định có thể biến lỗi triển khai dễ phát hiện thành lỗi vận hành âm thầm.
+Do not add defaults solely to force the application to start at any cost. Defaults can turn easily caught deployment errors into silent operational bugs.
 
-## 8. Placeholder và các cơ chế cấu hình khác
+## 8. Placeholders and Other Configuration Mechanisms
 
-Một số cơ chế có thể cùng xuất hiện trong kho cấu hình nhưng có ý nghĩa khác nhau.
+Several mechanisms can appear together in a configuration repository while serving different purposes.
 
-| Cơ chế | Ví dụ | Mục đích |
+| Mechanism | Example | Purpose |
 |---|---|---|
-| Spring placeholder | <code>${platform.host}</code> | Tham chiếu thuộc tính khác trong Environment |
-| Placeholder có mặc định | <code>${platform.host:localhost}</code> | Dùng giá trị dự phòng khi khóa không có |
-| Biến môi trường | <code>PLATFORM_HOST</code> | Cung cấp giá trị từ môi trường tiến trình |
-| Config Server overrides | <code>spring.cloud.config.server.overrides</code> | Thêm thuộc tính mặc định/ghi đè từ phía server theo chính sách Config Server |
-| Giá trị mã hóa Config Server | <code>{cipher}...</code> | Biểu diễn giá trị được mã hóa và cần giải mã bằng cơ chế của Config Server |
+| Spring placeholder | <code>${platform.host}</code> | Reference another property in Environment |
+| Placeholder with default | <code>${platform.host:localhost}</code> | Use a fallback value when the key is absent |
+| Environment variable | <code>PLATFORM_HOST</code> | Supply a value from the process environment |
+| Config Server overrides | <code>spring.cloud.config.server.overrides</code> | Add default/override properties from the server side per Config Server policy |
+| Config Server encrypted value | <code>{cipher}...</code> | Represent an encrypted value requiring decryption by Config Server's mechanism |
 
-Đặc biệt, <code>{cipher}</code> không phải placeholder <code>${...}</code>. Nó là dấu hiệu cho giá trị mã hóa trong cơ chế mã hóa/giải mã của Spring Cloud Config. Không thể thay khóa mã hóa bằng cách tạo một property có tên tương ứng, cũng không nên dùng placeholder để thay thế cơ chế quản lý bí mật.
+In particular, <code>{cipher}</code> is not a <code>${...}</code> placeholder. It is a marker for encrypted values in Spring Cloud Config's encryption/decryption mechanism. You cannot substitute an encryption key by creating a property with a matching name, nor should you use placeholders as a substitute for secret management.
 
-Tương tự, <code>spring.cloud.config.server.overrides</code> là cơ chế cung cấp các thuộc tính từ phía Config Server theo quy tắc của nó. Nó không đơn giản là một cú pháp placeholder. Khi sử dụng đồng thời overrides và placeholder, hãy xem property source mà client nhận được và xác nhận giá trị cuối cùng.
+Similarly, <code>spring.cloud.config.server.overrides</code> is a mechanism for providing properties from Config Server according to its rules. It is not merely placeholder syntax. When using overrides and placeholders together, inspect the property sources received by the client and confirm the final value.
 
-## 9. Dùng placeholder với @Value và @ConfigurationProperties
+## 9. Using Placeholders with @Value and @ConfigurationProperties
 
-### Với @Value
+### With @Value
 
-Có thể inject thuộc tính đã phân giải vào bean:
+Resolved properties can be injected into beans:
 
 ~~~java
 @Component
@@ -365,11 +365,11 @@ public class InventoryClient {
 }
 ~~~
 
-<code>@Value</code> dùng placeholder của Spring để lấy giá trị trong Environment. Nếu thuộc tính chưa có hoặc placeholder bên trong giá trị không thể phân giải, quá trình tạo bean có thể thất bại.
+<code>@Value</code> uses Spring placeholders to look up values in Environment. If the property does not exist or a placeholder inside the value cannot be resolved, bean creation can fail.
 
-### Với @ConfigurationProperties
+### With @ConfigurationProperties
 
-Với nhóm cấu hình có cấu trúc, nên dùng <code>@ConfigurationProperties</code>:
+For structured configuration groups, prefer <code>@ConfigurationProperties</code>:
 
 ~~~yaml
 orders:
@@ -389,27 +389,27 @@ public class InventoryProperties {
     @NotNull
     private Duration connectTimeout;
 
-    // getters và setters
+    // getters and setters
 }
 ~~~
 
-Binder của Spring Boot xử lý cấu hình và các placeholder theo cơ chế của Environment. Có thể kết hợp Bean Validation để phát hiện thiếu hoặc sai giá trị. Cần bảo đảm có dependency validation và đăng ký lớp properties bằng <code>@ConfigurationPropertiesScan</code> hoặc <code>@EnableConfigurationProperties</code> tùy ứng dụng.
+Spring Boot's binder processes configuration and placeholders through the Environment mechanism. It can be combined with Bean Validation to catch missing or invalid values. Ensure the validation dependency is present and register the properties class with <code>@ConfigurationPropertiesScan</code> or <code>@EnableConfigurationProperties</code> depending on your application.
 
-Nếu cần kiểm tra giá trị sau khi bind, có thể log một số thuộc tính không nhạy cảm hoặc viết test cho bean cấu hình. Không log token, mật khẩu, URL có credential hoặc nội dung secret đã phân giải.
+If you need to inspect bound values, log select non-sensitive properties or write tests for the configuration bean. Do not log tokens, passwords, URLs with credentials, or resolved secret contents.
 
-## 10. Kiểm tra nội dung thô và giá trị đã phân giải
+## 10. Inspecting Raw Content and Resolved Values
 
-Khi debug, cần biết mình đang quan sát lớp nào.
+When debugging, know which layer you are observing.
 
-### Xem nội dung Config Server trả về
+### Viewing What Config Server Returns
 
-Gọi endpoint:
+Call the endpoint:
 
 ~~~http
 GET http://config.internal:8888/orders-service/prod/release-2026.11
 ~~~
 
-Response JSON chứa danh sách property source và các giá trị từ repository. Có thể thấy một giá trị vẫn ở dạng:
+The JSON response contains the property source list and values from the repository. A value may still appear in the form:
 
 ~~~json
 {
@@ -426,60 +426,60 @@ Response JSON chứa danh sách property source và các giá trị từ reposit
 }
 ~~~
 
-Đây là nội dung thô server trả về. Nó hữu ích để xác nhận tệp và giá trị gốc mà Config Server tìm thấy.
+This is the raw content returned by the server. It is useful for confirming the original file and value found by Config Server.
 
-### Xem giá trị ở phía client
+### Viewing Values on the Client Side
 
-Nếu Spring Boot Actuator được cấu hình và bảo vệ, endpoint <code>/actuator/env</code> có thể cho biết property source và giá trị của thuộc tính trong Environment. Endpoint <code>/actuator/configprops</code> giúp kiểm tra các nhóm cấu hình đã bind vào bean.
+If Spring Boot Actuator is configured and secured, the <code>/actuator/env</code> endpoint can show the property sources and property values in Environment. The <code>/actuator/configprops</code> endpoint helps inspect configuration groups bound into beans.
 
-Các endpoint này có thể tiết lộ cấu hình nội bộ và thông tin nhạy cảm. Chỉ mở cho người vận hành có quyền, cấu hình masking phù hợp và không công khai qua mạng không tin cậy.
+These endpoints can expose internal configuration and sensitive information. Open them only to authorized operators, configure appropriate masking, and do not expose them over untrusted networks.
 
-Một cách kiểm tra khác là viết integration test khởi tạo Spring Context với Config Client hoặc property source mô phỏng. Test nên xác nhận:
+Another verification method is writing an integration test that initializes a Spring Context with Config Client or simulated property sources. Tests should verify:
 
-- Giá trị placeholder được phân giải đúng.
-- Giá trị tham chiếu lấy từ nguồn dự kiến.
-- Profile khác nhau tạo ra giá trị khác nhau khi cần.
-- Giá trị bắt buộc thiếu thì validation thất bại.
-- Biến môi trường hoặc tham số cục bộ không ghi đè ngoài dự kiến.
+- Placeholder values resolve properly.
+- Referenced values come from the expected source.
+- Different profiles produce different values when needed.
+- Validation fails when required values are missing.
+- Local environment variables or arguments do not override unexpectedly.
 
-Không so sánh trực tiếp response JSON với giá trị cuối cùng của bean rồi kết luận có lỗi. Hai dữ liệu này thuộc hai giai đoạn khác nhau: response có thể chứa placeholder thô, còn Environment/bean có thể chứa giá trị đã phân giải.
+Do not directly compare the JSON response against the final bean value and immediately conclude there is a bug. Those two artifacts belong to different stages: the response may contain raw placeholders, while Environment/beans hold resolved values.
 
-## 11. Những lỗi thường gặp khi dùng placeholder
+## 11. Common Mistakes When Using Placeholders
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Giá trị còn nguyên chuỗi ${...} | Consumer đọc response thô hoặc cơ chế resolve chưa được gọi | Kiểm tra đang đọc JSON trực tiếp hay dùng Spring Environment |
-| Placeholder không tìm thấy khóa | Property source tham chiếu chưa được nạp hoặc sai tên | Kiểm tra khóa trong Environment và response server |
-| URL trỏ tới host cũ | Biến môi trường hoặc nguồn có ưu tiên cao ghi đè | Kiểm tra nguồn cung cấp giá trị tham chiếu |
-| Dùng giá trị mặc định ở production | Khóa tham chiếu bị thiếu nhưng có fallback | Kiểm tra profile, label và validation |
-| Một số instance có kết quả khác nhau | Biến môi trường, profile hoặc nguồn cục bộ không đồng nhất | So sánh Environment từng instance |
-| Lỗi khi khởi tạo bean | Placeholder bắt buộc thiếu hoặc tham chiếu vòng | Đọc nguyên nhân gốc trong exception |
-| Config Server response không như dự kiến | Sai application/profile/label hoặc repository/search path | Kiểm tra request và propertySources |
+| Value remains literal ${...} string | Consumer reads raw response or resolution was not invoked | Check whether JSON is read directly or Spring Environment is used |
+| Placeholder cannot find key | Referenced property source not loaded or wrong key name | Check key in Environment and server response |
+| URL points to old host | Environment variable or higher-precedence source overrides it | Check which source supplies the referenced value |
+| Default value used in production | Referenced key is missing but fallback exists | Check profile, label, and validation |
+| Different instances get different results | Inconsistent environment variables, profiles, or local sources | Compare Environment across instances |
+| Error during bean creation | Missing required placeholder or circular reference | Read the root cause in the exception |
+| Config Server response unexpected | Wrong application/profile/label or repository/search path | Check the request and propertySources |
 
-Một số nguyên nhân cần phân biệt:
+Several root causes to distinguish:
 
-- **Sai tên khóa:** <code>platform.inventory.hostname</code> khác <code>platform.inventory.host</code>.
-- **Sai phạm vi:** giá trị được khai báo trong tệp riêng của một dịch vụ khác.
-- **Sai profile:** client không nạp tệp profile chứa giá trị tham chiếu.
-- **Sai label:** client đọc phiên bản Git cũ chưa có thuộc tính mới.
-- **Ghi đè cục bộ:** biến môi trường hoặc tham số chạy cung cấp giá trị khác.
-- **Sai consumer:** chương trình đọc JSON thô mà không chạy cơ chế placeholder của Spring.
+- **Wrong key name:** <code>platform.inventory.hostname</code> differs from <code>platform.inventory.host</code>.
+- **Wrong scope:** the value is declared in a service-specific file of another service.
+- **Wrong profile:** the client does not load the profile file containing the referenced value.
+- **Wrong label:** the client reads an older Git version that does not yet have the new property.
+- **Local override:** an environment variable or runtime argument supplies a different value.
+- **Wrong consumer:** the program reads raw JSON without running Spring's placeholder mechanism.
 
-## 12. Quy trình thiết kế và xử lý placeholder
+## 12. Workflow for Designing and Handling Placeholders
 
-Khi thêm placeholder, hãy thực hiện theo thứ tự:
+When adding a placeholder, follow this order:
 
-1. **Chọn khóa nguồn:** xác định thuộc tính nền như host, port, scheme hoặc timeout.
-2. **Chọn phạm vi:** đặt khóa ở cấu hình chung, theo profile hay theo dịch vụ dựa trên quyền sở hữu thực tế.
-3. **Khai báo tham chiếu:** dùng tên khóa rõ ràng, có namespace và tránh phụ thuộc vòng.
-4. **Quyết định fallback:** chỉ thêm mặc định khi giá trị đó an toàn cho môi trường đang dùng.
-5. **Kiểm tra nguồn và ưu tiên:** xác nhận property source chứa giá trị tham chiếu và không bị ghi đè ngoài ý muốn.
-6. **Kiểm thử binding:** xác nhận giá trị trong Environment và bean cấu hình đúng như mong đợi.
-7. **Kiểm tra sau phát hành:** so sánh các instance, profile và label nếu chạy nhiều replica.
+1. **Choose the source key:** identify the base property such as host, port, scheme, or timeout.
+2. **Choose the scope:** place the key in shared, profile-specific, or service-specific configuration based on actual ownership.
+3. **Declare the reference:** use a clear, namespaced key name and avoid circular dependencies.
+4. **Decide on fallbacks:** only add defaults when that value is safe for the target environment.
+5. **Verify source and precedence:** confirm the property source containing the referenced value is not unintentionally overridden.
+6. **Test binding:** confirm the value in Environment and configuration beans matches expectations.
+7. **Verify post-release:** compare instances, profiles, and labels when running multiple replicas.
 
-Khi placeholder không được phân giải, bắt đầu từ biểu thức cụ thể đang lỗi. Xác định tên khóa mà nó tham chiếu, sau đó tìm khóa đó trong property source phía server và Environment phía client. Nếu server response không có khóa, kiểm tra repository, profile và label. Nếu response có khóa nhưng client không thấy, kiểm tra cách nạp Config Data và thứ tự ưu tiên. Nếu Environment có khóa nhưng bean vẫn sai, kiểm tra binding, kiểu dữ liệu và vòng đời bean.
+When a placeholder fails to resolve, start from the specific failing expression. Identify the key name it references, then search for that key in the server's property sources and the client's Environment. If the server response lacks the key, check the repository, profile, and label. If the response has the key but the client cannot see it, check Config Data loading and precedence order. If Environment has the key yet the bean is still wrong, check binding, data types, and bean lifecycle.
 
-## 13. Ví dụ hoàn chỉnh: cấu hình URL dịch vụ theo môi trường
+## 13. Complete Example: Configuring Service URLs by Environment
 
 Repository:
 
@@ -491,7 +491,7 @@ config-repo/
 └── orders-service-prod.yml
 ~~~
 
-Cấu hình chung:
+Shared configuration:
 
 ~~~yaml
 # application.yml
@@ -502,7 +502,7 @@ platform:
     port: 8082
 ~~~
 
-Cấu hình chung production:
+Shared production configuration:
 
 ~~~yaml
 # application-prod.yml
@@ -513,7 +513,7 @@ platform:
     port: 8443
 ~~~
 
-Cấu hình riêng orders:
+Order-specific configuration:
 
 ~~~yaml
 # orders-service.yml
@@ -523,7 +523,7 @@ orders:
     connect-timeout: 2s
 ~~~
 
-Client khai báo:
+Client declaration:
 
 ~~~yaml
 spring:
@@ -538,33 +538,32 @@ spring:
       label: release-2026.11
 ~~~
 
-Khi client lấy cấu hình, Config Server trả về các property source phù hợp với <code>orders-service</code>, profile <code>prod</code> và label phát hành. Giá trị thô của <code>orders.inventory.base-url</code> vẫn có thể là biểu thức placeholder. Khi Spring phân giải trong Environment, các khóa <code>platform.inventory.scheme</code>, <code>platform.inventory.host</code> và <code>platform.inventory.port</code> được lấy từ nguồn phù hợp. Giá trị cuối cùng dự kiến:
+When the client fetches configuration, Config Server returns the property sources matching <code>orders-service</code>, profile <code>prod</code>, and the release label. The raw value of <code>orders.inventory.base-url</code> may still be a placeholder expression. When Spring resolves it in Environment, the keys <code>platform.inventory.scheme</code>, <code>platform.inventory.host</code>, and <code>platform.inventory.port</code> are retrieved from the matching sources. Expected final value:
 
 ~~~text
 https://inventory.prod.internal:8443
 ~~~
 
-Nếu ứng dụng chạy với profile <code>dev</code>, các giá trị chung trong <code>application.yml</code> có thể tạo URL:
+If the application runs with profile <code>dev</code>, shared values in <code>application.yml</code> can yield the URL:
 
 ~~~text
 http://inventory-service:8082
 ~~~
 
-Nếu một biến môi trường ở client ghi đè <code>PLATFORM_INVENTORY_HOST</code>, URL có thể dùng host do biến môi trường cung cấp, tùy thứ tự ưu tiên. Vì thế, khi triển khai production, pipeline phải bảo đảm profile, label và các biến môi trường được kiểm soát nhất quán.
+If an environment variable on the client overrides <code>PLATFORM_INVENTORY_HOST</code>, the URL can use the host supplied by the environment variable, depending on precedence order. Therefore, for production deployments, the pipeline must ensure profiles, labels, and environment variables are controlled consistently.
 
-## 14. Checklist sử dụng placeholder
+## 14. Placeholder Usage Checklist
 
-- [ ] Placeholder có tên khóa rõ ràng, nhất quán và có namespace.
-- [ ] Property source chứa giá trị tham chiếu được nạp trong profile/label đang chạy.
-- [ ] Đã xác định placeholder được phân giải ở Spring Environment phía client.
-- [ ] Không dựa vào biến môi trường chỉ tồn tại trên Config Server để cung cấp giá trị cho client.
-- [ ] Giá trị mặc định an toàn và phù hợp với môi trường; thuộc tính bắt buộc có validation.
-- [ ] Không có chuỗi tham chiếu vòng hoặc quá nhiều tầng khó truy vết.
-- [ ] Đã kiểm tra thứ tự ưu tiên và nguồn cung cấp giá trị tham chiếu.
-- [ ] Đã phân biệt response thô của Config Server với giá trị sau khi Spring phân giải.
-- [ ] Consumer không phải Spring có cơ chế xử lý placeholder theo hợp đồng rõ ràng.
-- [ ] Không log secret hoặc giá trị nhạy cảm sau khi phân giải.
-- [ ] Đã kiểm thử kết quả trên từng profile và label cần hỗ trợ.
+- [ ] Placeholders have clear, consistent, namespaced key names.
+- [ ] Property sources containing referenced values are loaded under the active profile/label.
+- [ ] Confirmed that placeholders are resolved in the client-side Spring Environment.
+- [ ] Do not rely on environment variables existing only on Config Server to supply values to clients.
+- [ ] Default values are safe and appropriate for the environment; required properties have validation.
+- [ ] No circular reference chains or overly deep nesting that is hard to trace.
+- [ ] Checked precedence order and the sources supplying referenced values.
+- [ ] Distinguished raw Config Server responses from values resolved by Spring.
+- [ ] Non-Spring consumers have explicit contracts for handling placeholders.
+- [ ] Resolved secrets or sensitive values are not logged.
+- [ ] Tested outcomes across every supported profile and label.
 
-Placeholder giúp cấu hình tập trung tránh lặp lại các giá trị nền và thể hiện quan hệ giữa các thuộc tính. Muốn kết quả ổn định, cần biết Config Server trả nội dung gì, Config Client phân giải trong Environment nào, property source nào cung cấp giá trị tham chiếu và nguồn nào có quyền ưu tiên. Khi các quan hệ đó được thiết kế và kiểm thử rõ ràng, cấu hình có thể tái sử dụng mà vẫn giữ đúng giá trị theo từng dịch vụ và môi trường.
-
+Placeholders help centralized configuration avoid repeating baseline values and express relationships between properties. For stable results, know what content Config Server returns, which Environment Config Client resolves in, which property source supplies the referenced value, and which source holds precedence. When these relationships are clearly designed and tested, configuration can be reused while keeping the right values for every service and environment.

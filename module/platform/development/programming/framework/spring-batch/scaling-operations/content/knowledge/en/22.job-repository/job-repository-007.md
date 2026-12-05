@@ -1,34 +1,34 @@
-# Transaction isolation của JobRepository trong Spring Batch
+# JobRepository Transaction Isolation in Spring Batch
 
-Khi hai tiến trình cùng lúc gọi `JobLauncher.run(...)` với **cùng tên job và cùng tập JobParameters định danh**, mỗi tiến trình cần trả lời các câu hỏi: *JobInstance đã tồn tại chưa?*, *đã có execution nào đang chạy không?*, *có được tạo JobExecution mới không?* Nếu câu trả lời được xác định từ nhiều câu SQL mà không có bảo vệ transaction phù hợp, hai lần launch có thể **đồng thời tin rằng mình là người đầu tiên**. Kết quả có thể là lỗi khóa duy nhất, lỗi serialization, hoặc trạng thái job khó lý giải.
+When two processes call `JobLauncher.run(...)` concurrently with **the same job name and the same set of identifying JobParameters**, each process must answer: *Does the JobInstance already exist?*, *Is there an execution already running?*, *Is creating a new JobExecution allowed?* If the answers are determined across multiple SQL statements without proper transaction protection, both launches can **simultaneously believe they are the first**. The result can be unique-key errors, serialization failures, or hard-to-explain job states.
 
-**Transaction isolation của JobRepository** là cơ chế phối hợp các thao tác lưu và truy vấn **metadata batch** khi nhiều launcher/worker/step truy cập cùng repository. Nó quan trọng đối với các hệ thống Spring Batch lớn dùng multi-threaded step, parallel steps, local/remote partitioning, remote chunking hoặc nhiều ứng dụng cùng khởi chạy job.
+**JobRepository transaction isolation** is the mechanism coordinating operations that persist and query **batch metadata** when multiple launchers, workers, or steps access the same repository. It is critical for large Spring Batch systems using multi-threaded steps, parallel steps, local/remote partitioning, remote chunking, or multiple applications launching jobs concurrently.
 
-Bài thuộc chương **JobRepository** của module **SPRING_BATCH_SCALING_OPERATIONS**. Chúng ta tập trung vào mức isolation riêng cho thao tác **tạo JobInstance/JobExecution**, phân biệt nó với isolation của transaction xử lý dữ liệu, lý do Spring Batch 5.x thường mặc định `SERIALIZABLE` cho nhóm thao tác tạo, cách tùy biến an toàn, kiểm thử tranh chấp và giám sát khi throughput tăng. Mục tiêu cuối là **chỉ khởi chạy đúng phiên job được phép, lưu metadata nhất quán và phục hồi chính xác sau lỗi**.
+This lesson belongs to the **JobRepository** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. We focus on the isolation level specifically for **JobInstance/JobExecution creation**, distinguishing it from data-processing transaction isolation, explaining why Spring Batch 5.x typically defaults to `SERIALIZABLE` for create operations, how to customize it safely, how to test contention, and how to monitor as throughput rises. The ultimate goal is to **launch only the permitted job runs, persist consistent metadata, and recover accurately after failures**.
 
-## 1. JobRepository giữ những loại trạng thái nào?
+## 1. What kinds of state does JobRepository hold?
 
-`JobRepository` là nơi Spring Batch lưu trạng thái của quá trình thực thi: định danh job, danh sách lần chạy, các bước, counters và `ExecutionContext` phục vụ restart.
+`JobRepository` is where Spring Batch stores execution state: job identity, run history, steps, counters, and `ExecutionContext` for restarts.
 
-| Khái niệm | Ý nghĩa | Bảng metadata phổ biến trong repository JDBC |
+| Concept | Meaning | Common metadata table in JDBC repository |
 | --- | --- | --- |
-| `JobInstance` | Định danh logic của **job name + identifying JobParameters** | `BATCH_JOB_INSTANCE` |
-| `JobExecution` | Một lần thực thi của JobInstance, có status/thời gian/exit code | `BATCH_JOB_EXECUTION` |
-| `JobParameters` | Tham số khởi chạy, có cờ identifying | `BATCH_JOB_EXECUTION_PARAMS` |
-| `StepExecution` | Trạng thái một bước trong một JobExecution | `BATCH_STEP_EXECUTION` |
-| Job/Step `ExecutionContext` | Dữ liệu checkpoint, offset, watermark và state restart | `BATCH_JOB_EXECUTION_CONTEXT`, `BATCH_STEP_EXECUTION_CONTEXT` |
+| `JobInstance` | Logical identity of **job name + identifying JobParameters** | `BATCH_JOB_INSTANCE` |
+| `JobExecution` | One execution attempt of a JobInstance, with status/timestamps/exit code | `BATCH_JOB_EXECUTION` |
+| `JobParameters` | Launch parameters, with identifying flag | `BATCH_JOB_EXECUTION_PARAMS` |
+| `StepExecution` | State of one step within a JobExecution | `BATCH_STEP_EXECUTION` |
+| Job/Step `ExecutionContext` | Checkpoints, offsets, watermarks, and restart state | `BATCH_JOB_EXECUTION_CONTEXT`, `BATCH_STEP_EXECUTION_CONTEXT` |
 
-**Phân biệt ba cấp:**
+**Distinguishing three levels:**
 
-- Cùng job name nhưng **identifying parameters khác** ⇒ thường là **JobInstance khác**.
-- Cùng JobInstance chạy lại sau khi thất bại ⇒ có thể tạo **JobExecution mới** nếu restart hợp lệ.
-- Cùng JobInstance đang chạy ⇒ thông thường không được tạo thêm một execution chạy trùng theo hành vi quản lý lifecycle của Spring Batch.
+- Same job name but **different identifying parameters** ⇒ normally a **different JobInstance**.
+- Same JobInstance rerun after failure ⇒ can create a **new JobExecution** if restart is valid.
+- Same JobInstance already running ⇒ normally blocked from creating an overlapping running execution per Spring Batch lifecycle behavior.
 
-Vì thế, cơ chế isolation của repository có ý nghĩa nhất ở các **quyết định được tạo execution hay chưa**. Nó không tự chứng minh processor/writer sẽ chỉ tác động vào dữ liệu nghiệp vụ một lần.
+Therefore, repository isolation matters most for **deciding whether an execution may be created**. It does not by itself prove that processors/writers will modify business data only once.
 
-## 2. Tại sao concurrency có thể tạo race ngay khi launch?
+## 2. Why can concurrency cause a race right at launch?
 
-Giả sử có hai node A và B cùng nhận tín hiệu lịch chạy cho job `dailySettlementJob` với identifying parameter `businessDate=2026-11-26`.
+Suppose two nodes A and B both receive the scheduled trigger for `dailySettlementJob` with identifying parameter `businessDate=2026-11-26`.
 
 ```mermaid
 sequenceDiagram
@@ -36,132 +36,132 @@ sequenceDiagram
     participant A as Launcher A
     participant DB as JobRepository DB
     participant B as Launcher B
-    A->>DB: Tìm JobInstance(jobName, jobKey)
-    B->>DB: Tìm JobInstance(jobName, jobKey)
-    DB-->>A: Chưa có
-    DB-->>B: Chưa có
-    A->>DB: Tạo JobInstance + JobExecution
-    B->>DB: Cũng thử tạo cùng JobInstance
-    Note over A,B: Unique constraint / transaction isolation phải giải quyết tranh chấp
-    DB-->>A: Một transaction có thể hoàn tất
-    DB-->>B: Bị chặn, rollback hoặc nhận lỗi tùy DB/timing
+    A->>DB: Find JobInstance(jobName, jobKey)
+    B->>DB: Find JobInstance(jobName, jobKey)
+    DB-->>A: Not found
+    DB-->>B: Not found
+    A->>DB: Create JobInstance + JobExecution
+    B->>DB: Also try creating same JobInstance
+    Note over A,B: Unique constraint / transaction isolation must resolve contention
+    DB-->>A: One transaction can succeed
+    DB-->>B: Blocked, rolled back, or errored depending on DB/timing
 ```
 
-Sơ đồ cố ý mô tả một **lịch xen kẽ nguy hiểm**. Thao tác tạo thực của Spring Batch có nhiều kiểm tra trạng thái hơn hai câu SQL đơn lẻ; hành vi cụ thể còn phụ thuộc cách repository triển khai, schema và database.
+This diagram intentionally illustrates a **dangerous interleaving**. Spring Batch's actual create operation performs more state checks than two isolated SQL statements; exact behavior also depends on repository implementation, schema, and database.
 
-Tình huống này có thể xuất hiện khi:
+This scenario can arise when:
 
-1. Scheduler gửi cùng một event hai lần hoặc có hai scheduler active.
-2. Hai pod startup rồi cùng tự động launch job.
-3. Một quản trị viên bấm “run” đúng lúc hệ thống tự chạy.
-4. Hai node xử lý lại cùng một sự kiện kích hoạt từ message broker.
-5. Một job thất bại, hai tiến trình recovery cùng thử restart một JobInstance.
-6. Một ứng dụng dùng nhiều thread launch JobExecution có cùng identifying parameters.
+1. A scheduler delivers the same event twice or two schedulers are active.
+2. Two pods start up and automatically launch the job simultaneously.
+3. An administrator clicks "run" right as the automated schedule fires.
+4. Two nodes reprocess the same trigger event from a message broker.
+5. A job fails and two recovery processes both attempt to restart the same JobInstance.
+6. An application uses multiple threads to launch JobExecutions with identical identifying parameters.
 
-**Nếu mọi launcher đều nhìn thấy cùng repository**, chúng có thể phối hợp theo metadata. Nếu mỗi pod dùng repository riêng, isolation mức cao ở từng database **không thể ngăn trùng job xuyên hai kho metadata độc lập**.
+**If all launchers see the same repository**, they can coordinate through metadata. If each pod uses a separate repository, high isolation in each local database **cannot prevent duplicate jobs across two independent metadata stores**.
 
-## 3. Isolation level là gì?
+## 3. What is an isolation level?
 
-Isolation là thuộc tính của **transaction database**: quyết định một transaction được nhìn thấy dữ liệu thay đổi đồng thời ra sao và database xử lý xung đột như thế nào. Các tên mức ANSI phổ biến:
+Isolation is a **database transaction** property: it defines how a transaction sees concurrent changes and how the database handles conflicts. Common ANSI level names:
 
-| Isolation level | Mức cô lập tổng quát | Ý nghĩa khi nhiều launcher đọc/tạo metadata |
+| Isolation level | General isolation guarantee | Effect when multiple launchers read/create metadata |
 | --- | --- | --- |
-| `READ_UNCOMMITTED` | Cho phép cách nhìn kém chặt nhất; hành vi tùy engine | Không nên dựa vào các giá trị chưa commit để xác định có được launch hay không |
-| `READ_COMMITTED` | Chỉ đọc dữ liệu đã commit; mỗi statement có thể thấy snapshot khác | Hai transaction vẫn có thể cùng thấy “chưa có” trước khi một transaction insert |
-| `REPEATABLE_READ` | Hạn chế thay đổi cách nhìn của các hàng đã đọc; tùy DB | Không mặc nhiên bảo vệ mọi dạng concurrent insert/check-then-act |
-| `SERIALIZABLE` | Tương đương các transaction chạy theo một trật tự tuần tự hợp lệ | Có thể buộc một transaction chờ, abort/serialization failure hoặc nhận lỗi theo engine |
+| `READ_UNCOMMITTED` | Weakest visibility guarantee; engine-dependent behavior | Should not rely on uncommitted values to decide whether a launch is permitted |
+| `READ_COMMITTED` | Reads only committed data; each statement may see a fresh snapshot | Two transactions can both see "not found" before either inserts |
+| `REPEATABLE_READ` | Restricts visibility changes on already-read rows; DB-dependent | Does not universally prevent all concurrent insert / check-then-act races |
+| `SERIALIZABLE` | Equivalent to transactions executing in some valid serial order | May force one transaction to wait, abort/fail serialization, or error per engine |
 
-Cách thực hiện từng mức **khác nhau đáng kể** giữa PostgreSQL, MySQL/InnoDB, SQL Server, Oracle và các database khác. Ví dụ PostgreSQL không thực sự cho phép dirty read ở `READ_UNCOMMITTED` như định nghĩa lý thuyết; mức đó có hành vi gần `READ_COMMITTED`.
+Exact behavior for each level **varies significantly** across PostgreSQL, MySQL/InnoDB, SQL Server, Oracle, and other engines. For instance, PostgreSQL does not actually permit dirty reads under `READ_UNCOMMITTED` as defined theoretically; it behaves similarly to `READ_COMMITTED`.
 
-**Serializable không có nghĩa “không bao giờ lỗi”**. Một hệ quản trị có thể phát hiện xung đột và **hủy một transaction** để giữ tính tuần tự hóa. Ứng dụng cần chấp nhận lỗi cạnh tranh đó, phân loại đúng và quyết định có nên thử lại toàn thao tác khởi chạy hay không.
+**Serializable does not mean "never fails."** A database engine can detect a conflict and **abort a transaction** to preserve serializability. Applications must expect such contention errors, classify them properly, and decide whether to retry the launch operation cleanly.
 
-**Database unique constraints** vẫn là tuyến bảo vệ thiết yếu để không có hai row cùng khóa JobInstance; isolation không phải lý do để xóa ràng buộc trong schema chuẩn.
+**Database unique constraints** remain an essential line of defense so two rows never share the same JobInstance key; isolation is never a reason to remove constraints from the standard schema.
 
-## 4. Spring Batch mặc định isolation thế nào?
+## 4. How does Spring Batch default isolation?
 
-Trong cách cấu hình JDBC `JobRepository` thông dụng của **Spring Batch 5.x**, framework sử dụng isolation khá chặt, **`ISOLATION_SERIALIZABLE` cho nhóm thao tác tạo** (các phương thức `create*` được bọc transaction tại repository). Mục đích là bảo vệ thời điểm nhiều tiến trình cùng tạo job metadata, nhất là khi launch trùng cùng JobInstance.
+In typical **Spring Batch 5.x** JDBC `JobRepository` configurations, the framework uses a strict isolation level—**`ISOLATION_SERIALIZABLE` for create operations** (the `create*` methods wrapped in repository transactions). The goal is to protect the moment multiple processes concurrently create job metadata, especially during duplicate launches of the same JobInstance.
 
-Có ba chi tiết cần nhớ:
+Three details to remember:
 
-- **Đây là thuộc tính dành riêng cho thao tác tạo metadata**, không phải lời khẳng định toàn bộ repository, mọi read/update StepExecution và mọi transaction dữ liệu đều chạy `SERIALIZABLE`.
-- Thiết lập `isolationLevelForCreate` có thể cấu hình lại theo nhu cầu và đặc điểm DB; **không nên hạ mức chỉ vì cảm giác SERIALIZABLE “chậm”**.
-- Tác động thật phụ thuộc việc transaction manager có bắt đầu **transaction mới** hay đã tham gia một transaction hiện hữu, cùng với chính sách validation của repository.
+- **This property applies specifically to metadata creation operations**; it does not mean the entire repository, every `StepExecution` read/update, or every business data transaction runs at `SERIALIZABLE`.
+- `isolationLevelForCreate` can be reconfigured based on needs and DB characteristics; **do not lower it merely because `SERIALIZABLE` feels "slow."**
+- Actual effect depends on whether the transaction manager starts a **new transaction** or joins an existing one, along with the repository's validation policy.
 
-Trong thực tế, nhiều hệ thống có thể chạy ổn với `READ_COMMITTED` ở thao tác tạo nhờ ràng buộc khóa duy nhất và xử lý tranh chấp đúng. Nhưng việc lựa chọn phải dựa trên **database cụ thể, mẫu launch trùng, bài kiểm thử race và yêu cầu restart**, chứ không chỉ một bảng so sánh isolation.
+In practice, many systems run well with `READ_COMMITTED` on create operations thanks to unique key constraints and proper contention handling. However, that choice must rest on **the specific database, duplicate-launch patterns, race tests, and restart requirements**, not just an isolation comparison table.
 
-### Đọc đúng tên cấu hình
+### Reading the setting name accurately
 
-`isolationLevelForCreate` không đồng nghĩa với:
+`isolationLevelForCreate` is not the same as:
 
-- `spring.jpa.properties.hibernate.connection.isolation` của ứng dụng ORM.
-- `@Transactional(isolation = ...)` trên service xử lý nghiệp vụ.
-- Isolation mặc định của connection pool cho mọi transaction.
-- `chunk(100, transactionManager)` hoặc commit interval.
-- Locking của broker khi dùng remote chunking/partitioning.
+- `spring.jpa.properties.hibernate.connection.isolation` for ORM applications.
+- `@Transactional(isolation = ...)` on business service methods.
+- The connection pool's default isolation for all transactions.
+- `chunk(100, transactionManager)` or the commit interval.
+- Broker locking in remote chunking/partitioning.
 
-Nó nhắm vào **nhóm lệnh tạo JobRepository metadata**. Một thay đổi ở đây có thể ảnh hưởng hành vi **concurrent launch**, nhưng không sửa deadlock do nhiều worker cùng ghi bảng nghiệp vụ.
+It targets **the JobRepository metadata creation methods**. Changing it can affect **concurrent launch** behavior, but it will not fix deadlocks caused by multiple workers writing to business tables.
 
-## 5. JobInstance và identifying JobParameters là khóa logic thật sự
+## 5. JobInstance and identifying JobParameters are the true logical key
 
-Spring Batch không xác định một job duy nhất chỉ từ tên job. `JobInstance` thường được nhận diện bằng:
+Spring Batch does not uniquely identify a job by job name alone. A `JobInstance` is normally identified by:
 
 \[
 \text{JobInstance identity}
 =\text{jobName}+\text{identifying JobParameters}
 \]
 
-Giả sử bạn có job `dailySettlementJob`:
+Suppose you have `dailySettlementJob`:
 
-| Job name | Parameters định danh | Cùng JobInstance? |
+| Job name | Identifying parameters | Same JobInstance? |
 | --- | --- | --- |
-| `dailySettlementJob` | `businessDate=2026-11-26` | Mẫu gốc |
-| `dailySettlementJob` | `businessDate=2026-11-26` lần nữa | **Có** |
-| `dailySettlementJob` | `businessDate=2026-11-27` | Không |
-| `dailySettlementJob` | `businessDate=2026-11-26, run.id=2` và cả hai identifying | Không, nếu `run.id` thay đổi và được đánh dấu identifying |
+| `dailySettlementJob` | `businessDate=2026-11-26` | Baseline |
+| `dailySettlementJob` | `businessDate=2026-11-26` again | **Yes** |
+| `dailySettlementJob` | `businessDate=2026-11-27` | No |
+| `dailySettlementJob` | `businessDate=2026-11-26, run.id=2` with both identifying | No, if `run.id` changes and is marked identifying |
 
-Điều này quan trọng khi có scheduler và các utility tự động thêm `run.id`. Nếu mỗi trigger mới được sinh **identifying parameter khác**, repository sẽ coi là **JobInstance khác**, bất kể bạn đặt isolation cao đến đâu.
+This matters when schedulers or utilities automatically append `run.id`. If each new trigger receives a **different identifying parameter**, the repository treats it as a **different JobInstance**, no matter how strict your isolation level is.
 
-**Không dùng tăng `run.id` làm cách “bỏ qua lỗi already running”**. Nó có thể làm hai JobInstance độc lập cùng xử lý một business date, gây ghi trùng ở dữ liệu đích dù metadata hoàn toàn hợp lệ.
+**Never increment `run.id` as a way to "bypass already-running errors."** Doing so lets two independent JobInstances process the same business date concurrently, corrupting target data even while metadata remains technically valid.
 
-Nếu nghiệp vụ yêu cầu chỉ một job xử lý mỗi ngày, hãy thiết kế identifying parameters, scheduler deduplication và dữ liệu đầu ra idempotent theo **business date/operation key**.
+If business rules require at most one job per date, design identifying parameters, scheduler deduplication, and idempotent output around **the business date/operation key**.
 
-## 6. Những phương thức và transaction nào chịu tác động?
+## 6. Which methods and transactions are affected?
 
-Ở mức khái niệm, repository phải thực hiện hai nhóm thao tác khác nhau:
+Conceptually, the repository performs two distinct groups of operations:
 
-**Nhóm tạo metadata:**
+**Metadata creation group:**
 
-- Tìm JobInstance của tên job và identifying parameters.
-- Kiểm tra JobExecution hiện có còn running/hợp lệ để restart hay không.
-- Tạo JobInstance nếu chưa có; tạo JobExecution mới nếu được phép.
+- Look up JobInstance by job name and identifying parameters.
+- Check whether any existing JobExecution is still running or eligible for restart.
+- Create JobInstance if absent; create a new JobExecution if allowed.
 
-**Nhóm vận hành metadata:**
+**Metadata operational group:**
 
-- Cập nhật `BatchStatus`, `ExitStatus`, version và thời điểm của JobExecution/StepExecution.
-- Ghi read/write/skip/rollback counts.
-- Ghi `ExecutionContext` để restart.
-- Tra cứu tiến độ cho monitoring và JobExplorer.
+- Update `BatchStatus`, `ExitStatus`, version, and timestamps on JobExecution/StepExecution.
+- Write read/write/skip/rollback counts.
+- Persist `ExecutionContext` for restarts.
+- Query progress for monitoring and JobExplorer.
 
-Isolation cấu hình qua `isolationLevelForCreate` chủ yếu bảo vệ nhóm **create**. Các thao tác update/context chịu transaction semantics và optimistic locking/version checks của repository, database cùng transaction manager thực tế.
+Isolation configured via `isolationLevelForCreate` primarily protects the **create** group. Update/context operations follow the transaction semantics and optimistic locking/version checks of the repository, database, and actual transaction manager.
 
 ```mermaid
 flowchart TD
     L["JobLauncher.run(job, identifying params)"] --> J["JobRepository: create JobExecution"]
-    J --> C["Transaction tạo metadata<br/>isolationLevelForCreate"]
+    J --> C["Metadata creation transaction<br/>isolationLevelForCreate"]
     C --> D["JOB_INSTANCE / JOB_EXECUTION"]
-    D --> S["StepExecution được tạo và chạy"]
+    D --> S["StepExecution created and executed"]
     S --> R["Reader / Processor / Writer"]
-    R --> T["Transaction xử lý dữ liệu của step"]
+    R --> T["Step data-processing transaction"]
     S --> U["Metadata counters + ExecutionContext updates"]
     U --> M["Repository transaction + optimistic locking"]
-    T --> X["DB / API nghiệp vụ"]
+    T --> X["Business DB / API"]
 ```
 
-Trong sơ đồ, **transaction tạo metadata** và **transaction xử lý dữ liệu** có thể dùng chung hay khác database/transaction manager tùy cấu hình. Ngay cả khi dùng cùng DataSource, không nên tự suy có một transaction toàn cục bao trùm mọi bước, mọi message hoặc toàn job.
+In this diagram, the **metadata creation transaction** and the **data-processing transaction** may share or use separate databases/transaction managers depending on configuration. Even when sharing one DataSource, never assume a single global transaction spans all steps, messages, or the entire job.
 
-## 7. Cách cấu hình với @EnableBatchProcessing trong Spring Batch 5.x
+## 7. Configuring with @EnableBatchProcessing in Spring Batch 5.x
 
-Trong một ứng dụng **tự khai báo hạ tầng Spring Batch 5.x** bằng `@EnableBatchProcessing`, có thể chỉ định isolation cho thao tác create qua thuộc tính annotation.
+In an application **explicitly declaring Spring Batch 5.x infrastructure** via `@EnableBatchProcessing`, you can specify create isolation through the annotation attribute.
 
 ```java
 import org.springframework.batch.core.configuration.annotation.EnableBatchProcessing;
@@ -174,20 +174,20 @@ public class BatchInfrastructureConfiguration {
 }
 ```
 
-Đây là **ví dụ đổi từ mặc định tương đối nghiêm ngặt sang READ_COMMITTED**, nhằm minh họa cách cấu hình; không phải khuyến nghị đổi mặc định trên production. Cần bổ sung bean hạ tầng như `DataSource` và `PlatformTransactionManager` theo yêu cầu cấu hình/framework.
+This is **an example switching from the stricter default to READ_COMMITTED** to illustrate configuration syntax; it is not a recommendation to change the production default. Infrastructure beans such as `DataSource` and `PlatformTransactionManager` must also be provided as required.
 
-**Một số điều kiện quan trọng:**
+**Important conditions:**
 
-1. Thuộc tính áp dụng cho **repository do cấu hình hạ tầng này tạo ra**, không nhất thiết cho một JobRepository custom khác đang được inject ở runtime.
-2. Nếu dự án dùng Spring Boot, việc thêm `@EnableBatchProcessing` có thể **làm Boot Batch auto-configuration back off**; không nên thêm chỉ để đổi một tham số mà không kiểm tra toàn bộ hạ tầng job launcher/repository/schema.
-3. Không trộn nhiều cách cấu hình repository (Boot auto-config, `@EnableBatchProcessing`, custom `JobRepositoryFactoryBean`) và đoán bean nào được dùng.
-4. Tham số tên `"ISOLATION_READ_COMMITTED"` là tên Spring transaction isolation level; không dùng nhầm literal `"READ_COMMITTED"` ở những API yêu cầu dạng tên đầy đủ.
+1. The attribute applies to **the repository created by this infrastructure configuration**, not necessarily a custom JobRepository bean injected elsewhere at runtime.
+2. In Spring Boot projects, adding `@EnableBatchProcessing` can **cause Boot's Batch auto-configuration to back off**; do not add it just to change one parameter without checking the entire job launcher/repository/schema setup.
+3. Do not mix multiple repository configuration styles (Boot auto-config, `@EnableBatchProcessing`, custom `JobRepositoryFactoryBean`) and guess which bean wins.
+4. `"ISOLATION_READ_COMMITTED"` is the Spring transaction isolation constant name; do not mistakenly pass `"READ_COMMITTED"` where the full prefixed name is expected.
 
-Nếu không có bài test cho database mục tiêu và launch đồng thời, **giữ nguyên mức mặc định** và tập trung tối ưu những nơi có bottleneck đo được.
+Without tests against your target database under concurrent launches, **keep the default** and focus on optimizing measured bottlenecks.
 
-## 8. Cách cấu hình với DefaultBatchConfiguration
+## 8. Configuring with DefaultBatchConfiguration
 
-Spring Batch 5.x cũng cung cấp `DefaultBatchConfiguration` để tùy biến hạ tầng qua override các phương thức cấu hình. Trong kiểu cấu hình này, isolation có thể được xác định bằng enum của Spring Transaction:
+Spring Batch 5.x also provides `DefaultBatchConfiguration` for customizing infrastructure by overriding configuration methods. In this style, isolation is specified using Spring Transaction's enum:
 
 ```java
 import org.springframework.batch.core.configuration.support.DefaultBatchConfiguration;
@@ -205,22 +205,22 @@ public class CustomBatchConfiguration
 }
 ```
 
-Ví dụ thể hiện **một phương án cấu hình thay thế** cho `@EnableBatchProcessing`. Không sử dụng đồng thời hai cơ chế trên mà không hiểu rõ bean discovery và cấu hình nào có hiệu lực.
+This example shows **an alternative configuration style** to `@EnableBatchProcessing`. Do not use both mechanisms together without understanding bean discovery and which configuration takes effect.
 
-Với kiểu cấu hình kế thừa `DefaultBatchConfiguration`, cần kiểm tra:
+When extending `DefaultBatchConfiguration`, verify:
 
-- `getDataSource()` trả về DataSource metadata nào; transaction manager dùng cho repository là gì.
-- Schema bảng `BATCH_*` đã được khởi tạo đúng phiên bản hay chưa.
-- Bộ `JobLauncher`/`JobExplorer`/`JobRepository` được inject có cùng nguồn metadata không.
-- Cấu hình thật trên môi trường production có bị Bean override, nhiều context hoặc nhiều DataSource thay thế không.
+- Which metadata DataSource `getDataSource()` returns, and which transaction manager backs the repository.
+- Whether the `BATCH_*` schema is initialized for the matching version.
+- Whether injected `JobLauncher`/`JobExplorer`/`JobRepository` beans share the same metadata source.
+- Whether production overrides, multiple contexts, or multiple DataSources replace any beans.
 
-**Tương thích phiên bản:** Code dựa trên API Spring Batch 5.x. Trước khi copy sang Spring Batch 6.x hoặc cấu hình Boot có version khác, đối chiếu JavaDoc đúng version và cơ chế auto-configuration của dự án.
+**Version compatibility:** Code uses Spring Batch 5.x APIs. Before copying to Spring Batch 6.x or a different Boot version, verify version-specific Javadoc and your project's auto-configuration behavior.
 
-## 9. Cấu hình mức thấp với JobRepositoryFactoryBean
+## 9. Low-level configuration with JobRepositoryFactoryBean
 
-Khi có yêu cầu đặc biệt về nhiều DataSource hoặc repository tùy biến, `JobRepositoryFactoryBean` là một lựa chọn hạ tầng cấp thấp trong Spring Batch 5.x.
+When special multi-DataSource or custom repository requirements exist, `JobRepositoryFactoryBean` is a low-level infrastructure option in Spring Batch 5.x.
 
-Ý tưởng cấu hình cốt lõi:
+Core configuration pattern:
 
 ```java
 import org.springframework.batch.core.repository.JobRepository;
@@ -246,75 +246,75 @@ public JobRepository jobRepository(DataSource metadataDataSource)
 }
 ```
 
-Đây là **mẫu trọng tâm minh họa isolation**, không phải một cấu hình hạ tầng đầy đủ thay thế Boot/Batch auto-config. Trong dự án thật có thể cần cấu hình prefix, serializer, database type, incrementer, bean lifecycle, transaction manager cho step và các bean tương tác repository. Không tạo thêm `JobRepository` bean thứ hai khi hệ thống đang có bean hợp lệ.
+This is a **focused sample illustrating isolation**, not a complete infrastructure configuration replacing Boot/Batch auto-config. Production setups may also need table prefixes, serializers, database type, incrementers, bean lifecycle management, step transaction managers, and related repository beans. Do not create a second `JobRepository` bean when a valid one already exists.
 
-Tại đây, giữ `ISOLATION_SERIALIZABLE` làm ví dụ để nhấn mạnh cách **xác nhận/tường minh hóa** mặc định. Nếu chủ đích dùng `READ_COMMITTED`, cần được đánh giá nhất quán với logic launch cạnh tranh và ràng buộc bảng metadata.
+Here `ISOLATION_SERIALIZABLE` is kept to show how to **explicitly confirm** the default. If intentionally switching to `READ_COMMITTED`, evaluate it together with concurrent launch logic and metadata table constraints.
 
-## 10. Có nên hạ SERIALIZABLE xuống READ_COMMITTED không?
+## 10. Should you lower SERIALIZABLE to READ_COMMITTED?
 
-Không có một đáp án phù hợp mọi database và workload. Isolation nghiêm ngặt ở thao tác create giúp bảo vệ các quyết định check-then-create khi launch cùng JobInstance; isolation nhẹ hơn có thể làm thao tác ít bị blocking/serialization conflict hơn trong một số triển khai, nhưng cũng có thể khiến **lỗi tranh chấp biểu hiện ở nơi khác**.
+There is no single answer valid for every database and workload. Strict isolation on create operations protects check-then-create decisions when launching the same JobInstance; lighter isolation may reduce blocking/serialization conflicts in some deployments, yet can make **contention errors surface elsewhere**.
 
-| Điều kiện | Cân nhắc |
+| Condition | Consideration |
 | --- | --- |
-| Hai hoặc nhiều scheduler có thể launch cùng job và tham số cùng lúc | Giữ isolation bảo vệ chặt, kiểm thử race |
-| Một launcher duy nhất có cơ chế leader election/dedup đã xác minh | Có thể đánh giá mức thấp hơn, vẫn cần schema constraints và test |
-| DB thường xuyên gặp serialization failures tại `createJobExecution` | Thu thập evidence trước; đánh giá timing, retry launch và transaction scope |
-| JobRepository DB có nhiều partition/step cập nhật metadata | Xác định có thật sự do isolation của `create*` hay do workload update/repository |
-| Tốc độ launch thấp, duration mỗi job rất dài | Việc hạ isolation create thường không cải thiện nhiều throughput xử lý item |
-| Database không hỗ trợ tốt mức isolation yêu cầu | Điều chỉnh theo khả năng engine, khuyến nghị nhà cung cấp và integration test |
-| Có yêu cầu không bao giờ chạy hai lần cùng nghiệp vụ | Isolation là một lớp; cần scheduler discipline và writer idempotency |
+| Two or more schedulers may launch the same job and params concurrently | Keep strict protective isolation and test races |
+| Single launcher with verified leader election/dedup | Lower level may be evaluated, still keeping schema constraints and tests |
+| DB frequently hits serialization failures in `createJobExecution` | Gather evidence first; evaluate timing, launch retries, and transaction scope |
+| JobRepository DB has many partitions/steps updating metadata | Verify whether contention comes from `create*` isolation or update/repository load |
+| Low launch rate, very long job durations | Lowering create isolation usually yields negligible item-throughput gains |
+| Database poorly supports the requested isolation level | Adjust per engine capabilities, vendor guidance, and integration tests |
+| Strict requirement never to run the same business work twice | Isolation is one layer; also need scheduler discipline and writer idempotency |
 
-**Tradeoff thực tế:** Với nhiều batch pipeline, overhead của thao tác tạo execution là **rất nhỏ** so với việc đọc/ghi triệu item. Hạ isolation create chỉ vì job xử lý chậm thường là sửa **sai điểm nghẽn**.
+**Practical trade-off:** For most batch pipelines, execution creation overhead is **tiny** compared to reading/writing millions of items. Lowering create isolation simply because a job runs slowly usually targets **the wrong bottleneck**.
 
-Nếu chứng minh create transaction là bottleneck, trước tiên xem lại số lượng JobInstance được tạo mỗi giây, thời gian transaction, kết nối pool, DB CPU/I/O, table/index contention và lịch sử duplicate trigger.
+If you prove the create transaction is a bottleneck, first inspect JobInstances created per second, transaction duration, connection pools, DB CPU/I/O, table/index contention, and duplicate trigger history.
 
-## 11. Unique constraints, optimistic locking và isolation bổ trợ nhau
+## 11. Unique constraints, optimistic locking, and isolation complement one another
 
-Spring Batch dùng nhiều lớp bảo vệ, mỗi lớp giải một vấn đề khác nhau.
+Spring Batch uses multiple layers of defense, each solving a different problem.
 
-**Unique constraint của JobInstance:** Schema repository chuẩn có ràng buộc khóa duy nhất theo các trường xác định instance, như cặp `JOB_NAME + JOB_KEY`. Hai transaction cùng insert cùng JobInstance không thể tạo hai row trùng khóa nếu schema giữ đúng constraints.
+**JobInstance unique constraint:** The standard repository schema enforces uniqueness on instance-identifying columns such as `JOB_NAME + JOB_KEY`. Two transactions inserting the same JobInstance cannot create duplicate keyed rows as long as schema constraints remain intact.
 
-**Transaction isolation:** Giúp chuỗi thao tác đọc/kiểm tra/tạo metadata quan sát trạng thái nhất quán theo quy tắc DB. Nó ảnh hưởng **khi nào** một transaction phải chờ, thất bại hoặc được phép commit.
+**Transaction isolation:** Ensures the read/check/create metadata sequence observes consistent state per DB rules. It governs **when** a transaction must wait, abort, or commit.
 
-**Optimistic locking/version:** Các bản ghi metadata có cột `VERSION` để phát hiện một số cập nhật cạnh tranh lên cùng JobExecution/StepExecution. Khi version không còn khớp, update có thể thất bại thay vì ghi đè trạng thái lạc hậu.
+**Optimistic locking/version:** Metadata records include a `VERSION` column to detect certain concurrent updates to the same JobExecution/StepExecution. When the version no longer matches, the update can fail instead of overwriting with stale state.
 
-| Cơ chế | Ngăn/giảm nguy cơ gì? | Không giải quyết |
+| Mechanism | Prevents/reduces what risk? | Does not solve |
 | --- | --- | --- |
-| Unique `JOB_NAME, JOB_KEY` | Hai row JobInstance trùng identity | Hai JobInstance khác identity cùng xử lý một business date |
-| Isolation create transaction | Race check-then-create | Tác dụng phụ trùng ở DB/API nghiệp vụ |
-| Optimistic locking `VERSION` | Lost update metadata khi thay đổi version | Tất cả race ngoài repository, nhất là giữa worker remote |
-| Idempotent writer / operation ledger | Chạy lại cùng business operation | Metadata job đang STARTED hoặc reply bị mất |
-| Scheduler dedup/leader election | Trùng tín hiệu launch | Lỗi trong transaction batch hoặc retry sau commit |
+| Unique `JOB_NAME, JOB_KEY` | Two JobInstance rows with identical identity | Two differently keyed JobInstances processing the same business date |
+| Create transaction isolation | Check-then-create races | Duplicate side effects in business DB/APIs |
+| Optimistic locking `VERSION` | Metadata lost updates on version mismatch | All races outside the repository, especially among remote workers |
+| Idempotent writer / operation ledger | Re-applying the same business operation | Job stuck in STARTED or lost replies |
+| Scheduler dedup / leader election | Duplicate launch triggers | Failures inside batch transactions or post-commit retries |
 
-**Không xóa unique index** để “hết duplicate key exception” khi có concurrent launches. Lỗi khóa duy nhất thường là dấu hiệu bạn cần xử lý đụng độ launch, không phải ràng buộc schema sai.
+**Never drop unique indexes** to "eliminate duplicate key exceptions" during concurrent launches. Unique-key errors usually mean you need to handle launch collisions, not that the schema constraint is wrong.
 
-## 12. Các lỗi có thể gặp khi hai launcher cạnh tranh
+## 12. Errors encountered when two launchers race
 
-Hãy phân biệt **kết quả hợp lệ theo lifecycle** với **lỗi hạ tầng do transaction**:
+Distinguish **valid lifecycle outcomes** from **transaction infrastructure errors**:
 
-| Kết quả/exception | Ý nghĩa thường gặp | Hành động gợi ý |
+| Outcome / exception | Common meaning | Suggested action |
 | --- | --- | --- |
-| `JobExecutionAlreadyRunningException` | Spring Batch xác định JobInstance đã có execution đang chạy | Không tạo lần chạy mới; trả trạng thái “already running” cho caller |
-| `JobInstanceAlreadyCompleteException` | JobInstance đã hoàn tất, không được chạy lại như execution mới | Kiểm tra business key, không tự tăng run.id để lách |
-| `JobRestartException` | Restart không hợp lệ theo trạng thái/chính sách job | Điều tra trạng thái và restartability |
-| Serialization failure, ví dụ SQLSTATE `40001` ở PostgreSQL | DB hủy một transaction để giữ isolation | Xem transaction nào cạnh tranh và quy tắc retry tại tầng launch |
-| Duplicate key constraint | Hai đường tạo metadata đụng một identity | Kiểm tra schema, identifying params, race và policy lỗi |
-| Deadlock, ví dụ PostgreSQL `40P01` | Các transaction chờ khóa theo vòng | Xem database deadlock graph, lock ordering và retry |
-| Timeout lấy connection/lock | Hệ thống repository hoặc DB pool nghẽn | Đo saturation trước khi tăng attempts |
+| `JobExecutionAlreadyRunningException` | Spring Batch determined the JobInstance already has a running execution | Do not create a new run; return "already running" status to caller |
+| `JobInstanceAlreadyCompleteException` | JobInstance already completed and cannot run again as a new execution | Check business keys; do not bump `run.id` to bypass |
+| `JobRestartException` | Restart invalid per current state/job policy | Investigate state and restartability |
+| Serialization failure, e.g., PostgreSQL SQLSTATE `40001` | DB aborted one transaction to preserve isolation | Inspect competing transactions and launch-layer retry rules |
+| Duplicate key constraint | Two metadata creation paths collided on one identity | Check schema, identifying params, race, and error policy |
+| Deadlock, e.g., PostgreSQL `40P01` | Transactions waiting in a lock cycle | Inspect DB deadlock graph, lock ordering, and retries |
+| Connection/lock acquisition timeout | Repository or DB pool saturated | Measure saturation before increasing attempts |
 
-Không hứa luôn nhận đúng một loại exception khi launch trùng: **thứ tự chạy, DB engine, isolation và translator** làm kết quả có thể khác. Một node có thể khởi chạy thành công trong khi node khác nhận lỗi lifecycle hoặc database conflict.
+Do not expect the exact same exception type on every duplicate launch: **execution timing, DB engine, isolation, and exception translators** affect what surfaces. One node may launch successfully while another gets a lifecycle exception or a database conflict.
 
-### Retry việc launch có phải luôn đúng?
+### Is retrying a failed launch always right?
 
-**Không.** Trước khi retry `JobLauncher.run(...)` sau lỗi “không rõ kết quả”, phải tra cứu repository bằng **đúng identifying parameters** để xác định có JobExecution đang chạy/đã hoàn tất không. Một lỗi sau khi tạo execution nhưng trước khi caller nhận response có thể để lại execution thật.
+**No.** Before retrying `JobLauncher.run(...)` after an "uncertain outcome" error, query the repository with **the exact identifying parameters** to check whether a JobExecution is already running or completed. An error occurring after execution creation but before the caller receives the response can still leave a live execution behind.
 
-Nếu lỗi cho biết job đã chạy, hành động phù hợp thường là **theo dõi execution hiện hữu**, không phải tạo một job mới với timestamp/run.id khác. Với lỗi transaction transient trước commit, retry có giới hạn có thể phù hợp, nhưng logic caller phải chịu được nhiều loại kết quả lifecycle.
+If the error indicates the job already ran, the right response is usually to **track the existing execution**, not launch a new job with a different timestamp/`run.id`. For transient pre-commit transaction conflicts, bounded retries can make sense, provided caller logic handles multiple lifecycle outcomes gracefully.
 
-## 13. Transaction hiện hữu có thể làm isolationLevelForCreate không có hiệu lực như tưởng
+## 13. An existing outer transaction can neutralize isolationLevelForCreate
 
-Spring transaction có **propagation semantics**. Khi một phương thức repository được gọi trong một transaction đã bắt đầu ở tầng ngoài, mặc định propagation kiểu tham gia transaction hiện hữu có thể khiến thiết lập isolation của interceptor **không tạo transaction database mới**.
+Spring transactions have **propagation semantics**. When a repository method is called inside a transaction already opened at an outer layer, default propagation joining the existing transaction can prevent the interceptor's isolation setting from **starting a new database transaction**.
 
-Ví dụ nguy hiểm về mặt cấu hình:
+Configuration pitfall example:
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -325,48 +325,48 @@ public void launchFromBusinessTransaction(
         Job job,
         JobParameters parameters) throws Exception {
 
-    // Không nên giả định repository có thể tự đổi isolation
-    // của transaction đã được mở ở service phía ngoài.
+    // Do not assume the repository can change the isolation
+    // of a transaction already opened by an outer service.
     launcher.run(job, parameters);
 }
 ```
 
-Ngoài vấn đề isolation, một transaction nghiệp vụ kéo dài có thể giữ lock trong khi launcher/job lifecycle được kích hoạt.
+Beyond isolation issues, a long-running business transaction can hold locks while the launcher/job lifecycle is triggered.
 
-Trong cấu hình Spring Batch JDBC mặc định, repository còn có cơ chế **kiểm tra transaction state** khi tạo execution để tránh một số lời gọi tạo metadata nằm trong transaction ngoài. Tùy cấu hình, bạn có thể gặp thông báo về existing transaction thay vì im lặng tham gia. Không nên tắt validation chỉ để workaround lỗi mà chưa hiểu hệ quả.
+In default Spring Batch JDBC setups, the repository also performs **transaction state validation** on execution creation to prevent metadata creation calls from running inside an outer transaction. Depending on configuration, you may receive an error about an existing transaction rather than silently joining it. Never disable that validation merely as a workaround without understanding the consequences.
 
-**Cách thiết kế tốt hơn:**
+**Better design:**
 
-1. Kết thúc hoặc commit transaction nghiệp vụ trước khi launch job.
-2. Nếu kích hoạt từ một thay đổi dữ liệu, dùng **transactional outbox** hoặc sự kiện sau commit có độ bền phù hợp.
-3. Đảm bảo launcher và repository dùng transaction manager đúng với metadata DataSource.
-4. Viết integration test xác nhận isolation/propagation thực trong environment đang chạy.
+1. Finish or commit the business transaction before launching the job.
+2. If triggered by a data change, use a **transactional outbox** or durable post-commit event.
+3. Ensure the launcher and repository use a transaction manager matching the metadata DataSource.
+4. Write integration tests confirming actual isolation/propagation in the target environment.
 
-**Không dùng `REQUIRES_NEW` một cách máy móc**: nó có thể làm job metadata được commit riêng trong khi transaction nghiệp vụ ngoài cuối cùng rollback, dẫn tới job chạy với dữ liệu chưa tồn tại/không hợp lệ.
+**Do not slap `REQUIRES_NEW` mechanically**: it can commit job metadata separately while the outer business transaction ultimately rolls back, leaving the job running against nonexistent or invalid data.
 
-## 14. Phân biệt isolation của repository với transaction của chunk step
+## 14. Distinguishing repository isolation from chunk step transactions
 
-Đây là ranh giới quan trọng nhất khi scale:
+This is the most critical boundary when scaling:
 
 ```text
 Launcher / JobRepository:
-  kiểm tra JobInstance + create JobExecution
-  -> transaction metadata (isolationLevelForCreate)
+  check JobInstance + create JobExecution
+  -> metadata transaction (isolationLevelForCreate)
 
 Step processing:
   ItemReader -> ItemProcessor -> ItemWriter
-  -> transaction của chunk/step
-  -> DB/API nghiệp vụ
+  -> chunk/step transaction
+  -> business DB/API
 
 Metadata checkpoint:
   update StepExecution + ExecutionContext
-  -> transaction repository theo runtime/config
+  -> repository transaction per runtime/config
 
 Remote worker / broker:
-  transaction/ACK riêng nếu có, không mặc nhiên atomic với các lớp trên
+  separate transaction/ACK if present, not automatically atomic with layers above
 ```
 
-Ví dụ Spring Batch 5.x:
+Spring Batch 5.x example:
 
 ```java
 @Bean
@@ -384,34 +384,34 @@ public Step paymentImportStep(
 }
 ```
 
-`chunk(200, businessTxManager)` điều khiển **transaction của chunk**. Nó không phải cấu hình isolation cho `createJobExecution`. Ngược lại, `isolationLevelForCreate = SERIALIZABLE` không nâng mọi câu SQL của writer sang serializable.
+`chunk(200, businessTxManager)` governs **the chunk transaction**. It is not the isolation setting for `createJobExecution`. Conversely, `isolationLevelForCreate = SERIALIZABLE` does not elevate writer SQL statements to serializable.
 
-Nếu dùng hai DataSource (metadata và nghiệp vụ), có thể dùng hai transaction manager và hai database. Khi đó **metadata commit và business commit không mặc nhiên nguyên tử xuyên hai database**. Cần thiết kế checkpoint/restart, idempotency và đối soát thay vì dựa vào isolation riêng của repository để bảo đảm exactly-once end-to-end.
+If using two DataSources (metadata and business), you may have two transaction managers and two databases. In that case, **metadata commits and business commits are not atomic across databases**. Design checkpoints/restarts, idempotency, and reconciliation rather than relying on repository isolation alone for end-to-end exactly-once semantics.
 
-## 15. Isolation của repository khi chạy multi-threaded step và parallel steps
+## 15. Repository isolation in multi-threaded steps and parallel steps
 
-Khi một job chạy nhiều thread/flow:
+When a job runs multiple threads or flows:
 
-- Nhiều `StepExecution` hoặc tiến trình cập nhật counters và context.
-- Có thể có nhiều thao tác ghi metadata trên cùng JobRepository.
-- Writer nghiệp vụ có thể tranh khóa trên các bảng riêng.
-- Step đã kết thúc và manager đang tổng hợp status có thể trùng thời điểm với callback khác.
+- Multiple `StepExecution` objects or threads update counters and contexts.
+- Frequent metadata writes may hit the same JobRepository.
+- Business writers may contend on locks in their own tables.
+- A finishing step and manager aggregation may overlap with other callbacks.
 
-**Điểm cần tránh:** Nếu thấy lỗi `OptimisticLockingFailureException` hoặc lock wait khi cập nhật StepExecution, không nên mặc định rằng thay `isolationLevelForCreate` từ SERIALIZABLE sang READ_COMMITTED sẽ sửa được. Lỗi có thể nằm ở **metadata update concurrency**, reader/writer thread safety hoặc cách nhiều thread sửa cùng StepExecution.
+**Pitfall to avoid:** If you see `OptimisticLockingFailureException` or lock waits while updating `StepExecution`, do not assume switching `isolationLevelForCreate` from SERIALIZABLE to READ_COMMITTED will fix it. The issue likely lies in **metadata update concurrency**, reader/writer thread safety, or multiple threads mutating the same StepExecution.
 
-| Tín hiệu | Cần điều tra |
+| Signal | What to investigate |
 | --- | --- |
-| Lỗi chỉ lúc hai launcher khởi chạy cùng JobInstance | Isolation create, identifying params, unique constraint |
-| Lỗi khi nhiều StepExecution update metadata | Version/optimistic locking, transaction manager, update rate |
-| Batch chạy chậm do writer DB deadlock | Isolation/locking của **DB nghiệp vụ**, chunk size, key partitioning |
-| JobRepository DB CPU cao, nhiều commits | Số lượng steps/chunks, commit interval, connection pool, retention |
-| Job trạng thái cũ sau process crash | Runtime crash/restart policy, JobExplorer/JobRepository, in-flight workers |
+| Errors only when two launchers start the same JobInstance | Create isolation, identifying params, unique constraints |
+| Errors while multiple StepExecutions update metadata | Version/optimistic locking, transaction manager, update rate |
+| Batch runs slowly due to writer DB deadlocks | **Business DB** isolation/locking, chunk size, key partitioning |
+| High JobRepository DB CPU, many commits | Number of steps/chunks, commit interval, connection pool, retention |
+| Job stuck in old status after process crash | Runtime crash/restart policy, JobExplorer/JobRepository, in-flight workers |
 
-Không hạ isolation để che đậy một vấn đề ở pipeline không liên quan.
+Do not lower isolation to mask an unrelated pipeline problem.
 
-## 16. Remote partitioning: nhiều worker cùng chia sẻ JobRepository
+## 16. Remote partitioning: multiple workers sharing JobRepository
 
-Trong remote partitioning, manager tạo nhiều partition và `StepExecution`; worker chạy partition step và thường đọc/cập nhật metadata ở **JobRepository chia sẻ**.
+In remote partitioning, the manager creates multiple partitions and `StepExecution` records; workers run partition steps and typically read/update metadata in **a shared JobRepository**.
 
 ```mermaid
 flowchart LR
@@ -423,57 +423,57 @@ flowchart LR
     W1 --> JDB
     W2 --> JDB
     W3 --> JDB
-    W1 --> SRC["Nguồn/đích dữ liệu"]
+    W1 --> SRC["Data source / sink"]
     W2 --> SRC
     W3 --> SRC
 ```
 
-**Điều kiện vận hành:**
+**Operational requirements:**
 
-- Các worker phải nhìn thấy đúng JobRepository/metadata của cùng job, với credentials và schema/prefix nhất quán.
-- Mỗi partition có StepExecution/ExecutionContext riêng; tránh cho hai worker **cùng xử lý một StepExecution** mà không có cơ chế recovery/lease hợp lệ.
-- Tần suất cập nhật repository tăng khi gridSize lớn hoặc commit interval nhỏ; cần đo database capacity.
-- Isolation create không đảm bảo transaction nghiệp vụ của mọi partition là atomic hoặc không trùng business key.
+- Workers must see the exact same JobRepository/metadata for the job, with consistent credentials and schema/prefix.
+- Each partition has its own StepExecution/ExecutionContext; prevent two workers from **processing the same StepExecution concurrently** without valid recovery/leasing.
+- Repository update frequency grows as `gridSize` increases or commit interval shrinks; size database capacity accordingly.
+- Create isolation does not make business transactions across partitions atomic or free of duplicate business keys.
 
-Nếu bạn thay isolation create để giảm bottleneck do cập nhật metadata partition, khả năng cao cần **xác định lại bottleneck** vì createJobExecution và update StepExecution là những đường transaction khác nhau.
+If you change create isolation to relieve contention caused by partition metadata updates, you are likely **targeting the wrong bottleneck**, because `createJobExecution` and `StepExecution` updates are separate transaction paths.
 
-### Remote chunking khác ở đâu?
+### How is remote chunking different?
 
-Remote chunking thường giữ reader/checkpoint và manager StepExecution ở manager, chuyển chunk item cho worker qua broker. Worker có thể không cần trực tiếp truy cập repository của manager theo cách remote partition worker cần. Tuy nhiên vẫn có các khoảng trống commit–reply và broker redelivery; isolation của repository **không thay thế** idempotent worker writer.
+Remote chunking typically keeps the reader/checkpoint and manager StepExecution on the manager, sending chunk items to workers over a broker. Workers may not need direct access to the manager's repository the way remote partition workers do. Even so, commit–reply gaps and broker redeliveries remain; repository isolation **does not replace** idempotent worker writers.
 
-## 17. JobRepository DB nên được triển khai và bảo vệ thế nào?
+## 17. How should the JobRepository DB be deployed and protected?
 
-Một repo JDBC đúng cấu hình phải có:
+A properly configured JDBC repository needs:
 
-1. **Schema chuẩn đúng phiên bản** Spring Batch và đúng database vendor.
-2. **Unique constraints/indexes** của metadata được giữ nguyên.
-3. **DataSource chung** cho các node cần phối hợp cùng một logical job.
-4. Transaction manager phù hợp với DataSource metadata.
-5. Pool connections đủ cho concurrent launch và metadata updates, nhưng không mở quá lớn gây saturation.
-6. Quy trình migration/prefix/backup/retention rõ ràng.
-7. Bảo mật truy cập metadata, đặc biệt JobParameters/ExecutionContext có thể chứa thông tin nhạy cảm.
-8. Giám sát transaction latency, lock waits, deadlock/serialization errors và pool pending.
+1. **Standard schema matching the exact Spring Batch version** and database vendor.
+2. **Metadata unique constraints/indexes** preserved intact.
+3. **A shared DataSource** across nodes that coordinate the same logical job.
+4. A transaction manager aligned with the metadata DataSource.
+5. Connection pools sized for concurrent launches and metadata updates, without over-allocating to saturation.
+6. Clear migration, prefix, backup, and retention procedures.
+7. Access security on metadata, since JobParameters/ExecutionContext can carry sensitive data.
+8. Monitoring for transaction latency, lock waits, deadlock/serialization errors, and pool pending counts.
 
-**Không dùng in-memory repository độc lập trên mỗi worker** rồi kỳ vọng remote partitioning/restart có cùng trạng thái toàn cụm. Tương tự, nếu hai môi trường dev/prod hoặc tenant cùng ghi vào các bảng `BATCH_*` mà không thiết kế isolation logic, metadata có thể bị lẫn.
+**Never use independent in-memory repositories on each worker** and expect remote partitioning or restarts to share cluster-wide state. Likewise, if dev/prod environments or tenants share `BATCH_*` tables without logical isolation, metadata can bleed across boundaries.
 
-Với nhiều namespace, có thể cấu hình table prefix riêng hoặc tách schema/database theo chính sách triển khai. Đừng thay table prefix chỉ ở một node mà giữ các node còn lại như cũ.
+For multiple namespaces, configure distinct table prefixes or separate schemas/databases per deployment policy. Never change the table prefix on only one node while leaving others unchanged.
 
-## 18. Quan sát race và contention trong metadata database
+## 18. Observing races and contention in the metadata database
 
-Cần đo cả **tầng Spring Batch** và **database**.
+Measure both the **Spring Batch layer** and the **database layer**.
 
-| Tầng | Metric/log | Điều trả lời |
+| Layer | Metrics / logs | Question answered |
 | --- | --- | --- |
-| Launcher | Số `run(...)` requests, jobName và identifying params chuẩn hóa, kết quả | Có duplicate trigger không? |
-| Repository | Latency `createJobExecution`, lỗi serialization/unique, transaction time | Có tranh chấp tại tạo execution? |
-| JobRepository DB | Active connections, lock waits, deadlocks, transaction aborts, CPU/I/O | DB có là nút thắt? |
-| JobExplorer | Số JobExecutions theo trạng thái, create/start/end timestamps | Có execution đang chạy thật hay stale? |
-| Step metadata | Số partition, commit/rollback counts, status/context updates | Concurrency nào gây update tải lớn? |
-| Business data | Idempotency conflicts, số operation duy nhất, output correctness | Có double processing dù metadata đúng? |
+| Launcher | `run(...)` request count, normalized jobName & identifying params, outcomes | Are there duplicate triggers? |
+| Repository | `createJobExecution` latency, serialization/unique errors, transaction time | Is execution creation contending? |
+| JobRepository DB | Active connections, lock waits, deadlocks, transaction aborts, CPU/I/O | Is the DB the bottleneck? |
+| JobExplorer | JobExecution counts by status, create/start/end timestamps | Are executions genuinely running or stale? |
+| Step metadata | Partition count, commit/rollback counts, status/context updates | Which concurrency pattern drives update load? |
+| Business data | Idempotency conflicts, unique operations, output correctness | Is double processing occurring despite valid metadata? |
 
-### SQL kiểm tra các execution của một job
+### SQL to inspect executions of a job
 
-Giả sử schema metadata mặc định:
+Assuming the default metadata schema:
 
 ```sql
 SELECT
@@ -493,9 +493,9 @@ WHERE ji.JOB_NAME = :jobName
 ORDER BY ji.JOB_INSTANCE_ID, je.JOB_EXECUTION_ID;
 ```
 
-Một JobInstance có **nhiều JobExecution** là bình thường nếu có retry/restart hợp lệ; không thể coi chúng là các row trùng lặp. Cần xem `JOB_KEY`, identifying parameters và trạng thái/timing từng execution.
+One JobInstance having **multiple JobExecutions** is normal when valid retries/restarts occur; do not treat them as duplicate rows. Inspect `JOB_KEY`, identifying parameters, and each execution's status/timing.
 
-### SQL kiểm tra trùng khóa instance trong metadata
+### SQL to detect duplicate instance keys in metadata
 
 ```sql
 SELECT JOB_NAME, JOB_KEY, COUNT(*) AS instance_count
@@ -504,9 +504,9 @@ GROUP BY JOB_NAME, JOB_KEY
 HAVING COUNT(*) > 1;
 ```
 
-Với schema chuẩn có ràng buộc khóa duy nhất, truy vấn thường không trả dòng nào. Nếu xuất hiện row trùng, cần kiểm tra **schema đã bị sửa, unique constraint thiếu hoặc dữ liệu migration**; không chỉ điều chỉnh isolation để che giấu lỗi.
+With the standard schema and its unique constraints, this query should return zero rows. If duplicates appear, inspect **schema edits, missing unique constraints, or data migrations**—never tweak isolation just to hide the symptom.
 
-### Quan sát lock wait trên PostgreSQL
+### Observing lock waits in PostgreSQL
 
 ```sql
 SELECT
@@ -521,27 +521,27 @@ WHERE cardinality(pg_blocking_pids(a.pid)) > 0
 ORDER BY a.query_start;
 ```
 
-Đây là ảnh chụp các phiên **đang chờ** tại thời điểm truy vấn, không phải lịch sử mọi serialization conflict. Phải kết hợp PostgreSQL logs, error SQLSTATE và tracing client; schema có thể cần prefix/permission tùy hệ thống.
+This is a snapshot of sessions **currently waiting** at query time, not a history of all serialization conflicts. Combine it with PostgreSQL logs, SQLSTATE errors, and client tracing; adjust schema/permissions per system setup.
 
-**Bảo mật:** Không đưa toàn bộ JobParameters chứa token/PII vào metric label hoặc log tự do. Dùng job name, hashed/canonical key và correlation ID phù hợp; giới hạn quyền xem metadata.
+**Security:** Never put raw JobParameters containing tokens/PII into metric labels or free-form logs. Use job name, hashed/canonical keys, and correlation IDs; restrict metadata read access.
 
-## 19. Bài kiểm thử race: hai launcher cùng một JobInstance
+## 19. Race testing: two launchers on the same JobInstance
 
-Để xác minh repository phù hợp production, tạo integration test với **database thật/cùng engine**, hai ứng dụng hoặc hai transaction thực sự khác nhau. Không dùng chỉ mock `JobRepository` hoặc in-memory H2 rồi suy ra PostgreSQL/MySQL sẽ hành xử giống.
+To verify production readiness, build an integration test against **the real database / same engine**, with two applications or two genuinely separate transactions. Do not rely solely on mocked `JobRepository` or in-memory H2 and assume PostgreSQL/MySQL will behave identically.
 
-**Kịch bản:**
+**Scenario:**
 
-1. Chuẩn bị job có thể giữ trạng thái RUNNING đủ lâu trong test (ví dụ tasklet chờ một latch).
-2. Chọn cùng job name và **cùng identifying parameters** cho cả hai lời gọi.
-3. Hai thread/process đợi một barrier rồi đồng thời gọi `JobLauncher.run(job, params)`.
-4. Thu kết quả, exception chain, JobExecution ID, metadata và output.
-5. Giải phóng latch, đợi execution hoàn tất, đối soát database.
+1. Prepare a job that stays RUNNING long enough during the test (e.g., a tasklet waiting on a latch).
+2. Use the same job name and **the same identifying parameters** for both calls.
+3. Have two threads/processes wait at a barrier, then call `JobLauncher.run(job, params)` simultaneously.
+4. Capture results, exception chains, JobExecution IDs, metadata, and outputs.
+5. Release the latch, wait for completion, and reconcile the database.
 
-### Ví dụ test bằng Java pseudo-code
+### Java pseudo-code test example
 
 ```java
-// PSEUDO-CODE: cần JobLauncher, Job, params,
-// CountDownLatch, ExecutorService và repository thật.
+// PSEUDO-CODE: requires real JobLauncher, Job, params,
+// CountDownLatch, ExecutorService, and repository.
 CountDownLatch ready = new CountDownLatch(2);
 CountDownLatch go = new CountDownLatch(1);
 
@@ -562,148 +562,148 @@ go.countDown();
 
 Object first = f1.get();
 Object second = f2.get();
-// Sau đó query JobRepository/JobExplorer để kiểm tra
-// một JobInstance logic và lifecycle execution hợp lệ.
+// Then query JobRepository/JobExplorer to verify
+// one logical JobInstance and a valid execution lifecycle.
 ```
 
-**Tiêu chí đạt không phải “nhất định node B ném JobExecutionAlreadyRunningException”**. Kết quả lỗi cụ thể phụ thuộc engine, isolation và timing. Tiêu chí quan trọng hơn:
+**The pass criterion is not "node B must always throw `JobExecutionAlreadyRunningException`."** Exact errors depend on DB engine, isolation, and timing. More important criteria:
 
-- Không có **hai JobInstance trùng identity**.
-- Không có hai execution chạy cùng một JobInstance **đồng thời trái với lifecycle yêu cầu**.
-- Caller thất bại nhận được trạng thái/lỗi có thể xử lý, không tạo job với identifying params khác để lách.
-- Business output không bị ghi trùng hoặc thiếu.
-- Job có thể được restart đúng sau một failure được chủ động tạo trong test.
+- No **two JobInstances with identical identity**.
+- No two executions running the same JobInstance **concurrently against lifecycle rules**.
+- The failing caller receives a handleable status/error without inventing different identifying params to bypass it.
+- Business output is neither duplicated nor missing.
+- The job can restart cleanly after an intentional failure injected during testing.
 
-### Cần thêm kịch bản nào?
+### Additional scenarios to test
 
-| Kịch bản | Mục đích |
+| Scenario | Purpose |
 | --- | --- |
-| Hai launch cùng params, cùng millisecond | Bắt race create khi JobInstance chưa tồn tại |
-| Hai launch cùng params, execution đầu đang RUNNING | Kiểm tra bảo vệ already-running |
-| Launch lại sau COMPLETED | Kiểm tra completed-instance semantics |
-| Launch lại sau FAILED | Kiểm tra restart hợp lệ, có thể tạo execution mới |
-| Launch với khác identifying parameter | Kiểm tra tạo **JobInstance khác** là chủ đích |
-| Launch trong transaction ngoài | Kiểm tra validation/propagation/isolation |
-| Hai pod cùng scheduler event | Kiểm tra phối hợp thật qua shared metadata DB |
-| DB gặp serialization failure/deadlock | Xác minh caller không retry mù quáng và không sinh instance trùng |
-| Worker remote đang chạy khi manager chết | Kiểm tra metadata, stale execution và quy trình recovery |
+| Two launches with same params in the same millisecond | Catch create race before JobInstance exists |
+| Two launches with same params while first execution is RUNNING | Verify already-running protection |
+| Relaunch after COMPLETED | Verify completed-instance semantics |
+| Relaunch after FAILED | Verify valid restart creating a new execution |
+| Launch with different identifying parameter | Verify creating a **different JobInstance** is intentional |
+| Launch inside an outer transaction | Verify validation/propagation/isolation |
+| Two pods receiving the same scheduler event | Verify real coordination via shared metadata DB |
+| DB hits serialization failure / deadlock | Verify caller does not retry blindly or create duplicate instances |
+| Remote worker running when manager dies | Inspect metadata, stale executions, and recovery workflow |
 
-Khi thử hạ isolation, giữ **cùng test suite** và cùng DB/version. Một benchmark chỉ đo launch throughput mà không thử tạo trùng không đủ làm căn cứ vận hành.
+When evaluating lower isolation levels, run **the exact same test suite** on the same DB and version. A benchmark measuring only launch throughput without testing concurrent duplicate launches is insufficient evidence for operations.
 
-## 20. Có cần tự retry JobLauncher khi gặp serialization failure?
+## 20. Should JobLauncher automatically retry on serialization failures?
 
-Trong cơ sở dữ liệu dùng Serializable Snapshot Isolation hoặc locking, một transaction tạo metadata có thể bị abort do concurrency. Một lỗi SQLSTATE `40001` có thể là tín hiệu thử lại được — nhưng **không nên chỉ bắt exception rồi tạo JobParameters mới để chạy lại**.
+In databases using Serializable Snapshot Isolation or locking, a metadata creation transaction can abort due to concurrency. A SQLSTATE `40001` error can be retryable—but **never catch the exception and generate new JobParameters to rerun**.
 
-Quy trình an toàn hơn:
+A safer workflow:
 
 ```mermaid
 flowchart TD
-    A["Scheduler gửi launch(jobName, identifying params)"] --> B["JobLauncher.run(...)"]
-    B --> C{"Kết quả?"}
-    C -->|"Tạo JobExecution hợp lệ"| D["Theo dõi ID và trạng thái execution"]
-    C -->|"Already running / complete"| E["Trả trạng thái hiện có, không tạo run.id mới"]
-    C -->|"DB conflict / kết quả chưa rõ"| F["Tra JobRepository / JobExplorer bằng identity gốc"]
-    F --> G{"Đã có execution?"}
-    G -->|"Có"| H["Theo dõi hoặc xử lý lifecycle hiện hữu"]
-    G -->|"Không và conflict transient"| I["Retry có giới hạn, backoff và giữ nguyên identity"]
+    A["Scheduler sends launch(jobName, identifying params)"] --> B["JobLauncher.run(...)"]
+    B --> C{"Outcome?"}
+    C -->|"Valid JobExecution created"| D["Track execution ID and status"]
+    C -->|"Already running / complete"| E["Return existing status, do not create new run.id"]
+    C -->|"DB conflict / uncertain outcome"| F["Query JobRepository / JobExplorer by original identity"]
+    F --> G{"Execution already exists?"}
+    G -->|"Yes"| H["Track or handle existing lifecycle"]
+    G -->|"No and transient conflict"| I["Bounded retry with backoff keeping same identity"]
     I --> B
 ```
 
-Sơ đồ này là **mẫu điều phối khái niệm**; một số API JobExplorer/JobRepository dùng để tra trạng thái phải được chọn dựa trên việc bạn có instance ID hay chỉ có JobParameters. Nếu transaction/metadata DB đang bị outage, không thể luôn tra được ngay; cần một queue/outbox orchestration bền vững và cơ chế reconciliation sau sự cố.
+This diagram is a **conceptual orchestration pattern**; which JobExplorer/JobRepository APIs you call to inspect state depends on whether you have an instance ID or only JobParameters. If the metadata/transaction DB is suffering an outage, immediate lookup may fail; use a durable queue/outbox orchestration and post-incident reconciliation.
 
-Tránh hai lỗi đối xứng:
+Avoid two symmetric errors:
 
-1. **Không retry bao giờ** → một serialization failure tạm thời làm mất lịch chạy.
-2. **Retry vô hạn, mỗi lần tăng run.id** → sinh nhiều JobInstance hợp lệ về metadata nhưng chạy trùng một nghiệp vụ.
+1. **Never retrying** → a transient serialization failure drops a scheduled run.
+2. **Retrying infinitely while incrementing `run.id`** → creates multiple metadata-valid JobInstances that double-process the same business work.
 
-Một coordinator chịu trách nhiệm xử lý launch và idempotency key theo business event sẽ giúp giới hạn duplicate trigger trước khi vào repository.
+An orchestrator handling launch requests and idempotency keys per business event helps suppress duplicate triggers before they reach the repository.
 
-## 21. Case study: 12 pod chạy cùng job định kỳ
+## 21. Case study: 12 pods running the same scheduled job
 
-Giả sử doanh nghiệp triển khai 12 pod Spring Batch, cả 12 nhận scheduler event `closing-2026-11-26` lúc 00:05. Mỗi pod đều có quyền gọi launcher và dùng **cùng PostgreSQL JobRepository**. Bảng nghiệp vụ cần xử lý 5.000.000 bản ghi theo business date.
+Suppose an organization deploys 12 Spring Batch pods, all receiving the scheduler event `closing-2026-11-26` at 00:05. Every pod can invoke the launcher and points to **the same PostgreSQL JobRepository**. The business table needs to process 5,000,000 records for that business date.
 
-Thiết kế giả định:
+Assumed design:
 
-- Identifying parameter chỉ có `businessDate=2026-11-26`.
-- JobRepository dùng schema chuẩn và `isolationLevelForCreate = SERIALIZABLE`.
-- JobExecution mất khoảng 35 phút.
-- Business writer có unique operation ID để chống ghi lặp nếu worker/restart xảy ra.
-- Mỗi node đều có kết nối đến cùng repository và metadata có transaction manager đúng.
+- The sole identifying parameter is `businessDate=2026-11-26`.
+- JobRepository uses the standard schema and `isolationLevelForCreate = SERIALIZABLE`.
+- A JobExecution takes roughly 35 minutes.
+- The business writer enforces a unique operation ID to prevent duplicate writes on worker retries/restarts.
+- Every node connects to the same repository and metadata uses the proper transaction manager.
 
-**Câu hỏi 1 — Có 12 JobInstance không?**
+**Question 1 — Will there be 12 JobInstances?**
 
-Không được suy như vậy. Nếu cả 12 launch **cùng identity**, repository phải giải quyết tranh chấp tạo cùng JobInstance. Thông thường chỉ có **một JobInstance logic**, các lời gọi không được phép tạo concurrent execution trùng sẽ bị từ chối/nhận lỗi theo lifecycle hoặc DB.
+Do not assume so. If all 12 launches use **the same identity**, the repository must resolve contention over creating that JobInstance. Normally only **one logical JobInstance** is created, and overlapping concurrent calls are rejected/errored per lifecycle or DB rules.
 
-**Câu hỏi 2 — Có đảm bảo 12 caller chỉ thấy một loại exception?**
+**Question 2 — Are all 12 callers guaranteed to see the same exception type?**
 
-Không. Tùy thời điểm và cách DB giải quyết cạnh tranh, một caller có thể nhận `JobExecutionAlreadyRunningException`, caller khác nhận lỗi serialization/duplicate key hoặc một trạng thái khác phù hợp lifecycle. Hãy kiểm thử và xử lý theo kết quả thực.
+No. Depending on timing and how the DB resolves contention, one caller may receive `JobExecutionAlreadyRunningException`, while another receives a serialization/duplicate-key error or another lifecycle-consistent state. Test and handle actual observed outcomes.
 
-**Câu hỏi 3 — Nếu mỗi pod tự thêm `run.id` identifying khác nhau?**
+**Question 3 — What if each pod appends its own distinct identifying `run.id`?**
 
-Khi đó có thể có **12 JobInstance khác identity**, vì chúng không còn dùng cùng bộ identifying parameters. Isolation SERIALIZABLE **không bảo vệ việc nghiệp vụ bị chạy trùng**; cần sửa chiến lược parameter/dedup.
+Then **12 differently keyed JobInstances** can be created, because they no longer share the same identifying parameters. `SERIALIZABLE` isolation **does not protect against business work running 12 times**; fix the parameter/deduplication strategy.
 
-**Câu hỏi 4 — Nếu JobRepository DB bị contention khi step đã chạy, hạ SERIALIZABLE có giải quyết không?**
+**Question 4 — If the JobRepository DB hits contention while steps are already running, will lowering SERIALIZABLE fix it?**
 
-Chưa chắc, và thường không phải nút thắt đúng. `isolationLevelForCreate` nhắm vào create transaction; contention có thể do cập nhật `StepExecution`, checkpoint quá thường xuyên, connection pool hoặc database tổng thể. Cần phân tích metrics/traces theo operation.
+Unlikely, and usually not the right bottleneck. `isolationLevelForCreate` applies to create transactions; mid-run contention typically stems from `StepExecution` updates, overly frequent checkpoints, connection pools, or overall DB load. Analyze metrics/traces by operation.
 
-**Câu hỏi 5 — Nếu leader pod crash trong lúc worker đã commit dữ liệu?**
+**Question 5 — What if the leader pod crashes while workers have already committed data?**
 
-Repository metadata có thể chưa ghi nhận trạng thái cuối. Isolation cho create không hoàn tác DB/API nghiệp vụ. Cần kiểm tra JobExecution/StepExecution và output theo business key, phối hợp restart và idempotency; không mở run.id mới để “cứ chạy lại”.
+Repository metadata may lack the final status. Create isolation does not roll back business DB/API changes. Inspect JobExecution/StepExecution and outputs by business key, coordinate restart and idempotency, and never open a new `run.id` just to "run it again."
 
-**Câu hỏi 6 — Nếu công suất đọc/ghi chưa đạt SLA thì tăng mức isolation có giúp?**
+**Question 6 — If read/write throughput misses the SLA, will raising the isolation level help?**
 
-Không. Tối ưu reader/processor/writer, partitioning, chunk size, resource contention và hiệu quả downstream mới giải quyết throughput xử lý. Isolation repository giải quyết **tính nhất quán metadata và race khởi chạy**, không làm tăng tốc item processing trực tiếp.
+No. Optimizing readers/processors/writers, partitioning, chunk size, resource contention, and downstream efficiency solves processing throughput. Repository isolation solves **metadata consistency and launch races**, not item-processing speed directly.
 
-## 22. Checklist cấu hình và vận hành JobRepository isolation
+## 22. JobRepository isolation configuration and operations checklist
 
-- [ ] Đã xác định chính xác `JobRepository` bean, DataSource, transaction manager và schema đang dùng.
-- [ ] Có tài liệu về isolation của nhóm `create*`, đặc biệt `isolationLevelForCreate`.
-- [ ] Đã hiểu vì sao mặc định thường là `SERIALIZABLE`, không hạ mức vì suy đoán.
-- [ ] Đã xác định identifying JobParameters và tính duy nhất của JobInstance theo nghiệp vụ.
-- [ ] Scheduler/launcher xử lý trùng event và không tăng run.id để né already-running.
-- [ ] Schema `BATCH_*` có unique constraints/version columns đúng chuẩn, không bị sửa tùy tiện.
-- [ ] Đã tách biệt isolation repository với transaction xử lý dữ liệu/chunk.
-- [ ] Không mặc định transaction tạo metadata sẽ dùng isolation cấu hình nếu đã join outer transaction.
-- [ ] Đã kiểm tra validation của repository đối với transaction đang hiện hữu.
-- [ ] Nếu dùng Spring Boot, hiểu tác động của `@EnableBatchProcessing` lên auto-configuration.
-- [ ] Local/remote partitioning có metadata nhất quán, worker nhìn cùng JobRepository khi cần.
-- [ ] Không coi thay isolation create là cách chữa deadlock writer hoặc optimistic locking của StepExecution.
-- [ ] Đã đo create latency, pool pending, lock waits, serialization/deadlock exceptions và throughput.
-- [ ] Đã kiểm thử concurrent launch cùng identity trên DB engine/version giống production.
-- [ ] Đã kiểm thử restart sau FAILED và hành vi sau COMPLETED/STARTED.
-- [ ] Có retry launch có giới hạn, giữ nguyên identity, tra trạng thái trước khi replay.
-- [ ] Output nghiệp vụ có khóa idempotency/reconciliation, không dựa vào metadata để bảo đảm exactly-once.
-- [ ] Có runbook backup/migrate/recover repository và giới hạn quyền truy cập metadata.
+- [ ] Identified exact `JobRepository` bean, DataSource, transaction manager, and schema in use.
+- [ ] Documented isolation settings for `create*` methods, specifically `isolationLevelForCreate`.
+- [ ] Understood why the default is typically `SERIALIZABLE`; not lowering it on guesswork.
+- [ ] Defined identifying JobParameters and JobInstance uniqueness per business rules.
+- [ ] Scheduler/launcher deduplicates events and never bumps `run.id` to bypass already-running.
+- [ ] `BATCH_*` schema preserves standard unique constraints and version columns unaltered.
+- [ ] Separated repository isolation from chunk/data-processing transactions.
+- [ ] Do not assume metadata creation uses configured isolation if it joined an outer transaction.
+- [ ] Verified repository validation against existing outer transactions.
+- [ ] If using Spring Boot, understood the impact of `@EnableBatchProcessing` on auto-configuration.
+- [ ] Local/remote partitioning keeps metadata consistent with workers seeing the same JobRepository when required.
+- [ ] Do not treat changing create isolation as a fix for writer deadlocks or StepExecution optimistic locking.
+- [ ] Measured create latency, pool pending waits, lock waits, serialization/deadlock exceptions, and throughput.
+- [ ] Tested concurrent launches with identical identity on the production-equivalent DB engine and version.
+- [ ] Tested restarts after FAILED and behavior after COMPLETED/STARTED.
+- [ ] Bounded launch retries preserving identity and checking status before replaying.
+- [ ] Business outputs have idempotency keys/reconciliation rather than relying on metadata for exactly-once.
+- [ ] Runbooks cover repository backup/migration/recovery and restricted metadata access.
 
-## 23. Những sai lầm phổ biến
+## 23. Common mistakes
 
-1. **Nhầm isolationLevelForCreate với isolation của writer transaction**: thay một tham số repository rồi kỳ vọng hết DB deadlock nghiệp vụ.
-2. **Hạ SERIALIZABLE chỉ để tăng throughput batch**: không đo xem create transaction có là bottleneck thật không.
-3. **Dùng nhiều repository độc lập trên các pod**: không còn cơ chế chia sẻ trạng thái để chống cùng JobInstance chạy trùng.
-4. **Thêm run.id mới sau lỗi already-running**: tạo JobInstance khác và xử lý trùng một business date.
-5. **Xóa unique index JOB_INSTANCE** để bỏ duplicate key: làm mất hàng rào nhất quán metadata.
-6. **Bắt mọi exception và retry launch vô hạn**: có thể phát sinh các execution khác hoặc gây overload repository.
-7. **Không nhận biết transaction ngoài**: isolation dự kiến không được áp dụng như kỳ vọng hoặc bị validation từ chối.
-8. **Trộn @EnableBatchProcessing và DefaultBatchConfiguration không kiểm soát**: khó xác định bean repository thực sự được sử dụng.
-9. **Không kiểm thử DB engine thật**: H2 test xanh nhưng PostgreSQL/MySQL production vẫn có serialization/deadlock.
-10. **Coi một JobInstance có nhiều JobExecution là duplicate**: bỏ qua khả năng restart hợp lệ.
-11. **Dùng LAST_UPDATED như heartbeat duy nhất**: một execution có thể đang thực thi chunk dài hoặc worker crash.
-12. **Không phân biệt metadata và dữ liệu đích**: JobExecution hợp lệ nhưng writer side effect vẫn có thể bị replay.
-13. **Tăng gridSize để chữa create contention**: chỉ làm thêm metadata/partition work mà không sửa race launch.
-14. **Ghi thẳng STATUS/VERSION bằng SQL** khi execution stale: phá optimistic locking và trạng thái recovery.
+1. **Confusing `isolationLevelForCreate` with writer transaction isolation**: changing one repository setting and expecting business DB deadlocks to vanish.
+2. **Lowering `SERIALIZABLE` blindly to boost batch throughput**: without measuring whether create transactions are an actual bottleneck.
+3. **Running separate repositories per pod**: eliminating shared state needed to block duplicate JobInstance execution.
+4. **Adding a new `run.id` after an already-running error**: creating another JobInstance and double-processing the same business date.
+5. **Dropping the `JOB_INSTANCE` unique index** to silence duplicate-key errors: removing a critical metadata consistency guardrail.
+6. **Catching every exception and retrying launches infinitely**: potentially spawning unintended executions or overloading the repository.
+7. **Ignoring outer transactions**: expected isolation fails to apply or triggers validation failures.
+8. **Mixing `@EnableBatchProcessing` and `DefaultBatchConfiguration` haphazardly**: obscuring which repository bean actually takes effect.
+9. **Skipping tests on the real DB engine**: H2 passes in tests while production PostgreSQL/MySQL hits serialization/deadlock errors.
+10. **Treating one JobInstance with multiple JobExecutions as duplicate runs**: overlooking legitimate restarts.
+11. **Using `LAST_UPDATED` as the sole heartbeat**: an execution may be processing a long chunk or have a crashed worker.
+12. **Conflating metadata with target data**: a valid JobExecution does not prevent writer side effects from replaying.
+13. **Increasing `gridSize` to fix create contention**: only adds metadata/partition overhead without fixing launch races.
+14. **Updating `STATUS`/`VERSION` directly via SQL** on stale executions: breaks optimistic locking and recovery state.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
-- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): isolation level dành cho các phương thức create và quản lý repository.
-- [Spring Batch Reference — Job and Step Domain](https://docs.spring.io/spring-batch/reference/domain.html): JobInstance, JobExecution, identifying JobParameters và StepExecution.
-- [Spring Batch Reference — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): bảng metadata, ràng buộc và version.
-- [Spring Batch 5.2 — EnableBatchProcessing API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/configuration/annotation/EnableBatchProcessing.html): thuộc tính `isolationLevelForCreate` và cấu hình hạ tầng.
-- [Spring Batch 5.2 — DefaultBatchConfiguration API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/configuration/support/DefaultBatchConfiguration.html): `getIsolationLevelForCreate()` và customization.
-- [Spring Batch 5.2 — JobRepositoryFactoryBean API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/repository/support/JobRepositoryFactoryBean.html): repository JDBC và cấu hình metadata.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): các mô hình concurrency và partitioning.
-- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): propagation và transaction tham gia existing transaction.
-- [Spring Framework — Transaction Isolation and @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html): thuộc tính isolation và transaction boundaries.
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): READ COMMITTED, REPEATABLE READ và SERIALIZABLE theo PostgreSQL.
-- [PostgreSQL — Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html): SQLSTATE 40001, 40P01 và phân loại conflict.
+- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): isolation levels for create methods and repository management.
+- [Spring Batch Reference — Job and Step Domain](https://docs.spring.io/spring-batch/reference/domain.html): JobInstance, JobExecution, identifying JobParameters, and StepExecution.
+- [Spring Batch Reference — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): metadata tables, constraints, and versions.
+- [Spring Batch 5.2 — EnableBatchProcessing API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/configuration/annotation/EnableBatchProcessing.html): `isolationLevelForCreate` attribute and infrastructure setup.
+- [Spring Batch 5.2 — DefaultBatchConfiguration API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/configuration/support/DefaultBatchConfiguration.html): `getIsolationLevelForCreate()` and customization.
+- [Spring Batch 5.2 — JobRepositoryFactoryBean API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/repository/support/JobRepositoryFactoryBean.html): JDBC repository and metadata configuration.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): concurrency and partitioning models.
+- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): propagation and joining existing transactions.
+- [Spring Framework — Transaction Isolation and @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html): isolation attributes and transaction boundaries.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): READ COMMITTED, REPEATABLE READ, and SERIALIZABLE in PostgreSQL.
+- [PostgreSQL — Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html): SQLSTATE 40001, 40P01, and conflict classification.
 
-> **Ghi nhớ:** **Transaction isolation của JobRepository bảo vệ quyết định tạo và quản lý metadata job, đặc biệt khi hai launcher cạnh tranh cùng JobInstance.** Trong Spring Batch 5.x, mức isolation tương đối chặt `SERIALIZABLE` thường được dùng cho nhóm `create*`, nhưng nó **không đồng nghĩa mọi transaction chunk và metadata update đều serializable**, càng không bảo đảm business output exactly-once. Hãy giữ identifying parameters ổn định, schema constraints, test concurrent launch trên DB thật và xử lý lỗi/restart theo lifecycle; chỉ tùy chỉnh isolation sau khi có bằng chứng đo được về nút thắt hoặc đặc thù database.
+> **Remember:** **JobRepository transaction isolation protects job metadata creation and management decisions, especially when two launchers race on the same JobInstance.** In Spring Batch 5.x, the strict `SERIALIZABLE` level is typically used for `create*` operations, yet it **does not mean every chunk transaction or metadata update is serializable**, nor does it guarantee exactly-once business output. Keep identifying parameters stable, preserve schema constraints, test concurrent launches on your real DB, and handle errors/restarts via the lifecycle—customize isolation only with measured evidence of a bottleneck or database-specific requirements.

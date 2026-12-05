@@ -1,45 +1,45 @@
-# Khả năng giao dịch của LDAP khác với database transaction
+# LDAP Transaction Capabilities Differ from Database Transactions
 
-Khi làm việc với **Spring LDAP**, việc gọi nhiều phương thức của `LdapTemplate`, `LdapClient` hoặc ODM trong cùng một hàm Java **không tự tạo ra một giao dịch ACID** như khi cập nhật dữ liệu bằng JPA/JDBC. Điểm mấu chốt là phân biệt **tính nguyên tử của một thao tác LDAP** với **giao dịch bao trùm nhiều thao tác hoặc nhiều hệ thống**.
+When working with **Spring LDAP**, calling multiple methods of `LdapTemplate`, `LdapClient`, or ODM within the same Java method **does not automatically create an ACID transaction** as when updating data with JPA/JDBC. The key point is distinguishing **the atomicity of a single LDAP operation** from **a transaction spanning multiple operations or multiple systems**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao một lệnh LDAP `Modify` có thể nguyên tử nhưng chuỗi nhiều lệnh LDAP thường không có rollback chung.
-- So sánh phạm vi atomicity, isolation, rollback và commit giữa LDAP và cơ sở dữ liệu quan hệ.
-- Nhận biết giới hạn của `@Transactional` khi mã Spring vừa ghi vào database vừa ghi vào LDAP.
-- Phân biệt cơ chế **compensating transaction** của Spring LDAP với giao dịch gốc do máy chủ hỗ trợ.
-- Chọn cách thiết kế và kiểm thử hợp lý khi cập nhật thông tin người dùng, nhóm hoặc quyền truy cập trong dịch vụ thư mục.
+- Explain why an LDAP `Modify` command can be atomic while a sequence of multiple LDAP commands typically lacks a shared rollback.
+- Compare the scope of atomicity, isolation, rollback, and commit between LDAP and relational databases.
+- Recognize the limitations of `@Transactional` when Spring code writes to both a database and LDAP.
+- Distinguish Spring LDAP's **compensating transaction** mechanism from native server-supported transactions.
+- Choose appropriate design and testing approaches when updating user information, groups, or access permissions in a directory service.
 
-## 2. “Transaction” trong database và trong LDAP có nghĩa gì?
+## 2. What Does "Transaction" Mean in a Database vs. in LDAP?
 
-Với database quan hệ, một transaction điển hình gom nhiều câu lệnh vào một đơn vị công việc. Nếu mọi bước thành công, ứng dụng `COMMIT`; nếu một bước thất bại, `ROLLBACK` có thể hoàn tác các thay đổi **thuộc cùng giao dịch**. Những bảo đảm cụ thể về isolation phụ thuộc hệ quản trị và mức cô lập đã cấu hình.
+In a relational database, a typical transaction groups multiple statements into a single unit of work. If every step succeeds, the application issues `COMMIT`; if any step fails, `ROLLBACK` can undo the changes **belonging to that same transaction**. Specific isolation guarantees depend on the database engine and the configured isolation level.
 
-LDAP là **giao thức truy cập dịch vụ thư mục**. Một yêu cầu ghi LDAP thường tác động đến một entry được xác định bởi **Distinguished Name (DN)**, chẳng hạn:
+LDAP is a **directory service access protocol**. An LDAP write request typically targets a single entry identified by a **Distinguished Name (DN)**, such as:
 
 ```text
 uid=alice,ou=people,dc=example,dc=org
 ```
 
-Các thao tác ghi phổ biến gồm `Add`, `Modify`, `Delete` và `ModifyDN` (đổi tên hoặc di chuyển entry). Trong LDAP thông thường, **mỗi yêu cầu được xử lý riêng**. Gửi chúng liên tiếp qua cùng một kết nối không đồng nghĩa với việc có một `BEGIN ... COMMIT` bao trùm tất cả.
+Common write operations include `Add`, `Modify`, `Delete`, and `ModifyDN` (renaming or moving an entry). In standard LDAP, **each request is processed individually**. Sending them sequentially over the same connection does not mean there is a `BEGIN ... COMMIT` wrapping all of them.
 
-| Khía cạnh | Database transaction thông thường | Các yêu cầu LDAP thông thường |
+| Aspect | Typical Database Transaction | Typical LDAP Requests |
 |---|---|---|
-| Đơn vị công việc | Nhiều câu lệnh SQL trong một transaction | Từng yêu cầu `Add`, `Modify`, `Delete`, `ModifyDN` |
-| Atomicity | Các thay đổi thuộc giao dịch cùng thành công hoặc cùng rollback | Một `Modify` trên một entry có tính nguyên tử; nhiều yêu cầu riêng biệt không mặc nhiên nguyên tử cùng nhau |
-| Commit / rollback | Có cơ chế transaction do database cung cấp | Không có commit/rollback chung cho chuỗi yêu cầu LDAP theo cách sử dụng phổ biến |
-| Isolation | Có các mức cô lập transaction theo database | Không thể suy ra mức cô lập của database cho chuỗi yêu cầu LDAP |
-| Ràng buộc dữ liệu | Constraint và transaction của database | Schema, ACL và quy tắc máy chủ thư mục; không thay thế transaction nhiều entry |
-| Kết hợp với hệ khác | Có thể phối hợp theo cơ chế transaction phù hợp | LDAP và SQL không tự có transaction phân tán chỉ vì cùng chạy trong một service Spring |
+| Unit of work | Multiple SQL statements in one transaction | Individual `Add`, `Modify`, `Delete`, `ModifyDN` requests |
+| Atomicity | Changes in the transaction succeed together or roll back together | A single `Modify` on one entry is atomic; separate requests are not automatically atomic together |
+| Commit / rollback | Transaction mechanism provided by the database | No shared commit/rollback for a sequence of LDAP requests in common usage |
+| Isolation | Database transaction isolation levels | Database isolation levels cannot be assumed for a sequence of LDAP requests |
+| Data constraints | Database constraints and transactions | Directory schema, ACLs, and server rules; does not replace multi-entry transactions |
+| Integration with other systems | Can be coordinated using an appropriate transaction mechanism | LDAP and SQL do not automatically share a distributed transaction just because they run in the same Spring service |
 
-**Lưu ý:** Một số máy chủ có hỗ trợ **LDAP Transactions extension** (RFC 5805) hoặc cơ chế giao dịch riêng của nhà cung cấp. Đây là tính năng tùy chọn, phụ thuộc cả máy chủ lẫn thư viện khách; không nên giả định mọi hệ LDAP hoặc `LdapTemplate` đều hỗ trợ.
+**Note:** Some servers support the **LDAP Transactions extension** (RFC 5805) or vendor-specific transaction mechanisms. This is an optional feature that depends on both the server and the client library; you should not assume every LDAP system or `LdapTemplate` supports it.
 
-## 3. Tính nguyên tử của một lệnh `Modify`
+## 3. Atomicity of a Single `Modify` Command
 
-Theo ngữ nghĩa LDAP `Modify` (RFC 4511), các thay đổi thuộc **cùng một yêu cầu Modify** trên **một entry** phải được áp dụng theo thứ tự và như một thao tác nguyên tử. Nếu một thay đổi không hợp lệ, toàn bộ yêu cầu `Modify` đó thất bại; không có trạng thái “thành công một nửa” trong cùng yêu cầu.
+According to LDAP `Modify` semantics (RFC 4511), modifications belonging to **the same Modify request** on **a single entry** must be applied in order and as an atomic operation. If any modification is invalid, that entire `Modify` request fails; there is no "partially succeeded" state within the same request.
 
-Ví dụ, entry Alice có hai thuộc tính:
+For example, Alice's entry has two attributes:
 
 ```text
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -47,16 +47,16 @@ displayName: Alice Nguyen
 telephoneNumber: 0900000000
 ```
 
-Ứng dụng muốn sửa `displayName` và `telephoneNumber`. Nếu gộp vào **một** `ModifyRequest`, hai sửa đổi được xử lý cùng nhau. Nếu thuộc tính hoặc giá trị vi phạm schema hay quyền truy cập, máy chủ trả lỗi và không áp dụng riêng phần sửa đổi còn lại của yêu cầu.
+The application wants to update `displayName` and `telephoneNumber`. If combined into **one** `ModifyRequest`, both modifications are processed together. If an attribute or value violates the schema or access permissions, the server returns an error and does not apply the remaining modification in the request.
 
-Ngược lại, nếu gửi hai lệnh `Modify` độc lập:
+Conversely, if two independent `Modify` commands are sent:
 
-1. Sửa `telephoneNumber` thành công.
-2. Sửa `displayName` thất bại vì ràng buộc hoặc thiếu quyền.
+1. Modifying `telephoneNumber` succeeds.
+2. Modifying `displayName` fails due to a constraint or insufficient permissions.
 
-Thì số điện thoại **đã được thay đổi**; LDAP không tự động hoàn tác lệnh đầu tiên.
+Then the phone number **has already been changed**; LDAP does not automatically undo the first command.
 
-### Ví dụ Spring LDAP: gộp thay đổi của một entry
+### Spring LDAP Example: Grouping Changes for One Entry
 
 ```java
 import javax.naming.Name;
@@ -92,48 +92,48 @@ public class DirectoryProfileService {
                         new BasicAttribute("telephoneNumber", phone))
         };
 
-        // Một ModifyRequest dành cho một entry.
+        // One ModifyRequest for a single entry.
         ldapTemplate.modifyAttributes(dn, changes);
     }
 }
 ```
 
-Ở đây, `ModificationItem[]` biểu diễn **nhiều thay đổi trong một lệnh** `Modify`. `LdapNameBuilder` giúp tạo DN có escape phù hợp cho thành phần `uid`. Trước khi chạy, entry phải tồn tại và object class/schema của server phải cho phép các thuộc tính được sửa.
+Here, `ModificationItem[]` represents **multiple changes in a single** `Modify` **command**. `LdapNameBuilder` helps construct a DN with proper escaping for the `uid` component. Before executing, the entry must exist and the server's object class/schema must allow the modified attributes.
 
-**Không suy rộng:** Đặt hai lần gọi `ldapTemplate.modifyAttributes(...)` trong cùng phương thức `updateProfile` không mang lại cùng bảo đảm nguyên tử như ví dụ trên. Quy tắc này cũng áp dụng khi dùng `LdapClient` hoặc LDAP ODM, vì các API đó vẫn gửi thao tác tới máy chủ LDAP.
+**Do not overgeneralize:** Putting two calls to `ldapTemplate.modifyAttributes(...)` inside the same `updateProfile` method does not provide the same atomicity guarantee as the example above. This rule also applies when using `LdapClient` or LDAP ODM, because those APIs still send operations to the LDAP server.
 
-## 4. Vì sao nhiều thao tác LDAP không tự rollback cùng nhau?
+## 4. Why Don't Multiple LDAP Operations Roll Back Together Automatically?
 
-Xét quy trình cấp quyền:
+Consider a provisioning workflow:
 
-1. Thêm entry mới `uid=bob,...`.
-2. Thêm DN của Bob vào thuộc tính `member` của nhóm `cn=editors,...`.
-3. Ghi thông tin đối soát vào database.
+1. Add a new entry `uid=bob,...`.
+2. Add Bob's DN to the `member` attribute of the group `cn=editors,...`.
+3. Write an audit record to the database.
 
-Nếu bước 2 thất bại sau khi bước 1 thành công, Bob vẫn có thể tồn tại trong thư mục nhưng chưa thuộc nhóm `editors`. Nếu bước 3 thất bại sau khi hai bước LDAP thành công, database và LDAP lại có thể khác nhau.
+If step 2 fails after step 1 succeeds, Bob can still exist in the directory without belonging to the `editors` group. If step 3 fails after both LDAP steps succeed, the database and LDAP can become out of sync.
 
 ```mermaid
 flowchart TD
-    A["LDAP Add: tạo Bob"] -->|Thành công| B["LDAP Modify: thêm vào nhóm editors"]
-    B -->|Thất bại| C["Bob đã tồn tại; membership chưa được cập nhật"]
-    B -->|Thành công| D["SQL: ghi dữ liệu đối soát"]
-    D -->|Thất bại| E["LDAP đã cập nhật; SQL chưa hoàn tất"]
-    D -->|Thành công| F["Quy trình hoàn tất"]
+    A["LDAP Add: create Bob"] -->|Success| B["LDAP Modify: add to editors group"]
+    B -->|Failure| C["Bob already exists; membership was not updated"]
+    B -->|Success| D["SQL: write audit data"]
+    D -->|Failure| E["LDAP updated; SQL incomplete"]
+    D -->|Success| F["Workflow complete"]
 ```
 
-Nguyên nhân là **mỗi lần gọi LDAP được máy chủ xử lý độc lập** trừ khi một cơ chế transaction thật sự được hỗ trợ, kích hoạt và sử dụng đúng. Cùng một kết nối, cùng request HTTP hoặc cùng hàm Java không làm thay đổi điều đó.
+The reason is that **each LDAP call is processed independently by the server** unless a true transaction mechanism is supported, enabled, and used properly. Sharing the same connection, HTTP request, or Java method does not change this.
 
-Cần phân biệt thêm:
+Further distinctions to keep in mind:
 
-- **Schema validation:** ngăn một entry chứa dữ liệu không hợp lệ theo schema, nhưng không tự bảo đảm quan hệ nhất quán giữa nhiều entry.
-- **Tham chiếu nhóm:** cập nhật `member` của một nhóm và cập nhật thuộc tính liên quan ở entry khác là các thao tác riêng, trừ khi máy chủ cung cấp tính năng đặc thù.
-- **Replication:** phản hồi thành công từ một LDAP server không chứng minh mọi replica đã nhìn thấy thay đổi ngay lập tức; cần xem cơ chế đồng bộ của hệ thư mục cụ thể.
+- **Schema validation:** prevents a single entry from containing schema-invalid data, but does not automatically enforce consistency across multiple entries.
+- **Group references:** updating a group's `member` attribute and updating a related attribute on another entry are separate operations, unless the server provides a specific feature.
+- **Replication:** a success response from one LDAP server does not prove all replicas see the change immediately; you must check the synchronization mechanism of the specific directory system.
 
-## 5. `@Transactional` của Spring có bảo vệ thao tác LDAP không?
+## 5. Does Spring's `@Transactional` Protect LDAP Operations?
 
-**Không thể kết luận chỉ từ annotation.** `@Transactional` thực thi thông qua `PlatformTransactionManager` được Spring chọn. Transaction manager cho JDBC/JPA quản lý transaction của database; nó **không biến lệnh LDAP thành một phần của SQL transaction**.
+**You cannot conclude that from the annotation alone.** `@Transactional` executes through the `PlatformTransactionManager` selected by Spring. A transaction manager for JDBC/JPA manages database transactions; it **does not turn an LDAP command into part of an SQL transaction**.
 
-Ví dụ minh họa (các repository và tham số được rút gọn):
+Illustrative example (repositories and parameters simplified):
 
 ```java
 @Transactional(transactionManager = "dbTransactionManager")
@@ -145,110 +145,110 @@ public void changeEmployee(String userId, Name userDn,
 }
 ```
 
-Giả sử:
+Suppose:
 
-- Lệnh SQL đầu tiên thành công trong transaction của database.
-- Lệnh `ldapTemplate.modifyAttributes(...)` thành công, LDAP đã nhận sửa đổi.
-- Lệnh `auditRepository.insertChange(...)` ném lỗi, transaction SQL rollback.
+- The first SQL statement succeeds within the database transaction.
+- `ldapTemplate.modifyAttributes(...)` succeeds, and LDAP has accepted the modification.
+- `auditRepository.insertChange(...)` throws an error, and the SQL transaction rolls back.
 
-**Kết quả:** thay đổi SQL có thể bị hoàn tác, trong khi thay đổi LDAP vẫn còn. `@Transactional(transactionManager = "dbTransactionManager")` chỉ điều khiển tài nguyên mà transaction manager đó quản lý. Việc ném exception trong Java không tự phát sinh một `LDAP rollback`.
+**Result:** the SQL change can be undone, while the LDAP change remains. `@Transactional(transactionManager = "dbTransactionManager")` only controls the resources managed by that transaction manager. Throwing an exception in Java does not automatically trigger an `LDAP rollback`.
 
-Ngay cả khi chỉ có các lời gọi LDAP, annotation đơn thuần cũng chưa đủ: cần biết ứng dụng đã cấu hình transaction manager nào, thư viện Spring LDAP có cơ chế hỗ trợ nào và máy chủ LDAP có extension tương ứng hay không.
+Even when only LDAP calls are involved, the annotation alone is not enough: you need to know which transaction manager the application has configured, what support mechanisms the Spring LDAP library provides, and whether the LDAP server has a corresponding extension.
 
-### Compensating transaction trong Spring LDAP
+### Compensating Transactions in Spring LDAP
 
-Spring LDAP có cơ chế **compensating transaction** thông qua các thành phần như `ContextSourceTransactionManager` (nếu phiên bản sử dụng hỗ trợ và cấu hình thích hợp). Ý tưởng là ghi nhận thông tin cần thiết để **thử thực hiện thao tác ngược** khi có lỗi, chẳng hạn:
+Spring LDAP provides a **compensating transaction** mechanism through components such as `ContextSourceTransactionManager` (when supported by the version in use and properly configured). The idea is to record the information needed to **attempt a reverse operation** when an error occurs, for example:
 
-| Thao tác đã thành công | Hành động bù trừ có thể thực hiện |
+| Succeeded Operation | Possible Compensating Action |
 |---|---|
-| Add entry | Delete entry vừa thêm |
-| Delete entry | Tạo lại entry từ dữ liệu đã lưu |
-| Modify attribute | Khôi phục giá trị trước đó |
-| Rename entry | Đổi về DN trước đó |
+| Add entry | Delete the newly added entry |
+| Delete entry | Recreate the entry from saved data |
+| Modify attribute | Restore the previous value |
+| Rename entry | Rename back to the previous DN |
 
-Đây là **bù trừ tại phía ứng dụng**, không tương đương rollback nguyên tử do máy chủ quản lý:
+This is **application-side compensation**, not equivalent to a server-managed atomic rollback:
 
-- Bù trừ là các lệnh LDAP mới; chúng cũng có thể thất bại do mạng, ACL, schema hoặc máy chủ không sẵn sàng.
-- Dữ liệu có thể đã bị tác nhân khác sửa trong khoảng thời gian giữa thay đổi ban đầu và bù trừ.
-- Tác nhân đọc thư mục có thể đã thấy trạng thái trung gian; không có bảo đảm isolation như một SQL transaction.
-- Việc phối hợp với database **không mặc nhiên là XA/two-phase commit** và không tạo bảo đảm all-or-nothing giữa LDAP và SQL.
+- Compensations are new LDAP commands; they can also fail due to network issues, ACLs, schema rules, or server unavailability.
+- The data may already have been modified by another actor between the initial change and the compensation.
+- Directory readers may already have observed the intermediate state; there is no isolation guarantee like an SQL transaction.
+- Coordinating with a database **is not automatically XA/two-phase commit** and does not create an all-or-nothing guarantee between LDAP and SQL.
 
-Vì vậy, trước khi dùng `ContextSourceTransactionManager`, hãy kiểm tra tài liệu đúng phiên bản Spring LDAP, đường đi của `ContextSource`/`LdapTemplate` và kiểm thử tình huống bù trừ thất bại. Không nên xem cấu hình này là lời hứa ACID.
+Therefore, before using `ContextSourceTransactionManager`, check the documentation for your exact Spring LDAP version, the path of `ContextSource`/`LdapTemplate`, and test scenarios where compensation fails. Do not treat this configuration as an ACID promise.
 
-### Nếu máy chủ hỗ trợ LDAP Transactions extension
+### If the Server Supports the LDAP Transactions Extension
 
-RFC 5805 mô tả khả năng giao dịch qua LDAP extension. Khi đánh giá sản phẩm LDAP cụ thể, cần kiểm tra:
+RFC 5805 describes transaction capabilities via an LDAP extension. When evaluating a specific LDAP product, you should check:
 
-1. Máy chủ có hỗ trợ và công bố extension phù hợp (có thể tìm hiểu từ `supportedExtension` trong root DSE).
-2. Client/library đang dùng có thực sự gửi đúng yêu cầu, control và kết thúc giao dịch theo giao thức.
-3. Những loại thao tác, giới hạn, lỗi và thời điểm công bố kết quả mà máy chủ hỗ trợ.
+1. Whether the server supports and advertises the appropriate extension (can be inspected via `supportedExtension` in the root DSE).
+2. Whether the client/library being used actually sends the proper requests, controls, and transaction termination according to the protocol.
+3. Which operation types, limits, error behaviors, and visibility timing the server supports.
 
-**Hỗ trợ trên máy chủ không đồng nghĩa `@Transactional` hoặc `LdapTemplate` mặc nhiên sử dụng extension đó.** Không nên xây dựng thiết kế phụ thuộc vào giao dịch LDAP nhiều entry khi chưa xác nhận bằng kiểm thử tích hợp trên đúng server.
+**Server support does not mean `@Transactional` or `LdapTemplate` automatically uses that extension.** Do not build a design that relies on multi-entry LDAP transactions without verifying it through integration testing against the exact target server.
 
-## 6. Chọn giải pháp theo phạm vi cập nhật
+## 6. Choosing a Solution by Update Scope
 
-| Nhu cầu | Cách tiếp cận hợp lý | Giới hạn cần nhớ |
+| Need | Reasonable Approach | Limitations to Remember |
 |---|---|---|
-| Sửa nhiều thuộc tính của **một entry** | Gộp các `ModificationItem` trong **một** `modifyAttributes` | Chỉ bảo đảm tính nguyên tử của một yêu cầu Modify |
-| Tạo người dùng rồi gán vào nhóm | Thiết kế quy trình có thể chạy lại, kiểm tra trạng thái và bù trừ khi cần | Có thể xuất hiện entry đã tạo nhưng chưa gán nhóm |
-| Ghi database và đồng bộ LDAP | Chọn một nguồn dữ liệu chính; dùng outbox/event, retry và reconciliation | Đồng bộ thường là **eventual consistency**, không phải commit đồng thời |
-| Hệ LDAP có extension giao dịch | Xác minh tính năng thực tế và dùng client hỗ trợ đầy đủ | Tùy server, phiên bản và thao tác |
-| Bắt buộc all-or-nothing giữa SQL và LDAP | Xem lại ranh giới dữ liệu và yêu cầu nghiệp vụ; thiết kế workflow phục hồi | Không được mặc nhiên dựa vào `@Transactional` để đạt XA |
+| Modify multiple attributes of **one entry** | Group `ModificationItem`s in **one** `modifyAttributes` call | Only guarantees atomicity of a single Modify request |
+| Create a user then assign to a group | Design a retryable workflow, check state, and compensate when needed | An entry may exist temporarily without group assignment |
+| Write to database and sync LDAP | Choose one primary source of truth; use outbox/events, retry, and reconciliation | Sync is usually **eventual consistency**, not simultaneous commit |
+| LDAP system with transaction extension | Verify actual capabilities and use a fully supporting client | Depends on server, version, and operation |
+| Strict all-or-nothing between SQL and LDAP | Revisit data boundaries and business requirements; design a recovery workflow | Do not rely on `@Transactional` by default to achieve XA |
 
-### Ví dụ: đồng bộ qua transactional outbox
+### Example: Synchronization via Transactional Outbox
 
-Giả sử database là nguồn dữ liệu chính cho chức danh nhân viên, LDAP là bản sao phục vụ tra cứu/xác thực:
+Suppose the database is the primary source of truth for employee titles, and LDAP is a replica for lookup/authentication:
 
-1. Trong **một SQL transaction**, cập nhật chức danh và ghi một bản ghi outbox chứa sự kiện `EmployeeTitleChanged`.
-2. Sau khi commit SQL, worker đọc outbox và gửi lệnh `Modify` tới LDAP.
-3. Nếu LDAP tạm lỗi, worker retry theo chính sách; không phát sinh thay đổi SQL mới.
-4. Trước khi gửi lại, worker kiểm tra trạng thái đích hoặc áp dụng thao tác idempotent (ví dụ `REPLACE_ATTRIBUTE` bằng giá trị mong muốn).
-5. Theo dõi các sự kiện retry nhiều lần, lỗi vĩnh viễn và chạy đối soát định kỳ.
+1. Within **one SQL transaction**, update the title and write an outbox record containing the `EmployeeTitleChanged` event.
+2. After the SQL commit, a worker reads the outbox and sends a `Modify` command to LDAP.
+3. If LDAP encounters a transient error, the worker retries according to policy; no new SQL changes are generated.
+4. Before resending, the worker checks the target state or applies an idempotent operation (such as `REPLACE_ATTRIBUTE` with the desired value).
+5. Monitor events that retry repeatedly or fail permanently, and run periodic reconciliation.
 
-Cách này đưa ra quy tắc **phục hồi được khi lỗi**, nhưng có độ trễ đồng bộ. Khi LDAP là nguồn dữ liệu chính, cần đảo chiều dòng cập nhật và thiết kế lại quy tắc đối soát cho phù hợp, thay vì áp dụng outbox máy móc.
+This approach establishes a **recoverable-on-failure** rule, at the cost of synchronization latency. When LDAP is the primary source of truth, reverse the update flow and redesign the reconciliation rules accordingly, rather than mechanically applying an outbox.
 
-**Lưu ý bảo mật và vận hành:** chỉ đồng bộ thuộc tính cần thiết, dùng kết nối LDAP được bảo vệ bởi TLS, tài khoản có quyền tối thiểu, xử lý lỗi mà không ghi bí mật (đặc biệt mật khẩu hoặc credential) vào log. Với thuộc tính mang tính bảo mật như membership/quyền, cần xác định rõ hành vi khi LDAP cập nhật chậm hoặc thất bại, không mặc nhiên cấp quyền khi chưa xác nhận.
+**Security and operational notes:** synchronize only necessary attributes, use TLS-protected LDAP connections, use least-privilege accounts, and handle errors without logging secrets (especially passwords or credentials). For security-sensitive attributes such as membership/permissions, define clear behavior when LDAP updates are delayed or fail—never grant access by default before confirmation.
 
-## 7. Thực hành xác minh tính nhất quán
+## 7. Hands-On Consistency Verification
 
-Thực hành trên một LDAP server dùng cho kiểm thử, với hai entry thử nghiệm và một tài khoản có quyền phù hợp.
+Practice on a test LDAP server with two test entries and an account with appropriate permissions.
 
-**Thí nghiệm A — Một yêu cầu Modify:**
+**Experiment A — One Modify Request:**
 
-1. Chuẩn bị một entry hợp lệ, ghi lại giá trị hai thuộc tính hiện tại.
-2. Dùng một lần `ldapTemplate.modifyAttributes(dn, changes)` để sửa cả hai thuộc tính.
-3. Tạo một thay đổi thứ hai cố ý vi phạm schema/ACL trong **cùng** `ModificationItem[]` (tùy schema của server).
-4. Quan sát exception và đọc lại entry: cả hai thay đổi trong yêu cầu lỗi đều không được áp dụng.
+1. Prepare a valid entry and record the current values of two attributes.
+2. Use a single `ldapTemplate.modifyAttributes(dn, changes)` call to update both attributes.
+3. Make the second modification intentionally violate schema/ACL rules within the **same** `ModificationItem[]` (depending on your server's schema).
+4. Observe the exception and re-read the entry: neither modification in the failed request is applied.
 
-**Thí nghiệm B — Hai yêu cầu Modify:**
+**Experiment B — Two Modify Requests:**
 
-1. Gửi lệnh `Modify` đầu tiên hợp lệ và xác nhận thành công.
-2. Gửi lệnh `Modify` thứ hai cố ý bị từ chối.
-3. Đọc lại entry: thay đổi đầu tiên vẫn có thể tồn tại dù lệnh thứ hai thất bại.
+1. Send a valid first `Modify` command and confirm it succeeds.
+2. Send a second `Modify` command designed to be rejected.
+3. Re-read the entry: the first change can still persist even though the second command failed.
 
-**Thí nghiệm C — SQL transaction kết hợp LDAP:**
+**Experiment C — SQL Transaction Combined with LDAP:**
 
-1. Bao chuỗi cập nhật SQL–LDAP–SQL bằng `@Transactional` sử dụng database transaction manager.
-2. Cho thao tác LDAP thành công rồi tạo lỗi tại bước SQL cuối.
-3. Kiểm tra riêng database và LDAP sau khi lỗi xảy ra; so sánh hai trạng thái.
-4. Lặp lại với cơ chế retry/đối soát được thiết kế và ghi nhận cách hệ thống khôi phục.
+1. Wrap an SQL–LDAP–SQL update sequence with `@Transactional` using the database transaction manager.
+2. Let the LDAP operation succeed and then trigger an error in the final SQL step.
+3. Inspect the database and LDAP separately after the failure; compare both states.
+4. Repeat with your designed retry/reconciliation mechanism and record how the system recovers.
 
-Khi đánh giá kết quả, log riêng **DN, loại thao tác, thời điểm, mã lỗi và correlation ID** (đã loại dữ liệu nhạy cảm). Không chỉ nhìn exception ở tầng service: phải đọc lại dữ liệu để biết thao tác nào thực sự đã được áp dụng.
+When evaluating results, separately log **DN, operation type, timestamp, error code, and correlation ID** (with sensitive data stripped). Do not look only at service-layer exceptions: re-read the actual data to see which operations were applied.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-- **“LDAP không có atomicity.”** Sai. Một yêu cầu `Modify` theo RFC 4511 có bảo đảm nguyên tử ở mức một entry; điều không có mặc định là transaction chung cho **nhiều yêu cầu**.
-- **“Cùng một connection là cùng một transaction.”** Sai. Connection là kênh trao đổi, không tự tạo ranh giới giao dịch.
-- **“Thêm `@Transactional` là LDAP sẽ rollback cùng JPA.”** Sai. Phải xác định transaction manager và cơ chế giao dịch của từng tài nguyên.
-- **“Compensating transaction bảo đảm rollback 100%.”** Sai. Thao tác ngược là yêu cầu mới và có thể gặp lỗi hoặc xung đột với thay đổi đồng thời.
-- **“LDAP có transaction extension thì Spring tự dùng.”** Sai. Cần client hỗ trợ, cấu hình chính xác và kiểm chứng trên máy chủ triển khai.
+- **"LDAP has no atomicity."** False. A single `Modify` request under RFC 4511 guarantees atomicity at the single-entry level; what is missing by default is a shared transaction across **multiple requests**.
+- **"Same connection means same transaction."** False. A connection is a communication channel; it does not create a transaction boundary.
+- **"Adding `@Transactional` makes LDAP roll back with JPA."** False. You must identify the transaction manager and transaction mechanism of each resource.
+- **"Compensating transactions guarantee 100% rollback."** False. The reverse operation is a new request and can fail or conflict with concurrent changes.
+- **"If LDAP has a transaction extension, Spring uses it automatically."** False. It requires client support, proper configuration, and verification on the deployment server.
 
-## 9. Ghi nhớ khi thiết kế ứng dụng Spring LDAP
+## 9. Key Takeaways When Designing Spring LDAP Applications
 
-Với các nghiệp vụ cập nhật thư mục, hãy hỏi **“Có bao nhiêu LDAP request và bao nhiêu tài nguyên phải thay đổi?”** trước khi quyết định ranh giới transaction. Một `Modify` gộp nhiều thuộc tính trên một entry khác bản chất với việc tạo user, sửa group và ghi database qua ba lệnh riêng. Trong trường hợp nhiều bước, hãy thiết kế trạng thái trung gian, retry, bù trừ và đối soát một cách rõ ràng; chỉ dựa vào transaction thực sự khi máy chủ và client đã được xác nhận hỗ trợ.
+For directory update workflows, ask **"How many LDAP requests and how many resources must be changed?"** before deciding transaction boundaries. A `Modify` grouping multiple attributes on one entry is fundamentally different from creating a user, updating a group, and writing to a database across three separate commands. In multi-step scenarios, explicitly design for intermediate states, retries, compensation, and reconciliation; only rely on true transactions when both the server and client have been confirmed to support them.
 
-### Tài liệu đối chiếu
+### Reference Documentation
 
-- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511), đặc biệt phần `Modify Operation`.
-- [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805), mô tả extension giao dịch tùy chọn.
-- Tài liệu Spring LDAP của **đúng phiên bản ứng dụng** về `LdapTemplate` và **compensating transactions**.
+- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511), especially the `Modify Operation` section.
+- [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805), describing the optional transaction extension.
+- Spring LDAP documentation for **your application's exact version** covering `LdapTemplate` and **compensating transactions**.

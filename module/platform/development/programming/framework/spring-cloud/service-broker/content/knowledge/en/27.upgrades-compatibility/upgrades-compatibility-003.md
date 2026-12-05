@@ -1,52 +1,52 @@
-# Đánh giá thay đổi API Java, cấu hình và web stack khi nâng phiên bản
+# Evaluating Java API, Configuration, and Web Stack Changes During Upgrades
 
-Nâng phiên bản Java, Spring Boot, Spring Framework hoặc Spring Cloud có thể đem lại bản vá bảo mật, hiệu năng và tính năng mới, nhưng cũng có thể làm thay đổi API, cấu hình mặc định, cách khởi tạo ứng dụng hoặc hành vi HTTP. Với một service broker triển khai Open Service Broker API (OSB API), thay đổi nhỏ ở web stack cũng có thể ảnh hưởng đến nền tảng: endpoint không còn được expose, authentication filter chạy sai thứ tự, JSON serialization đổi kiểu dữ liệu hoặc status code không còn đúng hợp đồng.
+Upgrading Java, Spring Boot, Spring Framework, or Spring Cloud can deliver security patches, performance improvements, and new features, but it can also alter APIs, default configurations, application initialization, or HTTP behavior. For a service broker implementing the Open Service Broker API (OSB API), even a minor change in the web stack can impact the platform: endpoints may no longer be exposed, authentication filters may run out of order, JSON serialization may change data types, or status codes may no longer match the contract.
 
-Vì vậy, nâng cấp cần được đánh giá trên nhiều lớp thay vì chỉ kiểm tra mã nguồn có biên dịch hay không. Đối với SPRING_CLOUD_SERVICE_BROKER, cần xác minh tương thích của Java source/binary/runtime, dependency và BOM, API Spring, cấu hình, servlet/reactive stack, Jakarta namespace, security, serialization, database migration và hành vi OSB. Mục tiêu là nâng nền tảng kỹ thuật mà vẫn giữ nguyên hành vi giao thức mà Cloud Foundry hoặc nền tảng khác đang phụ thuộc.
+Therefore, upgrades must be evaluated across multiple layers rather than merely checking whether the source code compiles. For SPRING_CLOUD_SERVICE_BROKER, you must verify compatibility across Java source/binary/runtime, dependencies and BOMs, Spring APIs, configuration, servlet/reactive stacks, Jakarta namespaces, security, serialization, database migrations, and OSB behavior. The goal is to upgrade the technical foundation while preserving the protocol behavior that Cloud Foundry or other platforms depend on.
 
-## 1. Phạm vi tương thích cần đánh giá
+## 1. Scope of Compatibility to Evaluate
 
-Một lần nâng phiên bản có thể tác động đến nhiều thành phần độc lập:
+A version upgrade can affect many independent components:
 
-| Lớp | Nội dung cần xem xét | Ví dụ rủi ro |
+| Layer | What to review | Example risk |
 |---|---|---|
-| Java language/source | Cú pháp, type inference, annotation, compiler flags | Code không biên dịch với source level mới hoặc cũ |
-| Java runtime/JVM | Bytecode target, module system, GC, TLS, reflection | Dependency cũ không chạy trên JDK mới |
-| Java APIs | API bị deprecated hoặc removed | Thư viện gọi API đã bị loại bỏ |
-| Spring Framework | Bean lifecycle, proxy, validation, HTTP abstractions | Bean không được tạo hoặc advice không chạy |
-| Spring Boot | Auto-configuration, property names, defaults | Endpoint/feature bị bật hoặc tắt ngoài dự kiến |
-| Spring Cloud | Release train và compatibility với Boot | Dependency không tương thích |
-| Web stack | Servlet container hoặc reactive runtime | Routing, timeout, filter hoặc body handling đổi |
-| Jakarta namespace | Chuyển package javax sang jakarta ở các API EE | Import và dependency không còn tương thích |
-| Security | Filter chain, matcher, password encoder, OAuth/TLS | Broker bị khóa ngoài hoặc endpoint bị mở |
-| Serialization | Jackson, validation, date/time, enum handling | JSON OSB thay đổi tên field hoặc format |
-| Persistence | Hibernate/JPA, JDBC driver, migration tool | Schema hoặc transaction behavior thay đổi |
-| Observability | Actuator, Micrometer, tracing | Health check hoặc metric bị đổi |
-| Build/deployment | Maven/Gradle plugin, container image, startup flags | Artifact build được nhưng không chạy ở production |
+| Java language/source | Syntax, type inference, annotations, compiler flags | Code fails to compile under the new or old source level |
+| Java runtime/JVM | Bytecode target, module system, GC, TLS, reflection | Old dependencies fail to run on a new JDK |
+| Java APIs | Deprecated or removed APIs | Libraries call removed APIs |
+| Spring Framework | Bean lifecycle, proxies, validation, HTTP abstractions | Beans are not created or advice does not execute |
+| Spring Boot | Auto-configuration, property names, defaults | Endpoints/features are unexpectedly enabled or disabled |
+| Spring Cloud | Release train and compatibility with Boot | Incompatible dependencies |
+| Web stack | Servlet container or reactive runtime | Routing, timeouts, filters, or body handling change |
+| Jakarta namespace | Moving `javax` packages to `jakarta` in EE APIs | Imports and dependencies become incompatible |
+| Security | Filter chain, matchers, password encoders, OAuth/TLS | Broker gets locked out or endpoints are exposed |
+| Serialization | Jackson, validation, date/time, enum handling | OSB JSON field names or formats change |
+| Persistence | Hibernate/JPA, JDBC driver, migration tool | Schema or transaction behavior changes |
+| Observability | Actuator, Micrometer, tracing | Health checks or metrics change |
+| Build/deployment | Maven/Gradle plugins, container image, startup flags | Artifact builds cleanly but fails in production |
 
-Không phải mọi lần nâng Spring đều làm thay đổi tất cả các lớp. Tuy nhiên, checklist đánh giá cần bao phủ chúng để phát hiện tác động gián tiếp từ dependency bắc cầu và auto-configuration.
+Not every Spring upgrade changes every layer. However, the evaluation checklist must cover them to catch indirect impacts from transitive dependencies and auto-configuration.
 
-## 2. Phân biệt source, binary và runtime compatibility
+## 2. Distinguishing Source, Binary, and Runtime Compatibility
 
-Ba khái niệm này thường bị gộp làm một:
+These three concepts are often conflated into one:
 
-- **Source compatibility:** mã nguồn có thể biên dịch sau khi nâng compiler/API hay không.
-- **Binary compatibility:** bytecode đã biên dịch có thể liên kết và chạy với thư viện/runtime mới hay không.
-- **Runtime compatibility:** ứng dụng thực sự chạy đúng trong môi trường mới, bao gồm reflection, class loading, TLS, serialization và hành vi container.
+- **Source compatibility:** whether the source code can compile after upgrading the compiler/APIs.
+- **Binary compatibility:** whether compiled bytecode can link and run against new libraries/runtimes.
+- **Runtime compatibility:** whether the application actually runs properly in the new environment, including reflection, class loading, TLS, serialization, and container behavior.
 
-Một dự án có thể đạt source compatibility nhưng không đạt runtime compatibility. Ví dụ, code compile thành công với JDK mới nhưng một thư viện dùng reflection truy cập nội bộ JDK bị module system chặn. Hoặc ứng dụng compile và start nhưng JSON response của catalog thay đổi kiểu do Jackson upgrade.
+A project may achieve source compatibility without achieving runtime compatibility. For example, code compiles on a new JDK, yet a library using reflection to access internal JDK APIs is blocked by the module system. Or the application compiles and starts, yet the catalog JSON response changes types due to a Jackson upgrade.
 
-Khi nâng Java, cần kiểm tra:
+When upgrading Java, verify:
 
-- JDK dùng để build và JRE/JDK dùng để chạy có cùng major version theo policy hay không.
-- Compiler release/target có đúng với runtime production không.
-- Bytecode của dependency có được runtime hiện tại hỗ trợ không.
-- Các thư viện có dùng internal JDK APIs hoặc reflection sâu không.
-- TLS provider, cipher suite, truststore và certificate chain có còn tương thích không.
-- JVM flags, GC options và container memory detection có thay đổi không.
-- Encoding, timezone, locale và date/time parsing có phụ thuộc mặc định JVM không.
+- Whether the JDK used to build and the JRE/JDK used to run share the same major version per policy.
+- Whether compiler release/target matches the production runtime.
+- Whether dependency bytecode is supported by the current runtime.
+- Whether libraries use internal JDK APIs or deep reflection.
+- Whether TLS providers, cipher suites, truststores, and certificate chains remain compatible.
+- Whether JVM flags, GC options, and container memory detection change.
+- Whether encoding, timezone, locale, and date/time parsing rely on JVM defaults.
 
-Ví dụ Maven đặt Java release:
+Maven example setting the Java release:
 
 ~~~xml
 <properties>
@@ -55,7 +55,7 @@ Ví dụ Maven đặt Java release:
 </properties>
 ~~~
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~kotlin
 java {
@@ -65,42 +65,42 @@ java {
 }
 ~~~
 
-Các con số trên chỉ minh họa cách khai báo. Chọn Java version dựa trên phiên bản Spring Boot/Spring Cloud mục tiêu, runtime của nền tảng triển khai, chính sách hỗ trợ và dependency thực tế; không tự nâng JDK chỉ vì phiên bản mới hơn đã phát hành.
+These numbers only illustrate how to declare them. Choose the Java version based on the target Spring Boot/Spring Cloud versions, deployment platform runtime, support policy, and actual dependencies; do not upgrade the JDK merely because a newer version was released.
 
-## 3. Lập ma trận phiên bản trước khi sửa code
+## 3. Building a Version Matrix Before Editing Code
 
-Trước khi thay đổi dependency, lập bảng current/target cho các thành phần có quan hệ tương thích:
+Before changing dependencies, build a current/target table for components that have compatibility relationships:
 
-| Thành phần | Phiên bản hiện tại | Phiên bản mục tiêu | Cần xác minh |
+| Component | Current version | Target version | What to verify |
 |---|---|---|---|
-| JDK build/runtime | Đang dùng | Được chọn | Java support range của framework và platform |
-| Spring Boot | Đang dùng | Được chọn | Spring Framework, embedded server, Jackson, Micrometer |
-| Spring Framework | Do Boot quản lý | Theo Boot mục tiêu | API deprecated/removed và lifecycle |
-| Spring Cloud release train | Đang dùng | Tương ứng Boot mục tiêu | Compatibility verifier/release matrix |
-| Spring Cloud Open Service Broker | Đang dùng | Được chọn | API response model và endpoint behavior |
-| Servlet container hoặc Reactor Netty | Đang dùng | Do BOM/Boot quản lý | Java, Servlet/Jakarta và TLS compatibility |
-| Jackson | Đang dùng | Theo dependency management | JSON contract và module support |
-| Spring Security | Đang dùng | Theo Boot/BOM | Filter chain và authorization rules |
-| Database driver/ORM | Đang dùng | Được chọn | JDBC behavior, dialect và migration |
-| Build plugin | Đang dùng | Được chọn | JDK compatibility và reproducible build |
+| JDK build/runtime | In use | Selected | Java support range of framework and platform |
+| Spring Boot | In use | Selected | Spring Framework, embedded server, Jackson, Micrometer |
+| Spring Framework | Managed by Boot | Matches target Boot | Deprecated/removed APIs and lifecycle |
+| Spring Cloud release train | In use | Matches target Boot | Compatibility verifier/release matrix |
+| Spring Cloud Open Service Broker | In use | Selected | API response models and endpoint behavior |
+| Servlet container or Reactor Netty | In use | Managed by BOM/Boot | Java, Servlet/Jakarta, and TLS compatibility |
+| Jackson | In use | Managed by dependency management | JSON contract and module support |
+| Spring Security | In use | Managed by Boot/BOM | Filter chain and authorization rules |
+| Database driver/ORM | In use | Selected | JDBC behavior, dialect, and migrations |
+| Build plugin | In use | Selected | JDK compatibility and reproducible builds |
 
-Không nâng tất cả dependency lên latest version một cách độc lập. Spring Boot BOM và Spring Cloud release train được thiết kế để quản lý các phiên bản đã được kiểm tra cùng nhau. Override một dependency nền tảng có thể tạo ra tổ hợp không được hỗ trợ dù từng artifact riêng lẻ đều tồn tại.
+Do not upgrade every dependency to the latest version independently. The Spring Boot BOM and Spring Cloud release train are designed to manage versions tested together. Overriding a foundational dependency can create an unsupported combination even when every individual artifact exists.
 
-## 4. Tương thích giữa Spring Boot và Spring Cloud
+## 4. Compatibility Between Spring Boot and Spring Cloud
 
-Spring Cloud có release train tương ứng với các dòng Spring Boot. Khi nâng Boot, phải chọn release train Spring Cloud tương thích theo ma trận chính thức của Spring Cloud. Không suy ra compatibility chỉ từ số version hoặc từ việc Maven/Gradle tải được dependency.
+Spring Cloud has release trains corresponding to Spring Boot lines. When upgrading Boot, choose the compatible Spring Cloud release train from Spring Cloud's official compatibility matrix. Do not infer compatibility from version numbers alone or from the fact that Maven/Gradle can download the dependencies.
 
-Quy trình:
+Process:
 
-1. Xác định Spring Boot version hiện tại và mục tiêu.
-2. Tra compatibility matrix chính thức để chọn Spring Cloud release train.
-3. Xác định phiên bản Spring Cloud Open Service Broker thuộc release train hoặc được hỗ trợ cùng tổ hợp đó.
-4. Kiểm tra Java baseline của toàn bộ stack.
-5. Chạy dependency insight/tree để phát hiện nhiều version của cùng thư viện.
-6. Kiểm tra compatibility verifier nếu release train cung cấp.
-7. Chạy application context và HTTP contract tests trên tổ hợp mục tiêu.
+1. Determine the current and target Spring Boot versions.
+2. Consult the official compatibility matrix to select the Spring Cloud release train.
+3. Identify the Spring Cloud Open Service Broker version belonging to that release train or supported with that combination.
+4. Verify the Java baseline across the entire stack.
+5. Run dependency insight/tree to detect multiple versions of the same library.
+6. Check the compatibility verifier if provided by the release train.
+7. Run application context and HTTP contract tests on the target combination.
 
-Ví dụ khai báo dependency management với Maven:
+Example dependency management declaration with Maven:
 
 ~~~xml
 <dependencyManagement>
@@ -123,109 +123,109 @@ Ví dụ khai báo dependency management với Maven:
 </dependencyManagement>
 ~~~
 
-BOOT_VERSION và CLOUD_TRAIN_VERSION là placeholder, phải được thay bằng cặp phiên bản tương thích đã xác minh. Không copy một cặp version từ dự án khác mà không kiểm tra Java baseline, dependency và release support.
+`BOOT_VERSION` and `CLOUD_TRAIN_VERSION` are placeholders and must be replaced with a verified compatible pair. Do not copy a version pair from another project without checking the Java baseline, dependencies, and release support.
 
-## 5. Kiểm tra API Java bị deprecated hoặc removed
+## 5. Checking Deprecated or Removed Java APIs
 
-Nâng Java hoặc Spring có thể làm xuất hiện cảnh báo deprecation, sau đó API bị loại bỏ trong major release tiếp theo. Cần phân biệt:
+Upgrading Java or Spring can surface deprecation warnings, followed by API removal in a later major release. Distinguish between:
 
-- API deprecated nhưng vẫn tồn tại: có thể chạy nhưng cần kế hoạch thay thế.
-- API removed: code hoặc dependency có thể không compile/link.
-- API thay đổi semantics: vẫn compile nhưng kết quả khác.
-- Internal API: không có cam kết tương thích và có thể biến mất.
+- Deprecated APIs that still exist: can still run, but need a replacement plan.
+- Removed APIs: code or dependencies may fail to compile/link.
+- APIs with changed semantics: still compile, but produce different results.
+- Internal APIs: carry no compatibility guarantee and can disappear.
 
-Các nguồn cần kiểm tra:
+Sources to check:
 
-- Compiler warnings với deprecation và unchecked operations.
-- Release notes của Java và Spring Framework.
-- Migration guide của Spring Boot.
-- API documentation và Javadoc của dependency đang dùng.
-- Static analysis và dependency vulnerability/compatibility reports.
+- Compiler warnings for deprecations and unchecked operations.
+- Java and Spring Framework release notes.
+- Spring Boot migration guides.
+- API documentation and Javadoc for used dependencies.
+- Static analysis and dependency vulnerability/compatibility reports.
 
-Ví dụ compile nghiêm ngặt hơn:
+Example stricter compilation:
 
 ~~~text
 javac -Xlint:deprecation -Xlint:unchecked
 ~~~
 
-Với Maven/Gradle, cấu hình compiler plugin tương ứng để phát cảnh báo trong CI. Không cần biến mọi warning thành lỗi ngay trong một bước nâng lớn nếu codebase đang có nhiều warning; có thể đặt baseline và xử lý theo từng nhóm, nhưng warning mới phải được review.
+With Maven/Gradle, configure the compiler plugin accordingly to surface warnings in CI. You do not have to turn every warning into an error immediately in a large upgrade if the codebase already has many warnings; you can set a baseline and clean them up in batches, but new warnings must be reviewed.
 
-## 6. Chuyển namespace javax sang jakarta
+## 6. Migrating from the javax Namespace to jakarta
 
-Một thay đổi lớn khi nâng từ các thế hệ Spring cũ sang Spring Framework 6/Spring Boot 3 là chuyển nhiều API Jakarta EE từ package javax sang jakarta. Ví dụ:
+A major change when upgrading from older Spring generations to Spring Framework 6/Spring Boot 3 is moving many Jakarta EE APIs from the `javax` package to `jakarta`. For example:
 
-| Namespace cũ | Namespace mới |
+| Old namespace | New namespace |
 |---|---|
 | javax.servlet | jakarta.servlet |
 | javax.validation | jakarta.validation |
 | javax.persistence | jakarta.persistence |
-| javax.annotation trong các API liên quan | jakarta.annotation |
+| javax.annotation in relevant APIs | jakarta.annotation |
 | javax.transaction | jakarta.transaction |
 
-Không phải mọi package bắt đầu bằng javax đều chuyển sang jakarta. Một số API Java SE vẫn dùng javax, chẳng hạn javax.crypto hoặc javax.net.ssl. Không thực hiện replace toàn cục mọi chuỗi javax.
+Not every package starting with `javax` moves to `jakarta`. Some Java SE APIs still use `javax`, such as `javax.crypto` or `javax.net.ssl`. Do not perform a global find-and-replace on every `javax` string.
 
-Kiểm tra các điểm:
+Items to inspect:
 
-- Import trong controller, filter, servlet, validation, persistence và transaction.
-- Dependency của Servlet API, Bean Validation, JPA provider và embedded server.
-- Custom annotation, validator, converter và exception handler.
-- Thư viện bên thứ ba vẫn compile với javax nhưng ứng dụng mục tiêu dùng jakarta.
-- Test fixture và reflection string chứa tên class đầy đủ.
+- Imports in controllers, filters, servlets, validation, persistence, and transactions.
+- Dependencies for Servlet API, Bean Validation, JPA providers, and embedded servers.
+- Custom annotations, validators, converters, and exception handlers.
+- Third-party libraries still compiled against `javax` while the target application uses `jakarta`.
+- Test fixtures and reflection strings containing fully qualified class names.
 
-Một thư viện cũ có thể kéo theo javax API và không tương thích với stack Jakarta. Hãy nâng thư viện đó hoặc thay thế; thêm cả javax và jakarta API vào classpath không tự làm chúng tương thích vì đây là hai kiểu khác nhau.
+An older library can pull in `javax` APIs and be incompatible with a Jakarta stack. Upgrade or replace that library; adding both `javax` and `jakarta` APIs to the classpath does not make them compatible because they are distinct types.
 
-## 7. Đánh giá thay đổi Spring API và extension point
+## 7. Evaluating Spring API and Extension Point Changes
 
-Spring Framework có thể thay đổi API, generic type, constructor, annotation attribute, callback hoặc extension point giữa các major/minor release. Những khu vực broker nên kiểm tra kỹ:
+Spring Framework can change APIs, generic types, constructors, annotation attributes, callbacks, or extension points between major/minor releases. Areas a broker should examine carefully:
 
-- Controller/handler mapping và request body conversion.
-- Bean validation và method validation.
-- Exception handler, error response và Problem Details nếu được bật.
-- Transaction management và proxy boundaries.
-- Reactive return types, Reactor context và cancellation.
-- Application events, SmartLifecycle và graceful shutdown.
-- ConfigurationProperties binding và validation.
-- Security filter chain và method security.
-- HTTP client abstraction và timeout/retry defaults.
-- Jackson modules, Kotlin/Java time support và enum serialization.
+- Controller/handler mapping and request body conversion.
+- Bean validation and method validation.
+- Exception handlers, error responses, and Problem Details if enabled.
+- Transaction management and proxy boundaries.
+- Reactive return types, Reactor context, and cancellation.
+- Application events, `SmartLifecycle`, and graceful shutdown.
+- `@ConfigurationProperties` binding and validation.
+- Security filter chains and method security.
+- HTTP client abstractions and timeout/retry defaults.
+- Jackson modules, Kotlin/Java time support, and enum serialization.
 
-Nếu dùng Spring Cloud Open Service Broker, kiểm tra migration guide/API của thư viện cho các interface như ServiceInstanceService, ServiceInstanceBindingService, CatalogService và response builders. Không dựa vào tên method của một phiên bản khác. Một interface có thể thay đổi generic type hoặc request/response model mà không làm ý nghĩa OSB endpoint thay đổi.
+If using Spring Cloud Open Service Broker, check the library's migration guide/API for interfaces such as `ServiceInstanceService`, `ServiceInstanceBindingService`, `CatalogService`, and response builders. Do not rely on method names from another version. An interface can change generic types or request/response models without altering the meaning of an OSB endpoint.
 
-## 8. Cấu hình Spring Boot có thể đổi tên hoặc đổi mặc định
+## 8. Spring Boot Configuration That May Rename or Change Defaults
 
-Một ứng dụng có thể khởi động thành công sau nâng cấp nhưng dùng cấu hình mặc định khác. Đây là nguồn lỗi khó phát hiện vì không nhất thiết có compile error.
+An application may start successfully after an upgrade yet use different default configuration. This is a subtle source of bugs because there is not necessarily any compile error.
 
-Các nhóm property cần rà soát:
+Property groups to audit:
 
-- Server port, context path, compression, forwarded headers và graceful shutdown.
-- Jackson naming strategy, date/time format, unknown property handling.
-- Datasource URL, pool sizing, timeout và transaction behavior.
-- Security user, filter chain, CSRF, CORS và endpoint authorization.
-- Actuator exposure, health groups, readiness/liveness.
-- Logging format, tracing và metric export.
-- SSL/TLS, truststore, keystore và certificate reload.
-- Spring Cloud config/import, discovery và circuit breaker.
-- Flyway/Liquibase enablement và migration locations.
+- Server port, context path, compression, forwarded headers, and graceful shutdown.
+- Jackson naming strategy, date/time format, and unknown property handling.
+- Datasource URL, pool sizing, timeouts, and transaction behavior.
+- Security users, filter chains, CSRF, CORS, and endpoint authorization.
+- Actuator exposure, health groups, and readiness/liveness.
+- Logging format, tracing, and metric export.
+- SSL/TLS, truststores, keystores, and certificate reload.
+- Spring Cloud config/import, discovery, and circuit breakers.
+- Flyway/Liquibase enablement and migration locations.
 
-Tạo một bảng cấu hình có owner và giá trị kỳ vọng:
+Create a configuration table with owners and expected values:
 
-| Property/nhóm | Giá trị mong đợi | Nguồn giá trị | Test xác minh |
+| Property/group | Expected value | Source of value | Verification test |
 |---|---|---|---|
-| Broker server port | Theo deployment contract | Environment/secret config | Startup + HTTP smoke test |
-| Context path | Đúng OSB base path | Application config | Route contract test |
-| Graceful shutdown | Enabled theo policy | application config | SIGTERM integration test |
-| Actuator readiness | Exposed cho orchestrator | deployment config | Probe test |
-| Datasource pool | Theo concurrency/load | environment | Load/connection test |
-| Security matcher | Chỉ OSB và health routes cần thiết | Security config | Positive/negative auth test |
-| Jackson naming | JSON field theo OSB | ObjectMapper config | JSON schema contract test |
+| Broker server port | Per deployment contract | Environment/secret config | Startup + HTTP smoke test |
+| Context path | Exact OSB base path | Application config | Route contract test |
+| Graceful shutdown | Enabled per policy | Application config | SIGTERM integration test |
+| Actuator readiness | Exposed for orchestrator | Deployment config | Probe test |
+| Datasource pool | Sized for concurrency/load | Environment | Load/connection test |
+| Security matchers | Only required OSB and health routes | Security config | Positive/negative auth tests |
+| Jackson naming | JSON fields per OSB | ObjectMapper config | JSON schema contract test |
 
-Không dựa vào cấu hình mặc định mà không ghi nhận. Khai báo tường minh những property ảnh hưởng đến endpoint, security, database và lifecycle.
+Do not rely on implicit default configuration without recording it. Explicitly declare properties that affect endpoints, security, databases, and lifecycle.
 
-## 9. ConfigurationProperties và validation
+## 9. ConfigurationProperties and Validation
 
-Khi nâng Spring Boot, cách bind property và validation có thể thay đổi do dependency hoặc annotation namespace. Broker nên dùng typed configuration thay vì đọc chuỗi rời rạc khắp code.
+When upgrading Spring Boot, property binding and validation behavior may change due to dependencies or annotation namespaces. A broker should use typed configuration rather than reading scattered strings across the codebase.
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.validation.constraints.Min;
@@ -242,82 +242,82 @@ public record ProviderProperties(
 }
 ~~~
 
-Ví dụ dùng Jakarta validation namespace trong stack tương ứng. Nếu dự án còn dùng javax validation, phải đồng bộ dependency và annotation theo thế hệ Spring mục tiêu. Kiểm tra rằng validation thực sự chạy khi bind configuration, và ứng dụng fail fast với thông báo không tiết lộ secret khi property bắt buộc bị thiếu.
+This example uses the Jakarta validation namespace for the corresponding stack. If the project still uses `javax` validation, align dependencies and annotations with the target Spring generation. Verify that validation actually runs when binding configuration, and that the application fails fast with an error message that does not leak secrets when a required property is missing.
 
-Nên có test cho:
+Tests should cover:
 
-- Property hợp lệ được bind đúng.
-- Property thiếu hoặc sai kiểu làm startup fail rõ ràng.
-- Profile/environment override theo đúng thứ tự.
-- Secret reference được resolve từ nguồn bảo mật.
-- Property cũ được migrate hoặc bị từ chối, không âm thầm bị bỏ qua.
+- Valid properties bind properly.
+- Missing or wrongly typed properties cause startup to fail clearly.
+- Profile/environment overrides apply in the right order.
+- Secret references resolve from secure sources.
+- Old properties are migrated or rejected, never silently ignored.
 
-## 10. Chọn servlet hay reactive web stack
+## 10. Choosing the Servlet or Reactive Web Stack
 
-Spring Boot có thể chạy ứng dụng theo servlet stack (ví dụ Spring MVC với embedded Tomcat/Jetty/Undertow) hoặc reactive stack (Spring WebFlux với Reactor Netty). Hai stack có programming model và giới hạn khác nhau.
+Spring Boot can run applications on the servlet stack (e.g., Spring MVC with embedded Tomcat/Jetty/Undertow) or the reactive stack (Spring WebFlux with Reactor Netty). The two stacks have different programming models and constraints.
 
-| Tiêu chí | Servlet/MVC | Reactive/WebFlux |
+| Criterion | Servlet/MVC | Reactive/WebFlux |
 |---|---|---|
-| Request handling | Thread-per-request hoặc mô hình server tương ứng | Non-blocking event loop khi dùng reactive server |
-| Return type | Object, ResponseEntity, Callable, v.v. | Mono/Flux và reactive types |
-| Blocking JDBC | Thường phù hợp với thread model | Cần cô lập trên bounded elastic hoặc dùng reactive driver |
-| Filter | Servlet Filter, HandlerInterceptor | WebFilter, WebExceptionHandler |
+| Request handling | Thread-per-request or corresponding server model | Non-blocking event loop when using reactive servers |
+| Return types | Object, ResponseEntity, Callable, etc. | Mono/Flux and reactive types |
+| Blocking JDBC | Usually fits the thread model | Must be isolated on bounded elastic or use a reactive driver |
+| Filters | Servlet Filter, HandlerInterceptor | WebFilter, WebExceptionHandler |
 | Security | Servlet SecurityFilterChain | Reactive SecurityWebFilterChain |
 | Testing | MockMvc | WebTestClient |
-| Rủi ro phổ biến | Thread pool exhaustion | Blocking event loop, cancellation/context loss |
+| Common risks | Thread pool exhaustion | Blocking the event loop, cancellation/context loss |
 
-Không chuyển MVC sang WebFlux chỉ vì nâng Spring. Chuyển web stack là một thay đổi kiến trúc riêng, cần đánh giá blocking database driver, provider SDK, security filter, metrics, test tooling và backpressure.
+Do not switch from MVC to WebFlux merely because you are upgrading Spring. Switching the web stack is a separate architectural change that requires evaluating blocking database drivers, provider SDKs, security filters, metrics, test tooling, and backpressure.
 
-Nếu broker hiện dùng WebFlux nhưng provider SDK/JDBC là blocking, cần giới hạn và cô lập blocking work. Không gọi JDBC hoặc provider SDK blocking trực tiếp trên event loop. Nếu broker dùng MVC, việc nâng embedded servlet container vẫn cần kiểm tra filter, connector, TLS và request size/timeouts.
+If the broker currently uses WebFlux while the provider SDK/JDBC is blocking, bound and isolate the blocking work. Never call blocking JDBC or a blocking provider SDK directly on the event loop. If the broker uses MVC, upgrading the embedded servlet container still requires checking filters, connectors, TLS, and request sizes/timeouts.
 
-## 11. Thay đổi embedded server và HTTP behavior
+## 11. Embedded Server and HTTP Behavior Changes
 
-Nâng Spring Boot có thể kéo theo phiên bản Tomcat, Jetty, Undertow hoặc Reactor Netty mới. Dù controller không đổi, HTTP behavior có thể thay đổi:
+Upgrading Spring Boot can bring in a new version of Tomcat, Jetty, Undertow, or Reactor Netty. Even if controllers do not change, HTTP behavior can change:
 
-- Header parsing và giới hạn header size.
-- Max request body size và multipart handling.
-- URI normalization và encoded path handling.
-- Connection timeout, keep-alive và idle timeout.
-- HTTP/2, TLS protocol và cipher support.
-- Compression và forwarded header processing.
-- Graceful shutdown và connection draining.
-- Error handling khi client ngắt kết nối.
+- Header parsing and header size limits.
+- Max request body size and multipart handling.
+- URI normalization and encoded path handling.
+- Connection timeouts, keep-alive, and idle timeouts.
+- HTTP/2, TLS protocol, and cipher support.
+- Compression and forwarded header processing.
+- Graceful shutdown and connection draining.
+- Error handling when a client disconnects.
 
-Với OSB broker, cần kiểm tra endpoint path và query parameter không bị rewrite, ví dụ service instance ID có ký tự được encode; request body lớn có bị reject; proxy headers có được tin cậy đúng phạm vi; và timeout của load balancer/provider client có phù hợp.
+For an OSB broker, verify that endpoint paths and query parameters are not rewritten (for instance, service instance IDs with encoded characters), whether large request bodies get rejected, whether proxy headers are trusted only within the right boundary, and whether load balancer/provider client timeouts align.
 
-Không bật trust-all forwarded headers ở môi trường public. Chỉ tin proxy header từ proxy/load balancer được cấu hình rõ ràng để tránh spoof scheme, host hoặc client address.
+Never enable trust-all forwarded headers in public environments. Trust proxy headers only from explicitly configured proxies/load balancers to prevent spoofing scheme, host, or client address.
 
-## 12. Giữ ổn định OSB HTTP contract khi nâng web stack
+## 12. Preserving the OSB HTTP Contract When Upgrading the Web Stack
 
-OSB API là contract bên ngoài. Dù Spring controller, router hoặc response model đổi, broker vẫn phải giữ:
+The OSB API is an external contract. Even if Spring controllers, routers, or response models change, the broker must preserve:
 
-- Method và path đúng endpoint OSB.
-- Query parameters như service_id, plan_id, accepts_incomplete và operation.
-- Header API version và authentication behavior.
-- JSON property names và types.
-- Status code theo trạng thái nghiệp vụ.
-- Body schema cho catalog, provision, update, bind, last_operation và error.
-- Semantics idempotency, async operation và retry.
+- Exact HTTP methods and paths for OSB endpoints.
+- Query parameters such as `service_id`, `plan_id`, `accepts_incomplete`, and `operation`.
+- API version header and authentication behavior.
+- JSON property names and types.
+- Status codes matching business states.
+- Body schemas for catalog, provision, update, bind, `last_operation`, and error responses.
+- Idempotency, async operation, and retry semantics.
 
-Ví dụ, provision mới hoàn tất đồng bộ có thể trả 201; operation được chấp nhận async trả 202 với operation ID; last_operation trả 200 cùng state; update đồng bộ trả response đúng schema. Không để nâng Spring làm một DELETE response rỗng chuyển từ 200 theo OSB contract thành 204 chỉ vì framework mới thay cách biểu diễn empty body.
+For example, a new provision that completes synchronously may return `201`; an operation accepted asynchronously returns `202` with an operation ID; `last_operation` returns `200` with state; a synchronous update returns a response matching the schema. Do not let a Spring upgrade turn an empty `DELETE` response from `200` per OSB contract into `204` simply because the new framework represents empty bodies differently.
 
-Contract test cần chạy qua HTTP stack thật của Spring application context. Test gọi trực tiếp service method sẽ không phát hiện lỗi route, filter, converter, serialization hoặc status mapping.
+Contract tests must run through the real HTTP stack of the Spring application context. Tests calling service methods directly will not catch route, filter, converter, serialization, or status mapping bugs.
 
-## 13. Jackson và JSON serialization
+## 13. Jackson and JSON Serialization
 
-Jackson version hoặc ObjectMapper configuration có thể ảnh hưởng trực tiếp đến JSON OSB:
+The Jackson version or `ObjectMapper` configuration can directly impact OSB JSON:
 
-- snake_case và camelCase.
+- `snake_case` vs. `camelCase`.
 - Null field inclusion.
 - Enum serialization.
-- Date/time format.
+- Date/time formatting.
 - Unknown property handling.
 - Polymorphic type metadata.
 - Constructor/record binding.
-- Custom serializer/deserializer.
-- Number coercion và boolean coercion.
+- Custom serializers/deserializers.
+- Number coercion and boolean coercion.
 
-Ví dụ Java record:
+Java record example:
 
 ~~~java
 public record LastOperationResponse(
@@ -326,9 +326,9 @@ public record LastOperationResponse(
 }
 ~~~
 
-Nếu ObjectMapper dùng naming strategy khác, JSON có thể phát ra lastOperation thay vì state/description hoặc các field OSB mong đợi. Dùng annotation hoặc cấu hình serializer rõ ràng cho model giao thức khi cần.
+If `ObjectMapper` uses a different naming strategy, JSON might emit `lastOperation` instead of `state`/`description` or other expected OSB fields. Use explicit annotations or serializer configuration on protocol models when needed.
 
-Test JSON theo cấu trúc:
+Structural JSON test:
 
 ~~~java
 client.get()
@@ -339,22 +339,22 @@ client.get()
         .jsonPath("$.state").isEqualTo("in progress");
 ~~~
 
-Không chỉ snapshot toàn bộ JSON rồi coi mọi thay đổi là lỗi. Kiểm tra required fields, types, enum values và những extension mà broker chủ đích công bố.
+Do not merely snapshot the entire JSON and treat any diff as a failure. Assert required fields, types, enum values, and any extensions the broker intentionally advertises.
 
-## 14. Spring Security và thứ tự filter
+## 14. Spring Security and Filter Ordering
 
-Nâng Spring Security có thể thay đổi DSL, matcher behavior, default security và cách cấu hình nhiều filter chain. Với broker, cần bảo đảm:
+Upgrading Spring Security can change the DSL, matcher behavior, default security settings, and how multiple filter chains are configured. For a broker, ensure:
 
-- Endpoint OSB yêu cầu authentication theo cấu hình broker.
-- Catalog không vô tình bị mở public nếu policy yêu cầu bảo vệ.
-- Actuator health/readiness chỉ expose những endpoint cần thiết.
-- Internal drain/management endpoint không bị truy cập từ mạng không tin cậy.
-- CSRF policy phù hợp với API machine-to-machine và không tắt rộng hơn cần thiết.
-- CORS không mở wildcard cho endpoint có credentials nếu không có lý do.
-- Error response không lộ thông tin xác thực.
-- Role/tenant authorization vẫn được áp dụng sau khi URL matcher thay đổi.
+- OSB endpoints require authentication per broker configuration.
+- The catalog is not accidentally left public if policy requires protection.
+- Actuator health/readiness endpoints expose only what is necessary.
+- Internal drain/management endpoints are not reachable from untrusted networks.
+- CSRF policy suits machine-to-machine APIs and is not disabled more broadly than needed.
+- CORS does not allow wildcards on credentialed endpoints without justification.
+- Error responses do not leak authentication details.
+- Role/tenant authorization still applies after URL matcher changes.
 
-Ví dụ cấu trúc SecurityFilterChain:
+Example `SecurityFilterChain` structure:
 
 ~~~java
 @Bean
@@ -369,57 +369,57 @@ SecurityFilterChain brokerSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Đây là ví dụ minh họa, không phải cấu hình production hoàn chỉnh. Phải bổ sung password encoder, secret sourcing, TLS termination, CSRF policy phù hợp, actuator exposure và các chain riêng nếu ứng dụng có nhiều loại endpoint. Contract/security tests cần xác minh cả request được phép và request bị từ chối.
+This is an illustrative example, not a complete production configuration. You must add a password encoder, secret sourcing, TLS termination, appropriate CSRF policy, actuator exposure, and separate chains if the application has multiple endpoint types. Contract/security tests must verify both permitted and denied requests.
 
-## 15. Validation và error response
+## 15. Validation and Error Responses
 
-Nâng Spring có thể thay đổi cách Bean Validation phát hiện lỗi, exception được ném hoặc exception handler chuyển thành HTTP response. Nếu framework bắt đầu trả Problem Details mặc định, broker vẫn cần bảo đảm error JSON phù hợp với OSB contract.
+Upgrading Spring can change how Bean Validation detects errors, which exceptions are thrown, or how exception handlers turn them into HTTP responses. If the framework starts returning Problem Details by default, the broker must still ensure error JSON conforms to the OSB contract.
 
-Kiểm tra:
+Check:
 
-- Field validation trả status phù hợp và error code ổn định.
-- Missing/malformed JSON không tạo side effect.
-- Constraint violation không trả stack trace.
-- Provider exception được ánh xạ sang error response an toàn.
-- Không trả 200 cùng body lỗi nghiệp vụ.
-- Error handler không nuốt status code hoặc operation metadata.
-- Validation của query/path/header và body nhất quán.
+- Field validation returns the right status and stable error code.
+- Missing/malformed JSON causes no side effects.
+- Constraint violations do not expose stack traces.
+- Provider exceptions map to safe error responses.
+- `200` is never returned with a business error body.
+- Error handlers do not swallow status codes or operation metadata.
+- Validation across query/path/headers and body is consistent.
 
-Nên có test riêng cho lỗi 400, 401, 404, 409, 412, 422 và 5xx theo endpoint/cấu hình broker. Không giả định một exception Java luôn được ánh xạ thành cùng status qua mọi phiên bản Spring.
+Have dedicated tests for `400`, `401`, `404`, `409`, `412`, `422`, and `5xx` errors according to broker endpoints/configuration. Do not assume a Java exception maps to the same HTTP status across every Spring version.
 
-## 16. Transaction, persistence và ORM compatibility
+## 16. Transaction, Persistence, and ORM Compatibility
 
-Spring Boot upgrade có thể kéo theo Hibernate/JPA, transaction manager hoặc JDBC driver mới. Các thay đổi này ảnh hưởng đến operation store và idempotency:
+A Spring Boot upgrade can pull in new Hibernate/JPA, transaction manager, or JDBC driver versions. These changes affect the operation store and idempotency:
 
-- Flush timing hoặc transaction boundary thay đổi.
-- Lazy loading và proxy behavior khác.
-- SQL dialect hoặc generated SQL đổi.
-- Optimistic locking/version column xử lý khác.
-- Connection pool default và timeout đổi.
-- Database driver thay đổi type mapping hoặc TLS.
-- Migration tool thay đổi validation/checksum behavior.
+- Flush timing or transaction boundaries change.
+- Lazy loading and proxy behavior differ.
+- SQL dialect or generated SQL changes.
+- Optimistic locking/version columns behave differently.
+- Connection pool defaults and timeouts change.
+- Database drivers change type mapping or TLS.
+- Migration tools change validation/checksum behavior.
 
-Với broker, đặc biệt kiểm tra transaction ghi operation và outbox. Broker không được trả 202 trước khi transaction chứa operation record và outbox intent đã commit. Nếu upgrade làm thay đổi reactive transaction propagation hoặc proxy boundary, có thể xuất hiện response thành công nhưng operation record chưa bền vững.
+For a broker, pay special attention to transactions writing operations and outbox records. The broker must never return `202` before the transaction containing the operation record and outbox intent has committed. If an upgrade alters reactive transaction propagation or proxy boundaries, a success response might go out before the operation record is durable.
 
-Kiểm tra cả trường hợp rollback, duplicate request, concurrent update và worker restart. Không dựa vào H2 test nếu production dùng PostgreSQL/MySQL có semantics khác; dùng Testcontainers hoặc database tương thích trong integration test.
+Test rollback, duplicate requests, concurrent updates, and worker restarts. Do not rely on H2 tests if production uses PostgreSQL/MySQL with different semantics; use Testcontainers or a compatible database in integration tests.
 
-## 17. Spring Cloud Open Service Broker API compatibility
+## 17. Spring Cloud Open Service Broker API Compatibility
 
-Spring Cloud Open Service Broker cung cấp abstraction để triển khai catalog, provision, update, deprovision, binding và last_operation. Khi nâng thư viện, hãy xác minh:
+Spring Cloud Open Service Broker provides abstractions to implement catalog, provision, update, deprovision, binding, and `last_operation`. When upgrading the library, verify:
 
-- Service implementation interface và method signatures.
-- Request/response model constructors, builders và accessors.
-- Async response flags và operation field.
-- Capability declaration trong catalog.
-- Context, bind_resource và parameters mapping.
-- Error mapping và exception types.
-- Retrieval API cho service instance/binding nếu khai báo capability.
-- Authentication và version handling do framework cung cấp.
-- WebFlux/MVC integration và test utilities.
+- Service implementation interfaces and method signatures.
+- Request/response model constructors, builders, and accessors.
+- Async response flags and operation fields.
+- Capability declarations in the catalog.
+- Mapping of `context`, `bind_resource`, and `parameters`.
+- Error mapping and exception types.
+- Retrieval APIs for service instances/bindings if capabilities are declared.
+- Authentication and version handling provided by the framework.
+- WebFlux/MVC integration and test utilities.
 
-Không sửa business semantics chỉ để thích nghi với API Java mới. Nếu builder hoặc interface đổi, tạo adapter ở ranh giới framework và giữ domain use case ổn định.
+Do not change business semantics just to adapt to new Java APIs. If builders or interfaces change, build an adapter at the framework boundary and keep domain use cases stable.
 
-Ví dụ kiến trúc:
+Architecture example:
 
 ~~~text
 OSB HTTP endpoint
@@ -433,82 +433,82 @@ Domain model / operation state machine
 Provider adapter + persistence
 ~~~
 
-Tách framework response model khỏi domain model giúp nâng Spring Cloud Open Service Broker dễ hơn. Adapter chịu trách nhiệm map request/response; domain layer vẫn quản lý idempotency, provider state và lifecycle.
+Separating framework response models from domain models makes upgrading Spring Cloud Open Service Broker easier. The adapter handles request/response mapping; the domain layer continues managing idempotency, provider state, and lifecycle.
 
-## 18. Cấu hình timeout và retry sau nâng cấp
+## 18. Configuring Timeouts and Retries After an Upgrade
 
-Một version mới có thể thay default timeout hoặc retry behavior của HTTP client. Nếu timeout ngắn hơn, provider operation có thể bị coi là thất bại sớm; nếu timeout dài hơn, thread hoặc connection bị giữ quá lâu.
+A new version can change HTTP client default timeouts or retry behavior. If timeouts shorten, provider operations may be treated as failed prematurely; if timeouts lengthen, threads or connections are held too long.
 
-Rà soát:
+Audit:
 
-- Connect timeout và response/read timeout.
-- Connection pool max connections, pending acquire timeout và idle eviction.
-- Retryable status/exception và số lần retry.
-- Backoff, jitter và Retry-After.
-- Circuit breaker thresholds và half-open behavior.
-- Cancellation khi client disconnect hoặc shutdown.
-- Timeout của load balancer so với broker/provider client.
+- Connect timeouts and response/read timeouts.
+- Connection pool max connections, pending acquire timeouts, and idle eviction.
+- Retryable statuses/exceptions and retry counts.
+- Backoff, jitter, and `Retry-After`.
+- Circuit breaker thresholds and half-open behavior.
+- Cancellation on client disconnect or shutdown.
+- Load balancer timeouts relative to broker/provider clients.
 
-Không retry POST/PUT có side effect một cách tự động nếu không có idempotency key hoặc read-before-retry. Một retry ở HTTP client có thể tạo provider resource trùng nếu request đầu đã đến provider nhưng response bị mất.
+Do not automatically retry `POST`/`PUT` requests with side effects unless there is an idempotency key or read-before-retry. An HTTP client retry can create duplicate provider resources if the first request reached the provider and only the response was lost.
 
-## 19. Actuator, health checks và metrics
+## 19. Actuator, Health Checks, and Metrics
 
-Nâng Boot/Micrometer có thể đổi endpoint exposure, metric name, tag hoặc histogram configuration. Với broker, kiểm tra:
+Upgrading Boot/Micrometer can alter endpoint exposure, metric names, tags, or histogram configuration. For a broker, verify:
 
-- Readiness phản ánh khả năng nhận request mới.
-- Liveness không phụ thuộc mọi provider tạm thời phải healthy.
-- Health contributor database/queue có timeout và không block event loop.
-- Metric name/tag không bị đổi ngoài dashboard/alert.
-- Histogram buckets và percentiles vẫn phù hợp SLO.
-- Prometheus endpoint chỉ được expose qua mạng và quyền phù hợp.
-- Tracing không ghi secret hoặc payload nhạy cảm.
+- Readiness reflects the ability to accept new requests.
+- Liveness does not depend on every transient provider being healthy.
+- Database/queue health contributors have timeouts and do not block the event loop.
+- Metric names/tags do not change out from under dashboards/alerts.
+- Histogram buckets and percentiles still align with SLOs.
+- Prometheus endpoints are exposed only over appropriate networks and permissions.
+- Tracing does not log secrets or sensitive payloads.
 
-Nếu metric name đổi, dashboard có thể hiện khoảng trống hoặc alert không còn kích hoạt dù ứng dụng vẫn chạy. So sánh metric inventory trước/sau nâng cấp và cập nhật dashboard/rule cùng release.
+If a metric name changes, dashboards may show gaps or alerts may stop firing even while the application runs. Compare the metric inventory before and after the upgrade and update dashboards/rules in the same release.
 
-## 20. Logging, tracing và context propagation
+## 20. Logging, Tracing, and Context Propagation
 
-Nâng Spring, Reactor hoặc Micrometer Tracing có thể ảnh hưởng MDC, trace context và propagation qua thread/event loop. Điều này quan trọng khi broker xử lý operation async:
+Upgrading Spring, Reactor, or Micrometer Tracing can affect MDC, trace context, and propagation across threads/event loops. This matters when the broker handles async operations:
 
-- Correlation ID từ HTTP request cần gắn với operation record.
-- Worker chạy sau request cần khôi phục trace/correlation metadata từ persistence/message.
-- Reactor Context không tự tồn tại sau khi operation được enqueue.
-- Không giả định MDC thread-local tự truyền qua mọi scheduler.
-- Trace sampling không được làm mất audit event bắt buộc.
-- Log phải che Authorization, password, token và binding credentials.
+- The correlation ID from the HTTP request must be attached to the operation record.
+- Workers running after the HTTP request must restore trace/correlation metadata from persistence/messages.
+- Reactor Context does not automatically survive after an operation is enqueued.
+- Do not assume thread-local MDC propagates automatically across every scheduler.
+- Trace sampling must not drop mandatory audit events.
+- Logs must mask `Authorization`, passwords, tokens, and binding credentials.
 
-Contract test không thay thế observability test. Có thể thêm integration test xác minh correlation ID xuất hiện ở log/trace của provider call và worker, nhưng không chứa secret.
+Contract tests do not replace observability tests. Add integration tests verifying that correlation IDs appear in provider call and worker logs/traces without containing secrets.
 
-## 21. Quy trình nâng cấp theo từng bước
+## 21. Step-by-Step Upgrade Workflow
 
-Một quy trình an toàn nên chia thành các chặng nhỏ:
+A safe process should be broken into small stages:
 
-1. **Inventory:** liệt kê Java, Boot, Cloud train, Open Service Broker, web server, security, JSON, persistence và plugin build.
-2. **Compatibility review:** tra release notes, migration guide, Java baseline và dependency matrix.
-3. **Baseline tests:** chạy unit, integration, contract, security và performance tests trên phiên bản hiện tại.
-4. **Build/toolchain upgrade:** nâng JDK/build plugin trước nếu cần, giữ framework dependencies ổn định để tách lỗi.
-5. **Framework upgrade:** nâng Boot và Cloud train theo cặp được hỗ trợ; xử lý API/deprecation/Jakarta.
-6. **Configuration migration:** đổi property và default một cách tường minh.
-7. **Web/security migration:** kiểm tra servlet/reactive stack, filter, serialization và error mapping.
-8. **Persistence migration:** đánh giá schema, driver, ORM, transaction và outbox.
-9. **Contract verification:** chạy OSB HTTP contract tests và platform integration.
-10. **Staging/canary:** deploy trên môi trường tương đương production, thử catalog/provision/bind/update/unbind/deprovision.
-11. **Production rollout:** rolling deploy với backward compatibility và đủ capacity.
-12. **Post-deploy verification:** kiểm tra readiness, operation backlog, error rate, latency, provider jobs và consumer connectivity.
+1. **Inventory:** list Java, Boot, Cloud train, Open Service Broker, web server, security, JSON, persistence, and build plugins.
+2. **Compatibility review:** check release notes, migration guides, Java baselines, and dependency matrices.
+3. **Baseline tests:** run unit, integration, contract, security, and performance tests on the current version.
+4. **Build/toolchain upgrade:** upgrade JDK/build plugins first if needed, keeping framework dependencies stable to isolate issues.
+5. **Framework upgrade:** upgrade Boot and the Cloud train as a supported pair; address APIs/deprecations/Jakarta.
+6. **Configuration migration:** update properties and defaults explicitly.
+7. **Web/security migration:** verify the servlet/reactive stack, filters, serialization, and error mapping.
+8. **Persistence migration:** evaluate schema, drivers, ORM, transactions, and outbox.
+9. **Contract verification:** run OSB HTTP contract tests and platform integration tests.
+10. **Staging/canary:** deploy to a production-like environment and test catalog/provision/bind/update/unbind/deprovision.
+11. **Production rollout:** rolling deployment with backward compatibility and sufficient capacity.
+12. **Post-deploy verification:** check readiness, operation backlog, error rates, latency, provider jobs, and consumer connectivity.
 
-Không thay JDK, Boot, Cloud train, web stack và database driver cùng lúc nếu không có lý do bắt buộc. Tách thay đổi giúp xác định nguồn gốc lỗi và rollback chính xác.
+Do not change the JDK, Boot, Cloud train, web stack, and database driver all at once without a compelling reason. Separating changes helps pinpoint root causes and roll back cleanly.
 
-## 22. Dùng dependency tree để tìm xung đột
+## 22. Using the Dependency Tree to Find Conflicts
 
-Dependency tree cho biết artifact nào kéo phiên bản thư viện nào. Kiểm tra trước và sau nâng cấp để tìm:
+The dependency tree shows which artifacts pull in which library versions. Inspect it before and after upgrading to find:
 
-- Nhiều version của cùng artifact.
-- Dependency bị override ngoài BOM.
-- Thư viện cũ kéo javax API vào stack Jakarta.
-- Logging implementation trùng lặp.
-- Jackson modules không cùng version.
-- Servlet API vừa javax vừa jakarta.
-- Reactor/Netty version lệch với Spring Cloud BOM.
-- Vulnerability hoặc dependency đã hết hỗ trợ.
+- Multiple versions of the same artifact.
+- Dependencies overridden outside the BOM.
+- Legacy libraries pulling `javax` APIs into a Jakarta stack.
+- Duplicate logging implementations.
+- Mismatched Jackson module versions.
+- Both `javax` and `jakarta` Servlet APIs present.
+- Reactor/Netty versions out of sync with the Spring Cloud BOM.
+- Vulnerabilities or end-of-life dependencies.
 
 Maven:
 
@@ -524,45 +524,45 @@ Gradle:
 ./gradlew dependencyInsight --dependency jackson-databind
 ~~~
 
-Đây là lệnh kiểm tra để đội dự án chạy trong workspace/build pipeline. Khi xử lý xung đột, ưu tiên BOM tương thích và nâng/thay thư viện kéo version cũ thay vì thêm override ngẫu nhiên.
+These are inspection commands for the project team to run in the workspace/build pipeline. When resolving conflicts, prefer a compatible BOM and upgrade/replace the library pulling the old version rather than adding arbitrary overrides.
 
-## 23. Kiểm thử trước và sau nâng cấp
+## 23. Testing Before and After an Upgrade
 
-Giữ cùng một bộ test trên phiên bản cũ và mới để so sánh behavior. Các nhóm test tối thiểu:
+Keep the same test suite across old and new versions to compare behavior. Minimum test groups:
 
-| Nhóm | Điều cần chứng minh |
+| Group | What must be proven |
 |---|---|
-| Compile/API | Source build thành công, không còn API removed hoặc signature mismatch |
-| Application context | Bean, auto-configuration và configuration binding đúng |
-| Catalog contract | Service/plan IDs, capability và JSON schema không đổi ngoài chủ đích |
-| Provision | Status/body, sync/async, idempotency và provider mapping đúng |
-| Update | Plan/parameters transition, previous_values và error mapping đúng |
-| Bind/unbind | Credentials, binding lifecycle và revoke behavior đúng |
-| Deprovision | Delete semantics và retry không tạo orphan |
-| Last operation | Operation ID, state values và polling response đúng |
-| Security | Authentication, authorization, tenant isolation và TLS đúng |
-| Serialization | Snake_case, null, enum, date/time và numeric types đúng |
-| Persistence | Transaction, outbox, optimistic lock và migration đúng |
-| Shutdown | Readiness, graceful drain và worker recovery đúng |
-| Observability | Health, metrics, logs và traces vẫn hoạt động |
-| Performance | Latency, throughput, memory và connection pool không suy giảm ngoài ngưỡng |
+| Compile/API | Source builds cleanly; no removed APIs or signature mismatches |
+| Application context | Beans, auto-configuration, and configuration binding are correct |
+| Catalog contract | Service/plan IDs, capabilities, and JSON schema do not change unintentionally |
+| Provision | Status/body, sync/async, idempotency, and provider mapping are correct |
+| Update | Plan/parameter transitions, `previous_values`, and error mapping are correct |
+| Bind/unbind | Credentials, binding lifecycle, and revoke behavior are correct |
+| Deprovision | Delete semantics and retries do not create orphans |
+| Last operation | Operation IDs, state values, and polling responses are correct |
+| Security | Authentication, authorization, tenant isolation, and TLS are correct |
+| Serialization | `snake_case`, nulls, enums, date/time, and numeric types are correct |
+| Persistence | Transactions, outbox, optimistic locking, and migrations are correct |
+| Shutdown | Readiness, graceful drain, and worker recovery are correct |
+| Observability | Health, metrics, logs, and traces continue working |
+| Performance | Latency, throughput, memory, and connection pools do not regress past thresholds |
 
-Một bài test “application starts” không đủ. Cần chạy các thao tác OSB qua HTTP thật và xác minh cả provider side effects bằng mock/stub hoặc sandbox.
+An "application starts" test is not enough. Execute OSB operations over real HTTP and verify provider side effects using mocks/stubs or a sandbox.
 
-## 24. Contract snapshot và regression testing
+## 24. Contract Snapshots and Regression Testing
 
-Có thể lưu catalog/request/response fixtures theo OSB API version và so sánh trước/sau nâng cấp. Snapshot nên tập trung vào các field contract quan trọng:
+Store catalog/request/response fixtures per OSB API version and compare before/after upgrades. Snapshots should focus on critical contract fields:
 
-- JSON property names và types.
-- HTTP status và headers.
+- JSON property names and types.
+- HTTP statuses and headers.
 - Error codes.
 - Operation state vocabulary.
 - Catalog capabilities.
-- Binding credentials shape (dùng secret giả lập).
+- Binding credentials shape (using synthetic secrets).
 
-Không snapshot provider-generated IDs hoặc timestamp động như giá trị cố định. Chuẩn hóa các field này trong test fixture. Không để snapshot chứa credentials production.
+Do not snapshot provider-generated IDs or dynamic timestamps as fixed values. Normalize these fields in test fixtures. Never allow snapshots to contain production credentials.
 
-Ví dụ assertion:
+Assertion example:
 
 ~~~java
 client.get()
@@ -576,38 +576,38 @@ client.get()
         .jsonPath("$.services[0].plans[0].id").isEqualTo("standard");
 ~~~
 
-Test cần chạy trên cùng security filters và serialization configuration như production. Nếu dùng test slice làm thiếu auto-configuration, bổ sung application-context contract test.
+Tests should run with the same security filters and serialization configuration as production. If a test slice omits auto-configuration, add an application-context contract test.
 
-## 25. Rolling deployment và tương thích ngược
+## 25. Rolling Deployment and Backward Compatibility
 
-Trong rolling deployment, replica cũ và mới cùng hoạt động. Do đó:
+During a rolling deployment, old and new replicas run concurrently. Therefore:
 
-- Database schema phải được cả hai phiên bản đọc/ghi trong thời gian chuyển tiếp.
-- Event/message payload phải backward-compatible hoặc được version hóa.
-- Cache key và serialized object không được đổi không tương thích đột ngột.
-- Operation state do phiên bản cũ tạo phải được worker mới đọc được.
-- Worker cũ không được ghi đè state mới theo enum/format cũ.
-- API response gửi cho nền tảng phải ổn định giữa các replica.
-- Health/readiness behavior phải nhất quán để load balancer không route sai.
+- The database schema must be readable/writable by both versions during the transition.
+- Event/message payloads must be backward-compatible or versioned.
+- Cache keys and serialized objects must not change incompatibly all at once.
+- Operation states created by the old version must be readable by new workers.
+- Old workers must not overwrite new states using old enums/formats.
+- API responses sent to the platform must stay consistent across replicas.
+- Health/readiness behavior must be consistent so load balancers do not misroute traffic.
 
-Với schema change, dùng expand-migrate-contract: thêm field/bảng trước, deploy code tương thích, backfill, chuyển read/write, rồi xóa cấu trúc cũ ở release sau. Không ghép migration phá hủy với lần nâng framework nếu vẫn cần rollback về artifact cũ.
+For schema changes, use expand-migrate-contract: add fields/tables first, deploy compatible code, backfill, switch reads/writes, and remove old structures in a later release. Never bundle a destructive migration with a framework upgrade if rolling back to the old artifact may still be required.
 
-## 26. Rollback khi nâng cấp framework thất bại
+## 26. Rolling Back When a Framework Upgrade Fails
 
-Rollback ứng dụng có thể đơn giản hơn rollback schema hoặc data format. Trước khi deploy, xác định:
+Rolling back the application can be simpler than rolling back a schema or data format. Before deploying, verify:
 
-- Artifact cũ có thể chạy với schema đã expand không.
-- Migration nào không thể đảo ngược.
-- Config mới có tương thích với code cũ không.
-- Message mới có thể được worker cũ đọc không.
-- Cache/session có chứa object serialize theo class mới không.
-- Có thể chạy song song old/new version trong thời gian rollout không.
+- Whether the old artifact can run against the expanded schema.
+- Which migrations are irreversible.
+- Whether new configs are compatible with old code.
+- Whether new messages can be read by old workers.
+- Whether caches/sessions contain objects serialized with new classes.
+- Whether old/new versions can run side by side during rollout.
 
-Nếu migration schema đã chạy, không mặc định chạy migration down. Có thể giữ schema mở rộng và rollback code trước. Với thay đổi data format không tương thích, cần forward-fix hoặc restore theo runbook và RPO/RTO đã phê duyệt.
+If a schema migration has already run, do not blindly run a down migration. You can keep the expanded schema and roll back the code first. For incompatible data format changes, perform a forward-fix or restore according to the approved runbook and RPO/RTO.
 
-## 27. Ví dụ cấu hình web stack cần so sánh
+## 27. Example Web Stack Configuration to Compare
 
-Một cấu hình application có thể làm rõ các hành vi quan trọng thay vì dựa vào default:
+An application configuration can make critical behaviors explicit rather than relying on defaults:
 
 ~~~yaml
 server:
@@ -634,111 +634,111 @@ management:
         include: health,info,prometheus
 ~~~
 
-Đây là ví dụ để chỉ ra các property có thể cần quản lý; giá trị cụ thể phải theo kiến trúc và phiên bản Boot mục tiêu. Không expose Actuator rộng trên public interface nếu không có security policy tương ứng. Nếu broker nằm sau reverse proxy, chỉ dùng forwarded-header strategy phù hợp với topology tin cậy.
+This is an example illustrating properties you may need to manage; concrete values must match your architecture and target Boot version. Do not expose Actuator broadly on public interfaces without a corresponding security policy. If the broker sits behind a reverse proxy, use only a forwarded-header strategy appropriate for the trusted topology.
 
-## 28. Kiểm thử hiệu năng và tài nguyên sau nâng cấp
+## 28. Performance and Resource Testing After an Upgrade
 
-Một upgrade có thể không làm sai contract nhưng làm tăng latency hoặc memory. Kiểm tra:
+An upgrade may preserve the contract while increasing latency or memory usage. Check:
 
-- P50/P95/P99 latency của catalog, provision, bind và last_operation.
-- Throughput và request concurrency.
-- JVM heap, metaspace, direct memory và GC pause.
-- Servlet thread pool hoặc Reactor event-loop utilization.
+- P50/P95/P99 latency for catalog, provision, bind, and `last_operation`.
+- Throughput and request concurrency.
+- JVM heap, metaspace, direct memory, and GC pauses.
+- Servlet thread pool or Reactor event-loop utilization.
 - HikariCP active/idle/pending connections.
-- HTTP client connection pool và pending acquire.
-- Queue lag và operation oldest age.
-- CPU throttling, container memory limit và restart count.
+- HTTP client connection pool and pending acquires.
+- Queue lag and oldest operation age.
+- CPU throttling, container memory limits, and restart counts.
 
-So sánh cùng workload, dataset và môi trường. Nếu latency tăng, phân tích metric/profiling trước khi tăng resource limit một cách mù quáng. Kiểm tra cả cold start và steady state vì class loading, JIT và connection initialization có thể làm kết quả khác nhau.
+Compare under the same workload, dataset, and environment. If latency rises, analyze metrics/profiling before blindly raising resource limits. Test both cold start and steady state because class loading, JIT, and connection initialization can produce different results.
 
-## 29. Kiểm soát thay đổi cấu hình và secret
+## 29. Controlling Configuration and Secret Changes
 
-Nâng cấp có thể làm property binding hoặc secret integration thay đổi. Không ghi credentials vào file cấu hình mặc định hoặc commit. Dùng secret manager/environment injection được nền tảng hỗ trợ.
+Upgrades can alter property binding or secret integration. Never write credentials into default config files or commits. Use the secret manager/environment injection supported by the platform.
 
-Khi đổi tên property:
+When renaming a property:
 
-1. Xác định property cũ và mới.
-2. Cập nhật deployment manifest/ConfigMap/secret reference.
-3. Nếu cần rolling deployment, hỗ trợ cả hai property trong giai đoạn chuyển tiếp.
-4. Cảnh báo khi property cũ còn được dùng.
-5. Xóa alias cũ sau khi mọi environment đã migrate.
-6. Kiểm tra không có secret bị copy vào log khi configuration binding fail.
+1. Identify old and new properties.
+2. Update deployment manifests/ConfigMaps/secret references.
+3. If rolling deployment is needed, support both properties during the transition period.
+4. Warn when the old property is still in use.
+5. Remove the old alias once all environments have migrated.
+6. Verify no secrets are copied into logs when configuration binding fails.
 
-Không giữ cả hai property với giá trị xung đột mà không định nghĩa precedence. Fail fast nếu cấu hình mâu thuẫn thay vì âm thầm chọn một giá trị.
+Do not leave both properties active with conflicting values without defined precedence. Fail fast if configuration conflicts rather than silently picking one value.
 
-## 30. Những lỗi nâng cấp thường gặp
+## 30. Common Upgrade Mistakes
 
-**Nâng Boot nhưng giữ Cloud release train không tương thích:** dependency resolve được nhưng application context fail hoặc runtime behavior không ổn định. Chọn cặp theo compatibility matrix.
+**Upgrading Boot while keeping an incompatible Cloud release train:** dependencies may resolve, yet the application context fails or runtime behavior is unstable. Choose pairs from the compatibility matrix.
 
-**Override Jackson/Netty riêng lẻ:** tạo version skew ngoài BOM. Kiểm tra dependency tree và dùng dependency management thống nhất.
+**Overriding Jackson/Netty individually:** creates version skew outside the BOM. Inspect the dependency tree and use unified dependency management.
 
-**Replace toàn bộ javax thành jakarta:** làm hỏng Java SE packages vẫn thuộc javax. Chỉ migrate các API Jakarta EE liên quan.
+**Replacing all `javax` with `jakarta`:** breaks Java SE packages that still belong to `javax`. Migrate only relevant Jakarta EE APIs.
 
-**Chuyển MVC sang WebFlux cùng lúc nâng Boot:** thay đổi thread model, filter và blocking behavior. Tách thành một migration riêng.
+**Switching from MVC to WebFlux at the same time as upgrading Boot:** changes the thread model, filters, and blocking behavior. Split it into a separate migration.
 
-**Dựa vào default property:** security, serialization hoặc timeout thay đổi mà không có config diff. Ghi rõ property quan trọng và test.
+**Relying on default properties:** security, serialization, or timeouts change without a config diff. Declare critical properties explicitly and test.
 
-**Chỉ chạy unit test:** không phát hiện lỗi routing, status mapping, header hoặc JSON. Chạy HTTP contract test.
+**Running only unit tests:** misses routing, status mapping, header, or JSON bugs. Run HTTP contract tests.
 
-**Nâng Spring Security nhưng không test negative cases:** endpoint có thể bị mở hoặc khóa ngoài ý muốn. Test auth/authorization cho từng route.
+**Upgrading Spring Security without testing negative cases:** endpoints may be unexpectedly opened or locked down. Test auth/authorization per route.
 
-**Nâng ORM mà không kiểm tra transaction:** operation và outbox có thể không còn atomic như trước. Chạy database integration tests.
+**Upgrading the ORM without checking transactions:** operations and outbox may no longer be atomic as before. Run database integration tests.
 
-**Rollback code nhưng không xem schema/message compatibility:** phiên bản cũ không đọc được dữ liệu mới. Dùng expand-migrate-contract và rollback plan.
+**Rolling back code without checking schema/message compatibility:** old versions cannot read new data. Use expand-migrate-contract and a rollback plan.
 
-**Bỏ qua metrics sau nâng cấp:** dashboard/alert mất dữ liệu do metric rename. So sánh metric inventory và cập nhật rules.
+**Ignoring metrics after an upgrade:** dashboards/alerts lose data due to metric renames. Compare the metric inventory and update rules.
 
-## 31. Runbook đánh giá một lần nâng phiên bản
+## 31. Runbook for Evaluating a Version Upgrade
 
-| Giai đoạn | Việc thực hiện | Bằng chứng cần lưu |
+| Phase | Action | Evidence to retain |
 |---|---|---|
-| Inventory | Chụp dependency/build/runtime/config hiện tại | Dependency tree, effective POM, config manifest |
-| Compatibility | Kiểm tra Java, Boot, Cloud, OSB library và container matrix | Compatibility decision record |
-| Baseline | Chạy test và đo latency/resource trước nâng | CI report, dashboard snapshot |
-| Upgrade | Nâng toolchain/framework theo từng lớp | Commit và migration notes |
-| Config diff | So sánh property/default/security/web behavior | Config diff đã review |
-| Contract | Chạy catalog/lifecycle/error/header tests | Contract test report |
-| Integration | Chạy database/provider/queue/security tests | Integration report |
-| Staging | Thử deploy, rolling update và rollback | Deployment rehearsal |
-| Production | Canary/rolling release và theo dõi SLO | Change record, metrics |
-| Close | Xác nhận compatibility và cập nhật support matrix | Upgrade sign-off |
+| Inventory | Capture current dependencies/build/runtime/config | Dependency tree, effective POM, config manifests |
+| Compatibility | Check Java, Boot, Cloud, OSB library, and container matrices | Compatibility decision record |
+| Baseline | Run tests and measure latency/resources before upgrading | CI reports, dashboard snapshots |
+| Upgrade | Upgrade toolchain/framework layer by layer | Commits and migration notes |
+| Config diff | Compare properties/defaults/security/web behavior | Reviewed config diff |
+| Contract | Run catalog/lifecycle/error/header tests | Contract test report |
+| Integration | Run database/provider/queue/security tests | Integration report |
+| Staging | Test deployment, rolling updates, and rollbacks | Deployment rehearsal |
+| Production | Canary/rolling release and monitor SLOs | Change record, metrics |
+| Close | Confirm compatibility and update support matrix | Upgrade sign-off |
 
-Nếu bất kỳ bước nào thất bại, ghi rõ lớp tương thích bị ảnh hưởng và quyết định: sửa code, thay dependency, giữ phiên bản cũ, thay cấu hình hay hoãn nâng cấp. Không tiếp tục chỉ vì build xanh nếu contract hoặc security test đỏ.
+If any step fails, record the affected compatibility layer and decide: fix code, swap dependency, keep the old version, change configuration, or defer the upgrade. Never proceed simply because the build is green if contract or security tests are red.
 
-## 32. Checklist trước khi phát hành
+## 32. Pre-Release Checklist
 
-- [ ] JDK build/runtime nằm trong support range của Spring Boot và Spring Cloud mục tiêu.
-- [ ] Spring Boot và Spring Cloud release train thuộc tổ hợp tương thích.
-- [ ] Spring Cloud Open Service Broker API được xác minh với phiên bản mục tiêu.
-- [ ] Dependency tree không có version skew ngoài chủ đích.
-- [ ] API Java deprecated/removed và internal API đã được rà soát.
-- [ ] Jakarta namespace migration đã được xử lý đúng, không replace toàn cục javax.
-- [ ] Servlet/reactive web stack không bị đổi ngoài kế hoạch.
-- [ ] Server route, timeout, forwarded header và graceful shutdown đã được kiểm thử.
-- [ ] Security filter chain, authentication, authorization và actuator exposure đã được kiểm thử.
-- [ ] Jackson JSON contract và OSB response status/body vẫn đúng.
-- [ ] ConfigurationProperties, property names và default đã được rà soát.
-- [ ] Database driver, ORM, transaction, outbox và migration đã được kiểm tra.
-- [ ] Health, metric, log và tracing vẫn hoạt động.
-- [ ] Rolling deployment và rollback tương thích schema/message.
-- [ ] Performance/load test đạt ngưỡng đã đặt.
-- [ ] Có deployment runbook và bằng chứng staging/canary.
+- [ ] Build/runtime JDK is within the support range of the target Spring Boot and Spring Cloud.
+- [ ] Spring Boot and Spring Cloud release train form a compatible combination.
+- [ ] Spring Cloud Open Service Broker APIs are verified against the target version.
+- [ ] Dependency tree has no unintended version skew.
+- [ ] Deprecated/removed Java APIs and internal APIs have been audited.
+- [ ] Jakarta namespace migration is handled properly without globally replacing `javax`.
+- [ ] Servlet/reactive web stack has not changed unintentionally.
+- [ ] Server routes, timeouts, forwarded headers, and graceful shutdown have been tested.
+- [ ] Security filter chain, authentication, authorization, and actuator exposure have been tested.
+- [ ] Jackson JSON contract and OSB response statuses/bodies remain valid.
+- [ ] `@ConfigurationProperties`, property names, and defaults have been audited.
+- [ ] Database drivers, ORM, transactions, outbox, and migrations have been checked.
+- [ ] Health, metrics, logs, and tracing remain operational.
+- [ ] Rolling deployment and rollback are schema/message compatible.
+- [ ] Performance/load tests meet defined thresholds.
+- [ ] Deployment runbook and staging/canary evidence are ready.
 
-## 33. Trình tự triển khai cho service broker
+## 33. Deployment Sequence for a Service Broker
 
-Đối với SPRING_CLOUD_SERVICE_BROKER, có thể áp dụng trình tự:
+For SPRING_CLOUD_SERVICE_BROKER, the following sequence can be applied:
 
-1. Ghi nhận Java, Spring Boot, Spring Cloud, Open Service Broker library, web server và dependency hiện tại.
-2. Chọn JDK và bộ phiên bản Spring theo compatibility matrix chính thức.
-3. Nâng build toolchain và xử lý compile/deprecation warnings.
-4. Nâng Boot/Cloud theo tổ hợp tương thích, xử lý Jakarta namespace và API thay đổi.
-5. Rà soát configuration properties, security defaults, Actuator và web server settings.
-6. Kiểm tra MVC/WebFlux model, blocking provider/database calls và timeout.
-7. Xác minh JSON serialization và OSB HTTP contract.
-8. Kiểm tra transaction, operation store, outbox, database driver và migration.
-9. Chạy contract, security, integration, concurrency, performance và shutdown tests.
-10. Thử rolling deployment, recovery và rollback trên staging.
-11. Canary production, theo dõi SLO và operation backlog trước khi hoàn tất rollout.
-12. Cập nhật dependency support matrix và runbook cho lần nâng cấp tiếp theo.
+1. Record current Java, Spring Boot, Spring Cloud, Open Service Broker library, web server, and dependencies.
+2. Select JDK and Spring version set from the official compatibility matrix.
+3. Upgrade the build toolchain and resolve compile/deprecation warnings.
+4. Upgrade Boot/Cloud as a compatible pair, addressing Jakarta namespaces and API changes.
+5. Audit configuration properties, security defaults, Actuator, and web server settings.
+6. Verify the MVC/WebFlux model, blocking provider/database calls, and timeouts.
+7. Verify JSON serialization and the OSB HTTP contract.
+8. Verify transactions, operation store, outbox, database drivers, and migrations.
+9. Run contract, security, integration, concurrency, performance, and shutdown tests.
+10. Test rolling deployment, recovery, and rollback in staging.
+11. Canary in production, monitoring SLOs and operation backlogs before completing rollout.
+12. Update the dependency support matrix and runbook for the next upgrade.
 
-Một lần nâng cấp thành công không chỉ là ứng dụng biên dịch và khởi động được. Service broker phải giữ ổn định các endpoint OSB, JSON, status, authentication và lifecycle operation trong khi runtime, framework, cấu hình và web stack thay đổi. Đánh giá có hệ thống từng lớp tương thích, kiểm thử qua HTTP thật và triển khai theo từng chặng giúp phát hiện sớm breaking change, giảm rủi ro production và giữ nền tảng broker có thể tiếp tục quản lý service instance an toàn.
+A successful upgrade is not just an application that compiles and starts. A service broker must keep OSB endpoints, JSON, statuses, authentication, and lifecycle operations stable while runtime, framework, configuration, and web stack change. Systematically evaluating each compatibility layer, testing over real HTTP, and deploying in stages catches breaking changes early, lowers production risk, and ensures the broker platform can continue managing service instances safely.

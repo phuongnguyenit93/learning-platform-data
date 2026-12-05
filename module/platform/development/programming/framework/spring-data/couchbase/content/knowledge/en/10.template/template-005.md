@@ -1,54 +1,54 @@
-# Truy vấn và xóa theo điều kiện với findByQuery và removeByQuery
+# Querying and Deleting by Condition with findByQuery and removeByQuery
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu vì sao `findByQuery` và `removeByQuery` thuộc nhóm thao tác theo **điều kiện truy vấn**, khác thao tác key-value theo document ID.
-2. Viết `Query` bằng `QueryCriteria`, truyền vào fluent API `CouchbaseOperations` và chọn đúng terminal operation.
-3. Phân biệt kết quả của `findByQuery(...).all()` và `removeByQuery(...).all()`; biết cách dùng `count()`, `exists()`, `first()` và `one()` khi cần.
-4. Thiết kế chỉ mục SQL++, xác định bucket/scope/collection và chọn scan consistency phù hợp với dữ liệu mới ghi.
-5. Thực hiện xóa dữ liệu tạm theo điều kiện với phạm vi an toàn, đánh giá nguy cơ xóa nhầm, lỗi một phần, cạnh tranh và ảnh hưởng vận hành.
-6. Nhận biết tương ứng giữa API imperative và reactive, vai trò của CAS, TTL, transaction và các lựa chọn thay thế cho xóa hàng loạt.
+1. Understand why `findByQuery` and `removeByQuery` belong to the group of operations by **query condition**, distinct from key-value operations by document ID.
+2. Write a `Query` using `QueryCriteria`, pass it into the `CouchbaseOperations` fluent API, and choose the right terminal operation.
+3. Distinguish the results of `findByQuery(...).all()` and `removeByQuery(...).all()`; know how to use `count()`, `exists()`, `first()`, and `one()` when needed.
+4. Design SQL++ indexes, specify bucket/scope/collection, and choose scan consistency suited to newly written data.
+5. Delete temporary data by condition within a safe scope, evaluating risks of accidental deletion, partial failures, concurrency, and operational impact.
+6. Recognize the correspondence between imperative and reactive APIs, the role of CAS, TTL, transactions, and alternatives for bulk deletion.
 
-**Ngữ cảnh:** Module `SPRING_DATA_COUCHBASE` xây dựng tầng truy cập Couchbase bằng Spring Data: document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, thiết kế bucket/scope/collection, index, TTL, CAS, giao dịch và reactive API. Bài thuộc chương **Template**, tập trung vào các thao tác đọc/xóa một tập document theo *predicate* thay vì biết trước từng document ID.
+**Context:** The `SPRING_DATA_COUCHBASE` module builds the Couchbase data access layer with Spring Data: document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs. This lesson in the **Template** chapter focuses on reading/deleting a set of documents by *predicate* rather than knowing each document ID in advance.
 
-> **Điểm cần phân biệt ngay:** `findByQuery` chỉ đọc; `removeByQuery` thay đổi dữ liệu và có thể tác động nhiều document. Cả hai cần đánh giá điều kiện lọc, chỉ mục và nhất quán của Query Service. Một thao tác xóa theo điều kiện không mặc nhiên là giao dịch nguyên tử trên toàn bộ tập kết quả.
+> **Distinction to make right away:** `findByQuery` only reads; `removeByQuery` modifies data and can affect multiple documents. Both require evaluating filter criteria, indexes, and Query Service consistency. A conditional delete operation is not implicitly an atomic transaction across the entire result set.
 
-## 1. Bài toán thực tế: dữ liệu tạm cần tìm và dọn theo điều kiện
+## 1. Real-World Problem: Temporary Data Needing Search and Cleanup by Condition
 
-Giả sử hệ thống nhận dữ liệu tạm từ các đợt import của nhiều khách hàng. Mỗi sự kiện được lưu vào Couchbase và có các trường:
+Suppose a system receives temporary data from import batches across multiple customers. Each event is stored in Couchbase and has these fields:
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 | --- | --- | --- |
-| Document ID | `tmp-event::b17` | Khóa KV duy nhất trong collection |
-| `tenantId` | `tenant-42` | Ranh giới khách hàng phải giữ khi truy vấn |
-| `state` | `PROCESSED`, `PENDING` | Trạng thái xử lý |
-| `createdAtEpoch` | `1760000000` | Thời điểm tạo (giây Unix) |
-| `sourceId` | `batch-7` | Dấu vết nguồn nhập |
+| Document ID | `tmp-event::b17` | Unique KV key in the collection |
+| `tenantId` | `tenant-42` | Customer boundary that must be preserved when querying |
+| `state` | `PROCESSED`, `PENDING` | Processing state |
+| `createdAtEpoch` | `1760000000` | Creation timestamp (Unix seconds) |
+| `sourceId` | `batch-7` | Import source trace |
 
-Dữ liệu nằm trong bucket `appdata`, scope `ingestion`, collection `temporary_events`. Bài toán gồm hai bước nghiệp vụ:
+The data lives in bucket `appdata`, scope `ingestion`, collection `temporary_events`. The problem has two business steps:
 
-- Tìm tối đa 50 bản ghi thuộc `tenant-42`, trạng thái `PROCESSED`, tạo trước một mốc thời gian để nhân viên kiểm tra.
-- Chỉ sau khi được phê duyệt, thực hiện dọn bản ghi đúng **cùng nhóm điều kiện**.
+- Find up to 50 records belonging to `tenant-42`, with state `PROCESSED`, created before a cutoff timestamp for staff review.
+- Only after approval, purge records matching the **exact same condition group**.
 
-Nếu biết chính xác `tmp-event::b17`, dùng `findById` hoặc `removeById` theo KV thường đơn giản và không cần secondary index. Khi điều kiện là `tenantId + state + createdAtEpoch`, ta cần Query Service và chỉ mục tương ứng.
+If `tmp-event::b17` is known precisely, using `findById` or `removeById` via KV is usually simpler and requires no secondary index. When the condition is `tenantId + state + createdAtEpoch`, we need the Query Service and a corresponding index.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Spring Boot"] --> B["CouchbaseOperations"]
-    B --> C{"Đã biết ID?"}
-    C -- "Có" --> D["findById / removeById<br/>KV Service"]
-    C -- "Không, cần predicate" --> E["findByQuery / removeByQuery"]
+    A["Spring Boot Application"] --> B["CouchbaseOperations"]
+    B --> C{"ID already known?"}
+    C -- "Yes" --> D["findById / removeById<br/>KV Service"]
+    C -- "No, predicate needed" --> E["findByQuery / removeByQuery"]
     E --> F["Query Service + secondary index"]
     F --> G["Bucket appdata<br/>Scope ingestion<br/>Collection temporary_events"]
 ```
 
-## 2. Entity, collection và cấu hình tối thiểu
+## 2. Entity, Collection, and Minimal Configuration
 
-### 2.1. Ánh xạ document
+### 2.1. Document Mapping
 
-Ví dụ sử dụng entity có constructor rỗng để Spring Data chuyển đổi dữ liệu:
+Example using an entity with a no-arg constructor for Spring Data data conversion:
 
 ```java
 package com.example.ingestion;
@@ -117,9 +117,9 @@ public class TemporaryEventDocument {
 }
 ```
 
-Với cấu hình bucket `appdata`, các annotation xác định mặc định `appdata.ingestion.temporary_events`. `@Id` là document key do Couchbase quản lý ở metadata. Những thuộc tính có `@Field` được ánh xạ vào JSON. Giá trị `createdAtEpoch` dùng **giây Unix**, không trộn mili giây và giây trong cùng collection.
+With bucket `appdata` configured, the annotations default to `appdata.ingestion.temporary_events`. `@Id` is the document key managed by Couchbase in metadata. Properties annotated with `@Field` are mapped to JSON. `createdAtEpoch` uses **Unix seconds**; never mix milliseconds and seconds in the same collection.
 
-Một ví dụ cấu hình Spring Boot với mật khẩu lấy từ biến môi trường:
+An example Spring Boot configuration with the password read from an environment variable:
 
 ```yaml
 spring:
@@ -132,7 +132,7 @@ spring:
       bucket-name: appdata
 ```
 
-Tạo sẵn bucket, scope, collection và cấp quyền đúng môi trường. Nếu scope/collection đã tồn tại, không thực thi lại các câu lệnh tạo tương ứng:
+Pre-create the bucket, scope, collection, and grant proper environment permissions. If the scope/collection already exist, do not re-run their creation statements:
 
 ```sql
 CREATE SCOPE `appdata`.`ingestion`;
@@ -143,9 +143,9 @@ ON `appdata`.`ingestion`.`temporary_events`
     (tenantId, state, createdAtEpoch);
 ```
 
-Index bên trên ưu tiên các điều kiện bằng `tenantId` và `state`, sau đó đến phạm vi thời gian `createdAtEpoch`. Đây là điểm xuất phát để học; chỉ mục thực tế cần được đánh giá bằng query plan, cardinality và workload. Môi trường production nên quản lý DDL qua quy trình migration và giám sát trạng thái index.
+The index above prioritizes equality conditions on `tenantId` and `state`, followed by the time range on `createdAtEpoch`. This is a learning starting point; actual indexes should be evaluated using query plans, cardinality, and workload. Production environments should manage DDL through migration workflows and monitor index status.
 
-### 2.2. Inject CouchbaseOperations
+### 2.2. Injecting CouchbaseOperations
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseOperations;
@@ -162,13 +162,13 @@ public class TemporaryEventReader {
 }
 ```
 
-`CouchbaseTemplate` là một triển khai thông dụng của `CouchbaseOperations`, do Spring Data sử dụng để truy cập dữ liệu và mapping entity. Service phụ thuộc vào giao diện sẽ dễ diễn đạt hợp đồng hơn và dùng được các fluent operation rõ mục đích.
+`CouchbaseTemplate` is a common implementation of `CouchbaseOperations`, used by Spring Data for data access and entity mapping. Services depending on the interface express contracts more cleanly and can use fluent operations with clear intent.
 
-## 3. findByQuery: mô tả predicate rồi đọc kết quả
+## 3. findByQuery: Describing the Predicate and Reading Results
 
-### 3.1. QueryCriteria và Query
+### 3.1. QueryCriteria and Query
 
-Dùng `QueryCriteria` để tạo điều kiện theo tên thuộc tính và giá trị, sau đó chuyển thành `Query`:
+Use `QueryCriteria` to build conditions by property name and value, then wrap them in a `Query`:
 
 ```java
 import java.util.List;
@@ -193,17 +193,17 @@ public List<TemporaryEventDocument> previewProcessed(
 }
 ```
 
-Đọc chuỗi fluent theo thứ tự:
+Read the fluent chain in order:
 
-1. `findByQuery(TemporaryEventDocument.class)` chọn **truy vấn SQL++ theo entity type**.
-2. `matching(query)` truyền điều kiện lọc và tùy chọn truy vấn đã biểu diễn bởi `Query`.
-3. `all()` thực thi, nhận `List<TemporaryEventDocument>`; không có bản ghi phù hợp thì danh sách rỗng.
+1. `findByQuery(TemporaryEventDocument.class)` chooses **a SQL++ query by entity type**.
+2. `matching(query)` passes the filter conditions and query options represented by `Query`.
+3. `all()` executes and returns `List<TemporaryEventDocument>`; if there are no matching records, the list is empty.
 
-Không cần tự nối chuỗi SQL++ cho từng giá trị người dùng khi đã có `QueryCriteria`. Dù vậy, cần xác nhận cách chuyển tên property thành tên trường JSON khi sử dụng `@Field("ten_khac")` hoặc nested mapping, nhất là với truy vấn phức tạp.
+You do not need to manually concatenate SQL++ strings for user values when using `QueryCriteria`. Still, verify how property names map to JSON field names when using `@Field("other_name")` or nested mapping, especially for complex queries.
 
-### 3.2. Cú pháp SQL++ tương đương về ý tưởng
+### 3.2. Conceptual SQL++ Equivalent
 
-Để hình dung database đang tìm gì, điều kiện trên tương tự:
+To visualize what the database is searching for, the condition above corresponds roughly to:
 
 ```sql
 SELECT META(e).id AS documentId,
@@ -215,24 +215,24 @@ WHERE e.tenantId = $tenantId
 LIMIT 50;
 ```
 
-`$tenantId` và `$cutoffEpoch` ở ví dụ SQL++ là **query parameters**, không phải ký tự thực hiện phép nội suy Java. Khi thực thi SQL++ trực tiếp qua SDK, truyền giá trị bằng tham số, không nối raw input vào chuỗi query.
+`$tenantId` and `$cutoffEpoch` in the SQL++ example are **query parameters**, not Java string-interpolation syntax. When executing SQL++ directly via the SDK, pass values as parameters rather than concatenating raw input into query strings.
 
-Câu SQL++ mà Spring Data tạo ra có thể khác ví dụ vì cần lấy document ID/CAS, ánh xạ trường, thêm thông tin metadata loại entity như `_class` hoặc tối ưu projection. Muốn biết kế hoạch thực thi thật, hãy quan sát câu query từ ứng dụng và dùng `EXPLAIN` với chính câu query đó.
+The SQL++ query generated by Spring Data may differ from the example because it retrieves document ID/CAS, maps fields, adds entity-type metadata such as `_class`, or optimizes projections. To see the real execution plan, observe the query emitted by the application and run `EXPLAIN` on that exact query.
 
-### 3.3. Các terminal khi tìm bằng query
+### 3.3. Terminals When Querying
 
-Không phải lúc nào cũng cần tải toàn bộ entity:
+You do not always need to load full entities:
 
-| Terminal | Kiểu kết quả imperative | Khi nên dùng |
+| Terminal | Imperative Return Type | When to Use |
 | --- | --- | --- |
-| `all()` | `List<T>` | Lấy toàn bộ các match trong giới hạn `Query` |
-| `count()` | `long` | Đếm số match, phục vụ báo cáo hoặc ước lượng |
-| `exists()` | `boolean` | Chỉ cần biết có bản ghi phù hợp |
-| `first()` | `Optional<T>` | Lấy kết quả đầu tiên nếu có; không khẳng định duy nhất |
-| `one()` | `Optional<T>` | Yêu cầu **không quá một** kết quả; nhiều kết quả sẽ gây lỗi kích thước |
-| `stream()` | `Stream<T>` | Duyệt kết quả theo API stream, cần quản lý tài nguyên phù hợp |
+| `all()` | `List<T>` | Retrieve all matches within the `Query` limit |
+| `count()` | `long` | Count matches, useful for reporting or estimation |
+| `exists()` | `boolean` | Only need to know if any matching record exists |
+| `first()` | `Optional<T>` | Retrieve the first result if present; does not assert uniqueness |
+| `one()` | `Optional<T>` | Require **at most one** result; multiple results trigger a size error |
+| `stream()` | `Stream<T>` | Iterate results via Java Stream API; requires proper resource management |
 
-Ví dụ tìm xem có dữ liệu tạm đã xử lý trước ngưỡng thời gian hay chưa:
+Example checking whether processed temporary data exists before a time threshold:
 
 ```java
 boolean hasOldProcessed = operations
@@ -244,19 +244,19 @@ boolean hasOldProcessed = operations
         .exists();
 ```
 
-Trong ví dụ này `cutoffEpoch` được giả định là biến `long` đã xác định ở caller. Nếu không có match, `exists()` trả `false`. Dùng `one()` chỉ khi dữ liệu có ràng buộc duy nhất ở nghiệp vụ; `limit(1)` có thể che đi vấn đề dữ liệu trùng và không thay thế hợp đồng uniqueness.
+In this example `cutoffEpoch` is assumed to be a `long` variable provided by the caller. If there are no matches, `exists()` returns `false`. Use `one()` only when the data has a business uniqueness constraint; `limit(1)` can mask duplicate-data issues and does not replace a uniqueness contract.
 
-### 3.4. Limit, sort và phân trang
+### 3.4. Limit, Sort, and Pagination
 
-`limit(50)` chỉ giới hạn **tối đa 50** bản ghi ở kết quả. Nếu truy vấn không có `ORDER BY` tương ứng, không được giả định “50 bản ghi đầu tiên” ổn định giữa các lần chạy.
+`limit(50)` only caps the result at **at most 50** records. If the query has no corresponding `ORDER BY`, do not assume "the first 50 records" will be stable across runs.
 
-Khi phân trang sản xuất, dùng thứ tự ổn định có tie-breaker duy nhất, lên index phù hợp và đánh giá offset pagination so với keyset pagination. Nếu vừa đọc vừa có dữ liệu chèn/xóa, kết quả giữa các trang có thể trùng hoặc thiếu; cần chọn chiến lược phù hợp với độ nhất quán nghiệp vụ.
+For production pagination, use a stable sort order with a unique tie-breaker, create an appropriate index, and evaluate offset pagination versus keyset pagination. If inserts/deletes happen concurrently with reads, results across pages can duplicate or skip items; choose a strategy compatible with business consistency needs.
 
-## 4. removeByQuery: xóa các document thỏa điều kiện
+## 4. removeByQuery: Deleting Documents Matching a Condition
 
-### 4.1. Cách viết fluent và kiểu kết quả thực
+### 4.1. Fluent Syntax and Actual Return Type
 
-Với **cùng predicate**, ta có thể thực thi xóa theo điều kiện:
+With the **same predicate**, we can execute a conditional delete:
 
 ```java
 import java.util.List;
@@ -280,69 +280,69 @@ public List<RemoveResult> removeOldProcessed(
 }
 ```
 
-**Khác biệt dễ viết sai:**
+**Differences that are easy to get wrong:**
 
-- `findByQuery(...).matching(query).all()` trả về `List<TemporaryEventDocument>`.
-- `removeByQuery(...).matching(query).all()` trả về **`List<RemoveResult>`**, gồm kết quả của từng document bị xóa theo API. Đây không phải `List<TemporaryEventDocument>`, không phải `long` và cũng không phải `void`.
-- `removeByQuery` có terminal `all()` để xóa các match. Nó không có `one(id)` tương đương `removeById`; nếu biết key, hãy dùng `removeById(TemporaryEventDocument.class).one(id)`.
-- `RemoveResult` phản ánh kết quả xóa của Couchbase SDK (ví dụ metadata mutation). Không mặc định suy ra nó chứa toàn bộ JSON document hoặc ID ban đầu. Nếu cần audit theo ID, phải có cơ chế ghi nhận danh sách ID riêng.
+- `findByQuery(...).matching(query).all()` returns `List<TemporaryEventDocument>`.
+- `removeByQuery(...).matching(query).all()` returns **`List<RemoveResult>`**, containing the API result for each deleted document. This is not `List<TemporaryEventDocument>`, not `long`, and not `void`.
+- `removeByQuery` has the `all()` terminal to delete matches. It does not have a `one(id)` equivalent to `removeById`; if you know the key, use `removeById(TemporaryEventDocument.class).one(id)`.
+- `RemoveResult` reflects the Couchbase SDK's delete result (such as mutation metadata). Do not assume it contains the full JSON document or original ID. If ID-level auditing is required, record the ID list separately.
 
-Kiểu trả về trên được Javadoc của Spring Data Couchbase mô tả trong `ExecutableRemoveByQueryOperation.TerminatingRemoveByQuery`. Các API và exception có thể thay đổi theo nhánh thư viện, nên luôn đối chiếu dependency đang dùng.
+The return type above is documented in Spring Data Couchbase's Javadoc under `ExecutableRemoveByQueryOperation.TerminatingRemoveByQuery`. APIs and exceptions can vary across library branches, so always check your exact dependency version.
 
-### 4.2. Truy vấn xóa khác xóa theo một key
+### 4.2. Query-Based Delete vs. Single-Key Delete
 
-| Tiêu chí | `removeById` | `removeByQuery` |
+| Criterion | `removeById` | `removeByQuery` |
 | --- | --- | --- |
-| Chọn document | Document ID đã biết | Predicate có thể khớp nhiều document |
-| Đường truy cập | KV | Dùng Query Service để xác định đối tượng theo điều kiện |
-| Index thứ cấp | Không cần | Thường cần index thích hợp |
-| Kiểu đầu ra phổ biến | `RemoveResult` cho một ID | `List<RemoveResult>` cho tập match |
-| Quy mô thay đổi | Một key | Có thể rất nhiều key |
-| Nguy cơ vận hành | Sai key | Sai predicate, bỏ thiếu ràng buộc tenant, tập xóa quá lớn |
+| Document selection | Known document ID | Predicate that may match many documents |
+| Access path | KV | Uses Query Service to identify targets by condition |
+| Secondary index | Not needed | Usually requires an appropriate index |
+| Typical output type | `RemoveResult` for one ID | `List<RemoveResult>` for the matched set |
+| Scope of change | One key | Potentially very many keys |
+| Operational risk | Wrong key | Wrong predicate, missing tenant constraint, deletion set too large |
 
-Không giả định `removeByQuery` chỉ phát một câu SQL++ `DELETE` đơn giản, cũng không dùng một câu SQL++ `DELETE` tự viết để mô tả chính xác implementation của mọi phiên bản Spring Data. Hợp đồng công khai cần quan tâm là chọn theo query, thực thi xóa và nhận danh sách `RemoveResult`.
+Do not assume `removeByQuery` simply emits a plain SQL++ `DELETE`, nor use a hand-written SQL++ `DELETE` to describe the exact implementation across all Spring Data versions. The public contract to rely on is selecting by query, executing the delete, and receiving a list of `RemoveResult`.
 
-### 4.3. Điều kiện xóa phải hẹp và có thể kiểm tra
+### 4.3. Delete Conditions Must Be Narrow and Verifiable
 
-Một predicate tốt cho việc xóa dữ liệu tạm gồm đủ cả ba trục:
+A solid predicate for cleaning up temporary data covers all three axes:
 
-- **Phạm vi:** `tenantId = ...`, tránh tác động dữ liệu tenant khác.
-- **Trạng thái:** `state = PROCESSED`; không xóa bản ghi còn chờ xử lý.
-- **Thời gian:** `createdAtEpoch < cutoff`, bảo vệ dữ liệu mới.
+- **Scope:** `tenantId = ...`, avoiding impact on other tenants' data.
+- **State:** `state = PROCESSED`; never delete records still pending processing.
+- **Time:** `createdAtEpoch < cutoff`, protecting recent data.
 
-Chỉ định entity type và collection đúng là cần thiết, nhưng chưa đủ. Nếu câu query có bug hoặc dữ liệu nhập sai trạng thái, một thao tác xóa vẫn có thể tác động tập dữ liệu lớn. Không có cách “undo” đơn giản cho xóa dữ liệu đã chạy nếu thiếu sao lưu hoặc cơ chế khôi phục.
+Specifying the right entity type and collection is necessary, but not sufficient. If a query has a bug or imported data has the wrong state, a delete operation can still affect a large dataset. There is no simple "undo" for an executed delete without backups or a recovery mechanism.
 
-## 5. Quy trình xóa an toàn: preview → kiểm tra → thực thi → đối soát
+## 5. Safe Deletion Workflow: Preview → Check → Execute → Reconcile
 
-Một chương trình dọn dữ liệu cần quy trình nghiệp vụ rõ ràng hơn một lệnh `all()`.
+A data cleanup program needs a clearer business workflow than a raw `all()` call.
 
 ```mermaid
 flowchart TD
-    A["Nhận tenant + ngưỡng thời gian"] --> B{"Kiểm tra tham số, quyền, retention policy"}
-    B -- "Không hợp lệ" --> X["Từ chối thực thi"]
-    B -- "Hợp lệ" --> C["findByQuery: xem mẫu và đếm"]
-    C --> D["Đánh giá index, lượng dữ liệu, phạm vi"]
-    D --> E{"Được phép xóa?"}
-    E -- "Chưa" --> Y["Chỉ báo cáo, không xóa"]
-    E -- "Có" --> F["removeByQuery với predicate chuẩn"]
-    F --> G["Ghi số kết quả / lỗi / latency"]
-    G --> H["Đối soát kết quả, xử lý lỗi và dữ liệu đến muộn"]
+    A["Receive tenant + time threshold"] --> B{"Check parameters, permissions, retention policy"}
+    B -- "Invalid" --> X["Reject execution"]
+    B -- "Valid" --> C["findByQuery: inspect sample and count"]
+    C --> D["Evaluate index, data volume, scope"]
+    D --> E{"Approved to delete?"}
+    E -- "Not yet" --> Y["Report only, do not delete"]
+    E -- "Yes" --> F["removeByQuery with standard predicate"]
+    F --> G["Record result count / errors / latency"]
+    G --> H["Reconcile outcomes, handle errors and late-arriving data"]
 ```
 
-### 5.1. Không bao giờ mặc định điều kiện xóa rỗng
+### 5.1. Never Default to an Empty Delete Condition
 
-Đoạn mã sau **không có bộ lọc** và nguy hiểm nếu chạy:
+The snippet below has **no filter** and is dangerous if executed:
 
 ```java
-// Ví dụ phản diện: KHÔNG thực thi!
+// Anti-pattern example: DO NOT execute!
 operations.removeByQuery(TemporaryEventDocument.class).all();
 ```
 
-Một truy vấn không có predicate có thể nhắm tới toàn bộ các document phù hợp entity type trong collection. Đừng xây logic “không có tenant thì bỏ điều kiện tenant” trong tác vụ xóa.
+A query without a predicate can target all documents matching the entity type in the collection. Never build logic like "if tenant is missing, omit the tenant filter" in a delete task.
 
-### 5.2. Kiểm tra trước không khóa tập bản ghi
+### 5.2. Pre-Checks Do Not Lock the Record Set
 
-Đếm hoặc xem mẫu trước khi xóa hữu ích để phát hiện điều kiện nhầm:
+Counting or sampling before deleting is useful for catching mistaken conditions:
 
 ```java
 QueryCriteria criteria = QueryCriteria
@@ -361,23 +361,23 @@ List<TemporaryEventDocument> sample = operations
         .all();
 ```
 
-Nhưng **preview và xóa là những thao tác riêng**, giữa chúng có thể có ghi mới, thay đổi trạng thái, thay đổi TTL hoặc xóa từ worker khác. Số lượng đếm trước không phải cam kết số lượng xóa cuối cùng. Nếu phải bảo đảm “xóa tối đa N document” hoặc “chỉ xóa những CAS đã được duyệt”, phải dùng chiến lược có khóa tập ID/CAS và thao tác theo từng key/batch thích hợp; không coi `count() < N` là hard limit.
+However, **preview and delete are separate operations**; between them, new writes, status changes, TTL expirations, or deletes from another worker can happen. A pre-delete count is not a guarantee of the final deleted count. If you must enforce "delete at most N documents" or "delete only approved CAS versions", use a strategy that locks down the set of IDs/CAS values and operates per key/batch appropriately; do not treat `count() < N` as a hard limit.
 
-### 5.3. LIMIT trên preview không biến xóa thành batch an toàn
+### 5.3. LIMIT on Preview Does Not Turn Delete into a Safe Batch
 
-Một sai lầm thường thấy là viết `findByQuery` có `limit(100)` để xem trước, rồi gọi `removeByQuery` bằng predicate không giới hạn và nghĩ chỉ 100 bản ghi sẽ bị xóa. Thực tế hai thao tác dùng **hai query khác nhau**: một để xem, một để xóa toàn bộ tập match.
+A common mistake is writing `findByQuery` with `limit(100)` to preview, then calling `removeByQuery` with an unlimited predicate thinking only 100 records will be deleted. In reality, the two operations use **two different queries**: one for previewing, and one for deleting the entire matching set.
 
-Với khối lượng lớn, thiết kế từng lô: chọn lượng ID giới hạn và có thứ tự, đối soát, sau đó xóa bằng key cùng điều kiện CAS nếu cần. Giới hạn batch và retry phải được thiết kế nhất quán; không giả định `Query.limit` trên nhánh remove được hỗ trợ như một công cụ bảo đảm số lượng xóa cứng trong mọi phiên bản.
+For large volumes, design explicit batches: select a bounded, ordered set of IDs, reconcile, then delete by key with CAS conditions if needed. Batch limits and retries must be designed consistently; do not assume `Query.limit` on the remove branch is supported as a guaranteed hard cap across all versions.
 
-### 5.4. Không giả định toàn bộ tập xóa là một transaction
+### 5.4. Do Not Assume the Entire Delete Set Is a Transaction
 
-Hợp đồng public `removeByQuery(...).all()` cho biết một danh sách `RemoveResult`; nó không hứa giao dịch nguyên tử cho mọi document. Giữa quá trình tìm match và thay đổi dữ liệu, worker khác có thể cập nhật hoặc xóa cùng document. Khi lỗi một phần hoặc timeout, cần đối soát bản ghi đã bị xóa và bản ghi còn lại.
+The public contract of `removeByQuery(...).all()` specifies a list of `RemoveResult`; it does not promise an atomic transaction for all documents. Between finding matches and modifying data, another worker can update or delete the same document. On partial failures or timeouts, reconcile which records were deleted and which remain.
 
-**Nếu cần bất biến nhiều document**, nghiên cứu Couchbase Transactions hoặc thiết kế trạng thái đóng băng/mốc thời gian có kiểm soát. Với quy trình tuân thủ hoặc tài chính, cân nhắc soft-delete và thời gian khôi phục trước khi xóa vật lý.
+**If multi-document invariants are required**, evaluate Couchbase Transactions or design controlled freeze states/time cutoffs. For compliance or financial workflows, consider soft-delete and a recovery window before physical deletion.
 
-## 6. Service thực hành: kiểm soát tenant và retention
+## 6. Practical Service: Enforcing Tenant and Retention Controls
 
-Ví dụ sau cô lập predicate vào một hàm để giảm nguy cơ preview và thao tác xóa dùng hai bộ lọc khác nhau. Nó còn kiểm tra `tenantId` và chính sách chỉ xóa dữ liệu đã đủ 30 ngày tuổi.
+The following example isolates the predicate into one method to reduce the risk of preview and delete using two different filters. It also validates `tenantId` and enforces a policy of deleting only data at least 30 days old.
 
 ```java
 package com.example.ingestion;
@@ -402,7 +402,7 @@ public class TemporaryEventCleanupService {
         this.operations = operations;
     }
 
-    // Xem trước tối đa 50 bản ghi, không thay đổi dữ liệu.
+    // Preview up to 50 records without modifying data.
     public List<TemporaryEventDocument> preview(
             String tenantId, long cutoffEpoch) {
 
@@ -416,7 +416,7 @@ public class TemporaryEventCleanupService {
                 .all();
     }
 
-    // Đếm candidate; đây không phải khóa hay giới hạn xóa.
+    // Count candidates; this is not a lock or a deletion cap.
     public long countCandidates(
             String tenantId, long cutoffEpoch) {
 
@@ -427,7 +427,7 @@ public class TemporaryEventCleanupService {
                 .count();
     }
 
-    // Chỉ gọi qua quy trình đã xác thực quyền và phê duyệt xóa.
+    // Only invoke through a workflow that has verified permissions and delete approval.
     public List<RemoveResult> purgeApproved(
             String tenantId,
             long cutoffEpoch,
@@ -435,7 +435,7 @@ public class TemporaryEventCleanupService {
 
         if (!approved) {
             throw new IllegalStateException(
-                    "Tác vụ xóa chưa được phê duyệt");
+                    "Delete task has not been approved");
         }
 
         QueryCriteria criteria = cleanupCriteria(
@@ -453,7 +453,7 @@ public class TemporaryEventCleanupService {
 
         if (tenantId == null || tenantId.isBlank()) {
             throw new IllegalArgumentException(
-                    "tenantId phải có giá trị");
+                    "tenantId must have a value");
         }
 
         long oldestAllowed = Instant.now()
@@ -462,7 +462,7 @@ public class TemporaryEventCleanupService {
 
         if (cutoffEpoch <= 0 || cutoffEpoch > oldestAllowed) {
             throw new IllegalArgumentException(
-                    "Chỉ được dọn bản ghi đã đủ 30 ngày tuổi");
+                    "Only records at least 30 days old may be purged");
         }
 
         return QueryCriteria.where("tenantId").is(tenantId)
@@ -472,25 +472,25 @@ public class TemporaryEventCleanupService {
 }
 ```
 
-**Đọc kỹ ý nghĩa giới hạn:**
+**Read the limitation details carefully:**
 
-- Tham số `approved` ở đây chỉ mô phỏng bước phê duyệt để minh họa; hệ thống thật phải **kiểm tra quyền server-side** và ghi dấu ai duyệt, không tin Boolean do client tự gửi.
-- `cutoffEpoch` được so với thời gian máy chủ, giúp chặn xóa dữ liệu mới dưới 30 ngày, nhưng việc xác định ngày bắt đầu lưu giữ còn phụ thuộc chính sách pháp lý và nghiệp vụ.
-- `REQUEST_PLUS` chờ index bắt kịp các mutation liên quan trước khi query. Nó có thể tăng latency, không bảo đảm preview và xóa thấy cùng một tập document và không thay thế CAS/transaction.
-- `countCandidates` phù hợp quan sát, không ngăn số lượng xóa thực tế tăng sau đó. Nếu yêu cầu quota cứng, phải sửa thuật toán và kiểm tra từng key theo batch.
-- Ứng dụng có lượng dữ liệu lớn nên chia lô, giới hạn tài nguyên, đặt timeout và giám sát thay vì giữ kết quả của một thao tác xóa hàng triệu document trong bộ nhớ.
+- The `approved` parameter here merely simulates an approval step for illustration; a real system must perform **server-side authorization checks** and audit who approved it, never trusting a client-supplied Boolean.
+- `cutoffEpoch` is compared against server time, blocking deletion of fresh data under 30 days old, though determining the exact retention start date also depends on legal and business policies.
+- `REQUEST_PLUS` waits for the index to catch up with relevant mutations before querying. It can increase latency, does not guarantee preview and delete see the exact same document set, and does not replace CAS/transactions.
+- `countCandidates` is suitable for observation, not for preventing the actual deleted count from increasing afterward. If a hard quota is required, adjust the algorithm and check each key in batches.
+- Applications with large data volumes should batch work, cap resources, configure timeouts, and monitor rather than holding the results of deleting millions of documents in memory.
 
-### Tại sao không truyền `limit(50)` vào câu xóa trong ví dụ?
+### Why Wasn't `limit(50)` Passed to the Delete Call in the Example?
 
-Bởi mục tiêu method `purgeApproved` là **dọn mọi document phù hợp retention policy**, còn `preview` chỉ có nhiệm vụ lấy mẫu. Kết quả count và sample có thể khác tập xóa cuối cùng theo thời điểm thực thi. Khi phải giới hạn số document bị xóa, chọn batch ID xác định rồi thực hiện xóa theo key với cơ chế đồng thời phù hợp; không dựa vào sample.
+Because the goal of `purgeApproved` is to **clean up all documents matching the retention policy**, whereas `preview` is only responsible for sampling. The count and sample results may differ from the final deleted set depending on execution timing. When the number of deleted documents must be capped, select a specific batch of IDs and perform key-based deletion with appropriate concurrency controls; do not rely on a sample.
 
-## 7. Scan consistency, CAS và chỉ mục
+## 7. Scan Consistency, CAS, and Indexes
 
-### 7.1. Tại sao query có thể không thấy document vừa được ghi?
+### 7.1. Why Might a Query Not See a Newly Written Document?
 
-KV ghi document trực tiếp trong Data Service. SQL++ dùng Query Service và secondary index, trong khi chỉ mục có thể cập nhật bất đồng bộ. Vì vậy, một `findById` theo key có thể đọc được document mới, nhưng `findByQuery` theo `tenantId/state` ngay lập tức chưa thấy nó.
+KV writes documents directly in the Data Service. SQL++ uses the Query Service and secondary indexes, while indexes may update asynchronously. Therefore, a `findById` by key can read the new document, while an immediate `findByQuery` on `tenantId/state` may not see it yet.
 
-Fluent API có tùy chọn scan consistency:
+The fluent API has a scan consistency option:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -503,28 +503,28 @@ List<TemporaryEventDocument> currentView = operations
         .all();
 ```
 
-`REQUEST_PLUS` cho Query Service chờ các thay đổi liên quan được lập chỉ mục đến mức yêu cầu trước khi thực thi truy vấn. Nó có thể làm chậm query, nhất là khi index backlog lớn. Đối với thao tác xóa dựa trên query, dữ liệu mà bộ lọc quan sát được cũng chịu ảnh hưởng scan consistency; trên API hiện đại có `withConsistency` ở cả hai nhánh.
+`REQUEST_PLUS` instructs the Query Service to wait for relevant changes to be indexed to the required level before executing the query. It can slow down queries, especially when the index backlog is large. For query-based deletes, the data observed by the filter is also affected by scan consistency; modern APIs provide `withConsistency` on both branches.
 
-Trong một số ví dụ/tài liệu cũ bạn sẽ gặp `consistentWith(QueryScanConsistency.REQUEST_PLUS)`. Ở các phiên bản mới, API này đã được đánh dấu deprecated; nên kiểm tra và ưu tiên `withConsistency` khi được hỗ trợ.
+In some older examples/documentation you will see `consistentWith(QueryScanConsistency.REQUEST_PLUS)`. In newer versions, this API has been marked deprecated; check and prefer `withConsistency` when supported.
 
-### 7.2. CAS bảo vệ điều gì và điều gì còn thiếu?
+### 7.2. What Does CAS Protect and What Is Still Missing?
 
-CAS (*compare-and-swap*) cho biết phiên bản mutation của **một** document. Entity có `@Version` có thể map CAS để phát hiện cập nhật đồng thời, chẳng hạn đọc entity rồi sửa và `save` theo hợp đồng optimistic locking của Spring Data.
+CAS (*compare-and-swap*) indicates the mutation version of **a single** document. Entities with `@Version` can map CAS to detect concurrent updates, such as reading an entity, editing it, and calling `save` under Spring Data's optimistic locking contract.
 
-`removeByQuery` nhận **predicate**, không yêu cầu bạn truyền CAS cụ thể của từng document trong phần gọi thông thường. Do đó không được suy luận rằng việc vừa đọc danh sách bằng `findByQuery` đã khóa các document đó cho lần xóa tiếp theo.
+`removeByQuery` takes a **predicate**, and does not ask you to pass each document's specific CAS in a standard call. Therefore, do not infer that reading a list via `findByQuery` has locked those documents for a subsequent delete.
 
-Nếu nghiệp vụ đòi hỏi “chỉ xóa document chưa thay đổi kể từ khi người quản trị xác nhận”, hãy cân nhắc:
+If business logic requires "delete only documents unchanged since an administrator confirmed", consider:
 
-1. Truy vấn và lưu **ID + CAS** của candidate theo một snapshot có định nghĩa rõ.
-2. Kiểm tra hoặc yêu cầu CAS khi xóa bằng API KV phù hợp.
-3. Xử lý conflict bằng bỏ qua/đối soát hoặc đưa trở lại hàng chờ xét duyệt.
-4. Khi cần giao dịch qua nhiều document, áp dụng Couchbase Transactions theo phiên bản SDK/Spring Data đang dùng.
+1. Querying and storing **ID + CAS** of candidates from a well-defined snapshot.
+2. Checking or requiring CAS when deleting with the appropriate KV API.
+3. Handling conflicts by skipping/reconciling or returning items to the review queue.
+4. When a transaction across multiple documents is needed, applying Couchbase Transactions per your SDK/Spring Data version.
 
-Không dùng `REQUEST_PLUS` để thay thế CAS. Scan consistency xử lý tầm nhìn của query đối với chỉ mục; CAS xử lý điều kiện phiên bản của một document.
+Do not use `REQUEST_PLUS` as a substitute for CAS. Scan consistency handles query visibility into the index; CAS handles the version condition of an individual document.
 
-### 7.3. Index quyết định chi phí truy vấn
+### 7.3. Indexes Determine Query Cost
 
-Ví dụ SQL++ để kiểm tra query plan:
+Example SQL++ to inspect the query plan:
 
 ```sql
 EXPLAIN
@@ -535,34 +535,34 @@ WHERE e.tenantId = "tenant-42"
   AND e.createdAtEpoch < 1760000000;
 ```
 
-Kiểm tra chỉ mục được chọn, số document quét, điều kiện filter và thời gian thực tế. Composite index `(tenantId, state, createdAtEpoch)` giúp thu hẹp các điều kiện bằng trước, sau đó là điều kiện phạm vi, nhưng workload có thể đòi index khác hoặc thêm type metadata. Cần so sánh query plan thực tế với dữ liệu và phân bố trường.
+Check the selected index, number of documents scanned, filter predicates, and actual duration. The composite index `(tenantId, state, createdAtEpoch)` narrows equality conditions first and then the range condition, though workloads may require different indexes or entity-type metadata fields. Compare actual query plans against real data and field distributions.
 
-Lưu ý: chỉ mục cho query xóa không có nghĩa thời gian xóa sẽ chỉ bằng thời gian đọc. Xóa hàng loạt còn tốn tài nguyên mutation, replication/durability và công tác cập nhật index.
+Note: having an index for the delete query does not mean delete duration will equal read duration. Bulk deletion also consumes mutation resources, replication/durability overhead, and index update work.
 
-## 8. Kết quả và lỗi: thiết kế hợp đồng rõ cho người gọi
+## 8. Results and Errors: Designing a Clear Contract for Callers
 
-| Trường hợp | `findByQuery` | `removeByQuery` |
+| Case | `findByQuery` | `removeByQuery` |
 | --- | --- | --- |
-| Không có match | `all()` trả danh sách rỗng | `all()` có thể trả danh sách kết quả rỗng |
-| Có nhiều match | `all()` trả nhiều entity | `all()` có thể xóa nhiều document, trả danh sách kết quả từng document |
-| Thiếu/chưa online index | Query Service có thể lỗi hoặc query không khả thi | Không thể giả định xóa sẽ hoàn thành; cần đánh giá lỗi và trạng thái |
-| Timeout | Truy vấn có thể chưa trả đủ kết quả | Trạng thái xóa có thể chưa chắc chắn, cần đối soát |
-| Có mutation đồng thời | Tập match có thể thay đổi theo scan consistency | Document có thể đổi/xóa giữa lúc chọn và xử lý |
-| Sai phạm vi tenant hoặc predicate | Có thể lộ dữ liệu của tenant khác | Có nguy cơ xóa dữ liệu tenant khác; cần chặn từ validation và authorization |
+| No matches | `all()` returns an empty list | `all()` may return an empty result list |
+| Multiple matches | `all()` returns multiple entities | `all()` may delete multiple documents, returning a result list per document |
+| Missing/offline index | Query Service may fail or query becomes infeasible | Cannot assume deletion completed; inspect errors and state |
+| Timeout | Query may not have returned all results | Deletion status may be uncertain; reconciliation required |
+| Concurrent mutations | Match set may vary by scan consistency | Documents may change/be deleted between selection and processing |
+| Wrong tenant scope or predicate | May expose another tenant's data | Risks deleting another tenant's data; must be blocked by validation and authorization |
 
-Không gộp mọi lỗi thành `Collections.emptyList()`; như vậy caller không phân biệt “không tìm thấy” với “không truy vấn được” hoặc “xóa thất bại”. Với bulk deletion, phải xử lý trạng thái không chắc chắn: truy vấn lại, phân loại loại lỗi và xác định chiến lược retry idempotent theo từng key khi cần.
+Do not collapse all errors into `Collections.emptyList()`; otherwise callers cannot distinguish "not found" from "unable to query" or "delete failed". For bulk deletion, handle uncertain states: re-query, classify error types, and define an idempotent per-key retry strategy when needed.
 
-Nếu hệ thống phải audit danh sách xóa, lưu các định danh document được nhắm tới cùng tenant, mốc thời gian, người/tác vụ phê duyệt, query version, số lượng và thời gian thực thi. Danh sách `RemoveResult` đơn thuần không thay thế nhật ký nghiệp vụ.
+If the system must audit deletions, record the targeted document identifiers along with tenant, timestamp, approving user/task, query version, count, and execution duration. A raw `RemoveResult` list alone does not replace a business audit log.
 
-## 9. Reactive API: cùng query, khác cách nhận kết quả
+## 9. Reactive API: Same Query, Different Way of Receiving Results
 
-Trong ứng dụng WebFlux hoặc pipeline Reactor, dùng `ReactiveCouchbaseOperations`. Các terminal không trả danh sách Java trực tiếp:
+In WebFlux applications or Reactor pipelines, use `ReactiveCouchbaseOperations`. The terminals do not return Java lists directly:
 
 - `findByQuery(...).matching(query).all()` → `Flux<TemporaryEventDocument>`.
 - `removeByQuery(...).matching(query).all()` → `Flux<RemoveResult>`.
-- `findByQuery(...).matching(query).count()` → `Mono<Long>` (xem API phiên bản sử dụng).
+- `findByQuery(...).matching(query).count()` → `Mono<Long>` (check the API of your version).
 
-Ví dụ:
+Example:
 
 ```java
 import com.couchbase.client.java.kv.RemoveResult;
@@ -597,7 +597,7 @@ public class ReactiveTemporaryEventCleaner {
     public Flux<RemoveResult> purgeApproved(
             String tenantId, long cutoffEpoch) {
 
-        // Caller bắt buộc phải hoàn thành xác thực/phê duyệt.
+        // Caller must have completed authentication/approval.
         Query query = Query.query(
                 QueryCriteria.where("tenantId").is(tenantId)
                         .and("state").is("PROCESSED")
@@ -610,81 +610,81 @@ public class ReactiveTemporaryEventCleaner {
 }
 ```
 
-Ví dụ reactive chỉ minh họa kiểu trả về và cú pháp; để dùng thực tế, áp dụng toàn bộ validation/authorization và retention policy như service imperative. Publisher được thực thi khi có subscriber; nếu subscribe lặp, câu xóa có thể được thực hiện lặp. Không gọi `block()` trên event-loop WebFlux, và không giả định có `Flux` là mặc nhiên có transaction nhiều document.
+The reactive example only illustrates return types and syntax; for real usage, apply full validation/authorization and retention policies just like the imperative service. Publishers execute upon subscription; if subscribed repeatedly, the delete command may run repeatedly. Do not call `block()` on a WebFlux event loop, and do not assume having a `Flux` automatically provides a multi-document transaction.
 
-## 10. Quan hệ với TTL, repository và lựa chọn API phù hợp
+## 10. Relationship with TTL, Repositories, and Choosing the Right API
 
-### TTL có thể thay thế tác vụ xóa định kỳ không?
+### Can TTL Replace Scheduled Cleanup Tasks?
 
-Nếu yêu cầu chỉ là “mỗi bản ghi tạm hết hạn sau X giờ”, **TTL tại lúc ghi** hoặc cấu hình expiry phù hợp thường đơn giản hơn truy vấn rồi xóa. TTL được Couchbase quản lý theo document; không phải một predicate SQL++ tùy ý.
+If the requirement is simply "each temporary record expires after X hours", **TTL at write time** or an appropriate expiry configuration is usually simpler than querying and deleting. TTL is managed per document by Couchbase; it is not an arbitrary SQL++ predicate.
 
-Nếu điều kiện phức tạp hơn như “đã `PROCESSED`, thuộc tenant A, quá 30 ngày, đã hoàn tất đối soát” thì TTL riêng có thể không diễn đạt đủ. Khi đó query + cleanup job hoặc mô hình chuyển trạng thái là lựa chọn đáng cân nhắc.
+If the condition is more complex—such as "`PROCESSED`, belongs to tenant A, older than 30 days, reconciliation completed"—then TTL alone cannot express it. In that case, a query + cleanup job or state-transition model is worth considering.
 
-| Nhu cầu | API phù hợp | Vì sao |
+| Need | Suitable API | Why |
 | --- | --- | --- |
-| Đã biết document ID | `findById`/`removeById` | KV nhanh, không cần index |
-| Đọc nhiều theo bộ lọc | `findByQuery` | Chủ động criteria, limit, consistency |
-| Xóa các document phù hợp predicate | `removeByQuery` | Diễn đạt thao tác xóa theo điều kiện |
-| Hết hạn tự động sau một khoảng thời gian | TTL/expiry khi ghi | Không cần job quét query đơn giản |
-| Xóa theo danh sách ID được duyệt và CAS | API KV kèm điều kiện CAS phù hợp | Kiểm soát danh sách cụ thể và version |
-| Nghiệp vụ cần tính nguyên tử nhiều document | Couchbase Transactions | Bảo vệ bất biến xuyên document |
-| CRUD và query cố định theo mô hình repository | `CouchbaseRepository` | Giao diện nghiệp vụ gọn, Spring Data quản lý implementation |
+| Document ID already known | `findById`/`removeById` | Fast KV, no index needed |
+| Reading many documents by filter | `findByQuery` | Explicit criteria, limit, consistency |
+| Deleting documents matching a predicate | `removeByQuery` | Expresses conditional deletion |
+| Automatic expiration after a period | TTL/expiry on write | Avoids simple query-and-scan jobs |
+| Deleting an approved list of IDs with CAS | KV API with appropriate CAS condition | Controls exact list and version |
+| Business logic requiring multi-document atomicity | Couchbase Transactions | Protects cross-document invariants |
+| Repository-style CRUD and fixed queries | `CouchbaseRepository` | Clean business interface, Spring Data manages implementation |
 
-**Repository và Template** có thể cùng tồn tại trong một ứng dụng. Template phù hợp khi cần xây query động hoặc tùy chọn cụ thể; không nhất thiết thay toàn bộ repository. Với API truy vấn SQL++ phức tạp hoặc tính năng SDK chưa được Template bao phủ, có thể dùng Couchbase Java SDK trực tiếp sau khi đánh giá chi phí mapping và quản lý connection.
+**Repositories and Template** can coexist in the same application. Template is suitable when building dynamic queries or needing specific options; it does not have to replace all repositories. For complex SQL++ APIs or SDK features not covered by Template, you can use the Couchbase Java SDK directly after evaluating mapping and connection-management costs.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-**Lỗi 1 — Nhầm `removeByQuery` với `removeById`.** Nếu biết ID, không cần query; xóa theo predicate có scope rộng hơn nhiều.
+**Mistake 1 — Confusing `removeByQuery` with `removeById`.** If the ID is known, no query is needed; predicate-based deletion has a much broader blast radius.
 
-**Lỗi 2 — Quên tenant filter.** Điều kiện chỉ có `state = PROCESSED` có thể xóa dữ liệu của mọi khách hàng trong collection. Áp dụng tenant từ context đã xác thực.
+**Mistake 2 — Forgetting the tenant filter.** A condition with only `state = PROCESSED` can delete every customer's data in the collection. Apply tenant from an authenticated context.
 
-**Lỗi 3 — Gọi `removeByQuery(...).all()` mà không truyền `matching`.** Có nguy cơ nhắm tới toàn bộ dữ liệu phù hợp với entity. Thiết kế API service bắt buộc truyền điều kiện không rỗng.
+**Mistake 3 — Calling `removeByQuery(...).all()` without passing `matching`.** Risks targeting all data matching the entity. Design service APIs to require non-empty criteria.
 
-**Lỗi 4 — Nghĩ `List<RemoveResult>` là danh sách entity đã xóa.** Kết quả thuộc SDK mutation, không phải entity payload hay nhật ký ID đầy đủ.
+**Mistake 4 — Thinking `List<RemoveResult>` is a list of deleted entities.** The results belong to SDK mutations, not entity payloads or a complete ID log.
 
-**Lỗi 5 — Dùng `limit(50)` trên preview rồi kết luận chỉ 50 bản ghi sẽ bị xóa.** Preview không khóa hoặc giới hạn tác vụ xóa tiếp theo.
+**Mistake 5 — Using `limit(50)` on preview and concluding only 50 records will be deleted.** Preview does not lock or constrain the subsequent delete task.
 
-**Lỗi 6 — Dùng `REQUEST_PLUS` như một transaction.** Consistency chờ index, không bảo vệ xung đột CAS hoặc tính nguyên tử nhiều document.
+**Mistake 6 — Treating `REQUEST_PLUS` like a transaction.** Consistency waits for indexes; it does not prevent CAS conflicts or provide multi-document atomicity.
 
-**Lỗi 7 — Không index hoặc index sai thứ tự trường.** Query có thể chậm hoặc lỗi. Đo với dữ liệu thật, kiểm tra `EXPLAIN` và trạng thái index.
+**Mistake 7 — Missing indexes or wrong field order in indexes.** Queries can be slow or fail. Measure with real data, check `EXPLAIN`, and inspect index status.
 
-**Lỗi 8 — Retry vô hạn sau timeout.** Xóa có thể đã thực hiện một phần; retry cần idempotency và đối soát.
+**Mistake 8 — Retrying indefinitely after timeouts.** Deletion may have partially executed; retries need idempotency and reconciliation.
 
-**Lỗi 9 — Đọc toàn bộ candidate vào RAM trước khi xóa.** Một tập lớn có thể làm cạn bộ nhớ, gây timeout. Chia lô theo ID và đặt giới hạn vận hành phù hợp.
+**Mistake 9 — Loading all candidates into RAM before deleting.** A large set can exhaust memory and cause timeouts. Batch by ID and set proper operational limits.
 
-**Lỗi 10 — Không phân biệt soft-delete và hard-delete.** Nếu cần phục hồi, audit hoặc duyệt thủ công, cập nhật trạng thái/timestamp trước khi xóa vật lý thường thích hợp hơn.
+**Mistake 10 — Failing to distinguish soft-delete from hard-delete.** If recovery, auditing, or manual review is required, updating a status/timestamp before physical deletion is usually more appropriate.
 
-## 12. Bài thực hành
+## 12. Hands-On Practice
 
-Chuẩn bị bucket `appdata`, scope `ingestion`, collection `temporary_events` và secondary index `idx_temp_event_cleanup`. Chỉ sử dụng dữ liệu thử nghiệm.
+Prepare bucket `appdata`, scope `ingestion`, collection `temporary_events`, and secondary index `idx_temp_event_cleanup`. Use test data only.
 
-1. **Seed dữ liệu:** Tạo ít nhất 8 document với hai `tenantId`, hai `state`, ba thời điểm `createdAtEpoch`. Đặt document ID phân biệt được từng bản ghi.
-2. **Query theo điều kiện:** Viết `findByQuery` tìm các document `PROCESSED` của tenant A trước một mốc thời gian; dùng `limit(3)` để xem mẫu. Xác nhận collection và số match.
-3. **Terminal:** So sánh `all()`, `count()`, `exists()` và `first()`. Thử `one()` khi thực tế có hai match để xem lỗi kích thước kết quả.
-4. **Index:** Chạy `EXPLAIN` và quan sát Query Service sử dụng index nào. Thử bổ sung điều kiện thời gian và so sánh query plan.
-5. **Dọn an toàn:** Gọi `removeByQuery` chỉ cho tenant A, `PROCESSED` và đủ tuổi. Đếm số `RemoveResult`; kiểm tra lại dữ liệu tenant B và trạng thái `PENDING` không bị thay đổi.
-6. **Consistency:** Viết document mới bằng KV rồi tìm ngay bằng SQL++; so sánh mức scan consistency mặc định với `REQUEST_PLUS`, ghi nhận latency.
-7. **Tranh chấp:** Trong một luồng, đổi `state` từ `PROCESSED` sang `PENDING`; trong luồng còn lại, thực thi cleanup. Quan sát rằng preview trước đó không bảo vệ khỏi race. Đề xuất giải pháp nếu nghiệp vụ yêu cầu chỉ xóa bản ghi chưa đổi.
-8. **Reactive:** Trả `Flux<TemporaryEventDocument>` cho preview và `Flux<RemoveResult>` cho cleanup trong môi trường thử nghiệm; kiểm tra thời điểm subscription thực sự thực thi tác vụ.
+1. **Seed data:** Create at least 8 documents with two `tenantId` values, two `state` values, and three `createdAtEpoch` timestamps. Give each record a distinguishable document ID.
+2. **Conditional query:** Write `findByQuery` to find `PROCESSED` documents for tenant A before a cutoff timestamp; use `limit(3)` to inspect a sample. Confirm the collection and match count.
+3. **Terminals:** Compare `all()`, `count()`, `exists()`, and `first()`. Try `one()` when there are actually two matches to see the result-size error.
+4. **Indexes:** Run `EXPLAIN` and observe which index the Query Service uses. Try adding a time condition and compare query plans.
+5. **Safe cleanup:** Call `removeByQuery` only for tenant A, `PROCESSED`, and old enough. Count the `RemoveResult` items; verify tenant B data and `PENDING` records are untouched.
+6. **Consistency:** Write a new document via KV and immediately query with SQL++; compare default scan consistency with `REQUEST_PLUS`, recording latency.
+7. **Contention:** In one thread, change `state` from `PROCESSED` to `PENDING`; in another thread, run cleanup. Observe that an earlier preview does not protect against the race. Propose a solution if business rules require deleting only unchanged records.
+8. **Reactive:** Return `Flux<TemporaryEventDocument>` for preview and `Flux<RemoveResult>` for cleanup in a test environment; observe when subscription actually executes the operation.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `findByQuery(...).all()` và `removeByQuery(...).all()` có kiểu kết quả khác nhau?
-2. Điều kiện nào trong predicate giúp không xóa tài liệu `PENDING` và không xóa tenant khác?
-3. Vì sao `count()` trước khi xóa không phải bảo đảm số document cuối cùng bị xóa?
-4. Khi document ID đã biết, vì sao nên chọn KV thay vì query?
-5. `REQUEST_PLUS` giải quyết vấn đề gì và không giải quyết được điều gì?
-6. Khi yêu cầu khôi phục hoặc rà soát trước khi dọn, nên ưu tiên soft-delete, TTL hay xóa bằng query?
+1. Why do `findByQuery(...).all()` and `removeByQuery(...).all()` have different return types?
+2. Which conditions in the predicate ensure `PENDING` documents and other tenants' data are not deleted?
+3. Why is `count()` before deletion not a guarantee of the final number of documents deleted?
+4. When a document ID is already known, why should KV be chosen over a query?
+5. What problem does `REQUEST_PLUS` solve and what does it not solve?
+6. When recovery or review before cleanup is required, should you prefer soft-delete, TTL, or query-based deletion?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
 - [Javadoc — CouchbaseOperations](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/CouchbaseOperations.html).
 - [Javadoc — ExecutableFindByQueryOperation](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ExecutableFindByQueryOperation.html).
-- [Javadoc — TerminatingFindByQuery (kiểu kết quả)](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ExecutableFindByQueryOperation.TerminatingFindByQuery.html).
+- [Javadoc — TerminatingFindByQuery (return types)](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ExecutableFindByQueryOperation.TerminatingFindByQuery.html).
 - [Javadoc — ExecutableRemoveByQueryOperation](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ExecutableRemoveByQueryOperation.html).
 - [Javadoc — TerminatingRemoveByQuery (List<RemoveResult>)](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ExecutableRemoveByQueryOperation.TerminatingRemoveByQuery.html).
 - [Javadoc — ReactiveRemoveByQueryOperation](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ReactiveRemoveByQueryOperation.html).
 - [Couchbase Server — Indexes](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html).
 
-> **Lưu ý về phiên bản và vận hành:** Các ví dụ phản ánh kiểu fluent API Spring Data Couchbase hiện đại, nhưng cần đối chiếu phiên bản dependency thực tế trước khi áp dụng. Bài này là tài liệu học kỹ thuật; trước khi đưa xóa hàng loạt vào production, phải có kiểm thử tích hợp, xác thực quyền, retention policy, phương án đối soát/khôi phục và giới hạn vận hành phù hợp.
+> **Note on versions and operations:** Examples reflect the modern Spring Data Couchbase fluent API style, but always verify against your actual dependency version before applying. This lesson is technical learning material; before deploying bulk deletion to production, you must have integration tests, authorization checks, retention policies, reconciliation/recovery plans, and proper operational limits.

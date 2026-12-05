@@ -1,31 +1,31 @@
-# `anonymous()` để biểu diễn request chưa đăng nhập theo cơ chế anonymous
+# `anonymous()` to Represent an Unauthenticated Request via the Anonymous Mechanism
 
-Trong kiểm thử bảo mật HTTP, câu hỏi quan trọng không chỉ là **người dùng có quyền gì**, mà còn là **điều gì xảy ra khi request không có người đăng nhập**. Với ứng dụng Servlet, `SecurityMockMvcRequestPostProcessors.anonymous()` của `spring-security-test` giúp gửi một request `MockMvc` dưới danh tính **vô danh**. Công cụ này đặc biệt hữu ích khi toàn bộ test đã được gán một người dùng mặc định nhưng một ca kiểm thử cần xác nhận endpoint từ chối hoặc cho phép khách chưa đăng nhập.
+In HTTP security testing, an important question is not only **what permissions a user has**, but also **what happens when a request has no logged-in user**. For Servlet applications, `SecurityMockMvcRequestPostProcessors.anonymous()` from `spring-security-test` lets you send a `MockMvc` request under an **anonymous** identity. This tool is especially useful when an entire test class or client has a default user assigned, yet a test case must confirm that an endpoint denies or permits unauthenticated visitors.
 
-Bài học nằm trong chương **Danh tính trên yêu cầu** của module `SPRING_SECURITY_TESTING`, nơi người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và các danh tính JWT/OAuth2/OIDC giả lập. Phạm vi bài này là cơ chế **anonymous authentication** trong Spring Security Servlet, cách dùng `anonymous()` ở cấp request, sự khác nhau giữa khách vô danh và người dùng đã xác thực, cùng các ca được phép/bị từ chối. Với ứng dụng Reactive, phần cuối trình bày hướng tiếp cận bằng `WebTestClient`.
+This lesson belongs to the **Request Identity** chapter of the `SPRING_SECURITY_TESTING` module, where learners verify authentication, authorization, and HTTP protection using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mocked JWT/OAuth2/OIDC identities. The scope of this lesson is the **anonymous authentication** mechanism in Servlet Spring Security, how to use `anonymous()` at the request level, the difference between an anonymous visitor and an authenticated user, and allowed/denied test cases. For Reactive applications, the final section presents the `WebTestClient` approach.
 
-## 1. Request vô danh trong Spring Security nghĩa là gì?
+## 1. What Does an Anonymous Request Mean in Spring Security?
 
-Trong ngôn ngữ nghiệp vụ, *anonymous request* là request đến từ khách **chưa đăng nhập**. Nó có thể cần truy cập một trang công khai, xem thông tin sản phẩm, hoặc bị chặn khi gọi API riêng tư. Spring Security có cơ chế *anonymous authentication* để biểu diễn loại request này một cách nhất quán trong luồng xử lý bảo mật.
+In business terms, an *anonymous request* comes from an **unauthenticated** visitor. It might need to access a public page, view product info, or be blocked when calling a private API. Spring Security uses *anonymous authentication* to represent this type of request consistently within the security processing flow.
 
-Trên Servlet stack, khi request không có `Authentication` từ cơ chế xác thực khác, `AnonymousAuthenticationFilter` thường đặt một `AnonymousAuthenticationToken` vào `SecurityContext`. Mặc định, token này thường có principal `anonymousUser` và authority `ROLE_ANONYMOUS`. Những giá trị đó là **biểu diễn nội bộ của khách chưa đăng nhập**, không phải chứng cứ người dùng đã xác minh danh tính.
+On the Servlet stack, when a request has no `Authentication` from another authentication mechanism, `AnonymousAuthenticationFilter` typically places an `AnonymousAuthenticationToken` into the `SecurityContext`. By default, this token usually carries the principal `anonymousUser` and the authority `ROLE_ANONYMOUS`. Those values are an **internal representation of an unauthenticated visitor**, not evidence that a user has verified an identity.
 
-Điểm dễ gây nhầm lẫn: `AnonymousAuthenticationToken.isAuthenticated()` có thể trả về `true` vì token được khởi tạo dưới dạng đã xác thực về mặt kỹ thuật. Tuy nhiên, các quy tắc `authenticated()`, `fullyAuthenticated()` và `anonymous()` sử dụng cách nhận diện anonymous của Spring Security, nên **anonymous vẫn không thỏa điều kiện người dùng đã đăng nhập**.
+A common point of confusion: `AnonymousAuthenticationToken.isAuthenticated()` can return `true` because the token is technically initialized as authenticated. However, the `authenticated()`, `fullyAuthenticated()`, and `anonymous()` rules use Spring Security's anonymous detection, so **an anonymous token still does not satisfy the authenticated user condition**.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Không có đăng nhập | Request không mang một danh tính người dùng được chấp nhận |
-| `AnonymousAuthenticationFilter` | Cấp biểu diễn anonymous trong `SecurityContext` khi phù hợp |
-| `AnonymousAuthenticationToken` | Token nội bộ đại diện khách vô danh, thường mang `ROLE_ANONYMOUS` |
-| `authenticated()` | Yêu cầu danh tính đã xác thực thực sự; anonymous không đạt |
-| `anonymous()` trong quy tắc truy cập | Chỉ cho phép khách được nhận diện là anonymous |
-| `anonymous()` trong `MockMvc.with(...)` | Chuẩn bị **request thử nghiệm** dưới trạng thái vô danh |
+| No login | Request carries no accepted user identity |
+| `AnonymousAuthenticationFilter` | Populates an anonymous representation in `SecurityContext` when appropriate |
+| `AnonymousAuthenticationToken` | Internal token representing an anonymous visitor, typically carrying `ROLE_ANONYMOUS` |
+| `authenticated()` | Requires a genuinely authenticated identity; anonymous does not qualify |
+| `anonymous()` in access rules | Allows only visitors identified as anonymous |
+| `anonymous()` in `MockMvc.with(...)` | Prepares a **test request** in an anonymous state |
 
-Cần phân biệt hai API cùng tên `anonymous()`: `authorizeHttpRequests(...).requestMatchers(...).anonymous()` là **quy tắc cấp quyền**; còn `SecurityMockMvcRequestPostProcessors.anonymous()` là **cách tạo request để thử quy tắc đó**.
+Distinguish two APIs sharing the name `anonymous()`: `authorizeHttpRequests(...).requestMatchers(...).anonymous()` is an **authorization rule**, whereas `SecurityMockMvcRequestPostProcessors.anonymous()` is a **way to construct a request to test that rule**.
 
-## 2. Cú pháp `SecurityMockMvcRequestPostProcessors.anonymous()`
+## 2. Syntax of `SecurityMockMvcRequestPostProcessors.anonymous()`
 
-API nằm trong package `org.springframework.security.test.web.servlet.request`:
+The API resides in package `org.springframework.security.test.web.servlet.request`:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -33,79 +33,79 @@ import static org.springframework.security.test.web.servlet.request
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Giả định /api/public là endpoint được phép truy cập công khai.
+// Assumes /api/public is a publicly accessible endpoint.
 mockMvc.perform(get("/api/public").with(anonymous()))
        .andExpect(status().isOk());
 ```
 
-`anonymous()` là một `RequestPostProcessor` được áp dụng bằng `.with(...)` khi tạo `MockMvc` request. Nó bảo đảm request được xử lý **không theo người dùng đã đăng nhập** của các cấu hình test mặc định. Trong luồng có Spring Security filter chain, hệ thống có thể tạo `AnonymousAuthenticationToken` cho request đó bằng cơ chế anonymous đang bật.
+`anonymous()` is a `RequestPostProcessor` applied with `.with(...)` when building a `MockMvc` request. It ensures the request is processed **without the authenticated user** from default test configurations. In a flow running the Spring Security filter chain, the system can create an `AnonymousAuthenticationToken` for that request using the active anonymous mechanism.
 
-Điểm quan trọng của phạm vi tác động:
+Key points about scope of impact:
 
-- `.with(anonymous())` tác động lên **request được tạo cho lần `perform(...)` ấy**; không đăng xuất người dùng thật, không xóa tài khoản và không ghi session production.
-- Nó hữu ích khi `MockMvc` có `defaultRequest(...with(user(...)))` hoặc test đã có `@WithMockUser` nhưng muốn một request cố ý vô danh.
-- Nếu request không được gán sẵn danh tính nào và không có session/context lưu trước đó, việc không thêm `.with(user(...))` có thể đã đủ để thử anonymous. Viết `.with(anonymous())` giúp ý định rõ ràng và tránh phụ thuộc ngầm vào fixture.
-- Nó **không** gọi endpoint logout và cũng không kiểm chứng việc vô hiệu hóa cookie, session hay token sau logout; các hành vi đó cần ca kiểm thử riêng.
+- `.with(anonymous())` affects **only the request built for that `perform(...)` call**; it does not log out a real user, delete an account, or write to a production session.
+- It is useful when `MockMvc` has `defaultRequest(...with(user(...)))` or a test has `@WithMockUser` but one request should intentionally be anonymous.
+- If a request has no pre-assigned identity and no previously stored session/context, omitting `.with(user(...))` may already test anonymous access. Writing `.with(anonymous())` makes the intent explicit and avoids implicit dependence on test fixtures.
+- It **does not** call a logout endpoint and does not verify cookie, session, or token invalidation after logout; those behaviors require separate test cases.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ```mermaid
 flowchart LR
-    A["GET /api/private với .with(anonymous())"] --> B["MockMvc tạo request vô danh"]
+    A["GET /api/private with .with(anonymous())"] --> B["MockMvc builds anonymous request"]
     B --> C["Spring Security filter chain"]
-    C --> D["AnonymousAuthenticationFilter nếu được bật"]
-    D --> E{"Quy tắc truy cập"}
-    E -->|permitAll hoặc anonymous| F["Cho phép vào controller"]
-    E -->|authenticated hoặc role bắt buộc| G["AuthenticationEntryPoint / Từ chối"]
+    C --> D["AnonymousAuthenticationFilter if enabled"]
+    D --> E{"Access rule"}
+    E -->|permitAll or anonymous| F["Proceeds to controller"]
+    E -->|authenticated or required role| G["AuthenticationEntryPoint / Denied"]
 ```
 
-Đây là mô hình cho một ứng dụng được cấu hình đúng, không phải cam kết mọi dự án sẽ có cùng mã HTTP hay chính xác cùng một chuỗi filter.
+This illustrates the model for a properly configured application, not a guarantee that every project produces the exact same HTTP status code or identical filter chain.
 
-## 3. Khác biệt giữa anonymous và người dùng có tên `anonymousUser`
+## 3. Difference Between Anonymous and a User Named `anonymousUser`
 
-Không nên dùng `user("anonymousUser")` để giả lập khách chưa đăng nhập:
+Do not use `user("anonymousUser")` to simulate an unauthenticated visitor:
 
 ```java
-// ĐÚNG: request vô danh theo Spring Security Test.
+// CORRECT: anonymous request according to Spring Security Test.
 mockMvc.perform(get("/api/private").with(anonymous()));
 
-// SAI nếu mục đích là khách chưa đăng nhập:
-// tạo danh tính đã xác thực, username chỉ tình cờ là "anonymousUser".
+// WRONG if the goal is an unauthenticated visitor:
+// creates an authenticated identity whose username merely happens to be "anonymousUser".
 mockMvc.perform(get("/api/private").with(user("anonymousUser")));
 ```
 
-`user("anonymousUser")` của Spring Security Test thường sinh một `UsernamePasswordAuthenticationToken` đã xác thực (với quyền mặc định `ROLE_USER`). Chính **kiểu authentication và việc Spring Security nhận diện anonymous**, chứ không phải chuỗi username, quyết định request có được xem là khách vô danh hay không.
+`user("anonymousUser")` in Spring Security Test normally creates an authenticated `UsernamePasswordAuthenticationToken` (with the default `ROLE_USER` authority). It is **the authentication type and Spring Security's anonymous recognition**, not the username string, that determines whether a request is treated as an anonymous visitor.
 
-Tương tự, một người đã đăng nhập nhưng có authority tên `ROLE_ANONYMOUS` không tự động trở thành anonymous. Hãy ưu tiên dùng quy tắc `anonymous()` thay vì dựa vào chuỗi authority hoặc tên principal để mô tả chính sách “chỉ khách chưa đăng nhập”.
+Likewise, an authenticated user who holds an authority named `ROLE_ANONYMOUS` does not automatically become anonymous. Prefer the `anonymous()` rule instead of relying on an authority string or principal name to express a "guests only" policy.
 
-Trong thực tế, ở một số điểm kiểm tra, `SecurityContextHolder.getContext().getAuthentication()` của anonymous request **không nhất thiết bằng `null`**. Do đó, đoạn kiểm tra `authentication != null` trong mã nghiệp vụ không đủ để kết luận đã đăng nhập. Hãy dùng chính sách authorization của Spring Security hoặc `AuthenticationTrustResolver` khi cần phân biệt anonymous với authentication thực sự.
+In practice, at certain checkpoints `SecurityContextHolder.getContext().getAuthentication()` for an anonymous request is **not necessarily `null`**. Therefore, checking `authentication != null` in business code is insufficient to conclude a user is logged in. Use Spring Security's authorization policies or `AuthenticationTrustResolver` when distinguishing anonymous access from real authentication.
 
-## 4. Các chính sách truy cập cần kiểm chứng
+## 4. Access Policies to Verify
 
-Khi thiết kế ma trận kiểm thử, nên phân biệt các trường hợp sau:
+When designing a test matrix, distinguish the following cases:
 
-| Quy tắc | Khách vô danh | Người dùng đã đăng nhập | Mục đích điển hình |
+| Rule | Anonymous visitor | Logged-in user | Typical purpose |
 | --- | --- | --- | --- |
-| `permitAll()` | Được phép | Được phép | Trang công khai, tài liệu hướng dẫn |
-| `authenticated()` | Bị yêu cầu xác thực | Được phép nếu không có hạn chế khác | Hồ sơ cá nhân |
-| `hasRole("ADMIN")` | Bị yêu cầu xác thực | Chỉ người có `ROLE_ADMIN` được phép | Quản trị |
-| `anonymous()` | Được phép | Bị từ chối | Một số trang chỉ dành cho khách chưa đăng nhập |
-| `denyAll()` | Bị từ chối | Bị từ chối | Đường dẫn chưa mở |
+| `permitAll()` | Allowed | Allowed | Public pages, documentation |
+| `authenticated()` | Challenged for authentication | Allowed if no other restriction | Personal profile |
+| `hasRole("ADMIN")` | Challenged for authentication | Allowed only with `ROLE_ADMIN` | Administration |
+| `anonymous()` | Allowed | Denied | Pages intended exclusively for unauthenticated visitors |
+| `denyAll()` | Denied | Denied | Unexposed routes |
 
-Các kết quả *được phép/bị từ chối* là kết luận về chính sách; chúng **không tự xác định mã HTTP**. Với HTTP Basic, anonymous gọi endpoint yêu cầu đăng nhập thường nhận `401 Unauthorized`; với form login thường có thể nhận `302 Redirect` đến trang đăng nhập. Người dùng đã đăng nhập nhưng thiếu quyền thường nhận `403 Forbidden`. `AuthenticationEntryPoint` và `AccessDeniedHandler` của ứng dụng quyết định phản hồi cụ thể.
+The *allowed/denied* outcomes are policy conclusions; they **do not by themselves determine the HTTP status code**. With HTTP Basic, an anonymous call to an endpoint requiring login typically receives `401 Unauthorized`; with form login, it often receives a `302 Redirect` to the login page. An authenticated user lacking permission typically receives `403 Forbidden`. The application's `AuthenticationEntryPoint` and `AccessDeniedHandler` determine the exact response.
 
-Một trang chỉ cho anonymous truy cập không đồng nghĩa một trang công khai: `permitAll()` cho phép cả khách và người đã đăng nhập; `anonymous()` chủ động từ chối người đã xác thực.
+A page restricted to anonymous access is not the same as a public page: `permitAll()` permits both guests and logged-in users; `anonymous()` actively denies authenticated users.
 
-## 5. Ví dụ ứng dụng: trang công khai, hồ sơ, quản trị và trang dành cho khách
+## 5. Sample Application: Public, Profile, Admin, and Guest-Only Endpoints
 
-Giả sử ứng dụng Spring Boot Servlet có bốn endpoint:
+Suppose a Servlet Spring Boot application has four endpoints:
 
-- `GET /api/public`: mọi người đều được xem.
-- `GET /api/guest-only`: chỉ khách chưa đăng nhập được xem.
-- `GET /api/me`: yêu cầu đăng nhập.
-- `GET /api/admin`: chỉ người dùng có role `ADMIN` được xem.
+- `GET /api/public`: everyone can view.
+- `GET /api/guest-only`: only unauthenticated visitors can view.
+- `GET /api/me`: requires authentication.
+- `GET /api/admin`: only users with role `ADMIN` can view.
 
-Một cấu hình Spring Security 6 có thể viết như sau:
+A Spring Security 6 configuration can be written as follows:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -137,7 +137,7 @@ class AnonymousDemoSecurityConfig {
 }
 ```
 
-Các controller đơn giản để quan sát kết quả:
+Simple controllers to observe the results:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -169,9 +169,9 @@ class AnonymousDemoController {
 }
 ```
 
-Ở ví dụ này, ta chủ động bật HTTP Basic nên request vô danh tới endpoint riêng tư dự kiến nhận `401`. Controller `me(...)` chỉ chạy nếu filter chain chấp nhận request; việc đọc `Authentication.getName()` ở đó không phải cách kiểm tra password.
+In this example, we intentionally enable HTTP Basic so anonymous requests to private endpoints are expected to receive `401`. The `me(...)` controller only runs if the filter chain accepts the request; reading `Authentication.getName()` there is not a way of checking passwords.
 
-Để viết test cần dependency `spring-security-test` trong test scope:
+Writing the tests requires the `spring-security-test` dependency in test scope:
 
 ```xml
 <dependency>
@@ -181,9 +181,9 @@ class AnonymousDemoController {
 </dependency>
 ```
 
-## 6. Kiểm thử bằng `MockMvc`: kết quả cho anonymous và người dùng đã xác thực
+## 6. Testing with `MockMvc`: Results for Anonymous and Authenticated Users
 
-Với Spring Boot và lớp cấu hình/controller đã được đăng ký trong application context, dùng `@SpringBootTest` và `@AutoConfigureMockMvc` để tạo `MockMvc` có Spring Security filter chain.
+With Spring Boot and the configuration/controller registered in the application context, use `@SpringBootTest` and `@AutoConfigureMockMvc` to obtain a `MockMvc` wired with the Spring Security filter chain.
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -230,7 +230,7 @@ class AnonymousRequestSecurityTest {
     @Test
     void anonymousCannotReadAdminEndpoint() throws Exception {
         mockMvc.perform(get("/api/admin").with(anonymous()))
-            .andExpect(status().isUnauthorized()); // Yêu cầu xác thực trước
+            .andExpect(status().isUnauthorized()); // Authentication required first
     }
 
     @Test
@@ -265,26 +265,26 @@ class AnonymousRequestSecurityTest {
 }
 ```
 
-Ma trận kết quả dự kiến **với chính cấu hình HTTP Basic ở trên**:
+Expected result matrix **for this exact HTTP Basic configuration above**:
 
-| Request | Danh tính test | Kết quả | Vì sao? |
+| Request | Test identity | Result | Why? |
 | --- | --- | --- | --- |
 | `GET /api/public` | `anonymous()` | `200` | `permitAll()` |
-| `GET /api/guest-only` | `anonymous()` | `200` | Phù hợp chính sách `anonymous()` |
-| `GET /api/me` | `anonymous()` | `401` | Cần xác thực |
-| `GET /api/admin` | `anonymous()` | `401` | Cần xác thực trước khi xét role |
-| `GET /api/guest-only` | `user("alice")` | `403` | Chỉ khách vô danh được truy cập |
-| `GET /api/me` | `user("alice").roles("USER")` | `200` | Đã xác thực |
-| `GET /api/admin` | `user("alice").roles("USER")` | `403` | Thiếu `ROLE_ADMIN` |
-| `GET /api/admin` | `user("root").roles("ADMIN")` | `200` | Có `ROLE_ADMIN` |
+| `GET /api/guest-only` | `anonymous()` | `200` | Matches `anonymous()` policy |
+| `GET /api/me` | `anonymous()` | `401` | Authentication required |
+| `GET /api/admin` | `anonymous()` | `401` | Authentication required before role evaluation |
+| `GET /api/guest-only` | `user("alice")` | `403` | Only anonymous visitors are permitted |
+| `GET /api/me` | `user("alice").roles("USER")` | `200` | Authenticated |
+| `GET /api/admin` | `user("alice").roles("USER")` | `403` | Missing `ROLE_ADMIN` |
+| `GET /api/admin` | `user("root").roles("ADMIN")` | `200` | Holds `ROLE_ADMIN` |
 
-Lưu ý cách phân tích nguyên nhân: một request anonymous tới trang quản trị nhận `401` trong cấu hình HTTP Basic vì **chưa xác thực**, trong khi một người dùng đã xác thực thiếu role nhận `403` vì **không đủ quyền**. Sự khác biệt này là trọng tâm của kiểm thử các trường hợp được phép hoặc bị từ chối.
+Notice how to analyze the cause: an anonymous request to the admin page receives `401` under HTTP Basic because it is **unauthenticated**, whereas an authenticated user missing the role receives `403` because of **insufficient authority**. This distinction is central to testing allowed and denied cases.
 
-Nếu thêm form login hay một `AuthenticationEntryPoint` tùy chỉnh, cần cập nhật assertions theo phản hồi thực tế, thay vì mặc định mọi anonymous request đều trả `401`.
+If form login or a custom `AuthenticationEntryPoint` is added, update assertions to match the actual response instead of assuming every anonymous request returns `401`.
 
-## 7. Vì sao cần tích hợp security filter chain với `MockMvc`?
+## 7. Why Must the Security Filter Chain Be Integrated with `MockMvc`?
 
-Một điều kiện quan trọng của bài kiểm thử là request phải đi qua cấu hình bảo mật dự định áp dụng. `@AutoConfigureMockMvc` trong Spring Boot thường bật các filter của ứng dụng, nhưng nếu tự khởi tạo `MockMvc` cần gắn Spring Security rõ ràng:
+A key condition of the test is that requests pass through the intended security configuration. `@AutoConfigureMockMvc` in Spring Boot normally enables the application's filters, but if constructing `MockMvc` manually you must attach Spring Security explicitly:
 
 ```java
 import static org.springframework.security.test.web.servlet.setup
@@ -296,15 +296,15 @@ MockMvc mockMvc = MockMvcBuilders
     .build();
 ```
 
-Nếu chỉ sử dụng `MockMvcBuilders.standaloneSetup(controller)` mà không gắn security filter chain, kết quả `200` của trang riêng tư có thể chỉ phản ánh controller đã chạy mà chưa kiểm chứng bảo mật HTTP. Tương tự, `@AutoConfigureMockMvc(addFilters = false)` không phù hợp để khẳng định rule `authenticated()` hoặc `hasRole(...)` đang hoạt động.
+If you only use `MockMvcBuilders.standaloneSetup(controller)` without attaching the security filter chain, a `200` on a private endpoint may simply show that the controller ran without verifying HTTP security. Similarly, `@AutoConfigureMockMvc(addFilters = false)` is unsuitable for confirming that `authenticated()` or `hasRole(...)` rules are active.
 
-`anonymous()` giúp chuẩn bị trạng thái request; **filter chain và authorization rules mới quyết định cho phép hay từ chối**. Khi cần xác minh toàn bộ cơ chế anonymous trong ứng dụng, giữ cấu hình filter chain tương đương production, bao gồm cả cách xử lý exception và entry point.
+`anonymous()` prepares the request state; **the filter chain and authorization rules decide whether to allow or deny**. When you need to verify the full anonymous mechanism in the application, keep the filter chain configuration aligned with production, including exception handling and the entry point.
 
-## 8. Dùng `anonymous()` để ghi đè danh tính đã chuẩn bị sẵn trong test
+## 8. Using `anonymous()` to Override a Pre-Configured Identity in Tests
 
-Đây là một trong những lý do thực tế nhất để gọi `.with(anonymous())`. Giả sử phần lớn test của một controller dùng người dùng mặc định, nhưng vẫn cần một ca xác nhận khách chưa đăng nhập không được gọi API riêng tư.
+This is one of the most practical reasons to call `.with(anonymous())`. Suppose most tests for a controller use a default user, yet you still need a test confirming that an unauthenticated visitor cannot call a private API.
 
-### Ghi đè người dùng mặc định trong `MockMvc` builder
+### Overriding the default user in the `MockMvc` builder
 
 ```java
 MockMvc mockMvc = MockMvcBuilders
@@ -313,18 +313,18 @@ MockMvc mockMvc = MockMvcBuilders
     .apply(springSecurity())
     .build();
 
-// Dùng người dùng được gán mặc định.
+// Uses the default assigned user.
 mockMvc.perform(get("/api/me"))
        .andExpect(status().isOk());
 
-// Riêng request này chủ động là khách chưa đăng nhập.
+// This specific request is explicitly unauthenticated.
 mockMvc.perform(get("/api/me").with(anonymous()))
        .andExpect(status().isUnauthorized());
 ```
 
-Ở đây `defaultRequest(...)` chỉ là fixture của `MockMvc`; không chứng minh một session đăng nhập có tồn tại trên trình duyệt. `.with(anonymous())` cho phép kiểm thử phản hồi khi request không có danh tính từ fixture đó.
+Here `defaultRequest(...)` is only a `MockMvc` test fixture; it does not prove a browser login session exists. `.with(anonymous())` lets you test the response when the request does not carry the identity from that fixture.
 
-### Ghi đè `@WithMockUser` của phương thức test
+### Overriding `@WithMockUser` on a test method
 
 ```java
 import org.springframework.security.test.context.support.WithMockUser;
@@ -333,19 +333,19 @@ import org.springframework.security.test.context.support.WithMockUser;
 @WithMockUser(username = "alice", roles = "USER")
 void testBothAuthenticatedAndAnonymousRequests() throws Exception {
 
-    // Request sử dụng SecurityContext được @WithMockUser thiết lập.
+    // Request uses the SecurityContext set up by @WithMockUser.
     mockMvc.perform(get("/api/me"))
            .andExpect(status().isOk());
 
-    // Request kế tiếp chủ động ở trạng thái anonymous.
+    // Next request is explicitly in an anonymous state.
     mockMvc.perform(get("/api/me").with(anonymous()))
            .andExpect(status().isUnauthorized());
 }
 ```
 
-`@WithMockUser` chuẩn bị `SecurityContext` ở **cấp phương thức/lớp test** thông qua Spring Security Test, còn `.with(anonymous())` diễn đạt chủ đích ở **cấp request**. Điều này giúp cùng một phương thức kiểm tra cả kết quả được phép và bị từ chối. Cần tích hợp `MockMvc` và Spring Security đúng cách để context giả lập được sử dụng trong từng request.
+`@WithMockUser` prepares the `SecurityContext` at **test method/class level** through Spring Security Test, whereas `.with(anonymous())` expresses intent at **request level**. This allows a single method to verify both permitted and denied outcomes. `MockMvc` and Spring Security must be integrated properly so the mocked context is applied to each request.
 
-Ngoài ra còn có `@WithAnonymousUser` dành cho trường hợp muốn đặt trạng thái vô danh ở **cấp test method/class** thay vì mỗi lần gọi `perform(...)`:
+There is also `@WithAnonymousUser` for setting the anonymous state at **test method/class level** instead of per `perform(...)` call:
 
 ```java
 import org.springframework.security.test.context.support.WithAnonymousUser;
@@ -358,59 +358,59 @@ void guestCannotReadProfile() throws Exception {
 }
 ```
 
-`@WithAnonymousUser` và `.with(anonymous())` có mục đích gần nhau nhưng khác **phạm vi cấu hình**. Chọn cách diễn đạt rõ nhất tình huống cần kiểm chứng.
+`@WithAnonymousUser` and `.with(anonymous())` serve closely related purposes but differ in **configuration scope**. Choose whichever expresses the scenario being verified most clearly.
 
-## 9. Những hiểu lầm thường gặp về anonymous authentication
+## 9. Common Misconceptions About Anonymous Authentication
 
-### Hiểu lầm 1: “Có `AnonymousAuthenticationToken` tức là người dùng đã đăng nhập”
+### Misconception 1: "Having an `AnonymousAuthenticationToken` means the user is logged in"
 
-Token anonymous là biểu diễn kỹ thuật để các thành phần Spring Security có thể xử lý nhất quán. Không thể lấy `Authentication.isAuthenticated() == true` làm tiêu chí duy nhất cho đăng nhập nếu token có thể là anonymous. Các rule `authenticated()` và `anonymous()` đã xử lý khác biệt này bằng cơ chế nhận diện anonymous của framework.
+An anonymous token is a technical representation so Spring Security components can process requests uniformly. You cannot rely on `Authentication.isAuthenticated() == true` as the sole check for login if the token can be anonymous. The `authenticated()` and `anonymous()` rules already handle this distinction using the framework's anonymous detection.
 
-### Hiểu lầm 2: “Không gọi `with(user(...))` luôn chắc chắn là anonymous”
+### Misconception 2: "Omitting `with(user(...))` is always guaranteed to be anonymous"
 
-Nếu test có `@WithMockUser`, `@WithUserDetails`, `defaultRequest(...)`, session hoặc cấu hình khôi phục `SecurityContext`, một request không có `.with(user(...))` vẫn có thể nhận danh tính đã chuẩn bị sẵn. Dùng `.with(anonymous())` ở request muốn kiểm tra sẽ cho người đọc thấy chủ đích và giảm rủi ro phụ thuộc vào fixture.
+If a test has `@WithMockUser`, `@WithUserDetails`, `defaultRequest(...)`, a session, or configuration restoring a `SecurityContext`, a request without `.with(user(...))` can still pick up a pre-configured identity. Calling `.with(anonymous())` on the request under test shows clear intent and reduces accidental dependence on fixtures.
 
-### Hiểu lầm 3: “`user("anonymousUser")` tương đương `anonymous()`”
+### Misconception 3: "`user("anonymousUser")` is equivalent to `anonymous()`"
 
-Sai. `user("anonymousUser")` gán một principal đã xác thực có tên đúng bằng chuỗi đó. Muốn request vô danh, dùng `.with(anonymous())` hoặc một cấu hình test anonymous phù hợp.
+False. `user("anonymousUser")` assigns an authenticated principal whose username literally equals that string. For an anonymous request, use `.with(anonymous())` or an appropriate anonymous test configuration.
 
-### Hiểu lầm 4: “Anonymous bị `403` thì chắc chắn rule phân quyền hoạt động”
+### Misconception 4: "An anonymous `403` guarantees the authorization rule is working"
 
-`403` cũng có thể do **CSRF** ở các phương thức thay đổi trạng thái như `POST`, `PUT`, `PATCH` và `DELETE`. Nếu đang kiểm tra role/authority, cung cấp CSRF token hợp lệ khi cấu hình yêu cầu, ví dụ `.with(anonymous()).with(csrf())`, rồi phân biệt rõ lý do từ chối. Một endpoint công khai cho phép `permitAll()` cũng **không tự động miễn kiểm tra CSRF**.
+A `403` can also come from **CSRF** on state-changing HTTP methods like `POST`, `PUT`, `PATCH`, and `DELETE`. When testing role/authority rules, supply a valid CSRF token if required by the configuration—for example `.with(anonymous()).with(csrf())`—and clearly distinguish the cause of denial. Even a public endpoint configured with `permitAll()` is **not automatically exempt from CSRF checks**.
 
 ```java
 import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.csrf;
 
-// Minh họa: chỉ áp dụng khi endpoint POST được cấu hình trong ứng dụng.
-// Tách riêng kiểm tra chính sách truy cập và kiểm tra CSRF.
+// Illustration: applies only when the POST endpoint is configured in the app.
+// Separate access policy testing from CSRF testing.
 mockMvc.perform(post("/api/feedback")
         .with(anonymous())
         .with(csrf()));
 ```
 
-Nếu ứng dụng tắt CSRF hoặc loại trừ endpoint đó khỏi bảo vệ, thêm hoặc thiếu token có thể không làm thay đổi kết quả. Cần dựa vào cấu hình thực tế để diễn giải kết quả.
+If the application disables CSRF or excludes that endpoint from protection, adding or omitting a token may not change the outcome. Always interpret results against the actual configuration.
 
-### Hiểu lầm 5: “`anonymous()` đã kiểm chứng được chức năng đăng xuất”
+### Misconception 5: "`anonymous()` verifies logout functionality"
 
-`anonymous()` tạo điều kiện đầu vào cho một request. Nó không kiểm tra endpoint logout có invalidate session, xóa cookie, xóa `SecurityContext` khỏi repository hoặc thu hồi token hay không. Với nghiệp vụ logout, cần mô phỏng quá trình đăng nhập, gọi logout, rồi kiểm tra request tiếp theo không còn được phép dùng trạng thái xác thực cũ.
+`anonymous()` sets the input state for a single request. It does not check whether a logout endpoint invalidates a session, clears cookies, removes the `SecurityContext` from a repository, or revokes tokens. For logout behavior, simulate logging in, invoke logout, and then verify that a subsequent request can no longer use the prior authenticated state.
 
-### Hiểu lầm 6: “Mã HTTP luôn cố định cho mọi ứng dụng”
+### Misconception 6: "The HTTP status code is always the same across all applications"
 
-Mã phản hồi phụ thuộc security configuration: HTTP Basic thường `401` với khách chưa đăng nhập, form login thường chuyển hướng `302`, API có entry point tùy chỉnh có thể trả JSON lỗi. Với request đã xác thực nhưng bị chặn bởi authorization rule, `403` là kết quả điển hình. Một số endpoint có chính sách xử lý lỗi riêng; test phải kiểm tra hợp đồng thực tế của hệ thống.
+The response code depends on the security configuration: HTTP Basic usually returns `401` to unauthenticated visitors, form login usually redirects with `302`, and an API with a custom entry point may return a JSON error. For an authenticated request blocked by an authorization rule, `403` is typical. Some endpoints use custom error handling policies; tests must verify the system's real contract.
 
-## 10. Anonymous ở Servlet khác gì Reactive?
+## 10. How Does Anonymous Differ Between Servlet and Reactive?
 
-`SecurityMockMvcRequestPostProcessors.anonymous()` dành cho `MockHttpServletRequest` trong `MockMvc`. Với ứng dụng WebFlux, `WebTestClient` sử dụng một bộ hỗ trợ kiểm thử khác, chẳng hạn `SecurityMockServerConfigurers.springSecurity()`, `mockUser()` và `mockJwt()` thông qua `mutateWith(...)`.
+`SecurityMockMvcRequestPostProcessors.anonymous()` targets `MockHttpServletRequest` in `MockMvc`. For WebFlux applications, `WebTestClient` uses a different test support suite, such as `SecurityMockServerConfigurers.springSecurity()`, `mockUser()`, and `mockJwt()` via `mutateWith(...)`.
 
-Ví dụ chủ yếu để phân biệt API:
+Example mainly to contrast the APIs:
 
 ```java
 // Servlet / MockMvc:
 mockMvc.perform(get("/api/me").with(anonymous()));
 
-// Reactive / WebTestClient: cấu hình Spring Security cho client;
-// thực hiện request không có mockUser()/mockJwt() khi cần mô phỏng khách vô danh.
+// Reactive / WebTestClient: configure Spring Security on the client;
+// perform a request without mockUser()/mockJwt() to simulate an anonymous visitor.
 WebTestClient securedClient = WebTestClient
     .bindToApplicationContext(context)
     .apply(SecurityMockServerConfigurers.springSecurity())
@@ -420,22 +420,22 @@ WebTestClient securedClient = WebTestClient
 securedClient.get()
     .uri("/api/me")
     .exchange()
-    .expectStatus().isUnauthorized(); // Tùy cơ chế entry point
+    .expectStatus().isUnauthorized(); // Depends on entry point mechanism
 ```
 
-Ở WebFlux, hãy đảm bảo client không được gắn danh tính giả lập mặc định hoặc context xác thực từ setup trước đó, rồi gửi request qua WebFlux security chain. Chú ý cấu hình security và cách xử lý phản hồi thực tế cũng quyết định mã `401`/`403` hoặc redirect.
+In WebFlux, make sure the client does not carry a default mocked identity or authenticated context from prior setup, then send the request through the WebFlux security chain. Note that the actual security configuration and response handling also determine whether the status is `401`/`403` or a redirect.
 
-Các kiểm thử JWT/OAuth2/OIDC cũng có khác biệt tương tự: `jwt()`, `oauth2Login()` và `oidcLogin()` của Servlet mô phỏng **người dùng đã xác thực** thuộc các loại principal đặc thù. Chúng không thay thế ca vô danh để khẳng định endpoint được bảo vệ trước request **không có danh tính**.
+JWT/OAuth2/OIDC tests share a similar distinction: Servlet `jwt()`, `oauth2Login()`, and `oidcLogin()` simulate **authenticated users** with specialized principal types. They do not replace an anonymous case for proving that an endpoint is protected against requests **with no identity**.
 
-## 11. Bài luyện tập: ma trận anonymous và role
+## 11. Practice Exercise: Anonymous and Role Matrix
 
-Cho hệ thống có bốn endpoint `GET /catalog` (`permitAll`), `GET /welcome/guest` (`anonymous`), `GET /orders` (`authenticated`) và `GET /admin/orders` (`hasRole("ADMIN")`). Hãy thiết kế test với ba loại request: `anonymous()`, `user("customer").roles("USER")` và `user("admin").roles("ADMIN")`.
+Given a system with four endpoints `GET /catalog` (`permitAll`), `GET /welcome/guest` (`anonymous`), `GET /orders` (`authenticated`), and `GET /admin/orders` (`hasRole("ADMIN")`), design tests with three request types: `anonymous()`, `user("customer").roles("USER")`, and `user("admin").roles("ADMIN")`.
 
-1. Viết ma trận cho phép/bị từ chối của **12 tổ hợp** endpoint và danh tính; sau đó ghi mã HTTP dự kiến với cấu hình HTTP Basic.
-2. Viết assertions cho trường hợp anonymous được xem catalog và trang guest, nhưng phải xác thực trước khi xem orders.
-3. Kiểm chứng người dùng `USER` đã đăng nhập không được xem guest-only và không được mở admin orders.
-4. Thiết lập `defaultRequest(...with(user("customer")))` rồi dùng `with(anonymous())` để chứng minh ca kiểm thử anonymous vẫn bị từ chối ở `/orders`.
-5. Thay HTTP Basic bằng form login; cập nhật kỳ vọng response của anonymous ở endpoint riêng tư và giải thích vai trò của `AuthenticationEntryPoint`.
-6. Nếu thêm `POST /orders`, tách ca thiếu CSRF và ca thiếu role/authority để biết chính xác vì sao có `403`.
+1. Write the allow/deny matrix for all **12 combinations** of endpoint and identity, then note the expected HTTP status codes under an HTTP Basic configuration.
+2. Write assertions verifying that an anonymous visitor can view the catalog and guest page, but must authenticate before viewing orders.
+3. Verify that an authenticated `USER` cannot view the guest-only endpoint and cannot open admin orders.
+4. Configure `defaultRequest(...with(user("customer")))`, then use `with(anonymous())` to prove the anonymous test case is still rejected at `/orders`.
+5. Replace HTTP Basic with form login; update the expected anonymous response on private endpoints and explain the role of `AuthenticationEntryPoint`.
+6. If adding `POST /orders`, separate missing-CSRF cases from missing-role/authority cases so you know the exact reason for a `403`.
 
-Khi đánh giá kết quả, hãy xác định rõ **request đang vô danh hay đã xác thực**, **rule nào được áp dụng**, và **bộ lọc/entry point nào tạo phản hồi**. `anonymous()` là công cụ đơn giản nhưng quan trọng để kiểm chứng ranh giới này; nó giúp bài test phản ánh khách chưa đăng nhập ngay cả khi môi trường test đã chuẩn bị một principal mặc định.
+When evaluating results, clearly identify **whether the request is anonymous or authenticated**, **which rule is applied**, and **which filter/entry point produces the response**. `anonymous()` is a simple yet essential tool for verifying this boundary; it ensures tests reflect unauthenticated visitors even when the test environment has prepared a default principal.

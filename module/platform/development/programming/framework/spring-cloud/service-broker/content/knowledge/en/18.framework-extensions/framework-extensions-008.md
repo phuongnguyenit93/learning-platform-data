@@ -1,64 +1,64 @@
-# Event flow cho tạo, hủy binding và truy vấn trạng thái thao tác
+# Event Flows for Binding Creation, Deletion, and Operation Status Queries
 
-## 1. Event flow trong vòng đời service binding
+## 1. Event Flows in the Service Binding Lifecycle
 
-Service binding liên kết một service instance với ứng dụng hoặc consumer. Khi tạo binding, service broker có thể cấp username/password, API key, token, certificate, endpoint hoặc quyền truy cập. Khi hủy binding, broker thu hồi credential và quyền tương ứng. Nếu thao tác được xử lý bất đồng bộ, nền tảng còn gọi endpoint truy vấn trạng thái cho đến khi operation hoàn tất.
+A service binding connects a service instance to an application or consumer. When creating a binding, the service broker may issue a username/password, API key, token, certificate, endpoint, or access permissions. When deleting a binding, the broker revokes the corresponding credentials and permissions. If the operation is processed asynchronously, the platform also polls the status query endpoint until the operation completes.
 
-Spring Cloud Open Service Broker cung cấp cơ chế *event flow* để mở rộng ba điểm trong quá trình xử lý request:
+Spring Cloud Open Service Broker provides an *event flow* mechanism to extend three points in request processing:
 
-- **Initialization flow:** chạy ở giai đoạn khởi tạo request, trước khi xử lý nghiệp vụ chính.
-- **Completion flow:** chạy sau khi service xử lý thành công và tạo response.
-- **Error flow:** chạy khi quá trình xử lý request gặp lỗi.
+- **Initialization flow:** runs during request initialization, before the core business logic executes.
+- **Completion flow:** runs after the service succeeds and builds a response.
+- **Error flow:** runs when request processing encounters an error.
 
-Với module `SPRING_CLOUD_SERVICE_BROKER`, event flow hữu ích để gắn các tác vụ xuyên suốt như audit, tracing, metric, ghi nhận correlation ID, theo dõi thời gian xử lý và cập nhật hệ thống quan sát. Nó giúp mở rộng luồng xử lý của framework mà không phải đưa mọi logic phụ vào `ServiceInstanceBindingService`.
+With the `SPRING_CLOUD_SERVICE_BROKER` module, event flows are useful for attaching cross-cutting tasks such as auditing, tracing, metrics, recording correlation IDs, tracking processing time, and updating observability systems. They let you extend the framework's processing flow without stuffing all auxiliary logic into `ServiceInstanceBindingService`.
 
-Event flow là hook chạy trong ứng dụng broker. Nó không phải message broker, không tự tạo background worker và không thay thế nghiệp vụ tạo credential, revoke credential hay truy vấn trạng thái operation.
+Event flows are hooks running inside the broker application. They are not a message broker, do not spawn background workers on their own, and do not replace the business logic of issuing credentials, revoking credentials, or querying operation status.
 
-## 2. Ba pha của một event flow
+## 2. Three Phases of an Event Flow
 
-Mỗi loại request có thể có tối đa ba nhóm flow tương ứng với ba pha:
+Each request type can have up to three flow groups corresponding to three phases:
 
 ```mermaid
 flowchart TD
     Request[OSB binding request]
     Init[Initialization flows]
     Service[ServiceInstanceBindingService]
-    Decision{Service method thành công?}
+    Decision{Service method succeeded?}
     Complete[Completion flows]
     Error[Error flows]
     Response[HTTP response]
     Request --> Init --> Service --> Decision
-    Decision -->|Có| Complete --> Response
-    Decision -->|Không| Error --> ErrorResponse[Error response]
+    Decision -->|Yes| Complete --> Response
+    Decision -->|No| Error --> ErrorResponse[Error response]
 ```
 
-| Pha | Thời điểm | Ví dụ công việc phù hợp |
+| Phase | Timing | Examples of suitable work |
 |---|---|---|
-| Initialization | Trước khi gọi logic create/delete/get last operation. | Tạo trace span, ghi nhận request bắt đầu, gắn correlation ID, tăng metric bắt đầu. |
-| Completion | Sau khi service method trả response thành công. | Ghi metric kết quả, audit response status, ghi thời gian xử lý, phát sự kiện quan sát. |
-| Error | Khi service method hoặc pipeline xử lý phát sinh lỗi. | Ghi mã lỗi, đo tỷ lệ thất bại, tạo audit failure, phát cảnh báo theo ngưỡng. |
+| Initialization | Before invoking create/delete/get-last-operation logic. | Create a trace span, record request start, attach correlation ID, increment start metrics. |
+| Completion | After the service method returns a successful response. | Record outcome metrics, audit response status, record processing duration, emit observability events. |
+| Error | When the service method or processing pipeline emits an error. | Record error code, measure failure rate, create failure audit entry, trigger threshold alerts. |
 
-Các flow nhận request model của OSB và, ở pha completion, nhận cả response model. Error flow nhận `Throwable`. Mỗi method trả `Mono<Void>` để framework có thể kết hợp công việc reactive vào pipeline xử lý.
+Flows receive the OSB request model and, in the completion phase, also receive the response model. Error flows receive the `Throwable`. Each method returns `Mono<Void>` so the framework can compose reactive work into the processing pipeline.
 
-Không nên hiểu completion flow là “mọi tác vụ bất đồng bộ đã hoàn tất”. Với request create/delete binding bất đồng bộ, service method có thể trả response `async=true` ngay khi operation mới được tiếp nhận. Completion flow của request đó chỉ xác nhận request HTTP đã được xử lý và response đã được tạo; nó không xác nhận worker đã cấp hoặc thu hồi xong credential.
+Do not interpret a completion flow as "all asynchronous tasks have completed". For async create/delete binding requests, the service method may return an `async=true` response as soon as the operation is accepted. That request's completion flow only confirms the HTTP request was processed and the response was created; it does not confirm that a worker has finished issuing or revoking credentials.
 
-## 3. Ba event flow registry dành cho binding
+## 3. Three Event Flow Registries for Bindings
 
-Spring Cloud Open Service Broker 4.4.1 cung cấp ba registry riêng cho vòng đời binding:
+Spring Cloud Open Service Broker 4.4.1 provides three dedicated registries for the binding lifecycle:
 
-| Registry | Request được theo dõi | Mục đích |
+| Registry | Tracked request | Purpose |
 |---|---|---|
-| `CreateServiceInstanceBindingEventFlowRegistry` | `CreateServiceInstanceBindingRequest` | Hook cho request tạo binding. |
-| `DeleteServiceInstanceBindingEventFlowRegistry` | `DeleteServiceInstanceBindingRequest` | Hook cho request hủy binding. |
-| `AsyncOperationServiceInstanceBindingEventFlowRegistry` | `GetLastServiceBindingOperationRequest` | Hook cho request polling trạng thái create/delete bất đồng bộ. |
+| `CreateServiceInstanceBindingEventFlowRegistry` | `CreateServiceInstanceBindingRequest` | Hooks for binding creation requests. |
+| `DeleteServiceInstanceBindingEventFlowRegistry` | `DeleteServiceInstanceBindingRequest` | Hooks for binding deletion requests. |
+| `AsyncOperationServiceInstanceBindingEventFlowRegistry` | `GetLastServiceBindingOperationRequest` | Hooks for polling async create/delete status requests. |
 
-Mỗi registry có ba loại flow tương ứng:
+Each registry has three corresponding flow types:
 
 - `...InitializationFlow`
 - `...CompletionFlow`
 - `...ErrorFlow`
 
-Tên interface cụ thể được ghép với loại request. Ví dụ, create binding có `CreateServiceInstanceBindingInitializationFlow`, `CreateServiceInstanceBindingCompletionFlow` và `CreateServiceInstanceBindingErrorFlow`. Delete binding và last-operation retrieval cũng có bộ interface riêng.
+Concrete interface names match the request type. For example, create binding has `CreateServiceInstanceBindingInitializationFlow`, `CreateServiceInstanceBindingCompletionFlow`, and `CreateServiceInstanceBindingErrorFlow`. Delete binding and last-operation retrieval also have their own interface sets.
 
 ```mermaid
 flowchart TB
@@ -73,31 +73,31 @@ flowchart TB
     Poll --> AsyncRegistry
 ```
 
-Không dùng registry của service instance để đăng ký hook cho binding. Ví dụ `CreateServiceInstanceEventFlowRegistry` theo dõi provisioning instance, còn `CreateServiceInstanceBindingEventFlowRegistry` theo dõi việc cấp quyền cho một consumer cụ thể.
+Do not use service-instance registries to register hooks for bindings. For example, `CreateServiceInstanceEventFlowRegistry` tracks instance provisioning, whereas `CreateServiceInstanceBindingEventFlowRegistry` tracks granting access to a specific consumer.
 
-## 4. Event flow cho tạo binding
+## 4. Event Flows for Creating a Binding
 
-Nền tảng gọi `createServiceInstanceBinding()` khi ứng dụng yêu cầu kết nối tới một service instance. Spring chuyển HTTP request thành `CreateServiceInstanceBindingRequest` và gọi implementation của `ServiceInstanceBindingService`.
+The platform calls `createServiceInstanceBinding()` when an application requests a connection to a service instance. Spring converts the HTTP request into a `CreateServiceInstanceBindingRequest` and invokes the `ServiceInstanceBindingService` implementation.
 
-Các interface của create flow:
+Create flow interfaces:
 
-| Interface | Method | Dữ liệu nhận được |
+| Interface | Method | Data received |
 |---|---|---|
 | `CreateServiceInstanceBindingInitializationFlow` | `initialize(request)` | `CreateServiceInstanceBindingRequest` |
-| `CreateServiceInstanceBindingCompletionFlow` | `complete(request, response)` | Request và `CreateServiceInstanceBindingResponse` |
-| `CreateServiceInstanceBindingErrorFlow` | `error(request, throwable)` | Request và lỗi phát sinh |
+| `CreateServiceInstanceBindingCompletionFlow` | `complete(request, response)` | Request and `CreateServiceInstanceBindingResponse` |
+| `CreateServiceInstanceBindingErrorFlow` | `error(request, throwable)` | Request and the raised error |
 
-### 4.1. Công việc phù hợp ở từng pha
+### 4.1. Suitable Work in Each Phase
 
-**Initialization** có thể ghi nhận thời điểm bắt đầu, service instance ID, binding ID, platform ID và trace context. Không ghi credential hoặc toàn bộ parameters nếu chúng có thể chứa dữ liệu nhạy cảm.
+**Initialization** can record the start time, service instance ID, binding ID, platform ID, and trace context. Do not log credentials or full parameters if they may contain sensitive data.
 
-**Completion** có thể ghi nhận binding đã được tạo hoặc request đã được tiếp nhận bất đồng bộ. Nếu response có `async=true`, metric nên phân biệt “request accepted” với “binding ready”. Trạng thái hoàn tất cuối cùng được xác định qua last-operation polling.
+**Completion** can record that the binding was created or that the request was accepted asynchronously. If the response has `async=true`, metrics should distinguish "request accepted" from "binding ready". Final completion state is determined via last-operation polling.
 
-**Error** có thể ghi mã lỗi đã được chuẩn hóa, loại exception và thời gian xử lý. Không chuyển một request thất bại thành thành công bằng cách bỏ qua lỗi trong event flow.
+**Error** can record the normalized error code, exception type, and processing duration. Never convert a failed request into success by swallowing the error inside an event flow.
 
-### 4.2. Ví dụ tạo flow bean
+### 4.2. Example of Creating a Flow Bean
 
-Các interface event flow của framework có method mặc định; vì vậy ví dụ dùng anonymous class để override method:
+Framework event flow interfaces define default methods; therefore, the example uses an anonymous class to override the method:
 
 ```java
 import org.springframework.cloud.servicebroker.model.binding.CreateServiceInstanceBindingRequest;
@@ -125,29 +125,29 @@ class CreateBindingEventConfiguration {
 }
 ```
 
-`BindingAuditService` là service nội bộ của ứng dụng. Bean flow trả về `Mono<Void>` của audit service để công việc được đưa vào reactive pipeline. Không gọi `.subscribe()` bên trong flow; framework chịu trách nhiệm subscribe pipeline của request.
+`BindingAuditService` is an internal application service. The flow bean returns the audit service's `Mono<Void>` so the work enters the reactive pipeline. Never call `.subscribe()` inside a flow; the framework is responsible for subscribing to the request pipeline.
 
-## 5. Event flow cho hủy binding
+## 5. Event Flows for Deleting a Binding
 
-Khi nền tảng gọi `deleteServiceInstanceBinding()`, broker phải thu hồi credential và quyền truy cập được cấp riêng cho binding. Spring chuyển request thành `DeleteServiceInstanceBindingRequest`.
+When the platform calls `deleteServiceInstanceBinding()`, the broker must revoke the credentials and permissions issued specifically for that binding. Spring converts the request into `DeleteServiceInstanceBindingRequest`.
 
-Các interface của delete flow:
+Delete flow interfaces:
 
-| Interface | Method | Dữ liệu nhận được |
+| Interface | Method | Data received |
 |---|---|---|
 | `DeleteServiceInstanceBindingInitializationFlow` | `initialize(request)` | `DeleteServiceInstanceBindingRequest` |
-| `DeleteServiceInstanceBindingCompletionFlow` | `complete(request, response)` | Request và `DeleteServiceInstanceBindingResponse` |
-| `DeleteServiceInstanceBindingErrorFlow` | `error(request, throwable)` | Request và lỗi phát sinh |
+| `DeleteServiceInstanceBindingCompletionFlow` | `complete(request, response)` | Request and `DeleteServiceInstanceBindingResponse` |
+| `DeleteServiceInstanceBindingErrorFlow` | `error(request, throwable)` | Request and the raised error |
 
-Ví dụ công việc:
+Examples of work:
 
-- Initialization: ghi nhận yêu cầu revoke, tạo trace span và lưu dấu thời gian bắt đầu.
-- Completion: ghi nhận broker đã hoàn tất xử lý request hoặc đã tiếp nhận operation bất đồng bộ.
-- Error: ghi nhận provider lỗi, timeout hoặc không thể thu hồi credential.
+- Initialization: record the revoke request, start a trace span, and save the start timestamp.
+- Completion: record that the broker finished handling the request or accepted an asynchronous operation.
+- Error: record provider errors, timeouts, or inability to revoke credentials.
 
-Không đặt toàn bộ logic revoke trong completion flow. Nghiệp vụ thu hồi credential phải nằm trong `deleteServiceInstanceBinding()` hoặc application service mà method này gọi. Completion flow chỉ thực hiện tác vụ phụ sau khi service method trả response.
+Do not put the entire revocation logic inside a completion flow. Credential revocation business logic must live in `deleteServiceInstanceBinding()` or an application service it calls. The completion flow only performs auxiliary work after the service method returns a response.
 
-Ví dụ flow ghi nhận lỗi:
+Example of a failure-recording flow:
 
 ```java
 import org.springframework.cloud.servicebroker.model.binding.DeleteServiceInstanceBindingRequest;
@@ -176,25 +176,25 @@ class DeleteBindingEventConfiguration {
 }
 ```
 
-Ví dụ chỉ ghi tên lớp exception đã chuẩn hóa. Không ghi trực tiếp `error.getMessage()` nếu message có thể chứa URL nội bộ, SQL, credential hoặc dữ liệu do provider trả về.
+The example logs only a normalized exception class name. Never log `error.getMessage()` directly if the message might contain internal URLs, SQL, credentials, or provider-returned data.
 
-## 6. Event flow cho truy vấn trạng thái operation
+## 6. Event Flows for Querying Operation Status
 
-Nếu create hoặc delete binding có thể trả response bất đồng bộ, broker cần triển khai `getLastOperation()` của `ServiceInstanceBindingService`. Nền tảng polling endpoint:
+If binding creation or deletion can return an asynchronous response, the broker must implement `getLastOperation()` on `ServiceInstanceBindingService`. The platform polls the endpoint:
 
 ```http
 GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation
 ```
 
-Spring ánh xạ request thành `GetLastServiceBindingOperationRequest`. Registry tương ứng là `AsyncOperationServiceInstanceBindingEventFlowRegistry`.
+Spring maps the request to `GetLastServiceBindingOperationRequest`. The corresponding registry is `AsyncOperationServiceInstanceBindingEventFlowRegistry`.
 
-| Interface | Method | Dữ liệu nhận được |
+| Interface | Method | Data received |
 |---|---|---|
 | `AsyncOperationServiceInstanceBindingInitializationFlow` | `initialize(request)` | `GetLastServiceBindingOperationRequest` |
-| `AsyncOperationServiceInstanceBindingCompletionFlow` | `complete(request, response)` | Request và `GetLastServiceBindingOperationResponse` |
-| `AsyncOperationServiceInstanceBindingErrorFlow` | `error(request, throwable)` | Request và lỗi phát sinh |
+| `AsyncOperationServiceInstanceBindingCompletionFlow` | `complete(request, response)` | Request and `GetLastServiceBindingOperationResponse` |
+| `AsyncOperationServiceInstanceBindingErrorFlow` | `error(request, throwable)` | Request and the raised error |
 
-Ví dụ completion flow đo trạng thái polling:
+Example completion flow recording polling status:
 
 ```java
 import org.springframework.cloud.servicebroker.model.binding.GetLastServiceBindingOperationRequest;
@@ -225,15 +225,15 @@ class BindingOperationEventConfiguration {
 }
 ```
 
-`BindingMetrics` là thành phần nội bộ minh họa. Nếu metric label có cardinality cao, chẳng hạn binding ID hoặc instance ID, hãy cân nhắc ghi các ID đó vào trace/log thay vì dùng làm label metric.
+`BindingMetrics` is an illustrative internal component. If metric labels have high cardinality, such as binding ID or instance ID, consider recording those IDs in traces/logs instead of using them as metric labels.
 
-## 7. Phân biệt event flow của request và công việc bất đồng bộ
+## 7. Distinguishing Request Event Flows from Asynchronous Work
 
-Có ba luồng riêng biệt cần phân biệt:
+Three separate flows must be distinguished:
 
-1. Request create/delete binding được xử lý bởi `ServiceInstanceBindingService` và các event flow tương ứng.
-2. Công việc dài như tạo user, cấp token hoặc revoke ACL được thực hiện bởi application service/worker và được theo dõi bằng operation store.
-3. Request GET last operation được xử lý bởi `getLastOperation()` và `AsyncOperationServiceInstanceBindingEventFlowRegistry`.
+1. Create/delete binding requests processed by `ServiceInstanceBindingService` and their corresponding event flows.
+2. Long-running work such as creating users, issuing tokens, or revoking ACLs performed by the application service/worker and tracked in the operation store.
+3. `GET` last-operation requests handled by `getLastOperation()` and `AsyncOperationServiceInstanceBindingEventFlowRegistry`.
 
 ```mermaid
 sequenceDiagram
@@ -262,19 +262,19 @@ sequenceDiagram
     C-->>P: State response
 ```
 
-Event flow không phải nơi giữ trạng thái operation. Trạng thái phải được lưu bền vững trong database hoặc kho dùng chung để request polling đến replica khác vẫn đọc được. Event flow chỉ quan sát và mở rộng từng request trong pipeline.
+Event flows are not where operation state is stored. State must be persisted durably in a database or shared store so polling requests hitting another replica can still read it. Event flows only observe and extend each individual request in the pipeline.
 
-Với unbind bất đồng bộ, response last operation thành công cần đánh dấu `deleteOperation(true)` cùng `OperationState.SUCCEEDED`; framework ánh xạ trường hợp đó thành HTTP `410 Gone`. Event flow completion của last-operation chỉ được gọi sau khi response đã được tạo; nó không tự quyết định trạng thái thành công.
+For async unbinding, a successful last-operation response must set `deleteOperation(true)` together with `OperationState.SUCCEEDED`; the framework maps that case to HTTP `410 Gone`. The last-operation completion event flow is invoked only after that response is constructed; it does not decide the success state itself.
 
-## 8. Đăng ký flow bằng Spring bean
+## 8. Registering Flows as Spring Beans
 
-Spring Cloud Open Service Broker hỗ trợ hai cách đăng ký event flow phổ biến.
+Spring Cloud Open Service Broker supports two common ways to register event flows.
 
-### 8.1. Khai báo bean cho từng flow
+### 8.1. Declaring Beans for Individual Flows
 
-Đây là cách phù hợp khi muốn tách mỗi hook thành một component độc lập. Framework tự nhận diện các bean theo interface và thêm chúng vào registry tương ứng.
+This fits when you want to keep each hook as an independent component. The framework discovers beans by interface and adds them to the matching registry.
 
-Ví dụ bean có thể được khai báo trong `@Configuration`:
+Example bean declared in `@Configuration`:
 
 ```java
 @Bean
@@ -292,11 +292,11 @@ CreateServiceInstanceBindingCompletionFlow createBindingCompletionAudit(
 }
 ```
 
-Có thể khai báo nhiều flow cùng một interface nếu các trách nhiệm độc lập, ví dụ một flow ghi audit và một flow ghi metric. Hãy đặt tên bean có ý nghĩa để tránh nhầm lẫn khi quan sát Spring application context.
+You can declare multiple flows implementing the same interface when responsibilities are independent, such as one flow for auditing and another for metrics. Give beans meaningful names to avoid confusion when inspecting the Spring application context.
 
-### 8.2. Autowire registry và đăng ký trực tiếp
+### 8.2. Autowiring Registries and Registering Directly
 
-Ứng dụng cũng có thể inject ba registry:
+The application can also inject the three registries:
 
 ```java
 CreateServiceInstanceBindingEventFlowRegistry createRegistry;
@@ -304,50 +304,50 @@ DeleteServiceInstanceBindingEventFlowRegistry deleteRegistry;
 AsyncOperationServiceInstanceBindingEventFlowRegistry asyncRegistry;
 ```
 
-Sau đó gọi `addInitializationFlow()`, `addCompletionFlow()` hoặc `addErrorFlow()` để đăng ký flow. Các phương thức `add...` trả về `Mono<Void>`, do đó phải bảo đảm thao tác đăng ký được thực thi trong lifecycle khởi tạo phù hợp. Không tạo các lệnh `.subscribe()` rời rạc trong request handler hoặc mỗi lần có binding mới.
+Then call `addInitializationFlow()`, `addCompletionFlow()`, or `addErrorFlow()` to register flows. The `add...` methods return `Mono<Void>`, so ensure registration executes during an appropriate initialization lifecycle phase. Never issue scattered `.subscribe()` calls inside request handlers or on every new binding.
 
-### 8.3. Tránh vô tình thay thế auto-configuration
+### 8.3. Avoiding Accidental Replacement of Auto-configuration
 
-Framework tự cấu hình các registry và tập hợp các flow bean. Nếu ứng dụng khai báo một bean mới cùng kiểu registry, bean đó có thể thay thế registry auto-configured. Khi đó, những flow bean khác có thể không còn được đăng ký như dự kiến.
+The framework auto-configures the registries and collects flow beans. If the application declares a new bean of the same registry type, that bean can replace the auto-configured registry. When that happens, other flow beans may no longer be registered as expected.
 
-Chỉ tạo custom registry bean khi thực sự muốn kiểm soát toàn bộ registry và biết rõ cần giữ những flow nào. Với nhu cầu thêm audit, metrics hoặc trace, khai báo flow bean riêng thường đơn giản và ít rủi ro hơn.
+Only create a custom registry bean when you truly want full control over the registry and know exactly which flows must be preserved. For adding auditing, metrics, or tracing, declaring individual flow beans is usually simpler and safer.
 
-## 9. Chọn công việc phù hợp cho từng hook
+## 9. Choosing the Right Work for Each Hook
 
-| Nhu cầu | Hook phù hợp | Lý do |
+| Need | Suitable hook | Reason |
 |---|---|---|
-| Ghi audit request bắt đầu | Initialization | Có request context trước khi service xử lý. |
-| Tạo trace span hoặc gắn correlation | Initialization | Bao phủ thời gian xử lý chính. |
-| Ghi metric response thành công | Completion | Có response để phân loại kết quả. |
-| Ghi nhận request async được tiếp nhận | Completion | Có thể đọc cờ async và operation ID từ response. |
-| Ghi audit khi provider lỗi | Error | Có request và exception. |
-| Đo số lần polling | Async initialization/completion | Phân biệt polling với create/delete request. |
-| Theo dõi trạng thái operation trả về | Async completion | Có response last-operation. |
-| Ghi lỗi khi đọc operation store | Async error | Có request polling và exception. |
+| Audit incoming request start | Initialization | Request context is available before service processing. |
+| Start trace span or attach correlation | Initialization | Covers the main processing duration. |
+| Record success response metric | Completion | Response is available to classify outcome. |
+| Record async request accepted | Completion | Can read the async flag and operation ID from the response. |
+| Audit provider failures | Error | Request and exception are available. |
+| Count polling requests | Async initialization/completion | Separates polling from create/delete requests. |
+| Track returned operation states | Async completion | Has access to the last-operation response. |
+| Log errors reading operation store | Async error | Receives polling request and exception. |
 
-Không nên dùng event flow để:
+Do not use event flows to:
 
-- Cấp credential thay cho `createServiceInstanceBinding()`.
-- Revoke credential thay cho `deleteServiceInstanceBinding()`.
-- Tạo hoặc cập nhật operation state thay cho worker/application service.
-- Tự trả HTTP response hoặc sửa status code của controller.
-- Thực hiện tác vụ không idempotent mà không có operation key.
+- Issue credentials in place of `createServiceInstanceBinding()`.
+- Revoke credentials in place of `deleteServiceInstanceBinding()`.
+- Create or update operation state in place of workers/application services.
+- Return HTTP responses directly or alter controller status codes.
+- Execute non-idempotent tasks without an operation key.
 
-Các tác vụ nghiệp vụ cần nằm trong service/application layer. Event flow chỉ bổ sung hành vi xuyên suốt request và không nên trở thành một nơi điều phối vòng đời thứ hai.
+Business tasks belong in the service/application layer. Event flows only add cross-cutting behavior across requests and should not become a second lifecycle orchestrator.
 
-## 10. Xử lý lỗi trong event flow
+## 10. Handling Errors Inside Event Flows
 
-Error flow hữu ích để ghi nhận lỗi nhưng bản thân nó cũng có thể gặp lỗi. Ví dụ, audit database tạm thời không khả dụng đúng lúc provider từ chối tạo credential.
+Error flows are useful for recording failures, yet an error flow itself can fail. For example, the audit database might be temporarily unavailable at the exact moment a provider rejects credential creation.
 
-Các nguyên tắc:
+Principles:
 
-1. Không để lỗi ghi metric làm che mất exception nghiệp vụ ban đầu.
-2. Không ném một exception mới thiếu ngữ cảnh nếu chỉ cần ghi nhận lỗi phụ.
-3. Phân biệt lỗi của operation chính với lỗi của telemetry/audit.
-4. Chuẩn hóa mã lỗi và loại exception; tránh ghi stack trace hoặc thông tin bí mật vào response.
-5. Nếu audit bắt buộc phải bền vững vì yêu cầu tuân thủ, hãy thiết kế outbox hoặc durable audit path trong application service thay vì phụ thuộc duy nhất vào một hook best-effort.
+1. Never let a metric-recording error mask the original business exception.
+2. Never throw a new context-free exception when you only meant to record a secondary error.
+3. Distinguish failures of the primary operation from failures of telemetry/auditing.
+4. Normalize error codes and exception types; avoid putting stack traces or secret details into responses.
+5. If auditing must be durable for compliance, design an outbox or durable audit path inside the application service instead of relying solely on a best-effort hook.
 
-Ví dụ ghi nhận lỗi an toàn:
+Example of safe error recording:
 
 ```java
 @Override
@@ -360,13 +360,13 @@ public Mono<Void> error(
 }
 ```
 
-Nếu audit service không thể ghi, quyết định tiếp tục hay thất bại request phải được xác định rõ theo chính sách hệ thống. Không tự động chuyển mọi lỗi audit thành `Mono.empty()` nếu audit là yêu cầu bắt buộc; cũng không để một lỗi telemetry không quan trọng làm mất kết quả xử lý binding.
+If the audit service cannot write, the decision to continue or fail the request must follow explicit system policy. Do not blindly convert every audit failure to `Mono.empty()` if auditing is mandatory; likewise, do not let a non-critical telemetry failure discard a binding result.
 
-## 11. Reactive flow và thứ tự thực thi
+## 11. Reactive Flows and Execution Order
 
-Các interface event flow dùng Reactor `Mono<Void>`. Hãy trả về publisher đại diện cho công việc cần hoàn tất, thay vì gọi tác vụ blocking trực tiếp trên reactive thread.
+Event flow interfaces use Reactor `Mono<Void>`. Return a publisher representing the work to complete rather than calling blocking tasks directly on reactive threads.
 
-Ví dụ:
+Example:
 
 ```java
 @Override
@@ -376,48 +376,48 @@ public Mono<Void> initialize(CreateServiceInstanceBindingRequest request) {
 }
 ```
 
-Nếu một thư viện audit chỉ có API blocking, hãy đưa phần blocking vào scheduler phù hợp hoặc chuyển nó sang adapter chuyên dụng. Không gọi `block()` bên trong event flow vì có thể làm nghẽn WebFlux event loop.
+If an audit library only offers a blocking API, offload the blocking portion to an appropriate scheduler or isolate it in a dedicated adapter. Never call `block()` inside an event flow, as it can stall the WebFlux event loop.
 
-Registry giữ danh sách các flow và cung cấp chúng dưới dạng `Flux`. Không nên dựa vào thứ tự chạy giữa nhiều flow độc lập nếu nghiệp vụ yêu cầu thứ tự nghiêm ngặt. Nếu bước B bắt buộc chỉ chạy sau bước A, hãy kết hợp chúng trong một flow hoặc một application service có chuỗi `then()` rõ ràng.
+The registry holds the list of flows and exposes them as a `Flux`. Do not rely on execution order across multiple independent flows if business logic requires strict ordering. If step B must strictly run after step A, combine them inside a single flow or application service with an explicit `then()` chain.
 
-Mỗi flow nên ngắn, có timeout hợp lý và có khả năng chịu lỗi. Tránh gọi provider quản trị lâu dài trong completion flow nếu điều đó làm response của nền tảng bị trì hoãn không cần thiết.
+Keep each flow short, reasonably timed out, and fault-tolerant. Avoid calling slow management providers inside completion flows if doing so unnecessarily delays the platform response.
 
-## 12. Idempotency, concurrency và bảo mật
+## 12. Idempotency, Concurrency, and Security
 
-Nền tảng có thể retry create/delete binding khi timeout hoặc mất kết nối. Event flow cũng có thể được gọi nhiều lần cho các request retry hợp lệ. Vì vậy:
+Platforms may retry create/delete binding requests after timeouts or connection drops. Event flows may also run multiple times for valid retried requests. Therefore:
 
-- Dùng `binding_id`, `instance_id` và `platformInstanceId` làm khóa tương quan phù hợp.
-- Không giả định mỗi request chỉ xuất hiện một lần.
-- Dùng idempotency key cho audit event hoặc outbox để tránh ghi sự kiện trùng không kiểm soát.
-- Không tạo credential hoặc revoke credential trong flow telemetry.
-- Không ghi password, API key, token, certificate private key hoặc toàn bộ credentials map.
-- Kiểm soát quyền truy cập vào log, trace và audit store.
-- Không dùng binding ID làm metric label nếu số lượng binding lớn và tăng liên tục.
+- Use `binding_id`, `instance_id`, and `platformInstanceId` as appropriate correlation keys.
+- Never assume each request arrives only once.
+- Use idempotency keys for audit events or outboxes to prevent uncontrolled duplicate event writes.
+- Never issue or revoke credentials inside telemetry flows.
+- Never log passwords, API keys, tokens, certificate private keys, or full credentials maps.
+- Restrict read access to logs, traces, and audit stores.
+- Do not use binding IDs as metric labels if binding counts are large and continuously growing.
 
-Request object có thể chứa parameters hoặc context do nền tảng gửi. Chỉ ghi các trường cần thiết cho vận hành và đã được chuẩn hóa. Dữ liệu `originatingIdentity` hoặc tenant context có thể nhạy cảm; áp dụng chính sách masking và retention tương ứng.
+Request objects can contain parameters or context sent by the platform. Log only normalized fields needed for operations. `originatingIdentity` or tenant context data can be sensitive; apply corresponding masking and retention policies.
 
-## 13. Kiểm thử event flow
+## 13. Testing Event Flows
 
-Kiểm thử nên bao phủ từng registry và từng pha, đồng thời xác minh hook không làm thay đổi nghiệp vụ binding.
+Tests should cover every registry and phase, while verifying hooks do not alter binding business behavior.
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Expected verification |
 |---|---|
-| Create binding thành công | Initialization và completion flow được gọi đúng request/response. |
-| Create binding thất bại | Error flow nhận đúng request và exception. |
-| Delete binding thành công | Delete initialization/completion flow được gọi. |
-| Delete binding thất bại | Delete error flow ghi nhận lỗi phù hợp. |
-| Create trả async | Completion flow ghi nhận request accepted; không đánh dấu credential đã sẵn sàng nếu chưa hoàn tất. |
-| Delete trả async | Completion flow phân biệt accepted với revoke hoàn tất. |
-| Poll last operation | Async initialization/completion flow nhận đúng request và response. |
-| Poll last operation gặp lỗi | Async error flow được gọi. |
-| Nhiều flow cùng loại | Mỗi flow được đăng ký và thực thi theo cấu hình; không phụ thuộc thứ tự không được cam kết. |
-| Audit service lỗi | Hành vi của pipeline tuân thủ chính sách lỗi audit đã chọn. |
-| Broker restart | Event flow bean được cấu hình lại; operation state vẫn được đọc từ persistence. |
-| Secret protection | Không có credential trong log, metric hoặc description. |
+| Create binding succeeds | Initialization and completion flows are called with the right request/response. |
+| Create binding fails | Error flow receives the right request and exception. |
+| Delete binding succeeds | Delete initialization/completion flows are invoked. |
+| Delete binding fails | Delete error flow records the appropriate failure. |
+| Create returns async | Completion flow records request accepted; does not mark credentials ready prematurely. |
+| Delete returns async | Completion flow distinguishes accepted from revocation completed. |
+| Poll last operation | Async initialization/completion flows receive the right request and response. |
+| Poll last operation fails | Async error flow is invoked. |
+| Multiple flows of same type | Each flow is registered and executed per configuration; no reliance on unguaranteed ordering. |
+| Audit service fails | Pipeline behavior follows the chosen audit error policy. |
+| Broker restart | Event flow beans are re-configured; operation state is still read from persistence. |
+| Secret protection | No credentials appear in logs, metrics, or descriptions. |
 
-Unit test có thể gọi flow method trực tiếp với request/response model được tạo bằng builder. Integration test nên gửi HTTP request qua controller auto-configured để xác minh registry thực sự được framework sử dụng.
+Unit tests can invoke flow methods directly with builder-constructed request/response models. Integration tests should send HTTP requests through the auto-configured controller to verify the framework actually uses the registry.
 
-Ví dụ kiểm thử initialization flow:
+Example initialization flow test:
 
 ```java
 StepVerifier.create(flow.initialize(request))
@@ -428,51 +428,51 @@ verify(auditService).recordStarted(
         request.getPlatformInstanceId());
 ```
 
-Ví dụ trên giả định dùng Reactor Test và Mockito. Cần kiểm tra cả side effect và publisher completion; chỉ xác minh method được gọi chưa đủ để chứng minh reactive operation đã kết thúc.
+The example above assumes Reactor Test and Mockito. Verify both side effects and publisher completion; checking only that a method was called is not enough to prove the reactive operation finished.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-- **Dùng nhầm registry:** đăng ký create/delete binding hook vào registry của service instance. Hãy dùng đúng registry có `Binding` trong tên.
-- **Nhầm completion với async completion:** completion của DELETE request có thể chỉ là broker đã trả `202`; trạng thái revoke cuối cùng được đọc ở last-operation flow.
-- **Đưa nghiệp vụ chính vào event flow:** khiến luồng cấp/revoke credential bị phân tán và khó kiểm thử. Giữ nghiệp vụ trong `ServiceInstanceBindingService` và application service.
-- **Tạo custom registry không cần thiết:** có thể thay thế auto-configuration và làm mất flow bean khác. Ưu tiên khai báo flow bean riêng.
-- **Dùng `subscribe()` tùy tiện:** tạo tác vụ ngoài pipeline, khó kiểm soát lỗi và lifecycle. Trả `Mono<Void>` để framework điều phối.
-- **Dựa vào thứ tự của nhiều flow:** các flow trong registry được hợp nhất thành `Flux`; nếu cần thứ tự, kết hợp logic trong một flow rõ ràng.
-- **Ghi secret vào audit:** có thể làm lộ credential qua log hoặc hệ thống giám sát. Chỉ ghi ID và mã trạng thái đã chuẩn hóa.
-- **Không kiểm thử error flow:** khiến lỗi provider không được ghi nhận hoặc lỗi audit làm sai hành vi request.
+- **Using the wrong registry:** registering create/delete binding hooks into service-instance registries. Use the registries with `Binding` in their names.
+- **Confusing completion with async completion:** completion of a DELETE request may only mean the broker returned `202`; final revocation status is observed in last-operation flows.
+- **Putting core business logic inside event flows:** scatters credential issuance/revocation and makes testing difficult. Keep business logic in `ServiceInstanceBindingService` and application services.
+- **Creating unnecessary custom registries:** can replace auto-configuration and drop other flow beans. Prefer declaring dedicated flow beans.
+- **Calling `subscribe()` arbitrarily:** creates detached work outside the pipeline, making errors and lifecycles hard to control. Return `Mono<Void>` for the framework to orchestrate.
+- **Relying on ordering across multiple flows:** flows in a registry are merged into a `Flux`; when ordering matters, combine logic in a single clear flow.
+- **Logging secrets in audits:** can leak credentials through logs or monitoring tools. Log only IDs and normalized status codes.
+- **Not testing error flows:** leaves provider errors unrecorded or lets audit failures break request behavior.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-1. Dùng đúng `CreateServiceInstanceBindingEventFlowRegistry` cho create.
-2. Dùng đúng `DeleteServiceInstanceBindingEventFlowRegistry` cho delete.
-3. Dùng `AsyncOperationServiceInstanceBindingEventFlowRegistry` cho last-operation polling.
-4. Chọn initialization, completion và error hook theo đúng thời điểm cần mở rộng.
-5. Giữ logic cấp/revoke credential trong `ServiceInstanceBindingService` hoặc application service.
-6. Trả `Mono<Void>` và không `block()` hoặc `subscribe()` ngoài pipeline.
-7. Đăng ký flow bean riêng khi chỉ cần mở rộng một số hook.
-8. Chỉ tạo registry bean tùy chỉnh khi chủ động thay thế auto-configuration.
-9. Tách trạng thái operation bền vững khỏi event flow.
-10. Thiết kế audit, metric và trace có idempotency, masking và retention.
-11. Kiểm thử success, error, async accepted, last operation và nhiều replica.
-12. Theo dõi thời gian flow, lỗi flow, số lần polling và độ trễ operation.
+1. Use `CreateServiceInstanceBindingEventFlowRegistry` for create.
+2. Use `DeleteServiceInstanceBindingEventFlowRegistry` for delete.
+3. Use `AsyncOperationServiceInstanceBindingEventFlowRegistry` for last-operation polling.
+4. Select initialization, completion, and error hooks matching the exact stage to extend.
+5. Keep credential issuance/revocation logic inside `ServiceInstanceBindingService` or application services.
+6. Return `Mono<Void>` and never call `block()` or `subscribe()` outside the pipeline.
+7. Register individual flow beans when only adding specific hooks.
+8. Only create custom registry beans when intentionally replacing auto-configuration.
+9. Keep durable operation state separate from event flows.
+10. Design auditing, metrics, and tracing with idempotency, masking, and retention.
+11. Test success, error, async accepted, last operation, and multi-replica scenarios.
+12. Monitor flow duration, flow errors, polling counts, and operation latency.
 
-## 16. Nguyên tắc cần ghi nhớ
+## 16. Principles to Remember
 
-- Event flow là hook reactive cho các pha initialization, completion và error của request binding.
-- Create, delete và last-operation polling có ba registry riêng.
-- `CreateServiceInstanceBindingEventFlowRegistry` theo dõi tạo binding.
-- `DeleteServiceInstanceBindingEventFlowRegistry` theo dõi hủy binding.
-- `AsyncOperationServiceInstanceBindingEventFlowRegistry` theo dõi truy vấn trạng thái operation bất đồng bộ.
-- Mỗi flow nhận đúng request model; completion nhận thêm response, error nhận `Throwable`.
-- Event flow không thay thế service method hoặc background worker thực hiện cấp/revoke credential.
-- Bean flow được framework tự nhận diện; custom registry có thể thay thế auto-configuration.
-- Dùng reactive pipeline, idempotency và masking để event flow an toàn trong môi trường nhiều replica.
+- Event flows are reactive hooks for the initialization, completion, and error phases of binding requests.
+- Create, delete, and last-operation polling have three dedicated registries.
+- `CreateServiceInstanceBindingEventFlowRegistry` tracks binding creation.
+- `DeleteServiceInstanceBindingEventFlowRegistry` tracks binding deletion.
+- `AsyncOperationServiceInstanceBindingEventFlowRegistry` tracks async operation status queries.
+- Each flow receives the corresponding request model; completion also receives the response, and error receives the `Throwable`.
+- Event flows do not replace service methods or background workers that issue or revoke credentials.
+- Flow beans are auto-discovered by the framework; custom registries can replace auto-configuration.
+- Use reactive pipelines, idempotency, and masking so event flows remain safe across multi-replica deployments.
 
-## Nguồn tham khảo
+## References
 
-- [Spring Cloud Open Service Broker 4.4.1 – Service Binding Event Flow Configuration](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/#service-binding-event-flow-configuration): cách autowire registry, đăng ký flow bean và cấu hình create/delete/last-operation.
-- [CreateServiceInstanceBindingEventFlowRegistry – API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/events/CreateServiceInstanceBindingEventFlowRegistry.html): registry cho create binding và ba nhóm flow.
-- [DeleteServiceInstanceBindingEventFlowRegistry – API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/events/DeleteServiceInstanceBindingEventFlowRegistry.html): registry cho delete binding.
-- [AsyncOperationServiceInstanceBindingEventFlowRegistry – API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/events/AsyncOperationServiceInstanceBindingEventFlowRegistry.html): registry cho polling last operation của binding.
-- [EventFlowRegistry – API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/events/EventFlowRegistry.html): các method `addInitializationFlow`, `addCompletionFlow` và `addErrorFlow`.
-- [Open Service Broker API v2.17](https://github.com/cloudfoundry/servicebroker/blob/v2.17/spec.md): hợp đồng create binding, delete binding và polling last operation.
+- [Spring Cloud Open Service Broker 4.4.1 – Service Binding Event Flow Configuration](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/#service-binding-event-flow-configuration): how to autowire registries, register flow beans, and configure create/delete/last-operation.
+- [CreateServiceInstanceBindingEventFlowRegistry – API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/events/CreateServiceInstanceBindingEventFlowRegistry.html): registry for create binding and its three flow groups.
+- [DeleteServiceInstanceBindingEventFlowRegistry – API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/events/DeleteServiceInstanceBindingEventFlowRegistry.html): registry for delete binding.
+- [AsyncOperationServiceInstanceBindingEventFlowRegistry – API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/events/AsyncOperationServiceInstanceBindingEventFlowRegistry.html): registry for polling binding last operations.
+- [EventFlowRegistry – API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/events/EventFlowRegistry.html): the `addInitializationFlow`, `addCompletionFlow`, and `addErrorFlow` methods.
+- [Open Service Broker API v2.17](https://github.com/cloudfoundry/servicebroker/blob/v2.17/spec.md): contract for create binding, delete binding, and last-operation polling.

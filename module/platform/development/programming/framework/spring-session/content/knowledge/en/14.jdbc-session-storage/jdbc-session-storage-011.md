@@ -1,69 +1,69 @@
-# Lịch xóa phiên hết hạn và chi phí dọn dữ liệu
+# Expired Session Cleanup Schedule and Data Cleanup Cost
 
-Spring Session JDBC lưu metadata của `HttpSession` trong bảng `SPRING_SESSION` và các thuộc tính trong `SPRING_SESSION_ATTRIBUTES`. Khi người dùng không hoạt động đủ lâu, phiên hết hiệu lực theo `maxInactiveInterval`. Tuy nhiên, bản ghi đã hết hạn có thể vẫn còn nằm trong database cho đến khi được xóa. Spring Session cung cấp một cleanup job định kỳ để xóa các phiên hết hạn cùng các thuộc tính liên quan.
+Spring Session JDBC stores `HttpSession` metadata in the `SPRING_SESSION` table and attributes in `SPRING_SESSION_ATTRIBUTES`. When a user remains inactive long enough, the session expires according to `maxInactiveInterval`. However, the expired record may remain in the database until deleted. Spring Session provides a periodic cleanup job to delete expired sessions along with their related attributes.
 
-Lịch cleanup ảnh hưởng trực tiếp đến dung lượng bảng, tải SQL, lock, transaction log và thời gian giữ dữ liệu phiên đã hết hiệu lực. Cần phân biệt thời điểm phiên không còn được chấp nhận với thời điểm database dọn bản ghi vật lý. Điều chỉnh lịch xóa là bài toán vận hành database; nó không phải cách thay thế cho chính sách timeout hoặc kiểm tra session hợp lệ.
+The cleanup schedule directly affects table size, SQL load, locks, transaction logs, and how long expired session data is retained. Distinguish the moment a session ceases to be accepted from the moment the database physically purges the record. Tuning the cleanup schedule is a database operations concern; it is not a substitute for timeout policies or session validity checks.
 
-## 1. Hết hạn logic và xóa vật lý là hai việc khác nhau
+## 1. Logical Expiration and Physical Deletion Are Two Different Things
 
-Spring Session xác định thời điểm hết hạn dựa trên lần truy cập gần nhất và khoảng không hoạt động tối đa. Với một phiên có `lastAccessTime` là 10:00 và `maxInactiveInterval` là 30 phút, thời điểm hết hạn là khoảng 10:30.
+Spring Session determines expiration from the most recent access time and the maximum inactivity interval. For a session with `lastAccessTime` at 10:00 and `maxInactiveInterval` of 30 minutes, the expiration timestamp is around 10:30.
 
-Trong schema JDBC, `EXPIRY_TIME` lưu mốc hết hạn, thường dưới dạng epoch milliseconds. Khi một request tìm phiên theo ID, `JdbcIndexedSessionRepository` khôi phục session và kiểm tra `isExpired()`. Nếu phiên đã hết hạn, repository xóa phiên đó và trả về không có session. Vì vậy, một phiên hết hạn không cần chờ cleanup job mới bị từ chối.
+In the JDBC schema, `EXPIRY_TIME` stores the expiration timestamp, typically as epoch milliseconds. When a request looks up a session by ID, `JdbcIndexedSessionRepository` restores the session and checks `isExpired()`. If expired, the repository deletes that session and returns no session. Thus, an expired session does not wait for the cleanup job to be rejected.
 
-Cleanup job xử lý phần còn lại: các phiên đã hết hạn nhưng không có request nào truy cập lại để kích hoạt việc xóa theo ID. Nó quét và xóa các bản ghi có `EXPIRY_TIME` nhỏ hơn thời điểm hiện tại.
+The cleanup job handles the rest: sessions that expired without any subsequent request accessing them to trigger deletion by ID. It scans and deletes records where `EXPIRY_TIME` is less than the current time.
 
-| Khái niệm | Ý nghĩa | Tác động |
+| Concept | Meaning | Impact |
 |---|---|---|
-| Hết hạn logic | Phiên vượt quá `maxInactiveInterval` | Repository không khôi phục phiên như một session còn hiệu lực |
-| Xóa khi truy cập | `findById` phát hiện phiên hết hạn và xóa theo ID | Bản ghi có thể được dọn trước lần chạy cleanup định kỳ |
-| Cleanup định kỳ | Job xóa các bản ghi đã hết hạn còn tồn tại | Thu hồi dung lượng bảng và index, dọn thuộc tính liên quan |
+| Logical expiration | Session exceeded `maxInactiveInterval` | Repository does not restore the session as a valid session |
+| Delete on access | `findById` detects an expired session and deletes it by ID | Record may be cleaned before the periodic cleanup run |
+| Periodic cleanup | Job deletes remaining expired records | Reclaims table and index space, cleans related attributes |
 
-Không tăng timeout chỉ để giảm số lần cleanup và cũng không giảm timeout chỉ để làm bảng nhỏ hơn. Timeout phải phản ánh yêu cầu bảo mật và trải nghiệm người dùng; cleanup chỉ quyết định thời điểm thu hồi dữ liệu đã hết hạn khỏi database.
+Never increase timeouts just to reduce cleanup runs, and never shorten timeouts just to keep the table smaller. Timeouts must reflect security policies and user experience; cleanup only determines when expired data is reclaimed from the database.
 
-## 2. Dữ liệu nào được xóa?
+## 2. Which Data Gets Deleted?
 
-Schema mặc định của Spring Session JDBC có hai bảng:
+Spring Session JDBC's default schema has two tables:
 
-- `SPRING_SESSION`: metadata của phiên, gồm `PRIMARY_ID`, `SESSION_ID`, `LAST_ACCESS_TIME`, `MAX_INACTIVE_INTERVAL` và `EXPIRY_TIME`.
-- `SPRING_SESSION_ATTRIBUTES`: các thuộc tính được serialize, liên kết với phiên qua `SESSION_PRIMARY_ID`.
+- `SPRING_SESSION`: session metadata, including `PRIMARY_ID`, `SESSION_ID`, `LAST_ACCESS_TIME`, `MAX_INACTIVE_INTERVAL`, and `EXPIRY_TIME`.
+- `SPRING_SESSION_ATTRIBUTES`: serialized attributes, linked to the session via `SESSION_PRIMARY_ID`.
 
-Khóa ngoại trong schema chuẩn tham chiếu `SPRING_SESSION_ATTRIBUTES.SESSION_PRIMARY_ID` đến `SPRING_SESSION.PRIMARY_ID` và dùng `ON DELETE CASCADE`. Vì vậy, khi cleanup xóa một hàng phiên ở bảng cha, database tự xóa các hàng thuộc tính của phiên đó.
+The foreign key in the standard schema references `SPRING_SESSION_ATTRIBUTES.SESSION_PRIMARY_ID` to `SPRING_SESSION.PRIMARY_ID` and uses `ON DELETE CASCADE`. Therefore, when cleanup deletes a session row in the parent table, the database automatically deletes that session's attribute rows.
 
 ```mermaid
 flowchart TD
-    A[Cleanup job] --> B[DELETE phiên có EXPIRY_TIME < now]
+    A[Cleanup job] --> B[DELETE sessions with EXPIRY_TIME < now]
     B --> C[SPRING_SESSION]
     C --> D[Foreign key ON DELETE CASCADE]
     D --> E[SPRING_SESSION_ATTRIBUTES]
-    E --> F[Giải phóng hàng thuộc tính và index liên quan]
+    E --> F[Release attribute rows and related indexes]
 ```
 
-Nếu schema tùy chỉnh bỏ khóa ngoại cascade, cleanup chỉ xóa hàng cha có thể để lại các thuộc tính mồ côi. Hãy giữ ràng buộc tương ứng hoặc thiết kế câu lệnh dọn bảng attributes một cách an toàn trong cùng quy trình. Không giả định rằng repository sẽ tự xử lý mọi schema tùy chỉnh giống schema mặc định.
+If a custom schema drops the cascading foreign key, cleanup deleting only the parent row can leave orphaned attributes behind. Retain the corresponding constraint or design safe attribute cleanup statements within the same workflow. Do not assume the repository automatically handles every custom schema identically to the default schema.
 
-## 3. Lịch cleanup mặc định
+## 3. Default Cleanup Schedule
 
-`@EnableJdbcHttpSession` cấu hình lịch cleanup qua thuộc tính `cleanupCron`. Mặc định Spring Session JDBC chạy cleanup mỗi phút bằng cron expression:
+`@EnableJdbcHttpSession` configures the cleanup schedule via the `cleanupCron` attribute. By default, Spring Session JDBC runs cleanup every minute using the cron expression:
 
 ```text
 0 * * * * *
 ```
 
-Đây là cron sáu trường của Spring: giây, phút, giờ, ngày trong tháng, tháng và ngày trong tuần. `0 * * * * *` có nghĩa là chạy ở giây 0 của mỗi phút.
+This is Spring's six-field cron: second, minute, hour, day of month, month, and day of week. `0 * * * * *` means running at second 0 of every minute.
 
-Job mặc định thực hiện một câu lệnh xóa các phiên có `EXPIRY_TIME` nhỏ hơn thời điểm hiện tại. Với schema mặc định, câu SQL tương đương:
+The default job executes a statement deleting sessions where `EXPIRY_TIME` is less than the current time. With the default schema, the equivalent SQL is:
 
 ```sql
 DELETE FROM SPRING_SESSION
 WHERE EXPIRY_TIME < ?;
 ```
 
-Tham số `?` được repository gán bằng thời điểm hiện tại tính theo epoch milliseconds. Việc xóa được thực hiện trong transaction thông qua `TransactionOperations`. Nếu database có foreign key cascade như schema chuẩn, các thuộc tính liên quan cũng được xóa.
+The `?` parameter is bound by the repository to the current timestamp in epoch milliseconds. Deletion runs inside a transaction via `TransactionOperations`. If the database has cascading foreign keys like the standard schema, related attributes are deleted too.
 
-Job mặc định có chủ đích đơn giản. Nó phù hợp với nhu cầu dọn phiên định kỳ thông thường, nhưng không phải một framework batch tổng quát để điều phối hàng triệu bản ghi theo nhiều bước, phân vùng hoặc quy tắc nghiệp vụ phức tạp.
+The default job is intentionally simple. It fits routine periodic session cleanup, but is not a general batch framework for orchestrating millions of records across multiple steps, partitions, or complex business rules.
 
-## 4. Tùy chỉnh tần suất bằng cleanupCron
+## 4. Customizing Frequency with cleanupCron
 
-Có thể đổi cron trực tiếp trên annotation:
+You can change the cron directly on the annotation:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -75,7 +75,7 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Ví dụ này chạy cleanup mỗi 5 phút. Nếu dùng Spring Boot, cấu hình bằng property:
+This example runs cleanup every 5 minutes. With Spring Boot, configure via property:
 
 ```yaml
 spring:
@@ -84,20 +84,20 @@ spring:
       cleanup-cron: "0 */5 * * * *"
 ```
 
-Một số lịch thường dùng:
+Common schedules:
 
-| Cron expression | Tần suất | Đánh đổi chính |
+| Cron expression | Frequency | Key trade-off |
 |---|---|---|
-| `0 * * * * *` | Mỗi phút, mặc định | Backlog thường nhỏ hơn nhưng job được gọi thường xuyên |
-| `0 */5 * * * *` | Mỗi 5 phút | Giảm số lần chạy, chấp nhận bản ghi hết hạn tồn tại lâu hơn |
-| `0 */15 * * * *` | Mỗi 15 phút | Ít lần chạy hơn nhưng mỗi lần có thể xóa nhiều bản ghi hơn |
-| `0 0 * * * *` | Mỗi giờ | Giảm tần suất, dễ tạo đợt xóa lớn nếu lượng session cao |
+| `0 * * * * *` | Every minute, default | Smaller backlog typically, but job is invoked frequently |
+| `0 */5 * * * *` | Every 5 minutes | Fewer runs, accepting expired records lingering longer |
+| `0 */15 * * * *` | Every 15 minutes | Fewer runs, though each run may delete more records |
+| `0 0 * * * *` | Hourly | Lower frequency, prone to large delete bursts under high session volume |
 
-Cron càng thưa, thời gian bản ghi hết hạn còn nằm trong database càng dài và số hàng cần xóa trong một lần càng có thể lớn. Cron càng dày, job tạo thêm hoạt động truy vấn, transaction và tải trên database. Chọn tần suất từ số liệu session thực tế và năng lực database, không chỉ từ một con số mặc định.
+The sparser the cron, the longer expired records remain in the database and the larger each delete batch can grow. The more frequent the cron, the more query activity, transactions, and database load the job generates. Choose frequency from real session metrics and database capacity, not just a default number.
 
-## 5. Vô hiệu hóa cleanup job mặc định
+## 5. Disabling the Default Cleanup Job
 
-Nếu ứng dụng dùng một job riêng, ví dụ Spring Batch hoặc lịch bảo trì tập trung, có thể tắt job mặc định bằng `Scheduled.CRON_DISABLED`:
+If the application uses a dedicated job, such as Spring Batch or a centralized maintenance schedule, you can disable the default job with `Scheduled.CRON_DISABLED`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -110,44 +110,44 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Giá trị tương ứng của hằng số này là `-`. Khi tắt job, ứng dụng vẫn kiểm tra session hết hạn trong luồng truy cập theo ID; chỉ có việc dọn các hàng hết hạn không được truy cập cần được giao cho một quy trình khác.
+The value of this constant is `-`. When the job is disabled, the application still checks for expired sessions during ID-based lookups; only cleaning up unaccessed expired rows needs to be delegated to another process.
 
-Không tắt cleanup rồi để database tự tăng trưởng vô hạn. Trước khi vô hiệu hóa, phải có lịch thay thế, chủ sở hữu vận hành, metric, cảnh báo và kiểm thử xác nhận các hàng cha lẫn hàng thuộc tính đều được dọn.
+Never disable cleanup and leave the database to grow unbounded. Before disabling, ensure an alternative schedule, operational owner, metrics, alerts, and tests confirming both parent and attribute rows get cleaned up.
 
-## 6. Mỗi instance ứng dụng có thể chạy cleanup riêng
+## 6. Each Application Instance May Run Its Own Cleanup
 
-Trong cụm nhiều instance, mỗi application context có một `JdbcIndexedSessionRepository`. Repository khởi tạo scheduler riêng và đăng ký cleanup theo `cleanupCron`. Vì vậy, nếu tất cả node cùng dùng cấu hình mặc định, nhiều node có thể chạy cùng câu lệnh cleanup trên cùng database.
+In a multi-instance cluster, each application context holds its own `JdbcIndexedSessionRepository`. The repository initializes its own scheduler and registers cleanup according to `cleanupCron`. Consequently, if all nodes use the default configuration, multiple nodes may execute the same cleanup statement against the same database.
 
-Các câu lệnh `DELETE` giống nhau thường vẫn cho kết quả dữ liệu hợp lệ: một node có thể xóa các hàng trước, node khác chạy sau sẽ không còn hàng đó để xóa. Tuy nhiên, nếu chúng chạy đồng thời, database vẫn phải xử lý cạnh tranh khóa, truy cập index và transaction. Với lượng dữ liệu lớn, các lần chạy trùng có thể tăng tải mà không đem lại lợi ích tương ứng.
+Identical `DELETE` statements usually still produce valid data outcomes: one node may delete rows first, and subsequent nodes find no remaining rows to delete. However, if they run concurrently, the database still has to handle lock contention, index access, and transactions. Under large data volumes, duplicate runs can add load without matching benefits.
 
-Các lựa chọn vận hành:
+Operational options:
 
-1. Giữ cleanup mặc định trên mọi node khi tải nhỏ và database chịu được các lần chạy trùng; đo trước khi thay đổi.
-2. Chỉ bật cleanup trên một node được chọn bằng profile hoặc cấu hình triển khai, các node còn lại dùng `Scheduled.CRON_DISABLED`.
-3. Tắt job trong tất cả application node và chạy một job tập trung có điều phối, ví dụ Spring Batch hoặc scheduler của nền tảng.
-4. Dùng distributed lock/leader election nếu cần chọn một node thực hiện job nhưng vẫn muốn failover khi node đó dừng.
+1. Keep default cleanup on all nodes when load is low and the database tolerates duplicate runs; measure before changing.
+2. Enable cleanup on only one selected node via profile or deployment config, while remaining nodes use `Scheduled.CRON_DISABLED`.
+3. Disable the job across all application nodes and run a single coordinated job, such as Spring Batch or a platform scheduler.
+4. Use a distributed lock/leader election if you want one node executing the job while retaining failover when that node stops.
 
-Nếu chỉ bật job trên một node cố định, cần có kế hoạch khi node đó bị dừng hoặc không thể truy cập database. Một job tập trung hoặc leader election phải có cơ chế chuyển quyền và cảnh báo khi cleanup ngừng chạy.
+If enabling the job on a single fixed node, have a plan for when that node stops or loses database access. A centralized job or leader election must include handover mechanisms and alerts if cleanup stops running.
 
-## 7. Chi phí của một lần cleanup
+## 7. Cost of a Cleanup Execution
 
-Lệnh xóa có vẻ đơn giản nhưng chi phí phụ thuộc số lượng hàng và cấu trúc liên quan. Database phải tìm các hàng hết hạn, xóa bản ghi session, duy trì index, thực hiện cascade tới thuộc tính, ghi transaction log và xử lý các phiên bản dữ liệu theo cơ chế storage engine.
+The delete statement looks simple, yet its cost depends on row counts and related structures. The database must locate expired rows, delete session records, maintain indexes, cascade deletes to attributes, write transaction logs, and manage row versions per storage engine mechanics.
 
-Các yếu tố ảnh hưởng:
+Contributing factors:
 
-- **Số phiên hết hạn:** càng nhiều hàng thỏa `EXPIRY_TIME < now`, càng nhiều công việc xóa.
-- **Số thuộc tính mỗi phiên:** mỗi session có thể có nhiều hàng trong `SPRING_SESSION_ATTRIBUTES`; cascade làm tăng số hàng phải xóa.
-- **Kích thước thuộc tính:** thuộc tính nhị phân lớn làm tăng dung lượng lưu và chi phí ghi/backup, dù cleanup xóa theo hàng cha.
-- **Index:** index trên `EXPIRY_TIME` giúp tìm vùng dữ liệu hết hạn; index và foreign key liên quan cũng cần được cập nhật khi xóa.
-- **Transaction log/redo/WAL:** xóa nhiều hàng tạo lượng log lớn và có thể làm tăng độ trễ replica hoặc backup.
-- **Lock và cạnh tranh:** transaction xóa lớn có thể giữ khóa lâu và ảnh hưởng request đang đọc/ghi session hoặc workload nghiệp vụ.
-- **Bảo trì storage engine:** database có thể cần vacuum, purge hoặc cơ chế thu hồi không gian riêng sau khi xóa.
+- **Expired session count:** more rows matching `EXPIRY_TIME < now` means more delete work.
+- **Attributes per session:** each session can have multiple rows in `SPRING_SESSION_ATTRIBUTES`; cascading increases total deleted rows.
+- **Attribute size:** large binary attributes increase storage footprint and write/backup costs, even though cleanup deletes by parent row.
+- **Indexes:** the index on `EXPIRY_TIME` helps find expired ranges; related indexes and foreign keys must also be updated upon deletion.
+- **Transaction logs/redo/WAL:** deleting many rows generates large log volumes and can increase replica or backup lag.
+- **Locks and contention:** large delete transactions can hold locks longer and impact requests reading/writing sessions or business workloads.
+- **Storage engine maintenance:** databases may require vacuum, purge, or dedicated space-reclamation mechanisms after deletes.
 
-Không thể ước lượng chi phí chỉ từ số session. Một hệ thống có 100.000 phiên với một thuộc tính nhỏ mỗi phiên có thể có chi phí khác đáng kể so với 100.000 phiên chứa nhiều object lớn.
+Cost cannot be estimated from session count alone. A system with 100,000 sessions holding one small attribute each can have dramatically different cleanup cost than 100,000 sessions holding multiple large objects.
 
-## 8. Index EXPIRY_TIME rất quan trọng
+## 8. The EXPIRY_TIME Index Is Critical
 
-Schema Spring Session JDBC mặc định tạo index trên `EXPIRY_TIME`. Cleanup query lọc theo cột này:
+Spring Session JDBC's default schema creates an index on `EXPIRY_TIME`. The cleanup query filters on this column:
 
 ```sql
 SELECT COUNT(*)
@@ -155,52 +155,52 @@ FROM SPRING_SESSION
 WHERE EXPIRY_TIME < ?;
 ```
 
-Truy vấn đếm này có thể dùng để đo backlog trong quá trình giám sát hoặc kiểm thử. Tham số `?` cần là epoch milliseconds hiện tại, cùng đơn vị với giá trị lưu trong cột.
+This count query can measure backlog during monitoring or testing. The `?` parameter must be current epoch milliseconds, matching the unit stored in the column.
 
-Nếu bỏ index `EXPIRY_TIME`, database có thể phải quét nhiều hoặc toàn bộ bảng để tìm session hết hạn. Khi bảng lớn, cleanup sẽ tăng I/O và có thể ảnh hưởng request session. Không xóa index chỉ để giảm chi phí ghi nếu chưa đo cả chi phí đọc và cleanup.
+If the `EXPIRY_TIME` index is dropped, the database may have to scan large portions or the entire table to find expired sessions. Once the table grows large, cleanup increases I/O and can affect session requests. Never drop indexes solely to reduce write costs without measuring both read and cleanup costs.
 
-Kiểm tra execution plan bằng công cụ của DBMS. Với PostgreSQL, dùng `EXPLAIN`/`EXPLAIN ANALYZE` trên truy vấn tương ứng trong môi trường kiểm thử; với MySQL, Oracle hoặc SQL Server, dùng công cụ execution plan tương ứng. Theo dõi số hàng ước tính so với số hàng thực tế và tình trạng thống kê optimizer.
+Inspect execution plans using your DBMS tools. With PostgreSQL, run `EXPLAIN`/`EXPLAIN ANALYZE` on the matching query in a test environment; with MySQL, Oracle, or SQL Server, use their corresponding execution plan tools. Watch estimated versus actual row counts and optimizer statistics freshness.
 
-Giữ predicate trực tiếp trên `EXPIRY_TIME`. Bọc cột trong hàm chuyển đổi hoặc ép kiểu ở điều kiện lọc có thể làm giảm khả năng sử dụng index. Vì cột là epoch milliseconds, truyền đúng kiểu số và đơn vị thay vì so sánh với chuỗi ngày giờ.
+Keep predicates directly on `EXPIRY_TIME`. Wrapping the column in conversion functions or casts in the filter condition can prevent index usage. Since the column is epoch milliseconds, pass the matching numeric type and unit instead of comparing against date-time strings.
 
-## 9. Tần suất và kích thước backlog
+## 9. Frequency and Backlog Size
 
-Có thể ước lượng lượng dữ liệu chờ xóa từ tốc độ hết hạn và khoảng thời gian giữa các lần cleanup. Nếu trung bình có 2.000 phiên hết hạn mỗi phút và cleanup chạy mỗi 5 phút, một lần chạy có thể gặp khoảng 10.000 phiên mới hết hạn, chưa tính backlog từ các lần chạy thất bại.
+You can estimate pending delete volume from the expiration rate and the interval between cleanup runs. If an average of 2,000 sessions expire per minute and cleanup runs every 5 minutes, each run may encounter roughly 10,000 newly expired sessions, excluding backlog from failed runs.
 
-Đây chỉ là ước lượng ban đầu. Lượng phiên hết hạn thực tế còn phụ thuộc giờ đăng nhập cao điểm, timeout của từng loại phiên, logout chủ động, số phiên bị thu hồi và số lần cleanup thất bại.
+This is only an initial estimate. Actual expired session counts also depend on peak login hours, timeouts per session category, explicit logouts, revoked sessions, and failed cleanup runs.
 
-| Cấu hình | Lợi ích | Rủi ro cần đo |
+| Configuration | Benefits | Risks to measure |
 |---|---|---|
-| Cleanup thường xuyên | Backlog và thời gian lưu bản ghi hết hạn thường thấp hơn | Chi phí khởi chạy truy vấn/transaction lặp lại |
-| Cleanup thưa | Ít lần truy vấn định kỳ | Mỗi lần xóa có thể lớn, tăng log, lock và độ trễ |
-| Cleanup theo giờ thấp điểm | Hạn chế ảnh hưởng giờ cao điểm | Bản ghi hết hạn tồn tại lâu hơn; cần đủ dung lượng |
-| Cleanup theo batch nhỏ | Giới hạn kích thước transaction và thời gian lock | Cần quản lý checkpoint, retry và tính đầy đủ của batch |
+| Frequent cleanup | Lower backlog and shorter retention of expired records | Overhead of repeatedly starting queries/transactions |
+| Infrequent cleanup | Fewer periodic query runs | Each delete batch can be large, increasing logs, locks, and latency |
+| Off-peak cleanup | Limits peak-hour impact | Expired records stay longer; requires sufficient storage capacity |
+| Small-batch cleanup | Caps transaction size and lock duration | Requires managing checkpoints, retries, and batch completeness |
 
-Không cần xóa ngay tại đúng mili giây session hết hạn để bảo đảm an toàn truy cập. Repository đã kiểm tra trạng thái hết hạn khi tìm theo ID. Có thể chọn khoảng cleanup dài hơn nếu database cần tránh tải cao điểm, miễn là dung lượng và chính sách lưu trữ chấp nhận được.
+Immediate deletion at the exact millisecond a session expires is not necessary for access security. The repository already verifies expiration status on ID lookup. Longer cleanup intervals can be chosen if the database needs to avoid peak-hour load, provided storage capacity and retention policies allow it.
 
-## 10. Khi nào cần batch cleanup?
+## 10. When Is Batch Cleanup Needed?
 
-Cleanup mặc định của Spring Session JDBC được thiết kế đơn giản. Nó chạy một câu lệnh `DELETE` theo `EXPIRY_TIME` trong transaction; không cung cấp đầy đủ tính năng batch processing như phân trang, checkpoint, retry theo chunk hoặc điều phối job dài.
+Spring Session JDBC's default cleanup is designed to be simple. It runs a single `DELETE` by `EXPIRY_TIME` inside a transaction; it does not provide full batch processing features such as pagination, checkpoints, chunk-based retries, or long-job orchestration.
 
-Khi số phiên rất lớn hoặc một lần xóa gây transaction dài, cân nhắc tắt cleanup mặc định và triển khai quy trình batch riêng. Spring Batch là lựa chọn được Spring Session đề xuất cho nhu cầu xử lý batch phức tạp hơn.
+When session volume is very high or a single delete causes long transactions, consider disabling default cleanup and implementing a dedicated batch process. Spring Batch is the option recommended by Spring Session for more complex batch requirements.
 
-Một batch cleanup nên:
+A batch cleanup should:
 
-1. Chọn một lượng giới hạn `PRIMARY_ID` có `EXPIRY_TIME` nhỏ hơn mốc hiện tại.
-2. Xóa theo lô nhỏ trong transaction ngắn.
-3. Dùng foreign key cascade hoặc xóa bảng attributes theo thứ tự đúng.
-4. Lưu checkpoint hoặc có thể chạy lại an toàn sau lỗi.
-5. Giới hạn tốc độ để không tranh chấp connection và I/O với request ứng dụng.
-6. Ghi nhận số phiên đã xóa, số lần retry, thời gian mỗi chunk và backlog còn lại.
-7. Có cơ chế dừng, tiếp tục và cảnh báo khi job bị treo hoặc không chạy.
+1. Select a bounded set of `PRIMARY_ID` values whose `EXPIRY_TIME` is below the current threshold.
+2. Delete in small chunks within short transactions.
+3. Rely on cascading foreign keys or delete from the attributes table in the right order.
+4. Persist checkpoints or be safely restartable after failures.
+5. Throttle rate so it does not compete for connections and I/O with application requests.
+6. Record deleted session counts, retry counts, per-chunk duration, and remaining backlog.
+7. Provide pause, resume, and alerting when the job stalls or stops running.
 
-SQL giới hạn batch phụ thuộc DBMS. PostgreSQL, MySQL, Oracle và SQL Server có cú pháp khác nhau cho giới hạn hàng trong câu lệnh xóa. Không sao chép một câu lệnh batch từ database khác rồi dùng trực tiếp trong production.
+Batch-limiting SQL depends on the DBMS. PostgreSQL, MySQL, Oracle, and SQL Server have different syntax for limiting rows in delete statements. Never copy a batch statement from another database engine and run it directly in production.
 
-Nếu dùng `SessionRepositoryCustomizer` để thay query cleanup mặc định, phải giữ đúng hợp đồng tham số của repository. Query mặc định nhận một tham số thời điểm hết hạn; custom query phải tương thích với cách repository bind tham số và với placeholder `%TABLE_NAME%`. Một custom query có thêm `?` mà repository không truyền thêm giá trị sẽ thất bại khi chạy.
+If using `SessionRepositoryCustomizer` to override the default cleanup query, preserve the repository's parameter contract. The default query accepts one expiration timestamp parameter; a custom query must remain compatible with how the repository binds parameters and with the `%TABLE_NAME%` placeholder. A custom query introducing an extra `?` without the repository supplying an extra argument will fail at runtime.
 
-## 11. Tùy chỉnh câu lệnh xóa theo expiry time
+## 11. Customizing the Delete Query by Expiry Time
 
-Spring Session cho phép tùy chỉnh câu lệnh xóa thông qua `JdbcIndexedSessionRepository.setDeleteSessionsByExpiryTimeQuery`. Có thể cấu hình bằng `SessionRepositoryCustomizer`:
+Spring Session allows customizing the delete query via `JdbcIndexedSessionRepository.setDeleteSessionsByExpiryTimeQuery`. It can be configured with `SessionRepositoryCustomizer`:
 
 ```java
 @Configuration
@@ -217,13 +217,13 @@ public class JdbcSessionCleanupConfiguration {
 }
 ```
 
-Ví dụ giữ nguyên logic mặc định để minh họa điểm mở rộng. Trong thực tế, chỉ thay query khi có lý do cụ thể như cú pháp tối ưu theo DBMS, phân vùng dữ liệu hoặc điều kiện bổ sung đã được phản ánh trong schema. Placeholder `%TABLE_NAME%` được repository thay bằng tên bảng cấu hình.
+This example keeps default logic to illustrate the extension point. In practice, change the query only for specific reasons such as DBMS-specific optimization, data partitioning, or additional filtering already reflected in the schema. The `%TABLE_NAME%` placeholder is replaced by the repository with the configured table name.
 
-Không thêm điều kiện dựa trên cột không có trong schema mặc định. Nếu thêm cột phân vùng/tenant, cần migration, quy tắc ghi session và query cleanup đồng bộ. Cũng không đổi query thành một câu lệnh xóa chỉ bảng cha nếu schema không có cascade và không có bước dọn thuộc tính tương ứng.
+Do not add conditions referencing columns absent from the default schema. If adding a partition/tenant column, keep migrations, session write rules, and cleanup queries in sync. Also never replace the query with a parent-only delete if the schema lacks cascading and no matching attribute-cleanup step exists.
 
-## 12. Quan sát cleanup job
+## 12. Observing the Cleanup Job
 
-`JdbcIndexedSessionRepository` ghi log mức DEBUG với số session đã dọn, theo dạng thông báo `Cleaned up N expired sessions`. Có thể bật logger của repository ở DEBUG trong thời gian điều tra:
+`JdbcIndexedSessionRepository` logs the number of cleaned sessions at DEBUG level in the format `Cleaned up N expired sessions`. You can enable the repository logger at DEBUG during investigations:
 
 ```yaml
 logging:
@@ -231,96 +231,96 @@ logging:
     org.springframework.session.jdbc.JdbcIndexedSessionRepository: DEBUG
 ```
 
-Không nhất thiết giữ DEBUG lâu dài nếu log volume lớn. Trong vận hành thường xuyên, nên có metric hoặc dashboard riêng cho:
+Keeping DEBUG enabled long-term is unnecessary when log volume is high. In routine operations, maintain dedicated metrics or dashboards for:
 
-- Thời điểm cleanup thành công gần nhất.
-- Thời lượng mỗi lần chạy.
-- Số phiên bị xóa mỗi lần.
-- Số hàng đã hết hạn còn tồn tại trước/sau cleanup.
-- Số lần job lỗi hoặc bỏ lỡ lịch.
-- Kích thước bảng session và attributes.
-- Database CPU/I/O, lock wait, deadlock và transaction log/WAL growth.
-- Connection pool utilization và độ trễ truy vấn session.
+- Timestamp of the most recent successful cleanup.
+- Duration of each run.
+- Number of sessions deleted per run.
+- Expired rows remaining before/after cleanup.
+- Job error or missed-schedule counts.
+- Size of session and attributes tables.
+- Database CPU/I/O, lock waits, deadlocks, and transaction log/WAL growth.
+- Connection pool utilization and session query latency.
 
-Nếu cleanup không chạy, số hàng `EXPIRY_TIME < now` sẽ tăng theo thời gian. Nếu job chạy nhưng luôn xóa rất ít trong khi backlog lớn, kiểm tra query, index, table name, schema, transaction rollback và lỗi database.
+If cleanup stops running, rows with `EXPIRY_TIME < now` will grow over time. If the job runs yet deletes very few rows while backlog is large, inspect queries, indexes, table names, schemas, transaction rollbacks, and database errors.
 
-## 13. Xử lý khi cleanup thất bại
+## 13. Handling Cleanup Failures
 
-Cleanup có thể thất bại do database unavailable, timeout, thiếu quyền DELETE, schema sai, index/constraint lỗi hoặc transaction rollback. Khi job thất bại, các hàng chưa xóa vẫn tồn tại; điều đó không tự làm cho phiên đã hết hạn trở thành hợp lệ. Repository vẫn kiểm tra `isExpired()` khi tìm theo session ID.
+Cleanup can fail due to database unavailability, timeouts, missing `DELETE` privileges, schema mismatches, broken indexes/constraints, or transaction rollbacks. When the job fails, undeleted rows remain; that does not make expired sessions valid again. The repository still checks `isExpired()` on session ID lookups.
 
-Quy trình xử lý:
+Resolution workflow:
 
-1. Kiểm tra log và exception tại thời điểm cleanup dự kiến.
-2. Kiểm tra kết nối, quyền DELETE và trạng thái transaction manager.
-3. Đếm backlog bằng điều kiện `EXPIRY_TIME < now`.
-4. Kiểm tra execution plan và index expiry.
-5. Kiểm tra foreign key cascade và bảng attributes.
-6. Khôi phục database hoặc quyền truy cập rồi chạy lại cleanup theo lịch hoặc quy trình vận hành đã định.
-7. Theo dõi backlog giảm và xác nhận không còn hàng mồ côi.
+1. Check logs and exceptions at the expected cleanup run time.
+2. Check connectivity, `DELETE` privileges, and transaction manager health.
+3. Count backlog using `EXPIRY_TIME < now`.
+4. Check execution plans and the expiration index.
+5. Verify cascading foreign keys and the attributes table.
+6. Restore database connectivity or permissions, then re-run cleanup on schedule or via an approved operational runbook.
+7. Monitor backlog reduction and confirm no orphaned rows remain.
 
-Không xóa toàn bộ bảng session để xử lý backlog. Hành động đó đăng xuất tất cả người dùng và có thể làm mất trạng thái phiên còn hợp lệ. Luôn lọc theo expiry time và xác nhận phạm vi trước khi chạy SQL thủ công.
+Never wipe the entire session table to clear a backlog. That action logs out all users and destroys valid session state. Always filter by expiration timestamp and verify scope before running manual SQL.
 
-## 14. Đồng hồ hệ thống và mốc hết hạn
+## 14. System Clocks and Expiration Timestamps
 
-Spring Session JDBC lưu thời điểm theo epoch milliseconds và tính `EXPIRY_TIME` từ thời gian truy cập cộng với khoảng không hoạt động. Cleanup so sánh cột này với thời gian hiện tại của JVM đang chạy job. Nếu các instance có clock skew lớn, một node có thể xem phiên hết hạn sớm hơn hoặc muộn hơn node khác.
+Spring Session JDBC stores timestamps in epoch milliseconds and calculates `EXPIRY_TIME` from access time plus inactivity duration. Cleanup compares this column against the current time of the JVM running the job. If instances suffer significant clock skew, one node may consider a session expired earlier or later than another node.
 
-Đồng bộ đồng hồ của các application node bằng NTP hoặc cơ chế quản lý thời gian của nền tảng. Không dùng múi giờ hiển thị để tính toán `EXPIRY_TIME`; epoch milliseconds là mốc tuyệt đối. Khi kiểm tra bằng SQL, truyền giá trị epoch milliseconds và không so sánh trực tiếp với timestamp theo múi giờ nếu chưa chuyển đổi chính xác.
+Synchronize application node clocks using NTP or platform time synchronization. Do not use display timezones to calculate `EXPIRY_TIME`; epoch milliseconds represent an absolute instant. When checking via SQL, pass epoch millisecond values and never compare directly against timezone-formatted timestamps without accurate conversion.
 
-## 15. Kiểm thử lịch và hành vi cleanup
+## 15. Testing Cleanup Schedules and Behavior
 
-Kiểm thử cần tách việc từ chối session hết hạn khỏi việc job định kỳ xóa bản ghi:
+Tests should separate rejecting expired sessions from periodic job row deletion:
 
-| Ca kiểm thử | Cách thực hiện | Kết quả cần xác nhận |
+| Test case | How to execute | Expected result to confirm |
 |---|---|---|
-| Timeout logic | Tạo session có timeout ngắn, đợi quá hạn rồi gọi `findById` | Repository trả về không có session và xóa phiên đã hết hạn theo luồng truy cập |
-| Cleanup định kỳ | Tạo session hết hạn nhưng không truy cập lại, sau đó chạy cleanup | Hàng trong `SPRING_SESSION` được xóa |
-| Attributes cascade | Tạo session có nhiều attributes rồi cleanup | Hàng tương ứng trong `SPRING_SESSION_ATTRIBUTES` cũng bị xóa |
-| Cron tùy chỉnh | Cấu hình cron test ngắn hoặc gọi cleanup có kiểm soát | Job chạy theo lịch và backlog giảm |
-| Tắt job mặc định | Dùng `Scheduled.CRON_DISABLED` | Job mặc định không chạy; job thay thế vẫn phải dọn dữ liệu |
-| Nhiều instance | Khởi động hai node cùng database | Xác nhận số job thực tế và không tạo tải trùng ngoài dự kiến |
-| Database outage | Làm database không truy cập được khi cleanup | Job báo lỗi; dữ liệu không bị xóa một phần ngoài transaction |
-| Batch retry | Dừng batch giữa các chunk rồi chạy lại | Job tiếp tục an toàn và không bỏ sót phiên hết hạn |
-| Schema thiếu cascade | Test schema tùy chỉnh không có FK cascade | Phát hiện hàng attributes mồ côi hoặc yêu cầu bước xóa bổ sung |
-| Clock skew | Dùng clock test khác nhau giữa các node | Xác nhận ảnh hưởng và chính sách đồng bộ thời gian |
+| Logical timeout | Create a short-timeout session, wait past expiration, call `findById` | Repository returns no session and deletes the expired session on access |
+| Periodic cleanup | Create an expired session without accessing it again, then run cleanup | Row in `SPRING_SESSION` is deleted |
+| Attributes cascade | Create a session with multiple attributes, then run cleanup | Matching rows in `SPRING_SESSION_ATTRIBUTES` are also deleted |
+| Custom cron | Configure a short test cron or invoke cleanup in a controlled way | Job runs on schedule and backlog shrinks |
+| Disable default job | Use `Scheduled.CRON_DISABLED` | Default job does not run; replacement job must still clean data |
+| Multiple instances | Start two nodes sharing the database | Verify actual job executions and ensure no unexpected duplicate load |
+| Database outage | Make database unreachable during cleanup | Job reports error; data is not partially deleted outside transactions |
+| Batch retry | Stop batch between chunks and resume | Job resumes safely without skipping expired sessions |
+| Schema missing cascade | Test custom schema lacking FK cascade | Detect orphaned attribute rows or verify extra deletion step |
+| Clock skew | Use differing test clocks across nodes | Verify impact and time-synchronization policy |
 
-Để kiểm thử cleanup định kỳ ổn định, có thể gọi `cleanUpExpiredSessions()` trực tiếp trong integration test thay vì chờ cron thật. Nếu kiểm tra scheduler, dùng môi trường test riêng và cron ngắn; tránh làm test phụ thuộc vào timing không xác định.
+For deterministic periodic cleanup tests, invoke `cleanUpExpiredSessions()` directly in integration tests rather than waiting for real cron ticks. If testing the scheduler itself, use an isolated test environment and short cron; avoid making tests depend on flaky timing.
 
-Test nên dùng cùng DBMS với production khi xác minh cascade, index và cú pháp custom query. H2 có thể giúp kiểm tra logic cơ bản nhưng không thay thế kiểm thử PostgreSQL, MySQL, Oracle hoặc SQL Server nếu production dùng các hệ đó.
+Use the same DBMS as production when verifying cascading, indexes, and custom query syntax. H2 can help test basic logic, yet cannot replace testing on PostgreSQL, MySQL, Oracle, or SQL Server if production runs those engines.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| Cho rằng session chỉ hết hạn khi cleanup chạy | Có thể thiết kế authorization phụ thuộc nhầm vào job dọn dữ liệu | Dựa vào kiểm tra expiry của repository khi đọc session |
-| Đặt cron quá thưa mà không đo backlog | Bảng và attributes giữ dữ liệu hết hạn lâu, lần xóa có thể rất lớn | Theo dõi backlog, chọn tần suất theo tải và dung lượng |
-| Đặt cron quá dày trên mọi node | Nhiều câu lệnh xóa trùng, tăng tải và lock contention | Đo số lần chạy và cân nhắc một node/job tập trung |
-| Bỏ index `EXPIRY_TIME` | Cleanup có thể phải quét bảng lớn | Giữ index chuẩn và kiểm tra execution plan |
-| Tắt job mặc định nhưng không có job thay thế | Dữ liệu hết hạn tích tụ lâu dài | Có scheduler/batch owner, cảnh báo và runbook |
-| Bỏ foreign key cascade | Hàng thuộc tính có thể còn lại sau khi xóa session | Giữ cascade hoặc dọn child rows đúng thứ tự |
-| Dùng custom query thêm placeholder không được bind | Job lỗi khi thực thi | Giữ số lượng và thứ tự tham số theo hợp đồng repository |
-| Dùng SQL batch của DBMS khác | Lỗi cú pháp hoặc khóa không như dự kiến | Viết và kiểm thử query riêng theo dialect |
-| Xóa thủ công toàn bộ bảng session | Người dùng bị đăng xuất hàng loạt và mất trạng thái | Chỉ xóa theo `EXPIRY_TIME` đã xác minh |
+| Assuming sessions expire only when cleanup runs | May mistakenly tie authorization to the cleanup job | Rely on repository expiry checks when reading sessions |
+| Setting cron too sparse without measuring backlog | Tables and attributes retain expired data long; delete runs get huge | Monitor backlog, pick frequency based on load and capacity |
+| Setting cron too frequent on every node | Duplicate delete statements, higher load and lock contention | Measure executions and consider single-node/centralized jobs |
+| Dropping the `EXPIRY_TIME` index | Cleanup may perform large table scans | Retain standard indexes and verify execution plans |
+| Disabling default job without a replacement | Expired data accumulates indefinitely | Assign scheduler/batch owner, alerts, and runbook |
+| Dropping cascading foreign keys | Attribute rows may remain after session deletion | Retain cascading or delete child rows in proper order |
+| Custom query adds unbound placeholders | Job fails at runtime | Keep parameter count and order per repository contract |
+| Using batch SQL from another DBMS | Syntax errors or unexpected locking behavior | Write and test queries per target dialect |
+| Manually deleting the entire session table | Users get logged out en masse and lose state | Delete strictly by verified `EXPIRY_TIME` |
 
-## 17. Nguyên tắc vận hành
+## 17. Operational Principles
 
-- Giữ tách biệt timeout session và lịch dọn dữ liệu vật lý.
-- Hiểu lịch mặc định `0 * * * * *` chạy mỗi phút và xóa session hết hạn cùng attributes.
-- Dùng `cleanupCron` hoặc `spring.session.jdbc.cleanup-cron` để thay đổi tần suất.
-- Dùng `Scheduled.CRON_DISABLED` chỉ khi đã có quy trình cleanup thay thế.
-- Trong cụm nhiều node, tính đến việc mỗi instance có thể chạy một cleanup scheduler riêng.
-- Giữ index trên `EXPIRY_TIME` và foreign key cascade cho bảng attributes theo schema chuẩn.
-- Theo dõi số hàng hết hạn, số hàng bị xóa, thời lượng job và tải database.
-- Chọn cron cân bằng giữa backlog, chi phí truy vấn định kỳ và kích thước transaction.
-- Dùng Spring Batch hoặc job riêng khi cần cleanup theo chunk, checkpoint và retry.
-- Khi custom query, giữ hợp đồng tham số và kiểm thử trên đúng DBMS.
-- Đồng bộ đồng hồ giữa các instance và xử lý lỗi database có giám sát.
-- Không dùng cleanup job làm cơ chế quyết định quyền truy cập hoặc thay thế logout/invalidate.
+- Keep session timeout separate from physical data cleanup schedules.
+- Understand that the default `0 * * * * *` schedule runs every minute and deletes expired sessions along with attributes.
+- Use `cleanupCron` or `spring.session.jdbc.cleanup-cron` to adjust frequency.
+- Use `Scheduled.CRON_DISABLED` only when an alternative cleanup workflow is already in place.
+- In multi-node clusters, account for each instance potentially running its own cleanup scheduler.
+- Keep the `EXPIRY_TIME` index and cascading foreign key on the attributes table per the standard schema.
+- Monitor expired row counts, deleted row counts, job duration, and database load.
+- Choose a cron balancing backlog size, periodic query overhead, and transaction size.
+- Use Spring Batch or a dedicated job when chunked cleanup, checkpoints, and retries are required.
+- When customizing queries, preserve the parameter contract and test against the target DBMS.
+- Synchronize clocks across instances and handle database failures with monitoring.
+- Never use the cleanup job as an access control mechanism or a replacement for logout/invalidation.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session JDBC – Customizing the Expired Sessions Clean-Up Job](https://docs.spring.io/spring-session/reference/configuration/jdbc.html#jdbc-cleanup-expired-sessions)
 - [EnableJdbcHttpSession API](https://docs.spring.io/spring-session/reference/3.5/api/java/org/springframework/session/jdbc/config/annotation/web/http/EnableJdbcHttpSession.html)
 - [JdbcIndexedSessionRepository API](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/jdbc/JdbcIndexedSessionRepository.html)
 - [Spring Batch Reference Documentation](https://docs.spring.io/spring-batch/reference/)
 
-Spring Session JDBC mặc định dọn các phiên hết hạn mỗi phút bằng một câu lệnh xóa theo `EXPIRY_TIME`, đồng thời xóa attributes nhờ quan hệ cascade của schema chuẩn. Repository vẫn từ chối phiên đã hết hạn ngay khi tìm theo ID; cleanup job chỉ thu hồi dữ liệu vật lý còn tồn tại. Chọn cron dựa trên backlog và năng lực database, theo dõi tác động của index, transaction và cascade, đồng thời chuyển sang Spring Batch hoặc một job có điều phối khi quy mô dữ liệu đòi hỏi xử lý theo lô.
+By default, Spring Session JDBC cleans up expired sessions every minute using a delete statement on `EXPIRY_TIME`, while also deleting attributes via the standard schema's cascading relationship. The repository still rejects expired sessions immediately on ID lookup; the cleanup job merely reclaims leftover physical data. Pick your cron schedule based on backlog and database capacity, monitor the impact of indexes, transactions, and cascading, and move to Spring Batch or a coordinated job when data scale requires chunked processing.

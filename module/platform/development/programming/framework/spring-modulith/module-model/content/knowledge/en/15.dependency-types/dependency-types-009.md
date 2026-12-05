@@ -1,20 +1,20 @@
-# Giới hạn của static inspection
+# Limitations of Static Inspection
 
-Static inspection của Spring Modulith giúp phân tích cấu trúc module và các quan hệ phụ thuộc có thể suy ra từ codebase. `ApplicationModules.of(ShopApplication.class)` tạo một mô hình module trong bộ nhớ dựa trên package, metadata và các tham chiếu được phân tích; `verify()` dùng mô hình đó để kiểm tra những quy tắc kiến trúc đã định nghĩa.
+Spring Modulith's static inspection helps analyze module structure and dependency relationships that can be inferred from the codebase. `ApplicationModules.of(ShopApplication.class)` builds an in-memory module model based on packages, metadata, and analyzed references; `verify()` uses that model to check the defined architectural rules.
 
-Đây là một lớp kiểm soát quan trọng, nhưng kết quả của nó không phải bằng chứng rằng mọi hành vi runtime đều đúng. Static inspection có thể phát hiện chu trình module, truy cập kiểu nội bộ hoặc phụ thuộc vượt allowlist. Nó không thực thi toàn bộ ứng dụng để chứng minh mọi bean đều được khởi tạo, mọi event đều được xử lý hay mọi tương tác với database và hệ thống ngoài đều tuân thủ kiến trúc.
+This is an important control layer, yet its result is not proof that all runtime behavior is correct. Static inspection can detect module cycles, internal type access, or dependencies outside the allowlist. It does not execute the entire application to prove that every bean is initialized, every event is handled, or every interaction with databases and external systems adheres to the architecture.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích static inspection của Spring Modulith phân tích những gì.
-- Phân biệt quy tắc cấu trúc được `verify()` kiểm tra với hành vi chỉ xuất hiện khi runtime.
-- Nhận diện các phụ thuộc động hoặc hạ tầng mà dependency graph có thể không mô tả đầy đủ.
-- Hiểu ảnh hưởng của `OPEN` module, exclusion predicate và cấu hình detection đến phạm vi kiểm tra.
-- Kết hợp architecture test, module integration test, runtime verification và observability để kiểm tra nhiều khía cạnh của ứng dụng.
+- Explain what Spring Modulith's static inspection analyzes.
+- Distinguish structural rules checked by `verify()` from behaviors that only emerge at runtime.
+- Identify dynamic or infrastructure dependencies that the dependency graph may not capture completely.
+- Understand how `OPEN` modules, exclusion predicates, and detection configuration affect inspection scope.
+- Combine architecture tests, module integration tests, runtime verification, and observability to verify multiple aspects of the application.
 
-## 1. Static inspection thực sự làm gì?
+## 1. What Does Static Inspection Actually Do?
 
-Spring Modulith cho phép tạo mô hình từ lớp ứng dụng Spring Boot:
+Spring Modulith lets you build a model from the Spring Boot application class:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -23,38 +23,38 @@ var modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Mô hình được suy ra từ cách tổ chức package và codebase cùng metadata cấu hình. Spring Modulith sử dụng ArchUnit để thực hiện việc phân tích và xác minh cấu trúc module. Kết quả là một biểu diễn trong bộ nhớ về application module arrangement, gồm module, package cơ sở, Spring component và các quan hệ phụ thuộc có thể nhận diện.
+The model is inferred from the package organization, codebase, and configuration metadata. Spring Modulith uses ArchUnit to analyze and verify module structure. The result is an in-memory representation of the application module arrangement, including modules, base packages, Spring components, and recognizable dependency relationships.
 
-Lời gọi sau kiểm tra những quy tắc kiến trúc mặc định:
+The following call checks the default architectural rules:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Các kiểm tra chính gồm:
+The primary checks include:
 
-- Không có chu trình phụ thuộc ở cấp application module.
-- Module chỉ tham chiếu kiểu được công khai qua API package; truy cập package nội bộ của module đóng bị từ chối.
-- Nếu module khai báo `allowedDependencies`, phụ thuộc phải nằm trong danh sách được phép.
-- Các quy tắc kiến trúc bổ sung của jMolecules có thể được chạy tự động nếu thư viện tương ứng có trên classpath.
+- No dependency cycles at the application module level.
+- Modules only reference types exposed via API packages; access to internal packages of closed modules is rejected.
+- If a module declares `allowedDependencies`, dependencies must be within the permitted list.
+- Additional jMolecules architectural rules can run automatically if the corresponding library is on the classpath.
 
 ```mermaid
 flowchart TD
-    app["Lớp Spring Boot chính"] --> model["ApplicationModules.of(...)"]
-    model --> scan["Phân tích package, metadata và type references"]
-    scan --> graph["Mô hình module trong bộ nhớ"]
+    app["Main Spring Boot class"] --> model["ApplicationModules.of(...)"]
+    model --> scan["Analyze packages, metadata, and type references"]
+    scan --> graph["In-memory module model"]
     graph --> verify["verify() / detectViolations()"]
-    verify --> rules["Chu trình · API công khai · allowedDependencies"]
-    rules --> result["Báo cáo vi phạm kiến trúc"]
+    verify --> rules["Cycles · Public APIs · allowedDependencies"]
+    rules --> result["Architectural violation report"]
 ```
 
-Điều quan trọng là phạm vi của kết quả: `verify()` trả lời câu hỏi cấu trúc code có tuân thủ những quy tắc module đã cấu hình hay không. Nó không tự động kiểm tra mọi yêu cầu chức năng và vận hành của ứng dụng.
+What matters is the scope of the result: `verify()` answers whether the code structure complies with the configured module rules. It does not automatically verify every functional and operational requirement of the application.
 
-## 2. Không chứng minh được mọi tương tác động
+## 2. Cannot Prove All Dynamic Interactions
 
-Static inspection chủ yếu suy luận quan hệ từ kiểu và cấu trúc có thể phân tích trong codebase. Một số phụ thuộc chỉ được quyết định khi chương trình chạy, nên có thể không xuất hiện đầy đủ trong dependency graph.
+Static inspection primarily infers relationships from types and structure analyzable in the codebase. Some dependencies are only resolved when the program runs, so they may not appear completely in the dependency graph.
 
-Ví dụ, module `reporting` tải lớp theo tên cấu hình:
+For example, the `reporting` module loads a class by a configured name:
 
 ```java
 package com.acme.shop.reporting;
@@ -68,68 +68,68 @@ public class ReportExporterFactory {
 }
 ```
 
-Tên lớp được truyền qua cấu hình hoặc database. Nếu giá trị đó trỏ đến một lớp thuộc module khác, tham chiếu thực tế không thể được suy ra đầy đủ chỉ từ một type reference tĩnh trong mã nguồn. Cùng vấn đề có thể xuất hiện với reflection, plugin registry, service locator, `ServiceLoader`, tên bean hoặc tên lớp được ghép từ chuỗi.
+The class name is passed via configuration or a database. If that value points to a class belonging to another module, the actual reference cannot be fully inferred from a static type reference in the source code alone. The same issue can occur with reflection, plugin registries, service locators, `ServiceLoader`, bean names, or class names assembled from strings.
 
-Các trường hợp cần chú ý:
+Cases to watch out for:
 
-- **Reflection và dynamic class loading:** lớp đích được xác định từ tên chuỗi, metadata hoặc dữ liệu runtime.
-- **Service locator hoặc registry:** module tra cứu component bằng khóa, tên hoặc loại được cấu hình tại runtime.
-- **Plugin và extension:** implementation được nạp từ module hoặc JAR bổ sung khi chạy.
-- **Proxy và adapter được tạo động:** quan hệ thực tế phụ thuộc vào cấu hình hoặc cơ chế tạo đối tượng lúc runtime.
+- **Reflection and dynamic class loading:** the target class is determined from a string name, metadata, or runtime data.
+- **Service locator or registry:** a module looks up components by key, name, or type configured at runtime.
+- **Plugins and extensions:** implementations are loaded from additional modules or JARs at runtime.
+- **Dynamically generated proxies and adapters:** the actual relationship depends on runtime configuration or object creation mechanisms.
 
-Điều này không có nghĩa mọi trường hợp reflection đều bị bỏ sót. Nếu code vẫn tham chiếu một kiểu trực tiếp ở nơi khác, công cụ có thể nhìn thấy tham chiếu đó. Giới hạn nằm ở quan hệ chỉ được xác định bằng dữ liệu hoặc quyết định động mà phân tích tĩnh không thể suy ra.
+This does not mean every use of reflection is missed. If code still references a type directly elsewhere, the tool can observe that reference. The limitation lies in relationships determined purely by data or dynamic decisions that static analysis cannot deduce.
 
-Với các đường tích hợp này, hãy bổ sung kiểm thử cấu hình và integration test để xác minh implementation thực tế được nạp và sử dụng đúng module.
+For these integration paths, add configuration tests and integration tests to verify that the actual implementation is loaded and used by the right module.
 
-## 3. Không mô tả đầy đủ phụ thuộc vào hạ tầng bên ngoài
+## 3. Does Not Fully Describe External Infrastructure Dependencies
 
-Dependency graph của Spring Modulith tập trung vào application module trong cùng ứng dụng. Các quan hệ được biểu diễn rõ nhất khi module sử dụng kiểu Java, Spring component hoặc hợp đồng event do module khác công khai.
+Spring Modulith's dependency graph focuses on application modules within the same application. Relationships are represented most clearly when modules use Java types, Spring components, or event contracts exposed by other modules.
 
-Một số quan hệ hạ tầng có thể không tạo ra type reference giữa hai application module:
+Some infrastructure relationships may not produce a type reference between two application modules:
 
-| Quan hệ thực tế | Vì sao có thể không xuất hiện thành cạnh module |
+| Actual Relationship | Why It May Not Appear as a Module Edge |
 |---|---|
-| Hai module đọc và ghi cùng một bảng database bằng SQL | Tên bảng hoặc câu SQL có thể chỉ là chuỗi, không phải type reference đến module sở hữu dữ liệu |
-| Hai module dùng chung Redis key | Khóa được cấu hình bằng chuỗi và không thể hiện quyền sở hữu module trong Java type graph |
-| Gọi REST endpoint bằng URL | URL và HTTP contract có thể không tham chiếu một kiểu thuộc application module đích |
-| Gửi message bằng topic hoặc routing key | Tên topic có thể được cấu hình riêng, không nhất thiết tham chiếu event type của module khác |
-| Chia sẻ file, thư mục hoặc object storage | Đường dẫn và quyền truy cập dữ liệu không tự tạo ra quan hệ Java module |
+| Two modules read and write the same database table using SQL | Table names or SQL statements may just be strings, not type references to the data-owning module |
+| Two modules share a Redis key | Keys are configured as strings and do not express module ownership in the Java type graph |
+| Calling a REST endpoint by URL | URLs and HTTP contracts may not reference a type belonging to the target application module |
+| Sending messages using a topic or routing key | Topic names may be configured separately and do not necessarily reference another module's event type |
+| Sharing files, directories, or object storage | Paths and data access permissions do not create Java module relationships on their own |
 
-Ví dụ, `billing` và `reporting` cùng truy vấn bảng `customer_account`. Nếu hai module chỉ dùng câu SQL hoặc tên bảng, static inspection có thể không biểu diễn được coupling dữ liệu này như một cạnh module. Đồ thị có thể trông độc lập dù hai module vẫn phụ thuộc vào schema và quy ước dữ liệu chung.
+For example, `billing` and `reporting` both query the `customer_account` table. If the two modules only use SQL statements or table names, static inspection might not represent this data coupling as a module edge. The graph may look decoupled even though both modules still depend on a shared schema and data conventions.
 
-Hãy bổ sung tài liệu ownership dữ liệu, kiểm tra schema, contract test hoặc quy tắc kiến trúc riêng khi các quan hệ này quan trọng. Đối với giao tiếp qua event, dùng event type được công khai và listener có kiểu rõ ràng giúp quan hệ giữa các module dễ được nhận diện hơn.
+Supplement with data ownership documentation, schema checks, contract tests, or custom architectural rules when these relationships matter. For event-based communication, using exposed event types and strongly typed listeners makes inter-module relationships easier to identify.
 
-## 4. Không xác nhận Spring context hoạt động đúng
+## 4. Does Not Confirm That the Spring Context Works Properly
 
-Static inspection có thể nhận ra quan hệ component từ các type và metadata trong code. Tuy nhiên, nó không thay thế việc khởi tạo Spring `ApplicationContext` trong một môi trường cụ thể.
+Static inspection can recognize component relationships from types and metadata in code. However, it does not replace initializing the Spring `ApplicationContext` in a concrete environment.
 
-Các vấn đề chỉ lộ ra khi khởi tạo hoặc chạy ứng dụng có thể gồm:
+Issues that only surface when starting or running the application may include:
 
-- Không có bean phù hợp cho constructor injection.
-- Hai bean cùng thỏa điều kiện và gây xung đột lựa chọn.
-- `@Profile`, `@Conditional` hoặc cấu hình môi trường làm bean chỉ tồn tại trong một số deployment.
-- Property bắt buộc bị thiếu hoặc giá trị cấu hình không hợp lệ.
-- Kết nối database, broker hoặc HTTP client thất bại.
-- Proxy, transaction manager hoặc security configuration không hoạt động như mong đợi.
+- No matching bean for constructor injection.
+- Two beans both matching the criteria and causing a selection conflict.
+- `@Profile`, `@Conditional`, or environment settings causing a bean to exist only in certain deployments.
+- Missing required properties or invalid configuration values.
+- Database, broker, or HTTP client connection failures.
+- Proxies, transaction managers, or security configurations not behaving as expected.
 
-Ví dụ, một module có constructor dependency hợp lệ về mặt kiểu nhưng bean implementation chỉ được tạo khi profile `production` bật. `ApplicationModules.verify()` không chứng minh rằng context sẽ khởi động thành công với mọi tổ hợp profile và property.
+For example, a module has a type-valid constructor dependency, yet the implementation bean is only created when the `production` profile is active. `ApplicationModules.verify()` does not prove that the context will start successfully under every combination of profiles and properties.
 
-Hãy chạy context test với những cấu hình quan trọng, kiểm tra profile triển khai và xác minh các adapter hạ tầng bằng integration test. `@ApplicationModuleTest` giúp khởi tạo module riêng lẻ hoặc cùng các dependency của nó để kiểm tra Spring beans thực tế.
+Run context tests with key configurations, check deployment profiles, and verify infrastructure adapters with integration tests. `@ApplicationModuleTest` helps bootstrap a module in isolation or along with its dependencies to test real Spring beans.
 
-## 5. Không kiểm tra hành vi nghiệp vụ và độ tin cậy của event
+## 5. Does Not Test Business Behavior and Event Reliability
 
-Một listener được phát hiện trong static model không chứng minh event thực sự được publish trong luồng nghiệp vụ, listener được gọi đúng thời điểm hay side effect được ghi nhận chính xác.
+A listener detected in the static model does not prove that the event is actually published during the business flow, that the listener is invoked at the right time, or that side effects are recorded accurately.
 
-Static inspection không chứng minh được các thuộc tính runtime như:
+Static inspection cannot prove runtime properties such as:
 
-- Event có được publish khi nghiệp vụ hoàn tất hay không.
-- Listener có xử lý thành công, retry hoặc xử lý duplicate đúng cách hay không.
-- Transaction có commit trước khi listener transactional được gọi hay không.
-- Các event bất đồng bộ có đến theo thứ tự mà nghiệp vụ yêu cầu hay không.
-- Một lần gọi component có tạo đúng thay đổi trong database hay không.
-- Hệ thống có đáp ứng timeout, throughput hoặc tải đồng thời hay không.
+- Whether an event is published when business logic completes.
+- Whether a listener succeeds, retries, or handles duplicates properly.
+- Whether a transaction commits before a transactional listener is invoked.
+- Whether asynchronous events arrive in the order required by business rules.
+- Whether a component call produces the right database changes.
+- Whether the system meets timeouts, throughput, or concurrent load requirements.
 
-Hãy dùng module integration test để kích hoạt hành vi thật và xác minh kết quả. Ví dụ với `@ApplicationModuleTest` và `Scenario`:
+Use module integration tests to trigger real behavior and verify outcomes. Example with `@ApplicationModuleTest` and `Scenario`:
 
 ```java
 package com.acme.shop.inventory;
@@ -150,52 +150,52 @@ class InventoryIntegrationTests {
         scenario.publish(new OrderCompleted("order-42"))
                 .andWaitForStateChange(() -> inventoryQuery.findReservation("order-42"))
                 .andVerify(reservation -> {
-                    // Kiểm tra kết quả nghiệp vụ sau khi listener xử lý.
+                    // Verify business outcome after the listener processes the event.
                 });
     }
 }
 ```
 
-Ví dụ minh họa cách kiểm tra một stimulus và trạng thái sau xử lý; `OrderCompleted` và `inventoryQuery` cần được định nghĩa theo hợp đồng của ứng dụng. Với event publication, abstraction `PublishedEvents` cũng có thể xác minh một lời gọi nghiệp vụ đã phát ra event mong đợi.
+The example illustrates testing a stimulus and post-processing state; `OrderCompleted` and `inventoryQuery` must be defined according to the application's contract. For event publication, the `PublishedEvents` abstraction can also verify that a business call emitted the expected events.
 
-## 6. Cấu hình có thể làm thay đổi phạm vi kiểm tra
+## 6. Configuration Can Alter Inspection Scope
 
-Kết quả static inspection phụ thuộc vào cách Spring Modulith nhận diện module và các ngoại lệ được cấu hình. Vì vậy, một lần `verify()` thành công cần được đọc cùng với cấu hình đang dùng.
+Static inspection results depend on how Spring Modulith recognizes modules and configured exceptions. Therefore, a passing `verify()` run should be read alongside the active configuration.
 
-### Module kiểu `OPEN`
+### `OPEN` Modules
 
-Với module `OPEN`, truy cập đến kiểu nội bộ của module nhìn chung được cho phép. Các type trong package con cũng được gom vào unnamed named interface, trừ khi được gán vào named interface tường minh. Vì vậy, `verify()` có thể chấp nhận một tham chiếu mà module `CLOSED` sẽ từ chối.
+For an `OPEN` module, access to the module's internal types is generally allowed. Types in subpackages are also grouped into the unnamed named interface, unless assigned to an explicit named interface. Consequently, `verify()` may accept a reference that a `CLOSED` module would reject.
 
-### Exclusion predicate
+### Exclusion Predicates
 
-Overload `ApplicationModules.of(ShopApplication.class, ignored)` bỏ qua các Java type khớp predicate. Những type bị loại sẽ không tham gia lần inspection đó. Nếu predicate quá rộng, vi phạm ở vùng bị bỏ qua sẽ không được phát hiện.
+The `ApplicationModules.of(ShopApplication.class, ignored)` overload skips Java types matching the predicate. Excluded types do not participate in that inspection pass. If the predicate is too broad, violations in the ignored area will go undetected.
 
-### Detection strategy và custom module detection
+### Detection Strategy and Custom Module Detection
 
-Chiến lược phát hiện quyết định package nào được đưa vào module model. Nếu một package nghiệp vụ không được chọn, `verify()` không thể kiểm tra ranh giới module mà mô hình không nhận diện. Custom detection chỉ có trong test source set cũng không tự động có mặt ở runtime; các tùy chỉnh dùng cho runtime support cần được đưa vào production sources.
+The detection strategy decides which packages are included in the module model. If a business package is not selected, `verify()` cannot check boundaries for a module the model does not recognize. Custom detection located only in the test source set is also not automatically available at runtime; customizations used for runtime support must be placed in production sources.
 
-Trước khi dựa vào kết quả kiểm tra, hãy rà soát:
+Before relying on inspection results, review:
 
-1. Lớp Spring Boot chính được truyền vào `ApplicationModules.of()` có đúng không.
-2. Detection strategy có chọn đủ các package nghiệp vụ không.
-3. Có module `OPEN` nào làm nới lỏng kiểm tra package nội bộ không.
-4. Predicate exclusion có bỏ qua type hoặc package quan trọng không.
-5. `allowedDependencies` và named interface có phản ánh đúng ý định kiến trúc không.
+1. Whether the main Spring Boot class passed to `ApplicationModules.of()` is correct.
+2. Whether the detection strategy selects all business packages.
+3. Whether any `OPEN` module relaxes internal package checks.
+4. Whether an exclusion predicate skips important types or packages.
+5. Whether `allowedDependencies` and named interfaces accurately reflect architectural intent.
 
-## 7. Kết hợp static inspection với các lớp kiểm tra khác
+## 7. Combining Static Inspection with Other Verification Layers
 
-Không có một loại kiểm tra duy nhất bao phủ mọi khía cạnh của modular monolith. Hãy ghép các công cụ theo loại câu hỏi cần trả lời:
+No single kind of check covers every aspect of a modular monolith. Pair tools according to the questions you need answered:
 
-| Lớp kiểm tra | Công cụ Spring Modulith hoặc cách thực hiện | Câu hỏi được trả lời |
+| Verification Layer | Spring Modulith Tool or Approach | Question Answered |
 |---|---|---|
-| Cấu trúc tĩnh | `ApplicationModules.of(...).verify()` | Module có tuân thủ ranh giới package, dependency cycle và allowlist không? |
-| Kiểm thử module | `@ApplicationModuleTest` | Các bean và cấu hình của module có khởi tạo và phối hợp đúng trong test context không? |
-| Kiểm thử kịch bản | `Scenario`, `PublishedEvents` | Khi kích hoạt hành vi, event và trạng thái nghiệp vụ mong đợi có xuất hiện không? |
-| Kiểm tra lúc startup | `spring-modulith-runtime` cùng `spring.modulith.runtime.verification-enabled=true` | Ứng dụng có vi phạm cấu trúc module đã cấu hình khi khởi động không? |
-| Quan sát runtime | Modulith Actuator và observability | Các module thực sự tương tác ra sao trong các request và event đã chạy? |
-| Kiểm thử hạ tầng | Database, broker, HTTP và contract integration tests | Giao tiếp với hệ thống ngoài và hợp đồng dữ liệu có hoạt động đúng không? |
+| Static structure | `ApplicationModules.of(...).verify()` | Do modules adhere to package boundaries, dependency cycle rules, and allowlists? |
+| Module testing | `@ApplicationModuleTest` | Do the module's beans and configuration initialize and collaborate properly in a test context? |
+| Scenario testing | `Scenario`, `PublishedEvents` | When behavior is triggered, do the expected events and business states occur? |
+| Startup verification | `spring-modulith-runtime` with `spring.modulith.runtime.verification-enabled=true` | Does the application violate the configured module structure at startup? |
+| Runtime observation | Modulith Actuator and observability | How do modules actually interact during executed requests and events? |
+| Infrastructure testing | Database, broker, HTTP, and contract integration tests | Do external system integrations and data contracts function correctly? |
 
-Ví dụ, architecture test vẫn nên nằm trong test suite:
+For example, the architecture test should still remain in the test suite:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -211,21 +211,21 @@ class ModularityTests {
 }
 ```
 
-Nếu cần kiểm tra cấu trúc ngay khi ứng dụng khởi động, thêm `spring-modulith-runtime` và bật:
+If you need to check structure right when the application starts, add `spring-modulith-runtime` and enable:
 
 ```properties
 spring.modulith.runtime.verification-enabled=true
 ```
 
-Runtime verifier vẫn kiểm tra module arrangement đã được mô hình hóa. Nó không thay thế integration test hoặc theo dõi mọi tương tác động. Để quan sát tương tác thực tế, Spring Modulith cung cấp Actuator và observability hỗ trợ metrics/traces cho các Spring component thuộc API module và event publication.
+The runtime verifier still validates the modeled module arrangement. It does not replace integration tests or trace every dynamic interaction. To observe actual interactions, Spring Modulith provides Actuator and observability support with metrics/traces for Spring components in module APIs and event publications.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-Static inspection của Spring Modulith phân tích cấu trúc package, metadata và các quan hệ type có thể nhận diện để xây dựng module model. `verify()` kiểm tra những quy tắc kiến trúc đã định nghĩa như chu trình phụ thuộc, truy cập API công khai và `allowedDependencies`. Nó không chứng minh mọi đường gọi động, tương tác database/REST/broker, cấu hình Spring runtime hay hành vi nghiệp vụ đều đúng. Module `OPEN`, exclusion predicate và detection strategy còn có thể thay đổi phạm vi kiểm tra. Hãy kết hợp architecture test với `@ApplicationModuleTest`, `Scenario`, runtime verification, observability và integration test cho hạ tầng để có cái nhìn đầy đủ hơn.
+Spring Modulith's static inspection analyzes package structure, metadata, and recognizable type relationships to build the module model. `verify()` enforces defined architectural rules such as dependency cycles, public API access, and `allowedDependencies`. It does not prove that all dynamic call paths, database/REST/broker interactions, Spring runtime configurations, or business behaviors are correct. `OPEN` modules, exclusion predicates, and detection strategies can also alter inspection scope. Combine architecture tests with `@ApplicationModuleTest`, `Scenario`, runtime verification, observability, and infrastructure integration tests to get a more complete picture.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Fundamentals – The `ApplicationModules` Type và Excluding Packages](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Fundamentals – The `ApplicationModules` Type and Excluding Packages](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith – Runtime Support and Runtime Verification](https://docs.spring.io/spring-modulith/reference/runtime.html)

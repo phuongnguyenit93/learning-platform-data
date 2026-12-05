@@ -1,65 +1,65 @@
-# Bảo toàn tiêu đề, bảng, danh sách và đoạn mã khi chia tài liệu
+# Preserving Headings, Tables, Lists, and Code Blocks When Chunking Documents
 
-Khi nạp tài liệu Markdown hoặc tài liệu kỹ thuật vào hệ thống tìm kiếm ngữ nghĩa, việc chia văn bản theo số token có thể tạo ra những đoạn vừa giới hạn kích thước nhưng mất cấu trúc ban đầu. Một chunk có thể chứa các hàng cuối của bảng mà không còn tiêu đề cột, một mục danh sách bị tách khỏi câu dẫn, hoặc phần thân hàm không còn tên lớp và chữ ký phương thức. Khi đó, embedding vẫn được tạo thành công nhưng nội dung trở nên khó hiểu và kết quả truy xuất kém chính xác.
+When ingesting Markdown or technical documents into a semantic search system, splitting text purely by token count can produce chunks that meet size limits yet lose their original structure. A chunk might contain the last few rows of a table without column headers, a list item detached from its lead-in sentence, or a method body separated from its class name and method signature. In those cases, embeddings are still generated successfully, but the content becomes hard to understand and retrieval accuracy suffers.
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, chunking cần giữ được ngữ cảnh cấu trúc của tài liệu. Tiêu đề cho biết một đoạn thuộc chủ đề nào; bảng cần giữ quan hệ giữa tên cột và giá trị; danh sách cần giữ câu dẫn và quan hệ cha-con; đoạn mã cần giữ ngôn ngữ, tên symbol và ranh giới cú pháp. Spring AI cung cấp `MarkdownDocumentReader` và `TokenTextSplitter` để hỗ trợ pipeline, còn những quy tắc đặc thù cho bảng hoặc mã nguồn cần được thiết kế theo cấu trúc dữ liệu thực tế.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, chunking must preserve the structural context of a document. Headings tell you which topic a passage belongs to; tables must preserve the relationship between column names and values; lists must retain their lead-in sentence and parent-child hierarchy; and code blocks must keep their language, symbol names, and syntax boundaries. Spring AI provides `MarkdownDocumentReader` and `TokenTextSplitter` to support the pipeline, while specific rules for tables or source code must be designed around actual data structures.
 
-## 1. Vì sao cấu trúc tài liệu quan trọng?
+## 1. Why Does Document Structure Matter?
 
-Tài liệu không phải là một chuỗi ký tự đồng nhất. Các khối nội dung có hình thức và ý nghĩa khác nhau:
+A document is not a uniform string of characters. Different content blocks have different forms and semantics:
 
-- **Tiêu đề:** xác định chủ đề, phạm vi và thứ bậc của phần nội dung.
-- **Bảng:** biểu diễn quan hệ giữa header, hàng và cột; một giá trị riêng lẻ thường không đủ nghĩa nếu thiếu tên cột.
-- **Danh sách:** biểu diễn các bước, lựa chọn hoặc quan hệ phân cấp; câu dẫn thường cung cấp điều kiện áp dụng cho toàn bộ các mục.
-- **Đoạn mã:** có cú pháp, phạm vi khối, ngôn ngữ, tên lớp/hàm và quan hệ phụ thuộc giữa các dòng.
-- **Đoạn văn và trích dẫn:** cần giữ câu hoàn chỉnh, nguồn và ngữ cảnh của phần đang giải thích.
+- **Headings:** define the topic, scope, and hierarchy of the content section.
+- **Tables:** represent relationships between headers, rows, and columns; an isolated cell value rarely makes sense without its column name.
+- **Lists:** express steps, options, or hierarchical relationships; the lead-in sentence often provides the condition governing all items.
+- **Code blocks:** have syntax, block scope, language, class/function names, and line-to-line dependencies.
+- **Paragraphs and blockquotes:** need intact sentences, sources, and surrounding explanatory context.
 
-Ví dụ, nếu chunk chỉ còn dòng `| 30 | 5 |`, người đọc không biết các số này là thời gian chờ, số lần thử hay số lượng bản ghi. Nếu chunk chỉ chứa `return vectorStore.similaritySearch(request);`, người đọc không biết đoạn mã thuộc service nào và `request` được tạo ra với điều kiện gì.
+For example, if a chunk contains only the row `| 30 | 5 |`, a reader cannot tell whether those numbers represent timeouts, retry counts, or record counts. If a chunk contains only `return vectorStore.similaritySearch(request);`, a reader does not know which service the code belongs to or how `request` was constructed.
 
-Một chunk hữu ích cần trả lời được ít nhất ba câu hỏi: nó đang nói về chủ đề gì, các thành phần trong chunk liên hệ với nhau ra sao, và nội dung đó xuất phát từ tài liệu hoặc vị trí nào. Những thông tin này có thể nằm trong chính văn bản chunk, metadata hoặc cả hai. Với thông tin cần ảnh hưởng đến embedding, nên đưa ngữ cảnh quan trọng vào phần văn bản được embed thay vì chỉ lưu ở metadata.
+A useful chunk should answer at least three questions: what topic it covers, how the elements inside the chunk relate to one another, and which document or location it came from. This information can reside in the chunk text itself, in metadata, or in both. For details that should influence the embedding, include the key context in the embedded text rather than storing it only in metadata.
 
-## 2. Nguyên tắc chia tài liệu có cấu trúc
+## 2. Principles for Chunking Structured Documents
 
-Có thể áp dụng các nguyên tắc sau trước khi chọn kích thước chunk:
+Before choosing a chunk size, apply these principles:
 
-1. **Nhận diện khối trước khi chia token:** xác định heading, paragraph, table, list, blockquote và fenced code block.
-2. **Giữ nguyên khối nhỏ:** nếu một bảng, mục danh sách hoặc đoạn mã đủ ngắn, giữ nó trong một chunk.
-3. **Chia theo ranh giới ngữ nghĩa:** khi khối quá lớn, chia theo hàng bảng, mục danh sách, đoạn văn, hàm hoặc lớp thay vì cắt ở vị trí token bất kỳ.
-4. **Bổ sung ngữ cảnh cha:** lặp lại đường dẫn tiêu đề, câu dẫn hoặc tên symbol cần thiết trong mỗi chunk con.
-5. **Giữ provenance:** lưu nguồn, số trang/dòng, ID tài liệu, loại khối và phiên bản parser trong metadata.
-6. **Đo lại chất lượng:** kiểm tra chunk thực tế và đánh giá retrieval sau khi thay đổi quy tắc.
+1. **Identify blocks before token splitting:** detect headings, paragraphs, tables, lists, blockquotes, and fenced code blocks.
+2. **Keep small blocks intact:** if a table, list item group, or code snippet is short enough, keep it inside a single chunk.
+3. **Split along semantic boundaries:** when a block is too large, split by table row groups, list items, paragraphs, functions, or classes rather than at arbitrary token positions.
+4. **Propagate parent context:** repeat the heading path, lead-in sentence, or necessary symbol names in each child chunk.
+5. **Preserve provenance:** store source, page/line numbers, document ID, block type, and parser version in metadata.
+6. **Re-measure quality:** inspect actual chunks and evaluate retrieval after changing any rule.
 
-Không phải mọi cấu trúc đều cần xử lý giống nhau. Bảng thường cần lặp lại header khi chia; danh sách cần giữ câu dẫn và nhóm mục con; code block cần giữ cú pháp và tên symbol. Một splitter token tổng quát không tự hiểu các quy tắc này.
+Not all structures require the same treatment. Tables usually need repeated headers when split; lists need lead-in sentences and sub-item groupings; code blocks need syntax and symbol names. A generic token splitter does not inherently understand these rules.
 
-## 3. Giữ tiêu đề và đường dẫn heading
+## 3. Preserving Headings and Heading Paths
 
-Tiêu đề Markdown biểu diễn cấu trúc phân cấp. Ví dụ:
+Markdown headings represent hierarchical structure. For example:
 
 ```markdown
-# Triển khai ứng dụng
+# Application Deployment
 
-## Cấu hình cơ sở dữ liệu
+## Database Configuration
 
-### Kết nối PostgreSQL
+### Connecting to PostgreSQL
 
-Ứng dụng dùng datasource để kết nối PostgreSQL.
+The application uses a datasource to connect to PostgreSQL.
 ```
 
-Đoạn văn cuối cùng có ý nghĩa đầy đủ hơn khi được gắn với đường dẫn `Triển khai ứng dụng > Cấu hình cơ sở dữ liệu > Kết nối PostgreSQL`. Nếu chỉ giữ nội dung câu văn, embedding có thể thiếu chủ đề; nếu chỉ giữ heading trong metadata, hiệu quả phụ thuộc vào việc metadata có được đưa vào chuỗi embedding hay không.
+The final paragraph carries far clearer meaning when paired with the path `Application Deployment > Database Configuration > Connecting to PostgreSQL`. Keeping only the body sentence may leave the embedding without topic context; storing headings solely in metadata depends on whether metadata is included in the embedded text string.
 
-Với `MarkdownDocumentReader`, Spring AI chuyển Markdown thành các `Document`; heading được đưa vào metadata, còn paragraph trở thành content. Ứng dụng nên chuẩn hóa thông tin heading mà reader trả về thành một trường như `heading_path`, rồi dùng formatter hoặc bước tiền xử lý để đưa đường dẫn đó vào phần văn bản embedding.
+With `MarkdownDocumentReader`, Spring AI converts Markdown into `Document` instances; headings are placed into metadata while paragraphs become content. Your application should normalize the heading information returned by the reader into a field such as `heading_path`, and then use a formatter or preprocessing step to prepend that path to the text being embedded.
 
-Ví dụ cách thêm ngữ cảnh heading vào một đoạn đã được reader tạo ra:
+Example of adding heading context to a paragraph produced by the reader:
 
 ```java
 import java.util.Map;
 import org.springframework.ai.document.Document;
 
-String headingPath = "Triển khai ứng dụng > Cấu hình cơ sở dữ liệu > Kết nối PostgreSQL";
-String paragraph = "Ứng dụng dùng datasource để kết nối PostgreSQL.";
+String headingPath = "Application Deployment > Database Configuration > Connecting to PostgreSQL";
+String paragraph = "The application uses a datasource to connect to PostgreSQL.";
 
 Document chunk = new Document(
-    "Chủ đề: " + headingPath + "\n\n" + paragraph,
+    "Topic: " + headingPath + "\n\n" + paragraph,
     Map.of(
         "heading_path", headingPath,
         "block_type", "paragraph",
@@ -68,85 +68,85 @@ Document chunk = new Document(
 );
 ```
 
-Đây là ví dụ tạo một `Document` sau bước phân tích heading. Trong pipeline thực tế, lấy heading từ metadata do reader trả về thay vì gán chuỗi cố định. Khi một section có nhiều chunk, mỗi chunk nên mang đường dẫn heading phù hợp để có thể được hiểu độc lập sau khi truy xuất.
+This example constructs a `Document` after heading analysis. In a real pipeline, extract headings from the metadata returned by the reader rather than hardcoding strings. When a section spans multiple chunks, each chunk should carry the appropriate heading path so it can be understood independently after retrieval.
 
-Không nên đưa toàn bộ cây heading của tài liệu vào mọi chunk. Chỉ lặp lại đường dẫn từ heading cấp cao nhất có ý nghĩa đến section hiện tại; cách này cung cấp ngữ cảnh mà không làm tăng token quá mức.
+Do not stuff the entire document heading tree into every chunk. Repeat only the breadcrumb from the highest meaningful heading down to the current section; this provides context without inflating token counts unnecessarily.
 
-## 4. Giữ bảng và quan hệ giữa header với hàng
+## 4. Preserving Tables and Header-to-Row Relationships
 
-Bảng Markdown thường có dạng:
+Markdown tables typically look like this:
 
 ```markdown
-| Thành phần | Vai trò | Cấu hình |
+| Component | Role | Configuration |
 |---|---|---|
-| EmbeddingModel | Tạo vector | Model ID |
-| VectorStore | Lưu và tìm kiếm | Backend, index |
-| Document | Mang nội dung và metadata | Text, ID, metadata |
+| EmbeddingModel | Generate vectors | Model ID |
+| VectorStore | Store and search | Backend, index |
+| Document | Carry content and metadata | Text, ID, metadata |
 ```
 
-Nếu chia bảng theo một điểm bất kỳ, chunk có thể chỉ còn các hàng dữ liệu mà không có header. Khi đó, các giá trị `EmbeddingModel`, `Tạo vector` hoặc `Model ID` có thể bị tách rời khỏi quan hệ cột.
+If you split a table at an arbitrary point, a chunk may retain only data rows without headers. In that case, values like `EmbeddingModel`, `Generate vectors`, or `Model ID` become disconnected from their column labels.
 
-Để bảo toàn bảng:
+To preserve tables:
 
-- Giữ caption hoặc câu dẫn ngay trước bảng nếu nó giải thích phạm vi của bảng.
-- Giữ header cùng các hàng trong một chunk khi bảng đủ ngắn.
-- Nếu bảng quá dài, chia theo nhóm hàng và lặp lại header trong mỗi chunk con.
-- Giữ nguyên cấu trúc hàng-cột, kể cả ô rỗng hoặc ô có nội dung nhiều dòng.
-- Với bảng có nhiều tầng header hoặc ô gộp, chuyển sang biểu diễn có nhãn rõ ràng như `Cột: Giá trị` trước khi embedding.
-- Lưu caption, số bảng, nguồn và số trang trong metadata để truy vết.
+- Keep the caption or introductory sentence right before the table if it explains the table's scope.
+- Keep headers and rows together in a single chunk whenever the table is short enough.
+- If a table is too long, split by groups of rows and repeat the header in each child chunk.
+- Preserve row-column structure, including empty cells or multi-line cell contents.
+- For tables with multi-level headers or merged cells, transform them into explicitly labeled text such as `Column: Value` before embedding.
+- Store the caption, table number, source, and page number in metadata for traceability.
 
-Ví dụ khi chuyển một hàng thành văn bản có nhãn:
+Example of converting a row into labeled text:
 
 ```text
-Bảng: Thành phần của pipeline Spring AI
-Hàng 2
-Thành phần: VectorStore
-Vai trò: Lưu và tìm kiếm vector
-Cấu hình: Backend, index
+Table: Spring AI Pipeline Components
+Row 2
+Component: VectorStore
+Role: Store and search vectors
+Configuration: Backend, index
 ```
 
-Biểu diễn này tốn thêm một ít token nhưng giúp mỗi giá trị giữ được tên cột tương ứng. Nếu bảng có vài trăm hàng, có thể tạo một chunk cho mỗi nhóm hàng liên quan, kèm header và caption lặp lại. Không nên chỉ cắt theo số ký tự vì một hàng có thể bị chia giữa hai chunk.
+This representation uses slightly more tokens, but ensures every value retains its column name. For a table with several hundred rows, you can emit one chunk per group of related rows along with repeated headers and captions. Never split simply by character count, as a single row could be sliced across two chunks.
 
-`MarkdownDocumentReader` hỗ trợ chuyển tài liệu Markdown thành `Document`, nhưng tài liệu API mô tả rõ heading, paragraph, code block, blockquote và horizontal rule; không nên giả định nó cung cấp mô hình bảng có cấu trúc cho mọi dạng Markdown. Với bảng quan trọng, hãy dùng parser Markdown/AST hoặc bước tiền xử lý riêng để nhận diện table block và chuyển đổi theo quy tắc của ứng dụng trước khi dùng splitter token.
+`MarkdownDocumentReader` converts Markdown documents into `Document` objects, and its API documentation explicitly covers headings, paragraphs, code blocks, blockquotes, and horizontal rules; do not assume it provides a structured table model for every Markdown variant. For important tables, use a Markdown/AST parser or dedicated preprocessing step to detect table blocks and transform them according to your application's rules before applying a token splitter.
 
-## 5. Giữ danh sách và quan hệ cha-con
+## 5. Preserving Lists and Parent-Child Relationships
 
-Danh sách thường có câu dẫn và các mục phụ thuộc vào câu dẫn đó:
+Lists typically have a lead-in sentence and items that depend on it:
 
 ```markdown
-Để kết nối PGvector, cần chuẩn bị:
+To connect PGvector, prepare the following:
 
-1. PostgreSQL đang hoạt động.
-2. Extension vector đã được cài đặt.
-3. Datasource và thông tin xác thực.
-4. Cột vector có số chiều phù hợp với EmbeddingModel.
+1. A running PostgreSQL instance.
+2. The vector extension installed.
+3. A datasource and authentication credentials.
+4. A vector column with dimensions matching your EmbeddingModel.
 ```
 
-Nếu một chunk chỉ chứa `4. Cột vector có số chiều phù hợp...`, ý nghĩa vẫn có thể hiểu được nhưng mất bối cảnh rằng đây là điều kiện chuẩn bị PGvector. Với danh sách lồng nhau, tách một mục con khỏi mục cha còn có thể làm thay đổi ý nghĩa.
+If a chunk contains only `4. A vector column with dimensions matching...`, the sentence is somewhat understandable, yet it loses the context that this is a prerequisite for setting up PGvector. With nested lists, separating a sub-item from its parent item can even alter its meaning.
 
-Quy tắc xử lý danh sách:
+Rules for handling lists:
 
-- Gắn câu dẫn vào chunk chứa các mục được câu dẫn giới thiệu.
-- Giữ số thứ tự hoặc bullet nếu thứ tự là một phần ý nghĩa, ví dụ quy trình triển khai.
-- Giữ mục cha cùng các mục con; nếu cần chia, lặp lại đường dẫn mục cha ở chunk con.
-- Không tách một mục có nhiều dòng giải thích hoặc ví dụ thành nhiều chunk rời rạc khi chúng vẫn thuộc cùng một ý.
-- Với danh sách quá dài, chia thành các nhóm mục hoàn chỉnh và lặp lại câu dẫn rút gọn.
+- Attach the lead-in sentence to the chunk containing the items it introduces.
+- Preserve numbering or bullets if order carries meaning, such as in deployment procedures.
+- Keep parent items with their child items; if splitting is unavoidable, repeat the parent item path in child chunks.
+- Do not break a single item with multi-line explanations or examples into fragmented chunks when they belong to the same point.
+- For overly long lists, split into complete groups of items and repeat a concise lead-in sentence.
 
-Ví dụ chunk sau khi chuẩn hóa:
+Example of a normalized list chunk:
 
 ```text
-Chủ đề: Chuẩn bị kết nối PGvector
-Điều kiện 4: Cột vector phải có số chiều phù hợp với EmbeddingModel.
-Lý do: PostgreSQL không thể lưu vector có kích thước khác với khai báo của cột vector.
+Topic: Preparing a PGvector Connection
+Requirement 4: The vector column must have dimensions matching your EmbeddingModel.
+Reason: PostgreSQL cannot store vectors whose size differs from the vector column declaration.
 ```
 
-Với danh sách các bước, có thể gắn metadata `list_id`, `list_type` và `step_number`; nhưng vẫn nên giữ câu dẫn và tên quy trình trong text nếu chúng cần giúp mô hình hiểu mục đích của từng bước.
+For step-by-step lists, you can attach `list_id`, `list_type`, and `step_number` metadata; however, still keep the lead-in sentence and procedure name in the text if models need them to understand each step's purpose.
 
-## 6. Giữ đoạn mã và ngữ cảnh kỹ thuật
+## 6. Preserving Code Blocks and Technical Context
 
-Đoạn mã có ranh giới cú pháp rõ ràng. Chia giữa khai báo phương thức và phần thân, giữa `if` và `else`, hoặc giữa một annotation và class mà annotation áp dụng có thể làm chunk khó hiểu hoặc gây diễn giải sai.
+Code blocks have explicit syntax boundaries. Splitting between a method signature and its body, between `if` and `else`, or between an annotation and the class it decorates can make a chunk hard to understand or lead to misinterpretation.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -169,22 +169,22 @@ public class KnowledgeSearchService {
 }
 ```
 
-Khi chia code block:
+When splitting code blocks:
 
-- Giữ fence và nhãn ngôn ngữ khi lưu nội dung Markdown, hoặc lưu `language` trong metadata nếu đã chuyển code sang văn bản thuần.
-- Giữ package/import hoặc phần khai báo cần thiết để hiểu đoạn mã.
-- Ưu tiên ranh giới class, method, function hoặc region được đánh dấu rõ ràng.
-- Lặp lại tên class, tên method và đường dẫn file trong phần ngữ cảnh của mỗi chunk con.
-- Không chia giữa một biểu thức, chuỗi, comment hoặc cấu trúc điều khiển nếu có thể chọn ranh giới cú pháp khác.
-- Với code block ngắn, giữ nguyên toàn bộ block trong một `Document`.
+- Keep the fence and language tag when storing Markdown content, or store `language` in metadata if code has been extracted to plain text.
+- Retain necessary package/import statements or declarations needed to understand the snippet.
+- Prefer boundaries at classes, methods, functions, or clearly marked regions.
+- Repeat the class name, method name, and file path in the context header of each child chunk.
+- Do not split in the middle of an expression, string literal, comment, or control structure if another syntax boundary is available.
+- For short code blocks, keep the entire block in a single `Document`.
 
-Nếu một class quá dài, có thể tạo chunk theo từng method, thêm chữ ký method, tên class và các import/field liên quan. Nếu cần truy xuất quan hệ giữa các method, lưu thêm metadata như `symbol`, `class_name`, `file_path` và `parent_symbol`. Một chunk code chỉ chứa vài dòng lệnh mà thiếu tên symbol thường khó tìm bằng câu hỏi mô tả chức năng.
+If a class is too long, chunk it by method, attaching the method signature, class name, and relevant imports or fields. When relationships across methods matter for retrieval, store additional metadata such as `symbol`, `class_name`, `file_path`, and `parent_symbol`. A code chunk containing only a few statements without symbol names is hard to match against functional natural-language queries.
 
-## 7. Đọc Markdown bằng MarkdownDocumentReader
+## 7. Reading Markdown With MarkdownDocumentReader
 
-Spring AI có `MarkdownDocumentReader` trong dependency `spring-ai-markdown-document-reader`. Reader này chuyển Markdown thành danh sách `Document`. Cấu hình cho phép quyết định code block và blockquote được ghép vào nội dung xung quanh hay tạo `Document` riêng, và có thể dùng horizontal rule để tạo ranh giới tài liệu.
+Spring AI provides `MarkdownDocumentReader` in the `spring-ai-markdown-document-reader` dependency. This reader turns Markdown into a list of `Document` objects. Its configuration controls whether code blocks and blockquotes are merged into surrounding content or emitted as separate `Document` objects, and whether horizontal rules create document boundaries.
 
-Ví dụ cấu hình reader để tách code block thành `Document` riêng, giữ blockquote riêng và chia tại horizontal rule:
+Example configuring the reader to emit code blocks as separate `Document` objects, keep blockquotes separate, and split on horizontal rules:
 
 ```java
 import java.util.List;
@@ -216,15 +216,15 @@ public class MarkdownIngestionService {
 }
 ```
 
-Theo cấu hình này, code block và blockquote được tạo thành các document riêng. Reader đưa heading vào metadata, paragraph thành content và giữ định dạng như inline code, list và text styling trong nội dung `Document`. Sau bước đọc, ứng dụng cần kiểm tra metadata heading thực tế, chuẩn hóa thành `heading_path` và bổ sung context vào content nếu cần trước khi embedding.
+With this configuration, code blocks and blockquotes are produced as separate documents. The reader places headings into metadata, paragraphs into content, and preserves formatting such as inline code, lists, and text styling inside `Document` content. After reading, your application should inspect the actual heading metadata, normalize it into `heading_path`, and prepend context to the content if needed before embedding.
 
-Lưu ý: tách code block thành document riêng không đồng nghĩa reader phân tích cú pháp Java thành class hoặc method. Nếu code block quá dài, vẫn cần một bước parser hoặc chunker hiểu cấu trúc ngôn ngữ để chia theo symbol.
+Note: emitting code blocks as separate documents does not mean the reader parses Java syntax into classes or methods. If a code block is too long, you still need a language-aware parser or chunker to split by symbol.
 
-## 8. Dùng TokenTextSplitter sau bước nhận diện cấu trúc
+## 8. Applying TokenTextSplitter After Structure Detection
 
-`TokenTextSplitter` là `DocumentTransformer` chia nội dung theo số token. Nó phù hợp để giới hạn kích thước chunk sau khi ứng dụng đã tạo các khối văn bản hợp lý. Nó có thể tìm điểm ngắt theo dấu câu, giữ separator, cấu hình encoding và overlap. Metadata của document gốc được sao chép sang các chunk tạo ra.
+`TokenTextSplitter` is a `DocumentTransformer` that splits content by token count. It is suited for enforcing chunk size limits after your application has already formed sensible text blocks. It can locate break points at punctuation marks, preserve separators, and configure encodings and overlap. Source document metadata is copied onto the generated chunks.
 
-Ví dụ với cấu hình phù hợp văn bản tiếng Việt và tiếng Anh:
+Example configuration suited for Vietnamese and English text:
 
 ```java
 import java.util.List;
@@ -245,36 +245,36 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 List<Document> chunks = splitter.apply(sectionDocuments);
 ```
 
-Ví dụ trên dùng API builder của Spring AI 2.x. `chunkSize` là kích thước mục tiêu theo token; `chunkOverlap` là số token lặp lại từ cuối chunk trước ở đầu chunk sau. Overlap giúp giữ ngữ cảnh quanh ranh giới, nhưng làm tăng lượng token phải embedding và dung lượng lưu. Overlap phải không âm và nhỏ hơn chunk size.
+The example above uses the Spring AI 2.x builder API. `chunkSize` is the target size in tokens; `chunkOverlap` is the number of trailing tokens from the previous chunk repeated at the start of the next. Overlap helps retain boundary context, though it increases the number of tokens to embed and storage usage. Overlap must be non-negative and smaller than chunk size.
 
-`TokenTextSplitter` không phải parser cấu trúc. Nó không tự hiểu header của bảng, cấp cha của list hoặc cú pháp Java. Vì vậy, hãy chỉ áp dụng nó cho các khối văn bản đã được phân đoạn an toàn, hoặc dùng splitter tổng quát sau bước tiền xử lý mà ứng dụng đã bảo toàn cấu trúc. Với bảng/code block cần giữ nguyên, có thể bỏ qua splitter token nếu khối nằm trong giới hạn; nếu vượt giới hạn thì dùng splitter riêng theo hàng bảng hoặc symbol code.
+`TokenTextSplitter` is not a structural parser. It does not understand table headers, list parent items, or Java syntax. Therefore, apply it only to safely segmented prose blocks, or run a general splitter only after a preprocessing step has already preserved structural units. For tables and code blocks that must remain intact, skip the token splitter when the block fits within limits; if it exceeds the limit, use a dedicated splitter by table rows or code symbols.
 
-Với tiếng Việt, cần cân nhắc cấu hình dấu câu vì bộ dấu mặc định của `TokenTextSplitter` chủ yếu gồm `.`, `?`, `!` và newline. Có thể bổ sung `;`, `:` và dấu câu tiếng Việt phù hợp với tài liệu. Dấu câu chỉ là gợi ý tìm điểm ngắt; nó không thay thế phân tích ngữ nghĩa hoặc cấu trúc.
+For Vietnamese text, consider configuring punctuation marks because `TokenTextSplitter`'s default set mainly includes `.`, `?`, `!`, and newline. You can add `;`, `:`, and punctuation appropriate to your documents. Punctuation only acts as a hint for finding break points; it does not replace semantic or structural analysis.
 
-## 9. Tổ chức metadata cho từng chunk
+## 9. Organizing Metadata for Each Chunk
 
-Metadata giúp tìm lại nguồn và hiểu loại chunk sau khi truy xuất. Một schema cơ bản có thể gồm:
+Metadata helps trace sources and understand chunk types after retrieval. A baseline schema might include:
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 |---|---|
-| `source_id` | Định danh tài liệu nguồn |
-| `source_revision` | Phiên bản hoặc hash nội dung nguồn |
-| `chunk_id` | Định danh ổn định của chunk |
-| `heading_path` | Đường dẫn heading từ phần cấp cao tới section hiện tại |
-| `block_type` | `paragraph`, `table`, `list`, `code`, `blockquote`... |
-| `page_number` / `start_line` / `end_line` | Vị trí chunk trong tài liệu nguồn |
-| `language` | Ngôn ngữ tự nhiên hoặc ngôn ngữ lập trình |
-| `symbol` / `class_name` | Tên symbol đối với code chunk |
-| `chunking_version` | Phiên bản thuật toán và quy tắc chia |
+| `source_id` | Source document identifier |
+| `source_revision` | Source content version or hash |
+| `chunk_id` | Stable identifier for the chunk |
+| `heading_path` | Heading breadcrumb from top-level section down to the current section |
+| `block_type` | `paragraph`, `table`, `list`, `code`, `blockquote`, etc. |
+| `page_number` / `start_line` / `end_line` | Chunk position within the source document |
+| `language` | Natural language or programming language |
+| `symbol` / `class_name` | Symbol names for code chunks |
+| `chunking_version` | Version of the chunking algorithm and rules |
 
-Ví dụ tạo chunk bảng có metadata:
+Example creating a table chunk with metadata:
 
 ```java
 Document tableChunk = new Document(
-    "Bảng: Cấu hình thành phần\n" +
-    "Thành phần: VectorStore\n" +
-    "Vai trò: Lưu và tìm kiếm vector\n" +
-    "Cấu hình: Backend, index",
+    "Table: Component Configuration\n" +
+    "Component: VectorStore\n" +
+    "Role: Store and search vectors\n" +
+    "Configuration: Backend, index",
     Map.of(
         "source_id", "spring-ai-guide",
         "chunk_id", "spring-ai-guide-table-02-row-01",
@@ -287,82 +287,82 @@ Document tableChunk = new Document(
 );
 ```
 
-`chunk_id` nên ổn định trong phạm vi một phiên bản nguồn và thuật toán chunking. Khi tài liệu hoặc quy tắc chia thay đổi, có thể tạo revision mới để tránh ghi đè nhầm chunk cũ. Không đưa thông tin nhạy cảm hoặc dữ liệu phân quyền vào text embedding nếu không cần thiết; vẫn phải áp dụng metadata filter ở tầng truy vấn.
+`chunk_id` should remain stable within a given source version and chunking algorithm. When the document or splitting rules change, create a new revision to avoid accidentally overwriting stale chunks. Do not inject sensitive data or authorization fields into embedded text unnecessarily; always enforce metadata filters at the query layer.
 
-## 10. Luồng xử lý đề xuất
+## 10. Recommended Processing Flow
 
-Một pipeline cho tài liệu Markdown và tài liệu kỹ thuật có thể tổ chức như sau:
+A pipeline for Markdown and technical documents can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Markdown hoặc tài liệu kỹ thuật] --> B[MarkdownDocumentReader / parser]
-    B --> C[Nhận diện heading và block type]
-    C --> D[Chuẩn hóa heading path và provenance]
-    D --> E{Loại khối}
+    A[Markdown or technical document] --> B[MarkdownDocumentReader / parser]
+    B --> C[Detect headings and block types]
+    C --> D[Normalize heading path and provenance]
+    D --> E{Block type}
     E -->|Paragraph| F[TokenTextSplitter]
-    E -->|List| G[Chia theo nhóm mục hoàn chỉnh]
-    E -->|Table| H[Chia theo hàng, lặp header]
-    E -->|Code| I[Giữ block hoặc chia theo symbol]
-    F --> J[Bổ sung metadata chunk]
+    E -->|List| G[Split into complete item groups]
+    E -->|Table| H[Split by rows, repeat header]
+    E -->|Code| I[Keep block or split by symbol]
+    F --> J[Enrich chunk metadata]
     G --> J
     H --> J
     I --> J
-    J --> K[Kiểm tra kích thước và cấu trúc]
+    J --> K[Validate size and structure]
     K --> L[EmbeddingModel]
     L --> M[VectorStore]
 ```
 
-Các bước cần giữ thông tin xuyên suốt:
+Information must be preserved throughout every step:
 
-1. **Đọc tài liệu:** giữ định dạng nguồn, tên file, revision và vị trí nếu reader cung cấp.
-2. **Phân tích cấu trúc:** nhận diện heading, paragraph, list, table, code và blockquote.
-3. **Chuẩn hóa context:** tạo `heading_path`, caption/câu dẫn và thông tin symbol.
-4. **Chia theo loại khối:** dùng token splitter cho prose; dùng quy tắc riêng cho table, list và code.
-5. **Kiểm tra chunk:** xác nhận không thiếu header, câu dẫn, tên symbol hoặc dấu đóng cấu trúc.
-6. **Gắn metadata:** thêm source, chunk ID, block type và vị trí nguồn.
-7. **Tạo embedding và lưu:** gọi `EmbeddingModel` hoặc `VectorStore` với cấu hình tương thích.
+1. **Read document:** preserve source format, filename, revision, and locations if provided by the reader.
+2. **Analyze structure:** identify headings, paragraphs, lists, tables, code, and blockquotes.
+3. **Normalize context:** build `heading_path`, captions/lead-ins, and symbol metadata.
+4. **Split by block type:** use a token splitter for prose; apply dedicated rules for tables, lists, and code.
+5. **Validate chunks:** confirm no missing headers, lead-ins, symbol names, or closing syntax markers.
+6. **Attach metadata:** add source, chunk ID, block type, and source location.
+7. **Embed and store:** invoke `EmbeddingModel` or `VectorStore` with compatible settings.
 
-## 11. Kiểm thử khả năng bảo toàn cấu trúc
+## 11. Testing Structure Preservation
 
-Không nên chỉ kiểm tra số lượng chunk hoặc việc API embedding trả về vector. Hãy tạo bộ tài liệu mẫu có đủ trường hợp khó:
+Do not check only chunk counts or whether the embedding API returns vectors. Build a sample document suite covering edge cases:
 
-- Heading nhiều cấp và section có tên gần giống nhau.
-- Bảng dài, bảng có ô rỗng, bảng nhiều dòng và header nhiều tầng.
-- Danh sách đánh số, danh sách bullet và danh sách lồng nhau.
-- Code block ngắn, class dài, method dài và code có comment nhiều dòng.
-- Tài liệu song ngữ hoặc có dấu câu tiếng Việt.
-- Khối văn bản nằm sát ranh giới chunk và đoạn có overlap.
+- Multi-level headings and sections with similar names.
+- Long tables, tables with empty cells, multi-line tables, and multi-tier headers.
+- Numbered lists, bulleted lists, and nested lists.
+- Short code blocks, long classes, long methods, and code with multi-line comments.
+- Bilingual documents or text with Vietnamese punctuation.
+- Text blocks falling right on chunk boundaries and passages with overlap.
 
-Các tiêu chí có thể kiểm tra:
+Verification criteria can include:
 
-1. Mỗi chunk có nguồn và `heading_path` phù hợp.
-2. Chunk bảng có header tương ứng với các hàng dữ liệu.
-3. Chunk danh sách giữ câu dẫn hoặc đường dẫn mục cha.
-4. Chunk code có ngôn ngữ, tên file và symbol đủ để hiểu chức năng.
-5. Không có chunk rỗng, chỉ chứa dấu phân cách hoặc metadata vô nghĩa.
-6. Kích thước token nằm trong giới hạn cấu hình, trừ ngoại lệ được xử lý riêng có chủ đích.
-7. Không mất, lặp hoặc đảo thứ tự nội dung khi chia và ghép lại.
-8. Truy vấn kiểm thử có thể tìm đúng bảng, bước danh sách hoặc method được hỏi.
+1. Every chunk has an accurate source and `heading_path`.
+2. Table chunks include the headers corresponding to their data rows.
+3. List chunks retain their lead-in sentence or parent item path.
+4. Code chunks include language, filename, and enough symbol context to understand functionality.
+5. No empty chunks, separator-only chunks, or meaningless metadata-only chunks.
+6. Token sizes stay within configured limits, except for intentional, explicitly handled exceptions.
+7. No lost, duplicated, or reordered content when splitting and reassembling.
+8. Test queries retrieve the exact table, list step, or method being asked about.
 
-Nên lưu một số truy vấn mẫu như “VectorStore lưu những trường nào?”, “Bước nào phải cài extension vector?” hoặc “Phương thức nào thực hiện similarity search?”. Sau khi thay chunker, so sánh Recall@k, Precision@k, MRR/nDCG, độ trễ và chi phí embedding. Nếu số chunk tăng mạnh do lặp header hoặc overlap, cần xem lại cách tổ chức context.
+Maintain a set of sample queries such as “Which fields does VectorStore store?”, “Which step installs the vector extension?”, or “Which method performs similarity search?”. After modifying the chunker, compare Recall@k, Precision@k, MRR/nDCG, latency, and embedding cost. If chunk count spikes sharply due to repeated headers or overlap, revisit how context is structured.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Pitfalls and How to Fix Them
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Cắt bảng mà không lặp header | Giá trị không còn tên cột | Chia theo nhóm hàng và lặp header/caption |
-| Tách list khỏi câu dẫn | Mục con thiếu điều kiện hoặc mục tiêu | Gắn câu dẫn và đường dẫn mục cha vào chunk |
-| Cắt code theo token bất kỳ | Mất cú pháp hoặc quan hệ giữa khai báo và thân hàm | Tách theo class/method/symbol; giữ ngữ cảnh cần thiết |
-| Chỉ lưu heading trong metadata | Heading không tham gia embedding nếu formatter loại metadata | Đưa heading path vào content embedding hoặc cấu hình formatter rõ ràng |
-| Overlap quá lớn | Tăng chi phí và nhiều kết quả trùng lặp | Đo chất lượng và điều chỉnh overlap theo loại tài liệu |
-| Dùng punctuation splitter cho mọi loại block | Dấu câu có thể nằm trong cú pháp, bảng hoặc code | Phân loại block trước khi áp dụng splitter tổng quát |
-| Không lưu vị trí nguồn | Khó trích dẫn và cập nhật chunk | Lưu source ID, page/line và chunk ID |
+| Splitting tables without repeating headers | Values lose column names | Split by row groups and repeat headers/captions |
+| Separating a list from its lead-in | Sub-items lack conditions or purpose | Attach the lead-in sentence and parent item path to the chunk |
+| Splitting code at arbitrary tokens | Breaks syntax or separates declarations from method bodies | Split by class/method/symbol; retain required context |
+| Storing headings only in metadata | Headings do not contribute to embeddings if the formatter excludes metadata | Include heading path in embedded content or configure the formatter explicitly |
+| Excessive overlap | Higher cost and duplicate search results | Measure quality and tune overlap per document type |
+| Using a punctuation splitter on all block types | Punctuation appears inside syntax, tables, or code | Classify blocks before applying a general-purpose splitter |
+| Omitting source location | Hard to cite or update individual chunks | Store source ID, page/line numbers, and chunk ID |
 
-## 13. Kết luận
+## 13. Conclusion
 
-Bảo toàn cấu trúc khi chia tài liệu giúp mỗi embedding giữ đủ ngữ cảnh để tìm kiếm chính xác. Hãy giữ heading path, chia bảng theo hàng và lặp header, giữ câu dẫn cùng nhóm mục danh sách, và chia code theo ranh giới cú pháp như class hoặc method. `MarkdownDocumentReader` hỗ trợ chuyển cấu trúc Markdown thành `Document`; `TokenTextSplitter` giúp giới hạn kích thước theo token sau khi đã xử lý ranh giới ngữ nghĩa. Kết hợp parser phù hợp, metadata provenance và bộ kiểm thử retrieval sẽ giúp pipeline Spring AI tạo chunk dễ hiểu, truy vết được và hữu ích cho tìm kiếm ngữ nghĩa.
+Preserving structure during document chunking ensures every embedding retains enough context for accurate retrieval. Preserve heading paths, split tables by rows with repeated headers, keep lead-in sentences with list item groups, and split code along syntax boundaries such as classes or methods. `MarkdownDocumentReader` helps convert Markdown structure into `Document` objects; `TokenTextSplitter` enforces token limits after semantic boundaries have been handled. Combining an appropriate parser, provenance metadata, and a retrieval test suite enables a Spring AI pipeline to generate chunks that are intelligible, traceable, and effective for semantic search.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring AI ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
 - [Spring AI Document Transformers — TokenTextSplitter](https://docs.spring.io/spring-ai/reference/rag/etl/transformers.html)

@@ -1,116 +1,116 @@
-# Tham số không được hỗ trợ hoặc không thể kết hợp
+# Unsupported or Incompatible Parameters
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tùy chọn chung của Spring AI với tùy chọn riêng của provider hoặc model.
-- Nhận diện các trường hợp tham số bị từ chối, bị bỏ qua hoặc được ánh xạ khác với mong đợi.
-- Phân tích các tổ hợp options không tương thích theo capability của model và endpoint.
-- Xây dựng policy để kiểm tra options trước khi gửi request.
-- Chọn cách xử lý phù hợp: từ chối, điều chỉnh có kiểm soát hoặc dùng fallback.
-- Kiểm thử và quan sát lỗi cấu hình options trong ứng dụng Spring Boot.
+- Distinguish common Spring AI options from provider- or model-specific options.
+- Identify cases where parameters are rejected, ignored, or mapped differently than expected.
+- Analyze incompatible option combinations based on model and endpoint capabilities.
+- Build a policy to validate options before sending requests.
+- Choose the appropriate handling strategy: reject, adjust safely, or fall back.
+- Test and observe option configuration errors in Spring Boot applications.
 
-## 1. Vì sao một tham số có thể không được hỗ trợ?
+## 1. Why Might a Parameter Not Be Supported?
 
-Spring AI cung cấp abstraction để ứng dụng làm việc với nhiều nhà cung cấp mô hình. Tuy nhiên, các model và endpoint không có cùng khả năng. Một tham số có thể tồn tại trong API chung hoặc trong lớp options của một provider nhưng model đích không hiểu hoặc không chấp nhận tham số đó.
+Spring AI provides abstractions so applications can work with multiple model vendors. However, models and endpoints do not share identical capabilities. A parameter may exist in the common API or in a provider's options class while the target model does not understand or accept that parameter.
 
-Ví dụ, ứng dụng có thể muốn đặt `temperature`, `topP`, giới hạn output token, stop sequence, seed, response format hoặc tool choice. Khả năng thực tế phụ thuộc vào:
+For example, an application may want to set `temperature`, `topP`, output token limits, stop sequences, seed, response format, or tool choice. Actual support depends on:
 
-- Provider và phiên bản API.
-- Model hoặc deployment cụ thể.
-- Endpoint đang được gọi, chẳng hạn chat completion hay một API sinh nội dung khác.
-- Adapter và phiên bản Spring AI dùng để chuyển đổi request.
-- Gateway hoặc proxy đứng giữa ứng dụng và model.
+- Provider and API version.
+- Specific model or deployment.
+- Endpoint being invoked, such as chat completion versus another generation API.
+- Adapter and Spring AI version used to translate the request.
+- Gateway or proxy sitting between the application and the model.
 
-Vì vậy, việc một options builder có phương thức tương ứng không bảo đảm mọi model đều hỗ trợ tham số đó. API Java có thể cho phép biểu diễn một giá trị, nhưng endpoint cuối cùng vẫn có thể từ chối hoặc bỏ qua nó.
+Therefore, the presence of a method on an options builder does not guarantee every model supports that parameter. The Java API may allow expressing a value, while the final endpoint can still reject or ignore it.
 
-## 2. Phân biệt ba tình huống thường gặp
+## 2. Distinguishing Three Common Situations
 
-Khi một tham số không hoạt động, cần xác định nó thuộc trường hợp nào:
+When a parameter does not work, identify which case applies:
 
-| Tình huống | Biểu hiện | Ý nghĩa |
+| Situation | Symptom | Meaning |
 | --- | --- | --- |
-| Không được adapter hỗ trợ | Không có API hoặc không thể ánh xạ tham số sang request của provider. | Ứng dụng cần dùng API khác, phiên bản khác hoặc bỏ tham số đó. |
-| Provider/model từ chối | Request trả lỗi validation, thường là lỗi HTTP 4xx hoặc lỗi tương đương. | Tổ hợp hoặc giá trị không hợp lệ đối với endpoint/model đích. |
-| Provider/model bỏ qua hoặc diễn giải khác | Request thành công nhưng hành vi không thay đổi như mong đợi. | Tham số có thể bị bỏ qua, được thay thế bằng default hoặc có semantics khác. |
+| Not supported by adapter | No API exists or the parameter cannot be mapped to the provider request. | Application must use another API, another version, or omit that parameter. |
+| Rejected by provider/model | Request returns a validation error, typically HTTP 4xx or equivalent. | Combination or value is invalid for the target endpoint/model. |
+| Ignored or interpreted differently by provider/model | Request succeeds but behavior does not change as expected. | Parameter may be ignored, replaced by a default, or carry different semantics. |
 
-Ba trường hợp này cần cách xử lý khác nhau. Nếu endpoint từ chối một tham số, cần sửa request hoặc chọn model phù hợp. Nếu endpoint im lặng bỏ qua, cần kiểm tra khả năng thực tế bằng tài liệu, response metadata và thử nghiệm có kiểm soát. Không nên coi HTTP 200 là bằng chứng mọi options đều được áp dụng.
+These three cases require different handling. If the endpoint rejects a parameter, fix the request or pick a compatible model. If the endpoint silently ignores it, verify actual capability via documentation, response metadata, and controlled tests. Never treat HTTP 200 as proof that all options were applied.
 
-## 3. Options chung và options riêng của provider
+## 3. Common Options and Provider-Specific Options
 
-Spring AI có các kiểu trừu tượng như `ChatOptions` để biểu diễn một số tham số sinh thường gặp. Mỗi tích hợp provider cũng có thể cung cấp lớp options riêng với nhiều trường đặc thù hơn.
+Spring AI includes abstract types such as `ChatOptions` to represent common generation parameters. Each provider integration can also supply its own options class with more specialized fields.
 
-| Nhóm | Ví dụ | Lưu ý |
+| Group | Examples | Notes |
 | --- | --- | --- |
-| Tham số thường gặp | Temperature, top-p, giới hạn output token. | Tên và phạm vi có thể khác nhau giữa API. |
-| Tham số đặc thù | Top-k, seed, penalties, log probabilities hoặc metadata riêng. | Không phải provider nào cũng có khái niệm tương đương. |
-| Điều khiển response | JSON mode, JSON schema, stop sequence. | Có thể phụ thuộc model, endpoint và chế độ sinh. |
-| Điều khiển tương tác | Streaming, tool calling, tool choice. | Có thể có giới hạn khi kết hợp với response format hoặc modality. |
-| Đa phương thức | Image, audio hoặc các content part khác. | Phụ thuộc model và endpoint; không suy ra từ hỗ trợ chat văn bản. |
+| Common parameters | Temperature, top-p, output token limit. | Names and ranges may differ across APIs. |
+| Specialized parameters | Top-k, seed, penalties, log probabilities, or custom metadata. | Not every provider has an equivalent concept. |
+| Response control | JSON mode, JSON schema, stop sequences. | May depend on model, endpoint, and generation mode. |
+| Interaction control | Streaming, tool calling, tool choice. | May have restrictions when combined with response format or modalities. |
+| Multimodal | Image, audio, or other content parts. | Depends on model and endpoint; do not infer from text-chat support. |
 
-Khi viết service có khả năng chuyển provider, nên ưu tiên abstraction chung cho các tham số thực sự cần dùng chung. Khi cần một tính năng riêng, hãy cô lập phần cấu hình trong adapter hoặc policy của provider thay vì giả định mọi model đều hiểu cùng một trường.
+When writing provider-portable services, prefer common abstractions for parameters that truly need to be shared. When a specialized feature is required, isolate its configuration in a provider adapter or policy rather than assuming every model understands the same field.
 
-Ví dụ, `OpenAiChatOptions` thuộc OpenAI integration. Một provider khác có thể có kiểu options riêng và không hỗ trợ cùng tập trường. Tên package, phương thức builder và cách ánh xạ có thể thay đổi theo phiên bản Spring AI.
+For example, `OpenAiChatOptions` belongs to the OpenAI integration. Another provider may have its own options type and not support the same field set. Package names, builder methods, and mapping behavior can change across Spring AI versions.
 
-## 4. Các ví dụ về tham số không được hỗ trợ
+## 4. Examples of Unsupported Parameters
 
-### Temperature hoặc top-p
+### Temperature or Top-p
 
-Một số model cho phép điều chỉnh temperature và top-p; một số model chuyên biệt có thể cố định hoặc giới hạn một trong hai tham số. Có endpoint chỉ chấp nhận một tập giá trị nhất định. Khi ứng dụng gửi giá trị ngoài phạm vi, provider có thể trả lỗi; ở trường hợp khác, adapter hoặc gateway có thể bỏ qua.
+Some models allow tuning temperature and top-p; some specialized models may fix or restrict one of those parameters. Certain endpoints accept only a specific set of values. When the application sends an out-of-range value, the provider may return an error; in other cases, an adapter or gateway may ignore it.
 
-Không nên mặc định rằng `temperature: 0` là hợp lệ với mọi model hoặc rằng mọi model đều hỗ trợ top-p. Kiểm tra giới hạn theo tài liệu model đích.
+Do not assume `temperature: 0` is valid for every model or that every model supports top-p. Check limits in the target model's documentation.
 
-### Giới hạn output token
+### Output Token Limits
 
-Tên và ý nghĩa của giới hạn token có thể khác nhau giữa các API hoặc phiên bản. Một số endpoint dùng trường giới hạn token đầu ra riêng; một số endpoint cũ dùng tên khác. Nếu gửi trường không được hỗ trợ, provider có thể từ chối hoặc bỏ qua.
+The name and meaning of token limits can differ across APIs or versions. Some endpoints use a dedicated output token limit field; older endpoints use another name. Sending an unsupported field may cause the provider to reject or ignore it.
 
-Ngoài ra, giới hạn đầu ra còn phụ thuộc context window, quota và giới hạn riêng của model. Giá trị hợp lệ về kiểu dữ liệu vẫn có thể vượt giới hạn dịch vụ.
+Furthermore, output limits depend on context window, quota, and model-specific caps. A type-valid value can still exceed service limits.
 
-### Seed, penalties và log probabilities
+### Seed, Penalties, and Log Probabilities
 
-Các tham số này không phải tính năng phổ quát. Một model có thể hỗ trợ seed hoặc log probabilities trong một endpoint, nhưng model khác cùng provider không hỗ trợ. Việc có field trong lớp options cũng không bảo đảm endpoint tương ứng sử dụng nó.
+These parameters are not universal features. A model may support seed or log probabilities on one endpoint, while another model from the same provider does not. Having a field in an options class does not guarantee the corresponding endpoint uses it.
 
-### JSON mode và JSON schema
+### JSON Mode and JSON Schema
 
-Structured output có thể được thực hiện bằng prompt, JSON mode hoặc JSON schema. Những cơ chế này khác nhau về mức độ ràng buộc. Model hoặc endpoint có thể chỉ hỗ trợ một dạng, hoặc chỉ hỗ trợ schema ở một tập con nhất định. Nếu ứng dụng yêu cầu schema mà endpoint không hiểu, request có thể bị từ chối hoặc đầu ra không đạt cấu trúc mong đợi.
+Structured output can be implemented via prompts, JSON mode, or JSON schema. These mechanisms vary in strictness. A model or endpoint may support only one form, or support schemas only within a specific subset. If the application requests a schema that the endpoint does not understand, the request may be rejected or the output may fail to meet the expected structure.
 
 ### Streaming
 
-Một model có thể hỗ trợ sinh văn bản đồng bộ nhưng không hỗ trợ streaming ở endpoint đang dùng. Một gateway cũng có thể buffer response, khiến client không nhận được chunk ngay cả khi backend hỗ trợ SSE. Cần xác minh cả model, endpoint và tuyến mạng.
+A model may support synchronous text generation while not supporting streaming on the endpoint in use. A gateway may also buffer responses, preventing clients from receiving chunks even when the backend supports SSE. Verify the model, endpoint, and network path.
 
-## 5. Tổ hợp tham số không thể kết hợp
+## 5. Incompatible Parameter Combinations
 
-Một số tùy chọn hợp lệ khi đứng riêng nhưng không hợp lệ khi dùng cùng nhau. Quy tắc này phụ thuộc provider và model, nên không có một danh sách cấm chung cho mọi Spring AI integration.
+Some options are valid individually but invalid when used together. These rules depend on the provider and model, so there is no universal blocklist across all Spring AI integrations.
 
-Các ví dụ cần kiểm tra:
+Examples to check:
 
-| Tổ hợp | Vì sao có thể xung đột | Việc cần xác minh |
+| Combination | Why It May Conflict | What to Verify |
 | --- | --- | --- |
-| Hai trường giới hạn output token khác thế hệ API | Endpoint có thể chỉ chấp nhận một trường giới hạn hoặc coi chúng là xung đột. | Tên trường đúng theo API/model và phiên bản adapter. |
-| JSON schema và tool calling | Một số model/endpoint giới hạn việc yêu cầu schema đồng thời với tool call. | Endpoint có hỗ trợ cả hai trong cùng request hay không. |
-| Streaming và structured output | Một số chế độ stream không phát hoặc không đảm bảo response theo schema như chế độ đồng bộ. | Schema chunk, cách kết thúc stream và khả năng validate sau khi ghép. |
-| Tool choice bắt buộc nhưng không khai báo tool | Request yêu cầu gọi một tool không có trong danh sách. | Tên tool và danh sách tool được gửi có nhất quán không. |
-| Modality không phù hợp với model | Prompt chứa ảnh hoặc audio nhưng model chỉ nhận văn bản. | Model ID, content type và endpoint đa phương thức. |
-| Tham số sampling bị giới hạn cùng lúc | Model có thể cố định temperature hoặc không cho phép kết hợp một số tham số. | Quy tắc cụ thể của model, không suy rộng từ model khác. |
+| Two output token limit fields from different API generations | Endpoint may accept only one limit field or treat them as conflicting. | Exact field name per API/model and adapter version. |
+| JSON schema and tool calling | Some models/endpoints restrict requesting a schema simultaneously with tool calls. | Whether the endpoint supports both in the same request. |
+| Streaming and structured output | Some streaming modes do not emit or enforce schema-bound responses the same way as synchronous mode. | Chunk schema, stream termination, and post-assembly validation. |
+| Required tool choice with no tools declared | Request asks to invoke a tool that is absent from the tool list. | Consistency between tool name and transmitted tool list. |
+| Modality incompatible with model | Prompt contains images or audio while the model only accepts text. | Model ID, content type, and multimodal endpoint. |
+| Constrained sampling parameters together | Model may fix temperature or disallow combining certain parameters. | Specific model rules, without generalizing from another model. |
 
-Đây là các tình huống minh họa, không phải khẳng định rằng mọi provider đều cấm những tổ hợp này. Trước khi áp dụng, hãy xác nhận tài liệu của model đích và kiểm thử request thực tế.
+These are illustrative scenarios, not claims that every provider forbids these combinations. Before adopting one, verify target model documentation and test actual requests.
 
-## 6. Mô tả capability theo model
+## 6. Describing Capabilities Per Model
 
-Một ứng dụng hỗ trợ nhiều model nên có thông tin capability cho từng model đã được phê duyệt. Không nên chỉ lưu tên model và endpoint rồi để mọi service tự suy đoán tính năng.
+An application supporting multiple models should maintain capability metadata for each approved model. Do not store only model names and endpoints and leave every service to guess supported features.
 
-Một capability profile có thể mô tả:
+A capability profile can describe:
 
-- Model ID và provider.
+- Model ID and provider.
 - Endpoint/API version.
-- Các tham số được hỗ trợ cùng miền giá trị.
-- Khả năng streaming, tools, structured output và modality.
-- Những tổ hợp bị cấm hoặc cần điều kiện bổ sung.
-- Giới hạn input/output token và request size.
-- Ngày kiểm tra và nguồn tài liệu dùng để xác nhận.
+- Supported parameters and valid value ranges.
+- Streaming, tools, structured output, and modality support.
+- Disallowed combinations or ones requiring extra conditions.
+- Input/output token limits and request size caps.
+- Verification date and documentation source used for confirmation.
 
-Ví dụ metadata do ứng dụng tự định nghĩa:
+Example application-defined metadata:
 
 ```yaml
 modelProfiles:
@@ -130,20 +130,20 @@ modelProfiles:
       - streaming+toolChoiceRequired
 ```
 
-Đây chỉ là schema minh họa do ứng dụng tự thiết kế, không phải cấu hình chuẩn của Spring AI. Capability profile cần được cập nhật khi provider đổi model, endpoint hoặc phiên bản API. Nếu chưa xác minh một khả năng, hãy đánh dấu là chưa biết và xử lý thận trọng thay vì mặc định hỗ trợ.
+This is only an illustrative application-designed schema, not a standard Spring AI configuration. Capability profiles must be updated when a provider updates models, endpoints, or API versions. If a capability has not been verified, mark it as unknown and handle conservatively rather than assuming support.
 
-## 7. Kiểm tra options trước khi gửi request
+## 7. Validating Options Before Sending Requests
 
-Nên xác thực options ở tầng nghiệp vụ trước khi tạo request Spring AI. Việc kiểm tra có thể gồm:
+Validate options at the business layer before building a Spring AI request. Checks can include:
 
-1. Model đích có hỗ trợ tham số được yêu cầu không?
-2. Giá trị có nằm trong miền được model cho phép không?
-3. Những tham số được gửi có thể xuất hiện cùng nhau không?
-4. Request có dùng modality, streaming hoặc tools phù hợp với model không?
-5. Tổng token và kích thước request có nằm trong giới hạn không?
-6. Giá trị có vi phạm policy về chi phí, dữ liệu hoặc quyền truy cập không?
+1. Does the target model support the requested parameter?
+2. Is the value within the model's permitted range?
+3. Can the submitted parameters appear together?
+4. Does the request use modalities, streaming, or tools compatible with the model?
+5. Are total tokens and request size within limits?
+6. Do the values violate cost, data, or access control policies?
 
-Ví dụ một validator độc lập với provider:
+Example of a provider-independent validator:
 
 ```java
 import java.util.ArrayList;
@@ -182,50 +182,50 @@ class GenerationRequestValidator {
 
         if (request.temperature() != null) {
             if (!capabilities.supportsTemperature()) {
-                errors.add("Model không hỗ trợ temperature");
+                errors.add("Model does not support temperature");
             }
             if (request.temperature() < 0 || request.temperature() > 2) {
-                errors.add("Temperature nằm ngoài miền policy của ứng dụng");
+                errors.add("Temperature is outside application policy range");
             }
         }
 
         if (request.topP() != null && !capabilities.supportsTopP()) {
-            errors.add("Model không hỗ trợ topP");
+            errors.add("Model does not support topP");
         }
 
         if (request.maxOutputTokens() != null
                 && (request.maxOutputTokens() < 1
                 || request.maxOutputTokens() > capabilities.maxOutputTokens())) {
-            errors.add("Giới hạn output token vượt policy của model");
+            errors.add("Output token limit exceeds model policy");
         }
 
         if (request.streaming() && !capabilities.supportsStreaming()) {
-            errors.add("Model không hỗ trợ streaming");
+            errors.add("Model does not support streaming");
         }
 
         if (request.toolsEnabled() && !capabilities.supportsTools()) {
-            errors.add("Model không hỗ trợ tool calling");
+            errors.add("Model does not support tool calling");
         }
 
         if (request.requiredToolChoice() && !request.toolsEnabled()) {
-            errors.add("Tool choice bắt buộc nhưng không có tool nào được bật");
+            errors.add("Tool choice is required but no tools are enabled");
         }
 
         if (request.outputMode() == OutputMode.JSON_SCHEMA
                 && !capabilities.supportsJsonSchema()) {
-            errors.add("Model không hỗ trợ JSON schema output");
+            errors.add("Model does not support JSON schema output");
         }
 
         if (request.outputMode() == OutputMode.JSON_SCHEMA
                 && request.streaming()
                 && !capabilities.supportsStreamingWithJsonSchema()) {
-            errors.add("Model không hỗ trợ kết hợp streaming với JSON schema");
+            errors.add("Model does not support combining streaming with JSON schema");
         }
 
         if (request.outputMode() == OutputMode.JSON_SCHEMA
                 && request.toolsEnabled()
                 && !capabilities.supportsToolsWithJsonSchema()) {
-            errors.add("Model không hỗ trợ kết hợp tools với JSON schema");
+            errors.add("Model does not support combining tools with JSON schema");
         }
 
         return errors;
@@ -233,13 +233,13 @@ class GenerationRequestValidator {
 }
 ```
 
-Đây là ví dụ về policy validator do ứng dụng sở hữu. Các miền như temperature từ 0 đến 2 chỉ là giới hạn minh họa; phải thay bằng giới hạn thực tế của model và policy nội bộ. Có thể mở rộng validator để kiểm tra modality, stop sequence, số lượng tools hoặc giới hạn context window.
+This is an example of an application-owned policy validator. Ranges like temperature 0 to 2 are illustrative only; replace them with actual model limits and internal policies. You can extend the validator to check modalities, stop sequences, tool counts, or context window limits.
 
-Nếu validator trả lỗi, ứng dụng nên từ chối request trước khi gọi provider và trả thông báo có thể hành động. Không gửi một tổ hợp đã biết là không hợp lệ rồi trông chờ provider tự xử lý.
+If the validator returns errors, the application should reject the request before calling the provider and return an actionable message. Do not send a combination already known to be invalid and expect the provider to handle it.
 
-## 8. Ánh xạ options sau khi xác thực
+## 8. Mapping Options After Validation
 
-Sau khi policy validator chấp nhận request, tầng adapter mới chuyển các giá trị đã được duyệt thành options của provider. Ví dụ dưới đây minh họa một phần ánh xạ sang OpenAI integration:
+Only after the policy validator accepts the request should the adapter layer translate approved values into provider options. The example below illustrates part of mapping to the OpenAI integration:
 
 ```java
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -259,83 +259,83 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Đoạn mã minh họa việc chỉ ánh xạ tham số đã có giá trị và đã được xác thực. Kiểu builder lồng nhau, package và phương thức có thể khác theo phiên bản Spring AI. Nếu dùng provider khác, thay bằng options class tương ứng và không gửi các trường mà provider đó không hỗ trợ.
+This snippet illustrates mapping only parameters that have values and passed validation. Nested builder types, packages, and methods may vary by Spring AI version. When using another provider, swap in the corresponding options class and avoid sending fields unsupported by that provider.
 
-Không nên tạo một đối tượng options chung rồi tái sử dụng để thay đổi theo từng request. Hãy tạo options bất biến hoặc cục bộ cho mỗi lần gọi để tránh request đồng thời ảnh hưởng lẫn nhau.
+Do not create a shared options instance and mutate it across requests. Create immutable or call-local options for each invocation so concurrent requests do not interfere with each other.
 
-## 9. Chọn cách xử lý: từ chối, bỏ qua hay fallback
+## 9. Choosing How to Handle: Reject, Ignore, or Fall Back
 
-Không có một cách xử lý phù hợp cho mọi tham số. Cần dựa vào mức độ quan trọng của tham số đối với yêu cầu nghiệp vụ.
+No single strategy fits every parameter. Base your decision on how critical the parameter is to business requirements.
 
-| Cách xử lý | Khi nên dùng | Ví dụ |
+| Handling Strategy | When to Use | Example |
 | --- | --- | --- |
-| Từ chối request | Tham số là yêu cầu bắt buộc hoặc việc bỏ qua làm thay đổi ý nghĩa/kết quả. | Yêu cầu JSON schema cho luồng tích hợp máy đọc nhưng model không hỗ trợ. |
-| Bỏ tham số tùy chọn | Tham số chỉ cải thiện chất lượng và việc không có nó vẫn giữ đúng hợp đồng. | Bỏ seed khi model không hỗ trợ, nếu nghiệp vụ không yêu cầu tái lập chính xác. |
-| Chuyển sang profile/model khác | Tính năng là bắt buộc và có model được phê duyệt khác hỗ trợ. | Chọn model hỗ trợ vision khi request có ảnh. |
-| Dùng fallback có kiểm soát | Có thể chuyển sang chế độ ít tính năng hơn mà vẫn bảo toàn hợp đồng. | Nếu structured output không có, chuyển sang model đã được xác nhận hỗ trợ JSON schema. |
+| Reject request | Parameter is mandatory or omitting it changes semantics/outcomes. | Requiring JSON schema for machine-readable integration when the model lacks support. |
+| Drop optional parameter | Parameter only improves quality and omitting it preserves the contract. | Dropping seed when the model lacks support, if exact reproducibility is not required. |
+| Switch to another profile/model | Feature is mandatory and another approved model supports it. | Selecting a vision-capable model when the request includes images. |
+| Controlled fallback | Can switch to a narrower mode while still preserving the contract. | If structured output is unavailable, switch to a model confirmed to support JSON schema. |
 
-Không âm thầm bỏ qua một tham số có ý nghĩa về bảo mật, quyền truy cập hoặc tính toàn vẹn dữ liệu. Ví dụ, nếu ứng dụng yêu cầu output theo schema để downstream parse tự động, trả về văn bản tự do không phải fallback an toàn.
+Never silently ignore a parameter affecting security, access control, or data integrity. For example, if the application requires schema-valid output for automated downstream parsing, returning free-form text is not a safe fallback.
 
-Khi fallback sang model khác, cần kiểm tra quyền truy cập dữ liệu, vị trí xử lý dữ liệu, chi phí, latency và chất lượng. Không tự động chuyển sang provider bên ngoài nếu chính sách dữ liệu của request không cho phép.
+When falling back to another model, verify data access permissions, data processing location, cost, latency, and quality. Never automatically route to an external provider if the request's data policy forbids it.
 
-## 10. Xử lý lỗi từ provider
+## 10. Handling Errors from the Provider
 
-Khi provider từ chối options, response thường chứa status hoặc mã lỗi cùng thông điệp mô tả. Adapter Spring AI có thể chuyển lỗi HTTP thành exception phù hợp với phiên bản và integration. Không nên phụ thuộc vào một tên exception duy nhất nếu ứng dụng hỗ trợ nhiều provider.
+When a provider rejects options, the response usually contains a status or error code alongside a descriptive message. The Spring AI adapter may translate HTTP errors into exceptions appropriate to the version and integration. Avoid depending on a single exception class name if the application supports multiple providers.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Ghi nhận provider, model ID, endpoint/API version và loại request.
-2. Phân loại lỗi đầu vào, lỗi xác thực, lỗi capability, rate limit hay lỗi tạm thời.
-3. Xác định tham số hoặc tổ hợp nào gây lỗi từ mã lỗi và thông tin phản hồi đã được lọc.
-4. Trả lỗi validation cho caller nếu request không hợp lệ.
-5. Chỉ retry lỗi tạm thời theo policy có giới hạn.
-6. Nếu dùng fallback, ghi lại model/profile thực sự đã xử lý request.
+1. Record provider, model ID, endpoint/API version, and request type.
+2. Classify the failure: input error, authentication error, capability error, rate limit, or transient error.
+3. Identify which parameter or combination caused the error from the error code and sanitized response info.
+4. Return a validation error to the caller if the request is invalid.
+5. Retry only appropriate transient errors under a bounded policy.
+6. If fallback is used, log which model/profile actually handled the request.
 
-Không retry liên tục với lỗi validation hoặc tham số không được hỗ trợ; request giống nhau thường sẽ tiếp tục thất bại. Không đưa nguyên văn response lỗi chứa dữ liệu nhạy cảm vào log hoặc trả về client bên ngoài.
+Do not repeatedly retry validation errors or unsupported-parameter errors; identical requests will generally keep failing. Never write raw error responses containing sensitive data to logs or expose them to external clients.
 
-## 11. Kiểm thử capability và tổ hợp options
+## 11. Testing Capabilities and Option Combinations
 
-Một bộ kiểm thử nên xác nhận cả trường hợp hợp lệ lẫn không hợp lệ:
+A test suite should verify both valid and invalid cases:
 
-| Nhóm test | Trường hợp | Kết quả mong đợi |
+| Test Group | Case | Expected Result |
 | --- | --- | --- |
-| Tham số được hỗ trợ | Model hỗ trợ temperature và giá trị nằm trong miền cho phép. | Validator chấp nhận, adapter ánh xạ đúng. |
-| Tham số không hỗ trợ | Request bật top-p nhưng profile không hỗ trợ. | Từ chối hoặc áp dụng fallback theo policy. |
-| Giá trị ngoài miền | Temperature hoặc max output token vượt giới hạn. | Bị chặn trước khi gọi provider. |
-| Tổ hợp xung đột | Streaming + JSON schema trong profile không hỗ trợ. | Validator báo lỗi rõ ràng. |
-| Tool choice sai | Bắt buộc chọn tool nhưng danh sách tools rỗng. | Bị từ chối trước khi gọi model. |
-| Capability chưa biết | Profile chưa xác minh hỗ trợ một tính năng. | Không mặc định bật tính năng đó. |
-| Provider từ chối | Mock provider trả lỗi validation. | Ứng dụng phân loại lỗi, không retry vô hạn. |
-| Fallback | Model chính không hỗ trợ tính năng bắt buộc. | Chuyển model chỉ khi policy và dữ liệu cho phép. |
+| Supported parameter | Model supports temperature and value is within range. | Validator accepts, adapter maps properly. |
+| Unsupported parameter | Request enables top-p but profile lacks support. | Rejected or falls back per policy. |
+| Out-of-range value | Temperature or max output tokens exceeds limit. | Blocked before calling provider. |
+| Conflicting combination | Streaming + JSON schema on unsupported profile. | Validator reports clear error. |
+| Invalid tool choice | Required tool choice while tool list is empty. | Rejected before calling model. |
+| Unknown capability | Profile has not verified feature support. | Feature is not enabled by default. |
+| Provider rejection | Mock provider returns validation error. | Application classifies error, does not retry endlessly. |
+| Fallback | Primary model lacks required feature. | Switches model only when policy and data rules permit. |
 
-Unit test cho validator không cần gọi model thật. Integration test nên kiểm tra request cuối cùng được gửi đến adapter/provider test. Với endpoint thật, dùng credential riêng và chỉ chạy các case cần thiết để tránh chi phí không mong muốn.
+Unit tests for the validator do not need to call a real model. Integration tests should verify the final request sent to the test adapter/provider. Against live endpoints, use dedicated credentials and run only necessary cases to avoid unwanted cost.
 
-## 12. Theo dõi và cập nhật capability profile
+## 12. Monitoring and Updating Capability Profiles
 
-Capability profile chỉ đáng tin khi được cập nhật và có nguồn xác minh. Nên lưu:
+Capability profiles are trustworthy only when kept current with verified sources. Store:
 
-- Model ID, provider, endpoint và phiên bản API.
-- Phiên bản Spring AI adapter.
-- Danh sách options đã kiểm tra cùng kết quả.
-- Tổ hợp options đã thử và kết quả.
-- Ngày kiểm tra, môi trường và nguồn tài liệu.
-- Giới hạn hoặc lỗi đã biết.
+- Model ID, provider, endpoint, and API version.
+- Spring AI adapter version.
+- List of tested options and outcomes.
+- Tested option combinations and outcomes.
+- Verification date, environment, and documentation source.
+- Known limits or bugs.
 
-Trong runtime, theo dõi tỷ lệ lỗi validation từ provider, số request fallback, model được chọn, latency và usage nếu có. Không ghi API key, authorization header hoặc nội dung prompt nhạy cảm. Khi provider cập nhật model hoặc gateway, chạy lại capability tests trước khi thay đổi profile.
+At runtime, track provider validation error rates, fallback counts, selected models, latency, and usage when available. Never log API keys, authorization headers, or sensitive prompt content. Whenever a provider updates a model or gateway, re-run capability tests before updating the profile.
 
-Nếu một capability chưa được xác minh, biểu diễn nó là `UNKNOWN` thay vì `SUPPORTED`. Với các tính năng bắt buộc, chỉ cho phép request khi profile đã xác nhận hỗ trợ.
+If a capability has not been verified, represent it as `UNKNOWN` rather than `SUPPORTED`. For mandatory features, permit requests only when the profile confirms support.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-Options của Spring AI không phải hợp đồng phổ quát cho mọi model. Tham số có thể không được adapter ánh xạ, bị provider từ chối hoặc bị endpoint bỏ qua. Những tổ hợp như streaming với structured output, tools với response format hoặc các tham số sampling có thể có giới hạn riêng theo model và API.
+Spring AI options are not a universal contract across all models. Parameters may go unmapped by an adapter, be rejected by a provider, or be silently ignored by an endpoint. Combinations such as streaming with structured output, tools with response format, or sampling parameters may carry model- and API-specific restrictions.
 
-Ứng dụng nên quản lý capability profile theo model, xác thực giá trị và tổ hợp trước khi gửi request, rồi mới ánh xạ sang options của provider. Hãy từ chối request khi bỏ tham số sẽ phá vỡ hợp đồng; chỉ fallback khi tính năng thay thế vẫn đáp ứng yêu cầu và chính sách dữ liệu. Kiểm thử capability định kỳ và ghi nhận model thực sự đã xử lý request.
+Applications should manage per-model capability profiles, validate values and combinations before sending requests, and only then map to provider options. Reject requests when dropping a parameter breaks the contract; fall back only when the alternative still meets functional requirements and data policies. Test capabilities periodically and log the model that actually processed each request.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao một tham số có trong options builder vẫn có thể không được model hỗ trợ?
-2. Phân biệt trường hợp provider từ chối tham số với trường hợp provider âm thầm bỏ qua tham số.
-3. Vì sao không có một danh sách tổ hợp options bị cấm áp dụng cho mọi provider?
-4. Capability profile nên lưu những thông tin nào để hỗ trợ kiểm tra trước request?
-5. Khi nào nên từ chối request thay vì âm thầm bỏ một tham số?
-6. Vì sao fallback sang model khác cần kiểm tra cả quyền dữ liệu và chi phí?
+1. Why might a parameter present in an options builder still be unsupported by a model?
+2. Distinguish between a provider rejecting a parameter and a provider silently ignoring a parameter.
+3. Why is there no single blocklist of option combinations applicable to every provider?
+4. What information should a capability profile store to support pre-request validation?
+5. When should a request be rejected rather than silently dropping a parameter?
+6. Why must falling back to another model check both data permissions and cost?

@@ -1,152 +1,152 @@
-# Đặt ngưỡng theo baseline thay vì giá trị tùy ý
+# Setting Thresholds by Baseline Instead of Arbitrary Values
 
-## 1. Vì sao không nên chọn ngưỡng cảnh báo theo cảm tính?
+## 1. Why Shouldn't You Pick Alert Thresholds by Gut Feeling?
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, các application module như **orders**, **payments**, **inventory** và **notifications** có thể phát domain event, gọi API của module khác và xử lý công việc bất đồng bộ. Nhóm vận hành cần phát hiện khi request lỗi tăng, latency vượt mức chấp nhận, event publication giảm bất thường hoặc listener không xử lý được công việc.
+In a Spring Boot application using **Spring Modulith**, application modules such as **orders**, **payments**, **inventory**, and **notifications** can publish domain events, call other modules' APIs, and process work asynchronously. The operations team needs to detect when request errors rise, latency exceeds acceptable bounds, event publications drop abnormally, or listeners fall behind on processing.
 
-Một cách làm dễ gặp là đặt ngưỡng tùy ý: CPU trên 80%, latency trên 500 ms, event rate giảm 50% hoặc error rate trên 1%. Các con số đó có thể hữu ích ở một hệ thống, nhưng không tự động phù hợp với hệ thống khác. Một endpoint bình thường mất 700 ms có thể bị cảnh báo liên tục; một endpoint thường trả lời trong 20 ms nhưng tăng lên 250 ms có thể đã có dấu hiệu suy giảm rõ rệt dù chưa vượt ngưỡng cố định.
+A common shortcut is picking arbitrary thresholds: CPU above 80%, latency above 500 ms, event rate down 50%, or error rate above 1%. Those numbers may work in one system, yet fail completely in another. An endpoint that normally takes 700 ms will alert continuously; an endpoint that normally responds in 20 ms jumping to 250 ms already shows severe degradation before hitting a fixed threshold.
 
-**Baseline** là mức hoạt động tham chiếu được xây dựng từ dữ liệu lịch sử hoặc mục tiêu dịch vụ. Đặt ngưỡng theo baseline giúp cảnh báo nhận biết điều gì bất thường đối với chính dịch vụ, module, loại event và thời điểm hoạt động đó. Tuy nhiên, baseline không thay thế SLO: ngưỡng cảnh báo vẫn phải phản ánh tác động tới người dùng và khả năng hành động của đội trực.
+A **baseline** is a reference operating level built from historical data or service targets. Setting thresholds relative to a baseline helps alerts recognize what is abnormal for that specific service, module, event type, and operating time. However, a baseline does not replace an SLO: alert thresholds must still reflect user impact and on-call actionability.
 
-Bài **“Đặt ngưỡng theo baseline thay vì giá trị tùy ý”** thuộc chương **Alerting** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Bài học hướng dẫn kết hợp baseline lịch sử với SLO, traffic volume và thời gian duy trì; xây dựng Prometheus alert rules; giảm cảnh báo giả; và dùng metrics, module spans, logs cùng module graph để điều tra.
+The lesson **"Setting Thresholds by Baseline Instead of Arbitrary Values"** belongs to the **Alerting** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. This lesson covers combining historical baselines with SLOs, traffic volume, and hold durations; building Prometheus alert rules; reducing false alerts; and using metrics, module spans, logs, and the module graph for investigation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích baseline, ngưỡng cố định, ngưỡng tương đối và SLO khác nhau thế nào.
-- Chọn baseline phù hợp với chu kỳ theo giờ, ngày trong tuần và mùa vụ.
-- Kết hợp độ lệch tương đối, mức tuyệt đối, volume tối thiểu và thời gian duy trì.
-- Viết PromQL/Prometheus rules để so sánh hiện tại với baseline.
-- Dùng error budget burn rate và nhiều cửa sổ thời gian để cảnh báo theo SLO.
-- Theo dõi event publication của Spring Modulith mà không nhầm publication với listener success.
-- Thiết kế alert có owner, severity, runbook và notification grouping.
+- Explain how baselines, fixed thresholds, relative thresholds, and SLOs differ.
+- Choose baselines aligned with hourly, day-of-week, and seasonal cycles.
+- Combine relative deviation, absolute floors, minimum volume, and hold durations.
+- Write PromQL/Prometheus rules comparing current behavior against baselines.
+- Use error budget burn rates and multi-window alerting for SLO-based alerts.
+- Monitor Spring Modulith event publications without confusing publication with listener success.
+- Design alerts with clear owners, severities, runbooks, and notification grouping.
 
-## 2. Baseline là gì?
+## 2. What Is a Baseline?
 
-**Baseline** là mô tả định lượng về hoạt động thông thường của một tín hiệu trong điều kiện có thể so sánh. Baseline không chỉ là một con số trung bình. Nó cần cho biết mức điển hình, độ biến động và bối cảnh thời gian của metric.
+A **baseline** is a quantitative description of a signal's normal behavior under comparable conditions. A baseline is not just a single average number. It needs to capture typical levels, variability, and the metric's time context.
 
-Ví dụ một dịch vụ có request rate theo giờ:
+For example, a service with an hourly request rate profile:
 
-| Thời điểm | Request rate thường gặp |
+| Time Window | Typical Request Rate |
 | --- | ---: |
-| Ngày làm việc, 09:00–10:00 | 120–160 request/giây |
-| Ngày làm việc, 13:00–14:00 | 70–100 request/giây |
-| Đêm, 02:00–03:00 | 3–8 request/giây |
-| Cuối tuần, 10:00–11:00 | 15–30 request/giây |
+| Weekdays, 09:00–10:00 | 120–160 requests/second |
+| Weekdays, 13:00–14:00 | 70–100 requests/second |
+| Night, 02:00–03:00 | 3–8 requests/second |
+| Weekends, 10:00–11:00 | 15–30 requests/second |
 
-Nếu đặt cảnh báo request rate thấp hơn 50 request/giây cho mọi thời điểm, hệ thống có thể báo động liên tục vào ban đêm và cuối tuần. Nếu chỉ dùng một baseline trung bình cho cả ngày, mức hoạt động bình thường ở giờ cao điểm và giờ thấp điểm bị trộn lẫn.
+If you set an alert for request rate below 50 requests/second at all times, the system will page constantly at night and on weekends. If you only use a single daily average baseline, normal peak and off-peak operating levels get muddled together.
 
-Một baseline hữu ích nên được xác định theo:
+A useful baseline should be defined by:
 
-- **Tín hiệu:** request rate, error ratio, latency, event publication rate, queue/backlog hoặc consumer failure.
-- **Phạm vi:** service, route template, module hoặc event type có ý nghĩa vận hành.
-- **Cửa sổ thời gian:** 5 phút, 15 phút, 1 giờ hoặc một khoảng dài hơn tùy mục tiêu.
-- **Chu kỳ:** giờ trong ngày, ngày trong tuần, ngày lễ hoặc mùa vụ.
-- **Mức biến động:** median, percentile hoặc dải dao động lịch sử.
-- **Điều kiện áp dụng:** traffic tối thiểu, lịch vận hành và trạng thái triển khai.
+- **Signal:** request rate, error ratio, latency, event publication rate, queue/backlog, or consumer failures.
+- **Scope:** operationally meaningful service, route template, module, or event type.
+- **Time window:** 5 minutes, 15 minutes, 1 hour, or longer depending on the goal.
+- **Cycle:** hour of day, day of week, holidays, or seasonality.
+- **Variability:** median, percentiles, or historical fluctuation band.
+- **Applicability conditions:** minimum traffic, operating schedule, and deployment state.
 
-### 2.1. Ba loại ngưỡng thường dùng
+### 2.1. Three Common Threshold Types
 
-| Loại ngưỡng | Cách xác định | Dùng khi nào? |
+| Threshold Type | How It Is Defined | When to Use? |
 | --- | --- | --- |
-| Ngưỡng cố định | Một giá trị được xác định từ yêu cầu/SLO hoặc giới hạn kỹ thuật | Error ratio tối đa 1%; latency p95 không quá 500 ms |
-| Ngưỡng baseline | So sánh với lịch sử tương ứng và độ biến động | Request rate giảm bất thường so với cùng khung giờ các tuần trước |
-| Ngưỡng kết hợp | Baseline + giới hạn tuyệt đối + volume tối thiểu + thời gian duy trì | Error ratio tăng gấp 3 baseline nhưng chỉ cảnh báo khi có đủ request và kéo dài |
+| Fixed threshold | A value derived from requirements/SLOs or technical limits | Max error ratio 1%; p95 latency at most 500 ms |
+| Baseline threshold | Comparison against corresponding history and variance | Request rate drops unusually compared to the same hour in prior weeks |
+| Combined threshold | Baseline + absolute floor/ceiling + minimum volume + hold duration | Error ratio is 3x baseline, alerting only with enough requests and sustained duration |
 
-Không có một loại ngưỡng phù hợp cho mọi tín hiệu. SLO là giới hạn chất lượng dịch vụ cần giữ; baseline cho biết hoạt động hiện tại có khác thường so với lịch sử hay không. Hai góc nhìn bổ sung cho nhau.
+No single threshold type fits every signal. An SLO is the service quality boundary to uphold; a baseline tells you whether current behavior deviates from history. The two perspectives complement each other.
 
-## 3. Thu thập dữ liệu trước khi đặt baseline
+## 3. Collecting Data Before Setting a Baseline
 
-Không nên đặt baseline từ vài phút dữ liệu hoặc từ một giai đoạn hệ thống đang có sự cố. Cần xác định dữ liệu nào đại diện cho hoạt động bình thường.
+Do not establish a baseline from a few minutes of data or from a period when the system was degraded. You must determine which data represents normal operation.
 
-### 3.1. Chọn khoảng lịch sử có tính đại diện
+### 3.1. Choosing a Representative Historical Window
 
-Gợi ý thực tế:
+Practical guidelines:
 
-- Thu thập tối thiểu một vài chu kỳ đầy đủ; với dịch vụ có biến động theo tuần, nên có nhiều tuần dữ liệu.
-- So sánh cùng giờ và cùng thứ trong tuần khi traffic có seasonality.
-- Loại trừ hoặc đánh dấu giai đoạn outage, deploy lớn, bảo trì và sự kiện kinh doanh đặc biệt.
-- Tách các chế độ hoạt động khác nhau, ví dụ ngày bán hàng bình thường và chiến dịch flash sale.
-- Đánh giá lại baseline sau thay đổi lớn về traffic, kiến trúc, capacity hoặc hành vi người dùng.
+- Collect at least several full cycles; for services with weekly variation, gather multiple weeks of data.
+- Compare the same hour and same day of week when traffic exhibits seasonality.
+- Exclude or annotate outage windows, major deployments, maintenance, and special business events.
+- Separate distinct operating modes, such as regular sales days versus flash-sale campaigns.
+- Re-evaluate baselines after major shifts in traffic, architecture, capacity, or user behavior.
 
-Một baseline lịch sử bị ảnh hưởng bởi sự cố kéo dài có thể coi trạng thái xấu là bình thường. Vì vậy, không nên tự động cập nhật baseline mà không có bước xem xét dữ liệu bất thường.
+A historical baseline polluted by a prolonged outage can treat a degraded state as normal. Therefore, never auto-update baselines without reviewing anomalous periods.
 
-### 3.2. Chọn thống kê phù hợp
+### 3.2. Choosing Appropriate Statistics
 
-| Thống kê | Ý nghĩa | Điểm cần lưu ý |
+| Statistic | Meaning | Things to Watch For |
 | --- | --- | --- |
-| Mean (trung bình) | Tổng giá trị chia số quan sát | Dễ bị kéo lệch bởi spike hoặc outage |
-| Median (trung vị) | Giá trị giữa của tập quan sát | Bền vững hơn trước outlier |
-| p90/p95 | Mức mà phần lớn quan sát không vượt qua | Hữu ích cho latency và dải hoạt động |
-| Min/max | Biên nhỏ nhất/lớn nhất | Nhạy với outlier, không nên dùng đơn độc |
-| MAD (median absolute deviation) | Độ phân tán quanh median | Hữu ích với dữ liệu lệch, cần công cụ tính phù hợp |
-| SLO target | Mức chất lượng cam kết | Là mục tiêu dịch vụ, không phải mô tả lịch sử |
+| Mean | Sum of values divided by observation count | Easily skewed by spikes or outages |
+| Median | Middle value of the observation set | More resilient to outliers |
+| p90/p95 | Level most observations do not exceed | Useful for latency and operating envelopes |
+| Min/max | Smallest/largest bounds | Sensitive to outliers; do not use alone |
+| MAD (median absolute deviation) | Dispersion around the median | Useful for skewed data; requires appropriate tooling |
+| SLO target | Committed quality level | A service objective, not a historical description |
 
-Với traffic và latency thường lệch, median và percentile thường có ý nghĩa hơn mean ± một số độ lệch chuẩn. Dải baseline nên được kiểm chứng bằng dữ liệu thực tế, không áp dụng một hệ số thống kê máy móc cho mọi metric.
+For typically skewed traffic and latency, medians and percentiles are usually more meaningful than mean ± standard deviations. Baseline bands should be validated against real data rather than applying one statistical multiplier mechanically to every metric.
 
-### 3.3. Không trộn các nhóm có hành vi khác nhau
+### 3.3. Do Not Mix Groups with Different Behavior
 
-Một số ví dụ:
+Examples:
 
-- Không gộp request đọc và request ghi nếu chúng có latency khác nhau đáng kể.
-- Không gộp mọi module nếu module orders phát event thường xuyên hơn module notifications.
-- Không gộp giờ làm việc và ban đêm nếu sản phẩm có chu kỳ sử dụng rõ ràng.
-- Không gộp môi trường staging với production.
-- Không gộp event type có tần suất khác nhau vào một baseline duy nhất nếu mục tiêu là phát hiện một event cụ thể bị ngừng phát.
+- Do not lump read requests and write requests together if their latencies differ significantly.
+- Do not lump all modules together if `orders` emits events far more frequently than `notifications`.
+- Do not mix business hours and nighttime if the product has a clear usage cycle.
+- Do not mix staging and production environments.
+- Do not combine event types with different frequencies into one baseline if the goal is detecting a specific event stopping.
 
-Tuy vậy, tránh chia baseline thành quá nhiều nhóm nhỏ. Mỗi chiều bổ sung làm giảm số quan sát trong từng nhóm và khiến baseline kém ổn định. Chỉ phân nhóm khi nó cải thiện khả năng giải thích hoặc hành động.
+At the same time, avoid splitting baselines into too many tiny groups. Every extra dimension shrinks observations per group and makes baselines less stable. Only split when it improves explainability or actionability.
 
-## 4. Kết hợp baseline với ngưỡng tuyệt đối
+## 4. Combining Baselines with Absolute Thresholds
 
-Một cảnh báo chỉ dựa trên tỷ lệ thay đổi có thể gây báo động khi baseline gần bằng 0. Ví dụ event rate tăng từ 0.01 lên 0.1 event/giây là tăng 10 lần, nhưng chưa chắc có ý nghĩa vận hành. Ngược lại, một thay đổi nhỏ về tỷ lệ ở traffic rất lớn có thể ảnh hưởng nhiều người dùng.
+An alert based solely on relative change can fire falsely when the baseline is near 0. For instance, an event rate rising from 0.01 to 0.1 events/second is a 10x jump, yet rarely operationally meaningful. Conversely, a small percentage shift at massive traffic can impact many users.
 
-Một điều kiện cảnh báo tốt thường kết hợp:
+A sound alert condition usually combines:
 
-1. **Độ lệch tương đối:** hiện tại cao/thấp hơn baseline bao nhiêu lần hoặc bao nhiêu phần trăm.
-2. **Mức tuyệt đối:** metric đã vượt giới hạn có ý nghĩa vận hành chưa.
-3. **Volume tối thiểu:** có đủ request/event để tỷ lệ có ý nghĩa thống kê không.
-4. **Thời gian duy trì:** bất thường có kéo dài đủ lâu để loại nhiễu ngắn hạn không.
-5. **Lịch hoạt động:** dịch vụ/module có được kỳ vọng hoạt động trong khung giờ này không.
+1. **Relative deviation:** how many times or what percentage current behavior is above/below baseline.
+2. **Absolute level:** whether the metric crossed an operationally meaningful boundary.
+3. **Minimum volume:** whether enough requests/events occurred for ratios to be statistically meaningful.
+4. **Hold duration:** whether the anomaly persisted long enough to filter short-lived noise.
+5. **Operating schedule:** whether the service/module is expected to be active in this time window.
 
-Ví dụ:
-- Cảnh báo error ratio khi cao hơn 3 lần baseline **và** lớn hơn 2%.
-- Chỉ áp dụng khi có ít nhất 30 request trong cửa sổ đánh giá.
-- Điều kiện phải kéo dài 10 phút trước khi chuyển sang firing.
-- Nếu SLO error budget bị tiêu thụ nhanh, tạo cảnh báo riêng theo burn rate.
+For example:
+- Alert on error ratio when it exceeds 3x baseline **and** exceeds 2%.
+- Apply only when at least 30 requests occur in the evaluation window.
+- Condition must persist for 10 minutes before firing.
+- If the SLO error budget is burning rapidly, create a separate burn-rate alert.
 
-Các con số trên là ví dụ minh họa. Ngưỡng thực tế phải dựa trên SLO, traffic, mức độ ảnh hưởng và thời gian đội vận hành cần để phản ứng.
+These numbers are illustrative examples. Real thresholds must reflect SLOs, traffic, impact level, and team response time.
 
-## 5. Baseline cho các tín hiệu quan trọng
+## 5. Baselines for Key Signals
 
-### 5.1. Request rate
+### 5.1. Request Rate
 
-Request rate cho biết lượng request đến dịch vụ trong một đơn vị thời gian. Baseline nên xét cùng giờ trong ngày và cùng ngày trong tuần khi traffic có chu kỳ.
+Request rate shows incoming requests per unit time. Baselines should account for hour of day and day of week when traffic is cyclical.
 
-Cảnh báo request rate giảm bất thường chỉ có ý nghĩa nếu hệ thống được kỳ vọng có traffic trong khung giờ đó. Một endpoint nội bộ chỉ được gọi theo lịch có thể không nhận request vào ban đêm; không nên page vì rate bằng 0 nếu đây là hành vi bình thường.
+Alerting on abnormal drops in request rate only makes sense if traffic is expected during that window. An internal scheduled endpoint may receive zero requests overnight; do not page on zero rate when that is normal behavior.
 
-Cần kết hợp:
-- Request rate hiện tại và baseline cùng khung giờ.
-- Mức traffic tối thiểu để xác định dịch vụ đang hoạt động.
-- Health check/availability để phân biệt traffic giảm do ít người dùng hay do dịch vụ không nhận request.
-- Error ratio và latency để xác định mức giảm traffic có đi cùng lỗi hay không.
+Combine:
+- Current request rate vs. same-window baseline.
+- Minimum traffic level confirming the service is active.
+- Health checks/availability to distinguish fewer users from a service unable to accept requests.
+- Error ratio and latency to see whether the traffic drop accompanies failures.
 
-### 5.2. Error ratio
+### 5.2. Error Ratio
 
-Error ratio là tỷ lệ request lỗi trên tổng request đủ điều kiện:
+Error ratio is the proportion of failed requests over eligible total requests:
 
 \[
 \text{Error ratio} =
-\frac{\text{Số request lỗi}}{\text{Tổng request}}
+\frac{\text{Failed requests}}{\text{Total requests}}
 \]
 
-Không dùng số lượng lỗi đơn lẻ làm tín hiệu duy nhất. 10 lỗi trong 10 request và 10 lỗi trong 100.000 request có ý nghĩa khác nhau.
+Do not use raw error counts as the sole signal. 10 errors out of 10 requests and 10 errors out of 100,000 requests mean very different things.
 
-Baseline error ratio có thể được tính từ các cửa sổ lịch sử tương ứng. Tuy nhiên, khi SLO đặt giới hạn lỗi tối đa 0.1%, không được để baseline lịch sử cao hơn mức này biến trạng thái xấu thành bình thường. SLO vẫn là rào chắn độc lập.
+A baseline error ratio can be computed from matching historical windows. However, when an SLO caps errors at 0.1%, never let a higher historical baseline normalize bad behavior. The SLO remains an independent guardrail.
 
 ### 5.3. Latency
 
-Latency nên được theo dõi bằng histogram để có thể tính percentile có thể tổng hợp giữa instance. Với Micrometer Timer, cần bật percentile histogram hoặc các SLO buckets phù hợp nếu backend cần histogram để tính quantile. Client-side percentile riêng lẻ không thể cộng gộp chính xác qua nhiều instance.
+Latency should be tracked with histograms so percentiles can be aggregated across instances. With Micrometer Timers, enable percentile histograms or appropriate SLO buckets if the backend needs histograms to compute quantiles. Per-instance client-side percentiles cannot be accurately aggregated across instances.
 
-Ví dụ p95 hiện tại theo service:
+Example current p95 by service:
 
 ~~~promql
 histogram_quantile(
@@ -157,19 +157,19 @@ histogram_quantile(
 )
 ~~~
 
-Metric và label trong ví dụ phụ thuộc registry và cấu hình ứng dụng. Cần xác minh histogram bucket đã được xuất trước khi dùng query.
+Metrics and labels in this example depend on the registry and application setup. Verify histogram buckets are exported before using the query.
 
-Khi so với baseline, nên so sánh cùng route template và khung giờ. Không nên dùng một baseline latency chung cho mọi endpoint nếu thời gian xử lý bình thường khác nhau.
+When comparing to a baseline, compare matching route templates and time windows. Do not apply one shared latency baseline across all endpoints if normal processing times vary.
 
-### 5.4. Spring Modulith event publication
+### 5.4. Spring Modulith Event Publications
 
-Spring Modulith cung cấp các metric quan sát event publication:
+Spring Modulith provides metrics for observing event publications:
 
-- Metric tổng hợp **module.events.published** ghi nhận số event được công bố.
-- Metric riêng theo module và event type cho phép theo dõi một loại event cụ thể.
-- Các tag có cardinality thấp gồm module identifier, module name và event type.
+- The aggregate metric **module.events.published** records published event counts.
+- Per-module and per-event-type metrics allow tracking specific event types.
+- Low-cardinality tags include module identifier, module name, and event type.
 
-Ví dụ PromQL minh họa nếu Prometheus registry xuất metric/label theo tên tương ứng:
+Illustrative PromQL if the Prometheus registry exports matching metric/label names:
 
 ~~~promql
 sum by (module_identifier, module_event_type) (
@@ -177,32 +177,32 @@ sum by (module_identifier, module_event_type) (
 )
 ~~~
 
-Tên metric và label có thể được chuẩn hóa theo registry/version. Kiểm tra /actuator/prometheus trước khi dùng query trong production.
+Metric and label names may be normalized by registry/version. Check `/actuator/prometheus` before deploying queries to production.
 
-Baseline event publication có thể giúp phát hiện:
-- Event type quan trọng đột ngột ngừng được phát.
-- Module phát event nhiều hơn đáng kể so với nhịp bình thường.
-- Lượng event thay đổi bất thường sau deploy.
-- Một module không còn phát event trong thời gian mà nghiệp vụ kỳ vọng hoạt động.
+Event publication baselines help detect:
+- A critical event type suddenly stops being published.
+- A module emits events far more frequently than its normal cadence.
+- Event volume shifts abnormally after a deployment.
+- A module stops emitting events during hours when business activity is expected.
 
-**Publication metric không chứng minh listener đã xử lý thành công.** Nếu cần cảnh báo listener thất bại, publication bị tồn đọng hoặc retry tăng, phải theo dõi trạng thái event publication registry hoặc instrument consumer outcome/backlog riêng. Không suy ra consumer success từ counter publication.
+**Publication metrics do not prove listeners finished successfully.** To alert on failing listeners, backlogged publications, or rising retries, monitor Event Publication Registry status or instrument consumer outcomes/backlogs separately. Never infer consumer success from publication counters.
 
-### 5.5. Queue và event backlog
+### 5.5. Queues and Event Backlogs
 
-Với xử lý bất đồng bộ, backlog thường là tín hiệu quan trọng hơn số event đã phát. Baseline cần xem:
-- Số publication đang chờ xử lý.
-- Số publication ở trạng thái processing quá lâu.
-- Số publication failed/resubmitted.
-- Tuổi của publication cũ nhất.
-- Tốc độ event đến so với tốc độ consumer hoàn tất.
+For asynchronous processing, backlog is often a stronger signal than published event count. Baselines should examine:
+- Number of publications awaiting processing.
+- Number of publications stuck in processing too long.
+- Number of failed/resubmitted publications.
+- Age of the oldest publication.
+- Event arrival rate versus consumer completion rate.
 
-Spring Modulith 2.x có event publication lifecycle với các trạng thái như PUBLISHED, PROCESSING, COMPLETED, FAILED và RESUBMITTED; phiên bản mới còn có ABANDONED. Có thể dùng dữ liệu registry để xây dựng metric/health signal phù hợp, nhưng không mặc định mọi trạng thái đều có metric sẵn. Cần instrument theo phiên bản và persistence implementation đang dùng.
+Spring Modulith 2.x includes an event publication lifecycle with statuses such as PUBLISHED, PROCESSING, COMPLETED, FAILED, and RESUBMITTED; newer versions also add ABANDONED. You can use registry data to build appropriate metrics/health signals, but do not assume every status exposes a built-in metric. Instrument according to your running version and persistence implementation.
 
-## 6. Xây dựng baseline theo cùng thời điểm tuần trước
+## 6. Building Baselines from the Same Time Last Week
 
-Một cách đơn giản để bắt đầu là so sánh metric hiện tại với cùng thời điểm của tuần trước. Cách này phù hợp với hệ thống có chu kỳ tuần tương đối ổn định, nhưng có thể sai nếu tuần trước có ngày lễ, chiến dịch hoặc sự cố.
+A simple starting point compares the current metric against the same time one week ago. This works for systems with fairly steady weekly cycles, but can mislead if last week had a holiday, campaign, or outage.
 
-Prometheus hỗ trợ toán tử ¤offset¤ để dịch thời điểm truy vấn về quá khứ. Ví dụ:
+Prometheus supports the `offset` modifier to shift query evaluation backward in time. Example:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count[5m]))
@@ -210,13 +210,13 @@ sum(rate(http_server_requests_seconds_count[5m]))
 sum(rate(http_server_requests_seconds_count[5m] offset 1w))
 ~~~
 
-Kết quả là tỷ lệ request rate hiện tại so với cùng khoảng thời gian cách đây một tuần. Nếu kết quả 0.4, traffic hiện tại bằng khoảng 40% tuần trước tại cùng thời điểm.
+The result is the ratio of current request rate to the same period one week earlier. A value of 0.4 means current traffic is roughly 40% of last week's traffic at the same time.
 
-Không nên cảnh báo chỉ vì tỷ lệ thấp. Hãy thêm điều kiện baseline lịch sử đủ lớn, khung giờ có hoạt động dự kiến và kiểm tra tín hiệu sức khỏe dịch vụ.
+Do not alert purely on a low ratio. Require a sufficiently large historical baseline, an expected-activity window, and supporting service health checks.
 
-### 6.1. Dùng median của nhiều tuần tương ứng
+### 6.1. Using the Median of Multiple Corresponding Weeks
 
-So sánh một tuần có thể bị ảnh hưởng bởi một sự kiện bất thường. Có thể xây dựng baseline bằng median của các điểm cùng thời điểm trong nhiều tuần trước. Ví dụ sau tạo baseline từ các quan sát cùng thời điểm trong tám tuần trước, lấy mẫu cách nhau một tuần:
+Comparing against a single week can be skewed by a one-off event. You can build a baseline from the median of matching points across multiple prior weeks. The example below builds a baseline from observations at the same time over the prior eight weeks, sampled one week apart:
 
 ~~~promql
 quantile_over_time(
@@ -229,13 +229,13 @@ quantile_over_time(
 )
 ~~~
 
-Đây là ví dụ subquery; chi phí đánh giá có thể cao nếu áp dụng cho nhiều metric/label. Trong hệ thống lớn, nên dùng recording rules hoặc pipeline phân tích baseline chuyên dụng thay vì tính lại subquery nặng cho mọi alert mỗi lần đánh giá.
+This is a subquery example; evaluation cost can be high if applied across many metrics/labels. In large systems, use recording rules or a dedicated baseline pipeline instead of recomputing heavy subqueries on every alert evaluation.
 
-Baseline lịch sử cần đủ dữ liệu. Nếu metric mới được tạo, scrape bị gián đoạn hoặc label thay đổi sau deploy, baseline có thể không có giá trị. Trong trường hợp đó, dùng SLO/threshold cố định tạm thời và không coi giá trị baseline rỗng là bình thường.
+Historical baselines require sufficient data. If a metric is newly created, scrapes were interrupted, or labels changed after a deploy, the baseline may return no value. In such cases, fall back temporarily to fixed SLOs/thresholds and never treat a missing baseline as normal.
 
-## 7. Ví dụ recording rules và alert theo baseline
+## 7. Example Recording Rules and Baseline Alerts
 
-Ví dụ dưới đây tạo request rate, error rate và baseline median theo cùng khung giờ trong tám tuần trước. Các metric names là dạng Prometheus phổ biến; hãy điều chỉnh label service theo hệ thống thực tế.
+The example below builds request rate, error rate, and an eight-week same-time median baseline. Metric names follow common Prometheus conventions; adapt service labels to your actual environment.
 
 ~~~yaml
 groups:
@@ -275,13 +275,13 @@ groups:
           )
 ~~~
 
-Giải thích:
-- Recording rule giúp tái sử dụng biểu thức và giảm việc tính lại query phức tạp ở nhiều alert/dashboard.
-- Baseline median dùng các quan sát cùng thứ/giờ trong những tuần trước.
-- Cửa sổ 5 phút làm mượt nhiễu ngắn hạn; khoảng đánh giá có thể cần thay đổi theo traffic.
-- Khi metric thiếu lịch sử, baseline có thể không xuất hiện; phải có quy tắc fallback.
+Explanation:
+- Recording rules allow reusing expressions and avoid recomputing complex queries across many alerts/dashboards.
+- The median baseline uses observations from the same day/hour across prior weeks.
+- A 5-minute window smooths brief noise; evaluation intervals may need tuning to match traffic.
+- When a metric lacks history, the baseline may be absent; define fallback rules.
 
-Alert khi error ratio cao hơn baseline:
+Alert when error ratio exceeds baseline:
 
 ~~~yaml
 groups:
@@ -307,53 +307,53 @@ groups:
           severity: page
           team: commerce-platform
         annotations:
-          summary: "HTTP error ratio cao hơn baseline"
-          description: "Service {{ $labels.job }} đang có error ratio {{ $value }}; kiểm tra dashboard và runbook."
+          summary: "HTTP error ratio above baseline"
+          description: "Service {{ $labels.job }} has an error ratio of {{ $value }}; check dashboard and runbook."
           runbook_url: "https://runbooks.example.com/http-errors"
 ~~~
 
-Trong ví dụ:
-- Error ratio phải lớn hơn ba lần baseline hoặc tối thiểu 2%, lấy điều kiện nghiêm ngặt hơn.
-- Request rate phải lớn hơn 0.1 request/giây, tương đương khoảng 30 request trong 5 phút, để tránh cảnh báo tỷ lệ trên mẫu quá nhỏ.
-- Điều kiện phải duy trì 10 phút mới firing.
-- keep_firing_for giữ alert trong một khoảng ngắn khi tín hiệu vừa hồi phục, giúp giảm flapping.
+In this example:
+- Error ratio must exceed both three times the baseline and a minimum floor of 2%, whichever is stricter.
+- Request rate must exceed 0.1 requests/second (roughly 30 requests in 5 minutes) to avoid alerting on tiny sample ratios.
+- The condition must hold for 10 minutes before firing.
+- `keep_firing_for` keeps the alert firing briefly after recovery to reduce flapping.
 
-Đây là rule minh họa. Cần xác minh metric names, label status/job, evaluation interval, SLO và mức traffic phù hợp trước khi áp dụng. Nếu dịch vụ có traffic thấp, dùng cửa sổ dài hơn hoặc chính sách xử lý low-volume riêng.
+This is an illustrative rule. Verify metric names, status/job labels, evaluation intervals, SLOs, and traffic levels before applying. For low-traffic services, use longer windows or dedicated low-volume policies.
 
-## 8. SLO và error budget burn rate
+## 8. SLOs and Error Budget Burn Rate
 
-Baseline cho biết hành vi thường thấy; **SLO** xác định chất lượng dịch vụ cần đạt. Nếu SLO là 99.9% availability, tỷ lệ lỗi cho phép trong cửa sổ đo là:
+Baselines describe typical behavior; **SLOs** define required service quality. If the availability SLO is 99.9%, the allowable error ratio over the measurement window is:
 
 \[
 1 - 0.999 = 0.001 = 0.1\%
 \]
 
-**Burn rate** cho biết error budget đang bị tiêu thụ nhanh gấp bao nhiêu lần tốc độ cho phép:
+**Burn rate** measures how many times faster than the sustainable rate the error budget is being consumed:
 
 \[
 \text{Burn rate} =
-\frac{\text{Error ratio thực tế}}{1 - \text{SLO}}
+\frac{\text{Actual error ratio}}{1 - \text{SLO}}
 \]
 
-Với SLO 99.9%, error ratio 1.44% tương đương burn rate 14.4 lần. Nếu mức tiêu thụ này kéo dài, dịch vụ sẽ cạn error budget nhanh hơn nhiều so với kế hoạch.
+With a 99.9% SLO, an error ratio of 1.44% corresponds to a 14.4x burn rate. If sustained, the service will exhaust its error budget far ahead of schedule.
 
-### 8.1. Vì sao dùng nhiều cửa sổ thời gian?
+### 8.1. Why Use Multiple Time Windows?
 
-Một cửa sổ ngắn phản ứng nhanh nhưng dễ nhiễu; một cửa sổ dài ổn định hơn nhưng có thể phát hiện muộn. Multi-window, multi-burn-rate alert yêu cầu cả cửa sổ dài và ngắn cùng vượt ngưỡng. Cách này giảm cảnh báo do spike thoáng qua nhưng vẫn phát hiện sự cố đang tiêu thụ error budget nhanh.
+A short window reacts quickly but is noisy; a long window is stable but detects incidents slowly. Multi-window, multi-burn-rate alerts require both a long and short window to breach the threshold together. This suppresses brief spikes while still catching fast budget-burning incidents.
 
-Ví dụ khởi điểm cho SLO 99.9% theo hướng dẫn Google SRE:
+Starter parameters for a 99.9% SLO from the Google SRE Workbook:
 
-| Mức | Cửa sổ dài | Cửa sổ ngắn | Burn rate | Ý nghĩa |
+| Level | Long Window | Short Window | Burn Rate | Meaning |
 | --- | --- | --- | ---: | --- |
-| Page | 1 giờ | 5 phút | 14.4x | Tiêu thụ nhanh, cần phản ứng ngay |
-| Page | 6 giờ | 30 phút | 6x | Sự cố kéo dài, ảnh hưởng đáng kể |
-| Ticket | 3 ngày | 6 giờ | 1x | Theo dõi và xử lý theo kế hoạch |
+| Page | 1 hour | 5 minutes | 14.4x | Rapid burn, immediate response needed |
+| Page | 6 hours | 30 minutes | 6x | Sustained incident, significant impact |
+| Ticket | 3 days | 6 hours | 1x | Monitor and handle during planned work |
 
-Đây là thông số khởi điểm cho SLO 99.9%, không phải ngưỡng dùng chung cho mọi SLO hoặc dịch vụ.
+These are starter parameters for a 99.9% SLO, not universal thresholds for every SLO or service.
 
-### 8.2. Ví dụ biểu thức burn rate
+### 8.2. Example Burn Rate Expression
 
-Giả sử recording rules đã tạo các error ratio theo nhiều cửa sổ:
+Assuming recording rules already compute error ratios across windows:
 
 ~~~promql
 (
@@ -369,22 +369,22 @@ or
 )
 ~~~
 
-Biểu thức này minh họa hai điều kiện page cho SLO 99.9%. Trong triển khai thật, cần group theo service có cùng SLO, thêm traffic/volume guard nếu phù hợp và tạo rule riêng cho SLO khác.
+This expression illustrates two paging conditions for a 99.9% SLO. In real deployments, group by services sharing an SLO, add traffic/volume guards where appropriate, and write separate rules for different SLOs.
 
-### 8.3. Dịch vụ traffic thấp cần cách xử lý riêng
+### 8.3. Low-Traffic Services Need Special Handling
 
-Với dịch vụ chỉ có vài request mỗi giờ, một request lỗi có thể làm error ratio tăng rất cao. Burn rate tính đúng về toán học nhưng chưa chắc đủ để page ngay. Có thể:
-- Dùng cửa sổ dài hơn và số lượng mẫu tối thiểu.
-- Kết hợp số lỗi tuyệt đối với error ratio.
-- Phân biệt lỗi một lần có thể retry với lỗi hệ thống kéo dài.
-- Dùng cảnh báo ticket hoặc dashboard cho tín hiệu chưa đủ độ tin cậy.
-- Theo dõi queue/event publication nếu hệ thống xử lý bất đồng bộ thay vì chỉ dựa vào HTTP traffic.
+For services receiving only a few requests per hour, a single failed request can spike the error ratio sharply. The burn rate is mathematically accurate yet rarely warrants immediate paging. You can:
+- Use longer windows and minimum sample counts.
+- Combine absolute error counts with error ratios.
+- Distinguish single retryable failures from sustained systemic errors.
+- Route lower-confidence signals to ticket alerts or dashboards.
+- Monitor queues/event publications for async workloads instead of relying solely on HTTP traffic.
 
-## 9. Đặt baseline cho event và module
+## 9. Setting Baselines for Events and Modules
 
-### 9.1. Event publication giảm bất thường
+### 9.1. Abnormal Drop in Event Publications
 
-Giả sử module orders thường phát OrderPlaced trong giờ bán hàng. Một cảnh báo có thể so sánh event rate hiện tại với baseline cùng thời điểm:
+Suppose the `orders` module normally publishes `OrderPlaced` during shopping hours. An alert can compare current event rate against the same-time baseline:
 
 ~~~promql
 sum by (module_identifier, module_event_type) (
@@ -392,28 +392,28 @@ sum by (module_identifier, module_event_type) (
 )
 ~~~
 
-Có thể xây dựng recording rule baseline cho từng module/event type tương tự request rate. Chỉ cảnh báo khi:
-- Baseline đủ lớn để kỳ vọng event được phát.
-- Đang ở khung giờ nghiệp vụ có hoạt động.
-- Event rate hiện tại giảm đáng kể so với baseline.
-- Tình trạng kéo dài đủ lâu.
-- Có tín hiệu bổ sung như request rate vẫn cao nhưng event publication giảm.
+You can build baseline recording rules per module/event type just like request rates. Alert only when:
+- Baseline is high enough that events are genuinely expected.
+- It is an active business window.
+- Current event rate drops significantly below baseline.
+- The condition persists long enough.
+- Supporting signals agree, e.g., request rate stays high while event publications fall.
 
-Không cảnh báo event rate bằng 0 cho một module vốn không phát event vào giờ đó. Nếu label hoặc metric name khác phiên bản ví dụ, kiểm tra /actuator/prometheus và điều chỉnh query.
+Do not alert on zero event rate for a module that never emits events at that hour. If labels or metric names differ in your version, check `/actuator/prometheus` and adjust the query.
 
-### 9.2. Publication không đồng nghĩa listener hoàn tất
+### 9.2. Publication Does Not Equal Listener Completion
 
-Spring Modulith event publication metric đếm sự kiện được công bố. Một event có thể có nhiều listener; publisher metric tăng không chứng minh từng listener đã hoàn thành. Để cảnh báo processing:
-- Instrument counter/timer cho listener outcome theo module, event type và outcome.
-- Theo dõi trạng thái publication registry nếu ứng dụng dùng persistent event publication registry.
-- Cảnh báo backlog hoặc publication FAILED/PROCESSING quá lâu bằng dữ liệu có sẵn.
-- Dùng trace/module spans để xác định listener hoặc module gây chậm.
+Spring Modulith's event publication metric counts published events. An event may have multiple listeners; a rising publisher metric does not prove each listener completed. To alert on processing:
+- Instrument counters/timers for listener outcomes by module, event type, and outcome.
+- Monitor publication registry state if using a persistent event publication registry.
+- Alert on backlogs or `FAILED`/`PROCESSING` publications lingering too long using available data.
+- Use traces/module spans to pinpoint which listener or module is slow.
 
-Không đưa event ID, order ID, trace ID hoặc user ID vào metric tags để tìm từng publication. Những ID đó phù hợp với logs/traces hoặc giao diện tra cứu nghiệp vụ.
+Do not put event IDs, order IDs, trace IDs, or user IDs into metric tags to track individual publications. Those IDs belong in logs/traces or business lookup tools.
 
-### 9.3. Ví dụ alert event rate thấp
+### 9.3. Example Low Event Rate Alert
 
-Đây là biểu thức minh họa khi đã có recording rules cho event rate và baseline:
+Illustrative expression assuming recording rules exist for event rate and baseline:
 
 ~~~promql
 (
@@ -427,57 +427,57 @@ and on (module_identifier, module_event_type)
 )
 ~~~
 
-Điều kiện có nghĩa event rate hiện tại thấp hơn 20% baseline và baseline lịch sử lớn hơn 0.1 event/giây. Trong thực tế, cần thêm lịch hoạt động, traffic nghiệp vụ và thời gian duy trì. Với module/event có traffic không đều, dùng cửa sổ dài hơn và tránh page theo một khoảng ngắn.
+This condition fires when current event rate falls below 20% of baseline while historical baseline exceeds 0.1 events/second. In practice, add operating schedule, business traffic checks, and a hold duration. For modules/events with irregular traffic, use longer windows and avoid paging over short intervals.
 
-## 10. Tránh cảnh báo giả và alert flapping
+## 10. Avoiding False Alerts and Alert Flapping
 
-Một alert tốt không chỉ phát hiện đúng vấn đề mà còn phải giữ trạng thái ổn định và đưa ra hành động rõ ràng.
+A good alert not only catches real issues, but stays stable and provides clear next steps.
 
-### 10.1. Dùng cửa sổ đánh giá và pending period
+### 10.1. Use Evaluation Windows and Pending Periods
 
-Prometheus hỗ trợ:
-- **for:** điều kiện phải đúng liên tục trong thời gian này trước khi alert chuyển từ pending sang firing.
-- **keep_firing_for:** giữ alert firing thêm một khoảng sau khi điều kiện không còn đúng, giúp tránh flapping hoặc resolve quá nhanh.
+Prometheus supports:
+- **`for`:** the condition must remain continuously true for this duration before transitioning from pending to firing.
+- **`keep_firing_for`:** keeps the alert firing briefly after the condition clears, reducing flapping or premature resolution.
 
-Ví dụ:
-- Error ratio vượt ngưỡng trong 10 phút mới page.
-- Alert giữ firing thêm 5 phút khi hệ thống hồi phục để tránh gửi nhiều thông báo firing/resolved liên tiếp.
+For example:
+- Require error ratio breach for 10 minutes before paging.
+- Keep firing for 5 minutes during recovery to prevent repeated firing/resolved notifications.
 
-Không chọn thời gian quá dài khiến sự cố nghiêm trọng bị phát hiện muộn. Thời gian đánh giá cần phù hợp với SLO và thời gian phản ứng mong muốn.
+Do not set durations so long that severe incidents are detected too late. Evaluation durations must align with SLOs and desired response times.
 
-### 10.2. Dùng recovery threshold hoặc hysteresis
+### 10.2. Use Recovery Thresholds or Hysteresis
 
-Nếu một metric dao động quanh ngưỡng, có thể tạo khoảng cách giữa điều kiện firing và điều kiện phục hồi. Ví dụ:
-- Firing khi error ratio trên 2%.
-- Chỉ xem đã phục hồi khi error ratio xuống dưới 1% trong một cửa sổ đủ dài.
+If a metric oscillates around a threshold, separate firing and recovery levels. For example:
+- Fire when error ratio exceeds 2%.
+- Consider recovered only when error ratio drops below 1% for a sustained window.
 
-Hysteresis giúp tránh alert bật/tắt liên tục khi metric dao động sát một ngưỡng. Cần bảo đảm rule engine và công cụ alert hỗ trợ cách triển khai tương ứng.
+Hysteresis prevents rapid toggling when metrics hover near a boundary. Ensure your rule engine and alerting tooling support the chosen implementation.
 
-### 10.3. Không page mọi chỉ số nội bộ
+### 10.3. Do Not Page on Every Internal Metric
 
-Ưu tiên alert theo triệu chứng người dùng cảm nhận:
-- Request thất bại.
-- Latency vượt SLO.
-- Event quan trọng không được phát trong khi có traffic.
-- Consumer backlog tăng không kiểm soát.
-- Publication FAILED hoặc processing bị kẹt quá lâu.
+Prioritize alerts on user-facing symptoms:
+- Failed requests.
+- Latency breaching SLOs.
+- Critical events not emitted despite active traffic.
+- Uncontrolled consumer backlog growth.
+- `FAILED` publications or `PROCESSING` stuck too long.
 
-CPU, memory, pod restart hoặc một module metric bất thường có thể hữu ích cho chẩn đoán, nhưng chỉ nên page khi chúng có tác động hoặc nguy cơ rõ ràng. Tín hiệu không cần hành động ngay nên nằm trên dashboard hoặc kênh cảnh báo mức thấp.
+CPU, memory, pod restarts, or an unusual internal module metric are valuable diagnostics, but should only page when user impact or clear risk is present. Non-urgent signals belong on dashboards or lower-severity channels.
 
-## 11. Prometheus alert labels, annotations và Alertmanager
+## 11. Prometheus Alert Labels, Annotations, and Alertmanager
 
-Một alert cần giúp người trực hiểu vấn đề và biết phải làm gì.
+Alerts must help on-call understand the problem and know what to do.
 
-**Labels** nên là các chiều ổn định để phân loại và định tuyến, ví dụ:
+**Labels** should be stable classification and routing dimensions, such as:
 - service
 - team/owner
 - severity
 - environment
-- module nếu module là tập nhỏ và có ý nghĩa vận hành
+- module, when modules form a small, operationally meaningful set
 
-**Annotations** nên chứa nội dung mô tả, giá trị hiện tại, dashboard link và runbook URL. Không đưa user ID, request ID, order ID hoặc trace ID vào label của alert vì các giá trị đó làm tăng số alert instance và gây khó grouping. Nếu cần định danh trace, dùng annotation hoặc link được tạo trong quá trình điều tra, không dùng nó làm nhãn phân luồng.
+**Annotations** should include descriptions, current values, dashboard links, and runbook URLs. Never place user IDs, request IDs, order IDs, or trace IDs in alert labels because they multiply alert instances and break grouping. If a trace reference is needed, use annotations or links generated during investigation rather than routing labels.
 
-Ví dụ rule có owner và runbook:
+Example rule with owner and runbook:
 
 ~~~yaml
 - alert: ModulithEventPublicationBelowBaseline
@@ -490,113 +490,113 @@ Ví dụ rule có owner và runbook:
     team: commerce-platform
     service: shop-backend
   annotations:
-    summary: "Event publication giảm dưới baseline"
-    description: "Kiểm tra module {{ $labels.module_identifier }} và event {{ $labels.module_event_type }}."
+    summary: "Event publications dropped below baseline"
+    description: "Inspect module {{ $labels.module_identifier }} and event {{ $labels.module_event_type }}."
     runbook_url: "https://runbooks.example.com/modulith-events"
 ~~~
 
-Ví dụ này giả định recording rules và labels đã được cấu hình. Cần thêm baseline floor, traffic gate và khung giờ kỳ vọng trước khi dùng rule trong production.
+This example assumes recording rules and labels are configured. Add a baseline floor, traffic gate, and expected schedule before using the rule in production.
 
-### 11.1. Grouping và routing
+### 11.1. Grouping and Routing
 
-Alertmanager hoặc Grafana Alerting có thể:
-- Group nhiều alert instance liên quan thành một notification.
-- Route theo severity, service hoặc team.
-- Đặt group wait, group interval và repeat interval.
-- Silence trong maintenance window có kiểm soát.
-- Inhibit alert phụ khi alert nguyên nhân gốc đã firing.
+Alertmanager or Grafana Alerting can:
+- Group related alert instances into a single notification.
+- Route by severity, service, or team.
+- Configure group wait, group interval, and repeat interval.
+- Silence alerts during controlled maintenance windows.
+- Inhibit secondary alerts when a root-cause alert is already firing.
 
-Ví dụ: database không truy cập được có thể làm nhiều module cùng tăng latency và error rate. Grouping theo service/team giúp người trực nhận một notification có nhiều tín hiệu liên quan thay vì hàng chục thông báo rời rạc. Inhibition có thể giảm cảnh báo phụ, nhưng phải kiểm tra kỹ để không vô tình che mất một sự cố độc lập.
+For example, an unreachable database can raise latency and error rates across many modules simultaneously. Grouping by service/team delivers one consolidated notification with related signals instead of dozens of fragmented alerts. Inhibition cuts secondary noise, but test carefully so independent incidents are never masked.
 
-## 12. Dashboard nên hiển thị baseline như thế nào?
+## 12. How Should Dashboards Display Baselines?
 
-Dashboard hỗ trợ hiểu vì sao alert firing và baseline có còn phù hợp không. Với mỗi tín hiệu quan trọng, nên hiển thị:
-- Giá trị hiện tại.
-- Median hoặc percentile baseline.
-- Dải dao động lịch sử.
-- Ngưỡng SLO cố định.
-- Traffic volume để diễn giải tỷ lệ.
-- Deployment/maintenance annotations nếu có.
+Dashboards help explain why an alert fired and whether the baseline remains valid. For each key signal, display:
+- Current value.
+- Median or percentile baseline.
+- Historical variance band.
+- Fixed SLO threshold.
+- Traffic volume to contextualize ratios.
+- Deployment/maintenance annotations if available.
 
-Ví dụ bố cục:
+Example layout:
 
-| Panel | Hiển thị |
+| Panel | Display |
 | --- | --- |
-| Request rate | Hiện tại so với median cùng khung giờ trong 8 tuần |
-| Error ratio | Hiện tại, baseline, SLO limit và số request |
-| p95 latency | Histogram quantile hiện tại và SLO latency |
-| Event publication | Rate theo module/event type so với baseline |
-| Consumer processing | Success/failure, backlog và tuổi publication |
-| Error budget | Burn rate theo các cửa sổ thời gian |
-| Trace drill-down | Link từ exemplar hoặc điều kiện metric sang trace |
-| Module architecture | Link tới module graph/Actuator để xem dependency |
+| Request rate | Current vs. 8-week same-window median |
+| Error ratio | Current, baseline, SLO limit, and request count |
+| p95 latency | Current histogram quantile and SLO latency |
+| Event publications | Rate per module/event type vs. baseline |
+| Consumer processing | Success/failure, backlog, and publication age |
+| Error budget | Burn rate across time windows |
+| Trace drill-down | Links from exemplars or metric filters to traces |
+| Module architecture | Link to module graph/Actuator to inspect dependencies |
 
-Không nên chỉ vẽ một đường baseline trung bình. Hãy thể hiện độ biến động để người trực biết một thay đổi nhỏ có thực sự bất thường hay vẫn nằm trong dải bình thường.
+Do not plot only a single mean baseline line. Show variability bands so responders can tell whether a shift is genuinely abnormal or still within normal bounds.
 
-## 13. Quy trình xây dựng alert từ baseline
+## 13. Workflow for Building Alerts from Baselines
 
-1. **Xác định tác động cần phát hiện:** user request lỗi, latency tăng, event quan trọng bị ngừng phát hay consumer backlog tăng.
-2. **Chọn SLI:** error ratio, request latency, availability, event publication rate hoặc processing outcome.
-3. **Xác định SLO/giới hạn tuyệt đối:** đây là rào chắn không được để baseline hợp thức hóa trạng thái xấu.
-4. **Thu thập dữ liệu lịch sử:** bao phủ các chu kỳ hoạt động và đánh dấu outage, deploy, ngày lễ.
-5. **Chọn baseline:** median cùng giờ/ngày trong tuần, percentile hoặc dải thống kê phù hợp.
-6. **Đặt guardrails:** độ lệch tương đối, mức tuyệt đối, traffic tối thiểu, lịch hoạt động và for duration.
-7. **Viết recording/alert rules:** tái sử dụng biểu thức và giữ label ổn định.
-8. **Kiểm thử bằng dữ liệu lịch sử:** xem alert có fire trong incident cũ không, có fire vô ích trong giờ thấp điểm không.
-9. **Viết runbook:** nêu dashboard, log/trace search, module cần kiểm tra và bước xử lý đầu tiên.
-10. **Đo chất lượng alert:** số lần fire, false positive, thời gian phát hiện, thời gian phản ứng và incident bị bỏ lỡ.
-11. **Review định kỳ:** cập nhật baseline khi traffic hoặc kiến trúc thay đổi; xóa alert không còn hành động được.
+1. **Identify the impact to detect:** failed user requests, elevated latency, critical events stopping, or growing consumer backlogs.
+2. **Choose the SLI:** error ratio, request latency, availability, event publication rate, or processing outcome.
+3. **Define SLOs/absolute guardrails:** boundaries that baselines must never normalize away.
+4. **Collect historical data:** span full operating cycles and mark outages, deploys, and holidays.
+5. **Select the baseline:** same-hour/day-of-week median, percentile, or appropriate statistical band.
+6. **Set guardrails:** relative deviation, absolute floors, minimum traffic, active schedule, and `for` duration.
+7. **Write recording/alert rules:** reuse expressions and keep labels stable.
+8. **Backtest against historical data:** verify whether alerts fire during past incidents without firing falsely during off-peak hours.
+9. **Write the runbook:** specify dashboards, log/trace searches, modules to inspect, and initial remediation steps.
+10. **Measure alert quality:** fire frequency, false positives, detection time, response time, and missed incidents.
+11. **Review periodically:** update baselines when traffic or architecture shifts; delete unactionable alerts.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng một ngưỡng cho mọi giờ | Báo giả ở giờ thấp điểm, bỏ lỡ bất thường ở giờ cao điểm | Baseline theo chu kỳ thời gian |
-| Chỉ dùng tỷ lệ thay đổi | Báo động khi baseline gần 0 | Thêm absolute floor và volume gate |
-| Chỉ dùng baseline lịch sử | Trạng thái xấu kéo dài bị coi là bình thường | Giữ SLO/absolute limit độc lập |
-| Dùng mean với dữ liệu nhiều outlier | Baseline bị lệch bởi spike/incident | Dùng median, quantile hoặc thống kê robust |
-| Baseline không có đủ lịch sử | Alert không ổn định hoặc không có kết quả | Fallback về SLO/threshold cố định và báo thiếu dữ liệu |
-| Cảnh báo event rate bằng 0 mọi lúc | Báo giả khi module không được kỳ vọng hoạt động | Thêm schedule/traffic expectation |
-| Dùng publication counter làm listener success | Bỏ lỡ listener failure/backlog | Instrument consumer outcome và theo dõi publication registry |
-| Alert mỗi module/instance mà không grouping | Notification storm | Group theo service/team và nguyên nhân |
-| Không có owner/runbook | Người trực không biết phải làm gì | Gắn team, severity, runbook |
-| Tự động học baseline từ cả thời gian outage | Baseline dần chấp nhận trạng thái lỗi | Loại incident và review quá trình cập nhật |
+| Using one threshold for all hours | False alarms off-peak; missed anomalies at peak | Use time-cycle baselines |
+| Using relative change alone | False alarms when baseline is near 0 | Add absolute floors and volume gates |
+| Using historical baseline alone | Prolonged degraded states become normalized | Keep independent SLO/absolute limits |
+| Using mean on outlier-heavy data | Baseline skewed by spikes/incidents | Use median, quantiles, or robust statistics |
+| Baseline lacks sufficient history | Unstable or empty alert results | Fall back to fixed SLO/threshold and alert on missing data |
+| Alerting on zero event rate 24/7 | False alarms when module is not expected to run | Add schedule/traffic expectations |
+| Treating publication counters as listener success | Missed listener failures/backlogs | Instrument consumer outcomes and monitor publication registry |
+| Alerting per module/instance without grouping | Notification storm | Group by service/team and root cause |
+| Missing owner/runbook | On-call does not know what to do | Attach team, severity, and runbook |
+| Auto-learning baselines across outage periods | Baselines gradually accept faulty states | Exclude incidents and review baseline updates |
 
-## 15. Checklist trước khi bật alert production
+## 15. Pre-Production Alert Readiness Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Alert phát hiện tác động gì? | Có liên hệ với user experience hoặc rủi ro vận hành cụ thể |
-| Baseline lấy từ đâu? | Có đủ lịch sử và cùng khung hoạt động |
-| Baseline có bị ảnh hưởng bởi incident/deploy? | Đã đánh dấu hoặc loại dữ liệu không đại diện |
-| Có SLO/absolute guardrail? | Baseline không thể hợp thức hóa chất lượng thấp |
-| Có traffic volume tối thiểu? | Không page từ tỷ lệ trên mẫu quá nhỏ |
-| Có for duration? | Loại spike ngắn nhưng không trì hoãn quá mức |
-| Có low-traffic policy? | Dịch vụ ít request có cách xử lý riêng |
-| Alert labels có ổn định? | Chỉ dùng service/team/severity/module có giới hạn |
-| Có owner và runbook? | Người trực biết nơi kiểm tra và hành động đầu tiên |
-| Notification được grouping/routing? | Tránh nhiều page cho cùng nguyên nhân |
-| Có dashboard baseline? | Có thể giải thích vì sao điều kiện fire |
-| Có kiểm thử lịch sử? | Đã xem false positive và incident bị bỏ lỡ |
-| Có review định kỳ? | Baseline và ngưỡng được cập nhật theo thay đổi thực tế |
+| What impact does the alert detect? | Tied to concrete user experience or operational risk |
+| Where does the baseline come from? | Sufficient history and matching operating context |
+| Is the baseline skewed by incidents/deploys? | Non-representative periods excluded or marked |
+| Are SLO/absolute guardrails present? | Baseline cannot legitimize poor quality |
+| Is there a minimum traffic volume? | No paging from ratios over tiny samples |
+| Is there a `for` duration? | Filters brief spikes without excessive delay |
+| Is there a low-traffic policy? | Low-volume services handled appropriately |
+| Are alert labels stable? | Bounded service/team/severity/module dimensions only |
+| Are owner and runbook defined? | Responders know where to check and first actions |
+| Are notifications grouped/routed? | Avoids multiple pages for one root cause |
+| Is there a baseline dashboard? | Can explain why the condition fired |
+| Was historical backtesting done? | Reviewed false positives and missed incidents |
+| Is periodic review scheduled? | Baselines and thresholds stay current with real changes |
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Baseline cho biết điều gì là bình thường đối với chính dịch vụ trong bối cảnh có thể so sánh; SLO cho biết mức chất lượng dịch vụ cần giữ.** Không nên thay mọi ngưỡng cố định bằng một con số baseline duy nhất. Hãy kết hợp baseline theo chu kỳ, giới hạn tuyệt đối, volume tối thiểu và thời gian duy trì để cảnh báo có ý nghĩa.
+**Baselines tell you what is normal for a service in a comparable context; SLOs define the service quality you must uphold.** Do not replace every fixed threshold with a single baseline number. Combine cyclical baselines, absolute limits, minimum volumes, and hold durations to make alerts meaningful.
 
-Với Spring Modulith, dùng event publication metrics để theo dõi nhịp phát event theo module/event type; instrument riêng consumer outcome và backlog nếu cần biết listener có hoàn tất hay không. Kết hợp request metrics, latency histogram, module spans, logs và module graph để xác định module liên quan sau khi alert firing.
+With Spring Modulith, use event publication metrics to follow publication cadence by module/event type; instrument consumer outcomes and backlogs separately when you need to know whether listeners finished. Combine request metrics, latency histograms, module spans, logs, and the module graph to identify involved modules after an alert fires.
 
-Một alert production tốt có owner, severity, runbook, routing và grouping rõ ràng. Sau mỗi incident, đánh giá alert phát hiện quá sớm, quá muộn hay thiếu thông tin; cập nhật baseline từ dữ liệu đại diện và không để thời gian sự cố biến thành chuẩn hoạt động mới.
+A solid production alert has a clear owner, severity, runbook, routing, and grouping. After every incident, evaluate whether the alert fired too early, too late, or lacked context; update baselines from representative data and never let outage periods become the new normal.
 
-## Tài liệu tham khảo
+## References
 
-- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): biểu thức alert, pending duration, labels, annotations và keep_firing_for.
-- [Prometheus — Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/): grouping, routing, silences và inhibition.
-- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): error budget burn rate và multi-window, multi-burn-rate alerts.
-- [Grafana — Alerting Best Practices](https://grafana.com/docs/grafana/latest/alerting/guides/best-practices/): symptom-based alerting, actionability, pending periods, grouping và review.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo frequency, duration và timer behavior.
-- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): percentile histogram, aggregable quantiles và SLO buckets.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observations, event publication metrics và module metadata.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication lifecycle và trạng thái listener publication.
+- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): alert expressions, pending durations, labels, annotations, and `keep_firing_for`.
+- [Prometheus — Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/): grouping, routing, silences, and inhibition.
+- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): error budget burn rates and multi-window, multi-burn-rate alerts.
+- [Grafana — Alerting Best Practices](https://grafana.com/docs/grafana/latest/alerting/guides/best-practices/): symptom-based alerting, actionability, pending periods, grouping, and review.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring frequency, duration, and timer behavior.
+- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): percentile histograms, aggregable quantiles, and SLO buckets.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observations, event publication metrics, and module metadata.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication lifecycle and listener publication statuses.
 
-> **Giới hạn:** Metric names, label names và PromQL trong bài là ví dụ theo cấu hình Prometheus phổ biến; cần xác minh output thực tế của /actuator/prometheus. Baseline query, SLO và thời gian pending phải được hiệu chỉnh theo traffic, lịch hoạt động và mục tiêu dịch vụ. Bài thuộc STEP 4; Content QA và refactor chuyên môn được thực hiện ở bước QA tiếp theo.
+> **Limitations:** Metric names, label names, and PromQL in this lesson follow common Prometheus configurations; verify actual `/actuator/prometheus` output. Baseline queries, SLOs, and pending durations must be calibrated to your traffic, operating schedule, and service goals. This lesson belongs to STEP 4; Content QA and technical refactoring are performed in the subsequent QA step.

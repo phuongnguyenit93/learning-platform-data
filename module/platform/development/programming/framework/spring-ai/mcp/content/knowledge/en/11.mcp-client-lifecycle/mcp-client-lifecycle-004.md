@@ -1,75 +1,75 @@
-# Kết nối HTTP SSE cũ khi hệ thống còn yêu cầu
+# Connecting to legacy HTTP SSE when systems still require it
 
-## Mục tiêu bài học
+## Lesson objective
 
-Trong chương **Xây dựng MCP Client và quản lý vòng đời** của module **SPRING_AI_MCP**, bài này hướng dẫn cách kết nối **MCP Server sử dụng transport HTTP+SSE đời cũ** khi doanh nghiệp chưa thể nâng cấp đồng thời tất cả client và server. Mục tiêu không phải khuyến khích xây hệ thống mới dựa trên transport cũ, mà là giúp bạn **nhận diện, tích hợp, vận hành an toàn và lập kế hoạch thay thế** một kết nối đang tồn tại.
+Within the **Building an MCP Client and Managing Its Lifecycle** chapter of the **SPRING_AI_MCP** module, this lesson guides you through connecting to an **MCP Server using the legacy HTTP+SSE transport** when an organization cannot upgrade all clients and servers simultaneously. The goal is not to encourage building new systems on the legacy transport, but to help you **identify, integrate, operate safely, and plan the replacement** of an existing connection.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **HTTP+SSE cũ** gồm luồng **GET SSE** từ server tới client và **HTTP POST** từ client tới server.
-- Phân biệt luồng nhận sự kiện, **`endpoint` event**, URL gửi message, `sessionId` và các thông điệp JSON-RPC.
-- Hiểu vì sao **SSE cũ không giống Streamable HTTP**, kể cả khi Streamable HTTP cũng có thể dùng `text/event-stream` để trả dữ liệu.
-- Cấu hình một **Spring AI MCP Client** kết nối với server cũ ở mức phù hợp với phiên bản đang dùng và dùng các tools được duyệt cùng `ChatClient`.
-- Quản lý vòng đời kết nối: mở stream, lấy POST endpoint, `initialize`, khám phá capabilities, gọi tool, xử lý đứt kết nối và dọn tài nguyên.
-- Chẩn đoán lỗi đường dẫn, session, proxy buffering, timeout, quyền truy cập và retry một tool có tác động.
-- Xây ma trận kiểm thử tương thích và kế hoạch chuyển sang **Streamable HTTP** khi hai phía sẵn sàng.
+- Explain how **legacy HTTP+SSE** consists of a **GET SSE** stream from server to client and **HTTP POST** requests from client to server.
+- Distinguish the event stream, **`endpoint` event**, message POST URL, `sessionId`, and JSON-RPC messages.
+- Understand why **legacy SSE is not the same as Streamable HTTP**, even though Streamable HTTP can also use `text/event-stream` to return responses.
+- Configure a **Spring AI MCP Client** to connect to a legacy server appropriately for your version and use approved tools with `ChatClient`.
+- Manage the connection lifecycle: opening the stream, obtaining the POST endpoint, `initialize`, discovering capabilities, calling tools, handling disconnects, and cleaning up resources.
+- Diagnose path, session, proxy buffering, timeout, authorization, and stateful tool retry errors.
+- Build a compatibility test matrix and a migration plan to **Streamable HTTP** once both sides are ready.
 
-**Ngữ cảnh:** Spring AI kết nối ứng dụng AI tới **tools, resources và prompts** qua Model Context Protocol (MCP). Transport là kênh truyền những thông điệp giao thức đó; nó **không** quyết định tool nào được phép gọi hoặc người dùng có quyền đọc tài nguyên nào. Việc kết nối qua HTTP+SSE thành công không bỏ qua xác thực, phân quyền hay kiểm tra nghiệp vụ.
+**Context:** Spring AI connects AI applications to **tools, resources, and prompts** via the Model Context Protocol (MCP). The transport carries those protocol messages; it **does not** decide which tools are permitted or which resources a user may read. Connecting successfully over HTTP+SSE does not bypass authentication, authorization, or business-rule checks.
 
-> **Giới hạn phiên bản:** cách đặt tên starter, property và Java transport API phụ thuộc Spring AI/MCP Java SDK. Bài cung cấp cấu hình và đoạn mã minh họa theo nhóm phiên bản có hỗ trợ legacy SSE; cần đối chiếu với release dự án. Không mặc định bản Spring AI mới nhất vẫn duy trì transport này, không giả định endpoint cũ là mặc định của Streamable HTTP và không xem ngày trong ví dụ protocol là phiên bản mới nhất.
+> **Version boundaries:** starter names, properties, and Java transport APIs depend on the Spring AI/MCP Java SDK version. This lesson provides illustrative configurations and snippets for versions that support legacy SSE; verify against your project's release. Do not assume the latest Spring AI release still retains this transport, do not assume legacy endpoints are Streamable HTTP defaults, and do not treat dates inside protocol examples as the latest version.
 
-## 1. Nhận diện đúng HTTP+SSE đời cũ
+## 1. Identifying legacy HTTP+SSE accurately
 
-**HTTP+SSE cũ** (thường được gọi **legacy SSE transport**, đôi khi chỉ ghi tắt là **SSE**) là mô hình hai chiều bất đối xứng:
+**Legacy HTTP+SSE** (often called **legacy SSE transport**, or simply **SSE**) is an asymmetric two-channel model:
 
-- **Server → Client:** một kết nối **HTTP GET** dài hạn được mở tới **SSE endpoint**, thường là `/sse`. Server gửi các sự kiện theo định dạng Server-Sent Events (`Content-Type: text/event-stream`).
-- **Client → Server:** MCP Client gửi các thông điệp **JSON-RPC** bằng **HTTP POST** tới một **message endpoint** mà server báo cho client, thường có hình dạng `/message?sessionId=...` hoặc `/messages?sessionId=...` tùy implementation.
-- **Response JSON-RPC:** thông thường được server gửi **trở lại trên luồng SSE**, chứ **không phải** nội dung JSON có `id` trong body của HTTP POST vừa thực hiện.
+- **Server → Client:** a long-lived **HTTP GET** connection is opened to an **SSE endpoint**, commonly `/sse`. The server pushes Server-Sent Events (`Content-Type: text/event-stream`).
+- **Client → Server:** the MCP Client sends **JSON-RPC** messages via **HTTP POST** to a **message endpoint** announced by the server, commonly shaped like `/message?sessionId=...` or `/messages?sessionId=...` depending on the implementation.
+- **JSON-RPC responses:** are normally sent by the server **back over the SSE stream**, rather than as a JSON body containing an `id` in the HTTP POST response itself.
 
-Đây là điểm khác biệt quan trọng: **POST chấp nhận request và SSE nhận phản hồi**, nên một client chỉ gửi POST rồi chờ JSON body có thể treo hoặc tự kết luận nhầm rằng lời gọi thất bại.
+This is a crucial distinction: **POST accepts the request and SSE delivers the response**, so a client that simply sends POST and waits for a JSON response body may hang or falsely conclude the call failed.
 
 ```mermaid
 flowchart LR
-    subgraph H["Ứng dụng host: Spring AI"]
-      U["Người dùng"] --> CHAT["ChatClient"]
+    subgraph H["Host application: Spring AI"]
+      U["User"] --> CHAT["ChatClient"]
       CHAT --> MC["MCP Client"]
     end
-    subgraph S["MCP Server đời cũ"]
+    subgraph S["Legacy MCP Server"]
       SSE["GET /sse<br/>SSE stream"]
       MSG["POST /message<br/>JSON-RPC inbox"]
       CORE["MCP Server<br/>tools/resources/prompts"]
       MSG --> CORE
       CORE --> SSE
     end
-    MC -->|"1. Mở GET /sse"| SSE
+    MC -->|"1. Open GET /sse"| SSE
     SSE -->|"2. event: endpoint<br/>data: POST URL"| MC
     MC -->|"3. POST JSON-RPC"| MSG
     SSE -->|"4. event: message<br/>data: JSON-RPC"| MC
 ```
 
-### SSE là định dạng luồng, không phải tên của mọi transport có SSE
+### SSE is a stream format, not the name of every transport using SSE
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Tiêu chí | HTTP+SSE **cũ** | **Streamable HTTP** |
+| Criterion | **Legacy** HTTP+SSE | **Streamable HTTP** |
 | --- | --- | --- |
-| Điểm bắt đầu | Client **GET** một SSE endpoint, thường `/sse`. | Client có thể bắt đầu bằng **POST** `initialize` tới một MCP endpoint, thường `/mcp`. |
-| Địa chỉ gửi JSON-RPC | Server thông báo POST endpoint qua **`event: endpoint`**. | Các POST JSON-RPC đi tới **MCP endpoint** đã cấu hình; không phải chờ `endpoint` event. |
-| Luồng server → client | Một SSE stream riêng, thường được duy trì trong phiên. | Có thể trả **JSON** hoặc **SSE** trên POST; GET SSE nếu server hỗ trợ. |
-| POST response | Thường là HTTP acknowledgement, còn JSON-RPC response đi trên SSE. | POST có thể trả JSON-RPC response trong JSON body hoặc qua SSE tùy message. |
-| Session | Triển khai cũ thường dùng `sessionId` trong URL message endpoint. | Server có thể sử dụng `Mcp-Session-Id` theo hợp đồng transport mới. |
-| Header `Accept` | GET SSE yêu cầu `text/event-stream`; POST body JSON. | POST của Streamable HTTP cần công bố chấp nhận **`application/json` và `text/event-stream`**. |
-| Hướng phát triển | Duy trì khi còn hệ thống cũ phụ thuộc. | Ưu tiên cho hệ thống mới khi phiên bản client/server hỗ trợ. |
+| Starting point | Client sends **GET** to an SSE endpoint, typically `/sse`. | Client can start with **POST** `initialize` to an MCP endpoint, typically `/mcp`. |
+| Where JSON-RPC is sent | Server announces the POST endpoint via **`event: endpoint`**. | JSON-RPC POSTs go to the configured **MCP endpoint**; no waiting for an `endpoint` event. |
+| Server → client channel | A dedicated SSE stream, typically kept open for the session. | Can return **JSON** or **SSE** on POST; optional GET SSE if supported by the server. |
+| POST response | Usually an HTTP acknowledgement, while the JSON-RPC response travels over SSE. | POST can return the JSON-RPC response in a JSON body or over SSE depending on the message. |
+| Session | Legacy implementations typically use `sessionId` in the message endpoint URL. | Server may use `Mcp-Session-Id` per the newer transport contract. |
+| `Accept` header | GET SSE requires `text/event-stream`; POST sends a JSON body. | Streamable HTTP POST needs to advertise acceptance of **`application/json` and `text/event-stream`**. |
+| Direction | Maintained while legacy systems still depend on it. | Preferred for new systems when client/server versions support it. |
 
-Đừng đánh đồng **`text/event-stream`** ở HTTP response với **HTTP+SSE cũ**. Để nhận diện transport, phải nhìn **trình tự thiết lập kết nối và route nhận message**, không chỉ một MIME type.
+Do not equate **`text/event-stream`** in an HTTP response with **legacy HTTP+SSE**. To identify the transport, look at **the connection setup sequence and message routing**, not just a MIME type.
 
-## 2. Trình tự bắt tay đặc trưng của legacy SSE
+## 2. The characteristic handshake sequence of legacy SSE
 
-Trong mô hình legacy SSE điển hình, client **chưa thể gửi initialize** cho tới khi biết message endpoint do server cung cấp.
+In a typical legacy SSE model, the client **cannot send initialize** until it learns the message endpoint provided by the server.
 
-### 2.1. Mở SSE stream
+### 2.1. Opening the SSE stream
 
-Client mở:
+The client opens:
 
 ```http
 GET /sse HTTP/1.1
@@ -77,7 +77,7 @@ Host: localhost:8080
 Accept: text/event-stream
 ```
 
-Nếu endpoint và quyền truy cập hợp lệ, server đáp:
+If the endpoint and access permissions are valid, the server responds:
 
 ```http
 HTTP/1.1 200 OK
@@ -90,13 +90,13 @@ data: /message?sessionId=example-session-123
 
 ```
 
-Giá trị `example-session-123` chỉ là ID minh họa. URL ở trường `data:` có thể là đường dẫn tương đối hoặc absolute URL tùy server và SDK. **Client không được tự suy từ `/sse` rằng POST endpoint luôn là `/message`.** Nó phải sử dụng endpoint được cung cấp, đồng thời **giới hạn URL đích vào nguồn server đáng tin cậy** theo chính sách bảo mật.
+`example-session-123` is only an illustrative ID. The URL in the `data:` field may be a relative path or an absolute URL depending on the server and SDK. **The client must not infer from `/sse` that the POST endpoint is always `/message`.** It must use the endpoint provided, while **constraining target URLs to trusted server origins** per security policy.
 
-Một `event: endpoint` không phải phản hồi của `initialize`. Nó chỉ cung cấp địa chỉ để phía client gửi các thông điệp JSON-RPC tiếp theo.
+An `event: endpoint` is not the response to `initialize`. It only supplies the address where the client should send subsequent JSON-RPC messages.
 
-### 2.2. Gửi initialize qua POST endpoint
+### 2.2. Sending initialize over the POST endpoint
 
-Sau khi nhận endpoint và xác minh nó hợp lệ, client POST:
+After receiving and validating the endpoint, the client POSTs:
 
 ```http
 POST /message?sessionId=example-session-123 HTTP/1.1
@@ -106,9 +106,9 @@ Content-Type: application/json
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"legacy-sse-lab","version":"1.0"}}}
 ```
 
-Ngày `2024-11-05` ở đây là **một giá trị protocolVersion minh họa thuộc thế hệ giao thức cũ**, không phải một khuyến nghị mặc định hoặc phiên bản mới nhất. Phải dùng phiên bản mà client/server thương lượng và hỗ trợ.
+The date `2024-11-05` here is **an illustrative `protocolVersion` value from the older protocol generation**, not a default recommendation or the latest version. Always use the version negotiated and supported by both client and server.
 
-POST có thể được HTTP server xác nhận bằng `202 Accepted` mà **không chứa JSON-RPC response**. Server gửi phản hồi JSON-RPC qua luồng SSE đã mở:
+The POST may be acknowledged by the HTTP server with `202 Accepted` **without containing a JSON-RPC response**. The server sends the JSON-RPC response over the open SSE stream:
 
 ```text
 event: message
@@ -116,57 +116,57 @@ data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabili
 
 ```
 
-Client ghép `id: 1` ở SSE event với request `id: 1` đã POST. Đây là cơ chế xử lý **phản hồi bất đồng bộ giữa hai kênh HTTP**; không thể chỉ dựa vào status của POST để kết luận initialize đã thành công.
+The client matches `id: 1` on the SSE event to the POST request with `id: 1`. This handles **asynchronous responses across two HTTP channels**; you cannot rely solely on the POST HTTP status to conclude `initialize` succeeded.
 
-### 2.3. Hoàn tất initialize và khám phá khả năng
+### 2.3. Completing initialize and discovering capabilities
 
-Sau khi nhận response initialize hợp lệ, client gửi thông báo:
+After receiving a valid initialize response, the client sends the notification:
 
 ```json
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 ```
 
-Thông báo này được gửi bằng **POST tới message endpoint**. Khi hoàn tất vòng đời khởi tạo, client có thể gọi `tools/list`, `resources/list`, `resources/templates/list`, `prompts/list` hoặc các chức năng khác **nếu server công bố capabilities hỗ trợ**.
+This notification is sent via **POST to the message endpoint**. Once initialization lifecycle completes, the client can call `tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`, or other operations **if the server declared supporting capabilities**.
 
 ```mermaid
 sequenceDiagram
     participant H as Host / Spring AI
-    participant C as MCP Client legacy SSE
+    participant C as Legacy SSE MCP Client
     participant E as GET /sse
     participant P as POST message endpoint
     participant S as MCP Server
-    H->>C: Mở kết nối
+    H->>C: Open connection
     C->>E: GET Accept: text/event-stream
     E-->>C: event: endpoint (POST URL)
-    C->>C: Kiểm URL và liên kết session
+    C->>C: Validate URL and bind session
     C->>P: POST initialize (id=1)
-    P->>S: Chuyển JSON-RPC
-    P-->>C: HTTP 202 hoặc acknowledgement
+    P->>S: Forward JSON-RPC
+    P-->>C: HTTP 202 or acknowledgement
     S-->>E: JSON-RPC initialize result
     E-->>C: event: message (id=1)
     C->>P: POST notifications/initialized
     C->>P: POST tools/list (id=2)
     S-->>E: JSON-RPC tools/list result
     E-->>C: event: message (id=2)
-    H->>C: Gọi lookup_stock
+    H->>C: Call lookup_stock
     C->>P: POST tools/call (id=3)
     S-->>E: JSON-RPC tool result
     E-->>C: event: message (id=3)
     C-->>H: Tool result
 ```
 
-Sơ đồ mô tả một vòng đời điển hình của legacy SSE. Các mã HTTP acknowledgement, chiến lược flush SSE và xử lý timeout cụ thể tùy server/SDK; **bất biến cần kiểm thử là kênh POST gửi JSON-RPC, kênh SSE nhận JSON-RPC từ server**.
+The diagram illustrates a typical legacy SSE lifecycle. Exact HTTP acknowledgement codes, SSE flush strategies, and timeout handling depend on the server/SDK; **the invariant to test is that the POST channel sends JSON-RPC and the SSE channel receives JSON-RPC from the server**.
 
-## 3. Đọc đúng hai loại SSE events quan trọng
+## 3. Reading the two key SSE event types properly
 
-Server-Sent Events dùng các dòng văn bản, phân tách sự kiện bằng **dòng trống**. Trong vận hành MCP legacy SSE, hai tên event đặc biệt hữu ích.
+Server-Sent Events use text lines, separating events with **blank lines**. In legacy MCP SSE operations, two event names are particularly important.
 
-| SSE event | Nội dung `data:` | Ý nghĩa |
+| SSE event | `data:` content | Meaning |
 | --- | --- | --- |
-| **`endpoint`** | URL hoặc path dùng để POST JSON-RPC. | Client ghi nhận địa chỉ message endpoint của phiên kết nối. |
-| **`message`** | Thông điệp JSON-RPC được serialize. | Client parse JSON-RPC rồi dispatch theo `id` hoặc loại notification. |
+| **`endpoint`** | URL or path used to POST JSON-RPC. | Client records the message endpoint address for the connection session. |
+| **`message`** | Serialized JSON-RPC message. | Client parses JSON-RPC and dispatches by `id` or notification type. |
 
-Ví dụ hai events nối tiếp:
+Example of two consecutive events:
 
 ```text
 event: endpoint
@@ -177,30 +177,30 @@ data: {"jsonrpc":"2.0","id":2,"result":{"tools":[]}}
 
 ```
 
-**Không parse toàn bộ response SSE thành một JSON object**; phải dùng SSE parser theo framing, sau đó parse JSON trong payload của `message`. Một SSE event có thể có nhiều dòng `data:` theo quy tắc SSE chung; nên dùng client/transport chuyên dụng thay vì tự tách chuỗi bằng regex đơn giản.
+**Do not parse the entire SSE response as a single JSON object**; use an SSE parser according to SSE framing, then parse JSON inside the payload of `message`. An SSE event can span multiple `data:` lines under general SSE rules; use a dedicated client/transport rather than splitting strings with a naive regex.
 
-### Tại sao cần giữ SSE stream mở?
+### Why must the SSE stream stay open?
 
-Luồng `GET /sse` là đường nhận phản hồi và thông báo từ server. Nếu đóng GET stream sau khi nhận endpoint event rồi chỉ tiếp tục POST, client sẽ không nhận được JSON-RPC results.
+The `GET /sse` stream is the channel for receiving responses and notifications from the server. If you close the GET stream right after receiving the `endpoint` event and only continue sending POSTs, the client will never receive JSON-RPC results.
 
-Vì vậy, vòng đời client phải quản lý **hai kênh cùng hoạt động**:
+Therefore, the client lifecycle must manage **two active channels together**:
 
-1. **Receive stream:** SSE connection và parser, cần giám sát trạng thái kết nối.
-2. **Send channel:** HTTP client POST tới message endpoint, có thể gửi nhiều JSON-RPC requests cho cùng phiên.
+1. **Receive stream:** the SSE connection and parser, whose connection health must be monitored.
+2. **Send channel:** HTTP client POSTs to the message endpoint, capable of sending multiple JSON-RPC requests for the same session.
 
-Số lượng HTTP connection ở tầng TCP do HTTP client và server quản lý; “hai kênh” nói về **vai trò giao tiếp**, không cam kết hai socket vật lý cố định.
+The number of underlying TCP connections is managed by the HTTP client and server; "two channels" refers to **communication roles**, not a promise of two fixed physical sockets.
 
-### Những thứ không nên suy từ `endpoint` event
+### What not to infer from the `endpoint` event
 
-- Không suy rằng POST endpoint luôn cùng path trên mọi server.
-- Không lấy session ID trong URL làm bằng chứng xác thực người dùng.
-- Không tự động gửi token tới một hostname khác được server không đáng tin trả về.
-- Không đổi sang Streamable HTTP chỉ vì server có route `/mcp` ở nơi khác.
-- Không suy rằng URL sống mãi; endpoint có thể gắn với một SSE session cụ thể.
+- Do not assume the POST endpoint always has the same path on every server.
+- Do not treat the session ID in the URL as proof of user authentication.
+- Do not automatically forward tokens to a different hostname returned by an untrusted server.
+- Do not switch to Streamable HTTP simply because the server exposes a `/mcp` route elsewhere.
+- Do not assume the URL lives forever; the endpoint may be bound to a specific SSE session.
 
-## 4. Cấu hình Spring AI MCP Client khi phải kết nối server cũ
+## 4. Configuring Spring AI MCP Client when a legacy server is required
 
-Spring AI hỗ trợ MCP Client để ứng dụng host kết nối MCP Server và sử dụng công cụ được công bố. Ở những dòng Spring AI còn hỗ trợ **legacy SSE**, auto-configuration có thể khai báo một kết nối dạng:
+Spring AI supports MCP Client so host applications can connect to MCP Servers and use exposed tools. In Spring AI branches that still support **legacy SSE**, auto-configuration can declare a connection like:
 
 ```yaml
 spring:
@@ -213,38 +213,38 @@ spring:
               url: http://localhost:8080
 ```
 
-Ý nghĩa cấu hình:
+Configuration meaning:
 
-- `legacy-stock` là **tên logic** của một MCP Server mà host cần kết nối.
-- `url` là địa chỉ **base server** trong cấu hình minh họa. Một số phiên bản client/transport có property riêng cho SSE endpoint hoặc mặc định mở `/sse` từ base URL; các phiên bản khác yêu cầu URL/path cụ thể.
-- Starter MCP Client và transport SSE phù hợp phải có trong dependency. **Chỉ thêm YAML không bảo đảm kết nối** nếu phiên bản Spring AI/MCP SDK không còn hỗ trợ loại transport này.
-- Khi áp dụng, cần kiểm tra request GET thực tế gửi tới path nào và server cũ công bố POST endpoint nào; không sửa URL theo suy đoán.
+- `legacy-stock` is the **logical name** of an MCP Server the host needs to connect to.
+- `url` is the **base server** address in this illustrative configuration. Some client/transport versions provide a separate property for the SSE endpoint or default to opening `/sse` from the base URL; other versions require a specific URL/path.
+- The matching MCP Client starter and SSE transport must be present in your dependencies. **Adding YAML alone does not guarantee connectivity** if the Spring AI/MCP SDK version no longer supports this transport type.
+- When applying it, inspect which path the actual GET request hits and which POST endpoint the legacy server announces; do not edit URLs by guesswork.
 
-**Quan trọng:** đây là cấu hình **phía host/client**, không phải cấu hình cho MCP Server. Đừng nhầm `spring.ai.mcp.client.sse` với cấu hình server qua Streamable HTTP hoặc server STDIO.
+**Important:** this is **host/client-side** configuration, not configuration for an MCP Server. Do not confuse `spring.ai.mcp.client.sse` with Streamable HTTP server configuration or STDIO server configuration.
 
-### Dependency và tính tương thích
+### Dependencies and compatibility
 
-Một ứng dụng Spring AI cần Spring Boot và **MCP Client starter phù hợp phiên bản**. Tùy release, starter có thể mang tên nhóm `spring-ai-starter-mcp-client` và sử dụng transport bên dưới của MCP Java SDK. Không trộn một ví dụ cấu hình của Spring AI phiên bản cũ với BOM và SDK của phiên bản mới nếu chưa kiểm chứng.
+A Spring AI application requires compatible Spring Boot and **MCP Client starter** versions. Depending on the release, the starter may belong to the `spring-ai-starter-mcp-client` family and use the underlying transport from the MCP Java SDK. Do not mix a configuration snippet from an older Spring AI version with a newer BOM and SDK without verifying it.
 
-Trước khi chọn dependency, xác minh:
+Before choosing dependencies, verify:
 
-1. Release Spring AI đang dùng **còn có auto-configuration SSE legacy** hay không.
-2. Loại transport Java mà starter gọi **có hiểu event `endpoint`** hay không.
-3. Server cũ dùng phiên bản MCP nào, có thực sự đáp ứng initialize không.
-4. Tùy chọn path SSE, URL base, HTTP headers, HTTP client, timeout và cơ chế xác thực có thể cấu hình ở đâu.
-5. Host có thể dùng chính sách restart/reconnect nào mà không tạo vòng retry vô hạn.
+1. Whether the Spring AI release you use **still includes legacy SSE auto-configuration**.
+2. Whether the Java transport invoked by the starter **understands the `endpoint` event**.
+3. Which MCP protocol version the legacy server uses and whether it actually responds to initialize.
+4. Where SSE path options, base URL, HTTP headers, HTTP client customization, timeouts, and authentication can be configured.
+5. What restart/reconnect policy the host can apply without creating infinite retry storms.
 
-Nếu bản mới không còn hỗ trợ transport, cần **giữ adapter/client tương thích trong phạm vi vận hành được kiểm soát** hoặc nâng cấp server; đừng cố gửi các request Streamable HTTP tới legacy SSE endpoint và xem lỗi là do tools.
+If a newer release no longer supports the transport, **maintain a compatible adapter/client within a controlled operational scope** or upgrade the server; do not try sending Streamable HTTP requests to a legacy SSE endpoint and blame the tools for the failure.
 
-### Mẫu Java theo kiến trúc MCP Client
+### Java pattern according to MCP Client architecture
 
-Một số dòng MCP Java SDK có transport HTTP SSE client chuyên dụng, thường được gọi gần với `HttpClientSseClientTransport`. Ví dụ sau chỉ trình bày **chuỗi API theo ý tưởng**; chữ ký builder, loại client và cách đóng phải được xác nhận ở phiên bản SDK thực tế.
+Some MCP Java SDK lines provide a dedicated HTTP SSE client transport, often named similarly to `HttpClientSseClientTransport`. The following example shows only the **conceptual API sequence**; builder signatures, client types, and close methods must be confirmed against your actual SDK version.
 
 ```java
-// PSEUDOCODE KIẾN TRÚC - không cam kết biên dịch với mọi SDK.
+// ARCHITECTURAL PSEUDOCODE - not guaranteed to compile across all SDKs.
 //
 // var transport = HttpClientSseClientTransport.builder(baseUrl)
-//         .sseEndpoint("/sse") // nếu bản SDK cho cấu hình path
+//         .sseEndpoint("/sse") // if the SDK version allows path configuration
 //         .build();
 //
 // var client = McpClient.async(transport)
@@ -253,122 +253,122 @@ Một số dòng MCP Java SDK có transport HTTP SSE client chuyên dụng, thư
 //
 // try {
 //     var initializeResult = client.initialize().block();
-//     // Kiểm tra capabilities của server sau initialize.
+//     // Inspect server capabilities after initialize.
 //     var toolsResult = client.listTools().block();
-//     // Chỉ đưa các tool đã được host phê duyệt vào ChatClient.
+//     // Only pass host-approved tools to ChatClient.
 // } finally {
-//     // Đóng client và transport theo API của SDK version.
+//     // Close client and transport per the SDK version's API.
 // }
 ```
 
-Nếu dự án dùng **Spring AI auto-configuration**, hãy ưu tiên sử dụng lifecycle/bean do starter tạo thay vì đồng thời dựng một client SDK thứ hai cho cùng kết nối. Mục tiêu của ví dụ là phân biệt **transport chịu trách nhiệm GET/POST SSE** với **MCP Client chịu trách nhiệm initialize và các lời gọi MCP**.
+If your project uses **Spring AI auto-configuration**, prefer using the lifecycle and beans created by the starter rather than simultaneously instantiating a second SDK client for the same connection. The point of this example is to separate **the transport responsible for GET/POST SSE** from **the MCP Client responsible for initialize and MCP calls**.
 
-## 5. Tích hợp tool của legacy server với ChatClient
+## 5. Integrating legacy server tools with ChatClient
 
-Một server cũ vẫn có thể công bố `tools/list` và đáp ứng `tools/call` theo hợp đồng MCP mà phiên bản đó hỗ trợ. Spring AI MCP Client có thể chuyển công cụ tương thích thành callback cho `ChatClient`, tùy starter/SDK đang dùng.
+A legacy server can still expose `tools/list` and respond to `tools/call` under the MCP contract supported by that version. Spring AI MCP Client can adapt compatible tools into callbacks for `ChatClient`, depending on the starter/SDK used.
 
-Luồng dữ liệu:
+Data flow:
 
 ```mermaid
 flowchart LR
-    U["Câu hỏi người dùng"] --> C["Spring AI ChatClient"]
-    C --> MODEL["LLM đề xuất tool"]
-    MODEL --> HOST["Host kiểm tool được phép"]
-    HOST --> MCP["MCP Client legacy SSE"]
-    MCP -->|"POST tools/call"| SRV["MCP Server cũ"]
+    U["User question"] --> C["Spring AI ChatClient"]
+    C --> MODEL["LLM proposes tool"]
+    MODEL --> HOST["Host checks permitted tools"]
+    HOST --> MCP["Legacy SSE MCP Client"]
+    MCP -->|"POST tools/call"| SRV["Legacy MCP Server"]
     SRV -->|"SSE event: message"| MCP
     MCP --> HOST
     HOST --> C
 ```
 
-Ví dụ host hỏi “Mã `BOOK-01` còn bao nhiêu hàng?”. Server công bố tool `lookup_stock` và input schema yêu cầu `sku`. Host có thể đưa callback đã được duyệt cho `ChatClient`:
+For example, the host asks "How many units of `BOOK-01` are in stock?". The server exposes the `lookup_stock` tool whose input schema requires `sku`. The host can supply approved callbacks to `ChatClient`:
 
 ```java
-// MẪU ĐIỂM TÍCH HỢP: approvedMcpTools là các callback
-// được lấy và lọc qua MCP Client starter tương thích.
+// INTEGRATION POINT PATTERN: approvedMcpTools are callbacks
+// retrieved and filtered via a compatible MCP Client starter.
 ChatClient chatClient = chatClientBuilder
         .defaultToolCallbacks(approvedMcpTools)
         .build();
 
 String answer = chatClient.prompt()
-        .user("Kiểm tra tồn kho mã BOOK-01")
+        .user("Check inventory for SKU BOOK-01")
         .call()
         .content();
 ```
 
-Đoạn trên **không tự tạo kết nối SSE** và không thể hiện cách lấy `approvedMcpTools` của từng release; nó chỉ cho thấy **điểm ghép giữa host và công cụ MCP**. Trước khi thử ChatClient, hãy dùng MCP Client/Inspector trực tiếp để xác nhận `initialize`, `tools/list` và `tools/call` đã hoạt động.
+The snippet above **does not create the SSE connection itself** and does not show how `approvedMcpTools` is obtained in every release; it only shows the **integration point between the host and MCP tools**. Before testing `ChatClient`, use an MCP Client/Inspector directly to confirm `initialize`, `tools/list`, and `tools/call` already work.
 
-Phải phân biệt:
+Distinguish clearly:
 
-- **Server công bố tool:** tên, mô tả và schema xuất hiện trong `tools/list`.
-- **Host cho phép tool:** người dùng/phiên chat được tiếp cận callback nào.
-- **Server cho phép hành động:** kiểm quyền đối với tài nguyên, tenant và thao tác nghiệp vụ.
+- **Server exposes a tool:** name, description, and schema appear in `tools/list`.
+- **Host permits a tool:** which callbacks a user/chat session may access.
+- **Server authorizes the action:** permission checks on resources, tenants, and business operations.
 
-Một tool được server cũ công bố không đương nhiên an toàn để bật cho mọi LLM. Khi nối nguồn cũ vào hệ thống mới, cần rà soát quyền và input schema chặt hơn, không chỉ kiểm tra endpoint có phản hồi.
+A tool exposed by a legacy server is not automatically safe to enable for every LLM. When connecting legacy sources into a modern system, review permissions and input schemas strictly rather than merely checking that the endpoint responds.
 
-## 6. Quản lý vòng đời một MCP Client legacy SSE
+## 6. Managing the lifecycle of a legacy SSE MCP Client
 
-MCP Client không chỉ tạo HTTP request một lần. Nó phải quản lý **phiên MCP và trạng thái kết nối transport** trong suốt thời gian host sử dụng công cụ.
+An MCP Client does more than issue a one-off HTTP request. It must manage **the MCP session and transport connection state** throughout the time the host uses its tools.
 
-### Các trạng thái vận hành nên theo dõi
+### Operational states to track
 
 ```mermaid
 stateDiagram-v2
     [*] --> Configured
     Configured --> Connecting: GET /sse
-    Connecting --> EndpointKnown: nhận event endpoint
+    Connecting --> EndpointKnown: receive endpoint event
     EndpointKnown --> Initializing: POST initialize
     Initializing --> Ready: initialize result + initialized
     Ready --> Ready: tools/list, tools/call...
-    Ready --> Disconnected: SSE mất / HTTP lỗi
-    Connecting --> Failed: GET thất bại
+    Ready --> Disconnected: SSE lost / HTTP error
+    Connecting --> Failed: GET failed
     Initializing --> Failed: timeout / protocol error
-    Disconnected --> Connecting: retry có giới hạn
-    Failed --> Connecting: retry khi nguyên nhân phục hồi
-    Ready --> Closing: ứng dụng đóng
-    Disconnected --> Closing: ứng dụng đóng
-    Failed --> Closing: ứng dụng đóng
+    Disconnected --> Connecting: bounded retry
+    Failed --> Connecting: retry once root cause recovers
+    Ready --> Closing: application shutdown
+    Disconnected --> Closing: application shutdown
+    Failed --> Closing: application shutdown
     Closing --> [*]
 ```
 
-Các trạng thái là **mô hình điều phối gợi ý**, không phải tên enum chính thức của MCP SDK.
+These states represent a **recommended orchestration model**, not official enum names in the MCP SDK.
 
-### Khởi động
+### Startup
 
-- Đọc cấu hình server URL, TLS, timeout, credentials và danh sách server được phép.
-- Mở GET SSE stream; kiểm tra HTTP status và `Content-Type: text/event-stream`.
-- Đợi `endpoint` event hợp lệ trong thời gian giới hạn; kiểm tra URL chỉ về server được tin cậy.
-- Gửi `initialize` qua POST; đợi JSON-RPC response trên SSE, kiểm tra `protocolVersion` và capabilities.
-- Gửi `notifications/initialized` theo vòng đời MCP đã thương lượng.
-- Chỉ khi kết nối sẵn sàng, host mới quảng bá tools/resources/prompts tương thích cho các tác vụ.
+- Read configuration for server URL, TLS, timeouts, credentials, and the allowed server list.
+- Open the GET SSE stream; verify HTTP status and `Content-Type: text/event-stream`.
+- Wait for a valid `endpoint` event within a bounded timeout; verify the URL stays within trusted server bounds.
+- Send `initialize` via POST; wait for the JSON-RPC response over SSE, and verify `protocolVersion` and capabilities.
+- Send `notifications/initialized` per the negotiated MCP lifecycle.
+- Only once the connection is ready should the host advertise compatible tools/resources/prompts for tasks.
 
-**Timeout của GET SSE khác timeout đọc một response HTTP bình thường:** stream có thể sống lâu mà không kết thúc body. Nếu HTTP client áp timeout tổng thể ngắn cho toàn bộ GET stream, kết nối sẽ bị cắt dù server hoạt động bình thường. Cần cấu hình **connect timeout**, **heartbeat/idle/read timeout** và **timeout từng lời gọi** phù hợp.
+**GET SSE timeouts differ from regular HTTP response read timeouts:** the stream may stay open for a long time without terminating its body. If the HTTP client enforces a short total timeout on the entire GET stream, connections will be severed even when the server is healthy. Configure appropriate **connect timeouts**, **heartbeat/idle/read timeouts**, and **per-call timeouts**.
 
-### Đang phục vụ yêu cầu
+### Serving requests
 
-Client gửi từng request JSON-RPC qua POST, ghi nhớ `id` và đợi kết quả cùng `id` xuất hiện trên SSE. Nếu nhiều request đồng thời, phải ghép phản hồi đúng, không dựa vào thứ tự kết quả về.
+The client sends each JSON-RPC request via POST, remembers its `id`, and waits for the result with the matching `id` to arrive on SSE. With concurrent requests, correlate responses strictly by `id`, never relying on response arrival order.
 
-Phản hồi HTTP của POST chỉ cho biết **message đã được HTTP endpoint nhận ở mức nào**; nó không chứng minh handler đã hoàn tất. Một `202 Accepted` không chứa body JSON là hành vi có thể đúng.
+The HTTP response to a POST only indicates **to what extent the HTTP endpoint accepted the message**; it does not prove the handler has completed. A `202 Accepted` with no JSON body can be completely valid behavior.
 
-### Đóng
+### Shutdown
 
-Khi ứng dụng host dừng hoặc bỏ kết nối, cần:
+When the host application stops or drops a connection:
 
-- Dừng nhận yêu cầu MCP mới.
-- Xử lý hoặc hủy những request đang chờ theo chính sách.
-- Đóng MCP Client/transport đúng API SDK để giải phóng SSE stream và HTTP connections.
-- Dọn callback/registry mà host gắn với phiên cũ nếu không còn hợp lệ.
-- Tránh giữ token, session ID hoặc handler references của kết nối đã kết thúc.
+- Stop accepting new MCP requests.
+- Drain or cancel pending requests according to policy.
+- Close the MCP Client/transport using the SDK API to release the SSE stream and HTTP connections.
+- Clean up host callbacks/registries bound to the old session if no longer valid.
+- Avoid retaining tokens, session IDs, or handler references from the terminated connection.
 
-Không tự phát một JSON-RPC method có tên `shutdown` nếu SDK/giao thức được dùng không định nghĩa phương thức đó. **Đóng transport và vòng đời server** phải theo API của SDK và hợp đồng phiên bản.
+Do not invent a JSON-RPC method named `shutdown` if the SDK/protocol version does not define one. **Transport closure and server lifecycle** must follow SDK APIs and the version contract.
 
-## 7. Mất kết nối, reconnect và retry an toàn
+## 7. Disconnects, reconnection, and safe retries
 
-MCP Client dùng legacy SSE phụ thuộc vào **một receive stream liên tục**. Khi stream đứt, phải coi trạng thái phiên **có thể đã thay đổi**.
+An MCP Client using legacy SSE depends on **a continuous receive stream**. When that stream breaks, assume the session state **may have changed**.
 
-### Đừng giữ nguyên message endpoint một cách vô điều kiện
+### Do not keep the old message endpoint unconditionally
 
-Nếu GET SSE mới trả:
+If a new GET SSE connection returns:
 
 ```text
 event: endpoint
@@ -376,55 +376,55 @@ data: /message?sessionId=new-session-456
 
 ```
 
-thì URL POST cũ chứa `sessionId=example-session-123` không nhất thiết còn hợp lệ. Tùy implementation, session cũ có thể đã bị thu hồi, mất handler đăng ký hoặc không còn gắn với stream mới.
+then the old POST URL containing `sessionId=example-session-123` is not guaranteed to remain valid. Depending on the implementation, the old session may have been evicted, lost its registered handlers, or detached from the new stream.
 
-Một chiến lược bảo thủ:
+A conservative strategy:
 
-1. Đánh dấu client hiện tại là **không sẵn sàng**.
-2. Dừng cấp quyền gọi mới qua session cũ và ghi nhận các request đang chờ.
-3. Đóng hoặc hủy kết nối lỗi theo API SDK.
-4. Thử kết nối lại bằng **exponential backoff có jitter và giới hạn số lần**, tránh tạo cơn bão reconnect.
-5. Nhận `endpoint` event mới và **khởi tạo MCP lại nếu session đã thay đổi**.
-6. Làm mới capabilities và danh mục tool/resource/prompt cần thiết trước khi host gọi tiếp.
-7. Chỉ retry lời gọi nghiệp vụ khi đã đánh giá tính **idempotent** hoặc xác minh trạng thái thực thi.
+1. Mark the current client as **not ready**.
+2. Stop allowing new calls over the old session and track pending requests.
+3. Close or abort the broken connection via the SDK API.
+4. Attempt reconnection using **exponential backoff with jitter and a retry cap**, avoiding reconnect storms.
+5. Receive the new `endpoint` event and **reinitialize MCP if the session changed**.
+6. Refresh capabilities and required tool/resource/prompt catalogs before the host resumes calls.
+7. Only retry business calls after evaluating **idempotency** or verifying execution status.
 
-Không có một cơ chế **replay đầy đủ, bảo đảm mọi message** được hỗ trợ chung cho mọi legacy SSE server. SSE có thể có `id`/`Last-Event-ID` theo chuẩn chung, nhưng **không suy ra SDK MCP cũ và server đã hỗ trợ phục hồi yêu cầu bằng cách đó**.
+There is no **universal, guaranteed full-message replay mechanism** across all legacy SSE servers. SSE includes `id`/`Last-Event-ID` in the general spec, but **do not assume older MCP SDKs and servers support request recovery via that mechanism**.
 
-### Vì sao không retry mù tool ghi dữ liệu?
+### Why must write tools never be retried blindly?
 
-Một tình huống:
+Consider this scenario:
 
-- Client POST `tools/call` cho tool `reserve_stock`.
-- Server đã ghi dữ liệu giữ hàng.
-- SSE stream đứt trước khi JSON-RPC result tới client.
-- Host nhìn thấy timeout và POST lại cùng request.
+- The client POSTs `tools/call` for `reserve_stock`.
+- The server commits the stock reservation.
+- The SSE stream drops before the JSON-RPC result reaches the client.
+- The host sees a timeout and re-POSTs the exact same request.
 
-Hậu quả có thể là **giữ hàng hai lần**. Đây là vấn đề phân phối phản hồi giữa hai kênh, không phải bằng chứng thao tác chưa thực hiện.
+The consequence can be **double-reserving stock**. This is a response-delivery issue across two channels, not evidence that the operation never ran.
 
-Với tool chỉ đọc, retry giới hạn có thể phù hợp; với tool ghi, nên dùng idempotency key, transaction hoặc API truy vấn trạng thái và trả cho người dùng tình trạng “chưa xác định” khi chưa có bằng chứng. Không để LLM tự hứa thao tác đã thành công khi chưa nhận kết quả đáng tin cậy.
+For read-only tools, bounded retries may be appropriate; for write tools, use idempotency keys, transactions, or state-query APIs, and report an "unknown/unconfirmed" status to the user when evidence is missing. Never let the LLM claim an action succeeded without a reliable result.
 
-### Theo dõi sức khỏe kết nối
+### Monitoring connection health
 
-Những tín hiệu đáng đo:
+Signals worth measuring:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Thời gian mở GET SSE và nhận `endpoint`. | Phát hiện lỗi route/transport sớm. |
-| Thời gian `initialize` đến khi có result. | Phân biệt startup với thời gian tool. |
-| Tỷ lệ đứt SSE và reconnect. | Độ ổn định đường receive. |
-| Số request JSON-RPC đang chờ. | Phát hiện treo hoặc nghẽn kênh. |
-| Thời gian POST acknowledgement. | Phát hiện lỗi gửi tới message endpoint. |
-| Thời gian từ POST tới SSE result. | Độ trễ xử lý MCP nghiệp vụ. |
-| Tỷ lệ 401/403/404/405/5xx. | Lỗi auth, session, route, method và upstream. |
-| Lỗi ghép `id` hoặc parse SSE. | Bất nhất framing/phiên. |
+| Time to open GET SSE and receive `endpoint`. | Detects route/transport issues early. |
+| Time from `initialize` to result. | Separates startup latency from tool execution latency. |
+| SSE disconnect and reconnect rate. | Stability of the receive path. |
+| In-flight pending JSON-RPC requests. | Detects hangs or channel congestion. |
+| POST acknowledgement latency. | Detects delivery issues to the message endpoint. |
+| Time from POST to SSE result. | End-to-end business MCP processing latency. |
+| 401/403/404/405/5xx rates. | Auth, session, routing, method, and upstream errors. |
+| `id` correlation or SSE parse errors. | Framing or session inconsistencies. |
 
-Không log nguyên session URL có token, cookies, payload dữ liệu riêng tư hoặc toàn bộ `tools/call` chứa thông tin nhạy cảm. Sử dụng correlation ID và che những phần nhạy cảm.
+Never log raw session URLs containing tokens, cookies, private data payloads, or full `tools/call` payloads with sensitive details. Use correlation IDs and mask sensitive fields.
 
-## 8. Kiểm thử bằng curl để hiểu luồng cũ
+## 8. Testing with curl to understand the legacy flow
 
-**`curl` có ích để xem headers và SSE events, nhưng không tự thay thế một MCP Client hoàn chỉnh**. Thao tác bằng tay cần giữ một kết nối nhận sự kiện trong khi gửi POST bằng terminal khác.
+**`curl` is useful for inspecting headers and SSE events, but it does not replace a full MCP Client**. Manual testing requires keeping one terminal open to receive events while sending POSTs from another terminal.
 
-### 8.1. Terminal A: mở stream
+### 8.1. Terminal A: open the stream
 
 ```bash
 curl -i -N \
@@ -432,7 +432,7 @@ curl -i -N \
   "http://localhost:8080/sse"
 ```
 
-`-i` hiển thị headers, `-N` tắt buffering phía curl. Quan sát response `200 OK` và `Content-Type: text/event-stream`, rồi một event tương tự:
+`-i` shows headers, `-N` disables curl buffering. Look for a `200 OK` response with `Content-Type: text/event-stream`, followed by an event like:
 
 ```text
 event: endpoint
@@ -440,11 +440,11 @@ data: /message?sessionId=example-session-123
 
 ```
 
-Nếu response là 404, trước hết xác minh server đang bật **legacy SSE endpoint** và URL/path đúng. Không thử đổi ngẫu nhiên sang `/mcp` rồi kết luận đã kết nối cùng transport.
+If the response is 404, first verify the server has enabled the **legacy SSE endpoint** and that the URL/path are right. Do not randomly switch to `/mcp` and assume you connected using the same transport.
 
 ### 8.2. Terminal B: POST initialize
 
-Sử dụng **endpoint và session ID thật** nhận từ Terminal A. Ví dụ sau dùng giá trị minh họa chỉ để chỉ ra cú pháp:
+Use the **actual endpoint and session ID** received from Terminal A. The following example uses an illustrative value only to show syntax:
 
 ```bash
 curl -i \
@@ -453,9 +453,9 @@ curl -i \
   --data-binary '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"manual-curl-client","version":"1.0"}}}'
 ```
 
-Nếu Terminal B nhận HTTP 202 nhưng body rỗng, **quay lại Terminal A** để tìm `event: message` có JSON-RPC response `id:1`. 202 không đồng nghĩa initialize thành công; cần nhìn kết quả có cùng request ID trên SSE.
+If Terminal B receives HTTP 202 with an empty body, **switch back to Terminal A** to look for `event: message` containing the JSON-RPC response with `id:1`. A 202 does not mean initialize succeeded; you must see the matching request ID result on SSE.
 
-Tiếp theo, POST `notifications/initialized` và `tools/list` (theo khả năng server và đúng trình tự):
+Next, POST `notifications/initialized` and `tools/list` (according to server capabilities and proper order):
 
 ```bash
 curl -i \
@@ -469,11 +469,11 @@ curl -i \
   --data-binary '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 ```
 
-Kết quả danh sách tools sẽ xuất hiện trong SSE stream ở Terminal A. Nếu server dùng xác thực, hãy cấp header/cookie phù hợp **cho cả GET SSE và POST message** theo policy, không chỉ một chiều.
+The tool list result will appear in Terminal A's SSE stream. If the server enforces authentication, supply appropriate headers/cookies **for both GET SSE and POST message** per policy, not only one direction.
 
 ### 8.3. POST tools/call
 
-Giả sử `tools/list` đã trả tool `lookup_stock`:
+Suppose `tools/list` returned the `lookup_stock` tool:
 
 ```bash
 curl -i \
@@ -482,195 +482,195 @@ curl -i \
   --data-binary '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lookup_stock","arguments":{"sku":"BOOK-01"}}}'
 ```
 
-Khi thành công, SSE có thể phát:
+On success, SSE may emit:
 
 ```text
 event: message
-data: {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"BOOK-01 còn 12 sản phẩm"}],"isError":false}}
+data: {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"BOOK-01 has 12 items in stock"}],"isError":false}}
 
 ```
 
-Đây là response **minh họa**. Tool có thể trả kết quả cấu trúc khác hoặc lỗi theo phiên bản. Hãy đối chiếu `id=3`, chứ không xem dòng 202 của POST là output nghiệp vụ.
+This is an **illustrative** response. The tool may return structured results or errors depending on the version. Match on `id=3`, rather than treating the POST's 202 line as business output.
 
-### 8.4. Giới hạn của thao tác thủ công
+### 8.4. Limitations of manual testing
 
-- `curl` không quản lý đầy đủ state machine của MCP Client.
-- Khi lệnh GET dừng, session POST có thể mất hiệu lực.
-- Tự copy session ID vào terminal có rủi ro lộ ID trong lịch sử shell/log; không làm như vậy với production secrets.
-- Nếu server yêu cầu token, Origin hoặc headers khác, ví dụ không có auth phải được bổ sung phù hợp.
-- Ví dụ này giả định server hỗ trợ một thế hệ protocol cũ. Đừng dùng bản protocol không tương thích để đánh giá server “hỏng”.
+- `curl` does not manage the full MCP Client state machine.
+- Once the GET command exits, the POST session may become invalid.
+- Manually pasting session IDs into a terminal risks exposing IDs in shell history/logs; never do this with production secrets.
+- If the server requires tokens, Origin, or other headers, unauthenticated examples must be adapted accordingly.
+- This example assumes the server supports an older protocol generation. Do not test with an incompatible protocol version and conclude the server is "broken."
 
-Đối với kiểm thử hồi quy, nên sử dụng SDK client **có hỗ trợ legacy SSE**, kiểm tra cả việc nhận endpoint event và dispatch JSON-RPC results.
+For regression testing, use an SDK client **with legacy SSE support** that exercises both receiving the `endpoint` event and dispatching JSON-RPC results.
 
-## 9. Bảo mật: hai URL và một session không tự tạo quyền
+## 9. Security: two URLs and a session do not grant permissions by themselves
 
-Legacy SSE tách kết nối nhận và kết nối gửi. Điều đó tạo ra những điểm cần bảo vệ rõ ràng:
+Legacy SSE separates the receive connection from the send connection. This creates clear points that require protection:
 
-### Xác thực cả hai chiều
+### Authenticate both directions
 
-- **GET SSE** phải giới hạn những client được phép mở stream và nhận dữ liệu server gửi.
-- **POST message** phải kiểm tra auth và liên kết với **đúng phiên/đúng principal**.
-- Token hoặc session ID nên được xử lý như thông tin nhạy cảm; không lưu vào log truy cập dạng raw nếu có thể tránh.
-- Mỗi tool phải kiểm tra quyền thao tác và phạm vi dữ liệu ở **server/service**.
+- **GET SSE** must restrict which clients may open streams and receive server-sent data.
+- **POST message** must verify auth and bind it to the **right session and principal**.
+- Tokens or session IDs should be treated as sensitive; avoid storing them in raw access logs whenever possible.
+- Every tool must check operation permissions and data scope on the **server/service**.
 
-Một `sessionId` trong query string chỉ là định danh phiên của transport. **Nó không thay thế xác thực**, đặc biệt nếu URL có thể xuất hiện trong proxy log, trình duyệt, hệ thống telemetry hoặc bị phát tán.
+A `sessionId` in a query string is only a transport session identifier. **It does not replace authentication**, especially when URLs can appear in proxy logs, browsers, telemetry systems, or leak accidentally.
 
-### Kiểm soát URL nhận từ endpoint event
+### Validating URLs received from the endpoint event
 
-Client nhận URL qua một thông điệp do server cung cấp. Nếu client nối một đường dẫn tùy ý rồi POST credential tới địa chỉ khác, có thể tạo rủi ro đánh cắp token hoặc gửi dữ liệu nhạy cảm ra ngoài.
+The client receives a URL via a server-supplied message. If the client blindly joins an arbitrary path and POSTs credentials to another address, it creates a risk of token theft or leaking sensitive data externally.
 
-Cần:
+You should:
 
-- Chỉ kết nối tới **base URL/MCP Server được cấu hình và tin cậy**.
-- Khi nhận endpoint event, chỉ chấp nhận path/URL nằm trong phạm vi origin và chính sách đã định nghĩa; kiểm soát scheme, host và port.
-- Không chuyển header `Authorization` sang cross-origin URL tùy ý.
-- Không cho phép DNS rebinding hoặc thay đổi đích dẫn đến mạng nội bộ/metadata service ngoài danh sách cho phép.
-- Dùng HTTPS khi kết nối qua mạng không tin cậy; `http://localhost` chỉ phù hợp môi trường lab hoặc mạng đã bảo vệ theo chính sách.
+- Only connect to **configured, trusted base URLs/MCP Servers**.
+- Upon receiving the `endpoint` event, only accept paths/URLs within the defined origin and policy; validate scheme, host, and port.
+- Never forward the `Authorization` header to arbitrary cross-origin URLs.
+- Prevent DNS rebinding or redirection to unapproved internal networks or metadata services.
+- Use HTTPS across untrusted networks; `http://localhost` is only suitable for local labs or policy-secured environments.
 
-### CORS, Origin và reverse proxy
+### CORS, Origin, and reverse proxies
 
-Với client chạy trong browser, CORS có thể cần cấu hình cho GET SSE và POST JSON, kể cả preflight. Tuy nhiên, **CORS không phải xác thực**. Server cũng cần chính sách Origin phù hợp, nhất là khi bind localhost để phòng nguy cơ DNS rebinding.
+For browser-based clients, CORS may need configuration for both GET SSE and POST JSON, including preflight requests. However, **CORS is not authentication**. The server also needs an appropriate Origin policy, especially when bound to localhost to mitigate DNS rebinding risks.
 
-Đối với reverse proxy:
+For reverse proxies:
 
-- Bảo đảm `/sse` và message endpoint được route tới **cùng hệ thống quản lý session**.
-- Nếu có nhiều instance server, cần thiết kế sticky routing hoặc session registry phù hợp; nếu không, POST có thể rơi vào instance không biết session vừa được tạo ở GET.
-- Giữ `Content-Type: text/event-stream` và **không buffer SSE**.
-- Không tự đặt response `Content-Type: application/json` cho SSE.
-- Cân nhắc idle timeout, keepalive và chính sách giới hạn số stream đồng thời.
-- Kiểm tra authentication không bị mất ở GET hay POST khi gateway rewrite.
+- Ensure `/sse` and the message endpoint route to the **same session-management system**.
+- If multiple server instances exist, configure sticky routing or a shared session registry; otherwise, a POST may hit an instance unaware of the session created during GET.
+- Preserve `Content-Type: text/event-stream` and **disable SSE buffering**.
+- Do not override SSE responses to `Content-Type: application/json`.
+- Tune idle timeouts, keepalives, and concurrent stream limits carefully.
+- Verify authentication is preserved on both GET and POST across gateway rewrites.
 
-Không mở rộng quyền của MCP Server cũ chỉ để giảm lỗi client: nếu server xử lý dữ liệu nhạy cảm, cần nâng mức bảo vệ trước khi đưa vào ứng dụng host hiện đại.
+Do not loosen permissions on a legacy MCP Server merely to silence client errors: if the server handles sensitive data, harden protections before wiring it into modern host applications.
 
-## 10. Chẩn đoán lỗi từ dấu hiệu nhận được
+## 10. Diagnosing errors from observed symptoms
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra |
+| Symptom | Likely cause | How to check |
 | --- | --- | --- |
-| GET `/sse` trả **404**. | Sai path, proxy rewrite, hoặc server chỉ hỗ trợ Streamable HTTP. | Xác minh transport và endpoint thực tế của server. |
-| GET `/sse` trả **405**. | Route không hỗ trợ GET, client gọi nhầm endpoint. | Kiểm method/route, không suy rằng mọi SSE ở `/mcp` là legacy. |
-| GET trả 200 nhưng `Content-Type` không phải `text/event-stream`. | Proxy đổi header, đang nhận HTML/login/REST response. | Xem response headers/body và auth redirect. |
-| GET có stream nhưng không nhận `endpoint` event. | Server chưa hoàn tất bắt tay, SSE parser không đọc event, proxy buffer. | Bật `-N`, kiểm log server, timeout và proxy buffering. |
-| POST gửi `/message` nhưng trả **404**. | POST path sai, session sai hoặc đã hết hạn. | Dùng URL thật từ event, xem instance/session routing. |
-| POST trả **202** nhưng caller báo timeout. | Client chờ JSON trong POST thay vì đọc SSE; hoặc handler/SSE gặp lỗi. | Theo dõi SSE `message` với cùng `id`. |
-| `tools/list` không có phản hồi. | Initialize chưa hoàn tất, SSE đứt, request bị gửi sai session. | Kiểm thứ tự event và trạng thái kết nối. |
-| `tools/list` trả danh sách rỗng. | Server không công bố tool hoặc quyền/catalog khác kỳ vọng. | Kiểm capabilities, đăng ký tool và quyền. |
-| HTTP **401/403**. | Auth thiếu/hết hạn, scope/Origin bị từ chối. | Kiểm cả GET và POST; không dùng session ID thay auth. |
-| Dữ liệu SSE đến thành một cục khi server hoàn tất. | Buffering ở proxy/HTTP client. | Tắt buffering, kiểm flush và thời gian từng event. |
-| Kết nối liên tục bị cắt sau một khoảng cố định. | Idle timeout hoặc keepalive/heartbeat chưa phù hợp. | So timeout của proxy/client/server. |
-| Nhiều request trả kết quả lẫn nhau. | Client ghép response theo thứ tự thay vì `id`, session bị trộn. | Kiểm correlation ID, tách session theo client. |
-| Reconnect thành công nhưng tool bắt đầu báo lỗi. | Client dùng POST endpoint/capabilities cũ. | Làm mới endpoint và initialize/catalog theo phiên mới. |
-| Lời gọi ghi bị lặp sau mất SSE. | Retry không idempotent. | Dùng kiểm tra trạng thái/idempotency trước retry. |
+| GET `/sse` returns **404**. | Wrong path, proxy rewrite issue, or server only supports Streamable HTTP. | Verify actual server transport and endpoint. |
+| GET `/sse` returns **405**. | Route does not support GET; client hit wrong endpoint. | Check method/route; do not assume every SSE on `/mcp` is legacy. |
+| GET returns 200 but `Content-Type` is not `text/event-stream`. | Proxy altered header, or returning HTML/login/REST response. | Inspect response headers/body and auth redirects. |
+| GET opens stream but no `endpoint` event arrives. | Server handshake incomplete, SSE parser stuck, or proxy buffering. | Enable `-N`, inspect server logs, timeouts, and proxy buffering. |
+| POST to `/message` returns **404**. | Wrong POST path, wrong session, or expired session. | Use actual URL from `endpoint` event; check instance/session routing. |
+| POST returns **202** but caller times out. | Client expects JSON in POST instead of reading SSE; or handler/SSE failed. | Watch SSE `message` events with matching `id`. |
+| `tools/list` gets no response. | Initialize incomplete, SSE dropped, or request sent to wrong session. | Check event ordering and connection state. |
+| `tools/list` returns an empty list. | Server exposes no tools or permissions/catalog differ from expected. | Check capabilities, tool registration, and permissions. |
+| HTTP **401/403**. | Missing/expired auth, rejected scope or Origin. | Check both GET and POST; do not use session ID instead of auth. |
+| SSE data arrives all in one chunk when server finishes. | Buffering in proxy or HTTP client. | Disable buffering; inspect flushing and per-event timing. |
+| Connections drop repeatedly after a fixed interval. | Mismatched idle timeout or keepalive/heartbeat. | Compare proxy, client, and server timeouts. |
+| Concurrent requests mix up results. | Client correlates by arrival order instead of `id`, or sessions mixed. | Verify correlation ID and isolate sessions per client. |
+| Reconnect succeeds but tools start failing. | Client reuses stale POST endpoint or capabilities. | Refresh endpoint and re-run initialize/catalog for the new session. |
+| Write call duplicated after SSE loss. | Non-idempotent retry. | Use state check/idempotency before retrying. |
 
-**Phân tích theo lớp:** nếu GET chưa mở được SSE thì lỗi đang ở transport/HTTP. Nếu đã có `endpoint` nhưng POST không tới đúng route, lỗi ở gửi message/session. Nếu `tools/list` hoạt động nhưng `tools/call` báo tham số sai, lỗi ở hợp đồng tool. Nếu tool đúng schema nhưng bị từ chối quyền, lỗi thuộc authorization; đừng sửa transport để né chính sách.
+**Layer-by-layer analysis:** if GET cannot open SSE, the error is in transport/HTTP. If `endpoint` arrived but POST does not reach the route, the error is in message delivery/session routing. If `tools/list` works but `tools/call` reports invalid parameters, the error is in the tool contract. If the tool matches the schema but is denied permission, the error is authorization; do not weaken transport controls to bypass policy.
 
-### HTTP status không phải kết quả nghiệp vụ
+### HTTP status is not the business outcome
 
-Một hệ thống cũ có thể trả `202 Accepted` cho POST. Đó là **acknowledgement HTTP**, không phải kết quả của `tools/call`. Trong mọi báo cáo lỗi/telemetry, cần tách:
+A legacy system may return `202 Accepted` for a POST. That is an **HTTP acknowledgement**, not the result of `tools/call`. In all error reports and telemetry, separate:
 
-1. HTTP request có được nhận không?
-2. JSON-RPC request có được server dispatch không?
-3. SSE result có quay về với đúng `id` không?
-4. Tool có thành công hay `isError`/lỗi JSON-RPC báo thất bại?
-5. Hệ thống nghiệp vụ đã có tác động gì trước khi timeout?
+1. Was the HTTP request received?
+2. Did the server dispatch the JSON-RPC request?
+3. Did the SSE result return with the matching `id`?
+4. Did the tool succeed or report failure via `isError`/JSON-RPC error?
+5. What side effects occurred in the business system before the timeout?
 
-Sự tách biệt giúp tránh vừa báo lỗi giả vừa thực thi lại thao tác đã thành công.
+Separating these layers avoids both false failure reports and re-executing operations that already succeeded.
 
-## 11. Ma trận kiểm thử tương thích cho HTTP+SSE cũ
+## 11. Compatibility test matrix for legacy HTTP+SSE
 
-Một bộ kiểm thử tốt phải kiểm tra **đường hai kênh**, **vòng đời MCP**, **tool result** và **các tình huống session/ngắt mạng**. Unit test một Java service không chứng minh transport SSE cũ hoạt động.
+A thorough test suite must cover the **two-channel path**, **MCP lifecycle**, **tool results**, and **session/disconnect scenarios**. Unit-testing a Java service alone does not prove legacy SSE transport works.
 
-| Ca | Kích hoạt | Kết quả mong đợi |
+| Case | Trigger | Expected result |
 | --- | --- | --- |
-| Tạo SSE stream | GET `/sse` với Accept SSE. | HTTP 200, response Content-Type SSE, stream không đóng sớm. |
-| Nhận endpoint event | Server phát `event: endpoint`. | Client parse và chấp nhận URL POST trong phạm vi tin cậy. |
-| Sai endpoint URL | Server thử cung cấp URL khác origin. | Client từ chối hoặc áp policy, không chuyển token sang origin lạ. |
-| Initialize thành công | POST initialize rồi đọc SSE. | Nhận đúng result theo `id`; capabilities/protocolVersion hợp lệ. |
-| Initialize sai protocol | Client/server không hỗ trợ phiên bản. | Lỗi tương thích rõ ràng, không tuyên bố client Ready. |
-| Notification initialized | POST notification sau initialize. | Server nhận thông báo, có thể trả acknowledgement HTTP rỗng. |
-| Khám phá tool | POST `tools/list`. | SSE trả danh mục, schema của tool phù hợp. |
-| Gọi tool đọc | `tools/call` cho `lookup_stock`. | SSE trả result theo đúng `id` và đúng quyền. |
-| Gọi đồng thời | Hai request với hai `id` khác nhau. | Client ghép kết quả theo `id`, không dựa vào thứ tự. |
-| Tool không có quyền | SKU/tenant ngoài quyền caller. | Bị từ chối ở service, không tiết lộ dữ liệu. |
-| POST session sai | Gửi POST với ID đã hết hạn. | Báo lỗi session; không dispatch tool sang phiên khác. |
-| GET stream bị cắt | Ngắt mạng/kill SSE connection. | Client đánh dấu mất kết nối, không âm thầm nhận thêm request mới. |
-| Reconnect | Mở SSE mới và nhận endpoint khác. | Client làm mới session và khởi tạo lại khi cần. |
-| POST đã được nhận nhưng SSE mất | Mô phỏng mất response sau tool ghi. | Không retry mù, kiểm tra trạng thái/idempotency. |
-| Reverse proxy buffering | Proxy gom dữ liệu SSE. | Phát hiện bằng độ trễ giữa event server và client. |
-| Đường URL cũ | Server công bố `/messages` thay vì `/message`. | Client dùng URL nhận từ event, không hardcode path. |
-| Auth tại cả hai endpoint | GET/POST thiếu hoặc sai token. | Chặn phù hợp ở từng kênh; không rò phiên/dữ liệu. |
-| Chuyển sang server mới | Server chỉ hỗ trợ `POST /mcp` Streamable HTTP. | Legacy SSE client báo không tương thích; không tự coi `/mcp` là `/sse`. |
+| Open SSE stream | GET `/sse` with Accept SSE. | HTTP 200, SSE Content-Type, stream stays open. |
+| Receive endpoint event | Server emits `event: endpoint`. | Client parses and accepts POST URL within trusted bounds. |
+| Malicious/invalid endpoint URL | Server attempts to supply cross-origin URL. | Client rejects or enforces policy; never leaks token to unknown origin. |
+| Initialize succeeds | POST initialize then read SSE. | Receives matching result by `id`; valid capabilities/protocolVersion. |
+| Initialize protocol mismatch | Client/server share no supported version. | Clear compatibility error; client not marked Ready. |
+| Initialized notification | POST notification after initialize. | Server accepts notification; empty HTTP ack allowed. |
+| Tool discovery | POST `tools/list`. | SSE returns catalog and expected tool schemas. |
+| Call read tool | `tools/call` for `lookup_stock`. | SSE returns result matching `id` and permissions. |
+| Concurrent calls | Two requests with different `id`s. | Client matches results by `id`, independent of arrival order. |
+| Unauthorized tool | SKU/tenant outside caller's scope. | Denied by service; no data leaked. |
+| Wrong session on POST | Send POST with expired ID. | Reports session error; never dispatches tool to another session. |
+| GET stream severed | Network drop / kill SSE connection. | Client marks disconnected and stops accepting new calls silently. |
+| Reconnect | Open new SSE and receive new endpoint. | Client refreshes session and reinitializes as needed. |
+| POST accepted but SSE lost | Simulate lost response after write tool. | No blind retry; checks state/idempotency. |
+| Reverse proxy buffering | Proxy buffers SSE frames. | Detected via delay between server emission and client receipt. |
+| Custom legacy path | Server announces `/messages` instead of `/message`. | Client uses URL from event rather than hardcoding path. |
+| Auth on both endpoints | GET or POST missing/invalid token. | Blocked properly on each channel; no session/data leakage. |
+| Pointing at newer server | Server only supports Streamable HTTP `POST /mcp`. | Legacy SSE client reports incompatibility; never treats `/mcp` as `/sse`. |
 
-### Kịch bản kiểm thử hành vi
+### Behavioral test scenario
 
 ```text
-Given: Spring AI MCP Client tương thích legacy HTTP+SSE
-And:   MCP Server cũ công bố GET /sse và một POST message endpoint
+Given: A Spring AI MCP Client compatible with legacy HTTP+SSE
+And:   A legacy MCP Server exposing GET /sse and a POST message endpoint
 
-When:  client mở GET SSE
-Then:  nhận endpoint event và ghi lại URL gửi JSON-RPC
+When:  the client opens GET SSE
+Then:  it receives an endpoint event and records the JSON-RPC POST URL
 
-When:  client POST initialize đến URL vừa nhận
-Then:  JSON-RPC result xuất hiện trên SSE stream
-And:   client hoàn tất notifications/initialized
+When:  the client POSTs initialize to the received URL
+Then:  the JSON-RPC result appears on the SSE stream
+And:   the client completes notifications/initialized
 
-When:  client POST tools/list
-Then:  SSE event message chứa danh sách tools và schema
+When:  the client POSTs tools/list
+Then:  an SSE message event contains the tool list and schemas
 
-When:  client POST tools/call id=17
-Then:  SSE event tương ứng id=17 được ghép đúng
-And:   host chỉ cho phép công cụ đã được phê duyệt
+When:  the client POSTs tools/call id=17
+Then:  the SSE event matching id=17 is correlated properly
+And:   the host exposes only approved tools
 
-When:  SSE stream ngắt trong lúc tool ghi
-Then:  client không tự khẳng định thao tác thành công hay thất bại
-And:   không retry mù khi chưa có cơ chế chống lặp
+When:  the SSE stream drops during a write tool
+Then:  the client does not claim the operation succeeded or failed
+And:   does not blindly retry without duplicate-prevention checks
 ```
 
-Cần chạy ít nhất một integration test thật với **MCP Client dùng transport SSE cũ**. Chỉ chạy test bằng Streamable HTTP client không đủ, vì nó không kiểm tra event `endpoint` và luồng POST/SSE tách biệt.
+Run at least one real integration test using an **MCP Client configured for legacy SSE transport**. Running tests only with a Streamable HTTP client is insufficient because it does not exercise the `endpoint` event or the split POST/SSE flow.
 
-## 12. Khi nào tiếp tục hỗ trợ, khi nào chuyển sang Streamable HTTP?
+## 12. When to keep supporting vs. when to migrate to Streamable HTTP?
 
-Giữ legacy HTTP+SSE **có điều kiện** khi server bên ngoài, ứng dụng đã triển khai hoặc quy trình vận hành chưa hỗ trợ nâng cấp. Điều đó khác với việc chọn legacy SSE cho một dự án mới.
+Keep legacy HTTP+SSE **conditionally** when external servers, deployed apps, or operational workflows cannot yet upgrade. That is very different from choosing legacy SSE for a brand-new project.
 
-### Kế hoạch chuyển đổi có kiểm soát
+### Controlled migration plan
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê server/client SSE cũ"] --> B["Xác định phiên bản MCP, auth, tools, resources, prompts"]
-    B --> C{"Server và client hỗ trợ Streamable HTTP?"}
-    C -->|Chưa| D["Giữ adapter SSE cũ có giới hạn<br/>vá bảo mật, timeout, đo lỗi"]
+    A["Inventory legacy SSE servers/clients"] --> B["Identify MCP version, auth, tools, resources, prompts"]
+    B --> C{"Do both server and client support Streamable HTTP?"}
+    C -->|Not yet| D["Keep bounded legacy SSE adapter<br/>security patches, timeouts, error metrics"]
     D --> B
-    C -->|Rồi| E["Thử Streamable HTTP ở môi trường song song"]
-    E --> F["So sánh initialize, tools/list,<br/>tools/call, resources, prompts"]
-    F --> G["Chuyển từng nhóm client,<br/>quan sát kết quả và lỗi"]
-    G --> H["Ngừng endpoint SSE cũ theo lộ trình"]
+    C -->|Yes| E["Trial Streamable HTTP in parallel environment"]
+    E --> F["Compare initialize, tools/list,<br/>tools/call, resources, prompts"]
+    F --> G["Migrate client groups gradually,<br/>monitor results and errors"]
+    G --> H["Retire legacy SSE endpoints on schedule"]
 ```
 
-Các bước quan trọng:
+Key steps:
 
-1. **Kiểm kê:** xác định client nào đang gọi `GET /sse`, POST endpoint nào được công bố và phiên bản MCP/SDK nào được pin.
-2. **Bảo vệ trước khi đổi:** kiểm auth/Origin, TLS, session binding, timeout và quyền tool trên hệ thống đang chạy.
-3. **Tạo đường mới:** triển khai Streamable HTTP endpoint độc lập (ví dụ `/mcp`) bằng server/SDK hỗ trợ; không mặc định bật đồng thời hai transport nếu chưa cấu hình chúng.
-4. **Thử tương đương hợp đồng:** so sánh `tools/list`, `inputSchema`, `tools/call`, resources/prompts và lỗi nghiệp vụ giữa hai đường, không chỉ kiểm HTTP 200.
-5. **Chuyển client:** đổi cấu hình transport sang Streamable HTTP ở từng nhóm host, không dùng SSE client cũ để gọi endpoint mới.
-6. **Giữ quan sát:** đo tỷ lệ phiên lỗi, độ trễ, kết quả tool, timeout và duplicate actions.
-7. **Kết thúc đường cũ:** khi không còn phụ thuộc, dừng `/sse`/message endpoint theo thông báo và lộ trình vận hành.
+1. **Inventory:** identify which clients call `GET /sse`, which POST endpoints are exposed, and which MCP/SDK versions are pinned.
+2. **Harden before migrating:** verify auth/Origin, TLS, session binding, timeouts, and tool permissions on the running system.
+3. **Stand up the new path:** deploy an independent Streamable HTTP endpoint (e.g., `/mcp`) with supporting server/SDK versions; do not assume both transports are enabled simultaneously without explicit configuration.
+4. **Test contract parity:** compare `tools/list`, `inputSchema`, `tools/call`, resources/prompts, and business errors between both paths, not just HTTP 200.
+5. **Migrate clients:** switch transport configuration to Streamable HTTP group by host group; never point an old SSE client at the new endpoint.
+6. **Keep observing:** measure failed session rates, latency, tool outcomes, timeouts, and duplicate actions.
+7. **Retire the legacy path:** once no dependencies remain, shut down `/sse`/message endpoints according to notice and operational schedule.
 
-Có thể cần **dual transport** trong một giai đoạn, nhưng hai transport không tự chia sẻ session với nhau. Dù cùng công bố một tool, mỗi client vẫn phải khởi tạo đúng transport, tuân theo endpoint và session riêng của nó.
+You may need **dual transport** during a transition window, but the two transports do not share sessions with one another. Even when exposing the same tool, each client must initialize its own transport and obey its own endpoint and session rules.
 
-### Dấu hiệu không nên kéo dài legacy SSE
+### Signs you should not prolong legacy SSE
 
-- SDK cũ không còn được duy trì hoặc không đáp ứng các yêu cầu bảo mật.
-- Proxy/infrastructure thường xuyên cắt stream mà không thể chỉnh timeout/buffering.
-- Session binding không an toàn, khó phân quyền hoặc khó quan sát kết quả.
-- Số kết nối SSE dài hạn vượt khả năng hạ tầng.
-- Server mới chỉ hỗ trợ Streamable HTTP và việc giữ adapter cũ gây nhiều lỗi hơn.
-- Tool ghi quan trọng có nguy cơ duplicate mà hệ thống cũ không cho phép khắc phục.
+- The legacy SDK is unmaintained or fails security requirements.
+- Proxies/infrastructure frequently drop streams and timeouts/buffering cannot be tuned.
+- Session binding is unsafe, hard to authorize, or hard to observe.
+- Long-lived SSE connection counts exceed infrastructure capacity.
+- Newer servers only support Streamable HTTP, and maintaining the legacy adapter causes more errors.
+- Critical write tools face duplication risks that the legacy stack cannot mitigate.
 
-Khi không thể chuyển ngay, nên cô lập kết nối trong một adapter hoặc client riêng với quyền tối thiểu và có kế hoạch loại bỏ rõ ràng.
+When immediate migration is impossible, isolate the connection in a dedicated adapter or client with least privilege and a clear retirement plan.
 
-## 13. Bài tập thực hành
+## 13. Hands-on exercise
 
-Bạn vận hành một Spring AI host dùng `ChatClient` để hỗ trợ tra cứu đơn hàng. Một MCP Server đối tác cũ chỉ mở `GET /events` và phát:
+You operate a Spring AI host using `ChatClient` to support order lookups. A partner's legacy MCP Server only opens `GET /events` and emits:
 
 ```text
 event: endpoint
@@ -678,25 +678,25 @@ data: /rpc/messages?sessionId=legacy-789
 
 ```
 
-Server còn hỗ trợ một tool `get_order_status` nhận `orderId`. Tuy nhiên sau khi deploy qua reverse proxy, hệ thống xuất hiện bốn hiện tượng:
+The server also supports a `get_order_status` tool taking `orderId`. However, after deploying behind a reverse proxy, four symptoms appear:
 
-1. Client luôn POST tới `/message` và nhận 404.
-2. Sau khi sửa URL, POST trả 202 nhưng ứng dụng vẫn chờ JSON trong POST rồi timeout.
-3. Khi giữ kết nối SSE lâu, proxy ngắt sau một thời gian không có event.
-4. Một tool `mark_order_dispatched` đã chạy nhưng mất SSE result; host retry và thay đổi trạng thái lần thứ hai.
+1. The client always POSTs to `/message` and receives 404.
+2. After fixing the URL, POST returns 202, yet the application waits for JSON in the POST response and times out.
+3. When keeping the SSE connection open for a long time, the proxy disconnects after a period with no events.
+4. A `mark_order_dispatched` tool ran, but the SSE result was lost; the host retried and changed the state a second time.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Vẽ hai kênh GET và POST của legacy transport, chỉ ra vì sao `/events` và `/rpc/messages` đều cần được proxy route đúng.
-- Giải thích cách lấy POST endpoint thực từ `event: endpoint` và kiểm soát URL đích an toàn.
-- Mô tả cách client nhận JSON-RPC response từ `event: message` và ghép đúng `id`.
-- Đề xuất cấu hình timeout/buffering/reconnect và cách xác định session mới sau khi kết nối lại.
-- Thiết kế một cơ chế idempotency hoặc bước kiểm tra trạng thái trước khi retry `mark_order_dispatched`.
-- Đưa ra lộ trình thử Streamable HTTP song song, bảo đảm client và server cùng hỗ trợ, đồng thời giữ nguyên quyền và hợp đồng tool.
-- Liệt kê tối thiểu năm ca kiểm thử hồi quy trước khi đưa cấu hình mới vào vận hành.
+- Diagram the two GET and POST channels of the legacy transport, showing why both `/events` and `/rpc/messages` must be routed properly by the proxy.
+- Explain how to extract the actual POST endpoint from `event: endpoint` and validate target URLs safely.
+- Describe how the client receives JSON-RPC responses from `event: message` and correlates `id` properly.
+- Propose timeout/buffering/reconnect settings and explain how to establish a new session after reconnecting.
+- Design an idempotency mechanism or status check before retrying `mark_order_dispatched`.
+- Outline a parallel rollout path to test Streamable HTTP while ensuring both client and server support it and preserving permissions and tool contracts.
+- List at least five regression test cases before promoting the new configuration to operations.
 
-**Tiêu chí đạt:** phân biệt được transport cũ với Streamable HTTP, không hardcode POST endpoint trái với event server công bố, không xem HTTP 202 là JSON-RPC result, kiểm soát session/credential và không retry mù tool ghi.
+**Acceptance criteria:** distinguishes legacy transport from Streamable HTTP, does not hardcode a POST endpoint contradicting the server's `endpoint` event, does not treat HTTP 202 as a JSON-RPC result, governs sessions/credentials properly, and does not blindly retry write tools.
 
-## Ghi nhớ
+## Key takeaway
 
-**HTTP+SSE cũ của MCP có hai hướng: GET một SSE stream để nhận `endpoint` và `message` events; POST các thông điệp JSON-RPC tới message URL do server công bố.** Client phải giữ SSE stream, ghép response theo JSON-RPC `id`, hoàn tất `initialize` rồi mới sử dụng tools/resources/prompts được hỗ trợ. Với Spring AI, hãy dùng transport/starter phù hợp phiên bản, giữ quyền truy cập và vòng đời client rõ ràng; `202 Accepted` của POST không thay thế kết quả nhận trên SSE. Chỉ duy trì transport cũ khi hệ thống còn phụ thuộc, kiểm thử đầy đủ, bảo vệ cả hai endpoint và chuyển sang **Streamable HTTP** khi có đường tương thích được xác minh.
+**MCP's legacy HTTP+SSE has two directions: GET an SSE stream to receive `endpoint` and `message` events; POST JSON-RPC messages to the message URL announced by the server.** The client must keep the SSE stream open, correlate responses by JSON-RPC `id`, complete `initialize`, and only then use supported tools/resources/prompts. With Spring AI, use a version-compatible transport/starter and keep access permissions and client lifecycles explicit; a `202 Accepted` on POST never replaces the result delivered over SSE. Retain the legacy transport only while systems still depend on it, test thoroughly, secure both endpoints, and migrate to **Streamable HTTP** once a verified compatible path is ready.

@@ -1,43 +1,43 @@
-# Hash cho tài nguyên nội tuyến cố định
+# Hash for Static Inline Resources
 
-> **Chương:** Chính sách nội dung CSP  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử các tình huống tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Content Security Policy (CSP)  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Bài toán: có một đoạn mã nội tuyến hợp lệ và không thay đổi
+## 1. Problem: A Legitimate Inline Code Snippet That Never Changes
 
-Giả sử trang dashboard có một đoạn JavaScript rất nhỏ, do đội phát triển kiểm soát:
+Suppose a dashboard page has a very small JavaScript snippet controlled by the development team:
 
 ~~~html
 <script>window.appReady = true;</script>
 ~~~
 
-Trang đồng thời sử dụng một style block ổn định:
+The page also uses a stable style block:
 
 ~~~html
 <style>.notice{color:#b00020}</style>
 ~~~
 
-Ứng dụng muốn ngăn script hoặc style do nội dung không đáng tin cậy chèn vào trang. Chính sách cơ bản:
+The application wants to prevent scripts or styles from untrusted content from being injected into the page. A basic policy:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'
 ~~~
 
-cho phép các tệp JavaScript và CSS từ cùng origin, nhưng **không tự cho phép** hai khối inline ở trên. Một cách giải quyết là thêm `'unsafe-inline'`, song điều đó cũng mở rộng quyền cho nhiều payload nội tuyến không mong muốn.
+allows same-origin JavaScript and CSS files, yet **does not automatically allow** the two inline blocks above. One workaround is adding `'unsafe-inline'`, yet that also grants permission to many unwanted inline payloads.
 
-**CSP hash** cho phép chọn đúng *nội dung* inline đã được ứng dụng chấp nhận. Browser tính hash cho phần nội dung của khối `<script>` hoặc `<style>` rồi so sánh với hash được liệt kê trong chính sách. Nếu khớp, khối mã có thể được phép chạy/áp dụng; nếu không khớp, nó bị chặn khi CSP ở chế độ thực thi.
+A **CSP hash** lets you select the exact inline *content* approved by the application. The browser computes a hash of the content inside the `<script>` or `<style>` block and compares it against the hashes listed in the policy. If it matches, the code block can run/apply; if it does not match, it is blocked when CSP is in enforcing mode.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Phân biệt hash cho inline script/style với cho phép theo origin và nonce theo response.
-2. Tính được hash SHA-256/SHA-384/SHA-512 theo đúng cú pháp source expression của CSP.
-3. Đồng bộ mã inline thật trong template với hash được khai báo trong Spring Security.
-4. Hiểu quy tắc đối với inline event handler và style attribute, cũng như giới hạn của `'unsafe-hashes'`.
-5. Cấu hình Servlet/WebFlux, kiểm thử bằng browser và chẩn đoán sai lệch sau build/deploy.
+1. Distinguish hashes for inline scripts/styles from origin-based allowlisting and per-response nonces.
+2. Compute SHA-256/SHA-384/SHA-512 hashes matching CSP's source expression syntax.
+3. Keep actual inline code in templates synchronized with hashes declared in Spring Security.
+4. Understand rules for inline event handlers and style attributes, as well as the limits of `'unsafe-hashes'`.
+5. Configure Servlet/WebFlux, test in the browser, and diagnose post-build/deployment mismatches.
 
-## 2. CSP hash hoạt động như thế nào?
+## 2. How Does a CSP Hash Work?
 
-Một giá trị hash trong CSP source list có dạng:
+A hash value in a CSP source list has the form:
 
 ~~~text
 'sha256-BASE64_DIGEST'
@@ -45,97 +45,97 @@ Một giá trị hash trong CSP source list có dạng:
 'sha512-BASE64_DIGEST'
 ~~~
 
-`BASE64_DIGEST` là phần mã hóa Base64 của digest tương ứng. Đây **không phải** chuỗi hex, không phải giá trị nonce và không phải tên file.
+`BASE64_DIGEST` is the Base64-encoded form of the corresponding digest. This is **not** a hex string, not a nonce value, and not a filename.
 
-Ví dụ cấu trúc của một CSP có hai hash:
+Example structure of a CSP with two hashes:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-SCRIPT_HASH_BASE64'; style-src 'self' 'sha256-STYLE_HASH_BASE64'; object-src 'none'; base-uri 'self'
 ~~~
 
-Hai chữ `SCRIPT_HASH_BASE64` và `STYLE_HASH_BASE64` chỉ là **placeholder để giải thích**, không phải digest hợp lệ. Khi triển khai, chúng phải được thay bằng digest Base64 thực sự của hai chuỗi mã inline.
+The two tokens `SCRIPT_HASH_BASE64` and `STYLE_HASH_BASE64` are only **explanatory placeholders**, not valid digests. When deploying, they must be replaced with the actual Base64 digests of the two inline code strings.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng xác định inline script/style tin cậy và cố định] --> B[Tính SHA-256 từ chính nội dung của từng khối]
-    B --> C[Mã hóa digest thành Base64]
-    C --> D[Đưa source expression sha256 vào CSP header]
-    D --> E[Browser nhận HTML và CSP]
-    E --> F[Browser tính hash của nội dung inline]
-    F --> G{Hash khớp một giá trị được phép?}
-    G -- Có --> H[Cho phép theo CSP; vẫn chịu các kiểm tra khác]
-    G -- Không --> I[Chặn nếu CSP đang thực thi]
+    A[Application identifies trusted, static inline script/style] --> B[Compute SHA-256 over each block's exact content]
+    B --> C[Encode digest to Base64]
+    C --> D[Put sha256 source expression in CSP header]
+    D --> E[Browser receives HTML and CSP]
+    E --> F[Browser computes hash of inline content]
+    F --> G{Does hash match an allowed value?}
+    G -- Yes --> H[Allow under CSP; still subject to other checks]
+    G -- No --> I[Block if CSP is enforcing]
 ~~~
 
-Giá trị hash không phải bí mật. Kẻ tấn công có thể thấy hash trong header, nhưng việc **biết digest** không cho phép họ viết một script khác mà vẫn khớp digest đã được tính từ nội dung tin cậy, trong điều kiện thuật toán hash mật mã học còn an toàn. Ngược lại, **một đoạn mã có nội dung giống hệt đoạn đã cấp phép có thể được chấp nhận tại một vị trí khác** nếu kẻ tấn công chèn được phần tử và browser áp dụng cùng quy tắc. Vì vậy, hash không gắn quyền với một vị trí DOM cụ thể.
+A hash value is not a secret. An attacker can see the hash in the header, yet **knowing the digest** does not let them write a different script that matches the digest computed from trusted content, assuming the cryptographic hash algorithm remains secure. Conversely, **a code snippet with identical content to an authorized snippet can be accepted at another position** if an attacker manages to inject the element and the browser applies the same rule. Thus, a hash does not bind permission to a specific DOM location.
 
-## 3. Chính xác phần nào của HTML được đưa vào hash?
+## 3. Which Exact Part of HTML Goes into the Hash?
 
-Với:
+For:
 
 ~~~html
 <script>window.appReady = true;</script>
 ~~~
 
-chuỗi nội dung cần hash là:
+the content string to hash is:
 
 ~~~javascript
 window.appReady = true;
 ~~~
 
-Không đưa thẻ mở `<script>`, thẻ đóng `</script>` hay thuộc tính HTML vào nội dung đầu vào của phép tính. Tương tự, với:
+Do not include the opening `<script>` tag, closing `</script>` tag, or HTML attributes in the hash input. Similarly, for:
 
 ~~~html
 <style>.notice{color:#b00020}</style>
 ~~~
 
-chuỗi cần hash là:
+the string to hash is:
 
 ~~~css
 .notice{color:#b00020}
 ~~~
 
-Điều này đòi hỏi chú ý đến **đúng nội dung được trình duyệt phân tích**, bao gồm whitespace và line break có liên quan:
+This requires paying attention to **the exact content parsed by the browser**, including relevant whitespace and line breaks:
 
 ~~~html
-<!-- Dạng A -->
+<!-- Form A -->
 <script>window.appReady = true;</script>
 
-<!-- Dạng B: script có newline và dấu cách ở đầu/cuối -->
+<!-- Form B: script with newlines and leading/trailing spaces -->
 <script>
     window.appReady = true;
 </script>
 ~~~
 
-Dạng A và B có **nội dung khác nhau**, nên digest được phép của A không tự cho phép B. Nếu template engine, formatter, minifier hoặc build tool thay đổi script sau khi tính hash, browser có thể từ chối thực thi.
+Forms A and B have **different content**, so an allowed digest for A does not automatically allow B. If a template engine, formatter, minifier, or build tool modifies the script after the hash is computed, the browser may refuse execution.
 
-Các lưu ý kỹ thuật:
+Technical notes:
 
-- Tính trên **nội dung của khối inline**, không trên toàn bộ file HTML và không trên nội dung của một file script ngoài.
-- Hãy đối chiếu với **HTML cuối cùng được browser nhận**, đặc biệt khi template engine có chèn biến hoặc bộ build đã tối ưu mã.
-- SHA-256 được biểu diễn Base64 theo cú pháp CSP; khác với việc copy chuỗi hex thông thường từ công cụ băm.
-- Nên quản lý newline và encoding nhất quán, ví dụ UTF-8, và thử kết quả trên trình duyệt; HTML parsing có thể xử lý chuẩn hóa line ending.
-- Với nội dung được thay đổi theo người dùng hoặc response, hash cố định dễ bị lệch. Khi cần inline code động, hãy cân nhắc nonce được sinh riêng cho từng response hoặc chuyển dữ liệu ra khỏi script.
+- Compute over the **inline block's content**, not the entire HTML file and not an external script file's contents.
+- Verify against the **final HTML received by the browser**, especially if a template engine interpolates variables or a build tool optimizes code.
+- SHA-256 is represented in Base64 per CSP syntax; this differs from copying a regular hex string from a hashing utility.
+- Keep newlines and encoding consistent, such as UTF-8, and test the result in a browser; HTML parsing may normalize line endings.
+- For content that varies per user or response, static hashes break easily. When dynamic inline code is needed, consider per-response nonces or moving data out of scripts.
 
-### Cách tính hash bằng OpenSSL
+### Computing a Hash with OpenSSL
 
-Đối với đúng đoạn JavaScript một dòng ở ví dụ, lệnh minh họa trên shell hỗ trợ `printf` và OpenSSL:
+For the exact single-line JavaScript in the example, an illustrative command in a shell supporting `printf` and OpenSSL:
 
 ~~~bash
 printf %s 'window.appReady = true;' | openssl dgst -sha256 -binary | openssl base64 -A
 ~~~
 
-Lệnh `printf %s` tránh tự thêm newline cuối chuỗi. Kết quả là Base64 digest, sau đó đặt vào `'sha256-...'` trong `script-src`. Với CSS:
+`printf %s` avoids appending a trailing newline to the string. The output is the Base64 digest, which is then placed into `'sha256-...'` inside `script-src`. For CSS:
 
 ~~~bash
 printf %s '.notice{color:#b00020}' | openssl dgst -sha256 -binary | openssl base64 -A
 ~~~
 
-**Đừng copy nguyên placeholder** trong phần mô tả thành policy production. Cần chạy phép băm trên nội dung thực tế và kiểm tra rằng policy đã có digest được tính ra.
+**Do not copy the placeholders verbatim** into a production policy. Run the hash calculation on actual content and verify the policy contains the computed digests.
 
-## 4. Tính hash một cách xác định bằng Java
+## 4. Computing Hashes Deterministically in Java
 
-Trong dự án Spring, có thể dùng Java chuẩn để tạo CSP source expression từ một chuỗi cố định. Ví dụ sau dùng `MessageDigest` và `Base64`:
+In a Spring project, standard Java can generate CSP source expressions from fixed strings. The example below uses `MessageDigest` and `Base64`:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -145,7 +145,7 @@ import java.util.Base64;
 
 public final class InlineContentHashes {
 
-    // Hai chuỗi phải khớp CHÍNH XÁC nội dung bên trong thẻ HTML khi render.
+    // Both strings must match the EXACT content inside the HTML tags when rendered.
     public static final String INLINE_SCRIPT = "window.appReady = true;";
     public static final String INLINE_STYLE = ".notice{color:#b00020}";
 
@@ -180,27 +180,27 @@ public final class InlineContentHashes {
 }
 ~~~
 
-Hàm `sha256Source(...)` trả về **toàn bộ source expression**, gồm dấu nháy đơn và phần `sha256-`. Vì vậy `policy()` có thể nối trực tiếp vào chuỗi directive.
+`sha256Source(...)` returns **the complete source expression**, including single quotes and the `sha256-` prefix. Thus `policy()` can concatenate it directly into the directive string.
 
-**Phạm vi của ví dụ:** đây là chính sách cho hai khối inline cố định ở mục 1; ứng dụng thực tế còn cần khai báo `img-src`, `font-src`, `connect-src`, `frame-src` hoặc nguồn khác theo kiến trúc. Tạo digest ở thời điểm khởi động cho mã *thật sự không đổi* là hợp lý; không nên tính hash từ một giá trị do người dùng kiểm soát rồi tự động cấp phép script ấy.
+**Scope of the example:** this policy covers the two static inline blocks from Section 1; real applications also need `img-src`, `font-src`, `connect-src`, `frame-src`, or other sources matching their architecture. Generating digests at startup for *genuinely immutable* code is reasonable; never hash a user-controlled value and automatically authorize that script.
 
-### Vì sao không hash dữ liệu do người dùng cung cấp?
+### Why Never Hash User-Supplied Data?
 
-Giả sử server render:
+Suppose the server renders:
 
 ~~~html
 <script>
-  window.currentUserMessage = "NỘI_DUNG_THAY_ĐỔI_THEO_REQUEST";
+  window.currentUserMessage = "CONTENT_CHANGING_PER_REQUEST";
 </script>
 ~~~
 
-Nếu ứng dụng lấy **toàn bộ script đã chứa dữ liệu người dùng** để tính hash rồi thêm hash đó vào CSP response, nó đã cấp phép chạy bất kỳ mã nào lọt vào khối đó, kể cả mã bị chèn do escape sai. Hash chỉ giúp đảm bảo *nội dung khớp chính sách đã được lựa chọn đáng tin*, chứ không làm cho nội dung không đáng tin trở nên an toàn.
+If an application takes **the entire script containing user data** to compute a hash and adds that hash to the CSP response, it authorizes executing whatever code ended up inside that block, including code injected due to improper escaping. Hashing only ensures *the content matches a policy chosen as trusted*; it does not make untrusted content safe.
 
-Ưu tiên giữ script cố định và đưa dữ liệu tới JavaScript qua cách an toàn như response JSON/API hoặc một phần tử chứa dữ liệu được escape đúng ngữ cảnh. Với nhu cầu script inline biến thiên thực sự, nonce theo response vẫn phải đi cùng **escape dữ liệu và kiểm soát template**; nonce cũng không sửa lỗi chèn code do ứng dụng tạo ra.
+Prefer keeping scripts static and delivering data to JavaScript safely via a JSON/API response or a properly context-escaped data element. When genuinely dynamic inline scripts are required, per-response nonces must still accompany **data escaping and template governance**; nonces do not fix code injection flaws created by the application.
 
-## 5. Spring Security Servlet: áp dụng hash cho script/style cố định
+## 5. Spring Security Servlet: Applying Hashes for Static Scripts/Styles
 
-Spring Security Servlet có thể đưa policy do ứng dụng tạo vào `Content-Security-Policy` thông qua `HttpSecurity.headers().contentSecurityPolicy(...)`:
+Spring Security Servlet can put an application-generated policy into `Content-Security-Policy` via `HttpSecurity.headers().contentSecurityPolicy(...)`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -223,30 +223,30 @@ public class SecurityConfig {
 }
 ~~~
 
-Với template HTML xuất ra đúng các đoạn đã tính hash:
+With an HTML template outputting the exact hashed snippets:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <title>Hash CSP demo</title>
     <style>.notice{color:#b00020}</style>
 </head>
 <body>
-    <p class="notice">Ứng dụng sẵn sàng.</p>
+    <p class="notice">Application is ready.</p>
     <script>window.appReady = true;</script>
 </body>
 </html>
 ~~~
 
-Sau khi được render, hash trong CSP header phải khớp **nội dung chính xác giữa cặp thẻ**. Đoạn JavaScript và CSS một dòng trong ví dụ được chọn cố ý để giảm sự khác biệt vì indent.
+Once rendered, the hashes in the CSP header must match **the exact content between the tag pairs**. The single-line JavaScript and CSS snippets in the example are chosen deliberately to minimize indentation discrepancies.
 
-Nếu dùng Thymeleaf, có thể đặt khối cố định nguyên văn trong template. Hãy tránh cho template xử lý hoặc biến đổi nội dung của hai khối trên nếu hash được tính từ constant ở Java. Một formatter tự thêm newline vào khối inline sẽ làm thay đổi nội dung cần hash.
+If using Thymeleaf, you can keep static blocks verbatim in the template. Avoid letting the template process or transform the content of those two blocks if the hashes are computed from Java constants. A formatter that inserts newlines into inline blocks will alter the content that needs to be hashed.
 
-### Đăng ký HeaderWriter trực tiếp
+### Registering HeaderWriter Directly
 
-Nếu ứng dụng đã quản lý `HeaderWriter` thủ công trong Servlet stack, cũng có thể dùng:
+If the application already manages `HeaderWriter` instances manually in the Servlet stack, you can also use:
 
 ~~~java
 import org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter;
@@ -257,13 +257,13 @@ ContentSecurityPolicyHeaderWriter cspWriter =
 http.headers(headers -> headers.addHeaderWriter(cspWriter));
 ~~~
 
-Đây là **cách thay thế** cho DSL ở ví dụ trước trong cùng một chain. Đừng đăng ký cả hai chỉ để tạo cùng một CSP mà không có mục đích rõ ràng. Nếu server/proxy cùng xuất nhiều CSP thực thi, trình duyệt áp dụng **tất cả** chính sách đó; một chính sách khác có thể chặn khối inline dù hash của nó hợp lệ trong chính sách bạn đang xem.
+This is an **alternative** to the DSL in the previous example within the same chain. Do not register both just to produce the same CSP without a clear reason. If the server/proxy emits multiple enforcing CSPs simultaneously, the browser applies **all** of those policies; another policy can block the inline block even if its hash is valid in the policy you are looking at.
 
-**Spring Security không tự đọc template để tính hash.** Các giá trị mà `policyDirectives(...)` hoặc writer nhận là những directive do ứng dụng cung cấp; ứng dụng phải tự giữ chúng khớp với HTML thực tế.
+**Spring Security does not read templates to compute hashes automatically.** The values passed to `policyDirectives(...)` or the writer are application-supplied directives; the application must keep them synchronized with the actual HTML.
 
 ## 6. Spring Security Reactive/WebFlux
 
-Với WebFlux, cấu hình tương tự về CSP nhưng dùng `ServerHttpSecurity` và `SecurityWebFilterChain`:
+With WebFlux, the CSP configuration is similar, using `ServerHttpSecurity` and `SecurityWebFilterChain`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -286,69 +286,69 @@ public class ReactiveSecurityConfig {
 }
 ~~~
 
-`InlineContentHashes` là tiện ích Java thuần nên có thể dùng lại ở Servlet và Reactive. Ý nghĩa của `sha256-...` cũng không khác: **trình duyệt** tính hash của inline code và áp dụng CSP. Nếu HTML được phát từ CDN hoặc frontend server khác origin, backend WebFlux chỉ trả JSON thì header CSP cần được đặt trên **response HTML thực tế** do frontend server trả, thay vì chỉ đặt trên API response.
+`InlineContentHashes` is a plain Java utility, so it can be reused across Servlet and Reactive. The meaning of `sha256-...` is also identical: **the browser** hashes the inline code and enforces CSP. If HTML is served from a CDN or separate-origin frontend server while the WebFlux backend returns only JSON, the CSP header must be placed on **the actual HTML responses** returned by the frontend server rather than only on API responses.
 
-Với template reactive có nội dung inline cố định, cách đồng bộ vẫn là đảm bảo template cuối cùng render đúng mã đã hash. Không cần nonce theo request chỉ để cho phép một nội dung inline thực sự bất biến; chính điều đó làm hash thuận lợi cho các trang có HTML cache.
+For reactive templates with static inline content, synchronization still means ensuring the final template renders the exact hashed code. You do not need per-request nonces merely to allow truly immutable inline content; that exact property makes hashes convenient for pages with cached HTML.
 
-## 7. Trình duyệt xử lý script/style hash và các directive chi tiết
+## 7. How Browsers Handle Script/Style Hashes and Granular Directives
 
-Trong CSP, hash chỉ có tác dụng khi nó nằm trong directive phù hợp với loại nội dung. Bảng sau giả định browser hỗ trợ CSP Level 3:
+In CSP, a hash only takes effect when placed in the directive matching the content type. The table below assumes a browser supporting CSP Level 3:
 
-| Nội dung | Directive ưu tiên | Fallback nếu directive ưu tiên không có |
+| Content | Priority Directive | Fallback if Priority Directive Is Absent |
 |---|---|---|
 | `<script>...</script>` | `script-src-elem` | `script-src` → `default-src` |
 | `<script src="...">` | `script-src-elem` | `script-src` → `default-src` |
-| Handler `onclick`/`onerror` | `script-src-attr` | `script-src` → `default-src` |
+| `onclick`/`onerror` handler | `script-src-attr` | `script-src` → `default-src` |
 | `<style>...</style>` | `style-src-elem` | `style-src` → `default-src` |
-| Stylesheet ngoài | `style-src-elem` | `style-src` → `default-src` |
+| External stylesheet | `style-src-elem` | `style-src` → `default-src` |
 | `style="..."` | `style-src-attr` | `style-src` → `default-src` |
 
-### Bẫy 1: hash nằm ở script-src nhưng script-src-elem được khai báo riêng
+### Pitfall 1: Hash Is in script-src While script-src-elem Is Declared Separately
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-SCRIPT_HASH_BASE64'; script-src-elem 'self'
 ~~~
 
-Ở browser hỗ trợ `script-src-elem`, thẻ `<script>...</script>` được kiểm theo `script-src-elem 'self'`. Vì directive ấy không chứa hash hoặc một cách cho phép inline khác, script inline có thể **vẫn bị chặn**, dù hash tồn tại trong `script-src`.
+In browsers supporting `script-src-elem`, `<script>...</script>` is checked against `script-src-elem 'self'`. Because that directive contains neither the hash nor another inline allowance, the inline script can **still be blocked**, even though the hash exists in `script-src`.
 
-Nếu cần dùng directive chi tiết, hãy đưa hash vào đúng danh sách cho phép:
+If granular directives are needed, put the hash into the exact allowlist controlling it:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; script-src-elem 'self' 'sha256-SCRIPT_HASH_BASE64'; script-src-attr 'none'
 ~~~
 
-Với `<style>...</style>`, quy tắc tương tự áp dụng khi có `style-src-elem`: hash của style block cần nằm trong directive thực sự điều khiển style element. Trong tài liệu học này, các ví dụ sản xuất ở mục 5 và 6 giữ chính sách đơn giản với `script-src`/`style-src` và không khai báo `-elem` chuyên biệt.
+For `<style>...</style>`, the same rule applies when `style-src-elem` is present: the style block's hash must reside in the directive actually governing style elements. In this learning module, the production examples in Sections 5 and 6 keep policies simple with `script-src`/`style-src` without declaring specialized `-elem` directives.
 
-### Bẫy 2: hash cho script block không tự cho phép onclick
+### Pitfall 2: A Script Block Hash Does Not Automatically Allow onclick
 
 ~~~html
 <script>saveDraft();</script>
-<button onclick="saveDraft()">Lưu</button>
+<button onclick="saveDraft()">Save</button>
 ~~~
 
-Hai chuỗi JavaScript có vẻ giống nhau, nhưng một cái là script element, một cái là event handler trong thuộc tính HTML. Hash đã đặt trong `script-src` cho script element **không tự** cấp phép cho event handler.
+The two JavaScript strings look similar, yet one is a script element and the other is an event handler inside an HTML attribute. A hash placed in `script-src` for a script element **does not automatically** authorize an event handler.
 
-Với CSP Level 3, có cơ chế `'unsafe-hashes'` kết hợp hash cho những nội dung inline attribute nhất định:
+With CSP Level 3, `'unsafe-hashes'` combined with a hash exists for certain inline attribute contents:
 
 ~~~http
 Content-Security-Policy: script-src 'self'; script-src-attr 'unsafe-hashes' 'sha256-HANDLER_HASH_BASE64'
 ~~~
 
-Đây là **minh họa cú pháp**. `HANDLER_HASH_BASE64` phải là digest thật của nội dung handler. Cơ chế này làm cùng chuỗi handler được cấp phép ở nhiều vị trí và có những giới hạn về hỗ trợ trình duyệt; vì vậy **ưu tiên chuyển handler sang `addEventListener(...)` trong file JavaScript tin cậy**.
+This is a **syntax illustration**. `HANDLER_HASH_BASE64` must be the real digest of the handler's content. This mechanism authorizes that exact handler string anywhere it appears and has browser-support limitations; therefore **prefer moving handlers to `addEventListener(...)` in a trusted JavaScript file**.
 
-Tương tự, hash của một khối `<style>` không tự cho phép thuộc tính `style="..."`. Cơ chế `'unsafe-hashes'` có thể được dùng với directive phù hợp cho style attribute trong những môi trường hỗ trợ, nhưng nên ưu tiên CSS class thay vì inline style attribute.
+Similarly, a `<style>` block's hash does not automatically authorize a `style="..."` attribute. `'unsafe-hashes'` can be used with the appropriate directive for style attributes in supporting environments, though CSS classes should still be preferred over inline style attributes.
 
-## 8. Không nhầm CSP hash, nonce và Subresource Integrity
+## 8. Do Not Confuse CSP Hash, Nonce, and Subresource Integrity
 
-Ba khái niệm thường xuất hiện cùng nhau, nhưng bảo vệ theo cách khác nhau.
+These three concepts often appear together, yet protect in different ways.
 
-| Kỹ thuật | Dùng ở đâu | Mục đích chính |
+| Technique | Where Used | Primary Purpose |
 |---|---|---|
-| **CSP hash** | Trong `script-src`/`style-src` và directive cụ thể phù hợp | Cấp phép nội dung inline có digest đúng, hữu ích khi nội dung ổn định |
-| **CSP nonce** | CSP header và thuộc tính `nonce` của thẻ script/style tin cậy | Cấp phép thẻ có nonce khó đoán, được tạo mới cho từng response |
-| **Subresource Integrity (SRI)** | Thuộc tính `integrity` của phần tử tải tài nguyên ngoài | Kiểm tra nội dung tài nguyên tải về khớp digest được khai báo |
+| **CSP hash** | In `script-src`/`style-src` and matching granular directives | Authorizes inline content with an exact digest; useful when content is stable |
+| **CSP nonce** | CSP header and `nonce` attribute on trusted script/style tags | Authorizes tags with an unpredictable nonce generated fresh per response |
+| **Subresource Integrity (SRI)** | `integrity` attribute on elements loading external resources | Verifies downloaded resource bytes match the declared digest |
 
-Ví dụ SRI cho tệp script ngoài:
+Example SRI for an external script file:
 
 ~~~html
 <script
@@ -357,67 +357,67 @@ Ví dụ SRI cho tệp script ngoài:
   crossorigin="anonymous"></script>
 ~~~
 
-`BASE64_DIGEST_OF_FILE` chỉ là placeholder. SRI kiểm tra *bytes của tài nguyên tải về*, trong khi CSP hash inline ở các ví dụ trước kiểm tra *nội dung nằm trong thẻ script/style*. Chúng có thể được dùng cùng nhau nhưng không thay thế nhau.
+`BASE64_DIGEST_OF_FILE` is only a placeholder. SRI verifies *bytes of a downloaded resource*, whereas inline CSP hashes in previous examples verify *content inside script/style tags*. They can be used together, but do not replace each other.
 
-Đối với tài nguyên script/style ngoài, CSP có các quy tắc tương tác riêng với hash và SRI/`integrity` trong những trình duyệt hỗ trợ; đừng giả định chỉ thêm hash của tệp vào `script-src` sẽ cho phép URL ngoài tự động như trường hợp inline. Bài học này chủ yếu dùng CSP hash cho **nội dung nội tuyến cố định**, còn tài nguyên ngoài cần thiết kế source list và SRI phù hợp.
+For external script/style resources, CSP has specific interaction rules with hashes and SRI/`integrity` in supporting browsers; do not assume merely adding a file's hash to `script-src` automatically authorizes an external URL the way it does for inline content. This lesson primarily uses CSP hashes for **static inline content**, while external resources require proper source lists and SRI.
 
-### Khi nào chọn hash, nonce hoặc file ngoài?
+### When to Choose Hash, Nonce, or External File?
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Usually Suitable Choice | Reason |
 |---|---|---|
-| JS/CSS có thể chuyển thành file cùng origin | File ngoài + source list chặt | Dễ cache, test, cập nhật và kiểm kê |
-| Inline script 1–2 dòng, bất biến qua các response | CSP hash | Không cần phát giá trị mới cho mỗi response |
-| Inline style block bất biến | CSP hash | Có thể cố định digest qua các lượt tải |
-| Inline script thật sự cần thay đổi theo từng response | Nonce theo response + escape dữ liệu đúng ngữ cảnh | Tránh hash phải cập nhật liên tục |
-| Script lấy từ CDN | Source list phù hợp, cân nhắc SRI | Phân biệt nguồn tải và toàn vẹn tệp |
-| Inline event handler trong HTML cũ | Chuyển sang file JS, dùng `addEventListener` | Tránh phải nới quyền qua `'unsafe-hashes'` |
+| JS/CSS can be moved to same-origin files | External file + tight source list | Easy to cache, test, update, and inventory |
+| 1–2 line inline script, immutable across responses | CSP hash | No need to issue a fresh value per response |
+| Immutable inline style block | CSP hash | Digest stays fixed across loads |
+| Inline script that truly must vary per response | Per-response nonce + context-aware data escaping | Avoids constantly updating hashes |
+| Script loaded from CDN | Appropriate source list, consider SRI | Separates loading origin and file integrity |
+| Inline event handlers in legacy HTML | Move to JS file, use `addEventListener` | Avoids relaxing rules via `'unsafe-hashes'` |
 
-Hash không bảo vệ được nếu ứng dụng cố tình cấp phép hash của nội dung bị chèn. Nonce không bảo vệ được nếu kẻ tấn công điều khiển một script đã được cấp nonce. Cả hai đều là lớp phòng vệ hỗ trợ việc **ngăn thực thi mã không được cho phép**, không thay thế kiến trúc xử lý HTML an toàn.
+Hashes cannot protect if an application deliberately hashes injected content. Nonces cannot protect if an attacker controls a script that already received a nonce. Both are defense layers supporting **preventing unauthorized code execution**, not replacements for safe HTML handling architecture.
 
-## 9. Vòng đời của hash trong template và build pipeline
+## 9. Lifecycle of a Hash in Templates and Build Pipelines
 
-Với nội dung inline **cố định**, hash không cần được tạo mới theo response như nonce. Tuy nhiên, nội dung ấy có thể thay đổi khi code được build, format hoặc deploy:
+For **static** inline content, hashes do not need per-response generation like nonces. However, that content can change when code is built, formatted, or deployed:
 
 ~~~mermaid
 flowchart LR
-    A[Đoạn JS/CSS tin cậy trong nguồn] --> B[Build hoặc render template]
-    B --> C[HTML cuối cùng gửi tới browser]
-    A --> D[Tính CSP hash]
-    D --> E[Gắn digest vào CSP header]
-    C --> F{Nội dung inline và hash có khớp?}
+    A[Trusted JS/CSS snippet in source] --> B[Build or render template]
+    B --> C[Final HTML sent to browser]
+    A --> D[Compute CSP hash]
+    D --> E[Attach digest to CSP header]
+    C --> F{Do inline content and hash match?}
     E --> F
-    F -- Có --> G[Inline code hoạt động theo CSP]
-    F -- Không --> H[Browser chặn; DevTools báo vi phạm]
+    F -- Yes --> G[Inline code works under CSP]
+    F -- No --> H[Browser blocks; DevTools reports violation]
 ~~~
 
-Nếu B biến đổi nội dung (minify, thêm whitespace, chèn biến template, thay dấu xuống dòng) thì đường A → D có thể tạo digest **khác** nội dung đường B → C. Cách kiểm soát:
+If step B transforms the content (minifying, adding whitespace, interpolating template variables, changing line endings), path A → D can produce a digest **different** from path B → C. How to control it:
 
-1. Chọn một **nguồn sự thật** cho nội dung mã inline, ví dụ chuỗi hằng dùng chung hoặc artifact HTML cuối cùng.
-2. Tính hash từ chính đoạn code **sau các phép biến đổi làm thay đổi nội dung**, không dựa trên bản phác thảo khác với output.
-3. Khi thay đổi nội dung inline, cập nhật digest và CSP **trong cùng bản phát hành**.
-4. Thêm integration test đối chiếu HTML cuối cùng với hash trong response header.
-5. Khi deploy qua reverse proxy/CDN, xác nhận không có tầng nào thêm hoặc thay đổi CSP mà không đồng bộ nội dung HTML.
+1. Pick a single **source of truth** for inline code content, such as a shared constant string or the final HTML artifact.
+2. Compute the hash from the exact code **after any transformations that alter content**, not from a draft differing from the output.
+3. Whenever inline content changes, update the digest and CSP **in the same release**.
+4. Add an integration test comparing the final HTML against the hash in the response header.
+5. When deploying behind a reverse proxy/CDN, confirm no layer adds or alters CSP without staying synchronized with HTML content.
 
-**Các dạng thay đổi dễ làm lệch hash:**
+**Types of changes that easily break hash alignment:**
 
-| Thay đổi | Hệ quả |
+| Change | Consequence |
 |---|---|
-| Thêm newline/indent trong `<script>` | Thay đổi nội dung cần hash |
-| Đổi dấu nháy, dấu chấm phẩy, comment, khoảng trắng | Hash mới có thể khác dù hành vi JavaScript giữ nguyên |
-| Chuyển script từ template tĩnh sang template có biến | Nội dung có thể khác giữa các lượt render |
-| CDN minify nội dung HTML hoặc inject script | HTML được browser phân tích có thể khác bản đã hash |
-| Cấu hình CSP cache lâu hơn phiên bản HTML | Script/style mới có thể bị chặn bởi policy cũ |
-| Có nhiều CSP header thực thi | Mã phải thỏa tất cả policy, không chỉ policy chứa hash |
+| Adding newlines/indentation inside `<script>` | Changes the content to hash |
+| Changing quotes, semicolons, comments, or spaces | New hash differs even if JavaScript behavior is unchanged |
+| Moving script from static template to template with variables | Content may vary across renders |
+| CDN minifies HTML or injects scripts | HTML parsed by the browser differs from hashed source |
+| CSP config cached longer than HTML version | New script/style can be blocked by stale policy |
+| Multiple enforcing CSP headers exist | Code must satisfy all policies, not only the one containing the hash |
 
-Với hệ thống có cache HTML tĩnh, CSP hash thường **hợp với cache hơn nonce**, vì chính sách có thể không đổi nếu inline code thật sự giữ nguyên. Dù vậy, không được giữ hash cũ khi nội dung inline đã thay đổi.
+In systems with static HTML caching, CSP hashes are often **more cache-friendly than nonces**, because the policy remains unchanged as long as the inline code stays untouched. Still, never leave an old hash behind after inline content changes.
 
-## 10. Kiểm thử phía server: hash có khớp HTML được render?
+## 10. Server-Side Testing: Does the Hash Match Rendered HTML?
 
-Một kiểm thử chỉ xác nhận header có chứa `sha256-` là chưa đủ. Cần chắc chắn hash trong header được tính từ nội dung inline thực tế.
+A test checking only that the header contains `sha256-` is not enough. You must verify that the hash in the header was computed from the actual inline content.
 
-### 10.1. Kiểm thử helper Java
+### 10.1. Testing the Java Helper
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -443,11 +443,11 @@ class InlineContentHashesTest {
 }
 ~~~
 
-Test trên kiểm tra định dạng và việc ghép source expression. Nó **không** chứng minh mã trong template vẫn giữ nguyên vì test chưa đọc HTML render.
+The test above checks formatting and source expression assembly. It **does not** prove the template code stayed identical because the test has not read the rendered HTML.
 
-### 10.2. Integration test cho Servlet bằng MockMvc
+### 10.2. Servlet Integration Test with MockMvc
 
-Giả sử ứng dụng có route HTML `/hash-demo` dùng template ở mục 5, Spring Security filters được bật trong test:
+Assuming the application has the `/hash-demo` HTML route using the template from Section 5 and Spring Security filters are enabled in the test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -492,13 +492,13 @@ class CspHashResponseTest {
 }
 ~~~
 
-Đây là test thích hợp cho **đúng template HTML mẫu**: nó kiểm tra hai block được render nguyên văn và policy chứa hash từ cùng chuỗi hằng. Trong dự án có formatter hoặc template biến đổi code, có thể trích nội dung giữa thẻ của HTML đã render rồi băm lại, thay vì chỉ so chuỗi định dạng mẫu.
+This test fits **that exact sample HTML template**: it checks that both blocks render verbatim and the policy contains hashes from the same constants. In a project with formatters or code-transforming templates, you can extract the content between tags in rendered HTML and re-hash it rather than only checking exact sample strings.
 
-Nếu route thực tế yêu cầu đăng nhập, cần thiết lập mock user hoặc authentication tương ứng trong test; HTTP 302/401/403 do authorization không chứng minh CSP hash đúng hay sai.
+If the actual route requires login, configure an appropriate mock user or authentication in the test; HTTP 302/401/403 from authorization does not prove whether the CSP hash is right or wrong.
 
-### 10.3. Kiểm tra response trên WebFlux
+### 10.3. Checking Responses on WebFlux
 
-Với một ứng dụng WebFlux phục vụ HTML ở `/hash-demo`:
+With a WebFlux application serving HTML at `/hash-demo`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -522,79 +522,79 @@ assertTrue(html.contains(
     "<script>" + InlineContentHashes.INLINE_SCRIPT + "</script>"));
 ~~~
 
-Các test server xác minh **nội dung response**. Chúng không thay thế kiểm thử tương thích và hành vi CSP của trình duyệt.
+Server tests verify **response content**. They do not replace browser compatibility and CSP behavior testing.
 
-## 11. Kiểm thử bằng trình duyệt: hash đúng, hash sai, script bị chèn
+## 11. Browser Testing: Matching Hash, Mismatched Hash, Injected Script
 
-Trong môi trường demo mà bạn quản lý:
+In a demo environment you manage:
 
-1. Phục vụ HTML có hai khối inline ở mục 5 và header CSP chứa hash thực sự của từng khối. Vào Network → Response Headers xác nhận `script-src` và `style-src` có source expression thích hợp.
-2. Tải trang, kiểm tra JavaScript `window.appReady` được khởi tạo và CSS `.notice` áp dụng bình thường.
-3. Chỉ thêm một dấu cách hoặc newline vào nội dung khối script trong template **mà chưa đổi hash trong header**. Sau khi render lại, browser phải từ chối khối script theo CSP thực thi phù hợp.
-4. Cập nhật digest để khớp nội dung mới, tải lại trang và xác nhận script hợp lệ hoạt động.
-5. Chèn một script khác không có hash được cấp phép trong môi trường thử nghiệm. Quan sát Console xem browser từ chối nội dung đó theo directive nào.
-6. Thử `onclick="..."` và `style="..."` để xác nhận hash của script/style block không tự cấp phép cho các thuộc tính này.
-7. Thử thêm một CSP header thực thi chặt hơn ở môi trường kiểm thử để thấy nhiều policy cùng có hiệu lực; bỏ cấu hình chồng chéo sau khi thử.
+1. Serve the HTML containing the two inline blocks from Section 5 and the CSP header with each block's actual hash. In Network → Response Headers, confirm `script-src` and `style-src` contain the appropriate source expressions.
+2. Load the page; verify `window.appReady` is initialized and `.notice` CSS applies properly.
+3. Add just a single space or newline inside the template's script block **without changing the hash in the header**. After re-rendering, the browser must reject the script block under the active enforcing CSP.
+4. Update the digest to match the new content, reload the page, and confirm the legitimate script works.
+5. Inject another script without an allowed hash in the test environment. Watch Console to see which directive rejects that content.
+6. Test `onclick="..."` and `style="..."` to confirm script/style block hashes do not automatically authorize these attributes.
+7. Temporarily add a stricter enforcing CSP header in the test environment to observe multiple policies taking effect together; remove the overlapping config afterward.
 
-**Phân biệt enforcement và Report-Only:** header `Content-Security-Policy` chặn các hành vi vi phạm; `Content-Security-Policy-Report-Only` chỉ ghi nhận vi phạm theo policy đó. Có thể thử candidate policy chứa hash bằng Report-Only trước khi bật thực thi cho một frontend đang hoạt động. Một script đã được policy thực thi khác cho phép vẫn có thể bị Report-Only báo vi phạm, và ngược lại.
+**Distinguishing enforcement from Report-Only:** the `Content-Security-Policy` header blocks violating behavior; `Content-Security-Policy-Report-Only` only records violations against that policy. You can test a candidate hash policy with Report-Only before enabling enforcement on a live frontend. A script allowed by another enforcing policy can still trigger a violation report under Report-Only, and vice versa.
 
-Trình duyệt đôi khi in ra hash gợi ý trong thông báo `Refused to execute inline script`. Hãy xem đó là **gợi ý kỹ thuật** và chỉ đưa hash vào allowlist sau khi xác minh script/style thực sự do ứng dụng tin cậy. Không tự động lấy mọi hash xuất hiện trong report để cấp phép.
+Browsers sometimes print a suggested hash in the `Refused to execute inline script` message. Treat that as a **technical hint** and only add a hash to the allowlist after verifying the script/style is genuinely trusted by the application. Never blindly allowlist every hash that appears in reports.
 
-## 12. Chẩn đoán những xung đột thường gặp
+## 12. Diagnosing Common Conflicts
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to Check | Resolution |
 |---|---|---|
-| Script inline hợp lệ bị chặn dù có hash | Digest được tính từ chuỗi khác HTML sau render | So sánh byte/nội dung script; kiểm tra newline, indent, build, template |
-| CSS inline không hoạt động | Hash của `style` khác nội dung thật hoặc hash nằm trong directive khác | Hash đúng style block và đặt trong `style-src`/`style-src-elem` thích hợp |
-| Browser báo hash không hợp lệ | Dùng hex, thiếu Base64 hoặc thiếu cú pháp `'sha256-...'` | Tạo digest nhị phân, mã hóa Base64 và đặt trong nháy đơn |
-| Script có hash trong `script-src` nhưng vẫn chặn | `script-src-elem` đã được cấu hình riêng | Đưa hash vào directive điều khiển script element |
-| `onclick` bị chặn dù script block được phép | Hash cho script element không tự mở cho event handler | Dùng `addEventListener` trong JS tin cậy |
-| Trang local chạy, production lỗi | Minifier, CDN, template formatter hoặc response thực tế khác | Kiểm tra HTML cuối cùng, đồng bộ CSP cùng version build |
-| Mã đúng trong một CSP nhưng bị chặn | Có nhiều CSP thực thi từ app/proxy/CDN | Xem tất cả response headers và kiểm tra từng policy |
-| Script thay đổi theo request, hash không ổn định | Nội dung inline chứa dữ liệu động | Tách dữ liệu khỏi script hoặc dùng nonce per response với escape đúng ngữ cảnh |
-| Script chạy dù Report-Only báo vi phạm | Report-Only không chặn | Đánh giá policy và chuyển sang enforcement khi phù hợp |
-| Hash từ tệp JavaScript ngoài không cho tải script | Nhầm hash của inline block với cơ chế tệp ngoài/SRI | Kiểm tra `script-src`, URL, SRI và thuộc tính `integrity` theo trường hợp |
-| Một CSP xuất ở API nhưng trang HTML không có | Frontend được phục vụ bởi origin khác | Đặt CSP trên response HTML, không chỉ response JSON |
+| Legitimate inline script blocked despite having a hash | Digest computed from string differing from rendered HTML | Compare script bytes/content; check newlines, indentation, build, template |
+| Inline CSS fails to work | `style` hash differs from actual content or sits in wrong directive | Hash the exact style block and place it in the proper `style-src`/`style-src-elem` |
+| Browser reports invalid hash | Used hex, wrong Base64, or missing `'sha256-...'` syntax | Compute binary digest, Base64-encode, and wrap in single quotes |
+| Script has hash in `script-src` yet still blocked | `script-src-elem` is configured separately | Put the hash in the directive governing script elements |
+| `onclick` blocked even though script block is allowed | Hash for script element does not automatically open event handlers | Use `addEventListener` inside trusted JS |
+| Works locally, fails in production | Minifier, CDN, template formatter, or actual response differs | Inspect final HTML; synchronize CSP with the build version |
+| Code valid in one CSP yet blocked | Multiple enforcing CSPs from app/proxy/CDN exist | Inspect all response headers and check every policy |
+| Script changes per request, hash unstable | Inline content holds dynamic data | Separate data from script or use per-response nonce with context-aware escaping |
+| Script runs despite Report-Only reporting violation | Report-Only does not block | Evaluate policy and promote to enforcement when ready |
+| Hash of external JS file fails to allow script load | Confused inline block hash with external file/SRI mechanics | Check `script-src`, URL, SRI, and `integrity` attributes per case |
+| CSP emitted on API, missing on HTML page | Frontend served by another origin | Place CSP on HTML responses, not only JSON responses |
 
-Khi chẩn đoán, ưu tiên kiểm tra **header và HTML cuối cùng trên browser**. Nếu server trả redirect đến login, hãy xem response HTML của trang đích. Nếu có nhiều `SecurityFilterChain`, kiểm tra chain nào phục vụ tài liệu. Cũng cần phân biệt lỗi CSP với CORS, CSRF, TLS, HTTP 404/500 và những lỗi JavaScript không liên quan tới CSP.
+When diagnosing, prioritize checking **the final headers and HTML in the browser**. If the server returns a redirect to login, inspect the target page's HTML response. If multiple `SecurityFilterChain` beans exist, check which chain serves the document. Also distinguish CSP errors from CORS, CSRF, TLS, HTTP 404/500, and non-CSP JavaScript bugs.
 
-### Những quyết định bảo mật không nên bỏ qua
+### Security Decisions Not to Overlook
 
-- Không thay hash bằng `'unsafe-inline'` chỉ để xóa lỗi, vì như vậy nhiều payload nội tuyến cũng có thể được phép.
-- Không gắn hash cho đoạn code được hình thành từ dữ liệu người dùng chưa được escape/sanitize; hành động đó cấp quyền cho nội dung có thể bị chèn.
-- Không giả định hash chỉ cấp phép ở một vị trí trong HTML. Quyền được xác định bởi nội dung khớp hash và ngữ cảnh directive.
-- Không mặc định mọi script từ cùng origin đều an toàn; nếu cho `'self'`, ứng dụng vẫn phải kiểm soát tệp có thể phục vụ ở origin đó.
-- Không để CSP header bị thay bằng chính sách cũ trong khi frontend đã deploy mã inline mới.
-- Không dùng CSP thay thế các phòng vệ HTTP khác: CSRF token, CORS, HSTS, cookie/session bảo mật, HTTP firewall và mã hóa đầu ra đều có vai trò riêng.
+- Do not replace a hash with `'unsafe-inline'` just to clear an error, as many inline payloads could also become permitted.
+- Do not generate a hash for code built from unescaped/unsanitized user data; doing so authorizes potentially injected content.
+- Do not assume a hash authorizes only one location in HTML. Permission is determined by matching content and directive context.
+- Do not assume every same-origin script is safe; when allowing `'self'`, the application must still control which files can be served from that origin.
+- Do not let the CSP header get replaced by an outdated policy while the frontend has already deployed new inline code.
+- Do not use CSP to replace other HTTP defenses: CSRF tokens, CORS, HSTS, secure cookies/sessions, HTTP firewall, and output encoding each serve their own role.
 
-## 13. Bài thực hành tổng hợp
+## 13. Capstone Practice Exercise
 
-**Bối cảnh:** Một trang Spring Boot có HTML render bằng Thymeleaf, một script khởi tạo giao diện và một khối CSS cố định. Đội phát triển muốn giữ chúng hoạt động mà không cho JavaScript nội tuyến tùy ý chạy.
+**Context:** A Spring Boot page renders HTML with Thymeleaf and has one UI-initialization script plus one static CSS block. The team wants to keep them working without allowing arbitrary inline JavaScript to run.
 
-1. Viết script `window.appReady = true;` và style `.notice{color:#b00020}` vào template trên một dòng, đúng như ở mục 5.
-2. Dùng OpenSSL hoặc `MessageDigest` của Java để tính SHA-256 Base64 của **nội dung bên trong thẻ**, không tính cả thẻ HTML.
-3. Dựng CSP có `script-src 'self' 'sha256-...'` và `style-src 'self' 'sha256-...'`, cộng với `object-src 'none'`, `base-uri 'self'` và các directive cần thiết cho ứng dụng.
-4. Cấu hình policy trong Spring Security Servlet, đọc header từ request HTML bằng MockMvc và trình duyệt.
-5. Chỉnh một ký tự của script mà không đổi hash để tái hiện vi phạm CSP; sau đó sửa digest cho đúng.
-6. Thử một inline event handler `onclick`, lý giải vì sao hash script block không cấp quyền cho handler và chuyển sang `addEventListener`.
-7. Viết cấu hình tương đương bằng `ServerHttpSecurity` cho WebFlux, so sánh HTTP header thực nhận.
-8. Thử bật Report-Only khi thay đổi một policy đang triển khai, phân loại vi phạm hợp lệ trước khi áp dụng thực thi.
-9. Đổi template thành inline script có nội dung thay đổi theo request và giải thích vì sao hash cố định không còn phù hợp; đề xuất nonce theo response hoặc đưa code ra file.
+1. Place the single-line script `window.appReady = true;` and style `.notice{color:#b00020}` in the template exactly as in Section 5.
+2. Use OpenSSL or Java `MessageDigest` to compute the Base64 SHA-256 of **the content inside the tags**, excluding the HTML tags themselves.
+3. Build a CSP containing `script-src 'self' 'sha256-...'` and `style-src 'self' 'sha256-...'`, plus `object-src 'none'`, `base-uri 'self'`, and other directives needed by the application.
+4. Configure the policy in Spring Security Servlet, and read the header from HTML requests via MockMvc and the browser.
+5. Change one character in the script without updating the hash to reproduce a CSP violation; then fix the digest.
+6. Test an inline `onclick` event handler, explain why the script block hash does not authorize the handler, and refactor to `addEventListener`.
+7. Write the equivalent configuration using `ServerHttpSecurity` for WebFlux and compare the actual received HTTP headers.
+8. Test enabling Report-Only when changing a deployed policy, triaging legitimate violations before enabling enforcement.
+9. Change the template to an inline script whose content varies per request and explain why a static hash no longer fits; propose per-response nonces or moving code to files.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. Vì sao hash được tính từ `<script>window.appReady = true;</script>` phải bỏ thẻ mở/đóng?
-2. SHA-256 digest ở dạng hex có thể được đưa nguyên vào `'sha256-...'` của CSP không?
-3. Một dòng script giống nhau về hành vi nhưng có newline/indent khác nhau sẽ được xử lý thế nào?
-4. Vì sao hash cho `<script>` không tự cấp phép cho `onclick` hoặc `javascript:` URL?
-5. Khi đã có `script-src-elem`, hash đặt trong `script-src` có luôn cấp phép cho inline script không?
-6. Điểm khác nhau chính giữa CSP hash, nonce và SRI là gì?
-7. Vì sao không nên tính hash từ script đã chứa nội dung người dùng vừa nhập rồi đưa ngay vào header CSP?
-8. Nếu HTML được phát từ CDN và API từ Spring Security, nơi nào phải xuất CSP của tài liệu?
-9. Khi sửa lỗi build khiến hash không khớp, vì sao thêm `'unsafe-inline'` không phải lựa chọn tốt?
+1. Why must the hash computed from `<script>window.appReady = true;</script>` exclude the opening/closing tags?
+2. Can a hex-encoded SHA-256 digest be placed as-is into CSP's `'sha256-...'`?
+3. How will a script line with identical behavior but different newlines/indentation be handled?
+4. Why does a hash for `<script>` not automatically authorize `onclick` or `javascript:` URLs?
+5. When `script-src-elem` is present, does a hash placed in `script-src` always authorize inline scripts?
+6. What is the main difference between CSP hashes, nonces, and SRI?
+7. Why should you never compute a hash over a script containing freshly submitted user input and immediately put it in the CSP header?
+8. If HTML is served from a CDN and APIs from Spring Security, where must the document's CSP be emitted?
+9. When fixing a build issue that causes a hash mismatch, why is adding `'unsafe-inline'` not a good choice?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**CSP hash phù hợp với script và style inline có nội dung cố định, đã được đánh giá là tin cậy.** Server khai báo digest Base64 trong directive phù hợp; trình duyệt so sánh với đúng nội dung inline của tài liệu. Chỉ một thay đổi whitespace hoặc code cũng có thể khiến digest không còn khớp. Hash **không phải secret**, không gắn với một vị trí DOM và không sửa lỗi HTML injection.
+**CSP hashes suit inline scripts and styles with static content vetted as trusted.** The server declares Base64 digests in the appropriate directive; the browser compares them against the document's exact inline content. Even a whitespace or code change can break digest matching. Hashes **are not secrets**, are not bound to a single DOM position, and do not fix HTML injection bugs.
 
-Trong Spring Security Servlet hoặc WebFlux, ứng dụng phải quản lý chuỗi directive và bảo đảm hash khớp HTML cuối cùng được phục vụ. Hãy ưu tiên đưa JS/CSS ra file ngoài khi hợp lý; dùng hash cho đoạn inline bất biến, nonce cho những đoạn cần cấp phép theo response và kiểm thử cả server lẫn trình duyệt. CSP là một lớp giảm thiểu rủi ro bên cạnh xử lý HTML an toàn, CSRF, CORS, HSTS, HTTP firewall và bảo vệ session.
+In Spring Security Servlet or WebFlux, the application must manage the directive string and ensure hashes match the final served HTML. Prefer moving JS/CSS to external files when practical; use hashes for immutable inline snippets, nonces for snippets requiring per-response authorization, and test both server and browser. CSP is one risk-mitigation layer alongside safe HTML handling, CSRF, CORS, HSTS, HTTP firewall, and session protection.

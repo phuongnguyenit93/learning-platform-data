@@ -1,24 +1,24 @@
-# Viết và chạy lệnh chào đầu tiên
+# Writing and Running Your First Greeting Command
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Trong bài này, chúng ta tạo một ứng dụng Spring Shell nhỏ có command `hello`. Khi người dùng gọi command, ứng dụng trả về lời chào và có thể nhận tên qua option `--name`.
+In this lesson, we create a small Spring Shell application with a `hello` command. When the user invokes the command, the application returns a greeting and can accept a name via the `--name` option.
 
-Sau khi hoàn thành, bạn sẽ biết cách:
+After completing this lesson, you will know how to:
 
-- Tạo project Spring Boot có Spring Shell.
-- Khai báo một command trong Spring-managed bean bằng annotation `@Command`.
-- Nhận option bằng `@Option` và đặt giá trị mặc định.
-- Khởi động shell, gọi command, xem trợ giúp và thoát khỏi phiên tương tác.
-- Chạy command ở chế độ non-interactive khi cần gọi từ script.
+- Create a Spring Boot project with Spring Shell.
+- Declare a command in a Spring-managed bean using the `@Command` annotation.
+- Accept options with `@Option` and set a default value.
+- Launch the shell, invoke a command, view help, and exit the interactive session.
+- Run a command in non-interactive mode when calling it from a script.
 
-Các ví dụ dùng API annotation của Spring Shell 4.x. Phiên bản này dùng `@Command`, `@Option` và `@Argument`; các annotation cũ `@ShellComponent`, `@ShellMethod` và `@ShellOption` thuộc mô hình trước đây và không còn được dùng trong 4.x.
+The examples use the Spring Shell 4.x annotation API. This version uses `@Command`, `@Option`, and `@Argument`; the older `@ShellComponent`, `@ShellMethod`, and `@ShellOption` annotations belong to the previous model and are no longer used in 4.x.
 
-## 2. Tạo project Spring Shell
+## 2. Creating a Spring Shell Project
 
-Cách nhanh nhất là tạo một project Spring Boot từ [Spring Initializr](https://start.spring.io/), chọn Java, Maven hoặc Gradle, chọn phiên bản Spring Boot tương thích và thêm dependency **Spring Shell**. Initializr sẽ sinh cấu hình build và lớp khởi động cho ứng dụng.
+The fastest approach is to create a Spring Boot project from [Spring Initializr](https://start.spring.io/), choose Java, Maven or Gradle, select a compatible Spring Boot version, and add the **Spring Shell** dependency. Initializr generates the build configuration and entry-point class for the application.
 
-Nếu project đã có sẵn, có thể thêm starter Spring Shell vào Maven:
+If you already have an existing project, you can add the Spring Shell starter in Maven:
 
 ~~~xml
 <dependency>
@@ -28,11 +28,11 @@ Nếu project đã có sẵn, có thể thêm starter Spring Shell vào Maven:
 </dependency>
 ~~~
 
-`spring-shell-starter` cung cấp các module cơ bản của Spring Shell và kéo theo `spring-boot-starter`. Nếu project sử dụng dependency management hoặc BOM của Spring Shell, hãy khai báo phiên bản tại BOM và bỏ phần `<version>` trong dependency để các module được quản lý đồng bộ.
+`spring-shell-starter` provides the core Spring Shell modules and pulls in `spring-boot-starter`. If your project uses Spring Shell's dependency management or BOM, declare the version in the BOM and omit `<version>` on the dependency so modules are managed consistently.
 
-Ví dụ này dùng Spring Shell 4.0.3 để minh họa API. Khi tạo project mới, hãy kiểm tra ma trận tương thích của phiên bản Spring Shell và Spring Boot được chọn; không ghép tùy ý các phiên bản khác major.
+This example uses Spring Shell 4.0.3 to demonstrate the API. When creating a new project, check the compatibility matrix for your chosen Spring Shell and Spring Boot versions; do not arbitrarily mix different major versions.
 
-Một cấu trúc package đơn giản có thể như sau:
+A simple package structure could look like this:
 
 ~~~text
 src/main/java
@@ -41,11 +41,11 @@ src/main/java
     └── GreetingCommands.java
 ~~~
 
-Đặt lớp command trong cùng package hoặc package con của lớp `@SpringBootApplication` để component scanning có thể tìm thấy bean.
+Place the command class in the same package as or a subpackage of the `@SpringBootApplication` class so component scanning can find the bean.
 
-## 3. Tạo lớp khởi động ứng dụng
+## 3. Creating the Application Entry Point
 
-Tạo lớp `GreetingApplication`:
+Create the `GreetingApplication` class:
 
 ~~~java
 package com.example.greetings;
@@ -62,13 +62,13 @@ public class GreetingApplication {
 }
 ~~~
 
-`@SpringBootApplication` bật cấu hình tự động và component scanning cho package hiện tại cùng các package con. `SpringApplication.run(...)` tạo Spring application context, khởi tạo các bean và kích hoạt cơ chế chạy shell do starter cấu hình.
+`@SpringBootApplication` enables auto-configuration and component scanning for the current package and its subpackages. `SpringApplication.run(...)` creates the Spring application context, initializes beans, and activates the shell runner configured by the starter.
 
-Trong ứng dụng Spring Boot với Spring Shell 4.x, command được khám phá tự động. Bạn không cần thêm `@EnableCommand` cho ví dụ này. Annotation đó được dùng khi tự cấu hình ứng dụng Spring không sử dụng Spring Boot.
+In a Spring Boot application with Spring Shell 4.x, commands are discovered automatically. You do not need to add `@EnableCommand` for this example. That annotation is used when configuring a Spring application manually without Spring Boot.
 
-## 4. Viết command `hello`
+## 4. Writing the `hello` Command
 
-Tạo lớp `GreetingCommands` trong cùng package:
+Create the `GreetingCommands` class in the same package:
 
 ~~~java
 package com.example.greetings;
@@ -82,167 +82,167 @@ public class GreetingCommands {
 
     @Command(
             name = "hello",
-            description = "Gửi lời chào đến một người",
+            description = "Send a greeting to a person",
             group = "Greetings",
-            help = "Hiển thị lời chào. Có thể truyền tên bằng --name hoặc -n.")
+            help = "Display a greeting. You can pass a name with --name or -n.")
     public String sayHello(
             @Option(
                     shortName = 'n',
                     longName = "name",
-                    description = "Tên người được chào",
+                    description = "Name of the person to greet",
                     defaultValue = "World") String name) {
         return "Hello " + name + "!";
     }
 }
 ~~~
 
-Phương thức `sayHello` được Spring Shell đăng ký thành command nhờ annotation `@Command`. Các thuộc tính chính:
+The `sayHello` method is registered as a command by Spring Shell thanks to the `@Command` annotation. Main attributes:
 
-| Khai báo | Ý nghĩa |
+| Declaration | Meaning |
 |---|---|
-| `@Component` | Đăng ký lớp `GreetingCommands` thành Spring bean để Spring Shell có thể khám phá phương thức command. |
-| `name = "hello"` | Tên mà người dùng nhập trong shell. |
-| `description` | Mô tả ngắn hiển thị trong danh sách trợ giúp. |
-| `group = "Greetings"` | Nhóm command trong phần trợ giúp. |
-| `help` | Hướng dẫn chi tiết hơn cho command. |
-| `@Option` | Khai báo dữ liệu có tên mà người dùng có thể truyền vào. |
-| `shortName = 'n'` | Bí danh ngắn của option, được gọi bằng `-n`. |
-| `longName = "name"` | Tên đầy đủ của option, được gọi bằng `--name`. |
-| `defaultValue = "World"` | Giá trị được dùng khi người gọi bỏ qua option. |
+| `@Component` | Registers the `GreetingCommands` class as a Spring bean so Spring Shell can discover command methods. |
+| `name = "hello"` | The name the user types in the shell. |
+| `description` | Short description shown in the help listing. |
+| `group = "Greetings"` | Command group in the help section. |
+| `help` | More detailed guidance for the command. |
+| `@Option` | Declares a named value the user can pass in. |
+| `shortName = 'n'` | Short alias of the option, invoked with `-n`. |
+| `longName = "name"` | Full name of the option, invoked with `--name`. |
+| `defaultValue = "World"` | Value used when the caller omits the option. |
 
-Phương thức trả về `String`. Spring Shell sẽ đưa giá trị trả về vào output của shell. Với command đơn giản, cách này giúp tập trung vào kết quả cần hiển thị mà không phải tự quản lý writer. Khi cần điều khiển output chi tiết hơn, có thể nhận `CommandContext` và sử dụng `outputWriter()`.
+The method returns a `String`. Spring Shell sends the returned value to the shell output. For simple commands, this lets you focus on the output content without managing a writer manually. When finer control over output is needed, you can accept `CommandContext` and use `outputWriter()`.
 
-## 5. Khởi động và gọi command trong shell tương tác
+## 5. Starting and Invoking the Command in the Interactive Shell
 
-Chạy ứng dụng từ thư mục project bằng Maven Wrapper trên Windows:
+Run the application from the project directory using the Maven Wrapper on Windows:
 
 ~~~powershell
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Trên macOS hoặc Linux:
+On macOS or Linux:
 
 ~~~bash
 ./mvnw spring-boot:run
 ~~~
 
-Khi ứng dụng khởi động xong, Spring Shell mở phiên tương tác và hiển thị dấu nhắc lệnh. Tùy terminal, dấu nhắc có thể có tên ứng dụng hoặc dạng `shell:>`.
+Once the application finishes starting up, Spring Shell opens an interactive session and displays a command prompt. Depending on the terminal, the prompt may show the application name or look like `shell:>`.
 
-Thử các lệnh sau:
+Try the following commands:
 
 ~~~text
 shell:>help
 ~~~
 
-Lệnh `help` hiển thị danh sách command có sẵn. Trong đó, nhóm `Greetings` sẽ có command `hello` cùng mô tả ngắn đã khai báo.
+The `help` command displays a list of available commands. Within it, the `Greetings` group will contain the `hello` command with the short description you declared.
 
-Gọi command không truyền tên:
+Invoke the command without passing a name:
 
 ~~~text
 shell:>hello
 Hello World!
 ~~~
 
-Kết quả dùng giá trị mặc định `World` vì option `--name` chưa được cung cấp.
+The output uses the default value `World` because the `--name` option was not provided.
 
-Truyền tên bằng option đầy đủ:
+Pass a name using the full option:
 
 ~~~text
 shell:>hello --name=Lan
 Hello Lan!
 ~~~
 
-Hoặc dùng tên ngắn:
+Or use the short name:
 
 ~~~text
 shell:>hello -n=Minh
 Hello Minh!
 ~~~
 
-Bạn cũng có thể yêu cầu trợ giúp riêng cho command:
+You can also request help specifically for the command:
 
 ~~~text
 shell:>help hello
 ~~~
 
-Phần trợ giúp cho biết mô tả, cú pháp và option mà command hỗ trợ. Đây là lý do nên đặt `description` và `help` có nội dung rõ ràng ngay từ khi khai báo command.
+The help output shows the description, syntax, and options supported by the command. This is why it is good practice to provide clear `description` and `help` text right when declaring a command.
 
-Khi muốn kết thúc phiên tương tác, nhập `exit` hoặc `quit` nếu các command built-in này được bật trong cấu hình mặc định của ứng dụng.
+When you want to end the interactive session, enter `exit` or `quit` if these built-in commands are enabled in the application's default configuration.
 
-## 6. Chạy command một lần từ script
+## 6. Running a Command Once from a Script
 
-Shell tương tác phù hợp khi người dùng muốn nhập nhiều lệnh liên tiếp. Với script hoặc pipeline, thường cần gọi một command, nhận kết quả rồi kết thúc tiến trình. Spring Shell 4.x mặc định chạy ở chế độ interactive; có thể chuyển sang chế độ non-interactive bằng cấu hình:
+An interactive shell is suitable when users want to enter multiple commands consecutively. For scripts or pipelines, you usually need to invoke a single command, receive the output, and exit the process. Spring Shell 4.x runs in interactive mode by default; you can switch to non-interactive mode with configuration:
 
 ~~~properties
 spring.shell.interactive.enabled=false
 ~~~
 
-Đặt thuộc tính trên trong `src/main/resources/application.properties`, sau đó đóng gói ứng dụng:
+Place that property in `src/main/resources/application.properties`, then package the application:
 
 ~~~powershell
 .\mvnw.cmd clean package
 ~~~
 
-Chạy command bằng cách truyền tên và option sau tên file JAR:
+Run the command by passing its name and options after the JAR filename:
 
 ~~~powershell
 java -jar target/greetings-0.0.1-SNAPSHOT.jar hello --name=Lan
 ~~~
 
-Ứng dụng thực hiện command `hello`, in lời chào rồi kết thúc. Tên file JAR thực tế phụ thuộc vào `artifactId` và `version` trong project của bạn; hãy thay `greetings-0.0.1-SNAPSHOT.jar` bằng tên file được tạo trong thư mục `target`.
+The application executes the `hello` command, prints the greeting, and exits. The actual JAR filename depends on your project's `artifactId` and `version`; replace `greetings-0.0.1-SNAPSHOT.jar` with the filename generated in the `target` directory.
 
-Nếu muốn quay lại phiên shell tương tác, bật lại thuộc tính:
+If you want to return to an interactive shell session, re-enable the property:
 
 ~~~properties
 spring.shell.interactive.enabled=true
 ~~~
 
-Chỉ nên chọn một chế độ chạy phù hợp với cách sử dụng của ứng dụng. Phiên tương tác phục vụ người dùng làm việc trực tiếp; chế độ non-interactive phù hợp với lệnh được gọi từ script, CI hoặc một tiến trình khác.
+Choose only the execution mode that matches how the application is used. An interactive session serves users working directly; non-interactive mode suits commands invoked from scripts, CI, or another process.
 
-## 7. Theo dõi luồng xử lý của command
+## 7. Tracing the Command Execution Flow
 
-Khi người dùng nhập `hello --name=Lan`, có thể hình dung các bước chính như sau:
+When the user enters `hello --name=Lan`, you can visualize the main steps as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng nhập hello --name=Lan] --> B[Shell nhận dòng lệnh]
-    B --> C[Phân tích tên command và option]
-    C --> D[Tra cứu command hello]
-    D --> E[Chuyển giá trị Lan vào tham số name]
-    E --> F[Thực thi sayHello]
-    F --> G[Trả về Hello Lan!]
-    G --> H[Shell hiển thị kết quả]
+    A[User enters hello --name=Lan] --> B[Shell reads the command line]
+    B --> C[Parse command name and options]
+    C --> D[Look up command hello]
+    D --> E[Pass value Lan into parameter name]
+    E --> F[Execute sayHello]
+    F --> G[Return Hello Lan!]
+    G --> H[Shell displays output]
 ~~~
 
-Spring Shell xử lý việc nhận dòng lệnh, tìm command và ánh xạ option vào tham số phương thức. Mã ứng dụng chỉ cần tập trung vào phần tạo lời chào. Khi option không được truyền, giá trị mặc định đã khai báo được đưa vào tham số `name`.
+Spring Shell handles reading the command line, finding the command, and mapping options to method parameters. Your application code only needs to focus on producing the greeting. When the option is omitted, the declared default value is passed into the `name` parameter.
 
-## 8. Những lỗi thường gặp
+## 8. Common Errors
 
-**Command không xuất hiện trong `help`:** kiểm tra lớp command có được đánh dấu `@Component` hoặc một stereotype Spring phù hợp không; kiểm tra lớp có nằm trong phạm vi component scanning của `@SpringBootApplication` không. Nếu package command nằm ngoài cây package của lớp khởi động, hãy điều chỉnh package hoặc cấu hình scan phù hợp.
+**Command does not appear in `help`:** check whether the command class is annotated with `@Component` or an appropriate Spring stereotype; check whether the class lies within the component scanning scope of `@SpringBootApplication`. If the command package lies outside the entry-point class's package tree, adjust the package or scanning configuration accordingly.
 
-**Không tìm thấy annotation:** xác nhận dependency là Spring Shell 4.x và import đúng package `org.springframework.shell.core.command.annotation`. Không dùng import `org.springframework.shell.standard.ShellMethod` hay `ShellComponent` của mô hình cũ.
+**Annotation not found:** confirm the dependency is Spring Shell 4.x and import from the `org.springframework.shell.core.command.annotation` package. Do not import `org.springframework.shell.standard.ShellMethod` or `ShellComponent` from the older model.
 
-**Tên option không khớp:** giá trị trong `longName` được gọi bằng hai dấu gạch ngang, ví dụ `--name`; giá trị trong `shortName` được gọi bằng một dấu gạch ngang, ví dụ `-n`.
+**Option name mismatch:** the value in `longName` is invoked with two hyphens, such as `--name`; the value in `shortName` is invoked with a single hyphen, such as `-n`.
 
-**Không thấy output dù command đã chạy:** với phương thức trả về `String`, kiểm tra phương thức có trả về nội dung mong muốn không. Nếu command dùng `CommandContext`, hãy ghi qua `commandContext.outputWriter()` và flush writer khi cần.
+**No output even though the command ran:** for methods returning `String`, verify the method returns the expected content. If the command uses `CommandContext`, write via `commandContext.outputWriter()` and flush the writer when necessary.
 
-**Ứng dụng ở lại terminal chờ nhập lệnh:** đây là hành vi bình thường khi interactive mode được bật. Nếu command cần chạy một lần từ script, hãy cấu hình `spring.shell.interactive.enabled=false` và truyền command qua tham số khởi chạy.
+**Application stays in the terminal waiting for input:** this is normal behavior when interactive mode is enabled. If the command needs to run once from a script, configure `spring.shell.interactive.enabled=false` and pass the command via startup arguments.
 
-**Tác vụ kiểm thử bị treo:** khi kiểm thử ứng dụng Spring Shell bằng cách khởi tạo toàn bộ Spring Boot context, runner tương tác có thể chờ đầu vào terminal. Với kiểm thử non-interactive, cấu hình `spring.shell.interactive.enabled=false` và truyền command cần kiểm tra qua tham số test; với kiểm thử command riêng, ưu tiên các tiện ích kiểm thử của Spring Shell.
+**Test task hangs:** when testing a Spring Shell application by initializing the full Spring Boot context, the interactive runner may wait for terminal input. For non-interactive tests, configure `spring.shell.interactive.enabled=false` and pass the command under test via test arguments; for testing individual commands, prefer Spring Shell's testing utilities.
 
-## 9. Bài tập thực hành
+## 9. Hands-On Exercises
 
-1. Đổi giá trị mặc định của `name` từ `World` thành tên của bạn. Gọi `hello` mà không truyền option và quan sát kết quả.
-2. Thay đổi `description` và `help`, sau đó chạy `help` và `help hello` để kiểm tra nội dung trợ giúp.
-3. Thêm một command `goodbye` trả về lời tạm biệt và đặt nó trong nhóm `Greetings`.
-4. Chạy `hello --name=Lan` ở chế độ interactive, sau đó chuyển sang non-interactive và gọi cùng command từ terminal.
-5. Thử bỏ `@Component` khỏi lớp command để quan sát command biến mất khỏi danh sách trợ giúp; khôi phục annotation sau khi hoàn thành.
+1. Change the default value of `name` from `World` to your own name. Invoke `hello` without passing any options and observe the result.
+2. Modify `description` and `help`, then run `help` and `help hello` to check the help content.
+3. Add a `goodbye` command that returns a farewell message and place it in the `Greetings` group.
+4. Run `hello --name=Lan` in interactive mode, then switch to non-interactive mode and invoke the same command from the terminal.
+5. Try removing `@Component` from the command class to observe the command disappearing from the help list; restore the annotation when finished.
 
-## Kết luận
+## Conclusion
 
-Một command Spring Shell 4.x đầu tiên có thể được tạo bằng cách đặt `@Command` trên một phương thức trong Spring bean. `@Option` ánh xạ giá trị người dùng nhập vào tham số Java, còn giá trị trả về của phương thức được hiển thị trong shell. Khi chạy với Spring Boot, starter khởi tạo shell và tự khám phá command. Từ ví dụ `hello`, bạn đã có nền tảng để bổ sung đối số, validation, trợ giúp, completion và các thao tác nghiệp vụ trong những bài tiếp theo.
+Your first Spring Shell 4.x command can be created by placing `@Command` on a method inside a Spring bean. `@Option` maps user-supplied values to Java parameters, while the method's return value is displayed in the shell. When running with Spring Boot, the starter initializes the shell and discovers commands automatically. Starting from this `hello` example, you have the foundation to add arguments, validation, help, completion, and business operations in subsequent lessons.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.x – Getting Started](https://docs.spring.io/spring-shell/reference/getting-started.html)
 - [Spring Shell 4.x – Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html)

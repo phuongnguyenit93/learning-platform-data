@@ -1,27 +1,27 @@
-# Mock OAuth2AuthorizedClientManager khi cần cô lập việc cấp token
+# Mocking OAuth2AuthorizedClientManager When Token Issuance Needs Isolation
 
-## 1. Bài toán và kết quả cần đạt
+## 1. Problem and Desired Outcome
 
-Giả sử ứng dụng Spring Boot nhận yêu cầu đọc danh mục hàng hóa, sau đó gọi một API đối tác được bảo vệ bằng OAuth2. Ứng dụng sử dụng grant `client_credentials` để nhận access token, gắn token vào header `Authorization: Bearer ...` và gửi request đi. Trong môi trường production, việc cấp token có thể liên quan đến mạng, client secret, bộ nhớ lưu token, thời hạn hiệu lực và cấu hình của authorization server.
+Suppose a Spring Boot application receives a request to read a product catalog, then calls a partner API protected by OAuth2. The application uses the `client_credentials` grant to obtain an access token, attaches the token to an `Authorization: Bearer ...` header, and sends the request. In production, token issuance can involve networking, client secrets, token storage, expiration windows, and authorization server configuration.
 
-Khi kiểm thử logic của ứng dụng, không phải bài test nào cũng cần gọi authorization server. Ví dụ, muốn chứng minh rằng endpoint của ứng dụng gửi đúng bearer token đến API đối tác và xử lý phản hồi đúng, ta nên **mock `OAuth2AuthorizedClientManager` để cô lập việc cấp token**, sau đó kiểm tra HTTP outbound bằng một server giả hoặc request interceptor có kiểm soát.
+When testing application logic, not every test needs to call an authorization server. For instance, to prove that an application endpoint sends the expected bearer token to the partner API and handles the response properly, you should **mock `OAuth2AuthorizedClientManager` to isolate token issuance**, then verify outbound HTTP using a mock server or controlled request interceptor.
 
-Trong module **SPRING_SECURITY_TESTING**, mục tiêu lớn là kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive. Bài này tập trung vào **OAuth2 Client gọi API outbound** và cách kết hợp Mockito, MockMvc hoặc WebTestClient để tránh nhầm nó với xác thực request inbound.
+In the **SPRING_SECURITY_TESTING** module, the broader goal is verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive stacks. This lesson focuses on an **OAuth2 Client calling outbound APIs** and how to combine Mockito, MockMvc, or WebTestClient so it is not confused with inbound request authentication.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vai trò của `OAuth2AuthorizedClientManager`, `OAuth2AuthorizeRequest` và `OAuth2AuthorizedClient`.
-2. Chọn đúng trường hợp cần mock manager và trường hợp cần kiểm thử cấp/refresh token thực sự.
-3. Tạo fixture OAuth2 client với access token giả, ổn định, không cần IdP.
-4. Dùng Mockito kiểm tra registration ID, principal, trạng thái thành công, `null` và exception.
-5. Kiểm chứng bearer token xuất hiện trong request HTTP outbound bằng `MockRestServiceServer`; tách kiểm thử inbound HTTP khỏi outbound OAuth2.
-6. Áp dụng nguyên tắc tương tự cho `ReactiveOAuth2AuthorizedClientManager` và `WebClient`.
+1. Describe the roles of `OAuth2AuthorizedClientManager`, `OAuth2AuthorizeRequest`, and `OAuth2AuthorizedClient`.
+2. Choose properly between mocking the manager and testing real token issuance/refresh.
+3. Create an OAuth2 client fixture with a stable, mock access token without needing an IdP.
+4. Use Mockito to verify registration ID, principal, success states, `null`, and exceptions.
+5. Verify that the bearer token appears in outbound HTTP requests using `MockRestServiceServer`; separate inbound HTTP testing from outbound OAuth2.
+6. Apply the same pattern to `ReactiveOAuth2AuthorizedClientManager` and `WebClient`.
 
-## 2. OAuth2 Client Manager thực hiện công việc gì?
+## 2. What Does the OAuth2 Client Manager Do?
 
-`OAuth2AuthorizedClientManager` là điểm điều phối authorization cho một ứng dụng **OAuth2 Client** chạy trên Servlet. Nó phối hợp `ClientRegistration`, principal, `OAuth2AuthorizedClientProvider` và kho lưu trữ để lấy lại authorized client đã có hoặc thực hiện authorization khi cần. Tùy grant và cấu hình, quá trình có thể sử dụng access token hiện có, cấp token mới hoặc refresh token.
+`OAuth2AuthorizedClientManager` is the authorization orchestration point for an **OAuth2 Client** application running on Servlet. It coordinates `ClientRegistration`, the principal, `OAuth2AuthorizedClientProvider`, and storage to retrieve an existing authorized client or perform authorization when needed. Depending on the grant and configuration, this process may reuse an existing access token, issue a new token, or refresh a token.
 
-Đầu vào và đầu ra cốt lõi:
+Core input and output:
 
 ```java
 OAuth2AuthorizeRequest request =
@@ -32,58 +32,58 @@ OAuth2AuthorizeRequest request =
 OAuth2AuthorizedClient authorizedClient = manager.authorize(request);
 ```
 
-| Đối tượng | Vai trò | Dữ liệu quan trọng |
+| Object | Role | Key Data |
 | --- | --- | --- |
-| `ClientRegistration` | Cấu hình OAuth2 client | `registrationId`, `clientId`, grant type, token URI, scopes |
-| `OAuth2AuthorizeRequest` | Yêu cầu cấp/tìm authorized client | Registration ID hoặc authorized client, principal, attributes |
-| `OAuth2AuthorizedClientManager` | Thực hiện/điều phối authorization | `authorize(request)` |
-| `OAuth2AuthorizedClient` | Kết quả authorization cho một client và principal | Client registration, principal name, access token, có thể có refresh token |
-| `OAuth2AccessToken` | Credential dùng gọi resource server | Token type, value, thời gian cấp/hết hạn, scopes |
-| `OAuth2AuthorizedClientRepository` / `OAuth2AuthorizedClientService` | Lưu/đọc authorized clients theo bối cảnh triển khai | Client registration ID và principal |
+| `ClientRegistration` | OAuth2 client configuration | `registrationId`, `clientId`, grant type, token URI, scopes |
+| `OAuth2AuthorizeRequest` | Request to issue/find an authorized client | Registration ID or authorized client, principal, attributes |
+| `OAuth2AuthorizedClientManager` | Performs/coordinates authorization | `authorize(request)` |
+| `OAuth2AuthorizedClient` | Authorization result for a client and principal | Client registration, principal name, access token, optional refresh token |
+| `OAuth2AccessToken` | Credential used to call a resource server | Token type, value, issued/expires timestamps, scopes |
+| `OAuth2AuthorizedClientRepository` / `OAuth2AuthorizedClientService` | Saves/reads authorized clients per deployment context | Client registration ID and principal |
 
-Hai trường hợp kết quả cần nhớ:
+Two outcome cases to keep in mind:
 
-- `authorize(request)` **trả về một `OAuth2AuthorizedClient`** khi đã có thông tin authorization phù hợp.
-- `authorize(request)` **có thể trả về `null`** khi không thể authorization theo provider/configuration, hoặc ném `OAuth2AuthorizationException` khi có lỗi OAuth2. Ứng dụng phải xử lý cả hai đường đi; đừng dereference `getAccessToken()` khi chưa kiểm tra kết quả.
+- `authorize(request)` **returns an `OAuth2AuthorizedClient`** when suitable authorization data is available.
+- `authorize(request)` **may return `null`** when authorization cannot be performed under the provider/configuration, or throw `OAuth2AuthorizationException` when an OAuth2 error occurs. The application must handle both paths; never dereference `getAccessToken()` before checking the result.
 
-### 2.1. Luồng phụ thuộc khi chạy thật và khi mock
+### 2.1. Dependency flow when live vs. when mocked
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng: cần gọi API đối tác"] --> B["OAuth2AuthorizeRequest"]
+    A["Application: needs to call partner API"] --> B["OAuth2AuthorizeRequest"]
     B --> C["OAuth2AuthorizedClientManager"]
-    C --> D{"Lấy token bằng cách nào?"}
-    D --> E["Đọc token lưu trữ"]
+    C --> D{"How is the token obtained?"}
+    D --> E["Read stored token"]
     D --> F["Token endpoint / Refresh token"]
     E --> G["OAuth2AuthorizedClient"]
     F --> G
-    G --> H["HTTP outbound: Bearer access token"]
-    H --> I["Resource server đối tác"]
-    M["Mockito stub"] -. "Trong unit test thay C–G" .-> G
+    G --> H["Outbound HTTP: Bearer access token"]
+    H --> I["Partner resource server"]
+    M["Mockito stub"] -. "In unit tests, replaces C–G" .-> G
 ```
 
-Mock manager tạo ranh giới kiểm thử ở chỗ ứng dụng *nhận token*. Khi trả về một `OAuth2AuthorizedClient` đã dựng sẵn, test không gọi token endpoint, không kiểm tra client secret và không chạy thuật toán refresh token của manager thật. Nhờ đó lỗi HTTP downstream có thể được chẩn đoán độc lập với lỗi Identity Provider.
+Mocking the manager sets the test boundary at the point where the application *receives a token*. When returning a pre-built `OAuth2AuthorizedClient`, the test does not call a token endpoint, does not check the client secret, and does not run the real manager's refresh token algorithm. As a result, downstream HTTP errors can be diagnosed independently from Identity Provider errors.
 
-## 3. Khi nào nên mock, khi nào phải dùng manager thật?
+## 3. When to Mock, and When to Use the Real Manager?
 
-| Mục tiêu kiểm thử | Mock manager? | Cách kiểm chứng |
+| Testing Goal | Mock Manager? | How to Verify |
 | --- | --- | --- |
-| Service chọn đúng `clientRegistrationId` | Có | `ArgumentCaptor<OAuth2AuthorizeRequest>` |
-| Service chọn đúng principal và tenant | Có | Kiểm tra `getPrincipal().getName()` và attributes |
-| Service gắn đúng bearer token vào HTTP outbound | Có | Mock manager + `MockRestServiceServer` hoặc mock `ExchangeFunction` |
-| Service xử lý thiếu authorized client | Có | `authorize(...)` trả `null` |
-| Service xử lý OAuth2 provider lỗi | Có | `authorize(...)` ném exception |
-| Authorization server có trả token hợp lệ | Không | HTTP integration với authorization server giả/kiểm soát được |
-| Token được cache hoặc refresh đúng thời điểm | Không | Manager/provider thật, token store và thời gian có kiểm soát |
-| Sai client secret hoặc token URI | Không | Kiểm thử cấu hình cùng token endpoint giả |
-| Scope trong response được ghi nhận đúng | Không chỉ dựa vào mock | Kiểm thử OAuth2 client provider xử lý token response thật |
-| Endpoint inbound yêu cầu user/JWT hợp lệ | Tùy mục tiêu | `MockMvc`, `@WithMockUser`, `jwt()` hoặc WebTestClient |
+| Service selects the right `clientRegistrationId` | Yes | `ArgumentCaptor<OAuth2AuthorizeRequest>` |
+| Service selects the right principal and tenant | Yes | Check `getPrincipal().getName()` and attributes |
+| Service attaches the right bearer token to outbound HTTP | Yes | Mock manager + `MockRestServiceServer` or mock `ExchangeFunction` |
+| Service handles missing authorized client | Yes | `authorize(...)` returns `null` |
+| Service handles OAuth2 provider failure | Yes | `authorize(...)` throws exception |
+| Authorization server returns a valid token | No | HTTP integration with a mock/controlled authorization server |
+| Token is cached or refreshed at the right time | No | Real manager/provider, token store, and controlled time |
+| Wrong client secret or token URI | No | Configuration test with a mock token endpoint |
+| Scopes in response are recorded accurately | Not via mock alone | Test OAuth2 client provider handling a real token response |
+| Inbound endpoint requires valid user/JWT | Depends on goal | `MockMvc`, `@WithMockUser`, `jwt()`, or `WebTestClient` |
 
-**Nguyên tắc lựa chọn:** mock những phụ thuộc không thuộc hành vi đang kiểm tra. Nếu hành vi cần chứng minh chính là cơ chế **cấp token**, hãy chạy manager/provider thật với một token endpoint được kiểm soát. Nếu hành vi cần chứng minh là **ứng dụng sử dụng token**, mock manager là lựa chọn gọn và có tính quyết định.
+**Selection principle:** mock dependencies that are outside the behavior under test. If the behavior you need to prove is the **token issuance** mechanism itself, run a real manager/provider against a controlled token endpoint. If the behavior you need to prove is **how the application uses a token**, mocking the manager is clean and deterministic.
 
-## 4. Ví dụ service dùng OAuth2AuthorizedClientManager
+## 4. Example Service Using OAuth2AuthorizedClientManager
 
-Để các ví dụ có thể áp dụng thực tế, ta xây một client đơn giản gọi API danh mục bên ngoài. Phần code sử dụng `RestClient` của Spring Framework 6.1+ (Spring Boot 3.2+); ở dự án dùng phiên bản cũ hơn, có thể dùng `RestTemplate` hoặc `WebClient` với cùng ý tưởng.
+To keep examples practical, let's build a simple client calling an external catalog API. The code uses Spring Framework 6.1+ (Spring Boot 3.2+) `RestClient`; on older versions, `RestTemplate` or `WebClient` follows the same idea.
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -128,13 +128,13 @@ public final class CatalogGateway {
 }
 ```
 
-Trong ví dụ này, `principal("catalog-job")` là **tên principal kỹ thuật ổn định** dành cho luồng service-to-service sử dụng `client_credentials`. Nó góp phần xác định khóa lưu authorized client. Một ứng dụng thực hiện **delegated authorization** thay mặt người dùng phải truyền principal của người dùng phù hợp, không tái sử dụng máy móc `"catalog-job"` cho mọi request.
+In this example, `principal("catalog-job")` is a **stable technical principal name** for a service-to-service flow using `client_credentials`. It helps form the storage key for the authorized client. An application performing **delegated authorization** on behalf of a user must pass that user's appropriate principal, rather than mechanically reusing `"catalog-job"` for every request.
 
-Ta cố ý inject `OAuth2AuthorizedClientManager` và `RestClient` qua constructor. Nhờ vậy, bài test có thể thay manager bằng Mockito, còn HTTP request được một mock server ghi nhận. Đây là cách kiểm tra kết quả thực tế ở biên HTTP mà vẫn không cần kết nối IdP hoặc API đối tác.
+We intentionally inject `OAuth2AuthorizedClientManager` and `RestClient` via constructor. That lets tests replace the manager with Mockito while HTTP requests are recorded by a mock server. This checks actual outcomes at the HTTP boundary without contacting an IdP or partner API.
 
-### 4.1. Cấu hình manager thực sự cho tác vụ nền
+### 4.1. Configuring a real manager for background jobs
 
-Khi chạy ngoài request Servlet, chẳng hạn scheduled job, bean thường dùng là `AuthorizedClientServiceOAuth2AuthorizedClientManager` cùng `OAuth2AuthorizedClientService`:
+When running outside a Servlet request, such as a scheduled job, the bean typically used is `AuthorizedClientServiceOAuth2AuthorizedClientManager` with `OAuth2AuthorizedClientService`:
 
 ```java
 @Bean
@@ -154,11 +154,11 @@ OAuth2AuthorizedClientManager catalogAuthorizedClientManager(
 }
 ```
 
-Đối với request Servlet có bối cảnh HTTP, `DefaultOAuth2AuthorizedClientManager` thường dùng `OAuth2AuthorizedClientRepository`. Đối với job phía server không có `HttpServletRequest`, service manager ở trên giúp tránh phụ thuộc vào request hiện hành. Mẫu này chỉ thiết lập grant `client_credentials`; muốn hỗ trợ grant khác phải cấu hình provider tương ứng với quy trình OAuth2 mà ứng dụng thực sự sử dụng.
+For Servlet requests with an HTTP context, `DefaultOAuth2AuthorizedClientManager` typically uses `OAuth2AuthorizedClientRepository`. For server-side jobs without an `HttpServletRequest`, the service manager above avoids depending on a current request. This template configures only the `client_credentials` grant; to support other grants, configure the providers matching the OAuth2 flow the application actually uses.
 
-## 5. Dựng OAuth2AuthorizedClient giả đúng kiểu
+## 5. Building a Properly Typed Mock OAuth2AuthorizedClient
 
-`OAuth2AuthorizedClientManager.authorize(...)` trả về **`OAuth2AuthorizedClient`**, vì vậy không thể thay bằng một chuỗi token thô hay `OAuth2AccessTokenResponse`. Fixture nên chứa `ClientRegistration`, tên principal và `OAuth2AccessToken` có thời hạn hợp lệ cho test.
+`OAuth2AuthorizedClientManager.authorize(...)` returns an **`OAuth2AuthorizedClient`**, so it cannot be substituted with a raw token string or an `OAuth2AccessTokenResponse`. The fixture should include a `ClientRegistration`, principal name, and an `OAuth2AccessToken` with a valid test lifetime.
 
 ```java
 import java.time.Instant;
@@ -203,21 +203,21 @@ public final class OAuth2Fixtures {
 }
 ```
 
-Thời điểm trong fixture minh họa chỉ có tác dụng dựng đối tượng. Với một test phụ thuộc `expiresAt` theo thời gian thực, hãy dùng `Clock` kiểm soát được hoặc tạo `Instant.now().plusSeconds(...)`; không giả định một ngày cố định trong fixture luôn còn hạn tại thời điểm chạy test.
+Timestamps in the illustrative fixture only serve to construct the object. For tests that depend on `expiresAt` relative to wall-clock time, use a controllable `Clock` or `Instant.now().plusSeconds(...)`; do not assume a fixed date in a fixture will always remain unexpired when tests run.
 
-Tại đây không có yêu cầu token phải có chữ ký JWT. Với `client_credentials`, access token được trả về từ token endpoint có thể là **opaque token** hoặc JWT tùy IdP. OAuth2 Client chỉ cần truyền token phù hợp tới resource server; một unit test sử dụng bearer string giả là đủ để kiểm tra việc gắn header.
+There is no requirement here for the token to have a JWT signature. With `client_credentials`, the access token returned by the token endpoint may be an **opaque token** or a JWT depending on the IdP. The OAuth2 Client just passes the token to the resource server; a unit test using a dummy bearer string is sufficient to verify header attachment.
 
-**Đừng đưa token thật, client secret thật hoặc thông tin người dùng thật vào fixture và log.** Giá trị `test-access-token-for-catalog` là dữ liệu giả hoàn toàn.
+**Never place real tokens, real client secrets, or real user information into fixtures or logs.** The value `test-access-token-for-catalog` is completely synthetic data.
 
-## 6. Unit test thành công: Mock manager, kiểm tra HTTP outbound
+## 6. Passing Unit Test: Mock Manager, Verify Outbound HTTP
 
-Test sau dùng:
+The following test uses:
 
-- **Mockito** để stub `authorize(...)` và bắt `OAuth2AuthorizeRequest`.
-- **`MockRestServiceServer`** để quan sát request từ `RestClient` mà không gửi dữ liệu ra mạng.
-- **AssertJ** để kiểm tra kết quả business và các tham số authorization.
+- **Mockito** to stub `authorize(...)` and capture `OAuth2AuthorizeRequest`.
+- **`MockRestServiceServer`** to observe requests from `RestClient` without sending data over the network.
+- **AssertJ** to verify business results and authorization parameters.
 
-Ví dụ có thể đặt trong cùng test package với `CatalogGateway` và `OAuth2Fixtures` ở trên:
+This example can live in the same test package as `CatalogGateway` and `OAuth2Fixtures` above:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -288,26 +288,26 @@ class CatalogGatewayTest {
 }
 ```
 
-Test này kiểm chứng được **ba hợp đồng**:
+This test verifies **three contracts**:
 
-1. `CatalogGateway` gọi đúng manager để lấy authorized client cho registration `catalog`.
-2. Service truyền đúng principal `catalog-job`, tránh lấy token theo một danh tính không mong muốn.
-3. HTTP outbound đến `/items` có header `Authorization: Bearer test-access-token-for-catalog` và xử lý response như mong đợi.
+1. `CatalogGateway` calls the manager to obtain an authorized client for the `catalog` registration.
+2. The service passes the expected principal `catalog-job`, avoiding fetching a token under an unintended identity.
+3. The outbound HTTP request to `/items` carries the `Authorization: Bearer test-access-token-for-catalog` header and handles the response as expected.
 
-`MockRestServiceServer` kiểm tra request ở tầng HTTP client, **không cần token endpoint hoạt động**. Đây là bằng chứng mạnh hơn việc chỉ gọi `verify(manager).authorize(...)`, vì request cuối cùng có thể vô tình bỏ quên header hoặc gắn sai token dù manager đã trả về đúng dữ liệu.
+`MockRestServiceServer` inspects the request at the HTTP client layer **without needing a live token endpoint**. This is stronger evidence than only calling `verify(manager).authorize(...)`, because the final request might accidentally omit the header or attach the wrong token even after the manager returned the right data.
 
-Nếu ứng dụng dùng `WebClient` thay `RestClient`, có thể dùng một `ExchangeFunction` giả để quan sát `ClientRequest`. Nếu sử dụng `ServletOAuth2AuthorizedClientExchangeFilterFunction`, có thể inject manager giả trực tiếp vào filter function; vẫn cần test request HTTP outbound và các thuộc tính của `OAuth2AuthorizeRequest` trong bối cảnh servlet thích hợp.
+If the application uses `WebClient` instead of `RestClient`, you can use a mock `ExchangeFunction` to observe `ClientRequest`. If using `ServletOAuth2AuthorizedClientExchangeFilterFunction`, you can inject the mock manager directly into the filter function; still verify the outbound HTTP request and `OAuth2AuthorizeRequest` properties in the appropriate servlet context.
 
-## 7. Kiểm thử thất bại: manager trả null hoặc ném lỗi
+## 7. Failure Testing: Manager Returns null or Throws
 
-Không được viết:
+Never write:
 
 ```java
 String token = manager.authorize(request)
-    .getAccessToken().getTokenValue(); // Có thể NullPointerException.
+    .getAccessToken().getTokenValue(); // May throw NullPointerException.
 ```
 
-Ngược lại, service ở mục 4 từ chối tiếp tục nếu `authorize(...)` không trả về authorized client. Dưới đây là hai ca không cần tạo network expectation:
+Instead, the service in section 4 refuses to proceed if `authorize(...)` does not return an authorized client. Below are two cases requiring no network expectations:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -356,13 +356,13 @@ class CatalogGatewayFailureTest {
 }
 ```
 
-Vì `CatalogGateway` lấy token **trước** khi gọi HTTP, hai test này không tạo request mạng. Khi hệ thống có mapping exception thành HTTP status tại controller, hãy viết thêm test MockMvc để kiểm tra response theo policy: ví dụ trả 502/503 cho lỗi phụ thuộc authorization server, hoặc một mã lỗi nội bộ đã chuẩn hóa. Không đẩy raw `client_secret`, `access_token` hay thông tin token endpoint vào response công khai.
+Because `CatalogGateway` obtains the token **before** making the HTTP call, these two tests create no network requests. When the system maps exceptions to HTTP statuses in a controller, add MockMvc tests to verify the response follows policy: for example, returning 502/503 for an authorization server dependency failure, or a standardized internal error code. Never expose raw `client_secret`, `access_token`, or token endpoint details in public responses.
 
-Chú ý: `null` không đồng nghĩa duy nhất với “token hết hạn”. Với manager thật, giá trị đó có thể xuất hiện khi provider không thể thực hiện authorization theo grant/configuration. Test nên mô tả **hành vi ứng dụng trước kết quả null**, không tự suy ra nguyên nhân cụ thể mà test không thiết lập.
+Note: `null` does not uniquely mean "token expired". With a real manager, it can occur when a provider cannot perform authorization for the given grant/configuration. Tests should describe **how the application behaves on a null result**, rather than inferring a specific cause the test did not set up.
 
-## 8. Captor chính xác hơn: registration ID, principal và attributes
+## 8. More Precise Captor: Registration ID, Principal, and Attributes
 
-`OAuth2AuthorizeRequest` không chỉ chứa registration ID. Một số flow truyền attributes bổ sung để phục vụ các authorized client providers hoặc custom context:
+`OAuth2AuthorizeRequest` carries more than just the registration ID. Some flows pass extra attributes for authorized client providers or custom contexts:
 
 ```java
 OAuth2AuthorizeRequest request =
@@ -372,7 +372,7 @@ OAuth2AuthorizeRequest request =
         .build();
 ```
 
-Trong test, có thể dùng `ArgumentCaptor` như mục 6 để assert:
+In a test, you can use `ArgumentCaptor` as in section 6 to assert:
 
 ```java
 OAuth2AuthorizeRequest actual = captured.getValue();
@@ -382,24 +382,24 @@ assertThat(actual.getPrincipal().getName()).isEqualTo("catalog-job");
 assertThat(actual.getAttributes()).containsEntry("tenant", "tenant-a");
 ```
 
-Đây chỉ là ví dụ khi ứng dụng đã **thực sự xây request có tenant**. Trường `tenant` không phải thuộc tính chuẩn mà mọi manager tự hiểu; để ảnh hưởng việc chọn client/credentials, custom provider hoặc logic ứng dụng phải xử lý attribute đó. Một test chỉ thêm `.attribute("tenant", ...)` không chứng minh quyền truy cập đã được giới hạn theo tenant.
+This only applies when the application **actually builds requests with a tenant**. The `tenant` field is not a standard attribute automatically understood by every manager; to affect client/credential selection, a custom provider or application logic must handle that attribute. A test that merely adds `.attribute("tenant", ...)` does not prove access is tenant-isolated.
 
-Với hệ thống đa client, nên có các ca:
+In multi-client systems, cover cases such as:
 
-| Ngữ cảnh | Registration/principal mong đợi | Điều cần bảo vệ |
+| Context | Expected Registration/Principal | What Must Be Protected |
 | --- | --- | --- |
-| Gọi catalog API | `catalog` + `catalog-job` | Không lấy token của client khác |
-| Gọi billing API | `billing` + `billing-job` | Mỗi client dùng scopes và credentials riêng |
-| Gọi thay mặt Alice | Registration hợp lệ + principal của Alice | Không tái sử dụng authorized client của Bob |
-| Gọi thay mặt tenant A | Registration/principal/attributes theo hợp đồng của A | Không đọc nhầm token hoặc quyền của tenant B |
+| Calling catalog API | `catalog` + `catalog-job` | Do not pick up another client's token |
+| Calling billing API | `billing` + `billing-job` | Each client uses its own scopes and credentials |
+| Calling on behalf of Alice | Valid registration + Alice's principal | Do not reuse Bob's authorized client |
+| Calling on behalf of tenant A | Registration/principal/attributes per A's contract | Do not read tenant B's token or permissions by mistake |
 
-Một lỗi khó phát hiện là dùng `principal("anonymous")` hoặc cùng một tên principal cho các request thật sự cần token riêng theo người dùng. Khi sử dụng `OAuth2AuthorizedClientService` hoặc repository, principal name là một phần thông tin gắn với authorized client; test cần phản ánh chính xác danh tính mà hệ thống chọn.
+A subtle bug is using `principal("anonymous")` or the same principal name for requests that truly need per-user tokens. When using `OAuth2AuthorizedClientService` or a repository, the principal name is part of the identity attached to the authorized client; tests must accurately reflect the identity the system chooses.
 
-## 9. Kết hợp với MockMvc khi có endpoint HTTP inbound
+## 9. Combining with MockMvc When There Is an Inbound HTTP Endpoint
 
-Giả sử ứng dụng cung cấp `GET /api/catalog` và controller gọi `CatalogGateway.loadItems()`. HTTP test có thể kiểm tra đồng thời rằng endpoint **inbound** chỉ cho người đã đăng nhập truy cập và gateway **outbound** nhận token từ mock manager.
+Suppose the application exposes `GET /api/catalog` and the controller calls `CatalogGateway.loadItems()`. An HTTP test can simultaneously verify that the **inbound** endpoint only allows logged-in users and that the **outbound** gateway receives a token from the mock manager.
 
-Hai ranh giới xác thực cần phân biệt:
+Two authentication boundaries to distinguish:
 
 ```mermaid
 flowchart LR
@@ -407,15 +407,15 @@ flowchart LR
     A --> B["GET /api/catalog"]
     B --> C["CatalogGateway"]
     C --> D["OAuth2AuthorizedClientManager"]
-    D --> E["Access token cho API đối tác"]
-    E --> F["GET API đối tác"]
+    D --> E["Access token for partner API"]
+    E --> F["GET partner API"]
 ```
 
-- `@WithMockUser`, `with(user(...))`, `with(jwt())` hoặc `oauth2Login()` cung cấp **SecurityContext của request đến ứng dụng**, phù hợp khi muốn kiểm tra authentication/authorization inbound.
-- Mockito mock của `OAuth2AuthorizedClientManager` cung cấp **authorized client dùng cho request đi từ ứng dụng đến API đối tác**.
-- Hai loại thông tin này độc lập. Không dùng `@WithMockUser` để kỳ vọng tự có access token outbound. Cũng không dùng manager mock để chứng minh SecurityFilterChain đã chặn request anonymous.
+- `@WithMockUser`, `with(user(...))`, `with(jwt())`, or `oauth2Login()` provides the **SecurityContext of the incoming request to the application**, appropriate for testing inbound authentication/authorization.
+- A Mockito mock of `OAuth2AuthorizedClientManager` provides the **authorized client used for the outgoing request from the application to the partner API**.
+- These two pieces of information are independent. Do not use `@WithMockUser` expecting an outbound access token to appear automatically. Likewise, do not use a mocked manager to prove `SecurityFilterChain` blocked an anonymous request.
 
-Với Spring Boot 3.4+ / Spring Framework 6.2+, có thể dùng `@MockitoBean` khi test chạy trong ApplicationContext:
+With Spring Boot 3.4+ / Spring Framework 6.2+, you can use `@MockitoBean` when running tests in an ApplicationContext:
 
 ```java
 @SpringBootTest
@@ -423,7 +423,7 @@ Với Spring Boot 3.4+ / Spring Framework 6.2+, có thể dùng `@MockitoBean` k
 class CatalogControllerHttpTest {
     @Autowired MockMvc mvc;
 
-    // Thay bean manager trong ApplicationContext bằng Mockito mock.
+    // Replace the manager bean in the ApplicationContext with a Mockito mock.
     @MockitoBean OAuth2AuthorizedClientManager authorizedClientManager;
 
     @Test
@@ -432,29 +432,29 @@ class CatalogControllerHttpTest {
         when(authorizedClientManager.authorize(any()))
             .thenReturn(OAuth2Fixtures.catalogClient());
 
-        // Ứng dụng cần có GET /api/catalog -> CatalogGateway.loadItems().
-        // Đồng thời phải stub HTTP đối tác bằng test HTTP transport phù hợp.
+        // The application needs GET /api/catalog -> CatalogGateway.loadItems().
+        // You must also stub partner HTTP with an appropriate test HTTP transport.
         // mvc.perform(get("/api/catalog"))
         //     .andExpect(status().isOk());
     }
 }
 ```
 
-Đoạn trên là **khung minh họa cách thay bean**, không phải một test hoàn chỉnh: nếu chạy request, bạn còn cần controller, security policy và stub HTTP outbound. Việc mock manager chỉ cô lập token issuance; nó không tự ngăn `RestClient` gửi request sang API thật. Với Spring Boot cũ hơn, `@MockBean` từng được dùng cho mục đích tương tự; hãy chọn annotation theo phiên bản Spring Boot/Spring Framework trong dự án.
+The snippet above is a **skeleton illustrating bean replacement**, not a complete test: to execute the request, you still need the controller, security policy, and an outbound HTTP stub. Mocking the manager only isolates token issuance; it does not prevent `RestClient` from sending a request to a real API. On older Spring Boot versions, `@MockBean` was used for the same purpose; pick the annotation matching your project's Spring Boot/Spring Framework version.
 
-Để kiểm tra đầy đủ, thực hiện các assertion sau trong bài test tích hợp:
+For thorough coverage, make these assertions in an integration test:
 
-1. Caller anonymous bị chặn bởi security policy đã cấu hình (có thể 401 hoặc redirect tùy entry point).
-2. Caller đủ authority vào controller, manager được gọi đúng registration/principal.
-3. Server HTTP giả nhận bearer token và trả nội dung fixture.
-4. Request không đủ quyền bị 403 nếu đã đăng nhập nhưng thiếu authority; manager và HTTP outbound không bị gọi.
-5. Khi manager trả null/throw, endpoint trả phản hồi lỗi có kiểm soát và không gửi request ra đối tác.
+1. Anonymous caller is blocked by the configured security policy (either 401 or redirect depending on the entry point).
+2. Caller with sufficient authority reaches the controller, and the manager is called with the expected registration/principal.
+3. Mock HTTP server receives the bearer token and returns the fixture body.
+4. Authenticated request lacking required authority receives 403; neither the manager nor outbound HTTP is called.
+5. When the manager returns null or throws, the endpoint returns a controlled error response without sending a request to the partner.
 
-Kiểm thử này không yêu cầu liên hệ authorization server, nhưng vẫn chứng minh đường đi từ HTTP inbound qua business service tới HTTP outbound.
+This test requires no contact with an authorization server, yet verifies the full path from inbound HTTP through the business service to outbound HTTP.
 
-## 10. Mẫu tương tự cho WebClient trên Reactive/WebFlux
+## 10. Similar Pattern for WebClient on Reactive/WebFlux
 
-Ứng dụng Reactive dùng **`ReactiveOAuth2AuthorizedClientManager`** thay cho interface Servlet. Phương thức `authorize(...)` trả `Mono<OAuth2AuthorizedClient>`:
+Reactive applications use **`ReactiveOAuth2AuthorizedClientManager`** instead of the Servlet interface. Its `authorize(...)` method returns `Mono<OAuth2AuthorizedClient>`:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -494,9 +494,9 @@ public final class ReactiveCatalogGateway {
 }
 ```
 
-Trong Reactive, “không có authorized client” thường được biểu diễn bằng **`Mono.empty()`**, không phải `null`. Vì thế, nhánh xử lý phải dùng `switchIfEmpty(...)` thay vì kiểm tra `if (authorized == null)` sau khi gọi manager.
+In Reactive, "no authorized client" is usually represented by **`Mono.empty()`**, not `null`. Therefore, the handling branch must use `switchIfEmpty(...)` instead of checking `if (authorized == null)` after calling the manager.
 
-Một unit test có thể kiểm tra cả manager và HTTP request mà không mở socket:
+A unit test can verify both the manager and HTTP request without opening a socket:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -578,15 +578,15 @@ class ReactiveCatalogGatewayTest {
 }
 ```
 
-`StepVerifier` thuộc `reactor-test`. Nếu dự án chưa có, khai báo `testImplementation 'io.projectreactor:reactor-test'` với version được quản lý bởi BOM của Spring Boot. Fixture `OAuth2Fixtures.catalogClient()` ở mục 5 có thể dùng lại vì `OAuth2AuthorizedClient` là cùng kiểu dữ liệu trong hai API.
+`StepVerifier` belongs to `reactor-test`. If the project does not have it yet, declare `testImplementation 'io.projectreactor:reactor-test'` with the version managed by Spring Boot's BOM. The `OAuth2Fixtures.catalogClient()` fixture in section 5 can be reused because `OAuth2AuthorizedClient` is the same data type in both APIs.
 
-Nếu kiểm thử request **inbound** trong WebFlux, dùng `WebTestClient` và các mutator như `mockOAuth2Login()` hoặc `mockJwt()` của `spring-security-test`. Chúng tạo trạng thái bảo mật của caller; việc cấp token **outbound** vẫn thuộc `ReactiveOAuth2AuthorizedClientManager`.
+When testing **inbound** requests in WebFlux, use `WebTestClient` and mutators like `mockOAuth2Login()` or `mockJwt()` from `spring-security-test`. They establish the caller's security state; **outbound** token acquisition still belongs to `ReactiveOAuth2AuthorizedClientManager`.
 
-Trong background job Reactive, cân nhắc `AuthorizedClientServiceReactiveOAuth2AuthorizedClientManager`; khi làm việc trong server exchange, `DefaultReactiveOAuth2AuthorizedClientManager` dùng repository và exchange phù hợp.
+For Reactive background jobs, consider `AuthorizedClientServiceReactiveOAuth2AuthorizedClientManager`; when operating inside a server exchange, `DefaultReactiveOAuth2AuthorizedClientManager` uses the corresponding repository and exchange.
 
-## 11. Nếu đã dùng OAuth2 WebClient filter function
+## 11. When Using an OAuth2 WebClient Filter Function
 
-Nhiều ứng dụng không gọi manager trực tiếp trong service mà cấu hình filter của `WebClient` để tự lấy token và gắn header:
+Many applications do not call the manager directly in services, instead configuring a `WebClient` filter to obtain tokens and attach headers automatically:
 
 ```java
 ServletOAuth2AuthorizedClientExchangeFilterFunction oauth2 =
@@ -598,9 +598,9 @@ WebClient webClient = WebClient.builder()
     .build();
 ```
 
-Với Servlet, filter tương ứng thường là `ServletOAuth2AuthorizedClientExchangeFilterFunction`. Với Reactive, lớp tương ứng là `ServerOAuth2AuthorizedClientExchangeFilterFunction` và dùng `ReactiveOAuth2AuthorizedClientManager`.
+On Servlet, the corresponding filter is typically `ServletOAuth2AuthorizedClientExchangeFilterFunction`. On Reactive, the corresponding class is `ServerOAuth2AuthorizedClientExchangeFilterFunction` and uses `ReactiveOAuth2AuthorizedClientManager`.
 
-Một request sử dụng registration ID cụ thể có thể cung cấp thuộc tính bằng helper của filter:
+A request using a specific registration ID can supply the attribute via the filter's helper:
 
 ```java
 webClient.get()
@@ -612,105 +612,105 @@ webClient.get()
     .bodyToMono(String.class);
 ```
 
-Khi đó, test manager mock vẫn hữu ích, nhưng `authorize(...)` được gọi **bên trong filter**. Hãy kiểm tra request sau filter có bearer token, registration ID mà filter nhận, bối cảnh principal thích hợp và hành vi khi authorization không thành công. Nếu thiếu Servlet request context, cần cung cấp principal hoặc request attributes theo yêu cầu cụ thể của filter; đừng giả định filter luôn có thể lấy SecurityContext trong một scheduled job.
+In that setup, testing with a mocked manager is still useful, except `authorize(...)` is called **inside the filter**. Verify that the post-filter request carries the bearer token, check the registration ID the filter receives, verify the appropriate principal context, and verify behavior when authorization fails. If a Servlet request context is absent, provide the principal or request attributes as required by the filter; do not assume the filter can always read a SecurityContext inside a scheduled job.
 
-Không nên lạm dụng `setDefaultOAuth2AuthorizedClient(true)` hoặc một client mặc định cho **mọi** request HTTP. Việc tự động gắn token không đúng đích có thể làm lộ token đến host hoặc API không được dự định. Cấp registration ID tường minh cho những outbound requests có yêu cầu OAuth2 rõ ràng.
+Avoid overusing `setDefaultOAuth2AuthorizedClient(true)` or setting a default client for **all** HTTP requests. Automatically attaching tokens to the wrong target can leak tokens to unintended hosts or APIs. Supply an explicit registration ID for outbound requests with clear OAuth2 requirements.
 
-## 12. Các giới hạn phải ghi rõ trong báo cáo kiểm thử
+## 12. Limitations That Must Be Stated in Test Reports
 
-**Một test có mock manager chứng minh ứng dụng xử lý kết quả authorization như thế nào.** Nó không chứng minh authorization server đã cấp token theo OAuth2 đúng chuẩn.
+**A test with a mocked manager proves how the application handles authorization outcomes.** It does not prove that an authorization server issued a token per OAuth2 standards.
 
-| Điều có thể khẳng định sau test mock | Điều chưa thể khẳng định |
+| What Can Be Claimed After a Mock Test | What Cannot Yet Be Claimed |
 | --- | --- |
-| Service gọi đúng manager với ID/principal | Client secret, token URI đúng với IdP thật |
-| Manager stub trả authorized client có token cụ thể | Grant `client_credentials` được IdP chấp nhận |
-| Request outbound mang đúng bearer header | Token thực sự hợp lệ với resource server |
-| Service xử lý `null` / lỗi OAuth2 | Cơ chế retry, refresh và cache của manager thật |
-| Endpoint inbound áp dụng policy đúng khi kết hợp MockMvc | Toàn bộ authorization code/OIDC login flow hoạt động |
-| Reactive pipeline xử lý `Mono.empty()` | Token store và scheduler trong môi trường production đúng |
+| Service calls the manager with the right ID/principal | Client secret and token URI match the real IdP |
+| Manager stub returns an authorized client with a specific token | `client_credentials` grant is accepted by the IdP |
+| Outbound request carries the expected bearer header | Token is actually valid at the resource server |
+| Service handles `null` / OAuth2 exceptions | Retry, refresh, and caching mechanics of the real manager |
+| Inbound endpoint enforces policy when combined with MockMvc | Full authorization code/OIDC login flow works |
+| Reactive pipeline handles `Mono.empty()` | Production token store and scheduler work properly |
 
-### 12.1. Cần test gì khi kiểm chứng cấp hoặc làm mới token?
+### 12.1. What needs to be tested when verifying token issuance or refresh?
 
-Khi chủ đề cần kiểm tra **thực sự cấp token**, dựng một integration test có:
+When the goal is testing **actual token issuance**, write an integration test with:
 
-1. `ClientRegistration` trỏ đến token endpoint giả bằng một HTTP stub server.
-2. `OAuth2AuthorizedClientProvider` thực tế, ví dụ `clientCredentials()` hoặc `refreshToken()` theo flow.
-3. Manager thật và authorized client service/repository test cách ly.
-4. Response giả cho success, `invalid_client`, `invalid_grant`, timeout hoặc 5xx nếu hệ thống có cơ chế xử lý tương ứng.
-5. Clock/TTL có kiểm soát khi cần chứng minh token hết hạn hoặc refresh.
-6. Assertion cho số lần gọi token endpoint, thông tin token được lưu và hành vi các request tiếp theo.
+1. A `ClientRegistration` pointing to a mock token endpoint backed by an HTTP stub server.
+2. A real `OAuth2AuthorizedClientProvider`, such as `clientCredentials()` or `refreshToken()` matching the flow.
+3. A real manager and an isolated test authorized client service/repository.
+4. Mock responses for success, `invalid_client`, `invalid_grant`, timeouts, or 5xx if the system handles those cases.
+5. A controlled clock/TTL when proving token expiration or refresh.
+6. Assertions on token-endpoint call count, persisted token details, and behavior of subsequent requests.
 
-Mock manager không thực thi `OAuth2AuthorizedClientProvider` nên không có cơ sở để kết luận token thực sự được refresh đúng lúc. Nếu ứng dụng có refresh token, có thể test lần lượt “token còn hạn”, “token sắp hết hạn” và “refresh token bị từ chối” ở tầng integration với provider thật và server mô phỏng.
+A mocked manager does not execute `OAuth2AuthorizedClientProvider`, so there is no basis to conclude tokens are refreshed on time. If the application uses refresh tokens, test "valid token", "nearly expired token", and "rejected refresh token" sequentially at the integration layer with a real provider and simulated server.
 
-### 12.2. Không dùng những giả lập sai mục đích
+### 12.2. Do not use mock helpers for the wrong purpose
 
-- `@WithMockUser`: thiết lập principal/authorities cho **HTTP inbound**, không tự cấp OAuth2AuthorizedClient cho outbound request.
-- `jwt()` / `mockJwt()`: mô phỏng bearer JWT mà **resource server inbound** đã xác thực, không mô phỏng client xin access token.
-- `oauth2Login()` / `mockOAuth2Login()`: mô phỏng người dùng đã đăng nhập OAuth2; hữu ích cho authorization inbound, nhưng không chứng minh token endpoint được gọi.
-- `OAuth2AccessTokenResponse`: là dữ liệu phản hồi từ token endpoint; manager mock ở đây phải trả **`OAuth2AuthorizedClient`**.
-- `OAuth2AuthorizedClientRepository` / `OAuth2AuthorizedClientService`: lưu authorized client; nếu hành vi cần kiểm tra phụ thuộc vào token cache, mock trực tiếp manager có thể che khuất lỗi đó.
+- `@WithMockUser`: sets up principal/authorities for **inbound HTTP**, does not automatically provide an `OAuth2AuthorizedClient` for outbound requests.
+- `jwt()` / `mockJwt()`: simulates a bearer JWT already verified by an **inbound resource server**, does not simulate a client requesting an access token.
+- `oauth2Login()` / `mockOAuth2Login()`: simulates an OAuth2-logged-in user; useful for inbound authorization, but does not prove a token endpoint was called.
+- `OAuth2AccessTokenResponse`: response payload from a token endpoint; a mocked manager here must return **`OAuth2AuthorizedClient`**.
+- `OAuth2AuthorizedClientRepository` / `OAuth2AuthorizedClientService`: stores authorized clients; if the behavior under test depends on token caching, mocking the manager directly can hide bugs there.
 
-## 13. Những lỗi thường gặp và cách khắc phục
+## 13. Common Mistakes and How to Fix Them
 
-**Lỗi 1 — Mock manager trả một chuỗi token.** Phương thức trả `OAuth2AuthorizedClient`; hãy dựng đầy đủ `ClientRegistration` và `OAuth2AccessToken` như fixture ở mục 5.
+**Mistake 1 — Mock manager returns a token string.** The method returns `OAuth2AuthorizedClient`; build a complete `ClientRegistration` and `OAuth2AccessToken` like the fixture in section 5.
 
-**Lỗi 2 — `when(manager.authorize(request)).thenReturn(client)` không khớp request.** Production có thể tạo `OAuth2AuthorizeRequest` mới mỗi lần, nên Mockito không stub theo instance gốc. Dùng `any(OAuth2AuthorizeRequest.class)` và `ArgumentCaptor` để assert nội dung sau đó, hoặc `argThat` với tiêu chí hẹp.
+**Mistake 2 — `when(manager.authorize(request)).thenReturn(client)` does not match the call.** Production code may construct a fresh `OAuth2AuthorizeRequest` each time, so Mockito does not match by reference equality. Use `any(OAuth2AuthorizeRequest.class)` with `ArgumentCaptor` to assert contents afterward, or `argThat` with narrow criteria.
 
-**Lỗi 3 — Không test nhánh `null`.** Code có thể ném `NullPointerException` hoặc vô tình gửi request không được bảo vệ. Yêu cầu fail closed trước khi gọi downstream.
+**Mistake 3 — Skipping the `null` branch.** Code may throw `NullPointerException` or accidentally send an unauthenticated request. Enforce fail-closed behavior before making downstream calls.
 
-**Lỗi 4 — Manager bị mock nhưng HTTP client vẫn gọi API thật.** Mockito thay phần cấp token, không thay network transport. Hãy bổ sung `MockRestServiceServer`, mock `ExchangeFunction` hoặc HTTP stub server.
+**Mistake 4 — Manager is mocked, but the HTTP client still hits a real API.** Mockito replaces token issuance, not network transport. Add `MockRestServiceServer`, a mock `ExchangeFunction`, or an HTTP stub server.
 
-**Lỗi 5 — Kiểm tra mỗi lời gọi manager, không kiểm tra bearer header.** Application có thể lấy đúng token rồi gắn nhầm header, dùng token của client khác hoặc quên token. Assert request outbound thực sự được gửi.
+**Mistake 5 — Verifying only the manager call without checking the bearer header.** The application could fetch the right token and attach the wrong header, use another client's token, or omit the token. Assert on the actual outbound request sent.
 
-**Lỗi 6 — Dùng token người dùng để gọi luồng `client_credentials`.** Client credentials đại diện cho ứng dụng, không phải mặc nhiên mang quyền của user. Nếu cần quyền delegated, phải dùng grant và principal đúng của người dùng.
+**Mistake 6 — Using a user's token to execute a `client_credentials` flow.** Client credentials represent the application and do not implicitly carry user permissions. When delegated permissions are needed, use the appropriate user grant and principal.
 
-**Lỗi 7 — Dùng cùng principal cho tất cả tenant.** Có thể làm chia sẻ authorized client/token không phù hợp. Chọn tên principal và strategy lưu token theo ranh giới security của sản phẩm.
+**Mistake 7 — Sharing the same principal across all tenants.** This can cause improper sharing of authorized clients/tokens. Choose principal names and token storage strategies aligned with product security boundaries.
 
-**Lỗi 8 — Test timeout bằng `Thread.sleep` dài.** Dẫn tới test chậm và dễ flake. Nếu chỉ kiểm tra ứng dụng xử lý lỗi, stub manager throw exception; nếu cần kiểm tra mạng timeout thật, dùng HTTP stub server và timeout có kiểm soát.
+**Mistake 8 — Testing timeouts with long `Thread.sleep` calls.** Leads to slow, flaky tests. If only checking application error handling, stub the manager to throw an exception; if real network timeouts must be tested, use an HTTP stub server with controlled timeouts.
 
-**Lỗi 9 — Trong Reactive, kiểm tra `null` khi manager trả `Mono.empty()`.** Dùng `switchIfEmpty` hoặc operator phù hợp; verify không có HTTP downstream.
+**Mistake 9 — Checking for `null` in Reactive when the manager returns `Mono.empty()`.** Use `switchIfEmpty` or an appropriate operator; verify no downstream HTTP call occurs.
 
-**Lỗi 10 — In bearer token vào assertion failure/log CI.** Fixture nên chỉ chứa token giả; token/secret production không được ghi ra log, telemetry hoặc test snapshot.
+**Mistake 10 — Printing bearer tokens in assertion failures or CI logs.** Fixtures should contain only synthetic tokens; production tokens/secrets must never enter logs, telemetry, or test snapshots.
 
-**Lỗi 11 — Kết luận mock chứng minh token refresh thành công.** Mock bỏ qua provider và token repository; bổ sung integration test riêng nếu refresh là yêu cầu.
+**Mistake 11 — Concluding a mock proves token refresh works.** Mocking bypasses the provider and token repository; add separate integration tests if refresh is a requirement.
 
-## 14. Ma trận test tối thiểu và bài thực hành
+## 14. Minimal Test Matrix and Exercises
 
-### 14.1. Ma trận theo hành vi
+### 14.1. Behavior-based matrix
 
-| Ca | Stub manager | Input/HTTP | Kết quả cần kiểm tra |
+| Case | Manager Stub | Input/HTTP | What to Verify |
 | --- | --- | --- | --- |
-| Thành công | Trả `OAuth2AuthorizedClient` có access token | GET API đối tác | Header `Bearer`, status/body đúng |
-| Chọn client | Trả client fixture | `catalog` + principal kỹ thuật | Captor khớp registration/principal |
-| Không cấp được token | Trả `null` | Chưa gọi HTTP đối tác | Service fail closed, không dùng null token |
-| IdP lỗi | Ném `OAuth2AuthorizationException` | Chưa gọi HTTP đối tác | Xử lý exception theo policy |
-| API đối tác trả 401/403 | Trả client fixture | HTTP stub trả 401/403 | Không coi token mock là bảo đảm quyền truy cập API |
-| User inbound anonymous | Manager có stub nhưng SecurityFilterChain chặn | GET controller được bảo vệ | Không chạy service/manager |
-| User inbound thiếu authority | Manager có stub nhưng policy chặn | GET endpoint cần role | Trả 403, không gọi outbound |
-| Reactive không có client | `Mono.empty()` | Pipeline reactive | Lỗi có kiểm soát, không gửi HTTP |
-| Reactive có client | `Mono.just(client)` | WebClient ExchangeFunction giả | Header bearer và body đúng |
-| Refresh thật | **Không mock manager** | Token endpoint giả + token store | Số lần cấp/refresh và token mới đúng |
+| Success | Returns `OAuth2AuthorizedClient` with access token | GET partner API | `Bearer` header, expected status/body |
+| Client selection | Returns client fixture | `catalog` + technical principal | Captor matches registration/principal |
+| Cannot issue token | Returns `null` | Partner HTTP not called | Service fails closed, no null token used |
+| IdP error | Throws `OAuth2AuthorizationException` | Partner HTTP not called | Exception handled per policy |
+| Partner API returns 401/403 | Returns client fixture | HTTP stub returns 401/403 | Do not treat mock token as guaranteeing API access |
+| Inbound anonymous user | Stubbed manager, blocked by SecurityFilterChain | Protected controller GET | Service/manager not called |
+| Inbound user lacking authority | Stubbed manager, blocked by policy | GET endpoint requiring role | Returns 403, outbound not called |
+| Reactive missing client | `Mono.empty()` | Reactive pipeline | Controlled error, no HTTP sent |
+| Reactive with client | `Mono.just(client)` | Mock WebClient ExchangeFunction | Bearer header and body match |
+| Real refresh | **Do not mock manager** | Mock token endpoint + token store | Issuance/refresh count and new token match |
 
-### 14.2. Bài tập
+### 14.2. Exercises
 
-**Bài 1 — Cô lập token issuance.** Viết `CatalogGateway` dùng `OAuth2AuthorizedClientManager` như mục 4. Dùng Mockito trả `OAuth2AuthorizedClient` có token giả. Kiểm tra bằng `ArgumentCaptor` rằng service yêu cầu đúng `clientRegistrationId` và principal.
+**Exercise 1 — Isolating token issuance.** Implement `CatalogGateway` using `OAuth2AuthorizedClientManager` as in section 4. Use Mockito to return an `OAuth2AuthorizedClient` with a dummy token. Verify with `ArgumentCaptor` that the service requests the expected `clientRegistrationId` and principal.
 
-**Bài 2 — Xác minh request đi.** Kết hợp `MockRestServiceServer` với `RestClient`. Trả JSON từ API đối tác giả; assert method, URL, bearer header và response.
+**Exercise 2 — Verifying the outbound request.** Combine `MockRestServiceServer` with `RestClient`. Return JSON from the mock partner API; assert method, URL, bearer header, and response.
 
-**Bài 3 — Fail closed.** Thêm hai ca manager trả `null` và ném `OAuth2AuthorizationException`. Chứng minh service không tiếp tục gửi HTTP outbound.
+**Exercise 3 — Fail closed.** Add two cases where the manager returns `null` and throws `OAuth2AuthorizationException`. Prove the service does not proceed to send outbound HTTP.
 
-**Bài 4 — Phân biệt security inbound/outbound.** Tạo controller gọi gateway; bảo vệ endpoint bằng `SecurityFilterChain`. Dùng MockMvc để kiểm tra request anonymous, authenticated và thiếu authority. Manager mock chỉ nhận lời gọi sau khi inbound authorization thành công.
+**Exercise 4 — Separating inbound/outbound security.** Create a controller calling the gateway; protect the endpoint with `SecurityFilterChain`. Use MockMvc to test anonymous, authenticated, and insufficient-authority requests. The mocked manager is invoked only after inbound authorization succeeds.
 
-**Bài 5 — Reactive.** Chuyển gateway sang `ReactiveOAuth2AuthorizedClientManager` và `WebClient`. Dùng `Mono.just(client)` cho thành công, `Mono.empty()` cho lỗi; kiểm tra bearer token qua mock `ExchangeFunction`.
+**Exercise 5 — Reactive.** Port the gateway to `ReactiveOAuth2AuthorizedClientManager` and `WebClient`. Use `Mono.just(client)` for success and `Mono.empty()` for failure; verify the bearer token via a mock `ExchangeFunction`.
 
-**Bài 6 — Integration theo grant thực.** Dùng token endpoint giả, manager/provider thật và kho authorized clients test. Kiểm tra token issuance/cache/refresh theo đúng grant thực tế của dự án; so sánh kết quả với unit test đã mock.
+**Exercise 6 — Grant-accurate integration.** Use a mock token endpoint, real manager/provider, and a test authorized client store. Test token issuance, caching, and refresh for your project's actual grant; compare the results against the mocked unit tests.
 
-Một bài làm đạt yêu cầu cần có **assertion về request gửi đến manager**, **assertion về header HTTP outbound**, **kiểm thử đường lỗi an toàn** và nêu rõ lý do unit test với mock manager **không xác nhận tính đúng đắn của token endpoint hoặc refresh token**.
+A complete solution must include **assertions on the request sent to the manager**, **assertions on the outbound HTTP header**, **safe error-path testing**, and clearly explain why unit tests with a mocked manager **do not validate token endpoint behavior or refresh tokens**.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring Security — Core Interfaces and Classes for OAuth2 Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html): `ClientRegistration`, `OAuth2AuthorizedClient`, manager và authorized client services.
-- [Spring Security — Authorized Client Features](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/authorized-clients.html): quản lý và sử dụng authorized client trên Servlet.
-- [Spring Security — OAuth2 Client (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/client/index.html): reactive manager và WebClient.
-- [Spring Framework — Testing Clients](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-client.html): nguyên tắc dùng `MockRestServiceServer` và kiểm thử HTTP client.
-- [Spring Security — Testing MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): kiểm thử inbound SecurityFilterChain bằng MockMvc.
+- [Spring Security — Core Interfaces and Classes for OAuth2 Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html): `ClientRegistration`, `OAuth2AuthorizedClient`, manager, and authorized client services.
+- [Spring Security — Authorized Client Features](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/authorized-clients.html): managing and using authorized clients on Servlet.
+- [Spring Security — OAuth2 Client (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/client/index.html): reactive manager and WebClient.
+- [Spring Framework — Testing Clients](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-client.html): principles for using `MockRestServiceServer` and testing HTTP clients.
+- [Spring Security — Testing MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): testing inbound SecurityFilterChain with MockMvc.

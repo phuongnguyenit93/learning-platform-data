@@ -1,91 +1,91 @@
-# Thiết kế search endpoint với Spring HATEOAS
+# Designing a Search Endpoint with Spring HATEOAS
 
-Một search endpoint cho phép máy khách truy vấn một collection theo các điều kiện như trạng thái, tên khách hàng, khoảng ngày, thứ tự sắp xếp và phân trang. Trong REST API có hypermedia, server cần công bố cả endpoint tìm kiếm lẫn cách máy khách truyền các tiêu chí. Spring HATEOAS hỗ trợ việc này bằng **link relation `search`** và **URI template**, đồng thời có thể mô tả một biểu mẫu tìm kiếm bằng affordance khi dùng HAL-FORMS.
+A search endpoint lets clients query a collection by criteria such as status, customer name, date range, sort order, and pagination. In a hypermedia-driven REST API, the server must advertise both the search endpoint and how clients pass criteria. Spring HATEOAS supports this via the **`search` link relation** and **URI templates**, and can also describe a search form via affordances when using HAL-FORMS.
 
-Bài này xây dựng endpoint tìm kiếm đơn hàng tại `/orders`, nhận các query parameter tùy chọn, trả về `PagedModel` và công bố link để client khám phá khả năng tìm kiếm mà không phải tự đoán URL.
+This lesson builds an order search endpoint at `/orders` that accepts optional query parameters, returns a `PagedModel`, and advertises a link so clients can discover search capabilities without guessing URLs.
 
-## 1. Search endpoint trong REST API
+## 1. Search endpoints in a REST API
 
-Một collection endpoint thường hỗ trợ hai cách truy cập:
+A collection endpoint typically supports two access patterns:
 
-- Lấy collection với các điều kiện mặc định.
-- Tìm một tập con của collection bằng filter do client gửi.
+- Fetching the collection with default criteria.
+- Searching a subset of the collection using client-supplied filters.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders?status=PAID&customer=nguyen&page=0&size=20&sort=createdAt,desc
 ~~~
 
-Request trên tìm các đơn hàng đã thanh toán, tên khách hàng khớp từ khóa `nguyen`, lấy trang đầu gồm tối đa 20 phần tử và sắp xếp theo thời điểm tạo giảm dần.
+This request finds paid orders whose customer name matches the keyword `nguyen`, fetches the first page of up to 20 items, and sorts by creation timestamp descending.
 
-Search endpoint thường là một `GET` trên collection resource. Các điều kiện tìm kiếm nằm trong query string vì chúng mô tả tập kết quả mà client muốn đọc. Endpoint không tạo hay thay đổi đơn hàng.
+A search endpoint is usually a `GET` on the collection resource. Search criteria belong in the query string because they describe the result set the client wants to read. The endpoint neither creates nor modifies orders.
 
-Một contract đơn giản có thể như sau:
+A simple contract might look like this:
 
-| Query parameter | Kiểu dữ liệu | Ý nghĩa |
+| Query parameter | Data type | Meaning |
 |---|---|---|
-| `status` | Enum | Lọc theo trạng thái |
-| `customer` | String | Tìm theo tên hoặc mã khách hàng |
-| `createdFrom` | ISO date | Ngày tạo từ |
-| `createdTo` | ISO date | Ngày tạo đến |
-| `page` | Integer | Trang cần lấy |
-| `size` | Integer | Số phần tử mỗi trang |
-| `sort` | String, lặp được | Thuộc tính và hướng sắp xếp |
+| `status` | Enum | Filter by status |
+| `customer` | String | Search by customer name or code |
+| `createdFrom` | ISO date | Creation start date |
+| `createdTo` | ISO date | Creation end date |
+| `page` | Integer | Page to retrieve |
+| `size` | Integer | Number of items per page |
+| `sort` | String, repeatable | Property and sort direction |
 
-Tên và kiểu query parameter là một phần của API contract. Hãy chọn tên ổn định, dễ hiểu và không phụ thuộc vào tên cột trong database.
+Query parameter names and types are part of the API contract. Choose stable, self-explanatory names that do not depend on database column names.
 
-## 2. Vì sao tìm kiếm thường dùng GET?
+## 2. Why do searches usually use GET?
 
-GET phù hợp khi thao tác chỉ đọc dữ liệu. Nó có semantics safe và idempotent theo HTTP: gửi lại cùng request không yêu cầu server thay đổi trạng thái nghiệp vụ.
+GET fits read-only operations. It carries safe and idempotent semantics in HTTP: repeating the same request does not ask the server to alter business state.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders?status=PAID&createdFrom=2026-01-01
 ~~~
 
-Một số lợi ích của GET:
+Key benefits of GET:
 
-- URL có thể được bookmark hoặc chia sẻ.
-- Proxy và cache có thể áp dụng chính sách cache cho request đọc.
-- Client có thể theo dõi request và link tìm kiếm bằng công cụ HTTP thông thường.
-- Query parameters được thể hiện rõ trong URI template.
+- URLs can be bookmarked or shared.
+- Proxies and caches can apply caching policies for read requests.
+- Clients can trace requests and search links using standard HTTP tooling.
+- Query parameters are explicitly expressed in URI templates.
 
-Không nên gửi request body trong GET để chứa bộ lọc. Hành vi của GET body không có semantics thống nhất giữa các server, proxy và client.
+Do not send a request body with GET to hold filters. GET body behavior lacks consistent semantics across servers, proxies, and clients.
 
-Query string có thể xuất hiện trong access log, browser history và một số header referrer. Không đưa mật khẩu, token, dữ liệu cá nhân nhạy cảm hoặc nội dung bí mật vào search parameter. Với bộ lọc rất lớn hoặc dữ liệu cần giữ kín, cân nhắc một contract POST search riêng và đánh giá rõ hệ quả về cache, logging và semantics HTTP.
+Query strings can appear in access logs, browser history, and certain referrer headers. Never put passwords, tokens, sensitive personal data, or confidential content in search parameters. For very large filters or confidential inputs, consider a separate POST search contract and carefully evaluate caching, logging, and HTTP semantics implications.
 
-## 3. Thiết kế query parameters rõ ràng
+## 3. Designing clear query parameters
 
-Query parameters nên mô tả điều kiện tìm kiếm theo một quy ước nhất quán.
+Query parameters should express search criteria following a consistent convention.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders?status=PAID&status=SHIPPED&customer=an&createdFrom=2026-01-01&createdTo=2026-03-31
 ~~~
 
-Một số quy tắc hữu ích:
+Useful guidelines:
 
-- Dùng cùng một định dạng ngày, chẳng hạn ISO-8601 `yyyy-MM-dd`.
-- Xác định rõ khoảng ngày có bao gồm hai đầu mút hay không.
-- Xác định rõ cách so khớp chuỗi: chính xác, bắt đầu bằng hay chứa chuỗi.
-- Xác định rõ query parameter có thể lặp lại hay chỉ nhận một giá trị.
-- Quy định cách xử lý giá trị rỗng và khoảng trắng.
-- Dùng `page`, `size` và `sort` nhất quán với Spring Data Web nếu không có lý do thay đổi.
+- Use a single date format, such as ISO-8601 `yyyy-MM-dd`.
+- Clarify whether date ranges are inclusive at both boundaries.
+- Clarify string matching behavior: exact, starts-with, or contains.
+- Clarify whether a query parameter is repeatable or single-valued.
+- Specify how empty values and whitespace are handled.
+- Use `page`, `size`, and `sort` consistently with Spring Data Web unless there is a compelling reason to differ.
 
-Ví dụ filter theo khoảng thời gian thường được hiểu là:
+For instance, a date-range filter is commonly interpreted as:
 
 ~~~text
 createdFrom <= createdAt <= createdTo
 ~~~
 
-Nếu dữ liệu lưu timestamp có cả giờ và múi giờ, nên chuyển ngày bắt đầu/kết thúc thành khoảng thời gian có timezone rõ ràng tại service layer. Tránh so sánh chuỗi ngày hoặc cắt timestamp tùy tiện trong controller.
+If stored timestamps include time-of-day and time zones, convert start/end dates into explicit timezone-aware time ranges in the service layer. Avoid string-based date comparisons or ad-hoc timestamp truncation inside controllers.
 
-## 4. Khai báo controller nhận filter và Pageable
+## 4. Declaring a controller accepting filters and Pageable
 
-Spring MVC có thể bind query parameter vào các tham số `@RequestParam`. Spring Data Web tự bind `page`, `size` và `sort` thành `Pageable`.
+Spring MVC can bind query parameters to `@RequestParam` arguments. Spring Data Web automatically binds `page`, `size`, and `sort` into `Pageable`.
 
 ~~~java
 import java.time.LocalDate;
@@ -152,7 +152,7 @@ class OrderController {
 }
 ~~~
 
-`OrderSearchCriteria` gom các filter thành một đối tượng để service nhận một contract rõ ràng:
+`OrderSearchCriteria` groups the filters into an object so the service receives a clear contract:
 
 ~~~java
 public record OrderSearchCriteria(
@@ -163,11 +163,11 @@ public record OrderSearchCriteria(
 ) {}
 ~~~
 
-Controller đảm nhận việc binding HTTP input và trả representation. Service xử lý quy tắc tìm kiếm, còn repository thực thi truy vấn. Cách phân chia này giúp controller không chứa logic truy vấn hoặc xử lý chuỗi phức tạp.
+The controller handles HTTP input binding and returning representations. The service implements search rules, and the repository executes the query. This separation keeps query logic and complex string processing out of controllers.
 
-## 5. Xây dựng truy vấn tìm kiếm ở service/repository
+## 5. Building search queries in the service/repository
 
-Với Spring Data JPA, một repository có thể mở rộng `JpaSpecificationExecutor` để kết hợp các filter tùy chọn với `Pageable`.
+With Spring Data JPA, a repository can extend `JpaSpecificationExecutor` to combine optional filters with `Pageable`.
 
 ~~~java
 public interface OrderRepository
@@ -176,7 +176,7 @@ public interface OrderRepository
 }
 ~~~
 
-Một Specification có thể thêm predicate tùy theo filter được gửi:
+A `Specification` can add predicates conditionally based on the submitted filters:
 
 ~~~java
 import java.util.Locale;
@@ -232,25 +232,25 @@ public Page<Order> search(
 }
 ~~~
 
-Ví dụ trên giả định `createdAt` là `LocalDateTime` và filter `createdTo` bao gồm toàn bộ ngày được chọn. Nếu entity dùng `Instant`, `OffsetDateTime` hoặc kiểu khác, cần chuyển đổi khoảng ngày theo timezone nghiệp vụ trước khi tạo predicate.
+This example assumes `createdAt` is a `LocalDateTime` and the `createdTo` filter covers the entire selected day. If the entity uses `Instant`, `OffsetDateTime`, or another type, convert date boundaries according to the business timezone before constructing predicates.
 
-Spring Data áp dụng `Pageable` trong truy vấn, vì vậy database xử lý filter, sort và giới hạn trang. Không nên tải toàn bộ đơn hàng về bộ nhớ Java rồi mới lọc, sắp xếp và cắt trang.
+Spring Data applies `Pageable` inside the query, so the database handles filtering, sorting, and page slicing. Never load all orders into Java memory only to filter, sort, and paginate them in code.
 
-## 6. Validate filter và giới hạn truy vấn
+## 6. Validating filters and bounding queries
 
-Search endpoint là một contract công khai. Không nên chấp nhận mọi input mà không có giới hạn.
+A search endpoint is a public contract. Never accept arbitrary input without bounds.
 
-Các kiểm tra thường cần:
+Common validations include:
 
-- `createdFrom` không được sau `createdTo`.
-- Chuỗi tìm kiếm có độ dài tối đa hợp lý.
-- Enum chỉ nhận các giá trị hợp lệ.
-- `size` có giới hạn trên để tránh truy vấn quá lớn.
-- `sort` chỉ nhận các thuộc tính được API công bố.
-- Số lượng filter lặp lại được giới hạn nếu endpoint hỗ trợ collection.
-- Chuẩn hóa khoảng trắng và chữ hoa/chữ thường theo quy tắc nghiệp vụ.
+- `createdFrom` must not be after `createdTo`.
+- Search strings have a reasonable maximum length.
+- Enums accept only valid values.
+- `size` has an upper bound to avoid oversized queries.
+- `sort` accepts only properties advertised by the API.
+- Repeated filter counts are capped if the endpoint supports collections.
+- Whitespace and letter casing are normalized per business rules.
 
-Ví dụ kiểm tra khoảng ngày và từ khóa:
+Example validating date ranges and keywords:
 
 ~~~java
 private void validate(OrderSearchCriteria criteria) {
@@ -273,7 +273,7 @@ private void validate(OrderSearchCriteria criteria) {
 }
 ~~~
 
-Với sort, dùng allow-list để client chỉ được chọn những thuộc tính đã được thiết kế:
+For sorting, use an allowlist so clients can pick only designed properties:
 
 ~~~java
 private static final Set<String> ALLOWED_SORTS = Set.of(
@@ -295,15 +295,15 @@ private void validateSort(Pageable pageable) {
 }
 ~~~
 
-Spring Data bind giá trị filter vào tham số truy vấn, nhưng sort key có thể ảnh hưởng trực tiếp đến cấu trúc `ORDER BY`. Không nối chuỗi sort do client gửi vào SQL và không chuyển input tùy ý thành `JpaSort.unsafe(...)`.
+Spring Data binds filter values as query parameters, whereas sort keys can directly affect the `ORDER BY` clause. Never concatenate client-supplied sort strings into SQL or turn arbitrary input into `JpaSort.unsafe(...)`.
 
-## 7. Công bố search link bằng IANA relation
+## 7. Advertising a search link with an IANA relation
 
-Một client cần biết nơi bắt đầu tìm kiếm. Thay vì hard-code `/orders` trong ứng dụng client, server có thể công bố một link với relation `search`.
+Clients need to know where to start searching. Instead of hardcoding `/orders` in the client application, the server can advertise a link with the `search` relation.
 
-Spring HATEOAS có hằng số `IanaLinkRelations.SEARCH`. Relation này biểu thị tài nguyên đích có thể được dùng để tìm kiếm trong ngữ cảnh liên kết hiện tại và các tài nguyên liên quan.
+Spring HATEOAS provides the `IanaLinkRelations.SEARCH` constant. This relation indicates that the target resource can be used to search within the context of the current link and related resources.
 
-Ví dụ:
+Example:
 
 ~~~java
 Link searchLink = Link.of(
@@ -312,7 +312,7 @@ Link searchLink = Link.of(
 );
 ~~~
 
-Trong HAL, link có dạng:
+In HAL, the link looks like:
 
 ~~~json
 {
@@ -324,21 +324,21 @@ Trong HAL, link có dạng:
 }
 ~~~
 
-Link này chỉ công bố điểm truy cập. Client vẫn cần biết query parameters mà endpoint hỗ trợ. Để mô tả các tham số mà không buộc client đoán, hãy dùng URI template.
+This link only advertises the entry point. Clients still need to know which query parameters the endpoint supports. To describe parameters without forcing clients to guess, use a URI template.
 
-## 8. Mô tả tham số tìm kiếm bằng URI template
+## 8. Describing search parameters with a URI template
 
-URI template theo RFC 6570 cho phép một link công bố các biến mà client có thể cung cấp khi mở rộng URI.
+RFC 6570 URI templates let a link advertise the variables clients can supply when expanding the URI.
 
-Ví dụ:
+Example:
 
 ~~~text
 /orders{?status,customer,createdFrom,createdTo,page,size,sort}
 ~~~
 
-Phần `{? ... }` khai báo các query parameter tùy chọn. Client có thể cung cấp một số biến hoặc tất cả biến tùy theo nhu cầu.
+The `{? ... }` part declares optional query parameters. Clients can supply some or all of these variables depending on their needs.
 
-Tạo link trong Spring HATEOAS:
+Building the link in Spring HATEOAS:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -353,7 +353,7 @@ Link searchLink = Link.of(
 );
 ~~~
 
-Link có URI template được Spring HATEOAS nhận biết là templated. Khi tuần tự hóa HAL, response có thể chứa:
+Links containing a URI template are recognized as templated by Spring HATEOAS. When serialized to HAL, the response can include:
 
 ~~~json
 {
@@ -366,11 +366,11 @@ Link có URI template được Spring HATEOAS nhận biết là templated. Khi t
 }
 ~~~
 
-Client đọc tên biến từ template và mở rộng link theo các điều kiện tìm kiếm. Nó không cần tự đoán endpoint hoặc cấu trúc query string.
+The client reads variable names from the template and expands the link according to its search criteria. It does not have to guess endpoints or query string layouts.
 
-## 9. Tạo URI template dựa trên mapping controller
+## 9. Building a URI template from controller mappings
 
-Để tránh lặp lại đường dẫn `/orders`, có thể lấy URI collection từ mapping của controller bằng `WebMvcLinkBuilder`, rồi thêm các biến query.
+To avoid repeating the `/orders` path, derive the collection URI from the controller mapping using `WebMvcLinkBuilder`, then append query variables.
 
 ~~~java
 import java.net.URI;
@@ -393,13 +393,13 @@ private Link searchLink() {
 }
 ~~~
 
-Ví dụ giả định `OrderController` có mapping lớp là `/orders`. `linkTo(OrderController.class)` lấy URI gốc từ mapping controller và request hiện tại. Khi thay đổi mapping, link được tạo dựa trên mapping mới thay vì giữ một chuỗi URL cũ trong nhiều nơi.
+The example assumes `OrderController` has the class-level `/orders` mapping. `linkTo(OrderController.class)` resolves the base URI from the controller mapping and current request. When the mapping changes, links are built from the updated mapping rather than duplicating a stale URL string in multiple places.
 
-Nếu controller có mapping phức tạp hoặc nhiều search route, hãy tạo helper riêng cho từng route và kiểm thử kết quả template sau khi serialize.
+If a controller has complex mappings or multiple search routes, extract dedicated helpers for each route and test the serialized template output.
 
-## 10. Gắn search link vào PagedModel
+## 10. Attaching the search link to PagedModel
 
-Search link thường được công bố trên collection representation hoặc API root. Với kết quả tìm kiếm phân trang, có thể thêm link `search` vào `PagedModel` cùng các link điều hướng do `PagedResourcesAssembler` tạo.
+The search link is commonly advertised on collection representations or the API root. For paginated search results, you can add the `search` link to `PagedModel` alongside the navigation links generated by `PagedResourcesAssembler`.
 
 ~~~java
 PagedModel<EntityModel<OrderDto>> model =
@@ -410,7 +410,7 @@ model.add(searchLink());
 return model;
 ~~~
 
-Một response HAL có thể chứa cả link `self`, `search` và `next`:
+A HAL response can contain `self`, `search`, and `next` links together:
 
 ~~~json
 {
@@ -448,19 +448,19 @@ Một response HAL có thể chứa cả link `self`, `search` và `next`:
 }
 ~~~
 
-Ba link có mục đích khác nhau:
+The three links serve different purposes:
 
-| Relation | Ý nghĩa |
+| Relation | Meaning |
 |---|---|
-| `self` | Truy vấn cụ thể đã tạo ra trang hiện tại |
-| `search` | Điểm bắt đầu cho một truy vấn mới với các tham số tùy chọn |
-| `next` | Trang tiếp theo của cùng truy vấn hiện tại |
+| `self` | The concrete query that produced the current page |
+| `search` | The entry point for a new query with optional parameters |
+| `next` | The next page of the current query |
 
-Client có thể theo `next` để tiếp tục truy vấn hiện tại hoặc mở rộng `search` để tạo một truy vấn mới.
+Clients can follow `next` to continue the current query or expand `search` to start a new one.
 
-## 11. Mở rộng URI template ở phía client
+## 11. Expanding the URI template on the client side
 
-Spring HATEOAS `Link` cung cấp API để đọc biến và mở rộng URI template. Ví dụ:
+Spring HATEOAS `Link` provides APIs to inspect variables and expand URI templates. Example:
 
 ~~~java
 Link searchLink = Link.of(
@@ -478,30 +478,30 @@ Map<String, Object> parameters = Map.of(
 Link expanded = searchLink.expand(parameters);
 ~~~
 
-URI sau khi mở rộng có dạng:
+The expanded URI looks like:
 
 ~~~text
 /orders?status=PAID&customer=an&page=0&size=20
 ~~~
 
-Nếu bỏ một biến tùy chọn khỏi map, biến đó không xuất hiện trong URI kết quả. Spring HATEOAS cũng cho phép kiểm tra:
+If an optional variable is omitted from the map, it will not appear in the resulting URI. Spring HATEOAS also lets you check:
 
 ~~~java
 searchLink.isTemplated();
 searchLink.getVariableNames();
 ~~~
 
-Các giá trị phải được encode đúng quy tắc URI. Không nối thủ công chuỗi query từ dữ liệu người dùng vì dấu cách, dấu `&`, dấu `+`, ký tự Unicode hoặc ký tự đặc biệt có thể làm hỏng URL hoặc thay đổi ý nghĩa tham số.
+Values must be properly encoded per URI rules. Never concatenate query strings manually from user input, because spaces, `&`, `+`, Unicode characters, or special characters can break the URL or alter parameter meanings.
 
-## 12. Query parameter collection và tham số lặp
+## 12. Collection query parameters and repeated parameters
 
-Một số filter cho phép chọn nhiều giá trị. Ví dụ tìm đơn hàng ở nhiều trạng thái:
+Some filters allow selecting multiple values, such as finding orders in multiple statuses:
 
 ~~~http
 GET /orders?status=PAID&status=SHIPPED
 ~~~
 
-Controller có thể bind thành collection:
+The controller can bind these into a collection:
 
 ~~~java
 @GetMapping
@@ -509,19 +509,19 @@ PagedModel<EntityModel<OrderDto>> search(
         @RequestParam(required = false) List<OrderStatus> status,
         Pageable pageable,
         PagedResourcesAssembler<Order> assembler) {
-    // Chuyển danh sách trạng thái thành tiêu chí tìm kiếm.
+    // Convert the status list into search criteria.
 }
 ~~~
 
-Spring MVC hỗ trợ kiểu tham số lặp như `status=PAID&status=SHIPPED`. Spring HATEOAS mặc định tạo link collection-valued request parameter theo dạng composite, tức lặp lại tên parameter.
+Spring MVC supports repeated parameters like `status=PAID&status=SHIPPED`. Spring HATEOAS defaults to generating collection-valued request parameter links in composite form, i.e., repeating the parameter name.
 
-Nếu muốn dạng comma-separated:
+If you prefer a comma-separated form:
 
 ~~~text
 /orders?status=PAID,SHIPPED
 ~~~
 
-có thể dùng `@NonComposite` với tham số `@RequestParam`:
+you can use `@NonComposite` on the `@RequestParam` parameter:
 
 ~~~java
 import org.springframework.hateoas.NonComposite;
@@ -532,37 +532,37 @@ PagedModel<EntityModel<OrderDto>> search(
         @RequestParam(required = false) Collection<OrderStatus> status,
         Pageable pageable,
         PagedResourcesAssembler<Order> assembler) {
-    // Xử lý truy vấn.
+    // Process the query.
 }
 ~~~
 
-Hãy chọn một dạng và giữ nhất quán giữa controller, URI template, link được sinh và client. Đặc biệt, `sort` mặc định của Spring Data thường được gửi lặp lại cho nhiều tiêu chí.
+Choose one form and keep it consistent across the controller, URI template, generated links, and clients. In particular, Spring Data's default `sort` is commonly sent repeatedly for multiple criteria.
 
-## 13. Giữ filter và sort trong các link phân trang
+## 13. Preserving filters and sorting in pagination links
 
-Khi dùng `PagedResourcesAssembler`, Spring HATEOAS tạo link trang dựa trên request hiện tại và metadata của `Page`. Các filter và sort đang có trong request cần được giữ khi client theo `next` hoặc `prev`.
+When using `PagedResourcesAssembler`, Spring HATEOAS builds page links from the current request and `Page` metadata. Active filters and sorting in the request must be preserved when clients follow `next` or `prev`.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 GET /orders?status=PAID&customer=an&page=0&size=20&sort=createdAt,desc&sort=id,asc
 ~~~
 
-Link tiếp theo có thể giữ nguyên các điều kiện:
+The next link can preserve all criteria:
 
 ~~~text
 /orders?status=PAID&customer=an&page=1&size=20&sort=createdAt,desc&sort=id,asc
 ~~~
 
-Client nên theo link `next` server trả về thay vì tự ghép `page=1`. Server có thể thay đổi quy tắc route, tên tham số hoặc cách mã hóa query trong tương lai; hypermedia giúp client tiếp tục theo liên kết mà không phải biết các chi tiết đó.
+Clients should follow the server-returned `next` link instead of appending `page=1` manually. The server might change routing rules, parameter names, or query encoding in the future; hypermedia lets clients follow links without knowing those details.
 
-Nếu tự tạo custom base link cho `PagedResourcesAssembler`, hãy bảo đảm link chứa đủ các filter và query context cần thiết. Một base link thiếu `status`, `customer` hoặc `sort` có thể khiến các trang tiếp theo thuộc một truy vấn khác.
+If you provide a custom base link to `PagedResourcesAssembler`, make sure the link includes all necessary filters and query context. A base link missing `status`, `customer`, or `sort` can send subsequent pages to a different query.
 
-## 14. Mô tả search form bằng HAL-FORMS affordance
+## 14. Describing a search form with HAL-FORMS affordances
 
-URI template HAL cho biết tên các biến query. Nếu client cần thêm metadata để dựng form, chẳng hạn kiểu hành động và các thuộc tính đầu vào, có thể công bố affordance theo HAL-FORMS.
+HAL URI templates reveal query variable names. If clients need extra metadata to render forms, such as the HTTP method and input properties, you can advertise an affordance using HAL-FORMS.
 
-Spring HATEOAS cho phép xây dựng affordance GET thủ công:
+Spring HATEOAS lets you build GET affordances manually:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -592,30 +592,30 @@ Link searchForm = Affordances.of(
     .withRel(IanaLinkRelations.SEARCH);
 ~~~
 
-Đây là ví dụ minh họa cách mô tả một GET affordance bằng các query parameter tùy chọn. Link cơ sở được lấy từ mapping lớp của controller. Nếu route tìm kiếm nằm ở mapping khác, hãy tạo link cơ sở trỏ đến đúng route đó.
+This example illustrates describing a GET affordance with optional query parameters. The base link comes from the controller's class-level mapping. If the search route lives at a different mapping, build the base link pointing to that route.
 
-HAL-FORMS có thể tuần tự hóa metadata affordance thành template trong `_templates`. Client có thể đọc template để dựng search form và gửi GET với các giá trị đã chọn.
+HAL-FORMS can serialize affordance metadata into templates under `_templates`. Clients can read the template to render a search form and send a GET request with selected values.
 
-Phân biệt hai cơ chế:
+Distinguish the two mechanisms:
 
-| Cơ chế | Thông tin công bố |
+| Mechanism | Information advertised |
 |---|---|
-| HAL URI template | Tên các biến URI có thể mở rộng |
-| HAL-FORMS affordance | HTTP method và metadata input/output để mô tả thao tác |
+| HAL URI template | Names of expandable URI variables |
+| HAL-FORMS affordance | HTTP method and input/output metadata describing the operation |
 
-Không cần HAL-FORMS nếu client chỉ cần biết các query parameter và có thể dựng form theo contract riêng. Dùng affordance khi API muốn công bố thêm metadata về thao tác tìm kiếm.
+HAL-FORMS is unnecessary if clients only need query parameter names and build forms from their own contract. Use affordances when the API wants to expose richer operation metadata.
 
-## 15. Xử lý kết quả rỗng và lỗi đầu vào
+## 15. Handling empty results and invalid inputs
 
-Không tìm thấy kết quả không đồng nghĩa endpoint không tồn tại. Một search request hợp lệ nhưng không khớp dữ liệu thường trả `200 OK` với collection rỗng và page metadata phù hợp.
+Finding no results does not mean the endpoint does not exist. A valid search request that matches no records normally returns `200 OK` with an empty collection and appropriate page metadata.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders?status=REFUNDED
 ~~~
 
-Nếu không có đơn hàng nào ở trạng thái đó, response vẫn có thể là một `PagedModel` rỗng:
+If no orders have that status, the response can still be an empty `PagedModel`:
 
 ~~~json
 {
@@ -637,24 +637,24 @@ Nếu không có đơn hàng nào ở trạng thái đó, response vẫn có th�
 }
 ~~~
 
-Các trường hợp lỗi nên được phân biệt:
+Error cases should be clearly distinguished:
 
-| Tình huống | HTTP status thường dùng |
+| Scenario | Typical HTTP status |
 |---|---|
-| Query hợp lệ, không có kết quả | `200 OK` với collection rỗng |
-| Ngày bắt đầu sau ngày kết thúc | `400 Bad Request` |
-| Enum hoặc định dạng ngày không parse được | `400 Bad Request` |
-| Sort key không được hỗ trợ | `400 Bad Request` |
-| Người gọi không có quyền tìm kiếm dữ liệu | `403 Forbidden` hoặc `404 Not Found` theo chính sách bảo mật |
-| Lỗi hệ thống khi truy vấn | `5xx` phù hợp |
+| Valid query, no results | `200 OK` with an empty collection |
+| Start date after end date | `400 Bad Request` |
+| Unparseable enum or date format | `400 Bad Request` |
+| Unsupported sort key | `400 Bad Request` |
+| Caller lacks permission to search data | `403 Forbidden` or `404 Not Found` per security policy |
+| System error while querying | Appropriate `5xx` |
 
-Không trả `404 Not Found` chỉ vì collection không có phần tử khớp filter. Endpoint `/orders` vẫn tồn tại và đã xử lý thành công truy vấn.
+Do not return `404 Not Found` merely because the collection has zero items matching the filter. The `/orders` endpoint still exists and processed the query successfully.
 
-## 16. Kiểm thử search endpoint và search link
+## 16. Testing the search endpoint and search link
 
-Kiểm thử nên xác nhận cả kết quả tìm kiếm lẫn khả năng khám phá search link.
+Tests should verify both search results and search link discoverability.
 
-Kiểm tra response có search URI template:
+Verify the response includes the search URI template:
 
 ~~~java
 mockMvc.perform(
@@ -672,7 +672,7 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Kiểm tra link search chứa các biến cần công bố:
+Verify the search link contains the advertised variables:
 
 ~~~java
 mockMvc.perform(
@@ -686,7 +686,7 @@ mockMvc.perform(
     ));
 ~~~
 
-Kiểm tra filter được bind và trả về đúng tập kết quả:
+Verify filters are bound and return the expected result set:
 
 ~~~java
 mockMvc.perform(
@@ -700,52 +700,52 @@ mockMvc.perform(
     .andExpect(jsonPath("$._embedded.orders").isArray());
 ~~~
 
-Nên bổ sung kiểm thử cho:
+Add tests covering:
 
-- Từng filter riêng lẻ và tổ hợp filter.
-- Tham số ngày hợp lệ, không hợp lệ và khoảng ngày đảo ngược.
-- Nhiều giá trị của cùng một query parameter.
-- Sort mặc định và sort nhiều tiêu chí.
-- Sort key không nằm trong allow-list.
-- Link `search` có đúng relation và URI template.
-- Link `self`, `next` và `prev` giữ filter, sort và page size.
-- Kết quả rỗng vẫn trả collection representation hợp lệ.
-- HAL-FORMS template xuất hiện khi endpoint công bố search affordance.
+- Individual filters and filter combinations.
+- Valid, invalid, and reversed date ranges.
+- Multiple values for the same query parameter.
+- Default sorting and multi-criteria sorting.
+- Sort keys outside the allowlist.
+- The `search` link having the proper relation and URI template.
+- `self`, `next`, and `prev` links preserving filters, sorting, and page size.
+- Empty results still returning a valid collection representation.
+- HAL-FORMS templates appearing when the endpoint advertises search affordances.
 
-## 17. Những lỗi thường gặp
+## 17. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Client phải tự đoán URL tìm kiếm | Client phụ thuộc cấu trúc route | Công bố link relation `search` |
-| Chỉ có link `/orders`, không có tên biến | Client phải đoán query parameter | Dùng URI template |
-| Nhầm `self` với `search` | Client không phân biệt truy vấn hiện tại và điểm bắt đầu tìm kiếm | Dùng relation riêng cho từng mục đích |
-| Ghép query string thủ công | Sai encoding hoặc mất tham số | Dùng URI template và URI builder |
-| Không validate khoảng ngày | Query sai hoặc tạo kết quả bất ngờ | Kiểm tra filter trước khi truy vấn |
-| Cho phép sort key tùy ý | Truy vấn tốn kém hoặc không an toàn | Dùng allow-list |
-| Tự tạo link next bằng cách tăng page | Có thể mất filter và sort | Dùng `PagedResourcesAssembler` |
-| Trả 404 khi không có kết quả | Nhầm collection rỗng với endpoint không tồn tại | Trả `200 OK` cùng page rỗng |
-| Công bố template không khớp controller | Client gửi request không được hỗ trợ | Kiểm thử URI template với endpoint thực |
-| Dùng HAL-FORMS khi không cần metadata form | Contract phức tạp không cần thiết | Chỉ thêm affordance khi client cần mô tả form |
+| Clients have to guess the search URL | Clients depend on route structure | Advertise the `search` link relation |
+| Only `/orders` link without variable names | Clients must guess query parameters | Use a URI template |
+| Confusing `self` with `search` | Clients cannot distinguish the current query from the search entry point | Use separate relations for each purpose |
+| Concatenating query strings manually | Broken encoding or dropped parameters | Use URI templates and URI builders |
+| Not validating date ranges | Invalid queries or unexpected results | Validate filters before querying |
+| Allowing arbitrary sort keys | Expensive or unsafe queries | Use an allowlist |
+| Building `next` links manually by incrementing page | Can lose filters and sorting | Use `PagedResourcesAssembler` |
+| Returning 404 when no results match | Confuses an empty collection with a missing endpoint | Return `200 OK` with an empty page |
+| Advertising a template that mismatches the controller | Clients send unsupported requests | Test the URI template against the real endpoint |
+| Using HAL-FORMS when form metadata is unneeded | Unnecessary contract complexity | Add affordances only when clients need form descriptions |
 
-## 18. Quy trình thiết kế search endpoint
+## 18. Workflow for designing a search endpoint
 
-Khi xây dựng search endpoint với Spring HATEOAS, hãy thực hiện theo trình tự:
+When building a search endpoint with Spring HATEOAS, follow these steps:
 
-1. Xác định collection resource và các filter mà client cần.
-2. Chọn `GET` cho thao tác tìm kiếm chỉ đọc và định nghĩa query parameter rõ ràng.
-3. Bind filter bằng `@RequestParam`, ngày bằng định dạng ISO và pagination bằng `Pageable`.
-4. Gom điều kiện vào search criteria để service/repository xử lý.
-5. Validate filter, giới hạn page size và allow-list sort key.
-6. Dùng `PagedResourcesAssembler` để tạo `PagedModel`.
-7. Công bố link relation `search` bằng `IanaLinkRelations.SEARCH`.
-8. Dùng URI template để liệt kê các query parameter có thể mở rộng.
-9. Dùng HAL-FORMS affordance nếu cần mô tả search form cho client.
-10. Bảo đảm page links giữ nguyên filter, sort và page size.
-11. Kiểm thử kết quả, link relation, template variables, trang rỗng và lỗi input.
+1. Identify the collection resource and the filters clients need.
+2. Choose `GET` for read-only search operations and define clear query parameters.
+3. Bind filters with `@RequestParam`, dates with ISO formats, and pagination with `Pageable`.
+4. Group criteria into a search criteria object for the service/repository to handle.
+5. Validate filters, cap page size, and allowlist sort keys.
+6. Use `PagedResourcesAssembler` to build `PagedModel`.
+7. Advertise the `search` link relation via `IanaLinkRelations.SEARCH`.
+8. Use a URI template to list expandable query parameters.
+9. Use HAL-FORMS affordances if clients need a search form description.
+10. Ensure page links preserve filters, sorting, and page size.
+11. Test results, link relations, template variables, empty pages, and invalid inputs.
 
-Một search endpoint tốt công bố được cả nơi tìm kiếm và cách tìm kiếm. Spring Data giúp bind filter, sort và pagination; Spring HATEOAS giúp mô tả điểm tìm kiếm bằng relation `search`, URI template và tùy chọn HAL-FORMS affordance. Khi client khám phá các thông tin đó từ representation, nó có thể tạo truy vấn và theo dõi kết quả mà không phải phụ thuộc vào URL được hard-code.
+A well-designed search endpoint advertises both where to search and how to search. Spring Data handles binding filters, sorting, and pagination; Spring HATEOAS describes the search entry point using the `search` relation, URI templates, and optional HAL-FORMS affordances. When clients discover that information from representations, they can construct queries and follow results without depending on hardcoded URLs.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference — URI templates](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.uri-templates)
 - [Spring HATEOAS Reference — Building links in Spring MVC](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.mvc.link-builder)

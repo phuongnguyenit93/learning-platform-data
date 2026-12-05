@@ -1,12 +1,12 @@
-# Assembler trong Spring MVC với Spring HATEOAS
+# Assemblers in Spring MVC with Spring HATEOAS
 
-Trong ứng dụng Spring MVC, controller thường lấy dữ liệu từ service rồi trả về HTTP response. Khi response cần hypermedia, controller còn phải chuyển entity thành representation model, thêm self link và các liên kết nghiệp vụ. Nếu lặp phần chuyển đổi này trong nhiều endpoint, cấu trúc response dễ không đồng nhất.
+In a Spring MVC application, a controller typically fetches data from a service and returns an HTTP response. When the response needs hypermedia, the controller must also convert the entity into a representation model and add a self link along with business-related links. Repeating this conversion logic across multiple endpoints easily leads to inconsistent response structures.
 
-**Assembler** giải quyết phần việc đó bằng cách tập trung chuyển domain object thành representation model. Spring HATEOAS cung cấp `RepresentationModelAssembler`, `RepresentationModelAssemblerSupport` và các assembler chuyên biệt cho collection hoặc page. Controller chỉ cần gọi assembler rồi trả model; Spring MVC và message converter sẽ tuần tự hóa model theo media type được thương lượng.
+An **assembler** solves this by centralizing the conversion of domain objects into representation models. Spring HATEOAS provides `RepresentationModelAssembler`, `RepresentationModelAssemblerSupport`, and specialized assemblers for collections or pages. The controller simply calls the assembler and returns the model; Spring MVC and the message converter serialize the model according to the negotiated media type.
 
-## 1. Assembler nằm ở đâu trong luồng Spring MVC?
+## 1. Where do assemblers fit in the Spring MVC flow?
 
-Một luồng xử lý phổ biến:
+A common processing flow:
 
 ~~~text
 HTTP request
@@ -21,7 +21,7 @@ Application Service
 Repository / Domain
     |
     v
-Entity hoặc Page<Entity>
+Entity or Page<Entity>
     |
     v
 RepresentationModelAssembler
@@ -33,32 +33,32 @@ EntityModel / CollectionModel / PagedModel
 Spring HATEOAS message converter
     |
     v
-HTTP response (ví dụ application/hal+json)
+HTTP response (e.g., application/hal+json)
 ~~~
 
-Assembler nhận dữ liệu domain và tạo representation mà API công bố. Nó thường thực hiện các việc:
+The assembler receives domain data and builds the representation exposed by the API. It typically performs the following tasks:
 
-- Chọn những field được phép xuất hiện trong response.
-- Chuyển entity thành DTO hoặc model riêng.
-- Tạo link `self` cho tài nguyên.
-- Thêm link tới tài nguyên liên quan hoặc hành động có thể thực hiện.
-- Chuyển nhiều entity thành `CollectionModel`.
-- Phối hợp với `PagedResourcesAssembler` khi kết quả là `Page`.
+- Select the fields permitted to appear in the response.
+- Convert an entity into a DTO or custom model.
+- Create the `self` link for the resource.
+- Add links to related resources or available actions.
+- Convert multiple entities into a `CollectionModel`.
+- Collaborate with `PagedResourcesAssembler` when the result is a `Page`.
 
-Assembler không nên truy vấn database hoặc quyết định quy tắc nghiệp vụ. Các thao tác đó thuộc service/repository. Tách rõ trách nhiệm giúp có thể dùng cùng một assembler từ nhiều controller hoặc nhiều endpoint mà không sao chép logic chuyển đổi.
+An assembler should not query the database or decide business rules. Those responsibilities belong to the service/repository layer. Clear separation of concerns allows the same assembler to be reused across multiple controllers or endpoints without duplicating conversion logic.
 
-## 2. Các kiểu representation model thường gặp
+## 2. Common representation model types
 
-Spring HATEOAS cung cấp các kiểu model chính:
+Spring HATEOAS provides these core model types:
 
-| Kiểu | Mục đích |
+| Type | Purpose |
 |---|---|
-| `EntityModel<T>` | Bao một nội dung đơn và các link |
-| `CollectionModel<T>` | Bao một collection các model và link cấp collection |
-| `PagedModel<T>` | Bao collection có metadata phân trang và link điều hướng |
-| `RepresentationModel<T>` | Lớp cơ sở cho model tùy chỉnh có links |
+| `EntityModel<T>` | Wraps a single content object and links |
+| `CollectionModel<T>` | Wraps a collection of models and collection-level links |
+| `PagedModel<T>` | Wraps a collection with pagination metadata and navigation links |
+| `RepresentationModel<T>` | Base class for custom models with links |
 
-Ví dụ một đơn hàng có thể được biểu diễn bằng `EntityModel<OrderDto>`:
+For example, an order can be represented using `EntityModel<OrderDto>`:
 
 ~~~json
 {
@@ -76,33 +76,33 @@ Ví dụ một đơn hàng có thể được biểu diễn bằng `EntityModel<
 }
 ~~~
 
-Nội dung và link cùng nằm trong một representation. Client có thể đọc trạng thái đơn hàng và khám phá link tới đơn hàng hoặc khách hàng mà không cần tự ghép URL.
+Both content and links live together in one representation. The client can read the order status and discover links to the order or the customer without manually assembling URLs.
 
-## 3. RepresentationModelAssembler là gì?
+## 3. What is RepresentationModelAssembler?
 
-`RepresentationModelAssembler<T, D>` là interface chuyển một đối tượng domain `T` thành một representation model `D`, trong đó `D` phải kế thừa `RepresentationModel<?>`.
+`RepresentationModelAssembler<T, D>` is an interface that converts a domain object `T` into a representation model `D`, where `D` must extend `RepresentationModel<?>`.
 
-Interface có hai phương thức quan trọng:
+The interface has two important methods:
 
-- `toModel(T entity)`: chuyển một entity thành một representation.
-- `toCollectionModel(Iterable<? extends T> entities)`: phương thức mặc định chuyển collection entity thành `CollectionModel` chứa các representation.
+- `toModel(T entity)`: converts a single entity into a representation.
+- `toCollectionModel(Iterable<? extends T> entities)`: a default method that converts a collection of entities into a `CollectionModel` containing the representations.
 
-Ví dụ kiểu tổng quát:
+General signature overview:
 
 ~~~text
 D toModel(T entity)
 CollectionModel<D> toCollectionModel(Iterable<? extends T> entities)
 ~~~
 
-`toCollectionModel` là default method trong interface; đoạn trên chỉ tóm tắt chữ ký để làm rõ hai thao tác assembler cung cấp.
+`toCollectionModel` is a default method on the interface; the snippet above only summarizes the signatures to clarify the two operations an assembler provides.
 
-Trong ứng dụng thực tế, không cần tự định nghĩa lại interface. Hãy triển khai nó cho domain type và representation mà API muốn trả về.
+In real applications, you do not need to redefine this interface. Implement it for the domain type and representation that your API wants to return.
 
-## 4. Tạo DTO dành cho response
+## 4. Creating a DTO for the response
 
-Không nên mặc định serialize trực tiếp JPA entity thành response. Entity có thể chứa quan hệ lazy, field nội bộ, thông tin nhạy cảm hoặc cấu trúc persistence không nên trở thành contract HTTP.
+You should not directly serialize JPA entities as responses by default. Entities may contain lazy relationships, internal fields, sensitive information, or persistence structures that should not become part of the HTTP contract.
 
-Tạo DTO riêng:
+Create a dedicated DTO:
 
 ~~~java
 import java.math.BigDecimal;
@@ -116,13 +116,13 @@ public record OrderDto(
 ) {}
 ~~~
 
-DTO chỉ chứa dữ liệu mà client cần. Khi domain entity thay đổi vì lý do persistence hoặc nghiệp vụ, API representation có thể giữ nguyên nếu DTO không cần đổi.
+The DTO contains only the data the client needs. When the domain entity changes for persistence or business reasons, the API representation can remain unchanged if the DTO does not need to change.
 
-Assembler chịu trách nhiệm tạo DTO từ entity và thêm các link phù hợp.
+The assembler is responsible for creating the DTO from the entity and adding the appropriate links.
 
-## 5. Tự triển khai RepresentationModelAssembler
+## 5. Implementing RepresentationModelAssembler directly
 
-Ví dụ assembler cho đơn hàng:
+Example assembler for an order:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -156,18 +156,18 @@ public class OrderModelAssembler
 }
 ~~~
 
-Các thành phần quan trọng:
+Key components:
 
-- `Order` là domain type đầu vào.
-- `EntityModel<OrderDto>` là kiểu representation đầu ra.
-- `toModel` thực hiện ánh xạ dữ liệu và thêm link.
-- `methodOn` mô tả lời gọi controller để Spring HATEOAS suy ra URI theo mapping.
-- `withSelfRel()` gắn relation chuẩn `self`.
-- `withRel("customer")` gắn relation mô tả liên kết tới khách hàng.
+- `Order` is the input domain type.
+- `EntityModel<OrderDto>` is the output representation type.
+- `toModel` performs data mapping and adds links.
+- `methodOn` describes the controller invocation so Spring HATEOAS can infer the URI from its mapping.
+- `withSelfRel()` attaches the standard `self` relation.
+- `withRel("customer")` attaches the relation describing the link to the customer.
 
-Nếu quan hệ customer có thể null, assembler cần kiểm tra trước khi tạo link. Không tạo link dẫn tới một tài nguyên không tồn tại.
+If the customer relationship may be null, the assembler needs to check before creating the link. Do not generate a link pointing to a non-existent resource.
 
-Ví dụ:
+For example:
 
 ~~~java
 EntityModel<OrderDto> model = EntityModel.of(
@@ -186,11 +186,11 @@ if (order.getCustomer() != null) {
 return model;
 ~~~
 
-Assembler là nơi thích hợp để thể hiện liên kết phụ thuộc vào dữ liệu entity. Tuy nhiên, link chỉ nên được thêm khi quan hệ hoặc hành động thực sự khả dụng với representation đó.
+The assembler is the right place to express links that depend on entity data. However, links should only be added when the relationship or action is genuinely available for that representation.
 
-## 6. Bổ sung link cấp collection
+## 6. Adding collection-level links
 
-Phương thức mặc định `toCollectionModel` chuyển từng entity thành model và đóng gói chúng. Nếu collection cần có link riêng như `self` hoặc `search`, có thể override phương thức này.
+The default `toCollectionModel` method converts each entity into a model and wraps them. If the collection needs its own links such as `self` or `search`, you can override this method.
 
 ~~~java
 @Override
@@ -208,17 +208,17 @@ public CollectionModel<EntityModel<OrderDto>> toCollectionModel(
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Mỗi phần tử vẫn được chuyển qua `toModel`.
-- `CollectionModel` chứa các `EntityModel<OrderDto>`.
-- Link `self` được thêm vào cấp collection, không phải từng đơn hàng.
+- Each element is still converted via `toModel`.
+- `CollectionModel` contains the `EntityModel<OrderDto>` items.
+- The `self` link is added at the collection level, not on each individual order.
 
-Nếu API công bố link tìm kiếm, có thể thêm relation `search` cùng URI template vào collection model. Không nên thêm cùng một link collection vào mọi entity nếu link đó thuộc về collection.
+If the API exposes a search link, you can add a `search` relation with a URI template to the collection model. Do not add the same collection link to every entity if that link belongs to the collection.
 
-## 7. Dùng assembler trong controller cho một tài nguyên
+## 7. Using an assembler in a controller for a single resource
 
-Assembler thường được đăng ký thành Spring bean bằng `@Component` và được inject qua constructor.
+An assembler is typically registered as a Spring bean using `@Component` and injected via constructor.
 
 ~~~java
 @RestController
@@ -243,18 +243,18 @@ class OrderController {
 }
 ~~~
 
-Controller tập trung vào HTTP boundary:
+The controller focuses on the HTTP boundary:
 
-1. Nhận path variable.
-2. Gọi service lấy entity.
-3. Gọi assembler tạo representation.
-4. Trả representation cho Spring MVC.
+1. Receives the path variable.
+2. Calls the service to fetch the entity.
+3. Calls the assembler to create the representation.
+4. Returns the representation to Spring MVC.
 
-Controller không cần biết cách map từng field hoặc cách tạo self link. Nếu API có nhiều endpoint cùng trả `OrderDto`, chúng có thể dùng chung `OrderModelAssembler`.
+The controller does not need to know how individual fields are mapped or how the self link is built. If the API has multiple endpoints returning `OrderDto`, they can share the same `OrderModelAssembler`.
 
-## 8. Dùng assembler cho collection endpoint
+## 8. Using an assembler for a collection endpoint
 
-Với collection không phân trang, có thể gọi `toCollectionModel`:
+For an unpaginated collection, you can call `toCollectionModel`:
 
 ~~~java
 @GetMapping
@@ -264,7 +264,7 @@ CollectionModel<EntityModel<OrderDto>> all() {
 }
 ~~~
 
-Response HAL có thể có dạng:
+The HAL response may look like:
 
 ~~~json
 {
@@ -298,13 +298,13 @@ Response HAL có thể có dạng:
 }
 ~~~
 
-Tên collection relation trong `_embedded` được quyết định bởi quy tắc relation của representation type, chẳng hạn cấu hình `@Relation` hoặc relation provider. Không nên mặc định mọi collection đều tự serialize với đúng tên mà client mong đợi; hãy kiểm thử payload thực tế.
+The collection relation name in `_embedded` is determined by the relation rules of the representation type, such as `@Relation` configuration or a relation provider. Do not assume every collection automatically serializes with the exact name clients expect; verify the actual payload in tests.
 
-## 9. Dùng PagedResourcesAssembler cho Page
+## 9. Using PagedResourcesAssembler for Page
 
-`Page<T>` có metadata như số trang, kích thước, tổng phần tử và tổng số trang. `PagedResourcesAssembler` của Spring Data chuyển `Page<T>` thành `PagedModel` và tạo các link điều hướng.
+`Page<T>` contains metadata such as page number, size, total elements, and total pages. Spring Data's `PagedResourcesAssembler` converts `Page<T>` into `PagedModel` and creates navigation links.
 
-Assembler cho từng entity vẫn được dùng để chuyển từng phần tử trong page.
+The single-entity assembler is still used to convert each element on the page.
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -324,14 +324,14 @@ PagedModel<EntityModel<OrderDto>> all(
 }
 ~~~
 
-`PagedResourcesAssembler` là thành phần khác với `OrderModelAssembler`:
+`PagedResourcesAssembler` is a separate component from `OrderModelAssembler`:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `OrderModelAssembler` | Chuyển một `Order` thành `EntityModel<OrderDto>` |
-| `PagedResourcesAssembler<Order>` | Chuyển `Page<Order>` thành `PagedModel` và tạo page links |
+| `OrderModelAssembler` | Converts a single `Order` into `EntityModel<OrderDto>` |
+| `PagedResourcesAssembler<Order>` | Converts `Page<Order>` into `PagedModel` and creates page links |
 
-Response có thể chứa `_embedded`, `_links` và `page` metadata:
+The response can contain `_embedded`, `_links`, and `page` metadata:
 
 ~~~json
 {
@@ -365,13 +365,13 @@ Response có thể chứa `_embedded`, `_links` và `page` metadata:
 }
 ~~~
 
-Khi dùng `PagedResourcesAssembler`, không tự tạo `next` bằng cách ghép chuỗi query. Hãy để assembler dựa trên `Pageable` và request hiện tại tạo link, nhờ đó page size, sort và các query parameter có thể được giữ lại.
+When using `PagedResourcesAssembler`, do not manually construct `next` by concatenating query strings. Let the assembler generate links based on `Pageable` and the current request so page size, sort, and query parameters are preserved.
 
 ## 10. RepresentationModelAssemblerSupport
 
-Nếu API có model class riêng kế thừa `RepresentationModel`, `RepresentationModelAssemblerSupport` là lớp cơ sở giúp giảm boilerplate. Nó tự tạo model và thêm self link dựa trên controller class, resource type và identifier.
+If the API has a custom model class extending `RepresentationModel`, `RepresentationModelAssemblerSupport` is a base class that reduces boilerplate. It automatically instantiates the model and adds a self link based on the controller class, resource type, and identifier.
 
-Ví dụ model tùy chỉnh:
+Example custom model:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -425,13 +425,13 @@ public class OrderRepresentationAssembler
 }
 ~~~
 
-`createModelWithId` tạo model và thêm link `self` theo mapping của controller đã truyền vào constructor. `instantiateModel` được override để khởi tạo model bằng constructor riêng, tránh yêu cầu lớp representation phải có no-argument constructor.
+`createModelWithId` creates the model and adds the `self` link according to the controller mapping passed to the constructor. `instantiateModel` is overridden to instantiate the model using a custom constructor, avoiding the requirement for the representation class to have a no-argument constructor.
 
-Lớp hỗ trợ này phù hợp khi cần model class riêng và muốn Spring HATEOAS hỗ trợ tạo self link. Với DTO đơn giản bọc bằng `EntityModel`, triển khai `RepresentationModelAssembler` trực tiếp thường dễ đọc hơn.
+This support class is suitable when you need a custom model class and want Spring HATEOAS to assist with creating the self link. For simple DTOs wrapped in `EntityModel`, implementing `RepresentationModelAssembler` directly is usually easier to read.
 
 ## 11. SimpleRepresentationModelAssembler
 
-`SimpleRepresentationModelAssembler<T>` là lựa chọn gọn khi muốn dùng chính domain type `T` làm nội dung của `EntityModel<T>`, không cần tạo DTO riêng.
+`SimpleRepresentationModelAssembler<T>` is a concise option when you want to use the domain type `T` itself as the content of `EntityModel<T>`, without creating a separate DTO.
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -465,27 +465,27 @@ class SimpleOrderAssembler
 }
 ~~~
 
-Interface cung cấp cách triển khai `toModel` và `toCollectionModel` mặc định, đồng thời yêu cầu định nghĩa link cho từng entity model và collection model.
+The interface provides default implementations of `toModel` and `toCollectionModel`, while requiring you to define links for each entity model and collection model.
 
-Chỉ dùng cách này khi domain object thực sự phù hợp làm representation công khai. Nếu entity có field nội bộ, quan hệ persistence hoặc dữ liệu cần ẩn, hãy dùng `RepresentationModelAssembler<Order, EntityModel<OrderDto>>` để kiểm soát response.
+Only use this approach when the domain object is genuinely suitable as a public representation. If the entity has internal fields, persistence relationships, or data that must be hidden, use `RepresentationModelAssembler<Order, EntityModel<OrderDto>>` to control the response.
 
-## 12. Chọn loại assembler nào?
+## 12. Which assembler type should you choose?
 
-| Nhu cầu | Lựa chọn |
+| Requirement | Choice |
 |---|---|
-| Map entity sang DTO và thêm link tùy chỉnh | `RepresentationModelAssembler<T, EntityModel<Dto>>` |
-| Dùng entity trực tiếp trong `EntityModel<T>` | `SimpleRepresentationModelAssembler<T>` |
-| Dùng model class riêng và cần self link tự động | `RepresentationModelAssemblerSupport<T, D>` |
-| Chuyển `Iterable<T>` thành collection representation | `toCollectionModel` |
-| Chuyển `Page<T>` thành page representation | `PagedResourcesAssembler<T>` |
+| Map entity to DTO and add custom links | `RepresentationModelAssembler<T, EntityModel<Dto>>` |
+| Use entity directly inside `EntityModel<T>` | `SimpleRepresentationModelAssembler<T>` |
+| Use custom model class and need automatic self link | `RepresentationModelAssemblerSupport<T, D>` |
+| Convert `Iterable<T>` into a collection representation | `toCollectionModel` |
+| Convert `Page<T>` into a paged representation | `PagedResourcesAssembler<T>` |
 
-Đừng chọn lớp hỗ trợ phức tạp chỉ vì nó có nhiều method. Hãy chọn abstraction ít nhất đáp ứng được cấu trúc representation của API.
+Do not choose a complex support class just because it has many methods. Pick the smallest abstraction that satisfies your API's representation structure.
 
-## 13. Assembler và RepresentationModelProcessor khác nhau
+## 13. How Assemblers differ from RepresentationModelProcessor
 
-Assembler xây representation từ một domain object. `RepresentationModelProcessor` xử lý một representation model sau khi controller/assembler đã tạo ra nó.
+An assembler builds a representation from a domain object. A `RepresentationModelProcessor` post-processes a representation model after the controller or assembler has created it.
 
-Ví dụ một link chính sách có thể được thêm vào mọi `EntityModel<OrderDto>`:
+For example, a policy link can be added to every `EntityModel<OrderDto>`:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -508,29 +508,29 @@ class OrderModelProcessor
 }
 ~~~
 
-Dùng processor khi link hoặc quy tắc bổ sung áp dụng chung cho một loại representation. Dùng assembler cho mapping entity-specific, self link và quan hệ phụ thuộc vào dữ liệu của entity.
+Use a processor when links or additional rules apply broadly across a representation type. Use an assembler for entity-specific mapping, self links, and relationships that depend on the entity's data.
 
-Tránh đưa mọi logic link vào processor. Một processor quá rộng có thể làm response khó dự đoán vì link được thêm ở một nơi khác controller và assembler.
+Avoid putting all link logic inside a processor. An overly broad processor can make responses harder to predict because links are added away from the controller and assembler.
 
-## 14. Cấu hình và tích hợp với Spring MVC
+## 14. Configuration and integration with Spring MVC
 
-Trong ứng dụng Spring Boot dùng starter Spring HATEOAS phù hợp, auto-configuration đăng ký các thành phần cần thiết để serialize `EntityModel`, `CollectionModel` và `PagedModel` theo media type được hỗ trợ.
+In a Spring Boot application using the appropriate Spring HATEOAS starter, auto-configuration registers the components needed to serialize `EntityModel`, `CollectionModel`, and `PagedModel` in supported media types.
 
-Thông thường chỉ cần:
+Typically, all you need to do is:
 
-- Đăng ký assembler là bean bằng `@Component` hoặc `@Bean`.
-- Inject assembler vào controller qua constructor.
-- Trả trực tiếp `RepresentationModel` hoặc `ResponseEntity` chứa model.
-- Gửi request với `Accept: application/hal+json` khi muốn nhận HAL JSON.
+- Register the assembler as a bean using `@Component` or `@Bean`.
+- Inject the assembler into the controller via constructor.
+- Return a `RepresentationModel` directly or a `ResponseEntity` containing the model.
+- Send requests with `Accept: application/hal+json` when requesting HAL JSON.
 
-Ví dụ:
+For example:
 
 ~~~http
 GET /orders/42 HTTP/1.1
 Accept: application/hal+json
 ~~~
 
-Nếu không dùng auto-configuration của Spring Boot, có thể bật hypermedia support bằng `@EnableHypermediaSupport`:
+If not using Spring Boot auto-configuration, hypermedia support can be enabled with `@EnableHypermediaSupport`:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -543,13 +543,13 @@ class HypermediaConfiguration {
 }
 ~~~
 
-Không đăng ký lại cấu hình này một cách máy móc trong ứng dụng Spring Boot đã auto-configure hypermedia. Khi tự cấu hình, cần kiểm tra message converter và Jackson module để chắc chắn representation được serialize đúng media type.
+Do not blindly re-register this configuration in a Spring Boot application that already auto-configures hypermedia. When configuring manually, inspect the message converters and Jackson modules to make sure representations serialize in the right media type.
 
-## 15. Trả RepresentationModel bằng ResponseEntity
+## 15. Returning RepresentationModel with ResponseEntity
 
-Controller có thể trả trực tiếp model hoặc bọc model trong `ResponseEntity` khi cần kiểm soát status/header.
+A controller can return the model directly or wrap it in `ResponseEntity` when status/header control is needed.
 
-Ví dụ tạo đơn hàng trả HTTP 201:
+Example creating an order and returning HTTP 201:
 
 ~~~java
 import java.net.URI;
@@ -574,13 +574,13 @@ ResponseEntity<EntityModel<OrderDto>> create(
 }
 ~~~
 
-Link `self` trong representation đồng thời được dùng làm `Location` header. Cách này giữ URI tài nguyên mới nhất quán giữa HTTP metadata và hypermedia body.
+The `self` link inside the representation is also used as the `Location` header. This keeps the new resource's URI consistent between HTTP metadata and the hypermedia body.
 
-Nếu controller chỉ trả một representation với status mặc định 200, có thể trả trực tiếp `EntityModel` mà không cần tạo `ResponseEntity` dư thừa.
+If a controller only returns a single representation with the default 200 status, you can return `EntityModel` directly without wrapping it unnecessarily in `ResponseEntity`.
 
-## 16. Kiểm thử assembler ở hai cấp
+## 16. Testing assemblers at two levels
 
-Có thể kiểm thử assembler trực tiếp để xác nhận mapping và link:
+You can test the assembler directly to verify mapping and links:
 
 ~~~java
 import java.math.BigDecimal;
@@ -609,7 +609,7 @@ void mapsOrderAndAddsLinks() {
 }
 ~~~
 
-Kiểm thử tích hợp Spring MVC bằng MockMvc để xác nhận response thực tế có media type và cấu trúc hypermedia đúng:
+Run Spring MVC integration tests with MockMvc to verify the actual response has the expected media type and hypermedia structure:
 
 ~~~java
 mockMvc.perform(
@@ -622,49 +622,49 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Với collection hoặc page, kiểm tra thêm:
+For collections or pages, also verify:
 
-- Collection relation và số phần tử trong `_embedded`.
-- Link cấp collection `self` hoặc `search`.
-- Metadata `page.size`, `page.number`, `page.totalElements`.
-- Link `next` và `prev` khi có trang tương ứng.
-- Sort/filter hiện tại được giữ trong các page links.
+- Collection relation and element count in `_embedded`.
+- Collection-level `self` or `search` links.
+- `page.size`, `page.number`, and `page.totalElements` metadata.
+- `next` and `prev` links when corresponding pages exist.
+- Current sort/filter parameters preserved in page links.
 
-Kiểm thử trực tiếp assembler giúp tìm lỗi mapping nhanh. MockMvc xác nhận cả quá trình controller, assembler, message converter và content negotiation.
+Direct unit testing of the assembler catches mapping bugs quickly. MockMvc verifies the entire pipeline across controller, assembler, message converter, and content negotiation.
 
-## 17. Những lỗi thường gặp
+## 17. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mapping entity trực tiếp ở nhiều controller | Representation không nhất quán | Tập trung mapping trong assembler |
-| Trả JPA entity mà không kiểm soát field | Lộ field nội bộ hoặc gặp lazy-loading | Dùng DTO và assembler |
-| Assembler gọi repository | Trộn mapping với truy vấn | Lấy dữ liệu qua service trước khi assemble |
-| Quên self link | Client không có link chuẩn tới tài nguyên hiện tại | Thêm link bằng `methodOn` hoặc `createModelWithId` |
-| Thêm link collection vào từng item | Sai cấp quan hệ hypermedia | Thêm link vào `CollectionModel` |
-| Dùng `PagedResourcesAssembler` như item assembler | Nhầm trách nhiệm chuyển page và chuyển entity | Dùng item assembler làm đối số cho page assembler |
-| Dùng `SimpleRepresentationModelAssembler` với entity nhạy cảm | Có thể serialize field không mong muốn | Dùng DTO riêng |
-| Dùng `RepresentationModelAssemblerSupport` cho mapping quá đơn giản | Tăng boilerplate | Triển khai interface trực tiếp |
-| Không kiểm thử media type | Model có thể không serialize thành HAL như mong đợi | Kiểm thử `Accept` và `Content-Type` bằng MockMvc |
-| Link được tạo từ route hard-code | Mapping controller đổi nhưng link không đổi | Dùng `WebMvcLinkBuilder` và `methodOn` |
+| Mapping entities directly across multiple controllers | Inconsistent representations | Centralize mapping in an assembler |
+| Returning JPA entities without field control | Exposes internal fields or hits lazy-loading issues | Use DTOs and an assembler |
+| Assembler calling repositories | Mixes mapping with data querying | Fetch data through services before assembling |
+| Forgetting the self link | Clients lack a standard link to the current resource | Add links using `methodOn` or `createModelWithId` |
+| Adding collection links to every item | Incorrect hypermedia relation level | Add links to `CollectionModel` |
+| Using `PagedResourcesAssembler` as an item assembler | Confuses page conversion with entity conversion | Pass the item assembler as an argument to the page assembler |
+| Using `SimpleRepresentationModelAssembler` with sensitive entities | May serialize unintended fields | Use a dedicated DTO |
+| Using `RepresentationModelAssemblerSupport` for overly simple mappings | Adds unnecessary boilerplate | Implement the interface directly |
+| Not testing media types | Models might not serialize as HAL as expected | Test `Accept` and `Content-Type` using MockMvc |
+| Generating links from hardcoded routes | Controller mapping changes leave links outdated | Use `WebMvcLinkBuilder` and `methodOn` |
 
-## 18. Quy trình tích hợp assembler vào Spring MVC
+## 18. Workflow for integrating assemblers into Spring MVC
 
-Khi xây dựng endpoint có hypermedia, hãy thực hiện theo trình tự:
+When building hypermedia endpoints, follow this sequence:
 
-1. Xác định domain type và dữ liệu API được phép công bố.
-2. Tạo DTO hoặc representation model phù hợp.
-3. Tạo assembler triển khai `RepresentationModelAssembler`.
-4. Ánh xạ dữ liệu trong `toModel` và tạo self/related links.
-5. Override `toCollectionModel` nếu collection cần link cấp collection.
-6. Đăng ký assembler thành Spring bean và inject vào controller.
-7. Dùng `PagedResourcesAssembler` nếu service trả `Page`.
-8. Trả `EntityModel`, `CollectionModel`, `PagedModel` hoặc `ResponseEntity` chứa model.
-9. Kiểm thử assembler riêng và response HTTP bằng MockMvc.
-10. Kiểm tra link, embedded relation, page metadata và media type.
+1. Identify the domain type and the data the API is permitted to expose.
+2. Create an appropriate DTO or representation model.
+3. Create an assembler implementing `RepresentationModelAssembler`.
+4. Map data inside `toModel` and generate self/related links.
+5. Override `toCollectionModel` if the collection needs collection-level links.
+6. Register the assembler as a Spring bean and inject it into the controller.
+7. Use `PagedResourcesAssembler` if the service returns a `Page`.
+8. Return `EntityModel`, `CollectionModel`, `PagedModel`, or a `ResponseEntity` wrapping the model.
+9. Test the assembler in isolation and HTTP responses with MockMvc.
+10. Verify links, embedded relations, page metadata, and media types.
 
-Assembler giúp Spring MVC controller tập trung vào điều phối request trong khi Spring HATEOAS representation được tạo nhất quán. Khi mapping entity, DTO và link được gom vào một thành phần chuyên trách, API dễ kiểm thử, dễ tái sử dụng và có thể thay đổi cách biểu diễn mà không làm controller phình to.
+Assemblers allow Spring MVC controllers to focus on request orchestration while ensuring Spring HATEOAS representations are built consistently. When entity mapping, DTOs, and links are consolidated in a dedicated component, the API becomes easier to test, easier to reuse, and able to evolve its representation without bloating controllers.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference — Representation model assembler](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.mvc.representation-model-assembler)
 - [RepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html)

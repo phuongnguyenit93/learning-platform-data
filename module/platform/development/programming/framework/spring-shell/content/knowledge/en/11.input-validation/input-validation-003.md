@@ -1,69 +1,69 @@
-# `@Min`, `@Max`, `@Pattern` và giới hạn miền giá trị
+# `@Min`, `@Max`, `@Pattern`, and Value Range Constraints
 
-Một command Spring Shell có thể nhận được dữ liệu đúng cú pháp nhưng vẫn không hợp lệ với nghiệp vụ. Ví dụ, parser chuyển chuỗi `0` thành số nguyên thành công, nhưng một lệnh phân trang yêu cầu số lượng bản ghi phải lớn hơn 0. Tương tự, chuỗi `abc-123` có thể được nhận như một `String`, nhưng không đúng định dạng mã vùng mà ứng dụng quy định.
+A Spring Shell command may receive syntactically valid data that is still invalid under business rules. For example, the parser successfully converts the string `0` to an integer, yet a pagination command requires the record count to be greater than 0. Similarly, the string `abc-123` can be accepted as a `String`, yet fail to match the region code format required by the application.
 
-Spring Shell tích hợp Bean Validation để kiểm tra các ràng buộc trên tham số command trước khi gọi phương thức xử lý. Các annotation như `@Min`, `@Max` và `@Pattern` giúp mô tả giới hạn số và định dạng chuỗi ngay tại nơi khai báo input. Khi quy tắc thuộc miền nghiệp vụ phức tạp hơn, ta có thể bổ sung constraint riêng hoặc kiểm tra trong service.
+Spring Shell integrates Bean Validation to check constraints on command parameters before calling the handler method. Annotations such as `@Min`, `@Max`, and `@Pattern` let you express numeric bounds and string formats right where inputs are declared. When rules involve more complex domain logic, you can add custom constraints or validate inside a service.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi cú pháp, lỗi chuyển đổi kiểu và lỗi validation.
-- Dùng `@Min` và `@Max` để giới hạn giá trị số theo biên bao gồm.
-- Dùng `@Pattern` để kiểm tra định dạng chuỗi bằng biểu thức chính quy.
-- Kết hợp `@NotNull`, `@NotBlank` với các constraint khác khi input bắt buộc.
-- Chọn `@DecimalMin` và `@DecimalMax` cho miền giá trị thập phân.
-- Thiết kế ràng buộc miền nghiệp vụ bằng custom constraint hoặc service validation.
-- Kiểm thử constraint độc lập và xác nhận Spring Shell từ chối input trước khi chạy command.
+- Distinguish syntax errors, type conversion errors, and validation errors.
+- Use `@Min` and `@Max` to constrain numeric values with inclusive bounds.
+- Use `@Pattern` to validate string formats with regular expressions.
+- Combine `@NotNull` and `@NotBlank` with other constraints when input is required.
+- Choose `@DecimalMin` and `@DecimalMax` for decimal value ranges.
+- Design domain constraints using custom constraints or service validation.
+- Unit-test constraints independently and verify that Spring Shell rejects invalid input before running commands.
 
-## 1. Validation nằm ở đâu trong quá trình xử lý command?
+## 1. Where Does Validation Sit in Command Processing?
 
-Một dòng lệnh đi qua nhiều bước trước khi phương thức command được gọi:
+A command line passes through multiple steps before the command method is invoked:
 
 ```mermaid
 flowchart TD
-    A[Người dùng nhập command] --> B[Parser nhận diện command và option]
-    B --> C[Converter chuyển token sang kiểu Java]
-    C --> D[Bean Validation kiểm tra constraint]
-    D --> E[Kiểm tra quy tắc nghiệp vụ bổ sung]
-    E --> F[Command method thực thi]
-    B -->|Sai cú pháp| X[Lỗi parse]
-    C -->|Không chuyển đổi được| Y[Lỗi conversion]
-    D -->|Vi phạm constraint| Z[Thông báo validation]
-    E -->|Không thỏa quy tắc nghiệp vụ| W[Lỗi nghiệp vụ]
+    A[User enters command] --> B[Parser identifies command and options]
+    B --> C[Converter converts tokens to Java types]
+    C --> D[Bean Validation checks constraints]
+    D --> E[Additional business rule checks]
+    E --> F[Command method executes]
+    B -->|Invalid syntax| X[Parse error]
+    C -->|Conversion fails| Y[Conversion error]
+    D -->|Constraint violated| Z[Validation message]
+    E -->|Business rule violated| W[Business error]
 ```
 
-Ví dụ command nhận `--limit` là `Integer`:
+Consider a command accepting `--limit` as an `Integer`:
 
 ```text
 report list --limit abc
 ```
 
-Parser có thể nhận diện `--limit` và giá trị `abc`, nhưng converter không thể chuyển `abc` thành `Integer`. Đây là lỗi chuyển đổi kiểu; `@Min` chưa có cơ hội kiểm tra.
+The parser can recognize `--limit` and the value `abc`, but the converter cannot convert `abc` to `Integer`. This is a type conversion error; `@Min` does not even get a chance to run.
 
-Trong trường hợp:
+In the case of:
 
 ```text
 report list --limit 0
 ```
 
-Giá trị `0` chuyển thành số nguyên thành công. Nếu tham số có `@Min(1)`, Bean Validation phát hiện vi phạm và ngăn command method chạy.
+The value `0` converts to an integer successfully. If the parameter has `@Min(1)`, Bean Validation detects the violation and prevents the command method from running.
 
-Với:
+With:
 
 ```text
 report list --limit 20
 ```
 
-Giá trị vượt qua chuyển đổi và constraint số, nên command có thể tiếp tục thực thi, miễn là các điều kiện khác cũng hợp lệ.
+The value passes both conversion and the numeric constraint, so the command can proceed to execute, provided other conditions are also valid.
 
-Spring Shell 3.x tích hợp Bean Validation và kiểm tra constraint trên tham số command trước khi thực thi phương thức. Vì vậy, constraint có thể vừa bảo vệ input vừa đóng vai trò tài liệu cho hợp đồng command. [Tài liệu Spring Shell 3.4 về validation](https://docs.spring.io/spring-shell/reference/3.4/options/validation.html).
+Spring Shell 3.x integrates Bean Validation and checks constraints on command parameters before executing the method. Thus, constraints both protect input and document the command contract. [Spring Shell 3.4 Validation Documentation](https://docs.spring.io/spring-shell/reference/3.4/options/validation.html).
 
-## 2. Chuẩn bị Bean Validation provider
+## 2. Preparing the Bean Validation Provider
 
-Các annotation thuộc API Bean Validation chỉ mô tả ràng buộc. Để thực thi chúng, ứng dụng cần có một implementation như Hibernate Validator trên classpath.
+Bean Validation API annotations only describe constraints. To evaluate them, the application needs an implementation such as Hibernate Validator on the classpath.
 
-Với ứng dụng Spring Boot 3.x, dependency thường dùng là `spring-boot-starter-validation`:
+In a Spring Boot 3.x application, the standard dependency is `spring-boot-starter-validation`:
 
 ```xml
 <dependency>
@@ -72,27 +72,27 @@ Với ứng dụng Spring Boot 3.x, dependency thường dùng là `spring-boot-
 </dependency>
 ```
 
-Khi dùng Gradle:
+When using Gradle:
 
 ```groovy
 implementation 'org.springframework.boot:spring-boot-starter-validation'
 ```
 
-Spring Boot quản lý phiên bản tương thích thông qua dependency management. Không cần tự ghim phiên bản riêng nếu dự án đã dùng Spring Boot dependency management phù hợp. Starter này cung cấp API cùng Hibernate Validator làm provider. [Spring Boot 3.4 — Validation](https://docs.spring.io/spring-boot/3.4/reference/io/validation.html).
+Spring Boot manages compatible versions through dependency management. You do not need to pin a separate version if your project already uses the appropriate Spring Boot dependency management. This starter provides the API along with Hibernate Validator as the provider. [Spring Boot 3.4 — Validation](https://docs.spring.io/spring-boot/3.4/reference/io/validation.html).
 
-Spring Shell cần có Bean Validation provider để thực hiện các constraint. Nếu chỉ thêm import `jakarta.validation.constraints.*` mà không có provider, annotation vẫn có thể biên dịch nhưng không có implementation để xác thực dữ liệu khi chạy.
+Spring Shell requires a Bean Validation provider to enforce constraints. Adding only `jakarta.validation.constraints.*` imports without a provider may compile, but there will be no implementation to validate data at runtime.
 
-Spring Boot 3 và Spring Shell 3.x sử dụng namespace `jakarta.validation`. Với ứng dụng cũ dựa trên Spring Boot 2 hoặc Spring Shell phiên bản cũ hơn, namespace có thể là `javax.validation`; không trộn hai hệ package trong cùng ứng dụng.
+Spring Boot 3 and Spring Shell 3.x use the `jakarta.validation` namespace. Older applications based on Spring Boot 2 or earlier Spring Shell versions may use `javax.validation`; do not mix the two package hierarchies in the same application.
 
-## 3. Dùng `@Min` và `@Max` cho giá trị số
+## 3. Using `@Min` and `@Max` for Numeric Values
 
-`@Min` quy định giá trị nhỏ nhất được chấp nhận, còn `@Max` quy định giá trị lớn nhất. Cả hai đều bao gồm biên:
+`@Min` specifies the minimum accepted value, while `@Max` specifies the maximum accepted value. Both are inclusive:
 
-- `@Min(1)` chấp nhận 1 và mọi giá trị lớn hơn.
-- `@Max(100)` chấp nhận 100 và mọi giá trị nhỏ hơn.
-- Kết hợp `@Min(1)` và `@Max(100)` tạo miền giá trị từ 1 đến 100.
+- `@Min(1)` accepts 1 and any greater value.
+- `@Max(100)` accepts 100 and any lesser value.
+- Combining `@Min(1)` and `@Max(100)` creates a value range from 1 to 100.
 
-Ví dụ giới hạn số lượng bản ghi trong command:
+Example limiting record count in a command:
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -105,48 +105,48 @@ import org.springframework.stereotype.Component;
 @Component
 public class ReportCommands {
 
-    @Command(command = "report list", description = "Liệt kê báo cáo")
+    @Command(command = "report list", description = "List reports")
     public String list(
             @Option(longNames = "limit", defaultValue = "50",
-                    description = "Số bản ghi tối đa")
-            @Min(value = 1, message = "limit phải lớn hơn hoặc bằng {value}")
-            @Max(value = 500, message = "limit không được vượt quá {value}")
+                    description = "Maximum number of records")
+            @Min(value = 1, message = "limit must be greater than or equal to {value}")
+            @Max(value = 500, message = "limit must not exceed {value}")
             Integer limit) {
-        return "Hiển thị tối đa " + limit + " báo cáo.";
+        return "Showing up to " + limit + " reports.";
     }
 }
 ```
 
-Ví dụ giả định ứng dụng chạy với Spring Boot và Spring Shell starter, để command bean được đăng ký theo cấu hình Boot. Nếu tự quản lý Spring context, cần đăng ký target command theo mô hình annotation của Spring Shell, chẳng hạn qua `@EnableCommand` hoặc `@CommandScan`.
+The example assumes the application runs with Spring Boot and the Spring Shell starter so that command beans are registered via Boot auto-configuration. If managing the Spring context manually, register command targets according to Spring Shell's annotation model, such as via `@EnableCommand` or `@CommandScan`.
 
-Các lệnh sau minh họa kết quả:
+The following commands illustrate the results:
 
 ```text
 shell:> report list --limit 20
-Hiển thị tối đa 20 báo cáo.
+Showing up to 20 reports.
 
 shell:> report list --limit 0
 The following constraints were not met:
---limit : limit phải lớn hơn hoặc bằng 1
+--limit : limit must be greater than or equal to 1
 
 shell:> report list --limit 700
 The following constraints were not met:
---limit : limit không được vượt quá 500
+--limit : limit must not exceed 500
 ```
 
-Thông báo chính xác có thể khác theo result handler, phiên bản và message bundle. Điểm quan trọng là command method không được gọi khi tham số vi phạm constraint.
+Exact messages may vary by result handler, version, and message bundle. The key point is that the command method is not invoked when a parameter violates a constraint.
 
-### 3.1. Kiểu dữ liệu phù hợp
+### 3.1. Appropriate Data Types
 
-`@Min` và `@Max` hỗ trợ các kiểu số như `byte`, `short`, `int`, `long`, các wrapper tương ứng, `BigInteger` và `BigDecimal`. Chúng không hỗ trợ `float` hoặc `double` vì sai số biểu diễn nhị phân có thể làm phép so sánh giới hạn thiếu ổn định.
+`@Min` and `@Max` support numeric types such as `byte`, `short`, `int`, `long`, their wrapper counterparts, `BigInteger`, and `BigDecimal`. They do not support `float` or `double` because binary floating-point representation errors can make boundary comparisons unreliable.
 
-Với số thập phân hoặc miền tiền tệ cần biểu diễn biên theo chuỗi thập phân chính xác, dùng `@DecimalMin` và `@DecimalMax`. Kết hợp với `BigDecimal` và tránh `float` hoặc `double` cho số tiền nếu nghiệp vụ cần so sánh chính xác.
+For decimal numbers or monetary domains requiring exact decimal string bounds, use `@DecimalMin` and `@DecimalMax`. Pair them with `BigDecimal` and avoid `float` or `double` for monetary amounts when business logic requires exact comparisons.
 
-### 3.2. Giới hạn có bao gồm biên hay không?
+### 3.2. Are Bounds Inclusive or Exclusive?
 
-`@Min` và `@Max` luôn kiểm tra biên theo kiểu bao gồm. Ví dụ `@Min(10)` chấp nhận 10. Nếu nghiệp vụ cần điều kiện lớn hơn 10, có thể đặt `@Min(11)` cho kiểu số nguyên hoặc dùng constraint phù hợp cho miền thập phân.
+`@Min` and `@Max` always check bounds inclusively. For example, `@Min(10)` accepts 10. If business logic requires greater than 10, you can set `@Min(11)` for integer types or use an appropriate constraint for decimal ranges.
 
-Với `@DecimalMin` và `@DecimalMax`, thuộc tính `inclusive` cho phép lựa chọn có tính cả giá trị biên hay không:
+With `@DecimalMin` and `@DecimalMax`, the `inclusive` attribute lets you choose whether the boundary value itself is included:
 
 ```java
 @DecimalMin(value = "0.00", inclusive = false)
@@ -154,13 +154,13 @@ Với `@DecimalMin` và `@DecimalMax`, thuộc tính `inclusive` cho phép lựa
 BigDecimal percentage
 ```
 
-Ví dụ này chấp nhận giá trị lớn hơn 0 và nhỏ hơn hoặc bằng 100.
+This example accepts values strictly greater than 0 and less than or equal to 100.
 
-## 4. Dùng `@Pattern` để kiểm tra định dạng chuỗi
+## 4. Using `@Pattern` to Validate String Format
 
-`@Pattern` kiểm tra một giá trị kiểu `CharSequence` có khớp biểu thức chính quy hay không. Constraint phù hợp với mã định danh, mã vùng, mã sản phẩm, tên môi trường hoặc các chuỗi có định dạng ổn định.
+`@Pattern` checks whether a `CharSequence` value matches a regular expression. This constraint suits identifiers, region codes, product codes, environment names, or any string with a stable format.
 
-Ví dụ, mã đơn hàng có cấu trúc hai chữ cái in hoa, dấu gạch ngang và bốn chữ số:
+For example, an order code structured as two uppercase letters, a hyphen, and four digits:
 
 ```java
 import jakarta.validation.constraints.Pattern;
@@ -168,74 +168,74 @@ import jakarta.validation.constraints.Pattern;
 @Command(command = "order show")
 public String show(
         @Option(longNames = "code", required = true,
-                description = "Mã đơn hàng, ví dụ AB-1234")
+                description = "Order code, e.g. AB-1234")
         @Pattern(
                 regexp = "^[A-Z]{2}-\\d{4}$",
-                message = "code phải có dạng AA-1234")
+                message = "code must match the format AA-1234")
         String code) {
-    return "Đang xem đơn hàng " + code;
+    return "Viewing order " + code;
 }
 ```
 
-Các giá trị được kiểm tra:
+Evaluated values:
 
-| Giá trị | Kết quả | Lý do |
+| Value | Result | Reason |
 |---|---|---|
-| `AB-1234` | Hợp lệ | Hai chữ in hoa và bốn chữ số |
-| `VN-0007` | Hợp lệ | Đúng cấu trúc |
-| `ab-1234` | Không hợp lệ | Chữ thường không được cho phép |
-| `ABC-1234` | Không hợp lệ | Có ba chữ cái |
-| `AB1234` | Không hợp lệ | Thiếu dấu gạch ngang |
-| `AB-12` | Không hợp lệ | Không đủ bốn chữ số |
+| `AB-1234` | Valid | Two uppercase letters and four digits |
+| `VN-0007` | Valid | Correct structure |
+| `ab-1234` | Invalid | Lowercase letters are not allowed |
+| `ABC-1234` | Invalid | Contains three letters |
+| `AB1234` | Invalid | Missing hyphen |
+| `AB-12` | Invalid | Fewer than four digits |
 
-Trong kiểm thử, nên thêm các trường hợp biên như `AB-0000`, `AB-9999`, chuỗi rỗng và `null` để xác nhận cả quy tắc định dạng lẫn tính bắt buộc. Với ví dụ trên, `AB-0000` và `AB-9999` đúng về cấu trúc; nếu số thứ tự phải nằm trong miền riêng, cần thêm constraint số hoặc kiểm tra nghiệp vụ sau khi parse.
+In tests, include boundary cases such as `AB-0000`, `AB-9999`, empty strings, and `null` to verify both formatting rules and requiredness. In the example above, `AB-0000` and `AB-9999` are structurally valid; if the sequence number must fall within a narrower range, add a numeric constraint or business check after parsing.
 
-Biểu thức chính quy trong Java cần escape dấu gạch chéo ngược. Vì vậy `\d` trong regex được viết thành `\\d` trong chuỗi Java. Hai dấu `^` và `$` neo biểu thức vào đầu và cuối chuỗi, giúp thể hiện chính xác toàn bộ định dạng mong đợi.
+Regular expressions in Java require escaping backslashes. Thus, `\d` in regex is written as `\\d` inside a Java string literal. The `^` and `$` anchors pin the pattern to the start and end of the string, ensuring the entire expected format is matched.
 
-### 4.1. `@Pattern` không thay thế kiểm tra bắt buộc
+### 4.1. `@Pattern` Does Not Replace Required Checks
 
-Theo đặc tả Bean Validation, các constraint như `@Pattern`, `@Min` và `@Max` xem `null` là hợp lệ. Chúng kiểm tra định dạng hoặc giới hạn khi giá trị có mặt; chúng không tự khẳng định giá trị phải được cung cấp.
+According to the Bean Validation specification, constraints like `@Pattern`, `@Min`, and `@Max` treat `null` as valid. They validate format or bounds when a value is present; they do not enforce that a value must be provided.
 
-Nếu chuỗi bắt buộc phải có nội dung, hãy kết hợp `@NotBlank`:
+If a string must contain content, combine with `@NotBlank`:
 
 ```java
-@NotBlank(message = "code không được để trống")
+@NotBlank(message = "code must not be blank")
 @Pattern(regexp = "^[A-Z]{2}-\\d{4}$",
-         message = "code phải có dạng AA-1234")
+         message = "code must match the format AA-1234")
 String code
 ```
 
-`@NotBlank` từ chối `null`, chuỗi rỗng và chuỗi chỉ chứa khoảng trắng. `@NotNull` chỉ từ chối `null`; nó vẫn chấp nhận chuỗi rỗng. Chọn constraint theo đúng ý nghĩa nghiệp vụ.
+`@NotBlank` rejects `null`, empty strings, and whitespace-only strings. `@NotNull` only rejects `null`; it still accepts empty strings. Choose constraints matching the actual business semantics.
 
-### 4.2. Regex nên mô tả cấu trúc, không chứa toàn bộ nghiệp vụ
+### 4.2. Regex Should Describe Structure, Not All Business Logic
 
-Regex hữu ích cho định dạng có cấu trúc ổn định. Không nên cố viết một biểu thức quá phức tạp để kiểm tra mọi quy tắc nghiệp vụ.
+Regex is useful for well-defined structural formats. Avoid writing overly complex expressions trying to enforce every business rule.
 
-Ví dụ, regex có thể xác nhận mã sản phẩm có dạng `PRD-` theo sau là sáu chữ số. Nhưng việc mã đó có tồn tại trong cơ sở dữ liệu, có thuộc kho hiện tại hoặc người dùng có quyền truy cập hay không là quy tắc cần kiểm tra ở tầng nghiệp vụ.
+For example, a regex can verify a product code starts with `PRD-` followed by six digits. However, whether that code exists in the database, belongs to the current warehouse, or whether the user has access permissions are rules that belong in the business layer.
 
-## 5. Kết hợp nhiều constraint trên một tham số
+## 5. Combining Multiple Constraints on One Parameter
 
-Một tham số có thể cần đồng thời nhiều điều kiện. Ví dụ, mã môi trường phải:
+A single parameter may require several simultaneous conditions. For instance, an environment code must:
 
-- Được cung cấp.
-- Chỉ gồm chữ thường, số và dấu gạch ngang.
-- Có độ dài từ 3 đến 20 ký tự.
-- Bắt đầu bằng một chữ cái.
+- Be provided.
+- Contain only lowercase letters, digits, and hyphens.
+- Be between 3 and 20 characters long.
+- Start with a letter.
 
-Có thể kết hợp `@NotBlank`, `@Size` và `@Pattern`:
+You can combine `@NotBlank`, `@Size`, and `@Pattern`:
 
 ```java
-@NotBlank(message = "environment không được để trống")
+@NotBlank(message = "environment must not be blank")
 @Size(min = 3, max = 20,
-      message = "environment phải dài từ 3 đến 20 ký tự")
+      message = "environment must be between 3 and 20 characters long")
 @Pattern(regexp = "^[a-z][a-z0-9-]*$",
-         message = "environment phải bắt đầu bằng chữ thường và chỉ chứa chữ thường, số hoặc dấu -")
+         message = "environment must start with a lowercase letter and contain only lowercase letters, digits, or -")
 String environment
 ```
 
-Mỗi constraint kiểm tra một khía cạnh. Cách kết hợp này dễ đọc và dễ bảo trì hơn một regex khổng lồ cố gắng diễn đạt cả độ dài, nội dung và điều kiện bắt buộc.
+Each constraint checks one aspect. This combination is far easier to read and maintain than one monolithic regex trying to express length, character set, and requiredness all at once.
 
-Ví dụ command hoàn chỉnh:
+Complete command example:
 
 ```java
 @Component
@@ -248,35 +248,35 @@ public class EnvironmentCommands {
             @Size(min = 3, max = 20)
             @Pattern(regexp = "^[a-z][a-z0-9-]*$")
             String name) {
-        return "Đã chọn môi trường " + name;
+        return "Selected environment " + name;
     }
 }
 ```
 
-`required = true` kiểm soát việc option có được truyền theo cú pháp command hay không. `@NotBlank` kiểm tra nội dung sau khi binding. Hai lớp kiểm tra bổ sung cho nhau: option có thể hiện diện nhưng giá trị vẫn chỉ là khoảng trắng.
+`required = true` controls whether the option is passed according to the command syntax. `@NotBlank` validates the content after binding. These two layers complement each other: an option can be present yet contain only whitespace.
 
-## 6. Phân biệt giới hạn cú pháp với miền giá trị nghiệp vụ
+## 6. Distinguishing Syntax Limits from Business Value Domains
 
-Không phải mọi miền giá trị đều chỉ là một khoảng số hoặc một mẫu chuỗi.
+Not every value domain is merely a numeric range or a string pattern.
 
-| Yêu cầu | Cách biểu diễn phù hợp |
+| Requirement | Appropriate Representation |
 |---|---|
-| Số trang từ 1 đến 500 | `@Min(1)` và `@Max(500)` |
-| Tỷ lệ lớn hơn 0 và không vượt quá 100 | `@DecimalMin` và `@DecimalMax` |
-| Mã đơn hàng theo mẫu `AB-1234` | `@Pattern` |
-| Tên môi trường không rỗng và tối đa 20 ký tự | `@NotBlank` và `@Size(max = 20)` |
-| Trạng thái chỉ thuộc `NEW`, `ACTIVE`, `CLOSED` | Enum, custom constraint hoặc kiểm tra tập giá trị |
-| Ngày kết thúc phải sau ngày bắt đầu | Kiểm tra liên trường hoặc constraint cấp đối tượng |
-| Người dùng chỉ được thao tác trên kho được cấp quyền | Kiểm tra nghiệp vụ và authorization trong service |
-| Số lượng đặt không vượt tồn kho hiện tại | Kiểm tra nghiệp vụ dựa trên dữ liệu hiện thời |
+| Page number from 1 to 500 | `@Min(1)` and `@Max(500)` |
+| Ratio greater than 0 and at most 100 | `@DecimalMin` and `@DecimalMax` |
+| Order code matching `AB-1234` | `@Pattern` |
+| Environment name non-empty and up to 20 chars | `@NotBlank` and `@Size(max = 20)` |
+| Status limited to `NEW`, `ACTIVE`, `CLOSED` | Enum, custom constraint, or set check |
+| End date must be after start date | Cross-field validation or class-level constraint |
+| User may only act on authorized warehouses | Business validation and authorization in service |
+| Order quantity must not exceed current stock | Business validation based on live data |
 
-`@Min`, `@Max` và `@Pattern` là những constraint tĩnh. Chúng phù hợp với quy tắc không phụ thuộc dữ liệu thay đổi trong hệ thống. Các điều kiện như tồn kho, quyền truy cập, hạn mức tài khoản hoặc trạng thái đơn hàng cần được kiểm tra ở tầng nghiệp vụ vì dữ liệu có thể thay đổi giữa thời điểm nhập command và thời điểm thực thi.
+`@Min`, `@Max`, and `@Pattern` are static constraints. They fit rules independent of changing system state. Conditions such as inventory levels, access permissions, account limits, or order statuses must be checked in the business layer because state may change between command entry and execution.
 
-## 7. Tạo custom constraint cho quy tắc riêng
+## 7. Creating Custom Constraints for Domain-Specific Rules
 
-Khi một quy tắc có thể tái sử dụng và phù hợp với Bean Validation, có thể tạo annotation riêng cùng `ConstraintValidator`.
+When a rule is reusable and fits Bean Validation, you can create a custom annotation paired with a `ConstraintValidator`.
 
-Ví dụ, ứng dụng chỉ cho phép chọn kích thước trang thuộc tập `10`, `25`, `50` hoặc `100`:
+For example, the application only permits page sizes from the set `10`, `25`, `50`, or `100`:
 
 ```java
 import jakarta.validation.Constraint;
@@ -296,7 +296,7 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 @Retention(RUNTIME)
 public @interface AllowedPageSize {
 
-    String message() default "page size phải là 10, 25, 50 hoặc 100";
+    String message() default "page size must be 10, 25, 50, or 100";
 
     Class<?>[] groups() default {};
 
@@ -304,7 +304,7 @@ public @interface AllowedPageSize {
 }
 ```
 
-Validator tương ứng:
+Corresponding validator:
 
 ```java
 import jakarta.validation.ConstraintValidator;
@@ -324,7 +324,7 @@ public class AllowedPageSizeValidator
 }
 ```
 
-Có thể dùng constraint mới trong command:
+The new constraint can be used in a command:
 
 ```java
 @Command(command = "customer list")
@@ -335,17 +335,17 @@ public String list(
 }
 ```
 
-Validator trả `true` cho `null` để tuân theo nguyên tắc constraint không tự xử lý tính bắt buộc. Nếu tham số không được phép null, kết hợp thêm `@NotNull`. Khi sử dụng default value, hãy bảo đảm giá trị mặc định cũng thuộc tập hợp hợp lệ.
+The validator returns `true` for `null` to follow the principle that constraints do not enforce requiredness themselves. If the parameter must not be null, combine with `@NotNull`. When using a default value, make sure the default also belongs to the valid set.
 
-Custom constraint phù hợp khi quy tắc có thể dùng lại ở nhiều command hoặc nhiều lớp. Nếu quy tắc chỉ áp dụng cho một thao tác và phụ thuộc vào dữ liệu hiện tại, một lời gọi service validation thường dễ hiểu và đúng trách nhiệm hơn.
+Custom constraints work well when a rule is reused across multiple commands or classes. If a rule applies to a single operation and depends on current data, a service validation call is usually clearer and better aligned with separation of concerns.
 
-## 8. Validation ở command và validation trong service
+## 8. Command Validation vs. Service Validation
 
-Spring Shell kiểm tra Bean Validation trên tham số command trước khi gọi phương thức. Điều này giúp input sai bị từ chối sớm và thông báo lỗi gắn với tên option.
+Spring Shell checks Bean Validation on command parameters before invoking the method. This rejects bad input early and ties error messages to option names.
 
-Tuy nhiên, service nghiệp vụ có thể được gọi từ nhiều nơi: command, scheduler, REST API hoặc một thành phần khác. Không nên chỉ bảo vệ quy tắc cốt lõi ở command vì các caller khác có thể bỏ qua lớp CLI.
+However, a business service may be called from multiple places: commands, schedulers, REST APIs, or other components. Core rules should not be enforced only in commands because other callers can bypass the CLI layer.
 
-Có thể tổ chức theo hai lớp:
+You can structure this in two layers:
 
 ```java
 @Component
@@ -364,12 +364,12 @@ public class OrderCommands {
             @Option(longNames = "warehouse", required = true)
             @NotBlank String warehouse) {
         orderService.reserve(quantity, warehouse);
-        return "Đã tiếp nhận yêu cầu đặt hàng.";
+        return "Order reservation request accepted.";
     }
 }
 ```
 
-Service tiếp tục kiểm tra các quy tắc phụ thuộc trạng thái hệ thống:
+The service continues checking rules that depend on system state:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -379,13 +379,13 @@ public class OrderService {
 
     public void reserve(Integer quantity, String warehouse) {
         if (!warehouseExists(warehouse)) {
-            throw new IllegalArgumentException("Kho hàng không tồn tại.");
+            throw new IllegalArgumentException("Warehouse does not exist.");
         }
         if (quantity > availableStock(warehouse)) {
-            throw new IllegalStateException("Số lượng vượt tồn kho hiện tại.");
+            throw new IllegalStateException("Quantity exceeds available stock.");
         }
 
-        // Thực hiện giữ hàng trong transaction phù hợp.
+        // Perform reservation within an appropriate transaction.
     }
 
     private boolean warehouseExists(String warehouse) {
@@ -398,15 +398,15 @@ public class OrderService {
 }
 ```
 
-Các phương thức `warehouseExists` và `availableStock` trong ví dụ chỉ là phần minh họa cho truy vấn dữ liệu. Trong ứng dụng thật, service sẽ dùng repository hoặc client phù hợp và thực hiện cập nhật trong transaction.
+The `warehouseExists` and `availableStock` methods in this example merely illustrate data lookups. In a real application, the service uses an appropriate repository or client and executes updates inside a transaction.
 
-Ở đây, command kiểm tra miền input ổn định: số lượng từ 1 đến 100 và tên kho không rỗng. Service kiểm tra dữ liệu thay đổi theo thời gian: kho có tồn tại và còn đủ hàng hay không.
+Here, the command validates static input bounds: quantity from 1 to 100 and a non-blank warehouse name. The service validates time-varying state: whether the warehouse exists and whether sufficient stock remains.
 
-Nếu muốn dùng Bean Validation để bảo vệ method của service, Spring Boot hỗ trợ method validation với provider trên classpath và lớp đích được đánh dấu `@Validated`. Đây là cơ chế AOP của Spring cho bean method; nó khác với việc Spring Shell tự kiểm tra tham số command trước khi thực thi. [Spring Boot — Method Validation](https://docs.spring.io/spring-boot/3.4/reference/io/validation.html).
+If you want to use Bean Validation to protect service methods, Spring Boot supports method validation when a provider is on the classpath and the target class is annotated with `@Validated`. This is Spring's AOP mechanism for bean methods; it is distinct from Spring Shell automatically validating command parameters prior to execution. [Spring Boot — Method Validation](https://docs.spring.io/spring-boot/3.4/reference/io/validation.html).
 
-## 9. Thông báo lỗi và trải nghiệm người dùng
+## 9. Error Messages and User Experience
 
-Khi validation thất bại, Spring Shell có thể hiển thị danh sách constraint không thỏa mãn và không gọi command. Ví dụ trong tài liệu Spring Shell:
+When validation fails, Spring Shell can display the list of unmet constraints without invoking the command. Example from the Spring Shell documentation:
 
 ```text
 shell:> change-password hello
@@ -415,32 +415,32 @@ The following constraints were not met:
 Error while executing command change-password: USAGE_ERROR
 ```
 
-Thông báo hữu ích nên chỉ ra:
+A helpful message should indicate:
 
-- Option hoặc tham số nào không hợp lệ.
-- Điều kiện được yêu cầu.
-- Giá trị hợp lệ hoặc miền giá trị nếu có thể diễn đạt ngắn gọn.
-- Cách sửa input.
+- Which option or parameter is invalid.
+- What condition is required.
+- Valid values or range if concisely expressible.
+- How to correct the input.
 
-Có thể tùy chỉnh message trực tiếp trong annotation:
+You can customize the message directly in the annotation:
 
 ```java
-@Min(value = 1, message = "page phải bắt đầu từ 1")
-@Max(value = 500, message = "page không được vượt quá 500")
+@Min(value = 1, message = "page must start from 1")
+@Max(value = 500, message = "page must not exceed 500")
 Integer page
 ```
 
-Với thông báo dùng lại, có thể đưa message vào resource bundle và dùng message template theo Bean Validation. Ví dụ `message = "{report.limit.min}"` cho phép quản lý nội dung trong file thông điệp thay vì viết trực tiếp trong code.
+For reusable messages, place them in a resource bundle and use Bean Validation message templates. For instance, `message = "{report.limit.min}"` allows managing message text in a properties file rather than hardcoding it in code.
 
-Không đưa giá trị bí mật vào thông báo lỗi. Với password, token hoặc thông tin xác thực, tránh echo input không hợp lệ ra terminal hoặc log. Thông báo nên giải thích constraint mà không tiết lộ dữ liệu nhạy cảm.
+Never include secret values in error messages. For passwords, tokens, or credentials, avoid echoing invalid input to the terminal or logs. Messages should explain the constraint without exposing sensitive data.
 
-## 10. Kiểm thử constraint
+## 10. Testing Constraints
 
-Nên kiểm thử ở hai mức: constraint riêng lẻ và command chạy qua Spring Shell.
+Test at two levels: individual constraints and commands executed through Spring Shell.
 
-### 10.1. Kiểm thử Bean Validation trực tiếp
+### 10.1. Testing Bean Validation Directly
 
-Có thể dùng `Validator` để xác minh ràng buộc trên tham số phương thức thông qua `ExecutableValidator`:
+You can use `Validator` to verify constraints on method parameters via `ExecutableValidator`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -485,107 +485,107 @@ class ReportCommandsValidationTests {
 }
 ```
 
-Đây là ví dụ kiểm tra constraint bằng Bean Validation API. Trong test thực tế, cần khởi tạo `ReportCommands` đúng với constructor và dependency của dự án. Có thể tái sử dụng `ValidatorFactory` trong test suite và đóng factory sau khi hoàn tất.
+This example verifies constraints using the Bean Validation API directly. In real tests, construct `ReportCommands` with your project's actual constructor and dependencies. You can reuse a `ValidatorFactory` across a test suite and close it afterward.
 
-### 10.2. Kiểm thử qua Spring Shell runtime
+### 10.2. Testing Through the Spring Shell Runtime
 
-Kiểm thử `Validator` không chứng minh command đã được đăng ký hoặc Spring Shell hiển thị lỗi đúng. Nên có kiểm thử tích hợp gửi command qua runtime để xác nhận:
+Testing `Validator` alone does not prove the command is registered or that Spring Shell renders errors properly. Add integration tests that send commands through the runtime to verify:
 
-1. Input hợp lệ gọi command method.
-2. Input vi phạm `@Min` hoặc `@Max` không gọi service.
-3. Chuỗi sai định dạng bị từ chối bởi `@Pattern`.
-4. Option bắt buộc bị bỏ qua được xử lý đúng.
-5. Thông báo lỗi chỉ ra option và constraint phù hợp.
-6. Default value được kiểm tra và luôn nằm trong miền hợp lệ.
+1. Valid input invokes the command method.
+2. Input violating `@Min` or `@Max` does not invoke the service.
+3. Malformed strings are rejected by `@Pattern`.
+4. Missing required options are handled properly.
+5. Error messages identify the appropriate option and constraint.
+6. Default values are tested and always fall within valid bounds.
 
-Ví dụ ma trận kiểm thử cho command phân trang:
+Example test matrix for a pagination command:
 
-| Input | Kết quả mong đợi |
+| Input | Expected Outcome |
 |---|---|
-| `--limit 1` | Hợp lệ tại biên dưới |
-| `--limit 500` | Hợp lệ tại biên trên |
-| `--limit 0` | Vi phạm `@Min(1)` |
-| `--limit 501` | Vi phạm `@Max(500)` |
-| `--limit abc` | Lỗi conversion trước validation |
-| Không truyền `--limit`, default là 50 | Hợp lệ nếu default thỏa constraint |
+| `--limit 1` | Valid at lower bound |
+| `--limit 500` | Valid at upper bound |
+| `--limit 0` | Violates `@Min(1)` |
+| `--limit 501` | Violates `@Max(500)` |
+| `--limit abc` | Conversion error before validation |
+| Omit `--limit`, default is 50 | Valid if default satisfies constraints |
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-### Chỉ dùng `@Min` mà không kiểm tra giá trị bắt buộc
+### Using `@Min` Without Checking Requiredness
 
-`@Min` chấp nhận `null`. Nếu tham số bắt buộc, kết hợp `@NotNull` hoặc dùng quy tắc required của option cùng constraint phù hợp.
+`@Min` accepts `null`. If the parameter is required, combine with `@NotNull` or use the option's `required` rule alongside appropriate constraints.
 
-### Nghĩ `@Pattern` sẽ từ chối chuỗi rỗng trong mọi trường hợp
+### Assuming `@Pattern` Rejects Empty Strings in All Cases
 
-`@Pattern` chấp nhận `null`; regex có thể không khớp chuỗi rỗng nhưng không thay thế `@NotBlank`. Dùng `@NotBlank` nếu chuỗi bắt buộc có nội dung.
+`@Pattern` accepts `null`; a regex might not match an empty string, yet it does not replace `@NotBlank`. Use `@NotBlank` if the string must contain content.
 
-### Đặt `@Min` trên chuỗi số
+### Placing `@Min` on a Numeric String
 
-`@Min` áp dụng cho kiểu số được hỗ trợ, không tự parse chuỗi. Khai báo tham số là `Integer`, `Long`, `BigDecimal` phù hợp hoặc dùng converter để chuyển đổi trước validation.
+`@Min` applies to supported numeric types and does not parse strings automatically. Declare the parameter as `Integer`, `Long`, or `BigDecimal`, or use a converter before validation.
 
-### Dùng `@Min` và `@Max` cho số thập phân mà không xem xét độ chính xác
+### Using `@Min` and `@Max` for Decimals Without Considering Precision
 
-Với tiền tệ hoặc phần trăm, dùng `BigDecimal` cùng `@DecimalMin` và `@DecimalMax` để thể hiện miền thập phân chính xác.
+For currency or percentages, use `BigDecimal` with `@DecimalMin` and `@DecimalMax` to represent exact decimal ranges.
 
-### Cố dùng regex cho dữ liệu phụ thuộc hệ thống
+### Trying to Use Regex for System-Dependent Data
 
-Regex không thể xác nhận mã có tồn tại trong cơ sở dữ liệu hoặc người dùng có quyền truy cập. Đặt kiểm tra đó trong service hoặc repository phù hợp.
+Regex cannot verify whether a code exists in a database or whether a user has permission. Put those checks in the appropriate service or repository.
 
-### Chỉ kiểm tra ở command
+### Validating Only in Commands
 
-Service có thể được gọi từ nhiều nơi. Quy tắc nghiệp vụ cốt lõi cần được bảo vệ ở service hoặc domain layer, không chỉ ở giao diện CLI.
+Services can be called from many entry points. Core business rules must be protected in the service or domain layer, not solely in the CLI.
 
-### Annotation có nhưng validation không chạy
+### Annotations Present but Validation Does Not Run
 
-Kiểm tra Bean Validation provider có trên classpath chưa, import dùng đúng `jakarta.validation` hay không và command đang đi qua runtime Spring Shell có tích hợp validation.
+Verify that a Bean Validation provider is on the classpath, imports use `jakarta.validation`, and commands run through a Spring Shell runtime with validation integrated.
 
-### Thông báo lỗi quá kỹ thuật
+### Overly Technical Error Messages
 
-Thông báo như “must match regular expression” ít hữu ích với người dùng. Dùng message mô tả định dạng mong đợi, ví dụ “code phải có dạng AA-1234”.
+Messages like “must match regular expression” offer little help to users. Use messages describing the expected format, such as “code must match the format AA-1234”.
 
-## 12. Checklist thiết kế miền giá trị
+## 12. Value Range Design Checklist
 
-- [ ] Đã phân biệt lỗi parse, conversion, Bean Validation và lỗi nghiệp vụ.
-- [ ] Đã thêm Bean Validation provider phù hợp.
-- [ ] Dùng `@Min` và `@Max` cho miền số nguyên có biên bao gồm.
-- [ ] Dùng `@DecimalMin` và `@DecimalMax` cho miền thập phân.
-- [ ] Dùng `@Pattern` cho định dạng chuỗi ổn định.
-- [ ] Kết hợp `@NotNull` hoặc `@NotBlank` nếu giá trị bắt buộc.
-- [ ] Default value cũng thỏa mọi constraint.
-- [ ] Regex có test cho giá trị hợp lệ, không hợp lệ và biên.
-- [ ] Quy tắc phụ thuộc dữ liệu hiện tại được kiểm tra trong service.
-- [ ] Thông báo lỗi chỉ rõ cách sửa và không tiết lộ bí mật.
-- [ ] Có unit test cho constraint và integration test cho command runtime.
+- [ ] Distinguished parse errors, conversion errors, Bean Validation errors, and business errors.
+- [ ] Added an appropriate Bean Validation provider.
+- [ ] Used `@Min` and `@Max` for integer ranges with inclusive bounds.
+- [ ] Used `@DecimalMin` and `@DecimalMax` for decimal ranges.
+- [ ] Used `@Pattern` for stable string formats.
+- [ ] Combined `@NotNull` or `@NotBlank` when values are required.
+- [ ] Default values also satisfy all constraints.
+- [ ] Regexes have tests for valid, invalid, and boundary inputs.
+- [ ] Rules depending on live state are checked inside services.
+- [ ] Error messages clearly state how to fix input without leaking secrets.
+- [ ] Added unit tests for constraints and integration tests for command runtime execution.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** `@Min(1)` có chấp nhận giá trị `null` không?
+**Question 1.** Does `@Min(1)` accept `null`?
 
-**Gợi ý trả lời:** Có. Các constraint như `@Min`, `@Max` và `@Pattern` không tự yêu cầu giá trị phải khác null. Dùng `@NotNull` nếu tham số bắt buộc.
+**Answer hint:** Yes. Constraints such as `@Min`, `@Max`, and `@Pattern` do not require a value to be non-null on their own. Use `@NotNull` if the parameter is required.
 
-**Câu 2.** Vì sao `--limit abc` không phải lỗi `@Min`?
+**Question 2.** Why is `--limit abc` not a `@Min` error?
 
-**Gợi ý trả lời:** Vì `abc` không chuyển đổi được sang kiểu số. Lỗi xảy ra ở bước conversion trước khi Bean Validation kiểm tra giới hạn.
+**Answer hint:** Because `abc` cannot be converted to a numeric type. The error occurs at the conversion step before Bean Validation checks bounds.
 
-**Câu 3.** `@Min(10)` có chấp nhận 10 không?
+**Question 3.** Does `@Min(10)` accept 10?
 
-**Gợi ý trả lời:** Có. `@Min` và `@Max` bao gồm giá trị biên.
+**Answer hint:** Yes. `@Min` and `@Max` are inclusive of boundary values.
 
-**Câu 4.** Vì sao cần `@NotBlank` cùng `@Pattern` cho mã bắt buộc?
+**Question 4.** Why is `@NotBlank` needed alongside `@Pattern` for a required code?
 
-**Gợi ý trả lời:** `@Pattern` không từ chối null. `@NotBlank` bảo đảm chuỗi được cung cấp và có ít nhất một ký tự không phải khoảng trắng.
+**Answer hint:** `@Pattern` does not reject null. `@NotBlank` ensures the string is provided and contains at least one non-whitespace character.
 
-**Câu 5.** Quy tắc “số lượng đặt không vượt tồn kho hiện tại” nên đặt ở đâu?
+**Question 5.** Where should the rule “order quantity must not exceed current stock” be placed?
 
-**Gợi ý trả lời:** Trong service hoặc domain layer vì điều kiện phụ thuộc dữ liệu hiện thời và phải được bảo vệ với mọi caller, không chỉ CLI.
+**Answer hint:** In the service or domain layer because the condition depends on live data and must be enforced for all callers, not just the CLI.
 
-## Kết luận
+## Conclusion
 
-`@Min` và `@Max` giới hạn miền số với hai biên bao gồm; `@Pattern` kiểm tra chuỗi theo biểu thức chính quy. Khi input bắt buộc, hãy kết hợp `@NotNull` hoặc `@NotBlank`. Với giá trị thập phân, dùng `@DecimalMin` và `@DecimalMax` để biểu diễn biên chính xác.
+`@Min` and `@Max` constrain numeric ranges with inclusive bounds; `@Pattern` checks strings against regular expressions. When input is required, combine with `@NotNull` or `@NotBlank`. For decimal values, use `@DecimalMin` and `@DecimalMax` to represent exact bounds.
 
-Spring Shell tích hợp Bean Validation để kiểm tra tham số command trước khi gọi phương thức. Tuy nhiên, validation input chỉ giải quyết các quy tắc tĩnh. Những điều kiện phụ thuộc dữ liệu, quyền hoặc trạng thái hệ thống cần được kiểm tra ở service/domain layer. Phân biệt đúng các bước parse, conversion, constraint và nghiệp vụ giúp thông báo lỗi rõ ràng, kiểm thử chính xác và giữ quy tắc cốt lõi nhất quán giữa CLI với các caller khác.
+Spring Shell integrates Bean Validation to check command parameters before invoking methods. However, input validation only addresses static rules. Conditions depending on live data, permissions, or system state belong in the service/domain layer. Properly separating parsing, conversion, constraints, and business rules yields clear error messages, accurate tests, and consistent core rules across the CLI and other callers.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 — Validation](https://docs.spring.io/spring-shell/reference/3.4/options/validation.html)
 - [Spring Shell 4.0.4 — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html)

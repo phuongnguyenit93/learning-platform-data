@@ -1,54 +1,54 @@
-# Tránh payload quá lớn
+# Avoiding Oversized Payloads
 
-Trong REST API có hypermedia, một tài nguyên thường liên quan đến nhiều tài nguyên khác. Ví dụ, khách hàng có nhiều đơn hàng; mỗi đơn hàng có nhiều dòng hàng; mỗi dòng hàng lại tham chiếu đến sản phẩm, giá, kho và thông tin giao nhận. Nếu API nhúng toàn bộ quan hệ đó vào một response, payload có thể tăng rất nhanh, thời gian serialize và truyền dữ liệu cũng tăng, đồng thời client nhận nhiều thông tin không cần cho màn hình hiện tại.
+In a hypermedia-driven REST API, one resource often relates to many other resources. For example, a customer has many orders; each order has many line items; each line item references a product, pricing, inventory, and fulfillment details. If the API embeds all of those relationships into a single response, the payload can grow rapidly, serialization and transfer times increase, and clients receive large amounts of data unnecessary for the current screen.
 
-Spring HATEOAS giúp thiết kế ranh giới tài nguyên bằng Link, EntityModel, CollectionModel và các representation model. Thay vì đưa toàn bộ đồ thị đối tượng vào một response, API có thể công bố link đến tài nguyên liên quan, chỉ nhúng phần tóm tắt thực sự cần thiết và phân trang các tập hợp lớn. Cách thiết kế này giúp client khám phá dữ liệu theo nhu cầu mà vẫn giữ hợp đồng API rõ ràng.
+Spring HATEOAS helps design resource boundaries with Link, EntityModel, CollectionModel, and representation models. Instead of stuffing the entire object graph into one response, the API can expose links to related resources, embed only the summary actually needed, and paginate large collections. This design lets clients discover data on demand while keeping the API contract clear.
 
-Bài học này tập trung vào cách kiểm soát kích thước payload khi biểu diễn associations: chọn giữa link và embedding, thiết kế DTO tóm tắt, giới hạn độ sâu quan hệ, phân trang collection, tránh serialize trực tiếp entity JPA, kiểm soát truy vấn N+1 và kiểm thử kích thước response.
+This lesson focuses on controlling payload size when representing associations: choosing between links and embedding, designing summary DTOs, limiting relationship depth, paginating collections, avoiding direct JPA entity serialization, preventing N+1 queries, and testing response size.
 
-## 1. Vì sao associations làm payload tăng nhanh?
+## 1. Why Do Associations Cause Payloads to Grow Quickly?
 
-Một association trong mô hình miền không nhất thiết phải trở thành một object lồng nhau đầy đủ trong response API.
+An association in the domain model does not have to become a full nested object in the API response.
 
-Giả sử một khách hàng có 40 đơn hàng, mỗi đơn hàng có 8 dòng hàng và mỗi dòng hàng tham chiếu đến một sản phẩm. Nếu response khách hàng nhúng toàn bộ đơn hàng, dòng hàng và sản phẩm, số object được serialize có thể tăng theo cấp số nhân khi quan hệ tiếp tục mở rộng.
+Suppose a customer has 40 orders, each order has 8 line items, and each line item references a product. If the customer response embeds all orders, line items, and products, the number of serialized objects can grow exponentially as relationships expand further.
 
-Ví dụ cấu trúc miền:
+Example domain structure:
 
 ~~~text
 Customer
   └── Orders (40)
-        └── Items (8 mỗi đơn)
+        └── Items (8 per order)
               └── Product
                     ├── Category
                     ├── Supplier
                     └── Inventory
 ~~~
 
-Nếu API nhúng toàn bộ đồ thị, một request lấy thông tin khách hàng có thể vô tình tải cả dữ liệu kho và nhà cung cấp. Điều này gây ra một số vấn đề:
+If the API embeds the entire graph, a request fetching customer details can accidentally load inventory and supplier data as well. This causes several problems:
 
-- Response lớn dù client chỉ cần tên và mã khách hàng.
-- Thời gian truy vấn, chuyển đổi DTO, serialize và truyền dữ liệu tăng.
-- Thay đổi cấu trúc một entity có thể ảnh hưởng đến nhiều response.
-- Quan hệ hai chiều có thể tạo vòng tham chiếu khi serialize.
-- ORM có thể tải lazy association trong lúc serialize, làm phát sinh nhiều truy vấn.
-- Client bị buộc phụ thuộc vào một cấu trúc response sâu và khó tiến hóa.
+- Large responses even when the client only needs the customer's name and ID.
+- Increased query time, DTO mapping, serialization, and network transfer time.
+- Structural changes to one entity can affect many responses.
+- Bidirectional relationships can cause reference cycles during serialization.
+- The ORM can trigger lazy association loading during serialization, causing many queries.
+- Clients become coupled to a deep response structure that is difficult to evolve.
 
-Kích thước payload không chỉ là số byte. Nó còn liên quan đến số truy vấn, chi phí CPU, bộ nhớ, độ trễ và mức độ coupling giữa các tài nguyên.
+Payload size is not just byte count. It also impacts query count, CPU cost, memory, latency, and coupling between resources.
 
-## 2. Chọn link hay nhúng dữ liệu?
+## 2. Choosing Links or Embedding Data?
 
-Một association có thể được biểu diễn bằng link đến tài nguyên riêng hoặc bằng dữ liệu nhúng trong response hiện tại. Hai cách giải quyết hai nhu cầu khác nhau.
+An association can be represented with a link to a separate resource or with embedded data inside the current response. The two solve different needs.
 
-| Tiêu chí | Link đến tài nguyên liên quan | Nhúng dữ liệu |
+| Criterion | Link to related resource | Embedded data |
 |---|---|---|
-| Response hiện tại | Nhỏ hơn | Lớn hơn |
-| Số request phía client | Có thể cần request tiếp theo | Thường ít request hơn |
-| Dữ liệu liên quan | Được tải khi client cần | Được gửi ngay |
-| Vòng đời tài nguyên | Độc lập | Gắn với response chứa nó |
-| Cập nhật dữ liệu | Client lấy phiên bản mới qua link | Dữ liệu có thể cũ theo response hiện tại |
-| Phù hợp | Tài nguyên lớn, thay đổi độc lập, ít được dùng | Dữ liệu nhỏ, thường xuyên cần cùng tài nguyên chính |
+| Current response | Smaller | Larger |
+| Client request count | May require follow-up requests | Usually fewer requests |
+| Related data | Loaded when the client needs it | Sent immediately |
+| Resource lifecycle | Independent | Tied to the containing response |
+| Data freshness | Client fetches latest version via link | Data may become stale relative to current response |
+| Best suited for | Large resources, independently changing, rarely needed | Small data, frequently needed alongside the primary resource |
 
-Ví dụ response khách hàng chỉ chứa thông tin cơ bản và link đến đơn hàng:
+Example customer response containing only basic details and a link to orders:
 
 ~~~json
 {
@@ -66,9 +66,9 @@ Ví dụ response khách hàng chỉ chứa thông tin cơ bản và link đến
 }
 ~~~
 
-Client có thể theo relation orders khi cần xem đơn hàng. Nếu giao diện chỉ hiển thị tên khách hàng, client không phải tải danh sách đơn hàng cùng tất cả dòng hàng.
+Clients can follow the orders relation when they need to view orders. If the UI only displays the customer's name, the client does not have to download the list of orders and all line items.
 
-Nếu client thường cần một vài thông tin liên quan để hiển thị ngay, có thể nhúng một DTO tóm tắt:
+If clients frequently need a few related fields for immediate display, you can embed a summary DTO:
 
 ~~~json
 {
@@ -90,15 +90,15 @@ Nếu client thường cần một vài thông tin liên quan để hiển thị
 }
 ~~~
 
-Trong ví dụ, customer chỉ là phần tóm tắt. Link customer vẫn trỏ đến tài nguyên khách hàng đầy đủ. Client có thể dùng dữ liệu tóm tắt để hiển thị ngay hoặc theo link để lấy chi tiết.
+In this example, customer is just a summary. The customer link still points to the full customer resource. Clients can use the summary data for immediate display or follow the link for details.
 
-Không cần chọn một cách duy nhất cho mọi association. Một representation có thể nhúng dữ liệu nhỏ, đồng thời cung cấp link đến tài nguyên đầy đủ.
+You do not need to pick a single approach for every association. One representation can embed small data while still providing a link to the full resource.
 
-## 3. Link trong Spring HATEOAS không tự động tải tài nguyên đích
+## 3. Links in Spring HATEOAS Do Not Automatically Load Target Resources
 
-Một điểm quan trọng khi thiết kế hypermedia: thêm Link vào EntityModel không khiến Spring HATEOAS tự truy vấn hoặc nhúng nội dung của tài nguyên đích.
+An important point in hypermedia design: adding a Link to an EntityModel does not cause Spring HATEOAS to query or embed the target resource's contents.
 
-Ví dụ:
+Example:
 
 ~~~java
 EntityModel<CustomerRepresentation> model =
@@ -111,17 +111,17 @@ EntityModel<CustomerRepresentation> model =
     );
 ~~~
 
-Model chỉ chứa dữ liệu customerRepresentation và các liên kết. Client quyết định có theo relation orders hay không.
+The model contains only customerRepresentation data and links. The client decides whether to follow the orders relation.
 
-Cách này tạo ranh giới rõ ràng giữa tài nguyên khách hàng và tập hợp đơn hàng. Endpoint orders có thể có bộ lọc, phân trang, quyền truy cập và cache riêng. Thay đổi cách biểu diễn đơn hàng không buộc response khách hàng phải thay đổi theo.
+This establishes a clear boundary between the customer resource and the order collection. The orders endpoint can have its own filters, pagination, access control, and caching. Changing how orders are represented does not force the customer response to change.
 
-Link không làm giảm tổng dữ liệu mà client có thể tải nếu client vẫn lần lượt gọi mọi endpoint. Nó giúp tải theo nhu cầu, tránh gửi dữ liệu không cần thiết trong mỗi response và cho phép client dừng ở mức thông tin cần dùng.
+Links do not reduce total data transferred if a client still proceeds to call every endpoint sequentially. They enable on-demand loading, avoid sending unnecessary data in every response, and let clients stop at the level of detail they need.
 
-## 4. Tạo DTO tóm tắt thay vì serialize toàn bộ entity
+## 4. Creating Summary DTOs Instead of Serializing Full Entities
 
-Một trong những cách hiệu quả nhất để giới hạn payload là định nghĩa representation DTO theo use case.
+One of the most effective ways to bound payloads is defining use-case-specific representation DTOs.
 
-Ví dụ entity đơn hàng có thể chứa nhiều quan hệ:
+For example, an order entity might contain multiple relationships:
 
 ~~~java
 @Entity
@@ -138,13 +138,13 @@ public class Order {
     @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
     private List<OrderItem> items;
 
-    // Các trường và quan hệ khác
+    // Other fields and relationships
 }
 ~~~
 
-Không nên trả trực tiếp Order từ controller chỉ vì serializer có thể chuyển nó thành JSON. Entity là mô hình persistence, còn response là hợp đồng công khai của API.
+Do not return Order directly from the controller just because the serializer can convert it to JSON. The entity is the persistence model, whereas the response is the API's public contract.
 
-Tạo DTO tóm tắt:
+Create a summary DTO:
 
 ~~~java
 public record OrderSummary(
@@ -154,7 +154,7 @@ public record OrderSummary(
 ) {}
 ~~~
 
-Và DTO chi tiết dòng hàng:
+And a line-item summary DTO:
 
 ~~~java
 public record OrderItemSummary(
@@ -165,7 +165,7 @@ public record OrderItemSummary(
 ) {}
 ~~~
 
-Representation đơn hàng có thể chứa một vài trường cơ bản và link đến items:
+An order representation can include a few core fields and a link to items:
 
 ~~~java
 public record OrderRepresentation(
@@ -176,7 +176,7 @@ public record OrderRepresentation(
 ) {}
 ~~~
 
-Assembler chuyển đổi nguồn thành DTO và thêm link:
+The assembler maps the source to a DTO and adds links:
 
 ~~~java
 @Component
@@ -203,21 +203,21 @@ public class OrderModelAssembler implements
 }
 ~~~
 
-Ví dụ trên giả định tên khách hàng đã được tải trong truy vấn hoặc nằm trong persistence context. Nếu customer là lazy association, truy cập getCustomer().getName() có thể kích hoạt truy vấn bổ sung. DTO giúp giới hạn trường response nhưng không tự giải quyết chiến lược fetch; phần truy vấn cần được thiết kế phù hợp.
+The example above assumes the customer's name was already loaded in the query or is present in the persistence context. If customer is a lazy association, accessing getCustomer().getName() can trigger an extra query. DTOs restrict response fields but do not automatically solve fetch strategies; queries must be designed appropriately.
 
-## 5. Tách tài nguyên collection lớn thành endpoint riêng
+## 5. Splitting Large Collections into Separate Endpoints
 
-Với quan hệ một-nhiều, thường nên tạo endpoint riêng cho tập hợp con thay vì nhúng toàn bộ vào tài nguyên cha.
+For one-to-many relationships, it is usually best to create a dedicated endpoint for the child collection instead of embedding everything in the parent resource.
 
-Ví dụ:
+Examples:
 
-- GET /customers/{id}: thông tin cơ bản của khách hàng.
-- GET /customers/{id}/orders: tập hợp đơn hàng của khách hàng.
-- GET /orders/{id}: chi tiết một đơn hàng.
-- GET /orders/{id}/items: tập hợp dòng hàng của đơn hàng.
-- GET /products/{id}: chi tiết sản phẩm.
+- GET /customers/{id}: basic customer information.
+- GET /customers/{id}/orders: the customer's collection of orders.
+- GET /orders/{id}: details of a single order.
+- GET /orders/{id}/items: the order's collection of line items.
+- GET /products/{id}: product details.
 
-Representation khách hàng:
+Customer representation:
 
 ~~~java
 public EntityModel<CustomerRepresentation> toModel(Customer customer) {
@@ -238,7 +238,7 @@ public EntityModel<CustomerRepresentation> toModel(Customer customer) {
 }
 ~~~
 
-Endpoint collection có thể trả CollectionModel:
+The collection endpoint can return CollectionModel:
 
 ~~~java
 @GetMapping("/customers/{customerId}/orders")
@@ -255,15 +255,15 @@ public CollectionModel<EntityModel<OrderSummary>> all(
 }
 ~~~
 
-Nếu tập hợp có thể lớn, không nên trả toàn bộ danh sách. Hãy dùng phân trang hoặc cursor để giới hạn số phần tử mỗi response. CollectionModel biểu diễn một tập hợp; khi cần metadata phân trang, dùng PagedModel hoặc cơ chế phân trang Spring Data phù hợp.
+If the collection can grow large, do not return the entire list. Use pagination or cursors to cap the number of items per response. CollectionModel represents a collection; when pagination metadata is needed, use PagedModel or the appropriate Spring Data pagination support.
 
-## 6. Phân trang để giới hạn kích thước collection
+## 6. Paginating to Limit Collection Size
 
-Một endpoint collection nên có giới hạn số phần tử. Nếu API trả hàng nghìn đơn hàng trong một response, payload vẫn lớn dù mỗi đơn hàng chỉ có vài trường.
+A collection endpoint should cap the number of elements. If the API returns thousands of orders in one response, the payload remains large even when each order only has a few fields.
 
-Spring Data hỗ trợ Pageable và Page. Spring HATEOAS có thể chuyển Page thành PagedModel với metadata và link điều hướng.
+Spring Data supports Pageable and Page. Spring HATEOAS can turn Page into PagedModel with metadata and navigation links.
 
-Ví dụ controller dùng PagedResourcesAssembler:
+Example controller using PagedResourcesAssembler:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -301,19 +301,19 @@ public PagedModel<EntityModel<OrderSummary>> all(
 }
 ~~~
 
-Assembler chuyển một OrderSummary thành EntityModel<OrderSummary>, bổ sung self link và các relation cần thiết. PagedResourcesAssembler tạo PagedModel có metadata trang và các link điều hướng như first, prev, self, next, last theo trạng thái phân trang.
+The assembler converts an OrderSummary into an EntityModel<OrderSummary>, adding a self link and required relations. PagedResourcesAssembler creates a PagedModel containing page metadata and navigation links such as first, prev, self, next, and last according to pagination state.
 
-Client theo link next hoặc prev do server công bố thay vì tự xây query string. Nhờ vậy, server có thể thay đổi cách phân trang từ page/size sang cursor mà vẫn duy trì ngữ nghĩa điều hướng nếu hợp đồng được thiết kế phù hợp.
+Clients follow the next or prev links published by the server instead of constructing query strings themselves. That allows the server to switch pagination from page/size to cursor-based while preserving navigation semantics if the contract is designed accordingly.
 
-Nên đặt giới hạn tối đa cho page size ở phía server. Nếu client gửi size rất lớn, server có thể giới hạn về mức tối đa cho phép. Việc chỉ cung cấp tham số Pageable mà không có giới hạn có thể vẫn cho phép client yêu cầu một response quá lớn.
+Always enforce a server-side maximum page size. If a client sends a huge size, the server can clamp it to the allowed maximum. Exposing a Pageable parameter without a cap can still let clients request an oversized response.
 
-Với dữ liệu thay đổi liên tục hoặc bảng rất lớn, cursor pagination có thể ổn định và hiệu quả hơn offset pagination. API có thể công bố link next chứa cursor để client tiếp tục truy vấn.
+For continuously changing data or very large tables, cursor pagination can be more stable and efficient than offset pagination. The API can expose a next link containing a cursor for the client to continue querying.
 
-## 7. Chọn projection để chỉ truy vấn trường cần thiết
+## 7. Using Projections to Query Only Required Fields
 
-DTO tóm tắt chỉ giảm payload nếu tầng truy vấn cũng tránh tải dữ liệu không cần thiết. Nếu repository tải toàn bộ entity graph rồi assembler chỉ dùng ba trường, database và ORM vẫn có thể phải làm nhiều việc.
+Summary DTOs only reduce payload if the query layer also avoids loading unnecessary data. If the repository loads an entire entity graph and the assembler uses only three fields, the database and ORM still do extra work.
 
-Spring Data JPA hỗ trợ projection để truy vấn một phần dữ liệu. Ví dụ interface projection:
+Spring Data JPA supports projections to query a subset of fields. Interface projection example:
 
 ~~~java
 public interface OrderSummaryView {
@@ -336,7 +336,7 @@ public interface OrderRepository
 }
 ~~~
 
-Service có thể chuyển projection thành DTO API hoặc dùng projection làm nguồn cho assembler:
+The service can convert the projection into an API DTO or pass the projection directly as the source for the assembler:
 
 ~~~java
 public record OrderSummary(
@@ -354,31 +354,31 @@ public record OrderSummary(
 }
 ~~~
 
-Một lựa chọn khác là class-based projection hoặc constructor expression trong JPQL khi cần chọn trường từ nhiều bảng. Hãy chọn projection dựa trên query và use case thực tế.
+Another option is class-based projections or constructor expressions in JPQL when selecting fields across multiple tables. Choose projections based on your actual queries and use cases.
 
-Projection có hai lợi ích riêng biệt:
+Projections provide two distinct benefits:
 
-- Giảm số trường được tải từ database.
-- Tạo nguồn dữ liệu phù hợp cho response nhỏ.
+- Fewer columns loaded from the database.
+- A tailored data source for compact responses.
 
-Nó không tự tạo Link hoặc representation hypermedia. Assembler vẫn có thể dùng DTO projection làm nguồn để thêm self, customer, items hoặc các link cần thiết.
+They do not automatically create Links or hypermedia representations. Assemblers can still take projection DTOs as input to add self, customer, items, or other required links.
 
-## 8. Tránh N+1 và lazy loading khi tạo representation
+## 8. Avoiding N+1 and Lazy Loading When Building Representations
 
-Payload nhỏ không đồng nghĩa với ít truy vấn. Ví dụ, endpoint trả 50 đơn hàng; assembler gọi getCustomer().getName() cho từng đơn. Nếu customer chưa được tải, ORM có thể phát sinh thêm truy vấn cho từng đơn hàng.
+A small payload does not guarantee few queries. For example, an endpoint returns 50 orders; the assembler calls getCustomer().getName() for each order. If customer is not already loaded, the ORM may issue an extra query for every order.
 
-Đây là vấn đề N+1: một truy vấn lấy danh sách, sau đó nhiều truy vấn riêng để tải quan hệ cho từng phần tử.
+This is the N+1 problem: one query to fetch the list, followed by many individual queries to load each element's relationship.
 
-Các hướng xử lý:
+Ways to address it:
 
-- Dùng projection lấy sẵn các trường cần cho summary.
-- Dùng fetch join có chọn lọc khi endpoint thực sự cần quan hệ.
-- Dùng EntityGraph khi cần chỉ định association được tải trong một use case.
-- Dùng batch fetching khi phù hợp với ORM và kích thước tập dữ liệu.
-- Tránh truy cập quan hệ lazy tùy tiện trong serializer hoặc processor.
-- Đo số query trong test tích hợp hoặc công cụ quan sát.
+- Use projections that pre-fetch all fields needed for the summary.
+- Use selective fetch joins when an endpoint truly needs the relationship.
+- Use EntityGraph when you need to specify which associations to load for a use case.
+- Use batch fetching when appropriate for the ORM and dataset size.
+- Avoid accessing lazy relationships arbitrarily inside serializers or processors.
+- Measure query counts in integration tests or observability tools.
 
-Ví dụ JPQL constructor projection:
+JPQL constructor projection example:
 
 ~~~java
 @Query("""
@@ -396,13 +396,13 @@ Page<OrderSummary> findSummaries(
 );
 ~~~
 
-Tên package và kiểu dữ liệu trong constructor expression phải khớp với lớp DTO thực tế. Query này chỉ lấy những trường được khai báo trong OrderSummary; không cần tải toàn bộ collection items hoặc product của mỗi đơn hàng.
+The package name and field types in the constructor expression must match the actual DTO class. This query fetches only the fields declared in OrderSummary; it does not load each order's full items collection or products.
 
-Fetch join cũng cần được dùng thận trọng với phân trang. Join một collection một-nhiều có thể nhân bản dòng kết quả và làm sai hoặc làm tăng chi phí phân trang. Với collection lớn, thường nên phân trang tài nguyên cha trước rồi tải dữ liệu liên quan theo chiến lược riêng.
+Fetch joins must also be used carefully with pagination. Joining a one-to-many collection can duplicate result rows and break or inflate pagination cost. For large collections, it is usually better to paginate the parent resource first and load related data with a separate strategy.
 
-## 9. Kiểm soát độ sâu của representation
+## 9. Controlling Representation Depth
 
-Một payload lồng nhau có thể bắt đầu từ một quan hệ nhỏ rồi mở rộng thành nhiều tầng:
+A nested payload can start from one small relationship and expand into many layers:
 
 ~~~text
 Order
@@ -413,22 +413,22 @@ Order
                           └── Supplier
 ~~~
 
-Nếu mỗi tầng tiếp tục nhúng toàn bộ quan hệ tiếp theo, response dễ phình to và có thể tạo vòng lặp.
+If every layer continues embedding the next relationship in full, responses bloat quickly and can introduce cycles.
 
-Một quy tắc hữu ích là xác định rõ độ sâu embedding cho từng endpoint:
+A useful rule is to explicitly define embedding depth per endpoint:
 
-- Tầng gốc: dữ liệu chính mà endpoint đại diện.
-- Tầng lồng đầu tiên: chỉ nhúng summary nhỏ nếu client thường xuyên cần.
-- Các tầng sâu hơn: cung cấp link đến tài nguyên riêng.
-- Collection có số lượng không giới hạn: tách endpoint và phân trang.
+- Root layer: the primary data the endpoint represents.
+- First nested layer: embed only a small summary if clients routinely need it.
+- Deeper layers: provide links to separate resources.
+- Unbounded collections: split into dedicated endpoints and paginate.
 
-Ví dụ OrderRepresentation có thể nhúng CustomerSummary, nhưng không nhúng toàn bộ Customer cùng tất cả Orders. Order có link items; mỗi item có link product. Nếu client cần chi tiết sản phẩm, nó theo link product.
+For example, OrderRepresentation can embed CustomerSummary, but not the full Customer with all Orders. Order has an items link; each item has a product link. When a client needs product details, it follows the product link.
 
-Không nên tạo một quy tắc embedding toàn cục cho mọi entity. Độ sâu phù hợp phụ thuộc vào use case của endpoint và dữ liệu client thực sự cần.
+Do not impose one global embedding rule across all entities. Appropriate depth depends on the endpoint's use case and the data clients genuinely need.
 
-## 10. Tránh vòng tham chiếu khi serialize association
+## 10. Avoiding Reference Cycles When Serializing Associations
 
-JPA entity thường có quan hệ hai chiều:
+JPA entities often have bidirectional relationships:
 
 ~~~java
 @Entity
@@ -446,9 +446,9 @@ class Order {
 }
 ~~~
 
-Nếu serialize trực tiếp, Customer có orders, mỗi Order lại có customer, rồi customer có orders tiếp. Tùy serializer và annotation, kết quả có thể là vòng lặp, lỗi serialize hoặc cấu trúc JSON quá sâu.
+If serialized directly, Customer has orders, each Order has customer, which in turn has orders. Depending on serializer and annotations, the result can be infinite recursion, serialization failures, or excessively deep JSON.
 
-Không nên dựa vào annotation serializer để biến entity graph thành hợp đồng API lâu dài. Cách ổn định hơn là dùng DTO riêng cho mỗi hướng biểu diễn:
+Do not rely on serializer annotations to turn an entity graph into a long-term API contract. A more stable approach uses distinct DTOs for each direction:
 
 ~~~java
 public record CustomerSummary(
@@ -463,13 +463,13 @@ public record OrderRepresentation(
 ) {}
 ~~~
 
-CustomerSummary không chứa danh sách orders. Link customer trong OrderModel dẫn đến tài nguyên khách hàng đầy đủ. Việc tách DTO giúp chủ động kiểm soát độ sâu và tránh vòng tham chiếu.
+CustomerSummary does not contain a list of orders. The customer link in OrderModel leads to the full customer resource. Separating DTOs proactively controls depth and prevents reference cycles.
 
-## 11. Thiết kế embedding có chọn lọc
+## 11. Designing Selective Embedding
 
-Một số client có thể cần thêm dữ liệu trong một số trường hợp. Có thể thiết kế query parameter như include hoặc expand để client yêu cầu phần nhúng tùy chọn.
+Some clients may need extra data in specific scenarios. You can design query parameters like include or expand so clients request optional embedded sections.
 
-Ví dụ hợp đồng tùy chỉnh:
+Custom contract example:
 
 ~~~text
 GET /orders/ORD-42
@@ -477,27 +477,27 @@ GET /orders/ORD-42?include=customer
 GET /orders/ORD-42?include=customer,items
 ~~~
 
-Đây là quy ước API do ứng dụng thiết kế; Spring HATEOAS không tự cung cấp tham số include hoặc expand cho mọi endpoint.
+This is an application-designed API convention; Spring HATEOAS does not automatically provide include or expand parameters across endpoints.
 
-Nếu hỗ trợ include, cần quy định:
+If supporting include, define:
 
-- Những relation nào được phép nhúng.
-- Mức độ sâu tối đa.
-- Số phần tử tối đa cho mỗi collection được nhúng.
-- Quyền truy cập đối với từng relation.
-- Hành vi khi client yêu cầu relation không hỗ trợ.
-- Cách biểu diễn link khi relation không được nhúng.
-- Cách giới hạn tổng kích thước response.
+- Which relations are allowed to be embedded.
+- Maximum nesting depth.
+- Maximum number of elements per embedded collection.
+- Access permissions for each relation.
+- Behavior when a client requests an unsupported relation.
+- How links are represented when a relation is not embedded.
+- How total response size is bounded.
 
-Ví dụ, client có thể yêu cầu customer summary, nhưng không được yêu cầu toàn bộ lịch sử giao dịch và tất cả tài liệu đính kèm trong cùng response. Server cần kiểm soát danh sách include được hỗ trợ và từ chối hoặc bỏ qua tham số không hợp lệ theo hợp đồng đã công bố.
+For example, a client might request customer summary, yet not be allowed to request the entire transaction history and all file attachments in the same response. The server must validate the supported include whitelist and reject or ignore invalid parameters according to the published contract.
 
-Ngay cả khi nhúng dữ liệu, nên giữ link đến tài nguyên đầy đủ. Link cho phép client điều hướng đến nguồn chuẩn và lấy dữ liệu mới khi cần.
+Even when embedding data, keep links to the full resources. Links allow clients to navigate to the canonical source and fetch fresh data when needed.
 
-## 12. Giữ relation ổn định khi thay đổi cách embedding
+## 12. Keeping Relations Stable When Changing Embedding Strategy
 
-Client nên tìm tài nguyên liên quan bằng relation thay vì phụ thuộc vào vị trí cố định của trường JSON hoặc cấu trúc URL tự tạo.
+Clients should look up related resources by relation rather than depending on fixed JSON field positions or hand-crafted URL patterns.
 
-Ví dụ response ban đầu chỉ có link:
+Example initial response with links only:
 
 ~~~json
 {
@@ -510,7 +510,7 @@ Ví dụ response ban đầu chỉ có link:
 }
 ~~~
 
-Sau đó API có thể thêm customer summary vào payload:
+Later the API may add customer summary to the payload:
 
 ~~~json
 {
@@ -527,39 +527,39 @@ Sau đó API có thể thêm customer summary vào payload:
 }
 ~~~
 
-Relation customer vẫn chỉ cùng một tài nguyên liên quan. Client cũ có thể tiếp tục theo link; client mới có thể tận dụng summary nếu hợp đồng cho phép.
+The customer relation still points to the same related resource. Existing clients can continue following the link; newer clients can take advantage of the summary if the contract permits.
 
-Khi thay đổi từ link-only sang embedded representation hoặc ngược lại, cần xem xét tương thích client. Không xóa link chỉ vì đã nhúng dữ liệu; client có thể cần URI canonical để lấy bản đầy đủ hoặc thao tác trên tài nguyên.
+When transitioning from link-only to embedded representation or vice versa, evaluate client compatibility. Do not remove the link just because data is embedded; clients may still need the canonical URI to fetch the full version or perform operations on the resource.
 
-## 13. Giới hạn payload theo use case
+## 13. Setting Payload Budgets by Use Case
 
-Không có một ngưỡng byte phù hợp cho mọi endpoint. Một endpoint summary trên mobile có thể cần rất nhỏ; endpoint export có thể được thiết kế để trả dữ liệu lớn theo luồng hoặc file tải xuống.
+No single byte threshold fits every endpoint. A mobile summary endpoint may need to be tiny; an export endpoint may be designed to return large datasets via streaming or file download.
 
-Nên đặt ngân sách theo use case:
+Set budgets by use case:
 
-| Loại endpoint | Chiến lược |
+| Endpoint type | Strategy |
 |---|---|
-| Chi tiết tài nguyên | DTO vừa đủ, link đến association lớn |
-| Danh sách tài nguyên | Summary DTO và page size giới hạn |
-| Dashboard | Projection chỉ lấy trường hiển thị |
-| Chi tiết có quan hệ | Embed có chọn lọc, giới hạn độ sâu |
-| Lịch sử giao dịch | Collection riêng, phân trang hoặc cursor |
-| Export | Endpoint riêng, streaming hoặc tác vụ bất đồng bộ |
+| Resource detail | Focused DTO, links to large associations |
+| Resource list | Summary DTOs and bounded page size |
+| Dashboard | Projections fetching only displayed fields |
+| Details with relationships | Selective embedding, bounded depth |
+| Transaction history | Dedicated collection, pagination or cursor |
+| Export | Separate endpoint, streaming or asynchronous job |
 
-Kích thước cần đo ở nhiều lớp:
+Size should be measured at multiple layers:
 
-- Số trường và số phần tử trong representation.
-- Số byte response JSON trước nén.
-- Số byte truyền trên mạng sau nén.
-- Thời gian truy vấn và serialize.
-- Số query phát sinh.
-- Bộ nhớ cần để dựng response.
+- Field count and element count in the representation.
+- Uncompressed JSON response bytes.
+- Compressed bytes transferred over the network.
+- Query and serialization duration.
+- Number of database queries issued.
+- Memory allocated to build the response.
 
-Nén gzip hoặc Brotli có thể giảm byte truyền nhưng không giải quyết việc server tải quá nhiều entity, chạy nhiều query hoặc serialize một object graph khổng lồ. Tối ưu payload nên bắt đầu từ thiết kế representation và query.
+Gzip or Brotli compression reduces bytes on the wire, yet does not solve loading too many entities, running too many queries, or serializing a massive object graph on the server. Payload optimization should start with representation and query design.
 
-## 14. Kiểm thử payload và associations bằng MockMvc
+## 14. Testing Payloads and Associations with MockMvc
 
-Integration test nên xác nhận response chỉ chứa dữ liệu cần thiết và có link đến association lớn.
+Integration tests should confirm that responses contain only needed data and include links to large associations.
 
 ~~~java
 mockMvc.perform(get("/customers/{id}", customerId)
@@ -571,7 +571,7 @@ mockMvc.perform(get("/customers/{id}", customerId)
     .andExpect(jsonPath("$._embedded.orders").doesNotExist());
 ~~~
 
-Test này xác nhận endpoint khách hàng có link orders nhưng không nhúng cả collection đơn hàng. Nếu hợp đồng có customer summary trong response đơn hàng, kiểm tra đúng các trường được công bố:
+This test verifies that the customer endpoint provides the orders link without embedding the entire orders collection. If the contract includes a customer summary inside the order response, assert the exact published fields:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -583,11 +583,11 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.customer.href").exists());
 ~~~
 
-Kiểm tra trường không xuất hiện hữu ích để ngăn việc vô tình công bố thêm quan hệ hoặc trường nhạy cảm khi entity thay đổi.
+Checking that fields are absent helps prevent accidentally exposing extra relationships or sensitive fields when entities evolve.
 
-## 15. Đặt ngân sách kích thước response
+## 15. Setting a Response Size Budget
 
-Nếu payload là một yêu cầu hiệu năng quan trọng, có thể đo số byte response trong integration test:
+If payload size is a critical performance requirement, you can measure response bytes in integration tests:
 
 ~~~java
 MvcResult result = mockMvc.perform(
@@ -604,48 +604,48 @@ assertThat(responseBytes)
     .isLessThanOrEqualTo(16 * 1024);
 ~~~
 
-Ngưỡng 16 KiB chỉ là ví dụ. Hãy đặt giới hạn dựa trên dữ liệu thật, yêu cầu client và mục tiêu hiệu năng của endpoint. Nếu response chứa URI tuyệt đối thay đổi theo môi trường, timestamp hoặc trường động, cần chuẩn hóa dữ liệu test hoặc chọn ngưỡng có khoảng đệm hợp lý.
+The 16 KiB threshold is only an example. Set limits based on real data, client requirements, and endpoint performance targets. If responses include environment-dependent absolute URIs, timestamps, or dynamic fields, normalize test data or choose a threshold with reasonable headroom.
 
-Một bài test kích thước không thay thế kiểm thử cấu trúc. Payload có thể nhỏ nhưng thiếu link cần thiết; ngược lại, một response có thể vượt ngân sách do dữ liệu test không thực tế. Kết hợp kiểm tra:
+A size test does not replace structural testing. A payload might be small yet missing required links; conversely, a response might exceed the budget due to unrealistic test fixtures. Combine checks for:
 
-- Relation bắt buộc có mặt.
-- Collection lớn không bị nhúng ngoài ý muốn.
-- DTO không có trường ngoài hợp đồng.
-- Số phần tử trong page không vượt giới hạn.
-- Kích thước byte không vượt ngân sách đã thống nhất.
+- Required relations are present.
+- Large collections are not accidentally embedded.
+- DTOs contain no out-of-contract fields.
+- Items per page do not exceed the limit.
+- Byte size stays within the agreed budget.
 
-## 16. Những lỗi thường gặp khi xử lý associations
+## 16. Common Pitfalls When Handling Associations
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Nhúng toàn bộ quan hệ một-nhiều | Response lớn theo số phần tử | Tách endpoint collection và phân trang |
-| Trả trực tiếp JPA entity | Lộ trường persistence, lazy loading và vòng tham chiếu | Dùng DTO/representation |
-| Chỉ giới hạn trường DTO nhưng vẫn tải toàn bộ entity graph | Database và ORM vẫn tốn tài nguyên | Dùng projection hoặc query có chọn lọc |
-| Dùng link cho mọi quan hệ dù client luôn cần summary | Client phát sinh nhiều request không cần thiết | Nhúng DTO summary nhỏ khi hợp lý |
-| Không cung cấp link khi đã nhúng summary | Client khó lấy tài nguyên đầy đủ hoặc điều hướng | Giữ relation link đến tài nguyên canonical |
-| Cho phép include không giới hạn | Client có thể yêu cầu đồ thị dữ liệu quá lớn | Whitelist relation, giới hạn độ sâu và số phần tử |
-| Fetch join collection cùng phân trang một cách tùy tiện | Kết quả trùng dòng hoặc phân trang sai | Phân trang tài nguyên cha, tải quan hệ theo chiến lược riêng |
-| Chỉ dựa vào nén response | Giảm byte mạng nhưng không giảm query/serialize | Tối ưu representation, truy vấn và số phần tử |
-| Không kiểm thử payload | Thay đổi entity làm response phình to âm thầm | Kiểm tra trường, relation, page size và byte budget |
+| Embedding entire one-to-many relationships | Response grows with element count | Split into collection endpoint and paginate |
+| Returning JPA entities directly | Exposes persistence fields, triggers lazy loading and reference cycles | Use DTOs/representations |
+| Limiting DTO fields while still loading full entity graph | Database and ORM still waste resources | Use projections or selective queries |
+| Using links for every relationship even when clients always need summaries | Clients issue unnecessary extra requests | Embed small summary DTOs when justified |
+| Omitting links when embedding summaries | Clients struggle to fetch full resources or navigate | Keep relation link to canonical resource |
+| Allowing unbounded include parameters | Clients can request massive data graphs | Whitelist relations, limit depth and item counts |
+| Carelessly fetch-joining collections with pagination | Duplicate rows or broken pagination | Paginate parent resource, load relationships separately |
+| Relying solely on response compression | Reduces wire bytes but not query/serialization cost | Optimize representations, queries, and element counts |
+| Not testing payload size | Entity changes silently bloat responses | Assert fields, relations, page sizes, and byte budgets |
 
-## 17. Quy trình thiết kế association gọn nhẹ
+## 17. Lightweight Association Design Workflow
 
-Khi thiết kế response có nhiều quan hệ, hãy đi theo các bước:
+When designing a response with multiple relationships, follow these steps:
 
-1. Xác định use case của endpoint và trường nào client thật sự cần ngay.
-2. Chọn link cho tài nguyên lớn hoặc có vòng đời độc lập.
-3. Chỉ nhúng DTO summary nhỏ khi dữ liệu liên quan thường xuyên cần cùng response.
-4. Tách collection một-nhiều thành endpoint riêng.
-5. Phân trang hoặc dùng cursor cho collection có thể tăng không giới hạn.
-6. Dùng projection hoặc query có chọn lọc để tránh tải entity graph không cần thiết.
-7. Giữ độ sâu embedding có giới hạn và tránh vòng tham chiếu.
-8. Nếu có include/expand, định nghĩa whitelist, giới hạn độ sâu, quyền và số phần tử.
-9. Giữ relation ổn định và link đến tài nguyên canonical.
-10. Kiểm thử cả cấu trúc hypermedia, số phần tử, truy vấn và ngân sách byte.
+1. Identify the endpoint's use case and which fields clients genuinely need immediately.
+2. Choose links for large resources or those with independent lifecycles.
+3. Embed small summary DTOs only when related data is routinely needed with the response.
+4. Separate one-to-many collections into dedicated endpoints.
+5. Paginate or use cursors for collections that can grow unbounded.
+6. Use projections or selective queries to avoid loading unnecessary entity graphs.
+7. Keep embedding depth bounded and avoid reference cycles.
+8. If offering include/expand, define a whitelist, depth limit, permissions, and item cap.
+9. Keep relations stable and link to canonical resources.
+10. Test hypermedia structure, item counts, query counts, and byte budgets.
 
-Một payload nhỏ không có nghĩa API thiếu khả năng khám phá. Với Spring HATEOAS, response có thể chứa dữ liệu cốt lõi, summary vừa đủ và các link đến association lớn. Client theo link khi cần chi tiết; server kiểm soát số phần tử, độ sâu và trường được công bố. Kết hợp representation DTO, assembler, projection và phân trang giúp API giữ response gọn, giảm chi phí truy vấn và cho phép từng tài nguyên tiến hóa độc lập.
+A compact payload does not mean the API lacks discoverability. With Spring HATEOAS, responses can carry core data, just-enough summaries, and links to large associations. Clients follow links when they need details; the server controls item counts, depth, and exposed fields. Combining representation DTOs, assemblers, projections, and pagination keeps responses lean, reduces query overhead, and allows each resource to evolve independently.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Representation Models and HAL](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [EntityModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/EntityModel.html)
@@ -654,4 +654,3 @@ Một payload nhỏ không có nghĩa API thiếu khả năng khám phá. Với 
 - [RepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html)
 - [Spring Data JPA Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html)
 - [Spring Data Web Support and Pagination](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html)
-

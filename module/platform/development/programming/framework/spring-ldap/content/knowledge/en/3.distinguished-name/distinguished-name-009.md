@@ -1,12 +1,12 @@
-# Kiểm tra DN trước khi bind, lookup hoặc delete
+# Validating DNs Before `bind`, `lookup`, or `delete`
 
-Trong Spring LDAP, nhiều thao tác nhận **Distinguished Name (DN)** làm đầu vào. Một DN sai có thể khiến ứng dụng tìm không thấy entry, thao tác nhầm nhánh thư mục hoặc xóa sai đối tượng. Nguy hiểm hơn, **DN hợp lệ về cú pháp chưa chắc là DN mà ứng dụng được phép sử dụng**. Trước khi gọi `lookup`, `bind` hay `unbind`, ứng dụng cần kiểm tra cách tạo DN, phạm vi được phép truy cập, quyền người yêu cầu và dữ liệu thực tế trên máy chủ.
+In Spring LDAP, many operations take a **Distinguished Name (DN)** as input. An incorrect DN can cause the application to miss an entry, act on the wrong directory branch, or delete the wrong object. More dangerously, **a syntactically valid DN is not necessarily a DN the application is permitted to use**. Before calling `lookup`, `bind`, or `unbind`, the application should verify how the DN was built, the allowed access scope, the caller's permissions, and the actual state on the server.
 
-Bài này thuộc phần **DN và Name** của module **Spring LDAP**. Người học sẽ sử dụng `LdapName` và `LdapNameBuilder` để xử lý DN an toàn, hiểu cách `ContextSource` áp dụng base DN, phân biệt hai nghĩa của từ “bind”, và thiết kế thao tác qua `LdapTemplate` có khả năng kiểm soát lỗi và kiểm thử.
+This lesson belongs to the **DN and Name** section of the **Spring LDAP** module. You will use `LdapName` and `LdapNameBuilder` to handle DNs safely, understand how `ContextSource` applies the base DN, distinguish the two meanings of "bind", and design `LdapTemplate` operations with proper error control and testability.
 
-## 1. DN là gì và tại sao phải kiểm tra?
+## 1. What Is a DN and Why Validate It?
 
-LDAP tổ chức dữ liệu dưới dạng cây thư mục (**Directory Information Tree – DIT**). Mỗi entry có một **Distinguished Name** định vị entry trong cây. Ví dụ:
+LDAP organizes data as a directory tree (**Directory Information Tree – DIT**). Every entry has a **Distinguished Name** locating it in the tree. Example:
 
 ~~~text
 uid=linh,ou=people,dc=example,dc=org
@@ -16,61 +16,61 @@ uid=linh,ou=people,dc=example,dc=org
 └──────────────────────────────── Relative distinguished name (RDN)
 ~~~
 
-Trong chuỗi trên:
+In the string above:
 
-- `uid=linh` là **RDN** (*Relative Distinguished Name*) của entry người dùng.
-- `ou=people` là RDN của nhánh chứa entry.
-- `dc=example,dc=org` là phần tên thư mục cấp trên.
-- Toàn bộ chuỗi `uid=linh,ou=people,dc=example,dc=org` là **DN**, gồm các RDN theo thứ tự từ entry đến gốc khi viết dưới dạng văn bản thông thường.
+- `uid=linh` is the **RDN** (*Relative Distinguished Name*) of the user entry.
+- `ou=people` is the RDN of the branch containing the entry.
+- `dc=example,dc=org` is the higher-level directory name suffix.
+- The entire string `uid=linh,ou=people,dc=example,dc=org` is the **DN**, consisting of RDNs ordered from the entry to the root when written in standard text form.
 
-DN không phải một URL, không phải SQL primary key và cũng không đơn giản là chuỗi tùy ý. Nó tuân theo quy tắc cú pháp DN (được mô tả trong RFC 4514), đồng thời được LDAP server diễn giải theo schema và naming rules.
+A DN is not a URL, not a SQL primary key, and not merely an arbitrary string. It follows DN syntax rules (described in RFC 4514) and is interpreted by the LDAP server according to its schema and naming rules.
 
-**Ba câu hỏi khác nhau** cần được trả lời:
+**Three distinct questions** must be answered:
 
-| Câu hỏi | Ví dụ | Mức kiểm tra |
+| Question | Example | Validation level |
 | --- | --- | --- |
-| DN có parse được không? | `uid=linh,ou=people,dc=example,dc=org` | Cú pháp |
-| DN có nằm đúng vùng ứng dụng quản lý không? | Chỉ thao tác dưới `ou=people,dc=example,dc=org` | Phạm vi và cấu trúc |
-| Thao tác có hợp lệ và được phép không? | Người hiện tại có quyền xóa entry của Linh? Entry có tồn tại? | Chính sách nghiệp vụ, ACL và trạng thái LDAP |
+| Can the DN be parsed? | `uid=linh,ou=people,dc=example,dc=org` | Syntax |
+| Is the DN inside the region managed by the application? | Only operate under `ou=people,dc=example,dc=org` | Scope and structure |
+| Is the operation valid and authorized? | Does the current caller have permission to delete Linh's entry? Does the entry exist? | Business policy, ACLs, and LDAP state |
 
-Không được gộp ba câu hỏi thành một phép kiểm tra chuỗi.
+Do not collapse all three questions into a single string check.
 
-## 2. Rủi ro thường gặp khi truyền DN thẳng vào API
+## 2. Common Risks When Passing DNs Directly into APIs
 
-Giả sử backend có endpoint xóa nhân viên:
+Suppose a backend exposes an endpoint to delete an employee:
 
 ~~~java
-// Ví dụ nguy hiểm: nhận một DN tùy ý từ request.
+// Dangerous example: accepting an arbitrary DN from the request.
 public void delete(String dnFromRequest)
         throws javax.naming.InvalidNameException {
     ldapTemplate.unbind(new LdapName(dnFromRequest));
 }
 ~~~
 
-Đoạn trên chỉ để lỗi cú pháp `InvalidNameException` đi ra ngoài. Ngay cả khi bổ sung `try/catch`, logic vẫn có thể xóa entry ở nhánh không mong muốn nếu tài khoản kết nối LDAP được cấp quyền rộng.
+The snippet above only lets syntax errors (`InvalidNameException`) escape. Even with a `try/catch`, the logic can still delete entries in unintended branches if the LDAP connection account has broad permissions.
 
-Ví dụ, ứng dụng vốn chỉ cho phép xóa người dùng dưới `ou=people` nhưng client có thể gửi:
+For example, if the application is meant to delete only users under `ou=people`, a client might send:
 
 ~~~text
 cn=admin,ou=service-accounts,dc=example,dc=org
 ~~~
 
-Đây có thể là một **DN hợp lệ** nhưng **không phải mục tiêu xóa được phép**. Cũng không nên thử phòng tránh bằng:
+This can be a **valid DN** yet **not an authorized deletion target**. Nor should you try to prevent it with:
 
 ~~~java
-// Không an toàn: dễ nhầm ranh giới RDN và biến thể biểu diễn.
+// Unsafe: easily fooled by RDN boundaries and representation variants.
 if (dnFromRequest.contains("ou=people")) {
     ldapTemplate.unbind(new LdapName(dnFromRequest));
 }
 ~~~
 
-Kiểm tra `contains`, `endsWith` hoặc tách tên theo dấu phẩy không thể thay thế parser DN: giá trị RDN có thể chứa các ký tự phải escape, DN có thể có nhiều thuộc tính trong một RDN, và có thể có khác biệt về kiểu chữ hoặc dạng biểu diễn.
+Checking `contains`, `endsWith`, or splitting names on commas cannot replace a DN parser: RDN values can contain escaped characters, a DN can contain multiple attributes in one RDN, and there can be differences in casing or encoding forms.
 
-Thiết kế an toàn hơn là **cho ứng dụng tự xây DN từ các thành phần được phép** (ví dụ một `uid` đã được kiểm tra), chỉ chấp nhận DN đầy đủ từ bên ngoài trong trường hợp thật sự cần và luôn kiểm tra quyền riêng với kiểm tra cú pháp.
+A safer design is to **have the application construct the DN itself from permitted components** (such as a validated `uid`), accept full external DNs only when genuinely necessary, and always enforce authorization separately from syntax checks.
 
-## 3. Parse DN: dùng `LdapName` thay vì tách chuỗi
+## 3. Parsing DNs: Use `LdapName` Instead of Splitting Strings
 
-Java cung cấp `javax.naming.ldap.LdapName`, triển khai giao diện `javax.naming.Name`. `LdapName` phân tích một DN thành các RDN, cho phép so sánh phạm vi theo **thành phần tên**.
+Java provides `javax.naming.ldap.LdapName`, implementing `javax.naming.Name`. `LdapName` parses a DN into RDNs, allowing scope comparisons by **name component**.
 
 ~~~java
 import javax.naming.InvalidNameException;
@@ -81,18 +81,18 @@ public final class DnParser {
 
     public static LdapName parse(String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("DN không được rỗng");
+            throw new IllegalArgumentException("DN must not be blank");
         }
         try {
             return new LdapName(value);
         } catch (InvalidNameException ex) {
-            throw new IllegalArgumentException("DN sai cú pháp", ex);
+            throw new IllegalArgumentException("Invalid DN syntax", ex);
         }
     }
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 LdapName dn = DnParser.parse(
@@ -101,31 +101,31 @@ System.out.println(dn.size());            // 4
 System.out.println(dn.getRdn(3).getType()); // uid
 ~~~
 
-**Chú ý thứ tự index trong JNDI:** `LdapName` lưu thành phần theo hướng từ gốc đến lá. Với DN trên, index `0` là `dc=org` và index `3` là `uid=linh`. Khi cần RDN của chính entry, dùng `getRdn(dn.size() - 1)`, không mặc định đó là `getRdn(0)`.
+**Pay attention to JNDI index ordering:** `LdapName` stores components in root-to-leaf order. For the DN above, index `0` is `dc=org` and index `3` is `uid=linh`. When you need the entry's own RDN, use `getRdn(dn.size() - 1)`; do not assume it is `getRdn(0)`.
 
-**Parse thành công chỉ nói rằng chuỗi biểu diễn được một DN.** Parser không kết nối LDAP server, không kiểm tra entry có tồn tại hay không, không xác nhận object class và không cấp quyền truy cập.
+**Successful parsing only proves the string represents a DN.** The parser does not contact the LDAP server, does not check whether the entry exists, does not validate object classes, and does not grant access.
 
-### 3.1. Những ký tự phải xử lý đúng
+### 3.1. Characters That Must Be Handled Properly
 
-DN có quy tắc escape riêng. Ví dụ nếu giá trị của `cn` là `Nguyen, Linh` thì DN hợp lệ cần thể hiện dấu phẩy trong giá trị:
+DNs have their own escaping rules. For example, if `cn` has the value `Nguyen, Linh`, a valid DN must represent the comma inside the value:
 
 ~~~text
 cn=Nguyen\, Linh,ou=people,dc=example,dc=org
 ~~~
 
-Nếu nối chuỗi trực tiếp:
+With direct string concatenation:
 
 ~~~java
 String unsafe = "cn=" + displayName + ",ou=people,dc=example,dc=org";
 ~~~
 
-thì dấu phẩy trong tên có thể bị diễn giải thành ranh giới RDN. Ngoài dấu phẩy, các ký tự như dấu cộng, dấu gạch chéo ngược, dấu ngoặc kép và một số vị trí đặc biệt của dấu cách hoặc `#` cũng cần được biểu diễn theo quy tắc DN.
+the comma in the name can be interpreted as an RDN boundary. Besides commas, characters such as plus signs, backslashes, double quotes, and special positions of spaces or `#` must also follow DN escaping rules.
 
-**Quy tắc escape DN khác quy tắc escape LDAP search filter.** Chẳng hạn, `*`, `(`, `)`, ký tự NUL có ý nghĩa đặc biệt trong cú pháp filter (RFC 4515). Vì vậy, không lấy một hàm xử lý filter để thay cho hàm dựng DN, cũng không tự escape bằng vài phép `replace` tùy tiện.
+**DN escaping rules differ from LDAP search filter escaping rules.** For instance, `*`, `(`, `)`, and NUL carry special meaning in filter syntax (RFC 4515). Therefore, never reuse a filter-escaping function in place of a DN builder, nor hand-escape with ad-hoc `replace` calls.
 
-## 4. Xây DN an toàn với `LdapNameBuilder`
+## 4. Building DNs Safely with `LdapNameBuilder`
 
-Spring LDAP cung cấp `org.springframework.ldap.support.LdapNameBuilder`. Builder nhận từng **tên thuộc tính RDN** và **giá trị**, sau đó dựng DN với escaping phù hợp.
+Spring LDAP provides `org.springframework.ldap.support.LdapNameBuilder`. The builder takes each **RDN attribute name** and **value**, then constructs the DN with appropriate escaping.
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -134,10 +134,10 @@ import org.springframework.ldap.support.LdapNameBuilder;
 public final class EmployeeDnFactory {
     private EmployeeDnFactory() {}
 
-    // DN tương đối khi ContextSource.base = dc=example,dc=org
+    // Relative DN when ContextSource.base = dc=example,dc=org
     public static LdapName fromUid(String uid) {
         if (uid == null || !uid.matches("[a-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không phù hợp chính sách");
+            throw new IllegalArgumentException("uid does not comply with policy");
         }
 
         return LdapNameBuilder.newInstance("ou=people")
@@ -147,13 +147,13 @@ public final class EmployeeDnFactory {
 }
 ~~~
 
-Với `uid=linh`, kết quả là `uid=linh,ou=people`. Giá trị mẫu `[a-z0-9._-]{1,64}` chỉ là **chính sách định danh của ứng dụng ví dụ**, không phải giới hạn của LDAP. Ứng dụng hỗ trợ Unicode hoặc định dạng tài khoản khác phải thiết kế quy tắc riêng. Builder xử lý biểu diễn DN; validation nghiệp vụ quyết định giá trị nào được phép.
+With `uid=linh`, the result is `uid=linh,ou=people`. The sample pattern `[a-z0-9._-]{1,64}` is only an **identifier policy for this example application**, not an LDAP limitation. Applications supporting Unicode or other account formats must define their own rules. The builder handles DN representation; business validation decides which values are permitted.
 
-**Ưu tiên nhận `uid` hoặc business key từ API, rồi tự dựng DN.** Cách này tránh việc client lựa chọn nhánh thư mục, đồng thời giảm nguy cơ viết nhầm entry hoặc mở rộng phạm vi thao tác.
+**Prefer accepting a `uid` or business key from the API and building the DN yourself.** This prevents clients from choosing directory branches and reduces the risk of writing to the wrong entry or expanding operational scope.
 
-## 5. DN đầy đủ và DN tương đối với `ContextSource`
+## 5. Full DN and Relative DN with `ContextSource`
 
-Trong Spring LDAP, `LdapContextSource` thường được cấu hình một **base DN**:
+In Spring LDAP, `LdapContextSource` is typically configured with a **base DN**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -171,7 +171,7 @@ public class LdapConfiguration {
         source.setBase("dc=example,dc=org");
         source.setUserDn(
                 "cn=app-reader,ou=service,dc=example,dc=org");
-        // Mật khẩu nên lấy từ secret manager/config an toàn.
+        // Password should come from a secret manager/secure config.
         return source;
     }
 
@@ -182,28 +182,28 @@ public class LdapConfiguration {
 }
 ~~~
 
-Đây chỉ là đoạn minh họa sự khác nhau giữa **base DN** và **DN dùng trong thao tác**; không phải cấu hình hoàn chỉnh để kết nối, vì còn thiếu bí mật tài khoản, truststore/TLS và các timeout theo môi trường.
+This snippet only illustrates the difference between the **base DN** and **DNs used in operations**; it is not a complete connection configuration because account secrets, TLS/truststore settings, and environment timeouts are omitted.
 
-Nếu base là `dc=example,dc=org`:
+If the base is `dc=example,dc=org`:
 
-| Mục đích | DN |
+| Purpose | DN |
 | --- | --- |
-| DN đầy đủ trên LDAP server | `uid=linh,ou=people,dc=example,dc=org` |
-| DN truyền cho các thao tác `LdapTemplate` dựa trên base đã cấu hình | `uid=linh,ou=people` |
-| DN nhánh dùng làm base của search tương đối | `ou=people` |
+| Full DN on the LDAP server | `uid=linh,ou=people,dc=example,dc=org` |
+| DN passed to `LdapTemplate` operations under the configured base | `uid=linh,ou=people` |
+| Branch DN used as a relative search base | `ou=people` |
 
-Các phương thức của `LdapTemplate` thường làm việc với **DN tương đối so với base của `ContextSource`**. Truyền nhầm DN đầy đủ vào nơi mong đợi DN tương đối có thể làm phần base bị ghép lặp hoặc khiến lookup thất bại. Ngược lại, khi bind LDAP để xác thực bằng một principal DN, hệ thống có thể cần **DN đầy đủ**; phải xem hợp đồng của đúng API đang gọi.
+`LdapTemplate` methods generally operate on **DNs relative to `ContextSource`'s base**. Passing a full DN where a relative DN is expected can duplicate the base or cause lookups to fail. Conversely, when binding to LDAP to authenticate with a principal DN, the system may require the **full DN**; check the contract of the specific API you are calling.
 
-**Không “cắt” base DN bằng `substring` hay `replace`.** Khi cần chuyển đổi, hãy so sánh các thành phần bằng `LdapName`, xác định base thực tế, rồi dùng các tiện ích tạo tên hoặc phương thức làm việc với `Name` tương ứng.
+**Do not "strip" the base DN using `substring` or `replace`.** When conversion is needed, compare components with `LdapName`, identify the actual base, and use name-building utilities or `Name`-based methods accordingly.
 
-## 6. Kiểm tra một DN có thuộc nhánh được phép hay không
+## 6. Checking Whether a DN Belongs to an Authorized Branch
 
-Giả sử nghiệp vụ chỉ cho phép thao tác với **entry người dùng trực tiếp dưới** `ou=people`. Hai điều kiện cần là:
+Suppose business rules allow operations only on **user entries directly under** `ou=people`. Two required conditions are:
 
-1. DN phải nằm dưới base đã quy định theo **thành phần RDN**, không chỉ giống ở cuối chuỗi.
-2. DN phải có đúng một RDN con, và RDN đó phải dùng thuộc tính `uid`.
+1. The DN must lie under the specified base by **RDN components**, not just match at the end of a string.
+2. The DN must have exactly one child RDN, and that RDN must use the `uid` attribute.
 
-Ví dụ kiểm tra với JNDI `LdapName`:
+Example check with JNDI `LdapName`:
 
 ~~~java
 import javax.naming.InvalidNameException;
@@ -223,15 +223,15 @@ public final class EmployeeDnPolicy {
         try {
             candidate = new LdapName(input);
         } catch (InvalidNameException | NullPointerException ex) {
-            throw new IllegalArgumentException("DN sai cú pháp", ex);
+            throw new IllegalArgumentException("Invalid DN syntax", ex);
         }
 
-        // JNDI Name.startsWith dùng thứ tự thành phần từ gốc đến lá.
-        // Vì thế startsWith(PEOPLE) xác định suffix văn bản ou=people.
+        // JNDI Name.startsWith uses root-to-leaf component order.
+        // Thus startsWith(PEOPLE) checks the textual suffix ou=people.
         if (!candidate.startsWith(PEOPLE)
                 || candidate.size() != PEOPLE.size() + 1) {
             throw new IllegalArgumentException(
-                    "DN phải là entry trực tiếp dưới ou=people");
+                    "DN must be a direct child entry under ou=people");
         }
 
         Rdn leaf = candidate.getRdn(candidate.size() - 1);
@@ -239,7 +239,7 @@ public final class EmployeeDnPolicy {
                 || !"uid".equalsIgnoreCase(leaf.getType())
                 || leaf.getValue() == null
                 || leaf.getValue().toString().isBlank()) {
-            throw new IllegalArgumentException("RDN của entry phải là uid");
+            throw new IllegalArgumentException("Entry RDN must be uid");
         }
 
         return candidate;
@@ -247,33 +247,33 @@ public final class EmployeeDnPolicy {
 }
 ~~~
 
-Ở đây `PEOPLE` và `candidate` đều là **DN tương đối** với cùng base `dc=example,dc=org`. Không được đưa DN đầy đủ vào hàm rồi so với base tương đối mà không có bước chuyển đổi rõ ràng.
+Here both `PEOPLE` and `candidate` are **relative DNs** against the same base `dc=example,dc=org`. Never pass a full DN into a function and compare it against a relative base without an explicit conversion step.
 
-### 6.1. Vì sao kiểm tra theo thành phần tốt hơn chuỗi?
+### 6.1. Why Component-Based Checks Are Better Than String Checks
 
-| DN tương đối được nhập | Kết quả kiểm tra | Lý do |
+| Input relative DN | Check result | Reason |
 | --- | --- | --- |
-| `uid=linh,ou=people` | Hợp lệ về phạm vi | Một entry con trực tiếp có RDN `uid` |
-| `ou=people` | Từ chối | Đây là chính nhánh chứa người dùng, không phải entry con |
-| `uid=linh,ou=admins` | Từ chối | Không thuộc `ou=people` |
-| `uid=linh,ou=teams,ou=people` | Từ chối | Nằm sâu hơn một cấp |
-| `cn=linh,ou=people` | Từ chối | RDN lá không phải `uid` |
-| `uid=linh,ou=people,dc=example,dc=org` | Từ chối khi áp dụng chính sách DN tương đối | Không cùng dạng với base `ou=people` |
+| `uid=linh,ou=people` | In-scope | Direct child entry with `uid` RDN |
+| `ou=people` | Rejected | This is the container branch itself, not a child entry |
+| `uid=linh,ou=admins` | Rejected | Not under `ou=people` |
+| `uid=linh,ou=teams,ou=people` | Rejected | Deeper than one level |
+| `cn=linh,ou=people` | Rejected | Leaf RDN is not `uid` |
+| `uid=linh,ou=people,dc=example,dc=org` | Rejected under relative-DN policy | Does not match the `ou=people` base shape |
 
-Một DN có thể qua được kiểm tra này mà vẫn trỏ tới entry không phải nhân viên do dữ liệu trên server không đúng schema mong đợi. Vì vậy, ở bước thao tác thực tế còn phải kiểm tra **đối tượng, quyền và trạng thái** trên server.
+A DN can pass this check and still point to a non-employee entry if data on the server does not match the expected schema. Therefore, at execution time you must still verify the **object, permissions, and state** on the server.
 
-Nếu nghiệp vụ cho phép cả nhánh con nhiều cấp, cần viết chính sách riêng cho kiểu subtree. Không bỏ điều kiện độ sâu chỉ để “cho chạy được” mà không xét tác động tới khả năng xóa các đối tượng quản trị nằm bên dưới.
+If the domain allows multi-level subtrees, write an explicit policy for subtree semantics. Do not remove the depth check just to "make it work" without considering whether administrative objects underneath could be deleted.
 
-## 7. Kiểm tra DN trước khi `lookup`
+## 7. Validating DNs Before `lookup`
 
-`LdapTemplate.lookup(Name)` lấy entry tại một DN cụ thể (khác với `search`, vốn xét filter và search scope). Một luồng lookup an toàn gồm:
+`LdapTemplate.lookup(Name)` retrieves an entry at a specific DN (unlike `search`, which evaluates a filter and search scope). A safe lookup flow consists of:
 
-1. Nhận định danh ứng dụng (ưu tiên `uid`) và tự dựng DN hoặc parse DN theo chính sách.
-2. Kiểm tra DN nằm trong phạm vi được phép.
-3. Gọi `lookup` bằng tài khoản LDAP có quyền đọc cần thiết.
-4. Xác nhận các thuộc tính và object class cần dùng trong nghiệp vụ; xử lý riêng tình huống không tồn tại và lỗi truy cập.
+1. Accept an application identifier (preferably `uid`) and build or parse the DN according to policy.
+2. Verify the DN lies within the permitted scope.
+3. Call `lookup` using an LDAP account with the necessary read permissions.
+4. Validate attributes and object classes needed by business logic; handle not-found and access errors separately.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Optional;
@@ -308,48 +308,48 @@ public class EmployeeReader {
 }
 ~~~
 
-Ví dụ này dùng Spring LDAP `NameNotFoundException` cho trường hợp DN không có trên server. Các lỗi như mất kết nối, xác thực tài khoản dịch vụ thất bại, lỗi quyền hoặc schema **không nên bị gộp** thành kết quả “không tìm thấy”. Khi dữ liệu nhạy cảm, cần áp dụng kiểm tra quyền tại tầng service trước khi trả thông tin.
+This example uses Spring LDAP's `NameNotFoundException` for when the DN does not exist on the server. Failures such as lost connections, service-account authentication failures, permission errors, or schema errors **must not be swallowed** as a "not found" result. When data is sensitive, enforce service-layer authorization before returning information.
 
-**Chú ý alias và referral:** nếu DN là alias hoặc máy chủ trả referral, hành vi lookup còn phụ thuộc chính sách dereference/referral và cách triển khai server. DN parse được cũng không đảm bảo client nhận entry đích tại chỗ.
+**Note on aliases and referrals:** if the DN is an alias or the server returns a referral, lookup behavior also depends on dereference/referral policy and server implementation. A parseable DN does not guarantee the client receives the target entry in place.
 
-## 8. “Bind” có hai nghĩa cần phân biệt
+## 8. "Bind" Has Two Meanings to Distinguish
 
-Từ `bind` trong LDAP/Spring LDAP có thể chỉ **hai thao tác khác nhau**:
+The word `bind` in LDAP/Spring LDAP can refer to **two different operations**:
 
-| Ngữ cảnh | Ý nghĩa | Kiểm tra DN trước thao tác |
+| Context | Meaning | DN checks before the operation |
 | --- | --- | --- |
-| **LDAP bind / authentication bind** | Máy khách gửi danh tính và thông tin xác thực để server xác nhận | DN principal hợp lệ/được xác định đúng tài khoản, kênh TLS an toàn, chống đăng nhập bằng thông tin rỗng |
-| **`LdapTemplate.bind(...)`** | Tạo một **entry mới** tại DN cho trước | DN mới nằm đúng nhánh, không đè đối tượng hiện có, các thuộc tính và object class đúng schema, tài khoản dịch vụ được cấp quyền |
+| **LDAP bind / authentication bind** | Client sends identity and credentials for the server to verify | Valid principal DN / mapped to the right account, secure TLS channel, guard against empty credentials |
+| **`LdapTemplate.bind(...)`** | Creates a **new entry** at the given DN | New DN is in the right branch, does not overwrite an existing object, attributes and object classes match schema, service account is authorized |
 
-Hai trường hợp không thể thay thế nhau. Gọi `LdapTemplate.bind(dn, null, attributes)` **không phải** là thao tác kiểm tra mật khẩu người dùng.
+The two cases are not interchangeable. Calling `LdapTemplate.bind(dn, null, attributes)` is **not** a user password check.
 
-### 8.1. Trước authentication bind
+### 8.1. Before Authentication Bind
 
-Một ứng dụng có thể dùng Spring Security LDAP hoặc cơ chế authentication của Spring LDAP để xác thực. Bất kể API cụ thể nào, nên:
+An application may use Spring Security LDAP or Spring LDAP's authentication mechanisms. Regardless of the specific API:
 
-- **Không tin DN do client tự gửi** để chọn tài khoản hay máy chủ đăng nhập; thường tìm DN bằng định danh người dùng được kiểm soát hoặc xây từ quy tắc đặt tên đã xác định.
-- **Từ chối mật khẩu rỗng** ở lớp ứng dụng, tránh những cấu hình LDAP có thể coi simple bind với tên/mật khẩu rỗng là anonymous/unauthenticated bind.
-- Dùng **LDAPS hoặc StartTLS**, xác minh chứng chỉ và hostname của máy chủ; không truyền thông tin đăng nhập qua kết nối chưa được bảo vệ.
-- Giới hạn nguồn truy vấn, xử lý trùng định danh, trạng thái khóa tài khoản và các chính sách rate limit phù hợp.
-- Sau bind thành công vẫn phải **phân quyền** trước khi cho phép thực hiện thao tác nghiệp vụ.
+- **Do not trust a client-supplied DN** to choose the login account or server; typically resolve the DN via a controlled user identifier or build it from defined naming rules.
+- **Reject empty passwords** at the application layer to avoid LDAP configurations that treat a simple bind with an empty name/password as an anonymous/unauthenticated bind.
+- Use **LDAPS or StartTLS** with server certificate and hostname verification; never transmit credentials over an unencrypted connection.
+- Restrict query scope, handle duplicate identifiers, account lock states, and appropriate rate-limiting policies.
+- Even after a successful bind, enforce **authorization** before allowing business operations.
 
-Minh họa quy trình (giản lược ở mức thuật toán, không gắn với một API xác thực cụ thể):
+Flow illustration (simplified algorithmically, not tied to a specific auth API):
 
 ~~~text
 userId + password
-  -> kiểm tra đầu vào / từ chối password rỗng
-  -> tìm hoặc dựng DN người dùng theo nguồn đáng tin cậy
-  -> kiểm tra DN thuộc vùng danh tính dự kiến
-  -> yêu cầu LDAP server xác thực (bind) trên kết nối TLS hợp lệ
-  -> bind thành công? -> tạo authentication/phiên theo framework
-  -> kiểm tra quyền nghiệp vụ riêng trước thao tác được yêu cầu
+  -> validate input / reject empty password
+  -> resolve or build user DN from trusted source
+  -> verify DN belongs to expected identity region
+  -> ask LDAP server to authenticate (bind) over a valid TLS connection
+  -> bind succeeded? -> establish authentication/session per framework
+  -> enforce separate business authorization before requested action
 ~~~
 
-Một DN đúng cú pháp không xác minh mật khẩu và không có tác dụng cấp quyền.
+A syntactically valid DN neither verifies a password nor grants permissions.
 
-### 8.2. Trước `LdapTemplate.bind(...)` để tạo entry
+### 8.2. Before `LdapTemplate.bind(...)` to Create an Entry
 
-Để thêm một nhân viên vào thư mục, ứng dụng phải dựng DN và các thuộc tính phù hợp schema:
+To add an employee to the directory, the application must construct a schema-compliant DN and attributes:
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -368,7 +368,7 @@ public class EmployeeWriter {
     public void create(String uid, String fullName, String surname) {
         LdapName dn = EmployeeDnFactory.fromUid(uid);
 
-        // Kiểm tra quyền nghiệp vụ của người thực hiện ở tầng gọi.
+        // Enforce caller's business authorization in the calling layer.
         BasicAttributes attrs = new BasicAttributes(true);
         BasicAttribute classes = new BasicAttribute("objectClass");
         classes.add("top");
@@ -385,30 +385,30 @@ public class EmployeeWriter {
 }
 ~~~
 
-Ví dụ giả định `ou=people` đã tồn tại và schema máy chủ hỗ trợ `inetOrgPerson`. Dữ liệu thực tế còn cần validation tên, thuộc tính bắt buộc, độ dài/kiểu dữ liệu, quyền thêm entry, quy tắc unique UID và xử lý xung đột (entry đã tồn tại, `NameAlreadyBoundException` hoặc ngoại lệ tương ứng của Spring LDAP).
+The example assumes `ou=people` already exists and the server schema supports `inetOrgPerson`. Real-world data also requires name validation, required attributes, length/type checks, entry creation permissions, unique UID rules, and conflict handling (entry already exists, `NameAlreadyBoundException`, or the corresponding Spring LDAP exception).
 
-**Không dùng mẫu “lookup thấy chưa có rồi mới bind” làm bảo đảm không trùng.** Hai yêu cầu đồng thời có thể đều thấy chưa có entry; thao tác thêm trên server và quy tắc uniqueness mới là điểm quyết định. Một lần lookup trước bind có thể hỗ trợ thông báo lỗi tốt hơn, nhưng không thay được kiểm soát đồng thời.
+**Do not rely on a "lookup sees nothing, then bind" pattern as a uniqueness guarantee.** Two concurrent requests can both observe no entry; the server's add operation and uniqueness constraints are what decide. A pre-bind lookup can improve error messages, but it cannot replace concurrency control.
 
-## 9. Kiểm tra kỹ hơn trước `delete` / `LdapTemplate.unbind`
+## 9. Extra Checks Before `delete` / `LdapTemplate.unbind`
 
-Trong API Spring LDAP, việc xóa entry thường được thực hiện qua `LdapTemplate.unbind(Name)`. Đây là thao tác có hậu quả lớn nên cần nhiều lớp kiểm tra:
+In the Spring LDAP API, deleting an entry is typically performed via `LdapTemplate.unbind(Name)`. Because this is a high-impact operation, multiple layers of checks are needed:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu xóa theo uid"] --> B["Xác thực người gọi"]
-    B --> C{"Có quyền xóa nhân viên?"}
-    C -- "Không" --> STOP["Từ chối"]
-    C -- "Có" --> D["Dựng DN qua LdapNameBuilder"]
-    D --> E{"Đúng nhánh, đúng độ sâu?"}
-    E -- "Không" --> STOP
-    E -- "Có" --> F["Lookup kiểm tra entry và chính sách nghiệp vụ"]
-    F --> G{"Hợp lệ để xóa?"}
-    G -- "Không" --> STOP
-    G -- "Có" --> H["LdapTemplate.unbind(dn)"]
-    H --> I["Xử lý kết quả / lỗi, ghi audit"]
+    A["Delete request by uid"] --> B["Authenticate caller"]
+    B --> C{"Authorized to delete employee?"}
+    C -- "No" --> STOP["Deny"]
+    C -- "Yes" --> D["Build DN via LdapNameBuilder"]
+    D --> E{"Right branch and depth?"}
+    E -- "No" --> STOP
+    E -- "Yes" --> F["Lookup entry state and business policy"]
+    F --> G{"Eligible for deletion?"}
+    G -- "No" --> STOP
+    G -- "Yes" --> H["LdapTemplate.unbind(dn)"]
+    H --> I["Handle result / errors, write audit"]
 ~~~
 
-Ví dụ service có bước kiểm tra rõ ràng:
+Example service with explicit checks:
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -424,89 +424,89 @@ public class EmployeeDeletionService {
 
     public void deleteEmployee(String uid, boolean callerMayDelete) {
         if (!callerMayDelete) {
-            throw new SecurityException("Không có quyền xóa nhân viên");
+            throw new SecurityException("Not authorized to delete employee");
         }
 
         LdapName dn = EmployeeDnFactory.fromUid(uid);
 
-        // Đọc trạng thái entry và kiểm tra thêm các điều kiện nghiệp vụ
-        // (tài khoản đặc biệt, đang được tham chiếu, chính sách lưu trữ...).
-        // Việc xóa cần quyền delete thực tế trên LDAP server.
+        // Read entry state and verify additional business conditions
+        // (special accounts, active references, retention policy...).
+        // Deletion requires actual delete permissions on the LDAP server.
         ldapTemplate.unbind(dn);
     }
 }
 ~~~
 
-Tham số `callerMayDelete` chỉ là cách rút gọn để trình bày, **không phải thiết kế ủy quyền production**: trong ứng dụng thật, quyền phải được lấy từ security context hoặc cơ chế authorization tin cậy; không nhận boolean do client tự tuyên bố.
+The `callerMayDelete` parameter is only shorthand for illustration, **not a production authorization design**: in a real application, permissions must come from the security context or a trusted authorization mechanism; never accept a client-asserted boolean.
 
-**Các điều kiện tối thiểu trước khi xóa:**
+**Minimum checks before deletion:**
 
-- Dựng DN từ `uid` đáng tin cậy thay vì nhận DN tùy ý.
-- Bảo đảm chỉ xóa entry thuộc nhánh và loại đối tượng mà nghiệp vụ quản lý; không được xóa base DN, nhóm, OU, tài khoản dịch vụ hay entry hệ thống.
-- Kiểm tra người thực hiện có quyền theo nghiệp vụ và tài khoản LDAP kết nối có ACL tối thiểu.
-- Nếu cần, lookup để đối chiếu `objectClass`, mã nhân viên, trạng thái tài khoản, yêu cầu phê duyệt hoặc quy trình lưu trữ; không chỉ dựa vào tên DN.
-- Chuẩn bị xử lý lỗi không tồn tại, lỗi quyền, entry còn con (thường không xóa bằng thao tác đơn lẻ) và lỗi kết nối; ghi audit đúng mức, tránh log mật khẩu.
+- Build the DN from a trusted `uid` rather than accepting an arbitrary DN.
+- Ensure only entries in the managed branch and object type are deleted; never allow deleting the base DN, groups, OUs, service accounts, or system entries.
+- Verify the actor is authorized by business rules and the LDAP service account has least-privilege ACLs.
+- If needed, look up the entry to confirm `objectClass`, employee ID, account status, approval requirements, or retention policies; do not rely solely on the DN name.
+- Handle not-found errors, permission errors, non-leaf entries with children (usually cannot be deleted in a single operation), and connection errors; log audits carefully and avoid logging passwords.
 
-**Giới hạn quan trọng:** lookup rồi mới delete có **khoảng thời gian tranh chấp (time-of-check/time-of-use)**. Entry có thể bị đổi tên, sửa hoặc xóa bởi tiến trình khác trong khoảng đó. Vì vậy, validation phía ứng dụng phải đi cùng ACL trên LDAP server, kiểm soát thao tác đồng thời và chính sách quản trị dữ liệu phù hợp; không xem preflight lookup là khóa giao dịch.
+**Important limitation:** looking up before deleting has a **race window (time-of-check/time-of-use)**. Another process could rename, modify, or delete the entry in between. Therefore, application-side validation must pair with LDAP server ACLs, concurrency controls, and proper data governance policies; do not treat a preflight lookup as a transaction lock.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `InvalidNameException` lúc parse | DN sai cú pháp hoặc giá trị chứa ký tự đặc biệt không escape đúng | Dùng `LdapNameBuilder` và chỉ nhận từng giá trị RDN |
-| `NameNotFoundException` khi lookup | Entry không có, DN sai base, hoặc nơi tra cứu không trả đối tượng mong đợi | Kiểm tra DN tương đối/tuyệt đối, base của `ContextSource`, quyền và alias/referral |
-| `NameAlreadyBoundException` khi tạo | DN đã tồn tại | Xử lý xung đột ở tầng nghiệp vụ, không ghi đè mù |
-| `InvalidAttributeValueException` hay vi phạm schema | Thiếu thuộc tính bắt buộc, không đúng object class hoặc value | Kiểm tra schema, `objectClass` và dữ liệu đầu vào |
-| Lỗi `InsufficientAccessRights` / không đủ quyền | ACL của LDAP server từ chối thao tác | Giảm quyền yêu cầu, kiểm tra bind identity và ACL; không thử tài khoản đặc quyền vô điều kiện |
-| Xóa entry gốc hoặc nhánh sai | Kiểm tra DN bằng chuỗi hoặc thiếu giới hạn độ sâu | Bắt buộc kiểm tra RDN/base, role và ACL |
-| Đăng nhập bất thường với mật khẩu trống | Simple bind/anonymous bind không được kiểm soát | Chặn mật khẩu rỗng trước khi gọi authentication |
-| Lỗi TLS/referral/timeout | Máy chủ/đường kết nối hoặc naming context khác | Xác minh TLS, URL được phép, timeout, loại lỗi và policy referral |
+| `InvalidNameException` during parse | Malformed DN syntax or unescaped special characters in values | Use `LdapNameBuilder` and pass individual RDN values |
+| `NameNotFoundException` on lookup | Entry does not exist, wrong base DN, or lookup target does not resolve as expected | Check relative/full DN, `ContextSource` base, permissions, and aliases/referrals |
+| `NameAlreadyBoundException` on create | DN already exists | Handle conflict in the business layer; do not blindly overwrite |
+| `InvalidAttributeValueException` or schema violation | Missing required attribute, wrong object class, or invalid value | Check schema, `objectClass`, and input data |
+| `InsufficientAccessRights` / permission error | LDAP server ACL rejects the operation | Minimize requested privileges, inspect bind identity and ACLs; do not switch to a superuser account indiscriminately |
+| Root entry or wrong branch deleted | String-based DN checks or missing depth limit | Enforce RDN/base checks, roles, and ACLs |
+| Unexpected login with an empty password | Uncontrolled simple bind / anonymous bind | Reject empty passwords before calling authentication |
+| TLS / referral / timeout error | Different server/connection path or naming context | Verify TLS, allowed URLs, timeouts, error types, and referral policies |
 
-Các tên ngoại lệ ở bảng phản ánh lỗi thường gặp; lớp ngoại lệ chính xác phụ thuộc JNDI, Spring LDAP, phiên bản thư viện và ngữ cảnh thao tác. Bắt ngoại lệ chuyên biệt khi cần phân nhánh xử lý, còn lỗi không xác định nên được ghi log/giám sát an toàn và trả thông báo phù hợp.
+The exception names in the table reflect common errors; exact exception classes depend on JNDI, Spring LDAP, library version, and operation context. Catch specific exceptions when branching behavior, and log/monitor unknown errors safely while returning appropriate messages.
 
-## 11. Bài kiểm thử nên có
+## 11. Tests Worth Writing
 
-**Tình huống:** Ứng dụng quản lý người dùng trong `ou=people,dc=example,dc=org` và có quyền thêm/đọc/xóa các entry `inetOrgPerson` theo chính sách.
+**Scenario:** An application manages users inside `ou=people,dc=example,dc=org` and is authorized by policy to add, read, and delete `inetOrgPerson` entries.
 
-| Trường hợp | Đầu vào / điều kiện | Kết quả mong đợi |
+| Case | Input / condition | Expected outcome |
 | --- | --- | --- |
-| Tên hợp lệ | `uid=linh,ou=people` | Parse và qua kiểm tra phạm vi |
-| DN sai cú pháp | Giá trị DN không thể parse | Từ chối trước khi kết nối LDAP |
-| Nhánh không hợp lệ | `uid=linh,ou=admins` | Từ chối dù DN parse được |
-| Chính base DN | `ou=people` | Từ chối xóa base |
-| Con nhiều cấp | `uid=linh,ou=archive,ou=people` | Từ chối nếu chính sách chỉ cho phép con trực tiếp |
-| RDN sai loại | `cn=linh,ou=people` | Từ chối theo chính sách dùng `uid` |
-| Dấu phẩy trong giá trị tên | `cn=Nguyen\, Linh` được tạo bằng builder | Escaping đúng, không sinh thêm RDN |
-| Lookup entry không có | DN hợp lệ nhưng entry chưa tồn tại | Trả trạng thái không tìm thấy rõ ràng |
-| Bind tạo entry trùng | Hai request cùng tạo một DN | Một request bị từ chối do trùng trên server, không ghi đè |
-| Delete thiếu quyền | Người gọi hoặc tài khoản LDAP không có quyền | Không xóa, trả lỗi quyền |
-| Lỗi dịch vụ LDAP | Timeout hoặc mất TLS | Báo lỗi hạ tầng, không coi là “không có entry” |
-| DN hợp lệ nhưng sai loại | Entry đích là nhóm thay vì người dùng | Ngăn thao tác theo chính sách đối tượng |
+| Valid name | `uid=linh,ou=people` | Parses and passes scope check |
+| Malformed DN syntax | Unparseable DN value | Rejected before contacting LDAP |
+| Invalid branch | `uid=linh,ou=admins` | Rejected even though DN parses |
+| Base DN itself | `ou=people` | Refused for deletion |
+| Multi-level child | `uid=linh,ou=archive,ou=people` | Rejected if policy allows direct children only |
+| Wrong RDN type | `cn=linh,ou=people` | Rejected under `uid`-only policy |
+| Comma inside name value | `cn=Nguyen\, Linh` built via builder | Escaped properly; no extra RDN created |
+| Lookup missing entry | Valid DN but entry does not exist | Returns clear not-found state |
+| Bind creating duplicate entry | Two requests create the same DN | Server rejects one due to collision; no overwrite |
+| Delete without permission | Caller or LDAP account lacks permission | No deletion; returns authorization error |
+| LDAP service failure | Timeout or TLS failure | Reports infrastructure error, not "entry not found" |
+| Valid DN but wrong object type | Target entry is a group instead of a user | Blocks operation per object policy |
 
-Có thể kiểm tra thuần Java việc parse, xây DN và so sánh RDN. Nhưng các trường hợp **tồn tại entry, schema, quyền, LDAP bind xác thực và xóa thực sự** phải được kiểm thử tích hợp với một LDAP server phù hợp (ví dụ test container hoặc server thử nghiệm có schema/ACL tương ứng). Mock `LdapTemplate` không chứng minh được ACL hay chính sách naming của server.
+You can unit-test DN parsing, construction, and RDN comparison in pure Java. However, **entry existence, schema, permissions, authentication binds, and actual deletion** must be integration-tested against a real/compatible LDAP server (such as a test container or test server with matching schema and ACLs). Mocking `LdapTemplate` does not prove server ACLs or naming policies.
 
-Trong kiểm thử thao tác xóa, chỉ sử dụng cây dữ liệu thử nghiệm, mỗi test tự tạo và dọn entry của chính mình. Bổ sung kiểm tra rằng DN gốc, OU, nhóm và service account không thể bị xóa qua service này. Khi kiểm thử kết nối, xác minh TLS và chứng chỉ, hạn chế quyền của tài khoản dịch vụ, giới hạn timeout và không ghi credential hoặc nội dung nhạy cảm vào log.
+When testing deletions, use only a test dataset, having each test create and clean up its own entries. Add tests verifying that the root DN, OUs, groups, and service accounts cannot be deleted through this service. When testing connections, verify TLS and certificates, restrict service account permissions, enforce timeouts, and never log credentials or sensitive content.
 
-## 12. Tự đánh giá
+## 12. Self-Assessment
 
-**Câu 1.** `new LdapName(input)` chạy thành công. Có thể gọi ngay `ldapTemplate.unbind`?
+**Question 1.** `new LdapName(input)` succeeds. Can you immediately call `ldapTemplate.unbind`?
 
-**Đáp án:** Chưa. Parse chỉ kiểm tra cú pháp. Cần bảo đảm DN thuộc nhánh và kiểu entry được phép, người gọi có quyền, nghiệp vụ cho phép xóa và tài khoản LDAP có ACL thích hợp.
+**Answer:** Not yet. Parsing only checks syntax. You must ensure the DN belongs to an allowed branch and entry type, the caller is authorized, business policy permits deletion, and the LDAP account has appropriate ACLs.
 
-**Câu 2.** `LdapContextSource` dùng base `dc=example,dc=org`. DN nào thường được truyền cho `LdapTemplate.lookup` nếu muốn lấy nhân viên `uid=linh`?
+**Question 2.** `LdapContextSource` uses base `dc=example,dc=org`. Which DN is typically passed to `LdapTemplate.lookup` to retrieve employee `uid=linh`?
 
-**Đáp án:** DN tương đối `uid=linh,ou=people`. DN đầy đủ trên máy chủ là `uid=linh,ou=people,dc=example,dc=org`. Phải tuân theo hợp đồng cụ thể của API và base đã cấu hình.
+**Answer:** The relative DN `uid=linh,ou=people`. The full DN on the server is `uid=linh,ou=people,dc=example,dc=org`. Follow the specific contract of the API and configured base.
 
-**Câu 3.** Tại sao không dùng `dn.endsWith("ou=people")` để quyết định DN có nằm trong nhánh được phép?
+**Question 3.** Why shouldn't you use `dn.endsWith("ou=people")` to decide whether a DN lies inside an allowed branch?
 
-**Đáp án:** DN có cú pháp RDN và escaping riêng, các thành phần không thể được kiểm soát đầy đủ bằng so khớp chuỗi. Nên parse thành `LdapName` và so sánh theo thành phần, kèm quy tắc độ sâu.
+**Answer:** DNs have dedicated RDN and escaping syntax; components cannot be reliably validated by string matching. Parse into `LdapName` and compare by component, along with a depth rule.
 
-**Câu 4.** `LdapTemplate.bind(dn, null, attributes)` có kiểm tra mật khẩu người dùng không?
+**Question 4.** Does `LdapTemplate.bind(dn, null, attributes)` verify a user's password?
 
-**Đáp án:** Không. Đây là thao tác tạo entry. Authentication bind là thao tác xác thực với LDAP server, thường do cơ chế authentication phù hợp xử lý.
+**Answer:** No. That is an entry-creation operation. An authentication bind authenticates against the LDAP server and is normally handled by an appropriate authentication mechanism.
 
-**Câu 5.** Khi lookup thành công rồi delete ngay sau đó, thao tác có chắc xóa đúng dữ liệu vừa đọc không?
+**Question 5.** When a lookup succeeds and deletion runs immediately afterward, is it guaranteed to delete the exact data just read?
 
-**Đáp án:** Không chắc tuyệt đối: dữ liệu có thể thay đổi giữa hai thao tác. Cần kiểm soát quyền tại server, phạm vi thao tác và cơ chế đồng thời phù hợp, thay vì chỉ dựa vào lookup trước khi xóa.
+**Answer:** Not with absolute certainty: data can change between the two operations. Server-side permissions, scope limits, and appropriate concurrency controls are required rather than relying solely on a pre-delete lookup.
 
-Trong thực tế, **kiểm tra DN là bước đầu để giới hạn đúng mục tiêu**, còn kiểm soát quyền, schema, trạng thái entry, TLS và xử lý lỗi mới hoàn thiện một thao tác Spring LDAP an toàn.
+In practice, **validating the DN is the first step to constrain the target**, while authorization checks, schema, entry state, TLS, and error handling complete a safe Spring LDAP operation.

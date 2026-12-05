@@ -1,38 +1,38 @@
-# Đối chiếu phản hồi phía máy khách với sự kiện hoặc trạng thái phía máy chủ
+# Correlating Client-Side Responses with Server-Side Events or State
 
-Một bài test `MockMvc` trả `200 OK` chưa bảo đảm trạng thái nghiệp vụ đã được commit vào database. Một API trả `202 Accepted` càng không có nghĩa job bất đồng bộ đã hoàn tất. Chiều ngược lại cũng nguy hiểm: request thiếu quyền nhận `403 Forbidden`, nhưng service có thể đã tạo job, phát message hoặc cập nhật dữ liệu **trước khi** bị từ chối. Do đó, bài kiểm thử tích hợp có giá trị phải đối chiếu **phản hồi HTTP mà máy khách thấy** với **sự kiện, transaction và trạng thái phía máy chủ thực sự xảy ra**.
+A `MockMvc` test returning `200 OK` does not guarantee that business state was committed to the database. An API returning `202 Accepted` even less means an asynchronous job has finished. The reverse is equally dangerous: an unauthorized request receives `403 Forbidden`, yet the service might have already created a job, published a message, or updated data **before** being rejected. Therefore, a valuable integration test must correlate **the HTTP response observed by the client** with **the events, transactions, and state that actually occurred on the server**.
 
-Bài thuộc chương **Tích hợp đầu cuối** của module **SPRING_SECURITY_TESTING**, chuyên kiểm chứng xác thực, phân quyền và bảo vệ HTTP với `spring-security-test` trên Servlet và Reactive. Người học sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối. Trong bài này, ta sẽ nối request và danh tính với HTTP status/body/header, state database, outbox, message broker và worker/consumer; đồng thời chỉ ra sự khác biệt giữa test mock principal với test Bearer token thật.
+This lesson belongs to the **End-to-End Integration** chapter of the **SPRING_SECURITY_TESTING** module, focused on verifying authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive stacks. Learners use `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and permitted or rejected cases. In this lesson, we connect requests and identities to HTTP statuses/bodies/headers, database state, outboxes, message brokers, and workers/consumers, while highlighting the difference between mock-principal tests and real Bearer token tests.
 
-> **Bất biến:** Response thành công phải khớp trạng thái phía server theo hợp đồng; response bị từ chối không được để lại thay đổi nghiệp vụ trái phép. Sự kiện audit về truy cập bị từ chối vẫn có thể hợp lệ; đừng nhầm audit bảo mật với event nghiệp vụ thành công.
+> **Invariant:** A successful response must match server-side state per the contract; a rejected response must leave behind zero unauthorized business mutations. Security audit events for denied access may still be valid; never confuse security audits with successful business events.
 
-## 1. Hai phía cần đối chiếu trong mỗi ca kiểm thử
+## 1. Two Sides to Correlate in Every Test Case
 
-### 1.1. Máy khách thấy gì?
+### 1.1. What does the client observe?
 
-Ở ranh giới HTTP, client có thể quan sát:
+At the HTTP boundary, the client can observe:
 
-- **Status code**: `200`, `201`, `202`, `204`, `401`, `403`, `404`, `409`, `5xx`...
-- **Response body**: ID tài nguyên, kết quả, trạng thái, mã lỗi, thông tin job.
-- **Response headers**: `Location`, `ETag`, `X-Correlation-ID`, `Retry-After`, cookie/session theo flow.
-- **Thời gian hoàn tất**: response thành công trước timeout hay không, stream đóng hay vẫn đang phát.
-- **Kết quả ở request sau**: đọc lại tài nguyên thấy điều gì, user khác có truy cập trái phép được không.
+- **Status codes**: `200`, `201`, `202`, `204`, `401`, `403`, `404`, `409`, `5xx`, etc.
+- **Response body**: resource ID, result, status, error code, job information.
+- **Response headers**: `Location`, `ETag`, `X-Correlation-ID`, `Retry-After`, cookies/sessions per flow.
+- **Completion timing**: whether the response succeeds before timeout, and whether a stream closed or is still emitting.
+- **Subsequent request results**: what re-reading the resource shows, and whether another user can gain unauthorized access.
 
-Một DTO chứa `status="APPROVED"` có thể được tạo **trước commit**; nếu transaction rollback, chỉ assert JSON là chưa đủ. Một body `{"status":"QUEUED"}` từ API trả `202` chỉ có nghĩa job được tiếp nhận nếu phía server cũng lưu **ý định xử lý** bền vững theo contract.
+A DTO containing `status="APPROVED"` can be constructed **before commit**; if the transaction rolls back, asserting JSON alone is insufficient. A body `{"status":"QUEUED"}` from a `202` API only means the job was accepted if the server also persisted a durable **processing intent** per contract.
 
-### 1.2. Máy chủ thực sự làm gì?
+### 1.2. What does the server actually do?
 
-Tùy kiến trúc, server có thể:
+Depending on architecture, the server may:
 
-- Chạy `SecurityFilterChain` hoặc `SecurityWebFilterChain` để xác thực và phân quyền.
-- Kiểm object-level authorization theo owner/tenant bên trong service.
-- Ghi database và commit transaction.
-- Ghi row transactional outbox hoặc enqueue business command.
-- Phát message lên broker; một consumer nhận và cập nhật read model.
-- Tạo audit log khi request thành công hoặc bị từ chối.
-- Gửi email, webhook, payment hoặc thay đổi cache.
+- Run `SecurityFilterChain` or `SecurityWebFilterChain` for authentication and authorization.
+- Check object-level authorization by owner/tenant inside the service.
+- Write to the database and commit the transaction.
+- Write a transactional outbox row or enqueue a business command.
+- Publish a message to a broker; a consumer receives it and updates a read model.
+- Write an audit log on request success or rejection.
+- Send emails, webhooks, payments, or mutate caches.
 
-Các hành động này **không luôn kết thúc cùng thời điểm** với response HTTP.
+These actions **do not always finish at the exact same moment** as the HTTP response.
 
 ```mermaid
 sequenceDiagram
@@ -43,40 +43,40 @@ sequenceDiagram
     participant O as Outbox
     participant W as Worker/Consumer
     T->>S: POST /api/orders/{id}/approve
-    S->>S: Kiểm authentication và scope
-    S->>A: Cho phép gọi service
-    A->>D: Kiểm owner và ghi APPROVED
-    A->>O: Lưu ORDER_APPROVED trong transaction
+    S->>S: Verify authentication and scope
+    S->>A: Allow service invocation
+    A->>D: Check owner and write APPROVED
+    A->>O: Save ORDER_APPROVED inside transaction
     D-->>A: Commit
     A-->>T: 200 + orderId + status + correlationId
-    O->>W: Event được publish sau commit
-    W->>D: Read model được cập nhật
-    T->>D: Đối chiếu trạng thái và event
+    O->>W: Event published after commit
+    W->>D: Read model updated
+    T->>D: Correlate state and events
 ```
 
-**Cần nói rõ mức đã kiểm:** thấy outbox row không chứng minh broker đã nhận; thấy broker message không chứng minh consumer hoàn tất; thấy `202` không chứng minh worker thành công.
+**State clearly what was verified:** seeing an outbox row does not prove the broker received it; seeing a broker message does not prove the consumer finished; seeing `202` does not prove the worker succeeded.
 
-## 2. Hợp đồng HTTP quyết định kỳ vọng trạng thái
+## 2. The HTTP Contract Dictates State Expectations
 
-| Response | Ý nghĩa trong thiết kế thông dụng | Bằng chứng phía server cần có |
+| Response | Meaning in common designs | Required server-side evidence |
 |---|---|---|
-| `200 OK` | Thao tác đồng bộ đã xử lý | State tương ứng được ghi/commit, body nhất quán |
-| `201 Created` | Tài nguyên đã tạo | Resource tồn tại, `Location` và ID khớp |
-| `202 Accepted` | Job/command được nhận | Job/command tồn tại; hoàn tất là bước sau |
-| `204 No Content` | Thao tác thành công không có body | State đúng, body rỗng |
-| `401 Unauthorized` | Chưa xác thực hợp lệ | Không phát sinh thao tác nghiệp vụ được bảo vệ |
-| `403 Forbidden` | Có identity nhưng thiếu quyền | Không thay đổi tài nguyên trái phép |
-| `404 Not Found` | Tài nguyên không thấy/được che theo policy | Không lộ dữ liệu của tenant khác |
-| `409 Conflict` | Transition/version không hợp lệ | Không phát event success giả |
-| Timeout hoặc `5xx` | Request thất bại hoặc trạng thái chưa rõ | Cần kiểm transaction, rollback, retry/idempotency |
+| `200 OK` | Synchronous operation processed | Corresponding state written/committed, consistent body |
+| `201 Created` | Resource created | Resource exists, `Location` and ID match |
+| `202 Accepted` | Job/command accepted | Job/command exists; completion happens later |
+| `204 No Content` | Operation succeeded without body | Accurate state, empty body |
+| `401 Unauthorized` | Lacks valid authentication | No protected business operation triggered |
+| `403 Forbidden` | Valid identity, insufficient authority | No unauthorized resource mutation |
+| `404 Not Found` | Resource missing or hidden per policy | No leakage of another tenant's data |
+| `409 Conflict` | Invalid transition/version | No false success event emitted |
+| Timeout or `5xx` | Request failed or outcome unknown | Must check transaction, rollback, retry/idempotency |
 
-Không suy luận rằng `5xx` hoặc **client timeout** đồng nghĩa server chưa commit: response có thể mất sau khi database đã commit. Nếu API cho phép retry, phải kiểm **idempotency** và trạng thái theo command ID.
+Never assume a `5xx` or **client timeout** means the server did not commit: the response can be lost after the database already committed. If the API permits retries, verify **idempotency** and state keyed by command ID.
 
-### 2.1. Ví dụ response `202` đúng ý nghĩa
+### 2.1. Example of a meaningful `202` response
 
 ```http
 POST /api/exports HTTP/1.1
-Authorization: Bearer <access-token-test>
+Authorization: Bearer <test-access-token>
 X-Correlation-ID: trace-export-001
 Idempotency-Key: export-command-001
 ```
@@ -89,11 +89,11 @@ Content-Type: application/json
 {"jobId":"job-123","status":"QUEUED"}
 ```
 
-Ở thời điểm response, server nên đã lưu job `job-123` với `QUEUED`; file xuất cuối cùng **chưa chắc** tồn tại. Nếu muốn chứng minh end-to-end, test phải chờ worker cập nhật `COMPLETED`, kiểm đúng owner/tenant và event liên quan.
+At response time, the server should have persisted job `job-123` as `QUEUED`; the final exported file **need not exist yet**. To prove end-to-end execution, the test must wait for the worker to transition it to `COMPLETED`, verifying the right owner/tenant and corresponding event.
 
-## 3. Correlation ID: nối response, row và event
+## 3. Correlation ID: Linking Responses, Rows, and Events
 
-Một request có thể tạo nhiều dấu vết:
+One request can leave multiple traces:
 
 ```text
 X-Correlation-ID = e2e-order-001
@@ -105,19 +105,19 @@ X-Correlation-ID = e2e-order-001
          +-- projection[orderId].status=APPROVED
 ```
 
-Dùng ID cụ thể thay vì `findLatestEvent()` hoặc `repository.count()`, đặc biệt khi test chạy song song.
+Use specific IDs instead of `findLatestEvent()` or `repository.count()`, especially when tests run in parallel.
 
-| Giá trị | Ý nghĩa | Có phải credential không? |
+| Value | Meaning | Is it a credential? |
 |---|---|---|
-| `correlationId` | Truy vết một flow | Không |
-| `requestId` | Một lần gọi HTTP | Không |
-| `idempotencyKey` | Nhận diện một lệnh nghiệp vụ khi retry | Không; cần scope đúng actor/tenant |
-| `orderId`/`jobId` | Nhận diện tài nguyên | Không |
-| `eventId` | Dedupe event được giao nhiều lần | Không |
-| `actorSubject` | Identity xác thực của người thực hiện | Phải xuất phát từ nguồn tin cậy |
-| `tenantId` | Phạm vi sở hữu/quyền | Phải được xác minh |
+| `correlationId` | Traces a flow | No |
+| `requestId` | Single HTTP call | No |
+| `idempotencyKey` | Identifies a business command across retries | No; must be scoped to actor/tenant |
+| `orderId`/`jobId` | Identifies a resource | No |
+| `eventId` | Deduplicates re-delivered events | No |
+| `actorSubject` | Authenticated identity of the actor | Must come from a trusted source |
+| `tenantId` | Ownership/permission scope | Must be verified |
 
-Ví dụ:
+Example:
 
 ```java
 String cid = "e2e-" + UUID.randomUUID();
@@ -125,9 +125,9 @@ String idempotencyKey =
         "approve-" + UUID.randomUUID();
 ```
 
-Nếu client được phép tự đặt correlation ID, server phải giới hạn format/độ dài. **Không bao giờ coi ID do client gửi là quyền xác thực hoặc vai trò**, và không tin `X-Actor-Id` để xây event `actorSubject`.
+If clients are allowed to supply correlation IDs, the server must constrain format/length. **Never treat a client-sent ID as authentication proof or a role**, and never trust `X-Actor-Id` to populate an event's `actorSubject`.
 
-### 3.1. Một assertion quan hệ quan trọng hơn bốn assertion rời rạc
+### 3.1. One relational assertion beats four disconnected assertions
 
 ```text
 response.orderId          == persistedOrder.id
@@ -137,25 +137,25 @@ outbox.aggregateId        == persistedOrder.id
 outbox.actorSubject       == authenticatedPrincipal.name
 ```
 
-Một outbox event có type đúng nhưng thuộc order khác vẫn là lỗi. Một body đúng `status` nhưng mang `orderId` của tenant khác cũng là lỗi. Mục đích của bài test là **đối chiếu quan hệ nhân quả**.
+An outbox event with the right type belonging to a different order is still a bug. A body with the right `status` carrying another tenant's `orderId` is also a bug. The goal of the test is **correlating causal relationships**.
 
-## 4. Chọn đúng mức tích hợp và phạm vi bằng chứng
+## 4. Choose the Right Integration Level and Scope of Proof
 
-| Cấp | Công cụ | Có thể chứng minh | Chưa chứng minh |
+| Level | Tooling | What it can prove | What it does not prove |
 |---|---|---|---|
-| Unit | JUnit, mock service | Quy tắc cục bộ | HTTP/filter/DB |
-| HTTP trong JVM | `MockMvc` + Spring context | Filter Servlet, controller/service/repository nếu giữ thật | Network socket, issuer/JWT nếu dùng mock principal |
-| HTTP server thật | `@SpringBootTest(RANDOM_PORT)`, WebTestClient/TestRestTemplate | Serialization/network/filter và persistence trong môi trường test | Hệ thống bên ngoài nếu stub |
-| Broker/consumer integration | Testcontainers, fake/sandbox broker | Publish/delivery/consumer tới mức được assert | Toàn hệ thống production |
-| Browser/IdP E2E | Browser + sandbox IdP + application | Redirect/login/session và nghiệp vụ theo kịch bản | Chứng nhận OAuth2/OIDC toàn bộ giao thức |
+| Unit | JUnit, mock services | Local rules | HTTP/filters/DB |
+| In-JVM HTTP | `MockMvc` + Spring context | Servlet filters, controller/service/repositories if kept real | Network sockets, issuer/JWT if using mock principal |
+| Real HTTP server | `@SpringBootTest(RANDOM_PORT)`, WebTestClient/TestRestTemplate | Serialization/network/filters and persistence in test environment | External systems if stubbed |
+| Broker/consumer integration | Testcontainers, fake/sandbox broker | Publish/delivery/consumer up to asserted boundary | Entire production ecosystem |
+| Browser/IdP E2E | Browser + sandbox IdP + application | Redirects/login/sessions and business logic per scenario | Full OAuth2/OIDC protocol certification |
 
-`mockJwt()`/`jwt()` cung cấp authentication giả lập để test authorization, **không chạy JWT decoder xác minh chữ ký**. Khi cần chứng minh token sai bị chặn trước business logic, bổ sung test HTTP gửi Bearer JWT ký thật, dùng decoder/validators/converter của ứng dụng.
+`mockJwt()`/`jwt()` supply mocked authentication for testing authorization, **without running a JWT decoder to verify signatures**. When you need to prove invalid tokens are blocked before business logic, add HTTP tests sending genuinely signed Bearer JWTs processed by the application's real decoder/validators/converter.
 
-Kết quả `MockMvc` cùng database thật là **integration test có ích**, nhưng không phải E2E từ browser qua IdP tới message consumer nếu các phần ấy chưa chạy.
+A passing `MockMvc` test with a real database is a **useful integration test**, yet it is not E2E from browser through IdP to message consumer unless those pieces actually executed.
 
-## 5. Kịch bản mẫu: phê duyệt đơn hàng
+## 5. Sample Scenario: Approving an Order
 
-Giả sử API:
+Consider the API:
 
 ```http
 POST /api/orders/{orderId}/approve
@@ -163,15 +163,15 @@ Authorization: Bearer <token>
 X-Correlation-ID: e2e-order-123
 ```
 
-Hợp đồng nghiệp vụ:
+Business contract:
 
-1. Cần authority `SCOPE_orders.approve`.
-2. Chỉ owner (hoặc admin được xác định rõ theo policy) mới được approve.
-3. Chỉ order `PENDING` mới chuyển sang `APPROVED`.
-4. Khi thành công, ghi `APPROVED` và outbox `ORDER_APPROVED` **trong cùng transaction database**.
-5. Response `200` trả order ID, trạng thái và correlation ID.
-6. Với `401/403` hoặc `409`, không có transition/event báo approve thành công.
-7. Một publisher có thể phát outbox sau commit; consumer cập nhật projection bất đồng bộ.
+1. Requires authority `SCOPE_orders.approve`.
+2. Only the owner (or an explicitly defined admin per policy) may approve.
+3. Only `PENDING` orders transition to `APPROVED`.
+4. On success, write `APPROVED` and outbox `ORDER_APPROVED` **inside the same database transaction**.
+5. Response `200` returns order ID, status, and correlation ID.
+6. On `401/403` or `409`, no transition or approval-success event occurs.
+7. A publisher may emit the outbox post-commit; a consumer updates the projection asynchronously.
 
 Response:
 
@@ -195,11 +195,11 @@ Outbox:
 }
 ```
 
-**Khác biệt:** Outbox là ý định phát sự kiện đã được ghi; `ORDER_APPROVED` ở broker là sự kiện đã publish; trạng thái read model là hiệu quả của consumer. Các tầng có thể dùng chung correlation ID nhưng có thời điểm hoàn tất khác nhau.
+**Distinction:** The outbox is the persisted intent to publish an event; `ORDER_APPROVED` on the broker is the published event; the read model state is the consumer's effect. These layers can share a correlation ID while completing at different times.
 
-## 6. Service transaction và outbox
+## 6. Service Transactions and Outbox
 
-Mã minh họa một service Spring MVC dùng repository thật:
+Illustrative Spring MVC service using real repositories:
 
 ```java
 @Service
@@ -228,7 +228,7 @@ public class OrderApprovalService {
 
         if (!order.getOwnerSubject().equals(actorSubject)) {
             throw new AccessDeniedException(
-                "Không có quyền với đơn hàng");
+                "Not authorized for this order");
         }
 
         if (order.getStatus() != OrderStatus.PENDING) {
@@ -253,7 +253,7 @@ public class OrderApprovalService {
 }
 ```
 
-Các model minh họa:
+Illustrative models:
 
 ```java
 public record ApprovalReceipt(
@@ -266,7 +266,7 @@ public enum OrderStatus {
 }
 ```
 
-Import tiêu biểu:
+Typical imports:
 
 ```java
 import java.util.UUID;
@@ -277,18 +277,18 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 ```
 
-`OrderEntity`, `OutboxEvent`, repositories và factory `orderApproved(...)` là các thành phần **cần được ứng dụng định nghĩa** theo schema thật; ví dụ thể hiện kiến trúc, không phải một project độc lập có thể chạy ngay.
+`OrderEntity`, `OutboxEvent`, repositories, and the `orderApproved(...)` factory are components **to be defined by the application** matching its real schema; the example shows the architecture rather than a standalone runnable project.
 
-### 6.1. Ranh giới transaction cần đúng trước khi test
+### 6.1. Transaction boundaries must be sound before testing
 
-- Order và outbox phải do **cùng transaction manager/tài nguyên hỗ trợ** quản lý nếu muốn commit nguyên tử.
-- Một transaction Java **không tự bao trùm broker ngoài database**.
-- Không publish business event ra broker trước commit nếu contract yêu cầu rollback không để lại event thành công.
-- Nếu dùng JPA `@Version`, chỉ assert version đã persist **sau flush/commit**, không dựa vào DTO tạo trước flush.
-- `@Transactional` phải được Spring proxy áp dụng đúng; self-invocation có thể bỏ qua transactional advice.
-- Không tin rằng `ResponseEntity.ok(...)` tự bảo đảm transaction thành công nếu code tạo response và fire-and-forget các tác vụ ngoài transaction.
+- Orders and the outbox must be managed by **the same transaction manager/backing resource** for atomic commits.
+- A Java transaction **does not automatically span an external message broker**.
+- Never publish business events to a broker before commit if the contract requires rollbacks to leave no success event.
+- If using JPA `@Version`, assert the persisted version only **after flush/commit**, not from a pre-flush DTO.
+- `@Transactional` must be invoked through a Spring proxy; self-invocation can bypass transactional advice.
+- Never assume `ResponseEntity.ok(...)` guarantees transaction success if code builds a response and fires off out-of-transaction work.
 
-## 7. Controller trả chứng cứ cho client
+## 7. Controller Returning Evidence to the Client
 
 ```java
 @RestController
@@ -320,7 +320,7 @@ class OrderController {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import java.util.UUID;
@@ -329,13 +329,13 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 ```
 
-Header correlation trong ví dụ là bắt buộc để đơn giản hóa đối chiếu. Trong production có thể tự tạo ID khi header thiếu; khi đó test phải bắt ID từ response. Với request bị chặn **trước controller**, không assert header do controller thêm nếu chưa có một correlation filter chạy trước security chain.
+The correlation header in this example is mandatory to simplify correlation. Production may generate an ID when the header is absent; in that case, tests must capture the ID from the response. For requests blocked **before reaching the controller**, do not assert headers added by the controller unless a correlation filter runs before the security chain.
 
-`authentication.getName()` cần lấy danh tính đã được Spring Security xác thực; không tin giá trị `actorSubject` do client đưa trong body/header.
+`authentication.getName()` must read the identity authenticated by Spring Security; never trust an `actorSubject` supplied by the client in the body or header.
 
-## 8. SecurityFilterChain kiểm scope trước business service
+## 8. SecurityFilterChain Checks Scope Before Business Services
 
-Ví dụ API thuần Bearer stateless:
+Example of a purely stateless Bearer API:
 
 ```java
 @Bean
@@ -360,7 +360,7 @@ SecurityFilterChain apiSecurity(HttpSecurity http)
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import org.springframework.http.HttpMethod;
@@ -371,13 +371,13 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 ```
 
-Chỉ tắt CSRF trong ví dụ vì **giả định API không dùng xác thực tự gửi bằng browser cookie** và đã phân tích threat model. Nếu ứng dụng dùng session/cookie, không sao chép cấu hình tắt CSRF. Khi test POST với CSRF bật, cần gửi `.with(csrf())` để tránh nhầm `403` do CSRF với từ chối do thiếu scope.
+CSRF is disabled in this example strictly because **it assumes the API does not use browser cookie-borne automatic authentication** and the threat model was evaluated. If the app uses sessions/cookies, never copy CSRF-disabling settings. When testing POSTs with CSRF enabled, send `.with(csrf())` so CSRF-induced `403`s are not confused with missing-scope rejections.
 
-`hasAuthority("SCOPE_orders.approve")` là authorization ở mức endpoint. **Object-level authorization** nằm trong service: Alice có scope vẫn không được approve đơn của Bob. Hai tầng cần test riêng.
+`hasAuthority("SCOPE_orders.approve")` is endpoint-level authorization. **Object-level authorization** lives in the service: Alice holding the scope still cannot approve Bob's order. Both layers need separate tests.
 
-## 9. MockMvc integration: đọc lại DB và outbox sau response
+## 9. MockMvc Integration: Re-Reading DB and Outbox After the Response
 
-Dependency cơ bản:
+Basic dependencies:
 
 ```groovy
 dependencies {
@@ -390,7 +390,7 @@ dependencies {
 }
 ```
 
-Với Testcontainers hoặc database test tương thích production, tạo hai order: của Alice và của Bob, cùng ở trạng thái `PENDING`.
+With Testcontainers or a production-compatible test database, create two orders: Alice's and Bob's, both in `PENDING` state.
 
 ```java
 @SpringBootTest
@@ -420,11 +420,11 @@ class OrderApprovalSecurityIT {
 }
 ```
 
-Đây là skeleton test cho các ví dụ tiếp theo. `pendingFor(...)` và `findByCorrelationId(...)` là helper/method của domain. Nếu chạy nhiều test song song **trên cùng database**, không dùng `deleteAll()` bừa bãi: cô lập schema/container/namespace hoặc cleanup theo fixture ID.
+This is the test skeleton for the examples below. `pendingFor(...)` and `findByCorrelationId(...)` are domain helpers/methods. When running multiple tests in parallel **against the same database**, avoid indiscriminate `deleteAll()` calls: isolate schemas/containers/namespaces or clean up by fixture ID.
 
-**Cẩn trọng với `@Transactional` ở test class:** Trong MockMvc có thể có test-managed transaction, nhưng worker/consumer async hoặc server chạy cổng riêng dùng transaction khác. Nó có thể che commit thật hoặc làm dữ liệu rollback khi test kết thúc. Để chứng minh trạng thái đã commit, đọc lại DB từ một transaction độc lập sau response và cleanup có kiểm soát.
+**Be careful with `@Transactional` on test classes:** MockMvc may run inside a test-managed transaction, whereas async workers/consumers or servers on separate ports use separate transactions. That can mask real commit bugs or roll back data when the test ends. To prove state committed, re-read the DB from an independent transaction after the response and clean up explicitly.
 
-### 9.1. Ca dương: response, row và event phải khớp
+### 9.1. Positive case: response, row, and event must match
 
 ```java
 @Test
@@ -489,9 +489,9 @@ import static org.springframework.test.web.servlet.result
     .MockMvcResultMatchers.status;
 ```
 
-Test này xác minh cả response, persisted state và outbox cùng một lần approve. `jwt()` chuẩn bị authentication trực tiếp nên **chỉ** kiểm flow từ authenticated request tới persistence; chưa chứng minh JWT decoder thực sự chấp nhận token ký hợp lệ.
+This test verifies the response, persisted state, and outbox in a single approval flow. Because `jwt()` injects authentication directly, it **only** checks the flow from authenticated request to persistence; it does not prove the JWT decoder accepts validly signed tokens.
 
-### 9.2. Thiếu scope: 403 và không ghi state
+### 9.2. Missing scope: 403 and no state written
 
 ```java
 @Test
@@ -520,9 +520,9 @@ void missingScopeCannotChangeOrderOrOutbox()
 }
 ```
 
-Một status `403` đơn độc có thể đến từ CSRF hoặc security matcher khác; ca scope hợp lệ `200` với cùng endpoint giúp xác nhận nguyên nhân.
+An isolated `403` status could come from CSRF or another security matcher; pairing it with the `200` valid-scope test on the same endpoint confirms the exact cause.
 
-### 9.3. Đủ scope nhưng sai owner: object-level authorization
+### 9.3. Valid scope, wrong owner: object-level authorization
 
 ```java
 @Test
@@ -551,11 +551,11 @@ void aliceCannotApproveBobsOrder()
 }
 ```
 
-Nếu sản phẩm cố ý che tài nguyên người khác bằng `404`, thay expected status theo contract. Dù status là `403` hay `404`, hậu điều kiện quan trọng là không ghi/order event của Bob.
+If the product intentionally hides other users' resources with `404`, adjust the expected status to match the contract. Whether the status is `403` or `404`, the crucial postcondition is that Bob's order and events remain untouched.
 
-Thêm ca Bob dùng đúng scope approve order của Bob thành công để bắt lỗi “mọi order đều bị từ chối” vốn khiến negative test xanh giả.
+Add a positive test where Bob approves Bob's own order with the right scope to catch "all orders get rejected" bugs that cause negative tests to falsely pass.
 
-### 9.4. Không credential: 401 và không tạo event
+### 9.4. No credentials: 401 and no event created
 
 ```java
 @Test
@@ -579,9 +579,9 @@ void anonymousRequestDoesNotApprove()
 }
 ```
 
-Không đặt `@WithMockUser` trong ca cần request vô danh. Nếu hệ thống bật HTTP Basic, session, CSRF hoặc entry point tùy biến, kiểm các rule ấy đúng với cấu hình và tách nguyên nhân trả status.
+Never put `@WithMockUser` on a test meant to send an anonymous request. If the system enables HTTP Basic, sessions, CSRF, or custom entry points, verify those rules matching the configuration and separate causes behind each status code.
 
-### 9.5. Conflict: không phát event success giả
+### 9.5. Conflict: no false success event emitted
 
 ```java
 @Test
@@ -611,11 +611,11 @@ void alreadyApprovedOrderIsNotApprovedAgain()
 }
 ```
 
-Một số API chọn lệnh approve idempotent và trả `200` thay `409`; test phải theo contract. Ở cả hai trường hợp, cần tránh **tạo side effect phê duyệt mới không mong muốn** khi retry.
+Some APIs make approve idempotent and return `200` instead of `409`; tests must match the contract. In either case, ensure retries do not create **unintended duplicate approval side effects**.
 
-## 10. Security audit khác business event
+## 10. Security Audits Differ from Business Events
 
-Một request bị từ chối có thể vẫn tạo audit:
+A rejected request may still produce an audit entry:
 
 ```text
 SECURITY_ACCESS_DENIED
@@ -624,7 +624,7 @@ resourceId=bob-order-id
 correlationId=deny-owner-...
 ```
 
-Đây là hoạt động hợp lệ nếu chính sách yêu cầu. Điều không được xảy ra:
+This is valid behavior when required by policy. What must never happen is:
 
 ```text
 ORDER_APPROVED
@@ -632,31 +632,31 @@ actorSubject=alice
 aggregateId=bob-order-id
 ```
 
-| Kênh | Có thể xuất hiện khi bị từ chối? | Test đúng |
+| Channel | May appear when rejected? | Proper test assertion |
 |---|---|---|
-| Authentication failure audit | Có | Ghi loại lỗi, không lộ credential |
-| Access denied audit | Có | Actor và resource theo policy |
-| Business outbox `ORDER_APPROVED` | Không | Không có row cho command bị từ chối |
-| Payment/email/job business | Không | Không có enqueue/side effect trái phép |
-| Tracing/metrics | Có | Không nhầm là sự kiện success |
-| DB Order `APPROVED` | Không | Giữ `PENDING` ở resource bị từ chối |
+| Authentication failure audit | Yes | Logs error category without leaking credentials |
+| Access denied audit | Yes | Actor and resource match policy |
+| Business outbox `ORDER_APPROVED` | No | Zero rows for the rejected command |
+| Payment/email/business job | No | No unauthorized enqueue or side effect |
+| Tracing/metrics | Yes | Not misclassified as a success event |
+| DB Order `APPROVED` | No | Remains `PENDING` for the rejected resource |
 
-Không dùng `verifyNoInteractions(auditPublisher)` để chứng minh request không vào nghiệp vụ nếu ứng dụng chủ động audit các request bị từ chối. Đo **business command gateway** hoặc order/outbox.
+Do not use `verifyNoInteractions(auditPublisher)` to prove a request stayed out of business logic if the application intentionally audits rejected requests. Measure **the business command gateway** or order/outbox tables instead.
 
-### 10.1. Chống giả danh actor qua header
+### 10.1. Preventing actor spoofing via headers
 
-Nếu request gửi:
+If a request sends:
 
 ```http
 X-Actor-Id: admin
-Authorization: Bearer <token-cua-alice>
+Authorization: Bearer <alice-token>
 ```
 
-Server phải lấy `actorSubject` từ authentication thực, không tin `X-Actor-Id`. Một test có thể xác nhận event vẫn là actor Alice, hoặc request bị từ chối nếu policy cấm header ấy. Với OIDC, định danh ổn định thường nên gắn với `issuer + subject`, không dựa chỉ vào email tự khai báo.
+The server must take `actorSubject` from the real authentication, never trusting `X-Actor-Id`. A test can confirm the resulting event still records Alice as actor, or that the request is rejected if policy forbids that header. With OIDC, stable identities should typically bind to `(issuer, subject)`, not merely a self-reported email.
 
-## 11. Kiểm request HTTP thật và JWT ký thật
+## 11. Testing Real HTTP Requests and Genuinely Signed JWTs
 
-`MockMvc` kiểm HTTP stack trong JVM nhưng không mở socket. Nếu muốn quan sát request qua network thật, dùng:
+`MockMvc` checks the HTTP stack inside the JVM without opening a socket. To observe requests over a real network, use:
 
 ```java
 @SpringBootTest(
@@ -679,9 +679,9 @@ class OrderApprovalRealHttpIT {
 }
 ```
 
-`WebTestClient.bindToServer()` có thể gửi HTTP tới **Servlet server hoặc Reactive server** đang chạy. Với Spring Boot WebFlux, nó là công cụ tích hợp đặc biệt thuận tiện; với Spring MVC, có thể dùng `TestRestTemplate` nếu dự án thích.
+`WebTestClient.bindToServer()` can send HTTP requests to either a running **Servlet server or Reactive server**. With Spring Boot WebFlux, it is particularly convenient; with Spring MVC, you can use `TestRestTemplate` if the project prefers.
 
-### 11.1. Positive token thật, rồi đọc lại state
+### 11.1. Real positive token, followed by re-reading state
 
 ```java
 String cid = "real-http-" + UUID.randomUUID();
@@ -704,36 +704,36 @@ http.post()
         .isEqualTo("APPROVED");
 ```
 
-`testTokens` là helper ký JWT test; không phải `jwt()` mock. Giữ `JwtDecoder` hoặc `ReactiveJwtDecoder`, validators issuer/audience/time và authorities converter đúng cấu hình ứng dụng. JWKS của IdP có thể được giả lập bằng server cục bộ có public key của fixture.
+`testTokens` is a test JWT signing helper, not the `jwt()` mock. Keep the production-configured `JwtDecoder` or `ReactiveJwtDecoder`, issuer/audience/timestamp validators, and authorities converter active. The IdP's JWKS can be stubbed via a local server holding the fixture's public key.
 
-Sau request, test đọc DB/outbox **đúng datasource của server đang chạy** và assert tương tự mục 9. Nếu server là process/container khác, không giả định repository autowired ở test process nhìn thấy cùng database; cần cổng quan sát đã định rõ.
+After the request, query the DB/outbox **against the exact datasource used by the running server** and assert similarly to section 9. If the server runs in a separate process/container, do not assume an autowired repository in the test process sees the same database; use a clearly defined observation port.
 
-### 11.2. Token sai: trạng thái cũng phải không đổi
+### 11.2. Invalid tokens: state must also remain unchanged
 
-Tạo các case độc lập:
+Create independent cases:
 
-- JWT ký bằng private key lạ, claims còn hạn và issuer/audience đúng → `401`.
-- JWT ký đúng nhưng issuer sai → `401` nếu issuer validator thật.
-- JWT ký đúng nhưng audience sai → `401` nếu audience validator thật.
-- JWT ký đúng và đủ identity nhưng thiếu scope → `403`.
-- JWT ký đúng, đủ scope nhưng owner sai → `403`/`404` theo policy.
+- JWT signed with an unknown private key, unexpired claims, valid issuer/audience → `401`.
+- Validly signed JWT with wrong issuer → `401` with a real issuer validator.
+- Validly signed JWT with wrong audience → `401` with a real audience validator.
+- Validly signed JWT with valid identity lacking scope → `403`.
+- Validly signed JWT with valid scope but wrong owner → `403`/`404` per policy.
 
-Với mỗi ca, assert order không đổi và không có event nghiệp vụ. Một token sai đồng thời cả chữ ký/issuer/audience chỉ chứng minh request bị từ chối, **không phân biệt được validator nào hoạt động**.
+For every case, assert the order remained unchanged and zero business events were emitted. A single token failing signature, issuer, and audience simultaneously only proves the request was rejected—**it cannot distinguish which validator actually worked**.
 
-## 12. `202 Accepted`: chờ worker và read model bằng điều kiện
+## 12. `202 Accepted`: Waiting Conditionally for Workers and Read Models
 
-Giả sử endpoint tạo job xuất báo cáo:
+Suppose an endpoint creates a report-export job:
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED : HTTP 202
-    QUEUED --> RUNNING : Worker nhận lệnh
-    RUNNING --> COMPLETED : File đã sẵn sàng
-    RUNNING --> FAILED : Xử lý lỗi
-    QUEUED --> CANCELLED : Theo chính sách
+    QUEUED --> RUNNING : Worker picks up command
+    RUNNING --> COMPLETED : File ready
+    RUNNING --> FAILED : Processing error
+    QUEUED --> CANCELLED : Per policy
 ```
 
-**Bước 1: kiểm việc tiếp nhận**
+**Step 1: verify acceptance**
 
 ```java
 MvcResult result = mvc.perform(
@@ -760,9 +760,9 @@ assertThat(jobRepository.findById(accepted.jobId()))
     .isEqualTo("alice");
 ```
 
-`JobAccepted`, `ExportJob`, repositories và endpoint là ví dụ hợp đồng. API trả `202` chỉ nên khẳng định job được ghi nhận. Nếu chưa có row/command bền vững, response có thể tạo kỳ vọng sai cho client.
+`JobAccepted`, `ExportJob`, repositories, and the endpoint are contract examples. An API returning `202` should only confirm that the job was persisted. Without a durable row/command, the response creates false expectations for clients.
 
-**Bước 2: đợi kết quả bên server**
+**Step 2: wait for server-side completion**
 
 ```java
 await()
@@ -782,16 +782,16 @@ await()
     });
 ```
 
-Import:
+Imports:
 
 ```java
 import static org.awaitility.Awaitility.await;
 import java.time.Duration;
 ```
 
-`untilAsserted` dừng ngay khi điều kiện đạt và fail nếu vượt deadline. Đừng dùng `Thread.sleep(5000)` hoặc poll lại endpoint **tạo job**; chỉ poll status/repository bằng các operation đọc.
+`untilAsserted` stops immediately once the condition holds and fails if the deadline expires. Never use `Thread.sleep(5000)` or poll the **job-creation** endpoint again; only poll status/repositories using read operations.
 
-### 12.1. Lắng nghe event đúng correlation ID
+### 12.1. Listening for the event matching the correlation ID
 
 ```java
 await()
@@ -808,13 +808,13 @@ await()
             }));
 ```
 
-Collector/consumer test phải đăng ký **trước khi** request tạo event, hoặc dùng durable subscription có offset. Nếu đăng ký sau lúc publish, test có thể bỏ lỡ event dù hệ thống đúng.
+Test collectors/consumers must subscribe **before** the request triggers the event, or use a durable subscription with offsets. Subscribing after publish can miss events even when the system works properly.
 
-**Phạm vi bằng chứng:** Outbox row tồn tại không chứng minh broker đã nhận; broker nhận không chứng minh consumer đã ghi projection. Muốn assert cả hai, phải quan sát cả hai ranh giới.
+**Scope of proof:** An existing outbox row does not prove the broker received it; broker receipt does not prove the consumer updated the projection. To assert both, observe both boundaries.
 
-## 13. Test từ chối không tạo tác dụng phụ bất đồng bộ
+## 13. Testing That Rejections Create Zero Asynchronous Side Effects
 
-Đây là phép kiểm yếu:
+This is a weak check:
 
 ```java
 mvc.perform(post("/api/exports")
@@ -825,11 +825,11 @@ mvc.perform(post("/api/exports")
 assertThat(jobRepository.count()).isZero();
 ```
 
-Một worker có thể chưa ghi job ở thời điểm test kiểm. Test có nguy cơ **âm tính giả**: `403` đúng nhưng message tạo job trái phép đã được enqueue.
+A worker might simply not have written the job yet when the test checks. The test risks a **false negative**: `403` is right, yet an unauthorized job-creation message was already enqueued.
 
-### 13.1. Kiểm không enqueue tại cổng nghiệp vụ
+### 13.1. Verify zero enqueues at the business gateway
 
-Nếu tất cả job phải đi qua `ExportCommandGateway`:
+If every job must pass through `ExportCommandGateway`:
 
 ```java
 mvc.perform(post("/api/exports")
@@ -840,9 +840,9 @@ mvc.perform(post("/api/exports")
 verifyNoInteractions(exportCommandGateway);
 ```
 
-Đây là skeleton: cổng phải thực sự là **điểm duy nhất** phát job trong flow. Nếu có security audit, không kiểm `verifyNoInteractions` với audit gateway vì audit denial là hợp lệ.
+This is a skeleton: the gateway must genuinely be the **sole dispatch point** for jobs in the flow. If security auditing is active, do not run `verifyNoInteractions` on the audit gateway because auditing denials is valid.
 
-### 13.2. Chờ sự vắng mặt trong cửa sổ có ý nghĩa
+### 13.2. Waiting for absence over a meaningful window
 
 ```java
 await()
@@ -853,23 +853,23 @@ await()
         outbox.findByCorrelationId(denyCid).isEmpty());
 ```
 
-Cách này đo rằng trạng thái “không có event” giữ đúng trong **cửa sổ quan sát**. Nó không chứng minh event không thể xuất hiện sau cửa sổ. Cửa sổ phải có căn cứ từ contract/worker latency. Đối với rủi ro bảo mật cao, hãy phối hợp với kiểm “không enqueue” hoặc test-controlled gate.
+This verifies that the "no event" condition holds throughout an **observation window**. It does not prove an event can never appear after the window closes. Choose the window based on contract/worker latency. For high security risk, combine with "no enqueue" assertions or a test-controlled gate.
 
-### 13.3. Test-controlled gate thay cho ngủ đoán trước
+### 13.3. Test-controlled gate instead of blind sleeping
 
-Một fake worker có thể giữ command trong queue cho tới khi test mở gate:
+A fake worker can hold queued commands until the test opens a gate:
 
-1. Đăng ký fake/collector trước request.
-2. Gửi request thiếu quyền.
-3. Assert cổng enqueue chưa nhận command với correlation ID đó.
-4. Mở gate, chờ mọi command **đã nhận** xử lý xong.
-5. Đọc DB/outbox, khẳng định không có thay đổi từ request bị từ chối.
+1. Register the fake/collector before the request.
+2. Send the unauthorized request.
+3. Assert the enqueue gateway received no command with that correlation ID.
+4. Open the gate and wait for any **already-received** commands to finish processing.
+5. Read DB/outbox to confirm zero changes from the rejected request.
 
-Cách này giảm phụ thuộc thời gian thực và giúp chứng minh upstream authorization đã ngăn lệnh trái phép.
+This reduces reliance on wall-clock timing and helps prove upstream authorization blocked the unauthorized command.
 
-## 14. Transactional outbox, rollback và sự cố publish
+## 14. Transactional Outbox, Rollbacks, and Publish Failures
 
-Một anti-pattern nếu hệ thống đòi tính nhất quán:
+An anti-pattern when consistency is required:
 
 ```java
 order.setStatus(APPROVED);
@@ -877,7 +877,7 @@ orders.save(order);
 messagePublisher.publish("ORDER_APPROVED", orderId);
 ```
 
-Nếu event ra broker nhưng DB rollback, consumer có thể xử lý một đơn không thực sự approved. Nếu DB commit nhưng publish lỗi, client nhận success còn consumer không biết về thay đổi. Một transaction annotation **không tự bao phủ broker ngoài database**.
+If the event reaches the broker while the DB rolls back, consumers may process an order that was never actually approved. If the DB commits while publishing fails, the client sees success while consumers stay unaware of the change. A transaction annotation **does not automatically cover an external broker**.
 
 Transactional outbox:
 
@@ -888,52 +888,52 @@ BEGIN DB TRANSACTION
 COMMIT
        |
        v
-Publisher đọc outbox sau commit
+Publisher reads outbox after commit
        |
        v
-Broker (có thể retry/delivery nhiều lần)
+Broker (may retry/deliver multiple times)
        |
        v
-Consumer idempotent / read model
+Idempotent consumer / read model
 ```
 
-Các ca cần tách:
+Cases to separate:
 
-| Lỗi được tạo | Response theo contract | DB order | Outbox | Consumer |
+| Induced failure | Contract response | Order DB | Outbox | Consumer |
 |---|---|---|---|---|
-| Không lỗi | Thành công | APPROVED | Có event | Sau đó nhận |
-| Repository lỗi trước commit | `5xx`/lỗi phù hợp | Rollback | Rollback | Không có success event |
-| Outbox insert lỗi | Không báo approve thành công | Rollback | Không có event | Không có |
-| Broker tạm thời lỗi sau commit | Response có thể đã thành công | APPROVED | Event pending/retry | Nhận sau |
-| Consumer lỗi | HTTP không nhất thiết đổi | APPROVED | Có event | Retry/DLQ theo policy |
-| Event bị phát lại | Không cần request mới | APPROVED | Có event cũ | Không nhân đôi nghiệp vụ |
+| No error | Success | APPROVED | Has event | Receives later |
+| Repository error before commit | `5xx`/matching error | Rolled back | Rolled back | No success event |
+| Outbox insert error | Must not report approval success | Rolled back | No event | None |
+| Transient broker error post-commit | Response may already have succeeded | APPROVED | Event pending/retry | Receives later |
+| Consumer error | HTTP need not change | APPROVED | Has event | Retry/DLQ per policy |
+| Re-delivered event | No new HTTP request | APPROVED | Old event present | No duplicate business effect |
 
-Không viết test giả định một lỗi broker sau commit sẽ rollback database nếu kiến trúc không hỗ trợ distributed transaction. Test phải xác minh **bảo đảm mà hệ thống thực sự công bố**.
+Never write a test assuming a post-commit broker failure will roll back the database unless the architecture supports distributed transactions. Tests must verify **the guarantees the system actually advertises**.
 
-## 15. Idempotency: client retry không được nhân đôi nghiệp vụ
+## 15. Idempotency: Client Retries Must Not Duplicate Business Effects
 
-Client có thể mất response sau khi server commit; gửi lại request với cùng `Idempotency-Key`. Nếu API hỗ trợ idempotency, test cần kiểm:
+A client can lose the response after the server commits and retry with the same `Idempotency-Key`. If the API supports idempotency, tests must verify:
 
-- Cùng actor/tenant và cùng key nhận **cùng command/job** hoặc kết quả theo contract.
-- Không tạo hai outbox events success cho một transition logic.
-- Không tạo hai khoản thanh toán/email/export chỉ vì retry.
-- Key phải được scope theo actor/tenant và endpoint, tránh client của tenant khác dùng lại key làm lộ kết quả.
-- Nếu payload đổi nhưng key cũ, xử lý conflict theo policy.
+- The same actor/tenant and same key receive **the same command/job** or contract-defined response.
+- Two success outbox events are never created for a single logical transition.
+- Two payments/emails/exports are never triggered due to retries.
+- Keys are scoped to actor/tenant and endpoint so another tenant's client cannot reuse a key to leak results.
+- If the payload changes under an existing key, handle conflict per policy.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 |---|---|
-| Request đầu tiên key A | Một transition/job |
-| Retry key A, payload giống | Không nhân đôi side effect |
-| Retry key A, payload khác | Xung đột/vi phạm hợp đồng |
-| Request key B khi order đã approved | `409` hoặc kết quả idempotent theo policy |
-| Broker giao event trùng `eventId` | Consumer dedupe, state cuối không đổi |
-| Hai tenant trùng chuỗi key | Không trộn dữ liệu giữa tenant |
+| First request with key A | One transition/job |
+| Retry key A, identical payload | Zero duplicate side effects |
+| Retry key A, different payload | Conflict/contract violation |
+| Request key B when order is already approved | `409` or idempotent response per policy |
+| Broker delivers duplicate `eventId` | Consumer deduplicates, final state unchanged |
+| Two tenants use identical key string | Zero cross-tenant data mixing |
 
-Không đồng nhất correlation ID (dùng trace) với idempotency key (dùng chống xử lý lặp). Với message broker at-least-once, số lần publish vật lý có thể lớn hơn một; test nên assert **tác dụng nghiệp vụ cuối** thay vì cứng nhắc `times(1)` nếu retry là hợp lệ.
+Do not conflate correlation IDs (for tracing) with idempotency keys (for deduplicating retries). With an at-least-once message broker, physical publish counts can exceed one; tests should assert **net business effects** rather than rigidly asserting `times(1)` when retries are valid.
 
-## 16. Reactive WebFlux: HTTP và state cùng một reactive chain
+## 16. Reactive WebFlux: HTTP and State in One Reactive Chain
 
-Trong WebFlux, security context thuộc Reactor Context của subscription. Nếu service tự gọi `.subscribe()` để phát outbox rồi trả `Mono.just(success)`, response có thể xuất hiện trước khi write hoàn tất, và lỗi phát event bị tách khỏi request.
+In WebFlux, the security context belongs to the subscription's Reactor Context. If a service calls `.subscribe()` on its own to emit an outbox record and returns `Mono.just(success)`, the response can arrive before the write completes, detaching emit failures from the request.
 
 Controller:
 
@@ -966,7 +966,7 @@ class ReactiveOrderController {
 }
 ```
 
-Nếu dùng R2DBC và `ReactiveTransactionManager` cùng database, service có thể compose:
+With R2DBC and a `ReactiveTransactionManager` on the same database, the service can compose:
 
 ```java
 public Mono<ApprovalReceipt> approve(
@@ -980,7 +980,7 @@ public Mono<ApprovalReceipt> approve(
             if (!order.getOwnerSubject().equals(actor)) {
                 return Mono.error(
                     new AccessDeniedException(
-                        "Không phải owner"));
+                        "Not the owner"));
             }
 
             if (order.getStatus() != OrderStatus.PENDING) {
@@ -1007,16 +1007,16 @@ public Mono<ApprovalReceipt> approve(
 }
 ```
 
-`transactionalOperator` phải áp dụng transaction trên **cùng nguồn dữ liệu** của orders/outbox. Đừng dùng:
+`transactionalOperator` must manage transactions over **the same datasource** used by orders and the outbox. Never do:
 
 ```java
-outbox.save(event).subscribe(); // Tách subscription, mất ranh giới
+outbox.save(event).subscribe(); // Detached subscription, loses boundary
 return Mono.just(receipt);
 ```
 
-Nếu API cố ý async fire-and-forget, trả `202` khi enqueue bền vững và test worker riêng; không gọi `200` “đã hoàn thành” trước khi công việc thực sự hoàn tất.
+If an API is intentionally async fire-and-forget, return `202` once durably enqueued and test the worker separately; do not return `200` "completed" before the work finishes.
 
-### 16.1. WebTestClient mock JWT để kiểm policy và state
+### 16.1. WebTestClient mock JWT for verifying policies and state
 
 ```java
 client.mutateWith(
@@ -1043,7 +1043,7 @@ import static org.springframework.security.test.web.reactive.server
     .SecurityMockServerConfigurers.mockJwt;
 ```
 
-Đây là test bind vào Spring Security test runtime, không phải một HTTP client đang gọi server từ xa với context giả lập. Sau response, dùng repository reactive để assert:
+This test binds to the Spring Security test runtime, not an HTTP client calling a remote server with a mocked context. After the response, assert via reactive repositories:
 
 ```java
 StepVerifier.create(orders.findById(aliceOrderId))
@@ -1066,11 +1066,11 @@ StepVerifier.create(
     .verify(Duration.ofSeconds(2));
 ```
 
-Nếu read model cập nhật **trễ**, một lần subscribe ngay sau response có thể không thấy trạng thái. Khi đó dùng polling với một publisher mới mỗi lần hoặc chờ event cụ thể; không cố biến immediate query thành khẳng định eventual consistency.
+If a read model updates **asynchronously with delay**, a single immediate subscription after the response may miss the state. In that case, poll with a fresh publisher per attempt or wait on a specific event; do not force an immediate query to stand in for eventual consistency.
 
-### 16.2. WebFlux JWT thật
+### 16.2. Real WebFlux JWT
 
-Để kiểm chữ ký/issuer/audience thật, gửi header Bearer tới `@SpringBootTest(RANDOM_PORT)` qua:
+To test real signature/issuer/audience checks, send a Bearer header to `@SpringBootTest(RANDOM_PORT)` via:
 
 ```java
 http.post()
@@ -1082,11 +1082,11 @@ http.post()
     .expectStatus().isOk();
 ```
 
-`ReactiveJwtDecoder`/validators/converter production phải chạy thật; JWKS server hoặc introspection endpoint có thể giả lập ở loopback. Ca token sai cần assert **không có event, không đổi DB**; không chỉ status `401`.
+Production `ReactiveJwtDecoder`/validators/converters must run for real; the JWKS server or introspection endpoint can be stubbed on loopback. Invalid-token cases must assert **zero events and zero DB changes**, not merely `401`.
 
-## 17. OAuth2/OIDC Login: session và tài khoản cũng là server state
+## 17. OAuth2/OIDC Login: Sessions and Accounts Are Also Server State
 
-Với Servlet OAuth2/OIDC Client, test:
+For a Servlet OAuth2/OIDC Client, a test like:
 
 ```java
 mvc.perform(get("/api/profile")
@@ -1097,21 +1097,21 @@ mvc.perform(get("/api/profile")
         .value("alice"));
 ```
 
-Test này kiểm logic của một `OidcUser` **đã được giả lập**. Nó không thực hiện authorization-code redirect, kiểm `state`/PKCE, token endpoint, ID token signature hoặc OIDC `nonce`.
+tests logic given an **already-mocked `OidcUser`**. It does not execute authorization-code redirects, `state`/PKCE checks, the token endpoint, ID token signature checks, or OIDC `nonce` validation.
 
-Khi mục tiêu là **E2E login thực**, phải chạy flow với authorization server test/sandbox, giữ session/cookie, đổi code, xác minh token rồi đối chiếu:
+When the goal is **real E2E login**, run the flow against a test/sandbox authorization server, preserve sessions/cookies, exchange the code, validate tokens, and then correlate:
 
-- Client nhận redirect/callback đúng và có session được xác thực.
-- `SecurityContext`/`OAuth2AuthorizedClient` gắn đúng principal.
-- Record local account liên kết theo `(issuer, subject)` chứ không gán nhầm email.
-- Event `ACCOUNT_LINKED` chỉ phát khi flow hợp lệ; login thất bại không tạo local account trái phép.
-- Logout/session expiration đúng như contract khi request tiếp theo được gửi.
+- Client receives the right redirect/callback and establishes an authenticated session.
+- `SecurityContext`/`OAuth2AuthorizedClient` binds the right principal.
+- Local account records link by `(issuer, subject)` rather than matching erroneously on email.
+- `ACCOUNT_LINKED` events emit only on valid flows; failed logins create no unauthorized local accounts.
+- Logout/session expiration behaves per contract on subsequent requests.
 
-Một test mock OIDC có thể nằm trong suite nhanh; test flow thật là suite riêng, không thay thế cho nhau.
+Mock OIDC tests belong in the fast suite; real-flow tests belong in a separate suite—neither replaces the other.
 
-## 18. GET bị từ chối: bảo mật còn là không rò rỉ dữ liệu
+## 18. Rejected GETs: Security Also Means Zero Data Leakage
 
-Không chỉ request ghi mới cần đối chiếu. Giả sử Alice muốn đọc order của Bob:
+Not only write requests require correlation. Suppose Alice attempts to read Bob's order:
 
 ```java
 mvc.perform(get("/api/orders/{id}", bobOrderId)
@@ -1125,61 +1125,61 @@ mvc.perform(get("/api/orders/{id}", bobOrderId)
         not(containsString("BOB_PRIVATE_MARKER"))));
 ```
 
-Đoạn này giả định có endpoint GET và policy từ chối bằng `403`. Một ứng dụng có thể trả `404` để che resource. Dù vậy, phải kiểm body/header không lộ dữ liệu của Bob, database giữ nguyên owner và cache/read-model không trả nhầm dữ liệu của tenant khác.
+This snippet assumes a GET endpoint exists and policy denies with `403`. An application may return `404` to conceal resource existence. Either way, verify bodies/headers leak none of Bob's data, the database preserves ownership, and caches/read-models do not return another tenant's data.
 
-Có thể chạy request Bob với cùng URL và scope hợp lệ để chứng minh resource tồn tại và endpoint có thể hoạt động khi đúng quyền. Đối chứng này phát hiện lỗi “mọi GET đều bị từ chối” làm negative test xanh giả.
+You can run Bob's request against the same URL with valid scope to prove the resource exists and the endpoint works when authorized. This control catches "every GET is rejected" bugs that give false-green negative tests.
 
-## 19. Những sai lầm phổ biến và bằng chứng bổ sung
+## 19. Common Pitfalls and Additional Proof Needed
 
-| Test xanh nhưng... | Rủi ro thật | Bằng chứng cần thêm |
+| Test passes, yet... | Real risk | Additional proof needed |
 |---|---|---|
-| `200 APPROVED` | DB rollback | Query state từ transaction độc lập |
-| `200 APPROVED` | Event sai order | So aggregateId/correlationId |
-| `202 QUEUED` | Chưa lưu job | Query job theo jobId |
-| `403` | Đã enqueue trước auth | Spy/fake business gateway |
-| `401` | Custom filter vẫn gọi controller | Assert service không được gọi |
-| `404` | Body vẫn lộ tên/metadata Bob | Check body/header/sanitization |
-| `409` | Đã phát success event | Assert không có business event mới |
-| Retry `200` | Hai job/payment | Kiểm idempotency và state cuối |
-| Outbox có event | Consumer chưa nhận | Test broker/consumer riêng |
-| WebFlux `200` | `.subscribe()` tách rời bị lỗi sau response | Compose publisher, đo effect |
-| Token thiếu scope trả `403` | CSRF đang chặn mọi POST | Test đúng scope với CSRF phù hợp |
-| `MockMvc.with(jwt())` trả `200` | Decoder production sai | Test Bearer JWT ký thật |
-| DB record tồn tại | Thuộc test khác | Correlation ID và tenant riêng |
-| Event đếm `>=1` | Event thuộc user khác | So actor/aggregate/correlation |
+| `200 APPROVED` | DB rolled back | Query state in an independent transaction |
+| `200 APPROVED` | Event belongs to wrong order | Match `aggregateId`/`correlationId` |
+| `202 QUEUED` | Job never persisted | Query job by `jobId` |
+| `403` | Enqueued before auth | Spy/fake business gateway |
+| `401` | Custom filter still invoked controller | Assert service was never called |
+| `404` | Body still leaks Bob's name/metadata | Check body/headers/sanitization |
+| `409` | Success event still emitted | Assert zero new business events |
+| Retry `200` | Two jobs/payments | Check idempotency and final state |
+| Outbox has event | Consumer never received it | Test broker/consumer separately |
+| WebFlux `200` | Detached `.subscribe()` failed post-response | Compose publishers, measure effects |
+| Missing-scope token returns `403` | CSRF is blocking every POST | Test valid scope with proper CSRF |
+| `MockMvc.with(jwt())` returns `200` | Production decoder misconfigured | Test genuinely signed Bearer JWT |
+| DB record exists | Belongs to another test | Dedicated correlation IDs and tenants |
+| Event count `>=1` | Event belongs to another user | Match actor/aggregate/correlation |
 
-Với các điều kiện phủ định, ưu tiên **chứng minh không phát command từ nguồn**. Một snapshot DB tức thời chỉ cung cấp bằng chứng đến thời điểm đọc; không chứng minh worker sẽ không ghi trái phép vài trăm mili giây sau.
+For negative conditions, prioritize **proving no command was dispatched at the source**. An instantaneous DB snapshot only provides proof up to the moment of the read; it does not prove an async worker won't write unauthorized data a few hundred milliseconds later.
 
-## 20. Ma trận bài test đầy đủ
+## 20. Complete Test Matrix
 
 | ID | Request / actor | Client | Server state | Event |
 |---|---|---|---|---|
-| E01 | Alice, scope approve, order Alice | `200` | APPROVED | `ORDER_APPROVED` đúng ID |
-| E02 | Alice thiếu scope | `403` | PENDING | Không có success event |
-| E03 | Request không credential | `401` | PENDING | Không có success event |
-| E04 | Alice đủ scope, order Bob | `403/404` | Order Bob không đổi | Không có success event |
-| E05 | Bob đúng owner và scope | `200` | APPROVED | Actor Bob |
-| E06 | Order đã approved | `409`/idempotent theo contract | Không chuyển lại | Không event mới ngoài contract |
-| E07 | JWT chữ ký sai | `401` | Không đổi | Không có success event |
-| E08 | JWT audience sai | `401` nếu validator bắt buộc | Không đổi | Không có success event |
-| E09 | Lỗi DB trước commit | Error theo contract | Rollback | Outbox rollback |
-| E10 | Outbox insert lỗi | Không trả success | Rollback | Không có event |
-| E11 | Broker tạm lỗi sau commit | Có thể đã `200` | APPROVED | Outbox pending/retry |
-| E12 | Consumer retry cùng event | Không cần HTTP mới | Projection đúng | Không nhân đôi nghiệp vụ |
-| E13 | Export được phép | `202` + jobId | QUEUED | Job command tồn tại |
-| E14 | Worker hoàn tất | GET status COMPLETED | Result đúng owner | Completion event |
-| E15 | Export bị từ chối | `401/403` | Không có job | Không enqueue |
-| E16 | Client timeout rồi retry | Theo idempotency contract | Một command logic | Không có side effect trùng |
-| E17 | Hai tenant trùng resource-like ID | Không vượt tenant | Dữ liệu độc lập | Event đúng tenant |
-| E18 | OIDC mock user | Profile xử lý đúng | Local record khớp fixture | Không chứng minh login flow |
-| E19 | OIDC login thật thất bại | Login không thành công | Không tạo session/account trái phép | Có thể có security audit |
-| E20 | Alice/Bob song song | Response theo mỗi user | Không trộn owner | Correlation IDs tách biệt |
+| E01 | Alice, approve scope, Alice's order | `200` | APPROVED | `ORDER_APPROVED` matching ID |
+| E02 | Alice missing scope | `403` | PENDING | No success event |
+| E03 | Request without credentials | `401` | PENDING | No success event |
+| E04 | Alice with scope, Bob's order | `403/404` | Bob's order unchanged | No success event |
+| E05 | Bob, right owner and scope | `200` | APPROVED | Actor Bob |
+| E06 | Already-approved order | `409`/idempotent per contract | No re-transition | No unexpected new event |
+| E07 | JWT invalid signature | `401` | Unchanged | No success event |
+| E08 | JWT wrong audience | `401` if validator requires | Unchanged | No success event |
+| E09 | DB error before commit | Error per contract | Rolled back | Outbox rolled back |
+| E10 | Outbox insert error | Must not report success | Rolled back | No event |
+| E11 | Transient broker error post-commit | May already be `200` | APPROVED | Outbox pending/retry |
+| E12 | Consumer retries same event | No new HTTP call | Projection accurate | No duplicate business effect |
+| E13 | Authorized export | `202` + jobId | QUEUED | Job command exists |
+| E14 | Worker finishes | GET status COMPLETED | Owner-accurate result | Completion event |
+| E15 | Rejected export | `401/403` | No job | Not enqueued |
+| E16 | Client timeout then retry | Per idempotency contract | Single logical command | No duplicate side effects |
+| E17 | Two tenants with colliding resource-like IDs | No cross-tenant leak | Independent data | Event scoped to right tenant |
+| E18 | OIDC mock user | Profile handled properly | Local record matches fixture | Does not prove login flow |
+| E19 | Real OIDC login fails | Login rejected | No unauthorized session/account | Optional security audit |
+| E20 | Alice/Bob in parallel | Per-user responses | No owner mixing | Isolated correlation IDs |
 
-Mỗi test nên có fixtures riêng, rõ actor/tenant/ID. Đối với request bị từ chối, kiểm cả response lẫn hậu điều kiện; với event cuối, kiểm trạng thái sau khi consumer xử lý thay vì chỉ nhận một message bất kỳ.
+Each test should have dedicated fixtures with explicit actor/tenant/ID. For rejected requests, verify both the response and postconditions; for terminal events, inspect state after consumer processing rather than accepting any arbitrary message.
 
-## 21. Tổ chức suite và cô lập dữ liệu
+## 21. Suite Organization and Data Isolation
 
-Gợi ý cấu trúc (không phải yêu cầu tạo file trong bước này):
+Suggested structure (not a requirement to create files in this step):
 
 ```text
 src/test/java/.../orders/
@@ -1191,112 +1191,112 @@ src/test/java/.../orders/
   OrderApprovalBrowserE2E.java
 ```
 
-Định nghĩa phạm vi cho từng lớp:
+Define clear scope per layer:
 
-- `OrderPolicyTest`: owner/scope/transition logic.
-- `OrderApprovalMockMvcIT`: Spring filter + controller/service + database/outbox.
-- `OrderApprovalRealHttpIT`: JWT thật qua network + security chain + persistence.
-- `OrderOutboxDeliveryIT`: publisher, broker test và consumer contract.
-- `OrderProjectionConsumerIT`: event được xử lý đúng hoặc dedupe.
-- `OrderApprovalBrowserE2E`: browser/IdP sandbox khi cần login flow thật.
+- `OrderPolicyTest`: owner/scope/transition rules.
+- `OrderApprovalMockMvcIT`: Spring filters + controller/service + database/outbox.
+- `OrderApprovalRealHttpIT`: real JWT over network + security chain + persistence.
+- `OrderOutboxDeliveryIT`: publisher, test broker, and consumer contract.
+- `OrderProjectionConsumerIT`: accurate event handling or deduplication.
+- `OrderApprovalBrowserE2E`: browser/IdP sandbox when real login flow testing is needed.
 
-Dữ liệu test nên cô lập theo container/schema/namespace, không `deleteAll()` trên database dùng chung bởi suite song song. Collector phải đăng ký trước khi trigger event; cleanup executor, queue, listener và task còn pending sau test. Đừng đặt credentials production trong fixture/log. Polling phải là thao tác **đọc**, không gọi lặp endpoint tạo business command.
+Isolate test data by container/schema/namespace rather than running `deleteAll()` on a database shared by parallel suites. Subscribe collectors before triggering events; clean up executors, queues, listeners, and pending tasks after tests. Never place production credentials into fixtures or logs. Polling must use **read** operations, never repeatedly calling business-command creation endpoints.
 
-## 22. Chẩn đoán khi response và state không khớp
+## 22. Diagnosing Mismatches Between Response and State
 
-**HTTP `200` nhưng DB/outbox không đúng:**
+**HTTP `200` yet DB/outbox is wrong:**
 
-1. Test và server có đang nhìn cùng datasource/schema?
-2. Test có transaction riêng chưa commit, bị rollback sau request?
-3. `@Transactional` có được gọi qua proxy của Spring?
-4. Outbox có cùng transaction manager với order không?
-5. Có phát event trước commit?
-6. Actor có lấy đúng từ `Authentication` đã xác minh không?
-7. Correlation ID có thuộc request hiện tại?
-8. Có đọc projection/eventual read model quá sớm?
-9. Có consumer/publisher bị retry hoặc dead-letter?
-10. Có test khác chạy song song sửa cùng ID?
+1. Are the test and server looking at the same datasource/schema?
+2. Does the test hold an uncommitted transaction that rolled back after the request?
+3. Was `@Transactional` invoked through a Spring proxy?
+4. Do the outbox and order share the same transaction manager?
+5. Was an event published before commit?
+6. Was the actor read from the verified `Authentication`?
+7. Does the correlation ID belong to the current request?
+8. Was the projection/eventual read model queried too early?
+9. Is the consumer/publisher retrying or dead-lettered?
+10. Did a parallel test mutate the same ID?
 
-**HTTP `401/403` nhưng DB bị đổi:**
+**HTTP `401/403` yet DB mutated:**
 
-1. Security matcher/filter chain có bảo vệ đúng route?
-2. Tác dụng phụ có được tạo trước authorization?
-3. Có custom filter set `401` rồi vẫn gọi `doFilter`?
-4. Có service tự tách `subscribe()`/`@Async` và chạy sau response?
-5. Có event listener được kích hoạt trước transaction rollback?
-6. Có test lấy nhầm row/event do dùng `findLatest()`?
-7. Có business rule kiểm owner **sau** lúc save không?
+1. Do security matchers/filter chains protect the right route?
+2. Did side effects run before authorization?
+3. Did a custom filter set `401` and still call `doFilter`?
+4. Did a service detach `subscribe()`/`@Async` to run after the response?
+5. Was an event listener triggered before transaction rollback?
+6. Did the test grab the wrong row/event via `findLatest()`?
+7. Did a business rule check ownership **after** saving?
 
-Khi debug, ghi correlation ID, aggregate ID, state transition và exception type; không ghi access token, refresh token, mật khẩu, private key, session cookie hoặc dữ liệu bí mật của người dùng.
+When debugging, log correlation IDs, aggregate IDs, state transitions, and exception types; never log access tokens, refresh tokens, passwords, private keys, session cookies, or sensitive user data.
 
-## 23. Bài thực hành tổng hợp
+## 23. Comprehensive Hands-on Practice
 
-**Bối cảnh:** `POST /api/exports` yêu cầu `SCOPE_exports.create`; request hợp lệ trả `202 Accepted` + jobId, worker tạo file rồi cập nhật `COMPLETED`. Request thiếu quyền không được enqueue job.
+**Context:** `POST /api/exports` requires `SCOPE_exports.create`; valid requests return `202 Accepted` + jobId, while a worker generates the file and transitions to `COMPLETED`. Unauthorized requests must never enqueue a job.
 
-### Phần A — Có quyền
+### Part A — Authorized
 
-1. Tạo Alice với scope hợp lệ và correlation ID riêng.
-2. Gửi request bằng `MockMvc` hoặc `WebTestClient`.
-3. Assert `202`, body `jobId` và `QUEUED`, header correlation nếu contract hỗ trợ.
-4. Đọc repository theo jobId, assert owner/tenant/correlation.
-5. Await job `COMPLETED` với deadline hữu hạn.
-6. Assert event `EXPORT_COMPLETED` đúng jobId, actor và correlation ID.
+1. Set up Alice with valid scope and a unique correlation ID.
+2. Send the request via `MockMvc` or `WebTestClient`.
+3. Assert `202`, body `jobId` and `QUEUED`, plus correlation header if supported by contract.
+4. Query the repository by jobId, asserting owner/tenant/correlation.
+5. Await job `COMPLETED` with a bounded deadline.
+6. Assert the `EXPORT_COMPLETED` event matches jobId, actor, and correlation ID.
 
-### Phần B — Bị từ chối
+### Part B — Rejected
 
-1. Thử request không token; assert `401`.
-2. Thử token hợp lệ thiếu scope; assert `403`.
-3. Thử tenant khác; assert status phù hợp và không lộ dữ liệu.
-4. Với từng ca, assert không có job/command/business event gắn correlation ID.
-5. Nếu việc enqueue có thể trễ, dùng fake gate/spy cổng phát command hoặc quan sát cửa sổ có cơ sở.
-6. Dùng ca dương cùng route để chứng minh mọi request không bị chặn nhầm.
+1. Test a request without a token; assert `401`.
+2. Test a valid token missing scope; assert `403`.
+3. Test another tenant; assert the appropriate status and zero data leakage.
+4. For each case, assert zero jobs/commands/business events tagged with that correlation ID.
+5. If enqueuing could be delayed, use a fake gate/spy on the command gateway or observe over a justified window.
+6. Include a positive case on the same route to prove not all requests are blindly blocked.
 
-### Phần C — HTTP thật và retry
+### Part C — Real HTTP and retries
 
-1. Chạy app ở random port và gửi JWT ký thật, giữ decoder/validators production.
-2. Token sai chữ ký/issuer/audience nhận `401`, không tạo job.
-3. Giả lập mất response rồi retry với idempotency key cũ.
-4. Assert không tạo hai job logic; các event duplicate không gây tác động kép.
-5. Viết báo cáo nêu ranh giới nào thật, ranh giới nào stub, những kết luận nào chưa được chứng minh.
+1. Run the app on a random port and send genuinely signed JWTs with production decoder/validators intact.
+2. Tokens with invalid signature/issuer/audience return `401` and create no job.
+3. Simulate a lost response and retry with the old idempotency key.
+4. Assert only one logical job is created; duplicate events cause no double side effects.
+5. Write a brief report noting which boundaries are real, which are stubbed, and what claims remain unproven.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1.** `202 Accepted` chứng minh worker đã tạo file chưa? **Chưa**; nó xác nhận việc nhận job theo hợp đồng. Cần chờ trạng thái/hiệu quả cuối.
+**1.** Does `202 Accepted` prove the worker already created the file? **No**; it confirms job acceptance per contract. You must wait for the terminal state/effect.
 
-**2.** Vì sao `403` + DB count bằng 0 ngay sau response là bằng chứng yếu? Vì một tác vụ bất đồng bộ có thể ghi sau đó. Cần kiểm không enqueue hoặc pipeline có kiểm soát.
+**2.** Why is `403` + DB count equal to 0 immediately after the response weak evidence? Because an async task could write afterward. Verify zero enqueues or use a controlled pipeline.
 
-**3.** Vì sao assert event type chưa đủ? Vì event có thể thuộc request/actor/tài nguyên khác; cần so event ID, aggregate ID và correlation ID.
+**3.** Why is asserting only event type insufficient? Because the event could belong to a different request/actor/resource; match event ID, aggregate ID, and correlation ID.
 
-**4.** `MockMvc.with(jwt())` kiểm chữ ký JWT thật chưa? **Không.** Nó dựng authentication giả lập; cần HTTP Bearer ký thật và decoder production.
+**4.** Does `MockMvc.with(jwt())` verify real JWT signatures? **No.** It constructs mocked authentication; real signed HTTP Bearer tokens and the production decoder are required.
 
-**5.** Outbox row tồn tại đã chứng minh consumer xử lý chưa? **Không.** Cần quan sát broker/consumer/projection riêng.
+**5.** Does an existing outbox row prove the consumer processed it? **No.** Observe the broker/consumer/projection separately.
 
-**6.** Audit `ACCESS_DENIED` có phải side effect trái phép? **Không mặc định**; audit bảo mật khác event business success.
+**6.** Is an `ACCESS_DENIED` audit an unauthorized side effect? **Not by default**; security audits are distinct from business-success events.
 
-**7.** Client timeout có nghĩa server chắc chắn rollback không? **Không.** Server có thể commit rồi response mất. Cần trạng thái/idempotency để giải quyết.
+**7.** Does a client timeout guarantee the server rolled back? **No.** The server may have committed before the response was lost. State tracking/idempotency is needed to handle retries safely.
 
-## 24. Checklist trước CI
+## 24. Pre-CI Checklist
 
-- [ ] Assert status, body, headers phù hợp hợp đồng, không chỉ `isOk()`.
-- [ ] Có đối chứng dương cho mỗi nhóm `401/403/404`.
-- [ ] Đọc lại state từ persistence phù hợp sau response/commit.
-- [ ] Outbox/event đúng aggregate ID, actor, correlation ID.
-- [ ] Phân biệt security audit và business event.
-- [ ] Kiểm quyền owner/tenant ngoài role/scope tổng quát.
-- [ ] Không mô tả mock JWT/OIDC là decoder/login-flow test thật.
-- [ ] Token thật cần đi qua HTTP Bearer, decoder/validators production.
-- [ ] `202` được tách khỏi kết quả `COMPLETED` của worker.
-- [ ] Mọi phép chờ async có timeout hữu hạn và điều kiện gắn đúng ID.
-- [ ] Negative tests chứng minh không enqueue/không thay đổi state.
-- [ ] Transaction state/outbox nguyên tử khi kiến trúc yêu cầu.
-- [ ] Retry/idempotency/event duplicate được kiểm nếu có trong contract.
-- [ ] Dữ liệu và event collector được cô lập theo test.
-- [ ] Không dùng `@Transactional` bừa bãi để che commit thực.
-- [ ] Không ghi secrets hoặc tokens production vào fixture/log.
-- [ ] Cleanup worker/listener/queue sau test, kể cả khi fail timeout.
-- [ ] Báo cáo ghi rõ phạm vi thật và các boundary được giả lập.
+- [ ] Assert status, body, and headers per contract, not merely `isOk()`.
+- [ ] Include positive controls for each `401/403/404` group.
+- [ ] Re-read state from the appropriate persistence store post-response/post-commit.
+- [ ] Outbox/events match aggregate ID, actor, and correlation ID.
+- [ ] Distinguish security audits from business events.
+- [ ] Verify owner/tenant authorization beyond coarse-grained roles/scopes.
+- [ ] Never describe mock JWT/OIDC tests as real decoder/login-flow verification.
+- [ ] Real tokens pass through HTTP Bearer auth and production decoder/validators.
+- [ ] `202` acceptance is separated from worker `COMPLETED` verification.
+- [ ] All async waits have finite deadlines and conditions tied to exact IDs.
+- [ ] Negative tests prove zero enqueues and zero state mutations.
+- [ ] State/outbox transactions are atomic where required by architecture.
+- [ ] Retries/idempotency/duplicate events are tested when part of the contract.
+- [ ] Test data and event collectors are isolated per test.
+- [ ] Never misuse `@Transactional` on tests to mask real commit behavior.
+- [ ] Never place production secrets or tokens into fixtures or logs.
+- [ ] Clean up workers/listeners/queues after tests, even on timeout failures.
+- [ ] Reports clearly document real scopes and stubbed boundaries.
 
-## 25. Tài liệu đối chiếu
+## 25. References
 
 - [Spring Security — Testing with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html)
 - [Spring Security — Testing OAuth2 with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html)
@@ -1310,4 +1310,4 @@ Khi debug, ghi correlation ID, aggregate ID, state transition và exception type
 - [Project Reactor — StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html)
 - [Transactional Outbox Pattern](https://microservices.io/patterns/data/transactional-outbox.html)
 
-**Kết luận:** HTTP response chỉ là một nửa bằng chứng của bài test tích hợp. Để chứng minh tính đúng đắn và an toàn, hãy nối status/body/header với state đã commit, outbox, event được tiêu thụ và danh tính thực hiện **trên cùng tài nguyên và correlation ID**. Với `401/403`, chứng minh không có side effect nghiệp vụ trái phép; với `202`, tách nhận việc và hoàn tất; với JWT/OIDC, chỉ kết luận trong phạm vi mock hay xác thực thật đã chạy. Khi các tầng được đối chiếu nhất quán, kết quả test mới đáng tin để phát hiện lỗi phân quyền và sai lệch dữ liệu trong hệ thống.
+**Conclusion:** An HTTP response is only half the evidence in an integration test. To prove correctness and security, correlate status/body/headers with committed state, outbox records, consumed events, and the acting identity **across the exact same resource and correlation ID**. For `401/403`, prove zero unauthorized business side effects occurred; for `202`, separate acceptance from completion; for JWT/OIDC, state conclusions strictly within the scope of mock versus real authentication executed. Only when all layers are consistently correlated can test results be trusted to catch authorization bugs and data inconsistencies across the system.

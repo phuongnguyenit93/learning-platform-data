@@ -1,51 +1,51 @@
-# Dashboard theo event type
+# Dashboard by Event Type
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Một ứng dụng Spring Boot được chia thành các application module như `orders`, `inventory` và `payments` có thể công bố nhiều domain events trong cùng một luồng nghiệp vụ. Khi lưu lượng tăng, nhóm phát triển cần biết event type nào xuất hiện nhiều, module nào đang phát event, tốc độ công bố thay đổi ra sao và loại event quan trọng nào đột ngột ngừng xuất hiện.
+A Spring Boot application organized into application modules such as `orders`, `inventory`, and `payments` can publish multiple domain events within a single business flow. As traffic grows, the development team needs to know which event types occur most frequently, which modules are emitting events, how publication rates change over time, and whether any critical event type suddenly stops appearing.
 
-Xem từng meter trong Actuator phù hợp cho chẩn đoán ngắn, nhưng khó theo dõi xu hướng và so sánh nhiều event types. **Dashboard theo event type** tập hợp dữ liệu thành các panel có bộ lọc, biểu đồ theo thời gian, bảng xếp hạng và cảnh báo. Nhóm vận hành có thể dùng dashboard để nhận ra thay đổi bất thường trong hoạt động công bố event.
+Inspecting individual meters in Actuator is suitable for quick diagnostics, but makes it difficult to track trends and compare many event types. **A dashboard by event type** brings this data together into panels with filters, time-series charts, ranking tables, and alerts. Operations teams can use the dashboard to spot unusual changes in event publication activity.
 
-Bài **“Dashboard theo event type”** thuộc chương **Dashboard** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Học phần dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation.
+This lesson **"Dashboard by Event Type"** belongs to the **Dashboard** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The module uses Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application via the module graph, Actuator, event metrics, tracing, and context propagation.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích hai họ event publication counters của Spring Modulith.
-2. Chọn metric tổng hợp để phân nhóm theo event type.
-3. Kết nối Spring Boot Actuator với Prometheus và Grafana.
-4. Viết PromQL cho tốc độ, tổng số event và phân bố theo module.
-5. Tạo Grafana variables để lọc theo job, module và event type.
-6. Thiết kế panel phù hợp với câu hỏi vận hành.
-7. Phân biệt event publication với listener completion và business outcome.
-8. Kiểm soát cardinality, tránh đếm trùng và đặt cảnh báo theo kỳ vọng nghiệp vụ.
-9. Kiểm tra dashboard bằng dữ liệu mẫu và xử lý trường hợp không có dữ liệu.
+1. Explain the two families of Spring Modulith event publication counters.
+2. Choose the aggregated metric for grouping by event type.
+3. Connect Spring Boot Actuator with Prometheus and Grafana.
+4. Write PromQL queries for rates, total event counts, and distribution by module.
+5. Create Grafana variables to filter by job, module, and event type.
+6. Design panels tailored to operational questions.
+7. Distinguish event publication from listener completion and business outcomes.
+8. Control cardinality, avoid double-counting, and configure alerts aligned with business expectations.
+9. Validate the dashboard using sample data and handle no-data cases.
 
-> **Phạm vi:** Bài dùng Spring Modulith event metrics, Spring Boot Actuator, Prometheus và Grafana. Tên metric/label trong ví dụ Prometheus là dạng đã chuẩn hóa và có thể khác theo registry/version. Hãy kiểm tra endpoint scrape của ứng dụng trước khi sao chép PromQL. Số liệu và biểu đồ minh họa không phải kết quả từ hệ thống đang chạy.
+> **Scope:** This lesson uses Spring Modulith event metrics, Spring Boot Actuator, Prometheus, and Grafana. Metric/label names in Prometheus examples are normalized forms and may vary by registry/version. Inspect your application's scrape endpoint before copying PromQL verbatim. Illustrative numbers and charts are not output from a running system.
 
-## 2. Hiểu dữ liệu event metrics trước khi vẽ dashboard
+## 2. Understanding Event Metrics Data Before Building the Dashboard
 
-### 2.1. Spring Modulith cung cấp hai họ counter
+### 2.1. Spring Modulith Provides Two Counter Families
 
-Spring Modulith ghi nhận event publications bằng hai loại meter:
+Spring Modulith records event publications using two kinds of meters:
 
-| Meter name trong Micrometer | Ý nghĩa | Tags mặc định |
+| Meter Name in Micrometer | Meaning | Default Tags |
 | --- | --- | --- |
-| `module.events.published` | Counter tổng hợp các event publications trong ứng dụng | `module.event.type`, `module.identifier`, `module.name` |
-| `module.events.published.<moduleIdentifier>.<simpleEventTypeName>` | Counter riêng cho từng event type của module | `module.identifier`, `module.name` |
+| `module.events.published` | Aggregated counter of event publications in the application | `module.event.type`, `module.identifier`, `module.name` |
+| `module.events.published.<moduleIdentifier>.<simpleEventTypeName>` | Individual counter for a specific event type of a module | `module.identifier`, `module.name` |
 
-Metric tổng hợp là lựa chọn phù hợp để tạo dashboard động theo event type vì loại event nằm trong tag `module.event.type`. Một truy vấn có thể nhóm theo tag đó mà không cần biết trước mọi tên event.
+The aggregated metric is the right choice for building a dynamic dashboard by event type because the event type resides in the `module.event.type` tag. A single query can group by that tag without knowing every event name ahead of time.
 
-Metric riêng đưa module identifier và simple event type vào **meter name**. Nó phù hợp khi cần drill-down một event cụ thể hoặc gắn thêm tag domain qua `ModulithEventMetricsCustomizer`. Nhưng metric riêng không có tag event type mặc định để truy vấn chung theo một label.
+Individual metrics place the module identifier and simple event type into the **meter name**. They are useful when you need to drill down into a specific event or attach extra domain tags via `ModulithEventMetricsCustomizer`. However, individual metrics lack a default event type tag for querying generically by a single label.
 
-### 2.2. Vì sao dashboard chính nên dùng metric tổng hợp?
+### 2.2. Why Should the Main Dashboard Use the Aggregated Metric?
 
-Giả sử ứng dụng công bố ba loại event:
+Suppose the application publishes three event types:
 
-- `OrderPlaced` từ module `orders`.
-- `StockReserved` từ module `inventory`.
-- `PaymentAuthorized` từ module `payments`.
+- `OrderPlaced` from the `orders` module.
+- `StockReserved` from the `inventory` module.
+- `PaymentAuthorized` from the `payments` module.
 
-Metric tổng hợp có thể được biểu diễn khái niệm như sau:
+The aggregated metric can be represented conceptually as:
 
 ```text
 module.events.published{
@@ -67,45 +67,45 @@ module.events.published{
 }
 ```
 
-Đây là cách mô tả các chiều dữ liệu; giá trị event type thực tế phụ thuộc cách Spring Modulith biểu diễn type trên phiên bản đang dùng. Hãy xem `availableTags` hoặc scrape output để xác nhận giá trị thật.
+This describes the data dimensions; actual event type values depend on how the Spring Modulith version in use represents the type. Check `availableTags` or scrape output to verify real values.
 
-Với một metric name và tag event type, Grafana có thể tạo dropdown động, biểu đồ time series theo event type và bảng xếp hạng top event types.
+With a single metric name and an event type tag, Grafana can build dynamic dropdowns, time-series charts by event type, and top event type ranking tables.
 
-### 2.3. Không cộng hai họ counters với nhau
+### 2.3. Do Not Sum Both Counter Families Together
 
-Cùng một lần công bố event có thể được phản ánh trong counter tổng hợp `module.events.published` và counter riêng tương ứng `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`.
+The same event publication can be reflected in both the aggregated counter `module.events.published` and its corresponding individual counter `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`.
 
-Nếu dashboard cộng cả hai họ để tính “tổng event”, số liệu có thể bị **đếm hai lần**. Chọn một họ làm nguồn chính cho mỗi phép tính. Bài này dùng counter tổng hợp cho dashboard theo event type.
+If a dashboard sums both families to compute "total events", counts can be **double-counted**. Choose one family as the primary source for each calculation. This lesson uses the aggregated counter for the event-type dashboard.
 
-### 2.4. Publication không đồng nghĩa listener xử lý thành công
+### 2.4. Publication Does Not Mean Listener Execution Succeeded
 
-Tên metric là `published`. Nó phản ánh việc công bố event được ghi nhận, không khẳng định:
+The metric name is `published`. It reflects that event publication was recorded, not that:
 
-- Listener đã bắt đầu chạy.
-- Listener đã hoàn tất thành công.
-- Transaction của listener đã commit.
-- Một tác vụ downstream đã hoàn tất.
-- Trạng thái đơn hàng/thanh toán cuối cùng đã đúng.
+- A listener has started running.
+- A listener has completed successfully.
+- The listener's transaction committed.
+- A downstream task completed.
+- The final order/payment state is valid.
 
-Spring Modulith Event Publication Registry theo dõi vòng đời publication/listener riêng. Ở các phiên bản hỗ trợ lifecycle mới, publication có thể có trạng thái như `PUBLISHED`, `PROCESSING`, `COMPLETED` hoặc `FAILED`. Muốn quan sát completion/failure, dùng dữ liệu registry hoặc metric nghiệp vụ riêng; không suy ra từ counter publication.
+The Spring Modulith Event Publication Registry tracks the publication/listener lifecycle separately. In versions supporting newer lifecycle states, publications may have states such as `PUBLISHED`, `PROCESSING`, `COMPLETED`, or `FAILED`. To observe completion/failure, use registry data or dedicated business metrics; do not infer it from publication counters.
 
-### 2.5. Dashboard trả lời câu hỏi nào?
+### 2.5. What Questions Does the Dashboard Answer?
 
-| Câu hỏi vận hành | Góc nhìn phù hợp |
+| Operational Question | Suitable View |
 | --- | --- |
-| Event nào được công bố nhiều nhất trong khoảng thời gian? | Bar chart/top-N theo event type |
-| Tốc độ publish của từng event thay đổi thế nào? | Time series theo event type |
-| Module nào tạo event volume lớn? | Stacked time series theo module |
-| Event type nào chiếm tỷ trọng lớn? | Bảng hoặc pie/donut theo tổng count |
-| Event quan trọng có đột ngột ngừng xuất hiện? | Alert theo kỳ vọng/tần suất nghiệp vụ |
-| Target nào không được scrape? | Panel scrape health riêng |
-| Listener có xử lý xong event không? | Event Publication Registry hoặc metric outcome riêng |
+| Which events were published most during the time range? | Bar chart / top-N by event type |
+| How does the publish rate of each event change? | Time series by event type |
+| Which modules generate the largest event volume? | Stacked time series by module |
+| Which event types make up the largest share? | Table or pie/donut by total count |
+| Did a critical event suddenly stop appearing? | Alert based on business expectation/frequency |
+| Which target is not being scraped? | Dedicated scrape health panel |
+| Did listeners finish processing the events? | Event Publication Registry or separate outcome metric |
 
-Mỗi panel nên trả lời một câu hỏi, có phạm vi thời gian và đơn vị rõ ràng. Đừng dùng một panel để thay thế mọi góc nhìn.
+Each panel should answer one question, with a clear time scope and unit. Do not use a single panel to replace every perspective.
 
-## 3. Kiến trúc dữ liệu cho dashboard
+## 3. Data Architecture for the Dashboard
 
-### 3.1. Luồng từ ứng dụng đến Grafana
+### 3.1. Flow from Application to Grafana
 
 ```mermaid
 flowchart LR
@@ -113,43 +113,43 @@ flowchart LR
     ACT --> EP["/actuator/prometheus"]
     EP --> PROM["Prometheus scrape"]
     PROM --> DS["Grafana Prometheus data source"]
-    DS --> DASH["Dashboard theo event type"]
+    DS --> DASH["Event type dashboard"]
 ```
 
-Vai trò của từng thành phần:
+Role of each component:
 
-- **Spring Modulith:** đăng ký event publication counters.
-- **Micrometer MeterRegistry:** giữ meter và tags trong ứng dụng.
-- **Spring Boot Actuator:** expose metrics endpoint cho chẩn đoán và scrape.
-- **Prometheus registry:** chuyển meter sang định dạng Prometheus.
-- **Prometheus:** scrape từng application instance và lưu time series.
-- **Grafana:** truy vấn Prometheus, hiển thị panel, variables và alert rules.
+- **Spring Modulith:** registers event publication counters.
+- **Micrometer MeterRegistry:** holds meters and tags in the application.
+- **Spring Boot Actuator:** exposes metrics endpoints for diagnostics and scraping.
+- **Prometheus registry:** converts meters into Prometheus format.
+- **Prometheus:** scrapes each application instance and stores time series.
+- **Grafana:** queries Prometheus and renders panels, variables, and alert rules.
 
-Grafana không đọc trực tiếp `MeterRegistry` trong JVM. Nó truy vấn datasource, thường là Prometheus hoặc backend tương thích PromQL.
+Grafana does not read `MeterRegistry` inside the JVM directly. It queries a datasource, typically Prometheus or a PromQL-compatible backend.
 
-### 3.2. Dependency cần có
+### 3.2. Required Dependencies
 
-Ví dụ Gradle cho ứng dụng Spring Modulith:
+Gradle example for a Spring Modulith application:
 
 ```groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
 
-    // Bật module actuator và observability support của Spring Modulith.
+    // Enable Spring Modulith module actuator and observability support.
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Registry để expose metrics theo Prometheus format.
+    // Registry to expose metrics in Prometheus format.
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 }
 ```
 
-Dùng Spring Boot BOM và Spring Modulith BOM tương thích để quản lý version. Nếu dự án đã khai báo Actuator/Modulith observability theo cách riêng, không cần thêm starter trùng chức năng.
+Use a compatible Spring Boot BOM and Spring Modulith BOM to manage versions. If the project already declares Actuator/Modulith observability separately, do not add redundant starters.
 
-`spring-modulith-starter-insight` cung cấp actuator và observability support của Spring Modulith. Registry Prometheus là thành phần riêng để scrape metrics. Chỉ có Insight starter mà không có Prometheus registry thì chưa đủ để expose Prometheus scrape format.
+`spring-modulith-starter-insight` provides Spring Modulith's actuator and observability support. The Prometheus registry is a separate component for scraping metrics. Having the Insight starter without the Prometheus registry is not enough to expose the Prometheus scrape format.
 
-### 3.3. Expose endpoint cần thiết
+### 3.3. Exposing Required Endpoints
 
-Ví dụ cấu hình local/staging:
+Example local/staging configuration:
 
 ```yaml
 management:
@@ -159,15 +159,15 @@ management:
         include: "health,metrics,prometheus,modulith"
 ```
 
-- `/actuator/metrics` dùng để xem meter names và tags trong ứng dụng.
-- `/actuator/prometheus` cung cấp scrape format cho Prometheus.
-- `/actuator/modulith` trình bày cấu trúc module nếu actuator support được bật.
+- `/actuator/metrics` is used to inspect meter names and tags inside the application.
+- `/actuator/prometheus` provides the scrape format for Prometheus.
+- `/actuator/modulith` presents the module structure if actuator support is enabled.
 
-Chỉ expose endpoint cần thiết và bảo vệ chúng bằng network policy/Spring Security phù hợp. Không mở endpoint quản trị công khai chỉ để Grafana truy cập; Prometheus scrape nên đi qua mạng giám sát được kiểm soát.
+Only expose required endpoints and protect them with appropriate network policies/Spring Security. Do not open management endpoints publicly just for Grafana access; Prometheus scraping should traverse a controlled monitoring network.
 
-### 3.4. Cấu hình Prometheus scrape
+### 3.4. Configuring Prometheus Scraping
 
-Ví dụ `prometheus.yml`:
+Example `prometheus.yml`:
 
 ```yaml
 scrape_configs:
@@ -179,37 +179,37 @@ scrape_configs:
           - "shop-service:8080"
 ```
 
-Tên host/port phải truy cập được từ Prometheus. Trong Kubernetes, thường dùng service discovery thay cho danh sách static targets. Mỗi application instance cần được scrape theo cách phù hợp để Prometheus giữ được labels `job` và `instance`.
+The host/port must be reachable from Prometheus. In Kubernetes, service discovery is typically used instead of a static targets list. Each application instance must be scraped properly so Prometheus retains `job` and `instance` labels.
 
-### 3.5. Kết nối Grafana với Prometheus
+### 3.5. Connecting Grafana to Prometheus
 
-Trong Grafana:
+In Grafana:
 
-1. Mở **Connections → Data sources**.
-2. Thêm datasource **Prometheus**.
-3. Điền URL Prometheus mà Grafana có thể truy cập.
-4. Lưu và kiểm tra kết nối.
-5. Tạo dashboard mới và chọn datasource này trong các panel.
+1. Open **Connections → Data sources**.
+2. Add a **Prometheus** datasource.
+3. Enter the Prometheus URL reachable by Grafana.
+4. Save and test the connection.
+5. Create a new dashboard and select this datasource in your panels.
 
-Nếu Grafana và Prometheus chạy trong container/network riêng, URL datasource phải dùng hostname nội bộ phù hợp. `localhost` trong container Grafana trỏ về container Grafana, không mặc nhiên là Prometheus hoặc máy host.
+If Grafana and Prometheus run in separate containers/networks, the datasource URL must use the appropriate internal hostname. `localhost` inside a Grafana container refers to the Grafana container itself, not necessarily Prometheus or the host machine.
 
-## 4. Khám phá tên metric và tags thực tế
+## 4. Discovering Actual Metric Names and Tags
 
-### 4.1. Xem meter names trong Actuator
+### 4.1. Viewing Meter Names in Actuator
 
-Gọi endpoint metrics:
+Call the metrics endpoint:
 
 ```bash
 curl -s http://localhost:8080/actuator/metrics
 ```
 
-Tìm meter tổng hợp:
+Look up the aggregated meter:
 
 ```bash
 curl -s http://localhost:8080/actuator/metrics/module.events.published
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
 ```json
 {
@@ -237,33 +237,33 @@ Kết quả minh họa:
 }
 ```
 
-Đây là response giả định. Meter có thể chỉ xuất hiện sau khi ứng dụng đã publish loại event tương ứng. Nếu chưa có event nào, endpoint có thể chưa liệt kê meter/tag values như mong đợi.
+This is a hypothetical response. A meter may appear only after the application has published the corresponding event type. If no events have been published yet, the endpoint may not list the expected meter or tag values.
 
-### 4.2. Lọc một event type bằng Actuator
+### 4.2. Filtering an Event Type with Actuator
 
-Có thể drill-down theo tag:
+You can drill down by tag:
 
 ```bash
 curl -s "http://localhost:8080/actuator/metrics/module.events.published?tag=module.event.type:OrderPlaced"
 ```
 
-Có thể lọc thêm module identifier:
+You can filter further by module identifier:
 
 ```bash
 curl -s "http://localhost:8080/actuator/metrics/module.events.published?tag=module.event.type:OrderPlaced&tag=module.identifier:orders"
 ```
 
-Tên meter dùng trong Actuator là tên Micrometer gốc, có dấu chấm. Khi sang Prometheus, naming convention có thể chuẩn hóa dấu chấm thành dấu gạch dưới. Đừng dùng tên đã chuẩn hóa của Prometheus để gọi Actuator metrics endpoint.
+The meter name used in Actuator is the original Micrometer name with dots. In Prometheus, naming conventions may normalize dots into underscores. Do not use the Prometheus-normalized name when calling the Actuator metrics endpoint.
 
-### 4.3. Xem scrape output
+### 4.3. Inspecting Scrape Output
 
-Gọi:
+Call:
 
 ```bash
 curl -s http://localhost:8080/actuator/prometheus
 ```
 
-Một output minh họa:
+An illustrative output:
 
 ```text
 # TYPE module_events_published_total counter
@@ -274,22 +274,22 @@ module_events_published_total{
 } 1250.0
 ```
 
-Ví dụ giả định về Prometheus naming convention:
+Hypothetical example of Prometheus naming conventions:
 
-| Micrometer name/key | Prometheus name/label thường gặp |
+| Micrometer Name/Key | Common Prometheus Name/Label |
 | --- | --- |
 | `module.events.published` | `module_events_published_total` |
 | `module.event.type` | `module_event_type` |
 | `module.identifier` | `module_identifier` |
 | `module.name` | `module_name` |
 
-Tên chính xác phụ thuộc registry, phiên bản và naming convention. **Dùng output thật của `/actuator/prometheus` làm nguồn sự thật** trước khi viết query. Nếu metric thực tế không có hậu tố `_total`, hãy sửa PromQL cho đúng tên đã scrape.
+Exact names depend on the registry, version, and naming convention. **Use the actual output of `/actuator/prometheus` as the source of truth** before writing queries. If the real metric lacks the `_total` suffix, adjust your PromQL to match the scraped name.
 
-### 4.4. Xác minh tag value của event type
+### 4.4. Verifying Event Type Tag Values
 
-Tag `module.event.type` biểu diễn type của event được phát. Giá trị có thể hiển thị theo dạng simple name hoặc định dạng type mà phiên bản/cấu hình đang sử dụng. Đừng giả định nó luôn là fully qualified class name hay luôn là simple class name.
+The `module.event.type` tag represents the type of event emitted. Values may appear as simple names or whatever type format the version/configuration uses. Do not assume it is always a fully qualified class name or always a simple class name.
 
-Ghi lại một số giá trị thật từ Actuator/Prometheus, ví dụ:
+Record some real values from Actuator/Prometheus, for example:
 
 ```text
 module_event_type="OrderPlaced"
@@ -297,13 +297,13 @@ module_event_type="StockReserved"
 module_event_type="PaymentAuthorized"
 ```
 
-Sau đó dùng đúng values đó trong dashboard variable, query, alert và tài liệu vận hành.
+Then use those exact values in dashboard variables, queries, alerts, and operational runbooks.
 
-## 5. Thiết kế dashboard theo event type
+## 5. Designing the Dashboard by Event Type
 
-### 5.1. Bố cục tổng thể
+### 5.1. Overall Layout
 
-Một dashboard dễ sử dụng có thể chia thành các hàng:
+An easy-to-use dashboard can be organized into rows:
 
 ```text
 DASHBOARD: Event publications
@@ -326,62 +326,62 @@ ROW 5 - Telemetry health
   Prometheus target health | Last scrape / missing series
 ```
 
-Không phải ứng dụng nào cũng có đủ labels như `environment` hoặc `cluster`. Chỉ tạo filter khi label đó tồn tại trong Prometheus series thực tế.
+Not every application has labels like `environment` or `cluster`. Only create filters when those labels exist in actual Prometheus series.
 
-### 5.2. Hàng Overview
+### 5.2. Overview Row
 
-Các Stat panels có thể hiển thị:
+Stat panels can display:
 
-- **Total publications:** tổng số event publications trong khoảng thời gian đang chọn.
-- **Active event types:** số event types có dữ liệu trong khoảng thời gian.
-- **Publishing modules:** số module đã công bố event trong khoảng thời gian.
+- **Total publications:** total event publications during the selected time range.
+- **Active event types:** number of event types with data during the time range.
+- **Publishing modules:** number of modules that published events during the time range.
 
-Các panel này là thống kê theo cửa sổ thời gian, không phải trạng thái listener. Khi không có dữ liệu, hãy hiển thị `No data` hoặc giá trị mặc định có giải thích; đừng coi một event type không xuất hiện là lỗi nếu nghiệp vụ không kỳ vọng nó phải xuất hiện.
+These panels are statistics over the time window, not listener status. When there is no data, display `No data` or a default value with an explanation; do not treat the absence of an event type as an error if the business domain does not expect it to appear.
 
-### 5.3. Hàng Trend
+### 5.3. Trend Row
 
-Dùng Time series panel để xem tốc độ công bố event theo event type. Có thể bật legend theo tên event type và dùng stacked display khi muốn thấy tổng volume theo từng loại.
+Use a Time series panel to view event publication rates by event type. You can enable legends by event type name and use a stacked display when you want to see total volume by type.
 
-Một biểu đồ cần có:
+A chart should have:
 
-- Đơn vị là event/giây nếu dùng `rate`.
-- Khoảng thời gian và query window rõ ràng.
-- Legend theo event type.
-- Bộ lọc module/job nếu cần.
-- Tooltip cho phép xem từng series khi có nhiều event types.
+- Units of events/second when using `rate`.
+- Clear time range and query window.
+- Legend by event type.
+- Module/job filters if needed.
+- Tooltips allowing inspection of individual series when many event types exist.
 
-Nếu có quá nhiều event types, chỉ hiển thị top-N hoặc cho phép chọn event type qua variable; không làm một panel duy nhất có hàng trăm series khó đọc.
+If there are too many event types, display only top-N or let users select event types via a variable; do not create a single panel with hundreds of unreadable series.
 
-### 5.4. Hàng Distribution
+### 5.4. Distribution Row
 
-Dùng Bar chart/Table để trả lời:
+Use a Bar chart/Table to answer:
 
-- Top 10 event types theo số lần publish trong khoảng thời gian.
-- Số lượng event theo module và event type.
-- Tỷ trọng từng event type trong tổng publication volume.
+- Top 10 event types by publish count in the time range.
+- Event counts by module and event type.
+- Share of each event type in total publication volume.
 
-Pie/donut chỉ phù hợp khi số loại event nhỏ và người xem cần so sánh tỷ trọng. Khi có nhiều event types, bảng xếp hạng hoặc bar chart dễ đọc hơn.
+Pie/donut charts are only suitable when the number of event types is small and viewers need to compare proportions. When there are many event types, a ranking table or bar chart is easier to read.
 
-### 5.5. Hàng Drill-down
+### 5.5. Drill-Down Row
 
-Một table có thể gồm các cột:
+A table may include these columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| Event type | Giá trị `module_event_type` |
+| Event type | Value of `module_event_type` |
 | Module | `module_identifier` |
-| Publications | Tổng số lần tăng trong khoảng chọn |
-| Rate | Tốc độ trung bình gần đây |
-| Share | Tỷ trọng trên tổng event publications |
-| Target | Job/instance nếu cần điều tra scrape |
+| Publications | Total increase in the selected range |
+| Rate | Recent average rate |
+| Share | Percentage of total event publications |
+| Target | Job/instance if scrape investigation is needed |
 
-Đừng đưa instance vào bảng tổng quan nếu mục tiêu là xem volume toàn service; nó có thể làm bảng dài và lặp lại cùng một event type trên nhiều instance. Dùng instance ở một panel drill-down riêng.
+Do not include `instance` in an overview table if the goal is to view service-wide volume; it makes the table long and repeats the same event type across many instances. Use `instance` in a dedicated drill-down panel.
 
-## 6. PromQL cho dashboard
+## 6. PromQL for the Dashboard
 
-Các query dưới đây giả định tên scrape là `module_events_published_total` và labels là `module_event_type`, `module_identifier`. Nếu output thực tế khác, thay tên metric/label trước khi sử dụng.
+The queries below assume the scraped name is `module_events_published_total` and labels are `module_event_type` and `module_identifier`. If actual output differs, replace metric/label names before using them.
 
-### 6.1. Tổng event publication rate
+### 6.1. Total Event Publication Rate
 
 ```promql
 sum(
@@ -389,11 +389,11 @@ sum(
 )
 ```
 
-Query này cộng tốc độ tăng counter trên mọi event type, module và instance. Đơn vị là **publications mỗi giây**.
+This query sums the counter increase rate across all event types, modules, and instances. The unit is **publications per second**.
 
-Dùng `rate` cho counter thay vì lấy đạo hàm thủ công. Hàm xử lý counter reset do instance restart; hãy áp dụng `rate` trước khi aggregation để Prometheus nhận diện reset trên từng series.
+Use `rate` on counters instead of taking differences manually. The function handles counter resets caused by instance restarts; apply `rate` before aggregation so Prometheus detects resets on each individual series.
 
-### 6.2. Rate theo event type
+### 6.2. Rate by Event Type
 
 ```promql
 sum by (module_event_type) (
@@ -401,11 +401,11 @@ sum by (module_event_type) (
 )
 ```
 
-Đây là query chính cho Time series **Event publication rate by event type**. Mỗi series đầu ra tương ứng một loại event. `sum by` gộp các instance và module có cùng label event type.
+This is the main query for the **Event publication rate by event type** Time series. Each output series corresponds to one event type. `sum by` merges instances and modules sharing the same event type label.
 
-Nếu cùng một event type có thể được phát từ nhiều module, phép tổng hợp này gộp chúng lại. Để giữ thêm chiều module, dùng query kế tiếp.
+If the same event type can be emitted by multiple modules, this aggregation merges them. To retain the module dimension as well, use the next query.
 
-### 6.3. Rate theo module và event type
+### 6.3. Rate by Module and Event Type
 
 ```promql
 sum by (module_identifier, module_event_type) (
@@ -413,14 +413,14 @@ sum by (module_identifier, module_event_type) (
 )
 ```
 
-Dùng cho stacked time series hoặc table chi tiết. Query giữ hai chiều phân loại:
+Use for stacked time series or detailed tables. The query preserves two classification dimensions:
 
-- `module_identifier`: module công bố event.
-- `module_event_type`: loại event được công bố.
+- `module_identifier`: module publishing the event.
+- `module_event_type`: type of event published.
 
-Có thể đổi `module_identifier` thành `module_name` nếu muốn tên hiển thị, nhưng technical identifier thường ổn định hơn cho truy vấn và alert.
+You can switch `module_identifier` to `module_name` if you want display names, though the technical identifier is usually more stable for queries and alerts.
 
-### 6.4. Tổng publications theo event type trong khoảng thời gian
+### 6.4. Total Publications by Event Type Over a Time Range
 
 ```promql
 sum by (module_event_type) (
@@ -428,11 +428,11 @@ sum by (module_event_type) (
 )
 ```
 
-`increase` ước tính mức tăng counter trong khoảng thời gian dashboard đang chọn. Kết quả có thể là số thập phân vì Prometheus extrapolate đến biên cửa sổ; đây là hành vi bình thường của hàm.
+`increase` estimates counter growth over the currently selected dashboard time range. Results may be decimals because Prometheus extrapolates to the window boundaries; this is normal behavior for the function.
 
-Dùng query này cho Bar chart/Table có kiểu truy vấn **Instant** để lấy một giá trị tổng cho khoảng thời gian đã chọn. Nếu chạy như range query, Grafana sẽ đánh giá lại cửa sổ `$__range` ở từng bước thời gian, khiến biểu đồ không còn mang ý nghĩa “tổng trong toàn bộ khoảng đang chọn”.
+Use this query for Bar charts/Tables with query type **Instant** to get a single total value for the selected time range. If run as a range query, Grafana re-evaluates the `$__range` window at every step, which changes the chart's meaning away from "total across the entire selected range".
 
-### 6.5. Top 10 event types
+### 6.5. Top 10 Event Types
 
 ```promql
 topk(
@@ -443,13 +443,13 @@ topk(
 )
 ```
 
-Dùng Instant query cho bảng hoặc bar chart top-N. `topk` chọn 10 event types có volume lớn nhất trong khoảng đang chọn.
+Use an Instant query for top-N tables or bar charts. `topk` selects the 10 event types with the largest volume in the selected range.
 
-Top-N là góc nhìn về **volume**, không nhất thiết là mức độ quan trọng. Một event hiếm nhưng thiết yếu có thể cần panel riêng hoặc alert riêng theo kỳ vọng nghiệp vụ.
+Top-N reflects **volume**, not necessarily importance. A rare yet critical event may need its own panel or alert according to business expectations.
 
-### 6.6. Tỷ trọng event type
+### 6.6. Event Type Share
 
-Query khái niệm tính tỷ trọng của mỗi event type trong tổng publications:
+Conceptual query to compute each event type's share of total publications:
 
 ```promql
 100 *
@@ -462,9 +462,9 @@ scalar(
 )
 ```
 
-Dùng Instant query cho Pie/Donut hoặc Table. Khi tổng volume bằng 0 hoặc không có series trong khoảng chọn, kết quả có thể không có giá trị hữu ích; cấu hình panel hiển thị `No data` thay vì diễn giải thành 0% cho mọi loại.
+Use an Instant query for Pie/Donut or Table panels. When total volume is 0 or no series exist in the selected range, the result may not produce useful values; configure the panel to show `No data` rather than interpreting every type as 0%.
 
-### 6.7. Tổng publications theo module
+### 6.7. Total Publications by Module
 
 ```promql
 sum by (module_identifier) (
@@ -472,7 +472,7 @@ sum by (module_identifier) (
 )
 ```
 
-Query này hữu ích cho Bar chart so sánh các module. Nếu muốn xem event type nào chiếm volume trong từng module, giữ cả hai labels:
+This query is useful for a Bar chart comparing modules. If you want to see which event types make up each module's volume, retain both labels:
 
 ```promql
 sum by (module_identifier, module_event_type) (
@@ -480,7 +480,7 @@ sum by (module_identifier, module_event_type) (
 )
 ```
 
-### 6.8. Đếm số event types có hoạt động
+### 6.8. Counting Active Event Types
 
 ```promql
 count(
@@ -490,11 +490,11 @@ count(
 )
 ```
 
-Kết quả là số event type có mức tăng dương trong cửa sổ đang chọn. Đây là “active event types trong khoảng”, không phải tổng số event classes được khai báo trong source code.
+The result is the number of event types with positive growth in the selected window. This represents "active event types in the range", not the total number of event classes declared in source code.
 
-### 6.9. Lọc theo job/module/event type
+### 6.9. Filtering by Job/Module/Event Type
 
-Khi Grafana có các variables `job`, `module` và `event_type`:
+When Grafana defines `job`, `module`, and `event_type` variables:
 
 ```promql
 sum by (module_event_type) (
@@ -508,27 +508,27 @@ sum by (module_event_type) (
 )
 ```
 
-Với variable hỗ trợ multi-value/All, toán tử regex `=~` cho phép chọn một hoặc nhiều giá trị. Cấu hình giá trị All thành `.*` nếu muốn bỏ lọc theo chiều đó.
+With variables supporting multi-value/All, the regex operator `=~` allows selecting one or multiple values. Configure the All value as `.*` if you want to bypass filtering along that dimension.
 
-### 6.10. Kiểm tra scrape health
+### 6.10. Checking Scrape Health
 
-Để kiểm tra Prometheus có scrape target đang hoạt động:
+To check whether Prometheus is scraping active targets:
 
 ```promql
 up{job=~"$job"}
 ```
 
-Giá trị `1` nghĩa target scrape thành công tại lần scrape gần nhất; `0` nghĩa scrape thất bại. Đây là health của target, không phải event publication health.
+A value of `1` means the target was scraped successfully at the last scrape; `0` means the scrape failed. This reflects target health, not event publication health.
 
-Nếu target down, event metric có thể không có mẫu mới dù ứng dụng vẫn xử lý nghiệp vụ. Dashboard cần tách panel scrape health khỏi panel event volume để người xem không nhầm hai nguyên nhân.
+If the target is down, event metrics may have no new samples even while the application continues processing business work. The dashboard should separate the scrape health panel from event volume panels so viewers do not confuse the two causes.
 
-## 7. Tạo variables trong Grafana
+## 7. Creating Variables in Grafana
 
-### 7.1. Variable `job`
+### 7.1. The `job` Variable
 
-Tạo query variable:
+Create a query variable:
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
 | Name | `job` |
 | Type | Query |
@@ -536,42 +536,42 @@ Tạo query variable:
 | Query type | Label values |
 | Metric | `module_events_published_total` |
 | Label | `job` |
-| Multi-value | Bật nếu cần |
-| Include All | Bật nếu cần; All value là `.*` |
+| Multi-value | Enable if needed |
+| Include All | Enable if needed; All value is `.*` |
 
-Nếu Prometheus của bạn dùng label khác để nhận diện ứng dụng, thay `job` bằng label thật như `application` hoặc `service`. Không tự giả định mọi hệ thống đều có label service.
+If your Prometheus uses a different label to identify the application, replace `job` with the real label such as `application` or `service`. Do not assume every system has a `service` label.
 
-### 7.2. Variable `module`
+### 7.2. The `module` Variable
 
-Tạo variable thứ hai:
+Create a second variable:
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
 | Name | `module` |
 | Query type | Label values |
 | Metric | `module_events_published_total` |
 | Label | `module_identifier` |
 
-Variable này cung cấp danh sách module identifier có event publications trong dữ liệu Prometheus. Nếu muốn hiển thị tên thân thiện, có thể tạo variable từ `module_name` hoặc dùng mapping/alias ở panel.
+This variable supplies the list of module identifiers that have event publications in Prometheus data. If you want to show friendly names, you can create a variable from `module_name` or use mapping/aliases in the panel.
 
-### 7.3. Variable `event_type`
+### 7.3. The `event_type` Variable
 
-Tạo variable theo event type:
+Create a variable for event types:
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
 | Name | `event_type` |
 | Query type | Label values |
 | Metric | `module_events_published_total` |
 | Label | `module_event_type` |
-| Multi-value | Bật nếu cần |
-| Include All | Bật nếu cần; All value là `.*` |
+| Multi-value | Enable if needed |
+| Include All | Enable if needed; All value is `.*` |
 
-Grafana hỗ trợ query variables theo loại **Label values** để lấy các giá trị label có sẵn. Trong giao diện mới, chọn đúng query type và label field; không nhất thiết phải dùng cú pháp classic `label_values(metric, label)` cũ.
+Grafana supports **Label values** query variables to retrieve available label values. In newer UI versions, select the proper query type and label field; you do not necessarily have to use the classic `label_values(metric, label)` syntax.
 
-### 7.4. Dùng variables trong panel queries
+### 7.4. Using Variables in Panel Queries
 
-Sau khi tạo variables, query có thể lọc:
+After creating the variables, queries can filter with them:
 
 ```promql
 sum by (module_event_type) (
@@ -585,64 +585,64 @@ sum by (module_event_type) (
 )
 ```
 
-Nếu variable có ký tự đặc biệt hoặc được chọn nhiều giá trị, dùng định dạng escaping phù hợp với Grafana variable interpolation. Kiểm tra query được render trong Query Inspector để chắc chắn regex filter đúng.
+If variables contain special characters or multiple selected values, use the appropriate Grafana variable interpolation escaping format. Inspect the rendered query in Query Inspector to verify the regex filter is correct.
 
-### 7.5. Khi nào dùng repeating panels?
+### 7.5. When to Use Repeating Panels?
 
-Grafana có thể lặp panel theo từng giá trị của một multi-value variable. Ví dụ tạo một panel rate theo event type và repeat by `event_type` để có panel riêng cho từng loại.
+Grafana can repeat a panel for each value of a multi-value variable. For example, create a rate panel by event type and repeat by `event_type` to get a separate panel per type.
 
-Chỉ dùng khi số event types nhỏ và có chủ đích. Nếu có hàng chục/hàng trăm loại, repeating panel tạo dashboard quá dài và tăng số truy vấn. Khi đó nên dùng một Time series có legend theo event type, top-N hoặc dropdown filter.
+Use this only when the number of event types is small and intentional. With dozens or hundreds of types, repeating panels create an overly long dashboard and increase query count. In that case, use a single Time series with legends by event type, top-N, or dropdown filters.
 
-## 8. Cấu hình từng panel quan trọng
+## 8. Configuring Each Key Panel
 
-### 8.1. Stat: Total publications
+### 8.1. Stat: Total Publications
 
 - **Title:** Total event publications
 - **Visualization:** Stat
 - **Query:** `sum(increase(module_events_published_total[$__range]))`
 - **Query type:** Instant
-- **Unit:** short hoặc events
-- **Description:** Tổng số lần công bố event trong khoảng thời gian đang chọn.
+- **Unit:** `short` or `events`
+- **Description:** Total number of event publications in the selected time range.
 
-Nếu Prometheus metric name thực tế khác, thay bằng tên đã xác minh ở `/actuator/prometheus`. Không cộng counter tổng hợp với các counter riêng từng event.
+If the actual Prometheus metric name differs, substitute the name verified at `/actuator/prometheus`. Do not sum the aggregated counter together with individual per-event counters.
 
-### 8.2. Time series: Rate by event type
+### 8.2. Time Series: Rate by Event Type
 
 - **Title:** Event publication rate by type
 - **Visualization:** Time series
 - **Query:** `sum by (module_event_type) (rate(module_events_published_total[$__rate_interval]))`
 - **Query type:** Range
-- **Unit:** events/sec
+- **Unit:** `events/sec`
 - **Legend:** `{{module_event_type}}`
-- **Display:** Lines hoặc stacked area nếu cần xem tỷ trọng volume theo thời gian.
+- **Display:** Lines or stacked area if you need to see volume share over time.
 
-Nếu nhiều series chồng lấn, thêm variable event type và mặc định chỉ chọn một số loại quan trọng. Đừng ẩn legend hoàn toàn vì người xem cần biết đường nào thuộc event nào.
+If many series overlap, add an event type variable and select only key types by default. Do not hide the legend completely because viewers need to know which line belongs to which event.
 
-### 8.3. Bar chart: Top event types
+### 8.3. Bar Chart: Top Event Types
 
 - **Title:** Top event types by publication count
 - **Visualization:** Bar chart
 - **Query:** `topk(10, sum by (module_event_type) (increase(module_events_published_total[$__range])))`
 - **Query type:** Instant
-- **Unit:** events
+- **Unit:** `events`
 - **Category:** `module_event_type`
 - **Value:** result value
 
-Sắp xếp giảm dần theo số lượng. Nếu muốn xem top event types trong từng module, giữ `module_identifier` trong grouping và thiết kế panel theo cặp module/event type.
+Sort descending by count. If you want to see top event types within each module, keep `module_identifier` in the grouping and design the panel by module/event type pairs.
 
-### 8.4. Stacked time series: Module × event type
+### 8.4. Stacked Time Series: Module × Event Type
 
 - **Title:** Event publication rate by module and type
 - **Visualization:** Time series
 - **Query:** `sum by (module_identifier, module_event_type) (rate(module_events_published_total[$__rate_interval]))`
 - **Legend:** `{{module_identifier}} / {{module_event_type}}`
-- **Display:** Stacked nếu muốn nhìn tổng volume và phần đóng góp của từng cặp.
+- **Display:** Stacked if you want to see overall volume and each pair's contribution.
 
-Stacking hữu ích để thấy tổng thể, nhưng có thể che khuất biến động của một series nhỏ. Cho phép tắt stacking hoặc lọc một module/event type khi điều tra.
+Stacking helps show the big picture, but can obscure fluctuations in a smaller series. Allow toggling stacking off or filtering to a single module/event type during investigation.
 
-### 8.5. Table: Event type detail
+### 8.5. Table: Event Type Detail
 
-Dùng Instant query:
+Use an Instant query:
 
 ```promql
 sum by (module_identifier, module_event_type) (
@@ -650,40 +650,40 @@ sum by (module_identifier, module_event_type) (
 )
 ```
 
-Hiển thị columns:
+Display columns:
 
 - `module_identifier`
 - `module_event_type`
-- Value đổi tên thành `Publications`
+- Value renamed to `Publications`
 
-Có thể thêm query thứ hai cho rate gần đây và join theo labels trong Grafana transformation nếu cần. Đừng ghép các query có labels khác nhau mà không kiểm tra join keys; một phép join sai có thể nhân dòng hoặc làm mất event type.
+You can add a second query for recent rate and join on labels in a Grafana transformation if needed. Do not merge queries with different labels without verifying join keys; an improper join can duplicate rows or drop event types.
 
-### 8.6. Donut: Event type share
+### 8.6. Donut: Event Type Share
 
-Dùng query tỷ trọng ở mục 6.6, chọn Pie chart với Display name là event type. Donut chỉ phù hợp khi số loại event vừa phải; với nhiều loại, các lát nhỏ khó phân biệt. Dùng bảng hoặc top-N thay thế nếu cần.
+Use the share query from section 6.6, select Pie chart with Display name set to event type. A donut chart only works well when the number of event types is moderate; with many types, thin slices are hard to distinguish. Use a table or top-N instead when needed.
 
-### 8.7. Scrape health: Targets
+### 8.7. Scrape Health: Targets
 
 - **Title:** Prometheus scrape health
-- **Visualization:** Stat hoặc Table
+- **Visualization:** Stat or Table
 - **Query:** `up{job=~"$job"}`
 - **Value mapping:** `1 → UP`, `0 → DOWN`
 
-Nếu target không xuất hiện trong query, kiểm tra service discovery/scrape config; một target không tồn tại có thể tạo `No data` thay vì giá trị DOWN.
+If a target does not appear in the query, check service discovery/scrape config; a non-existent target can produce `No data` rather than a `DOWN` value.
 
-## 9. Đọc dashboard đúng ngữ nghĩa
+## 9. Reading the Dashboard with the Right Semantics
 
-### 9.1. Rate và count là hai phép đo khác nhau
+### 9.1. Rate and Count Are Different Measurements
 
-- `rate(counter[window])` biểu diễn tốc độ tăng trung bình mỗi giây trong cửa sổ.
-- `increase(counter[window])` biểu diễn mức tăng ước tính trong cửa sổ.
-- Giá trị counter thô là tổng tích lũy từ lần khởi động/đăng ký meter; không phù hợp để so sánh trực tiếp giữa các instance đã restart.
+- `rate(counter[window])` represents the average per-second rate of increase in the window.
+- `increase(counter[window])` represents the estimated growth over the window.
+- Raw counter values are cumulative totals since startup/meter registration; they are unsuitable for direct comparison across restarted instances.
 
-Dùng rate để xem trend, increase để xem tổng số trong khoảng. Prometheus tự xử lý counter reset trong hai hàm này.
+Use `rate` to inspect trends and `increase` to inspect totals over a range. Prometheus automatically handles counter resets in both functions.
 
-### 9.2. Áp dụng rate trước khi aggregate
+### 9.2. Apply Rate Before Aggregating
 
-Đúng:
+Correct:
 
 ```promql
 sum by (module_event_type) (
@@ -691,47 +691,47 @@ sum by (module_event_type) (
 )
 ```
 
-Không nên aggregate counter giữa các instance trước rồi mới lấy rate. Khi một instance restart và counter reset, phép tính có thể không còn xử lý reset đúng cho từng series gốc.
+Do not aggregate counters across instances first and then take `rate`. When one instance restarts and its counter resets, the calculation can no longer handle resets properly for each underlying series.
 
-### 9.3. Chọn cửa sổ rate phù hợp
+### 9.3. Choosing an Appropriate Rate Window
 
-Grafana cung cấp `$__rate_interval` để điều chỉnh cửa sổ rate theo time range và scrape interval. Đây thường là lựa chọn thuận tiện cho panel dashboard.
+Grafana provides `$__rate_interval` to adjust the rate window according to the time range and scrape interval. This is usually the convenient choice for dashboard panels.
 
-Nếu dùng cửa sổ cố định như `[1m]` trong khi scrape interval là 60 giây, có thể không có đủ samples để tính rate. Chọn cửa sổ đủ dài so với scrape interval và đặc điểm lưu lượng; với event ít xảy ra, cửa sổ quá ngắn làm biểu đồ giật hoặc có nhiều khoảng trống.
+If you use a fixed window such as `[1m]` while the scrape interval is 60 seconds, there may not be enough samples to compute a rate. Choose a window long enough relative to the scrape interval and traffic characteristics; for infrequent events, too short a window makes the chart choppy or full of gaps.
 
-### 9.4. Counter reset khi instance restart
+### 9.4. Counter Resets When an Instance Restarts
 
-Một counter có thể quay về 0 sau khi ứng dụng restart. Đó là lý do dùng `rate`/`increase` thay vì trừ hai giá trị counter bằng tay. Nếu dashboard hiển thị một spike âm hoặc số liệu bất thường, kiểm tra query có áp dụng hàm counter đúng thứ tự và scrape target có thay đổi không.
+A counter can return to 0 after an application restart. That is why you use `rate`/`increase` instead of subtracting two counter values manually. If the dashboard displays a negative spike or abnormal values, check whether the query applies counter functions in the right order and whether scrape targets changed.
 
-### 9.5. No data không giống zero
+### 9.5. No Data Is Not the Same as Zero
 
-Các trường hợp khác nhau:
+Different cases:
 
-- **Zero:** Có series và mức tăng trong cửa sổ bằng 0.
-- **No data:** Không có series/sample phù hợp để query trả kết quả.
-- **Target down:** Prometheus scrape thất bại, `up` bằng 0.
-- **Target missing:** Target không còn trong service discovery hoặc query không match label.
+- **Zero:** Series exist and the increase in the window equals 0.
+- **No data:** No matching series/samples exist for the query to return results.
+- **Target down:** Prometheus scrape failed, `up` equals 0.
+- **Target missing:** Target is no longer in service discovery or the query does not match labels.
 
-Một event type mới chưa từng publish có thể chưa có series. Không thể kết luận nó có zero publication chỉ dựa trên query trả rỗng. Dashboard nên phân biệt `No data` và zero, đồng thời có panel scrape health.
+A new event type that has never been published may not have a series yet. You cannot conclude it has zero publications solely from an empty query result. Dashboards should distinguish `No data` from zero and include a scrape health panel.
 
-## 10. Cảnh báo theo event type
+## 10. Alerting by Event Type
 
-### 10.1. Chỉ cảnh báo khi có kỳ vọng rõ
+### 10.1. Alert Only When Expectations Are Clear
 
-Không phải event type nào cũng phải xuất hiện liên tục. Ví dụ `OrderPlaced` có thể có lưu lượng đều, nhưng `YearlySettlementStarted` chỉ xuất hiện theo lịch. Một alert “không có event trong 5 phút” sẽ gây false positive nếu event vốn không được kỳ vọng trong thời gian đó.
+Not every event type must appear continuously. For example, `OrderPlaced` may have steady traffic, whereas `YearlySettlementStarted` only occurs on schedule. A "no events in 5 minutes" alert will cause false positives if the event is not expected during that period.
 
-Trước khi tạo alert, xác định:
+Before creating an alert, determine:
 
-- Event type có phải luồng liên tục hay theo lịch?
-- Có giờ hoạt động/seasonality?
-- Một module hay nhiều instance có thể publish?
-- Có độ trễ chấp nhận được giữa các lần publish?
-- No data có nghĩa không publish, hay target chưa được scrape?
-- Ai nhận cảnh báo và hành động dự kiến là gì?
+- Is the event type a continuous stream or scheduled?
+- Are there operating hours/seasonality?
+- Can one module or multiple instances publish it?
+- What delay between publications is acceptable?
+- Does `No data` mean no publications, or that the target is not being scraped?
+- Who receives the alert and what action is expected?
 
-### 10.2. Ví dụ alert khi event type kỳ vọng không xuất hiện
+### 10.2. Example Alert When an Expected Event Type Stops Appearing
 
-Nếu metric series đã tồn tại và event type cần có publications trong mọi cửa sổ 15 phút, có thể dùng:
+If the metric series already exists and the event type must have publications in every 15-minute window, you can use:
 
 ```promql
 sum(
@@ -744,72 +744,72 @@ sum(
 ) == 0
 ```
 
-Nếu series chưa từng xuất hiện, biểu thức có thể trả về no data thay vì zero. Cần quyết định chính sách xử lý missing series riêng, ví dụ kiểm tra `absent_over_time` hoặc xác nhận target scrape health. Không coi no data là zero mà không có quy tắc.
+If the series has never appeared, the expression may return no data instead of zero. You must define a separate policy for handling missing series, such as checking `absent_over_time` or verifying target scrape health. Do not treat no data as zero without an explicit rule.
 
-### 10.3. Alert khi scrape target down
+### 10.3. Alert When Scrape Target Is Down
 
 ```promql
 up{job="shop-service"} == 0
 ```
 
-Đây là cảnh báo scrape health, không phải cảnh báo event type. Tách riêng giúp người nhận biết ứng dụng không được scrape hay event thực sự ngừng phát.
+This is a scrape health alert, not an event-type alert. Separating them lets the responder know whether the application is failing to be scraped or events genuinely stopped being emitted.
 
-### 10.4. Cảnh báo tăng đột biến
+### 10.4. Alerting on Sudden Spikes
 
-Có thể dùng baseline theo giờ/ngày hoặc ngưỡng rate đã được nhóm vận hành xác nhận để phát hiện event volume tăng bất thường. Không có một ngưỡng publications/giây đúng cho mọi ứng dụng. Xem xét lưu lượng nghiệp vụ, lịch chạy batch, campaign và retry behavior trước khi bật alert.
+You can use hourly/daily baselines or rate thresholds validated by the operations team to detect abnormal increases in event volume. There is no single publications/second threshold valid for every application. Consider business traffic, batch schedules, campaigns, and retry behavior before enabling alerts.
 
-### 10.5. Đừng suy ra listener failure từ publication dashboard
+### 10.5. Do Not Infer Listener Failure from the Publication Dashboard
 
-Nếu event publication tăng nhưng listener không hoàn tất, dashboard này vẫn có thể trông bình thường. Dùng Event Publication Registry, trạng thái `FAILED` hoặc metric outcome do ứng dụng chủ động tạo để theo dõi listener processing. Dashboard publication chỉ phản ánh đầu vào của luồng event.
+If event publications rise while listeners fail to complete, this dashboard can still look normal. Use the Event Publication Registry, `FAILED` status, or application-emitted outcome metrics to monitor listener processing. The publication dashboard reflects only the input side of the event flow.
 
-## 11. Cardinality và chất lượng tags
+## 11. Cardinality and Tag Quality
 
-### 11.1. Event type tag có tập giá trị hữu hạn
+### 11.1. The Event Type Tag Has a Bounded Value Set
 
-`module.event.type` thường đại diện cho tập event classes được định nghĩa trong code. Đây là một chiều phân loại phù hợp với dashboard theo event type nếu số loại được quản lý.
+`module.event.type` typically represents the set of event classes defined in code. This is a suitable classification dimension for an event-type dashboard when the number of types is managed.
 
-Không gắn thêm các giá trị động như:
+Do not attach dynamic values such as:
 
-- `event.id` riêng cho mỗi publication.
-- `order.id` hoặc `customer.id`.
-- Raw payload, error message hoặc timestamp.
-- URL chứa ID giao dịch.
+- A unique `event.id` per publication.
+- `order.id` or `customer.id`.
+- Raw payloads, error messages, or timestamps.
+- URLs containing transaction IDs.
 
-Các giá trị này làm số time series tăng theo từng event và làm Prometheus/Grafana tốn tài nguyên.
+These values make time series grow with every event and consume excessive Prometheus/Grafana resources.
 
-### 11.2. Customizer tác động counter riêng
+### 11.2. Customizers Affect Individual Counters
 
-`ModulithEventMetricsCustomizer` cho phép thêm tags domain-specific vào **counter riêng theo event type**. Ví dụ một enum channel có tập giá trị hữu hạn có thể hữu ích khi drill-down metric riêng.
+`ModulithEventMetricsCustomizer` lets you add domain-specific tags to **individual per-event-type counters**. For example, a bounded channel enum can be useful when drilling down into an individual metric.
 
-Tuy nhiên, customizer này không có nghĩa tag tùy chỉnh tự động xuất hiện trên metric tổng hợp `module.events.published`. Nếu dashboard chính dùng metric tổng hợp, kiểm tra tags của meter đó và chọn nguồn dữ liệu đúng.
+However, this customizer does not mean custom tags automatically appear on the aggregated `module.events.published` metric. If the primary dashboard uses the aggregated metric, verify that meter's tags and choose the right data source.
 
-### 11.3. Không nhân đôi chiều module
+### 11.3. Do Not Duplicate the Module Dimension
 
-Metric tổng hợp đã có `module.identifier` và `module.name`. Không cần thêm lại một custom tag chứa cùng thông tin module. Nếu tag custom chứa tên module động hoặc biến thể không chuẩn, dashboard có thể tạo các series trùng ý nghĩa.
+The aggregated metric already includes `module.identifier` and `module.name`. There is no need to add another custom tag containing the same module info. If a custom tag uses dynamic module names or non-standard variants, the dashboard can generate duplicate-meaning series.
 
-### 11.4. Giới hạn số series trong dashboard
+### 11.4. Limiting Series Count in the Dashboard
 
-Một event type × module × job × instance tạo nhiều series. Khi số instance tăng, số series cũng tăng. Dashboard nên aggregate bỏ labels không cần thiết trong panel tổng quan, chỉ giữ instance ở panel drill-down.
+One `event type × module × job × instance` multiplies into many series. As instance counts grow, series counts grow too. Dashboards should aggregate away unnecessary labels in overview panels and keep `instance` only in drill-down panels.
 
-Đừng dùng `count(metric)` để đo số event publications; nó đếm số series. Dùng `increase` để tính số publications trong cửa sổ và `rate` để xem tốc độ.
+Do not use `count(metric)` to measure event publication volume; it counts the number of series. Use `increase` to compute publications in a window and `rate` to view the rate.
 
-## 12. Kiểm thử dashboard trước khi dùng vận hành
+## 12. Testing the Dashboard Before Production Use
 
-### 12.1. Kiểm tra nguồn metric
+### 12.1. Checking the Metric Source
 
-1. Khởi động ứng dụng với Spring Modulith observability và Prometheus registry.
-2. Publish ít nhất hai event types khác nhau qua luồng thực.
-3. Gọi `/actuator/metrics/module.events.published`.
-4. Xác nhận `module.event.type` và `module.identifier` xuất hiện trong `availableTags`.
-5. Gọi `/actuator/prometheus`.
-6. Xác nhận metric name và label names thực tế.
-7. Kiểm tra Prometheus target có trạng thái `UP`.
+1. Start the application with Spring Modulith observability and the Prometheus registry.
+2. Publish at least two different event types through real flows.
+3. Call `/actuator/metrics/module.events.published`.
+4. Confirm `module.event.type` and `module.identifier` appear in `availableTags`.
+5. Call `/actuator/prometheus`.
+6. Confirm the actual metric name and label names.
+7. Verify the Prometheus target is in `UP` state.
 
-Không tạo meter giả bằng một `SimpleMeterRegistry` độc lập rồi kết luận auto-configuration thật đã hoạt động. Hãy kiểm tra Spring-managed registry của ứng dụng.
+Do not create mock meters using a standalone `SimpleMeterRegistry` and conclude that real auto-configuration works. Verify the application's Spring-managed registry.
 
-### 12.2. Kiểm tra PromQL độc lập trước khi tạo panel
+### 12.2. Testing PromQL Independently Before Creating Panels
 
-Trong Prometheus expression browser hoặc Grafana Explore, chạy lần lượt:
+In the Prometheus expression browser or Grafana Explore, run sequentially:
 
 ```promql
 module_events_published_total
@@ -827,92 +827,92 @@ sum by (module_identifier, module_event_type) (
 )
 ```
 
-Xác nhận label names, số series và kết quả hợp lý trước khi copy query vào nhiều panel.
+Verify label names, series counts, and sensible results before copying queries across multiple panels.
 
-### 12.3. Dùng dữ liệu kiểm thử có chủ đích
+### 12.3. Using Intentional Test Fixtures
 
-Ví dụ tạo các publications:
+For example, generate publications:
 
-| Event type | Module | Số lần publish giả định |
+| Event Type | Module | Assumed Publish Count |
 | --- | --- | ---: |
 | `OrderPlaced` | `orders` | 120 |
 | `OrderCancelled` | `orders` | 12 |
 | `StockReserved` | `inventory` | 115 |
 | `PaymentAuthorized` | `payments` | 110 |
 
-Các số trên là fixture để kiểm tra dashboard. Kết quả mong đợi:
+The numbers above are fixtures for testing the dashboard. Expected results:
 
-- Tổng publications bằng tổng các event được fixture tạo, trong cùng phạm vi metric.
-- Top event types hiển thị đúng thứ tự.
-- Filter module `orders` chỉ giữ hai event types thuộc orders.
-- Filter `StockReserved` chỉ hiển thị event type đã chọn.
-- Time series tăng khi fixture phát thêm events.
-- Không có series theo từng event UUID.
+- Total publications equals the sum of fixture-generated events within the same metric scope.
+- Top event types display in the correct order.
+- Filtering by module `orders` keeps only the two event types belonging to `orders`.
+- Filtering by `StockReserved` displays only the selected event type.
+- Time series rises as the fixture emits additional events.
+- No series exist per event UUID.
 
-### 12.4. Kiểm tra nhiều instances
+### 12.4. Testing Multiple Instances
 
-Chạy hoặc mô phỏng nhiều targets để xác nhận:
+Run or simulate multiple targets to verify:
 
-- Prometheus scrape tất cả instances.
-- Panel tổng hợp không đếm thiếu instance.
-- Panel instance drill-down hiển thị labels phù hợp.
-- Khi một instance restart, rate/increase không tạo kết quả âm giả.
-- Khi target down, panel `up` thể hiện sự cố riêng.
-- Không scrape cùng một instance qua hai job ngoài chủ đích.
+- Prometheus scrapes all instances.
+- Aggregated panels do not undercount instances.
+- Instance drill-down panels display appropriate labels.
+- When one instance restarts, `rate`/`increase` does not produce false negative results.
+- When a target is down, the `up` panel surfaces the issue separately.
+- The same instance is not accidentally scraped by two jobs.
 
-### 12.5. Kiểm tra biến Grafana
+### 12.5. Testing Grafana Variables
 
-Chọn từng variable:
+Select each variable:
 
-- `job` chọn một service/job.
-- `module` chọn một module.
-- `event_type` chọn một event type.
-- Chọn nhiều event types nếu bật multi-value.
-- Chọn All và xác nhận regex All value hoạt động.
-- Thay time range và xác nhận query `$__range`/`$__rate_interval` được render đúng.
+- `job` selects one service/job.
+- `module` selects one module.
+- `event_type` selects one event type.
+- Select multiple event types if multi-value is enabled.
+- Select All and verify the All regex value works.
+- Change the time range and verify `$__range`/`$__rate_interval` queries render properly.
 
-Dùng Query Inspector để xem PromQL cuối cùng sau khi Grafana thay variables.
+Use Query Inspector to inspect the final PromQL after Grafana substitutes variables.
 
-## 13. Chẩn đoán dashboard không có dữ liệu hoặc sai số
+## 13. Diagnosing Missing Data or Wrong Numbers on the Dashboard
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Troubleshooting Direction |
 | --- | --- | --- |
-| Không thấy metric trong Prometheus | Thiếu registry hoặc endpoint chưa expose | Dependency, scrape endpoint, target |
-| Có metric nhưng không có event type label | Đang xem counter riêng hoặc metric khác | Dùng `module.events.published` tổng hợp |
-| Grafana query trả No data | Sai metric/label name hoặc chưa có publication | Scrape output, query browser, time range |
-| Actuator có meter nhưng Prometheus không có | Registry/exporter chưa hoạt động hoặc scrape sai | Prometheus dependency, target, endpoint |
-| Dashboard đếm gấp đôi | Cộng counter tổng hợp và counter riêng | Chỉ chọn một họ counter |
-| Event type dropdown rỗng | Query variable dùng sai label hoặc metric | Label values query, metric selector |
-| Filter All không hoạt động | Variable multi-value/All value không đúng | `=~`, All value `.*`, Query Inspector |
-| Panel rate có khoảng trống | Cửa sổ rate quá ngắn hoặc scrape thưa | `$__rate_interval`, scrape interval |
-| Panel có spike sau restart | Query không xử lý counter reset đúng | `rate`/`increase` trước aggregation |
-| Tổng count khác số fixture | Chưa đủ scrape, time range sai hoặc target trùng/thiếu | Scrape interval, range, targets |
-| Target down nhưng event panel rỗng | Không có sample mới do scrape lỗi | `up`, Prometheus target status |
-| Có publication nhưng không có listener outcome | Metric chỉ đo publication | Event Publication Registry/listener metrics |
-| Event type có quá nhiều series | Tag chứa ID hoặc text động | Meter tags, customizer, cardinality |
-| Tên event trong Grafana khó đọc | Tag value dùng class/package name | Alias/label mapping, naming convention |
-| Panel top-N thay đổi theo từng điểm thời gian | Dùng range query với `topk` | Dùng Instant query cho top-N theo range |
-| Pie chart có quá nhiều lát | Nhiều event types | Top-N hoặc table/bar chart |
+| Metric missing in Prometheus | Missing registry or endpoint not exposed | Dependencies, scrape endpoint, target |
+| Metric exists but lacks event type label | Viewing individual counter or a different metric | Use aggregated `module.events.published` |
+| Grafana query returns No data | Wrong metric/label name or no publications yet | Scrape output, query browser, time range |
+| Actuator has meter but Prometheus does not | Registry/exporter inactive or wrong scrape | Prometheus dependency, target, endpoint |
+| Dashboard double-counts | Summing aggregated counter and individual counters | Choose only one counter family |
+| Event type dropdown is empty | Query variable uses wrong label or metric | Label values query, metric selector |
+| All filter does not work | Incorrect multi-value/All configuration | `=~`, All value `.*`, Query Inspector |
+| Rate panel has gaps | Rate window too short or sparse scrapes | `$__rate_interval`, scrape interval |
+| Panel spikes after restart | Query does not handle counter resets properly | `rate`/`increase` before aggregation |
+| Total count differs from fixture | Insufficient scrapes, wrong range, or duplicate/missing targets | Scrape interval, range, targets |
+| Target down yet event panel empty | No new samples due to scrape failure | `up`, Prometheus target status |
+| Publications exist but no listener outcome | Metric measures publication only | Event Publication Registry / listener metrics |
+| Event type has too many series | Tag contains IDs or dynamic text | Meter tags, customizer, cardinality |
+| Event names hard to read in Grafana | Tag value uses class/package name | Alias/label mapping, naming convention |
+| Top-N panel shifts at each timestamp | Using range query with `topk` | Use Instant query for top-N over range |
+| Pie chart has too many slices | Too many event types | Top-N or table/bar chart |
 
-### 13.1. Thứ tự kiểm tra
+### 13.1. Troubleshooting Order
 
-1. Gọi Actuator metrics và xác nhận meter tổng hợp.
-2. Xác nhận event type tag có values.
-3. Đọc scrape output để biết metric/label names đã chuẩn hóa.
-4. Kiểm tra Prometheus target và thời điểm scrape cuối.
-5. Chạy query trực tiếp trong Prometheus/Grafana Explore.
-6. Kiểm tra variables và interpolation.
-7. Kiểm tra query type Instant/Range.
-8. Đối chiếu số liệu với fixture hoặc event publication registry.
-9. Kiểm tra dashboard có cộng nhầm hai họ counters không.
+1. Call Actuator metrics and confirm the aggregated meter.
+2. Confirm the event type tag has values.
+3. Read scrape output to see normalized metric/label names.
+4. Check Prometheus target and last scrape timestamp.
+5. Run queries directly in Prometheus/Grafana Explore.
+6. Check variables and interpolation.
+7. Check Instant vs. Range query type.
+8. Cross-check numbers with fixtures or the Event Publication Registry.
+9. Check whether the dashboard accidentally sums both counter families.
 
-Bắt đầu ở nguồn dữ liệu trước khi chỉnh visualization. Nếu PromQL đã trả dữ liệu sai, đổi màu hoặc đổi kiểu panel không sửa được vấn đề.
+Start at the data source before tweaking visualizations. If PromQL already returns wrong data, changing colors or panel types will not fix the problem.
 
-## 14. Bài thực hành: xây dashboard cho cửa hàng
+## 14. Hands-On Exercise: Building a Storefront Dashboard
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một modular monolith có các module:
+A modular monolith contains these modules:
 
 ```text
 orders
@@ -928,21 +928,21 @@ payments
   - PaymentDeclined
 ```
 
-Nhóm vận hành cần dashboard hiển thị event publication theo event type trong 24 giờ gần nhất và có thể lọc theo module.
+The operations team needs a dashboard displaying event publications by event type over the last 24 hours, filterable by module.
 
-### 14.2. Chuẩn bị
+### 14.2. Preparation
 
-- Bật Spring Modulith observability.
-- Có Prometheus registry.
+- Enable Spring Modulith observability.
+- Include the Prometheus registry.
 - Expose `/actuator/prometheus`.
-- Cấu hình Prometheus scrape.
-- Thêm Prometheus datasource vào Grafana.
-- Publish fixture cho sáu event types.
-- Xác minh tag `module.event.type` và `module.identifier` trên metric tổng hợp.
+- Configure Prometheus scraping.
+- Add the Prometheus datasource to Grafana.
+- Publish fixtures for all six event types.
+- Verify `module.event.type` and `module.identifier` tags on the aggregated metric.
 
-### 14.3. Tạo các variables
+### 14.3. Creating Variables
 
-Tạo ba query variables:
+Create three query variables:
 
 | Variable | Metric | Label |
 | --- | --- | --- |
@@ -950,11 +950,11 @@ Tạo ba query variables:
 | `module` | `module_events_published_total` | `module_identifier` |
 | `event_type` | `module_events_published_total` | `module_event_type` |
 
-Chọn query type **Label values**. Bật multi-value và All cho module/event type nếu người xem cần kết hợp nhiều lựa chọn.
+Select query type **Label values**. Enable multi-value and All for `module`/`event_type` if viewers need to combine multiple selections.
 
-### 14.4. Tạo panel
+### 14.4. Creating Panels
 
-**Panel A — Tổng publications trong khoảng chọn**
+**Panel A — Total Publications in Selected Range**
 
 ```promql
 sum(
@@ -968,9 +968,9 @@ sum(
 )
 ```
 
-Đặt Instant query, Stat visualization và Unit là events.
+Set Instant query, Stat visualization, and Unit to `events`.
 
-**Panel B — Rate theo event type**
+**Panel B — Rate by Event Type**
 
 ```promql
 sum by (module_event_type) (
@@ -984,9 +984,9 @@ sum by (module_event_type) (
 )
 ```
 
-Đặt Range query, Time series visualization và legend theo event type.
+Set Range query, Time series visualization, and legend by event type.
 
-**Panel C — Top 5 event types**
+**Panel C — Top 5 Event Types**
 
 ```promql
 topk(
@@ -1002,9 +1002,9 @@ topk(
 )
 ```
 
-Đặt Instant query, Bar chart và sort theo value giảm dần.
+Set Instant query, Bar chart, and sort by value descending.
 
-**Panel D — Module × event type**
+**Panel D — Module × Event Type**
 
 ```promql
 sum by (module_identifier, module_event_type) (
@@ -1018,47 +1018,47 @@ sum by (module_identifier, module_event_type) (
 )
 ```
 
-Đặt Instant query, Table visualization và đổi tên Value thành Publications.
+Set Instant query, Table visualization, and rename Value to `Publications`.
 
-**Panel E — Scrape health**
+**Panel E — Scrape Health**
 
 ```promql
 up{job=~"$job"}
 ```
 
-Đặt Stat/Table để phát hiện target không được scrape.
+Set Stat/Table to detect targets that are not being scraped.
 
-### 14.5. Kết quả mong đợi
+### 14.5. Expected Results
 
-Với fixture giả định:
+With the hypothetical fixture:
 
-- Panel A hiển thị tổng publications trong 24 giờ theo bộ lọc.
-- Panel B hiển thị tốc độ tăng theo từng event type.
-- Panel C xếp hạng event type có volume lớn nhất.
-- Panel D cho biết module nào công bố loại event nào.
-- Panel E cho biết các targets có được scrape thành công.
+- Panel A shows total publications over 24 hours per the filters.
+- Panel B shows the growth rate for each event type.
+- Panel C ranks event types with the largest volume.
+- Panel D shows which module publishes which event type.
+- Panel E shows whether targets are being scraped successfully.
 
-Nếu chọn module `orders`, panel B/C/D chỉ còn `OrderPlaced` và `OrderCancelled`. Nếu chọn event type `StockReserved`, panel A/B/D chỉ hiển thị publications của event đó trong phạm vi job/module đã chọn.
+If you select module `orders`, panels B/C/D keep only `OrderPlaced` and `OrderCancelled`. If you select event type `StockReserved`, panels A/B/D show only publications of that event within the selected job/module scope.
 
-### 14.6. Đánh giá
+### 14.6. Evaluation
 
-Dashboard được xem là đạt khi:
+The dashboard passes when:
 
-1. Mọi panel dùng đúng metric tổng hợp.
-2. Không cộng thêm counter riêng của từng event.
-3. Variable values khớp labels thật.
-4. Tổng count khớp fixture trong cùng time range và scrape window.
-5. Rate thay đổi khi phát thêm event.
-6. Filter module/event type hoạt động đúng.
-7. Target down được thể hiện riêng với event rate.
-8. Dashboard không gắn IDs động vào metric labels.
-9. Người xem hiểu publication count không phải listener completion count.
+1. All panels use the correct aggregated metric.
+2. Individual per-event counters are not summed alongside it.
+3. Variable values match real labels.
+4. Total count matches the fixture within the same time range and scrape window.
+5. Rate changes as additional events are emitted.
+6. Module/event type filters work properly.
+7. Target-down states are shown separately from event rates.
+8. The dashboard does not attach dynamic IDs to metric labels.
+9. Viewers understand publication count is not listener completion count.
 
-## 15. Quy ước vận hành và bảo trì dashboard
+## 15. Operational Conventions and Dashboard Maintenance
 
-### 15.1. Đặt tên panel và mô tả rõ
+### 15.1. Clear Panel Naming and Descriptions
 
-Tên panel nên nói rõ đại lượng và chiều phân nhóm:
+Panel names should clearly state the measurement and grouping dimension:
 
 - `Event publication rate by type`.
 - `Publications by module and type`.
@@ -1066,103 +1066,103 @@ Tên panel nên nói rõ đại lượng và chiều phân nhóm:
 - `Total publications in selected range`.
 - `Prometheus scrape health`.
 
-Mô tả panel nên nêu metric nguồn, cách tính, đơn vị và giới hạn ngữ nghĩa. Ví dụ: “Counter tăng khi event được công bố; không phản ánh listener completion.”
+Panel descriptions should state the source metric, calculation method, unit, and semantic limitations. For example: "Counter increments when an event is published; does not reflect listener completion."
 
-### 15.2. Ghi rõ metric source và labels
+### 15.2. Document Metric Sources and Labels
 
-Trong dashboard description hoặc panel description, ghi:
+In the dashboard description or panel descriptions, document:
 
 - Metric source: `module.events.published`.
 - Label mapping: `module.event.type`, `module.identifier`, `module.name`.
-- Prometheus normalized name/labels đã xác minh.
-- Service/job và environment labels được dùng.
-- Dashboard owner và ngày cập nhật.
+- Verified Prometheus normalized name/labels.
+- Service/job and environment labels in use.
+- Dashboard owner and update date.
 
-Khi nâng Spring Boot, Spring Modulith hoặc Micrometer, kiểm tra lại scrape output và query trước khi deploy dashboard mới.
+When upgrading Spring Boot, Spring Modulith, or Micrometer, re-verify scrape output and queries before deploying a new dashboard.
 
-### 15.3. Quản lý thay đổi event type
+### 15.3. Managing Event Type Changes
 
-Khi thêm/đổi event class:
+When adding or renaming an event class:
 
-1. Xác nhận event type tag mới xuất hiện trong metric tổng hợp.
-2. Kiểm tra dashboard variable tự nhận giá trị mới.
-3. Kiểm tra alert có danh sách event type cố định hay không.
-4. Cập nhật mapping tên hiển thị nếu cần.
-5. Đánh giá cardinality và retention.
-6. Không xóa panel/alert cũ trước khi xác nhận không còn traffic của event type cũ.
+1. Confirm the new event type tag appears in the aggregated metric.
+2. Check that dashboard variables pick up the new value automatically.
+3. Check whether any alerts hardcode a fixed list of event types.
+4. Update display name mappings if needed.
+5. Evaluate cardinality and retention.
+6. Do not delete old panels/alerts before confirming no traffic remains for the old event type.
 
-### 15.4. Quản lý query cost
+### 15.4. Managing Query Cost
 
-Các query `increase` trên toàn bộ service trong time range dài có thể tốn tài nguyên nếu có nhiều series. Có thể:
+`increase` queries across the entire service over long time ranges can be resource-intensive if there are many series. You can:
 
-- Aggregate theo labels cần thiết, bỏ instance khỏi panel tổng quan.
-- Dùng recording rules cho truy vấn lặp lại nặng.
-- Giới hạn top-N.
-- Đặt time range hợp lý.
-- Dùng variables để giới hạn job/module.
-- Tránh query regex quá rộng trên toàn bộ metric names nếu không cần.
+- Aggregate along necessary labels, omitting `instance` from overview panels.
+- Use recording rules for heavy repeated queries.
+- Limit top-N results.
+- Set reasonable time ranges.
+- Use variables to constrain `job`/`module`.
+- Avoid overly broad regex queries across all metric names unless necessary.
 
-### 15.5. Dashboard không phải nguồn sự thật duy nhất
+### 15.5. A Dashboard Is Not the Only Source of Truth
 
-Khi dashboard cho thấy volume tăng hoặc giảm bất thường, đối chiếu với:
+When the dashboard shows abnormal volume spikes or drops, cross-reference with:
 
-- Application logs có trace/correlation ID.
-- Trace backend để xem luồng runtime.
-- Event Publication Registry để biết listener completion/failure.
-- Business database/state để xác nhận outcome nghiệp vụ.
-- Prometheus target/scrape health để xác nhận dữ liệu được thu thập.
+- Application logs carrying trace/correlation IDs.
+- The tracing backend to inspect runtime flows.
+- The Event Publication Registry for listener completion/failure.
+- Business databases/state to confirm business outcomes.
+- Prometheus target/scrape health to verify data collection.
 
-Một biểu đồ đúng chỉ chứng minh đúng phép đo đã được thu thập và hiển thị; nó không tự giải thích nguyên nhân business.
+An accurate chart only proves that the measurement was collected and displayed accurately; it does not by itself explain the business root cause.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-1. **Dùng counter riêng làm nguồn dashboard động theo event type.** Event type nằm trong metric name, không phải tag mặc định; dùng counter tổng hợp.
-2. **Cộng cả metric tổng hợp và metric riêng.** Có thể đếm hai lần cùng một publication.
-3. **Coi publication count là listener success.** Hai khái niệm có lifecycle khác nhau.
-4. **Dùng tên metric Prometheus để gọi Actuator metrics.** Actuator dùng meter name gốc; Prometheus có naming normalization.
-5. **Đo event volume bằng `count(metric)`.** Hàm count đếm số series, không đếm số publications.
-6. **Aggregate counter rồi mới rate.** Áp dụng rate/increase trên từng series trước khi sum để xử lý reset.
-7. **Dùng range query cho top-N toàn khoảng.** Dùng Instant query với increase trong range đã chọn.
-8. **Dùng cửa sổ rate ngắn hơn scrape interval.** Có thể thiếu samples và tạo khoảng trống.
-9. **Coi No data là zero.** Metric chưa từng xuất hiện, target down và không có publication là các trường hợp khác nhau.
-10. **Tạo variable từ label chưa tồn tại.** Xác minh label names trong scrape output trước.
-11. **Tạo một panel cho mọi event type.** Dashboard trở nên quá dài khi event types tăng.
-12. **Đưa event ID/order ID vào tags.** Cardinality và chi phí time series tăng mạnh.
-13. **Alert mọi event type khi không có traffic.** Chỉ cảnh báo khi có kỳ vọng về tần suất hoặc lịch phát.
-14. **Chỉ kiểm tra Grafana panel.** Query cần được kiểm chứng trực tiếp trong Prometheus/Explore.
-15. **Không kiểm tra target health.** Dashboard event có thể rỗng do scrape thất bại chứ không phải application ngừng publish.
+1. **Using individual counters as the source for a dynamic event-type dashboard.** Event type is embedded in the metric name, not a default tag; use the aggregated counter.
+2. **Summing both the aggregated metric and individual metrics.** This can double-count the same publication.
+3. **Treating publication count as listener success.** The two concepts have distinct lifecycles.
+4. **Using Prometheus metric names to call Actuator metrics.** Actuator uses original meter names; Prometheus applies naming normalization.
+5. **Measuring event volume with `count(metric)`.** `count` counts the number of series, not the number of publications.
+6. **Aggregating counters before calling `rate`.** Apply `rate`/`increase` on each series before summing to handle resets.
+7. **Using range queries for overall period top-N.** Use Instant queries with `increase` over the selected range.
+8. **Using a rate window shorter than the scrape interval.** This can lack sufficient samples and create gaps.
+9. **Treating No data as zero.** A metric that has never appeared, a down target, and zero publications are different situations.
+10. **Creating variables from non-existent labels.** Verify label names in scrape output first.
+11. **Creating a separate panel for every event type.** Dashboards become too long as event types grow.
+12. **Putting event IDs/order IDs into tags.** Cardinality and time-series costs skyrocket.
+13. **Alerting on every event type when there is no traffic.** Only alert when there is an expected frequency or emission schedule.
+14. **Checking only Grafana panels.** Queries should be verified directly in Prometheus/Explore.
+15. **Ignoring target health.** An event dashboard can be empty due to scrape failures rather than the application stopping publications.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. Spring Modulith cung cấp hai họ event publication counters nào?
-2. Vì sao `module.events.published` phù hợp hơn counter riêng để tạo dropdown theo event type?
-3. Ba low-cardinality tags mặc định của metric tổng hợp là gì?
-4. Counter riêng có những tags mặc định nào và event type được thể hiện ở đâu?
-5. Vì sao không cộng metric tổng hợp và counter riêng trong cùng một tổng?
-6. Metric publication có chứng minh listener đã hoàn tất không?
-7. Vì sao phải xem `/actuator/prometheus` trước khi viết PromQL?
-8. Tên metric/label trong Actuator khác Prometheus naming convention như thế nào?
-9. `rate` và `increase` khác nhau ra sao?
-10. Vì sao phải áp dụng `rate` trước aggregation?
-11. Khi nào nên dùng Instant query cho `topk` và `increase`?
-12. Grafana Label values query variable lấy danh sách event types từ đâu?
-13. Khi chọn All trong variable multi-value, vì sao regex `.*` hữu ích?
-14. Làm sao phân biệt No data, zero publication và scrape target down?
-15. Vì sao không nên tạo metric tag theo event ID?
-16. Khi nào dùng Event Publication Registry thay vì event publication dashboard?
-17. Một dashboard cần panel nào để phân biệt event volume với scrape health?
-18. Khi thêm event type mới, cần kiểm tra những query/variables/alerts nào?
+1. What two families of event publication counters does Spring Modulith provide?
+2. Why is `module.events.published` better suited than individual counters for building event-type dropdowns?
+3. What are the three default low-cardinality tags on the aggregated metric?
+4. Which default tags do individual counters have, and where is the event type represented?
+5. Why should the aggregated metric and individual counters not be summed in the same total?
+6. Does the publication metric prove that listeners completed?
+7. Why should you inspect `/actuator/prometheus` before writing PromQL?
+8. How do metric/label names in Actuator differ from Prometheus naming conventions?
+9. How do `rate` and `increase` differ?
+10. Why must `rate` be applied before aggregation?
+11. When should an Instant query be used for `topk` and `increase`?
+12. Where does a Grafana Label values query variable obtain the list of event types?
+13. When selecting All in a multi-value variable, why is the `.*` regex useful?
+14. How do you distinguish No data, zero publications, and a down scrape target?
+15. Why should you avoid creating a metric tag for event ID?
+16. When should you use the Event Publication Registry instead of the event publication dashboard?
+17. Which panel does a dashboard need to distinguish event volume from scrape health?
+18. When adding a new event type, which queries/variables/alerts should be checked?
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): hai họ event publication counters, tags của metric tổng hợp và counter riêng, `ModulithEventMetricsCustomizer`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication registry, listener lifecycle và publication states.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Prometheus registry, `/actuator/prometheus`, `/actuator/metrics`, common tags và metric naming.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): expose và bảo vệ Actuator endpoints.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase` và cách xử lý counter.
-- [Prometheus — Querying Operators](https://prometheus.io/docs/prometheus/latest/querying/operators/): `sum`, `count`, `topk` và grouping.
-- [Grafana — Prometheus Template Variables](https://grafana.com/docs/grafana/latest/datasources/prometheus/template-variables/): Label values query variables và dynamic dropdown.
-- [Grafana — Configure Panel Options](https://grafana.com/docs/grafana/latest/visualizations/panels-visualizations/configure-panel-options/): panel options và repeat panels.
-- [Grafana — Dashboard Controls](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/create-dashboard/dashboard-controls/): tạo variables và dashboard filters.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): the two event publication counter families, tags on aggregated and individual counters, `ModulithEventMetricsCustomizer`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication registry, listener lifecycle, and publication states.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Prometheus registry, `/actuator/prometheus`, `/actuator/metrics`, common tags, and metric naming.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposing and securing Actuator endpoints.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, and counter handling.
+- [Prometheus — Querying Operators](https://prometheus.io/docs/prometheus/latest/querying/operators/): `sum`, `count`, `topk`, and grouping.
+- [Grafana — Prometheus Template Variables](https://grafana.com/docs/grafana/latest/datasources/prometheus/template-variables/): Label values query variables and dynamic dropdowns.
+- [Grafana — Configure Panel Options](https://grafana.com/docs/grafana/latest/visualizations/panels-visualizations/configure-panel-options/): panel options and repeating panels.
+- [Grafana — Dashboard Controls](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/create-dashboard/dashboard-controls/): creating variables and dashboard filters.
 
-> **Ghi nhớ:** Dashboard theo event type nên lấy **`module.events.published`** làm nguồn chính vì metric tổng hợp có tag `module.event.type`, `module.identifier` và `module.name`. Dùng `rate` để xem tốc độ, `increase` để tính tổng trong khoảng, tạo Grafana variables theo label values và luôn kiểm tra scrape health. Giữ rõ ranh giới giữa **event được công bố** và **listener xử lý thành công**, tránh cộng hai họ counters hoặc đưa ID động vào metric tags.
+> **Takeaway:** A dashboard by event type should use **`module.events.published`** as its primary source because the aggregated metric includes `module.event.type`, `module.identifier`, and `module.name` tags. Use `rate` for velocity, `increase` for totals in a range, create Grafana variables from label values, and always monitor scrape health. Keep a clear boundary between **events published** and **listeners succeeding**, and avoid summing both counter families or putting dynamic IDs into metric tags.

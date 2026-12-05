@@ -1,30 +1,30 @@
-# Testcontainers, thông tin kết nối động và vòng đời tài nguyên kiểm thử
+# Testcontainers, Dynamic Connection Details, and Test Resource Lifecycle
 
-Spring Session cần một kho session có thể được truy cập trong suốt vòng đời request. Với ứng dụng dùng Redis hoặc JDBC, unit test dựa trên mock không chứng minh được kết nối, schema, serialization, TTL, transaction hay khả năng chia sẻ session giữa các request. Testcontainers giúp khởi chạy backend thật trong container dành riêng cho test; Spring Boot và Spring Test có thể nhận thông tin kết nối của container một cách động để cấu hình repository.
+Spring Session needs a session store that can be accessed throughout the request lifecycle. For applications using Redis or JDBC, mock-based unit tests do not prove connectivity, schema, serialization, TTL, transactions, or session sharing across requests. Testcontainers launches a real backend in a test-dedicated container; Spring Boot and Spring Test can dynamically receive the container's connection details to configure the repository.
 
-Một integration test tốt phải kiểm soát ba phần: backend mà test đang dùng, thông tin kết nối mà application context nhận được, và thời điểm tài nguyên được tạo/đóng. Nếu container dừng trong khi Spring context vẫn được cache, test sau có thể thất bại khó đoán. Nếu nhiều test dùng chung database hoặc Redis namespace mà không cô lập dữ liệu, kết quả có thể phụ thuộc thứ tự chạy.
+A good integration test must control three things: the backend the test uses, the connection details the application context receives, and when resources are created/closed. If a container stops while the Spring context remains cached, subsequent tests may fail unpredictably. If multiple tests share a database or Redis namespace without data isolation, results can depend on execution order.
 
-Bài học này trình bày cách dùng Testcontainers với Spring Session JDBC và Redis, cách cấp URL/host/port động bằng @DynamicPropertySource, lựa chọn @ServiceConnection của Spring Boot, quản lý vòng đời JUnit, và cách tránh lỗi do context cache, chạy song song hoặc dọn tài nguyên sai thời điểm.
+This lesson covers using Testcontainers with Spring Session JDBC and Redis, supplying dynamic URL/host/port values with `@DynamicPropertySource`, Spring Boot's `@ServiceConnection` option, managing JUnit lifecycles, and avoiding failures caused by context caching, parallel execution, or mistimed resource cleanup.
 
-## 1. Vì sao cần backend thật trong integration test?
+## 1. Why Do Integration Tests Need a Real Backend?
 
-Mock SessionRepository hữu ích để kiểm tra logic controller hoặc tiêm lỗi có chủ đích. Tuy nhiên, mock không kiểm tra các hành vi của backend:
+Mocking `SessionRepository` is useful for testing controller logic or injecting intentional faults. However, mocks do not verify backend behavior:
 
-- JDBC có chạy đúng schema SPRING_SESSION và SPRING_SESSION_ATTRIBUTES không;
-- transaction và foreign key có hoạt động đúng không;
-- Redis có lưu key, TTL và namespace đúng không;
-- serializer có thể ghi rồi đọc lại attributes thực tế không;
-- session có được chia sẻ giữa hai request hoặc hai application context không;
-- connection pool có dùng đúng host/port do container cấp không;
-- cleanup và expiration có tương tác đúng với backend không.
+- whether JDBC executes against the proper `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES` schemas;
+- whether transactions and foreign keys behave properly;
+- whether Redis stores keys, TTLs, and namespaces correctly;
+- whether the serializer can write and read back real attributes;
+- whether sessions are shared across two requests or two application contexts;
+- whether the connection pool uses the exact host/port assigned by the container;
+- whether cleanup and expiration interact properly with the backend.
 
-Testcontainers chạy database hoặc Redis thực tế trong container. Test vẫn có thể dùng @SpringBootTest, MockMvc hoặc WebTestClient, nhưng request sẽ đi qua cấu hình repository thật và backend riêng cho test.
+Testcontainers runs an actual database or Redis server inside a container. Tests can still use `@SpringBootTest`, `MockMvc`, or `WebTestClient`, while requests go through the real repository configuration and a dedicated test backend.
 
-Testcontainers không thay thế unit test. Nên giữ các unit test nhanh cho logic thuần và dùng integration test có backend thật cho các hợp đồng storage, transaction, serialization, expiration và multi-instance.
+Testcontainers does not replace unit tests. Keep fast unit tests for pure logic, and use integration tests with a real backend for storage contracts, transactions, serialization, expiration, and multi-instance behavior.
 
-## 2. Dependency và phiên bản
+## 2. Dependencies and Versions
 
-Với Gradle và Spring Boot dependency management, có thể khai báo:
+With Gradle and Spring Boot dependency management, you can declare:
 
 ~~~kotlin
 dependencies {
@@ -35,11 +35,11 @@ dependencies {
 }
 ~~~
 
-spring-boot-testcontainers cần thiết khi dùng @ServiceConnection. Nếu chỉ dùng @DynamicPropertySource, có thể không cần module này. Với Redis dùng GenericContainer, module JUnit Jupiter cung cấp tích hợp JUnit; container image được chọn qua Docker image name.
+`spring-boot-testcontainers` is required when using `@ServiceConnection`. If you only use `@DynamicPropertySource`, this module may not be needed. For Redis using `GenericContainer`, the JUnit Jupiter module provides JUnit integration; the container image is chosen via the Docker image name.
 
-Để tránh lệch phiên bản giữa các module Testcontainers, dùng BOM phù hợp với dự án hoặc version catalog đã được quản lý. Spring Boot cũng quản lý phiên bản các thư viện tương thích qua dependency management. Không tùy tiện trộn module Testcontainers thuộc các major version khác nhau.
+To avoid version mismatches across Testcontainers modules, use the BOM appropriate for your project or a managed version catalog. Spring Boot also manages compatible library versions via its dependency management. Do not arbitrarily mix Testcontainers modules from different major versions.
 
-Ví dụ Maven tương đương:
+Maven equivalent example:
 
 ~~~xml
 <dependency>
@@ -59,22 +59,22 @@ Ví dụ Maven tương đương:
 </dependency>
 ~~~
 
-Các dependency không có version riêng trong ví dụ khi dự án đã import BOM quản lý tương ứng. Nếu không dùng dependency management, phải khai báo version tương thích cho toàn bộ nhóm thư viện.
+Dependencies omit explicit versions in the example when the project imports the corresponding managed BOM. Without dependency management, compatible versions must be declared for the entire group of libraries.
 
-## 3. Cách Testcontainers quản lý container
+## 3. How Testcontainers Manages Containers
 
-Testcontainers dùng Docker-compatible runtime để tạo tài nguyên tạm thời như PostgreSQL, MySQL hoặc Redis. Khi container khởi động, thư viện có thể ánh xạ cổng nội bộ sang một cổng host động. Test phải lấy thông tin từ container đang chạy thay vì giả định cổng cố định.
+Testcontainers uses a Docker-compatible runtime to create ephemeral resources such as PostgreSQL, MySQL, or Redis. When a container starts, the library can map its internal port to a dynamic host port. Tests must retrieve details from the running container rather than assuming a fixed port.
 
-Với JUnit Jupiter, extension thường được kích hoạt bằng @Testcontainers, còn container được đánh dấu @Container:
+With JUnit Jupiter, the extension is usually enabled with `@Testcontainers`, and containers are annotated with `@Container`:
 
-- Container field static: được khởi động một lần cho test class và dừng sau class.
-- Container field không static: được khởi động và dừng cho từng test method.
+- `static` container field: started once per test class and stopped after the class finishes.
+- Non-`static` container field: started and stopped for each individual test method.
 
-Static container giảm thời gian khởi động khi nhiều test method dùng chung backend. Instance container tăng mức cô lập nhưng tốn thời gian hơn. Dù chọn cách nào, dữ liệu test vẫn cần được cô lập riêng; vòng đời container không tự xóa mọi bản ghi hoặc key giữa các test method.
+Static containers reduce startup overhead when multiple test methods share a backend. Instance containers increase isolation at the cost of extra runtime. Whichever approach is chosen, test data must still be isolated separately; container lifecycle alone does not erase every record or key between test methods.
 
-## 4. PostgreSQL container cho Spring Session JDBC
+## 4. PostgreSQL Container for Spring Session JDBC
 
-Ví dụ dùng PostgreSQL container và @DynamicPropertySource:
+Example using a PostgreSQL container and `@DynamicPropertySource`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -109,20 +109,20 @@ class JdbcSessionIntegrationTests {
 
     @Test
     void contextStartsAgainstTheContainerDatabase() {
-        // Gọi repository hoặc endpoint dùng Spring Session JDBC.
+        // Call the repository or endpoint using Spring Session JDBC.
     }
 }
 ~~~
 
-getJdbcUrl(), getUsername(), getPassword() và getDriverClassName() lấy thông tin từ container đang chạy. Test không hard-code host port PostgreSQL. Testcontainers có thể ánh xạ cổng 5432 trong container sang một cổng host khác nhau ở mỗi lần chạy.
+`getJdbcUrl()`, `getUsername()`, `getPassword()`, and `getDriverClassName()` retrieve details from the running container. The test does not hardcode the PostgreSQL host port. Testcontainers may map container port 5432 to a different host port on every run.
 
-spring.session.jdbc.initialize-schema=always yêu cầu Spring Session khởi tạo schema JDBC theo cấu hình của ứng dụng test. Nếu dự án dùng Flyway/Liquibase hoặc quản lý schema bằng migration riêng, hãy chọn một chủ sở hữu schema duy nhất và cấu hình thứ tự migration rõ ràng; tránh để cả Spring Session lẫn migration tool cùng tạo một bảng theo hai định nghĩa khác nhau.
+`spring.session.jdbc.initialize-schema=always` instructs Spring Session to initialize the JDBC schema according to the test application configuration. If the project uses Flyway/Liquibase or manages schemas via dedicated migrations, choose a single schema owner and configure migration order clearly; avoid letting both Spring Session and a migration tool create the same table with two different definitions.
 
-Container image nên được pin theo major/minor hoặc digest phù hợp với môi trường CI. Không dùng tag trôi nổi nếu test cần tái lập kết quả giữa các lần chạy.
+Container images should be pinned to a major/minor tag or digest appropriate for your CI environment. Do not use floating tags if tests need reproducible results across runs.
 
-## 5. Redis container cho Spring Session
+## 5. Redis Container for Spring Session
 
-Redis có thể chạy bằng GenericContainer và expose cổng 6379:
+Redis can run using `GenericContainer` exposing port 6379:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -154,20 +154,20 @@ class RedisSessionIntegrationTests {
 
     @Test
     void contextStartsAgainstTheContainerRedis() {
-        // Tạo và khôi phục session qua repository Redis thật.
+        // Create and restore a session via the real Redis repository.
     }
 }
 ~~~
 
-Spring Boot 3.x dùng property spring.data.redis.*. Dự án Boot cũ có thể dùng prefix khác; hãy đối chiếu cấu hình theo đúng phiên bản đang chạy. getHost() và getMappedPort(6379) là nguồn kết nối thực tế. Không mặc định Redis luôn ở localhost:6379.
+Spring Boot 3.x uses the `spring.data.redis.*` properties. Older Boot projects may use a different prefix; cross-check the configuration for the exact version in use. `getHost()` and `getMappedPort(6379)` are the actual connection source. Do not assume Redis is always on `localhost:6379`.
 
-Namespace riêng giúp test không đụng vào key của ứng dụng hoặc test suite khác. Nếu mỗi test class dùng cùng Redis container, có thể cấp namespace riêng theo class hoặc xóa đúng các key thuộc namespace test sau mỗi test. Không chạy FLUSHALL trên một Redis dùng chung cho nhiều test song song.
+A dedicated namespace prevents tests from colliding with application keys or other test suites. If multiple test classes share the same Redis container, assign a per-class namespace or delete only the keys belonging to the test namespace after each test. Do not run `FLUSHALL` on a Redis instance shared across multiple parallel tests.
 
-Nếu cần kiểm tra keyspace notifications hoặc expiration event, cấu hình Redis container và repository tương ứng với yêu cầu test. Một container Redis mặc định không chứng minh cấu hình production đã bật đúng notification hoặc ACL.
+If you need to test keyspace notifications or expiration events, configure the Redis container and repository according to the test requirements. A default Redis container does not prove that production configuration has notifications or ACLs properly enabled.
 
-## 6. Thông tin kết nối động bằng DynamicPropertySource
+## 6. Dynamic Connection Details via `DynamicPropertySource`
 
-@DynamicPropertySource là extension point của Spring TestContext. Phương thức phải là static và nhận DynamicPropertyRegistry. Mỗi property được đăng ký cùng một Supplier, để giá trị được lấy khi Spring cần resolve property.
+`@DynamicPropertySource` is an extension point of Spring TestContext. The method must be `static` and accept a `DynamicPropertyRegistry`. Each property is registered with a `Supplier` so its value is resolved when Spring needs the property.
 
 ~~~java
 @DynamicPropertySource
@@ -178,26 +178,26 @@ static void registerProperties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Không cần ghi host/port cố định vào application-test.yml.
-- Dùng được với container có cổng host được ánh xạ động.
-- Có thể đăng ký URL, username, password, Redis host/port, namespace và các property riêng.
-- Có thể dùng cùng @SpringBootTest, @DataJdbcTest hoặc test slice phù hợp.
+- No need to put fixed host/port values in `application-test.yml`.
+- Works with containers whose host ports are dynamically mapped.
+- Can register URLs, usernames, passwords, Redis host/port, namespaces, and custom properties.
+- Can be used with `@SpringBootTest`, `@DataJdbcTest`, or an appropriate test slice.
 
-Các nguyên tắc cần giữ:
+Rules to follow:
 
-1. Container phải được khởi động trước khi property supplier được gọi.
-2. Supplier phải lấy dữ liệu từ chính container field đang dùng, không lấy từ một container khác.
-3. Property name phải khớp với Spring Boot/Spring Session version của dự án.
-4. Không lưu connection string chứa password vào log hoặc artifact test.
-5. Không dùng cổng mặc định của host; dùng mapped port do Testcontainers cấp.
+1. The container must be started before the property supplier is invoked.
+2. The supplier must read values from the exact container field in use, not from a different container.
+3. Property names must match the project's Spring Boot/Spring Session version.
+4. Do not write connection strings containing passwords to logs or test artifacts.
+5. Do not use default host ports; use the mapped port assigned by Testcontainers.
 
-DynamicPropertySource chỉ đăng ký giá trị cấu hình. Nó không tự khởi động container, không quản lý cleanup và không bảo đảm Spring context sẽ đóng trước khi container dừng. Các trách nhiệm lifecycle vẫn phải được thiết kế riêng.
+`DynamicPropertySource` only registers configuration values. It does not start containers on its own, manage cleanup, or guarantee that the Spring context closes before the container stops. Those lifecycle responsibilities must still be designed explicitly.
 
-## 7. Spring Boot ServiceConnection
+## 7. Spring Boot `ServiceConnection`
 
-Từ Spring Boot 3.1, @ServiceConnection có thể tạo ConnectionDetails từ container được hỗ trợ, giảm việc tự khai báo từng property. Với PostgreSQL:
+Starting in Spring Boot 3.1, `@ServiceConnection` can create `ConnectionDetails` from supported containers, reducing manual property registration. For PostgreSQL:
 
 ~~~java
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -213,38 +213,38 @@ class JdbcSessionServiceConnectionTests {
 }
 ~~~
 
-Spring Boot nhận diện loại container và cung cấp connection details phù hợp cho datasource. Cách này gọn khi container type có service connection factory được Spring Boot hỗ trợ.
+Spring Boot detects the container type and supplies the appropriate connection details for the datasource. This approach is concise when the container type has a service connection factory supported by Spring Boot.
 
-Không phải mọi GenericContainer đều tự được nhận diện. Với container tùy chỉnh hoặc backend không có service connection factory, dùng @DynamicPropertySource. Một số generic container có thể cần khai báo service name tường minh theo API Spring Boot version; hãy kiểm tra tài liệu đúng phiên bản trước khi áp dụng.
+Not every `GenericContainer` is automatically recognized. For custom containers or backends without a service connection factory, use `@DynamicPropertySource`. Some generic containers may require an explicit service name depending on the Spring Boot version's API; check the documentation for your exact version before applying it.
 
-Không cần vừa khai báo @ServiceConnection vừa đăng ký lại cùng datasource properties bằng @DynamicPropertySource nếu không có lý do cụ thể. Hai nguồn cấu hình cùng tồn tại có thể làm việc ưu tiên property khó hiểu. Chọn một cơ chế rõ ràng cho mỗi service.
+There is no need to declare `@ServiceConnection` and also re-register the same datasource properties with `@DynamicPropertySource` unless there is a specific reason. Having two configuration sources coexist can make property precedence confusing. Pick one clear mechanism per service.
 
-@ServiceConnection chỉ cung cấp thông tin kết nối. Nó không thay thế migration/schema initialization, namespace cô lập, lifecycle management hoặc assertion về dữ liệu session.
+`@ServiceConnection` only supplies connection details. It does not replace migration/schema initialization, namespace isolation, lifecycle management, or assertions on session data.
 
-## 8. Chọn cách cung cấp kết nối
+## 8. Choosing How to Supply Connection Details
 
-| Tình huống | Cách phù hợp |
+| Situation | Appropriate approach |
 |---|---|
-| PostgreSQL/MySQL container được Spring Boot hỗ trợ | Ưu tiên @ServiceConnection nếu dùng Boot 3.1+ |
-| Redis container hoặc GenericContainer tùy chỉnh | @DynamicPropertySource thường rõ ràng và linh hoạt |
-| Nhiều property đặc thù như namespace, timeout, key prefix | @DynamicPropertySource |
-| Ứng dụng không dùng Spring Boot | @DynamicPropertySource hoặc cấu hình test context trực tiếp |
-| Backend nội bộ có connection factory riêng | Dynamic properties hoặc test configuration riêng |
-| Muốn kiểm tra giá trị cấu hình thực tế | Đọc Environment/bean đã cấu hình trong test, không chỉ kiểm tra annotation |
+| PostgreSQL/MySQL container supported by Spring Boot | Prefer `@ServiceConnection` if using Boot 3.1+ |
+| Redis container or custom `GenericContainer` | `@DynamicPropertySource` is usually clearer and more flexible |
+| Many specific properties such as namespace, timeout, key prefix | `@DynamicPropertySource` |
+| Non-Spring Boot application | `@DynamicPropertySource` or direct test context configuration |
+| Internal backend with a custom connection factory | Dynamic properties or custom test configuration |
+| Wanting to verify actual resolved configuration values | Read the `Environment`/configured beans in the test, not just annotations |
 
-@ServiceConnection và @DynamicPropertySource không thay đổi cách Spring Session sử dụng repository. Chúng chỉ giải quyết việc Spring context nhận đúng thông tin để kết nối backend test.
+`@ServiceConnection` and `@DynamicPropertySource` do not change how Spring Session uses its repository. They only ensure the Spring context receives the right details to connect to the test backend.
 
-## 9. Kiểm tra session thực sự được lưu và khôi phục
+## 9. Verifying That Sessions Are Actually Saved and Restored
 
-Một test context khởi động thành công chưa đủ chứng minh Spring Session đã dùng đúng backend. Hãy kiểm tra hành vi qua request:
+A test context starting up successfully is not enough to prove Spring Session is using the right backend. Verify behavior through requests:
 
-1. Gửi request tạo hoặc cập nhật session attribute.
-2. Lấy cookie session từ response.
-3. Gửi request thứ hai kèm cookie đó.
-4. Xác nhận attribute được khôi phục.
-5. Kiểm tra dữ liệu trong backend test hoặc dùng repository API để xác nhận.
+1. Send a request that creates or updates a session attribute.
+2. Extract the session cookie from the response.
+3. Send a second request including that cookie.
+4. Confirm the attribute is restored.
+5. Inspect data in the test backend or use the repository API to confirm.
 
-Ví dụ với MockMvc, giả sử ứng dụng test có endpoint /test/session để ghi và đọc một attribute:
+Example with `MockMvc`, assuming the test application has a `/test/session` endpoint to write and read an attribute:
 
 ~~~java
 @Autowired
@@ -266,61 +266,61 @@ void sessionSurvivesAcrossRequests() throws Exception {
 }
 ~~~
 
-Endpoint này chỉ phục vụ test và cookie name phải khớp CookieSerializer của ứng dụng. Nếu ứng dụng dùng tên cookie mặc định khác, điều chỉnh assertion. Test này xác nhận session qua request, nhưng để chứng minh hai instance chia sẻ dữ liệu, cần gửi request tới hai application instance/context dùng cùng backend.
+This endpoint is for testing only, and the cookie name must match the application's `CookieSerializer`. If the application uses a different default cookie name, adjust the assertion. This test verifies session handling across requests, but to prove two instances share data, requests must be sent to two application instances/contexts using the same backend.
 
-Với JDBC, có thể xác nhận bảng session và attributes đã được ghi. Với Redis, có thể dùng Redis client/test inspection để xác nhận key thuộc namespace đã cấu hình. Tránh phụ thuộc quá nhiều vào cấu trúc key nội bộ nếu mục tiêu test chỉ là contract công khai; cấu trúc key có thể thay đổi theo phiên bản.
+With JDBC, you can verify that rows were written to the session and attributes tables. With Redis, you can use a Redis client/test inspection to verify that keys belong to the configured namespace. Avoid over-relying on internal key structure if the test's goal is only the public contract; internal key layouts may change across versions.
 
-## 10. Vòng đời container với JUnit Jupiter
+## 10. Container Lifecycle with JUnit Jupiter
 
-Có hai kiểu khai báo phổ biến:
+There are two common declaration patterns:
 
 ~~~java
 @Container
 static PostgreSQLContainer<?> postgres = ...;
 ~~~
 
-Container static được khởi động một lần cho class và dừng sau class.
+A `static` container is started once for the class and stopped after the class finishes.
 
 ~~~java
 @Container
 PostgreSQLContainer<?> postgres = ...;
 ~~~
 
-Container instance được khởi động trước từng test method và dừng sau method đó.
+An instance container is started before each test method and stopped after that method finishes.
 
-| Kiểu | Lợi ích | Chi phí/rủi ro |
+| Pattern | Benefit | Cost/risk |
 |---|---|---|
-| Static per class | Khởi động một lần, các method dùng chung backend | Dữ liệu giữa method cần cleanup; container dừng sau class |
-| Instance per method | Cô lập backend ở mức method | Khởi động chậm, tốn CPU/RAM và thời gian |
-| Singleton dùng toàn test JVM | Có thể dùng chung backend giữa nhiều class | Phải quản lý context cache, trạng thái test và shutdown rõ ràng |
+| Static per class | Starts once; methods share the backend | Data between methods requires cleanup; container stops after the class |
+| Instance per method | Method-level backend isolation | Slow startup, consumes more CPU/RAM and time |
+| Singleton across the entire test JVM | Can share the backend across multiple classes | Must explicitly manage context cache, test state, and shutdown |
 
-Chọn lifecycle dựa trên mục tiêu cô lập và thời gian chạy. Không dùng instance container cho mọi test nếu backend khởi động nặng và test không cần cô lập ở mức process.
+Choose the lifecycle based on isolation goals and runtime budget. Do not use instance containers for every test if the backend is heavy to start and tests do not require process-level isolation.
 
-## 11. Spring TestContext cache và container đã dừng
+## 11. Spring TestContext Cache and Stopped Containers
 
-Spring TestContext có thể cache ApplicationContext để tái sử dụng giữa các test class có cấu hình tương thích. Trong khi đó, JUnit Testcontainers extension dừng static container sau khi class kết thúc.
+Spring TestContext can cache an `ApplicationContext` for reuse across test classes with compatible configurations. Meanwhile, the JUnit Testcontainers extension stops `static` `@Container` fields after the class finishes.
 
-Điều này tạo ra một tình huống nguy hiểm:
+This creates a dangerous situation:
 
-1. Test class A khởi động container và Spring context kết nối đến container.
-2. Class A kết thúc; JUnit extension dừng container.
-3. Spring giữ context A trong cache.
-4. Test class B dùng lại context đó.
-5. DataSource/RedisConnectionFactory trong context vẫn trỏ tới cổng của container đã dừng.
-6. Test B gặp connection refused dù context không được tạo lại.
+1. Test class A starts the container and the Spring context connects to it.
+2. Class A finishes; the JUnit extension stops the container.
+3. Spring keeps context A in its cache.
+4. Test class B reuses that cached context.
+5. The `DataSource`/`RedisConnectionFactory` in the context still points to the port of the stopped container.
+6. Test B hits connection refused even though the context was not recreated.
 
-Các cách xử lý:
+Ways to handle this:
 
-- Dùng singleton container tồn tại trong toàn test JVM nếu nhiều class cần cùng backend.
-- Dùng @DirtiesContext(classMode = AFTER_CLASS) khi cần đóng context sau class để tránh tái sử dụng context gắn với container đã dừng.
-- Tổ chức các test dùng chung một base class/context và một lifecycle container tương thích.
-- Giảm cache hoặc tách test suite khi cần cô lập hoàn toàn.
+- Use a singleton container that lives for the entire test JVM if multiple classes need the same backend.
+- Use `@DirtiesContext(classMode = AFTER_CLASS)` when the context must be closed after the class to prevent reusing a context bound to a stopped container.
+- Organize tests to share a base class/context and a compatible container lifecycle.
+- Reduce caching or split test suites when complete isolation is needed.
 
-Không thêm @DirtiesContext vào mọi test một cách máy móc; nó làm tăng thời gian tạo context. Chọn chiến lược có chủ đích và xác nhận bằng test chạy liên tiếp nhiều class.
+Do not mechanically add `@DirtiesContext` to every test; it increases context creation time. Choose a deliberate strategy and verify it by running multiple classes consecutively.
 
-## 12. Singleton container cho nhiều test class
+## 12. Singleton Container for Multiple Test Classes
 
-Khi nhiều test class dùng chung backend, có thể tạo singleton container trong base class:
+When multiple test classes share a backend, you can create a singleton container in a base class:
 
 ~~~java
 abstract class SharedPostgresTestBase {
@@ -344,52 +344,52 @@ abstract class SharedPostgresTestBase {
 }
 ~~~
 
-Trong pattern này, không gắn @Container lên singleton nếu muốn container tiếp tục sống qua các class; JUnit extension có thể dừng nó sau từng class. Testcontainers/Ryuk hỗ trợ dọn container còn lại khi JVM kết thúc bất thường hoặc hoàn tất, tùy môi trường. Có thể đăng ký shutdown hook nếu dự án có yêu cầu lifecycle riêng; tránh dừng container khi một context còn sử dụng.
+In this pattern, do not put `@Container` on the singleton if you want it to stay alive across classes; the JUnit extension would stop it after each class. Testcontainers/Ryuk helps clean up remaining containers when the JVM exits abnormally or completes, depending on the environment. You can register a shutdown hook if your project has custom lifecycle requirements; avoid stopping the container while a context is still using it.
 
-Singleton làm test chạy nhanh hơn nhưng chia sẻ backend. Mỗi class vẫn phải cô lập dữ liệu: dùng schema/database riêng, namespace riêng hoặc cleanup theo tập dữ liệu do test tạo. Không để một test xóa dữ liệu của test khác.
+Singletons make tests run faster but share the backend. Each class must still isolate its data: use separate schemas/databases, separate namespaces, or clean up the exact data created by the test. Never let one test delete another test's data.
 
-## 13. Cleanup dữ liệu giữa các test
+## 13. Data Cleanup Between Tests
 
-Container mới cho mỗi class không có nghĩa mọi test method đều có database trống. Static container giữ dữ liệu sau mỗi method. Cần quyết định chiến lược reset:
+A fresh container per class does not mean every test method starts with an empty database. Static containers retain data across methods. You need a reset strategy:
 
 **JDBC**
 
-- Tạo database/schema riêng cho test class.
-- Dùng transaction rollback khi toàn bộ thao tác test tham gia cùng transaction (không áp dụng mặc định cho mọi HTTP request/async operation).
-- Xóa các session/attribute do test tạo bằng fixture hoặc repository cleanup.
-- Reset sequence/table có kiểm soát khi cần.
-- Không truncate bảng session nếu test khác đang chạy song song trên cùng database.
+- Create a separate database/schema per test class.
+- Use transaction rollback when all test operations participate in the same transaction (does not apply by default to HTTP requests or async operations).
+- Delete sessions/attributes created by the test via fixtures or repository cleanup.
+- Reset sequences/tables in a controlled way when needed.
+- Do not truncate session tables if other tests are running in parallel on the same database.
 
 **Redis**
 
-- Dùng namespace riêng theo test class hoặc test suite.
-- Xóa key theo namespace của test, không flush toàn server dùng chung.
-- Đặt TTL ngắn cho dữ liệu test nếu phù hợp, nhưng không dựa vào TTL để thay cleanup xác định.
-- Không dùng chung prefix với ứng dụng developer hoặc môi trường ngoài test.
+- Use a separate namespace per test class or test suite.
+- Delete keys within the test's namespace rather than flushing the entire shared server.
+- Set short TTLs on test data if appropriate, but do not rely on TTL as a substitute for deterministic cleanup.
+- Do not share prefixes with developer applications or non-test environments.
 
-Khi chạy song song, database/schema/namespace phải thực sự tách biệt hoặc test phải dùng dữ liệu có ID duy nhất. Cleanup toàn cục có thể xóa session của test đang chạy ở thread khác.
+When running in parallel, databases/schemas/namespaces must be genuinely separate or tests must use unique IDs. Global cleanup can delete sessions belonging to tests running on another thread.
 
-## 14. Test song song và cổng động
+## 14. Parallel Tests and Dynamic Ports
 
-Testcontainers ánh xạ cổng container sang cổng host động. Điều này giảm xung đột khi nhiều container cùng expose cổng PostgreSQL 5432 hoặc Redis 6379. Luôn lấy cổng bằng getMappedPort() và host bằng getHost().
+Testcontainers maps container ports to dynamic host ports. This reduces collisions when multiple containers expose PostgreSQL port 5432 or Redis port 6379. Always retrieve the port using `getMappedPort()` and the host using `getHost()`.
 
-Tuy vậy, cổng động không tự làm test an toàn khi chạy song song. Cần xem xét:
+However, dynamic ports alone do not make tests thread-safe in parallel execution. Consider:
 
-- mỗi class có container riêng hay dùng singleton;
-- các test có chia sẻ cùng database/schema không;
-- Redis namespace có trùng không;
-- cleanup có xóa dữ liệu của test khác không;
-- connection pool có bị tạo nhiều quá mức;
-- CPU/RAM đủ cho số container đồng thời không;
-- port mapping và network có được resolve theo container instance tương ứng không.
+- whether each class has its own container or uses a singleton;
+- whether tests share the same database/schema;
+- whether Redis namespaces collide;
+- whether cleanup deletes data from other tests;
+- whether too many connection pools are created simultaneously;
+- whether CPU/RAM is sufficient for the number of concurrent containers;
+- whether port mappings and networks resolve to the corresponding container instance.
 
-Nếu test suite bật parallel execution, bắt đầu bằng mức song song thấp và theo dõi tài nguyên. Tăng concurrency chỉ sau khi dữ liệu và lifecycle được cô lập.
+If the test suite enables parallel execution, start with low parallelism and monitor resource usage. Increase concurrency only after data and lifecycles are isolated.
 
-## 15. Wait strategy và readiness
+## 15. Wait Strategies and Readiness
 
-Container ở trạng thái running không nhất thiết dịch vụ bên trong đã sẵn sàng nhận kết nối. Testcontainers dùng wait strategy để đợi điều kiện readiness. Các module database thường có wait strategy mặc định; container tùy chỉnh có thể cần log message, health check hoặc port readiness.
+A container being in the `running` state does not necessarily mean the service inside is ready to accept connections. Testcontainers uses wait strategies to wait for readiness conditions. Database modules typically include a default wait strategy; custom containers may require log messages, health checks, or port readiness.
 
-Ví dụ với Redis generic container:
+Example with a generic Redis container:
 
 ~~~java
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -400,166 +400,166 @@ GenericContainer<?> redis = new GenericContainer<>(
         .waitingFor(Wait.forListeningPort());
 ~~~
 
-Port listening chỉ chứng minh cổng mở, không chứng minh authentication, ACL, database schema hoặc keyspace notifications đã được cấu hình đúng. Sau khi container sẵn sàng, test nên thực hiện một thao tác health/read-write thực tế nếu đó là điều kiện cần cho Spring Session.
+Port listening only proves the port is open—it does not prove authentication, ACLs, database schemas, or keyspace notifications are configured properly. Once the container is ready, tests should execute a real health or read-write operation if that is a precondition for Spring Session.
 
-Không tăng startup timeout quá lớn để che giấu image hoặc service khởi động sai. Hãy đọc log container và điều chỉnh wait strategy dựa trên readiness signal phù hợp.
+Do not inflate startup timeouts excessively to mask misconfigured images or services. Read container logs and tune the wait strategy around an appropriate readiness signal.
 
-## 16. Kiểm thử Spring Session JDBC end-to-end
+## 16. Testing Spring Session JDBC End-to-End
 
-Với JDBC, một integration test nên xác minh:
+For JDBC, an integration test should verify:
 
-1. Spring context tạo được DataSource trỏ tới PostgreSQL container.
-2. Schema Spring Session được khởi tạo hoặc migration đã chạy.
-3. Request tạo session và response phát cookie.
-4. Request tiếp theo dùng cookie khôi phục đúng attributes.
-5. Logout/invalidate xóa hoặc làm mất hiệu lực session theo contract.
-6. Session hết hạn không được trả về dù hàng vật lý có thể chờ cleanup.
-7. Hai instance dùng cùng database có thể chia sẻ session.
+1. The Spring context creates a `DataSource` pointing to the PostgreSQL container.
+2. The Spring Session schema is initialized or migrations have run.
+3. A request creates a session and the response issues a cookie.
+4. A subsequent request using that cookie restores the expected attributes.
+5. Logout/invalidate removes or invalidates the session per contract.
+6. Expired sessions are not returned even while physical rows may await cleanup.
+7. Two instances using the same database can share sessions.
 
-Nếu kiểm tra schema bằng spring.session.jdbc.initialize-schema=always, bảo đảm test database riêng và không dùng property này như cách thay thế migration production. Production thường nên quản lý schema bằng migration đã được review.
+If verifying schema via `spring.session.jdbc.initialize-schema=always`, ensure the test database is isolated and do not treat this property as a replacement for production migrations. Production should generally manage schemas through reviewed migrations.
 
-Để kiểm tra transaction và foreign key cascade, dùng đúng DBMS production. H2 có thể khác PostgreSQL/MySQL về locking, DDL và query plan nên không phải bằng chứng đầy đủ cho hành vi production.
+To test transactions and foreign key cascades, use the exact production DBMS. H2 can differ from PostgreSQL/MySQL in locking, DDL, and query plans, so it is not sufficient proof of production behavior.
 
-## 17. Kiểm thử Spring Session Redis end-to-end
+## 17. Testing Spring Session Redis End-to-End
 
-Với Redis, xác minh:
+For Redis, verify:
 
-- Spring Boot nhận host/port động từ container.
-- Repository ghi và đọc session qua Redis thật.
-- Namespace được cô lập.
-- Session TTL được thiết lập/gia hạn theo chính sách.
-- Logout hoặc invalidate khiến session không còn được khôi phục.
-- Principal index/keyspace notifications hoạt động nếu tính năng đó được bật.
-- Hai instance cùng dùng Redis có thể khôi phục session do node còn lại tạo.
+- Spring Boot receives the dynamic host/port from the container.
+- The repository writes and reads sessions through a real Redis instance.
+- Namespaces are isolated.
+- Session TTL is set/renewed according to policy.
+- Logout or invalidation prevents the session from being restored.
+- Principal index/keyspace notifications work if those features are enabled.
+- Two instances sharing Redis can restore sessions created by the other node.
 
-Đừng chỉ kiểm tra PING. Một Redis server có thể phản hồi PING nhưng ứng dụng vẫn sai password, namespace, serializer hoặc quyền thao tác key. Hãy tạo và khôi phục một session thực tế qua Spring Session.
+Do not just test `PING`. A Redis server can respond to `PING` while the application still has the wrong password, namespace, serializer, or key permissions. Create and restore an actual session via Spring Session.
 
-Nếu production bật TLS, ACL, password hoặc keyspace notifications, container test nên mô phỏng các phần có ảnh hưởng đến contract. Một container mặc định chỉ kiểm tra đường cơ bản.
+If production enables TLS, ACLs, passwords, or keyspace notifications, test containers should model the parts that affect the contract. A default container only tests the baseline path.
 
-## 18. Kiểm tra nhiều ApplicationContext hoặc nhiều instance
+## 18. Testing Multiple `ApplicationContext`s or Multiple Instances
 
-Để chứng minh session được chia sẻ, cần ít nhất hai repository/client cùng truy cập một backend. Có thể tạo hai application context với cấu hình server port riêng, cùng nhận datasource/Redis connection details của container:
+To prove sessions are shared, at least two repositories/clients must access the same backend. You can create two application contexts with separate server ports, both receiving the container's datasource/Redis connection details:
 
 ~~~mermaid
 flowchart LR
-    C[HTTP client giữ cookie] --> A[Application context A]
+    C[HTTP client holding cookie] --> A[Application context A]
     C --> B[Application context B]
     A --> RA[Spring Session repository A]
     B --> RB[Spring Session repository B]
-    RA --> DB[(PostgreSQL hoặc Redis container)]
+    RA --> DB[(PostgreSQL or Redis container)]
     RB --> DB
 ~~~
 
-Test tạo session qua A, giữ cookie, rồi gửi request tới B. B phải khôi phục đúng session attributes và SecurityContext theo cấu hình. Sau đó có thể logout qua B và xác minh A không còn khôi phục session cũ.
+The test creates a session through A, keeps the cookie, and sends a request to B. B must restore the expected session attributes and `SecurityContext` per configuration. Then you can log out via B and verify that A can no longer restore the old session.
 
-Hai context trong cùng JVM không hoàn toàn tương đương hai process production, nhưng có thể kiểm tra phần lớn contract shared-store. Với yêu cầu về network, load balancer hoặc failover, bổ sung test chạy hai application process/container riêng.
+Two contexts in the same JVM are not completely equivalent to two production processes, but they can verify most of the shared-store contract. For requirements involving networking, load balancers, or failover, add tests running two separate application processes/containers.
 
-## 19. DynamicPropertySource và thứ tự khởi tạo
+## 19. `DynamicPropertySource` and Initialization Order
 
-Một lỗi phổ biến là property supplier được gọi khi container chưa chạy hoặc lấy port trước khi Testcontainers ánh xạ. Hãy để JUnit/Testcontainers quản lý container lifecycle và dùng supplier tham chiếu container đã được khởi động theo đúng extension lifecycle.
+A common bug is a property supplier being invoked before the container is running or fetching the port before Testcontainers maps it. Let JUnit/Testcontainers manage container lifecycle and have suppliers reference containers started in accordance with the extension lifecycle.
 
-Nếu dùng singleton container, gọi start() trước khi Spring tạo context. Không khởi động container trong controller, PostConstruct của bean nghiệp vụ hoặc trong test method sau khi context đã refresh, vì DataSource/RedisConnectionFactory có thể đã được tạo với giá trị chưa hợp lệ.
+If using a singleton container, call `start()` before Spring creates the context. Do not start containers inside a controller, a business bean's `@PostConstruct`, or inside a test method after the context has already refreshed, because `DataSource`/`RedisConnectionFactory` may already have been created with invalid values.
 
-Không cache thủ công getMappedPort() trước khi container start. Gọi getter trong supplier sau khi lifecycle đã khởi động. Nếu container restart, port mapping có thể thay đổi; context cũ không tự cập nhật connection factory. Cần đóng và tạo lại context hoặc giữ container sống xuyên suốt context.
+Do not manually cache `getMappedPort()` before the container starts. Call the getter inside the supplier after lifecycle startup. If a container restarts, port mappings can change; an existing context will not automatically update its connection factory. You must either close and recreate the context or keep the container alive throughout the context's lifetime.
 
-## 20. @ServiceConnection và context cache
+## 20. `@ServiceConnection` and Context Caching
 
-@ServiceConnection giảm việc tự đăng ký connection properties nhưng không giải quyết vấn đề container lifecycle. Nếu static @Container dừng sau class trong khi Spring context được cache, connection details trong context vẫn trỏ đến container đã dừng.
+`@ServiceConnection` reduces manual registration of connection properties, but it does not solve container lifecycle issues. If a `static` `@Container` stops after a class while the Spring context remains cached, the connection details in that context still point to the stopped container.
 
-Do đó, quy tắc lifecycle vẫn giống khi dùng @DynamicPropertySource:
+Therefore, the lifecycle rules remain the same as with `@DynamicPropertySource`:
 
-- container phải sống ít nhất bằng context sử dụng nó;
-- nếu container dừng, context phụ thuộc phải được đóng hoặc tạo mới;
-- nếu context được cache xuyên class, chọn singleton container hoặc chiến lược @DirtiesContext phù hợp;
-- không để test class khác dùng lại connection details của container cũ.
+- the container must outlive every context that uses it;
+- if a container stops, dependent contexts must be closed or recreated;
+- if contexts are cached across classes, choose a singleton container or an appropriate `@DirtiesContext` strategy;
+- never allow another test class to reuse connection details from an old container.
 
-## 21. Dọn tài nguyên và kết thúc test
+## 21. Resource Cleanup and Test Shutdown
 
-Testcontainers JUnit extension tự dừng container được khai báo bằng @Container theo lifecycle của class/method. Ryuk là cơ chế hỗ trợ dọn container/network còn sót khi JVM kết thúc hoặc test bị ngắt, tùy môi trường. Không nên dựa vào Ryuk để bỏ qua quản lý tài nguyên của ứng dụng.
+The Testcontainers JUnit extension automatically stops `@Container`-annotated containers according to the class/method lifecycle. Ryuk is a helper mechanism that cleans up leftover containers/networks when the JVM exits or tests are interrupted, depending on the environment. Do not rely on Ryuk as an excuse to neglect application resource management.
 
-Các tài nguyên cần đóng hoặc dọn:
+Resources that must be closed or cleaned up:
 
-- container database/Redis;
-- Spring ApplicationContext và DataSource connection pool;
-- Redis client/connection factory;
-- embedded web server;
-- thread pool hoặc scheduler do test tạo;
-- test data, schema và namespace;
-- temporary file, network hoặc volume do test tạo.
+- database/Redis containers;
+- Spring `ApplicationContext` and `DataSource` connection pools;
+- Redis clients/connection factories;
+- embedded web servers;
+- thread pools or schedulers created by tests;
+- test data, schemas, and namespaces;
+- temporary files, networks, or volumes created by tests.
 
-Khi tự quản lý container bằng start()/stop(), dùng lifecycle rõ ràng và đảm bảo context/connection pool được đóng trước khi backend dừng. Nếu sử dụng JUnit extension, tránh gọi stop thủ công trong @AfterAll trừ khi có lý do cụ thể; không để hai thành phần cùng quản lý một resource với lifecycle mâu thuẫn.
+When managing containers manually with `start()`/`stop()`, use a clear lifecycle and ensure contexts/connection pools are closed before the backend stops. If using the JUnit extension, avoid calling `stop()` manually in `@AfterAll` unless there is a specific reason; do not let two components manage the same resource with conflicting lifecycles.
 
-Container reuse có thể rút ngắn thời gian chạy local, nhưng làm trạng thái backend tồn tại giữa các lần chạy. Đây là chế độ opt-in và không nên bật mặc định trong CI hoặc test cần tính tái lập. Nếu dùng local reuse, phải cô lập namespace và dữ liệu, đồng thời không dựa vào trạng thái cũ để test pass.
+Container reuse can shorten local test runs, but it leaves backend state across runs. It is an opt-in mode and should not be enabled by default in CI or in tests requiring reproducibility. If using local reuse, isolate namespaces and data, and never rely on leftover state for tests to pass.
 
-## 22. Xử lý lỗi và chẩn đoán
+## 22. Troubleshooting and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Where to check |
 |---|---|---|
-| Connection refused | Container chưa sẵn sàng hoặc đã dừng | Kiểm tra lifecycle, wait strategy và log container |
-| Kết nối nhầm cổng | Hard-code cổng container thay vì mapped port | Dùng getHost/getMappedPort hoặc container connection details |
-| Context cache dùng container cũ | Container dừng sau class nhưng context còn được tái sử dụng | Singleton lifecycle hoặc đóng context sau class |
-| Spring không nhận dynamic property | Sai property name hoặc method không static | Kiểm tra @DynamicPropertySource và version Boot |
-| Không inject được ServiceConnection | Thiếu spring-boot-testcontainers hoặc container type không được hỗ trợ | Kiểm tra dependency và service connection factory |
-| JDBC thiếu bảng session | Schema initialization/migration chưa chạy | Kiểm tra initialize-schema, migration order và schema |
-| Redis session không tìm thấy | Namespace, host, port hoặc serializer không khớp | Kiểm tra property và round-trip request |
-| Test ảnh hưởng lẫn nhau | Dùng chung schema/namespace và cleanup rộng | Tạo namespace/schema riêng hoặc dữ liệu duy nhất |
-| Test song song chập chờn | Tài nguyên thiếu hoặc cleanup race | Giảm concurrency, cô lập dữ liệu và xem log |
-| Container dừng quá sớm | Lifecycle JUnit không phù hợp context cache | So sánh thời gian sống của context và container |
-| Container không được dọn | Test bị kill hoặc Ryuk không hoạt động trong môi trường | Kiểm tra Docker runtime, Ryuk và cleanup pipeline |
+| Connection refused | Container is not ready yet or already stopped | Check lifecycle, wait strategy, and container logs |
+| Connected to wrong port | Hardcoded container port instead of mapped port | Use `getHost`/`getMappedPort` or container connection details |
+| Context cache uses old container | Container stopped after class while context was reused | Singleton lifecycle or close context after class |
+| Spring ignores dynamic property | Wrong property name or non-static method | Check `@DynamicPropertySource` and Boot version |
+| Cannot inject `ServiceConnection` | Missing `spring-boot-testcontainers` or unsupported container type | Check dependencies and service connection factory |
+| JDBC missing session tables | Schema initialization/migration has not run | Check `initialize-schema`, migration order, and schema |
+| Redis session not found | Mismatched namespace, host, port, or serializer | Check properties and round-trip requests |
+| Tests affect each other | Shared schema/namespace and broad cleanup | Create separate namespaces/schemas or unique data |
+| Flaky parallel tests | Insufficient resources or cleanup race | Reduce concurrency, isolate data, and inspect logs |
+| Container stops too early | JUnit lifecycle incompatible with context cache | Compare context lifetime and container lifetime |
+| Containers left uncleaned | Test killed or Ryuk disabled/unavailable in environment | Check Docker runtime, Ryuk, and cleanup pipeline |
 
-Luôn xem log container và log khởi tạo Spring context trước khi tăng timeout. Không in password hoặc connection URL đầy đủ vào log CI. Nếu cần chẩn đoán, log host/port và tên service đã được làm sạch.
+Always inspect container logs and Spring context startup logs before increasing timeouts. Do not print passwords or full connection URLs to CI logs. When diagnostics are needed, log sanitized host/port values and service names.
 
-## 23. Kiểm thử song song, cô lập và tính tái lập
+## 23. Parallel Testing, Isolation, and Reproducibility
 
-Một integration test đáng tin cậy phải cho cùng kết quả dù chạy riêng, chạy cả suite hoặc chạy lại sau một lần thất bại. Để đạt điều đó:
+A reliable integration test must produce the same result whether run alone, as part of the full suite, or rerun after a failure. To achieve this:
 
-- dùng image tag cố định;
-- lấy cổng động từ container;
-- tạo database/schema/namespace dành riêng;
-- dùng ID test duy nhất;
-- cleanup đúng phạm vi dữ liệu do test tạo;
-- không phụ thuộc thứ tự test;
-- tránh dùng thời gian sleep cố định để chờ service;
-- dùng wait strategy và eventual assertion có timeout;
-- giới hạn số container chạy song song theo tài nguyên CI;
-- ghi lại image version, Testcontainers version và backend version khi test thất bại.
+- use pinned image tags;
+- retrieve dynamic ports from containers;
+- create dedicated databases/schemas/namespaces;
+- use unique test IDs;
+- clean up only the scope of data created by the test;
+- avoid test-order dependencies;
+- avoid fixed sleep durations when waiting for services;
+- use wait strategies and eventual assertions with timeouts;
+- cap the number of parallel containers according to CI resources;
+- log image versions, Testcontainers version, and backend version when a test fails.
 
-Nếu test cần chờ session expiration, chọn TTL ngắn trong profile test và dùng polling assertion với deadline thay vì Thread.sleep() dài. Test cần phân biệt expiry logic với cleanup vật lý nếu repository có job dọn riêng.
+If a test must wait for session expiration, choose a short TTL in the test profile and use polling assertions with a deadline instead of a long `Thread.sleep()`. Tests should distinguish expiration logic from physical cleanup if the repository has a separate cleanup job.
 
-## 24. Checklist cho Spring Session integration test
+## 24. Checklist for Spring Session Integration Tests
 
-- [ ] Dependency Testcontainers/JUnit và module backend dùng cùng version được quản lý.
-- [ ] Container image được pin theo version phù hợp.
-- [ ] Container được khởi động trước khi Spring resolve connection properties.
-- [ ] Dùng @DynamicPropertySource hoặc @ServiceConnection nhất quán.
-- [ ] Dùng host và mapped port do Testcontainers cung cấp.
-- [ ] Spring Session JDBC schema/migration được khởi tạo rõ ràng.
-- [ ] Redis namespace hoặc JDBC schema được cô lập.
-- [ ] Test tạo session, khôi phục session qua request tiếp theo và kiểm tra attributes.
-- [ ] Test logout, expiration và repository behavior cần thiết.
-- [ ] Test nhiều context/instance nếu module cần shared session.
-- [ ] Container sống đủ lâu cho mọi ApplicationContext sử dụng nó.
-- [ ] Context/connection pool được đóng trước khi container bị dừng.
-- [ ] Cleanup không xóa dữ liệu của test chạy song song.
-- [ ] Có kiểm tra log, readiness và lỗi backend khi khởi động.
-- [ ] CI có Docker-compatible runtime và quyền cần thiết cho Testcontainers.
+- [ ] Testcontainers/JUnit dependencies and backend modules use the same managed version.
+- [ ] Container images are pinned to appropriate versions.
+- [ ] Containers start before Spring resolves connection properties.
+- [ ] `@DynamicPropertySource` or `@ServiceConnection` is used consistently.
+- [ ] Host and mapped port provided by Testcontainers are used.
+- [ ] Spring Session JDBC schema/migrations are initialized explicitly.
+- [ ] Redis namespace or JDBC schema is isolated.
+- [ ] Tests create a session, restore it in a subsequent request, and verify attributes.
+- [ ] Logout, expiration, and required repository behaviors are tested.
+- [ ] Multiple contexts/instances are tested if the module requires shared sessions.
+- [ ] Containers stay alive long enough for every `ApplicationContext` using them.
+- [ ] Contexts/connection pools close before containers stop.
+- [ ] Cleanup does not delete data from tests running in parallel.
+- [ ] Startup logs, readiness, and backend errors are verified.
+- [ ] CI has a Docker-compatible runtime and necessary permissions for Testcontainers.
 
-## 25. Quy trình triển khai thực tế
+## 25. Practical Implementation Workflow
 
-1. Chọn backend phù hợp với repository production: PostgreSQL/MySQL cho JDBC hoặc Redis cho Redis repository.
-2. Khai báo Testcontainers module và đồng bộ version qua BOM.
-3. Tạo container static theo class hoặc singleton theo test suite dựa trên thời gian sống của Spring context.
-4. Cấp thông tin kết nối bằng @ServiceConnection nếu được hỗ trợ; nếu không, dùng @DynamicPropertySource.
-5. Cấu hình schema, namespace, timeout và serializer theo mục tiêu test.
-6. Chạy round-trip session qua request thật.
-7. Kiểm tra expiration, logout, index/event nếu tính năng đó thuộc phạm vi.
-8. Chạy test nhiều instance và test song song khi cần.
-9. Đóng context, pool, container và dọn dữ liệu theo lifecycle đã chọn.
-10. Chạy lại test class riêng lẻ và cả suite để phát hiện phụ thuộc thứ tự.
+1. Choose the backend matching the production repository: PostgreSQL/MySQL for JDBC or Redis for the Redis repository.
+2. Declare Testcontainers modules and align versions via the BOM.
+3. Create a static container per class or a singleton per test suite based on Spring context lifetime.
+4. Supply connection details via `@ServiceConnection` if supported; otherwise use `@DynamicPropertySource`.
+5. Configure schema, namespace, timeout, and serializer according to the test objective.
+6. Run a session round-trip through real requests.
+7. Test expiration, logout, and indexes/events if those features are in scope.
+8. Run multi-instance and parallel tests when needed.
+9. Close contexts, pools, and containers, and clean up data according to the chosen lifecycle.
+10. Rerun individual test classes and the full suite to detect ordering dependencies.
 
-Testcontainers làm cho integration test gần môi trường vận hành hơn, nhưng chỉ đáng tin khi connection details lấy từ container thực tế, resource lifecycle khớp với Spring context, và dữ liệu được cô lập. @DynamicPropertySource cung cấp cấu hình động linh hoạt; @ServiceConnection giảm boilerplate với service được Spring Boot hỗ trợ. Cả hai đều cần một chiến lược rõ ràng cho khởi động, context cache, cleanup và shutdown để kiểm thử Spring Session có thể tái lập trên máy developer lẫn CI.
+Testcontainers brings integration tests closer to the operational environment, but they are only reliable when connection details come from actual containers, resource lifecycles match Spring contexts, and data is isolated. `@DynamicPropertySource` offers flexible dynamic configuration; `@ServiceConnection` reduces boilerplate for Spring Boot-supported services. Both require a clear strategy for startup, context caching, cleanup, and shutdown so Spring Session tests are reproducible on both developer machines and CI.
 
-## Tài liệu tham khảo
+## References
 
 - Testcontainers for Java – JUnit 5: https://java.testcontainers.org/test_framework_integration/junit_5/
 - Testcontainers for Java – Container lifecycle: https://java.testcontainers.org/test_framework_integration/manual_lifecycle_control/

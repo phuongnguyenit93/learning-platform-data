@@ -1,96 +1,96 @@
-# Xử lý lỗi kết nối broker trong Spring Modulith
+# Handling Broker Connection Failures in Spring Modulith
 
-Khi application event được externalize tới Kafka, RabbitMQ hoặc một message broker khác, ứng dụng phải xử lý trường hợp broker tạm thời không thể kết nối. Sự cố có thể xuất hiện khi broker bảo trì, mạng gián đoạn, DNS lỗi, chứng chỉ TLS hết hạn, thông tin xác thực bị thay đổi hoặc broker từ chối quyền ghi. Nếu ứng dụng chỉ gửi message trong bộ nhớ rồi bỏ qua lỗi, một sự kiện nghiệp vụ đã commit có thể không bao giờ tới được hệ thống nhận.
+When application events are externalized to Kafka, RabbitMQ, or another message broker, the application must handle scenarios where the broker is temporarily unreachable. Failures can occur during broker maintenance, network interruptions, DNS errors, expired TLS certificates, rotated credentials, or when the broker denies write permissions. If the application only sends messages in memory and ignores errors, a committed business event may never reach the receiving system.
 
-Trong module `SPRING_MODULITH_APPLICATION_EVENTS`, lỗi kết nối cần được xử lý cùng với Event Publication Registry và adapter của broker. Registry có thể giữ trạng thái những publication chưa hoàn tất khi được cấu hình lưu trữ bền vững; adapter chịu trách nhiệm chuyển event tới đích; chính sách retry và quan sát giúp hệ thống phục hồi có kiểm soát. Mục tiêu là không đánh mất dấu vết giao sự kiện khi broker tạm thời không sẵn sàng, đồng thời tránh tạo tải retry quá mức hoặc tác động nghiệp vụ trùng lặp.
+In the `SPRING_MODULITH_APPLICATION_EVENTS` module, connection errors must be handled together with the Event Publication Registry and the broker adapter. The registry can retain the state of incomplete publications when durable storage is configured; the adapter is responsible for forwarding events to the destination; retry policies and observability help the system recover in a controlled manner. The goal is to avoid losing track of event delivery when the broker is temporarily unavailable, while preventing excessive retry load or duplicate business side effects.
 
-## 1. Lỗi kết nối broker ảnh hưởng tới luồng nào?
+## 1. Where Do Broker Connection Failures Affect the Flow?
 
-Một luồng externalization thường bắt đầu từ transaction nghiệp vụ:
+An externalization flow typically begins with a business transaction:
 
-1. Module nguồn cập nhật dữ liệu nghiệp vụ.
-2. Publisher phát application event, ví dụ `OrderCompleted`.
-3. Spring Modulith ghi nhận publication cần giao cho listener hoặc externalization adapter theo cấu hình.
-4. Adapter chuyển event tới broker.
-5. Broker xác nhận việc nhận message theo cơ chế của nó.
-6. Publication được đánh dấu hoàn tất khi bước giao được coi là thành công.
+1. The source module updates business data.
+2. The publisher emits an application event, such as `OrderCompleted`.
+3. Spring Modulith records the publication to be delivered to listeners or externalization adapters according to configuration.
+4. The adapter dispatches the event to the broker.
+5. The broker acknowledges message receipt according to its mechanism.
+6. The publication is marked completed once the delivery step is deemed successful.
 
-Nếu broker không kết nối được ở bước 4, listener/adapter có thể thất bại. Với persistent Event Publication Registry và cấu hình phù hợp, publication còn dang dở có thể tiếp tục được theo dõi và thử lại sau. Điều này đặc biệt quan trọng khi transaction nghiệp vụ đã commit trước thời điểm adapter gửi message: lỗi gửi ra ngoài không nên làm mất thông tin rằng vẫn còn một event cần giao.
+If the broker cannot be reached at step 4, the listener/adapter may fail. With a persistent Event Publication Registry and proper configuration, incomplete publications can continue to be tracked and retried later. This is especially critical when the business transaction has already committed before the adapter attempts to send the message: an external send failure must not erase the fact that an event still needs to be delivered.
 
 ```mermaid
 flowchart TD
-    A[Transaction nghiệp vụ commit] --> B[Event Publication Registry]
+    A[Business transaction commits] --> B[Event Publication Registry]
     B --> C[Externalization adapter]
-    C --> D{Kết nối broker và gửi được?}
-    D -->|Có, broker xác nhận| E[Đánh dấu publication hoàn tất]
-    D -->|Không hoặc kết quả chưa rõ| F[Giữ publication chưa hoàn tất]
-    F --> G[Backoff và retry có kiểm soát]
+    C --> D{Connected to broker and sent?}
+    D -->|Yes, broker confirmed| E[Mark publication completed]
+    D -->|No or ambiguous outcome| F[Retain incomplete publication]
+    F --> G[Controlled backoff and retry]
     G --> C
-    F --> H[Quan sát và can thiệp khi cần]
+    F --> H[Observe and intervene if needed]
 ```
 
-Sơ đồ mô tả nguyên tắc vận hành. Trạng thái thực tế phụ thuộc adapter, transaction phase, cơ chế xác nhận của broker và repository registry mà ứng dụng đã cấu hình. Một repository chỉ lưu trong bộ nhớ không giữ được publication qua restart.
+The diagram illustrates operational principles. Actual state depends on the adapter, transaction phase, broker confirmation mechanism, and the registry repository configured by the application. An in-memory-only repository does not preserve publications across restarts.
 
-## 2. Phân loại lỗi trước khi retry
+## 2. Classifying Errors Before Retrying
 
-Không phải lỗi nào cũng có thể khắc phục bằng cách gửi lại ngay. Cần phân biệt lỗi kết nối tạm thời, lỗi cấu hình kéo dài và kết quả gửi không xác định.
+Not every error can be resolved by resending immediately. You must distinguish between transient connection errors, persistent configuration errors, and ambiguous send outcomes.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error group | Examples | Handling approach |
 | --- | --- | --- |
-| Broker chưa sẵn sàng | Broker restart, đang nâng cấp hoặc chưa mở cổng | Chờ kết nối phục hồi, retry có backoff |
-| Lỗi mạng | DNS không phân giải được, connection refused, timeout, mất route | Kiểm tra DNS, firewall, network policy và địa chỉ broker; retry nếu lỗi tạm thời |
-| Lỗi TLS hoặc xác thực | Chứng chỉ hết hạn, truststore sai, username/password không hợp lệ | Sửa chứng chỉ hoặc credential; tránh retry dày đặc khi cấu hình chưa đổi |
-| Lỗi phân quyền hoặc định tuyến | Producer không có quyền ghi, topic/exchange không tồn tại, routing key không khớp | Sửa ACL, destination hoặc topology trước khi gửi lại |
-| Lỗi payload | Serializer thất bại, message vượt giới hạn, schema không hợp lệ | Sửa hợp đồng hoặc dữ liệu; cách ly publication cần xử lý thủ công |
-| Kết quả gửi không xác định | Timeout sau khi gửi, kết nối đứt trước khi nhận acknowledgement | Xem như message có thể đã tới broker; retry phải đi cùng idempotency |
+| Broker unavailable | Broker restarting, upgrading, or port not open yet | Wait for connection recovery, retry with backoff |
+| Network errors | DNS resolution failure, connection refused, timeout, lost route | Check DNS, firewall, network policy, and broker address; retry if transient |
+| TLS or authentication errors | Expired certificate, wrong truststore, invalid username/password | Fix certificates or credentials; avoid aggressive retries while config is unchanged |
+| Authorization or routing errors | Producer lacks write permission, topic/exchange missing, mismatched routing key | Fix ACLs, destination, or topology before resending |
+| Payload errors | Serializer failure, message exceeds limit, invalid schema | Fix contract or data; quarantine publication for manual handling |
+| Ambiguous send outcome | Timeout after sending, connection dropped before receiving acknowledgement | Treat message as possibly delivered to broker; retries must pair with idempotency |
 
-Phân loại này giúp chọn đúng hành động. Retry có thể hữu ích khi broker vừa khởi động lại, nhưng không thể sửa chứng chỉ TLS sai, quyền ghi bị thu hồi hoặc một payload không thể serialize.
+This classification helps choose the right action. Retries help when a broker has just restarted, but they cannot fix an invalid TLS certificate, revoked write permissions, or an unserializable payload.
 
-## 3. Phân biệt lỗi kết nối và lỗi xác nhận
+## 3. Distinguishing Connection Errors from Confirmation Errors
 
-Một producer có thể gặp hai tình huống khác nhau:
+A producer can encounter two distinct situations:
 
-- **Không thể thiết lập kết nối hoặc gửi request:** client biết rằng thao tác chưa thể hoàn thành do không tiếp cận được broker.
-- **Đã gửi nhưng không nhận được xác nhận:** broker có thể đã nhận message, nhưng acknowledgement bị mất hoặc đến sau timeout.
+- **Unable to establish a connection or send the request:** the client knows the operation could not complete because the broker was unreachable.
+- **Sent, but confirmation was not received:** the broker may have received the message, yet the acknowledgement was lost or arrived after the timeout.
 
-Tình huống thứ hai có kết quả không xác định. Nếu producer gửi lại, broker có thể nhận một bản sao. Vì vậy, không nên coi timeout là bằng chứng chắc chắn rằng message chưa tới broker.
+The second situation has an ambiguous outcome. If the producer resends, the broker may receive a duplicate. Therefore, do not treat a timeout as definitive proof that the message never reached the broker.
 
-Đối với Kafka, cần phân biệt việc client đưa record vào luồng gửi với việc broker xác nhận theo cấu hình producer. Với AMQP, publisher confirm và việc message được định tuyến tới queue là các tín hiệu khác nhau; xác nhận publish thành công không nhất thiết chứng minh consumer đã xử lý message. Cách adapter Spring Modulith tích hợp các tín hiệu này cần được kiểm tra theo phiên bản và cấu hình cụ thể.
+For Kafka, distinguish between the client placing a record into its send pipeline and the broker confirming according to producer configuration. For AMQP, publisher confirms and whether a message was routed to a queue are distinct signals; a successful publish confirm does not necessarily prove a consumer processed the message. How Spring Modulith's adapter integrates these signals should be verified for the specific version and configuration.
 
-Một adapter tùy chỉnh cần quan sát kết quả gửi bất đồng bộ và chỉ báo thành công cho registry khi điều kiện xác nhận đã định được đáp ứng. Nếu phương thức gửi trả về future hoặc callback nhưng adapter không chờ hoặc không xử lý lỗi của kết quả đó, listener có thể kết thúc thành công quá sớm và publication bị đánh dấu hoàn tất dù broker chưa nhận message.
+A custom adapter must observe asynchronous send results and report success to the registry only when the defined confirmation condition is met. If the send method returns a future or callback but the adapter does not await or handle failures on that result, the listener can finish normally too early and mark the publication completed even though the broker never received the message.
 
-## 4. Vai trò của Event Publication Registry
+## 4. Role of the Event Publication Registry
 
-Event Publication Registry theo dõi publication của event tới các listener liên quan. Trong luồng externalization, registry giúp ứng dụng nhận diện những lần giao chưa hoàn tất khi adapter thất bại, với điều kiện event được theo dõi bằng registry và repository được cấu hình phù hợp.
+The Event Publication Registry tracks event publications to associated listeners. In an externalization flow, the registry helps the application identify incomplete deliveries when an adapter fails, provided the event is tracked by the registry and the repository is properly configured.
 
-Để có khả năng phục hồi sau restart, cần dùng persistent repository tương thích với Spring Modulith và bảo đảm transaction manager cùng datasource được cấu hình đúng. Nếu registry chỉ lưu trong bộ nhớ, tiến trình dừng sẽ làm mất trạng thái theo dõi. Khi đó, retry trong cùng vòng đời tiến trình có thể vẫn hoạt động, nhưng không thể dựa vào dữ liệu RAM để phục hồi sau khi ứng dụng khởi động lại.
+To recover across restarts, use a persistent repository compatible with Spring Modulith and ensure the transaction manager and datasource are configured properly. If the registry only stores state in memory, process termination loses tracking state. In that case, retries within the same process lifetime might still work, but you cannot rely on RAM state to recover after an application restart.
 
-Registry và broker có trách nhiệm khác nhau:
+The registry and broker have distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Event Publication Registry | Theo dõi event cần giao cho listener/externalization và trạng thái publication |
-| Externalization adapter | Chuyển event sang broker theo hợp đồng và cấu hình đích |
-| Message broker | Nhận, lưu hoặc định tuyến message theo bảo đảm của broker |
-| Consumer | Xử lý message và quản lý tính idempotent trong hệ thống nhận |
+| Event Publication Registry | Tracks events to deliver to listeners/externalization and publication status |
+| Externalization adapter | Forwards events to the broker per contract and target configuration |
+| Message broker | Receives, persists, or routes messages per broker guarantees |
+| Consumer | Processes messages and manages idempotency in the receiving system |
 
-Registry không thay thế broker và cũng không phải một message queue tổng quát. Nó lưu dấu vết publication trong ứng dụng để có thể biết việc giao event đã hoàn tất hay còn dang dở.
+The registry does not replace the broker, nor is it a general-purpose message queue. It records publication state inside the application so it is possible to know whether event delivery has completed or remains incomplete.
 
-## 5. Thiết kế retry theo nhiều lớp
+## 5. Designing Multi-Layer Retries
 
-Một chính sách retry hiệu quả cần phối hợp client broker, cơ chế phục hồi publication và quy trình vận hành. Không nên để nhiều lớp cùng retry nhanh và không giới hạn vì số lần gửi thực tế có thể tăng rất lớn.
+An effective retry policy coordinates the broker client, publication recovery mechanism, and operational procedures. Avoid configuring multiple layers to retry rapidly and unboundedly, as the actual number of send attempts can multiply dramatically.
 
-### Retry ngắn ở client
+### Short Client-Level Retries
 
-Client Kafka hoặc AMQP thường có cơ chế thử lại một số lỗi truyền thông tạm thời. Cấu hình cần giới hạn thời gian chờ và tổng thời gian gửi để request không treo vô hạn. Các giá trị cụ thể phụ thuộc broker, Spring Boot, client library và SLO của hệ thống.
+Kafka or AMQP clients typically have built-in retry mechanisms for brief transient communication errors. Configuration must bound wait time and total send time so requests do not hang indefinitely. Concrete values depend on the broker, Spring Boot, client library, and system SLOs.
 
-Retry ở client phù hợp với lỗi ngắn như kết nối vừa bị ngắt trong lúc broker chuyển node. Nó không nên trở thành vòng lặp vô hạn che giấu sự cố kéo dài.
+Client-level retries suit brief disruptions such as a dropped connection during broker node failover. They should not become an infinite loop masking a prolonged outage.
 
-### Retry publication ở tầng ứng dụng
+### Application-Layer Publication Retries
 
-Nếu adapter thất bại và publication vẫn được đánh dấu chưa hoàn tất, ứng dụng có thể thực hiện retry ở tầng publication sau một khoảng chờ. Spring Modulith cung cấp cơ chế làm việc với publication chưa hoàn tất; API và cách kích hoạt cụ thể cần theo phiên bản đang sử dụng.
+If the adapter fails and the publication remains incomplete, the application can retry at the publication layer after a waiting period. Spring Modulith provides mechanisms for working with incomplete publications; exact APIs and activation settings depend on the version in use.
 
-Với persistent registry, ứng dụng có thể cấu hình phát lại các publication còn dang dở khi khởi động. Ví dụ property thường dùng:
+With a persistent registry, the application can configure replaying outstanding publications on startup. Common example property:
 
 ```yaml
 spring:
@@ -99,51 +99,51 @@ spring:
       republish-outstanding-events-on-restart: true
 ```
 
-Hãy xác nhận property và hành vi khởi động theo dòng Spring Modulith của dự án. Phát lại khi restart là một cơ chế phục hồi; nó không thay thế retry có backoff trong lúc ứng dụng đang chạy và không tự khắc phục lỗi cấu hình broker.
+Verify properties and startup behavior against your project's Spring Modulith release line. Republishing on restart is a recovery mechanism; it does not replace runtime retries with backoff, nor does it fix broker configuration errors automatically.
 
-### Retry có backoff và jitter
+### Retries with Backoff and Jitter
 
-Thay vì retry liên tục, hãy tăng dần khoảng cách giữa các lần thử và thêm jitter để nhiều instance không cùng kết nối lại tại một thời điểm.
+Instead of retrying continuously, progressively increase the delay between attempts and add jitter so multiple instances do not reconnect simultaneously.
 
-Ví dụ minh họa lịch chờ có giới hạn:
+Illustrative bounded wait schedule:
 
-| Lần thử | Khoảng chờ tham khảo |
+| Attempt | Reference delay |
 | --- | ---: |
-| 1 | 1 giây |
-| 2 | 2 giây |
-| 3 | 4 giây |
-| 4 | 8 giây |
-| 5 trở đi | Tối đa 30 giây, cộng jitter |
+| 1 | 1 second |
+| 2 | 2 seconds |
+| 3 | 4 seconds |
+| 4 | 8 seconds |
+| 5 onward | Up to 30 seconds, plus jitter |
 
-Đây là ví dụ để hình dung exponential backoff, không phải giá trị mặc định của Spring Modulith hay khuyến nghị cố định cho mọi broker. Hãy chọn giới hạn theo thời gian chịu lỗi, lưu lượng, timeout và năng lực broker.
+This is an example to visualize exponential backoff, not a Spring Modulith default or a fixed recommendation for every broker. Choose bounds based on fault tolerance windows, traffic volume, timeouts, and broker capacity.
 
-### Retry thủ công
+### Manual Retries
 
-Một số publication có thể thất bại do lỗi dữ liệu hoặc cấu hình kéo dài. Khi đó, người vận hành cần xem thông tin event, listener, thời điểm phát hành và exception, khắc phục nguyên nhân rồi mới phát lại. Spring Modulith có abstraction `IncompleteEventPublications` để xây dựng quy trình quản lý publication chưa hoàn tất; cần dùng API phù hợp với phiên bản dự án thay vì tự sửa trạng thái bằng SQL.
+Some publications may fail due to persistent data or configuration errors. In those cases, operators need to inspect event details, listener, publication timestamp, and exception, resolve the root cause, and then republish. Spring Modulith provides the `IncompleteEventPublications` abstraction to build workflows for managing incomplete publications; use the API appropriate to your project version rather than manually editing state via SQL.
 
-## 6. Tránh retry gây quá tải
+## 6. Preventing Retry Storms
 
-Khi broker ngừng hoạt động, mọi instance producer có thể đồng thời thử kết nối lại. Nếu mỗi instance retry liên tục, broker có thể bị quá tải ngay khi vừa phục hồi. Hiện tượng này thường được gọi là retry storm hoặc thundering herd.
+When a broker goes down, all producer instances may attempt to reconnect at once. If each instance retries aggressively, the broker can become overloaded the moment it recovers. This phenomenon is commonly called a retry storm or thundering herd.
 
-Các biện pháp giảm tải:
+Mitigation measures:
 
-- Dùng exponential backoff có giới hạn và jitter.
-- Giới hạn số request đang chờ gửi và số lần retry đồng thời.
-- Đặt timeout kết nối, timeout gửi và timeout xác nhận phù hợp.
-- Dùng circuit breaker nếu cần ngừng gọi adapter trong thời gian broker lỗi kéo dài; khi circuit mở, lỗi vẫn phải được phản ánh để publication không bị đánh dấu hoàn tất nhầm.
-- Tách lỗi tạm thời khỏi lỗi cấu hình không thể tự hồi phục.
-- Theo dõi tốc độ tăng của publication chưa hoàn tất và dung lượng lưu trữ.
-- Tránh khởi động lại toàn bộ ứng dụng liên tục chỉ vì broker tạm thời mất kết nối.
+- Use bounded exponential backoff with jitter.
+- Limit in-flight send requests and concurrent retry attempts.
+- Configure appropriate connection timeouts, send timeouts, and confirmation timeouts.
+- Use a circuit breaker if you need to pause adapter calls during prolonged broker outages; when the circuit is open, failures must still be propagated so publications are not mistakenly marked completed.
+- Separate transient errors from non-self-healing configuration errors.
+- Monitor the growth rate of incomplete publications and storage capacity.
+- Avoid restarting the entire application repeatedly just because the broker is temporarily unreachable.
 
-Circuit breaker chỉ giúp giảm lời gọi tới một đích đang lỗi. Nó không lưu event và không thay thế Event Publication Registry. Nếu adapter bắt exception rồi trả về như thể gửi thành công, registry có thể không còn cơ hội biết publication chưa hoàn tất. Khi thất bại, adapter cần truyền kết quả lỗi theo hợp đồng để cơ chế theo dõi hoạt động đúng.
+A circuit breaker only throttles calls to a failing target. It does not persist events and does not replace the Event Publication Registry. If an adapter catches an exception and returns as if the send succeeded, the registry may lose any chance of knowing the publication is incomplete. On failure, the adapter must propagate the error outcome per contract so tracking works properly.
 
-## 7. Cấu hình theo loại broker
+## 7. Configuring by Broker Type
 
-Spring Modulith có integration cho các công nghệ nhắn tin như Kafka và AMQP. Cấu hình kết nối thuộc về client tương ứng; integration externalization chịu trách nhiệm nối event publication với broker. Hãy chọn đúng adapter, quản lý phiên bản dependency qua BOM tương thích và kiểm tra cách adapter xác nhận kết quả gửi.
+Spring Modulith provides integrations for messaging technologies such as Kafka and AMQP. Connection settings belong to the respective client; the externalization integration connects event publications to the broker. Choose the right adapter, manage dependency versions through a compatible BOM, and verify how the adapter confirms send outcomes.
 
 ### Kafka
 
-Với Kafka, cần quan tâm tới bootstrap servers, DNS, TLS/SASL, producer acknowledgement, timeout, retry và idempotence của producer. Ví dụ cấu hình khái quát:
+With Kafka, pay attention to bootstrap servers, DNS, TLS/SASL, producer acknowledgements, timeouts, retries, and producer idempotence. General illustrative configuration:
 
 ```yaml
 spring:
@@ -155,13 +155,13 @@ spring:
         enable.idempotence: true
 ```
 
-Đây là cấu hình minh họa cho producer. `acks=all` và idempotence giúp tăng độ tin cậy trong phạm vi producer/broker theo cấu hình Kafka, nhưng không tạo exactly-once cho toàn bộ chuỗi từ transaction database của ứng dụng tới side effect ở consumer. Cần cấu hình thêm timeout và retry phù hợp, đồng thời xác minh broker có đủ replica và chính sách replication tương ứng.
+This is an illustrative producer configuration. `acks=all` and idempotence strengthen reliability within the Kafka producer/broker scope as configured, but do not create end-to-end exactly-once semantics from the application's database transaction to consumer side effects. Also configure appropriate timeouts and retries, and verify the broker has sufficient replicas and matching replication policies.
 
-Khi gặp lỗi, kiểm tra bootstrap address, DNS, trạng thái broker, ACL của topic, TLS/SASL và log producer. Nếu lỗi là authorization hoặc topic không tồn tại, retry không giới hạn chỉ làm kéo dài thời gian phục hồi.
+When troubleshooting, check bootstrap addresses, DNS, broker status, topic ACLs, TLS/SASL, and producer logs. If the error is authorization or a missing topic, unlimited retries only delay recovery.
 
-### AMQP và RabbitMQ
+### AMQP and RabbitMQ
 
-Với AMQP, cần quan tâm tới địa chỉ broker, virtual host, credential, TLS, exchange, routing key, queue binding và publisher confirms. Một ví dụ cấu hình Spring Boot có thể bật publisher confirms và returns:
+With AMQP, pay attention to broker addresses, virtual hosts, credentials, TLS, exchanges, routing keys, queue bindings, and publisher confirms. An illustrative Spring Boot configuration enabling publisher confirms and returns:
 
 ```yaml
 spring:
@@ -171,33 +171,33 @@ spring:
     publisher-returns: true
 ```
 
-Tên property và hành vi cần xác nhận theo phiên bản Spring Boot/Spring AMQP đang dùng. Publisher confirm giúp producer biết broker đã xác nhận publish; publisher return giúp phát hiện message không được định tuyến theo cấu hình phù hợp. Confirm và return không đồng nghĩa consumer đã xử lý message.
+Verify property names and behavior against the Spring Boot/Spring AMQP version in use. Publisher confirms let the producer know the broker confirmed the publish; publisher returns help detect unroutable messages under the appropriate configuration. Confirms and returns do not mean the consumer has processed the message.
 
-Khi lỗi, kiểm tra DNS và cổng broker, credential, quyền publish, exchange tồn tại, routing key và queue binding. Nếu broker đã nhận message nhưng acknowledgement bị mất, lần gửi lại vẫn có thể tạo message trùng.
+When troubleshooting, check DNS and broker ports, credentials, publish permissions, exchange existence, routing keys, and queue bindings. If the broker received the message but the acknowledgement was lost, resending can still produce a duplicate message.
 
-### Không trộn cấu hình của nhiều broker
+### Do Not Mix Configurations Across Brokers
 
-Một ứng dụng chỉ nên cấu hình adapter tương ứng với broker đang sử dụng cho luồng đó. Không sao chép nguyên cấu hình Kafka sang AMQP hoặc ngược lại. Mỗi client có mô hình xác nhận, retry, định tuyến và phục hồi kết nối riêng.
+An application should only configure the adapter matching the broker used for that flow. Do not copy Kafka configuration verbatim to AMQP or vice versa. Each client has its own confirmation, retry, routing, and connection recovery model.
 
-## 8. Phân biệt lỗi broker với lỗi consumer
+## 8. Distinguishing Broker Failures from Consumer Failures
 
-Broker nhận được message không có nghĩa consumer đã xử lý thành công. Có thể producer kết nối bình thường nhưng consumer đang dừng, mất quyền đọc, bị lag hoặc liên tục lỗi khi deserialize.
+The broker receiving a message does not mean the consumer processed it successfully. A producer may connect normally while the consumer is down, lacks read permissions, is lagging, or fails repeatedly during deserialization.
 
-| Triệu chứng | Vùng cần kiểm tra trước |
+| Symptom | Area to check first |
 | --- | --- |
-| Producer không mở được connection | DNS, network, broker listener, TLS và credential |
-| Producer kết nối được nhưng publish bị từ chối | ACL, topic/exchange, routing và giới hạn broker |
-| Producer nhận confirm nhưng consumer không thấy message | Routing, subscription, consumer group, queue binding và offset |
-| Consumer nhận message nhưng xử lý thất bại | Schema, deserialize, logic nghiệp vụ, database và dependency của consumer |
-| Message được xử lý lặp | Timeout/acknowledgement, retry và idempotency của consumer |
+| Producer cannot open connection | DNS, network, broker listener, TLS, and credentials |
+| Producer connects but publish is rejected | ACLs, topic/exchange, routing, and broker limits |
+| Producer gets confirm but consumer sees no message | Routing, subscriptions, consumer group, queue bindings, and offsets |
+| Consumer receives message but processing fails | Schema, deserialization, business logic, database, and consumer dependencies |
+| Message processed repeatedly | Timeouts/acknowledgements, retries, and consumer idempotency |
 
-Việc tách các triệu chứng giúp tránh retry nhầm ở producer khi lỗi nằm ở consumer. Nếu consumer dừng, message có thể vẫn nằm trong topic hoặc queue theo retention và durability của broker. Khi consumer hoạt động lại, nó cần tiếp tục từ vị trí phù hợp theo mô hình của broker.
+Separating symptoms avoids futile producer retries when the problem lies in the consumer. If a consumer is stopped, messages may still sit in the topic or queue per broker retention and durability. When the consumer comes back online, it must resume from the right position per the broker's model.
 
-## 9. Xử lý message có kết quả không xác định
+## 9. Handling Messages with Ambiguous Outcomes
 
-Một trường hợp khó là producer gửi message, broker có thể đã nhận, nhưng kết nối bị ngắt trước khi producer nhận được xác nhận. Ứng dụng không thể biết chắc message đã được ghi nhận hay chưa chỉ từ timeout.
+A tricky scenario occurs when the producer sends a message, the broker may have received it, yet the connection drops before the producer gets confirmation. From a timeout alone, the application cannot know for sure whether the message was recorded.
 
-Chính sách an toàn thường chấp nhận khả năng giao lặp và yêu cầu consumer idempotent. Mỗi event nên có định danh ổn định như `eventId`. Consumer có thể lưu định danh này trong bảng inbox với unique constraint và thực hiện thay đổi nghiệp vụ trong cùng transaction:
+A safe policy usually accepts possible duplicate delivery and requires idempotent consumers. Every event should have a stable identifier like `eventId`. The consumer can store this identifier in an inbox table with a unique constraint and perform business changes in the same transaction:
 
 ```java
 @Transactional
@@ -211,105 +211,105 @@ public void handle(OrderCompleted event) {
 }
 ```
 
-Đây là ví dụ minh họa. Trong triển khai thật, thao tác kiểm tra và ghi inbox cần được bảo vệ bởi ràng buộc duy nhất để hai lần xử lý đồng thời không cùng vượt qua bước kiểm tra. Nếu consumer gọi một hệ thống bên ngoài, hãy dùng idempotency key mà hệ thống đó hỗ trợ hoặc quy trình đối soát riêng.
+This is an illustrative example. In real deployments, checking and writing the inbox must be guarded by a unique constraint so two concurrent executions cannot both pass the check. If the consumer calls an external system, use an idempotency key supported by that system or a dedicated reconciliation process.
 
-Kafka producer idempotence có thể loại bỏ một số bản ghi trùng do retry nội bộ của producer trong phạm vi session và cấu hình được hỗ trợ. Nó không thay thế idempotency ở consumer khi ứng dụng gửi lại publication sau một lần restart hoặc khi có kết quả acknowledgement không xác định.
+Kafka producer idempotence can eliminate certain duplicates caused by internal producer retries within the supported session and configuration scope. It does not replace consumer-side idempotency when the application republishes after a restart or when acknowledgement outcomes are ambiguous.
 
-## 10. Readiness, liveness và khả năng tiếp nhận nghiệp vụ
+## 10. Readiness, Liveness, and Business Intake Capacity
 
-Broker không sẵn sàng không nhất thiết có nghĩa toàn bộ ứng dụng phải dừng. Nếu transaction nghiệp vụ và persistent registry vẫn ghi được vào cùng database, ứng dụng có thể tiếp tục nhận yêu cầu và giữ publication chờ giao. Khi broker phục hồi, adapter tiếp tục xử lý các publication còn dang dở.
+An unavailable broker does not necessarily mean the entire application must stop. If business transactions and the persistent registry still write to the same database, the application can continue accepting requests and hold pending publications. Once the broker recovers, the adapter resumes processing outstanding publications.
 
-Quyết định tiếp tục nhận yêu cầu cần dựa trên yêu cầu nghiệp vụ:
+The decision to continue accepting requests should be grounded in business requirements:
 
-- Nếu event có thể giao trễ trong giới hạn cho phép, ứng dụng có thể tiếp tục phục vụ khi registry lưu bền vững và backlog còn trong ngưỡng.
-- Nếu một thao tác chỉ hợp lệ khi hệ thống ngoài đã nhận thông điệp, cần chặn thao tác đó hoặc dùng một quy trình xác nhận rõ ràng.
-- Nếu registry/database không lưu được publication, ứng dụng có thể không còn bảo đảm giữ lại event để giao sau; đây là một tình trạng nghiêm trọng hơn lỗi broker đơn lẻ.
-- Nếu backlog vượt ngưỡng hoặc thời gian chờ quá dài, có thể giảm hoặc ngừng nhận một số yêu cầu phụ thuộc vào luồng event.
+- If events can tolerate bounded delivery delays, the application can keep serving while the registry persists durably and backlog stays within thresholds.
+- If an operation is only valid once an external system has received the message, block that operation or use an explicit confirmation workflow.
+- If the registry/database cannot persist publications, the application can no longer guarantee retaining events for later delivery; this is a more severe condition than a broker-only outage.
+- If backlog exceeds thresholds or wait times grow too long, throttle or pause accepting certain requests dependent on the event flow.
 
-Liveness probe nên phản ánh tiến trình có còn hoạt động hay không. Không nên tự động làm ứng dụng restart liên tục chỉ vì broker tạm thời không kết nối được. Readiness có thể bao gồm trạng thái broker hoặc backlog nếu chính sách phục vụ yêu cầu điều đó, nhưng cần tránh biến một dependency bất đồng bộ thành điểm làm ngừng mọi chức năng không liên quan.
+Liveness probes should reflect whether the process is still alive and healthy. Avoid causing continuous automatic restarts just because a broker is temporarily unreachable. Readiness may incorporate broker state or backlog if service policy requires it, while avoiding turning an asynchronous dependency into a single point of failure that halts unrelated features.
 
-## 11. Quan sát lỗi kết nối và backlog
+## 11. Observing Connection Failures and Backlog
 
-Để phát hiện sự cố sớm, cần theo dõi cả kết nối broker và trạng thái publication. Chỉ nhìn log exception là chưa đủ để biết còn bao nhiêu event đang chờ giao.
+To detect incidents early, monitor both broker connectivity and publication state. Looking solely at exception logs is insufficient to know how many events are still awaiting delivery.
 
-Những metric hữu ích gồm:
+Useful metrics include:
 
-- Trạng thái kết nối và số lần reconnect của producer.
-- Số lần publish thất bại theo broker, destination và loại exception.
-- Thời gian gửi và thời gian chờ acknowledgement.
-- Số publication chưa hoàn tất và tuổi của publication lâu nhất.
-- Tốc độ tạo publication mới so với tốc độ hoàn tất.
-- Kích thước backlog và tốc độ backlog tăng/giảm.
-- Số lần retry, số publication cần can thiệp thủ công và kết quả phục hồi.
-- Consumer lag, queue depth và dead-letter count theo khả năng quan sát của broker.
+- Producer connection state and reconnect counts.
+- Failed publish counts by broker, destination, and exception type.
+- Send duration and acknowledgement wait time.
+- Incomplete publication count and age of the oldest publication.
+- Rate of newly created publications vs. completion rate.
+- Backlog size and backlog growth/drain rate.
+- Retry counts, publications needing manual intervention, and recovery outcomes.
+- Consumer lag, queue depth, and dead-letter counts as exposed by the broker.
 
-Log nên có event type, `eventId`, publication ID nếu có, destination, correlation ID, broker endpoint đã loại bỏ thông tin nhạy cảm và exception class. Không ghi password, token, connection string chứa credential hoặc toàn bộ payload nếu payload có dữ liệu nhạy cảm.
+Logs should contain event type, `eventId`, publication ID if available, destination, correlation ID, sanitized broker endpoint, and exception class. Never log passwords, tokens, connection strings containing credentials, or full payloads if payloads carry sensitive data.
 
-Nên cảnh báo khi publication chưa hoàn tất tăng liên tục, publication lâu nhất vượt ngưỡng SLO, reconnect tăng bất thường hoặc broker từ chối publish do xác thực/phân quyền. Cảnh báo nên chỉ rõ destination và nhóm lỗi để người vận hành có thể tìm đúng nơi cần kiểm tra.
+Alert when incomplete publications grow steadily, the oldest publication breaches SLO thresholds, reconnects spike abnormally, or the broker rejects publishes due to authentication/authorization. Alerts should specify the destination and error group so operators know directly where to inspect.
 
-## 12. Quy trình phục hồi sự cố
+## 12. Incident Recovery Runbook
 
-Khi broker mất kết nối, người vận hành có thể đi theo quy trình sau:
+When a broker loses connectivity, operators can follow this workflow:
 
-1. **Xác định phạm vi:** broker nào, destination nào, producer instance nào và thời điểm bắt đầu lỗi.
-2. **Phân loại lỗi:** network, DNS, TLS, authentication, authorization, routing, timeout hay payload.
-3. **Kiểm tra registry:** số publication chưa hoàn tất, tuổi publication lâu nhất và exception tương ứng.
-4. **Khắc phục nguyên nhân:** phục hồi broker/network, sửa credential/certificate, ACL hoặc topology.
-5. **Xác nhận broker sẵn sàng:** kiểm tra producer có thể kết nối và publish thử theo quy trình an toàn.
-6. **Cho retry tiếp tục:** dùng cơ chế retry có backoff hoặc API phục hồi publication được hỗ trợ.
-7. **Kiểm tra giao lặp:** xác nhận consumer idempotent và theo dõi message trùng nếu có.
-8. **Theo dõi backlog:** xác nhận tốc độ hoàn tất cao hơn tốc độ tạo mới cho tới khi backlog trở về ngưỡng bình thường.
-9. **Ghi nhận nguyên nhân:** lưu lại thời gian gián đoạn, ảnh hưởng, cách khắc phục và hành động phòng ngừa.
+1. **Scope the incident:** which broker, which destination, which producer instances, and when errors began.
+2. **Classify the error:** network, DNS, TLS, authentication, authorization, routing, timeout, or payload.
+3. **Inspect the registry:** count of incomplete publications, age of the oldest publication, and associated exceptions.
+4. **Fix the root cause:** restore broker/network, rotate credentials/certificates, fix ACLs or topology.
+5. **Confirm broker readiness:** verify producers can connect and publish a test message safely.
+6. **Resume retries:** use backoff-enabled retries or the supported publication recovery API.
+7. **Check duplicate handling:** verify consumer idempotency and monitor duplicate deliveries if any.
+8. **Monitor backlog drain:** confirm completion rate exceeds creation rate until backlog returns to normal thresholds.
+9. **Record post-mortem:** document outage duration, impact, remediation, and preventive actions.
 
-Không xóa publication chưa hoàn tất chỉ để giảm cảnh báo. Không đánh dấu publication hoàn tất bằng SQL nếu chưa có bằng chứng broker đã nhận message theo điều kiện xác nhận của hệ thống. Khi cần xử lý thủ công, dùng API hoặc công cụ vận hành được thiết kế cho registry và ghi nhận người thực hiện cùng kết quả.
+Never delete incomplete publications just to silence alerts. Never mark publications completed via SQL without evidence that the broker received the message under the system's confirmation criteria. When manual intervention is required, use the API or operational tooling designed for the registry and record both the operator and outcome.
 
-## 13. Kiểm thử tình huống connection failure
+## 13. Testing Connection Failure Scenarios
 
-Kiểm thử happy path chỉ xác nhận broker nhận được message khi mọi thành phần đều sẵn sàng. Cần tạo các tình huống lỗi có kiểm soát để kiểm tra khả năng phục hồi.
+Happy-path tests only verify the broker receives messages when every component is healthy. Controlled failure scenarios are needed to verify resilience and recovery.
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Broker không chạy lúc ứng dụng khởi động | Ứng dụng phản ứng theo chính sách readiness/startup đã chọn; lỗi được quan sát rõ |
-| Broker dừng sau khi ứng dụng hoạt động | Publication chưa hoàn tất được giữ trong persistent registry |
-| DNS hoặc network tạm thời lỗi | Client retry có giới hạn, không tạo vòng lặp gọi dày đặc |
-| Credential hoặc TLS sai | Lỗi được phân loại là cấu hình cần sửa, cảnh báo rõ và không retry vô hạn |
-| Broker từ chối publish | Adapter phản ánh lỗi để registry không đánh dấu thành công nhầm |
-| Timeout sau khi gửi | Hệ thống chấp nhận khả năng message đã tới broker và consumer xử lý idempotent |
-| Broker phục hồi | Publication còn dang dở được giao lại và backlog giảm |
-| Ứng dụng restart khi còn publication | Persistent registry giữ dữ liệu và cơ chế phục hồi hoạt động theo cấu hình |
-| Consumer xử lý lặp | Unique constraint/inbox ngăn tác động nghiệp vụ trùng |
+| Broker down at application startup | Application behaves per chosen readiness/startup policy; errors are clearly observable |
+| Broker stops while application runs | Incomplete publications are retained in the persistent registry |
+| Transient DNS or network failure | Client retries within bounds without creating a tight call loop |
+| Invalid credentials or TLS | Classified as a configuration error needing remediation, clearly alerted, not retried infinitely |
+| Broker rejects publish | Adapter propagates failure so registry does not mistakenly mark success |
+| Timeout after send | System tolerates the possibility the message reached the broker and consumer handles idempotently |
+| Broker recovers | Outstanding publications are redelivered and backlog drains |
+| Application restarts with pending publications | Persistent registry retains data and recovery runs per configuration |
+| Duplicate consumer delivery | Unique constraint/inbox prevents duplicate business effects |
 
-Nên kiểm thử với broker thật trong môi trường cô lập, chẳng hạn container test hoặc broker integration environment. Mock có thể hữu ích cho unit test phân loại lỗi, nhưng không chứng minh reconnect, acknowledgement, routing và transaction behavior của adapter thực tế.
+Test against a real broker in an isolated environment, such as test containers or a broker integration environment. Mocks can be useful for error-classification unit tests, but they do not prove real adapter reconnect, acknowledgement, routing, or transaction behavior.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ giữ event trong bộ nhớ | Restart làm mất event đang chờ giao | Dùng persistent Event Publication Registry khi cần phục hồi |
-| Bắt exception rồi bỏ qua | Registry có thể coi listener đã hoàn tất dù message chưa được giao | Truyền lỗi theo hợp đồng để publication còn dang dở |
-| Retry liên tục không có backoff | Tạo retry storm và làm broker khó phục hồi | Exponential backoff, jitter và giới hạn retry |
-| Retry lỗi credential/TLS như lỗi tạm thời | Tốn tài nguyên nhưng không thể tự phục hồi | Phân loại lỗi cấu hình và yêu cầu sửa nguyên nhân |
-| Coi timeout là chắc chắn chưa gửi | Có thể tạo message trùng khi gửi lại | Thiết kế at-least-once và consumer idempotent |
-| Đánh dấu publication hoàn tất ngay sau khi enqueue vào client buffer | Mất dấu message nếu gửi bất đồng bộ thất bại sau đó | Chờ tín hiệu hoàn tất theo semantics của adapter |
-| Restart ứng dụng mỗi khi broker lỗi | Tăng gián đoạn và tạo vòng lặp khởi động | Dùng reconnect và publication persistence |
-| Xóa publication lỗi bằng SQL | Mất dấu event chưa giao | Phục hồi qua API và quy trình vận hành |
-| Chỉ theo dõi connection status | Không biết backlog có đang tăng hay không | Theo dõi publication chưa hoàn tất và tuổi backlog |
+| Keeping events only in memory | Restarts lose events awaiting delivery | Use a persistent Event Publication Registry when recovery is required |
+| Catching and ignoring exceptions | Registry may assume listener completed even though message was never sent | Propagate errors per contract so publications stay incomplete |
+| Retrying continuously without backoff | Creates a retry storm and hinders broker recovery | Use exponential backoff, jitter, and retry limits |
+| Retrying credential/TLS errors as transient | Wastes resources without any chance of self-recovery | Classify configuration errors and require root-cause remediation |
+| Assuming timeout means definitely not sent | Can produce duplicate messages on resend | Design for at-least-once and idempotent consumers |
+| Marking publication completed right after enqueuing to client buffer | Loses track of messages if async send fails later | Wait for completion signal per adapter semantics |
+| Restarting the app on every broker glitch | Increases downtime and causes boot loops | Use reconnects and publication persistence |
+| Deleting failed publications with SQL | Loses track of undelivered events | Recover via API and operational workflows |
+| Monitoring only connection status | Hides whether backlog is growing | Monitor incomplete publications and backlog age |
 
-Một sai lầm khác là cho rằng broker phục hồi đồng nghĩa mọi event đã được giao. Sau khi kết nối trở lại, backlog có thể cần thời gian để xử lý. Cần theo dõi tốc độ drain, giới hạn concurrency và năng lực consumer; nếu tăng tải đột ngột, broker hoặc consumer có thể tiếp tục quá tải.
+Another mistake is assuming that broker recovery means all events have already been delivered. After connectivity returns, backlog may take time to drain. Monitor drain rate, concurrency limits, and consumer capacity; a sudden load spike can re-overload the broker or consumers.
 
-## 15. Quy trình thiết kế cho một module
+## 15. Design Workflow for a Module
 
-Khi chuẩn bị một luồng externalization có khả năng chịu lỗi kết nối, hãy thực hiện theo thứ tự:
+When preparing an externalization flow resilient to connection failures, proceed in order:
 
-1. Xác định broker, destination và yêu cầu thời gian giao event.
-2. Chọn event nghiệp vụ cần externalize và khai báo hợp đồng payload ổn định.
-3. Cấu hình persistent Event Publication Registry nếu cần giữ publication qua restart.
-4. Chọn adapter Kafka/AMQP phù hợp và cấu hình kết nối, TLS, credential, ACL, routing cùng acknowledgement.
-5. Xác định timeout, retry ngắn ở client, backoff ở tầng publication và giới hạn retry.
-6. Đảm bảo lỗi gửi được truyền về cơ chế theo dõi; không nuốt exception hoặc đánh dấu hoàn tất quá sớm.
-7. Thiết kế consumer idempotent để xử lý trường hợp acknowledgement không xác định và giao lặp.
-8. Xác định chính sách readiness và khả năng tiếp nhận nghiệp vụ khi broker gián đoạn.
-9. Kiểm thử broker outage, network failure, timeout, restart, retry và backlog recovery.
-10. Thiết lập dashboard, cảnh báo và quy trình vận hành publication chưa hoàn tất.
+1. Identify the broker, destinations, and event delivery timeliness requirements.
+2. Select business events to externalize and define stable payload contracts.
+3. Configure a persistent Event Publication Registry if publications must survive restarts.
+4. Choose the appropriate Kafka/AMQP adapter and configure connections, TLS, credentials, ACLs, routing, and acknowledgements.
+5. Define timeouts, short client retries, publication-layer backoff, and retry limits.
+6. Ensure send failures propagate back to tracking; never swallow exceptions or mark completion prematurely.
+7. Design idempotent consumers to handle ambiguous acknowledgements and redeliveries.
+8. Define readiness policies and business intake behavior during broker outages.
+9. Test broker outages, network failures, timeouts, restarts, retries, and backlog recovery.
+10. Set up dashboards, alerts, and operational runbooks for incomplete publications.
 
-Spring Modulith giúp ứng dụng theo dõi publication của application event và tổ chức việc externalize qua adapter. Khi kết hợp persistent registry, xác nhận gửi phù hợp với broker, retry có backoff, consumer idempotent và quan sát backlog, hệ thống có thể chịu được những lần broker mất kết nối mà vẫn giữ được khả năng phục hồi giao sự kiện theo yêu cầu nghiệp vụ.
+Spring Modulith helps applications track application event publications and organize externalization through adapters. When combining a persistent registry, broker-aligned send confirmations, backoff retries, idempotent consumers, and backlog observability, a system can weather broker disconnections while preserving event delivery recovery aligned with business needs.

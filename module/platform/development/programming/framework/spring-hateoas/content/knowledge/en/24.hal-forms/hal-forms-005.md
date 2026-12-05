@@ -1,12 +1,12 @@
 # Template properties
 
-Trong HAL-FORMS, một template mô tả thao tác mà client có thể thực hiện trên resource. Mỗi phần tử trong mảng `properties` mô tả một giá trị đầu vào mà client có thể cần gửi khi thực hiện thao tác đó. Các metadata như `name`, `prompt`, `required`, `type`, `value` và các ràng buộc độ dài hoặc giá trị giúp client dựng giao diện phù hợp mà không phải mã hóa cứng cấu trúc form cho từng endpoint.
+In HAL-FORMS, a template describes an action a client can perform on a resource. Each element in the `properties` array describes an input value the client may need to send when performing that action. Metadata such as `name`, `prompt`, `required`, `type`, `value`, and length or value constraints help the client build an appropriate UI without hardcoding the form structure for every endpoint.
 
-Spring HATEOAS mô hình hóa thao tác bằng affordance rồi chuyển metadata thành template khi response được serialize theo media type HAL-FORMS (`application/prs.hal-forms+json`). Vì vậy, cần hiểu cả ý nghĩa của từng property trong hợp đồng và cách chúng liên hệ với kiểu request, validation và client tiêu thụ response.
+Spring HATEOAS models actions using affordances and converts that metadata into templates when the response is serialized with the HAL-FORMS media type (`application/prs.hal-forms+json`). Therefore, it is important to understand both the meaning of each property in the contract and how it relates to request types, validation, and consuming clients.
 
-## 1. Template properties là gì?
+## 1. What Are Template properties?
 
-Một template HAL-FORMS thường nằm trong `_templates` của response. Template mô tả một thao tác, ví dụ cập nhật đơn hàng bằng `PUT`. Mảng `properties` bên trong template liệt kê các trường đầu vào:
+A HAL-FORMS template typically resides under `_templates` in the response. A template describes an action, such as updating an order with `PUT`. The `properties` array inside the template lists the input fields:
 
 ```json
 {
@@ -17,20 +17,20 @@ Một template HAL-FORMS thường nằm trong `_templates` của response. Temp
   },
   "_templates": {
     "default": {
-      "title": "Cập nhật đơn hàng",
+      "title": "Update order",
       "method": "PUT",
       "contentType": "application/json",
       "properties": [
         {
           "name": "note",
-          "prompt": "Ghi chú giao hàng",
+          "prompt": "Delivery note",
           "required": false,
           "type": "text",
           "maxLength": 300
         },
         {
           "name": "priority",
-          "prompt": "Mức ưu tiên",
+          "prompt": "Priority level",
           "required": true,
           "type": "number",
           "min": 1,
@@ -43,63 +43,63 @@ Một template HAL-FORMS thường nằm trong `_templates` của response. Temp
 }
 ```
 
-Trong ví dụ, `default` là tên template, `method` là HTTP method, `contentType` là media type của request body. Hai phần tử trong `properties` mô tả `note` và `priority`. Client có thể dùng metadata để dựng textbox và numeric input, đặt nhãn hiển thị, đánh dấu trường bắt buộc và giới hạn giá trị đầu vào.
+In this example, `default` is the template name, `method` is the HTTP method, and `contentType` is the request body media type. The two elements in `properties` describe `note` and `priority`. The client can use this metadata to render a textbox and a numeric input, set display labels, mark required fields, and constrain input values.
 
-Property mô tả dữ liệu của thao tác, thường tương ứng với trường trong request body. Nó không nhất thiết là một trường được trả về trong representation hiện tại. Một response có thể chứa nhiều template cho các thao tác khác nhau, mỗi template có tập property riêng.
+A property describes input data for the action, usually corresponding to a field in the request body. It does not necessarily correspond to a field returned in the current representation. A response can contain multiple templates for different actions, each with its own set of properties.
 
-## 2. Các metadata thường gặp
+## 2. Common Metadata
 
-HAL-FORMS định nghĩa các thuộc tính metadata để mô tả property. Một số trường phổ biến:
+HAL-FORMS defines metadata attributes to describe properties. Common fields include:
 
-| Metadata | Ý nghĩa | Cách client có thể dùng |
+| Metadata | Meaning | How a client can use it |
 | --- | --- | --- |
-| `name` | Tên property trong dữ liệu gửi đi | Dùng làm key trong request payload |
-| `prompt` | Nhãn hoặc lời nhắc hiển thị | Hiển thị label bên cạnh control |
-| `required` | Property có bắt buộc hay không | Đánh dấu bắt buộc và kiểm tra trước khi gửi |
-| `readOnly` | Property chỉ đọc | Hiển thị giá trị nhưng không cho chỉnh sửa |
-| `type` | Kiểu input hoặc control gợi ý | Chọn textbox, number input, checkbox, select... |
-| `value` | Giá trị được cung cấp sẵn | Điền giá trị hiện tại hoặc giá trị mặc định |
-| `regex` | Biểu thức chính quy cho giá trị | Kiểm tra định dạng ở client |
-| `min`, `max`, `step` | Giới hạn và bước của giá trị số/ngày tùy control | Cấu hình phạm vi và bước tăng giảm |
-| `minLength`, `maxLength` | Giới hạn độ dài chuỗi | Giới hạn số ký tự nhập |
-| `options` | Các lựa chọn cho property dạng chọn | Dựng select, radio hoặc lựa chọn nhiều giá trị |
-| `multiple` | Property cho phép nhiều giá trị | Cho phép chọn nhiều mục nếu control hỗ trợ |
-| `cols`, `rows` | Kích thước gợi ý cho vùng văn bản | Dựng textarea với kích thước phù hợp |
-| `templated` | Giá trị property có dạng URI template | Cho phép client mở rộng template theo quy ước |
+| `name` | Property name in the outgoing data | Used as the key in the request payload |
+| `prompt` | Display label or prompt | Displayed as a label next to the control |
+| `required` | Whether the property is required | Marks the field required and validates before sending |
+| `readOnly` | Whether the property is read-only | Displays the value without allowing edits |
+| `type` | Suggested input type or control | Chooses textbox, number input, checkbox, select, etc. |
+| `value` | Pre-supplied value | Fills in the current or default value |
+| `regex` | Regular expression for the value | Validates format on the client |
+| `min`, `max`, `step` | Bounds and step for numeric/date values depending on control | Configures range and increment step |
+| `minLength`, `maxLength` | String length limits | Limits the number of entered characters |
+| `options` | Choices for selection properties | Builds select, radio, or multi-select controls |
+| `multiple` | Property accepts multiple values | Allows selecting multiple items if supported by the control |
+| `cols`, `rows` | Suggested dimensions for a text area | Renders a textarea with appropriate dimensions |
+| `templated` | Property value is a URI template | Allows the client to expand the template according to convention |
 
-Không phải property nào cũng cần tất cả metadata. Ví dụ, `name` là thông tin cốt lõi để xác định trường; `prompt`, `type` hoặc `value` có thể được lược bỏ nếu không có dữ liệu tương ứng. Client cần có giá trị mặc định hợp lý khi một metadata tùy chọn không xuất hiện.
+Not every property needs all metadata. For example, `name` is the core identifier of the field; `prompt`, `type`, or `value` may be omitted if there is no corresponding data. Clients should provide sensible defaults when optional metadata is absent.
 
-## 3. name và prompt
+## 3. name and prompt
 
-`name` xác định tên trường trong dữ liệu gửi đến server. Đây là tên có ý nghĩa máy đọc và cần khớp với cấu trúc request body theo hợp đồng API. `prompt` cung cấp văn bản thân thiện hơn để hiển thị cho người dùng.
+`name` identifies the field name in the data sent to the server. It is machine-readable and must match the request body structure defined by the API contract. `prompt` provides friendlier text for display to users.
 
-Ví dụ:
+Example:
 
 ```json
 {
   "name": "deliveryNote",
-  "prompt": "Ghi chú giao hàng"
+  "prompt": "Delivery note"
 }
 ```
 
-Client có thể hiển thị nhãn “Ghi chú giao hàng” nhưng gửi key `deliveryNote` trong JSON:
+The client can display the label "Delivery note" while sending the key `deliveryNote` in JSON:
 
 ```json
 {
-  "deliveryNote": "Gọi trước khi giao"
+  "deliveryNote": "Call before delivery"
 }
 ```
 
-Không nên dùng `prompt` làm key trong payload. Nội dung prompt có thể được bản địa hóa hoặc thay đổi để cải thiện trải nghiệm người dùng; `name` cần ổn định để client gửi đúng dữ liệu.
+Do not use `prompt` as the payload key. Prompt text can be localized or revised to improve user experience; `name` must remain stable so the client sends the right data.
 
-## 4. required và readOnly
+## 4. required and readOnly
 
-`required` cho biết property cần có giá trị khi gửi thao tác. `readOnly` cho biết client nên hiển thị giá trị nhưng không cho người dùng sửa property đó.
+`required` indicates that the property needs a value when submitting the action. `readOnly` indicates that the client should display the value without letting the user modify that property.
 
 ```json
 {
   "name": "customerNumber",
-  "prompt": "Mã khách hàng",
+  "prompt": "Customer number",
   "required": true,
   "readOnly": true,
   "type": "text",
@@ -107,36 +107,36 @@ Không nên dùng `prompt` làm key trong payload. Nội dung prompt có thể �
 }
 ```
 
-Trong ví dụ, client có thể hiển thị mã khách hàng nhưng không cho thay đổi. Nếu property là bắt buộc, client cần bảo đảm payload có giá trị theo yêu cầu của template.
+In this example, the client can display the customer number while disallowing changes. If a property is required, the client should ensure the payload includes a value as required by the template.
 
-Metadata này hướng dẫn giao diện và việc tạo request. Server vẫn phải kiểm tra payload thực tế. Không tin rằng client sẽ tuân thủ `required` hoặc `readOnly`; một request thủ công vẫn có thể gửi thiếu trường hoặc thay đổi giá trị. Các quy tắc bảo mật và nghiệp vụ phải được thực thi ở server.
+This metadata guides the UI and request construction. The server must still validate the actual payload. Never assume clients will honor `required` or `readOnly`; a manual request can still omit fields or alter values. Security and business rules must be enforced on the server.
 
-## 5. type và cách chọn control
+## 5. type and Choosing Controls
 
-`type` cung cấp gợi ý về kiểu control phù hợp. Ví dụ, `text` thường tương ứng với textbox, `number` với trường số, `checkbox` với lựa chọn đúng/sai, còn `date` với trường ngày.
+`type` provides a hint about the appropriate control type. For example, `text` typically maps to a textbox, `number` to a numeric field, `checkbox` to a boolean choice, and `date` to a date field.
 
-| Type gợi ý | Control phía client |
+| Suggested type | Client-side control |
 | --- | --- |
 | `text` | Text input |
 | `number` | Numeric input |
 | `date` | Date picker |
 | `checkbox` | Checkbox |
-| `textarea` | Vùng nhập nhiều dòng |
-| `email` | Input email |
-| `url` | Input URL |
-| `password` | Input mật khẩu |
-| `select` | Danh sách lựa chọn |
+| `textarea` | Multi-line text area |
+| `email` | Email input |
+| `url` | URL input |
+| `password` | Password input |
+| `select` | Selection list |
 
-Danh sách type và cách render phụ thuộc HAL-FORMS specification, serializer và khả năng của client. Client nên có fallback khi gặp type không hỗ trợ, thay vì từ chối toàn bộ response. Không nên giả định `type` là tên class Java hoặc kiểu dữ liệu JSON; đây là metadata dành cho việc mô tả input.
+The list of types and rendering behavior depend on the HAL-FORMS specification, the serializer, and the client's capabilities. Clients should fall back gracefully when encountering an unsupported type rather than rejecting the entire response. Do not assume `type` is a Java class name or JSON data type; it is metadata meant for describing inputs.
 
-## 6. value và giá trị được điền sẵn
+## 6. value and Pre-populated Values
 
-`value` có thể cung cấp giá trị hiện tại hoặc giá trị mặc định cho property. Client có thể điền sẵn giá trị đó vào form để người dùng chỉnh sửa hoặc xác nhận.
+`value` can provide the current value or a default value for a property. The client can pre-fill that value in the form for the user to edit or confirm.
 
 ```json
 {
   "name": "priority",
-  "prompt": "Mức ưu tiên",
+  "prompt": "Priority level",
   "type": "number",
   "required": true,
   "value": 3,
@@ -145,18 +145,18 @@ Danh sách type và cách render phụ thuộc HAL-FORMS specification, serializ
 }
 ```
 
-Trong ví dụ, client có thể hiển thị giá trị ban đầu là `3`. Khi người dùng lưu, client gửi giá trị đã chọn trong payload. Server không được mặc định rằng client sẽ giữ nguyên `value`; hãy xác thực giá trị nhận được theo quy tắc nghiệp vụ.
+In this example, the client can display an initial value of `3`. When the user saves, the client sends the chosen value in the payload. The server must not assume the client kept `value` unchanged; validate the received value against business rules.
 
-Đối với dữ liệu nhạy cảm, không đưa giá trị bí mật vào metadata. Ví dụ, không công bố token, mật khẩu hoặc thông tin xác thực dưới dạng `value`. `readOnly` cũng không phải cơ chế che giấu dữ liệu; nếu client không nên biết một giá trị, server không được gửi giá trị đó.
+For sensitive data, never include secret values in metadata. For instance, do not expose tokens, passwords, or credentials as `value`. `readOnly` is not a data-hiding mechanism either; if a client should not know a value, the server must not send it.
 
-## 7. regex và ràng buộc độ dài
+## 7. regex and Length Constraints
 
-`regex` mô tả một biểu thức chính quy có thể dùng để kiểm tra định dạng. `minLength` và `maxLength` mô tả độ dài tối thiểu/tối đa của giá trị chuỗi.
+`regex` describes a regular expression that can be used for format checks. `minLength` and `maxLength` describe minimum and maximum string lengths.
 
 ```json
 {
   "name": "referenceCode",
-  "prompt": "Mã tham chiếu",
+  "prompt": "Reference code",
   "type": "text",
   "required": true,
   "regex": "^[A-Z]{3}-[0-9]{4}$",
@@ -165,18 +165,18 @@ Trong ví dụ, client có thể hiển thị giá trị ban đầu là `3`. Khi
 }
 ```
 
-Client có thể kiểm tra đầu vào trước khi gửi để giảm lỗi tương tác. Tuy nhiên, regex phải được hiểu theo quy ước mà HAL-FORMS và client hỗ trợ; không nên dựa vào hành vi khác nhau giữa các engine regex. Server vẫn phải xác thực cùng quy tắc ở phía backend.
+The client can validate input before submission to reduce interaction errors. However, the regex should follow conventions supported by HAL-FORMS and clients; do not rely on differences across regex engines. The server must still enforce the same rule on the backend.
 
-Trong Spring, các constraint như `@NotBlank`, `@Size` hoặc `@Pattern` có thể cung cấp thông tin validation cho các cơ chế tạo metadata khi cấu hình hỗ trợ tương ứng. Cách các constraint được chuyển thành metadata cụ thể phụ thuộc phiên bản Spring HATEOAS, Jackson và affordance model factory đang dùng. Hãy kiểm tra response HAL-FORMS thực tế thay vì giả định mọi annotation đều được serialize thành cùng một property.
+In Spring, constraints such as `@NotBlank`, `@Size`, or `@Pattern` can supply validation info to metadata-generation mechanisms when configured to support them. Exactly how constraints translate into specific metadata depends on the Spring HATEOAS version, Jackson, and the affordance model factory in use. Inspect the actual HAL-FORMS response instead of assuming every annotation serializes to the exact same property.
 
-## 8. min, max và step
+## 8. min, max, and step
 
-`min`, `max` và `step` cung cấp giới hạn và bước hợp lệ cho giá trị có miền số hoặc control hỗ trợ phạm vi. Ví dụ:
+`min`, `max`, and `step` specify valid bounds and increments for numeric values or range-supporting controls. For example:
 
 ```json
 {
   "name": "quantity",
-  "prompt": "Số lượng",
+  "prompt": "Quantity",
   "type": "number",
   "required": true,
   "min": 1,
@@ -185,65 +185,65 @@ Trong Spring, các constraint như `@NotBlank`, `@Size` hoặc `@Pattern` có th
 }
 ```
 
-Client có thể tạo numeric input với giá trị từ 1 đến 50 và bước tăng 1. Với một số kiểu ngày hoặc thời gian, metadata phạm vi có thể được diễn giải theo quy tắc control tương ứng. Hãy xác nhận khả năng của client trước khi dùng metadata nâng cao.
+The client can build a numeric input with values from 1 to 50 and a step increment of 1. For certain date or time types, range metadata may be interpreted according to the corresponding control's rules. Verify client capabilities before relying on advanced metadata.
 
-Các giới hạn trên giao diện chỉ hỗ trợ trải nghiệm nhập liệu. Server cần kiểm tra lại giá trị trong request body và từ chối dữ liệu vượt ngoài miền hợp lệ.
+UI bounds only assist the input experience. The server needs to re-check values in the request body and reject out-of-range data.
 
-## 9. options và các lựa chọn có sẵn
+## 9. options and Available Choices
 
-Với property dạng lựa chọn, `options` có thể mô tả tập giá trị mà client được phép chọn. Ví dụ options inline:
+For selection properties, `options` can describe the set of values the client is allowed to pick. Inline options example:
 
 ```json
 {
   "name": "shippingMethod",
-  "prompt": "Phương thức giao hàng",
+  "prompt": "Shipping method",
   "type": "select",
   "required": true,
   "options": {
     "inline": [
       {
         "value": "STANDARD",
-        "prompt": "Tiêu chuẩn"
+        "prompt": "Standard"
       },
       {
         "value": "EXPRESS",
-        "prompt": "Hỏa tốc"
+        "prompt": "Express"
       }
     ]
   }
 }
 ```
 
-`value` là giá trị client gửi trong request; `prompt` là nhãn hiển thị. Khi danh sách lựa chọn thay đổi thường xuyên hoặc quá lớn, API có thể cung cấp options qua một link thay vì nhúng toàn bộ danh sách. Client theo link options để tải các lựa chọn theo hợp đồng HAL-FORMS mà nó hỗ trợ.
+`value` is the value the client sends in the request; `prompt` is the display label. When the option list changes frequently or is too large, the API can expose options via a link instead of embedding the entire list. The client follows the options link to load choices according to the HAL-FORMS contract it supports.
 
-Client không nên tự suy luận giá trị gửi đi từ nhãn hiển thị. Nhãn có thể được dịch hoặc thay đổi, còn giá trị cần giữ đúng định danh do server công bố. Server vẫn phải kiểm tra lựa chọn có còn hợp lệ tại thời điểm request hay không.
+Clients should not infer the submitted value from the display label. Labels can be translated or changed, whereas submitted values must match the identifiers published by the server. The server must still verify that the chosen option remains valid at request time.
 
-## 10. multiple, cols và rows
+## 10. multiple, cols, and rows
 
-`multiple` cho biết property có thể nhận nhiều giá trị. Nó hữu ích cho danh sách tag, nhóm vai trò hoặc nhiều lựa chọn trong một trường. `cols` và `rows` có thể gợi ý kích thước vùng nhập văn bản.
+`multiple` indicates that a property can accept multiple values. It is useful for tag lists, role groups, or multi-select fields. `cols` and `rows` can suggest dimensions for a text input area.
 
 ```json
 {
   "name": "tags",
-  "prompt": "Nhãn đơn hàng",
+  "prompt": "Order tags",
   "type": "select",
   "multiple": true,
   "options": {
     "inline": [
-      { "value": "FRAGILE", "prompt": "Dễ vỡ" },
-      { "value": "GIFT", "prompt": "Quà tặng" },
-      { "value": "PRIORITY", "prompt": "Ưu tiên" }
+      { "value": "FRAGILE", "prompt": "Fragile" },
+      { "value": "GIFT", "prompt": "Gift" },
+      { "value": "PRIORITY", "prompt": "Priority" }
     ]
   }
 }
 ```
 
-Với nội dung dài, có thể dùng textarea:
+For longer content, you can use a textarea:
 
 ```json
 {
   "name": "internalNote",
-  "prompt": "Ghi chú nội bộ",
+  "prompt": "Internal note",
   "type": "textarea",
   "cols": 60,
   "rows": 4,
@@ -251,31 +251,31 @@ Với nội dung dài, có thể dùng textarea:
 }
 ```
 
-Client có thể bỏ qua gợi ý kích thước nếu nền tảng không hỗ trợ. Những metadata trình bày không làm thay đổi cấu trúc dữ liệu mà server nhận.
+The client can ignore size hints if the platform does not support them. Presentational metadata does not alter the data structure received by the server.
 
-## 11. templated và giá trị có URI template
+## 11. templated and URI Template Values
 
-Metadata `templated` có thể chỉ ra rằng giá trị property là URI template thay vì một giá trị cố định. Client cần mở rộng template theo quy tắc URI template trước khi sử dụng. Trường hợp này thường hữu ích khi property chứa URI hoặc tham chiếu đến tài nguyên có biến.
+The `templated` metadata can indicate that a property value is a URI template rather than a fixed value. The client must expand the template according to URI template rules before using it. This is useful when a property holds a URI or references a parameterized resource.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```json
 {
   "name": "callbackUri",
-  "prompt": "Địa chỉ callback",
+  "prompt": "Callback address",
   "type": "url",
   "templated": true,
   "value": "https://client.example.test/events/{eventId}"
 }
 ```
 
-Client cần phân biệt URI template với URL cụ thể. Khi nhận dữ liệu URI từ người dùng hoặc một hệ thống bên ngoài, server cần kiểm tra scheme, host và chính sách truy cập phù hợp; không nên tin một URI tùy ý chỉ vì nó xuất hiện trong template.
+The client must distinguish a URI template from a concrete URL. When receiving URI data from a user or external system, the server needs to validate the scheme, host, and appropriate access policies; never trust an arbitrary URI just because it appeared in a template.
 
-## 12. Tạo template properties từ kiểu request trong Spring HATEOAS
+## 12. Generating Template properties from Request Types in Spring HATEOAS
 
-Spring HATEOAS tạo affordance từ handler controller. Khi handler nhận một request body có kiểu cụ thể, affordance model factory có thể phân tích kiểu đó và các metadata được hỗ trợ để mô tả properties trong HAL-FORMS.
+Spring HATEOAS builds affordances from controller handlers. When a handler accepts a typed request body, the affordance model factory can inspect that type and supported metadata to describe properties in HAL-FORMS.
 
-Ví dụ request DTO:
+Example request DTO:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
@@ -284,7 +284,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 
 public record UpdateOrderRequest(
-        @JsonPropertyDescription("Ghi chú hiển thị cho nhân viên giao hàng")
+        @JsonPropertyDescription("Note displayed to the delivery courier")
         @Size(max = 300)
         String note,
 
@@ -293,7 +293,7 @@ public record UpdateOrderRequest(
 }
 ```
 
-Controller khai báo handler nhận DTO:
+Controller declaring the handler accepting the DTO:
 
 ```java
 import java.util.UUID;
@@ -313,7 +313,7 @@ ResponseEntity<Void> update(
 }
 ```
 
-Assembler gắn affordance cập nhật vào self link:
+Assembler attaching the update affordance to the self link:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -332,25 +332,25 @@ Link self = linkTo(methodOn(OrderController.class)
 return EntityModel.of(OrderRepresentation.from(order), self);
 ```
 
-Khi response được serialize theo HAL-FORMS, metadata của `UpdateOrderRequest` có thể được dùng để tạo các template properties tương ứng. `@JsonPropertyDescription` cung cấp mô tả cho property trong Jackson metadata; các validation annotation cung cấp ràng buộc cho cơ chế introspection nếu affordance model factory được cấu hình để đọc chúng. Tên property, prompt và constraint được serialize cụ thể thế nào cần được xác nhận theo phiên bản và cấu hình của ứng dụng. Chỉ thêm constraint phù hợp với quy tắc nghiệp vụ, không thêm annotation chỉ để làm form trông có vẻ bắt buộc.
+When the response is serialized as HAL-FORMS, metadata from `UpdateOrderRequest` can be used to generate the corresponding template properties. `@JsonPropertyDescription` supplies a property description in Jackson metadata; validation annotations supply constraints for introspection if the affordance model factory is configured to read them. Exactly how property names, prompts, and constraints are serialized should be verified against your application's version and configuration. Only add constraints that match business rules; do not add annotations solely to make a form look required.
 
-## 13. Phân biệt template properties với query parameters
+## 13. Distinguishing Template properties from Query Parameters
 
-Template properties thường mô tả dữ liệu đầu vào của thao tác, đặc biệt là request body. Query parameter cũng có thể là một phần của URI hoặc mapping, nhưng không nên mặc định mọi tham số của handler đều trở thành một property trong `properties`.
+Template properties typically describe input data for an action, especially the request body. Query parameters can also be part of a URI or mapping, but you should not assume every handler parameter becomes a property in `properties`.
 
-Ví dụ handler có `@RequestParam` để lọc collection có thể tạo URI template hoặc link tìm kiếm với tham số query. Một handler có `@RequestBody UpdateOrderRequest` mô tả payload cập nhật; các trường của DTO là ứng viên tự nhiên cho template properties.
+For example, a handler with `@RequestParam` to filter a collection can produce a URI template or a search link with query parameters. A handler with `@RequestBody UpdateOrderRequest` describes an update payload; the DTO's fields are natural candidates for template properties.
 
-Khi thiết kế API, hãy phân biệt:
+When designing an API, distinguish:
 
-- Path variable xác định resource trong URI, ví dụ `id`.
-- Query parameter thay đổi cách chọn hoặc lọc kết quả, ví dụ `status` hoặc `page`.
-- Template property mô tả một giá trị đầu vào của affordance, ví dụ `note` hoặc `priority`.
+- Path variables identify a resource in the URI, such as `id`.
+- Query parameters alter how results are selected or filtered, such as `status` or `page`.
+- Template properties describe an input value for an affordance, such as `note` or `priority`.
 
-Client phải gửi mỗi giá trị vào đúng vị trí mà template và hợp đồng HTTP mô tả. Không đưa path variable vào JSON body chỉ vì nó xuất hiện trong chữ ký handler.
+The client must send each value in the exact place described by the template and HTTP contract. Do not put a path variable into the JSON body just because it appears in the handler signature.
 
-## 14. Kiểm thử template properties
+## 14. Testing Template properties
 
-Kiểm thử nên xác nhận template xuất hiện với đúng HTTP method và các metadata quan trọng. Với Spring MVC và `MockMvc`, có thể yêu cầu HAL-FORMS:
+Tests should verify that templates appear with the expected HTTP method and key metadata. With Spring MVC and `MockMvc`, you can request HAL-FORMS:
 
 ```java
 import java.util.UUID;
@@ -391,48 +391,48 @@ class OrderTemplatePropertiesTest {
 }
 ```
 
-`draftOrderId` là fixture hoặc dữ liệu test cần chuẩn bị. Tên template và đường dẫn JSONPath cần khớp response thực tế của ứng dụng. Nếu affordance model factory không phát ra metadata constraint như mong đợi, hãy kiểm tra cấu hình Jackson, validation và media type trước khi kết luận serializer bị lỗi.
+`draftOrderId` is a fixture or test record that needs to be prepared. Template names and JSONPath expressions must match the application's actual response. If the affordance model factory does not emit expected constraint metadata, check Jackson, validation, and media type configuration before assuming a serializer bug.
 
-Nên kiểm tra thêm:
+You should also verify:
 
-- `name` khớp tên trường trong request payload.
-- `prompt` có nội dung phù hợp cho client hiển thị.
-- `required` và `readOnly` phản ánh đúng quy tắc đầu vào.
-- `type` phù hợp với dữ liệu và control dự kiến.
-- `value` không làm lộ thông tin nhạy cảm.
-- `min`, `max`, `step`, `minLength`, `maxLength` phản ánh đúng ràng buộc.
-- `options` chứa đúng giá trị và nhãn, hoặc link options hợp lệ.
-- HAL-FORMS chỉ được trả khi client yêu cầu media type tương ứng.
-- Server vẫn từ chối payload vi phạm validation dù client bỏ qua metadata.
+- `name` matches the field name in the request payload.
+- `prompt` has appropriate text for client display.
+- `required` and `readOnly` accurately reflect input rules.
+- `type` fits the expected data and control.
+- `value` does not leak sensitive information.
+- `min`, `max`, `step`, `minLength`, `maxLength` accurately reflect constraints.
+- `options` contains the right values and labels, or a valid options link.
+- HAL-FORMS is only returned when the client requests the matching media type.
+- The server still rejects payloads violating validation even when a client ignores metadata.
 
-## 15. Lỗi thường gặp
+## 15. Common Pitfalls
 
-**Nhầm `name` với `prompt`:** `name` là key dữ liệu, `prompt` là nhãn hiển thị. Client dùng `name` để tạo payload.
+**Confusing `name` with `prompt`:** `name` is the data key, `prompt` is the display label. The client uses `name` to build the payload.
 
-**Cho rằng mọi metadata đều bắt buộc:** nhiều trường là tùy chọn. Client cần fallback khi không có `prompt`, `type` hoặc `value`.
+**Assuming all metadata is mandatory:** many fields are optional. Clients need fallbacks when `prompt`, `type`, or `value` is absent.
 
-**Coi `required` và `readOnly` là bảo mật:** client có thể bỏ qua metadata. Server phải xác thực và phân quyền độc lập.
+**Treating `required` and `readOnly` as security:** clients can ignore metadata. The server must authenticate and authorize independently.
 
-**Dùng nhãn option làm giá trị gửi đi:** nhãn có thể được dịch. Gửi `value` do server công bố.
+**Using an option label as the submitted value:** labels can be localized. Submit the `value` published by the server.
 
-**Đưa thông tin bí mật vào `value`:** response được gửi đến client. Không serialize token, password hoặc secret vào template.
+**Putting secrets into `value`:** responses are sent to the client. Never serialize tokens, passwords, or secrets into templates.
 
-**Giả định mọi annotation tự động thành property metadata:** việc introspection phụ thuộc phiên bản và affordance model factory. Hãy kiểm tra response HAL-FORMS thực tế.
+**Assuming every annotation automatically becomes property metadata:** introspection depends on the version and affordance model factory. Inspect the actual HAL-FORMS response.
 
-**Nhầm request body property với query parameter:** mỗi loại dữ liệu thuộc vị trí khác nhau trong HTTP request. Theo metadata và hợp đồng của thao tác.
+**Confusing request body properties with query parameters:** each kind of data belongs in a different part of the HTTP request. Follow the template metadata and action contract.
 
-## 16. Checklist thiết kế template properties
+## 16. Template properties Design Checklist
 
-- Mỗi property có `name` ổn định và khớp payload mà server nhận.
-- Dùng `prompt` làm nhãn thân thiện, không dùng làm key JSON.
-- Đặt `required` và `readOnly` theo quy tắc thực tế.
-- Chọn `type` phù hợp với dữ liệu và khả năng của client.
-- Chỉ cung cấp `value` khi đó là giá trị an toàn để công bố.
-- Mô tả ràng buộc bằng `regex`, `min`, `max`, `step`, `minLength` hoặc `maxLength` khi phù hợp.
-- Dùng `options` cho lựa chọn cố định hoặc liên kết options cho danh sách động.
-- Kiểm tra cách Jackson và validation metadata được chuyển thành HAL-FORMS.
-- Phân biệt property của request body với path variable và query parameter.
-- Kiểm thử template theo media type, trạng thái resource và quyền người gọi.
-- Luôn xác thực request ở server, kể cả khi client đã kiểm tra theo template.
+- Every property has a stable `name` matching the payload the server accepts.
+- Use `prompt` as a friendly label, never as a JSON key.
+- Set `required` and `readOnly` according to actual rules.
+- Choose `type` appropriate to the data and client capabilities.
+- Only supply `value` when it is safe to expose.
+- Describe constraints using `regex`, `min`, `max`, `step`, `minLength`, or `maxLength` when applicable.
+- Use `options` for fixed choices or an options link for dynamic lists.
+- Verify how Jackson and validation metadata are converted into HAL-FORMS.
+- Distinguish request body properties from path variables and query parameters.
+- Test templates across media types, resource states, and caller permissions.
+- Always validate requests on the server, even when the client already checked against the template.
 
-Template properties biến cấu trúc đầu vào của một affordance thành metadata mà client có thể đọc và dùng để dựng giao diện. Khi `name`, `prompt`, kiểu dữ liệu, giá trị và ràng buộc được công bố rõ ràng, client có thể tạo request phù hợp với thao tác mà server hỗ trợ; Spring HATEOAS kết nối metadata đó với handler, còn server vẫn chịu trách nhiệm xác thực và thực thi quy tắc nghiệp vụ.
+Template properties turn an affordance's input structure into metadata that clients can read and use to build interfaces. When `name`, `prompt`, data types, values, and constraints are published clearly, clients can construct requests aligned with server-supported actions; Spring HATEOAS connects that metadata to handlers, while the server remains responsible for validating and enforcing business rules.

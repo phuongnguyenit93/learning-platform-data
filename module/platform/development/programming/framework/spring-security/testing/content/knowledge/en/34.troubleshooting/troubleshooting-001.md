@@ -1,8 +1,8 @@
-# @WithMockUser không có tác dụng vì test listener hoặc context chưa được nạp
+# @WithMockUser Has No Effect Because the Test Listener or Context Was Not Loaded
 
-## 1. Hiện tượng: đã khai báo @WithMockUser nhưng request vẫn bị từ chối
+## 1. Symptom: @WithMockUser Is Declared, Yet Requests Are Still Rejected
 
-Bạn muốn kiểm tra endpoint `GET /api/me` chỉ dành cho người dùng đã đăng nhập. Bài test trông hợp lý:
+You want to test a `GET /api/me` endpoint that is only accessible to logged-in users. The test looks reasonable:
 
 ```java
 @Test
@@ -14,32 +14,32 @@ void meReturnsAlice() throws Exception {
 }
 ```
 
-Tuy nhiên, một trong các triệu chứng sau xuất hiện:
+However, one of the following symptoms appears:
 
-- Request vẫn trả **401 Unauthorized** như anonymous.
-- Request trả **403 Forbidden**, hoặc redirect **302** đến trang login thay vì 200.
-- Controller đọc `Authentication` hoặc `@AuthenticationPrincipal` nhận giá trị `null`.
-- Test gọi service có `@PreAuthorize` nhưng không nhận đúng Authentication, hoặc annotation không hề chặn lời gọi.
-- Test WebFlux trả `Mono.empty()` khi đọc `ReactiveSecurityContextHolder.getContext()`.
-- Một test hoạt động trên máy cục bộ nhưng thất bại trong CI hoặc khi chạy riêng.
+- The request still returns **401 Unauthorized** as if anonymous.
+- The request returns **403 Forbidden**, or redirects with **302** to the login page instead of 200.
+- The controller reading `Authentication` or `@AuthenticationPrincipal` receives `null`.
+- A test calling a service with `@PreAuthorize` does not receive the right Authentication, or the annotation never blocks the call.
+- A WebFlux test returns `Mono.empty()` when reading `ReactiveSecurityContextHolder.getContext()`.
+- A test passes locally but fails in CI or when run in isolation.
 
-Nguyên nhân có thể là **Spring TestContext/`WithSecurityContextTestExecutionListener` chưa chạy**, **hạ tầng HTTP test chưa tích hợp Spring Security**, hoặc **test đang gọi code ngoài Spring container/proxy**. Các hiện tượng trên cũng có thể bắt nguồn từ cấu hình authentication khác hoặc policy thật; không được khẳng định thiếu listener chỉ dựa vào mã trạng thái.
+The cause may be that **Spring TestContext / `WithSecurityContextTestExecutionListener` did not run**, **the HTTP test infrastructure does not integrate Spring Security**, or **the test is calling code outside the Spring container/proxy**. These symptoms can also stem from other authentication configurations or actual policies; do not conclude a missing listener solely from the status code.
 
-Đây là bài thuộc chương **Chẩn đoán sự cố** của module **SPRING_SECURITY_TESTING**. Module tập trung kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trong Servlet/MockMvc và Reactive/WebTestClient; ngoài `@WithMockUser` còn có SecurityContext, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối. Bài này đào sâu vào **cách làm cho test annotation thực sự tham gia vào execution context**, rồi xác nhận đúng security behavior thay vì chỉ làm test “xanh”.
+This lesson belongs to the **Troubleshooting** chapter of the **SPRING_SECURITY_TESTING** module. The module focuses on verifying authentication, authorization, and HTTP protection using `spring-security-test` in Servlet/MockMvc and Reactive/WebTestClient; in addition to `@WithMockUser`, it covers SecurityContext, mocked JWT/OAuth2/OIDC, and allowed or denied cases. This lesson dives into **how to make test annotations actually participate in the execution context**, and then verify the right security behavior rather than merely making a test "green."
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả vai trò của `@WithMockUser`, `SpringExtension`, Spring TestContext và security test listener.
-2. Kiểm tra xem annotation có tạo `Authentication` trong test hay chưa.
-3. Gắn đúng SecurityFilterChain vào MockMvc; không nhầm `standaloneSetup` với `webAppContextSetup`.
-4. Phân biệt `@SpringBootTest`, `@WebMvcTest` và việc thiếu `@AutoConfigureMockMvc`/security configuration.
-5. Chẩn đoán `@PreAuthorize` không hoạt động vì thiếu `@EnableMethodSecurity` hoặc proxy.
-6. Cấu hình tương ứng cho Reactive với `ReactorContextTestExecutionListener` và `WebTestClient`.
-7. Xây dựng ma trận 200/401/403, log an toàn và quy trình sửa lỗi có thể lặp lại trong CI.
+1. Describe the roles of `@WithMockUser`, `SpringExtension`, Spring TestContext, and security test listeners.
+2. Verify whether the annotation has created an `Authentication` in the test.
+3. Attach the proper SecurityFilterChain to MockMvc; avoid confusing `standaloneSetup` with `webAppContextSetup`.
+4. Distinguish `@SpringBootTest`, `@WebMvcTest`, and missing `@AutoConfigureMockMvc`/security configuration.
+5. Diagnose `@PreAuthorize` not working due to missing `@EnableMethodSecurity` or proxy.
+6. Configure the corresponding setup for Reactive with `ReactorContextTestExecutionListener` and `WebTestClient`.
+7. Build a 200/401/403 matrix, safe logging, and a repeatable troubleshooting workflow in CI.
 
-## 2. @WithMockUser thực chất làm gì?
+## 2. What Does @WithMockUser Actually Do?
 
-`@WithMockUser` là annotation thuộc `spring-security-test`. Nó yêu cầu Spring Security Test **tạo một Authentication giả** có username và tập authorities/roles được chỉ định. Nó không tự gọi login endpoint, không xác minh mật khẩu và không phát JWT thật.
+`@WithMockUser` is an annotation from `spring-security-test`. It instructs Spring Security Test to **create a mock Authentication** with the specified username and set of authorities/roles. It does not call a login endpoint, verify a password, or issue a real JWT.
 
 ```java
 import org.springframework.security.test.context.support.WithMockUser;
@@ -47,65 +47,65 @@ import org.springframework.security.test.context.support.WithMockUser;
 @Test
 @WithMockUser(username = "alice", roles = {"USER", "REPORT_READER"})
 void example() {
-    // Cần hạ tầng Spring TestContext và security listeners.
+    // Requires Spring TestContext infrastructure and security listeners.
 }
 ```
 
-Mặc định, với `roles = "USER"`, Authentication có authority `ROLE_USER`. Nếu security rule dùng `hasAuthority("SCOPE_reports.read")`, `@WithMockUser(roles = "USER")` **không** đáp ứng rule ấy; nên dùng `authorities = "SCOPE_reports.read"` cho kịch bản cần authority tương ứng.
+By default, with `roles = "USER"`, the Authentication has the authority `ROLE_USER`. If a security rule uses `hasAuthority("SCOPE_reports.read")`, `@WithMockUser(roles = "USER")` does **not** satisfy that rule; use `authorities = "SCOPE_reports.read"` for scenarios requiring the corresponding authority.
 
-### 2.1. Những điều annotation không tự làm
+### 2.1. What the Annotation Does Not Do on Its Own
 
-| Việc mong đợi | `@WithMockUser` có tự làm không? | Cần thành phần gì? |
+| Expected behavior | Does `@WithMockUser` do it itself? | What component is needed? |
 | --- | --- | --- |
-| Cung cấp username/roles cho Spring Security Test | **Có**, nếu listener chạy | Spring TestContext và `WithSecurityContextTestExecutionListener` |
-| Khởi động Spring ApplicationContext | **Không** | `@SpringBootTest`, `@WebMvcTest`, `@SpringJUnitConfig`… |
-| Tích hợp SecurityFilterChain vào MockMvc tùy chỉnh | **Không** | `springSecurity()` hoặc MockMvc được auto-configured đúng |
-| Xác minh password với `UserDetailsService` | **Không** | HTTP Basic/form login qua authentication filter thực |
-| Xác minh JWT signature/issuer/audience | **Không** | Resource server decoder và raw bearer token |
-| Tạo principal kiểu `Jwt`/`OidcUser` | **Không** | `jwt()`/`mockJwt()` hoặc `oidcLogin()`/`mockOidcLogin()` |
-| Kích hoạt method security proxy | **Không** | `@EnableMethodSecurity`/`@EnableReactiveMethodSecurity` và Spring bean |
-| Bảo đảm request đi qua WebFilter Reactive | **Không** | `WebTestClient` và `springSecurity()` đúng stack |
+| Provide username/roles for Spring Security Test | **Yes**, if the listener runs | Spring TestContext and `WithSecurityContextTestExecutionListener` |
+| Start the Spring ApplicationContext | **No** | `@SpringBootTest`, `@WebMvcTest`, `@SpringJUnitConfig`… |
+| Integrate SecurityFilterChain into a custom MockMvc | **No** | `springSecurity()` or properly auto-configured MockMvc |
+| Verify password with `UserDetailsService` | **No** | HTTP Basic/form login through a real authentication filter |
+| Verify JWT signature/issuer/audience | **No** | Resource server decoder and a raw bearer token |
+| Create a principal of type `Jwt`/`OidcUser` | **No** | `jwt()`/`mockJwt()` or `oidcLogin()`/`mockOidcLogin()` |
+| Enable method security proxy | **No** | `@EnableMethodSecurity`/`@EnableReactiveMethodSecurity` and a Spring bean |
+| Ensure requests go through Reactive WebFilters | **No** | `WebTestClient` and `springSecurity()` for the right stack |
 
-Vì vậy không nên xem `@WithMockUser` như một lời gọi “đăng nhập người dùng” độc lập với Spring test infrastructure.
+Therefore, do not treat `@WithMockUser` as a "log the user in" call independent of the Spring test infrastructure.
 
-## 3. Đường đi từ annotation tới HTTP request
+## 3. Path from Annotation to HTTP Request
 
-### 3.1. Trên Servlet/MockMvc
+### 3.1. On Servlet/MockMvc
 
 ```mermaid
 flowchart TD
-    A["JUnit Jupiter thực thi @Test"] --> B["SpringExtension / Spring TestContext"]
+    A["JUnit Jupiter executes @Test"] --> B["SpringExtension / Spring TestContext"]
     B --> C["WithSecurityContextTestExecutionListener"]
-    C --> D["Đọc @WithMockUser và tạo SecurityContext"]
+    C --> D["Reads @WithMockUser and creates SecurityContext"]
     D --> E["TestSecurityContextHolder / SecurityContextHolder"]
-    E --> F["MockMvc tích hợp springSecurity()"]
+    E --> F["MockMvc integrated with springSecurity()"]
     F --> G["FilterChainProxy / SecurityFilterChain"]
-    G --> H["Controller hoặc method-security proxy"]
+    G --> H["Controller or method-security proxy"]
     H --> I["Assertion 200 / 401 / 403"]
-    X["Chỉ JUnit + annotation, thiếu TestContext"] -. "Không đến bước C" .-> C
-    Y["MockMvc standalone, thiếu security integration"] -. "Đứt ở bước F/G" .-> F
+    X["Plain JUnit + annotation, missing TestContext"] -. "Does not reach step C" .-> C
+    Y["MockMvc standalone, missing security integration"] -. "Breaks at step F/G" .-> F
 ```
 
-Đây là mô hình logic. `WithSecurityContextTestExecutionListener` thiết lập SecurityContext ở giai đoạn thích hợp của lifecycle test; `spring-security-test` còn cung cấp các request post-processors để tích hợp vào MockMvc. Nếu thiếu một mắt xích, annotation có thể có tác dụng **trong thân test** nhưng không truyền vào **request** được gửi qua MockMvc.
+This is the logical model. `WithSecurityContextTestExecutionListener` sets up the SecurityContext at the appropriate stage of the test lifecycle; `spring-security-test` also provides request post-processors to integrate with MockMvc. If one link is missing, the annotation may take effect **in the test body** without propagating into the **request** sent through MockMvc.
 
-### 3.2. Trên Reactive/WebFlux
+### 3.2. On Reactive/WebFlux
 
 ```mermaid
 flowchart TD
     A["JUnit + Spring TestContext"] --> B["WithSecurityContextTestExecutionListener"]
-    B --> C["Authentication của @WithMockUser"]
+    B --> C["Authentication from @WithMockUser"]
     C --> D["ReactorContextTestExecutionListener"]
-    D --> E["Reactor Context của publisher"]
+    D --> E["Publisher's Reactor Context"]
     E --> F["Reactive method security / WebFlux security"]
-    F --> G["StepVerifier hoặc WebTestClient"]
-    P["Thiếu Reactor listener / thiếu springSecurity()"] -. "Không truyền context đúng" .-> E
+    F --> G["StepVerifier or WebTestClient"]
+    P["Missing Reactor listener / missing springSecurity()"] -. "Context not propagated properly" .-> E
 ```
 
-Servlet thường truy cập Authentication qua `SecurityContextHolder` trên luồng xử lý, trong khi Reactive security dùng `ReactiveSecurityContextHolder` và **Reactor Context**. Cùng một annotation nhưng hạ tầng test và điểm quan sát khác nhau.
+Servlet typically accesses Authentication via `SecurityContextHolder` on the processing thread, whereas Reactive security uses `ReactiveSecurityContextHolder` and **Reactor Context**. The annotation is the same, but the test infrastructure and observation points differ.
 
-## 4. Bước đầu tiên: có Spring TestContext hay chỉ có JUnit?
+## 4. First Step: Is Spring TestContext Present, or Only JUnit?
 
-Một test sau **chưa được tích hợp Spring TestContext**, dù có dependency `spring-security-test`:
+The following test **is not integrated with Spring TestContext**, even if `spring-security-test` is on the classpath:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -116,14 +116,14 @@ class PlainJunitTest {
     @Test
     @WithMockUser(username = "alice")
     void thisAnnotationAloneDoesNotStartSpringTestContext() {
-        // Không có SpringExtension/@SpringJUnitConfig/@SpringBootTest.
+        // No SpringExtension/@SpringJUnitConfig/@SpringBootTest.
     }
 }
 ```
 
-JUnit Jupiter chỉ thấy một annotation Java; nó không tự biết phải tạo SecurityContext bằng factory của Spring Security. Để listener chạy, test phải được thực thi bởi **Spring TestContext Framework**.
+JUnit Jupiter only sees a Java annotation; it does not know on its own to create a SecurityContext using Spring Security's factory. For the listener to run, the test must be executed by the **Spring TestContext Framework**.
 
-Các cách phổ biến:
+Common setups:
 
 ```java
 // Spring Boot integration test:
@@ -134,21 +134,21 @@ class FullContextTest { }
 @WebMvcTest(controllers = IdentityController.class)
 class MvcSliceTest { }
 
-// Spring Test không dùng Boot:
+// Spring Test without Boot:
 @SpringJUnitConfig(classes = MethodSecurityConfig.class)
 class MethodSecurityTest { }
 
-// Dạng khai báo tường minh:
+// Explicit declaration form:
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(classes = MethodSecurityConfig.class)
 class AnotherMethodSecurityTest { }
 ```
 
-Các annotation này **không thay thế hoàn toàn nhau**: `@WebMvcTest` chỉ nạp một test slice, `@SpringBootTest` nạp application context rộng hơn, còn `@SpringJUnitConfig` có thể dùng context tối thiểu cho service. Với Boot, `@SpringBootTest` và `@WebMvcTest` tích hợp `SpringExtension` theo cơ chế meta-annotation.
+These annotations are **not completely interchangeable**: `@WebMvcTest` only loads a test slice, `@SpringBootTest` loads a broader application context, and `@SpringJUnitConfig` can use a minimal context for a service. With Boot, `@SpringBootTest` and `@WebMvcTest` include `SpringExtension` as a meta-annotation.
 
-### 4.1. Đưa đúng dependency vào test classpath
+### 4.1. Put the Right Dependencies on the Test Classpath
 
-Với Spring Boot 3.x:
+With Spring Boot 3.x:
 
 ```groovy
 dependencies {
@@ -164,17 +164,17 @@ tasks.named('test') {
 }
 ```
 
-`spring-boot-starter-test` cung cấp Spring Test/JUnit; `spring-security-test` cung cấp `@WithMockUser`, listener và các security test configurers. Các bản Spring Boot 4.x có cấu trúc test starter/package auto-configuration khác; dùng các dependency và import tương thích đúng BOM thay vì trộn mẫu Boot 3/4.
+`spring-boot-starter-test` provides Spring Test/JUnit; `spring-security-test` provides `@WithMockUser`, listeners, and security test configurers. Spring Boot 4.x versions have different test starter/auto-configuration package structures; use dependencies and imports compatible with the right BOM instead of mixing Boot 3/4 examples.
 
-**Đừng suy luận “import @WithMockUser biên dịch được” nghĩa là listener đã chạy.** Một annotation có thể nằm trên classpath nhưng không có extension nào xử lý nó.
+**Do not assume "importing `@WithMockUser` compiles" means the listener ran.** An annotation can exist on the classpath without any extension processing it.
 
-## 5. Kiểm tra WithSecurityContextTestExecutionListener có tham gia không
+## 5. Check Whether WithSecurityContextTestExecutionListener Participates
 
-`WithSecurityContextTestExecutionListener` là thành phần của `spring-security-test` đọc annotation như `@WithMockUser`/`@WithUserDetails` hoặc annotation dùng `@WithSecurityContext` và tạo SecurityContext cho test.
+`WithSecurityContextTestExecutionListener` is the component in `spring-security-test` that reads annotations such as `@WithMockUser`/`@WithUserDetails` or annotations using `@WithSecurityContext` and creates the SecurityContext for the test.
 
-Trong Spring TestContext thông thường, listener này có thể được đăng ký qua cơ chế tự động từ classpath. Tuy nhiên, nếu dự án tự thay danh sách listeners, vô tình bỏ listener mặc định hoặc dùng test runner/extension không đúng, annotation có thể không còn được xử lý.
+In a typical Spring TestContext setup, this listener may be registered automatically from the classpath. However, if a project overrides the listener list, accidentally drops default listeners, or uses the wrong test runner/extension, the annotation may no longer be processed.
 
-### 5.1. Tình huống dễ làm mất listener
+### 5.1. Situations That Easily Drop the Listener
 
 ```java
 @SpringJUnitConfig(classes = MethodSecurityConfig.class)
@@ -182,13 +182,13 @@ Trong Spring TestContext thông thường, listener này có thể được đă
     listeners = {MyCustomTestExecutionListener.class},
     mergeMode = TestExecutionListeners.MergeMode.REPLACE_DEFAULTS)
 class BrokenListenerSetup {
-    // Dễ loại bỏ các listeners khác, gồm security listener cần thiết.
+    // Easily removes other listeners, including the required security listener.
 }
 ```
 
-Khi `REPLACE_DEFAULTS` được dùng, danh sách tường minh thay thế bộ listeners mặc định; nếu không có `WithSecurityContextTestExecutionListener` trong danh sách cuối cùng, `@WithMockUser` không tạo context như mong đợi.
+When `REPLACE_DEFAULTS` is used, the explicit list replaces the default listeners; if `WithSecurityContextTestExecutionListener` is not in the final list, `@WithMockUser` does not create the context as expected.
 
-**Cách sửa ưu tiên:** merge listener riêng của dự án với defaults:
+**Preferred fix:** merge your project's custom listener with defaults:
 
 ```java
 @SpringJUnitConfig(classes = MethodSecurityConfig.class)
@@ -199,7 +199,7 @@ class FixedListenerSetup {
 }
 ```
 
-Nếu ứng dụng có hạ tầng đặc biệt và cần khai báo tường minh security listener:
+If the application has special infrastructure and needs to explicitly declare the security listener:
 
 ```java
 import org.springframework.security.test.context.support
@@ -213,11 +213,11 @@ class ExplicitSecurityListenerTest {
 }
 ```
 
-Không nhất thiết copy khai báo này vào mọi class. Hãy xác định **danh sách listener thực sự hiệu lực** trước; đăng ký trùng lặp không làm bộ test an toàn hơn.
+You do not need to copy this declaration into every class. Determine the **effective listener list** first; duplicate registration does not make the test suite safer.
 
-### 5.2. Một probe đơn giản để tách lỗi listener khỏi lỗi HTTP
+### 5.2. A Simple Probe to Separate Listener Issues from HTTP Issues
 
-Trong Servlet test được Spring quản lý:
+In a Spring-managed Servlet test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -238,21 +238,21 @@ void securityContextIsPreparedForTestMethod() {
 }
 ```
 
-Đây là **test chẩn đoán trong test thread**, chưa chứng minh HTTP request có user. Nếu nó thất bại, kiểm tra SpringExtension/TestContext/listener và thời điểm thiết lập context; nếu nó PASS nhưng `mvc.perform(...)` vẫn anonymous, chuyển sang kiểm tra **MockMvc setup** ở mục 7.
+This is a **diagnostic probe in the test thread**; it does not yet prove the HTTP request has the user. If it fails, check SpringExtension/TestContext/listener and context setup timing; if it PASSES yet `mvc.perform(...)` is still anonymous, move on to inspecting the **MockMvc setup** in section 7.
 
-## 6. Thời điểm thiết lập context: setupBefore và @BeforeEach
+## 6. Context Setup Timing: setupBefore and @BeforeEach
 
-`@WithMockUser` hỗ trợ thuộc tính `setupBefore`. Mặc định, Spring Security Test thường chuẩn bị context ở sự kiện `beforeTestMethod`, trước callback `@BeforeEach` của JUnit Jupiter.
+`@WithMockUser` supports the `setupBefore` attribute. By default, Spring Security Test typically prepares the context at the `beforeTestMethod` event, before JUnit Jupiter's `@BeforeEach` callback.
 
 ```java
 @Test
 @WithMockUser(username = "alice")
 void standardTiming() {
-    // Context thường được thiết lập trước @BeforeEach.
+    // Context is typically set up before @BeforeEach.
 }
 ```
 
-Nếu thay:
+If changed to:
 
 ```java
 import org.springframework.security.test.context.support.TestExecutionEvent;
@@ -262,26 +262,26 @@ import org.springframework.security.test.context.support.TestExecutionEvent;
     username = "alice",
     setupBefore = TestExecutionEvent.TEST_EXECUTION)
 void laterTiming() {
-    // Context được thiết lập ngay trước thân test,
-    // sau khi @BeforeEach đã chạy.
+    // Context is set up right before the test body,
+    // after @BeforeEach has already run.
 }
 ```
 
-thì một `@BeforeEach` đọc `SecurityContextHolder` sẽ **chưa thấy** Authentication mà annotation này sẽ tạo cho thân test. Không kết luận listener không chạy chỉ từ log của setup method.
+then a `@BeforeEach` reading `SecurityContextHolder` will **not yet see** the Authentication that this annotation will create for the test body. Do not conclude the listener failed to run solely from setup method logs.
 
-**Cách xử lý:** nếu `@BeforeEach` thật sự cần Authentication đã được tạo, dùng timing mặc định hoặc chuyển phần kiểm tra sang thân test. Tránh tùy tiện tự thiết lập user ở `@BeforeEach` rồi ghi đè danh tính mà annotation sẽ cung cấp.
+**How to handle:** if `@BeforeEach` genuinely needs the created Authentication, use the default timing or move the check into the test body. Avoid arbitrarily setting a user in `@BeforeEach` and overwriting the identity that the annotation provides.
 
-### 6.1. Trạng thái cũ cũng có thể gây hiểu nhầm
+### 6.1. Stale State Can Also Mislead
 
-Nếu một test tự gọi `SecurityContextHolder.setContext(...)`, giữ `MockHttpSession` ở static field, hoặc reuse WebTestClient đã mutate với user khác, kết quả có thể phụ thuộc thứ tự chạy.
+If a test manually calls `SecurityContextHolder.setContext(...)`, keeps a `MockHttpSession` in a static field, or reuses a WebTestClient mutated with another user, results can become order-dependent.
 
-Tách fixture theo từng test, để Spring Security Test listeners dọn context, và chủ động cleanup mọi session/cookie/cache do test tự tạo. Đừng dùng `@TestMethodOrder` để che việc test B cần state từ test A.
+Isolate fixtures per test, let Spring Security Test listeners clean up the context, and proactively clean up any sessions/cookies/caches created manually by tests. Do not use `@TestMethodOrder` to hide the fact that test B depends on state from test A.
 
-## 7. Trường hợp phổ biến: @WithMockUser có tác dụng trong test nhưng không tới MockMvc
+## 7. Common Case: @WithMockUser Works in the Test Body but Does Not Reach MockMvc
 
-Một lỗi khác với thiếu listener: TestContext đã tạo user, nhưng MockMvc được dựng bằng hạ tầng **không gắn Spring Security**.
+A different failure mode from a missing listener: TestContext created the user, yet MockMvc was built with infrastructure **not wired with Spring Security**.
 
-### 7.1. MockMvc standaloneSetup không tự nạp filter chain của ứng dụng
+### 7.1. MockMvc standaloneSetup Does Not Load the Application Filter Chain
 
 ```java
 MockMvc mvc = MockMvcBuilders
@@ -289,11 +289,11 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ```
 
-`standaloneSetup` dùng để kiểm tra controller riêng, không tự tạo toàn bộ `WebApplicationContext` hoặc `FilterChainProxy`. Kể cả test có `@WithMockUser`, đây **chưa phải** một bài kiểm tra HTTP security có ý nghĩa. Một endpoint có thể trả 200 khi anonymous vì không có filter; hoặc controller không thấy principal đúng do setup chưa hỗ trợ các thành phần liên quan.
+`standaloneSetup` is meant for testing a controller in isolation; it does not build a full `WebApplicationContext` or `FilterChainProxy`. Even if the test has `@WithMockUser`, this is **not yet** a meaningful HTTP security test. An endpoint may return 200 when anonymous because there is no filter; or the controller may fail to see the right principal because the setup does not support the related components.
 
-**Chọn đúng công cụ:** test controller thuần thì tạo principal/mock theo nhu cầu của controller, nhưng đừng tuyên bố filter chain đã chạy. Muốn kiểm chứng Spring Security, dùng WebApplicationContext và security configurer như sau.
+**Pick the right tool:** for pure controller tests, supply the principal/mocks the controller needs, without claiming the filter chain ran. To verify Spring Security, use WebApplicationContext and the security configurer as shown below.
 
-### 7.2. Cấu hình thủ công đúng với webAppContextSetup
+### 7.2. Proper Manual Configuration with webAppContextSetup
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -318,13 +318,13 @@ class MvcSecurityTest {
 }
 ```
 
-Đoạn trên là **phần setup của một class Spring MVC test**, cần được đặt trong `@SpringBootTest`/`@SpringJUnitWebConfig` hoặc cấu hình TestContext có `WebApplicationContext` thật. `springSecurity()` tích hợp Spring Security test vào MockMvc, gồm filter chain và cách đưa SecurityContext do test chuẩn bị vào mock request.
+The snippet above is the **setup portion of a Spring MVC test class**, which must reside inside `@SpringBootTest`/`@SpringJUnitWebConfig` or a TestContext configuration with a real `WebApplicationContext`. `springSecurity()` integrates Spring Security testing into MockMvc, including the filter chain and passing the test-prepared SecurityContext into mock requests.
 
-Không áp dụng cùng security filter chain hai lần, chẳng hạn vừa `.apply(springSecurity())` vừa `.addFilters(springSecurityFilterChain)` với cùng instance. Điều đó có thể tạo hành vi lặp không mong muốn.
+Do not apply the same security filter chain twice, such as calling both `.apply(springSecurity())` and `.addFilters(springSecurityFilterChain)` with the same instance. That can cause unintended duplicate behavior.
 
-### 7.3. @AutoConfigureMockMvc và tùy chọn addFilters
+### 7.3. @AutoConfigureMockMvc and the addFilters Option
 
-Với Spring Boot, cách thường dùng là:
+With Spring Boot, the common approach is:
 
 ```java
 @SpringBootTest
@@ -334,19 +334,19 @@ class MyHttpSecurityTest {
 }
 ```
 
-Bean MockMvc được Boot cấu hình theo application context. Nếu test khai báo:
+The MockMvc bean is configured by Boot against the application context. If the test declares:
 
 ```java
 @AutoConfigureMockMvc(addFilters = false)
 ```
 
-thì các filter đã bị loại khỏi MockMvc; đây **không phải** setup phù hợp để chứng minh HTTP security. Một test có thể trả 200 dù không có Authentication vì request không đi qua security filters. Bỏ `addFilters = false` khi cần kiểm thử bảo mật và xác minh các ca anonymous bị chặn.
+then filters have been excluded from MockMvc; this is **not** a suitable setup to prove HTTP security. A test might return 200 even without Authentication because the request bypasses security filters. Remove `addFilters = false` when testing security and verify that anonymous requests are blocked.
 
-Một controller được kiểm tra trực tiếp không có nghĩa custom `SecurityFilterChain` của ứng dụng đã được nạp; hãy kiểm tra từng lớp thay vì sửa annotation đến khi status mong muốn tình cờ xuất hiện.
+Testing a controller directly does not mean the application's custom `SecurityFilterChain` was loaded; check layer by layer rather than tweaking annotations until the desired status happens to appear.
 
-## 8. Ví dụ Servlet tự chứa với Spring Boot Test
+## 8. Self-Contained Servlet Example with Spring Boot Test
 
-Để test có cơ sở rõ ràng, ví dụ sau khai báo một HTTP API và security policy. Với Spring Boot 3.x, cần starter Web, Security cùng các test dependencies như mục 4.
+To ground the tests clearly, the example below defines an HTTP API and security policy. With Spring Boot 3.x, Web, Security, and the test dependencies from section 4 are required.
 
 ### 8.1. Controller
 
@@ -371,7 +371,7 @@ class IdentityController {
 }
 ```
 
-### 8.2. Security configuration
+### 8.2. Security Configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -396,9 +396,9 @@ class DebugSecurityConfig {
 }
 ```
 
-Trong ví dụ, anonymous GET endpoint bảo vệ nhận 401 theo HTTP Basic entry point; user có `ROLE_USER` được gọi `/api/me` nhưng bị từ chối `/api/admin`; user có `ROLE_ADMIN` được phép.
+In this example, an anonymous GET to a protected endpoint receives 401 via the HTTP Basic entry point; a user with `ROLE_USER` can call `/api/me` but is denied `/api/admin`; a user with `ROLE_ADMIN` is allowed.
 
-### 8.3. Test application tối thiểu
+### 8.3. Minimal Test Application
 
 ```java
 import org.springframework.boot.SpringBootConfiguration;
@@ -412,7 +412,7 @@ class DebugTestApplication {
 }
 ```
 
-### 8.4. Bộ test đối chứng
+### 8.4. Diagnostic Control Test Suite
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -464,15 +464,15 @@ class WithMockUserDiagnosticsTest {
 }
 ```
 
-Vì các test dùng GET, lỗi do CSRF không xen vào. Bộ test có **anonymous 401**, **đủ quyền 200**, **thiếu quyền 403** và **đúng danh tính trong controller**; nếu filter chain không được nạp hoặc `@WithMockUser` không truyền vào HTTP request, ít nhất một trong các ca đối chứng sẽ phát hiện.
+Because these tests use GET, CSRF errors do not interfere. The suite covers **anonymous 401**, **authorized 200**, **insufficient role 403**, and **correct identity in the controller**; if the filter chain is not loaded or `@WithMockUser` does not reach the HTTP request, at least one control case will catch it.
 
-**Chú ý:** `@WithMockUser` không gọi `UserDetailsService`, không cần đặt mật khẩu cho Alice. Để test password thật, tạo user store/password encoder test và gửi HTTP Basic/form credentials; không thay `@WithMockUser` bằng một token thật chỉ để chữa lỗi listener.
+**Note:** `@WithMockUser` does not call `UserDetailsService`, so Alice does not need a password configured. To test real passwords, create a test user store/password encoder and send HTTP Basic/form credentials; do not replace `@WithMockUser` with a real token just to work around a listener bug.
 
-## 9. @WebMvcTest chỉ nạp slice, không phải toàn bộ ứng dụng
+## 9. @WebMvcTest Loads Only a Slice, Not the Entire Application
 
-`@WebMvcTest` thích hợp kiểm tra controller MVC với phần hạ tầng Web MVC; có thể tự cấu hình MockMvc và security khi dependency phù hợp. Nhưng nó **không tự nạp mọi `@Configuration`/service của ứng dụng** như `@SpringBootTest`.
+`@WebMvcTest` is suitable for testing MVC controllers with Web MVC infrastructure; it can auto-configure MockMvc and security when appropriate dependencies are present. However, it **does not automatically load all `@Configuration`/services of the application** the way `@SpringBootTest` does.
 
-Ví dụ:
+Example:
 
 ```java
 @WebMvcTest(controllers = IdentityController.class)
@@ -489,17 +489,17 @@ class IdentityControllerSliceTest {
 }
 ```
 
-`@Import(DebugSecurityConfig.class)` yêu cầu slice nạp đúng custom security policy trong ví dụ. Nếu controller có dependency khác, dùng mock bean hoặc thêm test config phù hợp. Với các phiên bản Spring Boot khác nhau, đường import `@WebMvcTest`, `@AutoConfigureMockMvc` hoặc cơ chế mock bean có thể đổi package; dùng đúng package tương ứng.
+`@Import(DebugSecurityConfig.class)` instructs the slice to load the exact custom security policy in the example. If the controller has other dependencies, use mock beans or add appropriate test config. Across different Spring Boot versions, the import paths for `@WebMvcTest`, `@AutoConfigureMockMvc`, or the mock bean mechanism may change packages; use the corresponding package.
 
-**Một lỗi thường gặp:** trong `@WebMvcTest`, application security config bị loại khỏi slice nên framework dùng chain khác hoặc chỉ tạo default security. Người học thấy 401/403 nhưng diễn giải theo policy không hề được nạp. Hãy xác nhận **bean SecurityFilterChain nào thực sự ở trong context**.
+**A common pitfall:** in `@WebMvcTest`, the application security config is excluded from the slice, so the framework falls back to a different chain or creates default security. Developers see 401/403 and interpret it according to a policy that was never loaded. Confirm **which `SecurityFilterChain` bean is actually in the context**.
 
-Không import toàn bộ production config kéo theo database, Kafka và OAuth2 IdP thật chỉ để test một controller; có thể chọn test integration rộng hơn cho các trường hợp cần xác minh toàn chain.
+Do not import the entire production configuration pulling in databases, Kafka, and a real OAuth2 IdP just to test one controller; choose a broader integration test for cases that need to verify the full chain.
 
-## 10. @WithMockUser không thay cho đúng loại principal
+## 10. @WithMockUser Does Not Substitute for the Right Principal Type
 
-Annotation này thường tạo principal dạng `org.springframework.security.core.userdetails.User` và Authentication dạng username/password. Nếu controller mong `Jwt`, `OidcUser` hoặc `OAuth2User` thì `@WithMockUser` không tạo đúng kiểu.
+This annotation typically creates a principal of type `org.springframework.security.core.userdetails.User` and a username/password Authentication. If the controller expects `Jwt`, `OidcUser`, or `OAuth2User`, `@WithMockUser` does not create the right type.
 
-Ví dụ:
+Example:
 
 ```java
 @GetMapping("/api/jwt-subject")
@@ -508,9 +508,9 @@ String jwtSubject(@AuthenticationPrincipal Jwt jwt) {
 }
 ```
 
-Với `@WithMockUser`, tham số `Jwt` có thể là `null`, dẫn tới lỗi 500; **đó không chứng minh listener không chạy**. Spring Security test đã có user, nhưng là **sai loại principal**.
+With `@WithMockUser`, the `Jwt` parameter may be `null`, leading to a 500 error; **that does not prove the listener failed to run**. Spring Security test did provide a user, but with the **wrong principal type**.
 
-Đối với MockMvc, dùng `jwt()`:
+For MockMvc, use `jwt()`:
 
 ```java
 mvc.perform(get("/api/jwt-subject")
@@ -519,15 +519,15 @@ mvc.perform(get("/api/jwt-subject")
     .andExpect(content().string("alice"));
 ```
 
-Đối với ứng dụng yêu cầu `OidcUser`, dùng `oidcLogin()`; đối với WebTestClient dùng `mockJwt()` hoặc `mockOidcLogin()`. Những helper này **vẫn là mock Authentication**, không chứng minh chữ ký JWT, OIDC nonce hay token exchange.
+For applications requiring `OidcUser`, use `oidcLogin()`; for WebTestClient, use `mockJwt()` or `mockOidcLogin()`. These helpers **are still mock Authentications** and do not verify JWT signatures, OIDC nonces, or token exchanges.
 
-Nếu một custom method security expression đọc `authentication.details` hoặc principal domain riêng, phải cấp fixture đúng cấu trúc đó bằng `@WithSecurityContext` custom factory hoặc request post-processor phù hợp; không mong `@WithMockUser` tự dựng principal của dự án.
+If a custom method security expression reads `authentication.details` or a custom domain principal, you must supply a fixture matching that structure using a custom `@WithSecurityContext` factory or appropriate request post-processor; do not expect `@WithMockUser` to build your project's custom principal.
 
-## 11. Listener hoạt động nhưng method security vẫn không chặn
+## 11. The Listener Works, Yet Method Security Still Does Not Block
 
-Một trường hợp rất dễ nhầm: test có user và controller nhận đúng username, nhưng `@PreAuthorize` không hoạt động. Nguyên nhân có thể **không phải listener**, mà method-security interception chưa được bật hoặc không đi qua Spring proxy.
+A very misleading case: the test has a user and the controller receives the right username, yet `@PreAuthorize` does nothing. The cause may **not be the listener**, but rather that method-security interception is not enabled or calls are not going through a Spring proxy.
 
-### 11.1. Cần bật method security
+### 11.1. Method Security Must Be Enabled
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -558,7 +558,7 @@ class ReportsService {
 }
 ```
 
-Test phải inject **bean được proxy**:
+The test must inject the **proxied bean**:
 
 ```java
 @SpringJUnitConfig(classes = MethodSecurityConfig.class)
@@ -581,52 +581,52 @@ class ReportsServiceSecurityTest {
 }
 ```
 
-Nếu test gọi `new ReportsService().adminSummary()`, nó bỏ qua Spring proxy và annotation có thể không được xử lý. Tương tự, một method trong cùng class tự gọi method protected khác (**self-invocation**) có thể vượt qua proxy. Hãy kiểm tra đường gọi qua bean/interceptor, thay vì khẳng định `@WithMockUser` không có tác dụng.
+If the test calls `new ReportsService().adminSummary()`, it bypasses the Spring proxy and the annotation may not be enforced. Similarly, one method inside the same class calling another protected method (**self-invocation**) can bypass the proxy. Check that invocation passes through the bean/interceptor before claiming `@WithMockUser` has no effect.
 
-### 11.2. Đừng nhầm quyền với listener
+### 11.2. Do Not Confuse Authorities with the Listener
 
 ```java
 @WithMockUser(roles = "ADMIN")              // ROLE_ADMIN
 @WithMockUser(authorities = "SCOPE_read")    // SCOPE_read
 ```
 
-Đây là **hai ví dụ annotation thay thế nhau**, không đặt chồng lên cùng method. Với role prefix mặc định, `hasRole("ADMIN")` tìm `ROLE_ADMIN`; `hasAuthority("ADMIN")` tìm chính chuỗi `ADMIN`. Khi thấy 403, xem authorities thực trong Authentication và expression hiện hành.
+These are **two alternative annotation examples**, not stacked on the same method. With the default role prefix, `hasRole("ADMIN")` looks for `ROLE_ADMIN`; `hasAuthority("ADMIN")` looks for the exact string `ADMIN`. When seeing 403, inspect the actual authorities on the Authentication and the active expression.
 
-## 12. Bảo đảm HTTP SecurityFilterChain thực sự được áp dụng
+## 12. Ensure the HTTP SecurityFilterChain Is Actually Applied
 
-Chỉ có user mock trong test chưa đủ. Một request phải đi qua chain được cấu hình đúng. Những lỗi thường gặp:
+Having a mock user in the test is not enough. A request must pass through a properly configured chain. Common mistakes:
 
-1. Không nạp bean `SecurityFilterChain` trong slice test.
-2. Gọi `MockMvcBuilders.standaloneSetup(...)` nhưng tưởng toàn security chain đang chạy.
-3. Đặt `@AutoConfigureMockMvc(addFilters = false)`.
-4. Có nhiều `SecurityFilterChain` và matcher/`@Order` chọn chain khác với dự kiến.
-5. `requestMatchers("/api/**").permitAll()` đặt trước rule bảo vệ cụ thể.
-6. Test gọi một URI không tồn tại rồi nhầm 404 với lỗi security.
-7. Một filter/custom `AuthenticationProvider` tự xóa hoặc thay Authentication mà `@WithMockUser` đã cấp.
-8. Một request post-processor như `with(anonymous())` hoặc `with(authentication(...))` ghi đè danh tính annotation cho request cụ thể.
+1. Not loading the `SecurityFilterChain` bean in a slice test.
+2. Calling `MockMvcBuilders.standaloneSetup(...)` while assuming the full security chain runs.
+3. Setting `@AutoConfigureMockMvc(addFilters = false)`.
+4. Having multiple `SecurityFilterChain` beans where the matcher/`@Order` selects a different chain than expected.
+5. Placing `requestMatchers("/api/**").permitAll()` before a more specific protection rule.
+6. Calling a nonexistent URI in the test and mistaking 404 for a security error.
+7. A custom filter/`AuthenticationProvider` clearing or replacing the Authentication supplied by `@WithMockUser`.
+8. A request post-processor such as `with(anonymous())` or `with(authentication(...))` overriding the annotation's identity for that specific request.
 
-**Kiểm tra có hệ thống:** xác minh SecurityFilterChain beans và matcher, sau đó dùng request anonymous đến **endpoint tồn tại**. Nếu anonymous vẫn 200 ở một endpoint lẽ ra phải bảo vệ, đây là dấu hiệu chain/rule không có tác dụng; chưa cần sửa test listener.
+**Systematic check:** verify the `SecurityFilterChain` beans and matchers, then send an anonymous request to an **existing endpoint**. If anonymous still receives 200 on an endpoint that should be protected, that indicates the chain/rule is ineffective; do not start by modifying the test listener.
 
-### 12.1. Không lấy Spring bean filter làm bằng chứng duy nhất
+### 12.1. Do Not Treat the Filter Bean's Existence as Sole Proof
 
-`@Autowired FilterChainProxy` thành công chứng minh bean tồn tại, **không chứng minh** MockMvc hoặc request đã đi qua bean ấy. Cần một ca HTTP negative/positive theo policy, hoặc cấu hình MockMvc tường minh với `springSecurity()`.
+An `@Autowired FilterChainProxy` succeeding proves the bean exists; it **does not prove** MockMvc or requests went through that bean. You need HTTP negative/positive cases matching the policy, or MockMvc explicitly configured with `springSecurity()`.
 
-Đối với form login, anonymous có thể nhận **302 redirect** thay vì 401; đó là behavior hợp lệ nếu entry point được cấu hình như vậy. Đối với POST, thiếu CSRF thường tạo **403** ngay cả khi người dùng có vai trò đúng. Chọn GET khi chẩn đoán ban đầu để tách yếu tố CSRF.
+For form login, anonymous requests may receive a **302 redirect** instead of 401; that is valid behavior if the entry point is configured that way. For POST, missing CSRF typically yields **403** even when the user has the right role. Use GET during initial diagnostics to isolate CSRF factors.
 
-## 13. Reactive: ReactorContextTestExecutionListener là một mắt xích riêng
+## 13. Reactive: ReactorContextTestExecutionListener Is a Separate Link
 
-WebFlux không dùng Servlet SecurityContext theo `ThreadLocal` làm nguồn chính cho luồng Reactive. Nếu test gọi một service trả `Mono`/`Flux` có `@PreAuthorize`, Authentication phải có mặt trong **Reactor Context** của subscription.
+WebFlux does not use `ThreadLocal`-based Servlet SecurityContext as its primary source for Reactive flows. If a test calls a service returning `Mono`/`Flux` annotated with `@PreAuthorize`, the Authentication must exist in the subscription's **Reactor Context**.
 
-Spring Security Test cung cấp:
+Spring Security Test provides:
 
 ```java
 org.springframework.security.test.context.support
     .ReactorContextTestExecutionListener
 ```
 
-Listener này phối hợp với `WithSecurityContextTestExecutionListener` để làm Authentication do test fixture tạo được sử dụng trong publisher Reactive. Nếu test custom listeners loại nó, `ReactiveSecurityContextHolder.getContext()` có thể rỗng và method security báo lỗi thiếu Authentication.
+This listener works alongside `WithSecurityContextTestExecutionListener` so the Authentication created by the test fixture is available inside Reactive publishers. If custom test listeners drop it, `ReactiveSecurityContextHolder.getContext()` may be empty and method security will fail due to missing Authentication.
 
-### 13.1. Cấu hình hai listener khi cần khai báo rõ
+### 13.1. Configuring Both Listeners When Explicit Declaration Is Needed
 
 ```java
 import org.springframework.security.test.context.support
@@ -642,13 +642,13 @@ import org.springframework.test.context.TestExecutionListeners;
     },
     mergeMode = TestExecutionListeners.MergeMode.MERGE_WITH_DEFAULTS)
 class ReactiveListenerExample {
-    // Dùng cùng @SpringJUnitConfig/@SpringBootTest phù hợp.
+    // Use together with the appropriate @SpringJUnitConfig/@SpringBootTest.
 }
 ```
 
-Không thêm listener Reactive vào mọi Servlet test chỉ để làm 401 hết xuất hiện. Chỉ dùng khi test thực sự có Reactive pipeline cần context tương ứng; tránh listener trùng nếu Spring Test đã đăng ký.
+Do not add the Reactive listener to every Servlet test just to make 401s disappear. Only use it when the test actually has a Reactive pipeline needing that context; avoid duplicate listeners if Spring Test already registers them.
 
-### 13.2. Test reactive method security bằng StepVerifier
+### 13.2. Testing Reactive Method Security with StepVerifier
 
 Service:
 
@@ -712,11 +712,11 @@ class ReactiveReportServiceTest {
 }
 ```
 
-Các đoạn này cần import Spring Test, JUnit, security classes và Reactor Test tương ứng; đây là **mẫu method-security** sử dụng bean do Spring tạo, không phải web integration test. `StepVerifier` mới kích hoạt subscription; chỉ gọi `service.read()` rồi assert `Mono` khác null chưa chứng minh `@PreAuthorize` đã chạy.
+These snippets require the corresponding Spring Test, JUnit, security classes, and Reactor Test imports; this is a **method-security pattern** using a Spring-created bean, not a web integration test. Only `StepVerifier` triggers the subscription; merely calling `service.read()` and asserting the `Mono` is non-null does not prove `@PreAuthorize` ran.
 
-### 13.3. Gắn context thủ công để phân biệt lỗi listener
+### 13.3. Manually Attaching Context to Isolate Listener Issues
 
-Một test Reactor riêng có thể đặt Authentication trực tiếp:
+A separate Reactor test can set Authentication directly:
 
 ```java
 Authentication alice =
@@ -733,13 +733,13 @@ StepVerifier.create(name)
     .verifyComplete();
 ```
 
-Nếu cách này thành công nhưng `@WithMockUser` thất bại trên cùng Spring-managed service, đó là dấu hiệu **cần kiểm tra bridge qua Reactor listener/TestContext**. Nó chưa phải bằng chứng cuối cùng: vẫn phải đối chiếu lifecycle và đúng loại Authentication. Tránh để test luôn ghi context thủ công rồi tuyên bố annotation hoạt động.
+If this succeeds while `@WithMockUser` fails on the same Spring-managed service, that signals **you need to inspect the bridge via the Reactor listener/TestContext**. It is not final proof on its own: still verify the lifecycle and exact Authentication type. Avoid leaving tests that always write context manually and claiming the annotation works.
 
-## 14. WebTestClient cũng phải đi qua security WebFilters
+## 14. WebTestClient Must Also Pass Through Security WebFilters
 
-Khi kiểm thử HTTP Reactive, client có thể được tạo từ controller riêng hoặc từ application context.
+When testing Reactive HTTP, the client can be created from an isolated controller or from the application context.
 
-**Thiết lập có SecurityWebFilterChain:**
+**Setup with SecurityWebFilterChain:**
 
 ```java
 WebTestClient client = WebTestClient
@@ -749,7 +749,7 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-Với test đã gắn Spring TestContext và Reactive security listeners phù hợp:
+With a test configured with Spring TestContext and the appropriate Reactive security listeners:
 
 ```java
 @Test
@@ -762,9 +762,9 @@ void reactiveEndpointCanReadUser() {
 }
 ```
 
-Ví dụ yêu cầu một WebFlux controller route `/api/whoami` trả tên Authentication trong Reactor Context, và `SecurityWebFilterChain` bảo vệ đúng endpoint. Nếu `bindToController(new Controller())` được dùng mà không tích hợp security filters, test đó chủ yếu kiểm tra controller, không chứng minh HTTP authorization.
+This example assumes a WebFlux controller route `/api/whoami` returning the Authentication name from Reactor Context, and a `SecurityWebFilterChain` protecting that endpoint. If `bindToController(new Controller())` is used without integrating security filters, the test mainly exercises the controller and does not prove HTTP authorization.
 
-Khi chỉ muốn kiểm tra identity theo **một request**, có thể dùng mutator trực tiếp:
+When you only want to set an identity for **a single request**, you can use a mutator directly:
 
 ```java
 client.mutateWith(SecurityMockServerConfigurers
@@ -774,78 +774,78 @@ client.mutateWith(SecurityMockServerConfigurers
     .expectStatus().isOk();
 ```
 
-**Phân biệt:** `mockUser()` là cách đặt user cho request mô phỏng của WebTestClient; `@WithMockUser` phụ thuộc TestContext/listener của test method. Nếu mutator chạy được nhưng annotation không chạy, hãy tìm lỗi listener hoặc cầu nối context; nếu cả hai đều thất bại, hãy xem client setup và security chain.
+**Distinction:** `mockUser()` sets a user on WebTestClient's simulated request; `@WithMockUser` depends on the test method's TestContext/listener. If the mutator works while the annotation does not, look for a listener or context-bridging issue; if both fail, inspect the client setup and security chain.
 
-Với `WebTestClient.bindToServer()` kết nối tới HTTP server thật, **không thể gửi Authentication giả qua socket**. Hãy gửi Basic credentials, Bearer token, session cookie hoặc OAuth2 login flow thật tùy kiến trúc.
+With `WebTestClient.bindToServer()` connecting to a real HTTP server, **you cannot send a mock Authentication over a socket**. Send real Basic credentials, a Bearer token, a session cookie, or an OAuth2 login flow depending on your architecture.
 
-## 15. Chẩn đoán HTTP status đúng nguyên nhân
+## 15. Diagnosing HTTP Status Codes by Root Cause
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Phép thử phân biệt |
+| Symptom | Hypothesis to check | Differentiating check |
 | --- | --- | --- |
-| `@WithMockUser` nhưng GET vẫn **401** | Listener chưa chạy; MockMvc không tích hợp; filter đã xóa Authentication | Probe SecurityContext trong thân test; thử `with(user(...))`; xem chain |
-| GET được **302** đến login | Form-login entry point hoạt động, user chưa tới request | Kiểm tra `Location`, listener và MockMvc setup |
-| GET trả **403** dù user có role | Sai role prefix, custom rule hoặc khác chain | In authorities an toàn và test user đủ/thiếu role trên GET |
-| POST trả **403** dù đủ role | Có thể thiếu CSRF token | So sánh POST có/không `with(csrf())` cùng Authentication |
-| GET anonymous trả **200** | Chain không nạp, `permitAll` hoặc test bypass filters | Đối chiếu matcher; bật filters; ca anonymous negative |
-| Service với `@PreAuthorize` không bị chặn | Không bật method security, không có proxy hoặc self-invocation | Inject Spring bean, test thiếu quyền |
-| Reactive `Mono` hoàn thành rỗng | Reactor Context thiếu Authentication, chưa subscribe đúng flow | StepVerifier + `ReactiveSecurityContextHolder` probe |
-| HTTP trả **500** với `Jwt` principal null | User được tạo nhưng sai **principal type** | Thay `@WithMockUser` bằng `jwt()`/`mockJwt()` |
-| Chạy riêng PASS, cả suite FAIL | Shared session, context, thread-local, state/cookie bị rò | Chạy ngẫu nhiên thứ tự; tạo fixture mỗi test |
-| Chỉ CI FAIL | Profile/test classpath/context/versions khác | Kiểm tra dependency, test profile, setup/runner và logs |
+| `@WithMockUser` yet GET still **401** | Listener did not run; MockMvc not integrated; filter cleared Authentication | Probe SecurityContext in test body; try `with(user(...))`; inspect chain |
+| GET receives **302** to login | Form-login entry point active, user did not reach request | Check `Location`, listener, and MockMvc setup |
+| GET returns **403** despite user having role | Wrong role prefix, custom rule, or different chain | Safely log authorities and test users with/without role on GET |
+| POST returns **403** despite sufficient role | Likely missing CSRF token | Compare POST with/without `with(csrf())` using same Authentication |
+| Anonymous GET returns **200** | Chain not loaded, `permitAll`, or test bypasses filters | Cross-check matchers; enable filters; anonymous negative case |
+| Service with `@PreAuthorize` not blocked | Method security not enabled, not proxied, or self-invocation | Inject Spring bean, test insufficient authority |
+| Reactive `Mono` completes empty | Reactor Context missing Authentication, not subscribed properly | StepVerifier + `ReactiveSecurityContextHolder` probe |
+| HTTP returns **500** with null `Jwt` principal | User was created, but wrong **principal type** | Replace `@WithMockUser` with `jwt()`/`mockJwt()` |
+| Passes alone, FAILS in suite | Shared session, context, thread-local, leaked state/cookie | Run in randomized order; create fixtures per test |
+| FAILS only in CI | Different profile/test classpath/context/versions | Check dependencies, test profile, setup/runner, and logs |
 
-Không suy ra duy nhất nguyên nhân từ status. **401, 403 và redirect** phụ thuộc entry point, CSRF, type of Authentication và policy thật.
+Do not infer a single root cause solely from status codes. **401, 403, and redirects** depend on entry points, CSRF, Authentication type, and the actual policy.
 
-## 16. Quy trình chẩn đoán 8 bước có thể lặp lại
+## 16. Repeatable 8-Step Diagnostic Workflow
 
-### Bước 1 — Xác nhận annotation có nằm ở nơi test framework đọc
+### Step 1 — Confirm the Annotation Is Where the Test Framework Reads It
 
-Đặt `@WithMockUser` trên method `@Test` hoặc trên class theo contract. Kiểm tra test chạy bằng JUnit Jupiter + `SpringExtension`/Spring TestContext, không chỉ bằng `org.junit.jupiter.api.Test` thuần.
+Place `@WithMockUser` on the `@Test` method or on the class per contract. Verify the test runs with JUnit Jupiter + `SpringExtension`/Spring TestContext, not just plain `org.junit.jupiter.api.Test`.
 
-### Bước 2 — Xác nhận dependency và listener
+### Step 2 — Confirm Dependencies and Listeners
 
-Kiểm tra `spring-security-test` nằm trong test classpath; xem có `@TestExecutionListeners(REPLACE_DEFAULTS)` hay listener tùy chỉnh nào vô tình loại `WithSecurityContextTestExecutionListener` không. Với Reactive, đối chiếu thêm `ReactorContextTestExecutionListener`.
+Check that `spring-security-test` is on the test classpath; check whether `@TestExecutionListeners(REPLACE_DEFAULTS)` or a custom listener accidentally drops `WithSecurityContextTestExecutionListener`. For Reactive, also verify `ReactorContextTestExecutionListener`.
 
-### Bước 3 — Probe Authentication trong thân test
+### Step 3 — Probe Authentication in the Test Body
 
-Đối với Servlet, đọc `SecurityContextHolder.getContext().getAuthentication()` trong thân test. Nếu null, ưu tiên khắc phục TestContext/listener trước khi sửa HTTP status. Nhớ xét `setupBefore = TEST_EXECUTION` nếu log trong `@BeforeEach`.
+For Servlet, read `SecurityContextHolder.getContext().getAuthentication()` inside the test body. If null, fix TestContext/listeners before adjusting HTTP assertions. Remember to check `setupBefore = TEST_EXECUTION` if logging inside `@BeforeEach`.
 
-### Bước 4 — Kiểm tra đường đưa context vào request
+### Step 4 — Verify How Context Reaches the Request
 
-MockMvc phải được Boot auto-configured với filters hoặc dùng `webAppContextSetup(context).apply(springSecurity())`. WebTestClient cần `bindToApplicationContext(context).apply(springSecurity())` khi kiểm tra mock WebFlux security.
+MockMvc must be Boot auto-configured with filters or built with `webAppContextSetup(context).apply(springSecurity())`. WebTestClient needs `bindToApplicationContext(context).apply(springSecurity())` when testing mock WebFlux security.
 
-### Bước 5 — Xác định chain/rule được nạp
+### Step 5 — Identify Which Chain/Rules Are Loaded
 
-Kiểm tra `SecurityFilterChain`/`SecurityWebFilterChain` từ application context test, các URL/method matchers, `@Order` và việc test slice có import config thật không. Không chỉ dựa vào tên file cấu hình.
+Check the `SecurityFilterChain`/`SecurityWebFilterChain` beans in the test application context, URL/method matchers, `@Order`, and whether a test slice imports the real config. Do not rely solely on config filenames.
 
-### Bước 6 — Kiểm tra principal type và authorities
+### Step 6 — Check Principal Type and Authorities
 
-So sánh `ROLE_USER`, `SCOPE_...` hoặc principal domain mà controller/expression cần. Nếu cần `Jwt`/`OidcUser`, sử dụng helper phù hợp, không dùng `@WithMockUser` thay thế.
+Compare `ROLE_USER`, `SCOPE_...`, or the domain principal expected by the controller/expression. If `Jwt`/`OidcUser` is required, use the appropriate helper rather than substituting `@WithMockUser`.
 
-### Bước 7 — Kiểm tra behavior cả chiều cho phép và từ chối
+### Step 7 — Verify Both Allow and Deny Behavior
 
-Với một endpoint có thật, tạo ba request: anonymous, user đủ quyền, user thiếu quyền. Chọn GET để tránh nhiễu CSRF ở bước đầu. Sau đó mới kiểm tra POST/CSRF và các cơ chế login.
+For a real endpoint, create three requests: anonymous, authorized user, and under-privileged user. Use GET first to avoid CSRF noise. Only then test POST/CSRF and login mechanisms.
 
-### Bước 8 — Kiểm tra sự cô lập khi chạy cả suite/CI
+### Step 8 — Check Isolation Across the Full Suite/CI
 
-Không chia sẻ `MockHttpSession`, cookie, `SecurityContextHolder`, JWT fixture hoặc WebTestClient đã mutate giữa các test. Quan sát Spring TestContext cache khi bean có state; giữ logs an toàn, không lộ token/secret.
+Do not share `MockHttpSession`, cookies, `SecurityContextHolder`, JWT fixtures, or mutated WebTestClient instances across tests. Watch Spring TestContext caching when beans hold state; keep logs safe without exposing tokens/secrets.
 
 ```mermaid
 flowchart TD
-    A["@WithMockUser không có tác dụng?"] --> B{"Probe Authentication trong thân test"}
-    B -- "null" --> C["Kiểm tra SpringExtension / listener / lifecycle"]
-    B -- "Có user" --> D{"HTTP request có user đúng?"}
-    D -- "Không" --> E["MockMvc/WebTestClient security integration"]
-    D -- "Có" --> F{"Authorization đúng?"}
-    F -- "Không" --> G["Role/authority, matcher, method proxy, CSRF"]
-    F -- "Có" --> H["Thêm negative cases + kiểm tra isolation/CI"]
-    C --> I["Sửa một nguyên nhân rồi chạy lại probe"]
+    A["@WithMockUser has no effect?"] --> B{"Probe Authentication in test body"}
+    B -- "null" --> C["Check SpringExtension / listener / lifecycle"]
+    B -- "Has user" --> D{"Does HTTP request have the right user?"}
+    D -- "No" --> E["MockMvc/WebTestClient security integration"]
+    D -- "Yes" --> F{"Is authorization right?"}
+    F -- "No" --> G["Role/authority, matcher, method proxy, CSRF"]
+    F -- "Yes" --> H["Add negative cases + check isolation/CI"]
+    C --> I["Fix one cause then re-run probe"]
     E --> I
     G --> I
 ```
 
-## 17. Bật log để quan sát mà không lộ credential
+## 17. Enable Observability Logs Without Leaking Credentials
 
-Trong **test profile** có thể điều chỉnh mức log:
+In the **test profile**, you can adjust log levels:
 
 ```yaml
 logging:
@@ -854,120 +854,120 @@ logging:
     org.springframework.test.context: DEBUG
 ```
 
-Các log giúp xác định security chain nào được tạo, request bị từ chối tại đâu và TestContext có được khởi tạo hay không. Khi cần trace sâu hơn, bật có chọn lọc cho logger cụ thể và tắt sau khi chẩn đoán.
+These logs help identify which security chain is built, where requests are rejected, and whether TestContext is initialized. When deeper tracing is needed, enable it selectively for a specific logger and disable it after troubleshooting.
 
-**Tránh:** bật dump toàn bộ HTTP headers, raw JWT, session cookie, password, refresh token hoặc client secret vào CI logs. Với OAuth2/OIDC, các giá trị `state`, `nonce` và `Authorization` cũng có thể nhạy cảm. Log tên lớp, path đã làm sạch, authority và correlation ID an toàn sẽ hữu ích hơn.
+**Avoid:** dumping full HTTP headers, raw JWTs, session cookies, passwords, refresh tokens, or client secrets into CI logs. With OAuth2/OIDC, `state`, `nonce`, and `Authorization` values can also be sensitive. Logging class names, sanitized paths, authorities, and correlation IDs is safer and more useful.
 
-### 17.1. So sánh kết quả theo lớp thay vì đọc stack trace một cách cảm tính
+### 17.1. Compare Signals Layer by Layer Instead of Guessing from Stack Traces
 
-| Lớp cần xác minh | Tín hiệu |
+| Layer to verify | Signal |
 | --- | --- |
-| Spring TestContext | Bean được inject, `@SpringBootTest`/`@SpringJUnitConfig` hoạt động |
-| WithSecurityContext listener | Test body thấy `Authentication.getName() == "alice"` |
-| MockMvc integration | Controller request thấy đúng principal, anonymous bị chặn |
-| Security chain | Rule áp dụng đúng path và HTTP method |
-| Method security | Bean được proxy, `@PreAuthorize` từ chối user thiếu quyền |
-| Reactor context | `StepVerifier` thấy user đúng hoặc lỗi authorization đúng |
-| Giao thức thật | Basic/JWT/OIDC credential được filter/provider/decoder xác minh |
+| Spring TestContext | Beans are injected, `@SpringBootTest`/`@SpringJUnitConfig` runs |
+| WithSecurityContext listener | Test body sees `Authentication.getName() == "alice"` |
+| MockMvc integration | Controller request sees right principal, anonymous is blocked |
+| Security chain | Rules apply to the right path and HTTP method |
+| Method security | Bean is proxied, `@PreAuthorize` denies under-privileged user |
+| Reactor context | `StepVerifier` sees right user or expected authorization error |
+| Real protocol | Basic/JWT/OIDC credentials verified by filter/provider/decoder |
 
-Tách các tín hiệu này giúp tránh sửa sai tầng: không cần thay JWT decoder khi vấn đề là không có TestContext; cũng không nên thêm listener để che việc security matcher đang `permitAll`.
+Separating these signals prevents fixing the wrong layer: there is no need to swap the JWT decoder when TestContext is missing; nor should you add listeners to mask a security matcher configured with `permitAll`.
 
-## 18. Các tình huống nâng cao dễ gây ngộ nhận
+## 18. Advanced Pitfalls That Commonly Mislead
 
-**A. Có `@WithMockUser` nhưng custom filter thay Authentication.** Một filter đăng nhập riêng có thể tạo Authentication khác, xóa context hoặc chạy ở thứ tự khác. Kiểm tra code path và filter order; đừng cố ghi đè bằng user ở mọi request để bỏ qua logic production.
+**A. `@WithMockUser` is present, yet a custom filter replaces Authentication.** A custom login filter may create a different Authentication, clear the context, or execute in a different order. Inspect the code path and filter order; do not force a user override on every request just to bypass production logic.
 
-**B. Test annotation trên lớp nhưng test con ghi đè bằng annotation khác.** Spring Security Test tìm annotation theo quy tắc meta-annotation và cấu hình hiện hành. Kiểm tra annotation ở class/method và custom `@WithSecurityContext`; tránh giữ các fixture mâu thuẫn trong cùng test.
+**B. Test annotation on the class, but a subclass/method overrides it with another annotation.** Spring Security Test resolves annotations according to meta-annotation rules and current configuration. Inspect annotations on classes/methods and custom `@WithSecurityContext`; avoid conflicting fixtures in the same test.
 
-**C. Một `@MockBean`/`@MockitoBean` thay nhầm SecurityFilterChain, AuthenticationProvider hoặc service bảo mật.** Context có thể nạp một mock không đúng đường production. Kiểm tra bean definitions và mục tiêu test; không mock thành phần đang cần xác minh.
+**C. A `@MockBean`/`@MockitoBean` accidentally replaces `SecurityFilterChain`, `AuthenticationProvider`, or a security service.** The context may load a mock that diverges from the production path. Inspect bean definitions and test scope; do not mock the very component you intend to verify.
 
-**D. `@Async`/executor tự tạo thread mới.** Với ThreadLocal-based SecurityContext, danh tính không tự truyền sang thread khác. Trường hợp cần propagating security context, cấu hình `DelegatingSecurityContextExecutor` hoặc giải pháp phù hợp; test listener không tự bảo đảm mọi thread nhận cùng Authentication.
+**D. `@Async`/custom executors spawn new threads.** With a ThreadLocal-based SecurityContext, identity does not automatically propagate to another thread. When security context propagation is needed, configure `DelegatingSecurityContextExecutor` or an appropriate mechanism; test listeners do not guarantee every thread receives the same Authentication.
 
-**E. Code Reactive tạo subscription ngoài luồng.** Gọi `subscribe()` thủ công hoặc tự xây callback chain mới có thể làm mất Reactor Context mong đợi. Dùng reactive composition và `StepVerifier` thay vì dựa vào ThreadLocal.
+**E. Reactive code creates an out-of-band subscription.** Calling `subscribe()` manually or building an unlinked callback chain can drop the expected Reactor Context. Use reactive composition and `StepVerifier` rather than relying on ThreadLocal.
 
-**F. Request khác session.** MockMvc `with(user(...))` là request-scoped fixture; không tự chứng minh form login đã tạo session. Request tiếp theo không có fixture hoặc session/cookie phù hợp có thể là anonymous.
+**F. Requests across different sessions.** MockMvc `with(user(...))` is a request-scoped fixture; it does not prove form login created a session. Subsequent requests without the fixture or an appropriate session/cookie may be anonymous.
 
-**G. Một ca 200 không đủ.** Nếu MockMvc không gắn filters, endpoint có thể cho phép tất cả. Bắt buộc thêm negative case anonymous và role không đủ.
+**G. A single 200 case is not enough.** If MockMvc lacks filters, the endpoint might permit everyone. Always include anonymous and insufficient-role negative cases.
 
-**H. Maven/Gradle chạy khác IDE.** Đảm bảo cùng JUnit Platform, dependency versions và test profile. Không kết luận test đúng chỉ vì IDE riêng chạy thành công với context được cache từ lần trước.
+**H. Maven/Gradle behaves differently from the IDE.** Ensure identical JUnit Platform, dependency versions, and test profiles. Do not assume a test is valid merely because the IDE passed with a previously cached context.
 
-**I. Đổi `@WithMockUser` thành `with(user())` làm test PASS.** Đây là tín hiệu chẩn đoán: request post-processor gắn Authentication trực tiếp, trong khi listener hoặc propagation của annotation có thể có vấn đề. Nó **không phải** giải pháp che giấu nguyên nhân nếu yêu cầu là kiểm tra annotation và lifecycle.
+**I. Changing `@WithMockUser` to `with(user())` makes the test PASS.** This is a diagnostic signal: the request post-processor attaches Authentication directly, whereas the annotation's listener or propagation has a problem. It is **not** a workaround to hide the root cause if the goal is to test the annotation and lifecycle.
 
-## 19. Ma trận bài tập chẩn đoán
+## 19. Diagnostic Exercise Matrix
 
-| Bài thử | Điều cố ý làm | Kết quả cần quan sát | Cách sửa |
+| Exercise | Intentional condition | Expected observation | Fix |
 | --- | --- | --- | --- |
-| JUnit thuần | Chỉ có `@Test + @WithMockUser` | Không tự có Spring Test security context | Thêm Spring TestContext phù hợp |
-| Listener bị thay | `REPLACE_DEFAULTS` không có security listener | Annotation không tạo Authentication | Merge defaults hoặc đăng ký listener đúng |
-| Timing | `setupBefore=TEST_EXECUTION` và đọc ở `@BeforeEach` | Setup chưa thấy user; thân test thấy | Dùng timing thích hợp |
-| MockMvc standalone | Không nạp Spring Security | HTTP test không chứng minh chain | Dùng context setup và `springSecurity()` |
-| MockMvc addFilters=false | Tắt filters trong HTTP test | Anonymous có thể đi vào controller | Bật filters |
-| MVC slice thiếu config | `@WebMvcTest` không import custom chain | Policy khác mong đợi | Import config/mở rộng context |
-| Principal sai loại | `@WithMockUser` cho endpoint cần `Jwt` | Principal null/sai kiểu | Dùng `jwt()` hoặc token thật |
-| Sai role | `roles="USER"` cho rule `SCOPE_read` | 403 hợp lệ | Dùng authorities đúng |
-| Method không proxy | `new Service()` + `@PreAuthorize` | Không bị chặn | Inject Spring bean + bật method security |
-| Reactive thiếu bridge | Test Mono chỉ có Servlet-style context | Publisher không thấy auth | Reactor listener/contextWrite đúng |
-| Reactive client thiếu chain | `bindToController` thuần | Không kiểm chứng HTTP security | `bindToApplicationContext(...).apply(springSecurity())` |
-| CI lộ state | Reuse session/cookie/context | Pass/FAIL phụ thuộc thứ tự | Fixture per-test + cleanup |
+| Plain JUnit | Only `@Test + @WithMockUser` | No Spring Test security context created | Add appropriate Spring TestContext |
+| Replaced listener | `REPLACE_DEFAULTS` without security listener | Annotation creates no Authentication | Merge defaults or register right listener |
+| Timing | `setupBefore=TEST_EXECUTION` and read in `@BeforeEach` | Setup sees no user; test body does | Use appropriate timing |
+| MockMvc standalone | Spring Security not loaded | HTTP test does not prove chain | Use context setup and `springSecurity()` |
+| MockMvc addFilters=false | Filters disabled in HTTP test | Anonymous can reach controller | Enable filters |
+| MVC slice missing config | `@WebMvcTest` without importing custom chain | Policy differs from expectation | Import config/broaden context |
+| Wrong principal type | `@WithMockUser` for endpoint needing `Jwt` | Null/wrong principal type | Use `jwt()` or real token |
+| Wrong role | `roles="USER"` for `SCOPE_read` rule | Valid 403 | Use right authorities |
+| Unproxied method | `new Service()` + `@PreAuthorize` | Not blocked | Inject Spring bean + enable method security |
+| Reactive missing bridge | Testing Mono with only Servlet-style context | Publisher sees no auth | Proper Reactor listener/contextWrite |
+| Reactive client missing chain | Plain `bindToController` | Does not verify HTTP security | `bindToApplicationContext(...).apply(springSecurity())` |
+| CI state leak | Reused session/cookie/context | Order-dependent PASS/FAIL | Per-test fixtures + cleanup |
 
-### 19.1. Bài 1 — Reproduce và sửa lỗi listener
+### 19.1. Exercise 1 — Reproduce and Fix Listener Loss
 
-Tạo một JUnit test có `@WithMockUser` nhưng không có SpringExtension, sau đó thêm `@SpringJUnitConfig` với một test configuration tối thiểu. Viết probe đọc `SecurityContextHolder`. Dùng `@TestExecutionListeners(REPLACE_DEFAULTS)` để quan sát lỗi và khôi phục bằng `MERGE_WITH_DEFAULTS`.
+Create a JUnit test with `@WithMockUser` but without `SpringExtension`, then add `@SpringJUnitConfig` with a minimal test configuration. Write a probe reading `SecurityContextHolder`. Use `@TestExecutionListeners(REPLACE_DEFAULTS)` to observe the failure and restore it using `MERGE_WITH_DEFAULTS`.
 
-### 19.2. Bài 2 — HTTP MockMvc
+### 19.2. Exercise 2 — HTTP MockMvc
 
-Dựng `IdentityController` và `DebugSecurityConfig` theo mục 8. Viết một test MockMvc standalone rồi chuyển sang `@SpringBootTest + @AutoConfigureMockMvc`. Đảm bảo ca anonymous 401, user thường 200 ở `/api/me` và 403 tại `/api/admin`, admin 200.
+Set up `IdentityController` and `DebugSecurityConfig` per section 8. Write a standalone MockMvc test and then switch to `@SpringBootTest + @AutoConfigureMockMvc`. Verify anonymous 401, regular user 200 on `/api/me` and 403 on `/api/admin`, and admin 200.
 
-### 19.3. Bài 3 — Test slice và config
+### 19.3. Exercise 3 — Test Slice and Config
 
-Chạy `@WebMvcTest` trên controller có custom security. Kiểm tra khi chưa import `DebugSecurityConfig` và sau khi import. Ghi lại chính bean/rule được nạp; không chấp nhận chỉ dựa vào mã 401/403.
+Run `@WebMvcTest` on a controller with custom security. Test before and after importing `DebugSecurityConfig`. Record the exact bean/rules loaded; do not settle solely for 401/403 status codes.
 
-### 19.4. Bài 4 — Method security proxy
+### 19.4. Exercise 4 — Method Security Proxy
 
-Viết service có `@PreAuthorize("hasRole('ADMIN')")`; tạo test vừa gọi raw instance vừa gọi bean từ Spring context. Chỉ bean đã proxy mới phản ánh đầy đủ method security; dùng negative case để chứng minh.
+Write a service with `@PreAuthorize("hasRole('ADMIN')")`; create a test that calls both a raw instance and a bean from the Spring context. Only the proxied bean reflects full method security; use a negative case to prove it.
 
-### 19.5. Bài 5 — Reactive context
+### 19.5. Exercise 5 — Reactive Context
 
-Tạo Reactive service `Mono<String>` có `@PreAuthorize` và `ReactiveSecurityContextHolder.getContext()`. Kiểm tra `@WithMockUser` với hai listeners, `StepVerifier` cho allowed/denied và đối chiếu với `contextWrite(withAuthentication(...))`.
+Create a Reactive service `Mono<String>` with `@PreAuthorize` and `ReactiveSecurityContextHolder.getContext()`. Test `@WithMockUser` with both listeners, `StepVerifier` for allowed/denied, and compare with `contextWrite(withAuthentication(...))`.
 
-### 19.6. Bài 6 — Sai principal type
+### 19.6. Exercise 6 — Wrong Principal Type
 
-Viết controller nhận `@AuthenticationPrincipal Jwt`. Thử `@WithMockUser` rồi `jwt()`. Phân biệt “listener không hoạt động” với “listener đã tạo Authentication nhưng principal không phải Jwt”.
+Write a controller receiving `@AuthenticationPrincipal Jwt`. Try `@WithMockUser` and then `jwt()`. Distinguish "listener did not work" from "listener created an Authentication, but the principal is not a Jwt."
 
-### 19.7. Bài 7 — CI và cô lập test
+### 19.7. Exercise 7 — CI and Test Isolation
 
-Chạy test riêng, chạy toàn class, sau đó chạy theo thứ tự thay đổi. Loại bỏ shared `MockHttpSession`, static SecurityContext, WebTestClient mutated và bộ dữ liệu giả từ test trước. Ghi rõ bước nào cần Spring TestContext và bước nào cần security filter chain.
+Run a test alone, run the full class, then run in varied order. Remove shared `MockHttpSession`, static SecurityContext, mutated WebTestClient, and leftover mock data from previous tests. Document which steps require Spring TestContext and which require the security filter chain.
 
-## 20. Checklist kết thúc và nguyên tắc rút ra
+## 20. Closing Checklist and Key Takeaways
 
-Trước khi tuyên bố đã sửa được lỗi `@WithMockUser`, xác minh tất cả tiêu chí phù hợp:
+Before declaring a `@WithMockUser` issue fixed, verify all applicable criteria:
 
-- Test có Spring TestContext (`SpringExtension`/annotation tương đương) và `spring-security-test`.
-- `WithSecurityContextTestExecutionListener` thực sự tham gia; listener custom không vô tình thay defaults.
-- Thời điểm `setupBefore` tương thích với nơi đang đọc context.
-- Servlet test đọc thấy Authentication trong thân test, **và** request MockMvc nhìn thấy user đó.
-- MockMvc có `SecurityFilterChain`/`springSecurity()` đúng; không dùng `addFilters=false` khi test security.
-- Test slice nạp đúng custom policy, không chỉ default filter chain.
-- Đường dẫn/method được bảo vệ thực; có ca anonymous bị từ chối, ca đủ quyền được phép và ca thiếu quyền bị chặn.
-- Nếu dùng `@PreAuthorize`, service là bean/proxy với method security được bật.
-- Nếu dùng WebFlux, Reactor Context và `ReactorContextTestExecutionListener`/`WebTestClient` được thiết lập đúng.
-- Nếu cần `Jwt`/`OidcUser`, chọn fixture principal đúng loại; không nhầm với password/user mock.
-- Không dùng kết quả mock để khẳng định password, JWT signature hay OAuth2/OIDC protocol đã được xác minh.
-- Fixture, session và context không bị trộn giữa các test/CI jobs.
+- The test has Spring TestContext (`SpringExtension`/equivalent annotation) and `spring-security-test`.
+- `WithSecurityContextTestExecutionListener` actually participates; custom listeners do not accidentally replace defaults.
+- `setupBefore` timing is compatible with where the context is read.
+- Servlet tests see Authentication in the test body, **and** MockMvc requests see that user.
+- MockMvc has the proper `SecurityFilterChain`/`springSecurity()`; `addFilters=false` is not used when testing security.
+- Test slices load the real custom policy, not merely the default filter chain.
+- Paths/methods are genuinely protected; there are cases where anonymous is denied, authorized is allowed, and under-privileged is blocked.
+- If using `@PreAuthorize`, the service is a bean/proxy with method security enabled.
+- If using WebFlux, Reactor Context and `ReactorContextTestExecutionListener`/`WebTestClient` are configured properly.
+- If `Jwt`/`OidcUser` is required, use the matching principal fixture; do not confuse it with username/password user mocks.
+- Do not use mock results to claim passwords, JWT signatures, or OAuth2/OIDC protocols were verified.
+- Fixtures, sessions, and contexts are not leaked between tests/CI jobs.
 
-**Kết luận:** `@WithMockUser` chỉ là một mô tả fixture. Để nó tạo hiệu quả, Spring TestContext phải đọc annotation qua security listener, rồi hạ tầng test phải chuyển Authentication vào đúng **Servlet request**, **Spring method-security proxy** hoặc **Reactive publisher**. Sửa đúng mắt xích bị thiếu và giữ các ca negative đối chứng sẽ đáng tin cậy hơn việc thay đổi status assertion hay cấp quyền rộng để test đỗ.
+**Conclusion:** `@WithMockUser` is only a fixture descriptor. For it to take effect, Spring TestContext must read the annotation through the security listener, and the test infrastructure must pass the Authentication into the right **Servlet request**, **Spring method-security proxy**, or **Reactive publisher**. Fixing the missing link and keeping negative control cases is far more reliable than loosening status assertions or granting broad permissions to make tests pass.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html): `@WithMockUser`, `WithSecurityContextTestExecutionListener`, `setupBefore` và custom fixtures.
-- [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html): `MockMvcBuilders.webAppContextSetup` và `springSecurity()`.
-- [Spring Security — MockMvc RequestPostProcessors](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html): `with(user())` và mô phỏng Authentication.
-- [Spring Security — Reactive Method Security Testing](https://docs.spring.io/spring-security/reference/reactive/test/method.html): `@WithMockUser`, `ReactorContextTestExecutionListener` và `StepVerifier`.
-- [Spring Security — WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): tích hợp `SecurityWebFilterChain` vào WebTestClient.
-- [Spring Security — Reactive Authentication Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `mockUser()` trên WebTestClient.
-- [Spring Security — Testing OAuth2 (MockMvc)](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()`, `oauth2Login()` và `oidcLogin()`.
+- [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html): `@WithMockUser`, `WithSecurityContextTestExecutionListener`, `setupBefore`, and custom fixtures.
+- [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html): `MockMvcBuilders.webAppContextSetup` and `springSecurity()`.
+- [Spring Security — MockMvc RequestPostProcessors](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html): `with(user())` and simulating Authentication.
+- [Spring Security — Reactive Method Security Testing](https://docs.spring.io/spring-security/reference/reactive/test/method.html): `@WithMockUser`, `ReactorContextTestExecutionListener`, and `StepVerifier`.
+- [Spring Security — WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): integrating `SecurityWebFilterChain` into WebTestClient.
+- [Spring Security — Reactive Authentication Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `mockUser()` on WebTestClient.
+- [Spring Security — Testing OAuth2 (MockMvc)](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()`, `oauth2Login()`, and `oidcLogin()`.
 - [Spring Security — Reactive OAuth2 Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()`, `mockOidcLogin()`.
-- [Spring Security — Enable Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity` và proxy interception.
-- [Spring Security — Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html): `@EnableReactiveMethodSecurity` và Reactor Context.
-- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): TestContext, `SpringExtension` và listener lifecycle.
-- [Spring Framework — TestExecutionListeners](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tel-config.html): merge mặc định và đăng ký custom listeners.
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, `@WebMvcTest`, `@AutoConfigureMockMvc` và test slices.
+- [Spring Security — Enable Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity` and proxy interception.
+- [Spring Security — Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html): `@EnableReactiveMethodSecurity` and Reactor Context.
+- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): TestContext, `SpringExtension`, and listener lifecycle.
+- [Spring Framework — TestExecutionListeners](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tel-config.html): merging defaults and registering custom listeners.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, `@WebMvcTest`, `@AutoConfigureMockMvc`, and test slices.

@@ -1,77 +1,77 @@
-# Di trú dữ liệu lịch sử
+# Historical Data Migration
 
-Khi event contract thay đổi, hệ thống thường phải xử lý những event đã được lưu từ trước: record còn trong Kafka, message trong archive, payload trong outbox hoặc publication chưa hoàn tất của Spring Modulith. Nếu chỉ nâng cấp class event và serializer cho dữ liệu mới, ứng dụng có thể đọc được event vừa phát nhưng thất bại khi replay hoặc retry dữ liệu lịch sử.
+When an event contract changes, the system often has to handle events that were stored earlier: records remaining in Kafka, messages in archives, payloads in an outbox, or incomplete publications in Spring Modulith. If you only upgrade event classes and serializers for new data, the application may read newly emitted events fine but fail when replaying or retrying historical data.
 
-Di trú dữ liệu lịch sử là quá trình đưa event cũ về một cấu trúc hoặc cách lưu trữ mới mà vẫn giữ đúng ý nghĩa nghiệp vụ, định danh, thứ tự và khả năng kiểm toán. Với Spring Modulith, cần phân biệt event lịch sử được lưu trong một event store/outbox do ứng dụng sở hữu với dữ liệu trạng thái nội bộ của Event Publication Registry. Hai loại dữ liệu này có mục đích và quy tắc vòng đời khác nhau.
+Historical data migration is the process of bringing old events to a new structure or storage mechanism while preserving business meaning, identity, ordering, and auditability. With Spring Modulith, distinguish between historical events stored in an application-owned event store/outbox and the internal state data of the Event Publication Registry. These two types of data have different purposes and lifecycle rules.
 
-## 1. Vì sao phải di trú event lịch sử?
+## 1. Why must historical events be migrated?
 
-Một event `OrderPlaced` phiên bản 1 có thể chứa `orderId`, `occurredAt` và `totalAmount`. Phiên bản 2 bổ sung `currencyCode`, đổi cách biểu diễn địa chỉ hoặc tách thông tin khách hàng thành một object. Producer mới phát payload v2, trong khi topic, archive hoặc database vẫn còn payload v1.
+An `OrderPlaced` event version 1 might contain `orderId`, `occurredAt`, and `totalAmount`. Version 2 adds `currencyCode`, changes how addresses are represented, or extracts customer details into an object. New producers emit v2 payloads, while topics, archives, or databases still hold v1 payloads.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Consumer mới cần đọc lại dữ liệu được phát bởi phiên bản ứng dụng cũ.
-- Projection cần được xây dựng lại từ event lịch sử sau khi thay đổi mô hình đọc.
-- Dữ liệu outbox chưa được publish còn chứa payload theo schema cũ.
-- Message nằm trong retry topic hoặc DLT cần được xử lý sau khi đã sửa lỗi.
-- Event archive phải được chuyển sang định dạng lưu trữ mới.
-- Hệ thống cần chuyển broker, topic, schema registry hoặc nền tảng lưu trữ.
-- Quy tắc dữ liệu thay đổi, chẳng hạn chuẩn hóa tiền tệ, múi giờ hoặc mã trạng thái.
+- New consumers need to read data emitted by an older application version.
+- Projections must be rebuilt from historical events after changing the read model.
+- Unpublished outbox data still contains payloads using the old schema.
+- Messages sitting in a retry topic or DLT need processing after a bug fix.
+- Event archives must be moved to a new storage format.
+- The system needs to migrate brokers, topics, schema registries, or storage platforms.
+- Data rules change, such as standardizing currencies, time zones, or status codes.
 
-Nếu không có kế hoạch di trú, ứng dụng có thể gặp lỗi deserialize, bỏ sót event, xử lý trùng hoặc diễn giải sai dữ liệu cũ. Một payload vẫn deserialize được cũng chưa chắc còn đúng về ngữ nghĩa; ví dụ `totalAmount` đổi từ tổng trước thuế sang tổng sau thuế có thể khiến báo cáo lịch sử sai dù kiểu dữ liệu không đổi.
+Without a migration plan, the application may hit deserialization errors, drop events, process duplicates, or misinterpret old data. Even a payload that deserializes cleanly is not guaranteed to remain semantically valid; for example, changing `totalAmount` from pre-tax total to post-tax total can corrupt historical reports even though the data type is unchanged.
 
-## 2. Kiểm kê nguồn dữ liệu trước khi di trú
+## 2. Inventorying data sources before migration
 
-Trước khi chuyển đổi, hãy lập danh sách mọi nơi có thể còn giữ event cũ. Không nên giả định chỉ topic chính mới chứa dữ liệu lịch sử.
+Before converting data, list every place where old events may still reside. Do not assume only the primary topic holds historical data.
 
-| Nguồn | Dữ liệu có thể còn tồn tại | Cần xác định |
+| Source | Data that may remain | What to identify |
 | --- | --- | --- |
-| Kafka topic chính | Record chưa hết retention hoặc compacted record. | Topic, partition, offset, key, timestamp và retention. |
-| Retry topic/DLT | Message thất bại đang chờ xử lý hoặc điều tra. | Số lượng, nguyên nhân lỗi, header retry và chính sách replay. |
-| Outbox do ứng dụng sở hữu | Event đã ghi nhưng chưa gửi hoặc còn giữ để audit. | Trạng thái gửi, payload, event ID và cơ chế cleanup. |
-| Event store/archive | Lịch sử event dùng cho replay, audit hoặc rebuild. | Định dạng, schema version, thứ tự và retention. |
-| Event Publication Registry | Publication tới transactional listener chưa hoàn tất. | Listener đích, payload lưu trữ và khả năng đọc lại sau deploy. |
-| Backup/export | Bản sao dữ liệu được dùng cho phục hồi hoặc phân tích. | Thời điểm snapshot, format và quy trình khôi phục. |
+| Primary Kafka topic | Records within retention or compacted records. | Topic, partition, offset, key, timestamp, and retention. |
+| Retry topic/DLT | Failed messages awaiting processing or investigation. | Volume, failure reasons, retry headers, and replay policy. |
+| Application-owned outbox | Events written but unsent or retained for audit. | Delivery status, payload, event ID, and cleanup mechanism. |
+| Event store/archive | Event history used for replay, audit, or rebuilds. | Format, schema version, ordering, and retention. |
+| Event Publication Registry | Incomplete publications to transactional listeners. | Target listener, stored payload, and post-deploy readability. |
+| Backup/export | Data copies used for recovery or analytics. | Snapshot timestamp, format, and restoration procedure. |
 
-Với mỗi nguồn, cần biết ai sở hữu dữ liệu, ai có quyền ghi/xóa, thời gian lưu, cách đọc và cách khôi phục. Ghi lại số lượng record theo event type/schema version, khoảng thời gian, partition hoặc tenant nếu có. Số liệu ban đầu là baseline để so sánh sau migration.
+For each source, determine who owns the data, who has read/write/delete permissions, retention duration, how to read it, and how to restore it. Record counts by event type/schema version, time ranges, partitions, or tenants if applicable. Initial counts serve as the baseline for post-migration comparison.
 
-Không nhầm Event Publication Registry với event store tổng quát. Registry theo dõi trạng thái publication tới transactional listener; nó không mặc nhiên lưu toàn bộ lịch sử event đã hoàn tất để phục vụ replay lâu dài. Nếu cần lịch sử đầy đủ, ứng dụng phải có nguồn event log, outbox archive hoặc hệ thống lưu trữ được thiết kế cho mục tiêu đó.
+Do not confuse the Event Publication Registry with a general-purpose event store. The registry tracks publication status to transactional listeners; it does not by default retain full histories of completed events for long-term replay. If full history is required, the application must have an event log, outbox archive, or storage system designed for that purpose.
 
-## 3. Phân biệt event contract với trạng thái publication
+## 3. Distinguishing event contracts from publication state
 
-Event payload mô tả một sự kiện nghiệp vụ đã xảy ra. Publication record mô tả việc giao event đó tới một listener cụ thể và trạng thái hoàn tất của lần giao.
+An event payload describes a business event that occurred. A publication record describes delivering that event to a specific listener and the completion status of that delivery.
 
-| Dữ liệu | Ví dụ | Cách xử lý khi migration |
+| Data | Example | How to handle during migration |
 | --- | --- | --- |
-| Event contract | `OrderPlaced` v1/v2, event ID và payload. | Chuyển đổi theo schema/semantic migration đã định nghĩa. |
-| Outbox record | Event chờ gửi tới broker. | Giữ liên kết với event gốc và trạng thái gửi; tránh publish trùng khi chuyển đổi. |
-| Publication registry record | Publication tới `InventoryListener` chưa hoàn tất. | Bảo đảm framework/serializer còn đọc được; không tự ý sửa trạng thái nội bộ. |
-| Consumer offset | Vị trí consumer group đã đọc. | Lập kế hoạch riêng khi replay hoặc chuyển topic; không coi là event payload. |
+| Event contract | `OrderPlaced` v1/v2, event ID, and payload. | Convert according to defined schema/semantic migration rules. |
+| Outbox record | Event waiting to be sent to the broker. | Preserve link to original event and send status; avoid duplicate publishing during transition. |
+| Publication registry record | Incomplete publication to `InventoryListener`. | Ensure framework/serializer can still read it; do not manually alter internal state. |
+| Consumer offset | Position read by a consumer group. | Plan separately when replaying or switching topics; do not treat as event payload. |
 
-Với Event Publication Registry của Spring Modulith, publication còn pending có thể được xử lý lại sau khi ứng dụng deploy phiên bản mới. Nếu serializer phụ thuộc tên class, package hoặc cấu trúc Java, thay đổi class event có thể khiến payload cũ không deserialize được. Hãy kiểm tra khả năng tương thích trước khi deploy và dùng API/cơ chế được hỗ trợ bởi phiên bản framework đang chạy.
+With Spring Modulith's Event Publication Registry, pending publications may be reprocessed after a new application version is deployed. If the serializer depends on Java class names, packages, or structure, changing event classes can render old payloads undeserializable. Verify compatibility before deployment and use APIs/mechanisms supported by the running framework version.
 
-Không cập nhật trực tiếp bảng nội bộ của registry để biến publication pending thành completed hoặc để thay payload. Điều đó có thể làm sai trạng thái giao event và phá vỡ khả năng recovery.
+Do not update internal registry tables directly to force pending publications to completed or to rewrite payloads. Doing so can corrupt event delivery state and break recovery capabilities.
 
-## 4. Chọn chiến lược di trú phù hợp
+## 4. Choosing an appropriate migration strategy
 
-Không phải mọi event cũ đều cần được rewrite ngay. Chọn chiến lược theo số lượng dữ liệu, tần suất replay, khả năng tương thích và yêu cầu audit.
+Not every old event needs immediate rewriting. Choose a strategy based on data volume, replay frequency, compatibility, and audit requirements.
 
-| Chiến lược | Cách làm | Phù hợp khi |
+| Strategy | Approach | Suitable when |
 | --- | --- | --- |
-| Upcast khi đọc | Giữ payload gốc; chuyển schema cũ sang model hiện tại lúc đọc. | Dữ liệu lớn, cần giữ nguyên bản gốc hoặc ít được đọc lại. |
-| Batch rewrite | Đọc theo lô, chuyển đổi rồi ghi vào kho mới hoặc cập nhật theo quy trình an toàn. | Muốn chuẩn hóa dữ liệu lưu trữ trước khi chuyển hệ thống. |
-| Replay/rebuild | Đọc event lịch sử và áp dụng vào projection hoặc read model mới. | Cần xây dựng lại trạng thái đọc từ nguồn event có thể phát lại. |
-| Dual-read | Consumer tạm thời hiểu cả schema cũ và mới. | Rolling deployment khi producer và consumer khác phiên bản. |
-| Dual-write/dual-publish | Trong giai đoạn chuyển tiếp, ghi sang cả đích cũ và mới theo cơ chế kiểm soát. | Chuyển broker/topic hoặc hệ thống downstream cần thời gian cutover. |
-| Snapshot + delta | Nạp snapshot tại một watermark rồi áp dụng event sau watermark. | Lịch sử lớn, không muốn replay toàn bộ từ đầu. |
+| Upcast on read | Keep original payload; transform old schema to current model when reading. | Large datasets, need to preserve originals, or rarely re-read. |
+| Batch rewrite | Read in batches, transform, and write to a new store or update via a safe process. | Wanting to standardize stored data before switching systems. |
+| Replay/rebuild | Read historical events and apply them to a new projection or read model. | Needing to rebuild read state from a replayable event source. |
+| Dual-read | Consumers temporarily understand both old and new schemas. | Rolling deployments where producers and consumers run different versions. |
+| Dual-write/dual-publish | During transition, write to both old and new destinations under controlled mechanisms. | Migrating brokers/topics or downstream systems needing cutover time. |
+| Snapshot + delta | Load a snapshot at a watermark, then apply events after the watermark. | Large history where replaying everything from scratch is undesirable. |
 
-Upcast khi đọc thường giảm rủi ro vì dữ liệu gốc không bị sửa. Batch rewrite có thể làm đơn giản đường đọc về sau nhưng cần backup, kiểm tra và kế hoạch rollback. Replay phù hợp với projection có thể tái tạo, nhưng chỉ an toàn khi event lịch sử đầy đủ và có quy tắc thứ tự rõ.
+Upcasting on read generally reduces risk because original data stays untouched. Batch rewriting can simplify read paths later, though it requires backups, verification, and a rollback plan. Replay suits rebuildable projections, but is safe only when historical events are complete and have clear ordering rules.
 
-## 5. Xây dựng schema đích và quy tắc chuyển đổi
+## 5. Defining the target schema and transformation rules
 
-Trước khi viết migration, hãy định nghĩa schema đích, ý nghĩa từng field, kiểu dữ liệu, đơn vị, nullability và giá trị mặc định. Mỗi chuyển đổi phải có quy tắc rõ ràng cho dữ liệu thiếu hoặc không hợp lệ.
+Before writing a migration, define the target schema, meaning of every field, data types, units, nullability, and default values. Every transformation must have explicit rules for missing or invalid data.
 
-Ví dụ event v1:
+Example v1 event:
 
 ```json
 {
@@ -85,7 +85,7 @@ Ví dụ event v1:
 }
 ```
 
-Schema v2 bổ sung tiền tệ:
+Schema v2 adds currency:
 
 ```json
 {
@@ -100,13 +100,13 @@ Schema v2 bổ sung tiền tệ:
 }
 ```
 
-Không được tự suy ra `VND` nếu dữ liệu lịch sử có thể thuộc loại tiền tệ khác. Nếu không xác định được currency, cần tra cứu nguồn có thẩm quyền hoặc đưa record vào quarantine để xử lý. Gán default sai giúp migration chạy hết nhưng làm hỏng ý nghĩa dữ liệu.
+Never infer `VND` automatically if historical data could belong to other currencies. If the currency cannot be determined, look it up from an authoritative source or route the record to quarantine for resolution. Assigning wrong defaults lets the migration finish while corrupting data meaning.
 
-Một schema đích nên có metadata ổn định như `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `producer`, `correlationId`, `causationId` và aggregate version nếu nghiệp vụ cần. Giữ nguyên event ID và thời điểm nghiệp vụ gốc khi chuyển đổi; thời điểm migration nên được lưu ở metadata riêng.
+A target schema should carry stable metadata such as `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `producer`, `correlationId`, `causationId`, and aggregate version if business logic needs it. Preserve the original event ID and original business timestamp when transforming; store the migration timestamp in separate metadata.
 
-## 6. Upcasting theo chuỗi phiên bản
+## 6. Version-chained upcasting
 
-Upcasting chuyển payload cũ thành biểu diễn hiện tại khi đọc. Nên chia migration thành các bước nhỏ, ví dụ v1 → v2 và v2 → v3, thay vì viết một đoạn chuyển đổi lớn khó kiểm tra.
+Upcasting converts old payloads to the current representation on read. Split migrations into small steps, such as v1 → v2 and v2 → v3, rather than writing one large transformation that is hard to test.
 
 ```mermaid
 flowchart LR
@@ -115,10 +115,10 @@ flowchart LR
     U12 --> V2N[Normalized v2]
     V2N --> U23
     U23 --> V3[Current event v3]
-    V3 --> C[Consumer hiện tại]
+    V3 --> C[Current consumer]
 ```
 
-Ví dụ minh họa một upcaster JSON do ứng dụng sở hữu:
+Illustrative example of an application-owned JSON upcaster:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -145,75 +145,75 @@ class OrderPlacedV1ToV2 {
 }
 ```
 
-Đây là ví dụ minh họa, không phải API upcaster tự động của Spring Modulith. Trong thực tế cần xác thực schema version, từ chối version không hỗ trợ, kiểm tra kiểu dữ liệu và giữ nguyên payload gốc. Nếu cần tra cứu dữ liệu bổ sung, hãy dùng một nguồn có thẩm quyền và ghi rõ nguồn/phiên bản dữ liệu đã dùng.
+This is an illustrative example, not an automatic Spring Modulith upcaster API. In practice, validate the schema version, reject unsupported versions, check data types, and leave original payloads intact. If supplementary data lookup is needed, use an authoritative source and record which data source/version was used.
 
-Upcaster nên có tính xác định: cùng payload và cùng quy tắc phải tạo ra cùng kết quả. Tránh gọi API phụ thuộc trạng thái hiện tại hoặc dùng `Instant.now()` để thay thế thời điểm nghiệp vụ cũ, vì replay ở thời điểm khác sẽ tạo kết quả khác.
+Upcasters should be deterministic: the same payload and rules must yield the same result. Avoid calling APIs that depend on current mutable state or using `Instant.now()` to replace old business timestamps, as replaying at a different time would produce different outputs.
 
-## 7. Giữ nguyên định danh, thứ tự và metadata
+## 7. Preserving identity, ordering, and metadata
 
-Migration không nên tạo ra một event nghiệp vụ mới nếu mục tiêu chỉ là thay đổi cách biểu diễn event cũ. Giữ nguyên các metadata cần thiết:
+Migration should not create a new business event when the goal is merely changing how an old event is represented. Preserve essential metadata:
 
-- `eventId`: giữ nguyên để idempotency và đối chiếu lịch sử.
-- `eventType`: giữ định danh nghiệp vụ hoặc ánh xạ qua bảng tên có phiên bản nếu event type đổi.
-- `occurredAt`: giữ thời điểm nghiệp vụ ban đầu.
-- `aggregateId` và `aggregateVersion`: giữ thứ tự thay đổi của aggregate.
-- `correlationId` và `causationId`: giữ liên kết nhân quả giữa các event.
-- Partition key: giữ quy tắc định tuyến để event cùng aggregate không bị tách luồng ngoài dự kiến.
-- Tenant/business scope: giữ ranh giới dữ liệu giữa các khách hàng hoặc tổ chức.
+- `eventId`: keep unchanged for idempotency and historical reconciliation.
+- `eventType`: preserve the business identifier or map via a versioned name table if the event type changes.
+- `occurredAt`: retain the original business timestamp.
+- `aggregateId` and `aggregateVersion`: preserve the ordering of aggregate changes.
+- `correlationId` and `causationId`: preserve causal links between events.
+- Partition key: preserve routing rules so events for the same aggregate do not unexpectedly split streams.
+- Tenant/business scope: preserve data boundaries across customers or organizations.
 
-Thêm `migratedAt`, `migrationRunId`, `sourceSchemaVersion` hoặc `transformVersion` vào metadata riêng để truy vết quá trình chuyển đổi. Không ghi đè `occurredAt` bằng thời gian migration.
+Add `migratedAt`, `migrationRunId`, `sourceSchemaVersion`, or `transformVersion` in separate metadata to trace the transformation process. Do not overwrite `occurredAt` with the migration time.
 
-Với Kafka, thứ tự chỉ được bảo đảm trong một partition. Nếu di trú sang topic mới, cần giữ key và xem xét cách partitioner ánh xạ key khi số partition thay đổi. Offset cũ không thể được dùng như offset mới của topic đích; cần một checkpoint ánh xạ theo partition/offset nguồn hoặc theo event ID/aggregate version.
+With Kafka, ordering is guaranteed only within a partition. When migrating to a new topic, preserve keys and examine how the partitioner maps keys if the partition count changes. Old offsets cannot be used directly as new offsets in the target topic; maintain a checkpoint mapping by source partition/offset or by event ID/aggregate version.
 
-## 8. Batch migration có checkpoint
+## 8. Checkpointed batch migration
 
-Với dữ liệu lớn, không nên tải toàn bộ event vào bộ nhớ rồi chuyển đổi một lần. Hãy xử lý theo batch có giới hạn và lưu checkpoint sau khi batch được ghi nhận thành công.
+For large datasets, do not load all events into memory and convert them in one shot. Process in bounded batches and save a checkpoint after each batch is durably persisted.
 
-Một quy trình tổng quát:
+A general workflow:
 
-1. Chọn khoảng dữ liệu hoặc vị trí bắt đầu rõ ràng.
-2. Đọc một batch theo thứ tự ổn định.
-3. Kiểm tra schema version và tính hợp lệ của từng record.
-4. Chuyển đổi payload theo phiên bản nguồn.
-5. Ghi kết quả vào đích với event ID/idempotency key được giữ nguyên.
-6. Xác minh số lượng và kết quả ghi.
-7. Commit checkpoint sau khi dữ liệu của batch đã bền vững.
-8. Tiếp tục batch kế tiếp.
+1. Select a clear data range or starting position.
+2. Read a batch in a deterministic order.
+3. Validate schema version and record integrity.
+4. Transform payloads according to source version.
+5. Write results to the target keeping the event ID/idempotency key intact.
+6. Verify write counts and outcomes.
+7. Commit the checkpoint after batch data is durable.
+8. Continue to the next batch.
 
 ```mermaid
 flowchart TD
-    A[Đọc checkpoint] --> B[Đọc batch lịch sử]
-    B --> C[Validate schema và metadata]
+    A[Read checkpoint] --> B[Read historical batch]
+    B --> C[Validate schema and metadata]
     C --> D[Transform/upcast]
-    D --> E{Record hợp lệ?}
-    E -->|Không| Q[Quarantine và ghi lỗi]
-    E -->|Có| W[Ghi vào đích idempotent]
-    W --> V[Đối chiếu batch]
+    D --> E{Record valid?}
+    E -->|No| Q[Quarantine and log error]
+    E -->|Yes| W[Idempotent write to target]
+    W --> V[Reconcile batch]
     V --> K[Commit checkpoint]
-    K --> N{Còn dữ liệu?}
-    N -->|Có| B
-    N -->|Không| F[Hoàn tất migration]
+    K --> N{More data?}
+    N -->|Yes| B
+    N -->|No| F[Migration complete]
     Q --> N
 ```
 
-Checkpoint phải phản ánh dữ liệu đã ghi bền vững. Nếu cập nhật checkpoint trước khi ghi đích hoàn tất, tiến trình có thể bỏ qua record khi restart. Nếu ghi đích xong nhưng checkpoint chưa commit, batch có thể chạy lại; vì vậy thao tác ghi phải idempotent.
+Checkpoints must reflect durably written data. Updating the checkpoint before target writes complete risks skipping records on restart. If target writes succeed before the checkpoint commits, the batch may rerun; therefore writes must be idempotent.
 
-Với Kafka, checkpoint có thể gồm topic, partition và offset nguồn. Với database, có thể dùng khóa tăng dần hoặc cursor ổn định. Không dùng offset của broker nguồn để seek trực tiếp trên topic đích.
+With Kafka, checkpoints can store source topic, partition, and offset. With databases, use monotonically increasing keys or stable cursors. Never use source broker offsets to seek directly on the target topic.
 
-## 9. Idempotency và xử lý chạy lại
+## 9. Idempotency and handling reruns
 
-Migration cần chịu được restart, timeout và chạy lại một batch. Một record có thể được xử lý lại nếu tiến trình dừng sau khi ghi đích nhưng trước khi lưu checkpoint.
+Migrations must tolerate restarts, timeouts, and batch retries. A record may be reprocessed if the process stops between writing to the target and saving the checkpoint.
 
-Các cách làm:
+Techniques:
 
-- Dùng `eventId` làm khóa duy nhất ở đích.
-- Lưu `sourceLocation` như topic/partition/offset hoặc archive key để truy vết.
-- Dùng unique constraint cho event ID và transform version.
-- Ghi kết quả chuyển đổi cùng trạng thái migration trong transaction nếu cùng database.
-- Với broker khác nhau, dùng write idempotent và checkpoint theo thứ tự rõ ràng.
-- Không tạo event ID mới khi chỉ retry migration của cùng record.
+- Use `eventId` as a unique key in the target.
+- Store `sourceLocation` such as topic/partition/offset or archive key for traceability.
+- Use a unique constraint on event ID and transform version.
+- Persist transformed results and migration state in the same transaction when sharing a database.
+- Across separate brokers, use idempotent writes and strictly ordered checkpoints.
+- Never mint a new event ID merely when retrying migration of the same record.
 
-Ví dụ bảng theo dõi migration:
+Example migration tracking table:
 
 ```sql
 CREATE TABLE event_migration_record (
@@ -227,223 +227,223 @@ CREATE TABLE event_migration_record (
 );
 ```
 
-Schema này chỉ minh họa. Nếu cùng một event có thể đi qua nhiều migration run, cần quy định unique key phù hợp với mục tiêu: chống chuyển đổi lặp trong một run hay ngăn ghi trùng vào kho đích qua mọi run. Lưu cả transform version giúp biết record đã được chuyển đổi bằng quy tắc nào.
+This schema is illustrative only. If the same event can go through multiple migration runs, define the unique key to match your goal: preventing repeated conversion within a single run versus preventing duplicate writes to the target store across all runs. Storing the transform version tells you which rules converted each record.
 
-## 10. Quarantine record không thể chuyển đổi
+## 10. Quarantining unconvertible records
 
-Không nên dừng toàn bộ batch chỉ vì một record lỗi, nhưng cũng không được âm thầm bỏ qua record đó. Tạo một luồng quarantine để giữ payload gốc và lý do thất bại.
+Do not halt the entire batch over a single bad record, yet do not silently drop it either. Create a quarantine stream to retain the original payload and failure reason.
 
-Thông tin cần lưu:
+Information to record:
 
-- Event ID và event type nếu đọc được.
-- Vị trí nguồn: topic/partition/offset, database key hoặc archive location.
-- Schema version nguồn.
-- Transform version và migration run ID.
-- Error category, exception type và thông tin chẩn đoán đã lọc dữ liệu nhạy cảm.
-- Payload gốc hoặc tham chiếu tới nơi lưu an toàn.
-- Trạng thái xử lý thủ công và thời điểm giải quyết.
+- Event ID and event type if readable.
+- Source location: topic/partition/offset, database key, or archive location.
+- Source schema version.
+- Transform version and migration run ID.
+- Error category, exception type, and sanitized diagnostic details.
+- Original payload or a reference to secure storage.
+- Manual resolution status and resolution timestamp.
 
-Các loại lỗi thường gặp:
+Common error types:
 
-| Lỗi | Cách xử lý |
+| Error | Handling approach |
 | --- | --- |
-| Schema version không hỗ trợ | Bổ sung upcaster hoặc giữ record chờ phiên bản xử lý phù hợp. |
-| Field bắt buộc bị thiếu | Tra cứu nguồn có thẩm quyền hoặc yêu cầu xử lý thủ công. |
-| Giá trị enum không biết | Ánh xạ theo quy tắc nghiệp vụ được phê duyệt hoặc quarantine. |
-| Payload hỏng | Giữ bản gốc, điều tra nguồn tạo dữ liệu và không tự sửa đoán. |
-| Vi phạm invariant | Đối chiếu aggregate history và nguồn dữ liệu chuẩn. |
+| Unsupported schema version | Add an upcaster or hold the record until a compatible version is deployed. |
+| Missing required field | Query an authoritative source or route for manual resolution. |
+| Unknown enum value | Map using approved business rules or quarantine. |
+| Corrupted payload | Keep original copy, investigate producer source, and do not guess repairs. |
+| Invariant violation | Cross-check aggregate history and canonical data sources. |
 
-Quarantine không phải nơi xóa lỗi khỏi tầm nhìn. Cần metric số record, tuổi record cũ nhất, quy trình xử lý và cảnh báo khi có record tồn đọng.
+Quarantine is not a place to hide errors out of sight. Track record counts, oldest record age, resolution workflows, and alerts when backlogs accumulate.
 
-## 11. Di trú để rebuild projection/read model
+## 11. Migrating to rebuild projections/read models
 
-Một lý do phổ biến để đọc lại lịch sử event là xây dựng projection mới hoặc sửa projection hiện tại. Trước khi replay, xác định nguồn lịch sử có đầy đủ event cần thiết và schema cũ còn có thể chuyển đổi.
+A common reason to re-read event history is building a new projection or fixing an existing one. Before replaying, confirm that the historical source contains all required events and old schemas remain convertible.
 
-Hai cách thường dùng:
+Two common approaches:
 
-**Replay toàn bộ:** tạo projection rỗng, đọc event theo thứ tự cần thiết từ đầu và áp dụng từng event. Cách này dễ hiểu nếu lịch sử không quá lớn và event đầy đủ.
+**Full replay:** create an empty projection, read events in required order from the beginning, and apply each event. This is straightforward if history is moderate and events are complete.
 
-**Snapshot + delta:** nạp snapshot của write model tại watermark `W`, sau đó replay event sau `W`. Cách này giảm thời gian xử lý nhưng cần watermark nhất quán để không bỏ sót hoặc áp dụng trùng thay đổi.
+**Snapshot + delta:** load a write-model snapshot at watermark `W`, then replay events after `W`. This reduces processing time but requires a consistent watermark so changes are neither missed nor double-applied.
 
-Một quy trình rebuild có thể dùng bảng projection mới:
+A rebuild workflow using a new projection table:
 
-1. Tạo bảng/namespace projection phiên bản mới.
-2. Chọn snapshot và watermark nguồn.
-3. Backfill snapshot hoặc replay event tới watermark.
-4. Bắt các event mới phát sinh sau watermark.
-5. Áp dụng delta theo aggregate version và idempotency key.
-6. So sánh dữ liệu projection mới với nguồn có thẩm quyền.
-7. Chuyển query service sang projection mới sau khi đạt tiêu chí.
-8. Giữ projection cũ trong khoảng rollback đã định nghĩa.
+1. Create the new versioned projection table/namespace.
+2. Select the source snapshot and watermark.
+3. Backfill the snapshot or replay events up to the watermark.
+4. Capture new events generated after the watermark.
+5. Apply deltas according to aggregate version and idempotency keys.
+6. Compare the new projection data with an authoritative source.
+7. Switch query services to the new projection once criteria are met.
+8. Retain the old projection for the defined rollback window.
 
-Không rebuild trực tiếp lên bảng đang phục vụ production nếu chưa có cách tránh query nhìn thấy trạng thái nửa cũ nửa mới. Shadow table hoặc versioned projection giúp cutover rõ hơn.
+Do not rebuild directly on a live production table without preventing queries from seeing mixed old/new states. Shadow tables or versioned projections make cutover cleaner.
 
-## 12. Di trú event giữa broker hoặc topic
+## 12. Migrating events across brokers or topics
 
-Khi chuyển từ topic/broker cũ sang topic/broker mới, cần quản lý cả dữ liệu lịch sử lẫn event mới phát trong lúc migration.
+When moving from an old topic/broker to a new topic/broker, manage both historical data and newly emitted events during migration.
 
-Một chiến lược có thể là:
+A possible strategy:
 
-1. Tạo topic/namespace đích và cấu hình schema/ACL/retention.
-2. Bắt đầu copy lịch sử theo checkpoint.
-3. Đồng thời ghi nhận event mới phát sinh sau watermark hoặc dùng outbox/dual-publish có kiểm soát.
-4. Xác minh số record, key, header, schema và thứ tự theo aggregate.
-5. Chuyển consumer sang đích mới theo nhóm và theo dõi lag.
-6. Dừng producer/consumer cũ sau khi đích mới đã bắt kịp.
-7. Giữ nguồn cũ trong thời gian rollback rồi mới ngừng hỗ trợ.
+1. Create the target topic/namespace and configure schema/ACL/retention.
+2. Start copying history with checkpoints.
+3. Simultaneously capture new events emitted after the watermark or use a controlled outbox/dual-publish mechanism.
+4. Verify record counts, keys, headers, schemas, and per-aggregate ordering.
+5. Move consumers to the new target by group and monitor lag.
+6. Stop old producers/consumers once the new target has caught up.
+7. Retain the old source for the rollback window before deprecating it.
 
-Dual-publish có thể tạo duplicate nếu cùng event được gửi tới cả hai đích hoặc một lần gửi thành công còn lần kia thất bại. Consumer cần idempotency theo event ID; quy trình cutover cần xác định đích nào là authoritative ở từng thời điểm.
+Dual-publishing can create duplicates if the same event goes to both targets or one send succeeds while the other fails. Consumers need idempotency by event ID; the cutover procedure must define which target is authoritative at every point in time.
 
-Với Kafka, offset nguồn và offset đích thuộc hai log độc lập. Không sao chép offset số học một cách máy móc. Dùng checkpoint migration hoặc mapping theo event ID/aggregate version để xác định dữ liệu đã được chuyển và consumer đích cần bắt đầu ở đâu.
+With Kafka, source offsets and target offsets belong to two independent logs. Never copy numeric offsets mechanically. Use migration checkpoints or mappings by event ID/aggregate version to determine what data has moved and where target consumers should start.
 
-## 13. Expand-contract và cutover an toàn
+## 13. Expand-contract and safe cutover
 
-Di trú dữ liệu lịch sử thường cần phối hợp với việc nâng cấp producer và consumer. Một trình tự expand-contract giảm rủi ro khi nhiều phiên bản cùng chạy:
+Historical data migration often needs coordination with producer and consumer upgrades. An expand-contract sequence reduces risk when multiple versions run concurrently:
 
-1. **Expand reader:** triển khai consumer đọc được schema cũ và schema mới.
-2. **Prepare target:** tạo topic/table/schema đích và quyền truy cập.
-3. **Backfill:** chuyển dữ liệu lịch sử theo batch và checkpoint.
-4. **Catch up:** chuyển các event mới phát sinh sau watermark.
-5. **Validate:** đối chiếu count, sequence, business invariant và trạng thái projection.
-6. **Cut over:** chuyển reader/producer sang đích mới theo kế hoạch.
-7. **Observe:** theo dõi lỗi deserialize, lag, duplicate, quarantine và publication pending.
-8. **Contract:** chỉ ngừng schema/đích cũ sau khi hết thời hạn rollback và replay.
+1. **Expand reader:** deploy consumers that can read both old and new schemas.
+2. **Prepare target:** create target topics/tables/schemas and access permissions.
+3. **Backfill:** move historical data in batches with checkpoints.
+4. **Catch up:** transfer new events occurring after the watermark.
+5. **Validate:** reconcile counts, sequences, business invariants, and projection state.
+6. **Cut over:** switch readers/producers to the new target according to plan.
+7. **Observe:** monitor deserialization errors, lag, duplicates, quarantine, and pending publications.
+8. **Contract:** retire old schemas/targets only after rollback and replay windows expire.
 
 ```mermaid
 flowchart TD
-    A[Consumer đọc schema cũ và mới] --> B[Chuẩn bị đích mới]
-    B --> C[Backfill lịch sử]
-    C --> D[Catch up event mới]
-    D --> E[Đối chiếu dữ liệu và invariant]
-    E --> F{Đạt tiêu chí cutover?}
-    F -->|Không| D
-    F -->|Có| G[Chuyển traffic sang đích mới]
-    G --> H[Quan sát và giữ đường rollback]
-    H --> I[Hết rollback window]
-    I --> J[Ngừng hỗ trợ nguồn cũ]
+    A[Consumers read old and new schemas] --> B[Prepare new target]
+    B --> C[Backfill history]
+    C --> D[Catch up new events]
+    D --> E[Reconcile data and invariants]
+    E --> F{Cutover criteria met?}
+    F -->|No| D
+    F -->|Yes| G[Switch traffic to new target]
+    G --> H[Observe and keep rollback path]
+    H --> I[Rollback window expires]
+    I --> J[Retire old source support]
 ```
 
-Đặt tiêu chí cutover trước khi chạy, ví dụ: không còn record thiếu, số lượng theo partition khớp, aggregate version không có gap ngoài dự kiến, quarantine đã được xử lý hoặc chấp nhận, consumer lag dưới ngưỡng và các luồng nghiệp vụ mẫu cho kết quả giống nguồn.
+Define cutover criteria beforehand, for example: zero missing records, matching per-partition counts, no unexpected gaps in aggregate versions, quarantined records resolved or accepted, consumer lag below threshold, and sample business flows matching the source.
 
-## 14. Xác minh kết quả migration
+## 14. Verifying migration results
 
-Không chỉ kiểm tra job đã chạy hết. Cần xác minh dữ liệu đích tương đương về số lượng và ý nghĩa nghiệp vụ.
+Do not merely check that the job finished running. Verify that target data is equivalent in both volume and business meaning.
 
-Các lớp kiểm tra:
+Verification layers:
 
-- **Count reconciliation:** số record đọc, chuyển thành công, quarantine và ghi đích phải đối chiếu được.
-- **Identity reconciliation:** event ID không bị mất hoặc tạo mới ngoài quy tắc.
-- **Position reconciliation:** checkpoint nguồn không bỏ qua khoảng dữ liệu; partition/offset hoặc cursor đã được ghi nhận.
-- **Schema validation:** mọi payload đích tuân theo schema version đích.
-- **Sequence validation:** aggregate version/sequence không có gap hoặc đảo thứ tự ngoài chính sách.
-- **Semantic validation:** tiền tệ, đơn vị, trạng thái, timestamp và nullability giữ đúng ý nghĩa.
-- **Projection comparison:** tổng số đơn, số dư, trạng thái hoặc chỉ số nghiệp vụ khớp với nguồn có thẩm quyền.
-- **Replay validation:** một số luồng mẫu có thể đọc lại và tạo ra cùng kết quả mong đợi.
+- **Count reconciliation:** counts of read, successfully converted, quarantined, and written records must reconcile.
+- **Identity reconciliation:** event IDs are neither lost nor newly generated outside policy.
+- **Position reconciliation:** source checkpoints did not skip ranges; partitions/offsets or cursors are recorded.
+- **Schema validation:** all target payloads conform to the target schema version.
+- **Sequence validation:** aggregate versions/sequences show no unexpected gaps or out-of-order violations.
+- **Semantic validation:** currencies, units, statuses, timestamps, and nullability retain accurate meaning.
+- **Projection comparison:** order totals, balances, statuses, or business metrics match authoritative sources.
+- **Replay validation:** sample flows can be re-read and produce the expected results.
 
-Hash payload chỉ hữu ích khi so sánh cùng một biểu diễn canonical. Khi schema thay đổi, hash của JSON có thể khác do thứ tự field hoặc format mà không đồng nghĩa dữ liệu nghiệp vụ khác. Hãy so sánh theo field chuẩn hóa và invariant nghiệp vụ.
+Payload hashing is useful only when comparing the same canonical representation. When schemas change, JSON hashes may differ due to field ordering or formatting without indicating business data differences. Compare on normalized fields and business invariants.
 
-Lưu báo cáo migration theo run ID, thời điểm, transform version, source range, target location, count và kết quả reconciliation. Báo cáo này giúp điều tra hoặc tiếp tục migration sau khi tiến trình bị dừng.
+Save a migration report by run ID, timestamp, transform version, source range, target location, counts, and reconciliation results. This report aids investigation or resuming migration after an interruption.
 
-## 15. Rollback và phục hồi khi migration lỗi
+## 15. Rollback and recovery when migration fails
 
-Trước khi bắt đầu, cần biết có thể quay lại đâu và dữ liệu nào đã bị thay đổi. Nếu chỉ upcast khi đọc, rollback thường là triển khai reader cũ tương thích với dữ liệu gốc. Nếu đã rewrite dữ liệu tại chỗ, rollback cần bản sao hoặc log thay đổi đủ để khôi phục.
+Before starting, know where you can revert to and which data was modified. If only upcasting on read, rollback usually means deploying an older reader compatible with the original data. If data was rewritten in place, rollback requires backups or change logs sufficient to restore.
 
-Một số nguyên tắc:
+Key principles:
 
-- Giữ bản gốc hoặc backup có thể phục hồi trước khi rewrite.
-- Ghi checkpoint và transform version để xác định phạm vi đã chuyển.
-- Không xóa nguồn cũ ngay sau khi copy thành công.
-- Dùng shadow table/topic để có thể chuyển reader về nguồn cũ.
-- Nếu đã dual-publish, xác định cách xử lý event phát sinh trong thời gian hai đích cùng hoạt động.
-- Kiểm tra duplicate và idempotency trước khi chạy lại sau rollback.
-- Chỉ tiếp tục từ checkpoint sau khi xác nhận dữ liệu đích của batch trước đã bền vững.
+- Keep originals or restorable backups before rewriting.
+- Record checkpoints and transform versions to identify the converted scope.
+- Do not delete the old source immediately after copying succeeds.
+- Use shadow tables/topics so readers can switch back to the old source.
+- If dual-publishing was active, define how to handle events emitted while both targets operated simultaneously.
+- Check duplicates and idempotency before re-running after a rollback.
+- Resume from a checkpoint only after confirming the previous batch's target writes are durable.
 
-Rollback code không tự đảo ngược dữ liệu đã ghi vào broker hoặc database. Có thể cần một migration ngược riêng, restore backup hoặc rebuild lại projection từ nguồn có thẩm quyền. Không xóa event mới chỉ để làm cho offset trông giống trước migration.
+Rolling back code does not automatically revert data already written to brokers or databases. A separate reverse migration, backup restore, or projection rebuild from an authoritative source may be needed. Never delete new events just to make offsets look like they did before migration.
 
-## 16. Bảo mật, quyền riêng tư và retention
+## 16. Security, privacy, and retention
 
-Event lịch sử có thể chứa dữ liệu cá nhân hoặc thông tin giao dịch đã thay đổi theo chính sách lưu trữ. Migration là cơ hội kiểm tra lại dữ liệu nào thực sự cần giữ và ai được phép đọc.
+Historical events may contain personal data or transaction details whose retention policies have changed. Migration is an opportunity to review what data actually needs to be kept and who is allowed to read it.
 
-- Chỉ đọc và ghi các field cần thiết cho contract đích.
-- Mask hoặc loại bỏ dữ liệu nhạy cảm theo chính sách được phê duyệt.
-- Giữ nguyên audit metadata cần thiết nhưng không sao chép credential hoặc secret.
-- Bảo vệ file export, staging table, quarantine và backup như dữ liệu gốc.
-- Giới hạn quyền truy cập và thời gian lưu của dữ liệu trung gian.
-- Ghi nhận ai chạy migration, thời điểm, phạm vi và kết quả.
-- Xác định cách thực hiện yêu cầu xóa dữ liệu trên cả nguồn, đích, archive và bản sao theo quy định áp dụng.
+- Read and write only fields required by the target contract.
+- Mask or strip sensitive data per approved policy.
+- Preserve required audit metadata without copying credentials or secrets.
+- Protect export files, staging tables, quarantine stores, and backups like primary data.
+- Restrict access permissions and retention durations for intermediate data.
+- Audit who executed the migration, when, its scope, and its results.
+- Determine how data erasure requests will be executed across source, target, archives, and copies under applicable regulations.
 
-Không ghi payload đầy đủ vào log migration nếu chỉ event ID, source location và error category đã đủ để điều tra. Payload quarantine cần được bảo vệ và có retention riêng.
+Do not log full payloads in migration logs when event ID, source location, and error category suffice for investigation. Quarantine payloads must be secured and have their own retention policy.
 
-## 17. Vận hành và quan sát migration
+## 17. Operating and observing migrations
 
-Migration có thể chạy hàng giờ hoặc hàng ngày. Cần metric để biết tiến độ, tốc độ và lỗi, đồng thời log đủ chi tiết để xử lý từng record.
+Migrations may run for hours or days. Metrics are needed for progress, throughput, and errors, alongside detailed logs for per-record troubleshooting.
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Records scanned | Tổng record đã đọc từ nguồn. |
-| Records transformed | Tổng record chuyển đổi thành công. |
-| Records written | Tổng record đã ghi bền vững vào đích. |
-| Quarantine count | Record không thể chuyển đổi tự động. |
-| Batch duration/throughput | Tốc độ và hiệu quả xử lý. |
-| Checkpoint position | Tiến độ nguồn đã được xác nhận. |
-| Retry/error count | Lỗi tạm thời và lỗi chuyển đổi. |
-| Source/target lag | Khoảng cách giữa dữ liệu mới nhất ở nguồn và đích. |
-| Reconciliation mismatch | Chênh lệch count hoặc invariant nghiệp vụ. |
+| Records scanned | Total records read from the source. |
+| Records transformed | Total records successfully converted. |
+| Records written | Total records durably written to target. |
+| Quarantine count | Records that could not be converted automatically. |
+| Batch duration/throughput | Processing speed and efficiency. |
+| Checkpoint position | Confirmed source progress. |
+| Retry/error count | Transient and transformation errors. |
+| Source/target lag | Gap between newest data in source and target. |
+| Reconciliation mismatch | Discrepancies in counts or business invariants. |
 
-Log nên có `migrationRunId`, `transformVersion`, `eventId`, source location, schema version nguồn/đích, batch ID và outcome. Không đưa event ID hoặc aggregate ID vào metric label nếu cardinality cao; dùng log để truy vấn từng record và metric để tổng hợp theo run, event type hoặc partition.
+Logs should include `migrationRunId`, `transformVersion`, `eventId`, source location, source/target schema versions, batch ID, and outcome. Avoid putting event IDs or aggregate IDs in metric labels due to high cardinality; use logs for individual record queries and metrics for aggregation by run, event type, or partition.
 
-Đặt cảnh báo cho migration không tiến triển, checkpoint đứng yên, quarantine tăng nhanh, lỗi ghi đích hoặc mismatch reconciliation. Một job còn chạy nhưng không ghi thêm record cũng cần được nhận biết.
+Set alerts for stalled migrations, frozen checkpoints, spiking quarantine rates, target write errors, or reconciliation mismatches. A job that appears running while writing zero additional records must also be detected.
 
-## 18. Kiểm thử migration trước khi chạy thật
+## 18. Testing migrations before running in production
 
-Trước khi chuyển dữ liệu production, hãy kiểm thử trên bản sao đại diện và fixture của các phiên bản event còn được lưu.
+Before migrating production data, test on representative copies and fixtures covering all stored event versions.
 
-Các kịch bản cần có:
+Required test scenarios:
 
-- Đọc và chuyển payload của mọi schema version còn được hỗ trợ.
-- Xử lý field thiếu, enum lạ, payload hỏng và version không hỗ trợ.
-- Chạy cùng một batch hai lần mà không tạo duplicate.
-- Dừng tiến trình giữa lúc ghi và cập nhật checkpoint rồi chạy lại.
-- Xác minh event ID, occurredAt, aggregate version và partition key được giữ đúng.
-- Kiểm tra replay tạo ra projection đúng theo invariant nghiệp vụ.
-- Mô phỏng target broker/database tạm thời không khả dụng.
-- Kiểm tra quarantine và khả năng tiếp tục sau khi record lỗi được xử lý.
-- Đối chiếu dữ liệu đích với nguồn trên các mẫu và aggregate quan trọng.
-- Kiểm tra rollback hoặc chuyển query về nguồn cũ.
+- Reading and transforming payloads for every supported schema version.
+- Handling missing fields, unknown enums, corrupted payloads, and unsupported versions.
+- Running the same batch twice without creating duplicates.
+- Stopping the process between writing and updating the checkpoint, then resuming.
+- Verifying `eventId`, `occurredAt`, aggregate version, and partition key are preserved accurately.
+- Verifying replay builds projections conforming to business invariants.
+- Simulating temporary target broker/database unavailability.
+- Testing quarantine handling and resumption once failed records are resolved.
+- Reconciling target data against source across samples and critical aggregates.
+- Testing rollback or switching queries back to the old source.
 
-Test migration nên dùng dữ liệu ẩn danh hoặc fixture tổng hợp nếu payload lịch sử chứa dữ liệu nhạy cảm. Không dùng môi trường production làm nơi thử logic chuyển đổi.
+Migration tests should use anonymized data or synthetic fixtures if historical payloads contain sensitive data. Never use production as a testing ground for conversion logic.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-- Chỉ di trú topic chính mà quên retry topic, DLT, outbox và archive.
-- Coi Event Publication Registry là event store chứa toàn bộ lịch sử.
-- Sửa trực tiếp bảng nội bộ của Spring Modulith để chuyển payload hoặc ép publication hoàn tất.
-- Tạo event ID mới cho record lịch sử, làm mất idempotency và khả năng đối chiếu.
-- Dùng thời điểm migration thay cho `occurredAt` gốc.
-- Gán default tùy tiện cho field không biết, khiến dữ liệu sai ngữ nghĩa.
-- Chạy migration toàn bộ dữ liệu trong một transaction hoặc nạp tất cả vào bộ nhớ.
-- Commit checkpoint trước khi dữ liệu đích được ghi bền vững.
-- Không thiết kế idempotency nên batch chạy lại tạo record trùng.
-- Copy event sang topic mới nhưng dùng offset cũ như offset đích.
-- Dual-publish mà không có quy tắc authoritative và chống duplicate.
-- Xóa nguồn cũ trước khi hết thời gian rollback/replay.
-- Chỉ so sánh số lượng mà không kiểm tra sequence và invariant nghiệp vụ.
+- Migrating only the primary topic while forgetting retry topics, DLT, outbox, and archives.
+- Treating the Event Publication Registry as an event store holding complete history.
+- Editing internal Spring Modulith tables directly to rewrite payloads or force publication completion.
+- Generating new event IDs for historical records, breaking idempotency and reconciliation.
+- Replacing the original `occurredAt` with the migration timestamp.
+- Arbitrarily assigning defaults to unknown fields, corrupting data semantics.
+- Migrating the entire dataset inside a single transaction or loading everything into memory.
+- Committing checkpoints before target data is durably written.
+- Neglecting idempotency, causing batch reruns to produce duplicate records.
+- Copying events to a new topic while reusing old offsets as target offsets.
+- Dual-publishing without authoritative rules and duplicate protection.
+- Deleting the old source before rollback/replay windows expire.
+- Comparing only counts without verifying sequences and business invariants.
 
-## Checklist di trú dữ liệu lịch sử
+## Historical data migration checklist
 
-- [ ] Đã kiểm kê topic, retry/DLT, outbox, archive, registry pending và backup.
-- [ ] Đã xác định owner, retention, quyền đọc/ghi và nguồn có thẩm quyền.
-- [ ] Schema đích và quy tắc chuyển đổi có tài liệu rõ ràng.
-- [ ] Chọn upcast, batch rewrite, replay hoặc snapshot + delta theo yêu cầu.
-- [ ] Giữ event ID, occurredAt, aggregate version và metadata nhân quả.
-- [ ] Migration có batch size, checkpoint và idempotency.
-- [ ] Record lỗi được quarantine, không bị bỏ qua âm thầm.
-- [ ] Event Publication Registry được xử lý qua cơ chế tương thích/API được hỗ trợ.
-- [ ] Đã đánh giá partition key, ordering và offset khi chuyển broker/topic.
-- [ ] Có expand-contract, cutover criteria và rollback plan.
-- [ ] Có reconciliation về count, identity, sequence và invariant nghiệp vụ.
-- [ ] Dữ liệu trung gian, backup và quarantine được bảo vệ theo chính sách.
-- [ ] Có metric/log cho tiến độ, checkpoint, lỗi và mismatch.
-- [ ] Đã thử migration trên dữ liệu đại diện và kiểm tra khả năng chạy lại.
+- [ ] Inventoried topics, retry/DLT, outbox, archives, pending registry entries, and backups.
+- [ ] Identified owners, retention, read/write permissions, and authoritative sources.
+- [ ] Documented target schema and transformation rules clearly.
+- [ ] Selected upcast, batch rewrite, replay, or snapshot + delta based on requirements.
+- [ ] Preserved event ID, `occurredAt`, aggregate version, and causal metadata.
+- [ ] Configured migration batch size, checkpointing, and idempotency.
+- [ ] Quarantined failed records rather than silently dropping them.
+- [ ] Handled Event Publication Registry through compatible mechanisms/supported APIs.
+- [ ] Evaluated partition keys, ordering, and offsets when switching brokers/topics.
+- [ ] Defined expand-contract steps, cutover criteria, and rollback plan.
+- [ ] Implemented reconciliation for counts, identity, sequences, and business invariants.
+- [ ] Secured intermediate data, backups, and quarantine per policy.
+- [ ] Added metrics/logs for progress, checkpoints, errors, and mismatches.
+- [ ] Tested migration on representative data and verified rerun safety.
 
-Di trú dữ liệu lịch sử là một thay đổi dữ liệu có vòng đời dài, không chỉ là chuyển đổi JSON. Khi nguồn được kiểm kê đầy đủ, quy tắc schema và ngữ nghĩa rõ ràng, batch có checkpoint/idempotency, cutover có thể kiểm chứng và dữ liệu gốc được bảo toàn trong thời gian cần thiết, hệ thống Spring Modulith có thể tiếp tục đọc, retry và replay event cũ một cách đáng tin cậy sau nhiều lần nâng cấp.
+Historical data migration is a long-lived data change, not just a JSON transformation. When sources are fully inventoried, schema and semantic rules are explicit, batches are checkpointed and idempotent, cutovers are verifiable, and original data is preserved for the required window, a Spring Modulith system can reliably read, retry, and replay old events across many upgrades.

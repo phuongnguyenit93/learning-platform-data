@@ -1,112 +1,112 @@
-# Auto-configuration bị bật hoặc loại trừ
+# Auto-Configuration Enabled or Excluded
 
-## 1. Câu hỏi cốt lõi trong module test
+## 1. Core Question in Module Tests
 
-Khi viết `@ApplicationModuleTest`, một module có thể đang được kiểm thử độc lập nhưng `ApplicationContext` vẫn tạo `DataSource`, transaction manager, Jackson `ObjectMapper` hoặc nhiều bean hạ tầng khác. Ở dự án khác, cùng một bài test lại báo thiếu `DataSource`, không tìm thấy repository hoặc cố kết nối một cơ sở dữ liệu thật. Vì sao?
+When writing `@ApplicationModuleTest`, a module may be tested standalone while `ApplicationContext` still creates a `DataSource`, transaction manager, Jackson `ObjectMapper`, or numerous other infrastructure beans. In another project, the exact same test reports a missing `DataSource`, fails to find a repository, or attempts to connect to a real database. Why?
 
-Nguyên nhân thường nằm ở **Spring Boot auto-configuration**: các lớp cấu hình tự động được Spring Boot xem xét theo classpath, property, profile, điều kiện bean và kiểu ứng dụng. `@ApplicationModuleTest` giới hạn phạm vi **application module** được bootstrap, nhưng không có nghĩa tất cả auto-configuration của Spring Boot đều bị tắt. Một số cấu hình vẫn hoạt động để hỗ trợ các bean trong module đang kiểm thử.
+The reason usually lies in **Spring Boot auto-configuration**: auto-configuration classes evaluated by Spring Boot based on classpath, properties, profiles, bean conditions, and application type. `@ApplicationModuleTest` restricts the scope of bootstrapped **application modules**, which does not mean all Spring Boot auto-configurations are disabled. Some configurations remain active to support beans in the module under test.
 
-Bài học này thuộc chương **Bootstrap context** của `SPRING_MODULITH_VERIFICATION_TESTING`. Ta sẽ học cách xác định cấu hình tự động nào thực sự có hiệu lực, cách loại trừ có chủ đích trong module test và cách duy trì kiểm thử dữ liệu, sự kiện, tích hợp. Kết quả cần hỗ trợ quality gate CI: bắt lỗi phụ thuộc kiến trúc bằng `ApplicationModules.verify()`, đồng thời phát hiện hồi quy về cấu hình runtime bằng các bài `@ApplicationModuleTest` thích hợp.
+This lesson belongs to the **Bootstrap context** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. We will learn how to identify which auto-configurations are actually active, how to exclude them deliberately in module tests, and how to preserve data, event, and integration testing. The goal is supporting CI quality gates: catching architectural dependency errors with `ApplicationModules.verify()`, while catching runtime configuration regressions with appropriate `@ApplicationModuleTest` tests.
 
-**Nguyên tắc đầu tiên:** một auto-configuration **được xem xét** không đồng nghĩa mọi bean của nó **được tạo**. Một cấu hình có thể được nhập nhưng bị điều kiện loại, hoặc có hiệu lực một phần vì những bean cần thiết đã được đăng ký ở nơi khác.
+**First principle:** an auto-configuration being **evaluated** does not mean all of its beans are **created**. A configuration can be imported yet excluded by conditions, or take partial effect because required beans were registered elsewhere.
 
-## 2. Cơ chế Spring Boot tự kích hoạt cấu hình
+## 2. How Spring Boot Automatically Activates Configuration
 
-`@SpringBootApplication` bao gồm khả năng kích hoạt auto-configuration. Ở Spring Boot 3.x, các thư viện thường khai báo auto-configuration ứng viên trong:
+`@SpringBootApplication` includes auto-configuration activation. In Spring Boot 3.x, libraries normally declare auto-configuration candidates in:
 
 ```text
 META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
 ```
 
-Spring Boot đọc danh sách ứng viên, xử lý các chỉ dẫn loại trừ và đánh giá điều kiện. Đây **không phải** cách component scan thông thường đi tìm `@Component` trong mọi package của ứng dụng.
+Spring Boot reads the candidate list, applies exclusion directives, and evaluates conditions. This is **not** ordinary component scanning looking for `@Component` across all application packages.
 
-Các annotation điều kiện thường gặp:
+Common conditional annotations:
 
-| Điều kiện | Ý nghĩa | Tác động trong module test |
+| Condition | Meaning | Impact in module tests |
 | --- | --- | --- |
-| `@ConditionalOnClass` | Có một hoặc nhiều class trên classpath | Thêm `spring-boot-starter-jdbc` có thể khiến một cấu hình JDBC trở thành ứng viên phù hợp |
-| `@ConditionalOnMissingBean` | Chưa có bean phù hợp trong context tại thời điểm đánh giá | Cấu hình tự động có thể nhường chỗ cho bean do ứng dụng hoặc test cung cấp |
-| `@ConditionalOnBean` | Có bean liên quan | Bean tự động phụ thuộc vào thành phần đã tồn tại |
-| `@ConditionalOnProperty` | Property có giá trị phù hợp | Test property hoặc profile có thể bật/tắt một tính năng |
-| `@ConditionalOnWebApplication` | Context là kiểu web phù hợp | Không nên giả định module test nào cũng nạp đầy đủ web infrastructure |
-| `@ConditionalOnResource` | Có resource cần thiết | Một resource trên classpath có thể làm kết quả cấu hình thay đổi |
+| `@ConditionalOnClass` | One or more classes are on the classpath | Adding `spring-boot-starter-jdbc` can make a JDBC configuration a matching candidate |
+| `@ConditionalOnMissingBean` | No matching bean exists in the context at evaluation time | Auto-configuration can back off in favor of beans provided by the app or test |
+| `@ConditionalOnBean` | A related bean is present | Auto-configured bean depends on an already-registered component |
+| `@ConditionalOnProperty` | Property has a matching value | Test properties or profiles can toggle a feature on/off |
+| `@ConditionalOnWebApplication` | Context is of a matching web type | Do not assume every module test loads full web infrastructure |
+| `@ConditionalOnResource` | Required resource is present | A resource on the classpath can change configuration outcomes |
 
-Ví dụ, `DataSourceAutoConfiguration` chỉ có ý nghĩa khi môi trường thỏa các điều kiện của cấu hình này. Ngay cả khi thư viện JDBC có mặt, Spring Boot có thể không tạo `DataSource` do đã có bean do người dùng cung cấp, thiếu driver/URL hoặc cấu hình khác khiến một nhánh điều kiện không phù hợp.
+For example, `DataSourceAutoConfiguration` only takes effect when the environment meets its conditions. Even with JDBC libraries on the classpath, Spring Boot may skip creating a `DataSource` if a user-provided bean exists, a driver/URL is missing, or another condition branch does not match.
 
 ```mermaid
 flowchart TD
-    A[@ApplicationModuleTest] --> B[Chọn phạm vi module]
-    C[Spring Boot auto-configuration] --> D[Đọc ứng viên + loại trừ]
-    E[Classpath + Environment + bean hiện có] --> F[Đánh giá điều kiện]
+    A[@ApplicationModuleTest] --> B[Select module scope]
+    C[Spring Boot auto-configuration] --> D[Read candidates + exclusions]
+    E[Classpath + Environment + existing beans] --> F[Evaluate conditions]
     D --> F
-    F -->|Khớp| G[Đăng ký bean hạ tầng phù hợp]
-    F -->|Không khớp| H[Không đăng ký bean của nhánh đó]
-    B --> I[ApplicationContext kiểm thử]
+    F -->|Match| G[Register matching infrastructure beans]
+    F -->|No match| H[Do not register beans for that branch]
+    B --> I[Test ApplicationContext]
     G --> I
-    I --> J[Inject dependency, chạy test]
+    I --> J[Inject dependencies, run test]
 ```
 
-Sơ đồ biểu diễn các trách nhiệm. Trong thực tế, thứ tự đánh giá cấu hình và tạo bean phụ thuộc vòng đời Spring; không được hiểu là Spring hoàn tất mọi bean ứng dụng rồi mới xử lý tất cả auto-configuration.
+This diagram illustrates responsibilities. In practice, configuration evaluation and bean creation order depend on Spring's lifecycle; do not think of Spring as finishing all application beans before evaluating all auto-configurations.
 
-## 3. Phân biệt ba nhóm cấu hình có thể xuất hiện
+## 3. Distinguishing Three Groups of Configuration That Can Appear
 
-Hãy phân loại trước khi chẩn đoán:
+Classify before diagnosing:
 
-| Nhóm | Nguồn | Ví dụ | Cách kiểm soát |
+| Group | Origin | Example | How to control |
 | --- | --- | --- | --- |
-| **Bean/module nghiệp vụ** | Component, `@Bean` hoặc đăng ký của ứng dụng | `OrderService`, `OrderRepository` | Module scope, component scan, `@Profile`, điều kiện bean, test double |
-| **Auto-configuration của Spring Boot/thư viện** | Auto-configuration được Boot nhập và đánh giá điều kiện | `DataSourceAutoConfiguration`, `JacksonAutoConfiguration`, `HibernateJpaAutoConfiguration` | Classpath, conditions, properties, cơ chế exclude |
-| **Cấu hình bổ sung của test** | `@TestConfiguration`, `@Import`, mock override | Fake payment gateway, `Clock` cố định, `@MockitoBean` | Vị trí lớp test, annotation, import/override rõ ràng |
+| **Business beans/modules** | Application components, `@Bean` methods, or registrations | `OrderService`, `OrderRepository` | Module scope, component scan, `@Profile`, bean conditions, test doubles |
+| **Spring Boot / library auto-configuration** | Auto-configurations imported and conditionally evaluated by Boot | `DataSourceAutoConfiguration`, `JacksonAutoConfiguration`, `HibernateJpaAutoConfiguration` | Classpath, conditions, properties, exclude mechanisms |
+| **Supplemental test configuration** | `@TestConfiguration`, `@Import`, mock overrides | Fake payment gateway, fixed `Clock`, `@MockitoBean` | Test class placement, annotations, explicit imports/overrides |
 
-Một bean kiểu `DataSource` có thể được tạo bởi auto-configuration hoặc bởi cấu hình thủ công. Vì vậy, **loại trừ `DataSourceAutoConfiguration` không đồng nghĩa chắc chắn mọi `DataSource` biến mất**: một cấu hình khác vẫn có thể cung cấp bean cùng kiểu.
+A `DataSource` bean can be created by auto-configuration or by manual configuration. Therefore, **excluding `DataSourceAutoConfiguration` does not guarantee every `DataSource` disappears**: another configuration can still supply a bean of the same type.
 
-Tương tự, nếu một `@Configuration` của dự án tự khai báo bean `PaymentGateway` thì thêm tên của class đó vào `spring.autoconfigure.exclude` không phải cách đáng tin cậy để loại nó, vì property này được thiết kế cho **auto-configuration ứng viên**. Muốn xử lý cấu hình thủ công, cần xem component scan, `@Import`, profile, condition hoặc cách tổ chức bean của ứng dụng.
+Similarly, if a project `@Configuration` manually declares a `PaymentGateway` bean, adding that class name to `spring.autoconfigure.exclude` is not a reliable way to disable it, because that property targets **auto-configuration candidates**. To control manual configurations, inspect component scanning, `@Import`, profiles, conditions, or how application beans are organized.
 
-## 4. Ví dụ ứng dụng: module `orders` và các phụ thuộc
+## 4. Sample Application: `orders` Module and Its Dependencies
 
-Giả sử có cấu trúc:
+Suppose the layout is:
 
 ```text
 src/main/java/com/example/shop/
 ├── ShopApplication.java                // @SpringBootApplication
 ├── orders/
-│   ├── OrderPolicy.java                // @Component, logic thuần
+│   ├── OrderPolicy.java                // @Component, pure logic
 │   ├── CheckoutService.java            // @Service
 │   └── persistence/
-│       └── OrderJpaRepository.java     // repository Spring Data trong bài tích hợp
+│       └── OrderJpaRepository.java     // Spring Data repository in integration test
 ├── inventory/
 │   ├── StockReader.java                // public API
 │   └── internal/
-│       └── JdbcStockReader.java        // adapter dùng database
+│       └── JdbcStockReader.java        // database-backed adapter
 └── notifications/
-    └── OrderSubmittedListener.java     // listener sự kiện
+    └── OrderSubmittedListener.java     // event listener
 
 src/test/java/com/example/shop/orders/
 └── OrdersModuleTest.java
 ```
 
-Với quy tắc module thông dụng, `orders`, `inventory` và `notifications` là các application module. Một lớp test ở `com.example.shop.orders` dùng `@ApplicationModuleTest` sẽ chọn `orders` làm module mục tiêu.
+Under standard module rules, `orders`, `inventory`, and `notifications` are application modules. A test class in `com.example.shop.orders` using `@ApplicationModuleTest` selects `orders` as the target module.
 
 ```mermaid
 flowchart LR
     O[orders] -->|StockReader API| I[inventory]
-    O -.->|phát OrderSubmitted| N[notifications]
+    O -.->|publishes OrderSubmitted| N[notifications]
     D[(DataSource / JPA)]
     I --> D
-    O -. khi có repository .-> D
+    O -. when repository exists .-> D
 ```
 
-Ba tình huống cần phân biệt:
+Distinguish three scenarios:
 
-1. **Chỉ kiểm thử `OrderPolicy`:** chưa cần truy cập database. Nếu hệ thống vẫn cố khởi tạo DataSource vì dependency và auto-configuration, cần hiểu lý do trước khi loại trừ.
-2. **Kiểm thử `CheckoutService` với mock `StockReader`:** giữ bean nghiệp vụ `orders` thật, cung cấp mock ở ranh giới, không cần chạy adapter JDBC của `inventory`.
-3. **Kiểm thử repository/JPA thật:** cần `DataSource`, schema, migration, transaction và dữ liệu chuẩn bị phù hợp. Việc loại trừ auto-configuration JDBC có thể làm bài tích hợp thất bại một cách hợp lý.
+1. **Testing `OrderPolicy` only:** no database access needed yet. If the system still attempts to initialize a DataSource due to dependencies and auto-configuration, understand why before excluding anything.
+2. **Testing `CheckoutService` with a mocked `StockReader`:** keep real `orders` business beans, supply a mock at the boundary, and avoid running `inventory`'s JDBC adapter.
+3. **Testing a real repository/JPA:** requires a `DataSource`, schema, migrations, transactions, and properly prepared data. Excluding JDBC auto-configuration may legitimately cause an integration test to fail.
 
-Nhiệm vụ là chọn context theo **mục tiêu kiểm thử**, không có một danh sách auto-configuration cần tắt áp dụng cho mọi bài.
+The task is choosing the context to match **the test objective**—there is no universal list of auto-configurations to disable for every test.
 
-## 5. `@ApplicationModuleTest` không tự tắt mọi auto-configuration
+## 5. `@ApplicationModuleTest` Does Not Turn Off All Auto-Configurations
 
-Ví dụ test mặc định:
+Default test example:
 
 ```java
 package com.example.shop.orders;
@@ -119,31 +119,31 @@ class OrdersModuleTest {
 
     @Test
     void startsModuleContext() {
-        // Đến được đây nghĩa là context đã bootstrap thành công.
+        // Reaching here means the context bootstrapped successfully.
     }
 }
 ```
 
-Mode mặc định là `STANDALONE`: các application module bên ngoài phạm vi `orders` không tự được nạp như module nghiệp vụ. Tuy nhiên, ứng dụng vẫn được khởi động bằng cơ sở Spring Boot test. Auto-configuration liên quan được đánh giá theo dependency và điều kiện của `Environment`.
+The default mode is `STANDALONE`: application modules outside `orders` are not automatically loaded as business modules. However, the application still starts via Spring Boot test infrastructure. Relevant auto-configurations are evaluated against dependencies and `Environment` conditions.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-- **Không thể suy rằng có `DataSource` thì module `inventory` đã được bootstrap.** DataSource là bean hạ tầng có thể xuất hiện do Boot, kể cả khi bean nghiệp vụ của `inventory` vắng mặt.
-- **Không thể suy rằng `STANDALONE` luôn khởi động dễ dàng.** Nếu một repository/service thực sự cần hạ tầng chưa được cấu hình, Spring có thể thất bại ngay khi bootstrap.
+- **You cannot infer from a `DataSource` existing that `inventory` was bootstrapped.** `DataSource` is an infrastructure bean Boot can create even when `inventory` business beans are absent.
+- **You cannot assume `STANDALONE` always starts effortlessly.** If a repository or service genuinely requires unconfigured infrastructure, Spring can fail right at bootstrap.
 
-Mở rộng sang `DIRECT_DEPENDENCIES` hay `ALL_DEPENDENCIES` thay đổi tập **module ứng dụng** được bootstrap, không phải nút bật/tắt auto-configuration.
+Expanding to `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` changes the set of bootstrapped **application modules**, not an auto-configuration on/off switch.
 
-| `BootstrapMode` | Module được chọn | Auto-configuration |
+| `BootstrapMode` | Selected modules | Auto-configuration |
 | --- | --- | --- |
-| `STANDALONE` | Module mục tiêu | Vẫn được Boot xem xét theo điều kiện |
-| `DIRECT_DEPENDENCIES` | Module mục tiêu và các dependency trực tiếp | Có thể cần thêm hạ tầng do bean trong các module phụ thuộc |
-| `ALL_DEPENDENCIES` | Module mục tiêu và các dependency bắc cầu | Context thường phức tạp hơn; auto-configuration vẫn phụ thuộc điều kiện |
+| `STANDALONE` | Target module | Still evaluated conditionally by Boot |
+| `DIRECT_DEPENDENCIES` | Target module and direct dependencies | May require extra infrastructure due to beans in dependent modules |
+| `ALL_DEPENDENCIES` | Target module and transitive dependencies | Context is usually larger; auto-configuration remains conditional |
 
-## 6. Loại trừ một auto-configuration chỉ trong bài test
+## 6. Excluding an Auto-Configuration Only for a Specific Test
 
-Spring Boot hỗ trợ property `spring.autoconfigure.exclude`, nhận danh sách tên đầy đủ của các lớp auto-configuration cần loại trừ.
+Spring Boot supports the `spring.autoconfigure.exclude` property, taking a list of fully qualified auto-configuration class names to exclude.
 
-Ví dụ một module `orders` chỉ có logic thuần và không yêu cầu JPA/JDBC trong bài test cụ thể:
+Example of an `orders` module with pure logic that does not require JPA/JDBC in a specific test:
 
 ```java
 package com.example.shop.orders;
@@ -176,39 +176,39 @@ class OrdersWithoutAutoConfiguredDataSourceTest {
 }
 ```
 
-**Giả định của ví dụ:** ứng dụng mẫu không có `@Bean DataSource` thủ công hoặc cấu hình khác tự tạo DataSource, và những bean của module `orders` trong bài này không cần JDBC/JPA. Assertion xác nhận kết quả thực tế trong giả định đó. Nếu có bean `DataSource` thủ công, `spring.autoconfigure.exclude` không bảo đảm `getBeansOfType(DataSource.class)` rỗng.
+**Assumption of this example:** the sample application has no manual `@Bean DataSource` or other configuration creating a DataSource, and the `orders` module beans in this test do not require JDBC/JPA. The assertion confirms the actual result under that assumption. If a manual `DataSource` bean exists, `spring.autoconfigure.exclude` does not guarantee `getBeansOfType(DataSource.class)` is empty.
 
-Ví dụ cũng cho thấy việc **không đăng ký bean** là kết quả của một cấu hình test có chủ đích; không nên dùng annotation loại trừ chỉ để tránh sửa một module đang phụ thuộc database sai cách.
+The example also shows that **not registering a bean** is the outcome of a deliberate test configuration; never use exclusion annotations merely to avoid fixing a module that depends on the database improperly.
 
-### Vì sao dùng `@TestPropertySource`?
+### Why Use `@TestPropertySource`?
 
-`@TestPropertySource` cho phép định nghĩa property trên phạm vi một lớp test mà không sửa cấu hình toàn ứng dụng. Nó có thể ghi đè giá trị từ `application.yml` hoặc `application-<profile>.yml`. Nếu có nhiều bài cần cùng tập cấu hình, có thể dùng profile test hoặc tài nguyên test phù hợp để giảm lặp.
+`@TestPropertySource` lets you define properties scoped to a single test class without editing application-wide configuration. It can override values from `application.yml` or `application-<profile>.yml`. If many tests share the same configuration set, a test profile or dedicated test resource reduces repetition.
 
-Lưu ý property `spring.autoconfigure.exclude` là danh sách tên class. Nếu đã có giá trị loại trừ khác và bạn **ghi đè toàn bộ** property này trong test, những loại trừ cũ có thể không còn được áp dụng. Khi ghép nhiều giá trị, hãy khai báo đầy đủ danh sách mong muốn và kiểm tra effective `Environment`.
+Note that `spring.autoconfigure.exclude` is a list of class names. If other exclusions already exist and you **override the entire property** in a test, earlier exclusions may stop applying. When combining multiple entries, declare the full desired list and inspect the effective `Environment`.
 
-Ví dụ YAML nếu muốn dùng profile riêng:
+YAML example if using a dedicated profile:
 
 ```yaml
-# Ví dụ nội dung application-module-test.yml, không tạo file ở bài này.
+# Example application-module-test.yml content, not created as a file in this lesson.
 spring:
   autoconfigure:
     exclude:
       - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
 ```
 
-Trong dự án thật, phải đảm bảo profile `module-test` được kích hoạt, tệp nằm trên classpath và không có property source ưu tiên cao hơn ghi đè cấu hình này.
+In a real project, ensure the `module-test` profile is active, the file is on the classpath, and no higher-precedence property source overrides this setting.
 
-## 7. Các cách loại trừ: chọn đúng phạm vi thay đổi
+## 7. Ways to Exclude: Pick the Right Change Scope
 
-| Cách | Phạm vi | Khi nào thích hợp | Rủi ro |
+| Approach | Scope | When appropriate | Risk |
 | --- | --- | --- | --- |
-| `spring.autoconfigure.exclude` qua `@TestPropertySource` | Một cấu hình test | Tắt một auto-configuration chỉ cho test đang xét | Có thể khiến bean/repository cần thiết thiếu hạ tầng |
-| `spring.autoconfigure.exclude` trong tệp cấu hình profile test | Những test kích hoạt profile tương ứng | Nhiều module test dùng chung điều kiện hạ tầng | Profile khác dùng lại có thể vô tình mất auto-configuration |
-| `@SpringBootApplication(exclude = ...)` | Cấu hình ứng dụng chính | Ứng dụng chủ động không dùng một auto-configuration ở mọi môi trường | Ảnh hưởng cả production và nhiều test |
-| `@EnableAutoConfiguration(exclude = ...)` trên cấu hình Boot thích hợp | Cấu hình được áp dụng | Trường hợp cần điều khiển bootstrap ở cấp cấu hình | Dùng sai vị trí có thể làm context khác hẳn dự định |
-| `@ImportAutoConfiguration` | Tập auto-configuration được nhập tường minh bởi annotation đó | Thường dùng trong các test slice/cấu hình chuyên biệt | Không phải công tắc loại trừ tổng quát cho mọi auto-configuration của ứng dụng |
+| `spring.autoconfigure.exclude` via `@TestPropertySource` | One test configuration | Disabling an auto-configuration solely for the test under review | Can leave needed beans/repositories without infrastructure |
+| `spring.autoconfigure.exclude` in a test profile config file | Tests activating that profile | Multiple module tests sharing identical infrastructure conditions | Other tests reusing the profile may unexpectedly lose auto-configuration |
+| `@SpringBootApplication(exclude = ...)` | Main application configuration | Application intentionally avoids an auto-configuration in all environments | Affects both production and many tests |
+| `@EnableAutoConfiguration(exclude = ...)` on a suitable Boot config | Configurations where applied | Cases requiring bootstrap control at configuration level | Misplacing it can alter the context drastically |
+| `@ImportAutoConfiguration` | Auto-configurations explicitly imported by that annotation | Typically used in test slices / specialized configs | Not a general exclude switch for all application auto-configurations |
 
-Ví dụ loại trừ ở cấp ứng dụng:
+Example of application-level exclusion:
 
 ```java
 package com.example.shop;
@@ -226,17 +226,17 @@ public class ShopApplication {
 }
 ```
 
-Cấu hình này **ảnh hưởng mọi lần bootstrap dùng `ShopApplication`**, không phù hợp nếu chỉ một module test không cần JDBC nhưng production vẫn sử dụng database. Trong tình huống ấy, ưu tiên loại trừ test-specific hoặc tách cấu hình/hành vi kiểm thử thích hợp.
+This configuration **affects every bootstrap using `ShopApplication`**, which is inappropriate if only one module test skips JDBC while production still uses a database. In that situation, prefer test-specific exclusions or separating configurations/test behavior appropriately.
 
-`@ImportAutoConfiguration` hỗ trợ nhập có chọn lọc những auto-configuration nhất định trong các hoàn cảnh chuyên biệt, nhưng không nên coi `@ImportAutoConfiguration(exclude = ...)` là sự thay thế tương đương với `spring.autoconfigure.exclude` cho toàn bộ nguồn auto-configuration của `@SpringBootApplication`.
+`@ImportAutoConfiguration` supports selectively importing certain auto-configurations in specialized setups, yet `@ImportAutoConfiguration(exclude = ...)` should not be treated as an equivalent replacement for `spring.autoconfigure.exclude` across all auto-configurations brought in by `@SpringBootApplication`.
 
-## 8. Cách xác nhận một auto-configuration đã khớp điều kiện hay bị loại
+## 8. How to Confirm Whether an Auto-Configuration Matched or Was Excluded
 
-Không nên suy từ tên dependency hoặc số bean. Spring Boot cung cấp **Conditions Evaluation Report**, mô tả những điều kiện auto-configuration đã khớp hoặc không khớp.
+Do not guess from dependency names or bean counts. Spring Boot provides the **Conditions Evaluation Report**, detailing which auto-configuration conditions matched or failed to match.
 
-### 8.1. Bật log điều kiện
+### 8.1. Enabling Condition Logs
 
-Có thể bật debug cho một bài module test:
+Enable debug logging for a module test:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -245,17 +245,17 @@ import org.springframework.test.context.TestPropertySource;
 @ApplicationModuleTest
 @TestPropertySource(properties = "debug=true")
 class OrdersAutoConfigurationDiagnosticsTest {
-    // Thêm @Test để thực thi bài kiểm thử cần chẩn đoán.
+    // Add @Test to execute the test needing diagnostics.
 }
 ```
 
-Khi Spring Boot xuất báo cáo điều kiện ở mức debug, log có thể cho biết các auto-configuration nào khớp/không khớp, và vì sao. `debug=true` là công cụ chẩn đoán, không nên bật mặc định cho toàn bộ CI nếu gây log lớn; cũng cần tránh ghi ra dữ liệu cấu hình nhạy cảm.
+When Spring Boot prints the condition evaluation report at debug level, logs show which auto-configurations matched/did not match and why. `debug=true` is a diagnostic tool—do not leave it enabled globally across CI if it creates excessive logs, and avoid printing sensitive configuration values.
 
-Ngoài ra có thể cấu hình logging liên quan auto-configuration theo phiên bản Spring Boot đang sử dụng. Điều cần quan sát là **điều kiện nào làm cấu hình có hiệu lực hoặc bị bỏ qua**, chứ không chỉ câu “Spring không có bean”.
+You can also configure logging related to auto-configuration according to your Spring Boot version. Look for **which condition enabled or skipped a configuration**, not just “Spring had no bean”.
 
-### 8.2. Truy vấn `ConditionEvaluationReport` từ test context
+### 8.2. Querying `ConditionEvaluationReport` from the Test Context
 
-Với Spring Boot test có thể inject `ConfigurableApplicationContext` và lấy report:
+In Spring Boot tests you can inject `ConfigurableApplicationContext` and inspect the report:
 
 ```java
 package com.example.shop.orders;
@@ -285,20 +285,20 @@ class OrdersConditionReportTest {
             .filter(source -> source.contains("DataSourceAutoConfiguration"))
             .toList();
 
-        // Dùng matchingSources để chẩn đoán trong môi trường test.
-        // Không suy rằng có tên nguồn thì toàn bộ bean đã được tạo.
+        // Use matchingSources for diagnostics in a test environment.
+        // Do not infer that having a source name means all beans were created.
         assertThat(report).isNotNull();
     }
 }
 ```
 
-`getConditionAndOutcomesBySource()` cung cấp dữ liệu những điều kiện đã được đánh giá. Danh sách có thể thay đổi theo phiên bản Boot, classpath và cấu hình; vì vậy ví dụ chỉ minh họa **cách truy xuất report**, không cố định số lượng hoặc tên mọi nhánh cấu hình. Khi điều tra, xem từng source cùng kết quả match/negative và đối chiếu bean thực tế.
+`getConditionAndOutcomesBySource()` provides the conditions that were evaluated. Its entries can vary across Boot versions, classpaths, and configurations; hence this example only illustrates **how to retrieve the report**, without hardcoding counts or names of every branch. While investigating, review each source alongside its match/negative outcome and cross-check actual beans.
 
-Nếu cần assertion ổn định của bài test, hãy ưu tiên kiểm tra **hành vi hoặc sự hiện diện/vắng mặt của bean yêu cầu** thay vì khóa test vào chuỗi text của report. Tên cấu hình và điều kiện có thể thay đổi khi nâng phiên bản Spring Boot.
+For stable test assertions, prefer asserting **behavior or the presence/absence of required beans** rather than coupling tests to report text strings. Configuration names and conditions may shift across Spring Boot upgrades.
 
-## 9. Tự động cấu hình JPA và nguy cơ loại trừ sai
+## 9. JPA Auto-Configuration and the Risk of Misguided Exclusions
 
-Giả sử module `orders` có repository Spring Data JPA:
+Suppose the `orders` module has a Spring Data JPA repository:
 
 ```java
 package com.example.shop.orders.persistence;
@@ -310,31 +310,31 @@ public interface OrderJpaRepository
 }
 ```
 
-`OrderEntity` ở ví dụ là entity JPA giả định đã có `@Entity` và khóa `Long`. Một integration test dùng repository thật thường cần:
+`OrderEntity` in this example is an illustrative JPA entity annotated with `@Entity` and a `Long` key. An integration test using a real repository typically requires:
 
-- JPA entity được nhận diện trong phạm vi entity scanning.
-- Repository interface được Spring Data đăng ký.
-- `DataSource` truy cập được database test.
-- Hibernate/JPA configuration, schema/migration và transaction phù hợp.
-- Fixture dữ liệu và chiến lược rollback/cleanup ổn định.
+- JPA entities discovered within entity scanning scope.
+- Repository interfaces registered by Spring Data.
+- A `DataSource` connected to a test database.
+- Hibernate/JPA configuration, schema/migrations, and matching transactions.
+- Data fixtures and a reliable rollback/cleanup strategy.
 
-Trong bối cảnh này, loại trừ `DataSourceAutoConfiguration` có thể làm một số auto-configuration phụ thuộc không còn khớp điều kiện, hoặc khiến bean/repository không thể tạo. Lỗi bootstrap là một tín hiệu **bài test còn yêu cầu persistence thật**.
+In this situation, excluding `DataSourceAutoConfiguration` can prevent dependent auto-configurations from matching or prevent beans/repositories from instantiating. A bootstrap failure is a signal that **the test still requires real persistence**.
 
-Nếu chỉ kiểm thử logic tính toán nội bộ, có thể cấu trúc service tách phần domain khỏi persistence adapter, dùng mock ở ranh giới repository/port khi phù hợp. Nếu cần kiểm chứng SQL/JPA thật, **giữ cấu hình database hợp lệ** và dùng hạ tầng thử nghiệm như Testcontainers thay vì vô hiệu hóa DataSource để làm test xanh.
+If you only want to test internal calculation rules, structure services to separate domain logic from persistence adapters and mock at the repository/port boundary when appropriate. When you need to verify real SQL/JPA, **keep valid database configuration** and use test infrastructure like Testcontainers instead of disabling DataSource to turn tests green.
 
-| Mục tiêu | Có nên loại trừ auto-configuration JDBC/JPA? | Tại sao? |
+| Goal | Exclude JDBC/JPA auto-configuration? | Why? |
 | --- | --- | --- |
-| Chỉ kiểm thử quy tắc trong một `@Component` độc lập persistence | Có thể cân nhắc, nếu context không cần bean dữ liệu | Giảm hạ tầng không cần thiết; phải xác minh không còn bean phụ thuộc |
-| Kiểm thử service dùng mock port repository bên ngoài | Có thể cân nhắc theo thực tế context | Mock API không tự loại bỏ repository khác trong module |
-| Kiểm thử `JpaRepository`/transaction thực tế | Thông thường không | Cần `DataSource` và JPA infrastructure |
-| Kiểm thử migration/schema/SQL với PostgreSQL | Không | Muốn chạy đúng database thực trong test |
-| Kiểm thử event publication registry lưu vào database | Không nếu sử dụng registry lưu trữ JDBC/JPA thật | Cần đúng persistence backend và transaction |
+| Testing rules in a persistence-independent `@Component` | Worth considering if context needs no data beans | Cuts unnecessary infrastructure; verify no remaining bean depends on it |
+| Testing a service mocking an external repository port | Worth considering depending on context | Mocking one API does not remove other repositories inside the module |
+| Testing real `JpaRepository` / transactions | Normally no | Needs `DataSource` and JPA infrastructure |
+| Testing migrations/schemas/SQL with PostgreSQL | No | Requires running against a real test database |
+| Testing event publication registry stored in DB | No if using a real JDBC/JPA registry | Needs proper persistence backend and transactions |
 
-## 10. Auto-configuration không giống cơ chế scan bean của module
+## 10. Auto-Configuration Is Not the Same as Module Bean Scanning
 
-Một lỗi hay gặp là cho rằng “bean không xuất hiện vì Modulith chặn component scan”, trong khi thực tế auto-configuration có điều kiện không thỏa.
+A common mistake is blaming “Modulith blocked component scanning” when a bean is missing, whereas in reality an auto-configuration condition was not met.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -355,21 +355,21 @@ class ExternalNotificationConfiguration {
 }
 ```
 
-Đây là **cấu hình ứng dụng có điều kiện**, chưa phải một Boot auto-configuration ứng viên chỉ vì sử dụng `@ConditionalOnProperty`. `NotificationClient` là kiểu giả định. Nếu class cấu hình không được quét hoặc import, đặt `notifications.remote-enabled=true` cũng không tự nạp nó. Nếu class được xử lý nhưng property không khớp, bean không được tạo.
+This is a **conditional application configuration**, not a Boot auto-configuration candidate merely because it uses `@ConditionalOnProperty`. `NotificationClient` is an illustrative type. If the configuration class is neither scanned nor imported, setting `notifications.remote-enabled=true` will not load it. If the class is processed yet the property mismatches, the bean is not created.
 
-Phân biệt ba lớp câu hỏi:
+Separate three layers of questions:
 
-1. **Cấu hình có được đưa vào context để đánh giá không?** Xem component scan, `@Import`, auto-configuration imports.
-2. **Điều kiện có thỏa không?** Xem profile, property, classpath, bean đã tồn tại.
-3. **Bean có tạo thành công không?** Xem constructor, bean definition, connection, migration.
+1. **Was the configuration brought into the context for evaluation?** Check component scan, `@Import`, and auto-configuration imports.
+2. **Were the conditions satisfied?** Check profiles, properties, classpath, and existing beans.
+3. **Did bean instantiation succeed?** Check constructors, bean definitions, connections, and migrations.
 
-Không nên sửa vấn đề ở lớp 1 bằng cách thay property của lớp 2, hoặc sửa vấn đề ở lớp 3 bằng cách quét thêm toàn bộ package ứng dụng.
+Do not fix a Layer 1 issue by changing a Layer 2 property, or fix a Layer 3 issue by scanning every application package.
 
-## 11. `@TestConfiguration`, `@MockitoBean` và cơ chế back-off của auto-configuration
+## 11. `@TestConfiguration`, `@MockitoBean`, and Auto-Configuration Back-Off
 
-Một số auto-configuration có điều kiện `@ConditionalOnMissingBean`. Nếu bài test cung cấp bean phù hợp trước lúc điều kiện được đánh giá, cấu hình tự động có thể **back off** (không tạo thêm bean mặc định).
+Some auto-configurations carry `@ConditionalOnMissingBean`. If a test provides a matching bean before the condition is evaluated, the auto-configuration can **back off** (skipping its default bean).
 
-Ví dụ một test configuration tạo `Clock` cố định:
+Example of a test configuration creating a fixed `Clock`:
 
 ```java
 package com.example.shop.orders;
@@ -397,31 +397,31 @@ class OrdersWithFixedClockTest {
 }
 ```
 
-`Clock` ở đây do test configuration tạo; ví dụ **không khẳng định Spring Boot mặc định có một `ClockAutoConfiguration`**. Ý nghĩa là bean test có thể được đăng ký mà không cần nằm trong một package module khác.
+Here `Clock` is created by the test configuration; the example **does not claim Spring Boot has a built-in `ClockAutoConfiguration`**. Its takeaway is that test beans can be registered without belonging to another module's package.
 
-Với collaborator nghiệp vụ nằm ngoài `orders`, `@MockitoBean` (Spring Framework 6.2+) hoặc `@MockBean` ở stack Boot cũ cung cấp mock cho Spring context. Cần hiểu cơ chế mock/override **khác** với loại trừ auto-configuration. Nếu mock một `PaymentGateway`, bạn đã thay dependency của service, nhưng điều đó không tắt mọi auto-configuration liên quan JDBC, messaging hoặc web.
+For business collaborators outside `orders`, `@MockitoBean` (Spring Framework 6.2+) or `@MockBean` on older Boot stacks provides mocks to the Spring context. Understand that mock/override mechanisms are **distinct** from excluding auto-configurations. Mocking a `PaymentGateway` substitutes a service dependency, without disabling JDBC, messaging, or web auto-configurations.
 
-Ngược lại, thêm `@Primary` cho một fake chỉ ưu tiên bean khi injection theo type, không ngăn các bean khác được tạo và không tự giải quyết lỗi trùng tên bean definition.
+Conversely, adding `@Primary` to a fake only sets preference during type-based injection; it does not stop other beans from being instantiated and does not resolve duplicate bean-definition name collisions.
 
-## 12. Kiểm thử sự kiện: auto-configuration nào thực sự cần?
+## 12. Event Testing: Which Auto-Configurations Are Actually Needed?
 
-Spring Framework cung cấp `ApplicationEventPublisher` để công bố sự kiện trong context. Spring Modulith hỗ trợ những tính năng sự kiện nâng cao, chẳng hạn ghi nhận event publication và kiểm thử sự kiện qua `PublishedEvents`. Các khả năng persistence/registry và adapter tích hợp có thể phụ thuộc **module thư viện, auto-configuration và hạ tầng** đang có mặt trong dự án.
+Spring Framework provides `ApplicationEventPublisher` for publishing events inside the context. Spring Modulith adds advanced event capabilities, such as persisting event publications and testing events via `PublishedEvents`. Persistence/registry features and integration adapters can depend on **library modules, auto-configurations, and infrastructure** present in the project.
 
-Cần phân biệt ba mục tiêu:
+Distinguish three targets:
 
-| Điều cần chứng minh | Phạm vi đề xuất | Lưu ý cấu hình |
+| What to prove | Recommended scope | Configuration note |
 | --- | --- | --- |
-| `orders` phát đúng `OrderSubmitted` | `@ApplicationModuleTest` cho `orders` với `PublishedEvents` | Không cần giả định listener ngoài module đã chạy |
-| Listener thật ở `notifications` xử lý event | Bài kiểm thử chứa bean listener thật | Xem module scope, profile, transaction, mock provider ngoài |
-| Registry/adapter sự kiện lưu và xử lý qua database/broker | Integration test với infrastructure thật hoặc test container | Không loại trừ auto-configuration của chính hạ tầng đang cần kiểm chứng |
+| `orders` publishes the right `OrderSubmitted` | `@ApplicationModuleTest` for `orders` with `PublishedEvents` | Do not assume external listeners executed |
+| Real listener in `notifications` handles the event | Test containing the real listener bean | Check module scope, profiles, transactions, external provider mocks |
+| Event registry/adapter persists and processes via DB/broker | Integration test with real infrastructure or test containers | Do not exclude auto-configuration for the very infrastructure under test |
 
-Một listener `@ApplicationModuleListener` nằm ở module ngoài phạm vi `STANDALONE` sẽ không tự được tạo chỉ vì event được phát. Đây là **vấn đề module scope**, chưa chắc liên quan auto-configuration. Ngược lại, listener đã nằm trong context nhưng cần transaction manager hoặc event publication repository mà hạ tầng này bị loại trừ thì lỗi có thể đến từ điều kiện cấu hình.
+An `@ApplicationModuleListener` in a module outside `STANDALONE` scope will not appear automatically just because an event is published. That is a **module scope issue**, not necessarily an auto-configuration issue. Conversely, if the listener is in the context yet needs a transaction manager or event publication repository whose infrastructure was excluded, failure comes from configuration conditions.
 
-Đừng diễn giải một test phát sự kiện chạy xanh như bằng chứng email, message broker hoặc listener của module khác hoạt động.
+Never interpret a passing event-publication test as proof that emails, message brokers, or listeners in other modules work.
 
-## 13. Kiểm thử tích hợp với hạ tầng động thay vì tắt auto-configuration
+## 13. Integration Testing with Dynamic Infrastructure Instead of Disabling Auto-Configuration
 
-Nếu mục tiêu là kiểm chứng persistence, cách tiếp cận phù hợp thường là cung cấp **property hạ tầng test thật**. Ví dụ đăng ký JDBC URL từ PostgreSQL Testcontainers:
+When the goal is verifying persistence, the right approach is usually supplying **real test infrastructure properties**. For example, registering a JDBC URL from PostgreSQL Testcontainers:
 
 ```java
 package com.example.shop.orders;
@@ -454,27 +454,27 @@ class OrdersJpaIntegrationTest {
 
     @Test
     void verifiesPersistenceWithRealRepository() {
-        // Tạo fixture, gọi repository/service thật và assert kết quả.
-        // Đây là khung minh họa: chưa phải test tích hợp hoàn chỉnh.
+        // Create fixtures, call real repository/service, and assert outcomes.
+        // Illustrative skeleton: not a complete integration test yet.
     }
 }
 ```
 
-Ví dụ cần dependency Testcontainers/JUnit/PostgreSQL và môi trường container phù hợp. Nó sử dụng `@DynamicPropertySource` để cung cấp property hạ tầng động, cho phép Boot auto-configuration xây dựng `DataSource` khi các điều kiện khác đáp ứng. Bài test thực tế cần entity, repository, migration và assertion đúng theo model của dự án.
+This example requires Testcontainers/JUnit/PostgreSQL dependencies and a compatible container runtime. It uses `@DynamicPropertySource` to provide dynamic infrastructure properties, allowing Boot auto-configuration to build a `DataSource` when other conditions hold. An actual test needs entities, repositories, migrations, and assertions matching your project's data model.
 
-**Đừng trộn hai mục tiêu:** nếu cần JDBC/JPA thật, giữ cấu hình tương ứng; nếu chỉ cần logic thuần, cân nhắc mock adapter và giảm những bean hạ tầng không cần thiết. Việc chuyển `BootstrapMode` không tự giải quyết URL, schema hoặc dữ liệu test.
+**Don't mix two goals:** if you need real JDBC/JPA, keep the matching configuration; if you only need pure logic, consider mocking adapters and trimming unnecessary infrastructure beans. Switching `BootstrapMode` alone does not supply URLs, schemas, or test data.
 
-## 14. Làm sao biết loại trừ thành công nhưng vẫn còn bean?
+## 14. How Do You Know When an Exclusion Succeeded Yet a Bean Still Exists?
 
-Giả sử đã cấu hình `spring.autoconfigure.exclude` cho `DataSourceAutoConfiguration` nhưng `ApplicationContext` vẫn có bean `DataSource`. Có thể là:
+Suppose you configured `spring.autoconfigure.exclude` for `DataSourceAutoConfiguration`, yet `ApplicationContext` still contains a `DataSource` bean. Possible reasons:
 
-1. Một `@Configuration` do ứng dụng viết khai báo `@Bean DataSource`.
-2. Một `@TestConfiguration` hoặc `@Import` đăng ký DataSource trong bài test.
-3. Một cơ chế đăng ký bean khác của dự án cung cấp cùng kiểu.
-4. Bạn đang kiểm tra một context khác với context mà property loại trừ có hiệu lực.
-5. Property bị ghi đè bởi một nguồn có độ ưu tiên cao hơn.
+1. An application-authored `@Configuration` declares `@Bean DataSource`.
+2. A `@TestConfiguration` or `@Import` registers a DataSource in the test.
+3. Another bean registration mechanism in the project supplies the same type.
+4. You are inspecting a different context than the one where the exclusion property took effect.
+5. The property was overridden by a higher-precedence property source.
 
-Để chẩn đoán, inject `ApplicationContext` và xem danh sách bean theo type:
+To diagnose, inject `ApplicationContext` and inspect beans by type:
 
 ```java
 package com.example.shop.orders;
@@ -505,41 +505,41 @@ class DataSourceVisibilityTest {
         String[] beanNames =
             context.getBeanNamesForType(DataSource.class);
 
-        // Khi chẩn đoán, xem exclusions và beanNames.
-        // Không assert beanNames rỗng nếu ứng dụng có DataSource thủ công.
+        // During diagnostics, inspect exclusions and beanNames.
+        // Do not assert beanNames is empty if the application has a manual DataSource.
         assertThat(exclusions).isNotNull();
         assertThat(beanNames).isNotNull();
     }
 }
 ```
 
-Bài ví dụ cho thấy cách **quan sát**, không tự đưa ra kết luận về một dự án chưa rõ cấu hình. Với `ConfigurableApplicationContext`, có thể truy xuất `BeanDefinition` để xác định nguồn đăng ký khi cần. Nếu test fail trước khi khởi động context, đọc stack trace và condition report/log bootstrap vì phương thức `@Test` chưa thể chạy.
+This snippet demonstrates how to **observe**, without jumping to conclusions about an uninspected project configuration. With `ConfigurableApplicationContext`, you can query `BeanDefinition` to trace registration origins if needed. If the test fails before context startup completes, read the stack trace and condition report/bootstrap logs since `@Test` cannot run yet.
 
-## 15. Nguyên tắc loại trừ an toàn để không che hồi quy
+## 15. Safe Exclusion Principles So Regressions Aren't Masked
 
-Một quyết định loại trừ hợp lý phải gắn với **rủi ro được phép bỏ qua ở cấp test đó**.
+Every exclusion decision must correspond to **risk acceptable to omit at that test tier**.
 
-- Nếu module test chỉ kiểm tra thuật toán tính giá, có thể bỏ qua JDBC nếu mọi bean trong context không cần nó.
-- Nếu module test kiểm tra transactional event publication lưu vào database, loại trừ JDBC làm mất chính thứ cần kiểm chứng.
-- Nếu một `@Service` phụ thuộc repository thật không tạo được do thiếu DataSource, cách sửa có thể là chuẩn bị database test hoặc tách lớp nghiệp vụ khỏi adapter, tùy mục tiêu.
-- Nếu một auto-configuration cố truy cập dịch vụ ngoài, nên kiểm tra bean nào khiến kết nối được khởi tạo, profile/property liên quan, và có thể mock gateway tại ranh giới thay vì loại trừ ngẫu nhiên nhiều cấu hình.
-- Nếu bạn thay đổi dependency build, một auto-configuration mới có thể được kích hoạt do `@ConditionalOnClass`. Khi CI bất ngờ fail, đối chiếu classpath và condition report.
+- If a module test only checks pricing arithmetic, skipping JDBC is fine provided no context bean requires it.
+- If a module test checks transactional event publication stored in the database, excluding JDBC defeats the very thing being verified.
+- If a `@Service` depending on a real repository fails due to a missing DataSource, the fix is either preparing a test database or decoupling business logic from adapters, depending on the goal.
+- If an auto-configuration tries to reach an external service, check which bean initiates the connection, review related profiles/properties, and mock the gateway at the boundary instead of blindly excluding configurations.
+- When build dependencies change, a new auto-configuration can activate via `@ConditionalOnClass`. When CI suddenly fails, check the classpath and condition report.
 
-### Bảng lỗi thường gặp
+### Common Failure Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Test tìm cách kết nối database không mong muốn | JDBC/JPA auto-configuration khớp điều kiện; bean yêu cầu DB | Xem mục tiêu test, DataSource bean và cấu hình profile/property |
-| Sau khi loại trừ DataSource thì thiếu repository hoặc transaction manager | Test thực sự cần persistence | Khôi phục hạ tầng test hoặc thay dependency của service khi thích hợp |
-| Property exclude không có tác dụng | Sai tên auto-configuration, nguồn property bị ghi đè hoặc bean được đăng ký thủ công | Xem Environment, condition report và BeanDefinition |
-| Có nhiều bean cùng kiểu | Auto-configuration và test config/bean khác cùng tạo candidate | Kiểm tra điều kiện back-off, bean name, qualifier/primary |
-| Test sự kiện phát thành công nhưng listener không chạy | Listener ngoài module scope hoặc bị condition/profile loại | Xem module đang bootstrap và bean listener thực |
-| Cùng code nhưng local/CI khác kết quả | Profile, classpath, property, test DB/container khác | Ghi rõ test profile, test properties và dependencies |
-| Module test chạy xanh nhưng phụ thuộc code sai | Mock/fake che việc dùng internal API | Thêm `ApplicationModules.verify()` vào CI |
+| Test attempts unexpected DB connection | JDBC/JPA auto-configuration matched conditions; bean requires DB | Review test goal, `DataSource` bean, and profile/property setup |
+| Missing repository or transaction manager after excluding DataSource | Test actually requires persistence | Restore test infrastructure or replace service dependency when appropriate |
+| Exclude property has no effect | Wrong auto-configuration class name, overridden property, or manually registered bean | Inspect `Environment`, condition report, and `BeanDefinition` |
+| Multiple beans of the same type | Auto-configuration and test config/other beans both create candidates | Check back-off conditions, bean names, and qualifiers/primary |
+| Event published cleanly, yet listener does not run | Listener outside module scope or excluded by condition/profile | Inspect bootstrapped modules and real listener beans |
+| Same code yields different results locally vs. CI | Different profiles, classpath, properties, or test DB/containers | Lock down explicit test profiles, properties, and dependencies |
+| Module test passes while code dependencies are invalid | Mocks/fakes hide usage of internal APIs | Add `ApplicationModules.verify()` to CI |
 
-## 16. Kiến trúc và auto-configuration là hai quality gate khác nhau
+## 16. Architecture and Auto-Configuration Are Two Distinct Quality Gates
 
-Kiểm tra kiến trúc bằng Spring Modulith:
+Verify architecture with Spring Modulith:
 
 ```java
 package com.example.shop;
@@ -556,61 +556,61 @@ class ArchitectureVerificationTest {
 }
 ```
 
-Bài test này kiểm tra mô hình application module và các quy tắc phụ thuộc, **không cần khởi động Spring Boot test context** để tạo JDBC, JPA hoặc broker. Nó phát hiện, chẳng hạn, `orders` truy cập thẳng class nội bộ của `inventory` trái quy tắc thiết kế.
+This test validates the application module model and dependency rules **without starting a Spring Boot test context** to stand up JDBC, JPA, or brokers. It catches, for instance, `orders` directly accessing an internal class in `inventory` in violation of design rules.
 
-Trong khi đó, `@ApplicationModuleTest` cho biết module được chọn có bootstrap được với những điều kiện thực tế của `Environment` hay không, và hành vi có đúng theo assertion không. Nếu tắt auto-configuration cần thiết, module test có thể fail; nếu mock quá rộng, nó có thể xanh mà bỏ sót lỗi tích hợp.
+Meanwhile, `@ApplicationModuleTest` reveals whether the selected module bootstraps under realistic `Environment` conditions and whether behavior matches assertions. Disabling necessary auto-configurations causes module tests to fail; mocking too broadly lets tests pass while hiding integration bugs.
 
-Một quality gate CI nên kết hợp:
+A CI quality gate should combine:
 
-1. **Architecture verification:** `ApplicationModules.verify()` bảo vệ ranh giới và quy tắc dependency.
-2. **Module behavior tests:** `@ApplicationModuleTest` với các test double và auto-configuration rõ ràng để kiểm chứng logic cốt lõi.
-3. **Persistence/event integration tests:** bật hạ tầng cần thiết và xác minh transaction, repository, listener, event publication theo use case.
-4. **Configuration checks:** khi thay dependency, profile hoặc property quan trọng, kiểm tra condition report/bean thực tế của những context nhạy cảm.
+1. **Architecture verification:** `ApplicationModules.verify()` protects boundaries and dependency rules.
+2. **Module behavior tests:** `@ApplicationModuleTest` with explicit test doubles and auto-configuration scope verifies core logic.
+3. **Persistence/event integration tests:** enable required infrastructure and verify transactions, repositories, listeners, and event publication per use case.
+4. **Configuration checks:** when changing important dependencies, profiles, or properties, check condition reports and actual beans in sensitive contexts.
 
-Nhờ chia trách nhiệm, một lỗi auto-configuration sẽ được điều tra như vấn đề runtime/configuration; một lỗi `ApplicationModules.verify()` là vấn đề phụ thuộc kiến trúc. Không cần mở rộng component scan hay loại trừ hàng loạt auto-configuration để che cả hai loại lỗi.
+By separating responsibilities, an auto-configuration failure is investigated as a runtime/configuration issue, whereas an `ApplicationModules.verify()` failure is an architectural dependency issue. There is no need to widen component scanning or bulk-exclude auto-configurations to paper over either category.
 
-## 17. Quy trình chẩn đoán theo thứ tự
+## 17. Step-by-Step Diagnostic Workflow
 
-Khi một module test không bootstrap được hoặc nạp bean ngoài dự kiến:
+When a module test fails to bootstrap or loads unexpected beans:
 
-1. **Định vị module:** test nằm trong package nào? `@ApplicationModuleTest` có `BootstrapMode` gì?
-2. **Xác định bean lỗi:** là bean nghiệp vụ, repository, `DataSource`, transaction manager, listener hay adapter khác?
-3. **Kiểm tra classpath:** dependency mới có khiến auto-configuration ứng viên được đánh giá không?
-4. **Kiểm tra điều kiện:** profile, `@ConditionalOnClass`, `@ConditionalOnBean`, `@ConditionalOnMissingBean`, `@ConditionalOnProperty` đang cho kết quả nào?
-5. **Đọc property hiệu lực:** `spring.autoconfigure.exclude`, JDBC URL, feature flags và các property source có đúng cho test không?
-6. **Xem condition report:** cấu hình được loại trừ rõ ràng, không khớp điều kiện hay đã khớp nhưng bean vẫn thất bại lúc tạo?
-7. **Truy nguồn bean:** bean do auto-configuration, component scan, `@Bean`, `@Import`, `@TestConfiguration` hay mock override cung cấp?
-8. **Chọn cách sửa đúng cấp:** loại trừ riêng test nếu hạ tầng không thuộc mục tiêu; cấu hình hạ tầng thật nếu cần integration; thay collaborator ở ranh giới nếu chỉ test logic.
-9. **Xác minh hành vi:** có assertion nghiệp vụ hoặc trạng thái hạ tầng phản ánh mục tiêu, không chỉ kiểm tra context đã khởi động.
-10. **Chạy kiểm tra kiến trúc:** `ApplicationModules.verify()` để bảo đảm không có phụ thuộc sai bị che bởi cấu hình test.
+1. **Locate the module:** which package is the test in? What `BootstrapMode` does `@ApplicationModuleTest` use?
+2. **Identify the failing bean:** is it a business bean, repository, `DataSource`, transaction manager, listener, or another adapter?
+3. **Inspect the classpath:** did a new dependency cause a candidate auto-configuration to be evaluated?
+4. **Check conditions:** what do active profiles, `@ConditionalOnClass`, `@ConditionalOnBean`, `@ConditionalOnMissingBean`, and `@ConditionalOnProperty` evaluate to?
+5. **Read effective properties:** are `spring.autoconfigure.exclude`, JDBC URLs, feature flags, and property sources accurate for the test?
+6. **Inspect the condition report:** was the configuration explicitly excluded, unmatched, or matched yet failed during bean instantiation?
+7. **Trace bean origin:** was the bean registered by auto-configuration, component scan, `@Bean`, `@Import`, `@TestConfiguration`, or mock override?
+8. **Fix at the right level:** exclude per-test if infrastructure is out of scope; configure real infrastructure if integration is required; replace collaborators at the boundary if only testing logic.
+9. **Verify behavior:** include business or infrastructure-state assertions matching the goal, not merely checking that the context started.
+10. **Run architecture checks:** run `ApplicationModules.verify()` to ensure no invalid dependencies are hidden by test configuration.
 
-### Những ngộ nhận dễ gặp
+### Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “`STANDALONE` là tắt toàn bộ auto-configuration của Spring Boot.” | `STANDALONE` giới hạn module ứng dụng; Boot vẫn đánh giá những auto-configuration phù hợp. |
-| “Có thư viện JDBC trên classpath thì chắc chắn có DataSource.” | Cần các điều kiện và cấu hình tạo bean thỏa mãn. |
-| “Loại trừ `DataSourceAutoConfiguration` sẽ xóa mọi DataSource.” | Bean thủ công hoặc từ nguồn khác vẫn có thể xuất hiện. |
-| “Đưa tên một `@Configuration` bất kỳ vào `spring.autoconfigure.exclude` sẽ tắt nó.” | Property này áp dụng cho các auto-configuration ứng viên, không thay cơ chế kiểm soát cấu hình thủ công. |
-| “Bật một profile sẽ tự nạp module phụ thuộc.” | Profile điều khiển điều kiện/configuration, không tự đổi `BootstrapMode`. |
-| “Tắt JDBC là đủ để test JPA chạy nhanh và xanh.” | JPA/repository thật cần hạ tầng persistence; loại trừ có thể làm bootstrap fail. |
-| “Test module có mock chạy xanh thì kiến trúc đúng.” | Cần `ApplicationModules.verify()` độc lập để kiểm tra dependency module. |
+| “`STANDALONE` turns off all Spring Boot auto-configurations.” | `STANDALONE` constrains application modules; Boot still evaluates relevant auto-configurations. |
+| “Having JDBC libraries on the classpath guarantees a DataSource.” | Bean-creation conditions and configuration must still be satisfied. |
+| “Excluding `DataSourceAutoConfiguration` removes every DataSource.” | Manual beans or other configuration sources can still supply one. |
+| “Putting any `@Configuration` class name into `spring.autoconfigure.exclude` disables it.” | That property targets auto-configuration candidates, not manual configurations. |
+| “Activating a profile auto-loads dependent modules.” | Profiles govern conditional configurations, not `BootstrapMode`. |
+| “Disabling JDBC makes JPA tests run fast and pass.” | Real JPA/repositories require persistence infrastructure; excluding it can break bootstrap. |
+| “A passing module test with mocks proves valid architecture.” | Dedicated `ApplicationModules.verify()` is needed to verify module dependencies. |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercise
 
-Giả sử `orders` là module đích, dùng `@ApplicationModuleTest` ở `STANDALONE`. Dự án có Spring Data JPA trên classpath; `orders` có service thuần, còn module `inventory` có JDBC adapter và một test khác kiểm thử repository thật.
+Suppose `orders` is the target module using `@ApplicationModuleTest` in `STANDALONE`. The project has Spring Data JPA on the classpath; `orders` has pure services, while `inventory` has a JDBC adapter and another test exercises a real repository.
 
-1. Vì sao context `orders` vẫn có thể khởi tạo bean hạ tầng từ Spring Boot dù chỉ chọn module `orders`?
-2. Hai khác biệt giữa **auto-configuration được xem xét** và **bean được tạo** là gì?
-3. Nếu chỉ muốn loại trừ `DataSourceAutoConfiguration` trong một lớp test, annotation/property nào có thể dùng?
-4. Nếu đã exclude `DataSourceAutoConfiguration` nhưng vẫn tìm thấy một `@Bean DataSource` thủ công, điều đó có mâu thuẫn không?
-5. Nếu test kiểm chứng query JPA thật, có nên loại trừ JDBC/JPA auto-configuration để khởi động nhanh hơn không? Vì sao?
-6. Có thể xem lý do auto-configuration khớp hoặc không khớp bằng công cụ gì?
-7. Khi test có bean `StockReader` mock, có thể kết luận module `inventory` thật đã được bootstrap không?
-8. Một listener ở `notifications` không chạy trong `STANDALONE` của `orders`: nguyên nhân nào nên kiểm tra trước khi đổ lỗi auto-configuration?
-9. Vì sao `spring.autoconfigure.exclude` không phải cách kiểm soát mọi class `@Configuration` tùy ý?
-10. Hai nhóm test nào cần phối hợp để chặn cả phụ thuộc module sai và hồi quy runtime/persistence/event trong CI?
+1. Why can the `orders` context still instantiate Spring Boot infrastructure beans even though only `orders` is selected?
+2. What are two differences between an **auto-configuration being evaluated** and a **bean being created**?
+3. If you want to exclude `DataSourceAutoConfiguration` only within a single test class, which annotation/property can you use?
+4. If you excluded `DataSourceAutoConfiguration` yet still find a manual `@Bean DataSource`, is that a contradiction?
+5. If a test verifies real JPA queries, should you exclude JDBC/JPA auto-configuration to boot faster? Why or why not?
+6. Which tool shows why an auto-configuration matched or did not match?
+7. When a test contains a mocked `StockReader` bean, can you conclude the real `inventory` module was bootstrapped?
+8. A listener in `notifications` does not run in `orders`'s `STANDALONE` test: which cause should you check before blaming auto-configuration?
+9. Why is `spring.autoconfigure.exclude` not the right control for arbitrary `@Configuration` classes?
+10. Which two test groups must work together in CI to catch both invalid module dependencies and runtime/persistence/event regressions?
 
-**Đáp án tham khảo:** (1) module scope và auto-configuration là hai cơ chế khác nhau; (2) Boot cần chọn ứng viên và các condition mới quyết định đăng ký bean, việc tạo bean còn có thể thất bại; (3) `@TestPropertySource(properties = "spring.autoconfigure.exclude=...")`; (4) không, loại trừ auto-configuration không xóa bean thủ công; (5) không nếu cần kiểm chứng persistence thật, phải chuẩn bị database/schema/fixture/transaction; (6) Conditions Evaluation Report hoặc `ConditionEvaluationReport`; (7) không, bean có thể là mock do test cung cấp; (8) phạm vi module và bean listener có được đăng ký không, sau đó kiểm tra profile/conditions và event setup; (9) vì exclude dành cho auto-configuration ứng viên; (10) `ApplicationModules.verify()` cùng `@ApplicationModuleTest` và integration test có assertion thực tế.
+**Reference answers:** (1) module scope and auto-configuration are separate mechanisms; (2) Boot must pick candidates and conditions determine registration, and bean instantiation itself can still fail; (3) `@TestPropertySource(properties = "spring.autoconfigure.exclude=...")`; (4) no, excluding auto-configuration does not remove manual beans; (5) no, when verifying real persistence you must prepare database/schema/fixtures/transactions; (6) Conditions Evaluation Report or `ConditionEvaluationReport`; (7) no, the bean may be a test-supplied mock; (8) module scope and whether the listener bean is registered, then profiles/conditions and event setup; (9) because exclude targets auto-configuration candidates; (10) `ApplicationModules.verify()` alongside `@ApplicationModuleTest` and integration tests with real assertions.
 
-**Ghi nhớ:** khi hỏi “auto-configuration nào được bật hoặc bị loại trừ trong module test?”, cần kiểm tra **module scope, classpath, active profile, effective properties, điều kiện và nguồn đăng ký bean**. Chỉ loại trừ cấu hình khi đã xác định hạ tầng đó không thuộc mục tiêu kiểm thử; giữ hạ tầng thật cho test tích hợp; và chạy `ApplicationModules.verify()` để bảo vệ kiến trúc song song với các phép kiểm tra runtime.
+**Takeaway:** When asking “which auto-configurations are enabled or excluded in a module test?”, inspect **module scope, classpath, active profiles, effective properties, conditions, and bean registration origins**. Exclude configurations only when confirmed out of test scope; keep real infrastructure for integration tests; and run `ApplicationModules.verify()` to guard architecture in parallel with runtime checks.

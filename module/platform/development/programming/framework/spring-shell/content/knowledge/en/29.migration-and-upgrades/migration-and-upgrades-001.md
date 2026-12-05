@@ -1,84 +1,84 @@
-# Lập danh sách command, cú pháp, kết quả và mã thoát cần bảo toàn
+# Listing Commands, Syntax, Results, and Exit Codes to Preserve
 
-Khi nâng cấp Spring Shell, thay đổi dễ nhìn thấy nhất thường là annotation, cách đăng ký command hoặc cấu hình runner. Nhưng điều người dùng và script phụ thuộc vào là hợp đồng CLI: tên command, alias, cách truyền tham số, giá trị mặc định, nội dung output, stream nhận output và mã thoát của tiến trình.
+When upgrading Spring Shell, the most visible changes are usually annotations, how commands are registered, or runner configuration. However, what users and scripts depend on is the CLI contract: command names, aliases, how arguments are passed, default values, output content, the stream receiving the output, and the process exit code.
 
-Một command vẫn compile sau migration chưa chắc còn tương thích. Đổi option từ tùy chọn thành bắt buộc có thể làm script cũ thất bại; đổi default có thể làm kết quả khác; in thêm banner vào stdout có thể khiến pipeline JSON không parse được; đổi exit code có thể làm CI hiểu nhầm lệnh thành công.
+A command that still compiles after migration is not necessarily compatible. Changing an option from optional to required can break existing scripts; changing a default can produce different results; printing an extra banner to stdout can prevent JSON pipelines from parsing; changing an exit code can cause CI to misinterpret a command as successful.
 
-Bài học này hướng dẫn lập danh sách hợp đồng CLI trước khi nâng cấp, lưu lại hành vi của bản hiện tại, phân loại thay đổi tương thích và kiểm chứng bản mới bằng cùng một bộ kịch bản. Phạm vi là Spring Shell trong ứng dụng Java/Spring; nguyên tắc cũng áp dụng cho CLI được gọi từ shell script, CI, scheduler, runbook và công cụ tự động hóa.
+This lesson guides you through building a CLI contract inventory before upgrading, capturing the behavior of the current version, classifying compatibility changes, and verifying the new version with the same set of scenarios. The scope is Spring Shell in Java/Spring applications; the principles also apply to CLIs invoked from shell scripts, CI, schedulers, runbooks, and automation tools.
 
-## 1. Xem CLI là một giao diện công khai
+## 1. Treat the CLI as a Public Interface
 
-Một command line interface là giao diện giữa ứng dụng và các caller bên ngoài. Caller có thể là:
+A command line interface is the interface between the application and external callers. Callers can be:
 
-- Người dùng nhập lệnh trong REPL.
-- Shell script hoặc batch file.
-- Pipeline CI/CD.
-- Cron, Task Scheduler hoặc hệ thống lập lịch.
-- Một ứng dụng khác gọi executable.
-- Tài liệu vận hành và runbook.
-- Bộ test hoặc công cụ hỗ trợ triển khai.
+- Users typing commands in the REPL.
+- Shell scripts or batch files.
+- CI/CD pipelines.
+- Cron, Task Scheduler, or scheduling systems.
+- Another application invoking the executable.
+- Operations documentation and runbooks.
+- Test suites or deployment support tools.
 
-Các caller này thường không biết code Java bên trong. Chúng chỉ dựa vào hành vi quan sát được: command có tồn tại không, tham số được parse thế nào, output nằm ở đâu và process trả mã gì.
+These callers typically do not know about the internal Java code. They only rely on observable behavior: whether the command exists, how parameters are parsed, where the output goes, and what code the process returns.
 
-Vì vậy, trước khi thay đổi implementation, hãy ghi lại **hợp đồng bên ngoài**. Có thể đổi cách đăng ký command từ annotation sang registration API, nhưng nếu không có chủ đích phá vỡ tương thích thì người dùng vẫn nên gọi cùng tên command và nhận cùng kết quả.
+Therefore, before changing the implementation, document the **external contract**. You can change command registration from annotations to the registration API, but unless intentionally breaking compatibility, users should still be able to invoke the same command names and receive the same results.
 
-Một migration có thể xem là tương thích khi những caller hợp lệ trước đây tiếp tục hoạt động với cùng ý nghĩa, cùng output contract và cùng exit behavior.
+A migration can be considered compatible when previously valid callers continue to operate with the same semantics, the same output contract, and the same exit behavior.
 
-## 2. Xác định phạm vi caller trước khi kiểm kê
+## 2. Identify Caller Scope Before Taking Inventory
 
-Không phải command nào cũng được gọi theo cùng cách. Một command có thể được dùng trong REPL nhưng không xuất hiện trong script; command khác có thể chỉ được gọi từ CI.
+Not every command is invoked in the same way. One command may be used in the REPL without appearing in scripts; another may only be invoked from CI.
 
-Trước khi lập bảng, xác định:
+Before building the table, identify:
 
-| Caller | Cách sử dụng | Điều cần bảo toàn |
+| Caller | Usage | What to preserve |
 |---|---|---|
-| Người dùng REPL | Gõ command, đọc prompt và output | Tên, trợ giúp, completion, tương tác |
-| Shell script | Gọi executable với arguments | Cú pháp, stdout/stderr, exit code |
-| CI pipeline | Chạy command trong job | Exit code, thời gian, output máy đọc được |
-| Scheduler | Chạy định kỳ | Không phụ thuộc prompt, timeout, idempotency |
-| Runbook | Người vận hành sao chép lệnh | Tên option, default, thông báo lỗi |
-| Tool khác | Parse JSON/CSV hoặc gọi command | Schema output và thứ tự field nếu có cam kết |
+| REPL user | Types commands, reads prompts and output | Name, help, completion, interactivity |
+| Shell script | Invokes executable with arguments | Syntax, stdout/stderr, exit code |
+| CI pipeline | Runs commands inside a job | Exit code, timing, machine-readable output |
+| Scheduler | Runs periodically | No prompt dependency, timeout, idempotency |
+| Runbook | Operators copy commands | Option names, defaults, error messages |
+| Other tools | Parses JSON/CSV or invokes commands | Output schema and field order if guaranteed |
 
-Tìm bằng chứng từ các nguồn đang được duy trì trong quy trình phát triển: script, pipeline, tài liệu vận hành, cấu hình scheduler, ví dụ lệnh trong tài liệu sản phẩm và log sử dụng nếu được phép truy cập. Hỏi người sở hữu automation khi một command có hành vi không rõ.
+Look for evidence from sources maintained in the development workflow: scripts, pipelines, operations documentation, scheduler configurations, command examples in product documentation, and usage logs if access is permitted. Ask the automation owner when a command's behavior is unclear.
 
-Đừng chỉ dựa vào danh sách command mà shell in ra từ help. Một command có thể bị ẩn khỏi help nhưng vẫn được gọi từ script; ngược lại, command có trong help có thể chỉ dành cho tương tác thủ công.
+Do not rely solely on the command list printed by the shell's help command. A command might be hidden from help while still being called from scripts; conversely, a command shown in help might be intended only for manual interaction.
 
-## 3. Lập inventory cho mọi command
+## 3. Build an Inventory for Every Command
 
-Mỗi command cần một bản ghi có thể đối chiếu giữa bản cũ và bản mới.
+Each command needs a record that can be compared between the old and new versions.
 
-Các trường cơ bản:
+Basic fields:
 
-| Nhóm | Trường cần ghi |
+| Group | Fields to record |
 |---|---|
-| Định danh | Command key, alias, nhóm, trạng thái visible/hidden |
-| Input | Argument, option, short alias, vị trí, kiểu dữ liệu |
-| Ràng buộc | Required/optional, default, arity, giá trị lặp |
-| Parse | Cách quote, escape, enum, boolean và conversion |
-| Output | Kiểu kết quả, format, schema, stdout/stderr |
-| Lỗi | Validation, exception mapping, thông báo |
-| Process | Exit code khi thành công/thất bại |
+| Identity | Command key, aliases, group, visible/hidden state |
+| Input | Arguments, options, short aliases, position, data types |
+| Constraints | Required/optional, defaults, arity, repeatable values |
+| Parsing | Quoting, escaping, enum, boolean, and conversion rules |
+| Output | Result type, format, schema, stdout/stderr |
+| Errors | Validation, exception mapping, messages |
+| Process | Exit codes on success/failure |
 | Mode | REPL, non-interactive, script |
-| Side effect | Đọc/ghi, xóa, gọi API, transaction |
-| Consumer | Người dùng, script, CI, scheduler hoặc hệ thống khác |
+| Side effect | Read/write, delete, API calls, transactions |
+| Consumer | Users, scripts, CI, schedulers, or other systems |
 
-Ví dụ inventory:
+Example inventory:
 
-| Command key | Caller chính | Input quan trọng | Kết quả | Exit contract |
+| Command key | Primary caller | Key inputs | Result | Exit contract |
 |---|---|---|---|---|
-| **project list** | Người dùng, CI | **--limit**, **--format** | Danh sách dự án | 0 nếu thành công |
-| **project show** | Script | **--id** bắt buộc | Một dự án hoặc lỗi not found | Mã cũ khi không tìm thấy |
-| **project create** | Người dùng, pipeline | **--name**, **--owner** | ID và trạng thái mới | 0 hoặc mã validation |
-| **project delete** | Runbook | **--id**, **--force** | Xác nhận xóa | Giữ nguyên mã từ chối/xóa |
-| **system health** | Scheduler | Không có | Kết quả máy đọc được | 0 healthy, non-zero nếu unhealthy |
+| **project list** | Users, CI | **--limit**, **--format** | List of projects | 0 on success |
+| **project show** | Script | Required **--id** | Single project or not found error | Existing code when not found |
+| **project create** | Users, pipeline | **--name**, **--owner** | New ID and status | 0 or validation code |
+| **project delete** | Runbook | **--id**, **--force** | Deletion confirmation | Preserve rejection/deletion codes |
+| **system health** | Scheduler | None | Machine-readable result | 0 if healthy, non-zero if unhealthy |
 
-Các giá trị trong bảng chỉ minh họa cách ghi inventory. Khi migration thực tế, thay bằng command, option và mã đang tồn tại trong ứng dụng.
+The values in the table only illustrate how to record an inventory. In an actual migration, replace them with the commands, options, and codes that exist in your application.
 
-### 3.1. Ghi cả alias và trạng thái command
+### 3.1. Record Both Aliases and Command State
 
-Tên command là một phần của giao diện. Nếu command có nhiều alias, phải ghi từng alias và caller nào đang dùng alias đó.
+The command name is part of the interface. If a command has multiple aliases, you must record each alias and which callers use it.
 
-Ví dụ với annotation legacy:
+Example with legacy annotations:
 
 ~~~java
 @ShellMethod(
@@ -89,34 +89,34 @@ public String listProjects() {
 }
 ~~~
 
-Inventory nên ghi:
+The inventory should record:
 
-| Command chính | Alias | Cách gọi đã tồn tại |
+| Primary command | Alias | Existing invocations |
 |---|---|---|
 | **project list** | **projects** | **project list**, **projects** |
 
-Không tự ý xóa alias vì thấy alias cũ không còn xuất hiện trong tài liệu. Có thể script lâu năm vẫn gọi alias đó.
+Do not arbitrarily remove an alias just because the old alias no longer appears in the documentation. Long-lived scripts may still invoke that alias.
 
-Ghi rõ command có bị ẩn khỏi help, bị giới hạn theo profile hoặc phụ thuộc availability condition hay không. Thay đổi điều kiện đăng ký có thể khiến command biến mất trong môi trường production dù code vẫn compile.
+Explicitly note whether a command is hidden from help, restricted by profile, or dependent on an availability condition. Changing registration conditions can cause a command to disappear in production even though the code still compiles.
 
-## 4. Kiểm kê cú pháp input chi tiết
+## 4. Inventory Input Syntax in Detail
 
-Đừng chỉ ghi tên option. Hãy ghi chính xác ngữ nghĩa parser mà caller đang dựa vào.
+Do not only record option names. Record the exact parser semantics that callers rely on.
 
-### 4.1. Argument và option
+### 4.1. Arguments and Options
 
-Phân biệt argument theo vị trí với option có tên:
+Distinguish positional arguments from named options:
 
 ~~~text
 project show 101
 project show --id 101
 ~~~
 
-Hai cú pháp có thể cùng gọi một use case nhưng không tương đương đối với script. Nếu caller cũ truyền positional argument, migration không được âm thầm yêu cầu option mới trừ khi đã có kế hoạch chuyển caller.
+The two syntaxes may invoke the same use case, but they are not equivalent to a script. If old callers pass a positional argument, the migration must not silently require a new option unless there is already a plan to migrate callers.
 
-### 4.2. Required, optional và default
+### 4.2. Required, Optional, and Defaults
 
-Ví dụ:
+Example:
 
 ~~~java
 @ShellMethod(key = "project list")
@@ -126,34 +126,34 @@ public String list(
 }
 ~~~
 
-Hợp đồng cần ghi:
+Contract details to record:
 
-- Có thể bỏ option limit không?
-- Default hiện tại là bao nhiêu?
-- Giá trị 0 có hợp lệ không?
-- Số âm được xử lý thế nào?
-- Nếu caller truyền option nhiều lần thì dùng giá trị đầu, cuối hay báo lỗi?
-- Nếu option bị thiếu thì lỗi xuất hiện ở parser hay trong command?
+- Can the limit option be omitted?
+- What is the current default?
+- Is 0 a valid value?
+- How are negative numbers handled?
+- If a caller passes the option multiple times, is the first value used, the last value used, or an error reported?
+- If the option is missing, does the error occur in the parser or inside the command?
 
-Thay default từ 20 thành 50 có thể không làm compile fail nhưng làm kết quả và tải hệ thống thay đổi. Default là một phần của contract.
+Changing the default from 20 to 50 may not fail compilation, but it changes results and system load. Defaults are part of the contract.
 
-### 4.3. Kiểu dữ liệu và conversion
+### 4.3. Data Types and Conversion
 
-Ghi rõ kiểu Java và cách chuyển từ token:
+Specify the Java type and how tokens are converted:
 
-| Input | Kiểu đích | Điều cần kiểm tra |
+| Input | Target type | What to check |
 |---|---|---|
-| **--id 101** | **Long** | Chuỗi không phải số |
-| **--active true** | **boolean** | Cách xử lý chữ hoa/thường |
-| **--status ACTIVE** | Enum | Tên enum và alias |
-| **--created-after 2026-01-01** | **LocalDate** | Format và timezone nếu có |
-| **--tag a --tag b** | Collection | Có hỗ trợ lặp option không? |
+| **--id 101** | **Long** | Non-numeric strings |
+| **--active true** | **boolean** | Case sensitivity handling |
+| **--status ACTIVE** | Enum | Enum names and aliases |
+| **--created-after 2026-01-01** | **LocalDate** | Format and timezone if applicable |
+| **--tag a --tag b** | Collection | Is option repetition supported? |
 
-Một custom converter có thể thay đổi hành vi mà không làm chữ ký command thay đổi. Vì vậy, lưu cả input mẫu hợp lệ và không hợp lệ.
+A custom converter can change behavior without altering the command signature. Therefore, save both valid and invalid sample inputs.
 
-### 4.4. Quote, escape và khoảng trắng
+### 4.4. Quoting, Escaping, and Whitespace
 
-Ghi các trường hợp caller có thể sử dụng:
+Record the cases callers may use:
 
 ~~~text
 project create --name "inventory api"
@@ -161,35 +161,35 @@ project create --name inventory-api
 project search --query "status:active owner:platform"
 ~~~
 
-Kiểm tra cách parser xử lý:
+Check how the parser handles:
 
-- Giá trị chứa dấu cách.
-- Dấu nháy đơn và nháy kép.
-- Backslash và ký tự escape.
-- Chuỗi rỗng.
-- Khoảng trắng đầu/cuối.
+- Values containing spaces.
+- Single quotes and double quotes.
+- Backslashes and escape characters.
+- Empty strings.
+- Leading/trailing whitespace.
 - Unicode.
-- Ký tự đặc biệt của shell hệ điều hành.
+- OS shell special characters.
 
-Cú pháp người dùng nhập trong REPL có thể khác cách script OS truyền argument array. Nên kiểm thử cả hai nếu ứng dụng hỗ trợ cả hai chế độ.
+The syntax a user types in the REPL may differ from how an OS script passes an argument array. Test both if the application supports both modes.
 
-## 5. Ghi lại output contract
+## 5. Document the Output Contract
 
-Kết quả command không chỉ là chuỗi được trả về từ method. Caller có thể phụ thuộc vào format, stream, encoding và thứ tự dữ liệu.
+A command's result is not just the string returned from a method. Callers may depend on format, stream, encoding, and data ordering.
 
-Ghi lại:
+Document:
 
-- Output là text, bảng, JSON, CSV hay file.
-- Field nào bắt buộc và kiểu dữ liệu của field.
-- Có header hay không.
-- Thứ tự hàng và thứ tự field có được cam kết không.
-- Kết quả rỗng hiển thị thế nào.
-- Có banner, prompt hoặc màu ANSI không.
-- Output có newline cuối không.
-- Encoding là UTF-8 hay encoding khác.
-- Diagnostic và warning được ghi vào stream nào.
+- Whether the output is text, table, JSON, CSV, or file.
+- Which fields are required and their data types.
+- Whether there is a header.
+- Whether row order and field order are guaranteed.
+- How empty results are displayed.
+- Whether there is a banner, prompt, or ANSI colors.
+- Whether the output ends with a trailing newline.
+- Whether encoding is UTF-8 or something else.
+- Which stream receives diagnostics and warnings.
 
-Ví dụ contract JSON:
+Example JSON contract:
 
 ~~~json
 {
@@ -199,86 +199,86 @@ Ví dụ contract JSON:
 }
 ~~~
 
-Nếu script parse JSON từ stdout, chỉ một dòng banner hoặc log chen vào cũng có thể làm parser thất bại.
+If a script parses JSON from stdout, even a single banner line or interleaved log line can break the parser.
 
-Một cách tổ chức thường hữu ích:
+A generally useful separation is:
 
-| Stream | Nội dung |
+| Stream | Content |
 |---|---|
-| stdout | Kết quả chính của command, phù hợp cho caller đọc hoặc parse |
-| stderr | Warning, diagnostic và thông báo lỗi |
-| File | Artifact được export, báo cáo hoặc dữ liệu lớn |
+| stdout | Primary command result, suitable for callers to read or parse |
+| stderr | Warnings, diagnostics, and error messages |
+| File | Exported artifacts, reports, or large datasets |
 
-Nếu bản cũ in thông báo lỗi trên stdout, đó vẫn là hành vi hiện tại mà caller có thể đã dựa vào. Có thể cần sửa thiết kế, nhưng hãy xem đó là thay đổi có kiểm soát và kiểm tra caller trước khi chuyển stream.
+If the old version prints error messages to stdout, that is still current behavior that callers may depend on. You may want to fix that design, but treat it as a controlled change and check callers before switching streams.
 
-### 5.1. Phân biệt output hiển thị và output máy đọc
+### 5.1. Distinguish Display Output from Machine-Readable Output
 
-Một command có thể hỗ trợ hai format:
+A command may support two formats:
 
 ~~~text
 project list --format table
 project list --format json
 ~~~
 
-Ghi rõ:
+Specify:
 
-- Format mặc định.
-- Tên format hợp lệ.
-- JSON schema hoặc CSV columns.
-- Null, field thiếu và giá trị rỗng.
-- Cách biểu diễn ngày giờ và timezone.
-- Thứ tự kết quả.
-- Cách báo lỗi khi format không hợp lệ.
+- Default format.
+- Valid format names.
+- JSON schema or CSV columns.
+- Nulls, missing fields, and empty values.
+- Date/time representation and timezone.
+- Result ordering.
+- How errors are reported when the format is invalid.
 
-Không nên để banner, màu ANSI hoặc progress spinner xuất hiện trong output máy đọc nếu contract hứa stdout là JSON/CSV thuần.
+Avoid letting banners, ANSI colors, or progress spinners appear in machine-readable output if the contract promises that stdout is pure JSON/CSV.
 
-## 6. Xác định hợp đồng mã thoát
+## 6. Define the Exit Code Contract
 
-Exit code là một trong những phần quan trọng nhất với script và CI. Một command có thể in thông báo lỗi nhưng process vẫn trả 0; pipeline khi đó có thể đánh dấu job thành công.
+Exit codes are one of the most important parts for scripts and CI. A command might print an error message while the process still returns 0; pipelines may then mark the job as successful.
 
-Tách hai khái niệm:
+Separate two concepts:
 
-- **Command result:** kết quả của một command bên trong REPL hoặc script runner.
-- **Process exit code:** mã mà hệ điều hành nhận khi tiến trình kết thúc.
+- **Command result:** the result of a single command inside the REPL or script runner.
+- **Process exit code:** the code the operating system receives when the process terminates.
 
-Trong REPL, một command lỗi không nhất thiết kết thúc toàn bộ tiến trình. Người dùng có thể tiếp tục nhập command khác. Trong non-interactive mode, process thường kết thúc sau lần gọi; khi đó exit code của process là điều automation kiểm tra. Script mode có thể chạy nhiều command, nên phải ghi rõ quy tắc khi một lệnh lỗi.
+In the REPL, a failing command does not necessarily terminate the entire process. The user can continue entering other commands. In non-interactive mode, the process typically exits after the invocation; in that case, the process exit code is what automation checks. Script mode can run multiple commands, so you must document the rules when one command fails.
 
-### 6.1. Lập bảng exit code hiện tại
+### 6.1. Tabulate Current Exit Codes
 
-Ví dụ một contract có thể được tài liệu hóa như sau:
+An example contract can be documented as follows:
 
-| Exit code | Ý nghĩa | Caller xử lý |
+| Exit code | Meaning | Caller handling |
 |---:|---|---|
-| 0 | Thành công | Dùng output |
-| 2 | Cú pháp hoặc argument không hợp lệ | Sửa cách gọi |
-| 3 | Không tìm thấy tài nguyên | Kiểm tra ID hoặc dữ liệu |
-| 4 | Không đủ quyền | Kiểm tra credential/role |
-| 5 | Lỗi hệ thống ngoài | Có thể retry theo chính sách |
-| 10 | Từ chối thao tác theo quy tắc nghiệp vụ | Xử lý điều kiện trước khi gọi |
+| 0 | Success | Use output |
+| 2 | Invalid syntax or arguments | Fix invocation |
+| 3 | Resource not found | Check ID or data |
+| 4 | Insufficient permissions | Check credentials/roles |
+| 5 | External system error | Can retry per policy |
+| 10 | Operation rejected by business rules | Handle preconditions before calling |
 
-Các mã này chỉ là ví dụ. Phải ghi lại đúng mã đang được ứng dụng phát ra, không tự áp dụng bảng ví dụ vào sản phẩm.
+These codes are only examples. Record the exact codes emitted by your application; do not copy the example table into production blindly.
 
-### 6.2. Xác định nơi tạo exit code
+### 6.2. Identify Where Exit Codes Are Generated
 
-Trong ứng dụng Spring Boot, exit code có thể được tạo từ các cơ chế như **ExitCodeGenerator** hoặc **ExitCodeExceptionMapper**. Spring Shell runner và exception handling cũng ảnh hưởng tới cách lỗi command được xử lý.
+In a Spring Boot application, exit codes can be produced by mechanisms such as **ExitCodeGenerator** or **ExitCodeExceptionMapper**. The Spring Shell runner and exception handling also affect how command errors are processed.
 
-Khi migration, kiểm tra:
+During migration, check:
 
-- Command trả kết quả bình thường hay ném exception?
-- Exception resolver có biến lỗi thành output không?
-- Có bean ExitCodeGenerator không?
-- Có ExitCodeExceptionMapper không?
-- Có code gọi SpringApplication.exit(...) không?
-- Runner có dừng ở lỗi đầu tiên không?
-- Có logic riêng gọi System.exit(...) không?
+- Does the command return a normal result or throw an exception?
+- Does an exception resolver turn errors into output?
+- Are there **ExitCodeGenerator** beans?
+- Are there **ExitCodeExceptionMapper** beans?
+- Does any code call **SpringApplication.exit(...)**?
+- Does the runner stop on the first error?
+- Does custom logic call **System.exit(...)**?
 
-Không suy ra process exit code chỉ từ loại exception hoặc nội dung output. Hãy chạy executable thật và đọc Process.exitValue().
+Do not infer the process exit code solely from the exception type or output text. Run the real executable and read **Process.exitValue()**.
 
-### 6.3. Không tái sử dụng mã thoát cho ý nghĩa khác
+### 6.3. Do Not Reuse Exit Codes for Different Meanings
 
-Nếu code 3 hiện có nghĩa “không tìm thấy tài nguyên”, không đổi nó thành “lỗi database” chỉ vì enum nội bộ được sắp xếp lại.
+If code 3 currently means "resource not found", do not change it to "database error" just because an internal enum was reordered.
 
-Caller thường có logic như:
+Callers often have logic like:
 
 ~~~bash
 project-cli project show --id 999
@@ -292,22 +292,22 @@ elif [ "$status" -ne 0 ]; then
 fi
 ~~~
 
-Đổi mã thoát có thể khiến caller xử lý sai nhánh, ngay cả khi message vẫn giống nhau.
+Changing exit codes can cause callers to take the wrong branch, even if the message remains the same.
 
-## 7. Ghi lại hành vi script mode
+## 7. Document Script Mode Behavior
 
-Một file script có thể chứa nhiều command. Contract cần trả lời:
+A script file can contain multiple commands. The contract needs to answer:
 
-- Script được nhận qua option nào hoặc runner nào?
-- Command được thực thi theo thứ tự nào?
-- Một command lỗi có dừng script không?
-- Có tiếp tục với command kế tiếp không?
-- Exit code cuối cùng là của lệnh cuối, lỗi đầu tiên hay tổng hợp?
-- Output của từng command được ghép như thế nào?
-- Prompt có bị tắt không?
-- Có thể đọc input từ stdin không?
+- Through which option or runner is the script accepted?
+- In what order are commands executed?
+- Does a failed command stop the script?
+- Does it continue with the next command?
+- Is the final exit code from the last command, the first failure, or aggregated?
+- How is the output of each command combined?
+- Is the prompt disabled?
+- Can input be read from stdin?
 
-Ví dụ script:
+Example script:
 
 ~~~text
 project create --name inventory-api
@@ -315,48 +315,48 @@ project show --id 101
 project list
 ~~~
 
-Nếu phiên bản mới thay đổi từ “dừng ở lỗi đầu tiên” sang “tiếp tục chạy”, một script có thể tạo ra trạng thái dữ liệu khác. Đây là thay đổi về semantics, không chỉ là thay đổi runner.
+If the new version changes from "stop on first error" to "continue running", a script can leave the system in a different data state. This is a semantic change, not just a runner change.
 
-Tạo test riêng cho:
+Create dedicated tests for:
 
-1. Tất cả command thành công.
-2. Command đầu tiên thất bại.
-3. Command ở giữa thất bại.
-4. Command cuối cùng thất bại.
-5. Có dòng trống hoặc comment.
-6. Có input cần prompt.
-7. Script kết thúc với mã thoát được quy định.
+1. All commands succeed.
+2. The first command fails.
+3. A middle command fails.
+4. The last command fails.
+5. Blank lines or comments are present.
+6. Input requiring a prompt is present.
+7. The script exits with the specified exit code.
 
-## 8. Ghi lại side effect và tính an toàn khi retry
+## 8. Document Side Effects and Retry Safety
 
-Command có thể thay đổi trạng thái bên ngoài. Hợp đồng migration cần ghi rõ hành động và hậu quả:
+Commands can modify external state. The migration contract should clearly state actions and consequences:
 
-| Command | Side effect | Câu hỏi cần trả lời |
+| Command | Side effect | Questions to answer |
 |---|---|---|
-| **project list** | Đọc dữ liệu | Có pagination hoặc sort mặc định không? |
-| **project create** | Tạo bản ghi | Gọi lại có tạo bản ghi trùng không? |
-| **project delete** | Xóa dữ liệu | Có cần xác nhận hoặc **--force** không? |
-| **user sync** | Đồng bộ hệ thống ngoài | Có retry an toàn không? |
-| **report export** | Ghi file | File cũ bị overwrite hay tạo tên mới? |
+| **project list** | Reads data | Is there default pagination or sorting? |
+| **project create** | Creates record | Does re-running create a duplicate record? |
+| **project delete** | Deletes data | Is confirmation or **--force** required? |
+| **user sync** | Syncs external system | Is it safe to retry? |
+| **report export** | Writes file | Is an existing file overwritten or a new name created? |
 
-Không chỉ kiểm tra output. Hai phiên bản có thể in cùng một thông báo nhưng thực hiện side effect khác nhau.
+Do not inspect only output. Two versions might print the same message while performing different side effects.
 
-Đối với command ghi dữ liệu, kiểm tra:
+For data-writing commands, check:
 
-- Idempotency: chạy lại cùng input có an toàn không?
-- Transaction: lỗi giữa chừng có rollback không?
-- Partial success: một phần dữ liệu có thể đã được cập nhật không?
-- Retry: timeout có khiến caller chạy lại và tạo side effect kép không?
-- Confirmation: có prompt xác nhận trong interactive mode không?
-- Force option: bỏ qua bước xác nhận có giữ nguyên ý nghĩa không?
+- Idempotency: is re-running with the same input safe?
+- Transaction: does a mid-execution failure roll back?
+- Partial success: can part of the data already be updated?
+- Retry: can a timeout cause callers to re-run and create duplicate side effects?
+- Confirmation: is there a confirmation prompt in interactive mode?
+- Force option: does skipping confirmation retain the same meaning?
 
-Nếu thay đổi semantics của side effect là cần thiết, ghi rõ đây là breaking change và cung cấp hướng dẫn cho caller.
+If changing side-effect semantics is necessary, document it clearly as a breaking change and provide guidance for callers.
 
-## 9. Tạo manifest hợp đồng CLI
+## 9. Create a CLI Contract Manifest
 
-Có thể lưu inventory ở một file CSV, Markdown hoặc YAML trong quy trình phát triển. Mục tiêu là reviewer có thể nhìn thấy khác biệt giữa bản cũ và bản mới.
+You can store the inventory in a CSV, Markdown, or YAML file in your development workflow. The goal is for reviewers to see differences between the old and new versions.
 
-Ví dụ manifest:
+Example manifest:
 
 ~~~yaml
 commands:
@@ -393,34 +393,34 @@ commands:
       - read-project
 ~~~
 
-Manifest này chỉ minh họa cấu trúc dữ liệu. Không cần biến manifest thành runtime configuration của Spring Shell. Nó có thể là tài liệu hợp đồng để sinh test case, review migration hoặc so sánh version.
+This manifest only illustrates the data structure. There is no need to turn the manifest into a Spring Shell runtime configuration. It can serve as a contract document to generate test cases, review migrations, or compare versions.
 
-Một manifest tốt có thể liên kết từng command với:
+A good manifest can link each command to:
 
-- Người sở hữu command.
-- Script hoặc pipeline đang gọi command.
-- Test case bảo vệ contract.
-- Tài liệu usage.
-- Version bắt đầu hỗ trợ alias hoặc option.
-- Version dự kiến loại bỏ một alias nếu có chính sách deprecation.
+- The command owner.
+- Scripts or pipelines calling the command.
+- Test cases protecting the contract.
+- Usage documentation.
+- The version in which an alias or option was introduced.
+- The planned removal version for an alias if there is a deprecation policy.
 
-## 10. Lưu baseline của phiên bản hiện tại
+## 10. Save a Baseline of the Current Version
 
-Trước khi thay đổi code, chạy phiên bản đang phát hành và ghi lại hành vi. Đây là baseline để so sánh.
+Before changing code, run the currently released version and record its behavior. This serves as the baseline for comparison.
 
-Với mỗi command, lưu:
+For each command, save:
 
-- Lệnh gọi chính xác và argument array.
-- Exit code thực tế.
-- stdout nguyên bản.
-- stderr nguyên bản.
-- Side effect quan sát được.
-- Kết quả với input hợp lệ.
-- Kết quả với input sai.
-- Kết quả với dữ liệu rỗng hoặc không tồn tại.
-- Hành vi trong từng mode được hỗ trợ.
+- The exact invocation and argument array.
+- The actual exit code.
+- Raw stdout.
+- Raw stderr.
+- Observable side effects.
+- Results with valid input.
+- Results with invalid input.
+- Results with empty or non-existent data.
+- Behavior in each supported mode.
 
-Ví dụ cấu trúc fixture:
+Example fixture structure:
 
 ~~~text
 cli-contract/
@@ -444,26 +444,26 @@ cli-contract/
 └── README.md
 ~~~
 
-Fixture không phải lúc nào cũng cần lưu toàn bộ output. Nếu output chứa timestamp, ID ngẫu nhiên hoặc đường dẫn tạm, tách phần ổn định thành assertion và chuẩn hóa có chủ đích.
+Fixtures do not always need to store the entire output verbatim. If output contains timestamps, random IDs, or temporary paths, split out the stable parts into assertions and normalize intentionally.
 
-Không xóa khác biệt chỉ để test pass. Mỗi normalization phải được giải thích: trường nào động, tại sao động và liệu caller có phụ thuộc trường đó không.
+Do not suppress differences just to make tests pass. Every normalization must be explained: which field is dynamic, why it is dynamic, and whether callers depend on that field.
 
-## 11. Phân loại thay đổi tương thích
+## 11. Classify Compatibility Changes
 
-Trước khi migration, thống nhất mức độ tương thích mà release phải giữ.
+Before migrating, agree on the compatibility level the release must maintain.
 
-| Mức | Ví dụ | Hành động |
+| Level | Example | Action |
 |---|---|---|
-| Giữ nguyên | Cùng command key, option, default, output và exit code | Regression test phải pass |
-| Additive | Thêm option optional hoặc alias mới | Kiểm tra default cũ không đổi |
-| Deprecated | Đánh dấu alias cũ sẽ bị loại bỏ | Duy trì alias trong thời gian công bố |
-| Breaking | Đổi tên command, đổi default, bỏ option, đổi schema hoặc exit code | Versioning và migration guide rõ ràng |
+| Preserved | Same command key, options, defaults, output, and exit code | Regression tests must pass |
+| Additive | Adding an optional option or new alias | Verify old defaults remain unchanged |
+| Deprecated | Marking an old alias for removal | Maintain alias during announced window |
+| Breaking | Renaming command, changing default, removing option, changing schema or exit code | Clear versioning and migration guide |
 
-Một thay đổi additive chỉ thực sự tương thích nếu không làm caller cũ diễn giải input khác đi. Ví dụ thêm một option optional nhưng dùng tên trùng với positional argument có thể thay đổi cách parser hiểu command.
+An additive change is only truly compatible if it does not cause old callers to interpret inputs differently. For example, adding an optional option whose name conflicts with a positional argument can change how the parser interprets the command.
 
-### 11.1. Đổi tên command an toàn
+### 11.1. Safe Command Renaming
 
-Nếu cần đổi **project list** thành **project ls**, giữ alias cũ trong giai đoạn chuyển tiếp:
+If you need to rename **project list** to **project ls**, keep the old alias during the transition period:
 
 ~~~java
 @ShellMethod(
@@ -474,32 +474,32 @@ public String listProjects() {
 }
 ~~~
 
-Sau đó:
+Then:
 
-1. Công bố tên mới.
-2. Giữ tên cũ như alias.
-3. Ghi cảnh báo deprecation nếu phù hợp.
-4. Kiểm tra log usage hoặc caller inventory.
-5. Chỉ loại bỏ alias trong release có thông báo breaking change.
+1. Announce the new name.
+2. Keep the old name as an alias.
+3. Log a deprecation warning if appropriate.
+4. Check usage logs or caller inventory.
+5. Only remove the alias in a release that announces a breaking change.
 
-Nếu registration model mới không cho phép khai báo alias giống cách cũ, đăng ký cả hai command key và trỏ về cùng use case. Điều cần bảo toàn là hành vi gọi, không phải annotation cụ thể.
+If the new registration model does not allow declaring aliases the same way, register both command keys and point them to the same use case. What must be preserved is the invocation behavior, not a specific annotation.
 
-## 12. Giữ contract khi đổi cách đăng ký command
+## 12. Keep the Contract When Changing Command Registration
 
-Spring Shell có thể thay đổi cách khai báo command qua các phiên bản: annotation legacy, command registration theo API mới hoặc cấu hình bean. Migration implementation có thể cần:
+Spring Shell can change how commands are declared across versions: legacy annotations, new registration APIs, or bean configurations. Implementation migration may require:
 
-- Chuyển annotation và metadata.
-- Chuyển option binding.
-- Chuyển converter.
-- Chuyển validation.
-- Chuyển result handler.
-- Chuyển exception resolver.
-- Chuyển availability provider.
-- Cập nhật runner hoặc interaction mode.
+- Migrating annotations and metadata.
+- Migrating option binding.
+- Migrating converters.
+- Migrating validation.
+- Migrating result handlers.
+- Migrating exception resolvers.
+- Migrating availability providers.
+- Updating runners or interaction modes.
 
-Sau khi chuyển, đối chiếu từng trường trong manifest. Không coi việc method Java còn tồn tại là bằng chứng command cũ vẫn được đăng ký.
+After migrating, verify each field in the manifest. Do not treat the mere existence of the Java method as proof that the old command is still registered.
 
-Ví dụ contract cũ:
+Example old contract:
 
 ~~~java
 @ShellComponent
@@ -515,26 +515,26 @@ public class ProjectCommands {
 }
 ~~~
 
-Dù cách đăng ký mới khác, command vẫn phải chấp nhận **project show --id 101** nếu đó là cú pháp công khai cần giữ. Kiểm tra bằng test gửi đúng token như caller cũ, không chỉ gọi trực tiếp method mới.
+Even if the new registration method differs, the command must still accept **project show --id 101** if that is the public syntax to preserve. Verify with tests sending the exact tokens like old callers, rather than only calling the new method directly.
 
-## 13. Xây dựng regression test cho command syntax
+## 13. Build Regression Tests for Command Syntax
 
-Tạo test case theo từng dòng trong manifest:
+Create test cases for each row in the manifest:
 
-| Case | Input | Kết quả cần xác minh |
+| Case | Input | Result to verify |
 |---|---|---|
-| Default option | Không truyền option | Default không đổi |
-| Explicit option | Truyền giá trị hợp lệ | Giá trị được bind đúng |
-| Missing required | Bỏ option bắt buộc | Lỗi tương đương contract |
-| Invalid conversion | Truyền sai kiểu | Không gọi service nếu parser từ chối |
-| Alias | Gọi tên cũ | Vẫn hoạt động trong thời gian tương thích |
-| Quoted value | Chuỗi có dấu cách | Nhận nguyên giá trị |
-| Repeated option | Truyền option nhiều lần | Semantics được giữ |
-| Unknown option | Option không tồn tại | Lỗi rõ ràng, không chạy nghiệp vụ |
+| Default option | Omit option | Default unchanged |
+| Explicit option | Pass valid value | Value bound correctly |
+| Missing required | Omit required option | Error equivalent to contract |
+| Invalid conversion | Pass wrong type | Service not called if parser rejects |
+| Alias | Call old name | Still works during compatibility period |
+| Quoted value | String with spaces | Received intact |
+| Repeated option | Pass option multiple times | Semantics preserved |
+| Unknown option | Non-existent option | Clear error, business logic not run |
 
-Với Spring Shell test support, có thể dùng **@ShellTest**, **ShellTestClient** và **ShellAssertions** để chạy command trong phiên shell giả lập. Các test này xác minh parser, command registration và output trong context Spring.
+With Spring Shell test support, you can use **@ShellTest**, **ShellTestClient**, and **ShellAssertions** to run commands in a simulated shell session. These tests verify the parser, command registration, and screen output inside the Spring context.
 
-Ví dụ non-interactive test:
+Example non-interactive test:
 
 ~~~java
 @ShellTest
@@ -557,15 +557,15 @@ class ProjectCommandContractTests {
 }
 ~~~
 
-Tên method non-interactive phụ thuộc phiên bản Spring Shell. Với nhánh 3.1.x, API được cung cấp có spelling **nonInterative**; từ 3.4.2 có **nonInteractive** và tên cũ được deprecated. Dùng đúng API của dependency dự án.
+The non-interactive method name depends on the Spring Shell version. In the 3.1.x branch, the provided API has the spelling **nonInterative**; starting from 3.4.2, **nonInteractive** is available and the old name is deprecated. Use the API matching your project's dependency.
 
-Shell session test không thay thế process test nếu cần xác minh exit code hệ điều hành.
+Shell session tests do not replace process tests when you need to verify the operating system exit code.
 
-## 14. Regression test cho stdout, stderr và exit code
+## 14. Regression Tests for stdout, stderr, and Exit Codes
 
-Để kiểm tra process contract, chạy executable thật bằng process riêng. Đọc stdout, stderr và exit code độc lập.
+To test the process contract, run the real executable in a separate process. Read stdout, stderr, and the exit code independently.
 
-Ví dụ JUnit dùng file redirect để tránh deadlock khi process ghi nhiều dữ liệu:
+JUnit example using file redirection to avoid deadlocks when the process writes large amounts of data:
 
 ~~~java
 @Test
@@ -600,91 +600,91 @@ void missingProjectKeepsProcessExitContract() throws Exception {
 }
 ~~~
 
-Ví dụ giả định test fixture đã cung cấp **tempDir**, **javaExecutable**, **cliJar** và JUnit/AssertJ imports; mã 3 và thông báo là contract minh họa, cần thay bằng baseline thật.
+The example assumes the test fixture already provides **tempDir**, **javaExecutable**, **cliJar**, and JUnit/AssertJ imports; code 3 and the message are illustrative contract values and must be replaced with your real baseline.
 
-Dùng timeout để tránh test treo nếu process không thoát. Đọc stdout và stderr từ file sau khi process kết thúc giúp tránh deadlock có thể xảy ra nếu một pipe đầy trong khi test chỉ chờ process.
+Use a timeout to prevent tests from hanging if the process does not exit. Reading stdout and stderr from files after the process exits prevents deadlocks that can occur if a pipe fills up while the test only waits on the process.
 
-Với command thành công, thêm test xác minh exit code 0 và output đúng. Với lỗi parser, validation, not found và lỗi hệ thống, xác minh đúng mã đã công bố.
+For successful commands, add tests verifying exit code 0 and correct output. For parser, validation, not-found, and system errors, verify the exact documented exit codes.
 
-## 15. So sánh output theo đúng mức cam kết
+## 15. Compare Output According to the Guaranteed Level
 
-Không phải mọi byte trong terminal đều là contract. Cần xác định phần nào là dữ liệu ổn định và phần nào là presentation có thể thay đổi.
+Not every byte in the terminal is part of the contract. Determine which parts are stable data and which are presentation details that may change.
 
-| Output | Cách kiểm tra |
+| Output | How to verify |
 |---|---|
-| JSON schema công khai | Parse JSON và so sánh field/value |
-| CSV export | Kiểm tra header, delimiter, encoding và dữ liệu |
-| Bảng cho người dùng | Kiểm tra cột và giá trị quan trọng |
-| Timestamp hiện tại | Kiểm tra format hoặc range, không hardcode thời điểm |
-| ANSI color | Chỉ kiểm tra nếu màu là yêu cầu sản phẩm |
-| Prompt | Kiểm tra trong interactive test nếu caller phụ thuộc |
-| Banner | Kiểm tra riêng; tránh để banner chen vào JSON stdout |
+| Public JSON schema | Parse JSON and compare fields/values |
+| CSV export | Check header, delimiter, encoding, and data |
+| Human-readable table | Check important columns and values |
+| Current timestamp | Check format or range, do not hardcode point in time |
+| ANSI color | Only verify if color is a product requirement |
+| Prompt | Verify in interactive tests if callers depend on it |
+| Banner | Verify separately; prevent banners from intruding on JSON stdout |
 
-Nếu output JSON có thể thay đổi thứ tự field nhưng schema không yêu cầu thứ tự, parse JSON rồi so sánh cấu trúc thay vì so sánh chuỗi. Với CSV, thứ tự cột thường có ý nghĩa nên cần kiểm tra rõ.
+If JSON output can change field ordering and the schema does not require ordering, parse JSON and compare structures instead of comparing raw strings. For CSV, column order usually matters and should be verified explicitly.
 
-Không chuẩn hóa newline, whitespace hoặc ANSI quá rộng. Nếu caller thực sự parse output bằng exact string hoặc shell tools, những chi tiết đó có thể là contract thực tế.
+Do not normalize newlines, whitespace, or ANSI too broadly. If callers actually parse output using exact strings or shell tools, those details may be part of the real contract.
 
-## 16. Kiểm tra behavior ở cả ba execution mode
+## 16. Verify Behavior Across All Three Execution Modes
 
-Một command có thể hoạt động đúng trong REPL nhưng sai trong non-interactive mode vì prompt hoặc runner khác nhau.
+A command might work properly in the REPL but fail in non-interactive mode because prompts or runners differ.
 
-Tạo test matrix:
+Create a test matrix:
 
-| Hành vi | Interactive | Non-interactive | Script |
+| Behavior | Interactive | Non-interactive | Script |
 |---|---|---|---|
-| Command key | Kiểm tra | Kiểm tra | Kiểm tra |
-| Option parsing | Kiểm tra | Kiểm tra | Kiểm tra |
-| Prompt | Có thể dùng | Không được phụ thuộc | Phải xác định |
-| Output | Màn hình | stdout/stderr | Tổng hợp theo script |
-| Lỗi | Người dùng có thể tiếp tục | Process exit | Dừng/tiếp tục theo contract |
-| Exit code | Process kết thúc | Quan trọng | Quy tắc tổng hợp |
+| Command key | Verify | Verify | Verify |
+| Option parsing | Verify | Verify | Verify |
+| Prompt | Allowed | Must not depend on | Must be defined |
+| Output | Screen | stdout/stderr | Aggregated per script |
+| Errors | User can continue | Process exits | Stop/continue per contract |
+| Exit code | Process terminates | Critical | Aggregation rule |
 
-Nếu một command yêu cầu xác nhận, cần xác định rõ:
+If a command requires confirmation, define clearly:
 
-- Interactive mode có prompt xác nhận không?
-- Non-interactive mode có yêu cầu **--force** hoặc option xác nhận không?
-- Script mode xử lý prompt thế nào?
-- Khi thiếu input, command fail hay dùng default?
+- Does interactive mode prompt for confirmation?
+- Does non-interactive mode require **--force** or a confirmation option?
+- How does script mode handle prompts?
+- When input is missing, does the command fail or use a default?
 
-Không để automation bị treo vì prompt không thể trả lời.
+Do not let automation hang on an unanswerable prompt.
 
-## 17. Kiểm tra default và thay đổi cấu hình
+## 17. Check Defaults and Configuration Changes
 
-Cùng một command có thể trả kết quả khác do profile hoặc environment variable. Khi migration, ghi lại cấu hình có thể tác động tới contract:
+The same command can return different results due to profiles or environment variables. During migration, record configurations that may affect the contract:
 
-- Default limit hoặc page size.
-- Output format mặc định.
-- Locale và timezone.
+- Default limit or page size.
+- Default output format.
+- Locale and timezone.
 - Encoding.
-- API endpoint và timeout.
-- Feature flag hoặc availability condition.
-- Interactive/non-interactive runner.
-- Banner, color và logging.
+- API endpoints and timeouts.
+- Feature flags or availability conditions.
+- Interactive/non-interactive runners.
+- Banners, colors, and logging.
 
-Chạy test với cấu hình mặc định và cấu hình production. Nếu command được gọi từ nhiều profile, kiểm tra profile nào đang thay đổi hành vi.
+Run tests with both default configuration and production configuration. If commands are invoked under multiple profiles, check which profiles alter behavior.
 
-Không đưa secret hoặc credential vào fixture. Dùng test credentials và service giả lập khi kiểm tra command contract.
+Do not place secrets or credentials in fixtures. Use test credentials and mock services when testing command contracts.
 
-## 18. Quy trình migration theo từng bước
+## 18. Step-by-Step Migration Process
 
-Có thể tổ chức migration thành các bước có thể review:
+You can organize the migration into reviewable steps:
 
-1. **Inventory:** liệt kê command, alias, input, output, exit code và caller.
-2. **Baseline:** chạy bản hiện tại, lưu output/exit code và side effect cần thiết.
-3. **Risk review:** đánh dấu command được script hoặc CI sử dụng; ưu tiên bảo vệ các command đó.
-4. **Implementation mapping:** ánh xạ registration, option, converter, validation, result handler và exception handler sang API mới.
-5. **Contract tests:** chạy cùng bộ input trên implementation mới.
-6. **Process tests:** xác minh stdout/stderr, process exit code và timeout.
-7. **Mode tests:** kiểm tra interactive, non-interactive và script nếu sản phẩm hỗ trợ.
-8. **Differential review:** phân loại mọi khác biệt là giữ nguyên, additive, deprecated hoặc breaking.
-9. **Documentation:** cập nhật help, ví dụ, runbook và migration guide.
-10. **Release:** chỉ công bố khi các khác biệt có chủ đích đã được caller xử lý.
+1. **Inventory:** list commands, aliases, inputs, outputs, exit codes, and callers.
+2. **Baseline:** run the current version, capture output/exit codes, and necessary side effects.
+3. **Risk review:** flag commands used by scripts or CI; prioritize protecting those commands.
+4. **Implementation mapping:** map registration, options, converters, validation, result handlers, and exception handlers to the new APIs.
+5. **Contract tests:** run the same set of inputs against the new implementation.
+6. **Process tests:** verify stdout/stderr, process exit codes, and timeouts.
+7. **Mode tests:** verify interactive, non-interactive, and script modes if the product supports them.
+8. **Differential review:** classify every difference as preserved, additive, deprecated, or breaking.
+9. **Documentation:** update help, examples, runbooks, and migration guides.
+10. **Release:** publish only once intentional differences have been handled by callers.
 
-Nếu migration lớn, có thể chia theo nhóm command thay vì đổi tất cả cùng lúc. Mỗi nhóm cần một bộ contract tests riêng để dễ tìm regression.
+If the migration is large, split it by command group instead of changing everything at once. Each group needs its own set of contract tests to pinpoint regressions easily.
 
-## 19. Dùng differential test giữa bản cũ và bản mới
+## 19. Use Differential Testing Between Old and New Versions
 
-Một cách kiểm tra mạnh là chạy cùng một input trên hai artifact:
+A strong verification technique is running the same input against both artifacts:
 
 ~~~text
 Input case A -> old CLI -> stdout-old, stderr-old, exit-old
@@ -694,66 +694,66 @@ Input case A -> new CLI -> stdout-new, stderr-new, exit-new
                   Compare contract
 ~~~
 
-So sánh:
+Compare:
 
-- Exit code có giống baseline không?
-- stdout có cùng schema và ý nghĩa không?
-- stderr có thay đổi theo cách caller bị ảnh hưởng không?
-- Side effect có giống nhau không?
-- Command có hoàn tất trong timeout không?
-- Alias cũ có còn hoạt động không?
+- Does the exit code match the baseline?
+- Does stdout have the same schema and semantics?
+- Did stderr change in a way that affects callers?
+- Are the side effects identical?
+- Does the command finish within timeout?
+- Do old aliases still work?
 
-Nếu khác biệt được cho phép, ghi rõ lý do và test riêng cho behavior mới. Không tự động cập nhật toàn bộ golden files chỉ vì snapshot mới khác snapshot cũ; trước tiên phải hiểu khác biệt.
+If a difference is acceptable, document the reason and write a dedicated test for the new behavior. Do not automatically update all golden files just because the new snapshot differs from the old one; understand the difference first.
 
-Với dữ liệu động, dùng fixture cố định hoặc chuẩn hóa trường động có chủ đích. Với database, tạo trạng thái ban đầu giống nhau cho cả hai lần chạy.
+For dynamic data, use fixed fixtures or intentionally normalize dynamic fields. For databases, establish an identical initial state for both runs.
 
-## 20. Quản lý deprecation và breaking change
+## 20. Manage Deprecations and Breaking Changes
 
-Khi cần thay đổi contract, nên có giai đoạn chuyển tiếp:
+When a contract change is needed, include a transition period:
 
-- Thêm command key hoặc option mới.
-- Giữ tên cũ như alias nếu khả thi.
-- Cảnh báo deprecation qua stderr hoặc help mà không làm hỏng output máy đọc.
-- Cập nhật runbook và script mẫu.
-- Theo dõi caller đã chuyển đổi.
-- Công bố phiên bản loại bỏ alias.
-- Giữ migration guide với ví dụ trước/sau.
+- Add the new command key or option.
+- Keep the old name as an alias if feasible.
+- Emit a deprecation warning via stderr or help without breaking machine-readable output.
+- Update runbooks and example scripts.
+- Track which callers have migrated.
+- Announce the version in which the alias will be removed.
+- Maintain a migration guide with before/after examples.
 
-Một thay đổi được xem là breaking khi caller hợp lệ cũ phải sửa mới tiếp tục chạy. Những thay đổi sau thường là breaking:
+A change is considered breaking when previously valid callers must modify their invocations to continue working. The following changes are usually breaking:
 
-- Xóa hoặc đổi tên command key.
-- Xóa alias.
-- Đổi option name hoặc short alias.
-- Chuyển option optional thành required.
-- Đổi default làm kết quả khác.
-- Đổi kiểu dữ liệu hoặc cách conversion.
-- Đổi output schema hoặc stream.
-- Đổi exit code hoặc ý nghĩa exit code.
-- Đổi script stop-on-error behavior.
-- Thay đổi side effect hoặc tính idempotent.
+- Removing or renaming a command key.
+- Removing an alias.
+- Changing an option name or short alias.
+- Changing an optional option to required.
+- Changing a default in a way that alters results.
+- Changing data types or conversion rules.
+- Changing output schema or stream.
+- Changing an exit code or its meaning.
+- Changing script stop-on-error behavior.
+- Changing side effects or idempotency.
 
-Không nên gọi thay đổi là “chỉ refactor” nếu script hoặc người dùng phải sửa lệnh.
+Do not call a change "just a refactor" if scripts or users have to modify their commands.
 
-## 21. Những lỗi migration thường gặp
+## 21. Common Migration Pitfalls
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chỉ kiểm tra code compile | Command có thể không còn đăng ký | Test command key qua shell |
-| Bỏ alias cũ | Script lâu năm thất bại | Alias transition |
-| Đổi default âm thầm | Output hoặc tải hệ thống thay đổi | Test default |
-| Đổi stdout/stderr | Parser hoặc pipeline hỏng | Process contract tests |
-| Chỉ test message, bỏ exit code | CI đánh dấu sai thành công/thất bại | Đọc Process.exitValue() |
-| Chỉ test REPL | Script có thể treo ở prompt | Test từng execution mode |
-| Bỏ qua command ẩn | Automation gọi command cũ bị lỗi | Kiểm kê cả hidden command |
-| Thay đổi converter | Input cũ được hiểu khác | Test token hợp lệ và không hợp lệ |
-| Golden snapshot tự cập nhật | Che giấu regression | Review từng diff |
-| Đổi thứ tự xử lý script | Side effect thay đổi | Test script nhiều command |
-| Không kiểm tra timeout | Process có thể treo | Process test có timeout |
-| Không kiểm tra idempotency | Retry tạo dữ liệu trùng | Test side effect và retry |
+| Only checking if code compiles | Commands may no longer be registered | Test command keys via the shell |
+| Dropping old aliases | Long-lived scripts fail | Alias transition |
+| Silently changing defaults | Output or system load changes | Test defaults |
+| Changing stdout/stderr | Parsers or pipelines break | Process contract tests |
+| Testing messages only, skipping exit code | CI marks success/failure incorrectly | Read **Process.exitValue()** |
+| Testing REPL only | Scripts may hang on prompts | Test each execution mode |
+| Ignoring hidden commands | Automation calling old commands fails | Inventory hidden commands too |
+| Changing converters | Old inputs interpreted differently | Test valid and invalid tokens |
+| Auto-updating golden snapshots | Masks regressions | Review every diff |
+| Changing script execution order | Side effects change | Test multi-command scripts |
+| Missing timeouts | Processes may hang | Process tests with timeouts |
+| Ignoring idempotency | Retries create duplicate data | Test side effects and retries |
 
-## 22. Bài thực hành: bảo toàn hợp đồng Project CLI
+## 22. Exercise: Preserving the Project CLI Contract
 
-Giả sử ứng dụng hiện có:
+Suppose the application currently has:
 
 ~~~text
 project list [--limit N] [--format table|json]
@@ -762,68 +762,68 @@ project create --name NAME --owner OWNER
 project delete --id ID [--force]
 ~~~
 
-Thực hiện:
+Perform the following:
 
-1. Lập manifest cho bốn command.
-2. Ghi alias, option, kiểu, required/default và format.
-3. Xác định caller chính cho từng command.
-4. Chạy bản cũ với input hợp lệ và input lỗi.
-5. Lưu stdout, stderr và exit code.
-6. Ghi side effect của create/delete.
-7. Thực hiện migration registration API hoặc version Spring Shell theo mục tiêu dự án.
-8. Chạy lại cùng bộ input trên bản mới.
-9. So sánh output, exit code và side effect.
-10. Giữ alias cũ hoặc tạo deprecation plan nếu tên command thay đổi.
-11. Viết process test cho một trường hợp thành công và các lỗi quan trọng.
-12. Cập nhật help, runbook và migration guide.
+1. Create a manifest for the four commands.
+2. Document aliases, options, types, required/default values, and formats.
+3. Identify primary callers for each command.
+4. Run the old version with valid and invalid inputs.
+5. Save stdout, stderr, and exit codes.
+6. Document side effects of create/delete.
+7. Migrate the registration API or Spring Shell version according to the project goal.
+8. Re-run the same inputs on the new version.
+9. Compare output, exit codes, and side effects.
+10. Keep old aliases or create a deprecation plan if command names change.
+11. Write process tests for a success case and critical errors.
+12. Update help, runbooks, and the migration guide.
 
-Bảng review cuối:
+Final review table:
 
-| Contract | Baseline cũ | Bản mới | Kết luận |
+| Contract | Old baseline | New version | Conclusion |
 |---|---|---|---|
-| Command key |  |  | Giữ nguyên / thay đổi |
-| Alias |  |  | Giữ nguyên / deprecated |
-| Required options |  |  | Tương thích / breaking |
-| Default values |  |  | Giữ nguyên / thay đổi |
-| Output schema |  |  | Tương thích / breaking |
-| stdout/stderr |  |  | Tương thích / breaking |
-| Exit codes |  |  | Tương thích / breaking |
-| Script error policy |  |  | Tương thích / breaking |
-| Side effects |  |  | Tương thích / breaking |
+| Command key |  |  | Preserved / changed |
+| Alias |  |  | Preserved / deprecated |
+| Required options |  |  | Compatible / breaking |
+| Default values |  |  | Preserved / changed |
+| Output schema |  |  | Compatible / breaking |
+| stdout/stderr |  |  | Compatible / breaking |
+| Exit codes |  |  | Compatible / breaking |
+| Script error policy |  |  | Compatible / breaking |
+| Side effects |  |  | Compatible / breaking |
 
-Không kết luận migration tương thích chỉ vì tất cả unit test đều pass. Contract phải được xác minh ở đường gọi CLI thật.
+Do not conclude that a migration is compatible just because all unit tests pass. The contract must be verified through real CLI invocation paths.
 
-## 23. Checklist trước khi phát hành phiên bản mới
+## 23. Pre-Release Checklist
 
-- [ ] Đã liệt kê tất cả command đang đăng ký, kể cả command ẩn.
-- [ ] Đã ghi alias và caller sử dụng từng alias.
-- [ ] Đã ghi positional argument, option, short alias và kiểu dữ liệu.
-- [ ] Đã ghi required, optional, default và arity.
-- [ ] Đã kiểm tra conversion, quoting, escaping và option lặp.
-- [ ] Đã ghi output format, schema, stdout và stderr.
-- [ ] Đã ghi validation và thông báo lỗi.
-- [ ] Đã ghi exit code và ý nghĩa từng mã.
-- [ ] Đã phân biệt command result với process exit code.
-- [ ] Đã ghi behavior của script khi một command lỗi.
-- [ ] Đã ghi side effect, transaction và retry semantics.
-- [ ] Đã chạy baseline trên artifact cũ.
-- [ ] Đã chạy cùng bộ input trên artifact mới.
-- [ ] Đã có shell tests và process-level tests.
-- [ ] Đã có timeout cho process test.
-- [ ] Đã review mọi khác biệt golden output.
-- [ ] Đã có kế hoạch deprecation cho command/option cũ.
-- [ ] Đã cập nhật help, tài liệu và runbook.
-- [ ] Đã phân loại rõ mọi breaking change.
+- [ ] Listed all registered commands, including hidden commands.
+- [ ] Recorded aliases and callers using each alias.
+- [ ] Recorded positional arguments, options, short aliases, and data types.
+- [ ] Recorded required, optional, defaults, and arity.
+- [ ] Verified conversion, quoting, escaping, and repeated options.
+- [ ] Documented output format, schema, stdout, and stderr.
+- [ ] Documented validation and error messages.
+- [ ] Documented exit codes and the meaning of each code.
+- [ ] Distinguished command results from process exit codes.
+- [ ] Documented script behavior when a command fails.
+- [ ] Documented side effects, transactions, and retry semantics.
+- [ ] Ran baseline on the old artifact.
+- [ ] Ran the same input suite on the new artifact.
+- [ ] Have both shell tests and process-level tests.
+- [ ] Have timeouts on process tests.
+- [ ] Reviewed every golden output difference.
+- [ ] Have a deprecation plan for old commands/options.
+- [ ] Updated help, documentation, and runbooks.
+- [ ] Clearly classified every breaking change.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Migration Spring Shell không chỉ là chuyển annotation hoặc cập nhật dependency. Cần bảo toàn hợp đồng mà người dùng, script và CI đang gọi: command key, alias, argument, option, default, conversion, output, stream, exit code và side effect.
+Spring Shell migration is not just about swapping annotations or updating dependencies. You need to preserve the contract that users, scripts, and CI rely on: command keys, aliases, arguments, options, defaults, conversions, outputs, streams, exit codes, and side effects.
 
-Hãy lập inventory trước khi thay đổi, lưu baseline của artifact hiện tại và chạy lại cùng bộ input trên phiên bản mới. Dùng shell test để xác minh registration, parsing và màn hình; dùng process test để kiểm tra stdout, stderr, timeout và exit code thật. Với script mode, ghi rõ thứ tự thực thi và cách xử lý khi một command lỗi.
+Take inventory before making changes, save a baseline of the current artifact, and re-run the same set of inputs on the new version. Use shell tests to verify registration, parsing, and screen output; use process tests to verify stdout, stderr, timeouts, and real exit codes. For script mode, clearly document execution order and how failures are handled when a command fails.
 
-Khi có khác biệt, phân loại nó là giữ nguyên, additive, deprecated hoặc breaking. Chỉ phát hành khi mọi thay đổi có chủ đích đã được kiểm tra và caller có hướng dẫn chuyển đổi rõ ràng.
+When differences occur, classify them as preserved, additive, deprecated, or breaking. Only release once all intentional changes have been verified and callers have a clear migration guide.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1.6 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
 - [Spring Shell 3.3 Reference: Command Registration](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/index.html)
@@ -835,4 +835,3 @@ Khi có khác biệt, phân loại nó là giữ nguyên, additive, deprecated h
 - [Spring Boot 3.1 API: ExitCodeGenerator](https://docs.spring.io/spring-boot/docs/3.1.x/api/org/springframework/boot/ExitCodeGenerator.html)
 - [Spring Boot 3.1 API: ExitCodeExceptionMapper](https://docs.spring.io/spring-boot/docs/3.1.x/api/org/springframework/boot/ExitCodeExceptionMapper.html)
 - [Spring Shell 3.1 API: ShellTestClient](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/test/ShellTestClient.html)
-

@@ -1,18 +1,18 @@
-# Định dạng và version của external event
+# Format and versioning of external events
 
-Một event được gửi từ Spring Modulith ra Kafka, RabbitMQ hoặc một hệ thống messaging khác không còn là một Java object chỉ tồn tại trong JVM. Với consumer bên ngoài, nó là **hợp đồng dữ liệu trên đường truyền (wire contract)**: event có tên gì, destination nào, có những trường nào, kiểu và ý nghĩa từng trường ra sao, và consumer cũ có tiếp tục đọc được khi producer nâng cấp hay không.
+An event sent from Spring Modulith to Kafka, RabbitMQ, or another messaging system is no longer a Java object living only inside the JVM. For external consumers, it is a **wire data contract**: what the event is named, which destination it goes to, what fields it carries, what each field's type and meaning are, and whether older consumers can still read it when the producer upgrades.
 
-Ví dụ, module `orders` phát một sự kiện thanh toán thành công. Nếu producer đổi `amountMinorUnits` từ số nguyên `1234` thành chuỗi `"12.34"` mà không đổi hợp đồng, Java code của producer có thể vẫn biên dịch, `ApplicationModules.verify()` có thể vẫn PASS, nhưng báo cáo doanh thu của consumer có thể sai hoặc dừng hoạt động. Vì vậy **định dạng** và **version** phải được xem là một phần của kiến trúc, không phải chi tiết ngẫu nhiên của serializer.
+For example, the `orders` module emits a successful payment event. If the producer changes `amountMinorUnits` from integer `1234` to string `"12.34"` without changing the contract, the producer's Java code may still compile and `ApplicationModules.verify()` may still pass, yet consumer revenue reports may become wrong or crash. Hence **format** and **versioning** must be treated as part of the architecture, not incidental serializer details.
 
-Bài này thuộc chương **Externalization** trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu của học phần là kiểm chứng ranh giới Spring Modulith qua `ApplicationModules` và quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện/cơ sở dữ liệu/tích hợp và quality gate CI để ngăn phụ thuộc sai, hồi quy. Ta tập trung vào việc **thiết kế, nâng cấp, kiểm thử và vận hành hợp đồng external event** trong bối cảnh đó.
+This lesson belongs to the **Externalization** chapter in the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module aims at verifying Spring Modulith boundaries via `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, event/database/integration testing, and CI quality gates to prevent invalid dependencies and regressions. We focus on **designing, evolving, testing, and operating external event contracts** in that context.
 
-## 1. Ba lớp của một external event
+## 1. Three layers of an external event
 
-Một message thường gồm ba lớp cần quản lý riêng:
+A message usually consists of three layers that must be managed separately:
 
-1. **Payload (dữ liệu nghiệp vụ):** `orderId`, `paymentId`, `amountMinorUnits`, `currency`.
-2. **Metadata/envelope:** `eventId`, `eventType`, `occurredAt`, `schemaVersion`, `source`, correlation/trace ID.
-3. **Transport metadata:** destination/topic, message key, content type, headers, broker offset/ack và thiết lập bảo mật.
+1. **Payload (business data):** `orderId`, `paymentId`, `amountMinorUnits`, `currency`.
+2. **Metadata/envelope:** `eventId`, `eventType`, `occurredAt`, `schemaVersion`, `source`, correlation/trace IDs.
+3. **Transport metadata:** destination/topic, message key, content type, headers, broker offset/ack, and security settings.
 
 ```mermaid
 flowchart LR
@@ -23,35 +23,35 @@ flowchart LR
     T --> C["Consumer v1/v2"]
 ```
 
-Không phải adapter nào cũng biểu diễn metadata theo cùng một cách. Một số hệ thống gửi payload kèm headers; hệ thống khác gói tất cả vào một JSON envelope. **Spring Modulith không mặc định áp đặt một JSON envelope chung cho mọi transport chỉ vì event mang `@Externalized`.** Hợp đồng cần nêu rõ dạng thực tế mà adapter được cấu hình tạo ra.
+Not every adapter represents metadata the same way. Some systems send payload alongside headers; others wrap everything inside a JSON envelope. **Spring Modulith does not automatically impose a common JSON envelope across all transports just because an event has `@Externalized`.** The contract must state the actual shape produced by the configured adapter.
 
-| Lớp | Ví dụ | Ai cần quan tâm? |
+| Layer | Example | Who needs to care? |
 | --- | --- | --- |
-| Business payload | `amountMinorUnits: 1234` | Domain owner và consumer |
+| Business payload | `amountMinorUnits: 1234` | Domain owner and consumers |
 | Envelope | `eventId`, `type`, `schemaVersion` | Producer, consumer, tracing, idempotency |
-| Transport | `orders.payment-captured.v1`, key `orderId` | Integration adapter và vận hành broker |
+| Transport | `orders.payment-captured.v1`, key `orderId` | Integration adapter and broker operations |
 
-## 2. Event phải mô tả một sự thật nghiệp vụ rõ ràng
+## 2. Events must describe an unambiguous business fact
 
-Giả sử `orders` đã ghi nhận thanh toán được **capture** thành công. Event công bố là `PaymentCapturedV1`, không phải `PaymentRequested` hoặc `PaymentAuthorized`. Ba trạng thái này có ý nghĩa khác nhau:
+Suppose `orders` recorded that payment was successfully **captured**. The published event is `PaymentCapturedV1`, not `PaymentRequested` or `PaymentAuthorized`. These three states carry different meanings:
 
-- `PaymentRequested`: mới có yêu cầu thực hiện, chưa biết kết quả.
-- `PaymentAuthorized`: phương thức thanh toán đã được chấp thuận cho bước ủy quyền, chưa nhất thiết tiền đã được capture hoặc settle.
-- `PaymentCaptured`: hệ thống đã ghi nhận bước capture thành công theo hợp đồng nghiệp vụ.
+- `PaymentRequested`: a request was submitted; outcome is not yet known.
+- `PaymentAuthorized`: payment method approved the authorization step; funds are not necessarily captured or settled yet.
+- `PaymentCaptured`: the system recorded a successful capture step per business contract.
 
-Nếu analytics yêu cầu doanh thu đã thu, một event `PaymentAuthorized` có thể không đáp ứng yêu cầu đó. **Versioning không cứu được một event có ngữ nghĩa sai từ đầu.** Trước khi chọn JSON, Avro hay Protobuf, phải định nghĩa rõ **thời điểm xảy ra sự thật** và chính sách rollback/compensation.
+If analytics expects collected revenue, a `PaymentAuthorized` event may not satisfy that requirement. **Versioning cannot rescue an event whose semantics are wrong from the start.** Before choosing JSON, Avro, or Protobuf, clearly define **when the fact occurs** and the rollback/compensation policy.
 
-Đặt tên event theo **past tense business fact** thường dễ đọc hơn một tên chung chung như `OrderEvent`, nhưng cần thống nhất thuật ngữ với domain team và consumer.
+Naming events in **past-tense business facts** is usually clearer than a generic name like `OrderEvent`, but terminology must be agreed upon with the domain team and consumers.
 
-## 3. Hợp đồng minh họa: `PaymentCapturedV1`
+## 3. Illustrative contract: `PaymentCapturedV1`
 
-Một hợp đồng tích hợp tối giản:
+A minimal integration contract:
 
 ```text
 Event type:    orders.payment-captured.v1
 Owner:         orders
-Meaning:       Thanh toán đã được capture và ghi nhận thành công
-Destination:   orders.payment-captured.v1 (minh họa)
+Meaning:       Payment was captured and recorded successfully
+Destination:   orders.payment-captured.v1 (illustrative)
 Schema:        payment-captured-v1
 Idempotency:   eventId
 Aggregate key: orderId
@@ -65,7 +65,7 @@ Payload:
   occurredAt
 ```
 
-Một JSON minh họa:
+An illustrative JSON:
 
 ```json
 {
@@ -78,13 +78,13 @@ Một JSON minh họa:
 }
 ```
 
-Các trường `UUID` và `Instant` ở Java có thể được serialize thành chuỗi như trên **nếu serializer được cấu hình phù hợp**. Đây là **hình dạng contract mong muốn**, không phải khẳng định mọi adapter Spring Modulith tự động gửi đúng JSON này.
+Java `UUID` and `Instant` fields can serialize into strings as above **if the serializer is configured appropriately**. This is the **desired contract shape**, not a claim that every Spring Modulith adapter automatically sends this exact JSON.
 
-Một quyết định cần ghi rõ: `amountMinorUnits = 1234` với `USD` nghĩa là **12,34 USD**, không phải 1.234 USD. Consumer không được đoán scale từ tên `amount` chung chung.
+One decision to state explicitly: `amountMinorUnits = 1234` with `USD` means **12.34 USD**, not 1,234 USD. Consumers must never guess scale from a generic `amount` name.
 
-## 4. Thiết kế Java record cho external event
+## 4. Designing Java records for external events
 
-Trong module `orders`, có thể định nghĩa một integration event công khai:
+In the `orders` module, you can define a public integration event:
 
 ```java
 // com/example/shop/orders/PaymentCapturedV1.java
@@ -105,20 +105,20 @@ public record PaymentCapturedV1(
 ) {}
 ```
 
-`@Externalized` đánh dấu loại event được chọn để externalization khi adapter và selection policy tương ứng được bật. Giá trị `"orders.payment-captured.v1"` biểu đạt destination trong ví dụ; ý nghĩa routing/key cụ thể vẫn cần đối chiếu với transport và phiên bản Spring Modulith đang sử dụng.
+`@Externalized` marks the event type selected for externalization when the corresponding adapter and selection policy are enabled. The value `"orders.payment-captured.v1"` expresses the destination in the example; exact routing/key semantics still need to be checked against the transport and Spring Modulith version in use.
 
-Record có kiểu Java rõ ràng nhưng **kiểu Java không tự quyết định định dạng wire**: `Instant` có thể được serialize thành ISO-8601, epoch hay một representation khác tùy cấu hình. Consumer bên ngoài có thể viết bằng Python, JavaScript, Go hay một ngôn ngữ khác, vì vậy **schema được công bố mới là hợp đồng chung**.
+The record has clear Java types, yet **Java types do not automatically dictate wire format**: `Instant` can serialize to ISO-8601, epoch, or another representation depending on configuration. External consumers may be written in Python, JavaScript, Go, or another language, so **the published schema is the shared contract**.
 
-Một event dành cho bên ngoài nên tránh chứa:
+An event intended for external parties should avoid containing:
 
-- JPA entity, Hibernate proxy, collection quan hệ lazy.
-- Class thuộc `orders.internal` mà consumer không thể hoặc không nên biết.
-- Java type có biểu diễn phụ thuộc implementation/locale.
-- Password, access token, thông tin thẻ và trường dữ liệu nhạy cảm không cần thiết.
+- JPA entities, Hibernate proxies, lazy-loaded relationship collections.
+- Classes in `orders.internal` that consumers cannot or should not know about.
+- Java types whose representation depends on implementation/locale.
+- Passwords, access tokens, card details, and unnecessary sensitive data fields.
 
-## 5. Có cần envelope riêng không?
+## 5. Is a separate envelope needed?
 
-Có thể đóng gói metadata ở một envelope và chỉ giữ dữ liệu nghiệp vụ trong `data`:
+Metadata can be packaged in an envelope while keeping only business data inside `data`:
 
 ```json
 {
@@ -136,13 +136,13 @@ Có thể đóng gói metadata ở một envelope và chỉ giữ dữ liệu ng
 }
 ```
 
-Ưu điểm: consumer có thể đọc các metadata chung mà không cần biết nội dung từng loại event. Hạn chế: envelope làm tăng payload và cần governance cho cả metadata lẫn `data`. Đặc biệt, `schemaVersion = 1` chỉ có ý nghĩa nếu hệ thống đã quy ước rõ version này chỉ schema nào.
+Advantage: consumers can read common metadata without knowing the contents of every event type. Drawback: an envelope increases payload size and requires governance for both metadata and `data`. In particular, `schemaVersion = 1` is meaningful only if the system has clearly agreed which schema that version refers to.
 
-**Hai JSON trong phần 3 và phần 5 là hai thiết kế thay thế**, không phải mặc định cùng được gửi. Một adapter có thể chỉ serialize `PaymentCapturedV1` phẳng; nếu muốn envelope, cần map/wrap rõ ràng hoặc dùng hệ sinh thái format sự kiện phù hợp. Không tuyên bố Spring Modulith tự thêm `schemaVersion` hoặc `source` nếu chưa cấu hình.
+**The two JSONs in section 3 and section 5 are alternative designs**, not sent together by default. An adapter may serialize flat `PaymentCapturedV1` directly; if an envelope is desired, explicitly map/wrap it or use an appropriate event format ecosystem. Do not claim Spring Modulith automatically adds `schemaVersion` or `source` when not configured.
 
-## 6. CloudEvents là một lựa chọn chuẩn hóa envelope
+## 6. CloudEvents as a standardized envelope option
 
-<em>CloudEvents</em> là một đặc tả mở cho metadata của event. Nếu hệ thống dùng CloudEvents JSON Event Format, ví dụ có thể là:
+<em>CloudEvents</em> is an open specification for event metadata. If the system uses the CloudEvents JSON Event Format, an example could be:
 
 ```json
 {
@@ -161,34 +161,34 @@ Có thể đóng gói metadata ở một envelope và chỉ giữ dữ liệu ng
 }
 ```
 
-Phân biệt **`specversion = "1.0"`** (phiên bản của đặc tả CloudEvents) với **`type = "...v1"`** (phiên bản của **loại event nghiệp vụ**). Chúng **không phải cùng một version** và có thể thay đổi độc lập.
+Distinguish **`specversion = "1.0"`** (the CloudEvents specification version) from **`type = "...v1"`** (the **business event type** version). They are **not the same version** and can evolve independently.
 
-CloudEvents không tự thay thế hợp đồng JSON Schema/Avro/Protobuf cho `data`. Khi dùng CloudEvents, vẫn phải version payload, xác định `id`/`source`, và kiểm thử mapping/transport cụ thể. Không giả định adapter Spring Modulith nào cũng tự tạo CloudEvents envelope khi chỉ thấy `@Externalized`.
+CloudEvents does not replace the JSON Schema/Avro/Protobuf contract for `data`. When using CloudEvents, you must still version the payload, define `id`/`source`, and test the concrete mapping/transport. Do not assume any Spring Modulith adapter automatically produces a CloudEvents envelope just from seeing `@Externalized`.
 
-## 7. JSON: dễ dùng nhưng không được bỏ qua kiểu dữ liệu
+## 7. JSON: easy to use, yet data types must not be ignored
 
-JSON phổ biến vì đọc được bằng nhiều ngôn ngữ, song có các điểm cần quyết định sớm:
+JSON is popular because it is readable across many languages, yet several decisions must be made early:
 
-| Vấn đề | Ví dụ | Chính sách nên có |
+| Issue | Example | Policy to establish |
 | --- | --- | --- |
-| Number | `1234` | Đơn vị, giới hạn miền giá trị, khả năng biểu diễn ở consumer |
-| Decimal | `12.34` | Tránh floating point nếu yêu cầu tiền chính xác |
-| Timestamp | `"2026-11-26T02:00:00Z"` | ISO-8601/RFC 3339 theo UTC, ý nghĩa thời điểm |
-| Identifier | UUID dạng string | Pattern/format và tính ổn định qua retry |
-| Null/missing | Không có `customerRef` | Phân biệt absent, null, chuỗi rỗng |
-| Enum | `"CAPTURED"` | Consumer xử lý giá trị mới/chưa biết như thế nào |
-| Unknown field | Producer thêm `channel` | Consumer có bỏ qua trường mới không? |
-| Property name | `amountMinorUnits` | Quy ước case và chính sách rename |
+| Number | `1234` | Unit, value range bounds, consumer representability |
+| Decimal | `12.34` | Avoid floating point when exact money precision is required |
+| Timestamp | `"2026-11-26T02:00:00Z"` | ISO-8601/RFC 3339 in UTC, timestamp meaning |
+| Identifier | String UUID | Pattern/format and stability across retries |
+| Null/missing | Missing `customerRef` | Distinguish absent, null, empty string |
+| Enum | `"CAPTURED"` | How consumers handle new/unknown values |
+| Unknown field | Producer adds `channel` | Do consumers ignore new fields? |
+| Property name | `amountMinorUnits` | Case convention and rename policy |
 
-### Tiền tệ và giới hạn của JSON number
+### Currency and JSON number limits
 
-Java `long` có thể biểu diễn số nguyên lớn hơn phạm vi biểu diễn **chính xác** của kiểu `Number` trong JavaScript (đối với integer lớn hơn `2^53 - 1`). Nếu hợp đồng có thể chứa giá trị lớn như vậy, cần định nghĩa rõ liệu wire format dùng **integer number**, **decimal string** hay kiểu 64-bit được bảo toàn qua schema/serializer. Không âm thầm thay number thành string trong v1 chỉ vì một consumer xuất hiện sau này.
+Java `long` can represent integers larger than the **exact** range of JavaScript's `Number` type (for integers larger than `2^53 - 1`). If a contract can contain such large values, explicitly define whether the wire format uses an **integer number**, **decimal string**, or a 64-bit type preserved via schema/serializer. Never silently change a number to a string in v1 just because a new consumer shows up later.
 
-Với tiền, lựa chọn `amountMinorUnits: 1234` và `currency: "USD"` thường dễ thống nhất; tuy nhiên một số đơn vị tiền/tài sản có scale hoặc quy tắc làm tròn riêng. Phải hỏi domain owner, không suy từ serializer hoặc locale.
+For money, choosing `amountMinorUnits: 1234` and `currency: "USD"` is usually easy to standardize; however, some currencies/assets have custom scales or rounding rules. Ask the domain owner—do not infer from serializers or locales.
 
-## 8. Ví dụ JSON Schema cho payload v1
+## 8. JSON Schema example for v1 payload
 
-JSON Schema có thể diễn đạt những trường bắt buộc và giới hạn định dạng. Ví dụ contract cho **JSON phẳng** của phần 3:
+JSON Schema can express required fields and format constraints. Example contract for the **flat JSON** from section 3:
 
 ```json
 {
@@ -222,23 +222,23 @@ JSON Schema có thể diễn đạt những trường bắt buộc và giới h�
 }
 ```
 
-`additionalProperties: true` là một **chủ ý để cho consumer đọc v1 có thể chấp nhận trường bổ sung**; không đồng nghĩa producer được tự ý phát dữ liệu nhạy cảm. Producer vẫn phải có **allowlist trường** và schema/contract test riêng. Nếu chọn `additionalProperties: false` để strict, một consumer v1 có thể từ chối payload v1 mở rộng thêm field — điều đó ảnh hưởng khả năng nâng cấp.
+`additionalProperties: true` is an **intentional choice so consumers reading v1 can accept additional fields**; it does not mean the producer is free to emit sensitive data at will. The producer must still maintain a **field allowlist** and separate schema/contract tests. If `additionalProperties: false` is chosen for strictness, a v1 consumer may reject a v1 payload extended with a new field—impacting upgradeability.
 
-Ngoài ra, việc validator thực sự kiểm `format: "uuid"` và `"date-time"` có thể phụ thuộc cấu hình thư viện; không được giả định mọi JSON Schema validator đều tự bật strict format assertion theo cùng cách.
+Furthermore, whether a validator actually enforces `format: "uuid"` and `"date-time"` may depend on library configuration; do not assume every JSON Schema validator enables strict format assertions identically by default.
 
-## 9. Avro và Protobuf: versioning gắn với schema
+## 9. Avro and Protobuf: versioning tied to schemas
 
-JSON không phải lựa chọn duy nhất. Các hệ thống Kafka lớn có thể dùng Avro hoặc Protobuf và schema registry.
+JSON is not the only option. Large Kafka systems often use Avro or Protobuf with a schema registry.
 
-| Định dạng | Điểm mạnh | Lưu ý evolution |
+| Format | Strengths | Evolution notes |
 | --- | --- | --- |
-| JSON + JSON Schema | Dễ đọc/debug, nhiều consumer hỗ trợ | Khả năng tương thích còn tùy cách consumer đọc unknown/missing fields |
-| Avro | Binary gọn, hỗ trợ writer/reader schema và schema registry | Thêm field cần xem default, schema resolution và quy tắc compatibility của registry |
-| Protobuf | Binary, field tag ổn định, dùng tốt xuyên ngôn ngữ | Không đổi ý nghĩa field number; khi bỏ field, cân nhắc `reserved` cho number/name |
+| JSON + JSON Schema | Easy to read/debug, broad consumer support | Compatibility still depends on how consumers handle unknown/missing fields |
+| Avro | Compact binary, writer/reader schema support and schema registry | Adding fields requires checking defaults, schema resolution, and registry compatibility rules |
+| Protobuf | Binary, stable field tags, works well cross-language | Never reuse field number meanings; when removing fields, consider `reserved` for numbers/names |
 
-### Avro: không chỉ thêm field là đủ
+### Avro: merely adding a field is not enough
 
-Ví dụ ý định thêm trường `sourceChannel` với default:
+Example intent to add a `sourceChannel` field with a default:
 
 ```json
 {
@@ -248,9 +248,9 @@ Ví dụ ý định thêm trường `sourceChannel` với default:
 }
 ```
 
-Đây là **một field fragment**, không phải Avro schema hoàn chỉnh. Default là yếu tố quan trọng khi reader mới gặp dữ liệu ghi bằng schema cũ. Phải kiểm tra quy tắc compatibility của schema registry thực tế, đặc biệt với chuỗi nhiều version và chính sách transitive.
+This is a **field fragment**, not a complete Avro schema. Defaults are critical when a newer reader encounters data written with an older schema. Check the actual schema registry's compatibility rules, especially across multi-version chains and transitive policies.
 
-### Protobuf: giữ ổn định field number
+### Protobuf: keep field numbers stable
 
 ```proto
 syntax = "proto3";
@@ -265,74 +265,74 @@ message PaymentCapturedV1 {
 }
 ```
 
-Nếu bỏ trường `currency` trong schema tương lai, không tái sử dụng **field number 5** cho một nghĩa khác. Cần quản lý trường đã bỏ và khả năng phân biệt mặc định với giá trị chưa được cung cấp theo semantics của phiên bản Protobuf.
+If removing `currency` in a future schema, do not reuse **field number 5** for a different meaning. Manage removed fields and the ability to distinguish defaults from unset values according to your Protobuf version's semantics.
 
-**Spring Modulith không tự biến `@Externalized` thành bảo đảm compatibility của Avro/Protobuf.** Adapter, serializer, schema registry và consumer đều phải dùng hợp đồng đã được quản lý.
+**Spring Modulith does not automatically turn `@Externalized` into an Avro/Protobuf compatibility guarantee.** The adapter, serializer, schema registry, and consumers must all adhere to the governed contract.
 
-## 10. Version có thể xuất hiện ở nhiều vị trí
+## 10. Versions can appear in multiple places
 
-Trong thực tế, có ít nhất bốn trục version độc lập:
+In practice, there are at least four independent version axes:
 
-| Trục | Ví dụ | Ý nghĩa |
+| Axis | Example | Meaning |
 | --- | --- | --- |
-| **Business event type** | `orders.payment-captured.v1` | Thế hệ ý nghĩa của sự kiện công bố |
-| **Payload schema** | `payment-captured-v1.json` | Kiểu/field/constraints của dữ liệu |
-| **Envelope format** | `CloudEvents specversion 1.0` | Quy cách metadata chung |
-| **Producer/consumer software** | App release `2026.11` | Phiên bản triển khai chạy mã |
+| **Business event type** | `orders.payment-captured.v1` | Semantic generation of the published event |
+| **Payload schema** | `payment-captured-v1.json` | Data types/fields/constraints |
+| **Envelope format** | `CloudEvents specversion 1.0` | Common metadata specification |
+| **Producer/consumer software** | App release `2026.11` | Deployed code version |
 
-Không phải cứ producer lên release mới là event phải tăng version. Nếu code nội bộ được refactor nhưng vẫn tạo wire contract v1 tương thích, **giữ event v1** thường giúp consumer độc lập hơn.
+Shipping a new producer release does not automatically mean the event must increment its version. If internal code is refactored while still producing a compatible v1 wire contract, **keeping event v1** usually keeps consumers more independent.
 
-Ngược lại, nếu thay ý nghĩa `amountMinorUnits` thành **số tiền sau phí** mà vẫn giữ tên/schema cũ, đó là thay đổi **ngữ nghĩa không tương thích** dù JSON type không đổi.
+Conversely, changing `amountMinorUnits` to mean **net amount after fees** while keeping the old name/schema is an **incompatible semantic change** even though the JSON type did not change.
 
-Ghi version trong **event type/destination**, **schema registry**, **header** hay **envelope** đều có ưu/nhược điểm. Chọn một nguồn xác thực thống nhất và document rõ cách consumer chọn deserializer. Tránh để cùng một message mang `v1` trong topic, `v2` trong header nhưng payload lại theo schema v3 mà không có quy tắc ưu tiên.
+Recording the version in the **event type/destination**, **schema registry**, **header**, or **envelope** each has pros and cons. Pick a unified source of truth and clearly document how consumers choose a deserializer. Avoid sending a message that carries `v1` in the topic, `v2` in a header, and a payload matching schema v3 without an explicit precedence rule.
 
-## 11. Backward, forward và full compatibility
+## 11. Backward, forward, and full compatibility
 
-Không nên dùng “backward compatible” như từ đồng nghĩa với “mọi consumer đều chạy được”. Các khái niệm thông dụng:
+Do not use "backward compatible" as a synonym for "every consumer works." Common definitions:
 
-- **Backward compatibility:** consumer/reader **mới** đọc được dữ liệu do producer/writer **cũ** tạo ra.
-- **Forward compatibility:** consumer/reader **cũ** đọc được dữ liệu do producer/writer **mới** tạo ra.
-- **Full compatibility:** cả hai chiều đều thỏa trong phạm vi quy tắc kiểm tra.
+- **Backward compatibility:** a **newer** consumer/reader can read data produced by an **older** producer/writer.
+- **Forward compatibility:** an **older** consumer/reader can read data produced by a **newer** producer/writer.
+- **Full compatibility:** both directions hold within the validation rules.
 
 ```text
 Backward:  Reader v2  <-  Writer v1
 Forward:   Reader v1  <-  Writer v2
-Full:      Cả hai chiều tương thích
+Full:      Both directions compatible
 ```
 
-Đối với message broker, consumer có thể đọc dữ liệu được lưu **trước khi triển khai producer mới**, nên backward compatibility quan trọng khi deploy consumer. Nhưng producer mới thường được triển khai khi vẫn còn **consumer cũ** trong hệ thống, nên forward compatibility cũng quan trọng.
+With message brokers, consumers may read data stored **before a new producer was deployed**, making backward compatibility important when deploying consumers. Yet a new producer is often deployed while **older consumers** remain active, making forward compatibility important too.
 
-Các schema registry có thể dùng thuật ngữ và phạm vi tương thích riêng, bao gồm **transitive** (so với nhiều version cũ, không chỉ version liền kề). Cần đọc policy thực tế của dự án; “schema registry cho qua” không tự chứng minh **tương thích ngữ nghĩa nghiệp vụ**.
+Schema registries may define their own terminology and compatibility scopes, including **transitive** (checking against multiple historical versions, not just the immediate predecessor). Read your project's actual policy; "schema registry accepted it" does not prove **business semantic compatibility**.
 
-## 12. Ma trận thay đổi thường gặp
+## 12. Common change compatibility matrix
 
-Giả sử đang có JSON `PaymentCapturedV1`. Bảng dưới là hướng dẫn **có điều kiện**, không phải lời bảo đảm cho mọi JSON parser:
+Suppose we have JSON `PaymentCapturedV1`. The table below is **conditional guidance**, not a guarantee for every JSON parser:
 
-| Thay đổi | Consumer cũ đọc producer mới? | Consumer mới đọc dữ liệu cũ? | Nhận xét |
+| Change | Old consumer reads new producer? | New consumer reads old data? | Notes |
 | --- | --- | --- | --- |
-| Thêm field tùy chọn `sourceChannel` | **Có thể**, nếu reader cũ bỏ qua unknown | **Có thể**, nếu reader mới có fallback | Hướng nâng cấp thường thuận lợi |
-| Thêm field bắt buộc `merchantId` không default | Có thể nếu reader cũ bỏ qua unknown | **Thường không** | Dữ liệu cũ thiếu trường mới |
-| Xóa `currency` đang bắt buộc | **Thường không** | Có thể nếu reader mới không còn cần | Cần contract/version mới |
-| Đổi tên `orderId` thành `purchaseId` | **Thường không** | **Thường không** | Cần alias/adapter/version rõ |
-| Đổi `amountMinorUnits` number → string | **Không an toàn** | **Không an toàn** | Thay wire type |
-| Đổi ý nghĩa `amountMinorUnits` nhưng giữ type | **Không an toàn** | **Không an toàn** | Schema validation có thể không bắt được |
-| Thêm enum `REFUNDED` vào status | Tùy consumer có nhánh unknown không | Thường có thể | Exhaustive switch có thể lỗi |
-| Bổ sung metadata tùy chọn trong envelope | Tùy parser/header contract | Tùy default | Không bỏ qua test serialization |
+| Add optional field `sourceChannel` | **Possible**, if old reader ignores unknown fields | **Possible**, if new reader has fallback | Usually a smooth upgrade path |
+| Add required field `merchantId` with no default | Possible if old reader ignores unknown fields | **Usually no** | Old data lacks the new field |
+| Remove previously required `currency` | **Usually no** | Possible if new reader no longer needs it | Requires new contract/version |
+| Rename `orderId` to `purchaseId` | **Usually no** | **Usually no** | Needs alias/adapter/explicit version |
+| Change `amountMinorUnits` number → string | **Unsafe** | **Unsafe** | Changes wire type |
+| Change meaning of `amountMinorUnits` while keeping type | **Unsafe** | **Unsafe** | Schema validation may miss it |
+| Add enum `REFUNDED` to status | Depends on whether consumer handles unknown values | Usually possible | Exhaustive switches can fail |
+| Add optional metadata in envelope | Depends on parser/header contract | Depends on defaults | Do not skip serialization tests |
 
-**Điều kiện quan trọng:** với JSON có `additionalProperties: false` hoặc Jackson mặc định báo unknown properties, thêm field **không** hiển nhiên an toàn. Với Avro/Protobuf, phân tích phải dựa trên quy tắc resolution và schema registry, không áp bảng JSON máy móc.
+**Important condition:** with JSON schemas using `additionalProperties: false` or Jackson failing on unknown properties by default, adding a field is **not** automatically safe. With Avro/Protobuf, analysis must follow schema resolution rules and the schema registry rather than applying a JSON table mechanically.
 
-## 13. Luật thiết kế evolution: thêm thì dễ hơn thay nghĩa
+## 13. Evolution design rules: adding is easier than changing meaning
 
-Quy tắc thực hành thường hữu ích:
+Practical rules that usually help:
 
-1. **Ưu tiên thêm field tùy chọn với default/semantics rõ ràng** khi cần mở rộng hợp đồng cũ.
-2. **Không đổi nghĩa field hiện có** chỉ vì cùng kiểu dữ liệu.
-3. **Không đổi đơn vị tiền/thời gian âm thầm**.
-4. **Không tái sử dụng event type version cũ** cho hợp đồng không tương thích.
-5. **Không xóa/đổi tên field bắt buộc** nếu còn consumer cũ phụ thuộc.
-6. **Đối chiếu cả payload và consumer behavior**, không chỉ so sánh JSON Schema.
+1. **Prefer adding optional fields with clear defaults/semantics** when extending an existing contract.
+2. **Never change the meaning of an existing field** just because it shares the same data type.
+3. **Never silently change currency or time units**.
+4. **Never reuse an old event type version** for an incompatible contract.
+5. **Never delete or rename a required field** while old consumers still depend on it.
+6. **Verify both payload and consumer behavior**, not only JSON Schema diffs.
 
-Ví dụ an toàn hơn khi bổ sung nguồn phát:
+Safer example when adding an origin channel:
 
 ```json
 {
@@ -346,13 +346,13 @@ Ví dụ an toàn hơn khi bổ sung nguồn phát:
 }
 ```
 
-Consumer v1 phải bỏ qua `sourceChannel` chưa biết; consumer v2 phải chấp nhận event cũ **không có `sourceChannel`**. Nếu hai giả định này không được kiểm thử, việc thêm field có thể gây lỗi rollout.
+Consumer v1 must ignore the unknown `sourceChannel`; consumer v2 must accept old events **without `sourceChannel`**. If those two assumptions are not tested, adding a field can still break a rollout.
 
-## 14. Khi nào cần `PaymentCapturedV2`?
+## 14. When is `PaymentCapturedV2` needed?
 
-Ví dụ business thay đổi hợp đồng từ `amountMinorUnits` + `currency` thành một nhóm tiền gồm **gross, fee, net**. Nếu consumer cũ chỉ biết `amountMinorUnits` và hiểu đó là gross, việc giữ tên mà đổi thành net có thể tạo sai báo cáo nghiêm trọng.
+Suppose the business changes the contract from `amountMinorUnits` + `currency` to a money breakdown with **gross, fee, net**. If older consumers know only `amountMinorUnits` and interpret it as gross, keeping that field name while switching its value to net can severely corrupt reports.
 
-Một cách minh bạch là tạo sự kiện mới:
+A transparent way is creating a new event:
 
 ```java
 // com/example/shop/orders/PaymentCapturedV2.java
@@ -375,77 +375,77 @@ public record PaymentCapturedV2(
 ) {}
 ```
 
-Hợp đồng v2 cần định nghĩa bất biến `grossMinorUnits = feeMinorUnits + netMinorUnits` theo chính sách nghiệp vụ cụ thể (còn phải xét refund/discount/rounding nếu áp dụng). **Tên field mới không tự bảo đảm số liệu đúng**; mapper và test phải kiểm tra.
+The v2 contract must define the invariant `grossMinorUnits = feeMinorUnits + netMinorUnits` according to concrete business rules (also accounting for refunds/discounts/rounding if applicable). **New field names do not automatically guarantee accurate numbers**; mappers and tests must verify them.
 
-Nếu producer duy trì v1 trong giai đoạn chuyển đổi, **v1 vẫn giữ nghĩa cũ**. Không được dùng một record Java mới làm thay đổi semantics của một topic v1 đã có consumer.
+If the producer maintains v1 during migration, **v1 keeps its old semantics**. Never use a new Java record to alter the semantics of an existing v1 topic that still has consumers.
 
-## 15. Lộ trình nâng cấp producer–consumer không gián đoạn
+## 15. Zero-downtime producer–consumer upgrade path
 
-Một rollout thường an toàn hơn:
+A generally safer rollout:
 
 ```mermaid
 flowchart TD
-    A["1. Chốt schema v2<br/>và contract tests"]
-    B["2. Triển khai consumer đọc v2<br/>song song v1 nếu cần"]
-    C["3. Producer phát v1 và v2<br/>có kiểm soát"]
-    D["4. Theo dõi cả hai dòng<br/>và xác nhận đối soát"]
-    E["5. Chuyển consumer sang v2"]
-    F["6. Dừng v1 theo lịch deprecation"]
+    A["1. Finalize v2 schema<br/>and contract tests"]
+    B["2. Deploy consumers reading v2<br/>alongside v1 if needed"]
+    C["3. Producer emits v1 and v2<br/>in a controlled way"]
+    D["4. Monitor both streams<br/>and verify reconciliation"]
+    E["5. Switch consumers to v2"]
+    F["6. Retire v1 on deprecation schedule"]
     A --> B --> C --> D --> E --> F
 ```
 
-Thứ tự thực tế tùy chiến lược compatibility: có lúc producer có thể deploy trước nếu consumer cũ chắc chắn đọc được wire mới. Nhưng nếu thay đổi **không tương thích**, nên tránh thay đổi đột ngột cùng một topic mà không có phân luồng hoặc bước chuyển tiếp.
+Actual ordering depends on the compatibility strategy: sometimes the producer can deploy first if old consumers are guaranteed to read the new wire format. However, for **incompatible** changes, avoid abruptly altering a single topic without stream separation or a transition step.
 
-Một phương án khác là giữ **một topic** và gắn schema ID/subject qua schema registry; consumer đọc nhiều version theo chính sách của registry. **Đây là thiết kế thay thế**, không phải luôn phải tạo topic v2. Topic-per-major-version phù hợp khi cần cô lập rõ hợp đồng hoặc đảm bảo consumer cũ không bao giờ nhận message v2.
+Another option is keeping **one topic** and attaching schema ID/subject via a schema registry; consumers read multiple versions according to registry policy. **This is an alternative design**—you do not always need a v2 topic. Topic-per-major-version fits when strict contract isolation is needed or to guarantee older consumers never receive v2 messages.
 
-### Hai event v1/v2 cho cùng một business fact
+### Two v1/v2 events for the same business fact
 
-Nếu producer phát cả v1 và v2 trong migration, đó là **hai representation của cùng một lần thanh toán**, không phải hai thanh toán độc lập. Cần document `eventId`, `paymentId`, `eventType` và cách analytics dedupe:
+If the producer emits both v1 and v2 during migration, they are **two representations of the same payment**, not two independent payments. Document `eventId`, `paymentId`, `eventType`, and how analytics deduplicates:
 
-- Giữ một định danh business fact/correlation ổn định giúp đối soát.
-- Consumer subscribe **cả v1 và v2** phải tránh tính doanh thu hai lần.
-- Nếu dedupe bằng `eventId`, cần quyết định có dùng chung key giữa hai representation hay tách theo `(eventType, eventId)` phù hợp semantics.
-- Khi replay hoặc resubmit, cùng một publication không được tự sinh ID mới.
+- Maintaining a stable business fact/correlation identifier aids reconciliation.
+- Consumers subscribed to **both v1 and v2** must avoid counting revenue twice.
+- When deduplicating by `eventId`, decide whether to share the key across both representations or separate by `(eventType, eventId)` according to semantics.
+- On replay or resubmission, the same publication must never generate a new ID.
 
-Đừng chỉ triển khai dual-publish mà quên kiểm thử **trùng thông tin ở consumer**.
+Do not implement dual-publish while forgetting to test **duplicate information at the consumer**.
 
-## 16. Metadata identity, correlation và thời gian
+## 16. Identity, correlation, and time metadata
 
-Một external event thường cần phân biệt:
+An external event often needs to distinguish:
 
-| Trường/khái niệm | Mục đích | Không nên nhầm với |
+| Field/concept | Purpose | Do not confuse with |
 | --- | --- | --- |
-| `eventId` | Định danh một business event để đối soát/dedupe | `orderId`: một đơn có nhiều event |
-| `orderId` | Aggregate/business reference | `paymentId`: một đơn có thể nhiều thanh toán |
-| `correlationId` | Liên kết các bước trong một workflow/request | `eventId`: duy nhất theo event |
-| `causationId` | Event/command trước đó dẫn đến event này | Thời gian hoặc message offset |
-| `occurredAt` | Thời điểm nghiệp vụ xảy ra | `publishedAt`, `consumedAt` |
-| `schemaVersion` | Phiên bản wire contract theo chính sách | Version của Spring Boot/CloudEvents |
+| `eventId` | Identifies one business event for reconciliation/dedup | `orderId`: one order has many events |
+| `orderId` | Aggregate/business reference | `paymentId`: one order can have multiple payments |
+| `correlationId` | Links steps in one workflow/request | `eventId`: unique per event |
+| `causationId` | Prior event/command that caused this event | Timestamp or message offset |
+| `occurredAt` | Timestamp when the business fact occurred | `publishedAt`, `consumedAt` |
+| `schemaVersion` | Wire contract version per policy | Spring Boot/CloudEvents version |
 
-Không cần đưa **tất cả** trường vào payload nếu không có consumer nào dùng. Một số metadata nên nằm ở header/envelope; nhưng **hợp đồng phải xác định rõ nơi lấy** để consumer không phải suy từ tên property tình cờ.
+You do not need to put **every** field into the payload if no consumer uses it. Some metadata belongs in headers/envelopes; however, **the contract must specify exactly where to read it** so consumers do not guess from incidental property names.
 
-Lưu ý bảo mật: correlation/tracing ID giúp điều tra lỗi nhưng không nên chứa trực tiếp PII hoặc secrets. Headers cũng là bề mặt dữ liệu công bố, không chỉ body.
+Security note: correlation/tracing IDs help debug errors, yet must never directly embed PII or secrets. Headers are also a published data surface, not just the body.
 
-## 17. Kafka key, ordering và destination version
+## 17. Kafka keys, ordering, and destination versions
 
-Nếu các event của cùng một đơn cần được xử lý theo thứ tự ở Kafka, một thiết kế có thể chọn **`orderId` làm message key**, giúp sự kiện cùng key đi tới cùng partition khi cấu hình/topic thích hợp.
+If events for the same order must be processed in order in Kafka, a design can pick **`orderId` as the message key**, routing events with the same key to the same partition when topic/configuration align.
 
 ```text
 Topic: orders.payment-captured.v1
 Key:   bb9a3de9-c8bb-4701-bcf2-f55a9e5e37e8
 Value: JSON / Avro / Protobuf PaymentCapturedV1
-Headers: content-type, schema-id, trace-id (nếu có)
+Headers: content-type, schema-id, trace-id (if any)
 ```
 
-Nhưng `@Externalized("orders.payment-captured.v1")` **không mặc định chứng minh `orderId` đã trở thành Kafka key**. Cần cấu hình routing/key theo API adapter/phiên bản thực tế, kiểm tra broker message trong integration test.
+Yet `@Externalized("orders.payment-captured.v1")` **does not by default prove `orderId` became the Kafka key**. You must configure routing/keys per the actual adapter/version API and inspect broker messages in integration tests.
 
-Kafka có thứ tự **trong một partition** theo điều kiện xử lý, không bảo đảm thứ tự toàn cục giữa nhiều partition/topic. Dual-publish v1/v2 vào hai topic có thể đến consumer **không cùng thứ tự**. Việc version topic không thay thế state machine hoặc sequence number khi consumer cần chống event out-of-order.
+Kafka preserves ordering **within a single partition** under proper processing conditions, not global ordering across multiple partitions/topics. Dual-publishing v1/v2 into two topics can reach consumers **out of order**. Topic versioning does not replace state machines or sequence numbers when consumers must guard against out-of-order events.
 
-Với AMQP và JMS, semantics exchange/route/queue, redelivery và concurrency khác Kafka; không giả định một message key hoạt động giống nhau ở mọi transport.
+With AMQP and JMS, exchange/route/queue, redelivery, and concurrency semantics differ from Kafka; do not assume a message key behaves identically across all transports.
 
-## 18. Serializer là một phần của hợp đồng
+## 18. Serializers are part of the contract
 
-Java record chứa `Instant` và `UUID` có thể chuyển thành JSON bằng Jackson khi module serialization và ObjectMapper được cấu hình phù hợp. Ví dụ kiểm thử serializer **được kiểm soát tường minh**:
+A Java record containing `Instant` and `UUID` can be serialized to JSON by Jackson when serialization modules and `ObjectMapper` are properly configured. Example of an **explicitly controlled** serializer test:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -457,22 +457,22 @@ ObjectMapper mapper = new ObjectMapper()
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Đây là **cấu hình minh họa cho test**; trong ứng dụng Spring Boot thực, nên kiểm thử **ObjectMapper/message converter mà adapter thật đang dùng**, không dựng một ObjectMapper thứ hai rồi cho rằng production giống hệt.
+This is an **illustrative test configuration**; in a real Spring Boot application, test the **actual `ObjectMapper`/message converter used by the real adapter**, rather than building a second `ObjectMapper` and assuming production behaves identically.
 
-Những thay đổi có thể ảnh hưởng wire format:
+Changes that can affect wire format:
 
-- Tắt/bật ghi thời gian dưới dạng epoch hoặc array.
-- Đổi naming strategy `camelCase` → `snake_case`.
-- Đổi cách serialize enum hoặc UUID.
-- Tự động loại bỏ field `null`.
-- Thay serializer qua một version thư viện/adapter.
-- Thêm type metadata hoặc custom headers.
+- Enabling/disabling writing timestamps as epochs or arrays.
+- Changing naming strategy `camelCase` → `snake_case`.
+- Changing enum or UUID serialization.
+- Automatically stripping `null` fields.
+- Changing serializers across a library/adapter upgrade.
+- Adding type metadata or custom headers.
 
-Do đó, **bài test schema phải bám representation trên đường truyền**, không chỉ bám field trong Java record.
+Therefore, **schema tests must assert against the wire representation**, not merely fields on the Java record.
 
-## 19. Unit test bảo vệ schema của Java record
+## 19. Unit tests protecting the Java record schema
 
-Ví dụ JUnit test tạo `PaymentCapturedV1` và kiểm tra JSON:
+Example JUnit test constructing `PaymentCapturedV1` and inspecting JSON:
 
 ```java
 // src/test/java/com/example/shop/orders/PaymentCapturedV1JsonTests.java
@@ -516,17 +516,17 @@ class PaymentCapturedV1JsonTests {
 }
 ```
 
-Test này giúp phát hiện một số sai lệch representation, nhưng không thay thế JSON Schema validator hoặc broker integration test. Nếu production dùng Avro/Protobuf, cần test với **serializer thực tế**, schema ID và consumer deserializer tương ứng.
+This test catches certain representation drifts, yet does not replace a JSON Schema validator or broker integration test. If production uses Avro/Protobuf, test with the **actual serializer**, schema IDs, and matching consumer deserializer.
 
-### Golden contract sample
+### Golden contract samples
 
-Có thể duy trì một **bộ event mẫu đã phê duyệt** làm dữ liệu contract test: v1 do producer cũ tạo, v1 do producer hiện tại tạo và v2 mới. Đây là artifact test trong một triển khai thật; riêng bài học này chỉ minh họa ý tưởng và không tạo thêm file dự án ngoài phạm vi được giao.
+You can maintain an **approved set of sample events** as contract test data: v1 produced by an old producer, v1 produced by the current producer, and new v2. These are test artifacts in a real implementation; this lesson solely illustrates the idea and does not create extra project files outside the assigned scope.
 
-## 20. Test reader cũ và reader mới
+## 20. Testing old readers and new readers
 
-Muốn kiểm chứng **thêm field tùy chọn là an toàn**, phải thử cả hai chiều.
+To verify **adding an optional field is safe**, test both directions.
 
-Giả sử consumer v1 chỉ biết các trường cố định. Với Jackson, một cách để nó bỏ qua trường mới là:
+Suppose consumer v1 knows only fixed fields. With Jackson, one way for it to ignore new fields is:
 
 ```java
 package com.example.analytics.contract;
@@ -546,21 +546,21 @@ public record PaymentCapturedReaderV1(
 ) {}
 ```
 
-Khi producer thêm `sourceChannel` vào event, consumer v1 với cấu hình reader phù hợp có thể bỏ qua trường lạ. **Không phải mọi consumer đều mặc định làm vậy**, nên bắt buộc test.
+When the producer adds `sourceChannel` to the event, consumer v1 with an appropriate reader configuration can ignore the unfamiliar field. **Not every consumer does this by default**, so testing is mandatory.
 
-Với consumer v2, nếu muốn đọc dữ liệu v1 cũ không có `sourceChannel`, field mới nên được coi là **tùy chọn**, có fallback rõ ràng. Một test tối thiểu cần assert:
+For consumer v2, if it needs to read older v1 data lacking `sourceChannel`, treat the new field as **optional** with an explicit fallback. A minimal test must assert:
 
 ```text
-readerV1.parse(writerV2Example) -> PASS nếu bỏ unknown field
-readerV2.parse(writerV1Example) -> PASS nếu sourceChannel optional
+readerV1.parse(writerV2Example) -> PASS if unknown fields ignored
+readerV2.parse(writerV1Example) -> PASS if sourceChannel is optional
 readerV2.parse(writerV2Example) -> PASS
 ```
 
-Kiểm chứng này liên quan **wire reader/writer**; một test compile Java không thể thay thế.
+This verification concerns **wire readers/writers**; a Java compilation test cannot replace it.
 
-## 21. Mapping domain event sang version integration
+## 21. Mapping domain events to integration versions
 
-Versioning hữu ích vì domain model có thể đổi mà integration v1 vẫn ổn định.
+Versioning helps because the domain model can change while integration v1 stays stable.
 
 ```java
 // orders/internal/PaymentCapturedMapper.java
@@ -603,34 +603,34 @@ final class PaymentCapturedMapper {
 }
 ```
 
-`USD 12.34` trở thành `amountMinorUnits = 1234`. Phép `longValueExact()` không tự làm tròn một amount không thể biểu diễn chính xác; nó giúp tránh thay đổi số tiền âm thầm. Cần thêm null validation cho toàn bộ trường bắt buộc và quy tắc currency của domain thật.
+`USD 12.34` becomes `amountMinorUnits = 1234`. `longValueExact()` does not silently round an amount that cannot be represented exactly; it avoids silent monetary alteration. Add null validation for all required fields and real domain currency rules.
 
-**Giữ `eventId` và `occurredAt` từ sự kiện nghiệp vụ nguồn.** Nếu mapper được gọi lại sau retry, không tự tạo UUID mới hoặc `Instant.now()` mới khiến hai publication của cùng event trông thành hai sự thật khác nhau.
+**Preserve `eventId` and `occurredAt` from the source business event.** If the mapper is invoked again after a retry, do not mint a new UUID or a fresh `Instant.now()` that makes two publications of the same event look like two distinct facts.
 
-Với v2 có gross/fee/net, có thể thêm `toV2(...)` song song trong giai đoạn migration nhưng test phải bảo đảm **v1 không đổi semantics**. Không cần đổi Java domain event type chỉ vì integration contract được version.
+For v2 with gross/fee/net, you can add `toV2(...)` alongside during migration, while tests must ensure **v1 semantics stay unchanged**. You do not need to change Java domain event types simply because the integration contract is versioned.
 
-## 22. Spring Modulith: từ event đến broker không tự bảo đảm schema
+## 22. Spring Modulith: from event to broker does not automatically guarantee schemas
 
-Một producer có thể phát Spring event bằng `ApplicationEventPublisher`:
+A producer can publish a Spring event via `ApplicationEventPublisher`:
 
 ```java
 events.publishEvent(paymentCapturedMapper.toV1(
         eventId, paymentId, orderId, amount, currency, occurredAt));
 ```
 
-Nếu loại `PaymentCapturedV1` được chọn externalize và adapter transport đã cấu hình, Spring Modulith có thể chuyển event tới destination. Nhưng:
+If `PaymentCapturedV1` is selected for externalization and the transport adapter is configured, Spring Modulith can deliver the event to the destination. However:
 
-- `@Externalized` **không tự tạo Kafka topic hoặc schema registry subject**.
-- `@Externalized` **không tự thêm envelope version** khi event record không có trường đó.
-- `ApplicationEventPublisher.publishEvent(...)` **không đồng nghĩa** broker ack.
-- `ApplicationModules.verify()` **không so sánh JSON v1/v2**.
-- Event Publication Registry có thể hỗ trợ theo dõi/khôi phục publication khi được cấu hình phù hợp, nhưng **không mặc định bảo đảm exactly-once end-to-end**.
+- `@Externalized` **does not automatically create a Kafka topic or schema registry subject**.
+- `@Externalized` **does not automatically add a version envelope** when the event record lacks that field.
+- `ApplicationEventPublisher.publishEvent(...)` **does not mean** broker ack.
+- `ApplicationModules.verify()` **does not compare JSON v1/v2**.
+- Event Publication Registry can help track/recover publications when properly configured, yet **does not guarantee end-to-end exactly-once by default**.
 
-Để schema ổn định, phải kết hợp **adapter configuration, schema contract, serializer, consumer compatibility tests và quality gate CI**.
+For stable schemas, combine **adapter configuration, schema contracts, serializers, consumer compatibility tests, and CI quality gates**.
 
-## 23. Kiểm thử sự kiện bằng `@ApplicationModuleTest`
+## 23. Testing events with `@ApplicationModuleTest`
 
-Ví dụ một module test cho business service phát `PaymentCapturedV1`:
+Example module test for a business service publishing `PaymentCapturedV1`:
 
 ```java
 // src/test/java/com/example/shop/orders/PaymentEventsTests.java
@@ -659,15 +659,15 @@ class PaymentEventsTests {
 }
 ```
 
-`PaymentCaptureWorkflow` và `captureTestPayment()` là **test-fixture/luồng nghiệp vụ cần được triển khai trong ứng dụng thực**; ví dụ trên chỉ minh họa cấu trúc test, không phải một project hoàn chỉnh có thể compile độc lập. Khi chạy thật, phải cung cấp workflow, repository và dữ liệu kiểm thử hợp lệ.
+`PaymentCaptureWorkflow` and `captureTestPayment()` are **test-fixtures/business workflows that must be implemented in the real application**; the snippet above only illustrates test structure, not a standalone compilable project. When running for real, provide valid workflows, repositories, and test data.
 
-`PublishedEvents` quan sát những Spring event được phát trong phạm vi test; nó **không xác nhận topic, key, headers hoặc payload trên broker**. Nếu dùng mapping trực tiếp trong externalization adapter mà không publish một `PaymentCapturedV1` riêng lên event bus, test phải quan sát **event nguồn**, không giả định có thêm event v1 được publish.
+`PublishedEvents` observes Spring events published within test scope; it **does not confirm topic, key, headers, or payload on the broker**. If mapping runs directly inside the externalization adapter without publishing a separate `PaymentCapturedV1` onto the event bus, tests must observe the **source event** rather than assuming an extra v1 event is published.
 
-## 24. Kiểm chứng ranh giới module vẫn là một lớp riêng
+## 24. Verifying module boundaries remains a separate layer
 
-Java integration record nên thuộc module nghiệp vụ sở hữu contract, ví dụ `orders.PaymentCapturedV1`, thay vì lộ `orders.internal.PaymentEntity` trong event.
+Java integration records should belong to the business module owning the contract, such as `orders.PaymentCapturedV1`, instead of exposing `orders.internal.PaymentEntity` in the event.
 
-Một listener Java trong module `reporting` nhận `orders.PaymentCapturedV1` tạo cạnh **`reporting → orders`**. Nếu `orders` đồng thời import type nội bộ của `reporting`, có nguy cơ tạo cycle. Externalization tới broker không tự xóa những cạnh kiểu Java này.
+A Java listener in the `reporting` module accepting `orders.PaymentCapturedV1` creates an **`reporting → orders`** edge. If `orders` simultaneously imports an internal type from `reporting`, a cycle can occur. Externalization to a broker does not automatically remove these Java type edges.
 
 Architecture test:
 
@@ -687,233 +687,233 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm các quy tắc kiến trúc áp dụng, như không có chu trình giữa application module, không truy cập implementation nội bộ ngoài API được công bố và `allowedDependencies` nếu được khai báo. Consumer **ngoài JVM** không nằm trong module graph này, nên phải kiểm bằng **contract/broker integration test**, không chỉ `verify()`.
+`verify()` checks applicable architectural rules, such as no cycles between application modules, no access to internal implementation outside published APIs, and `allowedDependencies` if declared. Consumers **outside the JVM** are not in this module graph, so they must be verified with **contract/broker integration tests**, not just `verify()`.
 
-## 25. Broker integration test phải nhìn thấy wire format thực
+## 25. Broker integration tests must observe the real wire format
 
-Một bài test Kafka Testcontainers hoặc RabbitMQ test tương đương nên kiểm:
+A Testcontainers Kafka or equivalent RabbitMQ test should check:
 
 ```text
 Given:
-  broker test hoạt động
-  Spring Modulith externalization adapter và serializer thật được bật
-  destination orders.payment-captured.v1 đã được provision
-  payment nghiệp vụ có fixture hợp lệ
+  test broker is running
+  real Spring Modulith externalization adapter and serializer are enabled
+  destination orders.payment-captured.v1 is provisioned
+  business payment has valid fixtures
 
 When:
-  capture thanh toán thành công và transaction commit
+  payment capture succeeds and transaction commits
 
 Then:
-  message đi tới đúng destination trong timeout hữu hạn
-  key/header/content-type đúng hợp đồng nếu có
-  payload tuân JSON Schema hoặc Avro/Protobuf schema v1
-  eventId, paymentId, orderId, amountMinorUnits, currency đúng
-  occurredAt đúng nguồn, không bị thay bằng thời điểm gửi
-  không có cardToken / customerEmail / entity nội bộ
+  message arrives at the right destination within finite timeout
+  key/headers/content-type match contract if applicable
+  payload conforms to v1 JSON Schema or Avro/Protobuf schema
+  eventId, paymentId, orderId, amountMinorUnits, currency are correct
+  occurredAt matches source, not overwritten with send time
+  no cardToken / customerEmail / internal entities
 
 And:
-  listener/consumer test có thể parse message
-  event bị từ chối/transaction rollback không tạo message thành công sai
+  test listener/consumer can parse the message
+  rejected events / transaction rollbacks do not emit false success messages
 ```
 
-Nếu test chỉ assert `PublishedEvents` có một `PaymentCapturedV1`, nó **chưa chứng minh externalization**. Nếu test chỉ thấy broker có một message nhưng không validate schema/đơn vị tiền, nó cũng chưa chứng minh hợp đồng đúng.
+If a test only asserts `PublishedEvents` has one `PaymentCapturedV1`, it **has not proven externalization**. If a test only observes a message on the broker without validating schema/monetary units, it has not proven the contract either.
 
-**Kiểm thử version migration:** consumer v1 đọc được message từ producer được nâng cấp khi chính sách forward compatibility yêu cầu; consumer v2 đọc được event v1 lưu cũ khi chính sách backward compatibility yêu cầu. Dùng các mẫu/serialization thật, không chỉ tạo object Java trong memory.
+**Testing version migration:** consumer v1 reads messages from the upgraded producer when forward compatibility is required; consumer v2 reads archived old v1 events when backward compatibility is required. Use real samples/serialization, not merely in-memory Java objects.
 
-## 26. Transaction, publication registry và replay
+## 26. Transactions, publication registry, and replay
 
-External event có thể cần đi qua biên transaction database. Những mốc khác nhau:
+External events may have to cross database transaction boundaries. Distinct milestones:
 
 ```text
 1. Domain transaction COMMIT
-2. Externalization adapter gửi và broker xác nhận
-3. Consumer đọc và xử lý side effect
-4. Producer/registry ghi nhận publication hoàn tất (theo cơ chế)
+2. Externalization adapter sends and broker acknowledges
+3. Consumer reads and processes side effect
+4. Producer/registry marks publication complete (per mechanism)
 ```
 
-Trình tự chi tiết của mốc 3 và 4 **không cố định như một thứ tự toàn cục**; consumer có thể xử lý rất nhanh trong khi producer chưa mark publication hoàn tất. Điều quan trọng là **mốc nào được dùng làm điều kiện thành công** và cách retry/khôi phục sau crash.
+The exact sequence of milestones 3 and 4 **is not fixed as a global order**; a consumer may process very quickly before the producer marks the publication complete. What matters is **which milestone serves as the success condition** and how crash retry/recovery works.
 
-Khi Event Publication Registry và cơ chế lưu bền vững được cấu hình phù hợp, ứng dụng có thể theo dõi publication chưa hoàn tất để xử lý lại. Nhưng có thể xảy ra:
+When Event Publication Registry and durable persistence are properly configured, the application can track incomplete publications for reprocessing. Yet this can happen:
 
 ```text
-broker nhận PaymentCapturedV1(eventId=E)
-producer crash trước khi mark complete
-resubmission gửi lại PaymentCapturedV1(eventId=E)
+broker receives PaymentCapturedV1(eventId=E)
+producer crashes before marking complete
+resubmission resends PaymentCapturedV1(eventId=E)
 ```
 
-**Không tạo ID mới khi replay cùng event.** Consumer cần idempotency theo `eventId` hoặc một business key có semantics được xác định; unique constraint và transaction phải bảo vệ việc ghi marker xử lý và side effect. Không quảng bá “exactly-once” chỉ vì schema version hoặc registry tồn tại.
+**Do not generate a new ID when replaying the same event.** Consumers need idempotency by `eventId` or a business key with well-defined semantics; unique constraints and transactions must protect recording the processed marker and side effects. Do not advertise "exactly-once" solely because schema versions or a registry exist.
 
-Nếu dữ liệu cũ được replay sau khi producer lên v2, phải có quy tắc rõ về việc **replay v1 như v1**, hay **chuyển đổi sang v2 bằng mapper đã được test**. Việc đọc dữ liệu lịch sử bằng schema không tương thích là một lý do quan trọng để giữ contract cũ trong thời gian phù hợp.
+If historical data is replayed after the producer upgrades to v2, establish an explicit rule on whether to **replay v1 as v1** or **transform to v2 using a tested mapper**. Reading historical data with an incompatible schema is a key reason to keep older contracts alive for an appropriate period.
 
-## 27. Bảo mật, quyền riêng tư và schema governance
+## 27. Security, privacy, and schema governance
 
-Versioning dễ thất bại khi nhóm chỉ tập trung vào technical compatibility mà bỏ qua **quyền công bố**. Một trường `customerEmail` có thể được thêm vào payload mà schema registry chấp nhận, nhưng consumer không nhất thiết được quyền nhận nó.
+Versioning fails easily when teams focus solely on technical compatibility while overlooking **publication authorization**. A `customerEmail` field can be added to a payload in a way a schema registry accepts, yet consumers are not necessarily authorized to receive it.
 
-Một review event phải xác nhận:
+An event review must confirm:
 
-- **Data minimization:** chỉ đưa field consumer thật sự cần.
-- **Phân loại dữ liệu:** PII, thông tin thanh toán, secrets và định danh có thể liên kết cá nhân.
-- **Authorization:** producer publish/consumer subscribe destination nào?
-- **Retention/replay:** dữ liệu được giữ bao lâu, có thể xuất hiện trong dead-letter topic hoặc log không?
-- **Metadata:** PII có bị đưa vào Kafka key, AMQP header, trace baggage hay exception log không?
-- **Schema ownership:** ai được phê duyệt thêm/bỏ field, ai điều phối v1/v2 và thông báo consumer?
+- **Data minimization:** include only fields consumers truly need.
+- **Data classification:** PII, payment info, secrets, and identifiers linkable to individuals.
+- **Authorization:** which destinations may producers publish to and consumers subscribe to?
+- **Retention/replay:** how long is data kept, and can it appear in dead-letter topics or logs?
+- **Metadata:** could PII leak into Kafka keys, AMQP headers, trace baggage, or exception logs?
+- **Schema ownership:** who approves adding/removing fields, and who coordinates v1/v2 and notifies consumers?
 
-**Schema compatibility PASS không đồng nghĩa privacy review PASS.** Một field được thêm hợp lệ về kỹ thuật vẫn có thể là thay đổi không được phép về bảo mật.
+**Passing schema compatibility does not mean passing privacy review.** A technically valid field addition can still be an unauthorized security change.
 
-## 28. Quality gate CI cho format và version
+## 28. CI quality gate for format and versioning
 
-Một pipeline phù hợp với `SPRING_MODULITH_VERIFICATION_TESTING` có thể là:
+A pipeline aligned with `SPRING_MODULITH_VERIFICATION_TESTING` can look like:
 
 ```text
 Pull request
     |
     v
-Compile + unit test mapper
-    |-- amount/currency chính xác?
-    '-- eventId/time ổn định?
+Compile + mapper unit tests
+    |-- amount/currency accurate?
+    '-- eventId/time stable?
     |
     v
 JSON Schema / Avro / Protobuf validation
-    '-- Writer current hợp đồng đã duyệt?
+    '-- Current writer matches approved contract?
     |
     v
 Compatibility tests
-    |-- Reader v2 đọc writer v1?
-    |-- Reader v1 đọc writer v2 theo policy?
+    |-- Reader v2 reads writer v1?
+    |-- Reader v1 reads writer v2 per policy?
     '-- Event semantically compatible?
     |
     v
 ApplicationModules.verify()
-    '-- Không vi phạm dependency rules?
+    '-- No dependency rule violations?
     |
     v
 @ApplicationModuleTest + PublishedEvents
-    '-- Producer phát đúng type/version?
+    '-- Producer publishes right type/version?
     |
     v
 Broker integration test
-    |-- Topic/key/headers/format thực tế?
-    |-- Schema ID và payload?
-    '-- Rollback/retry/replay nếu yêu cầu?
+    |-- Real topic/key/headers/format?
+    |-- Schema ID and payload?
+    '-- Rollback/retry/replay if required?
     |
     v
-Merge khi các gate bắt buộc PASS
+Merge when required gates PASS
 ```
 
-Với schema registry, nên kiểm compatibility theo **policy thực tế** trước khi cập nhật schema production. Nếu dùng compatibility transitive, không chỉ so v2 với v1 mới nhất mà cần xét những version lịch sử liên quan.
+With a schema registry, verify compatibility against the **actual policy** before updating production schemas. With transitive compatibility, check not only against the latest v1, but across relevant historical versions as well.
 
-CI phải **thực sự chạy** `ModularityTests`, contract tests và integration tests đã chọn; job không được âm thầm bỏ qua bằng `skipTests` hoặc filter. Đồng thời, migration v1→v2 cần được review như **thay đổi liên hệ thống**, không chỉ refactor Java record.
+CI must **actually run** `ModularityTests`, contract tests, and selected integration tests; jobs must not silently skip them via `skipTests` or filters. Likewise, a v1→v2 migration must be reviewed as a **cross-system change**, not just a Java record refactoring.
 
-## 29. Checklist khi thay đổi external event
+## 29. Checklist when changing an external event
 
-| Câu hỏi | Kết quả mong đợi |
+| Question | Expected outcome |
 | --- | --- |
-| Event có nghĩa rõ và đúng thời điểm? | Producer/consumer cùng hiểu một business fact |
-| Có người sở hữu contract? | Module và team phê duyệt rõ ràng |
-| Có schema chính thức? | JSON Schema, Avro hoặc Protobuf được quản lý |
-| Có version convention? | Type/schema/destination/envelope không mâu thuẫn |
-| Field tiền tệ/thời gian có đơn vị? | Consumer không phải đoán |
-| Thay đổi có tương thích? | Có test writer/reader hai chiều theo policy |
-| Bỏ/đổi field hoặc semantics? | Cần version mới/adapter/deprecation plan |
-| Có dữ liệu nhạy cảm trong payload/header? | Đã review và loại nếu không cần |
-| Event ID có giữ nguyên qua retry? | Có quy tắc idempotency rõ |
-| Adapter/broker serialize đúng? | Test quan sát message thực tế |
-| Có các tình huống rollback/replay? | Test nhất quán và recovery phù hợp |
-| Có CI gate? | Vi phạm schema/compatibility chặn merge |
+| Does the event have clear meaning and timing? | Producer and consumer agree on one business fact |
+| Is there a contract owner? | Owning module and approving team are clear |
+| Is there a formal schema? | Governed JSON Schema, Avro, or Protobuf |
+| Is there a version convention? | Type/schema/destination/envelope do not conflict |
+| Do currency/time fields specify units? | Consumers do not have to guess |
+| Is the change compatible? | Two-way writer/reader tests per policy |
+| Removing/renaming fields or changing semantics? | Requires new version/adapter/deprecation plan |
+| Any sensitive data in payload/headers? | Reviewed and removed if unnecessary |
+| Is Event ID preserved across retries? | Clear idempotency rule exists |
+| Do adapter/broker serialize properly? | Tests observe real wire messages |
+| Are rollback/replay scenarios covered? | Appropriate consistency and recovery tests |
+| Is there a CI gate? | Schema/compatibility violations block merge |
 
-Đặc biệt, khi **dừng phát version cũ**, cần biết những consumer nào còn subscribe và bao lâu chúng có thể đọc lại dữ liệu lịch sử. Xóa `@Externalized` khỏi v1 ngay khi producer đã có v2 có thể làm đứt một consumer chưa chuyển đổi.
+Especially when **retiring an old version**, know which consumers still subscribe and how long they may replay historical data. Removing `@Externalized` from v1 as soon as v2 exists can break an unmigrated consumer.
 
-## 30. Bài tập và đáp án
+## 30. Exercises and answers
 
-### Bài 1 — Thêm field tùy chọn
+### Exercise 1 — Adding an optional field
 
-Producer v2 thêm `sourceChannel` vào JSON; consumer v1 được cấu hình báo lỗi khi gặp trường chưa biết.
+Producer v2 adds `sourceChannel` to JSON; consumer v1 is configured to fail on unknown properties.
 
-**Hỏi:** Có thể khẳng định thay đổi backward/forward compatible không?
+**Question:** Can we declare the change backward/forward compatible?
 
-**Đáp án:** **Không.** Consumer v1 có thể từ chối message của writer v2. Cần sửa policy reader hoặc version/route, và test thực tế trước rollout. “Thêm field” chỉ thường an toàn khi consumer cũ chấp nhận unknown fields.
+**Answer:** **No.** Consumer v1 may reject messages from writer v2. Either adjust the reader policy or version/route, and test against real instances before rollout. "Adding a field" is generally safe only when older consumers accept unknown fields.
 
-### Bài 2 — Phân biệt hai chiều compatibility
+### Exercise 2 — Distinguishing compatibility directions
 
-Reader v2 đọc được dữ liệu writer v1. Reader v1 lại không đọc được dữ liệu writer v2.
+Reader v2 can read data from writer v1. Reader v1 cannot read data from writer v2.
 
-**Hỏi:** Tương thích theo chiều nào?
+**Question:** Which direction is compatible?
 
-**Đáp án:** Có **backward compatibility** theo định nghĩa reader mới đọc writer cũ; **chưa có forward compatibility**. Không thể gọi là full compatibility.
+**Answer:** There is **backward compatibility** (new reader reads old writer); **not forward compatibility**. It cannot be called full compatibility.
 
-### Bài 3 — Bỏ trường currency
+### Exercise 3 — Removing the currency field
 
-Event v1 có `amountMinorUnits` và `currency`. Producer bỏ `currency` nhưng vẫn gửi vào topic v1.
+Event v1 had `amountMinorUnits` and `currency`. The producer drops `currency` while still publishing to the v1 topic.
 
-**Hỏi:** Rủi ro gì?
+**Question:** What is the risk?
 
-**Đáp án:** Consumer cũ có thể không xác định được đơn vị tiền và báo lỗi hoặc tính sai doanh thu. Đây là thay đổi contract không an toàn; cần đánh giá version mới hoặc giai đoạn chuyển đổi với schema phù hợp.
+**Answer:** Older consumers may be unable to determine the currency unit and fail or miscalculate revenue. This is an unsafe contract change; evaluate a new version or transition period with a proper schema.
 
-### Bài 4 — Đổi nghĩa mà không đổi kiểu
+### Exercise 4 — Changing meaning without changing type
 
-Field `amountMinorUnits` trước đây là tổng tiền capture, nay producer đổi thành số tiền sau phí nhưng vẫn là `long`.
+`amountMinorUnits` previously meant gross captured amount; the producer changes it to net amount after fees while keeping it a `long`.
 
-**Hỏi:** JSON Schema validation có đủ bảo vệ không?
+**Question:** Is JSON Schema validation sufficient protection?
 
-**Đáp án:** **Không.** Cùng kiểu integer vẫn có thể sai **semantic contract**. Cần event version/field mới như `grossMinorUnits`, `feeMinorUnits`, `netMinorUnits`, kèm business contract tests.
+**Answer:** **No.** Keeping the same integer type can still break the **semantic contract**. Introduce a new event version/fields such as `grossMinorUnits`, `feeMinorUnits`, `netMinorUnits`, along with business contract tests.
 
-### Bài 5 — `specversion` và business version
+### Exercise 5 — `specversion` and business version
 
-Một message CloudEvents có `"specversion": "1.0"`, `"type": "orders.payment-captured.v2"`.
+A CloudEvents message has `"specversion": "1.0"` and `"type": "orders.payment-captured.v2"`.
 
-**Hỏi:** Có mâu thuẫn không?
+**Question:** Is there a conflict?
 
-**Đáp án:** **Không.** `specversion` mô tả phiên bản CloudEvents specification; hậu tố v2 mô tả phiên bản event nghiệp vụ. Hai trục version độc lập.
+**Answer:** **No.** `specversion` describes the CloudEvents specification version; the v2 suffix describes the business event version. Those two version axes are independent.
 
-### Bài 6 — Kafka key
+### Exercise 6 — Kafka key
 
-Java record có trường `orderId` và `@Externalized("orders.payment-captured.v1")`.
+The Java record has an `orderId` field and `@Externalized("orders.payment-captured.v1")`.
 
-**Hỏi:** Đủ để khẳng định Kafka key bằng `orderId` chưa?
+**Question:** Is that enough to conclude the Kafka key equals `orderId`?
 
-**Đáp án:** **Chưa.** Cần cấu hình routing/key theo adapter và kiểm tra message trên broker. Giá trị annotation destination không tự chứng minh key hay partition.
+**Answer:** **Not yet.** You must configure routing/keys per the adapter and inspect messages on the broker. The annotation's destination string does not by itself prove the key or partition.
 
-### Bài 7 — Dual-publish
+### Exercise 7 — Dual-publish
 
-Trong migration, producer phát `PaymentCapturedV1` và `PaymentCapturedV2` cho cùng một thanh toán, analytics subscribe cả hai topic.
+During migration, the producer emits `PaymentCapturedV1` and `PaymentCapturedV2` for the same payment, and analytics subscribes to both topics.
 
-**Hỏi:** Có thể phát sinh lỗi gì?
+**Question:** What bug can occur?
 
-**Đáp án:** Consumer có thể đếm doanh thu hai lần. Phải nhận diện đây là hai representation của **cùng business fact**, xác định identity/correlation và chiến lược dedupe, rồi test before rollout.
+**Answer:** The consumer may double-count revenue. Recognize these as two representations of the **same business fact**, define identity/correlation and a deduplication strategy, and test before rollout.
 
-### Bài 8 — Replay từ lịch sử
+### Exercise 8 — Replaying from history
 
-Sau khi deploy consumer v2, nó đọc lại các event `PaymentCapturedV1` lưu từ tháng trước.
+After deploying consumer v2, it replays `PaymentCapturedV1` events stored from last month.
 
-**Hỏi:** Test gì quan trọng?
+**Question:** Which test is critical?
 
-**Đáp án:** Kiểm tra **reader v2 đọc được writer v1** với dữ liệu/schema cũ, kể cả trường thiếu/default và format timestamp/amount. Chỉ test event mới do producer v2 tạo không đủ.
+**Answer:** Verify **reader v2 reads writer v1** with historical data/schemas, including missing/default fields and timestamp/amount formats. Testing only newly produced v2 events is insufficient.
 
-### Bài 9 — Registry và duplicate delivery
+### Exercise 9 — Registry and duplicate delivery
 
-Broker đã nhận message v1, nhưng ứng dụng crash trước khi đánh dấu publication complete; quá trình recovery gửi lại message.
+The broker received the v1 message, yet the app crashed before marking the publication complete; recovery resends the message.
 
-**Hỏi:** Schema version có ngăn trùng không?
+**Question:** Does the schema version prevent duplicates?
 
-**Đáp án:** **Không.** Version chỉ xác định hợp đồng; cần `eventId` ổn định, idempotent consumer và transaction/unique constraint phù hợp để tránh side effect trùng.
+**Answer:** **No.** Versioning only defines the contract; a stable `eventId`, idempotent consumer, and appropriate transaction/unique constraint are needed to prevent duplicate side effects.
 
-### Bài 10 — Thêm dữ liệu nhạy cảm
+### Exercise 10 — Adding sensitive data
 
-Developer thêm `customerEmail` vào event v1; JSON Schema vẫn cho phép additional properties và consumer đọc được.
+A developer adds `customerEmail` to event v1; JSON Schema allows additional properties and consumers still parse it.
 
-**Hỏi:** Có thể merge vì tương thích kỹ thuật không?
+**Question:** Should this be merged because it is technically compatible?
 
-**Đáp án:** **Không nên tự động.** Đây là mở rộng dữ liệu công bố, cần data minimization/privacy/ACL review và xác nhận consumer thật sự cần; compatibility kỹ thuật không thay thế quyền truy cập.
+**Answer:** **Not automatically.** This widens published data, requiring data minimization/privacy/ACL reviews and confirmation that consumers genuinely need it; technical compatibility does not override access permissions.
 
-## 31. Tổng kết
+## 31. Summary
 
-**Định dạng của external event** bao gồm payload, metadata/envelope và thông tin transport. **Version của external event** không chỉ là hậu tố `v1`; nó là cam kết về **kiểu, ngữ nghĩa, schema và cách consumer cũ/mới đọc dữ liệu**. Với JSON, Avro hay Protobuf, phải có quy tắc tương thích phù hợp, versioning/deprecation được điều phối và contract test theo representation thực tế.
+**External event format** encompasses payload, metadata/envelope, and transport details. **External event versioning** is not merely a `v1` suffix; it is a commitment on **types, semantics, schemas, and how older/newer consumers read data**. Whether using JSON, Avro, or Protobuf, enforce matching compatibility rules, coordinated versioning/deprecation, and contract tests against real wire representations.
 
-Trong Spring Modulith, `@Externalized` và adapter giúp đưa sự kiện từ JVM ra transport bên ngoài, nhưng **không tự bảo đảm schema compatibility, Kafka key, exactly-once hay quyền công bố dữ liệu**. Producer nên dùng integration event có field ổn định, ID/đơn vị/thời gian rõ ràng, tách khỏi entity nội bộ và giữ cùng event identity khi retry.
+In Spring Modulith, `@Externalized` and adapters help move events out of the JVM to external transports, yet **do not automatically guarantee schema compatibility, Kafka keys, exactly-once delivery, or data publication authorization**. Producers should use integration events with stable fields, unambiguous IDs/units/timestamps, decoupled from internal entities, preserving event identity across retries.
 
-Để tránh hồi quy, dùng **`ApplicationModules.verify()`** cho ranh giới module, **`@ApplicationModuleTest`/`PublishedEvents`** cho sự kiện được publish, **schema/consumer compatibility tests** cho version và **broker/transaction/failure integration tests** cho message thực tế. Đặt toàn bộ kiểm tra bắt buộc vào **quality gate CI** để một thay đổi JSON “nhỏ” không làm gián đoạn các hệ thống phụ thuộc.
+To prevent regressions, use **`ApplicationModules.verify()`** for module boundaries, **`@ApplicationModuleTest`/`PublishedEvents`** for published events, **schema/consumer compatibility tests** for versioning, and **broker/transaction/failure integration tests** for real wire messages. Put all required checks into **CI quality gates** so a "small" JSON change does not disrupt dependent systems.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Application Events & Event Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

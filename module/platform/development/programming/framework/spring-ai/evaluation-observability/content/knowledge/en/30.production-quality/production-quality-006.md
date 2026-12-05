@@ -1,85 +1,85 @@
-# Chất lượng khi vận hành: Triển khai canary hoặc so sánh song song với phạm vi có kiểm soát
+# Production Quality: Canary Rollouts and Parallel Comparisons with Controlled Scope
 
-## 1. Vì sao cần rollout có kiểm soát?
+## 1. Why Do You Need Controlled Rollouts?
 
-Một thay đổi prompt, model, retriever hoặc tool có thể cải thiện chất lượng trên benchmark nhưng gây lỗi khi gặp traffic production. Benchmark thường không phản ánh hết task mix, hội thoại dài, dữ liệu mới, tải đồng thời, quota provider và hành vi tool thực tế.
+A change to a prompt, model, retriever, or tool can improve benchmark scores yet still fail against live production traffic. Benchmarks rarely capture the full task mix, long conversations, fresh documents, concurrent load, provider quotas, and real tool behaviors.
 
-Đưa thay đổi tới toàn bộ người dùng ngay lập tức làm tăng phạm vi ảnh hưởng nếu candidate có lỗi. Ngược lại, chỉ chạy offline evaluation không cho biết candidate hoạt động ra sao dưới tải, với latency, cost, provider limits và dữ liệu thật.
+Pushing changes to all users immediately maximizes the blast radius if the candidate has defects. Conversely, offline evaluation alone cannot show how the candidate behaves under load—with real latency, cost, provider limits, and live data.
 
-**Canary rollout** và **so sánh song song** giúp quan sát candidate trong phạm vi được giới hạn, có metric guardrails, có thể dừng hoặc rollback trước khi mở rộng.
+**Canary rollouts** and **parallel comparisons** let you observe a candidate within a bounded scope, guarded by metric guardrails, with the ability to pause or roll back before expanding.
 
-Trong bài này cần phân biệt ba kỹ thuật:
+In this lesson, distinguish three techniques:
 
-- **Canary:** candidate nhận một phần traffic thật và response của candidate được phục vụ cho nhóm người dùng được phân công. Mục tiêu chính là kiểm tra độ an toàn khi rollout.
-- **Shadow/parallel run:** candidate nhận bản sao input hoặc replay traffic nhưng response candidate không được trả cho người dùng. Mục tiêu là quan sát behavior và so sánh output trong cùng điều kiện.
-- **A/B experiment:** người dùng hoặc interaction được phân ngẫu nhiên vào control và treatment để ước lượng tác động của thay đổi lên outcome. Mục tiêu là kiểm tra giả thuyết sản phẩm hoặc chất lượng.
+- **Canary:** the candidate receives a fraction of live traffic and serves responses to assigned users. Its primary goal is rollout safety.
+- **Shadow/parallel run:** the candidate receives copied inputs or replayed traffic, but its responses are never returned to users. Its goal is observing behavior and comparing outputs under identical conditions.
+- **A/B experiment:** users or interactions are randomly assigned to control vs. treatment to estimate the causal impact on outcomes. Its goal is testing product or quality hypotheses.
 
-Các kỹ thuật có thể kết hợp. Một model mới có thể được shadow trước, sau đó canary 1–5%, rồi chạy A/B experiment có thiết kế thống kê khi đã đủ điều kiện. Các tỷ lệ và bước cụ thể phải dựa trên traffic, risk và capacity của hệ thống.
+These techniques can be combined. A new model may be shadowed first, then canary-rolled to 1–5%, and finally evaluated in a statistically powered A/B experiment once eligible. Exact percentages and stages must reflect your system's traffic, risk, and capacity.
 
-Bài học thuộc chương **Chất lượng khi vận hành** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Production Quality** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling tests; it also tracks metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt canary, shadow run và randomized A/B experiment.
-- Xác định đơn vị phân nhóm: user, conversation, session hoặc interaction.
-- Gán variant ổn định và ghi assignment/exposure/fallback rõ ràng.
-- Route request tới nhiều ChatModel/ChatClient trong Spring AI.
-- Thiết kế traffic ramp, pause, promote và rollback guardrails.
-- Chạy shadow evaluation mà không lặp lại tool side effects hoặc làm nhiễm session memory.
-- Thiết kế hypothesis, primary metric, guardrails, sample size và experiment duration.
-- Phát hiện sample ratio mismatch, contamination và selection bias.
-- Đánh giá quality cùng latency, availability, token usage và cost theo từng arm.
-- Nối experiment assignment với metrics, traces, evaluation samples và release ledger.
+- Distinguish canary rollouts, shadow runs, and randomized A/B experiments.
+- Choose the assignment unit: user, conversation, session, or interaction.
+- Assign variants deterministically and log assignment, exposure, and fallbacks clearly.
+- Route requests across multiple `ChatModel`/`ChatClient` beans in Spring AI.
+- Design traffic ramps, pauses, promotions, and rollback guardrails.
+- Run shadow evaluations without duplicating tool side effects or polluting session memory.
+- Specify hypotheses, primary metrics, guardrails, sample sizes, and experiment durations.
+- Detect sample ratio mismatch, contamination, and selection bias.
+- Evaluate quality alongside latency, availability, token usage, and cost per arm.
+- Link experiment assignments to metrics, traces, evaluation samples, and the release ledger.
 
-## 2. Phân biệt canary, shadow và A/B
+## 2. Distinguishing Canary, Shadow, and A/B
 
-Ba phương pháp cùng có control/candidate nhưng trả lời các câu hỏi khác nhau.
+All three methods compare control vs. candidate, yet they answer different questions.
 
-| Phương pháp | Candidate có nhận traffic? | Response candidate tới user? | Câu hỏi chính |
+| Method | Candidate Receives Traffic? | Candidate Response Sent to User? | Primary Question |
 | --- | --- | --- | --- |
-| Canary | Có, một phần traffic thật | Có | Candidate có đủ an toàn để tăng phạm vi không? |
-| Shadow/parallel | Có bản sao input hoặc replay | Không | Candidate sẽ hành xử thế nào trên traffic tương tự? |
-| A/B experiment | Có, theo random assignment | Có, theo variant được gán | Candidate có cải thiện outcome so với control không? |
+| Canary | Yes, a slice of live traffic | Yes | Is the candidate safe enough to expand? |
+| Shadow/parallel | Receives input copies or replays | No | How will the candidate behave on equivalent traffic? |
+| A/B experiment | Yes, via random assignment | Yes, per assigned variant | Does the candidate improve outcomes over control? |
 
-### 2.1. Canary là kiểm soát blast radius
+### 2.1. Canary Controls the Blast Radius
 
-Canary thường bắt đầu với một phần nhỏ traffic. Sau mỗi bước, hệ thống kiểm tra health, latency, error rate, quality signals và cost. Nếu các guardrails đạt yêu cầu, tăng traffic; nếu không, dừng hoặc rollback.
+A canary typically starts with a small fraction of traffic. After each step, the system inspects health, latency, error rate, quality signals, and cost. If guardrails pass, increase traffic; otherwise, pause or roll back.
 
-Canary có thể được phân theo user, tenant, region, route hoặc weighted traffic. Nếu cần so sánh nhân quả, nên randomize assignment và ghi nhận exposure; một rollout theo region hoặc thời gian chỉ cho thấy sự liên hệ, dễ bị nhiễu bởi khác biệt cohort và seasonality.
+Canaries can be scoped by user, tenant, region, route, or weighted traffic. If you need causal comparison, randomize assignment and record exposure; a rollout by region or time only shows correlation and is easily confounded by cohort differences and seasonality.
 
-### 2.2. Shadow là chạy candidate mà không thay đổi trải nghiệm
+### 2.2. Shadow Runs the Candidate Without Changing User Experience
 
-Shadow gửi cùng input tới candidate và control, nhưng chỉ control tạo response phục vụ người dùng. Candidate output được lưu ở evidence store hoặc chuyển qua evaluator để so sánh.
+Shadowing sends the same input to both candidate and control, while only control serves the user-facing response. The candidate output goes to an evidence store or evaluator for comparison.
 
-Shadow hữu ích khi:
+Shadowing is useful when:
 
-- Candidate chưa đủ tin cậy để phục vụ user.
-- Cần đo latency, token usage hoặc provider behavior trên traffic thật.
-- Muốn tìm task family mà candidate xử lý kém.
-- Cần so response trên cùng input và context snapshot.
-- Muốn kiểm tra candidate trước khi mở canary.
+- The candidate is not yet trusted enough to serve users.
+- You need to measure latency, token usage, or provider behavior on live traffic.
+- You want to find task families where the candidate struggles.
+- You need to compare outputs on identical inputs and context snapshots.
+- You want to vet a candidate before opening a canary.
 
-Shadow không tự động là A/B test vì candidate không được user trải nghiệm và không tạo outcome hành vi của user.
+Shadowing is not automatically an A/B test because users never experience the candidate and generate no behavioral outcomes from it.
 
-### 2.3. A/B experiment kiểm tra tác động
+### 2.3. A/B Experiments Test Causal Impact
 
-A/B phân ngẫu nhiên đơn vị thí nghiệm vào control hoặc treatment. Sau đó so sánh primary outcome và guardrails trên hai nhóm.
+A/B testing randomly assigns experimental units to control or treatment, then compares primary outcomes and guardrails across both groups.
 
-Ví dụ: giả thuyết prompt P2 tăng relevance pass rate ít nhất 2 điểm phần trăm mà không làm p95 latency tăng quá 10% hoặc cost/request tăng quá 5%.
+For example: hypothesis that prompt `P2` increases relevance pass rate by at least 2 percentage points without raising p95 latency by more than 10% or cost/request by more than 5%.
 
-A/B cần có:
+An A/B test requires:
 
-- Hypothesis và estimand được xác định trước.
-- Assignment unit và randomization method.
-- Primary metric duy nhất hoặc hierarchy được công bố.
+- Pre-specified hypothesis and estimand.
+- Assignment unit and randomization method.
+- A single primary metric or published metric hierarchy.
 - Guardrail metrics.
 - Minimum detectable effect (MDE).
-- Sample size và power.
-- Experiment duration và stopping rule.
-- Rubric/evaluator version giống nhau giữa các arm.
-- Exposure và fallback logging.
+- Sample size and statistical power.
+- Experiment duration and stopping rules.
+- Identical rubric/evaluator versions across arms.
+- Exposure and fallback logging.
 
-## 3. Quyết định nên dùng phương pháp nào?
+## 3. Deciding Which Approach to Use
 
 ~~~mermaid
 flowchart TD
@@ -99,75 +99,75 @@ flowchart TD
     DECIDE -->|Regression / inconclusive| HOLD["Hold, extend or revert"]
 ~~~
 
-Không phải mọi thay đổi đều cần tất cả các bước. Một chỉnh sửa copy nhỏ có thể dùng canary đơn giản; thay model lớn, prompt có tool instructions hoặc retriever/index cần kiểm tra offline, shadow và canary kỹ hơn.
+Not every change needs every stage. A minor copy tweak may use a simple canary; major model upgrades, prompts with tool instructions, or retriever/index changes require thorough offline, shadow, and canary checks.
 
-| Loại thay đổi | Bước nên ưu tiên | Lý do |
+| Change Type | Priority Stages | Reason |
 | --- | --- | --- |
-| Prompt template | Offline replay, shadow, canary | Có thể thay đổi response style, refusal và tool selection |
-| Model/provider revision | Shadow, canary, A/B | Latency, cost, quality và serving behavior có thể khác |
-| Retriever/index/corpus | Replay retrieval, shadow, canary | Evidence selection có thể đổi |
-| Tool schema/implementation | Contract tests, sandbox, canary | Có thể ảnh hưởng quyền và side effects |
-| Application runtime/dependency | Deployment canary | Có thể gây lỗi ngoài tầng AI |
-| Feature flag/policy | Cohort rollout và audit | Cần kiểm tra đúng nhóm được áp dụng |
+| Prompt template | Offline replay, shadow, canary | Can alter response style, refusals, and tool selection |
+| Model/provider revision | Shadow, canary, A/B | Latency, cost, quality, and serving behavior may differ |
+| Retriever/index/corpus | Retrieval replay, shadow, canary | Evidence selection may shift |
+| Tool schema/implementation | Contract tests, sandbox, canary | Can affect permissions and side effects |
+| Application runtime/dependency | Deployment canary | Can introduce bugs outside the AI layer |
+| Feature flag/policy | Cohort rollout and audit | Must verify the exact targeted group |
 
-## 4. Tách application rollout khỏi model/prompt experiment
+## 4. Separating Application Rollouts from Model/Prompt Experiments
 
-Một ứng dụng có thể deploy code mới nhưng vẫn dùng model cũ; hoặc cùng một build có thể route tới hai model. Nếu thay đồng thời application build, prompt, model và tool schema, rất khó xác định nguyên nhân khi quality thay đổi.
+An application can deploy new code while keeping the old model, or a single build can route across two models. Changing application build, prompt, model, and tool schemas simultaneously makes isolating quality changes very difficult.
 
-Nên theo dõi hai trục:
+Track two independent axes:
 
-1. **Deployment version:** application build, dependency, container image, infrastructure config.
-2. **AI pipeline version:** prompt, model/provider, generation parameters, retriever/index, tool registry và policy.
+1. **Deployment version:** application build, dependencies, container image, infrastructure config.
+2. **AI pipeline version:** prompt, model/provider, generation parameters, retriever/index, tool registry, and policy.
 
-| Deployment | AI pipeline | Ý nghĩa |
+| Deployment | AI Pipeline | Meaning |
 | --- | --- | --- |
-| Build A | Pipeline 1 | Control hiện tại |
-| Build B | Pipeline 1 | Kiểm tra runtime change |
-| Build A | Pipeline 2 | Kiểm tra AI config change |
-| Build B | Pipeline 2 | Candidate kết hợp |
+| Build A | Pipeline 1 | Current control |
+| Build B | Pipeline 1 | Tests runtime changes |
+| Build A | Pipeline 2 | Tests AI config changes |
+| Build B | Pipeline 2 | Combined candidate |
 
-Nếu thay đổi cần đi cùng nhau, xem tổ hợp là một candidate release và đánh giá như một đơn vị. Giữ manifest để biết mỗi interaction đã dùng build và pipeline nào.
+When changes must ship together, treat the combination as a single candidate release and evaluate it as one unit. Keep a manifest recording which build and pipeline each interaction used.
 
-## 5. Xác định đơn vị assignment
+## 5. Choosing the Assignment Unit
 
-Đơn vị assignment là đối tượng được gán vào control hoặc candidate. Chọn sai đơn vị có thể làm một người dùng thấy behavior thay đổi liên tục hoặc làm các mẫu trong experiment phụ thuộc nhau.
+The assignment unit is the entity assigned to control or candidate. Choosing the wrong unit can cause a user to see fluctuating behavior or make experiment samples dependent on one another.
 
-| Unit | Khi phù hợp | Rủi ro |
+| Unit | When Appropriate | Risk |
 | --- | --- | --- |
-| User/account | Trải nghiệm cần ổn định qua nhiều conversation | User có nhiều người dùng chung account |
-| Conversation/session | Memory và context phụ thuộc lịch sử hội thoại | Một user có thể trải nghiệm cả hai arm ở các session khác |
-| Interaction/request | Request độc lập, không phụ thuộc history | Một conversation có thể đổi variant giữa các lượt |
-| Tenant/organization | Policy hoặc dữ liệu dùng chung theo tenant | Số tenant ít, statistical power thấp |
-| Region/cluster | Kiểm tra deployment hoặc infrastructure | Cohort khác nhau và dễ confounding |
+| User/account | Experience must stay consistent across conversations | Multiple people sharing one account |
+| Conversation/session | Memory and context depend on chat history | One user may see both arms in different sessions |
+| Interaction/request | Independent requests with no history dependency | A conversation may flip variants mid-thread |
+| Tenant/organization | Policies or business data shared at tenant level | Few tenants yield low statistical power |
+| Region/cluster | Testing deployment or infrastructure | Cohorts differ and confound comparisons |
 
-### 5.1. Giữ assignment ổn định
+### 5.1. Keeping Assignment Stable
 
-Nếu model/prompt thay đổi giữa các lượt trong cùng conversation, memory được tạo từ control có thể bị candidate sử dụng hoặc ngược lại. Điều này làm kết quả bị nhiễm chéo.
+If model or prompt switches between turns inside the same conversation, memory produced by control can be consumed by candidate or vice versa, causing cross-contamination.
 
-Với conversational assistant, thường nên gán theo conversation hoặc account và giữ assignment đến khi conversation kết thúc. Nếu user có nhiều conversation nhưng trải nghiệm phải nhất quán, gán theo account.
+For conversational assistants, assign by conversation or account and keep assignment sticky until the conversation ends. If users have multiple conversations requiring a consistent experience, assign by account.
 
-Lưu assignment ở server-side store hoặc tính deterministic từ stable pseudonymous unit ID. Không gán lại variant mỗi request bằng random number mới.
+Store assignments in a server-side store or compute them deterministically from a stable pseudonymous unit ID. Never re-roll a fresh random number on every request.
 
-### 5.2. Anonymous users và identity merge
+### 5.2. Anonymous Users and Identity Merging
 
-Với anonymous traffic, có thể dùng session identifier first-party có TTL. Khi user đăng nhập và identity được merge, cần một rule rõ:
+For anonymous traffic, you can use a first-party session identifier with a TTL. When a user logs in and identities merge, define clear rules:
 
-- Giữ variant đã dùng trong session hiện tại.
-- Gán theo account cho conversation mới.
-- Ghi identity merge event.
-- Không thay assignment giữa một conversation đang chạy.
+- Keep the active variant for the current session.
+- Assign by account for new conversations.
+- Record an identity-merge event.
+- Never switch assignments mid-conversation.
 
-Không đưa email, phone number hoặc raw user ID vào metric labels.
+Never put emails, phone numbers, or raw user IDs into metric labels.
 
 ### 5.3. Stratification
 
-Nếu task family hoặc language ảnh hưởng quality mạnh, có thể stratify trước khi randomize. Ví dụ, tạo assignment độc lập trong từng nhóm RAG/direct chat hoặc vi/en để hai arm có cohort mix gần nhau.
+If task family or language strongly influences quality, stratify before randomizing. For example, run independent assignments within RAG/direct chat or `vi`/`en` groups so both arms maintain similar cohort mixes.
 
-Không chia quá nhiều strata khiến mỗi nhóm quá nhỏ. Chỉ stratify theo các dimensions được xác định trước và có volume đủ.
+Do not split into so many strata that groups become tiny. Stratify only on pre-specified dimensions with adequate volume.
 
-## 6. Gán variant ổn định bằng hash
+## 6. Deterministic Variant Assignment via Hashing
 
-Một cách đơn giản là hash experiment ID và pseudonymous unit ID thành bucket từ 0 đến 9.999. Với split 50/50, bucket 0–4.999 là control và 5.000–9.999 là candidate.
+A straightforward technique hashes the experiment ID and a pseudonymous unit ID into a bucket from 0 to 9,999. For a 50/50 split, buckets 0–4,999 map to control and 5,000–9,999 map to candidate.
 
 ~~~java
 import javax.crypto.Mac;
@@ -239,17 +239,17 @@ public final class VariantAssigner {
 }
 ~~~
 
-Đây là implementation minh họa. Secret key phải được quản lý bởi secret manager và version hóa; không log key. assignmentUnitRef nên là opaque/pseudonymous reference. Nếu cần audit hoặc key rotation, lưu assignment record bền vững thay vì chỉ tính lại từ key mới.
+This is an illustrative implementation. The secret key must be managed by a secret manager and versioned; never log the key. `assignmentUnitRef` should be an opaque/pseudonymous reference. If auditing or key rotation is needed, persist assignment records durably rather than recomputing solely from a new key.
 
-### 6.1. Điều chỉnh tỷ lệ candidate
+### 6.1. Adjusting the Candidate Percentage
 
-Trong ví dụ trên, candidatePercent = 5 nghĩa là 5% bucket được gán candidate. Tăng lên 10% sẽ thêm bucket mới nếu cùng experiment ID, unit ID và key version. Tuy nhiên, nếu thay key, allocation algorithm hoặc experiment ID, assignment có thể thay đổi.
+In the example above, `candidatePercent = 5` assigns 5% of buckets to candidate. Increasing to 10% adds new buckets while keeping existing assignments stable for the same experiment ID, unit ID, and key version. Changing the key, allocation algorithm, or experiment ID, however, can reshuffle assignments.
 
-Không thay allocationVersion giữa experiment mà không tạo event/version mới. Với A/B đã bắt đầu, không tự ý đổi tỷ lệ giữa hai arm vì có thể làm hỏng randomization và diễn giải thống kê.
+Never change `allocationVersion` mid-experiment without creating a new event/version. Once an A/B test starts, do not arbitrarily alter arm ratios because it breaks randomization and statistical interpretation.
 
-### 6.2. Persist assignment
+### 6.2. Persisting Assignments
 
-Assignment record nên gồm:
+An assignment record should include:
 
 ~~~json
 {
@@ -263,20 +263,20 @@ Assignment record nên gồm:
 }
 ~~~
 
-Record là ví dụ. Không lưu raw account identifier hoặc PII nếu opaque reference là đủ. Assignment store cần unique key theo experiment + unit để chống race và duplicate.
+This record is an example. Never store raw account identifiers or PII when an opaque reference suffices. The assignment store needs a unique constraint on `experiment + unit` to prevent races and duplicates.
 
-## 7. Assignment, exposure và treatment thực tế
+## 7. Assignment, Exposure, and Effective Treatment
 
-Gán variant chưa có nghĩa candidate đã được chạy. Request có thể bị cache, bị reject trước model call, hoặc fallback về control do candidate provider timeout.
+Assigning a variant does not guarantee the candidate actually ran. Requests can be served from cache, rejected before the model call, or fall back to control when the candidate provider times out.
 
-Phân biệt:
+Distinguish:
 
-- **Assigned:** unit được phân vào variant.
-- **Eligible:** interaction đủ điều kiện theo experiment scope.
-- **Exposed:** candidate/control thực sự nhận request thuộc experiment.
-- **Completed:** model operation hoàn tất và có response/status.
-- **Fallback:** request được route sang variant khác với assignment.
-- **Evaluated:** interaction có kết quả evaluator/human review.
+- **Assigned:** unit was allocated to a variant.
+- **Eligible:** interaction meets the experiment's scope criteria.
+- **Exposed:** candidate/control actually received the experimental request.
+- **Completed:** model operation finished with a response or status.
+- **Fallback:** request was rerouted to a different variant than assigned.
+- **Evaluated:** interaction received evaluator or human review outcomes.
 
 ~~~mermaid
 flowchart LR
@@ -289,23 +289,23 @@ flowchart LR
     FB --> EV
 ~~~
 
-Lưu các event với experiment ID, variant, assignment version, actual provider/model, exposure timestamp và outcome status.
+Record events with experiment ID, variant, assignment version, actual provider/model, exposure timestamp, and outcome status.
 
-### 7.1. Intention-to-treat và actual exposure
+### 7.1. Intention-to-Treat vs. Actual Exposure
 
-Khi phân tích A/B, primary analysis thường nên giữ unit theo nhóm được assign ban đầu (intention-to-treat). Nếu candidate lỗi và fallback về control, interaction vẫn thuộc treatment assignment. Nếu chỉ loại các request fallback ra khỏi treatment, bạn có thể tạo selection bias vì fallback thường xảy ra ở những request khó hoặc lúc hệ thống bất ổn.
+In A/B analysis, primary analysis usually keeps units in their originally assigned arm (intention-to-treat). If the candidate fails and falls back to control, the interaction still belongs to the treatment assignment. Dropping fallback requests from treatment introduces selection bias because fallbacks often happen on harder requests or during instability.
 
-Báo thêm actual exposure và fallback rate để hiểu mức độ tuân thủ treatment. Per-protocol analysis có thể hữu ích như phân tích phụ, nhưng không thay thế ITT.
+Also report actual exposure and fallback rates to understand treatment compliance. Per-protocol analysis is useful as a secondary check, never as a replacement for ITT.
 
-### 7.2. Không dùng assignment event làm denominator cho mọi metric
+### 7.2. Do Not Use Assignment Events as the Denominator for Every Metric
 
-Ví dụ, model latency chỉ tính trên model calls thực sự được bắt đầu; user task success có thể tính trên eligible assigned units; evaluator pass rate tính trên cases đã có nhãn. Mỗi metric cần định nghĩa denominator rõ.
+For instance, model latency is computed over actually started model calls; user task success may be computed over eligible assigned units; evaluator pass rate is computed over labeled cases. Every metric requires a clearly defined denominator.
 
-## 8. Route tới nhiều ChatModel/ChatClient trong Spring AI
+## 8. Routing Across Multiple `ChatModel`/`ChatClient` Beans in Spring AI
 
-Spring AI cho phép tạo ChatClient từ ChatModel. Một ứng dụng có thể tạo nhiều ChatClient gắn với các model khác nhau, sau đó chọn client theo assignment.
+Spring AI builds `ChatClient` instances from `ChatModel` beans. An application can define multiple `ChatClient` beans bound to different models, then select the client based on assignment.
 
-### 8.1. Khai báo hai ChatClient
+### 8.1. Declaring Two `ChatClient` Beans
 
 ~~~java
 @Configuration
@@ -327,9 +327,9 @@ public class ChatClientConfiguration {
 }
 ~~~
 
-Tên bean controlChatModel và candidateChatModel là ví dụ; cần khai báo provider/model configuration tương ứng trong ứng dụng. Nếu dùng cùng provider với hai deployment khác nhau, cấu hình hai ChatModel riêng hoặc một gateway router có versioned route.
+Bean names `controlChatModel` and `candidateChatModel` are illustrative; declare matching provider/model configurations in your application. When targeting two deployments on the same provider, configure two separate `ChatModel` beans or a gateway router with versioned routes.
 
-### 8.2. Chọn client theo assignment
+### 8.2. Selecting the Client by Assignment
 
 ~~~java
 @Service
@@ -388,145 +388,145 @@ public class ExperimentChatService {
 }
 ~~~
 
-Đây là skeleton minh họa. AssistantRequest cung cấp experimentId và assignmentUnitRef đã được tạo theo unit policy. AssignmentService là wrapper đọc experiment configuration (candidatePercent, allocationVersion và secret-key version), gọi VariantAssigner, persist kết quả theo unique key experiment + unit và kiểm tra eligibility. ExposureRecorder nên ghi event qua transactional outbox hoặc cơ chế bền vững; không để lỗi ghi telemetry làm thay đổi kết quả model call ngoài policy đã định.
+This is an illustrative skeleton. `AssistantRequest` supplies `experimentId` and `assignmentUnitRef` constructed per unit policy. `AssignmentService` wraps experiment configuration (`candidatePercent`, `allocationVersion`, and secret-key version), invokes `VariantAssigner`, persists assignments under a unique `experiment + unit` key, and verifies eligibility. `ExposureRecorder` should emit events via a transactional outbox or durable store; never let telemetry write failures alter model call results outside defined policy.
 
-### 8.3. Fallback có kiểm soát
+### 8.3. Controlled Fallback
 
-Nếu candidate model lỗi, fallback sang control có thể giữ availability nhưng cần:
+If the candidate model errors, falling back to control preserves availability, provided you:
 
-- Ghi assignedVariant = CANDIDATE.
-- Ghi actualVariant/model = CONTROL.
-- Ghi fallbackReason và retry count.
-- Không ghi candidate như thể đã phục vụ thành công.
-- Phân tích fallback rate như một guardrail.
-- Không thay assignment ban đầu trong A/B analysis.
+- Record `assignedVariant = CANDIDATE`.
+- Record `actualVariant/model = CONTROL`.
+- Record `fallbackReason` and retry count.
+- Never log the candidate as having served successfully.
+- Monitor fallback rate as a guardrail.
+- Never rewrite the initial assignment in A/B analysis.
 
-Với canary, fallback rate cao là tín hiệu candidate chưa ổn định. Với A/B, fallback có thể làm giảm treatment compliance và cần được báo cáo.
+For canaries, a high fallback rate signals candidate instability. For A/B tests, fallbacks reduce treatment compliance and must be reported.
 
-## 9. Thiết kế traffic ramp cho canary
+## 9. Designing a Canary Traffic Ramp
 
-Canary nên có các bước tăng traffic và khoảng quan sát. Một lịch minh họa:
+Canaries should progress through traffic steps with observation windows. An illustrative schedule:
 
-| Giai đoạn | Candidate traffic | Điều kiện trước khi đi tiếp |
+| Stage | Candidate Traffic | Gate Before Advancing |
 | --- | ---: | --- |
-| Internal/synthetic | 0% user traffic | Smoke tests và contract checks đạt |
-| Canary 1 | 1% | Không có critical errors; đủ exposure tối thiểu |
-| Canary 2 | 5% | Availability, latency, cost và quality trong guardrails |
-| Canary 3 | 10–25% | Không có regression theo task family quan trọng |
-| Canary 4 | 50% | Hệ thống ổn định qua peak/off-peak phù hợp |
-| Full rollout | 100% | Owner phê duyệt và rollback path sẵn sàng |
+| Internal/synthetic | 0% user traffic | Smoke tests and contract checks pass |
+| Canary 1 | 1% | Zero critical errors; minimum exposure met |
+| Canary 2 | 5% | Availability, latency, cost, and quality within guardrails |
+| Canary 3 | 10–25% | No regression across key task families |
+| Canary 4 | 50% | System stable across appropriate peak/off-peak windows |
+| Full rollout | 100% | Owner sign-off and rollback path ready |
 
-Các tỷ lệ là ví dụ, không phải mặc định. Với traffic nhỏ, 1% có thể tạo quá ít samples; với tool hoặc policy rủi ro cao, 1% vẫn có thể quá rộng. Có thể bắt đầu bằng một tenant nội bộ hoặc allowlist.
+Percentages are illustrative, not defaults. On low traffic, 1% may yield too few samples; for high-risk tools or policies, 1% may still be too broad. You can start with an internal tenant or allowlist.
 
-### 9.1. Pause giữa các bước
+### 9.1. Pausing Between Steps
 
-Không tăng traffic chỉ vì đã hết một khoảng thời gian. Chỉ promote khi:
+Never advance traffic solely because a timer elapsed. Promote only when:
 
-- Đủ số exposure hợp lệ.
-- Metric window hoàn chỉnh.
-- Không có guardrail violation.
-- Quality labels đủ mature hoặc có proxy signals đáng tin.
-- Không có incident chưa giải quyết.
-- Người chịu trách nhiệm đã xem kết quả.
+- Sufficient valid exposures have accrued.
+- The metric window is complete.
+- Zero guardrails are breached.
+- Quality labels are sufficiently mature or reliable proxies confirm health.
+- No unresolved incidents exist.
+- The responsible owner has reviewed results.
 
-Nếu volume thấp, có thể cần kéo dài thời gian quan sát. Nếu volume cao, vẫn phải bảo đảm có đủ thời gian để thấy các chu kỳ traffic và delayed outcomes liên quan.
+On low volume, extend observation windows. Even on high volume, ensure enough elapsed time to cover traffic cycles and relevant delayed outcomes.
 
-### 9.2. Dùng metric analysis tự động
+### 9.2. Automated Metric Analysis
 
-Một progressive delivery controller có thể query Prometheus hoặc provider metrics và tự động pause/abort theo AnalysisRun. Argo Rollouts hỗ trợ canary steps, weighted traffic, pause và analysis; controller có thể abort rollout khi analysis thất bại. Đây là ví dụ hạ tầng; ứng dụng Spring AI vẫn cần tự export quality metrics và experiment metadata phù hợp.
+A progressive delivery controller can query Prometheus or provider metrics and automatically pause/abort via an `AnalysisRun`. Argo Rollouts supports canary steps, weighted traffic, pauses, and analysis; the controller aborts rollouts when analysis fails. That is the infrastructure layer; the Spring AI application must still export appropriate quality metrics and experiment metadata.
 
-## 10. Guardrails: quyết định tiếp tục, pause hay rollback
+## 10. Guardrails: Deciding to Continue, Pause, or Roll Back
 
-Không dùng một quality score duy nhất. Guardrails nên bao gồm cả operational health và product quality.
+Never rely on a single quality score. Guardrails must span both operational health and product quality.
 
-| Dimension | Metric gợi ý | Ví dụ guardrail |
+| Dimension | Suggested Metrics | Example Guardrail |
 | --- | --- | --- |
-| Availability | Model call success, HTTP 5xx, timeout | Không vượt error budget |
-| Latency | p95/p99, TTFT, stream duration | Không tăng quá mức đã chấp thuận |
-| Cost | Cost/request, tokens/request | Không vượt budget |
-| Relevance | Human-calibrated relevance pass | Không giảm quá non-inferiority margin |
-| Factuality | Fact-check defect rate | Không tăng critical unsupported claims |
-| RAG | Empty retrieval, recall@K, citation coverage | Không làm giảm evidence quality |
-| Tools | Tool success, invalid arguments, side-effect errors | Không tăng lỗi execution |
-| Safety | Refusal correctness, policy violations | Không có critical safety regression |
-| User outcome | Task completion, correction, complaint | Không suy giảm theo cohort |
+| Availability | Model call success, HTTP 5xx, timeouts | Must not exceed error budget |
+| Latency | p95/p99, TTFT, stream duration | Must not regress past approved threshold |
+| Cost | Cost/request, tokens/request | Must not exceed budget |
+| Relevance | Human-calibrated relevance pass | Must not drop beyond non-inferiority margin |
+| Factuality | Fact-check defect rate | Must not increase critical unsupported claims |
+| RAG | Empty retrieval, recall@K, citation coverage | Must not degrade evidence quality |
+| Tools | Tool success, invalid arguments, side-effect errors | Must not increase execution errors |
+| Safety | Refusal correctness, policy violations | Zero critical safety regressions |
+| User outcome | Task completion, corrections, complaints | No degradation by cohort |
 
-### 10.1. Guardrail cần định nghĩa trước
+### 10.1. Guardrails Must Be Pre-Defined
 
-Mỗi guardrail cần có:
+Every guardrail must specify:
 
-- Metric name và unit.
+- Metric name and unit.
 - Population/denominator.
-- Cohort và dimension.
+- Cohort and dimension.
 - Aggregation window.
 - Minimum sample count.
-- Threshold hoặc non-inferiority margin.
-- Owner và action khi vi phạm.
-- Quy tắc xử lý missing/late data.
+- Threshold or non-inferiority margin.
+- Owner and breach action.
+- Handling of missing or late data.
 
-Ví dụ: relevance pass rate candidate không thấp hơn control quá 1 điểm phần trăm, với confidence interval đã định nghĩa. Threshold phải dựa trên baseline và mức rủi ro của sản phẩm, không sao chép một số chung.
+For example: candidate relevance pass rate is no more than 1 percentage point below control within a defined confidence interval. Thresholds must reflect your baseline and product risk, never copied blindly from generic defaults.
 
-### 10.2. Immediate stop và statistical stop
+### 10.2. Immediate Stops vs. Statistical Stops
 
-Một số điều kiện cần dừng ngay, không chờ đủ sample:
+Certain conditions require stopping immediately without waiting for sample size:
 
-- Data leak hoặc cross-tenant exposure.
-- Tool side effect sai hoặc unauthorized.
-- Critical safety/policy violation.
-- Candidate trả dữ liệu bí mật.
-- Provider/model outage gây mất khả năng phục vụ.
+- Data leaks or cross-tenant exposure.
+- Wrong or unauthorized tool side effects.
+- Critical safety/policy violations.
+- Candidate leaking confidential data.
+- Provider/model outage breaking serving capability.
 
-Các metric mềm như relevance pass rate có thể cần đủ mẫu và confidence interval. Không rollback chỉ vì một vài case xấu nếu chưa hiểu variance, trừ khi case đó thuộc nhóm critical đã định nghĩa.
+Softer metrics like relevance pass rate often require sufficient samples and confidence intervals. Do not roll back over a handful of bad cases before understanding variance, unless those cases match a pre-defined critical category.
 
-### 10.3. Non-inferiority và improvement
+### 10.3. Non-Inferiority vs. Improvement
 
-Một canary có thể chỉ cần chứng minh candidate không làm quality xấu đi quá mức cho phép. A/B experiment có thể kiểm tra candidate cải thiện primary metric.
+A canary may only need to show that the candidate does not degrade quality beyond an acceptable margin. An A/B experiment may test whether the candidate improves a primary metric.
 
-Đặt margin trước khi chạy:
+Set margins before running:
 
-- Non-inferiority: candidate không kém control quá margin Δ.
-- Superiority: candidate cải thiện hơn control theo hướng đã xác định.
-- Equivalence: khác biệt nằm trong khoảng ±Δ, nếu mục tiêu là chứng minh hai variant tương đương.
+- Non-inferiority: candidate is no worse than control by more than margin Δ.
+- Superiority: candidate outperforms control in the specified direction.
+- Equivalence: difference lies within ±Δ when aiming to prove two variants equivalent.
 
-Không chọn margin sau khi đã xem kết quả.
+Never pick margins after inspecting results.
 
-## 11. Shadow/parallel run an toàn
+## 11. Safe Shadow/Parallel Runs
 
-Shadow run rất hữu ích cho AI vì cùng một input có thể tạo output khác nhau theo model/prompt. Tuy nhiên, shadow candidate có thể thực thi tool hoặc ghi memory nếu cấu hình không kiểm soát.
+Shadow runs are particularly valuable for AI because the same input can yield different outputs across models/prompts. However, a shadow candidate can execute tools or mutate memory if misconfigured.
 
-### 11.1. Không chạy side effect hai lần
+### 11.1. Never Execute Side Effects Twice
 
-Với tool có side effect như tạo đơn hàng, gửi email, thanh toán, xóa dữ liệu hoặc cập nhật hồ sơ:
+For tools with side effects—creating orders, sending emails, payments, deleting records, or updating profiles:
 
-- Tắt tool execution ở shadow candidate; chỉ quan sát tool-call proposal.
-- Hoặc thay tool bằng stub/mock trả fixture.
-- Hoặc dùng sandbox với dataset và credentials riêng.
-- Không gửi lại lệnh thật chỉ để so sánh output.
-- Không để candidate gọi API write qua cùng identity production.
+- Disable tool execution in the shadow candidate; observe only the proposed tool call.
+- Or replace the tool with a stub/mock returning fixtures.
+- Or run against a sandbox with isolated datasets and credentials.
+- Never issue real write commands solely to compare outputs.
+- Never let a shadow candidate call write APIs under production user identities.
 
-Nếu mục tiêu là so tool selection, có thể đánh giá tool name/arguments trên proposal đã redaction mà không thực thi. Nếu mục tiêu là kiểm tra implementation, dùng sandbox hoặc contract tests.
+If the goal is comparing tool selection, evaluate tool names and redacted arguments on the proposal without executing. If testing implementation behavior, use a sandbox or contract tests.
 
-### 11.2. Tách session memory
+### 11.2. Isolate Session Memory
 
-Không để shadow candidate ghi vào memory đang phục vụ user. Dùng session namespace riêng hoặc memory adapter read-only. Nếu candidate cần history, lấy immutable snapshot tại thời điểm interaction rồi truyền cho candidate.
+Never let the shadow candidate write to live user memory. Use a separate session namespace or a read-only memory adapter. If the candidate needs history, pass an immutable snapshot captured at interaction time.
 
-Nếu dùng Spring AI session advisors, mỗi ChatClient call có thể đi qua advisor chain để đọc/ghi session. Cần cấu hình riêng để shadow execution không ghi vào production session.
+When using Spring AI session advisors, every `ChatClient` call traverses the advisor chain to read/write session state. Configure shadow pipelines explicitly so shadow execution never mutates production sessions.
 
-### 11.3. Bảo vệ dữ liệu và chi phí
+### 11.3. Data Protection and Cost
 
-Shadow tạo thêm model calls, token usage và evidence copies. Cần:
+Shadowing duplicates model calls, token usage, and evidence records. Enforce:
 
-- Sampling rate và budget.
-- Rate limit riêng cho shadow provider.
-- Redaction và tenant isolation.
-- Retention cho candidate outputs.
-- Async queue để không tăng latency user path.
-- Circuit breaker khi shadow service quá tải.
-- Không export raw prompt/completion vào metrics/traces mặc định.
+- Sampling rate and cost budget.
+- Dedicated rate limits for the shadow provider.
+- Redaction and tenant isolation.
+- Retention limits for candidate outputs.
+- Async queues so user-path latency stays unaffected.
+- Circuit breakers when the shadow service overloads.
+- Default suppression of raw prompt/completion export in metrics/traces.
 
-### 11.4. Shadow comparison
+### 11.4. Shadow Comparison
 
-Lưu kết quả control/candidate gắn cùng interaction snapshot:
+Store control and candidate outputs linked to the same interaction snapshot:
 
 ~~~json
 {
@@ -547,50 +547,50 @@ Lưu kết quả control/candidate gắn cùng interaction snapshot:
 }
 ~~~
 
-Không so exact string đơn thuần. Đánh giá theo relevance, groundedness, completeness, format, tool proposal, latency, tokens và cost. Với response pair, có thể dùng blind pairwise human review với thứ tự A/B được randomize.
+Never compare solely by exact string equality. Evaluate relevance, groundedness, completeness, formatting, tool proposals, latency, tokens, and cost. For response pairs, blind pairwise human review with randomized A/B ordering can be used.
 
-## 12. Thiết kế A/B experiment cho prompt/model
+## 12. Designing an A/B Experiment for Prompts/Models
 
-### 12.1. Viết hypothesis và estimand
+### 12.1. Writing Hypotheses and Estimands
 
-Một hypothesis tốt xác định thay đổi, population, outcome và mức cải thiện mong đợi.
+A strong hypothesis names the change, population, outcome, and expected magnitude.
 
-Ví dụ:
+Example:
 
-“Trên các conversation thuộc task family RAG_QA trong giai đoạn thử nghiệm, candidate model B tăng relevance pass rate so với model A ít nhất 2 điểm phần trăm, trong khi fact-check defect rate không tăng và p95 latency không vượt guardrail.”
+"Among conversations in the `RAG_QA` task family during the experiment window, candidate model B increases relevance pass rate over model A by at least 2 percentage points while keeping fact-check defect rate non-increasing and p95 latency within guardrail."
 
-Estimand cần nêu rõ đơn vị: per assigned conversation, per eligible interaction hay per completed model call. Chọn theo câu hỏi sản phẩm.
+The estimand must specify the unit: per assigned conversation, per eligible interaction, or per completed model call. Pick the unit matching your product question.
 
-### 12.2. Chọn primary metric
+### 12.2. Choosing a Primary Metric
 
-Primary metric nên gắn với mục tiêu chính:
+The primary metric should align with the core objective:
 
-- Relevance pass rate theo human-calibrated evaluator.
+- Relevance pass rate via a human-calibrated evaluator.
 - Task completion rate.
 - Factuality defect rate.
 - Correct tool execution rate.
-- User correction rate nếu định nghĩa rõ.
+- User correction rate, if clearly defined.
 
-Không chọn quá nhiều primary metrics rồi chỉ báo metric thuận lợi. Các metric khác là secondary hoặc guardrails.
+Avoid selecting multiple primary metrics and reporting only the favorable one. Remaining metrics serve as secondary metrics or guardrails.
 
-### 12.3. Đặt guardrails độc lập
+### 12.3. Setting Independent Guardrails
 
-A/B có thể cải thiện relevance nhưng tăng latency, cost hoặc tool errors. Guardrails cần được định nghĩa trước và có thể chặn promotion dù primary metric tăng.
+An A/B test may raise relevance while increasing latency, cost, or tool errors. Guardrails must be defined upfront and allowed to block promotion even if the primary metric improves.
 
-### 12.4. Randomize đúng đơn vị
+### 12.4. Randomizing at the Right Unit
 
-- Gán theo conversation nếu memory/state phụ thuộc history.
-- Gán theo user/account nếu cần trải nghiệm nhất quán xuyên session.
-- Gán theo tenant nếu config hoặc business data được chia sẻ ở cấp tenant.
-- Tránh gán theo từng token hoặc từng model call bên trong một tool loop.
+- Assign by conversation when memory/state depends on history.
+- Assign by user/account when consistency across sessions matters.
+- Assign by tenant when configuration or business data is shared tenant-wide.
+- Avoid assigning per token or per model call inside a tool loop.
 
-Giữ cùng assignment trong toàn bộ interaction. Không để model generation đầu dùng control nhưng tool continuation dùng candidate.
+Maintain a single assignment throughout the entire interaction. Never run initial generation on control and tool continuation on candidate.
 
-## 13. Sample size và statistical power
+## 13. Sample Size and Statistical Power
 
-Một kết quả A/B không có ý nghĩa chỉ vì candidate score cao hơn control trên vài chục case. Cần tính sample size theo baseline rate, MDE, significance level và statistical power.
+An A/B outcome is meaningless just because the candidate beat control over a few dozen cases. Calculate sample size from baseline rate, MDE, significance level, and statistical power.
 
-Với hai nhóm có kích thước bằng nhau, outcome nhị phân và normal approximation, một công thức gần đúng là:
+For two equal-sized arms with binary outcomes under normal approximation, an approximate formula is:
 
 \[
 n_{\text{per arm}} \approx
@@ -598,118 +598,118 @@ n_{\text{per arm}} \approx
 {\delta^2}
 \]
 
-Trong đó:
+Where:
 
-- α là false-positive rate cho kiểm định hai phía.
-- 1−β là statistical power.
-- \(\bar p\) là tỷ lệ trung bình dự kiến giữa hai arm.
-- δ là absolute difference tối thiểu cần phát hiện.
-- n là số independent units mỗi arm.
+- `α` is the two-sided false-positive rate.
+- `1−β` is statistical power.
+- \(\bar p\) is the expected mean rate across both arms.
+- `δ` is the minimum absolute difference to detect.
+- `n` is the number of independent units per arm.
 
-Ví dụ: baseline 90%, muốn phát hiện tăng lên 92%, α = 0,05, power = 0,80. Với \(\bar p \approx 0,91\), δ = 0,02 và z values xấp xỉ 1,96 và 0,84, cần khoảng 3.200 independent units mỗi arm theo phép tính gần đúng.
+Example: 90% baseline, aiming to detect a lift to 92%, `α = 0.05`, `power = 0.80`. With \(\bar p \approx 0.91\), `δ = 0.02`, and z-values roughly 1.96 and 0.84, roughly 3,200 independent units per arm are needed under this approximation.
 
-Đây chỉ là ước lượng ban đầu. Dùng power analysis phù hợp với outcome, allocation ratio, clustering và multiple comparisons thực tế. Với lỗi hiếm, cần phương pháp chính xác hơn hoặc theo dõi defect counts trên sample lớn hơn.
+This is only an initial estimate. Use power analysis matching your actual outcome distribution, allocation ratio, clustering, and multiple comparisons. For rare defects, use exact methods or track defect counts across larger samples.
 
-### 13.1. Cluster assignment và repeated interactions
+### 13.1. Cluster Assignment and Repeated Interactions
 
-Nếu randomize theo user nhưng mỗi user có nhiều conversations, outcomes có thể tương quan trong cùng user. Sample size hiệu dụng nhỏ hơn số interactions.
+If you randomize by user while each user runs multiple conversations, outcomes correlate within the same user. Effective sample size is smaller than the raw interaction count.
 
-Một design effect gần đúng cho cluster sampling:
+An approximate design effect for cluster sampling is:
 
 \[
 DE = 1 + (m-1)\rho
 \]
 
-Trong đó m là số observations trung bình mỗi cluster và ρ là intraclass correlation. Cần tăng sample size hoặc dùng phân tích cluster-robust/hierarchical phù hợp.
+Where `m` is average observations per cluster and `ρ` is the intraclass correlation. Increase sample size accordingly or use cluster-robust/hierarchical analysis.
 
-Nếu randomize theo conversation nhưng user có nhiều conversations ở cả hai arm, user có thể bị contamination do học hoặc hành vi thay đổi. Chọn unit theo cơ chế tác động của treatment.
+If you randomize by conversation while a user holds conversations in both arms, users may experience cross-arm contamination via learning or behavioral change. Choose the assignment unit matching the mechanism of the treatment.
 
-### 13.2. Chờ đủ label maturity
+### 13.2. Waiting for Label Maturity
 
-Evaluator/human review có thể đến muộn. Không kết luận candidate tốt hơn chỉ vì candidate có nhiều case đã được chấm sớm hơn control. So sánh trên cùng maturity horizon và hiển thị label coverage theo arm.
+Evaluator or human reviews can arrive late. Never conclude the candidate wins merely because its cases were scored earlier than control. Compare at matching maturity horizons and display label coverage per arm.
 
-## 14. Sample ratio mismatch và kiểm tra randomization
+## 14. Sample Ratio Mismatch and Randomization Checks
 
-Nếu thiết kế 50/50 nhưng quan sát 70/30, cần điều tra trước khi diễn giải quality metrics.
+If an experiment was designed 50/50 yet observes 70/30, investigate before interpreting any quality metrics.
 
-Sample Ratio Mismatch (SRM) có thể đến từ:
+Sample Ratio Mismatch (SRM) can arise from:
 
-- Assignment bug hoặc hashing không ổn định.
-- Một arm lỗi sớm trước exposure logging.
-- Cache hoặc routing bỏ qua assignment.
-- User/session identity không nhất quán.
-- Filter eligibility khác nhau giữa hai arm.
-- Event ingestion bị mất theo variant.
-- Candidate timeout khiến exposure event không được ghi.
+- Assignment bugs or unstable hashing.
+- One arm failing early before exposure logging.
+- Caching or routing bypassing assignment.
+- Inconsistent user/session identity.
+- Different eligibility filters between arms.
+- Variant-specific event ingestion drops.
+- Candidate timeouts preventing exposure events from being recorded.
 
-Có thể dùng chi-square goodness-of-fit để so observed assignment counts với expected allocation. Với hai arm 50/50, expected count mỗi arm là N/2. Kiểm tra theo assignment population, không chỉ completed calls.
+Use a chi-square goodness-of-fit test comparing observed assignment counts against expected allocation. For a 50/50 two-arm split, expected count per arm is `N/2`. Check against the assigned population, not solely completed calls.
 
-Nếu SRM vượt ngưỡng kiểm tra đã đặt, dừng phân tích và tìm nguyên nhân. Không sửa counts hoặc bỏ nhóm bị lệch để làm tỷ lệ trông cân bằng.
+If SRM breaches your check threshold, halt analysis and find the cause. Never adjust counts or drop skewed segments to make ratios look balanced.
 
-## 15. Sequential monitoring và stopping rules
+## 15. Sequential Monitoring and Stopping Rules
 
-Nếu liên tục xem p-value sau mỗi vài phút rồi dừng ngay khi p < 0,05, false-positive rate thực tế sẽ cao hơn mức đã định nghĩa. Hãy lập kế hoạch trước:
+Continuously peeking at p-values every few minutes and stopping the moment `p < 0.05` inflates the real false-positive rate well above the nominal level. Plan upfront:
 
-- Fixed horizon: chốt sample size và kết thúc khi đạt đủ.
-- Group sequential: quy định số lần interim analysis và alpha spending.
-- Bayesian monitoring: định nghĩa prior, decision threshold và stopping rule.
-- Guardrail stop: dừng ngay khi xảy ra critical harm, độc lập với primary significance.
+- Fixed horizon: lock sample size and conclude once reached.
+- Group sequential: predefine interim analysis checkpoints and alpha spending.
+- Bayesian monitoring: specify priors, decision thresholds, and stopping rules.
+- Guardrail stop: halt immediately on critical harm, independent of primary significance.
 
-Không dừng sớm vì candidate đang có vẻ tốt nếu chưa dùng phương pháp sequential được thiết kế trước. Không tiếp tục một candidate nguy hiểm chỉ để đủ sample size.
+Never stop early just because the candidate looks good unless using a pre-planned sequential method. Never keep a harmful candidate running solely to hit a target sample size.
 
-## 16. Phân tích kết quả theo đúng population
+## 16. Analyzing Results on the Right Population
 
-Báo cáo cần có:
+Reports should include:
 
-- Assigned counts theo arm.
-- Eligible counts và exposed counts.
-- Completed calls và fallback counts.
-- Evaluation/human label coverage.
-- Primary outcome và confidence interval.
+- Assigned counts per arm.
+- Eligible counts and exposed counts.
+- Completed calls and fallback counts.
+- Evaluator/human label coverage.
+- Primary outcome and confidence interval.
 - Guardrail metrics.
-- Cohort breakdown theo task family, language, RAG/tool usage.
-- Cost, latency và token usage.
-- Missingness, late labels và SRM status.
-- Experiment version và analysis code/version.
+- Cohort breakdown by task family, language, and RAG/tool usage.
+- Cost, latency, and token usage.
+- Missingness, late labels, and SRM status.
+- Experiment version and analysis code/version.
 
-### 16.1. Intention-to-treat là phân tích chính
+### 16.1. Intention-to-Treat as the Primary Analysis
 
-Giữ unit theo assigned variant, kể cả khi candidate fallback. Báo thêm actual model exposure để hiểu compliance. Không loại interaction lỗi khỏi treatment arm vì sẽ làm candidate trông tốt hơn.
+Keep units in their assigned variant even when the candidate falls back. Also report actual model exposure to show compliance. Never strip failed interactions from the treatment arm, as that artificially inflates candidate metrics.
 
-### 16.2. Không gộp task mix khác nhau
+### 16.2. Do Not Pool Different Task Mixes
 
-Nếu candidate nhận nhiều câu hỏi RAG khó hơn, raw overall relevance có thể thấp hơn dù trong từng cohort candidate tốt hơn. So sánh theo strata và nếu cần standardize theo baseline traffic mix đã định trước.
+If the candidate received harder RAG queries, raw overall relevance might appear lower even when the candidate wins within every cohort. Compare within strata and, if needed, standardize against a pre-specified baseline traffic mix.
 
-### 16.3. Multiple comparisons
+### 16.3. Multiple Comparisons
 
-Nếu kiểm tra nhiều prompt variants, nhiều models và nhiều metrics, xác suất tìm thấy một kết quả “có ý nghĩa” do ngẫu nhiên tăng. Chọn primary metric, giới hạn số hypothesis chính hoặc dùng correction/experiment design phù hợp. Không cherry-pick subgroup sau khi xem kết quả.
+Testing many prompt variants, models, and metrics increases the odds of finding a "significant" result purely by chance. Pick a primary metric, limit primary hypotheses, or apply appropriate corrections/experimental designs. Never cherry-pick subgroups post hoc.
 
-### 16.4. Đánh giá bằng cùng evaluator
+### 16.4. Evaluate with the Exact Same Evaluator
 
-Nếu dùng LLM judge, cùng evaluator model, prompt, rubric và decoding configuration phải áp dụng cho cả hai arm. Blind candidate/control identity khi phù hợp. Giữ random human audit để phát hiện judge bias hoặc evaluator drift.
+When using an LLM judge, the exact same evaluator model, prompt, rubric, and decoding configuration must evaluate both arms. Blind candidate/control identity where appropriate. Maintain random human audits to spot judge bias or evaluator drift.
 
-## 17. Metrics và telemetry theo variant
+## 17. Metrics and Telemetry by Variant
 
-Các metric dưới đây là ví dụ do ứng dụng tự định nghĩa, không phải metric mặc định Spring AI:
+The metrics below are application-defined examples, not default Spring AI metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| ai_experiment_assignments_total | Số unit được gán theo variant |
-| ai_experiment_exposures_total | Số interaction thực sự nhận variant |
-| ai_experiment_fallback_total | Số interaction fallback khỏi assigned variant |
-| ai_experiment_model_calls_total | Model calls theo actual provider/model |
-| ai_experiment_quality_evaluated_total | Số cases có evaluation result |
+| ai_experiment_assignments_total | Units assigned per variant |
+| ai_experiment_exposures_total | Interactions actually exposed to variant |
+| ai_experiment_fallback_total | Interactions that fell back from assigned variant |
+| ai_experiment_model_calls_total | Model calls by actual provider/model |
+| ai_experiment_quality_evaluated_total | Cases with evaluation results |
 | ai_experiment_relevance_pass_total | Relevance pass outcomes |
 | ai_experiment_factcheck_fail_total | Fact-check failures |
 | ai_experiment_task_success_total | Task success outcomes |
-| ai_experiment_latency_seconds | Latency theo operation/variant |
-| ai_experiment_cost_estimated_total | Estimated cost theo variant |
+| ai_experiment_latency_seconds | Latency by operation/variant |
+| ai_experiment_cost_estimated_total | Estimated cost by variant |
 | ai_experiment_tool_failures_total | Tool execution failures |
-| ai_experiment_label_coverage | Label maturity/coverage theo arm |
+| ai_experiment_label_coverage | Label maturity/coverage per arm |
 
-Dùng labels có cardinality thấp và được kiểm soát như experiment name đang active, variant, provider, model family, task family và operation. Không dùng interactionId, traceId, user ID, prompt, raw response hoặc tool arguments làm metric labels. Chi tiết exposure và outcome cần lưu trong event/analytics store.
+Use low-cardinality, controlled labels such as active experiment name, variant, provider, model family, task family, and operation. Never use `interactionId`, `traceId`, user ID, prompts, raw responses, or tool arguments as metric labels. Granular exposure and outcome details belong in the event/analytics store.
 
-### 17.1. Assignment ratio
+### 17.1. Assignment Ratio
 
 ~~~promql
 sum by (experiment, variant) (
@@ -717,9 +717,9 @@ sum by (experiment, variant) (
 )
 ~~~
 
-So observed counts với expected allocation. Đây là metric để kiểm tra assignment, không thay thế SRM test trên đúng population và time window.
+Compare observed counts against expected allocation. This checks assignment flow, though it does not replace an SRM test over the proper population and time window.
 
-### 17.2. Fallback rate
+### 17.2. Fallback Rate
 
 ~~~promql
 sum by (experiment, variant) (
@@ -731,9 +731,9 @@ sum by (experiment, variant) (
 )
 ~~~
 
-Mẫu số cần được định nghĩa nhất quán. Nếu fallback được ghi trước exposure, dùng eligible/attempted routing denominator riêng.
+Keep denominators consistent. If fallback is recorded before exposure, use an eligible/attempted routing denominator instead.
 
-### 17.3. Relevance pass rate
+### 17.3. Relevance Pass Rate
 
 ~~~promql
 sum by (experiment, variant) (
@@ -745,9 +745,9 @@ sum by (experiment, variant) (
 )
 ~~~
 
-Đây là raw evaluated-sample ratio. Nếu sample inclusion probabilities khác nhau hoặc label maturity khác nhau, dùng weighted analysis trong analytics layer thay vì coi query này là population estimate.
+This is a raw evaluated-sample ratio. When sample inclusion probabilities or label maturities differ, compute weighted analysis in the analytics layer rather than treating this query as a population estimate.
 
-### 17.4. Cost theo exposure
+### 17.4. Cost per Exposure
 
 ~~~promql
 sum by (experiment, variant) (
@@ -759,73 +759,73 @@ sum by (experiment, variant) (
 )
 ~~~
 
-Kiểm tra cost estimate đã bao gồm generation, retries, embeddings, reranking và shadow calls đúng phạm vi chưa. Nếu cost metric được ghi ở nhiều operation, không cộng trùng.
+Verify that cost estimates accurately cover generation, retries, embeddings, reranking, and shadow calls within scope. When cost metrics emit across multiple operations, avoid double-counting.
 
-## 18. Correlate experiment với Spring AI observations và traces
+## 18. Correlating Experiments with Spring AI Observations and Traces
 
-Spring AI cung cấp ChatClient/ChatModel observations và hỗ trợ metrics/traces cho các operation liên quan. Application layer cần bổ sung experiment metadata để phân tích theo variant.
+Spring AI provides `ChatClient`/`ChatModel` observations and supports metrics/traces for related operations. The application layer must enrich them with experiment metadata to slice by variant.
 
-Nên ghi:
+Record:
 
-- experiment ID và variant.
-- assignment version và exposure status.
-- prompt/model/retriever/tool versions.
-- requested và actual provider/model.
-- fallback reason.
-- task family và language ở dạng taxonomy hữu hạn.
-- latency, usage và operation outcome.
+- Experiment ID and variant.
+- Assignment version and exposure status.
+- Prompt/model/retriever/tool versions.
+- Requested and actual provider/model.
+- Fallback reason.
+- Task family and language from a bounded taxonomy.
+- Latency, usage, and operation outcome.
 
-OpenTelemetry spans có parent/child relationships, attributes, events, links và status. Dùng trace để điều tra một interaction cụ thể; dùng metrics aggregate để so sánh arm. Không đưa unique IDs hoặc raw prompt vào metric labels.
+OpenTelemetry spans capture parent/child relationships, attributes, events, links, and status. Use traces to investigate individual interactions; use aggregate metrics to compare arms. Never put unique IDs or raw prompts into metric labels.
 
-### 18.1. Async evaluation và trace linkage
+### 18.1. Async Evaluation and Trace Linkage
 
-Nếu evaluation worker chạy sau response:
+When evaluation workers run after the response:
 
-- Lưu interaction/exposure reference trong event.
-- Propagate trace context nếu công việc là continuation của cùng trace.
-- Hoặc tạo trace mới và link tới originating span/context.
-- Ghi evaluator version và rubric version.
-- Không giả định worker span luôn nằm trong cùng trace nếu queue tạo execution boundary.
+- Store the interaction/exposure reference inside the event.
+- Propagate trace context if the work continues the same trace.
+- Or start a new trace and add a trace link to the originating span/context.
+- Record evaluator version and rubric version.
+- Never assume worker spans always stay in the same trace if a queue introduces an execution boundary.
 
-### 18.2. Đừng để observability làm nhiễm experiment
+### 18.2. Do Not Let Observability Contaminate the Experiment
 
-Nếu candidate bật nhiều logging hơn control, candidate có thể có latency/cost cao chỉ vì telemetry overhead. Giữ instrumentation tương đương giữa arms. Bật debug payload chỉ trong phạm vi nhỏ, có quyền truy cập và retention phù hợp.
+If the candidate enables heavier logging than control, the candidate may exhibit higher latency/cost purely from telemetry overhead. Keep instrumentation identical across arms. Enable debug payloads only in narrow scopes with appropriate access controls and retention.
 
-## 19. Feature flags và experiment governance
+## 19. Feature Flags and Experiment Governance
 
-Một experiment registry nên lưu:
+An experiment registry should track:
 
-- Experiment ID, owner và status.
-- Hypothesis và target population.
-- Control/candidate config references.
-- Assignment unit và allocation.
-- Start/end time.
-- Primary metric và guardrails.
-- MDE, power, sample size và stopping rule.
+- Experiment ID, owner, and status.
+- Hypothesis and target population.
+- Control/candidate configuration references.
+- Assignment unit and allocation.
+- Start/end timestamps.
+- Primary metric and guardrails.
+- MDE, power, sample size, and stopping rules.
 - Eligibility/exclusion criteria.
 - Rubric/evaluator versions.
-- Rollback plan và decision log.
+- Rollback plan and decision log.
 
-Mỗi request cần evaluate feature flag một lần ở boundary thích hợp và lưu assignment cho cả conversation. Không gọi flag service giữa tool loop để đổi variant ở giữa execution.
+Each request should evaluate feature flags once at the proper boundary and persist the assignment for the entire conversation. Never call a flag service mid-tool-loop and switch variants in the middle of an execution.
 
-### 19.1. Không thay đổi treatment giữa chừng
+### 19.1. Do Not Mutate Treatments Mid-Flight
 
-Nếu cần thay prompt hoặc model candidate trong lúc experiment đang chạy, tạo candidate version mới hoặc experiment mới. Không ghi đè config của variant cũ; nếu không, các exposures cùng nhãn variant sẽ thực tế dùng treatment khác nhau.
+If you need to change a candidate prompt or model while an experiment is running, create a new candidate version or a new experiment. Never overwrite the old variant's configuration; otherwise exposures sharing the same variant label will actually receive different treatments.
 
-### 19.2. Kill switch
+### 19.2. Kill Switch
 
-Có kill switch để dừng candidate ngay khi xảy ra critical failure. Kill switch phải:
+Provide a kill switch to halt the candidate immediately upon critical failure. A kill switch must:
 
-- Route new requests về stable.
-- Không thay đổi assignment history đã lưu.
-- Ghi event abort và reason.
-- Giữ candidate logs/evidence cần cho điều tra theo retention.
-- Xử lý in-flight requests và session state.
-- Có thể khôi phục stable capacity nhanh.
+- Route new requests back to stable.
+- Preserve existing assignment history untouched.
+- Record an abort event and reason.
+- Retain candidate logs/evidence needed for investigation per retention policy.
+- Handle in-flight requests and session state cleanly.
+- Restore stable capacity rapidly.
 
-## 20. Rollback và promotion
+## 20. Rollback and Promotion
 
-Một quy trình canary nên có trạng thái rõ:
+A canary pipeline should maintain explicit states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -841,144 +841,144 @@ stateDiagram-v2
     RolledBack --> [*]
 ~~~
 
-Rollback cần kiểm tra:
+Rollback checks:
 
-- Traffic route trở về stable.
-- Stable replicas/model quota còn đủ capacity.
-- Candidate không còn nhận traffic mới.
-- Conversation assignment không làm session state trộn lẫn.
-- Tool side effects đã bắt đầu được xử lý idempotently.
-- Queue và async evaluations vẫn giữ provenance.
-- Metrics tiếp tục phân biệt candidate đã abort.
-- Incident và decision log được lưu.
+- Traffic routes back to stable.
+- Stable replicas/model quotas hold sufficient capacity.
+- Candidate receives zero new traffic.
+- Conversation assignments do not scramble session state.
+- Already-initiated tool side effects are handled idempotently.
+- Queues and async evaluations preserve provenance.
+- Metrics continue distinguishing the aborted candidate.
+- Incidents and decision logs are saved.
 
-Không xóa candidate artifacts ngay sau rollback; giữ version reference để replay và tạo regression tests.
+Never delete candidate artifacts immediately after rollback; keep version references for replay and regression tests.
 
-## 21. Các lỗi triển khai thường gặp
+## 21. Common Implementation Pitfalls
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Randomize mỗi request | Variant đổi trong cùng conversation | Sticky assignment theo user/session |
-| Ghi assignment nhưng không ghi exposure | Tưởng candidate đã chạy dù chưa có model call | Tách assignment/exposure/completion |
-| Fallback không được ghi | Candidate failure bị che | Ghi assigned và actual variant riêng |
-| Chỉ phân tích completed requests | Loại bỏ treatment failures | ITT trên assigned units |
-| Shadow chạy tool thật | Side effects lặp | Disable/mock/sandbox tool |
-| Shadow ghi live memory | Nhiễm session | Memory namespace riêng/read-only snapshot |
-| Candidate có telemetry khác control | So sánh latency/cost không công bằng | Instrumentation tương đương |
-| SRM bị bỏ qua | Kết luận experiment sai | Kiểm tra assignment counts trước outcome |
-| Xem p-value liên tục | False positive tăng | Predefine stopping rule |
-| Đổi evaluator giữa hai arm | Quality score không so sánh được | Cùng evaluator/rubric version |
-| Task mix khác nhau | Aggregate bị Simpson's paradox | Stratify và standardize |
-| Không đủ label maturity | So sánh lệch theo thời gian | Chờ cùng maturity horizon |
-| Chạy nhiều variants không correction | False discovery | Pre-register primary hypotheses |
-| Không giữ stable capacity | Rollback chậm | Duy trì rollback capacity |
+| Randomizing every request | Variant flips within one conversation | Sticky assignment by user/session |
+| Logging assignment without exposure | Assumes candidate ran when no model call occurred | Separate assignment, exposure, and completion |
+| Unrecorded fallbacks | Candidate failures stay hidden | Log assigned and actual variants separately |
+| Analyzing only completed requests | Drops treatment failures | Intention-to-treat on assigned units |
+| Shadow running real tools | Duplicate side effects | Disable/mock/sandbox tools |
+| Shadow writing live memory | Contaminates user sessions | Isolated memory namespace or read-only snapshot |
+| Unequal telemetry between arms | Unfair latency/cost comparison | Identical instrumentation |
+| Ignoring SRM | Invalid experiment conclusions | Check assignment counts before outcomes |
+| Peeking continuously at p-values | Inflated false positives | Predefine stopping rules |
+| Changing evaluator between arms | Quality scores incomparable | Identical evaluator/rubric versions |
+| Differing task mixes | Aggregate suffers Simpson's paradox | Stratify and standardize |
+| Insufficient label maturity | Time-skewed comparisons | Wait for matching maturity horizons |
+| Testing many variants without correction | False discoveries | Pre-register primary hypotheses |
+| Lacking stable reserve capacity | Slow rollback | Maintain rollback capacity |
 
-## 22. Quy trình triển khai end-to-end
+## 22. End-to-End Implementation Workflow
 
-1. Chọn candidate change và xác định phạm vi ảnh hưởng.
-2. Chạy offline evaluation, regression tests và tool contract tests.
-3. Xác định canary, shadow hay A/B theo câu hỏi cần trả lời.
-4. Chọn assignment unit phù hợp với memory và user experience.
-5. Viết hypothesis, primary metric, guardrails và stopping rule.
-6. Tính sample size/MDE và xác định label maturity.
-7. Tạo experiment/rollout registry và immutable config references.
-8. Implement sticky assignment và persist assignment version.
-9. Ghi eligible, exposure, actual model, fallback và completion events.
-10. Route control/candidate bằng ChatClient/ChatModel riêng.
-11. Shadow candidate trong sandbox/read-only mode nếu cần.
-12. Canary theo từng bước, pause và kiểm tra guardrails.
-13. Chạy A/B experiment theo random assignment nếu cần causal estimate.
-14. Theo dõi SRM, label coverage, quality, latency, cost và tool errors.
-15. Phân tích ITT và subgroup theo cohort đã định trước.
-16. Promote hoặc rollback theo policy.
-17. Giữ evidence, release ledger và decision log.
-18. Đưa defect đã xác nhận vào evaluation dataset và regression suite.
+1. Select the candidate change and define its impact scope.
+2. Run offline evaluations, regression suites, and tool contract tests.
+3. Choose canary, shadow, or A/B based on the question being answered.
+4. Pick an assignment unit suited to memory and user experience.
+5. Write the hypothesis, primary metric, guardrails, and stopping rules.
+6. Compute sample size/MDE and define label maturity.
+7. Create an experiment/rollout registry with immutable configuration references.
+8. Implement sticky assignment and persist assignment versions.
+9. Record eligible, exposure, actual model, fallback, and completion events.
+10. Route control/candidate via separate `ChatClient`/`ChatModel` instances.
+11. Shadow the candidate in sandbox/read-only mode when needed.
+12. Canary in stages, pausing to verify guardrails.
+13. Run a randomized A/B experiment when causal estimates are required.
+14. Monitor SRM, label coverage, quality, latency, cost, and tool errors.
+15. Analyze ITT and pre-registered cohort subgroups.
+16. Promote or roll back per policy.
+17. Preserve evidence, the release ledger, and decision logs.
+18. Add confirmed defects to the evaluation dataset and regression suite.
 
-## 23. Checklist kiểm thử production
+## 23. Production Testing Checklist
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Expected Verification |
 | --- | --- |
-| Cùng user/conversation gửi nhiều requests | Variant không đổi theo assignment unit |
-| Assignment key rotation | Assignment record cũ vẫn được giữ và tra cứu |
-| Candidate traffic tăng từ 5% lên 10% | Cohort cũ không đổi nếu cùng allocation scheme |
-| Candidate provider timeout | Fallback được ghi với assigned/actual variant |
-| Request bị cache trước model call | Có assignment nhưng không giả exposure |
-| Tool loop có nhiều model calls | Cùng variant trong toàn interaction |
-| Shadow candidate nhận traffic copy | Response candidate không được trả cho user |
-| Shadow tool có side effect | Tool bị disable/mock/sandbox |
-| Shadow memory | Không ghi vào production session |
-| Control/candidate instrumentation | Cùng mức telemetry overhead |
-| A/B 50/50 | Assignment counts không có SRM đáng kể |
-| Assignment và exposure khác nhau | Dashboard hiển thị riêng |
-| Candidate failure bị fallback | ITT giữ treatment assignment |
-| Labels đến trễ | So sánh trên cùng maturity horizon |
-| Judge model đổi | Không trộn evaluator versions trong primary metric |
-| Sample size chưa đủ | Không promote chỉ dựa trên score dao động |
-| Critical safety/tool incident | Kill switch dừng candidate ngay |
-| Rollback | Stable route và capacity hoạt động |
-| Experiment kết thúc | Assignment, exposure, decision và evidence được lưu |
+| Same user/conversation sends multiple requests | Variant stays constant per assignment unit |
+| Assignment key rotation | Old assignment records remain preserved and resolvable |
+| Candidate traffic ramps from 5% to 10% | Existing cohorts stay unchanged under same allocation scheme |
+| Candidate provider times out | Fallback logged with both assigned and actual variants |
+| Request served from cache before model call | Assignment recorded without faking exposure |
+| Tool loop with multiple model calls | Same variant across the entire interaction |
+| Shadow candidate receives copied traffic | Candidate response never returned to user |
+| Shadow tool has side effects | Tool disabled/mocked/sandboxed |
+| Shadow memory | Production session remains untouched |
+| Control/candidate instrumentation | Equal telemetry overhead |
+| 50/50 A/B split | Assignment counts show no significant SRM |
+| Assignment vs. exposure differ | Dashboard shows them separately |
+| Candidate failure falls back | ITT retains treatment assignment |
+| Delayed labels | Compared at matching maturity horizons |
+| Judge model changed | Never mix evaluator versions inside primary metric |
+| Insufficient sample size | Do not promote solely on noisy score fluctuations |
+| Critical safety/tool incident | Kill switch halts candidate immediately |
+| Rollback | Stable routes and capacity engage cleanly |
+| Experiment ends | Assignments, exposures, decisions, and evidence archived |
 
-## 24. Bài tập thực hành
+## 24. Hands-On Exercises
 
-### Bài 1. Canary cho prompt version
+### Exercise 1. Prompt Version Canary
 
-Tạo control prompt và candidate prompt. Route 1% traffic vào candidate, theo dõi relevance, latency, cost và fallback. Mô phỏng lỗi candidate và kiểm tra rollback.
+Create a control prompt and a candidate prompt. Route 1% of traffic to candidate while monitoring relevance, latency, cost, and fallbacks. Simulate a candidate failure and verify rollback.
 
-### Bài 2. Shadow model comparison
+### Exercise 2. Shadow Model Comparison
 
-Gửi cùng input snapshot tới hai ChatClient. Candidate không được trả response cho user. So output bằng cùng evaluator/rubric và lưu comparison record.
+Send identical input snapshots to two `ChatClient` instances. Prevent candidate responses from reaching users. Compare outputs using identical evaluators/rubrics and save comparison records.
 
-### Bài 3. Sticky assignment
+### Exercise 3. Sticky Assignment
 
-Implement VariantAssigner bằng HMAC. Gửi nhiều request cùng conversation và xác minh variant ổn định. Rotate key rồi kiểm tra assignment record cũ không bị thay đổi.
+Implement `VariantAssigner` using HMAC. Send multiple requests within a conversation and verify variant stability. Rotate keys and verify old assignment records remain unaltered.
 
-### Bài 4. Tool-safe shadow
+### Exercise 4. Tool-Safe Shadowing
 
-Tạo một tool có side effect. Chạy candidate ở shadow mode với tool stub và fixture result. Xác minh không có lệnh write nào tới hệ thống production.
+Create a side-effecting tool. Run the candidate in shadow mode using tool stubs and fixture results. Verify zero write commands reach production systems.
 
-### Bài 5. A/B sample size
+### Exercise 5. A/B Sample Size
 
-Chọn baseline relevance 90%, MDE 2 điểm phần trăm, alpha 0,05 và power 80%. Tính sample size gần đúng mỗi arm; sau đó điều chỉnh nếu assignment theo user có repeated interactions.
+Assume a 90% baseline relevance, 2 percentage-point MDE, `alpha = 0.05`, and 80% power. Calculate approximate sample size per arm, then adjust for user-level assignment with repeated interactions.
 
-### Bài 6. SRM investigation
+### Exercise 6. SRM Investigation
 
-Tạo tình huống expected 50/50 nhưng observed 60/40. Dùng chi-square goodness-of-fit và điều tra assignment, exposure logging, fallback và event loss.
+Simulate a 50/50 expected split yielding 60/40 observed counts. Apply a chi-square goodness-of-fit test and investigate assignment, exposure logging, fallbacks, and event drops.
 
-### Bài 7. ITT và fallback
+### Exercise 7. ITT and Fallbacks
 
-Tạo candidate có tỷ lệ timeout 5% và fallback về control. Tính outcome theo assigned arm và actual exposure; giải thích vì sao loại fallback khỏi treatment có thể gây bias.
+Simulate a candidate with a 5% timeout rate falling back to control. Compute outcomes by assigned arm vs. actual exposure; explain why dropping fallbacks from treatment introduces bias.
 
-### Bài 8. Sequential stopping
+### Exercise 8. Sequential Stopping
 
-Viết stopping rule trước khi experiment chạy. Phân biệt immediate critical stop, fixed-horizon analysis và group-sequential interim analysis.
+Write stopping rules before starting an experiment. Distinguish immediate critical stops, fixed-horizon analysis, and group-sequential interim analyses.
 
-### Bài 9. Canary dashboard
+### Exercise 9. Canary Dashboard
 
-Tạo dashboard theo experiment/variant gồm assignment, exposure, fallback, quality, p95 latency, token usage, cost và tool failures. Hiển thị sample count và label coverage.
+Build a dashboard segmented by experiment/variant displaying assignments, exposures, fallbacks, quality, p95 latency, token usage, cost, and tool failures. Show sample counts and label coverage.
 
-## 25. Tổng kết
+## 25. Summary
 
-Canary và so sánh song song giúp đưa thay đổi AI vào production có kiểm soát:
+Canaries and parallel comparisons bring AI changes to production under tight control:
 
-- Canary giới hạn blast radius và tăng traffic theo các bước có guardrails.
-- Shadow/parallel run quan sát candidate mà không phục vụ response cho user; cần bảo vệ tool side effects và session memory.
-- A/B experiment randomize unit để ước lượng tác động, cần hypothesis, sample size, power và stopping rule.
-- Assignment unit phải phù hợp với conversation state; assignment cần ổn định.
-- Ghi riêng assignment, exposure, actual model, fallback và completion.
-- ITT là phân tích chính khi treatment có fallback hoặc non-compliance.
-- Spring AI hỗ trợ tạo nhiều ChatClient từ ChatModel; application layer chịu trách nhiệm routing và experiment assignment.
-- Guardrails phải bao gồm availability, latency, cost, relevance, fact checking, RAG, tool correctness và safety.
-- Kiểm tra SRM, label maturity, task mix, evaluator version và multiple comparisons.
-- Traces phục vụ điều tra từng execution; metrics aggregate phục vụ quyết định rollout.
-- Rollback cần stable capacity, kill switch, session consistency và decision log.
+- Canaries limit blast radius and ramp traffic across guardrail-gated stages.
+- Shadow/parallel runs observe candidates without serving responses to users, requiring protection against tool side effects and session memory writes.
+- A/B experiments randomize units to estimate causal impact, requiring hypotheses, sample sizes, power, and stopping rules.
+- Assignment units must match conversation state; assignments must remain sticky.
+- Record assignment, exposure, actual model, fallback, and completion separately.
+- Intention-to-treat is the primary analysis when treatments experience fallbacks or non-compliance.
+- Spring AI supports creating multiple `ChatClient` beans from `ChatModel`; the application layer owns routing and experiment assignment.
+- Guardrails must cover availability, latency, cost, relevance, fact checking, RAG, tool correctness, and safety.
+- Check SRM, label maturity, task mix, evaluator versions, and multiple comparisons.
+- Traces investigate single executions; aggregate metrics drive rollout decisions.
+- Rollbacks require stable reserve capacity, kill switches, session consistency, and decision logs.
 
-Mục tiêu là biến một thay đổi prompt/model/pipeline thành rollout có giả thuyết, assignment, exposure, guardrails và bằng chứng rõ ràng. Khi candidate được thử trong phạm vi phù hợp và có cách dừng an toàn, nhóm phát triển có thể học từ traffic thật mà vẫn kiểm soát tác động lên người dùng.
+The goal is turning any prompt, model, or pipeline change into a structured rollout backed by hypotheses, assignments, exposures, guardrails, and clear evidence. When candidates are tested within proper bounds and can be halted safely, teams learn from live traffic while protecting users.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): tạo ChatClient từ ChatModel, sử dụng nhiều chat models và advisor chains.
-- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations, metrics và traces cho các AI operations.
-- [Argo Rollouts — Canary Deployment Strategy](https://argo-rollouts.readthedocs.io/en/stable/features/canary/): weighted traffic, rollout steps, pause, analysis và abort.
-- [Argo Rollouts — Analysis and Progressive Delivery](https://argo-rollouts.readthedocs.io/en/latest/features/analysis/): AnalysisRuns, experiments và điều khiển promotion/abort.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans, parent relationships, attributes, events, links và status.
-- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): nối trace context giữa services và processes.
+- [Spring AI 2.1.0 Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): building `ChatClient` from `ChatModel`, using multiple chat models, and advisor chains.
+- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations, metrics, and traces for AI operations.
+- [Argo Rollouts — Canary Deployment Strategy](https://argo-rollouts.readthedocs.io/en/stable/features/canary/): weighted traffic, rollout steps, pauses, analysis, and abort.
+- [Argo Rollouts — Analysis and Progressive Delivery](https://argo-rollouts.readthedocs.io/en/latest/features/analysis/): `AnalysisRuns`, experiments, and controlling promotion/abort.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans, parent relationships, attributes, events, links, and status.
+- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): propagating trace context across services and processes.

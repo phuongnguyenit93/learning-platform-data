@@ -1,14 +1,14 @@
-# FetchableFluentQuery cho API đồng bộ
+# FetchableFluentQuery for Synchronous APIs
 
-`FluentQuery.FetchableFluentQuery<T>` là abstraction của Spring Data Commons để cấu hình cách lấy kết quả truy vấn trong một API đồng bộ. Nó kết hợp những lựa chọn như sắp xếp, kiểu kết quả, tập thuộc tính cần lấy và thao tác kết thúc như `one()`, `all()` hoặc `page(...)`.
+`FluentQuery.FetchableFluentQuery<T>` is a Spring Data Commons abstraction for configuring how query results are retrieved in a synchronous API. It combines options such as sorting, result type, the set of properties to fetch, and a terminal operation like `one()`, `all()`, or `page(...)`.
 
-Một điểm sử dụng điển hình là phương thức `findBy(...)` của `QueryByExampleExecutor`. Probe và `ExampleMatcher` mô tả dữ liệu cần tìm; callback nhận `FetchableFluentQuery` để quyết định lấy dữ liệu theo hình thức nào. Implementation của từng Spring Data store chuyển các lựa chọn đó thành truy vấn thực tế.
+A typical entry point is the `findBy(...)` method on `QueryByExampleExecutor`. The probe and `ExampleMatcher` describe what data to search for; the callback receives a `FetchableFluentQuery` to decide in what form to retrieve the data. Each Spring Data store implementation translates those choices into an actual query.
 
-Bài học tập trung vào API đồng bộ, ngữ nghĩa của từng dạng kết quả và cách giữ ranh giới giữa abstraction chung với khả năng của store.
+This lesson focuses on the synchronous API, the semantics of each result shape, and how to maintain a clear boundary between the common abstraction and store-specific capabilities.
 
-## 1. “Fetchable” và “đồng bộ” có nghĩa gì?
+## 1. What Do “Fetchable” and “Synchronous” Mean?
 
-Một fluent query cho phép nối tiếp các lựa chọn trước khi lấy kết quả:
+A fluent query lets you chain options before retrieving results:
 
 ```java
 List<Customer> customers = repository.findBy(
@@ -19,20 +19,20 @@ List<Customer> customers = repository.findBy(
 );
 ```
 
-Trong đoạn mã:
+In this snippet:
 
-- `example` mô tả điều kiện QBE.
-- `query` là fluent query do repository implementation cung cấp cho callback.
-- `sortBy(...)` bổ sung yêu cầu sắp xếp.
-- `all()` lấy danh sách kết quả và quyết định kiểu trả về của callback.
+- `example` describes the QBE criteria.
+- `query` is the fluent query provided by the repository implementation to the callback.
+- `sortBy(...)` adds a sorting requirement.
+- `all()` retrieves the result list and determines the callback's return type.
 
-API đồng bộ trả về các giá trị như `List<T>`, `Optional<T>`, `Page<T>`, `long` và `boolean`. Nó không trả về `Mono<T>` hoặc `Flux<T>` như một API reactive. Gọi phương thức này trong một ứng dụng reactive không tự làm thao tác truy cập dữ liệu trở thành không chặn.
+The synchronous API returns values such as `List<T>`, `Optional<T>`, `Page<T>`, `long`, and `boolean`. It does not return `Mono<T>` or `Flux<T>` like a reactive API. Calling this method inside a reactive application does not automatically make the data-access operation non-blocking.
 
-Riêng `stream()` trả về Java `Stream<T>`. Stream có thể được đọc dần và có thể giữ tài nguyên của store; việc có Stream không đồng nghĩa với reactive streaming hoặc với bảo đảm sử dụng bộ nhớ hằng số.
+Specifically, `stream()` returns a Java `Stream<T>`. A stream can be consumed incrementally and may hold store resources; returning a `Stream` is not equivalent to reactive streaming, nor does it guarantee constant memory usage.
 
-## 2. Hợp đồng callback của `findBy`
+## 2. The Callback Contract of `findBy`
 
-Phương thức của `QueryByExampleExecutor<T>` có hình thức:
+The method on `QueryByExampleExecutor<T>` has the form:
 
 ```java
 <S extends T, R> R findBy(
@@ -41,7 +41,7 @@ Phương thức của `QueryByExampleExecutor<T>` có hình thức:
 );
 ```
 
-Các kiểu liên quan thuộc các package:
+The related types belong to these packages:
 
 ```java
 import java.util.function.Function;
@@ -51,7 +51,7 @@ import org.springframework.data.repository.query.FluentQuery;
 import org.springframework.data.repository.query.QueryByExampleExecutor;
 ```
 
-`S` là kiểu miền của probe, còn `R` là kiểu kết quả callback trả về. Vì vậy, cùng một `Example<Customer>` có thể được dùng để lấy nhiều dạng kết quả:
+`S` is the domain type of the probe, and `R` is the result type returned by the callback. Therefore, the same `Example<Customer>` can be used to obtain multiple result shapes:
 
 ```java
 List<Customer> rows = repository.findBy(example, query -> query.all());
@@ -66,28 +66,28 @@ long total = repository.findBy(example, query -> query.count());
 boolean present = repository.findBy(example, query -> query.exists());
 ```
 
-Ở các đoạn mã này, cần import `List`, `Optional` từ `java.util` và `Sort` từ `org.springframework.data.domain`.
+In these snippets, you need to import `List` and `Optional` from `java.util`, and `Sort` from `org.springframework.data.domain`.
 
-### Không tự tạo hay giữ fluent query để dùng sau
+### Do Not Construct or Retain the Fluent Query for Later Use
 
-Thông thường ứng dụng không khởi tạo `FetchableFluentQuery` trực tiếp. Repository tạo implementation gắn với truy vấn hiện tại rồi truyền nó vào callback.
+Applications normally do not instantiate `FetchableFluentQuery` directly. The repository creates an implementation bound to the current query and passes it into the callback.
 
-Callback phải hoàn tất việc chọn cấu hình và gọi thao tác lấy kết quả trong phạm vi `findBy(...)`. Không trả về chính query builder:
+The callback must finish choosing configuration and invoking a fetch operation within the scope of `findBy(...)`. Do not return the query builder itself:
 
 ```java
-// Sai cách sử dụng: làm fluent query thoát khỏi callback.
+// Incorrect usage: letting the fluent query escape the callback.
 var query = repository.findBy(example, fluent -> fluent);
 ```
 
-Tương tự, không gán `fluent` vào một field để tái sử dụng sau khi `findBy` đã kết thúc. Không dựa vào một loại exception cụ thể cho hành vi sai này trên mọi store; cần tuân thủ vòng đời mà API quy định.
+Similarly, do not assign `fluent` to a field to reuse after `findBy` has finished. Do not rely on a specific exception type for this misuse across all stores; adhere to the lifecycle defined by the API.
 
-Có thể tái sử dụng một hàm cấu hình và lấy kết quả, nhưng mỗi lần gọi phải nhận query mới do repository cung cấp. Không tái sử dụng instance query của lần gọi trước.
+You can reuse a configuration-and-fetch function, but each invocation must receive the fresh query supplied by the repository. Do not reuse a query instance from an earlier call.
 
-## 3. Chuẩn bị một ví dụ QBE đồng bộ
+## 3. Preparing a Synchronous QBE Example
 
-### 3.1. Mô hình minh họa
+### 3.1. Illustrative Model
 
-Giả sử có mô hình `Customer` với các thuộc tính sau:
+Suppose we have a `Customer` model with the following properties:
 
 ```java
 public class Customer {
@@ -111,9 +111,9 @@ public class Customer {
 }
 ```
 
-Đây là phần mô hình phục vụ minh họa abstraction chung. Khi tích hợp thực tế, cần bổ sung mapping, định danh và các yêu cầu của store. Một lớp Java không tự trở thành entity JPA hay document hợp lệ chỉ vì được dùng làm probe.
+This is a model used to illustrate the common abstraction. In real integration, you must add mapping, identifiers, and store-specific requirements. A Java class does not automatically become a valid JPA entity or document merely by being used as a probe.
 
-Repository sử dụng các abstraction Commons:
+The repository uses the Commons abstractions:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -125,11 +125,11 @@ public interface CustomerRepository
 }
 ```
 
-Store và implementation được chọn phải hỗ trợ QBE cùng các thao tác fluent cần dùng. Chỉ thêm interface vào khai báo không tự cung cấp một implementation cho store chưa hỗ trợ.
+The chosen store and implementation must support QBE along with the fluent operations used. Merely adding an interface to the declaration does not automatically supply an implementation for an unsupported store.
 
-### 3.2. Tạo điều kiện tìm kiếm
+### 3.2. Building the Search Criteria
 
-Factory sau tìm khách hàng đang hoạt động có tên bắt đầu bằng tiền tố được nhập:
+The following factory finds active customers whose names start with the given prefix:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -143,7 +143,7 @@ public final class CustomerExamples {
 
     public static Example<Customer> activeWithNamePrefix(String rawPrefix) {
         if (rawPrefix == null || rawPrefix.trim().isEmpty()) {
-            throw new IllegalArgumentException("Tiền tố tên không được trống");
+            throw new IllegalArgumentException("Name prefix must not be blank");
         }
 
         Customer probe = new Customer();
@@ -163,9 +163,9 @@ public final class CustomerExamples {
 }
 ```
 
-`active` dùng `Boolean` để mô hình có thể biểu diễn trạng thái vắng mặt khi cần; trong factory này nó được đặt rõ là `true`. `id` và `email` không thuộc bộ lọc nên được bỏ qua tường minh.
+`active` uses `Boolean` so the model can represent an absent state when needed; in this factory it is explicitly set to `true`. `id` and `email` do not belong to the filter, so they are explicitly ignored.
 
-Trong các đoạn tiếp theo, giả sử service đã có `CustomerRepository repository` và tạo:
+In the following snippets, assume the service already has `CustomerRepository repository` and creates:
 
 ```java
 Example<Customer> example = CustomerExamples.activeWithNamePrefix(" Linh ");
@@ -176,25 +176,25 @@ Sort stableSort = Sort.by(
 );
 ```
 
-Các ví dụ lấy danh sách toàn bộ phù hợp với tập dữ liệu minh họa nhỏ. Với màn hình thực tế, nên chọn phân trang hoặc giới hạn tương ứng với yêu cầu sử dụng.
+The examples fetching the full list suit a small illustrative dataset. For real-world screens, choose pagination or limits appropriate to the usage requirements.
 
-## 4. Chọn thao tác kết thúc theo đúng ngữ nghĩa
+## 4. Choosing the Terminal Operation by Exact Semantics
 
-Các thao tác dưới đây không chỉ khác kiểu Java trả về. Chúng biểu đạt các kỳ vọng khác nhau về số lượng và cách tiêu thụ kết quả.
+The operations below differ in more than just their Java return type. They express different expectations about cardinality and how results are consumed.
 
-| Phương thức | Kết quả | Không có bản ghi | Có nhiều bản ghi |
+| Method | Result | No matching record | Multiple matching records |
 | --- | --- | --- | --- |
-| `one()` | `Optional<T>` | `Optional.empty()` | Lỗi do kết quả không duy nhất |
-| `oneValue()` | `T` có thể null | `null` | Lỗi do kết quả không duy nhất |
-| `first()` | `Optional<T>` | `Optional.empty()` | Lấy bản ghi đầu theo thứ tự áp dụng |
-| `firstValue()` | `T` có thể null | `null` | Lấy bản ghi đầu theo thứ tự áp dụng |
-| `all()` | `List<T>` | Danh sách rỗng | Lấy các bản ghi khớp |
-| `page(Pageable)` | `Page<T>` | Trang không có nội dung | Lấy nội dung trang cùng metadata phân trang |
-| `stream()` | `Stream<T>` | Stream không có phần tử | Tiêu thụ các phần tử theo cơ chế của store |
-| `count()` | `long` | `0` | Đếm số bản ghi khớp |
-| `exists()` | `boolean` | `false` | `true` nếu tồn tại ít nhất một bản ghi khớp |
+| `one()` | `Optional<T>` | `Optional.empty()` | Error because the result is not unique |
+| `oneValue()` | Nullable `T` | `null` | Error because the result is not unique |
+| `first()` | `Optional<T>` | `Optional.empty()` | Returns the first record according to applied order |
+| `firstValue()` | Nullable `T` | `null` | Returns the first record according to applied order |
+| `all()` | `List<T>` | Empty list | Returns matching records |
+| `page(Pageable)` | `Page<T>` | Page with no content | Returns page content with pagination metadata |
+| `stream()` | `Stream<T>` | Stream with no elements | Consumes elements via the store's mechanism |
+| `count()` | `long` | `0` | Counts matching records |
+| `exists()` | `boolean` | `false` | `true` if at least one matching record exists |
 
-### 4.1. `one()` kiểm tra kỳ vọng duy nhất
+### 4.1. `one()` Checks the Uniqueness Expectation
 
 ```java
 Optional<Customer> single = repository.findBy(
@@ -203,13 +203,13 @@ Optional<Customer> single = repository.findBy(
 );
 ```
 
-Nếu tiền tố tên khớp nhiều khách hàng, `one()` không tự chọn một người. Nó báo lỗi kết quả không đúng kích thước mong đợi, thường được biểu đạt bằng `IncorrectResultSizeDataAccessException` trong abstraction truy cập dữ liệu của Spring.
+If the name prefix matches multiple customers, `one()` does not arbitrarily pick one. It reports a result size error, typically represented by `IncorrectResultSizeDataAccessException` in Spring's data-access abstraction.
 
-Dùng `one()` khi trường hợp sử dụng thực sự kỳ vọng tối đa một kết quả. Không dùng nó với bộ lọc rộng chỉ để tránh xử lý danh sách.
+Use `one()` when the use case genuinely expects at most one result. Do not use it with a broad filter merely to avoid handling a list.
 
-`one()` cũng không tạo ràng buộc duy nhất trong kho dữ liệu và không khóa bản ghi. Nếu nghiệp vụ đòi hỏi một giá trị là duy nhất, cần ràng buộc hoặc cơ chế dữ liệu phù hợp ngoài lựa chọn phương thức đọc.
+`one()` also does not create a uniqueness constraint in the data store and does not lock records. If business logic requires a value to be unique, an appropriate database constraint or mechanism is needed beyond choosing the read method.
 
-### 4.2. `first()` chấp nhận nhiều kết quả
+### 4.2. `first()` Accepts Multiple Results
 
 ```java
 Optional<Customer> first = repository.findBy(
@@ -218,15 +218,15 @@ Optional<Customer> first = repository.findBy(
 );
 ```
 
-`first()` phù hợp khi nghiệp vụ chủ động chọn phần tử đứng đầu, chẳng hạn khách hàng có tên đứng trước theo thứ tự đã định.
+`first()` is appropriate when business logic intentionally picks the leading element, such as the customer whose name comes first in a defined order.
 
-Thêm `sortBy(...)` trước `one()` không biến `one()` thành `first()`. Một truy vấn đã sắp xếp vẫn có thể có nhiều kết quả và vẫn vi phạm kỳ vọng duy nhất.
+Adding `sortBy(...)` before `one()` does not turn `one()` into `first()`. A sorted query can still have multiple results and will still violate the uniqueness expectation.
 
-Nên ưu tiên `one()` và `first()` khi phía gọi cần biểu diễn rõ việc không có dữ liệu bằng `Optional`. Dùng biến thể `oneValue()` hoặc `firstValue()` khi hợp đồng của tầng tích hợp thực sự cần giá trị nullable và phía gọi xử lý null đầy đủ.
+Prefer `one()` and `first()` when the caller should represent missing data explicitly with `Optional`. Use `oneValue()` or `firstValue()` when an integration layer contract genuinely requires a nullable value and the caller handles `null` properly.
 
-## 5. Sắp xếp rõ ràng và giữ cấu hình trả về
+## 5. Sorting Explicitly and Preserving the Returned Configuration
 
-Các phương thức cấu hình fluent trả về một fluent query đã được cấu hình. Hãy nối chuỗi hoặc giữ giá trị trả về, thay vì giả định mọi lời gọi đều sửa instance hiện có.
+Fluent configuration methods return a configured fluent query. Chain calls or retain the return value instead of assuming every call mutates the existing instance.
 
 ```java
 List<Customer> customers = repository.findBy(
@@ -235,31 +235,31 @@ List<Customer> customers = repository.findBy(
 );
 ```
 
-Không nên viết theo giả định mutation:
+Do not write under an assumption of mutation:
 
 ```java
-// Tránh dựa vào việc sortBy sửa trực tiếp biến query.
+// Avoid relying on sortBy mutating the query variable directly.
 List<Customer> customers = repository.findBy(example, query -> {
     query.sortBy(stableSort);
     return query.all();
 });
 ```
 
-Tên trường trong `Sort` là property path của mô hình miền. Không tự thay bằng tên cột SQL, tên alias của DTO hoặc cú pháp riêng của kho dữ liệu.
+Field names in `Sort` are property paths on the domain model. Do not replace them with SQL column names, DTO aliases, or store-specific syntax.
 
-### Vì sao cần khóa phụ như ID?
+### Why Is a Secondary Key Like ID Needed?
 
-Nếu chỉ sắp xếp theo `fullName`, nhiều khách hàng có thể cùng tên. Phần thứ tự giữa họ chưa được xác định duy nhất. Thêm `id` làm khóa phụ giúp thứ tự có tính xác định trên tập dữ liệu đang xét, với giả định ID duy nhất và có thể sắp xếp trong store.
+If you sort only by `fullName`, multiple customers can share the same name. The relative order among them is not uniquely determined. Adding `id` as a secondary key makes the order deterministic over the dataset under consideration, assuming IDs are unique and sortable in the store.
 
-Điều này hữu ích cho `first()` và phân trang. Tuy nhiên, thứ tự xác định không tự tạo snapshot nhất quán giữa nhiều request: dữ liệu được thêm, xóa hoặc sửa trong lúc người dùng chuyển trang vẫn có thể làm các trang thay đổi.
+This is helpful for `first()` and pagination. However, deterministic ordering does not automatically create a consistent snapshot across multiple requests: data added, deleted, or modified while a user navigates pages can still cause pages to shift.
 
-Cấu hình bỏ qua hoa thường trong `ExampleMatcher` thuộc điều kiện tìm kiếm. Nó không tự cấu hình cùng một quy tắc cho `Sort`. Collation và khả năng sắp xếp hoa thường của store cần được xem riêng.
+Case-insensitivity settings in `ExampleMatcher` belong to search criteria. They do not automatically configure the same rule for `Sort`. Store collation and case-sensitive sorting behavior must be checked separately.
 
-## 6. `as(...)` và `project(...)` giải quyết hai việc khác nhau
+## 6. `as(...)` and `project(...)` Solve Two Different Problems
 
-### 6.1. `as(...)` chọn kiểu kết quả
+### 6.1. `as(...)` Selects the Result Type
 
-Một interface projection có thể chỉ mô tả những giá trị cần hiển thị:
+A projection interface may describe only the values needed for display:
 
 ```java
 public interface CustomerSummary {
@@ -269,7 +269,7 @@ public interface CustomerSummary {
 }
 ```
 
-Lấy projection qua fluent query:
+Fetching the projection via fluent query:
 
 ```java
 List<CustomerSummary> summaries = repository.findBy(
@@ -281,15 +281,15 @@ List<CustomerSummary> summaries = repository.findBy(
 );
 ```
 
-Sau `as(CustomerSummary.class)`, kiểu phần tử của fluent query chuyển sang `CustomerSummary`, nên `all()` trả về `List<CustomerSummary>`.
+After `as(CustomerSummary.class)`, the element type of the fluent query switches to `CustomerSummary`, so `all()` returns `List<CustomerSummary>`.
 
-Đây không phải một bộ chuyển đổi Java tùy ý như `stream.map(...)`. Projection phải phù hợp với metadata, tên thuộc tính và cơ chế ánh xạ mà implementation hỗ trợ. Không suy ra rằng `as(AnyClass.class)` có thể tự ánh xạ sang mọi DTO hoặc lớp không liên quan.
+This is not an arbitrary Java converter like `stream.map(...)`. The projection must align with metadata, property names, and the mapping mechanism supported by the implementation. Do not infer that `as(AnyClass.class)` can automatically map to any arbitrary DTO or unrelated class.
 
-Nếu dùng DTO dạng class, cần đáp ứng yêu cầu về constructor, tên và kiểu dữ liệu theo cơ chế projection của store. Các quy tắc đó không được một mình Spring Data Commons bảo đảm cho mọi implementation.
+If using a class-based DTO, you must meet the constructor, naming, and data-type requirements of the store's projection mechanism. Those rules are not guaranteed by Spring Data Commons alone across all implementations.
 
-### 6.2. `project(...)` chọn tập thuộc tính
+### 6.2. `project(...)` Selects the Set of Properties
 
-`project(...)` mô tả những property path cần lấy theo khả năng của store. Ví dụ dùng overload nhận collection:
+`project(...)` specifies the property paths to fetch according to the store's capabilities. Example using the collection overload:
 
 ```java
 List<CustomerSummary> summaries = repository.findBy(
@@ -302,22 +302,22 @@ List<CustomerSummary> summaries = repository.findBy(
 );
 ```
 
-Đoạn mã cần `import java.util.Arrays;`. Chỉ áp dụng tổ hợp này khi store hỗ trợ projection và việc chọn thuộc tính tương ứng.
+This snippet requires `import java.util.Arrays;`. Apply this combination only when the store supports projections and corresponding property selection.
 
-Phân biệt hai lựa chọn:
+Distinguish the two options:
 
-| Lựa chọn | Câu hỏi được trả lời |
+| Option | Question Answered |
 | --- | --- |
-| `as(CustomerSummary.class)` | Kết quả Java được biểu diễn bằng kiểu nào? |
-| `project(...)` | Những thuộc tính nào được yêu cầu lấy trong truy vấn? |
+| `as(CustomerSummary.class)` | What Java type represents the result? |
+| `project(...)` | Which properties are requested in the query? |
 
-Không coi `project(...)` là một lời bảo đảm chung về câu SQL `SELECT` hoặc số byte được đọc. Store có thể cần thêm định danh, metadata hay các giá trị phục vụ ánh xạ; một số kiểu projection cũng cần nhiều dữ liệu hơn dự kiến. Hiệu quả thực tế phải được đối chiếu với store.
+Do not treat `project(...)` as a universal guarantee about the SQL `SELECT` clause or the number of bytes read. The store may still need identifiers, metadata, or values for mapping; some projection types also require more data than expected. Actual efficiency must be verified against the store.
 
-Nếu chọn một phần thuộc tính nhưng vẫn nhận đối tượng kiểu entity, đừng dùng đối tượng đó như một entity đầy đủ để ghi ngược. Thuộc tính không được lấy không có cùng ý nghĩa với một thay đổi nghiệp vụ chủ động đặt thành null.
+If you select a subset of properties while still receiving an entity-typed object, do not treat that object as a complete entity to write back. An unfetched property does not have the same meaning as an intentional business change setting it to null.
 
-## 7. Phân trang bằng `page(Pageable)`
+## 7. Pagination with `page(Pageable)`
 
-`page(...)` phù hợp khi giao diện cần nội dung trang cùng thông tin như tổng số phần tử hoặc tổng số trang.
+`page(...)` is suitable when the UI needs page content along with metadata such as total elements or total pages.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -338,23 +338,23 @@ long totalElements = page.getTotalElements();
 int totalPages = page.getTotalPages();
 ```
 
-Chỉ số trang của `PageRequest` bắt đầu từ `0`, nên trang đầu là `PageRequest.of(0, ...)`. Kích thước trang phải dương; ở biên API cần kiểm tra và giới hạn kích thước người dùng yêu cầu theo chính sách của ứng dụng.
+`PageRequest` page indices are zero-based (`0`), so the first page is `PageRequest.of(0, ...)`. Page size must be positive; at API boundaries, validate and cap the user-requested size according to application policy.
 
-Trong ví dụ, toàn bộ cấu hình sắp xếp cho phân trang nằm trong `Pageable`. Cách làm này tránh đặt nhiều yêu cầu sort ở các vị trí khác nhau rồi dựa vào suy đoán về thứ tự ưu tiên hoặc cách hợp nhất của implementation.
+In the example, all sorting configuration for pagination lives inside `Pageable`. This avoids placing multiple sort requests in different places and relying on assumptions about precedence or how the implementation merges them.
 
-### Không mặc định mỗi Page luôn có đúng hai truy vấn
+### Do Not Assume Every Page Executes Exactly Two Queries
 
-Để cung cấp tổng số phần tử, implementation có thể thực hiện một thao tác count bổ sung. Tuy nhiên, một số tình huống có thể suy ra tổng số hoặc tối ưu việc đếm. Vì thế:
+To provide the total element count, the implementation may execute an additional count operation. However, certain scenarios allow inferring the total or optimizing the count. Therefore:
 
-- Không cam kết rằng `page(...)` luôn chỉ có một lần truy cập dữ liệu.
-- Cũng không khẳng định mọi lần gọi đều có chính xác hai truy vấn.
-- Cân nhắc chi phí tổng số phần tử trên tập dữ liệu lớn.
+- Do not promise that `page(...)` always performs only a single data access.
+- Do not assert that every call executes exactly two queries either.
+- Consider the cost of computing the total element count on large datasets.
 
-`Page` không bảo đảm một snapshot xuyên nhiều lần gọi phân trang. Nếu cần tính nhất quán mạnh hơn hoặc duyệt tập dữ liệu lớn theo cursor, phải chọn cách truy vấn, giao dịch và API mà store thực sự hỗ trợ.
+`Page` does not guarantee a snapshot across multiple paginated calls. If you need stronger consistency or cursor-based traversal over a large dataset, choose a query strategy, transaction setup, and API that the store actually supports.
 
-## 8. Dùng `stream()` với vòng đời tài nguyên rõ ràng
+## 8. Using `stream()` with an Explicit Resource Lifecycle
 
-Một đoạn xuất dữ liệu có thể lấy Stream:
+An export routine can retrieve a `Stream`:
 
 ```java
 import java.util.stream.Stream;
@@ -370,53 +370,53 @@ try (Stream<CustomerSummary> stream = repository.findBy(
 }
 ```
 
-`exporter` ở đây là thành phần xuất dữ liệu của ứng dụng, có phương thức nhận một `CustomerSummary` để ghi một dòng.
+`exporter` here is an application export component with a method that accepts a `CustomerSummary` to write a row.
 
-Lời gọi `stream()` được thực hiện bên trong callback theo đúng hợp đồng fluent query. Giá trị trả ra là Stream kết quả, không phải query builder. Dù vậy, việc tiêu thụ dữ liệu có thể tiếp tục sau khi callback đã trả về, nên tài nguyên liên quan phải còn hiệu lực.
+The `stream()` call happens inside the callback in accordance with the fluent query contract. The returned value is the result `Stream`, not the query builder. Even so, consumption of the data can continue after the callback returns, so the associated resources must remain valid.
 
-Các điểm cần giữ:
+Points to maintain:
 
-- Đóng Stream bằng try-with-resources, kể cả khi xử lý gặp lỗi.
-- Giữ giao dịch, session hoặc connection cần thiết còn hiệu lực trong suốt lúc tiêu thụ theo yêu cầu của store.
-- Với JPA, chú ý giao dịch bao quanh cả thao tác mở và đọc Stream theo cấu hình của ứng dụng.
-- Không trả một Stream phụ thuộc connection ra khỏi service sau khi giao dịch cần thiết đã kết thúc.
-- Không gọi `parallel()` với kỳ vọng session, cursor hoặc connection sẽ tự an toàn cho nhiều luồng.
+- Close the `Stream` with try-with-resources, even when processing encounters an error.
+- Keep the required transaction, session, or connection active throughout consumption as required by the store.
+- With JPA, pay attention to the transaction enclosing both opening and reading the `Stream` according to the application's configuration.
+- Do not return a connection-backed `Stream` out of a service after the required transaction has ended.
+- Do not call `parallel()` expecting the session, cursor, or connection to automatically be thread-safe.
 
-Một implementation có thể thực hiện streaming bằng cursor; implementation khác có thể materialize dữ liệu trước. Vì vậy, `stream()` không tự bảo đảm dữ liệu không được nạp toàn bộ vào bộ nhớ.
+One implementation may stream via a cursor; another may materialize the data upfront. Therefore, `stream()` does not by itself guarantee that the entire dataset is not loaded into memory.
 
-Nếu ngay sau đó gọi `collect(...)` để tạo một danh sách lớn, ứng dụng vẫn phải giữ toàn bộ danh sách ấy trong bộ nhớ. Cách tiêu thụ dữ liệu quan trọng không kém kiểu kết quả mà repository trả về.
+If you immediately call `collect(...)` afterward to build a large list, the application still holds that entire list in memory. How the data is consumed matters just as much as the result type returned by the repository.
 
-## 9. Dùng `count()` và `exists()` đúng mục đích
+## 9. Using `count()` and `exists()` for Their Intended Purpose
 
-Nếu chỉ cần tổng số, lấy trực tiếp giá trị count:
+If you only need the total count, retrieve the count directly:
 
 ```java
 long total = repository.findBy(example, query -> query.count());
 ```
 
-Nếu chỉ cần kiểm tra có dữ liệu:
+If you only need to check whether data exists:
 
 ```java
 boolean hasMatch = repository.findBy(example, query -> query.exists());
 ```
 
-Tránh tải toàn bộ kết quả chỉ để trả lời hai câu hỏi trên:
+Avoid loading all results just to answer those two questions:
 
 ```java
-// Không cần thiết khi mục tiêu chỉ là đếm hoặc kiểm tra tồn tại.
+// Unnecessary when the goal is only counting or checking existence.
 int total = repository.findBy(example, query -> query.all()).size();
 boolean hasMatch = !repository.findBy(example, query -> query.all()).isEmpty();
 ```
 
-`count()` có kiểu trả về `long`, phù hợp với số lượng có thể vượt giới hạn của `int`. `exists()` diễn đạt đúng việc chỉ cần biết có ít nhất một bản ghi; implementation có thể tối ưu theo khả năng store.
+`count()` returns `long`, suitable for counts that may exceed `int` limits. `exists()` accurately expresses needing to know only whether at least one record exists; the implementation can optimize according to store capabilities.
 
-Không cam kết rằng `exists()` ở mọi store dùng cùng một câu truy vấn hoặc luôn có cùng chi phí. Tương tự, count trên điều kiện phức tạp và tập dữ liệu lớn vẫn có thể tốn tài nguyên.
+Do not assume `exists()` uses the exact same query or always has the same cost across all stores. Likewise, counting over complex criteria and large datasets can still be resource-intensive.
 
-Kết quả count hoặc exists chỉ phản ánh lần đọc đó. Chúng không tự bảo đảm điều kiện vẫn đúng ở một thao tác ghi tiếp theo, không cấp quyền cập nhật và không thay thế ràng buộc duy nhất trong dữ liệu.
+A `count` or `exists` result reflects only that single read. It does not guarantee the condition still holds in a subsequent write operation, does not grant update permission, and does not replace uniqueness constraints in the data.
 
-## 10. Giữ trách nhiệm của callback hẹp và rõ
+## 10. Keeping Callback Responsibilities Narrow and Clear
 
-Callback phù hợp nên gồm việc chọn hình thức kết quả rồi thực thi một thao tác lấy kết quả có chủ ý:
+A proper callback should consist of choosing the result shape and then executing a single deliberate fetch operation:
 
 ```java
 Page<CustomerSummary> result = repository.findBy(
@@ -425,13 +425,13 @@ Page<CustomerSummary> result = repository.findBy(
 );
 ```
 
-Tránh biến callback thành nơi điều phối nhiều tác vụ không liên quan như ghi entity, gọi API từ xa hoặc thay đổi probe. Những tác vụ đó khiến số lần truy cập dữ liệu, vòng đời giao dịch và lỗi thực thi khó dự đoán.
+Avoid turning the callback into a coordinator for unrelated work such as writing entities, calling remote APIs, or mutating the probe. Those actions make data-access counts, transaction lifetimes, and execution failures unpredictable.
 
-Cũng không cần tự gọi count rồi lấy trang chỉ để ghép lại metadata mà `Page` đã cung cấp:
+Also avoid calling `count` manually and then fetching results just to assemble metadata that `Page` already provides:
 
 ```java
-// Hai thao tác kết thúc được gọi tường minh trong cùng callback.
-// Không mặc định đây là một lần truy vấn hoặc một snapshot chung.
+// Two terminal operations explicitly called in the same callback.
+// Do not assume this is a single query or a shared snapshot.
 return repository.findBy(example, query -> {
     long total = query.count();
     List<Customer> rows = query.sortBy(stableSort).all();
@@ -439,42 +439,42 @@ return repository.findBy(example, query -> {
 });
 ```
 
-`buildResponse(...)` trong đoạn minh họa là hàm của ứng dụng. Nếu thực sự cần hai thao tác, phải chấp nhận và thiết kế cho chi phí cùng khả năng dữ liệu thay đổi giữa chúng. Nếu mục tiêu là phân trang tiêu chuẩn, ưu tiên `page(...)`.
+`buildResponse(...)` in the illustration is an application helper method. If two operations are genuinely required, you must account for and design around both the extra cost and the possibility of data changing between them. If the goal is standard pagination, prefer `page(...)`.
 
-## 11. Giới hạn của abstraction và khả năng từng store
+## 11. Abstraction Limits and Store Capabilities
 
-`FetchableFluentQuery` chuẩn hóa cách diễn đạt lựa chọn lấy kết quả. Nó không đồng nhất mọi khả năng truy vấn của JPA, MongoDB hay các store khác.
+`FetchableFluentQuery` standardizes how fetch options are expressed. It does not unify every query capability of JPA, MongoDB, or other stores.
 
-Trước khi áp dụng một lựa chọn, cần đối chiếu:
+Before applying an option, verify:
 
-| Khía cạnh | Điều cần xác định ở implementation |
+| Aspect | What to Verify in the Implementation |
 | --- | --- |
-| QBE | Store có hỗ trợ repository executor và matcher đang dùng không? |
-| Property path | Đường dẫn thuộc tính lồng nhau có được ánh xạ và truy vấn như mong muốn không? |
-| Projection | Interface hoặc DTO được chuyển thành kết quả bằng cơ chế nào? |
-| Chọn thuộc tính | `project(...)` có được hỗ trợ và tác động đến dữ liệu lấy ra ra sao? |
-| Sort | Kiểu thuộc tính, collation và thứ tự null được xử lý thế nào? |
-| Phân trang | Nội dung trang và tổng số phần tử được lấy với chi phí nào? |
-| Stream | Có giữ cursor hoặc connection không, cần giao dịch gì và đóng ở đâu? |
+| QBE | Does the store support the repository executor and matcher being used? |
+| Property path | Are nested property paths mapped and queried as expected? |
+| Projection | By what mechanism is an interface or DTO converted into results? |
+| Property selection | Is `project(...)` supported, and how does it affect fetched data? |
+| Sort | How are property types, collation, and null ordering handled? |
+| Pagination | At what cost are page content and total elements retrieved? |
+| Stream | Does it hold a cursor or connection, what transaction is needed, and where is it closed? |
 
-Các lựa chọn mở rộng như giới hạn, slice hoặc scroll phải được dùng theo API mà phiên bản thư viện và store của dự án cung cấp. Không suy ra khả năng hỗ trợ chỉ từ việc nhìn thấy một tên phương thức trong tài liệu của module khác.
+Extended options such as limiting, slicing, or scrolling must be used according to the API provided by your project's library version and store. Do not infer support solely from seeing a method name in another module's documentation.
 
-Fluent query cũng không biến QBE thành ngôn ngữ truy vấn tùy ý. Nếu cần nhóm Boolean phức tạp, điều kiện khoảng, join hoặc tìm kiếm toàn văn ngoài khả năng QBE của store, hãy chọn một cơ chế truy vấn phù hợp. Việc đổi từ `all()` sang `page(...)` chỉ đổi cách lấy kết quả, không bổ sung những điều kiện mà QBE chưa diễn đạt được.
+Fluent queries also do not turn QBE into an arbitrary query language. If you need complex Boolean groupings, range predicates, joins, or full-text search beyond the store's QBE capabilities, choose an appropriate query mechanism. Switching from `all()` to `page(...)` only changes how results are fetched; it does not add conditions that QBE cannot express.
 
-## 12. Tình huống tự thực hành
+## 12. Practice Scenarios
 
-Dùng một store hỗ trợ các thao tác đã chọn và chuẩn bị dữ liệu có nhiều khách hàng cùng tiền tố tên, một số người trùng tên nhưng khác ID.
+Use a store that supports the chosen operations and prepare data with multiple customers sharing a name prefix, including some with identical names but different IDs.
 
-| Tình huống | Hành vi cần đối chiếu |
+| Scenario | Behavior to Verify |
 | --- | --- |
-| Không có bản ghi khớp | `one()` và `first()` trả Optional rỗng; `all()` trả danh sách rỗng |
-| Có đúng một bản ghi khớp | Phân biệt kiểu kết quả của `one()`, `oneValue()` và `all()` |
-| Có nhiều bản ghi khớp | `one()` báo lỗi kỳ vọng duy nhất; `first()` vẫn chọn được phần tử đầu |
-| Nhiều bản ghi trùng tên | Sort có ID làm khóa phụ tạo thứ tự xác định trên tập dữ liệu cố định |
-| Chuyển sang `CustomerSummary` | Tên và kiểu accessor được ánh xạ đúng theo projection của store |
-| Phân trang với kích thước nhỏ | Nội dung, số trang và tổng số phần tử có ý nghĩa đúng |
-| Xử lý Stream gặp lỗi giữa chừng | Stream được đóng và tài nguyên không bị giữ ngoài phạm vi cần thiết |
-| Chỉ cần biết có kết quả | Dùng `exists()` thay cho tải danh sách |
-| Query builder bị trả ra khỏi callback | Nhận biết đây là cách dùng không hợp lệ, không thiết kế luồng phụ thuộc vào nó |
+| No matching record | `one()` and `first()` return an empty `Optional`; `all()` returns an empty list |
+| Exactly one matching record | Distinguish the result types of `one()`, `oneValue()`, and `all()` |
+| Multiple matching records | `one()` reports a uniqueness expectation error; `first()` still selects the first element |
+| Multiple records with the same name | Sorting with ID as a secondary key creates deterministic ordering on a fixed dataset |
+| Switching to `CustomerSummary` | Accessor names and types map correctly according to the store's projection rules |
+| Paginating with a small size | Content, page number, and total elements have accurate meanings |
+| Error occurs midway while processing `Stream` | The `Stream` is closed and resources are not held beyond the required scope |
+| Only need to know whether results exist | Use `exists()` instead of loading a list |
+| Query builder returned out of callback | Recognize this as invalid usage and do not design flows around it |
 
-Lựa chọn phương thức kết thúc nên bắt đầu từ câu hỏi nghiệp vụ: cần một kết quả duy nhất, phần tử đầu, một trang, một luồng xử lý hay chỉ số lượng. Sau đó mới cấu hình sort, projection và tập thuộc tính phù hợp. Cách tổ chức này giúp API đồng bộ thể hiện rõ ý định mà vẫn giữ đúng trách nhiệm của repository implementation và kho dữ liệu.
+Choosing a terminal method should start from the business question: whether you need a unique result, the first element, a page, a processing stream, or just a count. Only then should you configure sorting, projections, and property subsets accordingly. Organizing calls this way keeps synchronous APIs expressive of intent while respecting the responsibilities of the repository implementation and data store.

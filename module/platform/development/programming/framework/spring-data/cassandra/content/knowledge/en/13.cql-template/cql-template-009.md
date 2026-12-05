@@ -1,17 +1,17 @@
-# Thực hiện câu lệnh cập nhật và đọc kết quả điều kiện bằng CqlTemplate
+# Executing Update Statements and Reading Conditional Results with CqlTemplate
 
-Khi làm việc với **Spring Data Cassandra**, một phương thức cập nhật dữ liệu có thể có hai ý nghĩa hoàn toàn khác nhau: **ghi giá trị mới theo khóa** hoặc **chỉ ghi khi dữ liệu hiện tại thỏa một điều kiện**. Trong Apache Cassandra, loại thứ hai thường dùng CQL `UPDATE ... IF ...` và cơ chế **lightweight transaction (LWT)**. Nếu không đọc kết quả điều kiện đúng cách, ứng dụng có thể báo “cập nhật thành công” trong khi Cassandra đã từ chối mutation vì trạng thái dữ liệu thay đổi.
+When working with **Spring Data Cassandra**, an update method can have two completely different meanings: **writing new values by key** or **writing only when current data satisfies a condition**. In Apache Cassandra, the second kind typically uses CQL `UPDATE ... IF ...` and the **lightweight transaction (LWT)** mechanism. Without reading conditional results properly, an application might report “update succeeded” while Cassandra actually rejected the mutation because the data's state changed.
 
-Bài thuộc chương **CQL và CqlTemplate** của module **SPRING_DATA_CASSANDRA**. Ta sẽ đi từ cú pháp CQL đến `CqlTemplate.execute(...)`, `queryForResultSet(...)`, `ResultSet.wasApplied()`, binding tham số, xử lý tranh chấp ghi và những đánh đổi về consistency/hiệu năng. `CassandraRepository` và `CassandraTemplate` vẫn hữu ích cho entity mapping, nhưng `CqlTemplate` phù hợp khi cần kiểm soát câu CQL và kết quả điều kiện ở mức thấp hơn.
+This lesson belongs to the **CQL and CqlTemplate** chapter of the **SPRING_DATA_CASSANDRA** module. We will move from CQL syntax to `CqlTemplate.execute(...)`, `queryForResultSet(...)`, `ResultSet.wasApplied()`, parameter binding, write contention handling, and consistency/performance trade-offs. `CassandraRepository` and `CassandraTemplate` remain useful for entity mapping, whereas `CqlTemplate` fits when lower-level control over CQL statements and conditional results is required.
 
-Các ví dụ dùng Java, Spring Data Cassandra theo mô hình imperative và Java driver 4.x. Hãy đối chiếu chữ ký API theo phiên bản của dự án nếu sử dụng nhánh Spring Data khác.
+Examples use Java, imperative Spring Data Cassandra, and Java driver 4.x. Cross-check API signatures against your project's version if using a different Spring Data branch.
 
-## 1. Phân biệt cập nhật thường với cập nhật có điều kiện
+## 1. Distinguishing Regular Updates from Conditional Updates
 
-Xét hệ thống đơn hàng có trạng thái `PENDING` (chờ thanh toán), `PAID` (đã trả tiền) và `CANCELLED` (đã hủy). Bảng sau cho phép tra cứu đúng một đơn theo `order_id`:
+Consider an order system with states `PENDING` (awaiting payment), `PAID` (paid), and `CANCELLED` (cancelled). The following table looks up a single order by `order_id`:
 
 ```sql
--- Giả sử keyspace commerce đã tồn tại.
+-- Assume the commerce keyspace already exists.
 CREATE TABLE commerce.orders_by_id (
     order_id uuid PRIMARY KEY,
     status text,
@@ -31,9 +31,9 @@ INSERT INTO commerce.orders_by_id (
 );
 ```
 
-Khóa chính `order_id` cũng là **partition key đơn**, nên câu lệnh có `WHERE order_id = ...` có thể định tuyến tới các replica phù hợp.
+The primary key `order_id` is also a **single-column partition key**, so a statement with `WHERE order_id = ...` routes directly to the appropriate replicas.
 
-### 1.1. UPDATE thông thường
+### 1.1. Regular UPDATE
 
 ```sql
 UPDATE commerce.orders_by_id
@@ -41,14 +41,14 @@ SET status = 'PAID'
 WHERE order_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Đối với UPDATE thông thường:
+For a regular UPDATE:
 
-- Cassandra ghi mutation cho khóa được chỉ định; **không bắt buộc hàng đó đã tồn tại**. UPDATE có thể tạo dữ liệu mới cho khóa chưa từng xuất hiện.
-- Không có điều kiện kiểm tra trạng thái cũ. Nếu một luồng xử lý hủy đơn vừa ghi `CANCELLED`, mutation mới có thể ghi `PAID` theo quy tắc hòa giải timestamp của Cassandra.
-- Kết quả không có “số hàng bị ảnh hưởng” theo kiểu `UPDATE ...` của nhiều hệ RDBMS.
-- Không được kết luận “đúng một đơn hàng có sẵn đã được chuyển trạng thái” chỉ vì driver không báo lỗi.
+- Cassandra writes the mutation for the specified key; **the row is not required to already exist**. UPDATE can create new data for a previously unseen key.
+- There is no check on the prior state. If a cancellation flow just wrote `CANCELLED`, the new mutation can overwrite it with `PAID` under Cassandra's timestamp reconciliation rules.
+- The result has no “affected row count” like `UPDATE ...` in many RDBMSs.
+- You must not conclude “an existing order transitioned state” merely because the driver raised no error.
 
-### 1.2. UPDATE có điều kiện
+### 1.2. Conditional UPDATE
 
 ```sql
 UPDATE commerce.orders_by_id
@@ -57,45 +57,45 @@ WHERE order_id = 11111111-1111-1111-1111-111111111111
 IF status = 'PENDING';
 ```
 
-Cassandra chỉ áp dụng mutation nếu **trạng thái hiện tại** thỏa `status = 'PENDING'`. CQL có `IF` thực hiện cơ chế LWT dựa trên Paxos và có chi phí cao hơn ghi thông thường.
+Cassandra applies the mutation only if the **current status** satisfies `status = 'PENDING'`. CQL with `IF` runs an LWT backed by Paxos and carries higher cost than regular writes.
 
-| Trường hợp | Giá trị trước khi kiểm tra | Điều kiện `IF status = 'PENDING'` | Kết quả |
+| Scenario | Value Before Check | Condition `IF status = 'PENDING'` | Outcome |
 | --- | --- | --- | --- |
-| Đơn chờ thanh toán | `PENDING` | Đúng | `[applied] = true`; cập nhật sang `PAID`. |
-| Đơn đã hủy | `CANCELLED` | Sai | `[applied] = false`; **không áp dụng** cập nhật. |
-| Đơn đã trả tiền | `PAID` | Sai | `[applied] = false`; không tự hiểu là lỗi mạng. |
-| Chưa có hàng theo khóa | Không tồn tại | Điều kiện không thỏa | Thường trả `[applied] = false`; không tạo hàng bằng lệnh này. |
+| Order awaiting payment | `PENDING` | True | `[applied] = true`; updates to `PAID`. |
+| Cancelled order | `CANCELLED` | False | `[applied] = false`; update **not applied**. |
+| Already paid order | `PAID` | False | `[applied] = false`; do not misinterpret as a network error. |
+| No row at that key | Does not exist | Condition unsatisfied | Typically returns `[applied] = false`; does not create a row via this command. |
 
-Điểm cần nhớ: `IF` là **điều kiện áp dụng mutation ở Cassandra**, không phải câu lệnh `if` trong Java chạy trước khi gửi CQL.
+Key point to remember: `IF` is a **condition evaluated inside Cassandra when applying the mutation**, not a Java `if` statement executed before sending CQL.
 
 ```mermaid
 flowchart TD
-    A["Client gửi UPDATE ... IF status = PENDING"] --> B["Coordinator điều phối LWT"]
-    B --> C{"Trạng thái hiện tại là PENDING?"}
-    C -->|"Có"| D["Ghi trạng thái PAID"]
+    A["Client sends UPDATE ... IF status = PENDING"] --> B["Coordinator orchestrates LWT"]
+    B --> C{"Current status is PENDING?"}
+    C -->|"Yes"| D["Write status PAID"]
     D --> E["Result: applied = true"]
-    C -->|"Không"| F["Không ghi mutation yêu cầu"]
+    C -->|"No"| F["Do not write requested mutation"]
     F --> G["Result: applied = false"]
 ```
 
-Sơ đồ minh họa quyết định điều kiện. LWT đòi hỏi nhiều bước phối hợp và các mức consistency phù hợp; không nên xem nó như một lần so sánh trong bộ nhớ của riêng coordinator.
+The diagram illustrates the conditional decision. LWT requires multiple coordination rounds and appropriate consistency levels; do not picture it as an in-memory check solely on the coordinator.
 
-## 2. Thực thi UPDATE bằng CqlTemplate
+## 2. Executing UPDATE with CqlTemplate
 
-`CqlTemplate` thuộc package `org.springframework.data.cassandra.core.cql`. Nó cung cấp API thực thi CQL, bind tham số và chuyển đổi các lỗi driver sang hệ ngoại lệ truy cập dữ liệu của Spring. `CqlTemplate` **khác với** `CassandraTemplate`:
+`CqlTemplate` lives in package `org.springframework.data.cassandra.core.cql`. It provides APIs to execute CQL, bind parameters, and translate driver errors into Spring's data-access exception hierarchy. `CqlTemplate` **differs from** `CassandraTemplate`:
 
-| API | Thường dùng cho |
+| API | Commonly Used For |
 | --- | --- |
-| `CassandraRepository` | CRUD và truy vấn phổ biến dựa trên entity và kiểu khóa. |
-| `CassandraTemplate` | Thao tác theo entity mapping, `Query`/`Criteria`, insert/update/delete có options. |
-| `CqlTemplate` | Viết câu CQL cụ thể, bind tham số, đọc `ResultSet` hoặc ánh xạ hàng theo callback. |
-| `CqlSession` (Java driver) | Prepared statement, serial consistency, paging state và kiểm soát statement mức thấp. |
+| `CassandraRepository` | CRUD and common queries based on entities and key types. |
+| `CassandraTemplate` | Entity-mapping operations, `Query`/`Criteria`, inserts/updates/deletes with options. |
+| `CqlTemplate` | Explicit CQL statements, parameter binding, reading `ResultSet` or mapping rows via callbacks. |
+| `CqlSession` (Java driver) | Prepared statements, serial consistency, paging state, and low-level statement control. |
 
-Cả ba lớp Spring Data hoạt động trên Java driver và chịu sự điều khiển của schema/replication của Cassandra. Dùng `CqlTemplate` không tự làm truy vấn thiếu partition key trở nên hiệu quả.
+All three Spring Data layers run atop the Java driver and remain governed by Cassandra's schema and replication. Using `CqlTemplate` does not make a query missing its partition key efficient.
 
-### 2.1. Gọi execute với tham số bind
+### 2.1. Calling execute with Bound Parameters
 
-Một service Spring nhận bean `CqlTemplate` đã được cấu hình trong `ApplicationContext`:
+A Spring service receives a `CqlTemplate` bean configured in the `ApplicationContext`:
 
 ```java
 import java.util.UUID;
@@ -121,13 +121,13 @@ public class OrderStatusCqlService {
 }
 ```
 
-`?` là **bind marker** cho *giá trị*, không dùng để thay tên bảng/cột. Spring Data chuẩn bị và bind các tham số theo vị trí. Cách này giúp tránh nối trực tiếp input vào câu CQL và cho driver kiểm soát kiểu dữ liệu phù hợp.
+`?` is a **bind marker** for *values*, not a placeholder for table/column names. Spring Data prepares and binds parameters positionally. This avoids concatenating input directly into CQL strings and lets the driver enforce proper data types.
 
-**Không cần mở hay đóng `CqlSession` mới bên trong mỗi request.** Trong ứng dụng Spring Boot, session và template nên có vòng đời theo context.
+**Do not open and close a new `CqlSession` inside every request.** In a Spring Boot application, the session and template should share the application context lifecycle.
 
-### 2.2. Boolean từ execute có ý nghĩa gì?
+### 2.2. What Does the Boolean from execute Mean?
 
-Một overload của `CqlTemplate.execute(...)` trả về `boolean` biểu thị **statement có được áp dụng**. Điều này đặc biệt hữu ích với CQL điều kiện:
+An overload of `CqlTemplate.execute(...)` returns a `boolean` indicating **whether the statement was applied**. This is especially useful with conditional CQL:
 
 ```java
 public boolean markPaidIfPending(UUID orderId) {
@@ -139,31 +139,31 @@ public boolean markPaidIfPending(UUID orderId) {
 }
 ```
 
-Nếu method trả `true`, Cassandra đã xác nhận điều kiện áp dụng. Nếu trả `false`, điều kiện không thỏa và mutation yêu cầu không được áp dụng.
+If the method returns `true`, Cassandra confirmed the condition applied. If it returns `false`, the condition failed and the requested mutation was not applied.
 
-**Cảnh báo:** Với `UPDATE` **không có `IF`**, kết quả `true` về cơ bản không mang nghĩa “đã sửa một hàng có sẵn”. Driver `ResultSet.wasApplied()` cũng trả `true` cho câu lệnh **không điều kiện**, vì không có điều kiện nào để từ chối. Đừng dùng boolean đó làm phép đếm bản ghi thay đổi.
+**Warning:** For an `UPDATE` **without `IF`**, a `true` result essentially does not mean “modified an existing row.” The driver's `ResultSet.wasApplied()` also returns `true` for **unconditional** statements because there is no condition to reject. Never use that boolean as a count of modified records.
 
-## 3. Đọc kết quả [applied] và dữ liệu hiện tại
+## 3. Reading [applied] and Current Data
 
-Khi thực thi CQL có `IF`, Cassandra trả về kết quả điều kiện với cột đặc biệt `[applied]`. Kết quả thường quan sát như sau bằng `cqlsh`:
+When executing CQL with `IF`, Cassandra returns a conditional result containing the special `[applied]` column. Output typically looks like this in `cqlsh`:
 
 ```text
--- Khi điều kiện đúng:
+-- When the condition holds:
  [applied]
 -----------
       True
 
--- Khi điều kiện sai:
+-- When the condition fails:
  [applied] | status
 -----------+-----------
      False | CANCELLED
 ```
 
-Nếu không áp dụng, Cassandra có thể trả về **giá trị hiện tại của những cột liên quan đến điều kiện** (hoặc thông tin bổ sung tùy câu lệnh). Không mặc định mọi phiên bản và mọi kiểu `IF` đều trả toàn bộ entity. Hãy kiểm tra metadata của `ResultSet` nếu muốn đọc giá trị cụ thể.
+If not applied, Cassandra may return the **current values of columns involved in the condition** (or extra details depending on the statement). Do not assume every version and every `IF` variant returns the full entity. Inspect `ResultSet` metadata if reading specific values.
 
-### 3.1. Chỉ cần biết có áp dụng hay không
+### 3.1. Only Needing to Know Whether It Applied
 
-`CqlTemplate.execute(...)` trả `boolean` là đủ cho workflow đơn giản:
+`CqlTemplate.execute(...)` returning `boolean` suffices for straightforward workflows:
 
 ```java
 import java.util.UUID;
@@ -177,16 +177,16 @@ public boolean cancelIfPending(UUID orderId) {
 }
 ```
 
-Ứng dụng cần xử lý **hai nhánh**:
+The application must handle **both branches**:
 
-- `true`: thao tác chuyển trạng thái đã được Cassandra chấp thuận.
-- `false`: trạng thái không còn như kỳ vọng; có thể trả HTTP 409 Conflict hoặc phân tích nghiệp vụ để quyết định bước tiếp theo.
+- `true`: the state transition was accepted by Cassandra.
+- `false`: the state was no longer as expected; return HTTP 409 Conflict or analyze business rules to decide the next step.
 
-Không bắt buộc ném exception khi `false`; đây thường là **kết quả nghiệp vụ hợp lệ của điều kiện không thỏa**, không phải lỗi mạng.
+You do not have to throw an exception on `false`; it is usually a **valid business outcome of an unsatisfied condition**, not a network failure.
 
-### 3.2. Dùng queryForResultSet khi cần thông tin chi tiết
+### 3.2. Using queryForResultSet When Detailed Information Is Needed
 
-Nếu muốn đọc `ResultSet` để quan sát cột `[applied]` và các giá trị đi kèm, `CqlTemplate` có overload `queryForResultSet(...)`:
+If you want to inspect the `ResultSet` to observe `[applied]` and accompanying values, `CqlTemplate` has `queryForResultSet(...)` overloads:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.ResultSet;
@@ -203,7 +203,7 @@ public boolean cancelWithResultSet(UUID orderId) {
 }
 ```
 
-`ResultSet.wasApplied()` là phương thức của Java driver để đọc cờ áp dụng **mà không cần tự giải mã chuỗi `"[applied]"`**. Nếu cần thông tin đối chiếu sau lần CAS thất bại:
+`ResultSet.wasApplied()` is the Java driver method to read the applied flag **without manually parsing `"[applied]"`**. If you need details to inspect after a failed CAS:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.ResultSet;
@@ -217,28 +217,28 @@ ResultSet result = cqlTemplate.queryForResultSet(
 
 if (!result.wasApplied()) {
     Row failureRow = result.one();
-    // Có thể xem các cột thực sự có trong failureRow, nếu có.
-    // Không tự giả định toàn bộ OrderEntity được trả về.
+    // Inspect columns actually present in failureRow, if any.
+    // Do not assume the entire OrderEntity is returned.
 }
 ```
 
-Khi cần xử lý trạng thái hiện tại, nên xác định rõ contract của CQL và các cột trả về; có thể thực hiện truy vấn `SELECT` lại bằng mức consistency phù hợp nếu quy tắc nghiệp vụ yêu cầu. Việc SELECT lại sau CAS thất bại **không khóa dữ liệu**, vì một writer khác vẫn có thể tiếp tục cập nhật.
+When handling current state, verify the exact CQL contract and returned columns; re-issue a `SELECT` at an appropriate consistency level if business rules require it. Re-selecting after a failed CAS **does not lock the data**, as another writer may still update it.
 
-### 3.3. Vì sao không dùng update count?
+### 3.3. Why Is There No Update Count?
 
-Trong JDBC/SQL quan hệ, nhiều API `executeUpdate()` trả số hàng bị ảnh hưởng. Cassandra không duy trì hàng theo mô hình transaction và kiểm tra tồn tại giống RDBMS; CQL `UPDATE` không điều kiện có thể upsert. Vì thế:
+In JDBC / relational SQL, many `executeUpdate()` APIs return the number of affected rows. Cassandra does not maintain rows with RDBMS transaction and existence checks; unconditional CQL `UPDATE` can upsert. Therefore:
 
-- Không diễn giải `true` thành “đã update đúng 1 hàng”.
-- Không diễn giải `false` thành “không tìm thấy ID” — nó có thể chỉ là trạng thái khác kỳ vọng.
-- Không dùng `ResultSet` của CQL `UPDATE` để mong có một bản sao đầy đủ của đối tượng vừa ghi.
+- Do not interpret `true` as “updated exactly 1 row.”
+- Do not interpret `false` as “ID not found”—it may simply be a different state than expected.
+- Do not expect a CQL `UPDATE`'s `ResultSet` to contain a full copy of the written object.
 
-Nếu API cần phân biệt `NOT_FOUND` với `STATE_CONFLICT`, hãy thiết kế phương thức nghiệp vụ và quy trình đọc bổ sung; hiểu rõ cạnh tranh giữa việc đọc lại và những mutation khác.
+If an API must distinguish `NOT_FOUND` from `STATE_CONFLICT`, design dedicated business logic and read workflows, accounting for races between re-reads and concurrent mutations.
 
-## 4. So sánh ba dạng điều kiện IF
+## 4. Comparing Three Forms of IF Conditions
 
-Cassandra hỗ trợ một số điều kiện hữu ích:
+Cassandra supports several useful conditions:
 
-### 4.1. IF EXISTS — chỉ cập nhật hàng đang tồn tại
+### 4.1. IF EXISTS — Update Only an Existing Row
 
 ```sql
 UPDATE commerce.orders_by_id
@@ -247,9 +247,9 @@ WHERE order_id = 11111111-1111-1111-1111-111111111111
 IF EXISTS;
 ```
 
-Nếu hàng không tồn tại, `[applied] = false`. Điều này khác UPDATE thông thường có thể upsert. **IF EXISTS không kiểm tra trạng thái nghiệp vụ**: hàng đang `CANCELLED` vẫn có thể bị đổi sang `PAID` nếu câu lệnh không bổ sung điều kiện thích hợp.
+If the row does not exist, `[applied] = false`. This differs from regular UPDATE which can upsert. **`IF EXISTS` does not check business state**: a `CANCELLED` row could still be changed to `PAID` unless additional conditions are included.
 
-### 4.2. IF status = ... — kiểm tra trạng thái kỳ vọng
+### 4.2. IF status = ... — Check Expected State
 
 ```sql
 UPDATE commerce.orders_by_id
@@ -258,9 +258,9 @@ WHERE order_id = 11111111-1111-1111-1111-111111111111
 IF status = 'PENDING';
 ```
 
-Lựa chọn này phù hợp cho state machine đơn giản: chỉ cho phép chuyển trạng thái khi trạng thái trước khớp kỳ vọng. Nếu cần nhiều điều kiện, có thể sử dụng biểu thức `IF` theo cú pháp phiên bản Cassandra hỗ trợ.
+This suits simple state machines: allow a state transition only when the prior state matches expectations. If multiple conditions are needed, use compound `IF` expressions per your Cassandra version's syntax.
 
-### 4.3. INSERT ... IF NOT EXISTS — chỉ tạo khi chưa có khóa
+### 4.3. INSERT ... IF NOT EXISTS — Create Only When Key Is Absent
 
 ```sql
 INSERT INTO commerce.orders_by_id (
@@ -271,13 +271,13 @@ INSERT INTO commerce.orders_by_id (
 ) IF NOT EXISTS;
 ```
 
-Đây là **conditional insert** dành cho yêu cầu tạo mới không trùng khóa. `IF NOT EXISTS` khác với `UPDATE ... IF EXISTS`; chúng biểu đạt quy tắc nghiệp vụ khác nhau. Trong cả hai trường hợp, cần đọc `[applied]`.
+This is a **conditional insert** for non-duplicate creation requirements. `IF NOT EXISTS` differs from `UPDATE ... IF EXISTS`; they express different business rules. In both cases, read `[applied]`.
 
-**Không dùng** `SELECT` để kiểm tra tồn tại rồi `INSERT`/`UPDATE` như giải pháp đảm bảo nguyên tử: giữa hai lệnh, một client khác có thể thay đổi dữ liệu.
+**Do not use** `SELECT` to check existence followed by `INSERT`/`UPDATE` as an atomicity mechanism: between the two commands, another client can modify the data.
 
-## 5. Optimistic concurrency với cột version
+## 5. Optimistic Concurrency with a Version Column
 
-Giả sử đơn hàng có `status` và `version`. Client đọc `version = 3`, sau đó muốn chuyển trạng thái và tăng version lên 4:
+Suppose an order has `status` and `version`. A client reads `version = 3` and then wants to transition status and increment version to 4:
 
 ```sql
 UPDATE commerce.orders_by_id
@@ -287,7 +287,7 @@ WHERE order_id = 11111111-1111-1111-1111-111111111111
 IF version = 3;
 ```
 
-Đây là một dạng **compare-and-set (CAS)**: chỉ cập nhật khi version hiện tại vẫn là giá trị mong đợi. Với những yêu cầu đồng thời cùng dựa trên version 3, nhiều nhất một thao tác có thể thắng và chuyển version sang 4 nếu mọi writer cùng tuân theo protocol này.
+This is a form of **compare-and-set (CAS)**: update only if the current version still equals the expected value. Among concurrent requests based on version 3, at most one can win and advance the version to 4 if every writer follows this protocol.
 
 ```mermaid
 sequenceDiagram
@@ -300,10 +300,10 @@ sequenceDiagram
     C-->>A: applied=true
     B->>C: UPDATE status=CANCELLED, version=4 IF version=3
     C-->>B: applied=false
-    Note over B: Đọc lại và quyết định theo nghiệp vụ
+    Note over B: Re-read and decide per business rules
 ```
 
-Ví dụ dịch vụ:
+Service example:
 
 ```java
 import java.util.UUID;
@@ -337,16 +337,16 @@ public class OrderVersionService {
 }
 ```
 
-**Quy tắc quan trọng:**
+**Important rules:**
 
-1. Version là **giá trị nghiệp vụ**; ứng dụng phải tự tăng sau khi đã xác nhận điều kiện.
-2. Không dùng `SET version = version + 1` như với counter; đây là cột `int` thông thường và Cassandra không hỗ trợ phép cộng tùy ý trên cột số thông thường.
-3. Mọi writer có thể ảnh hưởng đến trạng thái cần tuân cùng một chiến lược cập nhật. Nếu có một code path `UPDATE ...` không điều kiện ghi version hoặc status, nó có thể làm hỏng tính đúng đắn của protocol.
-4. Không đồng nhất LWT với transaction ACID xuyên nhiều partition. CAS tập trung vào điều kiện trên dữ liệu trong phạm vi Cassandra hỗ trợ.
+1. Version is a **business value**; the application computes the incremented value after verifying the condition.
+2. Do not use `SET version = version + 1` as with counters; this is a regular `int` column and Cassandra does not support arbitrary arithmetic on regular numeric columns.
+3. Every writer capable of affecting the state must follow the same update strategy. If one code path issues an unconditional `UPDATE ...` writing version or status, it can break protocol correctness.
+4. Do not equate LWT with multi-partition ACID transactions. CAS focuses on data conditions within Cassandra's supported scope.
 
-### 5.1. Nên kiểm tra cả status lẫn version?
+### 5.1. Check Both Status and Version?
 
-Có thể yêu cầu cả version lẫn trạng thái:
+You can require both version and status:
 
 ```sql
 UPDATE commerce.orders_by_id
@@ -355,24 +355,24 @@ WHERE order_id = 11111111-1111-1111-1111-111111111111
 IF version = 3 AND status = 'PENDING';
 ```
 
-Hai điều kiện thể hiện ràng buộc nghiệp vụ cụ thể: version phải đúng và trạng thái phải cho phép chuyển. Trong code, cần xử lý khi CAS trả `false`: kiểm tra lại thông tin hiện thời, trả conflict, hoặc thử lại nếu nghiệp vụ cho phép.
+Both conditions express concrete business constraints: the version must match and the status must permit the transition. In code, handle `false` from CAS: re-read current state, return a conflict, or retry if business rules permit.
 
-**Không tự động retry mọi conflict**. Ví dụ một lệnh đánh dấu trả tiền thất bại do đơn đã hủy không nên “thử lại bằng cách bỏ điều kiện”, vì như vậy vi phạm state machine.
+**Never blindly retry every conflict.** For example, a command to mark an order paid that failed because the order was cancelled must not “retry by dropping the condition,” as that violates the state machine.
 
-## 6. Consistency, serial consistency và chi phí LWT
+## 6. Consistency, Serial Consistency, and LWT Cost
 
-Cassandra có nhiều mức nhất quán. Với UPDATE thông thường, consistency level như `LOCAL_QUORUM` quy định số replica trong DC cục bộ cần xác nhận mutation. Với LWT, còn có **serial consistency** liên quan đến pha Paxos dùng để kiểm tra/đồng thuận về điều kiện.
+Cassandra has multiple consistency tiers. For regular UPDATEs, a consistency level like `LOCAL_QUORUM` specifies how many replicas in the local DC must acknowledge the mutation. With LWT, there is also **serial consistency** governing the Paxos phase used to check and reach consensus on the condition.
 
-| Cài đặt | Vai trò | Ví dụ |
+| Setting | Role | Example |
 | --- | --- | --- |
-| Regular consistency | Số replica cần xác nhận ở pha đọc/ghi tương ứng của request. | `LOCAL_QUORUM` |
-| Serial consistency | Mức phối hợp serial trong LWT; ảnh hưởng phạm vi điều kiện đồng thuận. | `SERIAL` hoặc `LOCAL_SERIAL` |
-| Replication factor | Số bản sao của partition trên topology/keyspace. | RF = 3 tại `dc1` |
-| Driver timeout | Thời hạn chờ ở client/driver. | Chính sách theo SLA của dịch vụ |
+| Regular consistency | Replicas required to acknowledge the corresponding read/write phase of the request. | `LOCAL_QUORUM` |
+| Serial consistency | Serial coordination level in LWT; determines consensus scope for the condition. | `SERIAL` or `LOCAL_SERIAL` |
+| Replication factor | Partition replicas across topology/keyspace. | RF = 3 in `dc1` |
+| Driver timeout | Client/driver wait limit. | Policy per service SLA |
 
-`LOCAL_SERIAL` thường là lựa chọn cân nhắc khi traffic và yêu cầu nhất quán đều đặt trong cùng DC, nhưng không nên mặc định thay cho `SERIAL` trong hệ nhiều DC nếu cần ràng buộc xuyên vùng. Phải thiết kế phạm vi consistency theo nhu cầu thực tế và topology.
+`LOCAL_SERIAL` is often worth considering when traffic and consistency requirements stay within one DC, but should not replace `SERIAL` by default in multi-DC setups needing cross-region guarantees. Design consistency scope around real requirements and topology.
 
-Ví dụ cấu hình theo statement của **Java driver 4.x**, rồi thực thi qua `CqlTemplate`:
+Example configured on a **Java driver 4.x** statement and executed via `CqlTemplate`:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -393,94 +393,94 @@ SimpleStatement conditionalUpdate = SimpleStatement.builder(
 boolean applied = cqlTemplate.execute(conditionalUpdate);
 ```
 
-Đoạn này minh họa sự phân biệt **consistency thông thường** và **serial consistency**. Ở dự án thật, cần định nghĩa chính sách thống nhất ở tầng driver/application, tránh thay đổi rải rác từng use case mà không hiểu topology.
+This illustrates distinguishing **regular consistency** from **serial consistency**. In real projects, define a consistent policy at the driver/application layer rather than altering it ad hoc per use case without understanding topology.
 
-### Vì sao LWT tốn chi phí?
+### Why Are LWTs Expensive?
 
-UPDATE có `IF` dùng Paxos, cần những vòng trao đổi bổ sung giữa coordinator và các replica có liên quan. So với UPDATE thông thường, LWT thường có:
+An UPDATE with `IF` uses Paxos, requiring extra round-trips between the coordinator and participating replicas. Compared to regular UPDATEs, LWTs typically bring:
 
-- Độ trễ và lưu lượng mạng cao hơn.
-- Khả năng tranh chấp khi nhiều writer cùng cố cập nhật một partition.
-- Rủi ro timeout và nhầm trạng thái nếu client mất kết nối trước khi nhận phản hồi.
-- Nhu cầu theo dõi tỷ lệ `applied=false`, latency CAS và conflict nghiệp vụ.
+- Higher latency and network traffic.
+- Contention when multiple writers try to update the same partition concurrently.
+- Risk of timeouts and ambiguous state if the client disconnects before receiving a response.
+- A need to monitor `applied=false` rates, CAS latency, and business conflicts.
 
-**Chỉ dùng LWT khi cần thực sự bảo đảm điều kiện cạnh tranh.** Nếu nghiệp vụ chấp nhận last-write-wins, ghi idempotent hoặc nhật ký sự kiện tách riêng, hãy cân nhắc mô hình khác. Không biến mọi UPDATE thành LWT chỉ để “an toàn hơn”.
+**Use LWT only when concurrency conditions genuinely require it.** If the business accepts last-write-wins, idempotent writes, or separate event logs, consider other models. Never turn every UPDATE into an LWT just to “feel safer.”
 
-## 7. Timeout, retry và kết quả không chắc chắn
+## 7. Timeouts, Retries, and Uncertain Outcomes
 
-Một trường hợp khó: client gửi `UPDATE ... IF ...`, Cassandra xử lý xong nhưng phản hồi bị mất trên mạng. Client gặp timeout.
+A tricky case: the client sends `UPDATE ... IF ...`, Cassandra completes it, but the response is lost on the network. The client sees a timeout.
 
-Có hai kết luận cần phân biệt:
+Two outcomes must be distinguished:
 
-- `applied = false` **đã nhận được từ Cassandra**: điều kiện không thỏa, mutation không được áp dụng.
-- **Timeout hoặc mất kết nối**: client **không biết chắc** điều kiện đã được áp dụng hay chưa. Không nên tự suy ra `false`.
+- `applied = false` **received from Cassandra**: the condition was not satisfied, and the mutation was not applied.
+- **Timeout or dropped connection**: the client **cannot be certain** whether the condition applied. Never assume `false`.
 
 ```mermaid
 flowchart TD
-    A["Gửi conditional UPDATE"] --> B{"Nhận response?"}
-    B -->|"Có"| C{"wasApplied()?"}
-    C -->|"true"| D["Mutation được chấp thuận"]
-    C -->|"false"| E["Điều kiện không thỏa"]
-    B -->|"Timeout/mất mạng"| U["Trạng thái chưa chắc chắn"]
-    U --> R["Đọc/đối soát theo quy tắc nghiệp vụ"]
-    R --> P["Quyết định retry/compensate có kiểm soát"]
+    A["Send conditional UPDATE"] --> B{"Response received?"}
+    B -->|"Yes"| C{"wasApplied()?"}
+    C -->|"true"| D["Mutation accepted"]
+    C -->|"false"| E["Condition not met"]
+    B -->|"Timeout/network loss"| U["Uncertain outcome"]
+    U --> R["Read/reconcile per business rules"]
+    R --> P["Decide controlled retry/compensation"]
 ```
 
-Retry lại cùng CAS có thể trả `false` **vì lần đầu đã thành công và thay đổi trạng thái/version**. Ví dụ `IF version=3`: lần đầu thành công đưa version lên 4, lần hai thất bại vì không còn version 3. Vì vậy, “lần retry trả false” không chứng minh lần đầu chưa từng áp dụng.
+Retrying the exact same CAS can return `false` **because the first attempt actually succeeded and changed the status/version**. For example, `IF version=3`: the first attempt succeeds and sets version to 4; the retry fails because version is no longer 3. Thus, “the retry returned false” does not prove the first attempt never applied.
 
-Các thực hành hữu ích:
+Useful practices:
 
-1. Đặt giới hạn retry rõ ràng; không retry vô hạn khi conflict.
-2. Với thao tác có hiệu ứng ngoài Cassandra (thanh toán, gửi email), cần idempotency key hoặc protocol riêng để không thực hiện hiệu ứng hai lần.
-3. Theo dõi loại lỗi: `false` do IF khác với timeout/unavailable, lỗi cú pháp hoặc thiếu quyền.
-4. Khi tình trạng chưa chắc chắn, đọc lại với consistency phù hợp, đối chiếu version/status/idempotency marker trước khi quyết định.
-5. Không thay đổi ý nghĩa điều kiện trong lúc retry, ví dụ bỏ `IF` chỉ để yêu cầu “chạy cho xong”.
+1. Enforce clear retry limits; never retry infinitely on conflicts.
+2. For operations with side effects outside Cassandra (payments, emails), use idempotency keys or a dedicated protocol so effects do not run twice.
+3. Track error categories: `false` from `IF` differs from timeouts/unavailable errors, syntax errors, or missing permissions.
+4. When state is uncertain, re-read with appropriate consistency and reconcile version/status/idempotency markers before deciding.
+5. Never alter condition semantics during retries—for example, dropping `IF` just to force the request “to finish.”
 
-Cassandra không tự giải quyết đồng bộ giao dịch giữa cập nhật dữ liệu và một hệ thống bên ngoài; cần thiết kế orchestration/outbox hoặc workflow chịu lỗi phù hợp.
+Cassandra does not automatically synchronize transactions between data updates and external systems; design orchestration/outbox or fault-tolerant workflows accordingly.
 
-## 8. CqlTemplate và CassandraTemplate nên dùng khi nào?
+## 8. When to Use CqlTemplate vs. CassandraTemplate?
 
-`CqlTemplate` phù hợp với câu lệnh CQL và kết quả driver. `CassandraTemplate` thuận tiện hơn khi làm việc với entity mapping:
+`CqlTemplate` fits explicit CQL statements and driver results. `CassandraTemplate` is more convenient when working with entity mapping:
 
-| Tình huống | Cách tiếp cận phù hợp |
+| Scenario | Suitable Approach |
 | --- | --- |
-| Đọc một entity bằng full primary key | `CassandraRepository.findById` hoặc `CassandraTemplate.selectOneById`. |
-| Cập nhật một số cột theo partition key và kiểm tra `IF` | `CqlTemplate.execute(...)`, hoặc `ResultSet` khi cần thông tin bổ sung. |
-| Chuyển dữ liệu giữa DTO/entity và bảng | `CassandraTemplate` với metadata/converters. |
-| Tùy chỉnh sâu consistency, timestamp, statement options | `CqlTemplate` dùng Statement của driver hoặc trực tiếp `CqlSession` được quản lý. |
-| Truy vấn nhiều hàng trong partition, paging | Query theo partition/clustering với API paging phù hợp. |
+| Read one entity by full primary key | `CassandraRepository.findById` or `CassandraTemplate.selectOneById`. |
+| Update selected columns by partition key and check `IF` | `CqlTemplate.execute(...)`, or `ResultSet` when extra details are needed. |
+| Map data between DTOs/entities and tables | `CassandraTemplate` with metadata/converters. |
+| Fine-grained tuning of consistency, timestamps, statement options | `CqlTemplate` with driver `Statement` or managed `CqlSession` directly. |
+| Query many rows in a partition, paging | Partition/clustering query with appropriate paging APIs. |
 
-Một service có thể dùng cả `CassandraRepository` và `CqlTemplate` nếu từng phần có lý do riêng. Nhưng không nên tạo nhiều session cho các abstraction đó. Cấu hình `spring.cassandra.local-datacenter`, credentials, TLS và keyspace phải thống nhất với schema thực tế.
+A single service can use both `CassandraRepository` and `CqlTemplate` where each has a clear purpose. However, never create separate sessions for those abstractions. Settings for `spring.cassandra.local-datacenter`, credentials, TLS, and keyspace must match the actual schema.
 
-## 9. Những sai lầm thường gặp khi cập nhật có điều kiện
+## 9. Common Mistakes with Conditional Updates
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Diễn giải `execute() == true` như “đã cập nhật 1 row” | UPDATE thường không cung cấp JDBC update count. | Chỉ dùng `applied` để đánh giá CQL điều kiện. |
-| Không đọc `[applied]` sau `UPDATE ... IF` | LWT có thể từ chối mutation mà không ném lỗi. | Kiểm tra `boolean` hoặc `ResultSet.wasApplied()`. |
-| Xem `applied=false` là lỗi mạng | Đây thường là điều kiện không thỏa. | Trả conflict/điều phối theo trạng thái nghiệp vụ. |
-| Xem timeout như `applied=false` | Response có thể thất lạc sau khi mutation đã áp dụng. | Đối soát state và xây retry an toàn. |
-| Chạy `SELECT` rồi UPDATE thường để chống tranh chấp | Hai request không nguyên tử; có race condition. | Dùng `IF` CAS/LWT khi thực sự cần. |
-| Bỏ partition key khỏi `WHERE` | Cassandra không thể định vị mutation đúng cách. | Cung cấp full primary key theo yêu cầu CQL. |
-| Cố thay đổi partition key trong `SET` | Primary key quyết định định danh và vị trí dữ liệu. | Ghi khóa mới và xử lý dữ liệu cũ qua workflow riêng. |
-| Tăng version bằng phép cộng của cột `int` thông thường | CQL không hỗ trợ arbitrary arithmetic cho cột số thường như SQL RDBMS. | Tính version mới ở client và dùng `IF version = old`. |
-| Chạy LWT cho mọi cập nhật khối lượng lớn | Paxos tăng latency và tài nguyên. | Chỉ CAS với đường nghiệp vụ cần điều kiện, đo tải. |
-| Hiển thị giá trị hiện tại từ kết quả IF mà không kiểm tra cột | Kết quả trả về khác nhau tùy điều kiện/câu lệnh. | Xem metadata; SELECT lại nếu cần DTO hoàn chỉnh. |
+| Treating `execute() == true` as “updated 1 row” | Regular UPDATE provides no JDBC update count. | Only use `applied` to evaluate conditional CQL. |
+| Ignoring `[applied]` after `UPDATE ... IF` | LWT can reject a mutation without throwing an error. | Check `boolean` return or `ResultSet.wasApplied()`. |
+| Treating `applied=false` as a network error | It usually means the condition was not satisfied. | Return conflict / coordinate per business state. |
+| Treating timeout as `applied=false` | Response could be lost after the mutation applied. | Reconcile state and build safe retries. |
+| Running `SELECT` then regular UPDATE to avoid races | Two requests are not atomic; race conditions remain. | Use `IF` CAS/LWT when genuinely required. |
+| Omitting partition key from `WHERE` | Cassandra cannot route the mutation properly. | Provide the full primary key per CQL rules. |
+| Trying to change partition key in `SET` | Primary key defines row identity and data placement. | Write under the new key and clean up old data via workflow. |
+| Incrementing version with arithmetic on a regular `int` column | CQL does not allow arbitrary arithmetic on regular numeric columns like SQL RDBMSs. | Compute the new version on the client and use `IF version = old`. |
+| Running LWT for every high-volume update | Paxos adds latency and resource overhead. | Use CAS only on paths requiring conditional updates; benchmark load. |
+| Displaying current values from IF result without checking columns | Returned columns vary by condition and statement. | Inspect metadata; re-SELECT if a full DTO is needed. |
 
-## 10. Kiểm tra trên môi trường tích hợp
+## 10. Integration Testing
 
-Không thể xác minh tính đúng đắn CAS bằng cách chỉ nhìn code Java. Một bài test tích hợp có thể:
+CAS correctness cannot be verified solely by reading Java code. An integration test can:
 
-1. Tạo keyspace/bảng trên Cassandra test tương thích phiên bản, với RF và topology thích hợp.
-2. Ghi một đơn `PENDING, version=3`.
-3. Gọi `markPaidIfPending(id)`; xác minh kết quả `true` và trạng thái chuyển thành `PAID`.
-4. Gọi lại cùng điều kiện `PENDING`; xác minh kết quả `false`, không có mutation chuyển trạng thái thứ hai.
-5. Tạo hai writer cùng `expectedVersion=3`, chạy đồng thời; xác minh **không có hai CAS cùng thắng** trên cùng version.
-6. Mô phỏng timeout/retry hoặc disconnect; xác minh workflow đối soát không tạo hiệu ứng nghiệp vụ trùng.
-7. Đo latency UPDATE thường so với LWT, tỷ lệ conflict và ảnh hưởng của consistency/serial consistency.
-8. Kiểm tra quyền `MODIFY`, TLS, local datacenter, timeout và log CQL không lộ dữ liệu nhạy cảm.
+1. Create keyspace/table on a version-compatible test Cassandra instance with suitable RF and topology.
+2. Insert an order with `PENDING, version=3`.
+3. Call `markPaidIfPending(id)`; verify `true` is returned and status becomes `PAID`.
+4. Call again with condition `PENDING`; verify `false` is returned and no second state transition occurs.
+5. Run two concurrent writers both using `expectedVersion=3`; verify **two CAS operations cannot both win** on the same version.
+6. Simulate timeouts/retries or disconnects; verify reconciliation workflows do not duplicate business side effects.
+7. Measure regular UPDATE vs. LWT latency, conflict rates, and impact of consistency/serial consistency levels.
+8. Verify `MODIFY` permissions, TLS, local datacenter, timeouts, and that CQL logs do not leak sensitive data.
 
-Mẫu test đơn giản với `CqlTemplate` (đòi hỏi Cassandra test thật):
+Simple test example with `CqlTemplate` (requires real test Cassandra):
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -489,7 +489,7 @@ import org.junit.jupiter.api.Test;
 
 class OrderConditionalUpdateIT {
 
-    private CqlTemplate cqlTemplate; // Inject từ Spring test context.
+    private CqlTemplate cqlTemplate; // Injected from Spring test context.
 
     @Test
     void onlyAppliesWhenExpectedStatusMatches() {
@@ -514,33 +514,33 @@ class OrderConditionalUpdateIT {
 }
 ```
 
-Đây là **khung minh họa assertion**; để chạy thực tế phải cấu hình Spring test context, inject `CqlTemplate` và môi trường Cassandra thử nghiệm. Tên khóa mới giúp tránh phụ thuộc record của test khác. Không nên dùng `Thread.sleep` để “đoán” rằng LWT đã hoàn tất: kết quả trả về đã là tín hiệu áp dụng mutation theo consistency của request.
+This is an **illustrative assertion skeleton**; to actually run it, configure the Spring test context, inject `CqlTemplate`, and set up a test Cassandra environment. Fresh key values prevent dependencies on records from other tests. Never use `Thread.sleep` to “guess” that an LWT finished: the returned result already reflects mutation application at the request's consistency level.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercises
 
-**Tình huống A — Tranh chấp thanh toán:** Hai worker cùng đọc đơn ở `PENDING`. Worker A định chuyển sang `PAID`, worker B định `CANCELLED`. Điều gì xảy ra nếu cả hai dùng UPDATE thường? Điều gì khác khi cả hai dùng `IF status = 'PENDING'`?
+**Scenario A — Payment contention:** Two workers both read an order in `PENDING`. Worker A intends to move it to `PAID`, worker B to `CANCELLED`. What happens if both use regular UPDATE? How does it differ when both use `IF status = 'PENDING'`?
 
-**Tình huống B — Đọc boolean:** Một lập trình viên dùng `boolean updated = cqlTemplate.execute("UPDATE ...")` và ghi log “đã sửa 1 row” mỗi khi `updated == true`. Giải thích vì sao log có thể sai.
+**Scenario B — Reading the boolean:** A developer writes `boolean updated = cqlTemplate.execute("UPDATE ...")` and logs “updated 1 row” whenever `updated == true`. Explain why the log can be wrong.
 
-**Tình huống C — CAS timeout:** Lần đầu gọi `UPDATE ... IF version = 5` bị timeout. Lần retry cùng điều kiện trả `false`, nhưng hàng hiện có `version = 6`. Có thể kết luận gì và không thể kết luận gì? Nên đối soát như thế nào?
+**Scenario C — CAS timeout:** The first call to `UPDATE ... IF version = 5` times out. A retry with the same condition returns `false`, yet the row now has `version = 6`. What can and cannot be concluded? How should reconciliation work?
 
-**Tình huống D — Đọc kết quả:** Một conditional update trả `[applied] = false` kèm một vài giá trị hiện tại. Có được tự ánh xạ chúng thành `OrderEntity` đầy đủ không?
+**Scenario D — Reading results:** A conditional update returns `[applied] = false` along with a few current values. Can you automatically map those into a complete `OrderEntity`?
 
-**Tình huống E — Hiệu năng:** Một bảng có hàng triệu bản ghi, hầu hết cập nhật chỉ để thay timestamp “đã xem”. Có nên chuyển toàn bộ UPDATE sang LWT không?
+**Scenario E — Performance:** A table has millions of records, and most updates only refresh a “last viewed” timestamp. Should all UPDATEs be converted to LWT?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. UPDATE thường không kiểm tra trạng thái hiện tại; kết quả phụ thuộc thứ tự/timestamp mutation. Với CAS trên cùng partition, điều kiện chỉ cho phép mutation phù hợp được áp dụng, worker còn lại nhận `false` và cần xử lý conflict.
-2. `execute` không cung cấp số hàng bị ảnh hưởng; với không điều kiện, `true` không chứng minh có sẵn một hàng.
-3. Không chắc lần đầu thành công hay một writer khác đã thay version; phải kiểm tra thêm trạng thái và dấu vết/idempotency của workflow, không retry mù.
-4. Không. Phải kiểm tra cột thực được trả, hoặc SELECT lại một bản ghi đầy đủ.
-5. Không mặc định; LWT đắt hơn. Chỉ dùng nếu yêu cầu concurrency thực sự buộc có điều kiện cập nhật.
+1. Regular UPDATEs do not check current state; outcome depends on mutation ordering/timestamps. With CAS on the same partition, the condition lets only the matching mutation apply; the other worker gets `false` and must handle the conflict.
+2. `execute` does not report affected row count; without a condition, `true` does not prove a row existed beforehand.
+3. You cannot be sure whether the first attempt succeeded or another writer changed the version; inspect state and workflow traces/idempotency markers rather than blindly retrying.
+4. No. Check the actual returned columns, or run a `SELECT` for a complete record.
+5. Not by default; LWTs are more expensive. Use them only when concurrency semantics strictly demand conditional updates.
 
-**Ghi nhớ:** `CqlTemplate` cho phép thực thi CQL với bind parameter và quan sát kết quả điều kiện. Với `UPDATE ... IF ...`, luôn đọc `[applied]` thông qua `execute(...)` hoặc `ResultSet.wasApplied()`. Phân biệt **condition failed** với **timeout không chắc chắn**, chọn mức consistency phù hợp, dùng version/CAS khi có tranh chấp và tránh lạm dụng LWT trên đường ghi khối lượng lớn.
+**Remember:** `CqlTemplate` lets you execute parameterized CQL and observe conditional outcomes. For `UPDATE ... IF ...`, always inspect `[applied]` via `execute(...)` or `ResultSet.wasApplied()`. Distinguish **condition failed** from **uncertain timeout**, pick appropriate consistency levels, use version/CAS under contention, and avoid overusing LWTs on high-volume write paths.
 
-### Tài liệu đối chiếu
+### References
 
 - [Spring Data Cassandra — CQL Template API](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html)
 - [Spring Data Cassandra — CqlTemplate Java API](https://docs.spring.io/spring-data/cassandra/reference/api/java/org/springframework/data/cassandra/core/cql/CqlTemplate.html)
-- [Apache Cassandra — CQL UPDATE và điều kiện IF](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html)
+- [Apache Cassandra — CQL UPDATE and IF Conditions](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html)
 - [Java driver — ResultSet.wasApplied()](https://docs.datastax.com/en/latest-java-driver-api/com/datastax/oss/driver/api/core/cql/ResultSet.html)

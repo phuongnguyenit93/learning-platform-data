@@ -1,50 +1,50 @@
-# Không trộn mô hình SecurityFilterChain với cấu hình legacy không tương thích
+# Avoiding Mixing the `SecurityFilterChain` Model with Incompatible Legacy Configuration
 
-Spring Security đã chuyển từ mô hình cấu hình tập trung qua lớp kế thừa `WebSecurityConfigurerAdapter` sang mô hình khai báo các bean `SecurityFilterChain`. Trong giai đoạn chuyển tiếp, một dự án cũ có thể vẫn biên dịch với adapter, nhưng nếu thêm bean chain mới mà không hiểu cách Spring chọn chain, ứng dụng có thể tạo nhiều chuỗi lọc chồng lấn, rule bị che khuất hoặc endpoint không được bảo vệ như dự kiến. Từ Spring Security 6.0, `WebSecurityConfigurerAdapter` đã bị loại bỏ; code legacy không còn tương thích sẽ không thể biên dịch.
+Spring Security transitioned from a centralized inheritance model via `WebSecurityConfigurerAdapter` to a model declaring `SecurityFilterChain` beans. During transition periods, an older project may still compile with the adapter, yet adding new chain beans without understanding how Spring selects a chain can result in overlapping filter chains, shadowed rules, or endpoints left unprotected. Starting in Spring Security 6.0, `WebSecurityConfigurerAdapter` was removed; incompatible legacy code will no longer compile.
 
-Bài này hướng dẫn nhận diện và chuyển đổi cấu hình an toàn: phân biệt cấu hình Servlet và Reactive, hiểu cách `FilterChainProxy` chọn chuỗi đầu tiên khớp request, tổ chức nhiều chain có chủ đích, di chuyển authentication/method security, và viết test để phát hiện cấu hình trùng lặp hoặc bỏ sót.
+This lesson guides you through identifying and migrating configurations safely: distinguishing Servlet and Reactive configuration, understanding how `FilterChainProxy` selects the first chain matching a request, organizing multiple chains purposefully, migrating authentication/method security, and writing tests to catch shadowed or missing configurations.
 
-Nội dung thuộc chương **Phụ thuộc và phiên bản** của mô-đun **SPRING_SECURITY_TESTING**. Mô-đun kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive, sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối.
+This content belongs to the **Dependencies and Versions** chapter of the **SPRING_SECURITY_TESTING** module. The module verifies authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications, using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and allowed or denied cases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện cấu hình legacy và xác định phiên bản Spring Security còn hỗ trợ nó.
-2. Chuyển `WebSecurityConfigurerAdapter` thành bean `SecurityFilterChain` mà không làm mất authentication hoặc authorization rule.
-3. Phân biệt `securityMatcher()` chọn **chain** với `requestMatchers()` chọn **authorization rule** trong chain.
-4. Tổ chức nhiều `SecurityFilterChain` theo thứ tự và phạm vi rõ ràng.
-5. Tránh trộn Servlet `HttpSecurity` với Reactive `ServerHttpSecurity`.
-6. Di chuyển `AuthenticationManagerBuilder`, `WebSecurityCustomizer` và method security theo đúng mục đích.
-7. Dùng MockMvc/WebTestClient và Spring Security Test để phát hiện chain bị che khuất, thiếu fallback hoặc rule không còn được áp dụng.
+1. Recognize legacy configuration and determine which Spring Security versions still support it.
+2. Convert `WebSecurityConfigurerAdapter` into `SecurityFilterChain` beans without losing authentication or authorization rules.
+3. Distinguish `securityMatcher()` (selecting a **chain**) from `requestMatchers()` (selecting an **authorization rule** within a chain).
+4. Organize multiple `SecurityFilterChain` beans with clear ordering and scope.
+5. Avoid mixing Servlet `HttpSecurity` with Reactive `ServerHttpSecurity`.
+6. Migrate `AuthenticationManagerBuilder`, `WebSecurityCustomizer`, and method security according to their intended purpose.
+7. Use `MockMvc`/`WebTestClient` and Spring Security Test to detect shadowed chains, missing fallbacks, or rules no longer taking effect.
 
-## 2. Vì sao mô hình cấu hình đã thay đổi?
+## 2. Why Did the Configuration Model Change?
 
-Ở các thế hệ Spring Security cũ, ứng dụng thường kế thừa `WebSecurityConfigurerAdapter` rồi override các phương thức `configure(HttpSecurity)`, `configure(WebSecurity)` hoặc `configure(AuthenticationManagerBuilder)`. Cách làm này gom nhiều trách nhiệm vào một lớp cấu hình.
+In older generations of Spring Security, applications commonly extended `WebSecurityConfigurerAdapter` and overrode `configure(HttpSecurity)`, `configure(WebSecurity)`, or `configure(AuthenticationManagerBuilder)`. That approach bundled multiple responsibilities into one configuration class.
 
-Spring Security 5.7 đánh dấu `WebSecurityConfigurerAdapter` deprecated để chuyển sang cấu hình dựa trên bean; Spring Security 5.8 cung cấp giai đoạn chuyển tiếp và hướng dẫn migration; từ Spring Security 6.0, adapter đã bị loại bỏ. Với Security 6.x/7.x, cấu hình Servlet nên khai báo một hoặc nhiều bean `SecurityFilterChain`.
+Spring Security 5.7 deprecated `WebSecurityConfigurerAdapter` in favor of bean-based configuration; Spring Security 5.8 provided a transition period and migration guide; in Spring Security 6.0, the adapter was removed. In Security 6.x/7.x, Servlet configurations should declare one or more `SecurityFilterChain` beans.
 
-| Dòng Spring Security | Tình trạng của `WebSecurityConfigurerAdapter` | Hướng xử lý |
+| Spring Security Line | Status of `WebSecurityConfigurerAdapter` | Path Forward |
 |---|---|---|
-| 5.6 trở xuống | Mô hình cũ còn được hỗ trợ | Có thể duy trì trong ứng dụng cũ; cân nhắc chuyển đổi có kế hoạch |
-| 5.7–5.8 | Deprecated / giai đoạn chuyển tiếp | Chuyển dần sang bean `SecurityFilterChain` và các bean authentication |
-| 6.x | Đã bị loại bỏ | Phải dùng mô hình bean-based |
-| 7.x | Không còn API adapter | Dùng cấu hình hiện hành của Servlet hoặc Reactive |
+| 5.6 and earlier | Legacy model still supported | Can be kept in older apps; consider planned migration |
+| 5.7–5.8 | Deprecated / transition period | Gradually migrate to `SecurityFilterChain` beans and authentication beans |
+| 6.x | Removed | Must use the bean-based model |
+| 7.x | Adapter API absent | Use current Servlet or Reactive configuration |
 
-Không suy ra phiên bản Security chỉ từ mã nguồn. Với Spring Boot, kiểm tra BOM và dependency tree; với Spring Framework thuần, kiểm tra các module `spring-security-*` thực tế đã resolve.
+Do not infer the Security version solely from source code. With Spring Boot, check the BOM and dependency tree; with plain Spring Framework, check the actual resolved `spring-security-*` modules.
 
-### 2.1. Dấu hiệu nhận diện cấu hình legacy
+### 2.1. Signs of Legacy Configuration
 
-Một lớp có các dấu hiệu sau thường được viết theo mô hình cũ:
+A class with the following signs is usually written in the legacy style:
 
 - `extends WebSecurityConfigurerAdapter`.
-- Override `configure(HttpSecurity http)`.
-- Override `configure(WebSecurity web)`.
-- Override `configure(AuthenticationManagerBuilder auth)`.
-- Gọi `authorizeRequests()`, `antMatchers()` hoặc `mvcMatchers()`.
-- Tổ chức toàn bộ cấu hình trong một lớp adapter thay vì khai báo bean chain.
+- Overriding `configure(HttpSecurity http)`.
+- Overriding `configure(WebSecurity web)`.
+- Overriding `configure(AuthenticationManagerBuilder auth)`.
+- Calling `authorizeRequests()`, `antMatchers()`, or `mvcMatchers()`.
+- Placing all configuration inside one adapter class rather than declaring chain beans.
 
-Ví dụ:
+Example:
 
 ```java
 @Configuration
@@ -64,11 +64,11 @@ public class LegacySecurityConfig extends WebSecurityConfigurerAdapter {
 }
 ```
 
-Đoạn này không tương thích với Spring Security 6.x vì adapter đã bị loại bỏ. Chuyển đổi không chỉ là xóa `extends`: phải chuyển từng trách nhiệm của adapter sang đúng bean hoặc cấu hình mới.
+This snippet is incompatible with Spring Security 6.x because the adapter was removed. Migration is not merely deleting `extends`: each responsibility of the adapter must move to the right new bean or configuration.
 
-## 3. Mô hình bean-based cho Servlet
+## 3. Bean-Based Model for Servlet
 
-Với Servlet/Spring MVC, điểm vào chính là `HttpSecurity`. Cấu hình được xây dựng thành một bean `SecurityFilterChain`:
+For Servlet/Spring MVC, the primary entry point is `HttpSecurity`. Configuration is built as a `SecurityFilterChain` bean:
 
 ```java
 @Configuration
@@ -90,7 +90,7 @@ public class SecurityConfig {
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -101,28 +101,28 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.web.SecurityFilterChain;
 ```
 
-Trong Spring Boot, auto-configuration thường đã kích hoạt cấu hình web security; `@EnableWebSecurity` có thể không cần khai báo lại. Trong ứng dụng Spring Security thuần, cần cấu hình hạ tầng phù hợp để bean chain được đăng ký vào `FilterChainProxy`.
+In Spring Boot, auto-configuration usually enables web security configuration already; `@EnableWebSecurity` may not need to be declared again. In plain Spring Security applications, configure the appropriate infrastructure so chain beans register with `FilterChainProxy`.
 
-**Điểm cần giữ nguyên khi migration:** tất cả rule cần thiết phải được chuyển sang chain mới. Khi ứng dụng khai báo bean `SecurityFilterChain`, cấu hình bảo mật web mặc định của Spring Boot thường lùi lại. Đừng giả định Boot sẽ tự thêm một chain mặc định để bảo vệ các URL mà chain tùy chỉnh không đề cập.
+**What must be preserved during migration:** all required rules must be moved into the new chain. Once an application declares a `SecurityFilterChain` bean, Spring Boot's default web security configuration backs off. Do not assume Boot will automatically add a default chain to protect URLs omitted from your custom chain.
 
-### 3.1. Ánh xạ trách nhiệm từ adapter sang bean
+### 3.1. Mapping Responsibilities from Adapter to Beans
 
-| Cấu hình legacy | Cách chuyển đổi thường dùng | Ghi chú |
+| Legacy Configuration | Common Migration Approach | Notes |
 |---|---|---|
-| `configure(HttpSecurity)` | Một hoặc nhiều bean `SecurityFilterChain` | Mỗi chain gọi `http.build()` |
-| `configure(WebSecurity)` | `WebSecurityCustomizer` nếu thật sự cần bỏ qua Security filter; thường ưu tiên `permitAll` trong chain | Bỏ qua filter có tác động khác với cho phép truy cập |
-| `configure(AuthenticationManagerBuilder)` | Bean `UserDetailsService`, `PasswordEncoder`, `AuthenticationProvider` hoặc cấu hình authentication chuyên biệt | Không bê nguyên builder override sang code mới |
-| `authenticationManagerBean()` | Lấy `AuthenticationManager` qua `AuthenticationConfiguration` khi ứng dụng thật sự cần expose bean | Không expose chỉ vì adapter cũ từng có method này |
-| `@EnableGlobalMethodSecurity` | `@EnableMethodSecurity` | Kiểm tra riêng pre/post, secured và JSR-250 |
+| `configure(HttpSecurity)` | One or more `SecurityFilterChain` beans | Each chain calls `http.build()` |
+| `configure(WebSecurity)` | `WebSecurityCustomizer` if truly needing to bypass Security filters; usually prefer `permitAll` inside the chain | Bypassing filters has different consequences from permitting access |
+| `configure(AuthenticationManagerBuilder)` | `UserDetailsService`, `PasswordEncoder`, `AuthenticationProvider` beans, or dedicated authentication config | Do not carry over builder overrides verbatim into new code |
+| `authenticationManagerBean()` | Obtain `AuthenticationManager` via `AuthenticationConfiguration` when the app genuinely needs to expose the bean | Do not expose it solely because the old adapter had that method |
+| `@EnableGlobalMethodSecurity` | `@EnableMethodSecurity` | Separately verify pre/post, secured, and JSR-250 |
 
-## 4. Phân biệt chain matcher và authorization matcher
+## 4. Distinguishing Chain Matchers from Authorization Matchers
 
-Đây là nguyên nhân phổ biến nhất khiến nhiều chain bị cấu hình sai.
+This is the most common cause of misconfigured multi-chain setups.
 
-- `securityMatcher(...)` xác định **request nào thuộc SecurityFilterChain này**.
-- `requestMatchers(...)` nằm trong `authorizeHttpRequests` và xác định **quyền nào áp dụng cho request sau khi chain đã được chọn**.
+- `securityMatcher(...)` determines **which requests belong to this `SecurityFilterChain`**.
+- `requestMatchers(...)` sits inside `authorizeHttpRequests` and determines **which permissions apply to a request after the chain has been selected**.
 
-Ví dụ:
+Example:
 
 ```java
 @Bean
@@ -140,21 +140,21 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Trong ví dụ này, `securityMatcher("/api/**")` giới hạn chain cho request bắt đầu bằng `/api/`. Bên trong chain đó, `/api/public/**` được phép truy cập ẩn danh; các request API còn lại cần role `API_USER`.
+In this example, `securityMatcher("/api/**")` scopes the chain to requests starting with `/api/`. Inside that chain, `/api/public/**` permits anonymous access; all other API requests require role `API_USER`.
 
-Nếu viết `requestMatchers("/api/**").hasRole("API_USER")` nhưng không giới hạn chain, rule đó chỉ là một authorization rule trong chain đang áp dụng; nó không tạo một chain riêng.
+If you write `requestMatchers("/api/**").hasRole("API_USER")` without scoping the chain, that rule is merely an authorization rule inside the active chain; it does not create a separate chain.
 
-### 4.1. Cách Spring chọn một chain
+### 4.1. How Spring Selects a Chain
 
-`FilterChainProxy` duyệt danh sách `SecurityFilterChain` theo thứ tự. Với một request, **chain đầu tiên có matcher khớp sẽ được chọn**. Các chain sau không tiếp tục được thử chỉ vì request bị từ chối ở chain đầu tiên.
+`FilterChainProxy` iterates through the list of `SecurityFilterChain` beans in order. For a given request, **the first chain whose matcher matches is selected**. Subsequent chains are not tried simply because the request is denied in the first chain.
 
-Điều đó dẫn đến ba hệ quả:
+This leads to three consequences:
 
-1. Chain có phạm vi hẹp nên đặt trước chain tổng quát.
-2. Chain cuối cùng thường là fallback cho các request còn lại.
-3. Nếu không chain nào khớp, request không đi qua các filter bảo mật của những chain đó.
+1. Narrower-scoped chains should come before general chains.
+2. The final chain is usually a fallback for remaining requests.
+3. If no chain matches, the request does not pass through the security filters of those chains.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
@@ -171,9 +171,9 @@ flowchart TD
     H --> J
 ```
 
-### 4.2. Ví dụ nhiều chain có chủ đích
+### 4.2. Example of Intentional Multiple Chains
 
-Một ứng dụng có API dùng HTTP Basic và trang quản trị dùng form login có thể khai báo:
+An application with an HTTP Basic API and a form-login admin UI can declare:
 
 ```java
 @Configuration
@@ -209,13 +209,13 @@ class MultiChainSecurityConfig {
 }
 ```
 
-Chain API chỉ chọn `/api/**`. Chain trình duyệt không khai báo `securityMatcher`, vì vậy nó là chain tổng quát cho các request chưa được chain API xử lý. Thứ tự `@Order(1)` và `@Order(2)` thể hiện ý định rõ ràng.
+The API chain matches only `/api/**`. The browser chain declares no `securityMatcher`, making it the catch-all chain for requests not handled by the API chain. `@Order(1)` and `@Order(2)` express the ordering intent clearly.
 
-**Không phải cứ có nhiều bean SecurityFilterChain là sai.** Nhiều chain là thiết kế hợp lệ khi các phạm vi được phân chia có chủ đích. Lỗi xảy ra khi chain tổng quát đứng trước chain chuyên biệt, matcher chồng lấn ngoài ý muốn hoặc không có fallback.
+**Having multiple `SecurityFilterChain` beans is not wrong.** Multiple chains are a valid design when scopes are partitioned intentionally. Bugs happen when a broad chain precedes a specialized chain, matchers overlap unintentionally, or a fallback is missing.
 
-### 4.3. Lỗi hai chain đều khớp mọi request
+### 4.3. Bug: Two Chains Both Matching Every Request
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @Bean
@@ -235,28 +235,28 @@ SecurityFilterChain adminChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Chain thứ nhất không giới hạn bằng `securityMatcher`, do đó có thể khớp mọi request. Chain thứ hai sẽ không được chọn cho các request đã khớp chain đầu. Rule ADMIN trong chain thứ hai không bảo vệ được `/admin/**`.
+The first chain has no `securityMatcher` restriction, so it matches every request. The second chain will never be selected for requests already matched by the first chain. The `ADMIN` rule in the second chain fails to protect `/admin/**`.
 
-Cách sửa: giới hạn chain thứ nhất bằng matcher cụ thể, hoặc gộp các rule vào một chain nếu không cần chính sách/filter riêng. Luôn giữ một chain fallback có cấu hình xác thực và authorization rõ ràng.
+Fix: restrict the first chain with a specific matcher, or merge the rules into one chain if separate filters/policies are not needed. Always retain a fallback chain with clear authentication and authorization rules.
 
-## 5. Không trộn adapter legacy và bean chain một cách vô tình
+## 5. Do Not Accidentally Mix Legacy Adapters and Chain Beans
 
-Trong giai đoạn Spring Security 5.7/5.8, adapter cũ vẫn có thể tồn tại để hỗ trợ chuyển đổi. Tuy nhiên, khi dự án vừa có lớp kế thừa `WebSecurityConfigurerAdapter`, vừa khai báo bean `SecurityFilterChain`, hai nguồn cấu hình có thể cùng đóng góp các chain vào `FilterChainProxy`.
+During Spring Security 5.7/5.8, the legacy adapter could still coexist to ease migration. However, when a project both extends `WebSecurityConfigurerAdapter` and declares `SecurityFilterChain` beans, both configuration sources contribute chains to `FilterChainProxy`.
 
-Điều đó không có nghĩa mọi trường hợp cùng tồn tại đều lập tức lỗi. Vấn đề là **thứ tự và phạm vi của các chain** có thể không còn rõ ràng. Một adapter cũ với cấu hình tổng quát có thể bắt request trước chain mới; ngược lại, chain mới tổng quát có thể che cấu hình adapter.
+Coexistence does not immediately crash in every case. The problem is that **chain ordering and scope** can become unclear. A legacy adapter with a broad configuration may intercept requests before the new chain; conversely, a broad new chain may shadow the adapter configuration.
 
-Quy tắc migration:
+Migration rules:
 
-- Trong một ứng dụng Servlet, chọn một mô hình cấu hình nhất quán cho các chain.
-- Khi chuyển adapter, chuyển toàn bộ rule của nó sang bean chain rồi xóa adapter cũ.
-- Nếu buộc phải duy trì hai nguồn trong giai đoạn chuyển tiếp, ghi rõ matcher và thứ tự của từng chain, đồng thời viết test xác nhận request đi qua chính sách mong đợi.
-- Không dùng coexistence như một cách “thêm rule” mà không hiểu `FilterChainProxy` chọn chain đầu tiên.
+- Within one Servlet application, choose a consistent configuration model for chains.
+- When migrating an adapter, move all of its rules into chain beans and then delete the old adapter.
+- If two sources must coexist temporarily during transition, explicitly document each chain's matcher and order, and write tests confirming requests hit the expected policies.
+- Never use coexistence as a shortcut to "add a rule" without understanding that `FilterChainProxy` picks the first matching chain.
 
-Từ Spring Security 6.0, lớp adapter đã bị loại bỏ nên không còn lựa chọn duy trì mô hình cũ trong cùng classpath.
+From Spring Security 6.0 onward, the adapter class is removed, so keeping the old model on the same classpath is no longer possible.
 
-## 6. Chuyển AuthenticationManagerBuilder và user configuration
+## 6. Migrating `AuthenticationManagerBuilder` and User Configuration
 
-Adapter cũ thường override:
+Legacy adapters often overrode:
 
 ```java
 @Override
@@ -268,7 +268,7 @@ protected void configure(AuthenticationManagerBuilder auth) throws Exception {
 }
 ```
 
-Với cấu hình bean-based, khai báo các thành phần authentication thành bean theo nhu cầu:
+With bean-based configuration, declare authentication components as beans as needed:
 
 ```java
 @Configuration
@@ -291,9 +291,9 @@ class UserAuthenticationConfig {
 }
 ```
 
-Ví dụ minh họa cấu hình user in-memory cho môi trường test/demo. Không dùng mật khẩu mẫu trong production. Khi ứng dụng dùng LDAP, JDBC, custom authentication provider hoặc OAuth2 Resource Server, hãy cấu hình provider/module tương ứng thay vì tạo `UserDetailsService` không liên quan.
+The example illustrates in-memory user setup for test/demo environments. Never use sample passwords in production. When an application uses LDAP, JDBC, custom authentication providers, or an OAuth2 Resource Server, configure the corresponding provider/module instead of creating an unrelated `UserDetailsService`.
 
-Nếu ứng dụng cần inject trực tiếp `AuthenticationManager`, có thể lấy từ `AuthenticationConfiguration`:
+If the application needs to inject `AuthenticationManager` directly, obtain it from `AuthenticationConfiguration`:
 
 ```java
 @Bean
@@ -303,11 +303,11 @@ AuthenticationManager authenticationManager(
 }
 ```
 
-Chỉ expose bean này khi một thành phần ứng dụng thực sự cần gọi nó. Nếu HTTP Basic/form login đã sử dụng cấu hình authentication tự động từ các bean phù hợp, không cần tạo thêm một `AuthenticationManager` chỉ để bắt chước method `authenticationManagerBean()` của adapter cũ.
+Expose this bean only when an application component actually needs to call it. If HTTP Basic/form login already uses auto-configured authentication from appropriate beans, there is no need to create an `AuthenticationManager` bean merely to mimic the old adapter's `authenticationManagerBean()` method.
 
-## 7. Chuyển WebSecurity sang WebSecurityCustomizer — và khi nào không nên ignore
+## 7. Migrating `WebSecurity` to `WebSecurityCustomizer` — and When Not to Ignore
 
-Adapter cũ có thể override `configure(WebSecurity)`:
+Legacy adapters could override `configure(WebSecurity)`:
 
 ```java
 @Override
@@ -316,7 +316,7 @@ public void configure(WebSecurity web) {
 }
 ```
 
-Trong mô hình mới, có thể khai báo `WebSecurityCustomizer`:
+In the new model, `WebSecurityCustomizer` can be declared:
 
 ```java
 @Bean
@@ -325,12 +325,12 @@ WebSecurityCustomizer webSecurityCustomizer() {
 }
 ```
 
-Tuy nhiên, **ignore khác với permitAll**:
+However, **ignoring differs from `permitAll`**:
 
-- `permitAll()` cho phép truy cập qua Security chain; các filter khác trong chain vẫn có cơ hội xử lý request.
-- `web.ignoring()` loại request khỏi Spring Security filter chain; các filter như security headers hoặc các xử lý bảo mật khác không chạy cho request đó.
+- `permitAll()` permits access through the Security chain; other filters in the chain still process the request.
+- `web.ignoring()` excludes the request from the Spring Security filter chain; filters such as security headers or other protections do not run for that request.
 
-Với static resource thông thường, cân nhắc dùng `permitAll()` trong `SecurityFilterChain`:
+For ordinary static resources, consider using `permitAll()` inside `SecurityFilterChain`:
 
 ```java
 .authorizeHttpRequests(authorize -> authorize
@@ -339,17 +339,17 @@ Với static resource thông thường, cân nhắc dùng `permitAll()` trong `S
 )
 ```
 
-Chỉ dùng `ignoring` khi thật sự muốn bỏ qua toàn bộ Security filter chain và đã đánh giá tác động. Không chuyển `web.ignoring().antMatchers(...)` sang `web.ignoring().requestMatchers(...)` một cách máy móc mà không xem lại mục tiêu bảo vệ.
+Use `ignoring` only when you genuinely want to bypass the entire Security filter chain and have evaluated the impact. Do not mechanically convert `web.ignoring().antMatchers(...)` into `web.ignoring().requestMatchers(...)` without reviewing protection goals.
 
-## 8. Method security là cấu hình riêng, không thay thế HTTP chain
+## 8. Method Security Is a Separate Configuration, Not a Replacement for the HTTP Chain
 
-Một nhầm lẫn khác là cho rằng có `SecurityFilterChain` nghĩa là các annotation `@PreAuthorize` tự động được kích hoạt. Hai cơ chế có phạm vi khác nhau:
+Another misconception is thinking that having a `SecurityFilterChain` automatically activates `@PreAuthorize` annotations. The two mechanisms have different scopes:
 
-- `SecurityFilterChain` bảo vệ request HTTP ở tầng Servlet.
-- `@EnableMethodSecurity` bật authorization tại method của Spring-managed bean.
-- Với Reactive, method security có thể dùng cùng các annotation method security, nhưng context được truyền theo Reactive pipeline.
+- `SecurityFilterChain` protects HTTP requests at the Servlet layer.
+- `@EnableMethodSecurity` enables authorization on Spring-managed bean methods.
+- In Reactive, method security can use the same method security annotations, while context propagates via the Reactive pipeline.
 
-Cấu hình legacy:
+Legacy configuration:
 
 ```java
 @EnableGlobalMethodSecurity(prePostEnabled = true)
@@ -357,7 +357,7 @@ class LegacyMethodSecurityConfig {
 }
 ```
 
-Cấu hình mới:
+New configuration:
 
 ```java
 @EnableMethodSecurity
@@ -365,7 +365,7 @@ class MethodSecurityConfig {
 }
 ```
 
-Nếu ứng dụng dùng `@Secured` hoặc JSR-250 `@RolesAllowed`, bật rõ các tùy chọn phù hợp:
+If the application uses `@Secured` or JSR-250 `@RolesAllowed`, explicitly enable the corresponding options:
 
 ```java
 @EnableMethodSecurity(
@@ -374,24 +374,24 @@ Nếu ứng dụng dùng `@Secured` hoặc JSR-250 `@RolesAllowed`, bật rõ c�
 )
 ```
 
-Đừng bỏ cấu hình method security khi chuyển adapter. Nếu trước đây nó nằm chung một lớp cấu hình, hãy di chuyển sang cấu hình rõ ràng và viết test service riêng để chứng minh `@PreAuthorize` hoạt động qua Spring AOP proxy.
+Do not drop method security configuration when migrating away from an adapter. If it previously lived in the same configuration class, move it to an explicit configuration and write a separate service test proving `@PreAuthorize` works through the Spring AOP proxy.
 
-## 9. Servlet và Reactive là hai mô hình khác nhau
+## 9. Servlet and Reactive Are Two Distinct Models
 
-`SecurityFilterChain` là mô hình Servlet. WebFlux dùng `SecurityWebFilterChain` với `ServerHttpSecurity`. Không thay một loại bằng loại kia chỉ bằng đổi tên class.
+`SecurityFilterChain` is the Servlet model. WebFlux uses `SecurityWebFilterChain` with `ServerHttpSecurity`. Do not swap one for the other simply by renaming classes.
 
-| Khía cạnh | Servlet / Spring MVC | Reactive / Spring WebFlux |
+| Aspect | Servlet / Spring MVC | Reactive / Spring WebFlux |
 |---|---|---|
 | Chain bean | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Builder | `HttpSecurity` | `ServerHttpSecurity` |
-| Cấu hình kích hoạt | `@EnableWebSecurity` khi cần | `@EnableWebFluxSecurity` khi cần |
-| HTTP test | `MockMvc` | `WebTestClient` |
-| Chain matcher | `securityMatcher(...)` | `securityMatcher(...)` trên ServerHttpSecurity |
+| Enabling config | `@EnableWebSecurity` when needed | `@EnableWebFluxSecurity` when needed |
+| HTTP testing | `MockMvc` | `WebTestClient` |
+| Chain matcher | `securityMatcher(...)` | `securityMatcher(...)` on `ServerHttpSecurity` |
 | Authorization DSL | `authorizeHttpRequests(...)` | `authorizeExchange(...)` |
 | Path matcher | `requestMatchers(...)` | `pathMatchers(...)` |
-| Security context | Thường dùng `SecurityContextHolder` theo cơ chế Servlet | Truyền qua Reactor Context |
+| Security context | Typically uses `SecurityContextHolder` per Servlet mechanics | Propagated via Reactor Context |
 
-Ví dụ cấu hình Reactive:
+Reactive configuration example:
 
 ```java
 @Configuration
@@ -412,22 +412,22 @@ class ReactiveSecurityConfig {
 }
 ```
 
-Ứng dụng Reactive không sử dụng `WebSecurityConfigurerAdapter`. Nếu thấy adapter trong một ví dụ được gắn nhãn WebFlux, hãy kiểm tra lại: đó có thể là ví dụ Servlet hoặc bài viết đang trộn hai stack.
+Reactive applications do not use `WebSecurityConfigurerAdapter`. If you see the adapter in an example labeled WebFlux, double-check: it may be a Servlet example or an article mixing both stacks.
 
-Trong ứng dụng Boot có cả starter MVC và WebFlux, Boot có thể chọn kiểu ứng dụng Servlet theo điều kiện classpath. Nếu mục tiêu là WebFlux, kiểm tra dependency và `spring.main.web-application-type=reactive` trong cấu hình phù hợp; không chỉ nhìn thấy `WebTestClient` trong test rồi kết luận ứng dụng đang Reactive.
+In a Boot application containing both MVC and WebFlux starters, Boot may choose the Servlet application type depending on the classpath. If the target is WebFlux, inspect dependencies and `spring.main.web-application-type=reactive` in appropriate configuration; never conclude an app is Reactive solely from seeing `WebTestClient` in a test.
 
-## 10. Test để phát hiện chain bị che khuất hoặc bỏ sót
+## 10. Tests to Catch Shadowed or Missing Chains
 
-Một cấu hình mới chỉ nên được coi là chuyển đổi thành công khi test xác nhận các URL quan trọng vẫn có hành vi đúng. Hãy tạo ma trận request đại diện cho từng chain.
+A new configuration should only be considered successfully migrated once tests confirm critical URLs retain proper behavior. Build a representative request matrix for each chain.
 
-Giả sử:
+Assume:
 
-- `/api/admin/**` thuộc API chain, cần role `API_ADMIN`.
-- `/api/public/**` được truy cập công khai.
-- `/admin/**` thuộc browser chain, cần role `ADMIN`.
-- API dùng HTTP Basic; browser dùng form login.
+- `/api/admin/**` belongs to the API chain, requiring role `API_ADMIN`.
+- `/api/public/**` is publicly accessible.
+- `/admin/**` belongs to the browser chain, requiring role `ADMIN`.
+- The API uses HTTP Basic; the browser UI uses form login.
 
-### 10.1. Test MVC bằng MockMvc
+### 10.1. MVC Testing with `MockMvc`
 
 ```java
 @SpringBootTest
@@ -466,18 +466,18 @@ class SecurityChainsTest {
 }
 ```
 
-Đây là ví dụ khung; cần import static `user()`, `get()`, `status()` và cấu hình controller tương ứng. `user()` và `@WithMockUser` giả lập authentication để kiểm tra authorization; chúng không kiểm tra password hoặc HTTP Basic handshake thực tế.
+This is a skeleton example; add static imports for `user()`, `get()`, `status()`, and corresponding controller configuration. `user()` and `@WithMockUser` mock authentication to test authorization; they do not verify passwords or an actual HTTP Basic handshake.
 
-Nếu muốn kiểm tra HTTP Basic thật, gửi header Basic phù hợp hoặc dùng request post-processor `httpBasic(...)` của Spring Security Test. Với form login, kiểm tra redirect và session/cookie bằng test riêng.
+If you want to verify real HTTP Basic, send an appropriate Basic header or use Spring Security Test's `httpBasic(...)` request post-processor. For form login, test redirects and sessions/cookies in separate tests.
 
-### 10.2. Phân biệt 401, 403 và CSRF trong test
+### 10.2. Distinguishing `401`, `403`, and CSRF in Tests
 
-- Anonymous với API Basic/Bearer thường nhận `401`, tùy entry point.
-- Anonymous với form login thường nhận `302` redirect đến trang login.
-- Đã xác thực nhưng thiếu authority thường nhận `403`.
-- Request POST thiếu CSRF token có thể nhận `403` trước khi authorization rule được đánh giá.
+- Anonymous requests to Basic/Bearer APIs typically receive `401`, depending on the entry point.
+- Anonymous requests with form login typically receive a `302` redirect to the login page.
+- Authenticated requests lacking an authority typically receive `403`.
+- A `POST` request missing a CSRF token may receive `403` before authorization rules are even evaluated.
 
-Khi muốn kiểm tra authorization cho POST, gửi CSRF token hợp lệ để cô lập rule quyền:
+When testing authorization for `POST`, supply a valid CSRF token to isolate the permission rule:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -488,102 +488,102 @@ mvc.perform(post("/api/admin/reports")
     .andExpect(status().isForbidden());
 ```
 
-Viết ca thiếu token riêng để xác nhận CSRF đang hoạt động. Không kết luận chain sai chỉ vì một request POST bị 403; xác định filter nào đã từ chối request.
+Write a separate missing-token case to confirm CSRF is active. Do not assume a chain is wrong simply because a `POST` request returns `403`; identify which filter rejected the request.
 
-### 10.3. Bật log để quan sát chain được chọn
+### 10.3. Enabling Logs to Observe Chain Selection
 
-Trong môi trường test/debug, có thể tăng log:
+In test/debug environments, you can increase logging:
 
 ```properties
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
 ```
 
-Log giúp quan sát request được so khớp với các chain và filter nào được thực thi. Không bật TRACE lâu dài trong production vì log có thể rất nhiều và chứa thông tin nhạy cảm về request/security flow.
+Logs show how requests match against chains and which filters execute. Do not leave `TRACE` enabled long-term in production, as logs can be verbose and contain sensitive details about requests/security flows.
 
-## 11. Các lỗi cấu hình phổ biến
+## 11. Common Configuration Mistakes
 
-| Dấu hiệu | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Không biên dịch được `WebSecurityConfigurerAdapter` trên Security 6 | Adapter đã bị loại bỏ | Chuyển sang bean `SecurityFilterChain` |
-| URL admin được phép dù chain admin có rule chặn | Chain tổng quát đứng trước và khớp request trước | Chỉnh `@Order` và `securityMatcher` |
-| Chain API không chạy | Matcher của chain không khớp path thực tế | Kiểm tra context path, servlet path, matcher và request test |
-| Request không đi qua chain nào | Thiếu chain fallback hoặc matcher không bao phủ URL | Thêm chain tổng quát cuối cùng hoặc mở rộng phạm vi có chủ đích |
-| Rule `requestMatchers` dường như bị bỏ qua | Request đã được chain khác xử lý | Kiểm tra thứ tự và matcher ở cấp chain |
-| Thêm `SecurityFilterChain` làm URL khác mất cấu hình mặc định | Boot default chain đã back off | Khai báo rõ các rule cho mọi URL cần bảo vệ |
-| Static resource không có security header | Đang dùng `web.ignoring()` | Cân nhắc `permitAll()` để request vẫn qua filter chain |
-| Không xác thực được sau migration | `AuthenticationManagerBuilder` cũ chưa được chuyển | Khai báo UserDetailsService/PasswordEncoder/AuthenticationProvider phù hợp |
-| `@PreAuthorize` không còn tác dụng | Method security chưa được bật hoặc bean không qua proxy | Kiểm tra `@EnableMethodSecurity`, bean Spring-managed và proxy |
-| Dùng Servlet config cho WebFlux | Nhầm `HttpSecurity` với `ServerHttpSecurity` | Dùng `SecurityWebFilterChain` và `WebTestClient` |
-| Test 403 không rõ do role hay CSRF | Request POST thiếu token | Thêm `csrf()` cho ca authorization và test CSRF riêng |
+| `WebSecurityConfigurerAdapter` fails to compile on Security 6 | Adapter was removed | Migrate to `SecurityFilterChain` beans |
+| Admin URL is permitted despite admin chain blocking rule | Broad chain appears earlier and matches the request first | Adjust `@Order` and `securityMatcher` |
+| API chain never runs | Chain matcher does not match actual path | Check context path, servlet path, matcher, and test request |
+| Request matches no chain | Missing fallback chain or matcher misses the URL | Add a final catch-all chain or intentionally broaden scope |
+| `requestMatchers` rule appears ignored | Request was already handled by another chain | Check chain-level order and matchers |
+| Adding `SecurityFilterChain` removes default security on other URLs | Boot's default chain backed off | Explicitly declare rules for all URLs needing protection |
+| Static resources lack security headers | Using `web.ignoring()` | Consider `permitAll()` so requests still pass through the filter chain |
+| Authentication fails after migration | Legacy `AuthenticationManagerBuilder` not migrated | Declare appropriate `UserDetailsService`/`PasswordEncoder`/`AuthenticationProvider` |
+| `@PreAuthorize` has no effect | Method security not enabled or bean bypasses proxy | Check `@EnableMethodSecurity`, Spring-managed beans, and proxies |
+| Using Servlet config for WebFlux | Confused `HttpSecurity` with `ServerHttpSecurity` | Use `SecurityWebFilterChain` and `WebTestClient` |
+| `403` test unclear whether due to role or CSRF | `POST` request missing token | Add `csrf()` for authorization case and test CSRF separately |
 
-## 12. Quy trình migration an toàn
+## 12. Safe Migration Workflow
 
-Khi chuyển một dự án từ adapter cũ sang bean-based, làm theo trình tự:
+When migrating a project from legacy adapters to bean-based configuration, follow these steps:
 
-1. **Ghi lại phiên bản:** xác định Spring Boot, Spring Security và Spring Framework đã resolve.
-2. **Liệt kê mọi adapter:** tìm tất cả lớp kế thừa `WebSecurityConfigurerAdapter`, kể cả test configuration.
-3. **Phân nhóm trách nhiệm:** HTTP rules, authentication provider, WebSecurity ignore, method security và session/CSRF.
-4. **Thiết kế chain:** quyết định một chain hay nhiều chain; ghi matcher, order và fallback cho từng chain.
-5. **Chuyển cấu hình HTTP:** đưa từng `configure(HttpSecurity)` vào `SecurityFilterChain`, giữ lại rule order, CSRF, login, logout, CORS và session policy.
-6. **Chuyển authentication:** thay `AuthenticationManagerBuilder` bằng bean/Provider phù hợp; chỉ expose AuthenticationManager nếu có consumer.
-7. **Chuyển WebSecurity ignore:** đánh giá từng URL, ưu tiên `permitAll` nếu vẫn muốn security filters chạy.
-8. **Chuyển method security:** dùng `@EnableMethodSecurity` và giữ test trên bean proxy.
-9. **Xóa adapter cũ:** tránh để hai mô hình cùng đóng góp chain không có chủ đích.
-10. **Chạy ma trận test:** anonymous, authenticated thiếu quyền, đủ quyền, CSRF, từng path thuộc từng chain.
-11. **Quan sát log và dependency tree:** xác nhận đúng chain được chọn và không trộn version.
+1. **Record versions:** identify resolved Spring Boot, Spring Security, and Spring Framework versions.
+2. **List every adapter:** find all classes extending `WebSecurityConfigurerAdapter`, including test configurations.
+3. **Group responsibilities:** HTTP rules, authentication providers, `WebSecurity` ignores, method security, and session/CSRF.
+4. **Design chains:** decide on one chain vs. multiple chains; document matchers, order, and fallback for each.
+5. **Migrate HTTP configuration:** move each `configure(HttpSecurity)` into a `SecurityFilterChain`, preserving rule order, CSRF, login, logout, CORS, and session policy.
+6. **Migrate authentication:** replace `AuthenticationManagerBuilder` with appropriate beans/providers; expose `AuthenticationManager` only if there is a consumer.
+7. **Migrate `WebSecurity` ignores:** evaluate each URL, preferring `permitAll` if security filters should still run.
+8. **Migrate method security:** use `@EnableMethodSecurity` and keep tests targeting proxied beans.
+9. **Delete old adapters:** avoid having both models contribute chains unintentionally.
+10. **Run the test matrix:** anonymous, authenticated lacking permissions, sufficient permissions, CSRF, and paths belonging to each chain.
+11. **Inspect logs and dependency tree:** confirm the right chains are selected and no versions are mixed.
 
-Không xóa adapter trước khi đã chuyển hết cấu hình của nó. Nếu migration diễn ra theo nhiều pull request trong giai đoạn Security 5.7/5.8, ghi rõ phần nào vẫn thuộc adapter và phần nào đã chuyển sang bean chain; không để hai cấu hình cùng bao phủ một path mà không có test.
+Do not delete an adapter before migrating all of its configuration. If migration spans multiple pull requests during Security 5.7/5.8, clearly document what remains in the adapter vs. what moved to chain beans; never leave two configurations covering the same path without tests.
 
-## 13. Checklist review cấu hình
+## 13. Configuration Review Checklist
 
-Trước khi merge một thay đổi Security configuration, reviewer nên kiểm tra:
+Before merging a Security configuration change, reviewers should verify:
 
-| Câu hỏi | Điều kiện đạt |
+| Question | Passing Criterion |
 |---|---|
-| Phiên bản có còn hỗ trợ adapter legacy không? | Không dùng adapter trên Security 6+ |
-| Có đồng thời adapter cũ và bean chain mới không? | Nếu có trong giai đoạn chuyển, matcher/order và phạm vi đã được giải thích, test chứng minh |
-| Mỗi chain có matcher rõ ràng không? | Chain chuyên biệt có phạm vi hẹp; chain fallback được xác định |
-| Có hiểu khác biệt `securityMatcher` và `requestMatchers` không? | Một cái chọn chain, một cái chọn authorization rule |
-| Thứ tự chain có đúng không? | Chain hẹp trước, tổng quát sau |
-| Mọi route cần bảo vệ đều thuộc một chain không? | Có fallback hoặc matcher bao phủ đầy đủ |
-| Có dùng `web.ignoring()` không? | Đã đánh giá vì sao không dùng `permitAll()` |
-| Authentication đã được chuyển đủ chưa? | UserDetailsService/provider/password encoder phù hợp |
-| Method security còn bật không? | `@EnableMethodSecurity` và test proxy hoạt động |
-| Servlet/Reactive có bị trộn không? | Builder, chain, client và context đúng stack |
-| Test có cả allowed và denied không? | Có anonymous, thiếu quyền, đủ quyền và CSRF khi áp dụng |
+| Does the version still support legacy adapters? | No adapter used on Security 6+ |
+| Do an old adapter and new chain beans coexist? | If coexisting during transition, matcher/order and scope are explained and proven by tests |
+| Does each chain have a clear matcher? | Specialized chains have narrow scope; a fallback chain is defined |
+| Is the difference between `securityMatcher` and `requestMatchers` respected? | One selects the chain; the other selects authorization rules |
+| Is chain order correct? | Narrow chains first, general chain last |
+| Does every protected route belong to a chain? | Fallback or matchers provide complete coverage |
+| Is `web.ignoring()` used? | Evaluated why `permitAll()` is not used instead |
+| Has authentication been fully migrated? | Appropriate `UserDetailsService`/provider/password encoder present |
+| Is method security still active? | `@EnableMethodSecurity` and proxy tests pass |
+| Are Servlet and Reactive kept separate? | Builders, chains, clients, and contexts match the stack |
+| Do tests cover both allowed and denied cases? | Anonymous, insufficient permissions, sufficient permissions, and CSRF where applicable |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Một ứng dụng cũ có lớp `LegacySecurityConfig extends WebSecurityConfigurerAdapter` với các rule:
+A legacy application has a `LegacySecurityConfig extends WebSecurityConfigurerAdapter` class with these rules:
 
-- `/public/**`: cho phép mọi người.
-- `/api/**`: yêu cầu role `API_USER`.
-- `/admin/**`: yêu cầu role `ADMIN`.
-- Các URL khác: yêu cầu authentication.
-- `/assets/**`: đang được thêm vào `web.ignoring()`.
+- `/public/**`: permitted for everyone.
+- `/api/**`: requires role `API_USER`.
+- `/admin/**`: requires role `ADMIN`.
+- Other URLs: require authentication.
+- `/assets/**`: currently added to `web.ignoring()`.
 
-Ứng dụng được nâng lên Spring Security 6.x. Hãy thực hiện:
+The application is upgraded to Spring Security 6.x. Complete the following:
 
-1. Chuyển cấu hình cũ sang một bean `SecurityFilterChain`.
-2. Đánh giá `/assets/**`: chuyển sang `permitAll()` nếu vẫn muốn security headers/filter chạy, hoặc ghi rõ lý do nếu tiếp tục ignore bằng `WebSecurityCustomizer`.
-3. Viết test anonymous cho `/public/**`, test thiếu quyền cho `/api/**`, test đúng role cho `/admin/**`.
-4. Nếu tách API và browser thành hai chain, đặt `@Order`, `securityMatcher` và fallback rõ ràng.
-5. Tạo một test request thuộc path API và một request thuộc browser để chứng minh chain tương ứng được chọn.
-6. Bật TRACE log trong môi trường test để đối chiếu matcher khi có kết quả bất ngờ.
-7. Kiểm tra method security sau migration và xác nhận bean được gọi qua proxy.
+1. Migrate the legacy configuration into a `SecurityFilterChain` bean.
+2. Evaluate `/assets/**`: switch to `permitAll()` if security headers/filters should still execute, or document the reason if keeping it ignored via `WebSecurityCustomizer`.
+3. Write an anonymous test for `/public/**`, an insufficient-permission test for `/api/**`, and a valid-role test for `/admin/**`.
+4. If splitting API and browser into two chains, define explicit `@Order`, `securityMatcher`, and fallback.
+5. Create one test request targeting an API path and one targeting a browser path to prove the corresponding chain is selected.
+6. Enable `TRACE` logging in the test environment to inspect matchers when unexpected results occur.
+7. Verify method security after migration and confirm beans are invoked through proxies.
 
-**Tiêu chí hoàn thành:** không còn API adapter đã bị loại bỏ; mọi path có chain phù hợp; rule không bị chain khác che; authentication, authorization và CSRF giữ đúng hành vi; test có cả ca được phép và bị từ chối.
+**Completion criteria:** no removed adapter APIs remain; every path has a matching chain; rules are not shadowed by another chain; authentication, authorization, and CSRF preserve proper behavior; tests cover both allowed and denied cases.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Spring Security — Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): cấu hình bean `SecurityFilterChain`.
-- [Spring Security — Multiple HttpSecurity Instances](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html#_multiple_httpsecurity_instances): nhiều chain, matcher và thứ tự.
-- [Spring Security 5.8 — Preparing for 6.0](https://docs.spring.io/spring-security/reference/5.8/migration/index.html): lộ trình chuyển đổi từ API cũ.
-- [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `authorizeHttpRequests` và request authorization.
-- [Spring Security — Reactive Configuration](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `ServerHttpSecurity` và `SecurityWebFilterChain`.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity` và method authorization.
-- [Spring Security — Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html): tích hợp `MockMvc`, authentication và authorization test.
-- [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): tích hợp `WebTestClient` và Reactive security test.
-- [Spring Boot — Security](https://docs.spring.io/spring-boot/reference/web/spring-security.html): auto-configuration và cách Boot xử lý custom SecurityFilterChain.
+- [Spring Security — Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): `SecurityFilterChain` bean configuration.
+- [Spring Security — Multiple HttpSecurity Instances](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html#_multiple_httpsecurity_instances): multiple chains, matchers, and ordering.
+- [Spring Security 5.8 — Preparing for 6.0](https://docs.spring.io/spring-security/reference/5.8/migration/index.html): migration path from legacy APIs.
+- [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `authorizeHttpRequests` and request authorization.
+- [Spring Security — Reactive Configuration](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `ServerHttpSecurity` and `SecurityWebFilterChain`.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity` and method authorization.
+- [Spring Security — Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html): `MockMvc` integration, authentication, and authorization testing.
+- [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): `WebTestClient` integration and Reactive security testing.
+- [Spring Boot — Security](https://docs.spring.io/spring-boot/reference/web/spring-security.html): auto-configuration and how Boot handles custom `SecurityFilterChain`s.
 
-> **Ghi nhớ:** một request chỉ đi qua chain đầu tiên khớp với nó. Vì vậy, migration an toàn không chỉ là đổi `WebSecurityConfigurerAdapter` thành `SecurityFilterChain`; phải xác định rõ phạm vi từng chain, thứ tự, authentication provider và test chứng minh mỗi route vẫn được bảo vệ như mong đợi.
+> **Remember:** a request passes through only the first chain that matches it. Therefore, safe migration is not merely swapping `WebSecurityConfigurerAdapter` for `SecurityFilterChain`; you must clearly define each chain's scope, order, authentication providers, and tests proving every route remains protected as intended.

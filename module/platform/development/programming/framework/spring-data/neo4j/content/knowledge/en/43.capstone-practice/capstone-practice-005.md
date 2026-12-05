@@ -1,12 +1,12 @@
-# Viết truy vấn nhiều bước, projection và phân trang
+# Writing Multi-Step Queries, Projections, and Pagination
 
-Trong capstone này, bạn sẽ xây dựng chức năng tìm kiếm danh mục phim trên một graph Neo4j. Một request có thể lọc phim theo tiêu đề, thể loại và khoảng năm phát hành; kết quả cần có danh sách thể loại và diễn viên nhưng mỗi phim chỉ xuất hiện một lần. API còn phải trả tổng số kết quả để giao diện phân trang. Một endpoint chi tiết sẽ tổng hợp diễn viên, đạo diễn và thể loại của một phim.
+In this capstone, you will build a movie catalog search feature on a Neo4j graph. A request can filter movies by title, genre, and release year range; the result must include lists of genres and actors while returning each movie only once. The API also needs to return the total count of matching results for UI pagination. A detail endpoint will aggregate a movie's actors, directors, and genres.
 
-Bài thực hành kết hợp ba kỹ năng cốt lõi của Spring Data Neo4j (SDN): viết Cypher nhiều bước bằng WITH và OPTIONAL MATCH, chiếu graph thành DTO chỉ chứa dữ liệu cần thiết, và phân trang sau khi đã gom nhóm theo node gốc. Ta sẽ xây query, repository, service, controller và integration test theo một yêu cầu xuyên suốt.
+This lab combines three core Spring Data Neo4j (SDN) skills: writing multi-step Cypher with WITH and OPTIONAL MATCH, projecting graphs into DTOs containing only necessary data, and paginating after grouping by the root node. We will build queries, repositories, services, controllers, and integration tests around one cohesive requirement.
 
-## 1. Mục tiêu và sản phẩm cần hoàn thành
+## 1. Goals and Deliverables
 
-Bạn đang xây dựng API Movie Catalog cho một ứng dụng xem và khám phá phim. Graph lưu phim, người tham gia sản xuất và thể loại:
+You are building a Movie Catalog API for a movie discovery and streaming application. The graph stores movies, production crew, and genres:
 
 ~~~mermaid
 graph LR
@@ -21,45 +21,45 @@ graph LR
     M3 -->|IN_GENRE| G2
 ~~~
 
-Khi hoàn thành, ứng dụng cần có:
+When complete, the application must provide:
 
-1. Endpoint tìm kiếm phim theo title, genre, fromYear và toYear.
-2. Kết quả có movieId, title, released, genreNames và actorNames.
-3. Mỗi phim chỉ xuất hiện một lần dù có nhiều diễn viên và thể loại.
-4. Phân trang ổn định theo released giảm dần, movieId tăng dần.
-5. Tổng số phim khớp bộ lọc được tính chính xác bằng count query.
-6. Endpoint chi tiết phim trả diễn viên, đạo diễn và thể loại trong một DTO.
-7. Endpoint gợi ý phim khác dựa trên diễn viên chung.
-8. Integration test chứng minh query, projection, count và pagination hoạt động cùng nhau.
+1. An endpoint searching movies by title, genre, fromYear, and toYear.
+2. Results containing movieId, title, released, genreNames, and actorNames.
+3. Each movie appearing only once even with multiple actors and genres.
+4. Deterministic pagination ordered by released descending, movieId ascending.
+5. An accurate total count of matching movies via a count query.
+6. A movie detail endpoint returning actors, directors, and genres in one DTO.
+7. An endpoint recommending other movies based on shared actors.
+8. Integration tests proving queries, projections, counts, and pagination work together.
 
-Các endpoint mẫu:
+Sample endpoints:
 
-| Method | URL | Mục đích |
+| Method | URL | Purpose |
 |---|---|---|
-| GET | /api/movies?genre=Sci-Fi&page=0&size=10 | Tìm phim và phân trang |
-| GET | /api/movies/M-01 | Xem chi tiết một phim |
-| GET | /api/movies/M-01/similar?limit=5 | Tìm phim có diễn viên chung |
+| GET | /api/movies?genre=Sci-Fi&page=0&size=10 | Search movies and paginate |
+| GET | /api/movies/M-01 | View details of a movie |
+| GET | /api/movies/M-01/similar?limit=5 | Find movies with shared actors |
 
-## 2. Thiết kế graph và quy tắc dữ liệu
+## 2. Graph Design and Data Rules
 
-Capstone dùng ba label và ba relationship type:
+The capstone uses three labels and three relationship types:
 
-| Thành phần | Property chính | Ý nghĩa |
+| Component | Key properties | Meaning |
 |---|---|---|
-| Person | personId, name, born | Diễn viên hoặc đạo diễn |
-| Movie | movieId, title, released | Phim |
-| Genre | name | Thể loại phim |
-| ACTED_IN | — | Person tham gia diễn xuất trong Movie |
-| DIRECTED | — | Person đạo diễn Movie |
-| IN_GENRE | — | Movie thuộc Genre |
+| Person | personId, name, born | Actor or director |
+| Movie | movieId, title, released | Movie |
+| Genre | name | Movie genre |
+| ACTED_IN | — | Person acted in Movie |
+| DIRECTED | — | Person directed Movie |
+| IN_GENRE | — | Movie belongs to Genre |
 
-Hướng relationship được thống nhất như sau:
+Relationship directions are standardized as follows:
 
 - Person -[:ACTED_IN]-> Movie
 - Person -[:DIRECTED]-> Movie
 - Movie -[:IN_GENRE]-> Genre
 
-Đặt uniqueness constraint cho business key:
+Set uniqueness constraints for business keys:
 
 ~~~cypher
 CREATE CONSTRAINT person_id IF NOT EXISTS
@@ -72,11 +72,11 @@ CREATE CONSTRAINT genre_name IF NOT EXISTS
 FOR (g:Genre) REQUIRE g.name IS UNIQUE;
 ~~~
 
-Constraint bảo vệ tính duy nhất khi nhiều request tạo dữ liệu đồng thời. Repository dùng business ID làm @Id; trong capstone này ID được cấp từ ứng dụng, nên entity không dùng @GeneratedValue.
+Constraints protect uniqueness when multiple requests create data concurrently. Repositories use the business ID as `@Id`; in this capstone IDs are application-assigned, so entities do not use `@GeneratedValue`.
 
-## 3. Tạo dữ liệu mẫu
+## 3. Creating Sample Data
 
-Chạy Cypher sau trên database dùng cho bài thực hành:
+Run the following Cypher on the database used for the lab:
 
 ~~~cypher
 MERGE (an:Person {personId: 'P-01'})
@@ -121,14 +121,14 @@ MERGE (minh)-[:DIRECTED]->(m4)
 MERGE (m4)-[:IN_GENRE]->(drama);
 ~~~
 
-Dữ liệu được thiết kế có chủ đích:
+The dataset is designed intentionally:
 
-- M-01 có hai diễn viên và hai thể loại để kiểm tra trường hợp nhiều relationship.
-- M-02 và M-03 có diễn viên chung lần lượt với M-01 để kiểm tra gợi ý.
-- M-04 không có diễn viên để kiểm tra OPTIONAL MATCH.
-- M-01 có năm phát hành 2024; M-02 là 2022; M-03 là 2025; M-04 là 2021.
+- M-01 has two actors and two genres to test multi-relationship cases.
+- M-02 and M-03 share actors with M-01 to test recommendations.
+- M-04 has no actors to test OPTIONAL MATCH.
+- M-01 was released in 2024; M-02 in 2022; M-03 in 2025; M-04 in 2021.
 
-Kiểm tra graph:
+Verify the graph:
 
 ~~~cypher
 MATCH (m:Movie)
@@ -142,9 +142,9 @@ RETURN m.movieId AS movieId,
 ORDER BY movieId;
 ~~~
 
-## 4. Khai báo entity và DTO projection
+## 4. Declaring Entities and DTO Projections
 
-Entity Movie là aggregate root của repository:
+The Movie entity is the repository's aggregate root:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -175,9 +175,9 @@ public class Movie {
 }
 ~~~
 
-Entity chỉ khai báo các property của Movie. Các endpoint đọc sẽ dùng custom Cypher để lấy relationship cần thiết, không cần tải toàn bộ graph vào entity.
+The entity only declares Movie's own properties. Read endpoints use custom Cypher to retrieve required relationships instead of loading the entire graph into the entity.
 
-DTO cho kết quả tìm kiếm:
+DTO for search results:
 
 ~~~java
 import java.util.List;
@@ -191,9 +191,9 @@ public record MovieSearchRow(
 }
 ~~~
 
-Ba property đầu tương ứng với domain entity Movie. Hai property cuối là dữ liệu bổ sung do custom query trả về. Với DTO projection trong SDN, tên property bổ sung phải khớp chính xác với alias trong record Cypher; simple type và collection của simple type được hỗ trợ, còn Map không được hỗ trợ trong cơ chế DTO projection này.
+The first three properties correspond to the Movie domain entity. The last two properties are additional values returned by the custom query. With DTO projections in SDN, extra property names must match the aliases in the Cypher record exactly; simple types and collections of simple types are supported, whereas Maps are not supported by this DTO projection mechanism.
 
-DTO cho trang chi tiết:
+DTO for the detail page:
 
 ~~~java
 import java.util.List;
@@ -208,7 +208,7 @@ public record MovieDetailRow(
 }
 ~~~
 
-DTO cho gợi ý:
+DTO for recommendations:
 
 ~~~java
 import java.util.List;
@@ -223,17 +223,17 @@ public record SimilarMovieRow(
 }
 ~~~
 
-Các DTO này là read model. Không dùng chúng làm entity để ghi lại graph; chúng chỉ chứa dữ liệu của một use case đọc.
+These DTOs are read models. Do not use them as entities to write back to the graph; they only hold data for a specific read use case.
 
-## 5. Viết truy vấn tìm kiếm nhiều bước
+## 5. Writing a Multi-Step Search Query
 
-Yêu cầu tìm kiếm là:
+The search requirements are:
 
-- Lọc Movie theo title chứa chuỗi tìm kiếm, không phân biệt hoa thường.
-- Lọc theo khoảng năm nếu người dùng cung cấp.
-- Lọc theo genre nếu người dùng cung cấp.
-- Trả mỗi Movie một lần cùng danh sách genre và actor.
-- Sắp xếp, sau đó mới áp dụng pagination.
+- Filter Movies whose title contains the search string, case-insensitively.
+- Filter by release year range if provided by the user.
+- Filter by genre if provided by the user.
+- Return each Movie once with its list of genres and actors.
+- Sort first, then apply pagination.
 
 Query:
 
@@ -259,9 +259,9 @@ SKIP $skip
 LIMIT $limit;
 ~~~
 
-### 5.1. Đọc từng bước của query
+### 5.1. Reading Each Step of the Query
 
-**Bước 1 — MATCH và lọc property của Movie**
+**Step 1 — MATCH and filter Movie properties**
 
 ~~~cypher
 MATCH (m:Movie)
@@ -270,27 +270,27 @@ WHERE ($title IS NULL OR toLower(m.title) CONTAINS toLower($title))
   AND ($toYear IS NULL OR m.released <= $toYear)
 ~~~
 
-Ở bước này mỗi hàng đại diện cho một Movie. Các điều kiện dùng tham số null để cho phép bộ lọc tùy chọn. Service cần chuyển chuỗi rỗng thành null để tránh một chuỗi tìm kiếm rỗng khớp mọi tiêu đề.
+At this step each row represents one Movie. Conditions use nullable parameters to support optional filters. The service should convert blank strings to null so an empty search string does not match every title.
 
-**Bước 2 — Lấy thể loại và gom nhóm theo phim**
+**Step 2 — Fetch genres and group by movie**
 
 ~~~cypher
 OPTIONAL MATCH (m)-[:IN_GENRE]->(g:Genre)
 WITH m, collect(DISTINCT g.name) AS genreNames
 ~~~
 
-OPTIONAL MATCH giữ Movie ngay cả khi không có Genre. Khi không tìm thấy node g, giá trị g.name là null; collect bỏ qua null nên genreNames là danh sách rỗng. WITH kết thúc phần mở rộng thể loại và gom tất cả thể loại về một hàng cho mỗi Movie.
+OPTIONAL MATCH keeps a Movie even if it has no Genre. When no g node is found, g.name is null; collect skips nulls so genreNames is an empty list. WITH ends genre expansion and collapses all genres into one row per Movie.
 
-**Bước 3 — Lọc theo danh sách thể loại đã gom**
+**Step 3 — Filter by the collected genre list**
 
 ~~~cypher
 WHERE $genre IS NULL
    OR any(name IN genreNames WHERE toLower(name) = toLower($genre))
 ~~~
 
-Điều kiện này nằm sau WITH vì lúc này genreNames mới tồn tại. Nếu đặt điều kiện theo g.name trước khi gom nhóm, query sẽ lọc từng relationship row và có thể làm mất các thể loại còn lại khỏi danh sách trả về.
+This condition sits after WITH because genreNames exists only at that point. Filtering on g.name before grouping would filter individual relationship rows and drop the movie's remaining genres from the returned list.
 
-**Bước 4 — Lấy diễn viên sau khi đã gom thể loại**
+**Step 4 — Fetch actors after genres are grouped**
 
 ~~~cypher
 OPTIONAL MATCH (m)<-[:ACTED_IN]-(actor:Person)
@@ -299,9 +299,9 @@ WITH m,
      collect(DISTINCT actor.name) AS actorNames
 ~~~
 
-Query mở rộng diễn viên sau khi đã gom thể loại. Vì vậy, danh sách diễn viên không nhân chéo với danh sách thể loại. DISTINCT loại bỏ tên trùng nếu graph có nhiều relationship cùng dẫn tới một người.
+The query expands actors after grouping genres. Thus, the actor list does not cross-multiply with the genre list. DISTINCT removes duplicate names if the graph has multiple relationships pointing to the same person.
 
-**Bước 5 — Trả node gốc và các giá trị bổ sung**
+**Step 5 — Return the root node and extra values**
 
 ~~~cypher
 RETURN m, genreNames, actorNames
@@ -310,11 +310,11 @@ SKIP $skip
 LIMIT $limit
 ~~~
 
-Query trả node m để SDN ánh xạ các property domain vào DTO; genreNames và actorNames là các property bổ sung. Thứ tự sắp xếp có movieId làm tie-breaker, nên các phim cùng năm vẫn có thứ tự xác định.
+The query returns node m so SDN maps domain properties into the DTO; genreNames and actorNames are additional projected properties. The sort includes movieId as a tie-breaker so movies from the same year have a deterministic order.
 
-### 5.2. Vì sao không MATCH mọi relationship cùng lúc?
+### 5.2. Why Not MATCH Every Relationship at Once?
 
-Một query ngây thơ có thể viết:
+A naive query might write:
 
 ~~~cypher
 MATCH (m:Movie)
@@ -325,9 +325,9 @@ RETURN m,
        collect(genre.name) AS genreNames;
 ~~~
 
-Nếu một phim có 3 diễn viên và 2 thể loại, hai OPTIONAL MATCH tạo ra tối đa 6 hàng trung gian cho phim đó. Khi collect, tên diễn viên và thể loại có thể bị lặp. Dùng collect(DISTINCT ...) có thể loại bỏ trùng trong output, nhưng query vẫn tạo và xử lý các hàng kết hợp không cần thiết.
+If a movie has 3 actors and 2 genres, two consecutive OPTIONAL MATCH clauses generate up to 6 intermediate rows for that movie. When collecting, actor and genre names can repeat. Using `collect(DISTINCT ...)` eliminates duplicates in the output, yet the query still creates and processes unnecessary Cartesian product rows.
 
-Tách các nhánh bằng WITH và aggregate sau từng nhánh giúp kiểm soát cardinality:
+Separating branches with WITH and aggregating after each branch keeps cardinality under control:
 
 ~~~mermaid
 flowchart TD
@@ -340,19 +340,19 @@ flowchart TD
     G --> H[ORDER BY / SKIP / LIMIT]
 ~~~
 
-### 5.3. Vai trò của WITH
+### 5.3. Role of WITH
 
-WITH có ba tác dụng quan trọng:
+WITH serves three important purposes:
 
-- Truyền những biến cần dùng sang bước tiếp theo.
-- Gom nhóm hoặc tính aggregate như count, collect, max và avg.
-- Lọc kết quả trung gian bằng WHERE sau khi aggregate.
+- Passes needed variables into the next query stage.
+- Groups or computes aggregations such as count, collect, max, and avg.
+- Filters intermediate results using WHERE after aggregation.
 
-Biến không được liệt kê trong WITH sẽ không còn nằm trong scope của phần query sau. Ví dụ nếu viết WITH m, collect(g.name) AS genreNames thì biến actor từ bước trước (nếu có) sẽ không còn được sử dụng.
+Variables not listed in WITH go out of scope for subsequent query parts. For instance, writing `WITH m, collect(g.name) AS genreNames` drops any earlier `actor` variable (if present) from later stages.
 
-## 6. Viết count query tương ứng
+## 6. Writing the Corresponding Count Query
 
-Khi repository trả Page, SDN cần biết tổng số kết quả để tạo totalElements và totalPages. Count query phải áp dụng cùng điều kiện lọc với query lấy trang:
+When a repository returns Page, SDN needs the total number of matches to populate totalElements and totalPages. The count query must apply the exact same filters as the page query:
 
 ~~~cypher
 MATCH (m:Movie)
@@ -368,13 +368,13 @@ WHERE $genre IS NULL
 RETURN count(m);
 ~~~
 
-Count query không cần mở rộng relationship ACTED_IN vì actorNames không tham gia bộ lọc. Sau WITH, mỗi Movie chỉ còn một hàng nên count(m) là số phim phù hợp. Nếu bỏ bước gom genre hoặc đếm sau một phép mở rộng nhiều relationship, count có thể lớn hơn số Movie thực tế.
+The count query does not need to expand ACTED_IN relationships because actorNames is not part of the filter. After WITH, only one row remains per Movie, so `count(m)` equals the number of matching movies. Omitting the genre-grouping step or counting after a multi-relationship expansion can inflate the count above the actual Movie count.
 
-Hãy giữ query filter và count query đồng bộ. Nếu query trang có điều kiện genre nhưng count query quên điều kiện đó, nội dung trang có thể chỉ chứa 2 phim trong khi totalElements báo 4.
+Keep filter and count queries in sync. If the page query includes a genre filter while the count query forgets it, page content might show 2 movies while totalElements reports 4.
 
-## 7. Repository với Page và DTO projection
+## 7. Repository with Page and DTO Projections
 
-Repository kết hợp query trang và count query:
+The repository combines the page query and count query:
 
 ~~~java
 import java.util.Optional;
@@ -465,18 +465,18 @@ public interface MovieRepository extends Neo4jRepository<Movie, String> {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Custom query dùng Pageable phải tự có cả tham số $skip và $limit trong Cypher.
-- Với Page, cần countQuery để tính chính xác tổng số kết quả.
-- Pageable truyền vào custom query nên dùng Sort.unsorted(); query tự khai báo ORDER BY ổn định và SDN không áp dụng sort từ Pageable cho mẫu này.
-- Không đưa Pageable cùng Sort hoặc Limit riêng vào một method; Pageable đã chứa thông tin phân trang và sort.
-- Query trả root node m/candidate cùng các giá trị bổ sung để SDN map DTO projection.
-- Các alias genreNames, actorNames, directorNames, sharedActorCount phải khớp chính xác tên property trong record.
+- Custom queries using Pageable must explicitly include both `$skip` and `$limit` parameters in Cypher.
+- With Page, a `countQuery` is required to compute the total result count accurately.
+- Pageable passed to a custom query should use `Sort.unsorted()`; the query itself declares a deterministic ORDER BY, and SDN does not apply Pageable sorting automatically to this pattern.
+- Do not pass Pageable together with a separate Sort or Limit on the same method; Pageable already carries pagination and sort metadata.
+- The query returns the root node m/candidate alongside extra values so SDN can map the DTO projection.
+- Aliases `genreNames`, `actorNames`, `directorNames`, and `sharedActorCount` must match the record property names exactly.
 
-## 8. Phân trang từ service và controller
+## 8. Pagination from Service and Controller
 
-Không để client truyền page size tùy ý. Service cần kiểm tra page không âm và giới hạn size để bảo vệ database:
+Do not let clients pass arbitrary page sizes. The service must validate non-negative page numbers and cap size to protect the database:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -541,7 +541,7 @@ public class MovieCatalogService {
 }
 ~~~
 
-DTO response cho pagination:
+Pagination response DTO:
 
 ~~~java
 import java.util.List;
@@ -590,13 +590,13 @@ public class MovieController {
 }
 ~~~
 
-Ví dụ request:
+Example request:
 
 ~~~http
 GET /api/movies?genre=Sci-Fi&page=0&size=10
 ~~~
 
-Response có dạng:
+Response format:
 
 ~~~json
 {
@@ -624,11 +624,11 @@ Response có dạng:
 }
 ~~~
 
-Trong ứng dụng thực tế, nên ánh xạ lỗi tham số không hợp lệ sang HTTP 400 bằng validation hoặc exception handler. Không trả stack trace hay Cypher nội bộ cho client.
+In a real application, map invalid parameter errors to HTTP 400 via validation or an exception handler. Never return stack traces or internal Cypher to clients.
 
-## 9. Query chi tiết: tổng hợp nhiều nhánh relationship
+## 9. Detail Query: Aggregating Multiple Relationship Branches
 
-Endpoint chi tiết cần danh sách genre, director và actor. Ba nhánh relationship phải được gom lần lượt:
+The detail endpoint needs lists of genres, directors, and actors. The three relationship branches must be collected sequentially:
 
 ~~~cypher
 MATCH (m:Movie {movieId: $movieId})
@@ -647,7 +647,7 @@ WITH m, genreNames, directorNames,
 RETURN m, genreNames, directorNames, actorNames;
 ~~~
 
-Query này minh họa một nguyên tắc: mỗi nhánh relationship được aggregate trước khi mở nhánh tiếp theo. Nếu phim không có diễn viên hoặc đạo diễn, OPTIONAL MATCH vẫn giữ phim và collection tương ứng là danh sách rỗng.
+This query illustrates a key rule: each relationship branch is aggregated before opening the next branch. If a movie has no actors or directors, OPTIONAL MATCH still preserves the movie and the corresponding collection is an empty list.
 
 Service:
 
@@ -659,9 +659,9 @@ public MovieDetailRow findDetail(String movieId) {
 }
 ~~~
 
-Thêm method này vào MovieCatalogService ở phần phân trang; đây là một read operation nên có thể dùng cùng read-only transaction boundary.
+Add this method to MovieCatalogService from the pagination section; it is a read operation so it can use the same read-only transaction boundary.
 
-Controller có thể cung cấp endpoint:
+The controller can expose the endpoint:
 
 ~~~java
 @GetMapping("/{movieId}")
@@ -670,11 +670,11 @@ public MovieDetailRow getDetail(@PathVariable String movieId) {
 }
 ~~~
 
-MovieNotFoundException là exception do ứng dụng định nghĩa và cần được ánh xạ sang HTTP 404. DTO detail không chứa entity Person hay Genre đầy đủ; nó chỉ có tên và ID của phim cùng danh sách scalar cần hiển thị.
+MovieNotFoundException is an application-defined exception and should map to HTTP 404. The detail DTO contains neither full Person nor Genre entities; it carries only the movie's name/ID and the scalar lists needed for display.
 
-## 10. Query gợi ý: tìm phim có diễn viên chung
+## 10. Recommendation Query: Finding Movies with Shared Actors
 
-Một yêu cầu graph-oriented khác là gợi ý phim có diễn viên chung với phim đang xem:
+Another graph-oriented requirement is recommending movies that share actors with the currently viewed movie:
 
 ~~~cypher
 MATCH (source:Movie {movieId: $movieId})
@@ -699,19 +699,19 @@ ORDER BY sharedActorCount DESC,
 LIMIT $limit;
 ~~~
 
-Query thực hiện các bước:
+The query performs these steps:
 
-1. Từ source movie đi ngược tới diễn viên.
-2. Từ diễn viên đi tới các phim khác.
-3. Bỏ phim nguồn.
-4. Gom số diễn viên chung và tên diễn viên theo từng candidate.
-5. Lấy genre của candidate.
-6. Sắp xếp theo số diễn viên chung, năm phát hành và ID.
-7. Giới hạn số kết quả.
+1. Traverse backward from the source movie to its actors.
+2. Traverse from those actors to other movies.
+3. Exclude the source movie.
+4. Aggregate shared actor count and names per candidate movie.
+5. Fetch each candidate's genres.
+6. Sort by shared actor count, release year, and ID.
+7. Limit the number of results.
 
-Điểm cần chú ý là WITH candidate, ... tạo một hàng cho mỗi phim gợi ý trước khi lấy thể loại. Nếu không gom nhóm, mỗi candidate có nhiều diễn viên và thể loại sẽ tạo fan-out.
+Notice how `WITH candidate, ...` produces one row per recommended movie before fetching genres. Without grouping first, candidates with multiple shared actors and genres would fan out.
 
-Service có thể giới hạn limit trong khoảng 1 đến 20 và gọi repository:
+The service can restrict limit to between 1 and 20 and call the repository:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -723,7 +723,7 @@ public List<SimilarMovieRow> findSimilar(String movieId, int limit) {
 }
 ~~~
 
-Thêm endpoint gợi ý vào MovieController:
+Add the recommendation endpoint to MovieController:
 
 ~~~java
 import java.util.List;
@@ -736,38 +736,38 @@ public List<SimilarMovieRow> getSimilar(
 }
 ~~~
 
-## 11. Khi nào chọn Page, Slice hay List?
+## 11. When to Choose Page, Slice, or List?
 
-| Return type | Metadata | Query count | Khi nên dùng |
+| Return type | Metadata | Count query | When to use |
 |---|---|---|---|
-| Page<T> | Tổng phần tử, tổng trang, trang hiện tại | Cần count query riêng với custom query | UI cần hiển thị tổng số trang |
-| Slice<T> | Có trang tiếp theo hay không | Không cần count query | Cuộn hoặc tải thêm từng trang |
-| List<T> | Chỉ có danh sách | Không tạo metadata Page | Kết quả nhỏ, giới hạn cố định |
-| Flux<T> | Luồng phần tử | Streaming theo reactive driver | Xử lý reactive hoặc dữ liệu lớn theo luồng |
+| Page<T> | Total elements, total pages, current page | Requires separate count query with custom queries | UI needs to display total page count |
+| Slice<T> | Whether a next page exists | No count query needed | Infinite scrolling or "load more" pagination |
+| List<T> | List only | No Page metadata created | Small, fixed-limit result sets |
+| Flux<T> | Stream of elements | Streaming via reactive driver | Reactive processing or large streamed datasets |
 
-Với custom Cypher trả Slice, query vẫn phải có $skip và $limit, phải có ORDER BY ổn định và Pageable nên là unsorted. SDN có thể xác định trang kế tiếp bằng cách lấy thêm một phần tử. Với Page, cần khai báo countQuery riêng. Count query có thể tốn chi phí nếu bộ lọc phức tạp hoặc graph lớn; chỉ yêu cầu tổng số khi giao diện thực sự cần.
+With custom Cypher returning Slice, the query still needs `$skip` and `$limit`, a deterministic ORDER BY, and an unsorted Pageable. SDN determines whether a next page exists by fetching one extra element. With Page, you must declare a separate `countQuery`. Count queries can be costly on complex filters or large graphs; request totals only when the UI genuinely needs them.
 
-## 12. Pagination ổn định và hiệu năng
+## 12. Deterministic Pagination and Performance
 
-### 12.1. Luôn có thứ tự xác định
+### 12.1. Always Use Deterministic Ordering
 
-Không phân trang một query nếu không có ORDER BY. Khi nhiều phim có cùng released, chỉ sắp xếp theo năm vẫn có thể làm kết quả giữa các request không ổn định. Hãy thêm business ID làm tie-breaker:
+Never paginate a query without ORDER BY. When multiple movies share the same released year, sorting only by year can still produce unstable order across requests. Add a business ID as a tie-breaker:
 
 ~~~cypher
 ORDER BY m.released DESC, m.movieId ASC
 ~~~
 
-### 12.2. Phân trang sau khi aggregate theo root node
+### 12.2. Paginate After Aggregating by Root Node
 
-Trong capstone, mỗi row cuối cùng đại diện cho một Movie. SKIP/LIMIT nằm sau các WITH aggregate để phân trang phim, không phân trang từng hàng actor/genre trung gian.
+In this capstone, each final row represents one Movie. SKIP/LIMIT sits after the aggregating WITH clauses so pagination counts movies, not intermediate actor/genre rows.
 
-Nếu đặt SKIP/LIMIT trước khi gom relationship, một phim có nhiều relationship có thể chiếm nhiều slot và làm trang trả ít phim hơn mong muốn.
+Placing SKIP/LIMIT before collecting relationships lets a movie with many relationships consume multiple slots, causing a page to return fewer movies than expected.
 
-### 12.3. Offset lớn sẽ đắt
+### 12.3. Large Offsets Are Expensive
 
-SKIP lớn buộc database đi qua các hàng trước offset để xác định phần cần trả. Khi số trang rất lớn, offset pagination có thể chậm. Một phương án là keyset pagination dựa trên khóa sắp xếp cuối cùng của trang trước.
+Large SKIP values force the database to walk past earlier rows to locate the slice to return. At very high page numbers, offset pagination becomes slow. An alternative is keyset pagination based on the sort keys of the previous page's last item.
 
-Ví dụ nếu thứ tự là released giảm dần, movieId tăng dần, trang tiếp theo sau cursor (lastReleased, lastMovieId) có điều kiện:
+For example, when ordering by released descending and movieId ascending, the next page after cursor `(lastReleased, lastMovieId)` filters with:
 
 ~~~cypher
 MATCH (m:Movie)
@@ -778,17 +778,17 @@ ORDER BY m.released DESC, m.movieId ASC
 LIMIT $limit;
 ~~~
 
-Ví dụ này giả định released không null. Nếu dữ liệu cho phép released null, hãy định nghĩa rõ thứ tự null và đưa trạng thái null vào cursor. Keyset pagination tránh phải bỏ qua toàn bộ các hàng của những trang trước, nhưng API phải lưu và trả cursor thay vì page number.
+This example assumes released is non-null. If the dataset allows null release years, define null ordering explicitly and encode null state in the cursor. Keyset pagination avoids skipping prior pages' rows, though the API must store and return cursors instead of page numbers.
 
-### 12.4. Giữ count query đơn giản
+### 12.4. Keep Count Queries Simple
 
-Count query chỉ nên tính số root Movie phù hợp bộ lọc. Không cần thu thập actorNames nếu danh sách diễn viên không dùng để lọc. Không dùng COUNT(*) sau một phép nối nhiều relationship nếu chưa gom về một hàng cho mỗi Movie.
+The count query should count only root Movies matching the filter. Do not collect actorNames if the actor list is not used in filtering. Never use `COUNT(*)` after expanding multiple relationships unless rows have already been collapsed to one row per Movie.
 
-## 13. Kiểm thử integration
+## 13. Integration Testing
 
-Test cần chạy trên Neo4j test database đã được cấu hình cho Spring context, ví dụ Test Harness hoặc Testcontainers. Dữ liệu fixture phải giống cấu trúc của capstone.
+Tests must run against a Neo4j test database configured for the Spring context, such as Test Harness or Testcontainers. Fixture data should mirror the capstone structure.
 
-Ví dụ test repository:
+Example repository test:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -901,26 +901,26 @@ class MovieRepositoryCapstoneTest {
 }
 ~~~
 
-Fixture được tạo bằng Neo4jClient trong @BeforeEach. Với @DataNeo4jTest, thao tác này tham gia transaction test và được rollback sau mỗi test; nếu thay bằng Driver/session độc lập, hãy tự quản lý việc dọn dữ liệu.
+The fixture is created using Neo4jClient inside `@BeforeEach`. With `@DataNeo4jTest`, this participates in the test transaction and rolls back after each test; if replaced with an independent Driver/session, manage cleanup explicitly.
 
-### 13.1. Các ca kiểm thử bắt buộc
+### 13.1. Required Test Cases
 
-| Ca kiểm thử | Điều cần xác nhận |
+| Test case | What to verify |
 |---|---|
-| Không truyền filter | Trả toàn bộ phim theo thứ tự ổn định |
-| Filter genre Sci-Fi | Chỉ có M-01 và M-02 |
-| Filter title Query | Chỉ khớp Query Paths |
-| Khoảng năm 2023–2025 | Có M-01 và M-03 |
-| M-01 có nhiều actor/genre | Một row, không lặp tên |
-| M-04 không có actor | Query vẫn trả phim và actorNames rỗng |
-| Page size 1 | Hai trang có hai phim khác nhau |
-| Count query | totalElements khớp số phim, không phải số relationship row |
-| page âm hoặc size ngoài giới hạn | Service từ chối request |
-| Không tồn tại movieId | Detail endpoint trả 404 |
+| No filters supplied | Returns all movies in deterministic order |
+| Filter genre Sci-Fi | Includes only M-01 and M-02 |
+| Filter title Query | Matches only Query Paths |
+| Year range 2023–2025 | Includes M-01 and M-03 |
+| M-01 has multiple actors/genres | Single row, no duplicate names |
+| M-04 has no actors | Query still returns the movie with empty actorNames |
+| Page size 1 | Two pages contain two distinct movies |
+| Count query | totalElements matches movie count, not relationship row count |
+| Negative page or out-of-range size | Service rejects the request |
+| Nonexistent movieId | Detail endpoint returns 404 |
 
-## 14. Đánh giá query bằng PROFILE
+## 14. Evaluating Queries with PROFILE
 
-Sau khi test đúng kết quả, dùng PROFILE để kiểm tra query có làm việc thừa hay không:
+After verifying functional correctness, use PROFILE to check whether the query performs redundant work:
 
 ~~~cypher
 PROFILE
@@ -937,87 +937,87 @@ SKIP 0
 LIMIT 10;
 ~~~
 
-Quan sát:
+Observe:
 
-- Rows trước và sau mỗi WITH để thấy cardinality giảm như thế nào.
-- DB Hits để nhận biết operator truy cập nhiều node/relationship.
-- Operator expand và index seek/scan.
-- Sort và aggregation có thể cần memory.
-- Page cache hit/miss nếu có trong profile.
+- Rows before and after each WITH to see how cardinality shrinks.
+- DB Hits to spot operators touching many nodes/relationships.
+- Expand operators and index seeks/scans.
+- Sorts and aggregations that may consume memory.
+- Page cache hits/misses if present in the profile.
 
-Đừng chỉ tối ưu theo số record cuối cùng. Query trả 10 phim vẫn có thể duyệt hàng triệu relationship trước khi gom nhóm. Với dữ liệu lớn, hãy xem query plan, thêm index/constraint phù hợp với điều kiện lọc và xem xét full-text index nếu chức năng tìm title cần tìm kiếm toàn văn.
+Do not optimize solely by the final record count. A query returning 10 movies could still traverse millions of relationships prior to grouping. On large datasets, inspect the query plan, add indexes/constraints matching filter predicates, and consider full-text indexes if title search requires full-text matching.
 
-## 15. Các lỗi thường gặp và cách khắc phục
+## 15. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Remedy |
 |---|---|---|
-| Một phim xuất hiện nhiều lần | Nhiều MATCH relationship tạo nhiều row | Aggregate theo Movie bằng WITH và collect(DISTINCT ...) |
-| actorNames bị lặp theo số genre | Actor và genre được MATCH song song trước aggregate | Aggregate một nhánh trước khi mở nhánh tiếp |
-| Phim không có actor biến mất | Dùng MATCH thay cho OPTIONAL MATCH | Dùng OPTIONAL MATCH nếu quan hệ không bắt buộc |
-| genreNames bị rỗng khi filter genre | Lọc g.name trước khi collect | Gom genre trước, rồi lọc danh sách trong WHERE sau WITH |
-| totalElements lớn hơn số phim | Count sau join relationship tạo nhiều row | Count root node sau khi gom về một hàng mỗi Movie |
-| Page chỉ trả ít phim hơn pageSize | SKIP/LIMIT áp dụng trước khi aggregate | Phân trang sau bước gom nhóm theo root node |
-| Query Page báo thiếu tham số | Custom query không có $skip hoặc $limit | Thêm cả hai tham số vào Cypher |
-| Custom Page không có tổng số chính xác | Thiếu countQuery | Khai báo countQuery tương ứng với toàn bộ filter |
-| DTO field null hoặc mapping lỗi | Alias không khớp tên property DTO | Dùng tên alias chính xác, kiểm tra kiểu dữ liệu |
-| DTO projection không nhận Map | SDN DTO projection không hỗ trợ Map bổ sung | Dùng scalar/collection hoặc Neo4jClient mapper riêng |
-| Kết quả giữa các trang bị đổi thứ tự | ORDER BY không có tie-breaker | Thêm business ID vào ORDER BY |
-| Trang sâu chạy chậm | Offset SKIP lớn | Dùng keyset/cursor pagination |
-| Query trả payload lớn | Trả node/relationship không cần thiết hoặc collect không giới hạn | Chỉ trả field cần và giới hạn collection |
-| Page count quá chậm | Count query phải duyệt graph lớn | Dùng Slice nếu UI không cần tổng số hoặc tối ưu điều kiện lọc |
+| A movie appears multiple times | Multiple MATCH relationships produce multiple rows | Aggregate by Movie with WITH and `collect(DISTINCT ...)` |
+| actorNames repeats based on genre count | Actors and genres matched in parallel before aggregation | Aggregate one branch before opening the next |
+| Movies without actors disappear | Using MATCH instead of OPTIONAL MATCH | Use OPTIONAL MATCH for optional relationships |
+| genreNames is empty when filtering by genre | Filtering `g.name` before collecting | Collect genres first, then filter the list in WHERE after WITH |
+| totalElements exceeds movie count | Counting after relationship joins multiplied rows | Count root nodes after collapsing to one row per Movie |
+| Page returns fewer movies than pageSize | SKIP/LIMIT applied before aggregation | Paginate after grouping by root node |
+| Page query complains of missing parameter | Custom query missing `$skip` or `$limit` | Add both parameters to Cypher |
+| Custom Page lacks accurate total count | Missing `countQuery` | Declare a `countQuery` mirroring all filters |
+| DTO field null or mapping error | Alias does not match DTO property name | Use exact aliases and verify data types |
+| DTO projection rejects Map | SDN DTO projection does not support extra Map fields | Use scalars/collections or a custom Neo4jClient mapper |
+| Order shifts between pages | ORDER BY lacks a tie-breaker | Add business ID to ORDER BY |
+| Deep pages run slowly | Large SKIP offset | Use keyset/cursor pagination |
+| Query returns huge payloads | Returning unneeded nodes/relationships or unbounded collections | Return only needed fields and bound collections |
+| Page count is too slow | Count query scans a large graph | Use Slice if the UI does not need total count, or optimize filters |
 
-## 16. Tiêu chí nghiệm thu capstone
+## 16. Capstone Acceptance Criteria
 
-Capstone được xem là hoàn thành khi:
+The capstone is considered complete when:
 
-- Graph có đủ Person, Movie, Genre và relationship đúng hướng.
-- Constraint bảo đảm business ID duy nhất.
-- Query tìm kiếm dùng ít nhất hai bước WITH và có OPTIONAL MATCH.
-- Query trả đúng một row cho mỗi Movie.
-- Query không nhân chéo actor với genre.
-- DTO projection nhận được root Movie và các collection bổ sung.
-- Page query có ORDER BY ổn định, $skip và $limit.
-- Count query dùng cùng bộ lọc với query lấy trang.
-- Service xác thực page, size và khoảng năm.
-- API trả response DTO với pagination metadata.
-- Query detail và similar movies đều dùng multi-step Cypher.
-- Integration test kiểm tra filter, projection, count, pagination và trường hợp không có relationship.
-- PROFILE được dùng để xem query plan và cardinality.
+- The graph contains Person, Movie, Genre, and properly directed relationships.
+- Constraints enforce unique business IDs.
+- The search query uses at least two WITH stages and includes OPTIONAL MATCH.
+- The query returns exactly one row per Movie.
+- The query does not cross-multiply actors with genres.
+- DTO projections populate the root Movie and extra collections.
+- The Page query has deterministic ORDER BY, `$skip`, and `$limit`.
+- The count query applies the same filters as the page query.
+- The service validates page, size, and year ranges.
+- The API returns a DTO response with pagination metadata.
+- Detail and similar-movies queries both use multi-step Cypher.
+- Integration tests verify filters, projections, counts, pagination, and missing-relationship cases.
+- PROFILE is used to inspect query plans and cardinality.
 
-## 17. Mở rộng sau capstone
+## 17. Post-Capstone Extensions
 
-Khi đã hoàn thành phiên bản cơ bản, có thể mở rộng:
+Once the baseline version is working, you can extend it with:
 
-1. Thêm filter theo đạo diễn và số diễn viên tối thiểu.
-2. Thêm khoảng điểm đánh giá và sort theo released hoặc rating.
-3. Trả relationship property như vai diễn bằng @RelationshipProperties và DTO riêng.
-4. Dùng full-text index để tìm kiếm tiêu đề và mô tả.
-5. Thay Page bằng Slice cho infinite scroll.
-6. Thêm cursor pagination để tránh offset lớn.
-7. Tạo projection riêng cho mobile và web để giảm payload.
-8. Thêm authorization để chỉ một số vai trò được xem trường nội bộ.
-9. Đo thời gian query, record count và payload size cho từng endpoint.
-10. Viết test cho graph có nhiều diễn viên, nhiều thể loại và relationship bị thiếu.
+1. Add filters by director and minimum actor count.
+2. Add rating range filters and sorting by released or rating.
+3. Return relationship properties such as character roles using `@RelationshipProperties` and a dedicated DTO.
+4. Use full-text indexes for searching titles and synopses.
+5. Replace Page with Slice for infinite scroll.
+6. Add cursor pagination to avoid large offsets.
+7. Create tailored projections for mobile vs. web to minimize payloads.
+8. Add authorization so only certain roles see internal fields.
+9. Measure query latency, record counts, and payload sizes per endpoint.
+10. Write tests for graphs with many actors, multiple genres, and missing relationships.
 
-## 18. Bài tập tự đánh giá
+## 18. Self-Assessment Exercises
 
-1. Giải thích vì sao query có hai OPTIONAL MATCH song song có thể tạo tích Descartes giữa actor và genre.
-2. Viết lại query để chỉ trả một hàng cho mỗi Movie.
-3. Giải thích tại sao WITH m, collect(g.name) AS genreNames làm thay đổi scope.
-4. Chuyển điều kiện genre filter từ trước WITH sang sau WITH và so sánh kết quả.
-5. Viết countQuery tương ứng với bộ lọc title, year và genre.
-6. Thay Page bằng Slice và nêu khác biệt về count query.
-7. Cố ý bỏ $skip hoặc $limit trong custom query và quan sát cảnh báo/kết quả.
-8. Bỏ movieId khỏi ORDER BY và giải thích vì sao phân trang có thể không ổn định.
-9. Thêm relationship IN_GENRE thứ hai vào M-01 và xác nhận không làm actorNames lặp.
-10. Thêm một phim không có relationship ACTED_IN và kiểm tra OPTIONAL MATCH.
-11. Dùng PROFILE để tìm operator tạo nhiều hàng nhất.
-12. Viết keyset pagination dựa trên released và movieId.
-13. Giải thích vì sao DTO projection custom query cần trả root node m cùng các property bổ sung.
-14. Đưa MovieSearchRow thành DTO response riêng và viết test JSON.
-15. Đề xuất một query count rẻ hơn nếu giao diện chỉ cần biết có trang tiếp theo.
+1. Explain why a query with two parallel OPTIONAL MATCH clauses can produce a Cartesian product between actors and genres.
+2. Rewrite the query so it returns only one row per Movie.
+3. Explain how `WITH m, collect(g.name) AS genreNames` changes variable scope.
+4. Move the genre filter condition from before WITH to after WITH and compare the results.
+5. Write the `countQuery` corresponding to title, year, and genre filters.
+6. Replace Page with Slice and explain the difference regarding the count query.
+7. Intentionally omit `$skip` or `$limit` in the custom query and observe warnings/results.
+8. Remove movieId from ORDER BY and explain why pagination can become unstable.
+9. Add a second IN_GENRE relationship to M-01 and verify actorNames does not duplicate.
+10. Add a movie with no ACTED_IN relationships and test OPTIONAL MATCH.
+11. Use PROFILE to identify the operator producing the most rows.
+12. Write keyset pagination based on released and movieId.
+13. Explain why a DTO-projection custom query needs to return the root node m along with extra properties.
+14. Wrap MovieSearchRow into a dedicated response DTO and write JSON tests.
+15. Propose a cheaper pagination query if the UI only needs to know whether a next page exists.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
 - [Spring Data Neo4j — Repository projections](https://docs.spring.io/spring-data/neo4j/reference/repositories/projections.html)

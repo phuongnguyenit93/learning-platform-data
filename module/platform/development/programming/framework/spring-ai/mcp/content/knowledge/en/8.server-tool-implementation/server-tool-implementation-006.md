@@ -1,38 +1,38 @@
-# Xử lý kiểu trả về đồng bộ và bất đồng bộ phù hợp server
+# Handling Sync and Async Return Types Appropriate for the Server
 
-Khi hiện thực tool cho **Spring AI MCP** (Spring AI tích hợp **Model Context Protocol**), việc chọn kiểu trả về của một Java method ảnh hưởng trực tiếp đến cách MCP Server thực thi công cụ, xử lý thời gian chờ và tạo **CallToolResult** cho MCP Client. Một phương thức trả ngay **StockResult** có đường xử lý khác với phương thức trả **CompletableFuture<StockResult>**, **Mono<StockResult>** hoặc một luồng **Flux<StockResult>**.
+When implementing tools for **Spring AI MCP** (Spring AI integrating the **Model Context Protocol**), choosing a Java method's return type directly impacts how the MCP Server executes the tool, handles timeouts, and builds **CallToolResult** for the MCP Client. A method returning **StockResult** immediately has a different execution path than one returning **CompletableFuture<StockResult>**, **Mono<StockResult>**, or a **Flux<StockResult>** stream.
 
-Bài học thuộc chương **Hiện thực và đăng ký công cụ phía server**. Nội dung giải thích cách phân biệt mô hình **SYNC/ASYNC** của MCP Server, kiểu trả về của service/tool, cách đăng ký handler phù hợp và cách đưa một kết quả hợp lệ từ dịch vụ nghiệp vụ qua MCP Client đến **ChatClient**. Đây là một phần quan trọng khi xây dựng MCP Server qua STDIO hay Streamable HTTP, cung cấp tools/resources/prompts theo hợp đồng thống nhất và kiểm soát các tình huống lỗi khi gọi tool.
+This lesson belongs to the **Server-Side Tool Implementation and Registration** chapter. It explains how to distinguish the MCP Server **SYNC/ASYNC** execution model, service/tool return types, how to register matching handlers, and how to propagate valid results from business services through the MCP Client to **ChatClient**. This is essential when building MCP Servers over STDIO or Streamable HTTP, providing tools/resources/prompts under a unified contract, and handling tool-invocation failure scenarios.
 
-**Điểm mấu chốt:** MCP Client nhận một kết quả theo hợp đồng **tools/call**; backend thực thi đồng bộ hay bất đồng bộ là quyết định của chương trình server. Một Java method trả **Mono** hoặc **CompletableFuture** không tự động khiến MCP Server hiểu, chờ và tuần tự hóa giá trị bên trong nếu adapter/SDK đang sử dụng không hỗ trợ kiểu đó.
+**Key takeaway:** The MCP Client receives one result under the **tools/call** contract; whether the backend executes synchronously or asynchronously is a server-side decision. A Java method returning **Mono** or **CompletableFuture** does not automatically make the MCP Server understand, await, and serialize the inner value unless the adapter/SDK in use supports that return type.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **mô hình server SYNC/ASYNC**, **kiểu trả về Java**, **transport STDIO/HTTP** và **streaming của ChatClient**.
-2. Thiết kế tool đồng bộ trả về giá trị rõ ràng hoặc kết quả không có dữ liệu mà vẫn biểu diễn trạng thái thành công/lỗi chính xác.
-3. Chuyển các kết quả từ **CompletionStage/CompletableFuture** và **Reactor Mono** thành một **CallToolResult** đúng vòng đời.
-4. Biết khi nào **Flux** phù hợp với dữ liệu nghiệp vụ và vì sao Flux không tự tạo nhiều kết quả tools/call độc lập.
-5. Phân loại lỗi nghiệp vụ, exception, timeout và cancellation; bảo vệ thao tác có tác dụng phụ bằng idempotency.
-6. Đăng ký Java tool trong Spring AI và nhận diện những giới hạn của provider khi gặp kiểu reactive/future.
-7. Kiểm tra khả năng thực tế của Spring AI/MCP Java SDK, cấu hình server và những kết quả client nhìn thấy trên wire.
-8. Lập kiểm thử cho SYNC/ASYNC, dữ liệu có cấu trúc, lỗi phân quyền, mất kết nối và giới hạn tài nguyên.
+1. Distinguish **MCP Server SYNC/ASYNC mode**, **Java return type**, **STDIO/HTTP transport**, and **ChatClient streaming**.
+2. Design synchronous tools returning clear values or empty-data outcomes while accurately reflecting success/error state.
+3. Transform outcomes from **CompletionStage/CompletableFuture** and **Reactor Mono** into lifecycle-correct **CallToolResult** objects.
+4. Know when **Flux** fits business data and why Flux does not automatically emit multiple independent `tools/call` results.
+5. Classify business errors, exceptions, timeouts, and cancellations; protect side-effecting operations with idempotency.
+6. Register Java tools in Spring AI and recognize provider limitations when encountering reactive/future return types.
+7. Verify actual Spring AI/MCP Java SDK capabilities, server configuration, and what clients observe on the wire.
+8. Build test suites for SYNC/ASYNC, structured data, authorization errors, disconnects, and resource limits.
 
-## 2. Tình huống: hai tool kho hàng với thời gian xử lý khác nhau
+## 2. Scenario: Two Warehouse Tools with Different Processing Times
 
-Hãy xây một **inventory-mcp-server** công bố:
+Let us build an **inventory-mcp-server** publishing:
 
-- **get_stock(sku, warehouseCode)**: đọc tồn kho ở một nguồn dữ liệu cục bộ hoặc truy vấn rất ngắn.
-- **estimate_restock(sku, warehouseCode)**: tổng hợp dự báo từ một HTTP API chậm hoặc dịch vụ phân tích ngoài hệ thống.
+- **get_stock(sku, warehouseCode)**: reads stock from a local data source or very short query.
+- **estimate_restock(sku, warehouseCode)**: aggregates forecasts from a slow HTTP API or external analytics service.
 
-Câu hỏi của người dùng:
+User question:
 
-> Kho HCM còn bao nhiêu SKU-18, và nếu nhập bổ sung thì khi nào hàng đến?
+> How much SKU-18 is left in warehouse HCM, and if we restock, when will it arrive?
 
-Ứng dụng trợ lý có **ChatClient**, **MCP Client** và một **MCP Server** chứa **InventoryTools**. Mô hình có thể đề nghị gọi cả hai tool. Tool đầu tiên có thể được triển khai đồng bộ vì backend trả kết quả nhanh. Tool thứ hai thích hợp với bất đồng bộ nếu cần chờ mạng trong khi xử lý nhiều request đồng thời.
+The assistant application has **ChatClient**, an **MCP Client**, and an **MCP Server** containing **InventoryTools**. The model may propose calling both tools. The first tool can be implemented synchronously because the backend responds quickly. The second fits asynchronous execution if waiting on the network while handling many concurrent requests.
 
-Hai kết quả nghiệp vụ mẫu:
+Two sample business outputs:
 
 ~~~json
 {
@@ -52,74 +52,74 @@ Hai kết quả nghiệp vụ mẫu:
 }
 ~~~
 
-Đây là dữ liệu giả để học. Đường đi thực tế cần xác thực người gọi, kiểm tra quyền trên kho, xử lý nguồn dữ liệu lỗi và trả kết quả có giới hạn. **Việc dùng phương thức bất đồng bộ không làm dữ liệu hay lời gọi tự nhiên trở nên có thẩm quyền hơn.**
+This is mock data for learning. Real paths must authenticate callers, check warehouse permissions, handle failing data sources, and return bounded results. **Using an asynchronous method does not automatically make data or calls authorized.**
 
-## 3. Phân biệt bốn chiều thường bị nhầm
+## 3. Distinguishing Four Frequently Confused Dimensions
 
-| Chiều | Câu hỏi nó trả lời | Ví dụ |
+| Dimension | Question It Answers | Example |
 |---|---|---|
-| **MCP transport** | Thông điệp truyền giữa client và server qua đâu? | STDIO, Streamable HTTP hoặc transport tương thích cũ. |
-| **Mô hình thực thi MCP Server** | Server SDK điều phối handler và kết quả theo cách nào? | SYNC hoặc ASYNC/reactive, tùy starter và API. |
-| **Kiểu trả về Java** | Java method đưa kết quả cho caller theo hình thức nào? | StockResult, String, Mono<StockResult>, CompletionStage<StockResult>. |
-| **Kết quả trên giao thức MCP** | MCP Client nhận gì từ tools/call? | JSON-RPC response chứa CallToolResult hoặc một lỗi được biểu diễn đúng hợp đồng. |
+| **MCP transport** | Over what channel do messages travel between client and server? | STDIO, Streamable HTTP, or legacy compatible transports. |
+| **MCP Server execution model** | How does the server SDK coordinate handlers and results? | SYNC or ASYNC/reactive, depending on starter and API. |
+| **Java return type** | In what form does the Java method deliver its result to its caller? | StockResult, String, Mono<StockResult>, CompletionStage<StockResult>. |
+| **MCP protocol output** | What does the MCP Client receive from tools/call? | JSON-RPC response containing CallToolResult or a contract-compliant error. |
 
-Một ví dụ quan trọng: MCP Server chạy trên **Streamable HTTP** có thể vẫn xử lý một tool bằng Java method đồng bộ. Một MCP Server qua **STDIO** có thể có adapter bất đồng bộ nếu SDK hỗ trợ. Lựa chọn transport không chứng minh kiểu method được chấp nhận.
+One crucial example: an MCP Server running over **Streamable HTTP** can still execute a tool using a synchronous Java method. An MCP Server over **STDIO** can have async adapters if supported by the SDK. Transport choice does not prove which method return types are accepted.
 
-Tương tự, **streaming câu trả lời LLM qua ChatClient** khác với việc MCP tool dùng **Flux**. Streaming của LLM phục vụ giao diện hội thoại; Flux trong ứng dụng Java là loại publisher có thể phát nhiều phần tử. MCP tools/call thường có **một kết quả logic cho một request**; việc truyền tiến độ hoặc nhiều thông điệp phải dùng đúng cơ chế giao thức mà client/server hỗ trợ.
+Similarly, **streaming LLM answers through ChatClient** differs from an MCP tool returning **Flux**. LLM streaming serves conversational UI; Flux in Java is a publisher type emitting zero or more items. MCP `tools/call` typically expects **one logical result per request**; delivering progress or multiple messages requires protocol mechanisms supported by both client and server.
 
-### 3.1. Đường thực thi đến người dùng
+### 3.1. Execution Path to the User
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as Spring AI ChatClient
     participant L as LLM
     participant T as ToolCallback / MCP Client
     participant S as MCP Server
     participant B as Business Service
-    U->>C: Hỏi tồn kho và dự báo
-    C->>L: Prompt + định nghĩa tools
+    U->>C: Ask stock and forecast
+    C->>L: Prompt + tool definitions
     L-->>C: tool_call estimate_restock(...)
-    C->>T: Thực thi callback
+    C->>T: Execute callback
     T->>S: MCP tools/call
-    S->>B: Bắt đầu tác vụ nghiệp vụ
-    Note over S,B: SYNC: trả trực tiếp hoặc ASYNC: hoàn tất sau
-    B-->>S: Giá trị thành công hoặc lỗi
-    S-->>T: CallToolResult trên JSON-RPC
+    S->>B: Start business task
+    Note over S,B: SYNC: return directly or ASYNC: complete later
+    B-->>S: Success value or error
+    S-->>T: CallToolResult over JSON-RPC
     T-->>C: Tool result
-    C->>L: Đưa kết quả vào lượt mô hình tiếp
-    L-->>C: Câu trả lời cho người dùng
-    C-->>U: Văn bản đã tổng hợp
+    C->>L: Feed result into next model turn
+    L-->>C: Answer for user
+    C-->>U: Synthesized text
 ~~~
 
-**SYNC/ASYNC thay đổi cách chờ ở giữa**, không thay đổi yêu cầu kiểm tra đầu vào, xác thực người dùng, quyền thao tác hoặc cấu trúc hợp đồng MCP.
+**SYNC/ASYNC changes how waiting happens in the middle**; it does not alter requirements for input validation, user authentication, action authorization, or MCP contract structure.
 
-## 4. Những kiểu trả về phổ biến của Java method
+## 4. Common Java Method Return Types
 
-| Kiểu trả về | Bản chất | Cách dùng hợp lý | Điều phải kiểm tra với MCP Server |
+| Return Type | Nature | Sensible Usage | What to Verify with MCP Server |
 |---|---|---|---|
-| **String** | Giá trị đồng bộ dạng văn bản. | Tool trả mô tả ngắn, không cần ứng dụng trích trường. | Chuyển thành content text đúng, không chứa dữ liệu nhạy cảm. |
-| **record/POJO/Map** | Giá trị đồng bộ có cấu trúc. | Tool trả DTO nghiệp vụ. | SDK serialize ra content/structuredContent như mong muốn; schema đúng. |
-| **List/array** | Giá trị đồng bộ nhiều phần tử. | Trả danh sách nhỏ, phân trang rõ. | Kết quả JSON/cấu trúc không vượt giới hạn kích thước. |
-| **void/Void** | Không có payload nghiệp vụ rõ ràng. | Thao tác chỉ tạo tác dụng phụ, nhưng cần hợp đồng xác nhận. | Xác định cách SDK biểu diễn thành công, tránh lẫn với lỗi/null. |
-| **Optional<T>** | Giá trị có thể vắng mặt. | Nội bộ service biểu diễn kết quả tìm kiếm. | Chuyển thành DTO trạng thái hoặc tool error trước khi xuất bản. |
-| **CompletableFuture<T> / CompletionStage<T>** | Giá trị sẽ hoàn tất trong tương lai. | Tích hợp API bất đồng bộ, kết hợp nhiều thao tác. | Provider/handler có chờ completion hay chỉ serialize đối tượng Future? |
-| **Mono<T>** | Publisher Reactor phát 0 hoặc 1 phần tử. | Handler reactive hoặc adapter ASYNC. | Server có subscribe/await đúng thời điểm và map terminal signal không? |
-| **Flux<T>** | Publisher Reactor phát 0 đến nhiều phần tử. | Streaming/đọc nhiều bản ghi trong nội bộ, hoặc gom trang có giới hạn. | Không mặc định mỗi onNext là một CallToolResult; cần adapter/giao thức phù hợp. |
+| **String** | Synchronous textual value. | Tool returns brief description; no field extraction needed by app. | Converts cleanly to text content without sensitive data. |
+| **record/POJO/Map** | Synchronous structured value. | Tool returns business DTO. | SDK serializes to content/structuredContent as expected; accurate schema. |
+| **List/array** | Synchronous multi-item value. | Small lists, explicit pagination. | JSON/structured output stays within size limits. |
+| **void/Void** | No explicit business payload. | Side-effect-only actions still needing confirmation contract. | Determine how SDK represents success; avoid confusion with error/null. |
+| **Optional<T>** | Value that may be absent. | Internal service representing search results. | Convert into status DTO or tool error before publishing. |
+| **CompletableFuture<T> / CompletionStage<T>** | Value completing in the future. | Integrating async APIs, composing multiple tasks. | Does provider/handler await completion or just serialize the Future object? |
+| **Mono<T>** | Reactor publisher emitting 0 or 1 item. | Reactive handler or ASYNC adapter. | Does server subscribe/await properly and map terminal signals? |
+| **Flux<T>** | Reactor publisher emitting 0 to many items. | Internal streaming/multi-record reads or bounded page collection. | Never assume each `onNext` becomes a CallToolResult; needs adapter/protocol support. |
 
-**Kiểu method không phải cam kết wire format.** Với Spring AI, provider dựa trên reflection có thể dùng JSON conversion để biến return value thành text. Với một SDK khác, handler có thể cần tự trả **CallToolResult**. Vì vậy, sau khi đăng ký tool cần đọc **tools/list** và gọi **tools/call** thực sự để xem client nhận được gì.
+**Method return types are not a wire-format guarantee.** In Spring AI, reflection-based providers may use JSON conversion to turn a return value into text. In another SDK, handlers may need to return **CallToolResult** directly. Therefore, after registering a tool, always inspect **tools/list** and run **tools/call** to see what clients actually receive.
 
-### 4.1. Đồng bộ không có nghĩa luôn nhanh
+### 4.1. Synchronous Does Not Always Mean Fast
 
-Một method trả trực tiếp **StockResult** có thể chờ API 60 giây, khóa một worker thread và gây cạn pool. Ngược lại, một method trả **Mono<StockResult>** vẫn có thể chứa một đoạn truy vấn JDBC blocking. Đánh giá thực tế phải xem **bản chất I/O, timeout, pool thread và cách SDK gọi handler**, không chỉ nhìn tên kiểu trả về.
+A method directly returning **StockResult** might wait 60 seconds on an API, pinning a worker thread and exhausting the pool. Conversely, a method returning **Mono<StockResult>** can still harbor a blocking JDBC query. Real evaluation must examine **I/O behavior, timeouts, thread pools, and how the SDK invokes handlers**, not merely the return type name.
 
-## 5. Tool đồng bộ: trả DTO và ánh xạ lỗi rõ ràng
+## 5. Synchronous Tools: Returning Clear DTOs and Mapped Errors
 
-Một tool đọc kho đơn giản có thể dùng Java record cho dữ liệu:
+A simple warehouse read tool can use a Java record for data:
 
 ~~~java
-// DTO công bố cho bên ngoài; không dùng entity chứa trường bí mật.
+// Publicly exposed DTO; do not use an entity containing secret fields.
 public record StockResult(
     String sku,
     String warehouseCode,
@@ -128,7 +128,7 @@ public record StockResult(
 ) {}
 ~~~
 
-Dịch vụ nghiệp vụ xử lý trực tiếp và kiểm tra quyền:
+The business service processes directly and checks permissions:
 
 ~~~java
 @Service
@@ -154,7 +154,7 @@ public class InventoryService {
                 .orElseThrow(() -> new StockNotFoundException(sku));
 
         if (snapshot.available() < 0) {
-            throw new InvalidStockStateException("Số lượng âm");
+            throw new InvalidStockStateException("Negative quantity");
         }
 
         return new StockResult(
@@ -166,9 +166,9 @@ public class InventoryService {
 }
 ~~~
 
-Các kiểu **InventoryRepository**, **StockAccessPolicy**, **AuthenticatedCaller** và các exception riêng là abstraction miền nghiệp vụ cần được hiện thực trong dự án; đoạn này tập trung vào contract của tool, chưa phải chương trình Java độc lập có thể biên dịch ngay.
+`InventoryRepository`, `StockAccessPolicy`, `AuthenticatedCaller`, and custom exceptions are domain abstractions to be implemented in the project; this snippet focuses on the tool contract rather than a standalone compilable Java program.
 
-Tool Spring AI có thể được khai báo:
+A Spring AI tool can be declared as:
 
 ~~~java
 @Component
@@ -185,11 +185,11 @@ public class InventoryTools {
 
     @Tool(
         name = "get_stock",
-        description = "Tra cứu tồn kho của SKU tại kho được phép xem"
+        description = "Look up inventory stock of SKU at a permitted warehouse"
     )
     public StockResult getStock(
-        @ToolParam(description = "Mã SKU") String sku,
-        @ToolParam(description = "Mã kho") String warehouseCode
+        @ToolParam(description = "SKU code") String sku,
+        @ToolParam(description = "Warehouse code") String warehouseCode
     ) {
         return service.getStock(
             sku, warehouseCode,
@@ -199,7 +199,7 @@ public class InventoryTools {
 }
 ~~~
 
-Trong kiểu triển khai Spring AI dựa trên annotation, **@Tool** và **@ToolParam** cung cấp mô tả/đầu vào cho callback. Một cách đăng ký thường gặp:
+In annotation-driven Spring AI setups, **@Tool** and **@ToolParam** supply descriptions/inputs for the callback. A common registration setup:
 
 ~~~java
 @Configuration
@@ -213,17 +213,17 @@ public class ToolRegistration {
 }
 ~~~
 
-**Quan trọng:** callback trên xử lý method **trả DTO đồng bộ**. Có thể dùng provider này với MCP Server starter phù hợp khi nó hỗ trợ xuất bản Spring AI ToolCallback. Cách chuyển DTO thành **CallToolResult**, có phát structuredContent hay outputSchema không và tên package/import chính xác phụ thuộc phiên bản Spring AI/MCP Java SDK. Không nên cho rằng record trả về luôn được publish dưới structuredContent chỉ nhờ khai báo @Tool.
+**Important:** the callback above handles a method **returning a synchronous DTO**. This provider works with a compatible MCP Server starter when it supports exporting Spring AI ToolCallbacks. How the DTO becomes **CallToolResult**, whether `structuredContent` or `outputSchema` is emitted, and exact package/import names depend on your Spring AI/MCP Java SDK version. Do not assume a returned record is always published under `structuredContent` solely from declaring `@Tool`.
 
-### 5.1. Đường lỗi đồng bộ
+### 5.1. Synchronous Error Path
 
-Khi SKU không tồn tại, **StockNotFoundException** là kết quả nghiệp vụ khác với **available = 0**:
+When an SKU does not exist, **StockNotFoundException** is a different business outcome than **available = 0**:
 
-- **0** nghĩa SKU có thật nhưng tồn kho khả dụng bằng không.
-- **Không tìm thấy** nghĩa không có SKU trong phạm vi được phép tra cứu.
-- **Không có quyền** nghĩa người gọi không được xem thông tin.
+- **0** means the SKU exists and available stock is zero.
+- **Not found** means no SKU exists within the permitted lookup scope.
+- **Unauthorized** means the caller cannot view the information.
 
-Tại ranh giới MCP, adapter phải quyết định cách ánh xạ exception thành **tool result báo lỗi** hoặc lỗi thích hợp theo SDK. Không để exception tùy ý lộ stack trace, SQL hoặc token qua content. Một kết quả lỗi tool minh họa:
+At the MCP boundary, the adapter must decide how exceptions map to **error tool results** or appropriate SDK errors. Never let arbitrary exceptions leak stack traces, SQL, or tokens via content. Illustrative tool error result:
 
 ~~~json
 {
@@ -233,7 +233,7 @@ Tại ranh giới MCP, adapter phải quyết định cách ánh xạ exception 
     "content": [
       {
         "type": "text",
-        "text": "Không thể tra cứu SKU trong phạm vi được phép"
+        "text": "Unable to look up SKU within permitted scope"
       }
     ],
     "isError": true
@@ -241,25 +241,25 @@ Tại ranh giới MCP, adapter phải quyết định cách ánh xạ exception 
 }
 ~~~
 
-**isError: true** có nghĩa lời gọi tool được thực thi nhưng thất bại theo hợp đồng tool. Lỗi JSON-RPC và lỗi transport có thể được biểu diễn khác; không ép mọi lỗi vào một DTO thành công.
+**isError: true** indicates the tool call executed but failed per tool contract. JSON-RPC errors and transport errors can be represented differently; never force every failure into a success DTO.
 
-## 6. Kiểu server SYNC và ASYNC trong Spring AI/MCP SDK
+## 6. SYNC and ASYNC Server Modes in Spring AI/MCP SDK
 
-Nhiều phiên bản tích hợp Spring AI MCP Server phân biệt **SYNC** và **ASYNC** trong cấu hình hoặc loại server được khởi tạo. Ở mức MCP Java SDK, có hướng API tương ứng với **McpSyncServer** và **McpAsyncServer**; tùy phiên bản, builder, danh sách feature và handler đăng ký có kiểu chữ ký khác nhau.
+Many Spring AI MCP Server integration releases distinguish **SYNC** and **ASYNC** in configuration or server instantiation type. At the MCP Java SDK layer, there are corresponding APIs like **McpSyncServer** and **McpAsyncServer**; depending on version, builders, feature lists, and registration handlers have different signatures.
 
-| Khía cạnh | SYNC | ASYNC |
+| Aspect | SYNC | ASYNC |
 |---|---|---|
-| **Kiểu điều phối** | Handler hoàn tất trước khi lời gọi đồng bộ trả về. | Handler có thể trả publisher/future được server theo dõi để hoàn tất. |
-| **Phù hợp** | Xử lý ngắn, đồng bộ, nghiệp vụ blocking được quản lý đúng. | I/O không blocking, workflow kết hợp nhiều request hoặc tải đồng thời cao. |
-| **Tool Java điển hình** | Giá trị DTO/String hoặc callback đồng bộ. | Handler trả Mono<CallToolResult> hoặc abstraction async của SDK tương ứng. |
-| **Rủi ro chính** | Chặn thread, gây timeout và cạn worker pool. | Không subscribe đúng, lỗi không được map, quá tải, cancellation, context thất lạc. |
-| **Điều không tự thay đổi** | MCP tools/call, xác thực, quyền, schema, transport. | MCP tools/call, xác thực, quyền, schema, transport. |
+| **Orchestration style** | Handler finishes before synchronous call returns. | Handler may return a publisher/future tracked by the server until completion. |
+| **Best suited for** | Short, synchronous work, properly bounded blocking logic. | Non-blocking I/O, multi-request orchestration, or high concurrency. |
+| **Typical Java tool** | DTO/String value or synchronous callback. | Handler returning Mono<CallToolResult> or matching SDK async abstraction. |
+| **Primary risks** | Thread blocking, timeouts, worker pool exhaustion. | Improper subscription, unmapped errors, overload, cancellation, lost context. |
+| **What does not change automatically** | MCP tools/call, authentication, permissions, schema, transport. | MCP tools/call, authentication, permissions, schema, transport. |
 
-**Không đồng nhất ASYNC server với method @Tool trả Mono.** Đây là hai lớp khác nhau. Một số phiên bản provider chỉ gọi method bằng reflection và chuyển ngay return value thành chuỗi; nếu method trả Mono/CompletableFuture mà adapter không unwrap đúng, client có thể nhận chuỗi biểu diễn publisher/future hoặc lỗi serialization. Việc chọn **type: ASYNC** cũng không tự thêm logic unwrap mọi return type của tool.
+**Do not equate an ASYNC server with a `@Tool` method returning Mono.** They are two separate layers. Some provider versions simply invoke methods via reflection and turn the return value directly into a string; if a method returns Mono/CompletableFuture and the adapter does not unwrap it properly, clients may receive a stringified publisher/future or a serialization error. Setting **type: ASYNC** also does not automatically add unwrapping logic for arbitrary tool return types.
 
-### 6.1. Cấu hình tham khảo
+### 6.1. Reference Configuration
 
-Một số Spring AI MCP Server starter hỗ trợ thiết lập kiểu server tương tự:
+Some Spring AI MCP Server starters support server mode settings like:
 
 ~~~yaml
 spring:
@@ -271,7 +271,7 @@ spring:
         type: SYNC
 ~~~
 
-Trong biến thể khác, triển khai có thể dùng:
+In another variant, deployment may use:
 
 ~~~yaml
 spring:
@@ -283,17 +283,17 @@ spring:
         type: ASYNC
 ~~~
 
-Đây là **ví dụ định hướng cấu hình**, không phải bảo đảm rằng chỉ thay giá trị type thì toàn bộ ứng dụng đã chuyển sang xử lý không blocking. Cần xác định **starter WebMVC/WebFlux hoặc STDIO**, **phiên bản Spring AI**, **MCP Java SDK**, mô hình callback/handler và giới hạn transport tương thích. Các property và giá trị mặc định có thể thay đổi theo phiên bản. Trên các hệ thống cũ, có thể cần đăng ký server bằng API thay vì cấu hình starter.
+These are **configuration orientation examples**, not a guarantee that flipping `type` alone switches the entire app to non-blocking processing. You must verify **WebMVC/WebFlux or STDIO starter**, **Spring AI version**, **MCP Java SDK**, callback/handler model, and compatible transport constraints. Properties and defaults may vary by version. On older setups, you may need programmatic server registration rather than starter configuration.
 
-### 6.2. Không lựa chọn theo tiêu chí “async luôn tốt hơn”
+### 6.2. Do Not Choose Based on "Async Is Always Better"
 
-Nếu backend dùng JDBC blocking, chuyển outer handler thành Mono mà vẫn gọi JDBC trên event-loop có thể làm tình hình xấu hơn. Nếu nghiệp vụ chỉ trả một DTO từ bộ nhớ và có độ trễ nhỏ, SYNC đơn giản, dễ theo dõi và phù hợp. Nếu có hàng nghìn I/O bất đồng bộ chờ HTTP, ASYNC có thể giảm thời gian các worker bị chiếm, nhưng cần timeout, giới hạn đồng thời và kiểm soát tài nguyên thích hợp.
+If the backend uses blocking JDBC, wrapping the outer handler in Mono while still calling JDBC on the event loop can make things worse. If business logic merely returns an in-memory DTO with low latency, SYNC is simpler, easier to trace, and appropriate. If thousands of async I/O operations wait on HTTP, ASYNC can reduce occupied workers, provided timeouts, concurrency limits, and resource controls are in place.
 
-## 7. CompletionStage và CompletableFuture: kết quả đến sau
+## 7. CompletionStage and CompletableFuture: Results Arriving Later
 
-**CompletionStage<T>** mô tả một phép tính sẽ hoàn tất trong tương lai. **CompletableFuture<T>** là một implementation phổ biến, có thể được trả bởi HTTP client bất đồng bộ hoặc một tác vụ chạy trên executor.
+**CompletionStage<T>** represents a computation completing in the future. **CompletableFuture<T>** is a common implementation, often returned by async HTTP clients or tasks scheduled on an executor.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 public CompletionStage<RestockEstimate> estimateRestockAsync(
@@ -309,7 +309,7 @@ public CompletionStage<RestockEstimate> estimateRestockAsync(
 }
 ~~~
 
-Không nên đăng ký thẳng method trả **CompletionStage<RestockEstimate>** như một Spring AI @Tool nếu chưa biết provider có **await/unwrap** đúng. Cần dùng adapter phù hợp với kiểu server:
+Do not register a method returning **CompletionStage<RestockEstimate>** directly as a Spring AI `@Tool` without confirming the provider **awaits/unwraps** it properly. Use an adapter matching the server type:
 
 ~~~text
 Business service:
@@ -317,36 +317,36 @@ Business service:
 
 Async MCP handler adapter:
     CompletionStage<RestockEstimate>
-        → đợi hoàn tất theo phương thức bất đồng bộ
-        → validate dữ liệu và quyền
-        → dựng CallToolResult
-        → hoàn tất kết quả của tools/call
+        → await completion asynchronously
+        → validate data and permissions
+        → build CallToolResult
+        → complete tools/call response
 
 Client:
-    nhận 1 CallToolResult hoặc lỗi cho request
+    receives 1 CallToolResult or error for the request
 ~~~
 
-Nếu MCP SDK chọn **Reactor Mono** làm kiểu trả về handler, có thể chuyển future thành Mono:
+If the MCP SDK uses **Reactor Mono** as the handler return type, you can bridge the future to Mono:
 
 ~~~java
-// Đoạn mô tả phép chuyển kiểu trong Reactor.
+// Snippet illustrating type conversion in Reactor.
 Mono<RestockEstimate> mono =
     Mono.fromCompletionStage(() ->
         service.estimateRestockAsync(sku, warehouseCode, caller)
     );
 ~~~
 
-Điều này chỉ tạo publisher được dùng **bên trong adapter**. Để hoàn thành công việc, adapter phải trả publisher đó cho API handler của SDK và ánh xạ **RestockEstimate → CallToolResult**. Việc bọc một Future bằng Mono không tự đăng ký MCP tool.
+This only creates a publisher used **inside the adapter**. To finish the job, the adapter must return that publisher to the SDK handler API and map **RestockEstimate → CallToolResult**. Wrapping a Future in Mono does not register an MCP tool by itself.
 
-### 7.1. Chọn nguồn thực thi hợp lý
+### 7.1. Choosing a Sensible Execution Source
 
-Đừng tạo vô số **CompletableFuture.supplyAsync** với common pool cho mỗi request chậm, rồi bỏ qua giới hạn tài nguyên. Cần một executor/HTTP client phù hợp, giới hạn số tác vụ, timeout và chính sách từ chối khi quá tải. Với hệ thống phụ thuộc network, dùng API client bất đồng bộ thật có thể tiết kiệm thread hơn so với chỉ đẩy thao tác blocking sang một thread pool khác.
+Do not spawn unbounded **CompletableFuture.supplyAsync** tasks on the common pool for every slow request while ignoring resource limits. Use a dedicated executor or async HTTP client, bound task counts, enforce timeouts, and define overload rejection policies. For network-bound workloads, a true async client saves threads compared to offloading blocking calls onto another pool.
 
-## 8. Reactor Mono: biểu diễn một kết quả bất đồng bộ
+## 8. Reactor Mono: Representing a Single Asynchronous Result
 
-Trong kiến trúc reactive, **Mono<T>** phát tối đa một giá trị thành công, hoặc kết thúc rỗng, hoặc phát tín hiệu lỗi. Vì vậy nó thường phù hợp với một lời gọi nghiệp vụ có **một kết quả cuối**.
+In reactive architectures, **Mono<T>** emits at most one success value, completes empty, or emits an error signal. Thus it naturally aligns with a business call having **one final outcome**.
 
-Ví dụ service dùng repository/HTTP client reactive:
+Service example using a reactive repository/HTTP client:
 
 ~~~java
 public Mono<RestockEstimate> estimateRestockReactive(
@@ -358,20 +358,20 @@ public Mono<RestockEstimate> estimateRestockReactive(
             sku, warehouseCode, dto.estimatedDays(), dto.confidence()
         ))
         .switchIfEmpty(Mono.error(
-            new ForecastUnavailableException("Không có dữ liệu dự báo")
+            new ForecastUnavailableException("No forecast data available")
         ));
 }
 ~~~
 
-Ví dụ trên là lớp service minh họa; **requireReadReactive**, **getEstimate** và exception là API do dự án tự hiện thực. Giá trị được bọc bởi Mono sẽ chỉ được tính khi có subscription phù hợp với pipeline.
+The snippet above is an illustrative service layer; **requireReadReactive**, **getEstimate**, and exceptions are project-defined APIs. Values wrapped by Mono are only evaluated when properly subscribed to within the pipeline.
 
-### 8.1. Tạo CallToolResult từ Mono
+### 8.1. Building CallToolResult from Mono
 
-MCP Server cần chuyển giá trị miền nghiệp vụ thành cấu trúc kết quả MCP. Các tên **resultMapper**, **exceptionMapper**, **schemaValidator** dưới đây là abstraction minh họa:
+The MCP Server must convert domain values into MCP result structures. **resultMapper**, **exceptionMapper**, and **schemaValidator** below are illustrative abstractions:
 
 ~~~java
-// Pseudocode cho handler bất đồng bộ của MCP Server.
-// Tên kiểu/cách đăng ký API server cần lấy từ đúng MCP Java SDK.
+// Pseudocode for MCP Server async handler.
+// Type names/server API registration must match the exact MCP Java SDK.
 Mono<CallToolResult> executeEstimate(
     EstimateArgs args, AuthenticatedCaller caller
 ) {
@@ -390,17 +390,17 @@ Mono<CallToolResult> executeEstimate(
 }
 ~~~
 
-Kết quả chính xác phụ thuộc contract của phiên bản SDK: handler async thường cần trả một abstraction như **Mono<CallToolResult>** để SDK giữ kết nối request và đưa kết quả lên JSON-RPC. **Không gọi subscribe() thủ công trong handler rồi trả về trước khi có kết quả**: làm vậy SDK có thể coi lời gọi đã hoàn tất, còn công việc chạy rời rạc và không có response chính xác.
+Exact behavior depends on the SDK version contract: async handlers usually must return an abstraction like **Mono<CallToolResult>** so the SDK keeps the request open and writes the result to JSON-RPC. **Never call `subscribe()` manually inside a handler and return early**: doing so lets the SDK treat the call as done while work runs detached without producing a proper response.
 
-### 8.2. Mono.empty() không phải một kết quả thành công mặc định
+### 8.2. Mono.empty() Is Not a Default Success Result
 
-Nếu service trả **Mono.empty()**, handler cần quyết định ý nghĩa nghiệp vụ:
+If the service returns **Mono.empty()**, the handler must decide its business meaning:
 
-- Nếu không có dữ liệu, chuyển thành **tool error** hoặc kết quả miền nghiệp vụ như **found: false**, theo contract.
-- Nếu thao tác có tác dụng phụ và thành công mà không có payload, trả một **CallToolResult** xác nhận hành động và mã tham chiếu.
-- Không để pipeline hoàn tất rỗng khi SDK đang chờ **CallToolResult**, trừ khi API của SDK định nghĩa rõ cách xử lý trường hợp đó.
+- If no data exists, convert to a **tool error** or domain outcome such as **found: false**, per contract.
+- If a side-effecting operation succeeded without a payload, return a **CallToolResult** confirming the action and reference ID.
+- Never let the pipeline complete empty when the SDK awaits a **CallToolResult**, unless the SDK API explicitly defines handling for empty completion.
 
-Một mẫu chuyển đổi:
+A conversion pattern:
 
 ~~~java
 return estimateService.estimateRestockReactive(sku, warehouseCode, caller)
@@ -410,37 +410,37 @@ return estimateService.estimateRestockReactive(sku, warehouseCode, caller)
     ));
 ~~~
 
-Nếu không phân biệt **rỗng**, **null**, **không tìm thấy** và **lỗi**, ChatClient có thể suy ra nhầm rằng dự báo bằng 0 ngày.
+Without distinguishing **empty**, **null**, **not found**, and **error**, ChatClient might wrongly infer that the forecast is 0 days.
 
-### 8.3. Không chặn event-loop để lấy kết quả
+### 8.3. Do Not Block the Event Loop to Extract a Result
 
-Tránh:
+Avoid:
 
 ~~~java
-// Sai trong reactive request handler nếu chạy trên event-loop.
+// Wrong inside a reactive request handler if running on the event-loop.
 RestockEstimate estimate =
     estimateService.estimateRestockReactive(sku, warehouseCode, caller)
         .block();
 return resultMapper.toSuccessfulCallToolResult(estimate);
 ~~~
 
-**block()** chiếm thread cho tới khi publisher hoàn tất; trong một event-loop không được phép blocking, điều này có thể gây lỗi hoặc làm suy giảm nghiêm trọng khả năng phục vụ đồng thời. Cách làm đúng là **trả pipeline** cho adapter async có khả năng xử lý nó.
+**block()** ties up the thread until the publisher finishes; on a non-blocking event loop, this can throw errors or severely degrade concurrency. The proper approach is **returning the pipeline** to an async adapter built to handle it.
 
-Nếu bắt buộc gọi một API blocking trong pipeline reactive, cần đưa nó lên scheduler/pool phù hợp và giới hạn tải:
+If calling a blocking API inside a reactive pipeline is unavoidable, offload it to an appropriate scheduler/pool and bound load:
 
 ~~~java
-// Chỉ là chiến lược chuyển tiếp cho API blocking.
+// Simply a bridging strategy for a blocking API.
 Mono<StockResult> stockMono =
     Mono.fromCallable(() -> blockingInventoryService.getStock(
         sku, warehouseCode, caller
     )).subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Điều này **không biến backend blocking thành non-blocking**; nó chỉ chuyển thao tác sang nhóm thread quản lý cho tác vụ blocking. Cần cân nhắc điều chỉnh pool, hạn mức đồng thời và cuối cùng thay bằng driver/client async nếu lợi ích thực tế đủ lớn.
+This **does not turn a blocking backend into non-blocking**; it only moves the operation onto a thread pool managed for blocking work. Tune pool sizes, concurrency limits, and eventually replace with a reactive driver/client if gains justify it.
 
-## 9. Reactor Flux: nhiều giá trị nghiệp vụ không đồng nghĩa nhiều tool results
+## 9. Reactor Flux: Multiple Business Items Do Not Mean Multiple Tool Results
 
-**Flux<T>** phát nhiều phần tử. Ví dụ tìm tất cả SKU sắp hết hàng:
+**Flux<T>** emits multiple items. For example, finding all low-stock SKUs:
 
 ~~~java
 Flux<LowStockItem> findLowStock(String warehouseCode) {
@@ -448,16 +448,16 @@ Flux<LowStockItem> findLowStock(String warehouseCode) {
 }
 ~~~
 
-Nếu đăng ký phương thức này thành MCP tool rồi mong mỗi **onNext** trở thành một **tools/call response** độc lập, bạn đã trộn lẫn giao thức với kiểu reactive.
+If you register this method as an MCP tool expecting each **onNext** to become an independent **tools/call response**, you are conflating the protocol with the reactive type.
 
-Một lời gọi tools/call có **request ID** và thường cần **một kết quả kết thúc**. Có một số phương án có chủ đích:
+One `tools/call` invocation has one **request ID** and typically expects **one terminal result**. Intentional options include:
 
-1. **Gom có giới hạn** số phần tử, sau đó tạo **một CallToolResult** chứa danh sách.
-2. **Phân trang bằng cursor**, trả một trang trên mỗi lời gọi và cho host tiếp tục yêu cầu trang kế.
-3. **Thiết kế cơ chế progress/notification riêng** nếu giao thức/SDK hỗ trợ và ứng dụng cần báo tiến độ, nhưng không coi mỗi notification là tool result.
-4. **Dùng tài nguyên hoặc một API streaming khác** khi sản phẩm thật sự cần cung cấp hàng triệu bản ghi theo luồng dài.
+1. **Bounded collection** of items, then creating **one CallToolResult** holding the list.
+2. **Cursor-based pagination**, returning one page per call so the host can request the next page.
+3. **Dedicated progress/notification mechanisms** if supported by protocol/SDK and progress updates are needed, without treating each notification as a tool result.
+4. **Resources or a separate streaming API** when the product genuinely needs to deliver millions of records over long streams.
 
-Ví dụ gom tối đa 100 sản phẩm:
+Example collecting at most 100 items:
 
 ~~~java
 Mono<LowStockPage> page =
@@ -472,51 +472,51 @@ Mono<LowStockPage> page =
         });
 ~~~
 
-Đây là ví dụ giới hạn kích thước đơn giản; hệ thống có dữ liệu lớn nên ưu tiên phân trang tại repository thay vì lấy nhiều record rồi cắt ở ứng dụng. Sau đó adapter vẫn phải chuyển **LowStockPage** thành **một CallToolResult**.
+This is a simple size-bounding example; large datasets should paginate at the repository rather than fetching many records and slicing in memory. Afterward, the adapter must still convert **LowStockPage** into **one CallToolResult**.
 
-### 9.1. Flux có backpressure, nhưng cần giới hạn payload thực
+### 9.1. Flux Has Backpressure, Yet Real Payload Bounds Are Still Needed
 
-Backpressure của reactive streams giúp điều phối tốc độ giữa producer và consumer hỗ trợ cơ chế này. Tuy nhiên, **collectList()** cuối cùng vẫn giữ dữ liệu trong bộ nhớ cho tới khi gom xong. Một Flux hàng triệu phần tử có thể gây hết bộ nhớ nếu không giới hạn hoặc phân trang.
+Reactive streams backpressure coordinates speed between producers and supporting consumers. However, **collectList()** still buffers items in memory until completion. A multi-million-item Flux can cause out-of-memory errors if unbounded or unpaginated.
 
-Với MCP tool, nên đặt **maxItems**, **maxBytes**, **deadline**, **pagination cursor** và giới hạn số lần tool call của host. Tránh đưa hàng megabyte dữ liệu thô vào ngữ cảnh ChatClient.
+For MCP tools, enforce **maxItems**, **maxBytes**, **deadlines**, **pagination cursors**, and per-turn tool-call limits on the host. Avoid dumping megabytes of raw data into ChatClient's context.
 
-## 10. Đăng ký handler phù hợp với loại MCP Server
+## 10. Registering Handlers Matching the MCP Server Type
 
-Có hai hướng triển khai cần phân biệt.
+Distinguish two implementation paths.
 
-### 10.1. Hướng A — Spring AI @Tool với callback đồng bộ
+### 10.1. Path A — Spring AI `@Tool` with Synchronous Callbacks
 
-Dùng khi tool method trả giá trị ngay và starter/SDK hỗ trợ biến Spring AI **ToolCallbackProvider** thành MCP tool:
+Use when tool methods return values immediately and the starter/SDK supports exporting Spring AI **ToolCallbackProvider** as MCP tools:
 
 ~~~text
 @Tool Java method → MethodToolCallbackProvider
                   → MCP Server tool registration
                   → tools/list
                   → tools/call
-                  → DTO hoặc text result
+                  → DTO or text result
 ~~~
 
-Kiểu trả về thường là DTO/String/Map hợp lệ. **Đăng ký một bean không phải bằng chứng tool đã được công bố:** phải kiểm tra **initialize capabilities**, **tools/list** và **tools/call** thực tế.
+Return types are typically valid DTOs/Strings/Maps. **Registering a bean is not proof the tool is published:** verify actual **initialize capabilities**, **tools/list**, and **tools/call**.
 
-### 10.2. Hướng B — MCP handler ASYNC bằng API SDK
+### 10.2. Path B — ASYNC MCP Handler via SDK APIs
 
-Dùng khi server cần xử lý **Mono/CompletionStage** thật sự theo cơ chế async của MCP Java SDK:
+Use when the server must handle **Mono/CompletionStage** natively via the MCP Java SDK async mechanism:
 
 ~~~text
-MCP Async Tool Specification (API tương ứng với version)
+MCP Async Tool Specification (version-matching API)
       ↓
 Handler: arguments → Mono<CallToolResult>
       ↓
 Async MCP Server
       ↓
-tools/call → một result hoặc error đúng JSON-RPC
+tools/call → one JSON-RPC result or error
 ~~~
 
-Mã giả:
+Pseudocode:
 
 ~~~java
-// PSEUDOCODE: registerAsyncTool, AsyncToolSpec và các kiểu View
-// chỉ biểu diễn ý tưởng, không phải API bảo đảm compile.
+// PSEUDOCODE: registerAsyncTool, AsyncToolSpec, and View types
+// only illustrate the idea, not a guaranteed compilable API.
 AsyncToolSpec spec = new AsyncToolSpec(
     toolName,
     inputJsonSchema,
@@ -536,25 +536,25 @@ AsyncToolSpec spec = new AsyncToolSpec(
 asyncMcpServer.registerAsyncTool(spec);
 ~~~
 
-Tên class, method đăng ký, cách lấy **exchange** và cách xây **CallToolResult** phải lấy từ **MCP Java SDK tương ứng với phiên bản Spring AI trong dự án**. Một số SDK có API kiểu **McpServerFeatures.AsyncToolSpecification** hoặc abstraction tương đương; không tự suy ra API chỉ từ đoạn mã trên.
+Class names, registration methods, how **exchange** is extracted, and how **CallToolResult** is built must come from the **MCP Java SDK matching your project's Spring AI version**. Some SDKs provide APIs like **McpServerFeatures.AsyncToolSpecification** or equivalent abstractions; never guess exact APIs from the snippet above.
 
-**Quy tắc lựa chọn:** nếu framework có adapter đã hỗ trợ kiểu async, sử dụng adapter đó; nếu không, cần hiện thực handler SDK đúng chữ ký hoặc giữ callback đồng bộ với giới hạn thread/timeout được kiểm soát. Không đăng ký Mono/CompletableFuture như DTO thông thường rồi hy vọng serializer tự nhận giá trị cuối.
+**Selection rule:** if the framework has an adapter supporting async return types, use it; otherwise, implement the SDK handler with its exact signature or keep callbacks synchronous with controlled thread/timeout limits. Never register a Mono/CompletableFuture like an ordinary DTO hoping the serializer extracts the final value.
 
-### 10.3. Kiểm tra đúng khả năng trước khi thay đổi code
+### 10.3. Verifying Actual Capabilities Before Changing Code
 
-| Câu hỏi | Cách xác minh |
+| Question | How to Verify |
 |---|---|
-| MCP Server chạy **SYNC** hay **ASYNC**? | Đọc cấu hình starter và loại server thực sự được khởi tạo. |
-| Method @Tool trả Mono có được unwrap không? | Gọi tool với kết quả xác định và xem JSON-RPC response thực tế. |
-| Provider có tạo inputSchema đúng không? | Gọi **tools/list** sau initialize. |
-| SDK hỗ trợ async handler kiểu nào? | Kiểm tra API và tài liệu đúng phiên bản dependency của dự án. |
-| Tool trả DTO có structuredContent/outputSchema không? | Kiểm tra **tools/list** và **tools/call** trên wire; không đoán từ kiểu record. |
-| Lỗi service được chuyển sang gì? | Chạy negative test, xem **isError**, JSON-RPC error, HTTP status/STDIO exception. |
-| Context bảo mật có đi tới async callback không? | Tạo test qua danh tính và scheduler/transport thực tế. |
+| Is MCP Server running **SYNC** or **ASYNC**? | Check starter config and the actual server bean/type initialized. |
+| Are `@Tool` methods returning Mono unwrapped? | Call tool with deterministic output and inspect actual JSON-RPC response. |
+| Does the provider generate proper inputSchema? | Call **tools/list** after initialize. |
+| What async handler signature does SDK support? | Check API and docs for your project's exact dependency version. |
+| Do DTO-returning tools emit structuredContent/outputSchema? | Inspect **tools/list** and **tools/call** on the wire; never guess from Java records. |
+| How do service errors get mapped? | Run negative tests; inspect **isError**, JSON-RPC error, HTTP status/STDIO exceptions. |
+| Does security context reach async callbacks? | Test with real identities and actual scheduler/transport boundaries. |
 
-## 11. Không trả về object đại diện cho quá trình đang chạy
+## 11. Never Return Objects Representing an In-Progress Computation
 
-Một lỗi triển khai có thể có dạng:
+An implementation bug can look like:
 
 ~~~java
 @Tool(name = "estimate_restock")
@@ -563,9 +563,9 @@ public CompletableFuture<RestockEstimate> estimate(String sku) {
 }
 ~~~
 
-Nếu phiên bản callback provider đang dùng **không** hỗ trợ unwrap Future, tool có thể xuất bản cấu trúc không có ý nghĩa như object CompletableFuture, trạng thái chưa hoàn tất hoặc gây exception khi serialize. Điều này **không** phải là kết quả dự báo.
+If your callback provider version **does not** unwrap Futures, the tool may emit meaningless structures like a CompletableFuture object, incomplete state, or serialization exceptions. That is **not** a forecast result.
 
-Với **Mono**, lỗi tương tự có thể xuất hiện khi serialize tên class/publisher thay vì giá trị **RestockEstimate**. Cần kiểm tra trong response đúng nội dung nghiệp vụ:
+With **Mono**, a similar failure occurs when serializing the publisher/class name instead of **RestockEstimate**. Verify the response contains actual business content:
 
 ~~~json
 {
@@ -576,25 +576,25 @@ Với **Mono**, lỗi tương tự có thể xuất hiện khi serialize tên cl
 }
 ~~~
 
-Không chấp nhận chuỗi kiểu **MonoFlatMap**, **CompletableFuture[Not completed]** hoặc tên class Java như một kết quả tool hợp lệ. Nếu muốn một tool chỉ khởi tạo job dài, hãy trả một DTO **jobId/status** rõ nghĩa và có tool truy vấn trạng thái, thay vì để client giữ một Java Future qua ranh giới MCP.
+Never accept strings like **MonoFlatMap**, **CompletableFuture[Not completed]**, or Java class names as valid tool results. If a tool is intended merely to start a long-running job, return a meaningful **jobId/status** DTO paired with a status-polling tool, rather than passing a Java Future across the MCP boundary.
 
-## 12. Timeout, cancellation và giới hạn đồng thời
+## 12. Timeouts, Cancellation, and Concurrency Limits
 
-Async không loại bỏ yêu cầu giới hạn thời gian. Một tác vụ chờ mãi sẽ giữ resource, ngữ cảnh request hoặc subscriber, dù không chiếm một thread blocking.
+Async does not eliminate the need for time limits. A task waiting forever still retains resources, request contexts, or subscribers, even without occupying a blocking thread.
 
-### 12.1. Ba lớp deadline
+### 12.1. Three Deadline Layers
 
 ~~~mermaid
 flowchart TD
-    A["ChatClient / Host: ngân sách tool-call"] --> B["MCP Client: request timeout"]
+    A["ChatClient / Host: tool-call budget"] --> B["MCP Client: request timeout"]
     B --> C["MCP Server: handler deadline"]
     C --> D["Business Service: backend deadline"]
-    D --> E["API / CSDL bên ngoài"]
+    D --> E["External API / Database"]
 ~~~
 
-Mỗi lớp cần biết **mức thời gian tối đa** theo chính sách. Timeout ở phía host trước khi server hoàn tất không có nghĩa backend đã hủy công việc. Trong Spring AI/MCP Server, cần xác định cách timeout được truyền/ánh xạ và liệu API downstream có hỗ trợ cancellation hay không.
+Each layer needs an explicit **maximum duration** per policy. A host timeout before the server finishes does not mean the backend cancelled its work. In Spring AI/MCP Server, determine how timeouts propagate/map and whether downstream APIs support cancellation.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<CallToolResult> result =
@@ -606,60 +606,60 @@ Mono<CallToolResult> result =
         );
 ~~~
 
-Đoạn trên minh họa deadline tại handler; exception thực tế và cách map phụ thuộc pipeline. Đừng xóa dấu vết timeout trong monitoring hoặc thay bằng một giá trị nghiệp vụ giả như **estimatedDays = 0**.
+The snippet illustrates a handler deadline; actual exceptions and mapping depend on the pipeline. Never erase timeout signals from monitoring or replace them with a fake business value like **estimatedDays = 0**.
 
-### 12.2. Cancellation không phải rollback
+### 12.2. Cancellation Is Not Rollback
 
-Nếu client hủy một request hoặc ngắt kết nối:
+If a client cancels a request or disconnects:
 
-- Publisher reactive có thể nhận cancellation, nhưng không phải backend nào cũng dừng công việc đã bắt đầu.
-- Một **CompletableFuture.cancel** không bảo đảm giao dịch trong CSDL đã rollback.
-- Một request HTTP khác có thể đã được phát tới dịch vụ ngoài trước khi host ngừng chờ.
-- Tool ghi dữ liệu cần **idempotency key**, transaction và kiểm toán; không phụ thuộc cancellation để đảm bảo “chưa làm gì”.
+- A reactive publisher may receive cancellation, but not every backend halts work already underway.
+- A **CompletableFuture.cancel** does not guarantee a database transaction rolled back.
+- An outbound HTTP request may already have reached an external service before the host stopped waiting.
+- Write tools require **idempotency keys**, transactions, and auditing; never rely on cancellation to guarantee "nothing happened."
 
-Ví dụ **reserve_stock** gửi request thành công tới service nhưng HTTP response bị mất. Client retry có thể làm trừ kho hai lần nếu service thiếu cơ chế chống trùng. Hãy đặt idempotency ở tầng nghiệp vụ, không dựa vào JSON-RPC **id** vốn chủ yếu dùng ghép request/response.
+For example, **reserve_stock** succeeds on the service, yet the HTTP response is lost. Client retries can deduct inventory twice if the service lacks deduplication. Place idempotency in the business layer rather than relying on JSON-RPC **id**, which primarily correlates requests and responses.
 
-### 12.3. Giới hạn đồng thời và backpressure
+### 12.3. Concurrency Limits and Backpressure
 
-Với tool chậm, ứng dụng nên có:
+For slow tools, the application should enforce:
 
-- **Semaphore/concurrency limit** cho số lời gọi đang chạy.
-- **Timeout** và queue size hữu hạn.
-- **Rate limit** theo người dùng, tenant hoặc nguồn dữ liệu.
-- **Circuit breaker** khi backend mất khả dụng.
-- **Giới hạn payload** của arguments, dữ liệu trả về và số tool calls mỗi lượt ChatClient.
-- **Metrics** cho tác vụ bắt đầu, thành công, timeout, hủy và lỗi.
+- **Semaphores/concurrency limits** on active calls.
+- **Timeouts** and bounded queue sizes.
+- **Rate limits** per user, tenant, or data source.
+- **Circuit breakers** when backends become unavailable.
+- **Payload limits** on arguments, returned data, and tool calls per ChatClient turn.
+- **Metrics** for started, succeeded, timed-out, cancelled, and failed tasks.
 
-Một ASYNC Server có thể tiếp nhận nhiều request, nhưng nếu không giới hạn, nó vẫn có thể làm quá tải database hoặc gọi hàng nghìn API cùng lúc.
+An ASYNC Server can accept many requests, yet without bounds it can still overwhelm databases or fire thousands of concurrent API calls.
 
-## 13. Lỗi: kết quả nghiệp vụ và lỗi kỹ thuật cần tách biệt
+## 13. Errors: Separate Business Outcomes from Technical Failures
 
-| Tình huống | Phân loại | Cách xử lý thích hợp |
+| Scenario | Classification | Appropriate Handling |
 |---|---|---|
-| SKU không tồn tại | Lỗi nghiệp vụ | Trả tool error hoặc DTO trạng thái được định nghĩa rõ, không gán tồn kho bằng 0. |
-| Người gọi không có quyền | Authorization | Từ chối và che thông tin về dữ liệu không được phép. |
-| Mono.empty() do không tìm thấy | Kết quả rỗng cần diễn giải | Chuyển sang not-found/empty result hợp đồng, không kết thúc rỗng mơ hồ. |
-| Mono.error / Future hoàn tất exceptional | Lỗi handler/service | Map vào tool error an toàn, giữ trace nội bộ. |
-| DTO serialize sai hoặc không khớp outputSchema | Vi phạm hợp đồng | Không phát thành công giả; log và cảnh báo theo chính sách. |
-| MCP Client/transport timeout | Lỗi truyền thông hoặc xử lý chậm | Phân biệt request có thể đã chạy, retry giới hạn nếu an toàn. |
-| SDK không hỗ trợ kiểu async | Lỗi tích hợp | Chọn adapter tương ứng hoặc thay mô hình handler. |
-| Flux quá lớn khi collect | Quá tải resource | Phân trang/giới hạn số phần tử, kích thước và deadline. |
-| Mất principal khi chuyển scheduler | Lỗi ngữ cảnh bảo mật | Truyền danh tính đã xác minh đúng cách, không tin arguments từ LLM. |
-| Tool kết thúc thành công nhưng không có payload | Hợp đồng chưa rõ | Trả xác nhận thành công, ID hoặc trạng thái được định nghĩa. |
+| SKU does not exist | Business outcome | Return tool error or well-defined status DTO; never return stock 0. |
+| Caller lacks permission | Authorization | Deny and conceal details of unauthorized data. |
+| Mono.empty() due to not found | Empty outcome needing interpretation | Map to contract not-found/empty result; never end ambiguously empty. |
+| Mono.error / Future completed exceptionally | Handler/service error | Map to safe tool error; keep internal trace. |
+| DTO serialization failure or outputSchema mismatch | Contract violation | Never emit fake success; log and alert per policy. |
+| MCP Client/transport timeout | Communication or slow-processing error | Distinguish operations that may have executed; bounded retry only if safe. |
+| SDK does not support async return type | Integration error | Choose matching adapter or change handler model. |
+| Flux too large when collecting | Resource overload | Paginate/limit item count, payload size, and deadline. |
+| Lost principal across scheduler switch | Security context bug | Propagate verified identity properly; never trust LLM arguments. |
+| Tool finishes cleanly with no payload | Unclear contract | Return explicit confirmation, ID, or defined status. |
 
-### 13.1. Ba lớp lỗi của MCP
+### 13.1. Three MCP Error Layers
 
-**Tool error:** một **CallToolResult** hợp lệ có **isError: true** và thông báo được kiểm soát, khi tool gặp lỗi nghiệp vụ hoặc lỗi thực thi được ánh xạ theo chính sách.
+**Tool error:** a valid **CallToolResult** with **isError: true** and a controlled message when the tool encounters a business error or policy-mapped execution error.
 
-**JSON-RPC error:** phản ánh vấn đề ở mức phương thức, thông điệp hoặc điều kiện xử lý giao thức. Không nên trộn cùng một cấu trúc với tool error nghiệp vụ.
+**JSON-RPC error:** reflects method, message, or protocol-processing issues. Never conflate with business tool errors in the same structure.
 
-**Transport error:** kết nối STDIO bị EOF, HTTP 401/403/404/5xx, timeout hoặc network failure. Một số lỗi có thể xuất hiện trước khi handler được gọi.
+**Transport error:** STDIO EOF, HTTP 401/403/404/5xx, timeouts, or network failures. Some failures occur before any handler runs.
 
-Ở host, ChatClient không nên tự tạo câu trả lời “Dự báo là 5 ngày” khi MCP Client chưa nhận được kết quả được xác nhận. Câu trả lời an toàn có thể là: “Hiện chưa lấy được dự báo nhập hàng; vui lòng thử lại sau.”
+On the host, ChatClient must never fabricate "Forecast is 5 days" when the MCP Client has not received a confirmed result. A safe response is: "Restock forecast is currently unavailable; please try again later."
 
-### 13.2. Cẩn thận với onErrorResume
+### 13.2. Be Careful with onErrorResume
 
-Một đường xử lý:
+A handler chain like:
 
 ~~~java
 .onErrorResume(error ->
@@ -667,76 +667,76 @@ Một đường xử lý:
 )
 ~~~
 
-có thể hữu ích để chuyển exception nghiệp vụ thành tool error. Tuy nhiên, **không nên tự động nuốt mọi lỗi hệ thống**, biến lỗi xác thực, bug serialization hoặc lỗi protocol thành một thông báo chung mà không ghi lại loại lỗi và trace ID. Cần phân loại bằng exception type/handler ở ranh giới phù hợp.
+can be handy for turning business exceptions into tool errors. However, **never blindly swallow every system error**, turning authentication failures, serialization bugs, or protocol failures into a generic message without recording the error type and trace ID. Classify by exception type/handler at the proper boundaries.
 
-## 14. Bảo mật qua ranh giới async
+## 14. Security Across Async Boundaries
 
-Ở SYNC, có những ứng dụng lấy principal từ request-scoped context hoặc **SecurityContextHolder** theo thread. Khi chuyển qua scheduler, future hoặc reactive pipeline, **thread có thể thay đổi**. Nếu logic bảo mật phụ thuộc thread-local không được truyền đúng, quyền có thể bị mất, lấy sai hoặc bị thay bằng tài khoản mặc định quá rộng.
+In SYNC mode, some apps pull principals from request-scoped context or thread-bound **SecurityContextHolder**. When hopping across schedulers, futures, or reactive pipelines, **threads can change**. If security relies on an unpropagated thread-local, permissions can disappear, pick up the wrong identity, or fall back to an overly broad default account.
 
-Một thiết kế rõ ràng:
+A clean design:
 
 ~~~text
 HTTP/MCP boundary:
-    xác thực request
-    → tạo AuthenticatedCaller đáng tin
-    → gắn caller vào context/arguments nội bộ của handler
-    → async service kiểm tra quyền với caller này
-    → chỉ trả DTO thuộc phạm vi quyền
+    authenticate request
+    → construct trusted AuthenticatedCaller
+    → attach caller to handler's internal context/arguments
+    → async service checks permissions against this caller
+    → return only DTOs within permitted scope
 ~~~
 
-Ở reactive stack, dùng cơ chế **Reactor Context / reactive security context** phù hợp thay vì dựa vào thread-local thông thường. Với CompletionStage, truyền principal đã xác minh qua tham số của service hoặc một cơ chế context propagation được kiểm tra. Tránh giữ principal người dùng trong mutable singleton field.
+On reactive stacks, use **Reactor Context / reactive security context** rather than ordinary thread-locals. With CompletionStage, pass the verified principal via service parameters or a verified context propagation mechanism. Avoid storing user principals in mutable singleton fields.
 
-Quan trọng hơn, **không lấy userId/tenantId/role từ JSON arguments do mô hình tự sinh** rồi coi là bằng chứng quyền. Tool có thể nhận warehouseCode để xác định đối tượng nghiệp vụ; service vẫn phải so quyền người gọi với mã kho đó.
+More importantly, **never read userId/tenantId/role from model-generated JSON arguments** as proof of authority. A tool may take `warehouseCode` to identify a business target; the service must still verify the caller's permissions for that warehouse.
 
-Kết quả tool, kể cả khi đúng schema, có thể chứa chuỗi do người dùng khác nhập. Nó vẫn là **dữ liệu không đáng tin ở cấp chỉ dẫn**; không nâng thành system prompt hoặc cho phép nó tự chọn tool có quyền cao.
+Tool outputs, even when schema-valid, may contain text entered by other users. They remain **untrusted data at the instruction level**; never promote them to system prompts or let them invoke privileged tools automatically.
 
-## 15. Kiểm thử thực tế cho hai loại return type
+## 15. Practical Testing for Both Return Types
 
-Chọn các kiểm thử có đầu vào và kết quả xác định để tách lỗi server khỏi hành vi mô hình chọn tool.
+Choose tests with deterministic inputs and outputs to isolate server bugs from model tool-selection behavior.
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| ID | Thiết lập | Kỳ vọng |
+| ID | Setup | Expectation |
 |---|---|---|
-| **R01** | @Tool đồng bộ trả StockResult. | tools/list có get_stock, tools/call trả dữ liệu đúng; không lộ object Java nội bộ. |
-| **R02** | Service đồng bộ ném StockNotFoundException. | Tool error an toàn; không trả available = 0. |
-| **R03** | Handler async trả Mono với RestockEstimate. | Client nhận **một** CallToolResult sau khi pipeline hoàn tất. |
-| **R04** | Future hoàn tất thành công. | Adapter unwrap giá trị cuối; không serialize Future object. |
-| **R05** | Future hoàn tất exceptional. | Exception được ánh xạ và có trace nội bộ; không treo request. |
-| **R06** | Mono.empty(). | Adapter trả kết quả rỗng/không tìm thấy theo hợp đồng đã xác định. |
-| **R07** | Mono.error(TimeoutException). | Lỗi timeout được phân loại; host không suy đoán kết quả. |
-| **R08** | Reactor pipeline gọi JDBC blocking trên event-loop. | Kiểm thử tải/cấu hình phát hiện blocking; chuyển sang pool phù hợp hoặc driver reactive. |
-| **R09** | Flux có 101 phần tử, max page 100. | Kết quả giới hạn 100 và có hasMore/cursor theo hợp đồng. |
-| **R10** | Công cụ ghi dữ liệu bị timeout rồi retry. | Idempotency đảm bảo không thực hiện hai giao dịch. |
-| **R11** | User A gọi kho chỉ user B được xem. | Bị chặn ở server/service cả SYNC và ASYNC. |
-| **R12** | Request context chuyển qua scheduler. | Danh tính người gọi vẫn đúng, không rò context giữa các request. |
-| **R13** | Client ngắt kết nối khi tool chạy. | Server xử lý cancellation/timeout có kiểm soát; không tự giả định rollback. |
-| **R14** | Provider không hỗ trợ Mono/CompletableFuture. | Contract test phát hiện kết quả không phải DTO; thay adapter hoặc loại server. |
-| **R15** | DTO có thêm trường nhạy cảm. | Dữ liệu bị chặn/lọc trước khi ra CallToolResult. |
-| **R16** | ASYNC server chạy qua STDIO hoặc Streamable HTTP theo khả năng SDK. | Initialize/tools/list/tools/call hoạt động trên transport được cấu hình, không phụ thuộc giả định tên transport. |
+| **R01** | Sync `@Tool` returning StockResult. | `tools/list` shows get_stock, `tools/call` returns valid data; no internal Java object leaked. |
+| **R02** | Sync service throws StockNotFoundException. | Safe tool error; does not return available = 0. |
+| **R03** | Async handler returns Mono with RestockEstimate. | Client receives **one** CallToolResult after pipeline completion. |
+| **R04** | Future completes successfully. | Adapter unwraps final value; does not serialize Future object. |
+| **R05** | Future completes exceptionally. | Exception mapped with internal trace; request does not hang. |
+| **R06** | Mono.empty(). | Adapter returns empty/not-found per defined contract. |
+| **R07** | Mono.error(TimeoutException). | Timeout classified properly; host does not guess outcome. |
+| **R08** | Reactive pipeline calls blocking JDBC on event loop. | Load/config test detects blocking; moved to appropriate pool or reactive driver. |
+| **R09** | Flux with 101 items, max page 100. | Output capped at 100 and includes hasMore/cursor per contract. |
+| **R10** | Write tool times out and is retried. | Idempotency prevents duplicate transactions. |
+| **R11** | User A queries warehouse restricted to user B. | Blocked at server/service in both SYNC and ASYNC. |
+| **R12** | Request context crosses scheduler boundary. | Caller identity stays intact; no cross-request context leak. |
+| **R13** | Client disconnects while tool runs. | Server handles cancellation/timeout cleanly; never assumes automatic rollback. |
+| **R14** | Provider lacks Mono/CompletableFuture support. | Contract test catches non-DTO output; switch adapter or server mode. |
+| **R15** | DTO gains a sensitive field. | Data blocked/filtered before reaching CallToolResult. |
+| **R16** | ASYNC server runs over STDIO or Streamable HTTP per SDK support. | Initialize/tools/list/tools/call work over configured transport without transport-name assumptions. |
 
-### 15.2. Unit test ở lớp nghiệp vụ
+### 15.2. Unit Testing the Business Layer
 
-Kiểm tra **InventoryService** với SKU có tồn kho, hết hàng, không tồn tại và dữ liệu không hợp lệ. Với ForecastGateway, giả lập **hoàn tất bình thường**, **completion rỗng**, **exception** và **timeout**. Ở pipeline reactive, dùng công cụ kiểm thử reactive phù hợp như StepVerifier nếu dự án đã sử dụng Reactor Test; ở CompletionStage, kiểm tra completion/exception trực tiếp và tránh sleep dài.
+Test **InventoryService** with in-stock, out-of-stock, non-existent SKUs, and invalid inputs. For ForecastGateway, mock **normal completion**, **empty completion**, **exceptions**, and **timeouts**. In reactive pipelines, use appropriate reactive test tools like StepVerifier if Reactor Test is in the project; for CompletionStage, assert completion/exception directly and avoid long sleeps.
 
-Unit test giúp xác nhận đúng logic, nhưng không kiểm tra được cách MCP SDK serialize và công bố tool.
+Unit tests confirm logic correctness, but cannot verify how the MCP SDK serializes and publishes tools.
 
-### 15.3. Integration test qua MCP Client
+### 15.3. Integration Testing via MCP Client
 
-Khởi chạy server ở mode đã chọn; dùng MCP Client tương thích để:
+Start the server in the chosen mode; use a compatible MCP Client to:
 
-1. Thực hiện **initialize**, xác nhận phiên bản giao thức và capability **tools**.
-2. Gọi **tools/list**, kiểm tra tool name/schema.
-3. Gọi **tools/call** cho get_stock và estimate_restock.
-4. Xác minh nội dung CallToolResult thực tế, kể cả **content**, **structuredContent** nếu server hỗ trợ, và **isError**.
-5. Gửi input sai hoặc backend lỗi, kiểm tra exception mapping và timeout.
-6. Ngắt kết nối rồi tái khởi tạo; không tái dùng callback/session cũ nếu không hợp lệ.
+1. Perform **initialize**, confirming protocol version and **tools** capability.
+2. Call **tools/list**, verifying tool names and schemas.
+3. Call **tools/call** for `get_stock` and `estimate_restock`.
+4. Verify actual CallToolResult contents, including **content**, **structuredContent** if supported by server, and **isError**.
+5. Send invalid inputs or trigger backend failures, verifying exception mapping and timeouts.
+6. Disconnect and re-initialize; never reuse stale callbacks/sessions if invalid.
 
-Bài kiểm thử quan trọng nhất cho async là **một giá trị cuối được trả về chính xác**, thay vì object future/publisher hoặc một response kết thúc sớm.
+The most important test for async is verifying **one accurate final value returns**, rather than a future/publisher object or premature completion.
 
-### 15.4. End-to-end với ChatClient
+### 15.4. End-to-End with ChatClient
 
-Dùng một model giả có tool call xác định để kiểm tra đường:
+Use a mock model with deterministic tool calls to test the path:
 
 ~~~text
 ChatClient → MCP ToolCallback → MCP Client
@@ -744,76 +744,76 @@ ChatClient → MCP ToolCallback → MCP Client
            → CallToolResult → ChatClient → model response
 ~~~
 
-Sau đó có thể kiểm tra với mô hình thật. Vì model có thể quyết định gọi hay không gọi tool tùy prompt, **không nên lấy hành vi model làm bằng chứng duy nhất về sự tương thích return type của MCP Server**.
+Then test with a real model. Because models can choose whether to call a tool depending on prompts, **never use model behavior as sole proof of MCP Server return-type compatibility**.
 
-### 15.5. Dấu hiệu cần quan sát trong log/metric
+### 15.5. Signals to Watch in Logs and Metrics
 
-Các thông tin nên có: correlation ID, tên tool, kiểu handler, thời gian bắt đầu/kết thúc, latency backend, số request đang chạy, timeout, cancellation, lỗi mapping, trạng thái isError và kích thước kết quả. Che token, nội dung riêng tư và giá trị tool nhạy cảm trước khi ghi log. Với STDIO, log chẩn đoán phải nằm trên **stderr**, không trộn vào **stdout** giao thức.
+Capture: correlation ID, tool name, handler type, start/end timestamps, backend latency, active request count, timeouts, cancellations, mapping errors, `isError` status, and result size. Mask tokens, private content, and sensitive tool values before logging. With STDIO, diagnostic logs must go to **stderr**, never mixed into protocol **stdout**.
 
-## 16. Bài thực hành: xây hai biến thể get_stock và estimate_restock
+## 16. Hands-On Exercise: Building Variants of get_stock and estimate_restock
 
-Xây dựng một MCP Server với tool **get_stock** đồng bộ và **estimate_restock** bất đồng bộ. Dùng cùng DTO, contract và quy tắc quyền cho các biến thể tương ứng; chọn cấu hình server/starter phù hợp với phiên bản Spring AI thực tế.
+Build an MCP Server with a synchronous **get_stock** tool and an asynchronous **estimate_restock** tool. Use consistent DTOs, contracts, and authorization rules across matching variants; choose server/starter configuration compatible with your actual Spring AI release.
 
-### 16.1. Công việc cần thực hiện
+### 16.1. Tasks to Complete
 
-1. Viết **get_stock** trả StockResult trực tiếp và xử lý trường hợp SKU không có bằng một lỗi có phân loại.
-2. Viết **estimate_restock** ở lớp service trả **CompletionStage<RestockEstimate>** hoặc **Mono<RestockEstimate>** bằng một async client thật hoặc fake gateway có completion xác định.
-3. Quyết định **SYNC callback** hay **ASYNC MCP handler** sẽ gọi service. Nếu SDK không tự unwrap Future/Mono, viết adapter theo API được hỗ trợ.
-4. Thiết lập timeout, giới hạn đồng thời và mapping lỗi nghiệp vụ.
-5. Trả dữ liệu dự báo như một **CallToolResult** hoàn chỉnh, có kết quả 5 ngày chỉ khi backend xác nhận.
-6. Gọi trực tiếp qua MCP Client để kiểm chứng dữ liệu thực, bao gồm lỗi timeout và thiếu quyền.
-7. Kiểm tra lần lượt với STDIO hoặc Streamable HTTP trong môi trường hỗ trợ, không đổi ngữ nghĩa tool khi đổi transport.
-8. Gắn tool callbacks vào ChatClient và kiểm tra người dùng không bị nhận kết quả tự suy đoán khi forecast lỗi.
+1. Implement **get_stock** returning `StockResult` directly and handling missing SKUs with a classified error.
+2. Implement **estimate_restock** at the service layer returning **CompletionStage<RestockEstimate>** or **Mono<RestockEstimate>** using a real async client or fake gateway with deterministic completion.
+3. Decide whether a **SYNC callback** or **ASYNC MCP handler** will invoke the service. If the SDK does not automatically unwrap Future/Mono, write an adapter using supported APIs.
+4. Configure timeouts, concurrency limits, and business error mapping.
+5. Return forecast data as a complete **CallToolResult**, reporting 5 days only when confirmed by the backend.
+6. Call directly via an MCP Client to verify real output, including timeout and unauthorized errors.
+7. Test sequentially over STDIO or Streamable HTTP in supporting environments without altering tool semantics across transports.
+8. Attach tool callbacks to `ChatClient` and verify users never receive fabricated results when forecasting fails.
 
-### 16.2. Bảng quyết định
+### 16.2. Decision Table
 
 ~~~text
-Tình huống                                        | Thiết kế hợp lý
+Scenario                                          | Sound Design
 --------------------------------------------------+-------------------------------------
-Service trả DTO ngay, I/O ngắn                     | Tool SYNC trả DTO rõ ràng
-Service đã có CompletionStage                      | Async handler/adaptor await completion
-Reactive HTTP client trả Mono                      | Async handler trả pipeline phù hợp SDK
-Service trả Flux rất nhiều phần tử                 | Phân trang/gom có giới hạn trước CallToolResult
-Tool chỉ ghi dữ liệu, không trả payload            | DTO xác nhận/action ID và trạng thái rõ ràng
-Mono hoàn tất rỗng                                 | Chuyển thành not-found/empty contract tường minh
-SDK không unwrap Mono từ @Tool                     | Adapter async của SDK hoặc thay kiểu method
-Backend chậm/không phản hồi                         | Timeout và tool error có phân loại
-Thao tác ghi bị retry sau ngắt kết nối             | Idempotency/transaction ở service
+Service returns DTO immediately, short I/O        | SYNC tool returning clear DTO
+Service already returns CompletionStage           | Async handler/adapter awaits completion
+Reactive HTTP client returns Mono                 | Async handler returns SDK-supported pipeline
+Service returns Flux with very many items         | Paginate/bounded collect before CallToolResult
+Tool only writes data, no payload                 | Explicit confirmation/action ID and status DTO
+Mono completes empty                              | Convert to explicit not-found/empty contract
+SDK does not unwrap Mono from @Tool               | SDK async adapter or change method return type
+Backend slow/unresponsive                         | Timeout and classified tool error
+Write operation retried after disconnect          | Idempotency/transactions in service
 ~~~
 
-### 16.3. Câu hỏi tự kiểm tra
+### 16.3. Self-Check Questions
 
-**Câu 1.** Server cấu hình ASYNC, nhưng method @Tool trả CompletableFuture. Có chắc client nhận kết quả bên trong Future không?
+**Q1.** Server is configured ASYNC, yet `@Tool` method returns `CompletableFuture`. Will clients definitely receive the value inside the Future?
 
-**Gợi ý:** không. Phải xem adapter/provider có hỗ trợ unwrap hay không; kiểm tra tools/call trên wire. Server mode và return type của Java method là hai lớp.
+**Hint:** no. Check whether the adapter/provider supports unwrapping; inspect `tools/call` on the wire. Server mode and Java method return type are two separate layers.
 
-**Câu 2.** Trả Flux<StockResult> từ tool có làm MCP Client nhận mỗi SKU thành một response độc lập không?
+**Q2.** Does returning `Flux<StockResult>` from a tool make the MCP Client receive each SKU as an independent response?
 
-**Gợi ý:** không tự động. Cần gom có giới hạn, phân trang hoặc dùng cơ chế notification/streaming đã được SDK và giao thức hỗ trợ.
+**Hint:** not automatically. You need bounded collection, pagination, or notification/streaming mechanisms supported by both SDK and protocol.
 
-**Câu 3.** Tại sao Mono.empty() không nên mặc định có nghĩa tồn kho bằng 0?
+**Q3.** Why should `Mono.empty()` not default to stock quantity 0?
 
-**Gợi ý:** Mono.empty() chỉ nói publisher không phát giá trị; nguyên nhân nghiệp vụ có thể là không tìm thấy, bị lọc hoặc không có dữ liệu. Phải chuyển sang kết quả/lỗi tường minh.
+**Hint:** `Mono.empty()` only indicates the publisher emitted no value; the business cause could be not found, filtered out, or missing data. Convert it to an explicit result or error.
 
-**Câu 4.** Dùng Mono.fromCallable để gọi JDBC có phải đã chuyển JDBC thành non-blocking?
+**Q4.** Does wrapping JDBC calls in `Mono.fromCallable` make JDBC non-blocking?
 
-**Gợi ý:** không. Nó chỉ cho phép bao bọc và điều phối thao tác blocking; phải đặt lên scheduler/pool phù hợp, giới hạn tải và xem xét driver reactive nếu cần.
+**Hint:** no. It merely wraps and schedules a blocking call; place it on an appropriate scheduler/pool, bound concurrency, and consider a reactive driver if needed.
 
-**Câu 5.** Nếu client timeout khi gọi reserve_stock, có thể retry ngay vì server ASYNC không?
+**Q5.** If a client times out calling `reserve_stock`, can it safely retry immediately because the server is ASYNC?
 
-**Gợi ý:** không. Async không chứng minh công việc chưa hoàn tất. Kiểm tra trạng thái giao dịch hoặc dùng idempotency key để chống trùng.
+**Hint:** no. Async does not prove the work failed to finish. Check transaction status or use an idempotency key to prevent duplicates.
 
-## 17. Ghi nhớ khi hiện thực tool phía server
+## 17. Takeaways for Server-Side Tool Implementation
 
-1. **Chọn kiểu trả về dựa trên bản chất backend** và mức độ đồng thời, không chỉ dựa vào tên transport.
-2. **SYNC/ASYNC MCP Server khác với Java return type**. Hãy xác minh adapter được dùng có unwrap Future/Mono và chuyển đúng thành CallToolResult.
-3. **Một tools/call thường có một kết quả logic**. Flux cần gom hoặc phân trang có giới hạn, không tự biến thành nhiều MCP responses.
-4. **Không serialize Future/Mono như DTO nghiệp vụ** và không dùng block() tùy tiện trên reactive event-loop.
-5. **Mono.empty, null, exception, timeout và cancellation có ý nghĩa khác nhau**; ánh xạ chúng thành kết quả/lỗi rõ ràng.
-6. **Output DTO, content và structuredContent** cần phù hợp hợp đồng; không giả định outputSchema/structuredContent tự xuất hiện chỉ vì method trả record Java.
-7. **Phân quyền phải được thực thi trong server/service**, với danh tính được truyền đúng qua ranh giới thread/reactive context; không tin role/userId do mô hình sinh.
-8. **Async không bảo đảm exactly-once**. Thao tác ghi cần idempotency và transaction, bất kể transport.
-9. **Kiểm tra qua MCP Client thật** giúp tách lỗi handler/serialization khỏi hành vi model khi tích hợp ChatClient.
-10. **SDK và starter có thể thay đổi theo phiên bản**; dùng chữ ký handler/cấu hình thực tế và kiểm thử âm trước khi mở rộng sang production.
+1. **Choose return types based on backend nature** and concurrency requirements, not merely transport names.
+2. **MCP Server SYNC/ASYNC differs from Java return types.** Verify that the adapter in use unwraps Future/Mono and maps cleanly to CallToolResult.
+3. **One `tools/call` usually yields one logical result.** Flux must be boundedly collected or paginated, never assumed to become multiple MCP responses automatically.
+4. **Never serialize Future/Mono as business DTOs** and never call `block()` carelessly on a reactive event loop.
+5. **Mono.empty, null, exceptions, timeouts, and cancellations mean different things**; map them to explicit results or errors.
+6. **Output DTOs, content, and structuredContent** must align with the contract; never assume `outputSchema`/`structuredContent` appears automatically just because a method returns a Java record.
+7. **Authorization must run inside the server/service**, with identity propagated cleanly across thread/reactive boundaries; never trust model-generated roles/userIds.
+8. **Async does not guarantee exactly-once.** Write operations require idempotency and transactions regardless of transport.
+9. **Test with a real MCP Client** to separate handler/serialization bugs from model behavior when integrating ChatClient.
+10. **SDKs and starters evolve across versions**; use actual handler signatures/configs and run negative tests before expanding to production.
 
-Khi xử lý đúng kiểu trả về và vòng đời thực thi, **SPRING_AI_MCP** có thể tích hợp dịch vụ nghiệp vụ chậm hoặc nhanh qua cùng hợp đồng MCP, giúp ChatClient truy cập tools, resources và prompts theo khả năng được công bố mà vẫn kiểm soát được lỗi, quyền và hiệu năng.
+When return types and execution lifecycles are handled properly, **SPRING_AI_MCP** can integrate both slow and fast business services under the same MCP contract, giving ChatClient access to published tools, resources, and prompts while maintaining control over errors, permissions, and performance.

@@ -1,21 +1,21 @@
-# Xử lý timeout, retry và giới hạn kết nối của client
+# Handling Client Timeouts, Retries, and Connection Limits
 
-Một Java client gọi Kubernetes API hoặc một dịch vụ nội bộ không chỉ có trạng thái thành công và thất bại. Request có thể chờ DNS, chờ thiết lập TCP/TLS, chờ connection pool, chờ API server xử lý hoặc chờ response body. Nếu không đặt giới hạn, một sự cố ngắn có thể giữ thread, chiếm connection và tạo thêm retry, rồi lan thành sự cố toàn hệ thống.
+A Java client calling the Kubernetes API or an internal service does not simply have success and failure states. A request can wait on DNS, TCP/TLS setup, a connection pool, API server processing, or the response body. Without bounds, a brief hiccup can hold threads, tie up connections, generate extra retries, and cascade into a system-wide outage.
 
-Bài học thuộc chương **Kubernetes client** của module **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`). Module tích hợp Spring với Kubernetes qua `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; vì vậy việc thiết kế timeout, retry và connection limit phải bao phủ cả Kubernetes API client lẫn HTTP client gọi service trong cluster.
+This lesson belongs to the **Kubernetes client** chapter of the **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`) module. The module integrates Spring with Kubernetes through `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher; therefore, designing timeouts, retries, and connection limits must cover both the Kubernetes API client and HTTP clients calling services inside the cluster.
 
-Mục tiêu của bài là xây dựng chính sách có thể giải thích và đo được:
+The goal of this lesson is to build an explainable, measurable policy:
 
-- phân biệt các loại timeout trong một request;
-- chọn lỗi nào được retry và lỗi nào phải fail fast;
-- đặt backoff, jitter, số lần retry và ngân sách thời gian;
-- giới hạn connection pool, concurrency và watch;
-- tránh retry storm, connection leak và blocking event-loop;
-- phối hợp client, LoadBalancer, readiness và Kubernetes API trong cùng một hệ thống.
+- distinguish the different types of timeouts in a request;
+- choose which errors may be retried and which must fail fast;
+- configure backoff, jitter, retry counts, and time budgets;
+- limit connection pools, concurrency, and watches;
+- avoid retry storms, connection leaks, and blocking the event loop;
+- coordinate clients, LoadBalancer, readiness, and the Kubernetes API within one system.
 
-## 1. Nhìn request như một ngân sách thời gian
+## 1. Treating a Request as a Time Budget
 
-Một lời gọi từ `catalog-service` tới Kubernetes API hoặc `inventory-service` thường đi qua nhiều chặng:
+A call from `catalog-service` to the Kubernetes API or `inventory-service` typically passes through multiple stages:
 
 ```mermaid
 flowchart LR
@@ -24,147 +24,147 @@ flowchart LR
     DNS --> TCP[TCP connect]
     TCP --> TLS[TLS handshake]
     TLS --> H[HTTP request]
-    H --> S[Server xử lý]
+    H --> S[Server processing]
     S --> B[Response body]
     B --> A
 ```
 
-Tổng thời gian không chỉ là thời gian server xử lý. Có thể mô hình hóa đơn giản:
+Total elapsed time is not just server processing time. It can be modeled simply:
 
 ```text
-Tổng thời gian
-  = chờ connection pool
+Total time
+  = pool wait
   + DNS
   + TCP
   + TLS
-  + gửi request
-  + server xử lý
-  + đọc response
-  + xử lý trong ứng dụng
+  + request write
+  + server processing
+  + response read
+  + in-app processing
 ```
 
-Nếu timeout tổng thể là 2 giây nhưng pool timeout đã dùng 1,8 giây, server chỉ còn rất ít thời gian. Nếu mỗi lần retry lại được cấp 2 giây mà request bên ngoài chỉ cho phép 3 giây, hai lần retry có thể làm hệ thống trả lời sau khi caller đã bỏ cuộc.
+If the overall timeout is 2 seconds but pool acquisition already consumed 1.8 seconds, the server has very little time left. If each retry receives another 2 seconds while the outer request only allows 3 seconds, two retries can cause the system to respond long after the caller gave up.
 
-Vì vậy, hãy coi deadline của request là ngân sách chung. Các timeout bên trong phải nằm trong deadline đó, và retry phải tính cả thời gian đã tiêu thụ.
+Therefore, treat the request deadline as a shared budget. Inner timeouts must fit inside that deadline, and retries must account for elapsed time already spent.
 
-## 2. Các loại timeout cần phân biệt
+## 2. Timeout Types to Distinguish
 
-| Loại timeout | Câu hỏi | Hậu quả khi quá hạn |
+| Timeout Type | Question | Consequence When Exceeded |
 |---|---|---|
-| Pool acquisition | Có lấy được connection rảnh trong thời gian cho phép không? | Bộc lộ concurrency hoặc pool quá nhỏ |
-| DNS | Có phân giải được tên không? | Không biết địa chỉ đích |
-| Connect | Có mở được TCP connection không? | Network, port hoặc backend có vấn đề |
-| TLS handshake | Có hoàn tất bắt tay bảo mật không? | CA, certificate hoặc mạng có vấn đề |
-| Write | Có gửi xong request không? | Client/server bị nghẽn hoặc kết nối hỏng |
-| Response/header | Server có bắt đầu trả lời không? | Server chậm, queue dài hoặc endpoint lỗi |
-| Read/body | Có đọc xong response không? | Body lớn, server stream lâu hoặc connection lỗi |
-| Request/deadline | Toàn bộ thao tác có hoàn thành trong ngân sách không? | Dừng chuỗi retry và trả lỗi đúng hạn |
+| Pool acquisition | Can an idle connection be acquired in time? | Reveals high concurrency or an undersized pool |
+| DNS | Can the hostname be resolved? | Target address unknown |
+| Connect | Can a TCP connection be opened? | Network, port, or backend problem |
+| TLS handshake | Does the security handshake complete? | CA, certificate, or network issue |
+| Write | Does sending the request finish? | Client/server congestion or broken connection |
+| Response/header | Does the server start responding? | Slow server, long queue, or failing endpoint |
+| Read/body | Does reading the response finish? | Large body, slow stream, or dropped connection |
+| Request/deadline | Does the whole operation finish within budget? | Stops the retry chain and returns an error on time |
 
-Không phải client nào cũng expose mọi timeout bằng cùng tên. Fabric8, Kubernetes Java Client, WebClient, RestClient và thư viện transport bên dưới có API cấu hình khác nhau theo phiên bản. Nguyên tắc quan trọng là xác định timeout nào đang được cấu hình và metric nào chứng minh nó có hiệu lực.
+Not every client exposes every timeout under the same name. Fabric8, Kubernetes Java Client, WebClient, RestClient, and underlying transport libraries have version-dependent configuration APIs. The key principle is knowing which timeout is configured and which metric proves it takes effect.
 
-## 3. Timeout phải phù hợp với vai trò của client
+## 3. Timeouts Must Fit the Client's Role
 
-### Client gọi Kubernetes API
+### Clients Calling the Kubernetes API
 
-Kubernetes API thường phục vụ thao tác điều khiển: đọc ConfigMap, đọc Service, list resource hoặc mở watch. Một request đọc cấu hình lúc khởi động có thể chấp nhận thời gian khác một request nằm trong đường đi HTTP của người dùng.
-
-```text
-Khởi động ứng dụng
-  → đọc ConfigMap
-  → binding bean
-  → sẵn sàng nhận traffic
-```
-
-Nếu ConfigMap bắt buộc, timeout ngắn và fail fast giúp Pod không trở thành Pod “sống” nhưng sai cấu hình. Nếu ConfigMap là tùy chọn, cần fallback rõ ràng và log không nhạy cảm.
-
-### Client gọi dịch vụ nghiệp vụ
-
-Lời gọi `catalog-service` tới `inventory-service` nằm trong deadline của request người dùng. Timeout phải ngắn hơn thời gian mà người dùng hoặc upstream chấp nhận. Retry không được biến một timeout 500 ms thành một request kéo dài 10 giây.
-
-### Watch client
-
-Watch là kết nối dài hạn nên không dùng cùng một timeout response ngắn như request CRUD. Tuy vậy, watch vẫn cần timeout ở transport, phát hiện kết nối chết, reconnect và cơ chế resync. “Không có event trong một thời gian” không nhất thiết là lỗi; cần phân biệt idle hợp lệ với connection đã mất.
-
-## 4. Chọn giá trị timeout bằng dữ liệu
-
-Không nên bắt đầu bằng một con số quen thuộc rồi áp dụng cho mọi client. Hãy đo latency bình thường và latency khi downstream quá tải.
-
-Một cách suy nghĩ:
+The Kubernetes API generally serves control operations: reading ConfigMaps, reading Services, listing resources, or opening watches. A startup config read may tolerate a different duration than a request sitting on a user-facing HTTP path.
 
 ```text
-timeout client
-  > p99 latency bình thường + độ trễ mạng dự kiến
-  < deadline của caller
+Application startup
+  -> read ConfigMap
+  -> bind beans
+  -> ready for traffic
 ```
 
-Ví dụ, nếu `inventory-service` thường trả trong 80 ms, p99 là 220 ms, caller cho phép 800 ms và có một lần retry, không thể cấp 800 ms cho mỗi attempt. Cần phân bổ cả timeout, backoff và thời gian xử lý response trong 800 ms.
+If a ConfigMap is mandatory, a short timeout and fail-fast behavior prevent a Pod from becoming "alive" while misconfigured. If the ConfigMap is optional, provide an explicit fallback and non-sensitive logging.
 
-| Thành phần | Câu hỏi cần đo |
+### Clients Calling Business Services
+
+A call from `catalog-service` to `inventory-service` sits inside the user request's deadline. The timeout must be shorter than what the user or upstream accepts. Retries must never turn a 500 ms timeout into a 10-second request.
+
+### Watch Clients
+
+A watch is a long-lived connection and does not use the same short response timeout as CRUD requests. Even so, watches still need transport-level timeouts, dead-connection detection, reconnects, and resync mechanisms. "No events for a while" is not necessarily an error; distinguish healthy idle streams from dropped connections.
+
+## 4. Choosing Timeout Values Using Data
+
+Do not start with a habitual number and apply it to every client. Measure normal latency and latency when downstream is overloaded.
+
+A way to reason about it:
+
+```text
+client timeout
+  > normal p99 latency + expected network overhead
+  < caller deadline
+```
+
+For example, if `inventory-service` normally responds in 80 ms, p99 is 220 ms, the caller allows 800 ms, and one retry is permitted, you cannot grant 800 ms per attempt. Allocate attempt timeouts, backoff, and response processing inside that 800 ms window.
+
+| Component | Question to Measure |
 |---|---|
-| p50/p95/p99 | Downstream thường phản hồi nhanh đến mức nào? |
-| Cold start | Kết nối đầu tiên có TLS/DNS chậm bao nhiêu? |
-| Pool wait | Bao nhiêu request phải chờ connection? |
-| API server | Kubernetes API có latency khác khi list/watch không? |
-| Response size | Đọc body lớn mất bao lâu? |
-| Retry | Một lỗi tạm thời kéo dài tổng request bao lâu? |
+| p50/p95/p99 | How fast does downstream normally respond? |
+| Cold start | How much DNS/TLS overhead hits the first connection? |
+| Pool wait | How many requests wait for a connection? |
+| API server | Does Kubernetes API latency differ for list vs. watch? |
+| Response size | How long does reading large bodies take? |
+| Retry | How much does one transient error extend total request time? |
 
-Timeout nên được ghi trong tài liệu vận hành cùng lý do và SLO. Khi thay đổi connection pool hoặc retry, phải xem lại ngân sách timeout.
+Document timeouts in operational docs alongside rationale and SLOs. Whenever you change connection pools or retries, revisit the timeout budget.
 
-## 5. Khi nào retry là đúng?
+## 5. When Is Retrying Appropriate?
 
-Retry chỉ phù hợp khi lỗi có khả năng tự hồi phục và thao tác có thể lặp lại an toàn. Một số lỗi thường có thể retry:
+Retries are only appropriate when the error is likely transient and the operation can be repeated safely. Commonly retryable failures:
 
-- mất kết nối TCP trong thời gian ngắn;
-- timeout trước khi biết server đã xử lý;
-- HTTP 429 khi server cung cấp cách chờ hoặc Retry-After phù hợp;
-- một số lỗi 5xx tạm thời;
-- watch bị đóng do reconnect hoặc hết phiên.
+- brief TCP connection drops;
+- timeouts occurring before knowing whether the server processed the request;
+- HTTP 429 when the server supplies an appropriate wait or Retry-After header;
+- certain transient 5xx errors;
+- watches closed due to reconnect or session expiration.
 
-Một số lỗi thường không nên retry vô hạn:
+Errors that should generally not be retried infinitely:
 
-- `401 Unauthorized` hoặc credential hết hạn;
-- `403 Forbidden` do RBAC thiếu quyền;
-- `404 Not Found` khi tên resource sai hoặc resource bắt buộc không tồn tại;
-- lỗi validation do manifest/request sai;
-- parse ConfigMap/Secret thất bại vì dữ liệu không hợp lệ;
-- HTTP 4xx thể hiện request nghiệp vụ không thể sửa bằng cách gửi lại.
+- `401 Unauthorized` or expired credentials;
+- `403 Forbidden` due to missing RBAC permissions;
+- `404 Not Found` when a resource name is wrong or a mandatory resource is missing;
+- validation errors from invalid manifests/requests;
+- ConfigMap/Secret parsing failures caused by malformed data;
+- HTTP 4xx indicating a business request that cannot succeed by resending.
 
-Retry không sửa được nguyên nhân cố định. Mười lần gửi lại một request bị `Forbidden` chỉ tạo thêm tải và làm chậm việc chẩn đoán.
+Retrying does not fix permanent root causes. Resending a `Forbidden` request ten times only adds load and slows down diagnosis.
 
-## 6. Idempotency và rủi ro gửi lại
+## 6. Idempotency and Resending Risks
 
-Đọc ConfigMap, đọc Service hoặc lấy danh sách Pod thường an toàn hơn để retry. Với thao tác thay đổi resource, cần cẩn thận hơn:
-
-```text
-GET ConfigMap       → thường có thể retry
-LIST Services       → thường có thể retry
-WATCH ConfigMap     → reconnect theo policy
-CREATE resource     → có thể đã thành công nhưng response bị mất
-DELETE resource     → cần xem trạng thái hiện tại
-PATCH/UPDATE        → cần resourceVersion và điều kiện cạnh tranh
-```
-
-Nếu request `CREATE` timeout sau khi server đã tạo resource, retry mù có thể nhận `AlreadyExists` hoặc tạo tác động phụ hai lần. Với thao tác mutation, nên dùng khóa idempotency nếu API/nghiệp vụ hỗ trợ, đọc lại trạng thái hoặc thiết kế reconciliation thay vì lặp cùng một lệnh không điều kiện.
-
-Trong ứng dụng Spring gọi dịch vụ nghiệp vụ, retry POST chỉ an toàn khi endpoint có hợp đồng idempotency. Retry GET cũng cần xem request có side effect ẩn hay không.
-
-## 7. Backoff và jitter
-
-Retry liên tiếp ngay lập tức khiến nhiều Pod cùng gửi lại trong cùng thời điểm. Đây là retry storm. Backoff làm khoảng cách giữa các attempt tăng dần:
+Reading a ConfigMap, reading a Service, or listing Pods is generally safer to retry. For resource-mutating operations, exercise more caution:
 
 ```text
-delay(n) = min(cap, base × 2^n) + jitter
+GET ConfigMap       -> usually retryable
+LIST Services       -> usually retryable
+WATCH ConfigMap     -> reconnect per policy
+CREATE resource     -> may have succeeded while response was lost
+DELETE resource     -> requires checking current state
+PATCH/UPDATE        -> requires resourceVersion and concurrency checks
 ```
 
-Ví dụ minh họa:
+If a `CREATE` request times out after the server already created the resource, blind retries may hit `AlreadyExists` or apply side effects twice. For mutations, use idempotency keys if supported by the API/domain, re-read state, or design reconciliation instead of unconditionally repeating the same command.
+
+In Spring apps calling business services, retrying POSTs is only safe when the endpoint has an idempotency contract. Even retrying GETs requires checking whether the request has hidden side effects.
+
+## 7. Backoff and Jitter
+
+Immediate back-to-back retries cause multiple Pods to resend at the exact same moment. This is a retry storm. Backoff spaces out consecutive attempts:
 
 ```text
-attempt 1 → chờ khoảng 100 ms + jitter
-attempt 2 → chờ khoảng 200 ms + jitter
-attempt 3 → chờ khoảng 400 ms + jitter
+delay(n) = min(cap, base * 2^n) + jitter
 ```
 
-Giá trị cụ thể phải nằm trong deadline và phù hợp với tải. Jitter làm các Pod không đồng loạt retry vào cùng một millisecond.
+Illustrative example:
+
+```text
+attempt 1 -> wait ~100 ms + jitter
+attempt 2 -> wait ~200 ms + jitter
+attempt 3 -> wait ~400 ms + jitter
+```
+
+Concrete numbers must fit within the deadline and match traffic patterns. Jitter prevents Pods from retrying in lockstep on the exact same millisecond.
 
 ```java
 RetryBackoffSpec policy = Retry
@@ -174,66 +174,66 @@ RetryBackoffSpec policy = Retry
         .filter(this::isTransientFailure);
 ```
 
-Đây là ví dụ reactive; API thực tế và điều kiện phân loại lỗi cần khớp project. Với client blocking, dùng cơ chế retry tương ứng nhưng giữ cùng nguyên tắc: số attempt hữu hạn, backoff, jitter và filter lỗi.
+This is a reactive example; actual APIs and error-classification predicates must match the project. With blocking clients, use the corresponding retry mechanism while keeping the same principles: finite attempts, backoff, jitter, and error filtering.
 
-## 8. Retry phải biết deadline
+## 8. Retries Must Respect the Deadline
 
-Một policy retry độc lập với deadline dễ tạo ra hành vi khó đoán. Hãy mô hình hóa:
+A retry policy that ignores the outer deadline easily produces erratic behavior. Model it as:
 
 ```text
-deadline của caller
-  = timeout attempt 1
+caller deadline
+  = attempt 1 timeout
   + backoff 1
-  + timeout attempt 2
-  + thời gian xử lý/fallback
+  + attempt 2 timeout
+  + processing/fallback time
 ```
 
-Nếu đã tiêu thụ gần hết deadline, không bắt đầu attempt mới. Trong request chain nhiều tầng, timeout của tầng ngoài phải lớn hơn tổng timeout của tầng trong cộng overhead; nếu mọi tầng đều retry, tích số attempt có thể tăng mạnh.
+If nearly all of the deadline has been consumed, do not start another attempt. In multi-tier call chains, an outer tier's timeout must exceed the inner tier's total timeout plus overhead; if every tier retries, the product of attempts multiplies rapidly.
 
-Ví dụ ba tầng đều retry tối đa ba lần có thể tạo tới 27 lời gọi ở trường hợp xấu. Vì vậy, nên quyết định retry ở một tầng có đủ ngữ cảnh, hoặc giảm retry ở các tầng bên dưới.
+For example, three tiers each retrying up to three times can produce up to 27 calls in the worst case. Prefer placing retries at one tier with sufficient context, or trimming retries at lower tiers.
 
-## 9. Connection pool và giới hạn concurrency
+## 9. Connection Pools and Concurrency Limits
 
-Connection pool tái sử dụng kết nối nhưng không phải vô hạn. Có ba giới hạn cần tách:
+Connection pools reuse connections but are not infinite. Three bounds should be separated:
 
-| Giới hạn | Ý nghĩa |
+| Limit | Meaning |
 |---|---|
-| Max connections per host | Số kết nối đồng thời tới một API/server đích |
-| Max total connections | Tổng kết nối của client tới mọi host |
-| Pending acquisition | Số request được phép chờ connection rảnh |
+| Max connections per host | Concurrent connections allowed to a single target API/server |
+| Max total connections | Total client connections across all hosts |
+| Pending acquisition | Number of requests permitted to wait for a free connection |
 
-Nếu pool quá nhỏ, request chờ pool dù server còn khả năng xử lý. Nếu pool quá lớn, client có thể làm server, node hoặc network quá tải. Pending queue không giới hạn là một dạng memory pressure và latency ẩn.
+If the pool is too small, requests wait on the pool even when the server has spare capacity. If the pool is too large, clients can overload servers, nodes, or the network. An unbounded pending queue creates hidden memory pressure and latency.
 
 ```text
 request burst
-  → pool đầy
-  → request chờ acquisition
-  → pool timeout hoặc deadline hết
+  -> pool full
+  -> requests wait in acquisition queue
+  -> pool timeout or deadline expires
 ```
 
-Connection limit phải được tính cùng số replica:
+Connection limits must be calculated alongside replica counts:
 
 ```text
-tổng kết nối tiềm năng
-  ≈ số Pod ứng dụng × max connection mỗi Pod × số downstream
+total potential connections
+  ≈ application Pod count * max connections per Pod * downstream count
 ```
 
-Con số này chưa kể watcher, health check, connection của metrics hoặc các client khác. Khi scale Deployment từ 2 lên 20 replica, tổng kết nối có thể tăng gấp mười dù cấu hình mỗi Pod không đổi.
+That estimate does not even include watchers, health checks, metrics connections, or other clients. Scaling a Deployment from 2 to 20 replicas increases total connections tenfold even though per-Pod settings stay unchanged.
 
-## 10. Pool timeout khác connect timeout
+## 10. Pool Timeout Differs from Connect Timeout
 
-Một lỗi “timeout” có thể xảy ra trước khi client cố kết nối:
+A "timeout" error can happen before the client even attempts to connect:
 
 ```text
 pool acquisition timeout
-  ≠ DNS timeout
-  ≠ TCP connect timeout
-  ≠ server response timeout
+  != DNS timeout
+  != TCP connect timeout
+  != server response timeout
 ```
 
-Nếu metric chỉ ghi “request timeout”, bạn có thể tăng timeout sai chỗ. Hãy phân loại thời gian:
+If metrics only report "request timeout," you might raise the wrong timeout. Break down timing into phases:
 
-- `connection.pending` hoặc thời gian chờ pool;
+- `connection.pending` or pool wait duration;
 - DNS lookup duration;
 - connect duration;
 - TLS duration;
@@ -241,77 +241,77 @@ Nếu metric chỉ ghi “request timeout”, bạn có thể tăng timeout sai 
 - response body duration;
 - total request duration.
 
-Các tên metric phụ thuộc transport. Nếu client không expose từng pha, hãy dùng tracing hoặc log timing có kiểm soát ở adapter.
+Metric names depend on the transport. If the client does not expose per-phase metrics, use distributed tracing or controlled timing logs at the adapter boundary.
 
-## 11. Keep-alive và kết nối nhàn rỗi
+## 11. Keep-Alive and Idle Connections
 
-Kết nối keep-alive giảm chi phí handshake nhưng có thể bị load balancer, proxy hoặc API server đóng khi idle. Client cần xử lý connection stale bằng pool eviction, idle timeout hoặc retry kết nối phù hợp.
+Keep-alive connections reduce handshake overhead, though load balancers, proxies, or the API server may close them while idle. Clients need to handle stale connections via pool eviction, idle timeouts, or safe connection retries.
 
-Kết nối nhàn rỗi quá lâu có thể khiến attempt đầu tiên nhận reset, trong khi các attempt sau thành công. Điều đó khác với server đang chậm. Hãy quan sát:
+A connection kept idle too long can cause the first attempt to hit a reset while subsequent attempts succeed. That differs from a slow server. Observe the sequence:
 
 ```text
-idle connection bị đóng
-  → client phát hiện khi ghi/đọc
-  → loại bỏ connection hỏng
-  → mở connection mới
-  → retry nếu thao tác an toàn và còn deadline
+idle connection closed
+  -> client detects failure during write/read
+  -> evicts broken connection
+  -> opens fresh connection
+  -> retries if operation is safe and deadline remains
 ```
 
-Không tắt keep-alive một cách mặc định để chữa mọi lỗi. Tắt có thể làm tăng CPU, TLS handshake và áp lực lên API server. Cần chọn idle policy dựa trên hạ tầng mạng và pattern traffic.
+Do not disable keep-alive globally as a blanket cure. Disabling it increases CPU usage, TLS handshakes, and API server pressure. Choose idle policies based on network infrastructure and traffic patterns.
 
-## 12. Kubernetes API client: CRUD và watch không giống nhau
+## 12. Kubernetes API Client: CRUD and Watch Are Not the Same
 
-Client gọi `get` ConfigMap là request ngắn. Watch ConfigMap là kết nối dài hạn và có vòng đời khác:
+A client calling `get` on a ConfigMap is a short request. Watching a ConfigMap is a long-lived connection with a different lifecycle:
 
-| Loại | Timeout | Retry/reconnect | Connection limit |
+| Type | Timeout | Retry/Reconnect | Connection Limit |
 |---|---|---|---|
-| `get`/`list` | Request/deadline ngắn | Retry lỗi tạm thời | Dùng pool chung hoặc pool được thiết kế |
-| `create`/`patch` | Theo mutation và idempotency | Thận trọng vì server có thể đã áp dụng | Giới hạn để tránh burst mutation |
-| `watch` | Transport/idle và detect disconnect | Reconnect + resync | Giới hạn số watch theo resource/namespace |
+| `get`/`list` | Short request/deadline | Retry transient errors | Shared or dedicated request pool |
+| `create`/`patch` | Per mutation and idempotency | Cautious since server may have applied it | Bounded to avoid mutation bursts |
+| `watch` | Transport/idle and disconnect detection | Reconnect + resync | Limit watches per resource/namespace |
 
-Không tạo một watch mới cho mỗi HTTP request. Một ứng dụng theo dõi ba ConfigMap nên có số watch ổn định theo thiết kế, không tăng theo số client gọi endpoint.
+Never open a new watch for every HTTP request. An application tracking three ConfigMaps should maintain a fixed number of watches by design, not scale watch counts with incoming endpoint calls.
 
-Khi watch mất kết nối, client cần lấy lại trạng thái hiện tại trước hoặc trong quá trình tiếp tục event. Nếu cache bị stale quá lâu, ứng dụng có thể dùng cấu hình cũ mà không biết.
+When a watch loses connection, the client must re-fetch current state before or while resuming events. If a cache stays stale for too long, the application may run on outdated configuration silently.
 
-## 13. Retry và Configuration Watcher
+## 13. Retries and Configuration Watcher
 
-Configuration Watcher có thể theo dõi ConfigMap/Secret và khởi phát refresh hoặc rollout. Timeout/retry của watcher cần tách khỏi timeout request người dùng:
+Configuration Watcher may monitor ConfigMaps/Secrets and trigger refreshes or rollouts. Watcher timeouts and retries must be separated from user request timeouts:
 
 ```text
 Watcher
-  → watch connection dài hạn
-  → reconnect khi connection đóng
-  → resync trạng thái hiện tại
-  → phát thông báo thay đổi
+  -> long-lived watch connection
+  -> reconnect on connection close
+  -> resync current state
+  -> emit change notification
 
-Request nghiệp vụ
-  → timeout ngắn theo SLO
-  → retry hữu hạn theo idempotency
+Business request
+  -> short timeout per SLO
+  -> finite retries per idempotency
 ```
 
-Không dùng retry policy của HTTP request trực tiếp cho watch. Watch có thể retry reconnect nhiều lần trong thời gian dài, nhưng phải có backoff, log mức phù hợp và cơ chế báo trạng thái stale. Request nghiệp vụ phải trả lời đúng deadline.
+Do not apply an HTTP request retry policy directly to a watch. A watch may retry reconnects many times over an extended period, provided it uses backoff, appropriate log levels, and staleness reporting. Business requests must still respond within their deadlines.
 
-Khi watcher phát hiện thay đổi, việc refresh bean cũng có thể tạo burst connection nếu nhiều bean cùng khởi tạo client mới. Nên tái sử dụng client và kiểm soát concurrency khi refresh.
+When a watcher detects a change, refreshing beans can also trigger a connection burst if multiple beans initialize new clients simultaneously. Reuse clients and bound concurrency during refresh.
 
-## 14. MVC, WebFlux và blocking client
+## 14. MVC, WebFlux, and Blocking Clients
 
 ### Servlet/MVC
 
-Client blocking phù hợp tự nhiên với servlet thread, nhưng mỗi request chờ I/O sẽ giữ một thread. Nếu retry và pool queue tăng, thread pool có thể cạn:
+Blocking clients fit servlet threads naturally, yet each request waiting on I/O holds a thread. If retries and pool queues grow, the thread pool can exhaust:
 
 ```text
-thread pool đầy
-  → request chờ thread
-  → thread chờ connection
-  → connection chờ server
-  → timeout dây chuyền
+thread pool full
+  -> requests wait for threads
+  -> threads wait for connections
+  -> connections wait on server
+  -> cascading timeouts
 ```
 
-Đặt giới hạn cho cả thread pool, connection pool và pending request. Đừng chỉ tăng số thread để che latency downstream.
+Place limits on thread pools, connection pools, and pending queues together. Do not simply raise thread counts to mask downstream latency.
 
-### WebFlux/reactive
+### WebFlux/Reactive
 
-Client reactive có thể dùng event-loop hiệu quả cho I/O, nhưng thao tác blocking phải được cô lập. Không gọi `.block()` trong request path. Nếu dùng Java client blocking để đọc Kubernetes API, bọc trên scheduler phù hợp và giới hạn concurrency:
+Reactive clients use the event loop efficiently for I/O, but blocking operations must be isolated. Never call `.block()` on the request path. If using a blocking Java client to read the Kubernetes API, offload it onto an appropriate scheduler and bound concurrency:
 
 ```java
 Mono<ConfigMap> readSettings() {
@@ -325,150 +325,150 @@ Mono<ConfigMap> readSettings() {
 }
 ```
 
-Scheduler bounded không phải một pool vô hạn. Nếu nhiều request cùng chờ client blocking, vẫn cần semaphore hoặc bulkhead để bảo vệ tài nguyên.
+A bounded scheduler is not an infinite pool. If many requests wait on a blocking client concurrently, a semaphore or bulkhead is still needed to protect resources.
 
-## 15. Spring Cloud LoadBalancer và retry
+## 15. Spring Cloud LoadBalancer and Retries
 
-Khi dùng Spring Cloud LoadBalancer, có thể có nhiều lớp quyết định retry:
+When using Spring Cloud LoadBalancer, multiple layers may decide to retry:
 
 ```text
 controller
-  → HTTP client
-  → LoadBalancer chọn instance
-  → retry của client/load balancer
-  → inventory-service
+  -> HTTP client
+  -> LoadBalancer selects instance
+  -> client/load-balancer retry
+  -> inventory-service
 ```
 
-Nếu mỗi lớp tự retry, một request có thể gọi nhiều instance hơn dự kiến. Hãy xác định:
+If every layer retries independently, one request can hit far more instances than expected. Determine:
 
-- retry xảy ra trước hay sau khi chọn instance;
-- retry cùng instance hay chọn instance khác;
-- lỗi nào được coi là lỗi transport, lỗi HTTP và lỗi nghiệp vụ;
-- deadline truyền qua các lớp hay bị reset;
-- metrics đếm attempt hay đếm logical request.
+- whether retries happen before or after instance selection;
+- whether retries hit the same instance or pick another instance;
+- which failures count as transport errors, HTTP errors, and business errors;
+- whether deadlines propagate across layers or reset;
+- whether metrics count attempts or logical requests.
 
-Một instance readiness false có thể bị loại khỏi tập backend, nhưng cache discovery hoặc load balancer có thể cập nhật sau độ trễ. Retry không thay thế kiểm tra readiness và không được dùng để che selector hoặc port sai.
+An instance with readiness false may be removed from backends, yet discovery or load-balancer caches can update with a lag. Retries do not replace readiness checks and must never mask wrong selectors or ports.
 
-## 16. Circuit breaker, bulkhead và rate limit
+## 16. Circuit Breakers, Bulkheads, and Rate Limits
 
-Timeout và retry là nền tảng nhưng chưa đủ khi downstream hỏng kéo dài.
+Timeouts and retries are foundational, yet insufficient when a downstream stays broken for extended periods.
 
-- **Circuit breaker** ngăn gửi request tới đích đang liên tục lỗi trong một khoảng thời gian.
-- **Bulkhead** giới hạn số request đang chờ tới một dependency để lỗi không chiếm hết tài nguyên.
-- **Rate limit** giới hạn tốc độ request theo caller hoặc dependency.
-- **Load shedding** từ chối sớm khi hệ thống không còn capacity.
+- **Circuit breaker** stops sending requests to a persistently failing target for a period of time.
+- **Bulkhead** caps concurrent or queued requests to a dependency so one failure does not consume all resources.
+- **Rate limit** bounds request rate per caller or dependency.
+- **Load shedding** rejects requests early when the system lacks capacity.
 
 ```mermaid
 flowchart LR
     R[Request] --> D[Deadline]
     D --> BH[Bulkhead / concurrency limit]
     BH --> CB[Circuit breaker]
-    CB --> RP[Retry có backoff]
+    CB --> RP[Retry with backoff]
     RP --> C[Connection pool]
     C --> S[Downstream]
 ```
 
-Đặt circuit breaker sau hay trước LoadBalancer phụ thuộc mục tiêu. Breaker theo logical service có thể ngắt toàn bộ đích khi dịch vụ chung hỏng; breaker theo instance giúp loại một instance lỗi nhưng cần nhiều state hơn. Hãy chọn theo topology và metric.
+Whether to place a circuit breaker before or after LoadBalancer depends on the goal. A per-logical-service breaker cuts off the entire target when the whole service fails; a per-instance breaker isolates one bad instance at the cost of extra state. Choose based on topology and metrics.
 
-## 17. Các lỗi cấu hình hay gặp
+## 17. Common Configuration Mistakes
 
-### Timeout lớn để giảm lỗi
+### Raising Timeouts to Lower Error Counts
 
-Timeout lớn làm tỷ lệ timeout giảm trên dashboard trong ngắn hạn nhưng tăng request đang chờ, thread/connection bị giữ và thời gian phục hồi. Hãy tìm chặng chậm và đặt timeout theo SLO.
+Huge timeouts briefly reduce timeout rates on dashboards while increasing in-flight requests, held threads/connections, and recovery time. Find the slow stage and set timeouts from SLOs.
 
-### Retry tất cả exception
+### Retrying Every Exception
 
-Retry `Forbidden`, validation error hoặc parse error chỉ tăng tải. Filter theo loại lỗi và HTTP status.
+Retrying `Forbidden`, validation errors, or parse errors only multiplies load. Filter by exception type and HTTP status.
 
-### Pool lớn hơn khả năng server
+### Pool Larger Than Server Capacity
 
-Mỗi Pod có 100 connection, 20 Pod có thể tạo 2.000 connection tới Kubernetes API hoặc database. API server và proxy có thể quá tải trước khi client thấy lỗi.
+With 100 connections per Pod, 20 Pods can open 2,000 connections to the Kubernetes API or database. The API server or proxy can overload before the client sees errors.
 
-### Không có pool acquisition timeout
+### Missing Pool Acquisition Timeout
 
-Request nằm trong queue vô hạn, latency tăng nhưng không có lỗi rõ ràng. Luôn giới hạn số request chờ pool.
+Requests sit in an unbounded queue, driving up latency without clear errors. Always cap queued pool requests and wait times.
 
-### Watch reconnect không có jitter
+### Watch Reconnects Without Jitter
 
-Khi nhiều Pod mất watch cùng lúc, tất cả reconnect đồng loạt. Backoff và jitter giúp tránh burst.
+When many Pods lose watches simultaneously, all reconnect together. Backoff with jitter prevents reconnect bursts.
 
-### Retry mutation không idempotent
+### Retrying Non-Idempotent Mutations
 
-Timeout không cho biết server đã xử lý hay chưa. Gửi lại CREATE/PATCH có thể tạo tác động kép hoặc xung đột resourceVersion.
+A timeout does not tell you whether the server processed the request. Resending CREATE/PATCH can cause duplicate side effects or resourceVersion conflicts.
 
-### Cấu hình client nhưng không kiểm tra transport thật
+### Configuring a Client Without Checking the Actual Transport
 
-Ứng dụng có thể cấu hình một builder nhưng Spring Cloud Kubernetes hoặc HTTP client lại tạo transport khác. Cần xác định bean/transport đang được sử dụng và kiểm chứng bằng metric hoặc log timing.
+An application may configure one builder while Spring Cloud Kubernetes or an HTTP client constructs a different transport. Identify the active bean/transport and verify with metrics or timing logs.
 
-## 18. Thiết kế policy minh họa
+## 18. Illustrative Policy Design
 
-Giả sử `catalog-service` cần đọc ConfigMap lúc khởi động, theo dõi thay đổi và gọi `inventory-service` trong request path. Một policy minh họa:
+Suppose `catalog-service` reads a ConfigMap at startup, watches for changes, and calls `inventory-service` on the request path. An illustrative policy:
 
-| Luồng | Timeout | Retry | Pool/concurrency |
+| Path | Timeout | Retry | Pool/Concurrency |
 |---|---|---|---|
-| Đọc ConfigMap khởi động | 2–5 giây theo SLO khởi động | Vài attempt lỗi transport, fail fast với RBAC | Pool nhỏ, không tạo theo request |
-| Watch ConfigMap | Kết nối dài hạn + detect disconnect | Backoff/jitter + resync | Một watch có kiểm soát cho resource cần thiết |
-| Gọi inventory | Theo deadline request | 1–2 attempt lỗi transient nếu idempotent | Bulkhead và pool theo capacity downstream |
-| Discovery list | Timeout ngắn theo cache policy | Retry hạn chế | Cache và refresh không đồng loạt |
-| Health check | Timeout rất ngắn | Thường không retry dài | Không để health check chiếm pool nghiệp vụ |
+| Startup ConfigMap read | 2–5 s per startup SLO | A few attempts on transport errors, fail fast on RBAC | Small pool, never per request |
+| Watch ConfigMap | Long-lived connection + disconnect detection | Backoff/jitter + resync | One controlled watch for the target resource |
+| Call inventory | Within request deadline | 1–2 attempts on transient errors if idempotent | Bulkhead and pool sized to downstream capacity |
+| Discovery list | Short timeout per cache policy | Limited retries | Cached, non-synchronized refreshes |
+| Health check | Very short timeout | Usually no long retries | Never share the business request pool |
 
-Đây không phải bộ số mặc định. Giá trị phải được đo bằng latency thực tế, số replica, capacity API server, SLO và traffic pattern.
+These are not universal defaults. Exact numbers must be derived from measured latency, replica counts, API server capacity, SLOs, and traffic patterns.
 
-## 19. Quan sát để biết policy có hiệu lực
+## 19. Observability to Verify Policy Behavior
 
-Metric nên phân biệt ít nhất:
+Metrics should distinguish at least:
 
-- logical request và số attempt;
-- timeout ở pool, connect, response và deadline;
-- số request đang chờ connection;
-- active/idle connection theo host;
-- retry theo nguyên nhân và status;
-- circuit breaker open/half-open/closed;
-- watch active, reconnect, stale duration và resync;
-- số request API Kubernetes theo resource/verb;
-- latency p50/p95/p99 và lỗi theo Pod/instance.
+- logical requests vs. attempt counts;
+- timeouts across pool, connect, response, and deadline phases;
+- requests waiting for a connection;
+- active/idle connections per host;
+- retries by cause and status;
+- circuit breaker open/half-open/closed states;
+- active watches, reconnects, stale duration, and resyncs;
+- Kubernetes API request counts by resource and verb;
+- p50/p95/p99 latency and errors per Pod/instance.
 
-Log nên có request ID, resource/namespace không nhạy cảm, attempt number và elapsed time. Không log token, Secret value hoặc toàn bộ Authorization header.
+Logs should include request ID, non-sensitive resource/namespace, attempt number, and elapsed time. Never log tokens, Secret values, or full Authorization headers.
 
-Trace giúp trả lời câu hỏi: thời gian nằm ở pool, DNS, connect, server hay retry? Nếu trace chỉ có một span tổng, việc tăng timeout sẽ dựa trên phỏng đoán.
+Distributed traces answer the key question: was time spent in the pool, DNS, connect, server, or retries? If a trace only has one coarse span, adjusting timeouts becomes guesswork.
 
-## 20. Quy trình kiểm thử
+## 20. Testing Procedure
 
-Một bài kiểm thử thực tế nên mô phỏng:
+A realistic test suite should simulate:
 
-1. API server hoặc downstream trả lời nhanh.
-2. DNS chậm hoặc không phân giải được.
-3. TCP connect timeout và connection reset.
-4. Server trả 429, 500, 403 và 404.
-5. Response chậm hơn deadline.
-6. Pool đầy và request chờ acquisition.
-7. Watch đóng, reconnect và resync.
-8. Nhiều Pod cùng retry sau một sự cố.
-9. Scale số replica làm tổng connection tăng.
-10. WebFlux gọi một operation blocking để xác nhận event-loop được bảo vệ.
+1. Fast API server or downstream responses.
+2. Slow or failing DNS resolution.
+3. TCP connect timeouts and connection resets.
+4. Server returning 429, 500, 403, and 404.
+5. Responses slower than the deadline.
+6. Full connection pool with queued acquisitions.
+7. Watch closure, reconnect, and resync.
+8. Multiple Pods retrying concurrently after an outage.
+9. Scaling replicas to verify total connection growth.
+10. WebFlux executing a blocking operation to confirm event-loop protection.
 
-Kết quả cần đo là latency, số attempt, số connection, tải server và trạng thái cuối cùng. Một test chỉ kiểm tra “có trả lỗi hay không” chưa đủ để xác nhận policy chống retry storm.
+Measure latency, attempt counts, connection counts, server load, and final outcomes. A test that only asserts "an error was returned" does not validate anti-retry-storm behavior.
 
-## 21. Checklist triển khai
+## 21. Implementation Checklist
 
-- [ ] Có deadline rõ cho mỗi đường gọi.
-- [ ] Phân biệt pool, connect, response và total timeout.
-- [ ] Retry chỉ áp dụng cho lỗi transient và thao tác an toàn.
-- [ ] Có số attempt tối đa, backoff, jitter và deadline budget.
-- [ ] Mutation có idempotency hoặc reconciliation phù hợp.
-- [ ] Connection pool có max size và acquisition timeout.
-- [ ] Tổng connection được tính theo số replica và số downstream.
-- [ ] Watch có reconnect, resync, close và giới hạn số lượng.
-- [ ] WebFlux không chạy blocking client trên event-loop.
-- [ ] LoadBalancer không tạo thêm lớp retry ngoài ý muốn.
-- [ ] Có metric về pool wait, attempt, timeout và stale watch.
-- [ ] Health check không dùng retry dài hoặc chiếm pool nghiệp vụ.
-- [ ] Không log Secret, token hay header nhạy cảm.
+- [ ] Every call path has an explicit deadline.
+- [ ] Pool, connect, response, and total timeouts are separated.
+- [ ] Retries apply only to transient errors and safe operations.
+- [ ] Max attempts, backoff, jitter, and deadline budgets are enforced.
+- [ ] Mutations have proper idempotency or reconciliation.
+- [ ] Connection pools have max sizes and acquisition timeouts.
+- [ ] Total connections are calculated across replica counts and downstreams.
+- [ ] Watches implement reconnect, resync, clean close, and count limits.
+- [ ] WebFlux never runs blocking clients on the event loop.
+- [ ] LoadBalancer does not add unintended extra retry layers.
+- [ ] Metrics cover pool wait, attempts, timeouts, and stale watches.
+- [ ] Health checks avoid long retries and do not consume business pools.
+- [ ] Secrets, tokens, and sensitive headers are never logged.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Timeout đặt giới hạn thời gian, retry giúp vượt qua một số lỗi tạm thời, còn connection limit bảo vệ client và server khỏi quá tải. Ba cơ chế phải được thiết kế cùng nhau: retry không được vượt deadline, pool không được vượt capacity của downstream và watch không được dùng policy của request ngắn.
+Timeouts bound waiting time, retries recover from selected transient errors, and connection limits protect both client and server from overload. These three mechanisms must be designed together: retries must never exceed the deadline, pools must never exceed downstream capacity, and watches must never use short-request policies.
 
-Trong Spring Cloud Kubernetes, hãy tách rõ đọc ConfigMap/Secret, discovery, watch và gọi dịch vụ nghiệp vụ. Chọn timeout theo vai trò, phân loại lỗi theo khả năng hồi phục, dùng backoff có jitter, bảo đảm idempotency và theo dõi từng pha của request. Khi scale Pod, tính lại tổng connection và retry load; khi dùng WebFlux, cô lập mọi thao tác blocking.
+In Spring Cloud Kubernetes, cleanly separate ConfigMap/Secret reads, discovery, watches, and business service calls. Pick timeouts by role, classify errors by recoverability, apply jittered backoff, enforce idempotency, and observe every request phase. When scaling Pods, recalculate total connections and retry load; when using WebFlux, isolate every blocking operation.
 
-Một client đáng tin cậy không phải client luôn retry cho tới khi thành công. Đó là client biết khi nào chờ, khi nào thử lại, khi nào dừng sớm và cách trả lỗi để hệ thống còn lại có thể phục hồi.
+A reliable client is not one that keeps retrying until it succeeds. It is one that knows when to wait, when to retry, when to stop early, and how to fail cleanly so the rest of the system can recover.

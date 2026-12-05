@@ -1,12 +1,12 @@
 # Trace producer-consumer
 
-Một application event thường đi qua nhiều thành phần trước khi hoàn tất: nghiệp vụ phát event, Spring Modulith ghi nhận publication, listener hoặc externalization adapter xử lý sau commit, producer gửi message tới broker, rồi consumer nhận và thực hiện nghiệp vụ tiếp theo. Khi một mắt xích chậm hoặc thất bại, log riêng lẻ của từng service thường không đủ để giải thích toàn bộ hành trình. **Distributed tracing** giúp nối các bước này thành một đường đi có thể quan sát, từ producer tới consumer và các dịch vụ downstream.
+An application event often passes through multiple components before completing: the business flow publishes the event, Spring Modulith records the publication, a listener or externalization adapter processes it after commit, the producer sends a message to a broker, and then the consumer receives it and executes downstream business logic. When a link in this chain is slow or fails, individual service logs alone are rarely enough to explain the whole journey. **Distributed tracing** connects these steps into an observable path, from producer to consumer and downstream services.
 
-Để trace hoạt động xuyên suốt, hệ thống cần truyền trace context qua ranh giới bất đồng bộ, gắn định danh nghiệp vụ vào log, tạo span ở đúng điểm xử lý và đo các chỉ số vận hành bằng metrics. Trace ID, event ID và correlation ID có mục đích khác nhau; dùng đúng từng loại giúp điều tra sự cố mà không làm event contract phụ thuộc vào công cụ quan sát.
+For tracing to work end to end, the system must propagate trace context across asynchronous boundaries, attach business identifiers to logs, create spans at the right processing points, and measure operational indicators with metrics. Trace IDs, event IDs, and correlation IDs serve different purposes; using each one properly enables incident investigation without coupling the event contract to observability tools.
 
-## 1. Hành trình của một event
+## 1. The journey of an event
 
-Một event có thể đi qua các bước:
+An event may go through these steps:
 
 ~~~text
 HTTP request / command
@@ -36,35 +36,35 @@ Consumer service
 Database update / downstream call
 ~~~
 
-Mỗi bước nên tạo span hoặc log có ngữ cảnh đủ để xác định nó thuộc event nào và quy trình nào. Khi có trace context, các span có thể được hiển thị thành một trace hoặc được nối bằng span links tùy semantics của messaging và cách instrumentation triển khai.
+Each step should emit a span or log with enough context to identify which event and workflow it belongs to. When trace context is present, spans can be displayed as a single trace or connected via span links depending on messaging semantics and how instrumentation is implemented.
 
-Một trace producer-consumer có thể gồm:
+A producer-consumer trace may include:
 
-- Span xử lý request hoặc command ban đầu.
-- Span transaction và phát application event.
-- Span listener sau commit hoặc externalization.
-- Span gửi message tới broker.
-- Span nhận và xử lý message ở consumer.
-- Span gọi database hoặc dịch vụ downstream.
+- A span handling the initial request or command.
+- A span for the transaction and publishing the application event.
+- A span for the post-commit listener or externalization.
+- A span for sending the message to the broker.
+- A span for receiving and processing the message on the consumer.
+- A span for calling the database or downstream service.
 
-Không phải mọi bước đều nhất thiết nằm trong một process hoặc một transaction. Trace cho thấy quan hệ thực thi và độ trễ giữa các bước; nó không tạo ra transaction phân tán và không bảo đảm message được giao đúng một lần.
+Not every step necessarily runs in the same process or the same transaction. A trace reveals execution relationships and latency between steps; it does not create a distributed transaction and does not guarantee exactly-once message delivery.
 
-## 2. Phân biệt trace ID, correlation ID và event ID
+## 2. Distinguishing trace ID, correlation ID, and event ID
 
-Ba định danh này thường xuất hiện cùng nhau nhưng trả lời các câu hỏi khác nhau:
+These three identifiers often appear together but answer different questions:
 
-| Định danh | Trả lời câu hỏi | Phạm vi |
+| Identifier | Question it answers | Scope |
 |---|---|---|
-| **traceId** | Các thao tác kỹ thuật này thuộc trace nào? | Một lần thực thi phân tán được tracing system theo dõi |
-| **correlationId** | Những event và thao tác này thuộc quy trình nghiệp vụ nào? | Một workflow hoặc business process có thể kéo dài qua nhiều trace |
-| **eventId** | Đây chính xác là sự kiện nghiệp vụ nào? | Một event ổn định qua publish, retry, redelivery và replay |
-| **causationId** | Sự kiện hoặc hành động nào gây ra sự kiện hiện tại? | Quan hệ nhân quả giữa các event hoặc command |
+| **traceId** | Which trace do these technical operations belong to? | A single distributed execution tracked by the tracing system |
+| **correlationId** | Which business workflow do these events and operations belong to? | A workflow or business process that may span multiple traces |
+| **eventId** | Which exact business event is this? | One event kept stable across publish, retry, redelivery, and replay |
+| **causationId** | Which event or action caused the current event? | Causal relationship between events or commands |
 
-Một workflow có thể kéo dài nhiều giờ hoặc nhiều ngày, vượt quá thời gian sống của một trace. Vì vậy, correlation ID có thể giữ nguyên qua nhiều trace khác nhau. Event ID phải giữ nguyên khi cùng một event được retry hoặc replay; không tạo event ID mới cho mỗi lần gửi lại.
+A workflow may run for hours or days, outliving the lifetime of a single trace. Therefore, the correlation ID can stay constant across many different traces. The event ID must remain unchanged when the same event is retried or replayed; do not generate a new event ID on each redelivery.
 
-Không dùng trace ID làm event ID. Trace ID có thể thay đổi khi replay, có thể không tồn tại nếu tracing bị tắt hoặc sampling loại bỏ trace. Ngược lại, event ID phải tồn tại độc lập với hệ thống observability để deduplicate và audit.
+Do not use trace ID as event ID. A trace ID can change on replay, or may not exist if tracing is disabled or sampling drops the trace. Conversely, an event ID must exist independently of the observability system for deduplication and auditing.
 
-Một event envelope có thể chứa metadata nghiệp vụ:
+An event envelope may contain business metadata:
 
 ~~~java
 public record EventMetadata(
@@ -76,41 +76,41 @@ public record EventMetadata(
 ) {}
 ~~~
 
-Có thể đưa metadata vào payload hoặc message headers tùy contract. Event ID, correlation ID và causation ID là dữ liệu phục vụ liên kết nghiệp vụ; trace context như traceparent và tracestate thường được truyền ở transport headers để tránh gắn contract domain với một chuẩn tracing cụ thể.
+Metadata can be placed in the payload or message headers depending on the contract. Event ID, correlation ID, and causation ID are data for business correlation; trace context such as traceparent and tracestate is typically carried in transport headers to avoid coupling the domain contract to a specific tracing standard.
 
-## 3. Trace context và W3C Trace Context
+## 3. Trace context and W3C Trace Context
 
-Trace context là thông tin giúp dịch vụ tiếp theo tiếp tục trace đang diễn ra. Chuẩn W3C Trace Context định nghĩa các header phổ biến:
+Trace context is information that allows the next service to continue the ongoing trace. The W3C Trace Context standard defines common headers:
 
-- **traceparent** chứa version, trace ID, parent span ID và trace flags.
-- **tracestate** mang thông tin vendor-specific bổ sung khi có.
-- **baggage** mang các thuộc tính ngữ cảnh được cho phép truyền qua nhiều service.
+- **traceparent** contains the version, trace ID, parent span ID, and trace flags.
+- **tracestate** carries additional vendor-specific information when present.
+- **baggage** carries contextual properties permitted to propagate across services.
 
-Một traceparent có dạng minh họa:
+An illustrative traceparent looks like:
 
 ~~~text
 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~
 
-Khi producer gửi message, trace context cần được inject vào message headers. Consumer extract context từ headers trước khi bắt đầu xử lý để span mới được nối với ngữ cảnh đã truyền.
+When the producer sends a message, trace context must be injected into message headers. The consumer extracts context from headers before starting processing so the new span connects to the propagated context.
 
-Không nên tự tạo trace ID bằng UUID rồi đặt vào header traceparent. Traceparent có cấu trúc và semantics riêng; hãy dùng OpenTelemetry propagator hoặc instrumentation của framework để inject/extract đúng chuẩn.
+Do not manually generate a trace ID with a UUID and put it in the traceparent header. Traceparent has a specific structure and semantics; use an OpenTelemetry propagator or framework instrumentation to inject/extract according to the standard.
 
-Baggage chỉ nên chứa thuộc tính cần thiết, không chứa token, credential, dữ liệu cá nhân hoặc payload nghiệp vụ. Baggage được truyền qua nhiều service nên có thể mở rộng phạm vi lộ dữ liệu và kích thước message.
+Baggage should only contain necessary attributes, not tokens, credentials, personal data, or business payloads. Baggage travels across multiple services, which can expand data exposure and increase message size.
 
-## 4. Bật tracing trong Spring Boot và Micrometer
+## 4. Enabling tracing in Spring Boot and Micrometer
 
-Trong ứng dụng Spring Boot, observability thường được tích hợp qua Micrometer Observation và một tracing bridge như Micrometer Tracing với OpenTelemetry hoặc Brave. Các thành phần thường cần có:
+In Spring Boot applications, observability is typically integrated via Micrometer Observation and a tracing bridge such as Micrometer Tracing with OpenTelemetry or Brave. Common required components include:
 
-- Observation API để tạo observation cho thao tác ứng dụng.
-- Tracing bridge và exporter để tạo, kết thúc và xuất span.
-- Context propagation để truyền ngữ cảnh qua executor và các ranh giới bất đồng bộ.
-- Logging integration để đưa trace ID và span ID vào log correlation.
-- Instrumentation cho HTTP client/server, database và messaging phù hợp với stack đang dùng.
+- Observation API to create observations for application operations.
+- Tracing bridge and exporter to create, close, and export spans.
+- Context propagation to carry context across executors and asynchronous boundaries.
+- Logging integration to inject trace ID and span ID into log correlation.
+- Instrumentation for HTTP client/server, database, and messaging appropriate for the stack in use.
 
-Tên dependency và cấu hình cụ thể phụ thuộc phiên bản Spring Boot, Spring Modulith, Spring Kafka và tracing bridge. Hãy giữ một tracing implementation thống nhất trong service và kiểm tra dependency management của phiên bản đang triển khai. Không thêm nhiều bridge cùng lúc nếu không có lý do rõ ràng.
+Specific dependency names and configurations depend on the versions of Spring Boot, Spring Modulith, Spring Kafka, and the tracing bridge. Keep one consistent tracing implementation in a service and verify dependency management for the deployed version. Do not add multiple bridges at the same time without a clear reason.
 
-Ví dụ cấu hình minh họa cho sampling và endpoint exporter:
+Illustrative configuration example for sampling and exporter endpoint:
 
 ~~~yaml
 management:
@@ -122,15 +122,15 @@ management:
       endpoint: http://otel-collector:4318/v1/traces
 ~~~
 
-Cấu hình trên chỉ minh họa cách chọn tỷ lệ sampling và endpoint OTLP; property có thể thay đổi theo phiên bản Spring Boot và exporter đang dùng. Trong production, endpoint nên được cấu hình theo môi trường và exporter cần xác thực/TLS phù hợp với hạ tầng.
+The configuration above only illustrates choosing a sampling rate and an OTLP endpoint; properties may vary depending on the Spring Boot version and exporter in use. In production, the endpoint should be configured per environment and the exporter requires authentication/TLS suitable for the infrastructure.
 
-Sampling 10% nghĩa là phần lớn trace có thể không được ghi lại. Các metric vẫn cần phản ánh toàn bộ lưu lượng; không suy ra tổng số event từ số trace được sample.
+A 10% sampling rate means most traces may not be recorded. Metrics must still reflect total traffic; do not infer total event counts from the number of sampled traces.
 
-## 5. Tạo span ở producer
+## 5. Creating spans at the producer
 
-Producer nên có span cho thao tác phát event hoặc gửi message. Span cần mô tả thao tác, destination và kết quả, không ghi toàn bộ payload.
+The producer should emit a span for publishing the event or sending the message. The span should describe the operation, destination, and outcome without recording the entire payload.
 
-Với Spring Kafka, Micrometer Observation có thể được bật trên KafkaTemplate để tạo observation cho thao tác gửi. Tùy phiên bản, cấu hình có thể được thực hiện trên bean KafkaTemplate hoặc qua property của Spring Boot:
+With Spring Kafka, Micrometer Observation can be enabled on KafkaTemplate to create observations for send operations. Depending on the version, configuration can be done on the KafkaTemplate bean or via Spring Boot properties:
 
 ~~~java
 @Bean
@@ -145,9 +145,9 @@ KafkaTemplate<String, Object> kafkaTemplate(
 }
 ~~~
 
-Đây là ví dụ API Spring Kafka ở các phiên bản hỗ trợ observation trên template. Hãy kiểm tra đúng phiên bản đang dùng và tránh cấu hình trùng nếu auto-configuration đã bật observation.
+This is an example of the Spring Kafka API in versions that support observation on the template. Check the exact version in use and avoid duplicate configuration if auto-configuration already enables observation.
 
-Nếu gửi message qua adapter riêng, có thể tạo observation quanh thao tác gửi. Observation cần bao phủ việc nhận kết quả gửi bất đồng bộ; kết thúc span ngay sau khi gọi send mà không theo dõi future có thể làm trace không phản ánh thời gian hoặc lỗi broker thực tế.
+If sending messages via a custom adapter, you can wrap the send operation in an observation. The observation should cover receiving the asynchronous send result; closing the span immediately after calling send without tracking the future can prevent the trace from reflecting actual broker latency or errors.
 
 ~~~java
 Observation observation = Observation
@@ -158,15 +158,15 @@ Observation observation = Observation
 observation.observe(() -> publisher.publish(event));
 ~~~
 
-Đoạn code trên là ví dụ về Observation API; nếu publisher trả về future, cần dùng cơ chế hỗ trợ async observation hoặc hoàn tất observation khi future kết thúc. Không giữ thread chỉ để chờ một future nếu API có thể xử lý callback hoặc completion phù hợp.
+The snippet above is an example of the Observation API; if the publisher returns a future, use an async-capable observation mechanism or complete the observation when the future finishes. Do not block a thread solely to wait on a future if the API supports an appropriate callback or completion hook.
 
-Các thuộc tính như event type và destination có cardinality thấp thường phù hợp làm span attributes. Event ID, order ID hoặc customer ID có cardinality cao; nên đặt chúng trong log hoặc span event khi cần điều tra, không dùng làm metric labels.
+Low-cardinality attributes such as event type and destination are usually suitable as span attributes. Event ID, order ID, or customer ID have high cardinality; place them in logs or span events when needed for investigation, and do not use them as metric labels.
 
-## 6. Truyền trace context qua Kafka headers
+## 6. Propagating trace context via Kafka headers
 
-Kafka message là ranh giới bất đồng bộ. Trace context của producer cần được ghi vào headers để consumer có thể tiếp tục trace. Khi Spring Kafka instrumentation được cấu hình đúng, việc inject/extract thường được thực hiện tự động. Hãy ưu tiên instrumentation chuẩn để tránh tự triển khai propagation trùng lặp.
+A Kafka message is an asynchronous boundary. The producer's trace context needs to be written into headers so the consumer can continue the trace. When Spring Kafka instrumentation is configured properly, injection/extraction is usually handled automatically. Prefer standard instrumentation to avoid implementing duplicate propagation yourself.
 
-Nếu adapter cần inject thủ công bằng OpenTelemetry API, có thể dùng TextMapPropagator. Ví dụ rút gọn:
+If an adapter must inject manually using the OpenTelemetry API, TextMapPropagator can be used. Abbreviated example:
 
 ~~~java
 private static final TextMapSetter<Headers> SETTER =
@@ -183,9 +183,9 @@ void publish(ProducerRecord<String, byte[]> record) {
 }
 ~~~
 
-Ví dụ giả định OpenTelemetry SDK và Kafka client đã được cấu hình. Chỉ dùng một cơ chế propagation cho mỗi đường gửi; nếu instrumentation tự inject headers, không inject lần nữa bằng code thủ công.
+This example assumes the OpenTelemetry SDK and Kafka client are configured. Use only one propagation mechanism per send path; if instrumentation already injects headers automatically, do not inject them again in manual code.
 
-Ở consumer, extract context từ headers trước khi xử lý:
+On the consumer, extract context from headers before processing:
 
 ~~~java
 private static final TextMapGetter<Headers> GETTER =
@@ -223,23 +223,23 @@ void consume(ConsumerRecord<String, byte[]> record) {
 }
 ~~~
 
-Đây là ví dụ minh họa extraction thủ công. Nếu Spring Kafka hoặc agent instrumentation đã tạo consumer span và extract context, không tạo thêm một consumer span trùng. Cần kiểm tra trace thực tế trong backend để xác nhận parent hoặc span link được tạo đúng.
+This is an example illustrating manual extraction. If Spring Kafka or agent instrumentation already creates a consumer span and extracts context, do not create an extra duplicate consumer span. Inspect actual traces in the backend to verify that the parent or span link is created properly.
 
-## 7. Truyền context qua listener bất đồng bộ của Spring Modulith
+## 7. Propagating context across Spring Modulith async listeners
 
-Trong Spring Modulith, listener có thể được xử lý sau commit và bất đồng bộ. Khi đó, request ban đầu đã kết thúc hoặc thread hiện tại đã thay đổi trước khi listener chạy.
+In Spring Modulith, listeners can run after commit and asynchronously. By then, the original request may have finished or the current thread may have changed before the listener executes.
 
-Nếu executor không truyền context, span của listener có thể trở thành trace mới không liên kết với producer. Context propagation cần được cấu hình cho executor được dùng bởi listener. Với Spring Boot/Micrometer, context-propagation và TaskDecorator phù hợp có thể giúp truyền observation context qua task boundary; cách cấu hình tùy phiên bản và executor.
+If the executor does not propagate context, the listener's span may become a new trace disconnected from the producer. Context propagation must be configured for the executor used by listeners. With Spring Boot/Micrometer, context-propagation and an appropriate TaskDecorator can help carry observation context across task boundaries; exact configuration depends on version and executor.
 
-Một số nguyên tắc:
+A few principles:
 
-- Dùng executor có hỗ trợ context propagation cho listener bất đồng bộ.
-- Không tự giữ ThreadLocal của request trong một khoảng thời gian dài.
-- Nếu event được lưu rồi xử lý sau khi ứng dụng restart, ThreadLocal cũ không còn tồn tại; cần lưu correlation/event metadata bền vững và thiết lập trace context mới khi replay.
-- Với replay, có thể tạo trace mới và liên kết với event ID, correlation ID và trace nguồn nếu metadata nguồn được lưu.
-- Không giả định mọi publication được xử lý trong cùng trace với HTTP request ban đầu.
+- Use an executor that supports context propagation for asynchronous listeners.
+- Do not hold onto a request's ThreadLocal across a long period of time.
+- If an event is persisted and processed after an application restart, the old ThreadLocal no longer exists; persist correlation/event metadata durably and start a new trace context upon replay.
+- On replay, you can start a new trace and link it with the event ID, correlation ID, and source trace if the source metadata was stored.
+- Do not assume every publication is processed within the same trace as the initial HTTP request.
 
-Ví dụ listener:
+Example listener:
 
 ~~~java
 @Component
@@ -258,36 +258,36 @@ class StockReservedListener {
 }
 ~~~
 
-Listener nên tập trung vào xử lý nghiệp vụ. Tracing instrumentation của framework hoặc observation quanh service xử lý nên đảm nhiệm span. Tránh tự tạo span ở nhiều lớp cho cùng một thao tác khiến trace có quá nhiều span lặp.
+Listeners should focus on business processing. Framework tracing instrumentation or an observation around the handling service should manage spans. Avoid manually creating spans in multiple layers for the same operation, which clutters traces with duplicate spans.
 
-## 8. Quan hệ parent và span links trong messaging
+## 8. Parent relationships and span links in messaging
 
-Trong request-response đồng bộ, span của service gọi thường là parent của span service được gọi. Với messaging, producer và consumer có thể cách nhau một khoảng thời gian dài, consumer có thể xử lý theo batch hoặc nhiều consumer có thể nhận cùng một event.
+In synchronous request-response, the caller service's span is typically the parent of the callee service's span. With messaging, producer and consumer may be separated by a long delay, the consumer may process in batches, or multiple consumers may receive the same event.
 
-Vì vậy, quan hệ trace không phải lúc nào cũng nên biểu diễn bằng một cây parent-child đơn giản. Instrumentation có thể dùng parent context hoặc span links tùy semantics và phiên bản OpenTelemetry messaging conventions. Span link hữu ích khi một consumer xử lý nhiều message trong batch hoặc một tác vụ được kích hoạt bởi nhiều event.
+Therefore, trace relationships should not always be represented as a simple parent-child tree. Instrumentation can use parent context or span links depending on messaging semantics and the OpenTelemetry messaging conventions version. Span links are useful when a consumer processes multiple messages in a batch or when a task is triggered by multiple events.
 
-Điều quan trọng là trace context gốc phải được giữ trong message headers và consumer phải tạo span mới với quan hệ phù hợp. Không tự ép mọi consumer thành child span trực tiếp nếu việc đó làm sai ý nghĩa của batch hoặc fan-out.
+The key is that the original trace context must be preserved in message headers and the consumer must create a new span with the appropriate relationship. Do not force every consumer into a direct child span if doing so misrepresents batching or fan-out semantics.
 
-Với một event được nhiều consumer group xử lý độc lập, mỗi consumer có thể tạo một nhánh xử lý riêng. Khi xem trace, người vận hành cần phân biệt thời gian producer publish với thời gian mỗi consumer hoàn tất; một consumer chậm không có nghĩa producer gửi thất bại.
+When an event is handled independently by multiple consumer groups, each consumer can form its own processing branch. When inspecting traces, operators need to distinguish producer publish duration from each consumer's completion time; a slow consumer does not mean the producer failed to send.
 
-## 9. Structured logging và log correlation
+## 9. Structured logging and log correlation
 
-Trace hữu ích hơn khi log chứa các định danh tương ứng. Một log có cấu trúc nên có các trường:
+Traces are more useful when logs contain the corresponding identifiers. A structured log should include these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| service.name | Dịch vụ ghi log |
-| trace_id | Liên kết log với trace |
-| span_id | Xác định span tại thời điểm ghi log |
-| event_id | Nhận diện event nghiệp vụ |
-| correlation_id | Liên kết các bước trong workflow |
-| causation_id | Xác định event hoặc command gây ra event hiện tại |
-| messaging.destination | Topic hoặc destination |
-| consumer.group | Consumer group đang xử lý |
-| event.type | Loại event |
-| attempt | Lần xử lý hoặc retry hiện tại |
+| service.name | Service emitting the log |
+| trace_id | Links the log to the trace |
+| span_id | Identifies the span at log emission time |
+| event_id | Identifies the business event |
+| correlation_id | Links steps in the workflow |
+| causation_id | Identifies the event or command that caused the current event |
+| messaging.destination | Topic or destination |
+| consumer.group | Consumer group processing the event |
+| event.type | Event type |
+| attempt | Current processing or retry attempt |
 
-Ví dụ log JSON:
+Example JSON log:
 
 ~~~json
 {
@@ -303,39 +303,39 @@ Ví dụ log JSON:
 }
 ~~~
 
-Không ghi toàn bộ payload, token, credential hoặc dữ liệu cá nhân chỉ để thuận tiện tìm kiếm. Nếu cần điều tra payload, dùng event ID để truy cập kho dữ liệu được kiểm soát quyền và audit.
+Do not log entire payloads, tokens, credentials, or personal data merely for search convenience. If payload inspection is needed, use the event ID to access an access-controlled and audited data store.
 
-Trace ID trong MDC cần được làm sạch sau khi task kết thúc. Thread pool tái sử dụng thread; nếu context không được đóng đúng cách, log của request sau có thể mang trace ID của request trước. Dùng scope/context API với try/finally hoặc cơ chế tự đóng để tránh rò rỉ context giữa các task.
+The trace ID in MDC must be cleaned up after the task finishes. Thread pools reuse threads; if context is not closed properly, a subsequent request's logs may carry the previous request's trace ID. Use the scope/context API with try/finally or auto-closing mechanisms to prevent context leakage across tasks.
 
-## 10. Metrics cho producer và consumer
+## 10. Metrics for producers and consumers
 
-Metrics cho biết xu hướng và mức độ ảnh hưởng trên toàn hệ thống; tracing giúp điều tra một lần thực thi cụ thể. Nên có metrics ở cả producer, broker và consumer:
+Metrics show trends and system-wide impact; tracing helps investigate a specific execution. Metrics should exist across producer, broker, and consumer:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| event_publish_total | Số lần ứng dụng yêu cầu publish event |
-| event_publish_duration | Thời gian gửi và nhận kết quả |
-| event_publish_failure_total | Số lần gửi thất bại |
-| event_consume_total | Số event consumer đã xử lý |
-| event_consume_duration | Thời gian xử lý một event |
-| event_consume_failure_total | Số lần xử lý thất bại |
-| event_retry_total | Số lần retry |
-| event_dead_letter_total | Số event chuyển sang dead-letter |
-| event_publication_incomplete | Số publication chưa hoàn tất |
-| kafka_consumer_lag | Khoảng cách giữa consumer và log mới nhất |
+| event_publish_total | Number of times the application requests event publication |
+| event_publish_duration | Time taken to send and receive the send result |
+| event_publish_failure_total | Number of failed sends |
+| event_consume_total | Number of events processed by the consumer |
+| event_consume_duration | Time taken to process one event |
+| event_consume_failure_total | Number of failed processing attempts |
+| event_retry_total | Number of retries |
+| event_dead_letter_total | Number of events moved to dead-letter |
+| event_publication_incomplete | Number of incomplete publications |
+| kafka_consumer_lag | Distance between the consumer and the latest log offset |
 
-Tên metric là ví dụ; hãy theo convention của Micrometer và instrumentation đang sử dụng. Dùng tag có cardinality thấp như event type, destination, consumer group và outcome. Không dùng event ID, trace ID, order ID hoặc customer ID làm tag vì số lượng giá trị không giới hạn có thể làm tăng bộ nhớ và chi phí backend.
+Metric names are examples; follow the conventions of Micrometer and the instrumentation in use. Use low-cardinality tags such as event type, destination, consumer group, and outcome. Do not use event ID, trace ID, order ID, or customer ID as tags because an unbounded number of values can drive up memory and backend costs.
 
-Không dùng trace sampling để thay thế metrics. Nếu chỉ trace 10% request, metric vẫn phải đếm đủ tổng số lần publish, consume và lỗi.
+Do not use trace sampling as a substitute for metrics. Even if only 10% of requests are traced, metrics must still count 100% of publishes, consumes, and failures.
 
-## 11. Theo dõi retry và lỗi xuyên suốt trace
+## 11. Tracking retries and errors across traces
 
-Khi consumer xử lý lỗi, trace nên ghi nhận loại lỗi, attempt và policy action. Nếu retry xảy ra trong cùng process, có thể tạo span cho từng attempt hoặc span event thể hiện lần thử. Nếu retry được lên lịch rồi chạy ở thời điểm khác, mỗi lần thực thi có thể tạo trace mới nhưng vẫn giữ event ID và correlation ID để tìm lại toàn bộ lịch sử.
+When a consumer handles an error, the trace should record the error type, attempt, and policy action. If retries occur within the same process, you can create a span per attempt or a span event indicating the retry. If a retry is scheduled and runs later, each execution can start a new trace while keeping the event ID and correlation ID to retrieve the full history.
 
-Ví dụ các thuộc tính hữu ích:
+Examples of useful attributes:
 
 - event.type
-- event.id khi cần tra cứu và không dùng làm metric label
+- event.id when needed for lookup and not used as a metric label
 - messaging.destination
 - messaging.kafka.partition
 - messaging.kafka.offset
@@ -345,69 +345,68 @@ Ví dụ các thuộc tính hữu ích:
 - retry.next_attempt_at
 - error.policy_action
 
-Không đưa nội dung exception có thể chứa dữ liệu nhạy cảm vào span attribute. Có thể ghi exception event với loại lỗi và stack trace theo chính sách bảo mật/log retention của tổ chức.
+Do not put exception message text that may contain sensitive data into span attributes. You can record an exception event with the error type and stack trace according to organizational security and log retention policies.
 
-Nếu Event Publication Registry giữ publication incomplete, dashboard nên liên kết được publication ID với event ID và trace/log tương ứng. Registry theo dõi trạng thái giao event; tracing ghi lại thời gian và quan hệ thực thi. Hai nguồn bổ sung nhau nhưng không thay thế nhau.
+If the Event Publication Registry holds an incomplete publication, dashboards should be able to link the publication ID with the event ID and corresponding trace/logs. The registry tracks event delivery state; tracing records timing and execution relationships. The two sources complement each other rather than replacing each other.
 
-## 12. Sampling và chi phí quan sát
+## 12. Sampling and observability costs
 
-Tracing có thể tạo lượng dữ liệu lớn, đặc biệt khi event throughput cao. Sampling giúp kiểm soát chi phí nhưng cần được chọn theo mục tiêu:
+Tracing can generate large volumes of data, especially at high event throughput. Sampling helps control cost, but must be chosen according to your goals:
 
-- Head sampling quyết định ở đầu trace, đơn giản và tiết kiệm nhưng có thể bỏ qua trace chỉ trở nên quan trọng ở consumer.
-- Tail sampling có thể giữ trace dựa trên kết quả cuối cùng như lỗi hoặc độ trễ cao, nhưng cần collector giữ dữ liệu đủ lâu và có tài nguyên phù hợp.
-- Một số luồng quan trọng có thể được cấu hình sampling cao hơn theo service hoặc operation.
+- Head sampling decides at the start of a trace; it is simple and economical, though it can miss traces that only become interesting at the consumer.
+- Tail sampling can retain traces based on final outcomes like errors or high latency, but requires collectors to buffer data long enough and have sufficient resources.
+- Critical flows can be configured with higher sampling rates per service or operation.
 
-Khi producer và consumer ở nhiều service, propagation cần giữ sampling flags theo chuẩn. Không tự thay trace flags ở consumer nếu không có policy thống nhất, vì có thể làm trace bị đứt hoặc tăng dữ liệu ngoài dự kiến.
+When producer and consumer span multiple services, propagation must preserve sampling flags per standard. Do not alter trace flags on the consumer without a unified policy, as that can break traces or cause unexpected data growth.
 
-Dù sampling thấp, vẫn cần metrics và log có correlation để theo dõi tổng quan. Với event quan trọng, có thể tăng sampling theo loại operation hoặc dùng tail sampling để ưu tiên trace lỗi, nhưng cần kiểm soát cardinality và chi phí lưu trữ.
+Even with low sampling rates, metrics and correlated logs are still needed for overall visibility. For critical events, you can increase sampling by operation type or use tail sampling to prioritize error traces, while controlling cardinality and storage costs.
 
-## 13. Kiểm thử trace producer-consumer
+## 13. Testing producer-consumer tracing
 
-Kiểm thử cần xác nhận trace context đi qua đúng ranh giới, không chỉ xác nhận log có trace ID:
+Tests must verify that trace context crosses the right boundaries, not just that logs contain a trace ID:
 
-1. HTTP request phát application event và producer span được tạo.
-2. Trace context được inject vào Kafka headers.
-3. Consumer extract context và tạo span có quan hệ đúng với producer.
-4. Event ID và correlation ID được giữ nguyên qua producer, broker và consumer.
-5. Listener bất đồng bộ sau commit vẫn có context hoặc metadata liên kết theo thiết kế.
-6. Retry tạo dấu vết attempt có thể tìm theo event ID.
-7. Replay tạo trace mới nhưng giữ event ID/correlation ID để nối lịch sử nghiệp vụ.
-8. Consumer batch hoặc fan-out dùng parent/span links phù hợp.
-9. Log của producer và consumer chứa trace ID/span ID đúng với span hiện tại.
-10. Metric đếm đầy đủ kể cả khi trace bị sampling.
-11. Context được đóng sau task, không rò sang request tiếp theo.
-12. Payload và baggage không chứa secret hoặc dữ liệu nhạy cảm.
+1. An HTTP request publishes an application event and a producer span is created.
+2. Trace context is injected into Kafka headers.
+3. The consumer extracts context and creates a span properly linked to the producer.
+4. Event ID and correlation ID remain unchanged across producer, broker, and consumer.
+5. An asynchronous post-commit listener retains the context or correlation metadata by design.
+6. Retries leave attempt traces searchable by event ID.
+7. Replays start a new trace while preserving event ID/correlation ID to link business history.
+8. Batch or fan-out consumers use appropriate parent/span links.
+9. Producer and consumer logs contain trace ID/span ID matching the active span.
+10. Metrics count every execution even when traces are sampled.
+11. Context is closed after a task completes and does not leak to the next request.
+12. Payloads and baggage do not contain secrets or sensitive data.
 
-Trong integration test, có thể dùng in-memory span exporter hoặc OpenTelemetry test tooling để kiểm tra span và parent/link. Với Kafka, dùng broker test phù hợp để xác nhận headers thực sự tồn tại trong record. Mock producer không đủ để chứng minh propagation qua serializer và broker.
+In integration tests, an in-memory span exporter or OpenTelemetry test tooling can verify spans and parent/link relationships. For Kafka, use an appropriate test broker to confirm headers are genuinely present in the record. Mocking the producer is not sufficient to prove propagation through serializers and the broker.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Chỉ ghi trace ID trong producer log | Consumer không thể nối trace | Inject trace context vào message headers |
-| Dùng event ID làm trace ID | Trộn identity nghiệp vụ với identity thực thi | Giữ event ID và trace ID riêng |
-| Async executor không truyền context | Listener tạo trace rời rạc | Cấu hình context propagation hoặc lưu metadata liên kết |
-| Tạo span trùng ở nhiều lớp | Trace khó đọc và thời gian bị tính lặp | Chọn một instrumentation owner cho mỗi thao tác |
-| Kết thúc span trước khi future gửi hoàn tất | Trace không thể hiện lỗi/latency broker | Hoàn tất observation khi async operation hoàn tất |
-| Dùng trace ID làm metric tag | Cardinality tăng không giới hạn | Chỉ dùng ID trong trace/log |
-| Nuốt exception rồi ghi log | Publication có thể bị coi là thành công | Truyền lỗi hoặc ghi trạng thái quarantine có chủ đích |
-| Replay không giữ event ID | Khó deduplicate và điều tra | Giữ event identity ổn định qua replay |
+| Only logging trace ID on the producer | Consumer cannot continue the trace | Inject trace context into message headers |
+| Using event ID as trace ID | Mixes business identity with execution identity | Keep event ID and trace ID separate |
+| Async executor does not propagate context | Listener starts disconnected traces | Configure context propagation or persist linking metadata |
+| Creating duplicate spans across layers | Traces are noisy and durations are double-counted | Choose one instrumentation owner per operation |
+| Closing span before send future finishes | Trace misses broker latency or errors | Complete observation when the async operation finishes |
+| Using trace ID as a metric tag | Unbounded cardinality explosion | Use IDs only in traces/logs |
+| Swallowing exceptions and logging | Publication may be treated as complete | Propagate errors or intentionally record quarantine state |
+| Replay does not preserve event ID | Hard to deduplicate and investigate | Keep event identity stable across replays |
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-Trước khi đưa tracing producer-consumer vào production, xác nhận:
+Before rolling producer-consumer tracing out to production, verify:
 
-- Tracing bridge và exporter được cấu hình thống nhất trong các service.
-- HTTP server/client, Spring Modulith listener và Kafka producer/consumer có instrumentation phù hợp.
-- Trace context W3C được inject/extract qua Kafka headers.
-- Executor xử lý listener bất đồng bộ có context propagation.
-- Event ID, correlation ID và causation ID được định nghĩa với semantics rõ.
-- Retry và replay giữ event ID; trace mới vẫn có liên kết nghiệp vụ.
-- Span attributes dùng giá trị có cardinality phù hợp.
-- Metrics không chứa trace ID hoặc event ID làm label.
-- Log có trace ID, span ID, event ID và correlation ID khi cần.
-- Sampling, retention, quyền truy cập và bảo vệ dữ liệu đã được thiết lập.
-- Có kiểm thử trace xuyên producer, broker, consumer và downstream.
+- Tracing bridge and exporter are configured consistently across services.
+- HTTP server/client, Spring Modulith listeners, and Kafka producer/consumer have appropriate instrumentation.
+- W3C trace context is injected/extracted via Kafka headers.
+- Executors running asynchronous listeners have context propagation configured.
+- Event ID, correlation ID, and causation ID are defined with clear semantics.
+- Retries and replays preserve event ID; new traces retain business links.
+- Span attributes use values with appropriate cardinality.
+- Metrics do not contain trace IDs or event IDs as labels.
+- Logs include trace ID, span ID, event ID, and correlation ID where needed.
+- Sampling, retention, access permissions, and data protection are established.
+- Tests cover tracing across producer, broker, consumer, and downstream calls.
 
-Trace producer-consumer giúp đội vận hành nhìn thấy một event đi qua các module và dịch vụ như thế nào, mất bao lâu và thất bại ở đâu. Khi truyền trace context đúng qua message headers, giữ riêng event/correlation identity, instrument các ranh giới bất đồng bộ và kết hợp trace với logs cùng metrics, ứng dụng Spring Modulith có thể điều tra sự cố xuyên suốt mà vẫn giữ event contract độc lập với nền tảng observability.
-
+Producer-consumer tracing lets operations teams see how an event travels across modules and services, how long it takes, and where it fails. When trace context is properly propagated through message headers, event and correlation identities remain distinct, asynchronous boundaries are instrumented, and traces are combined with logs and metrics, a Spring Modulith application can investigate incidents end to end while keeping the event contract independent of the observability platform.

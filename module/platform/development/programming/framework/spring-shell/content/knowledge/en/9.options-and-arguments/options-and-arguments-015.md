@@ -1,41 +1,41 @@
-# Phân biệt mặc định của framework với mặc định nghiệp vụ
+# Distinguishing Framework Defaults from Business Defaults
 
-Khi người dùng bỏ qua một tùy chọn, ứng dụng có thể vẫn cần một giá trị để tiếp tục. Ví dụ, `report list` có thể hiển thị tối đa 20 dòng theo mặc định; khi tạo hóa đơn, ngày đến hạn có thể được tính theo điều khoản thanh toán của khách hàng. Hai trường hợp đều tạo ra một giá trị khi đầu vào không được cung cấp, nhưng chúng thuộc hai tầng khác nhau.
+When a user omits an option, the application may still need a value to proceed. For example, `report list` might display at most 20 rows by default; when creating an invoice, the due date might be calculated from the customer's payment terms. Both cases produce a value when input is not supplied, yet they belong to two different layers.
 
-Spring Shell hỗ trợ khai báo giá trị mặc định cho option ngay tại tầng command. Framework điền giá trị đó khi người dùng bỏ qua option, chuyển đổi giá trị sang kiểu Java và truyền vào phương thức xử lý. Đây là **mặc định của framework**. **Mặc định nghiệp vụ** là quy tắc của ứng dụng hoặc miền nghiệp vụ để quyết định giá trị có ý nghĩa khi không có lựa chọn cụ thể, có thể phụ thuộc khách hàng, chính sách, thời điểm hoặc trạng thái dữ liệu.
+Spring Shell supports declaring default values for options right at the command layer. The framework fills in that value when the user omits the option, converts it to the Java type, and passes it to the handler method. This is a **framework default**. A **business default** is an application or domain rule that determines a meaningful value when no specific choice is provided, which may depend on the customer, policy, time, or data state.
 
-Spring Shell cung cấp nhiều cách khai báo option: annotation legacy `@ShellOption`, annotation mới `@Option` và đăng ký programmatic qua `CommandRegistration`. Cả ba mô hình đều có cách biểu diễn default value, nhưng cú pháp và cách khai báo option có khác nhau. Bài này giúp chọn đúng tầng để đặt mặc định và tránh để cấu hình CLI vô tình quyết định quy tắc nghiệp vụ.
+Spring Shell provides several ways to declare options: the legacy `@ShellOption` annotation, the newer `@Option` annotation, and programmatic registration via `CommandRegistration`. All three models can express default values, though their syntax and option declarations differ. This lesson helps you choose the right layer for placing defaults and avoid letting CLI configuration accidentally dictate business rules.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giá trị mặc định được Spring Shell điền với giá trị mặc định do service hoặc domain quyết định.
-- Khai báo default value bằng `@ShellOption`, `@Option` và `CommandRegistration`.
-- Phân biệt option bắt buộc, option tùy chọn không có default và option có default.
-- Hiểu ý nghĩa của `ShellOption.NONE` và `ShellOption.NULL` trong API legacy.
-- Đặt mặc định nghiệp vụ ở đúng tầng để các kênh gọi khác CLI cũng tuân theo cùng quy tắc.
-- Kiểm thử cả giá trị mặc định lẫn đầu vào do người dùng cung cấp.
+- Distinguish default values filled by Spring Shell from defaults decided by services or the domain.
+- Declare default values with `@ShellOption`, `@Option`, and `CommandRegistration`.
+- Distinguish required options, optional options without defaults, and options with defaults.
+- Understand the meaning of `ShellOption.NONE` and `ShellOption.NULL` in the legacy API.
+- Place business defaults in the proper layer so non-CLI channels follow the same rules.
+- Test both default values and user-supplied inputs.
 
-## 1. Hai loại mặc định giải quyết hai vấn đề khác nhau
+## 1. Two Types of Defaults Solve Two Different Problems
 
-Giả sử ứng dụng có command `report list`. Khi người dùng không truyền `--limit`, giao diện CLI có thể tự chọn 20 dòng để kết quả không quá dài. Con số 20 là lựa chọn tiện dụng cho cách trình bày kết quả trong CLI.
+Suppose an application has a `report list` command. When the user does not pass `--limit`, the CLI can pick 20 rows so output is not overly long. The number 20 is a convenience choice for presenting results in the CLI.
 
-Ngược lại, khi tạo hóa đơn cho khách hàng, ngày đến hạn có thể phụ thuộc vào điều khoản thanh toán đã thỏa thuận. Khách hàng A được thanh toán trong 15 ngày, khách hàng B trong 30 ngày. Nếu người dùng không truyền `--due-date`, ứng dụng cần áp dụng điều khoản của chính khách hàng đó. Đây là quy tắc nghiệp vụ.
+Conversely, when creating an invoice for a customer, the due date may depend on agreed payment terms. Customer A pays within 15 days, Customer B within 30 days. If the user does not pass `--due-date`, the application must apply that specific customer's terms. That is a business rule.
 
-| Tiêu chí | Mặc định của framework | Mặc định nghiệp vụ |
+| Criterion | Framework default | Business default |
 |---|---|---|
-| Tầng chịu trách nhiệm | Spring Shell và khai báo command | Service, domain hoặc chính sách ứng dụng |
-| Mục đích | Giúp cú pháp CLI thuận tiện và xác định giá trị đầu vào khi option bị bỏ qua | Bảo đảm nghiệp vụ có giá trị hợp lệ theo quy tắc miền |
-| Ví dụ | `--limit` mặc định `20`, `--format` mặc định `table` | Ngày đến hạn theo điều khoản khách hàng, trạng thái hóa đơn ban đầu là `DRAFT` |
-| Phạm vi áp dụng | Khi gọi command qua Spring Shell | Mọi kênh gọi cùng nghiệp vụ: CLI, REST, batch, message consumer |
-| Có thể phụ thuộc dữ liệu nghiệp vụ? | Thông thường không; giá trị được khai báo tĩnh trong metadata command | Có; có thể dựa vào khách hàng, hợp đồng, chính sách và thời điểm |
+| Responsible layer | Spring Shell and command declaration | Service, domain, or application policy |
+| Purpose | Makes CLI syntax convenient and supplies an input value when an option is omitted | Ensures business logic has a valid value per domain rules |
+| Example | `--limit` defaults to `20`, `--format` defaults to `table` | Due date from customer terms, initial invoice status is `DRAFT` |
+| Scope of application | When invoking the command through Spring Shell | All channels invoking the same logic: CLI, REST, batch, message consumer |
+| Can depend on business data? | Normally no; value is declared statically in command metadata | Yes; can depend on customer, contract, policy, and current time |
 
-Quy tắc dễ nhớ: mặc định của framework giúp người dùng gọi lệnh dễ hơn; mặc định nghiệp vụ giúp ứng dụng ra quyết định đúng ngay cả khi không có giao diện dòng lệnh.
+An easy rule to remember: framework defaults make commands easier for users to invoke; business defaults help the application make the right decision even without a command-line interface.
 
-## 2. Mặc định của framework trong Spring Shell
+## 2. Framework Defaults in Spring Shell
 
-Spring Shell cho phép khai báo `defaultValue` cho option. Khi người dùng không cung cấp option, framework dùng giá trị mặc định đã khai báo để tạo tham số cho command target.
+Spring Shell lets you declare `defaultValue` for an option. When the user does not supply the option, the framework uses the declared default value to build the parameter for the command target.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -45,54 +45,54 @@ import org.springframework.shell.standard.ShellOption;
 @ShellComponent
 public class ReportCommands {
 
-    @ShellMethod(key = "report list", value = "Liệt kê báo cáo.")
+    @ShellMethod(key = "report list", value = "List reports.")
     public String list(
             @ShellOption(value = {"-l", "--limit"},
                     defaultValue = "20",
-                    help = "Số dòng tối đa cần hiển thị.") int limit) {
-        return "Hiển thị tối đa " + limit + " báo cáo.";
+                    help = "Maximum number of rows to display.") int limit) {
+        return "Displaying up to " + limit + " reports.";
     }
 }
 ```
 
-Hai cách gọi sau tạo cùng giá trị `limit`:
+The two invocations below produce `limit` values:
 
 ```text
 report list
 report list --limit 5
 ```
 
-Trong lần gọi đầu, Spring Shell điền `20`. Trong lần gọi thứ hai, giá trị người dùng nhập `5` được ưu tiên. Phương thức `list()` nhận giá trị đã được phân giải; nó không cần tự kiểm tra xem option có được nhập hay không để áp dụng default value.
+In the first invocation, Spring Shell fills in `20`. In the second, the user-supplied value `5` takes precedence. The `list()` method receives the resolved value; it does not need to check whether the option was entered in order to apply the default value.
 
-### Default value là chuỗi trước khi chuyển đổi kiểu
+### Default Values Are Strings Before Type Conversion
 
-Trong API legacy, `@ShellOption.defaultValue` được mô tả là giá trị dạng văn bản trước khi chuyển đổi. Vì vậy, giá trị mặc định cần hợp lệ với kiểu tham số:
+In the legacy API, `@ShellOption.defaultValue` is defined as a text value before conversion. Therefore, the default value must be valid for the parameter type:
 
 ```java
-@ShellMethod(key = "report recent", value = "Liệt kê báo cáo gần đây.")
+@ShellMethod(key = "report recent", value = "List recent reports.")
 public String recent(
         @ShellOption(value = "--days", defaultValue = "7") int days) {
-    return "Tìm báo cáo trong " + days + " ngày gần đây.";
+    return "Finding reports from the last " + days + " days.";
 }
 ```
 
-Giá trị chuỗi `"7"` được chuyển thành `int`. Với kiểu enum, ngày tháng hoặc kiểu miền riêng, giá trị mặc định cũng cần có định dạng mà `ConversionService` hoặc converter tương ứng hiểu được. Nếu mặc định không thể chuyển đổi hoặc vi phạm validation, command có thể không chạy thành công dù người dùng không truyền option đó.
+The string `"7"` is converted to `int`. For enums, dates, or custom domain types, the default value must also use a format understood by `ConversionService` or the corresponding converter. If a default cannot be converted or violates validation, the command may fail even when the user does not pass that option.
 
-### Cùng một ý nghĩa trong ba mô hình đăng ký
+### Same Meaning Across Three Registration Models
 
-Spring Shell 3.x có thể khai báo default value theo ba cách:
+Spring Shell 3.x can declare default values in three ways:
 
 **Legacy annotation – `@ShellOption`:**
 
 ```java
-@ShellMethod(key = "report list", value = "Liệt kê báo cáo.")
+@ShellMethod(key = "report list", value = "List reports.")
 public String list(
         @ShellOption(value = "--limit", defaultValue = "20") int limit) {
-    return "Giới hạn: " + limit;
+    return "Limit: " + limit;
 }
 ```
 
-**Annotation mới – `@Option`:**
+**New annotation – `@Option`:**
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -101,10 +101,10 @@ import org.springframework.shell.command.annotation.Option;
 @Command
 public class ReportCommands {
 
-    @Command(command = "report list", description = "Liệt kê báo cáo.")
+    @Command(command = "report list", description = "List reports.")
     public String list(
             @Option(longNames = "limit", defaultValue = "20") Integer limit) {
-        return "Giới hạn: " + limit;
+        return "Limit: " + limit;
     }
 }
 ```
@@ -125,46 +125,46 @@ CommandRegistration reportListCommand() {
             .withTarget()
                 .function(context -> {
                     Integer limit = context.getOptionValue("limit");
-                    return "Giới hạn: " + limit;
+                    return "Limit: " + limit;
                 })
                 .and()
             .build();
 }
 ```
 
-Ba ví dụ đều đặt default value ở metadata của option. Chọn cú pháp tương ứng với mô hình đăng ký mà dự án đang dùng; không cần trộn các mô hình chỉ để khai báo cùng một giá trị.
+All three examples place the default value in option metadata. Choose the syntax matching the registration model your project uses; there is no need to mix models just to declare the same value.
 
-## 3. Bắt buộc, tùy chọn và có default là ba trạng thái cần phân biệt
+## 3. Required, Optional, and Defaulted Are Three Distinct States
 
-Một option có thể bắt buộc hoặc không bắt buộc. Một option tùy chọn có thể trả về `null`, hoặc framework có thể cung cấp một default value. Không nên coi “không bắt buộc” và “có giá trị mặc định” là cùng một khái niệm.
+An option can be required or optional. An optional option can return `null`, or the framework can supply a default value. Do not treat "optional" and "has a default value" as the same concept.
 
-| Trạng thái | Khi người dùng bỏ qua option | Ý nghĩa |
+| State | When user omits option | Meaning |
 |---|---|---|
-| Bắt buộc | Framework báo thiếu option; target không được gọi | Người dùng phải cung cấp giá trị. |
-| Tùy chọn, không có default | Giá trị vắng mặt được biểu diễn bằng `null` hoặc trạng thái không có giá trị tùy target | Ứng dụng quyết định cách xử lý khi thiếu. |
-| Có default value | Framework cung cấp giá trị đã khai báo | Target nhận giá trị mặc định thay cho đầu vào bị bỏ qua. |
+| Required | Framework reports missing option; target is not called | The user must provide a value. |
+| Optional, no default | Absent value is represented by `null` or an unset state depending on target | The application decides how to handle absence. |
+| Has default value | Framework supplies the declared value | Target receives the default value in place of omitted input. |
 
-### API legacy: `ShellOption.NONE` và `ShellOption.NULL`
+### Legacy API: `ShellOption.NONE` and `ShellOption.NULL`
 
-Trong `@ShellOption`, mặc định của thuộc tính `defaultValue` là `ShellOption.NONE`. Giá trị này biểu thị không có default, nên tham số là bắt buộc. Dùng `ShellOption.NULL` để biểu thị option không bắt buộc và giá trị nhận được khi bỏ qua là `null`:
+On `@ShellOption`, the default of the `defaultValue` attribute is `ShellOption.NONE`. This value signifies no default, making the parameter required. Use `ShellOption.NULL` to mark an option as optional so the value received when omitted is `null`:
 
 ```java
-@ShellMethod(key = "customer search", value = "Tìm khách hàng theo từ khóa.")
+@ShellMethod(key = "customer search", value = "Search customers by keyword.")
 public String search(
         @ShellOption(value = "--keyword",
                 defaultValue = ShellOption.NULL) String keyword) {
     if (keyword == null || keyword.isBlank()) {
-        return "Chưa cung cấp từ khóa.";
+        return "No keyword provided.";
     }
-    return "Tìm khách hàng theo: " + keyword;
+    return "Searching customers by: " + keyword;
 }
 ```
 
-Người dùng có thể chạy `customer search` mà không truyền `--keyword`. Phương thức nhận `null` và quyết định phản hồi. Nếu khai báo `defaultValue = "all"`, Spring Shell sẽ truyền chuỗi `all` khi option bị bỏ qua; lúc đó phương thức không còn nhận biết sự vắng mặt chỉ từ giá trị `keyword`.
+Users can run `customer search` without passing `--keyword`. The method receives `null` and decides the response. If `defaultValue = "all"` were declared, Spring Shell would pass the string `all` when the option is omitted; the method could then no longer detect absence from the `keyword` value alone.
 
-### Annotation mới và programmatic registration
+### New Annotations and Programmatic Registration
 
-Với mô hình annotation mới, dùng `@Option(required = false)` cho option tùy chọn không có default và `@Option(required = true)` cho option bắt buộc. Với programmatic registration, dùng `.required(false)` hoặc `.required()` tương ứng:
+With the new annotation model, use `@Option(required = false)` for optional options without defaults and `@Option(required = true)` for required options. With programmatic registration, use `.required(false)` or `.required()` accordingly:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -176,7 +176,7 @@ public class CustomerCommands {
     @Command(command = "customer search")
     public String search(@Option(longNames = "keyword", required = false)
                          String keyword) {
-        return keyword == null ? "Chưa cung cấp từ khóa." : "Từ khóa: " + keyword;
+        return keyword == null ? "No keyword provided." : "Keyword: " + keyword;
     }
 }
 ```
@@ -201,7 +201,7 @@ public class CustomerProgrammaticCommands {
                 .withTarget()
                     .function(context -> {
                         String keyword = context.getOptionValue("keyword");
-                        return keyword == null ? "Chưa cung cấp từ khóa." : keyword;
+                        return keyword == null ? "No keyword provided." : keyword;
                     })
                     .and()
                 .build();
@@ -209,29 +209,29 @@ public class CustomerProgrammaticCommands {
 }
 ```
 
-Khi cần một giá trị mặc định, khai báo `defaultValue` thay vì để target tự suy ra từ một giá trị giả. Khi cần phân biệt rõ “người dùng không truyền” với “người dùng truyền một giá trị”, giữ option ở trạng thái tùy chọn và xử lý `null` ở tầng phù hợp.
+When a default value is needed, declare `defaultValue` instead of letting the target infer one from a sentinel value. When you need to clearly distinguish "user did not pass it" from "user passed a value", keep the option optional and handle `null` in the appropriate layer.
 
-## 4. Mặc định boolean và cờ bật/tắt
+## 4. Boolean Defaults and Toggle Flags
 
-Boolean thường được dùng làm cờ. Với `boolean` nguyên thủy, option dạng cờ có arity mặc định bằng 0: khi không truyền, giá trị thường là `false`; khi truyền cờ, giá trị thành `true`. Nếu cần nhận cả giá trị `false` tường minh, đặt arity bằng 1:
+Booleans are often used as flags. With primitive `boolean`, flag-style options have a default arity of 0: when omitted, the value is usually `false`; when the flag is passed, the value becomes `true`. If you need to accept an explicit `false` value as well, set arity to 1:
 
 ```java
-@ShellMethod(key = "report export", value = "Xuất báo cáo.")
+@ShellMethod(key = "report export", value = "Export report.")
 public String export(
         @ShellOption(value = "--dry-run", arity = 1, defaultValue = "true") boolean dryRun) {
-    return dryRun ? "Chỉ mô phỏng, không ghi dữ liệu." : "Thực hiện xuất báo cáo.";
+    return dryRun ? "Simulation only, no data written." : "Executing report export.";
 }
 ```
 
-Với default `true`, người dùng không truyền `--dry-run` vẫn nhận `true`. Ví dụ đặt `arity = 1` để option nhận giá trị tường minh; khi cần thực thi thật, người dùng gọi `report export --dry-run false`. Nếu không cấu hình arity, option boolean thường hoạt động như cờ không nhận token giá trị. Vì vậy, đối với cờ hành động, hãy cân nhắc kỹ default để tránh một lệnh trông như đã chạy nhưng thực tế chỉ mô phỏng hoặc ngược lại.
+With default `true`, users who omit `--dry-run` still receive `true`. The example sets `arity = 1` so the option takes an explicit value; when ready to actually execute, the user invokes `report export --dry-run false`. Without configuring arity, boolean options usually act as flags taking no value token. Therefore, for action flags, choose defaults carefully to avoid a command appearing to have run when it only simulated, or vice versa.
 
-Kiểu `boolean` và `Boolean` có thể có hành vi khác nhau khi option vắng mặt, đặc biệt giữa các target/resolver. Trong mô hình programmatic, tài liệu kiểu dữ liệu của Spring Shell minh họa `Boolean` không có giá trị mặc định có thể nhận `null`, còn `boolean` nguyên thủy nhận `false`. Nếu cần trạng thái ba giá trị “không chỉ định / bật / tắt”, hãy dùng kiểu tham chiếu `Boolean` hoặc một kiểu biểu diễn tường minh và kiểm thử trên đúng API của dự án.
+`boolean` and `Boolean` can behave differently when an option is absent, especially across targets/resolvers. In the programmatic model, Spring Shell's data types documentation shows that `Boolean` without a default value can receive `null`, whereas primitive `boolean` receives `false`. If a three-state "unspecified / on / off" representation is needed, use the `Boolean` reference type or an explicit representation type and test against your project's exact API.
 
-## 5. Mặc định nghiệp vụ thuộc về service hoặc domain
+## 5. Business Defaults Belong to Services or the Domain
 
-Giả sử command `invoice create` cho phép người dùng nhập ngày đến hạn. Nếu họ không nhập, ngày đến hạn được xác định theo điều khoản thanh toán của khách hàng. Điều khoản này là quy tắc nghiệp vụ, có thể khác giữa từng khách hàng và thay đổi theo hợp đồng.
+Suppose an `invoice create` command lets users enter a due date. If they omit it, the due date is determined by the customer's payment terms. Those terms are a business rule, varying by customer and changing with contracts.
 
-Trong command, khai báo option tùy chọn không có default:
+In the command, declare an optional option without a default:
 
 ```java
 import java.time.LocalDate;
@@ -245,19 +245,19 @@ public class InvoiceCommands {
         this.invoiceService = invoiceService;
     }
 
-    @ShellMethod(key = "invoice create", value = "Tạo hóa đơn cho khách hàng.")
+    @ShellMethod(key = "invoice create", value = "Create an invoice for a customer.")
     public String create(
             @ShellOption("--customer-id") long customerId,
             @ShellOption(value = "--due-date",
                     defaultValue = ShellOption.NULL) LocalDate requestedDueDate) {
         Invoice invoice = invoiceService.create(customerId, requestedDueDate);
-        return "Đã tạo hóa đơn #" + invoice.id()
-                + ", hạn thanh toán " + invoice.dueDate();
+        return "Created invoice #" + invoice.id()
+                + ", due date " + invoice.dueDate();
     }
 }
 ```
 
-Service quyết định giá trị thực tế:
+The service decides the actual value:
 
 ```java
 import java.time.LocalDate;
@@ -275,7 +275,7 @@ public class InvoiceService {
 
     public Invoice create(long customerId, LocalDate requestedDueDate) {
         Customer customer = customerRepository.findById(customerId)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy khách hàng."));
+                .orElseThrow(() -> new IllegalArgumentException("Customer not found."));
 
         LocalDate effectiveDueDate = requestedDueDate != null
                 ? requestedDueDate
@@ -286,140 +286,140 @@ public class InvoiceService {
 }
 ```
 
-Ở đây, Spring Shell chỉ chuyển `--due-date` thành `LocalDate` hoặc truyền `null`. `InvoiceService` mới là nơi quyết định ngày đến hạn khi thiếu đầu vào, dựa vào điều khoản thanh toán của khách hàng. Nếu hóa đơn được tạo từ REST API hoặc batch job, các kênh đó cũng gọi cùng service và nhận cùng quy tắc.
+Here, Spring Shell only converts `--due-date` to `LocalDate` or passes `null`. `InvoiceService` is where the due date is decided when input is missing, based on the customer's payment terms. If invoices are created from a REST API or batch job, those channels call the same service and receive the same rule.
 
-Không nên khai báo `defaultValue = "2026-12-31"` ở command cho trường hợp này. Giá trị đó cố định, không biết khách hàng nào đang được lập hóa đơn và có thể sai ngay ngày hôm sau. Nếu quy tắc cần cấu hình theo tổ chức, service có thể nhận một chính sách từ Spring configuration; vẫn cần đặt quyết định ở tầng ứng dụng/nghiệp vụ thay vì nhân bản giá trị trong từng command.
+Do not declare `defaultValue = "2026-12-31"` on the command in this case. That value is static, knows nothing about which customer is being billed, and can become wrong the very next day. If the rule is configurable per organization, the service can inject a policy from Spring configuration; the decision still belongs in the application/business layer rather than duplicating values across commands.
 
-## 6. Ba tầng mặc định trong một ứng dụng
+## 6. Three Layers of Defaults in an Application
 
-Trong hệ thống lớn, ngoài mặc định framework và mặc định nghiệp vụ còn có mặc định cấu hình ứng dụng:
+In larger systems, besides framework defaults and business defaults, there are application configuration defaults:
 
-| Tầng | Ví dụ | Nơi đặt |
+| Layer | Example | Where it lives |
 |---|---|---|
-| CLI/framework | `--limit` mặc định `20` để giới hạn output | `@ShellOption`, `@Option` hoặc `CommandRegistration.defaultValue()` |
-| Cấu hình ứng dụng | Kích thước trang mặc định cho API hoặc giới hạn tải dữ liệu của hệ thống | `application.yml`, `@ConfigurationProperties` hoặc cấu hình theo môi trường |
-| Nghiệp vụ/domain | Hạn thanh toán dựa trên điều khoản khách hàng; trạng thái ban đầu `DRAFT` | Service, domain policy hoặc domain object |
+| CLI/framework | `--limit` defaults to `20` to cap output | `@ShellOption`, `@Option`, or `CommandRegistration.defaultValue()` |
+| Application configuration | Default page size for APIs or system data loading limits | `application.yml`, `@ConfigurationProperties`, or environment-specific config |
+| Business/domain | Payment due date based on customer terms; initial status `DRAFT` | Service, domain policy, or domain object |
 
-Một giá trị có thể được cấu hình từ file môi trường nhưng vẫn mang ý nghĩa nghiệp vụ. Ví dụ, `invoice.default-payment-days` có thể được đọc vào một policy bean và policy đó được service sử dụng. File cấu hình chỉ cung cấp tham số; quy tắc áp dụng tham số cho từng hóa đơn vẫn thuộc tầng nghiệp vụ.
+A value can be configured in an environment file while still carrying business meaning. For example, `invoice.default-payment-days` can be read into a policy bean used by the service. The configuration file only supplies the parameter; the rule applying that parameter to each invoice still belongs to the business layer.
 
-### Luồng quyết định khi option bị bỏ qua
+### Decision Flow When an Option Is Omitted
 
 ```mermaid
 flowchart TD
-    A[Người dùng gọi command] --> B{Có truyền option?}
-    B -- Có --> C[Spring Shell chuyển đổi giá trị đã nhập]
-    B -- Không --> D{Command khai báo framework default?}
-    D -- Có --> E[Spring Shell chuyển đổi default value]
-    D -- Không --> F[Option tùy chọn nhận null hoặc báo thiếu nếu bắt buộc]
-    C --> G[Command gọi service]
+    A[User invokes command] --> B{Option passed?}
+    B -- Yes --> C[Spring Shell converts entered value]
+    B -- No --> D{Command declares framework default?}
+    D -- Yes --> E[Spring Shell converts default value]
+    D -- No --> F[Optional option receives null or missing error if required]
+    C --> G[Command calls service]
     E --> G
     F --> G
-    G --> H{Có quy tắc nghiệp vụ cho giá trị vắng mặt?}
-    H -- Có --> I[Service/domain tính giá trị theo chính sách]
-    H -- Không --> J[Giữ null hoặc từ chối theo hợp đồng nghiệp vụ]
-    I --> K[Tiếp tục nghiệp vụ]
+    G --> H{Business rule exists for absent value?}
+    H -- Yes --> I[Service/domain computes value by policy]
+    H -- No --> J[Keep null or reject per business contract]
+    I --> K[Continue business logic]
     J --> K
 ```
 
-Nếu framework đã điền default, service chỉ nhận giá trị đó và thường không biết người dùng đã nhập hay framework tự điền. Nếu service cần tự quyết định theo dữ liệu miền, đừng đặt một framework default cho cùng tham số.
+If the framework already filled in a default, the service simply receives that value and usually cannot tell whether the user typed it or the framework supplied it. If the service needs to decide based on domain data, do not set a framework default for that same parameter.
 
-## 7. Chọn đúng tầng để đặt default
+## 7. Choosing the Right Layer for Defaults
 
-Hãy tự hỏi các câu sau trước khi khai báo một giá trị mặc định:
+Ask yourself these questions before declaring a default value:
 
-1. Giá trị này chỉ làm cho cú pháp CLI thuận tiện hơn? Nếu có, đặt `defaultValue` trong khai báo option.
-2. Giá trị này có phải áp dụng cho mọi kênh gọi cùng use case? Nếu có, đặt trong service/domain hoặc policy dùng chung.
-3. Giá trị này thay đổi theo môi trường triển khai? Nếu có, đưa vào cấu hình ứng dụng rồi inject vào service hoặc policy.
-4. Ứng dụng có cần biết người dùng đã bỏ qua option không? Nếu có, đừng để framework điền default; dùng option tùy chọn và giữ thông tin vắng mặt.
-5. Giá trị mặc định có thể vi phạm validation hoặc quy tắc miền? Nếu có, xác thực cả default và đầu vào do người dùng truyền.
+1. Does this value only make CLI syntax more convenient? If yes, set `defaultValue` in the option declaration.
+2. Must this value apply across every channel invoking the same use case? If yes, place it in the shared service/domain or policy.
+3. Does this value vary by deployment environment? If yes, put it in application configuration and inject it into the service or policy.
+4. Does the application need to know whether the user omitted the option? If yes, do not let the framework fill a default; use an optional option and preserve the absent state.
+5. Could the default value violate validation or domain rules? If yes, validate both the default and user-supplied inputs.
 
-### Khi nào có thể dùng framework default cho giá trị có vẻ nghiệp vụ?
+### When Can a Framework Default Be Used for a Seemingly Business Value?
 
-Nếu command là kênh duy nhất của chức năng và default value không thay đổi theo dữ liệu hoặc chính sách, có thể khai báo trực tiếp trong Spring Shell để người dùng thấy ngay trong trợ giúp. Ví dụ `--format table` cho một CLI chỉ xuất bảng là lựa chọn hợp lý.
+If the command is the sole entry point for the feature and the default value does not vary by data or policy, declaring it directly in Spring Shell lets users see it immediately in help output. For example, `--format table` for a CLI that outputs tables is a reasonable choice.
 
-Tuy nhiên, nếu cùng use case được gọi từ nhiều nơi hoặc giá trị cần thống nhất với quy tắc miền, hãy chuyển default về service. Không nên để REST API, CLI và batch job mỗi nơi có một default khác nhau.
+However, if the same use case is invoked from multiple places or the value must stay consistent with domain rules, move the default into the service. Avoid having the REST API, CLI, and batch jobs each define different defaults.
 
-## 8. Validation đối với giá trị mặc định
+## 8. Validation on Default Values
 
-Default value vẫn là đầu vào của command. Nó cần chuyển đổi được sang kiểu Java và phải thỏa mãn validation giống như giá trị người dùng nhập.
+A default value is still command input. It must be convertible to the Java type and satisfy validation just like user-entered values.
 
-Ví dụ `limit` có default `20` nhưng chỉ chấp nhận từ 1 đến 100:
+For example, `limit` defaults to `20` but only accepts values from 1 to 100:
 
 ```java
-@ShellMethod(key = "report list", value = "Liệt kê báo cáo.")
+@ShellMethod(key = "report list", value = "List reports.")
 public String list(
         @ShellOption(value = "--limit", defaultValue = "20") int limit) {
     if (limit < 1 || limit > 100) {
-        throw new IllegalArgumentException("limit phải nằm trong khoảng 1 đến 100.");
+        throw new IllegalArgumentException("limit must be between 1 and 100.");
     }
-    return "Hiển thị tối đa " + limit + " báo cáo.";
+    return "Displaying up to " + limit + " reports.";
 }
 ```
 
-Trong ví dụ, default `20` hợp lệ. Nếu sau này đổi thành `200`, command sẽ thất bại theo validation dù người dùng chỉ gõ `report list`. Vì vậy, khi sửa default, hãy kiểm tra lại constraint và test cho cả trường hợp bỏ option.
+In this example, the default `20` is valid. If it is later changed to `200`, the command will fail validation even when the user simply types `report list`. Therefore, whenever changing a default, re-check constraints and add tests for invoking without the option.
 
-Với validation annotation, Spring Shell 3.x có thể tích hợp Bean Validation cho tham số command. Hãy kiểm tra dependency và cấu hình validation của ứng dụng, đồng thời đặt các invariant nghiệp vụ quan trọng trong service/domain để không phụ thuộc việc command có chạy validation hay không.
+With validation annotations, Spring Shell 3.x can integrate Bean Validation for command parameters. Verify your application's validation dependencies and configuration, and also keep critical business invariants inside the service/domain so they do not depend on whether the command executes validation.
 
-## 9. Kiểm thử mặc định
+## 9. Testing Defaults
 
-Một bộ test nên kiểm tra cả giá trị do framework điền và quyết định của nghiệp vụ.
+A test suite should verify both framework-supplied values and business decisions.
 
-| Trường hợp | Đầu vào | Kết quả cần xác nhận |
+| Case | Input | What to verify |
 |---|---|---|
-| Framework default | Không truyền `--limit` | Phương thức command nhận `20`. |
-| Người dùng ghi đè | `--limit 5` | Phương thức nhận `5`. |
-| Đầu vào không hợp lệ | `--limit 0` | Validation từ chối giá trị. |
-| Default sai kiểu | Default khai báo `"abc"` cho `int` | Chuyển đổi không thành công; command không thực hiện nghiệp vụ. |
-| Option tùy chọn không default | Bỏ `--due-date` | Command nhận `null`, service tự tính ngày đến hạn. |
-| Option nghiệp vụ có giá trị rõ ràng | Truyền `--due-date 2026-12-31` | Service giữ ngày người dùng yêu cầu nếu quy tắc nghiệp vụ cho phép. |
-| Gọi service từ kênh khác | REST/batch không truyền ngày | Service áp dụng cùng chính sách ngày đến hạn. |
+| Framework default | Omit `--limit` | Command method receives `20`. |
+| User override | `--limit 5` | Method receives `5`. |
+| Invalid input | `--limit 0` | Validation rejects the value. |
+| Wrong-typed default | Default declared as `"abc"` for `int` | Conversion fails; command does not execute business logic. |
+| Optional option without default | Omit `--due-date` | Command receives `null`, service computes due date. |
+| Business option with explicit value | Pass `--due-date 2026-12-31` | Service keeps the requested date if business rules allow. |
+| Service invoked from another channel | REST/batch passes no date | Service applies the same due-date policy. |
 
-Unit test service cần xác nhận chính sách nghiệp vụ độc lập với Spring Shell. Integration test shell cần xác nhận `defaultValue`, chuyển đổi và cách giá trị được truyền vào target. Hai loại test này bổ sung cho nhau.
+Service unit tests should verify business policies independently of Spring Shell. Shell integration tests should verify `defaultValue`, conversion, and how values are passed to the target. These two test layers complement each other.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Solution |
 |---|---|---|
-| Bỏ option nhưng framework báo thiếu | Option đang bắt buộc, chưa có default | Khai báo default hoặc đánh dấu tùy chọn nếu nghiệp vụ cho phép thiếu. |
-| Phương thức nhận `null` ngoài dự kiến | Option tùy chọn không có default | Kiểm tra `ShellOption.NULL`, `@Option(required = false)` hoặc `.required(false)` và xử lý giá trị vắng mặt. |
-| Service không tự áp dụng quy tắc mặc định | Framework đã điền default ở tầng command | Bỏ framework default và để service nhận `null` hoặc biểu diễn rõ trạng thái không chỉ định. |
-| CLI và REST có hành vi khác nhau | Default nghiệp vụ bị đặt riêng trong command | Chuyển quy tắc về service/domain dùng chung. |
-| Default không chuyển đổi được | Chuỗi default không phù hợp kiểu tham số hoặc thiếu converter | Sửa định dạng hoặc đăng ký converter đúng kiểu. |
-| Default vượt constraint | Giá trị mặc định không thỏa validation | Điều chỉnh default và thêm test cho lần gọi không truyền option. |
-| Boolean có kết quả bất ngờ | Nhầm `boolean`, `Boolean`, arity và default value | Kiểm tra kiểu target, cú pháp cờ và hành vi của API cụ thể. |
-| Giá trị mặc định bị thay đổi theo môi trường | Hard-code chính sách cần cấu hình | Đưa tham số vào application configuration và inject vào policy/service. |
+| Option omitted yet framework reports missing | Option is required with no default | Declare a default or mark as optional if business rules permit absence. |
+| Method unexpectedly receives `null` | Optional option has no default | Check `ShellOption.NULL`, `@Option(required = false)`, or `.required(false)` and handle absent values. |
+| Service fails to apply default rule | Framework already filled a default at the command layer | Remove the framework default and let the service receive `null` or an explicit unspecified state. |
+| CLI and REST behave differently | Business default placed separately inside the command | Move the rule to a shared service/domain. |
+| Default fails to convert | Default string mismatches parameter type or missing converter | Fix format or register a converter for the type. |
+| Default violates constraints | Default value fails validation | Adjust the default and add a test invoking without the option. |
+| Boolean yields unexpected result | Confusing `boolean`, `Boolean`, arity, and default value | Check target type, flag syntax, and exact API behavior. |
+| Default needs to vary by environment | Policy requiring configuration was hard-coded | Move the parameter to application configuration and inject into policy/service. |
 
-## 11. Checklist thiết kế default
+## 11. Default Design Checklist
 
-- Xác định giá trị là mặc định cú pháp CLI, mặc định cấu hình ứng dụng hay mặc định nghiệp vụ.
-- Chỉ đặt `defaultValue` trong Spring Shell khi giá trị phù hợp với hợp đồng của command.
-- Dùng option bắt buộc khi người dùng phải chủ động quyết định.
-- Dùng option tùy chọn không default khi service cần biết đầu vào bị bỏ qua.
-- Với legacy annotation, hiểu rõ `ShellOption.NONE` và `ShellOption.NULL`.
-- Kiểm tra default có chuyển đổi được sang kiểu Java và thỏa validation.
-- Đặt quy tắc phụ thuộc khách hàng, hợp đồng hoặc trạng thái trong service/domain.
-- Không sao chép cùng một mặc định nghiệp vụ vào nhiều command hoặc nhiều kênh API.
-- Viết test cho cả giá trị mặc định, giá trị ghi đè và trường hợp thiếu đầu vào.
-- Kiểm tra phần trợ giúp để người dùng hiểu option nào có default và default là gì.
+- Determine whether the value is a CLI syntax default, an application configuration default, or a business default.
+- Only place `defaultValue` in Spring Shell when the value fits the command's contract.
+- Use a required option when the user must make an explicit choice.
+- Use an optional option without a default when the service needs to know the input was omitted.
+- With legacy annotations, clearly understand `ShellOption.NONE` and `ShellOption.NULL`.
+- Verify defaults convert cleanly to the Java type and satisfy validation.
+- Place rules depending on customers, contracts, or state in the service/domain.
+- Do not duplicate the same business default across multiple commands or API channels.
+- Write tests for default values, overridden values, and omitted inputs.
+- Check help output so users know which options have defaults and what those defaults are.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Xây dựng command `invoice list` và `invoice create` với yêu cầu:
+Build `invoice list` and `invoice create` commands with these requirements:
 
-1. `invoice list` có option `--limit` mặc định `20` và `--format` mặc định `table`. Đây là mặc định phục vụ giao diện CLI.
-2. `invoice create` nhận `--customer-id` bắt buộc và `--due-date` tùy chọn, không có framework default.
-3. Khi `--due-date` bị bỏ qua, `InvoiceService` tính ngày đến hạn từ điều khoản thanh toán của khách hàng.
-4. Khi người dùng truyền `--due-date`, service kiểm tra ngày đó theo quy tắc nghiệp vụ trước khi lưu.
-5. Gọi cùng service từ một test không dùng Spring Shell và xác nhận default ngày đến hạn vẫn được áp dụng.
-6. Thử một default `--limit` không hợp lệ rồi quan sát validation từ chối ngay cả khi người dùng không truyền option.
-7. Kiểm tra trợ giúp để phân biệt option có default với option bắt buộc hoặc tùy chọn không default.
+1. `invoice list` has `--limit` defaulting to `20` and `--format` defaulting to `table`. These are defaults serving the CLI interface.
+2. `invoice create` accepts a required `--customer-id` and an optional `--due-date` with no framework default.
+3. When `--due-date` is omitted, `InvoiceService` calculates the due date from the customer's payment terms.
+4. When the user passes `--due-date`, the service validates that date against business rules before saving.
+5. Invoke the same service from a test without Spring Shell and confirm the default due date is still applied.
+6. Try an invalid `--limit` default and observe validation rejecting it even when the user omits the option.
+7. Inspect help output to distinguish options with defaults from required options or optional options without defaults.
 
-Khi hoàn thành, hãy giải thích vì sao `--limit` có thể đặt default ở framework, trong khi ngày đến hạn cần được quyết định ở tầng nghiệp vụ.
+Upon completion, explain why `--limit` can have its default at the framework layer, whereas the due date must be decided at the business layer.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Default Value](https://docs.spring.io/spring-shell/reference/3.3/options/default.html): khai báo default value bằng programmatic, annotation và legacy annotation.
-- [Spring Shell 3.3 – Optional Value](https://docs.spring.io/spring-shell/reference/3.3/options/optional.html): phân biệt option bắt buộc và tùy chọn trong ba mô hình đăng ký.
-- [Spring Shell 3.3 – Types](https://docs.spring.io/spring-shell/reference/3.3/options/types.html): chuyển đổi kiểu và hành vi của boolean, Boolean.
-- [Spring Shell ShellOption API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/ShellOption.html): ý nghĩa của `defaultValue`, `NONE` và `NULL`.
-- [Spring Shell CommandRegistration.OptionSpec API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandRegistration.OptionSpec.html): cấu hình `defaultValue`, `required` và kiểu option trong programmatic registration.
+- [Spring Shell 3.3 – Default Value](https://docs.spring.io/spring-shell/reference/3.3/options/default.html): declaring default values programmatically, via annotations, and via legacy annotations.
+- [Spring Shell 3.3 – Optional Value](https://docs.spring.io/spring-shell/reference/3.3/options/optional.html): distinguishing required and optional options across three registration models.
+- [Spring Shell 3.3 – Types](https://docs.spring.io/spring-shell/reference/3.3/options/types.html): type conversion and behavior of `boolean` and `Boolean`.
+- [Spring Shell ShellOption API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/ShellOption.html): meaning of `defaultValue`, `NONE`, and `NULL`.
+- [Spring Shell CommandRegistration.OptionSpec API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandRegistration.OptionSpec.html): configuring `defaultValue`, `required`, and option types in programmatic registration.

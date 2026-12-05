@@ -1,33 +1,33 @@
-# Benchmark gridSize
+# Benchmarking gridSize
 
-Trong Spring Batch partitioning, tăng `gridSize` từ 4 lên 16 nghe có vẻ sẽ làm job nhanh gấp bốn. Thực tế, **gridSize không đồng nghĩa với 16 worker threads, 16 JVM, 16 DB connections hoặc speedup 4×**. `Partitioner` có thể chỉ trả một số partition khác; `TaskExecutorPartitionHandler` có thể chỉ có bốn active threads; một phần công việc nằm trong queue; database có thể nghẽn ở cùng một index hoặc bảng tổng hợp; nhiều partitions quá nhỏ làm thời gian điều phối và cập nhật `JobRepository` vượt lợi ích song song.
+In Spring Batch partitioning, raising `gridSize` from 4 to 16 sounds like it should make a job four times faster. In reality, **gridSize does not automatically mean 16 worker threads, 16 JVMs, 16 DB connections, or a 4× speedup**. A `Partitioner` might return a different number of partitions; `TaskExecutorPartitionHandler` might only have four active threads; some work sits in a queue; the database might contend on the same index or summary table; and too many tiny partitions cause coordination and `JobRepository` update overhead to outweigh parallel gains.
 
-**Benchmark gridSize** là một thí nghiệm đo có kiểm soát để xác định số lượng/phân bố partitions phù hợp với **dữ liệu, kiến trúc và tài nguyên thực**, đồng thời kiểm tra kết quả nghiệp vụ, restart và tail latency. Mục tiêu không phải chọn con số lớn nhất hay tìm một “công thức gridSize theo CPU” cố định, mà là xác định vùng cấu hình có **throughput hữu ích cao, makespan thấp, ít lãng phí tài nguyên, đủ headroom và khả năng phục hồi**.
+**Benchmarking gridSize** is a controlled measurement experiment to determine the right partition count and distribution for **your actual data, architecture, and resources**, while also validating business results, restarts, and tail latency. The goal is not to pick the largest number or apply a fixed "gridSize per CPU" formula, but to identify the configuration zone with **high useful throughput, low makespan, low resource waste, sufficient headroom, and reliable recoverability**.
 
-Bài thuộc chương **Performance testing** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module hướng đến mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và những mô hình xử lý phân tán phù hợp; học cách đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và lựa chọn kiến trúc theo tài nguyên thực tế. Nội dung dùng ví dụ **Spring Batch 5.x/Java 17+** theo mô hình local partitioning rồi mở rộng sang remote partitioning; với các phiên bản khác, cần kiểm tra API/configuration và diễn giải metric theo stack đang chạy.
+This lesson belongs to the **Performance testing** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module focuses on scaling Spring Batch for large-data workloads using multi-threaded steps, parallel steps, partitioning, and appropriate distributed processing models; learning to measure bottlenecks, ensure thread safety, handle retries/restarts, operate jobs, and choose architectures based on real resources. Examples use **Spring Batch 5.x / Java 17+** with local partitioning and extend to remote partitioning; for other versions, verify APIs, configuration, and metric interpretation against your runtime stack.
 
-> **Nguyên tắc benchmark:** phải thay đổi `gridSize` trong một thiết kế thí nghiệm rõ ràng, nhưng **đo cả kết quả phân vùng, concurrency thực, business commits, latency, tài nguyên và data correctness**. Một JobExecution `COMPLETED` với thời gian ngắn hơn chưa đủ nếu record bị trùng, thiếu hoặc chỉ ghi output đã tồn tại từ lần benchmark trước.
+> **Benchmarking principle:** vary `gridSize` within a clear experimental design, while **measuring actual partitioning results, effective concurrency, business commits, latency, resources, and data correctness**. A `COMPLETED` JobExecution with a shorter runtime is insufficient if records are duplicated, missing, or merely re-hitting outputs left behind by an earlier benchmark run.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `gridSize` đối với `Partitioner`, `PartitionStep` và `PartitionHandler`; phân biệt nó với số partitions thực tế, thread pool size, worker nodes và DB connections.
-2. Xác định biến độc lập/biến kiểm soát khi benchmark: grid, pool, chunk, dataset, snapshot, broker, datasource và JobRepository.
-3. Thiết kế các partition ranges bất biến, nửa mở, không overlap và kiểm phân bố bản ghi, kích thước bytes, chi phí xử lý.
-4. Lập baseline `gridSize=1` và sweep `1/2/4/8/16/32` theo một workload được định danh.
-5. Đo **job makespan**, committed logical records/s, speedup, parallel efficiency, p95/p99 partition duration, skew và tail.
-6. Thu `StepExecution` counters, metrics executor, Hikari pool, DB locks/CPU, JobRepository updates và broker backlog khi remote.
-7. Nhận diện nút thắt CPU, I/O, SQL/index, connection pool, serialization và worker startup/metadata overhead.
-8. Phân biệt **strong scaling** (cùng số bản ghi) với **weak scaling** (workload tăng cùng capacity).
-9. Kiểm tra fault injection, retry/restart, nguồn dữ liệu bất biến, idempotency và correctness sau từng benchmark.
-10. Đề xuất gridSize dựa trên **đường cong throughput–latency–chi phí** và SLO có headroom, không suy từ một lần chạy nhanh nhất.
+1. Explain the role of `gridSize` with respect to `Partitioner`, `PartitionStep`, and `PartitionHandler`, distinguishing it from actual partition count, thread pool size, worker nodes, and DB connections.
+2. Identify independent and controlled variables in benchmarks: grid, pool, chunk, dataset, snapshot, broker, datasource, and JobRepository.
+3. Design immutable, half-open, non-overlapping partition ranges and inspect record distribution, byte volume, and processing cost.
+4. Establish a `gridSize=1` baseline and sweep `1/2/4/8/16/32` across a clearly identified workload.
+5. Measure **job makespan**, committed logical records/s, speedup, parallel efficiency, p95/p99 partition duration, skew, and tail latency.
+6. Collect `StepExecution` counters, executor metrics, Hikari pool stats, DB locks/CPU, JobRepository updates, and broker backlogs when running remotely.
+7. Recognize CPU, I/O, SQL/index, connection pool, serialization, and worker startup/metadata overhead bottlenecks.
+8. Distinguish **strong scaling** (fixed record count) from **weak scaling** (workload grows with capacity).
+9. Verify fault injection, retry/restart, immutable data sources, idempotency, and data correctness after each benchmark.
+10. Recommend a `gridSize` based on **throughput–latency–cost curves** and SLAs with headroom, rather than extrapolating from one fastest run.
 
-**Bài toán xuyên suốt:** hệ thống nhập 8 triệu giao dịch từ bảng staging PostgreSQL trong một snapshot bất biến, xử lý mỗi record bằng một phép biến đổi thuần, rồi ghi kết quả với unique business key. Local manager dùng `TaskExecutorPartitionHandler`, pool ban đầu bốn threads và một database business chung. Ta sẽ so `gridSize=1,2,4,8,16,32`, giữ **tổng 8 triệu records**, chunk size và các resources ổn định trong pha đầu. Sau đó mới thay đổi thread budget/partition strategy để thấy mối quan hệ nhân quả.
+**Running scenario:** the system ingests 8 million transactions from a PostgreSQL staging table within an immutable snapshot, applies a pure transformation to each record, and writes results keyed by a unique business key. The local manager uses `TaskExecutorPartitionHandler` with an initial four-thread pool and one shared business database. We compare `gridSize=1,2,4,8,16,32`, holding **the total 8 million records**, chunk size, and resources fixed in the initial phase. Only afterward do we vary thread budgets and partition strategies to observe causal relationships.
 
-## 2. gridSize thực chất điều khiển điều gì?
+## 2. What Does gridSize Actually Control?
 
-Trong Spring Batch partitioning, manager tạo worker `StepExecution` dựa trên các partitions được một `Partitioner` cung cấp. Tùy builder/handler topology, `gridSize` được truyền như một **gợi ý số partition** cho `partition(int gridSize)`. Một `Partitioner` có thể trả **ít hơn, bằng hoặc khác số này** theo hợp đồng triển khai.
+In Spring Batch partitioning, the manager creates worker `StepExecution` instances based on the partitions returned by a `Partitioner`. Depending on builder/handler topology, `gridSize` is passed as a **partition count hint** to `partition(int gridSize)`. A `Partitioner` may return **fewer, equal, or different counts** depending on its implementation contract.
 
 ~~~mermaid
 flowchart TD
@@ -44,105 +44,105 @@ flowchart TD
     M -. "manager + worker metadata" .-> J[("JobRepository")]
 ~~~
 
-**Bốn số cần báo cáo riêng:**
+**Four numbers to report separately:**
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Property | Example | Meaning |
 | --- | ---: | --- |
-| `requestedGridSize` | 16 | Gợi ý/chỉ tiêu chia công việc |
-| `partitionsReturned` | 16 | Số `ExecutionContext`/partition thực sự được tạo |
-| `maxConcurrentWorkerSteps` | 4 | Số worker StepExecutions hoạt động cùng lúc |
-| `effectiveDBOperations` | Phụ thuộc | SQL/transactions thực chạy và commit đồng thời |
+| `requestedGridSize` | 16 | Work-splitting hint/target |
+| `partitionsReturned` | 16 | Actual `ExecutionContext`/partitions created |
+| `maxConcurrentWorkerSteps` | 4 | Worker StepExecutions running concurrently |
+| `effectiveDBOperations` | Varies | SQL/transactions actually executing and committing concurrently |
 
-**Ví dụ:** `gridSize=16`, partitioner trả 16 ranges, executor `maxPoolSize=4` → nhiều nhất khoảng bốn worker tasks đang chạy tại một thời điểm; phần còn lại đợi trong queue hoặc chưa được dispatch. Với `JdbcCursorItemReader` giữ connection lâu, số SQL writers hoạt động còn có thể thấp hơn vì DB pool bị chờ.
+**Example:** `gridSize=16`, the partitioner returns 16 ranges, and executor `maxPoolSize=4` → at most about four worker tasks run at once; the rest wait in the queue or await dispatch. With `JdbcCursorItemReader` holding long-lived connections, active SQL writers may be even lower if the DB pool queues up.
 
-### gridSize không phải “throttleLimit”
+### gridSize Is Not "throttleLimit"
 
-Trong các API/cách cấu hình Spring Batch khác nhau có những tham số giới hạn concurrency riêng. Khi benchmark partitioning, cần xác định **handler đang dùng** và nơi đặt `gridSize`, không lấy một tham số multi-threaded step làm tương đương. Đặc biệt, đừng kết luận thay `gridSize` sẽ thay `ThreadPoolTaskExecutor.corePoolSize`: chúng là **hai cấu hình khác nhau**.
+Different Spring Batch APIs and configurations expose their own concurrency-limiting parameters. When benchmarking partitioning, identify **which handler is in use** and where `gridSize` is applied rather than treating a multi-threaded step parameter as equivalent. Specifically, never assume changing `gridSize` alters `ThreadPoolTaskExecutor.corePoolSize`: they are **two separate settings**.
 
-## 3. Local và remote partitioning cần phép đo khác nhau
+## 3. Local and Remote Partitioning Require Different Measurements
 
-| Kiến trúc | Ý nghĩa gridSize thực tế | Capacity giới hạn | Overhead nổi bật |
+| Architecture | Practical Meaning of gridSize | Capacity Limit | Dominant Overhead |
 | --- | --- | --- | --- |
-| **Local partitioning** | Gợi ý số partition cho manager local | Thread pool, CPU/JVM, DB pool/locks | Scheduling, StepExecution/checkpoint metadata |
-| **Remote partitioning** | Số logical partitions manager có thể dispatch | Worker JVMs/consumer concurrency, network, DB | Serialization, broker, worker scheduling và JobRepository |
-| **Multi-threaded step** | Không dùng partition map theo cùng semantics | Chunk concurrency/shared reader | Thread safety/checkpoint |
-| **Parallel flows** | Số branches theo job flow, không phải `Partitioner` ranges | Flow executor và dependencies | Join/barrier và shared resources |
-| **Remote chunking** | Đơn vị song song là chunk requests, không dùng gridSize của partitioner | Manager reader, broker, worker processing | Payload size/in-flight/reply correlation |
+| **Local partitioning** | Partition hint for the local manager | Thread pool, CPU/JVM, DB pool/locks | Scheduling, StepExecution/checkpoint metadata |
+| **Remote partitioning** | Logical partitions the manager can dispatch | Worker JVMs/consumer concurrency, network, DB | Serialization, broker, worker scheduling, and JobRepository |
+| **Multi-threaded step** | Does not use partition maps with the same semantics | Chunk concurrency / shared reader | Thread safety / checkpointing |
+| **Parallel flows** | Flow branches in the job, not `Partitioner` ranges | Flow executor and dependencies | Join/barrier and shared resources |
+| **Remote chunking** | Parallel unit is chunk requests, not partitioner gridSize | Manager reader, broker, worker processing | Payload size / in-flight / reply correlation |
 
-**Không benchmark `gridSize` bằng cách thay đổi worker count của remote chunking rồi gọi hai biến này một thứ.** Có thể nghiên cứu chung về throughput, nhưng phải đặt đúng tên biến và state model.
+**Do not benchmark `gridSize` by varying remote chunking worker count and calling them the same variable.** You can study throughput across both, provided you name the variables and state models accurately.
 
-## 4. Chọn mục tiêu benchmark trước khi chạy
+## 4. Set Benchmark Goals Before Running
 
-Một benchmark tốt trả lời câu hỏi **có thể ra quyết định**:
+A good benchmark answers **actionable decision questions**:
 
-- Job 8 triệu records có cần hoàn tất trong **20 phút**, bao gồm validation và publication?
-- Database có giới hạn **12 active application connections** cho batch?
-- Worker pod/JVM có CPU/memory budget nào và phải chia sẻ tài nguyên với dịch vụ khác?
-- Sau crash một worker, job cần restart/hoàn tất trong tối đa bao lâu?
-- Output độc lập theo record hay cập nhật một hot aggregate row cần serialization?
-- Ưu tiên **giảm job makespan** hay **giảm p99 time-to-visible** cho những record đến cuối?
+- Does the 8-million-record job need to finish within **20 minutes**, including validation and publication?
+- Does the database cap batch usage at **12 active application connections**?
+- What CPU/memory budget do worker pods/JVMs have, and must they share resources with other services?
+- After a worker crash, what is the maximum allowed restart/completion time?
+- Are outputs independent per record, or do they update a hot aggregate row requiring serialization?
+- Is the priority **minimizing job makespan** or **lowering p99 time-to-visible** for trailing records?
 
-Ví dụ đặt các mục tiêu minh họa:
+Example illustrative targets:
 
 ~~~text
 Source input:      8,000,000 immutable logical records
 Deadline:          <= 20 minutes wall clock
 Throughput target: >= ~6,667 source records covered / second
-DB application cap: 12 active connections (giả định)
+DB application cap: 12 active connections (assumed)
 Correctness:       no missing/extra/wrong business effects
 Restart:           same snapshot, no duplicate effects
 Resource headroom: no sustained pool starvation/queue explosion
 ~~~
 
-`8.000.000 / 1.200 ≈ 6.667 records/s` chỉ là thông lượng trung bình để đủ 20 phút **nếu toàn bộ 20 phút dành cho xử lý records**. Nếu validation/publication mất 3 phút, import thực cần `8.000.000 / 1.020 ≈ 7.843 records/s`. Ghi rõ việc tính **input covered** hay **new business rows committed** khi có filter/skip/dedup.
+`8,000,000 / 1,200 ≈ 6,667 records/s` is only the average throughput needed for 20 minutes **if all 20 minutes go into record processing**. If validation and publication take 3 minutes, actual ingestion needs `8,000,000 / 1,020 ≈ 7,843 records/s`. State explicitly whether you measure **inputs covered** or **new business rows committed** when filters, skips, or deduplication apply.
 
-## 5. Định nghĩa metric: throughput, makespan và tail
+## 5. Metric Definitions: Throughput, Makespan, and Tail
 
-**Job makespan:** `JobExecution.endTime - startTime` theo timestamp hợp lệ, hoặc đo elapsed bằng monotonic timer tại benchmark runner cho một run; bao gồm startup, worker scheduling, chunks và các steps thật của flow.
+**Job makespan:** `JobExecution.endTime - startTime` using valid timestamps, or wall-clock elapsed time measured by a monotonic timer in the benchmark runner for one run; includes startup, worker scheduling, chunks, and real flow steps.
 
 **Committed logical throughput:**
 
 \[
 X_{\text{business}} =
-\frac{\text{số logical outcomes mới/đúng đã commit}}
-{\text{thời gian benchmark tính bằng giây}}
+\frac{\text{new/valid logical outcomes committed}}
+{\text{benchmark duration in seconds}}
 \]
 
-Đừng gọi `readCount/s`, `ItemProcessor invocation/s` hay `broker ACK/s` là business throughput: retries, skips, filter và duplicate requests làm chúng khác nhau.
+Do not call `readCount/s`, `ItemProcessor invocation/s`, or `broker ACK/s` business throughput: retries, skips, filters, and duplicate requests make them diverge.
 
-**Speedup** và **parallel efficiency** theo strong scaling:
+**Speedup** and **parallel efficiency** under strong scaling:
 
 \[
 S(G)=\frac{T_{\text{baseline}}}{T_G},\qquad
 E(G)=\frac{S(G)}{G}
 \]
 
-Với `T_G` là median makespan của cấu hình gridSize=G và baseline gridSize=1 **trên cùng workload**. `E(G)` chỉ có ý nghĩa như hiệu suất **theo số partition yêu cầu**, không phản ánh chính xác hiệu suất **theo số active workers** nếu thread pool/nodes giữ nguyên. Khi pool=4 còn G=16, nên báo thêm `S(G)/maxConcurrentWorkers` theo định nghĩa đo đạc, tránh giả định 16 CPU workers.
+Where `T_G` is the median makespan of `gridSize=G` and the `gridSize=1` baseline **on the exact same workload**. `E(G)` is meaningful only as efficiency **per requested partition**, and does not accurately reflect efficiency **per active worker** if the thread pool or node count stays fixed. When pool=4 and G=16, also report `S(G)/maxConcurrentWorkers` per your measurement definition rather than assuming 16 CPU workers.
 
-**Tail metrics:** p95/p99 worker/partition duration, oldest pending age, p99 chunk commit, job-to-publish latency; chúng mô tả phân phối **khác nhau**. Một job hoàn tất sau partition chậm nhất, không phải sau partition trung bình.
+**Tail metrics:** p95/p99 worker/partition duration, oldest pending age, p99 chunk commit, and job-to-publish latency; each describes a **different** distribution. A job finishes after its slowest partition, not its average partition.
 
-## 6. Vì sao baseline phải thật sự giống workload đang so?
+## 6. Why the Baseline Must Match the Compared Workload
 
-Benchmark `gridSize=1` và `gridSize=8` phải dùng:
+Benchmarks comparing `gridSize=1` and `gridSize=8` must share:
 
-1. Cùng input snapshot/version, logical record count, size distribution và business rules.
-2. Cùng schema/indexes, query plans phù hợp, transaction isolation và DB server capacity.
-3. Cùng chunk size/skip/retry policy, writer, JobRepository và output correctness gate.
-4. Cùng các worker JVM/resources nếu đang nghiên cứu **gridSize riêng biệt**.
-5. Cùng warm-cache/initial data state policy và cách tính start/end timestamps.
-6. Cùng mức load nền hoặc một môi trường tách biệt, hoặc ghi rõ phần nhiễu.
+1. Identical input snapshot/version, logical record count, size distribution, and business rules.
+2. Identical schema/indexes, appropriate query plans, transaction isolation, and DB server capacity.
+3. Identical chunk size, skip/retry policies, writer, JobRepository, and output correctness gate.
+4. Identical worker JVMs/resources when studying **`gridSize` in isolation**.
+5. Identical warm-cache/initial data state policy and start/end timestamp boundaries.
+6. Identical background load or an isolated environment (or explicitly documented noise).
 
-**Sai phổ biến:** run `gridSize=1` chèn vào bảng rỗng, run `gridSize=8` cùng `batchKey` nên writer chỉ làm `ON CONFLICT DO NOTHING`. Lần thứ hai có thể nhanh vượt trội nhưng **không thực hiện cùng business effects**. Dùng batchKey/target dataset riêng hoặc reset dữ liệu theo quy trình có kiểm soát, đồng thời duy trì statistics/index state công bằng.
+**Common mistake:** `gridSize=1` inserts into an empty table, while `gridSize=8` reuses the same `batchKey` so the writer merely runs `ON CONFLICT DO NOTHING`. The second run looks dramatically faster while **not performing the same business effects**. Use distinct `batchKey`/target datasets or reset data via a controlled procedure while maintaining fair statistics and index states.
 
-### Đừng dùng lại JobInstance đã COMPLETED
+### Do Not Reuse a COMPLETED JobInstance
 
-Spring Batch không cho chạy lại một JobInstance đã hoàn tất một cách tùy tiện. Mỗi run benchmark độc lập nên có **identifying JobParameters khác**, chẳng hạn `benchmarkRunId`, nhưng cùng **business source snapshot và biến thể output dataset được isolate**. Ngược lại, **restart test** phải dùng lại identifying parameters của JobInstance còn có thể restart: hai loại test khác nhau.
+Spring Batch does not allow arbitrarily re-running an already completed `JobInstance`. Each independent benchmark run must use **distinct identifying `JobParameters`**, such as `benchmarkRunId`, while pointing to the same **business source snapshot and isolated output dataset variant**. Conversely, **restart tests** must reuse the exact identifying parameters of a restartable `JobInstance`: these are two distinct test modes.
 
-## 7. Strong scaling và weak scaling
+## 7. Strong Scaling vs. Weak Scaling
 
-**Strong scaling**: giữ input cố định 8 triệu records, tăng parallelism; mục tiêu là giảm `T_job`.
+**Strong scaling:** hold input fixed at 8 million records while increasing parallelism; goal is reducing `T_job`.
 
-**Weak scaling**: tăng cả năng lực và input theo tỷ lệ tương ứng, ví dụ 2 triệu records/2 workers, 4 triệu/4 workers, 8 triệu/8 workers; mục tiêu là thời gian hoàn tất gần như giữ nguyên hoặc throughput tăng theo capacity.
+**Weak scaling:** scale both capacity and input proportionally—for instance, 2 million records / 2 workers, 4 million / 4 workers, 8 million / 8 workers; goal is keeping duration roughly flat or scaling throughput with capacity.
 
 ~~~text
 Strong scaling:
@@ -158,32 +158,32 @@ G=4   → 4,000,000 records
 G=8   → 8,000,000 records
 ~~~
 
-**Không trộn hai hình thức** trong cùng đường cong speedup mà không chú thích. Benchmark **gridSize** đầu tiên nên dùng strong scaling; sau đó mở rộng weak scaling khi cần lập capacity plan cho tăng trưởng dữ liệu/nodes.
+**Do not mix both modes** into one speedup curve without labeling. Initial **`gridSize` benchmarks** should use strong scaling; extend to weak scaling later for data/node growth capacity planning.
 
-## 8. Amdahl's Law cho phần không thể song song
+## 8. Amdahl's Law for the Non-Parallelizable Portion
 
-Giả sử 15% thời gian baseline nằm ở setup, manager coordination, validation hoặc publication không song song. Speedup lý tưởng:
+Suppose 15% of baseline duration sits in non-parallelizable setup, manager coordination, validation, or publication. Ideal speedup:
 
 \[
 S(N) = \frac{1}{s + (1-s)/N}
 \]
 
-Với `s=0,15`:
+With `s=0.15`:
 
-| Active workers N | Speedup Amdahl lý tưởng | Nhận xét |
+| Active Workers N | Ideal Amdahl Speedup | Notes |
 | ---: | ---: | --- |
-| 1 | 1,00× | Baseline |
-| 2 | ~1,74× | Tăng đáng kể |
-| 4 | ~2,76× | Diminishing returns |
-| 8 | ~3,90× | Dù có 8 workers |
-| 16 | ~4,92× | Bắt đầu gần giới hạn |
-| Vô hạn | ~6,67× | Trần do 15% serial work |
+| 1 | 1.00× | Baseline |
+| 2 | ~1.74× | Substantial gain |
+| 4 | ~2.76× | Diminishing returns |
+| 8 | ~3.90× | Even with 8 workers |
+| 16 | ~4.92× | Approaching ceiling |
+| Infinite | ~6.67× | Capped by 15% serial work |
 
-Đây là mô hình **lý tưởng**, giả định phần parallelizable chia đều và không có contention/metadata overhead; benchmark thật thường thấp hơn hoặc đôi khi có hiệu ứng cache khiến tốc độ khác. Không dùng Amdahl để suy định `gridSize` tối ưu nếu **gridSize không bằng worker count** hoặc dữ liệu bị skew.
+This is an **idealized** model assuming the parallelizable portion splits evenly with zero contention or metadata overhead; real benchmarks are usually lower, or occasionally differ due to cache effects. Do not use Amdahl's Law to deduce optimal `gridSize` when **`gridSize` differs from worker count** or data is skewed.
 
-## 9. Nhiều partitions không bảo đảm phân tải đều
+## 9. More Partitions Do Not Guarantee Balanced Load
 
-Giả sử partitioner chia theo numerical ID width:
+Suppose the partitioner splits by numerical ID width:
 
 ~~~text
 P0: [0, 2M)      10,000 records
@@ -192,11 +192,11 @@ P2: [4M, 6M)  7,500,000 records
 P3: [6M, 8M)    470,000 records
 ~~~
 
-Mặc dù `gridSize=4`, phần lớn công việc nằm ở P2. Ba workers kết thúc sớm, CPU rảnh trong khi P2 quyết định **makespan**. Tăng gridSize thành 8 có thể **hoặc không** giúp nếu P2 vẫn chứa hầu hết items.
+Despite `gridSize=4`, most work sits in P2. Three workers finish early and sit idle while P2 dictates **makespan**. Raising `gridSize` to 8 may **or may not** help if P2's dense subrange still traps most items.
 
-**Benchmark phải đo distribution per partition:** actual records, bytes, average processing cost, chunk commits, read/write counts, duration và errors. **Range width**, file count hoặc số items từ planner không nhất thiết tương đương execution cost.
+**Benchmarks must measure per-partition distribution:** actual records, bytes, average processing cost, chunk commits, read/write counts, durations, and errors. **Range width**, file count, or planner item estimates do not necessarily match execution cost.
 
-## 10. Kiến trúc workload và measurement boundaries
+## 10. Workload Architecture and Measurement Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -213,17 +213,17 @@ flowchart LR
     V -. "end-to-end makespan" .-> M
 ~~~
 
-**Phân ranh ba phép đo:**
+**Separate three measurement scopes:**
 
-- `T_manager`: manager partition step start → manager step end (có bao gồm worker scheduling/aggregation theo implementation).
-- `T_worker`: mỗi worker StepExecution start → end; dùng để phân tích skew/slowest partition, không cộng các durations để ra job elapsed.
-- `T_job_e2e`: JobExecution start → hoàn tất validation/publication; tiêu chí quan trọng khi user chỉ đọc kết quả sau toàn batch.
+- `T_manager`: manager partition step start → manager step end (includes worker scheduling/aggregation per implementation).
+- `T_worker`: each worker `StepExecution` start → end; used to analyze skew/slowest partition, never summed across workers to get job elapsed time.
+- `T_job_e2e`: `JobExecution` start → validation/publication completion; critical when consumers only read results after the entire batch finishes.
 
-**Tổng durations của 16 worker steps không bằng wall-clock** vì chúng chạy chồng nhau. Ngược lại, có một worker chậm 5 phút có thể kéo cả job, dù 15 worker khác mỗi worker chỉ mất 10 giây.
+**Summing durations of 16 worker steps does not equal wall-clock time** because they overlap. Conversely, one 5-minute slow worker drags out the entire job even if the other 15 workers take 10 seconds each.
 
-## 11. Fixture dữ liệu có thể tái hiện
+## 11. Reproducible Data Fixtures
 
-Một schema PostgreSQL tối giản:
+A minimal PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE staged_payment (
@@ -244,28 +244,28 @@ CREATE TABLE normalized_payment (
     PRIMARY KEY (batch_key, record_id)
 );
 
--- PRIMARY KEY (batch_key, record_id) đã tạo B-tree index
--- phục vụ predicate range này ở PostgreSQL;
--- không tạo thêm index trùng chỉ để làm benchmark.
+-- PRIMARY KEY (batch_key, record_id) already creates a B-tree index
+-- serving this range predicate in PostgreSQL;
+-- do not create redundant duplicate indexes solely for benchmarking.
 ~~~
 
-**Chuẩn bị ít nhất ba fixture có cùng business rule nhưng phân bố khác:**
+**Prepare at least three fixtures sharing the same business rule but different distributions:**
 
-| Dataset | Phân bố | Mục đích |
+| Dataset | Distribution | Purpose |
 | --- | --- | --- |
-| **Uniform** | 8 triệu IDs/records liên tục hoặc tương đối đều | Đo scaling khi phân vùng cân bằng |
-| **Sparse** | IDs có lỗ, phân bố tập trung ở vài ranges | Phát hiện gridSize lớn nhưng partitions rỗng |
-| **Skewed cost** | Số rows tương tự nhưng 5% records tốn CPU/DB I/O gấp 20× | Phát hiện skew theo **chi phí**, không chỉ row count |
+| **Uniform** | 8 million contiguous or evenly spaced IDs/records | Measure scaling under balanced partitions |
+| **Sparse** | IDs with gaps, clustered in a few ranges | Catch high gridSize creating empty partitions |
+| **Skewed cost** | Similar row counts, but 5% of records cost 20× CPU/DB I/O | Catch **cost** skew, not only row-count skew |
 
-Thêm các trường hợp biên nhỏ (`0,1,3` records), cùng record IDs ở hai `batchKey`/tenants và source versions khác nhau. Với dữ liệu nhạy cảm, dùng **synthetic data**, không copy raw customer records vào test hoặc báo cáo benchmark.
+Include small edge cases (`0,1,3` records), identical record IDs across two `batchKey`/tenants, and varying source versions. For sensitive data, use **synthetic data**—never copy raw customer records into tests or benchmark reports.
 
-### Snapshot phải bất biến trong cả một run và một restart
+### Snapshots Must Remain Immutable Throughout a Run and Restart
 
-Không thêm records vào cùng `batchKey` khi job đang chạy. Nếu source có thể cập nhật, hãy snapshot sang một bảng/staging version hoặc manifest bất biến; persist `sourceVersion` trong JobParameters/ExecutionContext và xác minh trên reader. **Một bài benchmark “nhanh hơn” nhưng thiếu hàng vì source thay trong lúc split là không hợp lệ.**
+Never insert records into the same `batchKey` while the job is running. If the source can mutate, snapshot into an immutable staging table/version or manifest; persist `sourceVersion` in `JobParameters`/`ExecutionContext` and verify it in the reader. **A "faster" benchmark that misses rows because the source shifted mid-split is invalid.**
 
-## 12. Range Partitioner theo khoảng nửa mở
+## 12. Half-Open Range Partitioner
 
-Với dữ liệu khóa số, khoảng `[startInclusive,endExclusive)` tránh overlap tại biên. Một partitioner minh họa:
+For numeric keys, `[startInclusive,endExclusive)` intervals avoid boundary overlap. An illustrative partitioner:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -298,7 +298,7 @@ final class BenchmarkRangePartitioner implements Partitioner {
 
         long domain = Math.subtractExact(maxExclusive, minInclusive);
         if (domain == 0) {
-            // Empty-work policy phải có integration test riêng.
+            // Empty-work policy requires a separate integration test.
             return Map.of();
         }
 
@@ -327,13 +327,13 @@ final class BenchmarkRangePartitioner implements Partitioner {
 }
 ~~~
 
-**Điều kiện của ví dụ:** `min/max` được lấy từ immutable snapshot, không tính lại từ bảng mutable giữa restart. Với `Long.MAX_VALUE` là ID cao nhất, không được tính `maxExclusive=maxId+1` vì overflow; chọn một cách biểu diễn cận có kiểm soát hoặc partition theo key list. Dữ liệu sparse có thể khiến range không rỗng nhưng query **0 row**, nên `partitionsReturned=8` vẫn không bảo đảm tám workers có khối lượng tương tự.
+**Conditions of this example:** `min/max` come from an immutable snapshot, never recomputed from a mutable table across restarts. If `Long.MAX_VALUE` is the highest ID, never compute `maxExclusive=maxId+1` because of overflow; use a controlled bound representation or key-list partitioning. Sparse data can yield non-empty ranges whose query returns **0 rows**, so `partitionsReturned=8` still does not guarantee eight workers carry equal work.
 
-**Stable naming:** `partition0`, `partition1`... có ý nghĩa trong một JobInstance/source mapping cố định. Nếu đổi `gridSize` khi **restart cùng JobInstance**, các ranges/partition identities có thể khác, làm checkpoint/replay không an toàn. **Benchmark grid khác nhau trên JobInstances độc lập**, không dùng restart làm cách đổi grid.
+**Stable naming:** `partition0`, `partition1`, ... are meaningful within a fixed `JobInstance`/source mapping. Changing `gridSize` when **restarting the same `JobInstance`** can shift partition ranges/identities and make checkpoints/replays unsafe. **Benchmark different grids on independent `JobInstances`**, never using restart as a way to switch grids.
 
-## 13. Unit test Partitioner trước khi đo performance
+## 13. Unit-Test the Partitioner Before Measuring Performance
 
-Nếu partitions overlap, benchmark có thể đếm work hai lần; nếu thiếu, job có thể nhanh giả. Kiểm các bất biến trước:
+Overlapping partitions cause benchmarks to count work twice; gaps make jobs artificially fast. Verify invariants first:
 
 ~~~java
 @Test
@@ -364,11 +364,11 @@ void partitionsCoverDomainWithoutOverlap() {
 }
 ~~~
 
-**Bổ sung test:** `gridSize=0` bị từ chối; domain rỗng; một record nhưng grid=8; ranges có số phần dư; negative IDs; `long` overflow; reader SQL dùng `>= start` và `< end` chứ không dùng `BETWEEN start AND endExclusive`. Với nguồn theo file, cần test mỗi immutable file nằm **đúng một partition**, không dùng numeric range invariants vô điều kiện.
+**Additional tests:** `gridSize=0` rejected; empty domain; single record with grid=8; remainder division; negative IDs; `long` overflow; reader SQL using `>= start` and `< end` rather than `BETWEEN start AND endExclusive`. For file-based inputs, test that each immutable file belongs to **exactly one partition** instead of assuming numeric range invariants.
 
-## 14. Worker reader phải riêng per StepExecution
+## 14. Worker Readers Must Be Dedicated per StepExecution
 
-Trong partitioning, reader nên lấy range từ **worker `ExecutionContext`** và có state riêng:
+In partitioning, the reader should pull bounds from the **worker `ExecutionContext`** and hold isolated state:
 
 ~~~java
 record PaymentInput(
@@ -412,11 +412,11 @@ JdbcCursorItemReader<PaymentInput> partitionReader(
 }
 ~~~
 
-**Lưu ý:** `@StepScope` tạo reader phù hợp worker step lifecycle; `ItemReader/ItemStream` giữ cursor/state mutable không nên vô tình chia sẻ singleton giữa StepExecutions. `ORDER BY record_id` ổn định thứ tự **trong partition**, nhưng không cam kết thứ tự hoàn tất giữa partitions.
+**Note:** `@StepScope` creates a reader aligned to each worker `StepExecution` lifecycle; mutable cursor/state `ItemReader/ItemStream` beans must never be accidentally shared as singletons across StepExecutions. `ORDER BY record_id` stabilizes ordering **within a partition**, without promising completion order across partitions.
 
-Benchmark reader hiệu năng còn cần xem cách `JdbcCursorItemReader` giữ JDBC connection/cursor lâu. Nếu thử `JdbcPagingItemReader`, cần unique sort key và **cùng stable snapshot**, không chuyển reader strategy giữa hai grid runs rồi quy toàn bộ khác biệt cho grid.
+Benchmarking reader performance also requires watching how `JdbcCursorItemReader` holds long-lived JDBC connections/cursors. If testing `JdbcPagingItemReader`, use a unique sort key and **the same stable snapshot**, and never swap reader strategies between two grid runs and blame the entire difference on gridSize.
 
-## 15. Worker step và transaction boundary
+## 15. Worker Step and Transaction Boundaries
 
 ~~~java
 @Bean
@@ -435,13 +435,13 @@ Step workerStep(
 }
 ~~~
 
-`PaymentOutput` và các bean khác do ứng dụng triển khai. Mỗi worker xử lý chunks trong **các transactions độc lập**; khi một partition fail, chunks đã commit ở partition khác không bị rollback toàn cục. **Benchmark không được xoá mất bằng chứng partial commits**, và writer phải replay-safe.
+`PaymentOutput` and supporting beans are application-defined. Each worker processes chunks in **independent transactions**; when one partition fails, already committed chunks in other partitions are not rolled back globally. **Benchmarks must not wipe away evidence of partial commits**, and writers must be replay-safe.
 
-**Trong pha benchmark gridSize**, giữ `chunk(200)` cố định để đo tác động của phân vùng. Sau khi chọn grid range tốt mới sweep chunk size; nếu thay cả chunk lẫn grid cùng lúc, không biết đâu là nguyên nhân cải thiện throughput.
+**During the `gridSize` benchmark phase**, hold `chunk(200)` fixed to isolate partitioning impact. Only sweep chunk size after identifying a good grid range; changing both chunk and grid simultaneously obscures what drove throughput changes.
 
-## 16. TaskExecutorPartitionHandler cho phép sweep gridSize
+## 16. TaskExecutorPartitionHandler for Sweeping gridSize
 
-Ví dụ đọc biến cấu hình `bench.grid-size` cho từng run/container:
+Example reading `bench.grid-size` per run or container:
 
 ~~~java
 @Bean
@@ -482,67 +482,67 @@ Step managerStep(
 }
 ~~~
 
-Ở đây, `gridSize=8` và `maxPoolSize=4` là **thí nghiệm cố tình tách số partitions và số threads**. Đây là configuration skeleton, chưa phải một project chạy độc lập: application còn cần `Job`, source snapshot manifest, datasource, processors/writers, imports, metrics và test beans.
+Here, `gridSize=8` with `maxPoolSize=4` is an **intentional experiment separating partition count from thread count**. This is a configuration skeleton, not a standalone runnable project: the app still needs a `Job`, source snapshot manifest, datasource, processors/writers, imports, metrics, and test beans.
 
-**Không thay `handler.setGridSize` trên một Job đang chạy hoặc cùng JobInstance đang restart.** Mỗi cấu hình grid trong benchmark cần được áp dụng trước khi launch một independent JobInstance/context. Với `gridSize=32`, queue 64 đủ giữ tasks trong thí nghiệm này nhưng không có nghĩa mỗi job thực sẽ được chấp nhận trong mọi workload; khi có nhiều jobs đồng thời, executor capacity và rejection vẫn phải được đo.
+**Never call `handler.setGridSize` on a running Job or a restarting `JobInstance`.** Each grid configuration in a benchmark must be set before launching an independent `JobInstance`/context. With `gridSize=32`, queue capacity 64 holds tasks in this experiment, but does not mean every production job fits in every workload; under concurrent jobs, executor capacity and rejections must still be measured.
 
-## 17. Pha 1: sweep grid khi executor cố định
+## 17. Phase 1: Sweeping Grid with Fixed Executor
 
-**Giữ `poolSize=4`, DB/schema, chunk size=200, cùng input** và thử:
+**Hold `poolSize=4`, DB/schema, `chunkSize=200`, and input fixed** while testing:
 
 ~~~text
 G ∈ {1, 2, 4, 8, 16, 32}
 Executor core=max=4
 Max active worker steps <=4
-Benchmark 8,000,000 logical input rows mỗi run
+Benchmark 8,000,000 logical input rows per run
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- G=1 → một partition, executor còn rảnh ba threads; là baseline.
-- G=2 → tối đa hai partitions chạy cùng lúc.
-- G=4 → có khả năng dùng hết bốn workers.
-- G=8/16/32 → số partitions tăng nhưng **capacity active threads vẫn là bốn**; các partitions còn lại xếp hàng.
-- Nếu G>4 cải thiện rõ, có thể do **giảm straggler/khắc phục partition skew**, tăng scheduling flexibility hoặc giảm overhead xử lý một partition lớn; không kết luận “có 16 threads”.
-- Nếu G>4 chậm đi, có thể do StepExecution/reader startup, DB scans, JobRepository writes và queue/scheduling overhead.
+- G=1 → one partition, three executor threads sit idle; this is the baseline.
+- G=2 → at most two partitions run concurrently.
+- G=4 → capable of utilizing all four workers.
+- G=8/16/32 → partition count grows while **active thread capacity stays four**; remaining partitions queue up.
+- If `G>4` improves noticeably, it may stem from **mitigating stragglers/partition skew**, better scheduling flexibility, or lower per-partition overhead—never conclude "16 threads are running."
+- If `G>4` slows down, it may stem from StepExecution/reader startup, DB scans, JobRepository writes, and queue/scheduling overhead.
 
-**Phải báo cáo `partitionsReturned` thật**, không chỉ ghi G, vì partitioner có thể tạo ít partition hơn gợi ý, ví dụ input có ba immutable files thì G=32 vẫn chỉ có ba partitions.
+**Always report actual `partitionsReturned`**, not just `G`, because the partitioner may yield fewer partitions than requested (e.g., 3 immutable files yield at most 3 partitions even at G=32).
 
-## 18. Pha 2: tách gridSize khỏi worker capacity
+## 18. Phase 2: Separating gridSize from Worker Capacity
 
-Pha 1 chỉ trả lời “chia bao nhiêu partition khi pool=4?”. Pha 2 kiểm tác động **concurrency**:
+Phase 1 only answers "how many partitions when pool=4?" Phase 2 tests **concurrency**:
 
-| gridSize | Executor threads | Câu hỏi nghiên cứu |
+| gridSize | Executor Threads | Research Question |
 | ---: | ---: | --- |
-| 4 | 4 | Baseline matched |
-| 8 | 4 | Over-partitioning có giúp cân bằng tải? |
-| 8 | 8 | Tăng worker capacity có giúp throughput? |
-| 16 | 8 | Nhiều tasks trong queue hơn có giảm tail? |
-| 16 | 16 | DB có chịu nổi 16 active partitions? |
-| 32 | 16 | Partition overhead vs scheduling flexibility |
+| 4 | 4 | Matched baseline |
+| 8 | 4 | Does over-partitioning help load balancing? |
+| 8 | 8 | Does raising worker capacity boost throughput? |
+| 16 | 8 | Do more queued tasks trim tail latency? |
+| 16 | 16 | Can the DB sustain 16 active partitions? |
+| 32 | 16 | Partition overhead vs. scheduling flexibility |
 
-**Giữ nguyên các yếu tố khác** và đo DB pool/CPU/GC/locks. Mỗi cấu hình nên ghi ít nhất `requestedGridSize`, `partitionsReturned`, `activeWorkersMax`, `executorQueuedMax` và `dbConnectionsPendingMax`.
+**Hold all other factors constant** and measure DB pool/CPU/GC/locks. Each configuration should record at least `requestedGridSize`, `partitionsReturned`, `activeWorkersMax`, `executorQueuedMax`, and `dbConnectionsPendingMax`.
 
-**Không mặc định chia 8 partitions rồi chạy 8 remote worker pods tạo 8 DB connections.** Reader cursor, writer, JobRepository và business validation có nhu cầu connection khác nhau. Muốn biết thực tế phải đo lifecycle của từng resource.
+**Never assume splitting into 8 partitions and running 8 remote worker pods creates exactly 8 DB connections.** Cursor readers, writers, JobRepository metadata, manager, and validation have different connection needs. Measure the lifecycle of each resource directly.
 
-## 19. Pha 3: so partition strategy, không chỉ con số
+## 19. Phase 3: Comparing Partition Strategies, Not Just Numbers
 
-Khi gridSize thay đổi nhưng throughput bão hòa hoặc tail vẫn rất dài, phải thử **chiến lược phân vùng**:
+When changing `gridSize` hits a throughput plateau or leaves a long tail, test **partitioning strategies**:
 
-| Chiến lược | Ưu thế | Rủi ro/benchmark cần kiểm |
+| Strategy | Strength | Risk / Benchmark Check |
 | --- | --- | --- |
-| Numeric ID ranges | Tạo nhanh, query theo indexed key | Sparse/skewed data |
-| Equal-count key ranges | Số rows gần nhau | Chi phí lấy quantiles/bounds, row cost vẫn lệch |
-| Hash/modulo | Chia keys gần đều theo hash | Có thể phá locality/index/ordering, DB scans |
-| File/object ranges | Phù hợp immutable files | File size/rate khác nhau |
-| Tenant/region partitions | Isolation hoặc locality | Một tenant có thể chiếm 90% work |
-| Pre-sharded work manifests | Control workload size và restart | Manifest generation overhead, stable identities |
+| Numeric ID ranges | Fast to generate, uses indexed key queries | Sparse or skewed data |
+| Equal-count key ranges | Similar row counts per partition | Cost of computing quantiles/bounds; per-row cost can still skew |
+| Hash/modulo | Spreads keys evenly by hash | Can break locality/index/ordering and cause DB scans |
+| File/object ranges | Fits immutable files | Varying file sizes and read rates |
+| Tenant/region partitions | Isolation or locality | One tenant may hold 90% of work |
+| Pre-sharded work manifests | Controls workload size and restarts | Manifest generation overhead, stable identities |
 
-**Không đổi strategy trong restart cùng JobInstance** nếu `ExecutionContext`/checkpoint cũ còn được dùng. Benchmark mỗi chiến lược như **một biến thể độc lập** và kiểm coverage/source integrity trước khi so performance.
+**Never switch strategies during restart of the same `JobInstance`** if old `ExecutionContext`/checkpoints are still used. Benchmark each strategy as **an independent variant** and verify coverage and source integrity before comparing performance.
 
-## 20. Tính chi phí partition metadata
+## 20. Accounting for Partition Metadata Overhead
 
-Mỗi worker `StepExecution` cần metadata (status, counters, context, lifecycle) và manager cần điều phối/tổng hợp kết quả. Khi chia 8 triệu records thành 8 partitions, overhead có thể nhỏ; khi chia thành **80.000 partitions**, mỗi partition ~100 records, việc tạo/lưu StepExecutions và chạy reader lifecycle có thể thành bottleneck.
+Every worker `StepExecution` needs metadata (status, counters, context, lifecycle) and the manager coordinates and aggregates results. Splitting 8 million records into 8 partitions keeps overhead minor; splitting into **80,000 partitions** (~100 records each) can turn creating/persisting `StepExecutions` and reader lifecycles into the bottleneck.
 
 ~~~text
 Total items             = 8,000,000
@@ -551,34 +551,34 @@ gridSize 80             = ~100,000 items per partition
 gridSize 8,000          = ~1,000 items per partition
 gridSize 80,000         = ~100 items per partition
 
-Giả định chỉ minh họa partitioner chia đều theo record count.
+Assumes an illustrative partitioner splitting evenly by record count.
 ~~~
 
-**Đừng đo riêng thời gian `ItemProcessor` rồi bỏ manager overhead.** Một benchmark đầy đủ phải thấy thời gian tạo Map/ExecutionContext, lưu StepExecutions, executor queue, mở reader/writer, chunk commits và manager aggregation. Trong remote setup, thêm serialization, broker dispatch/reply, worker startup và shared JobRepository contention.
+**Do not measure `ItemProcessor` time alone and ignore manager overhead.** A complete benchmark reveals time spent building `Map/ExecutionContext`, persisting `StepExecutions`, executor queuing, opening readers/writers, chunk commits, and manager aggregation. In remote setups, add serialization, broker dispatch/reply, worker startup, and shared `JobRepository` contention.
 
-## 21. Cần thu những số liệu nào trong mỗi run?
+## 21. What Metrics to Collect in Every Run
 
-Một bản ghi benchmark nên có:
+A benchmark record should capture:
 
-| Nhóm | Metric | Câu hỏi trả lời |
+| Group | Metric | Question Answered |
 | --- | --- | --- |
-| **Input** | `snapshotId`, expected items, bytes, distribution | Hai run có cùng workload không? |
-| **Partition** | Requested grid, actual count, non-empty count | Partitioner có làm đúng gợi ý? |
-| **Concurrency** | Active workers max/mean, executor queue max | Có thật nhiều worker chạy? |
-| **Job** | End-to-end wall time, manager duration, validation time | Deadline toàn batch có đạt? |
-| **Worker** | Per-partition read/write/filter/skip, duration | Có skew hoặc bỏ sót? |
-| **DB** | Active/pending connections, SQL latency, locks, WAL | Có bị DB giới hạn? |
-| **CPU/JVM** | CPU core usage, heap, GC pauses, allocation | Có nghẽn CPU/memory? |
-| **Metadata** | JobRepository update latency, failed/retried steps | Chia quá nhỏ có đắt? |
-| **Remote** | Queue oldest age, unacked, dispatch/reply latency | Broker có backlog không? |
-| **Correctness** | Missing/extra/value mismatch, idempotency conflicts | Throughput có hữu ích? |
-| **Recovery** | Restart duration, work replay, unknown outcomes | Over-partitioning có làm restart đắt? |
+| **Input** | `snapshotId`, expected items, bytes, distribution | Do two runs share the exact workload? |
+| **Partition** | Requested grid, actual count, non-empty count | Did the partitioner honor the hint? |
+| **Concurrency** | Active workers max/mean, executor queue max | Were workers actually running concurrently? |
+| **Job** | End-to-end wall time, manager duration, validation time | Was the batch deadline met? |
+| **Worker** | Per-partition read/write/filter/skip, duration | Is there skew or dropped work? |
+| **DB** | Active/pending connections, SQL latency, locks, WAL | Is the DB the bottleneck? |
+| **CPU/JVM** | CPU core usage, heap, GC pauses, allocation | CPU or memory bottleneck? |
+| **Metadata** | JobRepository update latency, failed/retried steps | Is over-partitioning getting expensive? |
+| **Remote** | Queue oldest age, unacked, dispatch/reply latency | Is the broker backing up? |
+| **Correctness** | Missing/extra/value mismatches, idempotency conflicts | Is the throughput actually useful? |
+| **Recovery** | Restart duration, work replay, unknown outcomes | Does over-partitioning slow restarts? |
 
-**Không dùng `JobExecution.COMPLETED` làm metric duy nhất.** Một job có thể `COMPLETED` dù business rules cho phép skip quá nhiều records; một run với nhiều `ON CONFLICT DO NOTHING` có thể đạt tốc độ cao mà không tạo output mới. Dùng **business data reconciliation** để khóa điều kiện “kết quả đạt”.
+**Never use `JobExecution.COMPLETED` as the sole metric.** A job can reach `COMPLETED` even if business rules allowed excessive skips; a run heavy on `ON CONFLICT DO NOTHING` can look fast without producing new output. Use **business data reconciliation** to gate "passing results."
 
-## 22. Đọc StepExecution metadata đúng phạm vi
+## 22. Reading StepExecution Metadata at the Right Scope
 
-Sau khi job hoàn tất, lấy **worker StepExecutions** từ JobRepository/thông tin JobExecution theo phiên bản đang chạy. Ví dụ skeleton:
+After the job finishes, extract **worker `StepExecutions`** from `JobRepository`/`JobExecution` per your runtime version. Skeleton example:
 
 ~~~java
 Collection<StepExecution> executions =
@@ -603,14 +603,14 @@ System.out.printf(
         workerSteps.size(), totalRead, totalWritten, totalSkipped);
 ~~~
 
-**Lưu ý:**
+**Notes:**
 
-- Manager `StepExecution` có thể không đọc/ghi trực tiếp 8 triệu records; không lấy counts của manager làm toàn job work.
-- `writeCount` là metadata theo semantics Spring Batch, **không tự tương đương số logical rows mới** trong business DB, nhất là khi writer dedup/UPSERT hoặc external side effects.
-- Khi có retry/restart, counts phải gắn **một JobExecution cụ thể** và được giải thích theo attempt; không cộng mù StepExecution cũ/mới rồi gọi đó là unique input.
-- `startTime/endTime` của StepExecution là mốc metadata lifecycle; khi so durations **giữa remote JVMs**, chú ý clock synchronization và khả năng metadata update bị chậm.
+- The manager `StepExecution` may not directly read or write all 8 million records; do not treat manager counts as total job work.
+- `writeCount` follows Spring Batch semantics and **does not automatically equal new logical rows** in the business DB, especially with deduplicating/UPSERT writers or external side effects.
+- When retries or restarts occur, tie counts to **a specific `JobExecution`** and explain them per attempt; never blindly sum old and new `StepExecutions` and call that unique input.
+- `StepExecution` `startTime/endTime` are metadata lifecycle timestamps; when comparing durations **across remote JVMs**, watch clock synchronization and delayed metadata updates.
 
-### Per-partition report hữu ích hơn tổng số worker
+### Per-Partition Reports Are More Useful Than Worker Totals
 
 ~~~text
 partitionName  readCount  writeCount  skipCount  durationMs  status
@@ -620,11 +620,11 @@ partition2     3,900,000   3,900,000          0     142,200  COMPLETED
 partition3     2,140,000   2,140,000          0      77,600  COMPLETED
 ~~~
 
-Các số là **ví dụ**, tổng 8 triệu; partition2 là straggler. Đừng chỉ nhìn elapsed chung và tăng gridSize; trước hết xác định tại sao P2 tốn nhiều records/chi phí hơn.
+These numbers are **illustrative**, summing to 8 million; `partition2` is the straggler. Do not just look at overall elapsed time and bump `gridSize`; first diagnose why P2 carries more records or cost.
 
-## 23. Đo thời gian worker bằng clock phù hợp
+## 23. Measuring Worker Time with the Right Clock
 
-Ở **cùng một JVM**, `System.nanoTime()` phù hợp đo elapsed interval. Nhưng timestamp monotonic **không được persist làm checkpoint qua JVM restart**. Một probe chỉ dùng trong test:
+Within a **single JVM**, `System.nanoTime()` suits elapsed interval measurement. However, monotonic timestamps **must not be persisted as checkpoints across JVM restarts**. A test-only probe:
 
 ~~~java
 final class WorkerDurationProbe implements StepExecutionListener {
@@ -657,17 +657,17 @@ final class WorkerDurationProbe implements StepExecutionListener {
 }
 ~~~
 
-**Giới hạn:**
+**Limitations:**
 
-1. Đây là probe đo đoạn `beforeStep → afterStep`, **không** bảo đảm JobRepository đã persist final status, business validation hay publication.
-2. Nếu JVM bị kill trước `afterStep`, duration không được ghi; cần JobRepository/heartbeat/timeout để điều tra.
-3. Probe là singleton test-only thread-safe và phải reset/thay instance giữa runs; production ưu tiên Micrometer Observation/Timer instrumentation hiện có thay vì tự tạo nhiều metric trùng nhau.
-4. Với **remote partitioning**, đo từng worker bằng monotonic clock tại worker JVM, publish duration metric; **không lấy hiệu giữa nanoTime của hai máy**.
-5. `execution.getId()` phải tồn tại và unique theo JobRepository namespace; nếu nhiều repositories, cần include namespace khi kết hợp data.
+1. This probe measures `beforeStep → afterStep` and **does not** guarantee `JobRepository` persisted final status, business validation, or publication.
+2. If the JVM is killed before `afterStep`, no duration is recorded; use `JobRepository`/heartbeats/timeouts to investigate.
+3. The probe is a test-only thread-safe singleton that must be reset/replaced between runs; in production, prefer built-in Micrometer Observation/Timer instrumentation rather than duplicating metrics.
+4. For **remote partitioning**, measure each worker with the monotonic clock on that worker JVM and publish duration metrics; **never subtract `nanoTime` values across two machines**.
+5. `execution.getId()` must exist and be unique within the `JobRepository` namespace; if multiple repositories exist, include namespace when aggregating.
 
-## 24. Các phép đo Spring Batch và Micrometer
+## 24. Spring Batch and Micrometer Measurements
 
-Nếu project đang bật Micrometer/Observation cho Spring Batch, tận dụng những **timer/counter đã có theo version**. Tự viết probe khi cần mốc mà instrumentation mặc định không cung cấp:
+If Micrometer/Observation is enabled for Spring Batch, leverage **existing version-appropriate timers and counters**. Add custom probes only for milestones default instrumentation omits:
 
 ~~~text
 batch.job.wall_time
@@ -680,13 +680,13 @@ batch.worker.restart.replay_time
 batch.reconciliation.duration
 ~~~
 
-Đây là **tên metric ứng dụng gợi ý**, không phải tuyên bố tất cả có sẵn trong Spring Batch. Với mỗi timer cần định nghĩa **start/end**. Đặc biệt, `ItemWriteListener.afterWrite` có thể chạy **trước khi DB transaction commit**; không đặt tên timer ở callback ấy là `db.commit.duration`. Muốn biết commit outcome, đo ở transaction manager/`TransactionSynchronization.afterCommit` và resource metrics phù hợp.
+These are **suggested application metric names**, not claims that all exist out-of-the-box in Spring Batch. Define explicit **start/end** boundaries for every timer. In particular, `ItemWriteListener.afterWrite` can execute **before the DB transaction commits**; never name a timer in that callback `db.commit.duration`. To measure commit outcomes, instrument the transaction manager/`TransactionSynchronization.afterCommit` and appropriate resource metrics.
 
-**Không dùng mỗi partitionName, requestId hoặc StepExecution ID làm metric tags có cardinality cao** nếu hàng chục nghìn partitions; giữ chúng trong structured logs/traces/JobRepository, tổng hợp metric theo job, worker role, grid bucket, status/reason có tập giá trị kiểm soát.
+**Never use `partitionName`, `requestId`, or `StepExecution` ID as high-cardinality metric tags** when running tens of thousands of partitions; keep them in structured logs/traces/`JobRepository`, and aggregate metrics by low-cardinality labels like job, worker role, grid bucket, or status/reason.
 
-## 25. Theo dõi executor thực thay vì suy từ grid
+## 25. Tracking Actual Executor Activity Instead of Guessing from Grid
 
-Với `ThreadPoolTaskExecutor`, có thể lấy:
+With `ThreadPoolTaskExecutor`, you can inspect:
 
 ~~~java
 int active = executor.getActiveCount();
@@ -695,44 +695,44 @@ int queued = executor.getThreadPoolExecutor()
         .getQueue().size();
 ~~~
 
-Đây là **snapshot tức thời**; để biết `maxActive` hoặc queue p95 theo thời gian phải sampling/instrument ở những khoảng hợp lý, và chấp nhận sample có thể bỏ sót spikes ngắn. `getActiveCount` không chứng minh CPU đang bận: thread có thể blocked trên DB connection/lock.
+These are **point-in-time snapshots**; to observe `maxActive` or queue p95 over time, sample or instrument at appropriate intervals, keeping in mind short spikes may fall between samples. `getActiveCount` does not prove CPU is busy: threads may be blocked on DB connections or locks.
 
-### Chứng minh ít nhất hai workers chạy đồng thời
+### Proving at Least Two Workers Run Concurrently
 
-Trong correctness integration test, đặt `CountDownLatch(2)` ở một **worker StepExecution start hook** chắc chắn có hai participants, timeout hữu hạn. Worker thứ nhất chờ worker thứ hai tới hook; nếu executor thực chỉ có một thread, test sẽ fail thay vì ngộ nhận `gridSize=4` là 4 active workers.
+In a correctness integration test, place a `CountDownLatch(2)` in a **worker `StepExecution` start hook** guaranteed to have two participants, with a finite timeout. The first worker waits for the second to reach the hook; if the executor really has only one thread, the test fails instead of mistaking `gridSize=4` for 4 active workers.
 
-**Không đặt barrier 16 participants** khi pool chỉ có 4 active threads hoặc partitions rỗng không tới processor; test sẽ tự deadlock. Benchmark đo throughput nên **không giữ barrier blocking trong đường xử lý chính**, vì nó làm méo timing; kiểm concurrent execution ở test riêng.
+**Never set a 16-participant barrier** when the pool has only 4 active threads or empty partitions never reach the processor; the test will deadlock itself. Throughput benchmarks should **never leave blocking barriers on the hot path**, as that distorts timing; verify concurrent execution in a dedicated test.
 
-## 26. HikariCP và DB connections là một ngân sách chung
+## 26. HikariCP and DB Connections Share One Budget
 
-Ví dụ resource picture:
+Example resource picture:
 
 ~~~text
 gridSize requested          = 16
 partitioner actual          = 16
 executor active max         = 8
 Hikari maximumPoolSize      = 6
-JDBC cursor readers         = có thể giữ 1 connection/active worker
-Business writers            = transaction connections theo datasource setup
-JobRepository               = metadata connections / pool riêng hoặc chung
+JDBC cursor readers         = may hold 1 connection/active worker
+Business writers            = transaction connections per datasource setup
+JobRepository               = metadata connections / dedicated or shared pool
 
-=> Có khả năng workers phải chờ connection dù CPU còn rảnh.
+=> Workers may block waiting for connections even while CPU is idle.
 ~~~
 
-**Không áp dụng công thức máy móc `poolSize=gridSize`.** Cursor reader, JDBC writer, StepExecution metadata, manager và validation có thể cùng cần connections; một số transaction reuse connection hoặc dùng datasource khác. Cần đo **active, idle, pending, acquisition latency, timeouts** và giới hạn server-side connections. Tăng connection pool quá nhiều có thể đẩy bottleneck sang DB CPU/locks thay vì giải quyết.
+**Never apply a rigid `poolSize=gridSize` formula.** Cursor readers, JDBC writers, `StepExecution` metadata, manager, and validation may all request connections; some transactions reuse connections or target separate datasources. Measure **active, idle, pending, acquisition latency, timeouts**, and server-side connection caps. Enlarging the connection pool blindly can simply shift the bottleneck to DB CPU or locks without helping.
 
-### Test pool exhaustion
+### Pool Exhaustion Testing
 
-Cho G=16, executor 8, pool nhỏ có chủ đích, với timeout rõ:
+Test G=16, executor=8, and an intentionally small pool with explicit timeouts:
 
-- Job có thể chậm hoặc FAIL theo policy, nhưng **không được treo vô hạn**.
-- Connection waiting/timeout tăng phải xuất hiện trong metric/log.
-- Sau lỗi cần đối soát partial output, restart hợp lệ và không nhân đôi business effects.
-- Khi tăng pool, đo **DB server** đồng thời: cải thiện thread waits không bảo đảm commits/s tăng nếu DB đã saturation.
+- The job may slow down or `FAIL` per policy, but **must never hang indefinitely**.
+- Rising connection waits/timeouts must surface in metrics and logs.
+- After failure, reconcile partial output, restart cleanly, and confirm zero duplicate business effects.
+- Whenever raising pool size, monitor the **DB server** simultaneously: shorter thread waits do not guarantee higher commits/s if the DB is already saturated.
 
-## 27. Database bottleneck và lock contention
+## 27. Database Bottlenecks and Lock Contention
 
-Giả sử tất cả worker steps ghi vào một dòng `daily_total`:
+Suppose all worker steps update a single `daily_total` row:
 
 ~~~sql
 UPDATE daily_total
@@ -740,90 +740,90 @@ SET total_amount = total_amount + :delta
 WHERE batch_key = :batchKey;
 ~~~
 
-Nhiều partitions cùng update một key có thể khiến DB serialize transactions qua row lock. Với grid=16, workers chờ lock lâu hơn, p99 chunk duration tăng trong khi committed throughput **không đổi**.
+Multiple partitions updating the same key can force the DB to serialize transactions via row locks. At grid=16, workers wait longer on locks and p99 chunk duration climbs while committed throughput **stays flat**.
 
-**Cách phân tích:**
+**Diagnostic checklist:**
 
-1. Query plan: reader SQL có dùng index theo `batch_key,record_id` hay full scans?
-2. Lock wait/deadlock metrics: contention ở output row/index hay JobRepository tables?
-3. Transaction duration: chunks quá lớn giữ lock lâu?
-4. Unique constraints: writer dedup nhiều làm tốn index operations mà không tạo rows?
-5. WAL/checkpoints/disk: commit latency spikes có đến từ I/O log?
-6. Source read locality: nhiều parallel range scans có phá sequential I/O/OS cache?
+1. Query plans: does reader SQL use the `(batch_key, record_id)` index or fall back to full scans?
+2. Lock wait/deadlock metrics: is contention on output rows/indexes or `JobRepository` tables?
+3. Transaction duration: are oversized chunks holding locks too long?
+4. Unique constraints: do heavy writer deduplications burn index operations without adding rows?
+5. WAL/checkpoints/disk: do commit latency spikes stem from log I/O?
+6. Source read locality: are many parallel range scans thrashing sequential I/O or OS caches?
 
-**Phương án thiết kế:** workers ghi record-level output/partition totals idempotent, sau đó reducer tổng hợp khi tất cả partitions validated. Khi business yêu cầu update aggregate ngay, phải chọn concurrency/locking contract khác và test deadlock/retry.
+**Design option:** have workers write idempotent record-level outputs or per-partition totals, then run a reducer once all partitions are validated. When business rules mandate immediate aggregate updates, adopt an appropriate concurrency/locking contract and test deadlocks/retries.
 
-## 28. JobRepository cũng có giới hạn
+## 28. JobRepository Has Limits Too
 
-Một worker `StepExecution` cập nhật metadata trạng thái, counters và `ExecutionContext` theo commit/checkpoint policy. Khi G lớn, số rows/transactions update metadata và hoạt động manager aggregation tăng.
+Every worker `StepExecution` updates status metadata, counters, and `ExecutionContext` according to commit/checkpoint policies. As `G` grows, metadata row updates and manager aggregation increase.
 
-| Dấu hiệu | Khả năng | Cách kiểm |
+| Symptom | Likely Cause | How to Check |
 | --- | --- | --- |
-| Tăng G làm manager duration tăng | Tạo/lưu quá nhiều StepExecutions | Partition creation/metadata SQL time |
-| Business SQL nhanh nhưng job vẫn chậm | Metadata/commit overhead | JobRepository DB pool/locks/timers |
-| Restart càng lâu khi G lớn | Nhiều worker statuses/checkpoints cần đối soát | Restart run duration |
-| DB pool pending tăng nhưng business CPU thấp | Metadata và reader tranh pool | Tách data source metrics |
-| Batch metadata tables tăng mạnh theo runs | Benchmark tạo nhiều JobInstances | Cleanup/retention có kiểm soát theo policy |
+| Higher G lengthens manager duration | Creating/persisting too many StepExecutions | Partition creation / metadata SQL timing |
+| Business SQL is fast yet job is slow | Metadata/commit overhead | JobRepository DB pool/locks/timers |
+| Restarts slow down as G increases | Many worker statuses/checkpoints to reconcile | Restart run duration |
+| DB pool pending climbs while business CPU is low | Metadata and readers sharing one pool | Separate datasource metrics |
+| Batch metadata tables bloat across runs | Benchmarks minting many JobInstances | Controlled cleanup/retention per policy |
 
-**Không truncate JobRepository để “cho benchmark sạch” khi các jobs khác cùng dùng.** Dùng repository/schema test riêng; nếu cleanup job metadata thì theo API/chính sách đã xác định và chỉ trong môi trường thử nghiệm được phép.
+**Never truncate `JobRepository` to "keep benchmarks clean" when other jobs share it.** Use an isolated test repository/schema; if cleaning job metadata, follow defined APIs/policies and only within authorized test environments.
 
-## 29. Little's Law: nhiều work in-flight có thể chỉ làm tăng chờ
+## 29. Little's Law: More In-Flight Work Can Simply Mean Longer Waits
 
-Trong trạng thái tương đối ổn định:
+In steady state:
 
 \[
 L = \lambda W
 \]
 
-`L` là số requests/chunks trung bình trong hệ, `λ` là completion rate trung bình theo cùng đơn vị và `W` là thời gian từ vào hệ tới hoàn tất. Nếu một executor/broker có 160 chunks in-flight với throughput 80 chunks/s ổn định, thời gian trung bình ở trong ranh giới đó khoảng:
+`L` is average in-flight requests/chunks, `λ` is average completion rate in the same units, and `W` is time from entry to completion. If an executor/broker holds 160 in-flight chunks at a steady 80 chunks/s throughput, average time inside that boundary is roughly:
 
 \[
-W = 160/80 = 2\text{ giây/chunk}
+W = 160/80 = 2\text{ seconds/chunk}
 \]
 
-Khi tăng G từ 16 lên 64 nhưng pool và DB capacity không đổi, `L` có thể tăng trong khi `λ` gần như đứng yên, làm latency tăng. **Little's Law nói về trung bình và ranh giới đo nhất quán**; không trực tiếp suy ra p99, không phù hợp áp dụng máy móc khi backlog đang tăng không ổn định hoặc work đơn vị không đồng nhất.
+When `G` rises from 16 to 64 while pool and DB capacity stay fixed, `L` can climb while `λ` stays flat, driving latency up. **Little's Law applies to averages over consistent measurement boundaries**; it does not directly predict p99 and should not be applied mechanically when backlogs grow unboundedly or work units vary wildly.
 
-**Với batch hữu hạn**, queueing và makespan khác hệ arrival liên tục: một số partitions có thể nằm queue rồi mới chạy, nhất là khi `partitionsReturned ≫ activeWorkers`. Báo cáo cả **queue wait per partition** nếu instrument được.
+**For bounded batches**, queueing and makespan differ from continuous-arrival systems: partitions can sit queued before running, especially when `partitionsReturned ≫ activeWorkers`. Report **per-partition queue wait** whenever instrumented.
 
-## 30. Thiết kế thí nghiệm chống nhiễu
+## 30. Noise-Resistant Experimental Design
 
-Thực hiện từng cấu hình **nhiều lần** thay vì chỉ chạy một lần. Một kế hoạch đề xuất:
+Run each configuration **multiple times** rather than just once. Recommended plan:
 
-1. **Định nghĩa một snapshot test duy nhất** với source immutable, cardinality, checksum, rule version.
-2. **Chuẩn bị output riêng mỗi run** hoặc cleanup có kiểm soát; thống kê unique logical effects sau run.
-3. **Warm-up** JVM, connection pool, SQL plans nếu mục tiêu là steady-state; nhưng đo startup riêng nếu SLA tính cold starts.
-4. **Đảo/randomize thứ tự các grid runs**, không luôn chạy 1→2→4→8→16 vì JVM/DB cache có thể nóng dần.
-5. **Giữ fixed pool/config** trong pha 1; chạy pha 2 riêng khi muốn khảo sát concurrency.
-6. **Lặp ít nhất vài run**, giữ raw samples; chọn số lần lặp theo độ nhiễu và confidence mong muốn.
-7. **Ghi load nền**, DB disk/WAL checkpoint, GC, software versions, hardware allocations và broker state.
-8. **Đối soát business data** sau mỗi lần chạy; nếu fail, **loại run khỏi tập cấu hình hợp lệ** và điều tra, không chỉ xoá outlier để tăng median.
-9. **Dùng cùng measurement boundaries** và báo số liệu min/median/p95 hoặc variation/interval khi đủ mẫu.
-10. **Lặp lại ứng viên** dưới skew, failures, short burst và degraded capacity trước production.
+1. **Define one test snapshot** with immutable source, cardinality, checksum, and rule version.
+2. **Isolate outputs per run** or perform controlled cleanup; count unique logical effects post-run.
+3. **Warm up** JVM, connection pools, and SQL plans if targeting steady state; measure startup separately if SLAs cover cold starts.
+4. **Shuffle/randomize grid run order**, rather than always running 1→2→4→8→16 while JVM/DB caches warm progressively.
+5. **Hold pool/config fixed** in Phase 1; run Phase 2 separately when exploring concurrency.
+6. **Repeat at least several runs** and keep raw samples; choose iteration count based on noise and desired confidence.
+7. **Log background load**, DB disk/WAL checkpoints, GC, software versions, hardware allocations, and broker state.
+8. **Reconcile business data** after every run; if it fails, **disqualify the run from valid performance results** and investigate rather than deleting outliers to boost medians.
+9. **Enforce identical measurement boundaries** and report min/median/p95 or spread/intervals with sufficient samples.
+10. **Re-verify finalists** under skew, failures, short bursts, and degraded capacity before production.
 
-**Đừng tuyên bố sự khác biệt 2% là có ý nghĩa nếu run-to-run variability 10%**, cũng đừng tự dùng p99 của năm lần chạy job như một estimate ổn định. Với p99, cần đủ observations ở cấp worker/chunk, và xác định percentile đang tính trên **partition durations hay job executions**.
+**Never claim a 2% difference is significant when run-to-run variance is 10%**, and never treat the p99 of five job runs as a stable estimate. For p99, gather enough observations at worker/chunk granularity, and clarify whether percentiles cover **partition durations or job executions**.
 
-## 31. Bảng kết quả giả định: chọn knee point
+## 31. Hypothetical Results Table: Picking the Knee Point
 
-Đây là **số liệu minh họa**, không phải kết quả thực nghiệm đã chạy hay khuyến nghị mặc định cho Spring Batch. Giả định strong scaling trên **8 triệu logical input records**, cùng executor=4 threads, chunk=200, database/fixture không đổi, mọi run đều vượt qua correctness gate:
+**These numbers are illustrative**, not actual experimental results or default Spring Batch recommendations. Assume strong scaling on **8 million logical input records**, fixed executor=4 threads, chunk=200, unchanged DB/fixture, all runs passing the correctness gate:
 
-| Requested grid G | Partitions thực | Active workers max | Median job elapsed | Logical throughput | Speedup vs G=1 | DB wait/tail |
+| Requested Grid G | Actual Partitions | Max Active Workers | Median Job Elapsed | Logical Throughput | Speedup vs G=1 | DB Wait/Tail |
 | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 1 | 1 | 1.900 s | ~4.211 records/s | 1,00× | Thấp |
-| 2 | 2 | 2 | 1.020 s | ~7.843 records/s | 1,86× | Thấp |
-| 4 | 4 | 4 | 570 s | ~14.035 records/s | 3,33× | Vừa |
-| 8 | 8 | 4 | 540 s | ~14.815 records/s | 3,52× | Vừa |
-| 16 | 16 | 4 | 550 s | ~14.545 records/s | 3,45× | Tăng |
-| 32 | 32 | 4 | 620 s | ~12.903 records/s | 3,06× | Tăng mạnh |
+| 1 | 1 | 1 | 1,900 s | ~4,211 records/s | 1.00× | Low |
+| 2 | 2 | 2 | 1,020 s | ~7,843 records/s | 1.86× | Low |
+| 4 | 4 | 4 | 570 s | ~14,035 records/s | 3.33× | Moderate |
+| 8 | 8 | 4 | 540 s | ~14,815 records/s | 3.52× | Moderate |
+| 16 | 16 | 4 | 550 s | ~14,545 records/s | 3.45× | Rising |
+| 32 | 32 | 4 | 620 s | ~12,903 records/s | 3.06× | Rising sharply |
 
-**Diễn giải đúng:**
+**Correct interpretation:**
 
-- `G=1→4`: nhiều worker thực cùng chạy, speedup tăng rõ rệt.
-- `G=4→8`: active workers vẫn bốn; cải thiện nhỏ có thể đến từ **partition balancing/scheduling** tốt hơn, không phải thêm CPU threads.
-- `G=8→16`: thông lượng gần như đứng yên nhưng overhead tăng; phải kiểm variation trước khi kết luận 8 thật sự nhanh hơn 16.
-- `G=32`: nhiều worker lifecycle/metadata tasks và queue/DB contention có thể khiến job chậm đi.
-- Không tự động chọn `G=8` nếu G=4 có variation thấp hơn, recovery nhanh hơn, ít overhead hoặc đáp ứng mọi SLA với headroom tốt hơn.
+- `G=1→4`: more actual workers run concurrently; speedup climbs sharply.
+- `G=4→8`: active workers remain four; the modest improvement likely comes from better **partition balancing/scheduling**, not extra CPU threads.
+- `G=8→16`: throughput plateaus while overhead grows; check run-to-run variance before claiming 8 truly beats 16.
+- `G=32`: extra worker lifecycle/metadata tasks plus queue/DB contention can slow the job down.
+- Do not automatically pick `G=8` if `G=4` has lower variance, faster recovery, less overhead, or meets all SLAs with better headroom.
 
-### Minh họa đường cong
+### Curve Illustration
 
 ~~~text
 Committed throughput (k records/s)
@@ -838,32 +838,32 @@ Committed throughput (k records/s)
       1    2    4     8    16    32
                    requested gridSize
 
-Đường minh họa, không phải plot từ kết quả đo thật.
+Illustrative curve, not a plot from measured benchmark runs.
 ~~~
 
-**Knee point** là vùng tăng concurrency/partitions bắt đầu cho lợi ích throughput rất nhỏ so với chi phí latency, tài nguyên hoặc recovery. Trong bảng, G4/G8 là những ứng viên đáng thử thêm bằng run lặp lại và workload skewed; không thể quyết định chỉ bằng một dòng.
+The **knee point** is where adding concurrency/partitions starts yielding minimal throughput gains relative to latency, resource, or recovery costs. In this table, G4/G8 merit deeper repeated testing and skewed-workload runs; never decide from a single row.
 
-## 32. Vì sao tốc độ cao ở G lớn có thể là ảo?
+## 32. Why High Speed at Large G Can Be Illusory
 
-Các tình huống khiến records/s **được báo cao nhưng work khác nhau**:
+Scenarios where reported records/s **look high while real work differs**:
 
-1. Lần chạy đầu tạo 8 triệu rows; lần sau writer conflict `DO NOTHING` nên gần như không thay đổi DB.
-2. Reader đã filter/skip hàng trăm nghìn lỗi nhưng throughput tính trên input read.
-3. Partition ranges overlap làm hai workers cùng đọc một số IDs, trong khi bỏ sót IDs khác.
-4. Source snapshot khác nhau về size, network locality hoặc thời gian process.
-5. `JobExecution` chưa kết thúc nhưng monitor dừng đồng hồ sau manager dispatch.
-6. Remote manager báo publish 8 triệu items, broker còn queue backlog, worker chưa commit.
-7. Benchmark không tính validation/archive/publication, trong khi production SLA có tính.
-8. Output table có trigger/index/constraints khác giữa các runs.
+1. Run 1 inserts 8 million rows; Run 2 hits `ON CONFLICT DO NOTHING` and barely modifies the DB.
+2. The reader/processor filters or skips hundreds of thousands of errors while throughput counts input reads.
+3. Overlapping partition ranges cause two workers to read the same IDs while skipping others.
+4. Source snapshots differ in size, network locality, or process timing.
+5. `JobExecution` has not finished, yet the timer stops after manager dispatch.
+6. A remote manager reports publishing 8 million items while broker queues hold backlog and workers haven't committed.
+7. Benchmarks omit validation/archiving/publication while production SLAs include them.
+8. Output tables have different triggers, indexes, or constraints across runs.
 
-**Cách chống:** cho mỗi run đi qua một **reconciliation gate** kiểm expected input keys/values, filtered/quarantined theo policy, không có extra/duplicate logical effects và những trạng thái unknown; chỉ run đạt mới được dùng để so performance.
+**How to prevent this:** pass every run through a **reconciliation gate** checking expected input keys/values, policy-filtered/quarantined items, zero extra/duplicate logical effects, and unknown states; only passing runs enter performance comparisons.
 
-## 33. SQL reconciliation sau mỗi benchmark
+## 33. SQL Reconciliation After Every Benchmark
 
-Với fixture **mỗi input hợp lệ tạo đúng một output**, PostgreSQL:
+For fixtures where **each valid input produces exactly one output** (PostgreSQL):
 
 ~~~sql
--- Input rows không có business output.
+-- Input rows missing business output.
 SELECT s.record_id
 FROM staged_payment s
 LEFT JOIN normalized_payment o
@@ -872,7 +872,7 @@ LEFT JOIN normalized_payment o
 WHERE s.batch_key = :batchKey
   AND o.record_id IS NULL;
 
--- Output không thuộc source batch snapshot.
+-- Output rows not belonging to the source batch snapshot.
 SELECT o.record_id
 FROM normalized_payment o
 LEFT JOIN staged_payment s
@@ -881,7 +881,7 @@ LEFT JOIN staged_payment s
 WHERE o.batch_key = :batchKey
   AND s.record_id IS NULL;
 
--- Sai tenant hoặc giá trị business, giả sử rule net = amount * 95%.
+-- Tenant or business value mismatch, assuming rule net = amount * 95%.
 SELECT s.record_id, s.amount, o.net_amount
 FROM staged_payment s
 JOIN normalized_payment o
@@ -894,38 +894,38 @@ WHERE s.batch_key = :batchKey
   );
 ~~~
 
-**Kỳ vọng:** cả ba truy vấn không có row. Nếu fixture có `input_version`, test phải xác nhận mọi source row thuộc đúng version hoặc bổ sung predicate version trong staging identity; nếu `batchKey` có thể bị dùng lại cho nhiều snapshots thì business key/schema cần chứa version hoặc batch identity phù hợp.
+**Expectation:** all three queries return zero rows. If fixtures include `input_version`, verify every source row matches the intended version or include version predicates in staging identity; if a `batchKey` can ever span multiple snapshots, include version or batch identity in the business key/schema.
 
-**Đừng chỉ so `COUNT(*)`.** Input thiếu record A nhưng output thừa record B có thể vẫn cho count bằng nhau. Nếu job có filter/skip, mở rộng expected outcome thành **output ∪ filtered ∪ quarantined** với policy rõ; `writeCount` metadata không thay kết quả SQL.
+**Never compare `COUNT(*)` alone.** Missing record A while duplicating record B still yields matching row counts. When jobs filter or skip, expand expected outcomes to **output ∪ filtered ∪ quarantined** per policy; metadata `writeCount` never replaces SQL verification.
 
-## 34. Resource bottleneck migration
+## 34. Resource Bottleneck Migration
 
-Tăng gridSize hoặc active workers có thể chuyển bottleneck:
+Raising `gridSize` or active workers can shift where the bottleneck sits:
 
 ~~~text
 G=1:
-  CPU worker bận, DB rất nhàn.
+  Worker CPU busy, DB largely idle.
 
 G=4:
-  CPU và DB được sử dụng tốt hơn; thông lượng tăng.
+  CPU and DB better utilized; throughput climbs.
 
 G=8 (8 active workers):
-  DB connections pending; nhiều workers chờ.
+  DB connections pending; multiple workers waiting.
 
 G=16:
-  DB lock waits + GC + broker reply queue tăng;
-  throughput gần như không đổi, p99 tăng mạnh.
+  DB lock waits + GC + broker reply queue grow;
+  throughput nearly flat, p99 spikes sharply.
 ~~~
 
-**Không phải các mốc trên luôn đúng**; chỉ là một chuỗi hành vi có thể gặp. Luôn đo bottleneck **sau mỗi thay đổi**. Nếu DB bị giới hạn bởi một hot row, thêm processors không giải quyết; nếu reader tại manager là cổ chai, remote partitioning giúp khi reader được chia sang workers, còn remote chunking có thể vẫn giữ reader tại manager.
+**These milestones are not universal**; they illustrate one common progression. Always measure bottlenecks **after every change**. If the DB is serialized on a single hot row, adding processors will not help; if the manager reader is the bottleneck, remote partitioning helps by moving readers onto workers, whereas remote chunking may leave the reader on the manager.
 
-### Cân nhắc database CPU, không chỉ connection pool
+### Watch Database CPU, Not Just the Connection Pool
 
-Một pool có 12 connections nhưng DB CPU 100% nghĩa thêm 12 connections khác có thể tăng context switching/locks và làm p99 tệ hơn. Ngược lại, nếu nhiều connections pending nhưng server CPU/IO thấp, có thể đang sizing pool quá nhỏ hoặc connections bị giữ bởi cursor lâu. Tìm **cause** bằng pool wait, query profile và resource metrics.
+A 12-connection pool with DB CPU at 100% means adding 12 more connections will likely worsen context switching, lock contention, and p99. Conversely, high pending connections alongside low DB CPU/IO can indicate an undersized pool or connections held too long by cursors. Find the **root cause** using pool waits, query profiles, and resource metrics.
 
-## 35. Remote partitioning: gridSize và worker fleet
+## 35. Remote Partitioning: gridSize and the Worker Fleet
 
-Ở remote partitioning, `gridSize=16` có thể tạo 16 logical partitions rồi dispatch cho worker JVMs qua middleware. **Số workers/node/consumer concurrent** do deployment, broker và handler configuration quyết định.
+In remote partitioning, `gridSize=16` may create 16 logical partitions dispatched to worker JVMs over middleware. **Concurrent workers/nodes/consumers** are determined by deployment, broker, and handler configuration.
 
 ~~~mermaid
 flowchart TB
@@ -945,55 +945,55 @@ flowchart TB
     D -. "StepExecution" .-> J
 ~~~
 
-**Đo thêm những tín hiệu chỉ có ở remote:**
+**Measure remote-specific signals as well:**
 
-- Broker `messages.ready`, `unacked`, oldest age, redelivery/failed publishes.
-- Worker fleet active instances, consumer concurrency, scaling lag/startup time.
-- Partition request dispatch → worker start latency, worker processing → manager observed completion latency.
-- Deserialize/serialization/network bytes per partition; reply correlation/unknown outcomes.
-- Shared JobRepository connection/locking overhead và worker DB pool tổng across pods.
-- Worker crash/restart, late reply, source locality và permission/mount failures.
+- Broker `messages.ready`, `unacked`, oldest age, and redeliveries/failed publishes.
+- Active worker fleet instances, consumer concurrency, scaling lag, and startup time.
+- Partition request dispatch → worker start latency, and worker processing → manager observed completion latency.
+- Serialization/deserialization/network bytes per partition; reply correlation and unknown outcomes.
+- Shared `JobRepository` connection/locking overhead and total worker DB pool connections across pods.
+- Worker crashes/restarts, late replies, data locality, and permission/mount failures.
 
-**Một job có 16 partitions trên bốn pods không tự có 16 CPU workers**. Nếu mỗi pod chỉ cho concurrency=2 thì capacity tối đa khoảng tám worker steps trước khi tính pool/DB. Thêm pods có thể tăng throughput nếu tài nguyên chung không nghẽn, nhưng **không** biến mỗi partition thành exactly-once delivery.
+**A job with 16 partitions across four pods does not automatically get 16 CPU workers.** If each pod sets concurrency=2, peak capacity is roughly eight worker steps before factoring in pools/DB. Adding pods can boost throughput if shared resources aren't saturated, but **never** makes partition delivery inherently exactly-once.
 
-## 36. Chọn gridSize khi có worker autoscaling
+## 36. Choosing gridSize When Workers Autoscale
 
-Khi worker fleet autoscale, số active workers thay đổi **trong một run**. Benchmark cần ghi:
+When the worker fleet autoscales, active worker count changes **mid-run**. Benchmarks should record:
 
-1. Grid size và số partitions thực.
-2. Số worker instances/consumer slots theo thời gian.
-3. Worker pod startup/warm-up time.
-4. Thời gian work chờ queue trước khi scale-out.
-5. Số partitions được xử lý trước khi pod mới ready.
-6. Tail duration của last partitions và thời gian scale-in.
+1. Requested `gridSize` and actual partitions created.
+2. Worker instances/consumer slots over time.
+3. Worker pod startup/warm-up duration.
+4. Queue wait time before scale-out kicks in.
+5. Partitions completed before new pods become ready.
+6. Tail duration of final partitions and scale-in timing.
 
-**Không lấy giá trị replicas ở cuối run rồi suy mọi giây đều có số ấy.** Nếu 8 pods chỉ ready ở phút thứ 5 trong job 7 phút, speedup khác nhiều việc có sẵn 8 pods từ đầu.
+**Never read final replica count at run end and assume that many workers ran every second.** If 8 pods only become ready at minute 5 of a 7-minute job, speedup differs starkly from having 8 pods ready at start.
 
-**Đánh đổi:** chia nhiều partitions nhỏ tạo work đủ cho autoscaler phân phối nhưng tăng metadata/broker overhead; chia quá ít partitions khiến pods mới idle và một straggler giữ cả job. Tìm granularity dựa **partition duration so với startup+dispatch overhead**, không dựa một công thức cứng.
+**Trade-off:** splitting into many small partitions feeds work to the autoscaler but raises metadata/broker overhead; splitting into too few leaves new pods idle while a straggler holds the job. Choose granularity based on **partition duration versus startup+dispatch overhead**, not a rigid formula.
 
-## 37. Failure/restart phải là một pha benchmark riêng
+## 37. Failure and Restart Must Be a Dedicated Benchmark Phase
 
-Một cấu hình `G=32` có thể hoàn tất nhanh hơn `G=8` khi không lỗi nhưng **khôi phục chậm hơn** do nhiều worker contexts/checkpoints/retries. Thử ít nhất:
+A `G=32` setup may finish faster than `G=8` error-free, yet **recover slower** due to more worker contexts, checkpoints, and retries. Test at least:
 
-| Fault | Mục đích | Assertion sau recovery |
+| Fault | Purpose | Post-Recovery Assertion |
 | --- | --- | --- |
-| Processor fail ở một partition | Kiểm independent chunk transactions | Failed partition hiển thị đúng; partial committed work còn |
-| Worker JVM kill trước commit | Kiểm rollback và restart | Không có output chưa commit được coi success |
-| Worker kill sau commit trước reply | Kiểm commit/ACK uncertainty | Idempotent replay, không duplicate effects |
-| Manager restart giữa dispatch | Kiểm durable pending/reply state | Không mất partition hoặc accept stale reply |
-| DB pool timeout | Kiểm resource saturation | Failure/timeout bounded, không treo vĩnh viễn |
-| DB deadlock | Kiểm retry classification | Retry/fail theo policy, không double-apply |
-| Broker queue backlog | Kiểm distributed saturation | Pending age/dispatch lag rõ |
-| Source version thay | Kiểm snapshot integrity | Fail/quarantine thay vì restart sai dữ liệu |
-| Last partition rất chậm | Kiểm straggler tail | Không “complete early”, QoS được đo |
+| Processor fails in one partition | Test independent chunk transactions | Failed partition surfaced accurately; committed work in others preserved |
+| Worker JVM killed before commit | Test rollback and restart | No uncommitted output treated as success |
+| Worker killed after commit before reply | Test commit/ACK uncertainty | Idempotent replay, zero duplicate effects |
+| Manager restarts mid-dispatch | Test durable pending/reply state | No lost partitions or stale replies accepted |
+| DB pool timeout | Test resource saturation | Bounded failure/timeout, never hangs indefinitely |
+| DB deadlock | Test retry classification | Retries/fails per policy without double-applying |
+| Broker queue backlog | Test distributed saturation | Pending age and dispatch lag clearly visible |
+| Source version changes | Test snapshot integrity | Fails/quarantines instead of resuming wrong data |
+| Last partition runs very slow | Test straggler tail | Does not "complete early"; QoS measured |
 
-**Với local partitioning**, kill JVM làm **manager và mọi local worker threads** cùng chết; lỗi một worker thread throw exception **không tương đương** whole-JVM crash. **Với remote partitioning**, kill một worker node có thể để manager và các nodes khác sống; test hai failure modes riêng.
+**With local partitioning**, killing the JVM kills **both the manager and all local worker threads**; throwing an exception in one worker thread is **not equivalent** to a whole-JVM crash. **With remote partitioning**, killing one worker node can leave the manager and other nodes alive; test both failure modes separately.
 
-**Không gọi một run `COMPLETED` sau restart là đúng nếu chưa đối soát**. JobRepository checkpoint và business DB commit có thể không nằm trong một ACID transaction, nên output idempotency cần chịu được replay.
+**Never mark a post-restart `COMPLETED` run as valid without reconciliation.** `JobRepository` checkpoints and business DB commits may not sit in a single ACID transaction, so output idempotency must withstand replays.
 
-## 38. Không thay gridSize giữa restart cùng JobInstance
+## 38. Never Change gridSize Mid-Restart of the Same JobInstance
 
-Giả sử lần đầu:
+Suppose the first run uses:
 
 ~~~text
 grid=4:
@@ -1003,71 +1003,71 @@ partition2 = [4M,6M)
 partition3 = [6M,8M)
 ~~~
 
-Manager chạy 60% rồi FAILED. Nếu restart mà đổi grid=8 và tính lại ranges:
+The manager reaches 60% and enters `FAILED`. If on restart you switch to `grid=8` and recompute ranges:
 
 ~~~text
-partition0 = [0,1M)      (cùng tên nhưng nghĩa khác)
+partition0 = [0,1M)      (same name, different meaning)
 partition1 = [1M,2M)
 ...
 ~~~
 
-Một `StepExecution` cũ tên `partition0` có checkpoint cho range `[0,2M)`; partition mới cùng tên `[0,1M)` có semantics khác. **Không an toàn khi tự thay mappings** và giả định framework vẫn resume đúng. Để benchmark grid khác, tạo **JobInstances độc lập**, không ép cùng JobInstance nhận grid mới.
+An old `StepExecution` named `partition0` holds checkpoints for `[0,2M)`; a new partition with the same name covering `[0,1M)` has different semantics. **It is unsafe to alter mappings mid-flight** and assume the framework resumes cleanly. To benchmark a different grid, launch **independent `JobInstances`**, never forcing a new grid onto the same `JobInstance`.
 
-Với restart thực:
+For genuine restarts:
 
-- Giữ identifying JobParameters/snapshot.
-- Giữ partition identities và `ExecutionContext` ổn định theo hợp đồng.
-- Nếu framework sử dụng `PartitionNameProvider` để lấy names trên restart, đảm bảo names nhất quán với trước đó.
-- Kiểm JobExecution/StepExecution statuses, partial commits, idempotency ledger.
-- Không tự sửa bảng `BATCH_STEP_EXECUTION` thành `COMPLETED` để vượt lỗi stale metadata.
+- Preserve identifying `JobParameters` and snapshot.
+- Keep partition identities and `ExecutionContext` stable per contract.
+- If using `PartitionNameProvider` on restart, ensure names match the original run.
+- Inspect `JobExecution/StepExecution` statuses, partial commits, and idempotency ledgers.
+- Never manually edit `BATCH_STEP_EXECUTION` rows to `COMPLETED` to bypass stale metadata errors.
 
-**Đây là một trong các khác biệt quan trọng giữa benchmark và production restart.** Một phép thử cấu hình mới không được ngụy trang thành recovery của dữ liệu đang xử lý dở.
+**This is one of the sharpest distinctions between benchmarking and production restarts.** Testing a new configuration must never masquerade as recovering partially processed data.
 
-## 39. Chọn gridSize bằng SLO và Pareto frontier
+## 39. Selecting gridSize via SLAs and the Pareto Frontier
 
-Một cấu hình tốt phải đạt **nhiều ràng buộc cùng lúc**:
+A sound configuration must satisfy **multiple constraints simultaneously**:
 
 ~~~text
 MUST:
   Business reconciliation = PASS
-  Job deadline <= 20 phút
+  Job deadline <= 20 minutes
   Recovery path = PASS
-  Worker / broker / DB resource limits không vượt budget
+  Worker / broker / DB resources within budget
 
 PREFER:
   Lower median + p95 job makespan
   Lower p99 partition/chunk/record-to-visible latency
   Lower DB pool contention / GC / metadata overhead
-  Enough capacity headroom when one worker node is lost
+  Adequate capacity headroom if one worker node is lost
 ~~~
 
-**Pareto frontier:** một cấu hình không bị cấu hình khác **vừa nhanh hơn (hoặc bằng), vừa ít chi phí/tail latency hơn (hoặc bằng)** với ít nhất một chiều tốt hơn. Khi G8 chỉ nhanh hơn G4 5% nhưng p99 tail, metadata/heap hoặc restart cost tăng mạnh, G4 có thể là lựa chọn production an toàn hơn.
+**Pareto frontier:** a configuration not dominated by any other configuration that is **both faster (or equal) and lower in cost/tail latency (or equal)** while strictly better on at least one dimension. If `G=8` is only 5% faster than `G=4` while sharply raising p99 tail, metadata/heap pressure, or restart cost, `G=4` may be the safer production choice.
 
-### Cách ra quyết định từng bước
+### Step-by-Step Decision Process
 
-1. Loại run có **missing/duplicate/incorrect output**, sai source version hoặc job status không rõ.
-2. Loại run vi phạm hard SLA deadline, latency, DB max connection, memory/queue budget.
-3. So các ứng viên bằng **median + run-to-run variability**, không chọn một best-case sample.
-4. So tốc độ **logical committed effects**, không chỉ `writeCount` hoặc record reads.
-5. Xem p95/p99 **slowest partition**, retries và recovery khi một worker crash.
-6. Kiểm headroom ở 70–80% peak load hoặc theo capacity policy thực, không coi 100% utilization là thành công mặc định.
-7. Chọn cấu hình đơn giản/ổn định nếu speedup tăng không đáng kể.
-8. Ghi rõ khi nào cần **benchmark lại**: schema/index changes, data skew, worker pool, DB version, workload size hoặc transport thay đổi.
+1. Disqualify runs with **missing/duplicate/incorrect output**, mismatched source version, or ambiguous job status.
+2. Disqualify runs violating hard SLA deadlines, latency budgets, DB max connections, or memory/queue caps.
+3. Compare candidates using **median + run-to-run variability**, never a single best-case sample.
+4. Compare **logical committed effects** rate, not just `writeCount` or read counts.
+5. Inspect p95/p99 **slowest partition**, retries, and recovery when a worker crashes.
+6. Verify headroom at 70–80% peak load (or per capacity policy) rather than treating 100% utilization as success.
+7. Prefer the simpler, steadier configuration if speedup gains are marginal.
+8. Document **re-benchmark triggers**: schema/index changes, data skew shifts, worker pool, DB version, workload size, or transport changes.
 
-**Không coi `gridSize=CPU cores` là nguyên tắc phổ quát**: CPU-bound và I/O-bound khác nhau; pool workers, DB servers, queueing và partition costs mới quyết định.
+**Do not treat `gridSize=CPU cores` as a universal rule:** CPU-bound and I/O-bound workloads behave differently; worker pools, DB servers, queueing, and partition costs govern outcomes.
 
-## 40. Báo cáo benchmark có thể kiểm toán
+## 40. Auditable Benchmark Reporting
 
-Một báo cáo cho mỗi run nên chứa:
+Each run report should include:
 
 ~~~yaml
-# Một mẫu report YAML minh họa, không phải config Spring Batch.
+# Illustrative YAML report template, not a Spring Batch config.
 runId: benchmark-grid-008-run-03
 experiment: strong-scaling-fixed-pool
 environment:
   java: "17"
   springBatch: "5.x"
-  db: "PostgreSQL, version được ghi từ môi trường thực"
+  db: "PostgreSQL, recorded from actual environment"
   workerPoolSize: 4
   datasourcePoolLimit: 12
 input:
@@ -1090,64 +1090,64 @@ results:
   valueMismatches: 0
   correctness: PASS
 notes:
-  - "Số liệu và checksum chỉ minh họa định dạng báo cáo"
+  - "Numbers and checksum illustrate report format only"
 ~~~
 
-**Không copy giá trị giả vào báo cáo thực.** Ghi Java/OS/container CPU limits, DB cluster topology, migration schema revision, broker config (nếu remote), cold/warm cache policy, run timestamps, benchmark seed và link tới logs/traces/captured metadata khi được phép.
+**Never copy placeholder values into real reports.** Record Java/OS/container CPU limits, DB cluster topology, schema migration revision, broker config (if remote), cold/warm cache policy, run timestamps, benchmark seeds, and links to logs/traces/captured metadata where authorized.
 
-### Kết quả statistical nên được trình bày thế nào?
+### How Should Statistical Results Be Presented?
 
-Nếu mỗi cấu hình chạy bảy lần, nên ghi `median(T_job)`, `IQR`/min–max hoặc confidence interval phù hợp, và toàn bộ raw samples cho review. Nếu run B nhanh hơn A chỉ 1–2% nhưng IQR lớn, **không khẳng định có speedup đáng tin cậy**. Với p99 chunk latency, cần histogram đủ lượng observations; không lấy p99 của từng worker rồi **trung bình** thành p99 tổng.
+If each configuration runs seven times, report `median(T_job)`, `IQR`/min–max (or appropriate confidence intervals), plus all raw samples for review. If Run B is only 1–2% faster than Run A while IQR is wide, **do not claim a reliable speedup**. For p99 chunk latency, collect enough histogram observations; never **average** each worker's p99 into a global p99.
 
-Thứ tự chạy các cấu hình nên được đảo hoặc random hóa có seed để tránh xu hướng warm cache. Cần xem xét multiple comparisons khi thử rất nhiều configs rồi chỉ chọn giá trị tốt nhất.
+Configuration run order should be rotated or seeded-randomized to avoid warm-cache drift. Account for multiple comparisons when testing many configs and picking only the top scorer.
 
-## 41. Các negative tests trước khi tin đường cong
+## 41. Negative Tests Before Trusting Any Curve
 
-| Test | Điều kiện tạo lỗi | Kỳ vọng |
+| Test | Fault Condition | Expected Behavior |
 | --- | --- | --- |
-| T01 | `gridSize=0` | Fail-fast configuration, không chạy job |
-| T02 | `gridSize > số records/files` | Partitioner policy rõ, không giả concurrency |
-| T03 | Sparse IDs tạo empty ranges | Không missing/overlap, skew được đo |
-| T04 | Reader dùng end inclusive sai | Property/integration test phát hiện boundary duplicate |
-| T05 | Hai batches cùng record IDs | Không cross-batch output |
-| T06 | Tăng grid, giữ pool=1 | Active workers vẫn ~1; không báo giả concurrency |
-| T07 | Bốn workers, DB pool thiếu | Pending/timeout rõ, không treo vô hạn |
-| T08 | Executor queue/rejection | Job status thất bại đúng, không mất partition |
-| T09 | Một worker StepExecution fail | Partial commits/restart policy đúng |
-| T10 | Job restart source snapshot đổi | Detect mismatch, không đọc tiếp checkpoint sai |
-| T11 | Writer `DO NOTHING` trên output tồn tại | Reconciliation/metric không gọi no-op là new throughput |
-| T12 | Một partition 90% records | Job tail/skew được phản ánh |
-| T13 | Processor jitter không đều | Có variability và đủ samples |
-| T14 | Processor CPU-bound bão hòa | G lớn hơn core/pool không giúp vô hạn |
-| T15 | DB hot-row lock contention | p99/throughput phản ánh lock waits |
-| T16 | Worker JVM crash trước commit | Rollback và replay an toàn |
-| T17 | Worker commit rồi mất reply | Idempotent replay, outcome không đếm trùng |
-| T18 | Remote reply đến muộn | Không correlate vào JobExecution mới |
-| T19 | Tăng partitions tới hàng nghìn | Metadata overhead/JobRepository pressure có evidence |
-| T20 | Benchmark run A/B không cùng source version | Harness loại kết quả không so sánh được |
-| T21 | Filter/skip records có policy | Quality gate dựa exact expected outcomes |
-| T22 | Broker backlog khi scale remote nodes | Queue wait vs worker service time đo riêng |
+| T01 | `gridSize=0` | Fail-fast configuration error, job does not start |
+| T02 | `gridSize > record/file count` | Clear partitioner policy, no fake concurrency |
+| T03 | Sparse IDs yielding empty ranges | Zero gaps/overlaps, skew measured |
+| T04 | Reader mistakenly uses inclusive end | Property/integration test catches boundary duplicates |
+| T05 | Two batches share record IDs | Zero cross-batch output leaks |
+| T06 | Increase grid while holding pool=1 | Active workers stay ~1; no false concurrency reported |
+| T07 | Four workers, undersized DB pool | Clear pending/timeouts, never hangs forever |
+| T08 | Executor queue/rejection | Job fails cleanly without silently dropping partitions |
+| T09 | One worker `StepExecution` fails | Partial commits/restart policy behave properly |
+| T10 | Source snapshot changes before restart | Mismatch detected; refuses resuming stale checkpoint |
+| T11 | Writer runs `DO NOTHING` on existing output | Reconciliation/metrics never count no-ops as new throughput |
+| T12 | One partition holds 90% of records | Tail/skew clearly reflected in metrics |
+| T13 | Uneven processor jitter | Variance captured with adequate samples |
+| T14 | CPU-bound processor saturated | G above cores/pool stops helping |
+| T15 | DB hot-row lock contention | p99/throughput reflect lock waits |
+| T16 | Worker JVM crashes before commit | Clean rollback and safe replay |
+| T17 | Worker commits then loses reply | Idempotent replay, outcomes not double-counted |
+| T18 | Late remote reply arrives | Never correlated into a new `JobExecution` |
+| T19 | Partitions scaled into thousands | Metadata/JobRepository overhead evidenced |
+| T20 | Run A/B use different source versions | Harness rejects incomparable results |
+| T21 | Policy-filtered/skipped records present | Quality gate checks exact expected outcomes |
+| T22 | Broker backlog during remote node scaling | Queue wait measured separately from worker service time |
 
-Các tests T01–T05 phù hợp unit/property/integration; T06–T15 cần DB/executor metrics; T16–T18 cần fault injection/crash test trong môi trường tách biệt. **Không tạo 8 triệu records và kill process mỗi lần chạy unit tests**; phân tầng suite để đảm bảo CI vẫn thực dụng.
+Tests T01–T05 suit unit/property/integration suites; T06–T15 need DB/executor metrics; T16–T18 require isolated fault-injection/crash tests. **Do not generate 8 million records and kill processes on every unit test run**; tier test suites so CI stays practical.
 
-## 42. Runbook khi gridSize tăng nhưng job chậm hơn
+## 42. Runbook When Raising gridSize Slows the Job Down
 
-**Tình huống:** G=4 cho elapsed 600 giây, G=16 cho elapsed 750 giây trên cùng snapshot, mặc dù manager tạo đủ 16 partitions.
+**Scenario:** G=4 takes 600s while G=16 takes 750s on the same snapshot, even though the manager creates all 16 partitions.
 
-1. **Kiểm experiment validity:** cùng snapshot, data output reset đúng, chunk size/worker CPU/DB config không bị thay; correctness PASS?
-2. **Kiểm effective concurrency:** `partitionsReturned`, executor active max, queue depth, remote workers ready count có tương xứng?
-3. **Xem per-partition durations/counts:** có một straggler, partitions rỗng hay quá nhiều tiny partitions?
-4. **Kiểm reader/source:** indexed range scans hay full scans, source I/O contention, connection lifetime?
-5. **Kiểm DB writer:** pool active/pending, transaction duration, row locks/deadlocks, WAL/checkpoint, unique key conflicts.
-6. **Kiểm JobRepository:** metadata insertion/update latency, StepExecution count, shared pool contention.
-7. **Kiểm JVM:** CPU saturation, GC pause, heap bytes/items in-flight, thread scheduling.
-8. **Nếu remote:** broker queue age, unacked/redelivery, header/routing, worker startup và reply delay.
-9. **Phân biệt attempts vs effects:** tăng retry/duplicate/no-op có đang làm raw processor/s cao giả?
-10. **Tìm knee point:** chạy lại G=4/8/16 theo thứ tự đảo, đủ repetitions và ghi variation.
-11. **Chỉ thay một biến:** giảm G, đổi partition strategy, điều chỉnh pool/chunk/SQL trong pha riêng; đo lại end-to-end.
-12. **Chốt cấu hình có headroom:** correctness, deadline, tail, resource budget và recovery đều đạt; lưu report và điều kiện rollback.
+1. **Check experiment validity:** same snapshot, outputs properly reset, chunk size/worker CPU/DB config unchanged, correctness PASS?
+2. **Check effective concurrency:** do `partitionsReturned`, executor active max, queue depth, and ready remote workers align?
+3. **Inspect per-partition durations/counts:** is there a straggler, empty partitions, or too many tiny partitions?
+4. **Inspect reader/source:** indexed range scans vs. full scans, source I/O contention, connection lifetime?
+5. **Inspect DB writer:** pool active/pending, transaction duration, row locks/deadlocks, WAL/checkpoints, unique key conflicts.
+6. **Inspect `JobRepository`:** metadata insert/update latency, `StepExecution` count, shared pool contention.
+7. **Inspect JVM:** CPU saturation, GC pauses, in-flight heap bytes/items, thread scheduling.
+8. **If remote:** broker queue age, unacked/redelivery, headers/routing, worker startup, and reply delay.
+9. **Separate attempts vs. effects:** are retries, duplicates, or no-ops inflating raw processor/s?
+10. **Locate knee point:** re-run G=4/8/16 in rotated order with sufficient repetitions and log variance.
+11. **Change one variable only:** lower G, swap partition strategy, or tune pool/chunk/SQL in a separate phase; re-measure end-to-end.
+12. **Lock in a configuration with headroom:** correctness, deadline, tail, resource budgets, and recovery all pass; save report and rollback criteria.
 
-### Chẩn đoán A — grid=16 nhưng chỉ có bốn active workers
+### Diagnosis A — grid=16 Yet Only Four Active Workers
 
 ~~~text
 Requested grid: 16
@@ -1157,12 +1157,12 @@ Executor queue: 12 at peak
 DB CPU: ~45%
 Worker pool configured max: 4
 
-=> Không có 16 worker parallel. Muốn test 16 active workers,
-   phải làm thí nghiệm pha 2 với pool budget riêng,
-   rồi quan sát DB/resource headroom.
+=> You do not have 16 parallel workers. To test 16 active workers,
+   run Phase 2 with a dedicated pool budget,
+   then observe DB and resource headroom.
 ~~~
 
-### Chẩn đoán B — có 16 workers nhưng DB saturated
+### Diagnosis B — 16 Active Workers Yet DB Is Saturated
 
 ~~~text
 Requested grid: 16
@@ -1172,12 +1172,12 @@ Hikari pending: high
 DB lock wait p99: high
 Logical committed throughput: almost flat
 
-=> Chạm bottleneck DB. Tăng grid tiếp thường tạo WIP/latency,
-   không có thêm committed results. Kiểm SQL/locks,
-   reducing hot spots, pool và concurrency cap.
+=> Hit DB bottleneck. Raising grid further mostly adds WIP and latency
+   without extra committed results. Check SQL/locks,
+   hot-spot reduction, pool sizing, and concurrency caps.
 ~~~
 
-### Chẩn đoán C — nhiều partitions nhưng vẫn có một straggler
+### Diagnosis C — Many Partitions Yet Still One Straggler
 
 ~~~text
 Partitions: 32
@@ -1185,99 +1185,99 @@ P0..P30: 20-30 seconds each
 P31: 6 minutes because 80% expensive rows
 Overall job: dominated by P31
 
-=> Chia theo actual cost/record volume thay vì ID width,
-   hoặc dùng smaller stable shards/dynamic work queue
-   với recovery protocol phù hợp.
+=> Split by actual cost/record volume instead of ID width,
+   or use smaller stable shards / dynamic work queues
+   with a sound recovery protocol.
 ~~~
 
-**Không tăng timeout vô hạn, xóa JobRepository, tắt validation hoặc cho skip mọi exception** để benchmark “xanh”. Các thao tác ấy có thể che mất data correctness và làm độ tin cậy production kém đi.
+**Never raise timeouts to infinity, wipe `JobRepository`, disable validation, or skip all exceptions** just to turn a benchmark "green." Those shortcuts mask correctness bugs and degrade production reliability.
 
-## 43. Anti-patterns trong benchmark gridSize
+## 43. Anti-Patterns in gridSize Benchmarking
 
-| Sai lầm | Tác hại | Thay bằng |
+| Mistake | Harm | Replace With |
 | --- | --- | --- |
-| Gọi `gridSize` là số CPU threads | Kết luận speedup sai | Đo partitionsReturned/activeWorkers |
-| Benchmark grid và chunk size đổi cùng lúc | Không phân biệt nguyên nhân | Sweep từng biến rồi test interaction |
-| Thay grid giữa restart JobInstance | Partition names/checkpoints có thể lệch | Independent JobInstances cho mỗi config |
-| Source DB mutable trong lúc chia range | Mất/trùng records | Immutable snapshot/version |
-| `BETWEEN start AND endExclusive` | Đọc boundary hai lần | `>= start AND < endExclusive` |
-| Dùng H2 để khẳng định PostgreSQL throughput | Query plans/locks/SQL khác | DB sát production/Testcontainers |
-| Không kiểm StepExecution per partition | Không thấy skew/failures | Worker metadata + business DB |
-| Chỉ đo processor time | Bỏ reader/DB/metadata/publication | End-to-end measurement |
-| Lấy mean hoặc best run duy nhất | Bị noise/cache/outlier | Median + variability + repetitions |
-| Chạy grid theo thứ tự tăng cố định | Warm cache bias | Randomize/rotate order |
-| Tái sử dụng output từ run trước | Upsert no-op làm nhanh giả | Isolated output/verified reset |
-| Đếm broker ACK/read/s là throughput | Chưa có business commit | Logical committed outcomes |
-| G quá lớn trên ít data | Empty/tiny partitions overhead | Bounded grid, cost-aware partitions |
-| Thấy DB pool pending thì tăng pool mãi | DB server có thể saturation | Đo server CPU/locks và transaction |
-| Tăng worker nhưng source reader singleton | Cursor/thread safety lỗi | Step-scoped reader/partition ranges |
-| Không test failure/restart | Benchmark tốt khi happy path nhưng replay sai | Fault injection + idempotency |
-| Không đặt limit cho executor queue | Memory/backlog/latency tăng | Bounded queue/rejection policy |
-| Bỏ qua JobRepository overhead | G lớn có thể nghẽn metadata | Repository metrics và retention |
-| Dùng metric tag là partition ID hàng triệu giá trị | Cardinality tăng mạnh | Low-cardinality metric labels |
-| Chọn grid tối đa, không xét SLA/chi phí | Tail/recovery/cost kém | Pareto/SLO + headroom |
+| Calling `gridSize` the CPU thread count | Wrong speedup conclusions | Measure `partitionsReturned`/`activeWorkers` |
+| Changing grid and chunk size together | Cannot isolate cause | Sweep one variable at a time, then test interactions |
+| Changing grid mid-restart of a `JobInstance` | Partition names/checkpoints drift | Independent `JobInstances` per config |
+| Mutable source DB during range splitting | Lost or duplicated records | Immutable snapshot/version |
+| `BETWEEN start AND endExclusive` | Boundary read twice | `>= start AND < endExclusive` |
+| Using H2 to claim PostgreSQL throughput | Different query plans, locks, SQL | Production-like DB / Testcontainers |
+| Ignoring per-partition `StepExecution` | Hides skew and failures | Worker metadata + business DB checks |
+| Measuring processor time alone | Misses reader, DB, metadata, publication | End-to-end measurement |
+| Picking mean or single best run | Skewed by noise, cache, outliers | Median + variability + repetitions |
+| Running grids in strictly ascending order | Warm-cache bias | Randomize/rotate order |
+| Reusing output from prior runs | Upsert no-ops fake high speed | Isolated outputs / verified reset |
+| Counting broker ACK/read/s as throughput | No proof of business commit | Logical committed outcomes |
+| Huge G on small data | Empty/tiny partition overhead | Bounded grid, cost-aware partitions |
+| Enlarging DB pool whenever pending grows | DB server may already be saturated | Measure server CPU/locks and transactions |
+| Scaling workers with a singleton reader | Broken cursors and thread safety | Step-scoped readers / partition ranges |
+| Skipping failure/restart tests | Happy-path benchmarks hide broken replay | Fault injection + idempotency |
+| Leaving executor queue unbounded | Memory/backlog/latency growth | Bounded queue / rejection policy |
+| Ignoring `JobRepository` overhead | High G bottlenecks metadata | Repository metrics and retention |
+| Using million-value partition IDs as metric tags | Severe cardinality explosion | Low-cardinality metric labels |
+| Picking maximum grid ignoring SLAs/cost | Poor tail, recovery, and cost | Pareto/SLO + headroom |
 
-## 44. Bài thực hành cuối bài
+## 44. End-of-Lesson Practical Lab
 
-Thiết lập một job Spring Batch 5.x/Java 17+ dùng **PostgreSQL immutable staging**, `BenchmarkRangePartitioner`, `@StepScope` reader, business writer idempotent và `TaskExecutorPartitionHandler`. Tạo ba datasets: **uniform**, **sparse** và **skewed cost**; một phiên bản dùng local workers, một phiên bản remote nếu có sẵn broker/worker topology.
+Build a Spring Batch 5.x / Java 17+ job using **PostgreSQL immutable staging**, `BenchmarkRangePartitioner`, `@StepScope` reader, idempotent business writer, and `TaskExecutorPartitionHandler`. Create three datasets—**uniform**, **sparse**, and **skewed cost**—running a local-worker version and, if broker/worker topology is available, a remote version.
 
-**Phần A — correctness và baseline**
+**Part A — Correctness and Baseline**
 
-1. Seed 100.000 records trong fast integration profile và 8 triệu records trong performance profile, kèm snapshot/version.
-2. Unit test `gridSize=0/1/2/4/8` với range coverage, edge cases, no overlap/gap và per-tenant isolation.
-3. Chạy G=1, pool=4, chunk=200, ghi start/end, StepExecution/DB outcome, CPU/connection metrics.
-4. Đối soát source keys/values với business output; đảm bảo same snapshot semantics.
+1. Seed 100,000 records in a fast integration profile and 8 million records in a performance profile, with snapshot/version metadata.
+2. Unit-test `gridSize=0/1/2/4/8` for range coverage, edge cases, zero overlap/gaps, and per-tenant isolation.
+3. Run G=1, pool=4, chunk=200; record start/end, `StepExecution`/DB outcomes, and CPU/connection metrics.
+4. Reconcile source keys/values against business output; verify identical snapshot semantics.
 
-**Phần B — sweep gridSize**
+**Part B — Sweeping gridSize**
 
-5. Giữ pool=4, thử G=1/2/4/8/16/32. Mỗi config dùng JobInstance mới và output isolate.
-6. Chạy nhiều repetitions, đảo thứ tự các configs, ghi raw samples.
-7. Báo requested grid, actual partitions, max active workers, queue max, per-partition duration, logical commits/s và total makespan.
-8. Lập bảng speedup, parallel efficiency theo đúng mẫu số và chọn knee candidates.
+5. Hold pool=4 and test G=1/2/4/8/16/32. Use a fresh `JobInstance` and isolated output per config.
+6. Run multiple repetitions in rotated order; retain raw samples.
+7. Report requested grid, actual partitions, max active workers, queue max, per-partition durations, logical commits/s, and total makespan.
+8. Tabulate speedup and parallel efficiency with the proper denominator and pick knee candidates.
 
-**Phần C — kiểm resource và skew**
+**Part C — Resource and Skew Checks**
 
-9. Chạy G=8 với pool=4 vs pool=8; so DB pending/CPU/GC và elapsed.
-10. Tạo một hot aggregate row để thử DB lock contention; ghi p99 transaction duration.
-11. Chạy sparse/skewed data và xem partition worker duration distribution.
-12. Chuyển từ numeric range sang balanced-by-record-count strategy; giữ source/rule tương đương.
-13. Thử chunk=50/200/1000 **trong pha riêng**, chỉ sau khi grid sweep xong.
+9. Run G=8 with pool=4 vs. pool=8; compare DB pending/CPU/GC and elapsed duration.
+10. Introduce a hot aggregate row to trigger DB lock contention; record p99 transaction duration.
+11. Run sparse/skewed datasets and inspect worker partition duration distributions.
+12. Switch from numeric range to a record-count-balanced strategy while keeping source/rules equivalent.
+13. Test chunk=50/200/1000 **in a separate phase** only after finishing the grid sweep.
 
-**Phần D — recovery và báo cáo**
+**Part D — Recovery and Reporting**
 
-14. Tiêm lỗi ở một partition sau vài chunks commit, restart cùng JobInstance và source mapping không đổi.
-15. Tiêm worker crash trước/sau commit ở test process-level/broker phù hợp; đảm bảo idempotency.
-16. Kiểm exact business coverage, payload/value correctness, no duplicate logical effects sau recovery.
-17. Đề xuất gridSize dựa trên SLO, capacity headroom, cost và variability; ghi điều kiện rollback/rebenchmark.
+14. Inject a failure in one partition after several chunks commit; restart the exact `JobInstance` with unchanged source mapping.
+15. Inject worker crashes pre/post-commit in an appropriate process/broker test; verify idempotency.
+16. Verify exact business coverage, payload/value correctness, and zero duplicate logical effects after recovery.
+17. Recommend a `gridSize` based on SLAs, capacity headroom, cost, and variance; document rollback and re-benchmark triggers.
 
-**Tiêu chí đạt:** người học có **evidence đo được**, không chỉ “G8 nhanh hơn G4” từ một lần; có test chứng minh executor active thực, data correctness được bảo vệ, không đổi grid khi restart và hiểu nguyên nhân nếu tăng grid làm job chậm đi.
+**Passing criteria:** you produce **measured evidence**, not "G8 beat G4" from a single run; tests prove real concurrent executor activity, data correctness is protected, restarts never alter the grid, and you can explain why raising grid size slowed a job down.
 
-## 45. Checklist trước production
+## 45. Pre-Production Checklist
 
-- [ ] `gridSize` được hiểu là **partitioning hint**, khác `partitionsReturned`, thread pool, remote pods và DB connections.
-- [ ] Có baseline G=1 và benchmark sweep nhiều G trên **cùng immutable snapshot**.
-- [ ] Dùng independent JobInstances cho grid khác nhau; restart giữ mapping/identifying parameters.
-- [ ] Partitioner/reader coverage được unit/integration test: ranges nửa mở, không overlap/gap, đúng batch/version.
-- [ ] `@StepScope`/reader state bảo đảm thread safety per worker StepExecution.
-- [ ] Có resource budget rõ cho executor queue, JDBC pool, CPU/heap và worker nodes.
-- [ ] Đã đo actual active worker steps và queue wait, không suy từ G.
-- [ ] Có `JobRepository` worker StepExecution counts, statuses, durations và metadata latency.
-- [ ] Committed logical throughput được phân biệt với read/attempt/writeCount/broker ACK rates.
-- [ ] Có exact source/output key/value reconciliation sau mọi benchmark.
-- [ ] Writer idempotent; duplicate key khác payload được phân loại theo policy.
-- [ ] Không dùng output cũ làm các runs sau dễ hơn hoặc “chạy nhanh” giả.
-- [ ] DB schema/index/plan và source/target state được giữ công bằng giữa các runs.
-- [ ] Các runs được lặp lại, đổi thứ tự, báo median/variation, không chọn best-case.
-- [ ] Strong scaling và weak scaling được ghi nhãn rõ, không ghép tốc độ khác workloads.
-- [ ] Đã kiểm skew theo actual item count/bytes/cost, không chỉ numeric range width.
-- [ ] Đã kiểm pool pending, DB locks, WAL, source I/O, GC và worker/JobRepository overhead.
-- [ ] Khi G lớn, đã kiểm tiny/empty partitions và metadata scheduling overhead.
-- [ ] Remote benchmark đã đo queue age, redelivery, worker autoscaling/startup và reply handling.
-- [ ] Có fault tests: worker fail, JVM kill, commit/reply uncertainty, restart và source mismatch.
-- [ ] Có SLO về job deadline, p95/p99 tail, recovery latency và resource headroom.
-- [ ] Đã lựa chọn knee/Pareto candidates dựa correctness, stability và cost thay vì maximum grid.
-- [ ] Metrics tags có cardinality kiểm soát; execution/partition IDs nằm ở logs/traces/metadata.
-- [ ] Báo cáo benchmark lưu snapshot ID, run config, versions, data checks, raw samples và runbook.
-- [ ] Có quy trình rebenchmark khi source distribution, business SQL, DB/CPU hoặc worker topology thay đổi.
+- [ ] `gridSize` is understood as a **partitioning hint**, distinct from `partitionsReturned`, thread pools, remote pods, and DB connections.
+- [ ] G=1 baseline and multi-G sweeps run on **the same immutable snapshot**.
+- [ ] Independent `JobInstances` used across grid configs; restarts preserve mappings and identifying parameters.
+- [ ] Partitioner/reader coverage verified via unit/integration tests: half-open ranges, zero overlaps/gaps, matching batch/version.
+- [ ] `@StepScope`/reader state guarantees thread safety per worker `StepExecution`.
+- [ ] Explicit resource budgets defined for executor queues, JDBC pools, CPU/heap, and worker nodes.
+- [ ] Actual active worker steps and queue waits measured rather than inferred from G.
+- [ ] `JobRepository` worker `StepExecution` counts, statuses, durations, and metadata latency collected.
+- [ ] Committed logical throughput distinguished from read/attempt/`writeCount`/broker ACK rates.
+- [ ] Exact source/output key/value reconciliation executed after every benchmark.
+- [ ] Writers are idempotent; duplicate keys with differing payloads are handled per policy.
+- [ ] Leftover outputs from earlier runs are never reused to make later runs artificially faster.
+- [ ] DB schema/indexes/query plans and source/target states kept fair across runs.
+- [ ] Runs repeated in rotated order, reporting median and variance rather than best-case alone.
+- [ ] Strong scaling and weak scaling clearly labeled without mixing results across different workloads.
+- [ ] Skew inspected by actual item count, bytes, and cost—not numeric range width alone.
+- [ ] Pool pending, DB locks, WAL, source I/O, GC, and worker/`JobRepository` overhead checked.
+- [ ] At high G, tiny/empty partitions and metadata scheduling overhead inspected.
+- [ ] Remote benchmarks measure queue age, redeliveries, worker autoscaling/startup, and reply handling.
+- [ ] Fault tests executed: worker failure, JVM kill, commit/reply uncertainty, restart, and source mismatch.
+- [ ] Explicit SLOs defined for job deadline, p95/p99 tail, recovery latency, and resource headroom.
+- [ ] Knee/Pareto candidates selected for correctness, stability, and cost rather than maximum grid.
+- [ ] Metric tags keep controlled cardinality; execution/partition IDs stay in logs/traces/metadata.
+- [ ] Benchmark reports archive snapshot ID, run config, versions, data checks, raw samples, and runbooks.
+- [ ] Re-benchmark triggers documented for changes in source distribution, business SQL, DB/CPU, or worker topology.
 
-**Ghi nhớ:** **benchmark gridSize** không phải tăng dần một số nguyên tới khi thấy CPU cao. Trong Spring Batch partitioning, cần **tách gridSize khỏi số partition thực và worker concurrency**, so các runs trên cùng snapshot, đo **JobExecution makespan, committed logical throughput, worker tail/skew, DB/JobRepository contention**, rồi đối soát source-output và thử restart/crash. Giá trị tốt nhất là **điểm cân bằng có bằng chứng và đủ headroom**, không nhất thiết là gridSize lớn nhất hay cấu hình có thời gian tốt nhất trong một lần chạy.
+**Key takeaway:** **benchmarking `gridSize`** is not simply incrementing an integer until CPU peaks. In Spring Batch partitioning, **separate `gridSize` from actual partition count and worker concurrency**, compare runs on the same snapshot, measure **`JobExecution` makespan, committed logical throughput, worker tail/skew, and DB/`JobRepository` contention**, then reconcile source-to-output and test crashes/restarts. The best value is the **evidence-backed balance point with adequate headroom**, not necessarily the largest `gridSize` or the fastest single run.

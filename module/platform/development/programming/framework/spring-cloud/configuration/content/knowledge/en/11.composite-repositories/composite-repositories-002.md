@@ -1,38 +1,38 @@
-# Khai báo composite profile và danh sách repository
+# Declaring the Composite Profile and Repository List
 
-## 1. Composite repository giải quyết vấn đề gì?
+## 1. What Problem Does a Composite Repository Solve?
 
-Spring Cloud Config Server thường đọc cấu hình từ một backend, chẳng hạn một Git repository. Khi hệ thống cần kết hợp nhiều nguồn — ví dụ cấu hình nền tảng trong Git, cấu hình riêng của nhóm trong một Git repository khác và secret lấy từ Vault — có thể dùng composite environment repository.
+Spring Cloud Config Server typically reads configuration from a single backend, such as a Git repository. When a system needs to combine multiple sources—for example, platform configuration in Git, team-specific configuration in another Git repository, and secrets fetched from Vault—a composite environment repository can be used.
 
-Composite repository gọi nhiều `EnvironmentRepository`, kết hợp các property source mà chúng trả về rồi cung cấp một `Environment` cho Config Client. Client vẫn gửi một yêu cầu theo application, profile và label; Config Server dùng cùng yêu cầu đó để lấy dữ liệu từ các nguồn thành phần.
+A composite repository calls multiple `EnvironmentRepository` instances, combines the property sources they return, and provides a single `Environment` to the Config Client. The client still sends a single request by application, profile, and label; Config Server uses that same request to fetch data from the member sources.
 
-Ví dụ một nền tảng có thể tổ chức:
+For example, a platform can organize configuration as:
 
-- Repository chung chứa timeout, logging và cấu hình thư viện nội bộ.
-- Repository của nhóm đơn hàng chứa thuộc tính riêng cho `order-service`.
-- Một backend secret chứa thông tin nhạy cảm mà ứng dụng được phép sử dụng.
+- A shared repository holding timeouts, logging, and internal library settings.
+- An orders team repository holding properties specific to `order-service`.
+- A secret backend holding sensitive data that the application is permitted to use.
 
-Thay vì buộc mọi giá trị nằm trong một kho, composite repository cho phép ghép các nguồn thành một kết quả cấu hình. Tuy nhiên, ghép nguồn cũng làm tăng độ phức tạp về thứ tự ưu tiên, khả năng sẵn sàng, quyền truy cập và tính tương thích của label. Cần thiết kế các yếu tố này trước khi đưa vào production.
+Instead of forcing every value into one store, a composite repository lets you merge sources into a single configuration result. However, merging sources also increases complexity around precedence order, availability, access permissions, and label compatibility. These factors must be designed before going to production.
 
-## 2. Phân biệt composite profile của server và profile của client
+## 2. Distinguishing the Server Composite Profile from Client Profiles
 
-Tên `composite` dễ gây nhầm với profile `dev`, `test` hoặc `prod` của ứng dụng. Đây là hai khái niệm ở hai phía khác nhau:
+The name `composite` is easily confused with an application's `dev`, `test`, or `prod` profiles. These are two concepts on opposite sides:
 
-| Khái niệm | Được cấu hình ở đâu? | Mục đích |
+| Concept | Where Is It Configured? | Purpose |
 |---|---|---|
-| Config Server profile `composite` | Runtime Environment của Config Server, thường qua `spring.profiles.active` | Kích hoạt composite environment repository và danh sách backend thành phần. |
-| Config Client profile `dev`, `staging`, `prod` | Ứng dụng client, thường qua `spring.profiles.active` | Chọn bộ cấu hình theo môi trường hoặc chế độ chạy của ứng dụng. |
-| Config Client label | Client request hoặc cấu hình client | Chọn revision/label mà các backend hỗ trợ. |
+| Config Server profile `composite` | Config Server runtime Environment, usually via `spring.profiles.active` | Activates the composite environment repository and the list of member backends. |
+| Config Client profile `dev`, `staging`, `prod` | Client application, usually via `spring.profiles.active` | Selects the configuration set by environment or application run mode. |
+| Config Client label | Client request or client configuration | Selects the revision/label supported by the backends. |
 
-Ví dụ, Config Server có thể chạy với profile `composite`, trong khi một client yêu cầu application `order-service`, profile `prod` và label `release-2026-11`.
+For example, Config Server can run with the `composite` profile, while a client requests application `order-service`, profile `prod`, and label `release-2026-11`.
 
-`composite` không phải là tên môi trường của client và cũng không thay thế profile `prod`. Nó điều khiển cách Config Server ghép các nguồn repository. Các backend thành phần vẫn nhận thông tin application/profile/label của yêu cầu để tìm dữ liệu phù hợp.
+`composite` is not a client environment name and does not replace the `prod` profile. It controls how Config Server merges repository sources. Member backends still receive the request's application/profile/label information to locate matching data.
 
-## 3. Khai báo composite profile và danh sách repository
+## 3. Declaring the Composite Profile and Repository List
 
-Để bật composite environment repository, kích hoạt profile `composite` ở Config Server và khai báo danh sách dưới `spring.cloud.config.server.composite`.
+To enable the composite environment repository, activate the `composite` profile on Config Server and declare the list under `spring.cloud.config.server.composite`.
 
-Ví dụ ghép hai Git repository:
+Example merging two Git repositories:
 
 ```yaml
 spring:
@@ -56,20 +56,20 @@ spring:
               - '{application}'
 ```
 
-Trong ví dụ:
+In this example:
 
-- `spring.profiles.active: composite` kích hoạt cơ chế composite ở server.
-- `spring.cloud.config.server.composite` là danh sách các nguồn được ghép.
-- `type: git` chọn Git environment repository cho từng phần tử.
-- `uri` xác định repository nguồn của phần tử đó.
-- `default-label` chỉ định label mặc định cho Git repository tương ứng.
-- `search-paths` giới hạn các thư mục mà backend Git tìm file.
+- `spring.profiles.active: composite` activates the composite mechanism on the server.
+- `spring.cloud.config.server.composite` is the list of sources to merge.
+- `type: git` selects the Git environment repository for each entry.
+- `uri` identifies the source repository for that entry.
+- `default-label` specifies the default label for the corresponding Git repository.
+- `search-paths` restricts the directories where the Git backend searches for files.
 
-Mỗi phần tử có cấu hình riêng theo loại backend. Ví dụ Git dùng `uri`, `default-label`, `search-paths`; một backend khác như Vault hoặc CredHub có tập thuộc tính kết nối và xác thực riêng. Không sao chép các thuộc tính Git sang backend khác nếu backend đó không hỗ trợ.
+Each entry has its own configuration according to its backend type. For instance, Git uses `uri`, `default-label`, and `search-paths`; another backend like Vault or CredHub has its own set of connection and authentication properties. Do not copy Git properties to another backend if that backend does not support them.
 
-Các giá trị URI và credential nên được truyền qua biến môi trường hoặc secret manager. Với repository private, mỗi Git backend cần credential phù hợp và quyền đọc tối thiểu.
+URI values and credentials should be passed via environment variables or a secret manager. For private repositories, each Git backend requires appropriate credentials and least-privilege read access.
 
-## 4. Luồng xử lý một yêu cầu composite
+## 4. Processing Flow of a Composite Request
 
 ```mermaid
 sequenceDiagram
@@ -80,21 +80,21 @@ sequenceDiagram
 
     C->>S: GET /order-service/prod/release-2026-11
     S->>R1: findOne(application, profile, label)
-    R1-->>S: Property sources từ cấu hình chung
+    R1-->>S: Property sources from shared configuration
     S->>R2: findOne(application, profile, label)
-    R2-->>S: Property sources của order-service
-    S-->>C: Environment gồm các property sources đã ghép
+    R2-->>S: Property sources for order-service
+    S-->>C: Environment containing merged property sources
 ```
 
-Mỗi backend thành phần được yêu cầu tìm cấu hình cho cùng application/profile/label. Config Server sau đó ghép các property source thành phản hồi. Client nhận một `Environment` tổng hợp; client không cần biết mỗi khóa đến từ repository nào để thực hiện bind, nhưng thông tin property source trong phản hồi hữu ích khi kiểm tra và điều tra.
+Each member backend is asked to look up configuration for the same application/profile/label. Config Server then merges the property sources into a response. The client receives a consolidated `Environment`; the client does not need to know which repository each key came from in order to bind properties, though the property source details in the response are useful for inspection and investigation.
 
-Nếu một nguồn không thể truy cập, kết quả composite có thể không đầy đủ. Hành vi khi có lỗi được điều khiển bởi chính sách `fail-on-composite-error`, sẽ được trình bày ở phần sau.
+If one source is unreachable, the composite result may be incomplete. Behavior on failure is controlled by the `fail-on-composite-error` policy, covered in a later section.
 
-## 5. Thứ tự repository quyết định ưu tiên
+## 5. Repository Order Determines Precedence
 
-Thứ tự các phần tử trong danh sách composite rất quan trọng. Theo quy tắc composite của Spring Cloud Config, repository được khai báo trước có độ ưu tiên cao hơn repository khai báo sau khi cùng một khóa xuất hiện ở nhiều nguồn.
+The order of entries in the composite list matters. Under Spring Cloud Config's composite rules, a repository declared earlier has higher precedence than a repository declared later when the same key appears in multiple sources.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -110,14 +110,14 @@ spring:
             uri: https://git.example.com/teams/orders-config.git
 ```
 
-Giả sử cả hai repository đều chứa khóa `platform.http.read-timeout`:
+Suppose both repositories contain the key `platform.http.read-timeout`:
 
-| Nguồn | Giá trị |
+| Source | Value |
 |---|---|
-| Repository thứ nhất: `shared-config` | `8s` |
-| Repository thứ hai: `orders-config` | `12s` |
+| First repository: `shared-config` | `8s` |
+| Second repository: `orders-config` | `12s` |
 
-Với thứ tự trên, giá trị từ repository thứ nhất có ưu tiên cao hơn. Nếu muốn cấu hình riêng của nhóm ghi đè mặc định chung, hãy đặt repository nhóm trước repository chung:
+With the order above, the value from the first repository has higher precedence. If you want team-specific configuration to override shared defaults, place the team repository before the shared repository:
 
 ```yaml
 spring:
@@ -133,13 +133,13 @@ spring:
             uri: https://git.example.com/platform/shared-config.git
 ```
 
-Không nên chỉ dựa vào thứ tự YAML để suy đoán giá trị cuối. Hãy gọi endpoint, xem danh sách property source trả về và kiểm tra giá trị mà Config Client thực sự bind được. Các nguồn khác của Spring Boot client như biến môi trường, JVM system property và tham số dòng lệnh vẫn có thể ảnh hưởng giá trị cuối trong `Environment` của client.
+Do not rely solely on YAML order to guess the final value. Call the endpoint, inspect the returned property source list, and verify the value that the Config Client actually binds. Other Spring Boot client configuration sources such as environment variables, JVM system properties, and command-line arguments can still affect the final value in the client's `Environment`.
 
-## 6. Khai báo backend khác loại
+## 6. Declaring Different Backend Types
 
-Composite không giới hạn ở Git. Có thể kết hợp các loại `EnvironmentRepository` mà phiên bản Spring Cloud Config đang dùng hỗ trợ, chẳng hạn Git, SVN, Vault hoặc CredHub.
+Composite is not limited to Git. You can combine any `EnvironmentRepository` types supported by your Spring Cloud Config version, such as Git, SVN, Vault, or CredHub.
 
-Ví dụ khung cấu hình kết hợp Git với Vault:
+Example configuration skeleton combining Git with Vault:
 
 ```yaml
 spring:
@@ -160,31 +160,31 @@ spring:
             profile-separator: '/'
 ```
 
-Đây là khung minh họa về cách đặt nhiều loại backend trong danh sách. Các thuộc tính kết nối Vault, cách xác thực, mount path, KV version và cách đặt secret phải khớp với cấu hình Vault thực tế cũng như phiên bản Spring Cloud Config. Không sử dụng nguyên xi ví dụ nếu chưa xác minh các thuộc tính backend của release train đang triển khai.
+This is an illustrative skeleton showing how to place multiple backend types in the list. Vault connection properties, authentication method, mount path, KV version, and secret layout must match your actual Vault setup as well as your Spring Cloud Config version. Do not use the example verbatim without verifying the backend properties for your deployed release train.
 
-Một cách tổ chức có thể là để Git giữ các giá trị không nhạy cảm và Vault giữ secret. Khi ghép hai nguồn, cần xác định rõ khóa nào thuộc nguồn nào. Nếu cùng một khóa xuất hiện ở cả Git và Vault, thứ tự composite sẽ quyết định nguồn nào được ưu tiên. Tránh đưa một secret vào Git chỉ để làm giá trị dự phòng.
+One common organization is keeping non-sensitive values in Git and secrets in Vault. When merging two sources, clearly define which keys belong to which source. If the same key appears in both Git and Vault, composite order decides which source takes precedence. Avoid putting a secret in Git solely as a fallback value.
 
-## 7. Composite khác gì với nhiều repository Git định tuyến theo pattern?
+## 7. How Composite Differs from Pattern-Routed Git Repositories
 
-Spring Cloud Config hỗ trợ nhiều Git repository trong một Git backend thông qua `spring.cloud.config.server.git.repos`. Cơ chế này khác với composite repository.
+Spring Cloud Config supports multiple Git repositories within a single Git backend via `spring.cloud.config.server.git.repos`. This mechanism is different from a composite repository.
 
-| Tiêu chí | Git `repos` theo pattern | Composite repository |
+| Criterion | Pattern-based Git `repos` | Composite repository |
 |---|---|---|
-| Mục tiêu | Chọn repository phù hợp với application/profile pattern. | Ghép kết quả từ nhiều repository thành một Environment. |
-| Phạm vi áp dụng | Thường định tuyến một yêu cầu đến repository phù hợp. | Nhiều nguồn thành phần được truy vấn cho cùng yêu cầu. |
-| Nguồn cấu hình | Các Git repository được quản lý trong cùng Git backend. | Có thể gồm nhiều loại EnvironmentRepository. |
-| Trường hợp phù hợp | Mỗi dịch vụ hoặc nhóm có kho cấu hình riêng. | Một client cần cấu hình nền tảng cộng với các nguồn bổ sung. |
-| Rủi ro chính | Pattern chọn nhầm repository hoặc không có repository phù hợp. | Xung đột khóa, lỗi một nguồn làm hỏng toàn bộ request, lộ dữ liệu giữa phạm vi. |
+| Goal | Select the repository matching an application/profile pattern. | Merge results from multiple repositories into one Environment. |
+| Scope | Usually routes a request to the matching repository. | Multiple member sources are queried for the same request. |
+| Configuration sources | Git repositories managed within the same Git backend. | Can include multiple EnvironmentRepository types. |
+| Best fit | Each service or team has its own configuration store. | A client needs shared platform configuration plus additional sources. |
+| Primary risk | Pattern selects the wrong repository or no matching repository. | Key conflicts, one source failure breaking the whole request, cross-scope data exposure. |
 
-Ví dụ, nếu `order-service` chỉ cần đọc `orders-config` và `payment-service` chỉ cần đọc `payments-config`, định tuyến Git theo pattern thường phù hợp hơn. Nếu mọi client đều cần cấu hình nền tảng chung cộng với một nguồn khác, composite có thể phù hợp.
+For example, if `order-service` only needs to read `orders-config` and `payment-service` only needs to read `payments-config`, pattern-based Git routing is usually a better fit. If every client needs shared platform configuration plus another source, composite may fit.
 
-Không dùng composite như một cơ chế phân quyền. Nếu mọi request đều được ghép với một repository chứa secret của riêng `payment-service`, cần chứng minh rằng các client khác không thể nhận được property source đó. Khi cần cô lập theo ứng dụng, hãy dùng định tuyến repository và authorization phù hợp thay vì phát tất cả nguồn cho mọi client.
+Do not use composite as an authorization mechanism. If every request is merged with a repository containing secrets belonging only to `payment-service`, you must prove that other clients cannot receive that property source. When per-application isolation is required, use repository routing and proper authorization instead of distributing every source to every client.
 
-## 8. Xử lý lỗi của một repository thành phần
+## 8. Handling Failure of a Member Repository
 
-Theo mặc định, nếu một repository thành phần trong composite bị lỗi, toàn bộ request có thể thất bại. Cách này phù hợp khi mọi nguồn đều bắt buộc để tạo cấu hình hợp lệ.
+By default, if a member repository in a composite fails, the entire request may fail. This behavior fits when every source is required to produce a valid configuration.
 
-Có thể cấu hình:
+You can configure:
 
 ```yaml
 spring:
@@ -194,135 +194,135 @@ spring:
         fail-on-composite-error: false
 ```
 
-Khi đặt `false`, Config Server có thể bỏ qua lỗi của một repository thành phần và tiếp tục dùng các nguồn còn lại. Cần cân nhắc rất kỹ trước khi dùng:
+When set to `false`, Config Server can ignore errors from a member repository and continue using the remaining sources. Consider carefully before using this:
 
-- Nếu repository chứa giá trị mặc định hoặc cấu hình không thiết yếu, chấp nhận phản hồi một phần có thể hữu ích.
-- Nếu repository chứa secret, endpoint dịch vụ hoặc giới hạn an toàn bắt buộc, bỏ qua lỗi có thể khiến client khởi động với cấu hình thiếu hoặc không an toàn.
-- Client có thể vẫn nhận HTTP response thành công dù một nguồn quan trọng không được nạp; vì vậy cần metric, log và cảnh báo rõ ràng về repository lỗi.
-- Các khóa bắt buộc nên được kiểm tra ở client bằng validation, chẳng hạn `@Validated` với `@ConfigurationProperties`.
+- If the repository holds default values or non-essential configuration, accepting a partial response can be useful.
+- If the repository holds secrets, service endpoints, or mandatory safety limits, ignoring its failure can cause clients to start with incomplete or unsafe configuration.
+- Clients may still receive a successful HTTP response even when an important source failed to load; therefore, clear metrics, logs, and alerts for failing repositories are necessary.
+- Required keys should be checked on the client using validation, such as `@Validated` with `@ConfigurationProperties`.
 
-Trong production, hãy chọn chính sách theo mức độ bắt buộc của từng nguồn. Với cấu hình quan trọng để dịch vụ hoạt động an toàn, fail-fast thường dễ phát hiện vấn đề hơn việc tiếp tục với cấu hình một phần.
+In production, choose a policy based on how critical each source is. For configuration vital to safe service operation, fail-fast is usually easier to detect than continuing with partial configuration.
 
-## 9. Label và profile phải tương thích giữa các nguồn
+## 9. Labels and Profiles Must Be Compatible Across Sources
 
-Client gửi một application, profile và label cho yêu cầu composite. Mỗi backend thành phần phải xử lý yêu cầu đó theo cách được hỗ trợ bởi backend của nó.
+The client sends one application, profile, and label for a composite request. Each member backend must handle that request in the way supported by its backend.
 
-Với nhiều Git repository, nên bảo đảm các repository có branch/tag/commit phù hợp với label mà client yêu cầu. Ví dụ, nếu client yêu cầu `release-2026-11`, repository chung và repository riêng đều cần có label tương ứng hoặc có chính sách label rõ ràng cho từng backend. Không giả định một branch tồn tại ở repository này cũng tồn tại ở repository khác.
+With multiple Git repositories, ensure the repositories have branches/tags/commits matching the label the client requests. For example, if the client requests `release-2026-11`, both the shared repository and the team repository need a corresponding label or a clear per-backend label policy. Do not assume a branch existing in one repository also exists in another.
 
-Với backend không dùng Git, ý nghĩa của label có thể khác hoặc được xử lý theo cơ chế riêng. Hãy kiểm tra tài liệu của loại backend đó và thử endpoint với application/profile/label thực tế. Nếu backend không hỗ trợ cùng ngữ nghĩa label, cần thiết kế cách phân phối phiên bản phù hợp trước khi ghép nó vào composite.
+With non-Git backends, the meaning of a label may differ or be handled by a distinct mechanism. Check that backend type's documentation and test the endpoint with realistic application/profile/label combinations. If a backend does not support the same label semantics, design an appropriate version distribution strategy before adding it to a composite.
 
-Profile client như `dev` hoặc `prod` cũng được dùng để tìm dữ liệu trong các backend thành phần. Hãy thống nhất tên profile và cấu trúc file/secret giữa các nguồn. Nếu một repository dùng `production` còn repository khác dùng `prod`, kết quả ghép có thể thiếu một phần cấu hình mà không dễ nhận ra nếu không kiểm tra property source.
+Client profiles such as `dev` or `prod` are also used to look up data in member backends. Standardize profile names and file/secret structures across sources. If one repository uses `production` while another uses `prod`, the merged result may miss part of the configuration in a way that is hard to notice without inspecting property sources.
 
-## 10. Bảo mật và phạm vi dữ liệu được ghép
+## 10. Security and Scope of Merged Data
 
-Composite có thể làm tăng phạm vi dữ liệu mà một client nhận được. Nếu một repository chứa cấu hình chỉ dành cho một ứng dụng nhưng được đưa vào danh sách composite dùng chung, các request khác cũng có thể truy vấn repository đó theo application/profile tương ứng.
+Composite can expand the scope of data a client receives. If a repository holds configuration intended for only one application but is placed in a shared composite list, other requests can also query that repository with their corresponding application/profile.
 
-Áp dụng các nguyên tắc sau:
+Apply the following principles:
 
-- Chỉ đưa vào composite những nguồn mà các client thuộc phạm vi đó được phép đọc.
-- Tách nguồn secret theo ứng dụng/nhóm hoặc dùng cơ chế authorization để ngăn client đọc dữ liệu không thuộc quyền.
-- Cấp credential riêng và quyền đọc tối thiểu cho từng backend.
-- Bảo vệ Config Server bằng HTTPS, xác thực và phân quyền; không coi tên application do client gửi là bằng chứng danh tính.
-- Không ghi nội dung secret từ phản hồi composite vào log hoặc trace.
-- Theo dõi lỗi và độ trễ riêng của từng repository để phát hiện nguồn bị lỗi hoặc bị chậm.
-- Quản lý khóa mã hóa, token và thông tin kết nối backend bên ngoài Git repository cấu hình.
+- Only include in a composite sources that clients within that scope are permitted to read.
+- Separate secret sources per application/team or use an authorization mechanism to prevent clients from reading unauthorized data.
+- Provision dedicated credentials with least-privilege read permissions for each backend.
+- Protect Config Server with HTTPS, authentication, and authorization; do not treat the application name sent by a client as proof of identity.
+- Do not write secret contents from composite responses into logs or traces.
+- Monitor errors and latency per repository to detect failing or slow sources.
+- Manage encryption keys, tokens, and backend connection details outside the configuration Git repository.
 
-Đặc biệt, composite là cơ chế kết hợp property source, không phải bộ lọc bảo mật. Việc chia repository thành nhiều mục trong danh sách không tự động giới hạn client nào được nhận mục nào.
+In particular, composite is a property-source combination mechanism, not a security filter. Splitting repositories into multiple list entries does not automatically restrict which client receives which entry.
 
-## 11. Kiểm tra kết quả composite
+## 11. Verifying Composite Results
 
-Config Server cung cấp endpoint theo dạng:
+Config Server exposes endpoints of the form:
 
 ```text
 GET /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+Example:
 
 ```text
 GET https://config.example.internal/order-service/prod/release-2026-11
 ```
 
-Phản hồi `Environment` giúp xác nhận các nguồn đã được ghép. Khi kiểm tra, hãy chú ý:
+The `Environment` response helps confirm that sources were merged. When inspecting, pay attention to:
 
-1. `name`, `profiles` và `label` có đúng với yêu cầu không.
-2. Các property source có xuất hiện từ từng repository dự kiến không.
-3. Thứ tự property source có phản ánh thứ tự ưu tiên mong muốn không.
-4. Một khóa trùng tên có giá trị cuối đúng theo chính sách không.
-5. Có repository nào lỗi hoặc bị bỏ qua do `fail-on-composite-error` không.
-6. Có dữ liệu nhạy cảm từ nguồn không thuộc phạm vi client hay không.
+1. Whether `name`, `profiles`, and `label` match the request.
+2. Whether property sources appear from each expected repository.
+3. Whether property source order reflects the intended precedence order.
+4. Whether an overlapping key resolves to the final value expected by policy.
+5. Whether any repository failed or was skipped due to `fail-on-composite-error`.
+6. Whether any sensitive data from an out-of-scope source is present for the client.
 
-Sau đó chạy Config Client và kiểm tra giá trị bind vào `@ConfigurationProperties` hoặc `Environment`. Phản hồi Config Server cho biết các property source từ xa; giá trị cuối ở client còn chịu ảnh hưởng từ các nguồn cấu hình khác của Spring Boot.
+Next, run the Config Client and inspect the values bound to `@ConfigurationProperties` or `Environment`. The Config Server response shows the remote property sources; the final value on the client is also influenced by Spring Boot's other configuration sources.
 
-Không expose endpoint chẩn đoán hoặc phản hồi cấu hình cho người không có quyền. Nếu cần chia sẻ kết quả điều tra, hãy che secret và token.
+Do not expose diagnostic endpoints or configuration responses to unauthorized users. If you need to share investigation output, mask secrets and tokens.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution |
 |---|---|---|
-| Config Server không kích hoạt composite | Chưa active profile `composite` hoặc cấu hình composite không được nạp. | Kiểm tra runtime profile và cấu hình server. |
-| Chỉ nhận cấu hình từ một nguồn | Danh sách composite sai cấu trúc, backend type không được hỗ trợ hoặc profile composite không hoạt động. | Kiểm tra từng phần tử và log khởi động. |
-| Giá trị bị repository khác ghi đè | Thứ tự danh sách không đúng chính sách ưu tiên. | Đặt nguồn cần ưu tiên cao hơn lên trước và kiểm tra property source. |
-| Request thất bại dù một repository hoạt động | Một backend thành phần lỗi; mặc định composite có thể fail toàn bộ request. | Kiểm tra URI, credential, quyền, label và `fail-on-composite-error`. |
-| Một phần cấu hình bị thiếu nhưng request thành công | Đang bỏ qua lỗi repository hoặc một backend không tìm thấy file/profile. | Kiểm tra log/metric từng backend và validation khóa bắt buộc ở client. |
-| Label hợp lệ ở repository này nhưng không tồn tại ở repository khác | Các Git repository không có cùng branch/tag/commit. | Đồng bộ label hoặc chọn chính sách phiên bản tương thích cho mọi nguồn. |
-| Client nhận secret ngoài phạm vi | Composite đưa repository nhạy cảm vào danh sách nguồn dùng chung. | Tách nguồn theo ứng dụng, giới hạn authorization và không phát secret cho client không có quyền. |
+| Config Server does not activate composite | `composite` profile is not active or composite config was not loaded. | Check runtime profiles and server configuration. |
+| Only receives configuration from one source | Malformed composite list, unsupported backend type, or `composite` profile inactive. | Inspect each list entry and startup logs. |
+| Value overridden by another repository | List order does not match precedence policy. | Place the higher-precedence source earlier and inspect property sources. |
+| Request fails even though one repository works | A member backend failed; by default composite may fail the whole request. | Check URI, credentials, permissions, label, and `fail-on-composite-error`. |
+| Part of config is missing yet request succeeds | Repository errors are being ignored or a backend could not find the file/profile. | Check per-backend logs/metrics and required-key validation on the client. |
+| Label is valid in one repository but missing in another | Git repositories do not share the same branch/tag/commit. | Synchronize labels or choose a compatible versioning policy across all sources. |
+| Client receives out-of-scope secrets | Composite includes a sensitive repository in a shared source list. | Separate sources by application, enforce authorization, and never serve secrets to unauthorized clients. |
 
-Khi điều tra, hãy kiểm tra lần lượt runtime profile của server, cấu trúc danh sách, từng backend, application/profile/label, thứ tự property source và chính sách lỗi. Tránh thay đổi nhiều repository cùng lúc trước khi xác định nguồn gây ra vấn đề.
+When investigating, check in order: the server's runtime profile, list structure, each backend, application/profile/label, property source order, and error policy. Avoid modifying multiple repositories at once before identifying which source caused the issue.
 
-## 13. Bài thực hành
+## 13. Hands-on Exercise
 
-### Bước 1: Tạo hai Git repository
+### Step 1: Create two Git repositories
 
-Tạo repository `shared-config` chứa `application.yml` và repository `orders-config` chứa `order-service-prod.yml`. Dùng cùng branch `main` ở cả hai repository.
+Create a `shared-config` repository containing `application.yml` and an `orders-config` repository containing `order-service-prod.yml`. Use the same `main` branch in both repositories.
 
-**Kết quả cần đạt:** hai nguồn có nội dung độc lập và đều có thể được Config Server đọc.
+**Expected outcome:** both sources have independent contents and can be read by Config Server.
 
-### Bước 2: Bật composite profile
+### Step 2: Enable the composite profile
 
-Kích hoạt `spring.profiles.active: composite`, khai báo hai phần tử `type: git` trong `spring.cloud.config.server.composite` và cấu hình URI cho từng nguồn.
+Activate `spring.profiles.active: composite`, declare two `type: git` entries under `spring.cloud.config.server.composite`, and configure the URI for each source.
 
-**Kết quả cần đạt:** Config Server khởi động với composite environment repository.
+**Expected outcome:** Config Server starts with a composite environment repository.
 
-### Bước 3: Kiểm tra property source
+### Step 3: Inspect property sources
 
-Gọi endpoint `order-service/prod/main`, xác nhận property source từ cả hai repository và kiểm tra khóa dùng chung.
+Call the `order-service/prod/main` endpoint, confirm property sources from both repositories, and check a shared key.
 
-**Kết quả cần đạt:** hiểu thứ tự ưu tiên và cách giá trị trùng khóa được chọn.
+**Expected outcome:** understand precedence order and how overlapping key values are selected.
 
-### Bước 4: Đảo thứ tự repository
+### Step 4: Reverse the repository order
 
-Đổi thứ tự hai phần tử composite, gọi lại endpoint và so sánh giá trị trùng khóa.
+Swap the order of the two composite entries, call the endpoint again, and compare the overlapping key's value.
 
-**Kết quả cần đạt:** quan sát tác động của thứ tự danh sách đến độ ưu tiên.
+**Expected outcome:** observe how list order affects precedence.
 
-### Bước 5: Thử lỗi một nguồn
+### Step 5: Test a single-source failure
 
-Trong môi trường thử nghiệm, làm cho một repository không truy cập được. Quan sát hành vi mặc định, sau đó thử `fail-on-composite-error: false` và xác định property source nào còn lại.
+In a test environment, make one repository unreachable. Observe the default behavior, then try `fail-on-composite-error: false` and identify which property sources remain.
 
-**Kết quả cần đạt:** hiểu trade-off giữa fail-fast và phản hồi cấu hình một phần.
+**Expected outcome:** understand the trade-off between fail-fast and partial configuration responses.
 
-### Bước 6: Rà soát quyền và label
+### Step 6: Review permissions and labels
 
-Kiểm tra mỗi repository có label mà client yêu cầu, credential chỉ đọc và không chứa secret ngoài phạm vi client. Thử yêu cầu một application không thuộc nhóm orders.
+Verify that each repository has the label requested by the client, uses read-only credentials, and contains no out-of-scope secrets. Try requesting an application outside the orders group.
 
-**Kết quả cần đạt:** xác minh tính tương thích label và phạm vi dữ liệu được phép ghép.
+**Expected outcome:** verify label compatibility and the permitted scope of merged data.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Composite environment repository giải quyết vấn đề gì?
-2. Vì sao Config Server profile `composite` khác profile `prod` của client?
-3. Danh sách `spring.cloud.config.server.composite` được khai báo như thế nào?
-4. Thứ tự repository ảnh hưởng đến ưu tiên property source ra sao?
-5. Composite khác gì với `spring.cloud.config.server.git.repos` theo pattern?
-6. `fail-on-composite-error` ảnh hưởng thế nào khi một backend thành phần gặp lỗi?
-7. Vì sao cần kiểm tra label ở tất cả Git repository thành phần?
-8. Vì sao composite không thể được xem là cơ chế phân quyền dữ liệu?
-9. Cần kiểm tra những gì trong phản hồi `Environment` để xác minh kết quả ghép?
+1. What problem does a composite environment repository solve?
+2. Why is the Config Server `composite` profile different from a client's `prod` profile?
+3. How is the `spring.cloud.config.server.composite` list declared?
+4. How does repository order affect property source precedence?
+5. How does composite differ from pattern-based `spring.cloud.config.server.git.repos`?
+6. How does `fail-on-composite-error` affect behavior when a member backend fails?
+7. Why is it necessary to check labels across all member Git repositories?
+8. Why can composite not be treated as a data authorization mechanism?
+9. What should you inspect in the `Environment` response to verify the merge result?
 
-Khi hoàn thành bài thực hành, người học có thể kích hoạt composite profile ở Config Server, khai báo danh sách backend, kiểm soát thứ tự ưu tiên và xử lý lỗi cũng như phạm vi bảo mật khi nhiều nguồn cấu hình được ghép thành một Environment.
+Upon completing this exercise, you can enable the composite profile on Config Server, declare a backend list, control precedence order, and handle failures as well as security scope when multiple configuration sources are merged into a single Environment.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config – Environment Repositories](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html): composite environment repository và cách kết hợp nhiều backend.
-- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): cấu hình Git repository, label, search path và các thuộc tính backend.
+- [Spring Cloud Config – Environment Repositories](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html): composite environment repository and combining multiple backends.
+- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): configuring Git repositories, labels, search paths, and backend properties.

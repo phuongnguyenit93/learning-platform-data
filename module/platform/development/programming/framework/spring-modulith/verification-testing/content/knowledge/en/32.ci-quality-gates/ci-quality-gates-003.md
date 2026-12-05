@@ -1,42 +1,42 @@
-# Phân tầng test nhanh và test hạ tầng
+# Tiering Fast Tests and Infrastructure Tests
 
-Một pipeline của ứng dụng Spring Modulith thường có hai nhu cầu trái chiều: **phản hồi sớm cho lập trình viên** và **bắt được lỗi mà chỉ hạ tầng thật mới làm lộ ra**. Nếu mọi `@ApplicationModuleTest` cùng khởi động PostgreSQL, broker và web server giả lập, pull request chậm và dễ gặp lỗi môi trường. Nếu chỉ chạy Mockito, các lỗi migration, transaction, serialization và xử lý sự kiện sau commit có thể lọt qua dù mọi bài test đều xanh.
+A Spring Modulith application pipeline typically faces two competing demands: **early feedback for developers** and **catching bugs that only real infrastructure reveals**. If every `@ApplicationModuleTest` boots PostgreSQL, a broker, and a mock web server together, pull requests become slow and prone to environment errors. If only Mockito is run, migration, transaction, serialization, and post-commit event handling bugs can slip through even while every test is green.
 
-Bài **“Phân tầng test nhanh và test hạ tầng”** thuộc chương **CI và quality gate** của `SPRING_MODULITH_VERIFICATION_TESTING`: kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, thử hành vi module bằng `@ApplicationModuleTest`, bảo vệ sự kiện/database/tích hợp và đưa các kết quả thành quality gate CI. Trọng tâm ở đây **không phải chọn tag theo module nào vừa thay đổi**, mà là thiết kế **ranh giới bảo đảm của từng tầng**, cách triển khai các tầng bằng Java/JUnit và cách tách thời gian chạy trong pipeline mà không tạo khoảng trống kiểm chứng.
+The lesson **"Tiering Fast Tests and Infrastructure Tests"** belongs to the **CI and quality gates** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`: verifying architectural boundaries with `ApplicationModules`, testing module behavior with `@ApplicationModuleTest`, guarding events/databases/integrations, and turning the results into CI quality gates. The focus here is **not selecting tags based on which module just changed**, but designing **the assurance boundaries of each tier**, implementing those tiers in Java/JUnit, and separating execution times in the pipeline without leaving verification gaps.
 
-## 1. Phân tầng theo rủi ro thật, không chỉ theo tên annotation
+## 1. Tiering by Real Risk, Not Just Annotation Names
 
-Một tầng kiểm thử được xác định bởi **đối tượng thật đang chạy và loại lỗi mà assertion có thể quan sát**. `@ApplicationModuleTest` không tự biến mọi bài test thành “nhanh” hay “hạ tầng”; bootstrap mode chỉ giới hạn các application module được nạp. Một bài `STANDALONE` vẫn có thể dùng database thật. Một bài `DIRECT_DEPENDENCIES` có thể chạy nhanh nếu các dependency thuần bộ nhớ.
+A test tier is defined by **what real components are running and what kinds of bugs the assertions can observe**. `@ApplicationModuleTest` does not automatically make a test "fast" or "infrastructure"; bootstrap mode only limits which application modules are loaded. A `STANDALONE` test can still use a real database. A `DIRECT_DEPENDENCIES` test can run fast if dependencies are purely in-memory.
 
-| Tầng | Giữ thành phần nào thật? | Thường thay bằng gì? | Lỗi chính cần bắt |
+| Tier | What Remains Real? | What Is Typically Substituted? | Primary Bugs to Catch |
 | --- | --- | --- | --- |
-| **A — Kiến trúc & unit thuần** | Java classes, module dependency model, pure domain function | Không boot Spring context | Cycle, truy cập API nội bộ, sai quy tắc logic |
-| **B — Module nhanh** | Spring bean/use case của **một module**, publisher | Mock/fake **cổng ngoài module** | Wiring trong module, business branch, event producer |
-| **C — Persistence & transaction** | Repository, `DataSource`, database dialect, migration, transaction manager | Database production được thay bởi **DB test cùng loại** | SQL, constraint, rollback, commit |
-| **D — Event & external adapter** | Transactional listener, event state, HTTP/broker client, serialization | External service được thay bằng server/broker test | Sau commit, side effect, routing, HTTP status, message format |
-| **E — Luồng rộng tùy rủi ro** | Nhiều module thật, có thể gồm DB và broker | Phụ thuộc ngoài production vẫn được cô lập | Hợp đồng liên module, hồi quy xuyên nhiều boundary |
+| **A — Architecture & pure unit** | Java classes, module dependency model, pure domain functions | Does not boot Spring context | Cycles, internal API access, logic rule errors |
+| **B — Fast module** | Spring beans/use cases of **one module**, publisher | Mock/fake **cross-module ports** | Intra-module wiring, business branches, event producers |
+| **C — Persistence & transactions** | Repositories, `DataSource`, database dialect, migrations, transaction manager | Production database replaced by **same-type test DB** | SQL, constraints, rollbacks, commits |
+| **D — Events & external adapters** | Transactional listeners, event state, HTTP/broker clients, serialization | External services replaced by test server/broker | Post-commit, side effects, routing, HTTP status, message format |
+| **E — Risk-driven broad flows** | Multiple real modules, possibly including DB and broker | External production dependencies stay isolated | Cross-module contracts, multi-boundary regressions |
 
-Các tầng **không phải thứ bậc thay thế nhau**. Test ở tầng D không làm `ApplicationModules.verify()` trở nên thừa; tầng B không chứng minh SQL đúng; tầng C không chứng minh consumer đã nhận event. Cần một **bộ minh chứng bổ sung** phù hợp với mức rủi ro.
+The tiers are **not a mutually exclusive hierarchy**. A Tier D test does not make `ApplicationModules.verify()` redundant; Tier B does not prove SQL is valid; Tier C does not prove a consumer received an event. A **complementary set of evidence** matched to the risk level is needed.
 
-### Không đặt ngân sách bằng một con số cảm tính
+### Don't Set Budgets Using Arbitrary Gut-Feel Numbers
 
-| Quyết định | Nguyên tắc đo |
+| Decision | Measurement Principle |
 | --- | --- |
-| Tầng A/B chạy trên mỗi PR | Ưu tiên feedback ngắn; đo median/p95 và số Spring contexts thực sự bootstrap |
-| Tầng C/D có thể chạy dài hơn | Tách task/job để có timeout, log và hạ tầng phù hợp |
-| Tầng E | Tập trung vào vài critical journeys thay vì nhân bản mọi test của tầng dưới |
-| Giới hạn thời gian | Đặt sau khi đo dự án; không mặc định “tất cả integration tests phải dưới N giây” |
+| Tier A/B run on every PR | Prioritize short feedback; measure median/p95 and number of Spring contexts actually bootstrapped |
+| Tier C/D may run longer | Separate tasks/jobs for appropriate timeouts, logs, and infrastructure |
+| Tier E | Focus on a few critical journeys rather than duplicating every lower-tier test |
+| Time limits | Set after measuring the project; never assume "all integration tests must finish under N seconds" |
 
-**Anti-pattern:** đổi nhãn một bài Testcontainers sang `fast` để giảm thời gian CI. Tag đổi, nhưng Docker, migration và các vấn đề lifecycle vẫn còn; hãy tách đúng phạm vi kiểm thử hoặc tối ưu fixture.
+**Anti-pattern:** relabeling a Testcontainers test as `fast` to reduce CI time. The tag changes, yet Docker, migrations, and lifecycle issues remain; split the test scope properly or optimize fixtures instead.
 
 ```mermaid
 flowchart TD
-    PR["Thay đổi trên pull request"]
-    PR --> A["Tầng A: kiến trúc + unit thuần"]
-    A --> B["Tầng B: module nhanh, không external infra"]
-    B --> C["Tầng C: PostgreSQL/migration/transaction"]
-    C --> D["Tầng D: event sau commit, HTTP/broker"]
-    D --> E["Tầng E: critical journey nhiều module"]
+    PR["Pull request changes"]
+    PR --> A["Tier A: architecture + pure unit"]
+    A --> B["Tier B: fast module, no external infra"]
+    B --> C["Tier C: PostgreSQL/migration/transaction"]
+    C --> D["Tier D: post-commit events, HTTP/broker"]
+    D --> E["Tier E: multi-module critical journey"]
     A --> G["Required CI policy"]
     B --> G
     C --> G
@@ -44,11 +44,11 @@ flowchart TD
     E --> G
 ```
 
-Sơ đồ thể hiện **phạm vi bảo đảm tăng dần**, không bắt buộc jobs phải chạy tuần tự theo mũi tên. CI có thể chạy tầng A/B và C/D song song sau khi compile. Quan trọng là **job được yêu cầu phải chạy và đạt**, không bị skip nhưng vẫn được tính là thành công.
+The diagram depicts **expanding assurance scope**, not an obligation for jobs to run sequentially along the arrows. CI can run Tiers A/B and C/D in parallel after compilation. What matters is that **required jobs execute and pass**, never skipped yet counted as successful.
 
-## 2. Một ứng dụng mẫu và đường biên hạ tầng cần kiểm chứng
+## 2. A Sample Application and Infrastructure Boundaries to Verify
 
-Xét ứng dụng `ShopApplication` có ba module chính:
+Consider `ShopApplication` with three main modules:
 
 ```text
 src/main/java/com/acme/shop/
@@ -85,7 +85,7 @@ public class ShopApplication {
 }
 ```
 
-Module `orders` chỉ tham chiếu cổng công khai của `inventory`:
+The `orders` module only references the public port of `inventory`:
 
 ```java
 // src/main/java/com/acme/shop/inventory/StockAvailability.java
@@ -107,7 +107,7 @@ public interface OrderOperations {
 }
 ```
 
-Event là một value object immutable. Vì module `notifications` dùng type này, package `orders.events` phải công khai qua named interface:
+The event is an immutable value object. Since `notifications` uses this type, the `orders.events` package must be exposed via a named interface:
 
 ```java
 // src/main/java/com/acme/shop/orders/events/OrderPlaced.java
@@ -125,7 +125,7 @@ public record OrderPlaced(UUID orderId, String sku, int quantity) {
 package com.acme.shop.orders.events;
 ```
 
-Logic validation thuần để làm đối tượng unit test:
+Pure validation logic to serve as the target for unit testing:
 
 ```java
 // src/main/java/com/acme/shop/orders/internal/OrderInputPolicy.java
@@ -144,7 +144,7 @@ final class OrderInputPolicy {
 }
 ```
 
-Service production dùng cổng tồn kho và Spring event publisher:
+Production service using the stock port and Spring event publisher:
 
 ```java
 // src/main/java/com/acme/shop/orders/internal/DefaultOrderOperations.java
@@ -186,24 +186,24 @@ class DefaultOrderOperations implements OrderOperations {
 }
 ```
 
-Đây là phiên bản **không ghi order vào database** để tầng B thật sự cô lập. Khi cần test database, ta kiểm tra repository ở module `inventory`. Khi cần test event after-commit, module `notifications` có transaction manager/database và stimulus có transaction từ `Scenario`.
+This version **does not persist orders to a database** so that Tier B stays genuinely isolated. When testing the database, we test the repository in `inventory`. When testing after-commit events, `notifications` has a transaction manager/database and a transactional stimulus from `Scenario`.
 
 ```mermaid
 flowchart LR
-    N["notifications"] -->|"Tham chiếu OrderPlaced API"| O["orders"]
+    N["notifications"] -->|"References OrderPlaced API"| O["orders"]
     O -->|"StockAvailability API"| I["inventory"]
-    I --> DB[("PostgreSQL test<br/>inventory_stock")]
-    N --> LOG[("PostgreSQL test<br/>notification_receipts")]
+    I --> DB[("Test PostgreSQL<br/>inventory_stock")]
+    N --> LOG[("Test PostgreSQL<br/>notification_receipts")]
     O -.->|"Runtime publish"| N
 ```
 
-Chú ý chiều mũi tên Java: `notifications → orders` vì listener import `OrderPlaced`; chiều event runtime ngược lại. Đừng suy ra `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` đặt trong `orders` sẽ nạp consumer `notifications`; nó chỉ nạp **dependency** của module đang test.
+Notice the Java arrow direction: `notifications → orders` because the listener imports `OrderPlaced`; the runtime event direction is reversed. Do not infer that `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` in `orders` loads the `notifications` consumer; it only loads **dependencies** of the module under test.
 
-## 3. Tầng A: kiến trúc và unit thuần phải không phụ thuộc Spring context
+## 3. Tier A: Architecture and Pure Unit Tests Must Not Depend on Spring Context
 
-Hai bài dưới đây cần **compiled classes/JUnit**, không cần Docker hay kết nối DB.
+The two tests below require **compiled classes/JUnit**, with no Docker or DB connection needed.
 
-### 3.1. Kiểm chứng đúng application module graph
+### 3.1. Verifying the Right Application Module Graph
 
 ```java
 // src/test/java/com/acme/shop/ArchitectureVerificationTest.java
@@ -233,11 +233,11 @@ class ArchitectureVerificationTest {
 }
 ```
 
-`verify()` kiểm tra những quy tắc kiến trúc của Spring Modulith, như **dependency cycle, truy cập internal API và allowed dependencies**. Assertion về các module được tìm thấy ngăn phép kiểm chạy xanh trên **graph thiếu module**. Kiến trúc không được kiểm chứng bằng cách boot toàn bộ Spring context rồi assert `contextLoads()`.
+`verify()` checks Spring Modulith architectural rules such as **dependency cycles, internal API access, and allowed dependencies**. Asserting the discovered modules prevents the check from passing green on an **incomplete module graph**. Architecture is not verified by booting the full Spring context and asserting `contextLoads()`.
 
-**Đặt test này ngoài nhóm bị filter bỏ trong job nhanh**; nó phải thực thi trên mọi PR, ngay cả khi chưa chạy test cần database/broker.
+**Keep this test outside any excluded filter in the fast job**; it must execute on every PR, even before database/broker tests run.
 
-### 3.2. Kiểm thử điều kiện đầu vào không khởi động Spring
+### 3.2. Testing Input Conditions Without Starting Spring
 
 ```java
 // src/test/java/com/acme/shop/orders/internal/OrderInputPolicyTest.java
@@ -268,19 +268,19 @@ class OrderInputPolicyTest {
 }
 ```
 
-Test thuần chạy nhanh và có chẩn đoán rõ nếu chỉ sửa rule validation. Tuy nhiên nó **không phát hiện** bean `StockAvailability` bị thiếu trong module context hoặc `OrderPlaced` không được publish. Những lỗi đó thuộc tầng B.
+Pure unit tests run fast and give sharp diagnostics when only validation rules change. However, they **do not detect** a missing `StockAvailability` bean in the module context or `OrderPlaced` failing to publish. Those failures belong to Tier B.
 
-### Thử âm tính cho tầng A
+### Negative Testing for Tier A
 
-- Tạm đổi điều kiện `quantity <= 0` thành `quantity < 0`: unit test phải đỏ ở trường hợp quantity bằng 0.
-- Thử cho `orders` import kiểu `inventory.internal.JdbcStockAvailability` được khai báo public: `verify()` phải đỏ dù compiler cho phép (giả định mô hình module đóng).
-- Revert hai thay đổi: test trở lại PASS.
+- Temporarily change `quantity <= 0` to `quantity < 0`: the unit test must turn red on the zero-quantity case.
+- Make `orders` import a `public`-declared `inventory.internal.JdbcStockAvailability`: `verify()` must turn red even though the compiler allows it (assuming closed module model).
+- Revert both changes: tests return to PASS.
 
-Nếu test bị bỏ qua bởi filter hoặc nuốt exception rồi process vẫn exit 0, tầng A **không còn là quality gate**, dù log có chữ “verify”.
+If the test is skipped by a filter or swallows exceptions so the process exits 0, Tier A **is no longer a quality gate**, even if the logs contain the word "verify".
 
-## 4. Tầng B: @ApplicationModuleTest nhanh với phụ thuộc ngoài module được giả lập
+## 4. Tier B: Fast @ApplicationModuleTest with Mocked Cross-Module Dependencies
 
-Tầng B không khởi động PostgreSQL hoặc Kafka chỉ để kiểm tra quy tắc đặt đơn. Nó giữ **`DefaultOrderOperations` và Spring `ApplicationEventPublisher` thật**, nhưng mock `StockAvailability` của module `inventory` vì tầng này chưa kiểm chứng repository của `inventory`.
+Tier B does not boot PostgreSQL or Kafka just to test order placement rules. It keeps **`DefaultOrderOperations` and Spring's `ApplicationEventPublisher` real**, while mocking `StockAvailability` from `inventory` because this tier does not yet verify `inventory`'s repository.
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersFastModuleTest.java
@@ -351,31 +351,31 @@ class OrdersFastModuleTest {
 }
 ```
 
-**Điều kiện chạy:** ví dụ sử dụng Spring Framework 6.2+ với `@MockitoBean`, Spring Modulith test starter và JUnit Jupiter. Class đặt tại package `orders` để `@ApplicationModuleTest` nhận diện module tương ứng. Nếu classpath có auto-configuration khởi tạo một `DataSource` không liên quan, nhóm cần một test profile/cấu hình tách hạ tầng có kiểm soát; **không tự giả định `STANDALONE` loại bỏ mọi auto-configuration external**.
+**Execution conditions:** the example uses Spring Framework 6.2+ with `@MockitoBean`, the Spring Modulith test starter, and JUnit Jupiter. The class sits in the `orders` package so `@ApplicationModuleTest` detects the corresponding module. If the classpath contains auto-configuration that initializes an unrelated `DataSource`, the team needs a controlled test profile/configuration isolating infrastructure; **never assume `STANDALONE` disables all external auto-configuration**.
 
-### Vì sao đây vẫn là test có giá trị?
+### Why Is This Still a Valuable Test?
 
-1. Spring thực sự tạo service và inject fake/mocked bean đúng type.
-2. Use case thật xác minh validation, nhánh success/failure.
-3. `PublishedEvents` nhận sự kiện **từ publisher thật** thay vì mock `ApplicationEventPublisher`.
-4. Không yêu cầu Docker nên feedback nhanh và ít phụ thuộc môi trường.
+1. Spring actually instantiates the service and injects correctly typed fake/mocked beans.
+2. The real use case verifies validation and success/failure branches.
+3. `PublishedEvents` receives events **from the real publisher** rather than mocking `ApplicationEventPublisher`.
+4. No Docker required, yielding fast feedback and minimal environmental coupling.
 
-### Không suy diễn ngoài bảo đảm của test
+### Don't Extrapolate Beyond What the Test Proves
 
-| Có bằng chứng | Chưa có bằng chứng |
+| Proven | Not Yet Proven |
 | --- | --- |
-| `OrderOperations.place(...)` gọi `StockAvailability` đúng | SQL của `JdbcStockAvailability` đúng |
-| Event `OrderPlaced` được **publish** trong context test | Event consumer `notifications` đã chạy |
-| Bean wiring của module `orders` phù hợp | Transaction đã commit hoặc AFTER_COMMIT đã xảy ra |
-| Logic xử lý tồn kho được phép/từ chối | Database constraint hoặc broker contract đúng |
+| `OrderOperations.place(...)` calls `StockAvailability` properly | `JdbcStockAvailability` SQL is valid |
+| Event `OrderPlaced` is **published** in the test context | Consumer `notifications` ran |
+| Bean wiring in `orders` module matches | Transaction committed or `AFTER_COMMIT` fired |
+| Stock allow/reject logic | Database constraints or broker contracts are valid |
 
-**Thử âm tính:** sửa production để publish `OrderPlaced` ngay cả khi không đủ tồn kho, test `doesNotPublishWhenInventoryRejects` phải đỏ. Nhưng khi cố tình đổi một câu SQL trong `inventory.internal`, các test này có thể vẫn xanh vì `StockAvailability` đang bị mock — **đó là lý do tồn tại tầng C**.
+**Negative test:** modify production code to publish `OrderPlaced` even when stock is insufficient; `doesNotPublishWhenInventoryRejects` must turn red. Yet when intentionally breaking an SQL query in `inventory.internal`, these tests can remain green because `StockAvailability` is mocked—**which is why Tier C exists**.
 
-## 5. Tầng C: PostgreSQL, migration và transaction phải là thật
+## 5. Tier C: PostgreSQL, Migrations, and Transactions Must Be Real
 
-Giả sử module `inventory` sở hữu bảng `inventory_stock`. Khi PR sửa SQL, migration hoặc transaction, một bài test chỉ mock interface không đủ. Tầng C chạy **adapter/repository thật** kết nối **PostgreSQL test**, không phải database production hoặc H2 với dialect khác.
+Suppose `inventory` owns the `inventory_stock` table. When a PR edits SQL, migrations, or transactions, a test that only mocks the interface is insufficient. Tier C runs **the real adapter/repository** connected to a **test PostgreSQL**, not production or an H2 database with a different dialect.
 
-### 5.1. Implementation và migration tối thiểu
+### 5.1. Minimal Implementation and Migration
 
 ```java
 // src/main/java/com/acme/shop/inventory/internal/JdbcStockAvailability.java
@@ -414,11 +414,11 @@ CREATE TABLE inventory_stock (
 );
 ```
 
-Đây là Flyway migration PostgreSQL. Nếu dự án dùng Liquibase, thay bằng changelog tương đương; không thêm hai công cụ migration để có “test cho chắc”. Với Flyway phiên bản mới, có thể cần artifact `flyway-database-postgresql` ngoài `flyway-core` và PostgreSQL driver. Dữ liệu test phải được tạo trên DB **mới/cô lập**, không sử dụng production credentials.
+This is a PostgreSQL Flyway migration. If your project uses Liquibase, substitute the equivalent changelog; do not add two migration tools just for "extra test safety". With recent Flyway versions, the `flyway-database-postgresql` artifact may be required alongside `flyway-core` and the PostgreSQL driver. Test data must be created on a **fresh/isolated** DB, never using production credentials.
 
-### 5.2. Module test dùng @ServiceConnection do Spring sở hữu
+### 5.2. Module Test Using Spring-Managed @ServiceConnection
 
-Ví dụ sau dùng **Spring Boot test-managed Testcontainers** thay vì `@Container` của JUnit. Bean container sống theo Spring context, thuận lợi khi TestContext cache các context giữa nhiều test classes.
+The following example uses **Spring Boot test-managed Testcontainers** instead of JUnit's `@Container`. The container bean follows the Spring context lifecycle, which is convenient when TestContext caches contexts across multiple test classes.
 
 ```java
 // src/test/java/com/acme/shop/inventory/InventoryDatabaseIT.java
@@ -512,9 +512,9 @@ class InventoryDatabaseIT {
 }
 ```
 
-### 5.3. Profile và dependencies đi kèm
+### 5.3. Accompanying Profile and Dependencies
 
-Ví dụ file `src/test/resources/application-infra.yml`:
+Sample `src/test/resources/application-infra.yml`:
 
 ```yaml
 spring:
@@ -525,22 +525,22 @@ spring:
       mode: never
 ```
 
-`@ServiceConnection` cấp JDBC connection details động từ container; không hard-code `spring.datasource.url` tới một địa chỉ production. Test cần `spring-boot-starter-jdbc`, driver PostgreSQL, Flyway/Liquibase, `spring-boot-testcontainers` và Testcontainers PostgreSQL. Khi dùng `@Bean @ServiceConnection`, Spring Boot quản lý start/stop của bean container; **không gắn `@Container` của JUnit vào cùng một instance**.
+`@ServiceConnection` dynamically supplies JDBC connection details from the container; never hard-code `spring.datasource.url` to a production address. The test requires `spring-boot-starter-jdbc`, the PostgreSQL driver, Flyway/Liquibase, `spring-boot-testcontainers`, and Testcontainers PostgreSQL. When using `@Bean @ServiceConnection`, Spring Boot manages start/stop of the container bean; **do not also attach JUnit's `@Container` to the same instance**.
 
-### 5.4. Những gì tầng C thực sự chứng minh
+### 5.4. What Tier C Actually Proves
 
-- Repository/SQL thật đọc dữ liệu từ schema migration.
-- PostgreSQL phát hiện duplicate primary key; transaction rollback **cả hai insert**, không chỉ lỗi ở lệnh thứ hai.
-- Không có `@Transactional` bọc test method trong ví dụ; assertion ngoài `TransactionTemplate` đọc kết quả sau rollback. Nếu đặt test-level `@Transactional`, dữ liệu chưa commit vẫn có thể nhìn thấy trong cùng transaction, gây nhầm với production commit.
-- Không kiểm chứng publisher/consumer event và không chứng minh Kafka/HTTP contract. Các nghĩa vụ đó thuộc tầng D.
+- The real repository/SQL reads data from the migrated schema.
+- PostgreSQL detects duplicate primary keys; the transaction rolls back **both inserts**, not merely failing on the second statement.
+- There is no `@Transactional` wrapping the test method in the example; assertions outside `TransactionTemplate` read state after rollback. If test-level `@Transactional` were placed on the method, uncommitted data could still be visible within the same transaction, misleading conclusions about production commits.
+- Does not verify event publishers/consumers or Kafka/HTTP contracts. Those obligations belong to Tier D.
 
-**Thử âm tính:** sửa câu SQL của `JdbcStockAvailability` thành một tên cột không tồn tại: test DB phải đỏ, trong khi `OrdersFastModuleTest` có thể xanh. Đây là một phép thử quan trọng: nếu cả test DB vẫn xanh, hãy kiểm tra repository có vô tình bị `@MockitoBean` thay hay không.
+**Negative test:** change the SQL in `JdbcStockAvailability` to reference a nonexistent column: the DB test must turn red, while `OrdersFastModuleTest` can still pass green. This is an important sanity check: if even the DB test stays green, check whether the repository was accidentally replaced by a `@MockitoBean`.
 
-## 6. Tầng D: kiểm tra listener sau commit, không chỉ event đã publish
+## 6. Tier D: Testing Post-Commit Listeners, Not Just Published Events
 
-Event processing có rủi ro khác với SQL đơn lẻ: listener có thể chạy bất đồng bộ, chỉ sau commit, hoặc được retry. Một test `PublishedEvents` ở tầng B chỉ chứng minh **producer phát event**; nó không phải bằng chứng rằng listener `notifications` đã ghi dữ liệu.
+Event processing carries different risks from standalone SQL: listeners may run asynchronously, only after commit, or be retried. A Tier B `PublishedEvents` test only proves **the producer emitted the event**; it is not proof that the `notifications` listener persisted data.
 
-Ví dụ consumer thật thuộc module `notifications`:
+Sample real consumer in the `notifications` module:
 
 ```java
 // src/main/java/com/acme/shop/notifications/internal/OrderPlacedListener.java
@@ -570,7 +570,7 @@ class OrderPlacedListener {
 }
 ```
 
-Migration tương ứng:
+Corresponding migration:
 
 ```sql
 -- src/main/resources/db/migration/V2__notification_receipts.sql
@@ -580,9 +580,9 @@ CREATE TABLE notification_receipts (
 );
 ```
 
-`@ApplicationModuleListener` là shortcut cho listener sự kiện module có xử lý transactional/async theo Spring Modulith. Consumer import `orders.events.OrderPlaced` qua named interface hợp lệ, nhưng test đặt trong `notifications` phải **bootstrap chính module `notifications`**, không phải `orders` ở `STANDALONE`.
+`@ApplicationModuleListener` is Spring Modulith's shortcut for a transactional/async module event listener. The consumer imports `orders.events.OrderPlaced` via a valid named interface, yet a test placed in `notifications` must **bootstrap the `notifications` module itself**, not `orders` in `STANDALONE`.
 
-### JUnit dùng Scenario để chờ side effect thật
+### JUnit Using Scenario to Await Real Side Effects
 
 ```java
 // src/test/java/com/acme/shop/notifications/NotificationsEventIT.java
@@ -648,27 +648,27 @@ class NotificationsEventIT {
 }
 ```
 
-**Tại sao `Scenario`?** Nó tạo transaction cho stimulus và chờ điều kiện, phù hợp transactional listeners. Thay vì `Thread.sleep(...)` với một con số tùy ý, test quan sát **bản ghi do consumer thật tạo** và có timeout hữu hạn. `Scenario.publish(...)` dùng transaction riêng; dữ liệu tạo ra không tự rollback cùng test method bao ngoài, nên `andCleanup(...)` rất quan trọng.
+**Why `Scenario`?** It creates a transaction for the stimulus and awaits a condition, fitting transactional listeners. Instead of `Thread.sleep(...)` with an arbitrary duration, the test observes **a record written by the real consumer** within a finite timeout. `Scenario.publish(...)` uses its own transaction; committed data does not automatically roll back with an outer test method, making `andCleanup(...)` essential.
 
-Đoạn này cần PostgreSQL/Flyway setup như tầng C và hạ tầng listener thực sự được bootstrap; với dự án bật Event Publication Registry có thể cần thêm persistence schema tương ứng. Nếu listener của dự án gửi HTTP/email thay vì DB, hãy dùng fake external gateway **ở phía cuối** nhưng giữ listener thật và assert side effect có thể quan sát được.
+This setup requires PostgreSQL/Flyway like Tier C and real listener infrastructure bootstrapped; projects enabling the Event Publication Registry may also require its persistence schema. If your listener sends HTTP/email instead of writing to a DB, use a fake external gateway **at the far end** while keeping the real listener and asserting an observable side effect.
 
-### Phân biệt ba mức kết luận
+### Distinguishing Three Levels of Conclusions
 
-| Assertion | Kết luận hợp lệ |
+| Assertion | Valid Conclusion |
 | --- | --- |
-| `PublishedEvents` có `OrderPlaced` | Producer đã publish Spring application event |
-| `Scenario` chờ `notification_receipts` row xuất hiện | Consumer/transaction path đã tạo side effect trong DB test |
-| Broker consumer nhận message thật | Message đã qua transport và consumer probe; chưa chắc consumer nghiệp vụ ngoài service đã xử lý |
+| `PublishedEvents` contains `OrderPlaced` | Producer published the Spring application event |
+| `Scenario` waits for `notification_receipts` row to appear | Consumer/transaction path created a side effect in the test DB |
+| Broker consumer receives a real message | Message crossed transport and consumer probe; does not guarantee an external business consumer processed it |
 
-Không trộn những kết luận trên; đó là lý do phân tầng phải dựa vào **tác dụng phụ thật được quan sát**, không dựa vào việc test dùng chung annotation.
+Do not conflate these conclusions; that is why tiering must rely on **real observed side effects**, rather than tests sharing annotations.
 
-## 7. Tầng D mở rộng: HTTP/broker thật ở phía client, đối tác giả lập
+## 7. Extended Tier D: Real HTTP/Broker on the Client Side, Simulated Partner
 
-Tầng hạ tầng không nhất thiết là Docker. Khi kiểm tra **HTTP outbound**, một server giả lập chạy qua socket trên loopback đã có giá trị hơn mock `RestClient` hoặc mock toàn bộ adapter. Khi kiểm tra Kafka/RabbitMQ, một broker Testcontainers gần với loại hạ tầng production là phù hợp hơn chỉ `Mockito.verify(template).send(...)`.
+The infrastructure tier does not always require Docker. When testing **outbound HTTP**, a mock server listening on a loopback socket already delivers more value than mocking `RestClient` or mocking the entire adapter. When testing Kafka/RabbitMQ, a Testcontainers broker matching the production infrastructure type is better than `Mockito.verify(template).send(...)`.
 
-### 7.1. Một adapter HTTP nhỏ, test được mà không phải boot toàn bộ Spring
+### 7.1. A Small HTTP Adapter Testable Without Booting All of Spring
 
-Đặt adapter tại `notifications.internal` để giữ ví dụ trong phạm vi module đã có:
+Place the adapter in `notifications.internal` to keep the example within existing modules:
 
 ```java
 // src/main/java/com/acme/shop/notifications/internal/WebhookHttpClient.java
@@ -698,7 +698,7 @@ final class WebhookHttpClient {
 }
 ```
 
-Đây là adapter hỗ trợ thông báo webhook; nó không phải bean tự được component scan vì ta chưa thêm `@Component`. Điều đó **có chủ đích**: bài test dưới đây kiểm tra **transport contract** mà không bootstrap `OrderPlacedListener`, PostgreSQL hoặc application context.
+This is a webhook notification helper adapter; it is not an auto-scanned bean because we omitted `@Component`. That is **intentional**: the test below checks the **transport contract** without bootstrapping `OrderPlacedListener`, PostgreSQL, or the application context.
 
 ```java
 // src/test/java/com/acme/shop/notifications/internal/WebhookHttpIT.java
@@ -753,26 +753,26 @@ class WebhookHttpIT {
 }
 ```
 
-Với OkHttp MockWebServer 4.x, `start()` mở socket trên một port test động và `shutdown()` đóng server. `try/finally` bảo đảm resource được đóng kể cả khi assertion fail. JUnit method dùng adapter và `RestClient` **thật**; chỉ upstream provider là giả lập.
+With OkHttp MockWebServer 4.x, `start()` opens a socket on a dynamic test port and `shutdown()` closes the server. `try/finally` guarantees resource cleanup even if assertions fail. The JUnit method exercises the **real** adapter and `RestClient`; only the upstream provider is stubbed.
 
-**Bằng chứng:** method/path/header/body được truyền qua HTTP loopback, server trả 202 và adapter không throw. **Chưa có bằng chứng:** adapter được inject đúng qua Spring hay listener production đã gọi nó; để kiểm tra wiring cần thêm `@ApplicationModuleTest` có test bean/config tương ứng.
+**Proven:** method/path/header/body are transmitted over loopback HTTP, the server responds 202, and the adapter does not throw. **Not yet proven:** the adapter is properly injected via Spring or invoked by the production listener; checking wiring requires an `@ApplicationModuleTest` with the appropriate test beans/configuration.
 
-Nếu dự án dùng WebFlux `WebClient`, request được kích hoạt khi subscribe tới `Mono`/`Flux`; phải dùng `StepVerifier` hoặc subscriber thay vì chỉ tạo publisher. Với retry/timeout, hãy cấu hình đúng client production và mô phỏng response delay/socket fault; không tự coi “server trả 503” là “connection refused”.
+If your project uses WebFlux `WebClient`, requests trigger on subscribing to `Mono`/`Flux`; you must use `StepVerifier` or a subscriber rather than only constructing the publisher. For retries/timeouts, configure the real production client settings and simulate response delays/socket faults; never treat "server returned 503" as "connection refused".
 
-### 7.2. Khi cần broker và event externalization
+### 7.2. When a Broker and Event Externalization Are Needed
 
-Một smoke test Kafka/RabbitMQ thuộc tầng hạ tầng nếu:
+A Kafka/RabbitMQ smoke test belongs to the infrastructure tier if:
 
-- Có **broker test thật** (ví dụ Testcontainers Kafka/RabbitMQ) và client thực sự kết nối qua mapped port.
-- Với Kafka, assert topic/key/payload và consumer test nhận record; với RabbitMQ, assert exchange/routing/queue/binding cùng kết quả nhận.
-- Nếu mục tiêu là Spring Modulith externalization, kích hoạt **business use case publish event** thay vì tự gọi `KafkaTemplate.send(...)` rồi kết luận externalization đã đúng.
-- Phân biệt producer send acknowledgement với consumer đã commit side effect; trường hợp retry cần kiểm tra idempotency.
+- There is a **real test broker** (e.g., Testcontainers Kafka/RabbitMQ) and the client connects over the mapped port.
+- For Kafka, assert topic/key/payload and a test consumer receiving the record; for RabbitMQ, assert exchange/routing/queue/binding plus delivery result.
+- If the goal is Spring Modulith externalization, trigger **the business use case that publishes the event** rather than calling `KafkaTemplate.send(...)` directly and concluding externalization works.
+- Distinguish producer send acknowledgement from consumer committed side effects; retry cases require idempotency tests.
 
-Một mảnh cấu hình cho Spring Boot 3.1+ với Testcontainers Kafka được hỗ trợ:
+A supported configuration snippet for Spring Boot 3.1+ with Testcontainers Kafka:
 
 ```java
-// Ví dụ test fixture: cần spring-boot-testcontainers,
-// Testcontainers Kafka/JUnit, Spring Kafka và Docker runtime.
+// Example test fixture: requires spring-boot-testcontainers,
+// Testcontainers Kafka/JUnit, Spring Kafka, and Docker runtime.
 @Testcontainers
 class KafkaTransportIT {
 
@@ -782,42 +782,42 @@ class KafkaTransportIT {
             new ConfluentKafkaContainer(
                     "confluentinc/cp-kafka:7.8.1");
 
-    // @Test: KafkaTemplate thật gửi record, consumer probe thật đọc
-    // và assert topic/key/payload với timeout hữu hạn.
+    // @Test: real KafkaTemplate sends a record, real consumer probe reads
+    // and asserts topic/key/payload with a finite timeout.
 }
 ```
 
-Đây chỉ là **khung hạ tầng Kafka**, chưa phải test hoàn chỉnh: namespace `org.testcontainers.kafka.ConfluentKafkaContainer` phụ thuộc dòng Testcontainers, còn `@ServiceConnection` phụ thuộc integration của Spring Boot. Nếu không có broker consumer assertion, chỉ start container không chứng minh messaging contract.
+This is only a **Kafka infrastructure skeleton**, not a complete test: the `org.testcontainers.kafka.ConfluentKafkaContainer` namespace depends on the Testcontainers version, and `@ServiceConnection` depends on Spring Boot's integration. Without a broker consumer assertion, starting the container alone proves nothing about the messaging contract.
 
-### Tránh biến tầng hạ tầng thành “toàn ứng dụng”
+### Avoid Turning the Infrastructure Tier into "The Whole Application"
 
-Tầng D có thể là **test adapter rất hẹp**: HTTP transport không nhất thiết phải nạp các module database; test listener không nhất thiết phải nạp `orders` vì event type đã là public API. Đó là giá trị của phân tầng: **mỗi test chỉ mang những dependency thật cần thiết để tạo bằng chứng**.
+Tier D can be **very narrow adapter tests**: HTTP transport tests do not necessarily need database modules loaded; listener tests do not need `orders` loaded because the event type is already public API. That is the value of tiering: **each test brings only the real dependencies required to establish its evidence**.
 
-## 8. Tách tiến trình chạy nhanh và hạ tầng bằng Gradle/Maven
+## 8. Separating Fast and Infrastructure Execution with Gradle/Maven
 
-### 8.1. Quy ước nhận diện duy nhất
+### 8.1. A Single Identification Convention
 
-Một quy ước đơn giản:
+A straightforward convention:
 
-- Các test cần hạ tầng thật gắn **`@Tag("infra")`** và thêm tag chi tiết như `infra-db`, `infra-events`, `infra-http`.
-- Các test architecture, unit và module-fast **không gắn `infra`**; có thể gắn `@Tag("fast")` để dễ lập báo cáo.
-- Test class nên có một **mục tiêu bảo đảm chính**. Một test cần cả database và broker vẫn gắn `infra`; nếu quá nhiều mục tiêu, tách thành các classes độc lập để lỗi dễ chẩn đoán.
+- Tests requiring real infrastructure carry **`@Tag("infra")`** plus detailed tags such as `infra-db`, `infra-events`, `infra-http`.
+- Architecture, unit, and fast module tests **do not carry `infra`**; they may carry `@Tag("fast")` for clearer reporting.
+- Each test class should have one **primary assurance goal**. A test needing both a database and a broker still carries `infra`; if goals grow too broad, split into independent classes for easier failure diagnosis.
 
-**Đừng chỉ phân loại bằng tên file `*IT`** nếu đội đã có tag rõ, vì một `@ApplicationModuleTest` cần DB có thể được đặt tên `*Test` và vô tình chạy trong nhóm nhanh. Ngược lại, nếu Maven Failsafe được tổ chức theo tên `*IT`, cả tên lẫn tag phải nhất quán.
+**Do not classify solely by `*IT` filename** if the team already uses explicit tags, because an `@ApplicationModuleTest` needing a DB could be named `*Test` and accidentally run in the fast tier. Conversely, if Maven Failsafe is organized around `*IT`, both names and tags must stay consistent.
 
-### 8.2. Gradle: một source set, hai Test tasks
+### 8.2. Gradle: One Source Set, Two Test Tasks
 
-Ví dụ `build.gradle` (Groovy DSL) khi Java/Spring Boot và JUnit Platform đã sẵn sàng:
+Sample `build.gradle` (Groovy DSL) once Java/Spring Boot and JUnit Platform are configured:
 
 ```groovy
-// Task test mặc định chạy architecture + unit + module-fast.
+// Default test task runs architecture + unit + module-fast.
 tasks.named('test', Test) {
     useJUnitPlatform {
         excludeTags 'infra'
     }
 }
 
-// Chạy tất cả những test có @Tag("infra").
+// Runs all tests carrying @Tag("infra").
 tasks.register('infrastructureTest', Test) {
     group = 'verification'
     description = 'Run tests using real DB, events or HTTP/broker'
@@ -833,31 +833,31 @@ tasks.register('infrastructureTest', Test) {
 }
 ```
 
-Lệnh minh họa:
+Sample commands:
 
 ```bash
-# Tầng nhanh: không chạy tests gắn tag infra
+# Fast tier: excludes tests tagged infra
 ./gradlew test
 
-# Tầng hạ tầng: chọn những tests có tag infra
+# Infrastructure tier: selects tests tagged infra
 ./gradlew infrastructureTest
 
-# Cả hai tầng, khi muốn chạy thủ công:
+# Both tiers, when running manually:
 ./gradlew test infrastructureTest
 ```
 
-`shouldRunAfter` chỉ thể hiện **thứ tự tương đối khi cả hai tasks được yêu cầu**; nó **không tự thêm `infrastructureTest` vào `check`**. Nếu muốn `./gradlew check` cũng bao gồm hạ tầng trong pipeline trước merge, phải gắn dependency/task policy có chủ đích. Đừng chỉ gọi `check` rồi tin rằng task mới đã chạy.
+`shouldRunAfter` only expresses **relative order when both tasks are requested**; it **does not automatically wire `infrastructureTest` into `check`**. If `./gradlew check` must also cover infrastructure in a pre-merge pipeline, attach an explicit task dependency/policy. Never invoke `check` and assume a newly registered task ran.
 
-Lưu ý các tests untagged vẫn chạy trong task `test`. Vì vậy muốn giữ tầng nhanh thật sự nhanh, phải **kiểm tra không có bài test Docker/broker nào quên tag `infra`**.
+Note that untagged tests still run in the `test` task. Therefore, to keep the fast tier truly fast, **verify no Docker/broker test forgot the `infra` tag**.
 
-### 8.3. Maven: Surefire nhanh, Failsafe hạ tầng
+### 8.3. Maven: Fast Surefire, Infrastructure Failsafe
 
-Với Maven, một lựa chọn có tính tường minh là:
+With Maven, an explicit option is:
 
-- JUnit tests thuộc tầng nhanh đặt tên `*Test`, chạy trong **Surefire/test**.
-- Các bài kiểm thử hạ tầng có tên `*IT` (như `InventoryDatabaseIT`, `NotificationsEventIT` và `WebhookHttpIT`), chạy trong **Failsafe/integration-test và verify**.
+- JUnit tests in the fast tier named `*Test`, executed during **Surefire/`test`**.
+- Infrastructure tests named `*IT` (such as `InventoryDatabaseIT`, `NotificationsEventIT`, and `WebhookHttpIT`), executed during **Failsafe/`integration-test` and `verify`**.
 
-Ví dụ mảnh cấu hình Failsafe cho `pom.xml` (version plugin được quản lý/pin theo chính sách dự án):
+Sample Failsafe snippet for `pom.xml` (plugin version managed/pinned per project policy):
 
 ```xml
 <plugin>
@@ -875,35 +875,35 @@ Ví dụ mảnh cấu hình Failsafe cho `pom.xml` (version plugin được qu�
 ```
 
 ```bash
-# Test nhanh của Maven:
+# Maven fast tests:
 ./mvnw -B -ntp test
 
-# Chạy toàn bộ lifecycle đến verify: Surefire + Failsafe.
+# Run full lifecycle through verify: Surefire + Failsafe.
 ./mvnw -B -ntp verify
 ```
 
-**Khác biệt so với Gradle ở trên:** `mvn verify` thường chạy cả tests nhanh rồi integration tests, không phải chỉ “hạ tầng”. Nếu tách thành hai CI jobs cùng chạy từ đầu source code, job `verify` có thể chạy lại nhóm nhanh; chấp nhận khi đơn giản hóa đáng giá, hoặc tạo Maven profile/module riêng khi chi phí thực sự lớn.
+**Difference from Gradle above:** `mvn verify` typically runs fast tests and then integration tests, not "infrastructure only". If split into two CI jobs both starting from source, the `verify` job may re-run the fast group; acceptable when simplicity wins, or create a separate Maven profile/module when cost is genuinely high.
 
-**Cảnh báo:** chỉ thêm Failsafe plugin **không đủ** nếu test không khớp include patterns, không có JUnit Platform engine hoặc bị `-DskipITs`/`-DskipTests`. Với reactor nhiều modules, file reports nằm trong thư mục module chứa test, không nhất thiết ở root. Phải xác nhận cả `target/surefire-reports` và `target/failsafe-reports` có testcase đúng.
+**Warning:** adding the Failsafe plugin alone **is insufficient** if tests don't match inclusion patterns, lack the JUnit Platform engine, or get suppressed by `-DskipITs`/`-DskipTests`. In a multi-module reactor, reports reside inside the test-owning module directory, not necessarily at root. Verify both `target/surefire-reports` and `target/failsafe-reports` contain the expected testcases.
 
-### Quy tắc bắt buộc: một tầng được chọn phải thực sự có test
+### Mandatory Rule: A Selected Tier Must Actually Have Tests
 
-Một command có exit code 0 nhưng **0 JUnit testcases** không phải bằng chứng quality gate đạt. Tại CI, sau khi chạy mỗi tầng, phải:
+A command exiting 0 with **0 JUnit testcases** is not proof of a passing quality gate. In CI, after running each tier, you must:
 
-1. Kiểm tra report JUnit XML của **đúng test task** tồn tại.
-2. Tính số test thực thi, loại trừ skipped nếu chính sách yêu cầu.
-3. Fail job khi nhóm bắt buộc bị rỗng, bị bỏ qua hoặc report bị thiếu.
-4. Lưu report thành artifact và hiển thị số lượng test theo tầng.
+1. Verify the JUnit XML report for **the exact test task** exists.
+2. Count executed tests, subtracting skipped tests if required by policy.
+3. Fail the job if a mandatory group is empty, skipped, or missing its report.
+4. Archive reports as artifacts and display test counts per tier.
 
-Không dùng `-x test`, `-DskipTests`, `-DskipITs` hoặc `|| true` trong required gate. Khi project chưa có bài test hạ tầng nào, hãy **nói rõ độ phủ đang thiếu** và không quảng bá một job rỗng thành kiểm chứng tích hợp thành công.
+Never use `-x test`, `-DskipTests`, `-DskipITs`, or `|| true` in a required gate. When a project has no infrastructure tests yet, **state the coverage gap explicitly** rather than promoting an empty job as verified integration.
 
-## 9. CI hai tầng: phản hồi nhanh, fail-closed và có bằng chứng
+## 9. Two-Tier CI: Fast Feedback, Fail-Closed, and Evidence-Backed
 
-Một pipeline có thể **chạy tầng nhanh trước** để tiết kiệm hạ tầng khi PR đã sai kiến trúc hoặc logic, sau đó mới chạy tầng C/D. Nếu muốn giảm wall-clock latency khi hạ tầng ổn định, hai nhóm cũng có thể chạy song song; chính sách chất lượng không thay đổi miễn **tất cả checks được yêu cầu đều phải đạt**.
+A pipeline can **run the fast tier first** to save infrastructure when a PR already fails architecture or logic, and then run Tiers C/D. To reduce wall-clock latency when infrastructure is stable, both tiers can also run in parallel; quality policy remains unchanged as long as **all required checks must pass**.
 
-### 9.1. Workflow Gradle minh họa
+### 9.1. Illustrative Gradle Workflow
 
-Ví dụ sau dùng hai jobs `fast` và `infrastructure`, thêm một job tổng hợp `module-tier-gate`. Giả định project đã khai báo Gradle test tasks ở mục 8 và hạ tầng CI có Docker chạy Testcontainers:
+The following example uses two jobs `fast` and `infrastructure`, plus an aggregator job `module-tier-gate`. Assumes the project declared the Gradle test tasks from section 8 and CI runners support Docker for Testcontainers:
 
 ```yaml
 # .github/workflows/modulith-test-tiers.yml
@@ -1018,129 +1018,129 @@ jobs:
           test "$INFRA_RESULT" = "success"
 ```
 
-**Giải thích kiểm chứng được:**
+**Verifiable explanation:**
 
-1. `fast` chạy **không cần Docker** theo thiết kế, gồm kiến trúc và module test cô lập.
-2. `infrastructure` chỉ chạy khi `fast` đạt; điều đó **tiết kiệm tài nguyên** nhưng kéo dài tổng thời gian so với chạy song song. Team có thể bỏ `needs: fast` khi muốn tối ưu latency.
-3. Mỗi job yêu cầu report XML từ **đúng task**, tổng số tests không bị skip phải lớn hơn 0. Một job không có test sẽ **thất bại**, không được tính là PASS.
-4. `if: always()` ở job tổng hợp giúp job vẫn được đánh giá nếu tầng trước fail hoặc bị skip. Biến `needs.*.result` phải bằng `success` cho **cả hai**.
-5. `pull_request` không lọc paths; `merge_group` dành cho GitHub merge queue. Nếu repo dùng branch ruleset, thêm **`module-tier-gate`** làm required status check.
-6. Các action được pin major version cho ví dụ dễ đọc. Với môi trường có yêu cầu supply-chain cao, thay bằng **full commit SHA đã review**.
+1. `fast` runs **without Docker** by design, covering architecture and isolated module tests.
+2. `infrastructure` runs only after `fast` passes; this **saves resources** at the cost of longer total wall-clock time compared to parallel execution. Teams can remove `needs: fast` to optimize latency.
+3. Each job requires XML reports from **the exact task**, with total non-skipped tests > 0. A job with zero tests **fails**, never counting as PASS.
+4. `if: always()` on the aggregator ensures it still evaluates if an upstream tier fails or skips. Both `needs.*.result` variables must equal `success`.
+5. `pull_request` has no path filters; `merge_group` supports GitHub merge queues. When protecting branches via ruleset, add **`module-tier-gate`** as a required status check.
+6. Actions use major version pins for readability. In strict supply-chain environments, replace with **reviewed full commit SHAs**.
 
-### Hai giới hạn cần giải thích trước khi copy
+### Two Limitations to Address Before Copying
 
-- Đây là ví dụ **Gradle một ứng dụng**. Trong multi-project build, report có thể nằm dưới `shop-app/build/test-results/...` và task phải là `:shop-app:test`/`:shop-app:infrastructureTest`. Không coi một report của subproject khác là bằng chứng.
-- Guard `tests - skipped > 0` bảo đảm **có ít nhất một test thực thi**, chưa chứng minh **tất cả bài quan trọng** có mặt. Team nên bổ sung test inventory/minimum test count hoặc tên critical classes trong report, ví dụ `ArchitectureVerificationTest` và `InventoryDatabaseIT`.
+- This is a **single-application Gradle** example. In multi-project builds, reports may live under `shop-app/build/test-results/...` and tasks must be `:shop-app:test`/`:shop-app:infrastructureTest`. Never treat another subproject's report as proof.
+- The `tests - skipped > 0` guard guarantees **at least one test executed**, not that **all critical tests** were included. Teams should add a test inventory/minimum test count or check critical class names in reports, e.g., `ArchitectureVerificationTest` and `InventoryDatabaseIT`.
 
-**Với Maven:** job nhanh chạy `./mvnw test`, job hạ tầng có thể chạy `./mvnw verify` sau khi đã bind Failsafe. Kiểm tra report ở `target/surefire-reports` và `target/failsafe-reports`, không dùng nhầm thư mục Gradle.
+**With Maven:** the fast job runs `./mvnw test`, and the infrastructure job can run `./mvnw verify` once Failsafe is bound. Inspect reports in `target/surefire-reports` and `target/failsafe-reports`, not Gradle directories.
 
-### 9.2. Required status không tự có chỉ nhờ workflow
+### 9.2. Required Status Does Not Appear Automatically from the Workflow
 
-Khi bảo vệ nhánh `main`, người quản trị cần vào **GitHub repository Rulesets / Branch protection**, bật **Require status checks to pass before merging**, chọn đúng tên `module-tier-gate` và kiểm tra trên một PR thử có lỗi. Job `fast`/`infrastructure` có thể được yêu cầu riêng nếu chính sách tổ chức muốn, nhưng **không dựa vào một optional job có `if` để chặn merge** vì “skipped” đôi khi được tính là một check thành công.
+When protecting `main`, an admin must go to **GitHub repository Rulesets / Branch protection**, enable **Require status checks to pass before merging**, select the exact name `module-tier-gate`, and verify against a failing test PR. Individual `fast`/`infrastructure` jobs can also be required if organizational policy desires, but **never rely on an optional job with `if` to block merges** because "skipped" can sometimes count as a successful check.
 
-Để nghiệm thu gate: làm đỏ một test `OrdersFastModuleTest`, xác nhận `fast` đỏ và `module-tier-gate` đỏ; revert rồi làm đỏ `InventoryDatabaseIT`, xác nhận `infrastructure` và gate đỏ. Nếu một job đỏ nhưng PR vẫn merge bình thường, vấn đề nằm ở **branch ruleset/required check**, không phải annotation JUnit.
+To accept the gate: break one test in `OrdersFastModuleTest` and confirm `fast` turns red and `module-tier-gate` turns red; revert and break `InventoryDatabaseIT`, confirming `infrastructure` and the gate turn red. If a job turns red yet the PR remains mergeable, the issue lies in the **branch ruleset/required check**, not JUnit annotations.
 
-### 9.3. Chi phí, flakiness và tài nguyên phải được đo
+### 9.3. Cost, Flakiness, and Resources Must Be Measured
 
-| Dấu hiệu | Cần phân tích | Không nên làm |
+| Symptom | What to Analyze | What Not to Do |
 | --- | --- | --- |
-| Fast test khởi động Docker | Bean/auto-configuration ngoài scope, thiếu `infra` tag | Tăng timeout của job fast rồi gọi nó là nhanh |
-| Test DB chỉ fail khi chạy suite | Testcontainers lifecycle, context cache, shared schema | Bật rerun vô hạn và bỏ qua lỗi |
-| Listener test fail ngẫu nhiên | Transaction sau commit, async completion, cleanup quá sớm | `Thread.sleep(...)` với thời gian tùy ý |
-| HTTP test thỉnh thoảng fail do cổng | Hard-coded port, server shutdown trước context | Gắn cố định một host port trong CI |
-| Job xanh với 0 tests | Tag/filter/source set không chọn được test | Bỏ guard JUnit report |
-| Hạ tầng quá chậm | Thời gian migration/container, số contexts, test trùng lặp | Loại bỏ toàn bộ test hạ tầng khỏi required gate |
+| Fast test starts Docker | Out-of-scope bean/auto-configuration, missing `infra` tag | Increase fast job timeout and still call it fast |
+| DB test only fails in full suite | Testcontainers lifecycle, context cache, shared schema | Enable infinite reruns and ignore the failure |
+| Listener test fails intermittently | Post-commit transactions, async completion, premature cleanup | Use `Thread.sleep(...)` with arbitrary delays |
+| HTTP test occasionally fails on port | Hard-coded port, server shut down before context | Pin a fixed host port in CI |
+| Green job with 0 tests | Tag/filter/source set failed to select any tests | Remove the JUnit report guard |
+| Infrastructure too slow | Migration/container time, context count, duplicate tests | Drop all infrastructure tests from required gates |
 
-Nên theo dõi số JUnit test đã chạy ở mỗi tầng, median/p95 duration, số lần bootstrap Spring context/container, tỷ lệ timeout/flaky và nguyên nhân thất bại. Nếu muốn dùng retry CI để xác định flaky, **bản ghi lần thất bại đầu tiên vẫn phải được lưu và điều tra**, không xóa khỏi thống kê chất lượng.
+Track executed JUnit tests per tier, median/p95 duration, Spring context/container startup counts, timeout/flaky rates, and failure causes. If CI retries are used to detect flakiness, **first-attempt failure records must still be preserved and investigated**, never erased from quality metrics.
 
-**Cleanup có chủ đích:** static JUnit `@Container` thường dừng khi test class kết thúc, còn Spring context có thể được cache. Nếu context giữ `DataSource` trỏ endpoint container đã dừng, suite có thể fail khi reuse. Dùng container bean do Spring sở hữu như ví dụ tầng C/D hoặc thiết kế context/container lifetime đồng bộ. `Scenario` có transaction riêng, nên bản ghi sự kiện đã commit cần cleanup riêng; không mặc định rollback theo test.
+**Intentional cleanup:** JUnit `@Container` static fields typically stop when the test class finishes, while the Spring context may stay cached. If a cached context holds a `DataSource` pointing at a stopped container endpoint, subsequent reuse in the suite fails. Use Spring-managed container beans as in Tiers C/D or align context/container lifetimes. `Scenario` opens its own transaction, so committed event records need explicit cleanup; never assume test-level rollback covers them.
 
-## 10. Bài thực hành: chứng minh từng tầng bắt đúng loại hồi quy
+## 10. Hands-on Exercise: Proving Each Tier Catches the Right Regression
 
-Mục đích của bài thực hành không chỉ là “chạy các lệnh cho xanh”, mà là **thử làm sai một thứ có chủ đích và quan sát test ở tầng tương ứng đỏ**. Chỉ thực hiện trên nhánh học tập; revert toàn bộ vi phạm trước khi đưa PR thật đi review.
+The purpose of this exercise is not just "getting commands to pass green", but **intentionally breaking something and watching the test in the corresponding tier turn red**. Perform only on a learning branch; revert all violations before submitting a real PR for review.
 
-### Ma trận kiểm chứng red–green
+### Red–Green Verification Matrix
 
-| Thay đổi có chủ đích | Test phải phát hiện | Test không thể thay thế nó |
+| Intentional Change | Test That Must Catch It | Test That Cannot Replace It |
 | --- | --- | --- |
-| `orders` tham chiếu `inventory.internal` qua một public class | `ArchitectureVerificationTest` (`verify()`) | Test HTTP/SQL thuần |
-| Cho phép `quantity=0` trong validation | `OrderInputPolicyTest` | Chỉ kiểm tra context startup |
-| Phát `OrderPlaced` cả khi tồn kho bị từ chối | `OrdersFastModuleTest` | `InventoryDatabaseIT` chỉ kiểm tra SQL |
-| Đổi `inventory_stock.available_quantity` thành tên cột sai trong query | `InventoryDatabaseIT` | `OrdersFastModuleTest` vì đã mock inventory |
-| Bỏ `@ApplicationModuleListener` khỏi consumer | `NotificationsEventIT` chờ trạng thái sẽ timeout/fail | `PublishedEvents` ở producer |
-| Đổi path `/hooks/orders` thành `/hooks/order` | `WebhookHttpIT` assert `RecordedRequest.getPath()` | Mockito `verify(webhookClient).send(...)` |
-| Bỏ `@Tag("infra")` khỏi một integration test | CI test inventory/tag audit phải phát hiện **phân tầng sai** | Chỉ đếm tổng test của một job |
-| Làm job `infrastructure` bị skip | `module-tier-gate` phải FAIL | Một required check trực tiếp trên optional job bị skipped |
+| `orders` references `inventory.internal` via a public class | `ArchitectureVerificationTest` (`verify()`) | Pure HTTP/SQL tests |
+| Allow `quantity=0` in validation | `OrderInputPolicyTest` | Context startup check only |
+| Publish `OrderPlaced` even when stock is rejected | `OrdersFastModuleTest` | `InventoryDatabaseIT` (SQL only) |
+| Change `inventory_stock.available_quantity` to a wrong column name in query | `InventoryDatabaseIT` | `OrdersFastModuleTest` (inventory is mocked) |
+| Remove `@ApplicationModuleListener` from consumer | `NotificationsEventIT` awaiting state will timeout/fail | `PublishedEvents` on producer |
+| Change path `/hooks/orders` to `/hooks/order` | `WebhookHttpIT` asserting `RecordedRequest.getPath()` | Mockito `verify(webhookClient).send(...)` |
+| Remove `@Tag("infra")` from an integration test | CI test inventory/tag audit must catch **tiering mistake** | Counting total tests in one job only |
+| Force the `infrastructure` job to be skipped | `module-tier-gate` must FAIL | Required check directly on a skipped optional job |
 
-### Thực hành Java/JUnit có thể làm ngay
+### Immediate Java/JUnit Exercises
 
-**A — Kiểm tra ranh giới giữa tầng nhanh và DB.** Sửa `JdbcStockAvailability` từ:
+**A — Testing the boundary between fast and DB tiers.** Edit `JdbcStockAvailability` from:
 
 ```java
 "SELECT available_quantity FROM inventory_stock WHERE sku = ?"
 ```
 
-thành:
+to:
 
 ```java
-// Minh họa SQL sai: cột không tồn tại trên migration V1.
+// Broken SQL illustration: column does not exist in migration V1.
 "SELECT quantity_available FROM inventory_stock WHERE sku = ?"
 ```
 
-Chạy `./gradlew test`: nếu logic nhanh không đụng repository thật, nó có thể **PASS**. Chạy `./gradlew infrastructureTest`: `InventoryDatabaseIT` phải **FAIL** do PostgreSQL báo cột không tồn tại. Điều này chứng minh **không thể dùng Mockito thay database validation**.
+Run `./gradlew test`: since fast logic doesn't hit the real repository, it may **PASS**. Run `./gradlew infrastructureTest`: `InventoryDatabaseIT` must **FAIL** as PostgreSQL reports the missing column. This proves **Mockito cannot replace database validation**.
 
-**B — Kiểm tra ranh giới giữa publication và consumer.** Trong `OrderPlacedListener`, tạm bỏ thao tác `jdbc.update(...)`. Test `OrdersFastModuleTest` vẫn có thể thấy `OrderPlaced` và PASS. Nhưng `NotificationsEventIT` phải **FAIL do không thấy bản ghi** trước timeout. Đây là bằng chứng `PublishedEvents` và `Scenario` bảo vệ **hai hành vi khác nhau**.
+**B — Testing the boundary between publication and consumer.** In `OrderPlacedListener`, temporarily remove the `jdbc.update(...)` call. `OrdersFastModuleTest` may still observe `OrderPlaced` and PASS. Yet `NotificationsEventIT` must **FAIL due to missing the record** before timeout. This proves `PublishedEvents` and `Scenario` protect **two distinct behaviors**.
 
-**C — Kiểm tra HTTP adapter.** Đổi `WebhookHttpClient` từ `.uri("/hooks/orders")` sang `.uri("/hooks/order")`, giữ response 202. Nếu test chỉ assert “không throw”, nó có thể PASS. Test có `RecordedRequest` kiểm tra path phải **FAIL**. Mục tiêu là làm assertion phản ánh **contract**, không chỉ một HTTP status giả.
+**C — Testing the HTTP adapter.** Change `WebhookHttpClient` from `.uri("/hooks/orders")` to `.uri("/hooks/order")`, keeping the 202 response. If a test only asserts "does not throw", it could PASS. The test using `RecordedRequest` to verify the path must **FAIL**. The goal is assertions reflecting the **contract**, not merely a dummy HTTP status.
 
-**D — Kiểm tra chất lượng workflow.** Thử bỏ tag `infra` của `InventoryDatabaseIT`. Với cấu hình Gradle ở mục 8, test DB có nguy cơ rơi vào task `test` và chạy Docker trong tầng nhanh; `infrastructureTest` có thể vẫn còn tests khác, nên guard “nhóm hạ tầng không rỗng” **chưa đủ** để phát hiện. Bổ sung một test inventory/audit trong CI: những class được phê duyệt thuộc tầng hạ tầng phải có tag hoặc nằm trong source set riêng. Chạy lại và xác nhận policy phát hiện lỗi phân tầng.
+**D — Testing workflow quality.** Try removing the `infra` tag from `InventoryDatabaseIT`. With the Gradle config in section 8, the DB test risks falling into the `test` task and running Docker inside the fast tier; `infrastructureTest` might still have other tests, so an "empty infrastructure group" guard **is not enough** to catch it. Add a test inventory/audit step in CI: approved infrastructure-tier classes must carry the tag or live in a separate source set. Re-run and confirm policy catches the tiering mistake.
 
-### 10 câu hỏi tự đánh giá
+### 10 Self-Assessment Questions
 
-1. Vì sao `@ApplicationModuleTest` `STANDALONE` không tự động đồng nghĩa “test nhanh”?
-2. Kiểm thử `OrderInputPolicy` bằng JUnit thuần có phát hiện thiếu bean `StockAvailability` ở Spring context không?
-3. `PublishedEvents` có đủ chứng minh `@ApplicationModuleListener` đã commit side effect không?
-4. Nếu repository bị `@MockitoBean` thay, test `infra-db` có còn chứng minh SQL không?
-5. Tại sao `InventoryDatabaseIT` cố ý không đặt `@Transactional` lên test method khi kiểm tra rollback của `TransactionTemplate`?
-6. Tại sao `Scenario` có `andCleanup(...)` trong bài test event?
-7. `MockWebServer` có gửi HTTP qua socket không? Nó có tự chứng minh Spring bean wiring production không?
-8. Với Gradle ở mục 8, `./gradlew check` có mặc định chạy `infrastructureTest` không?
-9. Nếu `module-tier-gate` thấy `infra=skipped`, nên cho phép merge không?
-10. Một JUnit report có 10 tests nhưng cả 10 bị skipped có được xem là gate đã kiểm chứng chưa?
+1. Why doesn't `@ApplicationModuleTest` `STANDALONE` automatically mean "fast test"?
+2. Does pure JUnit testing of `OrderInputPolicy` catch a missing `StockAvailability` bean in the Spring context?
+3. Is `PublishedEvents` enough to prove `@ApplicationModuleListener` committed its side effect?
+4. If the repository is replaced by `@MockitoBean`, does an `infra-db` test still prove SQL correctness?
+5. Why did `InventoryDatabaseIT` intentionally omit `@Transactional` on the test method when testing `TransactionTemplate` rollback?
+6. Why does `Scenario` have `andCleanup(...)` in the event test?
+7. Does `MockWebServer` send HTTP over a socket? Does it by itself prove production Spring bean wiring?
+8. With the Gradle setup in section 8, does `./gradlew check` run `infrastructureTest` by default?
+9. If `module-tier-gate` sees `infra=skipped`, should merging be allowed?
+10. Can a JUnit report with 10 tests where all 10 were skipped be considered a verified gate?
 
-### Đáp án có giải thích
+### Answers with Explanations
 
-1. Vì mode giới hạn **module được nạp**, không giới hạn auto-configuration, DB hay broker mà các bean test đòi.
-2. **Không.** Nó chỉ kiểm chứng logic thuần; tầng B kiểm tra Spring wiring và use case thật.
-3. **Không.** Đó là producer publication; tầng D phải chờ side effect của consumer và commit đúng.
-4. **Không.** Mock không thực thi JDBC, migration, unique key hoặc rollback của database thật.
-5. Để phép kiểm bên ngoài `TransactionTemplate` quan sát **transaction thực sự kết thúc**, không bị test-managed transaction bao ngoài làm sai kết luận.
-6. `Scenario` mở transaction cho stimulus; dữ liệu commit không tự rollback cùng transaction của test bên ngoài.
-7. **Có** với mock HTTP server chạy loopback; **không** tự chứng minh adapter đã được Spring inject, vì ví dụ tạo client trực tiếp.
-8. **Không.** Chỉ đăng ký custom task chưa nối nó vào Gradle `check`; CI phải gọi đúng task hoặc gắn dependency tường minh.
-9. **Không.** Nhóm được policy yêu cầu nhưng skip/fail/cancel đều phải làm required gate không đạt.
-10. **Không.** Phải có testcases thực thi không bị skipped và đúng các critical test classes được mong đợi.
+1. Because mode limits **loaded modules**, not auto-configuration, DBs, or brokers required by test beans.
+2. **No.** It only tests pure logic; Tier B verifies Spring wiring and the real use case.
+3. **No.** That is producer publication; Tier D must wait for consumer side effects and proper commits.
+4. **No.** Mocks never execute JDBC, migrations, unique keys, or real database rollbacks.
+5. So assertions outside `TransactionTemplate` observe **a truly completed transaction**, rather than being misled by an outer test-managed transaction.
+6. `Scenario` opens a transaction for the stimulus; committed records do not automatically roll back with an outer test transaction.
+7. **Yes** for the loopback mock HTTP server; **no** for Spring injection wiring, since the example constructs the client directly.
+8. **No.** Registering a custom task alone does not wire it into Gradle `check`; CI must call the exact task or add an explicit dependency.
+9. **No.** Policy-required groups that skip/fail/cancel must all cause the required gate to fail.
+10. **No.** Non-skipped executed testcases and expected critical test classes must be present.
 
-### Checklist trước khi đưa các tầng vào required CI
+### Pre-Enforcement Checklist for Required CI Tiers
 
-- [ ] Tầng A có `ApplicationModules.verify()` và ít nhất những unit assertions trọng yếu, không cần Docker.
-- [ ] Tầng B giữ service và publisher thật; chỉ mock dependency bên ngoài module.
-- [ ] Tầng C giữ repository, `DataSource`, migration và transaction manager thật.
-- [ ] Tầng D chờ listener/side effect hoặc kiểm tra HTTP/broker transport thật theo contract.
-- [ ] Có phép thử red–green cho **mỗi tầng** để xác minh assertion bắt được hồi quy.
-- [ ] Tag `infra` hoặc quy ước `*IT` được áp dụng nhất quán; không để test Docker lọt vào task nhanh.
-- [ ] Gradle `test` và `infrastructureTest` hoặc Maven Surefire/Failsafe thực sự chạy các test được giao.
-- [ ] CI kiểm tra JUnit report có testcase đã thực thi; không chấp nhận tập rỗng.
-- [ ] Report/diagnostic cho biết lỗi của tầng nào, không chỉ “build failed”.
-- [ ] Testcontainers, HTTP mock server, DB fixtures và listener được cleanup đúng vòng đời.
-- [ ] Không dùng endpoint, dữ liệu hoặc credentials production để thực hiện integration tests.
-- [ ] Required branch check chạy cho PR và merge queue phù hợp, không cho skipped job mở đường merge.
-- [ ] Các luồng xuyên nhiều module có rủi ro cao vẫn có tầng E/full regression theo chính sách.
-- [ ] Định kỳ đo median/p95 duration, flakiness và lỗi chỉ xuất hiện ở full suite.
+- [ ] Tier A contains `ApplicationModules.verify()` and at least critical unit assertions, without Docker.
+- [ ] Tier B keeps the real service and publisher; mocks only cross-module dependencies.
+- [ ] Tier C keeps real repositories, `DataSource`, migrations, and transaction manager.
+- [ ] Tier D awaits listeners/side effects or tests real HTTP/broker transport per contract.
+- [ ] Red–green testing has been performed for **every tier** to verify assertions catch regressions.
+- [ ] The `infra` tag or `*IT` convention is applied consistently; no Docker tests leak into the fast task.
+- [ ] Gradle `test` and `infrastructureTest` or Maven Surefire/Failsafe actually run their assigned tests.
+- [ ] CI inspects JUnit reports for executed testcases; empty sets are rejected.
+- [ ] Reports/diagnostics identify which tier failed, not merely "build failed".
+- [ ] Testcontainers, HTTP mock servers, DB fixtures, and listeners have clean lifecycle teardown.
+- [ ] No production endpoints, data, or credentials are used for integration tests.
+- [ ] Required branch checks run for PRs and merge queues appropriately, never letting skipped jobs unlock merges.
+- [ ] High-risk multi-module journeys still have Tier E/full regression per policy.
+- [ ] Median/p95 durations, flakiness, and bugs caught only in the full suite are measured periodically.
 
-**Ghi nhớ:** phân tầng test nhanh và test hạ tầng không phải chia tên file thành “unit” và “integration”, mà là phân chia **loại bằng chứng thực tế**. Tầng nhanh trả lời sớm câu hỏi “kiến trúc, logic và wiring một module còn đúng không?”. Tầng hạ tầng trả lời “SQL/transaction, listener sau commit, HTTP/broker có hoạt động với dependency thật không?”. Khi từng tầng có assertion đúng, trách nhiệm rõ, lifecycle hợp lệ và required CI gate không thể bỏ qua, ta vừa có feedback nhanh vừa ngăn các hồi quy quan trọng.
+**Remember:** tiering fast tests and infrastructure tests is not dividing filenames into "unit" and "integration", but separating **types of real evidence**. The fast tier answers early: "are module architecture, logic, and wiring still valid?". The infrastructure tier answers: "do SQL/transactions, post-commit listeners, and HTTP/brokers work with real dependencies?". When each tier has sound assertions, clear responsibilities, valid lifecycles, and unbypassable required CI gates, you achieve both fast feedback and strong protection against critical regressions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Verification of Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
@@ -1150,6 +1150,6 @@ Chạy `./gradlew test`: nếu logic nhanh không đụng repository thật, nó
 - [JUnit — User Guide: Tags and Filtering](https://docs.junit.org/current/user-guide/#writing-tests-tagging-and-filtering)
 - [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html)
 - [Maven Surefire — JUnit Platform](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit-platform.html)
-- [Maven Failsafe — Integration Tests](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html)
+- [Maven Failsafe — Integration Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html)
 - [GitHub Actions — Workflow Syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
 - [GitHub — Required Status Checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)

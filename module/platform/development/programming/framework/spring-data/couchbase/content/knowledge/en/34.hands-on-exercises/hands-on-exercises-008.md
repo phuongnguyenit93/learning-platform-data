@@ -1,74 +1,74 @@
-# Lưu phiên đăng nhập có TTL và kiểm tra làm mới thời hạn trong Spring Data Couchbase
+# Storing Login Sessions with TTL and Verifying Expiration Renewal in Spring Data Couchbase
 
-> **Chương:** Bài thực hành  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập Couchbase bằng Spring Data với document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++; thực hành bucket/scope/collection, TTL, CAS, durability và lựa chọn API reactive theo nhu cầu hiệu năng và tính đúng đắn.
+> **Chapter:** Hands-on Exercises  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the Couchbase access layer with Spring Data using document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries; practicing buckets/scopes/collections, TTL, CAS, durability, and choosing reactive APIs to balance performance and correctness.
 
-## 1. Bối cảnh: một phiên đăng nhập nên sống được bao lâu?
+## 1. Context: How Long Should a Login Session Live?
 
-Sau khi xác thực thành công, ứng dụng cần một **session có thời hạn**, để mỗi request không phải kiểm tra lại mật khẩu. Một mô hình thông dụng lưu session ở Couchbase và cho hết hạn khi không còn hoạt động trong một khoảng thời gian.
+After successful authentication, an application needs a **time-bounded session** so it does not re-verify the password on every request. A common pattern stores the session in Couchbase and lets it expire after a period of inactivity.
 
-Giả sử lab dùng:
+Suppose the lab uses:
 
 ~~~text
-Idle timeout (trượt): 6 giây
-Absolute session lifetime: 20 giây
-Cookie/token: giá trị ngẫu nhiên có entropy cao
-Couchbase key: session::<SHA-256 của token>
+Idle timeout (sliding): 6 seconds
+Absolute session lifetime: 20 seconds
+Cookie/token: high-entropy random value
+Couchbase key: session::<SHA-256 of token>
 Keyspace: security_lab.auth.sessions
 ~~~
 
-Đây là **thời gian rất ngắn để kiểm thử**, không phải khuyến nghị TTL cho ứng dụng thật. Giả sử một session được tạo lúc `12:00:00`:
+These are **very short durations for testing**, not recommended TTLs for real applications. Suppose a session is created at `12:00:00`:
 
-| Thời điểm | Hành động | Kết quả mong đợi theo sliding TTL 6 giây |
+| Timestamp | Action | Expected Result Under 6-Second Sliding TTL |
 |---|---|---|
-| 12:00:00 | Đăng nhập, tạo document | Hạn idle khoảng 12:00:06 |
-| 12:00:03 | Request hợp lệ và làm mới TTL | Hạn idle chuyển gần 12:00:09 |
-| 12:00:07 | Đọc expiry metadata bằng SDK `get` không touch (để kiểm tra trong lab) | Còn sống nhờ lần làm mới trước, nhưng lần kiểm tra không gia hạn |
-| 12:00:10 | Không hoạt động từ 12:00:03 | Đã vượt hạn idle 12:00:09, từ chối |
-| 12:00:20 | Dù liên tục hoạt động | Hết hạn tuyệt đối, không được làm mới thêm |
+| 12:00:00 | Login, create document | Idle expiry around 12:00:06 |
+| 12:00:03 | Valid request and TTL renewal | Idle expiry shifts near 12:00:09 |
+| 12:00:07 | Read expiry metadata via SDK `get` without touching (for lab inspection) | Still alive thanks to prior renewal, and this inspection does not extend it |
+| 12:00:10 | Inactive since 12:00:03 | Past the 12:00:09 idle deadline, rejected |
+| 12:00:20 | Even with continuous activity | Reached absolute lifetime, no further renewals allowed |
 
-Hai loại hạn không được trộn:
+Two kinds of limits must not be conflated:
 
-- **Sliding/idle expiration:** hạn tương đối tính lại sau một lần hoạt động hợp lệ.
-- **Absolute expiration:** giới hạn cố định từ lúc tạo, dù người dùng liên tục hoạt động.
+- **Sliding/idle expiration:** a relative deadline recalculated after valid activity.
+- **Absolute expiration:** a fixed cap from creation time regardless of continuous user activity.
 
-Bài hướng dẫn hai chế độ: cơ chế `@Document(touchOnRead = true)` giúp hiểu TTL trượt tự động; và cơ chế **kiểm tra phiên rồi `touch` theo hạn bị chặn bởi absolute deadline** để có điều kiện xác thực rõ ràng hơn.
+This guide covers two modes: `@Document(touchOnRead = true)` to understand automatic sliding TTL, and **validating the session first then calling `touch` capped by the absolute deadline** for clearer authorization checks.
 
-## 2. Mục tiêu và tiêu chí nghiệm thu
+## 2. Objectives and Acceptance Criteria
 
-Sau thực hành, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Cấu hình Couchbase bucket/scope/collection dành cho sessions.
-2. Giải thích TTL là metadata trên document, không phải cột `expiresAt` tự động của JSON.
-3. Mapping entity bằng `@Document(expiry, expiryUnit, touchOnRead)`, `@Id` và `@Version`.
-4. Lưu session bằng Spring Data `CouchbaseRepository.save` và đọc bằng `findById`.
-5. So sánh đọc **không làm mới** với `touchOnRead=true` trên Spring Data.
-6. Dùng Java SDK `getOptions().withExpiry(true)` và `GetResult.expiryTime()` để kiểm tra hạn thực tế.
-7. Dùng `Collection.touch(id, Duration/Instant)` hoặc `getAndTouch` để làm mới expiry tại server.
-8. Thiết kế kiểm tra quyền, idle timeout và **hard cap** trước khi làm mới.
-9. Phân biệt `replace` làm mất TTL, `preserveExpiry(true)` và touch-only mutation.
-10. Viết integration tests theo thời gian thực, với sai số đồng hồ/độ phân giải và thao tác bất đồng bộ.
-11. Xử lý session not found/expired/revoked, logout, timeout ambiguous, multi-node và TTL policy.
-12. Giải thích vì sao session TTL không thay thế authentication, CSRF defense, token rotation, backup/DR hoặc revocation policy.
+1. Configure a Couchbase bucket/scope/collection dedicated to sessions.
+2. Explain that TTL is document metadata, not an automatic JSON `expiresAt` column.
+3. Map an entity using `@Document(expiry, expiryUnit, touchOnRead)`, `@Id`, and `@Version`.
+4. Save sessions with Spring Data `CouchbaseRepository.save` and read via `findById`.
+5. Compare reads **without renewal** against `touchOnRead=true` in Spring Data.
+6. Use Java SDK `getOptions().withExpiry(true)` and `GetResult.expiryTime()` to inspect actual expiration metadata.
+7. Use `Collection.touch(id, Duration/Instant)` or `getAndTouch` to refresh expiry on the server.
+8. Design authorization, idle timeout, and **hard cap** checks before renewal.
+9. Distinguish `replace` dropping TTL, `preserveExpiry(true)`, and touch-only mutations.
+10. Write real-time integration tests accounting for clock skew/resolution and asynchronous behavior.
+11. Handle session not-found/expired/revoked, logout, ambiguous timeouts, multi-node setups, and TTL policies.
+12. Explain why session TTL does not replace authentication, CSRF defense, token rotation, backup/DR, or revocation policies.
 
-### 2.1. Hợp đồng lab
+### 2.1. Lab Contract
 
-| Trường hợp | Expected behavior |
+| Scenario | Expected Behavior |
 |---|---|
-| Tạo session ở môi trường lab | Lưu document và nhận opaque token một lần |
-| Đọc không làm mới | TTL tiếp tục đếm xuống |
-| Đọc hợp lệ và refresh | Expiry metadata chuyển tới gần `now + idleTimeout` nhưng không vượt hard deadline |
-| Truy cập sau idle TTL | Không thể xác thực bằng session đã hết hạn |
-| Truy cập sau absolute deadline | Từ chối dù document còn hoặc có request đồng thời |
-| Logout | Remove document, token cũ không còn hợp lệ |
-| Read/refresh timeout | Không mặc định hợp lệ hoặc mặc định logout; phân loại kết quả |
-| Truy vấn SQL++ không thấy session | Không dùng làm bằng chứng xác thực vì index có thể trễ |
+| Create session in lab environment | Persists document and returns an opaque token once |
+| Read without renewal | TTL continues counting down |
+| Valid read and refresh | Expiry metadata advances near `now + idleTimeout` without exceeding hard deadline |
+| Access after idle TTL | Cannot authenticate with an expired session |
+| Access after absolute deadline | Rejected even if document still exists or concurrent requests arrive |
+| Logout | Removes document; old token is no longer valid |
+| Read/refresh timeout | Neither assumes valid nor assumes logged out; classifies outcome |
+| SQL++ query misses session | Never used as auth proof because indexes can lag |
 
-**Giới hạn bảo mật:** endpoint khởi tạo session trong lab sẽ mô phỏng bước *đã xác thực*; không có controller nào được coi là hệ thống login production nếu chưa có authentication/authorization thật.
+**Security boundary:** the lab's session-issuing endpoint simulates an *already-authenticated* step; no controller here should be treated as a production login system without real authentication and authorization.
 
-## 3. Hiểu TTL của Couchbase trước khi viết code
+## 3. Understanding Couchbase TTL Before Writing Code
 
-Couchbase lưu **expiration metadata** gắn với mỗi KV document. Client có thể đặt thời hạn qua insert/upsert/replace options, hoặc cấu hình mặc định ở bucket/collection.
+Couchbase stores **expiration metadata** attached to each KV document. Clients can set expiration via insert/upsert/replace options or via bucket/collection defaults.
 
 ~~~mermaid
 flowchart LR
@@ -84,9 +84,9 @@ flowchart LR
     KV -.-> Index
 ~~~
 
-Khi document vượt thời hạn, các thao tác KV sẽ coi nó là expired/not found theo semantics của server. Việc dọn vật lý/tombstone trên disk hoặc việc GSI bắt kịp có thể không đồng bộ; **không** coi document chỉ hết hạn khi job dọn dẹp đã quét xong.
+Once a document passes its expiration time, KV operations treat it as expired/not found per server semantics. Physical cleanup/tombstone compaction on disk or GSI updates may lag asynchronously; **never** assume a document expires only when a background cleanup job runs.
 
-### 3.1. TTL không phải field `expiresAt` của JSON
+### 3.1. TTL Is Not a JSON `expiresAt` Field
 
 ~~~json
 {
@@ -97,41 +97,41 @@ Khi document vượt thời hạn, các thao tác KV sẽ coi nó là expired/no
 }
 ~~~
 
-Trong body ở trên, `absoluteExpiresAt` là **ràng buộc nghiệp vụ do ứng dụng tự lưu và kiểm tra**. Hạn idle TTL thực sự nằm ở metadata Couchbase, **không tự xuất hiện** trong JSON. Cập nhật `absoluteExpiresAt` trong body **không tự cập nhật** TTL metadata.
+In the body above, `absoluteExpiresAt` is a **business constraint stored and checked by the application**. The real idle TTL lives in Couchbase metadata and **does not automatically appear** in JSON. Updating `absoluteExpiresAt` in the body **does not update** TTL metadata automatically.
 
-### 3.2. TTL=0, TTL tương đối và hạn tuyệt đối
+### 3.2. TTL=0, Relative TTL, and Absolute Deadlines
 
-- Nếu không đặt expiration và không có cấu hình bucket/collection áp đặt TTL, document mặc định **không tự hết hạn**.
-- Với `Duration.ofSeconds(6)`, SDK đặt hạn tương đối kể từ mutation ở server.
-- Với `Instant`, SDK đặt một thời điểm hết hạn cụ thể theo thời gian UTC.
-- Với expiry `0`, không mặc định hiểu là "xóa ngay": ý nghĩa trong một số KV options là **không hết hạn**, nhưng bucket/collection `maxTTL` có thể vẫn áp default.
-- SDK hiện đại phân biệt `Duration`/`Instant` để tránh tự chuyển thủ công một Unix timestamp thành số giây TTL.
+- Without an explicit expiration or bucket/collection TTL setting, documents **do not expire automatically** by default.
+- With `Duration.ofSeconds(6)`, the SDK sets a relative expiry measured from the server-side mutation.
+- With `Instant`, the SDK sets a concrete expiration instant in UTC.
+- With expiry `0`, never assume it means "delete immediately": in some KV options it means **no expiration**, though bucket/collection `maxTTL` can still enforce a default.
+- Modern SDKs distinguish `Duration` and `Instant` so you do not manually convert Unix timestamps into seconds.
 
-Đối với lab dưới một phút, dùng `Duration` ngắn để nhìn rõ. Trong production, luôn kiểm tra SDK/server version và **đơn vị**; không đưa giá trị epoch milliseconds vào API đòi seconds.
+For sub-minute labs, use short `Duration` values for visibility. In production, always verify SDK/Server versions and **units**—never pass epoch milliseconds to an API expecting seconds.
 
-### 3.3. Bucket/collection `maxTTL` có thể ghi đè thời hạn mong muốn
+### 3.3. Bucket/Collection `maxTTL` Can Override Desired Expiry
 
-Một bucket hoặc collection có `maxTTL > 0` có thể vừa áp TTL mặc định, vừa **giới hạn trên** các expiry được đặt tường minh. Ví dụ collection có `maxTTL=4s`, trong khi Java code xin `6s`, server có thể đưa hạn về mức tối đa 4s.
+A bucket or collection with `maxTTL > 0` can both apply a default TTL and **cap** explicit expirations. For example, if a collection sets `maxTTL=4s` while Java code requests `6s`, the server caps expiration at 4s.
 
-| Layer | Ví dụ | Hiệu ứng cần kiểm tra |
+| Layer | Example | Effect to Check |
 |---|---|---|
-| Bucket `maxTTL` | 0 (không áp default) | Chưa giới hạn bởi bucket |
-| Collection `maxTTL` | 4 giây | Giới hạn explicit session TTL ở 4 giây |
-| Entity `@Document(expiry=6)` | 6 giây | Chỉ hiệu lực trong giới hạn maxTTL |
-| SDK `touch(Duration.ofSeconds(6))` | Tính lại 6 giây | Vẫn có thể bị collection/bucket cap |
-| Body `absoluteExpiresAt` | 20 giây | **Ứng dụng phải kiểm tra**, Couchbase không hiểu business field |
+| Bucket `maxTTL` | 0 (no default enforced) | Not capped by bucket |
+| Collection `maxTTL` | 4 seconds | Caps explicit session TTL at 4 seconds |
+| Entity `@Document(expiry=6)` | 6 seconds | Effective only within `maxTTL` bounds |
+| SDK `touch(Duration.ofSeconds(6))` | Resets to 6 seconds | Still subject to collection/bucket cap |
+| Body `absoluteExpiresAt` | 20 seconds | **Application must check**; Couchbase ignores business fields |
 
-Collection `maxTTL=0` thông thường thừa hưởng nonzero bucket maxTTL, không nên tự suy đây là override vô hạn. Khi muốn một collection dùng thời hạn khác, DBA phải kiểm tra semantics phiên bản Server đang chạy.
+Collection `maxTTL=0` typically inherits a nonzero bucket `maxTTL`—do not assume it means unlimited override. Whenever a collection needs a distinct expiration policy, a DBA should verify your Server version's inheritance semantics.
 
-### 3.4. TTL không tương đương durability
+### 3.4. TTL Is Not Equivalent to Durability
 
-Một mutation được xác nhận theo `MAJORITY` hay `PERSIST_TO_MAJORITY` liên quan replication/persistence; đó không phải idle timeout. Couchbase expiry processing có semantics riêng và không phải một ứng dụng của synchronous durable write cho từng lần xóa. Đừng dùng mức durability để thay một chính sách phiên.
+Confirming a mutation with `MAJORITY` or `PERSIST_TO_MAJORITY` governs replication and disk persistence, not idle timeouts. Couchbase expiration processing has its own semantics and is not an exercise in synchronous durable writes per deletion. Never confuse durability levels with session timeout policies.
 
-## 4. Fixed TTL, sliding TTL và absolute lifetime
+## 4. Fixed TTL, Sliding TTL, and Absolute Lifetime
 
 ~~~mermaid
 flowchart TD
-    Start["Đăng nhập hợp lệ"]
+    Start["Valid login"]
     Fixed["Fixed TTL:<br/>expireAt = issuedAt + TTL"]
     Sliding["Sliding TTL:<br/>expireAt = last approved activity + idle TTL"]
     Hard["Absolute limit:<br/>hardExpiresAt = issuedAt + max lifetime"]
@@ -141,17 +141,17 @@ flowchart TD
     Hard --> Effective
 ~~~
 
-| Chiến lược | Ưu điểm | Rủi ro/chú ý |
+| Strategy | Pros | Risks / Caveats |
 |---|---|---|
-| **Fixed** | Dễ hiểu, không bị kéo dài vô hạn | Người dùng đang thao tác vẫn có thể bị hết hạn |
-| **Sliding** | Trải nghiệm tốt khi hoạt động | Nếu refresh vô điều kiện, phiên có thể sống mãi |
-| **Sliding + absolute cap** | Cân bằng hoạt động và vòng đời tối đa | Cần lưu, kiểm tra hard deadline khi refresh |
-| **Refresh theo ngưỡng** | Giảm số KV writes | Đổi lấy idle expiry độ chính xác theo policy |
-| **Logout/revoke** | Kết thúc ngay theo yêu cầu | Cần xóa/đánh dấu session và bảo vệ race |
+| **Fixed** | Easy to reason about; never extends indefinitely | Active users can still be logged out mid-task |
+| **Sliding** | Smooth UX during active use | Unconditional refreshes let a session live forever |
+| **Sliding + absolute cap** | Balances activity UX with max lifetime | Must persist and enforce hard deadline on refresh |
+| **Threshold-based refresh** | Reduces KV write load | Trades idle-expiry precision per policy |
+| **Logout / revoke** | Ends session immediately on demand | Must delete/mark session and guard races |
 
-**Không phải mọi request HTTP đều là hoạt động hợp lệ.** Asset request, health probe, request chưa xác thực, polling nền và crawler không nên tự động làm sống một phiên nhạy cảm, trừ khi chính sách được thiết kế như vậy.
+**Not every HTTP request counts as valid user activity.** Static asset fetches, health probes, unauthenticated calls, background polling, and crawlers must not automatically keep a sensitive session alive unless explicitly designed to do so.
 
-## 5. Lab architecture và ranh giới trách nhiệm
+## 5. Lab Architecture and Responsibility Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -166,30 +166,30 @@ flowchart LR
     Service --> SDK --> Data
 ~~~
 
-Lab dùng hai đường API có mục đích:
+The lab intentionally uses two API paths:
 
-- **Spring Data Repository** lưu entity và lấy document theo ID mà **không** tự refresh.
-- **Java SDK KV** cập nhật expiry metadata bằng `touch(id, Instant)` và kiểm tra bằng `get(... withExpiry(true))`.
+- **Spring Data Repository** saves entities and reads documents by ID **without** auto-refreshing.
+- **Java SDK KV** updates expiry metadata via `touch(id, Instant)` and inspects it via `get(... withExpiry(true))`.
 
-Không lẫn hai đường bằng cách kỳ vọng annotation Spring Data áp dụng cho lời gọi SDK trực tiếp. Ngược lại, SDK `touch` không tự chạy logic xác thực đang nằm trong service.
+Do not mix expectations across the two paths by assuming Spring Data annotations apply to direct SDK calls. Conversely, SDK `touch` does not run service-layer validation automatically.
 
-### 5.1. Vì sao không dùng SQL++ cho lookup session?
+### 5.1. Why Not Use SQL++ for Session Lookup?
 
-Vì session được tra theo opaque token → deterministic KV ID, `findById`/SDK `get` trực tiếp định tuyến tới Data Service. SQL++ qua GSI có độ trễ cập nhật, cần index và không phù hợp làm nguồn quyết định một bearer token có hợp lệ ngay lúc này.
+Because sessions are looked up from an opaque token → deterministic KV ID, `findById`/SDK `get` routes directly to the Data Service. SQL++ over GSI incurs index update lag, requires an index, and is unsuitable as the authoritative check for whether a bearer token is valid right now.
 
-## 6. Chuẩn bị môi trường
+## 6. Environment Setup
 
-### 6.1. Yêu cầu
+### 6.1. Requirements
 
-- JDK tương thích Spring Boot, ví dụ Java 21.
-- Maven/Gradle do Spring Initializr tạo.
+- JDK compatible with Spring Boot, e.g., Java 21.
+- Maven/Gradle project generated via Spring Initializr.
 - Spring Boot + Spring Web + Spring Data Couchbase + Validation + Spring Boot Test.
-- Couchbase Server/Capella có bucket, scope, collection và KV permissions.
-- Một lab **cách ly production**, dùng user giả và token thử nghiệm.
-- Đồng hồ môi trường đủ đồng bộ cho test hard deadline.
-- HTTP client và khả năng xem metadata expiration qua Java SDK.
+- Couchbase Server/Capella with bucket, scope, collection, and KV permissions.
+- A **production-isolated lab** using synthetic users and test tokens.
+- Reasonably synchronized clocks for hard-deadline tests.
+- An HTTP client and Java SDK access to inspect expiration metadata.
 
-### 6.2. Tạo keyspace
+### 6.2. Creating the Keyspace
 
 ~~~text
 Bucket: security_lab
@@ -199,11 +199,11 @@ Collection: sessions
 Document ID: session::<64 hex characters SHA-256>
 ~~~
 
-Tạo keyspace bằng công cụ quản trị được phép. Chọn Couchbase bucket hoặc Ephemeral theo nhu cầu durability/persistence, nhưng **TTL được hỗ trợ ở các kiểu bucket thích hợp**; nếu cần persistence hãy dùng Couchbase bucket, không suy từ Ephemeral rằng session đã persist lên disk.
+Create the keyspace using an authorized admin tool. Choose a Couchbase bucket or Ephemeral bucket according to persistence/durability needs, noting that **TTL is supported on appropriate bucket types**; if persistence is required, use a Couchbase bucket—never assume Ephemeral persists sessions to disk.
 
-Với bài lab, nên tránh bucket/collection có `maxTTL` ngắn hơn 6 giây hoặc cấu hình default trái với thí nghiệm. Ghi lại maxTTL hiện tại và replica configuration trước khi chạy.
+For this lab, avoid buckets/collections with a `maxTTL` shorter than 6 seconds or defaults conflicting with the experiment. Record current `maxTTL` and replica settings before running.
 
-### 6.3. Phần dependency Maven
+### 6.3. Maven Dependencies Fragment
 
 ~~~xml
 <dependencies>
@@ -227,9 +227,9 @@ Với bài lab, nên tránh bucket/collection có `maxTTL` ngắn hơn 6 giây h
 </dependencies>
 ~~~
 
-Đây là **fragment** trong project đã được Spring Initializr tạo. Parent/BOM chọn phiên bản tương thích; tránh tự ghép nhiều major versions Spring Data/Couchbase SDK không đồng bộ.
+This is a **fragment** inside a Spring Initializr-generated project. Let the parent/BOM align compatible versions; avoid mixing mismatched Spring Data and Couchbase SDK major versions manually.
 
-### 6.4. Cấu trúc source đề xuất
+### 6.4. Suggested Source Layout
 
 ~~~text
 src/main/java/com/example/session/
@@ -245,9 +245,9 @@ src/test/java/com/example/session/
   SessionTtlIntegrationTest.java
 ~~~
 
-Package Java chung là `com.example.session`. Các classes/records được minh họa dưới đây theo đúng phân chia tệp; hãy thêm các imports như ví dụ khi tạo project.
+All Java code lives in package `com.example.session`. Classes/records shown below follow file-per-type layout; include the displayed imports when creating files in your project.
 
-## 7. Cấu hình Spring Boot và môi trường
+## 7. Spring Boot and Environment Configuration
 
 ~~~yaml
 spring:
@@ -259,24 +259,24 @@ spring:
     couchbase:
       bucket-name: security_lab
 
-# Endpoint thử nghiệm chỉ active khi profile ttl-lab được bật.
-# Không sử dụng profile này trong production.
+# Test endpoints are active only when the ttl-lab profile is enabled.
+# Never enable this profile in production.
 server:
   port: 8080
 ~~~
 
-Ví dụ environment lab:
+Example lab environment:
 
 ~~~text
 CB_CONNECTION_STRING=couchbase://127.0.0.1
 CB_USERNAME=session-lab-runtime
-CB_PASSWORD=<secret do môi trường cấp>
+CB_PASSWORD=<secret supplied by environment>
 SPRING_PROFILES_ACTIVE=ttl-lab
 ~~~
 
-Với Capella, dùng `couchbases://...`, TLS và certificate trust hợp lệ. Không commit credential vào Git hoặc tắt TLS để “sửa” lỗi cấu hình.
+With Capella, use `couchbases://...`, TLS, and valid certificate trust. Never commit credentials to Git or disable TLS to "fix" config errors.
 
-Application và UTC clock:
+Application and UTC clock:
 
 ~~~java
 package com.example.session;
@@ -299,11 +299,11 @@ public class SessionLabApplication {
 }
 ~~~
 
-`Clock` có thể thay bằng test fixture để kiểm tra business hard deadline; tuy nhiên **TTL thật vẫn tính theo server clock**, không theo fake Clock trong JUnit. Đừng cho rằng `Clock.fixed` có thể làm Couchbase tự expire nhanh hơn.
+`Clock` can be swapped with a test fixture to verify business hard-deadline logic; however, **real TTL runs on the server clock**, not a JUnit fake `Clock`. Never expect `Clock.fixed` to make Couchbase expire documents faster.
 
-## 8. Entity Spring Data: expiry cố định, chưa bật touch-on-read
+## 8. Spring Data Entity: Fixed Expiry, `touchOnRead` Disabled
 
-Ví dụ entity theo Spring Data Couchbase có metadata expiry:
+Example Spring Data Couchbase entity with expiry metadata:
 
 ~~~java
 package com.example.session;
@@ -381,22 +381,22 @@ public class SessionDocument {
 }
 ~~~
 
-### 8.1. Ý nghĩa annotation
+### 8.1. Annotation Meanings
 
-- `@Document(expiry=6, expiryUnit=SECONDS)`: Spring Data ghi document với thời hạn 6 giây theo mapping khi mutation đi qua API hỗ trợ.
-- `touchOnRead=false`: các direct reads qua Spring Data **không tự reset TTL**, thuận tiện để service kiểm tra phiên trước khi refresh.
-- `@Id`: document key KV.
-- `@Version`: CAS token trong metadata, giúp chống ghi đè update đồng thời; **không phải** TTL hoặc timestamp.
-- `@Scope`, `@Collection`: chọn đúng `auth.sessions`.
-- `absoluteExpiresAt`: ràng buộc do ứng dụng lưu trong JSON; server không tự hiểu đây là hard cap.
+- `@Document(expiry=6, expiryUnit=SECONDS)`: Spring Data persists the document with a 6-second TTL on supported mapping mutations.
+- `touchOnRead=false`: direct reads via Spring Data **do not automatically reset TTL**, letting the service validate the session before refreshing.
+- `@Id`: KV document key.
+- `@Version`: CAS token in metadata for optimistic locking against concurrent updates; **not** a TTL or timestamp.
+- `@Scope`, `@Collection`: targets `auth.sessions`.
+- `absoluteExpiresAt`: application-managed constraint stored in JSON; the server does not enforce it as a hard cap.
 
-**Quan trọng:** `@Document` annotation này **không tự áp dụng** cho SDK direct `collection.insert/replace`. Những lời gọi SDK phải đặt `expiry(...)` hoặc `preserveExpiry(...)` theo ý định.
+**Important:** This `@Document` annotation **does not automatically apply** to direct SDK `collection.insert/replace` calls. Direct SDK calls must specify `expiry(...)` or `preserveExpiry(...)` explicitly.
 
-### 8.2. Vì sao không lưu bearer token trực tiếp vào document?
+### 8.2. Why Not Store the Raw Bearer Token in the Document?
 
-Nếu body hoặc logs bị đọc trái phép, token thô có thể bị dùng để chiếm session. Bài sinh token ngẫu nhiên và dùng **SHA-256 của token** làm phần ID. Không lưu token thô trong body, không đưa username/password vào key, không log session token. Hash của token ngẫu nhiên đủ entropy khác với hash của password ít entropy; **không dùng cách này để lưu mật khẩu**.
+If document bodies or logs are leaked, raw tokens could be used to hijack sessions. This exercise generates high-entropy random tokens and uses the **SHA-256 of the token** as the key suffix. Never store the raw token in the body, never put usernames/passwords in keys, and never log session tokens. Hashing a high-entropy random token differs fundamentally from hashing low-entropy passwords; **never use this scheme to store passwords**.
 
-## 9. Repository cho session theo KV key
+## 9. Repository for KV-Keyed Sessions
 
 ~~~java
 package com.example.session;
@@ -408,31 +408,31 @@ public interface SessionRepository
 }
 ~~~
 
-Các thao tác quan trọng:
+Key operations:
 
 ~~~text
-repository.save(sessionDocument)          -> mutation KV, theo metadata entity
-repository.findById(sessionDocumentId)    -> KV get theo key
-repository.deleteById(sessionDocumentId)  -> KV delete theo key
+repository.save(sessionDocument)          -> KV mutation applying entity metadata
+repository.findById(sessionDocumentId)    -> KV get by key
+repository.deleteById(sessionDocumentId)  -> KV delete by key
 ~~~
 
-Không cần GSI/primary index để `save`/`findById` một document theo ID. `findAll` hoặc query theo `userId` là bài toán khác cần SQL++/Index Service và không nên dùng cho xác thực.
+No GSI or primary index is needed to `save`/`findById` a document by ID. `findAll` or querying by `userId` is a separate SQL++/Index Service path and should not be used for token authentication.
 
-### 9.1. Thử trạng thái TTL không làm mới
+### 9.1. Observing Fixed TTL Without Renewal
 
-Giả sử tạo session bằng repository `save` và không gọi `touch`:
+Suppose a session is saved via repository and `touch` is never called:
 
 ~~~text
-T0: save -> có expiry gần T0+6s
-T0+2s: repository.findById -> còn thấy, TTL không reset
-T0+7s: repository.findById -> expected empty sau khi hết hạn
+T0: save -> expiry near T0+6s
+T0+2s: repository.findById -> still present, TTL not reset
+T0+7s: repository.findById -> expected empty after expiration
 ~~~
 
-Đây là fixed expiry nếu chỉ có các lần đọc. Sau đó bài sẽ thêm `touch` để trở thành sliding expiry. Khi kiểm thử cần chấp nhận jitter về wall clock và request scheduling, không assert TTL chính xác từng millisecond.
+With read-only access, this behaves as a fixed expiry. Next, we add `touch` to create sliding expiry. In tests, allow tolerances for wall-clock jitter and scheduling—never assert exact millisecond TTL equality.
 
-## 10. Sinh token bảo mật và document ID ổn định
+## 10. Secure Token Generation and Deterministic Document IDs
 
-Trong lab, **token** do server tạo một lần sau khi user đã được xác thực, không lấy token từ trường `userId` hay một timestamp dễ đoán.
+In this lab, the **token** is minted once by the server after the user is authenticated, rather than derived from `userId` or a predictable timestamp.
 
 ~~~java
 package com.example.session;
@@ -463,7 +463,7 @@ public final class SessionTokenFactory {
         if (rawToken == null ||
                 !TOKEN.matcher(rawToken).matches()) {
             throw new IllegalArgumentException(
-                "Session token không hợp lệ");
+                "Invalid session token");
         }
 
         try {
@@ -479,28 +479,28 @@ public final class SessionTokenFactory {
 }
 ~~~
 
-256-bit cryptographically secure random token khiến việc đoán/duyệt key không thực tế trong điều kiện bình thường. Tuy vậy, **token là bearer credential**: ai sở hữu token có thể giả danh user nếu endpoint không có lớp bảo vệ khác.
+A 256-bit cryptographically secure random token makes brute-force guessing infeasible under normal conditions. Still, **the token is a bearer credential**: anyone holding it can impersonate the user unless endpoints enforce additional protections.
 
-### 10.1. Không tạo token mới ở mỗi lần refresh
+### 10.1. Do Not Mint a New Token on Every Refresh
 
 ~~~text
-Đăng nhập thành công -> phát token T.
-Request hoạt động -> dùng lại token T, refresh expiry của key hash(T).
-Logout -> xóa key hash(T).
+Login succeeds -> issue token T.
+Active request -> reuse token T, refresh expiry of key hash(T).
+Logout -> remove key hash(T).
 
-Đổi token (rotation) là workflow bảo mật RIÊNG,
-không phải side effect bắt buộc của từng touch.
+Token rotation is a SEPARATE security workflow,
+not a mandatory side effect of every touch.
 ~~~
 
-Sau login/đổi quyền nhạy cảm, sản phẩm có thể cần rotate token và quản lý overlap. Không tự tạo token khác trong một phương thức `refresh` rồi quên chuyển cookie; như vậy request tiếp theo sẽ đọc nhầm key.
+After login or sensitive privilege changes, products may rotate tokens and manage grace windows. Never generate a new token inside a `refresh` method and forget to send the new cookie; the next request would look up the wrong key.
 
-## 11. Spring Data có cơ chế touch-on-read tự động
+## 11. Spring Data's Automatic Touch-on-Read Mechanism
 
-Nếu mục tiêu chỉ là một demo sliding TTL đơn giản, Spring Data Couchbase hỗ trợ cấu hình:
+If the goal is solely a simple sliding TTL demo, Spring Data Couchbase supports configuring:
 
 ~~~java
-// PHƯƠNG ÁN THAY THẾ của entity ở mục 8,
-// không khai báo class trùng tên trong cùng project.
+// ALTERNATIVE version of the entity in section 8;
+// do not declare two classes with the same name in one project.
 @Document(
     expiry = 6,
     expiryUnit = java.util.concurrent.TimeUnit.SECONDS,
@@ -509,39 +509,39 @@ Nếu mục tiêu chỉ là một demo sliding TTL đơn giản, Spring Data Cou
 @Scope("auth")
 @Collection("sessions")
 public class SessionDocument {
-    // Các fields như mục 8.
+    // Fields as in section 8.
 }
 ~~~
 
-Trong phiên bản Spring Data hỗ trợ, direct reads như `repository.findById(id)` và `CouchbaseTemplate.findById(...).one(id)` có thể dùng get-and-touch, khiến expiry được đặt lại theo giá trị annotation.
+In supported Spring Data versions, direct reads like `repository.findById(id)` and `CouchbaseTemplate.findById(...).one(id)` can use get-and-touch, resetting expiry to the annotation's duration.
 
-### 11.1. Ưu điểm của automatic touch
+### 11.1. Pros of Automatic Touch
 
-- Ít code.
-- Hợp session đơn giản “có đọc là hoạt động”.
-- Dễ chứng minh TTL trượt trong lab với các lần `findById`.
-- Không cần tự gọi SDK `touch` chỉ để refresh idle time.
+- Minimal code.
+- Fits simple "any read counts as activity" sessions.
+- Easy to demonstrate sliding TTL in a lab using `findById`.
+- Avoids calling SDK `touch` manually just to refresh idle time.
 
-### 11.2. Giới hạn bảo mật và nghiệp vụ
+### 11.2. Security and Business Limitations
 
-- Lần đọc **trước khi service kiểm tra quyền** có thể đã refresh TTL.
-- `touchOnRead` không tự enforce một `absoluteExpiresAt` trong body.
-- Không phải mọi query/read path đều được touch; annotation nói đến **direct reads**, không đảm bảo query SQL++ trả session cũng làm mới.
-- Một service khác dùng SDK trực tiếp `collection.get` sẽ **không** tự áp Spring annotation.
-- Nếu muốn “chỉ hoạt động được xác thực mới gia hạn”, nên dùng **manual refresh sau validation** như phần tiếp.
-- Nếu test hết hạn mà gọi `repository.findById` để “kiểm tra” trong chế độ touch-on-read, chính phép kiểm tra **có thể làm session sống lâu hơn**.
+- A read **before the service checks authorization** may already refresh the TTL.
+- `touchOnRead` does not enforce an `absoluteExpiresAt` field in the document body.
+- Not every query/read path triggers touch; the annotation applies to **direct reads**, not SQL++ queries returning sessions.
+- Another service using direct SDK `collection.get` will **not** apply Spring annotations.
+- If you want "only authorized activity extends the session," use **manual refresh after validation** as shown next.
+- If an expiration test calls `repository.findById` to "check" under touch-on-read, the check itself **keeps the session alive longer**.
 
-**Kết luận của hai chế độ:** `touchOnRead=true` thích hợp demo/lựa chọn rõ ràng; `touchOnRead=false` + thao tác SDK touch minh bạch giúp kiểm soát trước điều kiện gia hạn và hard lifetime.
+**Takeaway comparing both modes:** `touchOnRead=true` suits simple demos/explicit opt-in; `touchOnRead=false` + explicit SDK `touch` keeps renewal preconditions and hard lifetimes firmly under service control.
 
-## 12. SessionService: đọc, kiểm tra và gia hạn trước hard deadline
+## 12. `SessionService`: Reading, Validating, and Renewing Before the Hard Deadline
 
-Bài sử dụng entity `@Document(touchOnRead=false)` ở mục 8. Repository đọc session bằng KV, service kiểm tra trạng thái và hạn tuyệt đối, sau đó Java SDK `touch(id, Instant)` cập nhật TTL metadata. Hạn mới được tính:
+This exercise uses `@Document(touchOnRead=false)` from section 8. The repository reads the session via KV, the service checks status and absolute deadline, and Java SDK `touch(id, Instant)` updates TTL metadata. The new expiry is:
 
 ~~~text
 nextExpiry = min(now + idleTimeout, absoluteExpiresAt)
 ~~~
 
-Toàn bộ service:
+Complete service:
 
 ~~~java
 package com.example.session;
@@ -589,8 +589,8 @@ public class SessionService {
 
     public Issued issueAfterSuccessfulAuthentication(
             String authenticatedUserId) {
-        // Chỉ gọi khi user đã được auth thực sự.
-        // Controller profile ttl-lab mô phỏng bước này.
+        // Call only after the user is genuinely authenticated.
+        // The ttl-lab profile controller simulates this step.
         if (authenticatedUserId == null ||
                 authenticatedUserId.isBlank()) {
             throw new IllegalArgumentException("Invalid user");
@@ -606,7 +606,7 @@ public class SessionService {
             hardDeadline.toString(), "ACTIVE"
         );
 
-        // Spring Data @Document(expiry=6,...) áp TTL ban đầu.
+        // Spring Data @Document(expiry=6,...) applies initial TTL.
         repository.save(doc);
 
         return new Issued(token, authenticatedUserId,
@@ -639,7 +639,7 @@ public class SessionService {
             hardDeadline =
                 Instant.parse(doc.getAbsoluteExpiresAt());
         } catch (RuntimeException invalidBody) {
-            // Dữ liệu hỏng -> fail closed.
+            // Corrupt data -> fail closed.
             throw new SessionRejected("Session invalid");
         }
 
@@ -648,8 +648,8 @@ public class SessionService {
             throw new SessionRejected("Session no longer valid");
         }
 
-        // Production còn cần user disabled, tenant,
-        // role/MFA/revocation checks từ hệ thống authoritative.
+        // Production also requires checking disabled users, tenant,
+        // roles/MFA/revocation against authoritative sources.
         Instant idleDeadline = now.plus(IDLE);
         Instant nextExpiry =
             idleDeadline.isBefore(hardDeadline)
@@ -660,7 +660,7 @@ public class SessionService {
         }
 
         try {
-            // Chỉ cập nhật expiry metadata, không sửa JSON.
+            // Update only expiry metadata without rewriting JSON.
             sessions.touch(id, nextExpiry);
         } catch (DocumentNotFoundException gone) {
             throw new SessionRejected(
@@ -679,21 +679,21 @@ public class SessionService {
         try {
             id = SessionTokenFactory.keyFor(rawToken);
         } catch (IllegalArgumentException invalid) {
-            // Logout idempotent: không tiết lộ token tồn tại.
+            // Idempotent logout: do not reveal whether token existed.
             return;
         }
 
         try {
             sessions.remove(id);
         } catch (DocumentNotFoundException alreadyGone) {
-            // Trạng thái cuối đã là không còn session.
+            // Final state is already session removed.
         } catch (RuntimeException error) {
             throw new StorageUnavailable(
                 "Could not confirm logout", error);
         }
     }
 
-    // Chỉ phục vụ lab diagnostics và integration tests.
+    // Strictly for lab diagnostics and integration tests.
     public Optional<Instant> expiryForLab(String rawToken) {
         String id = SessionTokenFactory.keyFor(rawToken);
         try {
@@ -722,27 +722,27 @@ public class SessionService {
 }
 ~~~
 
-### 12.1. Hai loại clock không giống nhau
+### 12.1. Two Clocks Are Not Identical
 
-`clock.instant()` lấy giờ ứng dụng, còn Couchbase xử lý expiry dựa trên server time và metadata. Nếu lệch NTP hoặc độ phân giải thời gian khác nhau, kết quả gần ranh giới có thể không chính xác tới từng millisecond. Test kiểm tra **xu hướng deadline** với sai số cho phép, không assert nanosecond.
+`clock.instant()` reads application time, whereas Couchbase computes expiration from server time and metadata. With NTP drift or differing timer granularity, boundary checks may vary slightly around exact milliseconds. Tests should verify **deadline progression** with reasonable tolerances rather than asserting nanosecond equality.
 
-### 12.2. Tại sao refresh lỗi thì không chấp nhận request?
+### 12.2. Why Reject Requests When Refresh Fails?
 
-`touch` có thể timeout sau khi server đã thực hiện. Với phiên đăng nhập, ví dụ chọn **fail closed**: không coi request hợp lệ khi việc kiểm tra/gia hạn chưa được xác nhận; trả lỗi availability để client retry có giới hạn. Không tự sinh session khác khi timeout.
+`touch` can time out after the server already applied it. For login sessions, this example chooses **fail closed**: never treat a request as authenticated when validation/renewal could not be confirmed; return an availability error so clients can perform bounded retries. Never generate a new session on timeout.
 
-`StorageUnavailable` là lỗi **chưa kiểm tra được**, khác `SessionRejected` là session thực sự không tồn tại, không hợp lệ hoặc đã hết hạn.
+`StorageUnavailable` represents an **unverified backend state**, distinct from `SessionRejected` where the session genuinely does not exist, is invalid, or has expired.
 
-### 12.3. Race giữa read và touch
+### 12.3. Race Between Read and Touch
 
-`findById` và `touch` là **hai KV operations**, không phải transaction. Nếu logout xóa key giữa hai bước, touch có thể trả `DocumentNotFoundException` và request phải bị từ chối. Nếu quản trị đổi `status=REVOKED` giữa hai bước mà không xóa key, một request đang chạy vẫn có thể touch; do đó revocation policy nghiêm ngặt cần kiểm tra authoritative source hoặc giao thức conditional mutation riêng.
+`findById` and `touch` are **two separate KV operations**, not a transaction. If logout deletes the key between them, `touch` throws `DocumentNotFoundException` and the request is rejected. If an admin flips `status=REVOKED` without deleting the key between the two calls, an in-flight request could still touch; strict revocation policies must consult authoritative state or use a dedicated conditional mutation protocol.
 
-### 12.4. `touch` không viết `lastActivityAt` vào JSON
+### 12.4. `touch` Does Not Write `lastActivityAt` into JSON
 
-Metadata expiry thay đổi không đồng nghĩa body có trường thời gian truy cập mới. Nếu cần audit từng request, dùng telemetry riêng hoặc cập nhật body có CAS và hiểu chi phí contention. Không suy TTL thực từ một JSON field không được cập nhật.
+Updating expiry metadata does not add a new access timestamp inside the JSON body. If per-request auditing is needed, emit separate telemetry or update the body with CAS while accounting for contention costs. Never infer real TTL from an un-updated JSON field.
 
-## 13. Controller thử nghiệm: chỉ được bật với profile `ttl-lab`
+## 13. Test Controller: Enabled Strictly Under the `ttl-lab` Profile
 
-Controller sau **không kiểm tra mật khẩu** và không được triển khai như endpoint login thật. Nó chỉ mô phỏng trạng thái “đã xác thực” để tập trung học TTL. Ứng dụng production phải gọi `issueAfterSuccessfulAuthentication` sau xác thực qua Spring Security/IdP.
+The controller below **does not verify passwords** and must never be deployed as a real login endpoint. It simulates an "already-authenticated" state strictly to focus on TTL mechanics. Production applications must call `issueAfterSuccessfulAuthentication` only after real Spring Security/IdP authentication.
 
 ~~~java
 package com.example.session;
@@ -813,23 +813,23 @@ public class LabSessionController {
 }
 ~~~
 
-### 13.1. Vì sao không dùng cookie ngay trong demo?
+### 13.1. Why Not Use Cookies Directly in the Demo?
 
-Header `X-Lab-Session-Token` giúp curl/Postman gửi token minh bạch khi học mà không phải dựng Spring Security/CSRF/cookie đầy đủ. **Không suy ra nên dùng header tùy ý trong production.**
+The `X-Lab-Session-Token` header lets `curl`/Postman pass tokens explicitly during learning without setting up full Spring Security/CSRF/cookie machinery. **Never infer that arbitrary custom headers should be used in production.**
 
-Với browser thật, một lựa chọn thường gặp là opaque token trong cookie:
+For real browsers, a standard choice is an opaque token in a cookie:
 
 ~~~http
 Set-Cookie: SESSION=<opaque-token>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Cần cấu hình domain/path, CSRF, SameSite, absolute expiry, token rotation, session fixation prevention và authentication toàn diện. Không đặt token vào URL query, access log hoặc local storage tùy tiện.
+Configure domain/path, CSRF, `SameSite`, absolute expiry, token rotation, session fixation defenses, and complete authentication. Never place tokens in URL query strings, access logs, or arbitrary `localStorage`.
 
-### 13.2. Không cho người dùng tự nhận một `userId` khác
+### 13.2. Never Let Callers Claim Arbitrary `userId` Values
 
-Lab giả định bất cứ `userId` nào cũng tạo được session để thử TTL. Production **tuyệt đối không** cho phép phát token chỉ dựa vào `userId` trong request body. Tài khoản phải đến từ principal đã xác thực; kiểm tra role, disable state, tenant và MFA tùy hệ thống.
+The lab lets any `userId` mint a session to practice TTL. Production systems **must never** issue tokens based solely on a `userId` in the request body. User identity must come from an authenticated principal, checking roles, disabled state, tenant, and MFA as required.
 
-## 14. Error handler: session hết hạn khác mất Data Service
+## 14. Error Handler: Distinguishing Expired Sessions from Data Service Outages
 
 ~~~java
 package com.example.session;
@@ -849,7 +849,7 @@ public class LabSessionErrorHandler {
             SessionService.SessionRejected e) {
         return response(HttpStatus.UNAUTHORIZED,
             "SESSION_INVALID_OR_EXPIRED",
-            "Phiên không hợp lệ hoặc đã hết hạn.");
+            "Session is invalid or has expired.");
     }
 
     @ExceptionHandler(SessionService.StorageUnavailable.class)
@@ -857,14 +857,14 @@ public class LabSessionErrorHandler {
             SessionService.StorageUnavailable e) {
         return response(HttpStatus.SERVICE_UNAVAILABLE,
             "SESSION_BACKEND_UNAVAILABLE",
-            "Chưa xác minh được phiên; hãy thử lại.");
+            "Unable to verify session; please retry.");
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ProblemDetail> badInput(
             IllegalArgumentException e) {
         return response(HttpStatus.BAD_REQUEST,
-            "SESSION_INPUT_INVALID", "Input không hợp lệ.");
+            "SESSION_INPUT_INVALID", "Invalid input.");
     }
 
     private ResponseEntity<ProblemDetail> response(
@@ -877,20 +877,20 @@ public class LabSessionErrorHandler {
 }
 ~~~
 
-| Status | Khi nào? | Hướng xử lý |
+| Status | When? | Handling |
 |---|---|---|
-| 201 | Khởi tạo session trong lab | Giữ token thử nghiệm an toàn |
-| 200 | Valid session được gia hạn theo policy | Tiếp tục thao tác |
-| 204 | Logout thành công hoặc token đã hết | Xóa token phía client |
-| 400 | Input giả lập tạo session sai | Sửa request |
-| 401 | Token sai/hết idle/hard deadline | Đăng nhập lại |
-| 503 | Không xác minh/refresh được do lỗi cluster | Retry có giới hạn; không giả làm logout |
+| 201 | Session issued in lab | Keep test token safe |
+| 200 | Valid session renewed per policy | Continue processing |
+| 204 | Logout succeeds or token already gone | Clear token client-side |
+| 400 | Invalid simulated session-creation input | Fix request |
+| 401 | Bad token / idle expired / past hard deadline | Re-authenticate |
+| 503 | Unable to verify/refresh due to cluster error | Bounded retry; do not treat as logout |
 
-Không biến mọi `RuntimeException` của database thành 401. Couchbase timeout hoặc thiếu quyền đọc là một lỗi availability/configuration, không phải chứng minh user bị logout.
+Never map every database `RuntimeException` to `401`. A Couchbase timeout or missing read permission is an availability or configuration error, not proof the user logged out.
 
-## 15. HTTP walkthrough với phiên 6 giây
+## 15. HTTP Walkthrough with a 6-Second Session
 
-### 15.1. Tạo session
+### 15.1. Create Session
 
 ~~~http
 POST /lab/sessions/start HTTP/1.1
@@ -900,32 +900,32 @@ Content-Type: application/json
 {"userId":"user-lab-42"}
 ~~~
 
-Trên profile `ttl-lab`, response mẫu:
+Under the `ttl-lab` profile, sample response:
 
 ~~~json
 {
-  "token": "<43 ký tự base64url ngẫu nhiên>",
+  "token": "<43 random base64url chars>",
   "userId": "user-lab-42",
   "expiresAt": "2026-11-25T03:00:06Z",
   "absoluteExpiresAt": "2026-11-25T03:00:20Z"
 }
 ~~~
 
-`expiresAt` được tính ở ứng dụng để minh họa, **không phải metadata readback từ server**. Nếu bucket/collection `maxTTL` cap nhỏ hơn 6 giây, thời hạn thực tế sẽ ngắn hơn.
+`expiresAt` is calculated on the application side for illustration, **not read back from server metadata**. If bucket/collection `maxTTL` is below 6 seconds, actual server expiration will be shorter.
 
-### 15.2. Hoạt động và refresh
+### 15.2. Activity and Refresh
 
 ~~~http
 GET /lab/sessions/me HTTP/1.1
 Host: localhost:8080
-X-Lab-Session-Token: <token thử nghiệm>
+X-Lab-Session-Token: <test token>
 ~~~
 
-Kỳ vọng `200`, đúng `userId`, `expiresAt` gần `now+6s`. Sau khoảng 3 giây, gọi lại `/me` để gia hạn; đọc expiry metadata để xác nhận hạn **sau refresh tiến về phía tương lai**.
+Expect `200`, matching `userId`, and `expiresAt` near `now+6s`. After ~3 seconds, call `/me` again to renew; inspect expiry metadata to confirm **post-refresh expiry moved further into the future**.
 
-### 15.3. Không hoạt động quá idle timeout
+### 15.3. Inactivity Beyond Idle Timeout
 
-Sau lần refresh cuối, không gọi `/me` trong hơn 6 giây cộng khoảng đệm. Tiếp theo gọi `/me`: kỳ vọng `401` vì document đã hết hạn. Không gọi `/me` trong lúc “chờ session expire”, bởi chính nó có thể gia hạn.
+After the last refresh, wait more than 6 seconds plus a buffer without calling `/me`. Then call `/me`: expect `401` because the document expired. Never call `/me` while "waiting for the session to expire," as doing so refreshes it.
 
 ### 15.4. Logout
 
@@ -935,11 +935,11 @@ Host: localhost:8080
 X-Lab-Session-Token: <token>
 ~~~
 
-Kỳ vọng `204`. Một request `/me` với token đã logout sẽ nhận `401` sau khi remove thành công. Nếu remove timeout, service trả `503` thay vì tuyên bố token đã bị thu hồi chắc chắn.
+Expect `204`. A subsequent `/me` request with the logged-out token returns `401` once removal succeeds. If `remove` times out, the service returns `503` instead of claiming revocation definitely succeeded.
 
-## 16. Kiểm tra expiration metadata thực tế với `withExpiry`
+## 16. Inspecting Actual Expiration Metadata with `withExpiry`
 
-Spring Data Repository chủ yếu trả body entity; expiry không tự hiện thành một field JSON. Java SDK hỗ trợ yêu cầu lấy metadata:
+Spring Data Repositories primarily return entity bodies; expiry does not appear automatically as a JSON field. The Java SDK supports requesting expiry metadata:
 
 ~~~java
 import static com.couchbase.client.java.kv.GetOptions.getOptions;
@@ -963,20 +963,20 @@ metadataExpiry.ifPresent(expiry ->
     System.out.println("Lab expiry: " + expiry));
 ~~~
 
-`cluster` và `rawSessionToken` là biến giả định đã cấu hình trong test code; không log token thật.
+`cluster` and `rawSessionToken` are assumed configured in test code; never log real tokens.
 
-### 16.1. Phân biệt hai tình huống Optional
+### 16.1. Distinguishing Two `Optional` Cases
 
-- `expiryTime()` không có value không đồng nghĩa document đã expired; có thể document không có expiry hoặc metadata không được yêu cầu.
-- Khi document đã expire, `collection.get(id)` thường trả `DocumentNotFoundException`. Không lấy `Optional.empty()` làm dấu hiệu logout.
+- An empty `expiryTime()` does not mean the document expired; it may have no expiry set or `withExpiry(true)` was omitted.
+- Once a document expires, `collection.get(id)` throws `DocumentNotFoundException`. Never treat `Optional.empty()` from `expiryTime()` as a logout signal.
 
-### 16.2. Kiểm tra trong khoảng, không dùng nanosecond equality
+### 16.2. Assert Within Ranges, Not Nanosecond Equality
 
-Một assertion hợp lý so thời điểm expiry với khoảng gần `now+6s`, có tolerance cho scheduling/rounding. Không assert `expiry.equals(Instant.now().plusSeconds(6))` vì hai lần đọc đồng hồ khác thời điểm.
+Reasonable assertions check that expiry lies near `now+6s` within scheduling/rounding tolerances. Never assert `expiry.equals(Instant.now().plusSeconds(6))` because two clock reads occur at different instants.
 
-## 17. Java SDK: `touch` và `getAndTouch`
+## 17. Java SDK: `touch` and `getAndTouch`
 
-### 17.1. Làm mới TTL tương đối
+### 17.1. Relative TTL Renewal
 
 ~~~java
 import java.time.Duration;
@@ -986,9 +986,9 @@ MutationResult mutation =
     collection.touch(id, Duration.ofSeconds(6));
 ~~~
 
-`touch` chỉ cập nhật expiry của document đã tồn tại; **không hồi sinh** session đã bị xóa/expire.
+`touch` updates expiry only on an existing document; it **never resurrects** a deleted or expired session.
 
-### 17.2. Làm mới đến deadline tuyệt đối
+### 17.2. Renewing Up to an Absolute Deadline
 
 ~~~java
 import java.time.Instant;
@@ -1003,9 +1003,9 @@ if (nextExpiry.isAfter(hard)) {
 collection.touch(id, nextExpiry);
 ~~~
 
-Giả định `sessionDocument` đã được kiểm tra active/hard deadline trước đó. SDK overload với `Instant` tránh việc tự đổi epoch milliseconds sang giây và phù hợp giới hạn cố định.
+Assumes `sessionDocument` was already checked for active status and hard deadline. The SDK `Instant` overload avoids converting epoch milliseconds to seconds manually and matches fixed caps cleanly.
 
-### 17.3. Đọc và gia hạn cùng một KV operation
+### 17.3. Reading and Renewing in One KV Operation
 
 ~~~java
 import java.time.Duration;
@@ -1018,15 +1018,15 @@ String userId =
     result.contentAsObject().getString("userId");
 ~~~
 
-`getAndTouch` hữu ích khi mọi successful read đều **được phép** gia hạn. Nhưng nếu quyền/revocation/hard deadline cần được kiểm tra **trước refresh**, operation này có thể gia hạn trước khi code xem body. Main lab chọn hai bước read→validate→touch minh bạch.
+`getAndTouch` works well when every successful read is **permitted** to extend the session. However, if authorization, revocation, or hard-deadline checks must run **before renewal**, `getAndTouch` refreshes before your code inspects the body. The main lab uses an explicit two-step read → validate → touch flow.
 
-### 17.4. Atomic get-and-touch không phải atomic authorization
+### 17.4. Atomic Get-and-Touch Is Not Atomic Authorization
 
-`getAndTouch` gộp read/expiry update ở server, **không** gộp kiểm tra user disabled/role/tenant của ứng dụng. Bảo đảm revocation nghiêm ngặt vẫn cần thiết kế riêng.
+`getAndTouch` combines read and expiry update on the server—it **does not** integrate application-level checks for disabled users, roles, or tenants. Strict revocation still requires dedicated checks.
 
-## 18. `expiryExpression` đọc từ Spring property
+## 18. `expiryExpression` Reading from Spring Properties
 
-Thay hardcode số giây, Spring Data hỗ trợ:
+Instead of hardcoding seconds, Spring Data supports:
 
 ~~~yaml
 app:
@@ -1035,7 +1035,7 @@ app:
 ~~~
 
 ~~~java
-// Đây là PHƯƠNG ÁN THAY THẾ annotation ở mục 8.
+// ALTERNATIVE annotation configuration for section 8.
 @Document(
     expiryExpression = "${app.session.idle-seconds}",
     expiryUnit = java.util.concurrent.TimeUnit.SECONDS,
@@ -1044,24 +1044,24 @@ app:
 @Scope("auth")
 @Collection("sessions")
 public class SessionDocument {
-    // Các fields như mục 8.
+    // Fields as in section 8.
 }
 ~~~
 
-`expiryExpression` dùng Spring property placeholders, không phải chỗ để đặt mọi SpEL expression. Không khai báo đồng thời `expiry` và `expiryExpression`.
+`expiryExpression` resolves Spring property placeholders—not arbitrary SpEL expressions. Never specify both `expiry` and `expiryExpression` together.
 
-**Đổi config không sửa toàn bộ documents cũ**: TTL metadata của các session đã ghi trước đó chỉ thay khi có operation phù hợp. Cần kiểm thử migration giữa các policy, không suy “đổi YAML xong tất cả session có hạn mới”.
+**Changing config does not update all older documents:** TTL metadata on previously stored sessions changes only upon operations that set or reset expiry. Test policy transitions rather than assuming "changing YAML updates all existing sessions immediately."
 
-## 19. Replace/upsert có thể reset TTL nếu không cẩn thận
+## 19. `replace`/`upsert` Can Reset TTL If You Are Not Careful
 
-Một `replace` không đặt expiry hoặc preserve-expiry có thể khiến session mất expiry cũ/nhận default không mong muốn:
+A `replace` omitting expiry or `preserveExpiry` can wipe out the old TTL or apply an unintended default:
 
 ~~~java
-// PHẢN VÍ DỤ nếu muốn giữ nguyên TTL:
+// ANTI-PATTERN if preserving existing TTL is required:
 collection.replace(id, updatedJson);
 ~~~
 
-Để thay body nhưng giữ hạn metadata (Couchbase Server 7.0+ theo SDK docs):
+To update the body while preserving metadata expiration (Couchbase Server 7.0+ per SDK docs):
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -1071,7 +1071,7 @@ collection.replace(
     replaceOptions().preserveExpiry(true));
 ~~~
 
-Kết hợp CAS khi có nhiều writers:
+Combine with CAS when multiple writers exist:
 
 ~~~java
 var before = collection.get(
@@ -1085,7 +1085,7 @@ collection.replace(
 );
 ~~~
 
-### 19.1. Khi muốn refresh bằng replace
+### 19.1. When Refreshing During `replace`
 
 ~~~java
 collection.replace(
@@ -1096,32 +1096,32 @@ collection.replace(
 );
 ~~~
 
-Đây là chính sách **refresh upon write**, khác giữ TTL. Nếu cần hard cap, đặt expiry theo `Instant` được giới hạn tương tự service. Không trộn `preserveExpiry(true)` với `expiry(...)` trong cùng operation rồi tự suy thứ tự ưu tiên.
+This implements **refresh upon write**, distinct from preserving TTL. When enforcing a hard cap, pass a capped `Instant` just as in the service. Never combine `preserveExpiry(true)` and `expiry(...)` on the same operation expecting implicit precedence.
 
-### 19.2. CAS và annotation Spring Data
+### 19.2. CAS and Spring Data Annotations
 
-`@Version` đại diện CAS của document. Vì SDK `touch` là mutation metadata, CAS có thể thay so với entity Spring Data đã đọc; update tiếp theo cần CAS hiện hành. Không tự tăng version; hãy đọc lại hoặc thiết kế cùng một protocol mutation.
+`@Version` tracks the document CAS. Because SDK `touch` mutates metadata, CAS can advance relative to an entity read earlier by Spring Data; subsequent updates need the current CAS. Never manually increment version; re-read or standardize on one mutation protocol.
 
-### 19.3. Tương tác giữa hai policy
+### 19.3. Interaction Between Two Policies
 
-Nếu entity `@Document(expiry=6)` nhưng SDK gọi `touch(id, Duration.ofSeconds(12))`, một lần `repository.save` sau đó có thể lại áp expiry 6 giây của mapping. Phải quy định **một chủ sở hữu policy TTL** để tránh lúc gia hạn, lúc rút ngắn khó đoán.
+If an entity specifies `@Document(expiry=6)` while the SDK calls `touch(id, Duration.ofSeconds(12))`, a later `repository.save` can overwrite expiry back to 6 seconds from mapping metadata. Assign **a single owner of the TTL policy** so expirations do not unpredictably extend and shrink.
 
-## 20. Khi nào có thể coi sliding TTL đã được kiểm chứng?
+## 20. When Is Sliding TTL Verified?
 
-| Quan sát | Kết luận hợp lý | Không nên kết luận |
+| Observation | Valid Conclusion | Invalid Conclusion |
 |---|---|---|
-| `repository.save` success | Entity đã được ghi theo metadata hiệu lực | User đã được auth thật |
-| `repository.findById` với touchOnRead=false | Đọc KV mà không cố ý refresh | Session không có request khác đang touch |
-| `touch(id, Instant)` success | Metadata expiry được set theo server rules | Cookie/JWT tự thay |
-| `getAndTouch` success | Read + refresh thành công ở KV | Đã validate authorization trước refresh |
-| `findById` empty sau TTL | Session không còn truy cập được bằng key | Physical disk cleanup đã hoàn tất |
-| `maxTTL` 4s, client xin 6s | Server có thể cap ở 4s | Tất cả session sống đủ 6s |
-| `logout remove` success | Session document đã bị xóa | In-flight requests đã bị hủy |
-| `findByQuery` không thấy row | GSI chưa có hoặc record không match | Auth session chắc chắn hết hạn |
+| `repository.save` succeeds | Entity written with effective metadata | User was genuinely authenticated |
+| `repository.findById` with `touchOnRead=false` | KV read without intentional refresh | No other request touched the session |
+| `touch(id, Instant)` succeeds | Expiry metadata updated per server rules | Browser cookie/JWT updated automatically |
+| `getAndTouch` succeeds | KV read + refresh succeeded | Authorization checked prior to refresh |
+| `findById` empty after TTL | Session no longer accessible by key | Physical disk compaction finished |
+| `maxTTL` 4s, client asks 6s | Server may cap at 4s | All sessions live the full 6s |
+| `logout remove` succeeds | Session document deleted | In-flight requests were aborted |
+| `findByQuery` returns no rows | GSI lagging or no match | Session definitely expired |
 
-## 21. Race và concurrency khi nhiều request cùng token
+## 21. Races and Concurrency When Multiple Requests Share a Token
 
-Hai tabs hoặc hai API instances có thể cùng đọc `ACTIVE` và tính hai deadlines khác nhau:
+Two browser tabs or API instances can concurrently read `ACTIVE` and compute two different deadlines:
 
 ~~~mermaid
 sequenceDiagram
@@ -1134,66 +1134,66 @@ sequenceDiagram
     KV-->>B: ACTIVE
     A->>KV: TOUCH expiry=T+6
     B->>KV: TOUCH expiry=T+5
-    Note over KV: Lệnh đến sau có thể rút ngắn TTL
+    Note over KV: Later arrival can shorten TTL
 ~~~
 
-`touch` không điều kiện có thể **rút ngắn expiry** nếu request chậm hơn tính deadline cũ nhưng chạm KV sau. Khi cần invariant “expiry không bao giờ giảm”:
+Unconditional `touch` can **shorten expiry** if a slower request computing an older deadline hits KV last. When you need a "never-decreasing expiry" invariant:
 
-- Dùng protocol conditional update/CAS có kiểm tra expiry hiện hành và retry bounded.
-- Hoặc chấp nhận sai số nhỏ được định nghĩa rõ trong SLO của session phổ thông.
-- Có thể giảm số touches bằng cách chỉ refresh gần ngưỡng.
-- Vẫn enforce hard cap bất kể request concurrency.
+- Use a conditional CAS update checking current expiry with bounded retries.
+- Or accept small bounded drift within typical session SLOs.
+- Reduce touch frequency by refreshing only past an activity threshold.
+- Always enforce the hard cap regardless of concurrency.
 
-### 21.1. Race với logout/revocation
+### 21.1. Race with Logout/Revocation
 
-Nếu logout xóa document trước touch, touch trả not-found. Nếu logout xóa sau touch, document lại bị xóa. Nhưng nếu revocation chỉ là một update body và một request đọc trạng thái cũ trước update, việc authorize/touch có thể chấp nhận quyền quá cũ trong cửa sổ race. Session nhạy cảm cần một policy revocation mạnh hơn, không suy rằng TTL đã giải quyết race.
+If logout removes the document before `touch`, `touch` returns not-found. If logout removes after `touch`, the document is deleted anyway. However, if revocation only updates a JSON field and a concurrent request read the old state beforehand, that request may still authorize/touch within the race window. High-sensitivity sessions need stronger revocation checks rather than assuming TTL resolves races.
 
-## 22. Phân loại lỗi trong bài thực hành
+## 22. Error Classification in This Exercise
 
-| Tình huống | Dấu hiệu | Cách xử lý |
+| Scenario | Signal | Handling |
 |---|---|---|
-| Token sai hình thức | Không match regex 43 ký tự | 401, không query Couchbase |
-| Session hết idle | KV missing/expired | 401, đăng nhập lại |
-| Qua hard deadline | Body `absoluteExpiresAt` trong quá khứ | 401, không touch |
-| Đã logout | Key bị remove | 401 |
-| Read Data Service timeout | Không xác minh body | 503, không coi đã logout |
-| Touch timeout | Không biết mutation metadata đã hoàn tất | Fail closed request, retry có hạn |
-| Bucket/collection maxTTL ngắn | Hạn thực tế thấp hơn code | Kiểm tra config/metadata |
-| App clock lệch | Hard cap lệch với server | Đồng bộ NTP, tăng test margin |
-| SQL++ query stale | Index chưa bắt kịp | Dùng KV ID cho auth |
-| Replace quên preserve expiry | TTL bị reset | Dùng explicit expiry/preserve |
-| Two requests touch gần nhau | Hạn cuối có thể lùi | Đánh giá monotonic protocol |
-| User bị disable nhưng session còn ACTIVE | Business authorization khác | Kiểm tra authoritative user state |
+| Malformed token | Fails 43-char regex | `401`, no Couchbase call |
+| Idle session expired | KV missing/expired | `401`, re-authenticate |
+| Past hard deadline | `absoluteExpiresAt` in the past | `401`, do not `touch` |
+| Logged out | Key removed | `401` |
+| Read Data Service timeout | Body unverified | `503`, do not treat as logout |
+| Touch timeout | Metadata mutation outcome unknown | Fail closed, bounded retry |
+| Short bucket/collection `maxTTL` | Actual expiry shorter than code expects | Check config and metadata |
+| App clock skew | Hard cap drifts from server | Sync NTP, widen test margins |
+| Stale SQL++ query | Index lagging | Use KV ID for auth |
+| `replace` forgot `preserveExpiry` | TTL reset | Use explicit expiry or `preserveExpiry` |
+| Two overlapping touches | Final expiry shifts backward | Evaluate monotonic update protocol |
+| User disabled while session `ACTIVE` | Business authorization mismatch | Check authoritative user state |
 
-## 23. Chiến lược kiểm thử: phải dùng TTL thật của server
+## 23. Testing Strategy: Must Use Real Server TTL
 
-Một test thuần Java có `Clock.fixed` chỉ kiểm tra logic so sánh thời gian trong service; **nó không khiến Couchbase expiration chạy nhanh hơn**. Để chứng minh TTL, cần integration test trên collection thật.
+A pure Java test using `Clock.fixed` tests only service time comparisons; **it does not make Couchbase expire documents faster**. To prove TTL behavior, run integration tests against a real collection.
 
-| Nhóm test | Cần Couchbase? | Điều kiểm tra |
+| Test Group | Needs Couchbase? | What It Verifies |
 |---|---|---|
-| Sinh token và hash ID | Không | Token 43 ký tự base64url, deterministic SHA-256 ID |
-| Hàm `min(idle, hard)` | Không | Hạn không vượt absolute cap |
-| Mapping `@Document(expiry=6)` | Có | Document được tạo với expiry metadata |
-| `findById` touchOnRead=false | Có | Không gia hạn chỉ vì đọc |
-| SDK `touch(id, Instant)` | Có | Expiry metadata tiến tới tương lai theo policy |
-| SDK `getAndTouch` | Có | Read + refresh ở cùng KV operation |
-| Logout | Có | Remove và không tái sử dụng token |
-| `maxTTL` thấp hơn code | Có, cấu hình lab được phép | Server cap expiry |
-| Data node timeout | Lab có orchestrator/fault proxy | Phân biệt 401 với 503 |
-| Spring Security/login thật | Cần môi trường auth riêng | Không thuộc demo phát token giả |
+| Token generation & ID hashing | No | 43-char base64url token, deterministic SHA-256 ID |
+| `min(idle, hard)` helper | No | Expiry never exceeds absolute cap |
+| `@Document(expiry=6)` mapping | Yes | Document created with expiry metadata |
+| `findById` with `touchOnRead=false` | Yes | Reading alone does not renew TTL |
+| SDK `touch(id, Instant)` | Yes | Expiry metadata advances per policy |
+| SDK `getAndTouch` | Yes | Read + refresh in one KV call |
+| Logout | Yes | Deletes doc; old token rejected |
+| `maxTTL` lower than code | Yes, authorized lab config | Server caps expiry |
+| Data node timeout | Lab orchestrator/fault proxy | Separates `401` from `503` |
+| Real Spring Security/login | Separate auth environment | Out of scope for fake-token demo |
 
-### 23.1. Những lưu ý trước integration test
+### 23.1. Pre-Integration-Test Notes
 
-1. Dùng bucket `security_lab`, scope `auth`, collection `sessions` **riêng và dữ liệu giả**.
-2. Tài khoản runtime có quyền KV phù hợp.
-3. Ghi chú bucket/collection `maxTTL` và clock drift.
-4. Bật test chỉ khi `RUN_CB_TTL_IT=true`; không chạy vô tình với production.
-5. Không query SQL++ để xác nhận document đã expire; dùng KV theo ID.
-6. Chạy test timing với khoảng đệm, không assert chính xác milliseconds.
-7. Tránh cho những health probes/test helpers gọi `authenticateAndRenew` trong pha chờ expiration; chính chúng sẽ refresh TTL.
-8. Không log token dùng trong test report; chỉ lưu ID hash đã che bớt khi cần.
+1. Use dedicated `security_lab` bucket, `auth` scope, `sessions` collection with synthetic data.
+2. Runtime account has scoped KV permissions.
+3. Note bucket/collection `maxTTL` and clock drift.
+4. Enable tests only when `RUN_CB_TTL_IT=true`; never run against production.
+5. Never query SQL++ to prove a document expired; check KV by ID.
+6. Include timing buffers in tests; never assert exact milliseconds.
+7. Ensure health probes or test helpers do not call `authenticateAndRenew` while waiting for expiration—they would renew the TTL.
+8. Never log tokens in test reports; log redacted ID hashes if needed.
 
-## 24. Integration test: TTL hết hạn nếu không có hoạt động
+## 24. Integration Test: TTL Expires Without Activity
 
 ~~~java
 package com.example.session;
@@ -1228,8 +1228,8 @@ class SessionTtlIntegrationTest {
             assertTrue(
                 service.expiryForLab(issued.token()).isPresent());
 
-            // @Document(expiry=6), không có touch.
-            // 8 giây có buffer cho các độ trễ lab.
+            // @Document(expiry=6), no touch.
+            // 8 seconds includes buffer for lab delays.
             Thread.sleep(8_000);
 
             assertTrue(repository.findById(key).isEmpty());
@@ -1245,19 +1245,19 @@ class SessionTtlIntegrationTest {
 }
 ~~~
 
-Kết quả kỳ vọng: document có TTL khi mới insert, nhưng sau khoảng thời gian lớn hơn idle timeout, KV không còn trả document theo key. Lệnh `repository.findById` không reset TTL vì `touchOnRead=false`.
+Expected result: the document receives a TTL on insert, and after exceeding the idle timeout, KV no longer returns it by key. `repository.findById` does not reset TTL because `touchOnRead=false`.
 
-### 24.1. Không dùng sleep ngắn ngay sát 6 giây
+### 24.1. Never Sleep Barely Past 6 Seconds
 
-Một test kiểu `Thread.sleep(6_001)` rồi assert may rơi vào ranh giới do latency, scheduling, clock granularity. Trong môi trường CI dùng thời gian thật, chọn khoảng đệm hoặc poll bounded tới khi hết hạn. **Không sửa timeout sản phẩm chỉ để che flaky test**.
+`Thread.sleep(6_001)` followed by an assertion lands right on the boundary under latency, scheduling, and clock granularity jitter. In real-time CI tests, use a generous buffer or bounded polling until expiration. **Never change production timeouts just to hide a flaky test.**
 
-### 24.2. Cleanup sau khi đã expired
+### 24.2. Cleanup After Expiration
 
-`logout` trong khối `finally` idempotent khi document đã expire. Nó tránh để lại session giả nếu một assertion thất bại sớm. Chạy test trên bucket thử nghiệm riêng để cleanup không xóa dữ liệu của người khác.
+`logout` in `finally` is idempotent once the document has expired, avoiding leftover test sessions if an assertion fails early. Always run on an isolated test bucket so cleanup cannot touch others' data.
 
-## 25. Integration test: refresh phải kéo dài session qua hạn cũ
+## 25. Integration Test: Refresh Extends Session Past Original Deadline
 
-Cần so hai mốc **expiry metadata trước/sau**; kiểm tra theo body `issuedAt` là chưa đủ.
+Compare **expiry metadata before and after**; checking `issuedAt` in the body is insufficient.
 
 ~~~java
 package com.example.session;
@@ -1308,12 +1308,12 @@ class SessionRefreshIntegrationTest {
             assertFalse(
                 renewed.isAfter(active.hardExpiresAt()));
 
-            // Đợi tới sau hạn CŨ, nhưng vẫn trước
-            // hạn MỚI. KHÔNG gọi /me lúc đang đợi.
+            // Wait past the OLD deadline, but still before
+            // the NEW deadline. DO NOT call /me while waiting.
             sleepUntil(original.plusMillis(600));
             assertTrue(repository.findById(id).isPresent());
 
-            // Đợi qua hạn MỚI, không tiếp tục touch.
+            // Wait past the NEW deadline without touching.
             sleepUntil(renewed.plusSeconds(2));
             assertTrue(repository.findById(id).isEmpty());
         } finally {
@@ -1332,22 +1332,22 @@ class SessionRefreshIntegrationTest {
 }
 ~~~
 
-**Đây là test timing cần môi trường ổn định**. Nếu load/clock skew lớn, `original.plusMillis(600)` có thể vượt hạn mới; khi đó test nên skip/retry test case trên môi trường phù hợp hoặc thiết kế poll theo các khoảng guard lớn hơn, **không** khẳng định implementation sai chỉ từ một lần timing jitter. Trên lab chuyên biệt có thể tăng TTL thực hành lên 10–15 giây để có cửa sổ an toàn hơn.
+**This timing test needs a stable environment.** Under heavy load or large clock skew, `original.plusMillis(600)` could pass the renewed deadline; in that case skip/retry appropriately on a suitable environment or use wider guard intervals—**never** conclude the implementation is wrong from one timing-jitter failure. On a dedicated lab, you can raise practice TTLs to 10–15 seconds for wider safety margins.
 
-### 25.1. Tránh test phá hiệu lực của chính mình
+### 25.1. Avoid Self-Invalidating Tests
 
-Nếu entity bật `touchOnRead=true` thì `repository.findById(id)` ở cuối test có thể refresh khi kiểm tra. Bài này cố ý dùng `touchOnRead=false`; đối với automatic mode, cần dùng SDK `get(... withExpiry(true))` để quan sát **nhưng nó cũng không tự touch**, hoặc tách test đọc cuối sau khi đã chắc chắn hết hạn.
+If the entity has `touchOnRead=true`, `repository.findById(id)` at the end of the test refreshes the session while checking it. This lab intentionally uses `touchOnRead=false`; for automatic mode, inspect with SDK `get(... withExpiry(true))` **which does not touch**, or perform the final read only after expiration is certain.
 
-### 25.2. Dữ liệu trong test không có GSI
+### 25.2. Test Reads Do Not Use GSI
 
-`findById(id)` truy vấn theo key KV, không cần Query Service. Nếu bạn chạy `findByUserId` thay cho KV get, index lag có thể khiến kết luận sai. Dùng document ID từ token hash cho mọi TTL assertions.
+`findById(id)` queries by KV key without the Query Service. Switching to `findByUserId` introduces index lag that can skew assertions. Always use the token-hashed document ID for TTL assertions.
 
-## 26. Kiểm tra hard deadline mà không phải chờ đủ 20 giây
+## 26. Testing Hard Deadlines Without Waiting a Full 20 Seconds
 
-Trong lab, có thể tạo session rồi **đổi field nghiệp vụ `absoluteExpiresAt`** bằng một replace hợp lệ để giả lập phiên có hard cap gần. Sau đó kiểm tra service từ chối dù KV vẫn còn document theo TTL.
+In the lab, you can create a session and **update business field `absoluteExpiresAt`** via a valid replace to simulate a near hard cap, then verify the service rejects it even while the document remains alive in KV under TTL.
 
 ~~~java
-// Ví dụ bên trong @SpringBootTest có
+// Example inside a @SpringBootTest having
 // @Autowired SessionService service;
 // @Autowired SessionRepository repository;
 
@@ -1361,8 +1361,8 @@ document.setAbsoluteExpiresAt(
     java.time.Instant.now()
         .plusSeconds(2).toString());
 
-// Entity đã có @Version -> update qua CAS; có thể
-// reset TTL về 6 giây theo @Document metadata.
+// Entity has @Version -> updates via CAS; may reset
+// TTL to 6 seconds per @Document metadata.
 repository.save(document);
 
 Thread.sleep(2_500);
@@ -1372,303 +1372,300 @@ assertThrows(
     () -> service.authenticateAndRenew(issued.token())
 );
 
-// Cleanup riêng sau assertions.
+// Separate cleanup after assertions.
 service.logout(issued.token());
 ~~~
 
-Bài test mô phỏng trạng thái đã sát hard cap; nó **không chứng minh** server tự hiểu `absoluteExpiresAt`. Chính service phải so thời gian và từ chối. Một lần `get(id)` vẫn có thể thấy body trong cửa sổ TTL, nhưng đó không phải quyền truy cập còn hợp lệ.
+This test simulates being past the hard cap; it **does not prove** the server enforces `absoluteExpiresAt`. The service itself compares the timestamp and rejects the request. A raw `get(id)` may still see the body within the TTL window, yet access is no longer valid.
 
-### 26.1. Hard deadline không được di chuyển theo refresh
+### 26.1. Hard Deadlines Must Never Slide on Refresh
 
-`absoluteExpiresAt` được set từ `issuedAt + HARD`. Chỉ idle deadline trượt; không cập nhật hard deadline theo `lastRequestAt`. Nếu mỗi touch lại tăng hard deadline, bạn đã đánh mất absolute lifetime.
+`absoluteExpiresAt` is fixed at `issuedAt + HARD`. Only the idle deadline slides; never shift the hard deadline forward from `lastRequestAt`. If every touch pushed the hard deadline forward, you would lose absolute lifetime bounds.
 
-## 27. Test `touchOnRead=true` tách biệt
+## 27. Testing `touchOnRead=true` Separately
 
-Để kiểm thử auto refresh của Spring Data:
+To verify Spring Data's automatic refresh:
 
-1. Dùng **một bản entity alternative** có `@Document(expiry=6, touchOnRead=true)`.
-2. Tạo session và đọc expiry metadata bằng SDK `getOptions().withExpiry(true)`.
-3. Chờ khoảng 2–3 giây.
-4. Gọi `repository.findById(id)`.
-5. Đọc expiry metadata lần nữa và xác minh hạn đã tiến về phía tương lai.
-6. Chờ qua hạn cũ nhưng chưa qua hạn mới và xác minh document còn.
-7. Không tự gọi `repository.findById` nhiều lần trong giai đoạn chờ không hoạt động vì sẽ vô tình gia hạn.
+1. Use an **alternative entity** annotated with `@Document(expiry=6, touchOnRead=true)`.
+2. Create a session and inspect expiry metadata via SDK `getOptions().withExpiry(true)`.
+3. Wait ~2–3 seconds.
+4. Call `repository.findById(id)`.
+5. Inspect expiry metadata again and confirm it moved further into the future.
+6. Wait past the old deadline yet before the new deadline and verify the document still exists.
+7. Never call `repository.findById` repeatedly while waiting for idle expiration, as each read renews it.
 
-**Chỉ dùng một phiên bản `SessionDocument` trong cùng project.** Không khai báo hai classes cùng package/cùng tên hoặc dựa vào việc annotation có thể đổi runtime bằng biến tùy ý.
+**Keep only one `SessionDocument` class in a given project.** Never declare two identically named classes in the same package or assume annotations change dynamically at runtime.
 
-### 27.1. Vì sao không dùng automatic mode cho hard cap?
+### 27.1. Why Not Use Automatic Mode with Hard Caps?
 
-`touchOnRead=true` không tự đọc `absoluteExpiresAt` rồi so `now` trước khi touch. Do đó một request direct read có thể kéo dài expiry metadata ngay cả khi service sau đó xác định session cần bị từ chối. Nếu hard cap là invariant bắt buộc, dùng explicit policy hoặc một thiết kế bảo vệ tương đương.
+`touchOnRead=true` does not read `absoluteExpiresAt` and compare `now` before touching. Thus a direct read can extend expiry metadata even when the service subsequently rejects the session. When a hard cap is mandatory, use an explicit policy or equivalent guard.
 
-## 28. Thực hành kiểm tra `maxTTL` ở collection
+## 28. Hands-On Check of Collection `maxTTL`
 
-Đây là một thí nghiệm cấu hình **chỉ do DBA/SRE thực hiện trên lab**:
+This configuration experiment is **performed strictly by a DBA/SRE in the lab**:
 
 ~~~text
 Case A:
   Bucket maxTTL: 0
-  Collection maxTTL: 0 hoặc không set
-  Entity expiry: 6 giây
-  Kỳ vọng: metadata khoảng 6 giây
+  Collection maxTTL: 0 or unset
+  Entity expiry: 6 seconds
+  Expected: metadata around 6 seconds
 
 Case B:
-  Collection maxTTL: 4 giây
-  Entity expiry: 6 giây
-  Kỳ vọng: server không cho expiry vượt 4 giây
+  Collection maxTTL: 4 seconds
+  Entity expiry: 6 seconds
+  Expected: server caps expiry at 4 seconds
 
 Case C:
-  SDK touch xin 10 giây trên collection maxTTL 4
-  Kỳ vọng: hạn hiệu lực vẫn bị giới hạn bởi policy
+  SDK touch requests 10 seconds on collection with maxTTL 4
+  Expected: effective expiry remains capped by policy
 ~~~
 
-Đừng thay `maxTTL` trong production để minh họa. Trên Server hiện hành, collection `maxTTL=0` thường thừa hưởng bucket maxTTL không zero; ngoại lệ/disable inheritance cần theo đúng config semantics. Test report ghi **bucket, collection, actual server version và metadata sau write**.
+Never change `maxTTL` in production for demonstrations. On current Server releases, collection `maxTTL=0` typically inherits a nonzero bucket `maxTTL`; disabling inheritance follows specific config semantics. Record **bucket, collection, actual Server version, and post-write metadata** in your test report.
 
-### 28.1. Kiểm tra cả create và update
+### 28.1. Test Both Create and Update
 
-Couchbase có quy tắc về default/maxTTL khi create hoặc mutate document. Một `replace` không dùng preserveExpiry có thể nhận lại default TTL. Nếu test chỉ kiểm tra insert lần đầu mà không kiểm tra update, có thể bỏ sót việc phiên bị kéo dài hoặc vô tình thành non-expiring.
+Couchbase applies default/`maxTTL` rules on both creation and mutation. A `replace` without `preserveExpiry` may reapply the default TTL. Testing only initial insert while skipping updates can miss sessions silently becoming longer-lived or non-expiring.
 
-### 28.2. Đừng dùng TTL âm tùy tiện
+### 28.2. Never Use Arbitrary Negative TTLs
 
-Các giá trị đặc biệt ở bucket/collection không phải TTL seconds thông thường; phải xem docs deployment. Với document level, hãy dùng `Duration`/`Instant` hợp lệ và tránh âm/zero khi mục tiêu là phiên có thời hạn.
+Special bucket/collection TTL values are not ordinary second counts; consult deployment docs. At the document level, pass valid `Duration`/`Instant` values and avoid negative/zero expiries when sessions must expire.
 
-## 29. Logout và session revocation: test riêng
+## 29. Logout and Session Revocation: Separate Tests
 
-| Thao tác | Điều kiện | Kỳ vọng |
+| Action | Condition | Expected |
 |---|---|---|
-| Logout token hợp lệ | KV có session | 204, key bị xóa |
-| Logout hai lần | Lần hai key không còn | Có thể tiếp tục 204 |
-| `GET /me` sau logout | Token cũ | 401 |
-| Logout khi Data Service timeout | Không rõ remove hoàn tất | 503, không tự hứa đã revoke |
-| User bị disabled nhưng session còn | Cần kiểm tra user authority | Từ chối theo policy sản phẩm |
-| Đổi mật khẩu/MFA | Có thể buộc revoke toàn bộ sessions | Thiết kế index/ledger theo user hoặc version token |
+| Logout valid token | Session in KV | `204`, key removed |
+| Logout twice | Key absent on second call | Can remain `204` |
+| `GET /me` after logout | Old token | `401` |
+| Logout on Data Service timeout | Removal unconfirmed | `503`, never claim revoked |
+| User disabled while session remains | Must check user authority | Reject per product policy |
+| Password/MFA change | May require revoking all sessions | User-keyed registry/index or versioned token |
 
-### 29.1. Session revocation theo người dùng
+### 29.1. Per-User Session Revocation
 
-Bài thực hành có document ID theo token, không có index `userId` cho “logout tất cả thiết bị”. Để revoke mọi phiên của một user, có thể cân nhắc:
+This exercise keys documents by token rather than maintaining a `userId` index for "log out all devices." To revoke every session for a user, consider:
 
-- Duy trì bảng session registry/index theo user với consistency phù hợp.
-- Gắn `sessionVersion`/`tokenGeneration` với user authority và kiểm tra tại request.
-- Hủy các token được biết, nhưng đừng dựa vào SQL++ index lag để tin đã revoke tất cả.
-- Xác định behavior khi revocation diễn ra đồng thời với refresh.
+- Maintaining a user-keyed session registry/index with appropriate consistency.
+- Binding a `sessionVersion`/`tokenGeneration` to user authority and verifying per request.
+- Revoking known tokens without relying on lagging SQL++ indexes to prove complete revocation.
+- Defining behavior when revocation races with refresh.
 
-Đây là **bài toán authorization**, không được giải quyết chỉ bằng cách đổi expiry 6 giây thành 5 giây.
+This is an **authorization problem**—changing expiry from 6 seconds to 5 seconds does not solve it.
 
-## 30. Bảo mật phiên và cookie ngoài phạm vi demo
+## 30. Session and Cookie Security Beyond the Demo
 
-Một mô hình session stateful ở production cần thêm:
+A production stateful session model also needs:
 
-1. **Auth thật**: password hashing an toàn, MFA/IdP, rate limiting, lockout phù hợp.
-2. **Token bảo mật**: random secret đủ entropy; không đặt username/email trong token.
-3. **Transport**: HTTPS, `Secure` cookie, `HttpOnly`, `SameSite` + CSRF defense theo threat model.
-4. **Session fixation**: phát/rotate token sau login và thay đổi đặc quyền.
-5. **Authorization**: role/tenant/user status được kiểm tra đáng tin tại mỗi request cần thiết.
-6. **Logout/revocation**: remove hoặc cơ chế không chấp nhận token cũ, giải quyết concurrent requests.
-7. **Absolute limit**: phiên hoạt động liên tục không sống mãi.
-8. **Cookie lifetime**: tránh cookie sống lâu hơn session authority mà caller không xử lý 401.
-9. **Telemetry**: không log raw token; quan sát hashed identifier có kiểm soát.
-10. **Data protection**: session body ít PII, RBAC keyspace, encryption và backup policy.
-11. **Deployment safeguards**: endpoint `/lab/sessions/start` không được đi vào production artifact hoặc phải bị vô hiệu hóa hoàn toàn ngoài profile test; một profile bị bật nhầm vẫn là rủi ro cần kiểm soát qua CI/deployment.
-12. **User-visible UX**: idle warning, reauthentication, thông báo khi session hết hạn; không lặng lẽ tạo token mới từ token đã expire.
+1. **Real authentication:** secure password hashing, MFA/IdP, rate limiting, and lockouts.
+2. **Token security:** high-entropy random secrets; never embed usernames/emails in tokens.
+3. **Transport:** HTTPS, `Secure` cookies, `HttpOnly`, `SameSite`, plus CSRF defense per threat model.
+4. **Session fixation:** issue/rotate tokens on login and privilege escalation.
+5. **Authorization:** reliably check roles, tenants, and user status per request.
+6. **Logout/revocation:** delete or invalidate old tokens while handling concurrent requests.
+7. **Absolute limits:** continuously active sessions cannot live forever.
+8. **Cookie lifetime:** avoid cookies outliving session authority without callers handling `401`.
+9. **Telemetry:** never log raw tokens; observe controlled hashed identifiers.
+10. **Data protection:** minimal PII in session bodies, keyspace RBAC, encryption, and backup policies.
+11. **Deployment safeguards:** `/lab/sessions/start` must never ship in production artifacts or must be completely disabled outside test profiles; accidentally enabling a profile remains a CI/deployment risk to control.
+12. **User-visible UX:** idle warnings, reauthentication prompts, and session-expired notices—never silently mint fresh tokens from expired ones.
 
-### 30.1. Phân biệt JWT và stateful opaque session
+### 30.1. Distinguishing JWTs from Stateful Opaque Sessions
 
-- **Opaque session**: token chỉ là reference, server tra Couchbase state ở mỗi request cần auth, TTL/remove có tác dụng trực tiếp.
-- **Self-contained JWT**: JWT đã ký có claim `exp` và được validate stateless. Xóa một Couchbase session document **không tự làm JWT đã phát vô hiệu**, trừ khi resource server cũng kiểm tra revocation/session state.
+- **Opaque session:** the token is purely a reference; the server reads Couchbase state on authenticated requests, so TTL and removal take effect directly.
+- **Self-contained JWT:** a signed JWT carries an `exp` claim validated statelessly. Deleting a Couchbase session document **does not automatically invalidate issued JWTs** unless resource servers also consult revocation/session state.
 
-Bài học sử dụng opaque token để Couchbase expiry là một phần của access decision.
+This lesson uses opaque tokens so Couchbase expiration participates directly in access decisions.
 
-## 31. Observability và production operations
+## 31. Observability and Production Operations
 
-| Metric/Log | Mục đích |
+| Metric / Log | Purpose |
 |---|---|
-| Session issued count | Tốc độ tạo sessions, dấu hiệu login spam |
-| Session validation success/rejected | Session acceptance và 401 bất thường |
-| Idle timeout count | UX/chính sách quá ngắn? |
-| Hard cap rejection count | Phiên đạt lifetime tối đa |
-| KV touch latency p95/p99 | Chi phí refresh trong request path |
-| `DocumentNotFound` after touch | Race expiry/logout |
-| Storage unavailable 503 | Phân biệt cụm lỗi với user logout |
-| Actual expiry metadata sample | TTL bị `maxTTL` cap hoặc code reset? |
-| Retry/cancellation rate | Có request chưa rõ kết quả không? |
-| Per-user/session request rate | Detect abuse/token theft |
-| Clock skew/NTP status | Giải thích lỗi sát ranh giới |
-| Replica/Data Service health | Availability cho session reads |
+| Session issued count | Creation rate, login-spam indicator |
+| Session validation success/rejected | Acceptance rate and abnormal `401` spikes |
+| Idle timeout count | Is UX/policy overly aggressive? |
+| Hard-cap rejection count | Sessions hitting max lifetime |
+| KV touch latency p95/p99 | Refresh overhead on the request path |
+| `DocumentNotFound` after touch | Expiry/logout races |
+| Storage unavailable `503` | Distinguish cluster errors from user logouts |
+| Sampled actual expiry metadata | Is TTL capped by `maxTTL` or reset by code? |
+| Retry/cancellation rate | Are requests leaving unconfirmed state? |
+| Per-user/session request rate | Detect abuse or token theft |
+| Clock skew / NTP status | Explain boundary failures |
+| Replica / Data Service health | Availability for session reads |
 
-Tên metric tùy ứng dụng; **không** khẳng định chúng được Couchbase Server xuất mặc định. Chỉ dùng aggregate metrics/redacted session ID, không đẩy bearer token vào telemetry.
+Metric names are application-defined; **do not** claim Couchbase Server exports them by default. Emit only aggregate metrics or redacted session IDs—never push bearer tokens into telemetry.
 
-### 31.1. Kết quả đúng sau incident không chỉ là HTTP 200
+### 31.1. Right Post-Incident Outcome Goes Beyond HTTP 200
 
-Sau node failover, cần kiểm tra session KV read/touch, replica health, SDK timeout classification và policy revocation. Nếu read timeout, không tự ghi hàng loạt users thành logged out; nếu write timeout, cũng không mở quyền mà không xác minh.
+After node failovers, inspect session KV read/touch paths, replica health, SDK timeout classification, and revocation state. On read timeouts, never mark users logged out en masse; on write timeouts, never grant access without verification.
 
-## 32. Case study A — `findById` “vô tình” giữ session sống mãi
+## 32. Case Study A — `findById` "Accidentally" Keeps Sessions Alive Forever
 
-**Bối cảnh:** entity bật `touchOnRead=true`, health/debug endpoint mỗi 3 giây gọi `repository.findById` để “kiểm tra session còn không”.
+**Context:** Entity enables `touchOnRead=true`, and a health/debug endpoint calls `repository.findById` every 3 seconds to "check if the session is still there."
 
-**Kết quả:** mỗi lần đọc lại gia hạn TTL 6 giây. Phiên không idle-expire theo mong muốn dù người dùng không thao tác.
+**Outcome:** Every read extends the 6-second TTL. Sessions never idle-expire even with zero user activity.
 
-**Cách sửa:** không dùng refresh-on-read cho endpoint quan sát. Tách raw SDK `get(...withExpiry(true))` trong công cụ lab được ủy quyền; ở production chỉ refresh trên hoạt động hợp lệ. Nếu yêu cầu hard cap, enforce trước touch hoặc thiết kế theo chính sách phù hợp.
+**Fix:** Never use refresh-on-read for inspection endpoints. Use raw SDK `get(... withExpiry(true))` in authorized lab tooling; in production, refresh only on valid user activity. When hard caps apply, enforce them before touching or implement an explicit policy.
 
-## 33. Case study B — Update profile làm session mất TTL
+## 33. Case Study B — Profile Update Wipes Out Session TTL
 
-**Bối cảnh:** session ban đầu có TTL, nhưng background job `replace(id, newJson)` mà không preserve expiry.
+**Context:** Sessions start with a TTL, yet a background job runs `replace(id, newJson)` without preserving expiry.
 
-**Kết quả:** tùy policy bucket/collection, expiry có thể về zero hoặc default ngoài ý định, khiến session sống quá lâu/ngắn hơn dự kiến.
+**Outcome:** Depending on bucket/collection policy, expiry resets to zero or an unintended default, making sessions live far too long or expire prematurely.
 
-**Cách sửa:** với Server hỗ trợ, dùng `replaceOptions().preserveExpiry(true)` nếu không muốn thay hạn. Nếu muốn refresh, đặt `expiry(Instant)` theo hard cap và kiểm chứng metadata. Không trộn các code paths có TTL policy khác nhau.
+**Fix:** On supporting Servers, pass `replaceOptions().preserveExpiry(true)` when keeping the old deadline. When intending to refresh, pass `expiry(Instant)` capped by the hard deadline and verify metadata. Never mix code paths with conflicting TTL policies.
 
-## 34. Case study C — App xin 30 phút nhưng session chết sau 5 phút
+## 34. Case Study C — App Requests 30 Minutes Yet Sessions Die After 5 Minutes
 
-**Bối cảnh:** Java code dùng `touch(Duration.ofMinutes(30))`, nhưng collection `maxTTL` được đặt 300 giây.
+**Context:** Java code calls `touch(Duration.ofMinutes(30))`, while the collection's `maxTTL` is 300 seconds.
 
-**Kết quả:** Couchbase cap expiration theo collection policy, session hết sớm hơn client dự tính.
+**Outcome:** Couchbase caps expiration per collection policy, ending sessions earlier than the client expects.
 
-**Cách sửa:** ghi lại bucket/collection `maxTTL`, so với business idle policy, dùng `getOptions().withExpiry(true)` để xác minh server metadata. Không vội tăng timeout HTTP hoặc thêm retry; đó không phải nguyên nhân.
+**Fix:** Inspect bucket/collection `maxTTL`, align it with business idle policy, and verify server metadata via `getOptions().withExpiry(true)`. Do not raise HTTP timeouts or add retries—those are unrelated.
 
-## 35. Case study D — Logout đồng thời với một request gia hạn
+## 35. Case Study D — Logout Racing Against a Renewal Request
 
-**Bối cảnh:** tab A gọi logout, tab B đồng thời gửi `/me` với cùng token. Tab B đã đọc ACTIVE trước khi A xóa document.
+**Context:** Tab A calls logout while Tab B concurrently sends `/me` with the same token. Tab B read `ACTIVE` right before A removed the document.
 
-**Kết quả:** nếu remove xảy ra trước touch, touch trả not-found; nếu touch hoàn tất trước remove, logout vẫn xóa key. Nhưng một request đã được service cho phép **trước** logout có thể đang xử lý tiếp; không có cơ chế hủy tự động mọi in-flight request.
+**Outcome:** If remove lands before `touch`, `touch` returns not-found; if `touch` completes before remove, logout still deletes the key. Yet a request authorized **before** logout may continue executing briefly—there is no automatic cancellation of all in-flight requests.
 
-**Cách sửa:** định nghĩa revocation semantics, dùng authoritative user state/transaction hoặc request-level checks cho thao tác nhạy cảm, không suy từ `touch` success rằng logout đã bị vô hiệu hóa.
+**Fix:** Define revocation semantics, consult authoritative user state or transactions/request-level checks for sensitive operations, and never infer from `touch` succeeding that logout failed.
 
-## 36. Ma trận kiểm thử chấp nhận
+## 36. Acceptance Test Matrix
 
-| ID | Tình huống | Assertion chính |
+| ID | Scenario | Key Assertion |
 |---|---|---|
-| T01 | Token mới | Random 256 bit, base64url không padding |
-| T02 | Hash token | Cùng token -> cùng document ID, khác token -> ID khác |
-| T03 | Tạo session | Repository save, KV key tồn tại |
-| T04 | Expiry metadata ban đầu | Có hạn gần `now+6s` khi không có cap |
-| T05 | Read không touch | TTL tiếp tục giảm |
-| T06 | Read auto `touchOnRead=true` | Hạn tăng sau direct read |
-| T07 | Explicit renew | Hạn tăng sau validate + SDK touch |
-| T08 | Không hoạt động | KV missing/401 sau idle TTL |
-| T09 | Hard deadline | Bị từ chối dù có hoạt động liên tục |
-| T10 | Logout | Token cũ không được chấp nhận |
-| T11 | Logout lần hai | Idempotent behavior theo API contract |
-| T12 | Expiry metadata | `getOptions().withExpiry(true)` có dữ liệu |
-| T13 | Missing metadata | Không coi `Optional.empty()` là document expired |
-| T14 | Bucket/collection maxTTL thấp | Hạn server bị cap |
-| T15 | Replace không preserve | Nhận diện nguy cơ reset expiry |
-| T16 | Replace preserveExpiry | Giữ hạn cũ theo server support |
-| T17 | Concurrent touch | Đánh giá race rút ngắn TTL |
-| T18 | Read timeout | 503, không ép 401 |
-| T19 | Touch timeout | Fail closed, không giả logout |
-| T20 | Session revoked/disabled | Từ chối theo authoritative policy |
-| T21 | SQL++ index lag | Dùng KV, không dùng GSI làm auth |
-| T22 | Browser cookie security | Secure/HttpOnly/SameSite/CSRF theo threat model |
-| T23 | Lab controller off ngoài profile | Không thể phát token giả trên production |
-| T24 | Reactive cancellation | Không tự kết luận touch/server đã rollback |
+| T01 | New token | Random 256-bit, unpadded base64url |
+| T02 | Token hash | Same token → same document ID; different tokens → different IDs |
+| T03 | Create session | Repository save succeeds; KV key exists |
+| T04 | Initial expiry metadata | Expiry near `now+6s` when uncapped |
+| T05 | Read without touch | TTL continues decreasing |
+| T06 | Read with `touchOnRead=true` | Expiry advances after direct read |
+| T07 | Explicit renewal | Expiry advances after validation + SDK `touch` |
+| T08 | Inactivity | KV missing / `401` after idle TTL |
+| T09 | Hard deadline | Rejected despite continuous activity |
+| T10 | Logout | Old token rejected |
+| T11 | Second logout | Idempotent behavior per API contract |
+| T12 | Expiry metadata | `getOptions().withExpiry(true)` returns timestamp |
+| T13 | Missing metadata | Never treat `Optional.empty()` as expired document |
+| T14 | Low bucket/collection `maxTTL` | Server caps expiry |
+| T15 | Replace without preserve | Confirms risk of resetting expiry |
+| T16 | Replace with `preserveExpiry` | Retains old expiry where supported |
+| T17 | Concurrent touch | Evaluates backward-TTL race |
+| T18 | Read timeout | `503`, never coerced to `401` |
+| T19 | Touch timeout | Fail closed, not treated as logout |
+| T20 | Session revoked/disabled | Rejected per authoritative policy |
+| T21 | SQL++ index lag | Uses KV rather than GSI for auth |
+| T22 | Browser cookie security | `Secure`/`HttpOnly`/`SameSite`/CSRF per threat model |
+| T23 | Lab controller off outside profile | Fake tokens cannot be issued in production |
+| T24 | Reactive cancellation | Never assume `touch`/server rolled back automatically |
 
-## 37. Bài tập mở rộng
+## 37. Extension Exercises
 
-### Bài A — fixed versus sliding
+### Exercise A — Fixed vs. Sliding
 
-Viết lại lab để `touchOnRead=false` và **không** gọi SDK touch. Hãy giải thích vì sao người dùng hoạt động ở giây 3 vẫn hết phiên ở giây 6.
+Rewrite the lab with `touchOnRead=false` and **no** SDK `touch`. Explain why a user active at second 3 still loses their session at second 6.
 
-### Bài B — metadata expiry
+### Exercise B — Expiry Metadata
 
-Tạo session, dùng `getOptions().withExpiry(true)`, ghi lại expiry. Vì sao `SessionDocument` không có field TTL metadata mặc định?
+Create a session, call `getOptions().withExpiry(true)`, and log the expiry. Why does `SessionDocument` not have a default TTL metadata field?
 
-### Bài C — hard cap
+### Exercise C — Hard Cap
 
-Với idle timeout 10 phút và absolute lifetime 8 giờ, một user hoạt động liên tục 9 giờ có còn session hợp lệ không? Tính `min(now+idle, issuedAt+8h)` và nơi kiểm tra.
+With a 10-minute idle timeout and an 8-hour absolute lifetime, is a user active continuously for 9 hours still valid? Compute `min(now+idle, issuedAt+8h)` and show where it is enforced.
 
-### Bài D — touch và cookie
+### Exercise D — `touch` and Cookies
 
-Gọi `collection.touch(id, Duration.ofMinutes(10))` có tự thay `Set-Cookie` ở browser không? Khi nào cần cấp cookie mới?
+Does calling `collection.touch(id, Duration.ofMinutes(10))` update `Set-Cookie` in the browser automatically? When must a new cookie be issued?
 
-### Bài E — read that refreshes
+### Exercise E — Reads That Refresh
 
-Bật `@Document(touchOnRead=true)` và tạo debug endpoint đọc session mỗi 30 giây. Nguy cơ gì nếu idle timeout 1 phút?
+Enable `@Document(touchOnRead=true)` and create a debug endpoint reading sessions every 30 seconds. What risk arises if the idle timeout is 1 minute?
 
-### Bài F — maxTTL
+### Exercise F — `maxTTL`
 
-Entity đặt 30 phút, collection maxTTL 5 phút. Hạn thực tế là bao nhiêu và đọc metadata bằng API nào để xác minh?
+The entity sets 30 minutes while collection `maxTTL` is 5 minutes. What is the effective expiry, and which API reads metadata to confirm?
 
-### Bài G — replace mutation
+### Exercise G — Replace Mutation
 
-Update `status` trong body bằng SDK `replace`. Nếu không đặt preserveExpiry, chuyện gì có thể xảy ra? Viết mã có CAS và `preserveExpiry(true)`.
+Update `status` in the body using SDK `replace`. Without `preserveExpiry`, what can happen? Write the code with CAS and `preserveExpiry(true)`.
 
-### Bài H — logout race
+### Exercise H — Logout Race
 
-A logout, B đồng thời refresh token. Chỉ dùng `touch` có tạo key lại sau remove được không? Có hủy được mọi request in-flight không?
+A logs out while B concurrently refreshes the token. Can `touch` alone recreate the key after `remove`? Does it cancel all in-flight requests?
 
-### Bài I — app clock versus server clock
+### Exercise I — App Clock vs. Server Clock
 
-Một instance lệch NTP +20 giây so với server. Hard deadline sẽ bị tác động thế nào? Nêu cách giới hạn rủi ro.
+An app instance has `+20s` NTP drift relative to the server. How is the hard deadline affected? Describe ways to bound the risk.
 
-### Bài J — security
+### Exercise J — Security
 
-Vì sao endpoint POST `/lab/sessions/start` không được triển khai trong production dù có `@Profile`? Cần authentication, authorization và deployment controls nào?
+Why must `POST /lab/sessions/start` never deploy to production even with `@Profile`? Which authentication, authorization, and deployment controls are needed?
 
-### Bài K — TTL và Query
+### Exercise K — TTL and Queries
 
-SQL++ không thấy một session mới nhưng KV get thấy. Có thể từ chối token dựa trên câu SQL++ `NOT_BOUNDED` không? Vì sao?
+SQL++ misses a newly created session while KV get finds it. Should you reject the token based on a `NOT_BOUNDED` SQL++ query? Why?
 
-### Bài L — reactive
+### Exercise L — Reactive
 
-Thay `Collection.touch` bằng reactive `collection.reactive().touch(id, expiry)` trả `Mono`. Đảm bảo không gọi `block()` trong event loop và kiểm soát timeout/cancellation như thế nào?
+Replace `Collection.touch` with reactive `collection.reactive().touch(id, expiry)` returning `Mono`. How do you ensure `block()` is never called on the event loop and handle timeouts/cancellation?
 
-### Bài M — refresh threshold
+### Exercise M — Refresh Threshold
 
-Thiết kế chính sách chỉ refresh khi remaining TTL dưới 50% idle window. Đo lợi ích giảm writes và giải thích race/absolute cap.
+Design a policy refreshing only when remaining TTL drops below 50% of the idle window. Measure write-reduction benefits and explain races and absolute caps.
 
-### Bài N — durability và failover
+### Exercise N — Durability and Failover
 
-Một bucket không replica vẫn tạo và expire sessions được. Vì sao điều đó không bảo đảm session sống sót khi Data node duy nhất bị mất vĩnh viễn? Khi nào cần replica/durability?
+A bucket with zero replicas still creates and expires sessions. Why does that not guarantee sessions survive permanent loss of the sole Data node? When are replicas and durability required?
 
-## 38. Checklist nghiệm thu production-oriented
+## 38. Production-Oriented Acceptance Checklist
 
-- [ ] Có bucket/scope/collection riêng và RBAC tối thiểu cho session data.
-- [ ] Code lab chỉ chạy ở profile/môi trường được cấp phép, không có login giả ở production.
-- [ ] Token ngẫu nhiên đủ entropy, không có PII/password/secret trong document key.
-- [ ] Session token không nằm trong URL/access logs, có policy cookie/TLS rõ ràng.
-- [ ] Session JSON có user ID, issuedAt và absoluteExpiresAt để kiểm tra hạn cứng.
-- [ ] Entity được mapping đúng `@Id`, `@Scope`, `@Collection` và expiry.
-- [ ] Biết rõ `touchOnRead` đang bật hay tắt và những direct reads có refresh.
-- [ ] TTL metadata được kiểm tra qua `getOptions().withExpiry(true)`.
-- [ ] Idle refresh chỉ xảy ra sau validation/authorization phù hợp.
-- [ ] Không gia hạn sau hard deadline.
-- [ ] Không cho request qua khi không thể xác minh touch/auth state.
-- [ ] Phân biệt 401 expired với 503 backend unavailable.
-- [ ] Logout thu hồi token và được kiểm thử nhiều lần.
-- [ ] Biết race giữa read/touch, touch/touch và touch/logout.
-- [ ] Có policy với user disabled, role change, session fixation và token rotation.
-- [ ] Không dùng SQL++/GSI để quyết định token session theo ID.
-- [ ] Kiểm tra bucket/collection `maxTTL` và trường hợp hạn bị cap.
-- [ ] Update body không vô tình xóa/đặt lại TTL; dùng preserveExpiry khi phù hợp.
-- [ ] Có CAS cho những cập nhật nội dung cạnh tranh.
-- [ ] Integration tests có timing buffer, chạy chỉ trên lab và có cleanup.
-- [ ] Có metrics p95/p99 KV read/touch, 401/503, expiry drift và anomaly.
-- [ ] Không coi TTL là backup, durability hay JWT revocation.
-- [ ] NTP/clock drift được giám sát và có hard cap.
-- [ ] Có SLO/idle policy rõ, chấp nhận hoặc xử lý race TTL monotonic.
-- [ ] Có quy trình rollback khi policy expiry thay đổi.
+- [ ] Dedicated bucket/scope/collection and least-privilege RBAC exist for session data.
+- [ ] Lab code runs only in authorized profiles/environments; no fake login in production.
+- [ ] High-entropy random tokens; no PII, passwords, or secrets in document keys.
+- [ ] Session tokens stay out of URLs and access logs; clear cookie/TLS policies exist.
+- [ ] Session JSON stores user ID, `issuedAt`, and `absoluteExpiresAt` for hard-cap checks.
+- [ ] Entity properly maps `@Id`, `@Scope`, `@Collection`, and expiry.
+- [ ] `touchOnRead` state and which direct reads refresh are explicitly understood.
+- [ ] TTL metadata verified via `getOptions().withExpiry(true)`.
+- [ ] Idle refreshes happen only after proper validation and authorization.
+- [ ] No renewals occur past the hard deadline.
+- [ ] Requests never pass when touch or auth state cannot be verified.
+- [ ] `401` expired is cleanly separated from `503` backend unavailable.
+- [ ] Logout revokes tokens and is tested repeatedly.
+- [ ] Races between read/touch, touch/touch, and touch/logout are understood.
+- [ ] Policies cover disabled users, role changes, session fixation, and token rotation.
+- [ ] SQL++/GSI is never used to validate session tokens by ID.
+- [ ] Bucket/collection `maxTTL` and capped expirations are verified.
+- [ ] Body updates never accidentally clear or reset TTL; `preserveExpiry` used where appropriate.
+- [ ] CAS protects concurrent content updates.
+- [ ] Integration tests include timing buffers, run strictly in the lab, and clean up.
+- [ ] Metrics track p95/p99 KV read/touch, 401/503 rates, expiry drift, and anomalies.
+- [ ] TTL is never mistaken for backup, durability, or JWT revocation.
+- [ ] NTP/clock drift is monitored alongside hard caps.
+- [ ] Clear SLO/idle policies accept or handle monotonic-TTL races.
+- [ ] Rollback procedures exist for expiry policy changes.
 
-## 39. Tổng kết
+## 39. Summary
 
-**TTL của Couchbase là expiration metadata của một KV document**, không phải một trường JSON chỉ cần đặt `expiresAt` là xong. Spring Data Couchbase hỗ trợ `@Document(expiry, expiryUnit, touchOnRead)` để đặt TTL và có thể làm mới khi đọc trực tiếp. Java SDK cung cấp `getOptions().withExpiry(true)` để quan sát hạn server cùng `touch`/`getAndTouch` để gia hạn.
+**Couchbase TTL is expiration metadata on a KV document**, not merely a JSON `expiresAt` field. Spring Data Couchbase supports `@Document(expiry, expiryUnit, touchOnRead)` to set TTL and optionally refresh on direct reads. The Java SDK provides `getOptions().withExpiry(true)` to inspect server expiration alongside `touch`/`getAndTouch` to extend it.
 
-Trong bài thực hành, **Repository lưu và đọc session**, còn **SDK touch** được gọi **sau khi kiểm tra ACTIVE và absolute deadline**, với hạn mới bằng `min(now+idleTimeout, hardExpiresAt)`. Cách này cho thấy khác biệt giữa read, authorized activity và refresh policy. `@Document(touchOnRead=true)` là lựa chọn ngắn gọn nhưng có thể gia hạn cả trên những direct reads chưa được service đánh giá quyền, và không tự giới hạn absolute lifetime.
+In this exercise, the **Repository stores and reads the session**, while **SDK `touch`** runs **after validating `ACTIVE` status and the absolute deadline**, setting the next expiry to `min(now+idleTimeout, hardExpiresAt)`. This clearly separates reads, authorized activity, and renewal policies. `@Document(touchOnRead=true)` is concise for demos, yet can renew sessions on direct reads before service authorization runs and does not enforce absolute lifetimes automatically.
 
-Một triển khai session thực tế cần thêm token bảo mật, login thật, authorization, revocation, CSRF/cookie policy, lưu ý `maxTTL`, `preserveExpiry`, CAS, clock skew, concurrency và observability. **Một lần touch thành công không đồng nghĩa user có quyền mãi mãi; một lần timeout không đồng nghĩa session đã hết hạn.**
+A production session implementation also requires strong tokens, real login, authorization, revocation, CSRF/cookie policies, and attention to `maxTTL`, `preserveExpiry`, CAS, clock skew, concurrency, and observability. **A successful `touch` does not mean a user stays authorized forever; a timeout does not mean the session expired.**
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Couchbase Server — Expiration](https://docs.couchbase.com/server/current/learn/data/expiration.html): cơ chế TTL, bucket/collection `maxTTL`, giới hạn và expiry behavior.
-2. [Couchbase Server — Manage Expiration](https://docs.couchbase.com/server/current/manage/manage-expiration.html): cấu hình expiration và quản lý time-to-live.
+1. [Couchbase Server — Expiration](https://docs.couchbase.com/server/current/learn/data/expiration.html): TTL mechanics, bucket/collection `maxTTL`, limits, and expiration behavior.
+2. [Couchbase Server — Manage Expiration](https://docs.couchbase.com/server/current/manage/manage-expiration.html): configuring expiration and managing time-to-live.
 3. [Spring Data Couchbase — @Document API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/Document.html): `expiry`, `expiryUnit`, `expiryExpression`, `touchOnRead`.
-4. [Spring Data Couchbase — @Expiry API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/Expiry.html): giá trị expiry và cấu hình property placeholder.
-5. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `expiry(Duration/Instant)`, `getAndTouch`, `withExpiry` và `preserveExpiry`.
-6. [Couchbase Java SDK — Collection API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Collection.html): `touch`, `getAndTouch` và `get`.
-7. [Couchbase Java SDK — GetOptions API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/GetOptions.html): `withExpiry(true)` và đọc expiry metadata.
-8. [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD theo key ID qua Repository.
-9. [Spring Boot — NoSQL Couchbase Support](https://docs.spring.io/spring-boot/reference/data/nosql.html): cấu hình `spring.couchbase` và bucket.
-10. [Couchbase Java SDK — Error Handling](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): timeout/retry classification cần thiết cho session refresh.
+4. [Spring Data Couchbase — @Expiry API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/Expiry.html): expiry values and property placeholder configuration.
+5. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `expiry(Duration/Instant)`, `getAndTouch`, `withExpiry`, and `preserveExpiry`.
+6. [Couchbase Java SDK — Collection API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Collection.html): `touch`, `getAndTouch`, and `get`.
+7. [Couchbase Java SDK — GetOptions API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/GetOptions.html): `withExpiry(true)` and reading expiry metadata.
+8. [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): ID-based CRUD via Repository.
+9. [Spring Boot — NoSQL Couchbase Support](https://docs.spring.io/spring-boot/reference/data/nosql.html): `spring.couchbase` and bucket configuration.
+10. [Couchbase Java SDK — Error Handling](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): timeout/retry classification essential for session refresh.
 
-**Giới hạn STEP 4:** Bài cung cấp mã hướng dẫn và kịch bản để người học triển khai trên cluster lab. Chưa build project Java, chạy integration tests hoặc tiến hành lỗi node thật trong bước soạn. Hãy khóa phiên bản Spring Boot/Spring Data/SDK/Server phù hợp và chạy Content QA chuyên môn của STEP 6 trước khi đưa mã vào sản phẩm.
-
-
-
+**STEP 4 scope limit:** This article provides instructional code and scenarios for learners to implement on a lab cluster. Neither building the Java project, running integration tests, nor injecting real node faults was performed during authoring. Lock down compatible Spring Boot/Spring Data/SDK/Server versions and complete specialized STEP 6 Content QA before adopting code in production.

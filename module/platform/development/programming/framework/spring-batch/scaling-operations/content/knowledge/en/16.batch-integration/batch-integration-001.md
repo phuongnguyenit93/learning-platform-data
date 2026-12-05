@@ -1,85 +1,85 @@
-# Vai trò module spring-batch-integration
+# Role of the spring-batch-integration Module
 
-**Chương:** Spring Batch Integration  
-**Module học:** SPRING_BATCH_SCALING_OPERATIONS
+**Chapter:** Spring Batch Integration  
+**Learning module:** SPRING_BATCH_SCALING_OPERATIONS
 
-Trong một hệ thống Spring Batch, xử lý tuần tự trong một JVM thường đủ tốt khi dữ liệu vừa phải và thời gian hoàn thành rộng rãi. Khi cần xử lý hàng triệu bản ghi trong một cửa sổ batch ngắn, hoặc muốn phân phối công việc đến nhiều tiến trình, bài toán không còn chỉ là thiết lập số thread. Hệ thống phải có cách **giao việc, trao đổi thông điệp, theo dõi trạng thái, nhận kết quả và khôi phục khi một worker bị lỗi**.
+In a Spring Batch system, sequential processing in a single JVM is usually sufficient when the data volume is moderate and the completion window is generous. When millions of records need to be processed within a short batch window, or when work needs to be distributed across multiple processes, the problem is no longer just setting the number of threads. The system must have a way to **assign work, exchange messages, track state, receive results, and recover when a worker fails**.
 
-Module **spring-batch-integration** nối mô hình batch của **Spring Batch** với khả năng điều phối bằng thông điệp của **Spring Integration**. Vai trò nổi bật của module trong hệ thống scaling là hỗ trợ **remote chunking**, **remote partitioning** và **khởi chạy job từ thông điệp**. Nó giúp các thành phần trao đổi công việc qua message channel theo một giao thức được Spring Batch hiểu, đồng thời vẫn sử dụng những khái niệm Batch quen thuộc như Job, Step, ItemReader, ItemProcessor, ItemWriter, ExecutionContext và JobRepository.
+The **spring-batch-integration** module bridges **Spring Batch**'s batch model with **Spring Integration**'s message-driven orchestration capabilities. The module's primary role in scaling systems is supporting **remote chunking**, **remote partitioning**, and **message-driven job launching**. It allows components to exchange work over message channels using a protocol understood by Spring Batch, while still using familiar Batch concepts such as Job, Step, ItemReader, ItemProcessor, ItemWriter, ExecutionContext, and JobRepository.
 
-Bài này giải thích module giải quyết vấn đề gì, vị trí của nó trong kiến trúc, khác biệt giữa hai mô hình phân tán, chi phí vận hành và tiêu chí lựa chọn. Trọng tâm là **mở rộng Spring Batch cho workload dữ liệu lớn** mà vẫn kiểm soát thread safety, retry/restart, tính đúng đắn và tài nguyên thực tế.
+This lesson explains what problems the module solves, where it fits in the architecture, the differences between the two distributed models, operational costs, and selection criteria. The focus is on **scaling Spring Batch for high-volume workloads** while maintaining control over thread safety, retry/restart, correctness, and real-world resources.
 
-## 1. spring-batch-integration nằm ở đâu?
+## 1. Where does spring-batch-integration fit?
 
-Trong hệ sinh thái Spring, ba thành phần có trách nhiệm khác nhau:
+In the Spring ecosystem, three components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm chính | Ví dụ khả năng |
+| Component | Primary responsibility | Example capabilities |
 | --- | --- | --- |
-| **Spring Batch** | Định nghĩa và thực thi batch job; quản lý job/step, chunk transaction, metadata, restart | Job, Step, Reader, Processor, Writer, JobRepository |
-| **Spring Integration** | Tổ chức luồng trao đổi thông điệp và kết nối tới hệ thống bên ngoài theo các Enterprise Integration Patterns | MessageChannel, IntegrationFlow, gateway, adapter, router, transformer |
-| **spring-batch-integration** | Cung cấp điểm nối giữa thực thi Batch và luồng message của Spring Integration | JobLaunchingMessageHandler, remote chunking, remote partitioning |
+| **Spring Batch** | Defining and executing batch jobs; managing jobs/steps, chunk transactions, metadata, restart | Job, Step, Reader, Processor, Writer, JobRepository |
+| **Spring Integration** | Organizing message exchange flows and connecting to external systems using Enterprise Integration Patterns | MessageChannel, IntegrationFlow, gateway, adapter, router, transformer |
+| **spring-batch-integration** | Providing the bridge between Batch execution and Spring Integration message flows | JobLaunchingMessageHandler, remote chunking, remote partitioning |
 
-**spring-batch-integration không phải message broker.** Module cung cấp các thành phần tích hợp, nhưng độ bền thông điệp, lưu hàng đợi, phân phối tới worker, retry ở tầng truyền tải hay bảo mật kênh phụ thuộc vào cấu hình Spring Integration và transport thực tế như JMS, AMQP hoặc một cơ chế messaging phù hợp khác.
+**spring-batch-integration is not a message broker.** The module provides integration components, whereas message durability, queue storage, delivery to workers, transport-level retries, and channel security depend on your Spring Integration configuration and the actual transport such as JMS, AMQP, or another suitable messaging mechanism.
 
-**spring-batch-integration cũng không thay thế JobRepository.** JobRepository quản lý metadata thực thi batch; broker quản lý việc vận chuyển thông điệp. Hai nơi lưu trạng thái này có chức năng khác nhau và cần được thiết kế để phối hợp khi xảy ra lỗi.
+**spring-batch-integration also does not replace JobRepository.** JobRepository manages batch execution metadata; the broker manages message transport. These two state stores serve different purposes and must be designed to coordinate when failures occur.
 
-### Vì sao cần một module cầu nối?
+### Why is a bridge module needed?
 
-Giả sử một job phải tính phí cho 18 triệu tài khoản trước 6 giờ sáng. Một step xử lý tuần tự đạt 1.000 tài khoản/giây, tương đương khoảng **5 giờ** chỉ cho 18 triệu item. Nếu cửa sổ xử lý là 2 giờ, hệ thống cần thông lượng trung bình ít nhất **2.500 item/giây** và nên có phần dự phòng.
+Suppose a job must bill 18 million accounts before 6:00 AM. A sequentially running step achieves 1,000 accounts/second, which takes about **5 hours** for 18 million items alone. If the processing window is 2 hours, the system needs an average throughput of at least **2,500 items/second**, ideally with headroom.
 
-Nâng concurrency trong một JVM có thể giúp nếu còn tài nguyên; nhưng nếu CPU, RAM hoặc giới hạn process đã hết, có thể phải chia công việc cho nhiều worker ở các máy khác nhau. Lúc này cần trả lời:
+Increasing concurrency within a single JVM can help if resources are still available; however, if CPU, RAM, or process limits are exhausted, you may have to distribute work across multiple workers on different machines. At that point, several questions must be answered:
 
-- Manager mô tả và gửi đơn vị công việc cho worker bằng cách nào?
-- Worker biết phải đọc dữ liệu ở đâu, xử lý phạm vi nào, và báo kết quả ra sao?
-- Khi worker lỗi hoặc một thông điệp được gửi lại, việc gì phải được chạy lại?
-- JobRepository và trạng thái chunk/partition được cập nhật ở đâu?
-- Tăng worker có tăng throughput thật hay khiến database, broker, API đích quá tải?
+- How does the manager describe and send units of work to workers?
+- How do workers know where to read data, which range to process, and how to report results?
+- When a worker fails or a message is redelivered, what must be re-executed?
+- Where are JobRepository and chunk/partition states updated?
+- Does adding more workers actually increase throughput, or does it overload the database, broker, or target API?
 
-spring-batch-integration cung cấp các building block cho các câu hỏi điều phối này. Tuy nhiên, nó **không tự động giải quyết** nút thắt hạ tầng hay đảm bảo kết quả không trùng khi nghiệp vụ không idempotent.
+spring-batch-integration provides the building blocks for these orchestration questions. However, it **does not automatically resolve** infrastructure bottlenecks or guarantee non-duplicate outcomes when business operations are not idempotent.
 
-## 2. Khi nào cần module này, khi nào không?
+## 2. When is this module needed, and when is it not?
 
-Một số kỹ thuật scaling của Spring Batch có thể được triển khai ngay trong cùng ứng dụng mà không cần giao tiếp giữa các tiến trình.
+Several Spring Batch scaling techniques can be implemented within the same application without inter-process communication.
 
-| Nhu cầu | Hướng triển khai thường gặp | Có cần spring-batch-integration? |
+| Need | Common implementation approach | Is spring-batch-integration needed? |
 | --- | --- | --- |
-| Nhiều chunk của một step chạy bằng các thread cục bộ | Multi-threaded step với TaskExecutor | Không bắt buộc |
-| Nhiều step/flow độc lập chạy song song trong một job | Parallel steps/split flows | Không bắt buộc |
-| Một step chia nhiều vùng dữ liệu xử lý trên cùng JVM | Local partitioning | Không bắt buộc |
-| Manager gửi chunk tới worker chạy ở tiến trình khác | Remote chunking | Có ích trực tiếp; module cung cấp hạ tầng Batch/Integration |
-| Manager chia partition cho các worker ở tiến trình/máy khác nhau | Remote partitioning | Có ích trực tiếp; module cung cấp builder và thành phần messaging |
-| Dịch vụ khác gửi lệnh bắt đầu một batch job | Message-driven job launching | Module cung cấp JobLaunchingMessageHandler |
+| Multiple chunks of a step run on local threads | Multi-threaded step with TaskExecutor | Not required |
+| Multiple independent steps/flows run concurrently in a job | Parallel steps/split flows | Not required |
+| One step splits data ranges for processing in the same JVM | Local partitioning | Not required |
+| Manager sends chunks to workers running in other processes | Remote chunking | Directly useful; the module provides Batch/Integration infrastructure |
+| Manager distributes partitions to workers across different processes/machines | Remote partitioning | Directly useful; the module provides builders and messaging components |
+| Another service sends a command to start a batch job | Message-driven job launching | The module provides JobLaunchingMessageHandler |
 
-Điểm mấu chốt: **phân biệt “chạy đồng thời” với “xử lý phân tán”.** Nhiều thread trong một process chia sẻ một không gian bộ nhớ; nhiều worker phân tán cần thông điệp, giao thức nhận kết quả, triển khai độc lập và ứng phó lỗi mạng.
+Key takeaway: **distinguish “concurrency” from “distributed processing.”** Multiple threads in one process share a single memory space; multiple distributed workers require messages, a result-collection protocol, independent deployment, and handling for network failures.
 
-Việc có khả năng chạy phân tán không có nghĩa lúc nào cũng phải dùng nó. Nếu cải thiện truy vấn, batch write hoặc local partitioning đã đáp ứng batch window, thêm broker và worker có thể tăng chi phí mà không thêm nhiều lợi ích.
+Just because distributed execution is possible does not mean you should always use it. If optimizing queries, batch writes, or local partitioning already meets the batch window, adding a broker and workers can increase operational cost without much benefit.
 
-## 3. Vai trò thứ nhất: khởi chạy batch job qua thông điệp
+## 3. First role: launching batch jobs via messages
 
-Trong nhiều hệ thống, batch job không chỉ chạy theo lịch cố định. Một sự kiện như “đã chốt số liệu ngày”, “đã nhận file đối tác”, hoặc “đơn hàng đã đủ điều kiện đối soát” có thể là tín hiệu bắt đầu job.
+In many systems, batch jobs do not only run on a fixed schedule. An event such as “daily figures finalized”, “partner file received”, or “orders eligible for reconciliation” can act as the trigger to start a job.
 
-Spring Batch có thể được khởi chạy từ mã ứng dụng thông qua **JobLauncher**. Module spring-batch-integration bổ sung **JobLaunchingMessageHandler** và **JobLaunchRequest** để nối hành động khởi chạy job với một luồng thông điệp.
+Spring Batch can be launched from application code through **JobLauncher**. The spring-batch-integration module adds **JobLaunchingMessageHandler** and **JobLaunchRequest** to connect job launching to a message flow.
 
 ~~~mermaid
 flowchart LR
-    A["Sự kiện từ scheduler / API / hệ thống khác"] --> B["Message channel"]
+    A["Event from scheduler / API / other system"] --> B["Message channel"]
     B --> C["JobLaunchingMessageHandler"]
     C --> D["JobLauncher"]
     D --> E["Job / Steps"]
     E --> F[("JobRepository")]
 ~~~
 
-**Luồng ý tưởng:**
+**Conceptual flow:**
 
-1. Hệ thống nhận một sự kiện hợp lệ và chuyển thành yêu cầu khởi chạy gồm job cần chạy và JobParameters phù hợp.
-2. Message đi tới channel được nối với JobLaunchingMessageHandler.
-3. Handler gọi JobLauncher để tạo/bắt đầu JobExecution theo quy tắc Spring Batch.
-4. Các bước của job chạy và ghi metadata thực thi vào JobRepository.
-5. Hệ thống gọi lệnh có thể nhận thông tin về lần thực thi, rồi theo dõi trạng thái thực tế qua JobRepository hoặc cơ chế thông báo trạng thái được thiết kế riêng.
+1. The system receives a valid event and converts it into a launch request containing the target job and appropriate JobParameters.
+2. The message arrives at the channel connected to JobLaunchingMessageHandler.
+3. The handler invokes JobLauncher to create/start a JobExecution according to Spring Batch rules.
+4. The job's steps execute and record execution metadata in JobRepository.
+5. The caller can receive information about the execution attempt, then track actual status via JobRepository or a custom status-notification mechanism.
 
-### Ví dụ mã Java tối giản
+### Minimal Java code example
 
-Ví dụ sau minh họa việc tạo handler và flow trong một ứng dụng đã cấu hình Spring Batch, Spring Integration cùng các bean Job/JobLauncher:
+The following example illustrates creating the handler and flow in an application that already has Spring Batch, Spring Integration, and Job/JobLauncher beans configured:
 
 ~~~java
 import org.springframework.batch.core.launch.JobLauncher;
@@ -108,20 +108,20 @@ public class BatchLaunchIntegrationConfig {
 }
 ~~~
 
-Channel **batchLaunchRequests** ở đây là điểm vào của flow. Cách nhận request từ HTTP, queue hoặc scheduler là một cấu hình khác; ví dụ chưa triển khai security, xác thực sự kiện hay định tuyến lỗi.
+The **batchLaunchRequests** channel here is the entry point of the flow. How requests are received from HTTP, a queue, or a scheduler is a separate configuration; this example does not yet implement security, event validation, or error routing.
 
-Để tạo lệnh, hệ thống có thể dùng đối tượng **JobLaunchRequest** mang Job và JobParameters. Đừng dùng một giá trị thời gian ngẫu nhiên làm tham số định danh cho mọi lần nhận lại thông điệp: nếu cùng một sự kiện được gửi hai lần nhưng có JobParameters định danh khác nhau, Spring Batch có thể coi đó là hai JobInstance khác nhau và chạy trùng nghiệp vụ.
+To construct the command, the system can use a **JobLaunchRequest** object carrying the Job and JobParameters. Do not use a random timestamp as an identifying parameter on every redelivery of a message: if the same event is delivered twice with different identifying JobParameters, Spring Batch may treat them as two distinct JobInstances and execute duplicate business work.
 
-**Lưu ý về bất đồng bộ:** JobLaunchingMessageHandler sử dụng JobLauncher; hành vi handler trả kết quả trước hay sau khi job hoàn tất phụ thuộc cấu hình JobLauncher. Nhận được phản hồi “đã khởi chạy” không đồng nghĩa job đã hoàn tất thành công. Hệ thống điều phối phải quan sát trạng thái JobExecution theo cách phù hợp.
+**Note on asynchronicity:** JobLaunchingMessageHandler uses JobLauncher; whether the handler returns before or after the job finishes depends on how JobLauncher is configured. Receiving a “launched” response does not mean the job has completed successfully. The orchestrating system must observe JobExecution status appropriately.
 
-## 4. Vai trò thứ hai: remote chunking
+## 4. Second role: remote chunking
 
-**Remote chunking** chia một chunk-oriented step thành hai phần: manager đảm nhiệm **đọc dữ liệu, tạo chunk và gửi yêu cầu**, còn worker đảm nhiệm **xử lý và ghi chunk** rồi gửi kết quả về.
+**Remote chunking** splits a chunk-oriented step into two parts: the manager handles **reading data, creating chunks, and sending requests**, while workers handle **processing and writing chunks** and sending results back.
 
 ~~~mermaid
 flowchart TB
-    SRC[("Nguồn dữ liệu")] --> READER["Manager: ItemReader"]
-    READER --> CHUNK["Đóng gói ChunkRequest"]
+    SRC[("Data source")] --> READER["Manager: ItemReader"]
+    READER --> CHUNK["Package ChunkRequest"]
     CHUNK --> REQ[("Request channel / broker")]
     REQ --> W1["Worker A: Processor → Writer"]
     REQ --> W2["Worker B: Processor → Writer"]
@@ -129,43 +129,43 @@ flowchart TB
     W1 --> REP[("Reply channel / broker")]
     W2 --> REP
     W3 --> REP
-    REP --> MGR["Manager nhận ChunkResponse"]
-    MGR --> META[("Theo dõi trạng thái step")]
+    REP --> MGR["Manager receives ChunkResponse"]
+    MGR --> META[("Track step state")]
 ~~~
 
-### Cách thực thi
+### How it executes
 
-1. **Manager** dùng ItemReader lấy các item và tạo những nhóm item theo chunk size đã cấu hình.
-2. Các chunk được chuyển thành message theo giao thức remote chunking và gửi tới một **request channel**.
-3. Một trong các **worker** nhận chunk, chạy ItemProcessor/ItemWriter và xử lý giao dịch ghi phù hợp.
-4. Worker gửi **response** để manager biết kết quả xử lý.
-5. Manager theo dõi các chunk đã gửi, những phản hồi đang chờ và trạng thái step để xác định thời điểm kết thúc hoặc thất bại.
+1. The **Manager** uses ItemReader to read items and group them according to the configured chunk size.
+2. Chunks are converted into messages following the remote chunking protocol and sent to a **request channel**.
+3. One of the **workers** receives the chunk, runs ItemProcessor/ItemWriter, and handles the write transaction appropriately.
+4. The worker sends a **response** so the manager knows the processing result.
+5. The manager tracks sent chunks, pending replies, and step state to determine when the step completes or fails.
 
-Các thành phần thường thấy ở mức cấu hình là **RemoteChunkingManagerStepBuilder** và **RemoteChunkingWorkerBuilder**. Tên phương thức khởi tạo, yêu cầu transaction manager và wiring cụ thể phụ thuộc phiên bản Spring Batch; cần dùng API tương ứng với phiên bản của dự án.
+Commonly seen configuration components are **RemoteChunkingManagerStepBuilder** and **RemoteChunkingWorkerBuilder**. Exact factory method names, transaction manager requirements, and wiring depend on the Spring Batch version; use the API corresponding to your project's version.
 
-### Tại sao remote chunking có thể tăng tốc?
+### Why can remote chunking speed things up?
 
-Remote chunking hữu ích khi đọc dữ liệu từ nguồn là tương đối nhanh và tập trung được, nhưng phần **process/write** tốn thời gian hoặc cần phân phối tới nhiều máy.
+Remote chunking is useful when reading from the source is relatively fast and can be centralized, while **processing/writing** is time-consuming or needs to be distributed across multiple machines.
 
-Ví dụ: manager đọc 50.000 bản ghi/giây từ bảng staging, nhưng mỗi item cần tính toán tốn CPU. Nếu có thể phân phối các chunk độc lập cho nhiều worker, tổng throughput xử lý có cơ hội tăng miễn là broker và hệ thống đích đáp ứng được.
+For example: the manager reads 50,000 records/second from a staging table, but each item requires CPU-intensive computation. If independent chunks can be distributed to multiple workers, total processing throughput can increase as long as the broker and target system can keep up.
 
-Ngược lại, **manager vẫn là nơi đọc và tạo chunk**. Nếu ItemReader chỉ lấy được 800 item/giây thì 20 worker cũng không thể nâng thông lượng đầu-cuối vượt xa giới hạn cung cấp dữ liệu ấy.
+Conversely, **the manager is still the place that reads and creates chunks**. If ItemReader can only fetch 800 items/second, then even 20 workers cannot push end-to-end throughput far beyond that data-supply limit.
 
-### Điều gì thực sự được gửi qua message?
+### What is actually sent over messages?
 
-Trong remote chunking, message mang **dữ liệu item của chunk** hoặc biểu diễn của chúng theo giao thức. Vì vậy:
+In remote chunking, messages carry the **chunk's item data** or their protocol representation. Therefore:
 
-- Item phải được serialize/deserialize tương thích giữa manager và worker.
-- Payload lớn gây áp lực lên broker, network, bộ nhớ và chi phí lưu thông điệp.
-- Dữ liệu nhạy cảm cần được xử lý theo chính sách bảo mật và khả năng truy cập thông điệp.
-- Request và reply phải được định tuyến và liên kết đúng với chunk/step; không tùy tiện làm mất metadata cần cho giao thức.
-- Khi worker hoặc broker gặp sự cố, message có thể bị xử lý lại; writer phải chịu được trường hợp replay theo thiết kế hệ thống.
+- Items must be serialized/deserialized compatibly between manager and workers.
+- Large payloads put pressure on the broker, network, memory, and message storage costs.
+- Sensitive data must be handled according to security and message access policies.
+- Requests and replies must be routed and correlated properly with the chunk/step; do not arbitrarily strip metadata required by the protocol.
+- When a worker or broker fails, messages may be reprocessed; the writer must tolerate replay according to the system design.
 
-**Không nên hiểu “remote” là tự động exactly-once.** Giao dịch commit ở database đích và xác nhận xử lý message ở broker thường không thuộc một giao dịch nguyên tử chung. Nếu worker ghi thành công nhưng mất reply, hệ thống cần quy tắc rõ ràng để khôi phục và chống trùng tác động nghiệp vụ.
+**Do not assume “remote” automatically means exactly-once.** Committing a transaction in the target database and acknowledging a message in the broker usually do not belong to a single atomic transaction. If a worker commits a write but loses the reply, the system needs clear rules for recovery and preventing duplicate business effects.
 
-## 5. Vai trò thứ ba: remote partitioning
+## 5. Third role: remote partitioning
 
-**Remote partitioning** chia một step logic thành các **partition**, mỗi partition được thực thi bằng một StepExecution riêng. Manager quyết định các vùng dữ liệu; worker được giao vùng dữ liệu và tự thực hiện đầy đủ chu trình **read → process → write**.
+**Remote partitioning** divides a logical step into **partitions**, each executed as its own StepExecution. The manager determines the data ranges; workers are assigned a data range and execute the full **read → process → write** cycle themselves.
 
 ~~~mermaid
 flowchart TB
@@ -173,43 +173,43 @@ flowchart TB
     M --> P2["Partition B: ID 250001–500000"]
     M --> P3["Partition C: ID 500001–750000"]
     M --> P4["Partition D: ID 750001–1000000"]
-    P1 --> Q[("Kênh yêu cầu partition")]
+    P1 --> Q[("Partition request channel")]
     P2 --> Q
     P3 --> Q
     P4 --> Q
     Q --> W1["Worker 1: Reader → Processor → Writer"]
     Q --> W2["Worker 2: Reader → Processor → Writer"]
     Q --> W3["Worker 3: Reader → Processor → Writer"]
-    W1 --> JR[("JobRepository chung")]
+    W1 --> JR[("Shared JobRepository")]
     W2 --> JR
     W3 --> JR
     JR --> M
 ~~~
 
-Trong sơ đồ, nhiều partition có thể được worker xử lý lần lượt hoặc đồng thời tùy số worker và concurrency cấu hình. Sơ đồ không ngụ ý partition luôn được gán cố định cho một máy.
+In the diagram, multiple partitions may be processed by workers sequentially or concurrently depending on the number of workers and configured concurrency. The diagram does not imply that a partition is permanently pinned to a single machine.
 
-### Khác với remote chunking ở đâu?
+### How does it differ from remote chunking?
 
-Manager của remote partitioning **gửi mô tả công việc**, chẳng hạn khoảng ID, ngày giao dịch hoặc file cần xử lý. Worker sử dụng thông tin trong **ExecutionContext** của partition để tạo reader riêng, đọc trực tiếp phần dữ liệu cần xử lý, xử lý và ghi kết quả. Thông thường các worker remote partitioning cần quyền truy cập vào **JobRepository chung** của hệ thống Spring Batch và các tài nguyên nguồn/đích cần thiết.
+The manager in remote partitioning **sends work descriptions**, such as an ID range, transaction date, or file to process. Workers use information in the partition's **ExecutionContext** to create their own reader, read their assigned data slice directly, process it, and write the results. Typically, remote partitioning workers need access to the Spring Batch system's **shared JobRepository** and the required source/target resources.
 
-Vì không phải gửi từng item qua manager, remote partitioning thường phù hợp hơn khi dữ liệu đầu vào có thể chia độc lập và worker có thể truy cập nguồn dữ liệu. Chi phí message có thể giảm đáng kể so với chuyển toàn bộ chunk.
+Because individual items do not have to be sent through the manager, remote partitioning is usually a better fit when input data can be split independently and workers can access the data source. Messaging overhead can be significantly lower than transferring entire chunks.
 
-Các thành phần hỗ trợ cấu hình có tên **RemotePartitioningManagerStepBuilder** và **RemotePartitioningWorkerStepBuilder**. Chúng kết nối cơ chế partitioning của Spring Batch với các message channel và cơ chế thu thập kết quả worker. Cấu hình cách manager nhận kết quả có thể phụ thuộc cơ chế messaging hoặc metadata repository theo API và phiên bản sử dụng.
+Configuration support components are named **RemotePartitioningManagerStepBuilder** and **RemotePartitioningWorkerStepBuilder**. They connect Spring Batch's partitioning mechanism to message channels and worker result collection. How the manager receives results may depend on the messaging mechanism or metadata repository depending on the API and version used.
 
-### Thiết kế partition an toàn
+### Designing safe partitions
 
-Ví dụ partition theo khoảng ID của bảng giao dịch:
+Example of partitioning by ID range on a transactions table:
 
-| Partition | minId | maxId | Điều kiện đọc |
+| Partition | minId | maxId | Read condition |
 | --- | ---: | ---: | --- |
-| p0 | 1 | 250.000 | ID từ 1 đến 250.000 |
-| p1 | 250.001 | 500.000 | ID từ 250.001 đến 500.000 |
-| p2 | 500.001 | 750.000 | ID từ 500.001 đến 750.000 |
-| p3 | 750.001 | 1.000.000 | ID từ 750.001 đến 1.000.000 |
+| p0 | 1 | 250.000 | ID from 1 to 250,000 |
+| p1 | 250.001 | 500.000 | ID from 250,001 to 500,000 |
+| p2 | 500.001 | 750.000 | ID from 500,001 to 750,000 |
+| p3 | 750.001 | 1.000.000 | ID from 750,001 to 1,000,000 |
 
-Manager đặt biên trong ExecutionContext, worker đọc đúng phạm vi của mình. Nếu các khoảng không giao nhau và bao phủ đầy đủ đầu vào đã chốt, hệ thống tránh được việc hai worker đọc một bản ghi chỉ vì khoảng partition chồng lấn.
+The manager sets the bounds in ExecutionContext, and each worker reads only its own range. If the ranges are non-overlapping and fully cover the fixed input, the system avoids two workers reading the same record due to overlapping partition bounds.
 
-Ví dụ lớp tạo các partition theo khoảng ID (dùng để minh họa thuật toán, chưa bao gồm bước truy vấn dữ liệu hay cấu hình remote messaging):
+Example class for creating partitions by ID range (for illustrating the algorithm only; excludes data querying or remote messaging configuration):
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -252,39 +252,39 @@ public class IdRangePartitioner implements Partitioner {
 }
 ~~~
 
-Reader của worker cần có phạm vi theo **stepExecutionContext**, chẳng hạn minId/maxId, và phải giới hạn cả hai đầu điều kiện đọc. Ví dụ phân hoạch này giả định ID dương từ 1 đến maxId và dataset cần xử lý đã được xác định; với thực tế có nhiều khoảng trống, dữ liệu đang thay đổi hoặc khối lượng xử lý không đồng đều, cần chọn chiến lược partition khác.
+The worker's reader needs to be scoped by **stepExecutionContext**, such as minId/maxId, and must bound both ends of the read condition. This partitioning example assumes positive IDs from 1 to maxId and that the target dataset is already fixed; in reality with large ID gaps, mutating data, or uneven processing cost, a different partitioning strategy is required.
 
-**Điểm rất quan trọng cho restart:** không nên tính lại các biên partition dựa trên dữ liệu đang liên tục thay đổi nếu điều đó làm một JobInstance khi restart có cách chia khác với lúc chạy ban đầu. Tên partition, input snapshot hoặc mốc lọc cần ổn định theo chính sách restart của job.
+**Very important point for restart:** do not recompute partition boundaries from continuously changing data if doing so causes a restarted JobInstance to partition differently from its initial run. Partition names, input snapshots, or filter watermarks must remain stable according to the job's restart policy.
 
-## 6. So sánh remote chunking và remote partitioning
+## 6. Comparing remote chunking and remote partitioning
 
-| Tiêu chí | Remote chunking | Remote partitioning |
+| Criterion | Remote chunking | Remote partitioning |
 | --- | --- | --- |
-| Manager làm gì? | Đọc item, tạo/gửi chunk, nhận phản hồi | Chia dữ liệu thành partition, phân công và tổng hợp trạng thái |
-| Worker làm gì? | Xử lý và ghi các item đã được gửi | Tự đọc, xử lý và ghi phần dữ liệu được giao |
-| Payload đi qua message | Thường chứa item/chunk | Thường chứa mô tả partition và metadata điều phối |
-| Worker có cần đọc nguồn dữ liệu? | Không bắt buộc, vì item được gửi từ manager | Thường có, vì worker tự chạy ItemReader |
-| Nút thắt điển hình | Reader/manager, message throughput và kích thước payload | Data source/target, lệch tải partition, JobRepository, giới hạn worker |
-| Mô hình trạng thái chính | Manager theo dõi chunk và phản hồi; worker xử lý từ thông điệp | Mỗi partition có StepExecution/ExecutionContext riêng |
-| Khả năng chia việc | Phù hợp khi không dễ chia nguồn đọc nhưng có thể chia chunk | Phù hợp khi input chia được thành các vùng độc lập, ổn định |
-| Phục hồi | Cần kiểm tra tình huống gửi lại chunk và tính idempotent của output | Cần kiểm tra trạng thái StepExecution và khả năng chạy lại partition |
-| Chi phí messaging | Có thể cao vì gửi nhiều chunk và item | Thường thấp hơn nếu mỗi partition xử lý nhiều item |
+| What does the manager do? | Reads items, creates/sends chunks, receives replies | Splits data into partitions, assigns work, and aggregates state |
+| What does the worker do? | Processes and writes the items sent to it | Reads, processes, and writes its assigned data slice independently |
+| Payload sent over messages | Typically contains items/chunks | Typically contains partition descriptions and orchestration metadata |
+| Does the worker need to read the data source? | Not required, since items are sent from the manager | Usually yes, since the worker runs its own ItemReader |
+| Typical bottlenecks | Reader/manager, message throughput, and payload size | Data source/target, partition skew, JobRepository, worker limits |
+| Primary state model | Manager tracks chunks and replies; workers process from messages | Each partition has its own StepExecution/ExecutionContext |
+| Work-splitting suitability | Fits when the read source is hard to split, but chunks can be distributed | Fits when input can be split into independent, stable regions |
+| Recovery | Must handle chunk redelivery and output idempotency | Must check StepExecution state and partition re-runnability |
+| Messaging cost | Can be high because many chunks and items are sent | Usually lower when each partition processes many items |
 
-### Ví dụ lựa chọn
+### Selection examples
 
-**Tình huống A – phân tích dữ liệu từ nguồn đọc tập trung:** Một nguồn cung cấp stream dữ liệu chỉ cho phép đọc tuần tự, còn tính toán trên từng item độc lập, tốn CPU. Remote chunking có thể giúp phân tải phần xử lý cho các worker mà không phải chia nguồn đọc.
+**Scenario A – analyzing data from a centralized read source:** A streaming data source only supports sequential reading, while per-item computation is independent and CPU-heavy. Remote chunking can offload processing to workers without having to split the read source.
 
-**Tình huống B – nhập dữ liệu từ các file riêng:** Có 400 file CSV độc lập nằm trong kho lưu trữ mà mọi worker đều truy cập được. Mỗi partition nhận danh sách file hoặc một file cụ thể, tự đọc và ghi dữ liệu. Remote partitioning thường rõ ràng, giảm việc gửi toàn bộ nội dung file qua message.
+**Scenario B – importing data from separate files:** There are 400 independent CSV files in a storage repository accessible by all workers. Each partition receives a list of files or a specific file, reads it directly, and writes the data. Remote partitioning is usually clearer and avoids sending entire file contents over messages.
 
-**Tình huống C – cập nhật một bảng DB đang có lock contention:** Nếu database đã bão hòa vì ghi, cả hai mô hình đều có thể làm tình hình tệ hơn. Cần tối ưu SQL, chiến lược khóa, batch write, index, tần suất commit, hoặc hạ mức đồng thời trước khi mở rộng thêm worker.
+**Scenario C – updating a DB table experiencing lock contention:** If the database is already saturated with writes, either model can make things worse. You need to optimize SQL, locking strategy, batch writes, indexes, commit frequency, or lower concurrency before scaling out more workers.
 
-## 7. Các khối cấu hình phải phối hợp
+## 7. Configuration blocks that must work together
 
-Một hệ thống dùng spring-batch-integration thường có các khối sau:
+A system using spring-batch-integration typically includes the following blocks:
 
 ~~~mermaid
 flowchart TB
-    subgraph CTRL["Điều phối / Manager"]
+    subgraph CTRL["Orchestration / Manager"]
        JOB["Job / Manager Step"]
        CHANNELS["Request & Reply Channels"]
     end
@@ -296,7 +296,7 @@ flowchart TB
        WA["Worker A"]
        WB["Worker B"]
     end
-    subgraph PERSIST["Trạng thái và dữ liệu"]
+    subgraph PERSIST["State and data"]
        JR[("JobRepository")]
        DB[("Data source / Data sink")]
     end
@@ -313,176 +313,176 @@ flowchart TB
     WB <--> DB
 ~~~
 
-Sơ đồ là kiến trúc tổng quát thiên về remote partitioning. Với remote chunking, manager còn đọc trực tiếp từ data source và worker không nhất thiết cần tương tác với JobRepository giống remote partitioning. Cách nối từng bean hoặc topology chính xác phụ thuộc phiên bản thư viện và thiết kế giao vận.
+This diagram shows a general architecture leaning toward remote partitioning. In remote chunking, the manager also reads directly from the data source, and workers do not necessarily interact with JobRepository in the same way as in remote partitioning. Exact bean wiring and topology depend on library versions and transport design.
 
-### 7.1. Dependency
+### 7.1. Dependencies
 
-Nếu sử dụng Gradle Kotlin DSL và dự án có cơ chế quản lý phiên bản phụ thuộc Spring nhất quán, dependency có thể được khai báo như sau:
+If using Gradle Kotlin DSL and the project has consistent Spring dependency version management, dependencies can be declared as follows:
 
 ~~~kotlin
 dependencies {
     implementation("org.springframework.batch:spring-batch-integration")
     implementation("org.springframework.integration:spring-integration-core")
 
-    // Chỉ bổ sung adapter thực sự sử dụng, ví dụ:
+    // Only add the adapter actually used, for example:
     // implementation("org.springframework.integration:spring-integration-amqp")
 }
 ~~~
 
-Thư viện transport, client broker và cấu hình serialization cần thêm theo môi trường triển khai. Không nên chốt tùy tiện phiên bản riêng cho Batch và Integration nếu đang dùng dependency management của Spring Boot/BOM; phải kiểm tra chúng tương thích trong dự án.
+Transport libraries, broker clients, and serialization configuration must be added according to the deployment environment. Do not arbitrarily pin separate versions for Batch and Integration if you are using Spring Boot/BOM dependency management; verify their compatibility in the project.
 
-### 7.2. Message channel và adapter
+### 7.2. Message channels and adapters
 
-**MessageChannel** là abstraction cho việc gửi và nhận thông điệp trong ứng dụng. Một channel nội bộ không tự đảm bảo bền vững qua restart. **Spring Integration adapter** kết nối message flow với broker hoặc hệ thống bên ngoài.
+**MessageChannel** is the abstraction for sending and receiving messages within the application. An in-memory channel does not automatically guarantee durability across restarts. **Spring Integration adapters** connect message flows to a broker or external system.
 
-Trong môi trường production cần xác định rõ:
+In production environments, clearly define:
 
-- **Request channel**: manager gửi yêu cầu cho worker.
-- **Reply channel**: kết quả xử lý được gửi về nơi manager theo dõi.
-- **Delivery semantics**: khi nào message được xác nhận đã nhận/xử lý; có khả năng gửi lặp không?
-- **Correlation**: thông điệp thuộc JobExecution, StepExecution, chunk hoặc partition nào?
-- **Serialization**: manager và worker có đọc hiểu cùng payload/context khi triển khai khác phiên bản không?
-- **Backpressure**: khi worker chậm, manager có giới hạn số request đang bay (in-flight) và độ dài queue không?
-- **Security**: chứng thực broker, phân quyền channel, mã hóa đường truyền và tránh đặt dữ liệu bí mật không cần thiết trong payload.
+- **Request channel**: where the manager sends requests to workers.
+- **Reply channel**: where processing results are sent back for the manager to track.
+- **Delivery semantics**: when a message is acknowledged as received/processed; whether redelivery can occur.
+- **Correlation**: which JobExecution, StepExecution, chunk, or partition a message belongs to.
+- **Serialization**: whether the manager and workers can read the same payload/context when deployed on different versions.
+- **Backpressure**: when workers are slow, whether the manager limits in-flight requests and queue depth.
+- **Security**: broker authentication, channel authorization, transport encryption, and avoiding unnecessary secrets in payloads.
 
-Không nên tùy ý thay đổi những header/correlation identifier mà các thành phần remote chunking hoặc partitioning yêu cầu; nếu adapter tự định nghĩa envelope, cần bảo toàn phần metadata giao thức.
+Do not arbitrarily modify headers or correlation identifiers required by remote chunking or partitioning components; if an adapter defines a custom envelope, preserve the protocol metadata.
 
-### 7.3. JobRepository và ExecutionContext
+### 7.3. JobRepository and ExecutionContext
 
-**JobRepository** lưu thông tin JobInstance, JobExecution và StepExecution. **ExecutionContext** lưu trạng thái cần thiết để step/partition có thể khôi phục theo cơ chế Spring Batch.
+**JobRepository** stores JobInstance, JobExecution, and StepExecution information. **ExecutionContext** stores state needed for a step/partition to recover under Spring Batch's restart mechanism.
 
-Trong remote partitioning, manager và worker thường được cấu hình kết nối tới cùng kho metadata Batch, nhưng phải xác định topology cụ thể cho phiên bản và cách triển khai. Việc dùng chung metadata store **không đồng nghĩa** các worker phải dùng cùng một object Java hay bộ nhớ JVM.
+In remote partitioning, the manager and workers are usually configured to connect to the same Batch metadata store, though the exact topology must be determined for your version and deployment model. Sharing a metadata store **does not mean** workers share a Java object or JVM memory.
 
-ExecutionContext nên chứa dữ liệu mô tả công việc **ngắn, ổn định, có thể serialize**, chẳng hạn biên ID hoặc tên file. Không nên nhét hàng triệu item, kết nối DB đang mở hay object không hỗ trợ serialize vào context.
+ExecutionContext should hold **short, stable, serializable** work descriptions, such as ID bounds or file names. Do not stuff millions of items, open DB connections, or non-serializable objects into the context.
 
-## 8. Thread safety: điều gì thay đổi khi có nhiều worker?
+## 8. Thread safety: what changes with multiple workers?
 
-Việc tách worker thành nhiều process tránh được một số race condition do nhiều thread cùng sửa **một instance** Reader/Writer trong JVM. Tuy nhiên vẫn còn các rủi ro khi nhiều worker cùng truy cập **tài nguyên bên ngoài**.
+Separating workers into multiple processes avoids certain race conditions caused by multiple threads mutating **a single** Reader/Writer instance in one JVM. However, risks remain when multiple workers access **external resources** concurrently.
 
-Ví dụ hai partition cùng cập nhật một tài khoản tổng hợp có thể xảy ra lost update hoặc lock contention dù mỗi worker có bộ nhớ hoàn toàn riêng. Ranh giới partition phải dựa trên khóa nghiệp vụ, không chỉ dựa trên việc chia số lượng item cho đều.
+For example, two partitions updating the same summary account can still suffer lost updates or lock contention even though each worker has completely separate memory. Partition boundaries must be based on business keys, not merely on splitting item counts evenly.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. **Độc lập đầu vào:** mỗi partition xử lý đúng phạm vi, không bỏ sót hoặc lặp item vì chia vùng chồng nhau.
-2. **An toàn đầu ra:** unique key, upsert, transaction, versioning hoặc cơ chế chống ghi trùng theo yêu cầu nghiệp vụ.
-3. **Không giả định thứ tự toàn cục:** chunk/partition khác nhau có thể hoàn thành theo thứ tự khác nhau.
-4. **Giới hạn tài nguyên chia sẻ:** số worker, DB connection pool, API quota, disk/network và khả năng chịu tải của metadata database.
-5. **Cấu hình StepScope đúng:** tạo state gắn với StepExecution/partition tương ứng; tránh giữ state biến đổi trong singleton dùng chung không kiểm soát.
+1. **Input independence:** each partition processes its exact scope, with no missed or duplicated items caused by overlapping bounds.
+2. **Output safety:** unique keys, upserts, transactions, versioning, or duplicate-write prevention mechanisms according to business requirements.
+3. **No global ordering assumptions:** different chunks/partitions may complete in different orders.
+4. **Limit shared resources:** worker count, DB connection pools, API quotas, disk/network bandwidth, and the load capacity of the metadata database.
+5. **Proper StepScope configuration:** create state bound to the corresponding StepExecution/partition; avoid holding mutable state in uncontrolled shared singletons.
 
-Remote chunking đặc biệt cần xem xét mọi side effect mà Processor hoặc Writer tạo ra. Một yêu cầu được phát lại sau sự cố broker có thể gọi API hoặc ghi DB lần nữa nếu không được kiểm soát.
+Remote chunking in particular requires inspecting every side effect produced by the Processor or Writer. A request replayed after a broker failure can invoke an API or write to the DB again if not controlled.
 
-## 9. Retry, restart và xử lý lỗi
+## 9. Retry, restart, and error handling
 
-Một hệ thống batch phân tán có ít nhất **hai kiểu lỗi**: lỗi nghiệp vụ hoặc dữ liệu trong step và lỗi giao tiếp/triển khai giữa manager, broker, worker. Một chính sách retry duy nhất không thể giải quyết tất cả.
+A distributed batch system has at least **two categories of failures**: business or data errors inside a step, and communication/deployment errors between the manager, broker, and workers. A single retry policy cannot solve both.
 
-| Tình huống lỗi | Rủi ro | Điều cần thiết kế/kiểm thử |
+| Failure scenario | Risk | What to design/test |
 | --- | --- | --- |
-| Worker chết trước khi ghi kết quả | Partition/chunk chưa hoàn tất | Cơ chế phát hiện timeout, redelivery, khôi phục trạng thái |
-| Worker commit DB rồi mất reply | Manager chưa biết kết quả, có thể nhận xử lý lại | Idempotent write, khóa nghiệp vụ, cách đối soát kết quả |
-| Manager restart khi còn request in-flight | Mất tracking hoặc gửi trùng request | Kho metadata bền vững, trạng thái broker, quy tắc restart |
-| Broker tạm mất kết nối | Request/reply trễ hoặc thất lạc nếu channel không bền vững | Retry transport có giới hạn, queue durability, monitoring |
-| Một partition có dữ liệu lỗi | StepExecution thất bại hoặc skip nhiều item | Chính sách skip/retry theo lỗi, báo cáo bản ghi lỗi |
-| Hai worker cùng ghi một bản ghi tổng hợp | Lock contention hoặc sai lệch kết quả | Thiết kế partition theo khóa, kiểm soát transaction và locking |
-| Worker xử lý quá chậm | Queue backlog, quá batch window | Giới hạn in-flight, phân phối lại, giảm batch size khi phù hợp |
-| Phiên bản payload giữa worker/manager lệch | Không deserialize được message | Versioning dữ liệu, quy trình triển khai tương thích |
+| Worker dies before writing results | Partition/chunk incomplete | Timeout detection, redelivery, state recovery |
+| Worker commits DB then loses reply | Manager does not know the outcome and may re-dispatch | Idempotent writes, business keys, result reconciliation |
+| Manager restarts with in-flight requests | Lost tracking or duplicate requests sent | Durable metadata store, broker state, restart rules |
+| Broker temporarily disconnects | Delayed or lost requests/replies if channels are not durable | Bounded transport retries, queue durability, monitoring |
+| One partition has bad data | StepExecution fails or skips many items | Error-specific skip/retry policies, bad-record reporting |
+| Two workers write to the same summary record | Lock contention or corrupted totals | Key-based partitioning, transaction and locking control |
+| Worker processes too slowly | Queue backlog, missing the batch window | In-flight limits, rebalancing, reducing batch size when appropriate |
+| Payload version mismatch between worker/manager | Message deserialization failure | Data versioning, compatible rollout procedures |
 
-### Ba lớp retry phải phân biệt
+### Three retry layers to distinguish
 
-- **Retry trong step** cho lỗi xử lý item hoặc ghi dữ liệu tạm thời, ví dụ deadlock có thể phục hồi. Cần giới hạn số lần và áp dụng backoff phù hợp.
-- **Redelivery của transport** cho lỗi tiếp nhận/xác nhận message. Message được gửi lại không đồng nghĩa nghiệp vụ chưa chạy.
-- **Restart của Spring Batch** cho JobExecution/StepExecution thất bại. Restart theo metadata, checkpoint và JobParameters có thể tái thực hiện một phần công việc.
+- **In-step retry** for item processing or transient write errors, such as recoverable deadlocks. Bound retry counts and apply appropriate backoff.
+- **Transport redelivery** for message receipt/acknowledgement failures. A redelivered message does not mean business logic has not already run.
+- **Spring Batch restart** for failed JobExecution/StepExecution runs. Restarting from metadata, checkpoints, and JobParameters may re-execute part of the work.
 
-Ba lớp trên có thể tương tác. Nếu mỗi lớp retry ba lần không được phối hợp, một lỗi có thể dẫn tới nhiều lần gọi downstream ngoài dự kiến. Vì vậy phải xác định ai sở hữu retry của từng loại lỗi, giới hạn tổng tác động và cách theo dõi replay.
+These three layers can interact. If each layer retries three times without coordination, a single failure can trigger many unexpected downstream calls. You must define who owns retries for each error type, cap total impact, and track replays.
 
-**Checkpoint chỉ giải quyết phần việc thuộc giao dịch và trạng thái được Spring Batch kiểm soát.** Nếu Worker gọi một dịch vụ ngoài rồi database rollback, lời gọi ấy có thể đã thành công. Với side effect không transaction chung, nên dùng idempotency key, transactional outbox/inbox hoặc cơ chế đối soát thích hợp.
+**Checkpoints only cover work within transactions and state controlled by Spring Batch.** If a worker calls an external service and then the database rolls back, that external call may already have succeeded. For side effects outside a shared transaction, use idempotency keys, transactional outbox/inbox, or an appropriate reconciliation mechanism.
 
-### Dead-letter queue (DLQ) có vai trò gì?
+### What role does a Dead-letter queue (DLQ) play?
 
-Một thông điệp không thể xử lý sau số lần thử hữu hạn có thể được đưa vào DLQ theo chính sách broker/adapter. Điều này giúp nhóm vận hành điều tra dữ liệu và lỗi giao vận. Tuy nhiên DLQ **không tự đánh dấu StepExecution thành COMPLETED**, cũng không sửa dữ liệu nghiệp vụ. Cần quy trình xác định có được phát lại, sửa dữ liệu, restart job hay hủy job.
+A message that cannot be processed after a finite number of attempts can be routed to a DLQ according to broker/adapter policy. This helps operations teams investigate data and transport errors. However, a DLQ **does not automatically mark a StepExecution as COMPLETED**, nor does it fix business data. You need a procedure to decide whether to replay, fix data, restart the job, or fail/cancel the job.
 
-## 10. Đo hiệu năng và quan sát toàn tuyến
+## 10. Performance measurement and end-to-end observability
 
-Khi chia việc qua message, thời gian job không chỉ còn là thời gian Reader/Processor/Writer. Phải đo **toàn tuyến**, từ lúc manager tạo yêu cầu đến khi worker commit và manager ghi nhận hoàn thành.
+When distributing work via messages, job duration is no longer just Reader/Processor/Writer time. You must measure **end-to-end**, from when the manager creates a request until the worker commits and the manager records completion.
 
-| Chỉ số | Câu hỏi hỗ trợ |
+| Metric | Question it helps answer |
 | --- | --- |
-| Job/step elapsed time, read/write/skip/rollback count | Job có đạt batch window và xử lý đủ dữ liệu không? |
-| Throughput cuối tuyến (item/giây) | Scale thêm worker có cải thiện thực tế không? |
-| Request queue depth và tuổi message | Broker có đang tích backlog không? |
-| Worker active/idle, item/giây theo worker | Worker có được phân tải đều không? |
-| Số request in-flight, thời gian chờ reply | Manager có đang gửi nhanh hơn khả năng hoàn tất không? |
-| Thời gian từng partition và phân bố item/partition | Có partition bị lệch tải hoặc bị “đuôi dài” không? |
-| Retries, redeliveries, timeout, DLQ count | Có lỗi bị che dưới throughput nhìn có vẻ cao không? |
-| CPU, heap, GC, DB connections, lock waits, IOPS | Tài nguyên nào đã chạm trần? |
-| Sai lệch đối soát và duplicate business key | Tốc độ có đánh đổi tính đúng đắn không? |
+| Job/step elapsed time, read/write/skip/rollback counts | Does the job meet the batch window and process all data? |
+| End-to-end throughput (items/sec) | Does adding workers actually improve real performance? |
+| Request queue depth and message age | Is the broker accumulating a backlog? |
+| Active/idle workers, items/sec per worker | Is load distributed evenly across workers? |
+| In-flight requests, reply wait time | Is the manager dispatching faster than workers can finish? |
+| Per-partition duration and item/partition distribution | Is any partition skewed or causing a “long tail”? |
+| Retries, redeliveries, timeouts, DLQ count | Are errors hidden behind seemingly high throughput? |
+| CPU, heap, GC, DB connections, lock waits, IOPS | Which resource has hit its ceiling? |
+| Reconciliation discrepancies and duplicate business keys | Is speed coming at the cost of correctness? |
 
-Không được chỉ nhìn tổng số message được broker chuyển đi. **Message throughput khác với item throughput và khác với số item được commit thành công.** Một message có thể là một chunk lớn, một partition hoặc một lệnh retry; còn hệ thống đích có thể đã rollback một phần.
+Do not look solely at the total number of messages moved by the broker. **Message throughput is different from item throughput and different from successfully committed items.** A single message may represent a large chunk, a partition, or a retry command; meanwhile, the target system may have rolled back part of the work.
 
-### Ví dụ đánh giá thử nghiệm
+### Experimental evaluation example
 
-Giả sử một step cần xử lý 6 triệu item. Nhóm thử remote partitioning với các mức worker khác nhau:
+Suppose a step needs to process 6 million items. The team tests remote partitioning with different worker counts:
 
-| Số worker | Thời gian hoàn tất | Throughput gần đúng | Diễn giải |
+| Worker count | Completion time | Approximate throughput | Interpretation |
 | ---: | ---: | ---: | --- |
-| 1 | 150 phút | 667 item/giây | Baseline giả định |
-| 2 | 82 phút | 1.220 item/giây | Tăng rõ rệt |
-| 4 | 48 phút | 2.083 item/giây | Có lợi nhưng không tuyến tính |
-| 8 | 45 phút | 2.222 item/giây | Lợi ích giảm mạnh, cần kiểm tra DB/queue |
+| 1 | 150 minutes | 667 items/sec | Hypothetical baseline |
+| 2 | 82 minutes | 1,220 items/sec | Clear improvement |
+| 4 | 48 minutes | 2,083 items/sec | Beneficial, though sub-linear |
+| 8 | 45 minutes | 2,222 items/sec | Sharply diminishing returns; check DB/queue |
 
-Các con số là **ví dụ minh họa, không phải benchmark của Spring Batch**. Nếu ở mức tám worker, DB connection pool gần cạn và rollback tăng, chọn bốn worker có thể đem lại vận hành ổn định và tiết kiệm chi phí hơn. Mục tiêu tối ưu là **thông lượng ổn định với kết quả đúng**, không phải số worker lớn nhất.
+These numbers are **illustrative examples, not Spring Batch benchmarks**. If at eight workers the DB connection pool is nearly exhausted and rollbacks increase, choosing four workers may yield more stable operations and lower cost. The optimization goal is **stable throughput with accurate results**, not the highest possible worker count.
 
-## 11. Quy trình chọn kiến trúc phù hợp
+## 11. Workflow for choosing the right architecture
 
 ~~~mermaid
 flowchart TD
-    A["Xác định batch window và đo baseline"] --> B{"Nút thắt ở đâu?"}
-    B -->|"SQL, write hoặc API đích"| C["Tối ưu nguồn/đích và đo lại"]
-    B -->|"Có nhiều step độc lập"| D["Parallel steps"]
-    B -->|"Một step xử lý nặng"| E{"Có chia nguồn thành vùng ổn định không?"}
-    E -->|Có| F{"Một JVM đủ tài nguyên?"}
-    F -->|Có| G["Local partitioning"]
-    F -->|Không| H["Remote partitioning"]
-    E -->|"Không dễ chia"| I{"Manager đọc đủ nhanh và item có thể chuyển qua message?"}
-    I -->|Có| J["Đánh giá remote chunking"]
-    I -->|Không| K["Tối ưu/chuyển đổi chiến lược đọc hoặc xử lý"]
-    A --> L{"Chỉ cần khởi chạy theo sự kiện?"}
-    L -->|Có| M["Message-driven job launching"]
+    A["Define batch window and measure baseline"] --> B{"Where is the bottleneck?"}
+    B -->|"SQL, writes, or target API"| C["Optimize source/target and re-measure"]
+    B -->|"Multiple independent steps"| D["Parallel steps"]
+    B -->|"Single heavy step"| E{"Can the source be split into stable regions?"}
+    E -->|Yes| F{"Are one JVM's resources enough?"}
+    F -->|Yes| G["Local partitioning"]
+    F -->|No| H["Remote partitioning"]
+    E -->|"Not easily splittable"| I{"Does manager read fast enough and can items travel via messages?"}
+    I -->|Yes| J["Evaluate remote chunking"]
+    I -->|No| K["Optimize/change reading or processing strategy"]
+    A --> L{"Only need event-driven launching?"}
+    L -->|Yes| M["Message-driven job launching"]
 ~~~
 
-### Trước khi chọn remote chunking
+### Before choosing remote chunking
 
-Hãy kiểm tra rằng nguồn đọc tập trung có đủ throughput, payload có thể gửi qua broker trong giới hạn kích thước, tỷ lệ thời gian process/write đủ lớn để bù chi phí messaging và writer có phương án xử lý replay.
+Verify that the centralized reader has enough throughput, payloads fit within broker message size limits, the process/write time ratio is large enough to justify messaging overhead, and the writer has a strategy to handle replays.
 
-### Trước khi chọn remote partitioning
+### Before choosing remote partitioning
 
-Hãy kiểm tra ranh giới dữ liệu độc lập, nguồn đọc được từng worker truy cập, metadata JobRepository có thể sử dụng ổn định, các partition không chồng lấn và chiến lược restart giữ được cùng một tập dữ liệu logic.
+Verify independent data boundaries, that every worker can access the read source, that the JobRepository metadata store can be used reliably, that partitions do not overlap, and that the restart strategy preserves the same logical dataset.
 
-### Trước khi đưa hệ thống lên production
+### Before going to production
 
-Cần có kiểm thử job chạy bình thường, dừng manager, dừng một worker giữa chunk, ngắt broker tạm thời, lỗi ghi DB sau khi đã có side effect ngoài transaction, phát lại thông điệp và restart job. Sau mỗi tình huống, đối soát dữ liệu và kiểm tra không còn partition hoặc chunk treo.
+Test normal job execution, stopping the manager, killing a worker mid-chunk, temporary broker disconnects, DB write failures after an external non-transactional side effect, message replays, and job restarts. After each scenario, reconcile data and verify no partitions or chunks remain stuck.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Thêm spring-batch-integration là job tự chạy đa máy.” | Cần cấu hình manager/worker, transport, channel, môi trường triển khai và chính sách lỗi. |
-| “Spring Integration là broker.” | Nó cung cấp messaging abstraction, flow và adapter; broker bền vững là thành phần khác nếu kiến trúc yêu cầu. |
-| “Remote chunking và remote partitioning chỉ khác tên.” | Remote chunking gửi các item/chunk; remote partitioning gửi mô tả phạm vi và worker tự đọc. |
-| “Càng nhiều worker càng nhanh.” | Manager, DB, broker, network, lock và API đích có thể trở thành giới hạn. |
-| “Có JobRepository thì side effect chắc chắn exactly-once.” | Giao dịch và checkpoint không đảm bảo atomicity với mọi broker hoặc dịch vụ ngoài. |
-| “Mỗi partition là một thread dùng chung Reader.” | Trong remote partitioning, mỗi partition có StepExecution và có thể chạy ở JVM khác với state Reader riêng. |
-| “Broker nhận message nghĩa là job đã hoàn thành.” | Phải theo dõi kết quả worker và trạng thái JobExecution/StepExecution thực tế. |
-| “Retry nhiều lần là an toàn.” | Cần tính đến trùng tác động, giới hạn retry, DLQ, backoff và idempotency. |
+| “Adding spring-batch-integration automatically makes a job run across multiple machines.” | You must configure manager/workers, transport, channels, deployment environment, and error policies. |
+| “Spring Integration is a broker.” | It provides messaging abstractions, flows, and adapters; a durable broker is a separate component if required by the architecture. |
+| “Remote chunking and remote partitioning only differ in name.” | Remote chunking sends items/chunks; remote partitioning sends range descriptions and workers read the data themselves. |
+| “More workers always means faster.” | Manager, DB, broker, network, locks, and target APIs can all become bottlenecks. |
+| “Having JobRepository guarantees side effects are exactly-once.” | Transactions and checkpoints do not guarantee atomicity across every broker or external service. |
+| “Each partition is a thread sharing the same Reader.” | In remote partitioning, each partition has its own StepExecution and may run in another JVM with separate Reader state. |
+| “Broker receiving the message means the job is done.” | You must monitor worker outcomes and actual JobExecution/StepExecution statuses. |
+| “Retrying many times is safe.” | You must account for duplicate effects, retry limits, DLQs, backoff, and idempotency. |
 
-## 13. Kết luận và câu hỏi tự kiểm tra
+## 13. Conclusion and self-check questions
 
-Vai trò của **spring-batch-integration** trong chương **Spring Batch Integration** là giúp Batch phối hợp với cơ chế messaging để **khởi chạy job theo sự kiện** và **phân tán công việc giữa manager và worker**. Hai mô hình đáng phân biệt nhất là:
+The role of **spring-batch-integration** in the **Spring Batch Integration** chapter is to help Batch coordinate with messaging mechanisms for **event-driven job launching** and **distributing work between manager and workers**. The two key models to distinguish are:
 
-- **Remote chunking:** manager đọc và gửi chunk; worker xử lý/ghi. Phù hợp khi đọc tập trung nhưng xử lý hoặc ghi có thể tách sang nhiều worker.
-- **Remote partitioning:** manager chia các vùng dữ liệu; mỗi worker tự read/process/write trong phạm vi partition. Phù hợp khi dữ liệu chia được một cách ổn định và worker có thể tự truy cập đầu vào.
+- **Remote chunking:** manager reads and sends chunks; workers process/write. Suitable when reading is centralized but processing or writing can be offloaded to multiple workers.
+- **Remote partitioning:** manager divides data ranges; each worker performs its own read/process/write within its partition. Suitable when data can be partitioned stably and workers can access the input directly.
 
-Khi lựa chọn, hãy bắt đầu bằng số liệu về throughput, batch window và nút thắt, sau đó xem xét độ độc lập của dữ liệu, khả năng chia partition, chi phí truyền message và giới hạn CPU/DB/network. Cuối cùng, đánh giá **thread safety, idempotency, retry/restart, JobRepository, monitoring và khả năng đối soát** như các yêu cầu bắt buộc của hệ thống production.
+When choosing, start with metrics on throughput, batch window, and bottlenecks, then evaluate data independence, partitionability, message transfer cost, and CPU/DB/network limits. Finally, assess **thread safety, idempotency, retry/restart, JobRepository, monitoring, and reconciliation** as mandatory production requirements.
 
-Để kiểm tra mức hiểu, hãy tự trả lời: **(1)** Worker remote chunking và remote partitioning khác nhau ở bước đọc dữ liệu như thế nào? **(2)** Vì sao một message được gửi lại có thể tạo bản ghi trùng? **(3)** Khi manager đã đủ CPU nhưng database ghi chậm, thêm worker có giúp ích không? **(4)** Khi partitioning, vì sao cần giữ biên dữ liệu ổn định khi restart?
+To check your understanding, try answering: **(1)** How do remote chunking workers and remote partitioning workers differ at the data-reading step? **(2)** Why can a redelivered message create duplicate records? **(3)** When the manager has plenty of CPU but database writes are slow, does adding more workers help? **(4)** In partitioning, why must data boundaries remain stable across restarts?
 
-Trả lời chắc chắn được các câu hỏi này là nền tảng để triển khai scaling operations Spring Batch theo kiến trúc có thể vận hành và khôi phục đáng tin cậy.
+Being able to answer these questions solidly forms the foundation for deploying Spring Batch scaling operations with an architecture that can be operated and recovered reliably.

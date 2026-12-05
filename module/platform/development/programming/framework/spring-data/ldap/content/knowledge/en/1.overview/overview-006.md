@@ -1,36 +1,36 @@
-# Các tình huống tra cứu danh bạ, quản lý tài khoản và tra cứu nhóm với Spring Data LDAP
+# Directory Lookup, Account Management, and Group Lookup Scenarios with Spring Data LDAP
 
-## 1. Bức tranh chung: LDAP phục vụ những bài toán nào?
+## 1. The Big Picture: What Problems Does LDAP Serve?
 
-**LDAP (Lightweight Directory Access Protocol)** là giao thức truy cập một **dịch vụ thư mục**: dữ liệu được tổ chức dưới dạng các *entry* có **Distinguished Name (DN)**, thuộc tính và `objectClass`, theo cấu trúc cây. Nhiều tổ chức dùng directory để lưu thông tin nhân viên, tài khoản, nhóm và các thuộc tính phục vụ xác thực hoặc phân quyền.
+**LDAP (Lightweight Directory Access Protocol)** is a protocol for accessing a **directory service**: data is organized as *entries* with a **Distinguished Name (DN)**, attributes, and `objectClass`, arranged in a tree structure. Many organizations use a directory to store employee information, accounts, groups, and attributes for authentication or authorization.
 
-**Spring Data LDAP** đưa dữ liệu directory vào ứng dụng Java thông qua **repository** và khả năng ánh xạ entry thành đối tượng (**Object-Directory Mapping – ODM**) của Spring LDAP. Khi cần truy vấn hoặc thay đổi có kiểm soát ở mức thấp hơn, ứng dụng dùng **`LdapTemplate`**. Các thành phần này không biến LDAP thành cơ sở dữ liệu quan hệ; chúng giúp Java thao tác với **entry, DN, schema và filter của LDAP** bằng API phù hợp.
+**Spring Data LDAP** brings directory data into Java applications via **repositories** and Spring LDAP's ability to map entries to objects (**Object-Directory Mapping – ODM**). When lower-level, controlled queries or updates are needed, applications use **`LdapTemplate`**. These components do not turn LDAP into a relational database; they enable Java to work with **LDAP entries, DNs, schemas, and filters** using appropriate APIs.
 
-Ba nhóm tình huống thường gặp:
+Three common scenario groups:
 
-1. **Tra cứu danh bạ:** tìm người theo `uid`, tên, email hoặc phòng ban; lấy danh sách nhân viên và thông tin liên hệ.
-2. **Quản lý tài khoản:** cấp phát entry, cập nhật thuộc tính, chuyển OU, vô hiệu hóa hoặc thu hồi tài khoản theo quy trình tổ chức.
-3. **Tra cứu nhóm:** tìm các nhóm một người thuộc về, hiển thị thành viên nhóm, xác minh quyền dựa trên nhóm theo chính sách của ứng dụng.
+1. **Directory lookup:** finding people by `uid`, name, email, or department; retrieving employee lists and contact information.
+2. **Account management:** provisioning entries, updating attributes, moving OUs, disabling or revoking accounts according to organizational workflows.
+3. **Group lookup:** finding which groups a person belongs to, displaying group members, and verifying group-based permissions according to application policy.
 
-Cả ba cùng dùng LDAP, nhưng **yêu cầu quyền truy cập, độ nhất quán, cách tìm kiếm và rủi ro khi ghi dữ liệu rất khác nhau**.
+All three use LDAP, yet **their access permission requirements, consistency expectations, search patterns, and write risks differ markedly**.
 
-| Nghiệp vụ | Thao tác LDAP chính | Điểm phải lưu ý |
+| Business Task | Primary LDAP Operation | Key Considerations |
 | --- | --- | --- |
-| Tìm một nhân viên | Search theo filter hoặc Lookup theo DN | `uid` không luôn duy nhất trên toàn directory; ACL có thể che thuộc tính |
-| Tìm nhân viên theo tên | Search với equality/substring filter | Escape input, tránh truy vấn quá rộng |
-| Hiển thị danh bạ | Search theo base/scope, chọn thuộc tính | Size/time limits, trang kết quả và dữ liệu nhạy cảm |
-| Tạo người dùng | Add/bind entry | Parent DN, `objectClass`, thuộc tính bắt buộc, quyền ghi |
-| Sửa email/phòng ban | Modify | Chỉ sửa thuộc tính được phép; xử lý ghi đồng thời |
-| Đổi tên/chuyển OU | ModifyDN/rename | **DN thay đổi**; phải xem tham chiếu từ nhóm và hệ thống khác |
-| Tạm ngừng tài khoản | Chính sách/dữ liệu riêng của directory | Không có một attribute vô hiệu hóa chung cho mọi server |
-| Xem thành viên nhóm | Lookup/Search nhóm và đọc `member`/`uniqueMember` | Giá trị thành viên thường là DN đầy đủ |
-| Kiểm tra một người thuộc nhóm | Compare/Search theo thuộc tính nhóm hoặc cơ chế vendor | Nhóm lồng nhau, dynamic group, replication, ACL |
+| Find a single employee | Search by filter or Lookup by DN | `uid` is not always unique across the whole directory; ACLs may hide attributes |
+| Search employees by name | Search with equality/substring filter | Escape input, avoid overly broad queries |
+| Display a directory listing | Search by base/scope, project attributes | Size/time limits, paginated results, and sensitive data |
+| Create a user | Add/bind entry | Parent DN, `objectClass`, required attributes, write permissions |
+| Update email/department | Modify | Modify only permitted attributes; handle concurrent writes |
+| Rename/move OU | ModifyDN/rename | **DN changes**; check references from groups and external systems |
+| Suspend an account | Directory-specific policy/data | No single universal disable attribute across all servers |
+| View group members | Lookup/Search group and read `member`/`uniqueMember` | Member values are usually full DNs |
+| Check if a person is in a group | Compare/Search by group attribute or vendor mechanism | Nested groups, dynamic groups, replication, ACLs |
 
-> **Ý chính:** DN cho biết một entry ở đâu trong cây; filter tìm entry theo thuộc tính; `objectClass` và schema quy định dữ liệu hợp lệ; bind identity cùng ACL quyết định ứng dụng được đọc và sửa điều gì.
+> **Main idea:** The DN tells you where an entry sits in the tree; filters find entries by attributes; `objectClass` and schemas govern valid data; bind identity and ACLs determine what the application can read and modify.
 
-## 2. Mô hình thư mục dùng xuyên suốt bài học
+## 2. Directory Model Used Throughout This Lesson
 
-Giả sử một tổ chức có directory như sau:
+Suppose an organization has the following directory:
 
 ~~~text
 dc=example,dc=org
@@ -53,7 +53,7 @@ dc=example,dc=org
     └── uid=app-reader
 ~~~
 
-Các DN đầy đủ ví dụ:
+Example full DNs:
 
 ~~~text
 uid=alice,ou=people,dc=example,dc=org
@@ -61,60 +61,60 @@ cn=reviewers,ou=groups,dc=example,dc=org
 uid=app-reader,ou=service-accounts,dc=example,dc=org
 ~~~
 
-Trong đó:
+Where:
 
-- `dc=example,dc=org` là **naming context** (cũng thường được dùng làm base DN của client).
-- `ou=people`, `ou=groups` là các nhánh tổ chức.
-- `uid=alice` là **Relative Distinguished Name (RDN)** của Alice dưới `ou=people`.
-- `cn=reviewers` là RDN của một entry nhóm, **không phải danh sách role được Spring tự cấp**.
-- `uniqueMember` chứa **DN của một entry khác**. Đây là giá trị thuộc tính trên nhóm, khác với DN định danh chính entry nhóm.
+- `dc=example,dc=org` is the **naming context** (also commonly used as the client's base DN).
+- `ou=people`, `ou=groups` are organizational branches.
+- `uid=alice` is Alice's **Relative Distinguished Name (RDN)** under `ou=people`.
+- `cn=reviewers` is the RDN of a group entry, **not a list of roles automatically granted by Spring**.
+- `uniqueMember` holds **another entry's DN**. This is an attribute value on the group, distinct from the DN identifying the group entry itself.
 
-Đối với ứng dụng có `ContextSource.base = dc=example,dc=org`, nhiều thao tác của `LdapTemplate` dùng DN **tương đối**:
+For an application with `ContextSource.base = dc=example,dc=org`, many `LdapTemplate` operations use **relative** DNs:
 
 ~~~text
 uid=alice,ou=people
 cn=reviewers,ou=groups
 ~~~
 
-Nhưng một thuộc tính tham chiếu DN như `uniqueMember` thường mang **DN đầy đủ**, bao gồm cả suffix. Việc trộn hai dạng này mà không có quy ước là nguồn lỗi tra cứu nhóm phổ biến.
+However, a DN-referencing attribute like `uniqueMember` typically carries a **full DN**, including the suffix. Mixing these two forms without a clear convention is a common source of group lookup bugs.
 
-### 2.1. Schema quyết định cách lưu dữ liệu
+### 2.1. Schema Determines How Data Is Stored
 
-`inetOrgPerson` thường dùng để mô hình hóa người dùng; nó kế thừa các lớp như `person` và `organizationalPerson`. Theo schema thông thường, `cn` và `sn` là những thuộc tính quan trọng/bắt buộc của `person`; `mail`, `telephoneNumber`, `title` có thể được dùng nếu schema cho phép.
+`inetOrgPerson` is commonly used to model users; it inherits classes such as `person` and `organizationalPerson`. Under typical schemas, `cn` and `sn` are mandatory/critical attributes of `person`; `mail`, `telephoneNumber`, and `title` may be used if the schema allows.
 
-Nhóm có thể là:
+Groups may be:
 
-- `groupOfNames` với thuộc tính `member`.
-- `groupOfUniqueNames` với thuộc tính `uniqueMember`.
-- Một loại nhóm của Active Directory hoặc vendor khác, với cách biểu diễn và quy tắc riêng.
+- `groupOfNames` with the `member` attribute.
+- `groupOfUniqueNames` with the `uniqueMember` attribute.
+- An Active Directory or vendor-specific group type with its own representation and rules.
 
-Không giả định mọi directory đều có cùng `objectClass`, quyền hay tên attribute. Đặc biệt, `memberOf` không phải thuộc tính ngược được mọi LDAP server tự cung cấp theo cùng cách.
+Do not assume every directory has the same `objectClass`, permissions, or attribute names. In particular, `memberOf` is not a backlink attribute automatically provided in the same way by every LDAP server.
 
-## 3. Kiến trúc Spring Data LDAP trong ứng dụng
+## 3. Spring Data LDAP Architecture in an Application
 
 ~~~mermaid
 flowchart TD
-    A["Web/API, batch hoặc nghiệp vụ"] --> B["Application service"]
-    B --> C["LdapRepository và ODM"]
-    B --> D["LdapTemplate và filter builder"]
+    A["Web/API, batch, or business logic"] --> B["Application service"]
+    B --> C["LdapRepository and ODM"]
+    B --> D["LdapTemplate and filter builder"]
     C --> E["Spring LDAP ContextSource"]
     D --> E
-    E --> F["LDAPv3 qua LDAPS / StartTLS"]
+    E --> F["LDAPv3 over LDAPS / StartTLS"]
     F --> G["Directory server: DN, schema, ACL"]
     G --> H["People, Groups, Service Accounts"]
 ~~~
 
-Phân biệt vai trò:
+Distinguishing roles:
 
-| Thành phần | Dùng khi nào? |
+| Component | When to Use It? |
 | --- | --- |
-| **`LdapRepository<T>`** | CRUD entity theo DN, các truy vấn đơn giản từ tên phương thức hoặc `@Query` |
-| **ODM annotations** (`@Entry`, `@Id`, `@Attribute`) | Chuyển entry có `objectClass`/thuộc tính LDAP thành object Java |
-| **`LdapTemplate`** | Search theo base/scope/filter cụ thể, đọc raw attributes, Modify/rename hoặc xử lý các control nâng cao |
-| **`ContextSource` / `LdapContextSource`** | Cấu hình endpoint, base DN, bind identity, TLS và cách lấy kết nối |
-| **LDAP server** | Áp dụng schema, matching rules, ACL, hạn chế kích thước/thời gian và chính sách account |
+| **`LdapRepository<T>`** | Entity CRUD by DN, simple queries derived from method names or `@Query` |
+| **ODM annotations** (`@Entry`, `@Id`, `@Attribute`) | Converting entries with LDAP `objectClass`/attributes into Java objects |
+| **`LdapTemplate`** | Searches by specific base/scope/filter, reading raw attributes, Modify/rename, or handling advanced controls |
+| **`ContextSource` / `LdapContextSource`** | Configuring endpoint, base DN, bind identity, TLS, and how connections are obtained |
+| **LDAP server** | Enforcing schemas, matching rules, ACLs, size/time limits, and account policies |
 
-Ví dụ cấu hình Spring Boot:
+Example Spring Boot configuration:
 
 ~~~yaml
 spring:
@@ -125,9 +125,9 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ~~~
 
-Đây là cấu hình minh họa, không phải lời khuyên lưu mật khẩu vào file. `spring.ldap.base` chỉ đặt **base của client**; nó không tạo OU hoặc entry ở server. Endpoint phải phục vụ đúng directory và **TLS certificate của server phải được client Java tin cậy, khớp hostname**.
+This is an illustrative configuration, not advice to store passwords in files. `spring.ldap.base` only sets the **client's base**; it does not create OUs or entries on the server. The endpoint must serve the intended directory, and **the server's TLS certificate must be trusted by the Java client and match the hostname**.
 
-Phụ thuộc điển hình với Spring Boot:
+Typical dependency with Spring Boot:
 
 ~~~kotlin
 dependencies {
@@ -135,21 +135,21 @@ dependencies {
 }
 ~~~
 
-Trong dự án thật, quản lý phiên bản theo Spring Boot BOM và bảo đảm các bean `ContextSource`, `LdapTemplate`, repository scanning được cấu hình phù hợp.
+In real projects, manage versions via the Spring Boot BOM and ensure `ContextSource`, `LdapTemplate`, and repository scanning beans are configured appropriately.
 
-## 4. Tình huống 1: tra cứu nhân viên theo mã định danh
+## 4. Scenario 1: Looking Up an Employee by Identifier
 
-Một hệ thống nội bộ cần hiển thị hồ sơ nhân viên từ `uid` người dùng nhập. Có hai chiến lược.
+An internal system needs to display an employee profile from a user-supplied `uid`. There are two strategies.
 
-### 4.1. Đã biết đúng DN: Lookup theo DN
+### 4.1. When the Exact DN Is Known: Lookup by DN
 
-Nếu ứng dụng đã biết Alice nằm dưới `ou=people`, DN tương đối có thể là:
+If the application already knows Alice resides under `ou=people`, the relative DN can be:
 
 ~~~text
 uid=alice,ou=people
 ~~~
 
-Spring LDAP có thể đọc trực tiếp các thuộc tính:
+Spring LDAP can read the attributes directly:
 
 ~~~java
 import javax.naming.Name;
@@ -187,18 +187,18 @@ public final class DirectoryLookupService {
 }
 ~~~
 
-Trong ví dụ, `LdapNameBuilder` giúp escape giá trị **DN** đúng cú pháp nếu `inputUid` chứa ký tự đặc biệt. Việc escape không thay thế kiểm soát nghiệp vụ: cần xác nhận UID hợp lệ, giới hạn nhánh và quyền yêu cầu.
+In this example, `LdapNameBuilder` escapes **DN** values syntactically when `inputUid` contains special characters. Escaping does not replace business checks: validate the UID, restrict branches, and enforce required permissions.
 
-Cần lưu ý:
+Things to keep in mind:
 
-- Nếu DN không tồn tại, lookup có thể ném exception như `NameNotFoundException`/`DataAccessException` được Spring chuyển đổi, chứ không phải luôn trả `null`.
-- `mail` có thể vắng mặt do dữ liệu tùy chọn hoặc ACL; mapper phải xử lý.
-- Nếu muốn API trả `Optional.empty()` cho trường hợp DN không tồn tại, service có thể xử lý riêng lỗi “không tìm thấy”; **không nuốt lỗi mạng/TLS/bind**.
-- Lookup theo DN là chọn **một vị trí cụ thể**, không phải tìm UID trên nhiều OU.
+- If the DN does not exist, lookup may throw an exception such as Spring-translated `NameNotFoundException`/`DataAccessException` rather than always returning `null`.
+- `mail` may be absent due to optional data or ACLs; the mapper must handle it.
+- If you want the API to return `Optional.empty()` when a DN does not exist, the service can handle the "not found" error specifically; **never swallow network/TLS/bind errors**.
+- Lookup by DN targets **one specific location**, not searching for a UID across multiple OUs.
 
-### 4.2. Chỉ biết thuộc tính `uid`: Search bằng filter an toàn
+### 4.2. When Only the `uid` Attribute Is Known: Search with a Safe Filter
 
-Khi nhân viên có thể ở `ou=people`, `ou=contractors` hoặc các nhánh khác, cần Search thay vì dựng một DN cố định.
+When employees may live in `ou=people`, `ou=contractors`, or other branches, use Search instead of constructing a fixed DN.
 
 ~~~java
 import java.util.List;
@@ -233,51 +233,51 @@ public final class PersonSearchService {
 }
 ~~~
 
-`.is(inputUid)` xử lý input như **giá trị của filter**, không phải một đoạn filter được phép chèn thêm dấu ngoặc/toán tử. Tên attribute và base được **ứng dụng quyết định**.
+`.is(inputUid)` treats the input as a **filter value**, not a filter fragment permitted to inject parentheses or operators. Attribute names and base are **decided by the application**.
 
-Một cách làm nguy hiểm:
+A dangerous approach:
 
 ~~~java
-// Không dùng với dữ liệu chưa tin cậy.
+// Do not use with untrusted data.
 String filter = "(&(objectClass=inetOrgPerson)(uid=" + inputUid + "))";
 ~~~
 
-Nếu input có các ký tự đặc biệt như `*`, `(`, `)` hoặc `\`, filter có thể đổi nghĩa, truy vấn rộng hơn hoặc sai cú pháp. Dùng `LdapQueryBuilder`, `EqualsFilter` hoặc cơ chế bind parameter được mã hóa đúng.
+If input contains special characters like `*`, `(`, `)`, or `\`, the filter can change meaning, broaden the query, or become syntactically invalid. Use `LdapQueryBuilder`, `EqualsFilter`, or properly encoded parameter binding.
 
-**`uid` không nhất thiết duy nhất toàn directory.** Với Search nhiều OU, có thể có hai entry cùng UID; hợp đồng nghiệp vụ phải xác định đây là lỗi dữ liệu, hay cần phân biệt bằng **DN đầy đủ**, employee ID hoặc một định danh ổn định được tổ chức quản lý.
+**`uid` is not necessarily unique across the entire directory.** When searching across multiple OUs, two entries might share a UID; the business contract must specify whether that is a data error or whether they must be disambiguated by **full DN**, employee ID, or an organization-managed stable identifier.
 
-## 5. Tình huống 2: danh bạ cho giao diện tìm kiếm
+## 5. Scenario 2: Directory for a Search UI
 
-Một trang danh bạ nội bộ thường cho phép:
+An internal directory page typically allows:
 
-- Tìm theo tên, email, phòng ban hoặc một số tiêu chí được duyệt.
-- Hiển thị danh sách rút gọn: tên, email công việc, bộ phận.
-- Mở chi tiết khi người dùng có quyền.
-- Chỉ hiển thị những trường được LDAP ACL và chính sách sản phẩm cho phép.
+- Searching by name, email, department, or approved criteria.
+- Displaying a summary list: name, work email, department.
+- Opening details when the user is authorized.
+- Displaying only fields permitted by LDAP ACLs and product policy.
 
-### 5.1. Exact match, prefix và substring không giống nhau
+### 5.1. Exact Match, Prefix, and Substring Are Not the Same
 
-| Mục tiêu người dùng | Ngữ nghĩa LDAP | Ví dụ ý tưởng |
+| User Goal | LDAP Semantics | Conceptual Example |
 | --- | --- | --- |
-| Tìm UID bằng `alice` | Equality | `(uid=alice)` |
-| Tên bắt đầu bằng `Ali` | Substring prefix | `(cn=Ali*)` |
-| Tên chứa `Nguyen` | Substring contains | `(cn=*Nguyen*)` |
-| Tên đúng chuỗi `A*B` | Dấu sao là dữ liệu literal | `(cn=A\2aB)` |
-| Liệt kê entry có `mail` | Presence | `(mail=*)` |
+| Find UID equal to `alice` | Equality | `(uid=alice)` |
+| Name starts with `Ali` | Substring prefix | `(cn=Ali*)` |
+| Name contains `Nguyen` | Substring contains | `(cn=*Nguyen*)` |
+| Name is literally `A*B` | Asterisk is literal data | `(cn=A\2aB)` |
+| List entries having `mail` | Presence | `(mail=*)` |
 
-**Wildcard `*` do ứng dụng chủ ý đặt** trong substring filter phải được phân biệt với dấu `*` mà người dùng nhập dưới dạng **dữ liệu**. Với đầu vào người dùng, ưu tiên filter builder hoặc phương thức repository mã hóa tham số, không nối chuỗi LDAP filter.
+**An intentional wildcard `*` placed by the application** in a substring filter must be distinguished from an asterisk `*` entered by a user as **literal data**. For user input, prefer filter builders or parameter-encoding repository methods, never LDAP filter string concatenation.
 
-Tìm kiếm theo một ký tự hoặc theo cả cây directory có thể rất tốn tài nguyên dù filter hợp lệ về cú pháp. Cần:
+Searching on a single character or across the whole directory tree can be very resource-intensive even if the filter is syntactically valid. You should:
 
-1. Hạn chế base DN và scope.
-2. Giới hạn số kết quả, thời gian tìm kiếm và lượng dữ liệu trả về.
-3. Không mặc định tải ảnh nhị phân `jpegPhoto` hay toàn bộ thuộc tính nhạy cảm.
-4. Theo dõi kết quả bị cắt do size/time limit; không mô tả một tập kết quả chưa đầy đủ là “đã tìm hết”.
-5. Dùng paging/control theo khả năng server khi danh sách lớn, không tự coi `Pageable` của repository có hành vi giống JPA.
+1. Restrict base DN and scope.
+2. Limit result count, search time, and returned payload size.
+3. Avoid loading binary `jpegPhoto` images or all sensitive attributes by default.
+4. Monitor results truncated by size/time limits; never present an incomplete result set as "found everything."
+5. Use server-supported paging/controls for large lists rather than assuming repository `Pageable` behaves like JPA.
 
-### 5.2. Chọn cách tổ chức endpoint
+### 5.2. Choosing How to Structure Endpoints
 
-Ví dụ một API ứng dụng:
+Example of an application API:
 
 ~~~text
 GET /directory/people?uid=alice
@@ -285,35 +285,35 @@ GET /directory/people?name=Ali&mode=PREFIX
 GET /directory/people/{personId}
 ~~~
 
-Đây là API HTTP do **ứng dụng tự thiết kế**, không phải endpoint có sẵn của Spring Data LDAP. Nếu dùng `personId` ổn định cho frontend, không nên bắt buộc lộ DN tùy ý của directory ra ngoài. Ứng dụng có thể ánh xạ một mã nhân viên ổn định sang DN hiện tại.
+These are HTTP APIs **designed by the application**, not built-in endpoints provided by Spring Data LDAP. If using a stable `personId` for the frontend, avoid unnecessarily exposing arbitrary directory DNs externally. The application can map a stable employee ID to the current DN.
 
-Không đưa tùy ý toàn bộ filter LDAP từ request vào `LdapTemplate`. API nên nhận các tham số nghiệp vụ đã được giới hạn, sau đó dịch sang filter có cấu trúc rõ ràng.
+Never pass an arbitrary full LDAP filter from a request straight into `LdapTemplate`. The API should accept constrained business parameters and translate them into a well-structured filter.
 
-## 6. Tình huống 3: quản lý vòng đời tài khoản
+## 6. Scenario 3: Account Lifecycle Management
 
-Tra cứu danh bạ chủ yếu là **đọc**; quản lý tài khoản làm thay đổi state của directory và có thể ảnh hưởng xác thực/quyền truy cập thực tế. Vì vậy cần phân tách tài khoản dịch vụ và quy trình vận hành.
+Directory lookup is primarily **read-only**; account management mutates directory state and can affect real authentication and access permissions. Therefore, separate service accounts and operational workflows.
 
-Một vòng đời đơn giản:
+A simple lifecycle:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu cấp tài khoản"] --> B["Kiểm tra dữ liệu và quyền"]
-    B --> C["Tạo entry đúng DN/schema"]
-    C --> D["Kiểm tra bind/trạng thái theo chính sách"]
-    D --> E["Cập nhật thuộc tính, OU hoặc nhóm"]
-    E --> F{"Thay đổi nhân sự?"}
-    F -->|Chuyển bộ phận| G["Đổi thuộc tính, nhóm hoặc DN nếu cần"]
-    F -->|Nghỉ việc| H["Vô hiệu hóa theo cơ chế server"]
+    A["Account provisioning request"] --> B["Validate data and permissions"]
+    B --> C["Create entry with valid DN/schema"]
+    C --> D["Verify bind/status per policy"]
+    D --> E["Update attributes, OU, or groups"]
+    E --> F{"Personnel change?"}
+    F -->|Department transfer| G["Update attributes, groups, or DN if needed"]
+    F -->|Offboarding| H["Disable via server mechanism"]
     G --> E
-    H --> I["Thu hồi nhóm/phiên/quyền liên quan"]
-    I --> J["Lưu giữ hoặc xóa theo chính sách"]
+    H --> I["Revoke related groups/sessions/permissions"]
+    I --> J["Retain or delete per policy"]
 ~~~
 
-Các bước nghiệp vụ cần **được định nghĩa rõ**; LDAP protocol không cung cấp sẵn một workflow HR hoàn chỉnh.
+Business steps must be **explicitly defined**; the LDAP protocol does not come with a complete HR workflow out of the box.
 
-### 6.1. Cấp phát entry (Add)
+### 6.1. Provisioning an Entry (Add)
 
-Giả sử parent `ou=people,dc=example,dc=org` đã có, và tài khoản dịch vụ được quyền tạo đúng loại entry. `LdapTemplate.bind(...)` có thể dùng để thêm một entry với các thuộc tính bắt buộc:
+Suppose parent `ou=people,dc=example,dc=org` already exists, and the service account has permission to create the appropriate entry type. `LdapTemplate.bind(...)` can add an entry with required attributes:
 
 ~~~java
 import javax.naming.Name;
@@ -354,20 +354,20 @@ public final class AccountProvisioningService {
 }
 ~~~
 
-**Các giả định cần kiểm tra:**
+**Assumptions to verify:**
 
-- Directory hỗ trợ các `objectClass` và thuộc tính này.
-- `cn`, `sn` đáp ứng schema; parent OU tồn tại.
-- `uid` đã được xác minh về định dạng và tính duy nhất trong **phạm vi nghiệp vụ**, không chỉ escape DN.
-- Tài khoản bind được cấp đúng quyền **add** trên OU này.
-- `bind(...)` ở đây là **thao tác thêm entry của `LdapTemplate`**, khác với *LDAP authentication bind* dùng DN/password để đăng nhập.
-- Việc thêm entry **không đồng nghĩa người dùng đã có thể đăng nhập**: mật khẩu, chính sách tài khoản, cơ chế auth và trạng thái kích hoạt phụ thuộc directory.
+- The directory supports these `objectClass` values and attributes.
+- `cn` and `sn` satisfy the schema; the parent OU exists.
+- `uid` has been validated for format and uniqueness within the **business scope**, not merely DN-escaped.
+- The bind account holds **add** permission on this OU.
+- `bind(...)` here is **`LdapTemplate`'s entry-creation operation**, distinct from *LDAP authentication bind* using DN/password to log in.
+- Adding an entry **does not mean the user can already log in**: passwords, account policies, auth mechanisms, and activation states depend on the directory.
 
-Nếu DN đã tồn tại, Add thường bị từ chối với lỗi tương ứng; không mặc định đây là upsert. Tránh “tìm thấy thì bỏ qua” mà không so state, vì entry có thể tồn tại nhưng thiếu thuộc tính cần thiết.
+If the DN already exists, Add is typically rejected with an error; do not assume it acts as an upsert. Avoid "if found, skip" without comparing state, because the entry may exist while missing required attributes.
 
-### 6.2. Đọc và cập nhật qua repository
+### 6.2. Reading and Updating via Repository
 
-Với Spring LDAP ODM, entity thường có:
+With Spring LDAP ODM, an entity typically looks like:
 
 ~~~java
 import javax.naming.Name;
@@ -423,11 +423,11 @@ Repository:
 import org.springframework.data.ldap.repository.LdapRepository;
 
 public interface PersonRepository extends LdapRepository<PersonEntry> {
-    // Các method query theo thuộc tính có thể bổ sung tại đây.
+    // Attribute-based query methods can be added here.
 }
 ~~~
 
-Đọc và cập nhật email:
+Reading and updating email:
 
 ~~~java
 import javax.naming.Name;
@@ -444,7 +444,7 @@ public PersonEntry changeEmail(
 
     PersonEntry entry = repository.findById(dn)
         .orElseThrow(() -> new IllegalArgumentException(
-            "Không tìm thấy tài khoản"
+            "Account not found"
         ));
 
     entry.setEmail(email);
@@ -452,18 +452,18 @@ public PersonEntry changeEmail(
 }
 ~~~
 
-Đây là phương thức minh họa đặt trong lớp service và nhận `repository` làm tham số để tập trung vào nghiệp vụ.
+This is an illustrative method placed in a service layer taking `repository` as a parameter to focus on the business flow.
 
-Cần hiểu đúng hợp đồng của `save`:
+Understand the contract of `save` accurately:
 
-- Entity có DN và đã được đọc từ directory thường được **cập nhật**, không phải tự động thêm một bản ghi mới.
-- Entity chưa có DN cần mapping tạo DN phù hợp (ví dụ `@DnAttribute`), không được giả định repository phát sinh ID số như JPA.
-- Đọc rồi `save` không mặc định bảo đảm **optimistic locking**, khóa lâu dài hay toàn bộ thao tác là transaction ACID.
-- Nếu một object chỉ được nạp vài thuộc tính rồi `save` toàn bộ, có thể ghi đè hoặc làm mất state không mong muốn. Khi cần sửa đúng một thuộc tính, `LdapTemplate.modifyAttributes(...)` có thể phù hợp hơn.
+- An entity that has a DN and was read from the directory is typically **updated**, not automatically inserted as a new record.
+- An entity without a DN needs appropriate DN-generating mapping (such as `@DnAttribute`); do not assume the repository auto-generates numeric IDs like JPA.
+- Reading then calling `save` does not automatically guarantee **optimistic locking**, long-lived locks, or ACID transactions across the operation.
+- If an object was only populated with a few attributes and then saved as a whole, it could overwrite or clear unintended state. When updating a single specific attribute, `LdapTemplate.modifyAttributes(...)` may be more appropriate.
 
-### 6.3. Cập nhật đúng một thuộc tính
+### 6.3. Updating Exactly One Attribute
 
-Một thao tác Modify chỉ nhắm `mail` có thể diễn đạt bằng:
+A Modify operation targeting only `mail` can be expressed as:
 
 ~~~java
 import javax.naming.Name;
@@ -489,18 +489,18 @@ public void replaceEmail(
 }
 ~~~
 
-Ở đây `relativeUserDn` phải là DN đúng trong phạm vi `ContextSource` và được tạo/xác minh an toàn. `REPLACE_ATTRIBUTE` thay giá trị của thuộc tính đó; các quyền Modify và quy tắc schema vẫn được LDAP server kiểm tra. Không dùng đoạn này để sửa thuộc tính quản trị hoặc trạng thái account mà không hiểu cơ chế vendor.
+Here `relativeUserDn` must be a valid DN within `ContextSource` scope, constructed and verified safely. `REPLACE_ATTRIBUTE` replaces the value of that attribute; Modify permissions and schema rules are still enforced by the LDAP server. Never use this snippet to alter administrative attributes or account status without understanding vendor mechanisms.
 
-### 6.4. Chuyển OU hoặc đổi RDN
+### 6.4. Moving OUs or Renaming an RDN
 
-Khi Alice chuyển sang nhánh khác:
+When Alice moves to another branch:
 
 ~~~text
-Trước: uid=alice,ou=people,dc=example,dc=org
-Sau:   uid=alice,ou=contractors,dc=example,dc=org
+Before: uid=alice,ou=people,dc=example,dc=org
+After:  uid=alice,ou=contractors,dc=example,dc=org
 ~~~
 
-Đây là thao tác **ModifyDN/rename**, không đơn thuần sửa một trường `department`. Spring LDAP hỗ trợ:
+This is a **ModifyDN/rename** operation, not merely editing a `department` field. Spring LDAP supports it:
 
 ~~~java
 import javax.naming.Name;
@@ -513,31 +513,31 @@ Name newDn = new LdapName("uid=alice,ou=contractors");
 ldapTemplate.rename(oldDn, newDn);
 ~~~
 
-Việc chuyển giữa nhánh hoặc partition có thể bị server hạn chế. Cần kiểm tra OU đích, quyền, schema và **tham chiếu DN từ nhóm**, hệ thống khác hoặc ứng dụng. Không mặc định LDAP server sẽ sửa tất cả các `member`/`uniqueMember` hay dữ liệu bên ngoài sau rename.
+Moving across branches or partitions may be restricted by the server. Check the target OU, permissions, schema, and **DN references from groups**, other systems, or applications. Do not assume the LDAP server will automatically update all `member`/`uniqueMember` attributes or external data after a rename.
 
-### 6.5. Vô hiệu hóa và xóa tài khoản
+### 6.5. Disabling and Deleting Accounts
 
-Không có một thuộc tính “disable account” chuẩn chung cho **mọi** LDAP directory. Ví dụ:
+There is no single standard "disable account" attribute shared across **every** LDAP directory. For example:
 
-- Một hệ thống có **policy riêng** hoặc thuộc tính đặc thù để ngăn xác thực.
-- Active Directory dùng các thuộc tính và quy tắc riêng như `userAccountControl`.
-- Một số directory dùng **password policy**, trạng thái khóa hoặc quy trình quản lý danh tính bên ngoài.
+- Some systems have **custom policies** or specialized attributes to block authentication.
+- Active Directory uses dedicated attributes and rules such as `userAccountControl`.
+- Some directories rely on **password policies**, lock states, or external identity management workflows.
 
-Vì thế, đừng viết một thao tác `@Attribute(name="disabled")` và giả định nó có hiệu lực ở mọi LDAP server. Quy trình vô hiệu hóa cần được xác nhận với nhóm vận hành directory và kiểm thử **đăng nhập/bind theo phương thức thực tế**.
+Therefore, do not write `@Attribute(name="disabled")` and assume it takes effect on every LDAP server. Offboarding/disablement must be confirmed with the directory operations team and tested against **actual login/bind behavior**.
 
-**Xóa** entry là một quyết định riêng, có thể ảnh hưởng lịch sử, nhóm, audit và hệ thống tích hợp. Một lệnh `repository.deleteById(dn)` hoặc `ldapTemplate.unbind(dn)` không mang theo cơ chế cascade của JPA; các entry tham chiếu tới DN đó có thể cần được xử lý theo quy trình hoặc cơ chế referential integrity của server.
+**Deleting** an entry is a separate decision that can impact history, groups, audits, and integrated systems. A `repository.deleteById(dn)` or `ldapTemplate.unbind(dn)` call does not carry JPA-style cascading; entries referencing that DN may need to be handled by workflow logic or the server's referential integrity mechanism.
 
-## 7. Tình huống 4: tra cứu các nhóm của một người
+## 7. Scenario 4: Looking Up a Person's Groups
 
-Trong nhiều ứng dụng, chức năng cần trả lời câu hỏi:
+In many applications, features must answer:
 
-> Alice có thuộc nhóm `reviewers` không? Alice thuộc những nhóm nào?
+> Is Alice a member of the `reviewers` group? Which groups does Alice belong to?
 
-Câu hỏi này chỉ có nghĩa đầy đủ khi ta biết **mô hình nhóm của directory**.
+This question only has a well-defined answer once we know the **directory's group model**.
 
-### 7.1. Nhóm lưu DN của thành viên
+### 7.1. Groups Storing Member DNs
 
-Ví dụ:
+Example:
 
 ~~~ldif
 dn: cn=reviewers,ou=groups,dc=example,dc=org
@@ -547,9 +547,9 @@ cn: reviewers
 uniqueMember: uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-`uniqueMember` chứa DN **đầy đủ** của Alice. Nếu schema dùng `groupOfNames`, thuộc tính tương ứng thường là `member`, không phải `uniqueMember`.
+`uniqueMember` holds Alice's **full** DN. If the schema uses `groupOfNames`, the corresponding attribute is usually `member`, not `uniqueMember`.
 
-Có thể đọc trực tiếp thành viên một nhóm bằng `LdapTemplate.lookup`:
+You can read a group's members directly with `LdapTemplate.lookup`:
 
 ~~~java
 import java.util.ArrayList;
@@ -579,19 +579,19 @@ public List<String> listDirectMemberDns(LdapTemplate ldapTemplate) {
 }
 ~~~
 
-Hàm trên đọc **thành viên trực tiếp được lưu trên entry nhóm**, không tự mở rộng nested groups hay dynamic membership. Các giá trị cần được giữ như **DN**, không coi `uniqueMember` là danh sách `uid` đơn giản. Khi ứng dụng cần hiển thị tên của từng thành viên, có thể tra theo DN tương ứng và xử lý member đã bị xóa/đổi DN.
+This method reads **direct members stored on the group entry**; it does not automatically expand nested groups or dynamic memberships. Values should be preserved as **DNs**—do not treat `uniqueMember` as a simple list of `uid` strings. When the application needs to display each member's name, it can look them up by their DN and handle members that were deleted or had their DN changed.
 
-**Không đọc `get()` duy nhất** rồi cho rằng thuộc tính nhóm chỉ có một thành viên. `uniqueMember` thường là **đa trị**.
+**Do not call `get()` once** assuming a group attribute only ever holds a single member. `uniqueMember` is typically **multi-valued**.
 
-### 7.2. Tìm các nhóm chứa DN của Alice
+### 7.2. Finding Groups Containing Alice's DN
 
-Khi biết DN đầy đủ:
+When the full DN is known:
 
 ~~~text
 uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-Có thể tìm những nhóm trực tiếp chứa DN đó:
+You can search for groups directly containing that DN:
 
 ~~~java
 import java.util.List;
@@ -622,86 +622,86 @@ public List<String> findDirectGroupNames(
 }
 ~~~
 
-`.is(fullUserDn)` đưa DN vào **giá trị filter được escape** theo cơ chế builder. Tuy nhiên, ứng dụng vẫn phải xác định **định danh người dùng** từ nguồn đáng tin, không cho caller tự chọn DN nào để hỏi về quyền truy cập của người khác mà không được phân quyền.
+`.is(fullUserDn)` places the DN into an **escaped filter value** via the builder. Still, the application must obtain the **user's identity** from a trusted source rather than letting callers supply arbitrary DNs to query other people's access permissions without authorization.
 
-**Phạm vi tìm kiếm:** kết quả chỉ gồm các nhóm phù hợp dưới `ou=groups` với `objectClass=groupOfUniqueNames`. Nếu directory có nhóm ở OU khác, có nhiều loại objectClass hoặc một cơ chế membership không lưu trực tiếp DN trong `uniqueMember`, truy vấn này **không phải danh sách nhóm đầy đủ**.
+**Search scope:** results include only matching groups under `ou=groups` with `objectClass=groupOfUniqueNames`. If the directory stores groups in other OUs, uses multiple objectClass types, or uses a membership mechanism that does not store DNs directly in `uniqueMember`, this query **is not a complete list of groups**.
 
-### 7.3. `memberOf` không phải lời giải phổ quát
+### 7.3. `memberOf` Is Not a Universal Solution
 
-Một số directory cung cấp thuộc tính **`memberOf`** ở entry người dùng, phản chiếu các nhóm có chứa họ. Nhưng:
+Some directories expose a **`memberOf`** attribute on user entries mirroring the groups containing them. However:
 
-- Đây không phải lời hứa phổ quát của giao thức LDAP rằng mọi server đều trả `memberOf`.
-- Nó có thể cần module/overlay/cấu hình riêng hoặc chỉ phản ánh một số kiểu nhóm.
-- ACL có thể che giá trị; loại group, nested group hoặc referral có thể tạo khác biệt.
-- Dữ liệu phản chiếu hoặc index có thể trễ so với thao tác Modify thực.
+- There is no universal LDAP protocol guarantee that every server returns `memberOf`.
+- It may require a dedicated module/overlay/configuration or reflect only certain group types.
+- ACLs can hide values; group types, nested groups, or referrals can cause differences.
+- Mirrored data or indexes may lag behind actual Modify operations.
 
-Khi chưa rõ directory, hãy bắt đầu từ **schema nhóm đang dùng** và kiểm tra bằng dữ liệu thật, không mặc định `PersonEntry` lúc nào cũng có field `memberOf`.
+When unfamiliar with a directory, start from the **active group schema** and verify with real data rather than assuming `PersonEntry` always has a `memberOf` field.
 
-## 8. Thành viên nhóm có đồng nghĩa với quyền truy cập ứng dụng không?
+## 8. Does Group Membership Equal Application Access Permission?
 
-**Không tự động.** Có ít nhất ba khái niệm cần tách:
+**Not automatically.** At least three concepts must be kept separate:
 
-1. **Directory membership:** LDAP server nói entry người dùng có được lưu trong nhóm hay không.
-2. **Authentication:** người dùng có thực sự chứng minh được danh tính bằng phương thức đăng nhập được hệ thống cho phép hay không.
-3. **Authorization:** ứng dụng quy đổi nhóm/thông tin danh tính thành những **quyền cụ thể** nào đối với tài nguyên hoặc thao tác.
+1. **Directory membership:** whether the LDAP server records the user entry inside a group.
+2. **Authentication:** whether the user actually proved their identity using an approved login mechanism.
+3. **Authorization:** what **specific permissions** the application grants from those groups/identity attributes for a given resource or action.
 
-Ví dụ:
+Example:
 
 ~~~text
 LDAP group DN:
 cn=reviewers,ou=groups,dc=example,dc=org
 
 Business policy:
-Nếu người dùng đã được xác thực,
-và được kiểm tra là thành viên trực tiếp của reviewers,
-thì có quyền xem màn hình kiểm duyệt.
+If the user is authenticated,
+and is verified as a direct member of reviewers,
+then they are permitted to view the moderation screen.
 ~~~
 
-Chính sách trên do **ứng dụng** quyết định. Không được suy ra rằng bất kỳ ai đọc được DN nhóm thì tự động có quyền hệ thống, hoặc rằng người dùng có DN tương ứng với một entry LDAP là đã đăng nhập hợp lệ.
+This policy is decided by the **application**. Never infer that anyone able to read a group DN automatically gains system permissions, or that a user whose DN matches an LDAP entry has legitimately logged in.
 
-### 8.1. Nhóm lồng nhau và nhóm động
+### 8.1. Nested Groups and Dynamic Groups
 
-Ví dụ một nhóm có thể chứa một **DN của nhóm khác**:
+For instance, a group can contain **another group's DN**:
 
 ~~~text
 cn=engineering,ou=groups,...  -> uniqueMember: cn=developers,ou=groups,...
 cn=developers,ou=groups,...   -> uniqueMember: uid=alice,ou=people,...
 ~~~
 
-Tìm nhóm trực tiếp của Alice chỉ nhận `developers`, chưa chắc nhận `engineering`. Nếu muốn **nested membership**, ứng dụng phải áp dụng cơ chế được directory hỗ trợ hoặc thuật toán duyệt có:
+Finding Alice's direct groups returns only `developers`, not necessarily `engineering`. If you want **nested membership**, the application must use a directory-supported mechanism or a traversal algorithm with:
 
-- Giới hạn **độ sâu** và số nhóm để không lặp vô hạn.
-- Tập DN đã thăm (*visited*) để xử lý vòng lặp.
-- Quy tắc cho loại nhóm, schema và ACL.
-- Cách xử lý group member không còn tồn tại.
-- Chính sách nhất quán nếu membership thay đổi khi đang duyệt.
+- **Depth** and group-count limits to prevent infinite loops.
+- A *visited* DN set to handle cycles.
+- Rules covering group types, schemas, and ACLs.
+- Handling for group members that no longer exist.
+- Consistency policies if memberships change mid-traversal.
 
-Một số directory cung cấp toán tử hoặc cơ chế transitive membership đặc thù; không coi đó là tính năng chuẩn của mọi LDAP server. Với nhóm động, thành viên có thể được suy từ filter/URL thay vì lưu sẵn trong `member`/`uniqueMember`, nên cần một đường xử lý khác.
+Some directories offer specialized transitive membership operators or mechanisms; do not treat those as standard across all LDAP servers. With dynamic groups, members may be derived from filters/URLs instead of being stored in `member`/`uniqueMember`, requiring a different evaluation path.
 
-### 8.2. Tránh cấp quyền dựa trên dữ liệu chưa được xác minh
+### 8.2. Avoid Granting Permissions Based on Unverified Data
 
-Nếu hệ thống nhận `userDn` từ HTTP query rồi hỏi “DN này có ở nhóm reviewers không?”, người dùng có thể thử DN của người khác. Với một API cấp quyền, **định danh được kiểm tra phải đến từ phiên xác thực/tokens đã được xác minh**, sau đó mới đối chiếu membership và chính sách.
+If a system accepts `userDn` from an HTTP query parameter and asks "is this DN in the reviewers group?", a caller can supply someone else's DN. For an authorization API, **the checked identity must come from a verified authentication session or token**, and only then compared against memberships and policies.
 
-Các bước khuyến nghị:
+Recommended steps:
 
 ~~~mermaid
 flowchart TD
-    A["Request đã xác thực"] --> B["Lấy user identity đáng tin"]
-    B --> C["Xác định DN tương ứng trong directory"]
-    C --> D["Tra cứu membership theo schema/ACL"]
-    D --> E["Áp dụng chính sách role/permission của ứng dụng"]
-    E --> F{"Đủ điều kiện?"}
-    F -->|Có| G["Cho phép nghiệp vụ cụ thể"]
-    F -->|Không / không chắc chắn| H["Từ chối hoặc xử lý lỗi an toàn"]
+    A["Authenticated request"] --> B["Retrieve trusted user identity"]
+    B --> C["Resolve corresponding DN in directory"]
+    C --> D["Look up membership per schema/ACL"]
+    D --> E["Apply application role/permission policy"]
+    E --> F{"Eligible?"}
+    F -->|Yes| G["Allow specific business action"]
+    F -->|No / uncertain| H["Deny or handle error safely"]
 ~~~
 
-Nếu LDAP tạm thời không khả dụng, không được âm thầm coi “không kiểm tra được membership” là “đã có quyền”. Quy tắc lỗi an toàn phụ thuộc yêu cầu availability và security, nhưng với quyết định cấp quyền nhạy cảm nên **fail closed** hoặc dùng cache đáng tin cậy có TTL/chính sách rõ ràng.
+If LDAP is temporarily unavailable, never silently treat "could not check membership" as "authorized." Safe failure behavior depends on availability and security requirements, though sensitive authorization decisions should **fail closed** or rely on a trusted cache with an explicit TTL and policy.
 
-## 9. Tình huống 5: thêm hoặc xóa một người khỏi nhóm
+## 9. Scenario 5: Adding or Removing Someone from a Group
 
-Một ứng dụng quản lý nhóm cần cập nhật **entry nhóm**, không chỉ thay đổi thuộc tính trong `PersonEntry`.
+A group-management application needs to update the **group entry**, not just modify an attribute on `PersonEntry`.
 
-Giả sử `cn=reviewers` thuộc `groupOfUniqueNames`. Thêm một DN vào danh sách `uniqueMember`:
+Suppose `cn=reviewers` has class `groupOfUniqueNames`. Adding a DN to `uniqueMember`:
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -728,156 +728,156 @@ public void addDirectMember(
 }
 ~~~
 
-Muốn xóa một giá trị cụ thể, thường dùng `DirContext.REMOVE_ATTRIBUTE` cùng một `BasicAttribute("uniqueMember", fullUserDn)` trong `ModificationItem`.
+To remove a specific value, typically use `DirContext.REMOVE_ATTRIBUTE` with a `BasicAttribute("uniqueMember", fullUserDn)` inside `ModificationItem`.
 
-Các lưu ý:
+Considerations:
 
-- Cần quyền **modify** trên entry và attribute nhóm; quyền đọc nhóm không đủ.
-- Giá trị thành viên phải theo schema, thường là **DN đầy đủ** và entry/nhóm hợp lệ theo chính sách.
-- Nếu thành viên đã có trong tập thuộc tính đa trị, server có thể trả lỗi loại `attributeOrValueExists`.
-- Nhóm `groupOfUniqueNames` thường yêu cầu `uniqueMember` không rỗng; xóa **thành viên cuối** có thể bị schema từ chối.
-- Thêm thành viên và cập nhật hồ sơ người dùng là **hai thao tác trên hai entry**; không tự động là một transaction nguyên tử.
-- Khi ghi vào một replica/node, đọc từ node khác ngay sau đó có thể chưa thấy thay đổi nếu replication là bất đồng bộ.
+- Requires **modify** permission on the group entry and attribute; read permission on the group is not enough.
+- Member values must conform to schema, usually a **full DN** of a valid entry/group per policy.
+- If the member already exists in the multi-valued attribute, the server may return an error like `attributeOrValueExists`.
+- `groupOfUniqueNames` often requires `uniqueMember` to be non-empty; removing the **last member** may be rejected by the schema.
+- Adding a member and updating the user profile are **two operations on two entries**; they are not automatically an atomic transaction.
+- When writing to one replica/node, reading immediately from another node may not yet reflect the change if replication is asynchronous.
 
-Không sử dụng tài khoản read-only cho thao tác này, và không cấp quyền sửa **mọi nhóm** nếu nghiệp vụ chỉ quản lý một tập nhóm cụ thể.
+Never use a read-only account for this operation, and never grant write permission over **all groups** when the business feature only manages a specific subset.
 
-## 10. Dữ liệu lớn, độ trễ và tính nhất quán
+## 10. Large Datasets, Latency, and Consistency
 
-LDAP server được tối ưu cho các kiểu tra cứu thư mục thường gặp, nhưng kết quả phụ thuộc index, schema, filter, kích thước directory và chính sách server.
+LDAP servers are optimized for common directory lookups, yet outcomes depend on indexes, schemas, filters, directory size, and server policies.
 
-### 10.1. Bài toán danh bạ lớn
+### 10.1. Large Directory Challenges
 
-Khi `ou=people` chứa hàng chục nghìn entry:
+When `ou=people` contains tens of thousands of entries:
 
-- Tránh `repository.findAll()` vô điều kiện cho màn hình danh sách.
-- Xác định filter đủ hẹp, scope phù hợp và các thuộc tính cần trả.
-- Tôn trọng **server size/time/admin limits**; không coi danh sách bị cắt là toàn bộ directory.
-- Nếu cần quét nhiều entry, dùng **Simple Paged Results Control** (RFC 2696) khi server hỗ trợ, với cookie được tiếp tục đúng cách. Nó không tương đương SQL `OFFSET/LIMIT`.
-- Với `LdapTemplate`, kiểm soát số lượng request và tài nguyên; cookie phân trang có thể gắn với kết nối LDAP hoặc trạng thái server.
+- Avoid unconditional `repository.findAll()` for listing screens.
+- Use sufficiently narrow filters, appropriate scopes, and attribute projections.
+- Respect **server size/time/admin limits**; never treat a truncated list as the entire directory.
+- When scanning many entries is necessary, use **Simple Paged Results Control** (RFC 2696) if supported by the server, continuing with the cookie properly. This is not equivalent to SQL `OFFSET/LIMIT`.
+- With `LdapTemplate`, control request counts and resources; paging cookies may be tied to the LDAP connection or server state.
 
-Phân trang không tự bảo đảm snapshot. Trong lúc ứng dụng duyệt nhiều trang, nhân viên có thể được thêm, xóa hoặc chuyển OU; một entry có thể bị lặp/bỏ sót tùy server và thời điểm.
+Paging does not automatically guarantee a consistent snapshot. While the application iterates through pages, employees may be added, deleted, or moved across OUs; an entry might be duplicated or skipped depending on the server and timing.
 
-### 10.2. Cập nhật tài khoản và nhóm là nhiều thao tác
+### 10.2. Account and Group Updates Span Multiple Operations
 
-Ví dụ quy trình onboarding:
+Example onboarding workflow:
 
-1. Tạo entry Alice.
-2. Đặt một số thuộc tính theo chính sách.
-3. Thêm Alice vào nhóm `developers`.
-4. Đồng bộ ứng dụng/hệ thống khác.
+1. Create Alice's entry.
+2. Set attributes per policy.
+3. Add Alice to the `developers` group.
+4. Synchronize external applications/systems.
 
-Nếu bước 3 thất bại, bước 1 và 2 có thể **đã thành công**. Vì vậy ứng dụng cần:
+If step 3 fails, steps 1 and 2 may **have already succeeded**. Therefore, the application needs:
 
-- Có ID yêu cầu/onboarding event để **đối soát** trạng thái.
-- Thiết kế thao tác có thể lặp lại có kiểm soát; phân biệt “đã tồn tại đúng state” với lỗi.
-- Ghi audit không chứa mật khẩu, dữ liệu nhạy cảm.
-- Có retry với phân loại lỗi phù hợp, tránh tạo entry trùng hoặc thêm membership trùng.
-- Có quy trình bù trừ/quarantine/manual review cho trạng thái dở dang.
+- A request ID or onboarding event ID to **reconcile** state.
+- Controlled idempotent operations; distinguish "already in desired state" from errors.
+- Audit logs free of passwords and sensitive data.
+- Retries with proper error classification, avoiding duplicate entries or duplicate memberships.
+- Compensation, quarantine, or manual review workflows for partial states.
 
-Không cho rằng `@Transactional` của Spring luôn biến nhiều LDAP entry thành giao dịch ACID phía directory. Khả năng transaction thực tế tùy server và cơ chế hỗ trợ.
+Do not assume Spring's `@Transactional` automatically turns multiple LDAP entry edits into a directory-side ACID transaction. Actual transactional capability depends on the server and supported mechanisms.
 
-### 10.3. Caching danh bạ và membership
+### 10.3. Caching Directory Profiles and Memberships
 
-Cache danh bạ giúp giảm truy vấn lặp lại nhưng có rủi ro:
+Directory caching reduces repeated queries, but introduces risks:
 
-| Dữ liệu được cache | Lợi ích | Rủi ro chính |
+| Cached Data | Benefit | Primary Risk |
 | --- | --- | --- |
-| Tên/email công việc | Tăng tốc giao diện | Thông tin đổi hoặc account bị xóa vẫn được hiển thị |
-| DN của người dùng | Tránh search lặp lại | DN thay đổi khi rename/chuyển OU |
-| Danh sách thành viên nhóm | Giảm truy vấn quyền | Quyền đã thu hồi nhưng cache vẫn cho phép |
-| Kết quả “không tìm thấy” | Tránh lookup tốn tài nguyên | Account mới chưa xuất hiện cho đến khi cache hết hạn |
+| Work name/email | Speeds up UI | Changed details or deleted accounts keep showing up |
+| User's DN | Avoids repeated searches | DN changes on rename/OU move |
+| Group membership list | Reduces authorization queries | Revoked permissions remain allowed until cache expires |
+| "Not found" results | Avoids expensive lookups | Newly created accounts do not appear until cache expires |
 
-TTL và cơ chế invalidation phải theo **mức nhạy cảm của từng quyết định**. Với nhóm dùng để cấp quyền quan trọng, cache cũ có thể dẫn đến cấp quyền sau khi đã thu hồi; nên xác định TTL ngắn hoặc cơ chế sự kiện phù hợp và có test.
+TTLs and invalidation mechanisms must match the **sensitivity of each decision**. For groups governing critical permissions, stale caches can grant access after revocation; configure short TTLs or appropriate event-driven invalidation and test thoroughly.
 
-## 11. Bảo mật kết nối, danh tính và quyền thao tác
+## 11. Connection Security, Identities, and Operation Permissions
 
-Một ứng dụng truy cập LDAP cần phân biệt **bind account của chính ứng dụng** với **tài khoản người dùng cuối**.
+An application accessing LDAP must distinguish the **application's own bind account** from **end-user accounts**.
 
-- **Service bind account:** ứng dụng dùng để tìm/đọc (và nếu được phép, sửa) entry. Quyền của account này nên **tối thiểu**, giới hạn trên OU và attribute cần dùng.
-- **End-user authentication:** nếu ứng dụng dùng LDAP để xác thực, phải có quy trình bảo mật riêng (ví dụ xác minh bind theo chính sách, hoặc tích hợp hệ thống IAM). Không “xác thực” bằng việc thấy entry tồn tại.
-- **Application roles:** phải là **kết quả của chính sách phân quyền**, không chỉ một chuỗi `cn` từ LDAP.
+- **Service bind account:** used by the application to search/read (and, if permitted, modify) entries. Its permissions should follow **least privilege**, restricted to the needed OUs and attributes.
+- **End-user authentication:** if the application uses LDAP for authentication, it must follow a dedicated security workflow (such as policy-compliant bind verification or IAM integration). Never "authenticate" merely by seeing that an entry exists.
+- **Application roles:** must be the **output of an authorization policy**, not just a `cn` string from LDAP.
 
-### Một số nguyên tắc thực hành
+### Practical Guidelines
 
-1. Dùng **LDAPS** hoặc **StartTLS** khi gửi credential/dữ liệu nhạy cảm; xác minh CA chain và hostname, không dùng trust-all.
-2. Giữ password/secret trong secret store, không commit trong `application.yml` và không log bind password.
-3. Với truy vấn theo input, dùng `LdapQueryBuilder`, `EqualsFilter` hoặc query binding đúng; **escape filter khác escape DN**.
-4. Không nhận DN/LDAP filter tùy ý từ caller rồi thực hiện Modify/Delete nếu chưa xác minh quyền và giới hạn nhánh.
-5. Chỉ trả về thuộc tính cần cho nghiệp vụ, tôn trọng ACL và chính sách bảo vệ dữ liệu cá nhân.
-6. Khi directory unreachable hoặc trả lỗi quyền, không gộp lỗi thành “người dùng không tồn tại” hoặc “đã có quyền”.
-7. Kiểm tra `memberOf`, nested group, controls và account-state attribute theo **tài liệu server thực tế**, không dựa vào giả định chung.
-8. Theo dõi timeout, tỷ lệ lỗi TLS/bind/search, latency, server limits và hoạt động thay đổi membership.
+1. Use **LDAPS** or **StartTLS** whenever sending credentials or sensitive data; verify the CA chain and hostname, never using trust-all.
+2. Keep passwords/secrets in a secret store; never commit them in `application.yml` and never log bind passwords.
+3. For input-driven queries, use `LdapQueryBuilder`, `EqualsFilter`, or proper query binding; **filter escaping differs from DN escaping**.
+4. Never accept arbitrary DNs or LDAP filters from callers and execute Modify/Delete without verifying authorization and branch restrictions.
+5. Return only attributes needed by business logic, respecting ACLs and personal data protection policies.
+6. When the directory is unreachable or returns a permission error, never collapse the failure into "user does not exist" or "authorized."
+7. Verify `memberOf`, nested groups, controls, and account-state attributes against **actual server documentation**, not generic assumptions.
+8. Monitor timeouts, TLS/bind/search error rates, latency, server limits, and membership-change activity.
 
-## 12. Ví dụ quy trình end-to-end
+## 12. End-to-End Workflow Examples
 
-Một hệ thống nội bộ có hai màn hình: **Danh bạ nhân viên** và **Duyệt yêu cầu**.
+An internal system has two screens: **Employee Directory** and **Request Approval**.
 
-### Luồng A — tra cứu danh bạ
+### Flow A — Directory Lookup
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant API as Directory API
     participant LDAP as LDAP server
-    U->>API: Tìm tên "Ali"
-    API->>API: Kiểm tra input, mode PREFIX, giới hạn kết quả
-    API->>LDAP: Search base=ou=people, filter an toàn
-    LDAP-->>API: Entry + thuộc tính được ACL cho phép
-    API->>API: Ánh xạ PersonEntry/DTO
-    API-->>U: Tên, email và thông tin được phép
+    U->>API: Search name "Ali"
+    API->>API: Validate input, PREFIX mode, result limits
+    API->>LDAP: Search base=ou=people, safe filter
+    LDAP-->>API: Entry + ACL-permitted attributes
+    API->>API: Map PersonEntry/DTO
+    API-->>U: Permitted name, email, and details
 ~~~
 
-Những điều cần làm rõ trong thiết kế:
+Design points to make explicit:
 
-- Người dùng không gửi LDAP filter trực tiếp.
-- Server có thể không trả `mail`; DTO không được tự suy đoán email.
-- Nếu vượt giới hạn kết quả, API phải báo trạng thái phù hợp hoặc cung cấp cơ chế tiếp tục.
-- Tra cứu danh bạ không tự cấp quyền chỉnh sửa tài khoản.
+- Users never submit raw LDAP filters directly.
+- The server may omit `mail`; DTOs must never fabricate email addresses.
+- If result limits are exceeded, the API must report an appropriate status or provide continuation.
+- Looking up the directory does not grant permission to edit accounts.
 
-### Luồng B — kiểm tra quyền duyệt
+### Flow B — Approval Authorization Check
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng đã xác thực
+    participant U as Authenticated User
     participant API as Authorization service
     participant LDAP as LDAP server
-    U->>API: Yêu cầu duyệt công việc
-    API->>API: Lấy identity đáng tin từ phiên xác thực
-    API->>LDAP: Xác định DN hiện tại của user
-    LDAP-->>API: DN + trạng thái hiện có
-    API->>LDAP: Kiểm tra membership trong reviewers
-    LDAP-->>API: Kết quả theo ACL và schema nhóm
-    API->>API: Áp dụng policy của ứng dụng
-    API-->>U: Cho phép hoặc từ chối
+    U->>API: Request task approval
+    API->>API: Retrieve trusted identity from authenticated session
+    API->>LDAP: Resolve user's current DN
+    LDAP-->>API: DN + current status
+    API->>LDAP: Check membership in reviewers
+    LDAP-->>API: Result per ACL and group schema
+    API->>API: Apply application policy
+    API-->>U: Allow or deny
 ~~~
 
-Với một hệ thống dùng nhóm lồng nhau, bước tra cứu membership phải xét chính sách nested-group được hỗ trợ. Với hệ thống có quyền nhạy cảm, cần hành vi an toàn khi LDAP timeout hoặc kết quả không xác định.
+In a system using nested groups, the membership lookup step must follow the supported nested-group policy. For sensitive permissions, define safe behavior when LDAP times out or returns an indeterminate outcome.
 
-### Luồng C — onboarding người dùng
+### Flow C — User Onboarding
 
 ~~~text
-Yêu cầu HR đã duyệt
+Approved HR request
   |
-  +--> Xác minh UID / DN / parent OU / schema
+  +--> Verify UID / DN / parent OU / schema
   |
-  +--> Add person entry (hoặc nhận diện entry đã tồn tại)
+  +--> Add person entry (or identify existing entry)
   |
-  +--> Đặt thuộc tính/trạng thái theo chính sách IAM
+  +--> Set attributes/status per IAM policy
   |
-  +--> Modify group membership theo quyền được cấp
+  +--> Modify group membership per granted permissions
   |
-  +--> Đọc lại và đối soát kết quả
+  +--> Read back and reconcile results
   |
-  +--> Ghi audit + đánh dấu hoàn tất / cần bù trừ
+  +--> Write audit + mark completed / compensation needed
 ~~~
 
-Khi lỗi ở bước membership, không xóa entry tùy tiện nếu tài khoản đã được một hệ thống khác sử dụng. Quy trình bù trừ phải theo chính sách onboarding và khả năng quan sát trạng thái thực.
+If an error occurs at the membership step, do not arbitrarily delete the entry if another system has already started using the account. Compensation workflows must follow onboarding policy and rely on observable actual state.
 
-## 13. Kiểm thử: làm sao biết từng tình huống hoạt động?
+## 13. Testing: How to Verify Each Scenario Works
 
-Để kiểm chứng Spring Data LDAP, nên dùng **directory thử nghiệm thật**: embedded LDAP hoặc container, với LDIF fixture và schema/ACL phù hợp. Mock repository có ích cho business logic nhưng không chứng minh filter escaping, schema hay Modify của server.
+To verify Spring Data LDAP, use a **real test directory**: embedded LDAP or a container, with appropriate LDIF fixtures and schemas/ACLs. Mocked repositories help test business logic, but they do not prove server filter escaping, schemas, or Modify operations.
 
-### 13.1. Bộ dữ liệu LDIF minh họa
+### 13.1. Illustrative LDIF Dataset
 
 ~~~ldif
 dn: dc=example,dc=org
@@ -912,75 +912,75 @@ cn: reviewers
 uniqueMember: uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-LDIF này chỉ dùng cho **directory test sạch**. Nếu image đã tạo root `dc=example,dc=org`, phải bỏ record root để tránh `entryAlreadyExists`. Parent DN cần tồn tại trước child; sơ đồ LDIF sử dụng `ou=people`, `ou=groups` làm parent cho user và group.
+This LDIF is intended only for a **clean test directory**. If the container image already creates the `dc=example,dc=org` root, omit the root record to avoid `entryAlreadyExists`. Parent DNs must exist before child entries; the LDIF defines `ou=people` and `ou=groups` as parents for users and groups.
 
-### 13.2. Ma trận integration test
+### 13.2. Integration Test Matrix
 
-| Ca kiểm thử | Cách thực hiện | Điều cần xác minh |
+| Test Case | How to Execute | What to Verify |
 | --- | --- | --- |
-| Tra cứu DN chính xác | Lookup `uid=alice,ou=people` | Trả đúng `uid`, `cn`, `mail` |
-| Search theo UID | Filter equality có input `alice` | Trả Alice, không lẫn Bob |
-| Input đặc biệt | `uid`/`cn` có `*`, `(`, `)` | Filter được escape; không mở rộng truy vấn |
-| Search sai base | Dùng OU không tồn tại | Báo lỗi đúng tầng, không hiểu là entry thiếu |
-| Thiếu quyền đọc `mail` | Bind account hạn chế | Không để lộ `mail`; mapper xử lý vắng mặt |
-| Tạo entry hợp lệ | Add `inetOrgPerson` với đủ `cn`, `sn` | Server chấp nhận, đọc lại đúng DN |
-| Tạo DN trùng | Add lại cùng DN | Bị server từ chối; entry gốc không ghi đè |
-| Sửa `mail` | Modify/Save trong OU thử | Đọc lại đúng email, DN không đổi |
-| Chuyển OU | Rename trên server có hỗ trợ | DN mới xuất hiện; kiểm tra tham chiếu nhóm |
-| Xem nhóm | Lookup `cn=reviewers` | `uniqueMember` chứa DN của Alice |
-| Tìm nhóm của Alice | Search `uniqueMember=fullDN` | Trả đúng nhóm trực tiếp |
-| Nhóm lồng nhau | Tạo hai nhóm có quan hệ | Chỉ coi nested membership được hỗ trợ nếu đã kiểm thử |
-| Thu hồi membership | Remove `uniqueMember` ở dữ liệu thử | Quyền ứng dụng được cập nhật theo policy/cache |
-| Hỏng kết nối LDAP | Tắt endpoint hoặc sai TLS | Không giả lỗi mạng thành “không có quyền” |
-| Replication/cache | Đọc ngay sau update ở node khác | Không suy ra nhất quán tức thời |
+| Exact DN lookup | Lookup `uid=alice,ou=people` | Returns exact `uid`, `cn`, `mail` |
+| Search by UID | Equality filter with input `alice` | Returns Alice, not mixed with Bob |
+| Special input | `uid`/`cn` containing `*`, `(`, `)` | Filter is escaped; query is not broadened |
+| Search wrong base | Use non-existent OU | Reports error at the right layer, not confused with missing entry |
+| Lacking `mail` read permission | Restricted bind account | Does not leak `mail`; mapper handles absence |
+| Create valid entry | Add `inetOrgPerson` with `cn`, `sn` | Server accepts, reads back right DN |
+| Create duplicate DN | Add same DN again | Rejected by server; original entry untouched |
+| Modify `mail` | Modify/Save in test OU | Reads back updated email, DN unchanged |
+| Move OU | Rename on supporting server | New DN appears; verify group references |
+| View group | Lookup `cn=reviewers` | `uniqueMember` contains Alice's DN |
+| Find Alice's groups | Search `uniqueMember=fullDN` | Returns expected direct group |
+| Nested groups | Create two linked groups | Treat nested membership as supported only if tested |
+| Revoke membership | Remove `uniqueMember` in test data | Application permissions update per policy/cache |
+| LDAP connection failure | Stop endpoint or break TLS | Network error never disguised as "unauthorized" |
+| Replication/cache | Read immediately after update on another node | Do not assume instant consistency |
 
-Với test dữ liệu ghi/xóa, dùng OU riêng hoặc DN riêng theo từng test, cleanup có kiểm soát và không dùng account production. Các thuộc tính password/trạng thái login đặc thù phải được test bằng cơ chế directory thực tế, không chỉ inspect một field LDAP.
+For write/delete tests, use dedicated test OUs or test-specific DNs with controlled cleanup and never use production accounts. Password/login-state attributes must be tested through actual directory mechanisms, not merely by inspecting a single LDAP field.
 
-## 14. Các lỗi hiểu nhầm hay gặp
+## 14. Common Misunderstandings
 
-| Nhầm lẫn | Hậu quả | Cách hiểu đúng |
+| Misunderstanding | Consequence | Correct Understanding |
 | --- | --- | --- |
-| “UID là khóa chính toàn cục” | Lẫn hai entry ở hai OU | DN xác định entry; UID có phạm vi/uniqueness theo chính sách |
-| “Base DN trong Spring tạo OU” | `noSuchObject` | Base là cấu hình client; server cần có entry |
-| “Tìm thấy account là xác thực thành công” | Lỗ hổng xác thực | Phải kiểm tra danh tính bằng cơ chế auth hợp lệ |
-| “Có group DN là có quyền” | Cấp quyền sai | Membership và authorization là hai bước khác nhau |
-| “`memberOf` luôn tồn tại” | Tra cứu nhóm rỗng bất ngờ | Phụ thuộc directory/schema/plugin/vendor |
-| “Mọi nhóm đều dùng `member`” | Search bỏ sót group | Có `uniqueMember`, loại nhóm khác hoặc dynamic group |
-| “Group lookup tự tính nhóm lồng nhau” | Bỏ sót quyền hoặc cấp nhầm | Phải định nghĩa và kiểm thử transitive membership |
-| “Repository giống JPA” | Giả định upsert/transaction/sort/paging sai | LDAP có DN, schema, control và giới hạn riêng |
-| “Đổi UID chỉ là sửa text” | Mất tham chiếu DN | RDN/ModifyDN có thể thay đổi danh tính vị trí |
-| “Xóa người dùng xóa mọi membership” | Dữ liệu nhóm mồ côi | Referential integrity phụ thuộc server/cấu hình |
-| “Search rỗng nghĩa là không có entry” | Che lỗi ACL/replication/query | Cần xét quyền, base, scope, filter và server |
-| “Có thể nối chuỗi filter từ HTTP input” | LDAP injection | Dùng filter builder/binding và escape giá trị |
-| “Cache nhóm không ảnh hưởng bảo mật” | Quyền đã thu hồi vẫn còn | Có TTL/invalidation và chính sách fail closed |
+| "UID is a global primary key" | Mixing up two entries in different OUs | DNs identify entries; UID scope/uniqueness depends on policy |
+| "Base DN in Spring creates the OU" | `noSuchObject` | Base is client configuration; the server must already hold the entry |
+| "Finding the account means authentication succeeded" | Authentication vulnerability | Identity must be verified via a valid auth mechanism |
+| "Having a group DN grants permissions" | Wrongful privilege assignment | Membership and authorization are two distinct steps |
+| "`memberOf` always exists" | Unexpectedly empty group lookups | Depends on directory/schema/plugin/vendor |
+| "All groups use `member`" | Searches miss groups | `uniqueMember`, other group types, or dynamic groups exist |
+| "Group lookup automatically resolves nested groups" | Missing permissions or false grants | Transitive membership must be explicitly defined and tested |
+| "Repositories work just like JPA" | Wrong upsert/transaction/sort/paging assumptions | LDAP has its own DNs, schemas, controls, and limits |
+| "Changing UID is just editing text" | Broken DN references | RDN/ModifyDN changes positional identity |
+| "Deleting a user removes all memberships" | Orphaned group references | Referential integrity depends on server/configuration |
+| "Empty search means no entry exists" | Masks ACL/replication/query errors | Consider permissions, base, scope, filter, and server state |
+| "Filter strings can be concatenated from HTTP input" | LDAP injection | Use filter builders/binding and escape values |
+| "Group caching doesn't affect security" | Revoked permissions persist | Use short TTLs/invalidation and fail-closed policies |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Ba tình huống **tra cứu danh bạ**, **quản lý tài khoản** và **tra cứu nhóm** khác nhau về thao tác LDAP và quyền bind như thế nào?
-2. Vì sao `uid=alice` không nhất thiết đủ xác định một entry? Khi nào phải dùng DN đầy đủ?
-3. Nếu `ContextSource.base=dc=example,dc=org`, vì sao `LdapTemplate.lookup("uid=alice,ou=people")` có thể đúng?
-4. Tại sao khi input chưa tin cậy, `.where("uid").is(input)` an toàn hơn nối chuỗi filter?
-5. Khi nào nên dùng repository, khi nào cần `LdapTemplate`?
-6. Vì sao tạo một `inetOrgPerson` cần lưu ý `cn`, `sn`, `objectClass` và parent OU?
-7. Vì sao Add entry chưa đủ để kết luận tài khoản mới có thể đăng nhập?
-8. Rename người dùng từ `ou=people` sang `ou=contractors` ảnh hưởng thế nào tới DN trong `uniqueMember`?
-9. Vì sao `memberOf` không phải lời giải tra cứu nhóm áp dụng được cho mọi server LDAP?
-10. Nhóm `groupOfNames` khác `groupOfUniqueNames` ở thuộc tính danh sách thành viên thường dùng như thế nào?
-11. Khi kiểm tra quyền, vì sao cần tách authentication, membership và authorization?
-12. Vì sao `saveAll` hoặc thao tác sửa user rồi sửa group không có bảo đảm transaction nhiều entry mặc định?
-13. Khi danh bạ có 100.000 entry, cần thay đổi chiến lược Search và API trả kết quả ra sao?
-14. Trong một API phân quyền, nếu LDAP timeout thì vì sao không nên coi người dùng đương nhiên được phép?
-15. Hãy mô tả một integration test chứng minh Alice thuộc nhóm `reviewers`, rồi bị thu hồi membership và không còn đủ điều kiện duyệt.
+1. How do the three scenarios—**directory lookup**, **account management**, and **group lookup**—differ in LDAP operations and bind permissions?
+2. Why is `uid=alice` not necessarily sufficient to identify an entry? When must a full DN be used?
+3. If `ContextSource.base=dc=example,dc=org`, why can `LdapTemplate.lookup("uid=alice,ou=people")` work properly?
+4. Why is `.where("uid").is(input)` safer than concatenating filter strings when input is untrusted?
+5. When should you choose a repository, and when do you need `LdapTemplate`?
+6. Why must creating an `inetOrgPerson` account for `cn`, `sn`, `objectClass`, and the parent OU?
+7. Why is adding an entry not sufficient to conclude the new account can log in?
+8. How does renaming a user from `ou=people` to `ou=contractors` affect the DN stored in `uniqueMember`?
+9. Why is `memberOf` not a universal group-lookup solution across all LDAP servers?
+10. How does a `groupOfNames` group differ from `groupOfUniqueNames` in its typical member-list attribute?
+11. When checking permissions, why should authentication, membership, and authorization be separated?
+12. Why do `saveAll` or updating a user followed by updating a group lack default multi-entry transaction guarantees?
+13. When a directory has 100,000 entries, how must the Search strategy and result-returning API change?
+14. In an authorization API, if LDAP times out, why should the user not be presumed authorized?
+15. Describe an integration test proving Alice belongs to `reviewers`, then has her membership revoked and is no longer eligible to approve.
 
-## 16. Tổng kết
+## 16. Summary
 
-**LDAP có thể đồng thời phục vụ tra cứu danh bạ, quản lý tài khoản và tra cứu nhóm**, nhưng cách triển khai mỗi nhu cầu không giống nhau. Spring Data LDAP giúp ứng dụng Java thao tác với entry qua `LdapRepository` và ODM, còn `LdapTemplate` phù hợp khi cần Search, Modify, rename hay đọc thuộc tính nhóm cụ thể.
+**LDAP can simultaneously support directory lookup, account management, and group lookup**, though the implementation approach for each need differs. Spring Data LDAP lets Java applications manipulate entries via `LdapRepository` and ODM, while `LdapTemplate` fits when you need Search, Modify, rename, or reading specific group attributes.
 
-Để thiết kế đúng, cần luôn giữ mối liên hệ giữa **DN – schema/objectClass – filter – bind identity/ACL – nghiệp vụ**. Với danh bạ, trọng tâm là tìm kiếm chính xác, bảo vệ dữ liệu và kiểm soát tài nguyên. Với tài khoản, trọng tâm là quyền ghi, trạng thái theo directory và tính nhất quán giữa nhiều bước. Với nhóm, trọng tâm là mô hình `member`/`uniqueMember`, xử lý nhóm lồng nhau và quy đổi membership sang quyền truy cập của ứng dụng.
+To design cleanly, keep the chain **DN – schema/objectClass – filter – bind identity/ACL – business logic** top of mind. For directory lookups, focus on accurate searching, data protection, and resource limits. For accounts, focus on write permissions, directory-specific state, and multi-step consistency. For groups, focus on `member`/`uniqueMember` models, nested-group handling, and translating memberships into application access permissions.
 
-Cuối cùng, một test LDAP thành công chỉ khẳng định hành vi đã thử trên **server/schema/ACL tương ứng**. Khi tích hợp Active Directory, OpenLDAP hay directory khác, cần xác minh các khác biệt về thuộc tính, account policy và nhóm thay vì giả định tất cả đều triển khai giống nhau.
+Finally, a passing LDAP test only proves behavior against the **corresponding server/schema/ACL**. When integrating Active Directory, OpenLDAP, or another directory, verify differences in attributes, account policies, and groups rather than assuming every server behaves identically.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511).
 - [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512).

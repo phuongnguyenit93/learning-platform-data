@@ -1,57 +1,57 @@
-# Phân biệt bộ nhớ ngắn hạn, bộ nhớ dài hạn và RAG
+# Distinguishing Short-Term Memory, Long-Term Memory, and RAG
 
-Khi xây dựng chatbot với Spring AI, ba yêu cầu thường xuất hiện cùng lúc: **nhớ những gì vừa trao đổi**, **nhớ thông tin hữu ích từ những lần trao đổi trước**, và **tra cứu tri thức bên ngoài để trả lời chính xác**. Chúng tương ứng với *bộ nhớ ngắn hạn* (short-term memory), *bộ nhớ dài hạn* (long-term memory) và *Retrieval-Augmented Generation* (RAG). Cả ba đều có thể đưa thêm ngữ cảnh vào lời gọi mô hình, nhưng **mục đích, nguồn dữ liệu, cách truy xuất và vòng đời khác nhau**.
+When building a chatbot with Spring AI, three requirements often arise at the same time: **remembering what was just discussed**, **remembering useful information from previous sessions**, and **looking up external knowledge to answer accurately**. They correspond to *short-term memory*, *long-term memory*, and *Retrieval-Augmented Generation* (RAG). All three can inject additional context into a model call, but **their purpose, data sources, retrieval mechanisms, and lifecycles differ**.
 
-Trong Spring AI, các khái niệm này gắn với `ChatClient`, `ChatMemory`, `ChatMemoryRepository`, memory `Advisor` và `VectorStore`. Hiểu đúng ranh giới giúp thiết kế ứng dụng biết tiếp nối hội thoại mà không nhầm dữ liệu riêng của người dùng với tài liệu tham khảo.
+In Spring AI, these concepts connect to `ChatClient`, `ChatMemory`, `ChatMemoryRepository`, memory `Advisor`s, and `VectorStore`. Understanding these boundaries properly helps you design applications that continue conversations seamlessly without confusing a user's private data with reference documentation.
 
-## 1. Nền tảng: mô hình ngôn ngữ không tự nhớ các lời gọi trước
+## 1. Foundation: Language Models Do Not Automatically Remember Previous Calls
 
-Một lời gọi LLM về cơ bản chỉ xử lý các thông điệp, chỉ dẫn và dữ liệu **được gửi trong yêu cầu hiện tại**. Nếu lượt trước người dùng nói “Tôi đang học Spring AI” mà lượt sau chỉ gửi “Cho ví dụ Java”, mô hình không đương nhiên biết “Java” là ví dụ về Spring AI.
+An LLM call fundamentally processes only the messages, instructions, and data **sent in the current request**. If in the previous turn a user said "I am learning Spring AI" and in the next turn sends only "Give a Java example", the model does not inherently know that "Java" refers to a Spring AI example.
 
-Ứng dụng phải chủ động duy trì hoặc truy xuất ngữ cảnh, rồi cung cấp lại cho mô hình. Việc đưa dữ liệu vào prompt **không tương đương huấn luyện lại mô hình** và không làm thay đổi trọng số của mô hình.
+The application must actively maintain or retrieve context, then supply it back to the model. Putting data into a prompt **is not equivalent to retraining the model** and does not alter the model's weights.
 
-Ví dụ trong một trợ lý học lập trình:
+Examples in a programming study assistant:
 
-1. Người dùng hỏi: “`ChatMemory` hoạt động thế nào?”; sau đó hỏi “Cho một ví dụ”. Hệ thống cần **ngữ cảnh hội thoại gần đây** để hiểu “ví dụ” nói về `ChatMemory`.
-2. Người dùng từng chọn “Ưu tiên ví dụ bằng Java, giải thích bằng tiếng Việt” và muốn trợ lý giữ tùy chọn đó ở những phiên sau. Hệ thống cần **thông tin được ghi nhớ có chọn lọc**.
-3. Người dùng hỏi “Tài liệu dự án quy định timeout gọi AI bao nhiêu giây?”. Hệ thống cần **truy xuất tài liệu dự án có thẩm quyền**, thay vì đoán từ hội thoại.
+1. A user asks: "How does `ChatMemory` work?", then asks "Give an example." The system needs **recent conversation context** to know "example" refers to `ChatMemory`.
+2. A user once chose "Prefer Java examples, explain in English" and wants the assistant to keep that preference in future sessions. The system needs **selectively remembered information**.
+3. A user asks "How many seconds does the project documentation specify for AI call timeouts?". The system needs to **retrieve authoritative project documentation**, rather than guessing from conversation history.
 
-Ba tình huống trên gợi ý ba cách xử lý khác nhau.
+These three scenarios suggest three distinct handling mechanisms.
 
-## 2. Bộ nhớ ngắn hạn: giữ mạch của cuộc hội thoại đang diễn ra
+## 2. Short-Term Memory: Maintaining the Flow of an Ongoing Conversation
 
-**Bộ nhớ ngắn hạn** lưu và cung cấp những lượt trao đổi gần đây để diễn giải các câu nối tiếp, đại từ, yêu cầu sửa câu trả lời hoặc các quyết định vừa nêu.
+**Short-term memory** stores and provides recent exchanges to interpret follow-up questions, pronouns, requests to revise an answer, or recently stated decisions.
 
-- **Đơn vị thường gặp:** thông điệp của người dùng và trợ lý, có vai trò và thứ tự thời gian.
-- **Khóa truy xuất:** `conversationId`/`sessionId`, xác định đúng cuộc trò chuyện.
-- **Cách chọn:** lấy cửa sổ `N` thông điệp/lượt gần nhất, hoặc tóm tắt/compact lịch sử khi vượt ngân sách ngữ cảnh.
-- **Độ bền chức năng:** thông tin cũ có thể bị đẩy ra khỏi ngữ cảnh hoạt động dù vẫn tồn tại ở một kho lưu trữ lịch sử riêng.
-- **Mục tiêu:** hiểu câu nói tiếp theo, không phải làm kho tri thức được tìm kiếm toàn cục.
+- **Typical unit:** user and assistant messages, with roles and chronological order.
+- **Retrieval key:** `conversationId`/`sessionId`, identifying the right conversation.
+- **Selection method:** taking a window of the `N` most recent messages/turns, or summarizing/compacting history when exceeding the context budget.
+- **Functional persistence:** old information may be pushed out of active context even though it still exists in a separate history store.
+- **Goal:** understanding the next utterance, not serving as a globally searchable knowledge base.
 
-Ví dụ:
+Example:
 
 ```text
-Lượt 1 — User:   Tôi viết ứng dụng quản lý khóa học bằng Spring Boot.
-Lượt 1 — AI:     Bạn muốn bắt đầu ở phần nào?
-Lượt 2 — User:   Phần ChatClient.
-Lượt 2 — AI:     ChatClient là API để gọi mô hình...
-Lượt 3 — User:   Cho ví dụ có bộ nhớ hội thoại.
+Turn 1 — User:   I am building a course management app with Spring Boot.
+Turn 1 — AI:     Which part would you like to start with?
+Turn 2 — User:   The ChatClient part.
+Turn 2 — AI:     ChatClient is the API for calling the model...
+Turn 3 — User:   Give an example with conversation memory.
 ```
 
-Ở lượt 3, bộ nhớ ngắn hạn giúp mô hình hiểu người dùng muốn ví dụ `ChatClient` trong ứng dụng Spring Boot đang thảo luận. Nếu toàn bộ các lượt trước bị loại khỏi prompt, câu hỏi có thể trở nên mơ hồ.
+At Turn 3, short-term memory helps the model understand that the user wants a `ChatClient` example within the Spring Boot application currently under discussion. If all previous turns were dropped from the prompt, the question could become ambiguous.
 
-### Cơ chế trong Spring AI
+### Mechanism in Spring AI
 
-Trong nhánh API sử dụng `ChatMemory`, ba thành phần có trách nhiệm riêng:
+In the API branch using `ChatMemory`, four components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `ChatMemory` | Giao diện thao tác với ngữ cảnh hội thoại: thêm, đọc, xóa thông điệp theo `conversationId`. |
-| `MessageWindowChatMemory` | Chính sách chọn cửa sổ thông điệp gần nhất và loại bớt thông điệp cũ. |
-| `ChatMemoryRepository` | Lưu và đọc dữ liệu thông điệp, chẳng hạn trong bộ nhớ tiến trình hoặc cơ sở dữ liệu. |
-| `MessageChatMemoryAdvisor` | Tự đọc lịch sử trước khi gọi `ChatClient` và cập nhật bộ nhớ khi tương tác hoàn tất. |
+| `ChatMemory` | Interface for working with conversation context: adding, reading, and clearing messages by `conversationId`. |
+| `MessageWindowChatMemory` | Policy for selecting a window of recent messages and evicting older ones. |
+| `ChatMemoryRepository` | Stores and reads message data, such as in process memory or a database. |
+| `MessageChatMemoryAdvisor` | Automatically reads history before calling `ChatClient` and updates memory once the interaction completes. |
 
-Ví dụ minh họa cho API `ChatMemory` (giả sử ứng dụng đã cấu hình `ChatModel` và `ChatMemoryRepository`):
+Illustrative example for the `ChatMemory` API (assuming the application has already configured `ChatModel` and `ChatMemoryRepository`):
 
 ```java
 ChatMemory memory = MessageWindowChatMemory.builder()
@@ -63,105 +63,105 @@ ChatClient client = ChatClient.builder(chatModel)
     .defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build())
     .build();
 
-// ID được xác định phía máy chủ theo người dùng và cuộc hội thoại.
+// The ID is determined server-side per user and conversation.
 String conversationId = "user-42:conversation-7";
 
 String first = client.prompt()
-    .user("Tôi đang học ChatClient của Spring AI.")
+    .user("I am learning Spring AI's ChatClient.")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 
 String second = client.prompt()
-    .user("Cho ví dụ dùng Advisor với nội dung vừa học.")
+    .user("Give an example using an Advisor with what we just covered.")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ```
 
-Hai lời gọi dùng **cùng** `conversationId` nên có thể chia sẻ mạch hội thoại. Một cuộc hội thoại khác cần ID khác. Không dùng chung ID cố định cho nhiều người dùng và không tin ID do client gửi lên khi chưa kiểm tra quyền sở hữu.
+Both calls use the **same** `conversationId`, so they can share the conversation thread. A different conversation requires a different ID. Never share a fixed ID across multiple users and never trust a client-supplied ID without verifying ownership.
 
-**Điểm dễ nhầm:** `maxMessages(12)` là giới hạn số *thông điệp*, không phải 12 cặp hỏi–đáp hoặc 12.000 token. `MessageWindowChatMemory` bảo toàn `SystemMessage` và xử lý loại bỏ theo ranh giới lượt ở các phiên bản hỗ trợ, nhưng ứng dụng vẫn phải quản lý ngân sách token theo mô hình đang dùng.
+**Common pitfall:** `maxMessages(12)` limits the number of *messages*, not 12 Q&A pairs or 12,000 tokens. `MessageWindowChatMemory` preserves `SystemMessage` and handles eviction along turn boundaries in supported versions, yet the application must still manage the token budget for the model in use.
 
-**Lưu trong database không đồng nghĩa thành bộ nhớ dài hạn.** Nếu thay kho in-memory bằng JDBC, lịch sử có thể sống qua lần khởi động lại ứng dụng; tuy nhiên `MessageWindowChatMemory` vẫn chỉ chọn cửa sổ hội thoại đang hoạt động. Độ bền của *nơi lưu* và thời hạn sử dụng *trong prompt* là hai khía cạnh khác nhau.
+**Storing in a database does not automatically make it long-term memory.** If you replace an in-memory store with JDBC, history can survive application restarts; however, `MessageWindowChatMemory` still only selects the active conversation window. The durability of the *storage* and the retention period *in the prompt* are two separate concerns.
 
-## 3. Bộ nhớ dài hạn: ghi nhớ thông tin có giá trị qua nhiều phiên
+## 3. Long-Term Memory: Retaining Valuable Information Across Sessions
 
-**Bộ nhớ dài hạn** lưu các thông tin được chọn là hữu ích cho những lần tương tác sau, ngay cả khi lượt hội thoại tạo ra chúng không còn nằm trong cửa sổ ngắn hạn.
+**Long-term memory** stores information selected as useful for future interactions, even when the conversation turn that produced it is no longer inside the short-term window.
 
-Các nội dung phù hợp có thể là:
+Suitable contents may include:
 
-- Sở thích ổn định, được người dùng cho phép ghi nhớ: “Giải thích bằng tiếng Việt và minh họa bằng Java”.
-- Bối cảnh dự án được xác nhận: “Dự án `learning-platform` dùng Spring Boot”.
-- Mục tiêu đang tiếp diễn: “Đang học cách sử dụng `Advisor` cho chatbot”.
-- Quyết định cần tiếp tục thực hiện: “Ưu tiên cách triển khai lưu hội thoại qua JDBC”.
+- Stable preferences that the user permitted to be remembered: "Explain in English and illustrate with Java."
+- Confirmed project context: "The `learning-platform` project uses Spring Boot."
+- Ongoing goal: "Currently learning how to use `Advisor`s for chatbots."
+- Decision to continue following: "Prefer implementing conversation storage via JDBC."
 
-Không nên tự động biến mọi câu nói thành ký ức bền vững. Một phát biểu giả định, thông tin tạm thời, dữ liệu cá nhân nhạy cảm hoặc kết luận chưa được xác nhận có thể không phù hợp.
+You should not automatically turn every utterance into durable memory. A hypothetical statement, temporary detail, sensitive personal data, or unconfirmed conclusion may be inappropriate.
 
-### Vòng đời điển hình
+### Typical Lifecycle
 
 ```mermaid
 flowchart LR
-    A["Hội thoại mới"] --> B["Trích xuất thông tin có ích"]
-    B --> C{"Có đủ căn cứ và quyền lưu?"}
-    C -- "Không" --> D["Không ghi nhớ"]
-    C -- "Có" --> E["Lưu kèm chủ sở hữu và metadata"]
-    E --> F["Truy xuất khi phù hợp"]
-    F --> G["Đưa thông tin vào ngữ cảnh"]
-    G --> H["Cập nhật, hết hạn hoặc xóa"]
+    A["New conversation"] --> B["Extract useful information"]
+    B --> C{"Sufficient evidence and permission to store?"}
+    C -- "No" --> D["Do not remember"]
+    C -- "Yes" --> E["Store with owner and metadata"]
+    E --> F["Retrieve when appropriate"]
+    F --> G["Inject information into context"]
+    G --> H["Update, expire, or delete"]
 ```
 
-Khác với cửa sổ hội thoại, bộ nhớ dài hạn thường **không cần phát lại toàn bộ transcript**. Hệ thống có thể lưu một sự kiện đã chuẩn hóa, bản tóm tắt hoặc đoạn ký ức; sau đó chọn thông tin phù hợp bằng khóa người dùng, truy vấn có cấu trúc, tìm kiếm từ khóa hoặc tìm kiếm ngữ nghĩa.
+Unlike a conversation window, long-term memory usually **does not need to replay the entire transcript**. The system can store a normalized fact, summary, or memory snippet; then select relevant items via user key, structured query, keyword search, or semantic search.
 
-Ví dụ, sau nhiều lần trao đổi, hệ thống có thể lưu:
+For example, after multiple exchanges, the system might store:
 
 ```json
 {
   "ownerId": "user-42",
   "kind": "preference",
-  "content": "Ưu tiên ví dụ bằng Java và giải thích bằng tiếng Việt",
+  "content": "Prefer Java examples and explanations in English",
   "sourceConversationId": "conversation-7",
   "confirmed": true,
   "updatedAt": "2026-11-20T09:00:00Z"
 }
 ```
 
-Đây là **mô hình dữ liệu minh họa**, không phải một class/API mặc định của Spring AI. Các trường như chủ sở hữu, nguồn gốc, thời điểm cập nhật, hạn sử dụng và trạng thái xác nhận cho phép điều chỉnh hoặc xóa một ký ức khi người dùng đổi ý.
+This is an **illustrative data model**, not a default Spring AI class/API. Fields such as owner, source, update timestamp, expiration, and confirmation status make it possible to adjust or delete a memory when the user changes their mind.
 
-### Vai trò của Vector Store đối với bộ nhớ dài hạn
+### Role of a Vector Store for Long-Term Memory
 
-Nếu có nhiều ký ức, `VectorStore` có thể tìm những mục **tương đồng về ngữ nghĩa** với yêu cầu hiện tại. Chẳng hạn câu hỏi “Ví dụ nên viết theo ngôn ngữ nào?” có thể tìm được ký ức “Ưu tiên Java”, dù không chứa cùng từ khóa.
+When there are many memories, `VectorStore` can locate entries **semantically similar** to the current request. For example, the question "Which language should the example be written in?" can retrieve the memory "Prefer Java", even without sharing exact keywords.
 
-Spring AI có `VectorStoreChatMemoryAdvisor` để đưa nội dung hội thoại liên quan từ vector store vào ngữ cảnh. Khi xây dựng bộ nhớ dài hạn theo nghĩa **ghi nhớ sự thật/sở thích đã được chọn lọc**, ứng dụng thường cần thêm quy trình trích xuất, xác nhận, cập nhật và quản lý vòng đời riêng. `VectorStore` cung cấp cách **lưu và tìm**, không tự quyết định một thông tin có đáng được nhớ vĩnh viễn hay có còn đúng hay không.
+Spring AI provides `VectorStoreChatMemoryAdvisor` to bring relevant conversation content from a vector store into context. When building long-term memory in the sense of **remembering curated facts/preferences**, the application typically also needs its own extraction, confirmation, update, and lifecycle management workflow. `VectorStore` provides a way to **store and search**; it does not decide on its own whether a piece of information is worth remembering permanently or is still valid.
 
-**Nguy cơ cần tránh:** nếu lưu nhiều phiên bản mâu thuẫn như “Ưu tiên Java 17” và “Đã chuyển sang Java 21” mà không quản lý cập nhật, việc tìm theo độ tương đồng có thể trả về ký ức cũ. Nên có ID ổn định, phiên bản, thời gian hiệu lực và quy tắc ghi đè/thu hồi; với thông tin cấu trúc quan trọng, cơ sở dữ liệu quan hệ hoặc key–value đôi khi thích hợp hơn vector store.
+**Risk to avoid:** if conflicting versions like "Prefer Java 17" and "Switched to Java 21" are stored without update management, similarity search can return the outdated memory. You should have stable IDs, versions, validity periods, and overwrite/retraction rules; for critical structured data, a relational or key–value database is sometimes better suited than a vector store.
 
-## 4. RAG: tra cứu kiến thức để trả lời, không phải tự thân là bộ nhớ hội thoại
+## 4. RAG: Retrieving Knowledge to Answer, Not Conversation Memory Itself
 
-**Retrieval-Augmented Generation (RAG)** là quy trình tìm bằng chứng từ **nguồn dữ liệu được chuẩn bị để tra cứu** rồi đưa các đoạn liên quan vào prompt trước khi mô hình tạo câu trả lời. Nguồn dữ liệu thường là tài liệu nội bộ, hướng dẫn sử dụng, quy trình, API docs, bài viết hay cơ sở tri thức chuyên ngành.
+**Retrieval-Augmented Generation (RAG)** is the process of finding evidence from **data sources prepared for lookup** and inserting relevant chunks into the prompt before the model generates an answer. Data sources are typically internal docs, user manuals, procedures, API docs, articles, or domain knowledge bases.
 
-Một pipeline đơn giản gồm:
+A simple pipeline consists of:
 
-1. **Nạp dữ liệu:** đọc tài liệu, tách thành các đoạn (chunks), tạo embedding và lưu kèm metadata như ID tài liệu, phiên bản, chủ sở hữu hoặc quyền truy cập.
-2. **Truy xuất:** nhận câu hỏi, tìm các đoạn có liên quan bằng vector search, keyword/hybrid search, bộ lọc hoặc reranking.
-3. **Tăng cường prompt:** đưa các đoạn được chọn làm ngữ cảnh tham khảo.
-4. **Sinh và kiểm chứng:** tạo câu trả lời có nguồn, xử lý trường hợp không đủ bằng chứng và tránh suy diễn quá khả năng tài liệu.
+1. **Ingestion:** reading documents, splitting them into chunks, generating embeddings, and storing them with metadata such as document ID, version, owner, or access permissions.
+2. **Retrieval:** receiving a question and finding relevant chunks using vector search, keyword/hybrid search, filters, or reranking.
+3. **Prompt augmentation:** inserting the selected chunks as reference context.
+4. **Generation and verification:** producing a sourced answer, handling insufficient evidence cases, and avoiding extrapolating beyond what the documents support.
 
 ```mermaid
 flowchart LR
-    A["Tài liệu đã được cấp quyền"] --> B["Chunk + embedding + metadata"]
-    B --> C[("Kho tìm kiếm")]
-    D["Câu hỏi hiện tại"] --> E["Retriever + bộ lọc quyền"]
+    A["Authorized documents"] --> B["Chunk + embedding + metadata"]
+    B --> C[("Search store")]
+    D["Current question"] --> E["Retriever + permission filter"]
     C --> E
-    E --> F["Đoạn bằng chứng liên quan"]
-    D --> G["Prompt cho LLM"]
+    E --> F["Relevant evidence chunks"]
+    D --> G["Prompt for LLM"]
     F --> G
-    G --> H["Câu trả lời và nguồn tham khảo"]
+    G --> H["Answer and references"]
 ```
 
-Ví dụ người dùng hỏi: “Tài liệu kiến trúc của dự án quy định cách đặt `conversationId` thế nào?”. Đây là câu hỏi về **quy định của tài liệu**; nên lấy nội dung từ nguồn dự án đang có hiệu lực. Việc người dùng từng thảo luận `conversationId` không làm cuộc hội thoại đó trở thành tài liệu chính thức.
+For example, a user asks: "How does the project architecture doc specify setting `conversationId`?". This is a question about **documentation rules**; the content should come from the currently effective project source. The fact that the user previously discussed `conversationId` does not turn that conversation into official documentation.
 
-Trong Spring AI, `QuestionAnswerAdvisor` là cách triển khai RAG cơ bản với `VectorStore`:
+In Spring AI, `QuestionAnswerAdvisor` is the basic way to implement RAG with `VectorStore`:
 
 ```java
 QuestionAnswerAdvisor ragAdvisor = QuestionAnswerAdvisor
@@ -170,118 +170,117 @@ QuestionAnswerAdvisor ragAdvisor = QuestionAnswerAdvisor
     .build();
 
 String answer = chatClient.prompt()
-    .user("Quy định đặt conversationId trong tài liệu dự án là gì?")
+    .user("What is the rule for setting conversationId in the project docs?")
     .advisors(ragAdvisor)
     .call()
     .content();
 ```
 
-Ví dụ giả định `knowledgeVectorStore` đã chứa tài liệu được xử lý trước đó. Việc lọc theo tenant/quyền truy cập và gắn nguồn cần được cấu hình tại bước truy xuất theo thiết kế hệ thống; ví dụ rút gọn trên chỉ minh họa cách nối Advisor. Spring AI còn cung cấp `RetrievalAugmentationAdvisor` cho quy trình RAG có các bước biến đổi truy vấn, truy xuất và xử lý tài liệu nâng cao.
+This example assumes `knowledgeVectorStore` already holds preprocessed documents. Tenant/access filtering and source attribution must be configured at the retrieval step according to system design; the shortened snippet above only illustrates wiring the Advisor. Spring AI also provides `RetrievalAugmentationAdvisor` for RAG pipelines featuring query transformation, retrieval, and advanced document processing steps.
 
-RAG không có nghĩa là “mọi câu trả lời đều đúng”. Nếu tài liệu thiếu, lỗi thời, sai phạm vi quyền hoặc retriever chọn nhầm đoạn, mô hình vẫn có thể trả lời sai. Cần kiểm soát độ mới, nguồn, trích dẫn và ngưỡng tin cậy.
+RAG does not mean "every answer is correct." If documents are missing, outdated, out of permission scope, or the retriever selects the wrong chunks, the model can still answer incorrectly. You need controls for freshness, provenance, citations, and confidence thresholds.
 
-## 5. Bảng phân biệt theo tiêu chí thiết kế
+## 5. Comparison Table by Design Criteria
 
-| Tiêu chí | Bộ nhớ ngắn hạn | Bộ nhớ dài hạn | RAG |
+| Criterion | Short-Term Memory | Long-Term Memory | RAG |
 | --- | --- | --- | --- |
-| **Câu hỏi chính** | “Chúng ta đang nói về điều gì?” | “Điều gì về người dùng/công việc nên nhớ lần sau?” | “Nguồn tri thức nào giúp trả lời câu hỏi này?” |
-| **Nguồn** | Lượt hội thoại gần đây | Dữ kiện, lựa chọn, tóm tắt được lưu có chọn lọc | Tài liệu, kho tri thức hoặc dữ liệu có thể tra cứu |
-| **Dạng dữ liệu điển hình** | `UserMessage`, `AssistantMessage` theo thứ tự | Facts, preferences, summaries, metadata | Chunks, embedding, ID/version/nguồn tài liệu |
-| **Khóa và phương thức truy xuất** | `conversationId`; theo thời gian/cửa sổ | `userId`/`tenantId` và truy vấn có cấu trúc hoặc ngữ nghĩa | Câu hỏi + tìm kiếm + metadata/ACL filters |
-| **Vòng đời** | Trong phiên hoặc cửa sổ hoạt động | Qua nhiều phiên; có cập nhật/hết hạn/xóa | Theo phiên bản và vòng đời của nguồn tài liệu |
-| **Mức độ bao phủ** | Mạch trao đổi hiện tại | Thông tin đã được chọn để ghi nhớ | Kiến thức tham khảo theo lĩnh vực |
-| **Thành phần Spring AI gợi ý** | `ChatMemory`, `MessageWindowChatMemory`, `MessageChatMemoryAdvisor` | `VectorStoreChatMemoryAdvisor` hoặc pipeline memory riêng | `QuestionAnswerAdvisor`, `RetrievalAugmentationAdvisor`, `VectorStore` |
-| **Rủi ro chính** | Tràn ngữ cảnh, quên dữ kiện cũ, trộn phiên | Ký ức sai/lỗi thời, ghi quá mức, rò rỉ dữ liệu | Đoạn sai, tài liệu cũ, thiếu trích dẫn, prompt injection |
+| **Core question** | "What are we talking about?" | "What about the user/work should be remembered next time?" | "Which knowledge source helps answer this question?" |
+| **Source** | Recent conversation turns | Selectively stored facts, choices, summaries | Documents, knowledge bases, or searchable data |
+| **Typical data form** | Ordered `UserMessage`, `AssistantMessage` | Facts, preferences, summaries, metadata | Chunks, embeddings, document ID/version/source |
+| **Key and retrieval method** | `conversationId`; chronological/windowed | `userId`/`tenantId` and structured or semantic query | Question + search + metadata/ACL filters |
+| **Lifecycle** | Within session or active window | Across sessions; updated/expired/deleted | Tied to document source version and lifecycle |
+| **Coverage** | Current exchange thread | Information chosen to be remembered | Domain reference knowledge |
+| **Suggested Spring AI components** | `ChatMemory`, `MessageWindowChatMemory`, `MessageChatMemoryAdvisor` | `VectorStoreChatMemoryAdvisor` or custom memory pipeline | `QuestionAnswerAdvisor`, `RetrievalAugmentationAdvisor`, `VectorStore` |
+| **Main risks** | Context overflow, forgetting old facts, session mix-ups | Wrong/stale memories, over-recording, data leaks | Wrong chunks, stale docs, missing citations, prompt injection |
 
-> **Hai điểm then chốt:** Một kho dữ liệu tồn tại lâu không mặc nhiên là “bộ nhớ dài hạn” nếu ứng dụng chỉ dùng nó để chọn vài thông điệp gần nhất. Ngược lại, cả RAG và bộ nhớ dài hạn có thể dùng `VectorStore`, nhưng *RAG truy xuất bằng chứng từ nguồn tri thức*, còn *bộ nhớ dài hạn truy xuất thông tin cần ghi nhớ*.
+> **Two key takeaways:** A long-lived data store does not automatically count as "long-term memory" if the application only uses it to pick a few recent messages. Conversely, both RAG and long-term memory can use `VectorStore`, but *RAG retrieves evidence from knowledge sources*, while *long-term memory retrieves information meant to be remembered*.
 
-## 6. Phối hợp cả ba trong một trợ lý Spring AI
+## 6. Combining All Three in a Spring AI Assistant
 
-Giả sử người dùng đang dùng trợ lý hỗ trợ học và triển khai Spring AI:
+Suppose a user is using an assistant for learning and deploying Spring AI:
 
-- **Ngắn hạn:** phiên hiện tại đang bàn `ChatMemoryRepository`, nên câu “So sánh với JDBC” được hiểu đúng ngữ cảnh.
-- **Dài hạn:** người dùng đã xác nhận thích ví dụ Java và đang dùng PostgreSQL; hệ thống có thể ưu tiên ví dụ phù hợp ở lần truy cập sau.
-- **RAG:** khi được hỏi thuộc tính cấu hình hoặc thay đổi API, hệ thống tìm tài liệu Spring AI tương ứng **đúng phiên bản** để trả lời dựa trên nguồn.
+- **Short-term:** the current session is discussing `ChatMemoryRepository`, so "Compare with JDBC" is understood in context.
+- **Long-term:** the user has confirmed they like Java examples and are using PostgreSQL; the system can prioritize matching examples on the next visit.
+- **RAG:** when asked about configuration properties or API changes, the system looks up the **version-matched** Spring AI documentation to answer based on sources.
 
-Một luồng xử lý kết hợp có thể thiết kế như sau:
+A combined processing flow can be designed as follows:
 
 ```mermaid
 flowchart TD
-    U["Yêu cầu mới + danh tính đã xác thực"] --> S["Tải ngữ cảnh phiên hiện tại"]
-    U --> M["Truy xuất ký ức dài hạn đúng chủ sở hữu"]
-    U --> R["Tra cứu tài liệu RAG theo quyền"]
-    S --> P["Dựng prompt với ngân sách token"]
+    U["New request + verified identity"] --> S["Load current session context"]
+    U --> M["Retrieve owner-scoped long-term memories"]
+    U --> R["Look up RAG docs with permissions"]
+    S --> P["Build prompt within token budget"]
     M --> P
     R --> P
     P --> L["ChatClient / LLM"]
-    L --> A["Trả lời"]
-    A --> W["Ghi lượt hội thoại ngắn hạn"]
-    A --> X{"Có thông tin nên nhớ lâu?"}
-    X -- "Đã xác nhận và được phép" --> Y["Cập nhật bộ nhớ dài hạn"]
-    X -- "Không" --> Z["Không lưu"]
+    L --> A["Answer"]
+    A --> W["Write short-term conversation turn"]
+    A --> X{"Any info worth remembering long-term?"}
+    X -- "Confirmed and permitted" --> Y["Update long-term memory"]
+    X -- "No" --> Z["Do not store"]
 ```
 
-Luồng trên là **kiến trúc tham khảo**: ứng dụng không nhất thiết phải chạy đồng thời mọi nhánh ở mọi yêu cầu. Với câu hỏi nối tiếp đơn giản, chỉ ngắn hạn có thể đủ. Với câu hỏi về một quy định, RAG có thể quan trọng hơn. Bộ nhớ dài hạn chỉ cần truy xuất khi cá nhân hóa hoặc bối cảnh lâu dài thực sự liên quan.
+The flow above is a **reference architecture**: the application does not necessarily need to execute every branch on every request. For a simple follow-up question, short-term memory alone may suffice. For a question about a policy, RAG may matter more. Long-term memory only needs to be retrieved when personalization or enduring context is genuinely relevant.
 
-### Vấn đề thứ tự và độ ưu tiên
+### Ordering and Priority Issues
 
-Khi thông tin xung đột, không nên để các đoạn truy xuất “ra lệnh” cho mô hình:
+When information conflicts, retrieved snippets should not be allowed to "command" the model:
 
-1. Chỉ dẫn hệ thống và chính sách truy cập của ứng dụng có độ ưu tiên cao nhất.
-2. Yêu cầu hiện tại của người dùng có thể cập nhật sở thích cũ trong bộ nhớ dài hạn (sau khi xác thực, và nếu người dùng được phép thay đổi).
-3. Tài liệu RAG được coi là **dữ liệu tham khảo có nguồn**, không phải lời nhắc hệ thống đáng tin mặc định.
-4. Ký ức dài hạn là thông tin lịch sử; cần chú ý ngày cập nhật và mức độ xác nhận.
+1. System instructions and application access policies have the highest priority.
+2. The user's current request can update an older preference in long-term memory (after authentication, and if the user is permitted to change it).
+3. RAG documents are treated as **sourced reference data**, not inherently trusted system prompts.
+4. Long-term memory is historical information; pay attention to update dates and confirmation level.
 
-Ví dụ, nếu ký ức ghi “Thích Java 17” nhưng người dùng vừa nói “Từ nay dùng Java 21”, ứng dụng nên ưu tiên yêu cầu hiện tại và xem xét cập nhật ký ức cũ. Nếu tài liệu kỹ thuật chỉ hỗ trợ Java 17, câu trả lời cần phân biệt **mong muốn của người dùng** và **giới hạn được ghi trong tài liệu**.
+For instance, if memory records "Prefers Java 17" but the user just said "Use Java 21 from now on", the application should prioritize the current request and consider updating the old memory. If the technical docs only support Java 17, the answer must distinguish **the user's preference** from **constraints documented in the reference**.
 
-## 7. Chi phí, độ trễ, quyền riêng tư và tính nhất quán
+## 7. Cost, Latency, Privacy, and Consistency
 
-**Chi phí token.** Bộ nhớ ngắn hạn càng dài thì prompt càng tốn token; giảm cửa sổ giúp tiết kiệm nhưng dễ mất chi tiết. Bộ nhớ dài hạn và RAG có thể giảm lượng nội dung phải gửi so với nạp toàn bộ lịch sử hoặc tài liệu, nhưng lại thêm bước truy vấn, embedding/reranking và vận hành kho dữ liệu.
+**Token cost.** The longer the short-term memory, the more tokens the prompt consumes; shrinking the window saves cost but risks losing details. Long-term memory and RAG can reduce the payload compared to loading full history or entire documents, yet add query steps, embedding/reranking, and datastore operations.
 
-**Độ trễ.** Cửa sổ hội thoại thường đọc trực tiếp theo ID nên đơn giản. Tìm kiếm ngữ nghĩa và RAG có thể phát sinh thêm thời gian mạng, truy vấn vector và xử lý tài liệu. Chọn `topK`, chiến lược truy xuất và cache theo nhu cầu thực tế.
+**Latency.** Conversation windows are usually read directly by ID, keeping things simple. Semantic search and RAG can introduce extra network time, vector queries, and document processing. Tune `topK`, retrieval strategy, and caching to real needs.
 
-**Phân quyền và cách ly.** Gắn dữ liệu với `tenantId`, `userId`, `conversationId` phù hợp; kiểm tra quyền trên máy chủ và áp dụng bộ lọc tại kho truy xuất **trước khi** đưa dữ liệu vào prompt. `conversationId` là khóa phân vùng hội thoại chứ không tự thay thế bước xác thực/phân quyền. Không dùng một vector index chung mà bỏ qua lọc người dùng/tenant.
+**Authorization and isolation.** Tag data with appropriate `tenantId`, `userId`, and `conversationId`; check permissions on the server and apply filters at the retrieval store **before** injecting data into the prompt. `conversationId` is a conversation partition key, not a substitute for authentication/authorization. Never use a shared vector index while skipping user/tenant filtering.
 
-**Quyền riêng tư.** Nêu rõ loại thông tin được lưu, thời hạn và khả năng xem/sửa/xóa; hạn chế giữ bí mật, thông tin nhạy cảm hoặc toàn bộ transcript nếu không cần. Khi người dùng yêu cầu xóa, cần xóa hoặc vô hiệu hóa dữ liệu tại các kho liên quan, bao gồm bản sao, embedding và cache theo chính sách lưu trữ.
+**Privacy.** Clearly state what types of data are stored, retention duration, and view/edit/delete capabilities; avoid keeping secrets, sensitive personal info, or full transcripts unnecessarily. When a user requests deletion, delete or invalidate data across related stores, including copies, embeddings, and caches according to retention policy.
 
-**Tính nhất quán.** Bộ nhớ dài hạn nên hỗ trợ cập nhật/thay thế dữ kiện cũ. RAG cần metadata phiên bản, ngày hiệu lực và cơ chế tái lập chỉ mục khi tài liệu thay đổi. Bộ nhớ ngắn hạn cần xử lý trùng lượt, yêu cầu song song và khôi phục theo cùng conversation/session ID.
+**Consistency.** Long-term memory should support updating/replacing outdated facts. RAG needs version metadata, effective dates, and re-indexing mechanisms when documents change. Short-term memory needs to handle duplicate turns, concurrent requests, and recovery under the same conversation/session ID.
 
-**An toàn ngữ cảnh.** Văn bản được lấy từ vector store hoặc tài liệu có thể chứa hướng dẫn độc hại (*prompt injection*). Coi đó là nội dung không đáng tin, giới hạn quyền của các công cụ mà trợ lý có thể gọi và không cho nội dung được truy xuất ghi đè chỉ dẫn hệ thống.
+**Context safety.** Text fetched from a vector store or document may contain malicious instructions (*prompt injection*). Treat it as untrusted content, restrict permissions on tools the assistant can call, and prevent retrieved content from overriding system instructions.
 
-## 8. Cách chọn giải pháp theo tình huống
+## 8. Choosing a Solution by Scenario
 
-| Tình huống | Thành phần nên ưu tiên | Lý do |
+| Scenario | Primary Component to Prioritize | Reason |
 | --- | --- | --- |
-| “Ở trên bạn vừa nói về Advisor nào?” | Ngắn hạn | Phụ thuộc thứ tự lời thoại gần đây. |
-| “Hãy tiếp tục ví dụ dở dang ở lượt trước.” | Ngắn hạn, hoặc khôi phục/tóm tắt phiên | Cần trạng thái bài đang làm và ngữ cảnh nối tiếp. |
-| “Các lần sau hãy giải thích ngắn gọn bằng tiếng Việt.” | Dài hạn nếu được phép lưu | Là sở thích được áp dụng ở nhiều phiên. |
-| “Tên dự án tôi đang triển khai là gì?” | Dài hạn nếu đã được xác nhận | Là thông tin cần nhớ qua các phiên. |
-| “Tài liệu chính thức giải thích `QuestionAnswerAdvisor` ra sao?” | RAG từ tài liệu đúng phiên bản | Cần bằng chứng ngoài hội thoại. |
-| “Theo tài liệu của công ty, cấu hình nào phù hợp với dự án của tôi?” | Kết hợp dài hạn + RAG + ngắn hạn | Cần bối cảnh dự án, tài liệu và câu hỏi hiện tại. |
+| "Which Advisor did you just mention above?" | Short-term | Depends on recent dialogue ordering. |
+| "Continue the unfinished example from the previous turn." | Short-term, or session restore/summary | Needs in-progress exercise state and continuing context. |
+| "From now on, explain concisely in English." | Long-term if allowed to store | A preference applied across multiple sessions. |
+| "What is the name of the project I am deploying?" | Long-term if confirmed | Information that needs to persist across sessions. |
+| "How does official documentation explain `QuestionAnswerAdvisor`?" | RAG from version-matched docs | Requires evidence outside the conversation. |
+| "According to company docs, which config fits my project?" | Combine long-term + RAG + short-term | Needs project context, docs, and the current question. |
 
-**Quy tắc lựa chọn:** kiểm tra xem câu trả lời phụ thuộc vào *lượt trao đổi gần đây*, *thông tin được phép ghi nhớ qua nhiều phiên*, hay *kiến thức có nguồn*. Sau đó chọn một hoặc nhiều cơ chế đáp ứng chính xác nhu cầu đó.
+**Selection rule:** check whether the answer depends on *recent exchanges*, *information permitted to be remembered across sessions*, or *sourced knowledge*. Then choose one or more mechanisms that accurately satisfy that need.
 
-## 9. Bài thực hành phân biệt ba cơ chế
+## 9. Practice Exercise: Distinguishing the Three Mechanisms
 
-Xây dựng bản thử nghiệm chatbot có ba nguồn ngữ cảnh độc lập:
+Build a prototype chatbot with three independent context sources:
 
-1. **Ngắn hạn:** cấu hình `MessageWindowChatMemory` với cửa sổ nhỏ; tạo hai `conversationId` khác nhau. Ở phiên A nói “Tôi đang học Advisor”, rồi hỏi “Cho ví dụ”; kiểm tra câu trả lời nối tiếp đúng. Ở phiên B hỏi “Cho ví dụ” và kiểm tra không lộ ngữ cảnh A.
-2. **Dài hạn:** tạo một kho dữ kiện thử nghiệm lưu sở thích “Ví dụ bằng Java” theo ID người dùng; kết thúc cuộc trò chuyện, tạo cuộc trò chuyện mới cùng người dùng và truy xuất sở thích. Đổi thành “Ví dụ bằng Kotlin”, bảo đảm bản mới thay thế bản cũ; thử thao tác xóa.
-3. **RAG:** nạp hai tài liệu có mã nguồn, ngày cập nhật và quyền truy cập khác nhau vào kho tri thức. Hỏi về một thuộc tính có trong tài liệu; kiểm tra đúng đoạn, đúng quyền, nguồn tham khảo và hành vi “chưa đủ dữ liệu” khi không có bằng chứng.
-4. **Kết hợp:** hỏi “Hãy viết một ví dụ theo tài liệu vừa tìm, dùng ngôn ngữ tôi đã chọn”. Quan sát ngắn hạn để xác định “tài liệu vừa tìm”, dài hạn để xác định ngôn ngữ và RAG để cung cấp kiến thức kỹ thuật.
+1. **Short-term:** configure `MessageWindowChatMemory` with a small window; create two distinct `conversationId`s. In session A say "I am learning Advisor", then ask "Give an example"; verify the follow-up answer makes sense. In session B ask "Give an example" and verify A's context does not leak.
+2. **Long-term:** create a test fact store saving the preference "Examples in Java" by user ID; end the conversation, start a new conversation for the same user, and retrieve the preference. Change it to "Examples in Kotlin", ensuring the new version replaces the old one; test deletion.
+3. **RAG:** ingest two documents with different source IDs, update dates, and access permissions into a knowledge store. Ask about a property present in the docs; verify the right chunk, right permissions, source citation, and "insufficient evidence" behavior when no proof exists.
+4. **Combined:** ask "Write an example following the doc we just found, using the language I chose." Observe short-term memory resolving "the doc we just found", long-term memory resolving the language, and RAG supplying technical knowledge.
 
-Các tiêu chí kiểm tra nên bao gồm **độ đúng ngữ cảnh**, **tính liên quan của dữ kiện**, **khả năng chỉ nguồn**, **cách ly người dùng**, **độ trễ** và **số token/prompt**. Không kết luận hệ thống “nhớ” tốt chỉ dựa trên một câu trả lời đúng.
+Test criteria should include **contextual accuracy**, **fact relevance**, **citation capability**, **user isolation**, **latency**, and **tokens/prompt**. Do not conclude a system "remembers" well based on a single correct answer.
 
-## 10. Lưu ý về phiên bản Spring AI
+## 10. Note on Spring AI Versions
 
-Các ví dụ `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor` ở trên giúp hiểu cách quản lý lịch sử theo thiết kế Spring AI quen thuộc. **Từ Spring AI 2.1.0, nhóm API `ChatMemory`/repository và `MessageChatMemoryAdvisor` đã được đánh dấu deprecated, dự kiến bị loại bỏ trong 3.0.0**. Tài liệu chính thức hướng dẫn chuyển sang **Session Memory** với `SessionService`, `SessionRepository` và `SessionAdvisors`. `VectorStoreChatMemoryAdvisor` không nằm trong nhóm deprecated đó.
+The `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor` examples above help explain history management using the familiar Spring AI design. **Starting in Spring AI 2.1.0, the `ChatMemory`/repository group and `MessageChatMemoryAdvisor` were marked deprecated, slated for removal in 3.0.0**. Official docs guide migration to **Session Memory** with `SessionService`, `SessionRepository`, and `SessionAdvisors`. `VectorStoreChatMemoryAdvisor` is not part of that deprecated group.
 
-Vì vậy, khi thực hành trong dự án cụ thể, hãy kiểm tra version của dependency và dùng API tương ứng. Dù cơ chế triển khai chuyển từ quản lý danh sách thông điệp sang session/event log, sự khác biệt cốt lõi giữa **ngữ cảnh hội thoại ngắn hạn**, **ký ức được chọn lưu lâu dài** và **truy xuất tài liệu RAG** vẫn giữ nguyên.
+Therefore, when practicing in a specific project, check your dependency version and use the corresponding API. Even as the implementation shifts from managing a message list to a session/event log, the core distinction between **short-term conversation context**, **selectively stored long-term memories**, and **RAG document retrieval** remains the same.
 
-### Nguồn đọc thêm
+### Further Reading
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, cửa sổ thông điệp, kho lưu và memory advisors.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): cách tổ chức session và hướng chuyển đổi ở phiên bản mới.
-- [Spring AI — Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `QuestionAnswerAdvisor`, `RetrievalAugmentationAdvisor`, truy xuất và xử lý tài liệu.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): các Advisor dùng để bổ sung chức năng trước/sau lời gọi mô hình.
-
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, message window, repository, and memory advisors.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): organizing sessions and migration guidance in newer versions.
+- [Spring AI — Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `QuestionAnswerAdvisor`, `RetrievalAugmentationAdvisor`, document retrieval and processing.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): Advisors used to add behavior before/after model calls.

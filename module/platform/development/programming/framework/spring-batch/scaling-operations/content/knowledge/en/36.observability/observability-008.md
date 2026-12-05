@@ -1,80 +1,80 @@
-# Alert backlog tăng liên tục trong Spring Batch phân tán
+# Continuously Growing Backlog Alerts in Distributed Spring Batch
 
-> **Chương:** Observability
+> **Chapter:** Observability
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình xử lý phân tán; đo nút thắt, bảo đảm thread safety, retry/restart và vận hành job theo tài nguyên thực tế.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large-data workloads using multi-threaded steps, parallel steps, partitioning, and distributed processing models; measuring bottlenecks, ensuring thread safety, handling retry/restart, and operating jobs according to actual resources.
 
-Khi một job có 24 remote workers, một hàng đợi chứa 50.000 requests **không nhất thiết là sự cố**: manager có thể vừa nạp một snapshot lớn. Nhưng nếu backlog tăng trong nhiều chu kỳ đo, tuổi item chờ lâu nhất vượt SLA hoặc tốc độ hoàn tất gần bằng 0 dù workers đang hoạt động, hệ thống có thể đang bão hòa database, mất consumer, gặp broker redelivery hay retry storm.
+When a job runs 24 remote workers, a queue holding 50,000 requests **is not necessarily an incident**: the manager may have just loaded a large snapshot. However, if the backlog climbs across multiple measurement intervals, the oldest waiting item breaches its SLA, or the completion rate drops near zero while workers remain active, the system may be saturating the database, losing consumers, hitting broker redeliveries, or entering a retry storm.
 
-**Alert backlog tăng liên tục** phải trả lời được: *Backlog nào? Đơn vị là chunks, partitions, messages hay business items? Bao nhiêu đang chờ, đang xử lý và chưa biết kết quả? Nguồn đang nạp nhanh hơn worker hoàn tất hay worker đã dừng? Có phải hiện tại là khung giờ phải chạy không?* Bài này xây các số đo, quy tắc cảnh báo, runbook và kiểm thử để phát hiện vấn đề mà không đánh đổi tính đúng dữ liệu.
+**Continuously growing backlog alerting** must answer: *Which backlog? Is the unit chunks, partitions, messages, or business items? How many are waiting, in-flight, and unknown? Is ingestion outpacing worker completion, or did workers stall? Are we inside an expected execution window?* This lesson builds the metrics, alert rules, runbooks, and tests to detect problems early without trading away data correctness.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa backlog theo từng kiến trúc: remote chunking, remote partitioning, local partitioning, multi-threaded step và durable work queue.
-2. Phân biệt `READY`, `RETRY_WAIT`, `IN_FLIGHT`, `UNKNOWN`, `DONE`, `QUARANTINED` và dead-letter; tránh tính trùng redelivery.
-3. Tính backlog growth rate, ingress/completion rate, oldest age, ETA xử lý hết và dự báo trễ deadline.
-4. Thu thập gauge/counter bằng Micrometer, Prometheus; dùng `deriv`, `rate`, `for` và recording rules đúng kiểu dữ liệu.
-5. Viết alert tăng liên tục, không có tiến độ, item chờ quá lâu, UNKNOWN và metrics bị stale/missing.
-6. Xác định nguyên nhân tại manager, worker, broker, JobRepository, database và downstream API rồi điều tiết capacity an toàn.
-7. Kiểm thử spike, backlog tăng bền vững, mất reply, worker crash, restart, miss schedule và mất telemetry.
+1. Define backlog per architecture: remote chunking, remote partitioning, local partitioning, multi-threaded steps, and durable work queues.
+2. Separate `READY`, `RETRY_WAIT`, `IN_FLIGHT`, `UNKNOWN`, `DONE`, `QUARANTINED`, and dead-letter states; avoid double-counting redeliveries.
+3. Calculate backlog growth rate, ingress/completion rates, oldest age, drain ETA, and deadline-breach forecasts.
+4. Collect gauges/counters with Micrometer and Prometheus; apply `deriv`, `rate`, `for`, and recording rules according to metric type.
+5. Write alerts for continuous growth, zero progress, overdue items, `UNKNOWN` outcomes, and stale/missing metrics.
+6. Isolate root causes across manager, worker, broker, `JobRepository`, database, and downstream APIs, then scale or throttle capacity safely.
+7. Test spikes, sustained backlog growth, lost replies, worker crashes, restarts, missed schedules, and telemetry outages.
 
-## 1. Một backlog lớn chưa đủ để kết luận quá tải
+## 1. A Large Backlog Alone Does Not Prove Overload
 
-Xét job nhập 4 triệu đơn hàng bằng remote chunking, chunk size 200, 16 consumers:
+Consider a job importing 4 million orders via remote chunking, chunk size 200, with 16 consumers:
 
 ~~~text
-01:02 ready backlog = 2.000 chunk requests
-01:07 ready backlog = 5.000 chunk requests
-01:12 ready backlog = 8.000 chunk requests
-01:17 ready backlog = 11.000 chunk requests
+01:02 ready backlog = 2,000 chunk requests
+01:07 ready backlog = 5,000 chunk requests
+01:12 ready backlog = 8,000 chunk requests
+01:17 ready backlog = 11,000 chunk requests
 
-Manager gửi mới     ≈ 30 chunks/s
-Workers hoàn tất    ≈ 20 chunks/s
-Tốc độ tích lũy ròng ≈ +10 chunks/s
+Manager dispatch rate ≈ 30 chunks/s
+Workers completion    ≈ 20 chunks/s
+Net accumulation rate ≈ +10 chunks/s
 ~~~
 
-Nếu xu hướng kéo dài, hệ thống không bắt kịp tốc độ nạp. Nhưng với một snapshot được nạp một lần:
+If this trend persists, the system cannot keep up with ingestion. By contrast, with a single snapshot loaded once:
 
 ~~~text
 01:00  ready =     0
-01:01  ready = 8.000  (upstream burst)
-01:02  ready = 7.000
-01:05  ready = 4.000
-01:10  ready = 1.000
+01:01  ready = 8,000  (upstream burst)
+01:02  ready = 7,000
+01:05  ready = 4,000
+01:10  ready = 1,000
 01:12  ready =     0
 ~~~
 
-Đó là một **spike hợp lệ** nếu worker có khả năng hoàn tất trước SLA. Alert `backlog > 2.000` ở mỗi lần đo sẽ báo động quá nhiều. Một alert tốt xét **ngưỡng, xu hướng và thời gian kéo dài**, kết hợp cảnh báo khác cho item tồn đọng quá tuổi.
+That is a **legitimate spike** if workers can finish before the SLA. A naive `backlog > 2,000` rule on every scrape causes excessive noise. A well-crafted alert checks **threshold, trend, and sustained duration**, paired with a separate alert for overdue waiting items.
 
-## 2. Định nghĩa backlog theo đơn vị chính xác
+## 2. Defining Backlog in the Exact Unit
 
-| Mô hình Spring Batch | Đơn vị công việc chờ | Không được suy ra |
+| Spring Batch model | Pending work unit | Must not be assumed |
 | --- | --- | --- |
-| **Remote chunking** | Chunk requests chưa được worker xử lý, cùng các requests in-flight cần theo dõi riêng | Một message = một item nguồn |
-| **Remote partitioning** | Logical worker partitions chưa hoàn tất/chưa dispatch, dựa trên StepExecution và partition plan | Một partition = một chunk hoặc một lượng dữ liệu bằng nhau |
-| **Local partitioning** | Worker tasks còn trong executor queue hoặc partitions pending | `gridSize` là số threads đang chạy thật |
-| **Multi-threaded step** | Chunk tasks chờ TaskExecutor | `readCount` chính là queue length |
-| **Durable work queue tự quản** | Work IDs ở trạng thái có thể nhận hoặc đang chờ retry | Một redelivery = một work unit mới |
-| **Kafka-based consumer** | Offset lag của consumer group/topic partitions | Lag luôn bằng số business effects chưa commit |
+| **Remote chunking** | Unprocessed chunk requests, plus in-flight requests tracked separately | One message = one source item |
+| **Remote partitioning** | Unfinished/undispatched logical worker partitions based on `StepExecution` and partition plan | One partition = one chunk or equal data volume |
+| **Local partitioning** | Worker tasks in executor queue or pending partitions | `gridSize` equals actual running threads |
+| **Multi-threaded step** | Chunk tasks waiting on `TaskExecutor` | `readCount` equals queue length |
+| **Self-managed durable work queue** | Work IDs ready to claim or waiting for retry | One redelivery = one new work unit |
+| **Kafka-based consumer** | Consumer group offset lag per topic-partition | Lag always equals uncommitted business effects |
 
-Luôn ghi **unit** trên dashboard: `ready_messages`, `pending_partitions`, `pending_business_items`, `remaining_bytes`, `oldest_age_seconds`. Không cộng hàng nghìn chunk requests với hàng trăm worker partitions rồi gọi đó là tổng số records.
+Always display **units** on dashboards: `ready_messages`, `pending_partitions`, `pending_business_items`, `remaining_bytes`, `oldest_age_seconds`. Never add thousands of chunk requests to hundreds of worker partitions and call the sum total records.
 
-### Những trạng thái phải tách riêng
+### States That Must Be Kept Separate
 
-Với một work registry tự quản:
+In a self-managed work registry:
 
 ~~~text
-READY        đủ điều kiện được cấp ngay
-RETRY_WAIT   đang đợi available_at/backoff
-IN_FLIGHT    đã giao worker nhưng chưa có outcome được xác nhận
-UNKNOWN      commit/HTTP reply/ACK không rõ kết quả
-DONE         hoàn tất theo hợp đồng nghiệp vụ
-QUARANTINED  record đã cách ly theo chính sách được duyệt
+READY        eligible to be claimed immediately
+RETRY_WAIT   waiting until available_at/backoff expires
+IN_FLIGHT    assigned to a worker without a confirmed outcome yet
+UNKNOWN      commit/HTTP reply/ACK outcome uncertain
+DONE         completed per business contract
+QUARANTINED  record isolated under an approved policy
 ~~~
 
-Đặt:
+Define:
 
 ~~~text
 pending_backlog = READY + RETRY_WAIT
@@ -82,23 +82,23 @@ ready_backlog   = READY
 unresolved_work = READY + RETRY_WAIT + IN_FLIGHT + UNKNOWN
 ~~~
 
-**QUARANTINED** không nằm trong pending vì đã được đưa ra khỏi hàng xử lý thông thường, nhưng vẫn có thể chặn publish hoặc cần replay; phải có metrics và audit riêng. `DONE` phải là kết quả đã xác nhận, không chỉ là worker trả về từ hàm `write(...)`.
+**QUARANTINED** sits outside pending because it has left the normal processing queue, yet it may still block publishing or require replay; track it with dedicated metrics and audits. `DONE` must be a confirmed outcome, not merely `write(...)` returning on a worker.
 
-### Không đếm attempts thành số work units
+### Never Count Attempts as Work Units
 
 ~~~text
 Logical work_id: W-17
   Delivery attempt #1: worker timeout
-  Delivery attempt #2: reply thất lạc
-  Delivery attempt #3: no-op idempotent
+  Delivery attempt #2: lost reply
+  Delivery attempt #3: idempotent no-op
 
-work units chưa xác nhận = 1
-delivery attempts       = 3
+unconfirmed work units = 1
+delivery attempts      = 3
 ~~~
 
-Broker delivery, chunk attempt, StepExecution và business work ID là các identity khác nhau. Dùng **stable logical ID** và unique constraints để tránh backlog phóng đại vì redelivery.
+Broker deliveries, chunk attempts, `StepExecution`s, and business work IDs are distinct identities. Use **stable logical IDs** and unique constraints so redeliveries never inflate backlog counts.
 
-## 3. Một pipeline có nhiều hàng đợi
+## 3. One Pipeline Has Multiple Queues
 
 ~~~mermaid
 flowchart LR
@@ -113,185 +113,185 @@ flowchart LR
     R --> B3["Publish blocked"]
 ~~~
 
-Ví dụ broker queue `ready=0` nhưng:
+For example, the broker queue shows `ready=0`, yet:
 
-- `unacked=5.000`: workers đã nhận requests nhưng chưa ACK.
-- Inbox có 500.000 events chưa apply đúng thứ tự.
-- 40 partitions `FAILED` đang chờ restart.
-- Publish gate bị chặn do 100 business operations `UNKNOWN`.
+- `unacked=5,000`: workers pulled requests without ACKing yet.
+- The inbox holds 500,000 events not yet applied in order.
+- 40 `FAILED` partitions are awaiting restart.
+- The publish gate is blocked by 100 `UNKNOWN` business operations.
 
-**Queue rỗng không đồng nghĩa công việc nghiệp vụ đã hoàn tất.** Đo từng hàng đợi và biết rõ **điểm kết thúc** được người dùng nghiệp vụ kỳ vọng.
+**An empty queue does not prove business work finished.** Measure every queue and know the exact **finish line** expected by business users.
 
-### Broker ready, unacked, redelivery, DLQ
+### Broker Ready, Unacked, Redelivery, and DLQ
 
-| Tín hiệu | Ý nghĩa | Dễ bị hiểu sai |
+| Signal | Meaning | Easily misinterpreted as |
 | --- | --- | --- |
-| Ready | Messages sẵn sàng chưa được consumer nhận | Không bao gồm requests đang xử lý |
-| Unacked/in-flight | Đã giao nhưng chưa xác nhận theo broker | Không cho biết business DB đã commit hay chưa |
-| Redelivery | Message được phát lại | Không phải logical work mới |
-| DLQ | Messages chuyển sang hàng lỗi | Không phải tất cả item được xử lý thành công |
-| Kafka lag | Chênh offsets của consumer group | Không phải business commit count nếu commit offset và DB khác transaction |
-| Reply pending | Manager chưa có response tương ứng | Timeout không chứng minh worker chưa ghi dữ liệu |
+| Ready | Queued messages not yet delivered to consumers | Excludes requests currently in-flight |
+| Unacked/in-flight | Delivered to consumer, awaiting broker ACK | Does not tell you whether the business DB committed |
+| Redelivery | Message sent again | Not a new logical work item |
+| DLQ | Messages routed to dead-letter queue | Not all items succeeded |
+| Kafka lag | Consumer group offset delta | Not uncommitted business count if offset commit and DB are separate transactions |
+| Reply pending | Manager lacks matching response | Timeout does not prove the worker failed to write data |
 
-Ý nghĩa của metrics và ACK phụ thuộc RabbitMQ/Kafka/Spring Integration adapter cụ thể. Không mặc định broker có exactly-once business effects.
+Exact metric and ACK semantics depend on the specific RabbitMQ/Kafka/Spring Integration adapter. Never assume a broker gives you exactly-once business effects automatically.
 
-## 4. Công thức tốc độ backlog và giới hạn của nó
+## 4. Backlog Rate Formula and Its Limits
 
-Cho cùng một loại logical work unit:
+For a single logical work unit type:
 
 ~~~text
-B(t): pending backlog tại thời điểm t
-λ(t): tốc độ thêm work vào pending, units/s
-μ(t): tốc độ work được hoàn tất hợp lệ, units/s
+B(t): pending backlog at time t
+λ(t): rate of work added to pending, units/s
+μ(t): rate of work validly completed, units/s
 ~~~
 
-Trong mô hình đơn giản không có requeue, quarantine, UNKNOWN hay chuyển trạng thái phức tạp:
+In an idealized model with no requeues, quarantines, `UNKNOWN`s, or complex state transitions:
 
 ~~~text
 dB/dt ≈ λ - μ
 ~~~
 
-Nếu `λ > μ` trong thời gian dài, backlog tăng. Nhưng hệ thống thực tế có:
+If `λ > μ` for an extended period, the backlog grows. Real systems, however, also have:
 
-- `IN_FLIGHT → READY` khi lease hết.
-- `RETRY_WAIT → READY` khi hết backoff.
-- `IN_FLIGHT → UNKNOWN` khi mất phản hồi.
-- `READY → QUARANTINED` khi phát hiện lỗi nghiệp vụ.
+- `IN_FLIGHT → READY` when leases expire.
+- `RETRY_WAIT → READY` when backoff ends.
+- `IN_FLIGHT → UNKNOWN` when responses vanish.
+- `READY → QUARANTINED` when business validation fails.
 
-Vì vậy **rate(enqueued_total) - rate(completed_total)** chỉ là tín hiệu chẩn đoán, không nhất thiết bằng độ dốc pending ở một state machine nhiều trạng thái. Cần đo snapshot trạng thái trực tiếp từ nguồn đáng tin.
+Therefore, **`rate(enqueued_total) - rate(completed_total)`** is only a diagnostic signal, not guaranteed to equal the slope of pending in a multi-state machine. Measure state snapshots directly from an authoritative source.
 
-### Độ dốc trong khoảng thời gian
+### Slope Over a Time Window
 
 ~~~text
 ΔB = B(t2) - B(t1)
 growth = ΔB / (t2 - t1)
 ~~~
 
-Ví dụ backlog tăng 5.000 → 11.000 trong 10 phút:
+For example, backlog grows from 5,000 to 11,000 in 10 minutes:
 
 ~~~text
-ΔB = 6.000 work units
+ΔB = 6,000 work units
 Δt = 600 seconds
 growth ≈ 10 units/s
 ~~~
 
-Đây là tốc độ ròng, **không phải** số message producers thực sự gửi. Một retry storm cũng có thể làm ready backlog tăng.
+This is the net accumulation rate, **not** raw producer send rate. A retry storm can also drive up the ready backlog.
 
-### Vì sao đo qua nhiều cửa sổ?
+### Why Measure Across Multiple Windows?
 
-| Window | Phát hiện tốt | Hạn chế |
+| Window | Good at catching | Limitation |
 | --- | --- | --- |
-| 1–2 phút | Sự cố đột ngột, mất consumer | Dễ nhiễu do burst |
-| 10–15 phút | Tăng liên tục, nghẽn bền vững | Có độ trễ nhận biết |
-| 30–60 phút | Trend và capacity planning | Có thể che lỗi ngắn |
-| Cửa sổ SLA | Có kịp giờ publish không | Cần business schedule/manifest chính xác |
+| 1–2 minutes | Sudden outages, lost consumers | Sensitive to normal bursts |
+| 10–15 minutes | Continuous growth, sustained bottlenecks | Slower detection lag |
+| 30–60 minutes | Macro trends and capacity planning | Can mask short outages |
+| SLA window | Will we finish by publish cutoff? | Requires accurate business schedule/manifest |
 
-Kết hợp **absolute backlog threshold + positive slope + khoảng `for`** giúp tránh cảnh báo chỉ vì một lần nạp theo lô.
+Combining **absolute backlog threshold + positive slope + `for` duration** avoids paging on a single batch load burst.
 
-## 5. Tuổi item cũ nhất và ETA xử lý hết
+## 5. Oldest Item Age and Drain ETA
 
-Backlog 300 work units vẫn có thể nghiêm trọng nếu một item chờ **4 giờ**. Ngược lại 50.000 items vừa nạp có thể hợp lệ nếu SLA còn xa.
+A backlog of 300 work units can still be critical if one item has been waiting **4 hours**. Conversely, 50,000 freshly loaded items may be completely normal with hours left before the SLA.
 
 ~~~text
 oldest_ready_age_seconds
-  = now - thời điểm READY work unit cũ nhất bắt đầu đủ điều kiện claim
+  = now - timestamp when the oldest READY work unit became eligible to claim
 ~~~
 
-Với work `RETRY_WAIT` chưa tới `available_at`, không nên tính nó là **READY quá hạn**. Cần tách:
+For `RETRY_WAIT` items whose `available_at` has not yet arrived, do not count them as **overdue `READY`**. Separate:
 
 - `oldest_ready_age_seconds`.
-- `oldest_retry_wait_age_seconds` nếu có retry SLA.
-- `oldest_unresolved_age_seconds` theo thời điểm tạo operation ban đầu nếu nghiệp vụ cần.
+- `oldest_retry_wait_age_seconds` if a retry SLA exists.
+- `oldest_unresolved_age_seconds` from original operation creation time if business SLAs require it.
 
-**Lưu ý:** Nếu SLA tính từ lúc source tạo event, đừng reset tuổi business item chỉ vì chuyển từ IN_FLIGHT về READY. Dùng `source_created_at` hoặc `first_seen_at` riêng.
+**Note:** if the SLA starts when the source created the event, never reset a business item's age when moving from `IN_FLIGHT` back to `READY`. Track `source_created_at` or `first_seen_at` separately.
 
-### Dự báo ETA
+### Forecasting ETA
 
-Nếu snapshot đã ngừng nạp:
+If snapshot ingestion has stopped:
 
 ~~~text
 T_drain ≈ B / μ
 ~~~
 
-Nếu vẫn nạp và `μ > λ`:
+If ingestion continues and `μ > λ`:
 
 ~~~text
 T_catch_up ≈ B / (μ - λ)
 ~~~
 
-Nếu `μ ≤ λ`, sẽ **không bắt kịp** nếu tốc độ hiện tại kéo dài. Không chia cho 0 hoặc báo ETA = 0.
+If `μ ≤ λ`, the system will **never catch up** while current rates persist. Never divide by zero or report ETA = 0.
 
-Ví dụ:
+Example:
 
 ~~~text
-B = 90.000 units
+B = 90,000 units
 μ = 200 units/s
 λ = 150 units/s
 
-T_catch_up = 90.000 / 50 = 1.800 giây = 30 phút
+T_catch_up = 90,000 / 50 = 1,800 seconds = 30 minutes
 ~~~
 
-Đây chỉ là ước lượng khi work units có chi phí tương đương, throughput ổn định và không có skew/retry storm. Với partitions kích thước khác nhau, dùng bytes/items remaining hoặc weighted progress.
+This estimate assumes comparable per-unit cost, steady throughput, and no skew or retry storms. When partitions differ in size, use remaining bytes/items or weighted progress.
 
-## 6. Metrics cần đo và đơn vị
+## 6. Metrics to Measure and Units
 
-| Metric do ứng dụng chọn | Loại | Đơn vị | Ý nghĩa |
+| Application-defined metric | Type | Unit | Meaning |
 | --- | --- | --- | --- |
-| `batch_work_units{state="ready"}` | Gauge | work IDs | Chờ cấp ngay |
-| `batch_work_units{state="retry_wait"}` | Gauge | work IDs | Chờ backoff |
-| `batch_work_units{state="in_flight"}` | Gauge | work IDs | Đang xử lý, chưa xác nhận |
-| `batch_work_units{state="unknown"}` | Gauge | work IDs | Outcome chưa rõ |
-| `batch_work_units{state="quarantined"}` | Gauge | work IDs | Cách ly có audit |
-| `batch_oldest_ready_age_seconds` | Gauge | seconds | Work đủ điều kiện chờ lâu nhất |
-| `batch_work_units_enqueued_total` | Counter | events/transitions | Số lần thêm vào queue theo contract |
-| `batch_work_units_completed_total` | Counter | completed events | Số lần hoàn tất theo contract |
-| `batch_worker_active` | Gauge | workers | Số workers active thực |
-| `batch_retry_attempts_total` | Counter | attempts | Retry/redelivery |
-| `batch_worker_lease_expired_total` | Counter | events | Hết lease |
-| `batch_chunk_rollbacks_total` | Counter | rollbacks | Chunk rollback |
-| `batch_reconciliation_mismatch_total` | Counter | incidents/items | Sai lệch theo định nghĩa |
+| `batch_work_units{state="ready"}` | Gauge | work IDs | Ready to claim immediately |
+| `batch_work_units{state="retry_wait"}` | Gauge | work IDs | Waiting on backoff |
+| `batch_work_units{state="in_flight"}` | Gauge | work IDs | Processing, outcome unconfirmed |
+| `batch_work_units{state="unknown"}` | Gauge | work IDs | Uncertain outcome |
+| `batch_work_units{state="quarantined"}` | Gauge | work IDs | Audited isolation |
+| `batch_oldest_ready_age_seconds` | Gauge | seconds | Longest-waiting eligible work |
+| `batch_work_units_enqueued_total` | Counter | events/transitions | Enqueues per contract |
+| `batch_work_units_completed_total` | Counter | completed events | Completions per contract |
+| `batch_worker_active` | Gauge | workers | Actually active workers |
+| `batch_retry_attempts_total` | Counter | attempts | Retries/redeliveries |
+| `batch_worker_lease_expired_total` | Counter | events | Lease expirations |
+| `batch_chunk_rollbacks_total` | Counter | rollbacks | Chunk rollbacks |
+| `batch_reconciliation_mismatch_total` | Counter | incidents/items | Discrepancies per definition |
 
-Đây là **schema metrics mẫu**, không phải danh sách Spring Batch tự xuất. Spring Batch hỗ trợ observation/metrics tùy phiên bản, nhưng workload backlog xuyên broker, JobRepository và business store thường cần instrument bổ sung.
+This is a **sample metrics schema**, not metrics automatically exported by Spring Batch. Spring Batch supports observations/metrics depending on version, though end-to-end backlog across brokers, `JobRepository`, and business stores usually requires custom instrumentation.
 
-### Không nhầm StepExecution counters với backlog
+### Do Not Confuse `StepExecution` Counters with Backlog
 
-`StepExecution.readCount`, `writeCount`, `rollbackCount` và skip counters đo một **execution**, không cho biết trực tiếp bao nhiêu logical work units còn pending.
+`StepExecution.readCount`, `writeCount`, `rollbackCount`, and skip counters measure one **execution**, not directly how many logical work units remain pending.
 
 ~~~text
-partition-01 COMPLETED readCount=50.000
-partition-02 STARTED   readCount=30.000
-partition-03 FAILED    readCount=12.000
-partition-04 chưa dispatch
+partition-01 COMPLETED readCount=50,000
+partition-02 STARTED   readCount=30,000
+partition-03 FAILED    readCount=12,000
+partition-04 not dispatched yet
 ~~~
 
-Không thể tính `pending = 4 × 50.000 - SUM(readCount)` nếu partitions không đều, có rollback, restart hoặc writer idempotent no-op. Tính từ **input manifest và logical partition states**, đối soát tới business output.
+You cannot compute `pending = 4 × 50,000 - SUM(readCount)` if partitions are uneven, rolled back, restarted, or use idempotent no-op writers. Compute remaining work from the **input manifest and logical partition states**, reconciled against business outputs.
 
-## 7. Chọn nguồn dữ liệu đáng tin và tránh nhân bản gauges
+## 7. Choosing Trustworthy Sources and Avoiding Duplicate Gauges
 
-### Broker, JobRepository hay business work registry?
+### Broker, `JobRepository`, or Business Work Registry?
 
-1. **Broker exporter:** phù hợp đo ready/unacked/redelivery/lag, nhưng metric có đơn vị **messages**.
-2. **JobRepository/JobExplorer:** phù hợp trạng thái Job/StepExecution, cần tổng hợp theo **logical partition** qua restart.
-3. **Durable work registry:** phù hợp đo READY/RETRY/UNKNOWN theo **stable work ID**, nếu ứng dụng thật sự có queue state machine này.
-4. **Business ledger/inbox:** phù hợp xác nhận effect/operation đã commit và reconciliation.
-5. **Sealed input manifest:** phù hợp số expected items/bytes và partition plan cố định.
+1. **Broker exporter:** good for ready/unacked/redelivery/lag, measured in **messages**.
+2. **`JobRepository`/`JobExplorer`:** good for Job/`StepExecution` state, aggregated by **logical partition** across restarts.
+3. **Durable work registry:** good for `READY`/`RETRY`/`UNKNOWN` by **stable work ID**, if your architecture actually uses that queue state machine.
+4. **Business ledger/inbox:** good for verifying committed effects/operations and reconciliation.
+5. **Sealed input manifest:** good for expected item/byte counts and fixed partition plans.
 
-Nếu 4 manager replicas cùng query và xuất `batch_work_units{state="ready"}=10.000` (mỗi replica báo **toàn bộ** pipeline), Prometheus `sum` sẽ tạo **40.000**, sai gấp 4. Dùng **một exporter authoritative**, hoặc `max`/leader aggregation chỉ khi đã kiểm chứng leader/freshness semantics. Chỉ `sum` khi mỗi series đại diện một **shard không giao nhau**.
+If 4 manager replicas all query and export `batch_work_units{state="ready"}=10,000` (each reporting the **whole** pipeline), Prometheus `sum` produces **40,000** — off by 4x. Use **one authoritative exporter**, or `max`/leader aggregation only after verifying leader/freshness semantics. Only use `sum` when each series represents a **non-overlapping shard**.
 
-### Ghi timestamp refresh
+### Recording Refresh Timestamps
 
-Exporter còn sống không có nghĩa database query thành công. Có thể xuất:
+A live exporter does not mean database queries succeeded. Export:
 
 ~~~text
 batch_metrics_last_refresh_epoch_seconds
 batch_metrics_refresh_failures_total
 ~~~
 
-Chỉ cập nhật timestamp sau khi đọc thành công. **Không đặt backlog=0 khi database không truy vấn được**, vì sẽ làm dashboard trông như đã hoàn tất.
+Update the timestamp only after a successful read. **Never set `backlog=0` when the database is unreachable**, or dashboards will falsely look finished.
 
-## 8. Ví dụ SQL đọc backlog từ durable work queue
+## 8. SQL Example: Reading Backlog from a Durable Work Queue
 
-Đây là **schema tự quản lý work units**, không phải schema mặc định của `BATCH_*`:
+This is a **self-managed work-unit schema**, not the default `BATCH_*` schema:
 
 ~~~sql
 CREATE TABLE batch_work_queue (
@@ -312,9 +312,9 @@ CREATE INDEX idx_batch_queue_monitor
     ON batch_work_queue (pipeline, state, available_at);
 ~~~
 
-Queue production còn cần owner/lease/fencing, attempts, priority và outcome ledger nếu dùng dynamic ownership. Khi đã sử dụng Spring Batch remote partitioning chuẩn, **không nên xây thêm queue state machine xung đột với StepExecution**; chỉ dùng mẫu này khi kiến trúc thật cần work queue riêng.
+Production queues also need owner/lease/fencing, attempts, priority, and an outcome ledger when using dynamic ownership. When using standard Spring Batch remote partitioning, **do not build a competing queue state machine that conflicts with `StepExecution`**; use this pattern only when your architecture genuinely requires a separate work queue.
 
-### Đếm trạng thái
+### Counting States
 
 ~~~sql
 SELECT
@@ -329,9 +329,9 @@ WHERE pipeline = :pipeline
 GROUP BY pipeline;
 ~~~
 
-`FILTER` và `TIMESTAMPTZ` là PostgreSQL; `:pipeline` là placeholder khi gọi bằng Spring JDBC/DAO, không phải cú pháp PostgreSQL trực tiếp. Với bảng hàng triệu rows, tránh chạy `COUNT(*)` mỗi giây nếu làm nóng DB; chọn chu kỳ 30–60 giây, index và read model/counters có reconciliation định kỳ.
+`FILTER` and `TIMESTAMPTZ` are PostgreSQL features; `:pipeline` is a Spring JDBC/DAO placeholder, not raw PostgreSQL syntax. On multi-million-row tables, avoid running `COUNT(*)` every second if it heats up the DB; use a 30–60 second cadence, proper indexes, and periodically reconciled read models/counters.
 
-### Đo READY age đúng thời điểm đủ điều kiện
+### Measuring `READY` Age from True Eligibility Time
 
 ~~~sql
 SELECT COALESCE(
@@ -346,17 +346,17 @@ WHERE pipeline = :pipeline
   AND available_at <= NOW();
 ~~~
 
-Nếu SLA tính từ nguồn, query `source_created_at` riêng; đừng tự “trẻ hóa” item bằng cách reset `state_since` khi retry. Query trên chỉ là một phép đo **age trong trạng thái READY hiện tại**.
+If the SLA starts at source creation, query `source_created_at` separately; never artificially “rejuvenate” an item by resetting `state_since` on retry. The query above measures only **time spent in the current `READY` state**.
 
-### Vì sao cần UNKNOWN riêng?
+### Why Track `UNKNOWN` Separately?
 
-Worker upload/commit thành công nhưng mất reply, manager coi outcome `UNKNOWN`. `READY+RETRY_WAIT` có thể giảm mà business output **chưa được xác nhận với manager**. Không báo “job xong” khi chỉ số pending thấp mà UNKNOWN hoặc reconciliation mismatch còn tồn tại.
+When a worker commits/uploads successfully and the reply is lost, the manager marks the outcome `UNKNOWN`. `READY+RETRY_WAIT` can drop while business outputs **remain unconfirmed with the manager**. Never declare “job done” simply because pending counts are low while `UNKNOWN` or reconciliation mismatches persist.
 
-## 9. Micrometer gauges: cập nhật từ authoritative snapshot
+## 9. Micrometer Gauges: Updating from an Authoritative Snapshot
 
-Để thu thập đúng số liệu, một **monitor/poller chuyên trách** đọc snapshot trạng thái và cập nhật gauges cho Prometheus.
+To capture accurate numbers, a dedicated **monitor/poller** reads state snapshots and updates gauges for Prometheus.
 
-### 9.1. Định nghĩa snapshot
+### 9.1. Snapshot Definition
 
 ~~~java
 public record BacklogSnapshot(
@@ -368,9 +368,9 @@ public record BacklogSnapshot(
         long oldestEligibleAgeSeconds) {}
 ~~~
 
-Đây là record Java 17 do ứng dụng định nghĩa, không phải Spring Batch class có sẵn.
+This is an application-defined Java 17 record, not a built-in Spring Batch class.
 
-### 9.2. Publisher dùng Micrometer
+### 9.2. Micrometer Publisher
 
 ~~~java
 import java.util.concurrent.atomic.AtomicLong;
@@ -428,7 +428,7 @@ public final class BacklogGaugePublisher {
 }
 ~~~
 
-**Yêu cầu production:** Tạo publisher thành bean còn sống trong suốt thời gian metric được dùng; gauge có thể tham chiếu yếu tới object quan sát. Cần `MeterRegistry`, Spring Boot Actuator và registry Prometheus tương thích. Các `AtomicLong` cập nhật tuần tự không tạo một snapshot **atomic across all metrics** trong lúc scrape; nếu yêu cầu nhất quán hoàn toàn, dùng một immutable snapshot/read model và cách xuất metrics tương ứng.
+**Production requirements:** register the publisher as a bean that stays alive for the metric's lifetime; gauges may hold weak references to observed objects. Requires `MeterRegistry`, Spring Boot Actuator, and a compatible Prometheus registry. Sequential `AtomicLong` updates do not provide an **atomic snapshot across all metrics** during a scrape; if strict cross-metric consistency is required, publish an immutable snapshot/read model and export metrics accordingly.
 
 ### 9.3. Poller
 
@@ -459,33 +459,33 @@ public final class BacklogSnapshotPoller {
 }
 ~~~
 
-`BacklogSnapshotReader` là interface ứng dụng cần tự khai báo/triển khai; `Clock` cần bean. `@Scheduled` yêu cầu bật scheduling theo cấu hình ứng dụng. Nếu `reader.read()` lỗi, **không** cập nhật timestamp như một lần refresh thành công; ghi metric/log lỗi riêng và dùng stale alert. Một poller trên nhiều pods có thể phát cùng backlog toàn cục nhiều lần: tránh `sum` sai.
+`BacklogSnapshotReader` is an application interface you must declare and implement; `Clock` must be provided as a bean. `@Scheduled` requires enabling scheduling in application configuration. If `reader.read()` fails, **do not** update the timestamp as a successful refresh; emit a dedicated error metric/log and rely on stale alerts. Running this poller on multiple pods can export the same global backlog multiple times: prevent incorrect `sum` aggregation.
 
-## 10. Prometheus: chọn đúng hàm theo metric type
+## 10. Prometheus: Picking the Right Function per Metric Type
 
-Giả sử các metrics được scrape với low-cardinality labels `pipeline` và `environment`.
+Assume metrics are scraped with low-cardinality labels `pipeline` and `environment`.
 
 ~~~promql
-# Tổng pending queue (ready + retry_wait) theo logical work units.
+# Total pending queue (ready + retry_wait) in logical work units.
 sum by (pipeline, environment) (
   batch_work_units{state=~"ready|retry_wait"}
 )
 ~~~
 
-### Deriv với gauge, rate với counter
+### `deriv` for Gauges, `rate` for Counters
 
-| Bài toán | PromQL phù hợp | Ghi chú |
+| Question | Appropriate PromQL | Notes |
 | --- | --- | --- |
-| Backlog tăng/giảm | `deriv(gauge[15m])` | Ước lượng slope bằng hồi quy tuyến tính |
-| Backlog thay đổi tuyệt đối | `delta(gauge[15m])` | Gauge có thể giảm hoặc tăng |
-| Completion throughput | `rate(completed_total[15m])` | Counter với semantics rõ |
-| Số completed trong window | `increase(completed_total[15m])` | Ước lượng từ counter, không phải authoritative unique ledger |
-| Dự báo backlog tuyến tính | `predict_linear(gauge[30m], 1800)` | Chỉ là ngoại suy |
-| Mất dữ liệu metrics | `absent_over_time(series[10m])` | Cần expected-pipeline inventory |
+| Backlog growing/shrinking | `deriv(gauge[15m])` | Estimates slope via linear regression |
+| Absolute backlog change | `delta(gauge[15m])` | Gauge can go up or down |
+| Completion throughput | `rate(completed_total[15m])` | Counter with clear semantics |
+| Completed items in window | `increase(completed_total[15m])` | Counter estimate, not an authoritative unique ledger |
+| Linear backlog forecast | `predict_linear(gauge[30m], 1800)` | Extrapolation only |
+| Missing metric data | `absent_over_time(series[10m])` | Requires an expected-pipeline inventory |
 
-**Không dùng `rate` cho backlog gauge**: backlog không phải counter luôn tăng. Ngược lại không dùng `deriv` làm phép thay thế trực tiếp `rate` của một counter có reset.
+**Never apply `rate` to a backlog gauge**: backlogs are not monotonically increasing counters. Conversely, never use `deriv` as a drop-in replacement for `rate` on a counter that can reset.
 
-### Recording rules minh họa
+### Illustrative Recording Rules
 
 ~~~yaml
 groups:
@@ -515,24 +515,24 @@ groups:
           )
 ~~~
 
-Đây là file rules mẫu. Nếu nhiều instances phát cùng **global gauge**, tổng `sum` trên các instances bị trùng sẽ sai; phải đảm bảo một exporter authoritative hoặc aggregation theo semantics thật. Nếu mỗi instance chỉ phát **shard riêng không overlap**, sum là hợp lý.
+This is a sample rules file. If multiple instances emit the same **global gauge**, summing across duplicate instances will be wrong; ensure one authoritative exporter or match aggregation to real sharding semantics. If each instance emits only **non-overlapping shards**, summing is valid.
 
-## 11. Alert backlog tăng liên tục
+## 11. Continuously Growing Backlog Alert
 
-Rule `BatchBacklogGrowing` yêu cầu đồng thời:
+The `BatchBacklogGrowing` rule requires simultaneously:
 
-1. Pending backlog vượt ngưỡng đáng kể.
-2. Slope dương trong cửa sổ 15 phút.
-3. Pipeline đang trong cửa sổ **kỳ vọng hoạt động**.
-4. Điều kiện kéo dài thêm `for: 10m`.
+1. Pending backlog exceeds a meaningful threshold.
+2. Positive slope over a 15-minute window.
+3. Pipeline is inside its **expected active window**.
+4. Condition holds for `for: 10m`.
 
-Metrics custom về lịch:
+Custom schedule metric:
 
 ~~~text
 pipeline_schedule_active{pipeline="ordersImport",environment="prod"} 1
 ~~~
 
-Giá trị 1 nghĩa là chính sách **kỳ vọng pipeline xử lý**, không phải chỉ đếm hiện có bao nhiêu worker. Nếu worker chết, metric này **không** được tự đổi về 0 rồi tắt alert.
+A value of `1` means policy **expects the pipeline to be processing**, not merely counting currently running workers. If workers die, this metric **must not** flip to `0` and silence the alert.
 
 ~~~yaml
 groups:
@@ -550,25 +550,25 @@ groups:
           severity: warning
           owner: data-platform
         annotations:
-          summary: "Backlog pipeline {{ $labels.pipeline }} dang tang"
-          description: "Pending backlog cao va slope duong keo dai"
+          summary: "Pipeline {{ $labels.pipeline }} backlog is growing"
+          description: "High pending backlog with sustained positive slope"
 ~~~
 
-**Ngưỡng chỉ là ví dụ:** `0.05 units/s` tương đương khoảng 45 units/15 phút. Một batch xử lý hàng triệu units/s cần threshold khác, hoặc dùng baseline theo kích thước snapshot và SLA. `for` yêu cầu biểu thức tiếp tục đúng qua nhiều lần evaluation, không phải phép chứng minh backlog **tăng trên từng giây riêng lẻ**.
+**Thresholds are illustrative:** `0.05 units/s` equals roughly 45 units per 15 minutes. A batch processing millions of units/s needs a different threshold, or baselines tied to snapshot size and SLA. `for` checks that the expression stays true across evaluations, not that backlog **grew monotonically every single second**.
 
-### Khi nào rule này không phát hiện sự cố?
+### When Does This Rule Miss an Incident?
 
-- Backlog lớn nhưng **đang giảm quá chậm để kịp deadline**.
-- Ready=0 trong khi 5.000 work units kẹt `IN_FLIGHT`.
-- `UNKNOWN` tăng khiến pending giảm nhưng kết quả chưa được xác nhận.
-- Exporter chết, series mất hoặc stale.
-- Job/scheduler không tạo input nào dù kỳ này **đáng lẽ phải chạy**.
+- Backlog is large and **shrinking too slowly to meet the deadline**.
+- `Ready=0` while 5,000 work units are stuck `IN_FLIGHT`.
+- `UNKNOWN` rises, causing pending to drop even though outcomes remain unconfirmed.
+- Exporter died and series vanished or went stale.
+- Job/scheduler created zero input when this cycle **was supposed to run**.
 
-Vì vậy cần cảnh báo bổ sung, không dựa duy nhất vào một slope rule.
+Thus you need complementary alerts rather than relying on a single slope rule.
 
-## 12. Alert không có tiến độ và backlog quá tuổi
+## 12. Zero-Progress and Overdue Backlog Alerts
 
-### 12.1. Backlog có nhưng throughput gần bằng 0
+### 12.1. Backlog Present with Near-Zero Throughput
 
 ~~~yaml
 - alert: BatchBacklogNoProgress
@@ -582,12 +582,12 @@ Vì vậy cần cảnh báo bổ sung, không dựa duy nhất vào một slope 
   labels:
     severity: critical
   annotations:
-    summary: "Pipeline {{ $labels.pipeline }} co backlog nhung khong hoan tat work"
+    summary: "Pipeline {{ $labels.pipeline }} has backlog but is not completing work"
 ~~~
 
-Rule yêu cầu series `completed_units_per_second` **có tồn tại** và biểu diễn một counter hợp lệ. Nếu exporter chưa phát metric completion, phép so sánh trả vector rỗng và alert có thể im lặng; cần **telemetry missing alert** riêng. Ngưỡng 0,01 units/s chỉ minh họa.
+This rule requires `completed_units_per_second` to **exist** and represent a valid counter. If the exporter has not emitted the completion metric yet, the comparison yields an empty vector and stays silent; add a separate **telemetry missing alert**. The `0.01 units/s` threshold is illustrative.
 
-### 12.2. Item READY cũ nhất vượt SLA
+### 12.2. Oldest `READY` Item Breaches SLA
 
 ~~~yaml
 - alert: BatchOldestReadyTooOld
@@ -601,12 +601,12 @@ Rule yêu cầu series `completed_units_per_second` **có tồn tại** và bi�
   labels:
     severity: warning
   annotations:
-    summary: "Oldest READY work qua 1 gio cho {{ $labels.pipeline }}"
+    summary: "Oldest READY work over 1 hour for {{ $labels.pipeline }}"
 ~~~
 
-Age tăng gần **1 giây mỗi giây** khi một item còn chờ, nên không cần thêm `deriv(age) > 0`. Giá trị chính là **tuổi vượt ngưỡng**. Nếu item `IN_FLIGHT` treo hàng giờ, rule này không thấy; cần `oldest_unacked_age_seconds` hoặc `oldest_unresolved_age_seconds` tương ứng.
+Age increases at roughly **1 second per second** while an item waits, so `deriv(age) > 0` is unnecessary. The key signal is **age exceeding threshold**. If an `IN_FLIGHT` item hangs for hours, this rule misses it; pair with `oldest_unacked_age_seconds` or `oldest_unresolved_age_seconds`.
 
-### 12.3. UNKNOWN không được xem là đã hoàn tất
+### 12.3. `UNKNOWN` Must Never Be Treated as Completed
 
 ~~~yaml
 - alert: BatchUnknownOutcomes
@@ -618,34 +618,34 @@ Age tăng gần **1 giây mỗi giây** khi một item còn chờ, nên không c
   labels:
     severity: critical
   annotations:
-    summary: "Pipeline {{ $labels.pipeline }} co outcomes chua xac nhan"
+    summary: "Pipeline {{ $labels.pipeline }} has unconfirmed outcomes"
 ~~~
 
-`>0` hợp với hệ thống không cho phép UNKNOWN tồn tại quá 15 phút. Hệ thống khác có thể đặt ngưỡng theo số operations, tuổi UNKNOWN hoặc mức rủi ro nghiệp vụ; không page ngay cho một reply chỉ đến chậm vài giây.
+`> 0` fits systems where `UNKNOWN` cannot linger beyond 15 minutes. Other systems may threshold by operation count, `UNKNOWN` age, or business risk; do not page immediately for a reply delayed by a few seconds.
 
-### 12.4. Dead-letter và quarantine
+### 12.4. Dead-Letter and Quarantine
 
-Nếu DLQ/quarantine vượt ngưỡng, tạo alert riêng với **reason code** và audit workflow. Không coi DLQ là backlog đã hoàn tất và cũng không mặc định số DLQ messages bằng số business records: một chunk request có thể chứa nhiều items.
+If DLQ/quarantine exceeds thresholds, raise a dedicated alert with **reason codes** and an audit workflow. Never treat DLQ as completed backlog, and never assume DLQ message count equals business record count: one chunk request can hold many items.
 
-## 13. Dự báo deadline breach dù backlog đang giảm
+## 13. Predicting Deadline Breaches Even While Backlog Shrinks
 
-Một pipeline còn 200.000 work units lúc 06:00, completion rate 100 units/s và deadline publish là 06:15:
+A pipeline has 200,000 work units left at 06:00, completion rate is 100 units/s, and the publish deadline is 06:15:
 
 ~~~text
-ETA = 200.000 / 100 = 2.000 giây
-    = 33 phút 20 giây
+ETA = 200,000 / 100 = 2,000 seconds
+    = 33 minutes 20 seconds
 
-Deadline còn 15 phút
-→ nguy cơ trễ dù backlog đang giảm.
+Deadline in 15 minutes
+→ risk of missing deadline even as backlog shrinks.
 ~~~
 
-Với snapshot đã **ngừng nạp**, ta có thể xuất custom metric:
+Once a snapshot has **stopped ingesting**, you can export a custom metric:
 
 ~~~text
 pipeline_publish_deadline_epoch_seconds
 ~~~
 
-Một phép kiểm tra ETA mẫu:
+Sample ETA check:
 
 ~~~promql
 (
@@ -659,9 +659,9 @@ Một phép kiểm tra ETA mẫu:
 )
 ~~~
 
-**Giới hạn của phép tính:** Nó bỏ qua in-flight, UNKNOWN, data skew và thời gian reconciliation/publish; nếu throughput thay đổi, ETA cũng thay đổi. Nếu deadline đã trôi qua, vế phải âm và alert nên được xử lý như **deadline already missed**, không diễn giải thành dự báo thông thường.
+**Limitations of this formula:** it ignores in-flight work, `UNKNOWN`s, data skew, and reconciliation/publish duration; if throughput shifts, ETA shifts too. Once the deadline passes, the right-hand side turns negative and the alert must be treated as **deadline already missed**, not a routine forecast.
 
-### Predict_linear
+### `predict_linear`
 
 ~~~promql
 predict_linear(
@@ -670,30 +670,30 @@ predict_linear(
 ) > 10000
 ~~~
 
-`predict_linear` ngoại suy tuyến tính backlog sau 30 phút; nó **không phải** dự đoán chính xác khi có một lần ingest burst lớn, thay đổi worker count hoặc broker requeue hàng loạt. Dùng để hỗ trợ điều phối và phải kiểm chứng bằng lịch sử workload.
+`predict_linear` extrapolates backlog 30 minutes ahead linearly; it is **not** accurate across a massive one-time ingest burst, worker scaling changes, or mass broker requeues. Use it as a triage aid and validate against workload history.
 
-### SLA gắn với business date
+### SLAs Tied to Business Dates
 
-Giữa 00:00 và 07:00, một job có thể xử lý nhiều kỳ dữ liệu khác nhau. Deadline cần lấy từ **run registry/manifest/businessDate** đã xác định, không dựa vào local clock của một worker pod hay timestamp `JobExecution` duy nhất. Nếu scheduler miss một kỳ, queue depth có thể bằng 0 nhưng vẫn chưa đáp ứng SLA của kỳ đó.
+Between 00:00 and 07:00, a job may process multiple business cycles. Deadlines should come from a defined **run registry/manifest/`businessDate`**, not a single worker pod's local clock or one `JobExecution` timestamp. If the scheduler misses a cycle, queue depth may read 0 while that cycle's SLA is still missed.
 
-## 14. Mất telemetry không có nghĩa backlog về 0
+## 14. Missing Telemetry Does Not Mean Backlog Returned to 0
 
 ~~~text
-01:00 exporter ghi backlog=40.000
-01:01 poll database timeout
-01:02 scrape vẫn hoạt động nhưng số liệu không đổi
-01:10 exporter bị kill, metrics series biến mất
+01:00 exporter reports backlog=40,000
+01:01 database poll times out
+01:02 scrape still succeeds but values stay frozen
+01:10 exporter killed, metric series disappears
 ~~~
 
-Nếu dashboard điền mọi giá trị missing bằng 0, operator có thể nghĩ batch đã hoàn tất. Cần giám sát:
+If a dashboard fills missing values with 0, operators may think the batch finished. Monitor:
 
-1. `up` của metrics exporter/Prometheus target.
+1. `up` for metrics exporters/Prometheus targets.
 2. `batch_metrics_last_refresh_epoch_seconds`.
-3. Query failures/timeouts của nguồn backlog.
-4. Series thiếu so với **inventory các pipelines kỳ vọng**.
-5. JobRepository và business outcomes khi telemetry suy giảm.
+3. Query failures/timeouts on the backlog source.
+4. Missing series compared against an **expected pipelines inventory**.
+5. `JobRepository` and business outcomes whenever telemetry degrades.
 
-### Stale refresh
+### Stale Refresh
 
 ~~~yaml
 - alert: BatchBacklogTelemetryStale
@@ -705,10 +705,10 @@ Nếu dashboard điền mọi giá trị missing bằng 0, operator có thể ng
   labels:
     severity: warning
   annotations:
-    summary: "Backlog metrics khong duoc refresh cho {{ $labels.pipeline }}"
+    summary: "Backlog metrics not refreshed for {{ $labels.pipeline }}"
 ~~~
 
-Rule hoạt động khi exporter vẫn xuất `last_refresh` cũ. Nếu series **biến mất hoàn toàn**, expression trên không có output; cần thêm target-down hoặc missing-series rule.
+This rule fires when the exporter still emits a stale `last_refresh`. If the series **vanishes completely**, the expression returns nothing; pair it with target-down or missing-series rules.
 
 ~~~yaml
 - alert: BatchBacklogExporterMissing
@@ -724,61 +724,61 @@ Rule hoạt động khi exporter vẫn xuất `last_refresh` cũ. Nếu series *
   labels:
     severity: critical
   annotations:
-    summary: "Khong co backlog metric cua ordersImport prod"
+    summary: "No backlog metrics for ordersImport prod"
 ~~~
 
-Đây là rule cho **một pipeline cụ thể**. Với nhiều pipelines phát sinh động, phải có danh sách expected pipelines và một công cụ sinh rules hoặc join với inventory metrics; `absent_over_time` không thể tự biết tất cả nhãn từng tồn tại.
+This rule targets **one specific pipeline**. With dynamically created pipelines, maintain an expected-pipelines list and generate rules or join against inventory metrics; `absent_over_time` cannot discover arbitrary missing label sets on its own.
 
-## 15. Khung giờ vận hành và planned pauses
+## 15. Operating Windows and Planned Pauses
 
-Một Batch job chỉ chạy 01:00–06:00. Lúc 22:00 có 100.000 events được chuẩn bị trong queue; workers chưa chạy là **chủ đích**:
+A Batch job runs only 01:00–06:00. At 22:00, 100,000 events sit staged in the queue; idle workers are **intentional**:
 
 ~~~text
-22:00 pending=100.000, expected_active=0
-01:00 pending=100.000, expected_active=1
-01:10 pending= 90.000, expected_active=1
+22:00 pending=100,000, expected_active=0
+01:00 pending=100,000, expected_active=1
+01:10 pending= 90,000, expected_active=1
 ~~~
 
-`BatchBacklogGrowing` có thể chỉ bật trong cửa sổ expected active. Nhưng:
+`BatchBacklogGrowing` can activate only inside the expected active window. However:
 
-- **Missed schedule** vẫn cần alert khi không có JobExecution nào được tạo.
-- **Deadline violation** vẫn cần alert ngoài giờ dispatch nếu chưa publish.
-- **UNKNOWN hoặc dữ liệu đối soát sai** không được im lặng chỉ vì ban ngày.
-- **Telemetry missing** vẫn cần phát hiện khi pipeline dự kiến được theo dõi.
+- **Missed schedules** must still alert when no `JobExecution` is created.
+- **Deadline violations** must still alert outside dispatch hours if publishing never happened.
+- **`UNKNOWN` or data reconciliation mismatches** must never stay silent just because it is daytime.
+- **Missing telemetry** must still be caught whenever a pipeline is expected to be monitored.
 
-### Chính sách cảnh báo theo ngữ cảnh
+### Context-Aware Alert Policy
 
-| Tình trạng | Hành động |
+| Condition | Action |
 | --- | --- |
-| Planned pause đã duyệt, chưa tới SLA | Không page vì ready backlog tăng |
-| Expected active nhưng không có worker | Alert no progress/capacity |
-| Đến deadline mà chưa đủ dữ liệu | Page SLA/integrity dù worker tạm dừng |
-| Worker downtime do maintenance có lịch | Alertmanager silence có hạn, vẫn có monitoring tối thiểu |
-| Exporter chết | Báo thiếu telemetry; không set schedule_active=0 để giấu lỗi |
-| Quarantine vượt quality threshold | Cảnh báo data quality riêng |
+| Approved planned pause, before SLA | Do not page merely on ready backlog growth |
+| Expected active with zero workers | Alert on no progress / zero capacity |
+| Deadline reached with incomplete data | Page SLA/integrity even if workers are paused |
+| Scheduled worker maintenance downtime | Time-boxed Alertmanager silence, keeping minimal monitoring |
+| Exporter dead | Alert missing telemetry; never set `schedule_active=0` to hide failures |
+| Quarantine exceeds quality threshold | Separate data-quality alert |
 
-`pipeline_schedule_active` phải do **run registry/admission policy** cấp, không lấy từ phép `worker_active > 0`. Nếu workers chết, expected active vẫn bằng 1 để alert còn hiệu lực.
+`pipeline_schedule_active` must come from a **run registry/admission policy**, never from `worker_active > 0`. If workers die, expected active must stay `1` so alerts keep firing.
 
-### Tránh alert storm
+### Avoiding Alert Storms
 
-Nếu 24 partitions cùng gặp lỗi DB, đừng gửi 24 trang cảnh báo giống nhau. Gộp theo `environment`, `pipeline` và `dependency`; dùng label `severity`, `owner`. Không gắn mỗi `StepExecutionId`, `sourceKey` hay exception message làm nhãn time series/alert không giới hạn. Có thể dùng Alertmanager grouping/inhibition có kiểm soát, nhưng **không che mất business integrity hoặc SLA incident khác**.
+If 24 partitions all hit the same DB error, do not fire 24 identical pages. Group by `environment`, `pipeline`, and `dependency`; label with `severity` and `owner`. Never put unbounded `StepExecutionId`, `sourceKey`, or raw exception messages into time-series or alert labels. Use Alertmanager grouping/inhibition carefully without **suppressing distinct business integrity or SLA incidents**.
 
-## 16. Runbook phân loại nguyên nhân gốc
+## 16. Root-Cause Triage Runbook
 
 ~~~mermaid
 flowchart TD
-    A["Alert backlog tang lien tuc"] --> B{"So lieu co fresh khong?"}
-    B -- "Khong" --> E["Sua exporter / scrape / source poll"]
-    B -- "Co" --> C{"Ingress tang hay completion giam?"}
-    C -- "Ingress tang" --> G["Burst, manifest, capacity & deadline"]
-    C -- "Completion giam" --> D{"Workers con active?"}
-    D -- "Khong" --> W["Pod/consumer/broker connection"]
-    D -- "Co" --> F{"Bottleneck o dau?"}
+    A["Continuously growing backlog alert"] --> B{"Are metrics fresh?"}
+    B -- "No" --> E["Fix exporter / scrape / source poll"]
+    B -- "Yes" --> C{"Ingress rising or completion dropping?"}
+    C -- "Ingress rising" --> G["Burst, manifest, capacity & deadline"]
+    C -- "Completion dropping" --> D{"Are workers still active?"}
+    D -- "No" --> W["Pod/consumer/broker connection"]
+    D -- "Yes" --> F{"Where is the bottleneck?"}
     F --> DB["DB pool/lock/rollback"]
     F --> API["HTTP 429/timeout"]
     F --> CPU["CPU/heap/GC/disk"]
     F --> BRO["Broker/reply/JobRepository"]
-    G --> R["Backpressure/scale co gioi han"]
+    G --> R["Bounded backpressure/scaling"]
     W --> R
     DB --> R
     API --> R
@@ -787,77 +787,77 @@ flowchart TD
     R --> X["Verify progress + reconciliation"]
 ~~~
 
-### Ma trận triệu chứng
+### Symptom Matrix
 
-| Quan sát | Giả thuyết | Kiểm tra |
+| Observation | Hypothesis | What to check |
 | --- | --- | --- |
-| Ready tăng, consumers=0 | Worker pods không có hoặc mất broker connection | Deployment/readiness, broker consumer count |
-| Ready giảm, unacked tăng | Worker nhận request rồi kẹt | P95 chunk duration, DB lock, prefetch, ACK |
-| In-flight tăng, reply timeout | Manager chưa nhận kết quả, worker có thể đã commit | Correlation, StepExecution, business ledger |
-| Retry-wait tăng và 429/503 nhiều | Downstream bị throttling/outage | HTTP metrics, rate limit, retry budget |
-| Rollback/deadlock tăng | Database contention | Connection pool, lock wait, SQL timing |
-| CPU cao, network chưa bão hòa | Parse/transform/serialization bottleneck | CPU profile, heap, GC |
-| Queue depth nhỏ, UNKNOWN tăng | Work chuyển sang trạng thái chưa xác nhận | Reconciler, external provider status |
-| Một partition lâu gấp 10 lần | Input skew / hot key | Input bytes, item count, partition plan |
-| Queue empty, chưa publish | Đang kẹt ở projection/reconciliation | Quality gate, inbox, manifests |
-| Metric không refresh, log vẫn có worker | Telemetry broken | `up`, last refresh, poll errors |
-| Input không có, kỳ này chưa launch | Missed schedule/upstream missing | Run registry, sealed source manifest |
+| Ready growing, consumers=0 | Worker pods missing or disconnected from broker | Deployment/readiness, broker consumer count |
+| Ready dropping, unacked growing | Workers pull requests then stall | P95 chunk duration, DB locks, prefetch, ACK |
+| In-flight growing, reply timeouts | Manager missing results; workers may have committed | Correlation, `StepExecution`, business ledger |
+| Retry-wait growing and many 429/503s | Downstream throttling/outage | HTTP metrics, rate limits, retry budgets |
+| Rollbacks/deadlocks rising | Database contention | Connection pool, lock waits, SQL timing |
+| High CPU, network unsaturated | Parse/transform/serialization bottleneck | CPU profile, heap, GC |
+| Low queue depth, rising `UNKNOWN` | Work moving into unconfirmed state | Reconciler, external provider status |
+| One partition 10x slower | Input skew / hot key | Input bytes, item counts, partition plan |
+| Queue empty, not published | Stuck in projection/reconciliation | Quality gate, inbox, manifests |
+| Metrics frozen, worker logs active | Telemetry broken | `up`, last refresh, poll errors |
+| No input, cycle never launched | Missed schedule / missing upstream | Run registry, sealed source manifest |
 
-### Trình tự 12 bước cho người trực
+### 12-Step On-Call Sequence
 
-1. **Xác nhận metrics fresh** và biết đúng đơn vị queue/partition/items.
-2. **Chốt kỳ dữ liệu**: JobInstance, JobExecution, business date, sourceVersion/manifest.
-3. **Đọc xu hướng**: pending, slope 5/15/30 phút, ingress/completion rates, oldest age và deadline.
-4. **Tách trạng thái**: READY, RETRY_WAIT, IN_FLIGHT, UNKNOWN, DLQ/quarantine, DONE.
-5. **Xem worker capacity**: replicas/consumers active, thread pool queue, readiness, GC/CPU/memory.
-6. **Xem broker**: ready/unacked/redelivery, consumer lag, reply/correlation timeouts.
-7. **Xem JobRepository**: failed/stopped/running StepExecutions, rollback/commit counts và checkpoint.
-8. **Xem dependency**: DB pool, locks, API rate limit/429, object storage GET, network.
-9. **Khoanh nguyên nhân**: burst hợp lệ, capacity thiếu, hot partition, outage, poison work hoặc missing reply.
-10. **Điều tiết an toàn**: scale vừa phải khi downstream còn headroom; giảm dispatch khi dependency nghẽn; sửa root cause.
-11. **Xác minh hồi phục**: backlog slope chuyển âm, oldest age giảm, completion rate tăng, UNKNOWN/DLQ không tăng.
-12. **Đối soát business outcome trước publish**: nguồn expected, output unique, quarantine và các effects chưa xác nhận.
+1. **Confirm metrics are fresh** and verify the exact unit (queues, partitions, items).
+2. **Pin down the data cycle:** `JobInstance`, `JobExecution`, business date, `sourceVersion`/manifest.
+3. **Read trends:** pending counts, 5/15/30-min slopes, ingress/completion rates, oldest age, and deadline.
+4. **Separate states:** `READY`, `RETRY_WAIT`, `IN_FLIGHT`, `UNKNOWN`, DLQ/quarantine, `DONE`.
+5. **Inspect worker capacity:** active replicas/consumers, thread pool queues, readiness, GC/CPU/memory.
+6. **Inspect the broker:** ready/unacked/redeliveries, consumer lag, reply/correlation timeouts.
+7. **Inspect `JobRepository`:** failed/stopped/running `StepExecution`s, rollback/commit counts, and checkpoints.
+8. **Inspect dependencies:** DB pools, locks, API rate limits/429s, object storage GETs, network.
+9. **Isolate root cause:** legitimate burst, insufficient capacity, hot partition, outage, poison work, or lost replies.
+10. **Adjust safely:** scale gradually if downstream has headroom; throttle dispatch when dependencies choke; fix root cause.
+11. **Verify recovery:** backlog slope turns negative, oldest age drops, completion rate rises, `UNKNOWN`/DLQ stop climbing.
+12. **Reconcile business outcomes before publishing:** expected source counts, unique outputs, quarantines, and unconfirmed effects.
 
-Không xóa pending messages, không tăng `skipLimit` cho lỗi hạ tầng, không tự sửa bảng `BATCH_*` để ép job `COMPLETED`.
+Never delete pending messages, raise `skipLimit` for infrastructure errors, or manually edit `BATCH_*` tables to force `COMPLETED`.
 
-## 17. Vì sao backlog tăng không có nghĩa cứ thêm workers
+## 17. Why Growing Backlog Does Not Mean Blindly Adding Workers
 
-Giả sử 12 workers đạt 1.000 items/s vì DB đã gần hết khả năng ghi. Tăng lên 24 workers có thể dẫn tới:
+Suppose 12 workers reach 1,000 items/s because the DB is nearly saturated on writes. Scaling to 24 workers can result in:
 
 ~~~text
-12 workers -> 1.000 items/s
+12 workers -> 1,000 items/s
 24 workers ->   900 items/s
-              lock waits cao hơn
-              rollback/retry tăng
-              DB connections cạn
+              higher lock waits
+              more rollbacks/retries
+              DB connections exhausted
 ~~~
 
-Nút thắt có thể là CPU, disk I/O, WAL/redo throughput, network, broker, DB lock, API quota, hoặc per-key sequencer. **Tăng concurrency có thể giảm throughput**.
+The bottleneck may be CPU, disk I/O, WAL/redo throughput, network, broker, DB locks, API quotas, or a per-key sequencer. **Increasing concurrency can reduce throughput**.
 
-### Điều chỉnh theo bottleneck
+### Tuning According to the Bottleneck
 
-| Nút thắt | Quyết định hợp lý |
+| Bottleneck | Sound decision |
 | --- | --- |
-| CPU worker cao, DB/API còn headroom | Tăng workers từng bước |
-| DB pool/lock waits tăng | Giảm chunk/worker concurrency, tối ưu query/index |
-| API 429/503 tăng | Rate limiting toàn cụm, bounded retry/backoff + jitter |
-| Broker request/reply latency cao | Kiểm tra middleware, message size, correlation |
-| JobRepository metadata nóng | Giảm tiny partitions/metadata writes; sizing pool |
-| Input file lớn không đều | Điều chỉnh partition sizing ở job/snapshot mới có kế hoạch |
-| Một key cần strict order | Shard theo key, không ép global FIFO nếu không cần |
+| High worker CPU with DB/API headroom | Scale workers incrementally |
+| Rising DB pool/lock waits | Lower chunk/worker concurrency; optimize queries/indexes |
+| Rising API 429/503s | Cluster-wide rate limiting, bounded retry/backoff + jitter |
+| High broker request/reply latency | Inspect middleware, message size, correlation |
+| Hot `JobRepository` metadata | Reduce tiny partitions/metadata writes; size pool |
+| Uneven large input files | Adjust partition sizing in a planned new job/snapshot |
+| Keys requiring strict ordering | Shard by key rather than forcing global FIFO unnecessarily |
 
-### Autoscaling và backpressure
+### Autoscaling and Backpressure
 
-KEDA/HPA có thể scale consumers theo queue depth/lag hoặc custom metrics. Nhưng một burst nạp 1 triệu messages có thể khiến autoscaler tăng pods nhanh trong khi DB không chịu nổi. Cần:
+KEDA/HPA can scale consumers on queue depth/lag or custom metrics. However, a 1-million-message burst can make the autoscaler spin up pods faster than the DB can handle. Enforce:
 
-- Max worker concurrency theo **database/API capacity**.
-- Graceful drain khi scale down; không coi pod terminated là StepExecution đã hoàn tất.
-- Durable queue và ACK semantics rõ để tránh mất work.
-- Business idempotency và reconciliation khi redelivery.
-- Circuit breaker/health gate để không dispatch thêm vào dependency đang lỗi.
-- Metrics theo `worker_active`, `completed_rate` và dependency, không chỉ depth.
+- Max worker concurrency capped by **database/API capacity**.
+- Graceful drain on scale-down; never treat pod termination as `StepExecution` completion.
+- Durable queues and clear ACK semantics to prevent lost work.
+- Business idempotency and reconciliation upon redelivery.
+- Circuit breakers/health gates so you stop dispatching into failing dependencies.
+- Scaling metrics combining `worker_active`, `completed_rate`, and dependency health—not depth alone.
 
-### Pseudocode policy
+### Policy Pseudocode
 
 ~~~text
 if dependency_degraded:
@@ -871,9 +871,9 @@ else:
     keep_capacity()
 ~~~
 
-Đây là **chính sách ứng dụng**, không phải API mặc định của Spring Batch. Không kill workers ngay khi backlog tăng nếu đang có transaction/external effects chưa rõ.
+This is an **application policy**, not a built-in Spring Batch API. Never kill workers immediately upon backlog growth while transactions or external effects are in uncertain states.
 
-## 18. Remote chunking: ready queue không đo được reply lost
+## 18. Remote Chunking: Ready Queue Cannot Detect Lost Replies
 
 ~~~text
 Manager sends C-101, C-102, C-103.
@@ -882,25 +882,25 @@ Worker B commits C-102, reply lost.
 Worker C still processing C-103.
 
 Broker ready depth = 0.
-Nhưng C-102 và C-103 chưa có outcome được manager xác nhận.
+Yet C-102 and C-103 still have no manager-confirmed outcome.
 ~~~
 
-Nên instrument:
+Instrument:
 
-| Metric | Diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| `chunk_requests_dispatched_total` | Attempts dispatched theo contract |
-| `chunk_replies_correlated_total` | Replies ghép đúng logical request |
-| `chunk_requests_unresolved` | Requests chưa có outcome được xác nhận |
-| `oldest_chunk_unresolved_age_seconds` | Request chưa xác nhận lâu nhất |
-| `chunk_reply_timeouts_total` | Timeouts, không đồng nghĩa business failure |
-| `chunk_redeliveries_total` | Delivery lại do broker/adapter |
+| `chunk_requests_dispatched_total` | Attempts dispatched per contract |
+| `chunk_replies_correlated_total` | Replies matched to the right logical request |
+| `chunk_requests_unresolved` | Requests lacking a confirmed outcome |
+| `oldest_chunk_unresolved_age_seconds` | Longest-unconfirmed request |
+| `chunk_reply_timeouts_total` | Timeouts; does not equal business failure |
+| `chunk_redeliveries_total` | Redeliveries from broker/adapter |
 
-Không tính unresolved bằng `dispatched_total - replies_total` nếu counters có duplicate replies/redeliveries; cần **correlation identity** và state machine. Một manager timeout sau worker DB commit cần reconciliation, không tự coi chunk là bad data.
+Do not compute unresolved as `dispatched_total - replies_total` if counters include duplicate replies or redeliveries; use **correlation identity** and a state machine. A manager timeout after worker DB commit requires reconciliation, not treating the chunk as bad data.
 
-### Khác biệt của remote partitioning
+### Differences in Remote Partitioning
 
-Giả sử 200 logical partitions:
+Suppose 200 logical partitions:
 
 ~~~text
 COMPLETED  = 150
@@ -910,13 +910,13 @@ PENDING    = 25
 UNKNOWN    = 0
 ~~~
 
-`unfinished = 50 partitions` nhưng `ready/pending=25`, `failure recovery=5` và `in-flight=20`. Không xem 150/200 = 75% **records** nếu partitions có kích thước khác nhau. Dùng expected records/bytes theo manifest.
+`unfinished = 50 partitions`, broken into `ready/pending=25`, `failure recovery=5`, and `in-flight=20`. Never equate 150/200 = 75% **records** if partitions vary in size. Use expected records/bytes from the manifest.
 
-`StepExecutionId` có thể đổi khi restart; phải tổng hợp theo **logical partition key** để không đếm cùng partition nhiều lần. Một partition `FAILED` cũng không tự được xem là READY để bất kỳ worker khác chạy lại ngay nếu external side effects chưa đối soát.
+`StepExecutionId` can change on restart; aggregate by **logical partition key** so you do not count the same partition twice. Nor is a `FAILED` partition automatically `READY` for any worker to re-run immediately before reconciling external side effects.
 
-## 19. Structured logs nối backlog với JobRepository
+## 19. Structured Logs Linking Backlog to `JobRepository`
 
-Khi alert firing, log nên có:
+When alerts fire, logs should include:
 
 ~~~text
 jobName
@@ -925,7 +925,7 @@ stepName / stepExecutionId
 partitionName
 sourceVersion / manifestId
 workerId / podId
-chunkRequestId / correlationId (nếu remote)
+chunkRequestId / correlationId (if remote)
 errorCode / outcome
 elapsedMs
 ~~~
@@ -945,13 +945,13 @@ elapsedMs
 }
 ~~~
 
-Đây là **schema log custom**. Không mặc định Spring Batch tự xuất các fields này. Local/multi-threaded workers cần bind/cleanup SLF4J MDC đúng thread; remote workers phải tái tạo identity từ `StepExecution`/message envelope, không giả định MDC đi qua broker.
+This is a **custom log schema**. Do not assume Spring Batch emits these fields automatically. Local/multi-threaded workers must bind/clean SLF4J MDC on the right thread; remote workers must reconstruct identity from `StepExecution`/message envelopes rather than assuming MDC crosses the broker.
 
-**Không dùng source ID hoặc payload nhạy cảm làm metric labels**; log/audit có quyền truy cập riêng dành cho điều tra business item.
+**Never use source IDs or sensitive payloads as metric labels**; keep access-controlled logs/audits for investigating individual business items.
 
-## 20. Kiểm thử metric và alert
+## 20. Testing Metrics and Alerts
 
-### 20.1. Test phân loại backlog
+### 20.1. Testing Backlog Classification
 
 ~~~text
 READY        = 120
@@ -967,9 +967,9 @@ Expected:
   unresolved_work = 178
 ~~~
 
-Mỗi logical work ID phải có đúng một trạng thái được công nhận trong snapshot; redelivery không tạo work ID mới.
+Every logical work ID must hold exactly one recognized state in a snapshot; redeliveries must not spawn new work IDs.
 
-### 20.2. Unit test Micrometer publisher
+### 20.2. Unit Testing the Micrometer Publisher
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1006,140 +1006,140 @@ class BacklogGaugePublisherTest {
 }
 ~~~
 
-Ví dụ cần JUnit 5/Micrometer dependencies. Unit test xác nhận **gauge values**, không chứng minh database snapshot query, scrape endpoint hoặc recording rules chính xác.
+Requires JUnit 5 and Micrometer dependencies. This unit test verifies **gauge values**, not the database snapshot query, scrape endpoint, or recording rules.
 
-### 20.3. Test spike rồi giảm
-
-~~~text
-Backlog theo phút:
-  0 -> 8.000 -> 7.000 -> 5.000 -> 3.000 -> 1.000 -> 0
-
-Expected:
-  Không firing BatchBacklogGrowing chỉ do spike ngắn.
-  Age/deadline alert vẫn có thể firing nếu SLA vi phạm.
-~~~
-
-### 20.4. Test tăng liên tục
+### 20.3. Testing a Spike That Drains
 
 ~~~text
-Backlog mỗi 5 phút:
-  1.000 -> 3.000 -> 5.000 -> 7.000 -> 9.000 -> 11.000
+Backlog by minute:
+  0 -> 8,000 -> 7,000 -> 5,000 -> 3,000 -> 1,000 -> 0
 
 Expected:
-  Có đủ samples trong cửa sổ 15 phút.
-  Sau for=10m, alert firing khi active window=1.
-  Không firing khi thấp hơn absolute threshold.
+  BatchBacklogGrowing does not fire solely from the brief spike.
+  Age/deadline alerts can still fire if SLA is breached.
 ~~~
 
-### 20.5. Test mất telemetry
+### 20.4. Testing Continuous Growth
 
-- Exporter trả `/metrics` nhưng query database fail: last-refresh không đổi và stale alert firing.
-- Exporter bị kill: series biến mất; `up`/absent-series rule firing.
-- Dashboard không thay missing values bằng zero.
-- Sau recovery, số liệu trở lại và alert resolution đúng.
+~~~text
+Backlog every 5 minutes:
+  1,000 -> 3,000 -> 5,000 -> 7,000 -> 9,000 -> 11,000
 
-### 20.6. Ma trận fault injection
+Expected:
+  Sufficient samples in the 15-minute window.
+  After for=10m, alert fires when active window=1.
+  Does not fire below the absolute threshold.
+~~~
 
-| Tình huống | Kỳ vọng |
+### 20.5. Testing Missing Telemetry
+
+- Exporter serves `/metrics` while DB query fails: `last_refresh` freezes and stale alert fires.
+- Exporter is killed: series disappear; `up`/absent-series rule fires.
+- Dashboard never replaces missing values with zero.
+- After recovery, metrics return and alerts resolve cleanly.
+
+### 20.6. Fault-Injection Matrix
+
+| Scenario | Expectation |
 | --- | --- |
-| Hai workers cùng claim work | Không đếm logical work ID hai lần |
-| Worker crash trước commit | Work còn đường retry theo state machine |
-| Worker commit nhưng ACK/reply mất | UNKNOWN/reconciliation, không đếm request mới |
-| Broker redeliver chunk ba lần | Attempts tăng, business effect unique |
-| Manager nhận reply lệch thứ tự | Correlation đúng, không tráo outstanding requests |
-| Partition restart với StepExecution mới | Logical progress không bị nhân đôi |
-| Quarantine nhiều records | Quality backlog tách khỏi ready |
-| DB poll exporter fail | Stale telemetry alert, không báo ready=0 giả |
-| Job scheduled pause | Capacity alert được suppress, SLA/integrity vẫn có hiệu lực |
-| Worker CPU cao và DB còn headroom | Scale từng bước làm slope giảm |
-| DB pool saturated | Không tăng worker mù; điều chỉnh dispatch |
-| Kafka consumer rebalance | Lag biến động ngắn được lọc bằng `for` |
-| Kỳ bị miss scheduler và chưa tạo work | Run registry alert dù queue depth=0 |
-| Publish khi còn UNKNOWN | Quality gate chặn |
-| Manager StepExecution FAILED | Alert/recovery theo metadata, không coi queue rỗng là xong |
+| Two workers claim the same work | Logical work ID never counted twice |
+| Worker crashes before commit | Work has a valid retry path per state machine |
+| Worker commits while ACK/reply drops | `UNKNOWN`/reconciliation; not counted as a new request |
+| Broker redelivers chunk three times | Attempts rise; business effect stays unique |
+| Manager receives replies out of order | Accurate correlation; outstanding requests never swapped |
+| Partition restarts with new `StepExecution` | Logical progress never doubled |
+| Many records quarantined | Quality backlog separated from `ready` |
+| Exporter DB poll fails | Stale telemetry alert; never reports fake `ready=0` |
+| Scheduled job pause | Capacity alerts suppressed; SLA/integrity alerts stay active |
+| High worker CPU with DB headroom | Incremental scaling turns slope negative |
+| DB pool saturated | No blind worker scaling; dispatch throttled |
+| Kafka consumer rebalance | Brief lag spikes filtered by `for` |
+| Missed schedule created zero work | Run registry alerts even when `queue depth=0` |
+| Publish attempted with `UNKNOWN` remaining | Blocked by quality gate |
+| Manager `StepExecution` `FAILED` | Alerts/recovers per metadata; empty queue not treated as done |
 
-### 20.7. Test Prometheus rules
+### 20.7. Testing Prometheus Rules
 
-Trong CI/QA có thể dùng `promtool test rules` với fixtures time-series và expected alert firing. Bài STEP 4 chỉ mô tả cách kiểm thử, **không chạy lệnh test/Gradle**. Đặc biệt cần xác nhận rule không im lặng nếu completion counter chưa từng xuất hiện.
+In CI/QA, use `promtool test rules` with time-series fixtures and expected alert firings. This guide only describes the testing approach and **does not execute test/Gradle commands**. Specifically verify that rules do not stay silent if a completion counter has never been emitted yet.
 
-## 21. Bài tập tình huống
+## 21. Case Study Exercise
 
-Một job Spring Batch đọc **12 triệu đơn hàng** qua RabbitMQ remote chunking, chunk size 200, 32 workers. Đến 02:00:
+A Spring Batch job reads **12 million orders** via RabbitMQ remote chunking, chunk size 200, with 32 workers. By 02:00:
 
 ~~~text
-01:30 ready_chunks =  2.000
-01:40 ready_chunks =  5.000
-01:50 ready_chunks =  8.000
-02:00 ready_chunks = 11.000
+01:30 ready_chunks =  2,000
+01:40 ready_chunks =  5,000
+01:50 ready_chunks =  8,000
+02:00 ready_chunks = 11,000
 
 Manager dispatch      = 40 chunks/s
 Workers completed     = 20 chunks/s
-Broker unacked        = 5.000
+Broker unacked        = 5,000
 Worker replicas       = 32
 DB pool usage         = 100%
-DB deadlocks/rollback = tăng liên tục
-HTTP 429              = tăng
+DB deadlocks/rollback = steadily rising
+HTTP 429              = rising
 UNKNOWN outcomes      = 250
-Oldest READY age      = 38 phút
-Deadline publish      = 06:30
+Oldest READY age      = 38 minutes
+Publish deadline      = 06:30
 ~~~
 
-Nhóm vận hành đề nghị tăng workers lên 80, tăng `skipLimit` và tạo rule `ready_chunks > 5000` ở mỗi lần scrape. Một nhóm khác muốn tắt mọi alert trong giờ maintenance.
+The ops team suggests scaling workers to 80, raising `skipLimit`, and adding a `ready_chunks > 5000` rule on every scrape. Another team wants to disable all alerts during maintenance hours.
 
-**Câu hỏi:**
+**Questions:**
 
-1. `ready_chunks=11.000` tương đương bao nhiêu business items? Có được nhân đơn giản với chunk size 200 nếu chunk cuối có thể nhỏ hơn?
-2. Vì sao completion thấp hơn dispatch khiến backlog tăng, nhưng phép trừ hai counters không luôn bằng số pending chính xác?
-3. `unacked=5.000` là backlog kiểu gì và cần alert nào khác?
-4. Vì sao tăng 80 workers có thể làm DB và HTTP API tệ hơn?
-5. Có 250 UNKNOWN; pending giảm có đủ chứng minh dữ liệu an toàn?
-6. Thiết kế `BatchBacklogGrowing` để lọc spike bằng window, slope và `for`.
-7. Các alert độc lập nào phải có: no progress, oldest age, SLA, telemetry stale và UNKNOWN?
-8. Khi dependency đã bão hòa, phải giảm dispatch hay tiếp tục scale?
-9. Dùng những nguồn nào để xác nhận chunk đã commit và worker nào cần restart?
-10. Những tests nào bảo đảm exporter chết hoặc lịch bị miss vẫn được cảnh báo?
+1. How many business items does `ready_chunks=11,000` represent? Can you simply multiply by chunk size 200 if the final chunk may be smaller?
+2. Why does completion lagging behind dispatch grow the backlog, yet subtracting the two counters doesn't always match exact pending counts?
+3. What kind of backlog is `unacked=5,000`, and what separate alert is needed?
+4. Why might scaling to 80 workers make the DB and HTTP API worse?
+5. With 250 `UNKNOWN` outcomes, is shrinking pending enough to prove data safety?
+6. Design `BatchBacklogGrowing` to filter spikes using window, slope, and `for`.
+7. Which independent alerts must exist: no progress, oldest age, SLA, stale telemetry, and `UNKNOWN`?
+8. When dependencies are saturated, should you throttle dispatch or keep scaling?
+9. Which sources confirm committed chunks and which workers need restarting?
+10. Which tests guarantee dead exporters or missed schedules still raise alerts?
 
-**Định hướng trả lời:** Queue có đơn vị **chunk requests**, cần metadata/manifest để tính item count. Slope dương liên tục là dấu hiệu tốc độ nạp lớn hơn tốc độ hoàn tất hoặc requeue tăng; DB pool/429 đang báo bottleneck nên **không tăng workers mù**. READY thấp không đồng nghĩa DONE khi còn UNKNOWN/unacked. Xây alert theo **backlog absolute + slope + `for` + schedule**, đồng thời có age/SLA/no progress/telemetry/integrity alerts. Thực hiện backpressure, điều tra DB/API/broker, bảo vệ business idempotency và đối soát trước publish; **không** tăng skipLimit cho lỗi hạ tầng.
+**Answer guidance:** The queue counts **chunk requests**, requiring metadata/manifests to compute exact item counts. A sustained positive slope shows ingestion outpacing completion or rising requeues; saturated DB pools and 429s flag downstream bottlenecks, so **never scale workers blindly**. Low `READY` does not mean `DONE` while `UNKNOWN` and unacked work remain. Build alerts from **absolute backlog + slope + `for` + schedule**, alongside age/SLA/no-progress/telemetry/integrity alerts. Apply backpressure, investigate DB/API/broker bottlenecks, preserve business idempotency, and reconcile before publishing; **never** raise `skipLimit` for infrastructure errors.
 
-## 22. Checklist triển khai production
+## 22. Production Readiness Checklist
 
-| Kiểm tra | Tiêu chí đạt |
+| Check | Passing criteria |
 | --- | --- |
-| Đơn vị backlog | Rõ message/chunk/partition/item/byte |
-| Source of truth | Biết nguồn, unique work ID và cách tránh duplicate |
-| State model | READY/RETRY_WAIT/IN_FLIGHT/UNKNOWN/QUARANTINED/DONE |
-| Input snapshot | Expected work và partition identity ổn định |
-| Gauge/counter | Phân loại đúng; `deriv` gauge, `rate` counter |
-| Alert trend | Absolute threshold + window + `for` |
-| Alert tuổi/SLA | Phát hiện backlog cũ dù đang giảm |
-| No-progress | Bắt backlog còn nhưng worker không hoàn tất |
-| Missing metrics | `up`/last-refresh/absent-series đều được giám sát |
-| Schedule | Planned pause không làm tắt SLA/integrity |
-| Cardinality | Không nhãn từng item/StepExecution không giới hạn |
-| Multi-replica | Không nhân backlog vì `sum` global gauges |
-| Dependency | DB/broker/API/worker metrics hiện trên dashboard |
-| Retry/restart | Logical work key ổn định và idempotent writer |
-| Runbook | Có phân luồng bottleneck và phục hồi an toàn |
-| Verification | Reconciliation source/outcomes/publish gate |
-| Tests | Spike, trend, stale, redelivery, crash, missed schedule |
+| Backlog unit | Clear messages/chunks/partitions/items/bytes |
+| Source of truth | Known authoritative source, unique work IDs, duplicate prevention |
+| State model | `READY`/`RETRY_WAIT`/`IN_FLIGHT`/`UNKNOWN`/`QUARANTINED`/`DONE` |
+| Input snapshot | Expected work and partition identities stay stable |
+| Gauge/counter | Correctly typed; `deriv` on gauges, `rate` on counters |
+| Trend alert | Absolute threshold + window + `for` |
+| Age/SLA alert | Detects aging backlog even while shrinking |
+| No-progress | Catches stalled backlog with zero completions |
+| Missing metrics | `up`/last-refresh/absent-series all monitored |
+| Schedule | Planned pauses never silence SLA/integrity alerts |
+| Cardinality | No unbounded per-item/`StepExecution` labels |
+| Multi-replica | No backlog inflation from summing global gauges |
+| Dependencies | DB/broker/API/worker metrics visible on dashboards |
+| Retry/restart | Stable logical work keys and idempotent writers |
+| Runbook | Bottleneck triage tree and safe recovery procedures |
+| Verification | Reconciliation across source, outcomes, and publish gate |
+| Tests | Spikes, trends, stale data, redeliveries, crashes, missed schedules |
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, partitioning và scale.
-- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking, remote partitioning và worker.
-- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): observation/metrics trong Batch.
-- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): JobExecution/StepExecution/counters.
-- [Spring Batch Reference — Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint và restart.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, and scaling.
+- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking, remote partitioning, and workers.
+- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): Batch observations/metrics.
+- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `JobExecution`/`StepExecution`/counters.
+- [Spring Batch Reference — Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints and restarts.
 - [Spring Boot Reference — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer/Actuator.
-- [Micrometer Reference](https://docs.micrometer.io/micrometer/reference/): gauges, counters và registries.
+- [Micrometer Reference](https://docs.micrometer.io/micrometer/reference/): gauges, counters, and registries.
 - [Prometheus — Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `deriv`, `predict_linear`, `absent_over_time`.
-- [Prometheus — Recording Rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): tạo series aggregate.
-- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): `for`, expr và annotations.
-- [Prometheus — Unit Testing for Rules](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/): kiểm thử time-series rules.
-- [Alertmanager — Configuration](https://prometheus.io/docs/alerting/latest/configuration/): grouping, silences và inhibition.
+- [Prometheus — Recording Rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): creating aggregated series.
+- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): `for`, `expr`, and annotations.
+- [Prometheus — Unit Testing for Rules](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/): testing time-series rules.
+- [Alertmanager — Configuration](https://prometheus.io/docs/alerting/latest/configuration/): grouping, silences, and inhibition.
 - [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): ready/unacked semantics.
 - [RabbitMQ — Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): ACK/redelivery.
-- [Apache Kafka Documentation](https://kafka.apache.org/documentation/): consumer offsets và lag.
+- [Apache Kafka Documentation](https://kafka.apache.org/documentation/): consumer offsets and lag.
 - [KEDA Scalers](https://keda.sh/docs/latest/scalers/): event-driven autoscaling.
 
-> **Ghi nhớ:** **Backlog tăng liên tục** là dấu hiệu công việc nạp nhanh hơn khả năng hoàn tất hoặc work bị kẹt — **không phải lý do tự động tăng worker count**. Định nghĩa đúng đơn vị và trạng thái; quan sát **backlog slope, completion rate, oldest age, deadline và missing telemetry**. Trong Spring Batch phân tán, queue rỗng không chứng minh dữ liệu đúng: cần đối chiếu broker, worker StepExecution, JobRepository, business idempotency ledger và reconciliation trước khi publish.
+> **Key takeaway:** A **continuously growing backlog** signals that work is arriving faster than it finishes or is getting stuck — **not an automatic reason to crank up worker count**. Define exact units and states; monitor **backlog slope, completion rate, oldest age, deadlines, and missing telemetry**. In distributed Spring Batch, an empty queue never proves data correctness: reconcile broker state, worker `StepExecution`s, `JobRepository`, the business idempotency ledger, and outputs before publishing.

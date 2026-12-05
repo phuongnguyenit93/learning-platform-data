@@ -1,40 +1,40 @@
-# Định danh bước và truyền kết quả giữa các thành phần
+# Step Identification and Passing Results Between Components
 
-Một wizard trong command line thường gồm nhiều câu hỏi có quan hệ với nhau. Người dùng có thể nhập tên dự án, chọn cách tạo dự án, nhập đường dẫn hoặc xác nhận thao tác. Kết quả của bước trước quyết định bước tiếp theo sẽ xuất hiện, và command cần lấy toàn bộ dữ liệu sau khi wizard kết thúc.
+A command-line wizard typically consists of multiple interrelated questions. The user might enter a project name, choose how to create the project, enter a path, or confirm an action. The result of an earlier step determines which step appears next, and the command needs to retrieve all data once the wizard finishes.
 
-Trong Spring Shell 3.x, `ComponentFlow` kết nối các component tương tác thành một luồng. Mỗi component được gắn một ID khi khai báo bằng `withStringInput(id)`, `withConfirmationInput(id)`, `withSingleItemSelector(id)` hoặc các builder tương ứng. ID vừa định danh bước, vừa là khóa mặc định để lưu kết quả vào `ComponentContext`, đồng thời có thể được dùng làm đích điều hướng của `next(...)`.
+In Spring Shell 3.x, `ComponentFlow` connects interactive components into a single flow. Each component is assigned an ID when declared via `withStringInput(id)`, `withConfirmationInput(id)`, `withSingleItemSelector(id)`, or the corresponding builder methods. The ID identifies the step, serves as the default key for storing the result in `ComponentContext`, and can also be used as the navigation target of `next(...)`.
 
-Bài viết tập trung vào API Spring Shell 3.4.x thuộc package `org.springframework.shell.component.flow`. Nội dung chính là cách chọn ID ổn định, lưu và đọc kết quả, truyền dữ liệu qua context, điều hướng có điều kiện và lấy kết quả cuối cùng từ `ComponentFlowResult`.
+This article focuses on the Spring Shell 3.4.x API in package `org.springframework.shell.component.flow`. The main topics are choosing stable IDs, storing and reading results, passing data through context, conditional navigation, and retrieving the final results from `ComponentFlowResult`.
 
-## `ComponentFlow` ghép các component thành một luồng
+## `ComponentFlow` combines components into a flow
 
-`ComponentFlow` cung cấp một builder để khai báo các component theo thứ tự. Mỗi component đảm nhiệm một kiểu tương tác, ví dụ:
+`ComponentFlow` provides a builder to declare components in sequence. Each component handles a type of interaction, for example:
 
-- `withStringInput(id)`: nhập chuỗi.
-- `withPathInput(id)`: nhập đường dẫn.
-- `withConfirmationInput(id)`: xác nhận có/không.
-- `withSingleItemSelector(id)`: chọn một mục.
-- `withMultiItemSelector(id)`: chọn nhiều mục.
+- `withStringInput(id)`: string input.
+- `withPathInput(id)`: path input.
+- `withConfirmationInput(id)`: yes/no confirmation.
+- `withSingleItemSelector(id)`: single-item selection.
+- `withMultiItemSelector(id)`: multi-item selection.
 
-Luồng mặc định chạy theo thứ tự các component được thêm vào builder. Có thể thay đổi luồng bằng `next(...)` để chuyển đến một component có ID cụ thể hoặc kết thúc sớm.
+The default flow runs in the order components are added to the builder. You can alter the flow using `next(...)` to jump to a component with a specific ID or end early.
 
 ```mermaid
 flowchart TD
-    A[Command tạo ComponentFlow.Builder] --> B[Khai báo component và ID]
-    B --> C[build()]
-    C --> D[run()]
-    D --> E[Người dùng tương tác với từng bước]
-    E --> F[Component lưu kết quả vào ComponentContext]
-    F --> G{next trả về ID nào?}
-    G -->|ID bước kế tiếp| E
-    G -->|null hoặc ID không tồn tại| H[Flow kết thúc]
-    H --> I[ComponentFlowResult.getContext()]
-    I --> J[Command đọc kết quả theo ID]
+    A[Command creates ComponentFlow.Builder] --> B[Declare components and IDs]
+    B --> C["build()"]
+    C --> D["run()"]
+    D --> E[User interacts with each step]
+    E --> F[Component stores result in ComponentContext]
+    F --> G{Which ID does next return?}
+    G -->|Next step ID| E
+    G -->|null or non-existent ID| H[Flow ends]
+    H --> I["ComponentFlowResult.getContext()"]
+    I --> J[Command reads results by ID]
 ```
 
-## Khởi tạo builder và định danh từng bước
+## Initializing the builder and identifying each step
 
-Spring Shell cung cấp `ComponentFlow.Builder` để tạo wizard. Trong command Spring Shell, có thể inject builder này từ Spring context. Hãy clone và reset builder trước khi khai báo một flow mới:
+Spring Shell provides `ComponentFlow.Builder` to create wizards. Inside a Spring Shell command, you can inject this builder from the Spring context. Clone and reset the builder before declaring a new flow:
 
 ```java
 import org.springframework.shell.component.flow.ComponentFlow;
@@ -42,58 +42,58 @@ import org.springframework.shell.component.flow.ComponentFlow;
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withStringInput("projectName")
-            .name("Tên dự án")
+            .name("Project name")
             .defaultValue("inventory")
             .and()
         .withStringInput("description")
-            .name("Mô tả")
+            .name("Description")
             .and()
         .withConfirmationInput("confirmed")
-            .name("Tạo dự án với thông tin trên?")
+            .name("Create project with the above information?")
             .and()
         .build();
 ```
 
-Tham số truyền vào `withStringInput(...)` hoặc `withConfirmationInput(...)` là ID của component. Các ID nên:
+The argument passed to `withStringInput(...)` or `withConfirmationInput(...)` is the component's ID. IDs should be:
 
-- Duy nhất trong cùng một flow.
-- Ngắn gọn và thể hiện dữ liệu hoặc mục đích của bước.
-- Dùng nhất quán trong `next(...)`, `ComponentContext` và phần đọc kết quả.
-- Không phụ thuộc vào nhãn hiển thị cho người dùng.
+- Unique within the same flow.
+- Concise and expressive of the step's data or purpose.
+- Used consistently across `next(...)`, `ComponentContext`, and result reading.
+- Independent of the display label shown to the user.
 
-Ví dụ, `projectName` là ID ổn định; `Tên dự án` là nhãn hiển thị và có thể đổi theo ngôn ngữ mà không cần thay đổi logic đọc kết quả.
+For example, `projectName` is a stable ID; `Project name` is a display label and can change across languages without altering result-reading logic.
 
-`clone().reset()` tạo builder riêng cho lần khai báo flow hiện tại. Điều này hữu ích khi một Spring bean tạo nhiều wizard khác nhau trong các lần gọi command, tránh cấu hình component từ lần trước còn sót lại.
+`clone().reset()` creates a dedicated builder for the current flow declaration. This is useful when a Spring bean builds different wizards across command invocations, preventing leftover component configurations from previous runs.
 
-## ID component đồng thời là khóa lưu kết quả
+## Component ID is also the result storage key
 
-Các spec của `ComponentFlow` có `storeResult(boolean)`. Mặc định, giá trị là `true`: kết quả của component được lưu vào `ComponentContext` với key là ID đã truyền cho builder.
+`ComponentFlow` specs have `storeResult(boolean)`. By default, the value is `true`: the component's result is stored in `ComponentContext` under the key equal to the ID passed to the builder.
 
-Ví dụ:
+Example:
 
 ```java
 .withStringInput("projectName")
-    .name("Tên dự án")
+    .name("Project name")
     .and()
 .withConfirmationInput("confirmed")
-    .name("Xác nhận tạo dự án?")
+    .name("Confirm project creation?")
     .and()
 ```
 
-Sau khi flow chạy xong, context có thể chứa các giá trị theo key `projectName` và `confirmed`. Có thể tắt việc tự lưu cho một bước nếu ứng dụng chỉ cần dùng kết quả ngay trong handler hoặc callback:
+After the flow completes, the context may contain values under keys `projectName` and `confirmed`. You can disable automatic storage for a step if the application only needs to use the result immediately inside a handler or callback:
 
 ```java
 .withStringInput("temporaryNote")
-    .name("Ghi chú tạm")
+    .name("Temporary note")
     .storeResult(false)
     .and()
 ```
 
-Khi `storeResult(false)`, không nên mong chờ key tương ứng xuất hiện trong context kết quả cuối chỉ nhờ cơ chế lưu tự động. Nếu vẫn cần giữ dữ liệu, hãy chủ động dùng `put(...)` trong handler hoặc lưu kết quả ở nơi phù hợp.
+When `storeResult(false)` is set, do not expect the corresponding key to appear in the final result context via automatic storage. If you still need to retain the data, explicitly call `put(...)` in a handler or save the result in an appropriate place.
 
-## Đọc kết quả sau khi flow kết thúc
+## Reading results after the flow finishes
 
-`ComponentFlow.run()` trả về `ComponentFlow.ComponentFlowResult`. Interface này cung cấp `getContext()` để lấy `ComponentContext<?>` của flow.
+`ComponentFlow.run()` returns `ComponentFlow.ComponentFlowResult`. This interface provides `getContext()` to retrieve the flow's `ComponentContext<?>`.
 
 ```java
 import org.springframework.shell.component.context.ComponentContext;
@@ -106,26 +106,26 @@ String projectName = context.get("projectName", String.class);
 Boolean confirmed = context.get("confirmed", Boolean.class);
 ```
 
-`ComponentContext` là cấu trúc key/value và cung cấp các phương thức thường dùng:
+`ComponentContext` is a key/value structure and provides commonly used methods:
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 | --- | --- |
-| `get(key)` | Đọc giá trị theo key |
-| `get(key, Type.class)` | Đọc và ép kiểu theo lớp mong đợi |
-| `put(key, value)` | Ghi giá trị vào context |
-| `containsKey(key)` | Kiểm tra key đã được lưu hay chưa |
-| `stream()` | Duyệt các cặp key/value |
-| `toTemplateModel()` | Chuyển context thành map để dùng trong template |
+| `get(key)` | Read value by key |
+| `get(key, Type.class)` | Read and cast to the expected class |
+| `put(key, value)` | Write a value into the context |
+| `containsKey(key)` | Check whether a key has been stored |
+| `stream()` | Iterate over key/value pairs |
+| `toTemplateModel()` | Convert context into a map for use in templates |
 
-Kiểu dữ liệu đọc ra phụ thuộc vào component đã tạo giá trị. Ví dụ, `StringInput` lưu chuỗi; `ConfirmationInput` lưu Boolean. Với selector, hãy kiểm tra kiểu kết quả tương ứng trong API của component và dùng kiểu phù hợp khi đọc.
+The retrieved data type depends on the component that produced the value. For instance, `StringInput` stores a string; `ConfirmationInput` stores a Boolean. For selectors, check the corresponding result type in the component's API and use the matching type when reading.
 
-Không giả định mọi bước đều có kết quả. Khi flow có nhánh, những component không được chạy sẽ không có key tự lưu. Dùng `containsKey(...)` trước khi đọc kết quả của một nhánh tùy chọn.
+Do not assume every step has a result. When a flow branches, components that did not run will not have automatically stored keys. Use `containsKey(...)` before reading the result of an optional branch.
 
-## Truyền dữ liệu giữa các bước qua `ComponentContext`
+## Passing data between steps via `ComponentContext`
 
-Context của các component kế thừa hợp đồng `ComponentContext`, vì vậy handler có thể đọc hoặc ghi các giá trị theo key. Một bước có thể chuẩn hóa dữ liệu và đặt một giá trị dẫn xuất vào context; bước sau đọc giá trị đó để chuẩn bị default hoặc xử lý tiếp.
+Component contexts extend the `ComponentContext` contract, so handlers can read or write values by key. One step can normalize data and place a derived value in the context; a later step reads that value to prepare a default or continue processing.
 
-Ví dụ: bước đầu nhập tên dự án, bước tiếp theo nhận tên đã chuẩn hóa để đề xuất tên repository.
+Example: the first step enters the project name, and the next step receives the normalized name to suggest a repository name.
 
 ```java
 import java.util.Locale;
@@ -135,7 +135,7 @@ import org.springframework.shell.component.flow.ComponentFlow;
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withStringInput("projectName")
-            .name("Tên dự án")
+            .name("Project name")
             .postHandler(context -> {
                 String name = context.getResultValue();
                 if (name != null && !name.isBlank()) {
@@ -146,7 +146,7 @@ ComponentFlow flow = componentFlowBuilder.clone()
             })
             .and()
         .withStringInput("repositoryName")
-            .name("Tên repository")
+            .name("Repository name")
             .preHandler(context -> {
                 String projectName = context.get(
                         "normalizedProjectName", String.class);
@@ -159,27 +159,27 @@ ComponentFlow flow = componentFlowBuilder.clone()
         .build();
 ```
 
-Ở đây:
+Here:
 
-1. `postHandler(...)` chạy sau khi người dùng hoàn tất bước `projectName`.
-2. Handler chuẩn hóa tên rồi ghi thêm key `normalizedProjectName` vào context.
-3. `preHandler(...)` của `repositoryName` đọc key đó.
-4. Bước thứ hai dùng dữ liệu đã chuẩn hóa làm giá trị mặc định, người dùng vẫn có thể chỉnh sửa.
+1. `postHandler(...)` runs after the user completes the `projectName` step.
+2. The handler normalizes the name and writes an extra key `normalizedProjectName` into the context.
+3. `repositoryName`'s `preHandler(...)` reads that key.
+4. The second step uses the normalized data as the default value, which the user can still edit.
 
-`preHandler` và `postHandler` nhận context của component tương ứng. Chúng phù hợp để chuẩn bị hoặc xử lý dữ liệu ngay quanh vòng nhập của component. Với dữ liệu cần dùng sau khi toàn bộ wizard hoàn tất, có thể đọc trực tiếp từ `ComponentFlowResult.getContext()`.
+`preHandler` and `postHandler` receive the respective component's context. They are suitable for preparing or processing data right around a component's input cycle. For data needed after the entire wizard finishes, read directly from `ComponentFlowResult.getContext()`.
 
-Không nên dùng context làm kho lưu trạng thái lâu dài của ứng dụng. Context thuộc một lần chạy flow; dữ liệu cần tồn tại sau command phải được chuyển sang service hoặc repository sau khi kiểm tra hợp lệ.
+Do not use context as long-term application state storage. Context belongs to a single flow execution; data that must outlive the command should be passed to a service or repository after validation.
 
-## Điều hướng có điều kiện bằng `next(...)`
+## Conditional navigation with `next(...)`
 
-Mỗi spec hỗ trợ `next(Function<Context, String>)`. Hàm nhận context của component hiện tại và trả về ID component tiếp theo. Quy tắc:
+Each spec supports `next(Function<Context, String>)`. The function receives the current component's context and returns the next component's ID. Rules:
 
-- Trả về ID hợp lệ: flow chuyển đến component có ID đó.
-- Trả về `null`: flow kết thúc tại bước hiện tại.
-- Trả về ID không tồn tại: flow cũng kết thúc.
-- Không khai báo `next(...)`: flow chạy theo thứ tự builder.
+- Returns a valid ID: the flow jumps to the component with that ID.
+- Returns `null`: the flow ends at the current step.
+- Returns a non-existent ID: the flow also ends.
+- No `next(...)` declared: the flow runs in builder order.
 
-Ví dụ, người dùng chọn tạo dự án mới hoặc nhập một dự án có sẵn:
+Example: the user chooses to create a new project or import an existing project:
 
 ```java
 import java.util.LinkedHashMap;
@@ -188,38 +188,38 @@ import java.util.Map;
 import org.springframework.shell.component.flow.ComponentFlow;
 
 Map<String, String> actions = new LinkedHashMap<>();
-actions.put("Tạo dự án mới", "newProject");
-actions.put("Nhập dự án có sẵn", "existingProject");
+actions.put("Create a new project", "newProject");
+actions.put("Import an existing project", "existingProject");
 
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withSingleItemSelector("action")
-            .name("Bạn muốn làm gì?")
+            .name("What would you like to do?")
             .selectItems(actions)
             .next(context -> context.getResultItem().get().getItem())
             .and()
         .withStringInput("newProject")
-            .name("Tên dự án mới")
+            .name("New project name")
             .next(context -> "review")
             .and()
         .withStringInput("existingProject")
-            .name("Đường dẫn dự án có sẵn")
+            .name("Existing project path")
             .next(context -> "review")
             .and()
         .withConfirmationInput("review")
-            .name("Tiếp tục với lựa chọn này?")
+            .name("Continue with this selection?")
             .next(context -> null)
             .and()
         .build();
 ```
 
-Map truyền vào `selectItems(...)` dùng nhãn làm phần hiển thị và giá trị làm ID đích. `getResultItem().get().getItem()` lấy giá trị của mục đã chọn, tức `newProject` hoặc `existingProject`. Hai nhánh đều chuyển đến `review`; bước xác nhận kết thúc flow bằng cách trả `null`.
+The map passed to `selectItems(...)` uses the label for display and the value as the target ID. `getResultItem().get().getItem()` retrieves the value of the selected item, which is `newProject` or `existingProject`. Both branches then transition to `review`; the confirmation step ends the flow by returning `null`.
 
-Đây là mô hình điều hướng theo ID: nhãn có thể dịch hoặc thay đổi, còn ID bước vẫn giữ ổn định. Nếu muốn đổi tên component, hãy cập nhật cả giá trị được trả về từ selector và ID builder tương ứng.
+This is an ID-based navigation model: labels can be translated or changed while step IDs remain stable. If you want to rename a component, update both the value returned from the selector and the corresponding builder ID.
 
-## Đọc kết quả của flow có nhánh
+## Reading results of a branching flow
 
-Sau khi người dùng hoàn tất hoặc dừng flow, đọc context và kiểm tra key trước khi sử dụng:
+After the user completes or stops the flow, read the context and check keys before using them:
 
 ```java
 import org.springframework.shell.component.context.ComponentContext;
@@ -230,7 +230,7 @@ ComponentContext<?> context = result.getContext();
 
 Boolean approved = context.get("review", Boolean.class);
 if (!Boolean.TRUE.equals(approved)) {
-    return "Đã hủy thao tác.";
+    return "Operation cancelled.";
 }
 
 if (context.containsKey("newProject")) {
@@ -242,70 +242,70 @@ else if (context.containsKey("existingProject")) {
     projectService.importFrom(path);
 }
 else {
-    return "Không có lựa chọn dự án hợp lệ.";
+    return "No valid project selection provided.";
 }
 
-return "Đã hoàn tất wizard.";
+return "Wizard completed.";
 ```
 
-Trong ví dụ, chỉ một trong hai key `newProject` hoặc `existingProject` được tạo ra vì chỉ một nhánh được thực thi. `containsKey(...)` giúp phân biệt nhánh đã chạy mà không cần suy đoán dựa trên một giá trị mặc định.
+In this example, only one of `newProject` or `existingProject` is created because only one branch executes. `containsKey(...)` distinguishes which branch ran without guessing based on a default value.
 
-Luôn kiểm tra kết quả xác nhận trước khi gọi nghiệp vụ. Người dùng có thể dừng hoặc từ chối ở bước cuối; việc một key đã tồn tại không có nghĩa thao tác đã được phê duyệt.
+Always verify the confirmation result before invoking business logic. A user can stop or decline at the final step; the existence of a key does not mean the operation was approved.
 
-## `next(...)` và thứ tự khai báo khác nhau thế nào?
+## How do `next(...)` and declaration order differ?
 
-Thứ tự khai báo builder quyết định thứ tự chạy mặc định. `next(...)` thay đổi luồng từ component hiện tại sang một ID đích. Điều này cho phép:
+Builder declaration order determines the default execution order. `next(...)` redirects the flow from the current component to a target ID. This allows you to:
 
-- Bỏ qua một số bước không cần thiết.
-- Chọn một trong nhiều nhánh.
-- Kết thúc sớm khi người dùng không tiếp tục.
-- Đưa các nhánh khác nhau quay lại cùng một bước chung.
+- Skip unnecessary steps.
+- Choose one of multiple branches.
+- End early when the user does not continue.
+- Merge different branches back into a single shared step.
 
-Ví dụ sơ đồ:
+Example diagram:
 
 ```mermaid
 flowchart TD
-    A[Chọn hành động] -->|newProject| B[Nhập tên dự án mới]
-    A -->|existingProject| C[Nhập đường dẫn hiện có]
-    B --> D[Xác nhận]
+    A[Choose action] -->|newProject| B[Enter new project name]
+    A -->|existingProject| C[Enter existing path]
+    B --> D[Confirm]
     C --> D
-    D -->|Tiếp tục| E[Flow kết thúc và trả kết quả]
-    D -->|Hủy| E
+    D -->|Continue| E[Flow ends and returns result]
+    D -->|Cancel| E
 ```
 
-Đích của `next(...)` phải khớp chính xác với ID đã truyền cho một builder như `withStringInput("newProject")`. Trả về tên hiển thị như `"Nhập tên dự án mới"` sẽ không chuyển đến component nếu ID thực tế là `newProject`.
+The target of `next(...)` must match the exact ID passed to a builder like `withStringInput("newProject")`. Returning a display name like `"New project name"` will not transition to the component if the actual ID is `newProject`.
 
-## Các loại component và dữ liệu có thể lưu
+## Component types and storable data
 
-ID hoạt động nhất quán giữa các loại component. Kiểu kết quả cụ thể phụ thuộc component:
+IDs work consistently across component types. The specific result type depends on the component:
 
-| Builder | Component context | Ví dụ dữ liệu |
+| Builder | Component context | Data example |
 | --- | --- | --- |
-| `withStringInput("name")` | `StringInputContext` | Chuỗi tên |
-| `withPathInput("source")` | `PathInputContext` | Kết quả đường dẫn theo API component |
-| `withConfirmationInput("approved")` | `ConfirmationInputContext` | Boolean xác nhận |
-| `withSingleItemSelector("format")` | `SingleItemSelectorContext` | Mục được chọn |
-| `withMultiItemSelector("features")` | `MultiItemSelectorContext` | Danh sách mục được chọn |
+| `withStringInput("name")` | `StringInputContext` | Name string |
+| `withPathInput("source")` | `PathInputContext` | Path result per component API |
+| `withConfirmationInput("approved")` | `ConfirmationInputContext` | Confirmation Boolean |
+| `withSingleItemSelector("format")` | `SingleItemSelectorContext` | Selected item |
+| `withMultiItemSelector("features")` | `MultiItemSelectorContext` | List of selected items |
 
-Các spec tương ứng đều có `storeResult(...)`, `preHandler(...)`, `postHandler(...)` và `next(...)`. Điều đó giúp dùng cùng một mô hình định danh, lưu kết quả và điều hướng cho nhiều kiểu tương tác.
+The corresponding specs all have `storeResult(...)`, `preHandler(...)`, `postHandler(...)`, and `next(...)`. That lets you apply the same identification, result storage, and navigation model across multiple interaction types.
 
-Không ép tất cả kết quả thành `String` nếu component trả về kiểu khác. Khi đọc context, dùng kiểu đúng với component và kiểm thử giá trị được lưu thực tế trên phiên bản Spring Shell đang dùng.
+Do not coerce all results to `String` if a component returns another type. When reading the context, use the type matching the component and test the actual stored value on the Spring Shell version you are using.
 
-## Tổ chức ID và key context dễ bảo trì
+## Organizing maintainable IDs and context keys
 
-Một flow lớn có thể có nhiều nhánh và nhiều kết quả. Hãy chọn quy ước đặt ID rõ ràng:
+A large flow can have many branches and many results. Choose a clear ID naming convention:
 
-| Loại bước | Ví dụ ID |
+| Step category | Example IDs |
 | --- | --- |
-| Thông tin chính | `projectName`, `owner`, `description` |
-| Lựa chọn | `creationMode`, `environment`, `format` |
-| Nhánh | `createNew`, `importExisting` |
-| Xác nhận | `review`, `confirmDelete` |
-| Giá trị dẫn xuất | `normalizedName`, `resolvedPath` |
+| Core info | `projectName`, `owner`, `description` |
+| Selection | `creationMode`, `environment`, `format` |
+| Branch | `createNew`, `importExisting` |
+| Confirmation | `review`, `confirmDelete` |
+| Derived value | `normalizedName`, `resolvedPath` |
 
-Không dùng cùng một key cho hai loại dữ liệu khác nhau. Nếu có key dẫn xuất do handler tạo, hãy chọn tên khác với ID component để tránh ghi đè kết quả tự lưu. Với wizard có nhiều bước, có thể nhóm các hằng ID trong một lớp riêng để tránh lỗi chính tả giữa builder và phần đọc context.
+Do not use the same key for two different pieces of data. If handlers create derived keys, pick names distinct from component IDs to avoid overwriting automatically stored results. For multi-step wizards, you can group ID constants into a dedicated class to avoid typos between the builder and context reading.
 
-Ví dụ:
+Example:
 
 ```java
 final class ProjectFlowKeys {
@@ -319,60 +319,60 @@ final class ProjectFlowKeys {
 }
 ```
 
-Các hằng này có thể được dùng trong builder và trong phần đọc kết quả. Tuy nhiên, giá trị trả về từ `next(...)` vẫn phải khớp với ID component tương ứng.
+These constants can be used in the builder and when reading results. However, the value returned from `next(...)` must still match the corresponding component ID.
 
-## Những lỗi thường gặp
+## Common errors
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Error | Consequence | Resolution |
 | --- | --- | --- |
-| Dùng nhãn hiển thị làm ID đích | `next(...)` không tìm thấy component | Trả về ID truyền cho `with...Input(id)` |
-| Dùng ID trùng nhau | Key context có thể bị ghi đè và điều hướng mơ hồ | Đặt ID duy nhất trong flow |
-| Đổi ID nhưng quên sửa `next(...)` | Nhánh không chạy như dự kiến hoặc flow dừng | Cập nhật ID ở builder, selector và callback cùng lúc |
-| Tắt `storeResult` rồi vẫn đọc key cuối | Context không có kết quả tự lưu | Bật lại hoặc chủ động `put(...)` dữ liệu cần giữ |
-| Giả định mọi nhánh đều có key | Có thể nhận `null` khi đọc nhánh chưa chạy | Dùng `containsKey(...)` trước khi đọc |
-| Đọc kết quả sai kiểu | Có thể phát sinh lỗi ép kiểu | Dùng kiểu tương ứng với component |
-| Trả `null` từ `next(...)` vì nhầm là đi tiếp theo builder | Flow kết thúc ngay tại bước đó | Không đặt `next` nếu muốn dùng thứ tự mặc định |
-| Trả ID không tồn tại | Flow kết thúc thay vì chuyển bước | Kiểm tra đích điều hướng với danh sách ID đã khai báo |
-| Dùng builder chung mà không clone/reset | Cấu hình cũ có thể ảnh hưởng flow mới | Gọi `clone().reset()` cho mỗi lần tạo flow |
-| Gọi service trong handler trước khi xác nhận | Dữ liệu có thể bị ghi dù người dùng hủy wizard | Thu thập dữ liệu trước, xác nhận rồi mới gọi nghiệp vụ |
+| Using display label as target ID | `next(...)` cannot find component | Return the ID passed to `with...Input(id)` |
+| Using duplicate IDs | Context keys may be overwritten and navigation becomes ambiguous | Use unique IDs within a flow |
+| Renaming an ID but forgetting `next(...)` | Branch does not run as expected or flow stops | Update the ID in builder, selector, and callback together |
+| Disabling `storeResult` then reading final key | Context has no auto-stored result | Re-enable or explicitly `put(...)` data to retain |
+| Assuming every branch has a key | May receive `null` when reading an unexecuted branch | Use `containsKey(...)` before reading |
+| Reading result with wrong type | May cause cast errors | Use the type corresponding to the component |
+| Returning `null` from `next(...)` thinking it continues in builder order | Flow ends immediately at that step | Omit `next` if you want default order |
+| Returning a non-existent ID | Flow ends instead of advancing | Check navigation targets against declared IDs |
+| Reusing shared builder without clone/reset | Old configuration may affect new flows | Call `clone().reset()` each time a flow is created |
+| Calling service inside handler before confirmation | Data may be written even if user cancels wizard | Collect data first, confirm, then invoke business logic |
 
-## Kiểm thử flow và truyền kết quả
+## Testing flow and passing results
 
-Kiểm thử nên bao gồm đường đi mặc định, từng nhánh và việc lưu kết quả:
+Testing should cover the default path, each branch, and result storage:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Flow tuyến tính | Component chạy theo thứ tự builder |
-| ID component | ID được dùng đúng trong key context và callback điều hướng |
-| `storeResult` mặc định | Kết quả được lưu vào context theo ID |
-| `storeResult(false)` | Kết quả không được tự lưu theo ID |
-| `postHandler` | Giá trị được chuẩn hóa hoặc key dẫn xuất được ghi đúng |
-| `preHandler` | Giá trị đã có được đọc và dùng để chuẩn bị component tiếp theo |
-| `next` trả ID hợp lệ | Flow chuyển đến đúng component |
-| `next` trả `null` | Flow dừng ở bước hiện tại |
-| `next` trả ID không tồn tại | Flow kết thúc theo quy tắc của framework |
-| Nhánh selector | Mỗi lựa chọn dẫn đến đúng nhánh |
-| Nhánh không chạy | Key của nhánh đó không được giả định là tồn tại |
-| Flow result | `getContext()` chứa các kết quả đã lưu |
-| Người dùng hủy | Command không gọi thao tác nghiệp vụ cần xác nhận |
+| Linear flow | Components run in builder order |
+| Component ID | ID is used properly in context keys and navigation callbacks |
+| Default `storeResult` | Result is stored in context under the ID |
+| `storeResult(false)` | Result is not automatically stored under the ID |
+| `postHandler` | Value is normalized or derived key is written properly |
+| `preHandler` | Existing value is read and used to prepare the next component |
+| `next` returns valid ID | Flow transitions to the right component |
+| `next` returns `null` | Flow stops at the current step |
+| `next` returns non-existent ID | Flow ends according to framework rules |
+| Selector branches | Each choice leads to the right branch |
+| Unexecuted branch | Keys from that branch are not assumed to exist |
+| Flow result | `getContext()` contains the saved results |
+| User cancels | Command does not invoke business operations requiring confirmation |
 
-Với kiểm thử tích hợp, dùng terminal test support của Spring Shell để chạy flow và cung cấp phím nhập/selection. Unit test riêng cho `next(...)` có thể xác minh logic trả về ID, nhưng không thay thế kiểm thử cả luồng điều hướng và kết quả được lưu trong context.
+For integration testing, use Spring Shell's terminal test support to run the flow and supply keystrokes/selections. Standalone unit tests for `next(...)` can verify ID return logic, but do not replace testing the entire navigation flow and values saved in context.
 
-## Quy trình xây dựng một `ComponentFlow`
+## Workflow for building a `ComponentFlow`
 
-1. Liệt kê các bước cần hỏi và chọn loại component phù hợp cho từng bước.
-2. Đặt ID duy nhất, ổn định cho mỗi component.
-3. Clone và reset `ComponentFlow.Builder`, sau đó khai báo các component theo thứ tự mặc định mong muốn.
-4. Giữ `storeResult(true)` nếu command cần đọc kết quả ở cuối; chỉ tắt khi có cách lưu thay thế.
-5. Dùng `preHandler` và `postHandler` để chuẩn bị hoặc chuẩn hóa dữ liệu giữa các bước.
-6. Dùng `next(...)` để điều hướng tới ID bước tiếp theo; trả `null` khi muốn kết thúc.
-7. Chạy flow, lấy `ComponentFlowResult.getContext()` và đọc giá trị bằng key cùng kiểu dữ liệu.
-8. Kiểm tra key của nhánh tùy chọn và xác nhận trước khi gọi nghiệp vụ.
-9. Kiểm thử từng nhánh, trường hợp hủy và kết quả cuối cùng.
+1. List the steps to ask and choose the appropriate component type for each step.
+2. Assign a unique, stable ID to each component.
+3. Clone and reset `ComponentFlow.Builder`, then declare components in the desired default order.
+4. Keep `storeResult(true)` if the command needs to read results at the end; disable only when an alternative storage mechanism is used.
+5. Use `preHandler` and `postHandler` to prepare or normalize data between steps.
+6. Use `next(...)` to navigate to the next step ID; return `null` when you want to finish.
+7. Run the flow, retrieve `ComponentFlowResult.getContext()`, and read values by key and data type.
+8. Check optional branch keys and confirmation before calling business logic.
+9. Test each branch, cancellation cases, and final results.
 
-`ComponentFlow` cho phép biến nhiều component nhập liệu thành một quy trình có định danh và có thể điều hướng. Khi dùng ID nhất quán, lưu kết quả vào `ComponentContext` và kiểm tra nhánh trước khi đọc, command có thể truyền dữ liệu giữa các bước mà không cần tự quản lý hàng loạt biến tạm hoặc điều khiển vòng nhập bằng tay.
+`ComponentFlow` turns multiple input components into an identifiable, navigable workflow. By using consistent IDs, storing results in `ComponentContext`, and checking branches before reading, commands can pass data between steps without manually managing numerous temporary variables or hand-coding input loops.
 
-## Tài liệu tham khảo
+## References
 
 - [Flow – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/components/flow/index.html)
 - [ComponentFlow API – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/ComponentFlow.html)

@@ -1,43 +1,43 @@
-# Vai trò của Micrometer Tracing
+# The Role of Micrometer Tracing
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, Spring Modulith được sử dụng để mô tả ranh giới application module và quan sát cách các module tương tác trong ứng dụng Spring Boot. Bài này giới thiệu vai trò của **Micrometer Tracing** trong bức tranh đó: từ một lần thực thi trong ứng dụng đến trace có thể theo dõi xuyên qua nhiều thành phần hoặc dịch vụ.
+In the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module, Spring Modulith is used to describe application module boundaries and observe how modules interact within a Spring Boot application. This lesson introduces the role of **Micrometer Tracing** in that picture: from a single execution inside the application to a trace that can be followed across multiple components or services.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích Micrometer Tracing là gì và vì sao nó đóng vai trò **lớp API trung gian** giữa ứng dụng với tracer implementation như OpenTelemetry hoặc Brave.
-2. Phân biệt **trace, span, trace ID, span ID, parent span, attributes, events và baggage**.
-3. Mô tả cách Micrometer Observation kết hợp Micrometer Tracing để tạo spans từ những hoạt động đã được instrument.
-4. Hiểu vai trò của **Tracer, Propagator, sampler, exporter và tracing backend** trong vòng đời distributed trace.
-5. Cấu hình tracing trong Spring Boot theo dependency và property phù hợp với phiên bản đang sử dụng.
-6. Giải thích cách Spring Modulith tạo module spans ở ranh giới application module và cách các spans này xuất hiện trong trace.
-7. Duy trì trace context qua HTTP, executor, asynchronous listener và reactive pipeline.
-8. Liên kết log với trace bằng MDC/correlation ID, đồng thời sử dụng baggage có kiểm soát.
-9. Đọc trace để điều tra độ trễ và lỗi mà không nhầm tín hiệu quan sát với bằng chứng về tính đúng đắn nghiệp vụ.
+1. Explain what Micrometer Tracing is and why it serves as an **intermediate API layer** between the application and a tracer implementation such as OpenTelemetry or Brave.
+2. Distinguish between **trace, span, trace ID, span ID, parent span, attributes, events, and baggage**.
+3. Describe how Micrometer Observation integrates with Micrometer Tracing to create spans from instrumented operations.
+4. Understand the roles of **Tracer, Propagator, sampler, exporter, and tracing backend** in the distributed trace lifecycle.
+5. Configure tracing in Spring Boot with dependencies and properties appropriate for the version in use.
+6. Explain how Spring Modulith creates module spans at application module boundaries and how these spans appear in a trace.
+7. Maintain trace context across HTTP, executors, asynchronous listeners, and reactive pipelines.
+8. Correlate logs with traces using MDC/correlation IDs, while using baggage in a controlled manner.
+9. Read traces to investigate latency and errors without mistaking observability signals for proof of business correctness.
 
-**Phạm vi:** Nội dung tập trung vào Micrometer Tracing trong hệ sinh thái Spring Boot và Spring Modulith. Tên dependency, starter và property cấu hình có thể thay đổi giữa các major version của Spring Boot/Micrometer; hãy đối chiếu tài liệu đúng release của dự án trước khi áp dụng nguyên mẫu.
+**Scope:** The content focuses on Micrometer Tracing within the Spring Boot and Spring Modulith ecosystem. Dependency names, starters, and configuration properties may change across major versions of Spring Boot/Micrometer; always check the documentation for your project's exact release before applying examples verbatim.
 
 ---
 
-## 1. Bài toán: biết một yêu cầu đã đi qua những đâu
+## 1. The Problem: Knowing Where a Request Went
 
-Giả sử một ứng dụng thương mại điện tử được tổ chức thành các application module:
+Suppose an e-commerce application is organized into the following application modules:
 
-- **orders:** tiếp nhận đơn và điều phối vòng đời đơn hàng;
-- **inventory:** giữ và cập nhật tồn kho;
-- **payments:** làm việc với cổng thanh toán;
-- **shipping:** chuẩn bị giao hàng.
+- **orders:** receives orders and coordinates the order lifecycle;
+- **inventory:** reserves and updates stock;
+- **payments:** interacts with the payment gateway;
+- **shipping:** prepares deliveries.
 
-Một request tạo đơn có thể gọi API của inventory, ghi trạng thái đơn, phát event và kích hoạt listener của payments. Nếu chỉ xem log riêng lẻ, kỹ sư vận hành phải ghép các dòng log từ nhiều class và thread để trả lời:
+An order creation request might call an inventory API, persist the order state, publish an event, and trigger a listener in payments. If you only look at isolated logs, operations engineers have to piece together log lines from multiple classes and threads to answer:
 
-- Bước nào mất nhiều thời gian nhất?
-- Lời gọi nào gây lỗi đầu tiên?
-- Module nào đã nhận event?
-- Request có gọi ra dịch vụ ngoài không?
-- Vì sao một listener bắt đầu xử lý muộn sau khi request ban đầu đã trả response?
+- Which step took the most time?
+- Which call caused the first error?
+- Which module received the event?
+- Did the request call out to an external service?
+- Why did a listener start processing late after the initial request had already returned a response?
 
-**Distributed tracing** giải quyết bài toán tương quan này bằng cách biểu diễn các hoạt động liên quan thành một **trace** gồm nhiều **span**. Mỗi span mô tả một đơn vị công việc có thời điểm bắt đầu, kết thúc và metadata riêng. Quan hệ cha–con giữa các span cho thấy một thao tác đã gọi hoặc tạo ra thao tác khác như thế nào.
+**Distributed tracing** solves this correlation problem by representing related operations as a **trace** composed of multiple **spans**. Each span describes a unit of work with its own start time, end time, and metadata. Parent–child relationships between spans show how one operation invoked or triggered another.
 
 ~~~mermaid
 flowchart LR
@@ -46,7 +46,7 @@ flowchart LR
     B --> D["Application event"]
     D --> E["payments listener"]
     E --> F["Payment provider"]
-    A -.-> T["Một trace"]
+    A -.-> T["One trace"]
     B -.-> T
     C -.-> T
     D -.-> T
@@ -54,75 +54,75 @@ flowchart LR
     F -.-> T
 ~~~
 
-Sơ đồ trên là một **luồng minh họa**. Việc các bước thực sự xuất hiện trong cùng trace phụ thuộc instrumentation, propagation và sampling của hệ thống. Một mũi tên nghiệp vụ không tự động tương ứng với một span; phải có thư viện hoặc code tạo observation/span tại điểm đó.
+The diagram above is an **illustrative flow**. Whether steps actually appear in the same trace depends on the system's instrumentation, propagation, and sampling. A business arrow does not automatically correspond to a span; there must be a library or code creating an observation/span at that point.
 
-## 2. Micrometer Tracing là gì?
+## 2. What Is Micrometer Tracing?
 
-**Micrometer Tracing** là một facade/API tracing của hệ sinh thái Micrometer. Nó cung cấp một bộ kiểu và thao tác thống nhất để ứng dụng tạo, quản lý và truyền thông tin trace mà không phải viết toàn bộ logic phụ thuộc trực tiếp vào một thư viện tracing cụ thể.
+**Micrometer Tracing** is a tracing facade/API in the Micrometer ecosystem. It provides a unified set of types and operations so applications can create, manage, and propagate trace information without coupling all their logic directly to a specific tracing library.
 
-Các tracer implementation phổ biến trong hệ sinh thái này gồm:
+Common tracer implementations in this ecosystem include:
 
-- **OpenTelemetry:** hệ sinh thái tracing/telemetry rộng, thường xuất dữ liệu qua OTLP tới collector hoặc backend hỗ trợ OTLP.
-- **OpenZipkin Brave:** tracer implementation thuộc hệ sinh thái Zipkin, thường dùng với Zipkin reporter/backend.
+- **OpenTelemetry:** a broad tracing/telemetry ecosystem, typically exporting data via OTLP to a collector or OTLP-compatible backend.
+- **OpenZipkin Brave:** a tracer implementation from the Zipkin ecosystem, typically used with a Zipkin reporter/backend.
 
-Ứng dụng có thể sử dụng API Micrometer Tracing như `Tracer`, `Span` và `Propagator`. Một **bridge** kết nối API đó với implementation cụ thể, còn exporter/reporter đưa spans đã hoàn tất tới hệ thống nhận dữ liệu.
+An application can use Micrometer Tracing APIs such as `Tracer`, `Span`, and `Propagator`. A **bridge** connects that API to a specific implementation, while an exporter/reporter sends completed spans to the receiving system.
 
-### 2.1. Micrometer Tracing không phải backend
+### 2.1. Micrometer Tracing Is Not a Backend
 
-Phân biệt các thành phần:
+Distinguish between the components:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Examples |
 | --- | --- | --- |
-| **Micrometer Tracing API** | API trung gian để tạo và quản lý trace/span. | `Tracer`, `Span`, `Propagator`. |
-| **Tracer implementation** | Thực thi việc tạo span, quản lý context và lấy mẫu. | OpenTelemetry SDK, Brave. |
-| **Bridge** | Nối API Micrometer với tracer implementation. | `micrometer-tracing-bridge-otel`, `micrometer-tracing-bridge-brave` trong các cấu hình tương ứng. |
-| **Exporter/reporter** | Gửi spans đã hoàn tất ra ngoài. | OTLP exporter, Zipkin reporter. |
-| **Collector/backend** | Nhận, lưu, truy vấn và hiển thị traces. | OpenTelemetry Collector, Zipkin, Jaeger hoặc nền tảng quan sát tương thích. |
-| **UI truy vấn** | Cho phép tìm trace, xem timeline, lọc span. | Zipkin UI, Jaeger UI, Grafana Tempo qua Grafana. |
+| **Micrometer Tracing API** | Intermediate API for creating and managing traces/spans. | `Tracer`, `Span`, `Propagator`. |
+| **Tracer implementation** | Executes span creation, context management, and sampling. | OpenTelemetry SDK, Brave. |
+| **Bridge** | Connects the Micrometer API to a tracer implementation. | `micrometer-tracing-bridge-otel`, `micrometer-tracing-bridge-brave` in their respective configurations. |
+| **Exporter/reporter** | Sends completed spans out of the application. | OTLP exporter, Zipkin reporter. |
+| **Collector/backend** | Receives, stores, queries, and serves traces. | OpenTelemetry Collector, Zipkin, Jaeger, or compatible observability platforms. |
+| **Query UI** | Enables searching traces, viewing timelines, and filtering spans. | Zipkin UI, Jaeger UI, Grafana Tempo via Grafana. |
 
-Chỉ thêm API hoặc bridge **không đồng nghĩa** đã có backend nhận và hiển thị trace. Nếu exporter chưa được cấu hình, dữ liệu có thể chỉ tồn tại trong tiến trình hoặc không được gửi tới nơi nào.
+Simply adding an API or bridge **does not mean** you already have a backend receiving and displaying traces. If an exporter is not configured, data may only exist in-process or not be sent anywhere.
 
-### 2.2. Vì sao dùng facade?
+### 2.2. Why Use a Facade?
 
-Một thư viện nghiệp vụ hoặc module không nên buộc toàn bộ mã nguồn phụ thuộc vào một vendor tracing cụ thể nếu không cần tính năng riêng của vendor đó. Micrometer Tracing tạo một lớp API tương đối nhất quán để:
+A business library or module should not force the entire codebase to depend on a specific tracing vendor unless vendor-specific features are needed. Micrometer Tracing provides a relatively consistent API layer to:
 
-- viết instrumentation ít phụ thuộc backend;
-- thay đổi tracer implementation theo lựa chọn hạ tầng;
-- tích hợp với Micrometer Observation và Spring Boot;
-- dùng chung khái niệm span, context, propagation và baggage;
-- kết hợp dữ liệu tracing với metrics/logs theo cách nhất quán.
+- write instrumentation with minimal backend coupling;
+- swap tracer implementations based on infrastructure choices;
+- integrate with Micrometer Observation and Spring Boot;
+- share common concepts of spans, context, propagation, and baggage;
+- combine tracing data with metrics/logs in a consistent way.
 
-Facade không làm mọi backend giống nhau hoàn toàn. Một số tính năng nâng cao, cấu hình sampling, baggage hoặc exporter vẫn phụ thuộc implementation và phiên bản.
+A facade does not make every backend identical. Certain advanced features, sampling configurations, baggage handling, or exporters still depend on the implementation and version.
 
-## 3. Trace và span: hai khái niệm nền tảng
+## 3. Trace and Span: Two Foundational Concepts
 
-### 3.1. Trace là gì?
+### 3.1. What Is a Trace?
 
-**Trace** là tập hợp những span có liên hệ với cùng một hoạt động được theo dõi, thường đại diện cho một request hoặc workflow xuyên qua nhiều thành phần/dịch vụ.
+A **trace** is a collection of spans associated with the same tracked operation, typically representing a request or workflow spanning multiple components/services.
 
-Một trace có:
+A trace has:
 
-- **trace ID:** định danh của trace, được dùng để tương quan các span trong trace;
-- một hoặc nhiều span;
-- quan hệ cha–con hoặc quan hệ liên kết giữa các span;
-- thời điểm và metadata của từng span.
+- **trace ID:** the identifier of the trace, used to correlate spans belonging to the trace;
+- one or more spans;
+- parent–child or link relationships between spans;
+- timestamps and metadata for each span.
 
-Một trace không nhất thiết tương ứng với toàn bộ vòng đời nghiệp vụ. Ví dụ, một đơn hàng tồn tại nhiều ngày, trong khi mỗi HTTP request hoặc lần xử lý event có thể tạo một trace riêng. Muốn liên kết các trace thuộc cùng một đơn hàng, dùng business ID trong log/trace có chính sách phù hợp, không dùng trace ID thay cho order ID.
+A trace does not necessarily correspond to the entire business lifecycle. For example, an order may exist for several days, whereas each HTTP request or event execution may create a separate trace. To link traces belonging to the same order, include a business ID in logs/traces under an appropriate policy—do not use the trace ID as an order ID.
 
-### 3.2. Span là gì?
+### 3.2. What Is a Span?
 
-**Span** biểu diễn một đơn vị công việc có phạm vi thời gian xác định. Span thường có:
+A **span** represents a unit of work with a defined time range. A span typically has:
 
-- **span ID:** định danh riêng của span;
-- **trace ID:** trace mà span thuộc về;
-- **parent span ID** hoặc quan hệ parent phù hợp;
-- tên mô tả thao tác;
-- thời điểm bắt đầu và kết thúc, từ đó tính duration;
+- **span ID:** the unique identifier of the span;
+- **trace ID:** the trace to which the span belongs;
+- **parent span ID** or an appropriate parent relationship;
+- a name describing the operation;
+- start and end timestamps, from which duration is calculated;
 - attributes/tags;
-- events hoặc annotations;
-- trạng thái kết quả và thông tin lỗi khi được ghi nhận.
+- events or annotations;
+- result status and error details when recorded.
 
-Ví dụ một trace xử lý đơn hàng:
+Example of an order processing trace:
 
 ~~~text
 Trace: 4bf92f3577b34da6a3ce929d0e0e4736
@@ -134,30 +134,30 @@ Span A  HTTP POST /orders             0 ms ────────────�
       Span E  POST payment-provider    85 ms ─── 119 ms
 ~~~
 
-Các thời điểm và tên span chỉ mang tính minh họa. Trong trace thật, span có thể chồng lấn nếu các bước chạy song song hoặc bất đồng bộ.
+The timestamps and span names are illustrative only. In a real trace, spans can overlap if steps run in parallel or asynchronously.
 
-### 3.3. Trace ID và span ID khác nhau thế nào?
+### 3.3. How Do Trace ID and Span ID Differ?
 
-| Định danh | Phạm vi | Vai trò |
+| Identifier | Scope | Role |
 | --- | --- | --- |
-| **trace ID** | Một trace | Tìm tất cả span thuộc cùng trace. |
-| **span ID** | Một span | Nhận diện một hoạt động cụ thể trong trace. |
-| **parent span ID** | Quan hệ giữa span | Cho biết span được tạo trong ngữ cảnh của span nào. |
-| **orderId** | Thực thể nghiệp vụ | Liên kết dữ liệu của cùng đơn hàng qua nhiều trace và thời gian. |
-| **eventId** | Một event nghiệp vụ | Nhận diện event khi cần deduplicate hoặc đối soát. |
+| **trace ID** | One trace | Find all spans belonging to the same trace. |
+| **span ID** | One span | Identify a specific operation within a trace. |
+| **parent span ID** | Relationship between spans | Show which span context created the span. |
+| **orderId** | Business entity | Correlate data for the same order across multiple traces and over time. |
+| **eventId** | One business event | Identify an event when deduplication or reconciliation is needed. |
 
-Một trace thường có nhiều span ID nhưng dùng chung trace ID. Một order ID có thể xuất hiện trong nhiều trace khác nhau vì khách hàng có thể xem đơn, thanh toán, hủy hoặc hoàn tiền qua nhiều request độc lập.
+A trace typically has many span IDs sharing one trace ID. An order ID can appear across many different traces because a customer may view an order, pay, cancel, or request a refund across multiple independent requests.
 
-**Không sử dụng trace ID làm khóa nghiệp vụ hoặc idempotency key.** Trace ID phục vụ quan sát; khóa nghiệp vụ cần được quản lý bởi domain và persistence.
+**Do not use a trace ID as a business key or idempotency key.** A trace ID is for observability; business keys must be managed by the domain and persistence layers.
 
-## 4. Quan hệ cha–con và cấu trúc phân tán
+## 4. Parent–Child Relationships and Distributed Structure
 
-Khi một span đang là current span trong context, một span mới được tạo theo ngữ cảnh đó thường trở thành child span. Ví dụ:
+When a span is the current span in context, a new span created within that context typically becomes a child span. For example:
 
-- HTTP server span là span cha của logic xử lý request;
-- module entry span là span con khi code đi vào API module;
-- HTTP client span là span con khi ứng dụng gọi một dịch vụ khác;
-- receiver span tại dịch vụ nhận tiếp tục trace nếu context từ request được trích xuất đúng.
+- an HTTP server span is the parent span of the request-handling logic;
+- a module entry span is a child span when code enters a module API;
+- an HTTP client span is a child span when the application calls another service;
+- a receiver span at the receiving service continues the trace if the context from the request is properly extracted.
 
 ~~~mermaid
 flowchart TD
@@ -168,24 +168,24 @@ flowchart TD
     B --> F["event processing span"]
 ~~~
 
-Trong thực tế, một event bất đồng bộ có thể được biểu diễn bằng parent span hoặc span link tùy cơ chế messaging/tracing và cách instrumentation. Không nên mặc định mọi hoạt động bất đồng bộ đều phải là child trực tiếp của HTTP span đã phát event.
+In practice, an asynchronous event may be represented via a parent span or a span link depending on the messaging/tracing mechanism and instrumentation. You should not assume every asynchronous operation must be a direct child of the HTTP span that published the event.
 
-### 4.1. Trace context không chỉ là trace ID
+### 4.1. Trace Context Is More Than Just a Trace ID
 
-Để nối spans xuyên qua ranh giới process, hệ thống cần truyền **trace context**. Context thường chứa trace ID, span ID và cờ liên quan sampling/trace state. Một propagator mã hóa context thành header hoặc carrier phù hợp, rồi phía nhận trích xuất nó để tiếp tục trace.
+To connect spans across process boundaries, the system must propagate the **trace context**. The context typically contains the trace ID, span ID, and flags related to sampling/trace state. A propagator encodes the context into appropriate headers or a carrier, and the receiving side extracts it to continue the trace.
 
-Ví dụ với chuẩn W3C Trace Context, HTTP request có thể mang header `traceparent` và tùy trường hợp `tracestate`. Các hệ thống khác có thể sử dụng định dạng B3. Định dạng cụ thể phụ thuộc tracer implementation và cấu hình propagation.
+For example, with the W3C Trace Context standard, an HTTP request can carry the `traceparent` header and, depending on the case, `tracestate`. Other systems may use the B3 format. The exact format depends on the tracer implementation and propagation configuration.
 
-## 5. Vai trò của Micrometer Observation trong việc tạo span
+## 5. Role of Micrometer Observation in Span Creation
 
-Micrometer có hai API liên quan nhưng không đồng nhất:
+Micrometer has two related but distinct APIs:
 
-- **Micrometer Observation:** mô hình hóa một hoạt động cần quan sát và quản lý context, convention, predicate, filter, handler.
-- **Micrometer Tracing:** cung cấp API tracing chuyên biệt để quản lý span, tracer, propagation và baggage.
+- **Micrometer Observation:** models an operation to be observed and manages context, conventions, predicates, filters, and handlers.
+- **Micrometer Tracing:** provides a dedicated tracing API to manage spans, tracers, propagation, and baggage.
 
-Observation là điểm tích hợp chung để cùng một instrumentation có thể tạo metrics và tracing. Khi có tracing handler phù hợp, một observation có thể được chuyển thành span.
+Observation is the common integration point so that a single instrumentation can produce both metrics and tracing. When an appropriate tracing handler is present, an observation can be turned into a span.
 
-Trong Spring Boot, các observation handlers được cấu hình tự động theo dependency. Hạ tầng tracing tích hợp với Observation Registry để tạo spans từ những observations được hoàn tất. Nhờ vậy, code có thể instrument một lần ở tầng Observation thay vì tự viết logic riêng cho từng backend.
+In Spring Boot, observation handlers are auto-configured based on dependencies. The tracing infrastructure integrates with the Observation Registry to create spans from completed observations. As a result, code can be instrumented once at the Observation layer instead of writing separate logic for each backend.
 
 ~~~mermaid
 flowchart TD
@@ -196,21 +196,21 @@ flowchart TD
     D --> F["Tracing handler"]
     E --> G["MeterRegistry"]
     F --> H["Micrometer Tracing"]
-    H --> I["Brave hoặc OpenTelemetry"]
+    H --> I["Brave or OpenTelemetry"]
     I --> J["Exporter / Reporter"]
     J --> K["Collector / Trace backend"]
 ~~~
 
-Sơ đồ khái quát vai trò của từng lớp. Cấu hình thực tế có thể có composite handlers, nhiều registry hoặc nhiều đường xuất dữ liệu.
+This diagram outlines the role of each layer. Actual configurations may include composite handlers, multiple registries, or multiple export pipelines.
 
-### 5.1. Low-cardinality và high-cardinality values
+### 5.1. Low-Cardinality and High-Cardinality Values
 
-Observation cho phép thêm key-values với hai mức:
+Observation allows adding key-values at two levels:
 
-- **Low-cardinality:** giá trị có tập hữu hạn, được kiểm soát; thường có thể trở thành metric tags và span attributes.
-- **High-cardinality:** giá trị có thể thay đổi theo từng request/thực thể; thường chỉ được dùng làm span attributes theo handler tiêu chuẩn.
+- **Low-cardinality:** values from a finite, controlled set; these can usually become both metric tags and span attributes.
+- **High-cardinality:** values that can vary per request/entity; under standard handlers these are typically used only as span attributes.
 
-Ví dụ:
+Example:
 
 ~~~java
 Observation.createNotStarted("shop.checkout", registry)
@@ -219,24 +219,24 @@ Observation.createNotStarted("shop.checkout", registry)
     .observe(this::processCheckout);
 ~~~
 
-Trong ví dụ, `shop.channel` có tập giá trị hữu hạn; `order.id` thường có giá trị riêng cho từng đơn. Đừng biến order ID, customer ID, email hoặc token thành metric tags. High-cardinality không có nghĩa là tự động an toàn về bảo mật; trace backend vẫn lưu dữ liệu và cần quyền truy cập/retention phù hợp.
+In this example, `shop.channel` has a finite set of values; `order.id` typically has a distinct value per order. Do not turn order IDs, customer IDs, emails, or tokens into metric tags. High-cardinality does not mean automatically safe for security; the trace backend still stores the data and requires appropriate access controls and retention policies.
 
-## 6. Tracer, Span và Propagator làm gì?
+## 6. What Do Tracer, Span, and Propagator Do?
 
-Micrometer Tracing cung cấp một số API quan trọng:
+Micrometer Tracing provides several key APIs:
 
-| API | Trách nhiệm |
+| API | Responsibility |
 | --- | --- |
-| **Tracer** | Tạo span, truy cập current span, đặt span vào scope, truy cập baggage. |
-| **Span** | Đại diện hoạt động tracing; đặt tên, tag, event, lỗi và kết thúc. |
-| **Propagator** | Inject trace context vào carrier gửi đi và extract context từ carrier nhận vào. |
-| **Baggage** | Mang một số giá trị ngữ cảnh được cấu hình đi cùng trace. |
-| **CurrentTraceContext** | Quản lý trace context đang hoạt động trong execution context của implementation. |
-| **SpanInScope** | Đưa span thành current trong một phạm vi và khôi phục context trước đó khi đóng scope. |
+| **Tracer** | Create spans, access the current span, place a span in scope, and access baggage. |
+| **Span** | Represent a tracing operation; set name, tags, events, errors, and end it. |
+| **Propagator** | Inject trace context into an outbound carrier and extract context from an inbound carrier. |
+| **Baggage** | Carry configured contextual values along with the trace. |
+| **CurrentTraceContext** | Manage the active trace context within the implementation's execution context. |
+| **SpanInScope** | Make a span current within a scope and restore the previous context when the scope is closed. |
 
-### 6.1. Tạo span thủ công
+### 6.1. Creating a Span Manually
 
-Spring Boot và các thư viện thường tự tạo spans cho HTTP, messaging hoặc các observation đã instrument. Chỉ tạo span thủ công khi một đoạn code quan trọng chưa có instrumentation phù hợp hoặc cần một ranh giới đo riêng.
+Spring Boot and libraries usually create spans automatically for HTTP, messaging, or instrumented observations. Create spans manually only when an important piece of code lacks suitable instrumentation or requires a custom measurement boundary.
 
 ~~~java
 package com.example.shop.tax;
@@ -276,60 +276,60 @@ public class TaxCalculator {
 }
 ~~~
 
-Đây là ví dụ minh họa API Micrometer Tracing. `tax.currency` là tag có giá trị giới hạn; không nên gắn toàn bộ input hoặc thông tin cá nhân vào span. Trong code thực, cách tính thuế phải theo chính sách nghiệp vụ và kiểu dữ liệu tiền chính xác của dự án.
+This is an illustrative example of the Micrometer Tracing API. `tax.currency` is a tag with bounded values; you should not attach entire inputs or personal data to a span. In production code, tax calculation must follow your project's business policies and exact monetary data types.
 
-Các thao tác đáng chú ý:
+Notable operations:
 
-- `tracer.nextSpan()` tạo một span theo ngữ cảnh hiện tại nếu có.
-- `name(...)` đặt tên mô tả hoạt động.
-- `start()` bắt đầu span.
-- `tracer.withSpan(span)` đưa span vào scope hiện tại; scope cần được đóng.
-- `span.tag(...)` thêm attribute để điều tra.
-- `span.event(...)` ghi một mốc sự kiện trong span.
-- `span.error(exception)` ghi nhận lỗi theo API.
-- `span.end()` kết thúc span để implementation có thể xử lý và xuất dữ liệu.
+- `tracer.nextSpan()` creates a span under the current context if one exists.
+- `name(...)` assigns a descriptive name to the operation.
+- `start()` starts the span.
+- `tracer.withSpan(span)` puts the span into the current scope; the scope must be closed.
+- `span.tag(...)` adds an attribute for investigation.
+- `span.event(...)` records a timestamped milestone event within the span.
+- `span.error(exception)` records an error via the API.
+- `span.end()` finishes the span so the implementation can process and export it.
 
-Không quên kết thúc span trong `finally`. Nếu không, span có thể không được hoàn tất và báo cáo đúng.
+Never forget to end the span in `finally`. Otherwise, the span may not be completed and reported properly.
 
-### 6.2. Không tạo span cho mọi method
+### 6.2. Do Not Create a Span for Every Method
 
-Tạo span thủ công ở mọi method thường làm trace quá chi tiết, tăng chi phí và gây khó đọc. Hãy tạo span ở ranh giới có ý nghĩa:
+Creating manual spans for every method usually makes traces overly granular, increases overhead, and hurts readability. Create spans at meaningful boundaries:
 
-- một lời gọi ra hệ thống ngoài;
-- một bước xử lý nghiệp vụ lớn;
-- một đoạn tính toán tốn thời gian;
-- một bước async cần điều tra riêng;
-- một ranh giới module chưa được framework instrument.
+- an outbound call to an external system;
+- a major business processing step;
+- an expensive computation;
+- an async step that needs separate investigation;
+- a module boundary not yet instrumented by the framework.
 
-Nếu Spring Modulith đã tạo module entry span cho một API, thêm span thủ công ngay trong method đó có thể làm trùng lặp. Chỉ thêm khi span mới cung cấp một thông tin khác biệt.
+If Spring Modulith already creates a module entry span for an API, adding a manual span directly inside that same method may cause duplication. Only add one when the new span provides distinct information.
 
-## 7. Micrometer Tracing và Spring Boot
+## 7. Micrometer Tracing and Spring Boot
 
-Spring Boot tích hợp Micrometer Observation và Micrometer Tracing thông qua Actuator và auto-configuration. Khi các dependency tracing phù hợp có mặt, Boot cấu hình tracer implementation, handlers và exporter theo tổ hợp được chọn.
+Spring Boot integrates Micrometer Observation and Micrometer Tracing through Actuator and auto-configuration. When the appropriate tracing dependencies are present, Boot configures the tracer implementation, handlers, and exporter according to the chosen combination.
 
-### 7.1. Những tracer implementation được hỗ trợ
+### 7.1. Supported Tracer Implementations
 
-Tài liệu Spring Boot hiện hành mô tả các cấu hình phổ biến:
+Current Spring Boot documentation describes the common setups:
 
-- **OpenTelemetry với OTLP:** gửi spans theo OpenTelemetry Protocol tới collector/backend hỗ trợ OTLP.
-- **OpenZipkin Brave với Zipkin:** dùng Brave và Zipkin reporter để xuất traces tới Zipkin.
+- **OpenTelemetry with OTLP:** sends spans using the OpenTelemetry Protocol to an OTLP-compatible collector/backend.
+- **OpenZipkin Brave with Zipkin:** uses Brave and a Zipkin reporter to export traces to Zipkin.
 
-Tùy phiên bản Spring Boot, tên starter và dependency có thể khác. Ví dụ, một số dòng Boot mới cung cấp starter tích hợp cao hơn, trong khi các dòng trước khai báo trực tiếp bridge và exporter. Hãy sử dụng **Spring Boot dependency management/BOM tương thích** thay vì tự ghép version ngẫu nhiên.
+Depending on the Spring Boot version, starter and dependency names may differ. For instance, some newer Boot lines provide a higher-level integrated starter, whereas earlier lines declare the bridge and exporter directly. Always use the **compatible Spring Boot dependency management/BOM** rather than mixing arbitrary versions manually.
 
-### 7.2. Minh họa dependency theo hướng OpenTelemetry
+### 7.2. Illustrative OpenTelemetry Dependencies
 
-Với các dòng Spring Boot mới có starter OpenTelemetry, cấu hình có thể gọn như sau:
+For newer Spring Boot versions that provide an OpenTelemetry starter, the setup can be as concise as:
 
 ~~~groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
 
-    // Starter này được hỗ trợ trong các dòng Spring Boot có cung cấp nó.
+    // This starter is supported in Spring Boot lines that provide it.
     implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'
 }
 ~~~
 
-Với một số dòng Spring Boot trước đó, cách khai báo thường là bridge và exporter:
+For some earlier Spring Boot lines, dependencies are commonly declared via the bridge and exporter:
 
 ~~~groovy
 dependencies {
@@ -339,11 +339,11 @@ dependencies {
 }
 ~~~
 
-Hai đoạn là **hai phương án theo dòng phiên bản**, không khai báo đồng thời một cách máy móc. Spring Boot quản lý version các thành phần tương thích khi sử dụng đúng BOM/plugin của dự án. Kiểm tra reference guide đúng phiên bản trước khi chọn.
+These two snippets are **two version-dependent alternatives**—do not blindly declare both at the same time. Spring Boot manages compatible component versions when using the project's BOM/plugin properly. Check the reference guide for your exact version before choosing.
 
-### 7.3. Minh họa cấu hình sampling và OTLP
+### 7.3. Illustrative Sampling and OTLP Configuration
 
-Ví dụ cấu hình sampling cho môi trường phát triển:
+Example sampling configuration for a development environment:
 
 ~~~yaml
 management:
@@ -357,58 +357,58 @@ management:
           endpoint: "http://localhost:4318/v1/traces"
 ~~~
 
-Cấu hình exporter OTLP cụ thể phụ thuộc Spring Boot release, giao thức HTTP/gRPC và endpoint collector. Trong môi trường phát triển, sampling 1.0 giúp quan sát mọi trace trong phạm vi request được instrument; **không mặc định dùng 100% sampling ở production** nếu chưa đánh giá tải và chi phí.
+The exact OTLP exporter configuration depends on the Spring Boot release, HTTP/gRPC protocol, and collector endpoint. In a development environment, 1.0 sampling lets you observe every trace for instrumented requests; **do not default to 100% sampling in production** without evaluating load and cost.
 
-Tài liệu Spring Boot hiện hành ghi nhận sampling mặc định 10% để tránh làm quá tải trace backend. Giá trị này có thể được thay đổi bằng `management.tracing.sampling.probability`. Một số sampler OpenTelemetry còn hỗ trợ parent-based behavior; việc chọn sampler cần dựa trên topology và yêu cầu thu thập.
+Current Spring Boot documentation notes a default sampling rate of 10% to avoid overloading the trace backend. This value can be adjusted via `management.tracing.sampling.probability`. Some OpenTelemetry samplers also support parent-based behavior; choosing a sampler should be based on topology and collection requirements.
 
-### 7.4. Cần có backend đang chạy
+### 7.4. A Running Backend Is Required
 
-Để nhìn thấy trace, hệ thống cần một backend hoặc collector đang nhận dữ liệu. Quy trình tổng quát:
+To view traces, the system needs a backend or collector actively receiving data. The general pipeline is:
 
-1. Ứng dụng tạo observation/span.
-2. Tracing handler kết nối Observation với Micrometer Tracing.
-3. Tracer implementation hoàn tất span.
-4. Exporter/reporter gửi span đến collector/backend.
-5. Backend lưu và index trace.
-6. Người vận hành truy vấn bằng trace ID, service, operation, thời gian hoặc attributes.
+1. The application creates an observation/span.
+2. The tracing handler connects Observation to Micrometer Tracing.
+3. The tracer implementation completes the span.
+4. The exporter/reporter sends the span to the collector/backend.
+5. The backend stores and indexes the trace.
+6. Operators query by trace ID, service, operation, time, or attributes.
 
-Nếu backend không chạy hoặc endpoint sai, code có thể vẫn khởi động nhưng không thấy dữ liệu ở UI. Kiểm tra log exporter, kết nối mạng, xác thực, sampling và cấu hình endpoint trước khi kết luận instrumentation không hoạt động.
+If the backend is not running or the endpoint is wrong, the application may still start up without showing any data in the UI. Check exporter logs, network connectivity, authentication, sampling, and endpoint configuration before concluding that instrumentation is broken.
 
-## 8. Vai trò của Micrometer Tracing trong Spring Modulith
+## 8. Role of Micrometer Tracing in Spring Modulith
 
-Spring Modulith tập trung vào **application module boundaries**. Khi bật observability support, các Spring components thuộc API của application module có thể được instrument bằng aspect để ghi nhận module entry/exit và tạo Micrometer spans.
+Spring Modulith focuses on **application module boundaries**. When observability support is enabled, Spring components belonging to an application module's API can be instrumented via an aspect to record module entry/exit and create Micrometer spans.
 
-Ví dụ ứng dụng có:
+For example, suppose an application has:
 
-- `orders` công khai `OrderManagement`;
-- `inventory` công khai `InventoryOperations`;
-- `payments` công khai `PaymentOperations`.
+- `orders` exposing `OrderManagement`;
+- `inventory` exposing `InventoryOperations`;
+- `payments` exposing `PaymentOperations`.
 
-Khi `orders` gọi `InventoryOperations.reserve(...)`, Spring Modulith có thể tạo module entry span cho lời gọi vào `inventory`. Khi module khác gọi API `payments`, trace có thể thể hiện thêm module span tương ứng.
+When `orders` calls `InventoryOperations.reserve(...)`, Spring Modulith can create a module entry span for the call into `inventory`. When another module calls the `payments` API, the trace can show an additional corresponding module span.
 
-Các tag module entry span được Spring Modulith tài liệu hóa gồm:
+The module entry span tags documented by Spring Modulith include:
 
-| Tag | Ý nghĩa |
+| Tag | Meaning |
 | --- | --- |
-| `module.identifier` | Định danh kỹ thuật application module. |
-| `module.name` | Tên module. |
-| `module.invocation-type` | Loại điểm vào, ví dụ `bean` hoặc `event listener`. |
-| `module.method` | Method được thực thi tại điểm instrument. |
+| `module.identifier` | Technical identifier of the application module. |
+| `module.name` | Module name. |
+| `module.invocation-type` | Entry point type, such as `bean` or `event listener`. |
+| `module.method` | Method executed at the instrumented point. |
 
-Các thuộc tính này giúp đọc trace theo cấu trúc module thay vì chỉ nhìn tên class hoặc HTTP URL.
+These attributes make it easier to read traces by module structure rather than only by class names or HTTP URLs.
 
-### 8.1. Module graph và tracing trả lời hai câu hỏi khác nhau
+### 8.1. Module Graph and Tracing Answer Different Questions
 
 | Module graph / Actuator | Micrometer Tracing |
 | --- | --- |
-| Mô tả module và quan hệ phụ thuộc được phát hiện từ ứng dụng. | Mô tả các hoạt động runtime đã được instrument và thu thập. |
-| Có thể hiển thị module chưa được gọi trong một request. | Chỉ có span khi điểm xử lý thực sự chạy và được lấy mẫu/ghi nhận. |
-| Hỗ trợ review cấu trúc và ranh giới. | Hỗ trợ điều tra đường đi, duration và lỗi của một lần xử lý. |
-| Không cho biết thời gian thực thi một lời gọi cụ thể. | Không tự chứng minh toàn bộ dependency tĩnh hoặc tính đúng của workflow. |
+| Describes modules and dependency relationships discovered from the application. | Describes runtime operations that were instrumented and collected. |
+| Can display modules not invoked during a particular request. | Produces spans only when the handler actually runs and is sampled/recorded. |
+| Supports reviewing structure and boundaries. | Supports investigating the path, duration, and errors of a single execution. |
+| Does not show execution time of a specific call. | Does not by itself prove all static dependencies or workflow correctness. |
 
-Spring Modulith Insight starter giúp bật Actuator và observability support. Tuy nhiên, **Insight starter không tự cung cấp mọi exporter/backend**; ứng dụng vẫn cần dependency và cấu hình tracing phù hợp với công cụ giám sát đã chọn.
+The Spring Modulith Insight starter enables Actuator and observability support. However, **the Insight starter does not automatically provide every exporter/backend**; the application still needs the tracing dependencies and configuration matching the chosen monitoring tools.
 
-### 8.2. Luồng ví dụ giữa module
+### 8.2. Example Cross-Module Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -426,19 +426,19 @@ sequenceDiagram
     I-->>O: Reservation result
     O->>E: publish OrderSubmitted
     E->>P: PaymentPreparationListener
-    Note over E,P: Listener/module observation nếu được instrument
+    Note over E,P: Listener/module observation if instrumented
     P-->>E: Listener result
     O-->>Web: Response
-    T-->>T: Nhận các spans được export
+    T-->>T: Receives exported spans
 ~~~
 
-Sơ đồ chỉ minh họa quan hệ nghiệp vụ và quan sát. Event listener có thể chạy đồng bộ hoặc bất đồng bộ; trong trường hợp async, trace có thể tiếp tục bằng context được truyền hoặc xuất hiện với quan hệ span link tùy cơ chế instrumentation.
+The diagram only illustrates business and observability relationships. Event listeners may execute synchronously or asynchronously; in the async case, the trace may continue via propagated context or appear with a span link depending on the instrumentation mechanism.
 
-## 9. Propagation: nối trace qua các dịch vụ
+## 9. Propagation: Connecting Traces Across Services
 
-Tạo span trong một tiến trình là chưa đủ để distributed tracing hoạt động. Khi ứng dụng gọi dịch vụ khác qua HTTP, sender cần **inject** trace context vào request; receiver cần **extract** context để tạo span tiếp tục trace.
+Creating spans within a single process is not enough for distributed tracing to work. When an application calls another service over HTTP, the sender must **inject** the trace context into the request; the receiver must **extract** the context to create spans that continue the trace.
 
-Quy trình:
+Workflow:
 
 ~~~mermaid
 sequenceDiagram
@@ -455,11 +455,11 @@ sequenceDiagram
     B->>B: Create server/child span
 ~~~
 
-Header cụ thể tùy propagation format được cấu hình, ví dụ W3C Trace Context hoặc B3. Hai bên cần có cấu hình tương thích; nếu sender dùng một định dạng mà receiver không extract, trace có thể bị chia thành hai phần không liên hệ.
+The specific headers depend on the configured propagation format, such as W3C Trace Context or B3. Both sides must have compatible configurations; if the sender uses one format that the receiver does not extract, the trace may split into two unrelated traces.
 
-### 9.1. Dùng HTTP client builder được Spring Boot cấu hình
+### 9.1. Using Spring Boot Auto-Configured HTTP Client Builders
 
-Với Spring Boot, nên sử dụng builder được auto-configure để trace propagation hoạt động:
+In Spring Boot, you should use auto-configured builders so trace propagation works out of the box:
 
 ~~~java
 package com.example.shop.shipping;
@@ -488,43 +488,43 @@ public class ShippingClient {
 }
 ~~~
 
-Dùng auto-configured `RestClient.Builder` giúp Spring Boot gắn observation và propagation theo cấu hình hiện hành. Nếu tự tạo client bằng builder không được Boot quản lý, automatic trace propagation có thể không hoạt động.
+Using the auto-configured `RestClient.Builder` allows Spring Boot to attach observation and propagation according to the current configuration. If you instantiate a client manually using a builder not managed by Boot, automatic trace propagation may not work.
 
-Tương tự, khi sử dụng `WebClient`, hãy dùng builder được cấu hình bởi Spring Boot. Kiểm tra đúng phiên bản framework vì API và cách đăng ký observation interceptor có thể thay đổi.
+Similarly, when using `WebClient`, use the builder configured by Spring Boot. Check your exact framework version because APIs and observation interceptor registration details can change.
 
-### 9.2. Propagation không đồng nghĩa với bảo đảm xử lý
+### 9.2. Propagation Does Not Guarantee Processing
 
-Propagation truyền thông tin trace, không truyền transaction database hoặc bảo đảm message được giao đúng một lần. Một request có trace context hợp lệ vẫn có thể:
+Propagation transfers trace metadata, not database transactions or exactly-once message delivery guarantees. A request with a valid trace context can still:
 
-- thất bại ở dịch vụ đích;
-- timeout dù dịch vụ đích đã xử lý;
-- bị retry và tạo nhiều lần thực thi;
-- bị mất dữ liệu khi hệ thống lưu trữ lỗi;
-- bị sampling nên không xuất hiện trong backend.
+- fail at the target service;
+- time out even though the target service already processed it;
+- be retried and execute multiple times;
+- lose data when storage fails;
+- be dropped by sampling and not appear in the backend.
 
-Cần kết hợp retry policy, idempotency, event persistence và kiểm thử nghiệp vụ riêng.
+You must combine it with retry policies, idempotency, event persistence, and dedicated business testing.
 
-## 10. Context propagation qua thread và reactive pipeline
+## 10. Context Propagation Across Threads and Reactive Pipelines
 
-Nhiều ứng dụng Spring Boot không chỉ chạy trên một thread:
+Many Spring Boot applications do not run solely on a single thread:
 
-- `@Async` chuyển việc sang executor;
-- scheduler xử lý tác vụ định kỳ;
-- event listener chạy bất đồng bộ;
-- Project Reactor chuyển execution giữa scheduler;
-- message consumer chạy trên thread do broker/container quản lý.
+- `@Async` offloads work to an executor;
+- schedulers run periodic tasks;
+- event listeners run asynchronously;
+- Project Reactor switches execution across schedulers;
+- message consumers run on threads managed by a broker/container.
 
-Micrometer Tracing cần context phù hợp để biết span nào đang là current trong đoạn code tiếp theo. Context có thể được quản lý bằng ThreadLocal hoặc Reactor Context, nhưng **ThreadLocal không tự đi theo mọi lần đổi thread**.
+Micrometer Tracing needs the proper context to know which span is current in subsequent code. Context can be managed via ThreadLocal or Reactor Context, but **ThreadLocal does not automatically follow every thread switch**.
 
-### 10.1. Spring Boot hỗ trợ propagation
+### 10.1. Spring Boot Propagation Support
 
-Tài liệu Spring Boot hiện hành mô tả:
+Current Spring Boot documentation describes:
 
-- Với Reactor, property `spring.reactor.context-propagation` có thể bật chế độ `auto` để tự động propagation theo cơ chế được hỗ trợ.
-- Với `@Async` dùng `AsyncTaskExecutor` auto-configured, có property `spring.task.execution.propagate-context`.
-- Nếu tự cấu hình executor, có thể cần `ContextPropagatingTaskDecorator`.
+- For Reactor, the `spring.reactor.context-propagation` property can be set to `auto` to enable automatic propagation through supported mechanisms.
+- For `@Async` using an auto-configured `AsyncTaskExecutor`, there is the `spring.task.execution.propagate-context` property.
+- If you configure a custom executor, you may need `ContextPropagatingTaskDecorator`.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -535,7 +535,7 @@ spring:
       propagate-context: true
 ~~~
 
-Tên property và hành vi hỗ trợ cần đối chiếu đúng Spring Boot release. Với custom executor, ví dụ bean decorator:
+Check the property names and supported behavior against your exact Spring Boot release. For a custom executor, an example decorator bean is:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -552,11 +552,11 @@ class TaskContextConfiguration {
 }
 ~~~
 
-Bean decorator cần được gắn vào executor thực tế theo cách cấu hình của ứng dụng. Chỉ khai báo bean không bảo đảm mọi executor tùy chỉnh tự động dùng nó.
+The decorator bean must be attached to the actual executor according to your application's configuration style. Simply declaring the bean does not guarantee every custom executor automatically uses it.
 
-### 10.2. Span scope phải được đóng đúng thread
+### 10.2. Span Scopes Must Be Closed on the Same Thread
 
-Khi dùng API trực tiếp, mở scope và đóng scope trên cùng thread. Ví dụ:
+When using the API directly, open and close the scope on the same thread. Example:
 
 ~~~java
 Span span = tracer.nextSpan().name("reconcile-stock").start();
@@ -568,46 +568,46 @@ try (Tracer.SpanInScope scope = tracer.withSpan(span)) {
 }
 ~~~
 
-Không giữ một scope ThreadLocal mở rồi chuyển đối tượng scope sang thread khác để đóng. Với công việc async, dùng cơ chế continuation/context propagation được hỗ trợ để đưa span phù hợp thành current trên thread thực thi.
+Do not leave a ThreadLocal scope open and pass the scope object to another thread to close. For async work, use supported continuation/context propagation mechanisms to make the appropriate span current on the executing thread.
 
-### 10.3. Kiểm tra propagation thực tế
+### 10.3. Verifying Propagation in Practice
 
-Một test có thể kiểm tra:
+A test can verify:
 
-1. Tạo request vào service A.
-2. A gọi service B bằng client builder auto-configured.
-3. B tạo server span.
-4. So sánh trace ID của các spans.
-5. Kiểm tra quan hệ parent hoặc span link theo cơ chế propagation.
-6. Thử một nhánh async và xác minh context được phục hồi đúng.
-7. Xác minh sau khi scope kết thúc, thread không giữ nhầm context của request trước.
+1. Send a request to service A.
+2. A calls service B using an auto-configured client builder.
+3. B creates a server span.
+4. Compare the trace IDs of the spans.
+5. Inspect the parent relationship or span link according to the propagation mechanism.
+6. Exercise an async branch and verify the context is restored properly.
+7. Verify that after the scope ends, the thread does not retain stale context from the previous request.
 
-Nếu không có propagation, trace có thể bị đứt hoặc log của thread pool có thể gắn nhầm correlation context. Đây là lý do phải kiểm tra cả happy path lẫn lỗi/timeout.
+Without propagation, traces can break or thread-pool logs can attach the wrong correlation context. This is why both happy paths and error/timeout scenarios must be tested.
 
-## 11. Baggage: truyền metadata đi cùng trace
+## 11. Baggage: Carrying Metadata Alongside a Trace
 
-**Baggage** là các giá trị ngữ cảnh được cấu hình để đi cùng trace qua các ranh giới process. Ví dụ:
+**Baggage** consists of configured contextual values that travel with a trace across process boundaries. Examples:
 
-- `tenant-tier` để phân biệt nhóm dịch vụ được phép dùng;
-- `locale` để điều tra vấn đề theo ngôn ngữ;
-- `workflow-kind` để phân loại luồng xử lý.
+- `tenant-tier` to distinguish service tiers allowed for use;
+- `locale` for investigating language-specific issues;
+- `workflow-kind` to classify processing flows.
 
-Baggage không phải business database, không phải metric label và không nên chứa dữ liệu nhạy cảm tùy tiện. Vì nó có thể được truyền qua HTTP headers hoặc carrier khác, cần whitelist trường và giới hạn độ dài/giá trị.
+Baggage is not a business database, not a metric label, and should not carry arbitrary sensitive data. Because it can be transmitted over HTTP headers or other carriers, fields should be whitelisted with length and value limits.
 
-### 11.1. Baggage khác span tag thế nào?
+### 11.1. How Does Baggage Differ from Span Tags?
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| **Span tag/attribute** | Metadata gắn với một span để truy vấn span đó. |
-| **Baggage** | Metadata được gắn với trace context và có thể truyền tới downstream nếu cấu hình propagation cho phép. |
-| **Metric tag** | Chiều phân loại một meter/time series; cần cardinality thấp. |
-| **Business ID** | Định danh nghiệp vụ do ứng dụng quản lý, không nên tự động truyền rộng như baggage. |
+| **Span tag/attribute** | Metadata attached to a single span for querying that span. |
+| **Baggage** | Metadata attached to the trace context that can propagate downstream if propagation is configured to allow it. |
+| **Metric tag** | A dimension classifying a meter/time series; must remain low-cardinality. |
+| **Business ID** | A business identifier managed by the application, not something to broadcast broadly as baggage. |
 
-Baggage propagation và việc sao chép baggage thành span tag là hai cấu hình khác nhau. Một field được phép truyền qua mạng không nhất thiết tự động xuất hiện thành span attribute.
+Baggage propagation and copying baggage into span tags are two separate configurations. A field allowed over the network does not necessarily appear automatically as a span attribute.
 
-### 11.2. Cấu hình baggage trong Spring Boot
+### 11.2. Configuring Baggage in Spring Boot
 
-Spring Boot có các property để chỉ định trường baggage từ xa, trường được đưa vào MDC để correlation và trường được gắn thành span tags. Ví dụ minh họa:
+Spring Boot provides properties to specify remote baggage fields, fields added to MDC for correlation, and fields attached as span tags. Illustrative example:
 
 ~~~yaml
 management:
@@ -622,112 +622,112 @@ management:
         - workflow-kind
 ~~~
 
-Cấu hình này chỉ nên dùng với một trường đã được whitelist và có giá trị giới hạn. Kiểm tra tài liệu đúng Boot release để xác nhận cấu trúc property và hỗ trợ của tracer implementation đang dùng.
+This configuration should only be used for whitelisted fields with bounded values. Check the documentation for your exact Boot release to confirm the property structure and support in your tracer implementation.
 
-### 11.3. Không truyền dữ liệu nhạy cảm
+### 11.3. Do Not Propagate Sensitive Data
 
-Tránh baggage chứa:
+Avoid putting the following in baggage:
 
-- access token, session cookie hoặc credential;
-- email, số điện thoại, địa chỉ;
-- dữ liệu thanh toán;
-- payload nghiệp vụ đầy đủ;
-- thông tin cá nhân không cần thiết cho điều tra.
+- access tokens, session cookies, or credentials;
+- emails, phone numbers, or addresses;
+- payment details;
+- full business payloads;
+- personal information unnecessary for investigation.
 
-Header có thể đi qua nhiều dịch vụ, proxy và log trung gian. Baggage nên nhỏ, ổn định và được kiểm soát bởi chính sách bảo mật của tổ chức.
+Headers can pass through multiple services, proxies, and intermediate logs. Baggage should be small, stable, and governed by your organization's security policies.
 
-## 12. Log correlation: kết nối log với trace
+## 12. Log Correlation: Connecting Logs with Traces
 
-Trace cho thấy quan hệ giữa các hoạt động; log cung cấp chi tiết sự kiện và nội dung thông báo. Khi có trace ID và span ID trong MDC, log có thể được tìm theo cùng trace.
+Traces show relationships between operations; logs provide event details and message content. When trace ID and span ID are present in MDC, logs can be searched for the same trace.
 
-Spring Boot tích hợp Micrometer Tracing thường đưa các giá trị `traceId` và `spanId` vào MDC để correlation. Một dòng log có thể trông như:
+Spring Boot with Micrometer Tracing typically populates `traceId` and `spanId` into MDC for correlation. A log line might look like:
 
 ~~~text
 [4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7] INFO  OrderService - Order submitted
 ~~~
 
-Đây là format minh họa. Format thật phụ thuộc logging framework, pattern và MDC key đã cấu hình.
+This is an illustrative format. The actual format depends on your logging framework, pattern, and configured MDC keys.
 
-### 12.1. Vì sao log correlation hữu ích?
+### 12.1. Why Is Log Correlation Useful?
 
-Giả sử trace cho thấy span `payments.prepare` mất 2,4 giây. Người vận hành có thể mở log cùng trace ID để tìm:
+Suppose a trace shows that the `payments.prepare` span took 2.4 seconds. An operator can open logs for the same trace ID to find:
 
-- payment provider timeout;
-- retry attempt;
-- response code;
-- thông báo validation;
-- trạng thái fallback.
+- payment provider timeouts;
+- retry attempts;
+- response codes;
+- validation messages;
+- fallback states.
 
-Không cần đưa mọi nội dung log vào span. Span nên chứa metadata cần để định vị và tổng hợp; log giữ chi tiết phù hợp với chính sách bảo mật và retention.
+You do not need to put every log message into a span. Spans should hold metadata needed for locating and aggregating operations; logs retain details in line with security and retention policies.
 
-### 12.2. Correlation ID không thay thế trace
+### 12.2. Correlation IDs Do Not Replace Traces
 
-Một ứng dụng có thể có request ID hoặc correlation ID do hệ thống tự tạo. Trace ID có mục tiêu tương quan distributed tracing. Hai ID có thể cùng tồn tại:
+An application may have its own generated request ID or correlation ID. A trace ID is specifically for distributed tracing correlation. Both IDs can coexist:
 
-| ID | Mục tiêu |
+| ID | Purpose |
 | --- | --- |
-| `traceId` | Liên kết các spans trong distributed trace. |
-| `spanId` | Nhận diện một span cụ thể. |
-| `requestId` | Định danh request theo quy ước của ứng dụng/gateway. |
-| `orderId` | Liên kết hoạt động nghiệp vụ của đơn hàng. |
+| `traceId` | Links spans within a distributed trace. |
+| `spanId` | Identifies a specific span. |
+| `requestId` | Identifies a request according to application/gateway conventions. |
+| `orderId` | Links business activities for an order. |
 
-Không gán lại trace ID từ order ID. Nếu cần tìm mọi trace liên quan một đơn hàng, ghi order ID vào log hoặc span attribute theo chính sách kiểm soát cardinality và dữ liệu.
+Do not overwrite the trace ID with an order ID. If you need to find all traces related to an order, record the order ID in logs or span attributes under appropriate cardinality and data-governance policies.
 
-## 13. Sampling: vì sao không phải trace nào cũng xuất hiện?
+## 13. Sampling: Why Doesn't Every Trace Appear?
 
-Trong môi trường có lưu lượng lớn, gửi mọi span của mọi request có thể tốn CPU, mạng, dung lượng lưu trữ và chi phí truy vấn. **Sampling** quyết định trace nào được giữ và xuất.
+In high-traffic environments, sending every span of every request can consume substantial CPU, network bandwidth, storage, and query cost. **Sampling** decides which traces are kept and exported.
 
-Spring Boot hiện hành mặc định lấy mẫu 10% request trong cấu hình tracing chuẩn để hạn chế quá tải backend. Property `management.tracing.sampling.probability` điều chỉnh xác suất lấy mẫu; giá trị `1.0` tương ứng 100% theo cấu hình sampler phù hợp.
+Current Spring Boot defaults to sampling 10% of requests in standard tracing configurations to avoid overloading the backend. The `management.tracing.sampling.probability` property controls sampling probability; `1.0` corresponds to 100% under a matching sampler configuration.
 
-### 13.1. Head-based sampling
+### 13.1. Head-Based Sampling
 
-Head-based sampling quyết định sớm ở đầu trace. Nếu trace không được chọn, các span downstream thường không được xuất theo cùng trace context. Cách này tiết kiệm tài nguyên nhưng có thể bỏ qua một request mà lỗi chỉ xuất hiện ở cuối.
+Head-based sampling makes the decision early at the start of a trace. If a trace is not selected, downstream spans are typically not exported under that trace context. This saves resources but can miss a request whose error only happens near the end.
 
-Ví dụ:
+Example:
 
-| Probability | Ý nghĩa khái quát |
+| Probability | General Meaning |
 | --- | --- |
-| `0.0` | Không chọn trace nào theo sampler ratio. |
-| `0.1` | Chọn khoảng 10% trace theo xác suất. |
-| `0.5` | Chọn khoảng 50% trace. |
-| `1.0` | Chọn toàn bộ trace theo cấu hình ratio. |
+| `0.0` | Selects no traces under ratio sampling. |
+| `0.1` | Selects roughly 10% of traces probabilistically. |
+| `0.5` | Selects roughly 50% of traces. |
+| `1.0` | Selects all traces under ratio configuration. |
 
-Tỷ lệ thực tế quan sát được trong cửa sổ nhỏ có thể dao động quanh xác suất cấu hình.
+The actual observed rate in a small window may fluctuate around the configured probability.
 
-### 13.2. Parent-based sampling
+### 13.2. Parent-Based Sampling
 
-Trong hệ thống phân tán, sampler có thể quyết định dựa trên trạng thái sampled của parent context để các dịch vụ downstream nhất quán với trace đã được chọn. Spring Boot/OpenTelemetry có các lựa chọn sampler parent-based tùy phiên bản và implementation.
+In distributed systems, a sampler can base its decision on the parent context's sampled flag so downstream services stay consistent with the selected trace. Spring Boot/OpenTelemetry offer parent-based sampler options depending on the version and implementation.
 
-Không nên chỉ tăng sampling probability ở một dịch vụ trong khi các dịch vụ khác có chính sách không tương thích mà không hiểu cách parent context được xử lý.
+You should not simply raise the sampling probability on one service while other services have incompatible policies without understanding how parent context is handled.
 
-### 13.3. Khi nào nên dùng sampling 100%?
+### 13.3. When Should You Use 100% Sampling?
 
-- phát triển local để xem đầy đủ trace;
-- test tích hợp cần xác minh mọi span trong kịch bản;
-- lưu lượng thấp trong môi trường thử nghiệm;
-- điều tra ngắn hạn có kiểm soát.
+- local development to inspect full traces;
+- integration tests needing to verify every span in a scenario;
+- low-traffic test environments;
+- short-term, controlled investigations.
 
-Production thường cần đánh giá lưu lượng, độ dài trace, chi phí backend, dữ liệu nhạy cảm và khả năng lấy mẫu có chủ đích. Sampling 100% không phải lựa chọn mặc định an toàn cho hệ thống tải cao.
+Production generally requires evaluating traffic volume, trace length, backend cost, sensitive data, and intentional sampling capabilities. 100% sampling is not a safe default for high-load systems.
 
-### 13.4. Không thấy trace chưa đủ kết luận code không chạy
+### 13.4. Missing Traces Do Not Prove Code Did Not Run
 
-Trace có thể vắng mặt vì:
+A trace may be absent because:
 
-- request không được sampling;
-- code path không được instrument;
-- exporter không gửi được;
-- backend từ chối hoặc lọc dữ liệu;
-- context propagation bị đứt;
-- span chưa kết thúc;
-- trace đã hết retention hoặc không khớp truy vấn.
+- the request was not sampled;
+- the code path was not instrumented;
+- the exporter failed to send;
+- the backend rejected or filtered the data;
+- context propagation broke;
+- the span was never ended;
+- the trace expired past retention or did not match the query.
 
-Khi điều tra, kiểm tra sampling và exporter trước khi sửa logic nghiệp vụ dựa trên giả định “không có trace nghĩa là không có xử lý”.
+When investigating, check sampling and the exporter before modifying business logic under the assumption that "no trace means no execution."
 
-## 14. Exporter và backend: đưa span ra khỏi ứng dụng
+## 14. Exporters and Backends: Getting Spans Out of the Application
 
-Một trace chỉ hữu ích khi dữ liệu có thể được truy vấn. Micrometer Tracing cần implementation và exporter/reporter phù hợp.
+A trace is only useful when the data can be queried. Micrometer Tracing requires a suitable implementation and exporter/reporter.
 
-### 14.1. OTLP pipeline
+### 14.1. OTLP Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -740,9 +740,9 @@ flowchart LR
     G --> H["Trace UI / queries"]
 ~~~
 
-OTLP là giao thức xuất telemetry của OpenTelemetry. Collector có thể nhận OTLP, xử lý, lọc, bổ sung metadata và chuyển tiếp đến backend.
+OTLP is OpenTelemetry's telemetry export protocol. A collector can receive OTLP, process, filter, enrich metadata, and forward to a backend.
 
-### 14.2. Zipkin pipeline
+### 14.2. Zipkin Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -754,37 +754,37 @@ flowchart LR
     F --> G["Zipkin UI"]
 ~~~
 
-Hai sơ đồ mô tả hai lựa chọn phổ biến. Một ứng dụng thường chọn một tracer implementation và exporter phù hợp thay vì đưa nhiều bridge cạnh tranh vào classpath mà không có chủ đích.
+These two diagrams illustrate two common choices. An application typically selects one tracer implementation and matching exporter rather than putting multiple competing bridges on the classpath unintentionally.
 
-### 14.3. Kiểm tra exporter
+### 14.3. Checking the Exporter
 
-Khi không thấy trace trong backend, kiểm tra:
+When traces do not appear in the backend, check:
 
-1. Tracer implementation có được auto-configure không?
-2. Bridge có trên runtime classpath không?
-3. Exporter/reporter có được cấu hình đúng không?
-4. Endpoint collector/backend có thể kết nối không?
-5. Có lỗi TLS, DNS, authentication hoặc network policy không?
-6. Sampling có loại trace không?
-7. Backend có nhận nhưng truy vấn sai service/time range không?
-8. Batch processor có flush khi ứng dụng dừng đúng cách không?
+1. Is the tracer implementation auto-configured?
+2. Is the bridge on the runtime classpath?
+3. Is the exporter/reporter configured properly?
+4. Is the collector/backend endpoint reachable?
+5. Are there TLS, DNS, authentication, or network policy errors?
+6. Is sampling dropping the trace?
+7. Did the backend receive it, or is the query using the wrong service/time range?
+8. Does the batch processor flush properly on graceful shutdown?
 
-Việc app khởi động thành công **không chứng minh** exporter đang gửi span thành công. Hãy kiểm tra log exporter, metrics của pipeline hoặc dữ liệu ở collector.
+Successful application startup **does not prove** the exporter is sending spans successfully. Check exporter logs, pipeline metrics, or data at the collector.
 
-## 15. Micrometer Tracing trong Spring Modulith: ví dụ end-to-end
+## 15. Micrometer Tracing in Spring Modulith: End-to-End Example
 
-Giả sử ứng dụng có module `orders`, `inventory` và `payments`.
+Suppose an application has modules `orders`, `inventory`, and `payments`.
 
-- HTTP request gọi `OrderService`.
-- `OrderService` gọi API công khai `InventoryFacade`.
-- Sau khi tạo đơn, ứng dụng publish `OrderPlaced`.
-- Listener thuộc `payments` nhận event và chuẩn bị thanh toán.
+- An HTTP request calls `OrderService`.
+- `OrderService` calls the public API `InventoryFacade`.
+- After creating the order, the application publishes `OrderPlaced`.
+- A listener in `payments` receives the event and prepares payment.
 
-Spring Modulith observability support có thể instrument các Spring components thuộc **API của application module**, tạo module entry spans khi chúng được gọi. Những spans đó trở thành một phần của trace thông qua Micrometer Observation/Tracing khi tracing được cấu hình.
+Spring Modulith observability support can instrument Spring components belonging to an **application module's API**, creating module entry spans when they are invoked. Those spans become part of the trace through Micrometer Observation/Tracing when tracing is configured.
 
-### 15.1. Cấu hình Insight của Spring Modulith
+### 15.1. Configuring Spring Modulith Insight
 
-Nếu muốn cả module Actuator và observability support, có thể dùng starter:
+If you want both the module Actuator and observability support, you can use the starter:
 
 ~~~groovy
 dependencies {
@@ -792,7 +792,7 @@ dependencies {
 }
 ~~~
 
-Nếu chỉ cần module observability:
+If you only need module observability:
 
 ~~~groovy
 dependencies {
@@ -800,9 +800,9 @@ dependencies {
 }
 ~~~
 
-Các ví dụ giả định BOM Spring Modulith tương thích đã được cấu hình. Insight starter gom hỗ trợ Actuator và observability của Modulith; **vẫn cần cấu hình tracing implementation/bridge/exporter** để đưa spans tới backend như OTLP hoặc Zipkin.
+These examples assume a compatible Spring Modulith BOM is configured. The Insight starter bundles Modulith's Actuator and observability support; **you still need to configure a tracing implementation/bridge/exporter** to send spans to a backend such as OTLP or Zipkin.
 
-### 15.2. Code API module
+### 15.2. Module API Code
 
 ~~~java
 package com.example.shop.inventory;
@@ -814,12 +814,12 @@ import org.springframework.stereotype.Service;
 public class InventoryFacade {
 
     public void reserve(UUID orderId) {
-        // Kiểm tra tồn kho và ghi reservation theo logic ứng dụng.
+        // Check inventory and record reservation according to application logic.
     }
 }
 ~~~
 
-Một module khác gọi bean API này qua Spring dependency injection:
+Another module calls this API bean via Spring dependency injection:
 
 ~~~java
 package com.example.shop.orders;
@@ -843,9 +843,9 @@ public class OrderService {
 }
 ~~~
 
-Khi điểm vào `InventoryFacade` được Spring Modulith nhận diện và instrumentation hoạt động, trace có thể có module entry span với metadata như `module.identifier=inventory`, `module.name`, `module.invocation-type=bean` và `module.method`.
+When the `InventoryFacade` entry point is recognized by Spring Modulith and instrumentation is active, the trace can include a module entry span with metadata such as `module.identifier=inventory`, `module.name`, `module.invocation-type=bean`, and `module.method`.
 
-### 15.3. Listener nhận application event
+### 15.3. Application Event Listener
 
 ~~~java
 package com.example.shop.payments;
@@ -859,167 +859,167 @@ public class PaymentPreparationListener {
 
     @EventListener
     public void on(OrderPlaced event) {
-        // Chuẩn bị xử lý thanh toán theo chính sách ứng dụng.
+        // Prepare payment processing according to application policy.
     }
 }
 ~~~
 
-Khi listener được gọi và instrumentation nhận diện được điểm vào, module entry span có thể mang invocation type `event listener`. Nếu listener chạy bất đồng bộ, cần kiểm tra context propagation và quan hệ trace thực tế.
+When the listener is invoked and instrumentation recognizes the entry point, the module entry span can carry invocation type `event listener`. If the listener runs asynchronously, inspect context propagation and the actual trace relationships.
 
-### 15.4. Trace cho biết điều gì?
+### 15.4. What Does the Trace Tell Us?
 
-Một trace có thể giúp trả lời:
+A trace can help answer:
 
-- Lời gọi vào inventory mất bao lâu?
-- Listener payments bắt đầu lúc nào và chạy bao lâu?
-- Lỗi xuất hiện ở module nào?
-- Có HTTP client span tới payment provider không?
-- Trace context có tiếp tục qua lời gọi HTTP hoặc executor không?
+- How long did the call into inventory take?
+- When did the payments listener start and how long did it run?
+- In which module did the error occur?
+- Is there an HTTP client span to the payment provider?
+- Did trace context continue across the HTTP call or executor?
 
-Trace không tự chứng minh:
+A trace does not by itself prove:
 
-- tồn kho đã được commit đúng;
-- payment đã được thu đúng một lần;
-- listener không bị retry;
-- đơn hàng đã đủ điều kiện giao;
-- mọi đường code chưa instrument đều không có lỗi.
+- inventory was committed properly;
+- payment was captured exactly once;
+- the listener was not retried;
+- the order is eligible for shipping;
+- all uninstrumented code paths are error-free.
 
-Để kiểm chứng tính đúng đắn, cần test module, invariant, transaction, idempotency, event publication tracking và đối soát dữ liệu.
+To verify correctness, you need module tests, invariants, transactions, idempotency, event publication tracking, and data reconciliation.
 
-## 16. Phân biệt tracing với metrics và logging
+## 16. Distinguishing Tracing from Metrics and Logging
 
-Ba loại tín hiệu có vai trò bổ sung:
+These three signal types play complementary roles:
 
-| Tín hiệu | Câu hỏi chính | Ví dụ |
+| Signal | Primary Question | Examples |
 | --- | --- | --- |
-| **Metrics** | Hệ thống đang có xu hướng gì trên tập hoạt động lớn? | Tỷ lệ lỗi, request/giây, độ trễ p95, số event publications. |
-| **Tracing** | Một request hoặc workflow cụ thể đã đi qua đâu? | Span HTTP, module entry, database, external call. |
-| **Logging** | Có thông báo/sự kiện chi tiết nào xảy ra? | Payment provider timeout, validation failed, retry attempt. |
+| **Metrics** | What trends is the system showing across a large set of operations? | Error rate, requests/second, p95 latency, event publication counts. |
+| **Tracing** | Where did a specific request or workflow go? | HTTP spans, module entry, database, external calls. |
+| **Logging** | What detailed messages or events occurred? | Payment provider timeout, validation failed, retry attempt. |
 
-Ví dụ:
+Example:
 
-- Dashboard metrics cho thấy p95 của `payments` tăng.
-- Trace giúp tìm một request chậm và xác định span HTTP tới payment provider mất nhiều thời gian.
-- Log correlation theo trace ID cho biết provider trả lỗi timeout và ứng dụng đã retry.
+- A metrics dashboard shows `payments` p95 latency increasing.
+- A trace helps find a slow request and pinpoint that the HTTP span to the payment provider took the longest.
+- Log correlation by trace ID shows the provider returned a timeout error and the application retried.
 
-Không nên dùng trace thay metrics cho mọi thống kê tổng hợp vì trace sampling có thể bỏ dữ liệu. Cũng không nên dùng metrics thay log để tìm nội dung lỗi chi tiết của một đơn hàng.
+You should not use traces instead of metrics for all aggregate statistics because trace sampling can omit data. Nor should you use metrics instead of logs to find detailed error messages for a specific order.
 
-## 17. Giới hạn và rủi ro khi dùng Micrometer Tracing
+## 17. Limitations and Risks of Using Micrometer Tracing
 
-### 17.1. Không phải mọi code path đều tự có span
+### 17.1. Not Every Code Path Automatically Gets a Span
 
-Instrumentation tự động chỉ áp dụng cho các thư viện và điểm vào được hỗ trợ. Method nội bộ, private method, code không qua proxy hoặc thư viện không instrument có thể không xuất span. Khi cần, thêm observation/span thủ công ở ranh giới có ý nghĩa.
+Automatic instrumentation applies only to supported libraries and entry points. Internal methods, private methods, unproxied calls, or uninstrumented libraries may not emit spans. When needed, add manual observations/spans at meaningful boundaries.
 
-### 17.2. Trace không phải bằng chứng đầy đủ về nghiệp vụ
+### 17.2. Traces Are Not Complete Proof of Business State
 
-Span có status OK chỉ cho biết span kết thúc theo cách được ghi nhận. Transaction bên ngoài có thể rollback, consumer có thể retry, hoặc một bước sau đó có thể thất bại. Hãy kiểm tra state đã commit và các invariant nghiệp vụ.
+A span with status OK only indicates the span finished as recorded. An outer transaction might roll back, a consumer might retry, or a subsequent step might fail. Always verify committed state and business invariants.
 
-### 17.3. Sampling làm thiếu dữ liệu
+### 17.3. Sampling Causes Missing Data
 
-Một trace không xuất hiện có thể do sampler không chọn. Đừng dùng số trace trong backend như số request chính xác khi sampling dưới 100%.
+A missing trace may mean the sampler did not select it. Do not treat trace counts in the backend as exact request counts when sampling is below 100%.
 
-### 17.4. Context propagation có thể bị đứt
+### 17.4. Context Propagation Can Break
 
-Nếu không truyền context qua executor, Reactor hoặc message broker, downstream có thể tạo trace mới hoặc không có parent mong đợi. Kiểm tra integration cụ thể, không giả định mọi thread tự chia sẻ ThreadLocal.
+If context is not propagated across executors, Reactor, or message brokers, downstream work may start a new trace or lack the expected parent. Test each specific integration rather than assuming every thread shares ThreadLocal.
 
-### 17.5. Baggage có thể lan rộng hơn dự kiến
+### 17.5. Baggage Can Spread Further Than Expected
 
-Baggage được truyền qua nhiều dịch vụ theo cấu hình. Nếu chứa dữ liệu nhạy cảm hoặc giá trị quá lớn, nó có thể bị lộ qua headers, logs hoặc backend. Chỉ whitelist trường cần thiết.
+Baggage propagates across multiple services as configured. If it contains sensitive data or overly large values, it can leak through headers, logs, or backends. Whitelist only necessary fields.
 
-### 17.6. Span attributes có thể gây cardinality và chi phí
+### 17.6. Span Attributes Can Cause Cardinality and Cost Issues
 
-Tracing backend có thể lưu nhiều attributes, nhưng điều đó không có nghĩa nên gắn toàn bộ request payload hoặc business ID. Giữ attributes có ích cho điều tra, giới hạn kích thước và retention.
+Tracing backends can store many attributes, but that does not mean you should attach full request payloads or arbitrary business IDs. Keep attributes useful for investigation and bound their size and retention.
 
-### 17.7. Clock và batch export ảnh hưởng cách diễn giải
+### 17.7. Clocks and Batch Export Affect Interpretation
 
-Các service khác nhau có thể lệch đồng hồ. Span timeline hữu ích để phân tích nhưng không thay thế dữ liệu timestamp/transaction có thẩm quyền. Batch exporter có thể gửi chậm hơn thời điểm span kết thúc; trace UI có thể xuất hiện sau một khoảng trễ.
+Different services may have clock skew. Span timelines are useful for analysis, not a replacement for authoritative timestamps/transaction records. Batch exporters may send data after a span finishes, so traces may appear in the UI after a delay.
 
-## 18. Quy trình điều tra một trace bị đứt
+## 18. Procedure for Investigating a Broken Trace
 
-**Triệu chứng:** Request tới `orders` có trace ID, nhưng lời gọi tới `inventory` hoặc listener `payments` không xuất hiện trong cùng trace.
+**Symptom:** A request to `orders` has a trace ID, but the call to `inventory` or the `payments` listener does not appear in the same trace.
 
-Đi theo trình tự:
+Follow this sequence:
 
-1. **Xác nhận sampling:** trace ban đầu có được chọn không? Parent context có cờ sampled phù hợp?
-2. **Xác nhận instrumentation:** API module có thuộc phạm vi Spring Modulith instrument không? Có runtime dependency core/starter?
-3. **Xác nhận HTTP client:** dùng builder do Spring Boot auto-configure hay tự tạo client?
-4. **Xác nhận propagation format:** sender inject và receiver extract cùng định dạng tương thích không?
-5. **Kiểm tra thread boundary:** có `@Async`, executor, scheduler hoặc Reactor pipeline? Context có được propagate?
-6. **Kiểm tra event listener:** listener chạy đồng bộ, sau commit hay async? Có được gọi thật không?
-7. **Kiểm tra exporter/backend:** span có được tạo nhưng không export? Có lỗi collector hoặc filter?
-8. **Đối chiếu business ID:** dùng orderId/eventId trong dữ liệu nghiệp vụ/log phù hợp để xác định hai bước có cùng workflow dù trace context bị đứt hay không.
+1. **Confirm sampling:** was the initial trace selected? Does the parent context carry the appropriate sampled flag?
+2. **Confirm instrumentation:** is the module API within Spring Modulith's instrumentation scope? Is the core/starter runtime dependency present?
+3. **Confirm the HTTP client:** are you using a Spring Boot auto-configured builder or a manually created client?
+4. **Confirm propagation format:** do the sender inject and receiver extract compatible formats?
+5. **Check thread boundaries:** are there `@Async`, executors, schedulers, or Reactor pipelines? Is context propagated?
+6. **Check event listeners:** does the listener run synchronously, after commit, or async? Was it actually invoked?
+7. **Check exporter/backend:** was the span created but not exported? Are there collector errors or filters?
+8. **Cross-check business IDs:** use orderId/eventId in appropriate business data/logs to determine whether two steps belong to the same workflow even if the trace context broke.
 
 ~~~mermaid
 flowchart TD
-    A["Downstream span không xuất hiện trong trace"] --> B{"Parent trace được sampled?"}
-    B -->|"Không"| C["Kiểm tra sampling policy"]
-    B -->|"Có"| D{"Điểm xử lý đã được instrument?"}
-    D -->|"Không"| E["Bật instrumentation hoặc tạo observation"]
-    D -->|"Có"| F{"Qua HTTP hoặc message boundary?"}
-    F -->|"HTTP"| G["Kiểm tra auto-configured client,\nheaders inject/extract"]
-    F -->|"Thread/async/reactive"| H["Kiểm tra context propagation"]
-    F -->|"Không"| I["Kiểm tra proxy, module API,\nlistener invocation"]
-    G --> J["Kiểm tra exporter/backend"]
+    A["Downstream span missing from trace"] --> B{"Was parent trace sampled?"}
+    B -->|"No"| C["Check sampling policy"]
+    B -->|"Yes"| D{"Is handler instrumented?"}
+    D -->|"No"| E["Enable instrumentation or add observation"]
+    D -->|"Yes"| F{"Across HTTP or message boundary?"}
+    F -->|"HTTP"| G["Check auto-configured client,\nheader inject/extract"]
+    F -->|"Thread/async/reactive"| H["Check context propagation"]
+    F -->|"No"| I["Check proxy, module API,\nlistener invocation"]
+    G --> J["Check exporter/backend"]
     H --> J
     I --> J
 ~~~
 
-## 19. Checklist triển khai Micrometer Tracing
+## 19. Micrometer Tracing Implementation Checklist
 
-- [ ] Đã chọn tracer implementation phù hợp (OpenTelemetry hoặc Brave) và kiểm tra tương thích Spring Boot.
-- [ ] Đã dùng BOM/dependency management để giữ version bridge/exporter đồng bộ.
-- [ ] Đã cấu hình exporter/reporter và backend đang nhận trace.
-- [ ] Đã xác minh Observation handlers tạo spans trong môi trường chạy thật.
-- [ ] Đã bật Spring Modulith observability nếu muốn module entry spans.
-- [ ] Đã kiểm tra span tags module như `module.identifier` và `module.invocation-type`.
-- [ ] Đã dùng auto-configured `RestClient.Builder`/`WebClient.Builder` hoặc cấu hình propagation tương đương.
-- [ ] Đã kiểm thử propagation qua HTTP, executor, async listener và reactive pipeline được sử dụng.
-- [ ] Đã xác định sampler và tỷ lệ sampling cho từng môi trường.
-- [ ] Đã bật log correlation nếu cần và xác minh traceId/spanId trong MDC.
-- [ ] Baggage được whitelist, giới hạn kích thước và không chứa secret/PII.
-- [ ] Span attributes có ý nghĩa và không đưa payload lớn vào telemetry.
-- [ ] Dashboard phân biệt metrics, traces và logs; không dùng trace count thay số giao dịch.
-- [ ] Có cách đối chiếu trace với orderId/eventId mà không dùng business ID làm trace ID.
-- [ ] Có test/diagnostics cho lỗi exporter, context propagation và sampling.
+- [ ] Chosen a suitable tracer implementation (OpenTelemetry or Brave) and verified Spring Boot compatibility.
+- [ ] Used BOM/dependency management to keep bridge/exporter versions aligned.
+- [ ] Configured the exporter/reporter and confirmed the backend is receiving traces.
+- [ ] Verified Observation handlers create spans in a real runtime environment.
+- [ ] Enabled Spring Modulith observability if module entry spans are desired.
+- [ ] Verified module span tags such as `module.identifier` and `module.invocation-type`.
+- [ ] Used auto-configured `RestClient.Builder`/`WebClient.Builder` or equivalent propagation setup.
+- [ ] Tested propagation across HTTP, executors, async listeners, and reactive pipelines in use.
+- [ ] Defined sampler and sampling rates for each environment.
+- [ ] Enabled log correlation if needed and verified traceId/spanId in MDC.
+- [ ] Whitelisted baggage, bounded its size, and excluded secrets/PII.
+- [ ] Kept span attributes meaningful and avoided putting large payloads into telemetry.
+- [ ] Separated metrics, traces, and logs in dashboards; avoided using trace counts as transaction counts.
+- [ ] Established a way to correlate traces with orderId/eventId without using business IDs as trace IDs.
+- [ ] Added tests/diagnostics for exporter failures, context propagation, and sampling.
 
-## 20. Bài tập tự luyện
+## 20. Self-Study Exercises
 
-1. **Trace và span:** Một request tạo đơn có một trace với sáu spans. Hãy giải thích vì sao có sáu span ID nhưng chỉ một trace ID.
-2. **Facade:** Vì sao Micrometer Tracing được gọi là facade? Bridge và exporter đảm nhận vai trò nào?
-3. **Observation:** Một Observation được tạo trong Spring Boot. Điều kiện nào để nó tạo ra span thay vì chỉ ghi metric?
-4. **Module spans:** Spring Modulith tạo module entry span cho lời gọi vào inventory. Những thông tin nào có thể dùng để nhận diện module và loại invocation?
-5. **Propagation:** Service A gửi HTTP tới service B nhưng trace bị chia. Hãy nêu các bước kiểm tra sender inject, receiver extract và propagation format.
-6. **Async:** Listener dùng `@Async` chạy ở thread khác và mất trace context. Hãy đề xuất cách cấu hình context propagation trong Spring Boot.
-7. **Sampling:** Production lấy mẫu 10%. Vì sao không thể dùng số trace xuất hiện để báo cáo số request chính xác?
-8. **Baggage:** Nhóm muốn truyền `tenant-id` qua nhiều service. Những điều kiện bảo mật, cardinality và propagation nào cần xem xét?
-9. **Log correlation:** Trace có lỗi ở payment provider. Làm thế nào dùng traceId/spanId để tìm log liên quan?
-10. **Giới hạn:** Một span payment có status OK nhưng database rollback. Vì sao trace không đủ chứng minh giao dịch đã thành công?
-11. **Spring Modulith:** Insight starter đã bật module observability nhưng không thấy trace trên Zipkin. Những dependency và cấu hình nào còn có thể thiếu?
-12. **Thiết kế:** Khi nào nên tạo span thủ công? Vì sao không nên tạo span cho mọi method?
+1. **Trace and span:** An order creation request produces one trace with six spans. Explain why there are six span IDs but only one trace ID.
+2. **Facade:** Why is Micrometer Tracing called a facade? What roles do the bridge and exporter perform?
+3. **Observation:** An Observation is created in Spring Boot. Under what condition does it produce a span instead of only recording a metric?
+4. **Module spans:** Spring Modulith creates a module entry span for a call into inventory. What metadata can be used to identify the module and invocation type?
+5. **Propagation:** Service A sends an HTTP call to service B, but the trace splits. List the steps to check sender injection, receiver extraction, and propagation format.
+6. **Async:** A listener using `@Async` runs on a different thread and loses trace context. Propose how to configure context propagation in Spring Boot.
+7. **Sampling:** Production samples at 10%. Why can't the number of visible traces be used to report exact request counts?
+8. **Baggage:** A team wants to propagate `tenant-id` across services. What security, cardinality, and propagation considerations must be evaluated?
+9. **Log correlation:** A trace shows an error at the payment provider. How do you use traceId/spanId to find the related logs?
+10. **Limitations:** A payment span has status OK, yet the database rolled back. Why is a trace insufficient to prove the transaction succeeded?
+11. **Spring Modulith:** The Insight starter has enabled module observability, yet no traces appear in Zipkin. What dependencies and configurations might still be missing?
+12. **Design:** When should you create a manual span? Why should you avoid creating a span for every method?
 
-## 21. Tổng kết
+## 21. Summary
 
-**Micrometer Tracing cung cấp lớp API thống nhất để tạo, quản lý và truyền distributed trace trong ứng dụng Spring.** Nó giúp biến những hoạt động đã được instrument thành spans có quan hệ, metadata và thời lượng, từ đó người vận hành lần theo một request qua nhiều thành phần và dịch vụ.
+**Micrometer Tracing provides a unified API layer for creating, managing, and propagating distributed traces in Spring applications.** It turns instrumented operations into spans with relationships, metadata, and durations, allowing operators to follow a request across multiple components and services.
 
-Trong hệ sinh thái Spring Boot:
+In the Spring Boot ecosystem:
 
-- Micrometer Observation cung cấp điểm instrument chung;
-- Micrometer Tracing kết nối observations với span lifecycle;
-- bridge nối API với OpenTelemetry hoặc Brave;
-- propagator duy trì trace context qua các ranh giới;
-- exporter/reporter gửi spans tới collector/backend;
-- sampling kiểm soát lượng dữ liệu được giữ;
-- MDC correlation giúp tìm log theo trace;
-- Spring Modulith bổ sung module entry spans để thấy tương tác ở ranh giới application module.
+- Micrometer Observation provides the common instrumentation point;
+- Micrometer Tracing connects observations to the span lifecycle;
+- a bridge connects the API to OpenTelemetry or Brave;
+- a propagator maintains trace context across boundaries;
+- an exporter/reporter sends spans to a collector/backend;
+- sampling controls how much data is retained;
+- MDC correlation helps find logs by trace;
+- Spring Modulith adds module entry spans to expose interactions at application module boundaries.
 
-Khi kết hợp module graph, Actuator, event metrics, tracing và context propagation, nhóm phát triển có thể kiểm chứng kiến trúc mô-đun từ cả cấu trúc lẫn hành vi runtime. Tuy nhiên, tracing là **bằng chứng quan sát có giới hạn bởi instrumentation, sampling và propagation**; tính đúng đắn nghiệp vụ vẫn cần được bảo vệ bằng transaction, invariant, idempotency, kiểm thử và đối soát.
+When combining the module graph, Actuator, event metrics, tracing, and context propagation, development teams can verify modular architecture from both structural and runtime perspectives. However, tracing is **observability evidence bounded by instrumentation, sampling, and propagation**; business correctness must still be safeguarded through transactions, invariants, idempotency, testing, and reconciliation.
 
-### Tài liệu tham khảo
+### References
 
 1. [Micrometer Tracing — Reference Documentation](https://docs.micrometer.io/tracing/reference/).
 2. [Micrometer Tracing — Configuring with Micrometer Observation](https://docs.micrometer.io/tracing/reference/configuring.html).
 3. [Micrometer Tracing — Using Micrometer Tracing Directly](https://docs.micrometer.io/tracing/reference/api.html).
 4. [Micrometer Tracing — Span and Baggage Scopes](https://docs.micrometer.io/tracing/reference/context-contracts.html).
 5. [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html).
-6. [Spring Boot — Observability và Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
+6. [Spring Boot — Observability and Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
 7. [Spring Modulith — Production-ready Features: Observing Application Modules](https://docs.spring.io/spring-modulith/reference/production-ready.html).

@@ -1,14 +1,14 @@
-# Mảng, đối tượng lồng nhau và biểu thức ANY hoặc EVERY trong Couchbase SQL++
+# Arrays, Nested Objects, and ANY or EVERY Expressions in Couchbase SQL++
 
-> **Mục tiêu bài học:** Truy cập đúng object và array trong JSON document, hiểu cách `ANY`, `EVERY` và `ANY AND EVERY` đánh giá điều kiện, viết truy vấn trên mảng object nhiều cấp và dùng chúng trong Spring Data Couchbase `@Query`.
+> **Lesson Goal:** Properly access objects and arrays in JSON documents, understand how `ANY`, `EVERY`, and `ANY AND EVERY` evaluate conditions, write queries over multi-level object arrays, and use them in Spring Data Couchbase `@Query`.
 
-Trong module **SPRING_DATA_COUCHBASE**, Spring Data lưu entity Java thành JSON document ở bucket/scope/collection của Couchbase. Dữ liệu thực tế thường có cấu trúc nhiều cấp: thuộc tính kỹ thuật là object, danh sách nhãn là mảng chuỗi, còn các biến thể sản phẩm là mảng object. **SQL++** (trước đây thường gọi **N1QL**) cho phép truy vấn trực tiếp các cấu trúc này mà không cần tách chúng thành nhiều bảng quan hệ.
+In the **SPRING_DATA_COUCHBASE** module, Spring Data persists Java entities as JSON documents in Couchbase buckets/scopes/collections. Real-world data often has multi-level structures: technical attributes are objects, tag lists are string arrays, and product variants are arrays of objects. **SQL++** (formerly often called **N1QL**) lets you query these structures directly without splitting them across multiple relational tables.
 
-Một quy tắc xuyên suốt: **đường dẫn JSON** lấy giá trị ở một vị trí; **`ANY`** hỏi có phần tử thỏa điều kiện hay không; **`EVERY`** hỏi tất cả phần tử có thỏa điều kiện hay không. Việc phân biệt ba cách đọc này quyết định tính đúng đắn của bộ lọc nghiệp vụ.
+One overarching rule: **JSON paths** read a value at a single location; **`ANY`** asks whether at least one element satisfies a condition; **`EVERY`** asks whether all elements satisfy a condition. Distinguishing these three ways of reading data determines the correctness of business filters.
 
-## 1. Dữ liệu mẫu và mục tiêu truy vấn
+## 1. Sample Data and Query Goals
 
-Giả sử hệ thống có bucket `catalog`, scope `commerce` và collection `products`. Mỗi sản phẩm là một document JSON. Bốn document sau minh họa các tình huống phổ biến.
+Suppose the system has bucket `catalog`, scope `commerce`, and collection `products`. Each product is a JSON document. The four documents below illustrate common scenarios.
 
 **Document ID: `product::KB-100`**
 
@@ -16,7 +16,7 @@ Giả sử hệ thống có bucket `catalog`, scope `commerce` và collection `p
 {
   "sku": "KB-100",
   "category": "keyboard",
-  "name": "Bàn phím cơ TKL",
+  "name": "TKL Mechanical Keyboard",
   "active": true,
   "specs": {
     "layout": "TKL",
@@ -52,7 +52,7 @@ Giả sử hệ thống có bucket `catalog`, scope `commerce` và collection `p
 {
   "sku": "KB-200",
   "category": "keyboard",
-  "name": "Bàn phím văn phòng",
+  "name": "Office Keyboard",
   "active": true,
   "specs": {
     "layout": "75%",
@@ -88,7 +88,7 @@ Giả sử hệ thống có bucket `catalog`, scope `commerce` và collection `p
 {
   "sku": "MS-100",
   "category": "mouse",
-  "name": "Chuột văn phòng",
+  "name": "Office Mouse",
   "active": false,
   "specs": {
     "connection": { "type": "wireless" }
@@ -104,33 +104,33 @@ Giả sử hệ thống có bucket `catalog`, scope `commerce` và collection `p
 {
   "sku": "HS-100",
   "category": "headset",
-  "name": "Tai nghe cơ bản",
+  "name": "Basic Headset",
   "active": true,
   "specs": {},
   "tags": ["audio"]
 }
 ```
 
-Những document này đặt ra các câu hỏi khác nhau:
+These documents pose different questions:
 
-- **Object lồng nhau:** sản phẩm có `specs.connection.type = "wireless"`?
-- **Mảng chuỗi:** sản phẩm có nhãn `wireless` trong `tags`?
-- **Mảng object:** có **ít nhất một** biến thể màu trắng **còn hàng**?
-- **Điều kiện toàn bộ:** **mọi** biến thể có `stock > 0`?
-- **Nhiều cấp mảng:** có biến thể nào có kho `HCM` với `qty > 0`?
-- **Dữ liệu không đồng nhất:** `variants: []` khác gì với **không có** trường `variants`?
+- **Nested objects:** does the product have `specs.connection.type = "wireless"`?
+- **String arrays:** does the product have the tag `wireless` in `tags`?
+- **Object arrays:** is there **at least one** white variant **in stock**?
+- **Universal condition:** do **all** variants have `stock > 0`?
+- **Multi-level arrays:** is there any variant stocked at warehouse `HCM` with `qty > 0`?
+- **Heterogeneous data:** how does `variants: []` differ from **not having** the `variants` field at all?
 
-Các câu SQL++ bên dưới dùng đường dẫn đầy đủ:
+The SQL++ statements below use the full path:
 
 ```sql
 FROM `catalog`.`commerce`.`products` AS p
 ```
 
-`catalog` là bucket, `commerce` là scope, `products` là collection và `p` là bí danh document. Dấu backtick bao tên keyspace là dấu trích dẫn **định danh**; dấu nháy đôi `"white"` là **giá trị chuỗi**. Chỉ mục, quyền truy vấn và dữ liệu thật phải tồn tại để chạy ví dụ trên Couchbase.
+`catalog` is the bucket, `commerce` is the scope, `products` is the collection, and `p` is the document alias. Backticks around keyspace names are **identifier** quotes; double quotes `"white"` denote a **string value**. Indexes, query permissions, and real data must exist to run these examples on Couchbase.
 
-## 2. Truy cập object lồng nhau bằng dấu chấm
+## 2. Accessing Nested Objects with Dot Notation
 
-Với object `specs` chứa object `connection`, đường dẫn dùng dấu chấm:
+For a `specs` object containing a `connection` object, paths use dots:
 
 ```sql
 SELECT p.sku,
@@ -140,21 +140,21 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.specs.connection.type = "wireless";
 ```
 
-Trong dữ liệu mẫu, KB-200 và MS-100 có `connectionType = "wireless"`. KB-100 có `wired`; HS-100 thiếu `specs.connection` nên không thỏa điều kiện.
+In the sample data, KB-200 and MS-100 have `connectionType = "wireless"`. KB-100 is `wired`; HS-100 lacks `specs.connection` and therefore does not match.
 
-Mỗi dấu chấm có nghĩa là **đi sâu thêm một cấp object**. Chẳng hạn:
+Each dot means **descending one more object level**. For example:
 
-| Biểu thức | Giá trị ở KB-100 | Ý nghĩa |
+| Expression | Value in KB-100 | Meaning |
 | --- | --- | --- |
-| `p.sku` | `"KB-100"` | Trường ở cấp gốc |
-| `p.specs` | Một object | Toàn bộ object kỹ thuật |
-| `p.specs.layout` | `"TKL"` | Một thuộc tính cấp hai |
-| `p.specs.connection.type` | `"wired"` | Thuộc tính bên trong object cấp ba |
-| `p.specs.connection.ports` | `["USB-C"]` | Một mảng nằm trong object lồng nhau |
+| `p.sku` | `"KB-100"` | Root-level field |
+| `p.specs` | An object | Entire technical specs object |
+| `p.specs.layout` | `"TKL"` | A second-level property |
+| `p.specs.connection.type` | `"wired"` | Property inside a third-level object |
+| `p.specs.connection.ports` | `["USB-C"]` | An array nested inside a nested object |
 
-### Tên thuộc tính đặc biệt
+### Special Property Names
 
-Nếu JSON có khóa chứa ký tự đặc biệt như `"screen.size"` hoặc `"width-mm"`, cần trích dẫn **toàn bộ tên thuộc tính** bằng backtick trong SQL++:
+If JSON has keys containing special characters such as `"screen.size"` or `"width-mm"`, you must quote **the entire property name** with backticks in SQL++:
 
 ```sql
 SELECT p.`screen.size` AS screenSize,
@@ -162,11 +162,11 @@ SELECT p.`screen.size` AS screenSize,
 FROM `catalog`.`commerce`.`products` AS p;
 ```
 
-Đường dẫn dùng tên thuộc tính đã được trích dẫn trong khối SQL++ trên (một trường có dấu chấm) khác `p.screen.size` (đường dẫn hai cấp). Các trường này chưa xuất hiện trong bộ dữ liệu mẫu; đoạn trên minh họa cú pháp với JSON tương ứng, chẳng hạn `{"screen.size": 24, "dimensions": {"width-mm": 360}}`.
+The path using the quoted property name in the SQL++ block above (a single field containing a dot) differs from `p.screen.size` (a two-level path). These fields do not yet appear in the sample dataset; the snippet above illustrates the syntax for matching JSON such as `{"screen.size": 24, "dimensions": {"width-mm": 360}}`.
 
-### Không có trường không giống trường bằng `null`
+### Missing Field Is Not the Same as a `null` Field
 
-Ở HS-100, `specs` là object rỗng nên `p.specs.connection` trả về **MISSING**. Trong JSON khác, `"connection": null` biểu thị giá trị **NULL** có tồn tại. Phân biệt bằng các vị từ:
+In HS-100, `specs` is an empty object, so `p.specs.connection` evaluates to **MISSING**. In other JSON documents, `"connection": null` represents an existing **NULL** value. Distinguish them with predicates:
 
 ```sql
 SELECT p.sku
@@ -180,11 +180,11 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.specs.connection IS VALUED;
 ```
 
-`IS MISSING` kiểm tra thiếu trường; `IS VALUED` chỉ đúng khi có giá trị khác `NULL` và `MISSING`. Trong `WHERE`, chỉ biểu thức đánh giá thành **TRUE** mới được chọn; phép so sánh với đường dẫn thiếu trường sẽ không làm document được giữ lại.
+`IS MISSING` checks for absence of the field; `IS VALUED` is true only when there is a value other than `NULL` and `MISSING`. In `WHERE`, only expressions evaluating to **TRUE** are selected; comparing a missing path will not keep the document.
 
-## 3. Mảng JSON: đọc một phần tử và hiểu giới hạn
+## 3. JSON Arrays: Reading a Single Element and Understanding Limits
 
-Cú pháp `array[index]` đọc một phần tử theo vị trí, **đếm từ 0**:
+The syntax `array[index]` reads a single element by position, **0-indexed**:
 
 ```sql
 SELECT p.sku,
@@ -195,7 +195,7 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.sku = "KB-100";
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```json
 {
@@ -206,13 +206,13 @@ Kết quả minh họa:
 }
 ```
 
-Đường dẫn `p.variants[0].warehouses[0].code` đi qua **mảng → object → mảng → object**. Nếu array rỗng, thiếu phần tử hoặc thiếu thuộc tính, giá trị có thể là `MISSING`. Một giá trị `MISSING` thường bị lược khỏi object chiếu trong kết quả.
+The path `p.variants[0].warehouses[0].code` traverses **array → object → array → object**. If an array is empty, lacks an element, or lacks a property, the value can be `MISSING`. A `MISSING` value is typically omitted from the projected result object.
 
-Tuy nhiên, chỉ số `[0]` không diễn đạt được yêu cầu “**có một phần tử bất kỳ** thỏa điều kiện”. Ví dụ KB-200 có biến thể trắng ở vị trí thứ hai; `p.variants[0].color = "white"` sẽ bỏ sót KB-200. Đó là lý do cần các biểu thức định lượng trên mảng.
+However, indexing `[0]` cannot express "**there exists any element** satisfying a condition". For example, KB-200 has its white variant in the second position; `p.variants[0].color = "white"` would miss KB-200. That is why array quantifier expressions are needed.
 
-## 4. `ANY`: có ít nhất một phần tử thỏa điều kiện
+## 4. `ANY`: At Least One Element Satisfies the Condition
 
-`ANY` là biểu thức kiểm tra **tồn tại** phần tử thỏa biểu thức Boolean.
+`ANY` is an expression that checks for the **existence** of an element satisfying a Boolean expression.
 
 ```sql
 ANY variable IN arrayExpression
@@ -220,16 +220,16 @@ SATISFIES condition
 END
 ```
 
-Trong đó:
+Where:
 
-- `variable` là biến cục bộ, chỉ có ý nghĩa trong điều kiện của `ANY`.
-- `arrayExpression` phải biểu diễn mảng muốn xét.
-- `condition` là điều kiện được đánh giá cho mỗi phần tử.
-- Biểu thức trả về TRUE nếu **có ít nhất một phần tử** thỏa.
+- `variable` is a local variable meaningful only within the `ANY` condition.
+- `arrayExpression` must evaluate to the array to inspect.
+- `condition` is the predicate evaluated for each element.
+- The expression returns TRUE if **at least one element** satisfies it.
 
-### `ANY` với mảng chuỗi
+### `ANY` with String Arrays
 
-Tìm sản phẩm có nhãn `wireless`:
+Find products with the `wireless` tag:
 
 ```sql
 SELECT p.sku, p.tags
@@ -239,11 +239,11 @@ WHERE ANY tag IN p.tags
       END;
 ```
 
-Chỉ KB-200 có phần tử `"wireless"` trong `tags`. MS-100 kết nối không dây nhưng `tags` rỗng; hai trường này mang ý nghĩa khác nhau. Viết `p.tags = "wireless"` là so sánh **mảng** với **chuỗi**, không biểu thị kiểm tra thành viên.
+Only KB-200 has the element `"wireless"` in `tags`. MS-100 has a wireless connection but `tags` is empty; those two fields carry different meanings. Writing `p.tags = "wireless"` compares an **array** to a **string**, which does not perform membership testing.
 
-### `ANY` với mảng object
+### `ANY` with Object Arrays
 
-Tìm sản phẩm có biến thể **màu trắng và tồn kho dương**:
+Find products that have a **white variant with positive stock**:
 
 ```sql
 SELECT p.sku, p.name
@@ -253,19 +253,19 @@ WHERE ANY v IN p.variants
       END;
 ```
 
-Kết quả chỉ có **KB-200**. KB-100 có biến thể màu trắng nhưng `stock = 0`, nên không thỏa.
+The result contains only **KB-200**. KB-100 has a white variant, but `stock = 0`, so it does not match.
 
-**Một bẫy logic quan trọng:** viết hai `ANY` tách nhau có thể làm sai điều kiện “cùng một biến thể”:
+**An important logic trap:** writing two separate `ANY` clauses can violate the "same variant" requirement:
 
 ```sql
--- Sai nếu nghiệp vụ yêu cầu chính biến thể màu trắng phải còn hàng.
+-- Wrong if the business rule requires that the white variant itself is in stock.
 WHERE ANY v IN p.variants SATISFIES v.color = "white" END
   AND ANY w IN p.variants SATISFIES w.stock > 0 END
 ```
 
-KB-100 có biến thể trắng hết hàng và biến thể đen còn hàng, vì vậy **cả hai `ANY` riêng biệt đều TRUE**. Để đảm bảo cả hai điều kiện áp dụng trên **cùng một phần tử**, đặt chúng chung trong một `SATISFIES` với cùng biến `v`.
+KB-100 has an out-of-stock white variant and an in-stock black variant, so **both separate `ANY` expressions are TRUE**. To ensure both conditions apply to **the same element**, place them together inside a single `SATISFIES` using the same variable `v`.
 
-### `ANY` khi kết hợp điều kiện ngoài mảng
+### Combining `ANY` with Non-Array Conditions
 
 ```sql
 SELECT p.sku
@@ -277,11 +277,11 @@ WHERE p.active = true
       END;
 ```
 
-Truy vấn chọn những bàn phím đang hoạt động có **ít nhất một biến thể** còn từ 5 đơn vị trở lên. Với dữ liệu mẫu, KB-100 và KB-200 đều đáp ứng.
+This query selects active keyboards that have **at least one variant** with 5 or more units in stock. With the sample data, both KB-100 and KB-200 match.
 
-## 5. `EVERY`: tất cả phần tử đều thỏa
+## 5. `EVERY`: All Elements Satisfy the Condition
 
-Trong khi `ANY` biểu diễn “tồn tại ít nhất một”, `EVERY` biểu diễn “với **mọi** phần tử”. Cú pháp:
+While `ANY` expresses "there exists at least one", `EVERY` expresses "for **every** element". Syntax:
 
 ```sql
 EVERY variable IN arrayExpression
@@ -289,7 +289,7 @@ SATISFIES condition
 END
 ```
 
-Ví dụ: tìm sản phẩm mà **mọi biến thể** đều còn hàng:
+Example: find products where **every variant** is in stock:
 
 ```sql
 SELECT p.sku
@@ -299,22 +299,22 @@ WHERE EVERY v IN p.variants
       END;
 ```
 
-Trong dữ liệu mẫu:
+In the sample data:
 
-| Sản phẩm | `variants` | `ANY v ... stock > 0` | `EVERY v ... stock > 0` |
+| Product | `variants` | `ANY v ... stock > 0` | `EVERY v ... stock > 0` |
 | --- | --- | --- | --- |
-| KB-100 | Đen: 12; trắng: 0 | TRUE | FALSE |
-| KB-200 | Xám: 7; trắng: 3 | TRUE | TRUE |
-| MS-100 | Mảng rỗng `[]` | FALSE | **TRUE** |
-| HS-100 | Không có trường `variants` | Không thỏa `WHERE` | Không thỏa `WHERE` |
+| KB-100 | Black: 12; white: 0 | TRUE | FALSE |
+| KB-200 | Gray: 7; white: 3 | TRUE | TRUE |
+| MS-100 | Empty array `[]` | FALSE | **TRUE** |
+| HS-100 | Missing `variants` field | Fails `WHERE` | Fails `WHERE` |
 
-Điểm dễ bỏ qua là **`EVERY` với mảng rỗng trả về TRUE**. Đây là quy tắc logic “mọi phần tử thỏa điều kiện” khi **không có phần tử nào phản ví dụ** (*vacuous truth*). Với MS-100, không có biến thể nào vi phạm `stock > 0`. Vì vậy, `EVERY` **không tự bảo đảm mảng có phần tử**.
+An easily overlooked detail is that **`EVERY` over an empty array returns TRUE**. This follows the logical rule "every element satisfies the condition" when **there is no counterexample element** (*vacuous truth*). For MS-100, no variant violates `stock > 0`. Therefore, `EVERY` **does not by itself guarantee that the array is non-empty**.
 
-Trong khi đó, HS-100 **thiếu hẳn trường `variants`**. Thiếu trường không đồng nghĩa với một mảng `[]`; khi đưa biểu thức lên `WHERE`, không nên xem document thiếu trường là đã thỏa điều kiện “mọi biến thể”. Có thể thêm kiểm tra kiểu dữ liệu và độ dài mảng để chính sách lọc rõ ràng.
+Meanwhile, HS-100 **completely lacks the `variants` field**. A missing field is not equivalent to an empty array `[]`; when putting an expression in `WHERE`, a document missing the field should not be treated as satisfying "every variant". You can add type and length checks to make the filtering policy explicit.
 
-### Khi nghiệp vụ yêu cầu ít nhất một biến thể
+### When Business Logic Requires at Least One Variant
 
-Thêm điều kiện mảng có phần tử:
+Add a condition ensuring the array has elements:
 
 ```sql
 SELECT p.sku
@@ -326,11 +326,11 @@ WHERE p.variants IS ARRAY
       END;
 ```
 
-Truy vấn này trả về **KB-200**. Điều kiện `IS ARRAY` xác minh loại dữ liệu, còn `ARRAY_LENGTH(p.variants) > 0` loại mảng rỗng. Cách viết này phù hợp với yêu cầu “sản phẩm phải có biến thể và tất cả biến thể phải còn hàng”.
+This query returns **KB-200**. The `IS ARRAY` condition verifies the data type, while `ARRAY_LENGTH(p.variants) > 0` excludes empty arrays. This style fits the requirement "the product must have variants and all variants must be in stock".
 
-### `ANY AND EVERY`: ít nhất một phần tử và mọi phần tử
+### `ANY AND EVERY`: At Least One Element and Every Element
 
-SQL++ còn hỗ trợ:
+SQL++ also supports:
 
 ```sql
 ANY AND EVERY v IN p.variants
@@ -338,9 +338,9 @@ SATISFIES v.stock > 0
 END
 ```
 
-Biểu thức này yêu cầu **mảng có ít nhất một phần tử thỏa và mọi phần tử đều thỏa**. Nó trả về FALSE đối với mảng rỗng, trong khi `EVERY` đơn thuần trả về TRUE với mảng rỗng.
+This expression requires **the array to have at least one matching element and every element to match**. It returns FALSE for an empty array, whereas plain `EVERY` returns TRUE for an empty array.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT p.sku
@@ -350,21 +350,21 @@ WHERE ANY AND EVERY v IN p.variants
       END;
 ```
 
-Trong dữ liệu mẫu, chỉ KB-200 được chọn. Cả hai cách viết `ANY AND EVERY` và `ARRAY_LENGTH(...) > 0 AND EVERY ...` đều diễn đạt mục tiêu với mảng hợp lệ. Biến thể có `stock` không tồn tại hoặc không phải số vẫn cần được xử lý theo quy tắc dữ liệu thực tế.
+In the sample data, only KB-200 is selected. Both `ANY AND EVERY` and `ARRAY_LENGTH(...) > 0 AND EVERY ...` express this goal for valid arrays. Variants where `stock` is missing or non-numeric still need to be handled according to real-world data rules.
 
-### So sánh ba biểu thức định lượng
+### Comparing the Three Quantifier Expressions
 
-| Biểu thức | Mảng `[]` | Mảng `[0, 3]` với điều kiện `x > 0` | Mảng `[1, 3]` với điều kiện `x > 0` |
+| Expression | Array `[]` | Array `[0, 3]` with `x > 0` | Array `[1, 3]` with `x > 0` |
 | --- | --- | --- | --- |
 | `ANY x IN a SATISFIES x > 0 END` | FALSE | TRUE | TRUE |
 | `EVERY x IN a SATISFIES x > 0 END` | TRUE | FALSE | TRUE |
 | `ANY AND EVERY x IN a SATISFIES x > 0 END` | FALSE | FALSE | TRUE |
 
-Khi giải bài toán, hãy chuyển câu yêu cầu thành các lượng từ rõ ràng: **“có ít nhất một” → `ANY`**, **“tất cả” → `EVERY`**, **“tất cả và mảng không rỗng” → `ANY AND EVERY`**. Tránh suy luận từ tên cột hay giá trị trả về của một document riêng lẻ.
+When solving problems, translate requirements into explicit quantifiers: **"at least one" → `ANY`**, **"all" → `EVERY`**, **"all and non-empty array" → `ANY AND EVERY`**. Avoid guessing from column names or the output of a single document.
 
-## 6. Mảng lồng trong mảng: kết hợp hai `ANY`
+## 6. Nested Arrays Inside Arrays: Combining Two `ANY` Clauses
 
-Các biến thể có mảng `warehouses` chứa những kho phân phối. Để trả lời “có biến thể nào còn hàng tại kho HCM?”, cần duyệt **hai cấp mảng**:
+Variants have a `warehouses` array listing distribution centers. To answer "is there any variant in stock at warehouse HCM?", you must traverse **two array levels**:
 
 ```sql
 SELECT p.sku, p.name
@@ -376,9 +376,9 @@ WHERE ANY v IN p.variants
       END;
 ```
 
-Trong ví dụ, cả **KB-100** và **KB-200** có biến thể chứa kho HCM với số lượng dương. Biến `v` đại diện cho **một biến thể**, còn `w` đại diện cho **một kho của chính biến thể đó**.
+In the example, both **KB-100** and **KB-200** have variants with positive quantity at warehouse HCM. Variable `v` represents **one variant**, and `w` represents **one warehouse of that specific variant**.
 
-Nếu yêu cầu là “biến thể **màu trắng** phải còn hàng **tại HCM**”, gắn toàn bộ điều kiện vào cùng một biến thể:
+If the requirement is "the **white** variant must be in stock **at HCM**", bind all conditions to the same variant variable:
 
 ```sql
 SELECT p.sku
@@ -391,9 +391,9 @@ WHERE ANY v IN p.variants
       END;
 ```
 
-Chỉ **KB-200** thỏa. KB-100 có hàng tại HCM ở biến thể **đen**, nhưng biến thể **trắng** đã hết hàng ở HCM. Quan hệ cha-con ở đây rất quan trọng: `w` phải được chọn từ `v.warehouses`, không phải một mảng kho của biến thể khác.
+Only **KB-200** matches. KB-100 has stock at HCM for its **black** variant, while its **white** variant is out of stock at HCM. The parent-child relationship here is crucial: `w` must be drawn from `v.warehouses`, not from another variant's warehouse array.
 
-Có thể kết hợp `ANY` ở cấp ngoài với `EVERY` ở cấp trong:
+You can combine an outer `ANY` with an inner `EVERY`:
 
 ```sql
 SELECT p.sku
@@ -406,11 +406,11 @@ WHERE ANY v IN p.variants
       END;
 ```
 
-Truy vấn này hỏi “có ít nhất một biến thể có danh sách kho không rỗng, và **mọi kho của biến thể ấy** có số lượng không âm?”. Điều kiện độ dài mảng tránh trường hợp `EVERY` TRUE vì mảng kho rỗng. Với dữ liệu không tin cậy, có thể thêm `v.warehouses IS ARRAY` để lọc đúng kiểu dữ liệu.
+This query asks "is there at least one variant with a non-empty warehouse list where **every warehouse of that variant** has a non-negative quantity?". The array length check prevents `EVERY` from returning TRUE on an empty warehouse array. With untrusted data, you can add `v.warehouses IS ARRAY` to enforce the proper data type.
 
-## 7. Biến đổi mảng khi `SELECT`: `ARRAY ... FOR ... WHEN ... END`
+## 7. Transforming Arrays in `SELECT`: `ARRAY ... FOR ... WHEN ... END`
 
-`ANY` và `EVERY` chủ yếu phục vụ **điều kiện**. Nếu cần trả về danh sách các giá trị trong một mảng, dùng biểu thức `ARRAY`:
+`ANY` and `EVERY` primarily serve **filter conditions**. When you need to return a list of values from an array, use an `ARRAY` expression:
 
 ```sql
 SELECT p.sku,
@@ -423,7 +423,7 @@ WHERE p.variants IS ARRAY
 ORDER BY p.sku;
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```json
 [
@@ -433,11 +433,11 @@ Kết quả minh họa:
 ]
 ```
 
-`FOR v IN p.variants` duyệt các biến thể; `WHEN v.stock > 0` chỉ giữ các biến thể còn hàng; `v.color` quyết định giá trị đưa vào mảng mới. Điều kiện `p.variants IS ARRAY` giúp loại document có cấu trúc thiếu hoặc sai kiểu khỏi ví dụ.
+`FOR v IN p.variants` iterates over variants; `WHEN v.stock > 0` keeps only in-stock variants; `v.color` determines the value placed in the new array. The `p.variants IS ARRAY` predicate excludes documents with missing or wrong-typed structures from the example.
 
-### Khi cần mỗi phần tử là một dòng: `UNNEST`
+### When Each Element Should Be a Row: `UNNEST`
 
-Nếu hệ thống cần xuất **một dòng cho từng biến thể**, thay vì một dòng cho mỗi sản phẩm, dùng `UNNEST`:
+If the system needs to output **one row per variant**, rather than one row per product, use `UNNEST`:
 
 ```sql
 SELECT p.sku, v.color, v.stock
@@ -447,22 +447,22 @@ WHERE v.stock > 0
 ORDER BY p.sku, v.color;
 ```
 
-Kết quả có một dòng biến thể đen của KB-100 và hai dòng biến thể xám, trắng của KB-200. `UNNEST` thay đổi số lượng dòng kết quả: một document có thể sinh nhiều dòng và document có mảng rỗng sẽ không có dòng theo phép `UNNEST` thông thường.
+The result has one row for KB-100's black variant and two rows for KB-200's gray and white variants. `UNNEST` changes result cardinality: one document can produce multiple rows, and documents with empty arrays produce no rows under a standard `UNNEST`.
 
-| Mục đích | Kỹ thuật phù hợp |
+| Goal | Suitable Technique |
 | --- | --- |
-| Lấy phần tử ở vị trí cố định | `array[index]` |
-| Lọc document nếu tồn tại phần tử phù hợp | `ANY` |
-| Lọc document khi mọi phần tử phù hợp | `EVERY` |
-| Mọi phần tử phù hợp và mảng không rỗng | `ANY AND EVERY` |
-| Tạo mảng giá trị mới từ mảng đầu vào | `ARRAY ... FOR ... WHEN ... END` |
-| Biến từng phần tử mảng thành hàng kết quả | `UNNEST` |
+| Read an element at a fixed index | `array[index]` |
+| Filter documents if a matching element exists | `ANY` |
+| Filter documents when all elements match | `EVERY` |
+| All elements match and array is non-empty | `ANY AND EVERY` |
+| Build a new array of values from an input array | `ARRAY ... FOR ... WHEN ... END` |
+| Turn each array element into a result row | `UNNEST` |
 
-## 8. Áp dụng `ANY` và `EVERY` trong Spring Data Couchbase `@Query`
+## 8. Applying `ANY` and `EVERY` in Spring Data Couchbase `@Query`
 
-Trong Spring Data Couchbase, entity Java có thể chứa object lồng nhau và `List` ánh xạ về JSON object/array. Tầng Repository cho phép viết SQL++ trong `@Query`, trong đó `#{#n1ql.selectEntity}` và `#{#n1ql.filter}` là các biểu thức hỗ trợ của Spring Data. Chữ `n1ql` trong tên API được giữ vì lý do tương thích; câu truy vấn cuối cùng vẫn là SQL++.
+In Spring Data Couchbase, Java entities can contain nested objects and `List` fields that map to JSON objects/arrays. The Repository layer lets you write SQL++ inside `@Query`, where `#{#n1ql.selectEntity}` and `#{#n1ql.filter}` are Spring Data helper expressions. The `n1ql` word in the API name is kept for compatibility; the resulting query is still SQL++.
 
-Giả sử kết nối đã chọn bucket `catalog`, entity `Product` ánh xạ đến scope `commerce` và collection `products`:
+Suppose the connection already selects bucket `catalog`, and the `Product` entity maps to scope `commerce` and collection `products`:
 
 ```java
 import java.util.List;
@@ -511,19 +511,19 @@ public class Product {
         public Warehouse() {}
     }
 
-    // Bổ sung getter/setter hoặc accessors theo convention của dự án.
+    // Add getters/setters or accessors per project convention.
 }
 ```
 
-Ở đây:
+Here:
 
-- `List<String> tags` đại diện cho mảng các chuỗi.
-- `List<Variant> variants` đại diện cho mảng các object.
-- `Variant.warehouses` là mảng object lồng thêm một cấp.
-- `Specs.connection.type` tương ứng đường dẫn SQL++ `specs.connection.type`.
-- `@Id` ánh xạ document ID từ metadata, không đòi hỏi JSON body có trường `id`.
+- `List<String> tags` represents an array of strings.
+- `List<Variant> variants` represents an array of objects.
+- `Variant.warehouses` is an object array nested one level deeper.
+- `Specs.connection.type` corresponds to the SQL++ path `specs.connection.type`.
+- `@Id` maps the document ID from metadata without requiring an `id` field in the JSON body.
 
-Một repository truy vấn biến thể màu trắng còn hàng:
+A repository querying for in-stock white variants:
 
 ```java
 import java.util.List;
@@ -546,35 +546,35 @@ public interface ProductRepository extends CouchbaseRepository<Product, String> 
 }
 ```
 
-Ví dụ gọi:
+Invocation example:
 
 ```java
 List<Product> result =
     productRepository.findByVariant("keyboard", "white", 1);
 ```
 
-Trên những document được ánh xạ đúng, kết quả nghiệp vụ là **KB-200**. Các thành phần có ý nghĩa:
+Over properly mapped documents, the business result is **KB-200**. Key components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `#{#n1ql.selectEntity}` | Sinh phần `SELECT/FROM` cho phép ánh xạ full entity, gồm metadata cần thiết |
-| `#{#n1ql.filter}` | Giới hạn document theo discriminator kiểu entity do Spring Data quản lý |
-| `category = $category` | Điều kiện trên trường JSON cấp gốc với tham số có tên |
-| `ANY v IN variants ... END` | Kiểm tra các object trong mảng `variants` |
-| `$color` và `$minStock` | Giá trị được Spring Data ràng buộc từ các tham số `@Param` |
+| `#{#n1ql.selectEntity}` | Generates the `SELECT/FROM` clause enabling full entity mapping, including required metadata |
+| `#{#n1ql.filter}` | Restricts documents by the entity type discriminator managed by Spring Data |
+| `category = $category` | Condition on a root-level JSON field using a named parameter |
+| `ANY v IN variants ... END` | Inspects objects inside the `variants` array |
+| `$color` and `$minStock` | Values bound by Spring Data from `@Param` parameters |
 
-**Đặc biệt:** `$color` là giá trị do người gọi truyền; tuyệt đối tránh nối giá trị người dùng thành đoạn SQL++:
+**Important:** `$color` is a value supplied by the caller; strictly avoid concatenating user input into SQL++ snippets:
 
 ```java
-// Không làm thế này với dữ liệu đầu vào người dùng:
+// Do not do this with user input:
 // String query = "... v.color = \\"" + color + "\\" ...";
 ```
 
-Sử dụng tham số có tên `$color` hoặc vị trí `$1` sẽ giúp tránh nhầm lẫn dấu nháy và giảm rủi ro SQL injection. Tham số nên dùng cho **giá trị**, không dùng để truyền nguyên tên field, tên collection hoặc một mảnh cú pháp động.
+Using named parameters `$color` or positional parameters `$1` avoids quote escaping mistakes and reduces SQL injection risk. Parameters should be used for **values**, not for passing raw field names, collection names, or dynamic syntax fragments.
 
-### `EVERY` trong Repository
+### `EVERY` in Repositories
 
-Nếu nghiệp vụ yêu cầu **mọi biến thể còn hàng và tồn tại ít nhất một biến thể**:
+If business logic requires **every variant to be in stock and at least one variant to exist**:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -584,28 +584,28 @@ Nếu nghiệp vụ yêu cầu **mọi biến thể còn hàng và tồn tại �
 List<Product> findWithAllVariantsInStock(String category);
 ```
 
-Với danh mục `keyboard`, truy vấn này chỉ trả KB-200 trong bộ dữ liệu mẫu. Khi sử dụng `EVERY` đơn thuần trong nghiệp vụ thực tế, hãy quyết định rõ liệu collection có được phép chứa mảng `[]` và kết quả TRUE với mảng rỗng có phù hợp hay không.
+For the `keyboard` category, this query returns only KB-200 in the sample dataset. When using plain `EVERY` in real business logic, decide explicitly whether the collection is allowed to contain empty arrays `[]` and whether returning TRUE for an empty array is acceptable.
 
-### Cẩn trọng với dữ liệu chèn bằng SQL++ hoặc SDK
+### Caution with Data Inserted via SQL++ or the SDK
 
-Các JSON mẫu ở đầu bài không chứa trường phân biệt kiểu của Spring Data. Nếu tự thêm chúng bằng Query Workbench/SDK và không gắn metadata phân loại, `#{#n1ql.filter}` có thể loại các document đó. Để thử Repository, nên lưu dữ liệu bằng chính Spring Data mapping hoặc bảo đảm discriminator (thường là `_class`) phù hợp với entity và cấu hình ứng dụng.
+The sample JSON documents at the beginning of this lesson do not contain Spring Data's type discriminator field. If you insert them manually using Query Workbench/SDK without type classification metadata, `#{#n1ql.filter}` may exclude those documents. To test Repositories, save documents using Spring Data mapping itself, or ensure the discriminator (usually `_class`) matches the entity and application configuration.
 
-Với phương thức trả về **full entity** (`List<Product>`), hãy giữ `#{#n1ql.selectEntity}` để Spring Data tạo phép chiếu chứa thông tin ánh xạ ID/CAS. Câu `SELECT sku, variants` có thể chạy ở Query Workbench nhưng không nhất thiết ánh xạ được một `Product` hoàn chỉnh. Khi chỉ cần vài trường, nên thiết kế projection/DTO có cấu trúc tương ứng.
+For methods returning **full entities** (`List<Product>`), keep `#{#n1ql.selectEntity}` so Spring Data generates a projection containing ID/CAS mapping info. A `SELECT sku, variants` query may run in Query Workbench, but it will not necessarily map to a complete `Product`. When you only need a few fields, design a matching projection/DTO.
 
-### API reactive có thay đổi cú pháp không?
+### Does the Reactive API Change the Syntax?
 
-Không. Một repository reactive dùng `ReactiveCouchbaseRepository<Product, String>` và trả về `Flux<Product>` vẫn có thể sử dụng cùng dạng `@Query` với `ANY` hoặc `EVERY`. Tính reactive thay đổi mô hình thực thi và truyền kết quả, không làm thay đổi ngữ nghĩa SQL++ hay loại bỏ nhu cầu về chỉ mục phù hợp.
+No. A reactive repository using `ReactiveCouchbaseRepository<Product, String>` and returning `Flux<Product>` can use the exact same `@Query` form with `ANY` or `EVERY`. Reactivity changes the execution model and result streaming, not SQL++ semantics or the need for appropriate indexes.
 
-## 9. Chỉ mục cho điều kiện trên mảng và object lồng nhau
+## 9. Indexing Conditions on Arrays and Nested Objects
 
-Truy vấn SQL++ qua **Query Service** cần được tối ưu bằng chỉ mục thích hợp. Trường lồng nhau có thể dùng secondary index trên đường dẫn:
+SQL++ queries via the **Query Service** need to be optimized with appropriate indexes. Nested fields can use a secondary index on the path:
 
 ```sql
 CREATE INDEX idx_products_connection
 ON `catalog`.`commerce`.`products`(specs.connection.type);
 ```
 
-Nhưng truy vấn `ANY` trên **các phần tử mảng** thường cần **array index** để tăng hiệu quả. Ví dụ index màu của từng biến thể:
+However, `ANY` queries on **array elements** typically need an **array index** for efficiency. For example, indexing the color of each variant:
 
 ```sql
 CREATE INDEX idx_products_variant_color
@@ -616,7 +616,7 @@ ON `catalog`.`commerce`.`products`(
 );
 ```
 
-Biểu thức `DISTINCT ARRAY v.color FOR v IN variants END` tạo các khóa chỉ mục trên **giá trị màu bên trong mảng**, thay vì chỉ dựa vào document như một giá trị nguyên khối. Câu SQL++ tương ứng:
+The expression `DISTINCT ARRAY v.color FOR v IN variants END` creates index keys on **the color values inside the array**, rather than indexing the document as a single monolithic value. Corresponding SQL++ query:
 
 ```sql
 EXPLAIN
@@ -627,36 +627,36 @@ WHERE ANY v IN p.variants
       END;
 ```
 
-Chạy `EXPLAIN` để kiểm tra optimizer có dùng đúng chỉ mục hay không. **Có chỉ mục không bảo đảm mọi biểu thức `ANY` hay `EVERY` đều được tối ưu**; truy vấn còn phụ thuộc biểu thức `SATISFIES`, điều kiện kết hợp, thứ tự khóa index, độ chọn lọc, khả năng covering và thống kê dữ liệu.
+Run `EXPLAIN` to verify whether the optimizer uses the expected index. **Having an index does not guarantee every `ANY` or `EVERY` expression will be optimized**; query performance also depends on the `SATISFIES` predicate, combined conditions, index key order, selectivity, covering capability, and data statistics.
 
-Ví dụ trên chỉ lập chỉ mục `v.color`. Nếu nghiệp vụ còn lọc đồng thời `v.stock > 0`, việc tìm được màu qua index không tự chứng minh luôn điều kiện tồn kho. Một array index tổ hợp và cách khai báo điều kiện tương ứng có thể cần thiết; nên thiết kế dựa trên `EXPLAIN` và dữ liệu thật, thay vì tự mặc định chỉ mục trên màu cũng tối ưu mọi điều kiện về tồn kho.
+The example above indexes only `v.color`. If business logic also filters on `v.stock > 0`, finding the color via the index does not automatically prove the stock condition is satisfied by the index alone. A composite array index and corresponding predicate layout may be required; design based on `EXPLAIN` and real data rather than assuming an index on color automatically optimizes all stock predicates.
 
-### Độ mới của dữ liệu sau khi ghi
+### Data Freshness After Writes
 
-Khi Spring Data ghi document, Key/Value Service có thể đã xác nhận thành công trong khi Query/Index Service chưa cập nhật chỉ mục mới. Với scan consistency `NOT_BOUNDED`, truy vấn tìm kiếm theo `ANY` hoặc `EVERY` có thể tạm thời chưa thấy thay đổi vừa ghi. Cấu hình `REQUEST_PLUS` cho phép chờ chỉ mục cập nhật trước yêu cầu truy vấn nhưng thường tăng độ trễ.
+When Spring Data writes a document, the Key/Value Service may already confirm success while the Query/Index Service has not yet updated the index. Under `NOT_BOUNDED` scan consistency, queries using `ANY` or `EVERY` might temporarily miss just-written changes. Configuring `REQUEST_PLUS` waits for the index to update before executing the query, though it typically increases latency.
 
-Khi đã biết document ID, đọc Key/Value theo ID thường phù hợp hơn việc dùng SQL++ chỉ để tìm lại một document vừa lưu. **TTL** quyết định tuổi thọ document, **CAS** hỗ trợ phát hiện cập nhật đồng thời, **transactions** xử lý nhóm thao tác cần tính nguyên tử; chúng là những cơ chế bổ trợ, không làm thay đổi ý nghĩa của `ANY` và `EVERY`. `CouchbaseTemplate` là một API khác để xây dựng tầng truy cập dữ liệu; lựa chọn Repository hay Template không loại bỏ nhu cầu hiểu cú pháp JSON lồng nhau và chỉ mục.
+When the document ID is already known, reading via Key/Value by ID is usually more suitable than using SQL++ just to look up a newly saved document. **TTL** governs document lifetime, **CAS** helps detect concurrent updates, and **transactions** handle groups of operations needing atomicity; these are complementary mechanisms and do not change the meaning of `ANY` and `EVERY`. `CouchbaseTemplate` is an alternative API for building the data access layer; choosing Repository or Template does not remove the need to understand nested JSON syntax and indexing.
 
-## 10. Lỗi thường gặp và cách khắc phục
+## 10. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `p.variants[0].color` bỏ sót biến thể trắng | Chỉ kiểm tra phần tử đầu tiên | Dùng `ANY` cho yêu cầu “có bất kỳ phần tử” |
-| So sánh `p.tags = "wireless"` không tìm được nhãn | So sánh cả mảng với chuỗi | Dùng `ANY tag IN p.tags SATISFIES ... END` |
-| Lọc ra KB-100 dù biến thể trắng hết hàng | Hai `ANY` riêng có thể xét hai biến thể khác nhau | Ghép `color` và `stock` trong cùng một `SATISFIES` |
-| `EVERY` chọn cả sản phẩm không có biến thể | `EVERY` đúng trên mảng rỗng | Dùng `ANY AND EVERY` hoặc kết hợp kiểm tra độ dài mảng |
-| Nhầm `variants: []` với thiếu `variants` | JSON phân biệt mảng rỗng và `MISSING` | Dùng `IS ARRAY`, `IS MISSING`, `ARRAY_LENGTH` khi cần |
-| Truy vấn kho HCM đúng nhưng sai biến thể | Điều kiện kho không được ràng buộc theo biến thể đang xét | Lồng `ANY w IN v.warehouses` bên trong `ANY v IN p.variants` |
-| `WHERE p.specs.connection.type = ...` bỏ qua document | Thuộc tính lồng có thể thiếu | Kiểm tra đường dẫn và trạng thái `MISSING`/`NULL` |
-| `@Query` không trả về document mà Workbench tìm thấy | Entity discriminator hoặc collection mapping không khớp | Kiểm tra `#n1ql.filter`, scope, collection và dữ liệu được Spring Data lưu |
-| Truy vấn `ANY` chậm dù collection có chỉ mục | Index thường chưa chứa khóa của phần tử mảng | Cân nhắc array index và kiểm tra `EXPLAIN` |
-| Vừa cập nhật tồn kho nhưng truy vấn chưa thấy | Chỉ mục cập nhật bất đồng bộ | Cân nhắc scan consistency hoặc đọc KV theo ID |
+| `p.variants[0].color` misses the white variant | Only checks the first element | Use `ANY` for "there exists any element" requirements |
+| Comparing `p.tags = "wireless"` fails to find the tag | Compares an entire array to a string | Use `ANY tag IN p.tags SATISFIES ... END` |
+| Selects KB-100 even though its white variant is out of stock | Two separate `ANY` clauses can match two different variants | Combine `color` and `stock` inside the same `SATISFIES` |
+| `EVERY` selects products that have no variants | `EVERY` evaluates to true on empty arrays | Use `ANY AND EVERY` or combine with an array length check |
+| Confusing `variants: []` with missing `variants` | JSON distinguishes an empty array from `MISSING` | Use `IS ARRAY`, `IS MISSING`, `ARRAY_LENGTH` when needed |
+| Warehouse HCM check matches the wrong variant | Warehouse condition isn't bound to the variant being checked | Nest `ANY w IN v.warehouses` inside `ANY v IN p.variants` |
+| `WHERE p.specs.connection.type = ...` skips documents | Nested property may be missing | Verify the path and `MISSING`/`NULL` states |
+| `@Query` does not return documents that Workbench finds | Entity discriminator or collection mapping mismatch | Check `#n1ql.filter`, scope, collection, and documents saved by Spring Data |
+| `ANY` query is slow despite existing collection indexes | Standard indexes do not index individual array element keys | Consider an array index and inspect `EXPLAIN` |
+| Just updated stock, but query does not reflect it | Index updates asynchronously | Consider scan consistency or KV read by ID |
 
-## 11. Bài tập áp dụng và đáp án tham khảo
+## 11. Practice Exercises and Reference Answers
 
-### Bài 1 — Tìm sản phẩm có biến thể trắng còn ít nhất 2 đơn vị
+### Exercise 1 — Find products with a white variant having at least 2 units in stock
 
-Yêu cầu: trả về mã sản phẩm; điều kiện màu và số lượng phải thuộc **cùng biến thể**.
+Requirement: return product SKUs; both color and stock conditions must apply to **the same variant**.
 
 ```sql
 SELECT p.sku
@@ -666,9 +666,9 @@ WHERE ANY v IN p.variants
       END;
 ```
 
-**Đáp án với dữ liệu mẫu:** KB-200. KB-100 có màu trắng nhưng `stock = 0`.
+**Answer with sample data:** KB-200. KB-100 has a white variant, but `stock = 0`.
 
-### Bài 2 — Tìm sản phẩm có tất cả biến thể còn hàng, không chấp nhận mảng rỗng
+### Exercise 2 — Find products with all variants in stock, excluding empty arrays
 
 ```sql
 SELECT p.sku
@@ -680,9 +680,9 @@ WHERE p.variants IS ARRAY
       END;
 ```
 
-**Đáp án:** KB-200. Nếu bỏ `ARRAY_LENGTH > 0`, MS-100 cũng thỏa `EVERY` vì `variants = []`.
+**Answer:** KB-200. Without `ARRAY_LENGTH > 0`, MS-100 would also satisfy `EVERY` because `variants = []`.
 
-### Bài 3 — Tìm sản phẩm có ít nhất một biến thể còn hàng tại kho HCM
+### Exercise 3 — Find products with at least one variant in stock at warehouse HCM
 
 ```sql
 SELECT p.sku
@@ -694,28 +694,28 @@ WHERE ANY v IN p.variants
       END;
 ```
 
-**Đáp án:** KB-100 và KB-200. Câu truy vấn phải duyệt qua `variants` trước khi duyệt `warehouses` của biến thể đó.
+**Answer:** KB-100 and KB-200. The query must iterate over `variants` before iterating over `warehouses` of that variant.
 
-### Bài 4 — Chọn API trả về
+### Exercise 4 — Choosing the Return Construct
 
-Ứng dụng chỉ cần trả về mảng tên màu còn hàng để hiển thị trên trang sản phẩm. Chọn một trong ba cách: `ANY`, `ARRAY ... FOR`, `UNNEST`.
+The application only needs to return an array of in-stock color names to display on the product page. Choose one of three options: `ANY`, `ARRAY ... FOR`, or `UNNEST`.
 
-**Đáp án:** `ARRAY ... FOR ... WHEN ... END` phù hợp nhất để tạo **một mảng màu trong mỗi hàng sản phẩm**. `ANY` chỉ trả lời câu hỏi điều kiện; `UNNEST` tạo nhiều hàng kết quả.
+**Answer:** `ARRAY ... FOR ... WHEN ... END` is best suited for building **one array of colors per product row**. `ANY` only answers a boolean condition; `UNNEST` produces multiple result rows.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao hai `ANY` độc lập không bảo đảm hai điều kiện xảy ra trong cùng một phần tử? Vì mỗi `ANY` có biến và lần duyệt mảng riêng; chúng có thể đúng ở hai phần tử khác nhau.
-2. Khi nào `EVERY` TRUE dù không có phần tử nào đạt điều kiện? Khi đầu vào là **mảng rỗng**; không có phần tử nào phản ví dụ.
-3. Khác biệt giữa `variants: []` và không có trường `variants` là gì? Trường hợp đầu là mảng tồn tại nhưng rỗng, trường hợp sau là giá trị `MISSING`.
-4. Vì sao `#n1ql.selectEntity` hữu ích với `List<Product>`? Nó để Spring Data tạo phép chiếu và metadata cần cho ánh xạ entity đầy đủ.
-5. Vì sao index trên `category` có thể chưa đủ cho truy vấn `ANY` trên `variants.color`? Vì đường truy cập cần giá trị bên trong mảng; nên cân nhắc array index phù hợp và xác minh qua `EXPLAIN`.
+1. Why do two independent `ANY` expressions not guarantee that both conditions occur on the same element? Because each `ANY` has its own variable and array iteration; they can match two different elements.
+2. When is `EVERY` TRUE even when no element satisfies the condition? When the input is an **empty array**; there is no counterexample element.
+3. What is the difference between `variants: []` and omitting the `variants` field? The first is an existing but empty array; the second is a `MISSING` value.
+4. Why is `#n1ql.selectEntity` useful for `List<Product>`? It lets Spring Data generate the projection and metadata required for full entity mapping.
+5. Why might an index on `category` be insufficient for an `ANY` query over `variants.color`? Because the access path needs keys inside the array; consider a suitable array index and verify via `EXPLAIN`.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase SQL++ for Query — Collection Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/collectionops.html): `ANY`, `EVERY` và `ANY AND EVERY`.
-- [Couchbase SQL++ for Query — Expressions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/expressions.html): truy cập giá trị JSON, mảng và biểu thức.
-- [Couchbase SQL++ for Query — Array Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-arrays.html): chỉ mục cho phần tử mảng.
-- [Couchbase SQL++ for Query — UNNEST](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/unnest.html): đưa phần tử mảng thành dòng kết quả.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, biểu thức `#n1ql`, tham số và ánh xạ entity.
+- [Couchbase SQL++ for Query — Collection Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/collectionops.html): `ANY`, `EVERY`, and `ANY AND EVERY`.
+- [Couchbase SQL++ for Query — Expressions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/expressions.html): accessing JSON values, arrays, and expressions.
+- [Couchbase SQL++ for Query — Array Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-arrays.html): indexing array elements.
+- [Couchbase SQL++ for Query — UNNEST](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/unnest.html): turning array elements into result rows.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, `#n1ql` expressions, parameters, and entity mapping.
 
-**Ghi nhớ:** đối với JSON lồng nhau, hãy chọn đúng cấp dữ liệu trước khi xây dựng điều kiện. `ANY` kiểm tra sự **tồn tại**, `EVERY` kiểm tra **tất cả**, và `ANY AND EVERY` thêm ràng buộc **mảng không rỗng**. Khi đưa truy vấn vào Spring Data Couchbase, luôn cân nhắc tham số hóa, ánh xạ entity, điều kiện kiểu document, chỉ mục mảng và độ mới của dữ liệu.
+**Remember:** for nested JSON, pick the exact data level before building conditions. `ANY` checks **existence**, `EVERY` checks **all elements**, and `ANY AND EVERY` adds a **non-empty array** constraint. When bringing queries into Spring Data Couchbase, always consider parameterization, entity mapping, document type conditions, array indexes, and data freshness.

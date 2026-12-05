@@ -1,47 +1,47 @@
-# Chạy kiểm thử telemetry trước khi nâng cấp
+# Running Telemetry Tests Before Upgrading
 
-Khi nâng cấp **Spring Boot**, **Spring Modulith** hoặc hệ sinh thái **Micrometer**, ứng dụng có thể tiếp tục xử lý đơn hàng, phát sự kiện và trả HTTP 200 nhưng hệ thống quan sát vận hành lại bị thay đổi: tên hoặc nhãn metric khác trước, module không còn được nhận diện như dự kiến, trace mất quan hệ giữa publisher và listener bất đồng bộ, hoặc endpoint Actuator không xuất dữ liệu tới collector. Những thay đổi này thường chỉ được phát hiện sau khi phát hành, đúng lúc đội vận hành cần telemetry để điều tra sự cố.
+When upgrading **Spring Boot**, **Spring Modulith**, or the **Micrometer** ecosystem, an application may continue processing orders, publishing events, and returning HTTP 200 while operational observability silently changes: metric names or labels differ from before, modules are no longer recognized as expected, traces lose links between publishers and asynchronous listeners, or Actuator endpoints fail to export data to collectors. These regressions are often discovered only after release—precisely when operations needs telemetry to investigate an incident.
 
-Trong chương **Phiên bản**, bài học **“Chạy kiểm thử telemetry trước khi nâng cấp”** hướng dẫn tạo đường cơ sở (baseline), triển khai các phép thử hồi quy và đặt điều kiện chấp nhận cho ứng dụng **Spring Modulith Documentation & Observability**. Trọng tâm là ranh giới application module, module graph, Actuator, event metrics, tracing, context propagation và trạng thái xử lý sự kiện. Đây là kiểm thử **tính quan sát được khi chạy**, bổ sung cho unit test và integration test nghiệp vụ.
+In the **Versions** chapter, the lesson **"Running Telemetry Tests Before Upgrading"** teaches how to establish a baseline, build regression tests, and define acceptance gates for a **Spring Modulith Documentation & Observability** application. The focus covers application module boundaries, the module graph, Actuator, event metrics, tracing, context propagation, and event processing state. This tests **runtime observability**, complementing business unit and integration tests.
 
-## 1. Telemetry nào cần được giữ ổn định?
+## 1. Which Telemetry Must Stay Stable?
 
-**Telemetry** là dữ liệu giúp người vận hành biết hệ thống đang làm gì: metrics, traces, logs và thông tin trạng thái. Một lần nâng cấp thành công phải xác minh hai lớp độc lập:
+**Telemetry** is the data that tells operators what the system is doing: metrics, traces, logs, and state metadata. A successful upgrade must verify two independent layers:
 
-1. **Hành vi nghiệp vụ:** API, transaction, event, listener và dữ liệu vẫn đúng.
-2. **Khả năng quan sát:** các tín hiệu dùng để nhận biết hành vi đó vẫn được tạo, thu thập, liên kết và diễn giải chính xác.
+1. **Business behavior:** APIs, transactions, events, listeners, and data remain accurate.
+2. **Observability:** the signals used to inspect that behavior continue to be generated, collected, correlated, and interpreted accurately.
 
-| Loại bằng chứng | Ví dụ trong Spring Modulith | Rủi ro khi nâng cấp |
+| Evidence type | Example in Spring Modulith | Upgrade risk |
 | --- | --- | --- |
-| Cấu trúc module | `ApplicationModules`, `verify()`, module graph, named interfaces | Thay đổi quy tắc nhận diện package hoặc dependency khiến graph khác |
-| Actuator | `/actuator/health`, `/actuator/metrics`, `/actuator/modulith` nếu có | Endpoint không được đăng ký, đổi path hoặc bị chặn |
-| Metrics | JVM/HTTP counters; `module.events.published` trên phiên bản hỗ trợ | Metric không tạo, đổi tên/tag, không tới registry hoặc exporter |
-| Tracing | Span HTTP, span tương tác module, listener span | Không có tracing bridge, mất sampling/export, span thành trace gốc khác |
-| Async context | Observation, trace ID, MDC trên executor | Mất parent context khi đổi thread hoặc rò trace ID giữa hai task |
-| Event processing | Publish, commit, listener completion, failure, retry | Chỉ số publish vẫn tăng nhưng listener không hoàn thành |
-| Vận hành | Dashboard, alert, scrape target, retention | Series thực tế vẫn có nhưng query/label không còn phù hợp |
+| Module structure | `ApplicationModules`, `verify()`, module graph, named interfaces | Package detection or dependency rule changes alter the graph |
+| Actuator | `/actuator/health`, `/actuator/metrics`, `/actuator/modulith` if present | Endpoint unregistered, path changed, or access blocked |
+| Metrics | JVM/HTTP counters; `module.events.published` on supported versions | Metric uncreated, renamed/retagged, missing from registry or exporter |
+| Tracing | HTTP spans, module interaction spans, listener spans | Missing tracing bridge, sampling/export loss, span starts a detached root trace |
+| Async context | Observation, trace ID, MDC across executors | Parent context lost across thread switch or trace ID leaks between tasks |
+| Event processing | Publish, commit, listener completion, failure, retry | Publish counter rises while listeners fail to complete |
+| Operations | Dashboards, alerts, scrape targets, retention | Live series exist yet queries/labels no longer match |
 
-**Không đồng nhất các tín hiệu.** `module.events.published` phản ánh việc phát event được instrument, **không chứng minh** một `@ApplicationModuleListener` đã xử lý thành công. Module graph mô tả **phụ thuộc tĩnh**, còn trace diễn tả **một đường thực thi được quan sát**. Việc chưa thấy trace có thể do sampling, nên chưa đủ để nói sự kiện không xảy ra.
+**Do not conflate signals.** `module.events.published` reflects instrumented event publication; it **does not prove** an `@ApplicationModuleListener` succeeded. The module graph describes **static dependencies**, whereas a trace depicts **one observed execution path**. Absence of a trace may stem from sampling and is insufficient to claim an event never fired.
 
-## 2. Xác định phạm vi nâng cấp và nguồn đối chứng
+## 2. Defining Upgrade Scope and Reference Baseline
 
-Trước khi chạy test, ghi rõ:
+Before running tests, record:
 
-| Nhóm | Trước nâng cấp | Bản dự kiến |
+| Group | Before upgrade | Target release |
 | --- | --- | --- |
-| Spring Boot / Spring Framework | Phiên bản và patch level thực tế | Phiên bản mục tiêu |
-| Spring Modulith | BOM và các starter/artifact đang dùng | BOM và các starter/artifact mục tiêu |
-| Java / build | JDK, Maven/Gradle, compiler target | JDK/toolchain và build thay thế |
-| Micrometer | Core/Observation/Tracing bridge, registry | Phiên bản do BOM quản lý sau nâng cấp |
-| Tracing | OpenTelemetry hoặc Brave, exporter/collector | Bridge, exporter và endpoint mục tiêu |
-| Actuator | Port, base path, exposure, security | Các property và chính sách sẽ áp dụng |
-| Async | `@Async` executor, task decorator, queue size | Executor/context propagation sau nâng cấp |
-| Event publication | Backend registry, schema DB, retry policy | Storage, migration và recovery behavior |
-| Deployment | Container/JVM flags, replicas, scrape labels | Image, profile, service discovery, dashboard |
+| Spring Boot / Spring Framework | Actual running version and patch level | Target version |
+| Spring Modulith | Active BOM and starters/artifacts | Target BOM and starters/artifacts |
+| Java / build | JDK, Maven/Gradle, compiler target | Target JDK/toolchain and build setup |
+| Micrometer | Core/Observation/Tracing bridge, registry | BOM-managed versions after upgrade |
+| Tracing | OpenTelemetry or Brave, exporter/collector | Target bridge, exporter, and endpoint |
+| Actuator | Port, base path, exposure, security | Properties and policies to apply |
+| Async | `@Async` executor, task decorator, queue size | Post-upgrade executor/context propagation |
+| Event publication | Registry backend, DB schema, retry policy | Storage, migrations, and recovery behavior |
+| Deployment | Container/JVM flags, replicas, scrape labels | Image, profile, service discovery, dashboards |
 
-Chỉ so sánh khi **cùng use case, cùng dữ liệu và cùng điểm quan sát**. Nếu sửa business code, đổi pool thread và thay đổi cơ sở dữ liệu cùng lúc, rất khó xác định khác biệt telemetry đến từ đâu.
+Compare only across **identical use cases, identical datasets, and identical observation points**. Changing business code, thread pools, and databases simultaneously makes it nearly impossible to isolate where telemetry differences originated.
 
-Với mỗi lần thử, giữ một bản ghi ngắn:
+For each run, keep a concise manifest:
 
 ```yaml
 experiment:
@@ -58,54 +58,54 @@ experiment:
   testRun: "<run-id>"
 ```
 
-Các giá trị trong dấu `<...>` là chỗ điền thông tin của môi trường đang kiểm tra. Đây **không phải** kết quả đo sẵn. Mức sampling 100% chỉ dùng trong **đợt thử lưu lượng nhỏ, có kiểm soát**; không sao chép sang production khi chưa đánh giá chi phí.
+Values inside `<...>` are placeholders for the test environment. These are **not** pre-recorded measurements. A 100% sampling rate applies only to **small, controlled test traffic**; never copy it to production without evaluating cost.
 
-### Kiểm tra tương thích phiên bản
+### Checking Version Compatibility
 
-Spring Boot, Spring Framework, Spring Modulith, Micrometer và tracing bridge phải được quản lý bằng BOM/phụ thuộc **tương thích với release mục tiêu**. Đừng chỉ thay version Modulith rồi ép các dependency transitive về bản cũ để build qua lỗi.
+Spring Boot, Spring Framework, Spring Modulith, Micrometer, and tracing bridges must be managed via BOMs/dependencies **compatible with the target release**. Never bump only the Modulith version while forcing transitive dependencies back to old versions to silence build errors.
 
-Trước khi tiến hành, đối chiếu tài liệu release cụ thể:
+Before proceeding, consult release-specific documentation:
 
-- Java baseline và Spring Framework tối thiểu của bản Spring Boot mục tiêu.
-- Starter observability/insight, actuator module, event publication và tên artifact được hỗ trợ bởi bản Modulith đang chạy và bản đích.
-- Sự thay đổi API, auto-configuration, management properties, metrics tags, Micrometer Tracing bridge và exporter.
-- Các thay đổi schema của Event Publication Registry (nếu dùng storage bền), công cụ migration và chính sách resubmission khi khởi động.
+- Minimum Java baseline and Spring Framework version of the target Spring Boot release.
+- Observability/Insight starters, module Actuator, event publication, and artifact names supported by both the current and target Modulith lines.
+- Changes to APIs, auto-configuration, management properties, metric tags, Micrometer Tracing bridges, and exporters.
+- Event Publication Registry schema changes (if using durable storage), migration tooling, and startup resubmission policies.
 
-Một số counter event tự động có từ dòng **Spring Modulith 1.4 trở đi**; không viết test yêu cầu metric đó cho baseline cũ hơn rồi kết luận release cũ bị hỏng. Ngược lại, nếu baseline đã có meter và mục tiêu cũng tuyên bố hỗ trợ, mất meter là một **regression** cần giải thích.
+Some automatic event counters were introduced starting in **Spring Modulith 1.4**; do not write a test demanding those metrics on an older baseline and declare the old release broken. Conversely, if the baseline emitted a meter and the target release also claims support, losing that meter is a **regression** requiring explanation.
 
-## 3. Thiết kế telemetry contract cho ứng dụng
+## 3. Designing the Application Telemetry Contract
 
-Không phải mọi tên span hoặc mọi tag đều là API tương thích ổn định. Hãy lập một **telemetry contract** ở mức đội vận hành thực sự phụ thuộc:
+Not every span name or tag is a guaranteed stable API. Establish a **telemetry contract** at the level operations actually depends on:
 
-| Cần giữ | Ví dụ tiêu chí | Mức độ |
+| Must preserve | Example criterion | Severity |
 | --- | --- | --- |
-| Health/metrics khả dụng | Endpoint quản trị trả đúng qua đường được cấp quyền | Bắt buộc |
-| Module được nhận diện | `orders`, `inventory`, `notifications` và ranh giới đúng | Bắt buộc |
-| Event publish được đo | Sau khi phát một `OrderConfirmed`, counter phù hợp tăng | Bắt buộc nếu release hỗ trợ |
-| Listener outcome quan sát được | Có log/metric/trạng thái cho success, failure, retry | Bắt buộc nếu có event async |
-| Trace liên kết | Có correlation giữa HTTP request và listener trong trường hợp propagation được yêu cầu | Bắt buộc với test context |
-| Label ổn định cho dashboard | Tên và nhãn có cardinality thấp phục vụ alert vẫn truy vấn được | Bắt buộc hoặc có migration |
-| Granularity của span | Có thể thay nếu vẫn giải đáp các câu hỏi vận hành | Theo nhu cầu |
+| Health/metrics availability | Management endpoints respond properly over authorized paths | Mandatory |
+| Module recognition | `orders`, `inventory`, `notifications`, and boundaries accurate | Mandatory |
+| Measurable event publishing | Appropriate counter increments after emitting `OrderConfirmed` | Mandatory if supported by release |
+| Observable listener outcomes | Logs/metrics/status reflect success, failure, and retries | Mandatory when async events exist |
+| Linked traces | Correlation between HTTP request and listener where propagation is required | Mandatory for context tests |
+| Stable dashboard labels | Low-cardinality names and labels for alerts remain queryable | Mandatory or migrated |
+| Span granularity | May evolve provided operational questions remain answerable | As needed |
 
-Thay đổi tên metric/span có thể là thay đổi chủ đích của framework. Khi đó vẫn cần **migration dashboard/alert và kiểm thử query trước khi chuyển traffic**, thay vì coi build xanh là đủ.
+Metric or span renames may be intentional framework changes. Even then, **migrate dashboards/alerts and test queries before shifting traffic**, rather than treating a green build as sufficient.
 
-Thống nhất trước các ngưỡng kỹ thuật: số endpoint quan trọng còn hoạt động, count delta của event, thời gian nhận trace tối đa, tỷ lệ trace có correlation, tỉ lệ listener thành công, và ngưỡng tăng overhead CPU/latency của instrumentation. Không lấy số mẫu rất ít để kết luận một thay đổi vài phần trăm.
+Agree on technical thresholds upfront: availability of critical endpoints, event count deltas, maximum trace ingestion delay, trace correlation rate, listener success rate, and instrumentation CPU/latency overhead budgets. Never draw conclusions about small percentage shifts from tiny sample counts.
 
-## 4. Lập baseline khi phiên bản cũ còn hoạt động
+## 4. Capturing a Baseline While the Old Version Still Runs
 
-Một lần đo baseline phải có khả năng lặp lại và truy về được build:
+A baseline run must be reproducible and traceable to a build:
 
-1. Triển khai phiên bản cũ vào môi trường staging có cùng thành phần cần thử (database, collector, registry, reverse proxy) và cô lập traffic thử.
-2. Chạy một bộ use case biết trước: truy vấn health, gọi API, tạo đơn, phát event, xử lý listener thành công, kích hoạt listener thất bại có kiểm soát.
-3. Xác minh module graph và các ràng buộc tĩnh; lưu tài liệu sinh ra.
-4. Lưu **tên meter, tags, giá trị trước/sau event**, raw exporter output và cấu hình Actuator.
-5. Lưu trace mẫu có ID, service/module, parent-child/link và duration; ghi sampling/collector configuration.
-6. Lưu trạng thái publication trước/sau listener; nếu hỗ trợ, chạy ca retry/restart trong môi trường test.
-7. Lưu truy vấn dashboard/alert đang được dùng và kết quả của chúng ở baseline.
+1. Deploy the old version to staging with matching test infrastructure (database, collector, registry, reverse proxy) and isolated test traffic.
+2. Execute a deterministic scenario suite: health check, API call, order creation, event publication, successful listener handling, and controlled listener failure.
+3. Verify the module graph and static constraints; archive generated documentation.
+4. Save **meter names, tags, pre/post-event values**, raw exporter output, and Actuator configuration.
+5. Save sample traces with IDs, service/module names, parent-child/links, and durations; record sampling/collector configuration.
+6. Save publication state before and after listener execution; where supported, run a retry/restart case in test.
+7. Save active dashboard/alert queries and their baseline results.
 
-Không chỉ lưu ảnh dashboard. Nên giữ **raw metrics**, trace đã loại thông tin nhạy cảm, cấu hình thử và phiên bản artifact. Hình ảnh của một panel không đủ để điều tra sự thay đổi tag hoặc lỗi ingest.
+Do not save only dashboard screenshots. Retain **raw metrics**, redacted traces, test configuration, and artifact versions. A panel screenshot cannot diagnose a tag rename or ingestion failure.
 
-### Minh họa bối cảnh ba module
+### Three-Module Context Illustration
 
 ```mermaid
 flowchart LR
@@ -121,11 +121,11 @@ flowchart LR
     TR --> X
 ```
 
-Trong ứng dụng dùng `@ApplicationModuleListener`, listener chạy theo ngữ nghĩa event sau commit và async với transaction riêng. Vì vậy HTTP request có thể hoàn tất trước listener; benchmark phải ghi tách **API completion** khỏi **event handling completion**.
+In applications using `@ApplicationModuleListener`, listeners run asynchronously after commit in a separate transaction. Thus the HTTP request may finish before the listener; benchmarks must separate **API completion** from **event handling completion**.
 
-## 5. Kiểm thử cấu trúc module trước và sau nâng cấp
+## 5. Testing Module Structure Before and After Upgrading
 
-Spring Modulith cung cấp `ApplicationModules` để phát hiện module và xác minh ranh giới. Chạy kiểm thử này ở **cả baseline và candidate**:
+Spring Modulith provides `ApplicationModules` to detect modules and verify boundaries. Run this check on **both baseline and candidate**:
 
 ```java
 package com.acme.shop;
@@ -144,9 +144,9 @@ class ModuleStructureTest {
 }
 ```
 
-Nếu dự án có `@ApplicationModule(allowedDependencies=...)`, named interfaces hoặc cách phát hiện module tùy chỉnh, `verify()` cũng giúp phát hiện quan hệ không hợp lệ theo cấu hình. Nó **không kiểm tra runtime metrics**, nên đây mới là bước đầu.
+If the project uses `@ApplicationModule(allowedDependencies=...)`, named interfaces, or custom module detection, `verify()` also catches violations against those rules. It **does not test runtime metrics**, so this is only the first step.
 
-Có thể sinh module graph qua `Documenter` trong bài test riêng:
+Generate the module graph via `Documenter` in a dedicated test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -162,11 +162,11 @@ class ModuleDocumentationTest {
 }
 ```
 
-So sánh **danh sách module và các cạnh phụ thuộc có ý nghĩa**, không chỉ so byte của file PlantUML được sinh: thứ tự in, chú thích hoặc format có thể đổi giữa các bản mà không làm thay đổi kiến trúc. Nếu graph xuất hiện module mới hoặc biến mất module cũ, truy lại cách package/discovery và thay đổi API trước khi tiếp tục.
+Compare the **module list and meaningful dependency edges**, not raw bytes of generated PlantUML files: print order, comments, or formatting can change across versions without altering architecture. If a new module appears or an old module disappears from the graph, investigate packages/discovery and API changes before proceeding.
 
-## 6. Kiểm thử Actuator và các đường export
+## 6. Testing Actuator and Export Pipelines
 
-Một test chạy trong JVM thấy có meter **chưa đủ** để khẳng định hệ thống giám sát đọc được nó. Cần kiểm tra theo từng chặng:
+Seeing a meter inside the JVM is **not enough** to prove the monitoring system can read it. Verify each hop in sequence:
 
 ```mermaid
 flowchart TD
@@ -178,7 +178,7 @@ flowchart TD
     F --> G["Dashboard / alert"]
 ```
 
-Ví dụ các truy vấn ở môi trường local được cấp quyền:
+Example queries in an authorized local environment:
 
 ```bash
 curl -fsS http://localhost:8080/actuator/health
@@ -187,27 +187,27 @@ curl -fsS http://localhost:8080/actuator/metrics/module.events.published
 curl -fsS http://localhost:8080/actuator/prometheus
 ```
 
-Các URL là **ví dụ**. Nếu management port, base path hoặc security được cấu hình riêng, thay bằng địa chỉ thật. `/actuator/prometheus` chỉ tồn tại nếu đã có Prometheus registry và endpoint được bật/expose đúng cách. Không bật công khai các endpoint nhạy cảm chỉ để chạy bài thử.
+These URLs are **examples**. If management port, base path, or security are customized, use your actual addresses. `/actuator/prometheus` exists only when the Prometheus registry is present and the endpoint is enabled/exposed. Never expose sensitive endpoints publicly just to run a test.
 
-Đề xuất phân loại kết quả:
+Suggested result classification:
 
-| Kết quả | Chặng cần điều tra |
+| Result | Layer to investigate |
 | --- | --- |
-| `/actuator/health` không truy cập được | Deployment, management path/port, proxy, security |
-| Có `metrics` nhưng không có meter event | Version, Modulith observability, event source, registry |
-| `metrics` có event meter, `prometheus` thiếu | Prometheus registry, exporter, filter, endpoint |
-| Raw exporter có nhưng dashboard trống | Scrape target, metric relabeling, label query, thời gian |
-| Chỉ một pod có counter | Event được gửi vào pod nào, instance labels, phạm vi tổng hợp |
+| `/actuator/health` unreachable | Deployment, management path/port, proxy, security |
+| `metrics` works, event meter missing | Version, Modulith observability, event source, registry |
+| `metrics` has event meter, `prometheus` missing | Prometheus registry, exporter, filters, endpoint |
+| Raw exporter works, dashboard blank | Scrape target, metric relabeling, label queries, time window |
+| Counter appears on only one pod | Which pod received the event, instance labels, aggregation scope |
 
-Nếu dùng tracing qua OTLP, thêm test **exporter/collector connectivity** độc lập với kiểm tra Prometheus: metrics đang hoạt động không chứng minh trace pipeline hoạt động. Mọi kiểm tra cần chỉ rõ **pod/instance và build ID**, tránh gửi event vào một pod rồi đọc metric từ pod khác.
+If using OTLP tracing, add an **exporter/collector connectivity** test independent of Prometheus checks: working metrics do not prove the trace pipeline works. Every check must identify **pod/instance and build ID**, avoiding sending an event to one pod while reading metrics from another.
 
-## 7. Smoke test event counter ở runtime
+## 7. Runtime Event Counter Smoke Test
 
-### 7.1. Kích hoạt đúng điểm phát sự kiện
+### 7.1. Triggering the Real Event Publication Point
 
-Một test telemetry phải kích hoạt **Spring application event thật** trong module được Modulith nhận diện. Tạo một object `OrderConfirmed` chưa đủ; phải có `ApplicationEventPublisher.publishEvent(...)` hoặc đường phát event tương đương đã được framework hỗ trợ.
+A telemetry test must emit a **real Spring application event** inside a Modulith-recognized module. Instantiating an `OrderConfirmed` object is not enough; it must pass through `ApplicationEventPublisher.publishEvent(...)` or an equivalent framework-supported publication path.
 
-Ví dụ event contract và service nghiệp vụ của module `orders`:
+Example event contract and business service in `orders`:
 
 ```java
 // Package: com.acme.shop.orders
@@ -239,11 +239,11 @@ public class OrderService {
 }
 ```
 
-`OrderRepository` là abstraction **minh họa**, cần implementation và transaction manager thật cho ví dụ chạy được. Test nên đi qua `OrderService.confirm()` thay vì publish trực tiếp từ một test class bên ngoài application module: vị trí phát event có thể ảnh hưởng việc Modulith xác định **module nguồn**.
+`OrderRepository` is an **illustrative** abstraction requiring a real implementation and transaction manager to run. Tests should call `OrderService.confirm()` rather than publishing directly from a test class outside the application module: the publication site can affect how Modulith identifies the **source module**.
 
-### 7.2. Đo counter delta mà không hardcode giá trị tổng
+### 7.2. Measuring Counter Delta Without Hardcoding Totals
 
-Giả sử version/bộ instrumentation **hỗ trợ** counter `module.events.published`, có thể viết test đọc `MeterRegistry`:
+Assuming the version/instrumentation **supports** the `module.events.published` counter, you can test against `MeterRegistry`:
 
 ```java
 package com.acme.shop;
@@ -282,65 +282,65 @@ class EventMetricSmokeTest {
     }
 
     private UUID insertTestOrderAndReturnId() {
-        // Dùng test fixture/DB của dự án để tạo đơn hàng hợp lệ.
+        // Use the project's test fixture/DB to create a valid order.
         throw new UnsupportedOperationException("Implement in test fixture");
     }
 }
 ```
 
-Đây là **khung test cần bổ sung fixture**; không thể chạy nguyên vẹn khi chưa triển khai phương thức tạo order. Nếu `confirm()` publish event sau một tác vụ async khác, phải chờ theo điều kiện hữu hạn thay vì đọc counter ngay lập tức. Nếu test chạy chung với traffic khác, phép so sánh tổng counter có thể bị nhiễu; hãy dùng môi trường riêng, phân loại tag hoặc test data độc lập.
+This is a **test skeleton requiring fixtures**; it will not run as-is until order creation is implemented. If `confirm()` publishes the event after another async step, wait with a bounded condition rather than reading the counter immediately. If the test shares an environment with background traffic, total counter comparisons can become noisy; use an isolated environment, tag filters, or dedicated test data.
 
-Điều kiện đạt là **counter sau ca thử lớn hơn counter trước khi thử**, đồng thời không có exception hoặc lỗi nghiệp vụ. Một bản nâng cấp có thể thay tên meter/tag: khi đó cần cập nhật test theo **telemetry contract của bản mục tiêu** và xác nhận dashboard/alert đã được chuyển đổi; không âm thầm xóa assertion.
+The pass criterion is **post-test counter greater than pre-test counter** with zero exceptions or business errors. An upgrade may rename meters or tags: update the test to the **target version's telemetry contract** and confirm dashboards/alerts migrated; never silently delete assertions.
 
-**Tại sao không assert count luôn bằng 1?** Vì registry có thể ghi nhận sự kiện khởi động, event của test khác, nhiều loại event hoặc có counter tồn tại từ lần gọi trước. So delta và giữ workload độc lập giúp giảm kiểm thử không ổn định.
+**Why not assert the count is always 1?** Because the registry may record startup events, events from other tests, multiple event types, or counters retained from previous invocations. Comparing deltas with isolated workloads reduces test flakiness.
 
-### 7.3. Kiểm tra raw metrics và hệ thống giám sát
+### 7.3. Verifying Raw Metrics and the Monitoring System
 
-Đọc counter qua Actuator sau cùng một event:
+Read the counter via Actuator after the same event:
 
 ```bash
 curl -fsS http://localhost:8080/actuator/metrics/module.events.published
 ```
 
-Khi dùng Prometheus, tên counter sau chuyển đổi thường có dạng `module_events_published_total`, nhưng cần lấy **tên và nhãn thực từ `/actuator/prometheus`**. Ví dụ một truy vấn tổng:
+With Prometheus, the converted counter name typically looks like `module_events_published_total`, though you must read the **actual names and labels from `/actuator/prometheus`**. Sample aggregate query:
 
 ```promql
 sum(increase(module_events_published_total[5m]))
 ```
 
-Trong thử nghiệm chỉ phát một event, chu kỳ scrape và kích thước cửa sổ query có thể làm đường biểu diễn `rate` gần 0 hoặc chưa có đủ sample. Hãy kiểm tra **giá trị counter tại nguồn** trước khi kết luận event không được đo. Không suy ra tên nhãn từ dấu chấm trong Micrometer khi nó đã được exporter chuyển đổi.
+In a test emitting a single event, scrape intervals and query window size can make `rate` appear near zero or lack sufficient samples. Verify the **counter value at the source** before concluding events are unmeasured. Do not guess label names from Micrometer dots once an exporter has normalized them.
 
-## 8. Kiểm thử tracing giữa các module
+## 8. Testing Cross-Module Tracing
 
-Giả sử đường nghiệp vụ `HTTP → orders → inventory → notifications`, có hai điều cần phân biệt:
+For a business path `HTTP → orders → inventory → notifications`, distinguish two execution models:
 
-- **Lời gọi Java đồng bộ** `orders → inventory` thường diễn ra trong cùng JVM/thread; một span cấp module có thể thể hiện ranh giới này nếu điểm gọi được instrument.
-- **Event handler async** `notifications` có thể chạy sau commit và trong transaction mới; muốn trace có quan hệ với publisher thì context phải được capture/restore thích hợp.
+- **Synchronous Java call** `orders → inventory` usually runs in the same JVM/thread; a module-level span can capture this boundary if instrumented.
+- **Async event handler** `notifications` may execute after commit in a new transaction; linking its trace to the publisher requires proper context capture/restoration.
 
-### Lập expected trace theo nghiệp vụ, tránh phụ thuộc tên span ngẫu nhiên
+### Defining Expected Traces by Business Flow Without Coupling to Arbitrary Span Names
 
 ```text
-Trace được lấy mẫu, ví dụ:
+Sampled trace, illustrative:
   HTTP POST /orders/{id}/confirm
     orders: confirm
       inventory: reserve
       event: OrderConfirmed
-        notifications: on(OrderConfirmed)   [có correlation]
+        notifications: on(OrderConfirmed)   [correlated]
 ```
 
-Tên và cấu trúc cụ thể là **minh họa**, không phải những tên span được mọi release Spring Modulith bảo đảm. Trên backend tracing thật, kiểm tra:
+Specific names and nesting are **illustrative**, not span names guaranteed across every Spring Modulith release. In a real tracing backend, verify:
 
-1. Request có root/server span và trace ID.
-2. Với một lời gọi cross-module được instrument, có thông tin module/operation giúp giải thích đường thực thi.
-3. Listener async có span/observation hữu ích; khi propagation thành công, quan hệ nhân quả với request nguồn vẫn tìm được.
-4. Khi intentionally gây lỗi, error status/exception được phản ánh đúng trong trace hoặc log được correlation.
-5. Với event phát lại sau restart, có **event ID bền** để tìm các attempt, kể cả khi span mới không nằm trong trace cũ.
+1. The request has a root/server span and trace ID.
+2. For an instrumented cross-module call, module/operation metadata explains the execution path.
+3. The async listener produces useful spans/observations; when propagation succeeds, causal linkage to the source request remains traceable.
+4. When intentionally injecting a fault, error status/exceptions appear accurately in traces or correlated logs.
+5. For events replayed after restart, a **durable event ID** locates attempts even when a new span sits outside the original trace.
 
-**Sampling:** một trace không xuất hiện có thể do sampling hoặc exporter bị nghẽn. Trong bài thử nhỏ có thể bật xác suất sampling cao, kiểm tra collector nhận span và xác minh số lượng mẫu trước khi kết luận instrumentation thiếu.
+**Sampling:** a missing trace can result from sampling or a stalled exporter. In small tests, enable a high sampling probability, confirm the collector receives spans, and verify sample counts before concluding instrumentation is missing.
 
-## 9. Kiểm thử context propagation qua executor
+## 9. Testing Context Propagation Across Executors
 
-Một nâng cấp Spring Framework/Micrometer có thể làm thay đổi cách `@Async` sử dụng executor hoặc cách truyền context trong thread pool. `ContextPropagatingTaskDecorator` (Spring Framework 6.1+) là một cách truyền các `ThreadLocal` có accessor được đăng ký cho Micrometer Context Propagation:
+A Spring Framework/Micrometer upgrade can change how `@Async` selects executors or propagates context across thread pools. `ContextPropagatingTaskDecorator` (Spring Framework 6.1+) propagates `ThreadLocal` values backed by registered Micrometer Context Propagation accessors:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -364,11 +364,11 @@ class AsyncTelemetryConfiguration {
 }
 ```
 
-**Quan trọng:** test phải xác nhận `@ApplicationModuleListener` thực sự dùng executor đã trang trí. Nếu ứng dụng có `AsyncConfigurer`, nhiều `TaskExecutor` hoặc executor được chỉ định riêng, tên bean `taskExecutor` ở ví dụ có thể không phải lựa chọn thực tế. Một số phiên bản Spring Boot có hỗ trợ tự động propagation theo property; chỉ bật một cơ chế đúng và xác nhận bằng trace/test thay vì giả định.
+**Important:** tests must confirm `@ApplicationModuleListener` actually uses the decorated executor. If the application defines an `AsyncConfigurer`, multiple `TaskExecutor` beans, or an explicitly named executor, the `taskExecutor` bean above may not be the one invoked. Some Spring Boot versions support property-driven automatic propagation; enable one clear mechanism and verify with traces/tests rather than assuming.
 
-### Phép thử capture/restore ở executor
+### Capture/Restore Probe on the Executor
 
-Một kiểm thử nhỏ giúp xác nhận Observation còn hiện hành khi task chạy:
+A focused test confirms the active Observation reaches the worker task:
 
 ```java
 package com.acme.shop;
@@ -409,160 +409,160 @@ class AsyncContextSmokeTest {
 }
 ```
 
-Phép thử này xác nhận **current Observation trong bộ nhớ** tại ranh giới executor, chưa chứng minh trace được export hoặc listener thật dùng executor đó. Cần có bài integration test tiếp theo phát event qua transaction, đợi listener hoàn thành với timeout, và kiểm tra trace/correlation từ collector. Đừng lấy `isSameAs(parent)` làm điều kiện cho **event replay sau restart**: lúc đó parent Observation cũ đã biến mất.
+This probe confirms **in-memory current Observation** across the executor boundary; it does not prove traces export or that live listeners use that executor. Pair it with an integration test publishing an event through a transaction, awaiting listener completion with a timeout, and inspecting traces/correlation in the collector. Never require `isSameAs(parent)` for **post-restart event replays**, where the original parent Observation no longer exists.
 
-Để phát hiện rò context, gửi **hai tác vụ liên tiếp trên cùng worker**, mỗi tác vụ với một ID correlation khác nhau, kiểm tra giá trị trong task và kiểm tra scope được restore sau khi hoàn tất. Không dùng `InheritableThreadLocal` để sao chép trace context vào thread pool rồi bỏ qua cleanup.
+To detect context leakage, submit **two consecutive tasks to the same worker**, each with a distinct correlation ID, verify values inside each task, and verify scope restoration on completion. Never use `InheritableThreadLocal` to copy trace context into a thread pool without proper cleanup.
 
-## 10. Kiểm thử Event Publication Registry và các lần retry
+## 10. Testing the Event Publication Registry and Retries
 
-Một hệ thống vận hành ổn định cần quan sát **kết quả xử lý event** bên cạnh việc phát event. Với `@ApplicationModuleListener`, handler hoạt động bất đồng bộ, sau commit và trong transaction riêng. Nếu ứng dụng dùng Event Publication Registry với bộ lưu trữ bền, cần kiểm tra cả **publication được ghi**, **listener hoàn thành**, **failure** và **resubmission**.
+A reliable operational system must observe **event handling outcomes** alongside event emission. With `@ApplicationModuleListener`, handlers run asynchronously after commit in separate transactions. If the app uses a durable Event Publication Registry, test **publication recording**, **listener completion**, **failure**, and **resubmission**.
 
-| Ca thử | Thực hiện | Bằng chứng mong đợi |
+| Test case | Action | Expected evidence |
 | --- | --- | --- |
-| Đường thành công | Publish trong transaction rồi commit | Counter publish tăng (nếu có), listener hoàn thành, publication được đánh dấu tương ứng |
-| Transaction rollback | Publish rồi cố ý rollback | Listener AFTER_COMMIT không thực hiện như ca commit |
-| Listener thất bại | Mô phỏng exception trong handler | Log/trace lỗi, publication vẫn cần xử lý theo chính sách và không bị đánh dấu thành công sai |
-| Retry | Cho handler thất bại một lần rồi xử lý lại | Có attempt riêng, kết quả hoàn thành đúng, không nhân đôi side effect |
-| Restart/replay | Dừng trước khi xử lý xong, khởi động bản thử và kích hoạt cơ chế resubmission được cấu hình | Publication còn khả năng phục hồi và event ID vẫn giúp tìm các attempt |
-| Async queue đầy | Tạo tải có kiểm soát vượt capacity executor | Lỗi/rejection được quan sát; không nhận nhầm lỗi queue là mất event metric |
+| Happy path | Publish inside transaction and commit | Publish counter rises (if supported), listener completes, publication marked accordingly |
+| Transaction rollback | Publish then intentionally roll back | `AFTER_COMMIT` listener does not run as on commit |
+| Listener failure | Simulate exception inside handler | Error logged/traced, publication remains actionable per policy and not falsely marked completed |
+| Retry | Fail handler once, then reprocess | Distinct attempt observed, final state completes, no duplicate side effects |
+| Restart/replay | Stop before completion, boot candidate, trigger configured resubmission | Publication remains recoverable and event ID links attempts |
+| Async queue full | Generate controlled load exceeding executor capacity | Errors/rejections observed; queue rejections not misread as lost event metrics |
 
-Các bản Spring Modulith khác nhau có API, tên trạng thái publication và lựa chọn tự resubmit khác nhau. Đọc hướng dẫn phiên bản **đang chạy**, xác minh schema lưu trữ và không khẳng định tự phát lại khi restart luôn được bật. **Event Publication Registry không tự lưu mọi `ThreadLocal` hoặc current Observation qua restart**. Dùng event ID hoặc business correlation ID bền, tránh dùng trace ID như khóa idempotency.
+Different Spring Modulith versions vary in APIs, publication status names, and automatic resubmission options. Read documentation for the **running version**, verify storage schemas, and never assume automatic replay on restart is enabled by default. **The Event Publication Registry does not persist arbitrary `ThreadLocal` values or current Observations across restarts.** Use durable event IDs or business correlation IDs rather than using trace IDs as idempotency keys.
 
-Một listener có thể gửi email thành công nhưng tiến trình dừng trước khi ghi nhận publication completed. Khi khởi động lại, side effect có thể bị thực hiện lần nữa. Test nâng cấp phải kiểm chứng **idempotency** độc lập với trace và metrics; có trace đầy đủ không bảo đảm exactly-once delivery.
+A listener can send an email successfully yet crash before marking the publication completed. On restart, the side effect may execute again. Upgrade tests must verify **idempotency** independently of traces and metrics; complete traces do not guarantee exactly-once delivery.
 
-## 11. Ma trận kiểm thử telemetry trước khi cho phép nâng cấp
+## 11. Pre-Upgrade Telemetry Test Matrix
 
-Không chỉ chạy một happy path. Ma trận sau nên được thực hiện trên **baseline và candidate**, với cùng tập dữ liệu:
+Do not test only one happy path. Run the matrix below on both **baseline and candidate** using equivalent datasets:
 
-| ID | Nhóm | Tình huống | Kết quả phải đạt |
+| ID | Category | Scenario | Required outcome |
 | --- | --- | --- | --- |
-| T01 | Module | Phát hiện modules và chạy `verify()` | Ranh giới hợp lệ; khác biệt graph được giải thích |
-| T02 | Actuator | Health và metrics endpoint | Truy cập qua đường quản trị được phép; cấu trúc phản hồi phù hợp |
-| T03 | Metrics | HTTP/JVM metrics có mặt | Registry và export hoạt động |
-| T04 | Event metric | Một event được phát từ `orders` | Counter có tăng trên phiên bản hỗ trợ; đúng module/type |
-| T05 | Event metric | Gửi nhiều event và đọc qua đúng instance | Không mất số đo hoặc nhân đôi bất thường; không lệ thuộc pod khác |
-| T06 | Tracing | HTTP request qua module đồng bộ | Có trace/span và module correlation phù hợp sampling |
-| T07 | Async | Event sau commit đi vào listener | Trace/log/context có liên kết đúng; listener hoàn thành |
-| T08 | Async cleanup | Hai event với correlation khác nhau trên cùng worker | Không rò context từ task trước |
-| T09 | Transaction | Rollback transaction publisher | Listener AFTER_COMMIT không chạy như commit |
-| T10 | Recovery | Handler ném lỗi rồi retry/replay | Publication/attempt thấy được; không nhân đôi side effect |
-| T11 | Export | Truy vấn raw Prometheus/OTLP và backend | Dữ liệu tới đúng collector, labels/query còn hoạt động |
-| T12 | Vận hành | Dashboard/alert tiêu biểu | Hiển thị/đánh giá được tín hiệu trong test |
-| T13 | Hiệu năng | Đo CPU, allocation, p95/p99 với cùng workload | Overhead trong giới hạn chấp nhận đã đặt |
-| T14 | An toàn | Soát span attributes, metric tags và management endpoint | Không lộ secret/PII; giới hạn cardinality và quyền truy cập đúng |
+| T01 | Module | Detect modules and run `verify()` | Valid boundaries; any graph differences explained |
+| T02 | Actuator | Health and metrics endpoints | Reachable over authorized management path; valid payload structure |
+| T03 | Metrics | HTTP/JVM metrics present | Registry and export pipeline functioning |
+| T04 | Event metric | Emit one event from `orders` | Counter increments on supported versions; accurate module/type |
+| T05 | Event metric | Emit multiple events and query the target instance | No dropped counts or unexpected duplication; isolated from other pods |
+| T06 | Tracing | HTTP request through synchronous modules | Traces/spans and module correlation match sampling |
+| T07 | Async | Post-commit event enters listener | Traces/logs/context properly linked; listener completes |
+| T08 | Async cleanup | Two events with distinct correlations on same worker | Zero context leakage from previous task |
+| T09 | Transaction | Roll back publisher transaction | `AFTER_COMMIT` listener does not execute as on commit |
+| T10 | Recovery | Handler throws then retries/replays | Publications/attempts visible; zero duplicate side effects |
+| T11 | Export | Query raw Prometheus/OTLP and backend | Data reaches expected collector; labels/queries still work |
+| T12 | Operations | Representative dashboards/alerts | Signals render and evaluate properly in test |
+| T13 | Performance | Measure CPU, allocation, p95/p99 under identical load | Overhead within agreed budget |
+| T14 | Security | Audit span attributes, metric tags, management endpoints | Zero secrets/PII leaked; cardinality bounded; access controls enforced |
 
-Với `T07` và `T10`, dùng chờ có **timeout hữu hạn** thay vì `Thread.sleep()` cố định. Lưu lại kết quả có timestamp, build ID, instance, trace/event ID, cấu hình sampling và phiên bản registry để người khác tái lập.
+For `T07` and `T10`, use **bounded timeouts** instead of fixed `Thread.sleep()`. Save results with timestamps, build IDs, instance identifiers, trace/event IDs, sampling configuration, and registry versions so others can reproduce them.
 
-Không phải mọi ứng dụng đều dùng event publication bền hoặc Prometheus. Nếu một phép thử không áp dụng, đánh dấu **N/A kèm lý do** và thay bằng phép thử tương đương của backend thực tế; không ghi PASS khi phần đó chưa được đo.
+Not every application uses durable event publications or Prometheus. If a test does not apply, mark it **N/A with justification** and substitute an equivalent test for your actual backend; never mark PASS for unmeasured items.
 
-## 12. So sánh kết quả, xác định regression và ngưỡng phát hành
+## 12. Comparing Results, Identifying Regressions, and Release Gates
 
-### 12.1. Phân loại khác biệt telemetry
+### 12.1. Classifying Telemetry Differences
 
-| Khác biệt | Có thể chấp nhận khi nào? | Hành động |
+| Difference | When acceptable | Action |
 | --- | --- | --- |
-| File PlantUML thay format, module/dependencies giữ nguyên | Khi graph semantic không đổi | Ghi nhận format diff |
-| Tên/tag metric đổi theo phiên bản | Khi có mapping, query và alert migration đã kiểm tra | Cập nhật contract/dashboard cùng release |
-| Counter event mất ở candidate dù feature được hỗ trợ | Không có lý do hợp lệ | Điều tra dependency/instrumentation |
-| Sampling giảm số trace nhưng metrics còn đầy đủ | Chỉ khi thay đổi chủ đích và vẫn đáp ứng điều tra | Ghi policy, kiểm tra collector và tỷ lệ trace |
-| Listener mất correlation sau đổi executor | Không chấp nhận nếu use case đòi hỏi trace liên tục | Sửa propagation và thêm regression test |
-| Registry migration làm mất publication chờ | Không chấp nhận khi yêu cầu xử lý bền | Kiểm tra schema, migration, backup và recovery |
-| p95/p99 tăng vượt ngân sách overhead | Không chấp nhận nếu ảnh hưởng SLO | Profile instrumentation, exporter và sampling |
-| Dashboard trống dù raw metrics còn | Chỉ khi dashboard mới sẵn sàng trước chuyển traffic | Cập nhật query/datasource/labels |
+| PlantUML formatting changed, modules/dependencies intact | When graph semantics are unchanged | Record formatting diff |
+| Metric name/tag changed across versions | When mapping, queries, and alert migrations are verified | Update contract/dashboards in lockstep with release |
+| Event counter vanishes in candidate despite feature support | Never acceptable without valid cause | Investigate dependencies/instrumentation |
+| Sampling reduces trace volume while metrics remain complete | Only when intentional and sufficient for investigation | Document policy, verify collector and trace ratio |
+| Listener loses correlation after executor change | Unacceptable if use case requires linked traces | Fix propagation and add regression test |
+| Registry migration loses pending publications | Unacceptable when durable processing is required | Inspect schema, migrations, backups, and recovery |
+| p95/p99 exceeds overhead budget | Unacceptable if impacting SLOs | Profile instrumentation, exporter, and sampling |
+| Dashboard blank while raw metrics exist | Only until updated dashboard ships before traffic shift | Update queries/datasources/labels |
 
-### 12.2. Báo cáo so sánh theo bằng chứng
+### 12.2. Evidence-Based Comparison Report
 
-Nên giữ một bảng kết quả cho từng test case:
+Maintain a results table covering each check:
 
-| Tiêu chí | Baseline | Candidate | Quyết định |
+| Criterion | Baseline | Candidate | Decision |
 | --- | --- | --- | --- |
-| Số module và các cạnh hợp lệ | Chưa đo | Chưa đo | Chưa đánh giá |
-| HTTP/JVM meter | Chưa đo | Chưa đo | Chưa đánh giá |
-| Event publish counter delta | Chưa đo | Chưa đo | Chưa đánh giá |
-| Trace/correlation sau async | Chưa đo | Chưa đo | Chưa đánh giá |
-| Publication retry/recovery | Chưa đo | Chưa đo | Chưa đánh giá |
-| Dashboard và alert | Chưa đo | Chưa đo | Chưa đánh giá |
-| p95 latency / CPU overhead | Chưa đo | Chưa đo | Chưa đánh giá |
+| Module count and valid edges | Not yet measured | Not yet measured | Not yet evaluated |
+| HTTP/JVM meters | Not yet measured | Not yet measured | Not yet evaluated |
+| Event publish counter delta | Not yet measured | Not yet measured | Not yet evaluated |
+| Trace/correlation after async | Not yet measured | Not yet measured | Not yet evaluated |
+| Publication retry/recovery | Not yet measured | Not yet measured | Not yet evaluated |
+| Dashboards and alerts | Not yet measured | Not yet measured | Not yet evaluated |
+| p95 latency / CPU overhead | Not yet measured | Not yet measured | Not yet evaluated |
 
-Không điền số giả. Một kết quả “trace mất” chỉ có ý nghĩa nếu đã xác minh sampling/exporter và đảm bảo cùng luồng nghiệp vụ có phát sinh trace ở baseline. Một kết quả “metric không xuất hiện” cần chỉ rõ nó vắng ở **MeterRegistry**, **Actuator**, **exporter** hay **dashboard**.
+Never fabricate numbers. A "missing trace" finding is meaningful only after verifying sampling/exporter settings and confirming the exact same flow produced traces on the baseline. A "missing metric" finding must specify whether it is absent in **`MeterRegistry`**, **Actuator**, the **exporter**, or the **dashboard**.
 
-Các gate nên dùng để chấp nhận ứng dụng sang bước triển khai tiếp theo:
+Release gates to promote the upgrade:
 
-1. **Module boundaries:** test kiến trúc đạt; mọi thay đổi trong graph đều được duyệt.
-2. **Core telemetry:** ít nhất health/metrics và sự kiện/trace thiết yếu hoạt động ở candidate.
-3. **Event correctness:** không mất listener completion hoặc publication/recovery; tính đúng nghiệp vụ và idempotency vẫn đạt.
-4. **Propagation:** với event async được kiểm thử, context/correlation đủ để tìm theo request hoặc event ID; không rò context qua thread pool.
-5. **Observability pipeline:** metric và trace được backend nhận, dashboard/alert dùng tên và nhãn đúng.
-6. **Performance & security:** overhead trong giới hạn đặt trước, không bùng nổ cardinality và không phát tán dữ liệu nhạy cảm.
+1. **Module boundaries:** architecture tests pass; all graph changes reviewed.
+2. **Core telemetry:** at least health/metrics and essential events/traces work on candidate.
+3. **Event correctness:** no lost listener completions or publication/recovery failures; business correctness and idempotency hold.
+4. **Propagation:** for tested async events, context/correlation allows lookup by request or event ID with zero thread-pool leakage.
+5. **Observability pipeline:** metrics and traces reach the backend; dashboards/alerts use accurate names and labels.
+6. **Performance & security:** overhead stays within budget, no cardinality explosion, and no sensitive data leaks.
 
-Nếu một gate thất bại, lưu log và raw artifacts, xác định lớp gây lỗi rồi sửa ở đó. Không mặc định chữa lỗi bằng việc tắt tracing, xóa assertion hoặc nới quyền Actuator.
+If any gate fails, preserve logs and raw artifacts, identify the failing layer, and fix it at the source. Never work around failures by disabling tracing, deleting assertions, or relaxing Actuator security.
 
-## 13. Xử lý lỗi thường gặp trong vòng nâng cấp
+## 13. Troubleshooting Common Upgrade Issues
 
-### 13.1. Build xanh nhưng `module.events.published` biến mất
+### 13.1. Green Build Yet `module.events.published` Disappears
 
-Xác nhận tính năng được cả hai phiên bản hỗ trợ. Nếu có, kiểm tra starter/observability artifact trong runtime dependency tree, module discovery, điểm `publishEvent`, registry và `MeterFilter`. Kích hoạt một event có kiểm soát trên **đúng instance** rồi kiểm tra counter trong `MeterRegistry` trước khi kiểm tra exporter. Đừng tự tạo counter trùng tên để làm test xanh.
+Confirm both versions support the feature. If so, check starter/observability artifacts in the runtime dependency tree, module discovery, the `publishEvent` call site, registry, and `MeterFilter` beans. Trigger a controlled event on **the exact target instance** and inspect `MeterRegistry` before checking the exporter. Never create a synthetic counter with the same name just to make tests pass.
 
-### 13.2. Có counter trong Actuator nhưng không có ở Prometheus
+### 13.2. Counter Appears in Actuator Yet Missing in Prometheus
 
-Kiểm tra `micrometer-registry-prometheus`, endpoint exposure, management port, TLS/auth, scrape target và metric relabeling. Tên Micrometer dạng dấu chấm có thể được đổi thành tên Prometheus có dấu gạch dưới và hậu tố `_total`. Truy vấn tên/label thực tế trong raw exporter trước khi sửa PromQL.
+Check `micrometer-registry-prometheus`, endpoint exposure, management port, TLS/auth, scrape targets, and metric relabeling. Dotted Micrometer names typically convert to underscored Prometheus names with a `_total` suffix. Inspect raw exporter names/labels before editing PromQL.
 
-### 13.3. Listener hoạt động nhưng trace bị chia thành hai root
+### 13.3. Listener Runs Yet Traces Split into Two Roots
 
-Tìm executor thực sự được sử dụng, xem `ContextPropagatingTaskDecorator` hoặc cơ chế propagation tương ứng và việc đăng ký `ThreadLocalAccessor`. Kiểm tra Observation còn active **tại thời điểm task được schedule**, không chỉ lúc HTTP request bắt đầu. Nếu event được phát lại sau restart, dùng event ID để correlation hoặc span link theo thiết kế; đừng đòi hỏi current span cũ còn tồn tại.
+Identify the actual executor in use, inspect `ContextPropagatingTaskDecorator` (or equivalent propagation mechanism), and verify `ThreadLocalAccessor` registration. Check whether an Observation is still active **at task scheduling time**, not merely at HTTP request entry. If events replay after restart, correlate via event ID or span links by design rather than expecting the old current span to remain alive.
 
-### 13.4. Số publication sau nâng cấp không khớp với số publish
+### 13.4. Post-Upgrade Publication Count Differs from Publish Count
 
-Đối chiếu số listener, thời điểm transaction commit, rollback, failure/retry, cách registry lưu publication và tiêu chí đánh dấu completed. Một event có nhiều listener có thể có nhiều publication records. Counter publish không phải số publication completed. Cần test cả đường retry và xử lý side effect idempotent trước khi kết luận mất dữ liệu.
+Check listener counts, transaction commit timing, rollbacks, failures/retries, registry persistence behavior, and completion criteria. One event with multiple listeners can create multiple publication records. The publish counter is not the completed publication count. Test both retries and idempotent side effects before concluding data loss.
 
-### 13.5. Dashboard đổi trạng thái sau khi nâng cấp exporter
+### 13.5. Dashboards Change Behavior After Exporter Upgrade
 
-Kiểm tra datasource, labels, tên job/instance, thay đổi thuộc tính resource như `service.name` và thời gian retention. Nếu đã đổi semantics của metric, phải cập nhật cả **alert expression, thresholds và runbook**, không chỉ thay query trên biểu đồ.
+Check datasources, labels, job/instance names, resource attribute changes such as `service.name`, and retention windows. If metric semantics changed, update **alert expressions, thresholds, and runbooks** alongside chart queries.
 
-### 13.6. Test không ổn định khi chạy CI
+### 13.6. Flaky Tests in CI
 
-Các lỗi phổ biến: môi trường dùng chung có traffic khác, fake collector chưa kịp ingest, tracing sampling thấp, async test đọc kết quả trước commit/handler completion, database test rollback tự động, hoặc JVM chưa warm-up. Giải pháp là test dữ liệu riêng, timeout hữu hạn, môi trường quản lý được, theo dõi event ID, và tách unit/integration test khỏi end-to-end exporter check. Không dùng `sleep(5000)` thay điều kiện chờ có thể quan sát.
+Common culprits: shared environments with noisy traffic, uningested fake collectors, low tracing sampling, async tests asserting before commit/handler completion, automatic test-transaction rollbacks, or cold JVMs. Fix with isolated test data, bounded timeouts, controlled environments, event ID tracking, and separating unit/integration tests from end-to-end exporter checks. Never use `sleep(5000)` instead of observable wait conditions.
 
-## 14. Bài thực hành tổng hợp
+## 14. Comprehensive Capstone Exercise
 
-### Đề bài
+### Prompt
 
-Ứng dụng `shop` sử dụng Spring Modulith với ba module `orders`, `inventory` và `notifications`. Đội dự án chuẩn bị nâng cấp Spring Boot và Spring Modulith. Hiện tại dashboard có metric phát event, HTTP traces và theo dõi listener async. Người học cần xây dựng một **telemetry regression suite** để phát hiện khác biệt giữa release cũ và release mới trước khi cấp quyền phát hành.
+The `shop` application uses Spring Modulith with three modules: `orders`, `inventory`, and `notifications`. The team is preparing to upgrade Spring Boot and Spring Modulith. Currently dashboards display event publication metrics, HTTP traces, and async listener tracking. Build a **telemetry regression suite** to catch discrepancies between the old and candidate releases before approving deployment.
 
-### Các bước thực hành
+### Steps
 
-1. **Lập manifest:** ghi commit, JDK, BOM, starter, MeterRegistry, tracing bridge, exporter, event registry, sampling, port và cơ chế auth của Actuator.
-2. **Chụp baseline:** từ bản cũ, sinh module graph, chụp raw `/actuator/metrics`, exporter, trace của một use case và log correlation.
-3. **Viết test cấu trúc:** dùng `ApplicationModules.verify()`; giải thích từng cạnh phụ thuộc giữa ba module.
-4. **Viết test event:** qua public service của `orders` tạo event hợp lệ và kiểm tra counter delta, không lấy listener completion làm đại diện publish count.
-5. **Viết test async:** tạo listener `@ApplicationModuleListener`, kiểm tra trace/correlation, thread và transaction riêng sau commit; có bài test cleanup context.
-6. **Thử lỗi/retry:** rollback publisher, cho listener lỗi một lần, phát lại theo registry khi cấu hình hỗ trợ; xác minh attempt, event ID và idempotency.
-7. **Kiểm thử đường xuất:** xác minh Actuator và backend thu được meter/trace; thực hiện ít nhất một truy vấn dashboard hiện hữu.
-8. **Thực hiện nâng cấp trong nhánh thử:** giữ nguyên test data và workload, chạy lại toàn bộ suite rồi điền bảng so sánh.
-9. **Phân tích khác biệt:** phân loại thay đổi dự kiến của API/metric/trace, regression thực sự, tác động tới alert và phương án khắc phục.
-10. **Ra quyết định gate:** công bố PASS/FAIL/N/A của từng tiêu chí, dẫn link tới log/metrics/trace và đề xuất có cho phép rollout hay không.
+1. **Create manifest:** record commit, JDK, BOMs, starters, `MeterRegistry`, tracing bridge, exporter, event registry, sampling, port, and Actuator auth mechanism.
+2. **Capture baseline:** from the old build, generate the module graph, capture raw `/actuator/metrics`, exporter output, a use-case trace, and correlated logs.
+3. **Write structure tests:** run `ApplicationModules.verify()`; explain every dependency edge across the three modules.
+4. **Write event tests:** emit a valid event via `orders`'s public service and assert the counter delta without equating listener completion to publish count.
+5. **Write async tests:** add an `@ApplicationModuleListener` and verify traces/correlation, worker threads, and separate post-commit transactions, including a context cleanup test.
+6. **Test failures/retries:** roll back the publisher, fail the listener once, and replay via the registry when configured; verify attempts, event IDs, and idempotency.
+7. **Test export pipeline:** verify Actuator and backend receive meters/traces; run at least one existing dashboard query.
+8. **Upgrade in a test branch:** keep test data and workloads identical, re-run the entire suite, and populate the comparison table.
+9. **Analyze diffs:** classify expected API/metric/trace changes, true regressions, alert impacts, and remediation steps.
+10. **Make gate decision:** publish PASS/FAIL/N/A per criterion with links to logs/metrics/traces and recommend approve or block rollout.
 
-### Bàn giao tối thiểu
+### Minimum Deliverables
 
-| Artifacts | Nội dung |
+| Artifact | Contents |
 | --- | --- |
-| Version manifest | Các phiên bản và cấu hình liên quan telemetry ở hai bản |
-| Module graph | Cấu trúc module trước/sau và phân tích cạnh phụ thuộc |
-| Regression tests | Test cấu trúc, event counter, async context, publication/retry |
-| Raw telemetry | Actuator/Prometheus/trace samples đã xử lý dữ liệu nhạy cảm |
-| Dashboard/alert checks | Query đã xác minh hoạt động ở bản mục tiêu |
-| Comparison report | Số đo và bằng chứng cho từng T01–T14 |
-| Release decision | Gate đạt/chưa đạt, rủi ro còn lại và cách rollback |
+| Version manifest | Telemetry-related versions and settings across both builds |
+| Module graph | Before/after module structure and dependency edge analysis |
+| Regression tests | Structure, event counter, async context, and publication/retry tests |
+| Raw telemetry | Sanitized Actuator/Prometheus/trace samples |
+| Dashboard/alert checks | Verified queries working on the candidate build |
+| Comparison report | Measurements and evidence for T01–T14 |
+| Release decision | Gate pass/fail status, residual risks, and rollback plan |
 
-**Tiêu chí hoàn thành:** người học có thể dùng cùng một tập telemetry test để trả lời rõ **“ứng dụng còn xử lý đúng không?”** và **“người vận hành còn nhìn thấy được điều đó không?”**. Một nâng cấp chỉ được xem là đủ điều kiện phát hành khi các luồng event, trạng thái publication, module graph, metrics, trace và context propagation đều được kiểm chứng hoặc có thay đổi được phê duyệt, đo được và đã chuyển đổi dashboard/alert tương ứng.
+**Completion criteria:** learners can use a single telemetry suite to answer both **"does the application still process correctly?"** and **"can operators still see it clearly?"** An upgrade is ready for release only when event flows, publication states, module graphs, metrics, traces, and context propagation are verified—or approved changes are measured and dashboards/alerts migrated accordingly.
 
-## Tài liệu tham khảo để đối chiếu phiên bản
+## Version Cross-Reference Resources
 
-- [Spring Modulith — Reference Documentation](https://docs.spring.io/spring-modulith/reference/): module model, events, observability và công cụ sinh tài liệu.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, Actuator và event metrics tùy phiên bản.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener` và Event Publication Registry.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, tracing và context propagation.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): meter registry, Actuator metrics và exporters.
-- [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): capture/restore `ThreadLocal` context qua thread boundary.
+- [Spring Modulith — Reference Documentation](https://docs.spring.io/spring-modulith/reference/): module model, events, observability, and documentation tooling.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, Actuator, and version-specific event metrics.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener` and the Event Publication Registry.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, tracing, and context propagation.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): meter registries, Actuator metrics, and exporters.
+- [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): capturing/restoring `ThreadLocal` context across thread boundaries.
 
-Trong hệ thống nhiều application module, **kiểm thử telemetry trước khi nâng cấp** bảo đảm rằng thay đổi phiên bản không làm đội vận hành mất khả năng phát hiện lỗi hoặc theo dõi tương tác giữa các module. Duy trì baseline, kiểm thử đường đi của một event và kiểm tra đầy đủ từ `MeterRegistry` đến dashboard giúp biến việc nâng cấp Spring Modulith thành quyết định có bằng chứng, có thể đánh giá và khôi phục khi cần.
+In multi-module systems, **running telemetry tests before upgrading** ensures version changes never blind operations to faults or inter-module interactions. Maintaining a baseline, tracing an event end-to-end, and verifying the full path from `MeterRegistry` to dashboards turns a Spring Modulith upgrade into an evidence-based, auditable, and reversible decision.

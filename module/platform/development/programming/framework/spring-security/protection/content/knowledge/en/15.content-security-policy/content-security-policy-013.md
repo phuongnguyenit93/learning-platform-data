@@ -1,20 +1,20 @@
-# Phối hợp CSP giữa ứng dụng, proxy và cache
+# Coordinating CSP Across Application, Proxy, and Cache
 
-> **Chương:** Chính sách nội dung CSP  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử các kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Content Security Policy (CSP)  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Bài toán: CSP ở Spring Security đúng nhưng trình duyệt vẫn báo lỗi
+## 1. Problem: Spring Security's CSP Looks Right, Yet the Browser Still Reports Errors
 
-Nhóm phát triển có ứng dụng Spring Boot render HTML bằng Thymeleaf. Ở môi trường local, một script nội tuyến tin cậy chạy được nhờ CSP nonce; API và CSS cũng hoạt động. Khi triển khai production qua reverse proxy và CDN:
+A development team has a Spring Boot application rendering HTML with Thymeleaf. Locally, a trusted inline script runs via a CSP nonce; APIs and CSS also work. Upon deploying to production behind a reverse proxy and CDN:
 
-- Trình duyệt chặn script dù nonce trong HTML có vẻ đúng.
-- Một số người dùng thấy lỗi, số khác không.
-- Khi tải lại, lỗi biến mất hoặc đổi sang lỗi khác.
-- Kiểm thử trực tiếp vào Spring Boot cho kết quả đúng nhưng kiểm thử bằng hostname công khai lại sai.
+- The browser blocks the script even though the nonce in HTML looks right.
+- Some users see errors while others do not.
+- Reloading makes the error disappear or change into a different error.
+- Testing directly against Spring Boot succeeds, yet testing via the public hostname fails.
 
-Nguyên nhân có thể nằm **ngoài controller hoặc SecurityFilterChain**: proxy thêm một CSP khác, CDN trả HTML đã cache với nonce cũ, một tầng chỉ thay header mà không thay body, hoặc endpoint HTML thực sự được phục vụ từ nơi khác.
+The cause can lie **outside the controller or `SecurityFilterChain`**: a proxy adds a second CSP, a CDN serves cached HTML with a stale nonce, an intermediary replaces only headers without updating the body, or the HTML endpoint is actually served elsewhere.
 
-Ví dụ một đường đi HTTP:
+Example HTTP path:
 
 ~~~mermaid
 flowchart LR
@@ -28,37 +28,37 @@ flowchart LR
     C --> B
 ~~~
 
-**CSP mà browser thực thi là chính sách nhận được cùng tài liệu cuối cùng**, không phải chỉ giá trị `policyDirectives(...)` trong mã Spring. Vì thế cấu hình ứng dụng, proxy và cache phải được xem như một hệ thống.
+**The CSP enforced by the browser is the policy received alongside the final document**, not merely the `policyDirectives(...)` value in Spring code. Therefore application, proxy, and cache configuration must be treated as a single system.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-1. Xác định **tầng nào chịu trách nhiệm CSP** cho từng response HTML.
-2. Giải thích điều gì xảy ra khi nhiều CSP thực thi cùng được gửi.
-3. Phân biệt hành vi thêm, ghi đè, bỏ hoặc hợp nhất header tại proxy/CDN.
-4. Thiết kế cache cho HTML tĩnh, HTML cá nhân hóa và HTML có nonce/hash.
-5. Cấu hình Spring Security Servlet và Reactive/WebFlux trong kiến trúc nhiều tầng.
-6. Kiểm thử từ origin đến endpoint công khai, có cả error page, redirect, 304 và rollout.
+1. Identify **which layer owns CSP** for each HTML response.
+2. Explain what happens when multiple enforcing CSPs are sent together.
+3. Distinguish header add, overwrite, strip, and merge behaviors at proxies/CDNs.
+4. Design caching for static HTML, personalized HTML, and HTML carrying nonces/hashes.
+5. Configure Spring Security Servlet and Reactive/WebFlux in multi-tier architectures.
+6. Test from origin to public endpoint, including error pages, redirects, 304s, and rollouts.
 
-## 2. Đường đi của tài liệu quan trọng hơn chỗ đặt cấu hình
+## 2. The Document's Path Matters More Than Where Config Lives
 
-CSP chủ yếu được browser áp dụng trong **ngữ cảnh tài liệu** đang hiển thị. Hãy phân biệt các response:
+CSP is primarily enforced by the browser in **the context of the rendered document**. Distinguish these responses:
 
-| Response | Ai phục vụ? | Điều cần xác minh |
+| Response | Who Serves It? | What to Verify |
 |---|---|---|
-| `GET /dashboard` trả HTML | Spring MVC phía sau proxy | HTML cuối cùng có CSP đúng; nếu có nonce, header khớp template |
-| `GET /app/index.html` trả HTML SPA | CDN/static frontend | Chính CDN hoặc máy chủ HTML phải trả CSP |
-| `GET /api/orders` trả JSON | Spring Boot API | CSP trên JSON không tự áp chính sách đó lên HTML SPA ở origin khác |
-| `GET /js/app.js` trả file script | Static server/CDN | Việc cho tải script chủ yếu do CSP của tài liệu chứa script quyết định |
-| `GET /login` trả HTML từ một security chain khác | Spring Security hoặc frontend khác | Kiểm tra CSP ngay trên trang đăng nhập đó |
-| `GET /missing-page` trả HTML 404 | App, proxy hoặc CDN | Error page cũng có thể cần CSP, nhưng không chắc đi qua cùng chain |
+| `GET /dashboard` returning HTML | Spring MVC behind proxy | Final HTML has right CSP; if using nonces, header matches template |
+| `GET /app/index.html` returning SPA HTML | CDN/static frontend | That CDN or HTML server must emit the CSP |
+| `GET /api/orders` returning JSON | Spring Boot API | CSP on JSON does not automatically apply that policy to SPA HTML on another origin |
+| `GET /js/app.js` returning script file | Static server/CDN | Whether loading the script is allowed is mainly governed by the hosting document's CSP |
+| `GET /login` returning HTML from another security chain | Spring Security or another frontend | Inspect CSP directly on that login page |
+| `GET /missing-page` returning 404 HTML | App, proxy, or CDN | Error pages may also need CSP, yet may not traverse the same chain |
 
-Ví dụ frontend được cung cấp tại `https://app.example.com` từ CDN, còn API ở `https://api.example.net` do Spring WebFlux phục vụ. Nếu chỉ cấu hình `http.headers().contentSecurityPolicy(...)` ở WebFlux API, frontend **không tự nhận CSP** ấy. Cần phát policy trên response `index.html`/HTML tại nơi CDN cung cấp trang.
+For example, suppose the frontend is served at `https://app.example.com` from a CDN, while the API at `https://api.example.net` is served by Spring WebFlux. Configuring `http.headers().contentSecurityPolicy(...)` solely on the WebFlux API **does not give the frontend that CSP**. The policy must be emitted on `index.html`/HTML responses where the CDN serves the page.
 
-Một số ngữ cảnh có chính sách riêng, chẳng hạn worker. Khi phân tích chúng, phải xét đặc thù response và ngữ cảnh của worker; không được mặc định CSP trên một JSON API hoặc tệp script bất kỳ sẽ áp trực tiếp cho tài liệu HTML khác.
+Certain contexts have separate policies, such as workers. When analyzing them, account for the worker's response and execution context; never assume CSP on an arbitrary JSON API or script file applies directly to a separate HTML document.
 
-### Xác định tài liệu cuối cùng sau redirect
+### Identifying the Final Document After Redirects
 
-Luồng phổ biến:
+Common flow:
 
 ~~~text
 GET https://app.example.com/dashboard
@@ -67,65 +67,65 @@ GET https://app.example.com/login
   → 200 text/html
 ~~~
 
-Nếu mục tiêu là bảo vệ trang login, hãy kiểm tra **response 200 HTML của `/login`**, không chỉ CSP ở response 302 của `/dashboard`. Redirect và tài liệu đích là hai response khác nhau. Tương tự, trang lỗi do proxy/CDN tự dựng không mặc nhiên có header giống HTML do Spring tạo.
+If the goal is protecting the login page, inspect **the 200 HTML response of `/login`**, not just the CSP on `/dashboard`'s 302 response. A redirect and the target document are two distinct responses. Likewise, error pages generated by a proxy/CDN do not automatically inherit headers from Spring-generated HTML.
 
-## 3. Chọn một chủ sở hữu CSP cho từng nhóm HTML
+## 3. Choosing One CSP Owner per HTML Group
 
-Không có một lựa chọn duy nhất cho mọi hệ thống; điều quan trọng là **trách nhiệm được định nghĩa rõ**:
+There is no single right choice for every system; what matters is **clearly defined ownership**:
 
-| Mô hình triển khai | Chủ thể phát CSP hợp lý | Điều cần đồng bộ |
+| Deployment Model | Sensible CSP Emitter | What Must Stay Synchronized |
 |---|---|---|
-| Spring MVC render Thymeleaf động | Spring Security / tầng render HTML | Controller, filter, nonce/header/template và cache |
-| Spring WebFlux render HTML động | Spring Security / tầng render HTML | WebFilter, ServerWebExchange, policy và cache |
-| SPA tĩnh do CDN phát | Static server/CDN/edge | HTML version, CSP version, asset origins và cache |
-| Proxy quản lý header cho nhiều ứng dụng | Reverse proxy/gateway theo từng route | Không để app/proxy tạo policy mâu thuẫn; kiểm soát thay đổi |
-| HTML động từ app qua proxy chỉ chuyển tiếp | Ứng dụng | Proxy không tùy tiện thêm/ghi đè CSP động |
-| HTML do edge biến đổi cho mỗi response | Edge được kiểm soát | Biến đổi **đồng bộ cả header và body**, cache/ETag/compression |
+| Spring MVC rendering dynamic Thymeleaf | Spring Security / HTML-rendering layer | Controller, filter, nonce/header/template, and cache |
+| Spring WebFlux rendering dynamic HTML | Spring Security / HTML-rendering layer | WebFilter, ServerWebExchange, policy, and cache |
+| Static SPA served by CDN | Static server/CDN/edge | HTML version, CSP version, asset origins, and cache |
+| Proxy managing headers for multiple apps | Reverse proxy/gateway per route | Avoid app/proxy creating conflicting policies; govern changes |
+| Dynamic HTML from app through pass-through proxy | Application | Proxy does not arbitrarily add/overwrite dynamic CSP |
+| HTML transformed at edge per response | Controlled edge | Transform **both header and body synchronously**, plus cache/ETag/compression |
 
-Một quy tắc vận hành hữu ích:
+A helpful operational rule:
 
-> **Mỗi nhóm tài liệu HTML nên có một nguồn chịu trách nhiệm chính về CSP thực thi, một quy trình review và một bộ test response cuối cùng.**
+> **Each group of HTML documents should have one primary owner responsible for enforcing CSP, one review process, and one end-to-end final-response test suite.**
 
-“Một nguồn chịu trách nhiệm” không có nghĩa cấm tuyệt đối nhiều policy: có thể chủ đích áp một baseline chặt ở proxy và policy bổ sung tại ứng dụng. Nhưng đội phát triển phải biết các policy **giao nhau thế nào**, version nào đang chạy và tầng nào chịu trách nhiệm khi một tính năng bị chặn.
+"One owner" does not strictly forbid multiple policies: you can intentionally enforce a tight baseline at the proxy and an additional policy at the application. Still, the team must know **how policies intersect**, which version is active, and which layer owns fixes when a feature breaks.
 
-### Bộ câu hỏi thiết kế
+### Design Checklist Questions
 
-1. Ai trả response HTML mà browser thực sự render?
-2. Có proxy hoặc CDN nào thêm, xóa hoặc cache header hay không?
-3. Policy là tĩnh hay có giá trị riêng mỗi response, như CSP nonce?
-4. HTML có được cache công khai, cache riêng người dùng, hoặc biến đổi ở edge không?
-5. Có nhiều route, security chain, site, tenant hoặc môi trường triển khai không?
-6. Khi điều chỉnh CSP, bộ phận nào có thể kiểm tra và rollback toàn bộ các tầng liên quan?
+1. What returns the HTML response the browser actually renders?
+2. Does any proxy or CDN add, strip, or cache headers?
+3. Is the policy static or per-response, like a CSP nonce?
+4. Is HTML publicly cached, user-privately cached, or edge-transformed?
+5. Are there multiple routes, security chains, sites, tenants, or deployment environments?
+6. When adjusting CSP, who can test and roll back across all involved layers?
 
-Nếu chưa trả lời được những câu hỏi này, không nên kết luận cấu hình đã đúng chỉ từ việc grep thấy `Content-Security-Policy` trong repository.
+Until you can answer these questions, never conclude a configuration is right simply by grepping `Content-Security-Policy` in a repository.
 
-## 4. Nhiều CSP thực thi không phải “header sau ghi đè header trước”
+## 4. Multiple Enforcing CSPs Do Not Mean "Later Header Overrides Earlier Header"
 
-Giả sử ứng dụng xuất:
+Suppose the application emits:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self' https://static.example.net; object-src 'none'
 ~~~
 
-nhưng proxy xuất thêm:
+but the proxy adds:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; object-src 'none'
 ~~~
 
-Nếu browser nhận **cả hai CSP thực thi**, nó áp dụng cả hai. Script từ `https://static.example.net` có thể bị policy thứ hai từ chối dù policy thứ nhất cho phép.
+If the browser receives **both enforcing CSPs**, it enforces both. A script from `https://static.example.net` can be denied by the second policy even though the first allows it.
 
-| Hành vi | Policy ứng dụng | Policy proxy | Kết quả kết hợp |
+| Action | App Policy | Proxy Policy | Combined Outcome |
 |---|---|---|---|
-| Tải `/js/app.js` cùng origin | Cho phép | Cho phép | Được phép theo CSP |
-| Tải `https://static.example.net/app.js` | Cho phép | Không cho | Bị chặn |
-| Tải `https://unknown.example/script.js` | Không cho | Không cho | Bị chặn |
+| Load same-origin `/js/app.js` | Allows | Allows | Allowed under CSP |
+| Load `https://static.example.net/app.js` | Allows | Disallows | Blocked |
+| Load `https://unknown.example/script.js` | Disallows | Disallows | Blocked |
 
-**Không thể nới quyền đã bị một policy thực thi khác chặn bằng cách thêm nguồn vào policy riêng của bạn.** Về nguyên tắc, tài nguyên/hành vi phải thỏa **tất cả** CSP thực thi có liên quan.
+**You cannot re-open permissions blocked by another enforcing policy by adding sources to your own policy.** In principle, a resource/behavior must satisfy **all** applicable enforcing CSPs.
 
-### Một ví dụ nonce bị policy khác vô hiệu
+### Example of a Nonce Nullified by Another Policy
 
-Ứng dụng trả:
+The application returns:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'nonce-REQUEST_NONCE'
@@ -139,84 +139,84 @@ HTML:
 </script>
 ~~~
 
-Nếu proxy còn thêm:
+If the proxy also adds:
 
 ~~~http
 Content-Security-Policy: script-src 'self'
 ~~~
 
-thì script inline có thể bị chặn bởi policy proxy. Việc nonce khớp giữa **header của ứng dụng và HTML** chưa đủ khi còn một policy thực thi khác không cấp phép inline.
+then the inline script can be blocked by the proxy policy. Having the nonce match between **the application header and HTML** is insufficient when another enforcing policy does not authorize inline scripts.
 
-### CSP thực thi và Report-Only là hai loại khác nhau
+### Enforcing CSP and Report-Only Are Two Different Categories
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'unsafe-inline'
 Content-Security-Policy-Report-Only: script-src 'self'
 ~~~
 
-Trong trường hợp này, script inline có thể chạy theo CSP thực thi, đồng thời tạo tín hiệu vi phạm candidate Report-Only (nếu browser hỗ trợ). Report-Only **không chặn chỉ vì bản thân nó**. Khi debug, phải ghi lại **tên header**, nội dung policy và disposition của violation, không gọi chung là “có CSP”.
+In this case, inline scripts can run under the enforcing CSP while also triggering violation signals against the Report-Only candidate (if supported by the browser). Report-Only **does not block on its own**. When debugging, record the **header name**, policy contents, and violation disposition rather than vaguely saying "CSP is present."
 
-Một proxy có thể vô tình thay tên header hoặc chuyển candidate Report-Only thành CSP thực thi trước thời điểm rollout. Vì thế bản ghi kiểm thử phải phân biệt rành mạch hai header.
+A proxy might inadvertently rename headers or promote a Report-Only candidate to an enforcing CSP before rollout time. Test records must clearly separate the two headers.
 
-## 5. Thêm, ghi đè và loại bỏ header tại các tầng HTTP
+## 5. Adding, Overwriting, and Stripping Headers at HTTP Layers
 
-Các thao tác ở proxy/gateway có thể khác nhau:
+Operations at proxies/gateways can behave differently:
 
-| Thao tác | Hành vi thường thấy | Rủi ro |
+| Operation | Common Behavior | Risk |
 |---|---|---|
-| **Forward** CSP upstream | Truyền CSP từ Spring đến browser | Thường phù hợp khi Spring làm chủ policy |
-| **Append/Add** một CSP nữa | Browser nhận thêm policy | Policy giao nhau, có thể làm script/ảnh/API bị chặn bất ngờ |
-| **Set/Replace** CSP | Header hiện có tại tầng đó bị thay theo cơ chế server | Mất nonce, hash hoặc directive của ứng dụng |
-| **Hide/Remove** CSP từ upstream | Browser không nhận policy upstream | Nếu không thay bằng policy khác thì mất lớp bảo vệ |
-| **Rewrite** HTML nhưng giữ CSP | Body có thể khác nội dung đã hash/nonce | Script/style inline hợp lệ bị chặn |
-| **Cache** header và body | Bản cũ có thể được phát lại | CSP version lệch, nonce bị tái sử dụng |
+| **Forward** upstream CSP | Passes CSP from Spring to browser | Usually fits when Spring owns the policy |
+| **Append/Add** another CSP | Browser receives an additional policy | Intersecting policies can unexpectedly block scripts/images/APIs |
+| **Set/Replace** CSP | Replaces existing header at that layer per server mechanics | Loses app's nonces, hashes, or directives |
+| **Hide/Remove** upstream CSP | Browser never sees upstream policy | Loses protection if not replaced by another policy |
+| **Rewrite** HTML while keeping CSP | Body may diverge from hashed/nonced content | Valid inline scripts/styles get blocked |
+| **Cache** headers and body | Stale versions get replayed | Stale CSP version, nonce reuse |
 
-Không phải mọi hệ thống gọi thao tác theo cùng một tên. Ví dụ cấu hình “set response header” trong gateway có thể **thay giá trị của header tại gateway**, còn chức năng “add header” có thể **tạo thêm một trường CSP**; một tầng sau nữa lại có thể xử lý khác. Cần xem **response cuối cùng trên đường public** để xác nhận, thay vì suy luận từ tên nút cấu hình.
+Not every system uses identical terminology. For example, "set response header" in a gateway may **replace the header value at the gateway**, whereas "add header" may **append another CSP header field**; yet another downstream layer may behave differently. Always inspect **the final response on the public path** rather than guessing from config button labels.
 
-### Header trùng lặp và hợp nhất
+### Duplicate Headers and Header Folding
 
-Một số proxy hoặc thư viện HTTP có thể đưa nhiều trường header vào một cấu trúc dữ liệu hay thay đổi cách hiển thị chúng. Không giả định việc ghép nhiều CSP bằng dấu phẩy hoặc chỉ lấy phần tử đầu tiên luôn tương đương với xử lý nhiều policy thực thi. Để tránh mơ hồ:
+Some proxies or HTTP libraries fold multiple header fields into one structure or alter how they are serialized. Never assume comma-joining multiple CSPs or taking only the first value always matches handling multiple enforcing policies cleanly. To avoid ambiguity:
 
-- Lập danh sách mọi tầng viết CSP.
-- Thống nhất cơ chế phát và loại bỏ header cũ khi chủ đích chuyển quyền sở hữu.
-- Dùng công cụ HTTP và DevTools để quan sát **toàn bộ** giá trị thực nhận.
-- Viết bài test đánh giá kết quả hành vi trong browser, không chỉ kiểm tra một chuỗi.
+- List every layer that writes CSP.
+- Standardize emission and strip legacy headers when deliberately transferring ownership.
+- Use HTTP tools and DevTools to observe **all** actual received values.
+- Write tests verifying browser behavior rather than checking a single substring.
 
-## 6. Reverse proxy: hai phương án cấu hình có chủ đích
+## 6. Reverse Proxy: Two Intentional Configuration Patterns
 
-Ví dụ dưới đây dùng cú pháp Nginx để minh họa nguyên tắc. Đây không phải file cấu hình production hoàn chỉnh: còn TLS, routing, timeouts, logging, cache, headers khác và quy tắc kế thừa của từng `server`/`location`.
+The examples below use Nginx syntax to illustrate principles. These are not complete production configs: TLS, routing, timeouts, logging, caching, other headers, and `server`/`location` inheritance rules still apply.
 
-### Phương án A — Spring làm chủ CSP, proxy chuyển tiếp
+### Pattern A — Spring Owns CSP, Proxy Forwards It
 
 ~~~nginx
 server {
     listen 443 ssl;
     server_name app.example.com;
 
-    # Cấu hình chứng chỉ TLS và các header khác được quản lý riêng.
+    # TLS certificates and other headers are managed separately.
 
     location / {
         proxy_pass http://spring_html_upstream;
         proxy_set_header Host $host;
 
-        # Không thêm CSP thứ hai tại đây.
-        # Cho upstream quyết định CSP của HTML động.
+        # Do not add a second CSP here.
+        # Let upstream determine CSP for dynamic HTML.
     }
 }
 ~~~
 
-Trong mô hình này:
+In this model:
 
-1. Spring render HTML và phát CSP.
-2. Proxy thông thường chuyển header đó tới browser.
-3. Proxy **không thêm** chính sách CSP thực thi khác ngoài ý muốn.
-4. Nếu proxy tự tạo trang lỗi hoặc phục vụ file HTML khác, **phải xác định CSP riêng** cho các response không đi qua Spring.
+1. Spring renders HTML and emits CSP.
+2. The proxy transparently forwards that header to the browser.
+3. The proxy **does not add** another unintended enforcing CSP policy.
+4. If the proxy generates its own error pages or serves other HTML files, **explicit CSP must be defined** for responses not passing through Spring.
 
-Đây thường là phương án dễ hiểu khi CSP có **nonce động** được tạo trong cùng luồng render template.
+This is usually the clearest pattern when CSP contains **dynamic nonces** generated within the template-rendering flow.
 
-### Phương án B — Proxy làm chủ CSP tĩnh
+### Pattern B — Proxy Owns Static CSP
 
-Nếu trang dùng JS/CSS ở file ngoài và CSP không cần giá trị theo response, gateway có thể làm chủ policy cho nhóm HTML được xác định. Ví dụ:
+If pages use external JS/CSS files and CSP needs no per-response values, the gateway can own the policy for a defined set of HTML routes. Example:
 
 ~~~nginx
 server {
@@ -227,7 +227,7 @@ server {
         proxy_pass http://spring_html_upstream;
         proxy_set_header Host $host;
 
-        # Chỉ dùng khi đã quyết định chuyển quyền sở hữu CSP về proxy.
+        # Use only after deciding to transfer CSP ownership to the proxy.
         proxy_hide_header Content-Security-Policy;
         proxy_hide_header Content-Security-Policy-Report-Only;
 
@@ -238,21 +238,21 @@ server {
 }
 ~~~
 
-Ở ví dụ này, `proxy_hide_header` chỉ nhắm tới header upstream trong response được proxy xử lý; nó không phải phép xóa “mọi CSP ở mọi tầng”. `add_header ... always` yêu cầu Nginx thêm header với những status code thường không được thêm bởi `add_header` mặc định; tuy nhiên quy tắc kế thừa `add_header` giữa `http`, `server` và `location` có thể ảnh hưởng đến những header khác.
+In this example, `proxy_hide_header` only targets upstream headers in proxied responses; it is not a universal "erase CSP at every layer" switch. `add_header ... always` tells Nginx to include the header on status codes omitted by default `add_header`; however, `add_header` inheritance rules across `http`, `server`, and `location` blocks can affect other headers.
 
-**Điều kiện quan trọng:** không dùng cấu hình tĩnh ở proxy để ghi đè một CSP chứa nonce per-response mà không thiết kế lại luồng tạo nonce. Nếu Spring đang tạo nonce và gắn nó vào HTML, việc proxy thay chính sách bằng `script-src 'self'` có thể làm script inline bị chặn.
+**Critical condition:** never use static proxy configuration to overwrite a CSP containing per-response nonces without redesigning nonce generation. If Spring generates nonces and attaches them to HTML, having the proxy replace the policy with `script-src 'self'` will cause inline scripts to be blocked.
 
-### Kế thừa add_header và trang lỗi
+### add_header Inheritance and Error Pages
 
-Trong Nginx, khi một cấp cấu hình có `add_header` riêng, danh sách header được kế thừa từ cấp trước có những quy tắc không trực giác và còn phụ thuộc phiên bản/tính năng. Có thể vô tình làm mất các header bảo vệ khác, không chỉ CSP.
+In Nginx, when a nested configuration block defines its own `add_header`, header inheritance from parent blocks follows non-intuitive rules that also vary by version/feature. You can inadvertently drop other security headers, not just CSP.
 
-Vì vậy khi sửa CSP cần kiểm tra **toàn bộ security headers**, ví dụ HSTS, `X-Content-Type-Options` và những header thực sự dùng trong hệ thống. Không xóa một header để sửa CSP rồi vô tình tắt HSTS hay các phòng vệ khác.
+Therefore, whenever modifying CSP, inspect **all security headers**, such as HSTS, `X-Content-Type-Options`, and others actually used by the system. Never remove one header to fix CSP and accidentally disable HSTS or other defenses.
 
-Trang lỗi do proxy tạo, internal redirect qua `error_page` và location phục vụ file tĩnh có thể sử dụng cấu hình header khác với `location /`. Hãy kiểm tra trực tiếp các route lỗi và HTML tĩnh; **không suy luận** rằng `always` ở một location chắc chắn bao phủ mọi response của site.
+Proxy-generated error pages, internal redirects via `error_page`, and static-file locations may use different header blocks than `location /`. Test error routes and static HTML directly; **never assume** `always` in one location automatically covers every site response.
 
-## 7. Spring Security Servlet: cấu hình CSP cho HTML do ứng dụng render
+## 7. Spring Security Servlet: Configuring CSP for App-Rendered HTML
 
-Ví dụ ứng dụng MVC không cần inline JavaScript/CSS, sử dụng policy tĩnh do Spring làm chủ:
+Example MVC application needing no inline JavaScript/CSS, using a static policy owned by Spring:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -283,20 +283,20 @@ public class HtmlSecurityConfig {
             )
         );
 
-        // Authentication, authorization, CSRF, CORS và session
-        // được cấu hình theo yêu cầu ứng dụng, không thay bằng CSP.
+        // Authentication, authorization, CSRF, CORS, and session
+        // are configured per application needs, not replaced by CSP.
         return http.build();
     }
 }
 ~~~
 
-Trong cách này, `ContentSecurityPolicyHeaderWriter` được Spring Security dùng qua DSL để ghi policy do ứng dụng cung cấp. **Spring Security không tự biết** proxy/CDN có đang ghi thêm CSP hay không và không tự phân tích nội dung HTML để suy ra directive.
+In this approach, `ContentSecurityPolicyHeaderWriter` is used by Spring Security via the DSL to write the application-supplied policy. **Spring Security does not know automatically** whether a proxy/CDN appends another CSP and does not parse HTML content to infer directives.
 
-Nếu dự án có nhiều `SecurityFilterChain`, route HTML có thể bị xử lý bởi chain khác. Kiểm tra cụ thể `/`, `/login`, `/dashboard`, các trang SSR và đường lỗi thay vì chỉ kiểm tra một endpoint API JSON.
+If the project has multiple `SecurityFilterChain` beans, HTML routes may be processed by a different chain. Test `/`, `/login`, `/dashboard`, SSR pages, and error routes specifically rather than testing only a JSON API endpoint.
 
-### Tránh đăng ký hai nguồn viết cùng một policy
+### Avoid Registering Two Sources Writing the Same Policy
 
-Nếu đã dùng DSL:
+If you already use the DSL:
 
 ~~~java
 http.headers(headers -> headers
@@ -306,11 +306,11 @@ http.headers(headers -> headers
 );
 ~~~
 
-thì không cần thêm một `ContentSecurityPolicyHeaderWriter` khác để viết lại policy ấy, trừ khi bạn có thiết kế cụ thể. Trong cùng response, writer hoặc filter có thể thay/ghép header theo cách khác nhau; một proxy ở ngoài còn có thể thêm CSP khác. **Kiểm chứng response cuối cùng** là tiêu chuẩn quyết định.
+there is no need to add another `ContentSecurityPolicyHeaderWriter` to emit that same policy unless intentionally designed. Within the same response, writers or filters may replace or append headers differently; an outer proxy may also add another CSP. **Verifying the final response** is the decisive standard.
 
-## 8. Spring Security Reactive/WebFlux: cùng trách nhiệm, API khác
+## 8. Spring Security Reactive/WebFlux: Same Responsibility, Different API
 
-Ví dụ ứng dụng WebFlux render HTML, dùng policy tĩnh tương đương:
+Example WebFlux application rendering HTML with an equivalent static policy:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -345,46 +345,46 @@ public class ReactiveHtmlSecurityConfig {
 }
 ~~~
 
-Khác biệt giữa Servlet và Reactive nằm ở API server: `HttpSecurity`/`SecurityFilterChain` so với `ServerHttpSecurity`/`SecurityWebFilterChain`. **Trình duyệt đánh giá CSP trên response HTML theo cùng một nguyên tắc**, bất kể stack đã tạo response đó.
+The difference between Servlet and Reactive lies in the server APIs: `HttpSecurity`/`SecurityFilterChain` versus `ServerHttpSecurity`/`SecurityWebFilterChain`. **The browser evaluates CSP on HTML responses by the exact same rules**, regardless of which stack produced the response.
 
-Nếu WebFlux chỉ phục vụ API còn CDN phục vụ SPA, CSP phải được đưa vào response HTML ở CDN. Đừng cố sửa lỗi CSP của frontend bằng cách đặt header trên response `text/event-stream` hoặc JSON, bởi chúng không tự thay CSP của document đang mở.
+If WebFlux only serves APIs while a CDN serves the SPA, CSP must be added to HTML responses at the CDN. Never try fixing frontend CSP errors by placing headers on `text/event-stream` or JSON responses, as they do not alter the open document's CSP.
 
-## 9. Cache HTML: phân loại trước khi quyết định policy
+## 9. Caching HTML: Classify Before Deciding Policies
 
-Một chiến lược cache tốt phụ thuộc HTML có **cố định**, **cá nhân hóa** hoặc **chứa nonce biến thiên** hay không.
+A solid caching strategy depends on whether HTML is **static**, **personalized**, or **carries varying nonces**.
 
-| Loại tài nguyên/HTML | Cách cache thường phù hợp | Lý do bảo mật |
+| Resource / HTML Type | Typically Suitable Caching | Security Rationale |
 |---|---|---|
-| JS/CSS/ảnh tĩnh có tên file gắn version/hash | Có thể dùng cache công khai, TTL dài | Không chứa nonce CSP của document |
-| HTML tĩnh, giống nhau cho mọi người, chỉ dùng JS/CSS ngoài | Có thể cache có kiểm soát | CSP header và HTML ổn định theo cùng release |
-| HTML tĩnh có inline block cố định và CSP hash | Có thể cache nếu header/body cùng version | Hash khớp nội dung inline không đổi |
-| HTML SSR cá nhân hóa | Thường cần cache riêng hoặc không lưu | Tránh lộ nội dung người dùng giữa các request |
-| HTML chứa nonce riêng từng response | Tránh phục vụ bản HTML đã cache công khai một cách nguyên vẹn | Không được tái sử dụng nonce hoặc làm lệch header/body |
-| API JSON có token/dữ liệu nhạy cảm | Theo quy tắc cache riêng của API | Không dùng CSP để giải quyết rò rỉ cache |
+| Versioned/hashed static JS/CSS/images | Public cache, long TTL possible | Contains no document CSP nonce |
+| Static HTML, identical for everyone, external JS/CSS only | Controlled caching possible | CSP header and HTML stay stable within same release |
+| Static HTML with fixed inline blocks and CSP hashes | Cacheable if header/body share version | Hash matches immutable inline content |
+| Personalized SSR HTML | Usually private cache or no-store | Prevents leaking user content across requests |
+| HTML with per-response nonces | Avoid serving cached HTML intact from shared cache | Must not reuse nonces or desync header/body |
+| JSON API with tokens/sensitive data | Governed by dedicated API cache rules | Do not use CSP to fix cache leakage |
 
-Một ví dụ cache cho file tài nguyên tĩnh đã fingerprint:
+Example caching for fingerprinted static asset files:
 
 ~~~http
 Cache-Control: public, max-age=31536000, immutable
 ~~~
 
-Ví dụ ấy phù hợp khi file URL thay đổi mỗi khi nội dung file đổi. Không áp TTL một năm cho một file không version mà ứng dụng có thể sửa trực tiếp.
+This fits when the file URL changes whenever file contents change. Never apply a one-year TTL to an unversioned file that the application may modify in place.
 
-Với HTML động và nhạy cảm:
+For dynamic and sensitive HTML:
 
 ~~~http
 Cache-Control: no-store
 ~~~
 
-có thể là lựa chọn phù hợp nếu ứng dụng không muốn các cache lưu response. Cần xác định yêu cầu thực tế; không nhất thiết áp `no-store` cho mọi tệp JS/CSS/ảnh rồi làm mất lợi ích cache.
+can be appropriate if the application wants caches never to store responses. Assess actual requirements; there is no need to put `no-store` on static JS/CSS/image files and lose caching benefits.
 
-### Cache-Control không thay CSP
+### Cache-Control Does Not Replace CSP
 
-`Cache-Control` điều khiển việc lưu và tái sử dụng response; `Content-Security-Policy` điều khiển những hành vi browser được phép khi hiển thị tài liệu. Cả hai cần đúng **đồng thời**, nhưng thay đổi `Cache-Control` không tự sửa source list, nonce hay một policy chồng chéo.
+`Cache-Control` governs response storage and reuse; `Content-Security-Policy` governs which browser behaviors are allowed when rendering a document. Both must be right **simultaneously**, yet changing `Cache-Control` does not fix source lists, nonces, or overlapping policies.
 
-## 10. CSP nonce động và CDN cache: xung đột dễ gây lỗi nhất
+## 10. Dynamic CSP Nonces and CDN Caching: The Most Error-Prone Conflict
 
-Một nonce CSP nên có giá trị ngẫu nhiên khó đoán, được sinh mới **cho mỗi response HTML cần nonce**. Hai response độc lập có thể minh họa:
+A CSP nonce should be an unpredictable random value generated fresh **for each HTML response requiring a nonce**. Two independent responses illustrate:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -398,7 +398,7 @@ Cache-Control: no-store
 </script>
 ~~~
 
-Request HTML khác:
+Another HTML request:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -412,142 +412,142 @@ Cache-Control: no-store
 </script>
 ~~~
 
-`AAA_RANDOM` và `BBB_RANDOM` chỉ là ký hiệu minh họa, **không phải nonce đủ an toàn**. Triển khai thật cần ngẫu nhiên mật mã học, ví dụ `SecureRandom`; header và những thẻ `<script>`/`<style>` đáng tin phải dùng cùng nonce của response tương ứng.
+`AAA_RANDOM` and `BBB_RANDOM` are merely illustrative tokens, **not secure nonces**. Real implementations need cryptographic randomness such as `SecureRandom`; headers and trusted `<script>`/`<style>` tags must share the corresponding response's nonce.
 
-### Cache hit phát lại cả header và HTML
+### Cache Hit Replaying Both Header and HTML
 
-Giả sử CDN lưu response đầu tiên và phát nguyên bản cho người dùng tiếp theo:
+Suppose the CDN caches the first response and replays it verbatim to the next user:
 
 ~~~text
 Cache entry:
   CSP header: script-src 'nonce-AAA_RANDOM'
   HTML body:  <script nonce="AAA_RANDOM">...</script>
 
-Client B nhận từ cache:
+Client B receives from cache:
   CSP header: script-src 'nonce-AAA_RANDOM'
   HTML body:  <script nonce="AAA_RANDOM">...</script>
 ~~~
 
-Script có thể vẫn chạy, vì header và HTML khớp nhau, nhưng nonce **đã bị tái sử dụng giữa các response được phục vụ**. Điều đó làm suy yếu mục tiêu chỉ cho phép những script được đánh dấu bằng nonce mới của tài liệu; không được xem “giao diện vẫn chạy” là bằng chứng cách cache đúng.
+The script may still run because the header and HTML match, yet the nonce **was reused across served responses**. That undermines the goal of authorizing only scripts tagged with the document's fresh nonce; never treat "the UI still runs" as proof that caching is configured properly.
 
-### Cache hit chỉ thay header
+### Cache Hit Replacing Only the Header
 
-Một lỗi khác:
+Another failure mode:
 
 ~~~text
-CDN trả HTML cũ:    <script nonce="AAA_RANDOM">...</script>
-Proxy ghi CSP mới: script-src 'nonce-BBB_RANDOM'
+CDN returns stale HTML:   <script nonce="AAA_RANDOM">...</script>
+Proxy writes new CSP:     script-src 'nonce-BBB_RANDOM'
 ~~~
 
-Browser từ chối khối script vì nonce trong policy **không khớp** thuộc tính nonce của phần tử. Đây là lỗi thường bị hiểu nhầm thành “Spring Security sinh nonce sai”, dù ứng dụng đã sinh đúng trước khi HTML bị cache hoặc bị proxy chỉnh sửa.
+The browser rejects the script block because the nonce in the policy **does not match** the element's nonce attribute. This bug is often mistaken for "Spring Security generated the wrong nonce," even though the app generated it properly before HTML was cached or headers were altered by a proxy.
 
-### Cách thiết kế an toàn hơn
+### Safer Design Patterns
 
-- Với HTML SSR có nonce và dữ liệu người dùng, cân nhắc **không cache HTML** ở shared CDN, ví dụ trả `Cache-Control: no-store` khi phù hợp.
-- Cache **asset tĩnh** riêng biệt; JS/CSS fingerprinted có thể giữ TTL dài.
-- Nếu HTML thực sự ổn định, cân nhắc bỏ inline code bằng cách chuyển JS/CSS ra file hoặc dùng **CSP hash** cho khối inline bất biến.
-- Nếu bắt buộc cache HTML và tạo nonce tại edge, edge phải có cơ chế **thay nonce trong cả header và toàn bộ HTML liên quan một cách đồng bộ cho mỗi response**, kể cả fragment, template, compression và conditional requests. Đây là thiết kế nâng cao, cần review và kiểm thử kỹ, không phải chỉ một phép replace chuỗi.
-- Không tạo nonce cố định theo session/user hoặc dùng timestamp dễ đoán để “làm việc với cache”.
+- For SSR HTML containing nonces and user data, consider **not caching HTML** in shared CDNs, e.g., returning `Cache-Control: no-store` when appropriate.
+- Cache **static assets** separately; fingerprinted JS/CSS can keep long TTLs.
+- If HTML is genuinely static, consider removing inline code by moving JS/CSS to files or using **CSP hashes** for immutable inline blocks.
+- If HTML must be cached and nonces generated at the edge, the edge must **rewrite nonces in both the header and all relevant HTML synchronously per response**, including fragments, templates, compression, and conditional requests. This is an advanced design requiring thorough review and testing, not a naive string replacement.
+- Never make nonces fixed per session/user or use predictable timestamps just to "work with caching."
 
-**`Vary: Cookie` không tự giải quyết bài toán nonce.** Nó có thể phân chia cache theo cookie ở những cache tuân thủ, nhưng không bảo đảm nonce được làm mới cho mỗi response và không thay thế kiểm soát cache HTML cá nhân hóa.
+**`Vary: Cookie` does not solve the nonce problem on its own.** It can partition cache entries by cookie in compliant caches, yet does not guarantee fresh nonces per response and does not replace personalized HTML cache controls.
 
-## 11. HTML tĩnh và CSP hash: thuận lợi hơn cho cache
+## 11. Static HTML and CSP Hashes: Better Suited for Caching
 
-Nếu một trang HTML có đoạn inline cố định:
+If an HTML page has a fixed inline snippet:
 
 ~~~html
 <script>window.appReady = true;</script>
 ~~~
 
-ứng dụng có thể tính SHA-256 digest Base64 của **chính nội dung** `window.appReady = true;` rồi khai báo:
+the application can compute the Base64 SHA-256 digest of **the exact content** `window.appReady = true;` and declare:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'sha256-ACTUAL_DIGEST_BASE64'
 ~~~
 
-`ACTUAL_DIGEST_BASE64` chỉ là placeholder; cần thay bằng hash thật. Với HTML không đổi, policy hash có thể giữ nguyên giữa các response và phù hợp hơn với cơ chế cache công khai.
+`ACTUAL_DIGEST_BASE64` is only a placeholder; replace it with the real hash. For unchanged HTML, a hash policy can remain identical across responses and fits public caching better.
 
-Tuy nhiên, nếu CDN hoặc proxy **minify HTML**, thay whitespace trong inline script, đưa thêm biến động vào khối script hoặc chuyển đổi nội dung, digest có thể không còn khớp. Hash cần được tính từ **nội dung cuối cùng browser phân tích**.
+However, if a CDN or proxy **minifies HTML**, alters whitespace inside inline scripts, injects dynamic fragments into script blocks, or transforms content, digests can stop matching. Hashes must be computed over **the final content parsed by the browser**.
 
-| Phương án | Đặc điểm cache | Điều kiện an toàn |
+| Approach | Caching Characteristics | Security Conditions |
 |---|---|---|
-| JavaScript ngoài cùng origin | Rất thuận lợi | Kiểm soát đường phục vụ file và `script-src` |
-| Hash cho inline script cố định | Thuận lợi khi HTML/version cố định | Hash khớp chính xác inline code sau mọi biến đổi |
-| Nonce ngẫu nhiên mỗi response | Cần tránh phát lại HTML nguyên bản từ cache chung | Nonce mới, header/body khớp từng response |
-| `'unsafe-inline'` để khỏi cần nonce/hash | Dễ làm giao diện chạy nhưng CSP yếu hơn | Không nên dùng làm cách sửa cache |
+| Same-origin external JavaScript | Very cache-friendly | Govern file serving paths and `script-src` |
+| Hash for static inline script | Friendly when HTML/version is fixed | Hash matches exact inline code after all transforms |
+| Random per-response nonce | Must avoid serving intact HTML from shared cache | Fresh nonce, header/body match per response |
+| `'unsafe-inline'` to avoid nonces/hashes | Easy to keep UI running, yet weaker CSP | Should not be used as a caching workaround |
 
-Nếu HTML tĩnh đã cache lâu cùng CSP cũ, khi deploy inline code mới phải thay **policy và HTML cùng một version**, đồng thời xử lý invalidation/caching. Chỉ purge HTML nhưng không purge header được cache ở một tầng khác cũng có thể tạo mismatch.
+If static HTML was cached long-term alongside an old CSP, deploying new inline code requires updating **policy and HTML in the same version**, plus proper invalidation/caching. Purging HTML alone without purging headers cached at another layer can also cause mismatches.
 
-## 12. ETag, 304 Not Modified và việc thay đổi CSP
+## 12. ETag, 304 Not Modified, and CSP Changes
 
-Cache HTTP còn có các yêu cầu có điều kiện:
+HTTP caching also involves conditional requests:
 
 ~~~http
 GET /dashboard HTTP/1.1
 If-None-Match: "html-v42"
 ~~~
 
-Nếu server thấy bản đã lưu vẫn hợp lệ, nó có thể trả:
+If the server sees the stored version is still valid, it may return:
 
 ~~~http
 HTTP/1.1 304 Not Modified
 ETag: "html-v42"
 ~~~
 
-Response 304 không mang HTML body đầy đủ như 200. Browser/cache dùng bản đã lưu và cập nhật metadata theo quy tắc HTTP caching. Vì thế, khi CSP thay đổi, không thể chỉ xem một response 304 riêng lẻ rồi kết luận chính sách nào đang được áp cho nội dung mà browser dùng.
+A 304 response does not carry a full HTML body like a 200. The browser/cache reuses the stored body and updates metadata per HTTP caching rules. Consequently, when CSP changes, you cannot inspect an isolated 304 response alone and conclude which policy applies to the body the browser renders.
 
-### Những lỗi cần tránh
+### Mistakes to Avoid
 
-1. **ETag giữ nguyên dù inline content đã đổi:** cache có thể tin rằng HTML chưa thay đổi.
-2. **Header CSP mới nhưng body cache cũ:** policy và nội dung inline không tương thích.
-3. **Nonce thay trong header khi tái sử dụng body:** các phần tử inline có nonce cũ bị chặn.
-4. **CSP chỉ được thêm trên response 200 mà không kiểm tra 304:** hành vi metadata cache có thể không như mong đợi.
-5. **Các tầng cache có TTL khác nhau:** CDN phục vụ HTML cũ trong khi proxy/app đã trả policy mới.
+1. **Keeping the same ETag even when inline content changed:** caches may believe HTML is unchanged.
+2. **New CSP header paired with stale cached body:** policy and inline content become incompatible.
+3. **Header nonce updated while body is reused:** inline elements carrying the old nonce get blocked.
+4. **Adding CSP only on 200 responses without checking 304s:** cache metadata behavior may diverge from expectations.
+5. **Different TTLs across cache layers:** CDN serves stale HTML while proxy/app emits a newer policy.
 
-Hướng kiểm tra:
+Verification approach:
 
-- Thử cả **request đầu tiên**, **refresh**, **conditional request** và **cache hit**.
-- Đọc CSP trong response mạng và xác định HTML body nào browser thực sự hiển thị.
-- Với HTML động chứa nonce, ưu tiên chính sách tránh tái sử dụng response thay vì tự ghép nonce mới với bản 304/body cache cũ.
-- Khi dùng hash và HTML tĩnh, version/invalidation phải đồng bộ với nội dung build.
+- Test **initial request**, **refresh**, **conditional request**, and **cache hit**.
+- Read CSP in network responses and identify which HTML body the browser actually renders.
+- For dynamic HTML containing nonces, prefer policies avoiding response reuse rather than mixing a new nonce with a 304/cached body.
+- When using hashes and static HTML, synchronize versioning/invalidation with build artifacts.
 
-**Không có một quy tắc đơn giản rằng “304 luôn có/không có CSP mới”.** Response có thể mang metadata header và cache áp dụng quy tắc cập nhật riêng. Cần quan sát đường request thực tế và bộ cache đang dùng.
+**There is no simple rule that "304 always has or never has the new CSP."** Responses may carry updated metadata headers and caches follow specific update rules. Observe actual request paths and the specific caches in use.
 
-## 13. Biến đổi HTML ở proxy/CDN có thể làm thay đổi CSP
+## 13. HTML Transformations at Proxies/CDNs Can Break CSP
 
-Một số tầng edge tối ưu hóa HTML bằng cách:
+Some edge layers optimize HTML by:
 
-- Loại whitespace, newline hoặc comment.
-- Chèn script analytics, performance monitoring, banner cookie, A/B testing.
-- Thay URL tài nguyên từ origin sang CDN.
-- Áp compression/minification hoặc render các fragment tại edge.
-- Thêm các thuộc tính hoặc khối script/style phục vụ một tính năng ngoài mã Spring.
+- Stripping whitespace, newlines, or comments.
+- Injecting analytics scripts, performance monitoring, cookie banners, or A/B testing code.
+- Rewriting asset URLs from origin to CDN.
+- Applying compression/minification or rendering fragments at the edge.
+- Adding attributes or script/style blocks for features outside Spring's codebase.
 
-Các thay đổi này có thể ảnh hưởng:
+These transformations can affect CSP:
 
-| Edge làm gì? | CSP có thể bị ảnh hưởng thế nào? |
+| What Does the Edge Do? | How Can CSP Be Impacted? |
 |---|---|
-| Chèn inline script | Script mới thiếu nonce/hash trong policy |
-| Thay nội dung inline script | Hash không còn khớp |
-| Chỉ thay `nonce` trên thẻ script | Header chứa nonce khác |
-| Chỉ thay nonce trong header | HTML còn nonce cũ |
-| Thay URL JS/CSS/ảnh/API | Source list không còn cho phép đúng origin |
-| Chèn iframe hoặc beacon | Cần đánh giá `frame-src`/`connect-src`/`img-src` |
-| Gộp nhiều fragment HTML | Fragment có thể mang nonce/policy không cùng response |
+| Injects inline script | New script lacks nonce/hash in policy |
+| Alters inline script contents | Hash no longer matches |
+| Updates only `nonce` on script tag | Header holds a different nonce |
+| Updates only nonce in header | HTML keeps stale nonce |
+| Rewrites JS/CSS/image/API URLs | Source list no longer matches the new origin |
+| Injects iframe or beacon | Requires reviewing `frame-src`/`connect-src`/`img-src` |
+| Merges multiple HTML fragments | Fragments may carry nonces/policies from mismatched responses |
 
-**Giải pháp:** xác định ai kiểm soát việc biến đổi HTML. Nếu edge thêm script, phải đưa nó vào quy trình review CSP và deployment, không chỉ tự động nới `'unsafe-inline'`. Với policy hash, có thể tính hash từ artifact HTML cuối cùng. Với nonce, cần một cơ chế tạo và truyền nonce thống nhất đến mọi phần tử cần cấp phép.
+**Solution:** clarify who controls HTML transformations. If the edge injects a script, include it in CSP review and deployment workflows rather than automatically relaxing `'unsafe-inline'`. With hash policies, compute hashes from the final HTML artifact. With nonces, use a unified mechanism generating and propagating nonces to every authorized element.
 
-### HTML compression và chuyển đổi
+### HTML Compression and Content Rewriting
 
-Compression như gzip/brotli không tự làm thay đổi nội dung logic mà browser phân tích sau giải nén. Nhưng **minification/rewriting** có thể thay đổi nội dung script/style inline. Khi debug, cần phân biệt chuyển đổi mã hóa truyền tải với biến đổi HTML thực chất, và kiểm tra body sau khi trình duyệt giải nén/diễn giải.
+Compression like gzip/brotli does not alter the logical content parsed by the browser after decompression. By contrast, **minification/rewriting** can alter inline script/style content. When debugging, distinguish transport encoding transforms from actual HTML modifications, and inspect the body after browser decompression/parsing.
 
-### Thêm script giám sát ở edge
+### Edge-Injected Monitoring Scripts
 
-Nếu một CDN tự chèn JavaScript RUM, tracker hoặc banner consent, cách dễ nhất về mặt kỹ thuật có thể là mở `'unsafe-inline'`. Nhưng điều này mở quyền cho nhiều mã inline không được kiểm soát. Lựa chọn tốt hơn là dùng file script từ nguồn đã review, CSP nonce/hash nếu hợp lý và kiểm tra rủi ro supply chain/quyền riêng tư của script đó.
+If a CDN automatically injects RUM JavaScript, trackers, or consent banners, the technically easiest shortcut might seem to be enabling `'unsafe-inline'`. Yet that grants permission to broad uncontrolled inline code. A better option is using a script file from a reviewed source, CSP nonces/hashes where appropriate, and assessing that script's supply-chain and privacy risks.
 
-## 14. Phối hợp nonce giữa Spring và template khi có proxy
+## 14. Coordinating Nonces Between Spring and Templates Behind a Proxy
 
-Trong Spring MVC, có thể sinh nonce ở tầng request trước khi template render. Đây là ví dụ **minh họa** nếu ứng dụng chủ động phát CSP, proxy chỉ chuyển tiếp và không cache HTML:
+In Spring MVC, nonces can be generated at the request layer before template rendering. This is an **illustrative** example when the application owns CSP while the proxy only forwards without caching HTML:
 
 ~~~java
 import java.security.SecureRandom;
@@ -567,7 +567,7 @@ public final class CspNonce {
 }
 ~~~
 
-Ví dụ filter:
+Filter example:
 
 ~~~java
 import jakarta.servlet.FilterChain;
@@ -601,7 +601,7 @@ public final class HtmlCspNonceFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Controller lấy **đúng nonce đã được filter tạo**:
+Controller retrieves **the exact nonce created by the filter**:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -626,7 +626,7 @@ class DashboardController {
 }
 ~~~
 
-Trong Thymeleaf:
+In Thymeleaf:
 
 ~~~html
 <script th:attr="nonce=${cspNonce}">
@@ -634,113 +634,113 @@ Trong Thymeleaf:
 </script>
 ~~~
 
-**Điều kiện vận hành của ví dụ:**
+**Operational conditions for this example:**
 
-- Filter phải được đăng ký **một lần** và chạy trước khi controller render, trên đúng chain/route HTML. Không đăng ký hai nơi làm nonce được tạo lại.
-- Nếu CSP được tạo trong filter, không đồng thời cấu hình một CSP tĩnh không tương thích trên cùng response.
-- Với nhiều route (login/error/async), phải kiểm tra filter dispatch và điểm commit header.
-- Ví dụ filter áp header lên mọi response nó đi qua; trong ứng dụng thật cần giới hạn đúng route HTML hoặc thiết kế chain có phạm vi rõ ràng.
-- Proxy không thêm policy chặt hơn làm vô hiệu nonce và **không cache chung** HTML chứa nonce.
-- Các directive như `img-src`, `connect-src`, `font-src` cần mở đúng nhu cầu của sản phẩm; ví dụ tập trung vào quan hệ giữa nonce/header/template.
+- The filter must be registered **once** and execute before controller rendering on the right HTML chain/routes. Do not register it in two places causing nonce regeneration.
+- When CSP is emitted by the filter, do not simultaneously configure an incompatible static CSP on the same responses.
+- Across multiple routes (login/error/async), check filter dispatches and header commit timing.
+- This sample filter writes headers on every response it traverses; in real applications, scope it to HTML routes or a dedicated filter chain.
+- Proxies must not add stricter policies invalidating the nonce and must **not publicly cache** nonce-bearing HTML.
+- Directives such as `img-src`, `connect-src`, and `font-src` must open sources matching product needs; this example focuses on the nonce/header/template relationship.
 
-Đây là **một phương án** để thực thi một nonce theo response trong Servlet. Có thể dùng header writer động hoặc kiến trúc khác nếu có test chứng minh kết quả tương đương, nhưng không được tự tính nonce hai lần ở header và template.
+This is **one approach** to enforcing per-response nonces in Servlet. You can use a dynamic header writer or another architecture if tests prove equivalent outcomes, yet never generate nonces twice separately for headers and templates.
 
-### Áp dụng nguyên tắc trên WebFlux
+### Applying the Principle on WebFlux
 
-Trong Reactive/WebFlux, thay `OncePerRequestFilter` và `HttpServletRequest` bằng `WebFilter` và `ServerWebExchange`. Lưu nonce ở `exchange.getAttributes()`, truyền vào model render, ghi CSP header trước khi response được commit và kiểm tra không có policy thứ hai từ proxy. Tránh giữ nonce trong field singleton hoặc `ThreadLocal`, vì reactive pipeline không bảo đảm gắn với một thread cố định.
+In Reactive/WebFlux, replace `OncePerRequestFilter` and `HttpServletRequest` with `WebFilter` and `ServerWebExchange`. Store the nonce in `exchange.getAttributes()`, pass it to the rendered model, write the CSP header before response commit, and confirm no second policy is added by a proxy. Never store nonces in singleton fields or `ThreadLocal`, as reactive pipelines do not guarantee thread affinity.
 
-## 15. Trust boundary: scheme/host phía browser khác địa chỉ nội bộ
+## 15. Trust Boundary: Browser Scheme/Host Differs from Internal Addresses
 
-Ứng dụng Spring có thể chạy trên:
+A Spring application might run at:
 
 ~~~text
 http://spring-service:8080
 ~~~
 
-nhưng trình duyệt truy cập:
+while browsers access:
 
 ~~~text
 https://app.example.com
 ~~~
 
-Proxy kết thúc TLS và chuyển request vào mạng nội bộ. Đối với CSP, `'self'` được browser đánh giá theo **origin của tài liệu công khai**, không phải địa chỉ nội bộ `spring-service:8080` của container.
+The proxy terminates TLS and forwards requests over the internal network. For CSP, `'self'` is evaluated by the browser against **the public document's origin**, not the container's internal `spring-service:8080` address.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Đừng thêm `http://spring-service:8080` vào CSP của frontend chỉ vì đó là upstream mà proxy dùng; browser thường không thể hoặc không nên kết nối trực tiếp tới địa chỉ nội bộ ấy.
-2. Nếu ứng dụng **tạo động absolute URL hoặc source expression** từ `Host`, `Forwarded` hay `X-Forwarded-*`, phải cấu hình trust proxy chính xác để tránh dùng header không đáng tin làm nguồn cấu hình CSP.
+1. Never add `http://spring-service:8080` to frontend CSP just because the proxy routes to it upstream; browsers normally cannot and should not connect directly to internal addresses.
+2. If the application **dynamically builds absolute URLs or source expressions** from `Host`, `Forwarded`, or `X-Forwarded-*`, configure trusted proxy settings properly so untrusted headers cannot dictate CSP configuration.
 
-Ví dụ sai về ý tưởng:
+Conceptually flawed example:
 
 ~~~java
-// KHÔNG nên dùng host do client có thể kiểm soát trực tiếp
-// để tạo source expression CSP mà không có trust boundary rõ ràng.
+// DO NOT use a client-controllable host directly
+// to build CSP source expressions without a clear trust boundary.
 String dynamicPolicy = "connect-src https://" + request.getHeader("Host");
 ~~~
 
-Thay vào đó, nên dùng origin công khai được cấu hình và kiểm duyệt theo environment, hoặc lấy thông tin forwarded từ **proxy được tin cậy** theo cấu hình Spring/infra phù hợp. Đặc biệt, wildcard subdomain và hostname do tenant cung cấp phải được review trước khi đưa vào allowlist.
+Instead, use configured and reviewed public origins per environment, or derive forwarded info strictly from **trusted proxies** via proper Spring/infrastructure configuration. In particular, subdomain wildcards and tenant-supplied hostnames must be reviewed before allowlisting.
 
-### CORS, HSTS và CSP không cùng một vai trò
+### CORS, HSTS, and CSP Do Not Share the Same Role
 
-| Cơ chế | Bảo vệ chính | Liên quan đến kiến trúc proxy thế nào? |
+| Mechanism | Primary Protection | How Does It Relate to Proxy Architecture? |
 |---|---|---|
-| CSP | Giới hạn nguồn và kiểu hành vi trong browser | Đặt đúng trên HTML cuối cùng |
-| CORS | Kiểm soát khả năng JS đọc response cross-origin theo cơ chế browser | API và preflight cần xử lý đúng origin thực |
-| HSTS | Yêu cầu browser dùng HTTPS cho host phù hợp | Thường cấu hình tại edge/TLS endpoint hoặc ứng dụng có nhận thức proxy đúng |
-| CSRF | Ngăn yêu cầu thay đổi trạng thái không hợp lệ | Server phải kiểm tra token/ngữ cảnh, không dựa vào CSP |
-| Cookie `Secure`/`SameSite` | Kiểm soát truyền cookie/phiên | Scheme công khai và reverse proxy có thể ảnh hưởng cấu hình |
-| HTTP firewall | Chuẩn hóa/giới hạn các request HTTP vào ứng dụng | Proxy và Spring Security có thể áp các kiểm tra bổ sung |
+| CSP | Restricts browser resource sources and execution modes | Must sit accurately on final HTML |
+| CORS | Governs browser rules for JS reading cross-origin responses | APIs and preflights must handle actual origins properly |
+| HSTS | Instructs browsers to use HTTPS for matching hosts | Typically configured at edge/TLS endpoint or proxy-aware app |
+| CSRF | Prevents unauthorized state-changing requests | Server must validate tokens/context rather than relying on CSP |
+| `Secure`/`SameSite` cookies | Governs cookie/session transmission | Public scheme and reverse proxies affect configuration |
+| HTTP firewall | Normalizes/restricts incoming HTTP requests | Proxies and Spring Security may enforce complementary checks |
 
-Không tắt HSTS, CORS, CSRF hay HTTP firewall chỉ để một policy CSP chạy được. Khi sửa lỗi ở proxy, cần bảo toàn các biện pháp bảo vệ HTTP khác.
+Never disable HSTS, CORS, CSRF, or HTTP firewall just to make a CSP policy pass. When fixing proxy issues, preserve all other HTTP protections.
 
-## 16. Bảng kiểm các response cần có trong phép thử
+## 16. Checklist of Responses to Include in Testing
 
-Không đủ nếu chỉ gọi `GET /` một lần. Nên thử các nhóm sau:
+Calling `GET /` once is insufficient. Test the following groups:
 
-| Ca kiểm thử | Điều cần quan sát |
+| Test Case | What to Observe |
 |---|---|
-| Trang HTML công khai | CSP enforcement và Report-Only đúng kế hoạch |
-| Trang đăng nhập | Có CSP tương thích với script/form login |
-| Trang cá nhân hóa | Không trả HTML/cookie nhạy cảm từ cache chung; nonce mới nếu dùng |
-| Trang SPA từ CDN | CSP do nơi phát HTML cung cấp |
-| Response 302 dẫn tới HTML | Kiểm tra tài liệu đích sau redirect |
-| Trang 404/500 do Spring trả | Có CSP và các header bảo vệ phù hợp |
-| Trang lỗi do proxy/CDN dựng | Không giả định kế thừa CSP upstream |
-| Response 304 sau conditional GET | HTML cache và metadata CSP tương thích |
-| Cache hit CDN | Header/body đúng version; không tái dùng nonce trái thiết kế |
-| Cache miss CDN | Policy vẫn đồng nhất với đường đi qua origin |
-| File JS/CSS/ảnh fingerprinted | Cache hợp lý và nguồn được CSP của trang cho phép |
-| API JSON, SSE/WebSocket | CSP của HTML tham chiếu API đúng; CORS/Origin/auth riêng |
-| Route qua SecurityFilterChain khác | Đúng CSP cho route đó |
-| Trang có inline script/SSR template | Nonce hoặc hash trong HTML khớp policy cuối cùng |
+| Public HTML pages | Enforcing CSP and Report-Only match plan |
+| Login page | CSP compatible with login scripts/forms |
+| Personalized pages | No sensitive HTML/cookies served from shared cache; fresh nonce if used |
+| SPA pages from CDN | CSP emitted by the HTML-serving system |
+| 302 responses leading to HTML | Inspect the destination document after redirect |
+| Spring-returned 404/500 pages | Appropriate CSP and security headers present |
+| Proxy/CDN-generated error pages | Do not assume upstream CSP inheritance |
+| 304 responses after conditional GET | Cached HTML and CSP metadata stay compatible |
+| CDN cache hit | Matching header/body version; no unintended nonce replay |
+| CDN cache miss | Policy stays consistent with origin path |
+| Fingerprinted JS/CSS/image files | Proper caching and permitted by page CSP |
+| JSON APIs, SSE/WebSocket | HTML CSP lists API properly; separate CORS/Origin/auth |
+| Routes on other `SecurityFilterChain`s | Right CSP for those routes |
+| Pages with inline scripts/SSR templates | Nonce or hash in HTML matches final policy |
 
-### Chú ý kiểm thử qua hai đường khác nhau
+### Note on Testing via Two Separate Paths
 
-Cần phân biệt:
+Distinguish:
 
-1. **Origin test:** gọi trực tiếp Spring hoặc upstream nội bộ trong môi trường được phép.
-2. **Public-path test:** gọi hostname công khai qua CDN/proxy đúng như người dùng thật.
+1. **Origin test:** calling Spring or internal upstream directly in an authorized environment.
+2. **Public-path test:** calling the public hostname through CDN/proxy exactly like real users.
 
-Nếu origin test PASS mà public-path test FAIL, hãy tìm thay đổi ở **proxy, edge rule, caching, redirect hoặc TLS**. Nếu cả hai FAIL, trước hết kiểm tra config Spring/HTML; tuy nhiên không bỏ qua khả năng upstream tự dùng một proxy nội bộ khác.
+If the origin test PASSES while the public-path test FAILS, look for changes in **proxies, edge rules, caching, redirects, or TLS**. If both FAIL, inspect Spring/HTML config first—though do not rule out another internal proxy upstream.
 
-## 17. Kiểm tra HTTP thực nhận bằng công cụ dòng lệnh
+## 17. Inspecting Real HTTP Responses with Command-Line Tools
 
-Các lệnh sau là **ví dụ thao tác**, không bắt buộc phải chạy trong STEP 4. Chỉ thực hiện ở môi trường bạn có quyền kiểm thử.
+The commands below are **illustrative usage examples**, not mandatory to run unless testing in your environment. Run them only against environments you have permission to test.
 
-Để đọc header của response GET thực sự (không phụ thuộc hành vi riêng của HEAD):
+To read headers of an actual GET response (avoiding HEAD-specific differences):
 
 ~~~bash
 curl -sS -D - -o /dev/null https://app.example.com/dashboard
 ~~~
 
-Để xem redirect và header của các chặng:
+To inspect redirects and headers across hops:
 
 ~~~bash
 curl -sS -i https://app.example.com/dashboard
 curl -sS -L -D - -o /dev/null https://app.example.com/dashboard
 ~~~
 
-Khi đọc output, tìm các header:
+When reading output, look for these headers:
 
 ~~~text
 Content-Security-Policy: ...
@@ -753,17 +753,17 @@ Location: ...
 Via: ...
 ~~~
 
-`Age`/`Via` và header debug riêng của CDN có thể giúp xác định cache hit hoặc proxy hop, nhưng không phải mọi CDN đều xuất đủ các trường này. Không tự suy ra “không có Age = không có cache”.
+`Age`/`Via` and CDN-specific debug headers can help identify cache hits or proxy hops, yet not every CDN emits all of these fields. Never assume "no Age header = no caching."
 
-### Kiểm tra CSP ở HTML và nonce cùng response
+### Checking CSP and Nonce in the Same HTML Response
 
-Một câu lệnh chỉ in header không đủ khi có nonce. Cần lấy **header và body của cùng một GET** rồi so sánh:
+A command printing only headers is insufficient when nonces exist. Fetch **both header and body from the exact same GET** and compare:
 
 ~~~bash
 curl -sS -i https://app.example.com/dashboard
 ~~~
 
-Trong output, xác minh:
+In the output, verify:
 
 ~~~text
 Content-Security-Policy: script-src 'nonce-VALUE_A' ...
@@ -771,11 +771,11 @@ Content-Security-Policy: script-src 'nonce-VALUE_A' ...
 <script nonce="VALUE_A">...</script>
 ~~~
 
-Sau đó thực hiện một GET độc lập và xác nhận có nonce mới (với xác suất rất cao), không phải một nonce cũ bị CDN phát lại. Trên trang HTML lớn, có thể sử dụng công cụ HTTP có khả năng lưu riêng header và body của **cùng request** để tránh nhầm giữa hai response khác nhau.
+Then issue a second independent GET and confirm a fresh nonce appears (with overwhelming probability), rather than an old nonce replayed by a CDN. On large HTML pages, use an HTTP client capable of saving headers and body from **the exact same request** to avoid mixing two responses.
 
-### Kiểm tra conditional request có chủ đích
+### Deliberately Testing Conditional Requests
 
-Khi hệ thống có ETag, thực hiện GET lấy ETag thật, rồi thử request có `If-None-Match` với giá trị nhận được:
+When the system emits ETags, perform a GET to capture a real ETag, then send a request with `If-None-Match` using that value:
 
 ~~~bash
 curl -sS -D - -o /dev/null \
@@ -783,11 +783,11 @@ curl -sS -D - -o /dev/null \
   https://app.example.com/dashboard
 ~~~
 
-`"html-v42"` ở đây là placeholder; cần thay ETag thật nếu muốn thử 304. Kết hợp với DevTools để xác định body cache mà browser sử dụng. Đừng kết luận chính sách của tài liệu chỉ từ response 304 không có body.
+`"html-v42"` here is a placeholder; substitute a real ETag when testing 304 behavior. Combine with DevTools to confirm which cached body the browser uses. Never deduce a document's effective policy solely from a bodyless 304 response.
 
-## 18. Kiểm thử Spring Security ở origin
+## 18. Testing Spring Security at the Origin
 
-Đối với ứng dụng Servlet, có thể kiểm tra policy trên route HTML bằng MockMvc. Ví dụ giả định route `/dashboard` trả 200 và test bật Spring Security filters:
+For Servlet apps, verify the policy on HTML routes with MockMvc. Example assuming `/dashboard` returns 200 and tests enable Spring Security filters:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -807,7 +807,7 @@ mockMvc.perform(get("/dashboard"))
     ));
 ~~~
 
-Với WebFlux:
+With WebFlux:
 
 ~~~java
 webTestClient.get()
@@ -821,13 +821,13 @@ webTestClient.get()
     );
 ~~~
 
-Những test này xác nhận **hành vi của Spring Security ở tầng test**. Chúng không kiểm chứng cấu hình Nginx/CDN hoặc response browser thực sự nhận. Vì vậy một pipeline đáng tin nên có thêm HTTP integration test qua hostname công khai/staging và E2E browser test.
+These tests verify **Spring Security behavior at the test layer**. They do not verify Nginx/CDN configuration or what browsers actually receive. A reliable pipeline therefore adds HTTP integration tests through public/staging hostnames and browser E2E tests.
 
-### Test quan hệ CSP nonce–HTML trên origin
+### Testing the CSP Nonce–HTML Relationship at Origin
 
-Nếu dùng nonce, nên đọc toàn bộ response HTML trong test, trích nonce từ CSP header và kiểm tra phần tử inline đáng tin dùng cùng giá trị. Cần test **hai request HTML độc lập** để xác nhận nonce không bị tái sử dụng.
+When using nonces, read the full HTML response in tests, extract the nonce from the CSP header, and verify trusted inline elements use the same value. Test **two independent HTML requests** to verify nonces are not reused.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 String nonceFromHeader = extractCspNonce(responseHeader);
@@ -835,139 +835,139 @@ String html = responseBody;
 
 assertTrue(html.contains("nonce=\"" + nonceFromHeader + "\""));
 
-// Request HTML thứ hai phải có nonce được tạo mới.
+// The second HTML request must carry a freshly generated nonce.
 assertNotEquals(nonceFirstResponse, nonceSecondResponse);
 ~~~
 
-Các biến/hàm ở ví dụ này là **pseudocode của phép kiểm tra**, không phải một test JUnit có thể biên dịch độc lập. Triển khai thật cần lấy `responseHeader` và `responseBody` từ cùng một result của MockMvc/WebTestClient, và trích nonce từ directive thực sự điều khiển thẻ script/style.
+Variables and functions in this snippet are **pseudocode of the assertion**, not a standalone compilable JUnit test. Real implementations must extract `responseHeader` and `responseBody` from the exact same MockMvc/WebTestClient result, and parse the nonce from the directive actually governing the script/style tags.
 
-Ở tầng public, lặp lại phép thử để phát hiện proxy/cache làm thay đổi kết quả. Thậm chí khi origin sinh nonce mới đúng, CDN vẫn có thể phát lại một bản HTML cũ.
+At the public layer, repeat the test to catch proxies/caches altering results. Even when the origin generates fresh nonces properly, a CDN might still replay an old HTML copy.
 
-## 19. Kiểm thử trình duyệt: kết quả hành vi mới là bằng chứng cuối
+## 19. Browser Testing: Runtime Behavior Is the Final Proof
 
-Tạo một trang demo có:
+Create a demo page containing:
 
 ~~~html
-<!-- Script ngoài cùng origin -->
+<!-- Same-origin external script -->
 <script src="/js/dashboard.js" defer></script>
 
-<!-- Inline script chỉ hợp lệ nếu policy cấp nonce/hash -->
+<!-- Inline script valid only if policy grants matching nonce/hash -->
 <script nonce="SAME_RESPONSE_NONCE">
   window.dashboardLoaded = true;
 </script>
 
-<!-- Một ví dụ script không có nonce/hash để kiểm tra CSP -->
+<!-- Sample script lacking nonce/hash to test CSP -->
 <script>console.log("unapproved inline script");</script>
 ~~~
 
-Trang thật cần dùng nonce ngẫu nhiên thay placeholder `SAME_RESPONSE_NONCE`, và phải có CSP đúng trong **header của cùng response**.
+Real pages must use a random nonce instead of the `SAME_RESPONSE_NONCE` placeholder, with matching CSP in **the same response's header**.
 
-Quy trình:
+Workflow:
 
-1. Mở DevTools → Network và chọn **document HTML**, không chọn JSON API.
-2. Xem **tất cả** `Content-Security-Policy` và `Content-Security-Policy-Report-Only`; ghi policy nào do app và proxy/edge phát.
-3. Xem body HTML; xác định nonce/hash của script hợp lệ có khớp policy thực thi cuối cùng không.
-4. Tải mới trang ít nhất hai lần; đối chiếu nonce, `Age`/cache status và CSP. Nếu nonce không đổi, kiểm tra cache hoặc cách sinh nonce.
-5. Quan sát Console: script thiếu nonce/hash cần bị CSP thực thi chặn nếu không có nguồn cấp phép khác.
-6. Kiểm tra hành vi JS, CSS, ảnh, font, API, WebSocket, form và login; CSP báo đúng không có nghĩa mọi yêu cầu khác sẽ thành công.
-7. Thử cache miss/hit, reload, back/forward navigation, redirect và trang lỗi theo kiến trúc thực tế.
-8. Thử trên browser mục tiêu; xử lý CSP Level 3/Report-Only và thông báo có thể khác nhau.
+1. Open DevTools → Network and select the **HTML document**, not a JSON API.
+2. Inspect **all** `Content-Security-Policy` and `Content-Security-Policy-Report-Only` headers; note which policies come from the app versus proxy/edge.
+3. Inspect the HTML body; verify legitimate script nonces/hashes match the final enforcing policy.
+4. Reload the page at least twice; compare nonces, `Age`/cache status, and CSP. If the nonce stays unchanged, inspect caching or nonce generation.
+5. Watch Console: scripts missing a nonce/hash must be blocked by enforcing CSP if no other allowance exists.
+6. Verify JS, CSS, images, fonts, APIs, WebSockets, forms, and login behavior; a clean CSP report does not mean every other request succeeds.
+7. Test cache misses/hits, reloads, back/forward navigation, redirects, and error pages matching real architecture.
+8. Test on target browsers; CSP Level 3/Report-Only behavior and messages can vary.
 
-Mã gõ trực tiếp trong DevTools Console không luôn chịu đúng cùng quy tắc như script do tài liệu phân tích. Khi đánh giá CSP, ưu tiên phép thử trong **HTML hoặc tệp JS thực sự được tải** ở môi trường demo.
+Code typed directly into the DevTools Console is not always subject to the exact same rules as scripts parsed from the document. When evaluating CSP, prioritize tests inside **HTML or actually loaded JS files** in a demo environment.
 
-### Phân biệt bfcache và HTTP cache
+### Distinguishing bfcache from HTTP Cache
 
-Browser có thể khôi phục một trang từ *back-forward cache* khi người dùng quay lại lịch sử, thay vì tải HTML mới. Trong trường hợp này, không có nghĩa server đã gửi một HTTP response HTML mới với nonce cũ. Cần phân biệt **khôi phục tài liệu đang tồn tại** với **một request HTML mới được CDN đáp trả**, nhất là khi kiểm thử “nonce phải khác sau mỗi lần quay lại trang”.
+Browsers can restore a page from the *back-forward cache* when a user navigates back in history instead of fetching fresh HTML. In that case, it does not mean the server sent a new HTTP HTML response with an old nonce. Distinguish **restoring an existing document** from **a new HTML request answered by a CDN**, especially when testing "the nonce must change on every page revisit."
 
-## 20. Chẩn đoán xung đột thường gặp
+## 20. Troubleshooting Common Conflicts
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra và hướng xử lý |
+| Symptom | Likely Cause | Check and Resolution |
 |---|---|---|
-| MockMvc PASS nhưng browser FAIL | Proxy/CDN thêm hoặc thay CSP | So sánh origin và public response |
-| Nonce trong HTML khớp header app nhưng script bị chặn | Policy thực thi thứ hai không cho nonce | Xem **mọi** CSP ở browser |
-| Sau deploy script inline mới bị chặn | Hash/HTML hoặc nonce/header bị thay đổi ở edge | Đối chiếu body cuối cùng và policy |
-| Chỉ một số người dùng lỗi CSP | CDN cache hit theo vùng/edge hoặc canary trộn version | Kiểm tra cache key, TTL, policy version, edge POP |
-| Tải mới mà nonce giữ nguyên | HTML/header bị cache hoặc nonce tĩnh/session | Kiểm tra cache và nguồn sinh nonce |
-| HTML nonce cũ, CSP nonce mới | Header bị proxy viết lại sau khi body cache | Đồng bộ hoặc tắt cache HTML nonce |
-| Script CDN chạy ở local nhưng production chặn | Proxy phát `script-src 'self'` khác app | Thống nhất chủ sở hữu policy |
-| Có hai `Content-Security-Policy` header | App và gateway cùng thêm | Xác định chủ đích; tránh policy mâu thuẫn |
-| Chỉ trang login/404 thiếu CSP | Route qua chain/handler lỗi khác | Kiểm tra HTML đích và error page |
-| `Content-Security-Policy-Report-Only` bị coi là chặn | Hiểu nhầm header hoặc còn CSP thực thi | Phân biệt disposition và tất cả headers |
-| `304 Not Modified` gây hành vi khác lần 200 | Metadata cache/body version không đồng bộ | Thử conditional GET và xem tài liệu thực browser dùng |
-| HTML cache chung hiển thị dữ liệu cá nhân | Cache key/cache policy sai nghiêm trọng | Ngừng shared caching HTML nhạy cảm và điều tra rò dữ liệu |
-| CSS tải nhưng font không hiện | `font-src` hoặc CORS font CDN | Kiểm tra Network font, CSP và CORS |
-| API bị CSP chặn dù server bật CORS | `connect-src` của tài liệu không cho nguồn | Sửa CSP ở HTML, giữ CORS API riêng |
-| Form login bị chặn | `form-action` hoặc policy thứ hai | Kiểm tra đích submit, SSO/redirect, server |
-| App tạo URL nội bộ vào CSP | Dùng Host/forwarded header sai ở reverse proxy | Cấu hình public origin và trust proxy |
-| CSP còn hiệu lực sau khi code đã rollback | CDN/proxy cache hoặc config tách biệt | Kiểm tra version và purge đúng phạm vi |
-| CSP vắng mặt trên production HTML | Chỉ cấu hình ở JSON API hoặc proxy loại header | Xác định service trả HTML; cấu hình lại owner |
+| MockMvc PASSES yet browser FAILS | Proxy/CDN adds or replaces CSP | Compare origin and public responses |
+| HTML nonce matches app header yet script is blocked | Second enforcing policy disallows nonce | Inspect **every** CSP in browser |
+| New inline script blocked after deploy | Edge altered hash/HTML or nonce/header | Compare final body and policy |
+| Only some users see CSP errors | Regional/edge CDN cache hit or mixed canary versions | Check cache keys, TTL, policy versions, edge POPs |
+| Reloading keeps the same nonce | HTML/headers cached or static/session nonce | Check caching and nonce generator |
+| Stale HTML nonce, new CSP nonce | Proxy rewrote header over cached body | Synchronize or disable caching on nonced HTML |
+| CDN script works locally, blocked in production | Proxy emits `script-src 'self'` differing from app | Unify policy ownership |
+| Two `Content-Security-Policy` headers exist | Both app and gateway add one | Clarify ownership; avoid conflicting policies |
+| Only login/404 pages lack CSP | Route handled by different chain/error handler | Inspect target HTML and error pages |
+| `Content-Security-Policy-Report-Only` assumed to block | Misread header or another enforcing CSP exists | Separate disposition and all headers |
+| `304 Not Modified` behaves differently from 200 | Cached metadata/body versions desynchronized | Test conditional GET and inspect body used by browser |
+| Shared HTML cache exposes personal data | Severe cache key/cache policy bug | Stop shared caching of sensitive HTML and investigate leak |
+| CSS loads yet fonts fail to appear | `font-src` or font CDN CORS | Check Network font request, CSP, and CORS |
+| API blocked by CSP despite server enabling CORS | Document's `connect-src` disallows source | Fix CSP on HTML; keep API CORS separate |
+| Login form blocked | `form-action` or second policy | Check submit target, SSO/redirects, server |
+| App puts internal URL into CSP | Wrong Host/forwarded header handling behind reverse proxy | Configure public origin and trusted proxy properly |
+| CSP remains active after code rollback | CDN/proxy cache or decoupled config | Verify versions and purge exact scope |
+| CSP missing on production HTML | Configured only on JSON API or stripped by proxy | Find HTML-serving service; reassign owner |
 
-### Vì sao không nên sửa bằng unsafe-inline hoặc allowlist quá rộng?
+### Why Avoid Fixing with unsafe-inline or Overly Broad Allowlists?
 
-Nếu script bị chặn vì policy chồng chéo, thêm `'unsafe-inline'` vào một policy có thể không có tác dụng do policy còn lại vẫn chặn; nếu có tác dụng, nó có thể mở quyền thực thi nội tuyến vượt quá nhu cầu.
+If a script is blocked due to overlapping policies, adding `'unsafe-inline'` to one policy may do nothing because the other policy still blocks it—or if it does take effect, it opens inline execution far beyond what is needed.
 
-Tương tự, mở `script-src https:`, `connect-src *` hoặc `img-src *` chỉ để tránh thay đổi cấu hình CDN khiến chính sách giảm đáng kể giá trị. Sửa **nguồn sinh CSP, cache hoặc sự lệch version** là cách giải quyết trực tiếp hơn.
+Likewise, opening `script-src https:`, `connect-src *`, or `img-src *` just to avoid coordinating CDN config drops policy value sharply. Fixing **CSP emission ownership, caching, or version drift** addresses the real root cause.
 
-## 21. Rollout có kiểm soát khi CSP đi qua nhiều tầng
+## 21. Controlled Rollout When CSP Traverses Multiple Layers
 
-Triển khai CSP mới nên có **policy version**, chủ sở hữu và đường rollback rõ ràng:
+A new CSP deployment should have a **policy version**, owner, and clear rollback path:
 
-| Giai đoạn | Công việc | Kiểm chứng |
+| Phase | Work | Verification |
 |---|---|---|
-| 1. Kiểm kê | Tìm tất cả nơi ghi CSP, loại HTML, cache và biến đổi edge | Sơ đồ trách nhiệm được thống nhất |
-| 2. Thiết kế | Chọn owner, CSP tĩnh/dynamic, allowlist và cache strategy | Review ứng dụng + hạ tầng |
-| 3. Report-Only | Thử candidate trên **HTML cuối cùng**, không chỉ JSON | Console/report và chức năng |
-| 4. Staging enforcement | Kiểm tra sau proxy/CDN staging | Browser E2E, login, API, 404, 304, cache hit/miss |
-| 5. Canary | Áp dụng policy theo route/nhóm người dùng nếu có cách cache an toàn | Violation `enforce`, JavaScript errors, tác vụ nghiệp vụ |
-| 6. Rollout | Mở rộng theo kết quả đo | Policy và HTML cùng version ở các edge |
-| 7. Duy trì | Kiểm tra khi đổi CDN, asset, HTML build hoặc Spring config | Automated checks và dashboard |
+| 1. Inventory | Locate all CSP writers, HTML types, caches, and edge transforms | Agreed ownership diagram |
+| 2. Design | Choose owner, static/dynamic CSP, allowlists, and cache strategy | App + infrastructure review |
+| 3. Report-Only | Test candidate on **final HTML**, not just JSON | Console/reports and functionality |
+| 4. Staging enforcement | Test behind staging proxy/CDN | Browser E2E, login, API, 404, 304, cache hit/miss |
+| 5. Canary | Apply policy by route/user group if cache-safe | `enforce` violations, JavaScript errors, business tasks |
+| 6. Rollout | Expand based on measured signals | Policy and HTML share same version across edges |
+| 7. Maintain | Re-check whenever changing CDNs, assets, HTML builds, or Spring config | Automated checks and dashboards |
 
-### Canary phải tương thích với cache key
+### Canaries Must Be Cache-Key Compatible
 
-Một trang HTML dùng policy A cho nhóm thử nghiệm và policy B cho nhóm còn lại không thể dùng bừa **cùng một cache entry công khai** mà không phân tách. Nếu CDN lưu bản A rồi phát cho nhóm B, canary không còn đúng phạm vi và có thể trộn policy với nội dung.
+An HTML page serving policy A to a pilot group and policy B to everyone else cannot share **the same public cache entry** without partitioning. If a CDN caches variant A and serves it to group B, the canary leaks out of scope and can mix policies with incompatible content.
 
-Phải thiết kế phân phối theo route/variant hoặc vô hiệu cache thích hợp trong giai đoạn canary, đồng thời kiểm tra những response cuối cùng ở nhiều edge. Nếu CSP có nonce theo response, việc cache HTML nguyên bản càng cần tránh.
+Design route/variant partitioning or disable caching appropriately during canaries, and verify final responses across edge locations. With per-response CSP nonces, avoiding verbatim HTML caching is even more essential.
 
-### Rollback đúng cách
+### Proper Rollback
 
-Khi có sự cố nghiêm trọng, rollback nên phục hồi **một baseline CSP đã được kiểm thử** cùng phiên bản HTML/asset tương ứng. Không mặc định tắt hẳn CSP, HSTS hoặc CSRF. Cần kiểm tra TTL của policy/HTML tại CDN; rollback code Spring chưa chắc làm các edge phục vụ HTML cũ dừng ngay.
+During severe incidents, rollback should restore **a tested CSP baseline** paired with its matching HTML/asset version. Never turn off CSP, HSTS, or CSRF altogether by default. Check policy/HTML TTLs at the CDN; rolling back Spring code alone may not immediately stop edges from serving stale HTML.
 
-Nếu sự cố là cache trả HTML cá nhân hóa cho sai người dùng, hãy ưu tiên xử lý rò rỉ dữ liệu/cache, không coi đó chỉ là lỗi CSP.
+If an incident involves a cache serving personalized HTML to the wrong user, prioritize resolving the data/cache leak rather than treating it as merely a CSP bug.
 
-## 22. Bài thực hành tổng hợp
+## 22. Capstone Practice Exercise
 
-**Bối cảnh:** Dựng ứng dụng Spring Boot có route `/dashboard` render HTML và file JS cùng origin, một inline bootstrap script hợp lệ và API ở `https://api.example.net`. Đặt một reverse proxy hoặc CDN test trước ứng dụng. Mục tiêu là chứng minh policy đúng trên **đường public**, không chỉ tại Spring.
+**Context:** Build a Spring Boot app with `/dashboard` rendering HTML and a same-origin JS file, one legitimate inline bootstrap script, and an API at `https://api.example.net`. Put a test reverse proxy or CDN in front of the app. The goal is proving the policy holds on the **public path**, not just at Spring.
 
-1. Cấu hình CSP tĩnh trong Spring Security Servlet hoặc WebFlux cho trang **không dùng inline code**: `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.example.net; object-src 'none'; base-uri 'none'`. Kiểm tra header ở origin.
-2. Thêm một CSP chặt hơn tại reverse proxy ở môi trường thử nghiệm. Quan sát script/asset nào bị từ chối khi có **hai CSP thực thi**.
-3. Chọn một owner cho CSP; điều chỉnh proxy để chuyển tiếp policy ứng dụng hoặc chủ đích thay thế policy tĩnh mà không tạo header mâu thuẫn.
-4. Tạo một script inline hợp lệ. Chuyển sang nonce ngẫu nhiên per response, truyền nonce đến template và xuất CSP cùng giá trị.
-5. Thử cache nguyên cả header/body của HTML nonce: kiểm tra nonce có bị tái sử dụng giữa các request. Thử trường hợp cache HTML nhưng proxy thay riêng CSP header: kiểm tra lỗi mismatch.
-6. Chỉnh cache của HTML động theo nhu cầu, trong khi vẫn cho phép cache dài hạn các file JS/CSS versioned.
-7. Tạo một HTML tĩnh với inline code cố định có CSP hash. Thử minify/chỉnh whitespace trong script mà không cập nhật hash, quan sát vi phạm rồi sửa đồng bộ.
-8. Thử 302 sang login, 404 do Spring, 404 do proxy và một conditional GET có ETag; xác định **response HTML nào** browser thực dùng và CSP đi kèm.
-9. Sử dụng MockMvc hoặc WebTestClient kiểm tra header tại origin; dùng công cụ HTTP/DevTools kiểm tra **public endpoint** qua proxy/CDN.
-10. Thiết kế thử nghiệm Report-Only rồi enforcement theo canary, có policy version, người review và kế hoạch rollback khi cache/CDN phục vụ sai variant.
+1. Configure static CSP in Spring Security Servlet or WebFlux for a page **with no inline code**: `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.example.net; object-src 'none'; base-uri 'none'`. Verify headers at origin.
+2. Add a stricter CSP at the reverse proxy in the test environment. Observe which scripts/assets are refused when **two enforcing CSPs** exist.
+3. Choose one CSP owner; adjust the proxy to either forward the app's policy or intentionally replace the static policy without creating conflicting headers.
+4. Add a legitimate inline script. Switch to per-response random nonces, pass the nonce into the template, and emit CSP with the matching value.
+5. Test caching both header and body of nonced HTML: check whether nonces are reused across requests. Test caching HTML while the proxy swaps only the CSP header: observe the mismatch error.
+6. Tune caching for dynamic HTML as needed while keeping long-term caching on versioned JS/CSS files.
+7. Create static HTML with immutable inline code and a CSP hash. Minify/alter whitespace in the script without updating the hash, observe the violation, then fix synchronously.
+8. Test a 302 to login, a Spring 404, a proxy 404, and a conditional GET with ETag; identify **which HTML response** the browser actually renders and its accompanying CSP.
+9. Use MockMvc or WebTestClient to check headers at origin; use HTTP tools/DevTools to verify the **public endpoint** through proxy/CDN.
+10. Design a Report-Only trial followed by canary enforcement, complete with policy versions, reviewers, and a rollback plan if a cache/CDN serves mismatched variants.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao CSP trong `HttpSecurity` có thể đúng nhưng script vẫn bị chặn sau reverse proxy?
-2. Khi browser nhận hai CSP thực thi, policy nào quyết định nếu một cho phép CDN và policy kia từ chối?
-3. Đặt CSP trên API JSON có bảo vệ tài liệu HTML được phục vụ từ một CDN khác không?
-4. Vì sao cache lại toàn bộ header và HTML có nonce là vấn đề dù script vẫn chạy?
-5. Vì sao chỉ đổi nonce trong header, không đổi HTML, có thể làm script hợp lệ bị chặn?
-6. Khi nào CSP hash phù hợp hơn nonce với HTML được cache?
-7. `Vary: Cookie` có bảo đảm nonce mới cho mỗi response HTML không?
-8. Tại sao cần kiểm tra 304/ETag khi policy và nội dung HTML thay đổi?
-9. Reverse proxy kết thúc TLS có làm `'self'` được browser đánh giá theo hostname upstream nội bộ không?
-10. Vì sao kiểm thử Spring Security bằng MockMvc/WebTestClient không đủ để khẳng định CSP production đúng?
-11. Điều gì có thể xảy ra nếu edge minify inline script nhưng policy vẫn chứa hash của phiên bản cũ?
-12. Khi rollout canary, cache key và khả năng phát lại response có thể làm sai phạm vi thử nghiệm thế nào?
-13. Nếu bật `add_header` ở một Nginx location, vì sao phải kiểm tra các security header khác và trang lỗi?
-14. Khi rollback CSP, vì sao cần kiểm tra cả HTML/asset version và cache TTL ở CDN?
+1. Why can CSP inside `HttpSecurity` be correct while scripts still get blocked behind a reverse proxy?
+2. When the browser receives two enforcing CSPs, which one wins if one allows a CDN and the other rejects it?
+3. Does putting CSP on a JSON API protect an HTML document served from another CDN?
+4. Why is caching both headers and HTML containing a nonce problematic even if the script still runs?
+5. Why can changing only the nonce in the header without updating HTML cause legitimate scripts to be blocked?
+6. When are CSP hashes better suited than nonces for cached HTML?
+7. Does `Vary: Cookie` guarantee a fresh nonce for every HTML response?
+8. Why must 304/ETag behavior be tested when both policy and HTML content change?
+9. Does TLS termination at a reverse proxy cause `'self'` to be evaluated by browsers against the internal upstream hostname?
+10. Why are MockMvc/WebTestClient Spring Security tests insufficient to certify production CSP?
+11. What happens if an edge minifies an inline script while the policy still holds the older version's hash?
+12. During a canary rollout, how can cache keys and response replay skew the intended experiment scope?
+13. If you enable `add_header` inside an Nginx location block, why must you check other security headers and error pages?
+14. When rolling back CSP, why must you verify HTML/asset versions and CDN cache TTLs too?
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-**CSP phải được thiết kế và kiểm thử theo toàn bộ đường HTTP tới trình duyệt.** Spring Security có thể phát header đúng, nhưng reverse proxy/CDN có thể thêm policy khác, thay header, chỉnh HTML hoặc phát lại bản cache. Nhiều CSP thực thi cùng có hiệu lực; một policy cho phép không vô hiệu hóa được chính sách khác đang chặn. Vì vậy phải phân công nguồn chịu trách nhiệm CSP rõ ràng và kiểm chứng trên response HTML công khai.
+**CSP must be designed and tested end-to-end across the entire HTTP path to the browser.** Spring Security may emit the exact right header, yet reverse proxies/CDNs can append another policy, rewrite headers, alter HTML, or replay cached copies. Multiple enforcing CSPs apply simultaneously; one permissive policy cannot override another blocking policy. Assign a clear CSP owner and verify on public HTML responses.
 
-Với **HTML động có nonce**, cần sinh nonce mạnh cho từng response, đồng bộ header–template và tránh cache chung phát lại nonce. Với **HTML tĩnh**, JS/CSS ngoài hoặc CSP hash cho inline code cố định thường thuận lợi hơn cho cache; khi nội dung đổi, policy và cache version phải đổi đồng bộ. Kiểm thử cả 200, redirect, lỗi, cache hit/miss, conditional 304, Servlet/Reactive và browser. CSP chỉ là một phần của hệ thống phòng vệ HTTP: vẫn phải phối hợp xử lý HTML an toàn, CSRF, CORS, HSTS, HTTP firewall, TLS và bảo vệ session trong `SPRING_SECURITY_HTTP_PROTECTION`.
+For **dynamic HTML with nonces**, generate strong per-response nonces, keep header and template synchronized, and avoid shared caches replaying nonces. For **static HTML**, external JS/CSS or CSP hashes for immutable inline code are usually more cache-friendly; whenever content changes, policy and cache versions must update together. Test 200s, redirects, errors, cache hits/misses, conditional 304s, Servlet/Reactive, and real browsers. CSP is one part of HTTP defense: it must coordinate with safe HTML handling, CSRF, CORS, HSTS, HTTP firewall, TLS, and session protection in `SPRING_SECURITY_HTTP_PROTECTION`.

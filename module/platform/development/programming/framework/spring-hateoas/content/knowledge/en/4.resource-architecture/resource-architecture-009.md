@@ -1,127 +1,127 @@
-# Mô hình domain và resource
+# Domain Model and Resource
 
-Khi xây dựng REST API bằng Spring HATEOAS, một trong những quyết định quan trọng là xác định tài nguyên API đại diện cho khái niệm nào trong miền nghiệp vụ. Một đối tượng domain có thể chứa nhiều quy tắc và trạng thái nội bộ; một resource là khái niệm mà API công bố để client nhận diện, đọc và tương tác thông qua HTTP. Hai mô hình có liên hệ với nhau nhưng không bắt buộc trùng khớp.
+When building a REST API with Spring HATEOAS, one of the most important decisions is identifying which concepts in the business domain each API resource represents. A domain object may contain internal rules and state; a resource is a concept exposed by the API for clients to identify, read, and interact with over HTTP. The two models are related, but they do not have to match one-to-one.
 
-Nếu đưa nguyên đối tượng persistence hoặc domain ra phản hồi, API dễ phụ thuộc vào cấu trúc lưu trữ và chi tiết triển khai. Nếu thiết kế resource chỉ theo từng bảng dữ liệu, API có thể làm lộ mô hình nội bộ và buộc client hiểu quá nhiều về cách hệ thống vận hành. Bài học này trình bày cách phân biệt domain model với resource, cách chọn ranh giới tài nguyên, cách ánh xạ sang representation và cách dùng Spring HATEOAS để công bố các liên kết phù hợp.
+If you return raw persistence or domain objects in responses, the API easily becomes coupled to storage structure and implementation details. If you design resources one-for-one from database tables, the API can expose internal models and force clients to understand too much about how the system works internally. This lesson explains how to distinguish the domain model from resources, choose resource boundaries, map to representations, and use Spring HATEOAS to expose appropriate links.
 
-## 1. Domain model là gì?
+## 1. What Is a Domain Model?
 
-Domain model mô tả các khái niệm, dữ liệu, hành vi và quy tắc của miền nghiệp vụ. Nó trả lời những câu hỏi như: đơn hàng có thể ở những trạng thái nào, khi nào được hủy, số lượng sản phẩm phải thỏa điều kiện gì và ai có quyền thực hiện một thay đổi.
+A domain model describes the concepts, data, behaviors, and rules of the business domain. It answers questions such as: which states can an order be in, when can it be canceled, what constraints must product quantities satisfy, and who is allowed to perform a change.
 
-Trong thiết kế hướng domain, mô hình thường gồm một số loại thành phần:
+In domain-driven design, the model typically includes several kinds of building blocks:
 
-| Thành phần | Vai trò | Ví dụ trong hệ thống bán hàng |
+| Building block | Role | Example in a sales system |
 | --- | --- | --- |
-| Entity | Đối tượng có danh tính xuyên suốt vòng đời | Order, Customer, Product |
-| Value Object | Giá trị được xác định bởi thuộc tính, thường bất biến | Money, Address, Quantity |
-| Aggregate | Nhóm đối tượng được quản lý như một ranh giới nhất quán | Order cùng các OrderLine |
-| Aggregate Root | Điểm truy cập bên ngoài vào aggregate | Order |
-| Domain Service | Hành vi nghiệp vụ không tự nhiên thuộc về một entity cụ thể | Tính chính sách chiết khấu phức tạp |
-| Domain Event | Sự kiện thể hiện điều có ý nghĩa đã xảy ra trong nghiệp vụ | OrderCancelled |
+| Entity | Object with identity persisting across its lifecycle | Order, Customer, Product |
+| Value Object | Value defined by its attributes, typically immutable | Money, Address, Quantity |
+| Aggregate | Group of objects managed as a consistency boundary | Order together with its OrderLine items |
+| Aggregate Root | External entry point into an aggregate | Order |
+| Domain Service | Business behavior that does not naturally belong to a specific entity | Calculating complex discount policies |
+| Domain Event | Event representing something meaningful that occurred in the domain | OrderCancelled |
 
-Ví dụ, một đơn hàng có thể chứa nhiều dòng hàng. Mỗi dòng hàng có sản phẩm, số lượng và giá tại thời điểm đặt hàng. Đơn hàng chịu trách nhiệm bảo vệ các quy tắc như không được hủy khi đã thanh toán hoặc không được tạo đơn hàng rỗng. Client API không cần biết các quy tắc này được cài đặt bằng entity, method hay repository nào; client cần biết đơn hàng đang ở trạng thái nào và những thao tác nào được phép khám phá.
+For example, an order can contain multiple line items. Each line item has a product, quantity, and price at the time of ordering. The order is responsible for enforcing rules such as prohibiting cancellation once paid or preventing empty orders. API clients do not need to know which entities, methods, or repositories implement these rules; clients need to know the order's current state and which actions are available to discover.
 
-Một domain model tốt giữ các quy tắc quan trọng ở nơi có thể bảo vệ chúng. Nếu quy tắc hủy đơn hàng chỉ nằm trong controller hoặc giao diện, một luồng gọi khác có thể bỏ qua nó. Domain object hoặc application service cần đảm bảo thao tác luôn tuân thủ invariant, bất kể yêu cầu đến từ HTTP API, hàng đợi hay một tác vụ nền.
+A sound domain model keeps critical rules where they can be protected. If the order cancellation rule lives only in a controller or UI, another caller path can bypass it. The domain object or application service must ensure operations always uphold invariants regardless of whether a request arrives from an HTTP API, a queue, or a background job.
 
-## 2. Resource trong REST là gì?
+## 2. What Is a Resource in REST?
 
-Resource là khái niệm mà API công bố để client tương tác. Resource được nhận diện bằng URI và được trao đổi thông qua các representation. Client không truy cập trực tiếp đối tượng trong bộ nhớ hoặc một hàng cơ sở dữ liệu; client gửi yêu cầu đến URI và nhận biểu diễn của tài nguyên theo media type đã thương lượng.
+A resource is a concept exposed by an API for clients to interact with. A resource is identified by a URI and exchanged through representations. Clients do not access in-memory objects or database rows directly; clients send requests to URIs and receive representations of the resource in a negotiated media type.
 
-Một resource có thể là:
+A resource can be:
 
-- Một đối tượng nghiệp vụ như đơn hàng hoặc khách hàng.
-- Một tập hợp như danh sách đơn hàng.
-- Một phần tài nguyên được truy cập độc lập, chẳng hạn địa chỉ giao hàng của khách hàng.
-- Một kết quả hoặc khái niệm tổng hợp, chẳng hạn báo cáo doanh thu theo tháng.
-- Một tài nguyên thể hiện một yêu cầu hoặc hành động, chẳng hạn yêu cầu hủy đơn hàng.
+- A business object such as an order or customer.
+- A collection such as a list of orders.
+- An independently accessible portion of a resource, such as a customer's shipping address.
+- An aggregated result or derived concept, such as a monthly revenue report.
+- A resource representing a request or action, such as an order cancellation request.
 
-URI nhận diện resource; representation mô tả trạng thái hoặc dữ liệu mà API chọn công bố tại thời điểm phản hồi. Representation có thể chứa dữ liệu, metadata, liên kết và affordance. Với HAL, các liên kết được biểu diễn trong _links và những tài nguyên nhúng được biểu diễn trong _embedded.
+The URI identifies the resource; the representation describes the state or data the API chooses to expose at response time. A representation can carry data, metadata, links, and affordances. In HAL, links are represented under `_links` and embedded resources under `_embedded`.
 
-Ví dụ, URI /api/orders/42 có thể nhận diện resource đơn hàng số 42. Representation trả về có thể chứa mã đơn hàng, trạng thái, các dòng hàng đã chọn và liên kết đến khách hàng. Một client khác có thể nhận biểu diễn rút gọn của cùng resource, tùy endpoint, quyền truy cập hoặc media type.
+For example, the URI `/api/orders/42` can identify order resource 42. The returned representation can include the order ID, status, selected line items, and a link to the customer. Another client might receive a slimmed-down representation of the same resource depending on endpoint, access permissions, or media type.
 
-Resource không phải là bí danh bắt buộc của bảng cơ sở dữ liệu. API có thể gom nhiều bảng thành một representation, tách một domain concept thành nhiều resource hoặc cung cấp resource dẫn xuất không có hàng dữ liệu riêng. Điều quan trọng là resource có ý nghĩa ổn định với client và hỗ trợ các tương tác mà API muốn công bố.
+A resource is not a mandatory alias for a database table. An API can combine multiple tables into one representation, split a domain concept into multiple resources, or provide derived resources that have no dedicated data row. What matters is that the resource has stable semantics for clients and supports the interactions the API intends to advertise.
 
-## 3. Phân biệt domain model, persistence model và resource model
+## 3. Distinguishing Domain Model, Persistence Model, and Resource Model
 
-Ba mô hình này thường liên quan nhưng phục vụ những mục tiêu khác nhau:
+These three models are often related, yet serve distinct goals:
 
-| Mô hình | Câu hỏi chính | Mối quan tâm |
+| Model | Primary question | Concerns |
 | --- | --- | --- |
-| Domain model | Nghiệp vụ phải hoạt động theo quy tắc nào? | Hành vi, trạng thái, invariant, aggregate |
-| Persistence model | Dữ liệu được lưu và truy vấn ra sao? | Bảng, khóa, quan hệ, chỉ mục, ORM |
-| Resource/representation model | API công bố điều gì và client điều hướng thế nào? | URI, trường dữ liệu, media type, link relation, affordance |
+| Domain model | What rules must the business logic follow? | Behavior, state, invariants, aggregates |
+| Persistence model | How is data stored and queried? | Tables, keys, relationships, indexes, ORM |
+| Resource/representation model | What does the API expose and how do clients navigate? | URIs, data fields, media types, link relations, affordances |
 
-Ví dụ, domain Order có thể sở hữu danh sách OrderLine để bảo vệ tính nhất quán của đơn hàng. Persistence model có thể lưu Order và OrderLine ở hai bảng riêng. Representation của /api/orders/42 có thể nhúng các dòng hàng vì client cần chúng để hiển thị chi tiết; API cũng có thể cung cấp /api/orders/42/items nếu dòng hàng cần được truy vấn hoặc phân trang độc lập.
+For example, the domain `Order` can own a list of `OrderLine` items to protect order consistency. The persistence model might store `Order` and `OrderLine` in two separate tables. The representation of `/api/orders/42` can embed line items because clients need them to render order details; the API can also expose `/api/orders/42/items` if line items need to be queried or paginated independently.
 
-Không có quy tắc một domain entity phải trở thành một resource riêng, hoặc một resource phải tương ứng với đúng một bảng. Chọn ranh giới dựa trên vòng đời, ý nghĩa nghiệp vụ, nhu cầu truy cập và mức độ độc lập mà client cần.
+There is no rule that one domain entity must become one standalone resource, or that one resource must correspond to exactly one table. Choose boundaries based on lifecycle, business semantics, access patterns, and the level of independence clients need.
 
-## 4. Chọn ranh giới resource từ domain
+## 4. Choosing Resource Boundaries from the Domain
 
-Một cách bắt đầu hữu ích là xác định các khái niệm nghiệp vụ và hành vi của chúng, sau đó quyết định client cần tương tác với khái niệm nào qua HTTP. Các câu hỏi sau giúp lựa chọn:
+A useful starting point is identifying business concepts and their behaviors, then deciding which concepts clients need to interact with over HTTP. The following questions help guide that choice:
 
-1. Khái niệm này có danh tính ổn định mà client cần tham chiếu không?
-2. Nó có vòng đời hoặc trạng thái riêng không?
-3. Client cần đọc, lọc, phân trang hoặc thao tác với nó độc lập không?
-4. Nó có được quản lý bởi một aggregate khác không?
-5. Thay đổi nó có cần tuân theo một quy tắc nhất quán riêng không?
-6. Việc công bố nó có làm lộ chi tiết nội bộ hoặc tạo phụ thuộc không cần thiết cho client không?
+1. Does this concept have a stable identity that clients need to reference?
+2. Does it have its own lifecycle or state?
+3. Do clients need to read, filter, paginate, or act on it independently?
+4. Is it governed by another aggregate?
+5. Must changes to it obey a separate consistency boundary?
+6. Would exposing it reveal internal details or create unnecessary client coupling?
 
-### Aggregate root thường là điểm bắt đầu tốt
+### Aggregate Roots Are Often a Good Starting Point
 
-Trong mô hình domain có aggregate, aggregate root là điểm truy cập được kiểm soát vào các đối tượng con. Với hệ thống đơn hàng, Order có thể là aggregate root quản lý các OrderLine. Vì vậy, resource đơn hàng thường là một điểm bắt đầu hợp lý: client đọc đơn hàng và những dòng hàng thuộc đơn hàng đó thông qua một representation.
+In a domain model with aggregates, the aggregate root is the controlled entry point to child objects. In an order system, Order can be the aggregate root managing OrderLine items. Consequently, the order resource is often a sensible starting point: clients read an order and its line items through a single representation.
 
-Tuy nhiên, aggregate boundary và resource boundary không phải một. Aggregate xác định phạm vi nhất quán của nghiệp vụ; resource xác định khái niệm API công bố. API có thể cung cấp một resource con để hỗ trợ truy vấn hoặc thao tác thuận tiện, nhưng thay đổi vẫn phải đi qua aggregate root để bảo vệ invariant.
+However, an aggregate boundary and a resource boundary are not the same thing. An aggregate defines the scope of business consistency; a resource defines the concept exposed by the API. An API can expose a child resource to make querying or operations convenient, while updates must still pass through the aggregate root to protect invariants.
 
-Ví dụ, API có thể cho client xem /api/orders/42/items/3. Điều đó không có nghĩa client được phép cập nhật trực tiếp dòng hàng bằng cách bỏ qua Order. Nếu thay đổi số lượng cần tính lại tổng tiền, kiểm tra trạng thái và ghi nhận lịch sử, service phải tải aggregate Order, thực hiện hành vi tương ứng rồi lưu aggregate theo quy tắc nghiệp vụ.
+For example, an API may let clients view `/api/orders/42/items/3`. That does not mean clients are allowed to update the line item directly by bypassing Order. If changing a quantity requires recalculating the total, checking order status, and recording history, the service must load the Order aggregate, invoke the appropriate behavior, and persist the aggregate per business rules.
 
-### Khi nào nên nhúng đối tượng con?
+### When Should Child Objects Be Embedded?
 
-Nhúng dữ liệu con vào representation của resource cha phù hợp khi:
+Embedding child data inside the parent resource's representation works well when:
 
-- Đối tượng con chỉ có ý nghĩa trong phạm vi cha.
-- Nó có vòng đời phụ thuộc vào cha.
-- Client thường cần dữ liệu con cùng lúc với cha.
-- Số lượng dữ liệu con nhỏ và có giới hạn hợp lý.
+- The child object only makes sense within the parent's scope.
+- Its lifecycle depends on the parent.
+- Clients typically need the child data alongside the parent.
+- The volume of child data is small and reasonably bounded.
 
-Ví dụ, một đơn hàng thường hiển thị các dòng hàng ngay trong trang chi tiết. Representation có thể chứa mảng items. Client nhận được một phản hồi đầy đủ để hiển thị đơn hàng mà không phải gọi từng dòng hàng.
+For example, an order typically displays its line items right on the detail screen. The representation can include an items array. Clients receive one complete response to render the order without having to fetch each line item individually.
 
-### Khi nào nên tạo resource con riêng?
+### When Should a Separate Child Resource Be Created?
 
-Resource con riêng hữu ích khi:
+A separate child resource is useful when:
 
-- Đối tượng con có thể được truy vấn hoặc phân trang độc lập.
-- Số lượng phần tử lớn hoặc tăng không giới hạn.
-- Client có nhu cầu lọc, tìm kiếm hoặc liên kết trực tiếp đến từng phần tử.
-- Đối tượng con có vòng đời hoặc quyền truy cập riêng theo hợp đồng API.
+- Child objects can be queried or paginated independently.
+- The number of elements is large or grows without bound.
+- Clients need to filter, search, or link directly to individual items.
+- The child object has its own lifecycle or access control under the API contract.
 
-Ví dụ, danh sách lịch sử giao dịch của đơn hàng có thể lớn. Thay vì nhúng toàn bộ lịch sử vào đơn hàng, API có thể cung cấp /api/orders/42/events với phân trang. Dù vậy, việc đọc lịch sử qua resource riêng không tự động cho phép client chỉnh sửa các sự kiện đó.
+For instance, an order's transaction event history can grow large. Instead of embedding the entire history inside the order, the API can provide `/api/orders/42/events` with pagination. Even so, reading history through a dedicated resource does not automatically grant clients permission to edit those events.
 
-## 5. Thiết kế resource và URI
+## 5. Designing Resources and URIs
 
-URI nên phản ánh danh tính hoặc tập hợp tài nguyên, có ý nghĩa ổn định với client và không để lộ cấu trúc bảng dữ liệu. Một cách tổ chức phổ biến:
+URIs should reflect resource identity or collections, carry stable semantics for clients, and avoid exposing database table structures. A common organization:
 
-| URI | Ý nghĩa |
+| URI | Meaning |
 | --- | --- |
-| /api/orders | Tập hợp đơn hàng |
-| /api/orders/42 | Một đơn hàng |
-| /api/orders/42/items | Các dòng hàng của đơn hàng |
-| /api/customers/7 | Một khách hàng |
-| /api/orders/42/cancellation | Tài nguyên yêu cầu hủy hoặc điểm tương tác hủy theo hợp đồng API |
+| `/api/orders` | Orders collection |
+| `/api/orders/42` | A single order |
+| `/api/orders/42/items` | Line items of the order |
+| `/api/customers/7` | A customer |
+| `/api/orders/42/cancellation` | Cancellation request resource or cancellation interaction point per API contract |
 
-Tên collection thường dùng danh từ số nhiều. URI của một phần tử chứa định danh ổn định. Query parameter phù hợp để lọc, sắp xếp hoặc phân trang một tập hợp, ví dụ /api/orders?status=PENDING&page=0&size=20.
+Collection names typically use plural nouns. An item URI includes a stable identifier. Query parameters are suited for filtering, sorting, or paginating a collection, such as `/api/orders?status=PENDING&page=0&size=20`.
 
-Không nên đưa tên bảng, tên cột hoặc chi tiết công nghệ lưu trữ vào URI, chẳng hạn /api/t_order_header hoặc /api/orders_table. Nếu thay đổi cơ sở dữ liệu làm thay đổi URI công khai, client sẽ bị phụ thuộc vào kiến trúc nội bộ.
+Do not put table names, column names, or storage technology details in URIs, such as `/api/t_order_header` or `/api/orders_table`. If a database change alters public URIs, clients become coupled to internal architecture.
 
-Đối với hành vi nghiệp vụ, có thể chọn một trong hai cách tùy bản chất:
+For business behaviors, you can choose between two approaches depending on their nature:
 
-- Mô hình hóa hành động như một resource có vòng đời hoặc kết quả riêng. Ví dụ POST /api/orders/42/cancellations tạo một yêu cầu hủy và có thể trả về representation của yêu cầu đó.
-- Công bố một liên kết affordance đến endpoint thực hiện chuyển trạng thái. Ví dụ quan hệ cancel trỏ đến URI mà client có thể dùng để yêu cầu hủy.
+- Model the action as a resource with its own lifecycle or outcome. For example, `POST /api/orders/42/cancellations` creates a cancellation request and can return a representation of that request.
+- Advertise an affordance link to a state-transition endpoint. For example, a `cancel` relation points to the URI clients can use to request cancellation.
 
-Không nên cố biến mọi method domain thành một endpoint riêng. Hãy chọn tương tác HTTP dựa trên ngữ nghĩa nghiệp vụ, tính idempotent, kết quả và hợp đồng mà client cần hiểu.
+Do not try to turn every domain method into a separate endpoint. Choose HTTP interactions based on business semantics, idempotency, outcomes, and the contract clients need to understand.
 
-## 6. Ánh xạ domain model sang representation
+## 6. Mapping the Domain Model to a Representation
 
-Luồng ánh xạ thường có ba bước:
+The mapping flow typically has three steps:
 
 ~~~mermaid
 flowchart LR
@@ -135,9 +135,9 @@ flowchart LR
     G --> H["HAL representation"]
 ~~~
 
-Service truy xuất hoặc thay đổi domain model. Lớp ứng dụng chọn dữ liệu cần cung cấp cho trường hợp sử dụng. DTO mô tả phần dữ liệu API công khai. Assembler chuyển DTO thành RepresentationModel và gắn liên kết. Cách tách này cho phép thay đổi domain model mà không nhất thiết phải thay đổi cấu trúc representation.
+The service retrieves or mutates the domain model. The application layer selects the data required for the use case. The DTO describes the data exposed by the API. The assembler converts the DTO into a RepresentationModel and attaches links. This separation allows the domain model to evolve without forcing representation structure changes.
 
-Một DTO cho đơn hàng có thể như sau:
+A DTO for an order might look like this:
 
 ~~~java
 import java.util.List;
@@ -157,9 +157,9 @@ public record OrderItemRepresentation(
 }
 ~~~
 
-Trong dự án Java, mỗi kiểu public ở ví dụ trên được đặt trong file nguồn riêng tương ứng. Các DTO này là hợp đồng dữ liệu của API; chúng không cần kế thừa từ domain entity hoặc mang theo hành vi nghiệp vụ.
+In a Java project, each public type in the snippet above resides in its own source file. These DTOs form the API's data contract; they do not need to extend domain entities or carry business behavior.
 
-Domain model có thể chứa hành vi và trạng thái được đóng gói:
+The domain model can encapsulate behavior and state:
 
 ~~~java
 import java.util.List;
@@ -232,11 +232,11 @@ public class Order {
 }
 ~~~
 
-Đây là mô hình rút gọn để minh họa ranh giới. Trong ứng dụng thật, constructor thường được quản lý bởi factory hoặc repository; các quy tắc chuyển trạng thái có thể phát sinh domain event và cần phối hợp với transaction. Điều quan trọng là trạng thái và invariant được kiểm soát bởi domain model hoặc application service, không phụ thuộc vào việc client có nhìn thấy liên kết nào.
+This is a simplified model to illustrate boundaries. In real applications, constructors are often managed by factories or repositories; state transition rules may emit domain events and coordinate with transactions. What matters is that state and invariants are guarded by the domain model or application service, independent of which links a client saw.
 
-Các kiểu public OrderStatus, OrderLine và Order trong ví dụ được đặt ở những file Java riêng. Chúng được trình bày cùng một khối để người đọc thấy mối quan hệ giữa các thành phần.
+Public types OrderStatus, OrderLine, and Order in the example belong in separate Java files. They are shown together in one block so readers can see how the components relate.
 
-Assembler chuyển domain model thành representation:
+The assembler converts the domain model into a representation:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -288,65 +288,65 @@ public class OrderRepresentationAssembler
 }
 ~~~
 
-Ví dụ giả định OrderController có phương thức one, all và cancel; CustomerController có phương thức one nhận customerId. Assembler không trả nguyên Order ra JSON. Nó tạo representation chỉ gồm mã, trạng thái và các dòng hàng đã chọn, sau đó gắn liên kết self, orders, customer và cancel khi phù hợp.
+The example assumes OrderController defines `one`, `all`, and `cancel`, and CustomerController defines `one` accepting `customerId`. The assembler does not serialize the raw Order into JSON. It constructs a representation with only the ID, status, and selected line items, then attaches `self`, `orders`, `customer`, and `cancel` links when appropriate.
 
-Quan hệ customer cho phép client khám phá resource khách hàng. Client không cần tự tạo URI từ customerId. Liên kết cancel chỉ xuất hiện khi domain model cho biết đơn hàng còn có thể hủy. Khi client theo liên kết, service vẫn phải kiểm tra trạng thái trong transaction vì đơn hàng có thể đã được thanh toán sau khi representation được tạo.
+The `customer` relation allows clients to discover the customer resource. Clients do not have to construct the URI from `customerId`. The `cancel` link appears only when the domain model indicates the order can still be canceled. When the client follows the link, the service must still verify state within a transaction because the order could have been paid after the representation was produced.
 
-## 7. Resource boundary và quyền sở hữu dữ liệu
+## 7. Resource Boundaries and Data Ownership
 
-Resource có thể liên quan đến nhiều aggregate hoặc nhiều bounded context. Ví dụ representation đơn hàng có thể chứa tên khách hàng để hiển thị nhanh, nhưng Customer vẫn là aggregate riêng. Khi đó, tên khách hàng được xem là một projection hoặc snapshot phù hợp với nhu cầu đọc; thay đổi hồ sơ khách hàng không nhất thiết làm thay đổi đơn hàng.
+A resource can span multiple aggregates or multiple bounded contexts. For instance, an order representation may include the customer's name for quick display, while Customer remains a separate aggregate. In that case, the customer name is treated as a projection or snapshot suited for reading; changes to the customer profile do not necessarily modify the order.
 
-Một số lựa chọn thiết kế thường gặp:
+Common design choices:
 
-| Cách thiết kế | Phù hợp khi | Điểm cần cân nhắc |
+| Design choice | Suitable when | Considerations |
 | --- | --- | --- |
-| Nhúng dữ liệu khách hàng vào đơn hàng | Client luôn cần một vài trường khách hàng khi xem đơn hàng | Tránh sao chép quá nhiều dữ liệu hoặc gây nhầm lẫn quyền sở hữu |
-| Gắn link customer | Client cần điều hướng đến hồ sơ khách hàng độc lập | Client có thể cần thêm một request để lấy chi tiết |
-| Trả cả projection và link customer | Cần hiển thị nhanh nhưng vẫn cho phép mở hồ sơ đầy đủ | Phải xác định rõ dữ liệu nhúng chỉ là projection |
+| Embed customer data into the order | Clients always need a few customer fields when viewing an order | Avoid duplicating too much data or blurring ownership |
+| Attach a customer link | Clients need to navigate to the standalone customer profile | Clients may need an extra request to fetch details |
+| Return both a projection and a customer link | Need fast display while still allowing opening the full profile | Clearly state that embedded data is only a projection |
 
-Nếu hai aggregate có vòng đời và quyền sở hữu độc lập, nên cân nhắc giữ chúng thành resource riêng và kết nối bằng link. Nếu một dữ liệu con chỉ có ý nghĩa trong aggregate cha, representation có thể nhúng nó hoặc cung cấp subresource đọc tùy nhu cầu client.
+If two aggregates have independent lifecycles and ownership, prefer keeping them as separate resources connected via links. If child data only has meaning inside a parent aggregate, the representation can embed it or expose a read sub-resource depending on client needs.
 
-Không nên để API trở thành bản sao trực tiếp của sơ đồ quan hệ cơ sở dữ liệu. Một thay đổi bảng hoặc ORM mapping không nên buộc client phải thay đổi nếu ngữ nghĩa resource không đổi.
+Do not let the API become a direct mirror of database relationship diagrams. Changing a table or ORM mapping should not force clients to change when resource semantics have not changed.
 
-## 8. Thiết kế collection, item và subresource
+## 8. Designing Collections, Items, and Sub-resources
 
-### Collection resource
+### Collection Resource
 
-Collection đại diện cho tập hợp các resource cùng loại. Nó thường hỗ trợ lọc, sắp xếp và phân trang. Collection có liên kết self và có thể có các liên kết tạo mới hoặc điều hướng đến những collection liên quan.
+A collection represents a set of resources of the same kind. It commonly supports filtering, sorting, and pagination. A collection has a `self` link and can include links for creation or navigation to related collections.
 
-Ví dụ, GET /api/orders trả về CollectionModel của các đơn hàng. Với tập hợp lớn, nên dùng PagedModel để cung cấp metadata trang và liên kết first, prev, next, last. Không nên trả toàn bộ dữ liệu không giới hạn chỉ vì nó dễ truy vấn.
+For example, `GET /api/orders` returns a CollectionModel of orders. For large sets, use PagedModel to supply page metadata and `first`, `prev`, `next`, `last` links. Do not return entire unbounded datasets simply because querying them is easy.
 
-### Item resource
+### Item Resource
 
-Item resource đại diện cho một phần tử có danh tính riêng. Ví dụ GET /api/orders/42 trả về biểu diễn đơn hàng. Link self trỏ đến chính resource; các link khác có thể dẫn đến collection, customer hoặc thao tác được phép.
+An item resource represents a single element with its own identity. For example, `GET /api/orders/42` returns an order representation. The `self` link points to the resource itself; other links may lead to the collection, customer, or permitted actions.
 
-### Subresource
+### Sub-resource
 
-Subresource được truy cập qua quan hệ với resource cha, ví dụ /api/orders/42/items. Dùng subresource khi quan hệ cha-con có ý nghĩa với client hoặc khi dữ liệu con cần truy vấn độc lập. Nếu client chỉ cần một vài dòng hàng để hiển thị chi tiết đơn hàng, nhúng trong representation có thể đơn giản hơn.
+A sub-resource is accessed through its relationship to a parent resource, such as `/api/orders/42/items`. Use a sub-resource when the parent-child relationship is meaningful to clients or when child data needs independent querying. If clients only need a few line items to render order details, embedding them in the representation may be simpler.
 
-Subresource không nhất thiết là aggregate riêng. Một endpoint đọc các dòng hàng có thể chỉ là projection của aggregate Order. Với thao tác ghi, service vẫn nên tải aggregate root và thực hiện thay đổi qua hành vi được domain cho phép.
+A sub-resource does not have to be a separate aggregate. An endpoint reading line items can simply be a projection of the Order aggregate. For write operations, the service should still load the aggregate root and apply modifications through domain-permitted behavior.
 
-## 9. Resource và hypermedia theo trạng thái
+## 9. Resources and State-Based Hypermedia
 
-Một representation nên công bố các liên kết có ý nghĩa ở thời điểm phản hồi. Ví dụ:
+A representation should advertise links that are meaningful at response time. For example:
 
-| Trạng thái đơn hàng | Liên kết phù hợp có thể công bố |
+| Order status | Appropriate links that can be advertised |
 | --- | --- |
 | PENDING | self, orders, customer, cancel, payment |
 | PAID | self, orders, customer, receipt |
 | CANCELLED | self, orders, customer |
 
-Bảng chỉ minh họa một hợp đồng. Tập liên kết thực tế phụ thuộc vào nghiệp vụ, quyền của người dùng và khả năng endpoint. Nếu người dùng không có quyền hủy đơn hàng, API có thể không công bố liên kết cancel cho người dùng đó. Endpoint vẫn phải kiểm tra quyền nếu client cố gọi URI đã lưu từ trước.
+This table illustrates one possible contract. The actual set of links depends on business rules, user permissions, and endpoint capabilities. If a user lacks permission to cancel orders, the API can omit the `cancel` link for that user. The endpoint must still check permissions if a client attempts to invoke a previously saved URI.
 
-Hypermedia giúp client khám phá chuyển tiếp thông qua quan hệ link thay vì suy đoán đường dẫn. Client nên tìm rel như self, customer, cancel hoặc payment rồi theo href được trả về. Client không nên ghép URI từ ID hoặc phân tích đường dẫn để suy ra cấu trúc domain.
+Hypermedia lets clients discover transitions through link relations instead of guessing paths. Clients should look up rels such as `self`, `customer`, `cancel`, or `payment` and follow the returned href. Clients should not concatenate URIs from IDs or parse paths to infer domain structure.
 
-Khi bổ sung resource hoặc link relation mới, client cũ có thể bỏ qua quan hệ chưa biết. Tuy nhiên, thay đổi ý nghĩa của rel, xóa một liên kết mà client phụ thuộc hoặc đổi cấu trúc dữ liệu vẫn có thể phá vỡ hợp đồng. Vì vậy, rel và representation cần được quản lý như một phần của API contract.
+When adding new resources or link relations, older clients can ignore unrecognized relations. However, changing a rel's meaning, removing a link clients depend on, or breaking data structures can still break the contract. Therefore, rels and representations must be governed as part of the API contract.
 
-## 10. Tổ chức controller và service
+## 10. Organizing Controllers and Services
 
-Controller nên điều phối giao tiếp HTTP, service thực hiện use case, còn assembler tạo representation. Một controller minh họa:
+Controllers should coordinate HTTP communication, services execute use cases, and assemblers construct representations. An illustrative controller:
 
-Application service có thể công bố một giao diện đơn giản cho use case của controller:
+The application service can expose a clean interface for the controller's use cases:
 
 ~~~java
 import java.util.List;
@@ -358,7 +358,7 @@ public interface OrderService {
 }
 ~~~
 
-Phần triển khai service chịu trách nhiệm tải aggregate, thực thi hành vi domain và lưu thay đổi trong transaction.
+The service implementation is responsible for loading the aggregate, invoking domain behavior, and persisting changes within a transaction.
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -409,15 +409,15 @@ public class OrderController {
 }
 ~~~
 
-OrderService trong ví dụ đại diện cho application service, có thể phối hợp repository và domain model trong transaction. Phương thức cancel nên gọi hành vi domain tương ứng, lưu thay đổi và phát sinh sự kiện cần thiết. Controller không tự thay đổi trường status vì làm như vậy sẽ bỏ qua nơi bảo vệ invariant.
+OrderService in this example represents the application service, which can coordinate repositories and domain models in a transaction. The `cancel` method should invoke the corresponding domain behavior, save changes, and emit any required events. The controller does not mutate the `status` field directly because doing so would bypass invariant protection.
 
-Nếu ứng dụng cần trả representation của kết quả hủy, service có thể trả về Order sau khi cập nhật và controller có thể chuyển nó qua assembler. Nếu API mô hình hóa cancellation thành resource riêng, endpoint có thể trả 201 Created cùng Location đến resource yêu cầu hủy. Hãy chọn status code và response theo ý nghĩa nghiệp vụ của thao tác.
+If the application needs to return a representation of the cancellation result, the service can return the updated Order and the controller can pass it through the assembler. If the API models cancellation as its own resource, the endpoint can return 201 Created with a Location header pointing to the cancellation request resource. Choose status codes and responses based on the operation's business semantics.
 
-## 11. Kiểm thử ranh giới domain và representation
+## 11. Testing Domain and Representation Boundaries
 
-Kiểm thử domain và kiểm thử API trả lời hai nhóm câu hỏi khác nhau. Kiểm thử domain xác nhận invariant và chuyển trạng thái đúng. Kiểm thử representation xác nhận dữ liệu công khai, link relation và media type phù hợp với hợp đồng.
+Domain tests and API tests answer two distinct sets of questions. Domain tests verify invariants and state transitions. Representation tests verify exposed data, link relations, and media types against the contract.
 
-Ví dụ kiểm thử quy tắc domain:
+Example testing domain rules:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -457,37 +457,37 @@ class OrderTest {
 }
 ~~~
 
-Kiểm thử assembler hoặc controller nên xác nhận:
+Assembler or controller tests should confirm:
 
-- Representation chỉ chứa trường API đã chọn, không vô tình làm lộ trường nội bộ.
-- Mỗi order có link self và link đến collection.
-- Link customer trỏ đến resource khách hàng đúng định danh.
-- Link cancel chỉ xuất hiện khi trạng thái và quyền cho phép.
-- Các dòng hàng được nhúng hoặc công bố qua subresource theo thiết kế đã chọn.
-- HAL được trả về với media type application/hal+json khi client yêu cầu.
+- Representations contain only API-selected fields and do not accidentally leak internal fields.
+- Every order has a `self` link and a link to the collection.
+- The `customer` link points to the customer resource with the right identifier.
+- The `cancel` link appears only when state and permissions allow it.
+- Line items are embedded or exposed via sub-resource according to the chosen design.
+- HAL is returned with media type `application/hal+json` when requested by the client.
 
-Không nên chỉ kiểm tra URL tuyệt đối trong test vì host, cổng và context path có thể thay đổi. Ưu tiên kiểm tra rel và xác nhận URI dẫn đến endpoint đúng. Với thao tác thay đổi trạng thái, cần có kiểm thử tích hợp để đảm bảo service kiểm tra lại invariant ngay cả khi client gửi một URI đã cũ.
+Do not assert solely on hardcoded absolute URLs in tests, because host, port, and context path can vary. Prefer checking rels and confirming URIs resolve to the right endpoints. For state-changing operations, write integration tests ensuring the service re-validates invariants even when the client submits a stale URI.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-**Đồng nhất resource với bảng dữ liệu.** Bảng lưu trữ phục vụ persistence; resource phục vụ hợp đồng API. Hãy chọn resource theo ý nghĩa và cách client tương tác.
+**Equating resources with database tables.** Storage tables serve persistence; resources serve the API contract. Choose resources based on meaning and how clients interact.
 
-**Trả trực tiếp entity domain hoặc entity ORM.** Việc này có thể làm lộ trạng thái nội bộ, quan hệ persistence hoặc trường không nên công khai. Hãy tạo representation DTO rõ ràng.
+**Returning domain entities or ORM entities directly.** This can expose internal state, persistence relationships, or fields that should not be public. Create explicit representation DTOs.
 
-**Tách mọi đối tượng con thành endpoint độc lập.** Quá nhiều resource nhỏ có thể khiến client phải thực hiện nhiều request và hiểu các chi tiết không cần thiết. Hãy cân nhắc nhúng dữ liệu con nếu vòng đời phụ thuộc vào cha và số lượng có giới hạn.
+**Splitting every child object into an independent endpoint.** Too many small resources force clients to make excessive requests and understand unnecessary details. Consider embedding child data if its lifecycle depends on the parent and its size is bounded.
 
-**Nhúng toàn bộ dữ liệu con không giới hạn.** Representation có thể trở nên lớn và tốn kém. Với danh sách lớn hoặc cần phân trang, hãy cung cấp subresource hoặc collection riêng.
+**Embedding unbounded child data.** Representations can grow huge and expensive. For large or paginated lists, provide a sub-resource or separate collection.
 
-**Để controller thay đổi domain state trực tiếp.** Thay đổi phải đi qua hành vi nghiệp vụ hoặc application service để giữ invariant.
+**Letting controllers mutate domain state directly.** Changes must flow through domain behaviors or application services to uphold invariants.
 
-**Xem link hypermedia như quyền truy cập.** Link chỉ công bố khả năng; server phải xác thực và phân quyền lại khi nhận request.
+**Treating hypermedia links as access permissions.** Links only advertise capabilities; the server must re-authenticate and re-authorize when requests arrive.
 
-**Để URI phụ thuộc vào cấu trúc nội bộ.** Dùng URI ổn định theo resource và tạo link từ mapping controller hoặc cơ chế URI builder của ứng dụng.
+**Letting URIs depend on internal structures.** Use resource-oriented stable URIs and generate links from controller mappings or the application's URI builder.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Domain model mô tả nghiệp vụ, hành vi và invariant; resource mô tả khái niệm API công bố qua URI; representation là dữ liệu và liên kết được gửi cho client. Persistence model lại phục vụ lưu trữ và truy vấn. Ba mô hình có thể liên hệ nhưng không cần trùng nhau.
+The domain model describes business logic, behaviors, and invariants; a resource describes an API concept exposed via a URI; a representation is the data and links sent to clients. The persistence model serves storage and querying. These models can relate without needing to be identical.
 
-Aggregate root thường là điểm bắt đầu tốt để xác định resource, nhưng aggregate boundary không quyết định cứng resource boundary. Dữ liệu con có thể được nhúng khi nó phụ thuộc vào cha và thường được đọc cùng nhau; subresource phù hợp khi dữ liệu cần truy vấn, phân trang hoặc điều hướng độc lập. Resource nên được thiết kế theo vòng đời, ý nghĩa và nhu cầu client, không theo từng bảng dữ liệu.
+An aggregate root is often a good starting point for identifying resources, yet aggregate boundaries do not rigidly dictate resource boundaries. Child data can be embedded when it depends on the parent and is commonly read together; sub-resources fit when data requires independent querying, pagination, or navigation. Resources should be designed around lifecycle, semantics, and client needs—not one-for-one from database tables.
 
-Trong Spring HATEOAS, DTO xác định dữ liệu công khai, RepresentationModelAssembler ánh xạ domain model thành EntityModel hoặc CollectionModel, còn WebMvcLinkBuilder tạo link theo mapping controller. Link relation nên phản ánh khả năng và trạng thái hiện tại. Service và domain model vẫn phải bảo vệ invariant, xác thực và phân quyền khi client thực hiện thao tác.
+In Spring HATEOAS, DTOs define public data, RepresentationModelAssembler maps domain models into EntityModel or CollectionModel, and WebMvcLinkBuilder generates links from controller mappings. Link relations should reflect current capabilities and state. Services and domain models remain responsible for protecting invariants, authenticating, and authorizing when clients execute operations.

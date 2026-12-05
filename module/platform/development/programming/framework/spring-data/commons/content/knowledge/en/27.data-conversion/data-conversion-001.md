@@ -1,12 +1,12 @@
-# ConversionService, Converter và vai trò của CustomConversions
+# ConversionService, Converter, and the Role of CustomConversions
 
-Một thuộc tính trong domain không nhất thiết có cùng kiểu với giá trị được lưu. Ứng dụng có thể dùng `ProductCode` để biểu diễn mã sản phẩm, trong khi database hoặc document chỉ lưu một chuỗi như `"SKU-0042"`. Khi ghi và đọc, cần một hợp đồng chuyển đổi rõ ràng giữa hai biểu diễn này.
+A domain property does not necessarily have the same type as the persisted value. An application might use `ProductCode` to represent a product code, while a database or document only stores a string such as `"SKU-0042"`. When writing and reading, a clear conversion contract between these two representations is needed.
 
-Bài học thuộc chương **Chuyển đổi dữ liệu** của **Spring Data Commons**. Trọng tâm là phân biệt ba thành phần: `Converter` mô tả một phép chuyển đổi, `ConversionService` thực hiện chuyển đổi theo kiểu, và `CustomConversions` cung cấp cấu hình cùng metadata chuyển đổi cho hạ tầng Spring Data. Việc tích hợp cuối cùng vẫn phụ thuộc module và kho dữ liệu đang sử dụng.
+This lesson belongs to the **Data Conversion** chapter of **Spring Data Commons**. The focus is on distinguishing three components: `Converter` describes a conversion, `ConversionService` performs type-based conversion, and `CustomConversions` provides configuration along with conversion metadata for the Spring Data infrastructure. The final integration still depends on the module and data store being used.
 
-## 1. Ba abstraction nằm ở hai tầng thư viện
+## 1. Three Abstractions Across Two Library Layers
 
-Các kiểu chính nằm trong những package sau:
+The main types reside in the following packages:
 
 ```java
 org.springframework.core.convert.converter.Converter
@@ -14,56 +14,56 @@ org.springframework.core.convert.ConversionService
 org.springframework.data.convert.CustomConversions
 ```
 
-Hai kiểu đầu thuộc Spring Framework. Kiểu thứ ba thuộc Spring Data Commons.
+The first two types belong to Spring Framework. The third type belongs to Spring Data Commons.
 
-| Thành phần | Câu hỏi nó giải quyết | Vai trò chính |
+| Component | Question it solves | Primary role |
 | --- | --- | --- |
-| `Converter<S, T>` | Chuyển một giá trị kiểu `S` thành `T` bằng cách nào? | Chứa logic cho một hướng chuyển đổi |
-| `ConversionService` | Có thể chuyển từ kiểu này sang kiểu kia không, và thực hiện ra sao? | Tra cứu và thực hiện những phép chuyển đổi đã đăng ký |
-| `CustomConversions` | Những converter nào thuộc cấu hình persistence, dùng khi đọc hay ghi, và ảnh hưởng metadata kiểu như thế nào? | Quản lý tập chuyển đổi cùng thông tin cần cho mapping của Spring Data |
+| `Converter<S, T>` | How to convert a value of type `S` to `T`? | Holds the logic for one conversion direction |
+| `ConversionService` | Can this type be converted to that type, and how is it performed? | Looks up and executes registered conversions |
+| `CustomConversions` | Which converters belong to persistence configuration, apply to reading or writing, and how do they affect type metadata? | Manages the conversion set along with information needed for Spring Data mapping |
 
-`CustomConversions` không phải một phiên bản khác của `ConversionService`. Nó không thay thế API `convert(...)` bằng một cách gọi tương tự để chuyển từng giá trị nghiệp vụ.
+`CustomConversions` is not another version of `ConversionService`. It does not replace the `convert(...)` API with a similar call to convert individual business values.
 
-Cũng không đồng nhất `ConversionService` với converter của cả một store. Một thành phần như Mongo mapping converter hoặc relational converter còn xử lý metadata entity, thuộc tính, tên lưu trữ và quá trình tạo object; chuyển đổi giá trị chỉ là một phần trong công việc đó.
+Nor should `ConversionService` be equated with an entire store's converter. A component such as a Mongo mapping converter or relational converter also handles entity metadata, properties, storage names, and object instantiation; value conversion is only one part of that work.
 
-## 2. Nhìn luồng đọc và ghi từ góc độ domain
+## 2. Viewing the Read and Write Flow from a Domain Perspective
 
-Giả sử thuộc tính Java là `ProductCode`, còn biểu diễn mà store nhận là `String`:
+Suppose the Java property is `ProductCode`, while the representation accepted by the store is `String`:
 
 ```text
-GHI:
-Entity có ProductCode
+WRITE:
+Entity with ProductCode
         |
-        | mapping của store
+        | store mapping
         v
 Converter<ProductCode, String>
         |
         v
-Chuỗi được giao cho tầng lưu trữ
+String handed to the storage layer
 
-ĐỌC:
-Chuỗi do tầng lưu trữ cung cấp
+READ:
+String provided by the storage layer
         |
         v
 Converter<String, ProductCode>
         |
-        | mapping và tạo object của store
+        | store mapping and object creation
         v
-Entity có ProductCode
+Entity with ProductCode
 ```
 
-Trong mô hình này, “reading” và “writing” được xác định theo chiều tương tác với kho dữ liệu:
+In this model, "reading" and "writing" are defined according to the direction of interaction with the data store:
 
-- **Writing:** từ kiểu domain sang kiểu biểu diễn được store hỗ trợ.
-- **Reading:** từ kiểu store cung cấp sang kiểu domain.
+- **Writing:** from the domain type to the representation supported by the store.
+- **Reading:** from the type provided by the store to the domain type.
 
-Đó không phải chiều HTTP request và response. Một converter ghi persistence không tự trở thành serializer JSON hoặc converter dành cho tham số URL.
+This is not the HTTP request and response direction. A persistence writing converter does not automatically become a JSON serializer or a converter for URL parameters.
 
-Kiểu biểu diễn cũng không nhất thiết là chuỗi. Nó có thể là một kiểu số, kiểu thời gian, kiểu binary hoặc một kiểu đặc thù mà driver và module hỗ trợ. Lựa chọn đó phải phù hợp với khả năng của store.
+The stored representation does not have to be a string either. It can be a numeric type, temporal type, binary type, or a specific type supported by the driver and module. That choice must match the capabilities of the store.
 
-## 3. Xây dựng một value object có hợp đồng rõ ràng
+## 3. Building a Value Object with a Clear Contract
 
-Ví dụ dùng Java hỗ trợ record:
+Example using a Java record:
 
 ```java
 import java.util.Objects;
@@ -81,19 +81,19 @@ public record ProductCode(String value) {
 }
 ```
 
-Hợp đồng của `ProductCode` gồm:
+The contract of `ProductCode` includes:
 
-- Không chấp nhận null.
-- Ba chữ cái viết hoa, dấu gạch nối và bốn chữ số.
-- Không tự cắt khoảng trắng hoặc đổi chữ thường thành chữ hoa.
+- Not accepting null.
+- Three uppercase letters, a hyphen, and four digits.
+- No automatic whitespace trimming or converting lowercase letters to uppercase.
 
-Quyết định cuối cùng giúp minh họa một phép chuyển đổi có thể round-trip chính xác. Nếu domain có quy tắc chuẩn hóa khác, cần mô tả và kiểm thử quy tắc đó thay vì để converter âm thầm sửa dữ liệu.
+The last decision helps illustrate a conversion that can round-trip accurately. If the domain has other normalization rules, document and test those rules instead of letting the converter silently modify data.
 
-Một value object không tự biết cách lưu vào mọi database. Nó diễn đạt giá trị trong domain; converter hoặc cơ chế mapping phù hợp sẽ diễn đạt giá trị đó ở ranh giới persistence.
+A value object does not inherently know how to persist itself into every database. It expresses a value in the domain; an appropriate converter or mapping mechanism expresses that value at the persistence boundary.
 
-## 4. Converter mô tả một hướng chuyển đổi
+## 4. Converter Describes One Direction of Conversion
 
-Hợp đồng rút gọn của Spring Framework là:
+The simplified Spring Framework contract is:
 
 ```java
 public interface Converter<S, T> {
@@ -101,9 +101,9 @@ public interface Converter<S, T> {
 }
 ```
 
-Với value object trên, có thể viết hai implementation riêng. Mỗi public type nằm trong một tệp Java riêng.
+For the value object above, two separate implementations can be written. Each public type resides in its own Java file.
 
-### 4.1. Từ domain sang chuỗi lưu trữ
+### 4.1. From Domain to Stored String
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -120,7 +120,7 @@ public final class ProductCodeWritingConverter
 }
 ```
 
-### 4.2. Từ chuỗi lưu trữ về domain
+### 4.2. From Stored String Back to Domain
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -137,32 +137,32 @@ public final class ProductCodeReadingConverter
 }
 ```
 
-Hai annotation thuộc Spring Data:
+The two annotations belong to Spring Data:
 
 ```java
 org.springframework.data.convert.WritingConverter
 org.springframework.data.convert.ReadingConverter
 ```
 
-Chúng làm rõ vai trò của converter khi được hạ tầng `CustomConversions` phân tích. Chúng không tự đăng ký converter vào mọi `ConversionService` hoặc mọi repository trong ứng dụng.
+They clarify the converter's role when analyzed by the `CustomConversions` infrastructure. They do not automatically register the converter into every `ConversionService` or every repository in the application.
 
-### 4.3. Không có chiều ngược tự động
+### 4.3. No Automatic Reverse Direction
 
-Đăng ký `Converter<ProductCode, String>` không làm `Converter<String, ProductCode>` tự xuất hiện. Nhiều phép chuyển đổi thậm chí không có nghịch đảo duy nhất.
+Registering `Converter<ProductCode, String>` does not make `Converter<String, ProductCode>` appear automatically. Many conversions do not even have a unique inverse.
 
-Ví dụ, nếu khi ghi chỉ giữ một chuỗi đã chuẩn hóa và bỏ thông tin ban đầu, không thể kỳ vọng lúc đọc luôn khôi phục đúng nguyên trạng đầu vào.
+For example, if writing only keeps a normalized string and discards original information, reading cannot always be expected to restore the exact original input.
 
-Với hai converter của bài, mục tiêu có thể viết là:
+For the two converters in this lesson, the goal can be written as:
 
 ```text
-read(write(productCode)) bằng productCode
+read(write(productCode)) equals productCode
 ```
 
-Mục tiêu này hợp lý vì `ProductCode` và chuỗi lưu trữ giữ cùng thông tin. Không áp dụng nó máy móc cho mọi converter có làm tròn số, thay đổi độ chính xác hoặc loại bỏ dữ liệu.
+This goal makes sense because `ProductCode` and the stored string retain the same information. Do not apply it mechanically to every converter that rounds numbers, changes precision, or drops data.
 
-## 5. ConversionService thực hiện các phép chuyển đã đăng ký
+## 5. ConversionService Executes Registered Conversions
 
-`ConversionService` cung cấp những thao tác như:
+`ConversionService` provides operations such as:
 
 ```java
 boolean canConvert(Class<?> sourceType, Class<?> targetType);
@@ -170,9 +170,9 @@ boolean canConvert(Class<?> sourceType, Class<?> targetType);
 <T> T convert(Object source, Class<T> targetType);
 ```
 
-Đây là dạng rút gọn để minh họa, không phải toàn bộ API và annotation nullability của một phiên bản cụ thể. API còn có các biến thể dùng thông tin kiểu chi tiết hơn, hữu ích khi cần xét generic hoặc metadata của thuộc tính.
+This is a simplified form for illustration, not the complete API and nullability annotations of a specific version. The API also has variants that use more detailed type information, useful when generics or property metadata need to be considered.
 
-Một ví dụ độc lập với store:
+A store-independent example:
 
 ```java
 import org.springframework.core.convert.support.DefaultConversionService;
@@ -190,43 +190,43 @@ System.out.println(stored);               // SKU-0042
 System.out.println(original.equals(restored)); // true
 ```
 
-Ví dụ chứng minh hai converter hoạt động trong instance `service` vừa cấu hình. Nó chưa chứng minh MongoDB, JDBC, R2DBC hoặc JPA của ứng dụng đang dùng instance đó.
+The example proves that the two converters work in the configured `service` instance. It does not prove that the application's MongoDB, JDBC, R2DBC, or JPA is using that instance.
 
-### 5.1. API đọc và API đăng ký là hai hợp đồng
+### 5.1. The Reading API and Registration API Are Two Contracts
 
-Biến có kiểu `ConversionService` cho phép kiểm tra và chuyển đổi. Việc thêm converter thuộc API đăng ký, chẳng hạn `ConverterRegistry`:
+A variable of type `ConversionService` allows checking and converting. Adding converters belongs to the registration API, such as `ConverterRegistry`:
 
 ```java
 org.springframework.core.convert.converter.ConverterRegistry
 ```
 
-`DefaultConversionService` có khả năng đăng ký converter, nên ví dụ có thể gọi `addConverter(...)`. Một component chỉ cần thực hiện chuyển đổi thường có thể phụ thuộc vào interface `ConversionService`, thay vì yêu cầu quyền thay đổi registry.
+`DefaultConversionService` has the ability to register converters, so the example can call `addConverter(...)`. A component that only needs to perform conversions can typically depend on the `ConversionService` interface, rather than requiring permission to mutate the registry.
 
-Nên hoàn tất đăng ký ở giai đoạn cấu hình. Converter dùng chung cần an toàn khi được gọi đồng thời; các implementation không giữ trạng thái thay đổi như ví dụ thường dễ kiểm soát hơn.
+Registration should be completed during the configuration phase. Shared converters need to be safe when called concurrently; implementations without mutable state like in the example are usually easier to reason about.
 
-### 5.2. canConvert không kiểm tra mọi giá trị đầu vào
+### 5.2. canConvert Does Not Validate Every Input Value
 
-Sau khi đăng ký, lời gọi:
+After registration, the call:
 
 ```java
 service.canConvert(String.class, ProductCode.class);
 ```
 
-có thể trả true. Điều đó nói rằng có một đường chuyển đổi cho cặp kiểu, không nói rằng mọi chuỗi đều hợp lệ.
+may return true. That states that a conversion path exists for the type pair, not that every string is valid.
 
-Ví dụ:
+For example:
 
 ```java
 service.convert("invalid", ProductCode.class);
 ```
 
-vẫn thất bại vì constructor của `ProductCode` từ chối dữ liệu. Lỗi khi chuyển một giá trị và lỗi không có converter là hai tình huống khác nhau; framework có thể bọc nguyên nhân bên trong một exception chuyển đổi.
+still fails because the `ProductCode` constructor rejects the data. A failure when converting a value and a failure due to a missing converter are two different situations; the framework may wrap the cause inside a conversion exception.
 
-Không dùng `canConvert(...)` như phép validation cho từng mã sản phẩm.
+Do not use `canConvert(...)` as validation for individual product codes.
 
-### 5.3. Metadata generic của converter cần đủ rõ
+### 5.3. Generic Metadata of a Converter Must Be Clear Enough
 
-Các lớp cụ thể như `Converter<ProductCode, String>` giúp hạ tầng nhận diện cặp kiểu. Khi đăng ký một lambda vào registry, nên cung cấp kiểu nguồn và đích nếu cơ chế suy luận metadata không có đủ thông tin:
+Concrete classes like `Converter<ProductCode, String>` help the infrastructure identify the type pair. When registering a lambda in the registry, provide the source and target types if the metadata inference mechanism does not have enough information:
 
 ```java
 service.addConverter(
@@ -236,89 +236,89 @@ service.addConverter(
 );
 ```
 
-Đây là một cách đăng ký thay cho writing converter trong một registry phù hợp, không phải yêu cầu đăng ký trùng cả hai cách. Với cấu hình persistence cần phân loại đọc và ghi, lớp converter có annotation giúp hợp đồng rõ ràng hơn.
+This is an alternative way to register instead of a writing converter in an appropriate registry, not a requirement to register both ways redundantly. For persistence configuration that needs read and write classification, annotated converter classes make the contract clearer.
 
-## 6. CustomConversions bổ sung điều gì cho Spring Data?
+## 6. What Does CustomConversions Add to Spring Data?
 
-Mapping persistence cần nhiều thông tin hơn câu hỏi “gọi hàm nào để đổi giá trị”. Nó còn phải biết một kiểu là giá trị đơn của store hay một object nên được phân rã thành các thuộc tính.
+Persistence mapping needs more information than the question "which function to call to convert a value". It also needs to know whether a type is a store simple value or an object that should be decomposed into properties.
 
-`CustomConversions` là nơi tổng hợp và phân tích những thông tin như:
+`CustomConversions` is where information such as the following is aggregated and analyzed:
 
-- Tập converter tùy chỉnh của ứng dụng.
-- Những chuyển đổi và kiểu đơn mà store hỗ trợ.
-- Những cặp chuyển đổi dùng ở chiều đọc hoặc chiều ghi.
-- Kiểu đích ghi tùy chỉnh của một kiểu domain.
-- Thông tin simple type cần cho mapping context.
+- The application's set of custom converters.
+- Conversions and simple types supported by the store.
+- Conversion pairs used in the read or write direction.
+- The custom write target type of a domain type.
+- Simple type information needed by the mapping context.
 
-Nó cũng có thể đăng ký các converter được quản lý vào một `ConverterRegistry` thông qua `registerConvertersIn(...)`. Đó là một phần tích hợp của hạ tầng; vẫn cần store mapping được cấu hình sử dụng đúng metadata tương ứng.
+It can also register the managed converters into a `ConverterRegistry` via `registerConvertersIn(...)`. That is one part of the infrastructure integration; the configured store mapping still needs to use the corresponding metadata properly.
 
-### 6.1. Simple type không chỉ là primitive của Java
+### 6.1. Simple Types Are Not Just Java Primitives
 
-Trong ngữ cảnh mapping, simple type là một giá trị mà hạ tầng xử lý như một đơn vị theo khả năng của store và cấu hình chuyển đổi. Nó không giới hạn ở `int`, `long` hoặc những primitive khác.
+In the mapping context, a simple type is a value that the infrastructure treats as a single unit according to the store's capabilities and conversion configuration. It is not limited to `int`, `long`, or other primitives.
 
-Với writing converter từ `ProductCode` sang một kiểu lưu trữ đơn như `String`, cấu hình conversions có thể giúp mapping nhận diện `ProductCode` là một giá trị đơn được chuyển đổi, thay vì tiếp tục phân rã nó như một object có thuộc tính `value`.
+With a writing converter from `ProductCode` to a simple stored type such as `String`, the conversions configuration helps mapping recognize `ProductCode` as a converted simple value, instead of continuing to decompose it as an object with a `value` property.
 
-Đây là khác biệt quan trọng giữa:
-
-```text
-Chỉ thêm converter vào một ConversionService bất kỳ
-```
-
-và:
+This is an important difference between:
 
 ```text
-Đăng ký converter qua hạ tầng CustomConversions của store,
-để mapping và conversion dùng cùng một cấu hình
+Only adding a converter to an arbitrary ConversionService
 ```
 
-Nếu chỉ chỉnh conversion service mà mapping context vẫn dùng metadata không tương ứng, object có thể bị phân loại hoặc ánh xạ theo một cấu trúc khác với mong muốn.
+and:
 
-### 6.2. CustomConversions có metadata về chiều chuyển đổi
+```text
+Registering the converter through the store's CustomConversions infrastructure,
+so that mapping and conversion share the same configuration
+```
 
-Trong API phù hợp, có thể kiểm tra những câu hỏi dạng:
+If only the conversion service is modified while the mapping context still uses mismatched metadata, objects may be classified or mapped according to a different structure than intended.
+
+### 6.2. CustomConversions Has Metadata About Conversion Direction
+
+In an appropriate API, questions of the form can be checked:
 
 ```java
 customConversions.hasCustomWriteTarget(ProductCode.class, String.class);
 customConversions.hasCustomReadTarget(String.class, ProductCode.class);
 ```
 
-Những phép kiểm tra này nói về tập chuyển đổi tùy chỉnh đã được cấu hình, không thay cho việc thực hiện một phép chuyển giá trị.
+These checks speak about the configured set of custom conversions, not as a substitute for performing a value conversion.
 
-Không dùng kết quả `canConvert(...)` của một conversion service độc lập để kết luận rằng store đã nhận diện đúng chiều đọc, chiều ghi hoặc simple type của một domain property.
+Do not use the result of `canConvert(...)` on an independent conversion service to conclude that the store has properly recognized the read direction, write direction, or simple type of a domain property.
 
-### 6.3. Cấu hình phải giữ được nền tảng của store
+### 6.3. Configuration Must Preserve the Store's Foundation
 
-Module có thể cung cấp một kiểu conversions chuyên biệt và tích hợp các converter mặc định, kiểu đơn, dialect hoặc hỗ trợ driver cần thiết.
+A module may provide a specialized conversions type and integrate default converters, simple types, dialects, or required driver support.
 
-Khi thêm converter ứng dụng, dùng điểm mở rộng mà module hỗ trợ. Không tùy tiện thay toàn bộ cấu hình store bằng một danh sách trống rồi chỉ thêm converter của mình; việc đó có thể làm mất những chuyển đổi nền mà mapping đang cần.
+When adding application converters, use the extension point supported by the module. Do not arbitrarily replace the entire store configuration with an empty list and only add your own converters; doing so can drop foundational conversions that mapping depends on.
 
-Cũng không mặc định `CustomConversions` là một bean toàn cục duy nhất cho mọi store. Một ứng dụng có nhiều loại repository có thể có những hạ tầng mapping và registry khác nhau.
+Nor should you assume `CustomConversions` is a single global bean for every store. An application with multiple repository types may have different mapping infrastructures and registries.
 
-## 7. Vì sao cần ReadingConverter và WritingConverter?
+## 7. Why Are ReadingConverter and WritingConverter Needed?
 
-Hạ tầng có thể suy luận chiều dựa trên việc một kiểu có phải kiểu đơn của store hay không. Tuy nhiên, một cặp kiểu có thể mơ hồ, nhất là khi cả nguồn và đích đều là kiểu mà store vốn hỗ trợ.
+The infrastructure can infer direction based on whether a type is a store simple type. However, a type pair can be ambiguous, especially when both source and target are types natively supported by the store.
 
-Ví dụ, một phép chuyển `String` sang `Long` có thể được nghĩ đến ở cả chiều đọc lẫn ghi tùy dữ liệu nguồn và hợp đồng domain. Không nên để một converter rộng như vậy vô tình thay đổi mọi thuộc tính có cùng cặp kiểu.
+For example, a `String` to `Long` conversion might be conceivable in both the read and write directions depending on the source data and domain contract. Such a broad converter should not accidentally alter every property with the same type pair.
 
-Annotation giúp khai báo ý định:
+Annotations help declare intent:
 
 ```java
 @ReadingConverter
 ```
 
-hoặc:
+or:
 
 ```java
 @WritingConverter
 ```
 
-Nhưng chúng không biến một cặp kiểu không phù hợp thành khả năng lưu trữ hợp lệ. Store và driver vẫn phải nhận được kiểu đích mà chúng hỗ trợ, hoặc cần thêm cơ chế tích hợp chuyên biệt của module.
+However, they do not turn an unsuitable type pair into a valid storage capability. The store and driver must still receive a target type they support, or module-specific integration mechanisms are needed.
 
-Ngoài ra, annotation không phải cơ chế đăng ký. Chỉ đặt `@WritingConverter` trên lớp rồi để lớp không được đưa vào cấu hình conversions thì persistence chưa có lý do sử dụng nó.
+In addition, annotations are not a registration mechanism. Simply placing `@WritingConverter` on a class without including that class in the conversions configuration gives persistence no reason to use it.
 
-## 8. Ví dụ tích hợp riêng với Spring Data MongoDB
+## 8. Module-Specific Integration Example with Spring Data MongoDB
 
-Ví dụ này minh họa một module cụ thể, không phải cấu hình dùng chung cho mọi repository. Với phiên bản Spring Data MongoDB hỗ trợ API `MongoCustomConversions.create(...)`, có thể khai báo:
+This example illustrates a specific module, not a shared configuration for every repository. With a Spring Data MongoDB version that supports the `MongoCustomConversions.create(...)` API, you can declare:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -338,11 +338,11 @@ class MongoConversionConfiguration {
 }
 ```
 
-Điều kiện quan trọng là Mongo mapping converter của ứng dụng phải được cấu hình dùng bean conversions này. Cách tích hợp phụ thuộc ứng dụng dùng auto-configuration hay tự cấu hình mapping converter.
+The important condition is that the application's Mongo mapping converter must be configured to use this conversions bean. How it integrates depends on whether the application uses auto-configuration or configures the mapping converter manually.
 
-Nếu dự án đã có một cấu hình Mongo conversions hoặc đang mở rộng lớp cấu hình của module, hãy bổ sung tại điểm mở rộng hiện có thay vì tạo thêm nhiều bean cạnh tranh. Tên phương thức, factory API và điểm mở rộng phải tương thích với phiên bản thực tế.
+If the project already has a Mongo conversions configuration or extends the module's configuration class, add to the existing extension point rather than creating multiple competing beans. Method names, factory APIs, and extension points must be compatible with the actual version in use.
 
-Một entity minh họa:
+An illustrative entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -357,121 +357,121 @@ public record ProductDocument(
 }
 ```
 
-Khi mapping và converters đã được tích hợp đúng, mục tiêu lưu là field `code` có biểu diễn chuỗi:
+When mapping and converters are properly integrated, the persistence goal is for the `code` field to have a string representation:
 
 ```json
 {
   "code": "SKU-0042",
-  "name": "Bàn phím"
+  "name": "Keyboard"
 }
 ```
 
-JSON trên chỉ minh họa hai field liên quan; không mô tả toàn bộ document, ID hoặc metadata bổ sung mà cấu hình store có thể ghi.
+The JSON above only illustrates the two relevant fields; it does not describe the entire document, ID, or additional metadata that the store configuration might write.
 
-Khi đọc lại, converter chiều đọc khôi phục `ProductCode`. Nếu dữ liệu hiện có lưu `code` dưới một cấu trúc khác, chẳng hạn object chứa field `value`, thêm converter mới không tự chuyển đổi toàn bộ document cũ. Cần một hợp đồng tương thích hoặc migration riêng.
+When reading back, the reading converter restores `ProductCode`. If existing data stores `code` under a different structure, such as an object containing a `value` field, adding a new converter does not automatically transform all legacy documents. A compatibility contract or separate migration is needed.
 
-### 8.1. Converter bean chưa chắc đã được persistence sử dụng
+### 8.1. A Converter Bean Is Not Guaranteed to Be Used by Persistence
 
-Trong một ứng dụng có Spring container, một object là bean không có nghĩa nó đã được đăng ký ở mọi registry.
+In an application with a Spring container, an object being a bean does not mean it has been registered in every registry.
 
-Không suy ra rằng thêm `@Component` vào converter sẽ tự làm mọi store dùng converter đó. Một cấu hình hoặc auto-configuration cụ thể có thể hỗ trợ thu thập bean, nhưng cần dựa vào cơ chế của đúng module và ứng dụng.
+Do not deduce that adding `@Component` to a converter will automatically make every store use that converter. A specific configuration or auto-configuration may support collecting beans, but you must rely on the mechanism of the exact module and application.
 
-Cách kiểm chứng có giá trị là ghi và đọc qua repository hoặc template đã cấu hình, rồi quan sát biểu diễn lưu trữ cùng kiểu domain được khôi phục.
+A meaningful way to verify is to write and read through the configured repository or template, then observe both the stored representation and the restored domain type.
 
-## 9. Giới hạn theo module: đặc biệt phân biệt với JPA
+## 9. Module Boundaries: Distinguishing Specifically from JPA
 
-| Ngữ cảnh | Cách tiếp cận cần xem xét |
+| Context | Approach to consider |
 | --- | --- |
-| Spring Data MongoDB | Mongo custom conversions và mapping converter của module |
-| Spring Data JDBC hoặc R2DBC | Conversions, kiểu dữ liệu driver và điểm mở rộng của relational module tương ứng |
-| Spring Data JPA, chuyển đổi thuộc tính entity | Cơ chế của JPA/provider, thường là `AttributeConverter` khi phù hợp |
-| Web binding hoặc application service | Conversion service của chính ngữ cảnh đó |
-| JSON serialization | Cấu hình serializer/deserializer tương ứng |
+| Spring Data MongoDB | Mongo custom conversions and the module's mapping converter |
+| Spring Data JDBC or R2DBC | Conversions, driver data types, and extension points of the corresponding relational module |
+| Spring Data JPA, entity property conversion | JPA/provider mechanisms, typically `AttributeConverter` when appropriate |
+| Web binding or application service | The conversion service of that specific context |
+| JSON serialization | The corresponding serializer/deserializer configuration |
 
-Đặc biệt, hai kiểu sau không phải một interface:
+In particular, the following two types are not the same interface:
 
 ```java
 org.springframework.core.convert.converter.Converter
 jakarta.persistence.AttributeConverter
 ```
 
-Một converter core được đưa vào `CustomConversions` không tự trở thành JPA attribute converter. Ngược lại, một JPA attribute converter không tự được đăng ký vào conversion service dùng cho tham số web.
+A core converter placed into `CustomConversions` does not automatically become a JPA attribute converter. Conversely, a JPA attribute converter is not automatically registered into the conversion service used for web parameters.
 
-Tương tự, khả năng chuyển đổi một value object thành `String` không có nghĩa một driver bất kỳ nhận mọi object domain mà không cần cấu hình thêm.
+Similarly, the ability to convert a value object into `String` does not mean any arbitrary driver accepts every domain object without additional configuration.
 
-Ở đường truy vấn, việc chuyển đổi giá trị điều kiện, giá trị ghi và kết quả projection còn tùy query mapper hoặc API của module. Cần kiểm tra riêng use case; không kết luận rằng một converter đọc entity sẽ tự sửa mọi DTO mapping hoặc mọi truy vấn native.
+On the query path, converting condition values, written values, and projection results also depends on the module's query mapper or API. Each use case must be checked separately; do not conclude that an entity reading converter will automatically fix every DTO mapping or every native query.
 
-## 10. Chuyển đổi kiểu không thay thế việc tạo object và mapping tên
+## 10. Type Conversion Does Not Replace Object Instantiation and Name Mapping
 
-Ba công việc sau liên quan nhưng khác nhau:
+The following three tasks are related but distinct:
 
 ```text
-Tên lưu trữ -> thuộc tính Java
-Kiểu giá trị nguồn -> kiểu thuộc tính hoặc đối số creator
-Các giá trị đã chuẩn bị -> entity hoặc DTO
+Stored name -> Java property
+Source value type -> property type or creator argument
+Prepared values -> entity or DTO
 ```
 
-Ví dụ, một cột hoặc field có tên `product_code` cần được ánh xạ tới property `code`. Converter `String -> ProductCode` giải quyết kiểu của giá trị, không tự sửa một cấu hình tên property sai.
+For example, a column or field named `product_code` needs to be mapped to the `code` property. A `String -> ProductCode` converter resolves the value's type; it does not automatically fix an incorrect property name configuration.
 
-Nếu persistence creator cần `code` nhưng query không cung cấp nó, converter cũng không tự truy vấn lại để tìm dữ liệu còn thiếu.
+If the persistence creator requires `code` but the query does not supply it, the converter will not re-query to fetch the missing data either.
 
-Tương tự, constructor của entity vẫn có invariant riêng. Sau khi chuyển đổi thành `ProductCode`, hạ tầng còn phải cấp các thuộc tính khác và dựng entity theo cơ chế được hỗ trợ.
+Similarly, the entity's constructor still has its own invariants. After converting to `ProductCode`, the infrastructure still has to provide the other properties and construct the entity using the supported mechanism.
 
-Nếu object có vẻ được lưu dưới cấu trúc lạ, cần kiểm tra cả mapping metadata và conversions. Nếu lỗi nằm ở tên tham số creator hoặc dữ liệu không đủ, chỉ thêm converter thường không giải quyết đúng nguyên nhân.
+If an object appears to be stored under a strange structure, inspect both mapping metadata and conversions. If the error lies in creator parameter names or insufficient data, merely adding a converter usually will not address the root cause.
 
-## 11. Null, dữ liệu không hợp lệ và tính ổn định của converter
+## 11. Null, Invalid Data, and Converter Stability
 
-### 11.1. Null không mặc định đi qua convert như giá trị thông thường
+### 11.1. Null Does Not Pass Through convert as a Normal Value by Default
 
-Trong cơ chế conversion của Spring, null thường được xử lý ở tầng conversion service hoặc mapping; không thiết kế một `Converter<S, T>` với giả định nó chắc chắn được gọi cùng `source == null` cho mọi property thiếu.
+In Spring's conversion mechanism, null is typically handled at the conversion service or mapping layer; do not design a `Converter<S, T>` assuming it is guaranteed to be called with `source == null` for every missing property.
 
-Vì vậy, việc converter không chấp nhận null không tự đặt ra chính sách nullability cho toàn entity. Nếu một property bắt buộc, cần hợp đồng domain và mapping phù hợp. Nếu property tùy chọn, cần xác định null được giữ hoặc biểu diễn thế nào trong store.
+Therefore, a converter rejecting null does not establish the nullability policy for the entire entity. If a property is required, an appropriate domain and mapping contract is needed. If a property is optional, determine how null is preserved or represented in the store.
 
-Không dùng converter mã sản phẩm để âm thầm thay null bằng `"SKU-0000"`. Điều đó biến dữ liệu chưa biết thành một mã có vẻ hợp lệ và có thể làm nhiều bản ghi dùng chung một giá trị giả.
+Do not use a product code converter to silently replace null with `"SKU-0000"`. That turns unknown data into an apparently valid code and can cause multiple records to share a fake value.
 
-### 11.2. Dữ liệu sai phải được phân biệt với thiếu converter
+### 11.2. Invalid Data Must Be Distinguished from a Missing Converter
 
-Có ba nhóm lỗi thường gặp:
+There are three common error categories:
 
-| Nhóm lỗi | Ví dụ | Nơi cần kiểm tra |
+| Error category | Example | Where to inspect |
 | --- | --- | --- |
-| Không có đường chuyển đổi | Chưa đăng ký `String -> ProductCode` | Registry và cấu hình conversions thực tế |
-| Có converter nhưng dữ liệu sai | Store chứa `"not-a-code"` | Hợp đồng dữ liệu và nguyên nhân từ converter |
-| Converter chạy nhưng mapping vẫn sai | Property bị map nhầm tên hoặc creator thiếu dữ liệu | Mapping metadata, query và object instantiation |
+| No conversion path | `String -> ProductCode` not registered | Registry and actual conversions configuration |
+| Converter exists but data is invalid | Store contains `"not-a-code"` | Data contract and cause from the converter |
+| Converter runs but mapping is still wrong | Property mapped to wrong name or creator lacks data | Mapping metadata, query, and object instantiation |
 
-Không bắt mọi exception rồi trả một value object mặc định. Cách đó làm mất khả năng phân biệt lỗi cấu hình với dữ liệu cũ không hợp lệ.
+Do not catch all exceptions and return a default value object. That approach removes the ability to distinguish configuration errors from invalid legacy data.
 
-### 11.3. Converter nên tập trung vào biểu diễn giá trị
+### 11.3. Converters Should Focus on Value Representation
 
-Converter dùng chung nên tránh phụ thuộc vào trạng thái thay đổi của request, phiên làm việc hoặc thứ tự được gọi. Những implementation như ví dụ chỉ đọc đầu vào và tạo đầu ra nên dễ dùng đồng thời hơn.
+Shared converters should avoid depending on mutable request state, session state, or invocation order. Implementations like the example that only read input and produce output are easier to use concurrently.
 
-Cũng nên tránh gọi repository từ converter để tải thêm dữ liệu. Nếu một phép chuyển kiểu âm thầm thực hiện I/O, một query đọc nhiều entity có thể phát sinh thêm nhiều truy vấn, tạo vòng phụ thuộc hoặc làm hành vi khó dự đoán.
+Calling repositories from inside a converter to load additional data should also be avoided. If a type conversion silently performs I/O, a query reading many entities can trigger numerous extra queries, create circular dependencies, or make behavior unpredictable.
 
-Nếu nghiệp vụ cần enrichment hoặc phối hợp nhiều nguồn dữ liệu, hãy thể hiện bằng service, fragment hoặc một bước xử lý riêng có hợp đồng rõ ràng.
+If business logic needs enrichment or coordination across multiple data sources, express it via a service, fragment, or separate processing step with a clear contract.
 
-## 12. Phạm vi converter là một quyết định thiết kế
+## 12. Converter Scope Is a Design Decision
 
-Một converter đăng ký theo cặp kiểu có thể ảnh hưởng đến nhiều property dùng cùng kiểu trong phạm vi mapping đã cấu hình.
+A converter registered by type pair can affect multiple properties using the same type within the configured mapping scope.
 
-Ví dụ, `ProductCode -> String` có phạm vi khá rõ vì kiểu domain diễn đạt một ý nghĩa cụ thể. Ngược lại, một converter chung `String -> String` để trim mọi giá trị có thể thay đổi cả mã, mô tả và dữ liệu mà khoảng trắng có ý nghĩa.
+For example, `ProductCode -> String` has a fairly clear scope because the domain type expresses a specific meaning. Conversely, a generic `String -> String` converter that trims all values could alter codes, descriptions, and data where whitespace is significant.
 
-Nếu hai property cùng kiểu Java cần biểu diễn khác nhau, cân nhắc:
+If two properties of the same Java type need different representations, consider:
 
-- Tách thành các value object có ý nghĩa riêng.
-- Dùng cơ chế chuyển đổi theo property nếu module hỗ trợ.
-- Viết mapping tường minh tại ranh giới thích hợp.
+- Separating them into value objects with distinct meanings.
+- Using a per-property conversion mechanism if supported by the module.
+- Writing explicit mapping at the appropriate boundary.
 
-Không tạo nhiều converter cùng cặp kiểu rồi dựa vào thứ tự quét bean như một cơ chế chọn theo tên property. `Converter<S, T>` đơn giản không nhận tên property làm tham số của `convert(S source)`.
+Do not create multiple converters for the same type pair and rely on bean scanning order as a selection mechanism by property name. A simple `Converter<S, T>` does not receive the property name as a parameter to `convert(S source)`.
 
-Nếu cần metadata thuộc tính hoặc chuyển đổi có điều kiện, hãy chọn API mở rộng được hỗ trợ cho yêu cầu đó và kiểm tra cách module tích hợp; đừng gán thêm khả năng cho interface đơn giản này.
+If property metadata or conditional conversion is needed, choose a supported extension API for that requirement and verify how the module integrates it; do not attribute extra capabilities to this simple interface.
 
-## 13. Kiểm chứng từ logic chuyển đổi đến persistence thực tế
+## 13. Verifying from Conversion Logic to Actual Persistence
 
-Có thể chia thành ba mức, mỗi mức xác nhận một điều khác nhau.
+Verification can be split into three levels, each confirming something different.
 
-### 13.1. Logic converter
+### 13.1. Converter Logic
 
-Với hai converter của bài:
+With the two converters from this lesson:
 
 ```java
 ProductCodeWritingConverter writer = new ProductCodeWritingConverter();
@@ -484,40 +484,40 @@ assertEquals(code, reader.convert("SKU-0042"));
 assertEquals(code, reader.convert(writer.convert(code)));
 ```
 
-Các assertion minh họa cách dùng framework kiểm thử như JUnit. Cần thêm dữ liệu không hợp lệ để xác nhận nó không bị sửa âm thầm.
+The assertions illustrate using a testing framework like JUnit. Invalid data should also be tested to confirm it is not silently altered.
 
-### 13.2. Registry và metadata conversions
+### 13.2. Registry and Conversions Metadata
 
-Xác nhận service đúng phạm vi đã nhận hai hướng chuyển đổi. Với persistence, xác nhận conversions của module nhận diện custom read/write target và mapping context dùng cấu hình tương ứng.
+Verify that the appropriately scoped service has received both conversion directions. For persistence, verify that the module's conversions recognize custom read/write targets and the mapping context uses the corresponding configuration.
 
-Không chỉ kiểm tra một `DefaultConversionService` được tạo riêng trong test rồi kết luận cấu hình repository đã đúng.
+Do not only test a `DefaultConversionService` created in isolation inside a unit test and conclude that the repository configuration is correct.
 
-### 13.3. Đọc và ghi qua store
+### 13.3. Reading and Writing Through the Store
 
-Với module đã chọn, kiểm tra:
+With the chosen module, verify:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to confirm |
 | --- | --- |
-| Lưu entity chứa `ProductCode` | Giá trị được lưu theo kiểu và cấu trúc dự kiến |
-| Đọc entity đó | Property được khôi phục thành `ProductCode` đúng giá trị |
-| Đọc dữ liệu lưu từ trước | Hợp đồng cũ được hỗ trợ rõ ràng hoặc bị từ chối có nguyên nhân |
-| Property null hoặc thiếu | Đúng chính sách nullability của domain và store |
-| Dùng value object trong điều kiện query | Query mapper của module xử lý giá trị đúng nếu use case đó được hỗ trợ |
-| Dùng DTO hoặc projection | Kiểu kết quả được tạo theo đúng hợp đồng của API tương ứng |
+| Saving an entity containing `ProductCode` | The value is stored with the expected type and structure |
+| Reading that entity | The property is restored to `ProductCode` with the right value |
+| Reading previously stored data | Legacy contracts are explicitly supported or rejected with a clear cause |
+| Null or missing property | Matches the domain and store nullability policy |
+| Using the value object in query criteria | The module's query mapper handles the value properly if that use case is supported |
+| Using a DTO or projection | The result type is constructed according to the corresponding API contract |
 
-Quan sát biểu diễn lưu trữ rất hữu ích. Chỉ thấy object đọc lại bằng object ban đầu chưa chứng minh store đã lưu chuỗi thay vì một object con, vì một cấu hình khác cũng có thể round-trip theo cấu trúc khác.
+Inspecting the stored representation is very useful. Merely seeing that the read-back object equals the original object does not prove the store saved a string instead of a sub-object, because another configuration could also round-trip using a different structure.
 
-## 14. Bài tập thực hành
+## 14. Hands-on Exercises
 
-Trong một dự án đã cấu hình module Spring Data cụ thể:
+In a project with a specific Spring Data module configured:
 
-1. Tạo value object `ProductCode` với hợp đồng dữ liệu rõ ràng.
-2. Viết hai converter riêng cho chiều đọc và chiều ghi.
-3. Đăng ký chúng vào một conversion service độc lập để quan sát chuyển đổi giá trị.
-4. Đăng ký tiếp qua cơ chế custom conversions của đúng module persistence, giữ lại cấu hình nền của store.
-5. Lưu một entity, kiểm tra biểu diễn bên ngoài rồi đọc lại value object.
-6. Thử một chuỗi sai định dạng và phân biệt lỗi dữ liệu với thiếu converter.
-7. Thử property null hoặc thiếu nếu mô hình và store hỗ trợ; không giả định converter sẽ luôn nhận null.
-8. Giải thích vì sao đăng ký converter cho web hoặc tạo một service trong unit test chưa bảo đảm repository sử dụng nó.
+1. Create the `ProductCode` value object with a clear data contract.
+2. Write two separate converters for the reading and writing directions.
+3. Register them in an isolated conversion service to observe value conversion.
+4. Register them next via the custom conversions mechanism of the right persistence module, preserving the store's foundational configuration.
+5. Save an entity, inspect the external representation, and then read the value object back.
+6. Test a malformed string and distinguish a data error from a missing converter.
+7. Test a null or missing property if the model and store support it; do not assume the converter will always receive null.
+8. Explain why registering a converter for web or creating a service in a unit test does not guarantee the repository uses it.
 
-Cách sử dụng đúng bắt đầu từ việc tách ba trách nhiệm: **converter định nghĩa phép biến đổi**, **conversion service thực hiện các phép biến đổi đã đăng ký**, còn **custom conversions nối tập chuyển đổi với metadata và hạ tầng persistence của Spring Data**. Hợp đồng cuối cùng phải được kiểm chứng trên đúng module và kiểu kho dữ liệu của ứng dụng.
+Proper usage starts from separating three responsibilities: **the converter defines the transformation**, **the conversion service executes registered transformations**, and **custom conversions connect the conversion set with Spring Data's metadata and persistence infrastructure**. The final contract must be verified against the application's actual module and data store type.

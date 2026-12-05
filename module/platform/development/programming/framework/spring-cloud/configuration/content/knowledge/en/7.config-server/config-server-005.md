@@ -1,47 +1,47 @@
-# Cấu hình accept-empty và hành vi khi không tìm thấy ứng dụng
+# Configuring accept-empty and Behavior When an Application Is Not Found
 
-Config Server nhận yêu cầu cấu hình theo tên ứng dụng, profile và label. Trong một số trường hợp, request tới được máy chủ và được xử lý bình thường nhưng repository không có thuộc tính nào phù hợp với yêu cầu. Khi đó, Config Server có thể trả về một Environment rỗng thay vì báo lỗi HTTP. Hành vi này được điều khiển bằng thuộc tính <code>spring.cloud.config.server.accept-empty</code>.
+Config Server receives configuration requests by application name, profile, and label. In some cases, a request reaches the server and is processed normally, but the repository has no properties matching the request. When that happens, Config Server can return an empty Environment instead of returning an HTTP error. This behavior is controlled by the <code>spring.cloud.config.server.accept-empty</code> property.
 
-Lựa chọn này ảnh hưởng trực tiếp tới cách Config Client khởi động và cách nhóm phát hiện lỗi đặt sai tên ứng dụng, thiếu tệp cấu hình hoặc chọn nhầm nguồn. Nếu server trả HTTP 200 với danh sách property source rỗng, client có thể tiếp tục với cấu hình cục bộ hoặc giá trị mặc định. Điều đó có thể phù hợp với một số ứng dụng tùy chọn, nhưng nguy hiểm với dịch vụ cần cấu hình tập trung để kết nối đúng hạ tầng hoặc áp dụng chính sách bảo mật.
+This choice directly affects how Config Clients start up and how teams detect mistakes such as a misspelled application name, a missing configuration file, or selecting the wrong source. If the server returns HTTP 200 with an empty property source list, a client may continue with local configuration or default values. That may suit some optional applications, but it is dangerous for services that require centralized configuration to connect to the right infrastructure or enforce security policies.
 
-Bài học này giải thích ý nghĩa của <code>accept-empty</code>, phân biệt Environment rỗng với cấu hình dùng chung, mô tả phản hồi khi không tìm thấy cấu hình và cách thiết kế chính sách fail-fast, validation, giám sát và kiểm thử.
+This lesson explains the meaning of <code>accept-empty</code>, distinguishes an empty Environment from shared configuration, describes responses when configuration is not found, and shows how to design fail-fast policies, validation, monitoring, and testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích <code>spring.cloud.config.server.accept-empty</code> và hành vi mặc định.
-- Phân biệt ứng dụng không có tệp riêng với request thực sự không có property source.
-- So sánh phản hồi Environment rỗng với HTTP 404.
-- Nhận diện các tình huống application name sai nhưng server vẫn trả cấu hình dùng chung.
-- Phối hợp chính sách của Config Server với cách Config Client xử lý lỗi.
-- Kiểm thử và giám sát việc thiếu cấu hình bắt buộc.
+- Explain <code>spring.cloud.config.server.accept-empty</code> and its default behavior.
+- Distinguish an application without a dedicated file from a request that genuinely has no property sources.
+- Compare an empty Environment response with HTTP 404.
+- Identify scenarios where an application name is wrong yet the server still returns shared configuration.
+- Coordinate Config Server policy with how Config Clients handle errors.
+- Test and monitor for missing mandatory configuration.
 
-## 1. Config Server xử lý yêu cầu không tìm thấy cấu hình
+## 1. How Config Server Handles Requests When Configuration Is Not Found
 
-Config Client thường gửi request theo dạng:
+Config Clients typically send requests in the form:
 
 ~~~http
 GET /{application}/{profile}/{label}
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders-service/prod/release-2026.11
 ~~~
 
-Trong đó:
+Where:
 
-- <code>application</code> là tên ứng dụng, thường được lấy từ <code>spring.application.name</code>.
-- <code>profile</code> là profile mà client yêu cầu, ví dụ <code>dev</code>, <code>staging</code> hoặc <code>prod</code>.
-- <code>label</code> là nhánh, tag hoặc commit trong nguồn cấu hình, thường là Git.
+- <code>application</code> is the application name, usually taken from <code>spring.application.name</code>.
+- <code>profile</code> is the profile requested by the client, such as <code>dev</code>, <code>staging</code>, or <code>prod</code>.
+- <code>label</code> is the branch, tag, or commit in the configuration source, typically Git.
 
-Config Server dùng các thông tin này để tìm property source trong repository. Nếu tìm thấy, server trả về một đối tượng Environment chứa thông tin request và các nguồn cấu hình. Nếu không tìm thấy nguồn phù hợp, kết quả phụ thuộc vào chính sách <code>accept-empty</code>.
+Config Server uses these parameters to search for property sources in the repository. If found, the server returns an Environment object containing the request metadata and the configuration sources. If no matching sources are found, the outcome depends on the <code>accept-empty</code> policy.
 
-Điểm cần hiểu là Config Server đang trả lời câu hỏi: **repository có cung cấp nguồn cấu hình nào cho request này không?** Nó không tự hiểu rằng một ứng dụng có bắt buộc phải có các khóa nghiệp vụ cụ thể hay không. Việc một response có property source không đồng nghĩa ứng dụng đã nhận đủ tất cả thuộc tính cần thiết.
+The key point to understand is that Config Server is answering the question: **does the repository provide any configuration source for this request?** It does not inherently know whether an application requires specific business keys. A response containing property sources does not mean the application has received all required properties.
 
-## 2. Ý nghĩa của accept-empty
+## 2. Meaning of accept-empty
 
-Thuộc tính cấu hình trên Config Server là:
+The configuration property on Config Server is:
 
 ~~~yaml
 spring:
@@ -51,9 +51,9 @@ spring:
         accept-empty: true
 ~~~
 
-Theo hành vi mặc định phổ biến, <code>accept-empty</code> là <code>true</code>. Khi không tìm thấy cấu hình phù hợp và Environment không có property source nào, server chấp nhận request và trả về Environment rỗng, thường với HTTP 200 OK.
+Under the common default behavior, <code>accept-empty</code> is <code>true</code>. When no matching configuration is found and the Environment has no property sources, the server accepts the request and returns an empty Environment, typically with HTTP 200 OK.
 
-Nếu đặt thành <code>false</code>:
+If set to <code>false</code>:
 
 ~~~yaml
 spring:
@@ -63,16 +63,16 @@ spring:
         accept-empty: false
 ~~~
 
-Config Server trả HTTP 404 Not Found khi không tìm thấy cấu hình và kết quả là Environment rỗng. Client nhận được một trạng thái HTTP thể hiện rõ request không có cấu hình.
+Config Server returns HTTP 404 Not Found when no configuration is found and the result would be an empty Environment. The client receives an HTTP status explicitly indicating that the request has no configuration.
 
-Bảng so sánh:
+Comparison table:
 
-| Cấu hình | Khi Environment thực sự rỗng | Ý nghĩa |
+| Setting | When Environment Is Truly Empty | Meaning |
 |---|---|---|
-| <code>accept-empty: true</code> | Trả Environment rỗng, thường HTTP 200 | Request được chấp nhận dù không có property source |
-| <code>accept-empty: false</code> | Trả HTTP 404 Not Found | Không chấp nhận kết quả cấu hình rỗng |
+| <code>accept-empty: true</code> | Returns empty Environment, usually HTTP 200 | Request is accepted even without property sources |
+| <code>accept-empty: false</code> | Returns HTTP 404 Not Found | Empty configuration result is rejected |
 
-Ví dụ phản hồi rỗng có thể có dạng minh họa:
+An illustrative empty response may look like:
 
 ~~~json
 {
@@ -83,17 +83,17 @@ Ví dụ phản hồi rỗng có thể có dạng minh họa:
 }
 ~~~
 
-Cấu trúc thực tế có thể có thêm metadata như version hoặc state tùy backend và phiên bản. Điều quan trọng là danh sách <code>propertySources</code> rỗng: không có nguồn thuộc tính nào được trả về cho request.
+The actual structure may include additional metadata such as version or state depending on the backend and version. What matters is that the <code>propertySources</code> list is empty: no property sources were returned for the request.
 
-Với <code>accept-empty: false</code>, cùng request không có nguồn cấu hình sẽ nhận HTTP 404. Client và hệ thống giám sát có thể phân biệt rõ hơn tình huống thiếu cấu hình với request thành công.
+With <code>accept-empty: false</code>, the same request without configuration sources receives HTTP 404. Clients and monitoring systems can distinguish missing configuration more clearly from successful requests.
 
-## 3. Không có tệp riêng cho ứng dụng chưa chắc là Environment rỗng
+## 3. No Dedicated File for an Application Does Not Necessarily Mean an Empty Environment
 
-Đây là điểm dễ gây hiểu nhầm nhất.
+This is the most common source of misunderstanding.
 
-Trong Spring Cloud Config, tệp <code>application.yml</code> có thể cung cấp cấu hình dùng chung cho nhiều ứng dụng. Vì vậy, một ứng dụng không có tệp riêng vẫn có thể nhận được cấu hình từ nguồn chung.
+In Spring Cloud Config, <code>application.yml</code> can supply shared configuration for multiple applications. Therefore, an application without a dedicated file can still receive configuration from shared sources.
 
-Ví dụ repository:
+Example repository:
 
 ~~~text
 config-repo/
@@ -103,15 +103,15 @@ config-repo/
 └── inventory-service.yml
 ~~~
 
-Nếu client gửi:
+If a client sends:
 
 ~~~http
 GET /payment-service/prod/main
 ~~~
 
-nhưng repository không có <code>payment-service.yml</code>, server vẫn có thể tìm thấy <code>application.yml</code> hoặc <code>application-prod.yml</code>. Khi đó Environment không rỗng vì có property source dùng chung. <code>accept-empty: false</code> không có nghĩa server bắt buộc phải tìm thấy một tệp riêng mang tên application trước khi trả cấu hình.
+even though the repository does not contain <code>payment-service.yml</code>, the server can still find <code>application.yml</code> or <code>application-prod.yml</code>. In that case, the Environment is not empty because shared property sources exist. <code>accept-empty: false</code> does not mean the server requires a dedicated file named after the application before returning configuration.
 
-Ví dụ nguồn dùng chung:
+Example shared source:
 
 ~~~yaml
 # application.yml
@@ -123,43 +123,43 @@ platform:
   tracing-enabled: true
 ~~~
 
-Một ứng dụng mới chưa có tệp riêng vẫn có thể nhận các thuộc tính trên. Điều này hữu ích khi nhóm muốn mọi dịch vụ mới thừa hưởng mặc định nền tảng.
+A new application without its own file can still receive these properties. This is useful when a team wants all new services to inherit platform defaults.
 
-Ngược lại, nếu repository không có cấu hình chung phù hợp và cũng không có tệp cho ứng dụng/profile được yêu cầu, Environment mới có thể thực sự rỗng. Khi đó <code>accept-empty</code> quyết định server trả Environment rỗng hay HTTP 404.
+Conversely, only when the repository contains neither matching shared configuration nor a file for the requested application/profile can the Environment truly be empty. At that point, <code>accept-empty</code> determines whether the server returns an empty Environment or HTTP 404.
 
-Do đó, cần phân biệt ba tình huống:
+Therefore, distinguish three scenarios:
 
-1. **Không có tệp riêng, nhưng có cấu hình chung:** server trả cấu hình chung; Environment không rỗng.
-2. **Có tệp riêng hoặc nguồn phù hợp:** server trả các property source tương ứng.
-3. **Không có bất kỳ property source phù hợp nào:** Environment rỗng; hành vi phụ thuộc <code>accept-empty</code>.
+1. **No dedicated file, but shared configuration exists:** the server returns shared configuration; the Environment is not empty.
+2. **Dedicated file or matching sources exist:** the server returns the corresponding property sources.
+3. **No matching property sources at all:** the Environment is empty; behavior depends on <code>accept-empty</code>.
 
-## 4. Khi nào một ứng dụng có thể bị xem là không tìm thấy?
+## 4. When Can an Application Be Considered Not Found?
 
-Có nhiều nguyên nhân khiến request không nhận được cấu hình riêng mong đợi:
+There are several reasons a request fails to receive its expected dedicated configuration:
 
-- Client gửi sai <code>spring.application.name</code>.
-- Tên tệp trong repository không khớp tên application.
-- Profile được gửi không đúng quy ước, ví dụ <code>production</code> trong khi tệp dùng hậu tố <code>prod</code>.
-- Label trỏ tới nhánh hoặc tag không chứa tệp cần thiết.
-- Tệp nằm ngoài thư mục tìm kiếm được khai báo bằng <code>search-paths</code>.
-- Repository không có tệp chung lẫn tệp riêng phù hợp.
-- Cấu hình đã được chuyển sang repository khác nhưng Config Server chưa được cập nhật cách định tuyến.
+- The client sends the wrong <code>spring.application.name</code>.
+- File names in the repository do not match the application name.
+- The requested profile does not match conventions, e.g., <code>production</code> when files use the <code>prod</code> suffix.
+- The label points to a branch or tag that does not contain the needed files.
+- Files sit outside the directories declared in <code>search-paths</code>.
+- The repository has neither matching shared files nor dedicated files.
+- Configuration was moved to another repository, but Config Server routing was not updated.
 
-Không phải mọi nguyên nhân trên đều dẫn tới cùng một HTTP status. Ví dụ, label không tồn tại có thể làm Git backend phát sinh lỗi khi resolve ref. Repository không truy cập được có thể tạo lỗi backend. Các lỗi xác thực, mạng, TLS, parse hoặc fetch Git cũng có cách biểu hiện riêng.
+Not all of these causes produce the same HTTP status. For example, a nonexistent label can cause the Git backend to fail when resolving the ref. An unreachable repository can trigger a backend error. Authentication, network, TLS, parsing, or Git fetch errors each surface differently.
 
-<code>accept-empty</code> xử lý trường hợp kết quả phân giải không có property source. Nó không phải cơ chế tổng quát để biến mọi lỗi backend thành HTTP 404, và cũng không thay thế kiểm tra label, credential hoặc kết nối Git.
+<code>accept-empty</code> handles the case where resolution produces no property sources. It is not a general mechanism to turn every backend error into HTTP 404, nor does it replace checking labels, credentials, or Git connectivity.
 
-### Sai application name nhưng vẫn có response 200
+### Wrong Application Name Yet Still Receiving a 200 Response
 
-Giả sử ứng dụng cần cấu hình riêng từ <code>orders-service-prod.yml</code>, nhưng client lại gửi tên <code>order-service</code>. Nếu repository có <code>application.yml</code>, Config Server có thể trả cấu hình chung và HTTP 200.
+Suppose an application needs dedicated configuration from <code>orders-service-prod.yml</code>, but the client sends the name <code>order-service</code>. If the repository has <code>application.yml</code>, Config Server can return shared configuration with HTTP 200.
 
-Ứng dụng khi đó có thể khởi động với các mặc định chung nhưng thiếu URL kho hàng, topic hoặc giới hạn nghiệp vụ của orders. Đây là một lỗi cấu hình thực tế dù request không rỗng.
+The application may then start with shared defaults while missing the warehouse URL, topic, or business limits for orders. That is a real configuration error even though the request was not empty.
 
-Vì vậy, HTTP 200 chỉ xác nhận server đã trả một response thành công. Nó không chứng minh application name đúng hoặc ứng dụng đã nhận đủ các thuộc tính bắt buộc.
+Thus, HTTP 200 only confirms the server returned a successful response. It does not prove the application name is right or that the application received all required properties.
 
-## 5. Cấu hình accept-empty trên Config Server
+## 5. Configuring accept-empty on Config Server
 
-Ví dụ cấu hình Git backend với chính sách không chấp nhận Environment rỗng:
+Example Git backend configuration with a policy that rejects an empty Environment:
 
 ~~~yaml
 server:
@@ -175,64 +175,64 @@ spring:
           default-label: main
 ~~~
 
-Thuộc tính <code>spring.cloud.config.server.accept-empty</code> nằm ở phía Config Server. Nó không phải cấu hình của Config Client.
+The <code>spring.cloud.config.server.accept-empty</code> property belongs on the Config Server side. It is not a Config Client setting.
 
-Có thể đặt giá trị qua biến môi trường theo quy tắc relaxed binding của Spring Boot:
+You can set the value via an environment variable using Spring Boot's relaxed binding rules:
 
 ~~~text
 SPRING_CLOUD_CONFIG_SERVER_ACCEPT_EMPTY=false
 ~~~
 
-Khi triển khai nhiều Config Server instance, cần bảo đảm mọi replica sử dụng cùng chính sách. Nếu một instance đặt <code>true</code> và instance khác đặt <code>false</code>, cùng một request có thể nhận HTTP 200 hoặc 404 tùy load balancer định tuyến tới đâu. Điều này làm hành vi khó dự đoán và gây nhiễu khi giám sát.
+When deploying multiple Config Server instances, ensure every replica uses the same policy. If one instance sets <code>true</code> and another sets <code>false</code>, the same request may receive HTTP 200 or 404 depending on where the load balancer routes it. This makes behavior unpredictable and creates noise in monitoring.
 
-Sau khi thay đổi cấu hình, xác nhận giá trị thực tế mà từng instance đã nạp. Không chỉ kiểm tra tệp triển khai hoặc biến môi trường dự kiến.
+After changing the configuration, verify the effective value loaded by each running instance. Do not check only the deployment manifest or intended environment variable.
 
-## 6. Chọn chính sách true hay false
+## 6. Choosing Between true and false
 
-Không có một giá trị phù hợp cho mọi hệ thống. Quyết định cần dựa trên việc một request không có cấu hình có được xem là trạng thái hợp lệ hay không.
+No single value fits every system. The decision should be based on whether a request with no configuration is considered a valid state.
 
-### Khi chấp nhận Environment rỗng
+### When Accepting an Empty Environment
 
-<code>accept-empty: true</code> có thể hữu ích khi:
+<code>accept-empty: true</code> can be useful when:
 
-- Một số ứng dụng mới chưa có cấu hình riêng và chỉ cần nhận mặc định dùng chung.
-- Có request hợp lệ trong giai đoạn khởi tạo hoặc đăng ký dịch vụ, khi repository chưa chứa tệp riêng.
-- Một số ứng dụng tùy chọn có thể chạy với cấu hình cục bộ đã được kiểm soát.
-- Hệ thống có cơ chế validation và cảnh báo riêng để phát hiện ứng dụng thiếu thuộc tính bắt buộc.
+- Some new applications do not yet have dedicated configuration and only need shared defaults.
+- Valid requests arrive during initial service onboarding or registration before the repository contains a dedicated file.
+- Certain optional applications can run safely using controlled local configuration.
+- The system has separate validation and alerting to catch applications missing required properties.
 
-Tuy nhiên, nếu ứng dụng nhận Environment rỗng rồi tiếp tục chạy, nó có thể dùng giá trị mặc định hoặc cấu hình cục bộ. Chỉ chọn cách này khi các giá trị đó an toàn và đã được kiểm tra.
+However, if an application receives an empty Environment and continues running, it may fall back to default values or local configuration. Choose this option only when those defaults are safe and verified.
 
-### Khi từ chối Environment rỗng
+### When Rejecting an Empty Environment
 
-<code>accept-empty: false</code> thường phù hợp khi:
+<code>accept-empty: false</code> is usually appropriate when:
 
-- Mọi request hợp lệ phải tìm thấy ít nhất một nguồn cấu hình.
-- Thiếu cấu hình là lỗi triển khai cần phát hiện ngay.
-- Dịch vụ phụ thuộc vào cấu hình tập trung để biết URL, datasource hoặc chính sách bảo mật.
-- Nhóm muốn tránh ứng dụng khởi động âm thầm với cấu hình mặc định không mong đợi.
+- Every valid request must match at least one configuration source.
+- Missing configuration is a deployment error that should be detected immediately.
+- Services depend on centralized configuration for URLs, datasources, or security policies.
+- The team wants to prevent applications from starting silently with unexpected default settings.
 
-Với chính sách này, request không có property source sẽ nhận HTTP 404. Nhóm vận hành có thể phát hiện request sai hoặc thiếu cấu hình sớm hơn.
+With this policy, requests with no property sources receive HTTP 404. Operations teams can detect misconfigured requests or missing configuration sooner.
 
-### Ma trận quyết định
+### Decision Matrix
 
-| Bối cảnh | Hướng cân nhắc | Lý do |
+| Context | Recommended Direction | Rationale |
 |---|---|---|
-| Dịch vụ production cần cấu hình bắt buộc | <code>false</code> | Thiếu nguồn cấu hình phải biểu hiện thành lỗi |
-| Ứng dụng thử nghiệm có thể dùng mặc định an toàn | Có thể <code>true</code> | Chấp nhận một số request chưa có cấu hình riêng |
-| Nền tảng có nhiều dịch vụ mới được tạo dần | Cân nhắc theo chính sách chung và validation từng dịch vụ | Tệp chung có thể phục vụ giai đoạn ban đầu |
-| Dịch vụ xử lý thanh toán hoặc dữ liệu quan trọng | Thường chọn <code>false</code> cùng validation | Tránh tiếp tục với cấu hình không đầy đủ |
-| Môi trường phát triển cá nhân | Có thể <code>true</code> nếu có fallback an toàn | Tăng tính linh hoạt khi thử nghiệm |
+| Production service requiring mandatory configuration | <code>false</code> | Missing configuration sources should surface as an error |
+| Experimental application that can run on safe defaults | Can use <code>true</code> | Allows requests that do not yet have dedicated configuration |
+| Platform where new services are onboarded gradually | Decide based on shared policy and per-service validation | Shared files can cover the initial phase |
+| Payment or critical data service | Usually <code>false</code> paired with validation | Avoids continuing with incomplete configuration |
+| Personal development environment | Can use <code>true</code> if safe fallbacks exist | Increases flexibility during experimentation |
 
-Nếu một Config Server phục vụ cả ứng dụng bắt buộc và ứng dụng tùy chọn, đây là quyết định chính sách ở cấp server. Vì <code>accept-empty</code> là cấu hình chung, hãy cân nhắc tách nhóm server hoặc repository theo ranh giới vận hành nếu hai nhóm cần hành vi khác nhau rõ rệt. Dù chọn chính sách nào, ứng dụng vẫn cần tự kiểm tra các khóa bắt buộc.
+If a single Config Server serves both mandatory and optional applications, remember this is a server-level policy decision. Since <code>accept-empty</code> is shared globally, consider separating server groups or repositories along operational boundaries if two groups need markedly different behavior. Regardless of which policy you choose, applications still need to validate their own required keys.
 
-## 7. Kết hợp accept-empty với cách Config Client khởi động
+## 7. Combining accept-empty with Config Client Startup Behavior
 
-Cần xem xét hai lớp độc lập:
+Two independent layers must be considered:
 
-- Config Server quyết định phản hồi thế nào khi không tìm thấy property source.
-- Config Client quyết định có tiếp tục khởi động khi không lấy được cấu hình từ xa hay không.
+- Config Server decides how to respond when no property sources are found.
+- Config Client decides whether to continue starting up when remote configuration cannot be retrieved.
 
-Với Config Data API, import bắt buộc có dạng:
+With the Config Data API, a mandatory import looks like:
 
 ~~~yaml
 spring:
@@ -240,9 +240,9 @@ spring:
     import: "configserver:http://config.internal:8888"
 ~~~
 
-Nếu Config Server trả HTTP 404 vì <code>accept-empty: false</code>, lỗi lấy cấu hình thường khiến quá trình nạp Config Data thất bại và ứng dụng không khởi động được.
+If Config Server returns HTTP 404 because <code>accept-empty: false</code>, the configuration fetch failure typically causes Config Data loading to fail and prevents the application from starting.
 
-Nếu import có tiền tố <code>optional:</code>:
+If the import has the <code>optional:</code> prefix:
 
 ~~~yaml
 spring:
@@ -250,29 +250,29 @@ spring:
     import: "optional:configserver:http://config.internal:8888"
 ~~~
 
-client được phép tiếp tục khi nguồn từ xa không lấy được theo semantics của optional location. Điều đó có thể khiến ứng dụng vẫn khởi động dù server trả lỗi, tùy cơ chế xử lý và phiên bản tích hợp.
+the client is allowed to continue when the remote source cannot be fetched under optional location semantics. That may allow the application to start even if the server returns an error, depending on the handler and integration version.
 
-Vì vậy, chỉ đặt <code>accept-empty: false</code> không bảo đảm mọi client đều fail-fast. Nếu client khai báo nguồn là optional, nhóm cần xác nhận hành vi thực tế của phiên bản đang dùng và bảo đảm fallback an toàn.
+Therefore, setting <code>accept-empty: false</code> alone does not guarantee every client will fail fast. If a client declares the source optional, the team must verify the actual behavior of the version in use and ensure fallbacks are safe.
 
-Với các dự án sử dụng bootstrap context cũ, có thể gặp thuộc tính <code>spring.cloud.config.fail-fast</code> và cách khai báo khác. Hãy phân biệt mô hình bootstrap với Config Data API, không sao chép cấu hình giữa hai mô hình mà chưa kiểm tra phiên bản Spring Boot và Spring Cloud.
+For projects using the legacy bootstrap context, you may encounter the <code>spring.cloud.config.fail-fast</code> property and different declarations. Distinguish the bootstrap model from the Config Data API, and do not copy settings between the two models without checking your Spring Boot and Spring Cloud versions.
 
-### Bảng kết hợp hành vi
+### Behavior Combination Table
 
-| Config Server | Config Client | Kết quả cần dự kiến |
+| Config Server | Config Client | Expected Outcome |
 |---|---|---|
-| <code>accept-empty: true</code>, trả Environment rỗng | Import bắt buộc | Response thành công; client có thể tiếp tục nhưng không có property source từ xa |
-| <code>accept-empty: false</code>, trả 404 | Import bắt buộc | Nạp cấu hình từ xa thất bại; ứng dụng thường không khởi động |
-| <code>accept-empty: false</code>, trả 404 | Import optional | Client có thể bỏ qua nguồn từ xa và tiếp tục; cần xác minh theo phiên bản |
-| Server lỗi mạng hoặc Git | Import optional | Client có thể tiếp tục mà không có cấu hình từ xa; fallback phải an toàn |
-| Server trả cấu hình chung nhưng thiếu khóa bắt buộc | Bất kỳ | Client vẫn có thể khởi động; cần validation thuộc tính ở ứng dụng |
+| <code>accept-empty: true</code>, returns empty Environment | Mandatory import | Request succeeds; client may continue without remote property sources |
+| <code>accept-empty: false</code>, returns 404 | Mandatory import | Remote configuration loading fails; application typically fails to start |
+| <code>accept-empty: false</code>, returns 404 | Optional import | Client may skip the remote source and continue; verify per version |
+| Server network or Git error | Optional import | Client may continue without remote configuration; fallback must be safe |
+| Server returns shared config but lacks required keys | Any | Client may still start; application-level property validation is needed |
 
-Bảng này cho thấy chính sách server và client cần được thiết kế cùng nhau. Đừng sử dụng optional chỉ để che lỗi kết nối trong production nếu ứng dụng không thể vận hành an toàn khi thiếu cấu hình tập trung.
+This table shows that server and client policies must be designed together. Do not use optional imports simply to mask connection failures in production if the application cannot operate safely without centralized configuration.
 
-## 8. Kiểm tra khóa bắt buộc ở phía ứng dụng
+## 8. Validating Required Keys on the Application Side
 
-<code>accept-empty</code> chỉ biết có property source hay không. Một Environment có thể chứa một thuộc tính log chung nhưng vẫn thiếu URL dịch vụ, tên queue hoặc thông tin xác thực mà ứng dụng cần.
+<code>accept-empty</code> only knows whether any property source exists. An Environment might contain a shared logging property while still missing a service URL, queue name, or credentials required by the application.
 
-Do đó, ứng dụng nên xác thực các thuộc tính thiết yếu khi khởi động. Với <code>@ConfigurationProperties</code>, có thể kết hợp validation để làm rõ yêu cầu:
+Therefore, applications should validate essential properties on startup. With <code>@ConfigurationProperties</code>, you can combine validation to make requirements explicit:
 
 ~~~java
 @ConfigurationProperties(prefix = "orders.inventory")
@@ -285,25 +285,25 @@ public class InventoryClientProperties {
     @NotNull
     private Duration timeout;
 
-    // getters và setters
+    // getters and setters
 }
 ~~~
 
-Các annotation validation cần dependency phù hợp, ví dụ Jakarta Bean Validation và implementation tương ứng. Cách đăng ký properties có thể dùng <code>@ConfigurationPropertiesScan</code> hoặc <code>@EnableConfigurationProperties</code> tùy cấu trúc ứng dụng.
+Validation annotations require appropriate dependencies, such as Jakarta Bean Validation and a corresponding implementation. Registering properties can use <code>@ConfigurationPropertiesScan</code> or <code>@EnableConfigurationProperties</code> depending on application structure.
 
-Nếu thiếu <code>orders.inventory.base-url</code> hoặc <code>timeout</code>, ứng dụng nên báo lỗi khởi động với tên thuộc tính rõ ràng. Không đưa giá trị secret vào thông báo lỗi. Cách này phát hiện được cả trường hợp Config Server trả HTTP 200 với cấu hình chung nhưng chưa đủ dữ liệu riêng cho dịch vụ.
+If <code>orders.inventory.base-url</code> or <code>timeout</code> is missing, the application should fail startup with a clear property name in the error. Never include secret values in error messages. This catches even cases where Config Server returns HTTP 200 with shared configuration but lacks service-specific data.
 
-Có thể phân nhóm thuộc tính theo mức độ bắt buộc:
+You can categorize properties by criticality:
 
-- **Bắt buộc để khởi động:** URL datasource, endpoint phụ thuộc chính, khóa định danh hoặc cấu hình bảo mật.
-- **Có mặc định an toàn:** mức log, một số giới hạn chẩn đoán hoặc giá trị quan sát.
-- **Tùy chọn theo tính năng:** thuộc tính chỉ cần khi một feature được bật.
+- **Required to start:** datasource URLs, primary dependency endpoints, identifier keys, or security settings.
+- **Safe defaults available:** log levels, certain diagnostic limits, or observability values.
+- **Feature-optional:** properties needed only when a given feature is enabled.
 
-Nếu một feature tùy chọn được bật nhưng thiếu cấu hình phụ thuộc, validation nên báo lỗi thay vì để lỗi xuất hiện muộn trong lúc xử lý request.
+If an optional feature is enabled without its dependent configuration, validation should fail rather than letting errors surface later during request handling.
 
-## 9. Kiểm thử accept-empty bằng endpoint
+## 9. Testing accept-empty via Endpoints
 
-Nên kiểm thử bằng các request có kết quả đã biết. Ví dụ repository có:
+Test using requests with known expected outcomes. For example, suppose a repository contains:
 
 ~~~text
 config-repo/
@@ -312,83 +312,82 @@ config-repo/
 └── inventory-service.yml
 ~~~
 
-Thực hiện một ma trận request:
+Run a request matrix:
 
-| Request | Kỳ vọng |
+| Request | Expectation |
 |---|---|
-| <code>/orders-service/prod/main</code> | Có thể nhận cấu hình chung và cấu hình riêng của orders |
-| <code>/inventory-service/prod/main</code> | Có thể nhận cấu hình chung và cấu hình riêng của inventory |
-| <code>/unknown-service/prod/main</code> | Có thể nhận cấu hình chung nếu <code>application.yml</code> phù hợp |
-| <code>/unknown-service/prod/missing-label</code> | Phụ thuộc khả năng resolve label; không coi đây là phép thử accept-empty thuần túy |
-| Request không có bất kỳ property source phù hợp | Environment rỗng hoặc HTTP 404 theo <code>accept-empty</code> |
+| <code>/orders-service/prod/main</code> | Should receive shared config and orders-specific config |
+| <code>/inventory-service/prod/main</code> | Should receive shared config and inventory-specific config |
+| <code>/unknown-service/prod/main</code> | May receive shared config if <code>application.yml</code> matches |
+| <code>/unknown-service/prod/missing-label</code> | Depends on label resolution; do not treat as a pure accept-empty test |
+| Request with no matching property sources at all | Empty Environment or HTTP 404 depending on <code>accept-empty</code> |
 
-Dùng <code>curl -i</code> để xem cả status code và body:
+Use <code>curl -i</code> to inspect both status code and body:
 
 ~~~bash
 curl -i http://localhost:8888/unknown-service/prod/main
 ~~~
 
-Với <code>accept-empty: true</code>, nếu repository thực sự không có property source phù hợp, kết quả thường là HTTP 200 cùng Environment rỗng. Với <code>false</code>, cùng tình huống đó trả HTTP 404.
+With <code>accept-empty: true</code>, if the repository genuinely has no matching property sources, the result is typically HTTP 200 with an empty Environment. With <code>false</code>, the same situation returns HTTP 404.
 
-Để kiểm tra chính sách một cách rõ ràng, cần có một test repository hoặc label riêng không chứa cả cấu hình chung lẫn cấu hình riêng. Nếu luôn có <code>application.yml</code>, request cho một application giả vẫn có thể nhận property source chung và không kiểm tra được trường hợp Environment rỗng.
+To test the policy cleanly, use a dedicated test repository or label containing neither shared nor service-specific configuration. If <code>application.yml</code> is always present, a request for a dummy application can still receive the shared property source and will not exercise the empty Environment case.
 
-Không dùng label không tồn tại để thay thế bài test này. Label sai có thể tạo lỗi resolve Git ref trước khi server có thể đưa ra kết quả Environment rỗng.
+Do not use a nonexistent label as a substitute for this test. An invalid label can trigger a Git ref resolution error before the server can produce an empty Environment result.
 
-## 10. Quan sát và cảnh báo
+## 10. Observability and Alerting
 
-Một số tín hiệu hữu ích:
+Useful signals include:
 
-- Số lượng request nhận Environment có <code>propertySources</code> rỗng.
-- Tỷ lệ HTTP 404 từ Config Server.
-- Tỷ lệ Config Client khởi động thất bại do lấy cấu hình.
-- Application/profile/label được yêu cầu trong từng môi trường.
-- Các khóa bắt buộc không được bind hoặc validation thất bại.
-- Chênh lệch giữa version Git được các Config Server replica phục vụ.
+- Count of requests receiving an Environment with empty <code>propertySources</code>.
+- Rate of HTTP 404 responses from Config Server.
+- Rate of Config Client startup failures caused by configuration fetching.
+- Application/profile/label combinations requested in each environment.
+- Required keys failing binding or validation.
+- Differences in Git versions served across Config Server replicas.
 
-Không ghi nội dung bí mật của property source vào log hoặc metric label. Có thể ghi nhận tên application, profile, label, số lượng property source, status code, thời gian xử lý và version Git nếu có mà không lộ giá trị nhạy cảm.
+Do not record sensitive property source contents in logs or metric labels. You can record application name, profile, label, property source count, status code, processing duration, and Git version if available without exposing sensitive values.
 
-Health check chung của Config Server không thay thế phép thử lấy cấu hình. Server có thể đang sống và trả health OK nhưng một application cụ thể không có tệp, label hoặc quyền truy cập phù hợp. Nên có kiểm tra tổng hợp với một bộ application/profile/label đã biết, đồng thời có validation ở từng client cho các khóa bắt buộc.
+A generic Config Server health check does not replace configuration retrieval tests. The server may be alive and report healthy while a specific application lacks a file, label, or access permission. Maintain synthetic checks for a known set of application/profile/label combinations alongside per-client validation of required keys.
 
-Nếu có nhiều Config Server replica, hãy kiểm tra chính sách và kết quả trên từng instance hoặc qua load balancer. Sự khác nhau giữa các replica có thể khiến cùng một request lúc trả 200, lúc trả 404.
+If running multiple Config Server replicas, verify policy and responses on each instance or through the load balancer. Discrepancies between replicas can cause the same request to alternate between 200 and 404.
 
-## 11. Các tình huống thực tế
+## 11. Real-World Scenarios
 
-### Tình huống A: ứng dụng mới chỉ cần mặc định chung
+### Scenario A: New Application Only Needs Shared Defaults
 
-Nhóm vừa tạo <code>catalog-service</code>. Repository có <code>application.yml</code> với cấu hình log, tracing và một số timeout chung, nhưng chưa có <code>catalog-service.yml</code>.
+The team just created <code>catalog-service</code>. The repository has <code>application.yml</code> with logging, tracing, and some shared timeouts, but does not yet have <code>catalog-service.yml</code>.
 
-Client yêu cầu <code>catalog-service/dev/main</code>. Config Server tìm thấy nguồn <code>application.yml</code> nên trả property source chung. Đây không phải Environment rỗng. Ứng dụng có thể khởi động nếu các thuộc tính bắt buộc khác đã được cung cấp từ nguồn hợp lệ và validation thành công.
+The client requests <code>catalog-service/dev/main</code>. Config Server finds <code>application.yml</code> and returns the shared property source. This is not an empty Environment. The application can start if any other required properties are supplied by valid sources and validation passes.
 
-Khi nhóm thêm cấu hình riêng, ứng dụng bắt đầu nhận thêm các thuộc tính theo dịch vụ.
+Once the team adds dedicated configuration, the application begins receiving additional service-specific properties.
 
-### Tình huống B: sai tên ứng dụng nhưng vẫn nhận cấu hình chung
+### Scenario B: Wrong Application Name Yet Still Receiving Shared Configuration
 
-Pipeline của <code>orders-service</code> truyền nhầm <code>spring.application.name=order-service</code>. Repository có <code>application.yml</code> nhưng tệp riêng dùng tên <code>orders-service.yml</code>.
+The pipeline for <code>orders-service</code> mistakenly passes <code>spring.application.name=order-service</code>. The repository has <code>application.yml</code>, while the dedicated file is named <code>orders-service.yml</code>.
 
-Request vẫn có thể trả HTTP 200 với cấu hình chung. Nhờ validation yêu cầu <code>orders.inventory.base-url</code> và <code>orders.events.topic</code>, ứng dụng phát hiện thiếu cấu hình riêng ngay khi khởi động. Log request giúp nhóm xác định tên application đã bị truyền sai.
+The request may still return HTTP 200 with shared configuration. Because validation requires <code>orders.inventory.base-url</code> and <code>orders.events.topic</code>, the application catches the missing dedicated configuration right at startup. Request logs help the team spot that the application name was passed incorrectly.
 
-### Tình huống C: không có bất kỳ cấu hình nào
+### Scenario C: No Configuration at All
 
-Một ứng dụng thử nghiệm yêu cầu application chưa được tạo, repository test cũng không có <code>application.yml</code>. Với <code>accept-empty: true</code>, server trả Environment rỗng. Với <code>false</code>, server trả 404.
+A test application queries an application that has not been created yet, and the test repository also has no <code>application.yml</code>. With <code>accept-empty: true</code>, the server returns an empty Environment. With <code>false</code>, the server returns 404.
 
-Nếu client dùng import bắt buộc, response 404 thường làm quá trình nạp cấu hình thất bại. Nếu client dùng optional import, ứng dụng có thể tiếp tục với các nguồn cục bộ; nhóm cần kiểm tra xem hành vi đó có được cho phép trong môi trường này không.
+If the client uses a mandatory import, the 404 response typically causes configuration loading to fail. If the client uses an optional import, the application may continue with local sources; the team should verify whether that behavior is acceptable in that environment.
 
-### Tình huống D: Git backend không truy cập được
+### Scenario D: Git Backend Unreachable
 
-Config Server không thể fetch repository do token hết hạn. Đây là lỗi backend, không phải đơn thuần là không có ứng dụng. <code>accept-empty</code> không nên được dùng để che lỗi Git; server cần báo lỗi truy cập repository và hệ thống cần cảnh báo, khôi phục credential hoặc kết nối.
+Config Server cannot fetch the repository because a token expired. This is a backend error, not merely a missing application. <code>accept-empty</code> should not be used to hide Git errors; the server should report the repository access failure and the system should alert so credentials or connectivity can be restored.
 
-## 12. Checklist triển khai
+## 12. Deployment Checklist
 
-- [ ] Đã quyết định có chấp nhận Environment rỗng hay không và đặt rõ <code>spring.cloud.config.server.accept-empty</code>.
-- [ ] Đã hiểu rằng <code>application.yml</code> có thể làm request của ứng dụng chưa có tệp riêng vẫn nhận cấu hình.
-- [ ] Đã phân biệt request không có property source với label không tồn tại hoặc Git backend lỗi.
-- [ ] Đã đồng bộ giá trị <code>accept-empty</code> trên mọi Config Server replica.
-- [ ] Đã thống nhất client dùng import bắt buộc hay optional theo mức độ thiết yếu của cấu hình.
-- [ ] Đã xác thực các khóa bắt buộc ở phía ứng dụng bằng validation.
-- [ ] Đã kiểm thử cả response Environment rỗng và HTTP 404 bằng repository/label thử nghiệm phù hợp.
-- [ ] Đã giám sát status code, property source rỗng và lỗi khởi động.
-- [ ] Đã bảo vệ log và endpoint chẩn đoán khỏi rò rỉ bí mật.
-- [ ] Đã kiểm tra lại hành vi sau khi thay đổi cấu hình hoặc nâng cấp Spring Boot/Spring Cloud.
+- [ ] Decided whether to accept an empty Environment and explicitly set <code>spring.cloud.config.server.accept-empty</code>.
+- [ ] Understood that <code>application.yml</code> can cause requests for applications without dedicated files to still receive configuration.
+- [ ] Distinguished requests with no property sources from nonexistent labels or Git backend errors.
+- [ ] Synchronized the <code>accept-empty</code> value across all Config Server replicas.
+- [ ] Aligned whether clients use mandatory or optional imports based on configuration criticality.
+- [ ] Validated required keys on the application side using bean validation.
+- [ ] Tested both empty Environment responses and HTTP 404 using an appropriate test repository/label.
+- [ ] Monitored status codes, empty property sources, and startup failures.
+- [ ] Protected logs and diagnostic endpoints from leaking secrets.
+- [ ] Re-verified behavior after configuration changes or Spring Boot/Spring Cloud upgrades.
 
-<code>accept-empty</code> là một chính sách phản hồi của Config Server khi không có property source phù hợp. Nó giúp chọn cách biểu hiện của tình huống thiếu cấu hình, nhưng không thể xác nhận application name đúng, không thể kiểm tra các khóa nghiệp vụ bắt buộc và không xử lý thay lỗi Git hoặc mạng. Kết hợp chính sách server rõ ràng, cách khởi động client có chủ đích và validation ở ứng dụng giúp nhóm phát hiện thiếu cấu hình đúng lúc, thay vì để dịch vụ chạy với một bộ giá trị không đầy đủ.
-
+<code>accept-empty</code> is a Config Server response policy for when no matching property sources exist. It lets you choose how missing configuration manifests, but it cannot verify that an application name is right, cannot validate required business keys, and does not handle Git or network failures. Combining an explicit server policy, intentional client startup behavior, and application-side validation helps teams catch missing configuration at the right time instead of letting services run with an incomplete set of values.

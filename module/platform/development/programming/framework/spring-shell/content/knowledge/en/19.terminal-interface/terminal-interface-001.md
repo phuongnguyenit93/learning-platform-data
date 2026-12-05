@@ -1,50 +1,50 @@
-# Prompt và thông tin ngữ cảnh nên hiển thị
+# Prompt and Context Information to Display
 
-## 1. Prompt giúp người dùng biết mình đang thao tác ở đâu
+## 1. Prompts Help Users Know Where They Are Operating
 
-Prompt là phần văn bản xuất hiện trước vị trí nhập command. Nó nhắc người dùng rằng shell đang chờ lệnh và có thể hiển thị một số thông tin ngữ cảnh quan trọng của phiên làm việc.
+The prompt is the text that appears before the command input position. It signals to the user that the shell is waiting for a command and can display important session context information.
 
-Prompt mặc định của Spring Shell có dạng:
+The default Spring Shell prompt looks like:
 
 ~~~text
 shell:>
 ~~~
 
-Với ứng dụng quản trị, prompt có thể hữu ích hơn nếu cho biết môi trường hiện tại và trạng thái kết nối:
+For an administration application, the prompt can be more useful if it indicates the current environment and connection status:
 
 ~~~text
 [development | connected] admin:>
 ~~~
 
-Hoặc khi chuyển sang môi trường production:
+Or when switching to the production environment:
 
 ~~~text
 [production | connected] admin:>
 ~~~
 
-Người vận hành nhìn thấy ngay môi trường đang chọn trước khi chạy một command có tác động đến dữ liệu. Prompt nên ngắn, ổn định và chỉ hiển thị những thông tin giúp tránh thao tác nhầm.
+Operators immediately see the selected environment before running a command that affects data. A prompt should be short, stable, and display only the information that helps prevent accidental operations.
 
-## 2. Nên hiển thị thông tin nào?
+## 2. What Information Should Be Displayed?
 
-Chọn thông tin theo công việc mà CLI hỗ trợ. Một prompt quản trị thường chỉ cần một vài thành phần:
+Choose the information based on the tasks the CLI supports. An administration prompt usually only needs a few components:
 
-| Thông tin | Ví dụ | Khi nào hữu ích? |
+| Information | Example | When Is It Useful? |
 |---|---|---|
-| Tên ứng dụng hoặc vai trò | `admin` | Khi một terminal có thể mở nhiều công cụ CLI. |
-| Môi trường đang chọn | `development`, `staging`, `production` | Khi command có thể tác động đến nhiều môi trường. |
-| Workspace hoặc project | `billing`, `catalog` | Khi người dùng làm việc với nhiều project. |
-| Trạng thái kết nối | `connected`, `offline` | Khi command phụ thuộc vào phiên kết nối. |
-| Người dùng hoặc tenant dạng rút gọn | `operator`, `team-a` | Khi cần phân biệt ngữ cảnh thao tác và thông tin này được phép hiển thị. |
+| Application name or role | `admin` | When a terminal can open multiple CLI tools. |
+| Selected environment | `development`, `staging`, `production` | When commands can affect multiple environments. |
+| Workspace or project | `billing`, `catalog` | When the user works across multiple projects. |
+| Connection status | `connected`, `offline` | When commands depend on a connected session. |
+| Short user or tenant name | `operator`, `team-a` | When distinguishing operational context and this information is allowed to be shown. |
 
-Không cần đưa mọi thông tin vào prompt. Nếu một thông tin dài, thay đổi liên tục hoặc chỉ hữu ích trong một số tình huống, hãy hiển thị nó bằng command `status`, `context` hoặc `whoami`.
+There is no need to put everything into the prompt. If a piece of information is long, changes constantly, or is only useful in certain situations, display it via a `status`, `context`, or `whoami` command.
 
-Ví dụ một prompt ngắn:
+Example of a short prompt:
 
 ~~~text
 [prod | billing | connected] admin:>
 ~~~
 
-Thông tin chi tiết có thể xem bằng command:
+Detailed information can be viewed with a command:
 
 ~~~text
 admin:>context show
@@ -55,21 +55,21 @@ Connection: connected
 Last checked: 2026-11-26T14:20:00Z
 ~~~
 
-Prompt và command xem ngữ cảnh bổ sung cho nhau: prompt hiển thị tín hiệu quan trọng ngay tại nơi nhập lệnh; command trạng thái cung cấp chi tiết khi người dùng cần kiểm tra.
+The prompt and context-viewing commands complement each other: the prompt displays critical signals right where commands are entered; status commands provide details when the user needs to inspect them.
 
-## 3. Tùy chỉnh prompt bằng PromptProvider trong Spring Shell 4.x
+## 3. Customizing the Prompt with PromptProvider in Spring Shell 4.x
 
-Khi sử dụng shell dựa trên JLine, Spring Shell cho phép tùy chỉnh prompt bằng cách triển khai `PromptProvider` trong package `org.springframework.shell.jline`.
+When using a JLine-based shell, Spring Shell allows customizing the prompt by implementing `PromptProvider` in the `org.springframework.shell.jline` package.
 
-Interface này có phương thức:
+This interface has the method:
 
 ~~~java
 org.jline.utils.AttributedString getPrompt();
 ~~~
 
-`getPrompt()` được gọi ở mỗi chu kỳ REPL để quyết định prompt cần hiển thị. Vì vậy, prompt có thể thay đổi theo trạng thái phiên làm việc sau mỗi command.
+`getPrompt()` is called on each REPL cycle to determine the prompt to display. Therefore, the prompt can change according to the session state after each command.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 import org.jline.utils.AttributedString;
@@ -90,13 +90,13 @@ public class ShellPromptConfiguration {
 }
 ~~~
 
-Bean `PromptProvider` thay thế prompt mặc định do JLine auto-configuration cung cấp. Spring Shell 4.x chỉ tạo prompt provider mặc định khi application context chưa có bean `PromptProvider` nào khác.
+The `PromptProvider` bean replaces the default prompt provided by JLine auto-configuration. Spring Shell 4.x only creates the default prompt provider when the application context does not already have another `PromptProvider` bean.
 
-`AttributedString` là kiểu của JLine, cho phép gắn style như màu chữ. Nên dùng API này thay vì tự nối mã ANSI vào chuỗi prompt; JLine quản lý việc hiển thị thuộc tính trên terminal.
+`AttributedString` is a JLine type that lets you attach styles such as text color. You should use this API instead of manually concatenating ANSI codes into the prompt string; JLine manages rendering attributes on the terminal.
 
-## 4. Tạo prompt động từ ngữ cảnh phiên làm việc
+## 4. Creating a Dynamic Prompt from Session Context
 
-Trong ứng dụng thực tế, prompt thường lấy thông tin từ một service giữ ngữ cảnh hiện tại. Ví dụ service dưới đây lưu môi trường, workspace và trạng thái kết nối bằng một snapshot bất biến:
+In real-world applications, the prompt often retrieves information from a service holding the current context. For example, the service below stores the environment, workspace, and connection status using an immutable snapshot:
 
 ~~~java
 package com.example.cli;
@@ -138,11 +138,11 @@ public class ShellSessionContext {
 }
 ~~~
 
-`AtomicReference` giúp việc thay thế snapshot an toàn khi trạng thái được cập nhật từ nhiều luồng. Mỗi lần thay đổi, service tạo snapshot mới thay vì sửa từng trường trên một object đang được prompt đọc.
+`AtomicReference` makes replacing the snapshot thread-safe when the state is updated from multiple threads. On each change, the service creates a new snapshot instead of mutating individual fields on an object being read by the prompt.
 
-Tạo `PromptProvider` sử dụng snapshot đó:
+Create a `PromptProvider` using that snapshot:
 
-Ví dụ dưới đây là phiên bản mở rộng thay cho bean `promptProvider()` đơn giản ở phần trước; trong ứng dụng chỉ đăng ký một bean `PromptProvider`.
+The example below is an expanded version replacing the simple `promptProvider()` bean from the previous section; an application should only register one `PromptProvider` bean.
 
 ~~~java
 package com.example.cli;
@@ -176,23 +176,23 @@ public class ShellPromptConfiguration {
 }
 ~~~
 
-Khi trạng thái ban đầu chưa kết nối, prompt có thể là:
+When the initial state is disconnected, the prompt might look like:
 
 ~~~text
 [development | default | offline] admin:>
 ~~~
 
-Sau khi command kết nối thành công gọi `sessionContext.setConnected(true)`, prompt ở chu kỳ REPL tiếp theo sẽ là:
+After a connection command succeeds and calls `sessionContext.setConnected(true)`, the prompt in the next REPL cycle will be:
 
 ~~~text
 [development | default | connected] admin:>
 ~~~
 
-Trong ví dụ, màu vàng biểu thị trạng thái chưa kết nối và màu xanh biểu thị đã kết nối. Màu sắc chỉ là tín hiệu bổ sung; nội dung `connected` hoặc `offline` vẫn phải đủ rõ khi terminal không hiển thị màu.
+In the example, yellow indicates the disconnected state and green indicates connected. Color is only a supplementary signal; the text `connected` or `offline` must still be clear enough when the terminal does not display colors.
 
-## 5. Cập nhật ngữ cảnh khi người dùng chuyển môi trường
+## 5. Updating Context When the User Switches Environments
 
-Prompt động chỉ hữu ích nếu các command cập nhật đúng trạng thái dùng chung. Ví dụ command chuyển môi trường:
+A dynamic prompt is only useful if commands properly update the shared state. Example of a command to switch environments:
 
 ~~~java
 package com.example.cli;
@@ -214,97 +214,97 @@ public class EnvironmentCommands {
         this.environmentService = environmentService;
     }
 
-    @Command(name = "environment use", description = "Chọn môi trường làm việc")
+    @Command(name = "environment use", description = "Select working environment")
     public String use(
             @Option(longName = "name", required = true) String name) {
 
         environmentService.validateAndSelect(name);
         sessionContext.selectEnvironment(name);
-        return "Đã chuyển sang môi trường " + name;
+        return "Switched to environment " + name;
     }
 }
 ~~~
 
-`EnvironmentService` là service nghiệp vụ của ứng dụng ví dụ. Chỉ cập nhật `ShellSessionContext` sau khi việc chọn môi trường thành công. Nếu command từ chối môi trường, prompt phải tiếp tục hiển thị môi trường đang hoạt động trước đó.
+`EnvironmentService` is the business service in the example application. Update `ShellSessionContext` only after selecting the environment succeeds. If the command rejects the environment, the prompt must continue displaying the previously active environment.
 
-Ví dụ phiên làm việc:
+Example session:
 
 ~~~text
 [development | default | connected] admin:>environment use --name=staging
-Đã chuyển sang môi trường staging
+Switched to environment staging
 [staging | default | connected] admin:>
 ~~~
 
-Điều này giúp người dùng xác nhận ngữ cảnh mới ngay sau khi command hoàn tất.
+This helps users confirm the new context immediately after the command finishes.
 
-## 6. PromptProvider chỉ áp dụng cho JLine-based shell
+## 6. PromptProvider Only Applies to the JLine-Based Shell
 
-`PromptProvider` thuộc package `org.springframework.shell.jline` và trả về kiểu `AttributedString` của JLine. Nó được sử dụng bởi `JLineInputProvider` trong shell tương tác dựa trên JLine.
+`PromptProvider` belongs to the `org.springframework.shell.jline` package and returns JLine's `AttributedString` type. It is used by `JLineInputProvider` in the JLine-based interactive shell.
 
-Vì vậy:
+Therefore:
 
-- Khi ứng dụng có JLine integration và chạy interactive mode, bean `PromptProvider` tùy chỉnh sẽ quyết định prompt.
-- Khi ứng dụng dùng `SystemShellRunner` dựa trên `java.io.Console` mà không có JLine, `PromptProvider` không điều khiển prompt của runner đó.
-- Trong non-interactive mode, runner nhận command hoặc script rồi kết thúc, không có chu kỳ REPL để hiển thị prompt.
+- When the application has JLine integration and runs in interactive mode, the custom `PromptProvider` bean determines the prompt.
+- When the application uses `SystemShellRunner` based on `java.io.Console` without JLine, `PromptProvider` does not control that runner's prompt.
+- In non-interactive mode, the runner receives a command or script and terminates, with no REPL cycle to display a prompt.
 
-Nếu muốn dùng `PromptProvider`, hãy bảo đảm module `spring-shell-jline` có trên classpath. Nếu starter của dự án đã đưa module này vào, không cần thêm dependency trùng lặp. Khi cần shell tương tác tối giản không dùng JLine, hãy chấp nhận prompt mặc định của `SystemShellRunner` hoặc tự tổ chức lớp nhập liệu phù hợp với kiến trúc ứng dụng.
+If you want to use `PromptProvider`, make sure the `spring-shell-jline` module is on the classpath. If the project's starter already includes this module, do not add a duplicate dependency. When you need a minimal interactive shell without JLine, accept `SystemShellRunner`'s default prompt or organize an input layer suited to your application's architecture.
 
-## 7. Phân biệt prompt với output và thông tin trạng thái
+## 7. Distinguishing the Prompt from Output and Status Information
 
-Prompt chỉ là phần dẫn trước dòng nhập lệnh. Không nên dùng nó để hiển thị toàn bộ log, tiến trình dài hoặc thông báo nghiệp vụ.
+The prompt is only the prefix before the command input line. It should not be used to display full logs, long progress updates, or business messages.
 
-| Thành phần | Nên dùng cho | Ví dụ |
+| Component | Should Be Used For | Example |
 |---|---|---|
-| Prompt | Ngữ cảnh ngắn cần thấy trước mỗi command | `[staging | connected] admin:>` |
-| Output command | Kết quả của thao tác vừa chạy | `Đã cập nhật cấu hình` |
-| Command trạng thái | Thông tin chi tiết có thể thay đổi | `context show`, `system status` |
-| Log | Chẩn đoán kỹ thuật và lịch sử sự kiện | Lỗi kết nối, thời gian phản hồi, stack trace |
+| Prompt | Short context needed before every command | `[staging | connected] admin:>` |
+| Command output | Result of the command just executed | `Configuration updated` |
+| Status command | Detailed information that can change | `context show`, `system status` |
+| Log | Technical diagnostics and event history | Connection errors, response times, stack traces |
 
-Nếu một command cần hiển thị nhiều dòng, dùng `CommandContext.outputWriter()` để ghi output do shell quản lý. Nếu thông tin trạng thái quá dài, hãy đặt trong command riêng để người dùng chủ động yêu cầu.
+If a command needs to display multiple lines, use `CommandContext.outputWriter()` to write output managed by the shell. If status information is too long, put it in a dedicated command so users can request it on demand.
 
-## 8. Những nguyên tắc thiết kế prompt dễ sử dụng
+## 8. Design Principles for User-Friendly Prompts
 
-**Giữ prompt ngắn.** Một dòng khoảng vài chục ký tự thường dễ đọc hơn một prompt dài chứa nhiều thuộc tính. Đưa thông tin ít dùng vào command `context show`.
+**Keep the prompt short.** A single line of a few dozen characters is usually easier to read than a long prompt containing many attributes. Put less frequently used information into the `context show` command.
 
-**Đặt môi trường ở vị trí dễ thấy.** Nếu command có thể thay đổi dữ liệu production, hiển thị tên môi trường ngay đầu prompt. Có thể dùng màu cảnh báo cho production, nhưng luôn giữ chữ `production` để không phụ thuộc vào khả năng phân biệt màu.
+**Place the environment in a prominent position.** If commands can modify production data, display the environment name right at the start of the prompt. You can use a warning color for production, but always keep the word `production` so it does not rely on color perception.
 
-**Dùng trạng thái có ý nghĩa.** `connected`, `offline`, `read-only` hoặc `expired` dễ hiểu hơn một ký hiệu không có giải thích.
+**Use meaningful status labels.** `connected`, `offline`, `read-only`, or `expired` are easier to understand than an unexplained symbol.
 
-**Cập nhật sau khi thao tác thành công.** Command chuyển môi trường hoặc kết nối cần cập nhật service ngữ cảnh sau khi xác nhận thao tác đã hoàn tất.
+**Update after the operation succeeds.** Commands that switch environments or connections must update the context service after confirming the operation has completed.
 
-**Không gọi mạng trong getPrompt().** `getPrompt()` được gọi mỗi chu kỳ REPL. Hãy đọc snapshot trong bộ nhớ hoặc cache nhanh; không truy vấn server từ xa hoặc database chậm mỗi lần prompt xuất hiện.
+**Do not make network calls in getPrompt().** `getPrompt()` is called on every REPL cycle. Read an in-memory snapshot or fast cache; do not query remote servers or slow databases every time the prompt appears.
 
-**Không coi prompt là nguồn xác thực.** Trạng thái hiển thị có thể cũ ngay sau khi được tạo. Service vẫn phải kiểm tra lại quyền, môi trường và trạng thái kết nối trước thao tác quan trọng.
+**Do not treat the prompt as a source of authorization.** Displayed state can become stale immediately after it is rendered. Services must still re-verify permissions, environment, and connection status before performing critical operations.
 
-**Không hiển thị bí mật.** Không đưa mật khẩu, access token, refresh token, private key, chuỗi kết nối hoặc dữ liệu cá nhân nhạy cảm vào prompt. Prompt có thể xuất hiện trong ảnh chụp terminal, bản ghi phiên hoặc log hỗ trợ.
+**Do not display secrets.** Do not put passwords, access tokens, refresh tokens, private keys, connection strings, or sensitive personal data into the prompt. Prompts can appear in terminal screenshots, session recordings, or support logs.
 
-## 9. TerminalCustomizer có vai trò khác PromptProvider
+## 9. TerminalCustomizer Has a Different Role from PromptProvider
 
-Spring Shell 4.x còn cung cấp `TerminalCustomizer` trong package `org.springframework.shell.core.autoconfigure`. Đây là callback cho phép tùy chỉnh `TerminalBuilder` của JLine trước khi terminal được tạo.
+Spring Shell 4.x also provides `TerminalCustomizer` in the `org.springframework.shell.core.autoconfigure` package. This is a callback that allows customizing JLine's `TerminalBuilder` before the terminal is created.
 
-Phân biệt hai extension point:
+Distinguishing the two extension points:
 
-- `PromptProvider` quyết định nội dung và style của prompt ở mỗi chu kỳ REPL.
-- `TerminalCustomizer` tùy chỉnh cấu hình tạo terminal, chẳng hạn các thuộc tính terminal builder.
+- `PromptProvider` determines the content and style of the prompt on each REPL cycle.
+- `TerminalCustomizer` customizes terminal creation configuration, such as terminal builder properties.
 
-Không dùng `TerminalCustomizer` chỉ để đổi chữ prompt. Với yêu cầu thay đổi prompt, `PromptProvider` là API đúng mục đích.
+Do not use `TerminalCustomizer` just to change the prompt text. For customizing the prompt, `PromptProvider` is the right API for the job.
 
-## 10. Kiểm thử prompt và trạng thái ngữ cảnh
+## 10. Testing the Prompt and Context State
 
-Nên kiểm thử provider như một thành phần riêng và kiểm thử trải nghiệm trong terminal tương tác.
+You should test the provider as a standalone component as well as test the experience in an interactive terminal.
 
-Các trường hợp cần xác nhận:
+Cases to verify:
 
-1. Prompt ban đầu hiển thị đúng môi trường và workspace mặc định.
-2. Khi trạng thái kết nối đổi từ `offline` sang `connected`, prompt ở chu kỳ tiếp theo phản ánh trạng thái mới.
-3. Khi người dùng chuyển môi trường thành công, prompt hiển thị môi trường mới.
-4. Khi command chuyển môi trường thất bại, prompt vẫn giữ môi trường cũ.
-5. Prompt không gọi service mạng hoặc truy vấn dữ liệu chậm mỗi lần `getPrompt()` chạy.
-6. Prompt vẫn có ý nghĩa khi màu terminal không được hỗ trợ.
-7. Không có token, mật khẩu hoặc dữ liệu nhạy cảm trong nội dung prompt.
-8. Kiểm tra riêng JLine interactive, SystemShellRunner và non-interactive mode để xác nhận đúng phạm vi áp dụng.
+1. The initial prompt displays the correct default environment and workspace.
+2. When the connection status changes from `offline` to `connected`, the prompt in the next cycle reflects the new status.
+3. When the user switches environments successfully, the prompt displays the new environment.
+4. When the environment switch command fails, the prompt keeps the old environment.
+5. The prompt does not call network services or slow data queries each time `getPrompt()` runs.
+6. The prompt remains meaningful when terminal colors are not supported.
+7. There are no tokens, passwords, or sensitive data in the prompt content.
+8. Test JLine interactive mode, SystemShellRunner, and non-interactive mode separately to confirm the exact scope of application.
 
-Ví dụ kiểm thử đơn vị cho nội dung prompt:
+Unit test example for prompt content:
 
 ~~~java
 package com.example.cli;
@@ -333,24 +333,24 @@ void promptShouldShowCurrentEnvironmentAndConnection() {
 }
 ~~~
 
-Đoạn test minh họa nguyên tắc kiểm tra nội dung không phụ thuộc mã màu. Trong project thực tế, nên đưa logic tạo prompt vào một class riêng để unit test trực tiếp và dùng đúng bean `PromptProvider` mà ứng dụng đăng ký.
+This test illustrates the principle of checking content independently of color codes. In a real project, you should move the prompt-building logic into a separate class so it can be unit tested directly and use the exact `PromptProvider` bean registered by the application.
 
-## 11. Quy trình triển khai prompt có ngữ cảnh
+## 11. Workflow for Implementing a Context-Aware Prompt
 
-1. Xác định thông tin nào giúp người dùng tránh thao tác nhầm.
-2. Chọn một định dạng prompt ngắn, dễ đọc và có thể hiểu khi không có màu.
-3. Tạo service giữ snapshot ngữ cảnh của phiên shell.
-4. Đăng ký bean `PromptProvider` nếu ứng dụng dùng JLine-based shell.
-5. Cập nhật snapshot sau khi command chuyển môi trường, workspace hoặc trạng thái kết nối thành công.
-6. Giữ `getPrompt()` nhanh, chỉ đọc và không có tác dụng phụ.
-7. Hiển thị chi tiết qua command trạng thái thay vì kéo dài prompt.
-8. Kiểm thử các lần chuyển trạng thái và phạm vi runner.
+1. Identify which information helps users avoid accidental operations.
+2. Choose a prompt format that is short, readable, and understandable without color.
+3. Create a service that holds a snapshot of the shell session context.
+4. Register a `PromptProvider` bean if the application uses a JLine-based shell.
+5. Update the snapshot after commands that switch environments, workspaces, or connection status succeed.
+6. Keep `getPrompt()` fast, read-only, and free of side effects.
+7. Display details via a status command instead of lengthening the prompt.
+8. Test state transitions and runner scope.
 
-## Kết luận
+## Conclusion
 
-Prompt tốt cho người dùng biết nhanh ứng dụng đang ở môi trường, workspace và trạng thái nào. Trong Spring Shell 4.x chạy với JLine, có thể đăng ký `PromptProvider` để trả về `AttributedString` ở mỗi chu kỳ REPL, kết hợp với một service lưu snapshot ngữ cảnh để prompt thay đổi theo phiên làm việc. Hãy giữ prompt ngắn, cập nhật sau thao tác thành công, không gọi hệ thống chậm trong `getPrompt()` và không hiển thị dữ liệu bí mật. Với thông tin dài hoặc cần kiểm tra chi tiết, hãy cung cấp command trạng thái riêng.
+A good prompt lets users quickly know which environment, workspace, and status the application is in. In Spring Shell 4.x running with JLine, you can register a `PromptProvider` to return an `AttributedString` on each REPL cycle, combined with a service storing a context snapshot so the prompt updates across the session. Keep the prompt short, update it after successful operations, avoid slow system calls in `getPrompt()`, and never display secret data. For long information or detailed inspection, provide a dedicated status command.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.x – Custom Prompt](https://docs.spring.io/spring-shell/reference/customization/custom-prompt.html)
 - [Spring Shell 4.0.4 API – PromptProvider](https://docs.spring.io/spring-shell/docs/current/api/org/springframework/shell/jline/PromptProvider.html)

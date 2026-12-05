@@ -1,26 +1,26 @@
-# Quản lý thông tin xác thực và quyền tối thiểu của tài khoản nhà cung cấp
+# Managing Provider Account Credentials and Least Privilege
 
-Service broker cần xác thực khi gọi API của hạ tầng bên ngoài để tạo, cập nhật, tra cứu và thu hồi tài nguyên. Tài khoản dùng cho các lệnh này thường có quyền rộng hơn một ứng dụng consumer. Nếu broker lưu khóa truy cập lâu dài hoặc được cấp quyền quản trị toàn bộ cloud account, một lỗi cấu hình có thể ảnh hưởng đến nhiều service instance và tenant.
+A service broker must authenticate when calling external infrastructure APIs to create, update, look up, and reclaim resources. The account used for these commands typically has broader permissions than a consumer application. If the broker stores long-lived access keys or is granted administrative rights over an entire cloud account, a single misconfiguration can impact numerous service instances and tenants.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, tích hợp provider cần được thiết kế quanh danh tính riêng cho broker, thông tin xác thực có thời hạn và quyền tối thiểu theo đúng vòng đời tài nguyên. Spring Cloud Open Service Broker (SCOSB) xử lý hợp đồng Open Service Broker API (OSB API); phần tích hợp hạ tầng cần lớp quản lý credential và provider adapter để gọi API cloud hoặc Kubernetes an toàn.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, provider integration needs to be designed around a dedicated broker identity, short-lived credentials, and least privilege aligned with the resource lifecycle. Spring Cloud Open Service Broker (SCOSB) handles the Open Service Broker API (OSB API) contract; the infrastructure integration layer requires a credential management layer and provider adapters to safely invoke cloud or Kubernetes APIs.
 
-Bài học này trình bày cách phân biệt các loại credential, chọn cơ chế xác thực workload, giới hạn quyền theo thao tác và phạm vi tài nguyên, quản lý secret và rotation, cấu hình Spring, tách tài khoản theo tenant, kiểm thử quyền và vận hành audit.
+This lesson explains how to distinguish credential types, choose workload authentication mechanisms, scope permissions by operation and resource boundary, manage secrets and rotation, configure Spring, isolate accounts by tenant, test permissions, and operate auditing.
 
-## 1. Phân biệt ba ranh giới xác thực
+## 1. Distinguishing Three Authentication Boundaries
 
-Một broker thường làm việc với ít nhất ba nhóm danh tính khác nhau. Không nên dùng chung credential giữa chúng.
+A broker typically interacts with at least three distinct identity groups. Credentials should never be shared across them.
 
-| Danh tính | Bên sử dụng | Mục đích | Ví dụ |
+| Identity | Caller | Purpose | Example |
 |---|---|---|---|
-| Platform-to-broker | Cloud Foundry, Kubernetes platform hoặc marketplace gọi broker | Xác thực request OSB API đến broker | HTTP Basic, mTLS hoặc gateway |
-| Broker-to-provider | Tiến trình broker gọi API của nhà cung cấp | Quản lý database, bucket, queue, volume hoặc tài nguyên khác | Workload identity, IAM role, service account |
-| Binding-to-service | Ứng dụng consumer kết nối dịch vụ đã bind | Truy cập database, cache hoặc service instance | Username/password riêng cho binding, certificate hoặc token |
+| Platform-to-broker | Cloud Foundry, Kubernetes platform, or marketplace calling the broker | Authenticates OSB API requests to the broker | HTTP Basic, mTLS, or gateway |
+| Broker-to-provider | Broker process calling provider APIs | Manages databases, buckets, queues, volumes, or other resources | Workload identity, IAM role, service account |
+| Binding-to-service | Consumer application connecting to a bound service | Accesses a database, cache, or service instance | Per-binding username/password, certificate, or token |
 
-**Platform-to-broker credential** bảo vệ endpoint broker. Nó chứng minh request đến từ platform hoặc client được cấp quyền gọi broker. Credential này không tự động cho broker quyền tạo tài nguyên ở provider.
+**Platform-to-broker credentials** protect broker endpoints. They prove that a request comes from a platform or client authorized to call the broker. These credentials do not automatically grant the broker permission to create resources at the provider.
 
-**Broker-to-provider credential** là danh tính của workload broker trong hạ tầng. Nó cho phép broker thực hiện tập thao tác quản trị đã được cấp. Không gửi credential này cho platform hoặc consumer.
+**Broker-to-provider credentials** represent the broker workload's identity in the infrastructure. They permit the broker to perform the granted set of administrative operations. Never send these credentials to the platform or consumers.
 
-**Binding credential** được cấp riêng cho consumer sau thao tác bind. Nó chỉ nên cho phép consumer sử dụng đúng tài nguyên và quyền đã yêu cầu. Không dùng access key của broker làm credentials trong response binding.
+**Binding credentials** are issued per consumer after a bind operation. They should only allow the consumer to access the exact requested resource with granted permissions. Never use the broker's access key as credentials in a binding response.
 
 ~~~mermaid
 flowchart LR
@@ -32,80 +32,80 @@ flowchart LR
     A -->|"Use service instance"| R["Database / Cache / Service"]
 ~~~
 
-Tách ba ranh giới này giúp giới hạn thiệt hại khi một credential bị lộ. Nếu password của một binding bị lộ, quyền của consumer đó có thể được thu hồi mà không cần xoay khóa quản trị provider. Nếu credential broker bị lộ, phạm vi tác động được giới hạn bởi IAM policy của broker.
+Separating these three boundaries limits the blast radius if a credential is compromised. If a binding password is leaked, that consumer's access can be revoked without rotating provider admin keys. If a broker credential is leaked, the impact is bounded by the broker's IAM policy.
 
-## 2. Nguyên tắc least privilege cho broker
+## 2. Least Privilege Principles for Brokers
 
-Least privilege nghĩa là danh tính broker chỉ có những quyền cần thiết để thực hiện nhiệm vụ được giao, trong đúng phạm vi tài nguyên và thời gian cần thiết.
+Least privilege means the broker identity holds only the permissions necessary to perform its assigned tasks, within the exact resource scope and time window required.
 
-Khi thiết kế quyền, cần trả lời bốn câu hỏi:
+When designing permissions, answer four questions:
 
-1. **Ai?** Workload hoặc thành phần nào thực hiện thao tác?
-2. **Làm gì?** Tạo, đọc, cập nhật, xóa, gắn tag hay quản lý credential?
-3. **Trên tài nguyên nào?** Account, project, namespace, region, resource type hoặc resource cụ thể nào?
-4. **Trong bao lâu?** Credential tồn tại bao lâu, quyền có thể được cấp tạm thời hay không?
+1. **Who?** Which workload or component performs the operation?
+2. **What?** Create, read, update, delete, tag, or manage credentials?
+3. **On which resources?** Which account, project, namespace, region, resource type, or specific resource?
+4. **For how long?** How long do credentials live, and can permissions be granted temporarily?
 
-Không cấp quyền quản trị toàn bộ cloud account chỉ vì broker cần tạo một database. Hãy phân tích các thao tác thật sự cần trong từng vòng đời.
+Do not grant full cloud account administrator privileges just because the broker needs to create a database. Analyze the operations actually needed at each lifecycle stage.
 
-| Nghiệp vụ broker | Quyền provider có thể cần | Phạm vi nên giới hạn |
+| Broker Operation | Provider Permissions Potentially Needed | Recommended Scope Restriction |
 |---|---|---|
-| Provision | Tạo resource, đọc trạng thái tạo, gắn metadata/tag | Resource type và account/project được broker quản lý |
-| Fetch / kiểm tra trạng thái | Đọc metadata và trạng thái resource | Resource thuộc instance đã lưu |
-| Update | Thay đổi các thuộc tính được hỗ trợ | Resource và field được phép cập nhật |
-| Deprovision | Xóa resource hoặc giải phóng allocation | Resource do broker sở hữu |
-| Bind | Tạo principal, role hoặc credential dành cho consumer | Một service instance hoặc database cụ thể |
-| Unbind | Thu hồi principal hoặc credential của binding | Đúng principal do binding tạo |
-| Reconciliation | Đọc trạng thái, tìm resource có marker của broker | Account/project và tag/namespace được broker quản lý |
-| Secret management | Tạo, đọc, rotate hoặc xóa secret | Đường dẫn secret theo provider và binding |
+| Provision | Create resource, read creation status, attach metadata/tags | Resource types and accounts/projects managed by the broker |
+| Fetch / status check | Read resource metadata and status | Resources belonging to persisted instances |
+| Update | Modify supported attributes | Permitted resources and updatable fields |
+| Deprovision | Delete resource or release allocation | Broker-owned resources |
+| Bind | Create consumer-facing principal, role, or credential | A specific service instance or database |
+| Unbind | Revoke binding principal or credential | Exact principal created by the binding |
+| Reconciliation | Read state, find resources with broker markers | Broker-managed account/project and tag/namespace |
+| Secret management | Create, read, rotate, or delete secrets | Secret paths scoped by provider and binding |
 
-Một quyền chỉ cần cho reconciliation không nhất thiết phải cho phép xóa resource. Tách quyền đọc và quyền thay đổi giúp broker có thể chạy tác vụ kiểm tra với danh tính hạn chế hơn.
+A permission needed only for reconciliation does not have to allow resource deletion. Separating read permissions from mutating permissions lets the broker run verification jobs under a more restricted identity.
 
-### Không dùng quyền wildcard theo thói quen
+### Avoid Habitual Wildcard Permissions
 
-Các quyền như wildcard, Administrator, Owner, cluster-admin hoặc quyền đọc mọi secret thường vượt xa nhu cầu. Chỉ dùng quyền rộng khi provider không có cơ chế giới hạn chi tiết và đã đánh giá rõ lý do, phạm vi cùng biện pháp bù trừ.
+Permissions such as wildcards, Administrator, Owner, `cluster-admin`, or reading all secrets usually far exceed actual needs. Use broad permissions only when the provider lacks fine-grained controls and the justification, scope, and compensating controls have been explicitly reviewed.
 
-Nếu provider API yêu cầu quyền đọc danh sách ở phạm vi account để tìm tài nguyên, hãy giới hạn quyền đó trong account/project chuyên dụng và lọc kết quả bằng metadata do broker quản lý. Không mở rộng quyền xóa hoặc ghi chỉ để giải quyết một truy vấn đọc.
+If a provider API requires account-level list permissions to locate resources, restrict that permission to a dedicated account/project and filter results using broker-managed metadata. Never widen delete or write permissions just to solve a read query.
 
-## 3. Lập ma trận quyền trước khi cấu hình IAM
+## 3. Building a Permission Matrix Before Configuring IAM
 
-Trước khi tạo IAM policy hoặc Kubernetes Role, hãy liệt kê thao tác mà provider adapter thực hiện. Ma trận giúp phát hiện quyền thừa và hỗ trợ review bảo mật.
+Before creating an IAM policy or Kubernetes Role, list the operations performed by each provider adapter. A matrix exposes excess permissions and supports security reviews.
 
-Ví dụ cho broker quản lý PostgreSQL:
+Example for a broker managing PostgreSQL:
 
-| Tác vụ adapter | Cần thực hiện | Không cần mặc định |
+| Adapter Task | Required Action | Not Needed by Default |
 |---|---|---|
-| Tạo database instance | Tạo database resource và gắn tag broker | Sửa IAM policy của account |
-| Kiểm tra provision | Đọc trạng thái operation/resource | Đọc dữ liệu ứng dụng trong database |
-| Tăng storage | Sửa thông số storage của resource được quản lý | Thay đổi network của mọi resource |
-| Tạo binding | Tạo database role/user có quyền theo binding | Tạo user quản trị cloud |
-| Thu hồi binding | Disable/drop đúng role/user | Xóa database instance |
-| Deprovision | Xóa resource thuộc instance đã xác minh | Xóa resource không có marker của broker |
-| Reconciliation | Đọc resource và đối chiếu tag/ID | Liệt kê secret của tenant khác |
+| Create database instance | Create database resource and attach broker tags | Modify account IAM policies |
+| Check provision | Read operation/resource status | Read application data inside the database |
+| Increase storage | Modify storage parameters of managed resource | Change networking across all resources |
+| Create binding | Create database role/user with binding permissions | Create cloud admin users |
+| Revoke binding | Disable/drop exact role/user | Delete the database instance |
+| Deprovision | Delete resource belonging to verified instance | Delete resources lacking broker markers |
+| Reconciliation | Read resources and match tags/IDs | List secrets belonging to other tenants |
 
-Từ ma trận này, tạo policy theo nguyên tắc:
+From this matrix, build policies following these rules:
 
-- Tách quyền control plane của cloud khỏi quyền data plane của database.
-- Tách thao tác instance khỏi thao tác binding nếu có thể.
-- Chỉ cho phép region, project, namespace và resource type đã được phê duyệt.
-- Dùng tag/label có nguồn gốc từ broker để xác định resource do broker sở hữu.
-- Không cho request parameters quyết định policy, role hoặc account mà broker sẽ sử dụng.
-- Review lại policy khi thêm tính năng provider mới hoặc thay đổi vòng đời service.
+- Separate cloud control-plane permissions from database data-plane permissions.
+- Separate instance operations from binding operations where possible.
+- Allow only approved regions, projects, namespaces, and resource types.
+- Use broker-originated tags/labels to identify broker-owned resources.
+- Never allow request parameters to dictate the policy, role, or account used by the broker.
+- Re-review policies whenever adding new provider features or changing the service lifecycle.
 
-## 4. Ưu tiên workload identity và credential ngắn hạn
+## 4. Preferring Workload Identity and Short-Lived Credentials
 
-Cách an toàn thường là để broker chứng minh danh tính bằng môi trường runtime, sau đó nhận token ngắn hạn từ identity provider. Nhờ vậy, ứng dụng không cần mang theo access key dài hạn trong file cấu hình.
+The safest approach is usually for the broker to prove its identity via the runtime environment and receive short-lived tokens from an identity provider. That way, the application does not need to carry long-lived access keys in configuration files.
 
-| Hạ tầng | Cơ chế nên xem xét | Cách hoạt động |
+| Infrastructure | Mechanism to Consider | How It Works |
 |---|---|---|
-| AWS | IAM role cho workload, EKS Pod Identity hoặc IRSA | Pod/compute workload nhận temporary credentials gắn với IAM role |
-| Google Cloud | Workload Identity Federation hoặc service account impersonation | Workload chứng minh danh tính bên ngoài để nhận token của service account |
-| Azure | Managed Identity / workload identity | Workload lấy token từ Microsoft Entra ID mà không lưu client secret dài hạn |
-| Kubernetes | ServiceAccount token ngắn hạn và RBAC | Pod dùng danh tính Kubernetes để gọi API server trong namespace/phạm vi được cấp |
-| Hệ thống on-premises | Vault hoặc identity broker | Workload xác thực với hệ thống cấp credential để nhận secret/token theo policy |
+| AWS | IAM role for workloads, EKS Pod Identity, or IRSA | Pod/compute workload receives temporary credentials bound to an IAM role |
+| Google Cloud | Workload Identity Federation or service account impersonation | Workload proves external identity to obtain a service account token |
+| Azure | Managed Identity / workload identity | Workload acquires tokens from Microsoft Entra ID without storing long-lived client secrets |
+| Kubernetes | Short-lived ServiceAccount tokens and RBAC | Pod uses Kubernetes identity to call the API server within granted namespaces/scopes |
+| On-premises systems | Vault or identity broker | Workload authenticates with a credential issuer to receive policy-scoped secrets/tokens |
 
-Credential ngắn hạn giảm thời gian sử dụng được nếu bị lộ. Broker nên yêu cầu token có audience và scope phù hợp, không nhận token có quyền rộng hơn nhu cầu của provider adapter.
+Short-lived credentials reduce exposure windows if compromised. The broker should request tokens with the appropriate audience and scope, never receiving tokens broader than the provider adapter requires.
 
-### Luồng cấp token
+### Token Issuance Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -114,32 +114,32 @@ sequenceDiagram
     participant IAM as IAM policy
     participant API as Provider API
 
-    W->>ID: Chứng minh workload identity
-    ID->>IAM: Kiểm tra role và policy
-    IAM-->>ID: Quyền được cấp
+    W->>ID: Prove workload identity
+    ID->>IAM: Check role and policy
+    IAM-->>ID: Granted permissions
     ID-->>W: Short-lived access token
-    W->>API: Gọi API với token
-    API->>IAM: Đánh giá action/resource
-    IAM-->>API: Allow hoặc deny
-    API-->>W: Kết quả thao tác
+    W->>API: Call API with token
+    API->>IAM: Evaluate action/resource
+    IAM-->>API: Allow or deny
+    API-->>W: Operation result
 ~~~
 
-Token có thời hạn hết hiệu lực. Provider client hoặc credential provider cần làm mới trước thời điểm hết hạn với một khoảng đệm, có jitter để nhiều replica không refresh cùng lúc. Không cache token vô thời hạn hoặc giả định token vẫn hợp lệ sau khi workload identity bị thu hồi.
+Tokens have expiration times. The provider client or credential provider must refresh before expiration with a buffer and jitter so multiple replicas do not refresh simultaneously. Never cache tokens indefinitely or assume a token remains valid after workload identity revocation.
 
-## 5. Khi nào phải dùng static credential?
+## 5. When Are Static Credentials Necessary?
 
-Một số provider hoặc môi trường cũ chưa hỗ trợ workload identity. Khi đó, broker có thể phải dùng client secret, API key hoặc access key. Đây nên là phương án có kiểm soát:
+Some legacy providers or environments do not yet support workload identity. In those cases, the broker may need a client secret, API key, or access key. This should remain a tightly controlled fallback:
 
-- Lưu secret trong Vault, cloud secret manager hoặc hệ thống quản lý secret chuyên dụng.
-- Chỉ cấp quyền đọc secret cho service identity của broker.
-- Tách secret theo môi trường và provider account.
-- Đặt thời hạn, rotation schedule và quy trình thu hồi.
-- Không commit secret vào Git, Docker image, Helm values hoặc file cấu hình chia sẻ.
-- Không truyền secret qua query string, log, tracing hoặc thông báo lỗi.
-- Có thể cấp credential riêng cho từng provider account hoặc nhóm tenant.
-- Theo dõi lần sử dụng cuối, ngày tạo và ngày hết hạn.
+- Store secrets in Vault, a cloud secret manager, or a dedicated secret management system.
+- Grant secret read permissions only to the broker's service identity.
+- Separate secrets by environment and provider account.
+- Define expiration dates, rotation schedules, and revocation procedures.
+- Never commit secrets to Git, Docker images, Helm values, or shared configuration files.
+- Never pass secrets in query strings, logs, tracing, or error messages.
+- Consider issuing separate credentials per provider account or tenant group.
+- Track last-used timestamps, creation dates, and expiration dates.
 
-Không nên đặt giá trị secret trực tiếp trong application.yml. File cấu hình chỉ nên chứa chế độ xác thực và tham chiếu tới secret:
+Do not place secret values directly inside `application.yml`. Configuration files should only specify the authentication mode and a reference to the secret:
 
 ~~~yaml
 broker:
@@ -154,13 +154,13 @@ broker:
       secret-reference: secret://broker/providers/legacy-api
 ~~~
 
-Đoạn cấu hình trên chỉ chứa metadata và secret reference. Không đặt access key, client secret hoặc password thật vào YAML. Giá trị secret được lấy ở runtime từ hệ thống được phân quyền.
+The configuration snippet above contains only metadata and secret references. Never place real access keys, client secrets, or passwords in YAML. Secret values are fetched at runtime from an authorized store.
 
-## 6. Tổ chức lớp credential trong Spring
+## 6. Structuring the Credential Layer in Spring
 
-Không nên để mỗi provider adapter tự đọc environment variable hoặc tự giải mã secret. Hãy định nghĩa abstraction để các adapter nhận credential theo provider/account đã được broker lựa chọn.
+Do not let every provider adapter read environment variables or decrypt secrets independently. Define an abstraction so adapters receive credentials for the provider/account selected by the broker.
 
-Ví dụ mô hình:
+Example model:
 
 ~~~java
 import java.time.Instant;
@@ -185,9 +185,9 @@ public interface ProviderCredentialProvider {
 }
 ~~~
 
-**ProviderTarget** chứa tham chiếu account đã được broker xác thực. **ProviderSession** đại diện cho token và thời điểm hết hạn. Implementation có thể lấy token qua workload identity, SDK credential chain hoặc secret manager.
+`ProviderTarget` holds the account reference verified by the broker. `ProviderSession` represents the token and its expiration timestamp. Implementations can obtain tokens via workload identity, SDK credential chains, or a secret manager.
 
-Ví dụ service dùng credential provider:
+Example service using the credential provider:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -219,11 +219,11 @@ public class ProviderProvisioningGateway {
 }
 ~~~
 
-Đây là ví dụ kiến trúc rút gọn; các kiểu ProviderApiClient, ProvisionCommand và ProviderResult thuộc domain của ứng dụng. Trong hệ thống thật, token nên được giữ trong memory trong thời gian cần thiết, không đưa vào log hoặc exception. Nếu SDK provider đã hỗ trợ credential refresh, ưu tiên sử dụng credential chain chính thức của SDK thay vì tự viết cơ chế ký request.
+This is an abbreviated architectural example; `ProviderApiClient`, `ProvisionCommand`, and `ProviderResult` belong to the application domain. In production systems, keep tokens in memory only as long as needed and never emit them into logs or exceptions. If a provider SDK already supports credential refresh, prefer the SDK's official credential chain rather than writing custom request-signing logic.
 
-### Tách cấu hình không bí mật khỏi credential
+### Separating Non-Secret Configuration from Credentials
 
-Có thể dùng **@ConfigurationProperties** để bind provider ID, region, account reference và credential mode. Credential provider sẽ chịu trách nhiệm lấy token khi cần.
+`@ConfigurationProperties` can be used to bind provider ID, region, account reference, and credential mode. The credential provider is responsible for acquiring tokens when needed.
 
 ~~~java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -239,13 +239,13 @@ public record ProviderProperties(
 }
 ~~~
 
-Không thêm trường accessKey, secretKey hoặc password vào properties object dùng chung nếu không có yêu cầu cụ thể. Nếu bắt buộc bind secret từ secret manager, hãy dùng type và lifecycle có kiểm soát, hạn chế log object và tránh đưa giá trị bí mật vào actuator endpoint.
+Do not add `accessKey`, `secretKey`, or `password` fields to shared properties objects unless specifically required. If binding a secret from a secret manager is unavoidable, use a controlled type and lifecycle, avoid logging the object, and keep secret values out of actuator endpoints.
 
-## 7. Phân quyền theo tài nguyên và theo tenant
+## 7. Authorization by Resource and Tenant
 
-Một broker có thể quản lý tài nguyên cho nhiều organization hoặc tenant. Không nên cho caller tự gửi account ID, role ARN, project ID hoặc Kubernetes namespace rồi broker sử dụng trực tiếp.
+A broker may manage resources for multiple organizations or tenants. Never allow callers to submit an account ID, role ARN, project ID, or Kubernetes namespace and have the broker use it directly.
 
-Thay vào đó, broker duy trì mapping đã được quản trị:
+Instead, the broker maintains a managed mapping:
 
 ~~~mermaid
 flowchart TD
@@ -259,29 +259,29 @@ flowchart TD
     F --> G["Short-lived provider session"]
 ~~~
 
-Ví dụ mapping nội bộ:
+Example internal mapping:
 
-| Tenant đã xác thực | Provider account reference | Region | Namespace |
+| Authenticated Tenant | Provider Account Reference | Region | Namespace |
 |---|---|---|---|
 | org-001 | cloud-account-a | ap-southeast-1 | broker-org-001 |
 | org-002 | cloud-account-b | ap-southeast-2 | broker-org-002 |
 
-Giá trị tenant phải đến từ danh tính hoặc context đã được broker xác minh. Không tin một field organization trong parameters nếu chưa ràng buộc với caller. Việc chọn account và namespace phải qua policy phía server.
+Tenant identifiers must come from an identity or context verified by the broker. Do not trust an `organization` field in `parameters` unless bound to the caller. Account and namespace selection must pass through server-side policy.
 
-Các mô hình cách ly có thể gồm:
+Isolation models can include:
 
-- **Một account riêng cho mỗi tenant:** cách ly tốt, nhưng tăng chi phí vận hành.
-- **Một account cho một nhóm tenant:** cân bằng giữa cách ly và quản lý.
-- **Một account chung với resource boundary:** cần policy chặt, tag/label bắt buộc và kiểm tra ownership trước mọi thao tác.
-- **Một role được assume theo tenant:** broker dùng workload identity gốc để nhận role giới hạn cho account hoặc tenant đã được ánh xạ.
+- **Dedicated account per tenant:** strong isolation, higher operational overhead.
+- **Account per tenant group:** balance between isolation and management.
+- **Shared account with resource boundaries:** requires strict policies, mandatory tags/labels, and ownership checks before every operation.
+- **Tenant-assumed role:** the broker uses its base workload identity to assume a restricted role scoped to the mapped account or tenant.
 
-Dù chọn mô hình nào, không cho phép tenant tự chọn credential của provider hoặc chỉ định một role bất kỳ trong request OSB API.
+Regardless of model, never allow tenants to pick provider credentials or specify an arbitrary role in OSB API requests.
 
-## 8. Ví dụ least privilege trên Kubernetes
+## 8. Least Privilege Example on Kubernetes
 
-Nếu provider là Kubernetes API, broker thường cần tạo và quản lý một số resource trong namespace được chỉ định. Hãy dùng **Role** và **RoleBinding** theo namespace thay vì cấp **cluster-admin** cho ServiceAccount của broker.
+When the provider is the Kubernetes API, the broker typically needs to create and manage certain resources within designated namespaces. Use namespace-scoped **Role** and **RoleBinding** rather than granting **cluster-admin** to the broker's ServiceAccount.
 
-Ví dụ Role giới hạn trong namespace chuyên dụng:
+Example Role scoped to a dedicated namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -298,7 +298,7 @@ rules:
     verbs: ["get", "list", "watch", "create", "patch", "delete"]
 ~~~
 
-Gắn Role với ServiceAccount của broker trong cùng namespace:
+Bind the Role to the broker's ServiceAccount in that namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -316,96 +316,96 @@ roleRef:
   name: service-broker-resource-manager
 ~~~
 
-RoleBinding trong ví dụ có thể tham chiếu ServiceAccount ở namespace khác. Role vẫn giới hạn quyền được cấp trong namespace **broker-org-001**. Cần kiểm tra chính xác namespace và resource type mà adapter thực sự sử dụng.
+The RoleBinding in this example can reference a ServiceAccount in a different namespace. The Role still confines granted permissions to the **broker-org-001** namespace. Verify the exact namespaces and resource types that the adapter actually uses.
 
-Nếu broker cần quản lý Kubernetes Secret, hãy bổ sung quyền tối thiểu cho đúng use case. Quyền **list** hoặc **watch** trên secrets có thể cho phép đọc nhiều secret trong namespace; không thêm các verb đó chỉ để tiện debug. Kubernetes RBAC cũng không thể giới hạn quyền create bằng resourceNames theo cách mà nhiều người thường kỳ vọng. Có thể cần namespace riêng, admission policy hoặc external secret controller để giới hạn phạm vi.
+If the broker needs to manage Kubernetes Secrets, add minimal permissions for that exact use case. `list` or `watch` permissions on secrets can expose many secrets in the namespace; do not add those verbs merely for debugging convenience. Kubernetes RBAC also cannot restrict `create` using `resourceNames` in the way many people expect. Separate namespaces, admission policies, or external secret controllers may be needed to bound scope.
 
-ServiceAccount của broker nên có automountServiceAccountToken và projected token được cấu hình theo yêu cầu của cluster. Nếu broker không cần gọi Kubernetes API từ một pod cụ thể, không cần mount token vào container đó. Không cấp ClusterRoleBinding rộng chỉ vì broker cần tạo tài nguyên trong một namespace.
+The broker's ServiceAccount should configure `automountServiceAccountToken` and projected tokens according to cluster requirements. If a specific pod does not need to call the Kubernetes API, do not mount the token into that container. Never grant a broad ClusterRoleBinding just because the broker needs to create resources in a single namespace.
 
-## 9. Ví dụ quyền trên cloud provider
+## 9. Permission Examples on Cloud Providers
 
-Với AWS, Google Cloud hoặc Azure, nên dùng IAM role, service account hoặc managed identity gắn với workload. Policy cần giới hạn theo resource type, account/project, region, tag hoặc resource group mà provider hỗ trợ.
+With AWS, Google Cloud, or Azure, use IAM roles, service accounts, or managed identities attached to workloads. Policies must restrict by resource type, account/project, region, tags, or resource groups supported by the provider.
 
-Một policy review cho broker quản lý database nên xem xét riêng:
+A policy review for a database-managing broker should examine:
 
-| Nhóm quyền | Câu hỏi review |
+| Permission Group | Review Questions |
 |---|---|
-| Create | Có chỉ tạo được database resource thuộc service broker không? |
-| Read | Có cần đọc mọi database trong account hay chỉ resource được quản lý? |
-| Modify | Có giới hạn thuộc tính update và phạm vi resource không? |
-| Delete | Có yêu cầu tag/ownership trước khi xóa không? |
-| Identity | Broker có cần tạo IAM user/role hay chỉ database principal? |
-| Pass/impersonate role | Có thể giới hạn role được ủy quyền cụ thể không? |
-| Secret access | Có chỉ đọc secret prefix hoặc secret ID của broker không? |
-| Network | Có cần sửa security group/firewall không, và phạm vi nào? |
+| Create | Can it only create database resources belonging to the service broker? |
+| Read | Does it need to read every database in the account or only managed resources? |
+| Modify | Are updatable attributes and resource scopes restricted? |
+| Delete | Are tags/ownership verified before deletion? |
+| Identity | Does the broker need to create IAM users/roles or only database principals? |
+| Pass/impersonate role | Can delegated roles be restricted to specific targets? |
+| Secret access | Can it only read the broker's secret prefix or secret IDs? |
+| Network | Does it need to modify security groups/firewalls, and within what scope? |
 
-Không cấp quyền sửa IAM, network hoặc secret chỉ vì chúng có thể hữu ích trong tương lai. Khi tính năng mới cần quyền mới, cập nhật policy cùng thay đổi code và review như một phần của release.
+Do not grant permissions to modify IAM, networking, or secrets simply because they might be useful in the future. When a new feature requires new permissions, update the policy alongside code changes and review them together as part of the release.
 
-## 10. Quản lý secret và rotation
+## 10. Secret Management and Rotation
 
-Credential dài hạn cần được thay trước khi hết hạn hoặc ngay khi có dấu hiệu bị lộ. Rotation phải phối hợp giữa identity provider, broker runtime và provider adapter để tránh gián đoạn thao tác.
+Long-lived credentials must be replaced before expiration or immediately upon signs of compromise. Rotation must coordinate between the identity provider, broker runtime, and provider adapter to avoid interrupting operations.
 
-### Rotation cho credential ngắn hạn
+### Rotation for Short-Lived Credentials
 
-Với workload identity và token ngắn hạn:
+With workload identity and short-lived tokens:
 
-1. Theo dõi thời điểm hết hạn của token.
-2. Làm mới trước hạn với một khoảng đệm.
-3. Thêm jitter để các replica không refresh đồng thời.
-4. Nếu refresh thất bại, retry có giới hạn và phân loại lỗi.
-5. Không tiếp tục dùng token đã hết hạn.
-6. Theo dõi tỷ lệ refresh lỗi và thời gian còn lại của token.
+1. Track the token's expiration timestamp.
+2. Refresh ahead of expiration with a safety buffer.
+3. Add jitter so replicas do not refresh at the same instant.
+4. If refresh fails, perform bounded retries and classify the error.
+5. Never continue using an expired token.
+6. Monitor refresh failure rates and remaining token lifetime.
 
-### Rotation cho API key hoặc client secret dài hạn
+### Rotation for Long-Lived API Keys or Client Secrets
 
-Với provider chỉ hỗ trợ static secret, dùng quy trình thay thế có overlap nếu provider cho phép:
+For providers that only support static secrets, use an overlapping replacement process when supported by the provider:
 
-1. Tạo credential mới với cùng phạm vi quyền tối thiểu.
-2. Lưu phiên bản mới vào secret manager.
-3. Cập nhật broker để đọc phiên bản mới hoặc refresh secret reference.
-4. Kiểm tra một thao tác provider không gây side effect để xác nhận credential mới hoạt động.
-5. Chuyển toàn bộ replica sang credential mới.
-6. Theo dõi lỗi xác thực và xác nhận không còn request dùng credential cũ.
-7. Thu hồi credential cũ.
-8. Ghi audit record về người thực hiện, thời điểm và phiên bản.
+1. Create a new credential with the same least-privilege scope.
+2. Store the new version in the secret manager.
+3. Update the broker to read the new version or refresh the secret reference.
+4. Run a non-mutating provider operation to confirm the new credential works.
+5. Switch all replicas to the new credential.
+6. Monitor authentication errors and confirm no requests still use the old credential.
+7. Revoke the old credential.
+8. Write an audit record noting the actor, timestamp, and version.
 
-Nếu provider không hỗ trợ hai credential đồng thời, cần kế hoạch rotation có cửa sổ bảo trì và khả năng rollback. Không xóa credential cũ trước khi xác nhận broker đã chuyển sang credential mới.
+If the provider does not support two active credentials simultaneously, schedule a rotation plan with a maintenance window and rollback capability. Never delete the old credential before confirming the broker has switched to the new one.
 
-### Cache và refresh
+### Caching and Refreshing
 
-Không cache secret vô thời hạn. Cache nên có TTL ngắn, gắn với expiry của token và có cơ chế invalidation khi secret version thay đổi. Với nhiều replica, tránh để tất cả replica cùng refresh bằng một nhịp; dùng jitter hoặc refresh coordination nếu cần.
+Never cache secrets indefinitely. Caches should have a short TTL tied to token expiration and support invalidation when secret versions change. Across multiple replicas, avoid having all replicas refresh in lockstep; use jitter or refresh coordination if needed.
 
-Không ghi giá trị token vào metric label, log, trace attribute hoặc exception message. Chỉ ghi provider ID, account reference đã được mask, credential version, expiry bucket và kết quả refresh.
+Never record token values in metric labels, logs, trace attributes, or exception messages. Log only the provider ID, masked account reference, credential version, expiry bucket, and refresh outcome.
 
-## 11. Xử lý credential bị từ chối hoặc provider không khả dụng
+## 11. Handling Rejected Credentials or Unavailable Providers
 
-Provider call có thể thất bại vì token hết hạn, policy bị thu hồi, account bị khóa, quota hoặc provider API tạm lỗi. Không nên gom tất cả thành một lỗi provision chung.
+Provider calls can fail due to expired tokens, revoked policies, locked accounts, quotas, or transient provider API errors. Do not collapse all of these into a single generic provision error.
 
-| Nhóm lỗi | Cách xử lý |
+| Error Group | Handling Approach |
 |---|---|
-| Token hết hạn | Refresh token/credential rồi retry một lần nếu thao tác an toàn |
-| Permission denied | Không retry liên tục; ghi nhận action/resource bị từ chối và báo vận hành |
-| Account hoặc role bị vô hiệu hóa | Dừng thao tác, cảnh báo cấu hình identity |
-| Secret manager timeout | Retry có giới hạn, giữ operation ở trạng thái chưa kết luận |
-| Provider throttling | Backoff có jitter và tôn trọng retry-after nếu có |
-| Provider 5xx hoặc network timeout | Kiểm tra idempotency/provider operation trước khi retry |
-| Resource không thuộc broker | Không xóa hoặc sửa; yêu cầu reconciliation/manual review |
-| Policy thay đổi giữa operation | Xác minh quyền hiện tại trước side effect tiếp theo |
+| Expired token | Refresh token/credential and retry once if the operation is safe |
+| Permission denied | Do not continuously retry; log the denied action/resource and alert operations |
+| Disabled account or role | Halt operation and alert on identity configuration |
+| Secret manager timeout | Bounded retry; keep operation in an inconclusive state |
+| Provider throttling | Backoff with jitter and respect `retry-after` if present |
+| Provider 5xx or network timeout | Check idempotency/provider operation before retrying |
+| Resource not owned by broker | Do not delete or modify; require reconciliation/manual review |
+| Policy changed mid-operation | Re-verify current permissions before the next side effect |
 
-Khi provider trả permission denied, không tự động xin quyền rộng hơn. Hãy xác định action và resource cụ thể bị từ chối, sau đó cập nhật IAM policy qua quy trình quản trị có review.
+When a provider returns permission denied, never automatically request broader permissions. Identify the specific denied action and resource, then update the IAM policy through a reviewed governance workflow.
 
-Nếu timeout xảy ra sau khi provider có thể đã thực hiện thao tác, hãy tra cứu provider operation ID hoặc resource marker trước khi gửi lại. Retry một lệnh tạo tài nguyên mà không có idempotency có thể tạo resource trùng.
+If a timeout occurs after the provider may have executed the operation, look up the provider operation ID or resource marker before resending. Retrying a resource creation command without idempotency can create duplicate resources.
 
-## 12. Audit và quan sát việc sử dụng quyền
+## 12. Auditing and Observing Permission Usage
 
-Mọi provider call quan trọng nên có audit context để trả lời được workload nào đã thực hiện thao tác, trên account nào và vì sao.
+Every significant provider call should carry audit context answering which workload executed the operation, on which account, and why.
 
-Một audit event có thể ghi:
+An audit event can record:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | actor | broker-service-account |
-| tenant reference | org-001 đã được xác minh |
+| tenant reference | verified org-001 |
 | provider | aws / gcp / azure / kubernetes |
 | account reference | cloud-account-a |
 | operation ID | op-123 |
@@ -415,94 +415,93 @@ Một audit event có thể ghi:
 | credential mode | workload-identity |
 | credential version | version-12 |
 | result | allowed / denied / success / failure |
-| timestamp | Thời điểm thực hiện |
-| correlation ID | ID liên kết log giữa các thành phần |
+| timestamp | execution timestamp |
+| correlation ID | ID linking logs across components |
 
-Không ghi access token, client secret, private key, password hoặc toàn bộ HTTP Authorization header. Nếu cần liên kết với một credential, chỉ ghi secret version hoặc fingerprint không thể dùng để khôi phục secret.
+Never log access tokens, client secrets, private keys, passwords, or full HTTP `Authorization` headers. If you need to correlate with a credential, log only the secret version or a non-reversible fingerprint.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số provider request theo action và kết quả.
-- Số lỗi permission denied theo provider/account.
-- Tỷ lệ token refresh thành công.
-- Số credential sắp hết hạn.
-- Số provider call dùng static credential.
-- Số resource bị từ chối do không xác minh được ownership.
-- Số thao tác bị dừng do policy hoặc account mapping.
+- Provider request count by action and result.
+- Permission denied error count by provider/account.
+- Token refresh success rate.
+- Count of credentials nearing expiration.
+- Count of provider calls using static credentials.
+- Count of resources rejected due to unverified ownership.
+- Count of operations halted due to policy or account mapping.
 
-Cảnh báo nên hướng tới sự kiện có thể hành động, ví dụ token refresh thất bại liên tục, credential sắp hết hạn hoặc một action mới bị IAM từ chối sau khi deploy.
+Alerts should target actionable events, such as repeated token refresh failures, expiring credentials, or a new action denied by IAM right after deployment.
 
-## 13. Kiểm thử credential provider và least privilege
+## 13. Testing Credential Providers and Least Privilege
 
-Kiểm thử không chỉ xác minh provider call thành công. Cần chứng minh broker không thể thực hiện những thao tác ngoài quyền đã cấp.
+Testing must not only verify that provider calls succeed. It must prove the broker cannot perform operations beyond its granted permissions.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Broker lấy token từ workload identity | Không cần static secret trong cấu hình |
-| Token gần hết hạn | Credential provider refresh trước khi hết hạn |
-| Token hết hạn | Không gửi request bằng token cũ |
-| Policy cho phép create trong account A | Tạo resource trong account A thành công |
-| Request chọn account không nằm trong mapping | Bị từ chối trước provider call |
-| Action không có trong IAM policy | Provider trả permission denied, broker không mở rộng quyền |
-| Resource không có tag/label ownership | Không cho update/delete |
-| Tenant A yêu cầu resource tenant B | Authorization thất bại |
-| Secret reference không tồn tại | Operation báo lỗi có kiểm soát, không log secret |
-| Rotation sang secret version mới | Broker dùng version mới trước khi revoke version cũ |
-| Kubernetes Role chỉ ở một namespace | Không truy cập resource namespace khác |
-| Kubernetes broker không cần đọc Secret | Không có quyền list/watch secrets |
-| Log và trace | Không xuất hiện token hoặc secret plaintext |
-| Provider timeout sau create | Reconciliation tránh tạo resource trùng |
+| Broker acquires token from workload identity | No static secret required in configuration |
+| Token nearing expiration | Credential provider refreshes before expiration |
+| Expired token | Does not send requests with the stale token |
+| Policy allows create in account A | Resource creation in account A succeeds |
+| Request picks account outside mapping | Rejected before calling provider |
+| Action absent from IAM policy | Provider returns permission denied; broker does not escalate permissions |
+| Resource lacks ownership tag/label | Blocks update/delete |
+| Tenant A requests Tenant B's resource | Authorization fails |
+| Non-existent secret reference | Operation fails cleanly without logging secrets |
+| Rotation to new secret version | Broker switches to new version before revoking old version |
+| Kubernetes Role scoped to one namespace | Cannot access resources in other namespaces |
+| Kubernetes broker does not need to read Secrets | Has no `list`/`watch` permissions on secrets |
+| Logs and traces | No plaintext tokens or secrets appear |
+| Provider timeout after create | Reconciliation avoids creating duplicate resources |
 
-Nên có unit test cho credential provider, integration test với IAM sandbox hoặc cluster test và policy test để xác minh cả quyền được phép lẫn quyền bị từ chối. Mock một provider client luôn trả success không chứng minh least privilege đang hoạt động.
+Include unit tests for credential providers, integration tests against an IAM sandbox or test cluster, and policy tests verifying both allow and deny paths. Mocking a provider client that always returns success does not prove least privilege works.
 
-## 14. Quy trình triển khai cho một provider mới
+## 14. Rollout Process for a New Provider
 
-Khi thêm AWS, Google Cloud, Azure, Kubernetes hoặc provider nội bộ, hãy thực hiện theo trình tự:
+When onboarding AWS, Google Cloud, Azure, Kubernetes, or an internal provider, proceed in order:
 
-1. Liệt kê resource mà offering sẽ tạo, update, đọc và xóa.
-2. Viết ma trận action/resource cho từng operation.
-3. Chọn workload identity hoặc cơ chế credential ngắn hạn nếu provider hỗ trợ.
-4. Tạo account/project/namespace hoặc role chuyên dụng cho broker.
-5. Viết policy giới hạn action, resource, region và tenant scope.
-6. Thiết kế mapping tenant đã xác thực sang provider account reference.
-7. Tạo ProviderCredentialProvider và provider adapter riêng.
-8. Đưa secret vào secret manager; cấu hình Spring chỉ giữ metadata và reference.
-9. Thiết lập refresh, rotation, audit và alert.
-10. Kiểm thử permission allow/deny, tenant isolation, token expiry và resource ownership.
-11. Triển khai theo môi trường dev/staging trước production.
-12. Review policy định kỳ và thu hồi quyền không còn được code sử dụng.
+1. List the resources the offering will create, update, read, and delete.
+2. Write an action/resource matrix for each operation.
+3. Choose workload identity or a short-lived credential mechanism if supported by the provider.
+4. Provision a dedicated account/project/namespace or role for the broker.
+5. Author policies restricting actions, resources, regions, and tenant scope.
+6. Design the mapping from authenticated tenants to provider account references.
+7. Build a dedicated `ProviderCredentialProvider` and provider adapter.
+8. Place secrets in the secret manager; Spring configuration holds only metadata and references.
+9. Set up refresh, rotation, auditing, and alerts.
+10. Test allow/deny permissions, tenant isolation, token expiry, and resource ownership.
+11. Roll out through dev/staging environments before production.
+12. Periodically review policies and revoke permissions no longer used by code.
 
-Khi thay đổi provider adapter, hãy cập nhật ma trận quyền và policy cùng thay đổi chức năng. Không đợi tới lúc production báo permission denied mới cấp một role quản trị rộng để khắc phục nhanh.
+When modifying a provider adapter, update the permission matrix and policies alongside functional changes. Never wait until production reports permission denied and then attach a broad admin role as a quick fix.
 
-## 15. Checklist review bảo mật
+## 15. Security Review Checklist
 
-Trước khi đưa broker kết nối provider vào production, kiểm tra:
+Before promoting a provider-connected broker to production, verify:
 
-- Platform credential, provider credential và binding credential được tách biệt.
-- Broker chạy bằng workload identity hoặc credential ngắn hạn khi có thể.
-- Không có secret plaintext trong Git, image, log, trace hoặc application YAML.
-- IAM policy chỉ cấp action cần thiết cho đúng resource/account/region.
-- Quyền tạo, sửa, xóa và đọc được review riêng.
-- Tenant-to-account mapping do broker quản lý và được xác minh.
-- Provider resource có tag/label để xác định ownership.
-- Kubernetes dùng Role/RoleBinding theo namespace, không cấp cluster-admin tùy tiện.
-- Token và secret có expiry, rotation, invalidation và audit.
-- Permission denied không dẫn tới tự động mở rộng quyền.
-- Retry provider call có idempotency và reconciliation.
-- Test chứng minh cả allow và deny path.
-- Có alert cho credential expiry, refresh failure và permission drift.
+- Platform credentials, provider credentials, and binding credentials are kept separate.
+- The broker runs using workload identity or short-lived credentials whenever possible.
+- No plaintext secrets exist in Git, images, logs, traces, or application YAML.
+- IAM policies grant only required actions for the exact resources/accounts/regions.
+- Create, modify, delete, and read permissions are reviewed independently.
+- Tenant-to-account mappings are broker-managed and verified.
+- Provider resources carry tags/labels to establish ownership.
+- Kubernetes uses namespace-scoped Role/RoleBinding without granting `cluster-admin` arbitrarily.
+- Tokens and secrets have expiration, rotation, invalidation, and auditing.
+- Permission denied never triggers automatic privilege escalation.
+- Retries on provider calls enforce idempotency and reconciliation.
+- Tests verify both allow and deny paths.
+- Alerts exist for credential expiration, refresh failures, and permission drift.
 
-## Kết luận
+## Conclusion
 
-Broker cần một danh tính riêng để quản lý tài nguyên ở provider, với quyền vừa đủ cho provision, update, bind, unbind, deprovision và reconciliation. Hãy tách credential của platform, broker và consumer; ưu tiên workload identity cùng token ngắn hạn; lưu static secret trong secret manager; giới hạn IAM theo action, resource, account, region và tenant; đồng thời thiết kế rotation, audit và kiểm thử deny path. Trong Spring Cloud Service Broker, một **ProviderCredentialProvider** và provider adapter tách biệt giúp các thao tác hạ tầng sử dụng đúng danh tính, giảm quyền thừa và giữ credential ngoài luồng dữ liệu OSB API.
+A broker needs a dedicated identity to manage resources at providers, with just enough permissions for provision, update, bind, unbind, deprovision, and reconciliation. Separate platform, broker, and consumer credentials; prefer workload identity and short-lived tokens; store static secrets in a secret manager; scope IAM by action, resource, account, region, and tenant; and establish rotation, auditing, and deny-path testing. In Spring Cloud Service Broker, a dedicated **ProviderCredentialProvider** and provider adapter ensure infrastructure operations use the right identity, reduce excess privileges, and keep credentials out of OSB API data flows.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — quản lý cấu hình ứng dụng và nguồn cấu hình bên ngoài.
-- [AWS IAM Best Practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html) — least privilege, temporary credentials và workload roles.
-- [Google Cloud Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation) — xác thực workload mà không cần service account key dài hạn.
-- [Microsoft Entra Workload ID](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation) — federation và danh tính workload.
-- [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Role, ClusterRole, RoleBinding và quyền API.
-- [Kubernetes Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) — danh tính workload và token ServiceAccount.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — lưu trữ, rotation, truy cập và audit secret.
-
+- [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — managing application configuration and externalized configuration sources.
+- [AWS IAM Best Practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html) — least privilege, temporary credentials, and workload roles.
+- [Google Cloud Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation) — workload authentication without long-lived service account keys.
+- [Microsoft Entra Workload ID](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation) — federation and workload identities.
+- [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Role, ClusterRole, RoleBinding, and API permissions.
+- [Kubernetes Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) — workload identity and ServiceAccount tokens.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — storing, rotating, accessing, and auditing secrets.

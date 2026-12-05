@@ -1,61 +1,61 @@
-# Đặt tên flow và step rõ ràng
+# Naming Flows and Steps Clearly
 
-## 1. Vì sao tên lại quan trọng khi chạy parallel steps?
+## 1. Why Do Names Matter When Running Parallel Steps?
 
-Trong Spring Batch, **parallel steps** cho phép thực thi nhiều **nhánh flow độc lập** cùng lúc bằng một `TaskExecutor`. Ví dụ job nhập dữ liệu chạy đồng thời một nhánh nhập khách hàng và một nhánh nhập sản phẩm, sau đó đối soát kết quả. Khi job có vài nhánh và nhiều `StepExecution` cùng xuất hiện, những tên kiểu `step1`, `step2`, `flowA` nhanh chóng trở thành vấn đề: log khó hiểu, dashboard khó lọc, on-call không biết nhánh nào lỗi, còn người chỉnh sửa có thể vô tình đổi tên một step đã có checkpoint.
+In Spring Batch, **parallel steps** let you execute multiple **independent flow branches** concurrently using a `TaskExecutor`. For example, an ingestion job runs a customer import branch and a product import branch simultaneously, then reconciles the results. When a job has several branches and multiple `StepExecution`s appearing together, names like `step1`, `step2`, and `flowA` quickly become a problem: logs are hard to follow, dashboards are hard to filter, on-call engineers cannot tell which branch failed, and someone editing the code might accidentally rename a step that already has a checkpoint.
 
-Vì vậy, **tên `Job`, `Flow` và `Step` là một phần của hợp đồng vận hành**, không đơn thuần là tên biến Java. Tên step được đưa vào metadata để quản lý trạng thái và restart. Tên flow giúp cấu trúc điều phối dễ hiểu, còn tên bean và thread là những định danh **khác** cần đặt nhất quán nhưng không nên nhầm với tên step.
+Therefore, **`Job`, `Flow`, and `Step` names are part of the operational contract**, not merely Java variable names. Step names are persisted into metadata to manage state and restarts. Flow names clarify orchestration structure, while bean names and thread prefixes are **distinct** identifiers that should be named consistently without being confused with step names.
 
-Đây là bài học trong chương **Parallel Steps** của module `SPRING_BATCH_SCALING_OPERATIONS`, hướng đến workload dữ liệu lớn với multi-threaded step, parallel steps, partitioning và xử lý phân tán. Một naming convention tốt giúp đo bottleneck theo nhánh, kiểm tra thread safety/transaction, vận hành và khôi phục job đáng tin cậy.
+This lesson belongs to the **Parallel Steps** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module, targeting large-data workloads with multi-threaded steps, parallel steps, partitioning, and distributed processing. A sound naming convention helps measure per-branch bottlenecks, audit thread safety/transactions, and operate and recover jobs reliably.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt tên `Job`, `Flow`, `Step`, tên Spring bean và tiền tố thread.
-2. Thiết kế quy tắc đặt tên theo **nghiệp vụ – nhánh – hành động**, ổn định qua các lần chạy.
-3. Cấu hình parallel flows bằng `FlowBuilder` và `JobBuilder` với tên có nghĩa.
-4. Hiểu tại sao đổi tên step hoặc trùng tên step có thể gây nhầm lẫn về metadata/restart.
-5. Viết log, truy vấn metadata và bài kiểm thử cho phép theo dõi flow/step khi chạy song song.
+1. Distinguish between `Job`, `Flow`, and `Step` names, Spring bean names, and thread prefixes.
+2. Design a naming convention by **domain – branch – action** that stays stable across runs.
+3. Configure parallel flows with `FlowBuilder` and `JobBuilder` using meaningful names.
+4. Explain why renaming a step or duplicating a step name causes metadata/restart confusion.
+5. Write logs, metadata queries, and tests that track flows/steps during parallel execution.
 
-## 2. Nhận diện đúng năm loại tên
+## 2. Identifying All Five Name Types Correctly
 
-Giả sử job cần nhập khách hàng và sản phẩm:
+Suppose a job needs to import customers and products:
 
-| Định danh | Ví dụ | Nơi khai báo/quan sát | Vai trò |
+| Identifier | Example | Where Declared / Observed | Role |
 | --- | --- | --- | --- |
-| **Job name** | `nightlyCatalogImportJob` | `new JobBuilder("nightlyCatalogImportJob", repository)` | Định danh logic job, được lưu trong metadata `JobInstance` |
-| **Flow name** | `flow.catalog.products` | `new FlowBuilder<SimpleFlow>("flow.catalog.products")` | Định danh nhánh điều phối và các state của flow |
-| **Step name** | `catalog.products.extract` | `new StepBuilder("catalog.products.extract", repository)` | Định danh logic step, xuất hiện trong `StepExecution` |
-| **Spring bean name** | `productsExtractStep` | `@Bean("productsExtractStep")` | Khóa đăng ký/inject bean trong Spring ApplicationContext |
-| **Thread name prefix** | `catalog-split-` | `ThreadPoolTaskExecutor.setThreadNamePrefix(...)` | Hỗ trợ debug và thread dump, **không phải** tên Step |
+| **Job name** | `nightlyCatalogImportJob` | `new JobBuilder("nightlyCatalogImportJob", repository)` | Logical job identifier, stored in `JobInstance` metadata |
+| **Flow name** | `flow.catalog.products` | `new FlowBuilder<SimpleFlow>("flow.catalog.products")` | Identifies orchestration branch and flow states |
+| **Step name** | `catalog.products.extract` | `new StepBuilder("catalog.products.extract", repository)` | Logical step identifier, appears in `StepExecution` |
+| **Spring bean name** | `productsExtractStep` | `@Bean("productsExtractStep")` | Registration/injection key in Spring `ApplicationContext` |
+| **Thread name prefix** | `catalog-split-` | `ThreadPoolTaskExecutor.setThreadNamePrefix(...)` | Aids debugging and thread dumps; **not** a Step name |
 
-Một số sự phân biệt rất dễ sai:
+Several distinctions are easy to get wrong:
 
-- `@Bean("productsExtractStep")` đặt tên **bean**, không tự đổi tên được gán rõ trong `new StepBuilder("catalog.products.extract", ...)`.
-- `new FlowBuilder<SimpleFlow>("flow.catalog.products")` đặt tên **flow**; nó không đổi tên những step bên trong.
-- `new JobBuilder("nightlyCatalogImportJob", ...)` định danh **job**, không phải tên Java method tạo job.
-- `TaskExecutor` chạy `Flow` song song; tiền tố thread giúp tra cứu log nhưng tên thread thay đổi khi executor mở/tái sử dụng worker.
-- Flow name thông thường **không xuất hiện như một dòng `STEP_NAME`** trong bảng `BATCH_STEP_EXECUTION`. Bảng này ghi các step thực thi; flow là cấu trúc điều phối.
+- `@Bean("productsExtractStep")` sets the **bean** name; it does not override the explicit name passed to `new StepBuilder("catalog.products.extract", ...)`.
+- `new FlowBuilder<SimpleFlow>("flow.catalog.products")` sets the **flow** name; it does not rename the steps inside it.
+- `new JobBuilder("nightlyCatalogImportJob", ...)` identifies the **job**, not the Java factory method name.
+- `TaskExecutor` runs `Flow`s in parallel; thread prefixes help search logs, though thread names change as the executor scales or reuses workers.
+- A flow name normally **does not appear as a `STEP_NAME` row** in `BATCH_STEP_EXECUTION`. That table records executed steps; a flow is an orchestration structure.
 
-> **Chọn nguồn sự thật:** với tên nghiệp vụ của step, đọc `Step#getName()` hoặc `StepExecution#getStepName()`. Đừng suy ra tên step từ tên phương thức `@Bean` hay tên thread.
+> **Pick the source of truth:** for a step's business name, read `Step#getName()` or `StepExecution#getStepName()`. Never infer a step name from a `@Bean` method name or thread name.
 
-### 2.1. Dòng thời gian song song minh họa
+### 2.1. Illustrative Parallel Timeline
 
 ```text
 Job: nightlyCatalogImportJob
     |
     +-- Flow: flow.catalog.products --------------+
     |    Step: catalog.products.extract             |
-    |    Step: catalog.products.validate            |  chạy cùng thời gian
-    |                                               |  nhờ split executor
+    |    Step: catalog.products.validate            |  run concurrently
+    |                                               |  via split executor
     +-- Flow: flow.catalog.customers ---------------+
     |    Step: catalog.customers.extract             |
     |    Step: catalog.customers.normalize           |
     |                                               |
-    +---- Chờ cả hai flow hoàn tất ------------------+
+    +---- Wait for both flows to finish -------------+
          Step: catalog.merge-and-publish
 ```
 
-Ở đây các step **trong cùng một flow** chạy theo thứ tự `.next(...)`. Hai flow khác nhau có thể chạy đồng thời. Bước `catalog.merge-and-publish` chỉ được chuyển tới sau khi split đã kết thúc theo điều kiện exit status của flow. Không được hiểu rằng mọi step ở mọi nhánh chạy đồng thời với nhau.
+Here steps **within the same flow** run sequentially via `.next(...)`. Different flows can run concurrently. `catalog.merge-and-publish` is entered only after the split finishes according to flow exit status conditions. Do not assume every step across every branch runs concurrently with every other step.
 
 ```mermaid
 flowchart TB
@@ -66,56 +66,56 @@ flowchart TB
     S1 --> S2["Step: catalog.products.validate"]
     F2 --> S3["Step: catalog.customers.extract"]
     S3 --> S4["Step: catalog.customers.normalize"]
-    S2 --> B{Hai flow kết thúc?}
+    S2 --> B{Both flows finished?}
     S4 --> B
-    B -->|Thành công theo flow transitions| M["Step: catalog.merge-and-publish"]
+    B -->|Success per flow transitions| M["Step: catalog.merge-and-publish"]
 ```
 
-## 3. Quy ước đặt tên có thể sử dụng trong dự án
+## 3. A Naming Convention You Can Use in Projects
 
-Một convention đơn giản:
+A straightforward convention:
 
-- **Job:** `<domain><BusinessPurpose>Job`; ví dụ `nightlyCatalogImportJob` hoặc `monthlyBillingReconciliationJob`.
-- **Flow:** `flow.<domain>.<branch-or-purpose>`; ví dụ `flow.catalog.customers`, `flow.catalog.products`, `flow.catalog.parallel-import`.
-- **Step:** `<domain>.<branch>.<action>`; ví dụ `catalog.customers.normalize`, `catalog.products.validate`. Step cuối dùng tên có mục đích rõ: `catalog.merge-and-publish`.
-- **Bean:** tuân thủ Java camelCase, thêm hậu tố `Flow`, `Step`, `Job`, `TaskExecutor` tùy loại: `customersFlow`, `customersNormalizeStep`.
-- **Thread prefix:** tên ngắn nhưng nhận diện pipeline: `catalog-split-`; đây chỉ là tên dùng cho quan sát.
+- **Job:** `<domain><BusinessPurpose>Job`; e.g., `nightlyCatalogImportJob` or `monthlyBillingReconciliationJob`.
+- **Flow:** `flow.<domain>.<branch-or-purpose>`; e.g., `flow.catalog.customers`, `flow.catalog.products`, `flow.catalog.parallel-import`.
+- **Step:** `<domain>.<branch>.<action>`; e.g., `catalog.customers.normalize`, `catalog.products.validate`. Final steps use purpose-driven names: `catalog.merge-and-publish`.
+- **Bean:** follow Java camelCase with a `Flow`, `Step`, `Job`, or `TaskExecutor` suffix by type: `customersFlow`, `customersNormalizeStep`.
+- **Thread prefix:** short yet identifies the pipeline: `catalog-split-`; used purely for observability.
 
-Đây là **quy ước nhóm đề xuất**, không phải cú pháp đặc biệt Spring Batch bắt buộc. Chọn ký tự và độ dài tên tương thích với naming, monitoring và kho metadata của môi trường đang dùng; tránh dấu cách, emoji, ký tự tùy ý hoặc tên quá dài khó truy vấn.
+This is a **recommended team convention**, not special syntax enforced by Spring Batch. Choose characters and lengths compatible with your environment's naming, monitoring, and metadata store; avoid spaces, emojis, arbitrary symbols, or overly long names that are hard to query.
 
-### 3.1. Tên tốt phải trả lời được ba câu hỏi
+### 3.1. Good Names Must Answer Three Questions
 
-Một tên step rõ ràng giúp người vận hành hiểu:
+A clear step name helps operators understand:
 
-1. **Nghiệp vụ nào?** `catalog`, `billing`, `customer`.
-2. **Nguồn dữ liệu hoặc nhánh nào?** `products`, `customers`, `erp`, `crm`.
-3. **Thao tác hoặc mục đích gì?** `extract`, `normalize`, `validate`, `persist`, `publish`.
+1. **Which domain?** `catalog`, `billing`, `customer`.
+2. **Which data source or branch?** `products`, `customers`, `erp`, `crm`.
+3. **Which operation or purpose?** `extract`, `normalize`, `validate`, `persist`, `publish`.
 
-Ví dụ:
+Examples:
 
-| Tên mơ hồ | Tên được đề xuất | Vì sao dễ vận hành hơn |
+| Vague Name | Suggested Name | Why Easier to Operate |
 | --- | --- | --- |
-| `step1` | `catalog.products.extract` | Biết nguồn và tác vụ |
-| `step2` | `catalog.products.validate` | Phân biệt đọc với kiểm tra |
-| `flowA` | `flow.catalog.products` | Dễ xác định nhánh bị lỗi |
-| `flowB` | `flow.catalog.customers` | Không phải đoán “B” là gì |
-| `finishStep` | `catalog.merge-and-publish` | Biết bước hợp nhất sau split |
-| `asyncExecutor` | `catalogSplitTaskExecutor` (bean) | Phân biệt với executor khác của ứng dụng |
-| `thread-` | `catalog-split-` | Thread dump phản ánh nhóm tác vụ |
+| `step1` | `catalog.products.extract` | Shows source and action |
+| `step2` | `catalog.products.validate` | Distinguishes reading from validation |
+| `flowA` | `flow.catalog.products` | Easy to identify which branch failed |
+| `flowB` | `flow.catalog.customers` | No guessing what "B" stands for |
+| `finishStep` | `catalog.merge-and-publish` | Identifies post-split consolidation step |
+| `asyncExecutor` | `catalogSplitTaskExecutor` (bean) | Distinguishes from other app executors |
+| `thread-` | `catalog-split-` | Thread dumps reflect task group |
 
-**Đừng gắn mỗi lần chạy vào tên step:** tránh `catalog.import-20261126`, `catalog.customers-tenant123` hay tên chứa email/PII. Ngày xử lý, tenant, source file, shard ID là **dữ liệu chạy**; lưu ở `JobParameters` (nếu thích hợp, không chứa bí mật) hoặc metadata có kiểm soát. Giữ tên step **ổn định** để restart nhận diện cùng đơn vị công việc.
+**Do not embed per-run values in step names:** avoid `catalog.import-20261126`, `catalog.customers-tenant123`, or names containing emails/PII. Processing date, tenant, source file, and shard ID are **runtime data**; store them in `JobParameters` (if appropriate and secret-free) or controlled metadata. Keep step names **stable** so restarts recognize the same unit of work.
 
-### 3.2. Tránh đặt tên theo thứ tự chạy
+### 3.2. Avoid Naming by Execution Order
 
-Tên `step01`, `step02` đặt trọng tâm vào vị trí trong sơ đồ. Nhưng khi thêm một nhánh mới hoặc đổi thứ tự chạy, các tên này không còn mang ý nghĩa; đổi lại tên để cập nhật số thứ tự có thể làm thay đổi cách job restart nhận diện step cũ.
+Names like `step01` and `step02` emphasize graph position. When you add a new branch or reorder execution, those names lose meaning; renaming them just to update sequence numbers can break how job restarts match old steps.
 
-Trong parallel flows, không có một thứ tự chạy tuyến tính toàn job: `customers.extract` có thể hoàn tất trước `products.extract` dù được khai báo sau. Do đó dùng **nghiệp vụ/hành động**, không dùng thứ tự bắt đầu hoặc kết thúc.
+In parallel flows, there is no single job-wide linear order: `customers.extract` may finish before `products.extract` even if declared afterward. Therefore name by **domain/action**, not by start or finish order.
 
-## 4. Cấu hình Spring Batch Java với tên rõ ràng
+## 4. Spring Batch Java Configuration with Clear Names
 
-Ví dụ dưới đây dùng `FlowBuilder`/`JobBuilder` thường gặp ở Spring Batch 5.x–6.x. Nó minh họa một job có **hai nhánh độc lập** và một bước hợp nhất sau split. Phần thao tác thực tế của các `Tasklet` được thay bằng `RepeatStatus.FINISHED` để làm nổi bật tên và sơ đồ; đây không phải import logic hoàn chỉnh.
+The example below uses `FlowBuilder`/`JobBuilder` common in Spring Batch 5.x–6.x. It illustrates a job with **two independent branches** and a post-split consolidation step. Actual `Tasklet` work is stubbed with `RepeatStatus.FINISHED` to highlight naming and structure; this is not a complete import implementation.
 
-### 4.1. Tạo bốn Step với tên nghiệp vụ
+### 4.1. Creating Four Steps with Business Names
 
 ```java
 @Configuration
@@ -169,13 +169,13 @@ class CatalogParallelJobConfig {
 }
 ```
 
-Ví dụ dùng `new StepBuilder(String, JobRepository)` và `tasklet(Tasklet, PlatformTransactionManager)`; kiểu gọi này phù hợp API thông dụng của Spring Batch 5.x–6.x. Các import Java, khai báo `JobRepository` và `PlatformTransactionManager` do infrastructure cung cấp được lược bớt.
+The example uses `new StepBuilder(String, JobRepository)` and `tasklet(Tasklet, PlatformTransactionManager)`; this style matches common Spring Batch 5.x–6.x APIs. Java imports and infrastructure declarations for `JobRepository` and `PlatformTransactionManager` are omitted.
 
-**Lưu ý:** bean `productsExtractStep` có thể được Spring inject bằng `@Qualifier("productsExtractStep")`, nhưng step name thực sự là `catalog.products.extract`. Đổi tên bean không tự thay tên step vì builder đã nhận tên tường minh.
+**Note:** the `productsExtractStep` bean can be injected by Spring via `@Qualifier("productsExtractStep")`, yet the actual step name is `catalog.products.extract`. Renaming the bean does not change the step name because the builder takes the string explicitly.
 
-### 4.2. Tạo Flow theo nhánh
+### 4.2. Creating Flows per Branch
 
-Các `Flow` bên dưới **chỉ chứa bước thuộc trách nhiệm của chính nó**:
+The `Flow`s below **contain only steps belonging to their own responsibility**:
 
 ```java
 @Bean("productsFlow")
@@ -201,9 +201,9 @@ Flow customersFlow(
 }
 ```
 
-`flow.catalog.products` và `flow.catalog.customers` là tên của hai flow, **không** phải alias cho step đầu tiên. Dù hai flow cùng chứa phương thức `extract`, các step vẫn có tên riêng theo domain/branch.
+`flow.catalog.products` and `flow.catalog.customers` are the names of the two flows, **not** aliases for their first steps. Even though both flows call an `extract` parameter, each step still has its own domain/branch name.
 
-### 4.3. Tạo split và bước hợp nhất
+### 4.3. Creating the Split and Consolidation Step
 
 ```java
 @Bean("catalogSplitTaskExecutor")
@@ -213,7 +213,7 @@ ThreadPoolTaskExecutor catalogSplitTaskExecutor() {
     executor.setCorePoolSize(2);
     executor.setMaxPoolSize(2);
     executor.setQueueCapacity(4);
-    return executor; // Bean do Spring quản lý lifecycle
+    return executor; // Bean lifecycle managed by Spring
 }
 
 @Bean("catalogParallelFlow")
@@ -242,25 +242,25 @@ Job nightlyCatalogImportJob(
 }
 ```
 
-Điểm cần đọc trong cấu hình:
+Points to read in the configuration:
 
-- `.split(executor).add(products, customers)` tạo split với **hai flow riêng**, không phải làm mọi step trong từng flow chạy song song.
-- `ThreadPoolTaskExecutor` được giới hạn hai worker; mỗi flow trong split có thể được chạy trên một worker khi có đủ tài nguyên.
-- Split **chờ các flow hoàn tất** rồi tổng hợp trạng thái trước khi sang bước `merge`. Nếu một flow thất bại, cần xem exit status/flow transitions; không được giả định bước merge vẫn luôn chạy.
-- Khi `products.extract` hoàn tất, `products.validate` bắt đầu theo `.next(...)` trong cùng flow. Nhánh customers tiến triển độc lập.
-- `StepExecution` của các bước trên vẫn mang những tên như `catalog.products.extract`, không mang tên `flow.catalog.products`.
-- Bộ xử lý nghiệp vụ thật phải bảo đảm **hai nhánh độc lập về đọc/ghi hoặc phối hợp transaction**. Đặt tên tốt không ngăn hai bước cùng cập nhật sai một bảng.
+- `.split(executor).add(products, customers)` creates a split with **two separate flows**, rather than making every step inside each flow run in parallel.
+- `ThreadPoolTaskExecutor` is capped at two workers; each flow in the split can run on a worker when resources permit.
+- Split **waits for the flows to finish** and aggregates status before moving to `merge`. If a flow fails, inspect exit status/flow transitions; do not assume the merge step always runs.
+- Once `products.extract` finishes, `products.validate` begins via `.next(...)` within the same flow. The customers branch progresses independently.
+- `StepExecution`s for those steps still carry names such as `catalog.products.extract`, not `flow.catalog.products`.
+- Real business processors must ensure **both branches are read/write independent or coordinate transactions**. Good naming does not stop two steps from mis-updating the same table.
 
-**Về version:** API build flow/job trình bày theo tài liệu hiện hành. Chữ ký của `StepBuilder` hoặc cách cấu hình transaction có thể khác giữa bản Spring Batch cũ; cần kiểm tra version đang dùng. Khi tạo split với executor đồng bộ `SyncTaskExecutor`, các flow không thực sự chạy đồng thời dù code gọi `split(...)`.
+**Regarding versions:** flow/job builder APIs are shown per current documentation. `StepBuilder` signatures or transaction configuration can differ in older Spring Batch releases; verify against the version in use. When creating a split with a synchronous `SyncTaskExecutor`, flows do not actually run concurrently even though the code calls `split(...)`.
 
-## 5. Quy tắc duy nhất trong phạm vi Job
+## 5. Uniqueness Rule Within Job Scope
 
-Tên step nên **duy nhất trong đồ thị thực thi của một Job**, bao gồm toàn bộ nhánh parallel. Hai step làm việc khác nhau nhưng cùng tên là một lỗi thiết kế dễ gây nhầm metadata, flow transitions, monitoring và restart.
+Step names should be **unique across a Job's execution graph**, including all parallel branches. Having two steps doing different work with the same name is a design error that confuses metadata, flow transitions, monitoring, and restarts.
 
-### 5.1. Trường hợp không nên làm
+### 5.1. What Not to Do
 
 ```java
-// Hai Step khác nghiệp vụ nhưng cùng định danh logic.
+// Two Steps with different business logic sharing the same logical identifier.
 Step crmExtract = new StepBuilder("extract", repository)
         .tasklet(crmTasklet, transactionManager)
         .build();
@@ -269,13 +269,13 @@ Step erpExtract = new StepBuilder("extract", repository)
         .tasklet(erpTasklet, transactionManager)
         .build();
 
-// Nếu hai Step này xuất hiện trong các flow song song của cùng Job,
-// việc tra cứu StepExecution theo "extract" trở nên mơ hồ.
+// If both Steps appear in parallel flows of the same Job,
+// looking up StepExecution by "extract" becomes ambiguous.
 ```
 
-Đừng giả định runtime luôn phát hiện lỗi trùng tên ngay lúc build job, hoặc rằng bean name khác nhau sẽ cứu được tình huống. Để vận hành an toàn, **không dùng cùng step name cho hai tác vụ logic khác nhau trong cùng Job**.
+Do not assume the runtime will always catch duplicate names when building the job, or that distinct bean names will save the situation. For safe operations, **never reuse the same step name for two logically different tasks in the same Job**.
 
-### 5.2. Cách đặt đúng
+### 5.2. Proper Naming
 
 ```java
 Step crmExtract = new StepBuilder("customer.crm.extract", repository)
@@ -287,19 +287,19 @@ Step erpExtract = new StepBuilder("inventory.erp.extract", repository)
         .build();
 ```
 
-**Có cần tên step duy nhất trên toàn hệ thống không?** Không nhất thiết: hai job độc lập có thể có step name giống nhau, bởi metadata step gắn với `JobExecution`. Tuy nhiên, việc đặt namespace theo domain/job thường thuận tiện hơn cho truy vấn/dashboard xuyên job. Quan trọng nhất là phân biệt được **job name + job execution ID + step name** khi tra cứu.
+**Do step names need to be globally unique across the entire system?** Not strictly: two independent jobs can have identical step names because step metadata is tied to `JobExecution`. Still, namespacing by domain/job is usually much friendlier for cross-job queries/dashboards. Most importantly, **job name + job execution ID + step name** must unambiguously identify lookups.
 
-### 5.3. Một Step dùng lại nhiều lần trong Job
+### 5.3. Reusing a Step Multiple Times in a Job
 
-Đừng tự động nối lại cùng một `Step` object vào nhiều nhánh song song để thực hiện hai công việc khác nhau. Việc dùng chung instance/step name có thể ảnh hưởng identity và state theo `StepExecution`. Nếu muốn dùng lại *logic*, hãy trích `Tasklet`, `ItemProcessor` hoặc cấu hình chung thành hàm factory rồi tạo **hai Step với tên khác nhau**, cùng chia sẻ code nhưng không chia sẻ identity.
+Do not casually wire the exact same `Step` instance into multiple parallel branches to perform two distinct tasks. Sharing the same instance/step name can interfere with identity and per-`StepExecution` state. If you want to reuse *logic*, extract the `Tasklet`, `ItemProcessor`, or common setup into a factory method and instantiate **two Steps with distinct names**, sharing code without sharing identity.
 
-Ví dụ: `catalog.products.checksum` và `catalog.customers.checksum` có thể cùng dùng thuật toán checksum, nhưng vẫn là hai step logic độc lập, cần log/metric/restart riêng.
+For example, `catalog.products.checksum` and `catalog.customers.checksum` can share the checksum algorithm while remaining two independent logical steps needing separate logs, metrics, and restarts.
 
-## 6. Tên Step ảnh hưởng trực tiếp tới metadata và restart
+## 6. Step Names Directly Affect Metadata and Restart
 
-Spring Batch lưu `JobInstance`, `JobExecution`, `StepExecution` và `ExecutionContext` trong `JobRepository`. Với schema JDBC điển hình, bảng `BATCH_STEP_EXECUTION` chứa cột `STEP_NAME`; `BATCH_JOB_INSTANCE` chứa `JOB_NAME`.
+Spring Batch persists `JobInstance`, `JobExecution`, `StepExecution`, and `ExecutionContext` in `JobRepository`. In a typical JDBC schema, `BATCH_STEP_EXECUTION` stores `STEP_NAME`; `BATCH_JOB_INSTANCE` stores `JOB_NAME`.
 
-Dưới đây là ví dụ truy vấn trạng thái một lần chạy, dùng **tên bảng mặc định** (nếu tổ chức đổi table prefix/schema, điều chỉnh cho phù hợp):
+Below is an example status query for a single run using **default table names** (if your organization customizes table prefixes/schemas, adjust accordingly):
 
 ```sql
 SELECT
@@ -321,41 +321,41 @@ WHERE je.JOB_EXECUTION_ID = :job_execution_id
 ORDER BY se.START_TIME, se.STEP_EXECUTION_ID;
 ```
 
-Ví dụ kết quả giả định:
+Example hypothetical output:
 
-| JOB_EXECUTION_ID | STEP_NAME | STATUS | Ý nghĩa |
+| JOB_EXECUTION_ID | STEP_NAME | STATUS | Meaning |
 | ---: | --- | --- | --- |
-| 5201 | `catalog.products.extract` | COMPLETED | Nhánh products đã đọc xong |
-| 5201 | `catalog.customers.extract` | COMPLETED | Nhánh customers đã đọc xong |
-| 5201 | `catalog.products.validate` | COMPLETED | Kiểm tra products hoàn tất |
-| 5201 | `catalog.customers.normalize` | FAILED | Chuẩn hóa customers bị lỗi |
-| 5201 | `catalog.merge-and-publish` | *Chưa có row* | Chưa được chạy do split chưa thành công |
+| 5201 | `catalog.products.extract` | COMPLETED | Products branch finished reading |
+| 5201 | `catalog.customers.extract` | COMPLETED | Customers branch finished reading |
+| 5201 | `catalog.products.validate` | COMPLETED | Products validation finished |
+| 5201 | `catalog.customers.normalize` | FAILED | Customers normalization failed |
+| 5201 | `catalog.merge-and-publish` | *No row yet* | Not yet run because split did not succeed |
 
-Số liệu chỉ minh họa, thứ tự hoàn thành thực tế không được bảo đảm giữa hai flow. Flow name thường không có trong bảng này như một `StepExecution` riêng; để xem nhánh, ta dùng convention trong `STEP_NAME` kết hợp log của flow và cấu hình đồ thị Job.
+Numbers are illustrative only; actual completion order between two flows is not guaranteed. Flow names normally do not appear in this table as separate `StepExecution` rows; to identify branches, use `STEP_NAME` conventions together with flow logs and the Job graph configuration.
 
-### 6.1. Vì sao không tùy ý đổi tên step khi job đã từng chạy?
+### 6.1. Why Shouldn't You Arbitrarily Rename a Step After a Job Has Run?
 
-Spring Batch xác định step để truy xuất trạng thái thực thi và checkpoint bằng định danh step trong ngữ cảnh job. Nếu thay `catalog.customers.normalize` thành `catalog.normalizeCustomersV2` khi đang có JobInstance cần restart, hệ thống có thể xem đây là **một step logic mới** thay vì tiếp tục step cũ. Tùy flow graph và trạng thái repository, hậu quả có thể là chạy lại tác vụ đã hoàn tất, bỏ qua logic cần khôi phục hoặc không tìm lại được checkpoint như dự tính.
+Spring Batch identifies steps to look up execution history and checkpoints by step identifier within the job context. If you rename `catalog.customers.normalize` to `catalog.normalizeCustomersV2` while a `JobInstance` still needs restarting, the framework may treat it as **a brand-new logical step** rather than resuming the old step. Depending on the flow graph and repository state, this can re-run completed work, skip recovery logic, or fail to locate checkpoints as expected.
 
-Không “refactor tên cho đẹp” giữa chừng chỉ vì method Java đổi. Khi cần đổi step name trong môi trường đã vận hành, hãy:
+Do not "refactor names for aesthetics" mid-flight just because a Java method changed. When you must rename a step in a live environment:
 
-1. Kiểm tra còn `JobExecution` nào đang chạy, `FAILED` hoặc `STOPPED` có thể cần restart không.
-2. Đánh giá thay đổi ảnh hưởng step identity, `ExecutionContext` và dashboard/cảnh báo.
-3. Xác định liệu đây là **một phiên bản logic mới** cần JobInstance/job version/migration riêng hay chỉ sửa tên hiển thị.
-4. Kiểm thử trên bản sao metadata/dữ liệu phù hợp hoặc môi trường tích hợp: failure → deploy → restart → đối soát dữ liệu.
-5. Chỉ triển khai rename khi đã có kế hoạch cutover và rollback, không đổi hàng loạt trong giờ job chạy.
+1. Check whether any `JobExecution` is currently running, `FAILED`, or `STOPPED` and may need restarting.
+2. Assess the impact on step identity, `ExecutionContext`, and dashboards/alerts.
+3. Decide whether this is **a new logic version** requiring a separate `JobInstance`/job version/migration or merely a display-name change.
+4. Test on a representative metadata/data copy or integration environment: failure → deploy → restart → reconcile data.
+5. Roll out renames only with a cutover and rollback plan, never batch-renaming during active job windows.
 
-**Nguyên tắc:** tên step là định danh bền vững. Có thể đổi Java method/`@Bean` khi cần mà vẫn giữ chuỗi `StepBuilder("...")` ổn định. Tuy nhiên, đổi tên bean cũng có thể ảnh hưởng injection và cấu hình ứng dụng; cần kiểm thử wiring.
+**Rule:** the step name is a durable identifier. You can refactor Java method/`@Bean` names when needed while keeping the `StepBuilder("...")` string stable. However, renaming beans can still affect dependency injection and app wiring; test wiring thoroughly.
 
-### 6.2. Retry/restart khi một flow đã hoàn thành
+### 6.2. Retry/Restart When One Flow Already Completed
 
-Giả sử hai flow chạy đồng thời: products hoàn thành, customers thất bại. Split kết thúc theo trạng thái phù hợp, job bị đánh dấu thất bại; **merge step chưa chạy**. Khi restart cùng JobInstance, Spring Batch thường bỏ qua các step đã `COMPLETED` theo cơ chế restart mặc định và thực hiện lại những phần cần chạy; cấu hình `allowStartIfComplete` và điều kiện luồng có thể làm hành vi khác.
+Suppose two flows run concurrently: products completes, customers fails. The split finishes with the corresponding failure status and the job is marked failed; **the merge step has not run**. When restarting the same `JobInstance`, Spring Batch typically skips already `COMPLETED` steps under default restart behavior and re-runs what remains; `allowStartIfComplete` and flow conditions can alter this behavior.
 
-Tên step rõ ràng giúp biết nhánh nào đã hoàn tất, nhánh nào cần chạy lại. Nhưng nó **không tự bảo đảm idempotency**. Một step có thể ghi side effect ra API/database rồi fail trước khi metadata commit; lần chạy sau vẫn có thể lặp thao tác. Writer cần khóa nghiệp vụ/unique constraint/upsert hoặc quy trình đối soát đáng tin.
+Clear step names reveal which branch succeeded and which must rerun. Yet clear names **do not guarantee idempotency**. A step can write side effects to an API/database and fail before metadata commits; a subsequent run can still repeat operations. Writers need business keys, unique constraints, upserts, or reliable reconciliation.
 
-## 7. Tên Flow giúp đọc flow transitions, nhưng không thay đổi semantics
+## 7. Flow Names Clarify Flow Transitions Without Changing Semantics
 
-Một tên `Flow` có ý nghĩa làm cấu hình dễ đọc, ví dụ:
+A meaningful `Flow` name makes configuration readable, for example:
 
 ```java
 new FlowBuilder<SimpleFlow>("flow.billing.invoice-export")
@@ -364,49 +364,49 @@ new FlowBuilder<SimpleFlow>("flow.billing.invoice-export")
         .build();
 ```
 
-Tên `flow.billing.invoice-export` giúp nhận biết đây là nhánh xuất hóa đơn. Tuy vậy:
+The name `flow.billing.invoice-export` signals this is the invoice export branch. Still:
 
-- Tên flow **không** bảo đảm hai step bên trong được chạy đồng thời. `.next(...)` vẫn diễn tả trình tự.
-- Tên flow **không** đặt `ExitStatus`. Trạng thái bước và flow transitions quyết định kết quả.
-- Tên flow **không** chứng minh dữ liệu của hai nhánh độc lập. Nếu cả hai flow cùng ghi bảng trạng thái khách hàng, phải kiểm tra transaction, lock và race condition.
-- Tên flow **không** biến step thành job riêng. Chỉ `Job`/`JobExecution` là cấp job; flow là một nhánh của đồ thị job.
-- Trong ví dụ `.split(executor).add(products, customers)`, một executor **bất đồng bộ** cần thiết để các flow thực thi song song. Với `SyncTaskExecutor`, chúng có thể được chạy tuần tự dù có split.
+- A flow name **does not** make the two inner steps run concurrently. `.next(...)` still expresses sequence.
+- A flow name **does not** set `ExitStatus`. Step statuses and flow transitions decide the outcome.
+- A flow name **does not** prove the two branches' data is independent. If both flows update the customer status table, inspect transactions, locks, and race conditions.
+- A flow name **does not** turn a step into a separate job. Only `Job`/`JobExecution` is job-level; a flow is one branch of the job graph.
+- In `.split(executor).add(products, customers)`, an **asynchronous** executor is required for parallel execution. With `SyncTaskExecutor`, flows run sequentially despite the split.
 
-### 7.1. Chỉ dùng `.next(...)` khi hành vi mặc định phù hợp
+### 7.1. Use `.next(...)` Only When Default Behavior Fits
 
-`next(step)` chuyển sang step tiếp khi phần trước hoàn tất thành công theo cơ chế flow. Nếu một nhánh `FAILED` và nghiệp vụ cho phép chạy bước bù trừ/điều tra, cần khai báo **transition tường minh** bằng `on(...)`, `to(...)`, `fail(...)` hoặc decider, thay vì đặt một cái tên đẹp rồi giả định Spring tự rẽ nhánh.
+`next(step)` advances to the next step when the previous part completes successfully per flow semantics. If a branch is `FAILED` and the business wants a compensating or investigative step to run, declare **explicit transitions** via `on(...)`, `to(...)`, `fail(...)`, or a decider—rather than picking a nice name and assuming Spring will branch on its own.
 
-Ví dụ mức khái niệm:
+Conceptual example:
 
 ```text
 flow.catalog.products
    catalog.products.extract
      -> COMPLETED: catalog.products.validate
-     -> FAILED: dừng nhánh theo flow policy
+     -> FAILED: stop branch per flow policy
 
 flow.catalog.customers
    catalog.customers.extract
      -> COMPLETED: catalog.customers.normalize
-     -> FAILED: dừng nhánh theo flow policy
+     -> FAILED: stop branch per flow policy
 ```
 
-Giữ tên step ổn định và đặt mã trạng thái/transition theo nghiệp vụ giúp dễ giải thích vì sao bước merge không chạy.
+Keeping step names stable and aligning status codes/transitions with business logic makes it easy to explain why the merge step did not run.
 
-### 7.2. Không lạm dụng nested split
+### 7.2. Do Not Overuse Nested Splits
 
-`FlowBuilder` có những quy tắc bố trí split trong đồ thị state. Không tự chèn `.split(...)` vào giữa mọi chuỗi `start(...).next(...)` tùy ý. Nếu cần một split phức tạp, tạo **một flow split riêng có tên riêng**, rồi đưa nó vào job/flow cha. Điều này vừa phù hợp mô hình builder vừa dễ truy dấu khi vận hành.
+`FlowBuilder` has rules for placing splits inside a state graph. Do not insert `.split(...)` arbitrarily in the middle of `start(...).next(...)` chains. When a complex split is needed, build **a dedicated named split flow** and compose it into the parent job/flow. This respects the builder model and keeps runtime tracing clean.
 
-## 8. Naming convention phục vụ log, metrics và tracing
+## 8. Naming Conventions for Logs, Metrics, and Tracing
 
-Trong parallel steps, log được xen kẽ vì nhiều thread ghi cùng lúc. Một dòng `"Processed 100 rows"` không đủ thông tin. Cần gắn tối thiểu:
+In parallel steps, logs interleave because multiple threads write simultaneously. A log line saying `"Processed 100 rows"` lacks context. Include at least:
 
-- `jobName`: tên logic, ví dụ `nightlyCatalogImportJob`.
-- `jobExecutionId`: xác định **lần chạy** cụ thể.
-- `stepName`: ví dụ `catalog.customers.normalize`.
-- `stepExecutionId`: xác định lần chạy **step** cụ thể.
-- `threadName`: hỗ trợ debugging, không dùng làm định danh nghiệp vụ.
+- `jobName`: logical name, e.g., `nightlyCatalogImportJob`.
+- `jobExecutionId`: identifies the specific **job run**.
+- `stepName`: e.g., `catalog.customers.normalize`.
+- `stepExecutionId`: identifies the specific **step run**.
+- `threadName`: aids debugging, not used as a business identifier.
 
-### 8.1. Ví dụ StepExecutionListener
+### 8.1. Example StepExecutionListener
 
 ```java
 @Component
@@ -431,11 +431,11 @@ class NamedStepLoggingListener implements StepExecutionListener {
 }
 ```
 
-Đăng ký listener này cho những step cần theo dõi thông qua API `.listener(...)` phù hợp với builder đang dùng. **Không** tự nhận rằng thread trong `beforeStep` luôn là thread xử lý mọi item: multi-threaded step hoặc worker thread có thể khác.
+Register this listener on tracked steps using your builder's `.listener(...)` API. Do **not** assume the thread in `beforeStep` is always the thread processing every item: multi-threaded steps or worker threads may differ.
 
-Nếu dùng MDC để thêm context, cần truyền/khôi phục đúng ngữ cảnh ở từng worker thread và **xóa MDC sau task**. `TaskDecorator` có thể hỗ trợ sao chép context, nhưng không tự truyền transaction giữa các thread và không thay thế mã `jobExecutionId`, `stepName` trong log.
+If using MDC for context, propagate/restore context properly on each worker thread and **clear MDC after the task**. A `TaskDecorator` can copy context, though it does not propagate transactions across threads or replace explicit `jobExecutionId` and `stepName` fields in logs.
 
-### 8.2. Ví dụ log dễ truy vết
+### 8.2. Example Traceable Log Output
 
 ```text
 job=nightlyCatalogImportJob jobExecutionId=5201
@@ -447,11 +447,11 @@ step=catalog.customers.normalize stepExecutionId=8806 thread=catalog-split-2
 result=FAILED errorCategory=DATABASE_LOCK_TIMEOUT
 ```
 
-Không nên gắn email, access token, số tài khoản đầy đủ hoặc dữ liệu cá nhân vào tên step, tag metric hay MDC. Job parameter động như tenant/source file cũng cần kiểm soát cardinality và quyền hiển thị trước khi đưa vào metrics.
+Do not put emails, access tokens, full account numbers, or personal data in step names, metric tags, or MDC. Dynamic job parameters like tenant or source file also need cardinality and visibility checks before entering metrics.
 
-### 8.3. Đặt metric theo step, không chỉ theo flow
+### 8.3. Tag Metrics by Step, Not Only by Flow
 
-Flow là cấu trúc điều phối; các metric như `readCount`, `writeCount`, `commitCount`, `skipCount` thường gắn trực tiếp với `StepExecution`. Dùng prefix trong `stepName` để nhóm metric theo nhánh, ví dụ:
+A flow is an orchestration construct; metrics like `readCount`, `writeCount`, `commitCount`, and `skipCount` are usually tied directly to `StepExecution`. Use prefixes in `stepName` to group metrics by branch, for example:
 
 ```text
 batch_step_duration_seconds{
@@ -467,72 +467,72 @@ batch_step_duration_seconds{
 }
 ```
 
-Đây chỉ là **minh họa nhãn metric**, không phải tên metric bắt buộc của Micrometer/Spring Batch. Hạn chế dùng `jobExecutionId` hoặc tên file động làm metric label dài hạn nếu hệ thống metrics giới hạn cardinality; có thể giữ các ID trong log/tracing thay vì label metric.
+This is only a **metric label illustration**, not mandatory Micrometer/Spring Batch metric names. Avoid putting `jobExecutionId` or dynamic filenames into long-lived metric labels if your metrics backend restricts cardinality; keep high-cardinality IDs in logs/traces instead.
 
-## 9. Parallelism không thay thế phân chia trách nhiệm
+## 9. Parallelism Does Not Replace Separation of Responsibilities
 
-Đặt tên rõ ràng còn giúp nhìn thấy một vấn đề kiến trúc: nếu các step mang tên khác nhau nhưng tất cả cùng làm “đọc bảng order và ghi bảng order” mà không có phân vùng dữ liệu, chúng có thể cạnh tranh cùng bản ghi.
+Clear naming also exposes architectural flaws: if steps carry distinct names yet all do "read orders table and write orders table" without data partitioning, they can contend on the same records.
 
-| Tình huống | Đề xuất |
+| Situation | Recommendation |
 | --- | --- |
-| Nhánh customers đọc bảng CRM, nhánh products đọc nguồn ERP; dữ liệu độc lập | Parallel flows phù hợp |
-| Hai step cùng cập nhật bảng tổng hợp trong các transaction lớn | Cần đánh giá lock, deadlock, isolation và ranh giới commit |
-| Cần xử lý 10 triệu bản ghi **cùng một pipeline** chia theo ID range | Partitioning thường rõ hơn là tạo nhiều flow thủ công tên `flow1`, `flow2` |
-| Một step có processor nặng nhưng không tách được thành các bước nghiệp vụ | Multi-threaded step, local chunking hoặc partitioning theo phiên bản phù hợp |
-| Cần worker ở nhiều máy | Remote partitioning hoặc remote chunking, thêm yêu cầu credential/broker/metadata |
-| Muốn đảm bảo thứ tự giao dịch trên từng tài khoản | Chia theo key/tài khoản, xử lý tuần tự trong từng key hoặc mô hình thích hợp |
+| Customers branch reads CRM table, products branch reads ERP source; data is independent | Parallel flows fit well |
+| Two steps update a shared summary table in large transactions | Evaluate locks, deadlocks, isolation, and commit boundaries |
+| Must process 10 million records through the **same pipeline** split by ID range | Partitioning is usually cleaner than manually creating `flow1`, `flow2` |
+| One step has a heavy processor that cannot be split into business steps | Multi-threaded step, local chunking, or partitioning depending on version |
+| Need workers across multiple machines | Remote partitioning or remote chunking, adding credential/broker/metadata requirements |
+| Must preserve transaction ordering per account | Shard by key/account, process sequentially per key or use an appropriate model |
 
-**Không đặt tên theo số partition tùy tiện:** khi dùng partitioning, Spring Batch có cơ chế định danh `StepExecution` cho các partition. Naming trong bài này áp dụng cho **parallel flow steps**; tên partition runtime và step logic của worker là bài toán liên quan nhưng khác. Nếu cần quy ước partition ID, phải thiết kế theo `Partitioner`/`StepExecutionSplitter` cụ thể.
+**Do not invent arbitrary partition-numbered step names:** when using partitioning, Spring Batch has built-in mechanisms for naming partitioned `StepExecution`s. Naming in this lesson applies to **parallel flow steps**; runtime partition names and worker step logic are a related yet distinct concern. If a partition ID convention is needed, design it via `Partitioner`/`StepExecutionSplitter`.
 
-## 10. Cân nhắc performance khi đặt tên và quan sát
+## 10. Performance Considerations When Naming and Observing
 
-Tên không làm job chạy nhanh hơn, nhưng tạo khả năng **tách số đo theo từng step**. Ví dụ hai nhánh chạy cùng lúc:
+Names do not make a job faster, but they make it possible to **break down measurements per step**. Consider two branches running concurrently:
 
-| Step | Thời gian giả định | Bottleneck | Quyết định |
+| Step | Assumed Duration | Bottleneck | Decision |
 | --- | ---: | --- | --- |
-| `catalog.products.extract` | 45 s | SQL đọc theo trang | Tối ưu truy vấn và chỉ số |
-| `catalog.products.validate` | 80 s | CPU checksum | Đo CPU, cân nhắc tối ưu xử lý |
-| `catalog.customers.extract` | 30 s | HTTP CRM | Kiểm tra rate limit/timeout |
-| `catalog.customers.normalize` | 210 s | DB updates và lock | Tối ưu batch writes, giảm lock |
+| `catalog.products.extract` | 45 s | Paginated SQL reads | Tune query and indexes |
+| `catalog.products.validate` | 80 s | Checksum CPU | Profile CPU, optimize processing |
+| `catalog.customers.extract` | 30 s | CRM HTTP calls | Check rate limits/timeouts |
+| `catalog.customers.normalize` | 210 s | DB updates and locks | Optimize batch writes, reduce lock time |
 
-Nhánh products cần khoảng 125 giây; nhánh customers khoảng 240 giây, nên **critical path** của split gần 240 giây (chưa tính overhead), không phải tổng 365 giây. Bước merge chỉ có thể bắt đầu sau split thành công. Tối ưu products thêm 10 giây chưa chắc giảm tổng job time nếu customers vẫn mất 240 giây.
+The products branch takes about 125 seconds; the customers branch takes about 240 seconds, so the split's **critical path** is near 240 seconds (excluding overhead), not the 365-second sum. The merge step can start only after the split succeeds. Shaving 10 seconds off products will not shorten total job time if customers still takes 240 seconds.
 
-Tên `catalog.customers.normalize` giúp dashboard cho thấy ngay nhánh chậm. Nếu mọi step đều tên `step1`, rất khó nhóm duration theo đúng trách nhiệm.
+The name `catalog.customers.normalize` lets dashboards spotlight the slow branch immediately. If every step were called `step1`, grouping durations by responsibility would be very difficult.
 
-### 10.1. Giới hạn đồng thời của executor
+### 10.1. Executor Concurrency Bounds
 
-Hai flow trong ví dụ cần đủ năng lực executor để thực sự chạy đồng thời. `ThreadPoolTaskExecutor` đặt `core=max=2` cung cấp hai worker; với nhiều flow hơn, cần thử cấu hình thread pool/queue phù hợp. Nếu executor chỉ có một worker, nhánh có thể phải chờ.
+The two flows in the example need enough executor capacity to actually run concurrently. `ThreadPoolTaskExecutor` with `core=max=2` provides two workers; with more flows, test appropriate thread pool/queue sizing. If the executor has only one worker, a branch may have to wait.
 
-Tuy nhiên **hai flow song song không nhất thiết dùng gấp đôi CPU**: có thể một nhánh chờ I/O, nhánh kia CPU-bound. Đo CPU, connection pool, lock wait, throughput và memory trước khi tăng pool. Nếu hai flow cùng dùng một `DataSource`, chúng chia sẻ giới hạn connection, ngay cả khi tên step rất rõ.
+However, **two parallel flows do not necessarily use twice the CPU**: one branch might be I/O-bound while the other is CPU-bound. Measure CPU, connection pool, lock waits, throughput, and memory before growing the pool. If both flows share one `DataSource`, they share its connection cap regardless of how clean the step names are.
 
-## 11. Kiểm thử tên và khả năng restart
+## 11. Testing Names and Restartability
 
-Một bộ test tích hợp nên xác minh **tên, sơ đồ và tính đúng**, không chỉ `JobExecution` trả `COMPLETED`.
+An integration test suite should verify **naming, topology, and correctness**, not just that `JobExecution` returns `COMPLETED`.
 
-### 11.1. Các phép thử nên có
+### 11.1. Tests You Should Have
 
-| Bài kiểm thử | Kết quả kỳ vọng |
+| Test Case | Expected Result |
 | --- | --- |
-| Từng `Step` có tên không rỗng và độc lập trong cùng job | Không có hai step nghiệp vụ khác nhau trùng `Step#getName()` |
-| Từng `Flow` có tên rõ và không trùng trong đồ thị | Truy vết được từng nhánh mà không cần đoán theo thứ tự |
-| Cấu hình `split` có executor async và đủ capacity | Hai nhánh có thể overlap về thời gian trong test tải kiểm soát |
-| Chạy cả hai nhánh và merge | Merge chỉ chạy sau khi cả hai flow thành công |
-| Ép `catalog.customers.normalize` lỗi | Job phản ánh lỗi; không publish dữ liệu tổng hợp trước khi đủ điều kiện |
-| Restart khi products đã COMPLETED nhưng customers FAILED | Step đã hoàn tất thường không chạy lại theo mặc định; nhánh lỗi được thử lại đúng |
-| Đổi bean name nhưng giữ StepBuilder name | Metadata vẫn phản ánh step name ổn định |
-| Cố tình thay tên step giữa hai lần restart (môi trường test) | Nhận diện rủi ro mất checkpoint hoặc coi là step mới; không rollout khi chưa có migration |
-| Nhiều job có cùng tên step | Dashboard/log luôn bao gồm job name và execution ID để phân biệt |
-| Hai flow cùng ghi resource | Không mất dữ liệu, không deadlock không kiểm soát, writer idempotent nếu cần |
+| Every `Step` has a non-empty, unique name within the job | No two distinct business steps share `Step#getName()` |
+| Every `Flow` has a clear, unique name in the graph | Every branch can be traced without guessing by order |
+| `split` configured with async executor and sufficient capacity | Both branches overlap in time under controlled load tests |
+| Run both branches and merge | Merge runs only after both flows succeed |
+| Force `catalog.customers.normalize` to fail | Job reflects failure; consolidated data is not published prematurely |
+| Restart when products is COMPLETED and customers is FAILED | Completed steps are skipped by default; failed branch retries cleanly |
+| Rename bean while keeping `StepBuilder` name | Metadata still reflects the stable step name |
+| Intentionally change step name between restarts (test env) | Observe checkpoint loss / new-step risk; never roll out without migration |
+| Multiple jobs sharing a step name | Dashboards/logs always include job name and execution ID to disambiguate |
+| Two flows writing to shared resources | No lost data, no uncontrolled deadlocks, idempotent writers if needed |
 
-### 11.2. Không khẳng định parallelism chỉ bằng thứ tự log
+### 11.2. Do Not Assert Parallelism from Log Order Alone
 
-Hai step có log “START” gần nhau chưa chứng minh hai flow chồng lấp đáng kể, vì scheduler có thể chạy rất nhanh hoặc hai step chỉ xử lý công việc nhỏ. Trong test tải, có thể dùng tasklet/blocking work mô phỏng để đo **khoảng thời gian giao nhau** giữa hai `StepExecution`, đồng thời xác minh merge bắt đầu sau khi cả hai kết thúc.
+Two steps logging "START" close together do not prove substantial overlap, because the scheduler may move quickly or the steps may do minimal work. In load tests, use simulated tasklets/blocking work to measure **overlapping execution intervals** between `StepExecution`s while verifying merge starts after both finish.
 
-Không dùng `Thread.sleep(...)` làm logic nghiệp vụ production để “ép” chạy song song. Chỉ sử dụng latch/hàng rào đồng bộ trong test có timeout tránh test treo.
+Never put `Thread.sleep(...)` in production business logic to "force" parallelism. Only use latches/barriers with timeouts in tests to prevent test hangs.
 
-## 12. Kịch bản thực tế: job nhập dữ liệu ba nguồn
+## 12. Real-World Scenario: Three-Source Ingestion Job
 
-Một công ty chạy batch hàng đêm để tổng hợp dữ liệu từ CRM, ERP và hệ thống kho, mỗi nguồn có định dạng khác nhau. Đội kỹ thuật cân nhắc ba flow song song:
+A company runs a nightly batch job consolidating data from CRM, ERP, and a warehouse inventory system, each with different formats. Engineering considers three parallel flows:
 
 ```text
 Job: nightlyWarehouseSyncJob
@@ -549,81 +549,81 @@ Flow: flow.warehouse.inventory
   - warehouse.inventory.extract
   - warehouse.inventory.deduplicate
 
-Sau split:
+After split:
   - warehouse.reconcile-and-publish
 ```
 
-Từ convention này, người trực vận hành có thể xác định sự cố ở `warehouse.erp.validate` mà không phải giải mã `step4`. Các metric theo step cho biết nhánh inventory đang chậm vì deduplication; đổi tên `flow.warehouse.inventory` hay `warehouse.inventory.deduplicate` chỉ để rút ngắn dashboard là không nên nếu job còn cần restart.
+With this convention, on-call operators can pinpoint an incident at `warehouse.erp.validate` without decoding `step4`. Per-step metrics show the inventory branch is slow due to deduplication; renaming `flow.warehouse.inventory` or `warehouse.inventory.deduplicate` just to shorten a dashboard label is inadvisable if the job still needs restartability.
 
-Khi hệ thống mở rộng sang nhiều máy, tên step vẫn phải ổn định và được phối hợp với identity của worker, partition/routing name, metadata repository và log correlation. Không được dùng tên step như một khóa duy nhất cho mọi worker instance hoặc task message.
+When scaling across multiple machines, step names must remain stable and be coordinated with worker identity, partition/routing names, metadata repository, and log correlation. Never use a step name as a unique key across all worker instances or task messages.
 
-### Cách áp dụng trước rollout
+### How to Apply Before Rollout
 
-1. Chốt naming convention trong review code trước khi job chạy production lần đầu.
-2. Liệt kê toàn bộ Job/Flow/Step/bean names, kiểm tra uniqueness và tính nhất quán.
-3. Chạy thử hai flow song song, xác minh dependency/transaction và điểm join.
-4. Đo thời gian từng step và critical path; đặt cảnh báo theo tên step bền vững.
-5. Thử một nhánh lỗi và restart cùng `JobInstance`, đối soát kết quả đầu ra.
-6. Chỉ đổi tên step trong một kế hoạch migration có kiểm thử metadata/restart, không đổi cùng các refactor thuần Java.
+1. Lock down the naming convention during code review before the job runs in production for the first time.
+2. List all Job/Flow/Step/bean names, verifying uniqueness and consistency.
+3. Run two parallel flows in a test environment, verifying data dependencies/transactions and the join point.
+4. Measure per-step durations and critical path; set alerts using stable step names.
+5. Simulate one branch failing and restart the same `JobInstance`, reconciling output data.
+6. Rename steps only inside a migration plan that tests metadata/restarts—never alongside pure Java refactors.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Nhận định | Sự thật |
+| Claim | Reality |
 | --- | --- |
-| “Đổi tên `@Bean` tức đổi `STEP_NAME`.” | Sai nếu `StepBuilder` đã đặt tên tường minh; bean name và step name là hai loại khác nhau. |
-| “Tên Flow được lưu như `StepExecution`.” | Thường không; `StepExecution` lưu tên step, còn flow là cấu trúc điều phối. |
-| “`flow1` và `flow2` vẫn đủ tốt vì có thứ tự.” | Khi chạy song song, thứ tự kết thúc không cố định; nên tên theo trách nhiệm. |
-| “Hai step khác bean name thì có thể dùng cùng step name trong một job.” | Không nên; gây mơ hồ về identity, metadata và restart. |
-| “Đổi step name không ảnh hưởng gì tới job đã chạy.” | Có thể làm hệ thống nhận diện step mới và mất liên kết checkpoint/step state cũ. |
-| “Đặt tên `parallelFlow` tự làm step chạy song song.” | Không; phải có `split` với executor async và các flow độc lập. |
-| “Mỗi step trong một flow split đều chạy song song với nhau.” | Không; các step nối bằng `next` vẫn tuần tự trong nhánh. |
-| “Job merge bắt đầu khi nhánh nhanh nhất xong.” | Không; split chờ các flow, transition tùy trạng thái tổng hợp. |
-| “Tên step chứa tenant/date giúp restart.” | Trái lại, làm tên không ổn định và phình metadata; lưu dữ liệu chạy vào parameters/metadata đúng nơi. |
-| “Tên rõ giúp tránh race condition.” | Tên giúp phát hiện và chẩn đoán, nhưng không thay transaction, data isolation và idempotency. |
+| "Renaming `@Bean` renames `STEP_NAME`." | False if `StepBuilder` sets the name explicitly; bean name and step name are different things. |
+| "Flow name is stored as a `StepExecution`." | Normally no; `StepExecution` stores step names, while flow is orchestration structure. |
+| "`flow1` and `flow2` are fine because order is fixed." | In parallel runs, completion order is non-deterministic; name by responsibility. |
+| "Two steps with different bean names can share a step name in one job." | Bad practice; creates ambiguity in identity, metadata, and restarts. |
+| "Changing a step name has no effect on existing jobs." | Can cause the framework to see a new step and lose checkpoint/old step-state linkage. |
+| "Naming a flow `parallelFlow` makes steps run in parallel." | No; you need `split` with an async executor and independent flows. |
+| "Every step inside a split flow runs in parallel with every other." | No; steps chained with `next` remain sequential within their branch. |
+| "The merge job starts as soon as the fastest branch finishes." | No; split waits for all flows, and transitions depend on aggregated status. |
+| "Putting tenant/date in step names helps restarts." | On the contrary, it makes names unstable and bloats metadata; keep runtime data in parameters/metadata. |
+| "Clear names prevent race conditions." | Names help detect and diagnose them, but cannot replace transactions, data isolation, and idempotency. |
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Câu 1.** Có hai flow `flow.catalog.products` và `flow.catalog.customers`. Cả hai chứa một step tên `extract` nhưng bean method khác nhau. Rủi ro chính là gì?
+**Question 1.** You have two flows `flow.catalog.products` and `flow.catalog.customers`. Both contain a step named `extract`, though their bean methods differ. What is the main risk?
 
-*Trả lời gợi ý:* Step name không phân biệt được hai tác vụ trong cùng job, có thể ảnh hưởng metadata/restart. Nên đặt `catalog.products.extract` và `catalog.customers.extract`.
+*Suggested answer:* The step name fails to distinguish the two tasks within the same job, which can affect metadata/restarts. Name them `catalog.products.extract` and `catalog.customers.extract`.
 
-**Câu 2.** `@Bean("customerExtractStep")` trả `new StepBuilder("catalog.customers.extract", repository)`. Tên nào có trong `BATCH_STEP_EXECUTION.STEP_NAME`?
+**Question 2.** `@Bean("customerExtractStep")` returns `new StepBuilder("catalog.customers.extract", repository)`. Which name appears in `BATCH_STEP_EXECUTION.STEP_NAME`?
 
-*Trả lời gợi ý:* `catalog.customers.extract`, vì đây là tên step tường minh.
+*Suggested answer:* `catalog.customers.extract`, because that is the explicit step name.
 
-**Câu 3.** Bước products đã thành công, bước customers thất bại. Tại sao không nên đổi tên customers step ngay trước khi restart?
+**Question 3.** The products step succeeded while the customers step failed. Why shouldn't you rename the customers step right before restarting?
 
-*Trả lời gợi ý:* Step name là một phần định danh dùng để truy xuất trạng thái và checkpoint; đổi tên có thể làm step được coi là mới thay vì tiếp tục trạng thái cũ.
+*Suggested answer:* The step name is part of the identifier used to look up execution state and checkpoints; renaming it can make the step appear brand-new instead of resuming the prior state.
 
-**Câu 4.** Vì sao phải log `jobExecutionId` và `stepExecutionId` bên cạnh `stepName`?
+**Question 4.** Why log `jobExecutionId` and `stepExecutionId` alongside `stepName`?
 
-*Trả lời gợi ý:* Một step name được chạy nhiều lần ở nhiều JobExecution; ID giúp chỉ đúng lần chạy và phân biệt khi xử lý nhiều nhánh song song.
+*Suggested answer:* A step name runs many times across many `JobExecution`s; the IDs pinpoint the exact execution and disambiguate parallel branch logs.
 
-**Câu 5.** Nhánh A mất 3 phút, nhánh B mất 8 phút. Chỉ tối ưu A xuống 1 phút có giúp split kết thúc trong 6 phút không?
+**Question 5.** Branch A takes 3 minutes and branch B takes 8 minutes. Will optimizing A alone down to 1 minute make the split finish in 6 minutes?
 
-*Trả lời gợi ý:* Không nếu nhánh B vẫn cần 8 phút; split chờ nhánh chậm hơn. Cần đo critical path và bottleneck của B.
+*Suggested answer:* No, if branch B still takes 8 minutes; the split waits for the slower branch. Measure B's critical path and bottlenecks.
 
-## 15. Checklist naming và vận hành
+## 15. Naming and Operations Checklist
 
-- [ ] Tên `Job` phản ánh mục tiêu nghiệp vụ và được giữ ổn định.
-- [ ] Tên `Flow` cho biết domain/nhánh, không chỉ `flow1`/`flow2`.
-- [ ] Tên `Step` phản ánh domain, nguồn, thao tác và **duy nhất trong job**.
-- [ ] Phân biệt `@Bean` name, `Step#getName()`, `Flow#getName()` và thread prefix.
-- [ ] Không chứa secret, PII, ngày/tenant/run ID động trong step/flow name.
-- [ ] Có sơ đồ split, ranh giới flow và bước join; đặt tên bước hậu xử lý rõ.
-- [ ] Log/tracing có job name, jobExecutionId, stepName, stepExecutionId.
-- [ ] Dashboard dùng tên step ổn định; đối soát `BATCH_STEP_EXECUTION` và dữ liệu đích.
-- [ ] Có kiểm thử lỗi một nhánh và restart sau khi nhánh khác đã hoàn thành.
-- [ ] Có kế hoạch migration trước khi đổi step name đã chạy production.
-- [ ] Đã kiểm tra cả tính độc lập dữ liệu, transaction, thread safety, resource pool và critical path.
+- [ ] `Job` name reflects business purpose and stays stable.
+- [ ] `Flow` name indicates domain/branch, not just `flow1`/`flow2`.
+- [ ] `Step` name reflects domain, source, action, and is **unique within the job**.
+- [ ] `@Bean` name, `Step#getName()`, `Flow#getName()`, and thread prefix are kept distinct.
+- [ ] No secrets, PII, dynamic dates/tenants/run IDs inside step/flow names.
+- [ ] Split diagram, flow boundaries, and join point are documented; post-processing steps are named clearly.
+- [ ] Logs/traces include job name, `jobExecutionId`, `stepName`, and `stepExecutionId`.
+- [ ] Dashboards use stable step names; `BATCH_STEP_EXECUTION` is reconciled against target data.
+- [ ] Failure in one branch and restart after another branch completed have been tested.
+- [ ] A migration plan exists before renaming any step that has already run in production.
+- [ ] Data independence, transactions, thread safety, resource pools, and critical path have all been verified.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): cấu hình parallel steps với split flows và TaskExecutor.
-- [Spring Batch Reference — Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): thứ tự flow, split, transitions, các bước kết thúc và restart.
-- [Spring Batch API — FlowBuilder](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/job/builder/FlowBuilder.html): `start`, `next`, `split`, `add` và `build`.
-- [Spring Batch Reference — Job Repository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata của batch và truy cập repository.
-- [Spring Batch Reference — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): sử dụng metadata và phân biệt các lần thực thi.
-- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): executor bất đồng bộ và giới hạn tài nguyên.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): configuring parallel steps with split flows and `TaskExecutor`.
+- [Spring Batch Reference — Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): flow ordering, splits, transitions, end states, and restarts.
+- [Spring Batch API — FlowBuilder](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/job/builder/FlowBuilder.html): `start`, `next`, `split`, `add`, and `build`.
+- [Spring Batch Reference — Job Repository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): batch metadata and repository access.
+- [Spring Batch Reference — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): using metadata and distinguishing executions.
+- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): asynchronous executors and resource bounds.
 
-**Ghi nhớ:** Tên `Flow` giúp hiểu **đồ thị điều phối**, tên `Step` giúp hiểu và khôi phục **đơn vị thực thi**, còn tên bean/thread hỗ trợ **wiring và quan sát**. Với parallel steps, hãy đặt tên theo trách nhiệm nghiệp vụ, bảo đảm uniqueness trong job và giữ ổn định qua các lần chạy; đó là nền tảng để đo bottleneck và restart an toàn khi workload mở rộng.
+**Key takeaway:** `Flow` names clarify the **orchestration graph**, `Step` names identify and recover **execution units**, and bean/thread names aid **wiring and observability**. For parallel steps, name by business responsibility, ensure uniqueness within the job, and keep names stable across runs—that is the foundation for measuring bottlenecks and restarting safely as workloads scale.

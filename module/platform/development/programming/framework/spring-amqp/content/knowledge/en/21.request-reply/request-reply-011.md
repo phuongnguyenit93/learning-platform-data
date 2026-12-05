@@ -1,25 +1,25 @@
-# `convertSendAndReceiveAsType()` cho kiểu phản hồi phức tạp
+# `convertSendAndReceiveAsType()` for Complex Reply Types
 
-Trong kiến trúc bất đồng bộ với **RabbitMQ và Spring AMQP**, đa số message có thể xử lý theo kiểu gửi rồi tiếp tục công việc. Tuy nhiên, đôi khi một thành phần cần gửi yêu cầu và **chờ phản hồi** từ dịch vụ khác. Spring AMQP hỗ trợ mô hình *request–reply* này qua `RabbitTemplate` và `@RabbitListener`.
+In an asynchronous architecture with **RabbitMQ and Spring AMQP**, most messages can be handled in a fire-and-forget manner. Sometimes, however, one component must send a request and **wait for a reply** from another service. Spring AMQP supports this *request–reply* pattern via `RabbitTemplate` and `@RabbitListener`.
 
-Với phản hồi đơn giản như `String` hoặc một DTO đơn, `convertSendAndReceive()` có thể đủ. Nhưng với phản hồi có **generic lồng nhau**, chẳng hạn `Reply<PageResult<OrderView>>`, `List<OrderView>` hoặc `Map<String, List<OrderView>>`, cần cung cấp thông tin kiểu đầy đủ cho bộ chuyển đổi message. Phương thức **`convertSendAndReceiveAsType()` kết hợp `ParameterizedTypeReference<T>`** giải quyết bài toán này.
+For simple responses like `String` or a single non-generic DTO, `convertSendAndReceive()` may suffice. For responses with **nested generics**, such as `Reply<PageResult<OrderView>>`, `List<OrderView>`, or `Map<String, List<OrderView>>`, you need to supply complete type information to the message converter. The **`convertSendAndReceiveAsType()` method paired with `ParameterizedTypeReference<T>`** solves this problem.
 
-Bài thuộc chương **Yêu cầu và phản hồi** của module **SPRING_AMQP**. Ngoài việc chuyển đổi kiểu, chúng ta sẽ theo dõi đường đi của request, cấu hình exchange–queue–binding, đọc đúng kết quả, xử lý timeout và xác định giới hạn tin cậy của RPC qua message broker.
+This lesson belongs to the **Request and Reply** chapter of the **SPRING_AMQP** module. Alongside type conversion, we will trace the request path, configure exchange–queue–binding, read results accurately, handle timeouts, and identify the reliability boundaries of RPC over a message broker.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `convertSendAndReceive()` và `convertSendAndReceiveAsType()` khi phản hồi chứa generic.
-- Khai báo `ParameterizedTypeReference<Reply<PageResult<OrderView>>>` đúng cách.
-- Cấu hình JSON `MessageConverter` hỗ trợ chuyển đổi có thông tin kiểu cho `RabbitTemplate` và `@RabbitListener`.
-- Gửi request đến exchange/routing key và nhận phản hồi đã chuyển thành đúng kiểu Java, không ép kiểu tùy tiện.
-- Phân biệt phản hồi nghiệp vụ thất bại, lỗi convert message và tình huống không nhận được reply trước timeout.
-- Thiết kế DTO, thời gian chờ, định tuyến và giám sát request–reply an toàn.
+- Distinguish `convertSendAndReceive()` from `convertSendAndReceiveAsType()` when replies contain generics.
+- Declare `ParameterizedTypeReference<Reply<PageResult<OrderView>>>` properly.
+- Configure a JSON `MessageConverter` supporting type-aware conversion for `RabbitTemplate` and `@RabbitListener`.
+- Send a request to an exchange/routing key and receive a reply converted to the exact Java type without unsafe casts.
+- Distinguish business error replies, message conversion errors, and cases where no reply arrives before timeout.
+- Design DTOs, timeouts, routing, and observability for safe request–reply flows.
 
-## 2. Request–reply hoạt động như thế nào?
+## 2. How Does Request–Reply Work?
 
-Ứng dụng gọi một hàm Java nhưng phía xử lý thực tế là một consumer RabbitMQ. Về bản chất, đây vẫn là **hai message riêng biệt**: request gửi đến queue xử lý và reply gửi trở lại nơi người gọi đang chờ.
+The application invokes what looks like a Java method, yet the actual processor is a RabbitMQ consumer. Fundamentally, there are still **two separate messages**: a request sent to a processing queue and a reply sent back to where the caller is waiting.
 
 ~~~mermaid
 sequenceDiagram
@@ -30,31 +30,31 @@ sequenceDiagram
     participant R as Reply destination
 
     C->>X: publish SearchOrdersRequest
-    X->>Q: route bằng orders.search
-    Q->>S: giao request
-    Note over C,S: Request có reply-to và correlation information
+    X->>Q: route via orders.search
+    Q->>S: deliver request
+    Note over C,S: Request carries reply-to and correlation information
     S->>R: publish Reply<PageResult<OrderView>>
-    R-->>C: tương ứng với request đang chờ
-    C->>C: JSON -> kiểu generic đã khai báo
+    R-->>C: matched to waiting request
+    C->>C: JSON -> declared generic type
 ~~~
 
-Thông thường `RabbitTemplate` quản lý thông tin **reply-to** và **correlation** cho lời gọi đồng bộ. Khi broker hỗ trợ, Spring AMQP có thể dùng cơ chế *direct reply-to* của RabbitMQ, nên ví dụ cơ bản không cần tạo một reply queue cố định. `@RabbitListener` trả về giá trị sẽ được listener adapter chuyển thành reply và gửi theo thông tin đi kèm request.
+Normally `RabbitTemplate` manages **reply-to** and **correlation** metadata for synchronous calls. When the broker supports it, Spring AMQP can use RabbitMQ's *direct reply-to* mechanism, so a basic example does not need a fixed reply queue. A `@RabbitListener` method returning a value has its return value converted into a reply by the listener adapter and sent using the metadata attached to the request.
 
-**Cần phân biệt:** request–reply là một **lời gọi đồng bộ từ góc nhìn thread gọi**. Dù bên dưới sử dụng broker, thread đang gọi `convertSendAndReceiveAsType()` vẫn chờ đến khi nhận reply hoặc hết thời gian chờ. Nếu không cần kết quả tức thì, publish sự kiện và xử lý bất đồng bộ thường phù hợp hơn.
+**Important distinction:** request–reply is a **synchronous call from the calling thread's perspective**. Even though a broker sits underneath, the thread calling `convertSendAndReceiveAsType()` still waits until a reply arrives or the timeout expires. If an immediate result is not needed, publishing an event and processing asynchronously is usually a better fit.
 
-### 2.1. Đường đi của một lời gọi
+### 2.1. Path of a Call
 
-1. `RabbitTemplate` dùng converter để biến object request thành message RabbitMQ.
-2. Request được publish tới **exchange** với **routing key**; binding đưa message vào queue của consumer.
-3. Listener nhận request và xử lý nghiệp vụ.
-4. Giá trị trả về từ listener được chuyển thành reply message; framework dùng thông tin reply-to/correlation để trả về client tương ứng.
-5. `RabbitTemplate` nhận reply, dùng converter có hỗ trợ generic và `ParameterizedTypeReference<T>` để dựng đối tượng kiểu `T`.
+1. `RabbitTemplate` uses a converter to serialize the request object into a RabbitMQ message.
+2. The request is published to an **exchange** with a **routing key**; the binding routes the message into the consumer's queue.
+3. The listener receives the request and runs business logic.
+4. The listener's return value is converted into a reply message; the framework uses reply-to/correlation metadata to send it back to the corresponding client.
+5. `RabbitTemplate` receives the reply and uses a generic-aware converter with `ParameterizedTypeReference<T>` to construct an object of type `T`.
 
-Điểm mấu chốt của bài nằm ở **bước 5**: một message JSON không tự mang đầy đủ cấu trúc kiểu Java kiểu `Reply<PageResult<OrderView>>` theo cách an toàn, ổn định cho mọi trường hợp.
+The crux of this lesson lies in **step 5**: a JSON message does not inherently carry full Java type structure such as `Reply<PageResult<OrderView>>` in a safe, consistent way across all cases.
 
-## 3. Vì sao `convertSendAndReceive()` chưa đủ với generic?
+## 3. Why Is `convertSendAndReceive()` Insufficient for Generics?
 
-Giả sử JSON phản hồi có cấu trúc:
+Suppose the JSON reply has this structure:
 
 ~~~json
 {
@@ -75,13 +75,13 @@ Giả sử JSON phản hồi có cấu trúc:
 }
 ~~~
 
-Ta muốn dữ liệu Java là:
+We want the Java representation to be:
 
 ~~~java
 Reply<PageResult<OrderView>>
 ~~~
 
-Nếu gọi:
+If you call:
 
 ~~~java
 Object reply = rabbitTemplate.convertSendAndReceive(
@@ -90,17 +90,17 @@ Object reply = rabbitTemplate.convertSendAndReceive(
         request);
 ~~~
 
-kiểu trả về tĩnh chỉ là `Object`. Tùy converter, header kiểu trong message và cấu hình deserialization, giá trị có thể được tạo thành DTO, `Map`, hoặc object có các phần generic bị giải mã thành `LinkedHashMap`. Việc ép kiểu như dưới đây không bảo đảm phần tử ở trong `data.items` thật sự là `OrderView`:
+the static return type is only `Object`. Depending on the converter, type headers in the message, and deserialization settings, the returned value might be a DTO, a `Map`, or an object whose generic parts were decoded as `LinkedHashMap`. Casting as shown below does not guarantee the elements inside `data.items` are actually `OrderView`:
 
 ~~~java
 @SuppressWarnings("unchecked")
 Reply<PageResult<OrderView>> typed =
-        (Reply<PageResult<OrderView>>) reply; // Không chứng minh được kiểu lồng nhau
+        (Reply<PageResult<OrderView>>) reply; // Does not prove nested types
 ~~~
 
-Lý do là **type erasure** của Java: ở runtime, `Reply<PageResult<OrderView>>` không thể biểu diễn đầy đủ chỉ bằng một `Class<Reply>`. Một tham chiếu dạng `Reply.class` thiếu thông tin của cả `PageResult<OrderView>`.
+The reason is Java **type erasure**: at runtime, `Reply<PageResult<OrderView>>` cannot be fully represented by a raw `Class<Reply>`. A reference like `Reply.class` lacks type information for both `PageResult` and `OrderView`.
 
-Spring cung cấp `ParameterizedTypeReference<T>` để lưu mô tả kiểu tổng quát, bao gồm các tham số kiểu lồng nhau:
+Spring provides `ParameterizedTypeReference<T>` to capture a generic type descriptor, including nested type arguments:
 
 ~~~java
 import org.springframework.core.ParameterizedTypeReference;
@@ -109,13 +109,13 @@ ParameterizedTypeReference<Reply<PageResult<OrderView>>> replyType =
         new ParameterizedTypeReference<>() {};
 ~~~
 
-Cặp ngoặc nhọn `{}` tạo **anonymous subclass**, nhờ đó thông tin kiểu cụ thể được giữ lại trong khai báo lớp ẩn danh. Cùng một `replyType` có thể được tái sử dụng cho nhiều lời gọi RPC cùng hợp đồng dữ liệu.
+The braces `{}` create an **anonymous subclass**, retaining the concrete type information in the anonymous class definition. The same `replyType` instance can be reused across multiple RPC calls sharing that data contract.
 
-> **Chú ý:** `ParameterizedTypeReference` giúp **converter phía nhận** biết kiểu đích. Nó không tự sửa JSON sai cấu trúc, không biến mọi converter thành JSON converter, không giải quyết việc mất message và không bảo đảm phía server trả về kiểu đã thỏa thuận.
+> **Note:** `ParameterizedTypeReference` tells the **receiving converter** the target type. It does not fix malformed JSON, turn every converter into a JSON converter, prevent lost messages, or guarantee the server actually sent the agreed structure.
 
-## 4. API `convertSendAndReceiveAsType()`
+## 4. The `convertSendAndReceiveAsType()` API
 
-Mẫu gọi phổ biến khi có exchange và routing key:
+Common call pattern when specifying an exchange and routing key:
 
 ~~~java
 T response = rabbitTemplate.convertSendAndReceiveAsType(
@@ -125,25 +125,25 @@ T response = rabbitTemplate.convertSendAndReceiveAsType(
         parameterizedTypeReference);
 ~~~
 
-Trong đó:
+Where:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `exchange` | Exchange nhận request, chẳng hạn `orders.rpc.exchange` |
-| `routingKey` | Khóa định tuyến request, chẳng hạn `orders.search` |
-| `requestObject` | DTO cần gửi; converter biến thành message |
-| `parameterizedTypeReference` | Mô tả **toàn bộ** kiểu phản hồi mà client kỳ vọng |
-| Giá trị trả về | `T` sau khi convert, hoặc `null` nếu không có reply trong thời gian chờ |
+| `exchange` | Exchange receiving the request, e.g., `orders.rpc.exchange` |
+| `routingKey` | Request routing key, e.g., `orders.search` |
+| `requestObject` | Request DTO; converted into a message by the converter |
+| `parameterizedTypeReference` | Describes the **complete** reply type expected by the client |
+| Return value | `T` after conversion, or `null` if no reply arrives within the timeout |
 
-`RabbitTemplate` cũng cung cấp các overload phù hợp khi gửi qua routing key mặc định hoặc cần điều chỉnh message trước lúc publish. Khả năng chuyển đổi **theo kiểu `ParameterizedTypeReference`** phụ thuộc vào converter được cấu hình cho template; converter cần hỗ trợ kiểu dữ liệu thông minh, thường là một triển khai `SmartMessageConverter` như JSON converter của Spring AMQP. Nếu template vẫn dùng converter mặc định không hỗ trợ kiểu phản hồi phức tạp, lời gọi có thể thất bại khi chuyển đổi.
+`RabbitTemplate` also provides overloads for sending with default routing settings or modifying the message before publishing. The ability to convert **according to `ParameterizedTypeReference`** depends on the converter configured on the template; the converter must support type-aware conversion, typically a `SmartMessageConverter` implementation such as Spring AMQP's JSON converter. If the template still uses a default converter that does not support complex reply types, conversion will fail.
 
-## 5. Ví dụ hoàn chỉnh: tìm đơn hàng và nhận `Reply<PageResult<OrderView>>`
+## 5. Complete Example: Searching Orders and Receiving `Reply<PageResult<OrderView>>`
 
-Bài thực hành dùng Java 17+, Spring Boot 3.x và Spring AMQP 3.x với `Jackson2JsonMessageConverter`. Đặt các lớp trong cùng package (ví dụ `com.example.ordersrpc`). Với phiên bản Spring AMQP khác, kiểm tra lớp Jackson message converter và API tương ứng của phiên bản dự án; nguyên tắc `ParameterizedTypeReference` không thay đổi.
+This lab uses Java 17+, Spring Boot 3.x, and Spring AMQP 3.x with `Jackson2JsonMessageConverter`. Place the classes in the same package (e.g., `com.example.ordersrpc`). For other Spring AMQP versions, check the Jackson message converter class and API for your project version; the `ParameterizedTypeReference` principle remains unchanged.
 
-### 5.1. Xác định hợp đồng DTO
+### 5.1. Defining the DTO Contract
 
-Thay vì trả về `Object` hoặc `Map<String, Object>`, hãy mô tả phản hồi nghiệp vụ rõ ràng. Ví dụ sau dùng `record` để tạo DTO ngắn gọn:
+Instead of returning `Object` or `Map<String, Object>`, define the business reply contract explicitly. The example below uses Java `record` types for concise DTOs:
 
 ~~~java
 package com.example.ordersrpc;
@@ -188,15 +188,15 @@ public final class RpcDtos {
 }
 ~~~
 
-Kiểu đích ở phía client là:
+The target type on the client side is:
 
 ~~~java
 RpcDtos.Reply<RpcDtos.PageResult<RpcDtos.OrderView>>
 ~~~
 
-Nhờ `PageResult<T>`, cùng mẫu phản hồi còn có thể dùng cho `ProductView`, `InvoiceView`, v.v. Nhưng với mỗi lời gọi, client phải khai báo đúng **kiểu cụ thể** mà nó mong nhận. Hợp đồng API nên quy định các trường bắt buộc, cách biểu diễn lỗi, tên trường JSON và chính sách tương thích khi DTO thay đổi.
+Thanks to `PageResult<T>`, the same reply envelope can also serve `ProductView`, `InvoiceView`, and so on. For each call, however, the client must declare the exact **concrete type** it expects. The API contract should specify required fields, error representation, JSON field names, and compatibility rules when DTOs evolve.
 
-### 5.2. Cấu hình exchange, queue, binding và JSON converter
+### 5.2. Configuring the Exchange, Queue, Binding, and JSON Converter
 
 ~~~java
 package com.example.ordersrpc;
@@ -253,7 +253,7 @@ public class RpcMessagingConfig {
             MessageConverter jsonMessageConverter) {
         var template = new RabbitTemplate(connectionFactory);
         template.setMessageConverter(jsonMessageConverter);
-        template.setReplyTimeout(5_000); // 5 giây, đơn vị millisecond
+        template.setReplyTimeout(5_000); // 5 seconds, in milliseconds
         return template;
     }
 
@@ -269,11 +269,11 @@ public class RpcMessagingConfig {
 }
 ~~~
 
-Để dùng `convertSendAndReceiveAsType()`, **reply converter của `RabbitTemplate` phải hiểu kiểu tổng quát** được truyền vào. `Jackson2JsonMessageConverter` xử lý JSON và hỗ trợ chuyển đổi có thông tin kiểu. Nếu một bên dùng JSON còn bên kia dùng Java serialization hoặc converter tùy biến không hỗ trợ cấu trúc này, phản hồi có thể lỗi convert hoặc có hình dạng dữ liệu không mong muốn.
+To use `convertSendAndReceiveAsType()`, **`RabbitTemplate`'s reply converter must understand the generic type** passed in. `Jackson2JsonMessageConverter` handles JSON and supports type-aware conversion. If one side uses JSON while the other uses Java serialization or a custom converter that ignores this structure, reply conversion will fail or produce an unexpected data shape.
 
-Trong ví dụ, `setReplyTimeout(5_000)` giới hạn thời gian mà thread caller chờ. Timeout này **không** hủy tự động công việc mà listener phía server đã bắt đầu.
+In this example, `setReplyTimeout(5_000)` bounds how long the calling thread waits. This timeout **does not** automatically cancel work already started by the server-side listener.
 
-### 5.3. Listener nhận request và trả DTO generic
+### 5.3. Listener Receiving the Request and Returning a Generic DTO
 
 ~~~java
 package com.example.ordersrpc;
@@ -301,10 +301,10 @@ public class OrderSearchListener {
                     null,
                     new RpcDtos.RpcError(
                             "INVALID_REQUEST",
-                            "customerId, page hoặc size không hợp lệ"));
+                            "customerId, page, or size is invalid"));
         }
 
-        // Dữ liệu giả để minh họa; thực tế lấy từ service/repository.
+        // Sample data for illustration; in production fetch from service/repository.
         var order = new RpcDtos.OrderView(
                 "ORD-101",
                 new BigDecimal("149000"),
@@ -321,11 +321,11 @@ public class OrderSearchListener {
 }
 ~~~
 
-Trong mô hình `@RabbitListener` trả về object, listener adapter của Spring AMQP sẽ chuyển giá trị trả về thành reply message và gửi về địa chỉ reply do caller cung cấp. Không cần tự `basicPublish` cho từng lời gọi khi dùng cơ chế request–reply mặc định này.
+When a `@RabbitListener` returns an object, Spring AMQP's listener adapter serializes the return value into a reply message and sends it to the reply address provided by the caller. You do not need to call `basicPublish` manually for each request under this default request–reply mechanism.
 
-Ở đây ta **chủ động trả lỗi nghiệp vụ bằng DTO `Reply`**. Nếu listener ném exception mà không có cơ chế xử lý thành phản hồi tương ứng, không nên mặc định client sẽ nhận được exception Java dưới dạng `Reply<RpcError>`. Tùy cách cấu hình listener và xử lý message lỗi, client có thể chỉ thấy timeout.
+Here we **explicitly return business errors via the `Reply` DTO**. If the listener throws an exception without a mechanism converting it into a matching reply, do not assume the client will receive the Java exception as a `Reply<RpcError>`. Depending on listener and error-handling setup, the client may simply observe a timeout.
 
-### 5.4. Client gọi với `ParameterizedTypeReference`
+### 5.4. Client Calling with `ParameterizedTypeReference`
 
 ~~~java
 package com.example.ordersrpc;
@@ -362,7 +362,7 @@ public class OrderSearchClient {
 
         if (reply == null) {
             throw new IllegalStateException(
-                    "RPC timeout: không nhận được phản hồi tìm đơn hàng");
+                    "RPC timeout: did not receive order search reply");
         }
 
         if (!reply.success()) {
@@ -374,7 +374,7 @@ public class OrderSearchClient {
 
         if (reply.data() == null) {
             throw new IllegalStateException(
-                    "RPC response thiếu trường data");
+                    "RPC response missing data field");
         }
 
         return reply.data();
@@ -382,7 +382,7 @@ public class OrderSearchClient {
 }
 ~~~
 
-Giờ đây compiler biết `reply.data()` là `PageResult<OrderView>` và mỗi phần tử trong `reply.data().items()` được kỳ vọng là `OrderView` sau khi converter đọc JSON với toàn bộ kiểu đích:
+Now the compiler knows `reply.data()` is `PageResult<OrderView>`, and each element in `reply.data().items()` is expected to be an `OrderView` after the converter deserializes the JSON with the full target type:
 
 ~~~java
 RpcDtos.PageResult<RpcDtos.OrderView> page =
@@ -394,21 +394,21 @@ for (RpcDtos.OrderView order : page.items()) {
 }
 ~~~
 
-Không cần `(OrderView) map.get(...)`, `@SuppressWarnings("unchecked")` hoặc parse JSON bằng tay.
+No `(OrderView) map.get(...)`, `@SuppressWarnings("unchecked")`, or manual JSON parsing is needed.
 
-## 6. Các kiểu phản hồi phức tạp khác
+## 6. Other Complex Reply Types
 
-`ParameterizedTypeReference` hữu ích mỗi khi kiểu đích chứa parameterized type. Các mẫu thường gặp:
+`ParameterizedTypeReference` helps whenever the target type contains parameterized types. Common patterns:
 
-| Kiểu phản hồi | Ví dụ type reference |
+| Reply Type | Type Reference Example |
 | --- | --- |
-| Danh sách DTO | `new ParameterizedTypeReference<List<OrderView>>() {}` |
-| Kết quả phân trang | `new ParameterizedTypeReference<PageResult<OrderView>>() {}` |
-| Wrapper nhiều tầng | `new ParameterizedTypeReference<Reply<PageResult<OrderView>>>() {}` |
-| Map chứa danh sách | `new ParameterizedTypeReference<Map<String, List<OrderView>>>() {}` |
-| Danh sách wrapper | `new ParameterizedTypeReference<List<Reply<OrderView>>>() {}` |
+| List of DTOs | `new ParameterizedTypeReference<List<OrderView>>() {}` |
+| Paginated result | `new ParameterizedTypeReference<PageResult<OrderView>>() {}` |
+| Multi-level wrapper | `new ParameterizedTypeReference<Reply<PageResult<OrderView>>>() {}` |
+| Map of lists | `new ParameterizedTypeReference<Map<String, List<OrderView>>>() {}` |
+| List of wrappers | `new ParameterizedTypeReference<List<Reply<OrderView>>>() {}` |
 
-Ví dụ với map:
+Example with a map:
 
 ~~~java
 ParameterizedTypeReference<
@@ -423,69 +423,69 @@ java.util.Map<String, java.util.List<RpcDtos.OrderView>> result =
                 type);
 ~~~
 
-Đoạn này chỉ minh họa cách khai báo type reference; muốn chạy thật, cần có exchange, binding và consumer trả về đúng hợp đồng `Map<String, List<OrderView>>` tương ứng.
+This snippet only illustrates declaring the type reference; to run it for real, you need the matching exchange, binding, and consumer returning `Map<String, List<OrderView>>`.
 
-**Tránh sai lầm khi viết helper generic:** đoạn mã `new ParameterizedTypeReference<List<T>>() {}` trong một phương thức có type parameter `T` chưa được ràng buộc ở runtime không tự biến `T` thành `OrderView`. Type reference tốt nhất được tạo tại nơi **kiểu cụ thể đã xác định**, hoặc được tạo từ một `Type` đầy đủ do caller truyền vào.
+**Avoid a common mistake when writing generic helpers:** `new ParameterizedTypeReference<List<T>>() {}` inside a method with an unbound type parameter `T` does not magically turn `T` into `OrderView` at runtime. Create the type reference where **the concrete type is known**, or construct it from a complete `Type` supplied by the caller.
 
-### 6.1. `Optional<T>`, interface và đa hình
+### 6.1. `Optional<T>`, Interfaces, and Polymorphism
 
-Không phải mọi kiểu Java đều ánh xạ sang JSON theo cách rõ ràng:
+Not every Java type maps cleanly to JSON:
 
-- `Optional<T>` cần lựa chọn converter/Jackson module và hợp đồng JSON nhất quán; với RPC, giá trị thiếu thường dễ quản lý hơn bằng `data: null` cộng trạng thái nghiệp vụ rõ ràng.
-- Interface, abstract class hoặc nhiều subtype có thể cần cấu hình Jackson polymorphism có kiểm soát hoặc chuyển về một DTO cụ thể.
-- Không bật cơ chế nhận tên class tùy ý từ JSON/headers không đáng tin cậy chỉ để có kết quả đa hình; ưu tiên DTO và danh sách subtype được cho phép.
-- `Page<T>` của Spring Data là interface có hành vi/metadata riêng; `PageResult<T>` là DTO wire format rõ ràng và dễ tương thích hơn.
+- `Optional<T>` requires matching converter/Jackson module setup and consistent JSON conventions; for RPC, missing values are usually easier to manage via `data: null` plus an explicit business status.
+- Interfaces, abstract classes, or multiple subtypes may require controlled Jackson polymorphism configuration or mapping to a concrete DTO.
+- Never allow arbitrary class names from untrusted JSON/headers just to achieve polymorphic results; prefer concrete DTOs and allowlisted subtypes.
+- Spring Data's `Page<T>` is an interface carrying framework-specific behavior/metadata; `PageResult<T>` is a cleaner, more compatible wire-format DTO.
 
-## 7. Lỗi thường gặp và cách chẩn đoán
+## 7. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Kết quả là `Map`/`LinkedHashMap`, ép sang DTO lỗi | Dùng API không khai báo generic đầy đủ; converter/headers suy kiểu khác | Dùng `AsType` với `ParameterizedTypeReference`, rà soát JSON converter |
-| Exception khi gọi `convertSendAndReceiveAsType` | Converter không hỗ trợ chuyển đổi theo parameterized type | Dùng `SmartMessageConverter` phù hợp, ví dụ JSON converter của Spring AMQP |
-| `null` sau khi chờ | Không có reply trước `replyTimeout` | Kiểm tra route, listener, reply-to, thời gian xử lý, log broker |
-| Nhận reply nhưng field lồng nhau bằng `null` | JSON thiếu field, không khớp DTO hoặc phiên bản hợp đồng | Kiểm tra JSON thực tế, schema và mapping của Jackson |
-| Server báo lỗi nhưng client chỉ timeout | Listener ném exception mà không tạo reply nghiệp vụ | Quy định wrapper `Reply<T>` cho lỗi dự kiến; giám sát exception |
-| Sai người nhận hoặc không thấy request | Exchange, routing key, binding, virtual host không khớp | Kiểm tra topology và đường routing thực tế |
-| Dùng cùng DTO nhưng deserialize lỗi sau deploy | Thay đổi tên field, enum, kiểu số hoặc định dạng ngày | Version hóa contract, kiểm tra tương thích giữa client/server |
+| Result is a `Map`/`LinkedHashMap` and casting to DTO fails | Used an API without full generic info; converter/headers inferred another type | Use `AsType` with `ParameterizedTypeReference`, review JSON converter |
+| Exception when calling `convertSendAndReceiveAsType` | Converter does not support parameterized-type conversion | Use a suitable `SmartMessageConverter`, such as Spring AMQP's JSON converter |
+| `null` after waiting | No reply arrived before `replyTimeout` | Check route, listener, reply-to, processing time, and broker logs |
+| Reply received, but nested fields are `null` | JSON missing fields, DTO mismatch, or contract version mismatch | Inspect actual JSON, schema, and Jackson mappings |
+| Server logs an error while client only times out | Listener threw an exception without producing a business reply | Define a `Reply<T>` wrapper for expected errors; monitor exceptions |
+| Wrong recipient or request never arrives | Exchange, routing key, binding, or virtual host mismatch | Verify topology and actual routing path |
+| Same DTO fails deserialization after deployment | Changed field names, enums, numeric types, or date formats | Version contracts and verify client/server compatibility |
 
-**Không đánh đồng các loại thất bại:**
+**Do not lump failure types together:**
 
-1. **Lỗi nghiệp vụ có reply:** client nhận `Reply.success=false`, trong đó `error.code` được xác định rõ.
-2. **Timeout:** `convertSendAndReceiveAsType()` trả `null` do không nhận được reply trong thời gian chờ; không khẳng định server chưa xử lý.
-3. **Lỗi kết nối, publish hoặc chuyển đổi:** lời gọi có thể ném exception; phải giám sát nguyên nhân riêng, không tự quy mọi lỗi thành timeout.
+1. **Business error with a reply:** the client receives `Reply.success=false` with a well-defined `error.code`.
+2. **Timeout:** `convertSendAndReceiveAsType()` returns `null` because no reply arrived within the wait window; do not assert the server never processed it.
+3. **Connection, publish, or conversion error:** the call may throw an exception; monitor these causes separately instead of treating every error as a timeout.
 
-Nếu không có reply, hãy theo vết **request ID → exchange → binding → queue → listener → reply-to/correlation → client**. Chỉ thấy request đã tới queue là chưa đủ để khẳng định phản hồi đã được gửi và ghép đúng.
+When no reply arrives, trace **request ID → exchange → binding → queue → listener → reply-to/correlation → client**. Seeing the request enter the queue is not enough to claim the reply was sent and correlated properly.
 
-## 8. Timeout, retry và tính đúng đắn của RPC
+## 8. Timeouts, Retries, and RPC Correctness
 
-### 8.1. Timeout không hủy công việc phía server
+### 8.1. Timeouts Do Not Cancel Server-Side Work
 
-Giả sử client chờ 5 giây, nhưng truy vấn phía server mất 8 giây:
+Suppose the client waits 5 seconds, while the server-side query takes 8 seconds:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server listener
     C->>S: requestId=REQ-42
-    Note over S: Đang xử lý lâu
-    Note over C: Hết 5 giây: timeout
-    S-->>C: Reply đến muộn
-    Note over C: Caller đã hết chờ
+    Note over S: Slow processing
+    Note over C: 5 seconds elapsed: timeout
+    S-->>C: Late reply arrives
+    Note over C: Caller already stopped waiting
 ~~~
 
-Một reply đến muộn có thể không còn consumer nào chờ lời gọi tương ứng. Vì thế, timeout phải phù hợp với thời gian xử lý thực tế và SLA. Ghi nhận `requestId`, `correlationId`, tổng thời gian xử lý và số lần timeout để điều tra.
+A late reply may no longer have a consumer waiting for the corresponding call. Therefore, align timeouts with actual processing times and SLAs. Log `requestId`, `correlationId`, total duration, and timeout counts for investigation.
 
-### 8.2. Retry có thể tạo request trùng
+### 8.2. Retries Can Create Duplicate Requests
 
-Nếu timeout rồi gọi lại, request đầu tiên **có thể đã xử lý thành công**. Với tác vụ có side effect (đặt hàng, ghi tiền, trừ tồn kho), client cần gửi **idempotency key** và server phải bảo đảm một yêu cầu nghiệp vụ không bị áp dụng hai lần.
+If the client times out and retries, the first request **may have already succeeded**. For side-effecting operations (placing orders, debiting funds, deducting stock), the client must send an **idempotency key** and the server must ensure a business request is never applied twice.
 
-Ví dụ thay vì:
+For example, instead of:
 
 ~~~java
 record ChargeRequest(String accountId, long amount) {}
 ~~~
 
-hãy cân nhắc:
+consider:
 
 ~~~java
 record ChargeRequest(
@@ -495,60 +495,60 @@ record ChargeRequest(
 ) {}
 ~~~
 
-Server lưu trạng thái xử lý theo `requestId` hoặc khóa nghiệp vụ tương đương trong cơ chế đáng tin cậy. Việc có một trường `requestId` **chưa đủ** nếu server không kiểm tra trùng lặp và bảo vệ thao tác ghi bằng cơ chế đồng bộ/giao dịch phù hợp.
+The server persists processing state keyed by `requestId` or an equivalent business key using a reliable mechanism. Including a `requestId` field is **not enough** unless the server checks for duplicates and protects the write with appropriate synchronization/transactions.
 
-### 8.3. Tin cậy khi publish không đồng nghĩa đã xử lý
+### 8.3. Publish Reliability Does Not Mean Business Processing Finished
 
-- **Publisher confirm** giúp biết broker đã xác nhận publish; nó không có nghĩa listener đã hoàn tất nghiệp vụ.
-- **Publisher return** khi mandatory routing được cấu hình giúp nhận biết message không route được; không thay thế reply từ server.
-- **Consumer ack** liên quan việc xử lý request ở queue; nó khác với việc caller đã nhận reply.
-- `replyTimeout` giới hạn thời gian caller đợi; không phải cơ chế retry bền vững hay bảo đảm phản hồi luôn đến.
+- **Publisher confirm** tells you the broker confirmed the publish; it does not mean the listener finished business logic.
+- **Publisher return** when mandatory routing is enabled detects unroutable messages; it does not replace a reply from the server.
+- **Consumer ack** tracks request processing on the queue; it is distinct from whether the caller received a reply.
+- `replyTimeout` caps how long the caller waits; it is neither a durable retry mechanism nor a guarantee a reply will always arrive.
 
-Với thao tác quan trọng cần truy vết trạng thái, hãy cân nhắc mô hình command + event hoặc job bất đồng bộ với trạng thái có thể truy vấn, thay vì giữ nhiều thread chờ RPC dài.
+For critical operations requiring status tracking, consider a command + event model or an asynchronous job with queryable state rather than holding many threads waiting on long RPCs.
 
-## 9. Thực hành và kiểm thử
+## 9. Hands-On Practice and Testing
 
-Có thể thực hành với một RabbitMQ instance, module Spring Boot dùng starter AMQP và mã ví dụ ở phần 5. Khởi động ứng dụng, đảm bảo đã khai báo exchange `orders.rpc.exchange`, queue `orders.search.queue` và binding `orders.search`.
+You can practice with a single RabbitMQ instance, a Spring Boot module using the AMQP starter, and the sample code from Section 5. Start the application and verify `orders.rpc.exchange`, `orders.search.queue`, and the `orders.search` binding are declared.
 
-### Kịch bản A — nhận phản hồi có kiểu lồng nhau
+### Scenario A — Receiving a Reply with Nested Types
 
-Gọi:
+Invoke:
 
 ~~~java
 var page = orderSearchClient.searchOrders("CUS-001", 0, 20);
 System.out.println(page.items().get(0).orderId());
 ~~~
 
-Kỳ vọng in `ORD-101` và `page.items().get(0)` là `OrderView`. Đặt breakpoint để kiểm chứng kiểu runtime của phần tử thay vì chỉ xem kiểu biến được compiler suy luận.
+Expect `ORD-101` to print and `page.items().get(0)` to be an `OrderView`. Set a breakpoint to verify the runtime class of the element rather than relying only on the compiler-inferred variable type.
 
-### Kịch bản B — lỗi nghiệp vụ vẫn có reply
+### Scenario B — Business Error Still Returns a Reply
 
-Gọi request với `page=-1`. Listener tạo `Reply.success=false`, `error.code=INVALID_REQUEST`. Client nhận phản hồi hợp lệ về mặt truyền thông rồi chuyển thành lỗi nghiệp vụ theo chính sách ứng dụng.
+Send a request with `page=-1`. The listener builds `Reply.success=false`, `error.code=INVALID_REQUEST`. The client receives a valid transport-level reply and maps it to a business exception per application policy.
 
-### Kịch bản C — timeout
+### Scenario C — Timeout
 
-Tạm thời cho listener xử lý lâu hơn `replyTimeout` trong môi trường kiểm thử. Xác minh `RabbitTemplate` không có reply đúng hạn, client xử lý `null`, và log cho thấy server có thể tiếp tục xử lý. Khôi phục thời gian xử lý sau khi kiểm thử.
+Temporarily make the listener take longer than `replyTimeout` in a test environment. Verify `RabbitTemplate` does not receive a reply in time, the client handles `null`, and logs show the server may continue processing. Restore normal processing time afterward.
 
-### Kịch bản D — thiếu binding hoặc sai routing key
+### Scenario D — Missing Binding or Wrong Routing Key
 
-Trong môi trường kiểm thử, gửi request tới routing key không có binding phù hợp và quan sát hiện tượng không nhận được reply. Phân biệt **request không route được** với **request đã tới listener nhưng listener không reply** bằng thống kê và log. Nếu cần phát hiện publish không route được chủ động, cấu hình thêm mandatory routing, publisher returns và xử lý kết quả thích hợp.
+In a test environment, send a request with a routing key that has no matching binding and observe receiving no reply. Distinguish **unroutable requests** from **requests that reached the listener without a reply** using metrics and logs. If you need proactive detection of unroutable publishes, configure mandatory routing, publisher returns, and handle returned messages appropriately.
 
-### Kịch bản E — khác phiên bản contract
+### Scenario E — Contract Version Mismatch
 
-Thay đổi thử kiểu của một trường phản hồi trong môi trường kiểm thử (ví dụ gửi chuỗi tại vị trí client mong số nguyên) và xem converter xử lý thế nào. Dùng kiểm thử tương thích JSON và version hóa hợp đồng trước khi deploy client/server độc lập.
+In a test environment, temporarily change the type of a reply field (for example, sending a string where the client expects an integer) and observe how the converter behaves. Use JSON compatibility tests and contract versioning before deploying client and server independently.
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] Server và client thống nhất định dạng JSON, DTO, kiểu generic và phiên bản contract.
-- [ ] `RabbitTemplate` dùng converter hỗ trợ `ParameterizedTypeReference`.
-- [ ] Exchange, queue, binding, routing key và virtual host được kiểm chứng.
-- [ ] Client có timeout, phân biệt lỗi nghiệp vụ với lỗi truyền thông/deserialize.
-- [ ] Có request ID/correlation để theo dõi request–reply; không log dữ liệu nhạy cảm.
-- [ ] Retry nếu cần được giới hạn; thao tác có side effect bảo đảm idempotency.
-- [ ] Có metric về thời gian đáp ứng, timeout, lỗi chuyển đổi, lỗi định tuyến và số lượng request tồn đọng.
+- [ ] Server and client agree on JSON format, DTOs, generic types, and contract version.
+- [ ] `RabbitTemplate` uses a converter supporting `ParameterizedTypeReference`.
+- [ ] Exchange, queue, binding, routing key, and virtual host are verified.
+- [ ] Client enforces timeouts and separates business errors from transport/deserialization errors.
+- [ ] Request IDs/correlation are logged to trace request–reply without logging sensitive data.
+- [ ] Retries (if any) are bounded; side-effecting operations enforce idempotency.
+- [ ] Metrics cover response latency, timeouts, conversion errors, routing errors, and backlog depth.
 
-## 10. Những điểm cần ghi nhớ
+## 10. Key Takeaways
 
-`convertSendAndReceiveAsType()` là lựa chọn phù hợp khi client Spring AMQP **cần chờ một phản hồi có kiểu tổng quát nhiều tầng**. Kết hợp với `ParameterizedTypeReference<Reply<PageResult<OrderView>>>`, nó giúp JSON converter tái tạo đúng cấu trúc DTO và tránh ép kiểu không an toàn ở các collection lồng nhau.
+`convertSendAndReceiveAsType()` is the right choice when a Spring AMQP client **needs to wait for a reply with multi-level generic types**. Paired with `ParameterizedTypeReference<Reply<PageResult<OrderView>>>`, it enables the JSON converter to reconstruct the exact DTO structure and avoid unsafe casts on nested collections.
 
-Tuy nhiên, **kiểu dữ liệu đúng chỉ là một phần** của request–reply đáng tin cậy. Hệ thống còn cần JSON converter đồng nhất, exchange–queue–binding chính xác, hợp đồng phản hồi lỗi rõ ràng, timeout có chủ đích, giám sát correlation và idempotency nếu client có thể gửi lại yêu cầu. Trong module **SPRING_AMQP**, đó là cách kết hợp `RabbitTemplate`, `@RabbitListener` và RabbitMQ để xử lý request–reply có thể kiểm soát trong môi trường thực tế.
+However, **getting the data type right is only part** of reliable request–reply. Systems also require consistent JSON converters, accurate exchanges–queues–bindings, explicit error reply contracts, deliberate timeouts, correlation observability, and idempotency whenever clients can retry requests. In the **SPRING_AMQP** module, that is how `RabbitTemplate`, `@RabbitListener`, and RabbitMQ combine to handle request–reply predictably in real environments.

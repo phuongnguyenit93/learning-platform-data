@@ -1,33 +1,33 @@
-# Đăng ký mục tiêu bằng `@EnableCommand` hoặc `@CommandScan` trong Spring Shell 3.x
+# Registering Targets with `@EnableCommand` or `@CommandScan` in Spring Shell 3.x
 
-Khai báo một command bằng annotation mới chỉ mô tả command đó. Để người dùng thực sự gọi được command, ứng dụng còn phải bật cơ chế đăng ký và bảo đảm các lớp chứa command được phát hiện trong phạm vi phù hợp. Trong mô hình annotation command của Spring Shell 3.x, `@EnableCommand` và `@CommandScan` là những điểm cấu hình liên quan đến việc đưa command vào runtime.
+Declaring a command with annotations only describes that command. For users to actually invoke the command, the application must also enable the registration mechanism and ensure command classes are discovered within the appropriate scope. In Spring Shell 3.x's annotation command model, `@EnableCommand` and `@CommandScan` are the configuration entry points responsible for bringing commands into the runtime.
 
-Hiểu đúng phạm vi của hai annotation giúp tránh tình trạng command đã viết nhưng không xuất hiện trong trợ giúp, command bị đăng ký trùng hoặc một cấu hình quét quá rộng làm ứng dụng khó kiểm soát. Bài học tập trung vào cách chọn điểm kích hoạt và phạm vi phát hiện command; cú pháp chi tiết cần đối chiếu với minor version Spring Shell 3.x mà dự án đang dùng.
+Understanding the exact scope of both annotations prevents issues where commands are written yet missing from help, registered twice, or discovered by an overly broad scan that makes the application hard to govern. This lesson focuses on choosing the activation point and discovery scope for commands; always verify exact attribute syntax against the Spring Shell 3.x minor version your project uses.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao khai báo command và đăng ký command là hai bước khác nhau.
-- Mô tả vai trò của `@EnableCommand` và `@CommandScan` trong cấu hình ứng dụng.
-- Chọn phạm vi package phù hợp để phát hiện các lớp command.
-- Phân biệt command scanning với component scanning thông thường của Spring.
-- Phát hiện và xử lý các vấn đề như command không được tìm thấy, đăng ký trùng và quét nhầm phạm vi.
-- Kiểm chứng command đã được runtime nhận diện bằng cách khởi động và thử gọi command.
+- Explain why declaring a command and registering a command are two distinct steps.
+- Describe the roles of `@EnableCommand` and `@CommandScan` in application configuration.
+- Choose an appropriate package scope to discover command classes.
+- Distinguish command scanning from Spring's standard component scanning.
+- Detect and resolve issues such as missing commands, duplicate registrations, and misconfigured scan scopes.
+- Verify that commands are recognized by the runtime by starting the application and invoking them.
 
-## 1. Khai báo command chưa đồng nghĩa command đã được đăng ký
+## 1. Declaring a Command Does Not Mean It Is Registered
 
-Một lớp Java có thể mô tả command bằng annotation, nhưng runtime chỉ có thể thực thi command nếu cơ chế đăng ký của ứng dụng phát hiện và kết nối mô tả đó với bộ thực thi.
+A Java class may describe commands via annotations, but the runtime can only execute a command if the application's registration mechanism discovers and wires that description to the execution engine.
 
-Hãy phân biệt ba khái niệm:
+Distinguish three concepts:
 
-1. **Khai báo:** nhà phát triển gắn annotation vào lớp hoặc phương thức để mô tả command, tên lệnh, mô tả và tham số.
-2. **Phát hiện:** cơ chế scan hoặc cấu hình tìm các khai báo command trong những package hoặc nguồn đã chọn.
-3. **Đăng ký:** runtime tạo metadata hoặc đối tượng command cần thiết và đưa command vào tập lệnh có thể gọi.
+1. **Declaration:** the developer annotates a class or method to describe the command, its name, description, and parameters.
+2. **Discovery:** a scanning or configuration mechanism locates command declarations within selected packages or sources.
+3. **Registration:** the runtime creates the necessary command metadata or objects and adds the command to the set of invocable commands.
 
-Nếu chỉ có bước khai báo, lớp command có thể tồn tại trong source code nhưng người dùng vẫn không gọi được. Ngược lại, bật cơ chế scan mà không có lớp command hợp lệ cũng không tạo ra command nghiệp vụ.
+If only the declaration step exists, the command class sits in source code but users still cannot invoke it. Conversely, enabling scanning without valid command classes produces no business commands either.
 
-Ví dụ, một ứng dụng có cấu trúc:
+For example, suppose an application has the following structure:
 
 ```text
 com.acme.support
@@ -38,13 +38,13 @@ com.acme.support
     └── CustomerService.java
 ```
 
-`CustomerCommands` có thể chứa command `customer list`, nhưng runtime cần được cấu hình để tìm lớp này. Nếu phạm vi scan chỉ bao gồm `com.acme.support.admin`, lớp nằm trong `com.acme.support.commands` sẽ không được phát hiện.
+`CustomerCommands` may contain the `customer list` command, but the runtime needs configuration to find this class. If the scan scope only covers `com.acme.support.admin`, a class located in `com.acme.support.commands` will not be discovered.
 
-## 2. Vai trò của `@EnableCommand`
+## 2. Role of `@EnableCommand`
 
-`@EnableCommand` là điểm kích hoạt cấu hình command annotation trong ứng dụng. Có thể hiểu đây là tín hiệu cho biết ứng dụng muốn bật hạ tầng cần thiết để nhận diện và đăng ký các command được khai báo theo mô hình tương ứng.
+`@EnableCommand` is the activation point for command annotation configuration in an application. Think of it as signaling that the application wants to turn on the infrastructure required to recognize and register commands declared under the corresponding model.
 
-Một cấu hình tối thiểu có thể được biểu diễn như sau:
+A minimal configuration can be illustrated as follows:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -56,17 +56,17 @@ public class ShellCommandConfiguration {
 }
 ```
 
-Ví dụ này minh họa vị trí đặt annotation trên một lớp cấu hình Spring. Annotation bật cơ chế hỗ trợ command; nó không tự định nghĩa các thao tác nghiệp vụ như `customer list` hoặc `report generate`. Những command đó vẫn phải được khai báo trong các lớp command của ứng dụng.
+This example illustrates placing the annotation on a Spring configuration class. The annotation enables command support infrastructure; it does not itself define business operations like `customer list` or `report generate`. Those commands still need to be declared in the application's command classes.
 
-Khi dùng `@EnableCommand`, cần xác định rõ cách phiên bản Spring Shell đang dùng phát hiện các lớp command. Một số cấu hình có thể dựa vào phạm vi mặc định hoặc cơ chế đăng ký đã được thiết lập; nếu cần giới hạn package, hãy dùng cơ chế scan tương ứng được phiên bản đó hỗ trợ.
+When using `@EnableCommand`, clarify how the Spring Shell version in use discovers command classes. Some configurations rely on default scope or an established registration mechanism; if you need to restrict packages, use the corresponding scan mechanism supported by that version.
 
-Không nên đặt `@EnableCommand` rải rác trên nhiều lớp cấu hình chỉ vì command được chia thành nhiều nhóm. Hãy có một điểm cấu hình dễ tìm, trừ khi ứng dụng thực sự có nhiều context độc lập với trách nhiệm đăng ký riêng.
+Avoid scattering `@EnableCommand` across multiple configuration classes merely because commands are split into multiple groups. Keep one easy-to-find configuration point unless the application genuinely maintains multiple independent contexts with separate registration responsibilities.
 
-## 3. Vai trò của `@CommandScan`
+## 3. Role of `@CommandScan`
 
-`@CommandScan` dùng để xác định phạm vi tìm kiếm các khai báo command. Thay vì để việc phát hiện phụ thuộc vào phạm vi mặc định hoặc cấu hình tổng quát của ứng dụng, ta có thể chỉ rõ package chứa các lớp command.
+`@CommandScan` defines the search scope for command declarations. Instead of letting discovery depend on default scope or general application configuration, you can explicitly specify the packages containing command classes.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -78,13 +78,13 @@ public class ShellCommandConfiguration {
 }
 ```
 
-Trong ví dụ, phạm vi scan được giới hạn vào `com.acme.support.commands`. Những lớp command thuộc package này và các package con theo quy tắc scan của framework có thể được phát hiện. Lớp ở package ngoài phạm vi đó sẽ không tự động được đưa vào chỉ vì nó nằm trong cùng repository.
+In this example, the scan scope is restricted to `com.acme.support.commands`. Command classes in this package and its subpackages can be discovered according to the framework's scanning rules. A class in a package outside that scope is not automatically included merely because it lives in the same repository.
 
-Tên thuộc tính, cách xác định package mặc định và mối quan hệ cấu hình giữa `@CommandScan` với `@EnableCommand` cần được xác nhận theo API của minor version đang sử dụng. Không nên sao chép thuộc tính của một bản 3.x sang bản khác nếu IDE hoặc tài liệu API của dự án không xác nhận thuộc tính đó tồn tại.
+Exact attribute names, default package resolution, and the configuration relationship between `@CommandScan` and `@EnableCommand` must be confirmed against the API of the minor version in use. Do not copy an attribute from one 3.x release to another unless your IDE or project API documentation confirms that the attribute exists.
 
-### 3.1. Chọn package scan theo cấu trúc module
+### 3.1. Choosing Scan Packages Based on Module Structure
 
-Một phạm vi scan tốt thường phản ánh ranh giới chức năng của CLI:
+A good scan scope usually mirrors the functional boundaries of the CLI:
 
 ```text
 com.acme.support
@@ -101,26 +101,26 @@ com.acme.support
     └── ReportService.java
 ```
 
-Với cấu trúc này, có thể chọn `com.acme.support.shell` làm vùng chứa command. Cách tổ chức đó giúp người đọc phân biệt lớp giao tiếp CLI với service nghiệp vụ và tránh quét toàn bộ các package không liên quan.
+With this structure, you can select `com.acme.support.shell` as the command area. This organization helps readers distinguish the CLI layer from business services and avoids scanning unrelated packages.
 
-Nếu command được chia thành nhiều module độc lập, hãy xác định rõ module nào được phép cung cấp command cho ứng dụng hiện tại. Một module chỉ chứa domain service không nhất thiết phải tham gia command scan.
+If commands are split across multiple independent modules, explicitly decide which modules are permitted to contribute commands to the current application. A module containing only domain services does not need to participate in command scanning.
 
-## 4. Phân biệt `@EnableCommand` và `@CommandScan`
+## 4. Distinguishing `@EnableCommand` and `@CommandScan`
 
-Hai annotation liên quan đến cùng quá trình đăng ký nhưng diễn đạt hai ý định cấu hình khác nhau:
+The two annotations relate to the same registration process but express two different configuration intents:
 
-| Annotation | Ý định cấu hình | Câu hỏi cần trả lời |
+| Annotation | Configuration Intent | Question Answered |
 |---|---|---|
-| `@EnableCommand` | Kích hoạt hạ tầng hỗ trợ command annotation | Ứng dụng có bật mô hình đăng ký command này không? |
-| `@CommandScan` | Xác định phạm vi phát hiện lớp command | Runtime cần tìm command trong package nào? |
+| `@EnableCommand` | Activate command annotation support infrastructure | Does the application enable this command registration model? |
+| `@CommandScan` | Define the discovery scope for command classes | Which packages should the runtime search for commands? |
 
-Trong một số cách cấu hình, việc scan có thể đồng thời kích hoạt hạ tầng cần thiết hoặc được kết hợp với annotation enablement. Vì vậy không nên mặc định hai annotation luôn là hai lựa chọn loại trừ nhau, cũng không nên gắn cả hai ở mọi nơi mà chưa hiểu cách chúng phối hợp trong đúng phiên bản.
+In some configurations, scanning may simultaneously activate the required infrastructure or be paired with an enablement annotation. Therefore, do not assume the two annotations are always mutually exclusive, nor sprinkle both everywhere without understanding how they interact in your exact version.
 
-Hãy kiểm tra tài liệu API và ví dụ cấu hình của minor version cụ thể để biết `@CommandScan` đã bao hàm bước enablement hay cần có `@EnableCommand` ở lớp cấu hình. Mục tiêu là có một cấu hình rõ ràng, tránh đăng ký lặp hoặc tạo nhiều registrar cho cùng một tập command.
+Check the API documentation and configuration examples for your specific minor version to verify whether `@CommandScan` already implies enablement or requires `@EnableCommand` on a configuration class. The goal is a clear configuration that avoids duplicate registration or creating multiple registrars for the same command set.
 
-## 5. Một ví dụ command và cách phát hiện
+## 5. A Command Example and How It Is Discovered
 
-Giả sử ứng dụng quản lý khách hàng. Lớp command mô tả thao tác CLI và ủy quyền nghiệp vụ cho service:
+Suppose you are building a customer management application. The command class describes the CLI operation and delegates business logic to a service:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -134,40 +134,40 @@ public class CustomerCommands {
         this.customerService = customerService;
     }
 
-    @Command(command = "customer list", description = "Liệt kê khách hàng")
+    @Command(command = "customer list", description = "List customers")
     public String list() {
         return customerService.listCustomers();
     }
 }
 ```
 
-`CustomerService` là service nghiệp vụ của ứng dụng. Lớp command làm nhiệm vụ nhận yêu cầu từ CLI và gọi service. Cách khai báo command cụ thể, package annotation và cơ chế tạo bean phải khớp với API của Spring Shell 3.x mà dự án sử dụng.
+`CustomerService` is the application's business service. The command class receives requests from the CLI and calls the service. The exact command declaration, annotation package, and bean creation mechanism must match the Spring Shell 3.x API used by your project.
 
-Sau khi cấu hình điểm đăng ký và phạm vi scan đúng, runtime có thể phát hiện `CustomerCommands` và cung cấp command `customer list`. Khi ứng dụng chưa bật hoặc chưa cấu hình scan đúng, command sẽ không xuất hiện dù code Java vẫn biên dịch thành công.
+Once the registration entry point and scan scope are configured properly, the runtime can discover `CustomerCommands` and expose the `customer list` command. When the application has not enabled or properly configured scanning, the command will not appear even though the Java code compiles cleanly.
 
-Ví dụ trên cố ý giữ phần tham số đơn giản để làm rõ quá trình phát hiện. Các bài về argument, option, validation và kiểu kết quả sẽ đi sâu vào hợp đồng của từng command.
+The example above intentionally keeps parameters simple to highlight the discovery process. Lessons on arguments, options, validation, and return types dive deeper into each command's contract.
 
-## 6. Command scan khác component scan như thế nào?
+## 6. How Command Scan Differs from Component Scan
 
-Spring Framework có cơ chế component scanning để phát hiện các lớp được đánh dấu như `@Component`, `@Service`, `@Repository` hoặc các stereotype tương ứng. Ứng dụng Spring Boot thường có phạm vi component scan bắt đầu từ package chứa lớp ứng dụng chính, trừ khi được cấu hình khác.
+Spring Framework provides component scanning to discover classes marked with `@Component`, `@Service`, `@Repository`, or equivalent stereotypes. A Spring Boot application typically starts component scanning from the package containing the main application class, unless configured otherwise.
 
-Command scanning giải quyết một mục đích chuyên biệt: tìm các khai báo command theo mô hình annotation mà Spring Shell cung cấp. Vì vậy hai cơ chế không nên bị xem là cùng một khái niệm.
+Command scanning serves a specialized purpose: locating command declarations under the annotation model provided by Spring Shell. Consequently, the two mechanisms should not be treated as the same concept.
 
-| Cơ chế | Đối tượng quan tâm | Kết quả mong đợi |
+| Mechanism | Target of Interest | Expected Outcome |
 |---|---|---|
-| Component scan | Bean và stereotype của Spring | Bean được đưa vào ApplicationContext |
-| Command scan | Lớp hoặc khai báo command theo mô hình Spring Shell | Command được phát hiện và đăng ký với runtime |
-| Cấu hình enable command | Hạ tầng hỗ trợ command annotation | Cơ chế đăng ký command được bật theo cấu hình |
+| Component scan | Spring beans and stereotypes | Beans are added to the `ApplicationContext` |
+| Command scan | Command classes or declarations in Spring Shell's model | Commands are discovered and registered with the runtime |
+| Enable command configuration | Command annotation support infrastructure | The command registration mechanism is enabled per configuration |
 
-Một lớp có thể đồng thời tham gia cấu hình bean và cung cấp command, tùy mô hình lập trình của phiên bản. Tuy nhiên, việc một lớp được component scan phát hiện không tự động chứng minh command đã được đăng ký trong command registry. Hãy xác minh cả bean lẫn command runtime khi cần.
+A class can participate in both bean configuration and command provision depending on the version's programming model. However, the fact that a class is picked up by component scanning does not automatically prove the command is registered in the command registry. Verify both the bean and the command runtime when needed.
 
-## 7. Chọn phạm vi scan đúng
+## 7. Choosing the Right Scan Scope
 
-Phạm vi scan ảnh hưởng trực tiếp đến khả năng tìm thấy command, độ rõ ràng của kiến trúc và nguy cơ xung đột.
+The scan scope directly affects command discoverability, architectural clarity, and collision risk.
 
-### 7.1. Scan quá hẹp
+### 7.1. Scanning Too Narrowly
 
-Nếu package được chỉ định không bao gồm lớp command, command sẽ không xuất hiện. Ví dụ:
+If the specified package excludes a command class, that command will not appear. Example:
 
 ```text
 @CommandScan(basePackages = "com.acme.support.admin")
@@ -179,106 +179,106 @@ com.acme.support
     └── CustomerCommands.java
 ```
 
-Với phạm vi minh họa trên, `AdminCommands` nằm trong vùng scan còn `CustomerCommands` ở ngoài. Nếu người dùng gọi `customer list`, runtime có thể báo không tìm thấy command.
+With the illustrated scope above, `AdminCommands` lies inside the scan area while `CustomerCommands` lies outside. If a user invokes `customer list`, the runtime may report that the command was not found.
 
-### 7.2. Scan quá rộng
+### 7.2. Scanning Too Broadly
 
-Quét từ package gốc quá rộng có thể đưa vào những lớp command không dành cho ứng dụng hiện tại. Điều này đặc biệt dễ xảy ra khi nhiều module chia sẻ chung package gốc hoặc cùng nằm trên classpath.
+Scanning from an overly broad root package can pull in command classes not meant for the current application. This happens especially often when multiple modules share a common root package or sit on the same classpath.
 
-Hậu quả có thể gồm:
+Potential consequences include:
 
-- Command thử nghiệm hoặc command nội bộ xuất hiện trong bản phân phối.
-- Hai module đăng ký command có cùng tên hoặc alias.
-- Ứng dụng khởi tạo thêm dependency chỉ phục vụ một nhóm command không được dùng.
-- Khó xác định module nào chịu trách nhiệm cho command cụ thể.
+- Experimental or internal commands showing up in a release build.
+- Two modules registering commands with the same name or alias.
+- The application instantiating extra dependencies solely for an unused group of commands.
+- Difficulty identifying which module owns a specific command.
 
-Hãy scan các package command có chủ đích, đồng thời giữ cấu trúc package phản ánh ranh giới module. Không dùng package scan như một cách thay thế cho thiết kế module rõ ràng.
+Scan command packages intentionally while keeping package structure aligned with module boundaries. Do not use package scanning as a substitute for clean module design.
 
-### 7.3. Package con và cấu hình mặc định
+### 7.3. Subpackages and Default Configuration
 
-Một số cơ chế scan mặc định lấy package của lớp cấu hình làm gốc và đi xuống các package con; một số cấu hình khác cho phép chỉ định package rõ ràng. Không nên đoán hành vi mặc định từ cách hoạt động của `@ComponentScan` hoặc một annotation khác.
+Some scan mechanisms default to using the configuration class's package as the root and descending into subpackages; other configurations allow explicit package specification. Do not guess default behavior from how `@ComponentScan` or another annotation works.
 
-Khi cần chắc chắn, hãy khai báo phạm vi scan tường minh theo API thực tế và viết một kiểm thử xác nhận command ở package dự kiến được phát hiện, trong khi command ngoài phạm vi không xuất hiện.
+When certainty matters, declare the scan scope explicitly using the actual API and write a test verifying that commands in the expected package are discovered while out-of-scope commands do not appear.
 
-## 8. Xử lý đăng ký trùng và xung đột command
+## 8. Handling Duplicate Registration and Command Conflicts
 
-Khi ứng dụng phát hiện command từ nhiều package hoặc module, có thể xảy ra xung đột tên command. Ví dụ:
+When an application discovers commands from multiple packages or modules, command name collisions can occur. For example:
 
 ```text
 module-customer: customer list
 module-legacy:   customer list
 ```
 
-Nếu cả hai cùng được đăng ký trong một runtime, kết quả phụ thuộc quy tắc xung đột của phiên bản và cơ chế đăng ký. Ứng dụng có thể báo lỗi khi khởi tạo, từ chối một khai báo hoặc áp dụng một quy tắc ưu tiên cụ thể. Không nên dựa vào thứ tự scan hoặc thứ tự classpath để quyết định command nào thắng.
+If both are registered in the same runtime, the outcome depends on the version's conflict rules and registration mechanism. The application might fail at startup, reject one declaration, or apply a specific precedence rule. Do not rely on scan order or classpath order to decide which command wins.
 
-Để tránh xung đột:
+To prevent conflicts:
 
-- Quy hoạch tên command theo miền nghiệp vụ, ví dụ `customer list`, `legacy customer list`.
-- Chỉ scan module thật sự cần cung cấp command.
-- Dùng một nơi quản lý quy ước tên command và alias.
-- Kiểm tra log khởi tạo và thông báo lỗi đăng ký khi ứng dụng bắt đầu.
-- Viết kiểm thử xác nhận tên command được đăng ký đúng một lần.
+- Plan command names by business domain, such as `customer list` and `legacy customer list`.
+- Only scan modules that genuinely need to provide commands.
+- Maintain a single place governing command naming and alias conventions.
+- Check startup logs and registration error messages when the application starts.
+- Write tests verifying that each command name is registered exactly once.
 
-Nếu hai command thực sự có cùng mục đích, hãy hợp nhất hành vi hoặc chọn một implementation thông qua cấu hình module. Không nên giữ hai command trùng chỉ vì cả hai lớp đều hợp lệ về cú pháp Java.
+If two commands truly serve the same purpose, merge their behavior or select one implementation through module configuration. Do not keep two duplicate commands just because both classes are valid Java syntax.
 
-## 9. Kiểm chứng cấu hình đăng ký command
+## 9. Verifying Command Registration Configuration
 
-Không nên dừng ở việc ứng dụng khởi động thành công. Một cấu hình scan có thể không phát hiện command nào mà vẫn không làm context lỗi. Cần kiểm tra hành vi thực tế.
+Do not stop just because the application starts cleanly. A scan configuration might discover zero commands without failing the context. You need to verify actual runtime behavior.
 
-Một quy trình xác minh hữu ích:
+A helpful verification workflow:
 
-1. Khởi động ứng dụng bằng cấu hình Spring Shell 3.x đang dùng.
-2. Mở trợ giúp hoặc danh sách command theo cơ chế của phiên bản.
-3. Xác nhận command mong đợi, ví dụ `customer list`, xuất hiện.
-4. Gọi command với dữ liệu phù hợp và xác nhận service được thực thi.
-5. Xác nhận command nằm ngoài phạm vi scan không xuất hiện nếu ứng dụng có ranh giới module cần bảo vệ.
-6. Kiểm tra log hoặc lỗi khởi tạo để phát hiện command trùng và bean thiếu dependency.
+1. Start the application using the active Spring Shell 3.x configuration.
+2. Open help or the command listing using the version's built-in mechanism.
+3. Confirm the expected command, such as `customer list`, appears.
+4. Invoke the command with appropriate input and confirm the service executes.
+5. Confirm commands outside the scan scope do not appear if your application enforces module boundaries.
+6. Inspect startup logs or errors to catch duplicate commands and beans with missing dependencies.
 
-Khi viết kiểm thử, nên có trường hợp dương và âm:
+When writing tests, include both positive and negative cases:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| Command trong package được scan | Được phát hiện và gọi được |
-| Command ngoài package được scan | Không được đưa vào runtime nếu phạm vi yêu cầu loại trừ |
-| Hai command có cùng key | Ứng dụng phát hiện xung đột theo quy tắc đã định |
-| Command cần service chưa được cấu hình | Lỗi khởi tạo nêu được dependency còn thiếu |
-| Thay đổi package của lớp command | Kiểm thử phát hiện cấu hình scan không còn bao phủ lớp |
+| Command inside scanned package | Discovered and invocable |
+| Command outside scanned package | Excluded from runtime when the scope requires exclusion |
+| Two commands sharing the same key | Application detects the conflict according to defined rules |
+| Command requiring an unconfigured service | Startup error identifies the missing dependency |
+| Moving a command class to another package | Tests detect that the scan configuration no longer covers the class |
 
-Để kiểm thử đơn vị, có thể kiểm tra riêng phương thức command và service. Để kiểm thử scan, cần tạo context với cấu hình tương ứng và xác minh registry hoặc giao diện trợ giúp theo API công khai của phiên bản. Tránh phụ thuộc vào class nội bộ của registrar nếu framework đã cung cấp API kiểm tra ổn định hơn.
+For unit tests, you can test command methods and services in isolation. For scan tests, create a context with the corresponding configuration and verify the registry or help interface using the version's public API. Avoid relying on internal registrar classes if the framework offers a more stable testing API.
 
-## 10. Lỗi thường gặp và cách tìm nguyên nhân
+## 10. Common Errors and Troubleshooting
 
-### Command đã biên dịch nhưng không xuất hiện trong help
+### Command Compiles but Does Not Appear in Help
 
-Kiểm tra lớp command có dùng đúng annotation của mô hình đang chọn không; cấu hình enablement đã được nạp chưa; package của lớp có nằm trong phạm vi scan không; và ứng dụng có chạy đúng Spring Shell runtime không.
+Check whether the command class uses the annotations of the chosen model; whether the enablement configuration has been loaded; whether the class's package falls inside the scan scope; and whether the application is running the proper Spring Shell runtime.
 
-### Command xuất hiện ở môi trường phát triển nhưng biến mất trong bản đóng gói
+### Command Appears in Development but Vanishes in Packaged Builds
 
-Kiểm tra package hoặc module chứa command có được đưa vào artifact và runtime classpath không. Kiểm tra cấu hình profile, cấu hình scan theo môi trường và việc tách module khi đóng gói.
+Verify that the package or module containing the command is included in the built artifact and runtime classpath. Check profile configurations, environment-specific scan settings, and module packaging splits.
 
-### Một command xuất hiện hai lần hoặc ứng dụng báo xung đột
+### A Command Appears Twice or the Application Reports a Conflict
 
-Kiểm tra có hai lớp command cùng key hay không, package bị scan từ nhiều cấu hình hay không, và module nào được kéo vào qua dependency. Hợp nhất hoặc đổi key theo quy ước trước khi thay đổi thứ tự scan.
+Check whether two command classes share the same key, whether a package is being scanned by multiple configurations, and which modules are pulled in via dependencies. Consolidate or rename keys by convention rather than tweaking scan order.
 
-### Bean được tìm thấy nhưng command không được đăng ký
+### Bean Is Found but Command Is Not Registered
 
-Component scan và command scan có thể có phạm vi cũng như mục tiêu khác nhau. Xác minh command annotation đúng, hạ tầng command được bật và cơ chế đăng ký của Spring Shell được cấu hình đúng.
+Component scanning and command scanning can have different scopes and targets. Verify the command annotations are correct, command infrastructure is enabled, and Spring Shell's registration mechanism is properly configured.
 
-### Cấu hình annotation không biên dịch
+### Annotation Configuration Fails to Compile
 
-Kiểm tra import có đến đúng package của Spring Shell 3.x không, dependency có đúng artifact không và thuộc tính annotation có tồn tại trong minor version đang dùng không. Không giải quyết lỗi bằng cách sao chép import từ một ví dụ thuộc phiên bản khác.
+Check that imports come from the right Spring Shell 3.x package, dependencies reference the right artifacts, and annotation attributes exist in the minor version you are using. Do not fix compilation errors by copying imports from an example targeting a different version.
 
-## 11. Quy tắc tổ chức cấu hình trong dự án
+## 11. Project Guidelines for Organizing Configuration
 
-Một cấu hình dễ bảo trì nên trả lời được ba câu hỏi khi người khác mở source code:
+A maintainable configuration should answer three questions whenever someone opens the codebase:
 
-1. Ứng dụng bật mô hình command annotation ở đâu?
-2. Các package nào được phép cung cấp command?
-3. Tên command và module sở hữu được quản lý theo quy ước nào?
+1. Where does the application enable the command annotation model?
+2. Which packages are allowed to provide commands?
+3. What conventions govern command names and owning modules?
 
-Có thể đặt cấu hình tại lớp cấu hình CLI hoặc lớp ứng dụng chính, miễn là nó được nạp vào đúng Spring context. Đối với ứng dụng lớn, tách cấu hình command khỏi cấu hình hạ tầng giúp thay đổi phạm vi scan dễ theo dõi hơn.
+Configuration can live in a CLI configuration class or the main application class, as long as it is loaded into the proper Spring context. For larger applications, separating command configuration from infrastructure configuration makes scan scope changes easier to track.
 
-Ví dụ bố cục:
+Example layout:
 
 ```text
 com.acme.support
@@ -295,32 +295,32 @@ com.acme.support
     └── ReportService.java
 ```
 
-Trong bố cục này, `ShellCommandConfiguration` là nơi tập trung cấu hình enablement hoặc scan; các lớp trong `shell` chỉ mô tả command; các service trong `service` xử lý nghiệp vụ. Sự phân chia này giúp tránh để lớp command tự tạo kết nối, truy vấn hoặc thực hiện quá nhiều logic.
+In this layout, `ShellCommandConfiguration` centralizes enablement or scan configuration; classes in `shell` solely describe commands; services in `service` handle business logic. This separation prevents command classes from opening connections, running queries directly, or holding excessive logic.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Vì sao một lớp đã khai báo command vẫn có thể không gọi được từ Spring Shell?
+**Question 1.** Why might a class with declared commands still not be invocable from Spring Shell?
 
-**Gợi ý trả lời:** Vì khai báo mới mô tả command. Ứng dụng còn phải bật hạ tầng đăng ký và phát hiện lớp đó trong phạm vi scan được cấu hình.
+**Suggested Answer:** Because declaration only describes the commands. The application must also enable registration infrastructure and discover that class within the configured scan scope.
 
-**Câu 2.** `@EnableCommand` và `@CommandScan` diễn đạt hai ý định cấu hình nào?
+**Question 2.** What two configuration intents do `@EnableCommand` and `@CommandScan` express?
 
-**Gợi ý trả lời:** `@EnableCommand` liên quan đến việc kích hoạt hạ tầng command annotation; `@CommandScan` xác định phạm vi tìm kiếm các lớp command. Cách phối hợp chính xác phải theo API của minor version.
+**Suggested Answer:** `@EnableCommand` relates to activating command annotation infrastructure; `@CommandScan` defines the search scope for command classes. Their exact interaction must follow the minor version's API.
 
-**Câu 3.** Vì sao command scanning không nên bị đồng nhất với component scanning?
+**Question 3.** Why should command scanning not be equated with component scanning?
 
-**Gợi ý trả lời:** Component scan tìm bean theo stereotype của Spring; command scan tìm các khai báo command để đăng ký với runtime. Một bean được phát hiện không tự động chứng minh command đã được đăng ký.
+**Suggested Answer:** Component scanning locates beans by Spring stereotypes; command scanning locates command declarations to register with the runtime. A discovered bean does not automatically prove the command is registered.
 
-**Câu 4.** Nếu `CustomerCommands` chuyển từ `com.acme.support.commands` sang `com.acme.support.shell.customer`, cần kiểm tra điều gì?
+**Question 4.** If `CustomerCommands` moves from `com.acme.support.commands` to `com.acme.support.shell.customer`, what should you check?
 
-**Gợi ý trả lời:** Kiểm tra package mới có còn nằm trong phạm vi `@CommandScan` hay không, sau đó khởi động và xác nhận command xuất hiện trong runtime.
+**Suggested Answer:** Check whether the new package still falls within `@CommandScan` scope, then start the application and verify the command appears at runtime.
 
-**Câu 5.** Cách xử lý an toàn khi hai module cùng khai báo `customer list` là gì?
+**Question 5.** What is a safe way to resolve two modules both declaring `customer list`?
 
-**Gợi ý trả lời:** Xác định module sở hữu command, đổi key hoặc hợp nhất implementation, giới hạn phạm vi scan và kiểm thử để bảo đảm command chỉ được đăng ký một lần.
+**Suggested Answer:** Identify the owning module for the command, rename a key or merge the implementations, narrow the scan scope, and test to ensure the command is registered only once.
 
-## Kết luận
+## Conclusion
 
-Để command annotation hoạt động trong Spring Shell 3.x, ứng dụng phải cấu hình cơ chế phát hiện và đăng ký command. `@EnableCommand` thể hiện ý định bật hạ tầng command annotation; `@CommandScan` giúp xác định phạm vi tìm kiếm các lớp command theo API của phiên bản.
+For command annotations to work in Spring Shell 3.x, the application must configure command discovery and registration. `@EnableCommand` expresses the intent to activate command annotation infrastructure; `@CommandScan` specifies the package search scope for command classes according to the version's API.
 
-Hãy đặt cấu hình ở một nơi dễ tìm, giới hạn package scan theo ranh giới chức năng, phân biệt command scan với component scan và kiểm chứng kết quả trong runtime. Khi nâng cấp hoặc thay đổi minor version, đối chiếu import, thuộc tính annotation và cách phối hợp enablement/scan với tài liệu đúng phiên bản để tránh cấu hình hợp lệ về mặt cú pháp nhưng không đăng ký được command như mong đợi.
+Keep configuration in a predictable location, align package scan scopes with functional boundaries, distinguish command scanning from component scanning, and verify results at runtime. When upgrading or changing minor versions, cross-check imports, annotation attributes, and how enablement/scanning work together against the exact version's documentation to avoid syntactically valid configurations that silently fail to register commands.

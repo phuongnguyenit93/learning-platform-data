@@ -1,79 +1,79 @@
-# Tạo ứng dụng mẫu có kết quả thành công, sai và lỗi kỹ thuật
+# Building a Sample Application with Success, Wrong Answer, and Technical Error Outcomes
 
-> **Chương:** Thiết lập dự án
+> **Chapter:** Project Setup
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — thực hành đánh giá chất lượng bằng dataset, relevance, fact checking và các luồng RAG/tool calling; kết hợp metrics, traces, token usage, chi phí và độ trễ để nhận diện hồi quy giữa các phiên bản prompt, model và pipeline.
-> **Mốc công nghệ:** Java 21, Spring Boot 4.2.0, Spring AI 2.1.0. Ví dụ dùng dữ liệu tổng hợp, không có thông tin người dùng thật.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — practicing quality evaluation using datasets, relevance, fact checking, and RAG/tool calling flows; combining metrics, traces, token usage, cost, and latency to detect regressions across prompt, model, and pipeline versions.
+> **Technology baseline:** Java 21, Spring Boot 4.2.0, Spring AI 2.1.0. Examples use synthetic data with no real user information.
 
-## 1. Mục tiêu của ứng dụng mẫu
+## 1. Objectives of the Sample Application
 
-Một hệ thống quan sát AI không thể kiểm tra đầy đủ chỉ với những request thành công. Ta cần tái hiện **ba kết quả khác bản chất**:
+An AI observability system cannot be thoroughly tested with successful requests alone. We need to reproduce **three fundamentally different outcomes**:
 
-1. **Thành công và đúng:** pipeline hoàn tất, trả nội dung được bằng chứng hỗ trợ.
-2. **Hoàn tất nhưng sai:** HTTP/model call thành công, vẫn có câu trả lời, nhưng câu trả lời vi phạm ground truth hoặc rubric.
-3. **Lỗi kỹ thuật:** pipeline không thể hoàn tất vì timeout, lỗi provider, cấu hình, hạ tầng hoặc tool; chưa có đủ câu trả lời hợp lệ để chấm.
+1. **Success and correct:** pipeline completes and returns evidence-supported content.
+2. **Completed but wrong:** HTTP/model call succeeds and produces an answer, yet that answer violates ground truth or the rubric.
+3. **Technical error:** pipeline cannot complete due to timeouts, provider errors, misconfiguration, infrastructure failures, or tool errors; there is no valid answer to score.
 
-Sau bài học, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-- Tạo một ứng dụng Spring Boot mẫu chạy offline, có ba endpoint/case có kết quả **xác định**.
-- Phân biệt **execution outcome** với **quality outcome** trong model, API, metrics và báo cáo.
-- Viết tests chứng minh response đúng/sai đều có thể mang HTTP **200**, còn lỗi upstream được trả **503** theo policy minh họa.
-- Gắn Micrometer `Counter` và `Timer` để quan sát cả ba nhánh.
-- Bổ sung `ChatClient` và Spring AI Evaluators cho lần chạy thật mà không phá cơ chế baseline offline.
-- Mở rộng sang dataset có tình huống RAG, tool calling, thiếu context và lỗi judge.
+- Build an offline Spring Boot sample application with three endpoints/cases producing **deterministic** outcomes.
+- Separate **execution outcome** from **quality outcome** in models, APIs, metrics, and reports.
+- Write tests proving that both right and wrong answers can return HTTP **200**, while upstream errors return **503** under the demo policy.
+- Attach Micrometer `Counter` and `Timer` meters to observe all three branches.
+- Add `ChatClient` and Spring AI Evaluators for live runs without breaking the offline baseline mechanism.
+- Extend to datasets covering RAG, tool calling, missing context, and judge errors.
 
-**Vì sao chọn fixture offline làm điểm bắt đầu?** Một LLM được gọi thật có thể trả lời khác nhau giữa các lần chạy; timeout hoặc lỗi provider không thể bảo đảm xảy ra đúng lúc. Với fixture, ta chủ động tạo được ca đúng, sai, lỗi kỹ thuật để kiểm thử instrumentation và trạng thái **trước khi** đánh giá độ tin cậy của model thật.
+**Why start with offline fixtures?** A live LLM call can return different answers across runs; timeouts or provider errors cannot be triggered reliably on cue. With fixtures, we deliberately generate valid, wrong, and technical-error cases to test instrumentation and state transitions **before** assessing real model reliability.
 
-## 2. Tách hai trục trạng thái: kỹ thuật và chất lượng
+## 2. Separating Two Status Axes: Technical and Quality
 
-Lỗi phổ biến nhất là coi mọi HTTP 200 là câu trả lời đúng hoặc coi mọi kết quả `FAIL` của judge là lỗi HTTP.
+The most common mistake is treating every HTTP 200 as a correct answer or treating every judge `FAIL` as an HTTP error.
 
-| Tình huống | HTTP | Execution outcome | Quality outcome | Có nội dung để chấm? |
+| Scenario | HTTP | Execution Outcome | Quality Outcome | Has Content to Score? |
 |---|---:|---|---|---|
-| Câu trả lời đúng theo rubric | 200 | `COMPLETED` | `PASS` | Có |
-| Câu trả lời sai fact checking | 200 | `COMPLETED` | `FAIL` | Có |
-| Provider/LLM timeout | 503 (policy demo) | `TECHNICAL_ERROR` | `NOT_EVALUATED` | Không |
-| Câu hỏi không hợp lệ | 400 | `INVALID_REQUEST` | `NOT_EVALUATED` | Không |
-| Không tồn tại mã case | 404 | `INVALID_REQUEST` | `NOT_EVALUATED` | Không |
-| Judge timeout sau khi generator đã trả lời | Có thể vẫn 200 trong API người dùng | `COMPLETED` của generator | `EVALUATION_ERROR` của bước chấm | Có, nhưng chưa chấm hợp lệ |
+| Answer passes rubric | 200 | `COMPLETED` | `PASS` | Yes |
+| Answer fails fact checking | 200 | `COMPLETED` | `FAIL` | Yes |
+| Provider/LLM timeout | 503 (demo policy) | `TECHNICAL_ERROR` | `NOT_EVALUATED` | No |
+| Invalid question | 400 | `INVALID_REQUEST` | `NOT_EVALUATED` | No |
+| Non-existent case ID | 404 | `INVALID_REQUEST` | `NOT_EVALUATED` | No |
+| Judge times out after generator answered | May still be 200 in user API | `COMPLETED` for generator | `EVALUATION_ERROR` for scoring step | Yes, but not validly scored |
 
-**HTTP 503 là lựa chọn của API mẫu cho sự cố upstream**, không phải mã trạng thái bắt buộc cho mọi lỗi AI. Nếu ứng dụng bắt exception và trả câu trả lời fallback, HTTP có thể vẫn 200; lúc đó cần ghi nhận thêm `fallback_used`, degraded mode và failure cause.
+**HTTP 503 is this sample API's choice for upstream failures**, not a mandatory status code for every AI error. If an application catches the exception and returns a fallback answer, HTTP may remain 200; in that case, also record `fallback_used`, degraded mode, and failure cause.
 
-### Sơ đồ quyết định
+### Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request / chọn case"] --> B{"Case hợp lệ?"}
-    B -->|Không| C["400 / 404 - INVALID_REQUEST"]
-    B -->|Có| D["Gọi AnswerGenerator"]
-    D --> E{"Có lỗi kỹ thuật?"}
-    E -->|Có| F["503 - TECHNICAL_ERROR, NOT_EVALUATED"]
-    E -->|Không| G["Có câu trả lời"]
+    A["Receive request / select case"] --> B{"Valid case?"}
+    B -->|No| C["400 / 404 - INVALID_REQUEST"]
+    B -->|Yes| D["Call AnswerGenerator"]
+    D --> E{"Technical error?"}
+    E -->|Yes| F["503 - TECHNICAL_ERROR, NOT_EVALUATED"]
+    E -->|No| G["Answer produced"]
     G --> H["Quality scorer / evaluator"]
-    H --> I{"Đạt rubric?"}
-    I -->|Có| J["200 - COMPLETED, PASS"]
-    I -->|Không| K["200 - COMPLETED, FAIL"]
+    H --> I{"Passes rubric?"}
+    I -->|Yes| J["200 - COMPLETED, PASS"]
+    I -->|No| K["200 - COMPLETED, FAIL"]
 ~~~
 
-Sơ đồ trên dùng một **scorer xác định** để mô phỏng phép chấm nội dung. Khi dùng LLM-as-a-Judge thật, phải thêm nhánh `EVALUATION_ERROR`, `SKIPPED`, `NO_CONTEXT` và rubric/threshold theo policy đã được định nghĩa.
+This diagram uses a **deterministic scorer** to simulate content grading. When using a real LLM-as-a-Judge, add branches for `EVALUATION_ERROR`, `SKIPPED`, `NO_CONTEXT`, and policy-defined rubrics/thresholds.
 
-## 3. Đề bài nghiệp vụ và ba tình huống cố định
+## 3. Business Scenario and Three Fixed Cases
 
-Ứng dụng hỏi đáp về một quy định giả lập:
+A Q&A application based on a synthetic policy rule:
 
-> **Nguồn:** `policy-monthly-v1` — “Báo cáo tháng phải được nộp trước ngày 05 của tháng kế tiếp.”
+> **Source:** `policy-monthly-v1` — "Monthly reports must be submitted before the 5th of the following month."
 
-| Mã case | Câu hỏi | Kết quả của generator giả lập | Kỳ vọng |
+| Case ID | Question | Mock Generator Output | Expectation |
 |---|---|---|---|
-| `success` | “Hạn nộp báo cáo tháng là khi nào?” | “Báo cáo tháng phải được nộp trước ngày 05 của tháng kế tiếp.” | `COMPLETED + PASS` |
-| `wrong` | Cùng câu hỏi và context | “Báo cáo tháng phải được nộp trước ngày 15 của tháng kế tiếp.” | `COMPLETED + FAIL` |
-| `technical` | Cùng câu hỏi và context | Generator mô phỏng provider timeout, **không trả answer** | `TECHNICAL_ERROR + NOT_EVALUATED` |
+| `success` | "What is the deadline for submitting the monthly report?" | "Monthly reports must be submitted before the 5th of the following month." | `COMPLETED + PASS` |
+| `wrong` | Same question and context | "Monthly reports must be submitted before the 15th of the following month." | `COMPLETED + FAIL` |
+| `technical` | Same question and context | Generator simulates provider timeout, **returns no answer** | `TECHNICAL_ERROR + NOT_EVALUATED` |
 
-Sự khác biệt giữa `success` và `wrong` **không nằm ở câu hỏi hay nguồn**, mà nằm ở nội dung câu trả lời được tạo. Như vậy, demo tránh trường hợp kết quả chấm khác chỉ vì hai case đọc hai nguồn bằng chứng khác nhau.
+The difference between `success` and `wrong` **does not lie in the question or source**, but in the generated answer text. This prevents scoring differences caused by reading two different pieces of evidence.
 
-**Giới hạn quan trọng:** đây là ba fixture **có chủ đích**, không phải bằng chứng cho thấy một model thực tế có accuracy cụ thể. Không dùng tỷ lệ 2/3 từ ba case giả lập để đánh giá chất lượng sản phẩm.
+**Important limitation:** these are three **deliberate** fixtures, not proof that any real model achieves a specific accuracy. Do not use a 2/3 ratio from three synthetic cases to evaluate production quality.
 
-## 4. Cấu trúc dự án
+## 4. Project Structure
 
 ~~~text
 ai-outcome-lab/
@@ -102,21 +102,21 @@ ai-outcome-lab/
 │       │   └── DemoHttpTest.java
 │       └── resources/evaluation/
 │           └── smoke-cases.jsonl
-└── reports/                     # Kết quả thí nghiệm, không chứa secrets
+└── reports/                     # Experiment results, contains no secrets
 ~~~
 
-Các tệp trên là **đường dẫn mẫu để người học tạo trong dự án thực hành**. Trong nhiệm vụ viết tài liệu này, chỉ file Markdown bài học và `status` của YAML được chỉnh sửa; không có mã Java hoặc build project khác được tạo trên workspace.
+These files are **sample paths for learners to create in a hands-on project**. In this documentation task, only the lesson Markdown file and YAML `status` are edited; no other Java code or build project is created in the workspace.
 
-Để giữ trách nhiệm rõ ràng:
+To keep responsibilities clear:
 
-- `CaseCatalog` chỉ định nghĩa **input, evidence và đáp án tham chiếu**.
-- `AnswerGenerator` chỉ tạo câu trả lời hoặc phát sinh lỗi kỹ thuật.
-- `ReferenceScorer` chỉ chấm nội dung **khi có answer**, không quyết định HTTP status.
-- `DemoService` điều phối và ghi metrics.
-- `DemoController` chuyển kết quả thành HTTP response; `DemoExceptionHandler` ánh xạ exception thành mã lỗi an toàn.
-- `LiveAnswerGenerator` là adapter tùy chọn cho provider thật, **không** dùng để tạo kết quả sai/timeout một cách xác định.
+- `CaseCatalog` only defines **inputs, evidence, and reference answers**.
+- `AnswerGenerator` only produces answers or raises technical errors.
+- `ReferenceScorer` only scores content **when an answer exists**, never deciding HTTP status.
+- `DemoService` orchestrates execution and records metrics.
+- `DemoController` turns results into HTTP responses; `DemoExceptionHandler` maps exceptions to safe error codes.
+- `LiveAnswerGenerator` is an optional adapter for real providers, **not** used to deterministically produce wrong answers or timeouts.
 
-## 5. Cấu hình Maven: Spring Boot và Spring AI
+## 5. Maven Configuration: Spring Boot and Spring AI
 
 **pom.xml**
 
@@ -169,7 +169,7 @@ Các tệp trên là **đường dẫn mẫu để người học tạo trong d�
             <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
 
-        <!-- Sẵn sàng cho adapter live; fixture mode tắt model auto-config -->
+        <!-- Ready for live adapter; fixture mode disables model auto-config -->
         <dependency>
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-model-openai</artifactId>
@@ -198,11 +198,11 @@ Các tệp trên là **đường dẫn mẫu để người học tạo trong d�
 </project>
 ~~~
 
-**Vì sao có Spring AI starter dù chạy offline?** Bài sẽ cung cấp một adapter dùng `ChatClient` thật. Khi chạy fixture, ta chủ động đặt `spring.ai.model.chat=none` và `spring.ai.model.embedding=none`, nên không cần khóa OpenAI hoặc kết nối embedding. Maven vẫn phải tải dependency để biên dịch, nhưng **không gọi network provider lúc chạy fixture**.
+**Why include the Spring AI starter when running offline?** This lesson provides an adapter using a real `ChatClient`. When running in fixture mode, we explicitly set `spring.ai.model.chat=none` and `spring.ai.model.embedding=none`, so no OpenAI key or embedding connection is required. Maven still downloads the dependency to compile, yet **makes zero network provider calls in fixture mode**.
 
-**Lưu ý phiên bản:** Spring AI 2.1.x tương thích với Spring Boot 4.2.x; BOM Spring AI quản lý các module AI, còn Spring Boot parent quản lý Boot, Micrometer, Actuator và test starters. Spring Boot 4.2 có starter `spring-boot-starter-webmvc-test` dành cho kiểm thử MVC; không sao chép nguyên cách đặt package của test annotations từ Boot 3.x.
+**Version note:** Spring AI 2.1.x is compatible with Spring Boot 4.2.x; the Spring AI BOM manages AI modules, while the Spring Boot parent manages Boot, Micrometer, Actuator, and test starters. Spring Boot 4.2 includes `spring-boot-starter-webmvc-test` for MVC testing; do not copy Boot 3.x test annotation package paths verbatim.
 
-## 6. application.yml: mặc định chạy deterministic, không cần khóa API
+## 6. application.yml: Deterministic Defaults, No API Key Required
 
 **src/main/resources/application.yml**
 
@@ -234,14 +234,14 @@ management:
         include: "health,info,metrics,prometheus"
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- `app.demo.backend: fixture` là **property ứng dụng tự định nghĩa**, dùng bởi `@ConditionalOnProperty`; nó không phải tên cấu hình built-in của Spring AI.
-- `spring.ai.model.chat: none` tắt tự động tạo provider chat khi đang chạy offline; `embedding: none` ngăn việc vô ý khởi tạo embedding provider.
-- Không có `OPENAI_API_KEY` trong YAML này.
-- Actuator và Prometheus có thể phục vụ smoke test. Nếu mở endpoint `/actuator/prometheus` tại production, cần kiểm soát mạng và xác thực.
+- `app.demo.backend: fixture` is a **custom application-defined property** read by `@ConditionalOnProperty`; it is not a built-in Spring AI configuration name.
+- `spring.ai.model.chat: none` disables auto-creating a chat provider offline; `embedding: none` prevents accidentally initializing an embedding provider.
+- There is no `OPENAI_API_KEY` in this YAML.
+- Actuator and Prometheus support smoke testing. If exposing `/actuator/prometheus` in production, enforce network controls and authentication.
 
-**src/main/resources/application-live.yml** — chỉ dùng khi có quyền gọi provider:
+**src/main/resources/application-live.yml** — use only when authorized to call the provider:
 
 ~~~yaml
 spring:
@@ -258,9 +258,9 @@ app:
     backend: live
 ~~~
 
-Khi kích hoạt profile `live`, thuộc tính được ghi đè từ profile-specific file. Model ID là **ví dụ**, cần xác nhận quyền truy cập của tài khoản và giới hạn của provider. Không truyền credentials thật vào file Git, log, fixture hoặc bài chấm.
+When activating the `live` profile, properties are overridden from the profile-specific file. The model ID is an **example**; verify account access and provider limits. Never put real credentials into Git files, logs, fixtures, or grading runs.
 
-## 7. Khởi tạo Spring Boot application
+## 7. Initializing the Spring Boot Application
 
 **AiOutcomeLabApplication.java**
 
@@ -278,9 +278,9 @@ public class AiOutcomeLabApplication {
 }
 ~~~
 
-Vì annotation `@SpringBootApplication` nằm cùng package gốc với các classes còn lại nên Spring quét được controller, service, các generator beans và advice.
+Because `@SpringBootApplication` sits in the root package alongside the remaining classes, Spring scans the controller, service, generator beans, and controller advice.
 
-## 8. CaseCatalog: cố định input và ground truth
+## 8. CaseCatalog: Locking Inputs and Ground Truth
 
 **DemoCase.java**
 
@@ -308,9 +308,9 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 public class CaseCatalog {
     private static final String QUESTION =
-        "Hạn nộp báo cáo tháng là khi nào?";
+        "What is the deadline for submitting the monthly report?";
     private static final String SOURCE =
-        "Báo cáo tháng phải được nộp trước ngày 05 của tháng kế tiếp.";
+        "Monthly reports must be submitted before the 5th of the following month.";
 
     private final Map<String, DemoCase> cases = Map.of(
         "success", new DemoCase("success", QUESTION,
@@ -325,20 +325,20 @@ public class CaseCatalog {
         DemoCase found = cases.get(id);
         if (found == null) {
             throw new ResponseStatusException(
-                HttpStatus.NOT_FOUND, "Mã tình huống không tồn tại");
+                HttpStatus.NOT_FOUND, "Case ID does not exist");
         }
         return found;
     }
 }
 ~~~
 
-Ba case có **cùng nguồn và câu hỏi**. `referenceAnswer` dùng trong **scorer offline**, không đưa cho generator thật; một hệ thống production nên tách dataset reference khỏi inference API để ngăn làm lộ nhãn kiểm thử.
+All three cases share **the same source and question**. `referenceAnswer` is used in the **offline scorer**, never sent to the real generator; a production system should separate reference datasets from inference APIs to avoid leaking test labels.
 
-**Đừng đổi referenceAnswer theo nội dung model trả ra.** Ground truth phải được review và version hóa trước khi chạy evaluation. Với nhiều câu trả lời hợp lệ hoặc câu hỏi mở, exact string reference không đủ: cần rubric, nhiều expected claims hoặc người chấm.
+**Do not change `referenceAnswer` to match model output.** Ground truth must be reviewed and versioned before running evaluation. For multiple valid answers or open-ended questions, an exact reference string is insufficient: use rubrics, multiple expected claims, or human raters.
 
-## 9. AnswerGenerator và hai implementation
+## 9. AnswerGenerator and Two Implementations
 
-Giao diện không phụ thuộc HTTP, Micrometer hay evaluator:
+An interface decoupled from HTTP, Micrometer, and evaluators:
 
 **AnswerGenerator.java**
 
@@ -350,7 +350,7 @@ public interface AnswerGenerator {
 }
 ~~~
 
-### 9.1. FixtureAnswerGenerator: kiểm thử ba nhánh xác định
+### 9.1. FixtureAnswerGenerator: Testing Three Deterministic Branches
 
 **FixtureAnswerGenerator.java**
 
@@ -374,18 +374,18 @@ public class FixtureAnswerGenerator implements AnswerGenerator {
         return switch (scenario.id()) {
             case "success" -> scenario.referenceAnswer();
             case "wrong" ->
-                "Báo cáo tháng phải được nộp trước ngày 15 của tháng kế tiếp.";
+                "Monthly reports must be submitted before the 15th of the following month.";
             case "technical" ->
                 throw new DemoUpstreamException(
                     "FIXTURE_UPSTREAM_TIMEOUT");
             default -> throw new IllegalArgumentException(
-                    "Fixture không được hỗ trợ");
+                    "Unsupported fixture");
         };
     }
 }
 ~~~
 
-**Lỗi kỹ thuật là một exception**, không phải text `"Error"`, `"TIMEOUT"` hoặc câu trả lời rỗng được chấm là `FAIL`. Việc tạo lỗi có chủ đích được giới hạn trong fixture mode và các case đã đăng ký, không được để người dùng production tùy ý kích hoạt.
+**A technical error is an exception**, not `"Error"` text, `"TIMEOUT"`, or an empty string scored as `FAIL`. Deliberate fault injection is restricted to fixture mode and registered cases—never allow production users to trigger it arbitrarily.
 
 **DemoUpstreamException.java**
 
@@ -403,9 +403,9 @@ public class DemoUpstreamException extends RuntimeException {
 }
 ~~~
 
-Một hệ thống thật cần **phân loại lỗi** chi tiết hơn: 429/rate limit, timeout, invalid API key, 5xx của provider, tool timeout, parse error và circuit breaker open. Không map mọi lỗi HTTP/Java thành `503` nếu nguyên nhân thuộc client validation hoặc lỗi lập trình nội bộ.
+A real system needs **finer error classification**: 429/rate limits, timeouts, invalid API keys, provider 5xx errors, tool timeouts, parse failures, and open circuit breakers. Do not map every HTTP/Java exception to `503` when the cause is client validation or an internal bug.
 
-### 9.2. LiveAnswerGenerator: thay bằng ChatClient khi cần
+### 9.2. LiveAnswerGenerator: Swapping in ChatClient When Needed
 
 **LiveAnswerGenerator.java**
 
@@ -434,14 +434,14 @@ public class LiveAnswerGenerator implements AnswerGenerator {
         try {
             return client.prompt()
                 .system("""
-                    Hãy trả lời bằng tiếng Việt. Chỉ dựa vào tài liệu
-                    được cung cấp; nếu thiếu dữ liệu hãy nói không biết.
+                    Answer in English. Rely only on the provided
+                    documents; if evidence is missing, say you do not know.
                     """)
                 .user(u -> u.text("""
-                        Tài liệu:
+                        Documents:
                         {context}
 
-                        Câu hỏi:
+                        Question:
                         {question}
                         """)
                     .param("context", scenario.evidence())
@@ -456,13 +456,13 @@ public class LiveAnswerGenerator implements AnswerGenerator {
 }
 ~~~
 
-Đường `live` **không bảo đảm** `success` luôn pass, `wrong` luôn fail hoặc `technical` luôn lỗi: tất cả ba case lúc này đều dùng **một model thật** trên cùng evidence, và kết quả phụ thuộc model/provider. Dùng **fixture** để kiểm thử ba nhánh deterministic; dùng **live** để đo chất lượng thực. Trong các integration tests về lỗi provider, nên mock provider, dùng fault-injection proxy hoặc test double riêng.
+The `live` path **does not guarantee** that `success` always passes, `wrong` always fails, or `technical` always errors: all three cases now hit **one real model** on the same evidence, so outcomes depend on the model/provider. Use **fixture** to test the three deterministic branches; use **live** to measure real quality. In provider-error integration tests, mock the provider, use a fault-injection proxy, or use a dedicated test double.
 
-Ví dụ chọn `ChatClient.Builder` do Boot/Spring AI tự cấu hình để giữ các customizers và observation settings. Với nhiều `ChatModel` beans, phải chọn builder/model chính xác, không giả định dependency injection sẽ tự biết đâu là generator.
+This example uses the Boot/Spring AI auto-configured `ChatClient.Builder` to preserve customizers and observation settings. With multiple `ChatModel` beans, explicitly pick the right builder/model rather than assuming dependency injection knows which one is the generator.
 
-## 10. ReferenceScorer: chấm nội dung khi thực thi hoàn tất
+## 10. ReferenceScorer: Grading Content Once Execution Finishes
 
-Để xác nhận ba nhánh ổn định mà không cần judge model, ta sử dụng một scorer **chỉ dành cho case demo**:
+To verify the three branches reliably without needing a judge model, we use a scorer **intended only for this demo case**:
 
 **ReferenceScorer.java**
 
@@ -484,18 +484,18 @@ public class ReferenceScorer {
 }
 ~~~
 
-`matchesReference` chỉ kiểm tra **trùng exact reference** (bỏ khoảng trắng đầu/cuối). Đây là **smoke oracle**, hoàn toàn **không tương đương** đo semantic relevance, fact checking hoặc accuracy của một LLM. Một câu trả lời đúng nhưng diễn đạt lại bằng từ khác có thể bị chấm `FAIL`; nhiều claim sai tinh vi cũng không thể được phân tích bằng phép so chuỗi.
+`matchesReference` only checks for an **exact reference match** (ignoring leading/trailing whitespace). This is a **smoke oracle**, completely **not equivalent** to measuring semantic relevance, fact checking, or LLM accuracy. A correct answer paraphrased differently will be scored `FAIL`; subtle factual errors also cannot be analyzed via string equality.
 
-Trong ứng dụng thật, thay/ghép scorer bằng:
+In real applications, replace/pair this scorer with:
 
-- **Deterministic assertions** cho retrieval document IDs, tool name/arguments, response schema và business rules.
-- **RelevancyEvaluator** để xét câu trả lời có liên quan tới question/context.
-- **FactCheckingEvaluator** để kiểm tra các phát biểu có được tài liệu nguồn hỗ trợ.
-- **Rubric và human-labeled calibration** để hiểu tỷ lệ judge false pass/false fail.
+- **Deterministic assertions** for retrieved document IDs, tool names/arguments, response schemas, and business rules.
+- **RelevancyEvaluator** to check whether the answer addresses the question/context.
+- **FactCheckingEvaluator** to verify claims are supported by source documents.
+- **Rubrics and human-labeled calibration** to measure judge false-pass/false-fail rates.
 
-**Thứ tự:** chỉ bắt đầu chấm chất lượng sau khi đã có câu trả lời hợp lệ. Nếu generator ném exception hoặc trả null/blank thì ưu tiên trạng thái **technical error**, không chấm fact checking là fail.
+**Ordering:** begin quality evaluation only after a valid answer exists. If the generator throws an exception or returns null/blank, assign **technical error** first rather than scoring fact checking as fail.
 
-## 11. DemoService: tách execution, quality và telemetry
+## 11. DemoService: Separating Execution, Quality, and Telemetry
 
 **DemoResponse.java**
 
@@ -540,7 +540,7 @@ public class DemoService {
     }
 
     public DemoResponse run(String caseId) {
-        // 404 xảy ra trước khi ghi model outcome.
+        // 404 happens before recording model outcomes.
         DemoCase scenario = catalog.require(caseId);
 
         Timer.Sample sample = Timer.start(registry);
@@ -581,28 +581,28 @@ public class DemoService {
 }
 ~~~
 
-**Điều đáng chú ý:**
+**Points to note:**
 
-- `catalog.require()` đặt **trước** timer. Request không có case là lỗi input, không bị đếm là provider/model technical failure.
-- Biến `execution` mặc định là `technical_error` và `quality` mặc định `not_evaluated` để những exception bất ngờ trong luồng gọi model vẫn được ghi vào telemetry.
-- Chỉ khi `generate()` có answer thì `execution=completed` và scorer mới chạy.
-- `finally` vẫn ghi counter và timer ở cả nhánh có exception.
-- Metric label **chỉ lấy từ tập giá trị đóng** trong code, không sử dụng `caseId`, `question` hoặc nội dung answer làm label.
+- `catalog.require()` runs **before** the timer starts. A missing case ID is an input error, not counted as a provider/model technical failure.
+- `execution` defaults to `technical_error` and `quality` defaults to `not_evaluated` so unexpected exceptions during generation are still recorded in telemetry.
+- Only when `generate()` returns an answer does `execution=completed` get set and the scorer run.
+- `finally` always records both counter and timer even on exception paths.
+- Metric labels **come exclusively from a closed value set** in code, never using `caseId`, `question`, or answer content as labels.
 
-Các `String` trong bài được dùng cho dễ đọc. Với code production, nên dùng `enum ExecutionStatus` và `enum QualityStatus`, một policy rõ ràng cho các trường hợp `EVALUATION_ERROR`, `SKIPPED`, `NO_CONTEXT` và **không** dùng `execution=completed` để ám chỉ `quality=pass`.
+`String` values are used here for readability. In production code, use `enum ExecutionStatus` and `enum QualityStatus`, explicit policies for `EVALUATION_ERROR`, `SKIPPED`, and `NO_CONTEXT`, and **never** use `execution=completed` to imply `quality=pass`.
 
-### Trường hợp lỗi phát sinh trong scorer
+### When an Error Happens Inside the Scorer
 
-Mẫu demo định nghĩa scorer thuần, không gọi network và không thể ném lỗi dự kiến. Nếu sử dụng LLM judge thật, một exception từ judge xảy ra **sau khi generator đã hoàn tất** phải được phân loại thành `EVALUATION_ERROR`, không gộp với `GENERATION_ERROR`. Vì vậy trong hệ thống production nên tách riêng:
+This demo defines a pure in-memory scorer with no network calls or expected exceptions. When using a real LLM judge, an exception thrown by the judge **after the generator completed** must be classified as `EVALUATION_ERROR`, not merged into `GENERATION_ERROR`. Therefore, production systems should separate them explicitly:
 
 ~~~text
 generation.execute() -> ExecutionResult(COMPLETED, answer)
 evaluation.assess(answer) -> Assessment(PASS | FAIL | EVALUATION_ERROR)
 ~~~
 
-Không bao toàn bộ generator và evaluator trong một `try/catch` duy nhất rồi trả `UPSTREAM_UNAVAILABLE` khi judge timeout nếu yêu cầu của hệ thống là vẫn trả lời cho người dùng.
+Do not wrap both generator and evaluator in one `try/catch` and return `UPSTREAM_UNAVAILABLE` on a judge timeout if the system's contract is to still return the answer to the user.
 
-## 12. HTTP API và ánh xạ lỗi kỹ thuật
+## 12. HTTP API and Mapping Technical Errors
 
 **DemoController.java**
 
@@ -650,24 +650,24 @@ public class DemoExceptionHandler {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
             .body(new DemoError(
                 "UPSTREAM_UNAVAILABLE",
-                "Không thể hoàn tất yêu cầu lúc này"));
+                "Unable to complete the request at this time"));
     }
 
     public record DemoError(String code, String message) {}
 }
 ~~~
 
-Handler **không đưa nội dung exception/cause ra HTTP body**, tránh lộ API key, endpoint nội bộ hoặc metadata provider. Exception vẫn có thể được ghi ở nơi có quyền theo chính sách, nhưng tuyệt đối không dump prompt nhạy cảm hoặc secrets.
+The handler **never leaks exception details or causes in the HTTP body**, avoiding exposure of API keys, internal endpoints, or provider metadata. Exceptions can still be logged to authorized sinks per policy, without dumping sensitive prompts or secrets.
 
-Ứng dụng trả `404` cho case không tồn tại nhờ `ResponseStatusException`. Tình huống `wrong` không ném exception nên trả `200` bình thường, dù `qualityStatus=FAIL`.
+The app returns `404` for non-existent cases via `ResponseStatusException`. The `wrong` case throws no exception and returns `200` normally even though `qualityStatus=FAIL`.
 
-### Vì sao cố ý dùng GET cho demo?
+### Why Deliberately Use GET for the Demo?
 
-Endpoint `GET /api/demo/{caseId}` chỉ chọn **một fixture có sẵn**, không tạo side effect và không nhận prompt tùy ý; tiện để kiểm thử. API tạo câu trả lời thật nên thường dùng **POST**, có kiểm tra input, giới hạn quyền, quota, timeout và quy tắc audit riêng. Không để HTTP endpoint production mở công khai một công tắc ép provider lỗi hoặc gọi tool có tác động.
+`GET /api/demo/{caseId}` only selects **a pre-existing fixture**, creates no side effects, and accepts no arbitrary prompt—making it convenient to test. Real answer-generation APIs should normally use **POST**, with input validation, authorization, quotas, timeouts, and auditing rules. Never expose a public switch on a production HTTP endpoint that forces provider errors or invokes mutating tools.
 
-## 13. Chạy ứng dụng và quan sát ba kết quả
+## 13. Running the Application and Observing Three Outcomes
 
-Trong project thực hành, chạy:
+In your hands-on project, run:
 
 ~~~bash
 java -version
@@ -676,9 +676,9 @@ java -version
 ./mvnw spring-boot:run
 ~~~
 
-Nếu project không có Maven Wrapper, cần tạo wrapper bằng quy trình build của đội hoặc dùng Maven tương thích. Các lệnh này dành cho **người học thực hành**, không phải kiểm thử đã được chạy trong tác vụ viết bài.
+If the project lacks a Maven Wrapper, generate one using your team's build workflow or use a compatible Maven installation. These commands are for **learners practicing**, not tests executed during this authoring task.
 
-Ở terminal khác:
+In another terminal:
 
 ~~~bash
 curl -i http://localhost:8080/api/demo/success
@@ -687,53 +687,53 @@ curl -i http://localhost:8080/api/demo/technical
 curl -i http://localhost:8080/api/demo/unknown
 ~~~
 
-### 13.1. Thành công và đúng
+### 13.1. Success and Correct
 
-<escape>Ví dụ response:</escape>
-
-~~~http
-HTTP/1.1 200 OK
-Content-Type: application/json
-
-{"caseId":"success","question":"Hạn nộp báo cáo tháng là khi nào?","answer":"Báo cáo tháng phải được nộp trước ngày 05 của tháng kế tiếp.","executionStatus":"COMPLETED","qualityStatus":"PASS","sourceId":"policy-monthly-v1"}
-~~~
-
-### 13.2. Thành công kỹ thuật nhưng sai nội dung
+<escape>Example response:</escape>
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: application/json
 
-{"caseId":"wrong","question":"Hạn nộp báo cáo tháng là khi nào?","answer":"Báo cáo tháng phải được nộp trước ngày 15 của tháng kế tiếp.","executionStatus":"COMPLETED","qualityStatus":"FAIL","sourceId":"policy-monthly-v1"}
+{"caseId":"success","question":"What is the deadline for submitting the monthly report?","answer":"Monthly reports must be submitted before the 5th of the following month.","executionStatus":"COMPLETED","qualityStatus":"PASS","sourceId":"policy-monthly-v1"}
 ~~~
 
-**HTTP 200 là đúng trong tình huống này:** server đã xử lý request và trả một câu trả lời. Việc sai sự thật cần được ghi vào quality signal/evaluation report, không nên tự đổi mọi câu trả lời sai thành HTTP 500.
+### 13.2. Technical Success but Wrong Content
 
-### 13.3. Lỗi kỹ thuật
+~~~http
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"caseId":"wrong","question":"What is the deadline for submitting the monthly report?","answer":"Monthly reports must be submitted before the 15th of the following month.","executionStatus":"COMPLETED","qualityStatus":"FAIL","sourceId":"policy-monthly-v1"}
+~~~
+
+**HTTP 200 is right here:** the server processed the request and returned an answer. Factual inaccuracy belongs in quality signals and evaluation reports, rather than turning wrong answers into HTTP 500s.
+
+### 13.3. Technical Error
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
 Content-Type: application/json
 
-{"code":"UPSTREAM_UNAVAILABLE","message":"Không thể hoàn tất yêu cầu lúc này"}
+{"code":"UPSTREAM_UNAVAILABLE","message":"Unable to complete the request at this time"}
 ~~~
 
-Ở nhánh này không có `answer`, cũng không có `qualityStatus=FAIL`. Trong tầng báo cáo evaluation, ánh xạ `execution=TECHNICAL_ERROR` và `quality=NOT_EVALUATED`. HTTP body chỉ mang lỗi an toàn cho client; **bản ghi telemetry** giữ mã lỗi đã phân loại riêng.
+On this branch there is no `answer` and no `qualityStatus=FAIL`. In the evaluation reporting layer, map it to `execution=TECHNICAL_ERROR` and `quality=NOT_EVALUATED`. The HTTP body carries only a safe client error; **telemetry records** keep the separately classified error code.
 
-Nếu gọi một mã case không có trong catalog, ứng dụng trả `404`. Đây là **invalid request**, không phải lỗi sinh câu trả lời.
+Calling an unknown case ID returns `404`. That is an **invalid request**, not an answer-generation error.
 
-### Bảng kết quả sau một lượt gọi mỗi case
+### Results Table After Calling Each Case Once
 
-| Case | HTTP status | Execution | Quality | Kết quả cần thấy |
+| Case | HTTP Status | Execution | Quality | Expected Observation |
 |---|---:|---|---|---|
-| `success` | 200 | COMPLETED | PASS | Có answer đúng |
-| `wrong` | 200 | COMPLETED | FAIL | Có answer sai nhưng request hoàn tất |
-| `technical` | 503 | TECHNICAL_ERROR | NOT_EVALUATED | Không có answer hợp lệ |
-| `unknown` | 404 | INVALID_REQUEST | NOT_EVALUATED | Không đếm là lỗi provider |
+| `success` | 200 | COMPLETED | PASS | Correct answer present |
+| `wrong` | 200 | COMPLETED | FAIL | Wrong answer present, request completed |
+| `technical` | 503 | TECHNICAL_ERROR | NOT_EVALUATED | No valid answer |
+| `unknown` | 404 | INVALID_REQUEST | NOT_EVALUATED | Not counted as provider error |
 
-## 14. Unit test và HTTP integration test
+## 14. Unit Tests and HTTP Integration Tests
 
-### Test scorer không cần network
+### Testing the Scorer Without Network Access
 
 **ReferenceScorerTest.java**
 
@@ -749,21 +749,21 @@ class ReferenceScorerTest {
 
     private final DemoCase scenario = new DemoCase(
         "test",
-        "Hạn nộp báo cáo tháng?",
+        "Monthly report deadline?",
         "policy-monthly-v1",
-        "Hạn nộp trước ngày 05.",
-        "Hạn nộp trước ngày 05.");
+        "Due before the 5th.",
+        "Due before the 5th.");
 
     @Test
     void passesExactReferenceAnswer() {
         assertTrue(scorer.matchesReference(
-            scenario, "Hạn nộp trước ngày 05."));
+            scenario, "Due before the 5th."));
     }
 
     @Test
     void rejectsIncorrectAnswer() {
         assertFalse(scorer.matchesReference(
-            scenario, "Hạn nộp trước ngày 15."));
+            scenario, "Due before the 15th."));
     }
 
     @Test
@@ -773,7 +773,7 @@ class ReferenceScorerTest {
 }
 ~~~
 
-### Test HTTP với MockMvc (Spring Boot 4)
+### Testing HTTP with MockMvc (Spring Boot 4)
 
 **DemoHttpTest.java**
 
@@ -826,27 +826,27 @@ class DemoHttpTest {
 }
 ~~~
 
-Test trên cần `spring-boot-starter-webmvc-test` test dependency tương ứng Boot 4.2. Với một hệ thống có Spring Security hoặc các filters tùy chỉnh, kiểm thử còn cần mock identity/permissions phù hợp. Việc `@SpringBootTest` pass không tự chứng minh provider thật hoạt động; trong **fixture mode** không có lời gọi model nào được thực hiện.
+This test requires the `spring-boot-starter-webmvc-test` test dependency matching Boot 4.2. In systems with Spring Security or custom filters, tests also need appropriate mocked identities/permissions. Passing `@SpringBootTest` does not prove a real provider works; in **fixture mode**, zero model calls happen.
 
-### Test không nên phụ thuộc kết quả ngẫu nhiên của model
+### Tests Should Not Rely on Random Model Outputs
 
-Nếu thay fixture bằng model thật, test `wrongReturns200AndFail` không còn deterministic. Hãy chia thành:
+Replacing fixtures with a live model makes `wrongReturns200AndFail` non-deterministic. Separate tests into:
 
-- **Unit/component tests offline:** fixture/fake, chạy mọi commit.
-- **Live smoke tests:** dùng provider test credentials, xác nhận integration, API/trace/usage.
-- **Dataset regression tests:** đủ số lượng case và judge đã hiệu chuẩn, có quota, cho phép sai số.
-- **Fault-injection tests:** mô phỏng timeout, 429/5xx, tool failure mà không phụ thuộc sự cố thật.
+- **Offline unit/component tests:** fixtures/fakes, run on every commit.
+- **Live smoke tests:** test provider credentials, verify integration, API/traces/usage.
+- **Dataset regression tests:** sufficient case counts and calibrated judge, quota-bounded, allowing statistical variance.
+- **Fault-injection tests:** simulate timeouts, 429/5xx, and tool failures without relying on real outages.
 
-## 15. Dùng metrics để nhìn thấy cả ba nhánh
+## 15. Using Metrics to See All Three Branches
 
-`DemoService` ghi hai meter logic:
+`DemoService` records two logical meters:
 
-| Meter | Loại | Dùng để làm gì? |
+| Meter | Type | Purpose |
 |---|---|---|
-| `app.ai.demo.requests` | Counter | Đếm số case đã chạy theo `execution` và `quality` |
-| `app.ai.demo.duration` | Timer | Thời gian đo từ lúc vào `DemoService` tới khi trả/throw |
+| `app.ai.demo.requests` | Counter | Counts executed cases by `execution` and `quality` |
+| `app.ai.demo.duration` | Timer | Measures time from entering `DemoService` until return/throw |
 
-Chạy ba case trước, sau đó kiểm tra:
+Run all three cases first, then inspect:
 
 ~~~bash
 curl http://localhost:8080/actuator/metrics
@@ -855,11 +855,11 @@ curl http://localhost:8080/actuator/metrics/app.ai.demo.duration
 curl http://localhost:8080/actuator/prometheus
 ~~~
 
-Nếu Prometheus registry đã hoạt động, counter có thể xuất dưới tên đã chuẩn hóa `app_ai_demo_requests_total`, và timer dưới `app_ai_demo_duration_seconds_count` / `..._seconds_sum` cùng các nhãn như `execution="completed"`, `quality="fail"`.
+With the Prometheus registry active, the counter exports under normalized name `app_ai_demo_requests_total`, and the timer under `app_ai_demo_duration_seconds_count` / `..._seconds_sum` with tags like `execution="completed"`, `quality="fail"`.
 
-**Đây là metric tùy biến của demo**, không phải metrics tự tạo của Spring AI. Kết quả từ fixture **không** phát sinh `gen_ai.client.operation` hoặc `gen_ai.client.token.usage`, vì không có ChatModel call thật. Khi bật adapter live, Spring AI mới có thể phát sinh các observations/metrics đó.
+**These are custom demo metrics**, not built-in Spring AI metrics. Fixture runs **do not** emit `gen_ai.client.operation` or `gen_ai.client.token.usage`, because no real ChatModel call runs. Enabling the live adapter allows Spring AI to emit those observations/metrics.
 
-### PromQL kiểm tra số case sai nhưng không lỗi kỹ thuật
+### PromQL Checking Wrong Answers Without Technical Errors
 
 ~~~promql
 sum(increase(app_ai_demo_requests_total{
@@ -867,7 +867,7 @@ sum(increase(app_ai_demo_requests_total{
 }[30m]))
 ~~~
 
-### PromQL kiểm tra lỗi kỹ thuật
+### PromQL Checking Technical Errors
 
 ~~~promql
 sum(increase(app_ai_demo_requests_total{
@@ -875,14 +875,14 @@ sum(increase(app_ai_demo_requests_total{
 }[30m]))
 ~~~
 
-Nếu gọi mỗi case đúng một lần, kết quả lý tưởng là **một request completed+pass**, **một completed+fail** và **một technical_error+not_evaluated**, chưa kể các lần test hoặc request từ người khác. Prometheus `increase` trên dữ liệu scrape thưa, counter ngắn đời hoặc một cửa sổ chưa đủ samples có thể cho kết quả xấp xỉ khác số nguyên; hãy xem cả raw meter/labels trong smoke test.
+If each case is called once, the ideal result is **one completed+pass**, **one completed+fail**, and **one technical_error+not_evaluated**, excluding other test calls or traffic. Prometheus `increase` over sparse scrapes, short-lived counters, or undersampled windows can extrapolate non-integer values; also inspect raw meters/labels during smoke tests.
 
-### Tính pass rate phải công khai mẫu số
+### Calculating Pass Rate Must Disclose the Denominator
 
-Giả sử có 100 case, trong đó 70 pass, 20 fail, 10 technical error:
+Suppose there are 100 cases: 70 pass, 20 fail, 10 technical errors:
 
 \[
-\text{pass rate trên case đã chấm}
+\text{pass rate on scored cases}
 = \frac{70}{70+20} \approx 77.8\%
 \]
 
@@ -896,15 +896,15 @@ Giả sử có 100 case, trong đó 70 pass, 20 fail, 10 technical error:
 = \frac{10}{100} = 10\%
 \]
 
-**77,8% không phải tỷ lệ pass của toàn bộ 100 case.** Nếu 10 case lỗi bị bỏ khỏi mẫu số mà không báo coverage, báo cáo có thể che giấu sự cố hạ tầng nghiêm trọng.
+**77.8% is not the pass rate across all 100 cases.** Dropping 10 error cases from the denominator without reporting coverage can mask a severe infrastructure outage.
 
-## 16. Dùng Spring AI Evaluators thay scorer giả lập
+## 16. Using Spring AI Evaluators Instead of the Mock Scorer
 
-Sau khi ba nhánh vận hành đã ổn định, chạy một bộ RAG có context và dùng judge model riêng để đo chất lượng thực.
+Once the three operational branches are solid, run a context-backed RAG suite with a dedicated judge model to measure real quality.
 
-### EvaluationRequest cần đúng nguồn evidence
+### EvaluationRequest Needs the Exact Evidence Source
 
-Spring AI 2.1 có API:
+Spring AI 2.1 provides:
 
 ~~~java
 import java.util.List;
@@ -917,11 +917,11 @@ EvaluationRequest request = new EvaluationRequest(
     generatedAnswer);
 ~~~
 
-**Khi chuyển sang RAG thật:** `retrievedContext` phải là **tài liệu đã thực sự được đưa vào generator** sau lọc/reranking/truncation, không tự fetch lại nguồn khác cho judge.
+**When switching to real RAG:** `retrievedContext` must be the **documents actually passed to the generator** after filtering, reranking, and truncation—never re-fetch a different source for the judge.
 
-### Cấu hình evaluator theo judge model
+### Configuring Evaluators with the Judge Model
 
-Ví dụ fragment bean configuration (chỉ kích hoạt trong môi trường có ChatModel thật và judge credentials):
+Example bean configuration fragment (enable only in environments with a real ChatModel and judge credentials):
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -945,9 +945,9 @@ class JudgeConfiguration {
 }
 ~~~
 
-Đây là **fragment minh họa**, không được thả trực tiếp vào fixture mode mà không đặt điều kiện bật/tắt: trong fixture mode `spring.ai.model.chat=none`, không có ChatClient.Builder dựa trên model. Để cấu hình generator/judge khác model hoặc khác API key, cần khởi tạo **đúng builder/model cho từng vai trò**, dùng `@Qualifier`, conditional configuration hoặc tách evaluation worker. Hai `ChatClient` dùng cùng auto-configured `ChatModel` có thể vẫn chia sẻ provider credentials.
+This is an **illustrative fragment**—do not drop it straight into fixture mode without conditional gating: in fixture mode `spring.ai.model.chat=none`, no model-backed `ChatClient.Builder` exists. To configure different models or API keys for generator and judge, build **the right builder/model per role** using `@Qualifier`, conditional configuration, or a separate evaluation worker. Two `ChatClient` beans sharing an auto-configured `ChatModel` may still share provider credentials.
 
-Ở Spring AI 2.1, `RelevancyEvaluator` và `FactCheckingEvaluator` trả `EvaluationResponse` với `isPass()`. Một ví dụ dùng:
+In Spring AI 2.1, `RelevancyEvaluator` and `FactCheckingEvaluator` return `EvaluationResponse` with `isPass()`. Usage example:
 
 ~~~java
 var relevanceResult = relevanceEvaluator.evaluate(request);
@@ -957,58 +957,58 @@ boolean relevancePass = relevanceResult.isPass();
 boolean factCheckPass = factualityResult.isPass();
 ~~~
 
-Đánh giá **relevance** khác **fact checking**:
+Scoring **relevance** differs from **fact checking**:
 
-- Câu “báo cáo nộp trước ngày 15” vẫn **liên quan** đến câu hỏi thời hạn nộp, nên relevance có thể pass.
-- Nhưng câu đó **mâu thuẫn** với nguồn “trước ngày 05”, nên fact checking/groundedness phải fail theo rubric của bài.
-- Lỗi timeout của judge sau khi generator trả answer phải là `EVALUATION_ERROR`; không ép câu trả lời thành `FAIL` vì hạ tầng chấm lỗi.
+- The answer "report due before the 15th" is still **relevant** to the deadline question, so relevance may pass.
+- Yet that statement **contradicts** the source "before the 5th," so fact checking/groundedness must fail under this lesson's rubric.
+- A judge timeout after the generator returned an answer must be recorded as `EVALUATION_ERROR`; never mark the answer `FAIL` because scoring infrastructure failed.
 
-Không giả định mọi judge sẽ luôn cho kết quả như mong đợi; cần dùng bộ dữ liệu có nhãn người và hiệu chuẩn độ chính xác của judge.
+Do not assume every judge always produces expected verdicts; use a human-labeled dataset and calibrate judge accuracy.
 
-## 17. Mở rộng sang RAG và tool calling
+## 17. Extending to RAG and Tool Calling
 
-Ba outcome của ví dụ có thể áp dụng cho cả retrieval và tool:
+The three outcomes in this example apply equally to retrieval and tools:
 
-| Bước | Thành công | Sai chất lượng/hành vi | Lỗi kỹ thuật |
+| Step | Success | Quality/Behavior Failure | Technical Error |
 |---|---|---|---|
-| Retriever | Có document đúng, recall@k đạt | Trả document khác/thiếu nguồn, vẫn hoạt động | Vector DB không kết nối, timeout |
-| ChatModel | Answer đúng bằng chứng | Answer bịa hoặc sai dữ kiện, request hoàn tất | 429, 503, timeout, invalid response |
-| Tool calling | Chọn đúng tool, arguments đúng, kết quả được dùng đúng | Gọi sai tool hoặc tham số nhưng không có exception | Tool trả 5xx/timeout, schema parse failure |
-| Evaluator | Chấm đúng, rubric nhất quán | Judge cho false pass/false fail | Judge timeout/429/không parse được verdict |
+| Retriever | Right document found, recall@k met | Wrong/missing source returned, yet call succeeded | Vector DB unreachable, timeout |
+| ChatModel | Answer grounded in evidence | Fabricated or inaccurate facts, request completed | 429, 503, timeout, invalid response |
+| Tool calling | Right tool, right arguments, output used properly | Wrong tool or arguments with no exception | Tool returns 5xx/timeout, schema parse failure |
+| Evaluator | Scores accurately, consistent rubric | Judge produces false pass/false fail | Judge timeout/429/verdict parse failure |
 
-### Dữ liệu case có thể tái lập
+### Reproducible Case Data
 
-`src/test/resources/evaluation/smoke-cases.jsonl` (mẫu schema):
+`src/test/resources/evaluation/smoke-cases.jsonl` (schema sample):
 
 ~~~jsonl
-{"id":"success","scenario":"rag","question":"Hạn nộp báo cáo tháng là khi nào?","sourceIds":["policy-monthly-v1"],"expectedClaim":"trước ngày 05 của tháng kế tiếp","expectedExecution":"COMPLETED","expectedQuality":"PASS"}
-{"id":"wrong","scenario":"rag","question":"Hạn nộp báo cáo tháng là khi nào?","sourceIds":["policy-monthly-v1"],"expectedClaim":"trước ngày 05 của tháng kế tiếp","expectedExecution":"COMPLETED","expectedQuality":"FAIL"}
-{"id":"technical","scenario":"rag","question":"Hạn nộp báo cáo tháng là khi nào?","sourceIds":["policy-monthly-v1"],"expectedClaim":"trước ngày 05 của tháng kế tiếp","expectedExecution":"TECHNICAL_ERROR","expectedQuality":"NOT_EVALUATED"}
+{"id":"success","scenario":"rag","question":"What is the deadline for submitting the monthly report?","sourceIds":["policy-monthly-v1"],"expectedClaim":"before the 5th of the following month","expectedExecution":"COMPLETED","expectedQuality":"PASS"}
+{"id":"wrong","scenario":"rag","question":"What is the deadline for submitting the monthly report?","sourceIds":["policy-monthly-v1"],"expectedClaim":"before the 5th of the following month","expectedExecution":"COMPLETED","expectedQuality":"FAIL"}
+{"id":"technical","scenario":"rag","question":"What is the deadline for submitting the monthly report?","sourceIds":["policy-monthly-v1"],"expectedClaim":"before the 5th of the following month","expectedExecution":"TECHNICAL_ERROR","expectedQuality":"NOT_EVALUATED"}
 ~~~
 
-**Quan trọng:** JSONL này là dữ liệu tham khảo cho test harness, **chưa được `CaseCatalog` của ví dụ tự động load**. Một bước mở rộng là viết `CaseRepository` đọc và validate JSONL, quản lý `dataset_revision`/hash và đưa các case vào generator/test runner.
+**Important:** this JSONL file is reference data for a test harness, **not automatically loaded by the example's `CaseCatalog`**. A natural next step is writing a `CaseRepository` to load and validate JSONL, track `dataset_revision`/hashes, and feed cases into the generator/test runner.
 
-### Ví dụ tool calling
+### Tool Calling Example
 
-Giả sử fixture về đơn hàng:
+Suppose an order fixture:
 
 ~~~json
 {
-  "question": "Đơn TEST-104 đang ở trạng thái nào?",
+  "question": "What status is order TEST-104 in?",
   "expectedTool": {
     "name": "getOrderStatus",
     "arguments": {"orderId": "TEST-104"}
   },
   "toolFixture": {"status": "IN_TRANSIT"},
-  "expectedAnswerClaim": "Đang vận chuyển"
+  "expectedAnswerClaim": "In transit"
 }
 ~~~
 
-**Sai chất lượng/hành vi:** tool có thể chạy và trả HTTP 200, nhưng assistant gọi `getOrderStatus` với ID sai hoặc kết luận “đã giao hàng” khi tool trả `IN_TRANSIT`. Kiểm tra **tool name/arguments bằng assertion xác định** trước khi dùng judge chấm ngôn ngữ. **Lỗi kỹ thuật:** tool timeout hoặc trả 5xx; ghi `TECHNICAL_ERROR` riêng. Chỉ chạy tool test có side effect trên sandbox/mocks.
+**Quality/behavior failure:** the tool runs and returns HTTP 200, yet the assistant calls `getOrderStatus` with the wrong ID or concludes "delivered" when the tool returned `IN_TRANSIT`. Check **tool name/arguments with deterministic assertions** before using a judge on prose. **Technical error:** tool times out or returns 5xx; record `TECHNICAL_ERROR` separately. Run tests for state-changing tools only against sandboxes/mocks.
 
-## 18. Bổ sung traces và tách chi phí
+## 18. Adding Traces and Separating Costs
 
-Để theo dõi luồng ứng dụng thật, có thể thêm dependency Boot 4.2:
+To trace real application flows, add the Boot 4.2 dependency:
 
 ~~~xml
 <dependency>
@@ -1017,13 +1017,13 @@ Giả sử fixture về đơn hàng:
 </dependency>
 ~~~
 
-Khi có OTLP collector và quyền export phù hợp, cấu hình:
+When an OTLP collector and export permissions are ready, configure:
 
 ~~~yaml
 management:
   tracing:
     sampling:
-      probability: 1.0           # Chỉ cho lab lưu lượng thấp
+      probability: 1.0           # Low-traffic labs only
   opentelemetry:
     tracing:
       export:
@@ -1031,16 +1031,16 @@ management:
           endpoint: ${OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
 ~~~
 
-Các span/observation đại diện khi chạy AI thật có thể gồm `spring.ai.chat.client`, `gen_ai.client.operation`, `spring.ai.tool`, `db.vector.client.operation`; metric token có tên logic `gen_ai.client.token.usage` **chỉ tăng khi provider trả usage**. Với fixture trong bài, chỉ thấy **custom demo metrics** và HTTP/JVM metrics; không tạo AI model metrics “giả” rồi diễn giải như usage từ provider.
+Representative spans/observations during real AI execution include `spring.ai.chat.client`, `gen_ai.client.operation`, `spring.ai.tool`, and `db.vector.client.operation`; the logical token metric `gen_ai.client.token.usage` **only increments when the provider returns usage**. With fixtures in this lesson, only **custom demo metrics** and HTTP/JVM metrics appear; never fabricate AI model metrics and interpret them as provider usage.
 
-### Hai loại độ trễ
+### Two Types of Latency
 
-- **User-facing latency:** request gửi vào API đến khi trả answer hoặc lỗi.
-- **Evaluation latency:** thời gian chạy generator, retrieval, relevance judge, fact-check judge và ghi report; có thể chạy offline.
+- **User-facing latency:** request arrival at the API until returning an answer or error.
+- **Evaluation latency:** time spent running generator, retrieval, relevance judge, fact-check judge, and writing reports; can run offline.
 
-Không cộng duration của span cha và span con như hai lần độc lập. Với tracing, cần kiểm tra critical path của request, retry và propagation sang async tasks.
+Never add parent and child span durations as independent costs. With tracing, inspect the request's critical path, retries, and propagation across async tasks.
 
-### Hai loại chi phí
+### Two Types of Cost
 
 \[
 C_{\text{model}} =
@@ -1056,11 +1056,11 @@ C_{\text{judge,fact}} +
 C_{\text{retrieval/tool}}
 \]
 
-Đơn giá theo một triệu token phải lấy từ provider/model ở thời điểm chạy, có thể khác với cached/reasoning tokens. **BOM Spring AI không chứa bảng giá**. Khi usage thiếu, để `usage_status=MISSING`, không tự đặt cost bằng 0.
+Price per million tokens must come from the provider/model at runtime and can vary for cached/reasoning tokens. **The Spring AI BOM contains no pricing tables**. When usage is missing, record `usage_status=MISSING` rather than defaulting cost to 0.
 
-## 19. Report một lần chạy: lưu điều gì?
+## 19. Single-Run Report: What to Save?
 
-Một báo cáo có ý nghĩa phải ghép **status, context, rubric và config versions**.
+A meaningful report must pair **statuses, context, rubric, and config versions**.
 
 ~~~json
 {
@@ -1095,117 +1095,117 @@ Một báo cáo có ý nghĩa phải ghép **status, context, rubric và config 
 }
 ~~~
 
-Đây là **mẫu đầu ra** cần người học xây report writer nếu muốn tự động lưu, không phải file mà code `DemoService` đã sinh. Nếu chạy lại với model thật, bổ sung `generator_model`, `judge_model`, `dataset/corpus/index revision`, `prompt/rubric version`, commit, latency, token usage, chi phí và các error codes.
+This is an **output template** for learners building a report writer, not a file generated automatically by `DemoService`. When re-running with live models, add `generator_model`, `judge_model`, `dataset/corpus/index revision`, `prompt/rubric version`, commit, latency, token usage, cost, and error codes.
 
-### Trạng thái nên bổ sung khi phát triển tiếp
+### Statuses to Add as You Expand
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `NO_CONTEXT` | Retriever không có evidence đủ để trả lời; có thể cần chấm abstention |
-| `EVALUATION_ERROR` | Model judge hoặc bộ parse verdict lỗi |
-| `GENERATION_ERROR` | ChatModel trả response lỗi/không hợp lệ |
-| `TOOL_ERROR` | Tool không khả dụng hoặc trả lỗi |
-| `SKIPPED` | Case không chạy vì quota/policy/điều kiện dữ liệu |
+| `NO_CONTEXT` | Retriever lacked sufficient evidence to answer; may require abstention scoring |
+| `EVALUATION_ERROR` | Judge model or verdict parser failed |
+| `GENERATION_ERROR` | ChatModel returned an error or invalid response |
+| `TOOL_ERROR` | Tool unavailable or returned an error |
+| `SKIPPED` | Case skipped due to quota/policy/data conditions |
 
-Định nghĩa riêng **tỷ lệ case có verdict hợp lệ** và **tỷ lệ lỗi vận hành**. Không coi trường thiếu kết quả là PASS; cũng không làm giảm tỷ lệ chất lượng generator chỉ vì judge backend gặp lỗi.
+Define **share of cases with valid verdicts** separately from **operational error rate**. Never treat missing results as PASS, and never drag down generator quality scores simply because the judge backend failed.
 
-## 20. Cách phân biệt sai AI với lỗi hạ tầng khi debug
+## 20. Distinguishing AI Mistakes from Infrastructure Errors During Debugging
 
-| Dấu hiệu | Phân loại ban đầu | Bằng chứng nên xem |
+| Symptom | Initial Classification | Evidence to Inspect |
 |---|---|---|
-| HTTP 200, answer có “ngày 15” | Sai chất lượng | Evidence “ngày 05”, expected claims, fact-check verdict |
-| HTTP 200, answer đúng, judge trả 429 | Generator hoàn tất; lỗi chấm | Judge trace, quota/retry, `EVALUATION_ERROR` |
-| HTTP 503, provider timeout | Lỗi kỹ thuật | Provider/HTTP spans, timeout, retry, circuit breaker |
-| HTTP 200, gọi tool sai tên | Sai hành vi ứng dụng | Tool recorder, tool schema và expected arguments |
-| HTTP 500, null pointer ở Java | Lỗi kỹ thuật do code | Exception class, code path, test, không quy cho mô hình |
-| HTTP 200, retrieval không thấy tài liệu | Có thể lỗi retrieval/quality | `recall@k`, top-k, vector query trace |
-| HTTP 200, model từ chối đúng khi thiếu nguồn | Chất lượng theo policy riêng | `expectAbstention`, context, rubric |
-| HTTP 200, usage token không có | Chưa đủ dữ liệu chi phí | Response metadata/provider support, không tự ghi 0 |
+| HTTP 200, answer says "the 15th" | Quality failure | Evidence "the 5th", expected claims, fact-check verdict |
+| HTTP 200, right answer, judge returns 429 | Generator completed; scoring error | Judge trace, quota/retries, `EVALUATION_ERROR` |
+| HTTP 503, provider timeout | Technical error | Provider/HTTP spans, timeout, retries, circuit breaker |
+| HTTP 200, wrong tool name called | Application behavior failure | Tool recorder, tool schema, and expected arguments |
+| HTTP 500, Java null pointer | Code technical error | Exception class, code path, tests—do not blame model |
+| HTTP 200, retrieval misses document | Likely retrieval/quality failure | `recall@k`, top-k, vector query trace |
+| HTTP 200, model properly abstains when source missing | Quality per dedicated policy | `expectAbstention`, context, rubric |
+| HTTP 200, token usage absent | Insufficient cost data | Response metadata/provider support, never log 0 |
 
-**Mô hình không đúng** là kết luận thuộc nghiệp vụ/quality. **Request lỗi** là kết luận thuộc tầng vận hành. Có thể cùng tồn tại nhiều vấn đề trong một run nhưng không nên đánh đồng chúng.
+**"Model is wrong"** is a business/quality conclusion. **"Request failed"** is an operational conclusion. Both can occur in the same run, yet must never be conflated.
 
-## 21. Bài thực hành mở rộng
+## 21. Extended Hands-On Lab
 
-### Bài A — Khẳng định ba outcome không nhập nhằng
+### Exercise A — Confirm Three Unambiguous Outcomes
 
-1. Chạy fixture mode không cần API key.
-2. Gọi ba endpoint đã đăng ký.
-3. Ghi lại HTTP code và hai cột `executionStatus`, `qualityStatus`.
-4. Kiểm tra metric counter và timer.
-5. Chạy MockMvc tests; cố ý thay case `wrong` thành `qualityStatus=PASS` để thấy test thất bại.
+1. Run fixture mode with no API key.
+2. Call all three registered endpoints.
+3. Record HTTP status codes plus `executionStatus` and `qualityStatus`.
+4. Inspect counter and timer metrics.
+5. Run MockMvc tests; deliberately change `wrong` to expect `qualityStatus=PASS` to watch the test fail.
 
-**Điều kiện đạt:** cả ba kết quả xác định đúng như bảng; việc cố tình thay sai classification bị test phát hiện.
+**Completion criteria:** all three deterministic outcomes match the table; an intentional misclassification is caught by tests.
 
-### Bài B — Thử ca “đúng nhưng khác câu chữ”
+### Exercise B — Test "Right Meaning, Different Wording"
 
-Giữ evidence “trước ngày 05”, thay fixture answer thành: “Nộp trước mùng 5 tháng sau.” `ReferenceScorer` so exact string có thể cho FAIL mặc dù ý nghĩa đúng.
+Keep evidence "before the 5th," and change the fixture answer to: "Submit prior to the 5th of next month." `ReferenceScorer`'s exact string check will return FAIL even though the meaning is right.
 
-**Nhiệm vụ:** giải thích vì sao exact match không đại diện semantic quality; viết thêm một nhánh chấm bằng expected claims/rules hoặc evaluator thật và hiệu chuẩn với nhãn con người. Không tự xem một kết quả YES từ judge là bằng chứng đúng tuyệt đối.
+**Task:** explain why exact match does not capture semantic quality; add a scoring branch using expected claims/rules or a real evaluator, and calibrate against human labels. Never treat a single YES from a judge as absolute proof of correctness.
 
-### Bài C — Thử lỗi judge riêng
+### Exercise C — Isolate Judge Errors
 
-Giả lập generator đã trả đúng answer nhưng evaluator ném timeout. Báo cáo:
+Simulate the generator returning a valid answer while the evaluator throws a timeout. Report:
 
 ~~~text
 generator.execution = COMPLETED
 generator.answer = available
 evaluation.status = EVALUATION_ERROR
 evaluation.quality = NOT_EVALUATED
-http.user_response = 200 (nếu chạy judge offline)
+http.user_response = 200 (if running the judge offline)
 ~~~
 
-Kiểm tra các chỉ số `evaluation_coverage` và `evaluation_error_rate` thay đổi, nhưng `generator_error_rate` không tăng.
+Verify that `evaluation_coverage` and `evaluation_error_rate` change, while `generator_error_rate` does not rise.
 
-### Bài D — Chuyển sang ChatClient thật
+### Exercise D — Switch to a Real ChatClient
 
-1. Tạo một bộ synthetic RAG dataset có quyền sử dụng, dùng profile `live` và **provider test key**.
-2. Chạy 5–10 case có source IDs và ground truth.
-3. Ghi lại context được cấp đúng cho generator, answer, model, prompt version và token usage.
-4. Chạy relevance/fact checking bằng judge có rubric/version rõ ràng.
-5. So `PASS/FAIL/ERROR` với các HTTP/model/tool/VectorStore spans và counters.
+1. Create an authorized synthetic RAG dataset, using the `live` profile and a **test provider key**.
+2. Run 5–10 cases with source IDs and ground truth.
+3. Record the exact context supplied to the generator, answer, model, prompt version, and token usage.
+4. Run relevance/fact checking with an explicitly versioned judge/rubric.
+5. Correlate `PASS/FAIL/ERROR` with HTTP/model/tool/VectorStore spans and counters.
 
-**Lưu ý:** việc chạy lời gọi live tốn tiền và kết quả có thể ngẫu nhiên; cần quota, timeout, retry limits, giám sát chi phí và điều kiện dữ liệu cho phép.
+**Note:** live calls cost money and vary across runs; enforce quotas, timeouts, retry caps, cost alerts, and data authorization.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao case `wrong` trả HTTP 200 là hợp lý?
-2. Khi nào `qualityStatus` phải là `NOT_EVALUATED` thay vì `FAIL`?
-3. Reference exact match bỏ sót những trường hợp đúng nào?
-4. Tại sao `success` và `wrong` nên chia sẻ cùng câu hỏi/evidence khi so sánh?
-5. Vì sao `FixtureAnswerGenerator` không tạo `gen_ai.client.token.usage`?
-6. Sự khác nhau giữa `TECHNICAL_ERROR` của generator và `EVALUATION_ERROR` của judge?
-7. Tại sao case ID không nên là Prometheus metric label?
-8. Những trường nào cần được lưu để xác định một hồi quy sau khi đổi prompt/model?
+1. Why is returning HTTP 200 for the `wrong` case reasonable?
+2. When must `qualityStatus` be `NOT_EVALUATED` instead of `FAIL`?
+3. Which valid answers does exact reference matching miss?
+4. Why should `success` and `wrong` share the exact same question and evidence during comparison?
+5. Why does `FixtureAnswerGenerator` not emit `gen_ai.client.token.usage`?
+6. What is the difference between a generator `TECHNICAL_ERROR` and a judge `EVALUATION_ERROR`?
+7. Why should a case ID not be a Prometheus metric label?
+8. Which fields must be recorded to diagnose a regression after changing prompt or model?
 
-**Gợi ý:** (1) HTTP đo kết quả xử lý request, không đo tính đúng của answer; (2) chưa có câu trả lời hoặc judge không chấm hợp lệ; (3) paraphrase hợp lệ; (4) cô lập biến thay đổi; (5) không có provider call; (6) lỗi ở hai giai đoạn khác nhau; (7) cardinality cao; (8) dataset, corpus/index, model, prompt, rubric, judge, framework, dependency, telemetry và thời gian.
+**Hints:** (1) HTTP reflects request handling, not answer correctness; (2) no answer exists or the judge failed to score validly; (3) valid paraphrases; (4) isolates the changed variable; (5) no provider call occurs; (6) failures occur in two distinct stages; (7) high cardinality; (8) dataset, corpus/index, model, prompt, rubric, judge, framework, dependencies, telemetry, and timestamps.
 
-## 22. Checklist trước khi coi demo đạt
+## 22. Checklist Before Considering the Demo Ready
 
-- [ ] Ứng dụng khởi động ở fixture mode **không cần provider API key**.
-- [ ] `success` trả HTTP 200, `COMPLETED` và `PASS`.
-- [ ] `wrong` trả HTTP 200, `COMPLETED` và `FAIL`.
-- [ ] `technical` trả HTTP 503, không có answer và không bị chấm quality FAIL.
-- [ ] Case không tồn tại trả 404, không bị ghi thành model technical failure.
-- [ ] Unit test và MockMvc test chứng minh các nhánh ổn định.
-- [ ] Counter và timer tạo nhãn execution/quality có danh sách giá trị giới hạn.
-- [ ] Metric báo cáo có **coverage, pass rate và technical error rate** riêng.
-- [ ] Đã ghi rõ exact-match scorer là **smoke oracle**, không phải LLM factuality evaluator.
-- [ ] Nếu bật live model, cấu hình ChatClient/credentials/quotas riêng; fixture outcomes không được giả định vẫn cố định.
-- [ ] EvaluationRequest dùng đúng câu hỏi, answer và context thực tế của generator.
-- [ ] Khi judge lỗi, giữ `EVALUATION_ERROR`, không quy sai lỗi cho generator.
-- [ ] Không xuất prompt, secrets, PII và case IDs có cardinality cao vào metrics.
-- [ ] Có run manifest ghi dataset, prompt, model, rubric, index và version code.
+- [ ] Application starts in fixture mode **without a provider API key**.
+- [ ] `success` returns HTTP 200, `COMPLETED`, and `PASS`.
+- [ ] `wrong` returns HTTP 200, `COMPLETED`, and `FAIL`.
+- [ ] `technical` returns HTTP 503, no answer, and is not scored as quality FAIL.
+- [ ] Unknown case returns 404 and is not recorded as a model technical failure.
+- [ ] Unit tests and MockMvc tests verify all branches deterministically.
+- [ ] Counters and timers use bounded value sets for execution/quality labels.
+- [ ] Metric reports separate **coverage, pass rate, and technical error rate**.
+- [ ] Exact-match scorer is clearly documented as a **smoke oracle**, not an LLM factuality evaluator.
+- [ ] When enabling a live model, separate ChatClient/credentials/quotas are configured; fixture outcomes are not assumed fixed.
+- [ ] `EvaluationRequest` receives the exact question, answer, and context seen by the generator.
+- [ ] Judge failures stay `EVALUATION_ERROR` and are never blamed on the generator.
+- [ ] Prompts, secrets, PII, and high-cardinality case IDs are never emitted into metrics.
+- [ ] A run manifest records dataset, prompt, model, rubric, index, and code versions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Spring AI 2.1 — Project Setup](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/get-started/project-setup.html): Spring AI BOM, phiên bản tương thích Spring Boot 4.2 và Java.
-2. [Spring AI 2.1 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/integrations/models/openai/chat.html): `spring.ai.model.chat=none`, `ChatClient` và cấu hình provider.
-3. [Spring AI 2.1 — Evaluators](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): `EvaluationRequest`, `RelevancyEvaluator`, `FactCheckingEvaluator`, verdict pass/fail.
+1. [Spring AI 2.1 — Project Setup](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/get-started/project-setup.html): Spring AI BOM, compatible Spring Boot 4.2 and Java versions.
+2. [Spring AI 2.1 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/integrations/models/openai/chat.html): `spring.ai.model.chat=none`, `ChatClient`, and provider configuration.
+3. [Spring AI 2.1 — Evaluators](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): `EvaluationRequest`, `RelevancyEvaluator`, `FactCheckingEvaluator`, pass/fail verdicts.
 4. [Spring AI 2.1 — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): `gen_ai.client.operation`, token usage, tool/vector operation metrics.
-5. [Spring Boot 4.2 — Testing Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, `@AutoConfigureMockMvc` và các module MVC test của Boot 4.
-6. [Spring Boot — Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html): `spring-boot-starter-webmvc` và `spring-boot-starter-webmvc-test`.
-7. [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer `MeterRegistry`, counter/timer và endpoint metrics.
-8. [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): OpenTelemetry tracing starter, sampling và propagating traces.
-9. [Micrometer — Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): counters, timers, tags, dữ liệu đo.
+5. [Spring Boot 4.2 — Testing Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, `@AutoConfigureMockMvc`, and Boot 4 MVC test modules.
+6. [Spring Boot — Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html): `spring-boot-starter-webmvc` and `spring-boot-starter-webmvc-test`.
+7. [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer `MeterRegistry`, counters/timers, and metrics endpoint.
+8. [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): OpenTelemetry tracing starter, sampling, and trace propagation.
+9. [Micrometer — Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): counters, timers, tags, and measurement data.
 
-> **Ghi nhớ:** **Thành công kỹ thuật không đồng nghĩa đúng nội dung.** Hãy xây ba tình huống có thể tái hiện — đúng, sai và lỗi kỹ thuật — rồi đo riêng **execution, quality và observability**. Khi chuyển từ fixture sang Spring AI thật, giữ nguyên sự phân tách ấy để tránh biến lỗi provider hoặc judge thành kết luận sai về relevance và fact checking.
+> **Remember:** **Technical success does not mean content correctness.** Build three reproducible cases—correct, wrong, and technical error—and measure **execution, quality, and observability** independently. When moving from fixtures to live Spring AI, keep that separation intact so provider or judge failures never turn into false conclusions about relevance and fact checking.

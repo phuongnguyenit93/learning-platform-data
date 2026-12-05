@@ -1,46 +1,46 @@
-# AuthenticationException, InvalidDataAccessApiUsageException và lỗi bind
+# AuthenticationException, InvalidDataAccessApiUsageException, and Bind Errors
 
-Khi dùng **Spring LDAP**, chữ *bind* xuất hiện ở hai thao tác khác nhau: **bind để xác thực một danh tính với LDAP server** và **bind để thêm một entry vào cây thư mục**. Chúng có mục đích, tham số và nhóm lỗi khác nhau. Bên cạnh đó, tên `AuthenticationException` tồn tại trong JNDI, Spring LDAP và Spring Security, còn `InvalidDataAccessApiUsageException` lại thuộc hệ Spring DAO. Nếu chỉ nhìn tên lớp mà không kiểm tra package, ứng dụng dễ xử lý sai lỗi đăng nhập, che giấu sự cố kết nối hoặc thử lại một lệnh ghi đã thành công.
+When using **Spring LDAP**, the term *bind* appears in two different operations: **binding to authenticate an identity with the LDAP server** and **binding to add an entry to the directory tree**. They have different purposes, parameters, and error groups. Additionally, the class name `AuthenticationException` exists in JNDI, Spring LDAP, and Spring Security, whereas `InvalidDataAccessApiUsageException` belongs to the Spring DAO hierarchy. Looking only at the class name without checking its package easily leads to mishandling login errors, hiding connection outages, or retrying a write command that already succeeded.
 
-Bài thuộc chương **Exception** của module **SPRING_LDAP**, tập trung vào phân loại lỗi xác thực và lỗi bind khi dùng `ContextSource`, `LdapTemplate`, `LdapClient` hoặc ODM, liên hệ với DN, schema, filter, TLS, pooling và kiểm thử truy cập thư mục an toàn.
+This lesson belongs to the **Exception** chapter of the **SPRING_LDAP** module, focusing on classifying authentication errors and bind errors when using `ContextSource`, `LdapTemplate`, `LdapClient`, or ODM, in relation to DNs, schemas, filters, TLS, pooling, and safe directory access testing.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt `javax.naming.AuthenticationException`, `org.springframework.ldap.AuthenticationException`, `org.springframework.security.core.AuthenticationException` và `org.springframework.dao.InvalidDataAccessApiUsageException`.
-- Phân biệt **authentication bind** (kiểm tra principal/mật khẩu) với `LdapTemplate.bind(...)` (tạo entry).
-- Nhận diện các mã LDAP như `49`, `50`, `68`; xác định đâu là lỗi mật khẩu, quyền, schema, DN, kết nối hoặc cách dùng API.
-- Thiết kế xử lý lỗi, trả phản hồi, retry và log an toàn mà không nhầm “đăng nhập thất bại” với “LDAP không hoạt động”.
+- Distinguish `javax.naming.AuthenticationException`, `org.springframework.ldap.AuthenticationException`, `org.springframework.security.core.AuthenticationException`, and `org.springframework.dao.InvalidDataAccessApiUsageException`.
+- Distinguish **authentication bind** (verifying principal/password) from `LdapTemplate.bind(...)` (creating an entry).
+- Recognize LDAP codes such as `49`, `50`, `68`; determine whether an error stems from password, permissions, schema, DN, connection, or API misuse.
+- Design error handling, responses, retries, and safe logging without confusing "login failed" with "LDAP is down".
 
-## 1. Đọc đúng package trước khi bắt exception
+## 1. Check the Exact Package Before Catching an Exception
 
-### 1.1. Ba lớp mang tên `AuthenticationException`
+### 1.1. Three Classes Named `AuthenticationException`
 
-| Lớp | Nguồn | Đặc điểm | Khi nào gặp |
+| Class | Source | Characteristics | When Encountered |
 | --- | --- | --- | --- |
-| `javax.naming.AuthenticationException` | JNDI / Java Naming and Directory Interface | **Checked exception**; kế thừa `javax.naming.NamingException` | Code dùng `DirContext` trực tiếp, hoặc nguyên nhân gốc do LDAP provider tạo ra khi bind thất bại |
-| `org.springframework.ldap.AuthenticationException` | Spring LDAP | **Runtime exception**; kế thừa `org.springframework.ldap.NamingException` | `ContextSource`, `LdapTemplate` và các API Spring LDAP chuyển đổi lỗi JNDI |
-| `org.springframework.security.core.AuthenticationException` | Spring Security | **Runtime exception**; là lớp cha của những lỗi xác thực ở tầng Security, ví dụ `BadCredentialsException` | Filter, authentication manager/provider, Spring Security LDAP tích hợp với ứng dụng |
+| `javax.naming.AuthenticationException` | JNDI / Java Naming and Directory Interface | **Checked exception**; extends `javax.naming.NamingException` | Code using `DirContext` directly, or the root cause created by the LDAP provider when bind fails |
+| `org.springframework.ldap.AuthenticationException` | Spring LDAP | **Runtime exception**; extends `org.springframework.ldap.NamingException` | `ContextSource`, `LdapTemplate`, and Spring LDAP APIs translating JNDI errors |
+| `org.springframework.security.core.AuthenticationException` | Spring Security | **Runtime exception**; parent class of authentication errors at the Security layer, e.g., `BadCredentialsException` | Filters, authentication managers/providers, Spring Security LDAP integration with the application |
 
-Hai lớp đầu đại diện cho lỗi ở tầng thư mục; lớp thứ ba là hợp đồng lỗi ở tầng xác thực bảo mật của ứng dụng. Một `AuthenticationException` của Spring LDAP **không tự động** là `AuthenticationException` của Spring Security. Chỉ khi một thành phần tích hợp hoặc code ứng dụng chuyển đổi, tầng Security mới nhận loại lỗi tương ứng.
+The first two classes represent errors at the directory layer; the third is the error contract at the application's security authentication layer. A Spring LDAP `AuthenticationException` **is not automatically** a Spring Security `AuthenticationException`. Only when an integration component or application code performs the conversion does the Security layer receive the corresponding error type.
 
-Trong Java, hai import sau không thể cùng dùng tên đơn `AuthenticationException` trong một file:
+In Java, these imports cannot use the simple name `AuthenticationException` simultaneously in the same file:
 
 ```java
-// Đây là hai kiểu khác nhau:
+// These are two different types:
 javax.naming.AuthenticationException jndiError;
 org.springframework.ldap.AuthenticationException ldapError;
 
-// Và đây là kiểu thứ ba, thuộc Spring Security:
+// And this is the third type, from Spring Security:
 org.springframework.security.core.AuthenticationException securityError;
 ```
 
-Khi truy vết stack trace, hãy xem **fully qualified class name**, thao tác đang chạy và `cause`; không nên kết luận chỉ từ phần tên `AuthenticationException`.
+When tracing a stack trace, inspect the **fully qualified class name**, the active operation, and `cause`; do not draw conclusions from the short name `AuthenticationException` alone.
 
-### 1.2. `InvalidDataAccessApiUsageException` nằm ở đâu?
+### 1.2. Where Does `InvalidDataAccessApiUsageException` Live?
 
-`org.springframework.dao.InvalidDataAccessApiUsageException` là subclass của `NonTransientDataAccessException`, thuộc hệ `DataAccessException` của **Spring DAO**. Ý nghĩa của nó là **bên gọi sử dụng API truy cập dữ liệu không đúng hợp đồng**, chẳng hạn truyền tham số trái điều kiện tiên quyết của một API/adapter cụ thể.
+`org.springframework.dao.InvalidDataAccessApiUsageException` is a subclass of `NonTransientDataAccessException`, belonging to **Spring DAO**'s `DataAccessException` hierarchy. It indicates that **the caller used the data access API in violation of its contract**, such as passing arguments that violate preconditions of a specific API/adapter.
 
-Đặt cạnh hệ exception LDAP:
+Placed alongside the LDAP exception hierarchy:
 
 ```text
 java.lang.Exception
@@ -61,128 +61,128 @@ java.lang.RuntimeException
     └── BadCredentialsException
 ```
 
-Sơ đồ cho thấy **`org.springframework.ldap.AuthenticationException` không phải subclass của `DataAccessException`**. Vì vậy, đoạn mã sau không phải là bộ xử lý lỗi bind chung:
+The diagram shows that **`org.springframework.ldap.AuthenticationException` is not a subclass of `DataAccessException`**. Therefore, the following snippet is not a general bind error handler:
 
 ```java
 try {
     ldapTemplate.lookup("uid=an,ou=people");
 } catch (org.springframework.dao.InvalidDataAccessApiUsageException ex) {
-    // Không bắt được org.springframework.ldap.AuthenticationException
-    // hoặc org.springframework.ldap.CommunicationException thông thường.
+    // Cannot catch standard org.springframework.ldap.AuthenticationException
+    // or org.springframework.ldap.CommunicationException.
 }
 ```
 
-**Nguyên tắc:** nếu API hiện tại sử dụng Spring LDAP trực tiếp, ưu tiên các exception trong `org.springframework.ldap.*`. Chỉ bắt `InvalidDataAccessApiUsageException` khi một thành phần thực sự ném loại đó (ví dụ adapter DAO do ứng dụng viết hoặc một API Spring Data có hợp đồng tương ứng). Không được mặc định coi lỗi LDAP `49` là “invalid data access API usage”.
+**Rule:** if the current API uses Spring LDAP directly, prefer exceptions in `org.springframework.ldap.*`. Only catch `InvalidDataAccessApiUsageException` when a component actually throws it (such as a custom DAO adapter written by the application or a Spring Data API with that contract). Never assume LDAP error `49` is "invalid data access API usage".
 
-## 2. Hai nghĩa của “bind” trong LDAP
+## 2. Two Meanings of "Bind" in LDAP
 
-| Tiêu chí | Bind để **xác thực** | Bind để **tạo entry** |
+| Criterion | Bind for **Authentication** | Bind for **Entry Creation** |
 | --- | --- | --- |
-| Mục tiêu | Thiết lập danh tính cho kết nối LDAP | Thêm một entry mới vào cây thư mục |
-| Giao thức LDAP | **BindRequest** | **AddRequest** |
-| Tham số chính | Principal/bind DN, credential, phương thức xác thực | DN mới, objectClass, các attribute |
-| API thường gặp | `ContextSource.getContext(principal, credentials)`; `LdapTemplate.authenticate(...)` | `LdapTemplate.bind(dn, obj, attrs)` |
-| Thành công | Server chấp nhận danh tính hoặc `authenticate(...)` trả `true` | Entry được tạo tại DN chỉ định |
-| Lỗi điển hình | `AuthenticationException`; lỗi phương thức bind; TLS/mạng | `NameAlreadyBoundException`; `SchemaViolationException`; `NoPermissionException`; lỗi DN |
+| Goal | Establish an identity for the LDAP connection | Add a new entry to the directory tree |
+| LDAP Protocol | **BindRequest** | **AddRequest** |
+| Primary Arguments | Principal/bind DN, credentials, authentication mechanism | New DN, objectClass, attributes |
+| Common APIs | `ContextSource.getContext(principal, credentials)`; `LdapTemplate.authenticate(...)` | `LdapTemplate.bind(dn, obj, attrs)` |
+| Success | Server accepts the identity or `authenticate(...)` returns `true` | Entry is created at the specified DN |
+| Typical Errors | `AuthenticationException`; bind method error; TLS/network | `NameAlreadyBoundException`; `SchemaViolationException`; `NoPermissionException`; DN error |
 
-> Tên phương thức `LdapTemplate.bind(...)` dễ gây hiểu nhầm: nó tạo entry theo LDAP Add, **không dùng để kiểm tra mật khẩu người dùng**. Ngược lại, bind xác thực có thể diễn ra khi khởi tạo `ContextSource` hoặc khi tìm/kiểm tra người dùng, dù ứng dụng không gọi phương thức tên `bind`.
+> The method name `LdapTemplate.bind(...)` can be misleading: it creates an entry via LDAP Add and is **not used to verify user passwords**. Conversely, an authentication bind can happen when initializing `ContextSource` or when searching/verifying users, even if the application never calls a method named `bind`.
 
-### 2.1. Luồng đăng nhập thường gặp
+### 2.1. Typical Login Flow
 
 ```text
-Client gửi username + password
+Client sends username + password
                  │
                  ▼
-Ứng dụng từ chối password rỗng, kiểm tra input
+Application rejects empty password, validates input
                  │
                  ▼
-Kết nối tìm kiếm bằng tài khoản dịch vụ (nếu dùng search-before-bind)
+Search connection using service account (if using search-before-bind)
                  │
                  ▼
-Tìm DN người dùng bằng filter đã escape
+Find user DN with an escaped filter
                  │
                  ▼
-Thử bind xác thực bằng DN người dùng + password
+Attempt authentication bind with user DN + password
             ┌────┴─────┐
-          Đúng         Sai
+          Valid       Invalid
             │            │
-        Xác thực     Không xác thực
-        thành công    (thông điệp chung)
+      Authentication   Authentication
+       succeeded       failed (generic message)
 ```
 
-Kết quả này còn phụ thuộc chính sách tài khoản, quyền search, TLS và tình trạng kết nối. **Không tìm được DN** không nhất thiết chứng minh sai mật khẩu: tài khoản dịch vụ có thể không thấy entry do ACL, hoặc search base/filter bị cấu hình sai.
+This outcome also depends on account policies, search permissions, TLS, and connection health. **Failing to find a DN** does not necessarily prove a wrong password: the service account might not see the entry due to ACLs, or the search base/filter might be misconfigured.
 
-### 2.2. Luồng tạo entry
+### 2.2. Entry Creation Flow
 
 ```text
-Service với quyền ghi vào OU
+Service with write permission to OU
              │
              ▼
-Tạo DN tương đối + objectClass + attributes
+Build relative DN + objectClass + attributes
              │
              ▼
 LdapTemplate.bind(dn, null, attrs)
              │
              ▼
-Server xử lý LDAP AddRequest
+Server processes LDAP AddRequest
        ┌─────┼───────────┐
        │     │           │
-    Thành   DN đã      Schema / ACL /
-     công   tồn tại    parent DN sai
+    Success DN already  Schema / ACL /
+             exists     invalid parent DN
 ```
 
-Khi `bind(...)` tạo entry bị từ chối, lỗi thường là vấn đề **ràng buộc dữ liệu, DN hoặc quyền**, không phải sai mật khẩu của người dùng mới. Nếu tài khoản dịch vụ đã không thể xác thực khi mở kết nối, yêu cầu Add thậm chí chưa tới bước kiểm tra schema.
+When `bind(...)` for entry creation is rejected, the error is usually a **data constraint, DN, or permission issue**, not a wrong password for the new user. If the service account already failed to authenticate when opening the connection, the Add request does not even reach schema validation.
 
-## 3. `AuthenticationException` và lỗi của authentication bind
+## 3. `AuthenticationException` and Authentication Bind Errors
 
-### 3.1. LDAP result code `49`: Invalid Credentials
+### 3.1. LDAP Result Code `49`: Invalid Credentials
 
-LDAP server thường trả mã `49` khi bind không được chấp nhận; JNDI thường ánh xạ thành `javax.naming.AuthenticationException`, rồi Spring LDAP chuyển thành `org.springframework.ldap.AuthenticationException`. Tuy nhiên, *invalid credentials* không luôn có nghĩa duy nhất là “nhập sai mật khẩu”.
+An LDAP server usually returns code `49` when a bind is rejected; JNDI typically maps it to `javax.naming.AuthenticationException`, and Spring LDAP translates it to `org.springframework.ldap.AuthenticationException`. However, *invalid credentials* does not always strictly mean "wrong password entered".
 
-Nguyên nhân có thể bao gồm:
+Possible causes include:
 
-- Bind DN hoặc thông tin xác thực không đúng.
-- Tài khoản bị khóa, vô hiệu hóa, hết hạn hoặc chịu chính sách đăng nhập của server.
-- Cấu hình danh tính chưa đúng OU/DN hoặc đang bind bằng tài khoản dịch vụ sai secret.
-- Một số trường hợp máy chủ như Active Directory bổ sung mã chẩn đoán riêng cho trạng thái tài khoản. **Các mã phụ này không phải chuẩn LDAP dùng chung** và không nên đem nguyên văn ra API công khai.
+- Incorrect bind DN or credentials.
+- Account is locked, disabled, expired, or restricted by server login policy.
+- Identity configuration points to the wrong OU/DN, or a service account is binding with an outdated secret.
+- Some servers such as Active Directory include vendor-specific diagnostic subcodes for account status. **These subcodes are not part of the standard LDAP specification** and should not be exposed verbatim in public APIs.
 
-Việc phân biệt cần dựa vào **ngữ cảnh bind**:
+Classification should rely on the **bind context**:
 
-| Ngữ cảnh | Khi gặp `AuthenticationException` | Cách xử lý |
+| Context | When Encountering `AuthenticationException` | Handling Approach |
 | --- | --- | --- |
-| Bind người dùng cuối để kiểm tra mật khẩu | Thử xác thực không thành công | Trả phản hồi trung tính, không lộ tài khoản có tồn tại |
-| Bind tài khoản dịch vụ để search/update | Secret hoặc DN cấu hình hạ tầng có vấn đề | Cảnh báo vận hành, cập nhật cấu hình/secret; không quy cho người dùng cuối |
-| Bind phát sinh trong Spring Security LDAP | Lỗi có thể được provider dịch sang exception Security | Kiểm tra loại exception tại ranh giới authentication manager và chính sách phản hồi |
+| End-user bind to verify password | Authentication attempt failed | Return a neutral response without revealing whether the account exists |
+| Service account bind to search/update | Infrastructure secret or DN configuration has an issue | Alert operations, update config/secret; do not blame the end user |
+| Bind occurring inside Spring Security LDAP | Provider may translate the error to a Security exception | Check the exception type at the authentication manager boundary and response policy |
 
-Mã `49` **không nên được retry liên tục** với cùng username/password: vừa không sửa được dữ liệu xác thực, vừa dễ kích hoạt khóa tài khoản hoặc tăng tải vô ích.
+Code `49` **should not be retried repeatedly** with the same username/password: it cannot fix invalid credentials and may trigger account lockouts or waste load.
 
-### 3.2. Những exception khác liên quan đến xác thực
+### 3.2. Other Authentication-Related Exceptions
 
-| Lớp / nhóm lỗi Spring LDAP | Mã LDAP thường gặp | Ý nghĩa vận hành |
+| Spring LDAP Class / Error Group | Common LDAP Code | Operational Meaning |
 | --- | --- | --- |
-| `AuthenticationException` | `49` | Credential hoặc chính sách tài khoản làm bind thất bại |
-| `AuthenticationNotSupportedException` | `7`, `8`, `13`, `48` tùy tình huống/provider | Phương thức xác thực không được hỗ trợ; cần auth mạnh hơn hoặc kênh được bảo vệ |
-| `CommunicationException` | Không nhất thiết có LDAP code | Lỗi socket, DNS, TLS, kết nối bị đóng; có thể chưa nhận phản hồi từ server |
-| `ServiceUnavailableException` | `51` hoặc `52` trong các trường hợp server trả về | Máy chủ bận hoặc không sẵn sàng |
-| `NameNotFoundException` | `32` | DN/search base không tồn tại; không đồng nghĩa mật khẩu sai |
-| `NoPermissionException` | `50` | Bind có thể đã thành công, nhưng danh tính hiện tại không đủ quyền search/đọc/sửa |
-| `InvalidNameException` | `34` | DN không đúng cú pháp; lỗi cách xây DN hoặc dữ liệu đầu vào |
+| `AuthenticationException` | `49` | Credentials or account policy caused bind failure |
+| `AuthenticationNotSupportedException` | `7`, `8`, `13`, `48` depending on scenario/provider | Authentication method not supported; stronger auth or protected channel required |
+| `CommunicationException` | Not necessarily an LDAP code | Socket, DNS, TLS error, closed connection; server response may not have arrived |
+| `ServiceUnavailableException` | `51` or `52` when returned by server | Server busy or unavailable |
+| `NameNotFoundException` | `32` | DN/search base does not exist; not synonymous with wrong password |
+| `NoPermissionException` | `50` | Bind may have succeeded, but the current identity lacks permission to search/read/modify |
+| `InvalidNameException` | `34` | Malformed DN syntax; bug in DN construction or input data |
 
-Các ánh xạ là **điển hình**, có thể thay đổi theo server, provider và giai đoạn lỗi. Ví dụ TLS certificate không tin cậy có thể biểu hiện bằng `CommunicationException` bọc một nguyên nhân SSL; không có LDAP resultCode vì kênh chưa thiết lập xong.
+These mappings are **typical** and may vary by server, provider, and failure stage. For example, an untrusted TLS certificate can manifest as `CommunicationException` wrapping an SSL cause; there is no LDAP resultCode because the channel was never established.
 
-### 3.3. Phân biệt “sai mật khẩu” với lỗi “không thể xác thực”
+### 3.3. Distinguishing "Wrong Password" from "Unable to Authenticate"
 
-Một API đăng nhập có ít nhất ba trạng thái nội bộ:
+A login API has at least three internal states:
 
-1. **Được chấp nhận:** server xác nhận mật khẩu/danh tính.
-2. **Bị từ chối:** server trả kết quả xác thực không thành công hoặc không có người dùng phù hợp theo quy tắc đã thiết kế.
-3. **Không thể kiểm tra:** dịch vụ thư mục, TLS, search base hoặc tài khoản dịch vụ gặp sự cố.
+1. **Accepted:** server confirms password/identity.
+2. **Rejected:** server returns failed authentication or no matching user per configured rules.
+3. **Unable to verify:** directory service, TLS, search base, or service account encountered an outage.
 
-Trong phản hồi cho client, trạng thái (2) thường chỉ cần thông điệp “Thông tin đăng nhập không hợp lệ”; trạng thái (3) nên được ghi nhận là lỗi dịch vụ nội bộ. **Không biến (3) thành (2)** vì việc đó làm người dùng liên tục đổi mật khẩu khi LDAP đang không khả dụng.
+In the response to the client, state (2) typically only needs a message like "Invalid login credentials"; state (3) should be logged as an internal service error. **Do not turn (3) into (2)** because doing so causes users to repeatedly reset their passwords while LDAP is down.
 
-## 4. Ví dụ xác thực bằng `LdapTemplate.authenticate`
+## 4. Example: Authenticating with `LdapTemplate.authenticate`
 
-Ví dụ giả định `ContextSource` đã được cấu hình base DN `dc=example,dc=org` và dùng tài khoản kỹ thuật có quyền tìm entry dưới `ou=people`. `LdapTemplate.authenticate` tìm DN dựa trên filter rồi kiểm tra password với LDAP server.
+This example assumes `ContextSource` is configured with base DN `dc=example,dc=org` and uses a technical account permitted to search entries under `ou=people`. `LdapTemplate.authenticate` locates the DN via a filter and then verifies the password against the LDAP server.
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -199,8 +199,8 @@ public final class LdapLoginVerifier {
     }
 
     public boolean verify(String uid, String password) {
-        // Đừng bao giờ thực hiện simple bind bằng mật khẩu rỗng:
-        // server có thể chấp nhận anonymous/unauthenticated bind.
+        // Never perform a simple bind with an empty password:
+        // the server may accept an anonymous/unauthenticated bind.
         if (uid == null || uid.isBlank()
                 || password == null || password.isEmpty()) {
             return false;
@@ -212,23 +212,23 @@ public final class LdapLoginVerifier {
                     password
             );
         } catch (CommunicationException | ServiceUnavailableException ex) {
-            // Không coi lỗi hạ tầng là "người dùng sai mật khẩu".
+            // Do not treat an infrastructure failure as "user entered wrong password".
             throw new IllegalStateException(
-                    "Không thể kiểm tra thông tin đăng nhập với LDAP", ex);
+                    "Unable to verify credentials against LDAP", ex);
         }
     }
 }
 ```
 
-Điểm cần nắm:
+Key takeaways:
 
-- `authenticate(...)` trả boolean; trong luồng thông thường, thông tin người dùng không được chấp nhận cho kết quả `false`. Các lỗi kết nối/tìm kiếm/cấu hình có thể vẫn ném exception.
-- `query().where("uid").is(uid)` dùng **filter builder** để escape giá trị theo cú pháp filter. Không tạo filter bằng ghép chuỗi `"(uid=" + uid + ")"`: giá trị đầu vào có thể chứa ký tự đặc biệt gây sai cú pháp hoặc LDAP injection.
-- `query().base("ou=people")` xác định search base **tương đối** với base đã cấu hình trong `ContextSource`. Không gắn `dc=example,dc=org` thêm lần nữa khi API đã xử lý base.
-- `uid` phải được chọn/đảm bảo đủ duy nhất trong phạm vi search; nếu một filter trả nhiều DN, chính sách chọn người dùng sẽ không còn rõ ràng.
-- Ví dụ dùng `IllegalStateException` để minh họa đường lỗi hạ tầng. Trong ứng dụng lớn có thể dùng exception miền riêng và xử lý tại tầng API hoặc tích hợp Spring Security.
+- `authenticate(...)` returns a boolean; in the normal flow, rejected user credentials return `false`. Connection/search/configuration errors may still throw exceptions.
+- `query().where("uid").is(uid)` uses the **filter builder** to escape values according to filter syntax. Never build filters via string concatenation `"(uid=" + uid + ")"`: input values can contain special characters causing syntax errors or LDAP injection.
+- `query().base("ou=people")` specifies a search base **relative** to the base configured on `ContextSource`. Do not append `dc=example,dc=org` again when the API already handles the base.
+- `uid` must be selected/guaranteed to be unique within the search scope; if a filter returns multiple DNs, user selection behavior becomes ambiguous.
+- The example uses `IllegalStateException` to illustrate the infrastructure error path. Larger applications can use custom domain exceptions and handle them at the API layer or integrate Spring Security.
 
-Nếu cần truy cập **nguyên nhân `AuthenticationException` một cách trực tiếp**, có thể gọi `ContextSource.getContext(principal, credentials)` với DN đầy đủ. Ví dụ:
+If you need direct access to the **`AuthenticationException` cause**, you can call `ContextSource.getContext(principal, credentials)` with a full DN. For example:
 
 ```java
 import javax.naming.directory.DirContext;
@@ -251,12 +251,12 @@ public final class DirectBindVerifier {
 
         DirContext ctx = null;
         try {
-            // Ví dụ DN: uid=an,ou=people,dc=example,dc=org
-            // DN phải được tạo/kiểm tra an toàn, không ghép trực tiếp từ input.
+            // Example DN: uid=an,ou=people,dc=example,dc=org
+            // DN must be safely built/validated, never concatenated directly from input.
             ctx = contextSource.getContext(fullUserDn, password);
             return true;
         } catch (AuthenticationException ex) {
-            // Đã liên hệ được server nhưng xác thực bị từ chối.
+            // Server was reached, but authentication was rejected.
             return false;
         } finally {
             LdapUtils.closeContext(ctx);
@@ -265,13 +265,13 @@ public final class DirectBindVerifier {
 }
 ```
 
-Lưu ý: cách này **không tự tìm DN từ username**. Bên gọi phải có DN được xây bằng `LdapNameBuilder` hoặc lấy từ kết quả tìm kiếm đáng tin cậy. Khi nhận lỗi TLS/mạng/quyền/cấu hình, phương thức không được tùy tiện trả `false`; các runtime exception khác sẽ tiếp tục được ném để tầng trên xử lý. Tài nguyên `DirContext` phải được đóng sau sử dụng.
+Note: this approach **does not automatically look up the DN from the username**. Callers must supply a DN built with `LdapNameBuilder` or retrieved from a trusted search result. When receiving TLS/network/permission/configuration errors, the method must not arbitrarily return `false`; other runtime exceptions continue propagating for upper layers to handle. The `DirContext` resource must be closed after use.
 
-## 5. Lỗi khi tạo entry bằng `LdapTemplate.bind(...)`
+## 5. Errors When Creating Entries with `LdapTemplate.bind(...)`
 
-`LdapTemplate.bind(...)` thực hiện LDAP AddRequest. Nó khác hoàn toàn với kiểm tra mật khẩu: tham số không phải principal/password mà là **DN của entry mới và các attribute**.
+`LdapTemplate.bind(...)` performs an LDAP AddRequest. It is completely different from password verification: the arguments are not principal/password, but **the new entry's DN and attributes**.
 
-Ví dụ tạo một entry `inetOrgPerson`; `ContextSource` đã được cấu hình base `dc=example,dc=org`:
+Example creating an `inetOrgPerson` entry; `ContextSource` is configured with base `dc=example,dc=org`:
 
 ```java
 import javax.naming.Name;
@@ -313,45 +313,45 @@ public final class LdapPersonWriter {
         try {
             ldapTemplate.bind(relativeDn, null, attributes);
         } catch (NameAlreadyBoundException ex) {
-            throw new IllegalStateException("DN của người dùng đã tồn tại", ex);
+            throw new IllegalStateException("User DN already exists", ex);
         } catch (SchemaViolationException ex) {
             throw new IllegalStateException(
-                    "Thuộc tính hoặc objectClass không hợp lệ", ex);
+                    "Invalid attributes or objectClass", ex);
         } catch (NoPermissionException ex) {
             throw new IllegalStateException(
-                    "Tài khoản LDAP không được phép tạo entry", ex);
+                    "LDAP account is not permitted to create entries", ex);
         }
     }
 }
 ```
 
-**Điểm thiết kế:** `uid` được thêm qua `LdapNameBuilder` để escape RDN; `cn` và `sn` là các thuộc tính bắt buộc của `person` trong schema thông dụng. Ví dụ chưa bao gồm kiểm tra input nghiệp vụ, quy tắc trùng lặp hoặc attribute bổ sung của server. Tài khoản `ContextSource` phải có quyền Add dưới `ou=people`. Không thêm mật khẩu người dùng vào log khi thao tác ghi.
+**Design note:** `uid` is added via `LdapNameBuilder` to escape the RDN; `cn` and `sn` are mandatory attributes of `person` in common schemas. The example does not yet include business input validation, duplicate checks, or server-specific additional attributes. The `ContextSource` account must have Add permission under `ou=people`. Do not include user passwords in logs during write operations.
 
-Các lỗi thường gặp khi tạo entry:
+Common errors when creating entries:
 
-| Mã LDAP | Exception Spring LDAP điển hình | Tình huống |
+| LDAP Code | Typical Spring LDAP Exception | Scenario |
 | --- | --- | --- |
-| `68` | `NameAlreadyBoundException` | Entry ở DN đích đã tồn tại |
-| `65` | `SchemaViolationException` | Thiếu `sn` / `cn`, objectClass không phù hợp, hoặc sai quy tắc schema |
-| `50` | `NoPermissionException` | Tài khoản kỹ thuật không có quyền Add trong OU |
-| `32` | `NameNotFoundException` | Parent DN hoặc nhánh thư mục đích không tồn tại |
-| `34` | `InvalidNameException` | DN đích sai cú pháp |
-| `19` / `21` | `InvalidAttributeValueException` | Giá trị không đáp ứng ràng buộc/kiểu của attribute |
-| `51` / `52` | `ServiceUnavailableException` | Server bận hoặc không sẵn sàng |
+| `68` | `NameAlreadyBoundException` | Entry at target DN already exists |
+| `65` | `SchemaViolationException` | Missing `sn` / `cn`, inappropriate objectClass, or schema rule violation |
+| `50` | `NoPermissionException` | Technical account lacks Add permission in the OU |
+| `32` | `NameNotFoundException` | Parent DN or target directory branch does not exist |
+| `34` | `InvalidNameException` | Target DN has invalid syntax |
+| `19` / `21` | `InvalidAttributeValueException` | Value violates attribute constraint/syntax |
+| `51` / `52` | `ServiceUnavailableException` | Server busy or unavailable |
 
-Khi kết nối bị mất **sau khi gửi lệnh Add**, ứng dụng có thể không biết server đã tạo entry hay chưa. Không được thực hiện lại `bind(...)` một cách mù quáng; trước tiên cần xác minh DN hoặc dùng quy trình tạo có kiểm soát trùng lặp. Nếu thử lại và nhận `NameAlreadyBoundException`, có thể đó là dấu hiệu lần ghi trước đã thành công, nhưng phải kiểm tra dữ liệu thực tế trước khi khẳng định.
+When the connection drops **after sending the Add command**, the application may not know whether the server created the entry. Never blindly repeat `bind(...)`; first verify the DN or use a duplicate-controlled creation workflow. If a retry returns `NameAlreadyBoundException`, that may indicate the previous write succeeded, though you must inspect the actual data before assuming so.
 
-## 6. `InvalidDataAccessApiUsageException`: dùng sai API, không phải sai credential
+## 6. `InvalidDataAccessApiUsageException`: API Misuse, Not Invalid Credentials
 
-Mục đích của `InvalidDataAccessApiUsageException` là phân biệt **lỗi sử dụng API truy cập dữ liệu của code bên gọi** với lỗi server. Nó thường gợi ý cần sửa logic/tập tham số gọi API. Ví dụ:
+The purpose of `InvalidDataAccessApiUsageException` is to distinguish **caller misuse of the data access API** from server errors. It usually indicates that caller logic or arguments must be fixed. For example:
 
-- Một adapter truy cập dữ liệu tự quy định tham số `personDn` không được `null`, nhưng code gọi vi phạm hợp đồng.
-- API repository được gọi với tham số hoặc tổ hợp thao tác không được API đó hỗ trợ và **chính implementation** lựa chọn ném `InvalidDataAccessApiUsageException`.
-- Code ứng dụng chủ động chuyển một lỗi dùng sai hợp đồng thành exception Spring DAO vì adapter của mình cam kết sử dụng hệ `DataAccessException`.
+- A custom data access adapter requires the `personDn` parameter to be non-`null`, and the caller violates that contract.
+- A repository API is invoked with parameters or operation combinations it does not support, and **the implementation itself** chooses to throw `InvalidDataAccessApiUsageException`.
+- Application code intentionally translates a contract violation into a Spring DAO exception because its adapter commits to using the `DataAccessException` hierarchy.
 
-**Không được gán mặc định** `InvalidDataAccessApiUsageException` cho các tình huống LDAP như mật khẩu sai (`49`), DN trùng (`68`), search base không có (`32`), hoặc schema sai (`65`). Những lỗi này cần được phân loại dựa trên exception LDAP và ngữ cảnh, không dựa vào tên “DataAccess”.
+**Do not assign** `InvalidDataAccessApiUsageException` by default to LDAP scenarios such as wrong password (`49`), duplicate DN (`68`), missing search base (`32`), or invalid schema (`65`). These must be classified using LDAP exceptions and context, not by the word "DataAccess".
 
-Ví dụ *do chính ứng dụng thiết kế* một adapter có hợp đồng chỉ nhận DN không `null`:
+Example where *the application itself designs* an adapter whose contract only accepts non-`null` DNs:
 
 ```java
 import javax.naming.Name;
@@ -367,134 +367,134 @@ public final class PersonDirectoryDao {
 
     public Object findByDn(Name personDn) {
         if (personDn == null) {
-            // Ngoại lệ do adapter tự ném theo hợp đồng riêng.
+            // Exception thrown by the adapter itself per its own contract.
             throw new InvalidDataAccessApiUsageException(
-                    "personDn không được null");
+                    "personDn must not be null");
         }
 
-        // Các lỗi LDAP ở đây vẫn thuộc org.springframework.ldap.*.
+        // LDAP errors here still belong to org.springframework.ldap.*.
         return ldapTemplate.lookup(personDn);
     }
 }
 ```
 
-Đoạn mã **không chứng minh `LdapTemplate` tự ném** `InvalidDataAccessApiUsageException`. Nó chứng minh ứng dụng *có thể lựa chọn* dùng exception Spring DAO khi tạo một lớp thích nghi để các caller có hợp đồng truy cập dữ liệu chung.
+This code **does not prove `LdapTemplate` itself throws** `InvalidDataAccessApiUsageException`. It demonstrates that an application *may choose* to use Spring DAO exceptions when building an adapter layer so callers share a common data access contract.
 
-Trong đa số service đơn giản, nếu tham số sai do code bên gọi, `IllegalArgumentException` hoặc kiểm tra tham số trước khi gọi LDAP cũng là lựa chọn rõ ràng. Nếu input đến từ HTTP request thì xác định lỗi đầu vào và phản hồi `400` tại tầng API, thay vì coi mọi lỗi `InvalidDataAccessApiUsageException` là phản hồi `400` mặc định: đây có thể là lỗi lập trình nội bộ.
+In most simple services, when caller arguments are invalid, `IllegalArgumentException` or validating parameters before calling LDAP is also a clear option. If input comes from an HTTP request, validate it and return `400` at the API layer rather than treating every `InvalidDataAccessApiUsageException` as a default `400` response: it can represent an internal programming bug.
 
-### 6.1. Bắt exception thế nào cho đúng?
+### 6.1. How to Catch Exceptions Properly
 
 ```java
 try {
     personDirectoryDao.findByDn(personDn);
 } catch (org.springframework.dao.InvalidDataAccessApiUsageException ex) {
-    // Chỉ áp dụng khi adapter/caller vi phạm hợp đồng đã định.
+    // Applies only when the adapter/caller violates the defined contract.
     throw ex;
 } catch (org.springframework.ldap.AuthenticationException ex) {
-    // Bind của tài khoản hiện tại bị từ chối.
+    // Bind of the current account was rejected.
     throw ex;
 } catch (org.springframework.ldap.CommunicationException ex) {
-    // Lỗi LDAP/kết nối, không cùng nghĩa với dùng sai API.
+    // LDAP/connection error, not equivalent to invalid API usage.
     throw ex;
 }
 ```
 
-Nếu một hệ thống dùng **Spring Data LDAP repository** hay thành phần tích hợp khác, hãy kiểm tra Javadoc và cấu trúc exception của đúng phiên bản đang chạy. Không tự suy từ annotation `@Repository` rằng mọi exception từ `LdapTemplate` tự động được chuyển thành `DataAccessException`.
+If a system uses **Spring Data LDAP repository** or another integration component, check the Javadoc and exception hierarchy of the exact version in use. Do not infer from `@Repository` that all exceptions from `LdapTemplate` are automatically converted to `DataAccessException`.
 
-## 7. Phân loại để xử lý lỗi hợp lý và an toàn
+## 7. Classifying for Reasonable and Safe Error Handling
 
-| Nhóm lỗi | Có nên retry? | Phản ứng ứng dụng |
+| Error Group | Should Retry? | Application Response |
 | --- | --- | --- |
-| `AuthenticationException` khi bind người dùng | Không với cùng credential | Thông báo đăng nhập không hợp lệ, hạn chế thử sai |
-| `AuthenticationException` khi bind service account | Không với cùng cấu hình | Kiểm tra secret, principal, account policy; báo vận hành |
-| `AuthenticationNotSupportedException` | Không với cấu hình cũ | Sửa phương thức xác thực/TLS/StartTLS theo chính sách server |
-| `InvalidDataAccessApiUsageException` | Không | Sửa cách gọi API hoặc hợp đồng dữ liệu |
-| `InvalidNameException` / `SchemaViolationException` | Không | Sửa DN, objectClass, attribute hoặc schema |
-| `NameAlreadyBoundException` | Không mặc định | Kiểm tra duplicate và trạng thái entry, có thể xử lý xung đột |
-| `NoPermissionException` | Không | Rà soát ACL và bind identity |
-| `CommunicationException` / `ServiceUnavailableException` | Có điều kiện, giới hạn | Kiểm tra sự cố mạng/server; retry có backoff, timeout tổng |
-| Timeout/mất kết nối sau thao tác ghi | Không retry ngay | Kiểm tra xem thay đổi đã được áp dụng chưa |
+| `AuthenticationException` on user bind | Not with the same credentials | Report invalid login, rate-limit failed attempts |
+| `AuthenticationException` on service account bind | Not with the same configuration | Check secret, principal, account policy; alert ops |
+| `AuthenticationNotSupportedException` | Not with the old configuration | Fix auth method/TLS/StartTLS per server policy |
+| `InvalidDataAccessApiUsageException` | No | Fix API call or data contract |
+| `InvalidNameException` / `SchemaViolationException` | No | Fix DN, objectClass, attributes, or schema |
+| `NameAlreadyBoundException` | Not by default | Check duplicates and entry state; handle conflict |
+| `NoPermissionException` | No | Review ACLs and bind identity |
+| `CommunicationException` / `ServiceUnavailableException` | Conditionally, bounded | Check network/server issue; retry with backoff and overall timeout |
+| Timeout/connection loss after write operation | Do not retry immediately | Check whether the change was already applied |
 
-**Phản hồi HTTP chỉ là ánh xạ theo nghiệp vụ**, không suy ra trực tiếp từ LDAP code:
+**HTTP responses are business mappings**, not directly derived from LDAP codes:
 
-- Với luồng xác thực người dùng, credential sai thường tương ứng `401 Unauthorized` hoặc phản hồi đăng nhập chung.
-- Nếu caller không đủ quyền dùng tài nguyên ứng dụng, có thể dùng `403 Forbidden`. Nhưng tài khoản kỹ thuật thiếu ACL LDAP thường là **lỗi hạ tầng/cấu hình** của backend, không chứng minh người gọi HTTP bị cấm.
-- Nếu truy vấn/chèn entry có xung đột định danh, có thể dùng `409 Conflict`.
-- Nếu LDAP tạm thời không khả dụng, có thể trả `503 Service Unavailable` tùy hợp đồng API.
-- Nếu code bên trong gọi sai API, cần điều tra lỗi lập trình; không tự động biến thành lỗi người dùng cuối.
+- For user authentication flows, invalid credentials usually correspond to `401 Unauthorized` or a generic login error response.
+- If the caller lacks permission for an application resource, `403 Forbidden` may be appropriate. However, a technical account lacking an LDAP ACL is usually a **backend infrastructure/configuration error**, not proof that the HTTP caller is forbidden.
+- If querying/inserting an entry encounters an identifier conflict, `409 Conflict` may be used.
+- If LDAP is temporarily unavailable, `503 Service Unavailable` may be returned depending on the API contract.
+- If internal code misuses an API, investigate the programming bug; do not automatically surface it as an end-user error.
 
-### 7.1. TLS, pooling và credential
+### 7.1. TLS, Pooling, and Credentials
 
-Do simple bind truyền thông tin xác thực qua kết nối, ưu tiên **LDAPS hoặc StartTLS được cấu hình và xác minh chứng chỉ** theo chính sách môi trường. Không dùng cấu hình bỏ qua xác minh server certificate để xử lý nhanh lỗi `CommunicationException`; cách này có thể tạo rủi ro lộ credential.
+Because simple bind sends credentials over the wire, prefer **LDAPS or StartTLS configured with certificate verification** per environment policy. Never disable server certificate verification as a quick fix for `CommunicationException`; doing so creates a credential exposure risk.
 
-Khi dùng pooling, cần phân biệt kết nối của **tài khoản dịch vụ** với context bind tạm thời của **người dùng**. Không giữ `DirContext` đã xác thực bằng tài khoản người dùng trong singleton, cache tự tạo hoặc chia sẻ giữa request. Với các cách xác thực bằng bind trực tiếp, phải đóng context sau khi dùng; bảo đảm mỗi lần kiểm tra không vô tình tái sử dụng trạng thái xác thực của danh tính khác.
+When using pooling, separate the **service account** connections from temporary **user** bind contexts. Never retain a `DirContext` authenticated with a user's credentials in a singleton, custom cache, or share it across requests. For direct bind verification approaches, always close the context after use; ensure each verification never accidentally reuses the authentication state of another identity.
 
-Chẩn đoán kết nối có thể dựa trên loại exception, `cause`, thời gian chờ, server logic, thao tác và correlation ID. **Không log password, token, credential, giá trị attribute nhạy cảm**, và không gửi toàn bộ DN hay diagnostic message từ server về client. Một số mã phụ của Active Directory có thể tiết lộ trạng thái tài khoản, chỉ dùng nội bộ khi thực sự cần.
+Connection diagnostics can rely on exception type, `cause`, timeouts, logical server name, operation, and correlation ID. **Never log passwords, tokens, credentials, or sensitive attribute values**, and never send full DNs or server diagnostic messages back to clients. Certain Active Directory subcodes can reveal account status and should only be used internally when strictly necessary.
 
-## 8. Kịch bản thực tế để chẩn đoán
+## 8. Practical Diagnostic Scenarios
 
-### Tình huống A: người dùng nhập mật khẩu đúng nhưng đăng nhập vẫn thất bại
+### Scenario A: User Enters the Right Password but Login Still Fails
 
-Quan sát: `LdapTemplate.authenticate(...)` trả `false` hoặc có `AuthenticationException`. Không kết luận ngay rằng mật khẩu sai. Kiểm tra search base, search filter, tính duy nhất của `uid`, quyền search của service account, trạng thái tài khoản và chính sách bind/TLS. Nếu search không nhìn thấy người dùng do ACL, bước user bind sẽ không diễn ra như dự kiến.
+Observed: `LdapTemplate.authenticate(...)` returns `false` or throws `AuthenticationException`. Do not immediately conclude the password is wrong. Check search base, search filter, uniqueness of `uid`, search permissions of the service account, account status, and bind/TLS policy. If the search cannot see the user due to ACLs, the user bind step will not occur as expected.
 
-### Tình huống B: mọi đăng nhập cùng thất bại sau khi đổi secret dịch vụ
+### Scenario B: All Logins Fail Simultaneously After Rotating the Service Secret
 
-Quan sát: lỗi phát sinh khi mở `ContextSource` để tìm user, trước bước bind theo DN người dùng. Đây có thể là `AuthenticationException` của **service account**. Cần kiểm tra secret/principal cấu hình, thay vì bắt người dùng cuối đổi mật khẩu hoặc trả cùng thông điệp sai mật khẩu cho mọi trường hợp.
+Observed: the error occurs when opening `ContextSource` to look up users, before binding with the user DN. This may be an `AuthenticationException` for the **service account**. Check the configured secret/principal instead of forcing end users to reset passwords or returning the same wrong-password message for everything.
 
-### Tình huống C: sau khi bật LDAPS, toàn bộ bind báo lỗi kết nối
+### Scenario C: After Enabling LDAPS, All Binds Report Connection Errors
 
-Quan sát: `CommunicationException` với nguyên nhân TLS/SSL. Kiểm tra certificate chain, hostname verification, truststore, thời hạn chứng chỉ và endpoint/port. Không retry không giới hạn và không tắt xác minh chứng chỉ.
+Observed: `CommunicationException` with a TLS/SSL cause. Check the certificate chain, hostname verification, truststore, certificate expiration, and endpoint/port. Do not retry infinitely and do not disable certificate verification.
 
-### Tình huống D: tạo người dùng trả lỗi `68`
+### Scenario D: Creating a User Returns Error `68`
 
-Quan sát: `NameAlreadyBoundException` trong `LdapTemplate.bind(...)`; đây là **entry DN đã tồn tại** chứ không phải `AuthenticationException`. Kiểm tra cấu trúc DN, `uid`, request trùng lặp và trạng thái của lần Add trước.
+Observed: `NameAlreadyBoundException` in `LdapTemplate.bind(...)`; this means the **entry DN already exists**, not `AuthenticationException`. Check the DN structure, `uid`, duplicate requests, and the state of the previous Add operation.
 
-### Tình huống E: tạo người dùng báo `65` hoặc `50`
+### Scenario E: Creating a User Reports `65` or `50`
 
-- `65` → `SchemaViolationException`: xem objectClass, attribute bắt buộc (ví dụ `cn`, `sn`) và định nghĩa schema.
-- `50` → `NoPermissionException`: tài khoản kỹ thuật không được phép Add trong OU đó; bind đã có thể thành công.
+- `65` → `SchemaViolationException`: check objectClass, required attributes (e.g., `cn`, `sn`), and schema definitions.
+- `50` → `NoPermissionException`: the technical account is not permitted to Add in that OU; the bind itself may have succeeded.
 
-### Tình huống F: service nhận `InvalidDataAccessApiUsageException` trước khi liên hệ LDAP
+### Scenario F: Service Receives `InvalidDataAccessApiUsageException` Before Contacting LDAP
 
-Quan sát: stack trace trỏ vào adapter/repository validator. Kiểm tra hợp đồng tham số, giá trị `null`, cách dùng API; sửa caller hoặc code adapter. Đây **không phải** một mã bind LDAP và không nên khắc phục bằng đổi mật khẩu/TLS.
+Observed: the stack trace points into an adapter/repository validator. Check the parameter contract, `null` values, and API usage; fix the caller or adapter code. This is **not** an LDAP bind error code and should not be fixed by changing passwords or TLS.
 
-## 9. Kiểm thử những trường hợp quan trọng
+## 9. Testing Critical Cases
 
-Các bài kiểm thử nên phân biệt **kết quả xác thực**, **ngoại lệ truy cập thư mục**, **ngoại lệ do dùng sai API** và **kết quả Add**. Chọn mock để kiểm tra chính sách xử lý trong unit test; dùng LDAP test server hoặc môi trường tích hợp được kiểm soát cho lỗi schema, ACL, certificate và thao tác server thực tế.
+Tests should distinguish **authentication results**, **directory access exceptions**, **API misuse exceptions**, and **Add results**. Use mocks to test handling policy in unit tests; use an LDAP test server or controlled integration environment for schema, ACL, certificate, and real server behavior.
 
-| Ca thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| `authenticate` với mật khẩu hợp lệ | `true`; không log secret |
-| `authenticate` với mật khẩu sai | `false` trong luồng auth thông thường, thông điệp bên ngoài trung tính |
-| Username / password rỗng | Bị từ chối **trước** khi thử simple bind |
-| `ContextSource` dùng sai service-account secret | Lỗi hạ tầng, không gán thành người dùng cuối sai mật khẩu |
-| LDAP mất kết nối | Lỗi hạ tầng được phân biệt khỏi `false`/not found |
-| DN tạo entry đã tồn tại | `NameAlreadyBoundException`, xử lý xung đột |
-| Tạo entry thiếu `sn` bắt buộc | Nhận lỗi schema/validation, không retry cùng payload |
-| Service account thiếu quyền Add | Nhận lỗi ACL, không kết luận user credential sai |
-| Adapter nhận `personDn == null` | `InvalidDataAccessApiUsageException` từ adapter theo hợp đồng riêng |
-| Lỗi kết nối ngay sau Add | Không gửi lặp request ghi trước khi kiểm tra trạng thái |
+| `authenticate` with valid password | `true`; no secret logged |
+| `authenticate` with wrong password | `false` in normal auth flow, neutral external message |
+| Empty username / password | Rejected **before** attempting simple bind |
+| `ContextSource` uses wrong service-account secret | Infrastructure error, not attributed to end-user wrong password |
+| LDAP connection lost | Infrastructure error distinguished from `false`/not found |
+| Entry creation DN already exists | `NameAlreadyBoundException`, conflict handled |
+| Entry creation missing required `sn` | Schema/validation error received, same payload not retried |
+| Service account lacks Add permission | ACL error received, user credentials not blamed |
+| Adapter receives `personDn == null` | `InvalidDataAccessApiUsageException` from adapter per its own contract |
+| Connection error immediately after Add | Write request not resent before checking state |
 
-Đối với kiểm thử đăng nhập, cần đảm bảo người dùng và DN thử nghiệm được tạo riêng; không sử dụng mật khẩu thật hoặc chia sẻ log chứa credential. Trong kiểm thử pooling, quan sát rằng mỗi yêu cầu xác thực độc lập và không rò trạng thái người dùng giữa các luồng.
+For login tests, ensure dedicated test users and DNs are created; never use real passwords or share logs containing credentials. In pooling tests, observe that every verification request is independent and does not leak user state across threads.
 
-## 10. Câu hỏi tự đánh giá
+## 10. Self-Assessment Questions
 
-1. **`LdapTemplate.bind(...)` có phải API kiểm tra mật khẩu không?** Không. Đây là thao tác Add để tạo entry. Xác thực có thể dùng `LdapTemplate.authenticate(...)` hoặc `ContextSource.getContext(principal, credentials)`.
-2. **LDAP `49` có luôn là lỗi người dùng cuối nhập sai mật khẩu không?** Không. Có thể liên quan bind service account, principal sai hoặc chính sách tài khoản; phải dựa vào bước đang xảy ra.
-3. **`catch (InvalidDataAccessApiUsageException)` có bắt được `org.springframework.ldap.AuthenticationException` không?** Không. Chúng nằm ở hai nhánh exception khác nhau, trừ khi đã có adapter dịch lỗi có chủ đích.
-4. **Lỗi LDAP `50` trong lúc tạo entry có cho thấy tài khoản đã đăng nhập sai không?** Không. Đây là thiếu quyền thực hiện thao tác; tài khoản có thể đã bind thành công.
-5. **Vì sao phải từ chối password rỗng trước khi simple bind?** Một số server có thể cho phép cơ chế anonymous/unauthenticated bind; ứng dụng không được nhận kết quả đó là xác thực người dùng thành công.
-6. **Có thể retry `LdapTemplate.bind(...)` ngay sau khi mất phản hồi mạng không?** Không mặc định. Server có thể đã tạo entry; cần đọc lại trạng thái hoặc quy trình idempotent.
-7. **`InvalidDataAccessApiUsageException` do adapter tự ném có phải mã LDAP không?** Không. Đây là cách ứng dụng biểu diễn việc caller vi phạm hợp đồng truy cập dữ liệu.
+1. **Is `LdapTemplate.bind(...)` a password verification API?** No. It is an Add operation to create an entry. Authentication can use `LdapTemplate.authenticate(...)` or `ContextSource.getContext(principal, credentials)`.
+2. **Does LDAP `49` always mean the end user entered the wrong password?** No. It may involve the service account bind, wrong principal, or account policy; it depends on which step is running.
+3. **Can `catch (InvalidDataAccessApiUsageException)` catch `org.springframework.ldap.AuthenticationException`?** No. They reside in different exception branches unless an adapter explicitly translates the error.
+4. **Does LDAP `50` during entry creation indicate the account logged in with bad credentials?** No. It indicates insufficient permissions to perform the operation; the account may have bound successfully.
+5. **Why must empty passwords be rejected before simple bind?** Some servers may permit anonymous/unauthenticated bind mechanisms; the application must not treat that result as successful user authentication.
+6. **Should `LdapTemplate.bind(...)` be retried immediately after losing a network response?** Not by default. The server may have already created the entry; state re-read or an idempotent workflow is needed.
+7. **Is an `InvalidDataAccessApiUsageException` thrown by a custom adapter an LDAP error code?** No. It is the application's way of representing that the caller violated a data access contract.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, truy vấn và xác thực.
-- [Spring LDAP API — `AuthenticationException`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/AuthenticationException.html): loại exception LDAP runtime.
-- [Spring LDAP API — `LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `authenticate`, `bind`, lookup và chuyển đổi exception.
-- [Spring LDAP API — `ContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextSource.html): tạo context với principal và credentials.
-- [Spring Framework API — `InvalidDataAccessApiUsageException`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/InvalidDataAccessApiUsageException.html): lỗi sử dụng sai API của hệ Spring DAO.
-- [Java SE JNDI — `javax.naming.AuthenticationException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/AuthenticationException.html): exception xác thực ở tầng JNDI.
-- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): tích hợp xác thực LDAP vào Spring Security.
+- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, querying, and authentication.
+- [Spring LDAP API — `AuthenticationException`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/AuthenticationException.html): runtime LDAP exception type.
+- [Spring LDAP API — `LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `authenticate`, `bind`, lookup, and exception translation.
+- [Spring LDAP API — `ContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextSource.html): creating a context with principal and credentials.
+- [Spring Framework API — `InvalidDataAccessApiUsageException`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/InvalidDataAccessApiUsageException.html): invalid API usage error in the Spring DAO hierarchy.
+- [Java SE JNDI — `javax.naming.AuthenticationException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/AuthenticationException.html): authentication exception at the JNDI layer.
+- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): integrating LDAP authentication into Spring Security.
 
-**Ghi nhớ:** Luôn phân biệt **authentication bind** với **Add entry qua `LdapTemplate.bind`**, kiểm tra chính xác package của exception và bối cảnh bind. `AuthenticationException` báo vấn đề xác thực, `InvalidDataAccessApiUsageException` báo code dùng sai hợp đồng API khi thực sự được ném bởi thành phần phù hợp; lỗi LDAP về ACL, schema, DN hoặc hạ tầng cần hướng xử lý riêng. 
+**Remember:** Always distinguish **authentication bind** from **adding an entry via `LdapTemplate.bind`**, verify the exact exception package and bind context. `AuthenticationException` signals authentication issues, `InvalidDataAccessApiUsageException` signals API contract misuse when genuinely thrown by the appropriate component; LDAP errors for ACLs, schema, DN, or infrastructure require their own handling strategies.

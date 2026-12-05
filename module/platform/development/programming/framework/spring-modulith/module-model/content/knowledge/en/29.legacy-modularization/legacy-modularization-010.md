@@ -1,37 +1,37 @@
-# Xác định điểm kết thúc migration
+# Defining When Migration Is Done
 
-Migration một codebase cũ sang modular monolith có thể xem là hoàn tất khi các ranh giới module đã được xác định và bảo vệ bằng quy tắc có thể kiểm chứng, các dependency cần thiết đều có chủ sở hữu và API rõ ràng, các luồng nghiệp vụ quan trọng vẫn hoạt động, và nhóm có thể ngăn kiến trúc cũ quay trở lại qua quy trình phát triển hằng ngày. Điểm kết thúc không được xác định bằng số package đã đổi tên hoặc số annotation đã thêm.
+Migrating a legacy codebase to a modular monolith can be considered complete when module boundaries are defined and protected by verifiable rules, necessary dependencies have clear owners and explicit APIs, critical business flows still work, and the team can prevent architectural regression through daily development workflows. The finish line is not defined by the number of renamed packages or added annotations.
 
-Với Spring Modulith, một dấu mốc kỹ thuật quan trọng là `ApplicationModules.verify()` chạy ổn định trong CI và không còn vi phạm kiến trúc chưa được giải quyết. Tuy nhiên, một lần verification thành công chưa đủ để kết luận migration hoàn tất: nhóm còn phải xác nhận module ownership, integration behavior, event handling, tài liệu, trách nhiệm vận hành và các ngoại lệ legacy còn được chấp nhận.
+With Spring Modulith, a key technical milestone is having `ApplicationModules.verify()` run reliably in CI with zero unresolved architectural violations. However, a passing verification run alone is not enough to declare migration complete: the team must also confirm module ownership, integration behavior, event handling, documentation, operational responsibilities, and any remaining accepted legacy exceptions.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, mục tiêu là đưa ứng dụng Spring Boot hiện hữu về cấu trúc modular monolith có thể hiểu, kiểm tra và phát triển lâu dài. Hoàn tất migration nghĩa là nhóm đã đạt được mức kiểm soát kiến trúc đã thống nhất; nó không đòi hỏi phải tách ứng dụng thành microservices hoặc loại bỏ mọi đoạn code cũ trong cùng một lần.
+Within the scope of **SPRING_MODULITH_MODULE_MODEL**, the goal is to bring an existing Spring Boot application to a modular monolith structure that can be understood, verified, and evolved over the long term. Completing migration means the team has achieved the agreed level of architectural control; it does not require splitting the application into microservices or eliminating every piece of legacy code in one pass.
 
-## 1. Định nghĩa finish line trước khi bắt đầu
+## 1. Defining the finish line before starting
 
-Không có một con số chung áp dụng cho mọi codebase. Trước khi migration, hãy viết ra tiêu chí kết thúc dựa trên rủi ro và mục tiêu của hệ thống. Với một ứng dụng Spring Modulith, các tiêu chí thường chia thành sáu nhóm:
+There is no universal metric that applies to every codebase. Before migrating, write down exit criteria based on your system's risks and goals. For a Spring Modulith application, criteria typically fall into six groups:
 
-| Nhóm | Câu hỏi cần trả lời khi kết thúc |
+| Category | Question to answer at completion |
 |---|---|
-| Module discovery | Các module nghiệp vụ đã được nhận diện ổn định và có owner chưa? |
-| API và ownership | Consumer chỉ dùng hợp đồng được module sở hữu công khai chưa? |
-| Dependency graph | Dependency trực tiếp có chủ đích, không có cycle chưa? |
-| Behavior | Các use case, transaction và event flow quan trọng vẫn đúng chưa? |
-| Verification và delivery | Quy tắc kiến trúc có chạy tự động trên mọi thay đổi liên quan chưa? |
-| Documentation và ownership | Nhóm có thể giải thích, vận hành và duy trì các ranh giới này chưa? |
+| Module discovery | Are business modules reliably detected and assigned owners? |
+| APIs and ownership | Do consumers use only contracts explicitly exposed by owning modules? |
+| Dependency graph | Are direct dependencies intentional and free of cycles? |
+| Behavior | Do critical use cases, transactions, and event flows remain accurate? |
+| Verification and delivery | Do architecture checks run automatically on every relevant change? |
+| Documentation and ownership | Can the team explain, operate, and maintain these boundaries? |
 
-Định nghĩa finish line giúp tránh hai tình huống: dừng quá sớm khi mới có module model nhưng chưa bảo vệ được nó; hoặc kéo dài migration vô hạn vì luôn tìm thấy một refactor có thể làm tốt hơn.
+Defining the finish line avoids two traps: stopping too early with only a module model in place without protecting it; or dragging migration out indefinitely because there is always another refactor that could be cleaner.
 
-## 2. Module discovery đã ổn định
+## 2. Module discovery is stable
 
-Migration cần có danh sách module phản ánh các năng lực nghiệp vụ mà ứng dụng thực sự sở hữu. Mỗi module nên có:
+Migration requires a module list reflecting the business capabilities the application actually owns. Each module should have:
 
-- Một base package rõ ràng và một logical identifier duy nhất.
-- Một trách nhiệm nghiệp vụ có thể giải thích bằng ngôn ngữ của sản phẩm.
-- Một nhóm chịu trách nhiệm cho code và thay đổi của module.
-- Các package con được phân chia theo API, internal implementation, events hoặc cấu trúc phù hợp với domain.
-- Một quy tắc phát hiện module ổn định, không thay đổi bất ngờ khi thêm package thông thường.
+- A clear base package and a unique logical identifier.
+- A business responsibility explainable in product terms.
+- A team accountable for the module's code and changes.
+- Subpackages organized into API, internal implementation, events, or a structure suited to the domain.
+- A stable module detection rule that does not shift unexpectedly when adding ordinary packages.
 
-Ví dụ sau khi phân rã một ứng dụng bán hàng:
+Example after decomposing an e-commerce application:
 
 ```text
 com.acme.shop
@@ -52,30 +52,30 @@ com.acme.shop
     └── internal
 ```
 
-Danh sách module không nhất thiết phải có cùng số lượng với team hoặc bounded context ở mức tổ chức. Điều quan trọng là ranh giới có ý nghĩa, có thể giải thích và không được tạo ra chỉ để chia nhỏ package cho đẹp.
+The module list does not have to match the exact count of teams or organizational bounded contexts. What matters is that boundaries are meaningful, explainable, and not created merely to split packages for neatness.
 
-Nếu dùng `@ApplicationModule(id = "...")`, identifier phải được dùng nhất quán trong `allowedDependencies`, `sharedModules`, module tests và tài liệu. Nếu dùng naming convention mặc định, nhóm cần biết package nào sẽ được phát hiện thành module khi có package con mới.
+If using `@ApplicationModule(id = "...")`, the identifier must be used consistently across `allowedDependencies`, `sharedModules`, module tests, and documentation. If using default naming conventions, the team must know which packages will be detected as modules whenever new subpackages are added.
 
-**Điều kiện đạt:** nhóm có thể liệt kê module, base package, identifier và owner của từng module; thêm một package thông thường không vô tình tạo ra module nghiệp vụ mới.
+**Acceptance condition:** the team can list every module, base package, identifier, and owner; adding an ordinary package does not accidentally create a new business module.
 
-## 3. API và module ownership đã rõ
+## 3. APIs and module ownership are clear
 
-Một module chỉ thực sự có ranh giới khi nhóm biết module khác được phép sử dụng những hợp đồng nào. Đối với từng module, hãy xác định:
+A module truly has boundaries only when the team knows which contracts other modules are allowed to use. For each module, define:
 
-1. API mặc định ở package gốc hoặc các named interface được công khai.
-2. Các package nội bộ chứa implementation, repository, entity, mapper và helper.
-3. Event contract nào được module phát ra để consumer phản ứng.
-4. Configuration properties hoặc bean type nào thực sự cần được chia sẻ.
-5. Những kiểu dữ liệu nào không được phép rò rỉ qua API, chẳng hạn persistence entity hoặc repository nội bộ.
+1. The default API in the root package or exposed named interfaces.
+2. Internal packages containing implementations, repositories, entities, mappers, and helpers.
+3. Which event contracts the module publishes for consumers to react to.
+4. Which configuration properties or bean types genuinely need to be shared.
+5. Which data types must never leak across the API, such as persistence entities or internal repositories.
 
-Ví dụ, module `inventory` công khai `InventoryOperations` qua named interface `api`:
+For example, the `inventory` module exposes `InventoryOperations` via the `api` named interface:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.inventory.api;
 ```
 
-Consumer khai báo dependency đúng vào hợp đồng đó:
+Consumers declare their dependency on that exact contract:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -84,21 +84,21 @@ Consumer khai báo dependency đúng vào hợp đồng đó:
 package com.acme.shop.orders;
 ```
 
-Implementation và repository tiếp tục nằm trong `inventory.internal`. Consumer inject interface được công khai thay vì import concrete implementation. Khi module cần thông báo một sự kiện đã xảy ra, event type được đặt trong package API/events được expose, và listener của module khác tham chiếu event contract đó.
+Implementations and repositories stay inside `inventory.internal`. Consumers inject the exposed interface instead of importing the concrete implementation. When a module needs to announce an event that happened, event types reside in an exposed API/events package, and listeners in other modules reference that event contract.
 
-**Điều kiện đạt:** mọi dependency xuyên module đều có lý do nghiệp vụ và đi qua API đã công khai; không còn consumer phụ thuộc vào internal type chỉ vì class đó đang `public` hoặc Spring có thể inject nó.
+**Acceptance condition:** every cross-module dependency has a business reason and goes through an exposed API; no consumer depends on an internal type simply because the class happens to be `public` or injectable by Spring.
 
-## 4. Dependency graph đã có thể giải thích
+## 4. The dependency graph is explainable
 
-Sau khi module ownership và API rõ ràng, hãy kiểm tra toàn bộ dependency graph. Với mỗi cạnh trực tiếp, nhóm cần biết:
+Once module ownership and APIs are clear, inspect the entire dependency graph. For every direct edge, the team should know:
 
-- Module nguồn là ai và module đích là ai.
-- Dependency được tạo bởi type reference, Spring bean injection, event listener hay entity reference.
-- Dependency có được phép theo `allowedDependencies` hay không.
-- Dependency có đi qua API của module đích hay chạm vào internal package.
-- Dependency có tạo đường đi khép kín với các module khác hay không.
+- Which module is the source and which is the target.
+- Whether the dependency comes from a type reference, Spring bean injection, event listener, or entity reference.
+- Whether the dependency is permitted by `allowedDependencies`.
+- Whether the dependency goes through the target module's API or touches an internal package.
+- Whether the dependency forms a closed loop with other modules.
 
-Ví dụ graph hợp lệ có thể là:
+An example valid graph might look like:
 
 ```mermaid
 flowchart TD
@@ -108,34 +108,34 @@ flowchart TD
     B --> C[customers API]
 ```
 
-Graph không cần phải đơn giản đến mức mọi module chỉ có một dependency. Nó cần có hướng rõ, không có cycle ngoài các ngoại lệ đã được hiểu rõ, và không tạo ra một module `common` phụ thuộc ngược vào tất cả module nghiệp vụ.
+The graph does not need to be so simple that every module has only one dependency. It needs clear direction, no cycles outside explicitly understood exceptions, and no `common` module depending back on every business module.
 
-Dependency qua event cũng là dependency kiến trúc. Ví dụ, module listener phụ thuộc vào module công bố event contract. Chuyển một lời gọi bean trực tiếp thành event có thể giảm coupling component, nhưng không xóa mọi cạnh trong graph.
+Dependencies via events are architectural dependencies too. For example, a listener module depends on the module publishing the event contract. Replacing a direct bean call with an event can reduce component coupling, but it does not erase every edge in the graph.
 
-**Điều kiện đạt:** dependency graph không có cycle chưa được xử lý; mọi direct dependency đều được giải thích; không có module nào chỉ được thêm vào allowlist để làm verification pass mà không có lý do sử dụng.
+**Acceptance condition:** the dependency graph has no unresolved cycles; every direct dependency is explainable; no module was added to an allowlist solely to make verification pass without a genuine reason for use.
 
-## 5. Open module và ngoại lệ legacy đã có lộ trình
+## 5. Open modules and legacy exceptions have a roadmap
 
-`ApplicationModule.Type.OPEN` có thể giúp đưa Spring Modulith vào codebase cũ khi các module khác đang truy cập nhiều package nội bộ. Tuy nhiên, nếu giữ module ở trạng thái open vô thời hạn, nhóm sẽ khó chứng minh rằng API boundary đã được khôi phục.
+`ApplicationModule.Type.OPEN` helps bring Spring Modulith into legacy codebases when other modules access multiple internal packages. However, if a module stays open indefinitely, the team will struggle to prove API boundaries have been restored.
 
-Hãy lập danh sách cho từng open module:
+Maintain a register for every open module:
 
-| Thông tin | Nội dung cần ghi |
+| Field | Details to record |
 |---|---|
-| Module | Identifier và base package |
-| Lý do mở | Consumer legacy nào đang dùng internal types và vì sao |
-| Phạm vi cần đóng | Package hoặc type cần chuyển thành API, port hay event contract |
-| Owner | Người/nhóm chịu trách nhiệm migration |
-| Exit condition | Điều kiện cụ thể để chuyển module về `CLOSED` |
-| Review point | Mốc xem xét lại ngoại lệ |
+| Module | Identifier and base package |
+| Reason opened | Which legacy consumers still use internal types and why |
+| Scope to close | Packages or types needing conversion to APIs, ports, or event contracts |
+| Owner | Person/team responsible for migration |
+| Exit condition | Concrete criteria to switch the module back to `CLOSED` |
+| Review point | Checkpoint to revisit the exception |
 
-Không phải mọi hệ thống đều phải đóng tất cả module ngay. Một số module legacy có thể tiếp tục mở trong giai đoạn chuyển tiếp nếu nhóm chấp nhận rõ ràng rủi ro và có owner. Tuy nhiên, không nên coi migration hoàn tất nếu open module không có lý do, owner hoặc tiêu chí xem xét.
+Not every system must close every module immediately. Some legacy modules can stay open during a transition period if the team explicitly accepts the risk and assigns an owner. However, migration should not be considered finished if an open module lacks a reason, owner, or review criteria.
 
-**Điều kiện đạt:** không còn open module không được giải thích; mọi ngoại lệ còn lại có owner, phạm vi, lý do và mốc review. Các module đã sẵn sàng được chuyển về `CLOSED` và verification xác nhận không còn consumer truy cập internal package.
+**Acceptance condition:** no unexplained open modules remain; every remaining exception has an owner, scope, reason, and review checkpoint. Ready modules have switched to `CLOSED` and verification confirms no consumers access internal packages.
 
-## 6. ApplicationModules.verify() chạy tự động
+## 6. ApplicationModules.verify() runs automatically
 
-Spring Modulith cung cấp `ApplicationModules.verify()` để kiểm tra cấu trúc application module. Đưa kiểm tra này vào architecture test:
+Spring Modulith provides `ApplicationModules.verify()` to check application module structure. Put this check in an architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -150,23 +150,23 @@ class ModularityTests {
 }
 ```
 
-Verification có thể phát hiện dependency cycle, truy cập API không hợp lệ và dependency không nằm trong `allowedDependencies`. Nếu dự án bổ sung các rule jMolecules hoặc `VerificationOptions`, hãy ghi rõ những rule nào đang được chạy để nhóm không nhầm kết quả kiểm tra module với kết quả kiểm tra Hexagonal/DDD.
+Verification can detect dependency cycles, invalid API accesses, and dependencies outside `allowedDependencies`. If the project adds jMolecules rules or `VerificationOptions`, document clearly which rules run so the team does not confuse module checks with Hexagonal/DDD checks.
 
-Một finish line tốt không chỉ là test pass trên máy của một developer. Kiểm tra cần chạy tự động trên pull request hoặc pipeline tương đương, với đúng classpath và cấu hình như môi trường build chính. Khi có dependency mới, module mới hoặc thay đổi API, pipeline phải phát hiện regression trước khi merge.
+A good finish line is not just tests passing on one developer's machine. Verification must run automatically on pull requests or equivalent pipelines, with the same classpath and configuration as the main build environment. Whenever a new dependency, module, or API change is introduced, the pipeline must catch regressions before merging.
 
-**Điều kiện đạt:** architecture test chạy ổn định trong CI; lỗi verification làm pipeline thất bại; không có bước thủ công cần nhớ để chạy kiểm tra sau thay đổi module.
+**Acceptance condition:** architecture tests run reliably in CI; verification failures fail the pipeline; no manual step needs to be remembered to run checks after module changes.
 
-## 7. Kiểm thử hành vi của các module quan trọng
+## 7. Behavior of critical modules is tested
 
-`ApplicationModules.verify()` kiểm tra cấu trúc, không chứng minh toàn bộ hành vi nghiệp vụ đúng. Trước khi kết thúc migration, hãy xác nhận các luồng quan trọng bằng test phù hợp:
+`ApplicationModules.verify()` verifies structure; it does not prove all business behavior is correct. Before concluding migration, confirm critical flows with appropriate tests:
 
-- Unit test cho domain logic và application service.
-- Module integration test cho bean wiring và hành vi trong phạm vi module.
-- Integration test cho luồng phối hợp giữa các module qua API hoặc event.
-- Test transaction và persistence cho các use case có ranh giới dữ liệu quan trọng.
-- Test event listener, retry hoặc publication registry nếu ứng dụng dựa vào xử lý bất đồng bộ.
+- Unit tests for domain logic and application services.
+- Module integration tests for bean wiring and behavior within module scope.
+- Integration tests for cross-module collaboration via APIs or events.
+- Transaction and persistence tests for use cases with critical data boundaries.
+- Event listener, retry, or publication registry tests if the application relies on asynchronous processing.
 
-Ví dụ một module integration test:
+Example of a module integration test:
 
 ```java
 package com.acme.shop.orders;
@@ -179,27 +179,27 @@ class OrdersModuleTests {
 
     @Test
     void loadsTheOrdersModule() {
-        // Kiểm tra hành vi trong phạm vi module orders.
+        // Verify behavior within the scope of the orders module.
     }
 }
 ```
 
-Không cần sao chép toàn bộ test suite thành một bộ test module mới. Hãy ưu tiên các use case có rủi ro cao, các dependency vừa được tách và các luồng event có tác động tới trạng thái nghiệp vụ.
+You do not need to duplicate the entire test suite into a brand-new set of module tests. Prioritize high-risk use cases, newly decoupled dependencies, and event flows affecting business state.
 
-**Điều kiện đạt:** các use case quan trọng có test bảo vệ; bean wiring và module integration test không phụ thuộc vào việc khởi tạo toàn bộ ứng dụng khi không cần thiết; event flow quan trọng được kiểm thử với transaction semantics phù hợp.
+**Acceptance condition:** critical use cases are protected by tests; bean wiring and module integration tests do not needlessly depend on booting the whole application; critical event flows are tested under appropriate transaction semantics.
 
-## 8. Tài liệu kiến trúc đủ để người khác tiếp tục
+## 8. Architecture documentation is sufficient for others to continue
 
-Migration không kết thúc nếu chỉ người trực tiếp thực hiện mới hiểu vì sao package được chia như hiện tại. Tài liệu cần giúp một developer mới trả lời được:
+Migration is not complete if only the people who did the work understand why packages are divided the way they are. Documentation should help a new developer answer:
 
-- Có những module nào và module nào sở hữu năng lực gì?
-- API công khai và named interface của mỗi module ở đâu?
-- Module nào được phép phụ thuộc vào module nào?
-- Event nào được công bố và module nào lắng nghe?
-- Module nào còn open hoặc có ngoại lệ kiến trúc?
-- Cách chạy module verification và sinh lại tài liệu là gì?
+- Which modules exist and which capabilities does each own?
+- Where are each module's public APIs and named interfaces?
+- Which modules are permitted to depend on which modules?
+- Which events are published and which modules listen?
+- Which modules remain open or carry architectural exceptions?
+- How do you run module verification and regenerate documentation?
 
-Spring Modulith `Documenter` có thể sinh component diagram và Module Canvas từ cùng `ApplicationModules` model:
+Spring Modulith `Documenter` can generate component diagrams and Module Canvases from the same `ApplicationModules` model:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -212,79 +212,79 @@ new org.springframework.modulith.docs.Documenter(modules)
     .writeDocumentation();
 ```
 
-Sơ đồ component giúp nhìn dependency giữa các module; Module Canvas cho biết base package, Spring components, aggregate roots, published events, listeners và configuration properties được nhận diện. Tài liệu sinh tự động nên đi cùng mô tả nghiệp vụ và quyết định kiến trúc do nhóm viết.
+Component diagrams show dependencies across modules; the Module Canvas lists detected base packages, Spring components, aggregate roots, published events, listeners, and configuration properties. Auto-generated documentation should accompany business descriptions and architectural decisions written by the team.
 
-**Điều kiện đạt:** sơ đồ và canvas phản ánh model hiện tại; hướng dẫn chạy verification có sẵn; các ngoại lệ và quyết định quan trọng có owner; developer mới có thể tìm API và dependency mà không phải lần theo toàn bộ source code.
+**Acceptance condition:** diagrams and canvases reflect the current model; instructions to run verification are available; exceptions and key decisions have owners; new developers can locate APIs and dependencies without tracing the entire codebase.
 
-## 9. Quy trình phát triển mới giữ được ranh giới
+## 9. New development workflows preserve boundaries
 
-Một migration chỉ thực sự bền vững khi quy tắc mới được đưa vào quy trình làm việc. Trước khi tuyên bố hoàn tất, xác nhận nhóm đã có cách xử lý những thay đổi sau:
+A migration is truly sustainable only when the new rules are embedded into team workflows. Before declaring completion, confirm the team knows how to handle these changes:
 
-| Thay đổi | Kiểm soát cần có |
+| Change | Required control |
 |---|---|
-| Thêm module hoặc package mới | Module discovery và owner được xem xét |
-| Thêm dependency xuyên module | API, `allowedDependencies` và verification được cập nhật có chủ đích |
-| Thêm event hoặc listener | Event contract, listener behavior và dependency graph được xem xét |
-| Đổi identifier hoặc named interface | Các tham chiếu và tài liệu liên quan được cập nhật |
-| Đưa module từ OPEN về CLOSED | Consumer internal access được loại bỏ và verification pass |
-| Thêm Spring bean hoặc configuration properties | Xác định bean/type có phải API công khai hay không |
+| Adding a new module or package | Module discovery and ownership are reviewed |
+| Adding a cross-module dependency | APIs, `allowedDependencies`, and verification are intentionally updated |
+| Adding an event or listener | Event contract, listener behavior, and dependency graph are reviewed |
+| Renaming an identifier or named interface | Related references and documentation are updated |
+| Transitioning a module from OPEN to CLOSED | Consumer internal accesses are removed and verification passes |
+| Adding a Spring bean or configuration properties | Determine whether the bean/type belongs to the public API |
 
-Code review cần đặt câu hỏi về ownership và hướng dependency, không chỉ kiểm tra code có compile. Architecture test là hàng rào tự động; review là nơi đánh giá dependency mới có hợp lý về nghiệp vụ hay không.
+Code reviews should ask about ownership and dependency direction, not merely check whether code compiles. Architecture tests are the automated guardrail; review is where the team judges whether a new dependency makes business sense.
 
-## 10. Checklist nghiệm thu migration
+## 10. Migration acceptance checklist
 
-Dùng checklist dưới đây trong buổi review cuối. Chỉ đánh dấu hoàn thành khi có bằng chứng cụ thể:
+Use the checklist below during the final review. Mark items complete only when backed by concrete evidence:
 
-- [ ] Danh sách application module, base package, identifier và owner đã được thống nhất.
-- [ ] Module detection ổn định và không tạo module ngoài dự kiến.
-- [ ] API package và named interface của từng module được ghi nhận.
-- [ ] Consumer dùng API công khai, không import internal implementation trái phép.
-- [ ] `allowedDependencies` phản ánh các dependency trực tiếp được chấp nhận.
-- [ ] Dependency graph không còn cycle chưa được xử lý.
-- [ ] Mọi open module hoặc ngoại lệ legacy đều có lý do, owner và mốc review.
-- [ ] `ApplicationModules.verify()` chạy thành công trong CI.
-- [ ] Các use case quan trọng có unit/module/integration test phù hợp.
-- [ ] Event contract, listener, transaction và retry behavior quan trọng được kiểm thử.
-- [ ] Component diagram và Module Canvas được cập nhật.
-- [ ] Hướng dẫn phát triển và xử lý vi phạm kiến trúc đã sẵn sàng.
-- [ ] Team owner biết cách duy trì module boundaries sau khi migration kết thúc.
+- [ ] List of application modules, base packages, identifiers, and owners is agreed upon.
+- [ ] Module detection is stable and creates no unintended modules.
+- [ ] API packages and named interfaces for every module are documented.
+- [ ] Consumers use public APIs with no unauthorized imports of internal implementations.
+- [ ] `allowedDependencies` accurately reflects accepted direct dependencies.
+- [ ] Dependency graph contains no unresolved cycles.
+- [ ] Every open module or legacy exception has a reason, owner, and review checkpoint.
+- [ ] `ApplicationModules.verify()` passes in CI.
+- [ ] Critical use cases have appropriate unit/module/integration tests.
+- [ ] Critical event contracts, listeners, transactions, and retry behavior are tested.
+- [ ] Component diagrams and Module Canvases are up to date.
+- [ ] Development guidelines and instructions for handling architectural violations are ready.
+- [ ] Owning teams know how to maintain module boundaries after migration ends.
 
-Không phải mọi mục đều cần một loại artifact riêng. Nhưng mỗi mục phải có cách xác nhận: test, cấu hình, tài liệu, review record hoặc quyết định được owner chấp nhận.
+Not every item needs a separate artifact type. But every item must have a way to verify it: tests, configuration, documentation, review records, or decisions accepted by owners.
 
-## 11. Khi nào nên dừng và khi nào cần tiếp tục?
+## 11. When to stop and when to keep going?
 
-Một số việc có thể tiếp tục sau migration mà không làm mất ý nghĩa của finish line:
+Some tasks can continue after migration without undermining the finish line:
 
-| Việc còn lại | Có thể kết thúc migration? | Điều kiện |
+| Remaining work | Can finish migration? | Condition |
 |---|---|---|
-| Refactor thuật toán nội bộ trong module | Có | Không làm rò rỉ implementation hoặc phá test |
-| Tối ưu package naming nhỏ | Có | Ownership và module detection vẫn rõ |
-| Đóng thêm một open module có lộ trình | Có thể | Ngoại lệ còn lại đã được chấp nhận và có owner/mốc review |
-| Dependency cycle chưa giải thích | Không | Cần xử lý hoặc có quyết định kiến trúc rõ ràng theo chính sách dự án |
-| Consumer truy cập internal package ngoài ý muốn | Không | Cần chuyển qua API hoặc chấp nhận ngoại lệ có kiểm soát |
-| Verification chưa chạy trong CI | Không | Chưa có hàng rào chống regression |
-| Thiếu test cho luồng nghiệp vụ rủi ro cao vừa thay đổi | Không | Chưa có bằng chứng hành vi sau migration |
-| Chưa chuyển modular monolith thành microservices | Có | Tách deployment không phải mục tiêu bắt buộc của module modeling |
+| Refactoring internal algorithms inside a module | Yes | Does not leak implementations or break tests |
+| Minor package naming refinements | Yes | Ownership and module detection remain clear |
+| Closing one more open module that has a roadmap | Potentially | Remaining exception is accepted and has an owner/review checkpoint |
+| Unexplained dependency cycle | No | Must be resolved or covered by an explicit architectural decision per project policy |
+| Unintended consumer access to internal packages | No | Must migrate to an API or accept as a controlled exception |
+| Verification not yet running in CI | No | No guardrail exists against regressions |
+| Missing tests for a newly changed high-risk business flow | No | No post-migration behavioral evidence |
+| Not yet splitting the modular monolith into microservices | Yes | Splitting deployments is not a mandatory goal of module modeling |
 
-Đừng kéo dài migration chỉ vì vẫn còn việc refactor có thể làm. Hãy dừng khi các tiêu chí đã thống nhất đều đạt và chuyển phần cải tiến còn lại thành backlog có owner, priority và lý do rõ ràng.
+Do not drag migration out simply because further refactoring is possible. Stop once agreed criteria are satisfied and turn remaining improvements into backlog items with clear owners, priorities, and rationales.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common misconceptions
 
-- **“Thêm `@ApplicationModule` vào mọi package là migration xong.”** Annotation chỉ là metadata; API, ownership, dependency graph, test và CI mới chứng minh ranh giới được bảo vệ.
-- **“`ApplicationModules.verify()` pass nghĩa là toàn bộ hệ thống đúng.”** Nó xác nhận các quy tắc kiến trúc được cấu hình, không thay thế test nghiệp vụ, kiểm thử hiệu năng hoặc kiểm tra vận hành.
-- **“Phải loại bỏ 100% legacy code mới được kết thúc.”** Legacy implementation có thể tiếp tục tồn tại bên trong module nếu ownership và API đã rõ.
-- **“Mọi module phải đóng ngay lập tức.”** Open module có thể là bước chuyển tiếp, miễn là ngoại lệ có lý do và lộ trình đóng.
-- **“Không còn import trực tiếp là không còn coupling.”** Event contract, configuration properties, shared types và dependency bắc cầu vẫn cần được quản lý.
-- **“Chuyển sang event thì không còn dependency.”** Listener module vẫn phụ thuộc vào event contract của publisher và cạnh event vẫn tham gia dependency graph.
-- **“Phải tách thành microservices để hoàn tất modularization.”** Modular monolith là một kiến trúc đích hợp lệ; deployment boundary là quyết định khác.
-- **“Tài liệu sinh tự động đủ để bàn giao.”** Canvas và diagram cần được bổ sung ý nghĩa nghiệp vụ, owner và các quyết định không thể suy ra từ code.
-- **“Sau migration không cần kiểm tra kiến trúc nữa.”** Verification trong CI và code review là cách giữ finish line không bị lùi lại.
+- **"Adding `@ApplicationModule` to every package means migration is done."** Annotations are only metadata; APIs, ownership, dependency graphs, tests, and CI prove boundaries are protected.
+- **"Passing `ApplicationModules.verify()` means the entire system is correct."** It verifies configured architectural rules; it does not replace business tests, performance testing, or operational checks.
+- **"100% of legacy code must be eliminated before finishing."** Legacy implementations can continue living inside a module once ownership and APIs are clear.
+- **"Every module must be closed immediately."** Open modules can serve as a transitional step, provided exceptions have a reason and a closing roadmap.
+- **"No direct imports means no coupling left."** Event contracts, configuration properties, shared types, and transitive dependencies still need management.
+- **"Switching to events eliminates all dependencies."** Listener modules still depend on the publisher's event contract, and event edges still appear in the dependency graph.
+- **"We must split into microservices to complete modularization."** A modular monolith is a valid target architecture; deployment boundaries are a separate decision.
+- **"Auto-generated documentation is enough for handover."** Canvases and diagrams must be supplemented with business meaning, owners, and decisions that cannot be inferred from code.
+- **"After migration, architecture checks are no longer needed."** Verification in CI and code reviews are what keep the finish line from slipping backward.
 
-## Kết luận
+## Conclusion
 
-Migration legacy sang Spring Modulith kết thúc khi module discovery và ownership ổn định, API được công khai có chủ đích, dependency graph có thể giải thích và không còn vi phạm chưa được xử lý, các luồng nghiệp vụ quan trọng được kiểm thử, verification chạy tự động trong CI, và tài liệu đủ để nhóm tiếp tục duy trì kiến trúc. Các ngoại lệ legacy còn lại phải có lý do, owner và tiêu chí xem xét. `ApplicationModules.verify()` là hàng rào kỹ thuật quan trọng, nhưng finish line còn cần bằng chứng về hành vi, quy trình phát triển và khả năng bàn giao. Sau khi đạt các tiêu chí đã thống nhất, hãy kết thúc migration và quản lý phần cải tiến còn lại như backlog kiến trúc thông thường.
+Legacy migration to Spring Modulith ends when module discovery and ownership are stable, APIs are intentionally exposed, the dependency graph is explainable with zero unresolved violations, critical business flows are tested, verification runs automatically in CI, and documentation suffices for the team to continue maintaining the architecture. Remaining legacy exceptions must have reasons, owners, and review criteria. `ApplicationModules.verify()` is an essential technical guardrail, yet the finish line also requires behavioral evidence, development workflows, and handover readiness. Once agreed criteria are met, conclude the migration and manage remaining improvements as normal architectural backlog.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

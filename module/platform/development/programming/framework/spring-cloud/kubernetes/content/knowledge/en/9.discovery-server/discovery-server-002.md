@@ -1,132 +1,132 @@
-# So sánh truy cập Kubernetes API trực tiếp với qua Discovery Server
+# Comparing Direct Kubernetes API Access vs. via Discovery Server
 
-> Chương: Discovery Server — Module: SPRING_CLOUD_KUBERNETES.
+> Chapter: Discovery Server — Module: SPRING_CLOUD_KUBERNETES.
 
-Khi một ứng dụng Spring cần lấy danh sách instance của dịch vụ `inventory`, có hai cách tổ chức việc đọc dữ liệu Kubernetes: ứng dụng sử dụng Kubernetes client để truy cập API server, hoặc ứng dụng gọi HTTP tới Spring Cloud Kubernetes Discovery Server rồi nhận dữ liệu discovery đã được server cung cấp.
+When a Spring application needs to retrieve the instance list of the `inventory` service, there are two ways to organize reading Kubernetes data: the application uses a Kubernetes client to access the API server, or the application calls Spring Cloud Kubernetes Discovery Server over HTTP and receives the discovery data provided by the server.
 
-Quyết định này ảnh hưởng tới nơi đặt credential, phạm vi RBAC, số thành phần cần vận hành và cách xử lý sự cố. Nó không tự quyết định đường đi của request nghiệp vụ. Sau khi biết một instance có host và port nào, ứng dụng vẫn cần kết nối được tới địa chỉ đó.
+This decision affects where credentials are placed, RBAC scope, the number of components to operate, and how incidents are handled. It does not by itself determine the path of business requests. After learning an instance's host and port, the application still needs to be able to connect to that address.
 
-Bài học dùng tình huống `order-service` cần khám phá `inventory` trong namespace `shop`. Mục tiêu là chọn đúng tính năng Spring Cloud Kubernetes cho triển khai, đồng thời hiểu ranh giới với DNS của Kubernetes, Spring Cloud LoadBalancer và các tính năng cấu hình.
+This lesson uses the scenario where `order-service` needs to discover `inventory` in the `shop` namespace. The goal is to select the right Spring Cloud Kubernetes feature for deployment, while understanding the boundaries with Kubernetes DNS, Spring Cloud LoadBalancer, and configuration features.
 
-## 1. Phân biệt API server, Discovery Server và Service
+## 1. Distinguishing API Server, Discovery Server, and Service
 
-Ba thành phần có tên gần nhau nhưng đảm nhiệm những việc khác nhau:
+These similar-sounding components perform different jobs:
 
-| Thành phần | Vai trò trong bài |
+| Component | Role in this lesson |
 | --- | --- |
-| Kubernetes API server | Cung cấp API đọc các đối tượng như Service, Pod và EndpointSlice; kiểm tra danh tính và quyền Kubernetes |
-| Spring Cloud Kubernetes Discovery Server | Đọc thông tin discovery từ Kubernetes và cung cấp nó cho ứng dụng qua HTTP |
-| Kubernetes Service `inventory` | Đại diện mạng ổn định cho nhóm backend phù hợp với selector và các quy tắc Service |
-| Spring `DiscoveryClient` | Abstraction ứng dụng dùng để hỏi tên dịch vụ và danh sách `ServiceInstance` |
-| Spring Cloud LoadBalancer | Có thể dùng danh sách instance để lựa chọn đích khi đã tích hợp vào HTTP client |
+| Kubernetes API server | Provides APIs to read objects such as Service, Pod, and EndpointSlice; checks Kubernetes identity and permissions |
+| Spring Cloud Kubernetes Discovery Server | Reads discovery information from Kubernetes and exposes it to applications over HTTP |
+| Kubernetes Service `inventory` | Stable network representation for the backend group matching the selector and Service rules |
+| Spring `DiscoveryClient` | Application abstraction used to query service names and lists of `ServiceInstance` |
+| Spring Cloud LoadBalancer | Can use the instance list for target selection once integrated into an HTTP client |
 
-Discovery Server trong bài là sản phẩm của Spring Cloud Kubernetes. Việc nó thường được minh họa với cổng 8761 không có nghĩa là nó sử dụng giao thức đăng ký của Eureka. Kubernetes vẫn là nguồn dữ liệu discovery; không thêm bước tự đăng ký instance theo mô hình Eureka.
+Discovery Server in this lesson is a Spring Cloud Kubernetes product. The fact that it is often illustrated with port 8761 does not mean it uses Eureka's registration protocol. Kubernetes remains the source of discovery data; do not add a Eureka-style self-registration step.
 
-Theo [tài liệu Discovery Server](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html), server cung cấp HTTP API cho client lấy thông tin dịch vụ. Ví dụ `GET /apps/inventory` trả danh sách instance của `inventory`; đây là API discovery, không phải API nghiệp vụ của kho hàng.
+According to the [Discovery Server documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html), the server provides an HTTP API for clients to retrieve service information. For example, `GET /apps/inventory` returns the list of `inventory` instances; this is a discovery API, not the warehouse's business API.
 
-### Một lựa chọn đơn giản hơn cần xét trước
+### A Simpler Option to Consider First
 
-Nếu nhu cầu chỉ là gọi một Service trong cluster, ứng dụng có thể gọi:
+If the need is simply to call a Service within the cluster, the application can call:
 
 ```text
 http://inventory.shop.svc.cluster.local:8080
 ```
 
-Ví dụ giả định cluster domain là `cluster.local` và Service công bố cổng 8080. Tên DNS của Service giúp ứng dụng tìm địa chỉ Service mà không cần tự liệt kê Pod. Cách phân giải của Service thông thường và headless Service khác nhau, như mô tả trong [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+The example assumes the cluster domain is `cluster.local` and the Service exposes port 8080. The Service's DNS name helps the application find the Service address without listing Pods itself. Resolution behavior differs between a regular Service and a headless Service, as described in [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-Chỉ thêm DiscoveryClient khi ứng dụng cần danh sách instance, metadata hoặc cơ chế lựa chọn instance ở phía client. Chỉ thêm Discovery Server khi việc tách truy cập Kubernetes API khỏi ứng dụng có giá trị vận hành rõ ràng.
+Only add DiscoveryClient when the application needs the instance list, metadata, or client-side instance selection. Only add Discovery Server when separating Kubernetes API access from applications brings clear operational value.
 
-## 2. Phương án A: mỗi ứng dụng truy cập Kubernetes API
+## 2. Option A: Each Application Accesses the Kubernetes API
 
-Ứng dụng có implementation DiscoveryClient dựa trên Fabric8 hoặc Kubernetes Java Client. Kubernetes client nằm trong tiến trình ứng dụng và có cấu hình kết nối tới API server.
+The application includes a DiscoveryClient implementation based on Fabric8 or the Kubernetes Java Client. The Kubernetes client resides inside the application process and is configured to connect to the API server.
 
 ```mermaid
 flowchart LR
-    A["order-service + Kubernetes DiscoveryClient"] -->|"Đọc hoặc theo dõi dữ liệu discovery"| K["Kubernetes API server"]
-    A -->|"Request nghiệp vụ sau khi chọn đích"| I["inventory backend"]
+    A["order-service + Kubernetes DiscoveryClient"] -->|"Read or watch discovery data"| K["Kubernetes API server"]
+    A -->|"Business request after target selection"| I["inventory backend"]
 ```
 
-Quá trình khái quát:
+High-level process:
 
-1. Ứng dụng xác định cluster, namespace và danh tính truy cập.
-2. Kubernetes client lấy hoặc theo dõi các tài nguyên cần cho discovery, tùy implementation và cấu hình.
-3. `DiscoveryClient` chuyển dữ liệu thành `List<ServiceInstance>`.
-4. Code ứng dụng hoặc thành phần tích hợp như LoadBalancer chọn đích và thực hiện request.
+1. The application determines the cluster, namespace, and access identity.
+2. The Kubernetes client fetches or watches the resources needed for discovery, depending on implementation and configuration.
+3. `DiscoveryClient` converts the data into `List<ServiceInstance>`.
+4. Application code or an integrated component such as LoadBalancer selects a target and executes the request.
 
-Không được suy ra rằng mỗi request nghiệp vụ luôn tạo một request tới Kubernetes API. Cách tổ chức cache, informer, watch và lần đọc phụ thuộc implementation cũng như phiên bản. Khi đánh giá tải, phải đo hoạt động thực tế của các client.
+Do not assume that every business request always generates a request to the Kubernetes API. How caching, informers, watches, and reads are organized depends on the implementation and version. When evaluating load, measure the actual activity of the clients.
 
-### Lợi ích
+### Benefits
 
-Ứng dụng không phụ thuộc vào một dịch vụ Discovery Server bổ sung. Nhóm phát triển kiểm soát trực tiếp phạm vi khám phá của ứng dụng và có thể chẩn đoán lỗi Kubernetes client ngay trong log của tiến trình đó.
+Applications do not depend on an additional Discovery Server service. The development team directly controls the application's discovery scope and can diagnose Kubernetes client errors directly in that process's logs.
 
-Với số workload nhỏ và phạm vi đọc hẹp, đây có thể là cách triển khai dễ hiểu: mỗi ứng dụng có ServiceAccount riêng, quyền rõ ràng và một đường truy cập API server.
+With a small number of workloads and narrow read scope, this can be a straightforward deployment model: each application has its own ServiceAccount, clear permissions, and a single path to the API server.
 
-### Chi phí
+### Costs
 
-Mỗi workload có nhu cầu discovery phải được quản lý credential, quyền và kết nối tới Kubernetes API. Khi scale số replica, số Kubernetes client hoạt động cũng tăng.
+Each workload requiring discovery must have its credentials, permissions, and connection to the Kubernetes API managed. When scaling replica counts, the number of active Kubernetes clients also grows.
 
-Việc thay đổi cấu hình discovery hoặc nâng cấp thư viện có thể cần phối hợp qua nhiều ứng dụng. Nếu mỗi nhóm tự mở rộng quyền hoặc phạm vi namespace, chi phí quản trị tăng ngay cả khi nghiệp vụ không thay đổi.
+Changing discovery configuration or upgrading libraries may require coordination across many applications. If each team independently expands permissions or namespace scopes, management overhead increases even when business logic does not change.
 
-## 3. Phương án B: ứng dụng truy cập qua Discovery Server
+## 3. Option B: Applications Access via Discovery Server
 
-Ứng dụng dùng HTTP-based DiscoveryClient. Discovery Server là thành phần truy cập Kubernetes API; ứng dụng hỏi server để lấy dữ liệu discovery.
+Applications use an HTTP-based DiscoveryClient. Discovery Server is the component that accesses the Kubernetes API; applications query the server to retrieve discovery data.
 
 ```mermaid
 flowchart LR
     A["order-service + HTTP DiscoveryClient"] -->|"HTTP discovery"| D["Discovery Server"]
-    D -->|"Đọc hoặc theo dõi tài nguyên"| K["Kubernetes API server"]
-    A -->|"Request nghiệp vụ sau khi chọn đích"| I["inventory backend"]
+    D -->|"Read or watch resources"| K["Kubernetes API server"]
+    A -->|"Business request after target selection"| I["inventory backend"]
 ```
 
-Mô hình này tách hai quan hệ truy cập:
+This model separates two access relationships:
 
-- Quan hệ `Discovery Server → Kubernetes API`: cần danh tính và quyền Kubernetes phù hợp.
-- Quan hệ `ứng dụng → Discovery Server`: cần địa chỉ, kết nối và cơ chế kiểm soát truy cập được thiết kế cho HTTP endpoint đó.
+- `Discovery Server → Kubernetes API` relationship: requires an appropriate Kubernetes identity and permissions.
+- `Application → Discovery Server` relationship: requires an address, connectivity, and access control mechanisms designed for that HTTP endpoint.
 
-Server có thể phục vụ nhiều ứng dụng. Tuy nhiên, một response discovery không đồng nghĩa với một lần server vừa đọc mới toàn bộ Kubernetes API. Độ mới của dữ liệu phải được đánh giá theo chuỗi cập nhật thực tế.
+The server can serve many applications. However, a discovery response does not mean the server just performed a fresh read of the entire Kubernetes API. Data freshness must be evaluated along the actual update chain.
 
-### Lợi ích
+### Benefits
 
-Nhóm nền tảng có thể quản lý quyền và cấu hình đọc Kubernetes tại một thành phần riêng. Các ứng dụng chỉ cần giao diện discovery thay vì mang theo Kubernetes client phục vụ mục đích này.
+The platform team can manage permissions and Kubernetes read configuration in a dedicated component. Applications only need the discovery interface rather than carrying a Kubernetes client for this purpose.
 
-Việc thu hẹp phạm vi discovery hoặc cập nhật thành phần giao tiếp với API server có một nơi quản lý tập trung hơn. Lợi ích này rõ hơn khi nhiều ứng dụng có chung phạm vi khám phá và chung yêu cầu vận hành.
+Narrowing discovery scope or updating the component that communicates with the API server has a more centralized place to manage. This benefit is clearer when multiple applications share the same discovery scope and operational requirements.
 
-### Chi phí
+### Costs
 
-Hệ thống thêm Deployment, Service, tài nguyên tính toán và đường HTTP cần theo dõi. Discovery Server trở thành dependency dùng chung: sự cố server có thể ảnh hưởng đồng thời tới nhiều ứng dụng.
+The system adds a Deployment, Service, compute resources, and an HTTP path to monitor. Discovery Server becomes a shared dependency: a server outage can affect multiple applications simultaneously.
 
-Server và HTTP client cần được quản lý tương thích phiên bản. Các ứng dụng cũng cần chính sách timeout và cách xử lý lỗi rõ ràng khi không lấy được danh sách instance.
+The server and HTTP clients must be managed for version compatibility. Applications also need clear timeout policies and error handling when they cannot retrieve the instance list.
 
-### Vị trí cấu hình có ý nghĩa
+### Where Configuration Matters
 
-Tài liệu [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html) phân biệt client trực tiếp với HTTP client và chỉ rõ rằng phạm vi namespace của HTTP discovery được thiết lập ở server.
+The [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html) documentation distinguishes the direct client from the HTTP client and explicitly states that the namespace scope for HTTP discovery is configured on the server.
 
-Ví dụ, đặt `namespaces: [shop]` chỉ trong ứng dụng HTTP client không phải cách bảo đảm server chỉ đọc namespace `shop`. Phải cấu hình chính server và cấp quyền tương ứng. Không mặc định mọi thuộc tính discovery đều được chuyển qua HTTP để server áp dụng theo từng request.
+For example, setting `namespaces: [shop]` only in the HTTP client application does not guarantee that the server reads only the `shop` namespace. You must configure the server itself and grant corresponding permissions. Do not assume all discovery properties are forwarded over HTTP for the server to apply per request.
 
-## 4. So sánh theo tiêu chí triển khai
+## 4. Comparison by Deployment Criteria
 
-Bảng dưới là phân tích kiến trúc cho tình huống trong bài, không phải cam kết hiệu năng của một phiên bản thư viện.
+The table below is an architectural analysis for the scenario in this lesson, not a performance guarantee of a specific library version.
 
-| Tiêu chí | Truy cập API trực tiếp | Qua Discovery Server |
+| Criterion | Direct API access | Via Discovery Server |
 | --- | --- | --- |
-| Nơi đặt Kubernetes client | Trong mỗi ứng dụng dùng discovery | Trong Discovery Server |
-| Danh tính đọc tài nguyên | ServiceAccount hoặc credential của từng ứng dụng | ServiceAccount hoặc credential của server |
-| Dependency thêm cho discovery | Kết nối tới Kubernetes API | Kết nối tới server; server kết nối tới Kubernetes API |
-| Quản lý phạm vi khám phá | Phân tán theo cấu hình ứng dụng | Tập trung ở server hoặc từng nhóm server |
-| Số nơi cần RBAC đọc discovery | Tăng theo số danh tính ứng dụng | Có thể gom về danh tính server |
-| Chi phí vận hành thành phần mới | Không thêm Discovery Server | Cần deploy, giám sát, nâng cấp và bảo đảm khả dụng cho server |
-| Điểm sự cố bổ sung | Không có lớp Discovery Server | HTTP endpoint, DNS và replica của server |
-| Phạm vi ảnh hưởng của lỗi client | Thường gắn với workload có lỗi | Lỗi server dùng chung có thể ảnh hưởng nhiều workload |
-| Khả năng nhìn thấy metadata | Theo quyền và cấu hình của ứng dụng | Theo dữ liệu server đọc và cho phép bên gọi nhận |
-| Truy cập backend nghiệp vụ | Vẫn phải kết nối được tới backend | Vẫn phải kết nối được tới backend |
+| Where the Kubernetes client lives | Inside each application using discovery | Inside Discovery Server |
+| Identity reading resources | ServiceAccount or credentials of each application | ServiceAccount or credentials of the server |
+| Added dependency for discovery | Connection to Kubernetes API | Connection to server; server connects to Kubernetes API |
+| Discovery scope management | Distributed across application configurations | Centralized at the server or server groups |
+| Number of places needing discovery RBAC | Grows with the number of application identities | Can be consolidated onto the server identity |
+| Operational cost of new component | No Discovery Server added | Must deploy, monitor, upgrade, and ensure availability for the server |
+| Additional point of failure | No Discovery Server layer | HTTP endpoint, DNS, and server replicas |
+| Blast radius of client errors | Usually tied to the failing workload | Failure of a shared server can impact many workloads |
+| Metadata visibility | According to application permissions and configuration | According to data the server reads and allows callers to receive |
+| Business backend access | Still must be able to connect to backends | Still must be able to connect to backends |
 
-Giảm số nơi có quyền Kubernetes không tự động tạo ra phân quyền metadata theo từng tenant. Một server được phép đọc nhiều namespace có thể trở thành nơi tập hợp dữ liệu của nhiều nhóm. Nếu cần cách ly, phải thiết kế ranh giới server, namespace, mạng và kiểm soát truy cập phù hợp.
+Reducing the number of places holding Kubernetes permissions does not automatically create per-tenant metadata authorization. A server allowed to read multiple namespaces can become an aggregation point for data from many teams. If isolation is needed, design appropriate server, namespace, network, and access control boundaries.
 
-## 5. Đặt RBAC ở đúng thành phần
+## 5. Placing RBAC on the Right Component
 
-Trong phương án trực tiếp, `order-service` cần quyền đọc những tài nguyên mà implementation discovery sử dụng. Trong phương án HTTP, quyền đó thuộc Discovery Server nếu `order-service` không còn thành phần nào khác gọi Kubernetes API.
+In the direct option, `order-service` needs permission to read the resources used by the discovery implementation. In the HTTP option, those permissions belong to Discovery Server if `order-service` has no other component calling the Kubernetes API.
 
-Ví dụ quyền đọc discovery trong namespace `shop`:
+Example discovery read permissions in the `shop` namespace:
 
 ```yaml
 apiVersion: v1
@@ -163,24 +163,24 @@ roleRef:
   name: discovery-reader
 ```
 
-Đây là ví dụ phục vụ cả đường Endpoints và EndpointSlice, có đọc Pod. Nó không khẳng định mọi cấu hình discovery đều cần toàn bộ các quyền trên. Khi triển khai, đối chiếu đường tài nguyên và tính năng thực sự dùng để thu hẹp quyền.
+This example covers both the Endpoints and EndpointSlice paths, including reading Pods. It does not claim every discovery configuration requires all of the above permissions. When deploying, cross-check the resource paths and features actually used to narrow permissions.
 
-Theo [RBAC của Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/), Role và RoleBinding trên giới hạn quyền theo namespace. Khi đọc nhiều namespace, cần bố trí binding tương ứng hoặc sử dụng cơ chế cấp quyền phù hợp; không tự chuyển sang quyền toàn cluster chỉ để hết lỗi.
+According to [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/), the Role and RoleBinding above scope permissions to a namespace. When reading multiple namespaces, arrange corresponding bindings or use an appropriate authorization mechanism; do not switch to cluster-wide permissions just to make errors go away.
 
-Gắn ServiceAccount theo phương án được chọn:
+Attach the ServiceAccount according to the chosen option:
 
-| Phương án thực hành | Pod được gắn `serviceAccountName: discovery-reader` |
+| Practice option | Pod assigned `serviceAccountName: discovery-reader` |
 | --- | --- |
-| A — trực tiếp | Pod của `order-service` |
-| B — HTTP | Pod của Discovery Server |
+| A — direct | Pod of `order-service` |
+| B — HTTP | Pod of Discovery Server |
 
-Hai dòng này là hai lựa chọn thay thế cho bài thực hành. Trong hệ thống thật, nên dùng tên và danh tính thể hiện rõ từng workload; tránh chia sẻ một ServiceAccount giữa các ứng dụng không cần chung quyền.
+These two rows are two alternative choices for the hands-on exercise. In a real system, use names and identities that clearly reflect each workload; avoid sharing one ServiceAccount across applications that do not need shared permissions.
 
-Quyền đọc ConfigMap hoặc Secret không nằm trong nhu cầu discovery của ví dụ. Nếu ứng dụng còn dùng chúng qua Kubernetes API, đó là nhu cầu và bộ quyền riêng cần đánh giá trước khi gỡ credential khỏi ứng dụng.
+Permissions to read ConfigMaps or Secrets are not part of the discovery needs in this example. If the application still uses them via the Kubernetes API, that is a separate requirement and permission set to evaluate before removing credentials from the application.
 
-### Kiểm tra quyền bằng danh tính dự kiến
+### Checking Permissions Using the Intended Identity
 
-Người vận hành có quyền impersonation phù hợp có thể chạy các lệnh minh họa:
+An operator with appropriate impersonation permissions can run the following illustrative commands:
 
 ```bash
 kubectl auth can-i list services   --namespace shop   --as system:serviceaccount:shop:discovery-reader
@@ -188,15 +188,15 @@ kubectl auth can-i list services   --namespace shop   --as system:serviceaccount
 kubectl auth can-i watch endpointslices.discovery.k8s.io   --namespace shop   --as system:serviceaccount:shop:discovery-reader
 ```
 
-Kết quả `yes` chỉ xác nhận phép kiểm tra quyền tương ứng. Nó chưa chứng minh ứng dụng đang dùng đúng ServiceAccount, kết nối mạng đã thông hoặc dữ liệu discovery đã sẵn sàng.
+A `yes` result only confirms the corresponding permission check. It does not prove the application is using the right ServiceAccount, that network connectivity is open, or that discovery data is ready.
 
-## 6. Cấu hình mẫu cho hai phương án
+## 6. Sample Configurations for Both Options
 
-Các đoạn sau dành cho một dự án Spring Boot đã được quản lý bằng Spring Cloud BOM tương thích. Chọn phiên bản theo bộ dependency của dự án và đối chiếu tài liệu cùng nhánh phiên bản; không sao chép tag image cũ chỉ vì nó xuất hiện trong một ví dụ.
+The snippets below are for a Spring Boot project already managed with a compatible Spring Cloud BOM. Choose versions according to your project's dependency set and consult documentation for the same version branch; do not copy an old image tag just because it appears in an example.
 
-### 6.1. Client truy cập API trực tiếp
+### 6.1. Direct API Access Client
 
-Chọn một implementation Kubernetes client. Ví dụ Fabric8:
+Choose a Kubernetes client implementation. For example, Fabric8:
 
 ```xml
 <dependency>
@@ -205,7 +205,7 @@ Chọn một implementation Kubernetes client. Ví dụ Fabric8:
 </dependency>
 ```
 
-Cấu hình của `order-service`:
+Configuration of `order-service`:
 
 ```yaml
 spring:
@@ -222,13 +222,13 @@ spring:
         primary-port-name: http
 ```
 
-Pod ứng dụng trong cluster cần danh tính được cấp quyền như mục 5. Không nhúng token Kubernetes vào mã nguồn hoặc cấu hình mẫu.
+The application Pod in the cluster needs an identity granted permissions as in section 5. Do not embed Kubernetes tokens in source code or sample configurations.
 
-Ví dụ chủ động chọn EndpointSlice. Dữ liệu endpoint của Service được chia thành các đối tượng EndpointSlice; cần xét đầy đủ các slice liên quan, không coi một slice là toàn bộ backend. Xem [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/). Implementation discovery xử lý việc chuyển dữ liệu này thành các instance.
+The example explicitly chooses EndpointSlice. A Service's endpoint data is split into EndpointSlice objects; inspect all relevant slices rather than treating a single slice as the entire backend. See [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/). The discovery implementation handles converting this data into instances.
 
-### 6.2. Client truy cập qua HTTP
+### 6.2. HTTP Access Client
 
-Thay starter trực tiếp bằng starter HTTP discovery:
+Replace the direct starter with the HTTP discovery starter:
 
 ```xml
 <dependency>
@@ -237,7 +237,7 @@ Thay starter trực tiếp bằng starter HTTP discovery:
 </dependency>
 ```
 
-Cấu hình của `order-service`:
+Configuration of `order-service`:
 
 ```yaml
 spring:
@@ -250,13 +250,13 @@ spring:
         discovery-server-url: http://discovery-server.shop.svc.cluster.local:8761
 ```
 
-`discovery-server-url` là thuộc tính được công bố trong [Common application properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). URL phải trỏ tới Service hoặc endpoint của Discovery Server thực tế, khớp scheme và cổng đã triển khai.
+`discovery-server-url` is a property documented in [Common application properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). The URL must point to the actual Discovery Server Service or endpoint, matching the deployed scheme and port.
 
-Không giữ cả hai starter với kỳ vọng framework tự chọn đúng phương án. Hãy kiểm soát dependency và cấu hình để biết implementation nào đang cung cấp `DiscoveryClient`.
+Do not keep both starters expecting the framework to automatically pick the right option. Control dependencies and configuration so you know which implementation is providing `DiscoveryClient`.
 
-### 6.3. Phía Discovery Server
+### 6.3. Discovery Server Side
 
-Giả định đã có image Discovery Server tương thích và Deployment của server. Đoạn dưới là **một phần Pod template**, không phải manifest độc lập; ghép vào container hiện có mang tên `discovery-server`:
+Assume a compatible Discovery Server image and server Deployment already exist. The snippet below is **part of a Pod template**, not a standalone manifest; merge it into the existing container named `discovery-server`:
 
 ```yaml
 spec:
@@ -276,9 +276,9 @@ spec:
               value: http
 ```
 
-Deployment này chạy trong namespace `shop` để sử dụng ServiceAccount cùng namespace. Image, selector, labels, resources và probes vẫn phải được định nghĩa trong Deployment đầy đủ.
+This Deployment runs in the `shop` namespace to use the ServiceAccount in the same namespace. Image, selector, labels, resources, and probes must still be defined in the full Deployment.
 
-Service sau minh họa hợp đồng mạng khớp URL của client:
+The following Service illustrates the network contract matching the client's URL:
 
 ```yaml
 apiVersion: v1
@@ -296,13 +296,13 @@ spec:
   type: ClusterIP
 ```
 
-Ví dụ giả định Pod server có label `app: discovery-server` và container lắng nghe cổng 8761. Nếu server dùng cổng khác, phải sửa `targetPort`; nếu đổi cổng Service, phải sửa URL client tương ứng.
+The example assumes the server Pod has the label `app: discovery-server` and the container listens on port 8761. If the server uses another port, update `targetPort`; if the Service port changes, update the client URL accordingly.
 
-Nếu Pod HTTP client hoàn toàn không cần credential Kubernetes, có thể đánh giá `automountServiceAccountToken: false` cho Pod đó. Việc này cần xét cả những thành phần khác trong cùng Pod, thay vì suy ra chỉ từ starter discovery.
+If the HTTP client Pod completely lacks any need for Kubernetes credentials, you can evaluate setting `automountServiceAccountToken: false` on that Pod. This requires checking all other components in the same Pod, rather than inferring it solely from the discovery starter.
 
-## 7. Code ứng dụng giữ cùng abstraction
+## 7. Application Code Keeps the Same Abstraction
 
-Trong dự án có Spring Web, code quan sát discovery có thể giữ nguyên khi đổi implementation. Ứng dụng chính sử dụng `@SpringBootApplication` và `@EnableDiscoveryClient`, còn controller nằm trong package được component scan.
+In a project with Spring Web, discovery observation code can stay the same when swapping implementations. The main application uses `@SpringBootApplication` and `@EnableDiscoveryClient`, and the controller resides in a component-scanned package.
 
 ```java
 package example.discovery;
@@ -348,121 +348,121 @@ public class InventoryDiscoveryController {
 }
 ```
 
-Ví dụ dùng Java có hỗ trợ record và `Stream.toList()`, chẳng hạn Java 17 trở lên nếu phù hợp với bộ Spring Boot đã chọn. Controller chỉ trả các trường cần quan sát, không xuất toàn bộ metadata.
+The example uses a Java version supporting records and `Stream.toList()`, such as Java 17 or higher if compatible with the selected Spring Boot version. The controller only returns fields needed for observation, without exposing all metadata.
 
-Endpoint nội bộ cần được đặt trong phạm vi truy cập phù hợp. Nó giúp kiểm tra ứng dụng nhìn thấy instance nào, nhưng chưa gọi API của `inventory` và chưa chứng minh backend phục vụ thành công.
+The internal endpoint should be placed within an appropriate access scope. It helps verify which instances the application sees, but does not call the `inventory` API and does not prove the backend is serving successfully.
 
-Có ba kết quả cần phân biệt:
+There are three outcomes to distinguish:
 
-- Có danh sách instance: lớp discovery đã trả được thông tin.
-- Danh sách rỗng: không có instance phù hợp trong góc nhìn hiện tại; cần kiểm tra tên, phạm vi, readiness và cấu hình lọc.
-- Exception hoặc timeout: đã có lỗi khi thực hiện discovery; không nên tự đổi thành danh sách rỗng mà làm mất nguyên nhân.
+- Instance list present: the discovery layer returned information.
+- Empty list: no matching instances in the current view; check the name, scope, readiness, and filter configuration.
+- Exception or timeout: an error occurred while performing discovery; do not silently turn it into an empty list and hide the root cause.
 
-Nếu dùng Spring Cloud LoadBalancer, phải tích hợp nó vào HTTP client riêng. Chỉ thêm starter discovery không khiến mọi lời gọi bằng tên dịch vụ tự động được cân bằng qua các Pod.
+If using Spring Cloud LoadBalancer, integrate it into the HTTP client separately. Simply adding the discovery starter does not make all calls using a service name automatically load-balanced across Pods.
 
-## 8. Cache, độ trễ cập nhật và tải hệ thống
+## 8. Caching, Update Latency, and System Load
 
-So sánh hiệu năng cần tách ba loại hoạt động:
+Performance comparison needs to separate three kinds of activity:
 
-1. Kubernetes client đồng bộ dữ liệu tài nguyên từ API server.
-2. Ứng dụng gọi API discovery hoặc lấy dữ liệu từ một cache đã cấu hình.
-3. Ứng dụng gửi request nghiệp vụ tới backend.
+1. The Kubernetes client synchronizes resource data from the API server.
+2. The application calls the discovery API or reads data from a configured cache.
+3. The application sends business requests to the backend.
 
-Một kiến trúc có ít Kubernetes client hơn vẫn có thể phát sinh nhiều request HTTP tới Discovery Server. Một kiến trúc trực tiếp vẫn có thể phục vụ nhiều lần hỏi discovery từ dữ liệu đã đồng bộ. Vì vậy, không dùng số request nghiệp vụ làm đại diện mặc định cho số lần đọc Kubernetes API.
+An architecture with fewer Kubernetes clients can still generate many HTTP requests to Discovery Server. A direct architecture can still serve many discovery queries from already-synchronized data. Therefore, do not use the business request count as a default proxy for the number of Kubernetes API reads.
 
-### Ví dụ ước lượng số client
+### Example Client Count Estimation
 
-Giả sử có 20 ứng dụng, mỗi ứng dụng 5 replica:
-
-```text
-Tổng số Pod ứng dụng = 20 × 5 = 100
-
-Phương án trực tiếp:
-    có thể có Kubernetes discovery client trong 100 Pod
-
-Phương án HTTP, server có 3 replica:
-    có thể có Kubernetes discovery client trong 3 Pod server
-    100 Pod ứng dụng gọi HTTP discovery
-```
-
-Đây là ước lượng số tiến trình chứa client theo giả định của ví dụ. Nó không chứng minh tải API giảm chính xác 100/3 lần: số namespace, loại tài nguyên, selector, watch, relist, quá trình khởi động và cơ chế cache đều ảnh hưởng kết quả.
-
-### Độ mới là thuộc tính của cả chuỗi
-
-Với mô hình HTTP, có thể hình dung:
+Suppose there are 20 applications, each with 5 replicas:
 
 ```text
-Thay đổi trạng thái backend
-    → dữ liệu Kubernetes được cập nhật
-    → Discovery Server quan sát thay đổi
-    → HTTP client nhận góc nhìn mới
-    → cache phía ứng dụng hoặc LoadBalancer được cập nhật nếu có
-    → lần chọn instance tiếp theo dùng dữ liệu mới
+Total application Pods = 20 × 5 = 100
+
+Direct option:
+    there may be Kubernetes discovery clients in 100 Pods
+
+HTTP option, server has 3 replicas:
+    there may be Kubernetes discovery clients in 3 server Pods
+    100 application Pods call HTTP discovery
 ```
 
-Đây là mô hình phân tích; không khẳng định mọi triển khai đều bật đủ các tầng cache. Khi đo, chỉ tính các tầng thật sự tồn tại.
+This is an estimate of the number of processes holding a client under the example's assumptions. It does not prove API load decreases by an exact factor of 100/3: namespace count, resource types, selectors, watches, relists, startup sequences, and caching mechanisms all affect the outcome.
 
-Ví dụ một Pod cũ bị loại khỏi endpoint nhưng ứng dụng vẫn chọn nó trong một khoảng ngắn. Cần xác định dữ liệu còn cũ ở Kubernetes, ở server, ở HTTP client hay ở supplier của LoadBalancer. Giảm một khoảng thời gian ở tầng không giữ dữ liệu cũ sẽ không giải quyết nguyên nhân.
+### Freshness Is a Property of the Entire Chain
 
-## 9. Khả dụng và cách xử lý lỗi
+With the HTTP model, you can picture:
 
-Discovery thành công và request nghiệp vụ thành công là hai điều kiện khác nhau. Cần quan sát chúng riêng để tránh sửa nhầm lớp.
+```text
+Backend state changes
+    → Kubernetes data is updated
+    → Discovery Server observes the change
+    → HTTP client receives the new view
+    → Application-side or LoadBalancer cache updates if present
+    → Next instance selection uses new data
+```
 
-| Tình huống | Phân tích với client trực tiếp | Phân tích với HTTP client |
+This is an analytical model; it does not assert that every deployment enables all cache layers. When measuring, count only the layers that actually exist.
+
+For example, an old Pod is removed from endpoints, yet the application still selects it for a short interval. Determine whether stale data remains in Kubernetes, the server, the HTTP client, or the LoadBalancer supplier. Reducing a duration at a layer that is not holding stale data will not fix the cause.
+
+## 9. Availability and Error Handling
+
+Successful discovery and successful business requests are two different conditions. Observe them separately to avoid fixing the wrong layer.
+
+| Scenario | Analysis with direct client | Analysis with HTTP client |
 | --- | --- | --- |
-| Không đọc được Kubernetes API | Kiểm tra credential, RBAC, TLS và mạng của Pod ứng dụng | Kiểm tra các yếu tố đó ở Pod server |
-| Không gọi được Discovery Server | Không thuộc đường discovery của phương án này | Kiểm tra URL, DNS, Service, replica và timeout |
-| Có instance nhưng gọi backend thất bại | Kiểm tra đường mạng, cổng và backend | Cũng phải kiểm tra đường mạng, cổng và backend |
-| Có tên Service nhưng danh sách instance rỗng | Kiểm tra selector, readiness và phạm vi khám phá | Kiểm tra thêm góc nhìn dữ liệu phía server |
-| Dữ liệu còn cũ sau rollout | Kiểm tra đồng bộ và các cache đang dùng | Theo dõi thêm tầng server và đường HTTP |
-| Ứng dụng vừa khởi động không discovery được | Xem lỗi khởi tạo và đồng bộ dữ liệu của client | Kiểm tra server đã sẵn sàng và có dữ liệu chưa |
+| Cannot read Kubernetes API | Check credentials, RBAC, TLS, and network of application Pod | Check those factors on the server Pod |
+| Cannot reach Discovery Server | Not part of this option's discovery path | Check URL, DNS, Service, replicas, and timeouts |
+| Instances exist but backend call fails | Check network path, port, and backend | Also check network path, port, and backend |
+| Service name exists but instance list is empty | Check selector, readiness, and discovery scope | Also check the server-side data view |
+| Data stays stale after rollout | Check synchronization and active caches | Also inspect the server layer and HTTP path |
+| Newly started application fails discovery | Check client initialization and data sync errors | Check whether server is ready and has data |
 
-Không mặc định cache sẽ cho phép hệ thống hoạt động khi dependency mất kết nối. Khả năng dùng dữ liệu cũ, thời hạn giữ và hành vi khi khởi động phải được xác định theo implementation, cấu hình và yêu cầu của ứng dụng.
+Do not assume caching will allow the system to keep working when the dependency loses connectivity. Whether stale data can be used, retention duration, and startup behavior must be verified against the implementation, configuration, and application requirements.
 
-### Thiết kế timeout và retry
+### Designing Timeouts and Retries
 
-Timeout discovery cần nằm trong ngân sách thời gian của thao tác đang chờ kết quả. Nếu nhiều lớp cùng retry, số lần thử có thể nhân lên và làm request trễ hơn dự kiến.
+Discovery timeouts must fit within the time budget of the operation waiting for the result. If multiple layers retry at the same time, attempt counts can multiply and delay requests beyond expectations.
 
-Một chính sách có thể là fail rõ ràng khi không có dữ liệu, hoặc tạm dùng kết quả cũ trong một thời hạn đã chấp nhận. Đây là lựa chọn thiết kế cần triển khai và quan sát; không phải hành vi dự phòng tự động của mọi DiscoveryClient.
+A policy can be to fail explicitly when data is unavailable, or temporarily use stale results within an accepted window. This is a design choice that must be implemented and observed; it is not an automatic fallback behavior of every DiscoveryClient.
 
-### Nhiều replica server
+### Multiple Server Replicas
 
-Nhiều replica phía sau một Kubernetes Service giúp tránh phụ thuộc vào một Pod server duy nhất, nhưng vẫn cần theo dõi:
+Multiple replicas behind a Kubernetes Service avoid depending on a single server Pod, but still require monitoring:
 
-- Replica có được phân bố và cấp tài nguyên phù hợp không.
-- Server đã sẵn sàng trả discovery hữu ích hay mới chỉ mở được cổng HTTP.
-- Các replica có cấu hình phạm vi discovery thống nhất không.
-- Sau rollout hoặc mất kết nối API, dữ liệu từng replica hội tụ ra sao.
+- Are replicas properly distributed and provisioned with resources?
+- Is the server ready to return useful discovery data rather than just opening its HTTP port?
+- Do replicas have consistent discovery scope configuration?
+- After a rollout or API disconnect, how does each replica's data converge?
 
-Không giả định các replica có cache dùng chung hoặc cùng một snapshot tại mọi thời điểm. Khi gặp kết quả thay đổi giữa các lần gọi, nên so sánh dữ liệu theo từng replica.
+Do not assume replicas share a cache or hold the exact same snapshot at every moment. When encountering inconsistent results across calls, compare data per replica.
 
-## 10. Ứng dụng ngoài cluster và ranh giới bảo mật
+## 10. Out-of-Cluster Applications and Security Boundaries
 
-Discovery Server có thể giúp ứng dụng không cần trực tiếp mang credential Kubernetes để hỏi discovery. Tuy nhiên, khả năng gọi server và khả năng gọi backend là hai vấn đề mạng riêng.
+Discovery Server can help applications avoid directly carrying Kubernetes credentials to query discovery. However, the ability to reach the server and the ability to reach backends are two separate network problems.
 
-Ví dụ laptop gọi được một Discovery Server đã được công bố ra ngoài. Server trả về `10.244.2.15:8080`. Nếu laptop không có route tới mạng Pod đó, request nghiệp vụ vẫn thất bại dù discovery trả về hợp lệ.
+For example, a laptop can reach an externally exposed Discovery Server. The server returns `10.244.2.15:8080`. If the laptop has no route to that Pod network, business requests still fail even though discovery returned a valid response.
 
-Các lựa chọn kết nối như VPN, gateway hoặc một endpoint được công bố cho client ngoài cluster cần được thiết kế riêng. Discovery Server không tự làm nhiệm vụ proxy hay chuyển địa chỉ Pod thành địa chỉ công khai.
+Connectivity options such as VPNs, gateways, or an endpoint exposed for out-of-cluster clients must be designed separately. Discovery Server does not act as a proxy or translate Pod addresses into public addresses.
 
-Về quyền, cần phân biệt:
+Regarding permissions, distinguish between:
 
-- RBAC Kubernetes bảo vệ việc server đọc API tài nguyên.
-- Kiểm soát truy cập HTTP bảo vệ việc ứng dụng xem dữ liệu do server cung cấp.
-- Chính sách mạng kiểm soát các đường kết nối giữa những thành phần liên quan.
+- Kubernetes RBAC protects the server reading resource APIs.
+- HTTP access control protects applications viewing data provided by the server.
+- Network policies govern connectivity paths between the involved components.
 
-Không suy ra caller chỉ thấy dữ liệu của namespace mình vì server đã có RoleBinding. Server thường truy cập API bằng danh tính của chính server; nếu muốn phân quyền theo caller thì phải có thiết kế hỗ trợ rõ ràng.
+Do not infer that callers only see their own namespace's data just because the server has a RoleBinding. The server typically accesses the API using its own identity; if per-caller authorization is desired, there must be an explicit supporting design.
 
-Ngoài địa chỉ instance, label và annotation có thể mang thông tin vận hành. Cần lựa chọn metadata phục vụ discovery theo nhu cầu, tránh đưa bí mật vào những trường được phân phối cho nhiều client.
+In addition to instance addresses, labels and annotations can carry operational information. Select metadata for discovery according to actual needs, and avoid putting secrets into fields distributed to many clients.
 
-## 11. Quy trình thực hành so sánh công bằng
+## 11. Fair Comparison Practice Workflow
 
-Phần này là kịch bản thực hành cho người học. Các lệnh và thay đổi triển khai được thực hiện trong môi trường thử nghiệm có quyền phù hợp.
+This section is a hands-on scenario for learners. Commands and deployment changes are executed in a test environment with appropriate permissions.
 
-### Bước 1: cố định dữ liệu đầu vào
+### Step 1: Fix the Input Data
 
-Chuẩn bị Service `inventory` trong namespace `shop`, có hai Pod ready và cổng nghiệp vụ được đặt tên `http`. Giữ nguyên selector, số replica và quy tắc chọn cổng khi chuyển phương án.
+Prepare the `inventory` Service in the `shop` namespace, with two ready Pods and the business port named `http`. Keep the selector, replica count, and port selection rules unchanged when switching options.
 
-Kiểm tra tài nguyên nền:
+Inspect baseline resources:
 
 ```bash
 kubectl get service inventory --namespace shop
@@ -470,57 +470,57 @@ kubectl get service inventory --namespace shop
 kubectl get endpointslices --namespace shop   --selector kubernetes.io/service-name=inventory
 ```
 
-EndpointSlice có thể có nhiều đối tượng. Đối chiếu địa chỉ và điều kiện readiness, không chỉ đếm số dòng đối tượng.
+EndpointSlices may have multiple objects. Cross-check addresses and readiness conditions, not just the line count of objects.
 
-### Bước 2: quan sát phương án trực tiếp
+### Step 2: Observe the Direct Option
 
-Chạy `order-service` với starter trực tiếp, cấu hình namespace và ServiceAccount được cấp quyền. Gọi endpoint nội bộ trong mục 7 từ vị trí được phép.
+Run `order-service` with the direct starter, configured namespace, and authorized ServiceAccount. Call the internal endpoint in section 7 from a permitted location.
 
-Ghi nhận tập host/port, thời gian phản hồi và log liên quan tới discovery. Không dùng thứ tự instance làm tiêu chí bằng nhau.
+Record the host/port set, response times, and discovery-related logs. Do not use instance ordering as an equality criterion.
 
-### Bước 3: chuyển sang phương án HTTP
+### Step 3: Switch to the HTTP Option
 
-Triển khai server có quyền và phạm vi tương đương; chuyển ứng dụng sang HTTP starter cùng URL đúng. Nếu ứng dụng không còn nhu cầu đọc Kubernetes API nào khác, tách quyền đọc discovery khỏi danh tính của nó.
+Deploy a server with equivalent permissions and scope; switch the application to the HTTP starter with the right URL. If the application has no other need to read the Kubernetes API, remove discovery read permissions from its identity.
 
-So sánh tập backend nhìn thấy được với phương án trước. Nếu khác nhau, kiểm tra namespace, readiness, tài nguyên endpoint, cổng chính và phiên bản trước khi kết luận implementation bị lỗi.
+Compare the visible backend set with the previous option. If they differ, check namespace, readiness, endpoint resources, primary port, and versions before concluding the implementation is buggy.
 
-### Bước 4: quan sát thay đổi và sự cố
+### Step 4: Observe Changes and Failures
 
-Trong môi trường thử nghiệm, lần lượt thay đổi số backend hoặc readiness, rồi mô phỏng mất kết nối ở từng đường đã xác định. Ghi lại thời điểm thay đổi nguồn và thời điểm ứng dụng thấy danh sách mới.
+In the test environment, sequentially vary the backend count or readiness, then simulate disconnects on each identified path. Record the timestamp of the source change and the timestamp when the application sees the updated list.
 
-Không đồng thời cắt cả đường discovery và đường nghiệp vụ, vì khi đó khó xác định nguyên nhân. Với phương án HTTP, theo dõi riêng kết nối ứng dụng–server và server–API.
+Do not sever both the discovery path and the business path simultaneously, as that makes isolating the cause difficult. With the HTTP option, monitor the application–server and server–API connections separately.
 
-### Bước 5: đưa ra quyết định từ số liệu
+### Step 5: Decide Based on Metrics
 
-| Số liệu | Điều cần trả lời |
+| Metric | Question to answer |
 | --- | --- |
-| Thời gian khởi tạo discovery | Ứng dụng có sẵn sàng trong thời hạn triển khai không |
-| Độ trễ nhận thay đổi backend | Có đáp ứng yêu cầu rollout và loại bỏ endpoint cũ không |
-| Lỗi và thời gian chờ discovery | Người dùng hoặc tác vụ nghiệp vụ chịu ảnh hưởng thế nào |
-| Tải Kubernetes API theo danh tính | Có lợi ích đo được từ việc gom client không |
-| CPU, bộ nhớ và lưu lượng của server | Chi phí thành phần dùng chung có hợp lý không |
-| Lỗi khi gọi backend | Có vấn đề kết nối ngoài phạm vi discovery không |
+| Discovery initialization time | Is the application ready within the deployment window? |
+| Backend change propagation latency | Does it meet rollout and stale-endpoint removal requirements? |
+| Discovery errors and wait times | How are users or business jobs impacted? |
+| Kubernetes API load by identity | Is there a measurable benefit from consolidating clients? |
+| Server CPU, memory, and traffic | Is the cost of the shared component justified? |
+| Errors when calling backends | Are there connectivity issues outside discovery's scope? |
 
-Các số liệu cần được thu trong điều kiện tương đương. Một lần gọi nhanh hơn trên laptop không đủ để quyết định kiến trúc production.
+Metrics must be collected under comparable conditions. A single faster call on a laptop is not enough to decide production architecture.
 
-## 12. Chọn phương án và giữ đúng phạm vi tính năng
+## 12. Choosing an Option and Maintaining Feature Scope
 
-Có thể ưu tiên truy cập trực tiếp khi ít workload cần discovery, quyền đọc hẹp và nhóm ứng dụng đã có khả năng vận hành Kubernetes client. Quyết định hợp lý nếu lợi ích của việc bỏ một dịch vụ phụ thuộc lớn hơn chi phí quản lý quyền tại các workload đó.
+Direct access may be preferred when few workloads need discovery, read permissions are narrow, and application teams already have the capability to operate Kubernetes clients. The decision makes sense if the benefit of avoiding an extra dependent service outweighs the cost of managing permissions on those workloads.
 
-Có thể ưu tiên Discovery Server khi nhiều ứng dụng có chung nhu cầu khám phá, nhóm nền tảng muốn quản lý riêng việc truy cập API và đủ năng lực vận hành dependency dùng chung. Khi đó, cần đưa server vào kế hoạch khả dụng, giám sát và nâng cấp cùng HTTP client.
+Discovery Server may be preferred when many applications share discovery needs, the platform team wants to manage API access separately, and there is sufficient capacity to operate a shared dependency. In that case, include the server in availability, monitoring, and upgrade plans alongside HTTP clients.
 
-Nếu mỗi nhóm có phạm vi dữ liệu rất khác nhau, hãy đánh giá nhiều server theo ranh giới tin cậy hoặc giữ client trực tiếp với quyền riêng. Không mở discovery toàn cluster chỉ để dùng một URL chung.
+If teams have vastly different data scopes, evaluate multiple servers aligned to trust boundaries or keep direct clients with separate permissions. Do not open cluster-wide discovery just to use a single shared URL.
 
-Trong phạm vi module Spring Cloud Kubernetes, những tính năng sau giải quyết các nhu cầu riêng:
+Within the scope of the Spring Cloud Kubernetes module, the following features address distinct needs:
 
-| Tính năng | Khi có ý nghĩa |
+| Feature | When it makes sense |
 | --- | --- |
-| DiscoveryClient trực tiếp | Ứng dụng cần khám phá instance bằng Kubernetes client |
-| HTTP DiscoveryClient và Discovery Server | Cần tách việc đọc Kubernetes API cho discovery sang server |
-| Spring Cloud LoadBalancer | Cần lựa chọn instance phía client và đã tích hợp vào đường gọi |
-| ConfigMap, Secret | Cần quản lý cấu hình hoặc dữ liệu nhạy cảm theo cơ chế phù hợp |
-| Configuration Watcher | Cần cơ chế theo dõi thay đổi cấu hình theo thiết kế triển khai |
+| Direct DiscoveryClient | Application needs to discover instances using a Kubernetes client |
+| HTTP DiscoveryClient and Discovery Server | Need to offload Kubernetes API reading for discovery to a server |
+| Spring Cloud LoadBalancer | Need client-side instance selection integrated into the call path |
+| ConfigMap, Secret | Need to manage configuration or sensitive data via appropriate mechanisms |
+| Configuration Watcher | Need a mechanism to watch configuration changes per deployment design |
 
-Việc chọn Discovery Server không tự chuyển các lần đọc ConfigMap hoặc Secret sang server này, cũng không thay Configuration Watcher. Một ứng dụng dùng HTTP discovery vẫn có thể có nhu cầu Kubernetes API khác; quyết định quyền và token phải dựa trên tổng nhu cầu đó.
+Choosing Discovery Server does not automatically move ConfigMap or Secret reads to this server, nor does it replace Configuration Watcher. An application using HTTP discovery may still have other Kubernetes API needs; permission and token decisions must be based on that total set of needs.
 
-Một quyết định kiến trúc đủ cụ thể nên ghi rõ: thành phần nào đọc Kubernetes API, namespace nào được đọc, client nhận những instance nào, đường mạng tới backend, thời hạn chấp nhận dữ liệu cũ và hành vi khi dependency discovery không sẵn sàng.
+A sufficiently concrete architectural decision should specify: which component reads the Kubernetes API, which namespaces are read, which instances clients receive, the network path to backends, the acceptable stale-data window, and behavior when the discovery dependency is unavailable.

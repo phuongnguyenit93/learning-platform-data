@@ -1,61 +1,61 @@
 # Dead-letter event
 
-Trong kiến trúc module, application event giúp module phát sự kiện nghiệp vụ mà không cần biết module nào sẽ xử lý. Cách tổ chức này giảm phụ thuộc trực tiếp và giữ ranh giới nghiệp vụ rõ ràng. Tuy vậy, sau khi một sự kiện được phát, listener vẫn có thể thất bại vì dịch vụ bên ngoài tạm ngừng, dữ liệu không hợp lệ, lỗi lập trình hoặc một điều kiện nghiệp vụ không còn đúng.
+In a modular architecture, application events allow a module to publish business events without knowing which modules will handle them. This organization reduces direct coupling and keeps business boundaries clear. Still, after an event is published, a listener can fail due to an external service outage, invalid data, a programming bug, or a business condition that no longer holds.
 
-Nếu chỉ ghi log rồi bỏ qua lỗi, hệ thống có thể mất một phần công việc cần hoàn tất. Nếu thử lại vô hạn, một sự kiện lỗi có thể chiếm tài nguyên và liên tục gây lỗi. **Dead-letter event** là cách đưa một publication đã hết khả năng thử lại tự động vào vùng cách ly có lưu vết, để con người hoặc một quy trình có kiểm soát quyết định cách xử lý tiếp theo.
+If the system merely logs and ignores the error, it can lose part of the work that needs to finish. If it retries infinitely, a failing event can consume resources and continuously raise errors. **Dead-letter event** handling is the practice of moving a publication that has exhausted automatic retries into an audited quarantine area, so a human or a controlled workflow can decide what to do next.
 
-Trong Spring Modulith, cần phân biệt hai phần: Event Publication Registry theo dõi việc giao một application event đến từng listener; chính sách dead-letter là phần ứng dụng thiết kế thêm để cách ly, kiểm tra, phát lại hoặc bù trừ các publication không thể xử lý. Registry cung cấp nền tảng bền vững cho việc theo dõi và thử lại, nhưng không tự biến mọi lỗi thành một dead-letter queue có chính sách nghiệp vụ hoàn chỉnh.
+In Spring Modulith, distinguish two parts: the Event Publication Registry tracks delivery of an application event to each listener; the dead-letter policy is designed additionally by the application to quarantine, inspect, replay, or compensate unprocessable publications. The registry provides a durable foundation for tracking and retrying, but does not automatically turn every error into a dead-letter queue with complete business policies.
 
-## 1. Phân biệt event, publication và dead letter
+## 1. Distinguishing event, publication, and dead letter
 
-Một application event biểu diễn một sự kiện đã xảy ra trong miền nghiệp vụ. Ví dụ, module Đơn hàng phát ra sự kiện OrderPaid sau khi thanh toán được xác nhận. Module Kho có thể nhận sự kiện để chuẩn bị giao hàng; module Kế toán có thể nhận cùng sự kiện để ghi nhận doanh thu.
+An application event represents an occurrence that has already happened in the business domain. For example, the Order module emits an OrderPaid event after payment confirmation. The Inventory module may receive the event to prepare shipment; the Accounting module may receive the same event to record revenue.
 
-Khi một event có nhiều listener, hệ thống cần theo dõi việc giao đến từng listener riêng biệt. Vì vậy, một event có thể tạo ra nhiều publication. Một listener hoàn tất không có nghĩa tất cả listener khác cũng đã hoàn tất.
+When an event has multiple listeners, the system must track delivery to each listener separately. Hence, one event can produce multiple publications. One listener finishing does not mean all other listeners have finished as well.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Application event | Sự kiện nghiệp vụ được module phát ra | OrderPaid |
-| Event publication | Một lần giao event đến một listener cụ thể | OrderPaid gửi đến ShippingListener |
-| Incomplete publication | Publication chưa được xác nhận hoàn tất | ShippingListener lỗi khi gọi dịch vụ vận chuyển |
-| Retry | Thực hiện lại một publication còn có khả năng thành công | Thử lại sau khi dịch vụ vận chuyển hoạt động |
-| Dead letter | Bản ghi cách ly publication đã hết lượt thử hoặc gặp lỗi không thể tự khắc phục | OrderPaid của ShippingListener bị đưa vào vùng cách ly |
-| Compensation | Hành động nghiệp vụ để xử lý hậu quả của một bước đã hoàn tất | Hoàn tiền khi không thể tiếp tục xử lý đơn |
+| Application event | Business event emitted by a module | OrderPaid |
+| Event publication | One delivery of an event to a specific listener | OrderPaid sent to ShippingListener |
+| Incomplete publication | Publication not yet confirmed as completed | ShippingListener fails calling shipping service |
+| Retry | Re-executing a publication that still has a chance to succeed | Retrying after the shipping service recovers |
+| Dead letter | Record quarantining a publication that exhausted attempts or hit an unrecoverable error | ShippingListener's OrderPaid moved to quarantine |
+| Compensation | Business action to address consequences of a completed step | Refunding when the order can no longer be processed |
 
-Dead letter gắn với **publication và listener cụ thể**, không nhất thiết gắn với toàn bộ event. Nếu module Kho đã xử lý thành công nhưng module Kế toán thất bại, không nên phát lại công việc cho module Kho chỉ vì publication của Kế toán còn lỗi.
+A dead letter is tied to a **specific publication and listener**, not necessarily to the entire event. If the Inventory module succeeded while the Accounting module failed, do not replay work for the Inventory module just because Accounting's publication is still failing.
 
-Một dead-letter record cần giữ đủ thông tin để nhận diện công việc bị lỗi, tìm nguyên nhân và quyết định cách khôi phục. Bản ghi thường gồm event ID, loại event, listener đích, payload hoặc tham chiếu payload, số lần thử, thời điểm lỗi đầu tiên và gần nhất, loại lỗi, thông báo lỗi, trạng thái xử lý và mã tương quan.
+A dead-letter record must hold enough information to identify the failed work, diagnose the cause, and decide on recovery. The record typically includes event ID, event type, target listener, payload or payload reference, attempt count, first and most recent failure timestamps, error type, error message, processing status, and correlation ID.
 
-## 2. Luồng xử lý từ publication đến dead letter
+## 2. Processing flow from publication to dead letter
 
-Với listener được theo dõi bởi Spring Modulith, Event Publication Registry ghi nhận publication và theo dõi trạng thái hoàn tất. Khi listener xử lý thành công, publication được đánh dấu hoàn tất. Khi listener ném exception, publication chưa được hoàn tất và có thể được xem xét để thử lại.
+For listeners tracked by Spring Modulith, the Event Publication Registry records the publication and tracks completion state. When the listener completes successfully, the publication is marked completed. When the listener throws an exception, the publication remains incomplete and can be considered for retry.
 
-Luồng khái quát:
+Overview flow:
 
 ~~~mermaid
 flowchart TD
-    A["Module phát event trong giao dịch"] --> B["Registry ghi nhận publication"]
-    B --> C["Giao dịch commit"]
-    C --> D["Listener xử lý event"]
-    D -->|Thành công| E["Publication hoàn tất"]
-    D -->|Thất bại| F["Publication còn incomplete"]
-    F --> G{"Lỗi tạm thời và còn lượt thử?"}
-    G -->|Có| H["Chờ đến thời điểm retry"]
+    A["Module publishes event in transaction"] --> B["Registry records publication"]
+    B --> C["Transaction commits"]
+    C --> D["Listener processes event"]
+    D -->|Success| E["Publication completes"]
+    D -->|Failure| F["Publication remains incomplete"]
+    F --> G{"Transient error and attempts remaining?"}
+    G -->|Yes| H["Wait until retry time"]
     H --> D
-    G -->|Không| I["Lưu dead-letter record"]
-    I --> J["Kiểm tra và khắc phục nguyên nhân"]
-    J --> K{"Cách xử lý"}
-    K -->|Phát lại có kiểm soát| D
-    K -->|Bù trừ nghiệp vụ| L["Thực hiện compensation"]
-    K -->|Kết thúc có kiểm soát| M["Lưu quyết định và audit"]
+    G -->|No| I["Save dead-letter record"]
+    I --> J["Investigate and fix root cause"]
+    J --> K{"Resolution"}
+    K -->|Controlled replay| D
+    K -->|Business compensation| L["Execute compensation"]
+    K -->|Controlled closure| M["Record decision and audit"]
 ~~~
 
-Điểm quan trọng là giao dịch phát event và giao dịch xử lý event thường có vòng đời khác nhau. Với listener chạy sau commit, giao dịch nghiệp vụ ban đầu đã commit trước khi listener xử lý. Vì thế, lỗi của listener không tự động hoàn tác giao dịch đã tạo ra event. Hệ thống cần registry và chính sách phục hồi để theo dõi phần việc còn dang dở.
+A key point is that the publishing transaction and the handling transaction typically have different lifecycles. With post-commit listeners, the initial business transaction has already committed before the listener runs. Thus, a listener failure does not automatically undo the transaction that created the event. The system needs a registry and recovery policy to track the remaining work.
 
-## 3. Dùng Application Module Listener và Event Publication Registry
+## 3. Using Application Module Listener and Event Publication Registry
 
-Spring Modulith cung cấp annotation **@ApplicationModuleListener** để khai báo listener ở ranh giới module. Annotation này được thiết kế cho xử lý bất đồng bộ và giao dịch riêng sau khi giao dịch phát event commit. Listener có thể tập trung vào hành vi của module nhận mà không buộc module phát phải gọi trực tiếp module nhận.
+Spring Modulith provides the **@ApplicationModuleListener** annotation to declare listeners at module boundaries. This annotation is designed for asynchronous processing in a separate transaction after the event-publishing transaction commits. Listeners can focus on the receiving module's behavior without forcing the publishing module to call the receiving module directly.
 
-Ví dụ, module Đơn hàng phát event:
+For example, the Order module publishes an event:
 
 ~~~java
 public record OrderPaid(
@@ -65,7 +65,7 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Module Giao hàng nhận event:
+The Shipping module receives the event:
 
 ~~~java
 @Component
@@ -87,11 +87,11 @@ class ShippingEventListener {
 }
 ~~~
 
-Event ID nên ổn định trong suốt vòng đời phát lại. Listener có thể dùng ID này làm khóa idempotency để nhận ra một event đã được xử lý trước đó. Đây là điều cần thiết vì retry có thể khiến cùng một event được giao lại sau khi listener đã thực hiện một phần side effect.
+The event ID should remain stable throughout the replay lifecycle. The listener can use this ID as an idempotency key to detect an event that was already processed earlier. This is necessary because retries can deliver the same event again after the listener has already executed part of its side effects.
 
-Event Publication Registry lưu trạng thái publication cho các listener được quản lý. Trong môi trường cần phục hồi sau khi tiến trình dừng đột ngột, hãy dùng implementation có lưu trữ bền vững phù hợp với hạ tầng của ứng dụng, chẳng hạn JDBC, JPA hoặc MongoDB. Registry chỉ nằm trong bộ nhớ không đủ để bảo đảm trạng thái publication còn nguyên sau khi tiến trình bị dừng.
+The Event Publication Registry stores publication state for managed listeners. In environments requiring recovery after an unexpected process stop, use an implementation with durable storage matching the application's infrastructure, such as JDBC, JPA, or MongoDB. An in-memory-only registry is insufficient to ensure publication state survives a process stop.
 
-Spring Modulith cung cấp API **IncompleteEventPublications** để tìm và resubmit các publication chưa hoàn tất. Có thể dùng API này trong thao tác quản trị hoặc trong một tiến trình phục hồi có lịch chạy. Ví dụ sau minh họa việc chọn publication của một event cụ thể để phát lại; cách lấy event ID và lọc listener cần khớp với kiểu event và phiên bản Spring Modulith của ứng dụng.
+Spring Modulith provides the **IncompleteEventPublications** API to find and resubmit incomplete publications. This API can be used in an administrative action or a scheduled recovery process. The following example illustrates selecting a specific event's publication for replay; extracting the event ID and filtering listeners must match the application's event types and Spring Modulith version.
 
 ~~~java
 @Component
@@ -112,40 +112,40 @@ class PublicationRecovery {
 }
 ~~~
 
-Lời gọi resubmit chỉ yêu cầu Spring Modulith giao lại publication phù hợp. Nó không tự định nghĩa số lần thử tối đa, thời gian chờ, phân loại lỗi hay quy trình phê duyệt dead letter. Những chính sách này cần được ứng dụng quản lý riêng. Hãy kiểm tra API của đúng phiên bản Spring Modulith đang dùng khi tích hợp, vì các chi tiết phương thức có thể thay đổi giữa các phiên bản.
+Calling resubmit only asks Spring Modulith to redeliver matching publications. It does not by itself define maximum attempts, wait durations, error classification, or dead-letter approval workflows. Those policies must be managed separately by the application. Check the API for your exact Spring Modulith version when integrating, as method details may vary between versions.
 
-## 4. Thiết kế chính sách retry
+## 4. Designing a retry policy
 
-Không phải mọi exception đều nên được xử lý giống nhau. Trước khi retry, hãy phân loại lỗi theo khả năng tự khắc phục.
+Not every exception should be handled the same way. Before retrying, classify errors by their ability to self-recover.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error group | Examples | Handling approach |
 |---|---|---|
-| Tạm thời | Timeout, HTTP 503, kết nối cơ sở dữ liệu gián đoạn | Retry sau một khoảng chờ |
-| Có thể khắc phục bằng cấu hình hoặc vận hành | Credential hết hạn, dịch vụ đích bị cấu hình sai | Tạm dừng, cảnh báo, retry sau khi sửa cấu hình |
-| Dữ liệu không hợp lệ | Thiếu trường bắt buộc, payload sai định dạng | Cách ly để kiểm tra hoặc sửa dữ liệu |
-| Vi phạm quy tắc nghiệp vụ | Đơn đã bị hủy, trạng thái không cho phép giao hàng | Xác minh quy tắc; có thể cần compensation hoặc kết thúc có kiểm soát |
-| Lỗi lập trình | Null bất ngờ, lỗi chuyển đổi dữ liệu | Cách ly sau ngưỡng phù hợp và sửa phần mềm |
+| Transient | Timeout, HTTP 503, intermittent database connection | Retry after a wait interval |
+| Fixable via config or operations | Expired credentials, misconfigured target service | Pause, alert, retry after fixing configuration |
+| Invalid data | Missing required field, malformed payload | Quarantine for inspection or data correction |
+| Business rule violation | Order already canceled, state disallows shipment | Verify rules; may need compensation or controlled closure |
+| Programming bug | Unexpected null, data conversion error | Quarantine after appropriate threshold and fix software |
 
-Với lỗi tạm thời, nên dùng backoff tăng dần. Ví dụ, các lần thử có thể cách nhau 10 giây, 30 giây, 2 phút, 10 phút rồi 30 phút. Thời gian thực tế cần dựa trên đặc tính dịch vụ đích và mức độ khẩn cấp của nghiệp vụ. Có thể thêm jitter để nhiều publication không cùng retry tại một thời điểm.
+For transient errors, use progressive backoff. For instance, attempts may be spaced at 10 seconds, 30 seconds, 2 minutes, 10 minutes, and then 30 minutes. Actual timings should reflect target service characteristics and business urgency. Add jitter so multiple publications do not retry at the exact same instant.
 
-Một retry policy cần xác định rõ:
+A retry policy must clearly define:
 
-- Số lần thử tối đa cho từng loại lỗi hoặc nhóm listener.
-- Khoảng chờ giữa các lần thử và thời điểm được phép thử tiếp.
-- Điều kiện tạm dừng khi dịch vụ đích đang gặp sự cố diện rộng.
-- Cách ghi nhận số lần thử và nguyên nhân của từng lần thất bại.
-- Thời điểm chuyển publication sang vùng cách ly.
-- Người hoặc tiến trình được quyền yêu cầu phát lại.
+- Maximum attempts per error type or listener group.
+- Wait intervals between attempts and earliest allowed next attempt time.
+- Conditions for pausing when a target service is experiencing a widespread outage.
+- How to record attempt counts and the cause of each failure.
+- When to move a publication into quarantine.
+- Who or which process is authorized to request a replay.
 
-Không nên tăng số lần thử vô hạn. Một payload sai định dạng sẽ tiếp tục thất bại dù được gửi lại hàng nghìn lần. Retry vô hạn cũng có thể tạo tải lớn lên dịch vụ đích và làm chậm các publication đang có khả năng thành công.
+Do not increase attempt counts infinitely. A malformed payload will keep failing even if resent thousands of times. Infinite retries can also put heavy load on the target service and slow down publications that could succeed.
 
-Nếu cần giới hạn số lần thử, hãy lưu retry state bền vững theo khóa event ID và listener ID. Không suy ra số lần thử chỉ từ số log hoặc số lần tiến trình khởi động lại. Mỗi lần thử cần có một bản ghi có thể truy vết, cùng thời điểm bắt đầu, kết quả và lỗi tương ứng.
+If attempt limits are needed, persist retry state durably keyed by event ID and listener ID. Do not infer attempt counts solely from log counts or process restarts. Each attempt should have a traceable record with start time, outcome, and corresponding error.
 
-## 5. Xây dựng vùng cách ly dead letter
+## 5. Building the dead-letter quarantine
 
-Vùng dead letter là nơi lưu publication không còn được retry tự động. Có thể triển khai bằng một bảng trong cơ sở dữ liệu của ứng dụng hoặc một kho lưu trữ riêng. Thiết kế cần hỗ trợ tra cứu theo event ID, listener, trạng thái và thời điểm lỗi.
+The dead-letter area stores publications that are no longer automatically retried. It can be implemented as a table in the application's database or a dedicated store. The design should support querying by event ID, listener, status, and failure timestamp.
 
-Ví dụ về cấu trúc dữ liệu ở mức khái niệm:
+Conceptual data structure example:
 
 ~~~text
 DeadLetterRecord
@@ -153,11 +153,11 @@ DeadLetterRecord
 - eventId: UUID
 - eventType: String
 - listenerId: String
-- payload: JSON hoặc payloadReference
+- payload: JSON or payloadReference
 - attempts: Integer
 - firstFailedAt: Instant
 - lastFailedAt: Instant
-- nextActionAt: Instant hoặc null
+- nextActionAt: Instant or null
 - exceptionType: String
 - errorMessage: String
 - correlationId: String
@@ -166,36 +166,36 @@ DeadLetterRecord
 - updatedAt: Instant
 ~~~
 
-Nên có ràng buộc duy nhất cho cặp event ID và listener ID nếu mỗi publication chỉ có một dead-letter record đang hoạt động. Nếu cần lưu lịch sử nhiều lần chuyển vào vùng cách ly, hãy tách bản ghi hiện tại khỏi bảng lịch sử lần thử.
+Include a unique constraint on the event ID and listener ID pair if each publication has only one active dead-letter record. If you need history across multiple quarantine transitions, separate the current record from an attempt history table.
 
-Quy trình chuyển sang dead letter cần bảo đảm bản ghi cách ly được lưu bền vững trước khi publication gốc bị loại khỏi danh sách incomplete hoặc được xử lý như một trường hợp đã kết thúc. Nếu lưu dead-letter record thất bại, publication gốc phải còn khả năng được phục hồi. Khi hai phần dữ liệu nằm trong cùng cơ sở dữ liệu, có thể dùng một giao dịch để phối hợp việc lưu bản ghi và cập nhật trạng thái. Nếu chúng nằm ở hai hệ thống khác nhau, cần thiết kế thao tác lặp an toàn và đối soát để xử lý trường hợp một bên thành công còn bên kia thất bại.
+The transition to dead letter must ensure the quarantine record is durably persisted before the original publication is removed from the incomplete list or treated as closed. If saving the dead-letter record fails, the original publication must remain recoverable. When both pieces of data live in the same database, a single transaction can coordinate saving the record and updating status. If they reside in different systems, design safely repeatable operations and reconciliation to handle cases where one side succeeds and the other fails.
 
-Không nên chỉ lưu chuỗi exception. Cần giữ event ID, loại event, listener đích và dữ liệu đủ để tái hiện tình huống. Tuy nhiên, payload có thể chứa dữ liệu cá nhân, thông tin thanh toán hoặc bí mật vận hành. Hãy chỉ lưu trường cần thiết, mã hóa dữ liệu nhạy cảm, giới hạn quyền truy cập và đặt thời hạn lưu trữ phù hợp.
+Do not store only an exception string. Keep the event ID, event type, target listener, and enough data to reproduce the scenario. However, payloads may contain personal data, payment details, or operational secrets. Store only necessary fields, encrypt sensitive data, restrict access permissions, and set an appropriate retention period.
 
-## 6. Phát lại và compensation
+## 6. Replay and compensation
 
-Khi một dead letter được xử lý, người vận hành cần xác định nguyên nhân trước khi phát lại. Các bước thường gồm:
+When handling a dead letter, operators must determine the root cause before replaying. Typical steps include:
 
-1. Tra cứu event ID, listener đích, số lần thử và lỗi gần nhất.
-2. Xác định lỗi do hạ tầng, dữ liệu, thay đổi schema hay quy tắc nghiệp vụ.
-3. Khắc phục nguyên nhân, chẳng hạn khôi phục dịch vụ đích hoặc sửa dữ liệu theo quy trình có kiểm soát.
-4. Kiểm tra listener có hỗ trợ idempotency và payload còn tương thích với phiên bản hiện tại hay không.
-5. Yêu cầu replay đúng publication cần xử lý, ghi người yêu cầu, thời điểm và lý do.
-6. Xác nhận publication hoàn tất hoặc chuyển sang trạng thái kết thúc có giải thích.
+1. Look up the event ID, target listener, attempt count, and latest error.
+2. Determine whether the error stems from infrastructure, data, schema changes, or business rules.
+3. Fix the root cause, such as restoring the target service or correcting data via a controlled process.
+4. Check whether the listener supports idempotency and the payload remains compatible with the current version.
+5. Request replay for the exact publication needing handling, recording the requester, timestamp, and reason.
+6. Confirm the publication completes or transition to an explained terminal state.
 
-Không nên phát lại toàn bộ event đến tất cả module nếu chỉ một listener thất bại. Việc phát lại phải giữ event ID ban đầu để listener có thể nhận diện lần giao trùng. Nếu payload đã thay đổi schema, cần có bước chuyển đổi hoặc tương thích ngược trước khi phát lại.
+Do not replay an entire event to all modules if only one listener failed. Replay must preserve the original event ID so the listener can recognize duplicate deliveries. If the payload schema changed, provide a transformation or backward-compatibility step before replaying.
 
-Dead letter cũng không đồng nghĩa với compensation. Replay cố gắng hoàn tất công việc ban đầu. Compensation tạo ra hành động nghiệp vụ mới để đưa hệ thống về một trạng thái chấp nhận được khi không thể hoặc không nên tiếp tục công việc cũ.
+Dead letter is also not synonymous with compensation. Replay tries to complete the original work. Compensation creates a new business action to bring the system to an acceptable state when the old work cannot or should not continue.
 
-Ví dụ, sau khi OrderPaid được phát, module Giao hàng không thể tạo vận đơn vì địa chỉ không hợp lệ. Nếu khách hàng có thể cập nhật địa chỉ, sửa dữ liệu rồi replay là phù hợp. Nếu đơn hàng đã bị hủy và không thể giao nữa, hệ thống có thể cần hoàn tiền hoặc giải phóng phần tồn kho đã giữ. Những hành động này là compensation theo quy tắc nghiệp vụ, không phải thao tác xóa publication để che giấu lỗi.
+For example, after OrderPaid is published, the Shipping module cannot create a shipment because the address is invalid. If the customer can update the address, fixing the data and replaying is appropriate. If the order has already been canceled and can no longer be shipped, the system may need to issue a refund or release reserved stock. These actions are compensation driven by business rules, not deleting a publication to hide an error.
 
-Mọi thao tác replay, discard hoặc compensation cần có audit trail. Một dead letter chỉ nên được đánh dấu RESOLVED khi có bằng chứng rằng công việc đã được xử lý hoặc có quyết định nghiệp vụ được lưu lại. Không xóa dữ liệu lỗi trước khi giữ đủ thông tin phục vụ đối soát.
+Every replay, discard, or compensation operation must have an audit trail. A dead letter should only be marked RESOLVED when there is evidence the work was processed or a recorded business decision exists. Do not delete error data before preserving enough information for reconciliation.
 
-## 7. Bảo đảm idempotency khi listener được gọi lại
+## 7. Ensuring idempotency when listeners are re-invoked
 
-Retry tạo ra khả năng cùng một event được giao nhiều lần. Listener cần chịu được tình huống này, kể cả khi lần xử lý trước đã tạo side effect nhưng tiến trình dừng trước khi publication được đánh dấu hoàn tất.
+Retries introduce the possibility that the same event is delivered multiple times. Listeners must tolerate this situation, even if a previous run already created a side effect before the process stopped and before the publication was marked completed.
 
-Một cách phổ biến là lưu event ID đã xử lý trong cùng giao dịch với thay đổi nghiệp vụ:
+A common approach is saving the processed event ID within the same transaction as the business update:
 
 ~~~java
 @Transactional
@@ -208,63 +208,62 @@ public void prepareShipment(UUID orderId, UUID eventId) {
 }
 ~~~
 
-Repository nên thực hiện thao tác đăng ký nguyên tử trên event ID có unique constraint. Việc đăng ký và thay đổi nghiệp vụ phải nằm trong cùng giao dịch; nếu tạo vận đơn thất bại, giao dịch rollback cả dấu mốc đã đăng ký. Ví dụ trên chỉ phù hợp khi thao tác nghiệp vụ và dấu mốc đã xử lý có thể commit trong cùng một cơ sở dữ liệu. Nếu listener gọi dịch vụ bên ngoài, không thể dựa vào một giao dịch cơ sở dữ liệu để hoàn tác side effect từ xa. Khi đó, hãy truyền event ID làm idempotency key cho dịch vụ đích nếu dịch vụ hỗ trợ, hoặc dùng một quy trình đối soát riêng.
+The repository should perform an atomic registration operation on an event ID with a unique constraint. Registration and the business update must belong to the same transaction; if creating the shipment fails, the transaction rolls back the registered marker too. The example above only fits when the business operation and the processed marker can commit in the same database. If the listener calls an external service, a single database transaction cannot roll back remote side effects. In that case, pass the event ID as an idempotency key to the target service if supported, or use a separate reconciliation workflow.
 
-Đừng dùng một cờ đã xử lý được commit trước khi side effect hoàn tất. Nếu tiến trình dừng sau khi ghi cờ nhưng trước khi tạo vận đơn, lần retry tiếp theo có thể bỏ qua công việc còn thiếu. Dấu mốc idempotency và thay đổi nghiệp vụ cần được phối hợp theo một ranh giới nhất quán.
+Do not use a processed flag committed before the side effect completes. If the process stops after writing the flag but before creating the shipment, the next retry could skip the missing work. The idempotency marker and the business update must be coordinated within one consistent boundary.
 
-## 8. Quan sát và vận hành
+## 8. Observability and operations
 
-Dead-letter flow chỉ hữu ích khi đội vận hành nhìn thấy publication nào đang chậm, lỗi ở listener nào và nguyên nhân gì đang lặp lại. Nên theo dõi ít nhất các chỉ số sau:
+A dead-letter flow is only useful when operations teams can see which publications are delayed, which listener is failing, and what causes are recurring. Monitor at least the following metrics:
 
-- Số incomplete publication hiện tại, phân theo listener hoặc module nhận.
-- Tuổi của incomplete publication lâu nhất.
-- Số lần retry và tỷ lệ retry thành công.
-- Số dead-letter record mới trong từng khoảng thời gian.
-- Thời gian từ lúc phát event đến khi publication hoàn tất.
-- Số replay thành công, replay thất bại và compensation đã thực hiện.
+- Current count of incomplete publications, broken down by listener or receiving module.
+- Age of the oldest incomplete publication.
+- Retry counts and retry success rate.
+- New dead-letter records per time interval.
+- Time from event publication to publication completion.
+- Successful replays, failed replays, and executed compensations.
 
-Log có cấu trúc nên chứa event ID, event type, listener ID, correlation ID, attempt number, exception type và thời điểm retry tiếp theo. Tránh ghi toàn bộ payload vào log. Một dashboard có thể nhóm theo module nhận để nhanh chóng nhận ra một listener đang tạo ra nhiều incomplete publication.
+Structured logs should contain event ID, event type, listener ID, correlation ID, attempt number, exception type, and next retry timestamp. Avoid logging full payloads. A dashboard can group by receiving module to quickly spot a listener producing many incomplete publications.
 
-Cần cảnh báo khi tuổi publication vượt ngưỡng nghiệp vụ, số dead letter tăng đột biến hoặc retry liên tục thất bại. Một publication chậm vài giây có thể chấp nhận được với tác vụ nền; một publication liên quan đến xác nhận thanh toán có thể cần cảnh báo sớm hơn.
+Alert when publication age exceeds business thresholds, dead letters spike, or retries continuously fail. A publication delayed by a few seconds may be acceptable for background tasks; a publication tied to payment confirmation may require earlier alerting.
 
-Quy trình vận hành nên quy định ai được xem payload, ai được replay, ai được discard và ai phê duyệt compensation. Các hành động này cần được ghi nhận để tránh nhiều người cùng phát lại một publication hoặc đưa ra các quyết định trái ngược.
+Operational procedures should specify who can view payloads, who can trigger replays, who can discard, and who approves compensation. These actions must be logged to prevent multiple people from replaying the same publication simultaneously or making conflicting decisions.
 
-## 9. Kiểm thử luồng retry và dead letter
+## 9. Testing retry and dead-letter flows
 
-Nên kiểm thử với implementation lưu trữ publication thực tế của ứng dụng trong integration test. Các tình huống quan trọng gồm:
+Test with the application's real publication storage implementation in integration tests. Key scenarios include:
 
-- Listener thành công thì publication được đánh dấu hoàn tất.
-- Listener ném exception thì publication vẫn được nhận diện là incomplete.
-- Resubmit đúng publication làm listener được gọi lại.
-- Lỗi tạm thời được retry theo thời gian chờ đã cấu hình.
-- Khi hết số lần thử, dead-letter record được lưu với event ID và listener chính xác.
-- Nếu lưu dead-letter record thất bại, publication gốc vẫn có thể được phục hồi.
-- Replay không tạo side effect trùng khi listener đã xử lý event trước đó.
-- Event có nhiều listener chỉ phát lại publication còn lỗi.
-- Tiến trình khởi động lại không làm mất trạng thái publication đã lưu bền vững.
-- Replay và compensation tạo audit record có thể truy vết.
+- When the listener succeeds, the publication is marked completed.
+- When the listener throws an exception, the publication remains identifiable as incomplete.
+- Resubmitting the specific publication causes the listener to be invoked again.
+- Transient errors are retried according to configured wait times.
+- Once attempt limits are exhausted, a dead-letter record is saved with the exact event ID and listener.
+- If saving the dead-letter record fails, the original publication remains recoverable.
+- Replay does not produce duplicate side effects when the listener already processed the event previously.
+- For events with multiple listeners, only the failing publication is replayed.
+- Process restarts do not lose durably persisted publication state.
+- Replay and compensation produce traceable audit records.
 
-Ngoài kiểm thử thành công, hãy kiểm thử tình huống tiến trình dừng giữa hai bước: listener đã tạo side effect nhưng chưa hoàn tất publication; dead-letter record đã lưu nhưng thao tác cập nhật publication gốc chưa hoàn tất; hoặc dịch vụ đích trả lỗi trong lúc đang replay. Những tình huống này giúp kiểm tra tính lặp an toàn và khả năng đối soát của thiết kế.
+Beyond happy-path tests, test crash-between-steps scenarios: the listener created the side effect but did not complete the publication; the dead-letter record was saved but updating the original publication did not finish; or the target service returns an error during replay. These scenarios test safe repeatability and reconcilability of the design.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-**Coi Event Publication Registry là dead-letter queue hoàn chỉnh.** Registry theo dõi publication và hỗ trợ tìm hoặc resubmit publication chưa hoàn tất. Chính sách số lần thử, phân loại lỗi, lưu dead letter, phê duyệt replay và compensation vẫn cần được ứng dụng định nghĩa.
+**Treating the Event Publication Registry as a complete dead-letter queue.** The registry tracks publications and supports finding or resubmitting incomplete publications. Attempt limits, error classification, dead-letter persistence, replay approval, and compensation still need to be defined by the application.
 
-**Bắt exception rồi trả về bình thường trong listener.** Nếu listener nuốt lỗi và kết thúc như thể xử lý thành công, registry có thể ghi nhận publication hoàn tất dù side effect chưa xảy ra. Chỉ bắt exception khi có xử lý thay thế đầy đủ và trạng thái kết quả được quản lý rõ ràng.
+**Catching exceptions and returning normally in the listener.** If a listener swallows an error and returns as if processing succeeded, the registry may mark the publication completed even though the side effect never occurred. Only catch exceptions when full fallback handling is implemented and the outcome state is explicitly managed.
 
-**Retry vô hạn với cùng một khoảng thời gian.** Cách này có thể làm quá tải dịch vụ đích và khiến dữ liệu lỗi không bao giờ được xử lý. Hãy dùng backoff, giới hạn lượt thử và vùng cách ly.
+**Retrying infinitely at the same interval.** This can overload the target service and keep bad data stuck forever. Use backoff, attempt caps, and a quarantine area.
 
-**Đánh dấu publication kết thúc trước khi lưu dead letter.** Nếu thao tác lưu dead letter thất bại sau khi publication đã bị loại khỏi luồng phục hồi, công việc có thể mất dấu. Hãy bảo đảm thứ tự ghi bền vững và có cơ chế đối soát.
+**Marking a publication finished before persisting the dead letter.** If saving the dead letter fails after the publication is removed from recovery, work can be lost. Ensure durable write ordering and have a reconciliation mechanism.
 
-**Replay mọi listener của một event.** Việc này có thể lặp lại side effect đã hoàn tất ở module khác. Hãy chọn đúng publication theo listener và event ID.
+**Replaying every listener of an event.** This can repeat side effects already completed in other modules. Select the exact publication by listener and event ID.
 
-**Không thiết kế idempotency.** Một listener có thể được gọi lại sau khi side effect đã xảy ra. Hãy phối hợp dấu mốc xử lý với thay đổi nghiệp vụ và dùng idempotency key cho lời gọi từ xa.
+**Failing to design for idempotency.** A listener can be invoked again after side effects have occurred. Coordinate processing markers with business changes and use idempotency keys for remote calls.
 
-**Dùng dead letter để thay thế quyết định nghiệp vụ.** Cách ly chỉ giữ lại công việc cần xem xét. Nó không tự quyết định hoàn tiền, hủy đơn hay giải phóng tồn kho. Các quyết định đó phải đi qua quy tắc nghiệp vụ và quy trình compensation tương ứng.
+**Using dead letters as a substitute for business decisions.** Quarantine only holds work awaiting review. It does not decide whether to issue a refund, cancel an order, or release inventory. Those decisions must go through business rules and corresponding compensation workflows.
 
-## Kết luận
+## Conclusion
 
-Với Spring Modulith, Event Publication Registry giúp theo dõi việc giao application event đến từng listener và giữ lại các publication chưa hoàn tất để phục hồi. API IncompleteEventPublications hỗ trợ tìm và resubmit những publication này. Để xây dựng dead-letter flow đáng tin cậy, ứng dụng cần bổ sung retry policy có giới hạn, vùng cách ly lưu bền vững, idempotency, audit trail, quan sát vận hành và quy trình replay hoặc compensation rõ ràng.
+With Spring Modulith, the Event Publication Registry helps track application event delivery to each listener and retains incomplete publications for recovery. The IncompleteEventPublications API helps locate and resubmit these publications. To build a reliable dead-letter flow, an application needs bounded retry policies, durable quarantine storage, idempotency, an audit trail, operational observability, and clear replay or compensation workflows.
 
-Khi các phần này được phối hợp đúng, lỗi ở một listener không làm mất dấu công việc, không buộc các module khác thực hiện lại side effect đã hoàn tất và vẫn giữ được ranh giới nghiệp vụ giữa các module.
-
+When these pieces work together properly, a failure in one listener neither loses track of work nor forces other modules to repeat completed side effects, while preserving business boundaries between modules.

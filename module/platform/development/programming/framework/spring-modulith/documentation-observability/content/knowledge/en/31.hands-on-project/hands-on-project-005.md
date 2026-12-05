@@ -1,25 +1,25 @@
-# Quan sát một domain event bất đồng bộ
+# Observing an Asynchronous Domain Event
 
-Trong ứng dụng Spring Boot được tổ chức theo Spring Modulith, **domain event** cho phép module phát thông báo về một sự kiện nghiệp vụ mà không phải gọi trực tiếp implementation của module nhận. Khi listener chạy **bất đồng bộ**, HTTP request có thể trả kết quả trước lúc event được xử lý xong. Vì vậy, thông báo “publish thành công”, kết quả nghiệp vụ đã hoàn tất và dấu vết telemetry xuất hiện trên dashboard là ba sự thật khác nhau.
+In a Spring Boot application organized with Spring Modulith, **domain events** allow a module to broadcast a business occurrence without directly invoking the implementation of a receiving module. When a listener runs **asynchronously**, the HTTP request may return before the event has finished processing. Consequently, "publish succeeded", "business outcome committed", and "telemetry appeared on the dashboard" are three distinct facts.
 
-Bài thuộc chương **Thực hành tổng hợp** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác trong ứng dụng Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation. Bạn sẽ xây dựng một lab `orders → notifications` với event `OrderPlaced`, tạo kết quả xử lý có thể truy vấn, đo attempts/latency, quan sát trace xuyên thread và chẩn đoán một sự cố listener.
+This lesson belongs to the **Hands-on Project** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: using Spring Modulith to document application module boundaries and observe interactions inside a Spring Boot application via the module graph, Actuator, event metrics, tracing, and context propagation. You will build an `orders → notifications` lab with an `OrderPlaced` event, produce a queryable processing outcome, measure attempts/latency, observe traces across threads, and diagnose a listener failure.
 
-> Ví dụ dùng hệ Spring Boot dựa trên Jakarta Persistence và phiên bản Spring Modulith tương thích với `@ApplicationModuleListener`. Kiểm tra BOM/dependencies theo phiên bản dự án. Lab giả lập thông báo bằng bản ghi H2, không gửi email thật. Mã được trình bày để người học tạo trong dự án mẫu; các lệnh/test minh họa chưa được thực thi trong bài viết.
+> The example uses a Spring Boot setup based on Jakarta Persistence and a Spring Modulith version compatible with `@ApplicationModuleListener`. Check the BOM/dependencies for your project's version. The lab simulates notifications with an H2 record instead of sending real emails. The code is presented for you to create in a sample project; the illustrative commands and tests were not executed inside this article.
 
-## 1. Mục tiêu và tiêu chí nghiệm thu
+## 1. Objectives and Acceptance Criteria
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Định nghĩa domain event công khai tại ranh giới module và xác minh dependency với `ApplicationModules.verify()`.
-2. Phát event trong transaction và hiểu cách listener kiểu after-commit chạy qua executor bất đồng bộ.
-3. Phân biệt *publish call*, *handling attempt*, xử lý thành công ở method và kết quả đã commit.
-4. Dùng Micrometer Counter, Timer, Observation để theo dõi outcome, độ trễ mà không gây bùng nổ cardinality.
-5. Kiểm tra module graph, Actuator, event metrics, tracing và context propagation trên một luồng thật.
-6. Tái hiện lỗi, phân loại thiếu listener với lỗi telemetry, và kiểm thử async bằng điều kiện có deadline.
+1. Define a public domain event at a module boundary and verify dependencies with `ApplicationModules.verify()`.
+2. Publish an event inside a transaction and understand how an after-commit listener runs on an asynchronous executor.
+3. Distinguish *publish call*, *handling attempt*, method-level success, and committed outcome.
+4. Use Micrometer Counter, Timer, and Observation to track outcomes and latency without cardinality explosion.
+5. Inspect the module graph, Actuator, event metrics, tracing, and context propagation on a real flow.
+6. Reproduce a failure, separate missing listeners from telemetry failures, and test async behavior with deadline-based conditions.
 
-**Kết quả cần có:** một request tạo order, một `NotificationReceipt` xuất hiện sau khi listener xử lý, kiểm tra module boundary đạt, metrics có ít nhất một success attempt và một phép thử lỗi có bằng chứng rõ ràng. Trace có thể kiểm ở backend khi đã bật bridge/exporter thích hợp.
+**Expected deliverables:** one order creation request, one `NotificationReceipt` appearing after listener processing, passing module boundary verification, metrics showing at least one success attempt, and a failure experiment with clear evidence. Traces can be verified in a backend once an appropriate bridge/exporter is enabled.
 
-## 2. Luồng nghiệp vụ và các mốc cần đo
+## 2. Business Flow and Measurement Checkpoints
 
 ```mermaid
 sequenceDiagram
@@ -35,29 +35,29 @@ sequenceDiagram
     O->>DB: save PurchaseOrder
     O->>P: publish OrderPlaced
     O->>DB: COMMIT transaction
-    P-->>X: dispatch sau commit
+    P-->>X: dispatch after commit
     O-->>C: HTTP 201 + orderId
-    X->>N: on(OrderPlaced) ở thread khác
-    N->>T: ghi attempt và observation
-    N->>DB: ghi NotificationReceipt
-    N->>T: ghi outcome / duration
+    X->>N: on(OrderPlaced) on another thread
+    N->>T: record attempt and observation
+    N->>DB: save NotificationReceipt
+    N->>T: record outcome / duration
 ```
 
-Đây là sơ đồ logic. Listener có thể bắt đầu rất nhanh sau commit, đôi khi trước khi client nhận hết HTTP response; không nên dựa vào thời điểm response để suy luận thứ tự chính xác của hai thread.
+This is a logical diagram. The listener can start very quickly after commit, sometimes before the client finishes receiving the HTTP response; do not rely on response timing to infer exact ordering between the two threads.
 
-| Mốc | Chứng minh được | Chưa chứng minh được |
+| Checkpoint | What it proves | What it does not prove |
 |---|---|---|
-| `publishEvent()` trả về | Lời gọi publisher đã hoàn thành | Transaction đã commit |
-| Transaction của order commit | Đơn hàng đã được lưu | Listener đã chạy |
-| Listener bắt đầu | Một *handling attempt* xảy ra | Xử lý thành công |
-| Body listener trả về | Attempt không ném lỗi trong body | Transaction listener đã commit nếu commit xảy ra sau body |
-| Có receipt trong DB | Kết quả lab được ghi bền vững | Email thật đã tới người dùng |
-| Meter trong JVM tăng | Instrumentation được thực thi | Backend lưu thành công hoặc panel nhìn thấy |
-| Có trace ở backend | Một đường xử lý đã được quan sát | Mọi event đều được trace (sampling có thể bỏ bớt) |
+| `publishEvent()` returns | The publisher call completed | That the transaction committed |
+| Order transaction commits | The order was persisted | That the listener ran |
+| Listener starts | A *handling attempt* occurred | That processing succeeded |
+| Listener body returns | The attempt did not throw inside the body | That the listener transaction committed if commit happens after the body |
+| Receipt exists in DB | The lab outcome was durably written | That a real email reached the user |
+| Meter increments in JVM | Instrumentation executed | That the backend stored it or a panel displays it |
+| Trace appears in backend | One execution path was observed | That every event was traced (sampling may drop some) |
 
-Một event có thể có nhiều consumer; khi retry, một consumer có nhiều attempts. Không dùng số attempts để báo số domain events duy nhất.
+A single event can have multiple consumers; during retries, a single consumer has multiple attempts. Do not use attempt counts to report unique domain events.
 
-## 3. Cấu trúc package và module graph
+## 3. Package Structure and Module Graph
 
 ```text
 com.example.shop
@@ -81,24 +81,24 @@ com.example.shop
     └── EventMeasurements.java
 ```
 
-Theo detection mặc định, Spring Modulith nhận diện các package con trực tiếp dưới package chứa `ShopApplication` thành application modules. `orders.OrderPlaced` ở base package là API công khai; `orders.internal` chứa implementation. `notifications` tham chiếu type công khai của `orders`, không import `orders.internal`. Cấu hình executor đặt ở root để không vô tình tạo module `config` riêng.
+Under default detection, Spring Modulith treats direct sub-packages under `ShopApplication`'s package as application modules. `orders.OrderPlaced` in the base package is public API; `orders.internal` holds the implementation. `notifications` references the public type from `orders` and does not import `orders.internal`. The executor configuration is placed at the root so it does not accidentally create a separate `config` module.
 
 ```mermaid
 flowchart LR
-    N["notifications"] -->|"Dùng OrderPlaced"| O["orders"]
+    N["notifications"] -->|"Uses OrderPlaced"| O["orders"]
     N --> T["telemetry"]
     O --> T
 ```
 
-Đồ thị phụ thuộc code đi từ `notifications` tới `orders` vì consumer import event type; **luồng event tại runtime** lại đi từ publisher ở `orders` tới listener ở `notifications`. Hai mũi tên mô tả hai khái niệm khác nhau.
+The source dependency graph points from `notifications` to `orders` because the consumer imports the event type; the **runtime event flow** moves from the publisher in `orders` to the listener in `notifications`. The two arrows describe two different concepts.
 
-## 4. Chuẩn bị môi trường và dependencies
+## 4. Preparing the Environment and Dependencies
 
-Tạo ứng dụng Spring Boot có Web, Spring Data JPA, Actuator, Spring Modulith core và module test. Dùng H2 để có transaction thực mà không cần database bên ngoài. Phần dependency Maven minh họa:
+Create a Spring Boot application with Web, Spring Data JPA, Actuator, Spring Modulith core, and test support. Use H2 for real transactions without an external database. Illustrative Maven dependencies section:
 
 ```xml
-<!-- Chọn Spring Modulith BOM tương thích với Spring Boot của dự án.
-     Đoạn sau chỉ là phần dependencies, chưa phải pom.xml hoàn chỉnh. -->
+<!-- Choose a Spring Modulith BOM compatible with your project's Spring Boot version.
+     The snippet below shows only the dependencies section, not a complete pom.xml. -->
 <dependencies>
   <dependency>
     <groupId>org.springframework.boot</groupId>
@@ -134,21 +134,21 @@ Tạo ứng dụng Spring Boot có Web, Spring Data JPA, Actuator, Spring Moduli
 </dependencies>
 ```
 
-Các phần mở rộng cần chọn theo bản Spring Modulith đang dùng:
+Extensions to select according to the Spring Modulith version in use:
 
-| Nhu cầu | Thành phần |
+| Need | Component |
 |---|---|
-| Module graph và canvas | Spring Modulith docs/`Documenter` |
+| Module graph and canvas | Spring Modulith docs/`Documenter` |
 | Runtime module metadata | Spring Modulith Actuator/Insight + Spring Boot Actuator |
-| Event Publication Registry bền vững | Starter JDBC/JPA hoặc store được bản hiện tại hỗ trợ |
+| Durable Event Publication Registry | JDBC/JPA starter or store supported by current version |
 | Prometheus metrics | Micrometer Prometheus registry, scrape target |
-| OpenTelemetry tracing | Micrometer Tracing bridge, OTLP exporter và collector/backend |
-| Chuyển context qua executor | Spring Framework `ContextPropagatingTaskDecorator` và Micrometer Context Propagation phù hợp |
-| Test chờ async | JUnit, Spring Boot Test và Awaitility (nếu chưa có dependency) |
+| OpenTelemetry tracing | Micrometer Tracing bridge, OTLP exporter, and collector/backend |
+| Propagating context across executor | Spring Framework `ContextPropagatingTaskDecorator` and compatible Micrometer Context Propagation |
+| Waiting in async tests | JUnit, Spring Boot Test, and Awaitility (if not already present) |
 
-Chỉ có `@ApplicationModuleListener` không đồng nghĩa đã có event queue bền vững và tự retry sau crash; cần Event Publication Registry cùng cấu hình lưu trữ/recovery nếu bài toán yêu cầu.
+Having `@ApplicationModuleListener` alone does not mean you have a durable event queue and automatic post-crash retries; you need the Event Publication Registry along with persistence/recovery configuration if your use case requires it.
 
-Cấu hình lab trong `application-lab.yml`:
+Lab configuration in `application-lab.yml`:
 
 ```yaml
 spring:
@@ -175,19 +175,19 @@ management:
       probability: 1.0
 ```
 
-Cấu hình `create-drop`, H2 và sampling 100% chỉ dùng cho lab. Các endpoint `modulith`/`prometheus` cần đúng dependency và quản lý truy cập; cấu hình exposure không tự tạo endpoint chưa có. Trong production cần migration schema, kiểm soát secrets và sampling theo ngân sách/retention.
+`create-drop`, H2, and 100% sampling are for lab use only. The `modulith`/`prometheus` endpoints require the proper dependencies and access control; configuring exposure does not create an endpoint that isn't on the classpath. In production, use schema migrations, protect secrets, and tune sampling to your budget/retention.
 
-Khởi động khi đã có Maven wrapper:
+Start when the Maven wrapper is present:
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=lab
 ```
 
-Trên Windows có thể dùng `mvnw.cmd`.
+On Windows, you can use `mvnw.cmd`.
 
-## 5. Tạo event và module `orders`
+## 5. Creating the Event and the `orders` Module
 
-### 5.1. Lớp khởi động và event công khai
+### 5.1. Startup Class and Public Event
 
 ```java
 // File: com/example/shop/ShopApplication.java
@@ -214,9 +214,9 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, Instant occurredAt) {}
 ```
 
-Event chứa dữ liệu tối thiểu, bất biến. `orderId` được dùng để tra cứu/idempotency; không dùng làm metric tag. Khi nhiều consumer cùng dùng event, phải kiểm soát khả năng tương thích khi đổi schema hoặc package.
+The event carries minimal, immutable data. `orderId` is used for lookup/idempotency; never use it as a metric tag. When multiple consumers share an event, manage schema or package changes for compatibility.
 
-### 5.2. Entity và repository
+### 5.2. Entity and Repository
 
 ```java
 // File: com/example/shop/orders/internal/PurchaseOrder.java
@@ -255,9 +255,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 interface PurchaseOrders extends JpaRepository<PurchaseOrder, UUID> {}
 ```
 
-Entity đơn giản chỉ có ID để minh họa, không thay thế một aggregate nghiệp vụ thực.
+The entity only contains an ID for demonstration and does not replace a full business aggregate.
 
-### 5.3. Ghi đơn hàng và publish event trong transaction
+### 5.3. Saving the Order and Publishing the Event in a Transaction
 
 ```java
 // File: com/example/shop/orders/internal/OrderService.java
@@ -296,9 +296,9 @@ class OrderService {
 }
 ```
 
-`@Transactional` quan trọng: transactional event listener thông thường thực hiện sau commit. Phát event ngoài transaction có thể khiến listener kiểu `@TransactionalEventListener` không chạy theo cấu hình mặc định. Counter `publishCall` ở đây chỉ đếm lời gọi, không phải số order đã commit; transaction có thể rollback sau khi counter tăng.
+`@Transactional` is essential: transactional event listeners normally execute after commit. Publishing an event outside a transaction can prevent `@TransactionalEventListener`-style listeners from running under default settings. Here, the `publishCall` counter only counts calls, not committed orders; a transaction can still roll back after the counter increments.
 
-### 5.4. HTTP endpoint để tái hiện
+### 5.4. HTTP Endpoint for Reproducing Requests
 
 ```java
 // File: com/example/shop/orders/internal/OrderHttpController.java
@@ -330,11 +330,11 @@ public class OrderHttpController {
 }
 ```
 
-HTTP 201 xác nhận service tạo đơn trả về thành công, **không** đồng nghĩa listener đã xử lý xong. Endpoint chỉ dành cho lab; ứng dụng thực cần authentication, authorization và validation.
+HTTP 201 confirms the order creation service returned successfully; it does **not** mean the listener has finished processing. This endpoint is for lab use only; real applications need authentication, authorization, and validation.
 
-## 6. Lưu receipt ở module `notifications`
+## 6. Persisting a Receipt in the `notifications` Module
 
-Để kiểm bằng chứng nghiệp vụ, consumer lưu một bản ghi `NotificationReceipt` thay cho việc gửi email thật.
+To verify business evidence, the consumer saves a `NotificationReceipt` record instead of sending a real email.
 
 ```java
 // File: com/example/shop/notifications/internal/NotificationReceipt.java
@@ -380,9 +380,9 @@ interface NotificationReceipts
         extends JpaRepository<NotificationReceipt, UUID> {}
 ```
 
-Khóa chính `orderId` giúp ngăn nhiều receipt cho cùng order. Nhưng việc `existsById()` rồi `save()` không phải thao tác nguyên tử khi có hai listener đồng thời; production cần xử lý unique constraint/race và side effect idempotent.
+Using `orderId` as the primary key helps prevent duplicate receipts for the same order. However, `existsById()` followed by `save()` is not atomic when two listeners run concurrently; production needs unique-constraint/race handling and idempotent side effects.
 
-Sender thử nghiệm đọc property qua `Environment`, tránh phụ thuộc vào cú pháp binding của framework trong ví dụ:
+The test sender reads a property through `Environment`, avoiding coupling to a specific configuration binding syntax in the example:
 
 ```java
 // File: com/example/shop/notifications/internal/LabNotificationSender.java
@@ -410,14 +410,14 @@ class LabNotificationSender {
             throw new IllegalStateException(
                     "Simulated notification failure");
         }
-        // Không gọi API gửi thư hay hệ thống ngoài.
+        // Does not call an external mail API or external system.
     }
 }
 ```
 
-Cờ `lab.notification.fail` chỉ phục vụ thử nghiệm. Bean có `@Profile("lab")` nên ứng dụng chưa có adapter production sẽ không khởi động ngoài profile lab, đó là hành vi có chủ đích của mẫu này.
+The `lab.notification.fail` flag is solely for testing. The bean carries `@Profile("lab")` so an application without a production adapter won't start outside the `lab` profile — an intentional safeguard of this sample.
 
-### 6.1. Listener xử lý event
+### 6.1. Event Listener
 
 ```java
 // File: com/example/shop/notifications/internal/NotificationListener.java
@@ -458,11 +458,11 @@ class NotificationListener {
 }
 ```
 
-`@ApplicationModuleListener` kết hợp semantics transactional event listener và xử lý bất đồng bộ theo Spring Modulith. Listener thường được gọi sau commit của transaction phát event và thực hiện trong transaction riêng. Nếu body lỗi, wrapper ở phần sau ném lại exception để event/error handling biết attempt thất bại.
+`@ApplicationModuleListener` combines transactional event listener semantics with asynchronous execution in Spring Modulith. The listener is typically invoked after the publishing transaction commits and runs in its own transaction. If the body throws, the wrapper below rethrows the exception so event/error handling knows the attempt failed.
 
-**Giới hạn đo:** counter success tăng khi body trả về, trong khi lỗi commit của transaction listener có thể xảy ra sau đó. Receipt đã commit mới là bằng chứng bền vững hơn. Nếu một event được retry, metric attempt sẽ đếm lại; đó là ý nghĩa đúng của metric này.
+**Measurement limitation:** the success counter increments when the body returns, whereas a commit failure in the listener transaction could still occur afterwards. A committed receipt is stronger durable evidence. If an event is retried, the attempt metric increments again; that is the intended meaning of this metric.
 
-### 6.2. HTTP endpoint xem kết quả
+### 6.2. HTTP Endpoint to Inspect Results
 
 ```java
 // File: com/example/shop/notifications/internal/NotificationHttpController.java
@@ -499,11 +499,11 @@ public class NotificationHttpController {
 }
 ```
 
-Trong lab, 404 nghĩa là chưa có receipt. Nó không phân biệt event đang chờ hay bị lỗi; khi dùng production nên có trạng thái riêng dựa trên publication registry/nguồn nghiệp vụ.
+In the lab, 404 means no receipt exists yet. It does not distinguish a pending event from a failed one; in production, expose distinct states backed by the publication registry or business state.
 
-## 7. Instrument một attempt bằng Micrometer
+## 7. Instrumenting an Attempt with Micrometer
 
-Class này là public API của module `telemetry`, các module khác gọi để ghi nhận **mỗi lần thử xử lý**. Tên metric của lab do dự án quản lý, không khẳng định Spring Modulith tạo sẵn.
+This class is the public API of the `telemetry` module, called by other modules to record **each processing attempt**. These lab metric names are managed by the project; we do not claim Spring Modulith creates them out of the box.
 
 ```java
 // File: com/example/shop/telemetry/EventMeasurements.java
@@ -570,22 +570,22 @@ public class EventMeasurements {
 }
 ```
 
-Bộ đo có ba semantics khác nhau:
+The instrumentation captures three distinct semantics:
 
-| Tín hiệu | Điểm ghi | Cách diễn giải |
+| Signal | Recording point | How to interpret |
 |---|---|---|
-| `publish.calls` Counter | Sau khi gọi `publishEvent` không ném lỗi | Số lời gọi, chưa chứng minh commit |
-| `handler.attempts` Counter | Sau mỗi callback thành công/thất bại | Một event có thể có nhiều attempts khi retry |
-| `handler.duration` Timer | Quanh body callback | Thời gian xử lý attempt, chưa tính thời gian chờ |
-| `lab.domain.event.handle` Observation | Quanh cùng body | Có thể sinh span và timer qua observation handlers |
+| `publish.calls` Counter | After calling `publishEvent` without throwing | Call count; does not prove commit |
+| `handler.attempts` Counter | After each callback succeeds or fails | One event can have multiple attempts when retried |
+| `handler.duration` Timer | Around callback body | Execution time of one attempt; excludes queue wait time |
+| `lab.domain.event.handle` Observation | Around the same body | Can produce spans and timers via observation handlers |
 
-Khi bật instrumentation của Spring Modulith, một số metrics/spans tích hợp cũng có thể được tạo. **Không cộng trùng** hai bộ đếm hoặc hai Timer có cùng ngữ nghĩa. Chỉ dùng tags hữu hạn như module, event type, outcome; không gắn order ID, event ID, email, trace ID hay exception message vào metrics.
+When Spring Modulith instrumentation is enabled, built-in metrics/spans may also be produced. **Do not double-count** two counters or two timers with identical semantics. Only use bounded tags such as module, event type, and outcome; never attach order IDs, event IDs, emails, trace IDs, or exception messages to metrics.
 
-## 8. Cấu hình executor và context propagation
+## 8. Configuring the Executor and Context Propagation
 
-Khi listener được xử lý bởi `@Async` trên thread khác, context theo thread của Micrometer Tracing có thể không được mang theo. Cần xác minh **executor thực sự được annotation sử dụng** và trang trí nó bằng cơ chế context propagation tương thích.
+When a listener executes via `@Async` on another thread, thread-bound context from Micrometer Tracing may not carry over. You must verify **which executor the annotation actually uses** and decorate it with a compatible context propagation mechanism.
 
-Ví dụ đặt cấu hình ở root package:
+Example configuration placed in the root package:
 
 ```java
 // File: com/example/shop/AsyncConfiguration.java
@@ -616,7 +616,7 @@ public class AsyncConfiguration {
 }
 ```
 
-Trong cấu hình Spring `@Async` thông dụng, bean `taskExecutor` được dùng làm executor mặc định khi không chỉ định tên khác. Tuy nhiên, nếu có nhiều `TaskExecutor`, `AsyncConfigurer` riêng, event multicaster được tùy biến hoặc thay đổi cơ chế dispatch của Spring Modulith, phải kiểm **executor nào đã chạy callback**. Không kết luận propagation hoạt động chỉ vì bean TaskDecorator tồn tại trong context.
+In typical Spring `@Async` setups, the `taskExecutor` bean serves as the default executor when no other name is specified. However, if multiple `TaskExecutor` beans exist, or if a custom `AsyncConfigurer`, custom event multicaster, or Spring Modulith dispatch override is present, check **which executor actually ran the callback**. Do not conclude propagation works merely because a `TaskDecorator` bean exists in the context.
 
 ```mermaid
 flowchart LR
@@ -627,13 +627,13 @@ flowchart LR
     M --> B["Exporter → Tracing backend"]
 ```
 
-Để span thực sự xuất hiện trên backend, cần tracing bridge, exporter, collector, sampling và credentials phù hợp. Khi event được gửi qua broker hoặc tiến trình khác, TaskDecorator trong một JVM không thể tự truyền context qua network; phải cấu hình propagation vào message headers theo trust boundary.
+For spans to actually arrive at the backend, you need a compatible tracing bridge, exporter, collector, sampling, and credentials. When events cross a broker or process boundary, an in-JVM `TaskDecorator` cannot carry context over the network; configure propagation via message headers respecting trust boundaries.
 
-Với xử lý async, trace có thể biểu diễn bằng quan hệ parent-child hoặc span links tùy instrumentation. Mục tiêu là **có thể tương quan và giải thích luồng thực thi**, không ép mọi listener thành con trực tiếp của HTTP span trong mọi trường hợp.
+With async processing, traces may show either parent-child relationships or span links depending on instrumentation. The goal is **correlating and explaining the execution flow**, not forcing every listener to become a direct child of the HTTP span in every case.
 
-## 9. Xác minh kiến trúc bằng Spring Modulith
+## 9. Verifying Architecture with Spring Modulith
 
-Viết test xác minh ranh giới:
+Write a boundary verification test:
 
 ```java
 package com.example.shop;
@@ -650,9 +650,9 @@ class ArchitectureTests {
 }
 ```
 
-Test này phát hiện dependency vòng hoặc truy cập implementation không hợp lệ, ví dụ một class trong `notifications` import `orders.internal.PurchaseOrders`. Nó không chạy event thật và không kiểm pipeline telemetry.
+This test detects circular dependencies or illegal implementation access, such as a class in `notifications` importing `orders.internal.PurchaseOrders`. It does not run real events or check the telemetry pipeline.
 
-Khi đã có dependency docs tương thích, sinh module graph và canvas:
+When compatible docs dependencies are present, generate the module graph and canvases:
 
 ```java
 package com.example.shop;
@@ -677,23 +677,23 @@ class ModuleDocumentationTests {
 }
 ```
 
-Module graph mô tả **quan hệ phụ thuộc tĩnh**, không biểu diễn event thực sự xảy ra mỗi giây. Để xem model ở runtime, nếu có Spring Modulith Actuator và endpoint đã được expose ở môi trường cho phép:
+The module graph describes **static dependency relationships**, not how many events actually fire per second. To inspect the model at runtime, if Spring Modulith Actuator is present and the endpoint is exposed in an authorized environment:
 
 ```bash
 curl --fail --silent http://localhost:8080/actuator/modulith
 ```
 
-Kết quả cần mô tả đúng các module và dependencies dự kiến. Endpoint không tồn tại có thể do dependency, exposure, security hoặc management path; không chứng minh không có module. Không công khai metadata kiến trúc hoặc các endpoint Actuator nhạy cảm lên Internet.
+The output should describe the expected modules and dependencies. A missing endpoint can be due to dependencies, exposure, security, or management path; it does not prove no modules exist. Do not expose architectural metadata or sensitive Actuator endpoints openly on the Internet.
 
-## 10. Chạy luồng thành công
+## 10. Running the Happy Path
 
-Khởi động ứng dụng profile `lab` với `lab.notification.fail=false`. Tạo một đơn:
+Start the app with the `lab` profile and `lab.notification.fail=false`. Place an order:
 
 ```bash
 curl -i -X POST http://localhost:8080/orders
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 201 Created
@@ -702,14 +702,14 @@ Content-Type: application/json
 {"orderId":"a1cf8232-30ca-4e4f-b084-22caa8f94e19"}
 ```
 
-Dùng **ID thật** từ response để kiểm result:
+Use the **actual ID** from the response to check the result:
 
 ```bash
 curl -i \
   http://localhost:8080/notifications/a1cf8232-30ca-4e4f-b084-22caa8f94e19
 ```
 
-Khi listener đã hoàn tất và receipt commit, response tương tự:
+Once the listener completes and the receipt commits, the response looks like:
 
 ```json
 {
@@ -719,13 +719,13 @@ Khi listener đã hoàn tất và receipt commit, response tương tự:
 }
 ```
 
-ID và timestamp chỉ là mẫu minh họa. Lần GET đầu tiên có thể trả 404 vì listener chưa xử lý xong; đó chưa phải bằng chứng lỗi. Kiểm lại trong khoảng giới hạn, rồi đối chiếu listener log và DB nếu vẫn không có receipt.
+The ID and timestamp are illustrative samples. The first GET may return 404 because the listener has not finished yet; that is not yet proof of failure. Poll within a bounded window, then inspect listener logs and the DB if the receipt still does not appear.
 
-**Dấu hiệu thành công** gồm: POST 201, order đã commit, receipt theo đúng ID xuất hiện, counter `outcome=success` được ghi. Khi bật tracing/exporter, có thể đối chiếu span để xem mối liên hệ với request gốc.
+**Success indicators** include: POST 201, order committed, receipt matching the ID present, and `outcome=success` counter recorded. When tracing/exporter are enabled, inspect spans to verify linkage back to the original request.
 
-## 11. Đọc metrics trên Actuator và dashboard
+## 11. Reading Metrics via Actuator and Dashboards
 
-Sau khi có request thật, đọc meter logic:
+After real traffic, inspect the logical meters:
 
 ```bash
 curl --fail --silent http://localhost:8080/actuator/metrics
@@ -734,26 +734,26 @@ curl --fail --silent \
   http://localhost:8080/actuator/metrics/lab.domain.event.handler.attempts
 ```
 
-Nếu có registry Prometheus và endpoint được expose:
+If a Prometheus registry is present and the endpoint is exposed:
 
 ```bash
 curl --fail --silent \
   http://localhost:8080/actuator/prometheus
 ```
 
-Tên Micrometer có dấu chấm có thể được chuẩn hóa khi xuất sang Prometheus, ví dụ:
+Dot-separated Micrometer names may be normalized when exported to Prometheus, for example:
 
-| Meter logic | Tên Prometheus có thể gặp |
+| Logical meter | Possible Prometheus name |
 |---|---|
 | `lab.domain.event.publish.calls` Counter | `lab_domain_event_publish_calls_total` |
 | `lab.domain.event.handler.attempts` Counter | `lab_domain_event_handler_attempts_total` |
-| `lab.domain.event.handler.duration` Timer | `lab_domain_event_handler_duration_seconds_count` và `_sum` |
+| `lab.domain.event.handler.duration` Timer | `lab_domain_event_handler_duration_seconds_count` and `_sum` |
 
-Đây là tên minh họa có tính phổ biến, **không phải bảo đảm cho mọi registry**. Phải đọc output thực để xác nhận tên series và labels; có meter ở JVM không chứng minh collector/backend đã lưu.
+These are common illustrative names, **not a guarantee for every registry**. Inspect actual output to confirm series names and labels; having a meter in the JVM does not prove the collector/backend stored it.
 
-Giả sử backend tương thích Prometheus thật sự có các tên series trên, thử những truy vấn sau:
+Assuming a Prometheus-compatible backend actually contains those series names, try these queries:
 
-**Handling attempts theo kết quả:**
+**Handling attempts by outcome:**
 
 ```promql
 sum by (consumer_module, event_type, outcome) (
@@ -761,7 +761,7 @@ sum by (consumer_module, event_type, outcome) (
 )
 ```
 
-**Tốc độ attempts trên giây:**
+**Attempt rate per second:**
 
 ```promql
 sum by (consumer_module, outcome) (
@@ -769,7 +769,7 @@ sum by (consumer_module, outcome) (
 )
 ```
 
-**Thời gian xử lý trung bình của attempt (giây):**
+**Average attempt duration (seconds):**
 
 ```promql
 sum by (consumer_module, event_type) (
@@ -782,7 +782,7 @@ sum by (consumer_module, event_type) (
 )
 ```
 
-**Tỷ lệ thất bại theo attempts:**
+**Attempt failure percentage:**
 
 ```promql
 100 *
@@ -798,25 +798,25 @@ sum by (consumer_module, event_type) (
 )
 ```
 
-Các tỷ lệ trên **không** phải tỷ lệ đơn hàng không được giao: một event có thể lỗi lần đầu rồi retry thành công. Nếu không có traffic, mẫu số bằng 0/không có series; dashboard cần hiển thị “No traffic” hoặc “Insufficient data” thay vì suy thành 100% thành công. Counter thưa, scrape interval dài hoặc chỉ có một sample có thể khiến `rate()` rỗng.
+These ratios are **not** the percentage of undelivered orders: an event may fail on the first attempt and succeed on retry. With no traffic, the denominator is 0 / series absent; dashboards should show "No traffic" or "Insufficient data" rather than inferring 100% success. Sparse counters, long scrape intervals, or single samples can make `rate()` empty.
 
-### 11.1. Đọc module metadata và metrics cùng nhau
+### 11.1. Reading Module Metadata and Metrics Together
 
-| Nguồn | Trả lời |
+| Source | Question answered |
 |---|---|
-| `ApplicationModules.verify()` | Kiến trúc ranh giới hợp lệ? |
-| Documenter/module graph | Module nào phụ thuộc vào module nào? |
-| `/actuator/modulith` | Runtime nhận diện module nào? |
-| `/actuator/metrics` | Meter nào có trong JVM, giá trị bao nhiêu? |
-| Exporter/scrape/collector | Telemetry có rời khỏi JVM? |
-| Backend query | Dữ liệu thực sự đã lưu và có thể truy vấn? |
-| Dashboard | Panel dùng đúng metric, labels, tenant, time range? |
+| `ApplicationModules.verify()` | Are boundary rules respected? |
+| Documenter/module graph | Which module depends on which? |
+| `/actuator/modulith` | Which modules are recognized at runtime? |
+| `/actuator/metrics` | Which meters exist in the JVM, and what are their values? |
+| Exporter/scrape/collector | Is telemetry leaving the JVM? |
+| Backend query | Is data actually stored and queryable? |
+| Dashboard | Does the panel use the right metric, labels, tenant, and time range? |
 
-Một sự cố **“backend nhận telemetry nhưng dashboard No data”** có thể chỉ do panel lọc nhầm `service.name` thành tên module hoặc chọn sai data source/tenant. Spring Modulith module graph đúng không bảo đảm query dashboard đúng.
+A **"backend receives telemetry but dashboard shows No data"** issue can simply be caused by a panel filtering `service.name` by module name or selecting the wrong data source/tenant. A valid Spring Modulith module graph does not guarantee correct dashboard queries.
 
-## 12. Quan sát trace qua event bất đồng bộ
+## 12. Observing Traces Across Asynchronous Events
 
-Một số phiên bản Spring Boot 3.x cho phép cấu hình OTLP tracing theo dạng:
+Some Spring Boot 3.x versions allow OTLP tracing configuration like:
 
 ```yaml
 management:
@@ -828,24 +828,24 @@ management:
       endpoint: http://localhost:4318/v1/traces
 ```
 
-Đây là endpoint collector minh họa, cần bổ sung Micrometer tracing bridge và exporter tương thích. `localhost` trong container Java không phải container collector; nếu chạy Docker, dùng tên service hoặc IP trong mạng phù hợp.
+This is an illustrative collector endpoint; you still need a compatible Micrometer tracing bridge and exporter. `localhost` inside a Java container is not the collector container; in Docker, use the service name or appropriate network IP.
 
-Sau khi tạo đơn, kiểm trace:
+After creating an order, inspect the trace:
 
-1. Trace ID hoặc correlation của HTTP request `POST /orders`.
-2. Span xử lý ở `orders` nếu instrumentation được bật.
-3. Span/observation `lab.domain.event.handle` ở `notifications`.
-4. Resource attribute như `service.name` và các attributes module/loại event mà backend thật sự lưu.
-5. Trace ID hoặc span links có tiếp nối qua thread bất đồng bộ hay không.
-6. Kết quả receipt và thời điểm xử lý khớp với thông tin trace ở mức mong đợi.
+1. Trace ID or correlation of the `POST /orders` HTTP request.
+2. Processing span in `orders` if instrumentation is enabled.
+3. Span/observation `lab.domain.event.handle` in `notifications`.
+4. Resource attributes such as `service.name` and module/event-type attributes actually stored by the backend.
+5. Whether the trace ID or span links continue across the asynchronous thread.
+6. Receipt outcome and processing timestamp match the trace timing as expected.
 
-Một ứng dụng Modulith có nhiều module trong **cùng JVM**, vì vậy `orders` và `notifications` không mặc định là hai microservices có hai `service.name` khác nhau. Thường phải lọc theo resource service của ứng dụng rồi theo thuộc tính module trên span.
+A Modulith application hosts multiple modules in the **same JVM**, so `orders` and `notifications` are not by default two microservices with two different `service.name` values. You typically filter by the application's service resource first, then by module attributes on the spans.
 
-Nếu không thấy span listener, kiểm listener có thực sự chạy (receipt), instrumentation/ObservationRegistry, sampling, TaskDecorator, exporter/collector, query/tenant/time range. Không sửa dependency module khi nguyên nhân là missing trace context.
+If the listener span is missing, check whether the listener actually ran (receipt), instrumentation/`ObservationRegistry`, sampling, `TaskDecorator`, exporter/collector, and query/tenant/time range. Do not alter module dependencies when the root cause is missing trace context.
 
-## 13. Tái hiện lỗi và quan sát failure
+## 13. Reproducing Failures and Observing Failure Behavior
 
-Đổi cờ trong lab:
+Flip the lab flag:
 
 ```yaml
 lab:
@@ -853,46 +853,46 @@ lab:
     fail: true
 ```
 
-Khởi động lại ứng dụng lab, rồi tạo **order mới**. `LabNotificationSender` sẽ ném exception. Bằng chứng dự kiến:
+Restart the lab app, then place a **new order**. `LabNotificationSender` will throw an exception. Expected evidence:
 
-| Tín hiệu | Hành vi |
+| Signal | Behavior |
 |---|---|
-| POST /orders | Có thể vẫn trả 201 do xử lý event bất đồng bộ |
-| Bản ghi purchase_orders | Có order đã commit |
-| NotificationReceipt | Không xuất hiện cho event lỗi |
-| Handler attempts | Counter có `outcome=failure` tăng |
-| Handler duration | Timer vẫn ghi duration của attempt lỗi |
-| Trace/Observation | Có thể ghi lỗi nếu pipeline Observation/Tracing hoạt động |
-| Event Publication Registry | Có thể giữ publication chưa hoàn tất **nếu** đã bật store thích hợp |
+| POST /orders | May still return 201 because event handling is async |
+| `purchase_orders` row | Committed order exists |
+| `NotificationReceipt` | Does not appear for the failed event |
+| Handler attempts | Counter with `outcome=failure` increments |
+| Handler duration | Timer still records duration of the failed attempt |
+| Trace/Observation | May record an error if the Observation/Tracing pipeline is active |
+| Event Publication Registry | Can retain an incomplete publication **if** an appropriate store is enabled |
 
-**Lưu ý về recovery:** `@ApplicationModuleListener` không tự bảo đảm retry vô hạn hay persistence của event sau crash. Muốn kiểm khả năng phục hồi, cần Event Publication Registry/broker hoặc cơ chế tương đương được cấu hình, cùng chính sách resubmission theo phiên bản. Không suy “đã tự retry” từ counter attempts nếu chưa xác minh.
+**Note on recovery:** `@ApplicationModuleListener` does not by itself guarantee infinite retries or crash persistence of events. To verify recovery capabilities, you need a configured Event Publication Registry/broker or equivalent mechanism, along with version-appropriate resubmission policies. Never infer "auto-retried" from attempt counters without verifying.
 
-Sau khi trả `fail=false` và khởi động lại, tạo một **order mới** để kiểm nhánh thành công. Điều đó **không chứng minh order lỗi cũ đã được phục hồi**. Muốn chứng minh recovery, hãy kích hoạt resubmission publication cũ bằng cơ chế hỗ trợ, chờ receipt của **cùng orderId** và xác nhận trạng thái hoàn tất trong nguồn registry.
+After setting `fail=false` back and restarting, create a **new order** to verify the success branch. That **does not prove the previously failed order recovered**. To prove recovery, trigger resubmission of the old publication via the supported mechanism, wait for a receipt for the **exact old orderId**, and confirm completion status in the registry store.
 
-### 13.1. Sơ đồ chẩn đoán khi không có receipt
+### 13.1. Diagnostic Flowchart When Receipt Is Missing
 
 ```mermaid
 flowchart TD
-    A["POST 201 nhưng chưa có receipt"] --> B{"Order commit thành công?"}
-    B -- "Không" --> C["Kiểm DB và transaction; after-commit không chạy"]
-    B -- "Có" --> D{"Listener có được gọi?"}
-    D -- "Không" --> E["Kiểm bean scan, annotation, async, dispatch"]
-    D -- "Có" --> F{"Handler ném lỗi?"}
-    F -- "Có" --> G["Kiểm exception, attempt metric, retry/recovery"]
-    F -- "Không" --> H{"Receipt commit thành công?"}
-    H -- "Không" --> I["Kiểm transaction, DB constraint và commit"]
-    H -- "Có" --> J["Kiểm API trạng thái rồi kiểm telemetry/dashboard"]
+    A["POST 201 but no receipt yet"] --> B{"Order committed successfully?"}
+    B -- "No" --> C["Check DB and transaction; after-commit did not run"]
+    B -- "Yes" --> D{"Was listener invoked?"}
+    D -- "No" --> E["Check bean scan, annotation, async, dispatch"]
+    D -- "Yes" --> F{"Did handler throw?"}
+    F -- "Yes" --> G["Check exception, attempt metric, retry/recovery"]
+    F -- "No" --> H{"Did receipt commit succeed?"}
+    H -- "No" --> I["Check transaction, DB constraints, and commit"]
+    H -- "Yes" --> J["Check status API then telemetry/dashboard"]
 ```
 
-**Phân biệt lỗi nghiệp vụ và lỗi quan sát:** một receipt có thật nhưng trace thiếu dẫn tới pipeline telemetry; một receipt không có và listener ném exception dẫn tới handler/recovery.
+**Distinguishing business failures from observability failures:** an existing receipt with a missing trace points to the telemetry pipeline; a missing receipt with a throwing listener points to handler/recovery logic.
 
-## 14. Kiểm thử async bằng polling thay vì ngủ cố định
+## 14. Testing Async Flows with Polling Instead of Fixed Sleeps
 
-Không dùng `Thread.sleep(1000)` rồi dự đoán listener chắc đã hoàn tất. Trên CI, lịch chạy thread và tốc độ database thay đổi. Dùng Awaitility hoặc polling có deadline và một điều kiện từ trạng thái thật.
+Never write `Thread.sleep(1000)` and assume the listener must have finished. On CI, thread scheduling and database latency vary. Use Awaitility or bounded polling against a real state condition.
 
-### 14.1. Integration test HTTP → event → receipt
+### 14.1. HTTP → Event → Receipt Integration Test
 
-Ví dụ dùng Spring Boot Test, MockMvc, JdbcTemplate và Awaitility tương thích:
+Example using compatible Spring Boot Test, MockMvc, JdbcTemplate, and Awaitility:
 
 ```java
 package com.example.shop;
@@ -943,11 +943,11 @@ class AsyncEventIntegrationTest {
 }
 ```
 
-Test xác minh HTTP request và event listener cuối cùng tạo đúng receipt. Nó không chứng minh event vẫn được xử lý sau crash hoặc trace đã tới collector. Các yêu cầu đó cần bài test riêng với event publication store/observability backend.
+This test verifies that the HTTP request and event listener eventually create the right receipt. It does not prove events survive crashes or that traces reached the collector. Those guarantees require dedicated tests with an event publication store and observability backend.
 
-### 14.2. Test semantics của wrapper metrics
+### 14.2. Testing Metric Wrapper Semantics
 
-Dùng `SimpleMeterRegistry` và `ObservationRegistry.create()` để gọi một lần success và một lần failure:
+Use `SimpleMeterRegistry` and `ObservationRegistry.create()` to exercise one success and one failure call:
 
 ```java
 var registry =
@@ -966,7 +966,7 @@ try {
             "notifications", "order_placed",
             () -> { throw new IllegalStateException("simulated"); });
 } catch (IllegalStateException expected) {
-    // Exception phải tiếp tục lan ra ngoài.
+    // Exception must continue propagating outward.
 }
 
 double success = registry
@@ -983,71 +983,71 @@ double failure = registry
               "outcome", "failure")
         .counter().count();
 
-// Cả hai phải bằng 1 trong một test độc lập.
+// Both must equal 1 in an isolated test.
 ```
 
-Khi biến đoạn trên thành JUnit test, thêm assertions và đóng registry. Test này chỉ kiểm bộ đo; không thay thế integration test có transaction/event thật.
+When turning this snippet into a JUnit test, add assertions and close the registry. This test only checks the measurement wrapper; it does not replace integration tests with real transactions and events.
 
-### 14.3. Test bền vững và context propagation
+### 14.3. Testing Durability and Context Propagation
 
-Nếu bật Event Publication Registry, test thêm chuỗi: listener thất bại → publication còn tồn → sửa lỗi/resubmit → receipt cho **chính ID cũ** → publication hoàn tất. API registry và cơ chế re-publication phụ thuộc dòng Spring Modulith nên cần đối chiếu phiên bản.
+If the Event Publication Registry is enabled, also test the sequence: listener fails → publication remains pending → fix error/resubmit → receipt appears for the **same old ID** → publication completes. Registry APIs and re-publication mechanisms vary by Spring Modulith line, so consult your version's docs.
 
-Nếu bật tracing, kiểm span/correlation của một request thử khi handler chạy trên executor, không chỉ dựa vào thread name. Có thể dùng backend thử nghiệm hoặc in-memory span exporter phù hợp.
+If tracing is enabled, verify spans/correlation for a test request when the handler runs on the executor, rather than relying only on thread names. You can use a test backend or a suitable in-memory span exporter.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-| Triệu chứng | Điểm kiểm tra |
+| Symptom | Where to check |
 |---|---|
-| POST 201, listener không chạy | Transaction, `@ApplicationModuleListener`, bean scan, executor |
-| Thiếu bean sender | Profile `lab` và bean conditions |
-| Listener chạy trên thread HTTP | Async proxy/executor đang dùng |
-| Counter publish tăng, success không tăng | Listener không chạy hoặc attempt lỗi |
-| Receipt chưa có nhưng success counter tăng | Counter ghi trước listener transaction commit |
-| Receipt bị ghi trùng | Idempotency và transaction/concurrency |
-| Trace HTTP có nhưng listener span thiếu | Observation instrumentation, sampling, context, exporter |
-| Listener tạo trace riêng | Context propagation hoặc semantics span links |
-| Metric trong JVM có, dashboard No data | Registry, scrape/OTLP, backend, labels, tenant, time range |
-| `/actuator/modulith` trả 404 | Thiếu dependency/exposure hoặc management security |
-| Test lúc PASS lúc FAIL | Sleep cố định, thiếu await condition |
-| Không có retry sau lỗi | Thiếu registry persistence/resubmission policy |
+| POST 201, listener does not run | Transaction, `@ApplicationModuleListener`, bean scanning, executor |
+| Missing sender bean | `lab` profile and bean conditions |
+| Listener runs on HTTP thread | Async proxy/executor in use |
+| Publish counter increments, success does not | Listener did not run or attempt failed |
+| No receipt yet, but success counter increments | Counter recorded before listener transaction committed |
+| Duplicate receipts written | Idempotency and transaction/concurrency handling |
+| HTTP trace exists but listener span missing | Observation instrumentation, sampling, context, exporter |
+| Listener creates separate trace | Context propagation or span links semantics |
+| Metric exists in JVM, dashboard shows No data | Registry, scrape/OTLP, backend, labels, tenant, time range |
+| `/actuator/modulith` returns 404 | Missing dependency/exposure or management security |
+| Flaky PASS/FAIL test | Fixed sleep instead of await condition |
+| No retry after failure | Missing registry persistence/resubmission policy |
 
-## 16. Checklist nghiệm thu
+## 16. Acceptance Checklist
 
-- [ ] `OrderPlaced` nằm trong API công khai của module phát.
-- [ ] Dependency graph hợp lệ và không truy cập `orders.internal` từ consumer.
-- [ ] Order được lưu trong transaction trước khi listener after-commit xử lý.
-- [ ] Listener thực thi bất đồng bộ và tạo receipt có thể kiểm tra.
-- [ ] Event type và module được đặt nhãn ổn định, ít cardinality.
-- [ ] Counter phân biệt publish calls và handler attempts theo outcome.
-- [ ] Timer đo attempt duration và không bị diễn giải nhầm là end-to-end latency.
-- [ ] Observation/tracing và executor context propagation được kiểm khi bật.
-- [ ] Module graph/Actuator nhất quán với bản code đang chạy.
-- [ ] Đã kiểm success và failure case, hiểu giới hạn retry và trạng thái publication.
-- [ ] Integration test chờ trạng thái với deadline, không dùng sleep cố định.
-- [ ] Đã kiểm metrics/trace ở JVM, pipeline và backend trước khi đánh giá dashboard.
-- [ ] Không đưa secret, payload nhạy cảm hoặc ID giao dịch vào metric tags.
+- [ ] `OrderPlaced` sits in the public API of the publishing module.
+- [ ] Dependency graph is valid and consumers do not access `orders.internal`.
+- [ ] Order is saved inside a transaction before the after-commit listener runs.
+- [ ] Listener executes asynchronously and creates a queryable receipt.
+- [ ] Event type and module tags use stable, low-cardinality labels.
+- [ ] Counters separate publish calls from handler attempts by outcome.
+- [ ] Timer measures attempt duration and is not misinterpreted as end-to-end latency.
+- [ ] Observation/tracing and executor context propagation are verified when enabled.
+- [ ] Module graph/Actuator stay consistent with the running codebase.
+- [ ] Both success and failure cases are tested, with clear understanding of retry limits and publication state.
+- [ ] Integration tests poll state with a deadline rather than fixed sleeps.
+- [ ] Metrics/traces are checked at JVM, pipeline, and backend layers before blaming dashboards.
+- [ ] Secrets, sensitive payloads, and transaction IDs are kept out of metric tags.
 
-## 17. Mở rộng sau khi hoàn thành lab
+## 17. Extensions After Completing the Lab
 
-**Thêm consumer thứ hai:** ví dụ `inventory` cũng nhận `OrderPlaced`; một lần publish có hai consumers, mỗi consumer có attempts riêng. Không tổng hợp attempts thành số events duy nhất.
+**Add a second consumer:** for example, `inventory` also listens to `OrderPlaced`; one publish now triggers two consumers, each with its own attempts. Never sum attempts as unique events.
 
-**Thêm Event Publication Registry:** lưu publication theo store được hỗ trợ và đo outstanding/oldest pending từ trạng thái bền vững, không tính bằng phép trừ counter.
+**Add Event Publication Registry:** persist publications in a supported store and measure outstanding/oldest pending directly from durable state rather than subtracting counters.
 
-**Thêm end-to-end latency:** phân biệt thời điểm event xảy ra, lúc transaction commit, lúc consumer bắt đầu và hoàn tất. Handler Timer chỉ đo execution time.
+**Add end-to-end latency:** distinguish when the event occurred, when the transaction committed, and when each consumer started and finished. The handler Timer only measures execution time.
 
-**Thêm dashboard/cảnh báo:** theo dõi failure-attempt ratio, handler duration, backlog và lỗi exporter. Khi có histogram mới tính P95/P99; kiểm cardinality trước khi bật buckets rộng.
+**Add dashboards/alerts:** track failure-attempt ratios, handler duration, backlog, and exporter errors. Enable histograms before computing P95/P99; check cardinality before enabling wide bucket sets.
 
-**Đưa notification thật vào:** thay sender lab bằng port/adapter có timeout, authentication và idempotency. Phân biệt nhà cung cấp chấp nhận request với người nhận thực sự nhận thông báo.
+**Plug in real notifications:** replace the lab sender with a port/adapter enforcing timeouts, authentication, and idempotency. Distinguish provider acceptance from actual delivery to the recipient.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener` và Event Publication Registry.
-- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): ranh giới application module và API công khai.
+- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener` and the Event Publication Registry.
+- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): application module boundaries and public APIs.
 - [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()`.
-- [Spring Modulith — Documentation](https://docs.spring.io/spring-modulith/reference/documentation.html): module graph/canvas.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator và observability.
+- [Spring Modulith — Documentation](https://docs.spring.io/spring-modulith/reference/documentation.html): module graph/canvases.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator and observability.
 - [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing, sampling và exporter.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): observation handlers và points of instrumentation.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing, sampling, and exporters.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): observation handlers and points of instrumentation.
 
-**Ghi nhớ:** với domain event bất đồng bộ, phải trả lời ba câu hỏi riêng: **đã phát chưa, đã xử lý chưa và đã quan sát được chưa?** Spring Modulith kiểm chứng ranh giới module và tổ chức listener sau transaction; receipt chứng minh kết quả nghiệp vụ; metrics, Actuator và tracing chứng minh đường vận hành. Chỉ khi kết hợp với test có deadline và bằng chứng ở đúng tầng mới có thể kết luận đáng tin cậy về một event bất đồng bộ.
+**Remember:** for an asynchronous domain event, you must answer three separate questions: **was it published, was it processed, and was it observed?** Spring Modulith verifies module boundaries and orchestrates post-transaction listeners; the receipt proves the business outcome; and metrics, Actuator, and tracing prove the runtime path. Only by combining deadline-based tests with evidence at each layer can you make reliable claims about an asynchronous event.

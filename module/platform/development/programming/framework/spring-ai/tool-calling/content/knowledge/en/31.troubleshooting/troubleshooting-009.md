@@ -1,42 +1,42 @@
-# Lỗi thiếu quyền, timeout và hành động đã chạy nhưng phản hồi bị mất
+# Permission Errors, Timeouts, and Executed Actions Whose Responses Were Lost
 
-Trong Spring AI tool calling, mô hình có thể yêu cầu một công cụ tra cứu tài khoản, tạo đơn hàng hoặc hoàn tiền. `ToolCallingManager` thực thi `ToolCallback`, ứng dụng gọi dịch vụ nghiệp vụ và đưa kết quả trở lại mô hình. Một lỗi ở bất kỳ chặng nào có thể làm kết quả cuối không phản ánh chính xác điều gì đã xảy ra.
+In Spring AI tool calling, a model can request a tool to look up an account, create an order, or issue a refund. `ToolCallingManager` executes `ToolCallback`, the application invokes the business service, and returns the result to the model. A failure at any hop can make the final response misrepresent what actually happened.
 
-Ba tình huống dễ bị nhầm lẫn nhất là **thiếu quyền**, **timeout** và **hành động đã chạy nhưng phản hồi bị mất**. Thiếu quyền phải được từ chối, kể cả khi mô hình sinh arguments hợp lệ. Timeout chỉ có nghĩa một bên không nhận được kết quả đúng hạn, **không chứng minh thao tác chưa chạy**. Nếu giao dịch đã commit nhưng response bị thất lạc, retry thiếu kiểm soát có thể tạo thêm một side effect trái ý người dùng.
+The three most easily confused cases are **insufficient permissions**, **timeouts**, and **actions that already ran whose responses were lost**. Insufficient permissions must be denied, even when the model generates valid arguments. A timeout means only that one party did not receive a result in time—it **does not prove the operation did not run**. If a transaction committed yet the response went missing, an uncontrolled retry can trigger a duplicate side effect against the user's intent.
 
-Trong module **SPRING_AI_TOOL_CALLING**, mô hình chỉ **đề xuất** công cụ và tham số; ứng dụng quyết định công cụ có được dùng, xác thực danh tính/quyền, thực thi, quan sát, xử lý lỗi và kiểm thử. Bài học dựa trên cơ chế Spring AI **2.1.0** như `@Tool`, `ToolCallback`, `ToolContext`, `ToolCallingAdvisor`, `ToolCallingManager`, `ToolExecutionExceptionProcessor` và `ToolCallConfirmation` để xây quy trình chẩn đoán tránh trả lời sai hoặc thực thi trùng.
+In the **SPRING_AI_TOOL_CALLING** module, the model only **proposes** tools and parameters; the application decides whether the tool may run, verifies identity/permissions, executes, observes, handles errors, and tests. This lesson builds on Spring AI **2.1.0** features such as `@Tool`, `ToolCallback`, `ToolContext`, `ToolCallingAdvisor`, `ToolCallingManager`, `ToolExecutionExceptionProcessor`, and `ToolCallConfirmation` to establish a diagnostic workflow that avoids false answers or duplicate execution.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định lỗi thuộc authentication, authorization, validation, model, tool, downstream hay mất response.
-- Phân biệt `DENIED`, `TIMED_OUT`, `FAILED`, `SUCCEEDED` và `UNKNOWN` theo **kết quả nghiệp vụ**.
-- Giữ danh tính tin cậy trong `ToolContext` và kiểm tra quyền trên từng tài nguyên ở service.
-- Biết khi nào nên trả thông điệp an toàn cho mô hình và khi nào phải dừng toàn bộ workflow.
-- Dùng idempotency key, execution ledger và reconciliation khi đã mất phản hồi.
-- Cấu hình timeout/deadline phù hợp từng tầng, không nhân nhiều lớp retry mù quáng.
-- Giữ cặp tool request–tool response hợp lệ ngay cả khi có lỗi hoặc nhiều công cụ.
-- Kiểm thử thiếu quyền, timeout trước/sau commit, confirmation replay và retry đồng thời.
+- Classify failures across authentication, authorization, validation, model, tool, downstream, or lost response.
+- Separate `DENIED`, `TIMED_OUT`, `FAILED`, `SUCCEEDED`, and `UNKNOWN` by **business outcome**.
+- Carry trusted identity in `ToolContext` and enforce per-resource permissions in the service.
+- Know when to return safe messages to the model and when to halt the entire workflow.
+- Use idempotency keys, an execution ledger, and reconciliation when a response is lost.
+- Configure per-layer timeouts and deadlines without multiplying blind retries.
+- Preserve valid tool request–tool response pairs even across errors or multiple tools.
+- Test permission denial, pre-/post-commit timeouts, confirmation replay, and concurrent retries.
 
-## 1. Ba lỗi nhìn giống nhau nhưng không cùng bản chất
+## 1. Three Errors That Look Alike Yet Differ Fundamentally
 
-Giả sử người dùng hỏi: “Hoàn tiền 250.000 đồng cho khoản thanh toán PAY-77”.
+Suppose a user asks: "Refund 250,000 VND for payment PAY-77."
 
-| Điều người dùng thấy | Điều hệ thống có thể đã làm | Cách phản ứng đúng |
+| What the User Sees | What the System May Have Done | Proper Response |
 |---|---|---|
-| “Không đủ quyền” | Policy đã chặn trước side effect | Dừng, không retry tự động; giải thích quyền cần thiết |
-| “Hết thời gian chờ” khi đọc dữ liệu | GET chưa trả kết quả | Có thể retry có giới hạn nếu idempotent và còn deadline |
-| “Hết thời gian chờ” khi hoàn tiền | Gateway có thể đã commit hoàn tiền | Đánh dấu `UNKNOWN`, tra cứu bằng operation ID, không hoàn lại lần nữa |
-| “Không có phản hồi từ công cụ” | Tool có thể đã ghi DB rồi nhưng tool result bị mất | Đọc durable receipt/ledger; resume bằng kết quả đã xác minh |
-| “Phê duyệt thất bại” | Có thể chỉ mất response khi resume | Kiểm tra pause/operation state trước khi cho phép phê duyệt lại |
+| "Insufficient permissions" | Policy blocked before any side effect | Stop, no auto-retry; explain required permissions |
+| "Timed out" while reading data | GET failed to return in time | May retry within bounds if idempotent and deadline remains |
+| "Timed out" while refunding | Gateway may have committed the refund | Mark `UNKNOWN`, query by operation ID, do not refund again |
+| "No response from tool" | Tool may have written to DB before tool result was lost | Read durable receipt/ledger; resume with verified result |
+| "Approval failed" | Resume response may simply have been lost | Check pause/operation state before allowing re-approval |
 
-Điểm mấu chốt: **thành công/thất bại của lời gọi HTTP hoặc tool protocol không nhất thiết bằng thành công/thất bại của giao dịch nghiệp vụ**.
+Key takeaway: **the success or failure of an HTTP call or tool protocol message does not necessarily equal the success or failure of the business transaction**.
 
-## 2. Đường đi và vị trí có thể xảy ra lỗi
+## 2. Execution Path and Possible Failure Locations
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant API as Application API
     participant AI as ChatClient + Model
     participant TM as ToolCallingManager
@@ -44,7 +44,7 @@ sequenceDiagram
     participant S as Business Service
     participant DB as Database / External API
 
-    U->>API: Yêu cầu hoàn tiền
+    U->>API: Refund request
     API->>AI: Prompt + eligible tools + caller context
     AI-->>TM: ToolCall(refund, arguments)
     TM->>TOOL: Call with ToolContext
@@ -55,66 +55,66 @@ sequenceDiagram
     TOOL-->>TM: Tool result
     TM-->>AI: ToolResponseMessage
     AI-->>API: Final response
-    API-->>U: Kết quả
+    API-->>U: Result
 
-    Note over API,DB: Có thể lỗi ở bất kỳ hop nào, trước hoặc sau commit
+    Note over API,DB: Failure can occur at any hop, before or after commit
 ```
 
-Chẩn đoán bằng cách xác định **hop nào lỗi** và **bên nào có thẩm quyền xác nhận trạng thái**. Nếu HTTP client timeout ở chặng gọi model, điều đó khác với payment gateway timeout. Nếu callback trả `DENIED` vì quyền, việc model tiếp tục nói “đã hoàn tiền” là một lỗi tổng hợp câu trả lời, không phải bằng chứng giao dịch thành công.
+Diagnose by pinpointing **which hop failed** and **which party is authoritative for confirming state**. An HTTP client timeout calling the model differs from a payment gateway timeout. If a callback returns `DENIED` due to permissions, the model replying "refunded" anyway is an answer-synthesis bug, not proof the transaction succeeded.
 
-## 3. Phân lớp trạng thái: kỹ thuật và nghiệp vụ
+## 3. State Classification: Technical vs. Business
 
-Một outcome nên có hai chiều:
+Every outcome should have two dimensions:
 
-| Technical status | Business outcome | Ví dụ |
+| Technical Status | Business Outcome | Example |
 |---|---|---|
-| `OK` | `SUCCEEDED` | Hoàn tiền đã commit, có receipt |
-| `OK` | `DENIED` | Service chạy được nhưng policy từ chối |
-| `OK` | `NOT_FOUND` | Tài nguyên không tồn tại trong phạm vi được phép |
-| `ERROR` | `NOT_EXECUTED` | Lỗi schema trước khi callback chạy |
-| `TIMEOUT` | `UNKNOWN` | Gateway có thể đã xử lý nhưng không trả response |
-| `ERROR` | `ROLLED_BACK` | Transaction local rollback được xác nhận |
-| `OK` | `ALREADY_PROCESSED` | Retry nhận lại receipt từ ledger |
-| `PENDING` | `IN_PROGRESS` | Worker đã claim operation và đang xử lý |
+| `OK` | `SUCCEEDED` | Refund committed with receipt |
+| `OK` | `DENIED` | Service ran cleanly yet policy rejected |
+| `OK` | `NOT_FOUND` | Resource does not exist within authorized scope |
+| `ERROR` | `NOT_EXECUTED` | Schema error before callback ran |
+| `TIMEOUT` | `UNKNOWN` | Gateway may have processed without returning response |
+| `ERROR` | `ROLLED_BACK` | Local transaction rollback verified |
+| `OK` | `ALREADY_PROCESSED` | Retry retrieved existing receipt from ledger |
+| `PENDING` | `IN_PROGRESS` | Worker claimed operation and is processing |
 
-`NOT_EXECUTED` và `ROLLED_BACK` là nhận định **có bằng chứng**. Đừng gán hai trạng thái này chỉ vì client ném `SocketTimeoutException` hay HTTP `504`. Timeout không đủ dữ kiện để nói side effect chưa xảy ra.
+`NOT_EXECUTED` and `ROLLED_BACK` are **evidence-backed conclusions**. Never assign either status merely because the client threw `SocketTimeoutException` or HTTP `504`. A timeout alone does not prove no side effect occurred.
 
-## 4. Sổ tay xử lý nhanh khi có lỗi
+## 4. Quick Decision Handbook on Failure
 
 ```mermaid
 flowchart TD
-    A[Tool call gặp sự cố] --> B{Có bằng chứng callback đã thực thi?}
-    B -->|Không, validation / policy chặn trước execute| C[NOT_EXECUTED hoặc DENIED]
-    B -->|Có thể đã thực thi| D{Đã có receipt/commit record đáng tin cậy?}
-    D -->|Có SUCCEEDED| E[Trả receipt cũ; không chạy lại]
-    D -->|Có ROLLED_BACK xác thực| F[Cân nhắc retry nếu còn quyền và deadline]
-    D -->|Không rõ| G[UNKNOWN / PENDING_RECONCILIATION]
+    A[Tool call encounters error] --> B{Evidence that callback executed?}
+    B -->|No, validation / policy blocked before execute| C[NOT_EXECUTED or DENIED]
+    B -->|May have executed| D{Reliable receipt/commit record exists?}
+    D -->|Yes, SUCCEEDED| E[Return existing receipt; do not re-run]
+    D -->|Yes, verified ROLLED_BACK| F[Consider retry if still authorized and within deadline]
+    D -->|Unclear| G[UNKNOWN / PENDING_RECONCILIATION]
     G --> H[Query operation ID / ledger / downstream]
-    H --> I{Trạng thái được xác nhận?}
+    H --> I{Status confirmed?}
     I -->|Committed| E
-    I -->|Chưa thực hiện| F
-    I -->|Vẫn không rõ| J[Tiếp tục đối soát; không retry mù quáng]
+    I -->|Not executed| F
+    I -->|Still unclear| J[Continue reconciling; no blind retry]
 ```
 
-Trước khi làm bất kỳ bước nào, xác định loại tool **chỉ đọc**, **tạo proposal**, **ghi thay đổi** hay **high-impact**. Cùng một lỗi timeout có thể được xử lý rất khác nhau tùy side effect.
+Before taking any action, identify whether the tool is **read-only**, **proposal creation**, **mutating write**, or **high-impact**. The exact same timeout may require very different handling depending on side effects.
 
-## 5. Phân biệt authentication và authorization
+## 5. Distinguish Authentication From Authorization
 
-**Authentication** trả lời “caller là ai?”, còn **authorization** trả lời “caller có được làm hành động đó trên tài nguyên cụ thể đó không?”.
+**Authentication** answers "who is the caller?", while **authorization** answers "may this caller perform that action on that specific resource?".
 
-Các ví dụ:
+Examples:
 
-- Không có phiên đăng nhập hợp lệ: lỗi `UNAUTHENTICATED`.
-- Người dùng có quyền `payments:read` nhưng không có `payments:refund`: `FORBIDDEN_ACTION`.
-- Có `payments:refund` nhưng payment thuộc tenant khác: `RESOURCE_NOT_VISIBLE`.
-- Có quyền và đúng tenant nhưng khoản thanh toán đã được hoàn: `ALREADY_REFUNDED` hoặc `CONFLICT` tùy hợp đồng.
-- Có quyền lúc tạo proposal nhưng đã bị thu hồi khi resume: phải **từ chối tại thời điểm thực thi**.
+- No valid login session: `UNAUTHENTICATED`.
+- User holds `payments:read` but lacks `payments:refund`: `FORBIDDEN_ACTION`.
+- Holds `payments:refund`, yet payment belongs to another tenant: `RESOURCE_NOT_VISIBLE`.
+- Authorized and same tenant, yet payment is already refunded: `ALREADY_REFUNDED` or `CONFLICT` per contract.
+- Authorized when proposal was created, yet revoked by resume time: must **deny at execution time**.
 
-Đừng tin câu “tôi là quản trị viên” trong prompt hay `tenantId`, `role`, `isAdmin` do mô hình tự tạo trong arguments. Một ID hợp lệ nhưng thuộc người khác vẫn phải bị từ chối (BOLA/IDOR).
+Never trust "I am an admin" in the prompt or `tenantId`, `role`, `isAdmin` generated by the model in arguments. A valid ID belonging to someone else must still be denied (BOLA/IDOR).
 
-## 6. Dùng `ToolContext` chuyển danh tính tin cậy
+## 6. Use `ToolContext` to Carry Trusted Identity
 
-`ToolContext` của Spring AI cho phép ứng dụng đưa metadata vào callback mà **không đưa cho mô hình như tool arguments**.
+Spring AI's `ToolContext` lets the application pass metadata into callbacks **without exposing it to the model as tool arguments**.
 
 ```java
 public record CallerContext(
@@ -134,7 +134,7 @@ public record CallerContext(
 }
 ```
 
-`CallerContext` là DTO của **ứng dụng**, được tạo từ `Authentication` đã xác minh. `ToolContext` không tự biến dữ liệu thành đáng tin: nếu lấy caller từ JSON mà client tự gửi, nó vẫn không đáng tin.
+`CallerContext` is an **application DTO** constructed from a verified `Authentication`. `ToolContext` does not make data trustworthy on its own: if you build the caller from client-supplied JSON, it remains untrusted.
 
 ```java
 @Service
@@ -146,7 +146,7 @@ public class PaymentAssistant {
     public PaymentAssistant(
             ChatClient.Builder builder,
             PaymentTools paymentTools) {
-        this.client = builder.build(); // Không đăng ký default write tools.
+        this.client = builder.build(); // Do not register default write tools.
         this.paymentTools = paymentTools;
     }
 
@@ -161,11 +161,11 @@ public class PaymentAssistant {
 }
 ```
 
-`ChatClient.prompt().tools(...)` **bổ sung** vào `defaultTools(...)`, không thay thế. Với client chung, không đặt tool ghi có quyền cao thành mặc định. Trong Spring AI 2.x, resolution fallback bị tắt mặc định; không bật lại chỉ để model gọi được tool ngoài tập công cụ hợp lệ của request.
+`ChatClient.prompt().tools(...)` **adds to** `defaultTools(...)`, rather than replacing them. On shared clients, never make high-privilege write tools defaults. In Spring AI 2.x, resolution fallback is disabled by default; never re-enable it just so a model can invoke tools outside the request's valid tool set.
 
-## 7. Quyền phải kiểm tra ở resource-level
+## 7. Permissions Must Be Checked at the Resource Level
 
-Một service có thể có quyền chức năng nhưng không được phép đọc hoặc ghi một payment cụ thể. Ví dụ:
+A service may have functional permission yet lack access to read or write a specific payment. Example:
 
 ```java
 @Service
@@ -193,13 +193,13 @@ public class PaymentQueryService {
 }
 ```
 
-Phương thức repository và policy là thành phần nghiệp vụ của ứng dụng. `findByIdAndTenantId` cần query đúng entity/schema thực tế.
+Repository and policy methods are application business components. `findByIdAndTenantId` must query the actual entity/schema.
 
-Có thể trả cùng thông báo `NOT_FOUND` cho “không tồn tại” và “không được xem” để tránh làm lộ sự tồn tại của tài nguyên, nếu policy bảo mật yêu cầu. Không hiển thị ID khách hàng khác hoặc lý do nội bộ trong thông báo cho mô hình.
+You may return the same `NOT_FOUND` response for both "does not exist" and "not visible" to avoid leaking resource existence when security policy requires it. Never expose other customers' IDs or internal details in messages returned to the model.
 
-## 8. Cắt lỗi thiếu quyền trước side effect
+## 8. Cut Off Permission Failures Before Side Effects
 
-Một `@Tool` adapter nên mỏng, kiểm tra caller trước khi gọi service:
+A `@Tool` adapter should stay thin, verifying the caller before invoking the service:
 
 ```java
 @Component
@@ -213,11 +213,11 @@ public class PaymentTools {
 
     @Tool(
         name = "payments_execute_refund",
-        description = "Thực hiện proposal hoàn tiền đã được phê duyệt.",
+        description = "Execute an approved refund proposal.",
         requiresConfirmation = true
     )
     public RefundResult executeRefund(
-            @ToolParam(description = "Mã proposal lưu phía server")
+            @ToolParam(description = "Server-stored proposal ID")
             String proposalId,
             ToolContext toolContext) {
 
@@ -231,19 +231,19 @@ public class PaymentTools {
 }
 ```
 
-`executeApprovedProposal` cần:
+`executeApprovedProposal` must:
 
-1. Nạp proposal từ storage của ứng dụng, kiểm tra tenant/owner.
-2. Xác thực approver và quyền hoàn tiền hiện tại.
-3. Kiểm tra proposal còn hiệu lực, nội dung/digest đã phê duyệt và payment chưa đổi trạng thái.
-4. Áp dụng idempotency và transaction/conditional update.
-5. Trả receipt hoặc trạng thái không được thực hiện.
+1. Load the proposal from application storage and verify tenant/owner.
+2. Verify the approver and current refund permissions.
+3. Verify the proposal has not expired, matches the approved content/digest, and the payment state has not changed.
+4. Enforce idempotency and transactional/conditional updates.
+5. Return a receipt or a non-executed status.
 
-Không chỉ gắn `requiresConfirmation=true` rồi tin tool đã được phép chạy. Confirmation yêu cầu phê duyệt, **không** thay thế authorization, freshness và idempotency.
+Never assume adding `requiresConfirmation=true` means the tool is authorized to run. Confirmation requests approval; it **does not** replace authorization, freshness checks, or idempotency.
 
-## 9. Spring Security method security không đủ nếu thiếu resource check
+## 9. Spring Security Method Security Alone Is Insufficient Without Resource Checks
 
-Spring Security cho phép `@PreAuthorize` tại service boundary khi đã bật `@EnableMethodSecurity`:
+Spring Security allows `@PreAuthorize` at service boundaries when `@EnableMethodSecurity` is active:
 
 ```java
 @Configuration
@@ -255,55 +255,55 @@ class RefundApplicationService {
 
     @PreAuthorize("hasAuthority('payments:refund')")
     public RefundReceipt execute(String proposalId) {
-        // Vẫn phải kiểm tra tenant, payment owner,
-        // trạng thái, phiên bản và approval trước khi ghi.
+        // Still must verify tenant, payment owner,
+        // state, version, and approval before writing.
         return executeAuthorizedProposal(proposalId);
     }
 }
 ```
 
-`@PreAuthorize` chỉ kiểm tra authority trong ví dụ, chưa kiểm tra từng payment. Cần policy resource-specific ở service và transaction boundary.
+`@PreAuthorize` here checks only the authority, not the specific payment. You still need resource-specific policies at the service and transaction boundaries.
 
-Lưu ý Spring method security dựa trên proxy: gọi nội bộ `this.execute(...)` có thể bỏ qua interceptor. Với async execution, không suy đoán `SecurityContext` tự theo thread. Các job/resume dài hạn phải **xác thực quyền hiện tại**, không tái sử dụng vô thời hạn một principal cũ.
+Remember Spring method security is proxy-based: self-invocation via `this.execute(...)` can bypass the interceptor. With async execution, never assume `SecurityContext` propagates across threads automatically. Long-lived jobs or resumes must **re-verify current permissions** rather than reusing a stale principal indefinitely.
 
-## 10. Mã lỗi an toàn: 401, 403, 404 và lỗi tool
+## 10. Safe Error Codes: 401, 403, 404, and Tool Errors
 
-| Tình huống API | HTTP status thường dùng | Tool outcome gợi ý |
+| API Scenario | Typical HTTP Status | Suggested Tool Outcome |
 |---|---|---|
-| Chưa đăng nhập/hết phiên | `401 Unauthorized` | `UNAUTHENTICATED` |
-| Có danh tính nhưng thiếu quyền | `403 Forbidden` | `PERMISSION_DENIED` |
-| Resource không hiện hữu trong phạm vi caller | `404 Not Found` | `RESOURCE_NOT_VISIBLE` |
-| Business rule không cho thực hiện | `409 Conflict` hoặc `422` tùy API | `BUSINESS_REJECTED` |
-| Session/approval đã hết hạn | `409` hoặc `410 Gone` theo hợp đồng | `EXPIRED` |
-| Quá nhiều yêu cầu | `429 Too Many Requests` | `RATE_LIMITED` |
-| Service downstream không sẵn sàng | `503 Service Unavailable` | `DEPENDENCY_UNAVAILABLE` |
+| Unauthenticated / expired session | `401 Unauthorized` | `UNAUTHENTICATED` |
+| Authenticated, lacks permission | `403 Forbidden` | `PERMISSION_DENIED` |
+| Resource absent from caller scope | `404 Not Found` | `RESOURCE_NOT_VISIBLE` |
+| Business rule forbids action | `409 Conflict` or `422` per API | `BUSINESS_REJECTED` |
+| Session/approval expired | `409` or `410 Gone` per contract | `EXPIRED` |
+| Too many requests | `429 Too Many Requests` | `RATE_LIMITED` |
+| Downstream service unavailable | `503 Service Unavailable` | `DEPENDENCY_UNAVAILABLE` |
 
-Đây là cách thiết kế HTTP API của ứng dụng, không phải mã trạng thái mà Spring AI tự tạo cho mọi `ToolCallback`. Một tool có thể trả DTO `DENIED` trong một HTTP response `200` ở phía assistant, miễn nội dung không tuyên bố hành động đã thực hiện.
+This is application HTTP API design, not status codes Spring AI generates automatically for every `ToolCallback`. A tool may return a `DENIED` DTO inside an assistant HTTP `200` response as long as the content never claims the action executed.
 
-Không “sửa” thiếu quyền bằng việc tăng quyền service account hoặc tự đổi `tenantId` theo arguments. Nếu user thật sự thiếu quyền, phải hướng dẫn quy trình cấp quyền ngoài AI, không thử các ID khác.
+Never "fix" missing permissions by elevating a service account or swapping `tenantId` from arguments. When a user truly lacks permission, guide them through out-of-band access provisioning rather than probing other IDs.
 
-## 11. `ToolExecutionExceptionProcessor` có thể đổi exception thành lời cho mô hình
+## 11. `ToolExecutionExceptionProcessor` Can Turn Exceptions Into Model Text
 
-Theo tài liệu Spring AI 2.1.0, exception của tool được bọc trong `ToolExecutionException` và đưa tới `ToolExecutionExceptionProcessor`. Processor có thể trả một **chuỗi thông báo** cho mô hình hoặc ném tiếp để application xử lý.
+Per Spring AI 2.1.0 docs, tool exceptions are wrapped in `ToolExecutionException` and passed to `ToolExecutionExceptionProcessor`. The processor can either return a **message string** to the model or rethrow for the application to handle.
 
-`DefaultToolExecutionExceptionProcessor` mặc định có hành vi:
+`DefaultToolExecutionExceptionProcessor` behaves as follows by default:
 
-- Với `RuntimeException`: chuyển message của exception thành chuỗi tool result cho mô hình.
-- Với checked exception và `Error`: ném tiếp thay vì biến thành message.
-- Nếu cấu hình `spring.ai.tools.throw-exception-on-error=true`: tool errors được ném lên để caller xử lý.
+- For `RuntimeException`: turns the exception message into a tool result string for the model.
+- For checked exceptions and `Error`: rethrows rather than turning them into model text.
+- If `spring.ai.tools.throw-exception-on-error=true`: tool errors are thrown up for the caller to handle.
 
 ```properties
-# Chọn chính sách fail-fast ở application boundary khi phù hợp:
+# Choose a fail-fast policy at the application boundary where appropriate:
 spring.ai.tools.throw-exception-on-error=true
 ```
 
-Cờ này không tự viết response JSON an toàn. Khi fail-fast, application vẫn phải bắt lỗi ở ranh giới phù hợp, phân loại và tránh trả stack trace/secret.
+This flag does not automatically craft safe JSON responses. When failing fast, the application must still catch errors at the right boundary, classify them, and avoid returning stack traces or secrets.
 
-**Nguy cơ mặc định:** exception như `AccessDeniedException("User A is not owner of payment PAY-77")` có thể đưa chi tiết nhạy cảm vào model context. Đừng ném raw messages chứa thông tin riêng hoặc connection string. Với dữ liệu nhạy cảm, dùng custom `ToolExecutionExceptionProcessor` hoặc xử lý ở service rồi trả trạng thái được chuẩn hóa.
+**Default risk:** an exception like `AccessDeniedException("User A is not owner of payment PAY-77")` can leak sensitive details into model context. Never throw raw messages containing private info or connection strings. For sensitive flows, use a custom `ToolExecutionExceptionProcessor` or catch in the service and return a standardized status.
 
-## 12. Kết quả lỗi có cấu trúc và thông điệp được kiểm soát
+## 12. Structured Error Outcomes and Controlled Messages
 
-Một tool envelope đơn giản cho tình huống chẩn đoán:
+A simple tool envelope for diagnostic scenarios:
 
 ```java
 public record ToolOutcome<T>(
@@ -317,7 +317,7 @@ public record ToolOutcome<T>(
         return new ToolOutcome<>(
             "NOT_EXECUTED",
             "RESOURCE_NOT_ACCESSIBLE",
-            "Bạn không được phép thực hiện thao tác này.",
+            "You are not permitted to perform this action.",
             null, null
         );
     }
@@ -326,36 +326,36 @@ public record ToolOutcome<T>(
         return new ToolOutcome<>(
             "UNKNOWN",
             "RESULT_UNCONFIRMED",
-            "Chưa xác định giao dịch đã hoàn tất hay chưa. Không gửi lại lệnh mới.",
+            "Unable to confirm whether the transaction completed. Do not submit a new request.",
             null, operationId
         );
     }
 }
 ```
 
-`ToolOutcome` là DTO do ứng dụng tự định nghĩa, không phải API Spring AI. Model có thể dùng `message` để thông báo cho user; **quyết định retry** phải do application/service kiểm soát, không dựa vào model tự phán đoán.
+`ToolOutcome` is an application-defined DTO, not a Spring AI API. The model can relay `message` to the user; **retry decisions** must be controlled by the application/service rather than guessed by the model.
 
-Nếu tool bị từ chối, không trả `success:true` chỉ để giữ lời thoại “mượt”. Nếu outcome `UNKNOWN`, đừng nói “giao dịch thất bại” hoặc “đã thành công” khi chưa có xác nhận.
+If a tool is denied, never return `success:true` just to keep dialogue "smooth." If the outcome is `UNKNOWN`, never tell the user "failed" or "succeeded" before verification.
 
-## 13. Khi nào dùng exception, khi nào dùng business outcome?
+## 13. When to Throw Exceptions vs. Return Business Outcomes?
 
-| Loại lỗi | Cách biểu diễn thường hợp lý | Ai quyết định tiếp tục? |
+| Error Kind | Appropriate Representation | Who Decides Continuation? |
 |---|---|---|
-| User không có quyền | Domain outcome `DENIED` hoặc sanitized access exception | Application policy |
-| Tài nguyên không tồn tại | `NOT_FOUND` với dữ liệu tối thiểu | Application/model có thể hỏi lại ID nếu an toàn |
-| Tham số JSON sai schema | Validation error; không gọi service | Framework/application |
-| Business rule từ chối | `BUSINESS_REJECTED`, không retry tự động | Application/user |
-| Timeout tool đọc | Transient technical error, có thể retry giới hạn | Application retry policy |
-| Timeout tool ghi | `UNKNOWN` cho tới khi đối soát | Execution service |
-| Database deadlock trước commit | Exception và rollback; retry bounded khi an toàn | Transaction/application |
-| Provider model rate limit | Technical error với backoff | Model adapter/application |
-| Callback ném `Error`/bug nghiêm trọng | Fail-fast, cảnh báo vận hành | Application/on-call |
+| User lacks permission | Domain outcome `DENIED` or sanitized access exception | Application policy |
+| Resource does not exist | `NOT_FOUND` with minimal metadata | Application / model may re-ask ID if safe |
+| JSON arguments violate schema | Validation error; do not call service | Framework / application |
+| Business rule rejects | `BUSINESS_REJECTED`, no auto-retry | Application / user |
+| Read tool timeout | Transient technical error, bounded retry possible | Application retry policy |
+| Write tool timeout | `UNKNOWN` until reconciled | Execution service |
+| Database deadlock before commit | Exception and rollback; bounded retry when safe | Transaction / application |
+| Model provider rate limit | Technical error with backoff | Model adapter / application |
+| Callback throws `Error` / severe bug | Fail-fast, alert operations | Application / on-call |
 
-Không nên biến mọi exception thành cùng một chuỗi “Tool failed” nếu điều đó khiến vận hành không phân biệt lỗi thiếu quyền với lỗi mạng. Có thể mã hóa reason code ở telemetry/audit trong khi giữ thông điệp gửi mô hình an toàn.
+Do not collapse every exception into the same `"Tool failed"` string if doing so prevents operators from separating permission errors from network failures. You can record detailed reason codes in telemetry/audits while keeping model-facing messages safe.
 
-## 14. Phân loại timeout theo điểm phát sinh
+## 14. Classify Timeouts by Where They Occur
 
-Timeout không phải một điểm duy nhất:
+A timeout is not a single point:
 
 ```text
 Incoming request deadline
@@ -370,13 +370,13 @@ Incoming request deadline
   └─ Final model round / HTTP response to user
 ```
 
-Ví dụ: `ToolCallback` xử lý 200 ms, nhưng trước đó HTTP client phải chờ pool connection 5 giây. Khi nhìn thấy `spring.ai.tool` span 5,2 giây, không thể kết luận service nghiệp vụ tự chạy 5,2 giây. Cần xem pool acquire metrics và downstream traces.
+For example: `ToolCallback` executes in 200 ms, yet the HTTP client waited 5 seconds to acquire a pooled connection beforehand. Seeing a 5.2-second `spring.ai.tool` span does not mean the business service itself ran for 5.2 seconds. Inspect pool acquire metrics and downstream traces.
 
-**Timeout ở model provider** có thể xảy ra trước khi model trả tool calls hoặc khi đang trả streaming response. **Timeout ở tool backend** có thể xảy ra sau khi đã thực hiện side effect. Cần log giai đoạn chính xác và operation ID.
+**Model provider timeouts** can occur before the model emits tool calls or mid-stream. **Tool backend timeouts** can occur after a side effect has already executed. Log the exact stage and operation ID.
 
-## 15. Timeout không đồng nghĩa rollback
+## 15. A Timeout Does Not Mean Rollback
 
-Ví dụ payment gateway nhận lệnh hoàn 250.000 đồng:
+Example payment gateway receiving a 250,000 VND refund command:
 
 ```mermaid
 sequenceDiagram
@@ -387,38 +387,38 @@ sequenceDiagram
     APP->>DB: Mark PROCESSING (operation OP-77)
     APP->>G: POST /refunds, Idempotency-Key=OP-77
     G->>G: Commit refund
-    G--xAPP: Response mất / client timeout
+    G--xAPP: Response lost / client timeout
     APP->>DB: Mark UNKNOWN
-    APP-->>APP: Không tự gửi lại bằng key mới
+    APP-->>APP: Do not resubmit with a new key
     APP->>G: GET refund status by OP-77
     G-->>APP: Refund SUCCEEDED + receipt R-123
     APP->>DB: Mark SUCCEEDED + persist receipt
 ```
 
-Tại thời điểm timeout, không có đủ bằng chứng để nói gateway chưa xử lý. Nếu retry bằng **operation ID mới**, gateway có thể tạo thêm một khoản hoàn tiền.
+At timeout time, there is insufficient evidence to claim the gateway has not processed it. Retrying with a **brand-new operation ID** risks issuing a second refund.
 
-Với API có downstream idempotency hỗ trợ thật, retry cùng key có thể an toàn theo hợp đồng nhà cung cấp; vẫn cần giới hạn attempts và kiểm tra rằng key tồn tại trong thời hạn nhận diện của gateway.
+For downstream APIs supporting true idempotency, retrying with the same key can be safe per the vendor contract; still bound attempts and verify the key's retention window at the gateway.
 
-## 16. Bảng quyết định retry theo side effect
+## 16. Retry Decision Table by Side Effect
 
-| Hoạt động | Lỗi | Retry tự động? | Điều kiện |
+| Operation | Failure | Auto-Retry? | Conditions |
 |---|---|---|---|
-| GET trạng thái đơn | Connect timeout trước nhận response | Có thể | Bounded retry, caller còn quyền, deadline còn |
-| Search không có side effect | `503` tạm thời | Có thể | Backoff/jitter, có retry budget |
-| Create proposal | Timeout | Tùy | Nếu lưu proposal/hold, cần idempotency hoặc truy cứu ID |
-| Chuyển tiền/hoàn tiền | Timeout sau gửi request | **Không mù quáng** | Kiểm tra operation status, same downstream key |
-| Đổi trạng thái bằng SQL | Optimistic lock conflict | Không replay approval cũ | Đề xuất lại trên version mới |
-| Thiếu quyền | `403` | Không | Không thử role/tenant khác |
-| Validation invalid | `400` | Không | Cần dữ liệu đầu vào hợp lệ |
-| Rate limit | `429` | Có thể | `Retry-After`, retry budget và deadline |
-| Gateway trả `5xx` | Không chắc | Chỉ khi outcome an toàn | `5xx` cũng có thể xảy ra sau commit |
-| Client mất response HTTP cuối | Unknown | Kiểm tra ledger | Không tạo side effect thứ hai |
+| GET order status | Connect timeout before receiving response | Possible | Bounded retry, caller still authorized, deadline remaining |
+| Read-only search | Transient `503` | Possible | Backoff/jitter, within retry budget |
+| Create proposal | Timeout | Depends | If persisting proposal/hold, require idempotency or ID lookup |
+| Transfer / refund | Timeout after sending request | **Never blindly** | Check operation status; reuse same downstream key |
+| SQL state change | Optimistic lock conflict | Never replay old approval | Propose anew on updated version |
+| Permission denied | `403` | No | Never try other roles/tenants |
+| Invalid validation | `400` | No | Requires valid input data |
+| Rate limited | `429` | Possible | Honor `Retry-After`, retry budget, and deadline |
+| Gateway returns `5xx` | Uncertain | Only when outcome is safe | `5xx` can also occur after commit |
+| Client missed final HTTP response | Unknown | Check ledger | Never create a second side effect |
 
-Tránh retry chồng tầng ở HTTP client, tool adapter, advisor và worker. Tổng attempts có thể tăng theo tích số lần retry, làm pool và backend quá tải.
+Avoid stacking retries across the HTTP client, tool adapter, advisor, and worker. Total attempts can multiply across layers, overloading pools and backends.
 
-## 17. Thiết kế deadline và timeout ngân sách
+## 17. Design Deadlines and Timeout Budgets
 
-Một request AI có thể dùng nhiều model rounds và tool calls. Giả sử overall deadline là 30 giây, model round đầu tốn 12 giây, tool A tốn 8 giây và model round cuối tốn 12 giây; tổng đã vượt deadline.
+An AI request can span multiple model rounds and tool calls. Suppose the overall deadline is 30 seconds, the first model round takes 12 seconds, tool A takes 8 seconds, and the final model round takes 12 seconds; the budget is already exceeded.
 
 ```text
 remainingBudget = overallDeadline - monotonicNow
@@ -428,42 +428,42 @@ else:
     stepTimeout = min(configuredStepTimeout, remainingBudget)
 ```
 
-Deadline tổng và thời gian chờ kết nối/response không thay thế nhau. Đừng đặt `30s` cho **mỗi** tool và **mỗi** model call rồi kỳ vọng toàn workflow hoàn tất trong 30 giây.
+An overall deadline and per-step connect/read timeouts do not substitute for each other. Never set `30s` on **every** tool and **every** model call and expect the entire workflow to finish in 30 seconds.
 
-Với tác vụ ghi, khi deadline hết **sau khi side effect đã được gửi**, cần lưu trạng thái `UNKNOWN`/`PENDING` và để job reconciliation tiếp tục độc lập với HTTP response. Không dùng cancel của client làm quyết định rollback.
+For write tasks, when a deadline expires **after a side effect was dispatched**, persist `UNKNOWN`/`PENDING` and let a reconciliation job finish independently of the HTTP response. Never treat client cancellation as a rollback decision.
 
-## 18. Streaming và callback bất đồng bộ
+## 18. Streaming and Asynchronous Callbacks
 
-Với `ChatClient.stream()`, model có thể phát nhiều chunks của cùng một call, không phải nhiều lời gọi độc lập. Những tình huống cần phân biệt:
+With `ChatClient.stream()`, the model can emit multiple chunks for a single call rather than independent calls. Distinguish these cases:
 
-- Mất stream **trước** khi model đưa tool call hoàn chỉnh: có thể chưa có callback nào chạy.
-- Mất stream **sau** khi tool call được execute: callback có thể đã tạo side effect.
-- Client đóng SSE trong lúc callback đang chạy: cancellation của stream không đảm bảo external API dừng hoặc rollback.
-- Tool-call arguments được stream từng mảnh: không parse partial JSON làm một command để chạy sớm.
+- Stream drops **before** the model completes a tool call: likely no callback ran yet.
+- Stream drops **after** a tool call executed: callbacks may already have caused side effects.
+- Client closes SSE while a callback runs: stream cancellation does not guarantee external APIs stop or roll back.
+- Tool-call arguments stream in fragments: never parse partial JSON into an early command.
 
-Với Reactor/`WebClient`, timeout và cancel cần được gắn với subscription và terminal signal, không chỉ thời điểm tạo `Flux` lazy. Không block Reactor event loop bằng `.block()` hoặc chờ semaphore đồng bộ khi ở reactive pipeline.
+With Reactor/`WebClient`, attach timeouts and cancellation to the subscription and terminal signals, not merely when constructing the lazy `Flux`. Never block the Reactor event loop with `.block()` or synchronous semaphores inside a reactive pipeline.
 
-Trong log, phân biệt `STREAM_CANCELLED`, `MODEL_TIMEOUT` và `TOOL_RESULT_UNKNOWN`; không gom tất cả thành “assistant failed”.
+In logs, separate `STREAM_CANCELLED`, `MODEL_TIMEOUT`, and `TOOL_RESULT_UNKNOWN`; never lump them all into "assistant failed."
 
-## 19. Mất phản hồi ở đâu quyết định cách khôi phục
+## 19. Where the Response Was Lost Dictates Recovery
 
-Một hệ thống có thể mất phản hồi tại nhiều vị trí khác nhau:
+A system can lose responses at different points:
 
-| Điểm mất phản hồi | Bằng chứng sẵn có | Việc cần làm |
+| Point Response Was Lost | Available Evidence | Required Action |
 |---|---|---|
-| Mô hình chưa trả tool call | Không có tool call trong history | Kiểm tra model transport, retry theo policy model |
-| Tool call đã được tạo nhưng chưa dispatch | Có tool-call ID, không có execution record | Xác minh callback thật sự chưa chạy rồi mới quyết định tiếp |
-| Callback bị từ chối trước khi ghi | Có `DENIED` hoặc audit quyết định | Không retry; xử lý quyền |
-| DB local commit nhưng HTTP tool result mất | Có ledger/receipt `SUCCEEDED` | Replay receipt, không commit lại |
-| External service commit nhưng response mất | Local `UNKNOWN`, remote có operation ID | Tra cứu status/reconcile |
-| Tool response đã về model nhưng final answer mất | Có tool history và result, client HTTP timeout | Trả cached final nếu có; tránh phát lại side effect |
-| Assistant reply có nhiều tools, một tool thất bại | Có kết quả từng call | Xử lý partial outcome; không coi cả batch thất bại hoàn toàn |
+| Model has not emitted tool call | No tool call in history | Check model transport; retry per model policy |
+| Tool call emitted, not dispatched | Tool-call ID exists, no execution record | Confirm callback truly didn't run before proceeding |
+| Callback denied before writing | `DENIED` or audit decision exists | Do not retry; handle permissions |
+| Local DB committed, HTTP tool result lost | Ledger/receipt shows `SUCCEEDED` | Replay receipt; never re-commit |
+| External service committed, response lost | Local `UNKNOWN`, remote holds operation ID | Query status / reconcile |
+| Tool response reached model, final answer lost | Tool history/result exists, client HTTP timed out | Return cached final if available; avoid re-running side effects |
+| Assistant reply has multiple tools, one fails | Per-call results exist | Handle partial outcome; do not treat entire batch as failed |
 
-Không xác định outcome chỉ bằng exception class. Ví dụ `ReadTimeoutException` của HTTP client không nói request đã tới server hay chưa, và càng không chứng minh side effect chưa commit.
+Never determine outcome solely by exception class. For instance, an HTTP client `ReadTimeoutException` does not prove whether the request reached the server, much less prove a side effect failed to commit.
 
-## 20. Operation ID phải ổn định qua retry
+## 20. Operation IDs Must Remain Stable Across Retries
 
-Với tool ghi, nên tạo **business operation ID** phía server và lưu cùng proposal/command. Khi retry hoặc khi model gọi lại cùng proposal, dùng **cùng operation ID**.
+For write tools, generate a server-side **business operation ID** and store it alongside the proposal/command. On retry or if the model invokes the same proposal again, reuse the **same operation ID**.
 
 ```text
 tenantId / actionType / operationId
@@ -471,32 +471,32 @@ tenantId / actionType / operationId
 tenant-08 / payments_execute_refund / refund-op-77
 ```
 
-Không dùng duy nhất `toolCallId` của model làm idempotency key, vì mô hình có thể tạo call ID mới cho cùng một ý định. Không dùng mỗi `conversationId` làm key, vì một cuộc hội thoại có nhiều hành động hợp lệ.
+Never use the model's `toolCallId` alone as an idempotency key, because the model can generate a fresh call ID for the exact same intent. Never use `conversationId` alone as the key, because one conversation can contain multiple valid actions.
 
-Đặc biệt:
+Specifically:
 
-- Một lần retry của cùng operation giữ nguyên key.
-- Một hành động mới có chủ ý cần key mới, kể cả arguments giống nhau.
-- Một key đã dùng với arguments khác phải bị từ chối bằng conflict.
-- Key cần scope theo tenant/action để tránh hai tenant vô tình va nhau.
-- Không để model hoặc browser tự tạo “key mới để thử lại” sau timeout.
+- Retrying the same operation keeps the same key.
+- A genuinely new intentional action requires a new key, even with identical arguments.
+- Reusing a key with different arguments must fail with a conflict.
+- Scope keys by tenant/action so two tenants never collide.
+- Never let the model or browser invent a "fresh key to retry" after a timeout.
 
-## 21. Execution ledger lưu trạng thái đáng tin cậy
+## 21. Execution Ledger Persists Authoritative State
 
-Một execution ledger có thể ghi:
+An execution ledger can store:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `tenant_id`, `action_type`, `operation_id` | Khóa xác định một ý định |
-| `command_fingerprint` | Hash của command đã chuẩn hóa và được phê duyệt |
+| `tenant_id`, `action_type`, `operation_id` | Composite key identifying one intent |
+| `command_fingerprint` | Hash of normalized, approved command |
 | `status` | `PROCESSING`, `SUCCEEDED`, `FAILED_FINAL`, `UNKNOWN` |
-| `result_json`/`receipt_id` | Kết quả đã xác nhận để replay |
-| `external_operation_id` | ID để tra cứu trạng thái downstream |
-| `attempt_count`, `updated_at` | Phục vụ chẩn đoán và giới hạn retry |
-| `lease_until` | Hỗ trợ worker recovery nếu dùng asynchronous execution |
-| `policy_version` | Phiên bản policy/approval gắn với hành động |
+| `result_json`/`receipt_id` | Verified result available for replay |
+| `external_operation_id` | ID for downstream status lookups |
+| `attempt_count`, `updated_at` | Diagnostics and retry bounds |
+| `lease_until` | Supports worker recovery for async execution |
+| `policy_version` | Policy/approval version bound to the action |
 
-Các trạng thái này là **thiết kế của ứng dụng**, không phải enum của Spring AI.
+These states are **application design**, not built-in Spring AI enums.
 
 ```mermaid
 stateDiagram-v2
@@ -516,11 +516,11 @@ stateDiagram-v2
     EXPIRED --> [*]
 ```
 
-Tránh tự chuyển `UNKNOWN` thành `RETRYABLE` chỉ vì lease hết hạn hoặc retry timer đến. **Lease hết hạn không chứng minh giao dịch chưa chạy**.
+Avoid automatically transitioning `UNKNOWN` to `RETRYABLE` just because a lease expired or a retry timer fired. **An expired lease does not prove a transaction never ran.**
 
-## 22. Dùng unique constraint để chặn hai thực thi đồng thời
+## 22. Use Unique Constraints to Prevent Concurrent Duplicate Execution
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE business_operation (
@@ -549,19 +549,19 @@ ON CONFLICT (tenant_id, action_type, operation_id)
 DO NOTHING;
 ```
 
-Với `ON CONFLICT DO NOTHING`, số dòng được thêm là 1 cho claim mới và 0 khi key đã tồn tại. Nếu 0:
+With `ON CONFLICT DO NOTHING`, row count is 1 for a fresh claim and 0 when the key already exists. When 0:
 
-1. Tải ledger record trong **phạm vi tenant/action** đã xác thực.
-2. So fingerprint; khác fingerprint thì `IDEMPOTENCY_KEY_REUSED`.
-3. Nếu `SUCCEEDED`, reauthorize trước khi trả receipt nhạy cảm.
-4. Nếu `PROCESSING`, trả `IN_PROGRESS` hoặc chờ bounded.
-5. Nếu `UNKNOWN`, chuyển sang đối soát, không phát lệnh khác.
+1. Load the ledger record scoped to the authenticated **tenant/action**.
+2. Compare fingerprints; a mismatch raises `IDEMPOTENCY_KEY_REUSED`.
+3. If `SUCCEEDED`, reauthorize before returning sensitive receipts.
+4. If `PROCESSING`, return `IN_PROGRESS` or wait within bounds.
+5. If `UNKNOWN`, hand off to reconciliation—never issue another command.
 
-**Không** dùng `SELECT` rồi `INSERT` mà không có unique constraint/atomic claim, vì hai request đồng thời đều có thể thấy “chưa tồn tại”. In-memory `synchronized` không chặn được request chạy trên pod khác.
+**Never** perform `SELECT` followed by `INSERT` without a unique constraint or atomic claim, since two concurrent requests can both observe "not found." In-memory `synchronized` does not stop concurrent requests on another pod.
 
-## 23. Giao dịch local: commit hiệu lực và receipt cùng nhau
+## 23. Local Transactions: Commit Effect and Receipt Together
 
-Với thay đổi chỉ trong cùng một database, có thể bảo vệ claim, cập nhật nghiệp vụ và receipt trong **một transaction**.
+When mutations occur within a single database, protect the claim, business update, and receipt in **one transaction**.
 
 ```java
 @Service
@@ -571,7 +571,7 @@ public class LocalOrderExecutionService {
     private final OrderRepository orders;
     private final OrderPolicy policy;
 
-    // Constructor injection được lược bỏ cho ngắn gọn.
+    // Constructor injection omitted for brevity.
 
     @Transactional
     public OrderReceipt execute(
@@ -598,7 +598,7 @@ public class LocalOrderExecutionService {
             throw new ActionInProgressException(operationId);
         }
 
-        // Sau claim mới, kiểm tra version và cập nhật trong transaction.
+        // After fresh claim, verify version and update inside transaction.
         int affected = orders.updateIfVersionMatches(
             proposal.orderId(), caller.tenantId(),
             proposal.expectedVersion(), proposal.newStatus());
@@ -616,27 +616,27 @@ public class LocalOrderExecutionService {
 }
 ```
 
-Đây là **sườn thiết kế**, không phải code có thể biên dịch độc lập: `OperationLedger`, `ClaimResult`, `ApprovedOrderProposal` và phương thức repository là abstractions của ứng dụng. Một implementation đúng phải định nghĩa atomic claim thực sự bằng unique key và kiểm tra scope/transaction; nhánh `Completed` phải xác thực quyền trước khi trả receipt; proposal status cũng phải được ghi phù hợp.
+This is a **design skeleton**, not standalone compilable code: `OperationLedger`, `ClaimResult`, `ApprovedOrderProposal`, and repository methods are application abstractions. A real implementation must enforce true atomic claiming by unique key with scope/transaction checks; the `Completed` branch must verify permissions before returning a receipt; proposal status must also be updated accordingly.
 
-Với local transaction, nếu update sai version ném `RuntimeException`, Spring mặc định rollback cả claim. Nếu commit thành công nhưng HTTP response sau đó mất, request sau đọc ledger `SUCCEEDED` và trả receipt cũ mà **không cập nhật order lần nữa**.
+In a local transaction, if a version mismatch throws a `RuntimeException`, Spring rolls back the claim too by default. If the commit succeeds yet the HTTP response is lost afterward, a retry reads `SUCCEEDED` from the ledger and replays the receipt **without updating the order again**.
 
-## 24. Ranh giới rollback của Spring
+## 24. Spring Transaction Rollback Boundaries
 
-`@Transactional` ở Spring bảo vệ các resources tham gia transaction đó. Nó **không** rollback được một email đã gửi hoặc giao dịch đã commit ở ngân hàng.
+Spring's `@Transactional` protects only resources enlisted in that transaction. It **cannot** unsend an email or roll back an already-committed bank transfer.
 
-Theo mặc định, `@Transactional` rollback khi `RuntimeException` hoặc `Error` thoát khỏi transactional method. Checked exception không mặc nhiên rollback, trừ khi cấu hình rollback rule. Lỗi cũng có thể xuất hiện lúc `flush` hoặc commit, sau khi method đã chạy gần xong.
+By default, `@Transactional` rolls back on `RuntimeException` or `Error` escaping the transactional method. Checked exceptions do not roll back by default unless configured via rollback rules. Failures can also occur during `flush` or commit after the method body nearly finishes.
 
-Khi transaction thất bại:
+When a transaction fails:
 
-- Không bắt `OptimisticLockException` rồi tiếp tục dùng cùng transaction để ghi `SUCCEEDED`.
-- Nếu cần ghi `FAILED`/`STALE` sau rollback, thực hiện ở **transaction riêng** sau khi transactional method thoát và rollback hoàn tất.
-- Không giữ transaction mở suốt quá trình mô hình suy luận hoặc chờ người dùng phê duyệt.
-- Không bọc lời gọi HTTP tới remote side effect trong local DB transaction rồi giả định có atomic commit xuyên hai hệ thống.
-- Tránh tự gọi `this.execute()` làm bỏ qua Spring proxy cho `@Transactional`.
+- Never catch `OptimisticLockException` and keep using the same transaction to write `SUCCEEDED`.
+- To record `FAILED`/`STALE` after a rollback, execute in a **separate transaction** after the failing transactional method exits and rolls back.
+- Never hold a database transaction open while waiting for model inference or human approval.
+- Never wrap an HTTP call to a remote side effect inside a local DB transaction assuming atomic commit across both systems.
+- Avoid self-invocation `this.execute()` that bypasses Spring's `@Transactional` proxy.
 
-## 25. Dịch vụ ngoài: timeout nên đưa về `UNKNOWN`
+## 25. External Services: Timeouts Should Transition to `UNKNOWN`
 
-Khi callback gọi payment gateway, có thể dùng một service wrapper:
+When a callback invokes a payment gateway, use a service wrapper:
 
 ```java
 public record RefundExecutionView(
@@ -653,7 +653,7 @@ public record RefundExecutionView(
 }
 ```
 
-Một thuật toán ở tầng ứng dụng:
+Application-level algorithm:
 
 ```text
 1. Load server-side approved proposal; reauthorize on payment.
@@ -670,23 +670,23 @@ Một thuật toán ở tầng ứng dụng:
      query ledger; never use a new idempotency key.
 ```
 
-Trong đường remote, bước 3 thường commit **trước** khi gọi gateway. Nếu không, process chết sau gateway commit có thể khiến local claim cũng rollback, làm việc recovery khó hơn. Có thể dùng outbox event và worker để bảo đảm ý định gọi remote được lưu bền vững.
+On the remote path, step 3 usually commits **before** calling the gateway. Otherwise, a process crash after gateway commit would roll back the local claim too, making recovery harder. An outbox event + worker can ensure the remote intent persists durably.
 
-Việc ghi `UNKNOWN` cần một transaction sau timeout; nếu fail trong cùng transaction đã rollback, trạng thái đó có thể không được lưu. Do đó, thiết kế rõ các ranh giới transaction, không chỉ thêm một câu `ledger.setUnknown(...)` vào khối `catch`.
+Persisting `UNKNOWN` requires its own transaction after a timeout; if attempted inside an already-rolled-back transaction, the status will not save. Design transaction boundaries explicitly rather than merely dropping `ledger.setUnknown(...)` into a `catch` block.
 
-## 26. Khi downstream có hoặc không có idempotency API
+## 26. When Downstream APIs Do or Do Not Support Idempotency
 
-Hai trường hợp rất khác nhau:
+Two very different scenarios:
 
-**Downstream có idempotency key.** Gửi cùng key ổn định cho cùng command, lưu operation/receipt ID, dùng API status khi có. Nếu provider công bố thời hạn giữ key, key local phải được lưu đủ lâu; sau khi provider quên key, retry cũ có thể lại tạo effect.
+**Downstream supports an idempotency key.** Send the same stable key for the same command, store operation/receipt IDs, and use status APIs when available. If the provider documents a key retention window, keep local records long enough; once the provider expires the key, old retries could trigger duplicate effects.
 
-**Downstream không có idempotency key.** Cần business reference duy nhất nếu provider hỗ trợ, query state trước retry, hoặc quy trình đối soát thủ công. Không thể bảo đảm “exactly-once remote effect” chỉ bằng DB unique key local nếu sau gateway commit, response/ack bị mất.
+**Downstream lacks an idempotency key.** Rely on a unique business reference if supported, query state before retrying, or route to manual reconciliation. You cannot guarantee "exactly-once remote effect" solely with a local DB unique key if the response/ack drops after the gateway commits.
 
-Nếu API bên ngoài có khả năng “thành công nhưng không trả response” mà không có key hay status query, hệ thống nên giữ operation ở `UNKNOWN` cho đến khi có bằng chứng. Không tự đánh dấu `FAILED` chỉ để giải phóng hàng đợi.
+If an external API can "succeed without returning a response" and offers neither keys nor status queries, keep the operation in `UNKNOWN` until human/external evidence arrives. Never mark it `FAILED` just to drain a queue.
 
-## 27. Outbox/inbox hỗ trợ khôi phục khi worker chết
+## 27. Outbox/Inbox Patterns Support Recovery When Workers Crash
 
-Một outbox pattern có thể bảo đảm thay đổi trạng thái local và ý định gửi lệnh nằm cùng transaction:
+An outbox pattern commits local state changes and outbound command intent in the same transaction:
 
 ```mermaid
 sequenceDiagram
@@ -699,72 +699,72 @@ sequenceDiagram
     DB-->>APP: ACCEPTED + operationId
     W->>DB: Claim event for dispatch
     W->>EXT: Execute with stable idempotency key
-    EXT-->>W: Receipt hoặc timeout
-    W->>DB: Persist SUCCEEDED hoặc UNKNOWN
-    Note over W,EXT: Queue redelivery vẫn có thể xảy ra
+    EXT-->>W: Receipt or timeout
+    W->>DB: Persist SUCCEEDED or UNKNOWN
+    Note over W,EXT: Queue redelivery can still occur
 ```
 
-Outbox không tự ngăn external side effect chạy lại. Consumer cần inbox/deduplication khi có message redelivery; API ngoài vẫn cần idempotency hoặc reconciliation. Với lease, phải phân biệt “worker cũ không trả heartbeat” và “effect chắc chắn chưa xảy ra”.
+An outbox alone does not stop external side effects from repeating. Consumers need inbox deduplication for message redeliveries, and external APIs still need idempotency or reconciliation. With leases, distinguish "old worker missed a heartbeat" from "the side effect definitely did not happen."
 
-## 28. Confirmation trong Spring AI 2.1.0 và khả năng replay
+## 28. Confirmation in Spring AI 2.1.0 and Replay Risks
 
-`@Tool(requiresConfirmation = true)` yêu cầu Spring AI pause trước khi thực thi một tool call cần approval. Nếu trong một assistant response có nhiều tool calls và một call cần confirmation, **không call nào trong response đó chạy trước khi decisions được cung cấp**.
+`@Tool(requiresConfirmation = true)` tells Spring AI to pause before executing a tool call needing approval. If an assistant response contains multiple tool calls and even one requires confirmation, **none of the calls in that response run before decisions are provided**.
 
-Ứng dụng nhận paused reply:
+The application receives the paused reply:
 
 ```java
 ChatResponse reply = chatClient.prompt()
-    .user("Hoàn tiền cho giao dịch PAY-77")
+    .user("Refund payment PAY-77")
     .call()
     .chatResponse();
 
 List<String> awaiting = ToolCallDecisions.awaitingDecision(reply);
 if (!awaiting.isEmpty()) {
-    // Lưu reply và prompt tương ứng ở server-side storage.
-    // Hiển thị các call chờ quyết định cho approver có thẩm quyền.
+    // Save reply and matching prompt in server-side storage.
+    // Present pending calls to an authorized approver.
 }
 ```
 
-Khi resume, dùng `ToolCallDecisions` có quyết định cho **mọi tool call** trong reply và:
+On resume, build `ToolCallDecisions` covering **every tool call** in the reply and run:
 
 ```java
 ToolExecutionResult result = toolCallingManager.executeToolCalls(
     storedPrompt, storedReply, verifiedDecisions);
 ```
 
-**Giới hạn chính thức:** Spring AI không tự xác thực approver và **không chống replay**. Gọi `executeToolCalls(...)` hai lần với cùng quyết định có thể chạy callback hai lần. Ứng dụng phải giữ workflow state/approval ledger và idempotency trong service.
+**Official limitation:** Spring AI does not authenticate the approver itself and **does not prevent replay**. Calling `executeToolCalls(...)` twice with the same decisions can run callbacks twice. The application must enforce workflow state, an approval ledger, and service-level idempotency.
 
-Không nhận paused reply từ browser để execute: attacker có thể đổi tên tool/arguments. Đừng tạo một approval mới trên proposal cũ khi đã `UNKNOWN`; phải tra cứu operation cũ trước.
+Never accept a paused reply from the browser to execute: an attacker can tamper with tool names or arguments. Never create a fresh approval over an old `UNKNOWN` proposal; inspect the existing operation first.
 
-## 29. Thông điệp khi “đã chạy nhưng chưa nhận phản hồi”
+## 29. User Messaging When an Action "Ran Yet No Response Arrived"
 
-Câu trả lời tốt không khẳng định điều chưa được xác minh:
+Good replies never claim unverified facts:
 
-| Trạng thái server | Thông điệp cho người dùng |
+| Server State | Message to User |
 |---|---|
-| `DENIED` | “Bạn không có quyền thực hiện thao tác này.” |
-| `NOT_EXECUTED` (đã xác minh) | “Thao tác chưa được thực hiện. Vui lòng kiểm tra dữ liệu đầu vào.” |
-| `PROCESSING` | “Yêu cầu đang được xử lý. Bạn có thể kiểm tra trạng thái bằng mã tham chiếu.” |
-| `UNKNOWN` | “Chưa xác nhận được kết quả. Hệ thống đang kiểm tra, vui lòng không gửi lại một yêu cầu mới.” |
-| `SUCCEEDED` | “Thao tác đã hoàn tất. Mã xác nhận: …” |
-| `FAILED_FINAL` | “Thao tác không được thực hiện vì điều kiện nghiệp vụ …” |
-| `STALE` | “Dữ liệu đã thay đổi; cần xem và xác nhận đề xuất mới.” |
+| `DENIED` | "You are not permitted to perform this action." |
+| `NOT_EXECUTED` (verified) | "The action was not executed. Please check your input details." |
+| `PROCESSING` | "Your request is being processed. You can check its status using the reference ID." |
+| `UNKNOWN` | "Unable to confirm the result yet. The system is verifying—please do not submit a duplicate request." |
+| `SUCCEEDED` | "Action completed. Confirmation ID: …" |
+| `FAILED_FINAL` | "The action could not be completed due to business rule …" |
+| `STALE` | "Underlying data changed; please review and confirm a new proposal." |
 
-Thông điệp `UNKNOWN` nên có một mã tham chiếu từ server, không tiết lộ secret. Nếu trạng thái có thể thay đổi sau đó, ứng dụng nên cung cấp status endpoint hoặc workflow notification; không bắt người dùng gửi một **lệnh mới** để “kiểm tra xem có thành công không”.
+An `UNKNOWN` message should include a server reference ID without exposing secrets. If state may update later, provide a status endpoint or workflow notification instead of forcing the user to submit a **new command** to "check whether it worked."
 
-Đừng cho phép mô hình tự thay amount hoặc recipient rồi “thử lại cho chắc”. Chỉ service có bằng chứng mới được quyết định retry cùng operation key.
+Never let the model alter the amount or recipient and "try again to be safe." Only the service holding evidence may retry with the same operation key.
 
-## 30. Nhiều tool calls: lỗi một cái không làm mất kết quả cái khác
+## 30. Multiple Tool Calls: One Failing Does Not Erase the Others
 
-Ví dụ mô hình phát cùng lúc:
+Suppose the model emits simultaneously:
 
-1. `orders_get_status` — thành công.
-2. `payments_execute_refund` — `UNKNOWN` vì gateway timeout.
-3. `notifications_send_email` — bị từ chối quyền.
+1. `orders_get_status` — succeeded.
+2. `payments_execute_refund` — `UNKNOWN` due to gateway timeout.
+3. `notifications_send_email` — denied by permissions.
 
-Cần giữ **kết quả theo từng tool call ID**, không gộp cả batch thành “thất bại hoàn toàn” hoặc “thành công toàn bộ”.
+Preserve **per–tool-call-ID outcomes** rather than collapsing the entire batch into "total failure" or "total success."
 
-Một response có thể gồm:
+A response structure might look like:
 
 ```json
 [
@@ -774,15 +774,15 @@ Một response có thể gồm:
 ]
 ```
 
-Đây là **biểu diễn nghiệp vụ minh họa**, không phải dạng JSON nội bộ bắt buộc của Spring AI. Trong lịch sử model, `ToolResponseMessage` phải có kết quả phù hợp cho từng tool call mà mô hình yêu cầu theo protocol provider.
+This is an **illustrative business representation**, not a mandatory internal Spring AI JSON format. In model history, `ToolResponseMessage` must include a matching result for every tool call requested by the model per provider protocol.
 
-Một tool `UNKNOWN` không được bị thực thi lại chỉ vì model “muốn đủ ba kết quả”. Khi công cụ có side effect chưa xác minh, dừng hoặc giới hạn chuỗi hành động phụ thuộc cho tới khi reconciliation xong.
+An `UNKNOWN` tool must never be re-executed merely because the model "wants three clean results." When a side-effecting tool is unverified, halt or restrict dependent actions until reconciliation completes.
 
-Nếu trong cùng batch có call yêu cầu confirmation, Spring AI 2.1.0 pause **cả batch** trước khi thực thi. Khi resume, ứng dụng phải xử lý từng decision; không dùng approval cho call A làm quyền chạy call B.
+If any call in the batch requires confirmation, Spring AI 2.1.0 pauses the **entire batch** before execution. On resume, handle each decision individually; never treat approval for call A as permission to run call B.
 
-## 31. Không tái dùng tool response sai định danh
+## 31. Never Reuse Tool Responses Under the Wrong Identifier
 
-Tool call ID giúp ghép `AssistantMessage.ToolCall` với tool result, nhưng không phải business operation key ổn định. Nếu model sinh lại cùng hành động với ID mới:
+Tool call IDs pair `AssistantMessage.ToolCall` with tool results, yet are not stable business operation keys. If the model re-emits the same action with a new ID:
 
 ```text
 Model response 1:
@@ -792,35 +792,35 @@ Model response 2:
   toolCallId=call-29, proposalId=P-42
 ```
 
-Đây là **hai lời gọi model khác nhau**, nhưng có thể là **cùng một ý định nghiệp vụ P-42**. Application service cần trả receipt cũ cho call-29 mà không tạo effect thứ hai.
+These are **two distinct model calls**, yet potentially **the exact same business intent P-42**. The application service should return the existing receipt for `call-29` without creating a second side effect.
 
-Đừng tự loại bỏ tool result cho call-29 khỏi conversation chỉ vì ledger thấy duplicate. Model provider có thể yêu cầu mọi tool call trong assistant reply phải có tool response tương ứng. Giao thức hội thoại và idempotency nghiệp vụ là hai trách nhiệm riêng.
+Never omit the tool response for `call-29` from conversation history just because the ledger detected a duplicate. Model providers typically require every tool call in an assistant message to receive a matching tool response. Conversation protocol and business idempotency are two separate concerns.
 
-## 32. Observability: nhận biết lỗi xảy ra ở đâu
+## 32. Observability: Pinpoint Where Failures Occur
 
-Spring AI tích hợp Micrometer observations, trong đó các span thường dùng:
+Spring AI integrates Micrometer observations, with commonly used spans:
 
-| Observation | Ý nghĩa |
+| Observation | Meaning |
 |---|---|
-| `spring.ai.chat.client` | Lượt gọi ChatClient |
-| `spring.ai.advisor` | Hoạt động của advisor |
-| `gen_ai.client.operation` | Một lần gọi mô hình |
-| `spring.ai.tool` | Một lần thực thi tool |
+| `spring.ai.chat.client` | `ChatClient` invocation |
+| `spring.ai.advisor` | Advisor execution |
+| `gen_ai.client.operation` | Single model call |
+| `spring.ai.tool` | Single tool execution |
 
-Khi có lỗi, đo thêm:
+When failures occur, also track:
 
 - `app.ai.request.outcome`: `SUCCESS`, `PARTIAL`, `DENIED`, `UNKNOWN`.
-- `app.tool.business.outcome` theo tên tool và mã kết quả hữu hạn.
-- `app.operation.reconciled`: số operation chuyển `UNKNOWN` thành kết quả đã xác minh.
-- `app.retry.attempts` và `app.retry.exhausted` theo loại lỗi.
-- Latency theo model, tool, downstream, pool acquire và DB lock.
-- Số `ToolCallLimitExceededException` nếu tool loop bị chặn do vượt hạn mức.
+- `app.tool.business.outcome` by tool name and bounded outcome codes.
+- `app.operation.reconciled`: count of operations resolved from `UNKNOWN` to a verified state.
+- `app.retry.attempts` and `app.retry.exhausted` by error category.
+- Latencies split across model, tool, downstream, pool acquire, and DB locks.
+- `ToolCallLimitExceededException` count if tool loops are stopped by limits.
 
-Những tên `app.*` là **metrics ứng dụng tự đặt**, không phải metric có sẵn của Spring AI.
+These `app.*` names are **application-defined metrics**, not built-in Spring AI metrics.
 
-## 33. Log/audit tối thiểu để truy vết giao dịch
+## 33. Minimal Logs/Audits to Trace Transactions
 
-Một log sự kiện đủ dùng cho phân tích sự cố mà không in payload nhạy cảm:
+An event log sufficient for incident analysis without printing sensitive payloads:
 
 ```json
 {
@@ -836,9 +836,9 @@ Một log sự kiện đủ dùng cho phân tích sự cố mà không in payloa
 }
 ```
 
-Tùy quy định, `operationRef` nên lưu trong audit store có quyền và retention riêng; metric labels không được dùng những ID cá biệt như `requestKey`, `toolCallId`, user ID hoặc payment ID vì cardinality và privacy.
+Per policy, `operationRef` belongs in an access-controlled, retention-governed audit store; metric labels must never contain high-cardinality or private IDs such as `requestKey`, `toolCallId`, user IDs, or payment IDs.
 
-Spring AI mặc định **không** xuất prompt/completion và tool arguments/results vào observations. Giữ các cấu hình bảo vệ thông tin:
+Spring AI **disables** logging prompts, completions, and tool arguments/results in observations by default. Keep these privacy settings intact:
 
 ```properties
 spring.ai.chat.client.observations.log-prompt=false
@@ -848,42 +848,42 @@ spring.ai.chat.observations.log-completion=false
 spring.ai.tools.observations.include-content=false
 ```
 
-Không bật content logging để tìm một giao dịch thanh toán cụ thể mà không có cơ chế redaction và kiểm soát truy cập. Secret hoặc dữ liệu khách hàng có thể lộ vào logs/traces.
+Never enable content logging to hunt down a specific payment transaction without redaction and access controls. Secrets or customer data can leak into logs and traces.
 
-## 34. Lập bản đồ nguyên nhân theo trace
+## 34. Trace-Based Root Cause Mapping
 
-Khi một user báo “tôi nhấn hoàn tiền rồi bị timeout”, thứ tự truy tìm là:
+When a user reports "I clicked refund and it timed out," trace in this order:
 
-1. Xác minh caller, thời điểm, `requestId` hoặc workflow ID (không cần hỏi mật khẩu/token).
-2. Mở trace cho request, tìm tool name và `toolCallId`.
-3. Xác định tool callback **đã bắt đầu** hay chỉ model đề xuất tool.
-4. Tìm business `operationId` từ server-side proposal, không chỉ tool-call ID.
-5. Đọc execution ledger trạng thái hiện tại.
-6. Kiểm tra transaction commit/rollback evidence.
-7. Với remote effect, tra cứu downstream operation ID/receipt.
-8. Chỉ sau khi có bằng chứng mới phân loại `SUCCEEDED`, `NOT_EXECUTED` hoặc `UNKNOWN`.
-9. Kiểm tra retry history để phát hiện đã có lệnh trùng được gửi.
-10. Ghi kết quả đối soát và phản hồi người dùng theo policy.
+1. Verify caller, timestamp, `requestId`, or workflow ID (never ask for passwords/tokens).
+2. Open the request trace and locate the tool name and `toolCallId`.
+3. Determine whether the tool callback **actually started** or was only proposed by the model.
+4. Look up the business `operationId` from the server-side proposal, not just the tool-call ID.
+5. Read the current state in the execution ledger.
+6. Check transaction commit/rollback evidence.
+7. For remote effects, query the downstream operation ID/receipt.
+8. Classify `SUCCEEDED`, `NOT_EXECUTED`, or `UNKNOWN` only after gathering evidence.
+9. Check retry history to spot whether duplicate commands were dispatched.
+10. Record the reconciliation outcome and respond to the user per policy.
 
-Một trace không có `spring.ai.tool` span **không tự chứng minh** callback chưa chạy: tracing có thể bị sampling, context propagation mất hoặc exporter lỗi. Ledger và audit là bằng chứng nghiệp vụ có thẩm quyền hơn.
+A trace lacking a `spring.ai.tool` span **does not prove** the callback never ran: tracing may be sampled, context propagation may have broken, or the exporter may have failed. The ledger and audit trail are higher-authority business evidence.
 
-## 35. Chiến lược kiểm thử: cố ý làm đứt phản hồi
+## 35. Testing Strategy: Deliberately Break Responses
 
-Một số lỗi chỉ xảy ra khi timing không thuận lợi. Unit test chỉ kiểm tra exception text không chứng minh cơ chế recovery hoạt động. Cần test theo ba lớp:
+Some bugs surface only under unfortunate timing. Unit tests checking exception text alone do not prove recovery works. Test across multiple layers:
 
-| Lớp test | Mục tiêu | Công cụ phù hợp |
+| Test Layer | Goal | Suitable Tools |
 |---|---|---|
-| Unit test | Phân loại lỗi, quyền, trạng thái, retry decision | JUnit 5, Mockito, AssertJ, fake clock |
-| Integration test | Transaction rollback/commit, ledger, concurrency, response lost | Spring Boot Test, PostgreSQL Testcontainers, HTTP stub |
-| Tool calling test | Model gọi tool, callback lỗi, history và confirmation | Fake `ChatModel`, `ToolCallingManager`, tool stub |
-| Fault-injection test | Lỗi đúng **trước/sau commit** hoặc đúng lúc retry | Test proxy, barrier/latch, scripted gateway |
-| End-to-end monitoring test | Trace, audit, outcome và response to user | Fake model/provider, test observation registry |
+| Unit test | Error classification, permissions, state transitions, retry decisions | JUnit 5, Mockito, AssertJ, fake clock |
+| Integration test | Transaction rollback/commit, ledger, concurrency, lost response | Spring Boot Test, PostgreSQL Testcontainers, HTTP stub |
+| Tool-calling test | Model calls tool, callback fails, history, and confirmation | Fake `ChatModel`, `ToolCallingManager`, tool stubs |
+| Fault-injection test | Failures **before/after commit** or mid-retry | Test proxy, barriers/latches, scripted gateway |
+| End-to-end monitoring test | Traces, audits, outcomes, and user responses | Fake model/provider, test observation registry |
 
-Khi dùng Testcontainers PostgreSQL, test đúng cơ chế `ON CONFLICT` hoặc optimistic locking của database production. Đừng kỳ vọng H2 mặc nhiên tái hiện mọi hành vi khóa, isolation và transaction của PostgreSQL.
+When using PostgreSQL Testcontainers, test the real `ON CONFLICT` or optimistic locking semantics of your production database. Never assume H2 accurately reproduces PostgreSQL locking, isolation, and transaction behavior.
 
-## 36. Test thiếu quyền: không có side effect
+## 36. Test Permission Denial: Zero Side Effects
 
-Một test đơn vị/service cần xác nhận quyền bị chặn **trước khi** gọi downstream hoặc cập nhật database:
+A unit/service test must prove permissions block **before** calling downstream or updating the database:
 
 ```java
 @Test
@@ -903,38 +903,38 @@ void deniesRefundOfOtherTenantPayment() {
 }
 ```
 
-`ProposalNotVisibleException`, `RefundService`, `proposals` và `refundWriter` là lớp/fixture của ứng dụng; snippet minh họa một assertion có ý nghĩa, không phải test code hoàn chỉnh của Spring AI.
+`ProposalNotVisibleException`, `RefundService`, `proposals`, and `refundWriter` are application classes/fixtures; this snippet illustrates a meaningful assertion rather than complete Spring AI test boilerplate.
 
-Kiểm thử thêm trường hợp user **cùng tenant nhưng không phải owner**. Xác minh count/search/receipt không làm lộ tài nguyên bị cấm. Với callback, tạo `ToolContext` không chứa caller và kiểm tra fail closed, thay vì fallback sang quyền của service account.
+Also test a user **in the same tenant who is not the owner**. Confirm counts, searches, and receipts never leak forbidden resources. For callbacks, pass a `ToolContext` without a caller and verify fail-closed behavior rather than falling back to service-account privileges.
 
-## 37. Test timeout **trước khi request được gửi**
+## 37. Test Timeouts **Before the Request Is Sent**
 
-Dùng HTTP client stub hoặc fail DNS/connect để mô phỏng connection không được thiết lập. Với tool đọc idempotent:
+Use an HTTP client stub or fail DNS/connect to simulate an unestablished connection. For idempotent read tools:
 
-- Service bắt lỗi connect timeout hoặc pool acquire timeout.
-- Chính sách retry bounded được áp dụng theo deadline.
-- Nếu hết budget, tool trả `DEPENDENCY_UNAVAILABLE` hoặc exception kỹ thuật đã được chuẩn hóa.
-- Không có bản ghi side effect được tạo.
-- Không đưa stack trace hoặc API credential vào tool result.
+- Service catches connect timeout or pool acquire timeout.
+- Bounded retry policy applies within the deadline.
+- Once budget runs out, the tool returns `DEPENDENCY_UNAVAILABLE` or a standardized technical exception.
+- Zero side-effect records are created.
+- Zero stack traces or API credentials appear in tool results.
 
-Với tool ghi, chỉ đánh dấu `NOT_EXECUTED` khi transport hoặc execution layer **có bằng chứng** request chưa thể tới bên nhận, ví dụ lỗi validation trước send. Một số connection errors có thể xảy ra sau khi một phần bytes được gửi, vì vậy classifier phải dựa vào semantics của client, không chỉ nhìn một tên exception.
+For write tools, mark `NOT_EXECUTED` only when the transport or execution layer **has proof** the request could not reach the recipient, such as pre-send validation errors. Some connection errors occur after partial bytes were written, so classifiers must inspect client semantics rather than just exception names.
 
-## 38. Test timeout **sau khi local DB commit**
+## 38. Test Timeouts **After Local DB Commit**
 
-Kịch bản:
+Scenario:
 
 ```text
-1. Nhận command operation=OP-77.
-2. Service commit order change + operation SUCCEEDED trong một transaction.
-3. HTTP boundary hoặc test proxy cố ý làm mất response.
-4. Client retry cùng operation ID.
-5. Service đọc ledger, trả receipt cũ.
-6. Assert order version/side effect chỉ tăng một lần.
+1. Receive command operation=OP-77.
+2. Service commits order mutation + operation SUCCEEDED in one transaction.
+3. HTTP boundary or test proxy deliberately drops the response.
+4. Client retries with the same operation ID.
+5. Service reads ledger and replays existing receipt.
+6. Assert order version / side effect incremented exactly once.
 ```
 
-Nếu test ném exception **trong** transaction trước commit, Spring có thể rollback. Nó không kiểm thử tình huống “commit đã xảy ra nhưng response bị mất”. Fault hook phải đặt **sau khi commit thành công, trước khi gửi response tới client**.
+If a test throws an exception **inside** the transaction before commit, Spring rolls back. That does not test "committed yet response lost." Place the fault hook **after commit succeeds and before returning the response to the client**.
 
-Ví dụ integration test dạng fixture:
+Fixture-style integration test example:
 
 ```java
 @Test
@@ -944,7 +944,7 @@ void retryAfterLostHttpResponseReplaysCommittedReceipt() {
 
     OrderReceipt committed = orderFacade.execute(operationId, caller);
 
-    // Test harness giả lập response bị mất SAU khi facade đã commit.
+    // Test harness simulates lost response AFTER facade committed.
     simulatedTransport.dropResponseFor(operationId);
 
     OrderReceipt retryResult = orderFacade.execute(operationId, caller);
@@ -955,11 +955,11 @@ void retryAfterLostHttpResponseReplaysCommittedReceipt() {
 }
 ```
 
-Snippet này minh họa assertion; `simulatedTransport` là fixture. Để test end-to-end thật, đặt fault proxy ngay tại HTTP response boundary và dùng client retry qua cùng API.
+This snippet illustrates the assertion; `simulatedTransport` is a fixture. For true end-to-end testing, place the fault proxy at the HTTP response boundary and retry through the same API.
 
-## 39. Test remote đã commit nhưng client bị timeout
+## 39. Test Remote Commit Followed by Client Timeout
 
-Scripted gateway đóng kết nối sau khi tạo receipt:
+Scripted gateway drops the connection right after creating a receipt:
 
 ```java
 @Test
@@ -987,149 +987,149 @@ void remoteCommitThenLostResponseBecomesReconciledSuccess() {
 }
 ```
 
-`gatewayFake`, `refundFacade`, `reconciliationJob` là abstractions/test doubles của ứng dụng. Test phải giữ trạng thái gateway fake **đã commit** sau khi timeout. Nếu fake luôn timeout **trước** khi xử lý, nó bỏ lỡ đúng failure mode nguy hiểm nhất.
+`gatewayFake`, `refundFacade`, and `reconciliationJob` are application abstractions/test doubles. The test must keep the fake gateway in a **committed** state after the timeout. If the fake always times out **before** processing, it misses the single most dangerous failure mode.
 
-Thêm test reconciliation khi gateway trả “chưa có operation”: chỉ cho retry nếu API thật cung cấp bằng chứng đáng tin rằng lệnh chưa xử lý hoặc retry bằng cùng downstream idempotency key được hỗ trợ.
+Add a reconciliation test where the gateway reports "operation not found": allow retrying only if the real API gives reliable proof the command was never processed or supports retrying with the same downstream idempotency key.
 
-## 40. Test confirmation replay
+## 40. Test Confirmation Replay
 
-Fake model trả paused reply cho tool `requiresConfirmation=true`. Sau đó:
+Fake model returns a paused reply for a `requiresConfirmation=true` tool. Then:
 
-1. `ToolCallDecisions.awaitingDecision(reply)` chứa key chờ duyệt.
-2. Trước approval, assert callback chưa chạy.
-3. Server lưu paused reply, approver đã xác thực cung cấp decision.
-4. `ToolCallingManager.executeToolCalls(...)` thực thi một lần.
-5. Replay cùng reply/decision do client retry.
-6. Assert business ledger chỉ có **một** `SUCCEEDED` và một effect.
+1. `ToolCallDecisions.awaitingDecision(reply)` contains the pending key.
+2. Before approval, assert the callback has not run.
+3. Server stores paused reply; authenticated approver supplies decision.
+4. `ToolCallingManager.executeToolCalls(...)` executes once.
+5. Replay the exact same reply/decision due to a client retry.
+6. Assert the business ledger has only **one** `SUCCEEDED` entry and one effect.
 
-Ứng dụng có thể từ chối replay ngay ở approval ledger, hoặc callback/service lũy đẳng trả kết quả cũ. Cả hai tầng nên tồn tại: việc chặn ở workflow không thể thay thế idempotency khi callback được gọi qua đường khác.
+The application can reject replays right at the approval ledger, or an idempotent callback/service can replay the prior result. Both layers should exist: workflow blocking cannot replace idempotency if the callback is reached via another path.
 
-Kiểm thử thêm `DENY`: không có callback side effect, vẫn có tool response thể hiện từ chối theo đúng tool call ID. Đừng gửi lại một reply bị pause đã được giải quyết mà không bảo đảm history có cặp request/result hợp lệ.
+Also test `DENY`: zero callback side effects, yet a tool response conveying denial under the matching tool-call ID. Never resubmit a resolved paused reply without ensuring history holds valid request/result pairs.
 
-## 41. Test cạnh tranh đồng thời và nhiều tool call
+## 41. Test Concurrency Races and Multiple Tool Calls
 
-Hai HTTP requests cùng thực hiện `OP-77` có thể chạy trên hai JVM hoặc hai threads. Test cần **database thật**:
+Two HTTP requests executing `OP-77` concurrently can run across two JVMs or two threads. Tests require a **real database**:
 
-- Dùng barrier để cả hai cùng tới bước claim.
-- Có unique constraint hoặc atomic CAS trên operation ID.
-- Chỉ một request ghi được effect; request còn lại nhận `IN_PROGRESS` hoặc receipt đã có.
-- Khi operation cuối là `SUCCEEDED`, tổng số receipt/transaction rows là 1.
-- Không dùng chỉ `synchronized` trong một instance làm bằng chứng đúng cho nhiều instance.
+- Use a barrier so both hit the claim step simultaneously.
+- Enforce a unique constraint or atomic CAS on operation ID.
+- Only one request writes the effect; the other gets `IN_PROGRESS` or the existing receipt.
+- When the operation finishes `SUCCEEDED`, total receipt/transaction rows equal 1.
+- Never treat single-JVM `synchronized` as proof of multi-instance safety.
 
-Với hai `ToolCall` cùng proposal trong một assistant reply:
+For two `ToolCall` items targeting the same proposal inside one assistant reply:
 
 ```text
 ToolCall(call-1, refund, proposal=P-77)
 ToolCall(call-2, refund, proposal=P-77)
 ```
 
-Model conversation vẫn cần **hai tool responses** được ghép đúng `call-1` và `call-2`, nhưng business side effect chỉ được commit một lần nhờ ledger. Test phải kiểm tra **cả history protocol lẫn hiệu lực nghiệp vụ**, không chỉ response string.
+Conversation history still needs **two tool responses** matching `call-1` and `call-2`, yet the business side effect commits only once thanks to the ledger. Tests must check **both history protocol and business effect**, not just response strings.
 
-## 42. Bộ ma trận kiểm thử sự cố
+## 42. Incident Testing Matrix
 
-| # | Kịch bản | Kết quả cần assert |
+| # | Scenario | Required Assertion |
 |---|---|---|
-| 1 | Thiếu authentication | Callback không chạy |
-| 2 | Có role nhưng sai tenant | Service từ chối, không lộ resource |
-| 3 | Cùng tenant nhưng sai owner | Từ chối tại resource policy |
-| 4 | Quyền bị thu hồi trong lúc chờ approval | Không commit khi resume |
-| 5 | Arguments sai schema | Không gọi nghiệp vụ, error an toàn |
-| 6 | Tool callback ném runtime exception | Exception processor xử lý đúng policy, không lộ secret |
-| 7 | Tool callback ném checked exception | Không giả định được chuyển thành tool result như RuntimeException |
-| 8 | Pool acquire timeout trước gửi | Không có side effect |
-| 9 | Model provider timeout trước tool call | Không có callback execution |
-| 10 | Backend GET timeout | Retry bounded hoặc báo tạm lỗi |
-| 11 | Local DB rollback | Không có effect, không có SUCCEEDED |
-| 12 | Response mất sau local commit | Replay receipt, effect duy nhất |
-| 13 | Remote commit rồi mất response | UNKNOWN, reconcile thành SUCCEEDED |
-| 14 | Remote chưa xử lý được xác minh | Retry cùng key nếu policy cho phép |
-| 15 | Gateway timeout nhiều lần | Không tạo operation key mới |
-| 16 | Hai requests trùng đồng thời | Unique ledger chỉ cho một effect |
-| 17 | Confirmation ALLOW replay | Không thực hiện lại side effect |
-| 18 | Confirmation DENY | Không có callback ghi dữ liệu |
-| 19 | Hai tool calls trong batch, một DENIED | Giữ từng tool result đúng ID |
-| 20 | Tool A thành công, tool B UNKNOWN | Câu trả lời thể hiện partial result |
-| 21 | Streaming cancel khi callback đang chạy | Không tự kết luận đã rollback |
-| 22 | Model gọi lại cùng proposal bằng toolCallId mới | Business idempotency vẫn hoạt động |
-| 23 | Worker chết sau remote commit | Recovery qua ledger/status query |
-| 24 | Sai fingerprint với operation ID cũ | Conflict, không effect mới |
-| 25 | Dữ liệu resource đổi version | Stale proposal, yêu cầu phê duyệt lại |
+| 1 | Unauthenticated | Callback does not run |
+| 2 | Valid role, wrong tenant | Service denies; resource not leaked |
+| 3 | Same tenant, wrong owner | Denied at resource policy |
+| 4 | Permission revoked while awaiting approval | Does not commit on resume |
+| 5 | Schema-invalid arguments | Business logic not called; safe error |
+| 6 | Tool callback throws runtime exception | Exception processor honors policy; no secrets leaked |
+| 7 | Tool callback throws checked exception | Never assume converted to tool result like `RuntimeException` |
+| 8 | Pool acquire timeout before sending | Zero side effects |
+| 9 | Model provider timeout before tool call | Zero callback executions |
+| 10 | Backend GET timeout | Bounded retry or transient error message |
+| 11 | Local DB rollback | Zero effects; never `SUCCEEDED` |
+| 12 | Response lost after local commit | Receipt replayed; single effect |
+| 13 | Remote commit then lost response | `UNKNOWN`, reconciled to `SUCCEEDED` |
+| 14 | Confirmed remote never processed | Retry with same key if policy allows |
+| 15 | Repeated gateway timeouts | Never mints a new operation key |
+| 16 | Two concurrent duplicate requests | Unique ledger allows at most one effect |
+| 17 | Confirmation `ALLOW` replay | Does not re-execute side effect |
+| 18 | Confirmation `DENY` | Zero mutating callback effects |
+| 19 | Two calls in batch, one `DENIED` | Each tool result preserves matching ID |
+| 20 | Tool A succeeds, tool B `UNKNOWN` | Final answer reflects partial outcome |
+| 21 | Streaming cancelled mid-callback | Never assumes rollback occurred |
+| 22 | Model re-calls same proposal with new `toolCallId` | Business idempotency still holds |
+| 23 | Worker crashes after remote commit | Recovers via ledger/status query |
+| 24 | Fingerprint mismatch on existing operation ID | Conflict; no new effect |
+| 25 | Resource version changed | Stale proposal; requires fresh approval |
 
-Không chỉ assert test trả HTTP 200 hoặc tool result có `"error"`. Xác minh **state cuối**, **số side effects**, **permission boundary**, **operation ledger**, **tool history** và **message gửi người dùng**.
+Never assert only HTTP 200 or `"error"` in tool output. Verify **final state**, **side-effect count**, **permission boundaries**, **operation ledger**, **tool history**, and **user-facing messages**.
 
-## 43. Runbook theo loại cảnh báo
+## 43. Alert-Driven Runbook
 
-| Cảnh báo/sự cố | Bước đầu | Bước tiếp theo | Điều cần tránh |
+| Alert / Incident | First Step | Next Step | What to Avoid |
 |---|---|---|---|
-| `PERMISSION_DENIED` tăng | Kiểm tra policy version và deployment | Phân loại quyền thật/sai cấu hình | Nới quyền toàn hệ thống vì model không hoàn thành tác vụ |
-| `MODEL_TIMEOUT` tăng | Xem model latency, quota, retries | Kiểm tra provider/transport, fallback hợp lệ | Retry không giới hạn |
-| `TOOL_TIMEOUT` tăng | Xem tool span/pool/backends | Phân biệt GET và write | Coi mọi timeout là chưa chạy |
-| `UNKNOWN` tăng | Xem operation ledger và downstream | Chạy reconciliation có kiểm soát | Phát lại lệnh với key mới |
-| `DUPLICATE_COMMIT` bị phát hiện | Chặn thêm effect, xác định operation keys | Điều tra idempotency/unique constraint | Chỉ sửa câu trả lời của model |
-| `TOOL_RESPONSE_MISSING` | Xác minh tool execution và history | Khôi phục receipt từ ledger rồi nối history hợp lệ | Lấy giả một tool result để model tin |
-| `APPROVAL_REPLAY` | Kiểm tra paused reply, approver, decision ledger | Chặn thực thi trùng, audit | Cho phép lần replay tạo proposal mới |
-| `EXCEPTION_MESSAGE_LEAK` | Tắt content logging và cô lập dữ liệu | Sửa processor, rà soát log/traces | Chỉ sửa prompt mà không thay exception path |
+| `PERMISSION_DENIED` spike | Check policy version and recent deployments | Separate real denials from misconfigurations | Relaxing permissions globally so the model finishes tasks |
+| `MODEL_TIMEOUT` spike | Check model latency, quotas, retries | Inspect provider/transport and valid fallbacks | Unbounded retries |
+| `TOOL_TIMEOUT` spike | Inspect tool spans/pools/backends | Separate GETs from writes | Treating every timeout as unexecuted |
+| `UNKNOWN` spike | Inspect operation ledger and downstream | Run controlled reconciliation | Resubmitting commands with fresh keys |
+| `DUPLICATE_COMMIT` detected | Halt further effects; identify operation keys | Investigate idempotency/unique constraints | Fixing only the model's wording |
+| `TOOL_RESPONSE_MISSING` | Verify tool execution and history | Recover receipt from ledger and stitch valid history | Fabricating a fake tool result for the model |
+| `APPROVAL_REPLAY` | Inspect paused reply, approver, decision ledger | Block duplicate execution; audit | Letting a replay generate a fresh proposal |
+| `EXCEPTION_MESSAGE_LEAK` | Disable content logging and isolate data | Fix processor; audit logs/traces | Editing prompts without fixing exception path |
 
-Runbook nên lưu rõ **owner của từng subsystem**: nhóm model integration, nhóm tool/service nghiệp vụ, nhóm security và nhóm SRE. Khi giao dịch tiền tệ ở trạng thái `UNKNOWN` kéo dài, chuyển sang quy trình đối soát có kiểm toán thay vì để chatbot tự quyết định hoàn tiền lần nữa.
+Runbooks should list clear **subsystem owners**: model integration, business tool/service, security, and SRE. When monetary transactions linger in `UNKNOWN`, escalate to audited reconciliation rather than letting a chatbot decide to refund again.
 
-## 44. Những sai lầm thường gặp
+## 44. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Approach |
 |---|---|---|
-| “Model đã gọi tool nên chắc đã thực thi” | Nhầm proposal với side effect | Dựa vào callback execution và ledger |
-| “Timeout nghĩa là giao dịch thất bại” | Retry tạo double charge/refund | Dùng UNKNOWN + status query |
-| “Tool trả HTTP 200 nên thành công” | Business DENIED/UNKNOWN bị che | Tách technical/business outcomes |
-| “Có quyền gọi tool nên xem được mọi ID” | BOLA/IDOR | Resource-level authorization |
-| Gửi `tenantId` do model chọn tới backend | Truy cập sai tenant | Trusted caller trong ToolContext |
-| Thả raw `AccessDeniedException` message vào model | Lộ owner/payment/secret | Sanitize ToolExecutionExceptionProcessor |
-| Bật `throw-exception-on-error=true` rồi không handle | Request 500 không có thông điệp an toàn | Map lỗi ở application boundary |
-| Retry toàn batch khi một tool lỗi | Lặp side effect tool khác đã thành công | Xử lý từng call và idempotency |
-| Dùng toolCallId làm operation ID duy nhất | Model gọi lại bằng ID mới | Server business operation ID |
-| Chỉ dùng in-memory lock | Multi-pod vẫn race | DB unique constraint/CAS |
-| Để approval sống mãi | Quyền/version có thể đổi | Expiry + reauthorize + revalidate |
-| Tin client gửi paused reply | Replay/tamper arguments | Server-side paused reply store |
-| Giữ một transaction qua external HTTP | Tưởng rollback được ngân hàng | Outbox/ledger + reconciliation |
-| Log toàn prompt/arguments/results | Lộ thông tin nhạy cảm | Mặc định content logging off |
-| Trả “đã thành công” khi ledger UNKNOWN | Sai sự thật, gây hậu quả | Thông báo đang xác minh |
+| "Model called the tool so it must have run" | Confuses proposal with side effect | Rely on callback execution and ledger |
+| "Timeout means transaction failed" | Retries cause double charges/refunds | Use `UNKNOWN` + status queries |
+| "Tool returned HTTP 200 so it succeeded" | Masks business `DENIED`/`UNKNOWN` | Separate technical vs. business outcomes |
+| "Authorized to call tool means authorized for any ID" | BOLA/IDOR | Resource-level authorization |
+| Send model-chosen `tenantId` to backend | Cross-tenant access | Trusted caller in `ToolContext` |
+| Pass raw `AccessDeniedException` message to model | Leaks owner/payment/secrets | Sanitize via `ToolExecutionExceptionProcessor` |
+| Set `throw-exception-on-error=true` without handling | Unsanitized 500 responses | Map errors at application boundary |
+| Retry whole batch when one tool fails | Duplicates succeeded calls in batch | Per-call handling and idempotency |
+| Use `toolCallId` as unique operation ID | Model invents new ID on retry | Server-owned business operation ID |
+| Rely solely on in-memory locks | Multi-pod races still happen | DB unique constraint / CAS |
+| Let approvals live forever | Permissions/versions drift | Expiry + reauthorize + revalidate |
+| Trust client-submitted paused replies | Replay / argument tampering | Server-side paused reply store |
+| Hold DB transaction across external HTTP | Assumes bank transfers roll back | Outbox/ledger + reconciliation |
+| Log full prompts/arguments/results | Leaks sensitive data | Keep content logging off by default |
+| Reply "succeeded" when ledger is `UNKNOWN` | False claims with real impact | Report verification in progress |
 
-## 45. Checklist khi triển khai
+## 45. Implementation Checklist
 
-- Phân loại mỗi tool thành read-only, proposal, write hoặc high-impact.
-- Danh tính caller do backend xác thực và chuyển qua `ToolContext`; không lấy từ model.
-- Mỗi callback/service kiểm tra resource-level authorization và trạng thái hiện tại.
-- Không để tool có quyền cao thành `defaultTools` của client chung.
-- Hiểu hành vi `ToolExecutionExceptionProcessor` và thiết kế lỗi an toàn cho model.
-- Tách technical status, business outcome và operation status.
-- Có timeout riêng cho model, pool acquire, connect, response và workflow deadline.
-- Đặt retry budget; không retry quyền/validation/business rejection.
-- Với side effect, tạo operation ID ổn định, fingerprint và ledger duy nhất theo scope.
-- Với local DB effect, bảo đảm commit effect/receipt/ledger nguyên tử.
-- Với remote effect, dùng downstream idempotency key, outbox và reconciliation.
-- Không chuyển `UNKNOWN` thành `FAILED` hoặc `RETRYABLE` nếu thiếu bằng chứng.
-- Khi confirmation pause/resume, lưu reply ở server, xác thực approver và chặn replay.
-- Với multi-tool response, trả result cho từng tool call ID; không làm mất history.
-- Ghi audit/trace đủ để tra cứu mà không chứa secret, tài khoản hoặc PII không cần thiết.
-- Kiểm thử timeout trước và sau commit, duplicate/race, role revocation, approval replay và partial success.
-- Có runbook để xử lý các operation UNKNOWN đang chờ đối soát.
+- Classify every tool as read-only, proposal, write, or high-impact.
+- Authenticate caller identity on the backend and pass via `ToolContext`; never accept from the model.
+- Enforce resource-level authorization and current state checks in every callback/service.
+- Never place high-privilege tools into shared client `defaultTools`.
+- Understand `ToolExecutionExceptionProcessor` behavior and design safe error messages for models.
+- Separate technical status, business outcome, and operation status.
+- Configure distinct timeouts for model calls, pool acquire, connect, response, and workflow deadlines.
+- Bound retry budgets; never retry permission, validation, or business rejections.
+- For side effects, enforce stable operation IDs, fingerprints, and scoped unique ledgers.
+- For local DB effects, commit business change, receipt, and ledger atomically.
+- For remote effects, combine downstream idempotency keys, outboxes, and reconciliation.
+- Never transition `UNKNOWN` to `FAILED` or `RETRYABLE` without evidence.
+- On confirmation pause/resume, store replies server-side, verify approvers, and block replays.
+- On multi-tool responses, return a result for each tool call ID without breaking history.
+- Record audits/traces sufficient for investigation without unnecessary secrets, account numbers, or PII.
+- Test timeouts before and after commit, duplicates/races, role revocation, approval replay, and partial success.
+- Maintain runbooks for resolving `UNKNOWN` operations awaiting reconciliation.
 
-## 46. Ghi nhớ
+## 46. Key Takeaways
 
-- **Thiếu quyền** là một quyết định policy: không được tự sửa arguments hoặc tăng quyền để model hoàn thành yêu cầu.
-- **Timeout** là một quan sát của caller về thời gian chờ; không tự xác nhận hiệu lực nghiệp vụ.
-- **Đã chạy nhưng mất response** cần durable receipt/ledger và reconciliation, không tạo lệnh mới tùy tiện.
-- Mô hình chỉ đề xuất tool call; ứng dụng chịu trách nhiệm xác thực, thực thi và quản lý side effect.
-- `ToolContext` giúp chuyển metadata tin cậy không qua model; callback phải tái kiểm tra quyền từng tài nguyên.
-- Spring AI 2.1.0 có exception processor và confirmation gate, nhưng không tự kiểm tra quyền hay chống replay.
-- Giữ idempotency key theo business operation, không chỉ theo tool call ID.
-- Một request có thể có nhiều tool results và partial outcomes; lịch sử phải ghép đúng mỗi tool request.
-- Khi bằng chứng còn thiếu, **`UNKNOWN` là một trạng thái hợp lệ và cần thiết**, không phải lỗi cần che giấu.
+- **Insufficient permissions** is a policy decision: never rewrite arguments or broaden permissions so the model finishes a task.
+- **Timeout** is a caller's observation about waiting time; it never confirms business outcome.
+- **Executed yet response lost** requires a durable receipt/ledger and reconciliation—never an ad-hoc new command.
+- The model only proposes tool calls; the application owns authentication, execution, and side-effect management.
+- `ToolContext` carries trusted metadata outside the model; callbacks must still verify per-resource permissions.
+- Spring AI 2.1.0 supplies exception processors and confirmation gates, yet does not enforce permissions or replay protection on its own.
+- Key idempotency on business operations, not solely on tool-call IDs.
+- A single request can yield multiple tool results and partial outcomes; history must pair every tool request cleanly.
+- When evidence is missing, **`UNKNOWN` is a valid and necessary state**, not a flaw to hide.
 
-Khi gặp một yêu cầu Spring AI bị lỗi, hãy tìm bằng chứng ở đúng ranh giới: **mô hình đã đề xuất gì, callback nào thật sự bắt đầu, service đã xác thực quyền ra sao, database/downstream đã commit chưa và kết quả nào được lưu bền vững**. Chỉ kết luận thành công hay thất bại khi có nguồn dữ liệu có thẩm quyền xác nhận. Với giao dịch chưa rõ, ưu tiên an toàn, đối soát và thông báo minh bạch hơn việc retry một hành động có thể đã chạy.
+When a Spring AI request fails, gather evidence at exact boundaries: **what the model proposed, which callback actually started, how the service checked permissions, whether the database/downstream committed, and which result persisted durably**. Declare success or failure only when an authoritative source confirms it. For uncertain transactions, prioritize safety, reconciliation, and transparent reporting over retrying an action that may already have run.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling, Tool Context và Exception Handling](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1.0 — Tool Call Confirmation, Replay và Security](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
+- [Spring AI 2.1.0 — Tool Calling, Tool Context, and Exception Handling](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1.0 — Tool Call Confirmation, Replay, and Security](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
 - [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)
 - [Spring Framework — Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html)

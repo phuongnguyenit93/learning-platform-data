@@ -1,48 +1,48 @@
-# Rà soát thay đổi API, starter, cấu hình và dữ liệu khi nâng cấp Spring AI
+# Reviewing API, Starter, Configuration, and Data Changes When Upgrading Spring AI
 
-Nâng cấp Spring AI có thể ảnh hưởng đồng thời đến mã nguồn, dependency, cơ chế tự cấu hình của Spring Boot và dữ liệu vector đã lưu. Một dự án có thể biên dịch thành công sau khi đổi phiên bản nhưng vẫn truy xuất sai vì embedding model thay đổi, filter metadata có hành vi khác, dimension không còn khớp hoặc vector store được khởi tạo với schema mới. Vì vậy, cần xem nâng cấp là một thay đổi của toàn bộ pipeline embedding và retrieval.
+Upgrading Spring AI can simultaneously affect source code, dependencies, Spring Boot auto-configuration mechanisms, and stored vector data. A project may compile cleanly after changing versions yet still retrieve incorrect results because the embedding model changed, metadata filters behave differently, dimensions no longer match, or the vector store initialized with a new schema. Therefore, treat an upgrade as a change across the entire embedding and retrieval pipeline.
 
-Spring AI cung cấp các abstraction như `EmbeddingModel`, `Document` và `VectorStore` để ứng dụng làm việc với nhiều nhà cung cấp model và vector database. Các abstraction này giúp giảm phụ thuộc vào backend cụ thể, nhưng không loại bỏ khác biệt giữa các phiên bản thư viện, starter và từng triển khai vector store. Khi nâng cấp, nhóm phát triển cần xác định rõ phiên bản nguồn và phiên bản đích, rà soát release notes theo từng bước, kiểm tra cấu hình thực tế và đánh giá khả năng tương thích của dữ liệu trước khi chuyển traffic.
+Spring AI provides abstractions such as `EmbeddingModel`, `Document`, and `VectorStore` so applications can work across multiple model providers and vector databases. These abstractions reduce coupling to specific backends, but do not eliminate differences across library versions, starters, and vector store implementations. During an upgrade, development teams must identify exact source and target versions, review release notes step by step, verify effective runtime configuration, and evaluate data compatibility before shifting traffic.
 
-## 1. Xác định phạm vi nâng cấp
+## 1. Scoping the upgrade
 
-Trước khi sửa dependency, hãy lập bản kiểm kê hệ thống đang chạy. Phạm vi tối thiểu gồm:
+Before modifying dependencies, take an inventory of the running system. Minimum scope includes:
 
-| Nhóm | Thông tin cần ghi nhận | Vì sao cần kiểm tra |
+| Area | Information to record | Why it must be checked |
 |---|---|---|
-| Nền tảng | Java, Spring Boot, Spring Framework, Spring AI hiện tại | Xác định ma trận tương thích và phiên bản có thể nâng cấp |
-| Dependency | BOM, starter, module Spring AI được khai báo trực tiếp hoặc kéo theo | Phát hiện dependency cũ, trùng phiên bản hoặc artifact đã đổi tên |
-| API | Các class, method, builder, enum và package đang được sử dụng | Tìm API bị xóa, đổi chữ ký hoặc đánh dấu deprecated |
-| Tự cấu hình | Bean do starter tạo, điều kiện auto-configuration, property namespace | Tránh thiếu bean hoặc cấu hình không còn được bind |
-| Model | Nhà cung cấp, model ID, dimension, token limit, endpoint | Đảm bảo embedding/query dùng cùng không gian vector tương thích |
-| Vector store | Backend, schema, dimension, metric, index và metadata | Đánh giá khả năng đọc dữ liệu cũ và yêu cầu reindex |
-| Vận hành | Timeout, retry, pool, metrics, tracing, health indicator | Phát hiện thay đổi hành vi khi chạy production |
+| Platform | Current Java, Spring Boot, Spring Framework, Spring AI | Determine compatibility matrices and valid upgrade targets |
+| Dependencies | BOM, starters, Spring AI modules declared directly or transitively | Spot legacy dependencies, version conflicts, or renamed artifacts |
+| APIs | Classes, methods, builders, enums, and packages in use | Find removed, re-signed, or deprecated APIs |
+| Auto-configuration | Beans created by starters, auto-configuration conditions, property namespaces | Avoid missing beans or unbound configuration |
+| Models | Provider, model ID, dimensions, token limits, endpoints | Ensure embeddings and queries share a compatible vector space |
+| Vector stores | Backend, schema, dimensions, metric, indexes, and metadata | Assess readability of legacy data and re-indexing needs |
+| Operations | Timeouts, retries, pools, metrics, tracing, health indicators | Catch runtime behavioral shifts in production |
 
-Hãy ghi lại dependency tree và cấu hình đã được bind ở runtime. File cấu hình trong repository chưa chắc phản ánh cấu hình cuối cùng vì biến môi trường, profile, secret manager hoặc tham số triển khai có thể ghi đè giá trị mặc định.
+Record both the dependency tree and effective runtime-bound configuration. Configuration files in the repository may not reflect final values because environment variables, profiles, secret managers, or deployment flags can override defaults.
 
-Một bảng so sánh phiên bản giúp kiểm soát quyết định:
+A version comparison table helps govern decisions:
 
-| Thành phần | Phiên bản hiện tại | Phiên bản đích | Nguồn xác minh |
+| Component | Current version | Target version | Verification source |
 |---|---|---|---|
-| Java | Giá trị đang dùng | Giá trị yêu cầu | Ma trận tương thích của Spring Boot và Spring AI |
-| Spring Boot | Giá trị đang dùng | Giá trị yêu cầu | Release notes và dependency management |
-| Spring AI BOM | Giá trị đang dùng | Giá trị đích | Spring AI release notes |
-| Model starter | Artifact hiện tại | Artifact đích | Danh mục starter của phiên bản đích |
-| Vector store starter | Artifact hiện tại | Artifact đích | Tài liệu backend và phiên bản đích |
-| Database extension/schema | Schema hiện tại | Schema đích | Migration guide của backend |
+| Java | Current value | Required value | Spring Boot and Spring AI compatibility matrix |
+| Spring Boot | Current value | Required value | Release notes and dependency management |
+| Spring AI BOM | Current value | Target value | Spring AI release notes |
+| Model starter | Current artifact | Target artifact | Target version's starter catalog |
+| Vector store starter | Current artifact | Target artifact | Backend docs and target version |
+| Database extension/schema | Current schema | Target schema | Backend migration guide |
 
-Không nên nhảy qua nhiều phiên bản lớn mà không đọc các thay đổi trung gian. Nếu dự án đang dùng bản milestone hoặc snapshot, cần kiểm tra các thay đổi từ bản thử nghiệm đến bản phát hành ổn định. Với mỗi bước, ghi lại thay đổi có ảnh hưởng đến ứng dụng và cách kiểm chứng.
+Do not jump across multiple major versions without reading intermediate changes. If the project runs a milestone or snapshot version, review changes from those pre-releases through the stable GA release. For each step, document changes impacting the application and how they will be verified.
 
-## 2. Kiểm tra BOM và starter
+## 2. Checking the BOM and starters
 
-### 2.1. Quản lý phiên bản Spring AI tập trung bằng BOM
+### 2.1. Centralizing Spring AI versions with the BOM
 
-Các module Spring AI cần được quản lý theo cùng một dòng phiên bản. BOM giúp tránh trường hợp `spring-ai-core`, model integration và vector store integration được resolve ở những phiên bản không đồng bộ.
+Spring AI modules must be managed under a single aligned release line. The BOM prevents `spring-ai-core`, model integrations, and vector store integrations from resolving to mismatched versions.
 
-Ví dụ Maven minh họa cách import BOM và khai báo starter theo phiên bản đích:
+Maven example illustrating importing the BOM and declaring target-version starters:
 
 ```xml
-<!-- spring-ai.version được khai báo tại parent POM hoặc profile triển khai -->
+<!-- spring-ai.version is declared in the parent POM or deployment profile -->
 <dependencyManagement>
     <dependencies>
         <dependency>
@@ -67,56 +67,56 @@ Ví dụ Maven minh họa cách import BOM và khai báo starter theo phiên b�
 </dependencies>
 ```
 
-Tên artifact ở ví dụ phản ánh quy ước starter của dòng Spring AI GA hiện đại; cần đối chiếu chính xác catalog của phiên bản đích trước khi áp dụng. Không gán một phiên bản tùy ý cho từng module nếu BOM đã quản lý phiên bản đó. Trong dự án Gradle, dùng platform tương ứng để áp dụng cùng nguyên tắc quản lý tập trung.
+Artifact names in the example reflect modern Spring AI GA starter conventions; cross-check the exact catalog of your target version before applying. Do not pin arbitrary versions on individual modules when the BOM already manages them. In Gradle projects, use the corresponding platform declaration to enforce the same centralized management.
 
-### 2.2. Rà soát thay đổi tên artifact
+### 2.2. Reviewing artifact renames
 
-Qua các giai đoạn phát triển, cách đóng gói starter có thể thay đổi. Dự án cũ có thể đang dùng artifact tích hợp theo tên module hoặc starter có hậu tố cũ, trong khi phiên bản mới chuyển sang quy ước starter thống nhất. Khi thay dependency:
+Across development phases, starter packaging can evolve. Older projects may reference module-named integration artifacts or legacy starter suffixes, while newer versions adopt unified starter naming conventions. When replacing dependencies:
 
-1. Xác định artifact đang được khai báo trực tiếp và artifact được kéo theo gián tiếp.
-2. Tìm artifact thay thế trong tài liệu của đúng phiên bản đích.
-3. Kiểm tra starter mới đã cung cấp dependency nào để tránh khai báo trùng.
-4. Loại bỏ module cũ sau khi xác nhận không còn code hoặc cấu hình phụ thuộc riêng vào nó.
-5. Kiểm tra dependency tree để phát hiện hai phiên bản của cùng một module.
+1. Identify directly declared artifacts and transitively pulled artifacts.
+2. Look up replacement artifacts in the exact target version's documentation.
+3. Inspect what dependencies the new starter already brings in to avoid duplicate declarations.
+4. Remove legacy modules after confirming no code or configuration still depends on them directly.
+5. Inspect the dependency tree to catch two versions of the same module.
 
-Không chỉ đổi tên dependency cho đến khi build chạy được. Một starter mới có thể thay đổi tập auto-configuration, điều kiện tạo bean và tên property. Cần kiểm tra ứng dụng khởi động trong từng profile và xác nhận đúng model/vector store được tạo.
+Do not stop after renaming dependencies just because the build succeeds. A new starter may change auto-configuration sets, bean creation conditions, and property names. Verify application startup across every profile and confirm the intended models/vector stores are created.
 
-### 2.3. Tránh trộn BOM và phiên bản độc lập
+### 2.3. Avoid mixing BOMs and standalone versions
 
-Một số thư viện bổ trợ như driver database, SDK của nhà cung cấp model hoặc thư viện quan sát có thể có chu kỳ phát hành riêng. Hãy xác định module nào do Spring AI BOM quản lý và module nào cần quản lý độc lập. Không ép phiên bản transitive bằng exclusion hoặc dependency override nếu chưa hiểu tác động đến API mà Spring AI đang sử dụng.
+Auxiliary libraries such as database drivers, model vendor SDKs, or observability libraries may have independent release cycles. Identify which modules are managed by the Spring AI BOM and which must be managed independently. Do not force transitive versions via exclusions or overrides without understanding how they affect APIs used by Spring AI.
 
-Sau khi đổi BOM/starter, lưu dependency tree trước và sau nâng cấp. Tập trung kiểm tra các module `org.springframework.ai`, Spring Boot autoconfigure, client HTTP, SDK nhà cung cấp model, JDBC/driver và thư viện metrics. Nếu có nhiều BOM cùng quản lý một dependency, cần xác định thứ tự ưu tiên và phiên bản cuối cùng được resolve.
+After updating the BOM/starters, capture the dependency tree before and after the upgrade. Focus on `org.springframework.ai` modules, Spring Boot autoconfigure, HTTP clients, model vendor SDKs, JDBC/drivers, and metrics libraries. If multiple BOMs manage the same dependency, verify precedence order and the final resolved version.
 
-## 3. Rà soát API Java và cách tích hợp
+## 3. Reviewing Java APIs and integration points
 
-### 3.1. Tìm API bị xóa, đổi package hoặc đổi chữ ký
+### 3.1. Finding removed, relocated, or changed-signature APIs
 
-API thay đổi có thể xuất hiện ở nhiều lớp:
+API changes can appear at multiple levels:
 
-- Package và tên class: import cũ không còn tồn tại hoặc class được chuyển module.
-- Method: tham số, kiểu trả về, overload hoặc generic thay đổi.
-- Builder: tên method, kiểu cấu hình hoặc giá trị mặc định thay đổi.
-- Enum và hằng số: giá trị cũ bị đổi tên hoặc loại bỏ.
-- Exception: loại exception, thời điểm ném hoặc cách bọc lỗi thay đổi.
-- Lifecycle: bean được tạo tự động, khởi tạo muộn hoặc đóng tài nguyên theo cách khác.
-- Async/streaming: kiểu trả về và cơ chế quản lý subscription thay đổi.
+- Packages and class names: old imports no longer exist or classes moved modules.
+- Methods: parameters, return types, overloads, or generics changed.
+- Builders: method names, configuration types, or default values changed.
+- Enums and constants: old values renamed or removed.
+- Exceptions: exception types, throw timing, or error wrapping changed.
+- Lifecycle: beans auto-created, lazily initialized, or closed differently.
+- Async/streaming: return types and subscription management changed.
 
-Tìm toàn bộ import `org.springframework.ai` và các API Spring AI được gọi trực tiếp. Bật compiler warnings cho API deprecated nếu dự án đang hỗ trợ. Với mỗi API deprecated, ghi nhận API thay thế, thời điểm cần chuyển đổi và test chứng minh hành vi mới tương đương.
+Search for all `org.springframework.ai` imports and directly invoked Spring AI APIs. Enable compiler deprecation warnings if supported by your build. For every deprecated API, record its replacement, target migration timeline, and tests proving equivalent behavior.
 
-### 3.2. Kiểm tra các abstraction chính của pipeline
+### 3.2. Checking core pipeline abstractions
 
-Trong module embeddings/vector store, các điểm tích hợp quan trọng gồm:
+Within the embeddings/vector store module, critical integration points include:
 
-| API/abstraction | Câu hỏi khi nâng cấp |
+| API/abstraction | Upgrade questions |
 |---|---|
-| `EmbeddingModel` | Cách chọn model, embed văn bản/tài liệu, batch và trả dimension có thay đổi không? |
-| `Document` | Cách tạo document, truy cập text và metadata có thay đổi không? |
-| `VectorStore` | Các method add, delete, similarity search và filter có giữ semantics không? |
-| `SearchRequest` | Builder, topK, similarity threshold và filter expression có đổi không? |
-| `Filter.Expression` | Toán tử, kiểu literal, cú pháp và mapping sang backend có thay đổi không? |
-| Advisor/RAG integration | Cách truyền retrieved documents và metadata có thay đổi không? |
+| `EmbeddingModel` | Has model selection, text/document embedding, batching, or dimension reporting changed? |
+| `Document` | Has document construction, text access, or metadata access changed? |
+| `VectorStore` | Do add, delete, similarity search, and filter methods retain identical semantics? |
+| `SearchRequest` | Have builders, topK, similarity thresholds, or filter expressions changed? |
+| `Filter.Expression` | Have operators, literal types, syntax, or backend mappings changed? |
+| Advisor/RAG integration | Has passing retrieved documents and metadata changed? |
 
-Ví dụ một service sử dụng abstraction truy vấn phổ biến:
+Example service using a common retrieval abstraction:
 
 ```java
 import java.util.List;
@@ -145,51 +145,51 @@ public class KnowledgeSearchService {
 }
 ```
 
-Đây là ví dụ về luồng gọi ở tầng ứng dụng; chữ ký cụ thể phải được xác nhận với phiên bản đích. Khi nâng cấp, không chỉ sửa import hoặc method để code biên dịch. Cần xác minh kết quả trả về, thứ tự tài liệu, ngưỡng tương đồng, filter và xử lý trường hợp không có kết quả.
+This illustrates an application-layer call flow; exact signatures must be verified against the target version. When upgrading, do not just patch imports or methods until the code compiles. Verify returned results, document ordering, similarity thresholds, filters, and empty-result handling.
 
-### 3.3. Kiểm tra semantics, không chỉ kiểm tra chữ ký
+### 3.3. Checking semantics, not just signatures
 
-Hai phiên bản có thể giữ nguyên tên method nhưng thay đổi hành vi mặc định. Những điểm cần so sánh gồm:
+Two versions can keep identical method names while changing default behavior. Items to compare include:
 
-- Giá trị mặc định của `topK`, similarity threshold hoặc filter.
-- Đơn vị và chiều của điểm similarity/distance.
-- Cách xử lý metadata null, kiểu số, chuỗi, ngày tháng và collection.
-- Cách phân trang, giới hạn batch và retry.
-- Cách tạo embedding cho query so với document.
-- Thời điểm phát hiện lỗi cấu hình: lúc khởi động hay lúc gọi API.
+- Default values for `topK`, similarity threshold, or filters.
+- Units and direction of similarity/distance scores.
+- Handling of null metadata, numeric types, strings, dates, and collections.
+- Pagination, batch limits, and retries.
+- Query embedding generation versus document embedding generation.
+- When configuration errors surface: at startup versus on API call.
 
-Đặc biệt, không giả định score từ hai backend hoặc hai phiên bản có cùng chiều so sánh. Một backend có thể biểu diễn similarity càng cao càng tốt, trong khi backend khác trả distance càng thấp càng tốt. Nếu ứng dụng tự sắp xếp hoặc lọc theo score, hãy kiểm tra lại logic đó bằng test có kết quả mong đợi.
+In particular, never assume scores from two backends or two versions share the same comparison direction. One backend may report higher-is-better similarity while another returns lower-is-better distance. If your application sorts or filters by score directly, re-verify that logic with tests asserting expected results.
 
-## 4. Rà soát auto-configuration và cấu hình runtime
+## 4. Reviewing auto-configuration and runtime configuration
 
-### 4.1. Kiểm tra bean do starter tạo
+### 4.1. Checking starter-created beans
 
-Starter có thể tự cấu hình `EmbeddingModel`, `VectorStore`, client HTTP và các bean hỗ trợ. Khi nâng cấp, điều kiện auto-configuration có thể thay đổi theo classpath, property hoặc bean do ứng dụng tự khai báo.
+Starters may auto-configure `EmbeddingModel`, `VectorStore`, HTTP clients, and supporting beans. During an upgrade, auto-configuration conditions can shift based on classpath entries, properties, or application-defined beans.
 
-Hãy xác nhận:
+Confirm that:
 
-- Ứng dụng có đúng một bean mặc định cho từng vai trò cần thiết, hoặc có qualifier rõ ràng nếu dùng nhiều model/store.
-- Bean tùy chỉnh có thực sự khiến auto-configuration mặc định lùi lại theo cơ chế của phiên bản đích.
-- Không có client hoặc connection pool được tạo hai lần ngoài ý muốn.
-- Các profile dev/test/prod đều khởi tạo đúng provider và vector store.
-- Health indicator phản ánh đúng khả năng kết nối của các dịch vụ phụ thuộc.
+- The application has exactly one default bean per required role, or explicit qualifiers when using multiple models/stores.
+- Custom beans properly cause default auto-configuration to back off under the target version's rules.
+- No duplicate clients or connection pools are created unintentionally.
+- `dev`/`test`/`prod` profiles each instantiate the right provider and vector store.
+- Health indicators accurately reflect connectivity to dependent services.
 
-Nếu có nhiều embedding model, không dựa vào thứ tự bean để chọn model. Dùng qualifier hoặc một registry tường minh để gắn model với từng pipeline/generation. Điều này đặc biệt quan trọng khi ứng dụng chạy song song hai thế hệ index trong quá trình re-embedding.
+When multiple embedding models exist, never rely on bean declaration order to pick a model. Use qualifiers or an explicit registry binding each model to its pipeline/generation. This is especially vital when running two index generations in parallel during re-embedding.
 
-### 4.2. So sánh property namespace và giá trị mặc định
+### 4.2. Comparing property namespaces and defaults
 
-Property có thể đổi prefix, tên trường, kiểu dữ liệu hoặc giá trị mặc định. Lập bảng ánh xạ giữa cấu hình cũ và mới:
+Properties can change prefixes, field names, data types, or default values. Build a mapping table between old and new configuration:
 
-| Nhóm cấu hình | Cần đối chiếu |
+| Configuration group | What to reconcile |
 |---|---|
-| Model provider | API key, base URL, model ID, organization/project nếu có |
-| Embedding | Model, dimension, batch size, timeout, retry và giới hạn đầu vào |
-| Vector store | JDBC/endpoint, schema, table/collection, initialize schema, dimension |
-| Search | Metric, index type, topK, threshold và filter expression |
-| HTTP client | Connect/read timeout, proxy, TLS, connection pool |
-| Observability | Metrics, tracing, log level, health check và tag |
+| Model provider | API key, base URL, model ID, organization/project if applicable |
+| Embedding | Model, dimensions, batch size, timeout, retry, and input limits |
+| Vector store | JDBC/endpoint, schema, table/collection, initialize-schema, dimensions |
+| Search | Metric, index type, topK, threshold, and filter expressions |
+| HTTP client | Connect/read timeouts, proxy, TLS, connection pool |
+| Observability | Metrics, tracing, log levels, health checks, and tags |
 
-Ví dụ cấu hình minh họa cho một ứng dụng dùng provider OpenAI và PGvector:
+Illustrative configuration for an application using OpenAI and PGvector:
 
 ```yaml
 spring:
@@ -204,222 +204,222 @@ spring:
         initialize-schema: false
 ```
 
-Tên property và vị trí cấu hình có thể thay đổi theo phiên bản và starter cụ thể. Đối chiếu metadata cấu hình của đúng phiên bản đích thay vì sao chép nguyên YAML cũ. Secret phải được cấp qua secret manager hoặc biến môi trường; không commit khóa API vào repository.
+Property names and paths can vary by exact version and starter. Cross-reference configuration metadata from the exact target version rather than blindly copying old YAML. Secrets must be injected via secret managers or environment variables; never commit API keys to the repository.
 
-Đặc biệt kiểm tra property khởi tạo schema. Nếu môi trường production đã có migration SQL riêng, việc bật tự khởi tạo schema có thể dẫn đến thay đổi ngoài dự kiến. Cần xác định rõ ai chịu trách nhiệm tạo extension, bảng, index và cột vector.
+Pay special attention to schema-initialization properties. If production already runs dedicated SQL migrations, enabling automatic schema initialization can cause unintended changes. Establish clear ownership over creating extensions, tables, indexes, and vector columns.
 
-### 4.3. Kiểm tra binding và cấu hình hiệu lực
+### 4.3. Verifying property binding and effective configuration
 
-Sau khi khởi động ứng dụng, xác nhận property đã được bind vào bean đúng. Có thể dùng cấu hình diagnostics hoặc endpoint cấu hình được bảo vệ trong môi trường phát triển. Không xuất giá trị secret ra log hoặc báo cáo. So sánh cấu hình hiệu lực giữa môi trường hiện tại và môi trường sau nâng cấp, tập trung vào các giá trị có ảnh hưởng đến dữ liệu và truy xuất.
+After booting the application, verify that properties bind properly to the target beans. Use configuration diagnostics or protected config endpoints in development environments. Never print secret values to logs or reports. Compare effective configuration before and after the upgrade, focusing on settings affecting data and retrieval.
 
-## 5. Đánh giá tương thích của embedding và dữ liệu vector
+## 5. Evaluating embedding and vector data compatibility
 
-Đây là phần có rủi ro cao nhất vì dependency có thể nâng cấp thành công nhưng dữ liệu cũ không còn phù hợp với pipeline mới.
+This is the highest-risk area because dependencies can upgrade cleanly while existing data becomes incompatible with the new pipeline.
 
-### 5.1. Dimension không phải là tiêu chí tương thích duy nhất
+### 5.1. Dimensions are not the sole compatibility criterion
 
-Mỗi embedding model tạo vector trong một không gian biểu diễn riêng. Hai model có thể cùng trả vector 1.024 chiều nhưng tọa độ không có cùng ý nghĩa. Không trộn vector từ hai model trong cùng một index chỉ dựa trên việc dimension bằng nhau.
+Every embedding model generates vectors in its own representation space. Two models can both emit 1,024-dimensional vectors whose coordinates carry completely different meanings. Never mix vectors from two models inside the same index based solely on matching dimensions.
 
-Khi thay đổi provider, model ID, phiên bản model hoặc cách tiền xử lý, cần xác định liệu vector cũ có còn tương thích với vector query mới hay không. Nếu không có cam kết tương thích rõ ràng, hãy coi đó là thay đổi cần re-embedding toàn bộ dữ liệu liên quan.
+When changing providers, model IDs, model revisions, or preprocessing, determine whether existing vectors remain compatible with new query vectors. Without an explicit compatibility guarantee, treat it as a change requiring re-embedding of all affected data.
 
-Ghi nhận ít nhất các thông tin sau cho từng thế hệ dữ liệu:
+Record at least the following details per data generation:
 
-- Provider và model ID chính xác.
-- Dimension thực tế từ kết quả embedding.
-- Phiên bản pipeline chuẩn hóa văn bản và chunking.
-- Metric khoảng cách và quy tắc chuẩn hóa vector.
-- Phiên bản schema metadata và quy tắc filter.
-- Thời điểm hoặc phiên bản dữ liệu nguồn đã được embedding.
+- Exact provider and model ID.
+- Actual dimensionality from embedding outputs.
+- Version of the text normalization and chunking pipeline.
+- Distance metric and vector normalization rules.
+- Metadata schema version and filtering rules.
+- Timestamp or version of the source data embedded.
 
-### 5.2. Kiểm tra schema của PGvector và backend khác
+### 5.2. Inspecting schemas on PGvector and other backends
 
-Với PGvector, cần kiểm tra extension, bảng, kiểu cột vector, dimension, index và operator class. Nếu dimension thay đổi, cột vector hiện tại có thể không lưu được vector mới. Nếu metric thay đổi, index hoặc operator class có thể không còn phù hợp. Metadata filter cũng có thể phụ thuộc kiểu cột JSON/JSONB, index phụ trợ và cách backend chuyển biểu thức filter thành SQL.
+For PGvector, inspect extensions, tables, vector column types, dimensions, indexes, and operator classes. If dimensions change, the existing vector column may reject new vectors. If the metric changes, existing indexes or operator classes may no longer apply. Metadata filters can also depend on JSON/JSONB column types, supporting indexes, and how the backend translates filter expressions to SQL.
 
-Với backend khác, kiểm tra dimension cố định của collection, distance metric, tên namespace, payload schema, filter operators và giới hạn batch. Đừng cho rằng API `VectorStore` thống nhất đồng nghĩa schema backend tự động được nâng cấp tương thích.
+For other backends, inspect fixed collection dimensions, distance metrics, namespace names, payload schemas, filter operators, and batch limits. Do not assume a unified `VectorStore` API means backend schemas automatically upgrade compatibly.
 
-Một bảng kiểm tra dữ liệu trước khi cutover:
+Pre-cutover data verification checklist:
 
-| Hạng mục | Cách xác minh | Kết quả mong đợi |
+| Item | How to verify | Expected outcome |
 |---|---|---|
-| Dimension | Đọc cấu hình và kiểm tra vector mẫu | Khớp dimension của model và schema |
-| Model provenance | Đối chiếu manifest/index metadata | Tất cả vector thuộc đúng model/generation |
-| Metric | Kiểm tra cấu hình index và query | Query dùng đúng metric và semantics score |
-| Metadata | Truy vấn mẫu theo từng filter | Không mất trường hoặc đổi kiểu ngoài dự kiến |
-| Tenant scope | Chạy truy vấn với nhiều tenant | Không trả dữ liệu ngoài phạm vi |
-| Số lượng | Đối chiếu tài liệu, chunk và vector | Sai lệch nằm trong ngưỡng giải thích được |
-| Nội dung | So sánh checksum hoặc mẫu tài liệu | Nội dung và phiên bản đúng nguồn |
+| Dimensions | Read config and inspect sample vectors | Matches model and schema dimensions |
+| Model provenance | Cross-check manifest/index metadata | All vectors belong to the right model/generation |
+| Metric | Inspect index and query configuration | Queries use the right metric and score semantics |
+| Metadata | Run sample queries per filter | No missing fields or unexpected type coercions |
+| Tenant scope | Execute queries across multiple tenants | Zero out-of-scope records returned |
+| Counts | Reconcile documents, chunks, and vectors | Discrepancies fall within explainable bounds |
+| Content | Compare checksums or sample documents | Content and versions match sources |
 
-### 5.3. Quyết định có cần re-embedding hay không
+### 5.3. Deciding whether re-embedding is required
 
-| Thay đổi | Khả năng cần re-embedding | Hướng xử lý |
+| Change | Likely needs re-embedding? | Recommended approach |
 |---|---|---|
-| Chỉ nâng cấp thư viện, giữ nguyên model và pipeline | Có thể không | Kiểm tra API, schema và truy xuất bằng dữ liệu hiện có |
-| Đổi model hoặc provider | Thường có | Tạo index mới và embedding lại từ nguồn chuẩn |
-| Đổi dimension | Có | Tạo schema/index mới tương ứng với dimension đích |
-| Đổi chunk size hoặc overlap | Có | Tạo lại chunk và vector; loại bỏ chunk cũ theo generation |
-| Đổi metadata schema | Tùy phạm vi | Backfill metadata hoặc tạo generation mới nếu filter/ACL bị ảnh hưởng |
-| Đổi metric hoặc index type | Không nhất thiết | Đánh giá khả năng rebuild index mà không cần tính lại embedding |
-| Đổi parser/chuẩn hóa văn bản | Thường có | Xử lý lại tài liệu từ nguồn gốc và tạo vector mới |
+| Library upgrade only, same model and pipeline | Likely no | Verify APIs, schema, and retrieval on existing data |
+| Switching models or providers | Usually yes | Create a new index and re-embed from canonical sources |
+| Changing dimensions | Yes | Create new schema/index matching target dimensions |
+| Changing chunk size or overlap | Yes | Regenerate chunks and vectors; retire old chunks by generation |
+| Changing metadata schema | Depends on scope | Backfill metadata or create a new generation if filters/ACLs are affected |
+| Changing metric or index type | Not necessarily | Evaluate rebuilding the index without recomputing embeddings |
+| Changing parser/text normalization | Usually yes | Reprocess source documents and generate fresh vectors |
 
-Quyết định cuối cùng phụ thuộc backend và mức độ thay đổi. Nếu chỉ đổi cấu trúc index nhưng vector vẫn giữ nguyên, có thể chỉ cần rebuild index. Nếu nội dung chunk hoặc embedding model thay đổi, cần tạo lại vector. Hãy tách hai loại công việc này trong kế hoạch để ước lượng thời gian và chi phí chính xác.
+The final decision depends on the backend and scope of change. If only index structures change while vectors remain intact, rebuilding the index may suffice. If chunk contents or embedding models change, vectors must be regenerated. Separate these two workstreams in your plan to estimate time and cost accurately.
 
-## 6. Lập kế hoạch nâng cấp dữ liệu an toàn
+## 6. Planning a safe data upgrade
 
-### 6.1. Dùng generation hoặc namespace mới
+### 6.1. Using a new generation or namespace
 
-Khi cần re-embedding hoặc thay đổi schema không tương thích, tạo index mới bên cạnh index hiện tại. Manifest của generation mới nên lưu phiên bản Spring AI, model, dimension, chunking, metadata schema và vị trí snapshot nguồn. Ứng dụng tiếp tục truy vấn generation cũ trong khi nạp và kiểm tra generation mới.
+When re-embedding or incompatible schema changes are required, build a new index alongside the existing one. The new generation's manifest should record the Spring AI version, model, dimensions, chunking, metadata schema, and source snapshot watermark. The application keeps querying the old generation while populating and validating the new generation.
 
-Không ghi vector mới vào index cũ chỉ vì thao tác add vẫn chạy được. Cùng một bảng có thể chấp nhận dữ liệu ở cấp kiểu dữ liệu nhưng retrieval vẫn sai do khác embedding space hoặc metadata semantics.
+Never write new vectors into an old index merely because the `add` call succeeds. The same table may accept data at the type level while retrieval breaks due to mismatched embedding spaces or metadata semantics.
 
-### 6.2. Đồng bộ dữ liệu thay đổi trong lúc backfill
+### 6.2. Synchronizing data changes during backfill
 
-Chốt snapshot nguồn tại watermark `W0`, sau đó lưu hoặc phát lại mọi thay đổi sau mốc đó bằng outbox/CDC. Backfill snapshot theo batch, ghi vector với ID xác định và checkpoint sau khi backend xác nhận ghi. Sau đó áp dụng upsert/delete theo phiên bản nguồn để tránh sự kiện cũ ghi đè dữ liệu mới.
+Freeze a source snapshot at watermark `W0`, then capture or replay all subsequent changes via outbox/CDC. Backfill the snapshot in batches, writing vectors with deterministic IDs and recording checkpoints once the backend acknowledges writes. Apply upserts/deletes ordered by source version so stale events cannot overwrite newer data.
 
-Nếu tài liệu bị xóa trong khi backfill, cần tombstone để xóa vector vừa được nạp từ snapshot. Nếu chunking thay đổi, phải loại bỏ các chunk cũ trong generation mới khi cập nhật tài liệu. Không dựa vào việc ghép chuỗi ID để suy ra các chunk liên quan nếu quan hệ đó không được lưu chính thức.
+If a document is deleted during backfill, apply tombstones to remove vectors loaded from the snapshot. If chunking changes, remove old chunks in the new generation whenever a document updates. Do not rely on string-concatenated IDs to infer related chunks unless that relationship is formally persisted.
 
-### 6.3. So sánh trước khi chuyển truy vấn
+### 6.3. Comparing before switching queries
 
-Chạy cùng tập truy vấn đánh giá trên hai thế hệ bằng embedding query phù hợp với từng thế hệ. So sánh Recall@K, mức độ liên quan, tỷ lệ kết quả rỗng, latency p95/p99, chi phí và hành vi filter. Với dữ liệu đa tenant, kiểm thử cả tenant lớn, tenant nhỏ và các quyền truy cập khác nhau.
+Run the same evaluation query suite across both generations using query embeddings appropriate to each generation. Compare Recall@K, relevance, empty-result rate, p95/p99 latency, cost, and filter behavior. For multi-tenant datasets, test large tenants, small tenants, and varied access permissions.
 
-Chỉ chuyển con trỏ active khi snapshot đầy đủ, event lag nằm trong ngưỡng, schema đúng, kiểm tra phân quyền đạt và chỉ số retrieval đạt yêu cầu. Dùng shadow query hoặc canary để quan sát trước khi chuyển toàn bộ traffic.
+Flip the active pointer only when the snapshot is complete, event lag is within bounds, schemas match, authorization checks pass, and retrieval metrics meet targets. Use shadow queries or canaries to observe behavior before shifting all traffic.
 
-## 7. Kiểm thử sau khi nâng cấp
+## 7. Testing after upgrading
 
-Kiểm thử cần bao phủ cả compile-time, startup-time, integration-time và hành vi dữ liệu.
+Testing must cover compile time, startup time, integration time, and data behavior.
 
-### 7.1. Kiểm tra dependency và khởi động
+### 7.1. Dependency and startup checks
 
-- Build với BOM và starter phiên bản đích.
-- Kiểm tra dependency tree không còn module Spring AI lệch phiên bản.
-- Khởi động ứng dụng trong các profile chính.
-- Xác nhận bean `EmbeddingModel`, `VectorStore` và các client cần thiết được tạo đúng.
-- Xác nhận property được bind và secret được đọc từ nguồn cấu hình an toàn.
-- Kiểm tra startup không tự thay đổi schema ngoài kế hoạch.
+- Build with the target BOM and starters.
+- Inspect the dependency tree to confirm zero mismatched Spring AI modules remain.
+- Boot the application under all primary profiles.
+- Confirm `EmbeddingModel`, `VectorStore`, and required client beans are instantiated properly.
+- Confirm properties bind cleanly and secrets load from secure config sources.
+- Verify startup does not perform unintended schema changes.
 
-### 7.2. Kiểm thử API và hành vi
+### 7.2. API and behavioral tests
 
-- Tạo embedding từ văn bản ngắn, văn bản dài và batch; kiểm tra dimension và lỗi giới hạn đầu vào.
-- Thêm `Document`, đọc lại và xác nhận ID, text, metadata.
-- Truy vấn similarity với `topK` và threshold đã định.
-- Kiểm tra filter bằng các kiểu metadata string, number, boolean và ngày nếu backend hỗ trợ.
-- Kiểm tra delete theo ID và filter trong môi trường test riêng.
-- Kiểm tra timeout, retry, rate limit, lỗi xác thực và lỗi provider.
-- Xác nhận score được diễn giải đúng chiều và không thay đổi logic ranking.
+- Generate embeddings for short texts, long texts, and batches; check dimensions and input-limit errors.
+- Add `Document`s, read them back, and verify IDs, text, and metadata.
+- Run similarity queries with configured `topK` and thresholds.
+- Test filters with string, numeric, boolean, and date metadata types where supported.
+- Test delete-by-ID and delete-by-filter in an isolated test environment.
+- Test timeouts, retries, rate limits, authentication failures, and provider errors.
+- Confirm scores are interpreted in the right direction without breaking ranking logic.
 
-### 7.3. Integration test với backend thật hoặc container
+### 7.3. Integration tests with real backends or containers
 
-Mock `VectorStore` có ích để kiểm tra luồng service nhưng không chứng minh được tương thích schema hoặc filter của backend. Nên có integration test dùng database/container hoặc môi trường test tương đương production để xác minh:
+Mocking `VectorStore` helps test service flows, but cannot prove backend schema or filter compatibility. Maintain integration tests using real databases/containers or production-like test environments to verify:
 
-- Schema, extension, dimension và index.
-- Ghi, cập nhật, xóa và truy vấn vector.
-- Filter metadata và tenant isolation.
-- Khả năng khởi tạo từ cấu hình mới.
-- Hành vi khi restart hoặc khi migration SQL đã chạy một phần.
+- Schemas, extensions, dimensions, and indexes.
+- Vector writes, updates, deletes, and queries.
+- Metadata filtering and tenant isolation.
+- Clean initialization from the updated configuration.
+- Behavior across restarts or partially applied SQL migrations.
 
-Giữ một tập fixture có document ID, chunk ID, metadata và truy vấn mong đợi. Dùng cùng fixture để so sánh trước và sau nâng cấp. Nếu kết quả retrieval thay đổi, cần phân tích xem đó là thay đổi mong muốn hay regression.
+Keep a golden fixture containing document IDs, chunk IDs, metadata, and expected queries. Use the same fixture to compare before and after the upgrade. If retrieval results change, analyze whether the shift is intentional or a regression.
 
-### 7.4. Regression test cho RAG
+### 7.4. Regression tests for RAG
 
-Với ứng dụng RAG, kiểm tra toàn bộ đường đi từ ingest đến câu trả lời:
+For RAG applications, test the end-to-end path from ingestion to final response:
 
-1. Tài liệu nguồn được parse và chunk theo quy tắc mong đợi.
-2. Embedding được tạo bằng model gắn với generation.
-3. Vector được ghi cùng metadata cần thiết.
-4. Query embedding được tạo bằng model tương thích.
-5. Filter, reranking và context assembly giữ đúng thứ tự và quyền truy cập.
-6. Citation/source mapping vẫn tham chiếu đúng tài liệu và chunk.
-7. Không có dữ liệu tenant khác lọt vào context.
+1. Source documents parse and chunk according to expected rules.
+2. Embeddings are generated using the generation's assigned model.
+3. Vectors are persisted with required metadata.
+4. Query embeddings are generated using the compatible model.
+5. Filters, reranking, and context assembly preserve ordering and access permissions.
+6. Citations/source mappings continue referencing accurate documents and chunks.
+7. Zero cross-tenant data leaks into the context.
 
-Không chỉ so sánh câu trả lời cuối cùng vì biến động của LLM có thể che khuất lỗi retrieval. Hãy lưu và so sánh retrieved document IDs, score, filter và context đã chọn ở tầng kiểm thử.
+Do not compare final LLM answers alone, as LLM variance can mask retrieval bugs. Persist and compare retrieved document IDs, scores, filters, and assembled context in your test harness.
 
-## 8. Rollout và rollback phiên bản
+## 8. Version rollout and rollback
 
-### 8.1. Triển khai theo giai đoạn
+### 8.1. Phased rollout
 
-Một kế hoạch rollout có thể chia thành các giai đoạn:
+A rollout plan can be broken into stages:
 
-| Giai đoạn | Hoạt động | Điều kiện đi tiếp |
+| Stage | Activities | Exit criteria |
 |---|---|---|
-| Chuẩn bị | Kiểm kê API, starter, property, schema và dữ liệu | Có bản đồ thay đổi và kế hoạch phục hồi |
-| Môi trường dev/test | Nâng BOM, sửa API và cấu hình | Build, startup và test cơ bản đạt |
-| Staging | Chạy migration schema, backfill và integration test | Dữ liệu và retrieval đạt ngưỡng |
-| Shadow/canary | So sánh truy vấn ở phiên bản/generation mới | Không có lỗi phân quyền; latency và chất lượng đạt |
-| Production rollout | Tăng traffic theo từng bước | Metrics ổn định ở mỗi bước |
-| Hoàn tất | Giữ cửa sổ rollback rồi nghỉ hưu thành phần cũ | Đối soát dữ liệu và vận hành hoàn tất |
+| Preparation | Inventory APIs, starters, properties, schemas, and data | Change map and recovery plan ready |
+| Dev/test environment | Bump BOM, update APIs and configuration | Build, startup, and basic tests pass |
+| Staging | Run schema migrations, backfill, and integration tests | Data and retrieval meet thresholds |
+| Shadow/canary | Compare queries across new version/generation | Zero auth errors; latency and quality meet targets |
+| Production rollout | Ramp traffic incrementally | Metrics stay stable at each step |
+| Completion | Hold rollback window, then retire legacy components | Data reconciliation and operations complete |
 
-Nếu thay đổi cả Spring AI, model và schema vector trong một lần, khi có lỗi sẽ khó xác định nguyên nhân. Nếu có thể, chia thành các bước độc lập: nâng thư viện với pipeline không đổi; sau đó thay model hoặc chunking; cuối cùng tối ưu index. Khi các thay đổi phải đi cùng nhau vì không tương thích, ghi rõ phụ thuộc và kiểm thử chúng như một đơn vị.
+If you change Spring AI, models, and vector schemas all at once, isolating failures becomes difficult. Whenever possible, break work into independent steps: upgrade libraries with the pipeline unchanged; then update models or chunking; finally optimize indexes. When changes must ship together due to incompatibilities, document dependencies explicitly and test them as a single unit.
 
-### 8.2. Chuẩn bị rollback ứng dụng và dữ liệu
+### 8.2. Preparing application and data rollback
 
-Rollback dependency không tự khôi phục schema hoặc vector đã thay đổi. Cần chuẩn bị riêng:
+Rolling back dependencies does not automatically restore altered schemas or vectors. Prepare separately:
 
-- Artifact ứng dụng phiên bản cũ còn khả năng triển khai.
-- BOM/starter và cấu hình cũ được lưu lại.
-- Database migration có chiến lược backward-compatible hoặc quy trình restore đã diễn tập.
-- Index vector cũ còn tồn tại và có thể truy vấn.
-- Embedding model cũ và thông tin xác thực vẫn sẵn sàng trong cửa sổ rollback.
-- Luồng outbox/CDC có thể đồng bộ thay đổi sang thế hệ cũ hoặc replay phần còn thiếu.
-- Cache key phân biệt generation và có cách làm mới khi chuyển route.
+- Previous application artifact remains deployable.
+- Previous BOM/starters and configuration remain archived.
+- Database migrations follow backward-compatible strategies or rehearsed restore procedures.
+- Legacy vector index remains intact and queryable.
+- Legacy embedding model and credentials remain available throughout the rollback window.
+- Outbox/CDC pipelines can sync changes back to the old generation or replay missed events.
+- Cache keys distinguish generations and refresh cleanly on route switches.
 
-Tránh migration schema phá hủy trong cùng thời điểm rollout nếu ứng dụng cũ vẫn cần truy cập schema đó. Có thể áp dụng mô hình expand-and-contract: thêm cấu trúc mới tương thích, triển khai ứng dụng hiểu cấu trúc mới, backfill và xác minh, chuyển traffic, sau đó mới loại bỏ cấu trúc cũ khi hết cửa sổ rollback.
+Avoid destructive schema migrations during the same rollout window if the previous application version still needs access to that schema. Apply the expand-and-contract pattern: add compatible new structures, deploy applications aware of the new structures, backfill and verify, shift traffic, and remove old structures only after the rollback window closes.
 
-### 8.3. Điều kiện kích hoạt rollback
+### 8.3. Rollback triggers
 
-Đặt ngưỡng cụ thể trước rollout, ví dụ tỷ lệ lỗi truy vấn, latency p99, tỷ lệ kết quả rỗng bất thường, regression Recall@K hoặc lỗi tenant isolation. Khi vượt ngưỡng, dừng tăng traffic và chuyển route về thế hệ đã được xác nhận còn hoạt động. Nếu có lỗi phân quyền hoặc rò rỉ dữ liệu, dừng ngay luồng mới và xử lý như sự cố bảo mật.
+Define concrete thresholds prior to rollout—such as query error rate, p99 latency, anomalous empty-result rate, Recall@K regression, or tenant isolation violations. When thresholds breach, halt traffic ramps and route traffic back to the last known-good generation. If authorization errors or data leaks occur, stop the new flow immediately and handle it as a security incident.
 
-Sau rollback, giữ log và manifest để điều tra. Không xóa generation mới cho đến khi xác định nguyên nhân, đánh giá tác động và có quyết định về dữ liệu. Nếu dữ liệu nguồn đã thay đổi trong thời gian chạy generation mới, cần replay các sự kiện còn thiếu vào thế hệ cũ trước khi coi rollback hoàn tất.
+After rolling back, retain logs and manifests for investigation. Do not delete the new generation until root cause, impact assessment, and data decisions are settled. If source data changed while the new generation was active, replay missing events into the old generation before considering rollback complete.
 
-## 9. Checklist rà soát nâng cấp Spring AI
+## 9. Spring AI upgrade review checklist
 
-**Dependency và API**
+**Dependencies and APIs**
 
-- [ ] Đã xác định phiên bản Java, Spring Boot, Spring Framework và Spring AI nguồn/đích.
-- [ ] Đã đọc release notes và migration notes cho từng bước nâng cấp.
-- [ ] BOM quản lý đồng bộ module Spring AI.
-- [ ] Starter và artifact được đối chiếu với catalog của phiên bản đích.
-- [ ] Không còn dependency cũ, trùng hoặc bị override ngoài ý muốn.
-- [ ] API deprecated, package, method, builder và enum đã được rà soát.
-- [ ] Semantics của search, score, filter, batch và exception đã được kiểm tra.
+- [ ] Identified source and target versions for Java, Spring Boot, Spring Framework, and Spring AI.
+- [ ] Read release notes and migration guides across every intermediate step.
+- [ ] BOM manages all Spring AI modules consistently.
+- [ ] Starters and artifacts cross-checked against the target version's catalog.
+- [ ] No stale, duplicate, or unintentionally overridden dependencies remain.
+- [ ] Deprecated APIs, packages, methods, builders, and enums reviewed.
+- [ ] Semantics of search, scores, filters, batching, and exceptions verified.
 
-**Cấu hình và runtime**
+**Configuration and runtime**
 
-- [ ] Auto-configuration tạo đúng bean và đúng provider.
-- [ ] Property namespace, kiểu dữ liệu và giá trị mặc định đã được so sánh.
-- [ ] Profile dev/test/prod đều được kiểm tra.
-- [ ] Secret, endpoint, timeout, retry và connection pool được xác minh.
-- [ ] Schema initialization và database migration có chủ sở hữu rõ ràng.
-- [ ] Metrics, tracing, health indicator và log vẫn hoạt động.
+- [ ] Auto-configuration creates the right beans and providers.
+- [ ] Property namespaces, data types, and defaults reconciled.
+- [ ] `dev`/`test`/`prod` profiles all verified.
+- [ ] Secrets, endpoints, timeouts, retries, and connection pools validated.
+- [ ] Schema initialization and database migrations have explicit owners.
+- [ ] Metrics, tracing, health indicators, and logs remain operational.
 
-**Embedding và dữ liệu**
+**Embeddings and data**
 
-- [ ] Model ID, provider, dimension và preprocessing được ghi nhận.
-- [ ] Đã quyết định rõ giữ vector cũ, rebuild index hay re-embedding.
-- [ ] Schema, metric, index và metadata filter của backend đã được xác minh.
-- [ ] Tenant/owner metadata và ACL được kiểm tra.
-- [ ] Snapshot, watermark, checkpoint, tombstone và event replay đã được thiết kế nếu cần backfill.
-- [ ] Dữ liệu mới đã được so sánh bằng count, checksum và truy vấn mẫu.
+- [ ] Model ID, provider, dimensions, and preprocessing documented.
+- [ ] Explicitly decided whether to keep old vectors, rebuild indexes, or re-embed.
+- [ ] Backend schemas, metrics, indexes, and metadata filters verified.
+- [ ] Tenant/owner metadata and ACLs tested.
+- [ ] Snapshots, watermarks, checkpoints, tombstones, and event replay designed if backfill is needed.
+- [ ] New data reconciled via counts, checksums, and sample queries.
 
-**Kiểm thử và phát hành**
+**Testing and release**
 
-- [ ] Build và startup test đạt trên phiên bản đích.
-- [ ] Integration test chạy với backend tương đương production.
-- [ ] Regression test retrieval/RAG đạt ngưỡng.
-- [ ] Shadow/canary có metrics và tiêu chí dừng rõ ràng.
-- [ ] Có kế hoạch rollback ứng dụng, schema, index và model.
-- [ ] Cửa sổ giữ generation cũ và điều kiện retirement được xác định.
+- [ ] Build and startup tests pass on the target version.
+- [ ] Integration tests run against production-equivalent backends.
+- [ ] Retrieval/RAG regression tests meet thresholds.
+- [ ] Shadow/canary deployments have clear metrics and halt criteria.
+- [ ] Rollback plans exist for application, schema, index, and model.
+- [ ] Retention window for old generations and retirement conditions defined.
 
-## 10. Quy trình nâng cấp tham khảo
+## 10. Reference upgrade workflow
 
-1. Ghi lại phiên bản và cấu hình thực tế của ứng dụng đang chạy.
-2. Chọn phiên bản Spring AI đích dựa trên ma trận tương thích của Java và Spring Boot.
-3. Đọc release notes/migration guide qua từng phiên bản trung gian và lập danh sách API, starter, property bị ảnh hưởng.
-4. Cập nhật BOM và starter; kiểm tra dependency tree.
-5. Sửa API và cấu hình, xác nhận bean auto-configuration trong từng profile.
-6. Chạy build, unit test và integration test với vector store thật hoặc container.
-7. Đánh giá embedding model, dimension, schema, metric và metadata để quyết định có cần re-embedding.
-8. Nếu cần thay đổi dữ liệu, tạo generation mới, backfill theo snapshot và đồng bộ thay đổi tăng dần.
-9. So sánh retrieval, kiểm tra phân quyền và chạy shadow/canary.
-10. Rollout theo từng bước, giữ generation cũ và phiên bản ứng dụng cũ trong cửa sổ rollback.
-11. Đối soát dữ liệu và metrics, sau đó mới retire schema, index và dependency cũ.
+1. Record the exact versions and effective configuration of the running application.
+2. Select the target Spring AI version based on the Java and Spring Boot compatibility matrix.
+3. Read release notes/migration guides across every intermediate version and list affected APIs, starters, and properties.
+4. Update the BOM and starters; inspect the dependency tree.
+5. Update APIs and configuration; verify auto-configured beans across every profile.
+6. Run builds, unit tests, and integration tests with real vector stores or containers.
+7. Evaluate embedding models, dimensions, schemas, metrics, and metadata to decide whether re-embedding is required.
+8. If data changes are required, create a new generation, backfill from snapshot, and sync incremental changes.
+9. Compare retrieval quality, verify permissions, and run shadow/canary traffic.
+10. Roll out incrementally, retaining the old generation and previous application version throughout the rollback window.
+11. Reconcile data and metrics before retiring legacy schemas, indexes, and dependencies.
 
-Nâng cấp Spring AI thành công khi cả ứng dụng và dữ liệu vận hành đúng với phiên bản mới. Việc rà soát BOM/starter giúp kiểm soát dependency; rà soát API và auto-configuration giúp giữ hành vi runtime; còn việc kiểm tra model, dimension, metadata và vector schema bảo đảm retrieval vẫn có ý nghĩa. Khi cần thay đổi embedding space hoặc cấu trúc dữ liệu, hãy dùng một generation mới cùng quy trình backfill, xác minh, cutover và rollback để hệ thống tiếp tục phục vụ trong suốt quá trình nâng cấp.
+A Spring AI upgrade succeeds when both application code and stored data operate accurately on the new version. Reviewing BOM/starters controls dependencies; reviewing APIs and auto-configuration preserves runtime behavior; and checking models, dimensions, metadata, and vector schemas ensures retrieval remains meaningful. When embedding spaces or data structures must change, use a new generation with disciplined backfill, verification, cutover, and rollback workflows so the system continues serving throughout the upgrade.

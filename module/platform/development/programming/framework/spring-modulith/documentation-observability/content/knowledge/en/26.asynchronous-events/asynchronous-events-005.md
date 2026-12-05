@@ -1,67 +1,67 @@
-# Event externalization và ranh giới trace
+# Event Externalization and Trace Boundaries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong **Spring Modulith**, application module có thể giao tiếp bằng domain event để giảm sự phụ thuộc trực tiếp. Tuy nhiên, khi event được xử lý **bất đồng bộ** hoặc **externalize** ra Kafka, AMQP hay hệ thống nhắn tin khác, đường xử lý đã vượt qua ranh giới của transaction, thread và có thể cả tiến trình. Việc theo dõi một yêu cầu từ module phát event đến hệ thống bên ngoài vì thế đòi hỏi hiểu rõ **event publication**, **trace context propagation** và mức độ bảo đảm của hệ thống gửi nhận.
+In **Spring Modulith**, application modules can communicate via domain events to reduce direct coupling. However, when events are processed **asynchronously** or **externalized** to Kafka, AMQP, or another messaging system, the execution path crosses transaction, thread, and potentially process boundaries. Following a request from the publishing module to an external system therefore requires understanding **event publication**, **trace context propagation**, and the delivery guarantees of the messaging infrastructure.
 
-Bài học thuộc chương **Sự kiện bất đồng bộ**, nằm trong phạm vi **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: sinh và kiểm chứng tài liệu ranh giới module, quan sát tương tác bằng Spring Boot Actuator, event metrics, tracing và context propagation. Sau bài này, người học có thể:
+This lesson belongs to the **Asynchronous Events** chapter, within **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: generating and verifying module boundary documentation, and observing interactions via Spring Boot Actuator, event metrics, tracing, and context propagation. After completing this lesson, learners will be able to:
 
-1. Phân biệt domain event nội bộ, event externalization và distributed tracing.
-2. Chỉ ra chính xác ranh giới giữa module, transaction, thread và message broker.
-3. Cấu hình externalization một event có chọn lọc bằng **@Externalized** và hạ tầng gửi thông điệp.
-4. Giữ hoặc liên kết trace context khi qua xử lý **@ApplicationModuleListener**, **@Async** và Kafka.
-5. Dùng module graph, Actuator, metrics, log và trace để kiểm chứng các luồng giao tiếp.
-6. Thiết kế phép thử khi publish lỗi, retry, phát lại event và nhận trùng thông điệp.
+1. Distinguish internal domain events, event externalization, and distributed tracing.
+2. Pinpoint exact boundaries between modules, transactions, threads, and message brokers.
+3. Configure selective event externalization using **`@Externalized`** and messaging infrastructure.
+4. Preserve or link trace context across **`@ApplicationModuleListener`**, **`@Async`**, and Kafka.
+5. Use the module graph, Actuator, metrics, logs, and traces to verify communication flows.
+6. Design tests for publication failures, retries, event replays, and duplicate message deliveries.
 
-> **Giả định:** các ví dụ dùng Java, Spring Boot và Spring Modulith hiện đại, với Kafka làm broker minh họa. Tên package, phiên bản thư viện, các cấu hình tracing exporter và bean executor cần căn chỉnh theo BOM và phiên bản Spring Boot/Spring Modulith thật của dự án. Bài trình bày thiết kế và mã mẫu để thực hành; chưa thay thế kiểm thử tích hợp trong một ứng dụng cụ thể.
+> **Assumptions:** Examples use modern Java, Spring Boot, and Spring Modulith, with Kafka as the illustrative broker. Package names, library versions, tracing exporter settings, and executor beans should be aligned with your project's actual BOM and Spring Boot/Spring Modulith versions. This lesson presents design and sample code for practice; it does not replace integration testing in a specific application.
 
-## 1. Ba khái niệm cần tách biệt
+## 1. Three Concepts to Keep Separate
 
-| Khái niệm | Mục đích | Ranh giới chính | Điều nó không bảo đảm |
+| Concept | Purpose | Primary Boundary | What It Does Not Guarantee |
 |---|---|---|---|
-| **Domain event nội bộ** | Thông báo một sự thật nghiệp vụ giữa các application module trong cùng ứng dụng | Module, có thể cùng transaction hoặc sau commit | Không tự gửi tới bên ngoài |
-| **Event externalization** | Chọn một số domain event để phát lên hạ tầng messaging | Tiến trình ứng dụng → broker → consumer khác | Không tự bảo đảm exactly-once hoặc tracing xuyên tiến trình |
-| **Distributed tracing** | Quan sát chuỗi công việc với span và ngữ cảnh trace | Thread, callback, broker và tiến trình | Không thay thế kho lưu event, retry hoặc mã định danh nghiệp vụ |
+| **Internal domain event** | Communicate a business fact between application modules inside the same application | Module, possibly same transaction or after commit | Does not automatically send externally |
+| **Event externalization** | Select specific domain events to publish to messaging infrastructure | Application process → broker → other consumers | Does not automatically guarantee exactly-once or cross-process tracing |
+| **Distributed tracing** | Observe work chains using spans and trace context | Threads, callbacks, brokers, and processes | Does not replace an event store, retries, or business identifiers |
 
-Ví dụ: hệ thống bán hàng gồm module **orders**, **billing** và **notification**. Khi đơn hàng hoàn tất, module orders phát **OrderCompleted**. Billing tạo hóa đơn trong cùng ứng dụng qua **@ApplicationModuleListener**; đồng thời một bản sự kiện được externalize tới Kafka để hệ thống CRM nhận.
+Example: an e-commerce system with **orders**, **billing**, and **notification** modules. When an order completes, the `orders` module publishes **`OrderCompleted`**. `billing` creates an invoice in the same application via **`@ApplicationModuleListener`**; simultaneously, a copy of the event is externalized to Kafka so a CRM system can consume it.
 
-Domain event **OrderCompleted** biểu diễn *điều gì đã xảy ra*. Event publication registry ghi nhận *việc listener đã xử lý thành công hay chưa*. Trace diễn tả *các bước xử lý xảy ra như thế nào, khi nào và trên những thành phần nào*. Cùng một event có thể được xử lý nhiều lần hoặc xuất hiện ở nhiều trace khác nhau khi retry.
+The **`OrderCompleted`** domain event represents *what happened*. The event publication registry records *whether listeners succeeded*. Traces describe *how, when, and across which components processing occurred*. The same event may be processed multiple times or appear across multiple traces during retries.
 
-## 2. Sơ đồ luồng và các ranh giới cần quan sát
+## 2. Flow Diagram and Boundaries to Observe
 
 ~~~mermaid
 flowchart LR
     HTTP["HTTP: POST /orders/{id}/complete"] --> ORD["Module orders<br/>Transaction T1"]
     ORD --> PUB["ApplicationEventPublisher<br/>OrderCompleted"]
     PUB --> BILL["Module billing<br/>@ApplicationModuleListener<br/>Async + transaction T2"]
-    PUB --> EXT["Modulith externalizer<br/>sau commit T1"]
+    PUB --> EXT["Modulith externalizer<br/>after commit T1"]
     EXT --> KAFKA[("Kafka topic<br/>orders.completed")]
-    KAFKA --> CRM["CRM consumer<br/>tiến trình khác"]
-    ORD --> REG[("Event Publication Registry<br/>ghi cùng T1")]
-    REG -. "theo dõi và resubmit" .-> EXT
+    KAFKA --> CRM["CRM consumer<br/>separate process"]
+    ORD --> REG[("Event Publication Registry<br/>recorded in T1")]
+    REG -. "track and resubmit" .-> EXT
     classDef boundary fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class KAFKA,REG boundary
 ~~~
 
-*Sơ đồ thể hiện các nhánh xử lý logic; thứ tự thực thi giữa các listener bất đồng bộ có thể khác nhau và không nên dựa vào vị trí các mũi tên để suy ra thứ tự hoàn thành.*
+*The diagram shows logical processing branches; execution order among asynchronous listeners may vary and arrow positions should not be used to infer completion order.*
 
-Ta cần nhận diện bốn loại ranh giới:
+Four types of boundaries must be recognized:
 
-**Ranh giới module.** Khi orders phát event cho billing, hợp đồng giữa module là kiểu event và dữ liệu được công bố. Module graph cho thấy dependency tĩnh và quan hệ event listener, trong khi trace cho thấy lời gọi thực tế phát sinh lúc ứng dụng chạy.
+**Module boundary.** When `orders` publishes an event to `billing`, the inter-module contract is the event type and exposed data. The module graph shows static dependencies and event listener relationships, while traces show actual calls occurring at runtime.
 
-**Ranh giới transaction.** Lệnh thay đổi đơn hàng ở transaction **T1** được commit. Listener dùng **@ApplicationModuleListener** chạy sau commit, theo cách bất đồng bộ và trong transaction mới. Lỗi của billing không có nghĩa transaction orders đã commit bị rollback.
+**Transaction boundary.** The order state update in transaction **T1** commits. A listener using **`@ApplicationModuleListener`** runs after commit, asynchronously, and in a new transaction. A failure in `billing` does not roll back the already-committed `orders` transaction.
 
-**Ranh giới thread.** Khi công việc đi sang executor khác, các giá trị trong ThreadLocal như current observation, current span hoặc MDC thường không tự đi theo. Nếu không cấu hình context propagation, một span mới có thể mất quan hệ với request gốc.
+**Thread boundary.** When work moves to another executor, `ThreadLocal` values such as current observation, current span, or MDC usually do not follow automatically. Without context propagation configured, a new span may lose its link to the original request.
 
-**Ranh giới tiến trình.** Từ externalizer qua Kafka đến CRM là một bước giao tiếp giữa các hệ thống. Trace context phải được inject vào message headers và extract ở consumer nếu muốn liên hệ các span. Không nên kỳ vọng event payload, publication registry hay annotation **@Externalized** tự lưu đầy đủ trace context.
+**Process boundary.** Moving from the externalizer through Kafka to CRM crosses systems. Trace context must be injected into message headers and extracted by the consumer to link spans. Do not expect event payloads, the publication registry, or **`@Externalized`** alone to carry full trace context automatically.
 
-## 3. Thực hành: chọn event cần externalize
+## 3. Practice: Selecting Events to Externalize
 
-### 3.1. Thiết kế sự kiện có danh tính ổn định
+### 3.1. Designing Events with Stable Identity
 
-Mỗi domain event nên có **eventId** để xử lý trùng, **aggregateId** (ở đây là orderId) để tương quan nghiệp vụ và **occurredAt** để ghi nhận thời điểm sự kiện phát sinh. Các giá trị này phải giữ nguyên khi retry; không tạo eventId mới cho mỗi lần gửi lại cùng sự kiện.
+Every domain event should carry **`eventId`** for deduplication, **`aggregateId`** (`orderId` here) for business correlation, and **`occurredAt`** to record when the event occurred. These values must stay unchanged on retry; never generate a new `eventId` when resending the same event.
 
-Ví dụ event là một kiểu công khai của module orders:
+Example event as a public type of the `orders` module:
 
 ~~~java
 package com.example.shop.orders;
@@ -78,11 +78,11 @@ public record OrderCompleted(
 ) {}
 ~~~
 
-**@Externalized("orders.completed")** chỉ định event đủ điều kiện được gửi tới broker và tên đích logic. Với tích hợp Kafka, giá trị này được dùng làm tên topic; routing key có thể được cấu hình thêm nếu cần. Không phải mọi domain event đều cần ra ngoài: chỉ externalize event thuộc hợp đồng tích hợp được đối tác sử dụng, tránh lộ sự kiện nội bộ mang chi tiết triển khai.
+**`@Externalized("orders.completed")`** marks the event as eligible for broker delivery and specifies the logical target name. With Kafka integration, this value is used as the topic name; routing keys can be configured additionally if needed. Not every domain event belongs outside: externalize only events that form part of an integration contract consumed by partners, avoiding leaking internal events tied to implementation details.
 
-Trong một hợp đồng tích hợp dài hạn, nên công bố định dạng JSON, tên trường, phiên bản schema và quy tắc xử lý lỗi rõ ràng. Khi có yêu cầu độc lập hóa dữ liệu nội bộ, dùng bước **mapping** của externalization để tạo payload tích hợp riêng, thay vì để consumer bên ngoài phụ thuộc vào toàn bộ cấu trúc Java của domain event.
+For long-lived integration contracts, publish explicit JSON schemas, field names, schema versioning, and error-handling rules. When internal data must be decoupled, use an externalization **mapping** step to produce a dedicated integration payload instead of coupling external consumers to the full Java structure of your domain event.
 
-### 3.2. Phát sự kiện trong transaction nghiệp vụ
+### 3.2. Publishing Events Inside a Business Transaction
 
 ~~~java
 package com.example.shop.orders;
@@ -118,11 +118,11 @@ public class OrderService {
 }
 ~~~
 
-Ví dụ giả định ứng dụng cung cấp **OrderRepository** và bean **Clock**; phương thức markCompleted phải cập nhật trạng thái trong transaction. Trong ứng dụng thực, cần bảo vệ thao tác hoàn tất đơn khỏi việc thực hiện lặp lại nếu yêu cầu HTTP được gửi nhiều lần. Nếu mỗi lần gọi lại đều sinh eventId mới, cơ chế idempotency dựa trên eventId sẽ coi đó là hai sự kiện khác nhau.
+This example assumes the application provides **`OrderRepository`** and a **`Clock`** bean; `markCompleted` must update state within the transaction. In a real application, guard order completion against duplicate HTTP requests. If each duplicate call generated a new `eventId`, `eventId`-based idempotency would treat them as two separate events.
 
-**Điểm cần kiểm chứng:** sự kiện phải được phát *trong transaction nghiệp vụ đang hoạt động* để event publication registry có thể đăng ký việc giao đến transactional listeners cùng giao dịch. Nếu transaction T1 rollback thì không được phát thông điệp tích hợp tương ứng từ nhánh after-commit.
+**Verification point:** the event must be published *inside an active business transaction* so the event publication registry can register delivery to transactional listeners in the same transaction. If transaction T1 rolls back, no integration message should be sent from the after-commit branch.
 
-### 3.3. Một consumer nội bộ bất đồng bộ
+### 3.3. An Asynchronous Internal Consumer
 
 ~~~java
 package com.example.shop.billing;
@@ -147,13 +147,13 @@ class BillingEventHandler {
 }
 ~~~
 
-**@ApplicationModuleListener** là shortcut của Spring Modulith cho transactional event listener được thực thi bất đồng bộ, dùng transaction riêng. Phương thức **createIfAbsent** biểu thị yêu cầu idempotency: nếu cùng một event được xử lý lại sau lỗi, không tạo hóa đơn trùng.
+**`@ApplicationModuleListener`** is Spring Modulith's shorthand for an asynchronously executed transactional event listener running in its own transaction. The **`createIfAbsent`** method reflects the idempotency requirement: if the same event is reprocessed after an error, do not create a duplicate invoice.
 
-Đường xử lý billing và externalizer là hai mục tiêu khác nhau. Billing xử lý thành công không chứng minh message đã được Kafka nhận; ngược lại, Kafka nhận message không chứng minh billing đã tạo hóa đơn.
+The `billing` processing path and the externalizer are two independent targets. `billing` succeeding does not prove Kafka received the message; conversely, Kafka receiving the message does not prove `billing` created an invoice.
 
-## 4. Cấu hình hạ tầng externalization và observability
+## 4. Configuring Externalization and Observability Infrastructure
 
-Ví dụ Gradle dưới đây chỉ liệt kê các dependency có liên quan. Ứng dụng cần có Spring Boot, Spring Kafka, DataSource và transaction manager phù hợp; phiên bản do **Spring Boot/Spring Modulith BOM** quản lý:
+The Gradle snippet below lists only relevant dependencies. The application still needs Spring Boot, Spring Kafka, a `DataSource`, and a suitable transaction manager; versions are managed by the **Spring Boot/Spring Modulith BOM**:
 
 ~~~groovy
 dependencies {
@@ -168,14 +168,14 @@ dependencies {
 }
 ~~~
 
-**Vai trò các nhóm dependency:**
+**Roles of each dependency group:**
 
-- **spring-modulith-events-kafka:** kết nối cơ chế externalization của Spring Modulith với Kafka.
-- **spring-modulith-starter-jdbc:** cung cấp persistent event publication registry qua JDBC và cơ chế serialization sự kiện. Chọn starter JPA/MongoDB tương ứng nếu đó là công nghệ lưu trữ của ứng dụng.
-- **spring-modulith-starter-insight:** đưa khả năng quan sát tương tác module và Actuator của Modulith vào ứng dụng.
-- **Micrometer Tracing + OTLP:** tạo và xuất trace, nhưng còn cần exporter/collector thực sự hoạt động.
+- **`spring-modulith-events-kafka`:** connects Spring Modulith's externalization mechanism to Kafka.
+- **`spring-modulith-starter-jdbc`:** provides a persistent event publication registry via JDBC and event serialization. Choose the JPA/MongoDB starter instead if that matches your application's persistence technology.
+- **`spring-modulith-starter-insight`:** brings Modulith's module-interaction observability and Actuator support into the application.
+- **Micrometer Tracing + OTLP:** creates and exports traces, though a running exporter/collector is also required.
 
-Ví dụ cấu hình trong **application.yml**:
+Example configuration in **`application.yml`**:
 
 ~~~yaml
 spring:
@@ -202,28 +202,28 @@ management:
       probability: 1.0
 ~~~
 
-Ở đây **sampling = 1.0** chỉ thích hợp cho thực hành hoặc môi trường thử nghiệm. Môi trường production thường chọn tỷ lệ phù hợp với chi phí lưu trữ và khối lượng yêu cầu. Cần cấu hình endpoint OTLP theo phiên bản Spring Boot đang dùng và bảo vệ Actuator; không nên mở các endpoint vận hành công khai nếu không có kiểm soát truy cập.
+Here **`sampling = 1.0`** is suitable only for labs or test environments. Production environments typically choose a rate balanced for storage cost and request volume. Configure the OTLP endpoint per your Spring Boot version and secure Actuator; never expose operational endpoints publicly without access control.
 
-Với Kafka, cấu hình observation cho **KafkaTemplate** và **listener container** giúp hệ thống có thể tạo observation producer/consumer và truyền trace context trong message headers khi tracing stack được tích hợp đúng. Nếu một producer tùy biến tự tạo record và bỏ headers, hoặc một consumer khác công nghệ không extract context, mối liên hệ trace có thể mất. Phải xác minh bằng message thật, không chỉ nhìn cấu hình.
+For Kafka, enabling observation on **`KafkaTemplate`** and the **listener container** lets the system emit producer/consumer observations and propagate trace context in message headers when the tracing stack is properly integrated. If a custom producer constructs records manually and drops headers, or a consumer in another technology stack fails to extract context, trace linkage can break. Always verify with real messages, not just configuration files.
 
-> **Lưu ý phiên bản:** Spring Modulith hỗ trợ cơ chế externalization mặc định qua transactional listener; từ nhánh 2.1 có thêm lựa chọn actual outbox thông qua các tích hợp như Namastack/JobRunr. Bảo đảm giao nhận và chế độ cấu hình của từng lựa chọn không giống nhau. Kiểm tra tài liệu đúng phiên bản trước khi thay đổi chiến lược durability.
+> **Version note:** Spring Modulith supports default externalization via transactional listeners; starting from the 2.1 branch, actual outbox options are also available via integrations such as Namastack/JobRunr. Delivery guarantees and configuration modes differ between options. Check documentation for your exact version before changing durability strategies.
 
-## 5. Trace context qua ranh giới thread
+## 5. Trace Context Across Thread Boundaries
 
-### 5.1. Vì sao trace bị đứt sau @Async?
+### 5.1. Why Do Traces Break After `@Async`?
 
-Giả sử HTTP request có traceId **T-100**. Span xử lý orders đang active trên thread phục vụ HTTP. Khi sự kiện được giao cho listener bất đồng bộ, việc chạy trên thread khác có thể không mang theo context hiện tại. Hậu quả:
+Suppose an HTTP request has traceId **`T-100`**. The `orders` span is active on the HTTP serving thread. When the event is handed to an asynchronous listener, execution on another thread may not inherit the active context. Consequences:
 
-- Log trong listener không có traceId hoặc có traceId khác.
-- Span của billing hiện thành một trace riêng.
-- Việc mở trace HTTP không hiển thị khoảng thời gian billing đã xử lý.
-- Đội vận hành có thể kết luận nhầm billing không chạy, mặc dù event đã được xử lý.
+- Listener logs lack `traceId` or show a different `traceId`.
+- The `billing` span shows up as a separate trace.
+- Opening the HTTP trace fails to show the `billing` processing interval.
+- Operations teams may mistakenly conclude `billing` never ran even though the event was processed.
 
-Một span chỉ có thể gắn vào đúng trace nếu context của nó được truyền ở thời điểm tạo công việc và được khôi phục khi công việc chạy. Điều này không có nghĩa thread bất đồng bộ chia sẻ transaction với thread HTTP.
+A span can only attach to the right trace if its context is captured when the task is created and restored when the task runs. This does not mean the async thread shares a transaction with the HTTP thread.
 
-### 5.2. Cấu hình executor có context propagation
+### 5.2. Configuring an Executor with Context Propagation
 
-Khi tự tạo executor cho xử lý bất đồng bộ, có thể dùng **ContextPropagatingTaskDecorator** từ Spring Framework:
+When defining a custom executor for async processing, you can use **`ContextPropagatingTaskDecorator`** from Spring Framework:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -250,15 +250,15 @@ class AsyncTracingConfiguration {
 }
 ~~~
 
-Ví dụ này dành cho ứng dụng đang dùng cơ chế tìm executor mặc định của Spring Async. Nếu ứng dụng đã có **AsyncConfigurer** hoặc executor do Spring Boot tự cấu hình, cần tích hợp decorator vào đúng executor đang được listener sử dụng thay vì đăng ký bean thứ hai không được gọi.
+This example targets applications relying on Spring Async's default executor lookup. If your application already defines an **`AsyncConfigurer`** or uses Spring Boot's auto-configured executor, integrate the decorator into the exact executor used by listeners rather than registering a second unused bean.
 
-Ở một số phiên bản Spring Boot, context propagation cho **AsyncTaskExecutor** do Boot tự cấu hình có thể bật bằng **spring.task.execution.propagate-context**. Hãy kiểm tra cấu hình được hỗ trợ trên phiên bản đang chạy và kiểm chứng bằng trace thực tế.
+In certain Spring Boot versions, context propagation for Boot's auto-configured **`AsyncTaskExecutor`** can be enabled via **`spring.task.execution.propagate-context`**. Verify supported settings in your running version and validate with actual traces.
 
-**ContextPropagatingTaskDecorator** chuyển context quan sát tại thời điểm submit task sang thread chạy task; nó không biến hai transaction thành một, không bảo đảm các ThreadLocal tùy chỉnh đều được chuyển và cũng không tự giải quyết propagation qua Kafka hoặc qua một lần replay sau khi tiến trình khởi động lại.
+**`ContextPropagatingTaskDecorator`** transfers observation context from submission time to the worker thread; it does not merge two transactions into one, does not guarantee custom `ThreadLocal`s are transferred, and does not by itself solve propagation over Kafka or across a replay after a process restart.
 
-### 5.3. Theo dõi current span trong listener
+### 5.3. Inspecting the Current Span in a Listener
 
-Để chẩn đoán, có thể đọc traceId của span hiện hành trong một listener:
+For diagnostics, you can read the active span's `traceId` inside a listener:
 
 ~~~java
 import io.micrometer.tracing.Span;
@@ -290,110 +290,110 @@ class ObservedBillingHandler {
         log.info("billing eventId={} orderId={} traceId={}",
             event.eventId(), event.orderId(), traceId);
 
-        // Thực thi nghiệp vụ idempotent tại đây.
+        // Execute idempotent business logic here.
     }
 }
 ~~~
 
-Hai listener billing trong mục 3 và mục 5 là **hai ví dụ thay thế**, không nên đồng thời khai báo để xử lý cùng event nếu chỉ muốn một nghiệp vụ lập hóa đơn. Trong ứng dụng thực, thêm đoạn quan sát vào chính handler nghiệp vụ, đồng thời cấu hình logging/MDC an toàn theo quy ước của dự án.
+The two `billing` listeners in Section 3 and Section 5 are **alternative examples**—do not declare both to handle the same event if you only want one invoicing behavior. In a real application, add observation logic directly to your business handler and configure safe logging/MDC per project conventions.
 
-Nếu traceId là **missing**, kiểm tra trước hết việc ứng dụng có observation/tracer active hay không, sau đó xác minh listener dùng đúng executor đã cấu hình propagation. Nếu traceId mới xuất hiện, so sánh span tree để xác định đây là trace mới hợp lệ hay propagation bị mất.
+If `traceId` logs as **`missing`**, first check whether the application has an active observation/tracer setup, then confirm the listener uses the executor configured with propagation. If a new `traceId` appears, inspect the span tree to determine whether it is a valid new trace or broken propagation.
 
-## 6. Trace context qua ranh giới broker và tiến trình
+## 6. Trace Context Across Broker and Process Boundaries
 
-Qua Kafka, trace context thường được đưa vào **headers** theo định dạng propagation đã thống nhất (ví dụ W3C Trace Context). Producer tạo span gửi thông điệp; consumer nhận message, trích xuất context và tạo span xử lý. Cơ chế instrument có thể thể hiện quan hệ parent-child hoặc **span link** theo mô hình messaging và thư viện sử dụng; không nên mặc định rằng mọi hệ thống quan sát sẽ vẽ thành một cây trace liên tục.
+Over Kafka, trace context is typically placed in **headers** using an agreed propagation format (such as W3C Trace Context). The producer creates a send span; the consumer receives the message, extracts context, and creates a processing span. Instrumentation may represent this via parent-child links or **span links** depending on the messaging model and libraries used; do not assume every observability backend draws a single continuous trace tree.
 
-| Dữ liệu | Đặt ở đâu? | Dùng làm gì? |
+| Data | Where to Place It | Purpose |
 |---|---|---|
-| **eventId** | Payload hợp đồng tích hợp | Deduplicate, retry, audit theo sự kiện |
-| **orderId** | Payload | Truy vết nghiệp vụ theo aggregate |
-| **occurredAt** | Payload | Thời điểm thực sự phát sinh sự kiện |
-| **traceparent / tracestate** | Header do tracing instrumentation quản lý | Liên hệ span giữa producer và consumer |
-| **correlationId** (nếu có) | Payload hoặc header theo hợp đồng | Gom các bước của một quy trình nghiệp vụ dài |
-| **publication status** | Kho event publication của ứng dụng phát | Xác định listener/externalization đã hoàn thành hay còn cần retry |
+| **`eventId`** | Integration contract payload | Deduplication, retries, per-event auditing |
+| **`orderId`** | Payload | Business tracing by aggregate |
+| **`occurredAt`** | Payload | Actual timestamp when the event occurred |
+| **`traceparent / tracestate`** | Headers managed by tracing instrumentation | Links producer and consumer spans |
+| **`correlationId`** (if present) | Payload or header per contract | Groups steps of a long-running business workflow |
+| **`publication status`** | Publishing app's event publication store | Determines whether listener/externalization completed or still needs retry |
 
-**Không dùng traceId làm eventId.** Một request có thể tạo nhiều event, một event có thể được giao lại nhiều lần trong các trace mới. TraceId là dấu vết của một lần thực thi; eventId là danh tính của một sự thật nghiệp vụ.
+**Do not use `traceId` as `eventId`.** One request can emit multiple events, and one event can be redelivered multiple times across new traces. `traceId` identifies a single execution; `eventId` is the identity of a business fact.
 
-Tương tự, đừng đưa dữ liệu nhạy cảm như access token, thông tin cá nhân hoặc toàn bộ baggage của request vào Kafka headers chỉ để thuận tiện theo dõi. Với trace context nhận từ bên ngoài, phải áp dụng chính sách trust boundary phù hợp; thông tin do đối tác gửi không tự động đáng tin.
+Likewise, never stuff sensitive data like access tokens, PII, or full request baggage into Kafka headers merely for tracing convenience. For inbound trace context from external parties, enforce appropriate trust boundary policies; partner-supplied headers are not automatically trustworthy.
 
-### 6.1. Hai tình huống khác nhau
+### 6.1. Two Different Scenarios
 
-**Tình huống A — giao thông điệp thông thường.** Request HTTP hoàn tất đơn hàng, externalizer gửi Kafka và CRM nhận ngay. Nếu propagation từ executor và Kafka được cấu hình đúng, các span có thể liên kết theo trace context tương ứng. Kiểm tra producer span, Kafka headers và consumer span để chứng minh.
+**Scenario A — normal message delivery.** The HTTP request completes an order, the externalizer sends to Kafka, and CRM consumes immediately. When executor and Kafka propagation are configured properly, spans can be linked via trace context. Verify producer spans, Kafka headers, and consumer spans to confirm.
 
-**Tình huống B — gửi lại sau sự cố.** Request ban đầu đã kết thúc từ nhiều giờ trước. Kho publication còn bản ghi cần resubmit; job phục hồi chạy sau khi restart và gửi lại event. Thread mới **không còn active context của HTTP request cũ**. Trace phát lại có thể bắt đầu mới; dùng **eventId**, **orderId** và thuộc tính log tương quan để liên kết lịch sử. Không được giả định publication registry tự lưu và khôi phục traceparent gốc.
+**Scenario B — post-incident redelivery.** The original request ended hours ago. The publication store holds a record requiring resubmission; a recovery job runs after a restart and resends the event. The new thread **no longer has the old HTTP request's active context**. The replay trace may start fresh; use **`eventId`**, **`orderId`**, and correlated log attributes to connect the history. Never assume the publication registry automatically saves and restores the original `traceparent`.
 
-Đối với xử lý kéo dài nhiều giờ hoặc nhiều ngày, có thể sử dụng **correlationId** độc lập với trace, và nếu hệ quan sát hỗ trợ, liên kết các trace bằng span links hoặc metadata an toàn đã thiết kế trước.
+For workflows spanning hours or days, use a trace-independent **`correlationId`**, and if your observability stack supports it, connect traces via span links or purposefully designed safe metadata.
 
-## 7. Event Publication Registry, lỗi gửi và retry
+## 7. Event Publication Registry, Send Failures, and Retries
 
-Spring Modulith có **Event Publication Registry** để ghi nhận việc giao event tới transactional listeners. Với cấu hình persistence thích hợp, thông tin publication được ghi trong transaction nghiệp vụ, còn listener được thực thi sau commit. Lần xử lý thành công sẽ đánh dấu publication hoàn thành; trường hợp lỗi có thể được phát lại theo API và chính sách vận hành.
+Spring Modulith provides the **Event Publication Registry** to record event deliveries to transactional listeners. With proper persistence configuration, publication records are written inside the business transaction while listeners run after commit. Successful handling marks the publication completed; failures can be replayed via supported APIs and operational policies.
 
-Điều này giảm nguy cơ mất event do listener chạy lỗi, nhưng không tạo bảo đảm **exactly-once** cho broker hoặc consumer. Một tình huống điển hình:
+This reduces the risk of losing events due to listener failures, but does not provide **exactly-once** guarantees for the broker or consumer. A classic scenario:
 
-1. Transaction T1 cập nhật đơn hàng và lưu publication; T1 commit.
-2. Externalizer gửi message tới Kafka, broker nhận thành công.
-3. Tiến trình chết trước khi đánh dấu publication đã hoàn thành.
-4. Sau khi phục hồi, publication được gửi lại.
-5. CRM nhận **cùng eventId** lần thứ hai.
+1. Transaction T1 updates the order and saves the publication; T1 commits.
+2. The externalizer sends the message to Kafka, and the broker acknowledges receipt.
+3. The process crashes before marking the publication completed.
+4. After recovery, the publication is sent again.
+5. CRM receives **the same `eventId`** a second time.
 
-Vì vậy consumer phải idempotent: ghi nhận **eventId** đã xử lý trong một cơ chế nhất quán với hiệu ứng nghiệp vụ, hoặc dùng khóa duy nhất theo eventId. Kiểm tra trùng trước mà không có bảo vệ giao dịch vẫn có thể gây race condition khi nhiều consumer đồng thời xử lý.
+Consumers must therefore be idempotent: record processed **`eventId`** values in a store consistent with business effects, or enforce a unique constraint on `eventId`. Checking for duplicates beforehand without transactional protection still risks race conditions when multiple consumers run concurrently.
 
-Ở các phiên bản Spring Modulith từ **2.0**, publication có lifecycle chi tiết hơn, gồm các trạng thái như **PUBLISHED**, **PROCESSING**, **COMPLETED**, **FAILED** và **RESUBMITTED**; cách truy vấn/resubmit tùy version. Không xây dashboard trên giả định rằng mọi hệ thống đều chỉ có hai trạng thái thành công/thất bại. Cần phân biệt *chưa được xử lý*, *đang xử lý*, *xử lý lỗi* và *đã xử lý* khi vận hành.
+In Spring Modulith **2.0+**, publications have a richer lifecycle including states such as **`PUBLISHED`**, **`PROCESSING`**, **`COMPLETED`**, **`FAILED`**, and **`RESUBMITTED`**; query/resubmission APIs vary by version. Do not build dashboards assuming every system only has binary success/failure states. Operationally distinguish *unprocessed*, *in-progress*, *failed*, and *completed*.
 
-Nếu dùng chiến lược externalization mặc định qua listener, hãy hiểu rõ những giới hạn của nó so với một outbox đầy đủ (ví dụ cách định lịch, concurrency, retry/backoff và quan sát tồn đọng). Với yêu cầu khắt khe về giao nhận, đánh giá tích hợp outbox được hỗ trợ ở phiên bản tương ứng.
+If you use the default listener-based externalization strategy, understand its limits relative to a full outbox (such as scheduling, concurrency, retry/backoff, and backlog visibility). For strict delivery requirements, evaluate supported outbox integrations in your target version.
 
-Một số vấn đề vận hành cần thiết kế rõ:
+Key operational concerns to design explicitly:
 
-- **Retry/backoff:** không resubmit vô hạn và dồn dập khi broker đang gặp sự cố.
-- **Thứ tự:** các publication bất đồng bộ có thể đến broker ngoài thứ tự; cấu hình serialize externalization chỉ có thể giảm đua tranh trong phạm vi cơ chế cụ thể, không bảo đảm thứ tự toàn hệ thống nhiều instance.
-- **Retention:** dọn publication đã hoàn thành hoặc đưa vào kho archive theo chính sách.
-- **Poison event:** tách event không thể serialize hoặc consumer không thể xử lý khỏi lỗi mạng tạm thời.
-- **Schema evolution:** consumer ngoài hệ thống có thể triển khai khác thời điểm với producer, cần giữ tương thích dữ liệu.
+- **Retry/backoff:** do not resubmit relentlessly in tight loops when the broker is down.
+- **Ordering:** asynchronous publications may reach the broker out of order; configuring serialized externalization only reduces contention within its scope and does not guarantee global multi-instance ordering.
+- **Retention:** purge completed publications or archive them per retention policies.
+- **Poison events:** separate unserializable events or events consumers cannot process from transient network glitches.
+- **Schema evolution:** external consumers may deploy on a different schedule from producers, so maintain data compatibility.
 
-## 8. Quan sát module graph, Actuator, metrics và traces cùng lúc
+## 8. Observing Module Graph, Actuator, Metrics, and Traces Together
 
-Trong Spring Modulith, **đồ thị module** và **trace runtime** trả lời hai câu hỏi khác nhau.
+In Spring Modulith, the **module graph** and **runtime traces** answer two different questions.
 
-**Module graph** cho thấy ranh giới application module và các phụ thuộc được nhận diện từ code. Ví dụ orders công bố **OrderCompleted**, billing đăng ký listener. Spring Modulith hỗ trợ sinh tài liệu kiến trúc bằng **Documenter** và xem thông tin module qua Actuator endpoint **/actuator/modulith** khi đã bật hỗ trợ thích hợp. Graph giúp xác định các dependency ngoài ý muốn và kiểm chứng thiết kế module trước khi deploy.
+The **module graph** shows application module boundaries and dependencies detected from code. For example, `orders` publishes **`OrderCompleted`** and `billing` registers a listener. Spring Modulith supports generating architecture docs via **`Documenter`** and inspecting module metadata via the Actuator endpoint **`/actuator/modulith`** when enabled. The graph helps catch unintended dependencies and verify modular design prior to deployment.
 
-**Runtime trace** cho thấy request hoặc event cụ thể thực sự đi qua các span nào. Spring Modulith observability có thể tạo module entry spans với các thuộc tính như **module.identifier**, **module.name**, **module.method** và **module.invocation-type**. Nếu event publication được instrument, có thể quan sát các metric liên quan tới các sự kiện được phát từ application module.
+**Runtime traces** show which spans a specific request or event actually traversed. Spring Modulith observability can create module entry spans with attributes such as **`module.identifier`**, **`module.name`**, **`module.method`**, and **`module.invocation-type`**. When event publications are instrumented, metrics tracking events emitted by application modules can also be observed.
 
-Các nguồn bằng chứng nên kết hợp:
+Combine these evidence sources:
 
-| Nguồn | Câu hỏi có thể trả lời | Không thể suy ra riêng từ nguồn đó |
+| Source | Question It Answers | Cannot Be Inferred Alone |
 |---|---|---|
-| Tài liệu module graph | Module nào có phụ thuộc tĩnh; listener nào liên quan đến event? | Event đã chạy trong production hay chưa |
-| **/actuator/modulith** | Cấu trúc module được nhận diện trên instance đang chạy | Broker đã nhận được từng thông điệp |
-| **module.events.published** | Có bao nhiêu lần application event được phát theo metric | Message đã publish thành công ra Kafka |
-| Metric publication riêng của event | Loại event nào, module nào đang phát nhiều | Consumer đã xử lý thành công |
-| Event Publication Registry | Publication nào đang tồn đọng/thất bại/hoàn thành | Trace context của request ban đầu chắc chắn còn |
-| Kafka producer/consumer observations | Hoạt động gửi và nhận trên broker | Kết quả nghiệp vụ cuối cùng của consumer |
-| Distributed trace và log theo eventId | Luồng xử lý, độ trễ, lỗi và sự tương quan | Bảo đảm không trùng event hoặc không mất dữ liệu |
+| Module graph documentation | Which modules have static dependencies; which listeners bind to which events? | Whether events actually ran in production |
+| **`/actuator/modulith`** | Module structure recognized on the running instance | Whether the broker received individual messages |
+| **`module.events.published`** | How many times application events were published per metric | Whether messages were successfully published to Kafka |
+| Per-event publication metrics | Which event types and modules publish heavily | Whether consumers processed them successfully |
+| Event Publication Registry | Which publications are outstanding/failed/completed | Whether the original request's trace context still exists |
+| Kafka producer/consumer observations | Send and receive activity on the broker | Final business outcome inside the consumer |
+| Distributed traces and logs by `eventId` | Execution path, latency, errors, and correlation | Guarantee against duplicate events or data loss |
 
-Tên metric mặc định liên quan đến application event trong Spring Modulith gồm **module.events.published** và các metric theo module/loại sự kiện. Các metric này mô tả **publication trong ứng dụng**, không đồng nghĩa với số message được Kafka xác nhận. Để giám sát giao nhận, kết hợp producer errors, Kafka lag, publication backlog, retries và idempotency failures.
+Default Spring Modulith metric names related to application events include **`module.events.published`** and per-module/event-type metrics. These describe **in-application publications**, not messages acknowledged by Kafka. To monitor delivery, combine producer error counts, Kafka lag, publication backlog, retries, and idempotency failures.
 
-Khi sử dụng các nhãn cho metric, chỉ dùng tập giá trị có cardinality thấp như module, event type, outcome; **không gắn eventId, orderId, traceId làm metric labels** vì số chuỗi thời gian tăng rất nhanh. Các mã định danh chi tiết phù hợp hơn với structured logs và span attributes được kiểm soát.
+When tagging metrics, only use low-cardinality values such as module, event type, and outcome; **never attach `eventId`, `orderId`, or `traceId` as metric labels**, as time-series cardinality grows rapidly. Fine-grained identifiers belong in structured logs and controlled span attributes.
 
-## 9. Kịch bản kiểm thử xuyên ranh giới
+## 9. Cross-Boundary Testing Scenarios
 
-Để chứng minh cơ chế hoạt động, sử dụng môi trường tích hợp với database giao dịch, broker Kafka và hệ thống thu trace (hoặc test exporter). Các bài kiểm thử cần quan sát **kết quả**, không chỉ đếm số lần gọi phương thức.
+To verify behavior, use an integration environment with a transactional database, a Kafka broker, and a trace collector (or test exporter). Tests must assert on **outcomes**, not merely count method invocations.
 
-| Mã | Thao tác | Kết quả kỳ vọng |
+| ID | Action | Expected Result |
 |---|---|---|
-| E1 | Gọi complete(orderId) trong transaction hợp lệ | Có đúng domain event được phát, lưu publication theo cấu hình; sau commit có message ở orders.completed |
-| E2 | Bắt transaction rollback sau khi phát event | Không có message externalized cho giao dịch đã rollback |
-| E3 | Giả lập broker lỗi khi gửi | Publication được ghi nhận để khôi phục; hệ thống nêu được trạng thái và nguyên nhân lỗi |
-| E4 | Broker phục hồi và resubmit | Event được gửi lại với **eventId cũ**; consumer không tạo hiệu ứng nghiệp vụ trùng |
-| E5 | Gửi cùng eventId hai lần tới consumer | Hiệu ứng nghiệp vụ được áp dụng một lần theo chính sách idempotency |
-| E6 | Chạy listener bằng executor bất đồng bộ | Current trace context được propagated khi có cấu hình, hoặc được báo mất context rõ ràng khi cố ý tắt |
-| E7 | Producer và consumer Kafka bật observation | Message có trace headers mong đợi; producer/consumer observations được liên hệ theo instrumentation |
-| E8 | Khởi động lại rồi phát lại publication tồn đọng | Recovery chạy, trace mới vẫn liên hệ được bằng eventId/correlationId; không giả định traceId cũ được giữ |
-| E9 | Xem module graph và Actuator | Có module orders/billing và dependency hợp lệ; không phát sinh truy cập xuyên ranh giới ngoài dự kiến |
-| E10 | Quan sát metrics và logs khi một message gửi thất bại | Phân biệt được event đã publish nội bộ với externalization chưa thành công |
+| E1 | Call `complete(orderId)` in a valid transaction | Exact domain event published, publication saved per config; after commit, message appears on `orders.completed` |
+| E2 | Force transaction rollback after publishing event | No externalized message appears for the rolled-back transaction |
+| E3 | Simulate broker failure during send | Publication is recorded for recovery; system surfaces failure state and cause |
+| E4 | Recover broker and resubmit | Event is resent with the **same `eventId`**; consumer creates no duplicate business effect |
+| E5 | Deliver the same `eventId` twice to consumer | Business effect is applied once per idempotency policy |
+| E6 | Run listener on async executor | Active trace context propagates when configured, or context loss is clearly observable when intentionally disabled |
+| E7 | Enable observation on Kafka producer & consumer | Message carries expected trace headers; producer/consumer observations link per instrumentation |
+| E8 | Restart and replay outstanding publications | Recovery runs; new trace still correlates via `eventId`/`correlationId`; do not assume old `traceId` persists |
+| E9 | Inspect module graph and Actuator | `orders`/`billing` modules and valid dependencies appear; no unexpected cross-boundary access |
+| E10 | Inspect metrics and logs when a send fails | Distinguishes internally published events from failed externalization |
 
-### 9.1. Kiểm thử event ở cấp module
+### 9.1. Module-Level Event Testing
 
-Spring Modulith cung cấp **@ApplicationModuleTest** và **PublishedEvents** để kiểm tra các event được công bố. Một test tối giản có thể có dạng:
+Spring Modulith provides **`@ApplicationModuleTest`** and **`PublishedEvents`** to verify published events. A minimal test might look like:
 
 ~~~java
 @ApplicationModuleTest
@@ -404,7 +404,7 @@ class OrdersModuleTests {
 
     @Test
     void emitsCompletionEvent(PublishedEvents publishedEvents) {
-        // Seed sẵn đơn hàng này trong database của test.
+        // Seed this order in the test database beforehand.
         UUID orderId = UUID.fromString(
             "00000000-0000-0000-0000-000000000001");
 
@@ -417,55 +417,55 @@ class OrdersModuleTests {
 }
 ~~~
 
-Đây là đoạn mẫu cần bổ sung fixture, import và cấu hình persistence trước khi chạy. Test trên xác nhận **domain event đã được phát**; để kiểm chứng externalization cần thêm bài test tích hợp có broker thật hoặc Testcontainers, chờ delivery bất đồng bộ với timeout hợp lý rồi so khớp topic, payload và headers. Test này cũng chưa chứng minh trường hợp rollback hay retry đã đạt yêu cầu.
+This snippet requires fixtures, imports, and persistence configuration before running. The test verifies **the domain event was published**; proving externalization requires an integration test with a real broker or Testcontainers, waiting on asynchronous delivery with a sensible timeout and verifying topic, payload, and headers. This unit/module test also does not prove rollback or retry behavior works end-to-end.
 
-### 9.2. Phân tích một trace đạt yêu cầu
+### 9.2. Analyzing a Passing Trace
 
-Với request hoàn tất đơn hàng và propagation đã bật, người thực hành nên thu được một chuỗi bằng chứng:
+For an order-completion request with propagation enabled, learners should observe a chain of evidence:
 
-1. HTTP span ghi nhận request và module orders xử lý.
-2. Event publication metric tăng, registry ghi nhận publication khi giao dịch commit.
-3. Module billing chạy trong transaction riêng; log có cùng **eventId** và, nếu propagation phù hợp, được liên hệ với HTTP trace.
-4. Producer Kafka có send observation và message headers chứa context mong đợi.
-5. CRM consumer có receive/process observation liên hệ với message.
-6. Consumer hoàn thành nghiệp vụ, registry bên phát đã ghi nhận publication thành công.
+1. An HTTP span captures the request and `orders` module processing.
+2. Event publication metrics increment, and the registry records the publication on transaction commit.
+3. `billing` runs in its own transaction; logs carry the same **`eventId`** and, with proper propagation, link to the HTTP trace.
+4. The Kafka producer records a send observation and message headers contain the expected context.
+5. The CRM consumer records a receive/process observation linked to the message.
+6. The consumer finishes business work, and the publisher-side registry marks the publication completed.
 
-Nếu producer và consumer hiển thị hai trace khác nhau, chưa thể kết luận hệ thống sai. Hãy kiểm tra quy ước instrumentation, span links, sampling và trace propagation thực tế trước khi đánh giá; bằng chứng **eventId/correlationId** vẫn phải đầy đủ để truy vết nghiệp vụ.
+If producer and consumer display two separate traces, do not immediately assume the system is broken. Inspect instrumentation conventions, span links, sampling, and actual trace propagation before concluding; **`eventId`/`correlationId`** evidence must still suffice for business tracing.
 
-## 10. Sự cố thường gặp và hướng điều tra
+## 10. Common Issues and Investigation Guide
 
-| Hiện tượng | Khả năng gây ra | Hướng kiểm tra |
+| Symptom | Likely Cause | How to Check |
 |---|---|---|
-| Event nội bộ phát nhưng Kafka không có message | Event không được chọn, thiếu broker integration, sai topic, transaction rollback | Kiểm tra @Externalized, dependency, config, registry và broker |
-| Kafka có message nhưng không có trace headers | Producer chưa bật observation, instrument không đi qua KafkaTemplate, headers bị ghi đè | Kiểm tra cấu hình template và capture record thực tế |
-| Listener bất đồng bộ có traceId khác HTTP request | Executor thiếu decorator hoặc context đã kết thúc trước lúc submit | Kiểm tra executor thực tế, current span và thời điểm submit |
-| Consumer có trace mới dù header hiện diện | Tracer/provider, propagation format hoặc extraction không tương thích | Kiểm tra instrumentation của consumer và các header W3C |
-| Registry còn publication chưa hoàn thành | Broker lỗi, serialization lỗi hoặc crash trước lúc đánh dấu thành công | Tra publication status và lỗi gửi; resubmit có kiểm soát |
-| CRM tạo bản ghi trùng | At-least-once delivery, không có idempotency | Ràng buộc duy nhất theo eventId và kiểm tra transaction phía consumer |
-| Event metric tăng nhưng externalization fail | Metric đo event nội bộ thay vì broker acknowledgement | So sánh metric với producer failures và registry backlog |
-| Trace không xuất hiện dù request thành công | Sampling, thiếu bridge/exporter, collector không nhận | Kiểm tra sampler, exporter endpoint, network và trace backend |
-| Graph không hiện dependency mong đợi | Module detection hoặc cách nhận diện API/listener chưa đúng | Kiểm tra cấu trúc package và cách Spring Modulith nhận diện module |
-| Sau restart không nối được trace cũ | Trace context không được lưu/phục hồi cùng publication | Dùng eventId/correlationId; thiết kế trace link khi thật sự cần |
+| Internal event fires, no message on Kafka | Event not selected, missing broker integration, wrong topic, transaction rollback | Check `@Externalized`, dependencies, config, registry, and broker |
+| Message on Kafka lacks trace headers | Producer observation disabled, not sent via `KafkaTemplate`, headers overwritten | Inspect template config and capture an actual record |
+| Async listener has a different `traceId` from HTTP request | Executor missing decorator or context ended before submission | Check actual executor, current span, and submit timing |
+| Consumer starts a new trace despite headers present | Incompatible tracer/provider, propagation format, or extraction | Check consumer instrumentation and W3C headers |
+| Registry retains incomplete publications | Broker error, serialization error, or crash before marking complete | Query publication status and send errors; resubmit cautiously |
+| CRM creates duplicate records | At-least-once delivery without idempotency | Add unique constraint on `eventId` and check consumer transaction |
+| Event metric rises while externalization fails | Metric counts internal events rather than broker acks | Compare metric against producer failures and registry backlog |
+| No trace appears even though request succeeds | Sampling, missing bridge/exporter, collector dropping data | Check sampler, exporter endpoint, network, and trace backend |
+| Graph misses expected dependency | Incorrect module detection or API/listener recognition | Check package structure and how Spring Modulith detects modules |
+| Cannot link old trace after restart | Trace context is not persisted/restored with publication | Use `eventId`/`correlationId`; design trace links if truly needed |
 
-Lỗi khó nhất thường không nằm ở việc thiếu một annotation. Nó xuất hiện khi hệ thống sử dụng **một ID duy nhất cho nhiều mục đích** hoặc dùng một metric cho nhiều khâu trong pipeline. Hãy xem event identity, publication state, broker delivery state và trace relationship là bốn nguồn dữ liệu khác nhau.
+The trickiest bugs usually do not come from a missing annotation. They arise when a system overloads **a single ID for multiple purposes** or uses one metric across multiple pipeline stages. Treat event identity, publication state, broker delivery state, and trace linkage as four distinct data sources.
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercise
 
-Xây dựng ứng dụng gồm ba module **orders**, **billing**, **shipping** và một Kafka consumer giả lập ngoài ứng dụng.
+Build an application with three modules—**orders**, **billing**, **shipping**—and a simulated external Kafka consumer.
 
-- Orders phát **OrderCompleted** với eventId ổn định, đồng thời lưu biến đổi trạng thái trong transaction.
-- Billing dùng **@ApplicationModuleListener** tạo hóa đơn theo idempotency key.
-- Shipping lắng nghe event để chuẩn bị giao hàng; externalizer gửi đúng một loại event ra topic **orders.completed**.
-- Bật Actuator Modulith, event metrics, Kafka observation và Micrometer Tracing; xem module graph và thu trace qua các ranh giới.
-- Cố tình tắt context propagation của executor rồi so sánh traces; bật lại và xác nhận sự thay đổi.
-- Cố tình làm broker lỗi, quan sát publication tồn đọng, phục hồi rồi resubmit. Xác minh consumer không tạo dữ liệu trùng và vẫn truy vết được **eventId** khi trace mới xuất hiện.
+- `orders` publishes **`OrderCompleted`** with a stable `eventId` while persisting state changes inside a transaction.
+- `billing` uses **`@ApplicationModuleListener`** to create an invoice keyed by an idempotency key.
+- `shipping` listens for the event to prepare shipment; the externalizer publishes exactly one event type to the **`orders.completed`** topic.
+- Enable Modulith Actuator, event metrics, Kafka observation, and Micrometer Tracing; inspect the module graph and capture traces across boundaries.
+- Intentionally disable executor context propagation and compare traces; re-enable it and confirm the difference.
+- Intentionally break the broker, observe outstanding publications, recover, and resubmit. Verify the consumer creates no duplicate data and that **`eventId`** remains traceable when a new trace appears.
 
-**Điều kiện hoàn thành:** người học trình bày được bản đồ module, bảng publication status, một trace bình thường, một trace của lần retry và bằng chứng broker/payload. Các bằng chứng phải trả lời được *event được phát từ đâu, đã đi qua những ranh giới nào, còn đang chờ ở bước nào và có bị xử lý trùng hay không*.
+**Completion criteria:** learners present the module map, a publication status table, a normal trace, a retry trace, and broker/payload evidence. The evidence must answer *where the event was emitted, which boundaries it crossed, which step it is waiting at, and whether duplicate processing occurred*.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application module listener, event publication registry, externalization, retry và tích hợp broker.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator, module spans, event metrics và insight starter.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): tracing, context propagation và exporter.
-- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): context propagation cho luồng sự kiện bất đồng bộ.
-- [Spring Kafka — Micrometer Observation](https://docs.spring.io/spring-kafka/reference/kafka/micrometer.html): KafkaTemplate, listener container và trace propagation qua messaging.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application module listeners, event publication registry, externalization, retries, and broker integration.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator, module spans, event metrics, and the insight starter.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): tracing, context propagation, and exporters.
+- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): context propagation for asynchronous event flows.
+- [Spring Kafka — Micrometer Observation](https://docs.spring.io/spring-kafka/reference/kafka/micrometer.html): `KafkaTemplate`, listener containers, and trace propagation over messaging.

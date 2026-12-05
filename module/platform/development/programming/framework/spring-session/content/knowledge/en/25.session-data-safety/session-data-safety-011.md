@@ -1,57 +1,57 @@
-# Giới hạn tạo phiên để tránh làm cạn bộ nhớ hoặc dung lượng kho
+# Limiting Session Creation to Prevent Memory or Store Exhaustion
 
-Spring Session cho phép nhiều instance ứng dụng lưu `HttpSession` vào Redis hoặc JDBC dùng chung. Khi lượng đăng nhập tăng đột biến, bot liên tục tạo session hoặc ứng dụng vô tình tạo session cho mọi request, kho session có thể tăng nhanh về số lượng key/row và tổng dung lượng. Hậu quả có thể là Redis chạm `maxmemory`, database đầy dung lượng hoặc connection pool quá tải, làm ảnh hưởng cả những người dùng đang đăng nhập bình thường.
+Spring Session lets multiple application instances persist `HttpSession` into a shared Redis or JDBC store. When logins spike, bots continuously trigger new sessions, or the application accidentally creates a session on every request, the session store can rapidly grow in key/row count and total volume. The result can be Redis hitting `maxmemory`, database disks filling up, or connection pools saturating—affecting legitimate logged-in users as well.
 
-Giới hạn tạo session cần được thiết kế ở nhiều lớp: chỉ tạo session khi thực sự cần, giới hạn số phiên trên mỗi tài khoản, kiểm soát tốc độ tạo session từ client, đặt timeout hợp lý, giới hạn kích thước thuộc tính và bảo vệ năng lực của Redis/JDBC. Spring Session cung cấp repository và vòng đời session; chính sách quota toàn hệ thống hoặc theo tenant thường cần được ứng dụng bổ sung.
+Limiting session creation requires layered design: create sessions only when genuinely needed, cap concurrent sessions per account, rate-limit session creation per client, set sensible timeouts, cap attribute sizes, and protect Redis/JDBC capacity. Spring Session provides repositories and session lifecycles; system-wide or per-tenant quota policies typically must be added by the application.
 
-## 1. Vì sao session có thể làm cạn tài nguyên?
+## 1. Why Can Sessions Exhaust Resources?
 
-### 1.1. Tăng số lượng session
+### 1.1. Growing Session Counts
 
-Một session thường được tạo khi ứng dụng cần lưu trạng thái giữa nhiều request, ví dụ sau đăng nhập, khi lưu CSRF token, khi bắt đầu OAuth2 authorization flow hoặc khi ứng dụng gọi `request.getSession()`. Nếu một endpoint công khai vô tình tạo session cho mỗi request, crawler hoặc bot có thể tạo hàng trăm nghìn session mà không cần đăng nhập.
+A session is typically created when the application needs to retain state across multiple requests—such as after login, when storing a CSRF token, starting an OAuth2 authorization flow, or calling `request.getSession()`. If a public endpoint inadvertently creates a session on every request, crawlers or bots can spawn hundreds of thousands of sessions without logging in.
 
-Số session tăng bởi nhiều nguồn:
+Session counts grow from multiple sources:
 
-- Người dùng thật đăng nhập trên nhiều thiết bị/trình duyệt.
-- Session anonymous được tạo trước login hoặc trong quy trình giỏ hàng.
-- Bot gọi endpoint làm phát sinh session.
-- Client không giữ cookie nên mỗi request tạo một session mới.
-- Session timeout quá dài hoặc cleanup không chạy.
-- Ứng dụng tạo session sớm trong filter/controller dù request không cần trạng thái.
+- Real users logging in across multiple devices/browsers.
+- Anonymous sessions created before login or during shopping cart flows.
+- Bots hitting session-creating endpoints.
+- Clients dropping cookies so every request creates a brand-new session.
+- Overly long session timeouts or failing cleanup tasks.
+- Early session creation in filters/controllers even when a request needs no state.
 
-### 1.2. Tăng kích thước từng session
+### 1.2. Growing Individual Session Size
 
-Số session không phải yếu tố duy nhất. Một session có thể chứa nhiều object hoặc object graph lớn:
+Session count is not the only factor. A single session can hold many objects or large object graphs:
 
-- Danh sách sản phẩm hoặc kết quả tìm kiếm đầy đủ.
-- JPA entity và quan hệ đã tải.
-- DTO chứa ảnh, nội dung lớn hoặc dữ liệu lặp.
-- `SecurityContext` với custom principal quá nặng.
-- Nhiều bản snapshot không còn được dùng.
+- Product catalogs or full search results.
+- JPA entities and loaded associations.
+- DTOs containing images, large payloads, or duplicated data.
+- `SecurityContext` with an oversized custom principal.
+- Stale snapshots that are no longer used.
 
-Kích thước session tăng làm tăng bộ nhớ Redis, dung lượng database, băng thông mạng và thời gian serialize/deserialize. Một request tưởng như đơn giản có thể ghi lại nhiều byte hơn dự kiến.
+Larger sessions increase Redis memory, database disk usage, network bandwidth, and serialization/deserialization time. A seemingly simple request may write far more bytes than expected.
 
-### 1.3. Tác động tới Redis và JDBC
+### 1.3. Impact on Redis and JDBC
 
-| Kho session | Tài nguyên có thể cạn | Biểu hiện thường gặp |
+| Session Store | Exhaustible Resources | Common Symptoms |
 |---|---|---|
-| Redis | `maxmemory`, RAM dành cho key/index, replication buffer, network và connection | Lệnh ghi lỗi khi hết bộ nhớ, eviction làm mất session, latency tăng |
-| JDBC | Disk, transaction log/WAL, index, connection pool, IOPS | Insert/update chậm, cleanup kéo dài, lock contention, hết connection |
-| Cả hai | CPU serialize/deserialize, mạng và số lượng session đồng thời | p95/p99 tăng, request timeout, người dùng bị yêu cầu đăng nhập lại |
+| Redis | `maxmemory`, RAM for keys/indexes, replication buffers, network, and connections | Write commands fail on OOM, eviction drops sessions, latency spikes |
+| JDBC | Disk, transaction logs/WAL, indexes, connection pools, IOPS | Slow inserts/updates, protracted cleanup, lock contention, pool exhaustion |
+| Both | Serialization/deserialization CPU, network, and concurrent session volume | Elevated p95/p99, request timeouts, users forced to log in again |
 
-Spring Session không tự đặt một quota tổng thể cho toàn bộ Redis hoặc database. Cần kết hợp giới hạn ở ứng dụng với capacity planning và giới hạn tài nguyên ở tầng lưu trữ.
+Spring Session does not automatically impose a global quota across Redis or a database. Application-level limits must be combined with capacity planning and storage-layer resource bounds.
 
-## 2. Chỉ tạo session khi thực sự cần
+## 2. Create Sessions Only When Genuinely Needed
 
-### 2.1. Tránh gọi `getSession()` vô điều kiện
+### 2.1. Avoid Unconditional `getSession()` Calls
 
-Trong Servlet API:
+In the Servlet API:
 
-- `request.getSession()` tạo session mới nếu request chưa có session.
-- `request.getSession(true)` có hành vi tương tự.
-- `request.getSession(false)` chỉ lấy session hiện có; nếu không có thì trả `null`.
+- `request.getSession()` creates a new session if the request has none.
+- `request.getSession(true)` behaves identically.
+- `request.getSession(false)` retrieves only an existing session; returns `null` if none exists.
 
-Ở endpoint chỉ cần đọc trạng thái đăng nhập hoặc kiểm tra session tồn tại, dùng `getSession(false)` thay vì vô tình tạo session mới.
+On endpoints that merely read login state or check whether a session exists, call `getSession(false)` instead of accidentally creating a new session.
 
 ```java
 @GetMapping("/health/ping")
@@ -61,20 +61,20 @@ public String ping(HttpServletRequest request) {
 }
 ```
 
-Không gọi `getSession()` trong filter chung cho mọi request chỉ để ghi log hoặc đo thời gian. Việc đó có thể biến traffic tĩnh như CSS, ảnh, favicon và health check thành một nguồn tạo session lớn.
+Do not call `getSession()` inside a global filter on every request just for logging or timing. Doing so turns static traffic like CSS, images, favicons, and health checks into a massive source of session creation.
 
-### 2.2. Đặt chính sách tạo session của Spring Security
+### 2.2. Set Spring Security's Session Creation Policy
 
-`SessionCreationPolicy` kiểm soát cách Spring Security sử dụng `HttpSession`:
+`SessionCreationPolicy` controls how Spring Security uses `HttpSession`:
 
-| Chính sách | Hành vi của Spring Security | Khi phù hợp |
+| Policy | Spring Security Behavior | When Appropriate |
 |---|---|---|
-| `ALWAYS` | Luôn tạo session | Ứng dụng thực sự cần session cho mọi request; cần đánh giá kỹ chi phí |
-| `IF_REQUIRED` | Chỉ tạo khi chức năng Security cần | Ứng dụng web truyền thống dùng form login, request cache hoặc CSRF trong session |
-| `NEVER` | Không chủ động tạo session nhưng có thể dùng session đã tồn tại | Ứng dụng muốn tránh Security tự tạo session nhưng vẫn chấp nhận session do thành phần khác tạo |
-| `STATELESS` | Security không tạo session và không dùng session để lấy SecurityContext | API xác thực bằng bearer token, không dựa vào `HttpSession` |
+| `ALWAYS` | Always creates a session | Apps genuinely requiring a session on every request; evaluate cost carefully |
+| `IF_REQUIRED` | Creates only when Security features require it | Traditional web apps using form login, request cache, or session-backed CSRF |
+| `NEVER` | Never proactively creates a session, yet may use an existing one | Apps avoiding Security-initiated sessions while accepting sessions created elsewhere |
+| `STATELESS` | Security neither creates sessions nor uses sessions for SecurityContext | APIs authenticated by bearer tokens, independent of `HttpSession` |
 
-Ví dụ cho API stateless:
+Example for a stateless API:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -100,35 +100,35 @@ public class ApiSecurityConfiguration {
 }
 ```
 
-Ví dụ này dành cho API dùng bearer JWT; không áp dụng máy móc cho giao diện web dùng cookie/session. `STATELESS` chỉ điều khiển cách Spring Security lưu trạng thái xác thực. Code ứng dụng hoặc thư viện khác vẫn có thể gọi `request.getSession()` và tạo session nếu không được kiểm soát.
+This example targets APIs using bearer JWTs; do not apply it blindly to cookie/session-based web UIs. `STATELESS` governs only how Spring Security stores authentication state. Application code or third-party libraries can still call `request.getSession()` and create sessions if left unchecked.
 
-### 2.3. Phân tách security chain cho API và web
+### 2.3. Separate Security Chains for APIs and Web UIs
 
-Một ứng dụng có thể có cả trang web dùng session và API stateless. Nên tách `SecurityFilterChain` theo matcher và đặt thứ tự rõ ràng. API không cần session không nên vô tình dùng cấu hình form login, request cache hoặc CSRF token repository dựa trên session của web.
+A single application can serve both session-based web pages and stateless APIs. Separate `SecurityFilterChain` beans by matcher with explicit ordering. Sessionless APIs should never inadvertently inherit form login, request caches, or session-backed CSRF token repositories meant for the web UI.
 
-Không tắt CSRF một cách tổng quát để giảm session. Với ứng dụng xác thực bằng cookie, CSRF vẫn cần được xử lý đúng. Với API bearer token không tự động gửi bởi browser, có thể chọn chính sách CSRF phù hợp dựa trên cách credential được truyền.
+Do not disable CSRF broadly just to reduce sessions. Cookie-authenticated apps still need proper CSRF handling. For bearer-token APIs that browsers do not attach automatically, choose a CSRF policy suited to how credentials are transmitted.
 
-### 2.4. Những thành phần có thể tạo session ngoài ý muốn
+### 2.4. Components That Can Unintentionally Create Sessions
 
-Rà soát các điểm sau:
+Audit these places:
 
-- `HttpSessionRequestCache` lưu request ban đầu để chuyển về sau login.
-- `HttpSessionCsrfTokenRepository` lưu CSRF token trong session.
-- OAuth2/OIDC authorization request repository lưu state trong session.
-- Form login và session authentication strategy.
-- Controller hoặc service gọi `getSession()`.
-- Filter ghi flash message hoặc thông tin điều hướng.
-- Thư viện bên thứ ba dùng `HttpSession`.
+- `HttpSessionRequestCache` saving the original request for post-login redirect.
+- `HttpSessionCsrfTokenRepository` storing CSRF tokens in the session.
+- OAuth2/OIDC authorization request repositories storing state in the session.
+- Form login and session authentication strategies.
+- Controllers or services calling `getSession()`.
+- Filters storing flash messages or navigation metadata.
+- Third-party libraries accessing `HttpSession`.
 
-Không phải thành phần nào tạo session cũng là lỗi. Hãy xác định route nào cần session và tránh tạo nó trên các route công khai không cần trạng thái.
+Not every component that creates a session is a bug. Identify which routes legitimately need sessions and prevent session creation on stateless public routes.
 
-## 3. Đặt timeout và dọn session hết hạn
+## 3. Configure Timeouts and Clean Up Expired Sessions
 
-### 3.1. Chọn `maxInactiveInterval` phù hợp
+### 3.1. Choose an Appropriate `maxInactiveInterval`
 
-Spring Session sử dụng inactivity timeout: session hết hạn khi không có request hoạt động trong khoảng thời gian cấu hình. Timeout càng dài thì số session đồng thời còn tồn tại càng lớn.
+Spring Session uses an inactivity timeout: a session expires when no active requests arrive within the configured interval. Longer timeouts result in more concurrent live sessions.
 
-Ví dụ cấu hình 30 phút:
+Example 30-minute configuration:
 
 ```yaml
 spring:
@@ -136,7 +136,7 @@ spring:
     timeout: 30m
 ```
 
-Hoặc cấu hình trực tiếp với Redis Servlet repository:
+Or configure directly on the Redis Servlet repository:
 
 ```java
 @Configuration
@@ -145,41 +145,41 @@ public class SessionConfiguration {
 }
 ```
 
-Giá trị timeout phải dựa trên nhu cầu nghiệp vụ và rủi ro bảo mật. Ứng dụng ngân hàng hoặc quản trị có thể cần timeout ngắn hơn; một luồng nhập liệu dài có thể cần cơ chế lưu nháp bền vững thay vì kéo dài session vô hạn.
+Timeout values must reflect business needs and security risk. Banking or admin applications may demand shorter timeouts; lengthy data-entry workflows should use durable draft persistence rather than extending sessions indefinitely.
 
-### 3.2. Timeout server-side khác thời hạn cookie
+### 3.2. Server-Side Timeout Differs from Cookie Lifetime
 
-Cookie session có thể là cookie phiên của trình duyệt, trong khi repository có `maxInactiveInterval` riêng. Xóa cookie khi đóng browser không bảo đảm server đã xóa session ngay; ngược lại, cookie vẫn còn cũng không làm session đã hết hạn trở nên hợp lệ.
+A session cookie can be a browser-session cookie while the repository enforces its own `maxInactiveInterval`. Clearing the cookie when closing the browser does not guarantee the server immediately deletes the session; conversely, a lingering cookie does not make an expired session valid again.
 
-Không dựa vào `Max-Age` của cookie làm cơ chế dọn kho. Repository mới là nơi xác định session còn hợp lệ hay không. Khi kiểm tra dung lượng, phải tính cả session hết hạn nhưng đang chờ tác vụ dọn vật lý.
+Never rely on cookie `Max-Age` as a store cleanup mechanism. The repository is the authority on whether a session remains valid. When budgeting storage, count sessions that have expired yet are awaiting physical cleanup.
 
-### 3.3. Redis expiration và cleanup
+### 3.3. Redis Expiration and Cleanup
 
-Spring Session Redis đặt TTL trên các key liên quan đến session. Với repository indexed, có thể có key expiration và hash session được giữ thêm một khoảng đệm để xử lý event/index cleanup. Vì vậy, số key quan sát tại một thời điểm có thể cao hơn số session còn hợp lệ.
+Spring Session Redis sets TTLs on session-related keys. With indexed repositories, expiration keys and session hashes may be retained for an extra grace buffer to handle events and index cleanup. Consequently, observed key counts at any instant can exceed active valid session counts.
 
-Theo dõi:
+Monitor:
 
-- Số session đang hoạt động theo repository/index.
-- Số key session và key expiration trong namespace.
+- Active session count per repository/index.
+- Session key and expiration key counts in the namespace.
 - TTL/expiration lag.
-- Redis memory used, fragmentation và eviction count.
-- Tốc độ tạo/xóa session.
+- Redis memory used, fragmentation, and eviction count.
+- Session creation and deletion rates.
 
-Không tự xóa key nội bộ của Spring Session bằng pattern scan trong request path. Nếu cần dọn dữ liệu bất thường, dùng repository API hoặc quy trình bảo trì đã kiểm thử.
+Never delete internal Spring Session keys via pattern scans in the request path. When anomalous cleanup is needed, use repository APIs or tested maintenance procedures.
 
-### 3.4. JDBC cleanup
+### 3.4. JDBC Cleanup
 
-Với `JdbcIndexedSessionRepository`, `EXPIRY_TIME` xác định thời điểm hết hạn. Tác vụ cleanup xóa các hàng hết hạn khỏi `SPRING_SESSION`; khóa ngoại có thể xóa các thuộc tính tương ứng ở `SPRING_SESSION_ATTRIBUTES`.
+With `JdbcIndexedSessionRepository`, `EXPIRY_TIME` marks expiration. The cleanup task deletes expired rows from `SPRING_SESSION`; foreign keys can cascade-delete matching attributes in `SPRING_SESSION_ATTRIBUTES`.
 
-Nếu cleanup bị tắt, lỗi hoặc chạy chậm, hàng hết hạn vẫn chiếm disk và index. Theo dõi số hàng hết hạn, thời gian cleanup, số hàng xóa mỗi lần và query plan trên `EXPIRY_TIME`. Với bảng lớn, có thể cần batch cleanup hoặc job riêng theo khả năng database.
+If cleanup is disabled, failing, or lagging, expired rows keep consuming disk and index space. Monitor expired row counts, cleanup duration, rows deleted per run, and query plans on `EXPIRY_TIME`. For large tables, batched cleanup or a dedicated job tuned to database capacity may be needed.
 
-## 4. Giới hạn số phiên trên mỗi tài khoản
+## 4. Limit Concurrent Sessions per Account
 
-### 4.1. Dùng Spring Security concurrent-session control
+### 4.1. Use Spring Security Concurrent-Session Control
 
-Spring Security có thể giới hạn số session đồng thời theo principal. Khi dùng Spring Session trong nhiều instance, nên dùng `SpringSessionBackedSessionRegistry` với repository hỗ trợ `FindByIndexNameSessionRepository` để registry tra cứu session từ kho dùng chung.
+Spring Security can limit concurrent sessions per principal. When running Spring Session across multiple instances, use `SpringSessionBackedSessionRegistry` paired with a repository implementing `FindByIndexNameSessionRepository` so the registry queries sessions from the shared store.
 
-Ví dụ giới hạn tối đa ba phiên cho một tài khoản:
+Example capping at three sessions per account:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -215,60 +215,60 @@ public class ConcurrentSessionConfiguration {
 }
 ```
 
-Khi vượt giới hạn, cấu hình mặc định có thể đánh dấu session cũ hết hạn để request tiếp theo bị `ConcurrentSessionFilter` xử lý. Nếu muốn từ chối đăng nhập mới thay vì thu hồi session cũ, có thể dùng `maxSessionsPreventsLogin(true)` trong các phiên bản Spring Security hỗ trợ.
+When the limit is exceeded, the default behavior can mark the oldest session expired so its next request is handled by `ConcurrentSessionFilter`. To reject the new login instead of invalidating the old session, use `maxSessionsPreventsLogin(true)` in supported Spring Security versions.
 
-### 4.2. Điều kiện để principal index hoạt động
+### 4.2. Requirements for the Principal Index to Work
 
-Repository phải lưu principal name vào session. `PrincipalNameIndexResolver` có thể lấy tên từ `SecurityContext` hoặc thuộc tính principal index. Nếu ứng dụng dùng authentication tùy chỉnh, cần xác minh `findByPrincipalName(username)` trả đủ các session.
+The repository must store the principal name in the session. `PrincipalNameIndexResolver` can extract the name from `SecurityContext` or the principal index attribute. If your application uses custom authentication, verify `findByPrincipalName(username)` returns all expected sessions.
 
-Không dùng `SessionRegistryImpl` cục bộ cho giới hạn toàn cụm nếu mỗi instance có thể nhận login khác nhau. Registry local có thể đếm thiếu session được tạo ở node khác.
+Never use a local `SessionRegistryImpl` for cluster-wide limits when different instances can handle logins. Local registries undercount sessions created on other nodes.
 
-### 4.3. Giới hạn theo tài khoản không phải quota toàn hệ thống
+### 4.3. Per-Account Limits Are Not Global Quotas
 
-`maximumSessions(3)` giới hạn số phiên của một principal. Nó không giới hạn tổng số session anonymous, tổng số tài khoản đang đăng nhập hoặc tổng byte trong Redis/JDBC. Một bot có thể tạo rất nhiều anonymous session trước khi xác thực nếu ứng dụng cho phép.
+`maximumSessions(3)` caps sessions for a single principal. It does not cap total anonymous sessions, total logged-in accounts, or total bytes in Redis/JDBC. A bot can still create vast numbers of anonymous sessions prior to authentication if the application allows it.
 
-Vì vậy, cần phối hợp quota per-principal với rate limit theo IP/device, giới hạn tạo session anonymous và capacity guard toàn hệ thống nếu workload đòi hỏi.
+Therefore, combine per-principal quotas with IP/device rate limits, anonymous session caps, and global capacity guards when workload demands it.
 
-## 5. Admission control và quota tạo session
+## 5. Admission Control and Session Creation Quotas
 
-### 5.1. Các lớp giới hạn
+### 5.1. Restriction Layers
 
-Một thiết kế thường kết hợp:
+A typical design combines:
 
-| Lớp | Khóa quota | Mục tiêu |
+| Layer | Quota Key | Goal |
 |---|---|---|
-| Edge/WAF/API gateway | IP, subnet, route, client identity | Chặn bot và burst trước khi request vào ứng dụng |
-| Ứng dụng trước khi tạo session | IP, device token hoặc anonymous flow | Ngăn endpoint công khai tạo session vô hạn |
-| Spring Security | Principal/account | Giới hạn session đã xác thực trên mỗi tài khoản |
-| Admission control phân tán | Tenant, toàn ứng dụng hoặc nhóm người dùng | Giữ số session trong giới hạn capacity đã tính |
-| Redis/JDBC | Bộ nhớ, disk, connection, query capacity | Bảo vệ hạ tầng lưu trữ khi quota ứng dụng bị vượt hoặc lỗi |
+| Edge/WAF/API gateway | IP, subnet, route, client identity | Block bots and bursts before requests reach the app |
+| Application pre-session creation | IP, device token, or anonymous flow | Prevent public endpoints from spawning unbounded sessions |
+| Spring Security | Principal/account | Cap authenticated sessions per account |
+| Distributed admission control | Tenant, whole app, or user group | Keep session count within budgeted capacity |
+| Redis/JDBC | Memory, disk, connections, query capacity | Protect storage infrastructure when app quotas fail or overflow |
 
-Không có một giới hạn duy nhất thay thế được tất cả lớp. Ví dụ rate limit IP không ngăn được một người dùng tạo nhiều session từ nhiều IP; giới hạn per-principal không ngăn anonymous session flood.
+No single limit replaces every layer. For instance, IP rate limiting cannot stop one user from spawning sessions across many IPs; per-principal limits cannot stop an anonymous session flood.
 
-### 5.2. Đặt quota toàn cục và theo tenant
+### 5.2. Setting Global and Per-Tenant Quotas
 
-Giả sử hệ thống có ngân sách tối đa 200.000 session active. Có thể đặt quota vận hành thấp hơn, ví dụ 150.000, để giữ headroom cho tăng trưởng, rolling deployment và key phụ. Tenant lớn có thể có quota riêng nhưng tổng quota tenant không được vượt ngân sách toàn hệ thống.
+Suppose the system has a hard budget of 200,000 active sessions. Set an operational quota lower—say 150,000—to keep headroom for growth, rolling deployments, and auxiliary keys. Large tenants can receive dedicated quotas, provided the sum of tenant quotas cannot overrun global capacity.
 
-Một bảng quota có thể biểu diễn:
+A quota table might look like:
 
-| Phạm vi | Ví dụ quota | Khi vượt |
+| Scope | Example Quota | When Exceeded |
 |---|---:|---|
-| Toàn ứng dụng | 150.000 session | Từ chối tạo session mới không thiết yếu, phát cảnh báo |
-| Một tenant | 20.000 session | Trả lỗi quota riêng cho tenant đó |
-| Một principal | 3 session đã xác thực | Áp dụng concurrent-session policy |
-| Một IP | 30 lần tạo/login trong 5 phút | Rate limit hoặc yêu cầu challenge |
+| Global application | 150,000 sessions | Reject non-essential new session creation, raise alerts |
+| Single tenant | 20,000 sessions | Return tenant-specific quota error |
+| Single principal | 3 authenticated sessions | Apply concurrent-session policy |
+| Single IP | 30 creations/logins in 5 minutes | Rate limit or require challenge |
 
-Các con số chỉ minh họa. Quota thực tế phải dựa trên đo đạc payload, RAM/disk, số key/row và tải đỉnh.
+Numbers are illustrative only. Real quotas must derive from measured payloads, RAM/disk, key/row counts, and peak traffic.
 
-### 5.3. Admission check phải nằm trước thao tác tạo/lưu session
+### 5.3. Admission Checks Must Precede Session Creation/Save
 
-Nếu kiểm tra quota sau khi đã gọi `request.getSession()` hoặc sau khi repository đã lưu session, hệ thống đã tiêu tốn tài nguyên trước khi từ chối. Hãy đặt admission gate trước bước tạo session trong luồng login hoặc trước endpoint tạo anonymous session.
+If quotas are checked after calling `request.getSession()` or after the repository saves the session, the system has already spent resources before rejecting. Place the admission gate before session creation in login flows or before endpoints creating anonymous sessions.
 
-Với xác thực Servlet, có thể tích hợp kiểm tra per-principal vào chiến lược xác thực session hoặc một thành phần điều phối login. Với anonymous session, đặt filter/handler ở trước code gọi `getSession()` và chỉ áp dụng cho route thực sự cần tạo session. Cần bảo đảm các đường tạo session khác cũng được kiểm soát.
+For Servlet authentication, integrate per-principal checks into the session authentication strategy or login orchestrator. For anonymous sessions, place a filter/handler ahead of code calling `getSession()` and scope it only to routes that genuinely need sessions. Ensure alternative session-creation paths are governed too.
 
-### 5.4. Tránh check-then-act không nguyên tử
+### 5.4. Avoid Non-Atomic Check-Then-Act
 
-Mẫu sau không an toàn dưới tải đồng thời:
+This pattern is unsafe under concurrent load:
 
 ```text
 if (countSessions() < limit) {
@@ -276,13 +276,13 @@ if (countSessions() < limit) {
 }
 ```
 
-Hai node có thể cùng đọc thấy còn một slot rồi cùng tạo session, làm quota bị vượt. Đây là race condition giữa kiểm tra và ghi.
+Two nodes can simultaneously observe one remaining slot and both create sessions, overshooting the quota. This is a race condition between check and write.
 
-Thay vào đó, cần thao tác reserve slot có tính nguyên tử ở kho dùng chung, ví dụ Redis Lua script, transaction/row lock ở JDBC hoặc một quota service chuyên dụng. Chỉ tạo session sau khi reserve thành công. Nếu tạo session thất bại, phải release reservation; nếu tiến trình chết giữa reserve và create, reservation cần lease/TTL để tự hết hạn.
+Instead, perform an atomic slot reservation in a shared store—for example, a Redis Lua script, a JDBC transaction/row lock, or a dedicated quota service. Create the session only after reservation succeeds. If session creation fails, release the reservation; if a process crashes between reserve and create, reservations need leases/TTLs to self-expire.
 
-### 5.5. Mô hình reservation có lease
+### 5.5. Lease-Based Reservation Model
 
-Một admission service có thể cung cấp API:
+An admission service can expose an API:
 
 ```java
 public interface SessionAdmissionService {
@@ -295,19 +295,19 @@ public interface SessionAdmissionService {
 }
 ```
 
-Luồng xử lý:
+Flow:
 
-1. `reserve` atomically kiểm tra quota và cấp reservation có TTL ngắn.
-2. Ứng dụng tạo và lưu session trong Spring Session repository.
-3. `confirm` liên kết reservation với session ID hoặc tăng bộ đếm đã xác nhận.
-4. Nếu lưu session lỗi, `release` reservation.
-5. Job đối soát loại reservation hết lease và so sánh quota với session thực tế.
+1. `reserve` atomically checks the quota and issues a short-TTL reservation.
+2. The application creates and saves the session in the Spring Session repository.
+3. `confirm` binds the reservation to the session ID or increments the confirmed counter.
+4. If saving the session fails, `release` the reservation.
+5. A reconciliation job expires stale leases and compares quotas against actual sessions.
 
-`requestId` giúp thao tác retry có tính idempotent. Không giữ reservation vô thời hạn nếu request bị hủy hoặc node crash.
+`requestId` makes retries idempotent. Never hold reservations indefinitely if requests cancel or nodes crash.
 
-### 5.6. Redis Lua minh họa quota nguyên tử
+### 5.6. Redis Lua Example for Atomic Quotas
 
-Với quota đơn giản, có thể dùng một Redis counter và script để kiểm tra rồi tăng trong một thao tác nguyên tử:
+For a simple quota, a Redis counter and script can check and increment in one atomic step:
 
 ```lua
 -- KEYS[1]: quota counter key
@@ -327,209 +327,209 @@ end
 return 1
 ```
 
-Đây chỉ là ví dụ minh họa reservation counter có TTL, không phải một quota service production hoàn chỉnh. TTL trên toàn counter có thể reset quota không đúng nếu reservation có vòng đời khác nhau; release cũng phải idempotent và tránh giảm counter hai lần. Với quota production, thường cần lưu từng reservation ID trong Redis Set/Hash hoặc dùng Lua script quản lý reservation và lease riêng, đồng thời có reconciliation job.
+This only illustrates a TTL-backed reservation counter, not a complete production quota service. A TTL on the shared counter itself can reset quotas improperly when reservations have varying lifetimes; releases must also be idempotent and never decrement twice. Production quotas typically store individual reservation IDs in a Redis Set/Hash or use Lua scripts managing per-reservation leases alongside a reconciliation job.
 
-Redis Cluster yêu cầu các key mà một Lua script thao tác cùng nằm trong hash slot. Thiết kế key theo tenant/scope và hash tag phù hợp; kiểm thử script trên topology thực tế.
+Redis Cluster requires all keys touched by a Lua script to reside in the same hash slot. Design keys by tenant/scope with appropriate hash tags, and test scripts against the real topology.
 
-## 6. Giới hạn tốc độ tạo session và chống session flood
+## 6. Rate-Limiting Session Creation and Stopping Session Floods
 
-### 6.1. Rate limit ở edge
+### 6.1. Edge Rate Limiting
 
-WAF hoặc API gateway có thể giới hạn request theo IP, route và client fingerprint trước khi request vào ứng dụng. Đặt giới hạn chặt hơn cho các endpoint dễ tạo session như login, cart initialization, OAuth2 authorization start hoặc endpoint cấp CSRF token.
+A WAF or API gateway can rate-limit requests by IP, route, and client fingerprint before requests reach the application. Apply tighter limits to session-creating endpoints such as login, cart initialization, OAuth2 authorization initiation, or CSRF token issuance endpoints.
 
-Không dùng IP làm định danh duy nhất cho người dùng vì NAT/VPN có thể gom nhiều người thật vào cùng IP. Có thể kết hợp IP, account, device cookie không nhạy cảm và hành vi request; cần tránh fingerprinting quá mức hoặc lưu dữ liệu nhận dạng không cần thiết.
+Do not treat IP as a unique user identifier because NAT/VPNs aggregate many real users behind one IP. Combine IP, account, non-sensitive device cookies, and request behavior while avoiding excessive fingerprinting or storing unneeded identifying data.
 
-### 6.2. Rate limit ở ứng dụng
+### 6.2. Application-Level Rate Limiting
 
-Nếu ứng dụng cần rate limit theo trạng thái đăng nhập, dùng bucket phân tán như Redis token bucket hoặc sliding window. Bộ đếm phải dùng chung giữa các node; `ConcurrentHashMap` trong mỗi instance không bảo vệ được quota toàn cụm.
+When rate limiting depends on authentication state, use distributed buckets such as a Redis token bucket or sliding window. Counters must be shared across nodes; an in-instance `ConcurrentHashMap` cannot enforce a cluster-wide quota.
 
-Rate limit nên trả `429 Too Many Requests` cùng `Retry-After` khi phù hợp. Không tạo session chỉ để lưu bộ đếm rate limit; nếu làm vậy, chính cơ chế chống flood lại tạo thêm session.
+Rate limiters should return `429 Too Many Requests` with `Retry-After` when appropriate. Never create a session merely to store rate-limit counters; doing so makes the anti-flood control generate even more sessions.
 
-### 6.3. Chống client không giữ cookie
+### 6.3. Handling Clients That Drop Cookies
 
-Một client có thể bỏ cookie sau mỗi response, khiến server không nhận lại session ID cũ và tạo session mới trên request tiếp theo. Theo dõi tỷ lệ session mới trên số client/request và số cookie bị thiếu. Với browser hợp lệ, kiểm tra Domain, Path, Secure, SameSite, reverse proxy và CORS trước khi kết luận client cố tình bỏ cookie.
+A client might discard cookies after every response, causing the server to miss the old session ID and mint a new session on the next request. Monitor new-session rates relative to client/request counts and missing-cookie rates. For legitimate browsers, inspect Domain, Path, Secure, SameSite, reverse proxies, and CORS before concluding a client intentionally discards cookies.
 
-Không bật session creation cho mọi request như cách sửa lỗi cookie. Điều đó có thể khuếch đại session flood.
+Never enable unconditional session creation on all requests as a workaround for cookie bugs. Doing so can amplify a session flood.
 
-## 7. Giới hạn kích thước session
+## 7. Limiting Session Size
 
-### 7.1. Lưu dữ liệu tối thiểu
+### 7.1. Store Minimal Data
 
-Session nên chứa dữ liệu nhỏ, cần thiết để nối trạng thái giữa request. Thay vì lưu toàn bộ đơn hàng hoặc entity graph, lưu ID rồi truy vấn nguồn dữ liệu bền vững khi cần.
+Sessions should hold small, essential data linking state across requests. Instead of storing an entire order or entity graph, store the ID and query durable storage when needed.
 
-Ví dụ:
+Example:
 
 ```java
-// Không nên: lưu toàn bộ entity graph hoặc danh sách kết quả lớn.
+// Avoid: storing an entire entity graph or large result list.
 session.setAttribute("order", orderEntity);
 
-// Nên: lưu tham chiếu nhỏ và truy vấn dữ liệu khi cần.
+// Prefer: storing a small reference and querying data when needed.
 session.setAttribute("currentOrderId", orderId);
 ```
 
-Không lưu `HttpServletRequest`, `DataSource`, service, repository, stream, file handle hoặc object có vòng đời gắn với một node. Những object này vừa khó serialize vừa làm payload lớn hoặc không tương thích giữa các phiên bản.
+Never store `HttpServletRequest`, `DataSource`, services, repositories, streams, file handles, or node-bound objects. They serialize poorly, bloat payloads, or break compatibility across releases.
 
-### 7.2. Đặt ngân sách byte cho session
+### 7.2. Enforce a Byte Budget per Session
 
-Ứng dụng có thể định nghĩa ngân sách, ví dụ session thông thường dưới 16 KB và session có workflow đặc biệt dưới 64 KB. Đây là chính sách ứng dụng, không phải giới hạn mặc định của Spring Session. Cần đo kích thước serialized payload trong test và production bằng metric an toàn.
+Applications can define budgets—for example, under 16 KB for standard sessions and under 64 KB for special workflow sessions. This is an application policy, not a Spring Session default limit. Measure serialized payload sizes in tests and production using safe metrics.
 
-Tránh serialize toàn bộ session để đo kích thước trên mỗi request vì chính phép đo có thể tăng CPU và memory. Có thể đo tại điểm save, sample một tỷ lệ request hoặc dùng serializer wrapper có thống kê số byte.
+Avoid serializing the entire session solely to measure size on every request, as measurement itself adds CPU and memory overhead. Measure at save points, sample a fraction of requests, or use a serializer wrapper tracking byte counts.
 
-### 7.3. Giới hạn số thuộc tính và collection
+### 7.3. Cap Attribute and Collection Counts
 
-Không cho client gửi một mảng không giới hạn rồi lưu trực tiếp vào session. Validate số phần tử, chiều dài chuỗi, số nested object và độ sâu graph. Với dữ liệu lớn, dùng database/object storage và chỉ lưu reference trong session.
+Never let clients submit unbounded arrays and store them directly into the session. Validate element counts, string lengths, nested object counts, and graph depth. For large data, use databases/object storage and keep only references in the session.
 
-## 8. Bảo vệ Redis khỏi cạn bộ nhớ
+## 8. Protecting Redis from Memory Exhaustion
 
-### 8.1. Capacity planning
+### 8.1. Capacity Planning
 
-Ước lượng bộ nhớ theo:
+Estimate memory with:
 
 \[
 M_{sessions} \approx N_{active} \times (S_{payload}+S_{key/index}+S_{overhead})
 \]
 
-Trong đó:
+Where:
 
-- `N_active`: số session còn tồn tại, bao gồm phần session hết hạn nhưng đang chờ cleanup.
-- `S_payload`: kích thước serialized attributes trung bình.
-- `S_key/index`: key session, expiration key và index phụ nếu có.
-- `S_overhead`: metadata Redis, allocator, fragmentation và overhead cấu trúc dữ liệu.
+- `N_active`: existing sessions, including expired sessions awaiting cleanup.
+- `S_payload`: average serialized attribute size.
+- `S_key/index`: session keys, expiration keys, and auxiliary indexes if any.
+- `S_overhead`: Redis metadata, allocator, fragmentation, and data-structure overhead.
 
-Ví dụ, 100.000 session với payload trung bình 8 KB đã tương đương khoảng 800 MB chỉ tính payload thô. Bộ nhớ thực tế cao hơn do key, object overhead, fragmentation, replication và buffer. Hãy đo bằng workload đại diện thay vì chỉ nhân kích thước JSON.
+For example, 100,000 sessions with an average 8 KB payload already amount to roughly 800 MB of raw payload alone. Actual memory is higher due to keys, object overhead, fragmentation, replication, and buffers. Benchmark with representative workloads instead of merely multiplying JSON sizes.
 
-### 8.2. Chọn `maxmemory` và eviction policy có chủ đích
+### 8.2. Choose `maxmemory` and Eviction Policy Deliberately
 
-Redis có `maxmemory` và các eviction policy. Với session là trạng thái xác thực quan trọng, policy tự động evict key session có thể làm người dùng bị logout ngẫu nhiên. Cần đánh giá chính sách theo kiến trúc:
+Redis provides `maxmemory` and eviction policies. Because sessions hold critical authentication state, automatic eviction of session keys can randomly log users out. Evaluate policies against your architecture:
 
-- Dùng Redis chuyên cho session giúp tránh cache nghiệp vụ chiếm hết quota session.
-- `noeviction` khiến thao tác ghi mới lỗi khi chạm giới hạn thay vì âm thầm xóa key; ứng dụng phải giám sát và xử lý lỗi ghi.
-- Các policy `allkeys-*` có thể evict cả key không TTL; `volatile-*` chỉ chọn trong nhóm key có expiration nhưng vẫn có thể xóa session có TTL.
-- Không coi eviction là cơ chế cleanup session đúng nghiệp vụ.
+- Dedicated session Redis prevents business caches from consuming the session budget.
+- `noeviction` fails new writes when hitting the limit instead of silently dropping keys; the application must monitor and handle write errors.
+- `allkeys-*` policies can evict non-TTL keys too; `volatile-*` selects only among keys with expirations yet can still evict TTL-backed sessions.
+- Never treat eviction as a proper business session cleanup mechanism.
 
-Chọn policy phù hợp với yêu cầu availability và bảo mật; cấu hình phải được kiểm thử khi Redis đạt ngưỡng `maxmemory`. Cần cảnh báo trước khi chạm giới hạn, không chờ đến khi lệnh ghi thất bại.
+Pick a policy matching availability and security requirements, and test behavior when Redis reaches `maxmemory`. Alert well before limits are hit rather than waiting for write failures.
 
-### 8.3. Tách Redis session khỏi cache không quan trọng
+### 8.3. Separate Session Redis from Ephemeral Caches
 
-Nếu cache có thể tái tạo và session không thể tự phục hồi, nên tách chúng ra instance/cluster hoặc ít nhất tách resource budget và policy. Dùng chung một Redis với eviction policy cho cache có thể làm key session bị xóa theo áp lực bộ nhớ.
+If caches are regenerable while sessions are non-recoverable, separate them into distinct instances/clusters or at least isolated resource budgets and policies. Sharing one Redis with a cache eviction policy risks session keys getting evicted under memory pressure.
 
-### 8.4. Theo dõi memory và eviction
+### 8.4. Monitor Memory and Evictions
 
-Theo dõi `used_memory`, `used_memory_peak`, `maxmemory`, `mem_fragmentation_ratio`, `evicted_keys`, `expired_keys`, rejected writes, connected clients và latency. Các tên metric có thể khác theo exporter. Cảnh báo theo xu hướng tăng và thời gian còn lại trước khi đạt capacity.
+Track `used_memory`, `used_memory_peak`, `maxmemory`, `mem_fragmentation_ratio`, `evicted_keys`, `expired_keys`, rejected writes, connected clients, and latency. Exact metric names vary by exporter. Alert on growth trends and time-to-capacity.
 
-## 9. Bảo vệ JDBC khỏi tăng trưởng không giới hạn
+## 9. Protecting JDBC from Unbounded Growth
 
-### 9.1. Dọn session hết hạn
+### 9.1. Cleaning Up Expired Sessions
 
-JDBC repository lưu session và attributes trong hai bảng. Mỗi thuộc tính session thường là một row trong bảng attributes. Nếu ứng dụng tạo nhiều session hoặc lưu nhiều thuộc tính, bảng `SPRING_SESSION_ATTRIBUTES` có thể tăng nhanh hơn bảng session.
+The JDBC repository stores sessions and attributes in two tables. Each session attribute is typically one row in the attributes table. If the application spawns many sessions or stores many attributes, `SPRING_SESSION_ATTRIBUTES` can grow faster than the session table itself.
 
-Đảm bảo cleanup job chạy, index `EXPIRY_TIME` tồn tại và database có đủ dung lượng cho bảng, index, transaction log/WAL và backup. Theo dõi số row hết hạn và độ trễ cleanup.
+Ensure the cleanup job runs, the `EXPIRY_TIME` index exists, and the database has sufficient room for tables, indexes, transaction logs/WAL, and backups. Monitor expired row counts and cleanup latency.
 
-### 9.2. Batch cleanup và tải database
+### 9.2. Batched Cleanup and Database Load
 
-Một lệnh xóa quá nhiều session trong một transaction có thể tạo lock, WAL lớn và ảnh hưởng request bình thường. Khi dữ liệu lớn, cân nhắc job batch theo phạm vi expiry và commit từng batch. Nếu thay query cleanup mặc định, phải bảo đảm giữ đúng semantics, cascade attributes và hỗ trợ vendor database đang dùng.
+Deleting too many sessions in a single transaction can cause locks, large WAL spikes, and impact normal requests. At high scale, consider batched jobs bounded by expiry ranges with per-batch commits. When overriding default cleanup queries, preserve exact semantics, attribute cascades, and compatibility with your database vendor.
 
-### 9.3. Connection pool khi scale out
+### 9.3. Connection Pools When Scaling Out
 
-Nếu có 10 instance, mỗi instance mở pool tối đa 30 connection, tổng tiềm năng có thể lên tới 300 connection chưa kể job, admin và dịch vụ khác. Tính tổng connection theo toàn cụm và giới hạn pool từng node. Khi database chậm, pool cạn có thể làm request timeout và tạo retry storm.
+With 10 instances each opening a 30-connection pool, total potential connections reach 300 before counting jobs, admin tools, and other services. Sum connection budgets across the entire cluster and cap per-node pools. When the database slows down, pool exhaustion can time out requests and trigger retry storms.
 
-## 10. Quản lý session anonymous và login flow
+## 10. Managing Anonymous Sessions and Login Flows
 
-### 10.1. Anonymous session không nên tồn tại vô hạn
+### 10.1. Anonymous Sessions Should Not Live Forever
 
-Một số ứng dụng cần giỏ hàng trước login hoặc lưu OAuth2 state. Đặt timeout ngắn hơn cho flow anonymous nếu kiến trúc hỗ trợ, giới hạn số lượng theo IP/device và chuyển dữ liệu giỏ hàng sang storage phù hợp nếu cần tồn tại lâu.
+Some applications require pre-login carts or OAuth2 state. Set shorter timeouts for anonymous flows when architecture permits, cap creation per IP/device, and move cart data to appropriate persistent storage when longer lifetimes are required.
 
-Không dùng một session anonymous mới cho mỗi page view. Tái sử dụng cookie session hợp lệ và chỉ tạo khi flow thực sự cần.
+Never create a fresh anonymous session on every page view. Reuse valid session cookies and create sessions only when the flow truly requires them.
 
-### 10.2. Hợp nhất anonymous session sau login
+### 10.2. Merging Anonymous Sessions After Login
 
-Sau login, ứng dụng có thể chuyển giỏ hàng anonymous sang tài khoản. Hãy xác minh quyền sở hữu dữ liệu, xoay session ID theo session fixation protection và xóa hoặc đánh dấu dữ liệu anonymous cũ đã được hợp nhất. Tránh giữ hai bản session lớn không cần thiết.
+After login, an application may transfer an anonymous cart to the account. Verify data ownership, rotate the session ID per session fixation protection, and delete or mark merged legacy anonymous data. Avoid retaining two oversized sessions unnecessarily.
 
-### 10.3. Không để login retry tạo nhiều reservation/session
+### 10.3. Prevent Login Retries from Creating Multiple Reservations/Sessions
 
-Client có thể retry login khi timeout. Dùng request correlation/idempotency cho admission reservation và xử lý xác thực để retry không tạo nhiều slot quota hoặc session trùng. Xóa reservation nếu authentication thất bại hoặc session save lỗi.
+Clients may retry logins on timeout. Use request correlation/idempotency for admission reservations and authentication handling so retries do not claim multiple quota slots or create duplicate sessions. Release reservations if authentication fails or session saving errors out.
 
-## 11. Kiểm thử giới hạn và áp lực tải
+## 11. Testing Limits and Load Pressure
 
-### 11.1. Kiểm thử không tạo session ngoài ý muốn
+### 11.1. Testing Zero Unintended Session Creation
 
-Gửi nhiều request tới health check, static resource, public read-only endpoint và API stateless. Xác minh repository không tăng session count. Kiểm tra `getSession(false)` và cấu hình `SessionCreationPolicy` của từng security chain.
+Send repeated requests to health checks, static resources, public read-only endpoints, and stateless APIs. Verify repository session counts do not climb. Audit `getSession(false)` usage and `SessionCreationPolicy` across every security chain.
 
-### 11.2. Kiểm thử per-principal quota
+### 11.2. Testing Per-Principal Quotas
 
-1. Cấu hình `maximumSessions(3)`.
-2. Đăng nhập cùng tài khoản trên ba browser/client.
-3. Thử đăng nhập client thứ tư.
-4. Xác minh chính sách được áp dụng: đánh dấu phiên cũ hoặc từ chối login mới.
-5. Lặp lại khi login được xử lý ở các instance khác nhau.
+1. Configure `maximumSessions(3)`.
+2. Log into the same account across three browsers/clients.
+3. Attempt logging in on a fourth client.
+4. Verify the configured policy applies: expiring the oldest session or rejecting the new login.
+5. Repeat with logins routed across different instances.
 
-### 11.3. Kiểm thử global admission quota
+### 11.3. Testing Global Admission Quotas
 
-Chạy nhiều node đồng thời gửi yêu cầu tạo session khi quota chỉ còn một slot. Chỉ một request được reserve thành công. Kiểm tra release khi session creation thất bại, lease hết hạn khi node crash và retry cùng request ID không tăng quota hai lần.
+Have multiple nodes concurrently request session creation when only one quota slot remains. Only one request may reserve successfully. Verify release when session creation fails, lease expiration when a node crashes, and idempotent retries using the same request ID without double-counting quota.
 
-### 11.4. Kiểm thử session flood
+### 11.4. Testing Session Floods
 
-Dùng load test tạo anonymous session với nhiều IP/client, client không giữ cookie và burst login. Theo dõi số session mới/giây, số session active, memory/disk, cleanup lag, eviction và latency. Xác minh rate limit trả `429` hoặc response phù hợp mà không tạo session bổ sung.
+Run load tests spawning anonymous sessions across varied IPs/clients, cookie-dropping clients, and login bursts. Track new sessions/sec, active sessions, memory/disk, cleanup lag, evictions, and latency. Verify rate limiters return `429` or appropriate responses without creating extra sessions.
 
-### 11.5. Kiểm thử payload lớn
+### 11.5. Testing Oversized Payloads
 
-Tạo session với DTO ở kích thước bình thường và vượt ngân sách. Xác minh ứng dụng từ chối hoặc rút gọn dữ liệu trước khi lưu. Đo serialization time, bytes written và repository latency.
+Create sessions with DTOs within budget and exceeding budget. Verify the application rejects or trims data prior to saving. Measure serialization time, bytes written, and repository latency.
 
-### 11.6. Kiểm thử storage saturation
+### 11.6. Testing Storage Saturation
 
-Trong môi trường test cô lập, mô phỏng Redis gần `maxmemory` hoặc database gần giới hạn disk/pool. Xác minh cảnh báo phát trước ngưỡng, lệnh ghi lỗi được xử lý an toàn, không fallback sang local session và người dùng hiện hữu không bị cấp quyền dựa trên trạng thái mặc định.
+In an isolated test environment, simulate Redis near `maxmemory` or a database near disk/pool limits. Confirm pre-threshold alerts fire, write failures are handled safely without falling back to local sessions, and existing users are not granted access based on default fallback state.
 
-## 12. Giám sát và cảnh báo
+## 12. Monitoring and Alerting
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi |
+| Metric | Meaning | Alert When |
 |---|---|---|
-| Session create rate | Tốc độ tạo session mới | Tăng đột biến so với baseline |
-| Active session count | Số session còn tồn tại | Tiến gần quota hoặc tăng liên tục |
-| Average/max payload bytes | Kích thước session | Tăng sau release hoặc vượt ngân sách |
-| Session save failures | Lỗi ghi repository | Có lỗi OOM, timeout hoặc serialization |
-| Redis memory/headroom | Dung lượng còn lại | Dưới ngưỡng vận hành đã đặt |
-| Redis evicted keys | Số key bị eviction | Bất kỳ eviction không mong muốn nào trong store session |
-| JDBC expired row backlog | Hàng hết hạn chờ cleanup | Backlog tăng hoặc cleanup lag vượt ngưỡng |
-| JDBC pool active/pending | Áp lực connection | Pending tăng, pool gần cạn |
-| Admission rejected | Số yêu cầu bị quota từ chối | Tăng đột biến hoặc tenant vượt mức thường lệ |
-| Session lookup miss | ID không còn session | Tăng bất thường sau deploy hoặc failover |
+| Session create rate | Rate of new session creation | Spikes sharply above baseline |
+| Active session count | Number of live sessions | Approaches quota or climbs continuously |
+| Average/max payload bytes | Session size | Increases after a release or breaches budget |
+| Session save failures | Repository write errors | OOM, timeout, or serialization errors appear |
+| Redis memory/headroom | Remaining capacity | Falls below configured operational threshold |
+| Redis evicted keys | Keys evicted | Any unexpected eviction in the session store |
+| JDBC expired row backlog | Expired rows awaiting cleanup | Backlog grows or cleanup lag exceeds threshold |
+| JDBC pool active/pending | Connection pressure | Pending count rises, pool nears exhaustion |
+| Admission rejected | Requests denied by quota | Spikes suddenly or a tenant exceeds normal levels |
+| Session lookup misses | IDs missing sessions | Spikes abnormally after deploy or failover |
 
-Không ghi raw session ID, cookie, access token hoặc toàn bộ session attributes vào log/metric. Dùng tenant ID đã chuẩn hóa hoặc bucket, request ID và outcome; tránh metric label có cardinality cao.
+Never log or emit raw session IDs, cookies, access tokens, or full session attributes in logs/metrics. Use normalized tenant IDs or buckets, request IDs, and outcomes; avoid high-cardinality metric labels.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Redis tăng key liên tục dù ít user login | Endpoint công khai tạo session mỗi request hoặc client không giữ cookie | Kiểm tra `getSession()`, cookie và session create rate |
-| Anonymous session flood | Bot gọi route tạo session trước xác thực | Rate limit ở WAF/gateway và admission filter trước session creation |
-| Redis OOM khi traffic tăng | Quota không có, payload lớn hoặc TTL dài | Capacity planning, quota, giảm payload và timeout hợp lý |
-| Người dùng logout ngẫu nhiên khi Redis đầy | Eviction policy xóa session hoặc write/expiration behavior không được giám sát | Dùng policy có chủ đích, tách Redis và cảnh báo eviction |
-| JDBC table tăng mãi | Cleanup job tắt/lỗi hoặc query không dùng index | Kiểm tra cron, `EXPIRY_TIME`, query plan và batch cleanup |
-| Một principal vượt giới hạn session | Registry local hoặc race condition khi login đồng thời | Dùng `SpringSessionBackedSessionRegistry` và kiểm thử đa node |
-| Global quota vẫn bị vượt | Check-then-act không nguyên tử | Atomic reservation bằng Redis script/DB transaction |
-| Quota bị kẹt sau node crash | Reservation không có lease hoặc không release | Dùng TTL lease, idempotency và reconciliation |
-| `STATELESS` nhưng vẫn phát sinh session | Code ứng dụng hoặc thư viện gọi `getSession()` | Tìm mọi call site và kiểm tra filter chain |
-| Session payload tăng sau release | Thêm object graph hoặc principal lớn | Đo bytes, lưu ID thay vì entity và đặt budget |
-| Login retry tạo nhiều session | Retry không idempotent | Correlation/idempotency key và reservation có trạng thái |
+| Redis keys grow steadily despite few logins | Public endpoint creates sessions per request or clients drop cookies | Inspect `getSession()`, cookies, and session create rate |
+| Anonymous session flood | Bots hit pre-auth session-creating routes | Rate-limit at WAF/gateway and add pre-creation admission filters |
+| Redis OOM under traffic spike | Missing quotas, large payloads, or long TTLs | Apply capacity planning, quotas, smaller payloads, and tuned timeouts |
+| Users randomly logged out when Redis fills | Eviction policy drops sessions or unmonitored writes/expirations | Use intentional eviction policy, dedicated Redis, and eviction alerts |
+| JDBC tables grow endlessly | Cleanup job disabled/failing or query skips index | Check cron, `EXPIRY_TIME`, query plans, and batch cleanup |
+| One principal exceeds session limit | Local registry or concurrent login race condition | Use `SpringSessionBackedSessionRegistry` and test multi-node |
+| Global quota still exceeded | Non-atomic check-then-act | Use atomic reservations via Redis script/DB transaction |
+| Quota leaks after node crash | Reservations lack leases or release logic | Use TTL leases, idempotency, and reconciliation |
+| `STATELESS` still spawns sessions | App code or libraries call `getSession()` | Find all call sites and audit filter chains |
+| Session payload balloons after release | Added object graphs or heavy principals | Measure bytes, store IDs instead of entities, and set budgets |
+| Login retries spawn duplicate sessions | Non-idempotent retries | Use correlation/idempotency keys and stateful reservations |
 
-## 14. Quy trình triển khai giới hạn tạo session
+## 14. Rollout Process for Session Creation Limits
 
-1. Đo baseline: session create rate, active count, payload size, TTL và storage headroom.
-2. Xác định route nào thật sự cần session; dùng `getSession(false)` cho thao tác chỉ đọc.
-3. Tách API stateless khỏi web session bằng `SessionCreationPolicy` phù hợp.
-4. Rà soát request cache, CSRF, OAuth2 và filter có thể tạo session.
-5. Đặt `maxInactiveInterval` phù hợp và xác minh Redis TTL/JDBC cleanup hoạt động.
-6. Dùng `maximumSessions` với `SpringSessionBackedSessionRegistry` để giới hạn per-principal.
-7. Đặt rate limit theo IP/route và admission gate cho anonymous/session creation.
-8. Nếu cần global/tenant quota, dùng reservation nguyên tử, lease, idempotency và reconciliation.
-9. Giới hạn kích thước session và số thuộc tính; lưu ID thay vì object graph lớn.
-10. Capacity plan Redis/JDBC, connection pool, index, eviction policy và cleanup.
-11. Kiểm thử burst, client không giữ cookie, login đồng thời, node crash và storage saturation.
-12. Theo dõi quota, session create rate, payload bytes, eviction, cleanup lag và lỗi ghi.
+1. Measure baseline: session create rate, active count, payload size, TTL, and storage headroom.
+2. Identify which routes genuinely need sessions; use `getSession(false)` for read-only checks.
+3. Separate stateless APIs from web sessions using appropriate `SessionCreationPolicy`.
+4. Audit request caches, CSRF, OAuth2, and filters capable of creating sessions.
+5. Tune `maxInactiveInterval` and verify Redis TTL/JDBC cleanup works.
+6. Use `maximumSessions` with `SpringSessionBackedSessionRegistry` to cap per-principal sessions.
+7. Enforce IP/route rate limits and admission gates on anonymous/session creation.
+8. When global/tenant quotas are needed, implement atomic reservations, leases, idempotency, and reconciliation.
+9. Cap session size and attribute counts; store IDs instead of large object graphs.
+10. Capacity-plan Redis/JDBC, connection pools, indexes, eviction policies, and cleanup.
+11. Test bursts, cookie-dropping clients, concurrent logins, node crashes, and storage saturation.
+12. Monitor quotas, session create rates, payload bytes, evictions, cleanup lag, and write failures.
 
-Giới hạn tạo session hiệu quả bắt đầu bằng việc không tạo session khi không cần, sau đó giới hạn phiên theo principal và kiểm soát tốc độ ở edge. Khi hệ thống cần quota toàn cục hoặc theo tenant, phải dùng admission reservation có tính nguyên tử và có thể phục hồi sau crash. Kết hợp timeout, payload budget, Redis/JDBC capacity planning và giám sát giúp Spring Session phục vụ nhiều instance mà không để session flood hoặc dữ liệu phình to làm cạn kho dùng chung.
+Effective session creation limiting begins by not creating sessions unnecessarily, then capping sessions per principal and rate-limiting at the edge. When systems require global or per-tenant quotas, use atomic admission reservations that recover cleanly from crashes. Combining timeouts, payload budgets, Redis/JDBC capacity planning, and observability enables Spring Session to scale across many instances without session floods or bloated payloads exhausting the shared store.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html)
 - [Spring Session — Redis Configuration and Expiration](https://docs.spring.io/spring-session/reference/configuration/redis.html)

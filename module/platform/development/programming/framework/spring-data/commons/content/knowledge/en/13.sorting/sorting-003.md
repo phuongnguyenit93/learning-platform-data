@@ -1,20 +1,20 @@
-# ignoreCase, nullHandling và mức hỗ trợ của store
+# ignoreCase, nullHandling, and Store Support Levels
 
-Trong chương **Sắp xếp** của Spring Data Commons (`SPRING_DATA_COMMONS`), `Sort.Order` mô tả nhiều hơn tên thuộc tính và hướng tăng hoặc giảm. Nó còn có thể mang yêu cầu so sánh không phân biệt hoa thường và gợi ý vị trí của giá trị null.
+In the **Sorting** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), `Sort.Order` describes more than just property names and ascending or descending directions. It can also carry a case-insensitive comparison request and hints for the placement of null values.
 
-Commons cung cấp mô hình biểu đạt chung. Module store, cách xây query, phiên bản persistence API, provider và cơ sở dữ liệu quyết định cách chuyển mô hình đó thành thứ tự thực tế. Vì vậy, cần phân biệt **metadata đã được khai báo** với **hành vi đã được kho dữ liệu thực hiện**.
+Commons provides a common expression model. The store module, query construction path, persistence API version, provider, and database determine how that model is translated into actual ordering. Therefore, you must distinguish **declared metadata** from **behavior executed by the datastore**.
 
-## 1. Một Order gồm những thông tin nào?
+## 1. What information does an Order contain?
 
-Giả sử mô hình `Customer` có các thuộc tính Java:
+Suppose the `Customer` model has the following Java properties:
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Property | Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất, không null trong các ví dụ. |
-| `displayName` | `String` | Tên hiển thị, có thể vắng mặt. |
-| `region` | `String` | Mã khu vực để lọc dữ liệu. |
+| `id` | `Long` | Unique identifier, non-null in the examples. |
+| `displayName` | `String` | Display name, may be absent. |
+| `region` | `String` | Region code for filtering data. |
 
-Có thể tạo yêu cầu sắp xếp:
+You can create a sort request:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -29,14 +29,14 @@ Sort sort = Sort.by(
 );
 ```
 
-Ý định của ví dụ:
+Intent of the example:
 
-1. So sánh tên theo hướng tăng dần.
-2. Bỏ qua khác biệt hoa/thường theo cách store thực hiện được.
-3. Đưa những giá trị tên null về cuối.
-4. Dùng ID tăng dần để phân định các bản ghi có tên được coi là bằng nhau.
+1. Compare names in ascending order.
+2. Ignore case differences in the way the store can perform it.
+3. Place null name values at the end.
+4. Use ascending ID to break ties among records considered equal by name.
 
-Có thể quan sát metadata:
+You can inspect the metadata:
 
 ```java
 System.out.println(byName.getProperty());     // displayName
@@ -45,11 +45,11 @@ System.out.println(byName.isIgnoreCase());    // true
 System.out.println(byName.getNullHandling()); // NULLS_LAST
 ```
 
-Đoạn kiểm tra này chứng minh Order đang mang những cờ mong muốn. Nó chưa kiểm chứng query được tạo, collation hay thứ tự bản ghi trả về.
+This check proves the Order carries the desired flags. It does not verify the generated query, collation, or order of returned records.
 
-Các phương thức như `ignoreCase()`, `nullsFirst()`, `nullsLast()` trả về Order mới. Vì vậy, cần giữ giá trị trả về. Xem [API Sort.Order](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.Order.html).
+Methods such as `ignoreCase()`, `nullsFirst()`, and `nullsLast()` return a new Order. Therefore, you must keep the return value. See [Sort.Order API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.Order.html).
 
-Ví dụ giá trị trả về bị bỏ quên:
+Example where the return value is forgotten:
 
 ```java
 Sort.Order order = Sort.Order.asc("displayName");
@@ -58,61 +58,61 @@ order.ignoreCase();
 order.nullsLast();
 ```
 
-Trong đoạn này, biến `order` vẫn trỏ tới cấu hình ban đầu. Cách viết đúng là gán lại hoặc nối chuỗi như ví dụ đầu.
+In this snippet, the `order` variable still points to the initial configuration. The proper way is to reassign or chain calls as in the first example.
 
-## 2. ignoreCase tác động đến so sánh khi sắp xếp
+## 2. ignoreCase affects comparison during sorting
 
-`ignoreCase()` thể hiện yêu cầu sắp xếp không phân biệt hoa/thường đối với thuộc tính thích hợp, thường là chuỗi.
+`ignoreCase()` expresses a case-insensitive sorting request for an appropriate property, typically a string.
 
-Ví dụ một store có thể chuyển yêu cầu đó thành so sánh dựa trên:
+For example, a store might translate that request into a comparison based on:
 
 ```text
 lower(displayName)
 ```
 
-Một store khác có thể cần cấu hình collation. Không nên đồng nhất cờ Commons với một cú pháp SQL cố định trong mọi module.
+Another store might require collation configuration. Do not equate the Commons flag with a fixed SQL syntax across all modules.
 
-### Không phải một điều kiện lọc
+### Not a filter predicate
 
-Hai yêu cầu sau khác nhau:
+The following two requests are different:
 
 ```java
 List<Customer> findByDisplayNameIgnoreCase(String displayName);
 ```
 
-và:
+and:
 
 ```java
 Sort.Order.asc("displayName").ignoreCase();
 ```
 
-Ở method đầu, `IgnoreCase` nằm trong predicate của derived query và liên quan đến việc khớp giá trị, nếu module hỗ trợ.
+In the first method, `IgnoreCase` belongs to the derived query's predicate and relates to value matching, if supported by the module.
 
-Ở Order thứ hai, cờ liên quan đến cách so sánh thứ tự. Nó không tự thêm điều kiện tìm kiếm và không làm query chỉ chọn những tên bằng nhau.
+In the second Order, the flag relates to how ordering comparison is performed. It does not add a search filter and does not make the query select only matching names.
 
-### Không tự chuẩn hóa dữ liệu lưu trữ
+### Does not automatically normalize stored data
 
-Đặt `ignoreCase()` không có nghĩa:
+Setting `ignoreCase()` does not mean:
 
-- Tên trong database được đổi thành chữ thường.
-- Giá trị entity trả về được đổi cách viết.
-- Chuỗi được trim hoặc bỏ dấu.
-- Mọi quy tắc Unicode và mọi ngôn ngữ được xử lý giống nhau.
-- Cờ này có ý nghĩa thích hợp với kiểu số, thời điểm hoặc mọi kiểu tùy chỉnh.
+- Names in the database are converted to lowercase.
+- Returned entity values have their casing altered.
+- Strings are trimmed or stripped of diacritics.
+- All Unicode rules and all languages are handled identically.
+- This flag makes sense for numeric, temporal, or arbitrary custom types.
 
-Với tên tiếng Việt, cần xác định riêng yêu cầu về hoa/thường, dấu và thứ tự ngôn ngữ. Chỉ một cờ ignoreCase chưa mô tả đầy đủ các lựa chọn đó.
+For Vietnamese names, requirements regarding casing, diacritics, and locale ordering must be specified separately. A single ignoreCase flag does not fully describe those choices.
 
-## 3. nullHandling là gợi ý về vị trí null
+## 3. nullHandling is a hint about null placement
 
-`Sort.NullHandling` có ba giá trị:
+`Sort.NullHandling` has three values:
 
-| Giá trị | Ý định |
+| Value | Intent |
 | --- | --- |
-| `NATIVE` | Để store quyết định cách đặt null. |
-| `NULLS_FIRST` | Yêu cầu null đứng trước các giá trị không null. |
-| `NULLS_LAST` | Yêu cầu null đứng sau các giá trị không null. |
+| `NATIVE` | Let the store decide how to place nulls. |
+| `NULLS_FIRST` | Request nulls to appear before non-null values. |
+| `NULLS_LAST` | Request nulls to appear after non-null values. |
 
-Các cách khai báo tương ứng:
+The corresponding declarations:
 
 ```java
 Sort.Order nativeOrder =
@@ -125,33 +125,33 @@ Sort.Order nullsLast =
     Sort.Order.asc("displayName").nullsLast();
 ```
 
-API gọi đây là các **hint**. Khả năng thực hiện phụ thuộc datastore và đường xử lý query. Xem [API Sort.NullHandling](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.NullHandling.html).
+The API calls these **hints**. Execution capability depends on the datastore and query processing path. See [Sort.NullHandling API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.NullHandling.html).
 
-`NATIVE` không có nghĩa bật native SQL query. Nó chỉ giao chính sách vị trí null cho store trong ngữ cảnh truy vấn hiện tại.
+`NATIVE` does not mean enabling a native SQL query. It simply delegates the null-placement policy to the store in the current query context.
 
-### Hướng sort và vị trí null là hai lựa chọn riêng
+### Sort direction and null placement are two separate choices
 
-Nếu được hỗ trợ đúng theo yêu cầu:
+If supported exactly as requested:
 
 ```java
 Sort.Order.desc("displayName").nullsLast();
 ```
 
-biểu đạt các tên không null theo hướng giảm dần, rồi mới tới những bản ghi có tên null.
+expresses non-null names in descending order, followed by records with null names.
 
-Không suy rằng null luôn đứng cuối khi ASC hoặc luôn đứng đầu khi DESC trên mọi store. Đó có thể là mặc định của một hệ cụ thể, không phải quy tắc chung của Commons.
+Do not infer that nulls always come last on ASC or always come first on DESC on every store. That may be the default of one specific system, not a universal Commons rule.
 
-### Không loại bỏ bản ghi null
+### Does not filter out null records
 
-`nullsLast()` thay đổi vị trí mong muốn của bản ghi có giá trị null; nó không thêm điều kiện `IS NOT NULL`.
+`nullsLast()` changes the desired position of records with null values; it does not add an `IS NOT NULL` condition.
 
-Trong Java, null, chuỗi rỗng `""` và chuỗi chỉ có khoảng trắng là các giá trị khác nhau. Việc store hoặc mapping có chuẩn hóa chúng hay không cần được xét riêng. Không dùng nullHandling như một cơ chế dọn dữ liệu.
+In Java, null, the empty string `""`, and whitespace-only strings are distinct values. Whether the store or mapping normalizes them must be evaluated separately. Do not use nullHandling as a data-cleaning mechanism.
 
-Các annotation nullability trong mã Java cũng không quyết định vị trí null khi sort.
+Nullability annotations in Java code also do not determine null position during sorting.
 
-## 4. Kết hợp ignoreCase, nullHandling và tiêu chí phụ
+## 4. Combining ignoreCase, nullHandling, and secondary criteria
 
-Dùng tập dữ liệu cố định:
+Use a fixed dataset:
 
 | id | displayName |
 | --- | --- |
@@ -162,23 +162,23 @@ Dùng tập dữ liệu cố định:
 | 15 | BINH |
 | 16 | an |
 
-Giả sử môi trường thực hiện đúng hợp đồng sau:
+Assume the environment implements the following contract accurately:
 
 ```text
-Tên tăng dần không phân biệt hoa/thường.
-Tên null đứng cuối.
-Các tên được coi là bằng nhau được phân định bằng id tăng dần.
+Names ascending, case-insensitive.
+Null names last.
+Names considered equal are broken by id ascending.
 ```
 
-Kỳ vọng thứ tự ID:
+Expected ID order:
 
 ```text
 11, 12, 16, 13, 15, 14
 ```
 
-Nhóm `An/an` có ba phần tử; nhóm `Binh/BINH` có hai phần tử. Tiêu chí ID tạo thứ tự bên trong mỗi nhóm.
+The `An/an` group has three elements; the `Binh/BINH` group has two elements. The ID criterion establishes order within each group.
 
-Nếu đổi riêng hướng tên thành DESC nhưng vẫn giữ `NULLS_LAST` và ID ASC:
+If you change only the name direction to DESC while keeping `NULLS_LAST` and ID ASC:
 
 ```java
 Sort sort = Sort.by(
@@ -187,85 +187,85 @@ Sort sort = Sort.by(
 );
 ```
 
-thì kỳ vọng trong mô hình so sánh này là:
+then the expectation under this comparison model is:
 
 ```text
 13, 15, 11, 12, 16, 14
 ```
 
-Không đơn giản đảo ngược toàn bộ danh sách ASC: tiêu chí ID vẫn tăng dần và null vẫn được yêu cầu đứng cuối.
+You do not simply reverse the entire ASC list: the ID criterion remains ascending and nulls are still requested at the end.
 
-Các thứ tự trên là kỳ vọng cho bộ dữ liệu ASCII đã nêu và hợp đồng so sánh giả định. Với dữ liệu có dấu hoặc ký tự ngôn ngữ khác, phải xác định collation tương ứng trước khi chốt kỳ vọng.
+The orders above are expectations for the stated ASCII dataset and assumed comparison contract. For data with diacritics or other locale characters, determine the corresponding collation before locking in expectations.
 
-## 5. Mức hỗ trợ phụ thuộc cả phiên bản và đường xây query
+## 5. Support level depends on both version and query construction path
 
-Có thể hình dung các bước:
+You can visualize the steps:
 
 ```text
 Sort.Order
-  -> module nhận Sort
-  -> chuyển thành Criteria, chuỗi query hoặc lệnh của store
-  -> provider/driver xử lý
-  -> store so sánh theo kiểu dữ liệu và collation
+  -> module receives Sort
+  -> translates to Criteria, query string, or store command
+  -> provider/driver processes
+  -> store compares according to data type and collation
 ```
 
-Một hạn chế ở bất kỳ bước nào đều có thể làm yêu cầu bị từ chối hoặc không có hiệu lực như người viết mong đợi.
+A limitation at any step can cause the request to be rejected or fail to take effect as the author expected.
 
-### Ví dụ cụ thể ở đường Criteria của Spring Data JPA
+### Concrete example in Spring Data JPA's Criteria path
 
-Trong nhánh mã nguồn Spring Data JPA `3.5.x`, `QueryUtils.toJpaOrder(...)` từ chối null handling khác `NATIVE` bằng `UnsupportedOperationException`. Cùng đường xử lý đó áp dụng ignoreCase bằng biểu thức lower khi thuộc tính là String. Xem [QueryUtils của nhánh 3.5.x](https://github.com/spring-projects/spring-data-jpa/blob/3.5.x/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/QueryUtils.java).
+In the Spring Data JPA `3.5.x` source branch, `QueryUtils.toJpaOrder(...)` rejects null handling other than `NATIVE` with `UnsupportedOperationException`. That same path applies ignoreCase using a lower expression when the property is a String. See [QueryUtils on the 3.5.x branch](https://github.com/spring-projects/spring-data-jpa/blob/3.5.x/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/QueryUtils.java).
 
-Ở tag `4.1.0`, đường Criteria tương ứng chuyển hint sang `jakarta.persistence.criteria.Nulls` và truyền vào các overload của CriteriaBuilder; biểu thức String có ignoreCase vẫn đi qua lower. Xem [QueryUtils tại tag 4.1.0](https://github.com/spring-projects/spring-data-jpa/blob/4.1.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/QueryUtils.java).
+At tag `4.1.0`, the corresponding Criteria path converts the hint to `jakarta.persistence.criteria.Nulls` and passes it into CriteriaBuilder overloads; String expressions with ignoreCase still go through lower. See [QueryUtils at tag 4.1.0](https://github.com/spring-projects/spring-data-jpa/blob/4.1.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/QueryUtils.java).
 
-Hai ví dụ cho thấy không nên kết luận chung rằng “JPA luôn hỗ trợ” hoặc “JPA luôn không hỗ trợ” từ một kinh nghiệm ở một phiên bản.
+These two examples show why you should not generalize that "JPA always supports" or "JPA never supports" based on experience with a single version.
 
-| Bằng chứng quan sát | Kết luận có thể rút ra |
+| Observed evidence | Conclusion you can draw |
 | --- | --- |
-| Tạo Order thành công | Metadata Commons đã được biểu đạt. |
-| Một phiên bản chuyển hint vào Criteria API | Có đường chuyển tiếp ở phiên bản đó; vẫn cần môi trường provider tương thích. |
-| Một đường Criteria từ chối hint | Đường đó không đáp ứng yêu cầu bằng hint này. |
-| Một native query chạy đúng | Query và store cụ thể có thể thực hiện thứ tự đã viết. |
-| Một test trên store khác chạy đúng | Chưa đủ chứng minh môi trường đang triển khai có cùng hành vi. |
+| Order creation succeeds | Commons metadata has been expressed. |
+| A version forwards the hint to Criteria API | A forwarding path exists in that version; a compatible provider environment is still needed. |
+| A Criteria path rejects the hint | That path cannot satisfy the requirement via this hint. |
+| A native query runs properly | The specific query and store can execute the written order. |
+| A test on another store passes | Not sufficient proof that the deployment environment behaves identically. |
 
-Không suy khả năng của declared JPQL, native query và derived query chỉ từ một đường Criteria. Khi chẩn đoán, ghi rõ phiên bản, loại query và provider thay vì chỉ ghi tên module.
+Do not infer the capabilities of declared JPQL, native queries, and derived queries from a Criteria path alone. When diagnosing, note the exact version, query type, and provider rather than just the module name.
 
-## 6. Collation mô tả nhiều hơn bỏ qua hoa/thường
+## 6. Collation describes more than case insensitivity
 
-Collation quy định cách so sánh chuỗi. Tùy store và cấu hình, nó có thể liên quan đến:
+Collation governs how strings are compared. Depending on the store and configuration, it can involve:
 
-- Ngôn ngữ hoặc locale.
-- Phân biệt hoa/thường.
-- Phân biệt dấu.
-- Cách xử lý khoảng trắng, dấu câu hoặc chuỗi số.
-- Chuẩn hóa và so sánh ký tự Unicode.
+- Language or locale.
+- Case sensitivity.
+- Diacritic sensitivity.
+- Handling of whitespace, punctuation, or numeric substrings.
+- Unicode normalization and character comparison.
 
-Vì vậy, hai môi trường đều được mô tả là “case-insensitive” vẫn có thể cho thứ tự khác nhau ở một số dữ liệu.
+Therefore, two environments both described as "case-insensitive" can still yield different orders for certain data.
 
-### Ví dụ ở MongoDB
+### Example in MongoDB
 
-Spring Data MongoDB có abstraction `Collation` cho những quy tắc so sánh chuỗi của MongoDB. Có thể áp dụng qua tùy chọn query/operation và những cơ chế repository mà module hỗ trợ.
+Spring Data MongoDB has a `Collation` abstraction for MongoDB's string comparison rules. It can be applied via query/operation options and repository mechanisms supported by the module.
 
-Điểm cần chú ý là collation áp dụng cho cả operation, không phải một cờ tùy ý trên từng field. Nếu đổi collation để phục vụ sort, cần xét cả ảnh hưởng đến các phép so sánh chuỗi trong operation đó.
+An important note is that collation applies to the entire operation, not as an arbitrary per-field flag. If you change collation to serve sorting, also consider its impact on string comparisons within that operation.
 
-Collation của index cũng phải phù hợp với operation để index phục vụ những phép so sánh cần thiết. Xem [Spring Data MongoDB — Collations](https://docs.spring.io/spring-data/mongodb/reference/mongodb/collation.html).
+Index collation must also match the operation so that the index can serve the required comparisons. See [Spring Data MongoDB — Collations](https://docs.spring.io/spring-data/mongodb/reference/mongodb/collation.html).
 
-Không mặc định rằng `Sort.Order.ignoreCase()` được dịch thành mọi cấu hình collation cần cho nghiệp vụ. Với store có cơ chế riêng, hãy dùng và kiểm chứng cơ chế của module.
+Do not assume that `Sort.Order.ignoreCase()` is translated into every collation configuration needed by the business. For stores with their own mechanisms, use and verify the module's mechanism.
 
-### Với dữ liệu tiếng Việt
+### With Vietnamese data
 
-Nếu sản phẩm yêu cầu sắp xếp tên theo quy tắc tiếng Việt, cần ghi rõ những trường hợp cần phân biệt, chẳng hạn:
+If the product requires sorting names according to Vietnamese rules, explicitly document cases that must be distinguished, such as:
 
 ```text
 An, an, Án
 Dang, Đặng
-Chuỗi có dấu được biểu diễn bằng các dạng Unicode khác nhau
+Diacritic strings represented in different Unicode forms
 ```
 
-Không chốt thứ tự các giá trị này chỉ từ tên cờ ignoreCase. Chọn quy tắc so sánh rồi xây bộ dữ liệu kiểm chứng phù hợp.
+Do not finalize the ordering of these values solely from the ignoreCase flag name. Choose the comparison rule and then build an appropriate verification dataset.
 
-## 7. Áp dụng Sort vào repository khi đường truy vấn hỗ trợ
+## 7. Applying Sort to a repository when the query path supports it
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import java.util.List;
@@ -287,7 +287,7 @@ public interface CustomerRepository
 }
 ```
 
-Với môi trường đã xác nhận hỗ trợ hợp đồng sort đang chọn:
+In an environment confirmed to support the chosen sort contract:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -304,23 +304,23 @@ Pageable request = PageRequest.of(0, 3, sort);
 Page<Customer> page = repository.findByRegion("SOUTH", request);
 ```
 
-Tên `displayName` là thuộc tính Java của mô hình. Không tự thay bằng tên cột SQL `display_name` trong Sort của derived query.
+`displayName` is the Java property of the model. Do not replace it with the SQL column name `display_name` in a derived query's Sort.
 
-Với query có `Pageable`, đặt Sort vào Pageable. Không thêm một tham số Sort riêng bên cạnh Pageable trong cùng query method.
+For queries with `Pageable`, place Sort inside Pageable. Do not add a separate Sort parameter alongside Pageable in the same query method.
 
-Các cờ được đặt trên từng Order. `ignoreCase()` ở Order của displayName không có nghĩa mọi tiêu chí khác, chẳng hạn ID, cũng được chuyển sang so sánh chuỗi.
+Flags are set on individual Order instances. `ignoreCase()` on the displayName Order does not mean other criteria, such as ID, are also switched to string comparison.
 
-### Phân trang cần thứ tự đầy đủ
+### Pagination requires a total ordering
 
-Khi bỏ qua hoa/thường, nhiều giá trị tên khác cách viết có thể nằm trong cùng nhóm so sánh. Tiêu chí ID giúp tạo thứ tự đầy đủ cho bộ dữ liệu đang xét.
+When ignoring letter case, multiple name values with different spellings can fall into the same comparison group. The ID criterion provides a complete ordering for the dataset under consideration.
 
-Nó không đóng băng dữ liệu giữa hai yêu cầu trang. Nếu dữ liệu thay đổi, cơ chế phân trang và mức nhất quán vẫn cần được thiết kế theo yêu cầu nghiệp vụ.
+It does not freeze data between two page requests. If data changes, pagination strategy and consistency guarantees still need to be designed around business requirements.
 
-## 8. Khi cần biểu đạt thứ tự trực tiếp tại store
+## 8. When you need to express ordering directly in the store
 
-Nếu đường query đang dùng chưa đáp ứng hợp đồng bằng các hint, một lựa chọn là khai báo truy vấn hoặc triển khai custom repository theo đúng khả năng store.
+If the current query path does not satisfy the contract via hints, one option is to declare a query or implement a custom repository tailored to the store's exact capabilities.
 
-Ví dụ SQL **riêng cho PostgreSQL**, giả sử bảng có các cột `id`, `display_name`, `region`:
+**PostgreSQL-specific** SQL example, assuming the table has columns `id`, `display_name`, `region`:
 
 ```sql
 SELECT id, display_name, region
@@ -329,23 +329,23 @@ ORDER BY lower(display_name) ASC NULLS LAST,
          id ASC;
 ```
 
-Query viết trực tiếp ba quyết định:
+The query writes three decisions directly:
 
-- Dùng lower của PostgreSQL làm biểu thức so sánh tên.
-- Đặt null cuối.
-- Phân định các giá trị bằng nhau bằng ID.
+- Use PostgreSQL's `lower` as the name comparison expression.
+- Place nulls last.
+- Break ties on equal values using ID.
 
-PostgreSQL cho phép chỉ định `NULLS FIRST` hoặc `NULLS LAST` cho từng biểu thức ORDER BY. Xem [PostgreSQL — Sorting Rows](https://www.postgresql.org/docs/current/queries-order.html).
+PostgreSQL allows specifying `NULLS FIRST` or `NULLS LAST` per ORDER BY expression. See [PostgreSQL — Sorting Rows](https://www.postgresql.org/docs/current/queries-order.html).
 
-Hàm lower của PostgreSQL hoạt động theo quy tắc locale của database. Không xem nó là một phép bỏ dấu hoặc case folding toàn diện cho mọi Unicode. Xem [PostgreSQL — String Functions](https://www.postgresql.org/docs/current/functions-string.html).
+PostgreSQL's `lower` function operates according to the database's locale rules. Do not treat it as diacritic stripping or comprehensive case folding for all Unicode. See [PostgreSQL — String Functions](https://www.postgresql.org/docs/current/functions-string.html).
 
-Đây là phương án theo store cụ thể. Khi đưa vào Spring Data JPA native query hoặc một adapter khác, cần cấu hình binding, mapping và kiểu kết quả tương ứng.
+This is a store-specific approach. When putting it into a Spring Data JPA native query or another adapter, configure the corresponding bindings, mappings, and result types.
 
-Nếu query còn có điều kiện lọc, phân trang hoặc query đếm riêng, phải giữ hợp đồng nhất quán giữa các phần đó. Việc chuyển sang query tường minh không tự giải quyết mọi vấn đề mapping và hiệu năng.
+If the query also has filter predicates, pagination, or a separate count query, keep the contract consistent across all those parts. Switching to an explicit query does not automatically solve all mapping and performance issues.
 
-## 9. Java Comparator có phạm vi sử dụng khác với sort ở store
+## 9. Java Comparator has a different scope from store sorting
 
-Với một tập dữ liệu nhỏ đã được chủ động tải đầy đủ, có thể sắp xếp trong bộ nhớ:
+For a small dataset intentionally loaded in full, you can sort in memory:
 
 ```java
 import java.util.ArrayList;
@@ -363,21 +363,21 @@ List<Customer> sorted = new ArrayList<>(customers);
 sorted.sort(comparator);
 ```
 
-Giả định `customers` là toàn bộ tập cần sắp xếp và ID không null.
+This assumes `customers` is the complete set to sort and ID is non-null.
 
-Comparator này thực hiện quy tắc Java đã chọn; nó không bảo đảm giống collation của database.
+This Comparator applies the chosen Java rules; it does not guarantee matching database collation.
 
-### Không sort lại từng trang để thay thế sort toàn bộ tập
+### Do not re-sort individual pages as a substitute for sorting the whole set
 
-Nếu database đã chọn một trang theo thứ tự khác, sort nội dung của riêng trang đó không đưa những bản ghi thuộc trang khác về vị trí đúng.
+If the database already selected a page using a different order, sorting the contents of that single page will not bring records belonging to other pages into the right position.
 
-Ví dụ, trang đầu đã lấy một bản ghi null nhưng bỏ lại một tên không null ở trang sau. Đưa null xuống cuối trang đầu vẫn không làm thứ tự toàn bộ kết quả đáp ứng “null đứng cuối”.
+For example, the first page might have picked up a null record while leaving a non-null name on a later page. Moving null to the end of the first page still fails to satisfy "nulls last" across the entire result set.
 
-Vì vậy, lựa chọn xử lý Java cần được gắn với hợp đồng rõ ràng: dữ liệu đầy đủ trong bộ nhớ, hoặc một cơ chế tổng hợp khác đã được thiết kế có chủ đích.
+Therefore, choosing Java-side processing must be tied to a clear contract: full data in memory, or another intentionally designed aggregation mechanism.
 
-### Đảo hướng và null cần giữ đúng thứ tự thao tác
+### Reversing direction and nulls requires preserving operation order
 
-Nếu muốn giảm dần tên nhưng null vẫn cuối trong Comparator, đảo comparator của các giá trị không null trước khi bọc:
+If you want descending names while keeping nulls last in a Comparator, reverse the comparator of non-null values before wrapping:
 
 ```java
 Comparator<String> namesDescendingWithNullLast =
@@ -386,11 +386,11 @@ Comparator<String> namesDescendingWithNullLast =
     );
 ```
 
-Đảo toàn bộ một comparator đã bọc nullsLast sẽ đảo cả vị trí null. Đây là một ví dụ cho thấy hướng của giá trị thường và vị trí null phải được đọc riêng ở từng API.
+Reversing a comparator already wrapped with nullsLast reverses the null position as well. This is an example showing why normal value direction and null position must be read separately in each API.
 
-## 10. Kiểm chứng metadata và kiểm chứng store trả lời hai câu hỏi khác nhau
+## 10. Metadata verification and store verification answer two different questions
 
-Một kiểm tra metadata có thể xác nhận:
+A metadata check can confirm:
 
 ```text
 property     = displayName
@@ -399,80 +399,80 @@ ignoreCase   = true
 nullHandling = NULLS_LAST
 ```
 
-Để xác nhận hành vi, cần gọi query thật trên module và môi trường store phù hợp.
+To verify behavior, you must run a real query against the appropriate module and store environment.
 
-Một tập ca đại diện:
+A representative set of cases:
 
-| Ca dữ liệu hoặc cấu hình | Điều cần quan sát |
+| Data or configuration case | What to observe |
 | --- | --- |
-| An và an | Có được coi như cùng nhóm so sánh theo hợp đồng không. |
-| Hai giá trị tên bằng nhau | Tiêu chí ID có phân định thứ tự đúng không. |
-| Null cùng tên không null | Null có đứng theo vị trí đã công bố không. |
-| DESC kết hợp NULLS_LAST | Null có vẫn ở cuối hay chỉ bị đảo theo mặc định store. |
-| Chuỗi rỗng, khoảng trắng, null | Có bị nhập nhằng bởi mapping hoặc quy tắc store không. |
-| Tên có dấu và khác dạng Unicode | Collation có đáp ứng quy tắc ngôn ngữ đã chọn không. |
-| Lấy nhiều trang từ dữ liệu cố định | Thứ tự xuyên trang có nhất quán với query chung không. |
-| Hint chưa được hỗ trợ | Ứng dụng có phản ánh đúng giới hạn thay vì âm thầm đổi hợp đồng không. |
+| An and an | Are they treated as the same comparison group per the contract? |
+| Two equal name values | Does the ID criterion break ties correctly? |
+| Null alongside non-null names | Do nulls appear at the declared position? |
+| DESC combined with NULLS_LAST | Are nulls still last or simply inverted by store default? |
+| Empty string, whitespace, null | Are they conflated by mapping or store rules? |
+| Names with diacritics and different Unicode forms | Does collation satisfy the chosen language rules? |
+| Fetching multiple pages from fixed data | Is cross-page order consistent with the overall query? |
+| Unsupported hint | Does the application reflect the limitation accurately instead of silently changing the contract? |
 
-Khi môi trường sử dụng JPA, cần ghi nhận phiên bản JPA module, provider và loại query. Khi dùng MongoDB, ghi nhận collation và cấu hình index liên quan. Một test chỉ in Sort không thay thế được các kiểm chứng này.
+When the environment uses JPA, record the JPA module version, provider, and query type. When using MongoDB, record the collation and related index configuration. A test that merely prints Sort cannot replace these verifications.
 
-Nếu dùng database thay thế trong kiểm thử, cần đánh giá những khác biệt về null ordering và collation trước khi dùng kết quả đó để kết luận cho môi trường triển khai.
+If using a substitute database in testing, evaluate differences in null ordering and collation before using those results to draw conclusions about the deployment environment.
 
-## 11. Thiết kế hợp đồng sắp xếp và xử lý giới hạn hỗ trợ
+## 11. Designing the sorting contract and handling support limits
 
-Một yêu cầu đủ rõ có thể viết:
+A sufficiently clear requirement can be written as:
 
 ```text
-Trong tập khách hàng của khu vực được chọn:
-- tên tăng dần theo quy tắc so sánh đã xác định;
-- không phân biệt hoa/thường theo quy tắc đó;
-- tên null ở cuối;
-- ID tăng dần khi tên được coi là bằng nhau.
+Within the set of customers for the selected region:
+- names ascending according to the defined comparison rule;
+- case-insensitive according to that rule;
+- null names at the end;
+- ID ascending when names are considered equal.
 ```
 
-Sau đó chọn một cách thực hiện đáp ứng hợp đồng trên môi trường thực tế.
+Then choose an implementation approach that meets the contract in the real environment.
 
-Nếu store hoặc đường query không hỗ trợ, các lựa chọn có thể là:
+If the store or query path does not support it, options can include:
 
-1. Dùng query tường minh hoặc API store phù hợp.
-2. Thiết kế một khóa sắp xếp được chuẩn hóa theo quy tắc nghiệp vụ và quản lý đồng bộ với dữ liệu gốc.
-3. Xử lý trong bộ nhớ khi quy mô và phạm vi dữ liệu cho phép.
-4. Công bố một chính sách fallback khác nếu sản phẩm chấp nhận và phía gọi hiểu được thay đổi.
+1. Using an explicit query or appropriate store API.
+2. Designing a normalized sort key according to business rules and keeping it synchronized with the source data.
+3. Processing in memory when data volume and scope allow.
+4. Declaring a different fallback policy if the product accepts it and callers understand the change.
 
-Không nên bắt một lỗi “không hỗ trợ”, bỏ ignoreCase/nullHandling rồi tiếp tục như thể đã thực hiện đầy đủ yêu cầu ban đầu.
+You should not catch an "unsupported" error, drop ignoreCase/nullHandling, and proceed as if the original requirement had been fully satisfied.
 
-Về hiệu năng, biểu thức so sánh, collation và thứ tự null có thể ảnh hưởng cách store dùng index hoặc thực hiện sort. Kiểm tra query và kế hoạch thực thi thực tế; không suy rằng thêm cờ luôn miễn phí hoặc luôn làm mất index.
+Regarding performance, comparison expressions, collation, and null ordering can affect how the store uses indexes or executes sorts. Inspect the actual query and execution plan; do not assume adding flags is always free or always invalidates indexes.
 
-## 12. Thực hành với bộ dữ liệu trong bài
+## 12. Practice with the dataset in this lesson
 
-Với các ID 11 đến 16 đã nêu, hãy viết và đối chiếu ba yêu cầu:
+Using IDs 11 through 16 stated earlier, write and compare three requests:
 
-**Yêu cầu A:** tên ASC, không phân biệt hoa/thường, null cuối, ID ASC.
+**Request A:** name ASC, case-insensitive, nulls last, ID ASC.
 
 ```text
-Kỳ vọng theo mô hình so sánh đã chọn:
+Expectation under the chosen comparison model:
 11, 12, 16, 13, 15, 14
 ```
 
-**Yêu cầu B:** tên DESC, không phân biệt hoa/thường, null cuối, ID ASC.
+**Request B:** name DESC, case-insensitive, nulls last, ID ASC.
 
 ```text
-Kỳ vọng:
+Expectation:
 13, 15, 11, 12, 16, 14
 ```
 
-**Yêu cầu C:** tên ASC, không phân biệt hoa/thường, null đầu, ID ASC.
+**Request C:** name ASC, case-insensitive, nulls first, ID ASC.
 
 ```text
-Kỳ vọng:
+Expectation:
 14, 11, 12, 16, 13, 15
 ```
 
-Với mỗi yêu cầu, trả lời riêng:
+For each request, answer separately:
 
-- Đối tượng Sort có mang đúng các cờ không?
-- Đường query và phiên bản đang dùng có tiếp nhận được chúng không?
-- Thứ tự kết quả thực tế có đáp ứng hợp đồng không?
-- Các kết luận có còn đúng khi thêm tên có dấu hoặc đổi store không?
+- Does the Sort object carry the right flags?
+- Can the query path and version in use accept them?
+- Does the actual result order satisfy the contract?
+- Do the conclusions still hold when adding names with diacritics or switching stores?
 
-Bộ câu hỏi này giữ rõ trách nhiệm của Commons, module và quy tắc so sánh tại store khi triển khai sắp xếp có ignoreCase và nullHandling.
+This set of questions keeps the responsibilities of Commons, the module, and the store's comparison rules clear when implementing sorting with ignoreCase and nullHandling.

@@ -1,51 +1,51 @@
-# Thiết kế trạng thái phiên để việc kết thúc có thể xử lý lặp an toàn
+# Designing Session State for Idempotent Termination
 
-Spring Session lưu và khôi phục phiên Servlet thông qua một `SessionRepository` dùng chung như Redis hoặc JDBC. Khi người dùng đăng xuất, phiên hết hạn hoặc quản trị viên thu hồi phiên, nhiều request và nhiều instance có thể cùng tham gia xử lý. Một request có thể bị gửi lại, trình duyệt có thể retry, sự kiện có thể đến muộn hoặc một worker có thể chạy lại sau lỗi. Vì vậy, logic kết thúc phiên cần được thiết kế sao cho một thao tác được thực hiện nhiều lần vẫn dẫn đến cùng kết quả cuối cùng.
+Spring Session saves and restores Servlet sessions via a shared `SessionRepository` such as Redis or JDBC. When a user logs out, a session expires, or an administrator revokes a session, multiple requests and multiple instances may participate in handling it. A request may be re-sent, a browser may retry, an event may arrive late, or a worker may rerun after an error. Therefore, session termination logic must be designed so that performing an operation multiple times still leads to the same final outcome.
 
-Đó là tính **idempotent** (xử lý lặp an toàn). Với thao tác kết thúc phiên, yêu cầu thường là: sau lần xử lý đầu tiên, session ID không còn khôi phục được phiên; các lần gọi tiếp theo không tạo lại phiên, không làm hỏng trạng thái bảo mật và không lặp lại tác dụng phụ nguy hiểm. Ứng dụng cần xác định rõ trạng thái phiên, ai có quyền chuyển trạng thái, thao tác nào phải chạy đúng một lần về mặt nghiệp vụ và cách xử lý request đồng thời.
+That property is **idempotency** (safe repeated execution). For session termination, the requirement is typically: after the first execution, the session ID can no longer restore the session; subsequent calls do not recreate the session, do not corrupt security state, and do not repeat dangerous side effects. The application must clearly define session state, who is authorized to transition states, which operations must execute business-wise exactly once, and how to handle concurrent requests.
 
-## 1. Idempotent có nghĩa gì trong vòng đời phiên?
+## 1. What Does Idempotency Mean in the Session Lifecycle?
 
-Một thao tác là idempotent nếu thực hiện một lần hay nhiều lần đều tạo ra cùng trạng thái hiệu lực. Ví dụ, yêu cầu đăng xuất một phiên đã đăng xuất vẫn có thể trả về kết quả thành công vì mục tiêu cuối cùng — phiên không còn hoạt động — đã đạt được.
+An operation is idempotent if executing it once or multiple times produces the same effective state. For example, requesting to log out an already-logged-out session can still return a success result because the desired end state—the session is no longer active—has already been achieved.
 
-So sánh hai cách xử lý:
+Compare two handling approaches:
 
-| Tình huống | Xử lý không idempotent | Xử lý idempotent |
+| Scenario | Non-Idempotent Handling | Idempotent Handling |
 |---|---|---|
-| Người dùng bấm đăng xuất hai lần | Lần hai trả lỗi không nhất quán hoặc phát sinh lỗi nội bộ | Lần hai được xem là phiên đã kết thúc |
-| Trình duyệt retry do mất response | Có thể lặp tác dụng phụ như gửi thông báo hoặc ghi audit hai lần | Kết quả nghiệp vụ được nhận diện là đã xử lý |
-| Hai instance cùng thu hồi một session | Một instance xóa, instance kia lỗi vì dữ liệu đã mất | Cả hai cùng hội tụ về trạng thái đã thu hồi |
-| Worker xử lý lại sự kiện hết hạn | Dọn dữ liệu phụ trợ nhiều lần gây lỗi | Handler kiểm tra trạng thái và chạy lặp an toàn |
-| Phiên đã hết TTL trước khi logout | Endpoint báo lỗi dù mục tiêu đã đạt | Không tìm thấy phiên được xem là đã kết thúc |
+| User clicks logout twice | Second attempt returns an inconsistent error or throws an internal error | Second attempt treats the session as already terminated |
+| Browser retries due to lost response | Side effects like sending notifications or writing audits may happen twice | Business result is recognized as already processed |
+| Two instances revoke the same session | One instance deletes, the other fails because data is gone | Both converge to the revoked state |
+| Worker reprocesses expiration event | Auxiliary data cleanup runs repeatedly and fails | Handler checks state and executes safely on repeat |
+| Session TTL expired before logout | Endpoint reports an error even though the goal is met | Missing session is treated as already terminated |
 
-Idempotent không có nghĩa mọi lệnh phải trả cùng mã HTTP hoặc không bao giờ phát sinh lỗi hạ tầng. Nó có nghĩa ứng dụng định nghĩa rõ kết quả mong muốn và không làm thay đổi trạng thái sai khi thao tác được gửi lại. Nếu Redis hoặc JDBC đang không truy cập được, ứng dụng chưa thể khẳng định đã thu hồi thành công chỉ vì request logout được gọi nhiều lần.
+Idempotency does not mean every call must return the exact same HTTP status code or never raise infrastructure errors. It means the application clearly defines the desired outcome and avoids corrupting state when an operation is re-sent. If Redis or JDBC is unreachable, the application cannot claim revocation succeeded merely because the logout request was called multiple times.
 
-## 2. Phân biệt trạng thái session và trạng thái nghiệp vụ
+## 2. Distinguishing Session State from Business State
 
-`HttpSession` là trạng thái tạm thời phục vụ các request của người dùng. Nó thường chứa các thuộc tính như mã người dùng, giỏ hàng hoặc trạng thái quy trình. Khi gọi `invalidate()` hoặc repository xóa session, các thuộc tính của phiên bị loại bỏ. Bản thân session không phải nơi lưu lịch sử đầy đủ về việc ai đã yêu cầu thu hồi, lý do gì và các tác vụ phụ đã hoàn tất chưa.
+`HttpSession` holds temporary state serving user requests. It typically contains attributes such as user ID, shopping cart, or workflow state. When `invalidate()` is called or the repository deletes the session, session attributes are removed. The session itself is not the place to store full history of who requested revocation, for what reason, and whether secondary tasks have completed.
 
-Nếu chỉ cần đăng xuất phiên hiện tại, repository là nơi có thẩm quyền xác định phiên còn tồn tại hay không. Nếu nghiệp vụ cần theo dõi trạng thái thu hồi, thu hồi nhiều phiên, audit, đồng bộ thông báo hoặc retry tác vụ phụ, nên quản lý vòng đời nghiệp vụ bằng một bản ghi riêng có định danh ổn định.
+If you only need to log out the current session, the repository is the authoritative source for whether the session still exists. If business logic needs to track revocation status, revoke multiple sessions, audit, synchronize notifications, or retry auxiliary tasks, manage the business lifecycle with a dedicated record carrying a stable identifier.
 
-Một mô hình trạng thái nghiệp vụ có thể gồm:
+A business state model might look like:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Tạo phiên hoặc đăng nhập
-    ACTIVE --> TERMINATING: Bắt đầu thu hồi
-    TERMINATING --> TERMINATED: Xóa session và hoàn tất tác vụ cần thiết
-    ACTIVE --> EXPIRED: Hết thời hạn
-    EXPIRED --> TERMINATED: Dọn dữ liệu và hoàn tất xử lý
-    TERMINATING --> TERMINATING: Retry an toàn
-    TERMINATED --> TERMINATED: Yêu cầu kết thúc lặp lại
+    [*] --> ACTIVE: Create session or log in
+    ACTIVE --> TERMINATING: Initiate revocation
+    TERMINATING --> TERMINATED: Delete session and complete required tasks
+    ACTIVE --> EXPIRED: Timeout reached
+    EXPIRED --> TERMINATED: Clean up data and finalize processing
+    TERMINATING --> TERMINATING: Safe retry
+    TERMINATED --> TERMINATED: Repeated termination request
 ```
 
-Đây là mô hình khái niệm cho quy trình quản lý vòng đời. Spring Session không tự cung cấp đầy đủ một state machine nghiệp vụ với các trạng thái `TERMINATING` và `TERMINATED`; ứng dụng phải triển khai phần quản lý bổ sung nếu cần lưu trạng thái, audit hoặc điều phối tác vụ.
+This is a conceptual model for lifecycle management workflows. Spring Session does not automatically provide a full business state machine with `TERMINATING` and `TERMINATED` states; the application must implement additional state management if persistence, auditing, or task orchestration is required.
 
-Đối với phiên đơn giản, có thể chỉ cần hai trạng thái hiệu lực: tồn tại và không tồn tại. Đối với quản lý thiết bị hoặc phiên đăng nhập, bản ghi nghiệp vụ riêng có thể lưu `sessionRecordId`, principal, thời điểm tạo, trạng thái, thời điểm thu hồi và lý do. Không lưu session ID dạng rõ trong bảng audit nếu không cần; nếu cần liên kết, dùng giá trị băm hoặc định danh nội bộ có kiểm soát.
+For simple sessions, two effective states may suffice: present and absent. For device or login session management, a dedicated business record can store `sessionRecordId`, principal, creation time, status, revocation time, and reason. Never store plaintext session IDs in audit tables unnecessarily; if correlation is needed, use a hashed value or controlled internal identifier.
 
-## 3. Thiết kế thao tác logout lặp an toàn
+## 3. Designing Safe Repeatable Logout Operations
 
-Với Servlet API, lấy session hiện có bằng `getSession(false)`. Nếu không có phiên, yêu cầu logout đã đạt mục tiêu và có thể kết thúc bình thường. Nếu có phiên, gọi `invalidate()` để vô hiệu hóa phiên phía máy chủ:
+With the Servlet API, retrieve an existing session via `getSession(false)`. If no session exists, the logout request has already achieved its goal and can finish normally. If a session exists, call `invalidate()` to invalidate it server-side:
 
 ```java
 @PostMapping("/logout")
@@ -56,8 +56,8 @@ public ResponseEntity<Void> logout(HttpServletRequest request) {
         try {
             session.invalidate();
         } catch (IllegalStateException alreadyInvalidated) {
-            // Phiên đã bị kết thúc bởi request khác.
-            // Trạng thái mong muốn vẫn là không còn phiên hoạt động.
+            // Session was already terminated by another request.
+            // Desired state remains having no active session.
         }
     }
 
@@ -65,26 +65,26 @@ public ResponseEntity<Void> logout(HttpServletRequest request) {
 }
 ```
 
-Ví dụ này minh họa ý tưởng xử lý phiên đã biến mất hoặc đã bị vô hiệu hóa trong lúc request đang chạy. Khi triển khai thực tế, chỉ bắt `IllegalStateException` tại đúng thao tác invalidate và chỉ xem đó là kết thúc lặp an toàn sau khi xác định nguyên nhân phù hợp. Không bắt mọi exception rồi trả thành công: lỗi kết nối repository hoặc lỗi ghi dữ liệu phải được xử lý như lỗi thật.
+This example illustrates handling a session that disappeared or was already invalidated while the request was running. In production implementations, catch `IllegalStateException` strictly around the invalidate call and treat it as a safe repeat termination only after confirming the appropriate cause. Never swallow all exceptions and return success: repository connection errors or write failures must be handled as real errors.
 
-`getSession(false)` tránh tạo phiên mới trong lúc logout. Nếu dùng `getSession()` hoặc `getSession(true)` ở endpoint đăng xuất, ứng dụng có thể vô tình tạo một phiên mới rồi ngay lập tức xóa nó, làm luồng khó hiểu và có thể tạo cookie không cần thiết.
+`getSession(false)` avoids creating a new session during logout. Using `getSession()` or `getSession(true)` in a logout endpoint can accidentally create a new session only to delete it immediately, complicating the flow and potentially issuing unnecessary cookies.
 
-Với Spring Security, ưu tiên dùng logout flow có sẵn. `SecurityContextLogoutHandler` có thể xóa `SecurityContext` và invalidate `HttpSession` theo cấu hình; các `LogoutHandler` khác có thể xóa cookie hoặc xử lý token liên quan. Tránh vừa để Spring Security invalidate session vừa tự invalidate ở nhiều tầng không phối hợp. Hãy chọn một luồng sở hữu thao tác kết thúc và kiểm thử việc gọi lặp.
+With Spring Security, prefer the built-in logout flow. `SecurityContextLogoutHandler` can clear `SecurityContext` and invalidate `HttpSession` per configuration; other `LogoutHandler` implementations can delete cookies or handle related tokens. Avoid letting Spring Security invalidate the session while also manually invalidating across uncoordinated layers. Pick one flow to own termination and test repeated calls.
 
-Một endpoint logout thường có thể trả `204 No Content` khi phiên đã kết thúc hoặc không còn tồn tại. Nếu API cần phân biệt kết quả, có thể trả thông tin `already-terminated`, nhưng không nên tiết lộ session ID hoặc thông tin về phiên của người khác. Với trình duyệt, response nên xóa cookie đúng tên, path và domain; việc xóa cookie ở client không thay thế invalidate phía máy chủ.
+A logout endpoint can usually return `204 No Content` when the session has already ended or no longer exists. If the API needs to distinguish outcomes, it can return an `already-terminated` indicator, without exposing session IDs or details of another user's session. For browsers, the response should clear the cookie with matching name, path, and domain; client-side cookie deletion never replaces server-side invalidation.
 
-## 4. Xử lý hai request cùng kết thúc một phiên
+## 4. Handling Two Requests Terminating the Same Session Concurrently
 
-Trong môi trường nhiều instance, hai request có thể mang cùng cookie đến hai máy chủ gần như đồng thời:
+In a multi-instance environment, two requests carrying the same cookie can hit two servers nearly simultaneously:
 
-1. Instance A đọc session và bắt đầu xử lý logout.
-2. Instance B cũng đọc session trước khi A xóa nó.
-3. A invalidate session và lưu thay đổi.
-4. B tiếp tục invalidate hoặc lưu trạng thái đã đọc trước đó.
+1. Instance A reads the session and begins processing logout.
+2. Instance B also reads the session before A deletes it.
+3. A invalidates the session and saves the change.
+4. B continues invalidating or saving the state it read earlier.
 
-Chỉ kiểm tra `session != null` không loại bỏ race condition. Giữa lúc đọc và lúc invalidate, request khác có thể đã kết thúc phiên. Với thao tác đơn giản, ứng dụng cần coi trạng thái không còn tồn tại là kết quả cuối hợp lệ và xử lý lỗi do phiên đã bị vô hiệu hóa một cách hẹp, như ví dụ trước.
+Simply checking `session != null` does not eliminate the race condition. Between reading and invalidating, another request may have ended the session. For simple operations, treat absence as a valid final outcome and catch invalidated-session errors narrowly, as shown earlier.
 
-Với thao tác thu hồi phức tạp, cần một điểm điều phối dùng chung. Ví dụ, một bảng quản lý phiên có thể dùng cập nhật có điều kiện:
+For complex revocation workflows, a shared coordination point is required. For example, a session management table can use a conditional update:
 
 ```sql
 UPDATE USER_SESSION_RECORD
@@ -93,34 +93,34 @@ WHERE session_record_id = :recordId
   AND status = 'ACTIVE';
 ```
 
-Số hàng được cập nhật cho biết request nào đã chuyển trạng thái từ `ACTIVE` sang `TERMINATING`. Nếu số hàng bằng 0, cần đọc trạng thái hiện tại: bản ghi có thể đã `TERMINATING`, `TERMINATED`, hoặc không tồn tại. Các trường hợp này không nên tự động khởi động lại quy trình kết thúc. Cú pháp SQL và cách lấy row count tùy hệ quản trị cơ sở dữ liệu.
+The updated row count reveals which request transitioned the status from `ACTIVE` to `TERMINATING`. If the count is 0, read the current state: the record may already be `TERMINATING`, `TERMINATED`, or nonexistent. Those cases must not restart the termination workflow blindly. Exact SQL syntax and row-count retrieval depend on the database engine.
 
-Sau khi chuyển trạng thái, worker có thể xóa session trong repository và thực hiện tác vụ phụ. Khi hoàn tất, cập nhật bản ghi thành `TERMINATED`. Nếu worker lỗi giữa chừng, một worker khác có thể tiếp tục dựa trên trạng thái `TERMINATING` và retry. Cần có timeout hoặc lease để phát hiện công việc bị bỏ dở, cùng cơ chế chống hai worker cùng thực hiện tác vụ không an toàn.
+After transitioning state, a worker can delete the session in the repository and execute secondary tasks. Upon completion, update the record to `TERMINATED`. If a worker fails partway through, another worker can pick up based on the `TERMINATING` status and retry. Use a timeout or lease to detect stalled work, along with safeguards preventing two workers from running unsafe duplicate tasks simultaneously.
 
-## 5. Dùng idempotency key cho yêu cầu thu hồi
+## 5. Using Idempotency Keys for Revocation Requests
 
-Khi một yêu cầu có thể được retry qua mạng, idempotency key giúp nhận diện các lần gửi lại của cùng một ý định nghiệp vụ. Client tạo một khóa ngẫu nhiên cho yêu cầu thu hồi; máy chủ lưu khóa đó cùng kết quả xử lý trong kho dữ liệu có ràng buộc duy nhất.
+When a request may be retried over the network, an idempotency key identifies retries of the same business intent. The client generates a random key for the revocation request; the server stores that key alongside the processing outcome in a datastore with a unique constraint.
 
-Ví dụ cấu trúc bản ghi:
+Example record structure:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `idempotency_key` | Khóa nhận diện yêu cầu, có unique constraint |
-| `principal_id` | Chủ thể được phép yêu cầu thu hồi |
-| `target_session_record_id` | Phiên nghiệp vụ cần kết thúc |
-| `status` | `REQUESTED`, `PROCESSING`, `COMPLETED` hoặc `FAILED_RETRYABLE` |
-| `result_code` | Kết quả nghiệp vụ đã xác định |
-| `created_at`, `updated_at` | Thời điểm nhận và cập nhật yêu cầu |
+| `idempotency_key` | Request identifier key with a unique constraint |
+| `principal_id` | Actor authorized to request revocation |
+| `target_session_record_id` | Business session to terminate |
+| `status` | `REQUESTED`, `PROCESSING`, `COMPLETED`, or `FAILED_RETRYABLE` |
+| `result_code` | Determined business outcome |
+| `created_at`, `updated_at` | Request receipt and update timestamps |
 
-Khi nhận request, server xác thực người gọi, kiểm tra quyền trên phiên đích rồi tạo hoặc đọc bản ghi theo idempotency key. Nếu khóa đã có kết quả hoàn tất, trả lại kết quả đã lưu. Nếu request đầu tiên đang xử lý, trả trạng thái đang xử lý hoặc cho client retry theo hợp đồng API. Nếu khóa giống nhau nhưng payload khác, từ chối vì client đang tái sử dụng khóa sai mục đích.
+Upon receiving a request, the server authenticates the caller, checks permissions on the target session, and creates or reads the record by idempotency key. If the key already has a completed result, return the stored result. If the first request is still processing, return an in-progress status or instruct the client to retry per API contract. If the same key arrives with a different payload, reject it because the client is misusing the key.
 
-Không dùng idempotency key thay cho xác thực hoặc phân quyền. Người gọi không được phép thu hồi phiên của principal khác chỉ vì họ biết một khóa. Khóa nên có entropy đủ cao, giới hạn thời gian lưu và không chứa thông tin cá nhân.
+Never use an idempotency key in place of authentication or authorization. A caller must never be permitted to revoke another principal's session merely by knowing a key. Keys should have high entropy, bounded retention, and no personal data.
 
-## 6. Thu hồi mọi phiên của một principal
+## 6. Revoking All Sessions for a Principal
 
-Một người dùng có thể đăng nhập trên nhiều trình duyệt hoặc thiết bị. Khi đổi mật khẩu, khóa tài khoản hoặc xử lý sự cố bảo mật, ứng dụng có thể cần thu hồi tất cả phiên. Spring Session cung cấp `FindByIndexNameSessionRepository` cho repository có hỗ trợ tìm phiên theo principal name.
+A user can log in across multiple browsers or devices. Upon password change, account lock, or security incident response, the application may need to revoke all sessions. Spring Session provides `FindByIndexNameSessionRepository` for repositories supporting session lookup by principal name.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 @Service
@@ -143,13 +143,13 @@ public class PrincipalSessionRevoker {
 }
 ```
 
-Khả năng tra cứu phụ thuộc repository và cách tích hợp principal được index. Cần xác nhận module và phiên bản đang dùng hỗ trợ tính năng này. Ví dụ thể hiện thao tác xóa các phiên được tìm thấy; để xử lý lặp an toàn trong production, cần kết hợp với trạng thái nghiệp vụ hoặc cơ chế thu hồi theo principal, vì danh sách có thể thay đổi trong lúc duyệt và request mới có thể tạo phiên sau khi truy vấn.
+Lookup capability depends on the repository and how principals are indexed. Confirm your active module and version support this feature. The example demonstrates deleting discovered sessions; for idempotent production handling, pair this with business state or principal-wide revocation mechanisms, because the list can change during iteration and new requests can create sessions after the query runs.
 
-Nếu mục tiêu là đăng xuất mọi thiết bị sau khi đổi mật khẩu, chỉ gọi `findByPrincipalName()` một lần có thể bỏ sót phiên vừa được tạo đồng thời. Hãy kết hợp với trạng thái tài khoản hoặc `sessionVersion`/`credentialVersion` được kiểm tra khi xác thực request, để phiên cũ bị từ chối kể cả khi còn sót bản ghi. Cần đồng bộ việc tăng version với sự kiện đổi mật khẩu và bảo đảm mọi instance kiểm tra cùng nguồn trạng thái.
+If the goal is logging out all devices after a password change, calling `findByPrincipalName()` once may miss a session created concurrently. Combine it with account status or a `sessionVersion`/`credentialVersion` checked on request authentication, so old sessions are rejected even if a record remains. Synchronize version increments with the password-change event and ensure all instances query the same state source.
 
-## 7. Session version và revocation marker
+## 7. Session Versions and Revocation Markers
 
-Với hệ thống cần thu hồi phiên trên diện rộng, một cách thiết kế là gắn phiên với phiên bản xác thực của principal. Ví dụ, hồ sơ người dùng có `sessionVersion`; lúc đăng nhập, ứng dụng ghi phiên bản hiện tại vào session. Khi đổi mật khẩu hoặc thu hồi mọi phiên, tăng `sessionVersion`. Mỗi request nhạy cảm so sánh phiên bản trong session với phiên bản hiện tại của principal. Nếu khác nhau, từ chối request và kết thúc phiên.
+For systems needing broad session revocation, one design pattern ties sessions to an authentication version on the principal. For instance, the user profile holds `sessionVersion`; at login, the application writes the current version into the session. On password change or global revocation, increment `sessionVersion`. Every sensitive request compares the session's version with the principal's current version. If they differ, reject the request and terminate the session.
 
 ```java
 public boolean isSessionCurrent(HttpSession session, UserAccount account) {
@@ -162,17 +162,17 @@ public boolean isSessionCurrent(HttpSession session, UserAccount account) {
 }
 ```
 
-Đoạn code là minh họa logic so sánh. Ứng dụng cần đảm bảo `sessionVersion` được ghi lúc đăng nhập sau khi xác thực thành công, cập nhật nguyên tử trong thao tác thay đổi thông tin xác thực và được đọc từ nguồn có tính nhất quán phù hợp. Nếu cache version quá lâu, request có thể tiếp tục được chấp nhận sau khi thu hồi. Nếu đọc database ở mọi request, cần cân nhắc tải và độ trễ.
+This snippet illustrates comparison logic. The application must ensure `sessionVersion` is written at login after successful authentication, updated atomically during credential changes, and read from a source with appropriate consistency. If the version is cached too long, requests may still be accepted after revocation. If querying the database on every request, evaluate load and latency.
 
-Một `revocation marker` có thể lưu định danh phiên đã thu hồi hoặc mốc thời gian thu hồi gần nhất của principal. Marker cần tồn tại ít nhất lâu bằng khoảng thời gian mà session ID cũ có thể được chấp nhận, kể cả khi bản ghi session đã bị dọn. Nếu marker hết hạn quá sớm, một bản sao cookie cũ hoặc dữ liệu phiên được khôi phục từ backup có thể trở nên hợp lệ ngoài ý muốn. Chính sách này phải gắn với TTL session, backup/restore và tuổi tối đa của xác thực.
+A `revocation marker` can store a revoked session identifier or the principal's latest revocation timestamp. The marker must survive at least as long as an old session ID could remain acceptable, even after the session record itself is purged. If the marker expires too early, an old cookie copy or session data restored from backup could unexpectedly become valid again. Align this policy with session TTL, backup/restore procedures, and maximum authentication age.
 
-Không cần xây dựng session version cho mọi ứng dụng. Đây là lựa chọn cho yêu cầu thu hồi toàn cục hoặc kiểm tra quyền chặt. Với ứng dụng thông thường, invalidate session hiện tại qua Spring Session và xử lý logout lặp an toàn có thể đã đủ.
+Not every application needs session versioning. It is an option for global revocation or strict authorization checks. For ordinary applications, invalidating the current session through Spring Session and handling repeated logouts safely may be sufficient.
 
-## 8. Sự kiện vòng đời và handler lặp an toàn
+## 8. Lifecycle Events and Idempotent Handlers
 
-Spring Session phát các sự kiện như `SessionCreatedEvent`, `SessionDeletedEvent` và `SessionExpiredEvent`. Ứng dụng có thể dùng listener để dọn tài nguyên phụ trợ, cập nhật metric hoặc ghi audit. Tuy nhiên, event listener không nên là nơi duy nhất quyết định phiên có còn hiệu lực hay không.
+Spring Session publishes events such as `SessionCreatedEvent`, `SessionDeletedEvent`, and `SessionExpiredEvent`. Applications can use listeners to clean up auxiliary resources, update metrics, or write audits. However, event listeners should never be the sole authority deciding whether a session remains valid.
 
-Ví dụ listener chỉ thực hiện một tác vụ phụ có thể lặp:
+Example of a listener performing only a repeatable secondary task:
 
 ```java
 @Component
@@ -196,65 +196,65 @@ public class SessionCleanupListener {
 }
 ```
 
-Tên API và phương thức truy cập session ID cần đối chiếu với phiên bản Spring Session thực tế. Nếu lưu định danh trong metadata, tránh lưu session ID dạng rõ nếu không cần; có thể ánh xạ qua khóa nội bộ hoặc giá trị băm. Hai phương thức `mark...IfActive` nên dùng cập nhật có điều kiện để lần xử lý sau không làm thay đổi kết quả đã hoàn tất.
+Verify exact API names and session ID accessors against your Spring Session version. When storing identifiers in metadata, avoid storing raw session IDs unnecessarily; map through internal keys or hashed values instead. Both `mark...IfActive` methods should use conditional updates so subsequent runs do not overwrite an already finalized outcome.
 
-Event có thể được phát bởi các cơ chế khác nhau tùy repository. Với Redis, sự kiện hết hạn phụ thuộc cấu hình keyspace notifications và listener. Với JDBC, phát hiện và dọn phiên hết hạn gắn với cơ chế cleanup. Không giả định mọi event được giao đúng một lần, theo đúng thứ tự hoặc luôn có sẵn khi kho dữ liệu mất kết nối. Handler cần chịu được retry, chạy nhiều lần và xử lý trạng thái bản ghi đã biến mất.
+Events may be emitted by different mechanisms depending on the repository. With Redis, expiration events depend on keyspace notifications and listener setup. With JDBC, detecting and purging expired sessions ties to the cleanup mechanism. Never assume every event is delivered exactly once, in strict order, or remains available during datastore disconnects. Handlers must tolerate retries, repeated invocations, and already-missing records.
 
-Nếu một listener gửi email, gọi webhook hoặc phát message, hãy dùng outbox hoặc một bảng tác vụ có khóa duy nhất để ngăn gửi lặp ngoài ý muốn. Không nên gọi dịch vụ bên ngoài trong một transaction đang giữ khóa database lâu. Tác vụ phụ cần có timeout, retry có giới hạn và dead-letter hoặc quy trình xử lý lỗi.
+If a listener sends emails, invokes webhooks, or publishes messages, use an outbox or a task table with a unique constraint to prevent unintended duplicate deliveries. Avoid calling external services inside a transaction holding database locks for long periods. Auxiliary tasks need timeouts, bounded retries, and a dead-letter or error-handling workflow.
 
-## 9. Kết hợp transaction và outbox cho tác vụ phụ
+## 9. Combining Transactions and Outbox for Auxiliary Tasks
 
-Kết thúc session có thể kéo theo nhiều công việc: cập nhật trạng thái quản lý thiết bị, ghi audit, gửi thông báo và thu hồi credential khác. Những hệ thống này thường không nằm trong cùng một transaction với Redis/JDBC repository của Spring Session. Nếu xóa session thành công nhưng gửi thông báo thất bại, hoặc ngược lại, trạng thái có thể không đồng bộ.
+Terminating a session can trigger several follow-up actions: updating device management status, writing audit logs, sending notifications, and revoking other credentials. These systems rarely share a single transaction with Spring Session's Redis/JDBC repository. If deleting the session succeeds while sending a notification fails, or vice versa, states can drift out of sync.
 
-Một mẫu thường dùng là transactional outbox:
+A common pattern is the transactional outbox:
 
-1. Trong transaction của kho nghiệp vụ, chuyển bản ghi quản lý phiên sang `TERMINATING` hoặc `TERMINATED` theo quy tắc, đồng thời ghi một outbox event với event key duy nhất.
-2. Worker đọc outbox và thực hiện thao tác xóa session hoặc các tác vụ phụ.
-3. Worker đánh dấu event đã xử lý sau khi hoàn tất; nếu chạy lại, event key và trạng thái nghiệp vụ giúp tránh lặp tác dụng phụ.
-4. Một tác vụ đối soát tìm các bản ghi `TERMINATING` quá lâu để retry hoặc cảnh báo.
+1. Inside the business datastore transaction, transition the session management record to `TERMINATING` or `TERMINATED` per rules, while writing an outbox event with a unique event key.
+2. A worker reads the outbox and executes the session deletion or secondary tasks.
+3. The worker marks the event processed upon completion; on rerun, the event key and business state prevent duplicate side effects.
+4. A reconciliation job detects records stuck in `TERMINATING` too long for retry or alerting.
 
-Outbox không tự tạo transaction phân tán giữa database nghiệp vụ và Redis. Nó giúp lưu bền vững ý định xử lý cùng transaction nghiệp vụ, sau đó thực hiện công việc bất đồng bộ theo cơ chế retry. Cần thiết kế thứ tự sao cho quyền truy cập bị thu hồi đúng thời điểm yêu cầu bảo mật; có thể đánh dấu principal/session không hợp lệ trước, rồi dọn dữ liệu phụ trợ sau.
+An outbox does not create a distributed transaction between the business database and Redis. It durably persists processing intent alongside the business transaction, then executes work asynchronously with retries. Design ordering so access is revoked at the time required by security policy; mark the principal/session invalid first, then clean up auxiliary data afterward.
 
-## 10. Xử lý hết hạn, logout và thu hồi như các nguyên nhân kết thúc khác nhau
+## 10. Handling Expiration, Logout, and Revocation as Distinct Termination Causes
 
-Các nguyên nhân kết thúc có thể khác nhau về ý nghĩa nhưng cần hội tụ về trạng thái hiệu lực không còn hoạt động:
+Termination causes may differ in meaning, yet all must converge to an inactive effective state:
 
-| Nguyên nhân | Nguồn phát sinh | Tác vụ chính | Tác vụ phụ có thể có |
+| Cause | Origin | Primary Action | Potential Secondary Actions |
 |---|---|---|---|
-| Logout chủ động | Người dùng gửi yêu cầu logout | Invalidate session hiện tại | Xóa cookie, ghi audit |
-| Hết TTL | Repository xác định session hết hạn | Không khôi phục phiên hết hạn; dọn bản ghi | Cập nhật metric, dọn metadata |
-| Khóa tài khoản | Dịch vụ quản lý người dùng | Từ chối phiên liên quan và thu hồi các session | Thông báo bảo mật, audit |
-| Đổi mật khẩu | Luồng cập nhật credential | Tăng session version hoặc thu hồi mọi phiên | Gửi cảnh báo, thu hồi token khác |
-| Quản trị viên thu hồi | Công cụ quản trị có phân quyền | Thu hồi session được chọn hoặc mọi phiên | Ghi lý do và người thực hiện |
-| Session ID bị lộ | Quy trình ứng phó sự cố | Thu hồi phiên và marker liên quan | Điều tra, xoay vòng credential khác nếu cần |
+| Active logout | User submits logout request | Invalidate current session | Clear cookie, write audit |
+| TTL expiration | Repository determines session expired | Refuse restoring expired session; purge record | Update metrics, clean up metadata |
+| Account lock | User management service | Reject linked session and revoke sessions | Security notification, audit |
+| Password change | Credential update flow | Increment session version or revoke all sessions | Send alert, revoke other tokens |
+| Admin revocation | Authorized admin tool | Revoke selected session or all sessions | Record reason and actor |
+| Compromised session ID | Incident response workflow | Revoke affected session and markers | Investigate, rotate other credentials if needed |
 
-Không nên ép mọi nguyên nhân đi qua cùng một endpoint công khai mà không mang ngữ cảnh quyền hạn. Người dùng chỉ được logout phiên của họ; quản trị viên có thể có quyền thu hồi phiên của người khác theo chính sách và cần audit. Hết TTL là hành vi của repository, còn đổi mật khẩu là sự kiện nghiệp vụ của tài khoản.
+Do not force every cause through the same public endpoint without authorization context. Users may only log out their own sessions; administrators may revoke others' sessions per policy with auditing. TTL expiration is repository behavior, whereas password change is an account business event.
 
-## 11. Bảo vệ khỏi việc tạo lại phiên ngoài ý muốn
+## 11. Preventing Unintended Session Recreation
 
-Một lỗi thường gặp là request logout xóa phiên nhưng một filter, controller hoặc callback khác tiếp tục gọi `getSession(true)`. Kết quả là response có thể phát một session ID mới, khiến người dùng tưởng logout không thành công hoặc tạo phiên ẩn danh không cần thiết.
+A common bug occurs when a logout request deletes the session, yet another filter, controller, or callback calls `getSession(true)`. As a result, the response may issue a new session ID, making users think logout failed or creating unnecessary anonymous sessions.
 
-Sau khi logout, không gọi `getSession(true)` trong cùng request để ghi flash message nếu mục tiêu là kết thúc hoàn toàn session. Nếu cần thông báo, dùng response body hoặc redirect đến trang không yêu cầu session. Kiểm tra các filter ghi flash attribute, lưu locale hoặc tạo session mặc định để tránh tạo lại phiên sau khi logout.
+After logout, do not call `getSession(true)` in the same request to store flash messages if the goal is completely ending the session. If messaging is needed, use the response body or redirect to a page that requires no session. Audit filters that write flash attributes, save locale, or create default sessions to avoid recreating sessions after logout.
 
-Với Spring Security, bảo đảm `SecurityContext` đã được xóa và logout handler được gọi theo thứ tự cấu hình. Không tự tạo session mới trong success handler hoặc filter chạy sau logout. Một bài kiểm thử nên xác nhận response logout không phát cookie session mới, đồng thời cookie cũ được xóa theo đúng thuộc tính.
+With Spring Security, ensure `SecurityContext` is cleared and logout handlers run in configured order. Never create a new session in a success handler or filter executing after logout. Include tests confirming the logout response issues no new session cookie while clearing the old cookie with matching attributes.
 
-## 12. Kiểm thử tính idempotent
+## 12. Testing Idempotency
 
-Kiểm thử cần bao gồm gọi lặp, retry, đồng thời và nhiều instance:
+Tests should cover repeated calls, retries, concurrency, and multiple instances:
 
-| Kịch bản | Cách kiểm thử | Kết quả mong đợi |
+| Scenario | How to Test | Expected Outcome |
 |---|---|---|
-| Logout một lần | Tạo session, gọi logout | Session không còn khôi phục được |
-| Logout lặp | Gọi logout lần nữa với cookie cũ hoặc không có session | Kết quả nghiệp vụ vẫn là đã kết thúc; không tạo session mới |
-| Cookie cũ sau logout | Gửi lại cookie cũ đến endpoint cần xác thực | Request bị từ chối hoặc được chuyển đến đăng nhập |
-| Hai request logout đồng thời | Gửi cùng session đến hai instance | Không có lỗi nghiệp vụ không xử lý; phiên cuối cùng không tồn tại |
-| Thu hồi mọi phiên | Đăng nhập từ hai client rồi thu hồi principal | Các phiên cũ đều không còn được chấp nhận |
-| Retry worker | Cho worker dừng sau khi xóa session nhưng trước khi hoàn tất metadata, sau đó chạy lại | Worker hoàn tất mà không lặp tác dụng phụ nguy hiểm |
-| Event trùng | Phát lại cùng loại event trong test handler | Metadata và tác vụ phụ không bị nhân đôi |
-| Request tạo phiên đồng thời | Thu hồi phiên trong lúc request khác đăng nhập | Chính sách version/revocation quyết định rõ request nào được chấp nhận |
-| Redis/JDBC gián đoạn | Mô phỏng lỗi repository khi logout | Không báo thu hồi thành công khi chưa xác nhận được trạng thái |
+| Single logout | Create session, call logout | Session can no longer be restored |
+| Repeated logout | Call logout again with old cookie or no session | Business outcome remains terminated; no new session created |
+| Stale cookie after logout | Resend old cookie to an authenticated endpoint | Request is rejected or redirected to login |
+| Two concurrent logout requests | Send same session to two instances | No unhandled business errors; final session does not exist |
+| Revoke all sessions | Log in from two clients then revoke principal | All old sessions are no longer accepted |
+| Worker retry | Stop worker after deleting session but before finishing metadata, then rerun | Worker completes without repeating dangerous side effects |
+| Duplicate events | Replay the same event type in a handler test | Metadata and secondary actions are not duplicated |
+| Concurrent session creation | Revoke sessions while another request logs in | Version/revocation policy clearly determines which request is accepted |
+| Redis/JDBC outage | Simulate repository error on logout | Never report revocation succeeded when state could not be confirmed |
 
-Ví dụ kiểm thử ở mức HTTP có thể gửi cùng cookie hai lần:
+An HTTP-level test can send the same cookie twice:
 
 ```java
 MvcResult created = mockMvc.perform(post("/test/session"))
@@ -273,28 +273,28 @@ mockMvc.perform(get("/private").cookie(cookie))
         .andExpect(status().isUnauthorized());
 ```
 
-Ví dụ cần điều chỉnh endpoint, cookie name và status theo ứng dụng. Để kiểm tra hành vi repository dùng chung, chạy integration test với Redis hoặc JDBC test và hai application instance/context cùng trỏ vào kho dữ liệu đó. Mock session đơn lẻ không kiểm tra được race condition hoặc khả năng thu hồi qua nhiều node.
+Adjust endpoints, cookie names, and status codes to match your application. To verify shared repository behavior, run integration tests against a test Redis or JDBC instance with two application instances/contexts pointing to that datastore. A single mock session cannot test race conditions or cross-node revocation.
 
-Với test đồng thời, dùng latch/barrier để điều khiển hai request cùng vượt qua bước đọc trước khi thực hiện invalidate. Không dựa vào `Thread.sleep` để tạo race một cách ngẫu nhiên. Xác nhận trạng thái cuối cùng ở repository và kiểm tra tác vụ phụ chỉ hoàn thành một lần theo idempotency key.
+For concurrency tests, use a latch or barrier so two requests pass the read step together before invalidating. Avoid relying on `Thread.sleep` to trigger races randomly. Verify the final state in the repository and confirm auxiliary tasks complete only once per idempotency key.
 
-## 13. Quan sát và audit mà không làm lộ session ID
+## 13. Observability and Auditing Without Exposing Session IDs
 
-Vận hành cần biết có bao nhiêu phiên được tạo, kết thúc, hết hạn hoặc thu hồi thất bại. Metric có thể đếm theo loại sự kiện, môi trường, repository và kết quả xử lý. Tránh đưa session ID, user ID hoặc email vào label metric vì dữ liệu định danh tạo cardinality cao và có thể làm lộ thông tin.
+Operations need visibility into how many sessions were created, terminated, expired, or failed revocation. Metrics can count by event type, environment, repository, and outcome. Avoid placing session IDs, user IDs, or emails into metric labels because identifying data creates high cardinality and risks leaking sensitive information.
 
-Audit nên ghi những thông tin tối thiểu cần thiết: principal nội bộ, nguyên nhân kết thúc, người hoặc hệ thống yêu cầu, thời điểm, kết quả, mã tương quan và phiên bản chính sách. Bảo vệ bảng audit theo quyền truy cập riêng và retention phù hợp. Nếu cần đối chiếu một session, dùng mã nội bộ hoặc hash có kiểm soát; không ghi giá trị cookie dạng rõ.
+Audits should record only minimal necessary fields: internal principal, termination reason, requesting actor or system, timestamp, outcome, correlation ID, and policy version. Protect audit tables with dedicated access controls and appropriate retention. When session correlation is needed, use an internal ID or controlled hash; never log plaintext cookie values.
 
-Các cảnh báo hữu ích gồm tỷ lệ lỗi `deleteById`/invalidate, số bản ghi `TERMINATING` quá hạn, số worker retry, lỗi event handler, độ trễ repository và số lượng phiên còn hoạt động sau khi tài khoản đã bị khóa. Cảnh báo nên phản ánh trạng thái nghiệp vụ thay vì chỉ đếm exception.
+Useful alerts include `deleteById`/invalidate error rates, overdue `TERMINATING` records, worker retry counts, event handler failures, repository latency, and active sessions remaining after an account has been locked. Alerts should reflect business health rather than merely counting exceptions.
 
-## 14. Nguyên tắc thiết kế
+## 14. Design Principles
 
-- Định nghĩa trạng thái kết thúc rõ ràng: phiên đã hết hạn hoặc không còn tồn tại được xem là đã kết thúc.
-- Dùng `getSession(false)` trong logout để không vô tình tạo phiên mới.
-- Chọn một luồng sở hữu việc invalidate session; phối hợp với Spring Security logout handlers.
-- Xử lý race khi hai request cùng kết thúc một session; chỉ bỏ qua lỗi đã invalidated nếu đúng nguyên nhân.
-- Dùng bản ghi nghiệp vụ, idempotency key hoặc version marker khi cần quản lý nhiều phiên, audit và retry.
-- Thiết kế event handler và worker để có thể chạy lại; không phụ thuộc event được giao đúng một lần.
-- Không xem việc xóa session là thu hồi các token hoặc credential độc lập.
-- Kiểm thử logout lặp, cookie cũ, request đồng thời, nhiều instance và lỗi repository.
-- Không ghi session ID hoặc cookie dạng rõ vào log, metric hay audit.
+- Define termination states clearly: an expired or missing session is treated as already terminated.
+- Use `getSession(false)` in logout flows to avoid accidentally creating a new session.
+- Designate a single flow to own session invalidation; coordinate with Spring Security logout handlers.
+- Handle races when two requests end the same session concurrently; ignore already-invalidated errors only for the verified cause.
+- Use business records, idempotency keys, or version markers when multi-session management, auditing, and retries are required.
+- Design event handlers and workers to be safely re-runnable; never rely on exactly-once event delivery.
+- Never treat session deletion as revoking independent tokens or credentials.
+- Test repeated logouts, stale cookies, concurrent requests, multiple instances, and repository failures.
+- Never write plaintext session IDs or cookies into logs, metrics, or audits.
 
-Spring Session cung cấp cơ chế lưu trữ và xóa phiên dùng chung, còn tính idempotent thuộc về cách ứng dụng định nghĩa trạng thái và điều phối tác vụ kết thúc. Khi phiên đã hết hạn hoặc bị thu hồi, mọi request lặp lại cần hội tụ về cùng kết quả: phiên không còn được chấp nhận, các tác vụ phụ không gây tác dụng lặp nguy hiểm và trạng thái quản lý có thể được kiểm tra, retry và audit an toàn.
+Spring Session provides shared session storage and deletion mechanics, while idempotency belongs to how the application defines states and orchestrates termination tasks. Once a session has expired or been revoked, all repeated requests must converge on the same outcome: the session is no longer accepted, secondary actions cause no dangerous duplicate effects, and management state can be safely inspected, retried, and audited.

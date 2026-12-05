@@ -1,58 +1,58 @@
-# Cấu hình web client và server giả lập
+# Configuring Web Clients and Mock Servers
 
-Một bài `@ApplicationModuleTest` có thể chứng minh module `orders` gọi `PaymentGateway.authorize(...)` với tham số đúng bằng cách dùng Mockito. Nhưng phép kiểm tra đó **không gửi một HTTP request nào**. Nếu adapter thật dùng sai URL, sai JSON field, quên header idempotency hoặc xử lý HTTP 422/503 sai, bài test mock interface vẫn có thể xanh.
+An `@ApplicationModuleTest` can prove that the `orders` module calls `PaymentGateway.authorize(...)` with the right arguments by using Mockito. Yet that check **never sends a single HTTP request**. If the real adapter uses the wrong URL, wrong JSON field, forgets the idempotency header, or mishandles HTTP 422/503, the interface-mocked test can still pass.
 
-Để kiểm chứng đúng **ranh giới HTTP outbound**, cần giữ web client/adapter **thật** và thay **server bên ngoài** bằng một server giả lập có thể nhận request qua socket, trả response tùy kịch bản và ghi nhận request. Bài này tập trung vào **cấu hình web client và server giả lập trong test**, không phải thay toàn bộ nghiệp vụ bằng Mockito hay kiểm thử MVC controller ở phía inbound.
+To properly verify the **outbound HTTP boundary**, you must keep the web client/adapter **real** and replace the **external server** with a mock server capable of accepting requests over a socket, returning scenario-specific responses, and recording requests. This lesson focuses on **configuring web clients and mock servers in tests**, not replacing entire business flows with Mockito or testing inbound MVC controllers.
 
-Bài thuộc chương **Test configuration** của **SPRING_MODULITH_VERIFICATION_TESTING**: kiểm chứng ranh giới kiến trúc với `ApplicationModules`, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện/database/tích hợp và quality gate CI. Trọng tâm là **HTTP contract tại outbound port**, cách đưa endpoint động vào Spring context, xử lý lỗi/timeout và xác định chính xác mức bảo đảm của mỗi loại test.
+This lesson belongs to the **Test configuration** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**: verifying architectural boundaries with `ApplicationModules`, practicing `@ApplicationModuleTest`, event/database/integration testing, and CI quality gates. The focus is on the **HTTP contract at outbound ports**, feeding dynamic endpoints into the Spring context, error/timeout handling, and identifying the exact assurance each test provides.
 
-## 1. Bài toán và tiêu chí thành công
+## 1. The Problem and Success Criteria
 
-Giả sử module `orders` gọi API công khai `payments.PaymentGateway`, còn module `payments` sở hữu adapter `HttpPaymentGateway` dùng `RestClient` để gửi request tới một payment provider.
+Suppose the `orders` module calls the public API `payments.PaymentGateway`, while the `payments` module owns the `HttpPaymentGateway` adapter using `RestClient` to send requests to a payment provider.
 
-Một test HTTP adapter có giá trị phải chứng minh **tối thiểu**:
+A valuable HTTP adapter test must prove **at minimum**:
 
-| Hợp đồng cần bảo vệ | Assertion có trọng tâm |
+| Contract to protect | Focused assertion |
 | --- | --- |
-| Đúng endpoint/method | `POST /v1/authorizations`, không phải GET hoặc path khác |
-| Đúng định dạng request | JSON chứa `orderId` và `amountCents` với kiểu dữ liệu chính xác |
-| Idempotency | Header `Idempotency-Key` dùng cùng order ID qua retry |
-| Đúng cách đọc response | JSON `approved`/`providerReference` được map thành kết quả API |
-| Lỗi 4xx/5xx | Không trả thành công giả khi provider trả 422/503 |
-| Network/timeout | Client xử lý connection failure hoặc response chậm theo policy |
-| Test isolation | Không gọi endpoint production; mỗi test dùng server/data kiểm soát được |
-| Kiến trúc module | `orders` chỉ dùng API `payments`; `verify()` chạy độc lập |
+| Right endpoint/method | `POST /v1/authorizations`, not `GET` or another path |
+| Right request format | JSON contains `orderId` and `amountCents` with accurate types |
+| Idempotency | `Idempotency-Key` header uses the same order ID across retries |
+| Right response parsing | JSON `approved`/`providerReference` maps to the API result |
+| 4xx/5xx errors | Does not return a false success when the provider returns 422/503 |
+| Network/timeouts | Client handles connection failures or slow responses per policy |
+| Test isolation | Never calls production endpoints; each test uses controlled server/data |
+| Module architecture | `orders` uses only `payments`'s API; `verify()` runs independently |
 
-**Đầu ra của bài:** một `@ApplicationModuleTest` dùng HTTP server giả lập thật qua localhost port động, một test slice nhẹ với `MockRestServiceServer`, một ví dụ `WebClient` và một test từ `orders` tới `payments` thật để so sánh isolated adapter với tích hợp liên module.
+**Outputs of this lesson:** an `@ApplicationModuleTest` using a real mock HTTP server on a dynamic localhost port, a lightweight slice test with `MockRestServiceServer`, a `WebClient` example, and a test flowing from `orders` through real `payments` to compare isolated adapter tests against cross-module integration.
 
-## 2. Chọn đúng công cụ: mock ở cấp nào?
+## 2. Choosing the Right Tool: Mock at Which Layer?
 
-| Phương án | HTTP request thật? | Cái gì được giữ thật? | Mục tiêu phù hợp |
+| Option | Real HTTP request? | What stays real? | Suitable goal |
 | --- | --- | --- | --- |
-| `@MockitoBean PaymentGateway` | **Không** | Service gọi gateway | Test validation/flow của `orders` |
-| `MockRestServiceServer` | **Không qua socket** | `RestClient`/`RestTemplate` + code tạo request + message conversion | Adapter test nhẹ, kỳ vọng request/response |
-| OkHttp `MockWebServer` | **Có, qua loopback HTTP** | Adapter, HTTP transport và Jackson/config đang dùng | Client contract, status, header, body, timeout/network |
-| WireMock | **Có, qua HTTP** | Tương tự MockWebServer, thêm mapping/scenario/stubbing phong phú | Nhiều endpoint hoặc stateful contract |
-| `WebTestClient.bindToController(...)` | **Không chạy server network** | Controller/server-side handler | Test **HTTP inbound**, không thay upstream provider |
-| `WebTestClient.bindToServer()` | **Có** | HTTP client gọi một server đang chạy | Test API inbound trên random port |
-| Staging provider thật | **Có, mạng ngoài** | Adapter và provider thật | Contract/integration riêng, cần an toàn/quyền truy cập |
+| `@MockitoBean PaymentGateway` | **No** | Service calling the gateway | Testing `orders` validation/flow |
+| `MockRestServiceServer` | **Not over socket** | `RestClient`/`RestTemplate` + request-building code + message conversion | Lightweight adapter test, request/response expectations |
+| OkHttp `MockWebServer` | **Yes, over loopback HTTP** | Adapter, HTTP transport, and active Jackson/config | Client contract, status, headers, body, timeouts/network |
+| WireMock | **Yes, over HTTP** | Same as MockWebServer, plus rich mappings/scenarios/stubbing | Multiple endpoints or stateful contracts |
+| `WebTestClient.bindToController(...)` | **No network server** | Controller/server-side handler | Testing **inbound HTTP**, not replacing upstream providers |
+| `WebTestClient.bindToServer()` | **Yes** | HTTP client calling a running server | Testing inbound APIs on a random port |
+| Real staging provider | **Yes, external network** | Real adapter and provider | Dedicated contract/integration, requires safety/credentials |
 
-Tài liệu Spring Framework khuyến nghị mock web server cho những kiểm thử HTTP client **cần hành vi transport thực**; `MockRestServiceServer` vẫn hữu ích cho test nhanh vì nó chặn request qua mock `ClientHttpRequestFactory`.
+Spring Framework documentation recommends a mock web server for HTTP client tests **requiring real transport behavior**; `MockRestServiceServer` remains useful for fast tests because it intercepts requests via a mocked `ClientHttpRequestFactory`.
 
-### Ranh giới hai chiều dễ bị nhầm
+### An easily confused two-way boundary
 
 ```mermaid
 flowchart LR
-    A["HTTP caller từ ngoài"] -->|"Inbound"| C["OrderController"]
+    A["External HTTP caller"] -->|"Inbound"| C["OrderController"]
     C --> S["orders service"]
     S --> P["PaymentGateway (payments API)"]
-    P --> H["HttpPaymentGateway RestClient THẬT"]
-    H -->|"Outbound HTTP"| M["MockWebServer giả provider"]
+    P --> H["REAL RestClient HttpPaymentGateway"]
+    H -->|"Outbound HTTP"| M["MockWebServer simulating provider"]
 ```
 
-`MockMvc` và `WebTestClient` thường phục vụ **inbound controller**. Trong bài này, server giả lập nằm **phía đối tác mà web client gọi tới**. Dù cùng là “HTTP test”, hai hướng mang các hợp đồng khác nhau.
+`MockMvc` and `WebTestClient` typically serve **inbound controllers**. In this lesson, the mock server sits **on the partner side that the web client calls**. Even though both are "HTTP tests," the two directions carry different contracts.
 
-## 3. Cấu trúc module chỉ giữ những phần cần cho ví dụ
+## 3. Minimal Module Structure Keeping Only What the Example Needs
 
 ```text
 src/main/java/com/acme/shop/
@@ -61,8 +61,8 @@ src/main/java/com/acme/shop/
 │   ├── OrderOperations.java
 │   └── internal/DefaultOrderOperations.java
 └── payments/
-    ├── PaymentGateway.java               # public API cho orders
-    └── internal/HttpPaymentGateway.java  # adapter outbound thật
+    ├── PaymentGateway.java               # public API for orders
+    └── internal/HttpPaymentGateway.java  # real outbound adapter
 
 src/main/resources/application.yml
 
@@ -76,7 +76,7 @@ src/test/java/com/acme/shop/
     └── OrdersPaymentIntegrationTest.java
 ```
 
-Lớp `ShopApplication` ở package root:
+`ShopApplication` class in the root package:
 
 ```java
 // src/main/java/com/acme/shop/ShopApplication.java
@@ -89,17 +89,17 @@ public class ShopApplication {
 }
 ```
 
-Module `orders` phụ thuộc **interface ở base package `payments`**, không biết kiểu `payments.internal.HttpPaymentGateway`. Trong mô hình closed module thông thường, Java dependency `orders → payments` được kiểm chứng độc lập với HTTP network.
+The `orders` module depends on the **interface in `payments`'s base package**, knowing nothing about `payments.internal.HttpPaymentGateway`. In the standard closed module model, the Java dependency `orders → payments` is verified independently of HTTP networking.
 
 ```mermaid
 flowchart LR
     O["orders module"] -->|"PaymentGateway API"| P["payments module"]
-    P -->|"HTTP outbound"| S["Provider ngoài ứng dụng"]
+    P -->|"Outbound HTTP"| S["External provider"]
 ```
 
-Provider HTTP **không phải application module trong JVM**. `ApplicationModules.verify()` kiểm tra cạnh Java, còn HTTP integration test kiểm tra giao thức với provider.
+The HTTP provider is **not an application module inside the JVM**. `ApplicationModules.verify()` checks the Java edge, while HTTP integration tests check the protocol with the provider.
 
-## 4. Public contract: đừng để orders dùng RestClient trực tiếp
+## 4. Public Contract: Do Not Let orders Use RestClient Directly
 
 ```java
 // src/main/java/com/acme/shop/payments/PaymentGateway.java
@@ -116,13 +116,13 @@ public interface PaymentGateway {
 }
 ```
 
-Contract này nói về **ủy quyền thanh toán** bằng đơn vị nhỏ nhất (`amountCents`), không nói URL, DTO JSON hay mã HTTP. Các module khác chỉ import `PaymentGateway`, giúp adapter có thể thay provider mà không làm tràn chi tiết hạ tầng.
+This contract speaks about **payment authorization** in the smallest currency unit (`amountCents`), without mentioning URLs, JSON DTOs, or HTTP status codes. Other modules import only `PaymentGateway`, allowing the adapter to swap providers without leaking infrastructure details.
 
-**Không nhầm:** interface cho phép mock trong test `orders`, nhưng để kiểm tra JSON/HTTP thì bắt buộc test riêng adapter thật của `payments`.
+**Do not confuse:** the interface enables mocking in `orders` tests, yet to verify JSON/HTTP you must separately test `payments`'s real adapter.
 
-## 5. Adapter thật: request, response, lỗi HTTP
+## 5. Real Adapter: Request, Response, HTTP Errors
 
-Ví dụ dùng **Spring Boot 3.4/3.5, Spring Framework 6.2+, Java 17+** và `RestClient`. Dự án dùng dòng mới hơn có thể cần cập nhật import/dependency cho tương thích.
+The example uses **Spring Boot 3.4/3.5, Spring Framework 6.2+, Java 17+**, and `RestClient`. Projects on newer lines may need compatible import/dependency updates.
 
 ```java
 // src/main/java/com/acme/shop/payments/internal/HttpPaymentGateway.java
@@ -150,7 +150,7 @@ class HttpPaymentGateway implements PaymentGateway {
     @Override
     public Authorization authorize(UUID orderId, int amountCents) {
         if (orderId == null || amountCents <= 0) {
-            throw new IllegalArgumentException("Payment request không hợp lệ");
+            throw new IllegalArgumentException("Invalid payment request");
         }
 
         ProviderResponse response = client.post()
@@ -163,14 +163,14 @@ class HttpPaymentGateway implements PaymentGateway {
 
         if (response == null) {
             throw new IllegalStateException(
-                    "Provider trả response body rỗng");
+                    "Provider returned empty response body");
         }
 
         return new Authorization(
                 response.approved(), response.providerReference());
     }
 
-    // DTO private của adapter, KHÔNG phải API công khai liên module.
+    // Private DTO of the adapter, NOT a cross-module public API.
     public record ProviderRequest(UUID orderId, int amountCents) {
     }
 
@@ -180,16 +180,16 @@ class HttpPaymentGateway implements PaymentGateway {
 }
 ```
 
-**Giải thích có chủ đích:**
+**Intentional explanation:**
 
-1. `RestClient.Builder` đến từ Spring Boot auto-configuration khi có starter/web dependencies phù hợp.
-2. `partners.payment.base-url` được đọc **khi bean adapter được tạo**; test phải cấp URL mock server **trước thời điểm ấy**.
-3. Method và URI path được test bằng server thật: `POST /v1/authorizations`.
-4. Header `Idempotency-Key` dùng `orderId` không đổi giữa những lần retry hợp lệ.
-5. `RestClient.retrieve()` mặc định ném exception tương ứng cho HTTP 4xx/5xx; nó **không tự trả `Authorization(false, ...)`** cho HTTP 422.
-6. DTO ở adapter không được module `orders` import trực tiếp.
+1. `RestClient.Builder` comes from Spring Boot auto-configuration when matching web starters/dependencies are present.
+2. `partners.payment.base-url` is read **when the adapter bean is instantiated**; tests must supply the mock server URL **before that moment**.
+3. The HTTP method and URI path are tested against a real server: `POST /v1/authorizations`.
+4. The `Idempotency-Key` header uses `orderId`, remaining constant across valid retries.
+5. `RestClient.retrieve()` throws matching exceptions for HTTP 4xx/5xx by default; it **does not automatically return `Authorization(false, ...)`** on HTTP 422.
+6. The adapter's DTOs must not be imported directly by the `orders` module.
 
-### Một cấu hình production tối thiểu
+### A minimal production configuration
 
 ```yaml
 # src/main/resources/application.yml
@@ -198,26 +198,26 @@ partners:
     base-url: https://payments.example.invalid
 ```
 
-`example.invalid` là tên miền minh họa không dùng để thanh toán thật. Trong production, cấp URL bằng cấu hình triển khai an toàn. Trong test adapter, nguồn dynamic property sẽ ghi đè `partners.payment.base-url` để trỏ tới HTTP mock server.
+`example.invalid` is an illustrative domain not used for real payments. In production, supply the URL via secure deployment configuration. In adapter tests, a dynamic property source overrides `partners.payment.base-url` to point at the mock HTTP server.
 
-### Không coi HTTP 2xx là nghiệp vụ thành công
+### Do not equate HTTP 2xx with business success
 
-Provider có thể trả 200 với `{"approved":false,...}` – đó là **từ chối nghiệp vụ nhưng HTTP transport thành công**. Ngược lại HTTP 422 có thể báo request không hợp lệ; HTTP 429/503 thường liên quan retry/throttling. Kiểm thử cả **status** và **payload business**, không gộp chúng thành một boolean duy nhất.
+A provider can return 200 with `{"approved":false,...}` — that is a **business decline over a successful HTTP transport**. Conversely, HTTP 422 can signal an invalid request; HTTP 429/503 typically relate to retries/throttling. Test both **status** and **business payload** instead of collapsing them into a single boolean.
 
-## 6. MockWebServer là server thật, không phải mock bean
+## 6. MockWebServer Is a Real Server, Not a Mock Bean
 
-OkHttp `MockWebServer` cung cấp một HTTP server chạy trên loopback với port được cấp động:
+OkHttp `MockWebServer` provides an HTTP server listening on loopback with a dynamically assigned port:
 
-- `enqueue(MockResponse)` đặt trước response dành cho request tiếp theo.
-- `takeRequest(timeout, unit)` lấy request thật mà adapter đã gửi.
-- `RecordedRequest` cho phép kiểm tra method, path, headers và body.
-- `MockResponse` có thể mô phỏng status, header, body, delay hoặc lỗi connection ở mức transport.
-- `start()/shutdown()` là lifecycle phải được quản lý minh bạch.
+- `enqueue(MockResponse)` queues the response for the next request.
+- `takeRequest(timeout, unit)` retrieves the real request sent by the adapter.
+- `RecordedRequest` lets you inspect method, path, headers, and body.
+- `MockResponse` can simulate status codes, headers, bodies, delays, or transport-level connection faults.
+- `start()/shutdown()` is a lifecycle that must be managed cleanly.
 
-Dependency test điển hình cho baseline OkHttp 4.x:
+Typical test dependencies for an OkHttp 4.x baseline:
 
 ```groovy
-// Mảnh Gradle; dùng BOM/version management phù hợp dự án.
+// Gradle snippet; use BOM/version management appropriate for your project.
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-web'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
@@ -226,22 +226,22 @@ dependencies {
 }
 ```
 
-Đây là **mảnh dependencies**, không phải toàn bộ build. Tên artifact/API thay đổi ở một số dòng OkHttp 5.x; bài minh họa dùng `okhttp3.mockwebserver.MockWebServer`/`MockResponse` từ OkHttp 4.12.0.
+This is a **dependency fragment**, not a complete build. Artifact names/APIs changed in some OkHttp 5.x lines; the illustrations use `okhttp3.mockwebserver.MockWebServer`/`MockResponse` from OkHttp 4.12.0.
 
-### Tránh hai bẫy bootstrap
+### Avoiding two bootstrap pitfalls
 
-**Bẫy 1 – gọi port quá sớm:** `server.url("/")` không nên được resolve khi server chưa start.
+**Pitfall 1 – querying the port too early:** `server.url("/")` should not be resolved before the server starts.
 
-**Bẫy 2 – start trong @BeforeAll rồi context cần URL trước:** khi Spring Test khởi tạo `ApplicationContext`, adapter có thể đọc property trước khi callback JUnit `@BeforeAll` chạy, tùy lifecycle. Một static `@DynamicPropertySource` chỉ đăng ký supplier; nó **không tự start HTTP server**.
+**Pitfall 2 – starting in @BeforeAll while the context needs the URL earlier:** when Spring Test initializes the `ApplicationContext`, the adapter may read the property before JUnit's `@BeforeAll` callback runs, depending on lifecycle. A static `@DynamicPropertySource` only registers a supplier; it **does not start the HTTP server itself**.
 
-Với Spring Framework 6.2+, giải pháp rõ ràng là để **Spring quản lý MockWebServer như một bean** và dùng **`DynamicPropertyRegistrar` bean** đăng ký URL ngay trước giai đoạn khởi tạo singleton thông thường.
+With Spring Framework 6.2+, a clean solution is letting **Spring manage `MockWebServer` as a bean** and using a **`DynamicPropertyRegistrar` bean** to register the URL right before regular singleton pre-instantiation.
 
-## 7. Cấu hình test: MockWebServer bean + DynamicPropertyRegistrar
+## 7. Test Configuration: MockWebServer Bean + DynamicPropertyRegistrar
 
-Một nested `@TestConfiguration` tạo server và đăng ký property:
+A nested `@TestConfiguration` creates the server and registers the property:
 
 ```java
-// Các khai báo nằm bên trong test class ở mục 8.
+// Declarations placed inside the test class in section 8.
 @TestConfiguration(proxyBeanMethods = false)
 static class WebStubFixture {
 
@@ -259,7 +259,7 @@ static class WebStubFixture {
 }
 ```
 
-Các import cần thiết:
+Required imports:
 
 ```java
 import okhttp3.mockwebserver.MockWebServer;
@@ -268,21 +268,21 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.DynamicPropertyRegistrar;
 ```
 
-**Tại sao thứ tự này an toàn hơn?**
+**Why is this ordering safer?**
 
-1. Spring TestContext phát hiện bean `DynamicPropertyRegistrar` và khởi tạo nó **sớm**.
-2. Muốn tạo registrar, Spring phải resolve dependency `MockWebServer`; bean server được tạo và gọi `initMethod="start"`.
-3. Registrar đăng ký supplier trả URL dựa trên server **đã start**.
-4. Khi Spring tạo `HttpPaymentGateway`, biểu thức `@Value("${partners.payment.base-url}")` lấy URL test có cổng thật.
-5. Khi Spring đóng context, `destroyMethod="shutdown"` dừng server.
+1. Spring TestContext detects the `DynamicPropertyRegistrar` bean and initializes it **early**.
+2. To create the registrar, Spring resolves its `MockWebServer` dependency; the server bean is instantiated and `initMethod="start"` runs.
+3. The registrar registers a supplier returning the URL of the **already-started** server.
+4. When Spring creates `HttpPaymentGateway`, `@Value("${partners.payment.base-url}")` receives the test URL with the real port.
+5. When Spring closes the context, `destroyMethod="shutdown"` stops the server.
 
-**Điểm đặc biệt:** vì server là **bean thuộc lifecycle của Spring context**, nó không bị dừng ở cuối JUnit test class trong khi context vẫn đang cache như một server do `@AfterAll` tự shutdown. Điều này giúp tránh một số lỗi endpoint hết hạn khi cache được reuse; vẫn phải quản lý message queue/requests giữa các test.
+**Notable detail:** because the server is a **bean tied to the Spring context lifecycle**, it is not shut down at the end of a JUnit test class while the context remains cached, unlike a server stopped manually in `@AfterAll`. This avoids certain stale-endpoint bugs when caches are reused; you must still manage request/response queues between tests.
 
-`DynamicPropertyRegistrar` có từ **Spring Framework 6.2**. Với stack cũ hơn, có thể dùng static server được khởi động sớm và `@DynamicPropertySource`, hoặc JUnit extension/hạ tầng mock server có vòng đời tương thích. Không copy class registrar sang phiên bản chưa có API.
+`DynamicPropertyRegistrar` was added in **Spring Framework 6.2**. On older stacks, use a static server started early with `@DynamicPropertySource`, or a JUnit extension/mock server infrastructure with a compatible lifecycle. Do not copy the registrar class onto versions lacking that API.
 
-## 8. Bài @ApplicationModuleTest hoàn chỉnh: RestClient thật + HTTP stub
+## 8. Complete @ApplicationModuleTest: Real RestClient + HTTP Stub
 
-Test ở `com.acme.shop.payments` để Spring Modulith bootstrap **module `payments` ở `STANDALONE`**. Nhờ đó `HttpPaymentGateway` production được tạo thật; chỉ HTTP **server đối tác** được giả lập.
+Place the test in `com.acme.shop.payments` so Spring Modulith bootstraps the **`payments` module in `STANDALONE`**. That instantiates the real production `HttpPaymentGateway`; only the **partner HTTP server** is simulated.
 
 ```java
 // src/test/java/com/acme/shop/payments/PaymentHttpModuleTest.java
@@ -446,65 +446,65 @@ class PaymentHttpModuleTest {
 }
 ```
 
-### Bài test thật sự bảo vệ điều gì?
+### What does this test actually protect?
 
-1. **Adapter thật** được Spring tạo từ `@Component` của `payments`.
-2. `MockWebServer` **lắng nghe HTTP qua socket trên port động**, khác với Mockito bean.
-3. `DynamicPropertyRegistrar` đăng ký URL **trước** lúc adapter tạo `RestClient`.
-4. Jackson thực sự **serialize request body** và **deserialize response body**.
-5. `RecordedRequest` khẳng định method/path/header/payload đã đi qua HTTP.
-6. HTTP 200 với `approved=false` khác hẳn HTTP 422/503; test không gộp business rejection và lỗi transport.
+1. The **real adapter** is instantiated by Spring from `payments`'s `@Component`.
+2. `MockWebServer` **listens for HTTP over a socket on a dynamic port**, unlike a Mockito bean.
+3. `DynamicPropertyRegistrar` registers the URL **before** the adapter builds `RestClient`.
+4. Jackson actually **serializes the request body** and **deserializes the response body**.
+5. `RecordedRequest` verifies the exact method/path/headers/payload sent over HTTP.
+6. HTTP 200 with `approved=false` stays distinct from HTTP 422/503; the test never conflates business rejection with transport errors.
 
-Các test trong class dùng hàng đợi response/request của **cùng server bean**, nên không được tùy tiện chạy song song trên cùng context. Mỗi method ở ví dụ enqueue **một response, gọi một request, lấy request ra khỏi queue**; trong dự án thật cần thêm reset/isolation nếu test phát nhiều requests, retry hoặc shared context.
+Tests in this class share the response/request queues of the **same server bean**, so they must not run concurrently on the same context. Each method here enqueues **one response, sends one request, and drains one request from the queue**; in real projects, add resets/isolation if tests issue multiple requests, retry, or share contexts.
 
-### Những điều chưa được chứng minh
+### What remains unproven
 
-Ví dụ không kiểm tra server production, không xác nhận TLS/credentials của provider thật, không tự chứng minh retry/timeout và không kiểm tra transaction của `orders`. Nó cũng **không thay** phép kiểm chứng package/module `ApplicationModules.verify()`.
+The example does not test the production server, verify real provider TLS/credentials, prove retries/timeouts, or test `orders` transactions. Nor does it **replace** `ApplicationModules.verify()` package/module verification.
 
-## 9. Kiểm tra lỗi theo loại: 422, 429, 503 và network
+## 9. Testing Errors by Category: 422, 429, 503, and Network
 
-Phần lớn adapter không nên để toàn bộ exception HTTP của thư viện lọt ra public API giữa các module. Nhưng **phải xác định policy trước**, không biến tất cả lỗi thành “payment declined”.
+Most adapters should not let raw HTTP client exceptions leak into the public API between modules. Yet you **must define the policy first**, rather than turning every failure into "payment declined."
 
-| Tình huống | Ý nghĩa thường gặp | Hướng xử lý adapter đề xuất | Test nên assert |
+| Situation | Typical meaning | Recommended adapter handling | What tests should assert |
 | --- | --- | --- | --- |
-| 200 + `approved=false` | Provider trả lời nghiệp vụ bị từ chối | Trả `Authorization(false, ...)` hoặc domain result | Body mapping đúng; không throw do HTTP |
-| 422 | Request không hợp lệ theo contract | Domain validation/integration error, thường không retry mù quáng | Status/error body được map theo policy |
-| 401/403 | API key hoặc quyền truy cập sai | Báo lỗi cấu hình/bảo mật, không coi là decline nghiệp vụ | Không retry vô hạn |
-| 429 | Rate limit | Lỗi tạm thời, tôn trọng `Retry-After` nếu contract có | Retry/backoff theo giới hạn |
-| 503 | Provider unavailable | Lỗi tạm thời, circuit breaker/backoff có kiểm soát | Không trả success giả |
-| Connection refused | Không kết nối được | Lỗi hạ tầng, không thể biết provider đã xử lý chưa | Lỗi có thể quan sát và không crash âm thầm |
-| Read timeout | Response tới chậm | Hạn chờ, idempotency khi retry | Thời gian timeout theo cấu hình |
-| 200 nhưng JSON thiếu/sai kiểu | Contract/schema drift | Protocol/serialization error | Không map sai thành object hợp lệ |
+| 200 + `approved=false` | Provider reports a business decline | Return `Authorization(false, ...)` or domain result | Body maps properly; no HTTP exception thrown |
+| 422 | Request invalid per contract | Domain validation/integration error; usually do not retry blindly | Status/error body mapped per policy |
+| 401/403 | Wrong API key or permissions | Report config/security error; do not treat as business decline | No infinite retries |
+| 429 | Rate limited | Transient error; honor `Retry-After` if contracted | Bounded retry/backoff |
+| 503 | Provider unavailable | Transient error; controlled circuit breaker/backoff | Never return a false success |
+| Connection refused | Cannot connect | Infrastructure failure; unknown whether provider processed | Observable error without silent crash |
+| Read timeout | Slow response | Deadline exceeded; idempotency on retry | Timeout duration per config |
+| 200 with missing/wrong JSON types | Contract/schema drift | Protocol/serialization error | Does not mis-map into a valid object |
 
-Trong ví dụ `HttpPaymentGateway`, `retrieve()` dùng cơ chế mặc định để throw các exception 4xx/5xx. Nếu muốn module `orders` không biết exception HTTP cụ thể, nên ánh xạ chúng tại adapter:
+In the `HttpPaymentGateway` example, `retrieve()` uses the default behavior of throwing 4xx/5xx exceptions. To keep `orders` unaware of specific HTTP exceptions, map them in the adapter:
 
 ```java
-// Mảnh minh họa bên trong chuỗi client.post().retrieve() của adapter.
+// Illustrative snippet inside the adapter's client.post().retrieve() chain.
 .onStatus(status -> status.value() == 422,
         (request, response) -> {
             throw new PaymentRejectedRequestException(
-                    "Provider không chấp nhận request");
+                    "Provider rejected request");
         })
 .onStatus(status -> status.value() == 429
                 || status.is5xxServerError(),
         (request, response) -> {
             throw new PaymentTemporarilyUnavailableException(
-                    "Provider chưa thể xử lý");
+                    "Provider temporarily unable to process");
         })
 ```
 
-Hai exception `PaymentRejectedRequestException` và `PaymentTemporarilyUnavailableException` ở đoạn trên là **domain types do dự án tự định nghĩa**, không phải API Spring. Cần quyết định chúng là kiểu public contract của module `payments` hay được dịch thành result trả về. Đừng copy đoạn này vào ví dụ chính rồi vẫn assert exception gốc 422/503: **test kỳ vọng phải đổi theo policy mới**.
+`PaymentRejectedRequestException` and `PaymentTemporarilyUnavailableException` above are **project-defined domain types**, not Spring APIs. Decide whether they belong to `payments`'s public contract or get translated into a return result. Do not paste this snippet into the main example while still asserting the original 422/503 exceptions: **test expectations must match the new policy**.
 
-### Cảnh báo về retry POST thanh toán
+### Warning about retrying payment POSTs
 
-Một POST có thể đã được xử lý nhưng response bị mất. Nếu retry không có **idempotency key ổn định**, provider có thể ghi nhận hai giao dịch. Ví dụ đã gắn header từ `orderId`; phải kiểm tra lại cùng key qua mọi retry, thiết lập backoff/giới hạn và phối hợp contract thực của provider. Một server stub trả 503 rồi 200 chỉ chứng minh **client thử lại**, chưa chứng minh provider production thực sự deduplicate giao dịch.
+A POST may have already been processed even though the response was lost. Retrying without a **stable idempotency key** can cause the provider to charge twice. The example attached the header from `orderId`; verify the same key is preserved across all retries, configure bounded backoff/attempt limits, and align with the provider's real contract. A stub server returning 503 then 200 only proves **the client retried**, not that the production provider deduplicates transactions.
 
-## 10. Mô phỏng timeout và lỗi kết nối đúng cách
+## 10. Simulating Timeouts and Connection Faults Properly
 
-`MockWebServer` có thể delay response hoặc đóng kết nối. Ví dụ mảnh test:
+`MockWebServer` can delay responses or close connections. Example test fragment:
 
 ```java
-// Response body bị trì hoãn hai giây:
+// Response body delayed by two seconds:
 paymentStub.enqueue(new MockResponse()
         .setResponseCode(200)
         .setBodyDelay(2, TimeUnit.SECONDS)
@@ -513,18 +513,18 @@ paymentStub.enqueue(new MockResponse()
                 {"approved": true, "providerReference": "SLOW-1"}
                 """));
 
-// Adapter cần được cấu hình read/response timeout ngắn hơn delay.
-// Khi gọi authorize(...), assert exception phù hợp với HTTP client.
+// Adapter must be configured with read/response timeout shorter than the delay.
+// When calling authorize(...), assert the exception matching the HTTP client.
 ```
 
-### Điều kiện quan trọng bị bỏ qua trong nhiều tutorial
+### Critical requirement skipped in many tutorials
 
-Nếu web client **chưa có response/read timeout**, việc delay hai giây có thể chỉ khiến test chậm rồi thành công – không chứng minh timeout handling.
+If the web client **has no response/read timeout configured**, delaying two seconds may simply make the test slow and then succeed — proving nothing about timeout handling.
 
-Với `RestClient`, cần quyết định HTTP request factory và timeout ở **cấu hình client production**, rồi cho test sử dụng **cùng cơ chế cấu hình**. Ví dụ với JDK `SimpleClientHttpRequestFactory`:
+With `RestClient`, configure the HTTP request factory and timeouts in **production client configuration**, then have tests use **the exact same configuration mechanism**. Example using JDK `SimpleClientHttpRequestFactory`:
 
 ```java
-// Mảnh cấu hình, không phải replacement tự động cho bean ở mục 5.
+// Configuration fragment, not an automatic replacement for the bean in section 5.
 SimpleClientHttpRequestFactory factory =
         new SimpleClientHttpRequestFactory();
 factory.setConnectTimeout(500);
@@ -536,31 +536,31 @@ RestClient client = RestClient.builder()
         .build();
 ```
 
-Các import: `org.springframework.http.client.SimpleClientHttpRequestFactory`, `org.springframework.web.client.RestClient`. Ví dụ trên chỉ minh họa **cách cấu hình timeout của một request factory cụ thể**; nếu thay request factory trong test khác với production, phép kiểm tra có thể không phản ánh chính client thật mà dự án dùng.
+Imports: `org.springframework.http.client.SimpleClientHttpRequestFactory`, `org.springframework.web.client.RestClient`. The snippet only illustrates **configuring timeouts on a specific request factory**; swapping in a different request factory in tests than production means the test may no longer reflect the real client your app uses.
 
-**Thiết kế tốt hơn:** inject cấu hình timeout (`Duration`) hoặc một `RestClient.Builder` được cấu hình riêng cho adapter, và kiểm tra nó bằng một mock HTTP server có response delay/connection fault tương ứng. Không dùng `Thread.sleep(...)` trong test như cách tự mô phỏng timeout ở phía client.
+**Better design:** inject timeout settings (`Duration`) or a dedicated `RestClient.Builder` for the adapter, and test it with a mock HTTP server simulating matching response delays/connection faults. Never use `Thread.sleep(...)` inside test code to fake client timeouts.
 
-### Không đưa timeout quá sát ngưỡng của CI
+### Do not set timeouts too close to CI variance
 
-Nếu timeout là 800 ms, delay test nên lớn hơn đủ rõ (chẳng hạn 2 s), nhưng assertion không nên dựa vào số mili-giây đo được phải **bằng chính xác 800**. Scheduler, tải CI và TCP stack có độ dao động. Assert **loại lỗi** và upper bound hợp lý, đồng thời đặt test timeout ngoài để tránh treo vô hạn.
+If the timeout is 800 ms, the test delay should be clearly larger (e.g., 2 s), yet assertions should not expect the measured elapsed milliseconds to **equal 800 exactly**. Schedulers, CI load, and TCP stacks fluctuate. Assert the **error type** and a reasonable upper bound, while setting an outer test timeout to prevent infinite hangs.
 
-### Fault injection cần xác định cấp độ
+### Fault injection must match the target level
 
-| Fault | Cơ chế mock server | Lỗi muốn tìm |
+| Fault | Mock server mechanism | Bug you want to catch |
 | --- | --- | --- |
 | 503 + body | `MockResponse.setResponseCode(503)` | HTTP error mapping |
-| Chậm gửi body | `setBodyDelay(...)` | Read/response timeout |
-| Đóng socket | `SocketPolicy` hoặc shutdown server có kiểm soát | Transport error path |
-| Malformed JSON | Response `Content-Type: application/json` với body lỗi | Deserialization/contract drift |
-| Hai response liên tiếp 503 → 200 | Enqueue theo thứ tự | Retry count, idempotency key không đổi |
+| Slow body | `setBodyDelay(...)` | Read/response timeouts |
+| Closed socket | `SocketPolicy` or controlled server shutdown | Transport error paths |
+| Malformed JSON | `Content-Type: application/json` response with invalid body | Deserialization/contract drift |
+| Two consecutive responses 503 → 200 | Enqueue in order | Retry count and unchanging idempotency key |
 
-**Không suy ra “server down” từ một test chỉ trả HTTP 503**: trường hợp đó vẫn có TCP connection và HTTP response hợp lệ. Connection refused/reset, DNS failure và TLS error là những kịch bản khác.
+**Do not infer "server down" from a test returning HTTP 503**: that case still has a valid TCP connection and HTTP response. Connection refused/reset, DNS failures, and TLS errors are distinct scenarios.
 
-## 11. Test slice nhanh với MockRestServiceServer
+## 11. Fast Slice Tests with MockRestServiceServer
 
-Khi chỉ muốn kiểm tra **RestClient tạo request và đọc response** nhưng chưa cần TCP socket thật, Spring Boot `@RestClientTest` và Spring Framework `MockRestServiceServer` là lựa chọn nhẹ.
+When you only want to verify **how `RestClient` builds requests and parses responses** without needing a real TCP socket yet, Spring Boot `@RestClientTest` and Spring Framework `MockRestServiceServer` offer a lightweight choice.
 
-Ví dụ trong package chứa adapter:
+Example inside the package containing the adapter:
 
 ```java
 // src/test/java/com/acme/shop/payments/internal/HttpPaymentGatewaySliceTest.java
@@ -618,28 +618,28 @@ class HttpPaymentGatewaySliceTest {
 }
 ```
 
-### Điểm khác biệt quyết định
+### The decisive difference
 
-`MockRestServiceServer` **không lắng nghe cổng HTTP**. Nó gắn mock request factory vào `RestClient.Builder` (hoặc `RestTemplate`) để kiểm tra request ở bên trong tiến trình. Nó có thể bắt lỗi path/header/body và map JSON, nhưng **không mô phỏng thực tế TCP connection reset/SSL handshake/timeout ở mức socket**.
+`MockRestServiceServer` **does not listen on an HTTP port**. It attaches a mock request factory to `RestClient.Builder` (or `RestTemplate`) to verify requests in-process. It catches path/header/body and JSON mapping bugs, yet **does not simulate real socket-level TCP connection resets, SSL handshakes, or timeouts**.
 
-Với `@RestClientTest`, Spring Boot tự cấu hình `MockRestServiceServer` và `RestClient.Builder` cho test slice. Điều này khác `@ApplicationModuleTest`: test slice chỉ nạp những bean/client liên quan, **không bảo đảm toàn bộ module `payments` được bootstrap hoặc verify module boundary**.
+With `@RestClientTest`, Spring Boot auto-configures `MockRestServiceServer` and `RestClient.Builder` for the test slice. This differs from `@ApplicationModuleTest`: the test slice loads only related client beans, **without guaranteeing the entire `payments` module bootstraps or verifying module boundaries**.
 
-**Hai bẫy khi dùng MockRestServiceServer:**
+**Two pitfalls when using MockRestServiceServer:**
 
-1. Phải gắn mock server với **đúng builder/client mà adapter thật sử dụng**. Nếu code tạo `RestClient` khác bằng `RestClient.create()`, không nhất thiết có interception.
-2. Khi có **nhiều `RestClient.Builder`/`RestClient`**, một bean `MockRestServiceServer` mặc định có thể không đủ để định danh tất cả. Hãy bind server trực tiếp với builder tương ứng hoặc dùng customizer/test configuration phù hợp.
+1. You must bind the mock server to **the exact builder/client used by the real adapter**. If code creates another `RestClient` via `RestClient.create()`, it will not necessarily be intercepted.
+2. When **multiple `RestClient.Builder`/`RestClient` beans** exist, a single default `MockRestServiceServer` bean may not match all of them. Bind servers directly to their respective builders or use appropriate customizers/test configuration.
 
-Spring Framework hỗ trợ `MockRestServiceServer.bindTo(RestClient.Builder)` từ 6.1. Spring Boot `@RestClientTest` thay đổi package import ở các major version (ví dụ Boot 4.x), nên đoạn trên chốt baseline **Boot 3.4/3.5**.
+Spring Framework has supported `MockRestServiceServer.bindTo(RestClient.Builder)` since 6.1. Spring Boot's `@RestClientTest` package imports change across major versions (e.g., Boot 4.x), so the snippet above targets a **Boot 3.4/3.5** baseline.
 
-## 12. Cùng mock HTTP server, nhưng với WebClient phản ứng
+## 12. Same Mock HTTP Server, Now with Reactive WebClient
 
-Nếu adapter dùng Spring WebFlux `WebClient` thay `RestClient`, ta vẫn có thể dùng **MockWebServer**. Khác biệt lớn nhất là network request được kích hoạt khi có **subscription** tới `Mono`/`Flux`, không chỉ khi gọi method tạo publisher.
+If the adapter uses Spring WebFlux `WebClient` instead of `RestClient`, you can still use **`MockWebServer`**. The biggest difference is that network requests fire upon **subscription** to the `Mono`/`Flux`, not merely when calling the method returning the publisher.
 
-Một adapter reactive minh họa:
+Illustrative reactive adapter:
 
 ```java
-// Mảnh adapter reactive; dùng thay RestClient adapter, không đăng ký
-// hai @Component implement PaymentGateway cùng lúc trong một context.
+// Reactive adapter fragment; use instead of the RestClient adapter, do not register
+// two @Component beans implementing PaymentGateway simultaneously in one context.
 package com.acme.shop.payments.internal;
 
 import com.acme.shop.payments.PaymentGateway;
@@ -686,12 +686,12 @@ class ReactivePaymentHttpClient {
 }
 ```
 
-**Lưu ý:** đây là một adapter reactive riêng, chưa triển khai interface `PaymentGateway` đồng bộ ở mục 4, vì return type là `Mono`. Một ứng dụng reactive cần định nghĩa **reactive port** tương ứng (ví dụ `Mono<Authorization> authorize(...)`) và thống nhất cách caller subscribe/chain. Không dùng `block()` trong event-loop request thread chỉ để ép về API đồng bộ.
+**Note:** this is a separate reactive adapter not implementing the synchronous `PaymentGateway` interface from section 4, because its return type is `Mono`. A reactive application must define a **reactive port** (e.g., `Mono<Authorization> authorize(...)`) and align on how callers subscribe/chain. Never call `block()` on an event-loop request thread just to force a synchronous API.
 
-Mảnh test cùng `MockWebServer`:
+Test fragment with `MockWebServer`:
 
 ```java
-// Trong một Spring test có ReactivePaymentHttpClient và MockWebServer bean.
+// Inside a Spring test with ReactivePaymentHttpClient and MockWebServer beans.
 paymentStub.enqueue(new MockResponse()
         .setResponseCode(200)
         .addHeader("Content-Type", "application/json")
@@ -713,19 +713,19 @@ assertThat(request).isNotNull();
 assertThat(request.getPath()).isEqualTo("/v1/authorizations");
 ```
 
-Đoạn này cần Reactor Test `StepVerifier` (`reactor-test`), bean reactive adapter, `orderId` được tạo sẵn và các import MockWebServer/JUnit/AssertJ tương ứng. Đây là **mảnh test** đặt trong test class có fixture phù hợp, không phải một class độc lập.
+This snippet requires Reactor Test `StepVerifier` (`reactor-test`), the reactive adapter bean, a prepared `orderId`, and corresponding MockWebServer/JUnit/AssertJ imports. It is a **test fragment** for a test class with matching fixtures, not a standalone class.
 
-### Vì sao WebTestClient không thay MockWebServer ở đây?
+### Why doesn't WebTestClient replace MockWebServer here?
 
-`WebTestClient` là một **client dùng để test server-side endpoints**, dù bên trong sử dụng công nghệ của WebClient. `WebTestClient.bindToController(...)` hoặc `bindToApplicationContext(...)` dựng server-side test harness; `bindToServer()` gửi tới một server HTTP thật.
+`WebTestClient` is a **client for testing server-side endpoints**, even though internally it uses WebClient technology. `WebTestClient.bindToController(...)` or `bindToApplicationContext(...)` builds a server-side test harness; `bindToServer()` calls a real HTTP server.
 
-Nhưng đối tượng cần kiểm tra ở đây là **WebClient adapter đang gọi provider ngoài**. Muốn kiểm tra outbound HTTP của adapter, phải có upstream server giả lập (MockWebServer/WireMock) hoặc một `ExchangeFunction` giả cho unit test hẹp; chỉ tạo `WebTestClient` không tự intercept outbound request.
+Here, however, the subject under test is a **WebClient adapter calling an external provider**. To verify the adapter's outbound HTTP calls, you need a simulated upstream server (MockWebServer/WireMock) or a fake `ExchangeFunction` for narrow unit tests; instantiating `WebTestClient` does not intercept outbound requests.
 
-## 13. Từ module orders tới payments thật: hai phép kiểm tra khác nhau
+## 13. From the orders Module to Real payments: Two Different Checks
 
-**Cùng một cổng `PaymentGateway`, hai cách test phục vụ hai rủi ro khác nhau.**
+**Same `PaymentGateway` port, two testing approaches serving two distinct risks.**
 
-### 13.1. Code production nhỏ của orders
+### 13.1. Minimal production code for orders
 
 ```java
 // src/main/java/com/acme/shop/orders/OrderOperations.java
@@ -776,7 +776,7 @@ class DefaultOrderOperations implements OrderOperations {
     @Override
     public UUID place(int amountCents) {
         if (amountCents <= 0) {
-            throw new IllegalArgumentException("Amount phải dương");
+            throw new IllegalArgumentException("Amount must be positive");
         }
 
         UUID orderId = UUID.randomUUID();
@@ -784,7 +784,7 @@ class DefaultOrderOperations implements OrderOperations {
                 payments.authorize(orderId, amountCents);
 
         if (!authorization.approved()) {
-            throw new IllegalStateException("Thanh toán từ chối");
+            throw new IllegalStateException("Payment declined");
         }
 
         publisher.publishEvent(new OrderPlaced(
@@ -794,9 +794,9 @@ class DefaultOrderOperations implements OrderOperations {
 }
 ```
 
-Trong ví dụ này, `orders` **không ghi database** và không sử dụng transaction; vì vậy test chỉ bảo vệ flow gọi gateway và publication, chưa phải kiểm thử ACID, event sau commit hoặc outbox.
+In this example, `orders` **does not write to a database** or use transactions; therefore the tests only protect the gateway-calling flow and publication, not ACID guarantees, post-commit events, or outboxes.
 
-### 13.2. Test STANDALONE: mock cổng PaymentGateway
+### 13.2. STANDALONE test: mocking the PaymentGateway port
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersWithMockPaymentTest.java
@@ -839,11 +839,11 @@ class OrdersWithMockPaymentTest {
 }
 ```
 
-`STANDALONE` chỉ nạp `orders`; mock `PaymentGateway` **được tạo mới** cho interface thuộc module `payments` chưa bootstrap. Test này **không gọi HTTP** và không bảo vệ việc serialize JSON – đó là giới hạn **có chủ đích** để kiểm tra nhanh logic `orders`.
+`STANDALONE` loads only `orders`; a new `PaymentGateway` mock is **created** for the unbootstrapped `payments` module's interface. This test **makes no HTTP calls** and does not protect JSON serialization — an **intentional** boundary for fast `orders` logic testing.
 
-### 13.3. DIRECT_DEPENDENCIES: đi qua adapter thật và server giả lập
+### 13.3. DIRECT_DEPENDENCIES: flowing through the real adapter and mock server
 
-Để xác minh Spring wiring giữa `orders` và `payments`, nạp dependency module trực tiếp:
+To verify Spring wiring between `orders` and `payments`, load direct module dependencies:
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersPaymentIntegrationTest.java
@@ -919,28 +919,28 @@ class OrdersPaymentIntegrationTest {
 }
 ```
 
-**Tại sao test này quan trọng?**
+**Why is this test valuable?**
 
-- `orders` và **dependency trực tiếp `payments`** được bootstrap cùng nhau.
-- `PaymentGateway` đến từ `HttpPaymentGateway` production, **không phải Mockito mock**.
-- Adapter đọc dynamic URL, gửi HTTP qua loopback, nhận JSON, trả domain result.
-- `orders` dùng domain result rồi publish `OrderPlaced` qua publisher thật.
-- Test kiểm tra **wiring + HTTP + event producer** trong một luồng.
+- `orders` and its **direct dependency `payments`** are bootstrapped together.
+- `PaymentGateway` comes from production `HttpPaymentGateway`, **not a Mockito mock**.
+- The adapter reads the dynamic URL, sends HTTP over loopback, parses JSON, and returns a domain result.
+- `orders` uses the domain result and publishes `OrderPlaced` through the real publisher.
+- The test verifies **wiring + HTTP + event producer** in a single flow.
 
-**Giới hạn:** nó chưa chứng minh transaction, database hoặc event consumer khác module đã xử lý. Nếu `notifications` **phụ thuộc ngược vào** `orders` qua event, `DIRECT_DEPENDENCIES` của test đặt tại `orders` **không tự nạp `notifications`**.
+**Limitation:** it does not yet prove transactions, databases, or cross-module event consumers executed. Since `notifications` **depends back on** `orders` via events, `DIRECT_DEPENDENCIES` on a test in `orders` **does not automatically load `notifications`**.
 
-### Đừng chỉ tăng bootstrap mode để chữa mọi lỗi
+### Do not simply raise the bootstrap mode to fix every error
 
-`DIRECT_DEPENDENCIES` hữu ích khi muốn kiểm tra wiring giữa các module thật, nhưng có thể kéo thêm database, HTTP client, broker hoặc config không thuộc mục tiêu. Nếu test chỉ cần service logic, `STANDALONE` + mock cổng là nhanh hơn; nếu mục tiêu là HTTP adapter, test ở chính module `payments` rõ hơn.
+`DIRECT_DEPENDENCIES` is great when testing wiring between real modules, yet can pull in extra databases, HTTP clients, brokers, or out-of-scope configurations. When a test only needs service logic, `STANDALONE` + port mocks is faster; when the target is the HTTP adapter, testing inside the `payments` module itself is clearer.
 
-## 14. Khi nào chọn WireMock thay MockWebServer?
+## 14. When to Choose WireMock Over MockWebServer?
 
-`MockWebServer` rất tốt khi mỗi test muốn **enqueue một vài response** rồi kiểm tra `RecordedRequest`. Nhưng các API tích hợp thường có nhiều endpoint, request patterns, stateful scenarios hoặc lỗi tùy điều kiện đầu vào. WireMock có DSL để ánh xạ response theo **method, URL, headers, JSON body và state**.
+`MockWebServer` excels when each test wants to **enqueue a few responses** and inspect `RecordedRequest`. However, integration APIs often involve multiple endpoints, request patterns, stateful scenarios, or input-dependent error responses. WireMock offers a DSL to match responses by **method, URL, headers, JSON body, and state**.
 
-Một fixture Spring-managed tương tự:
+A similar Spring-managed fixture:
 
 ```java
-// Mảnh @TestConfiguration cho Spring Framework 6.2+.
+// @TestConfiguration fragment for Spring Framework 6.2+.
 @TestConfiguration(proxyBeanMethods = false)
 static class WireMockFixture {
 
@@ -959,9 +959,9 @@ static class WireMockFixture {
 }
 ```
 
-Mảnh này dùng WireMock 3.x, cần dependency test và import `WireMockServer`, `WireMockConfiguration`, `DynamicPropertyRegistrar`, `@Bean`, `@TestConfiguration` phù hợp. Server phải start trước khi `baseUrl()` được resolve; cách khai báo bean/registrar ở đây đáp ứng được ràng buộc đó.
+This fragment uses WireMock 3.x and requires test dependencies plus `WireMockServer`, `WireMockConfiguration`, `DynamicPropertyRegistrar`, `@Bean`, and `@TestConfiguration` imports. The server must start before `baseUrl()` is resolved; declaring the bean/registrar this way satisfies that constraint.
 
-Một stub có điều kiện:
+A conditional stub:
 
 ```java
 paymentServer.stubFor(
@@ -982,24 +982,24 @@ paymentServer.stubFor(
 );
 ```
 
-**Đây là mảnh test**: trong test class cần bean `WireMockServer paymentServer` được inject và import `com.github.tomakehurst.wiremock.client.WireMock`. Một `WireMockServer` là server HTTP thật với port động, không phải Mockito mock của `PaymentGateway`.
+**This is a test fragment**: the test class needs an injected `WireMockServer paymentServer` bean and `com.github.tomakehurst.wiremock.client.WireMock` imported. A `WireMockServer` is a real HTTP server on a dynamic port, not a Mockito mock of `PaymentGateway`.
 
-### Điểm cần quyết định khi chọn WireMock
+### Decision points when choosing WireMock
 
-| Nhu cầu | MockWebServer | WireMock |
+| Need | MockWebServer | WireMock |
 | --- | --- | --- |
-| Một POST, một response, kiểm tra raw request | **Rất gọn** | Có thể nhưng DSL dài hơn |
-| Nhiều endpoint, matching theo JSON/headers | Cần dispatcher/custom logic | **Phù hợp** |
-| Provider thay state sau yêu cầu đầu | Có thể tự viết dispatcher | **Scenario/stateful stub** |
-| Fault injection (delay/reset/malformed) | Có `MockResponse`/socket policy | Có fault/delay extensions |
-| Dùng mapping file cho contract team | Cần helper riêng | **Có JSON mappings** |
-| Kiểm soát request journal và verify | `takeRequest` | DSL verify/find requests |
+| One POST, one response, inspecting raw requests | **Very concise** | Possible, though DSL is longer |
+| Multiple endpoints, matching on JSON/headers | Needs a custom dispatcher/logic | **Well suited** |
+| Provider changes state after the first request | Must write a custom dispatcher | **Scenario/stateful stubs** |
+| Fault injection (delay/reset/malformed) | Has `MockResponse`/socket policies | Has fault/delay extensions |
+| Sharing mapping files across contract teams | Needs custom helpers | **Built-in JSON mappings** |
+| Request journal inspection and verification | `takeRequest` | DSL verify/find requests |
 
-Không có lựa chọn “tốt nhất” cho tất cả. Mục tiêu là test nhìn thấy **đường HTTP thật**, nhưng không trở thành một bản sao phức tạp của hệ thống đối tác.
+There is no universally "best" option. The goal is letting tests exercise the **real HTTP path** without turning tests into a complex reimplementation of the partner's system.
 
-## 15. Các quyết định cấu hình làm test xanh giả
+## 15. Configuration Decisions That Produce False-Green Tests
 
-### 15.1. Mock nhầm bean adapter
+### 15.1. Mocking the adapter bean by mistake
 
 ```java
 @ApplicationModuleTest
@@ -1009,71 +1009,71 @@ class PaymentTest {
 }
 ```
 
-Nếu `HttpPaymentGateway` bị thay bởi Mockito mock, gọi `gateway.authorize(...)` không đi qua HTTP. Dù một server giả lập đang chạy cạnh đó, test **không tự chứng minh nó được sử dụng**.
+If `HttpPaymentGateway` is replaced by a Mockito mock, calling `gateway.authorize(...)` never goes over HTTP. Even with a mock server running next to it, the test **does not prove the server was used**.
 
-**Cách phát hiện:** assert `RecordedRequest`/request journal thực sự nhận được request, chứ không chỉ assert return value.
+**How to catch it:** assert that `RecordedRequest`/request journal actually received the request, rather than asserting only return values.
 
-### 15.2. Base URL và path bị nối sai
+### 15.2. Base URL and path concatenated wrongly
 
-Phân biệt:
+Distinguish:
 
 ```text
 Base URL = http://127.0.0.1:49152/
 Request URI = /v1/authorizations
-Kỳ vọng path = /v1/authorizations
+Expected path = /v1/authorizations
 ```
 
-Với client dùng base URL có path prefix, cách resolve path bắt đầu bằng `/` có thể thay thế prefix tùy `UriBuilderFactory`. Đừng suy đoán bằng việc “nhìn có vẻ đúng”; **assert request.getPath()** trong test. Đặc biệt khi provider dùng base path `/api/v2`, phải quyết định adapter truyền path tuyệt đối hay tương đối.
+For clients using a base URL with a path prefix, paths starting with `/` may overwrite the prefix depending on `UriBuilderFactory`. Do not guess by "eyeballing"; **assert `request.getPath()`** in the test. Especially when a provider uses a `/api/v2` base path, verify whether the adapter passes absolute or relative paths.
 
-### 15.3. Server stub cho phép mọi request
+### 15.3. Stub server accepts every request
 
-Nếu mock server luôn trả 200 cho mọi method/path, test có thể bỏ qua lỗi GET thay POST. Trong ví dụ chính, ta **đọc request và assert method/path**. Với WireMock, match đúng verb, URL, header và body; một catch-all stub quá rộng làm giảm sức phát hiện hồi quy.
+If the mock server always returns 200 for every method/path, the test can miss a bug sending `GET` instead of `POST`. In the main example, we **take the request and assert method/path**. With WireMock, match exact verb, URL, headers, and body; an overly permissive catch-all stub weakens regression detection.
 
-### 15.4. Chỉ kiểm tra HTTP status, không kiểm tra payload
+### 15.4. Checking only HTTP status without payload
 
-Một response 200 không chứng minh `approved=true` hoặc `providerReference` được map đúng. Assert cả response DTO, JSON request, numeric field và header idempotency.
+A 200 response does not prove `approved=true` or `providerReference` mapped properly. Assert the response DTO, JSON request, numeric fields, and idempotency header.
 
-### 15.5. Không chờ request hoặc async completion
+### 15.5. Not awaiting requests or async completion
 
-`MockWebServer.takeRequest(timeout)` chờ request với timeout hữu hạn. `WebClient` chỉ phát request khi publisher được subscribe. Một test reactive chỉ tạo `Mono` rồi assert không có exception **không kích hoạt HTTP**. Dùng `StepVerifier` hoặc một subscriber phù hợp để chạy pipeline.
+`MockWebServer.takeRequest(timeout)` waits for a request with a finite timeout. `WebClient` only fires requests when the publisher is subscribed. A reactive test that merely creates a `Mono` and asserts no exception **never triggers HTTP**. Use `StepVerifier` or a matching subscriber to run the pipeline.
 
-### 15.6. Test đọc nhầm environment nhưng không biết client dùng gì
+### 15.6. Test reads the wrong environment without knowing what the client uses
 
-`@DynamicPropertySource` hoặc `DynamicPropertyRegistrar` tạo property có độ ưu tiên cao hơn `@TestPropertySource` cho cùng key. Nhưng một adapter có thể:
+`@DynamicPropertySource` or `DynamicPropertyRegistrar` gives properties higher precedence than `@TestPropertySource` for the same key. Yet an adapter might:
 
-- Đọc **key khác**.
-- Build `RestClient` quá sớm và giữ base URL cũ.
-- Tự `new RestClient`/`WebClient.create(...)` với URL hard-code.
-- Dùng một named client/qualifier khác với bean được test.
+- Read a **different key**.
+- Build `RestClient` too early and retain an old base URL.
+- Instantiate `new RestClient`/`WebClient.create(...)` with a hard-coded URL.
+- Use a different named client/qualifier than the bean under test.
 
-Vì vậy **không chỉ assert `Environment.getProperty(...)`**. Assert **server giả lập thật sự nhận request**.
+Therefore **do not assert only `Environment.getProperty(...)`**. Assert that **the mock server actually received the request**.
 
-### 15.7. Nhiều test cùng dùng một request queue
+### 15.7. Multiple tests sharing one request queue
 
-`MockWebServer` hoạt động theo queue. Một test enqueue hai response nhưng chỉ gửi một request để lại một response cho test sau; test suite có thể xanh khi chạy từng class nhưng sai khi chạy cả bộ.
+`MockWebServer` operates as a queue. A test that enqueues two responses while sending only one request leaves a leftover response for the next test; the suite may pass when running single classes and fail when running together.
 
-Giải pháp:
+Solutions:
 
-- Mỗi test enqueue đúng số response theo kịch bản và tiêu thụ đúng số request.
-- Không chạy song song nhiều method trên **cùng server bean** nếu dùng queue chung.
-- Với nhiều case đồng thời, dùng WireMock matching theo request hoặc dispatcher riêng thay vì phụ thuộc thứ tự queue.
-- Nếu cần context/server riêng, tách test class hoặc dùng lifecycle phù hợp.
+- Have each test enqueue the exact number of responses for its scenario and consume every request.
+- Never run multiple methods in parallel against **the same server bean** if sharing a queue.
+- For concurrent cases, use WireMock request matching or a custom dispatcher instead of relying on queue order.
+- When separate contexts/servers are needed, split test classes or manage lifecycles appropriately.
 
-### 15.8. Spring TestContext cache giữ endpoint cũ
+### 15.8. Spring TestContext cache holds a stale endpoint
 
-Khi MockWebServer được Spring quản lý như ở mục 7, nó tồn tại theo **Spring context**. Nếu thay bằng static JUnit server được `@AfterAll` shutdown, một context được cache lại có thể giữ `RestClient` đang trỏ cổng của server đã dừng.
+When `MockWebServer` is Spring-managed as in section 7, it lives alongside the **Spring context**. If instead you use a static JUnit server shut down in `@AfterAll`, a cached context may retain a `RestClient` pointing to the stopped server's port.
 
-`@DirtiesContext` có thể tạo lại context nhưng làm test chậm; ưu tiên thiết kế lifecycle server **cùng vòng đời context**. Nếu dùng `@DynamicPropertySource` kế thừa từ superclass nhưng mỗi subclass tạo server mới, lưu ý cache key không tự đổi chỉ vì supplier trả port khác.
+`@DirtiesContext` can recreate the context, at the cost of slower tests; prefer tying server lifecycles **to the context lifecycle**. When inheriting `@DynamicPropertySource` from a superclass while each subclass creates a fresh server, remember cache keys do not automatically change simply because a supplier returns a different port.
 
-### 15.9. Mock server bị kết nối nhầm vì proxy
+### 15.9. Mock server bypassed or misrouted due to proxies
 
-Một số môi trường CI có HTTP proxy ở cấp JVM hoặc cấu hình client. Khi kết nối tới `localhost`, cần bảo đảm client không chuyển qua proxy ngoài ý muốn; đừng coi “đã đặt base URL” là chắc chắn socket đi trực tiếp. Trong kiểm thử có security/network policy đặc thù, xác nhận transport và no-proxy settings tương ứng.
+Some CI environments configure JVM-level or client-level HTTP proxies. When connecting to `localhost`, verify the client does not route through an unintended proxy; do not assume "setting base URL" guarantees direct loopback sockets. In tests with strict security/network policies, confirm transport and no-proxy settings accordingly.
 
-## 16. Bảo vệ ranh giới module tách khỏi HTTP transport
+## 16. Protecting Module Boundaries Separately from HTTP Transport
 
-Một bài HTTP integration test có thể chạy xanh dù `orders` import thẳng `payments.internal.HttpPaymentGateway`, nếu Java access modifier cho phép. Trong closed module, đây vẫn là import vào **internal implementation** của module khác.
+An HTTP integration test can pass even if `orders` imports `payments.internal.HttpPaymentGateway` directly, provided Java access modifiers permit it. In closed modules, that still constitutes importing an **internal implementation** of another module.
 
-Khai báo giới hạn phù hợp:
+Declare appropriate constraints:
 
 ```java
 // src/main/java/com/acme/shop/orders/package-info.java
@@ -1083,7 +1083,7 @@ Khai báo giới hạn phù hợp:
 package com.acme.shop.orders;
 ```
 
-Kiểm chứng module độc lập với mock server:
+Verify modules independently of the mock server:
 
 ```java
 // src/test/java/com/acme/shop/ArchitectureVerificationTest.java
@@ -1110,75 +1110,75 @@ class ArchitectureVerificationTest {
 }
 ```
 
-`verify()` kiểm tra hướng phụ thuộc, tính hợp lệ của public API, vòng phụ thuộc và `allowedDependencies` khi được khai báo. **Nó không kiểm tra HTTP status, serializer, timeout hoặc contract của provider.** Ngược lại, MockWebServer không thể cấp quyền dùng kiểu `payments.internal`.
+`verify()` checks dependency direction, public API validity, dependency cycles, and declared `allowedDependencies`. **It does not check HTTP statuses, serializers, timeouts, or provider contracts.** Conversely, `MockWebServer` cannot grant permission to use `payments.internal` types.
 
-### Event và database vẫn cần test của riêng chúng
+### Events and databases still need their own tests
 
-Trong ví dụ `orders` ở mục 13, `PublishedEvents` chứng minh producer phát `OrderPlaced` sau khi nhận authorization. Nếu ứng dụng thật lưu đơn trong `@Transactional` và consumer dùng `@TransactionalEventListener(AFTER_COMMIT)`, phải có một test database/transaction **commit thật**; test HTTP adapter không tự xác minh listener sau commit.
+In the `orders` example from section 13, `PublishedEvents` proves the producer emitted `OrderPlaced` after receiving authorization. If the real application persists orders inside `@Transactional` and consumers use `@TransactionalEventListener(AFTER_COMMIT)`, write a database/transaction test that **actually commits**; HTTP adapter tests do not automatically verify post-commit listeners.
 
-Một bài test từ `orders` tới HTTP provider cùng event publication vẫn có giới hạn:
+Even an end-to-end test from `orders` through the HTTP provider with event publication has boundaries:
 
-| Đã kiểm chứng | Chưa kiểm chứng |
+| Verified | Not yet verified |
 | --- | --- |
-| Spring inject đúng `HttpPaymentGateway` khi nạp dependency | Provider production luôn available |
-| HTTP JSON/header/path tới server giả lập | TLS/credential/ACL production |
-| `OrderPlaced` được producer publish | Event consumer xử lý/ack thành công |
-| Có thể assert exception khi 422/503 | Retry/circuit breaker trong mọi tình huống chưa được test |
-| `verify()` kiểm tra module dependency khi chạy riêng | Transaction, JPA repository, schema của orders |
+| Spring injects `HttpPaymentGateway` properly when dependencies load | Production provider is always available |
+| HTTP JSON/headers/path sent to mock server | Production TLS/credentials/ACLs |
+| `OrderPlaced` published by producer | Event consumer successfully processed/acked |
+| Exceptions asserted on 422/503 | Retries/circuit breakers under every failure mode |
+| `verify()` checks module dependencies when run separately | `orders` transactions, JPA repositories, schemas |
 
-## 17. Quality gate CI tập trung vào client contract
+## 17. CI Quality Gate Focused on Client Contracts
 
-Tổ chức các phép kiểm tra theo loại hồi quy, từ nhanh tới tốn tài nguyên:
+Organize checks by regression type, from fastest to most resource-intensive:
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["ApplicationModules.verify()"]
-    ARCH --> A{"Không có dependency sai?"}
-    A -->|"Không"| FAIL["Chặn merge"]
-    A -->|"Có"| UNIT["orders STANDALONE<br/>PaymentGateway mock"]
-    UNIT --> B{"Logic/error/event đúng?"}
-    B -->|"Không"| FAIL
-    B -->|"Có"| SLICE["@RestClientTest<br/>MockRestServiceServer"]
-    SLICE --> C{"Request mapping đúng?"}
-    C -->|"Không"| FAIL
-    C -->|"Có"| HTTP["payments @ApplicationModuleTest<br/>MockWebServer/WireMock"]
-    HTTP --> D{"HTTP/status/JSON/timeout đúng?"}
-    D -->|"Không"| FAIL
-    D -->|"Có"| INTEGRATION["orders + payments thật<br/>DIRECT_DEPENDENCIES"]
-    INTEGRATION --> E{"Wiring + event ổn định?"}
-    E -->|"Không"| FAIL
-    E -->|"Có"| PASS["Cho phép merge theo quy trình"]
+    ARCH --> A{"No invalid dependencies?"}
+    A -->|"No"| FAIL["Block merge"]
+    A -->|"Yes"| UNIT["orders STANDALONE<br/>PaymentGateway mock"]
+    UNIT --> B{"Logic/errors/events valid?"}
+    B -->|"No"| FAIL
+    B -->|"Yes"| SLICE["@RestClientTest<br/>MockRestServiceServer"]
+    SLICE --> C{"Request mapping valid?"}
+    C -->|"No"| FAIL
+    C -->|"Yes"| HTTP["payments @ApplicationModuleTest<br/>MockWebServer/WireMock"]
+    HTTP --> D{"HTTP/status/JSON/timeouts valid?"}
+    D -->|"No"| FAIL
+    D -->|"Yes"| INTEGRATION["real orders + payments<br/>DIRECT_DEPENDENCIES"]
+    INTEGRATION --> E{"Wiring + events stable?"}
+    E -->|"No"| FAIL
+    E -->|"Yes"| PASS["Allow merge per workflow"]
 ```
 
-Không phải mọi pull request đều cần cả `@RestClientTest` và MockWebServer; nếu chỉ chọn một tầng adapter, ưu tiên test nào bắt được **lỗi có giá trị với dự án**. Với payment integration quan trọng, test HTTP thực qua loopback thường đáng chi phí hơn chỉ mock factory.
+Not every pull request needs both `@RestClientTest` and `MockWebServer`; if choosing one adapter tier, prioritize whichever catches **high-value regressions for your project**. For critical payment integrations, real loopback HTTP tests are usually worth the cost over mocking only the request factory.
 
-### Một ví dụ lệnh CI
+### Example CI commands
 
 ```bash
-# Khi dự án đã cấu hình Maven/Gradle và integration suites:
+# When the project has configured Maven/Gradle and integration suites:
 ./mvnw verify
 
-# Hoặc:
+# Or:
 ./gradlew check
 ```
 
-Các lệnh này **không tự bảo đảm** test integration đã được gắn vào Maven Failsafe hay Gradle test suite/task. CI phải kiểm tra report và fail build nếu một nhóm bắt buộc bị skip. **Không sử dụng endpoint, API key hoặc dữ liệu payment production** khi chạy test mock server.
+These commands **do not automatically guarantee** integration tests are bound to Maven Failsafe or Gradle test suites/tasks. CI must inspect reports and fail the build if a mandatory group is skipped. **Never use production payment endpoints, API keys, or data** when running mock server tests.
 
-### Chọn quality gate theo thay đổi
+### Choosing quality gates based on changes
 
-| Code thay đổi | Test cần tăng ưu tiên |
+| Code changed | Tests to prioritize |
 | --- | --- |
-| `orders` đổi điều kiện gọi payment | STANDALONE module test + `PublishedEvents` |
-| `HttpPaymentGateway` đổi DTO/header/path | MockWebServer hoặc WireMock + error cases |
-| Nâng version Spring HTTP client/transport | HTTP mock server thật qua socket, không chỉ mock request factory |
-| Đổi status/error mapping | Case 422/429/503/malformed JSON và domain error contract |
-| Đổi retry/timeout | Fault injection, idempotency-key stability, bounded timeout |
-| Di chuyển package/đổi public API | `ApplicationModules.verify()` và expected module set |
-| Bổ sung DB/event sau commit | Database/transaction/consumer integration tests riêng |
+| `orders` changes payment call conditions | `STANDALONE` module test + `PublishedEvents` |
+| `HttpPaymentGateway` changes DTOs/headers/paths | `MockWebServer` or WireMock + error cases |
+| Upgrading Spring HTTP client/transport versions | Real socket-based HTTP mock server, not just mock request factory |
+| Changing status/error mapping | 422/429/503/malformed JSON cases and domain error contracts |
+| Changing retries/timeouts | Fault injection, idempotency-key stability, bounded timeouts |
+| Moving packages/changing public APIs | `ApplicationModules.verify()` and expected module set |
+| Adding DB/post-commit events | Separate database/transaction/consumer integration tests |
 
-## 18. Bài thực hành: tìm lỗ hổng trong test web client
+## 18. Practice Exercise: Finding Gaps in Web Client Tests
 
-Giả sử một ứng dụng bán vé có module `booking` và `payments`. `booking` chỉ import `payments.PaymentGateway`. Adapter `payments.internal.HttpPaymentGateway` sử dụng `RestClient` gửi:
+Suppose a ticketing app has modules `booking` and `payments`. `booking` imports only `payments.PaymentGateway`. The `payments.internal.HttpPaymentGateway` adapter uses `RestClient` to send:
 
 ```http
 POST /v1/authorizations HTTP/1.1
@@ -1191,7 +1191,7 @@ Idempotency-Key: 00000000-0000-0000-0000-000000000055
 }
 ```
 
-Response thành công theo contract:
+Successful response per contract:
 
 ```http
 HTTP/1.1 200 OK
@@ -1200,88 +1200,88 @@ Content-Type: application/json
 {"approved":true,"providerReference":"PAY-55"}
 ```
 
-### Các tình huống để chẩn đoán
+### Diagnostic scenarios
 
-1. Test chỉ mock `PaymentGateway` rồi assert `booking.book(...)` trả ID. Có chứng minh path `/v1/authorizations` đúng không?
-2. Adapter thật được tạo, MockWebServer đang chạy, nhưng không có `RecordedRequest`. Có thể xảy ra những nguyên nhân nào?
-3. Trong `PaymentHttpModuleTest`, nếu bỏ `paymentStub.enqueue(...)` trước khi gọi `authorize(...)`, test có thể bị gì?
-4. Trong `MockRestServiceServer` test, developer xây một `RestClient.Builder` khác với builder đã bind mock. Vì sao kỳ vọng `server.verify()` có thể fail?
-5. HTTP 200 trả `approved=false`. Nếu service vẫn publish `OrderPlaced`, lỗi thuộc tầng nào?
-6. Server trả HTTP 503 nhưng test chỉ assert một exception chung. Cần bổ sung assertion gì?
-7. Để test read timeout bằng `setBodyDelay(2, SECONDS)`, còn phải cấu hình gì?
-8. Một test retry POST do timeout: làm sao chứng minh mỗi lần retry giữ cùng `Idempotency-Key`?
-9. Test `WebClient` gọi method trả `Mono` nhưng không subscribe. Có request HTTP nào chắc chắn được gửi không?
-10. `@ApplicationModuleTest` của `booking` ở `STANDALONE` có tự nạp `HttpPaymentGateway` của `payments` không?
-11. Nếu đổi thành `DIRECT_DEPENDENCIES`, những gì cần cấp thêm để kiểm tra adapter thật?
-12. Nếu `payments.internal.HttpPaymentGateway` bị import trực tiếp bởi `booking`, MockWebServer test xanh có bảo đảm module boundary hợp lệ không?
-13. `DynamicPropertyRegistrar` khác `@DynamicPropertySource` ở chỗ nào khi server là Spring bean?
-14. Vì sao một HTTP mock server được shutdown trong `@AfterAll` có thể gây lỗi khi Spring context cache được reuse?
-15. Để test HTTP inbound của một controller, nên chọn `WebTestClient`/`MockMvc` hay MockWebServer upstream?
-16. Một test HTTP trả JSON đúng có chứng minh transaction lưu booking đã commit và event consumer xử lý chưa?
+1. A test only mocks `PaymentGateway` and asserts `booking.book(...)` returns an ID. Does it prove `/v1/authorizations` is the right path?
+2. The real adapter is instantiated and `MockWebServer` is running, yet no `RecordedRequest` arrives. What causes could explain this?
+3. In `PaymentHttpModuleTest`, if you omit `paymentStub.enqueue(...)` before calling `authorize(...)`, what can happen to the test?
+4. In a `MockRestServiceServer` test, a developer builds a different `RestClient.Builder` than the one bound to the mock. Why might `server.verify()` fail?
+5. HTTP 200 returns `approved=false`. If the service still publishes `OrderPlaced`, which layer has the bug?
+6. The server returns HTTP 503 yet the test only asserts a generic exception. What assertions should be added?
+7. To test a read timeout using `setBodyDelay(2, SECONDS)`, what else must be configured?
+8. A test retries POST on timeout: how do you prove every retry keeps the same `Idempotency-Key`?
+9. A `WebClient` test calls a method returning `Mono` without subscribing. Is any HTTP request guaranteed to be sent?
+10. Does an `@ApplicationModuleTest` of `booking` in `STANDALONE` automatically load `payments`'s `HttpPaymentGateway`?
+11. If switching to `DIRECT_DEPENDENCIES`, what extra setup is needed to test the real adapter?
+12. If `payments.internal.HttpPaymentGateway` is imported directly by `booking`, does a passing `MockWebServer` test guarantee valid module boundaries?
+13. How does `DynamicPropertyRegistrar` differ from `@DynamicPropertySource` when the server is a Spring bean?
+14. Why can an HTTP mock server shut down in `@AfterAll` cause errors when the Spring context cache is reused?
+15. To test inbound HTTP on a controller, should you pick `WebTestClient`/`MockMvc` or an upstream `MockWebServer`?
+16. Does an HTTP test returning valid JSON prove the booking persistence transaction committed and the event consumer processed it?
 
-### Đáp án và lý do
+### Answers and Reasons
 
-1. **Không.** Mockito mock ở interface không chạy web client. Cần adapter thật + HTTP stub, hoặc `MockRestServiceServer` để kiểm tra path/request.
-2. Adapter có thể đã bị `@MockitoBean` override; client dùng URL hard-code hoặc property key khác; service không gọi adapter; request lỗi trước khi gửi; hoặc test chưa kích hoạt publisher reactive. Inspect bean injection, endpoint thực và execution path.
-3. `MockWebServer` có thể giữ kết nối và chờ response cho tới timeout hoặc cung cấp response tùy dispatcher; test không kiểm soát response, gây treo/flaky. Hãy enqueue đúng kịch bản.
-4. Mock server chỉ intercept client được build từ **đúng builder/request factory đã gắn**. Builder khác có thể gửi network thật hoặc không đi qua expectations.
-5. Nếu contract quy định chỉ publish khi payment approved, lỗi thuộc **logic `booking`**; test module `STANDALONE` với `PaymentGateway` mock trả `approved=false` sẽ phát hiện.
-6. Kiểm tra loại exception hoặc **domain error policy**, xác minh provider nhận request đúng, và đảm bảo không map 503 thành “authorization approved”. Khi có retry, assert số lần gọi và backoff có giới hạn.
-7. Phải cấu hình **response/read timeout thực sự** trên đúng web client/request factory production; chỉ delay server không đủ. Test cần timeout ngoài cho CI.
-8. Ghi lại **tất cả `RecordedRequest`** hoặc WireMock request journal, assert `Idempotency-Key` giống nhau và bằng order ID gốc; không chỉ assert số lần gọi.
-9. **Không.** Với WebClient/Reactor, `Mono` thường lazy, network request diễn ra khi subscribe. Dùng `StepVerifier` hoặc subscriber phù hợp.
-10. **Không.** `STANDALONE` chỉ bootstrap module `booking`. Có thể dùng `@MockitoBean PaymentGateway` nếu chỉ test nghiệp vụ.
-11. Nạp module `payments` thật; cấp `partners.payment.base-url` động từ mock HTTP server đã khởi động; đảm bảo adapter/Jackson/HTTP client có trong context; assert request và kết quả nghiệp vụ.
-12. **Không.** `payments.internal` vẫn là package nội bộ; cần sửa import đi qua public API và chạy `ApplicationModules.verify()`.
-13. `@DynamicPropertySource` là **static test method** đăng ký supplier; `DynamicPropertyRegistrar` là **Spring bean**, có thể phụ thuộc bean `MockWebServer` và đăng ký property sau khi bean server được tạo/start (Spring Framework 6.2+).
-14. Context có thể vẫn giữ `RestClient` với base URL và port của server cũ đã dừng. Quản lý server **theo lifecycle Spring context** hoặc tách context phù hợp.
-15. `WebTestClient`/`MockMvc` để kiểm tra **server-side HTTP inbound**; MockWebServer/WireMock là **upstream giả** cho outbound client.
-16. **Chưa.** HTTP contract test không tự chạy database transaction/consumer thật. Cần test database/after-commit/event integration riêng.
+1. **No.** A Mockito mock on the interface never runs the web client. You need the real adapter + HTTP stub, or `MockRestServiceServer`, to verify paths/requests.
+2. The adapter might have been overridden by `@MockitoBean`; the client uses a hard-coded URL or wrong property key; the service never called the adapter; the request failed before sending; or the test never subscribed to a reactive publisher. Inspect bean injection, actual endpoint, and execution path.
+3. `MockWebServer` can hold the connection waiting for a response until timeout or serve responses via a custom dispatcher; the test loses response control, hanging or flaking. Enqueue the exact scenario.
+4. The mock server only intercepts clients built from **the exact bound builder/request factory**. Another builder may hit the real network or bypass expectations.
+5. If the contract says to publish only when payment is approved, the bug is in **`booking` logic**; a `STANDALONE` module test with mocked `PaymentGateway` returning `approved=false` catches it.
+6. Check the exact exception type or **domain error policy**, verify the provider received the proper request, and ensure 503 is never mapped to "authorization approved." When retrying, assert call count and bounded backoff.
+7. Configure a **real response/read timeout** on the exact production web client/request factory; delaying the server alone is insufficient. Add an outer test timeout for CI.
+8. Record **every `RecordedRequest`** or WireMock request journal, and assert `Idempotency-Key` stays identical and equals the original order ID — not just the call count.
+9. **No.** With WebClient/Reactor, `Mono` is typically lazy; network requests happen upon subscription. Use `StepVerifier` or a matching subscriber.
+10. **No.** `STANDALONE` bootstraps only the `booking` module. Use `@MockitoBean PaymentGateway` when testing business logic alone.
+11. Load the real `payments` module; supply dynamic `partners.payment.base-url` from the started mock HTTP server; ensure adapter/Jackson/HTTP client beans exist in context; assert requests and business outcomes.
+12. **No.** `payments.internal` remains an internal package; fix the import to use public APIs and run `ApplicationModules.verify()`.
+13. `@DynamicPropertySource` is a **static test method** registering a supplier; `DynamicPropertyRegistrar` is a **Spring bean** that can depend on a `MockWebServer` bean and register properties after the server bean is created/started (Spring Framework 6.2+).
+14. The cached context may still hold a `RestClient` pointing at the stopped server's base URL and port. Manage the server **with the Spring context lifecycle** or separate contexts appropriately.
+15. `WebTestClient`/`MockMvc` tests **server-side inbound HTTP**; MockWebServer/WireMock acts as a **simulated upstream** for outbound clients.
+16. **Not yet.** HTTP contract tests do not run real database transactions/consumers. Write separate database/after-commit/event integration tests.
 
-### Thực hành mở rộng theo thứ tự giá trị
+### Value-Ordered Extension Practice
 
-**Bài A – lỗi mapping:** sửa adapter cố tình gửi field `amount` thay `amountCents`. Chạy test ở mục 8 và xác định assertion JSON body nào fail.
+**Exercise A – mapping error:** intentionally modify the adapter to send field `amount` instead of `amountCents`. Run the test in section 8 and observe which JSON body assertion fails.
 
-**Bài B – lỗi URL:** thay `.uri("/v1/authorizations")` bằng `.uri("/v2/authorizations")`. Kiểm tra `RecordedRequest.getPath()` bắt hồi quy ngay cả khi stub vẫn trả 200.
+**Exercise B – URL error:** change `.uri("/v1/authorizations")` to `.uri("/v2/authorizations")`. Verify `RecordedRequest.getPath()` catches the regression even when the stub still returns 200.
 
-**Bài C – lỗi timeout:** đưa read timeout vào configuration của client thật, cho server delay dài hơn timeout, assert lỗi timeout với thời gian giới hạn; không dùng `Thread.sleep` để đồng bộ.
+**Exercise C – timeout error:** add a read timeout to the real client configuration, delay the server longer than the timeout, and assert the timeout exception with bounded duration; never use `Thread.sleep` for synchronization.
 
-**Bài D – lỗi architecture:** thay import `payments.PaymentGateway` của `orders` thành import `payments.internal.HttpPaymentGateway`. Giải thích tại sao `verify()` phát hiện lỗi trong khi một HTTP test có thể vẫn xanh.
+**Exercise D – architecture error:** change `orders`'s import from `payments.PaymentGateway` to `payments.internal.HttpPaymentGateway`. Explain why `verify()` catches the violation while an HTTP test can still pass.
 
-**Bài E – luồng xuyên module:** nạp `orders` và `payments` bằng `DIRECT_DEPENDENCIES`; server trả 200 với `approved=false`, kiểm tra `orders` không publish `OrderPlaced`, và xác nhận HTTP request đã thực sự tới mock server.
+**Exercise E – cross-module flow:** load `orders` and `payments` with `DIRECT_DEPENDENCIES`; have the server return 200 with `approved=false`, verify `orders` does not publish `OrderPlaced`, and verify the HTTP request actually reached the mock server.
 
-## 19. Checklist review cấu hình web client/server giả lập
+## 19. Checklist for Reviewing Web Client / Mock Server Configurations
 
-- [ ] Xác định chính xác **outbound client** hay **inbound controller** là đối tượng cần test.
-- [ ] Giữ `HttpPaymentGateway`/`WebClient` adapter **thật** khi mục tiêu là HTTP contract.
-- [ ] Không chỉ mock `PaymentGateway` rồi coi là đã kiểm tra JSON/HTTP.
-- [ ] Dùng port động cho MockWebServer/WireMock; không hard-code `localhost:8080`.
-- [ ] Cấp base URL **trước khi adapter được tạo**, bằng cơ chế dynamic property tương thích.
-- [ ] Lifecycle mock server hợp với Spring context cache và test parallelism.
-- [ ] Test kiểm tra method, path, headers, JSON field và kiểu dữ liệu.
-- [ ] Có case 200 `approved=true` và 200 `approved=false`.
-- [ ] Có case HTTP 422/429/503 theo policy thật của provider.
-- [ ] Timeout/fault tests sử dụng **HTTP client timeout thực**, không chỉ delay response.
-- [ ] Retry POST có idempotency key ổn định và giới hạn số lần.
-- [ ] Không dùng `MockRestServiceServer` để khẳng định TCP/TLS/connection reset đã được kiểm chứng.
-- [ ] Không dùng `WebTestClient` inbound như một công cụ tự động chặn WebClient outbound.
-- [ ] Mỗi test reset request/response queue hoặc định tuyến stub đủ cô lập.
-- [ ] Khi dùng `@ApplicationModuleTest`, chọn `STANDALONE` hay `DIRECT_DEPENDENCIES` theo mục tiêu.
-- [ ] Giữ Spring event publisher thật nếu test cần `PublishedEvents`.
-- [ ] Có test transaction/database/consumer riêng khi use case đòi commit và event sau commit.
-- [ ] `ApplicationModules.verify()` và kiểm tra tập module chạy độc lập với HTTP server.
-- [ ] CI thực sự chạy nhóm HTTP contract/integration bắt buộc, không skip âm thầm.
-- [ ] Test không dùng API keys, dữ liệu hoặc endpoint production.
+- [ ] Clearly identified whether the test target is an **outbound client** or an **inbound controller**.
+- [ ] Kept `HttpPaymentGateway`/`WebClient` adapters **real** when the goal is the HTTP contract.
+- [ ] Did not mock `PaymentGateway` alone and assume JSON/HTTP was tested.
+- [ ] Used a dynamic port for MockWebServer/WireMock; never hard-coded `localhost:8080`.
+- [ ] Supplied the base URL **before the adapter is instantiated**, using a compatible dynamic property mechanism.
+- [ ] Mock server lifecycle aligns with Spring context caching and test parallelism.
+- [ ] Tests verify HTTP method, path, headers, JSON fields, and data types.
+- [ ] Both 200 `approved=true` and 200 `approved=false` cases are covered.
+- [ ] HTTP 422/429/503 cases are covered per real provider policy.
+- [ ] Timeout/fault tests configure **real HTTP client timeouts**, not just delayed responses.
+- [ ] POST retries use a stable idempotency key and bounded attempts.
+- [ ] `MockRestServiceServer` is not used to claim TCP/TLS/connection resets were verified.
+- [ ] Inbound `WebTestClient` is not mistaken for a tool intercepting outbound WebClient calls.
+- [ ] Each test resets request/response queues or isolates stub routing cleanly.
+- [ ] When using `@ApplicationModuleTest`, `STANDALONE` vs. `DIRECT_DEPENDENCIES` is chosen by goal.
+- [ ] Real Spring event publisher is retained if tests rely on `PublishedEvents`.
+- [ ] Separate transaction/database/consumer tests exist when use cases require commits and post-commit events.
+- [ ] `ApplicationModules.verify()` and module-set checks run independently of HTTP servers.
+- [ ] CI genuinely runs required HTTP contract/integration groups without silently skipping them.
+- [ ] Tests never use production API keys, data, or endpoints.
 
-**Kết luận:** cấu hình server giả lập tốt không có nghĩa “đổi bean payment thành mock”, mà là **đổi đầu bên kia của kết nối HTTP**, giữ adapter thật và khẳng định request/response được truyền qua đúng giao thức. Trong Spring Modulith, test ở module `payments` bảo vệ HTTP contract; test `orders` với mock cổng bảo vệ logic; test `DIRECT_DEPENDENCIES` xác minh wiring giữa hai module; còn `ApplicationModules.verify()` bảo vệ kiến trúc tĩnh. Mỗi phép kiểm tra trả lời một câu hỏi rõ ràng và cùng đóng góp vào quality gate CI.
+**Conclusion:** good mock server configuration does not mean "turn the payment bean into a mock," it means **replacing the other end of the HTTP connection**, keeping the adapter real, and asserting that requests/responses travel over the intended protocol. In Spring Modulith, tests in `payments` protect the HTTP contract; `orders` tests with mocked ports protect business logic; `DIRECT_DEPENDENCIES` tests verify wiring between the two modules; and `ApplicationModules.verify()` protects static architecture. Each check answers one clear question and contributes to the CI quality gate.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework — Testing Client Applications: MockRestServiceServer và mock web server](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-client.html)
+- [Spring Framework — Testing Client Applications: MockRestServiceServer and mock web servers](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-client.html)
 - [Spring Framework — WebClient Testing](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-testing.html)
-- [Spring Framework — DynamicPropertyRegistrar và dynamic properties](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html)
+- [Spring Framework — DynamicPropertyRegistrar and dynamic properties](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html)
 - [Spring Framework — WebTestClient (server-side tests)](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html)
-- [Spring Boot 3.5 — Testing Spring Boot Applications và @RestClientTest](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
+- [Spring Boot 3.5 — Testing Spring Boot Applications and @RestClientTest](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Verifying Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

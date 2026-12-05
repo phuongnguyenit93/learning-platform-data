@@ -1,21 +1,21 @@
-# Thay đổi lớp principal, SecurityContext và module hỗ trợ tuần tự hóa
+# Changing Principal Classes, SecurityContext, and Serialization Support Modules
 
-Spring Session lưu `HttpSession` hoặc `WebSession` vào kho dữ liệu như Redis hoặc JDBC. Trong ứng dụng dùng Spring Security, session thường chứa `SecurityContext`, `Authentication`, principal và authorities. Khi nâng cấp ứng dụng, thay đổi package hoặc tên lớp principal, thay đổi cấu trúc `Authentication`, hoặc thay serializer có thể khiến instance mới không đọc được session được ghi bởi phiên bản cũ.
+Spring Session stores `HttpSession` or `WebSession` in a data store such as Redis or JDBC. In applications using Spring Security, the session typically contains `SecurityContext`, `Authentication`, the principal, and authorities. When upgrading an application, changing the package or class name of a principal, changing the `Authentication` structure, or changing serializers can prevent new instances from reading sessions written by the old version.
 
-Đây là vấn đề tương thích dữ liệu tồn tại qua nhiều lần deploy. Một rolling deployment có thể đồng thời chạy phiên bản N và N+1 trên cùng session store. Instance mới phải đọc được dữ liệu cũ trong thời gian chuyển tiếp; instance cũ cũng có thể phải đọc dữ liệu mới nếu load balancer chuyển request theo cả hai chiều. Nếu không có kế hoạch, lỗi `ClassNotFoundException`, `InvalidClassException`, lỗi Jackson type resolution hoặc lỗi chuyển đổi có thể khiến người dùng bị mất phiên hoặc request xác thực thất bại.
+This is a data compatibility issue spanning multiple deployments. A rolling deployment may simultaneously run versions N and N+1 against the same session store. New instances must be able to read old data during the transition; old instances may also have to read new data if the load balancer routes requests in both directions. Without a plan, `ClassNotFoundException`, `InvalidClassException`, Jackson type resolution errors, or conversion errors can cause users to lose their sessions or fail authenticated requests.
 
-## 1. Vì sao principal và SecurityContext nằm trong dữ liệu session?
+## 1. Why Are the Principal and SecurityContext Inside Session Data?
 
-Với xác thực dựa trên session, Spring Security lưu trạng thái xác thực để request tiếp theo không phải nhập lại credential. `SecurityContext` chứa `Authentication`; đối tượng này thường tham chiếu tới principal, authorities và thông tin xác thực khác.
+With session-based authentication, Spring Security stores authentication state so subsequent requests do not require re-entering credentials. `SecurityContext` holds `Authentication`, which typically references the principal, authorities, and other authentication details.
 
-Một principal có thể là:
+A principal may be:
 
-- `UserDetails` do ứng dụng tự định nghĩa.
-- Một đối tượng principal từ thư viện identity.
-- `Jwt` hoặc principal được tạo từ OIDC/OAuth2 login.
-- Một DTO chứa subject ID, tenant và một số thuộc tính tối thiểu.
+- An application-defined `UserDetails`.
+- A principal object from an identity library.
+- A `Jwt` or principal created from OIDC/OAuth2 login.
+- A DTO containing a subject ID, tenant, and a minimal set of attributes.
 
-Nếu principal tùy chỉnh được lưu vào session, dữ liệu của nó có thể được serialize cùng SecurityContext. Ví dụ:
+If a custom principal is stored in the session, its data may be serialized along with `SecurityContext`. For example:
 
 ```java
 public final class PortalPrincipal implements Serializable {
@@ -41,31 +41,31 @@ public final class PortalPrincipal implements Serializable {
 }
 ```
 
-Đây là ví dụ principal gọn. Không nên đưa toàn bộ entity người dùng, quan hệ ORM, mật khẩu, access token hoặc dữ liệu hồ sơ không cần thiết vào principal. Principal được lưu trong session nên được xem là một phần schema dữ liệu bền vững trong suốt TTL của session.
+This is a compact principal example. Avoid putting entire user entities, ORM relationships, passwords, access tokens, or unnecessary profile data inside the principal. A principal stored in the session should be treated as part of a durable data schema for the entire TTL of the session.
 
-## 2. Thay đổi class có thể làm session cũ không đọc được
+## 2. Class Changes Can Make Old Sessions Unreadable
 
-Khi dùng Java native serialization, stream thường chứa tên lớp đầy đủ (fully qualified class name), metadata và dữ liệu field. Các thay đổi sau có thể phá tương thích:
+When using Java native serialization, the stream usually embeds the fully qualified class name, metadata, and field data. The following changes can break compatibility:
 
-- Đổi package hoặc đổi tên lớp principal.
-- Chuyển lớp sang module/artifact khác và không còn class cũ trên classpath.
-- Thay kiểu field, ví dụ `Long` thành `String`.
-- Xóa field hoặc thay đổi ý nghĩa của field.
-- Thay đổi `serialVersionUID`.
-- Thay đổi class của `Authentication`, `GrantedAuthority` hoặc một object lồng bên trong.
-- Instance cũ và mới chạy các dependency Spring Security khác nhau không tương thích.
+- Changing the package or renaming the principal class.
+- Moving the class to another module/artifact so the old class is no longer on the classpath.
+- Changing a field's type, such as `Long` to `String`.
+- Removing a field or changing a field's semantics.
+- Changing `serialVersionUID`.
+- Changing the class of `Authentication`, `GrantedAuthority`, or a nested object.
+- Old and new instances running incompatible Spring Security dependency versions.
 
-Lỗi thường gặp gồm `ClassNotFoundException`, `InvalidClassException`, `NotSerializableException` hoặc lỗi deserialize do field/type không phù hợp. Đổi tên package là thay đổi đặc biệt dễ gây lỗi: class mới có thể có cùng field nhưng serializer vẫn tìm class theo tên cũ.
+Common errors include `ClassNotFoundException`, `InvalidClassException`, `NotSerializableException`, or deserialization errors due to mismatched fields/types. Package renaming is especially prone to breaking compatibility: the new class may have identical fields, yet the serializer still looks up the class by its old name.
 
-Với JSON serializer có type metadata, tên type cũng có thể được lưu trong payload. Nếu payload ghi type `com.old.auth.PortalPrincipal` nhưng phiên bản mới chỉ còn `com.new.security.PortalPrincipal`, deserializer có thể không tìm thấy type cũ hoặc từ chối type đó.
+With JSON serializers that include type metadata, the type name can also be stored in the payload. If the payload records type `com.old.auth.PortalPrincipal` while the new version only has `com.new.security.PortalPrincipal`, the deserializer may fail to locate or reject the old type.
 
-Không giả định session cũ tự được chuyển sang class mới chỉ vì code đã compile thành công. Cần kiểm thử bằng payload được tạo từ phiên bản trước.
+Do not assume old sessions automatically convert to the new class simply because the code compiles. Test using payloads generated by the previous version.
 
-## 3. Vai trò của serialVersionUID
+## 3. Role of serialVersionUID
 
-Với Java serialization, `serialVersionUID` giúp xác định tính tương thích giữa phiên bản class khi deserialize. Nếu class không khai báo rõ, JVM có thể tính giá trị mặc định từ cấu trúc lớp; thay đổi method, field hoặc chi tiết class có thể làm giá trị tính toán đổi ngoài dự kiến.
+With Java serialization, `serialVersionUID` helps verify class version compatibility during deserialization. If a class does not declare one explicitly, the JVM computes a default from the class structure; changing methods, fields, or class details can unexpectedly change the computed value.
 
-Khai báo UID rõ ràng:
+Declare the UID explicitly:
 
 ```java
 public final class LegacyPrincipal implements Serializable {
@@ -77,23 +77,23 @@ public final class LegacyPrincipal implements Serializable {
 }
 ```
 
-Giữ nguyên UID không bảo đảm mọi thay đổi đều an toàn. Nó chỉ tránh một số mismatch về version; thay đổi field type hoặc semantics vẫn có thể gây lỗi hoặc tạo dữ liệu không hợp lệ. Ngược lại, đổi UID có chủ ý thường khiến stream cũ bị từ chối, có thể là lựa chọn đúng nếu không thể chuyển đổi an toàn.
+Keeping the same UID does not guarantee every change is safe. It only prevents certain version mismatches; changing field types or semantics can still cause errors or produce invalid data. Conversely, intentionally changing the UID causes old streams to be rejected, which can be the right choice when safe conversion is not possible.
 
-Với mỗi thay đổi class được serialize, cần đánh giá:
+For each change to a serialized class, evaluate:
 
-- Field mới có giá trị mặc định hợp lệ khi đọc stream cũ không?
-- Field bị xóa có được bỏ qua an toàn không?
-- Field đổi kiểu có converter/migration rõ ràng không?
-- Invariant của principal có còn được bảo đảm không?
-- Có cần giữ class cũ làm compatibility shim trong thời gian TTL không?
+- Does a new field have a valid default value when reading an old stream?
+- Can a removed field be safely ignored?
+- Is there an explicit converter/migration for a changed field type?
+- Are the principal's invariants still upheld?
+- Must the old class be kept as a compatibility shim during the TTL window?
 
-Không hạ hoặc cố định `serialVersionUID` một cách máy móc để ép deserialize. Mục tiêu là đọc đúng dữ liệu cũ, không chỉ làm exception biến mất.
+Do not mechanically freeze or pin `serialVersionUID` just to force deserialization. The goal is to read old data accurately, not merely make exceptions disappear.
 
-## 4. Principal nên là DTO ổn định, không phải domain entity
+## 4. The Principal Should Be a Stable DTO, Not a Domain Entity
 
-Một cách giảm rủi ro nâng cấp là tách principal lưu trong session khỏi domain entity và model persistence. Domain entity thường thay đổi theo schema nghiệp vụ, ORM mapping hoặc module. Principal session nên nhỏ và có contract ổn định.
+One way to reduce upgrade risk is separating the session-stored principal from domain entities and persistence models. Domain entities frequently change alongside business schemas, ORM mappings, or modules. The session principal should stay small with a stable contract.
 
-Ví dụ:
+For example:
 
 ```java
 public final class SessionPrincipalV1 implements Serializable {
@@ -119,13 +119,13 @@ public final class SessionPrincipalV1 implements Serializable {
 }
 ```
 
-DTO này tránh tham chiếu tới `UserEntity`, Hibernate proxy, repository hoặc service bean. Nếu ứng dụng cần hồ sơ đầy đủ, dùng `subject` để tải từ nguồn chính và kiểm tra quyền ở thời điểm truy cập.
+This DTO avoids references to `UserEntity`, Hibernate proxies, repositories, or service beans. If the application needs the full profile, use `subject` to load it from the primary source and verify permissions at access time.
 
-Một DTO ổn định vẫn cần versioning. Có thể dùng tên type có version hoặc field `schemaVersion`, nhưng phải định nghĩa cách đọc phiên bản cũ. Không đổi `SessionPrincipalV1` thành class khác rồi hy vọng serializer tự suy ra quan hệ giữa chúng.
+A stable DTO still requires versioning. You can use a versioned type name or a `schemaVersion` field, but you must define how old versions are read. Do not rename `SessionPrincipalV1` to a different class and expect the serializer to infer their relationship.
 
-## 5. Tương thích class principal khi đổi package
+## 5. Principal Class Compatibility When Renaming Packages
 
-Giả sử phiên bản N có:
+Suppose version N has:
 
 ```java
 package com.acme.security;
@@ -136,31 +136,31 @@ public class PortalPrincipal implements Serializable {
 }
 ```
 
-Phiên bản N+1 chuyển class sang `com.acme.identity.PortalPrincipal`. Nếu session được lưu bằng Java serialization, stream cũ vẫn tham chiếu `com.acme.security.PortalPrincipal`. Chỉ thêm class mới không đủ.
+Version N+1 moves the class to `com.acme.identity.PortalPrincipal`. If sessions are stored via Java serialization, old streams still reference `com.acme.security.PortalPrincipal`. Adding only the new class is not enough.
 
-Các chiến lược có thể chọn:
+Available strategies:
 
-1. **Giữ lớp cũ tạm thời:** giữ class cũ trong artifact tương thích để instance mới đọc được session cũ; chuyển đổi sang model mới khi đọc hoặc theo batch.
-2. **Compatibility adapter:** giữ type cũ làm wrapper/DTO chỉ phục vụ deserialize, sau đó ánh xạ sang principal mới đã validate.
-3. **Versioned JSON type mapping:** nếu serializer hỗ trợ type alias/migration an toàn, ánh xạ type cũ sang DTO mới bằng allowlist và converter tường minh.
-4. **Đổi namespace và yêu cầu đăng nhập lại:** nếu session cũ không cần được bảo toàn hoặc không thể chuyển đổi an toàn, tạo vùng session mới và invalidate phiên cũ theo kế hoạch.
+1. **Keep the old class temporarily:** retain the old class in a compatibility artifact so new instances can read old sessions; convert to the new model on read or via batch.
+2. **Compatibility adapter:** keep the old type as a wrapper/DTO solely for deserialization, then map it to the validated new principal.
+3. **Versioned JSON type mapping:** if the serializer supports safe type aliases/migrations, map the old type to the new DTO using an explicit allowlist and converter.
+4. **Change namespace and require re-login:** if old sessions do not need preservation or cannot be safely converted, create a new session namespace and invalidate old sessions according to plan.
 
-Không tạo một class cùng tên cũ nhưng có semantics khác chỉ để deserialize thành công. Sau khi đọc, phải xác thực lại subject, tenant và authorities theo chính sách hiện hành.
+Do not create a class with the old name but different semantics merely to make deserialization succeed. After reading, re-validate the subject, tenant, and authorities against current policy.
 
-## 6. Thay đổi SecurityContext và Authentication
+## 6. Changes to SecurityContext and Authentication
 
-`SecurityContext` là abstraction chứa `Authentication`. Thay đổi cách tạo hoặc lưu Authentication có thể ảnh hưởng dữ liệu session:
+`SecurityContext` is the abstraction holding `Authentication`. Changing how `Authentication` is created or stored can affect session data:
 
-- Đổi loại token authentication đang sử dụng.
-- Thay custom `Authentication` class bằng implementation khác.
-- Thay principal type hoặc authorities collection.
-- Thêm field không serializable vào token.
-- Thay cách lưu details như IP, session metadata hoặc tenant context.
-- Nâng Spring Security khiến module hỗ trợ serialization hoặc type metadata thay đổi.
+- Switching the authentication token type in use.
+- Replacing a custom `Authentication` class with a different implementation.
+- Changing the principal type or authorities collection.
+- Adding a non-serializable field to the token.
+- Changing how details such as IP, session metadata, or tenant context are stored.
+- Upgrading Spring Security such that serialization support modules or type metadata change.
 
-Không nên tự serialize một object `SecurityContext` tùy ý nếu ứng dụng không kiểm soát các object lồng bên trong. Kiểm thử toàn bộ graph: context, authentication, principal, authorities và details.
+Do not serialize an arbitrary `SecurityContext` object if the application does not control the nested objects inside it. Test the entire graph: context, authentication, principal, authorities, and details.
 
-Khi tạo context trong code, tiếp tục dùng API Spring Security thay vì tự giả lập cấu trúc nội bộ:
+When constructing a context in code, continue using Spring Security APIs rather than mocking internal structures:
 
 ```java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -168,23 +168,23 @@ context.setAuthentication(authentication);
 SecurityContextHolder.setContext(context);
 ```
 
-Đoạn code chỉ minh họa tạo context trong luồng ứng dụng; nó không thay thế authentication flow, không phải hướng dẫn ghi trực tiếp vào Redis/JDBC. Spring Security quản lý lifecycle và persistence qua `SecurityContextRepository` cùng tích hợp Spring Session.
+This snippet only illustrates creating a context in the application flow; it does not replace the authentication flow and is not a guide to writing directly to Redis/JDBC. Spring Security manages lifecycle and persistence through `SecurityContextRepository` together with Spring Session integration.
 
-Không dùng session migration để nâng quyền hoặc tự đặt `authenticated=true`. Dữ liệu deserialize thành công vẫn cần được xác thực theo nguồn tin cậy và policy hiện hành.
+Never use session migration to elevate privileges or manually set `authenticated=true`. Successfully deserialized data still needs verification against the source of truth and current policies.
 
-## 7. Authorities và custom GrantedAuthority
+## 7. Authorities and Custom GrantedAuthority
 
-Authorities thường được lưu cùng Authentication. `SimpleGrantedAuthority` là implementation phổ biến. Nếu ứng dụng dùng custom `GrantedAuthority`, class đó và các field lồng bên trong cũng phải tương thích serializer.
+Authorities are usually stored alongside `Authentication`. `SimpleGrantedAuthority` is a common implementation. If the application uses a custom `GrantedAuthority`, that class and its nested fields must also be compatible with the serializer.
 
-Một authority nhỏ có thể được biểu diễn bằng chuỗi role/scope đã chuẩn hóa. Tránh lưu cả entity permission, policy graph hoặc toàn bộ danh sách quyền không cần thiết. Nếu quyền có thể thay đổi nhanh, cần xác định thời điểm làm mới authorities hoặc thu hồi session/context cũ.
+A compact authority can be represented as a normalized role/scope string. Avoid storing entire permission entities, policy graphs, or unnecessarily large permission lists. If permissions can change rapidly, define when authorities are refreshed or when old sessions/contexts are revoked.
 
-Khi đổi cấu trúc authority, ví dụ từ `List<String>` sang custom object, cần migration hoặc converter. Không cast dữ liệu cũ sang kiểu mới mà không kiểm tra. Một lỗi mapping authority có thể dẫn tới mất quyền hợp lệ hoặc cấp quyền sai.
+When changing the authority structure, such as from `List<String>` to a custom object, a migration or converter is required. Do not cast old data to the new type without checks. A single authority mapping bug can strip valid permissions or grant unintended access.
 
-## 8. Module hỗ trợ tuần tự hóa của Spring Security
+## 8. Spring Security Serialization Support Modules
 
-Khi dùng JSON serialization cho session, Jackson cần biết cách xử lý các kiểu của Spring Security như `SecurityContext`, `Authentication` và một số implementation principal/authority. Spring Security cung cấp các Jackson modules để đăng ký serializer/deserializer phù hợp cho những kiểu được hỗ trợ.
+When using JSON serialization for sessions, Jackson needs to know how to handle Spring Security types such as `SecurityContext`, `Authentication`, and certain principal/authority implementations. Spring Security provides Jackson modules to register the appropriate serializers/deserializers for supported types.
 
-Với Spring Session Redis, ví dụ cấu hình thường gặp là cung cấp bean serializer có tên `springSessionDefaultRedisSerializer` và đăng ký các module do `SecurityJackson2Modules` cung cấp:
+With Spring Session Redis, a common configuration example provides a serializer bean named `springSessionDefaultRedisSerializer` and registers the modules supplied by `SecurityJackson2Modules`:
 
 ```java
 @Configuration
@@ -201,134 +201,134 @@ class SessionRedisSerializationConfiguration {
 }
 ```
 
-Các package, constructor và bean contract có thể thay đổi theo phiên bản Spring Security/Spring Data Redis. Đối chiếu tài liệu của dependency đang dùng. Đặc biệt, nếu tự cấu hình `ObjectMapper`, cần xác nhận type metadata cần thiết được cấu hình theo serializer đang chọn; không sao chép một cấu hình Jackson tổng quát mà chưa kiểm tra round-trip cho SecurityContext.
+Packages, constructors, and bean contracts can change depending on the Spring Security/Spring Data Redis version. Cross-reference the documentation for the dependencies in use. In particular, if configuring `ObjectMapper` manually, confirm that the required type metadata is configured per the chosen serializer; do not copy a generic Jackson configuration without testing a full `SecurityContext` round-trip.
 
-Không bật polymorphic default typing rộng với mọi class chỉ để deserialize session. Nếu serializer cần type metadata, dùng validator/allowlist phù hợp, giới hạn các package/type được phép và kiểm thử payload không hợp lệ. Redis là kho nội bộ nhưng dữ liệu vẫn cần được coi là đầu vào có thể bị thay đổi nếu credential hoặc quyền truy cập kho bị lộ.
+Do not enable broad polymorphic default typing for all classes just to deserialize sessions. If the serializer requires type metadata, use an appropriate validator/allowlist, restrict allowed packages/types, and test invalid payloads. Redis is an internal store, yet data must still be treated as potentially tampered input if credentials or store access are compromised.
 
-## 9. Các module Jackson khác cho kiểu dữ liệu của ứng dụng
+## 9. Other Jackson Modules for Application Data Types
 
-Principal có thể chứa kiểu Java ngoài các kiểu Security. Ví dụ:
+Principals may contain Java types beyond Security types. For example:
 
-- `java.time.Instant`/`LocalDate`: cần hỗ trợ Java Time của Jackson nếu serializer dùng JSON.
-- `Optional` hoặc kiểu JDK 8: có thể cần module JDK 8.
-- Kotlin data class: cần module Kotlin tương thích.
-- Constructor parameter names: cần cách ánh xạ constructor phù hợp nếu DTO immutable.
-- Custom value object: cần serializer/deserializer hoặc creator rõ ràng.
+- `java.time.Instant`/`LocalDate`: requires Jackson Java Time support if the serializer uses JSON.
+- `Optional` or JDK 8 types: may require the JDK 8 module.
+- Kotlin data classes: require a compatible Kotlin module.
+- Constructor parameter names: require appropriate constructor mapping if DTOs are immutable.
+- Custom value objects: require explicit serializers/deserializers or creators.
 
-Chỉ đăng ký module cần thiết. Một module Jackson không tương thích phiên bản có thể làm ObjectMapper khởi tạo lỗi hoặc deserialize khác mong đợi. Giữ phiên bản Jackson do Spring Boot dependency management quản lý trừ khi có lý do rõ ràng để override.
+Register only the necessary modules. A version-incompatible Jackson module can cause `ObjectMapper` initialization failures or unexpected deserialization behavior. Keep the Jackson version managed by Spring Boot dependency management unless there is a clear reason to override.
 
-Kiểm thử các giá trị null, collection rỗng, field mới, field bị thiếu, enum không còn tồn tại và timezone. Một payload có thể deserialize được nhưng mang semantics sai nếu giá trị mặc định thay đổi.
+Test nulls, empty collections, new fields, missing fields, removed enum values, and timezones. A payload may deserialize yet carry wrong semantics if default values change.
 
-## 10. Redis serializer và JDBC conversion là hai cấu hình khác nhau
+## 10. Redis Serializer and JDBC Conversion Are Two Separate Configurations
 
-Không giả định bean serializer Redis cũng được Spring Session JDBC sử dụng. Redis repository thường nhận `RedisSerializer<Object>` theo contract riêng. JDBC repository có cơ chế chuyển đổi/serialize attributes qua `ConversionService` và converter của implementation.
+Do not assume the Redis serializer bean is also used by Spring Session JDBC. The Redis repository typically accepts a `RedisSerializer<Object>` per its own contract. The JDBC repository has an attribute conversion/serialization mechanism using `ConversionService` and implementation converters.
 
-Với Redis, kiểm tra:
+For Redis, verify:
 
-- Bean serializer có đúng tên và được repository nhận không.
-- ObjectMapper có module Spring Security và module kiểu dữ liệu ứng dụng cần thiết không.
-- Type metadata/allowlist có an toàn không.
-- Các instance dùng cùng serializer trong giai đoạn rolling deploy không.
+- The serializer bean has the right name and is picked up by the repository.
+- `ObjectMapper` includes Spring Security modules and required application data-type modules.
+- Type metadata/allowlists are secure.
+- Instances share the same serializer during rolling deployments.
 
-Với JDBC, kiểm tra:
+For JDBC, verify:
 
-- `JdbcIndexedSessionRepository` đang dùng conversion service nào.
-- Converter serialize/deserialize attributes có được cấu hình thống nhất trên mọi instance không.
-- Schema column có đủ khả năng lưu payload mới không.
-- Bản ghi cũ có thể được đọc bởi converter mới không.
-- Transaction và migration có giữ session metadata cùng attributes nhất quán không.
+- Which conversion service `JdbcIndexedSessionRepository` uses.
+- Whether the converter serializing/deserializing attributes is configured consistently across all instances.
+- Whether schema columns can hold the new payload.
+- Whether old records can be read by the new converter.
+- Whether transactions and migrations keep session metadata and attributes consistent.
 
-Một số phiên bản cung cấp bean/conversion service extension point cho JDBC với tên contract cụ thể. Hãy dùng API đúng phiên bản và test bằng database thật trong integration test. Đừng chỉ đổi Redis serializer rồi cho rằng JDBC đã đổi theo.
+Some versions provide JDBC bean/conversion service extension points with specific contract names. Use the API matching your version and test against a real database in integration tests. Never change only the Redis serializer and assume JDBC changed with it.
 
-## 11. Tương thích khi nâng cấp Spring Security
+## 11. Compatibility When Upgrading Spring Security
 
-Nâng Spring Security có thể thay đổi:
+Upgrading Spring Security can change:
 
-- Package hoặc class implementation của một số kiểu authentication.
-- Jackson module và serializer/deserializer được cung cấp.
-- Cấu trúc principal do OAuth2/OIDC login tạo ra.
-- Cách lưu/đọc SecurityContext.
-- Kiểu authorities hoặc details được serialize.
-- Dependency Jackson và các module phụ thuộc.
+- Packages or implementation classes of certain authentication types.
+- Provided Jackson modules and serializers/deserializers.
+- Principal structures created by OAuth2/OIDC login.
+- How `SecurityContext` is stored/loaded.
+- Serialized authority or details types.
+- Jackson dependencies and dependent modules.
 
-Hãy xem serialized SecurityContext là dữ liệu có version và kiểm thử giữa phiên bản cũ/mới. Không chỉ chạy unit test với context mới được tạo bởi cùng phiên bản mới; cần fixture được tạo bằng ứng dụng phiên bản cũ.
+Treat serialized `SecurityContext` as versioned data and test between old and new versions. Do not run only unit tests with new contexts created by the new version; use fixtures generated by the old application version.
 
-Nếu Spring Security thay đổi cấu trúc nội bộ, không nên tự phụ thuộc vào class implementation nội bộ nếu API không cam kết. Giữ principal của ứng dụng là DTO ổn định và để framework quản lý SecurityContext qua public API.
+If Spring Security changes internal structures, avoid depending on internal implementation classes where the API makes no stability guarantee. Keep the application principal as a stable DTO and let the framework manage `SecurityContext` through public APIs.
 
-## 12. Chiến lược rolling deployment N và N+1
+## 12. Rolling Deployment Strategy for N and N+1
 
-Khi A chạy phiên bản N và B chạy phiên bản N+1 cùng đọc một session store, mọi payload do N+1 ghi có thể được N đọc trong thời gian rollout. Một chiến lược an toàn thường dùng quy trình expand–migrate–contract:
+When A runs version N and B runs version N+1 while both read the same session store, any payload written by N+1 may be read by N during the rollout window. A safe strategy commonly follows the expand–migrate–contract workflow:
 
-1. **Expand:** phiên bản N được bổ sung khả năng đọc schema cũ và schema mới, nhưng vẫn ghi format cũ.
-2. **Deploy compatibility:** triển khai phiên bản trung gian trên toàn bộ instance, bảo đảm mọi node đọc được cả hai format.
-3. **Switch writes:** chuyển writer sang format mới sau khi không còn node chỉ đọc format cũ.
-4. **Migrate/drain:** chuyển đổi session còn sống hoặc chờ TTL cũ hết hạn.
-5. **Contract:** gỡ code đọc format cũ sau khi xác nhận không còn payload cũ.
+1. **Expand:** version N gains the ability to read both the old and new schemas, while still writing the old format.
+2. **Deploy compatibility:** roll out the intermediate version across all instances, ensuring every node can read both formats.
+3. **Switch writes:** switch writers to the new format only after no read-only-old-format nodes remain.
+4. **Migrate/drain:** convert live sessions or wait for old TTLs to expire.
+5. **Contract:** remove old-format reading code after confirming no old payloads remain.
 
-Nếu không thể duy trì tương thích, chọn namespace version mới hoặc invalidate session và yêu cầu đăng nhập lại. Đây có thể là phương án đơn giản, an toàn hơn việc cố deserialize một object graph không đáng tin cậy.
+If compatibility cannot be maintained, pick a new namespace version or invalidate sessions and require re-login. This can be simpler and safer than trying to deserialize an untrustworthy object graph.
 
-Không triển khai node N+1 ghi principal class mới trong khi node N vẫn nhận request và cần đọc cùng session, trừ khi N có thể đọc format mới.
+Do not deploy N+1 nodes writing a new principal class while N nodes still serve requests and need to read the same sessions, unless N can read the new format.
 
-## 13. Bảng quyết định cho thay đổi principal
+## 13. Decision Table for Principal Changes
 
-| Thay đổi | Rủi ro | Chiến lược thường phù hợp |
+| Change | Risk | Typically Appropriate Strategy |
 |---|---|---|
-| Thêm field tùy chọn | Giá trị thiếu ở payload cũ | Default hợp lệ, test old-to-new và new-to-old |
-| Xóa field không còn dùng | Code cũ có thể cần field | Giữ field trong thời gian chuyển tiếp hoặc version schema |
-| Đổi kiểu field | Deserialize hoặc semantics sai | Converter/migration tường minh |
-| Đổi package/class name | Class/type cũ không tìm thấy | Compatibility shim, alias có kiểm soát hoặc reauthentication |
-| Đổi `serialVersionUID` | Java stream cũ bị từ chối | Chỉ đổi khi chủ ý invalidation hoặc đã có migration |
-| Đổi Authentication implementation | SecurityContext không tương thích | Dùng mapping qua DTO/API ổn định, test security modules |
-| Đổi Jackson/Security module | Payload type metadata thay đổi | Versioned serializer và fixture compatibility |
-| Chuyển Java serialization sang JSON | Format hoàn toàn khác | Dual-read converter hoặc namespace mới/reauth |
+| Add optional field | Missing value in old payloads | Valid default, test old-to-new and new-to-old |
+| Remove unused field | Old code may expect the field | Retain field during transition or version the schema |
+| Change field type | Deserialization or semantic errors | Explicit converter/migration |
+| Change package/class name | Old class/type not found | Compatibility shim, controlled alias, or reauthentication |
+| Change `serialVersionUID` | Old Java streams rejected | Change only for intentional invalidation or with migration |
+| Change Authentication implementation | Incompatible `SecurityContext` | Map via stable DTO/API, test security modules |
+| Change Jackson/Security module | Payload type metadata changes | Versioned serializer and compatibility fixtures |
+| Switch Java serialization to JSON | Completely different format | Dual-read converter or new namespace/reauth |
 
-## 14. Chuyển đổi dữ liệu session cũ
+## 14. Converting Old Session Data
 
-Có ba hướng phổ biến:
+There are three common approaches:
 
-### 14.1. Giữ tương thích và chuyển đổi khi đọc
+### 14.1. Preserve Compatibility and Convert on Read
 
-Giữ class cũ hoặc converter đọc payload cũ. Khi session được tải, ánh xạ principal cũ sang DTO mới, kiểm tra subject/tenant/authorities rồi lưu lại theo format mới. Cách này giảm logout hàng loạt nhưng cần xử lý concurrency và đảm bảo mọi request không ghi ngược format cũ.
+Keep the old class or a converter to read old payloads. When a session is loaded, map the old principal to the new DTO, verify subject/tenant/authorities, and re-save in the new format. This minimizes mass logouts, though concurrency must be handled and old requests must not write the old format back.
 
-### 14.2. Chạy migration theo batch
+### 14.2. Run Batch Migration
 
-Một job đọc session cũ, chuyển đổi principal/attributes và ghi lại session. Job phải:
+A job reads old sessions, converts principals/attributes, and writes sessions back. The job must:
 
-- Xử lý theo batch có giới hạn tải.
-- Bỏ qua session đã hết hạn hoặc đã bị thu hồi.
-- Giữ nguyên session ID và expiry nếu chính sách cho phép.
-- Cập nhật attributes và index liên quan một cách nhất quán.
-- Có checkpoint, retry idempotent và log không chứa payload nhạy cảm.
-- Tránh ghi đè snapshot mới hơn do request đang chạy.
+- Process in load-bounded batches.
+- Skip expired or revoked sessions.
+- Preserve session IDs and expiry if policy allows.
+- Update attributes and related indexes consistently.
+- Support checkpoints, idempotent retries, and logs free of sensitive payloads.
+- Avoid overwriting newer snapshots written by active requests.
 
-Migration batch không đơn giản nếu repository không có API liệt kê mọi session hoặc nếu dữ liệu được cập nhật đồng thời. Không quét keyspace Redis hoặc bảng production bằng một job không có giới hạn và kế hoạch rollback.
+Batch migration is non-trivial if the repository has no API to list all sessions or if data is updated concurrently. Never scan a production Redis keyspace or table with an unbounded job lacking a rollback plan.
 
-### 14.3. Invalidate session và yêu cầu đăng nhập lại
+### 14.3. Invalidate Sessions and Require Re-Login
 
-Nếu principal cũ chứa dữ liệu nhạy cảm, format không an toàn hoặc không thể chuyển đổi đáng tin cậy, có thể đổi namespace/schema version và để session cũ hết hạn hoặc xóa theo quy trình. Người dùng đăng nhập lại tạo SecurityContext mới.
+If the old principal contains sensitive data, uses an unsafe format, or cannot be reliably converted, switch namespaces/schema versions and let old sessions expire or purge them per procedure. Users log in again to create a fresh `SecurityContext`.
 
-Đây là lựa chọn có tác động UX nhưng dễ kiểm soát hơn việc chấp nhận payload không thể xác minh. Cần thông báo rõ, đánh giá ảnh hưởng phiên quản trị/phiên đang xử lý và có kế hoạch rollback.
+This impacts UX but is easier to control than accepting unverifiable payloads. Communicate clearly, assess impact on admin or in-progress sessions, and prepare a rollback plan.
 
-## 15. Không migrate bằng cách deserialize mọi object tùy ý
+## 15. Never Migrate by Deserializing Arbitrary Objects
 
-Migration job có quyền đọc và deserialize lượng lớn dữ liệu session. Nếu kho có payload bị sửa, deserialize có thể tạo object ngoài dự kiến hoặc kích hoạt gadget chain tùy serializer và classpath.
+A migration job has permission to read and deserialize large volumes of session data. If tampered payloads exist in the store, deserialization can instantiate unexpected objects or trigger gadget chains depending on the serializer and classpath.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ deserialize từ kho được bảo vệ và kiểm tra nguồn dữ liệu.
-- Ưu tiên DTO/JSON schema có allowlist type.
-- Không bật polymorphic typing toàn cục thiếu validator.
-- Chạy migration với quyền đọc/ghi tối thiểu, trong môi trường kiểm soát.
-- Giới hạn số session và kích thước payload mỗi batch.
-- Validate principal subject, tenant, authorities và version trước khi ghi.
-- Không ghi payload/session ID/token nguyên vẹn vào log.
-- Có thể dừng job an toàn và tiếp tục từ checkpoint.
+- Deserialize only from protected stores and validate the data source.
+- Prefer DTOs/JSON schemas with type allowlists.
+- Never enable global polymorphic typing without a validator.
+- Run migrations with least-privilege read/write access in a controlled environment.
+- Bound session count and payload size per batch.
+- Validate principal subject, tenant, authorities, and version before writing.
+- Never write full payloads, session IDs, or tokens to logs.
+- Ensure the job can be stopped safely and resumed from a checkpoint.
 
-Không dùng `ObjectInputStream` trực tiếp trên dữ liệu tùy ý mà không có kiểm soát class filter và trust boundary. Nếu vẫn dùng Java serialization cho dữ liệu session, cần bảo vệ kho, giới hạn class được deserialize theo khả năng nền tảng và giảm tối đa object graph.
+Do not use `ObjectInputStream` directly on arbitrary data without class filter controls and trust boundaries. If Java serialization is still used for session data, protect the store, restrict deserializable classes as supported by the platform, and minimize the object graph.
 
-## 16. Kiểm thử round-trip và fixture của phiên bản cũ
+## 16. Testing Round-Trip and Previous-Version Fixtures
 
-Một bài test serializer cơ bản phải xác minh round-trip:
+A basic serializer test must verify a round-trip:
 
 ```java
 byte[] bytes = serializer.serialize(securityContext);
@@ -339,85 +339,85 @@ SecurityContext context = (SecurityContext) restored;
 assertThat(context.getAuthentication().getName()).isEqualTo("user-42");
 ```
 
-Đoạn code là khung minh họa; serializer có thể trả `null` cho input null và generic type/API khác nhau theo thư viện. Quan trọng là kiểm tra principal, authorities, authenticated state và các field cần thiết sau deserialize, không chỉ assert object khác null.
+This snippet is an illustrative outline; serializers may return `null` on null inputs, and generic types/APIs vary across libraries. Crucially, inspect the principal, authorities, authenticated state, and required fields after deserialization rather than merely asserting the object is non-null.
 
-Tạo fixture bytes/JSON từ build phiên bản N và lưu trong test resources. Trong build N+1, đọc fixture đó bằng serializer mới. Đồng thời kiểm thử N+1 ghi payload mà phiên bản tương thích cũ có thể đọc nếu rolling deployment cần hỗ trợ chiều ngược lại.
+Generate byte/JSON fixtures from build version N and save them in test resources. In build N+1, read those fixtures with the new serializer. Also test N+1 writing payloads readable by the compatible old version if rolling deployment must support the reverse direction.
 
-Không tạo fixture cũ bằng class mới rồi đổi tên file thành “legacy”. Fixture phải được tạo bởi artifact cũ hoặc từ dữ liệu đã xác nhận trong môi trường test. Không dùng session production thật làm fixture.
+Do not fabricate old fixtures using new classes and rename the file "legacy". Fixtures must be generated by the old artifact or from verified test-environment data. Never use real production sessions as fixtures.
 
-## 17. Ma trận kiểm thử tương thích
+## 17. Compatibility Test Matrix
 
-| Writer | Reader | Kết quả cần xác minh |
+| Writer | Reader | Outcome to Verify |
 |---|---|---|
-| Phiên bản N | N | Baseline cũ |
-| Phiên bản N | N+1 | Phiên bản mới đọc session cũ |
-| Phiên bản N+1 | N | Cần đạt nếu rollout cho phép node cũ đọc dữ liệu mới |
-| Phiên bản N+1 | N+1 | Baseline mới |
-| Java serializer cũ | Serializer mới | Có converter/migration hoặc chủ ý reject |
-| JSON type cũ | JSON type mới | Alias/schema mapping đúng và an toàn |
-| Principal cũ | Principal DTO mới | Subject/tenant/authority được ánh xạ đúng |
-| SecurityContext cũ | Spring Security mới | Authentication được khôi phục với đúng semantics |
+| Version N | N | Old baseline |
+| Version N | N+1 | New version reads old sessions |
+| Version N+1 | N | Must pass if rollout allows old nodes to read new data |
+| Version N+1 | N+1 | New baseline |
+| Old Java serializer | New serializer | Converter/migration succeeds or intentionally rejects |
+| Old JSON type | New JSON type | Alias/schema mapping is accurate and safe |
+| Old principal | New principal DTO | Subject/tenant/authorities mapped accurately |
+| Old SecurityContext | New Spring Security | Authentication restored with exact semantics |
 
-Test thêm các trường hợp lỗi:
+Also test failure cases:
 
-- Class cũ không còn trên classpath.
+- Old class missing from classpath.
 - `serialVersionUID` mismatch.
-- Field type đổi.
-- Authority class không còn tồn tại.
-- Jackson type ID không được allowlist.
-- Field bắt buộc bị thiếu hoặc có giá trị không hợp lệ.
-- Payload bị cắt hoặc hỏng.
-- Session hết hạn trong lúc migration.
-- Hai request đồng thời sửa session khi migration chạy.
+- Changed field type.
+- Authority class no longer exists.
+- Jackson type ID not on allowlist.
+- Required field missing or invalid value.
+- Truncated or corrupted payload.
+- Session expires mid-migration.
+- Two concurrent requests modify the session while migration runs.
 
-Kỳ vọng có thể là chuyển đổi thành công hoặc từ chối session và yêu cầu xác thực lại; không chấp nhận khôi phục Authentication sai.
+Expected behavior may be successful conversion or rejecting the session and requiring re-authentication; restoring an incorrect `Authentication` is unacceptable.
 
-## 18. Kiểm thử qua Spring Session repository thật
+## 18. Testing Against Real Spring Session Repositories
 
-Unit test serializer chưa đủ để xác minh repository. Cần integration test với Redis hoặc JDBC tương ứng:
+Serializer unit tests alone are not enough to verify the repository. Integration tests with real Redis or JDBC are required:
 
-1. Khởi chạy repository với serializer/conversion service production-like.
-2. Tạo session và lưu `SecurityContext` cùng principal phiên bản cũ.
-3. Đóng context hoặc tạo instance mới dùng classpath phiên bản mới.
-4. Đọc session theo cùng ID.
-5. Xác minh principal, authorities, expiry và attributes được giữ đúng.
-6. Cập nhật session từ instance mới rồi đọc lại bằng instance tương thích khác.
-7. Kiểm tra logout/delete và index principal vẫn hoạt động.
-8. Kiểm tra payload không tương thích được xử lý an toàn, không biến lỗi deserialize thành anonymous một cách im lặng nếu store thực sự lỗi.
+1. Start the repository with a production-like serializer/conversion service.
+2. Create a session and store `SecurityContext` along with the old-version principal.
+3. Close the context or start a new instance using the new-version classpath.
+4. Load the session by the same ID.
+5. Verify principal, authorities, expiry, and attributes are preserved accurately.
+6. Update the session from the new instance and read it back from another compatible instance.
+7. Verify logout/delete and the principal index still work.
+8. Verify incompatible payloads are handled safely without silently turning deserialization errors into anonymous sessions when the store genuinely errored.
 
-Với Redis, test đúng namespace và serializer bean. Với JDBC, test conversion service, bảng attributes, column type và transaction. Testcontainers giúp dùng backend thật trong CI.
+For Redis, test with the exact namespace and serializer bean. For JDBC, test the conversion service, attribute table, column types, and transactions. Testcontainers enables running real backends in CI.
 
-## 19. Tích hợp SpringSessionBackedSessionRegistry sau thay đổi principal
+## 19. SpringSessionBackedSessionRegistry Integration After Principal Changes
 
-Nếu ứng dụng dùng `SpringSessionBackedSessionRegistry` để quản lý số phiên đồng thời, principal index phải tiếp tục được duy trì sau migration. Việc thay principal class có thể ảnh hưởng cách `Authentication.getName()` hoặc `IndexResolver` lấy principal name.
+If the application uses `SpringSessionBackedSessionRegistry` to manage concurrent sessions, the principal index must remain intact after migration. Changing the principal class can affect how `Authentication.getName()` or `IndexResolver` extracts the principal name.
 
-Sau khi nâng cấp, xác minh:
+After upgrading, verify:
 
-- Principal name trước và sau migration có cùng semantics.
-- `findByPrincipalName` tìm được các session đã đăng nhập.
-- Logout một session xóa index membership.
-- Đổi principal không để lại index cũ.
-- Concurrent session control đếm đúng session qua nhiều instance.
-- Session cũ bị từ chối hoặc chuyển đổi theo chính sách.
+- Principal names before and after migration share the same semantics.
+- `findByPrincipalName` locates logged-in sessions.
+- Logging out a session removes its index membership.
+- Changing the principal does not leave stale index entries behind.
+- Concurrent session control counts sessions accurately across multiple instances.
+- Old sessions are rejected or converted according to policy.
 
-Không đổi username format hoặc normalization trong cùng lần thay principal nếu chưa có kế hoạch cập nhật index. Nếu đổi subject format, cần migration index hoặc chấp nhận phiên cũ không còn được tìm thấy và yêu cầu đăng nhập lại.
+Do not change username format or normalization in the same release as a principal change without a plan to update indexes. If the subject format changes, migrate indexes or accept that old sessions will no longer be indexed and require re-login.
 
-## 20. Thay đổi classpath và module hỗ trợ tuần tự hóa
+## 20. Classpath and Serialization Support Module Changes
 
-Trong dự án nhiều module, principal hoặc converter có thể được chuyển sang module mới. Cần kiểm tra:
+In multi-module projects, principals or converters may move to a new module. Check:
 
-- Module chứa class principal có mặt trong runtime classpath của mọi instance.
-- Dependency scope không chỉ có trong test hoặc compile nhưng thiếu khi chạy.
-- Module chứa Jackson/Spring Security serialization support tương thích với Spring Security version.
-- Không có hai phiên bản class cùng tên trong classpath.
-- Application classloader có thể load type được payload tham chiếu.
-- Native image/AOT hoặc module system có reflection/configuration cần thiết nếu ứng dụng dùng chúng.
+- The module containing the principal class is present on the runtime classpath of every instance.
+- Dependency scope is not restricted to test or compile while missing at runtime.
+- Modules providing Jackson/Spring Security serialization support match the Spring Security version.
+- Two versions of the same class name do not coexist on the classpath.
+- The application classloader can load the types referenced by payloads.
+- Native image/AOT or module systems have required reflection/configuration if used.
 
-Lỗi `ClassNotFoundException` trong deserialize có thể do class đã đổi tên hoặc dependency không được đóng gói. Đừng xử lý bằng cách thêm mọi module tùy tiện; xác định class cụ thể trong exception và kiểm tra dependency tree/artifact thực tế.
+A `ClassNotFoundException` during deserialization can result from a renamed class or an unpackaged dependency. Do not fix it by adding arbitrary modules; identify the exact class in the exception and inspect the dependency tree and actual artifacts.
 
-## 21. Thay đổi schema khi chuyển principal sang DTO
+## 21. Schema Changes When Moving a Principal to a DTO
 
-Một migration có thể chuyển từ principal chứa `UserDetails` đầy đủ sang DTO gọn:
+A migration might transition from a principal holding a full `UserDetails` to a compact DTO:
 
 ```text
 Old session:
@@ -439,75 +439,75 @@ New session:
         authorityNames
 ```
 
-Converter phải xác định các field mới từ dữ liệu cũ, loại bỏ field không còn cần và không đưa password hash/email/profile sang DTO mới nếu không cần. Authorities cần được xác minh lại theo nguồn chính nếu có khả năng thay đổi từ lúc session được tạo.
+The converter must derive the new fields from old data, drop unneeded fields, and avoid copying `passwordHash`/email/profile into the new DTO if unnecessary. Authorities should be re-verified against the primary source if they could have changed since the session was created.
 
-Không chỉ copy `roles` cũ sang authority mới mà không kiểm tra tenant, trạng thái tài khoản và phiên bản policy. Session migration là chuyển đổi cấu trúc, không phải xác thực lại người dùng; khi mức tin cậy không đủ, invalidate session là lựa chọn an toàn hơn.
+Do not simply copy old `roles` to new authorities without checking tenant, account status, and policy version. Session migration is structural conversion, not user re-verification; when confidence is insufficient, invalidating the session is safer.
 
-## 22. Khi nào nên yêu cầu đăng nhập lại?
+## 22. When Should You Require Re-Login?
 
-Yêu cầu người dùng đăng nhập lại có thể là lựa chọn đúng khi:
+Requiring users to log in again can be the right choice when:
 
-- Principal cũ không thể được xác minh hoặc ánh xạ an toàn.
-- Authentication token class đã thay đổi semantics.
-- Authority mapping hoặc tenant boundary thay đổi.
-- Serializer cũ không an toàn hoặc payload có nguy cơ bị sửa.
-- Không thể chạy hai phiên bản tương thích trong rolling deployment.
-- Session đã quá cũ và có thể chờ TTL tự hết.
+- The old principal cannot be safely verified or mapped.
+- The authentication token class changed semantics.
+- Authority mappings or tenant boundaries changed.
+- The old serializer is insecure or payloads risk tampering.
+- Two compatible versions cannot run side-by-side in a rolling deployment.
+- Sessions are already old and can naturally expire via TTL.
 
-Nếu chỉ thay field không nhạy cảm và có converter đã kiểm thử, migration có thể giữ phiên. Nếu thay đổi ảnh hưởng tới quyền hoặc danh tính, ưu tiên reauthentication hoặc xác minh lại qua identity provider.
+If only non-sensitive fields change and a tested converter exists, migration can preserve sessions. If changes affect permissions or identity, prefer reauthentication or re-verification via the identity provider.
 
-Không xóa toàn bộ session một cách bất ngờ để xử lý lỗi deserialize mà không có kế hoạch truyền thông, đánh giá tác động và xác minh rằng thao tác chỉ nhắm đúng namespace/môi trường.
+Never wipe all sessions unexpectedly to deal with deserialization errors without a communication plan, impact assessment, and confirmation that the operation targets the exact intended namespace/environment.
 
-## 23. Chẩn đoán lỗi deserialize sau deploy
+## 23. Diagnosing Deserialization Errors After Deployment
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution Direction |
 |---|---|---|
-| `ClassNotFoundException` | Class principal/token cũ không còn trong runtime classpath | Kiểm tra tên class trong payload và artifact runtime; giữ shim hoặc migrate |
-| `InvalidClassException` | `serialVersionUID` hoặc cấu trúc class không tương thích | Kiểm tra UID/field diff; fixture test và converter |
-| `NotSerializableException` | Principal/authority mới chứa field không serializable | Loại field hoặc tạo DTO/serializer phù hợp |
-| Jackson invalid type ID | Type metadata trỏ tới class cũ hoặc không allowlist | Type alias/converter an toàn hoặc invalidate session |
-| Unknown property/missing creator | DTO constructor/field/schema thay đổi | Cấu hình mapper có kiểm soát và version schema |
-| SecurityContext rỗng sau nâng cấp | Serializer module hoặc repository integration sai | Kiểm tra SecurityJackson2Modules, bean serializer và filter chain |
-| Chỉ một instance lỗi | Dependency/classpath/serializer config lệch giữa node | So sánh artifact, config và runtime modules |
-| Session đọc được nhưng authorities sai | Mapping role/scope hoặc principal converter sai | Kiểm tra authorization semantics và source of truth |
+| `ClassNotFoundException` | Old principal/token class no longer on runtime classpath | Check class name in payload and runtime artifacts; keep shim or migrate |
+| `InvalidClassException` | Incompatible `serialVersionUID` or class structure | Check UID/field diff; fixture tests and converter |
+| `NotSerializableException` | New principal/authority contains non-serializable field | Remove field or create an appropriate DTO/serializer |
+| Jackson invalid type ID | Type metadata points to old class or is not allowlisted | Safe type alias/converter or invalidate session |
+| Unknown property/missing creator | DTO constructor/fields/schema changed | Configure mapper carefully and version the schema |
+| Empty `SecurityContext` after upgrade | Wrong serializer module or repository integration | Check `SecurityJackson2Modules`, serializer bean, and filter chain |
+| Only one instance fails | Divergent dependencies/classpath/serializer config across nodes | Compare artifacts, configs, and runtime modules |
+| Session loads but authorities are wrong | Wrong role/scope mapping or principal converter | Check authorization semantics and source of truth |
 
-Không log payload session hoặc SecurityContext để chẩn đoán. Ghi class exception, type ID đã làm sạch, serializer version, application version và correlation ID. Bảo vệ session ID và token khỏi log.
+Never log session payloads or `SecurityContext` for diagnostics. Log exception classes, sanitized type IDs, serializer versions, application versions, and correlation IDs. Keep session IDs and tokens out of logs.
 
-## 24. Quy trình nâng cấp an toàn
+## 24. Safe Upgrade Workflow
 
-1. Kiểm kê principal, Authentication, authorities và mọi object lồng trong SecurityContext được lưu.
-2. Xác định serializer của Redis hoặc conversion service của JDBC.
-3. Thu thập fixture session được tạo bởi phiên bản hiện tại trong môi trường test.
-4. Xác định class/package/field/type/module nào thay đổi.
-5. Chọn compatibility shim, converter, batch migration, namespace mới hoặc reauthentication.
-6. Nếu rolling deployment, triển khai khả năng đọc cả format cũ và mới trước khi đổi writer.
-7. Đăng ký Spring Security Jackson modules và module dữ liệu cần thiết theo serializer.
-8. Hạn chế type deserialization và kiểm soát classpath/runtime dependency.
-9. Chạy ma trận writer-reader N/N+1 với Redis/JDBC thật.
-10. Kiểm tra principal name index, concurrent session registry, logout và expiry.
-11. Theo dõi lỗi deserialize, session miss, authentication failure và tỷ lệ đăng nhập lại.
-12. Chỉ gỡ class/converter cũ sau khi TTL cũ đã hết hoặc migration xác nhận không còn payload cũ.
+1. Inventory principals, `Authentication`, authorities, and every nested object stored inside `SecurityContext`.
+2. Identify the Redis serializer or JDBC conversion service.
+3. Collect synthetic session fixtures generated by the current version in a test environment.
+4. Identify which classes/packages/fields/types/modules change.
+5. Choose a compatibility shim, converter, batch migration, new namespace, or reauthentication.
+6. For rolling deployments, deploy support for reading both old and new formats before switching writers.
+7. Register Spring Security Jackson modules and required data modules per the serializer.
+8. Restrict type deserialization and control classpath/runtime dependencies.
+9. Run the N/N+1 writer-reader matrix against real Redis/JDBC.
+10. Verify principal name indexes, concurrent session registry, logout, and expiry.
+11. Monitor deserialization errors, session misses, authentication failures, and re-login rates.
+12. Remove old classes/converters only after old TTLs expire or migration confirms no old payloads remain.
 
-## 25. Checklist trước khi phát hành
+## 25. Pre-Release Checklist
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing Criteria |
 |---|---|
-| Principal | Nhỏ, ổn định, không phụ thuộc entity/service |
-| SecurityContext | Authentication và authorities có thể serialize/deserialize |
-| Java serialization | UID và class compatibility được kiểm tra nếu sử dụng |
-| Jackson | Spring Security modules và module kiểu dữ liệu đã đăng ký |
-| Type safety | Không bật polymorphic typing rộng thiếu validator |
-| Redis | Đúng `springSessionDefaultRedisSerializer` và mọi node dùng cùng format |
-| JDBC | Conversion service/converter và schema tương thích |
-| Rolling deployment | Node N/N+1 đọc được payload cần thiết trong giai đoạn chuyển tiếp |
-| Migration | Có converter/checkpoint hoặc kế hoạch reauthentication rõ ràng |
-| Security | Subject/tenant/authorities được xác minh, không nâng quyền qua migration |
-| Tests | Có fixture cũ, round-trip, repository integration và lỗi deserialize |
-| Observability | Theo dõi deserialize failures mà không log payload nhạy cảm |
+| Principal | Small, stable, independent of entities/services |
+| SecurityContext | `Authentication` and authorities serialize/deserialize cleanly |
+| Java serialization | UID and class compatibility verified if used |
+| Jackson | Spring Security modules and data-type modules registered |
+| Type safety | No broad polymorphic typing enabled without a validator |
+| Redis | Correct `springSessionDefaultRedisSerializer` and all nodes use the same format |
+| JDBC | Compatible conversion service/converter and schema |
+| Rolling deployment | N/N+1 nodes read required payloads during transition |
+| Migration | Explicit converter/checkpoint or reauthentication plan |
+| Security | Subject/tenant/authorities verified, no privilege escalation via migration |
+| Tests | Legacy fixtures, round-trip, repository integration, and deserialization error cases covered |
+| Observability | Deserialization failures tracked without logging sensitive payloads |
 
-## 26. Tài liệu chính thức để đối chiếu
+## 26. Official Documentation for Reference
 
-API và module serialization có thể thay đổi theo phiên bản Spring Session, Spring Security và Spring Data Redis. Đối chiếu tài liệu đúng dòng dependency:
+Serialization APIs and modules can vary across Spring Session, Spring Security, and Spring Data Redis versions. Consult the documentation for your exact dependency line:
 
 - [Spring Session — Redis configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Session — JDBC configuration](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
@@ -515,4 +515,4 @@ API và module serialization có thể thay đổi theo phiên bản Spring Sess
 - [Spring Security — SecurityContext persistence](https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html)
 - [Spring Data Redis — Serialization](https://docs.spring.io/spring-data/redis/reference/redis/template.html)
 
-Principal, Authentication và SecurityContext là một phần dữ liệu session khi ứng dụng dùng xác thực dựa trên phiên. Đổi class, package, field, serializer hoặc module hỗ trợ tuần tự hóa có thể làm session cũ không đọc được hoặc khôi phục sai authorities. Hãy giữ principal gọn và ổn định, đăng ký module Spring Security phù hợp với serializer, kiểm thử fixture từ phiên bản cũ và triển khai theo chiến lược tương thích N/N+1. Nếu không thể chứng minh dữ liệu cũ được chuyển đổi an toàn, invalidate session và yêu cầu xác thực lại là lựa chọn rõ ràng hơn việc chấp nhận một SecurityContext không đáng tin.
+Principals, `Authentication`, and `SecurityContext` are part of session data when an application uses session-based authentication. Changing classes, packages, fields, serializers, or serialization support modules can make old sessions unreadable or restore incorrect authorities. Keep principals compact and stable, register the Spring Security modules matching your serializer, test fixtures from prior versions, and deploy using an N/N+1 compatibility strategy. When safe conversion of old data cannot be proven, invalidating sessions and requiring re-authentication is a cleaner choice than accepting an untrusted `SecurityContext`.

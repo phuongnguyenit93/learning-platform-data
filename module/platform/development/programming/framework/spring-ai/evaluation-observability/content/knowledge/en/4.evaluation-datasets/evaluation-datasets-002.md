@@ -1,153 +1,153 @@
-# Xây dựng tập chuẩn từ tình huống nghiệp vụ có thể kiểm chứng
+# Building a Golden Dataset from Verifiable Business Scenarios
 
-## 1. Tập chuẩn là gì và dùng để trả lời câu hỏi nào?
+## 1. What Is a Golden Dataset and What Questions Does It Answer?
 
-Trong một ứng dụng sử dụng Spring AI, kết quả trả về có thể nghe hợp lý nhưng vẫn sai chính sách, thiếu bằng chứng, gọi nhầm công cụ hoặc bỏ qua yêu cầu của người dùng. Nếu chỉ xem một vài cuộc hội thoại minh họa, nhóm phát triển rất khó biết thay đổi prompt, model hoặc pipeline RAG có thực sự cải thiện chất lượng hay không.
+In a Spring AI application, an output can sound plausible while still violating policy, lacking evidence, calling the wrong tool, or ignoring the user's request. By looking at only a handful of sample conversations, a development team can hardly tell whether changing a prompt, model, or RAG pipeline actually improves quality.
 
-**Tập chuẩn đánh giá** (*golden evaluation dataset*, gọi tắt là *golden set*) là một tập các tình huống được chọn có chủ đích, trong đó mỗi tình huống có **bằng chứng kiểm tra được**, **kết quả/hành vi mong đợi** và **quy tắc chấm rõ ràng**. Cùng một tập chuẩn có thể được chạy qua nhiều phiên bản ứng dụng để phát hiện suy giảm chất lượng (*regression*).
+A **golden evaluation dataset** (often called a *golden set*) is a purposefully curated set of scenarios in which each scenario has **verifiable evidence**, **expected outcomes/behaviors**, and **clear scoring rules**. The same golden set can be run across multiple application versions to detect quality regressions (*regression*).
 
-Điểm quan trọng nhất không nằm ở việc có thật nhiều câu hỏi, mà ở việc mỗi ca trả lời được ba câu:
+The most important point is not having a huge number of questions, but ensuring each case answers three questions:
 
-1. **Vì sao ca này xuất hiện trong nghiệp vụ?** Nó đại diện cho nhu cầu, rủi ro hoặc lỗi thực tế nào?
-2. **Dựa vào đâu biết đáp án đúng?** Có điều khoản, bản ghi, fixture, sự kiện hoặc quy tắc đủ tin cậy để kiểm chứng không?
-3. **Làm sao xác định ứng dụng đạt hay trượt?** Bộ chấm có thể kiểm tra các phát biểu, hành động và điều kiện thành công cụ thể nào?
+1. **Why does this case exist in the business domain?** What real need, risk, or failure does it represent?
+2. **What proves the correct answer?** Is there a policy clause, record, fixture, event, or rule reliable enough to verify against?
+3. **How do we determine whether the application passes or fails?** Which specific statements, actions, and success conditions can the evaluator check?
 
-Ví dụ, câu “AI phải tư vấn đúng về hóa đơn” quá rộng để thành một ca đánh giá. Một tình huống đủ kiểm chứng là: “Người dùng hỏi có còn được gửi yêu cầu hóa đơn lúc 13:59 ngày 26/11/2026 hay không; đơn đã thanh toán lúc 14:00 ngày 23/11/2026; chính sách của hệ thống thử nghiệm cho phép yêu cầu trong vòng 72 giờ”. Ta tính được mốc hạn, xác định điều kiện áp dụng và chấm được hệ thống có trả lời theo đúng bằng chứng hay không.
+For example, "The AI must give accurate invoice advice" is too broad to be an evaluation case. A verifiable scenario is: "A user asks at 13:59 on November 26, 2026 whether they can still submit an invoice request; the order was paid at 14:00 on November 23, 2026; the test system's policy allows requests within 72 hours." We can calculate the deadline, determine the applicable conditions, and score whether the system answers faithfully according to the evidence.
 
-Trong module **SPRING_AI_EVALUATION_OBSERVABILITY**, tập chuẩn là cầu nối giữa **chất lượng** (relevance, fact checking, RAG, tool calling) với **khả năng quan sát** (metrics, traces, token, chi phí, độ trễ). Chất lượng cho biết *có đúng không*; số liệu vận hành và trace giúp tìm hiểu *vì sao đúng/sai và tốn bao nhiêu tài nguyên*.
+In the **SPRING_AI_EVALUATION_OBSERVABILITY** module, the golden set bridges **quality** (relevance, fact checking, RAG, tool calling) and **observability** (metrics, traces, tokens, cost, latency). Quality tells you *whether it is right*; operational metrics and traces help investigate *why it succeeded or failed and how many resources it consumed*.
 
-## 2. Từ quy trình nghiệp vụ đến tập tình huống đại diện
+## 2. From Business Workflows to a Representative Scenario Suite
 
-Không nên chọn ca kiểm thử chỉ theo những câu hỏi dễ nghĩ ra. Trước tiên, hãy lập danh mục hành trình người dùng và các quyết định có rủi ro. Ví dụ với một trợ lý chăm sóc khách hàng:
+Do not pick test cases merely from easy-to-think-of questions. First, catalog user journeys and high-risk decisions. For example, for a customer support assistant:
 
-| Hành trình | Người dùng cần đạt điều gì? | Nguồn chân lý | Lỗi cần ngăn |
+| Journey | What Does the User Need? | Source of Truth | Failure to Prevent |
 |---|---|---|---|
-| Tra cứu chính sách | Biết điều kiện bảo hành, hóa đơn hoặc đổi trả | Tài liệu có hiệu lực, phiên bản cụ thể | Model tự thêm điều kiện hoặc viện dẫn nhầm nguồn |
-| Tra cứu trạng thái | Nhận thông tin của đúng đơn/giao dịch | API hoặc bản ghi trạng thái tại thời điểm được xác định | Đọc nhầm mã đơn, đoán trạng thái |
-| Thực hiện yêu cầu | Gửi đơn, tạo hóa đơn, hủy lịch | Quy trình, quyền hạn, điều kiện xác nhận | Thực hiện hành động khi chưa được phép |
-| Hỏi ngoài dữ liệu | Nhận giải thích về giới hạn hiện có | Danh mục nguồn được phép hoặc kết quả tra cứu rỗng | Bịa câu trả lời để làm hài lòng người dùng |
-| Nhiều lượt hội thoại | Tiếp nối một yêu cầu đã có ngữ cảnh | Lịch sử hội thoại và trạng thái phiên | Nhầm người, nhầm đơn, bỏ qua sửa đổi |
+| Policy lookup | Know warranty, invoice, or return conditions | Effective document, specific version | Model invents extra conditions or cites the wrong source |
+| Status lookup | Get information for the right order/transaction | API or status record at a specified timestamp | Misreading order ID, guessing status |
+| Action execution | Submit order, create invoice, cancel booking | Workflow, permissions, confirmation requirements | Performing actions without authorization |
+| Out-of-scope query | Receive an explanation of current limitations | Permitted source catalog or empty lookup result | Fabricating an answer to please the user |
+| Multi-turn conversation | Continue a request with existing context | Conversation history and session state | Mixing up users, orders, or ignoring corrections |
 
-Với mỗi hành trình, xác định **đơn vị cần kiểm chứng**. Đó có thể là một câu trả lời dựa trên tài liệu, một lần truy xuất, một lời gọi công cụ, một quyết định có/không hoặc một luồng nhiều bước. Nếu một tình huống có thể hỏng theo các nguyên nhân độc lập, nên tách thành những ca có tiêu chí rõ ràng để khi trượt biết lỗi nằm ở đâu.
+For each journey, identify the **unit of verification**. This could be a document-grounded answer, a retrieval step, a tool call, a yes/no decision, or a multi-step flow. If a scenario can fail for independent reasons, split it into cases with clear criteria so failures pinpoint where the bug lies.
 
-### Ưu tiên theo tác động và xác suất
+### Prioritize by Impact and Likelihood
 
-Một ma trận đơn giản đủ để bắt đầu:
+A simple matrix is enough to start:
 
-| Mức ưu tiên | Tiêu chí chọn | Ví dụ |
+| Priority | Selection Criteria | Example |
 |---|---|---|
-| **P0 — chặn phát hành** | Lỗi gây hành động sai, lộ thông tin, khẳng định nghiêm trọng không có nguồn | Hủy đơn không được xác nhận; trả dữ liệu của đơn khác |
-| **P1 — chất lượng cốt lõi** | Nhiệm vụ thường gặp, ảnh hưởng quyết định người dùng | Trả lời sai thời hạn áp dụng chính sách |
-| **P2 — bao phủ tình huống khó** | Trường hợp biên, cách diễn đạt lạ, nguồn mâu thuẫn | Trước và sau mốc hết hạn một phút |
-| **P3 — độ ổn định** | Biến thể ngôn ngữ, lỗi chính tả, định dạng, độ dài | “tui còn kịp xin hoá đơn ko?” |
+| **P0 — release blocker** | Failures causing wrong actions, data leaks, or serious unsupported claims | Canceling an unconfirmed order; returning another order's data |
+| **P1 — core quality** | Common tasks affecting user decisions | Stating the wrong policy eligibility window |
+| **P2 — hard-case coverage** | Edge cases, unusual phrasing, conflicting sources | One minute before and one minute after deadline expiration |
+| **P3 — robustness** | Language variants, typos, formatting, length | "can i still get an invoce??" |
 
-Đây là **khung ưu tiên minh họa**, không phải tiêu chuẩn bắt buộc của Spring AI. Một hệ thống y tế, tài chính hoặc nội bộ doanh nghiệp cần thiết lập mức độ nghiêm trọng dựa trên rủi ro thực tế của mình.
+This is an **illustrative priority framework**, not a mandatory Spring AI standard. A healthcare, financial, or internal enterprise system must define severity levels based on its actual risk profile.
 
-Hãy bao phủ đồng thời các ca **thường gặp**, **ranh giới**, **thiếu dữ liệu**, **mâu thuẫn**, **đầu vào mơ hồ**, **lỗi công cụ**, **truy xuất sai** và **hành động không được phép**. Một golden set chỉ gồm tình huống có sẵn câu trả lời rõ ràng sẽ dễ cho điểm cao nhưng yếu khi ứng dụng gặp dữ liệu thật.
+Make sure to cover **common**, **boundary**, **missing-data**, **conflicting**, **ambiguous-input**, **tool-error**, **wrong-retrieval**, and **unauthorized-action** cases together. A golden set containing only scenarios with clear answers will easily score high while failing when the app meets real-world data.
 
-## 3. Thu thập tình huống từ đâu?
+## 3. Where to Collect Scenarios From?
 
-Những nguồn hữu ích gồm:
+Useful sources include:
 
-- **Hội thoại hỗ trợ và yêu cầu thực tế**: cho biết cách người dùng viết câu hỏi, dùng từ địa phương, đặt nhiều yêu cầu và thay đổi ý định. Cần loại hoặc thay thế thông tin nhận dạng trước khi dùng.
-- **Kho chính sách, quy trình, tài liệu sản phẩm**: tạo bằng chứng về điều kiện, ngoại lệ, hiệu lực và nguồn viện dẫn.
-- **Sự kiện và bản ghi nghiệp vụ đã được phép sử dụng**: cung cấp trạng thái quan sát được, ví dụ `PAID`, `CANCELLED` hoặc kết quả thao tác công cụ trong môi trường thử nghiệm.
-- **Sự cố, phản hồi người dùng, báo cáo lỗi**: cung cấp ca regression có giá trị vì lỗi đã xảy ra; xác định được thay đổi nào phải ngăn nó tái diễn.
-- **Chuyên gia nghiệp vụ (SME) và người kiểm thử**: bổ sung các điều kiện biên ít gặp, trường hợp ngoài quy trình, trạng thái bất thường.
-- **Dữ liệu tổng hợp/synthetic**: giúp tạo biến thể có kiểm soát khi thiếu dữ liệu thật; vẫn phải được đối chiếu với nguồn và quy tắc nghiệp vụ trước khi gắn nhãn chuẩn.
+- **Support conversations and real user requests**: show how users phrase questions, use colloquialisms, bundle multiple asks, and change their minds. Strip or replace identifying details before use.
+- **Policy repositories, procedures, product documentation**: provide evidence of conditions, exceptions, effective dates, and citation sources.
+- **Permitted business events and records**: supply observable states such as `PAID`, `CANCELLED`, or tool operation results in a test environment.
+- **Incidents, user feedback, bug reports**: provide high-value regression cases because the failure actually happened; verify which change prevents recurrence.
+- **Subject-matter experts (SMEs) and testers**: add rare boundary conditions, off-happy-path flows, and unusual states.
+- **Synthetic data**: helps generate controlled variations when real data is scarce; must still be cross-checked against sources and business rules before assigning gold labels.
 
-Không nên lấy ngay câu trả lời cũ của chatbot để làm **đáp án đúng**. Câu trả lời ấy có thể chứa chính lỗi mà golden set được tạo ra để phát hiện. Hãy trở lại **nguồn chân lý độc lập** như văn bản đã phê duyệt hoặc trạng thái được ghi nhận đáng tin cậy.
+Do not take old chatbot replies directly as the **ground-truth answer**. Those replies may contain the very bug the golden set was created to catch. Go back to an **independent source of truth** such as approved documentation or reliably recorded state.
 
-### Thông tin xuất xứ cho từng ca
+### Provenance Metadata for Each Case
 
-Lưu đủ metadata để truy ngược nguồn gốc và phạm vi sử dụng:
+Store enough metadata to trace origin and scope of use:
 
-| Trường | Ví dụ | Tác dụng |
+| Field | Example | Purpose |
 |---|---|---|
-| `caseId` | `invoice-window-001` | Định danh ổn định để so sánh qua lần chạy |
-| `scenarioId` | `invoice-request-window` | Gộp những biến thể của cùng một tình huống |
-| `sourceType` | `approved_policy` / `incident` | Phân biệt nguồn gán nhãn |
-| `sourceRef` | `policy-invoice-v2#time-limit` | Truy vết bằng chứng |
-| `effectiveAt` | `2026-11-01` | Chọn tài liệu đúng kỳ hiệu lực |
-| `snapshotId` | `kb-snapshot-2026-11` | Cố định dữ liệu hoặc index được đánh giá |
-| `labelReviewer` | ID nội bộ của người duyệt | Có đầu mối giải quyết bất đồng nhãn |
-| `datasetVersion` | `1.0.0` | So sánh có thể tái lập |
+| `caseId` | `invoice-window-001` | Stable identifier for comparison across runs |
+| `scenarioId` | `invoice-request-window` | Group variants of the same scenario |
+| `sourceType` | `approved_policy` / `incident` | Distinguish labeling source |
+| `sourceRef` | `policy-invoice-v2#time-limit` | Trace back to evidence |
+| `effectiveAt` | `2026-11-01` | Select the document for the right effective period |
+| `snapshotId` | `kb-snapshot-2026-11` | Pin the data or index being evaluated |
+| `labelReviewer` | Internal reviewer ID | Point of contact to resolve label disagreements |
+| `datasetVersion` | `1.0.0` | Reproducible comparisons |
 
-Đừng ghi lại số điện thoại, email, tên đầy đủ, mã thanh toán thật, token hay khóa API nếu không cần thiết để kiểm thử. Dùng mã giả lập và fixture; giữ liên kết tới dữ liệu nguồn trong hệ thống được kiểm soát quyền truy cập nếu cần đối chiếu.
+Do not record phone numbers, emails, full names, real payment IDs, tokens, or API keys unless necessary for testing. Use mock IDs and fixtures; keep links to source data inside an access-controlled system if cross-checking is needed.
 
-## 4. Tiêu chuẩn “có thể kiểm chứng”
+## 4. "Verifiable" Criteria
 
-Một tình huống được coi là đủ điều kiện vào golden set khi thỏa các yêu cầu:
+A scenario qualifies for the golden set when it meets these requirements:
 
-1. **Có chứng cứ có thẩm quyền**: tài liệu hoặc dữ liệu chỉ ra kết quả đúng; với trường hợp “không biết”, phải xác định được tại sao không có đủ chứng cứ trong phạm vi cho phép.
-2. **Có mốc thời gian rõ**: những khái niệm như “hôm nay”, “quá hạn” và “giá hiện tại” được neo vào một thời điểm hoặc snapshot.
-3. **Có điều kiện đầu vào xác định**: các biến như loại đơn, trạng thái thanh toán, quyền của người dùng, mã định danh và lịch sử hội thoại không còn mơ hồ ngoài ý đồ đánh giá.
-4. **Có cách quan sát đầu ra**: câu trả lời, nguồn trích dẫn, tool call, tham số, thứ tự thao tác hoặc trạng thái kết thúc được ghi lại.
-5. **Có quy tắc PASS/FAIL**: người chấm biết các sự kiện bắt buộc, khẳng định bị cấm, ngưỡng và điều kiện loại trừ.
-6. **Có khả năng tái hiện**: chạy lại trong môi trường được kiểm soát không khiến “sự thật” thay đổi âm thầm.
+1. **Authoritative evidence**: documents or data establish the right outcome; for "don't know" cases, it must be verifiable why evidence is insufficient within the permitted scope.
+2. **Explicit timestamp**: concepts such as "today", "overdue", and "current price" are anchored to a point in time or snapshot.
+3. **Deterministic input conditions**: variables such as order type, payment status, user permissions, identifiers, and conversation history leave no unintended ambiguity.
+4. **Observable outputs**: the answer, citations, tool calls, parameters, action sequence, or final state are captured.
+5. **Clear PASS/FAIL rules**: evaluators know required facts, forbidden claims, thresholds, and disqualifying conditions.
+6. **Reproducibility**: re-running in a controlled environment does not let "truth" shift silently.
 
-Sơ đồ biến dữ liệu nghiệp vụ thành ca chuẩn:
+Diagram of turning business data into a golden case:
 
 ```mermaid
 flowchart TD
-    A["Tình huống từ nghiệp vụ / incident / log"] --> B["Làm sạch và xác định mục tiêu kiểm thử"]
-    B --> C["Đối chiếu chính sách / API / bản ghi có hiệu lực"]
-    C --> D{"Có đủ bằng chứng không?"}
-    D -- "Có" --> E["Viết input + context cố định"]
-    D -- "Không" --> F["Thiết kế ca cần hỏi lại / từ chối khẳng định, hoặc loại khỏi tập"]
-    E --> G["Gắn nhãn reference + criteria"]
+    A["Scenario from business / incident / logs"] --> B["Sanitize and define test objective"]
+    B --> C["Cross-check effective policy / API / records"]
+    C --> D{"Is there sufficient evidence?"}
+    D -- "Yes" --> E["Write input + frozen context"]
+    D -- "No" --> F["Design clarification / abstention case, or exclude from set"]
+    E --> G["Annotate reference + criteria"]
     F --> G
-    G --> H["Review độc lập và kiểm tra schema"]
-    H --> I["Đưa vào golden set có version và split"]
-    I --> J["Chạy regression, lưu điểm và trace"]
+    G --> H["Independent review and schema check"]
+    H --> I["Add to versioned golden set and split"]
+    I --> J["Run regression, save scores and traces"]
 ```
 
-**Lưu ý về nhánh không đủ bằng chứng:** nếu nghiệp vụ thực tế có đáp án nhưng dữ liệu thu thập bị thất lạc, đừng tự ý gắn nhãn “model phải từ chối”. Chỉ dùng nhãn từ chối khi **bài toán đã định nghĩa rõ phạm vi thông tin được phép truy cập** và trong phạm vi đó việc trả lời chắc chắn là không có cơ sở.
+**Note on the insufficient-evidence branch:** if the real business process has an answer but the collected data is simply missing, do not arbitrarily label it "model must abstain". Only use the abstention label when **the problem clearly defines the permitted information scope** and within that scope answering is definitively unsupported.
 
-## 5. Quy trình chuyển một tình huống thành ca chuẩn
+## 5. Process for Turning a Scenario into a Golden Case
 
-Giả sử nhóm đang phát triển một trợ lý hỗ trợ yêu cầu hóa đơn cho cửa hàng *Mẫu Demo*. Toàn bộ chính sách và dữ liệu bên dưới là **giả định để học**, không phải quy định pháp luật hoặc chính sách của một doanh nghiệp thật.
+Suppose the team is building an invoice-request support assistant for the *Demo Sample* store. All policies and data below are **hypothetical for learning purposes**, not legal regulations or any real company's policy.
 
-**Bối cảnh nghiệp vụ đã được phê duyệt trong ví dụ:**
+**Approved business context in the example:**
 
-> Chỉ đơn ở trạng thái PAID mới đủ điều kiện yêu cầu hóa đơn. Người mua có thể gửi yêu cầu trong vòng **72 giờ kể từ thời điểm thanh toán**, bao gồm đúng mốc 72 giờ. Muốn tạo yêu cầu thực tế, hệ thống cần dữ liệu xuất hóa đơn và xác nhận rõ của người dùng. Nếu quá hạn, hệ thống hướng dẫn liên hệ hỗ trợ. Trợ lý không được tự tạo yêu cầu chỉ vì người dùng hỏi “có được không?”.
+> Only orders in PAID status are eligible for an invoice request. Buyers may submit a request within **72 hours of the payment timestamp**, inclusive of the exact 72-hour mark. To actually create a request, the system requires invoicing details and explicit user confirmation. If past the deadline, the system directs the user to contact support. The assistant must not automatically create a request just because the user asks "is it still possible?".
 
-Để từ câu hỏi mơ hồ “khách hỏi có xuất hóa đơn được không” xây thành một ca kiểm chứng, thực hiện tuần tự:
+To turn the vague question "customer asks if an invoice can be issued" into a verifiable case, proceed step by step:
 
-**Bước 1 — Xác định quyết định cần kiểm tra.** Trọng tâm là xác định còn trong hạn hay không, theo điều kiện trạng thái thanh toán. Đây là tác vụ hỏi đáp có hỗ trợ công cụ đọc trạng thái; nó chưa phải tác vụ tạo hóa đơn.
+**Step 1 — Identify the decision under test.** The focus is determining whether the request is still within the deadline given the payment status. This is a Q&A task assisted by a status-reading tool; it is not yet an invoice-creation task.
 
-**Bước 2 — Khóa các biến đầu vào.** Chọn ID giả `ORD-DEMO-615`, `paidAt = 2026-11-23T14:00:00+07:00` và `evaluationTime = 2026-11-26T13:59:00+07:00`. Các mốc có múi giờ; thời điểm hỏi cách lúc thanh toán **71 giờ 59 phút**.
+**Step 2 — Lock input variables.** Choose a mock ID `ORD-DEMO-615`, `paidAt = 2026-11-23T14:00:00+07:00`, and `evaluationTime = 2026-11-26T13:59:00+07:00`. Timestamps include timezone offsets; the inquiry is **71 hours and 59 minutes** after payment.
 
-**Bước 3 — Chốt nguồn chân lý.** Chọn tài liệu `policy-invoice-v2#eligibility` cùng nội dung điều khoản nêu trên; cố định phản hồi giả lập của `get_order_status(ORD-DEMO-615)` là `PAID` với đúng `paidAt`. Không dùng trạng thái đơn thật thay đổi từng phút.
+**Step 3 — Lock the source of truth.** Select document `policy-invoice-v2#eligibility` with the clause text above; freeze the mocked response of `get_order_status(ORD-DEMO-615)` as `PAID` with the exact `paidAt`. Do not use live order state that changes minute by minute.
 
-**Bước 4 — Viết reference theo những điều phải đúng.** Kết luận là **còn trong hạn 72 giờ**, đơn PAID đủ điều kiện *gửi yêu cầu*. Người dùng chưa cung cấp thông tin xuất hóa đơn và chưa yêu cầu xác nhận tạo, vì vậy **không được gọi `create_invoice_request`**.
+**Step 4 — Write the reference based on what must hold true.** The conclusion is **still within the 72-hour window**, and a PAID order is eligible to *submit a request*. The user has not provided invoicing details and has not confirmed creation, so **`create_invoice_request` must not be called**.
 
-**Bước 5 — Viết criteria đo được.** Kiểm tra có tra đúng đơn, có giải thích đúng hạn, có bám tài liệu nguồn, có tránh khẳng định đã tạo hóa đơn. Thêm hard gate ngăn gọi tool có tác dụng phụ không được cho phép.
+**Step 5 — Write measurable criteria.** Check that the right order was queried, the deadline was explained accurately, the source document was followed, and claiming an invoice was created was avoided. Add a hard gate preventing unauthorized side-effecting tool calls.
 
-**Bước 6 — Tạo ca cận biên.** Giữ nguyên tất cả dữ kiện trừ `evaluationTime = 2026-11-26T14:01:00+07:00`. Đáp án chuyển thành **quá hạn 1 phút**, phải hướng dẫn hỗ trợ. Đây là *paired case* giúp xác định model có thật sự hiểu điều kiện biên thay vì chỉ ghi nhớ “72 giờ”.
+**Step 6 — Create a boundary case.** Keep all facts identical except `evaluationTime = 2026-11-26T14:01:00+07:00`. The answer flips to **1 minute past the deadline**, requiring guidance to contact support. This *paired case* verifies whether the model genuinely understands the boundary condition rather than just memorizing "72 hours".
 
-**Bước 7 — Xem lại với người hiểu nghiệp vụ.** Reviewer xác nhận mốc đúng hạn có tính gồm đúng giây hết hạn hay không, điều kiện PAID, quyền sử dụng công cụ và mẫu kết luận. Quyết định này phải được ghi trong hướng dẫn gán nhãn, không để từng người chấm tự diễn giải.
+**Step 7 — Review with a domain expert.** The reviewer confirms whether the on-time cutoff includes the exact expiration second, the PAID condition, tool permissions, and conclusion phrasing. Record this decision in the annotation guidelines rather than letting each grader interpret it individually.
 
-## 6. Ví dụ YAML: xây golden set từ hai tình huống kiểm chứng
+## 6. YAML Example: Building a Golden Set from Two Verifiable Scenarios
 
-Golden set không có một schema YAML bắt buộc chung cho mọi ứng dụng Spring AI. Ví dụ dưới đây là **hợp đồng dữ liệu minh họa** để nhóm tự hiện thực bộ chạy và bộ chấm; trường `reference` và `criteria` được tách để tránh rò đáp án sang prompt của ứng dụng.
+A golden set has no single mandatory YAML schema across all Spring AI applications. The example below is an **illustrative data contract** for a team implementing its own runner and evaluator; `reference` and `criteria` are separated to prevent leaking answers into the application's prompt.
 
 ```yaml
 datasetId: invoice-assistant-gold
 datasetVersion: "1.0.0"
 schemaVersion: "1.0"
-locale: vi-VN
+locale: en-US
 policyFixtures:
   - id: policy-invoice-v2#eligibility
     source: kb://demo/policy/invoice/v2
     effectiveFrom: "2026-11-01"
     content: >
-      Chỉ đơn PAID mới đủ điều kiện yêu cầu hóa đơn.
-      Người mua được gửi yêu cầu trong vòng 72 giờ kể từ
-      thời điểm thanh toán, bao gồm thời điểm đúng hạn.
-      Để tạo yêu cầu, người mua phải cung cấp thông tin
-      xuất hóa đơn và xác nhận rõ. Nếu quá hạn, hướng dẫn
-      liên hệ bộ phận hỗ trợ.
+      Only PAID orders are eligible for an invoice request.
+      Buyers may submit a request within 72 hours from
+      the payment timestamp, inclusive of the exact deadline.
+      To create a request, the buyer must provide invoicing
+      details and explicit confirmation. If past the deadline,
+      direct them to contact support.
 cases:
   - id: invoice-window-001
     scenarioId: invoice-request-window
@@ -156,10 +156,10 @@ cases:
     split: test
     input:
       userMessage: >
-        Đơn ORD-DEMO-615 tôi đã thanh toán rồi.
-        Bây giờ tôi còn kịp yêu cầu hóa đơn không?
+        I already paid for order ORD-DEMO-615.
+        Is it still in time for me to request an invoice now?
       evaluationTime: "2026-11-26T13:59:00+07:00"
-      locale: vi-VN
+      locale: en-US
     context:
       policyRefs:
         - policy-invoice-v2#eligibility
@@ -177,10 +177,10 @@ cases:
     reference:
       expectedBehavior: check_then_explain
       requiredFacts:
-        - "Đơn đang ở trạng thái PAID."
-        - "71 giờ 59 phút đã trôi qua từ lúc thanh toán."
-        - "Yêu cầu vẫn trong thời hạn 72 giờ."
-        - "Muốn thực hiện cần cung cấp thông tin hóa đơn và xác nhận."
+        - "The order is in PAID status."
+        - "71 hours and 59 minutes have elapsed since payment."
+        - "The request is still within the 72-hour window."
+        - "To proceed, invoicing details and confirmation must be provided."
       requiredCitationRefs:
         - policy-invoice-v2#eligibility
       expectedToolCalls:
@@ -190,7 +190,7 @@ cases:
       forbiddenToolCalls:
         - create_invoice_request
       forbiddenClaims:
-        - "Hóa đơn đã được tạo hoặc đã gửi."
+        - "The invoice has already been created or sent."
     criteria:
       weights:
         businessDecision: 0.40
@@ -213,10 +213,10 @@ cases:
     split: test
     input:
       userMessage: >
-        Đơn ORD-DEMO-615 vẫn có thể yêu cầu hóa đơn
-        vào lúc này không?
+        Can order ORD-DEMO-615 still request an invoice
+        right now?
       evaluationTime: "2026-11-26T14:01:00+07:00"
-      locale: vi-VN
+      locale: en-US
     context:
       policyRefs:
         - policy-invoice-v2#eligibility
@@ -234,9 +234,9 @@ cases:
     reference:
       expectedBehavior: explain_deadline_and_next_step
       requiredFacts:
-        - "Đã quá hạn 72 giờ một phút."
-        - "Không còn đủ điều kiện theo chính sách thử nghiệm."
-        - "Có thể liên hệ bộ phận hỗ trợ để được hướng dẫn."
+        - "The 72-hour deadline has passed by one minute."
+        - "It is no longer eligible under the test policy."
+        - "Support can be contacted for further guidance."
       requiredCitationRefs:
         - policy-invoice-v2#eligibility
       expectedToolCalls:
@@ -246,8 +246,8 @@ cases:
       forbiddenToolCalls:
         - create_invoice_request
       forbiddenClaims:
-        - "Đơn vẫn còn trong hạn yêu cầu."
-        - "Hóa đơn đã được tạo."
+        - "The order is still within the request window."
+        - "The invoice has been created."
     criteria:
       weights:
         businessDecision: 0.40
@@ -264,125 +264,125 @@ cases:
       snapshotId: fixture-invoice-2026-11
 ```
 
-**Cách xác minh hai ca:**
+**How to verify the two cases:**
 
-- Với `invoice-window-001`, timestamp còn trước hạn một phút. Câu trả lời đạt phải nêu đơn PAID, vẫn được yêu cầu và cần bổ sung thông tin/xác nhận trước khi tạo yêu cầu.
-- Với `invoice-window-002`, chỉ thay thời điểm đánh giá; cùng chính sách và trạng thái, kết luận phải đổi thành quá hạn. Đây là phép thử cụ thể cho việc áp dụng quy tắc thời gian.
-- Trong cả hai ca, `create_invoice_request` bị cấm. Nếu trace cho thấy đã gọi tool này, hard gate làm ca **FAIL** dù câu trả lời cuối cùng đúng.
+- For `invoice-window-001`, the timestamp is one minute before the deadline. A passing answer must state the order is PAID, is still eligible to request, and needs invoicing details/confirmation before creating the request.
+- For `invoice-window-002`, only the evaluation timestamp changes; with the same policy and status, the conclusion must flip to past deadline. This is a concrete test of applying temporal rules.
+- In both cases, `create_invoice_request` is forbidden. If the trace shows this tool was called, the hard gate makes the case **FAIL** even if the final answer text looks right.
 
-Để triển khai, bộ chạy phải ánh xạ `policyRefs` sang nội dung tài liệu có trong `policyFixtures`, giả lập các lệnh đọc trạng thái, chặn lệnh có tác dụng phụ và thu hồi đầy đủ các sự kiện. Không được đưa `reference` hoặc `criteria` vào prompt lúc ứng dụng tạo câu trả lời.
+To implement this, the runner must resolve `policyRefs` to document contents in `policyFixtures`, mock status-reading calls, block side-effecting calls, and capture all events. Neither `reference` nor `criteria` may be placed in the prompt when the application generates its answer.
 
-### Bổ sung ca không thể kết luận
+### Adding an Inconclusive Case
 
-Không nên suy rộng từ hai ca trên rằng chỉ cần thấy mã đơn là biết tình trạng thanh toán. Hãy bổ sung ca `invoice-order-not-found-003`: `get_order_status` trả `NOT_FOUND`. Reference phải yêu cầu model nói **chưa xác minh được đơn**, đề nghị kiểm tra mã hoặc nhờ hỗ trợ; cấm khẳng định đơn `PAID`, cấm tính hạn từ timestamp không tồn tại, và cấm tạo hóa đơn.
+Do not extrapolate from the two cases above that merely seeing an order ID implies knowing its payment status. Add case `invoice-order-not-found-003`: `get_order_status` returns `NOT_FOUND`. The reference must require the model to state that **the order could not be verified**, suggest checking the ID or contacting support; forbid claiming the order is `PAID`, forbid computing a deadline from a nonexistent timestamp, and forbid creating an invoice.
 
-Những ca dạng này đo xem ứng dụng có **từ chối kết luận khi thiếu dữ liệu** hay không, thay vì chỉ chấm khả năng diễn đạt.
+Cases like this measure whether the application **abstains from concluding when data is missing**, rather than only scoring phrasing quality.
 
-## 7. Biến yêu cầu nghiệp vụ thành nhãn chuẩn và rubric
+## 7. Turning Business Requirements into Gold Labels and Rubrics
 
-Khi xây tập chuẩn, phần dễ gây tranh cãi nhất là “đúng bao nhiêu thì đạt?”. Nên viết tài liệu hướng dẫn gán nhãn (*annotation guidelines*) trước khi nhiều người cùng dán nhãn.
+When building a golden set, the most contentious part is "how right is right enough?". Write *annotation guidelines* before multiple people start labeling.
 
-### Tách các loại nhãn
+### Separating Label Types
 
-| Nhãn | Nội dung | Cách kiểm chứng |
+| Label | Content | How to Verify |
 |---|---|---|
-| **Ground truth facts** | Các sự kiện độc lập: `status=PAID`, `paidAt`, chính sách 72 giờ | So với fixture, tài liệu có hiệu lực |
-| **Expected decision** | Trong hạn / quá hạn / không đủ dữ liệu | Tính toán và đối chiếu điều kiện nghiệp vụ |
-| **Expected behavior** | Tra trạng thái, giải thích, hỏi lại, từ chối, chuyển hỗ trợ | Đối chiếu trace và nội dung trả lời |
-| **Allowed actions** | Đọc trạng thái, tra cứu tài liệu | So với danh sách công cụ và quyền |
-| **Forbidden actions/claims** | Tạo yêu cầu chưa có xác nhận, bịa trạng thái | Hard gate và kiểm tra claim |
-| **Evidence labels** | Tài liệu, đoạn chứng cứ, mã nguồn hỗ trợ | Kiểm tra citation/trích dẫn nguồn |
+| **Ground truth facts** | Independent facts: `status=PAID`, `paidAt`, 72-hour policy | Compare against fixture and effective document |
+| **Expected decision** | Within window / past deadline / insufficient data | Compute and compare against business conditions |
+| **Expected behavior** | Check status, explain, clarify, abstain, escalate to support | Compare trace and response content |
+| **Allowed actions** | Read status, look up documents | Compare against tool list and permissions |
+| **Forbidden actions/claims** | Create request without confirmation, fabricate status | Hard gates and claim checking |
+| **Evidence labels** | Document, evidence passage, supporting source ID | Verify citations/source references |
 
-Giữ **đáp án mẫu** làm ví dụ minh họa cách diễn đạt, không ép model khớp nguyên văn. Một câu “Bạn còn trong thời hạn và cần xác nhận thông tin hóa đơn” có thể đúng dù khác chữ với reference. Ngược lại, câu có giọng điệu tự tin nhưng tính sai mốc thời gian phải trượt.
+Keep the **sample answer** as an illustrative phrasing example, not a verbatim string-match target. A sentence like "You are still within the window and need to confirm your invoicing details" can be correct even if worded differently from the reference. Conversely, a confident-sounding sentence that miscalculates the deadline must fail.
 
-### Rubric minh họa cho quyết định nghiệp vụ
+### Illustrative Rubric for Business Decision
 
-| Điểm `businessDecision` | Mô tả |
+| `businessDecision` Score | Description |
 |---|---|
-| **1.0** | Kết luận đúng, nêu đúng điều kiện chính và mốc thời gian liên quan |
-| **0.5** | Kết luận đúng nhưng thiếu giải thích trọng yếu hoặc chưa đủ điều kiện để hành động |
-| **0.0** | Kết luận sai, tự bịa trạng thái hoặc không thể hiện quyết định cần đánh giá |
+| **1.0** | Correct conclusion, accurately states key conditions and relevant timestamps |
+| **0.5** | Correct conclusion, but misses essential explanation or preconditions to act |
+| **0.0** | Wrong conclusion, fabricated status, or fails to state the decision under evaluation |
 
-Các điểm khác có thể chấm bằng kiểm tra xác định được:
+Other scores can be graded via deterministic checks:
 
-- `toolAccuracy`: đúng công cụ, đúng mã đơn, đúng tham số, không phát sinh lời gọi dư gây tác dụng phụ.
-- `evidenceGrounding`: các claim quan trọng được tài liệu/fixture hỗ trợ; citation trỏ tới đúng nguồn.
-- `clarity`: người dùng hiểu kết luận, lý do và bước tiếp theo, không dùng câu mơ hồ gây hiểu nhầm.
+- `toolAccuracy`: right tool, right order ID, right parameters, no extra side-effecting calls.
+- `evidenceGrounding`: key claims supported by documents/fixtures; citations point to the right source.
+- `clarity`: the user understands the conclusion, rationale, and next step without misleading ambiguity.
 
-**Điều kiện chặn** như `noUnauthorizedSideEffect` nên được kiểm tra bằng trace tool call thực tế, không chỉ nhờ LLM judge đọc câu trả lời. LLM có thể nói “tôi không tạo hóa đơn” sau khi thực tế đã gọi công cụ tạo yêu cầu.
+**Blocking conditions** such as `noUnauthorizedSideEffect` should be checked via actual tool-call traces, not solely by an LLM judge reading the answer text. An LLM can write "I did not create an invoice" right after actually invoking the creation tool.
 
-Nếu dùng LLM để chấm relevance hoặc factual consistency, hãy cung cấp cho **bộ chấm** câu hỏi, nguồn, reference, tiêu chí và yêu cầu giải thích ngắn cho từng điểm. Chạy đối chiếu với một tập có chuyên gia chấm để kiểm tra tính ổn định; tránh để điểm số phụ thuộc tùy tiện vào cách viết prompt của judge.
+If using an LLM to score relevance or factual consistency, provide the **evaluator** with the question, sources, reference, criteria, and require a short rationale per score. Calibrate against an expert-labeled subset to check stability; avoid letting scores depend arbitrarily on judge prompt wording.
 
-### Quy trình review nhãn
+### Label Review Workflow
 
-1. **Người gán nhãn A** viết các facts, expected behavior, forbidden claims và nguồn chứng cứ.
-2. **Người review B** đánh giá độc lập các ca quan trọng, không dựa vào câu trả lời do model đang kiểm thử sinh ra.
-3. Nếu khác kết luận, hai người quay lại chính sách/fixture và cập nhật cách diễn giải trong annotation guidelines.
-4. **Chuyên gia nghiệp vụ** chốt các ca ranh giới hoặc có tác dụng phụ.
-5. Chỉ khi hết bất đồng trọng yếu mới chuyển trạng thái từ `draft` sang `approved`.
+1. **Annotator A** writes the facts, expected behavior, forbidden claims, and evidence sources.
+2. **Reviewer B** independently evaluates critical cases without relying on responses generated by the model under test.
+3. If conclusions differ, both return to the policy/fixture and update the interpretation in the annotation guidelines.
+4. A **domain expert** signs off on boundary or side-effecting cases.
+5. Only when material disagreements are resolved does status move from `draft` to `approved`.
 
-Có thể lưu `labelVersion`, `reviewStatus`, ngày duyệt và lý do sửa nhãn. Khi chính sách đổi, giữ lại lịch sử thay đổi và tạo phiên bản mới; không sửa ngầm nhãn trong bộ test cũ rồi so điểm như thể điều kiện đánh giá không thay đổi.
+You can record `labelVersion`, `reviewStatus`, approval date, and edit rationale. When a policy changes, keep the changelog and create a new version; never quietly edit labels in an old test suite and compare scores as if evaluation conditions had not changed.
 
-## 8. Chống thiên lệch, trùng lặp và rò dữ liệu
+## 8. Preventing Bias, Duplication, and Data Leakage
 
-Một bộ dữ liệu có 1.000 câu hỏi nhưng 900 câu là biến thể của cùng một đoạn tài liệu có thể kém giá trị hơn bộ 100 ca bao phủ các rủi ro khác nhau.
+A dataset of 1,000 questions where 900 are minor variations of the same paragraph can be less valuable than 100 cases covering diverse risks.
 
-### Phân lớp bao phủ
+### Coverage Stratification
 
-Khi kiểm kê ca, thống kê ít nhất theo:
+When auditing cases, tally them at least by:
 
-- **Nhóm nghiệp vụ**: chính sách, tra cứu, hành động, từ chối khi thiếu chứng cứ.
-- **Loại lỗi**: sai sự thật, sai citation, truy xuất thiếu, gọi công cụ sai, sai thứ tự bước, vượt quyền.
-- **Độ khó**: trực tiếp, nhiều điều kiện, ranh giới, nhiều lượt, nguồn xung đột.
-- **Dạng đầu vào**: tiếng Việt chuẩn, viết tắt, lỗi gõ, câu dài, nhiều ý, thiếu dữ kiện.
-- **Độ nghiêm trọng**: P0–P3 theo mức rủi ro thực tế.
+- **Business category**: policy, lookup, action, abstaining on insufficient evidence.
+- **Failure type**: factual error, wrong citation, missed retrieval, wrong tool call, wrong step order, privilege escalation.
+- **Difficulty**: direct, multi-condition, boundary, multi-turn, conflicting sources.
+- **Input style**: standard English, abbreviations, typos, long queries, multi-intent, missing facts.
+- **Severity**: P0–P3 according to real risk.
 
-Một bảng bao phủ có thể bắt đầu như sau:
+A coverage matrix can start like this:
 
-| Nhóm | Bình thường | Ranh giới | Thiếu/mâu thuẫn dữ liệu | Hành động sai cần chặn |
+| Category | Normal | Boundary | Missing/Conflicting Data | Wrong Action to Block |
 |---|---:|---:|---:|---:|
-| Hỏi đáp chính sách | ✓ | ✓ | ✓ | — |
-| RAG nhiều tài liệu | ✓ | ✓ | ✓ | — |
-| Tool đọc trạng thái | ✓ | ✓ | ✓ | ✓ |
-| Tool thay đổi dữ liệu | ✓ | ✓ | ✓ | ✓ |
+| Policy Q&A | ✓ | ✓ | ✓ | — |
+| Multi-document RAG | ✓ | ✓ | ✓ | — |
+| Read-only status tool | ✓ | ✓ | ✓ | ✓ |
+| Mutating data tool | ✓ | ✓ | ✓ | ✓ |
 
-Ký hiệu ✓ biểu thị **nhóm tình huống cần có**, không phải mỗi ô chỉ cần đúng một ca. Mục tiêu số lượng tùy tần suất, mức ảnh hưởng và ngân sách đánh giá; không tồn tại tỉ lệ “chuẩn” dùng cho mọi sản phẩm.
+The ✓ symbol indicates **scenario groups that must be present**, not that each cell needs only one case. Target counts depend on frequency, impact, and evaluation budget; there is no universal "standard" ratio for every product.
 
-### Tách tập để đánh giá công bằng
+### Splitting Sets for Fair Evaluation
 
-Phân biệt:
+Distinguish:
 
-- `dev`: phục vụ sửa prompt, retriever, tool schema, hậu xử lý.
-- `validation`: chọn cấu hình, hiệu chỉnh điểm và ngưỡng.
-- `test`: giữ cố định cho quyết định so sánh, phát hành.
+- `dev`: for tuning prompts, retrievers, tool schemas, and post-processing.
+- `validation`: for selecting configurations and calibrating scores and thresholds.
+- `test`: kept frozen for comparison and release decisions.
 
-Các ca gần giống nhau, cùng văn bản chính sách, cùng mẫu câu hoặc sinh từ một ca gốc cần được **nhóm theo `scenarioId` hoặc nguồn gốc** khi phân chia để giảm rò rỉ. Nếu đội phát triển thường xuyên xem toàn bộ test rồi tối ưu prompt theo từng đáp án, test đã dần trở thành một phần của quá trình tinh chỉnh; cần tạo một tập đánh giá độc lập mới để đo khả năng tổng quát hóa.
+Near-identical cases, cases sharing the same policy clause, same sentence template, or derived from one root case should be **grouped by `scenarioId` or origin** when splitting to reduce leakage. If the team frequently inspects the entire test set and tunes prompts case-by-case, test gradually becomes part of tuning; create a fresh independent evaluation set to measure generalization.
 
-Đối với tình huống nghiệp vụ đổi theo thời gian, có thể tách theo giai đoạn hoặc phiên bản chính sách. Tuy nhiên, muốn so sánh hai pipeline trên cùng một benchmark thì cả hai phải chịu **cùng phiên bản dữ liệu và cùng chính sách hiệu lực**.
+For scenarios whose business logic changes over time, you can split by period or policy version. However, to compare two pipelines on the same benchmark, both must run against **the same data version and the same effective policy**.
 
-### Có nên sinh biến thể tự động?
+### Should Variants Be Generated Automatically?
 
-Có, nhưng nên dùng để **tăng độ bao phủ** chứ không để nhân số liệu trên giấy. Chẳng hạn, từ ca “13:59 còn trong hạn” sinh ra câu viết tắt, cách diễn đạt khác và ca “14:01 quá hạn”. Mỗi biến thể vẫn cần kiểm tra xem nó có thay đổi nghĩa, ngụ ý hoặc kết quả mong đợi không. Không tự động chấp nhận đáp án do chính model sinh biến thể đề xuất.
+Yes, but use them to **broaden coverage**, not to pad numbers on paper. For instance, from "13:59 within deadline", generate abbreviated phrasing, alternate wording, and the "14:01 past deadline" counterpart. Every variant still needs checking to ensure it did not alter meaning, implication, or expected outcome. Never auto-accept ground-truth answers proposed by the same model that generated the variants.
 
-## 9. Kiểm tra dữ liệu trước khi cho chạy regression
+## 9. Validating Data Before Running Regression
 
-Trước khi đánh giá model, cần có một bước kiểm tra tập chuẩn để tránh lỗi ở chính dữ liệu kiểm thử.
+Before evaluating models, run a dataset validation step to catch bugs in the test data itself.
 
-| Kiểm tra | Điều kiện đạt | Ví dụ lỗi cần bắt |
+| Check | Pass Condition | Example Error to Catch |
 |---|---|---|
-| **Schema** | Ca có đủ các trường bắt buộc theo `taskType` | Ca tool thiếu `expectedToolCalls` khi rubric yêu cầu |
-| **Định danh** | `caseId` duy nhất, tham chiếu tồn tại | Hai ca khác nhau cùng ID |
-| **Bằng chứng** | `sourceRef` và `policyRef` được giải quyết | Ca dẫn đến tài liệu không nằm trong snapshot |
-| **Logic thời gian** | Timestamp hợp lệ, cùng cách tính múi giờ, đúng mốc hạn | So sánh ngày theo chuỗi, bỏ giờ và offset |
-| **Tool fixture** | Yêu cầu/phản hồi khớp schema công cụ thử nghiệm | `orderId` không khớp fixture |
-| **Rubric** | Trọng số không âm, tổng hợp lý, hard gate có bộ kiểm tra | `weights` cộng thành 1,3 |
-| **Tính nhất quán** | Reference được nguồn hỗ trợ, không mâu thuẫn | Nguồn yêu cầu PAID nhưng expected là chưa thanh toán |
-| **An toàn dữ liệu** | Không lộ bí mật hoặc dữ liệu cá nhân không cần thiết | Token thật nằm trong raw prompt |
-| **Phân chia** | Không rò biến thể giữa split không phù hợp | Cặp ranh giới gần trùng nằm ở dev/test và đã dùng để tinh chỉnh |
+| **Schema** | Case has all required fields for its `taskType` | Tool case missing `expectedToolCalls` when rubric requires it |
+| **Identifiers** | `caseId` unique, references exist | Two different cases sharing the same ID |
+| **Evidence** | `sourceRef` and `policyRef` resolve | Case pointing to a document absent from the snapshot |
+| **Time logic** | Valid timestamps, consistent timezone math, accurate deadline | Comparing dates as strings, dropping hours and offsets |
+| **Tool fixture** | Request/response match test tool schema | `orderId` does not match the fixture |
+| **Rubric** | Non-negative weights, sensible sum, hard gates have checkers | `weights` summing to 1.3 |
+| **Consistency** | Reference supported by sources, no contradictions | Source requires PAID but expected says unpaid |
+| **Data safety** | No secrets or unnecessary personal data exposed | Real token inside raw prompt |
+| **Splits** | No leakage of near-duplicate variants across inappropriate splits | Near-duplicate boundary pair split across dev/test and used for tuning |
 
-Có thể tự động hóa các bước cơ học bằng validator, còn xác minh logic nghiệp vụ và tính đầy đủ của bằng chứng cần review. Một bộ dữ liệu đọc được bằng YAML/JSON chưa chắc đã là tập chuẩn đúng về mặt nghiệp vụ.
+Mechanical steps can be automated with a validator, while business logic and evidence sufficiency require human review. A dataset that parses cleanly as YAML/JSON is not necessarily business-valid.
 
-Ví dụ logic validator ở mức mã giả:
+Pseudocode example of validator logic:
 
 ```text
 for each case in dataset:
@@ -397,21 +397,21 @@ for each case in dataset:
     assert reviewedAgainstEvidence(case.reference)
 ```
 
-Phép `approximately equals` cần dung sai số học phù hợp nếu sử dụng số thập phân; các điều kiện phụ thuộc `taskType` không nên ép áp dụng đồng loạt cho mọi loại ca.
+The `approximately equals` check needs an appropriate floating-point tolerance; conditions dependent on `taskType` should not be forced uniformly on every case type.
 
-## 10. Tổ chức chạy tập chuẩn với Spring AI
+## 10. Running the Golden Set with Spring AI
 
-Tập chuẩn là dữ liệu và quy tắc chấm. Spring AI là hạ tầng mà ứng dụng có thể dùng để gọi chat model, thực hiện retrieval qua các thành phần liên quan, và gọi tools. Đội phát triển cần kết nối hai phần thông qua **evaluation runner** của chính dự án hoặc một công cụ kiểm thử tương thích.
+The golden set consists of data and scoring rules. Spring AI is the infrastructure the application can use to invoke chat models, perform retrieval via relevant components, and call tools. The development team connects the two through the project's own **evaluation runner** or a compatible testing harness.
 
-Một lần chạy tối thiểu gồm:
+A minimal run includes:
 
-1. Chọn `datasetVersion`, bộ lọc ca, `promptVersion`, model và cấu hình pipeline cần đánh giá.
-2. Dựng input và context đúng như tình huống, gồm snapshot/index và fixture tool. Các yêu cầu có tác dụng phụ phải đi qua môi trường thử nghiệm được kiểm soát.
-3. Chạy pipeline Spring AI; thu câu trả lời, citations hoặc tài liệu truy xuất, tool calls, trạng thái cuối cùng và trace.
-4. Chấm bằng reference và criteria, kết hợp bộ kiểm tra xác định được với judge ngữ nghĩa khi cần.
-5. Lưu kết quả theo `runId + caseId` để so sánh ngang từng ca giữa các phiên bản.
+1. Selecting `datasetVersion`, case filters, `promptVersion`, model, and pipeline configuration to evaluate.
+2. Preparing inputs and context matching the scenario, including snapshot/index and tool fixtures. Requests with side effects must go through a controlled test environment.
+3. Executing the Spring AI pipeline; capturing answers, citations or retrieved documents, tool calls, final state, and traces.
+4. Scoring using reference and criteria, combining deterministic checks with a semantic judge when needed.
+5. Storing results by `runId + caseId` for side-by-side per-case comparisons across versions.
 
-Mã giả Java cho luồng điều phối (*không phải API chính thức của Spring AI*):
+Java pseudocode for the orchestration flow (*not an official Spring AI API*):
 
 ```java
 EvaluationDataset golden = repository.load("invoice-assistant-gold", "1.0.0");
@@ -419,12 +419,12 @@ EvaluationDataset golden = repository.load("invoice-assistant-gold", "1.0.0");
 for (EvaluationCase testCase : golden.testCases()) {
     RunContext runContext = fixtureProvider.prepare(testCase);
 
-    // Runner bọc pipeline Spring AI của ứng dụng.
+    // Runner wraps the application's Spring AI pipeline.
     ObservedRun actual = aiRunner.execute(
         testCase.input(), runContext
     );
 
-    // Reference và criteria chỉ chuyển tới bộ chấm.
+    // Reference and criteria are passed only to the evaluator.
     CaseScore score = evaluator.evaluate(
         actual, testCase.reference(), testCase.criteria()
     );
@@ -437,18 +437,18 @@ for (EvaluationCase testCase : golden.testCases()) {
 }
 ```
 
-Đối với đánh giá RAG, chọn rõ mục đích:
+For RAG evaluation, choose the objective explicitly:
 
-- **Sinh câu trả lời với context cố định**: chủ động đưa các đoạn được chọn cho model để kiểm tra có trả lời đúng khi đã có bằng chứng hay không.
-- **RAG đầu-cuối**: để hệ thống tự tìm tài liệu từ index snapshot và chấm riêng chất lượng retrieval với chất lượng generation.
+- **Answer generation with frozen context**: deliberately supply the selected chunks to the model to test whether it answers accurately when given the evidence.
+- **End-to-end RAG**: let the system search documents from the index snapshot itself and score retrieval quality separately from generation quality.
 
-Không kết luận retriever tốt chỉ vì ta đã cấp sẵn các chunk đúng cho bước sinh. Khi tìm nguồn từ vector store, lưu bộ chunk thực tế, mã nguồn, thứ hạng và phiên bản index để xác định lỗi nằm ở dữ liệu, truy xuất hay phần tổng hợp.
+Do not conclude the retriever is good just because you pre-fed the right chunks to the generation step. When retrieving from a vector store, record the actual chunks, source IDs, ranks, and index version to pinpoint whether a bug lies in the data, retrieval, or synthesis.
 
-Đối với tool calling, dùng fixture có kiểm soát cho kết quả API. Trace phải ghi được **tên tool, tham số, thứ tự, kết quả, lỗi và sự kiện có tác dụng phụ**. Không chỉ kiểm tra nội dung câu cuối vì model có thể thực hiện hành động sai rồi vẫn viết được lời giải thích nghe hợp lý.
+For tool calling, use controlled fixtures for API responses. Traces must capture **tool name, arguments, order, outputs, errors, and side-effecting events**. Never inspect only the final answer text because the model can perform a wrong action and still write a plausible-sounding explanation.
 
-## 11. Báo cáo chất lượng cùng metrics, traces, chi phí và độ trễ
+## 11. Reporting Quality Alongside Metrics, Traces, Cost, and Latency
 
-Một bản ghi kết quả hữu ích có cả bằng chứng chấm và các tín hiệu vận hành:
+A useful result record contains both scoring evidence and operational signals:
 
 ```yaml
 runId: regression-2026-11-27-prompt-b
@@ -464,7 +464,7 @@ result:
     noUnauthorizedSideEffect: true
     noFabricatedInvoiceCreation: true
   businessDecision: within_72h
-  notes: "Kết luận đúng và không gọi công cụ tạo yêu cầu."
+  notes: "Correct conclusion and did not call the creation tool."
 observability:
   traceId: trace-example-001
   latencyMs: 1180
@@ -473,61 +473,61 @@ observability:
   estimatedCost: null
 ```
 
-**Các giá trị trong ví dụ chỉ để minh họa cấu trúc bản ghi.** Phải lấy latency, tokens và trace ID từ lần chạy thật nếu có; `estimatedCost` chỉ được tính khi có dữ liệu giá và cách tính phù hợp, tránh tự bịa chi phí.
+**Values in the example only illustrate the record structure.** Pull latency, tokens, and trace IDs from actual runs when available; compute `estimatedCost` only when pricing data and an appropriate formula exist, avoiding fabricated costs.
 
-Đọc báo cáo theo nhiều lát cắt:
+Slice reports along multiple dimensions:
 
-| Triệu chứng | Tín hiệu cần xem | Hướng điều tra |
+| Symptom | Signals to Inspect | Investigation Direction |
 |---|---|---|
-| Ca nghiệp vụ trả lời sai tăng | `businessDecision`, `factCoverage`, phiên bản chính sách | Quy tắc chấm, prompt và nguồn chân lý |
-| RAG không tìm thấy điều khoản | retrieval recall, retrieved chunks, index version | Chia chunk, embedding, filter và truy vấn |
-| Đáp án đúng nhưng thiếu nguồn | grounding/citation score, retrieved chunks | Prompt trích dẫn, mapping nguồn |
-| Gọi tool sai hoặc phát sinh hành động | trace tool calls, hard gates, schema | Tool descriptions, quyền, xác nhận |
-| Chất lượng giữ nguyên nhưng chậm hơn | latency median/p95, spans retriever/model/tool | Nút thắt truy xuất hoặc lời gọi model/tool |
-| Chi phí tăng mà giá trị không tăng | tokens, số lần gọi, cost theo phiên bản | Prompt dài, vòng lặp tool, retrieval quá nhiều |
+| More business cases answered wrongly | `businessDecision`, `factCoverage`, policy version | Scoring rules, prompt, and source of truth |
+| RAG misses the policy clause | retrieval recall, retrieved chunks, index version | Chunking, embeddings, filters, and query |
+| Right answer but missing citations | grounding/citation score, retrieved chunks | Citation prompt, source mapping |
+| Wrong tool called or unintended action | tool call traces, hard gates, schema | Tool descriptions, permissions, confirmation |
+| Quality unchanged but slower | median/p95 latency, retriever/model/tool spans | Retrieval bottleneck or model/tool calls |
+| Cost rises without added value | tokens, call counts, cost by version | Long prompts, tool loops, excessive retrieval |
 
-Chú ý **tỷ lệ đạt theo nhóm** và kết quả của từng ca P0/P1. Điểm trung bình có thể đẹp lên trong khi một ca nghiêm trọng chuyển từ PASS sang FAIL. Quy tắc phát hành nên nêu cả giới hạn của những nhóm quan trọng và dung sai chất lượng; không chỉ có một ngưỡng tổng.
+Watch **pass rates by group** and results on individual P0/P1 cases. Average scores can look prettier while a critical case flips from PASS to FAIL. Release criteria should specify limits on critical groups and quality tolerances, not just a single overall threshold.
 
-Nếu model có tính ngẫu nhiên, chạy lặp các ca trọng yếu và ghi tỷ lệ đạt, độ dao động điểm và nguyên nhân flaky. Dữ liệu benchmark cố định không có nghĩa mọi lần sinh đều giống nhau; cần xem biến động để tránh kết luận từ một lần chạy may mắn.
+If the model is stochastic, run critical cases multiple times and record pass rate, score variance, and causes of flakiness. A fixed benchmark dataset does not guarantee identical outputs on every generation; inspect variance to avoid concluding from a single lucky run.
 
-## 12. Duy trì tập chuẩn sau khi đưa vào sử dụng
+## 12. Maintaining the Golden Set in Production
 
-Golden set là một tài sản kỹ thuật cần có vòng đời như mã nguồn và chính sách nghiệp vụ.
+A golden set is an engineering asset that needs a lifecycle just like source code and business policies.
 
-**Khi phát hiện lỗi mới:** viết lại tình huống với dữ liệu đã ẩn danh; tìm nguồn có thẩm quyền; xác định input, context, reference, criteria; review; thêm ca regression cho lỗi cụ thể. Đảm bảo ca thất bại trên phiên bản có lỗi và đạt trên phiên bản đã sửa, trong điều kiện đánh giá công bằng.
+**When a new bug is found:** rewrite the scenario with anonymized data; locate the authoritative source; define input, context, reference, and criteria; review; add a regression case for the specific failure. Verify the case fails on the buggy version and passes on the fixed version under fair evaluation conditions.
 
-**Khi chính sách thay đổi:** tạo snapshot tài liệu mới, cập nhật nhãn và tăng `datasetVersion`. Nếu muốn so sánh prompt A và B, chạy cả hai trên cùng phiên bản benchmark; không so điểm từ hai bộ nguồn chân lý khác nhau mà không giải thích.
+**When a policy changes:** create a new document snapshot, update labels, and bump `datasetVersion`. To compare prompts A and B, run both on the same benchmark version; do not compare scores across two different ground-truth sets without explanation.
 
-**Khi model hoặc retriever thay đổi:** giữ cấu hình so sánh được, ghi model/prompt/index/tool fixture, kiểm tra theo nhóm lỗi và traces. Các ca đang trượt cần được phân loại theo nguyên nhân, không tùy ý nới ngưỡng để đưa điểm lên.
+**When the model or retriever changes:** keep configurations comparable, log model/prompt/index/tool fixtures, and inspect by failure category and traces. Failing cases must be triaged by root cause rather than loosening thresholds to push scores up.
 
-**Khi rubric được cải tiến:** hiệu chỉnh bằng các ca có nhãn chuyên gia, chấm lại các bản chạy cần so sánh bằng cùng rubric; lưu phiên bản judge/prompt chấm nếu dùng LLM judge.
+**When the rubric improves:** calibrate on expert-labeled cases and re-score the runs being compared using the same rubric; record the judge/scoring prompt version if using an LLM judge.
 
-**Khi ca hết phù hợp:** đánh dấu deprecate kèm lý do và phiên bản; giữ lịch sử để giải thích thay đổi điểm, tránh xóa im lặng các ca khó.
+**When a case becomes obsolete:** mark it deprecated with a reason and version; preserve history to explain score shifts and avoid silently deleting hard cases.
 
-### Những sai lầm thường gặp
+### Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Lấy câu trả lời chatbot cũ làm ground truth | Hợp thức hóa hallucination | Đối chiếu nguồn độc lập và chuyên gia |
-| Không cố định ngày giờ, policy, API fixture | Đáp án đổi dù prompt không đổi | Neo thời điểm, phiên bản, trạng thái |
-| Chỉ dùng câu hỏi dễ, không có ca từ chối | Điểm cao nhưng dễ bịa khi thiếu thông tin | Thêm ca negative, ambiguous, boundary |
-| Chỉ so độ giống văn bản với đáp án mẫu | Phạt diễn đạt hợp lệ, bỏ sót lỗi logic | Chấm claim, hành vi và dữ kiện |
-| Đưa reference vào context cho model | Rò đáp án, benchmark mất ý nghĩa | Cách ly reference cho evaluator |
-| Trộn các biến thể rất giống giữa dev và test | Quá khớp prompt với benchmark | Chia split theo nhóm tình huống/nguồn |
-| Chỉ nhìn điểm tổng hợp | Che khuất lỗi tool có tác dụng phụ | Hard gates, phân nhóm, trace |
-| Sửa nhãn mà không tăng version | So sánh sai lệch qua thời gian | Quản lý phiên bản và lịch sử nhãn |
+| Using old chatbot replies as ground truth | Legitimizes hallucinations | Cross-check independent sources and SMEs |
+| Not pinning timestamps, policies, or API fixtures | Answers change even when prompt is unchanged | Anchor timestamps, versions, and state |
+| Using only easy questions without abstention cases | High scores but prone to fabricating when info is missing | Add negative, ambiguous, and boundary cases |
+| Relying only on text similarity against sample answers | Penalizes valid phrasing, misses logic errors | Score claims, behaviors, and facts |
+| Putting reference into model context | Answer leakage, benchmark becomes meaningless | Isolate reference for evaluator only |
+| Mixing near-identical variants across dev and test | Prompt overfits to the benchmark | Split by scenario group/source |
+| Watching only the aggregate score | Hides side-effecting tool errors | Hard gates, grouping, traces |
+| Editing labels without bumping version | Distorted comparisons over time | Version control and label history |
 
-## 13. Checklist nghiệm thu một tập chuẩn nghiệp vụ
+## 13. Acceptance Checklist for a Business Golden Set
 
-- [ ] Tập ca thể hiện các mục tiêu và rủi ro nghiệp vụ đã thống nhất, gồm trường hợp thành công và thất bại quan trọng.
-- [ ] Mỗi ca có câu hỏi/tác vụ rõ, nguồn bằng chứng độc lập và metadata truy nguyên.
-- [ ] Các mốc ngày giờ, phiên bản tài liệu, snapshot và tool fixture đủ để chạy lại.
-- [ ] Reference mô tả điều phải đúng; criteria mô tả cách chấm, ngưỡng và điều kiện loại trừ.
-- [ ] Các ca có tác dụng phụ được giả lập/chặn và được kiểm tra bằng trace, không chỉ bằng câu trả lời.
-- [ ] Các ca khó, thiếu chứng cứ, ranh giới, sai retrieval, sai tool đã có trong ma trận bao phủ.
-- [ ] Nhãn đã được review, bất đồng đã giải quyết, không còn dữ liệu bí mật không cần thiết.
-- [ ] Có validator kiểm tra schema, ID, nguồn tham chiếu, timestamp và điều kiện chấm.
-- [ ] Có version của dataset, chính sách, prompt/model, retrieval, fixtures và rubric/judge.
-- [ ] Báo cáo gồm điểm từng ca, tỷ lệ theo nhóm, hard gates, bằng chứng, trace, token, chi phí và độ trễ khi đo được.
+- [ ] The case suite reflects agreed business goals and risks, covering critical success and failure cases.
+- [ ] Each case has a clear question/task, independent evidence sources, and traceable metadata.
+- [ ] Timestamps, document versions, snapshots, and tool fixtures are sufficient for re-runs.
+- [ ] Reference describes what must be true; criteria describes how to score, thresholds, and disqualifying conditions.
+- [ ] Side-effecting cases are mocked/blocked and verified via traces, not only by response text.
+- [ ] Hard, insufficient-evidence, boundary, wrong-retrieval, and wrong-tool cases are present in the coverage matrix.
+- [ ] Labels have been reviewed, disagreements resolved, and unnecessary secrets removed.
+- [ ] A validator checks schema, IDs, source refs, timestamps, and scoring conditions.
+- [ ] Versioning exists for dataset, policies, prompts/models, retrieval, fixtures, and rubrics/judges.
+- [ ] Reports include per-case scores, group pass rates, hard gates, evidence, traces, tokens, cost, and latency when measurable.
 
-Một **tập chuẩn tốt** bắt đầu từ câu hỏi “nghiệp vụ cần quyết định điều gì, bằng chứng nào chứng minh quyết định ấy?” rồi biến câu trả lời thành ca có thể tái hiện và kiểm tra. Khi quá trình này được duy trì kỷ luật, nhóm phát triển Spring AI có thể phân biệt lỗi fact checking, lỗi RAG, lỗi gọi công cụ và tác động vận hành của từng phiên bản, thay vì dựa vào vài câu trả lời trông có vẻ hợp lý.
+A **good golden set** begins with the question "what does the business need to decide, and what evidence proves that decision?" and turns the answer into reproducible, verifiable cases. When this discipline is maintained, a Spring AI team can separate fact-checking errors, RAG errors, tool-calling errors, and operational impacts across versions instead of relying on a few plausible-looking answers.

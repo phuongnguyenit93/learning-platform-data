@@ -1,43 +1,43 @@
-# Kiểm tra danh sách lệnh hiệu lực sau cấu hình Spring
+# Inspecting the Effective Command List After Spring Configuration
 
-Khi ứng dụng Spring Shell khởi động, command có thể đến từ nhiều nguồn: phương thức được đánh dấu annotation, bean đăng ký bằng `CommandRegistration`, command do `CommandResolver` cung cấp và những command được bổ sung qua customizer. Vì vậy, nhìn vào một lớp Java hoặc danh sách bean riêng lẻ chưa đủ để biết runtime thực sự nhận được những lệnh nào.
+When a Spring Shell application starts, commands can come from many sources: annotated methods, beans registered via `CommandRegistration`, commands supplied by `CommandResolver`, and commands added via customizers. Therefore, looking at a single Java class or bean list is not enough to know which commands the runtime actually receives.
 
-Muốn kiểm tra kết quả sau khi Spring cấu hình xong, cần quan sát registry/catalog mà Spring Shell dùng để phân giải command. Với Spring Shell 3.x, thành phần này là `CommandCatalog`. Từ danh sách đó, ta có thể xem tên command, mô tả, nhóm, trạng thái ẩn và khả năng sử dụng tại thời điểm kiểm tra.
+To inspect the outcome after Spring finishes configuring, examine the registry/catalog that Spring Shell uses to resolve commands. In Spring Shell 3.x, this component is `CommandCatalog`. From that list, you can inspect command names, descriptions, groups, hidden status, and current availability at inspection time.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa command được khai báo, command được đăng ký và command hiện có thể gọi.
-- Xác định các nguồn tạo command trong một Spring context.
-- Dùng `CommandCatalog` của Spring Shell 3.x để đọc danh sách command sau cấu hình.
-- Phân biệt command đã đăng ký, command bị ẩn và command tạm thời không khả dụng.
-- Kiểm tra ảnh hưởng của component scan, profile, customizer và resolver đến danh sách command.
-- Viết kiểm thử xác nhận command mong đợi có mặt trong registry.
-- Nhận biết API kiểm tra registry đã thay đổi khi chuyển sang Spring Shell 4.x.
+- Explain the difference between a declared command, a registered command, and a currently invokable command.
+- Identify command creation sources within a Spring context.
+- Use Spring Shell 3.x's `CommandCatalog` to read the post-configuration command list.
+- Distinguish registered commands, hidden commands, and temporarily unavailable commands.
+- Check the impact of component scanning, profiles, customizers, and resolvers on the command list.
+- Write tests verifying that expected commands are present in the registry.
+- Recognize the registry inspection API changes when migrating to Spring Shell 4.x.
 
-## 1. Vì sao cần kiểm tra danh sách lệnh sau cấu hình?
+## 1. Why Inspect the Command List After Configuration?
 
-Một command có thể tồn tại trong source code nhưng không xuất hiện trong runtime. Ví dụ, lớp chứa command không được component scan phát hiện, cấu hình enablement chưa được nạp, profile hiện tại loại bean đó hoặc dependency chứa command không có trong classpath.
+A command can exist in source code yet fail to appear at runtime. For instance, the command class was missed by component scanning, enablement configuration was not loaded, the active profile excluded the bean, or the dependency containing the command is absent from the classpath.
 
-Ngược lại, một ứng dụng có thể đăng ký nhiều command hơn dự kiến. Một module được thêm vào classpath, một customizer bổ sung command hoặc một resolver trả về command theo trạng thái hiện tại đều có thể làm danh sách hiệu lực thay đổi.
+Conversely, an application may register more commands than intended. A module added to the classpath, a customizer adding commands, or a resolver returning commands based on current state can all alter the effective list.
 
-Hãy phân biệt bốn trạng thái:
+Distinguish four states:
 
-1. **Được khai báo:** code có phương thức hoặc đối tượng mô tả command.
-2. **Được Spring phát hiện:** lớp hoặc bean liên quan đã được tạo trong ApplicationContext.
-3. **Được đăng ký:** Spring Shell đưa command vào catalog/registry để runtime phân giải.
-4. **Có thể sử dụng tại thời điểm hiện tại:** command đã đăng ký và điều kiện khả dụng của nó đang cho phép thực thi.
+1. **Declared:** the code has a method or object describing the command.
+2. **Discovered by Spring:** the corresponding class or bean has been created in the ApplicationContext.
+3. **Registered:** Spring Shell has placed the command into the catalog/registry for runtime resolution.
+4. **Currently usable:** the command is registered and its availability condition permits execution.
 
-Ví dụ, command `report download` có thể được đăng ký ngay khi ứng dụng khởi động, nhưng chỉ khả dụng sau khi người dùng kết nối tới máy chủ. Command vẫn tồn tại trong catalog khi chưa kết nối; trạng thái khả dụng của nó thay đổi theo trạng thái ứng dụng.
+For example, the `report download` command may be registered at application startup, yet become available only after the user connects to a server. The command still exists in the catalog while disconnected; its availability state changes with application state.
 
-## 2. Các nguồn tạo command trong Spring Shell 3.x
+## 2. Command Sources in Spring Shell 3.x
 
-Trong một ứng dụng Spring Shell 3.x, danh sách command có thể được tạo từ nhiều nguồn.
+In a Spring Shell 3.x application, the command list can be assembled from multiple sources.
 
-### 2.1. Command khai báo bằng annotation
+### 2.1. Annotation-Declared Commands
 
-Mô hình annotation cho phép đánh dấu phương thức trong một lớp Spring-managed:
+The annotation model lets you mark methods inside a Spring-managed class:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -46,22 +46,22 @@ import org.springframework.stereotype.Component;
 @Component
 public class CustomerCommands {
 
-    @Command(command = "customer list", description = "Liệt kê khách hàng")
+    @Command(command = "customer list", description = "List customers")
     public String list() {
-        return "Danh sách khách hàng";
+        return "Customer list";
     }
 }
 ```
 
-Lớp phải được Spring phát hiện và cơ chế đăng ký command annotation phải được kích hoạt. Với ứng dụng Spring Boot, auto-configuration của Spring Shell hỗ trợ quá trình lắp ráp này. Với context tự cấu hình, cần bật và đăng ký target theo cách mà minor version đang dùng yêu cầu, chẳng hạn qua `@EnableCommand`.
+The class must be discovered by Spring and the command-annotation registration mechanism must be enabled. In Spring Boot applications, Spring Shell's auto-configuration handles this wiring. In manually configured contexts, enable and register targets as required by your minor version, such as via `@EnableCommand`.
 
-Một lỗi thường gặp là dùng `@ComponentScan` với `excludeFilters` rồi vô tình loại package chứa lớp command. Khi đó source code vẫn biên dịch, nhưng registrar không thể phát hiện target để tạo command.
+A common mistake is configuring `@ComponentScan` with `excludeFilters` and accidentally excluding the package containing command classes. In that case the source code compiles, yet the registrar cannot discover targets to create commands.
 
-### 2.2. Bean `CommandRegistration`
+### 2.2. `CommandRegistration` Beans
 
-Mô hình programmatic cho phép định nghĩa command bằng `CommandRegistration`. Trong Spring Boot, các bean loại này được cơ chế auto-configuration đưa vào catalog thông qua customizer mặc định.
+The programmatic model lets you define commands with `CommandRegistration`. In Spring Boot, beans of this type are added to the catalog by auto-configuration through default customizers.
 
-Ví dụ rút gọn về một bean đăng ký command:
+Concise example of a command registration bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -84,40 +84,40 @@ public class ReportCommandConfiguration {
 }
 ```
 
-Builder tạo metadata command và target thực thi. Trong ứng dụng thực tế, có thể khai báo thêm description, group, option, alias, validation, availability và các quy tắc khác.
+The builder constructs command metadata and the execution target. In real applications, you can also declare descriptions, groups, options, aliases, validation, availability, and other rules.
 
 ### 2.3. `CommandCatalogCustomizer`
 
-`CommandCatalogCustomizer` cho phép thay đổi catalog trong giai đoạn cấu hình. Đây là nơi phù hợp để bổ sung hoặc điều chỉnh command theo cấu hình ứng dụng.
+`CommandCatalogCustomizer` allows modifying the catalog during the configuration phase. This is a suitable place to add or adjust commands based on application configuration.
 
-Một customizer có thể gọi `commandCatalog.register(...)` để thêm đăng ký và `commandCatalog.unregister(...)` để gỡ đăng ký. Cần kiểm soát rõ nguồn command được thêm vào để tránh đăng ký trùng hoặc làm lộ command chỉ dành cho môi trường phát triển.
+A customizer can call `commandCatalog.register(...)` to add registrations and `commandCatalog.unregister(...)` to remove them. Strictly control which commands are added so you avoid duplicate registrations or exposing development-only commands.
 
 ### 2.4. `CommandResolver`
 
-`CommandResolver` cho phép tạo tập command động. Ví dụ, một công cụ quản trị có thể cung cấp command khác nhau tùy máy chủ đang kết nối hoặc tenant đang được chọn.
+`CommandResolver` enables creating dynamic command sets. For instance, an administration tool can provide different commands depending on the connected server or selected tenant.
 
-Với command động, danh sách có thể thay đổi theo trạng thái ứng dụng. Resolver được dùng trong quá trình phân giải command; nếu mỗi lần resolve phải gọi dịch vụ từ xa hoặc truy vấn dữ liệu chậm, trải nghiệm shell có thể bị chậm theo. Nên giữ resolver nhẹ, tránh thực hiện công việc tốn thời gian ở mỗi lần phân giải.
+With dynamic commands, the list can change with application state. The resolver runs during command resolution; if every resolve call hits a remote service or performs slow queries, shell responsiveness will suffer. Keep resolvers lightweight and avoid expensive work on every resolution.
 
-## 3. `CommandCatalog` là điểm kiểm tra trong Spring Shell 3.x
+## 3. `CommandCatalog` as the Inspection Point in Spring Shell 3.x
 
-`CommandCatalog` định nghĩa hợp đồng quản lý các `CommandRegistration` mà shell sử dụng. Catalog hỗ trợ đọc, đăng ký và gỡ đăng ký command.
+`CommandCatalog` defines the contract managing the `CommandRegistration` instances used by the shell. The catalog supports reading, registering, and unregistering commands.
 
-Phương thức quan trọng để kiểm tra danh sách là:
+The key method for inspecting the list is:
 
 ```java
 Map<String, CommandRegistration> registrations =
         commandCatalog.getRegistrations();
 ```
 
-Map trả về ánh xạ tên command tới `CommandRegistration`. API trả về một bản sao của map; thay đổi map này không đăng ký hoặc gỡ command khỏi catalog. Nếu muốn thay đổi danh sách, hãy gọi các phương thức `register(...)` hoặc `unregister(...)` trên `CommandCatalog` hay dùng customizer phù hợp.
+The returned map maps command names to `CommandRegistration` instances. The API returns a copy of the map; mutating this map does not register or remove commands from the catalog. To change the list, call `register(...)` or `unregister(...)` on `CommandCatalog`, or use an appropriate customizer.
 
-Trong ứng dụng Boot, `CommandCatalog` được lắp ráp từ những thành phần đăng ký command hiện có, các resolver và customizer. Vì vậy, đọc catalog sau khi ApplicationContext đã hoàn tất khởi tạo là cách phù hợp để xem kết quả của cấu hình Spring Shell.
+In Boot applications, `CommandCatalog` is assembled from existing command registration components, resolvers, and customizers. Therefore, reading the catalog after ApplicationContext initialization completes is the right way to observe the outcome of Spring Shell configuration.
 
-Không nên chỉ gọi `ApplicationContext.getBeansOfType(CommandRegistration.class)` rồi xem đó là toàn bộ danh sách. Cách đó chỉ cho thấy bean thuộc kiểu `CommandRegistration`; command tạo từ annotation hoặc các nguồn đăng ký khác có thể không xuất hiện trong danh sách bean này. Catalog là nơi tập trung phù hợp hơn để kiểm tra các đăng ký mà shell quản lý.
+Do not simply call `ApplicationContext.getBeansOfType(CommandRegistration.class)` and treat that as the full command list. That only reveals beans of type `CommandRegistration`; commands created from annotations or other registration sources may not appear in that bean list. The catalog is the right central place to inspect registrations managed by the shell.
 
-## 4. Viết thành phần đọc danh sách command
+## 4. Writing a Component to Inspect the Command List
 
-Ta có thể tạo một service nhỏ để đọc catalog, sắp xếp và chuẩn hóa metadata thành cấu trúc dễ kiểm tra.
+You can create a small service to read the catalog, sort entries, and normalize metadata into an easy-to-inspect structure.
 
 ```java
 import java.util.Comparator;
@@ -161,13 +161,13 @@ public class CommandCatalogInspector {
     public String format() {
         List<CommandInfo> commands = snapshot();
         if (commands.isEmpty()) {
-            return "Không có command nào được đăng ký.";
+            return "No commands registered.";
         }
 
         return commands.stream()
                 .map(command -> {
                     String group = command.group().isBlank()
-                            ? "(không có nhóm)" : command.group();
+                            ? "(no group)" : command.group();
                     String visibility = command.hidden() ? "hidden" : "visible";
                     String state = command.available()
                             ? "available"
@@ -193,22 +193,22 @@ public class CommandCatalogInspector {
 }
 ```
 
-`CommandCatalogInspector` không đăng ký hoặc thay đổi command. Nó chỉ đọc snapshot hiện tại, chuyển mỗi `CommandRegistration` thành `CommandInfo` rồi sắp xếp theo tên để kết quả dễ so sánh.
+`CommandCatalogInspector` neither registers nor mutates commands. It only reads the current snapshot, maps each `CommandRegistration` to a `CommandInfo`, and sorts by name so results are easy to compare.
 
-Các trường được đọc có ý nghĩa như sau:
+The inspected fields mean:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `getCommand()` | Tên command mà người dùng nhập |
-| `getGroup()` | Nhóm dùng để tổ chức command |
-| `getDescription()` | Mô tả command |
-| `isHidden()` | Command được đánh dấu ẩn hay không |
-| `getAvailability()` | Trạng thái khả dụng tại thời điểm đọc |
-| `getAvailability().getReason()` | Lý do khi command hiện không khả dụng |
+| `getCommand()` | Command name typed by the user |
+| `getGroup()` | Group used to organize commands |
+| `getDescription()` | Command description |
+| `isHidden()` | Whether the command is marked hidden |
+| `getAvailability()` | Availability status at read time |
+| `getAvailability().getReason()` | Reason when the command is currently unavailable |
 
-### 4.1. Đưa inspector thành command để kiểm tra trong terminal
+### 4.1. Exposing the Inspector as a Terminal Command
 
-Nếu muốn người vận hành gọi trực tiếp `commands list`, có thể đăng ký một command programmatic dùng inspector:
+If you want operators to run `commands list` directly, you can register a programmatic command backed by the inspector:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -232,38 +232,38 @@ public class CommandDiagnosticsConfiguration {
 }
 ```
 
-Trong ứng dụng Boot, bean `CommandRegistration` này được đưa vào catalog theo cơ chế auto-configuration. Sau khi ứng dụng khởi động, có thể nhập:
+In a Boot application, this `CommandRegistration` bean is added to the catalog by auto-configuration. After startup, you can type:
 
 ```text
 shell:> commands list
-customer list | Customer | visible | available | Liệt kê khách hàng
-report status | Reports | visible | available | Xem trạng thái báo cáo
-report download | Reports | visible | unavailable: you are not connected | Tải báo cáo
-internal refresh | Internal | hidden | available | Làm mới cấu hình nội bộ
-commands list | (không có nhóm) | visible | available |
+customer list | Customer | visible | available | List customers
+report status | Reports | visible | available | View report status
+report download | Reports | visible | unavailable: you are not connected | Download report
+internal refresh | Internal | hidden | available | Refresh internal configuration
+commands list | (no group) | visible | available |
 ```
 
-Đây là output minh họa. Danh sách thực tế phụ thuộc command được đăng ký trong ứng dụng. Command `commands list` cũng xuất hiện trong chính catalog vì nó là một command đã đăng ký.
+This is sample output. The actual list depends on commands registered in the application. The `commands list` command also appears in the catalog itself because it is a registered command.
 
-## 5. Phân biệt đã đăng ký, bị ẩn và không khả dụng
+## 5. Distinguishing Registered, Hidden, and Unavailable
 
-Không nên gom tất cả trạng thái thành một cờ có/không. Ba khái niệm này trả lời ba câu hỏi khác nhau.
+Do not collapse all states into a single yes/no flag. These three concepts answer three distinct questions.
 
-### 5.1. Đã đăng ký
+### 5.1. Registered
 
-Một command có mặt trong `getRegistrations()` nghĩa là catalog có đăng ký tương ứng. Đây là điều cần xác nhận khi kiểm tra lỗi command không được phát hiện sau cấu hình Spring.
+A command being present in `getRegistrations()` means the catalog holds a corresponding registration. This is what to confirm when troubleshooting a command that was not discovered after Spring configuration.
 
-### 5.2. Bị ẩn
+### 5.2. Hidden
 
-`isHidden()` cho biết command được đánh dấu ẩn. Thuộc tính này phục vụ cách tổ chức và hiển thị danh sách command. Một command ẩn vẫn là một đăng ký trong catalog; vì vậy khi kiểm tra toàn bộ cấu hình, không nên loại nó khỏi báo cáo kiểm toán.
+`isHidden()` indicates the command is marked hidden. This attribute serves how command lists are organized and displayed. A hidden command is still a registration in the catalog; therefore, when auditing the full configuration, do not exclude it from audit reports.
 
-Nếu mục tiêu là tạo danh sách thân thiện cho người dùng cuối, có thể lọc bỏ command ẩn. Nếu mục tiêu là chẩn đoán cấu hình, hãy giữ lại và đánh dấu rõ trạng thái `hidden`.
+If the goal is producing a user-friendly listing for end users, you can filter out hidden commands. If the goal is diagnosing configuration, keep them and clearly flag their `hidden` status.
 
-### 5.3. Không khả dụng tại thời điểm hiện tại
+### 5.3. Currently Unavailable
 
-Spring Shell cho phép command cung cấp trạng thái `Availability`. Command có thể đã đăng ký nhưng tạm thời không thể chạy do trạng thái ứng dụng.
+Spring Shell lets commands provide an `Availability` status. A command may be registered yet temporarily unable to run due to application state.
 
-Ví dụ, `download` chỉ khả dụng khi người dùng đã kết nối:
+For example, `download` is only available when the user is connected:
 
 ```java
 Availability availability = connected
@@ -271,37 +271,37 @@ Availability availability = connected
         : Availability.unavailable("you are not connected");
 ```
 
-Với programmatic registration, trạng thái có thể được cung cấp qua `availability(...)` bằng một `Supplier<Availability>`. Với annotation model, có thể khai báo availability provider theo cơ chế mà phiên bản đang dùng hỗ trợ.
+With programmatic registration, status can be supplied via `availability(...)` using a `Supplier<Availability>`. With the annotation model, availability providers can be declared using the mechanism supported by your version.
 
-Khi hiển thị danh sách, nên giữ command không khả dụng và giải thích lý do. Nếu loại nó khỏi báo cáo, người vận hành có thể nhầm rằng command chưa được đăng ký hoặc bị mất do component scan.
+When displaying the list, keep unavailable commands and explain the reason. Leaving them out of diagnostic reports can mislead operators into thinking a command was never registered or was lost by component scanning.
 
-## 6. Kiểm tra ảnh hưởng của cấu hình Spring
+## 6. Checking the Impact of Spring Configuration
 
-Danh sách command là kết quả của cả cấu hình Spring và cấu hình Spring Shell. Khi một command thiếu hoặc thừa, hãy kiểm tra theo thứ tự sau.
+The command list is the combined result of Spring configuration and Spring Shell configuration. When a command is missing or extra, check in the following order.
 
-### 6.1. Component scan và command target
+### 6.1. Component Scanning and Command Targets
 
-Với annotation model, xác nhận lớp command được đưa vào ApplicationContext và không bị loại bởi `excludeFilters`, package scan hoặc cấu hình module. Sau đó xác nhận cơ chế đăng ký target được kích hoạt.
+For the annotation model, verify the command class is picked up in the ApplicationContext and not excluded by `excludeFilters`, scan packages, or module settings. Then verify the target registration mechanism is enabled.
 
-Một lớp có `@Component` nhưng phương thức command chưa được đăng ký vẫn có thể tồn tại như bean thông thường. Hãy kiểm tra catalog để xác nhận command thực sự có mặt.
+A class annotated with `@Component` whose command methods were not registered can still exist as an ordinary bean. Inspect the catalog to confirm the command is actually present.
 
-### 6.2. Profile và điều kiện tạo bean
+### 6.2. Profiles and Bean Conditions
 
-`@Profile`, `@ConditionalOnProperty` và các điều kiện cấu hình khác có thể làm bean command chỉ xuất hiện trong một môi trường. Vì vậy, danh sách ở máy phát triển có thể khác với danh sách trong production.
+`@Profile`, `@ConditionalOnProperty`, and other configuration conditions can make command beans appear only in certain environments. As a result, the list on a developer machine can differ from production.
 
-Khi kiểm tra, ghi lại profile và property đang hoạt động. Kiểm thử tích hợp nên khởi chạy context với cùng profile và cấu hình mà môi trường đích sử dụng.
+When inspecting, record active profiles and properties. Integration tests should boot contexts with the same profiles and settings used by the target environment.
 
-### 6.3. Command registration bean và customizer
+### 6.3. Command Registration Beans and Customizers
 
-Kiểm tra những bean `CommandRegistration` có được tạo hay không và customizer nào đã bổ sung hoặc loại bỏ đăng ký. Nếu một command được tạo từ cấu hình programmatic, lỗi dependency hoặc điều kiện tạo bean có thể khiến nó không xuất hiện trong catalog.
+Check whether `CommandRegistration` beans were created and which customizers added or removed registrations. If a command is built programmatically, dependency errors or bean conditions can prevent it from appearing in the catalog.
 
-### 6.4. Resolver động
+### 6.4. Dynamic Resolvers
 
-Nếu ứng dụng dùng `CommandResolver`, command có thể phụ thuộc trạng thái runtime. Hãy kiểm tra kết quả resolver ở trạng thái tương ứng và xác nhận command resolution thực tế. Không nên coi một snapshot khởi động là danh sách bất biến cho toàn bộ phiên shell.
+If the application uses `CommandResolver`, commands may depend on runtime state. Inspect resolver output under the corresponding state and verify real command resolution. Do not treat a startup snapshot as an immutable list for the entire shell session.
 
-## 7. Kiểm thử danh sách command sau cấu hình
+## 7. Testing the Post-Configuration Command List
 
-Kiểm thử tích hợp nên xác nhận command quan trọng có mặt trong catalog sau khi Spring tạo context. Đây là cách phát hiện sớm lỗi cấu hình scan, profile hoặc đăng ký programmatic.
+Integration tests should assert that critical commands exist in the catalog once Spring builds the context. This catches scan, profile, or programmatic registration errors early.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -324,67 +324,67 @@ class CommandRegistrationTests {
 }
 ```
 
-Đây là ví dụ kiểm tra một command cụ thể. Dự án có thể bổ sung các kiểm tra khác:
+This example checks one specific command. Projects can add further checks:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| Command bắt buộc | Có key tương ứng trong catalog |
-| Command chỉ dành cho profile riêng | Có hoặc không có đúng theo profile đang chạy |
-| Command ẩn | Có đăng ký và `isHidden()` trả về `true` |
-| Command phụ thuộc trạng thái | Availability phản ánh đúng trạng thái hiện tại |
-| Command programmatic | Bean được đưa vào catalog |
-| Command động | Resolver trả về command theo trạng thái đã thiết lập |
-| Command trùng tên | Khởi tạo hoặc đăng ký phát hiện xung đột theo quy tắc của phiên bản |
+| Required command | Corresponding key exists in the catalog |
+| Profile-specific command | Present or absent accurately per active profile |
+| Hidden command | Registered and `isHidden()` returns `true` |
+| State-dependent command | Availability reflects current state |
+| Programmatic command | Bean is placed into the catalog |
+| Dynamic command | Resolver returns the command for the configured state |
+| Duplicate-named command | Startup or registration detects conflicts per version rules |
 
-Không chỉ kiểm tra số lượng command. Số lượng có thể vẫn đúng trong khi một command bị thay thế bằng command khác. Hãy kiểm tra các tên command quan trọng, metadata cần thiết và trạng thái khả dụng.
+Do not check only command count. The count can remain unchanged while one command silently replaces another. Check important command names, required metadata, and availability status.
 
-## 8. Vì sao `help` và `CommandCatalog` có thể cho góc nhìn khác nhau?
+## 8. Why `help` and `CommandCatalog` Can Present Different Views
 
-Lệnh `help` phục vụ người dùng cuối: nó trình bày các command theo cách giao diện shell và cấu hình hiện tại lựa chọn. Catalog phục vụ quản lý và phân giải đăng ký.
+The `help` command serves end users: it presents commands according to the shell UI and active configuration. The catalog serves registration management and resolution.
 
-Hai góc nhìn có thể khác nhau do:
+The two views can differ because:
 
-- Command được đánh dấu ẩn.
-- Command hiện không khả dụng.
-- Command chỉ phù hợp với một interaction mode.
-- Help được tùy chỉnh bằng template hoặc cấu hình trình bày.
-- Resolver tạo command động theo trạng thái tại thời điểm phân giải.
+- A command is marked hidden.
+- A command is currently unavailable.
+- A command only applies to a specific interaction mode.
+- Help is customized via templates or formatting settings.
+- A resolver generates dynamic commands based on state at resolution time.
 
-Vì vậy, khi người dùng báo một command không xuất hiện trong `help`, hãy kiểm tra catalog trước để xác định command đã được đăng ký hay chưa. Sau đó kiểm tra hidden, availability, interaction mode và cách render help.
+Therefore, when a user reports that a command is missing from `help`, check the catalog first to determine whether the command is registered. Then check hidden flags, availability, interaction mode, and help rendering.
 
-## 9. Các lỗi thường gặp
+## 9. Common Errors
 
-### Command có trong source nhưng không có trong catalog
+### Command Exists in Source but Not in Catalog
 
-Kiểm tra lớp command có được Spring phát hiện, cấu hình enablement đã được nạp và package có bị loại khỏi component scan không. Với programmatic registration, kiểm tra bean `CommandRegistration` và điều kiện tạo bean.
+Check whether Spring detects the command class, enablement configuration is loaded, and the package is not excluded from component scanning. For programmatic registration, inspect the `CommandRegistration` bean and its bean conditions.
 
-### Command có trong catalog nhưng không chạy được
+### Command Is in Catalog but Cannot Run
 
-Kiểm tra `getAvailability()` và lý do không khả dụng. Nếu command phụ thuộc kết nối, quyền hoặc trạng thái phiên, cần đưa ứng dụng về trạng thái phù hợp trước khi gọi.
+Check `getAvailability()` and the unavailability reason. If the command depends on a connection, permission, or session state, transition the application to the required state before invoking.
 
-### Command có trong catalog nhưng không có trong help
+### Command Is in Catalog but Not in Help
 
-Kiểm tra cờ hidden, availability, interaction mode và template help. Đừng kết luận command chưa đăng ký chỉ từ màn hình trợ giúp.
+Check the hidden flag, availability, interaction mode, and help templates. Never conclude a command is unregistered solely from the help screen.
 
-### `getBeansOfType(CommandRegistration.class)` thiếu command
+### `getBeansOfType(CommandRegistration.class)` Misses Commands
 
-Danh sách bean này không đại diện cho mọi nguồn đăng ký. Hãy đọc `CommandCatalog` để xem các registration mà shell quản lý.
+This bean list does not represent every registration source. Read `CommandCatalog` to see the registrations managed by the shell.
 
-### Danh sách thay đổi giữa test và production
+### Command List Differs Between Test and Production
 
-So sánh active profiles, property, dependency và các resolver động. Bảo đảm kiểm thử tích hợp dùng cấu hình tương đương môi trường đích.
+Compare active profiles, properties, dependencies, and dynamic resolvers. Ensure integration tests use configuration matching the target environment.
 
-### Sửa map trả về nhưng command không thay đổi
+### Mutating the Returned Map Does Not Change Commands
 
-`getRegistrations()` trả về bản sao. Dùng API `register(...)` hoặc `unregister(...)` trên catalog, hoặc cấu hình customizer phù hợp.
+`getRegistrations()` returns a copy. Use `register(...)` or `unregister(...)` on the catalog, or configure an appropriate customizer.
 
-## 10. Lưu ý khi dùng Spring Shell 4.x
+## 10. Notes When Using Spring Shell 4.x
 
-Các ví dụ `CommandCatalog` và `CommandRegistration` trong bài này dành cho dòng Spring Shell 3.x. Sang Spring Shell 4.x, API programmatic được thiết kế lại: `CommandRegistry` là điểm quản lý command và command được biểu diễn bằng kiểu `Command`.
+The `CommandCatalog` and `CommandRegistration` examples in this article target the Spring Shell 3.x line. In Spring Shell 4.x, the programmatic API was redesigned: `CommandRegistry` is the command management point and commands are represented by `Command`.
 
-Trong 4.x, có thể đọc tập command qua `CommandRegistry.getCommands()`. Nếu chỉ cần chuỗi danh sách command khả dụng và không bị ẩn, tiện ích `Utils.formatAvailableCommands(commandRegistry)` cung cấp cách định dạng sẵn.
+In 4.x, you can read the command set via `CommandRegistry.getCommands()`. If you only need a formatted string of available, non-hidden commands, `Utils.formatAvailableCommands(commandRegistry)` provides built-in formatting.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.core.command.CommandRegistry;
@@ -406,54 +406,54 @@ public class CommandListReporter {
 }
 ```
 
-Không dùng import `org.springframework.shell.command.CommandCatalog` của 3.x trong ứng dụng 4.x. Khi nâng cấp, hãy kiểm tra migration guide và API reference đúng minor version vì cả kiểu command, registry và cách khởi tạo đã thay đổi.
+Do not use 3.x's `org.springframework.shell.command.CommandCatalog` import in a 4.x application. When upgrading, consult the migration guide and API reference for your exact minor version because command types, registries, and initialization all changed.
 
-## 11. Checklist xác minh danh sách command
+## 11. Command List Verification Checklist
 
-- [ ] Ứng dụng đã khởi tạo xong Spring ApplicationContext.
-- [ ] Đang kiểm tra đúng `CommandCatalog` của context đang chạy trong Spring Shell 3.x.
-- [ ] Các lớp command annotation được Spring phát hiện và đăng ký.
-- [ ] Các bean `CommandRegistration` được tạo theo đúng profile và điều kiện.
-- [ ] Customizer và resolver được kiểm tra nếu ứng dụng sử dụng chúng.
-- [ ] Danh sách được sắp xếp và đối chiếu theo tên command quan trọng.
-- [ ] Cờ `hidden` được phân biệt với trạng thái không khả dụng.
-- [ ] Lý do `Availability` được ghi nhận khi command chưa thể chạy.
-- [ ] Kiểm thử tích hợp dùng profile và property phù hợp với môi trường đích.
-- [ ] Nếu dùng Spring Shell 4.x, kiểm tra bằng `CommandRegistry` và API 4.x tương ứng.
+- [ ] Application has finished initializing the Spring ApplicationContext.
+- [ ] Inspecting the active context's `CommandCatalog` in Spring Shell 3.x.
+- [ ] Annotated command classes are discovered and registered by Spring.
+- [ ] `CommandRegistration` beans are created under the expected profiles and conditions.
+- [ ] Customizers and resolvers are verified if the application uses them.
+- [ ] The list is sorted and cross-checked for critical command names.
+- [ ] The `hidden` flag is distinguished from unavailable status.
+- [ ] `Availability` reasons are recorded when commands cannot run yet.
+- [ ] Integration tests use profiles and properties matching the target environment.
+- [ ] If using Spring Shell 4.x, verify via `CommandRegistry` and corresponding 4.x APIs.
 
-## 12. Tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Vì sao không thể chỉ tìm các bean `CommandRegistration` để biết toàn bộ command hiệu lực?
+**Question 1.** Why can't you just look up `CommandRegistration` beans to know all effective commands?
 
-**Gợi ý trả lời:** Command có thể được đăng ký từ annotation target, resolver hoặc customizer. `CommandCatalog` là điểm quản lý các registration mà Spring Shell sử dụng.
+**Answer hint:** Commands can also be registered from annotation targets, resolvers, or customizers. `CommandCatalog` is the management point holding registrations used by Spring Shell.
 
-**Câu 2.** `CommandCatalog.getRegistrations()` trả về kiểu dữ liệu gì và có thể dùng map đó để đăng ký command mới không?
+**Question 2.** What type does `CommandCatalog.getRegistrations()` return, and can that map be used to register new commands?
 
-**Gợi ý trả lời:** Phương thức trả về `Map<String, CommandRegistration>` là bản sao. Muốn thay đổi catalog phải gọi `register(...)` hoặc `unregister(...)` trên catalog.
+**Answer hint:** It returns a copy of `Map<String, CommandRegistration>`. To alter the catalog, call `register(...)` or `unregister(...)` on the catalog.
 
-**Câu 3.** Command có trong catalog nhưng `getAvailability().isAvailable()` trả về `false` có nghĩa gì?
+**Question 3.** What does it mean when a command is in the catalog yet `getAvailability().isAvailable()` returns `false`?
 
-**Gợi ý trả lời:** Command đã được đăng ký nhưng điều kiện sử dụng hiện tại chưa thỏa mãn. Có thể đọc `getReason()` để biết lý do.
+**Answer hint:** The command is registered, but its current usage condition is not met. You can read `getReason()` to see why.
 
-**Câu 4.** Vì sao danh sách command ở môi trường test có thể khác production?
+**Question 4.** Why can the command list in a test environment differ from production?
 
-**Gợi ý trả lời:** Profile, property, dependency, điều kiện tạo bean và trạng thái resolver có thể khác nhau giữa hai môi trường.
+**Answer hint:** Profiles, properties, dependencies, bean creation conditions, and resolver states may differ between environments.
 
-**Câu 5.** API nào được dùng để kiểm tra command registry trong Spring Shell 4.x?
+**Question 5.** Which API is used to inspect the command registry in Spring Shell 4.x?
 
-**Gợi ý trả lời:** Dùng `CommandRegistry`, có thể lấy tập command qua `getCommands()`; `Utils.formatAvailableCommands(...)` định dạng danh sách command khả dụng và không bị ẩn.
+**Answer hint:** Use `CommandRegistry`, which provides the command set via `getCommands()`; `Utils.formatAvailableCommands(...)` formats the list of available, non-hidden commands.
 
-## Kết luận
+## Conclusion
 
-Muốn biết command nào thực sự được Spring Shell quản lý sau khi Spring cấu hình, hãy kiểm tra catalog/registry của runtime thay vì chỉ đọc source code hoặc danh sách bean. Trong Spring Shell 3.x, `CommandCatalog.getRegistrations()` cung cấp map các `CommandRegistration` cùng metadata để kiểm tra tên, nhóm, mô tả, trạng thái ẩn và khả năng sử dụng.
+To know which commands Spring Shell actually manages after Spring configuration, inspect the runtime catalog/registry rather than just reading source code or bean lists. In Spring Shell 3.x, `CommandCatalog.getRegistrations()` provides a map of `CommandRegistration` instances along with metadata to inspect names, groups, descriptions, hidden state, and usability.
 
-Hãy phân biệt command đã đăng ký với command đang khả dụng, kiểm tra ảnh hưởng của component scan, profile, customizer và resolver, rồi bảo vệ danh sách mong đợi bằng kiểm thử tích hợp. Khi chuyển sang Spring Shell 4.x, dùng `CommandRegistry` và API mới tương ứng để tránh trộn lẫn hai mô hình registry.
+Distinguish registered commands from currently available commands, check the effects of component scanning, profiles, customizers, and resolvers, and protect the expected list with integration tests. When moving to Spring Shell 4.x, use `CommandRegistry` and the corresponding new APIs to avoid mixing the two registry models.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 — Command Catalog API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/CommandCatalog.html)
 - [Spring Shell 3.4 — CommandRegistration API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/CommandRegistration.html)
-- [Spring Shell 3.4 — Command Catalog và resolver](https://docs.spring.io/spring-shell/reference/3.4-SNAPSHOT/appendices/techintro/commandcatalog.html)
+- [Spring Shell 3.4 — Command Catalog and Resolvers](https://docs.spring.io/spring-shell/reference/3.4-SNAPSHOT/appendices/techintro/commandcatalog.html)
 - [Spring Shell 4.x — CommandRegistry API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html)
 - [Spring Shell 4.x — Utils API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/utils/Utils.html)
 - [Spring Shell — Migration guide 4.x](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)

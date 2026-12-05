@@ -1,16 +1,16 @@
-# Catalog không xuất hiện hoặc gói không hiển thị trên marketplace
+# Catalog Does Not Appear or Plans Are Not Visible in the Marketplace
 
-Trong một Spring Cloud service broker tuân thủ Open Service Broker API (OSB API), catalog là danh sách service và plan mà platform có thể khám phá. Platform đọc catalog từ endpoint của broker rồi quyết định service nào và plan nào có thể hiển thị trong marketplace. Vì vậy, một service có thể tồn tại trong code và broker vẫn chạy bình thường nhưng không xuất hiện trong marketplace; hoặc service hiển thị nhưng một số plan không thấy được.
+In a Spring Cloud service broker compliant with the Open Service Broker API (OSB API), the catalog is the list of services and plans that the platform can discover. The platform reads the catalog from the broker's endpoint and then decides which services and plans can be displayed in the marketplace. As a result, a service may exist in code and the broker may run normally, yet not appear in the marketplace; or the service may appear while certain plans are not visible.
 
-Sự cố thường nằm ở một trong các ranh giới: broker trả catalog sai hoặc không đầy đủ; platform không gọi được endpoint; broker registration hoặc authentication không đúng; catalog bị cache; service/plan chưa được cấp quyền truy cập; hoặc lớp marketplace áp dụng thêm quy tắc hiển thị riêng. Cần kiểm tra theo từng lớp để xác định dữ liệu biến mất ở đâu.
+The issue usually lies at one of the boundaries: the broker returns an incorrect or incomplete catalog; the platform cannot reach the endpoint; broker registration or authentication is misconfigured; the catalog is cached; the service/plan has not been granted access; or the marketplace layer applies additional visibility rules of its own. Each layer must be checked to determine where the data is being lost.
 
-Bài học này hướng dẫn chẩn đoán từ HTTP endpoint GET /v2/catalog, cấu trúc JSON của service và plan, metadata hiển thị, cấu hình Spring Cloud Open Service Broker, đăng ký broker trên Cloud Foundry và tích hợp catalog với Kubernetes. Nội dung cũng trình bày cách kiểm tra quyền truy cập, cache, version, lỗi serialization và kiểm thử để ngăn catalog bị thiếu sau mỗi lần triển khai.
+This lesson guides diagnostics starting from the HTTP endpoint `GET /v2/catalog`, service and plan JSON structure, display metadata, Spring Cloud Open Service Broker configuration, broker registration on Cloud Foundry, and catalog integration with Kubernetes. It also covers checking access permissions, caching, versions, serialization errors, and testing to prevent catalogs from disappearing after deployments.
 
-## 1. Hiểu đường đi của catalog
+## 1. Understanding the Catalog Flow
 
-OSB API định nghĩa endpoint catalog để platform lấy danh sách service offerings mà broker cung cấp. Broker trả về danh sách service cùng các plan của từng service. Platform có thể lưu catalog, đồng bộ vào registry nội bộ và dùng dữ liệu đó để dựng marketplace.
+The OSB API defines the catalog endpoint for the platform to fetch the list of service offerings provided by the broker. The broker returns a list of services along with each service's plans. The platform can store the catalog, synchronize it into an internal registry, and use that data to build the marketplace.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -29,23 +29,23 @@ sequenceDiagram
     P-->>M: Visible services and plans
 ~~~
 
-Catalog có thể bị mất ở nhiều bước:
+The catalog can be lost at several steps:
 
-- Platform không kết nối được broker hoặc xác thực thất bại.
-- Broker trả JSON không đúng schema OSB.
-- Service hoặc plan bị loại khỏi catalog do cấu hình.
-- Platform nhận catalog nhưng không đồng bộ hoặc cache bản cũ.
-- Service được đồng bộ nhưng chưa được enable cho organization/tenant.
-- Marketplace áp dụng filter theo quyền, tag, visibility hoặc policy.
-- Người dùng đang xem sai marketplace, organization, region hoặc cluster.
+- The platform cannot connect to the broker or authentication fails.
+- The broker returns JSON that does not match the OSB schema.
+- A service or plan is excluded from the catalog due to configuration.
+- The platform receives the catalog but fails to sync or caches an older version.
+- The service is synced but not yet enabled for the organization/tenant.
+- The marketplace applies filters based on permissions, tags, visibility, or policy.
+- The user is viewing the wrong marketplace, organization, region, or cluster.
 
-Không nên bắt đầu bằng việc sửa giao diện marketplace. Trước hết phải xác định platform có nhận được service và plan từ endpoint catalog hay không.
+Do not start by modifying the marketplace UI. First verify whether the platform is actually receiving the services and plans from the catalog endpoint.
 
-## 2. Kiểm tra trực tiếp endpoint GET /v2/catalog
+## 2. Directly Inspecting the GET /v2/catalog Endpoint
 
-Bước đầu tiên là gọi endpoint catalog bằng đúng URL mà platform đã đăng ký. OSB API thường dùng path /v2/catalog; broker có thể được triển khai phía sau reverse proxy hoặc context path, vì vậy cần kiểm tra URL thực tế.
+The first step is to call the catalog endpoint using the exact URL registered with the platform. The OSB API normally uses the `/v2/catalog` path; the broker may be deployed behind a reverse proxy or context path, so verify the actual URL.
 
-Ví dụ dùng curl:
+Example using curl:
 
 ~~~bash
 curl --fail-with-body \
@@ -55,49 +55,49 @@ curl --fail-with-body \
   "https://broker.example.com/v2/catalog"
 ~~~
 
-Đây là ví dụ minh họa. Hãy dùng API version mà platform hỗ trợ và thông tin xác thực được cấp cho môi trường đang kiểm tra. Không ghi password thật trực tiếp vào shell history hoặc ticket. Trên môi trường Windows, có thể dùng PowerShell Invoke-RestMethod hoặc công cụ HTTP client được tổ chức cho phép.
+This is an illustrative example. Use the API version supported by your platform and the credentials provisioned for the environment under inspection. Do not put real passwords directly into shell history or tickets. On Windows, you can use PowerShell `Invoke-RestMethod` or an HTTP client tool approved by your organization.
 
-Kết quả cơ bản cần kiểm tra:
+Basic checks to verify:
 
-| Hạng mục | Kết quả mong đợi |
+| Item | Expected Result |
 |---|---|
-| DNS/TLS | Hostname phân giải được và certificate hợp lệ |
+| DNS/TLS | Hostname resolves and certificate is valid |
 | HTTP status | 200 OK |
 | Content-Type | application/json |
-| Authentication | Broker chấp nhận credentials của platform |
-| JSON syntax | Parse được hoàn toàn |
-| Catalog schema | Có trường services với cấu trúc hợp lệ |
-| Service count | Có service dự kiến |
-| Plan count | Mỗi service có các plan dự kiến |
-| API version | Tương thích với platform |
+| Authentication | Broker accepts the platform's credentials |
+| JSON syntax | Parses cleanly without errors |
+| Catalog schema | Contains the `services` field with valid structure |
+| Service count | Contains expected services |
+| Plan count | Each service contains expected plans |
+| API version | Compatible with the platform |
 
-Nếu request không thành công, lưu lại status, response headers, correlation ID và phần body đã được redaction. Nếu request thành công, lưu một bản catalog đã loại bỏ dữ liệu nhạy cảm để so sánh với catalog mà platform hiển thị.
+If the request fails, save the status, response headers, correlation ID, and a redacted excerpt of the body. If the request succeeds, save a sanitized copy of the catalog to compare against what the platform displays.
 
-## 3. Phân biệt lỗi endpoint với lỗi hiển thị
+## 3. Distinguishing Endpoint Errors from Display Errors
 
-Các dấu hiệu sau giúp khoanh vùng nhanh:
+The following symptoms help narrow down the problem quickly:
 
-| Quan sát | Vùng cần kiểm tra |
+| Observation | Area to Check |
 |---|---|
-| DNS không phân giải | DNS, service discovery hoặc hostname |
-| TLS handshake thất bại | Certificate, trust store, ingress hoặc proxy |
+| DNS does not resolve | DNS, service discovery, or hostname |
+| TLS handshake fails | Certificate, trust store, ingress, or proxy |
 | Connection refused/timeout | Service, port, network policy, load balancer |
-| 401 Unauthorized | Broker credentials hoặc authentication configuration |
-| 403 Forbidden | Authorization, ingress policy hoặc account scope |
-| 404 Not Found | Base URL, context path, route hoặc endpoint mapping |
-| 406/415 | Accept hoặc Content-Type và cấu hình HTTP |
-| 5xx | Broker startup, catalog builder, dependency hoặc exception handler |
-| 200 nhưng services rỗng | Catalog configuration hoặc filter trong broker |
-| 200 có service nhưng thiếu plan | Plan registration, filtering hoặc serialization |
-| Endpoint đầy đủ nhưng marketplace thiếu | Platform sync, cache, access policy hoặc marketplace filter |
+| 401 Unauthorized | Broker credentials or authentication configuration |
+| 403 Forbidden | Authorization, ingress policy, or account scope |
+| 404 Not Found | Base URL, context path, route, or endpoint mapping |
+| 406/415 | Accept or Content-Type headers and HTTP configuration |
+| 5xx | Broker startup, catalog builder, dependencies, or exception handler |
+| 200 but `services` is empty | Catalog configuration or filtering inside the broker |
+| 200 with service present but plans missing | Plan registration, filtering, or serialization |
+| Endpoint complete but marketplace missing items | Platform sync, cache, access policy, or marketplace filter |
 
-Một HTTP 200 chỉ chứng minh endpoint trả response thành công. Nó không chứng minh platform đã chấp nhận schema, đồng bộ catalog hoặc cấp quyền hiển thị service.
+An HTTP 200 only proves the endpoint returned a successful response. It does not prove the platform accepted the schema, synced the catalog, or granted visibility permissions for the service.
 
-## 4. Kiểm tra cấu trúc JSON của catalog
+## 4. Inspecting the Catalog JSON Structure
 
-Catalog response có trường services chứa danh sách service offerings. Mỗi service cần có các định danh và mô tả cần thiết theo OSB API.
+The catalog response contains a `services` field holding the list of service offerings. Each service must include the identifiers and descriptions required by the OSB API.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~json
 {
@@ -120,30 +120,30 @@ Ví dụ tối giản:
 }
 ~~~
 
-Đây là ví dụ minh họa, không phải catalog hoàn chỉnh cho mọi broker. Các trường tùy chọn có thể xuất hiện theo capability và phiên bản OSB. Cần kiểm tra schema mà platform hỗ trợ.
+This is an illustrative example, not a complete catalog for all brokers. Optional fields may appear depending on capabilities and the OSB version. Verify the schema supported by your platform.
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Ý nghĩa | Điều cần xác minh |
+| Field | Meaning | What to Verify |
 |---|---|---|
-| services | Danh sách service offerings | Có đúng service cần công bố không |
-| service.id | Định danh ổn định của service | Không bị đổi giữa các lần deploy |
-| service.name | Tên service trong catalog | Không trùng với service khác trong phạm vi platform |
-| service.description | Mô tả chức năng | Có giá trị và dễ hiểu |
-| service.bindable | Service có hỗ trợ binding không | Phù hợp với implementation |
-| service.plans | Danh sách plan | Không null hoặc bị lọc nhầm |
-| plan.id | Định danh ổn định của plan | Không đổi khi chỉ sửa tên hiển thị |
-| plan.name | Tên plan | Duy nhất trong phạm vi service theo policy |
-| plan.description | Mô tả plan | Phản ánh đúng giới hạn và tính năng |
-| plan.free | Plan có miễn phí hay không nếu được khai báo | Không gán sai chi phí |
+| services | List of service offerings | Contains the expected services to publish |
+| service.id | Stable identifier for the service | Does not change across deployments |
+| service.name | Service name in the catalog | Does not collide with another service in the platform scope |
+| service.description | Functional description | Meaningful and clear |
+| service.bindable | Whether the service supports binding | Matches the implementation |
+| service.plans | List of plans | Not null or accidentally filtered out |
+| plan.id | Stable identifier for the plan | Does not change when only editing the display name |
+| plan.name | Plan name | Unique within the service per policy |
+| plan.description | Plan description | Accurately reflects limits and features |
+| plan.free | Whether the plan is free if declared | Cost is not mislabeled |
 
-Không nên chỉ kiểm tra tên service. Platform thường định danh service và plan bằng ID. Nếu ID thay đổi sau một lần release, platform có thể coi đó là service hoặc plan mới, làm ảnh hưởng tới instance đã được tạo trước đó.
+Do not check only the service name. Platforms typically identify services and plans by ID. If an ID changes after a release, the platform may treat it as a new service or plan, affecting previously created instances.
 
-## 5. Kiểm tra service ID và plan ID
+## 5. Checking Service IDs and Plan IDs
 
-ID cần ổn định qua các lần restart và deployment. Không sinh UUID ngẫu nhiên mỗi lần tạo catalog trong runtime.
+IDs must remain stable across restarts and deployments. Do not generate random UUIDs every time the catalog is built at runtime.
 
-Ví dụ cấu hình không tốt:
+Bad configuration example:
 
 ~~~java
 ServiceDefinition.builder()
@@ -153,9 +153,9 @@ ServiceDefinition.builder()
         .build();
 ~~~
 
-Mỗi lần broker khởi động, service có ID khác. Platform có thể thấy offering mới, mất liên kết với dữ liệu cũ hoặc từ chối catalog do định danh thay đổi.
+Every time the broker starts, the service gets a different ID. The platform may see a new offering, lose links to existing data, or reject the catalog due to changed identifiers.
 
-Nên dùng ID cấu hình cố định:
+Use fixed configured IDs instead:
 
 ~~~java
 ServiceDefinition.builder()
@@ -168,21 +168,21 @@ ServiceDefinition.builder()
         .build();
 ~~~
 
-Ví dụ dùng builder để minh họa. Tên method và API builder cần đối chiếu phiên bản Spring Cloud Open Service Broker đang dùng.
+This example uses a builder for illustration. Method names and builder APIs must be checked against your version of Spring Cloud Open Service Broker.
 
-Khi thay đổi catalog:
+When updating the catalog:
 
-- Giữ service ID nếu vẫn là cùng offering.
-- Giữ plan ID nếu vẫn là cùng plan về mặt nghiệp vụ.
-- Chỉ đổi name hoặc description khi cần thay đổi nhãn hiển thị.
-- Không tái sử dụng ID của plan đã bị loại bỏ cho một plan khác.
-- Kiểm tra ảnh hưởng tới service instance hiện có trước khi ngừng công bố plan.
+- Keep the service ID if it is still the same offering.
+- Keep the plan ID if it is still the same business plan.
+- Only change name or description when display labels need updating.
+- Do not reuse the ID of a retired plan for a different plan.
+- Check the impact on existing service instances before retiring a plan.
 
-## 6. Kiểm tra service và plan có được đăng ký vào catalog builder
+## 6. Checking Whether Services and Plans Are Registered in the Catalog Builder
 
-Trong Spring Cloud Open Service Broker, catalog thường được tạo từ các service definition được cấu hình bằng builder hoặc bean theo API của phiên bản thư viện. Một service có thể không xuất hiện nếu bean không được tạo, profile không được bật hoặc cấu hình conditional không thỏa mãn.
+In Spring Cloud Open Service Broker, the catalog is typically constructed from service definitions configured as builders or beans according to the library version's API. A service may be missing if its bean is not created, its profile is not active, or a conditional configuration is not satisfied.
 
-Ví dụ cấu trúc khai báo khái niệm:
+Conceptual configuration structure example:
 
 ~~~java
 @Configuration
@@ -220,25 +220,25 @@ public class BrokerCatalogConfiguration {
 }
 ~~~
 
-Đây là ví dụ về cách tổ chức cấu hình, không bảo đảm chữ ký builder giống mọi release. Hãy kiểm tra đúng dependency và API của phiên bản dự án.
+This example demonstrates how configuration is organized; builder signatures are not guaranteed to be identical across all releases. Check the exact dependencies and API of your project version.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Class cấu hình không nằm trong component scan.
-- Bean bị giới hạn bởi profile như dev hoặc local.
-- Conditional property đang false.
-- Bean bị loại bởi cấu hình auto-configuration.
-- Plan được tạo nhưng không được thêm vào ServiceDefinition.
-- Có exception trong quá trình dựng catalog.
-- Nhiều bean hoặc catalog source cạnh tranh nhau.
+- Configuration class is outside component scanning.
+- Bean is restricted to a profile such as dev or local.
+- A conditional property evaluates to false.
+- Bean is excluded by auto-configuration settings.
+- Plan was created but not added to `ServiceDefinition`.
+- An exception occurred while building the catalog.
+- Multiple competing beans or catalog sources exist.
 
-Hãy kiểm tra startup log và application context test để xác nhận catalog builder nhận đúng số service và plan.
+Inspect startup logs and application context tests to verify the catalog builder receives the expected number of services and plans.
 
-## 7. Kiểm tra profile và cấu hình môi trường
+## 7. Checking Profiles and Environment Configuration
 
-Catalog có thể khác nhau giữa local, staging và production nếu dùng profile hoặc property để bật/tắt offering.
+The catalog may differ across local, staging, and production if profiles or properties are used to toggle offerings.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 broker:
@@ -250,42 +250,42 @@ broker:
         enabled: false
 ~~~
 
-Cấu hình minh họa này là property của ứng dụng, không phải cấu hình chuẩn OSB. Nếu service bị ẩn trong production do enabled=false, endpoint có thể vẫn trả 200 nhưng danh sách services thiếu offering đó.
+This illustrative configuration uses application-specific properties, not standard OSB properties. If a service is hidden in production due to `enabled=false`, the endpoint may still return 200 while the `services` list omits that offering.
 
-Kiểm tra:
+Check:
 
-- Profile thực tế đang active.
-- ConfigMap/Secret hoặc environment variables đã được mount đúng.
-- Property source nào ghi đè property khác.
-- Giá trị boolean có được parse đúng không.
-- Deployment mới có dùng image/tag mong muốn không.
-- Replica có cùng cấu hình catalog không.
-- Có replica cũ vẫn trả catalog khác sau rollout không.
+- Which profiles are actually active.
+- Whether ConfigMaps/Secrets or environment variables are mounted properly.
+- Which property source overrides another.
+- Whether boolean values are parsed properly.
+- Whether the new deployment is using the intended image/tag.
+- Whether all replicas share the same catalog configuration.
+- Whether old replicas are still serving a different catalog after rollout.
 
-Nếu catalog được dựng khác nhau trên từng replica, platform có thể nhận response không nhất quán tùy load balancer. Nên log catalog version hoặc hash an toàn ở startup và kiểm tra cùng một request qua từng replica.
+If the catalog is constructed differently across replicas, the platform may receive inconsistent responses depending on the load balancer. Log a safe catalog version or hash at startup and test the same request against individual replicas.
 
-## 8. Kiểm tra capability và tính nhất quán giữa service với implementation
+## 8. Checking Capabilities and Consistency Between Service and Implementation
 
-Một service có thể bị platform từ chối hoặc hiển thị sai nếu capability trong catalog không phù hợp với hành vi broker.
+A service may be rejected by the platform or displayed incorrectly if capabilities in the catalog do not match broker behavior.
 
-Các trường và capability cần xem xét:
+Fields and capabilities to review:
 
-- bindable: service có hỗ trợ binding không.
-- instances_retrievable: broker có hỗ trợ lấy thông tin instance theo OSB contract không.
-- bindings_retrievable: broker có hỗ trợ lấy thông tin binding không.
-- plan_updateable: service có hỗ trợ update plan không.
-- requires: service yêu cầu capability hoặc tính năng platform nào.
-- plans: danh sách plan mà broker công bố.
+- `bindable`: whether the service supports binding.
+- `instances_retrievable`: whether the broker supports retrieving instance details per the OSB contract.
+- `bindings_retrievable`: whether the broker supports retrieving binding details.
+- `plan_updateable`: whether the service supports updating plans.
+- `requires`: which platform capabilities or features the service requires.
+- `plans`: the list of plans published by the broker.
 
-Không khai báo capability chỉ để marketplace trông đầy đủ. Nếu service công bố bindable nhưng handler bind chưa được triển khai, platform có thể cho phép người dùng tạo binding rồi gặp lỗi ở runtime.
+Do not declare capabilities just to make the marketplace look complete. If a service advertises `bindable` but the bind handler is not implemented, the platform may allow users to create bindings and then fail at runtime.
 
-Một số field tùy chọn và capability phụ thuộc phiên bản OSB. Hãy xác minh schema và semantics của phiên bản platform hỗ trợ. Catalog phải phản ánh đúng khả năng thật của broker, provider adapter và platform đích.
+Some optional fields and capabilities depend on the OSB version. Verify the schema and semantics of the platform version you support. The catalog must accurately reflect the real capabilities of the broker, provider adapter, and target platform.
 
-## 9. Kiểm tra metadata hiển thị trên marketplace
+## 9. Checking Marketplace Display Metadata
 
-Catalog metadata có thể ảnh hưởng tới tên hiển thị, mô tả, icon, tài liệu, thông tin hỗ trợ và cách marketplace trình bày plan. Tuy nhiên, metadata không thay thế các field bắt buộc của OSB.
+Catalog metadata can affect display name, description, icon, documentation, support info, and how the marketplace renders plans. However, metadata does not replace required OSB fields.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
@@ -300,38 +300,38 @@ Ví dụ minh họa:
 }
 ~~~
 
-Các key và cách platform sử dụng metadata có thể khác nhau. Marketplace có thể bỏ qua key không nhận diện, giới hạn URL hoặc chỉ hiển thị một tập field nhất định.
+Keys and how platforms consume metadata may vary. The marketplace may ignore unrecognized keys, restrict URLs, or render only a subset of fields.
 
-Cần kiểm tra:
+Verify:
 
-- Metadata nằm đúng cấp service hay plan.
-- Key được platform hỗ trợ và đúng chính tả.
-- URL dùng HTTPS và truy cập được từ browser của người dùng.
-- Image không bị chặn bởi authentication hoặc content policy.
-- Mô tả không rỗng hoặc chứa dữ liệu nhạy cảm.
-- Metadata JSON có kiểu dữ liệu phù hợp.
-- Platform có cần sync lại catalog sau khi metadata thay đổi không.
+- Metadata is placed at the right level (service vs. plan).
+- Keys are supported by the platform and spelled accurately.
+- URLs use HTTPS and are reachable from the user's browser.
+- Images are not blocked by authentication or content policies.
+- Descriptions are non-empty and free of sensitive data.
+- Metadata JSON values have the expected data types.
+- Whether the platform requires a catalog re-sync after metadata changes.
 
-Nếu service xuất hiện nhưng icon hoặc mô tả không đúng, đây thường là vấn đề metadata/rendering. Nếu service hoàn toàn không xuất hiện, hãy kiểm tra service ID, catalog sync và access policy trước.
+If a service appears but its icon or description is wrong, it is usually a metadata/rendering issue. If the service does not appear at all, check the service ID, catalog sync, and access policies first.
 
-## 10. Phân biệt catalog có plan với plan được phép hiển thị
+## 10. Distinguishing a Plan Present in the Catalog from a Plan Permitted for Display
 
-Một plan có trong response GET /v2/catalog chưa chắc được hiển thị cho mọi organization hoặc tenant. Platform có thể áp dụng service access policy sau khi đồng bộ catalog.
+A plan present in the `GET /v2/catalog` response is not automatically visible to every organization or tenant. The platform may apply service access policies after syncing the catalog.
 
-Cần phân biệt:
+Distinguish between:
 
-1. Catalog publication: broker công bố service và plan.
-2. Broker registration: platform biết URL và credentials của broker.
-3. Service access: administrator cho phép organization/tenant dùng service hoặc plan.
-4. Marketplace visibility: giao diện chỉ hiển thị offering mà caller có quyền nhìn thấy.
+1. Catalog publication: the broker publishes services and plans.
+2. Broker registration: the platform knows the broker's URL and credentials.
+3. Service access: an administrator allows an organization/tenant to use the service or plan.
+4. Marketplace visibility: the UI only displays offerings the caller has permission to see.
 
-Nếu endpoint catalog có plan production nhưng người dùng không thấy plan đó trong marketplace, hãy kiểm tra access policy ở platform. Không sửa broker catalog để giải quyết một vấn đề quyền truy cập.
+If the catalog endpoint includes a production plan but users cannot see it in the marketplace, inspect platform access policies. Do not modify the broker catalog to solve an access permission problem.
 
-## 11. Chẩn đoán trên Cloud Foundry
+## 11. Troubleshooting on Cloud Foundry
 
-Với Cloud Foundry, broker cần được đăng ký vào platform. Sau khi đăng ký, platform đọc catalog và có thể áp dụng service access theo organization hoặc plan.
+With Cloud Foundry, the broker must be registered with the platform. After registration, the platform reads the catalog and can apply service access per organization or plan.
 
-Các bước kiểm tra thường gồm:
+Typical verification steps include:
 
 ~~~bash
 cf service-brokers
@@ -340,18 +340,18 @@ cf marketplace
 cf marketplace -s managed-postgresql
 ~~~
 
-Cú pháp cụ thể có thể thay đổi theo phiên bản cf CLI và platform distribution. Dùng help của CLI đang cài đặt để xác minh options.
+Exact syntax may vary by `cf` CLI version and platform distribution. Use the installed CLI's help to verify options.
 
-Các thao tác quản trị thường gặp:
+Common administrative operations:
 
-- Đăng ký broker bằng URL và credentials phù hợp.
-- Cập nhật broker sau khi URL hoặc credentials thay đổi.
-- Kiểm tra broker đã được đăng ký và trạng thái đồng bộ.
-- Kiểm tra service access theo organization.
-- Enable service hoặc plan cho phạm vi cần thiết.
-- Xem marketplace ở đúng foundation và organization.
+- Register the broker with the appropriate URL and credentials.
+- Update the broker after the URL or credentials change.
+- Verify the broker is registered and check sync status.
+- Check service access by organization.
+- Enable the service or plan for the required scope.
+- View the marketplace in the right foundation and organization.
 
-Ví dụ một số lệnh thường dùng:
+Examples of commonly used commands:
 
 ~~~bash
 cf create-service-broker my-broker BROKER_USERNAME BROKER_PASSWORD https://broker.example.com
@@ -361,41 +361,41 @@ cf enable-service-access managed-postgresql -o engineering
 cf enable-service-access managed-postgresql -p production -o engineering
 ~~~
 
-Các lệnh có thể yêu cầu quyền administrator hoặc quyền quản trị service access. Không chạy lệnh thay đổi access trong production khi chưa xác định organization và plan mục tiêu. Ở bước chẩn đoán, ưu tiên lệnh đọc như service-brokers, service-access và marketplace.
+These commands may require administrator or service-access management privileges. Do not run commands that modify access in production before confirming the target organization and plan. During diagnosis, prefer read-only commands such as `service-brokers`, `service-access`, and `marketplace`.
 
-Nếu service có trong catalog nhưng marketplace không hiển thị:
+If a service exists in the catalog but does not show in the marketplace:
 
-1. Kiểm tra service broker đã đăng ký đúng URL chưa.
-2. Kiểm tra platform gọi GET /v2/catalog thành công chưa.
-3. Kiểm tra service name và ID trong catalog.
-4. Kiểm tra service access có bị disable không.
-5. Kiểm tra organization đang đăng nhập có quyền không.
-6. Kiểm tra plan cụ thể đã được enable chưa.
-7. Xem log platform hoặc service manager để tìm lỗi đồng bộ.
+1. Check whether the service broker is registered with the right URL.
+2. Check whether the platform called `GET /v2/catalog` successfully.
+3. Check the service name and ID in the catalog.
+4. Check whether service access is disabled.
+5. Check whether the currently logged-in organization has permission.
+6. Check whether the specific plan has been enabled.
+7. Review platform or service manager logs for sync errors.
 
-## 12. Chẩn đoán trên Kubernetes
+## 12. Troubleshooting on Kubernetes
 
-Kubernetes không có một marketplace OSB thống nhất được mọi cluster cung cấp mặc định. Một số nền tảng dùng Service Catalog API hoặc controller tích hợp OSB; nền tảng khác có portal/operator riêng để đồng bộ service offerings.
+Kubernetes does not provide a single unified OSB marketplace across all clusters by default. Some platforms use the Service Catalog API or an OSB integration controller; others have a custom portal/operator to sync service offerings.
 
-Do đó, cần xác định thành phần nào đọc catalog:
+Therefore, identify which component reads the catalog:
 
-- Operator hoặc controller gọi OSB broker.
-- Service catalog component đồng bộ service class/plan.
-- Platform portal đọc CRD hoặc API nội bộ.
-- Một integration service chuyển catalog OSB sang resource Kubernetes.
+- An operator or controller calling the OSB broker.
+- A service catalog component syncing service classes/plans.
+- A platform portal reading CRDs or internal APIs.
+- An integration service translating the OSB catalog into Kubernetes resources.
 
-Các bước chẩn đoán:
+Diagnostic steps:
 
-1. Xác định controller/adapter đang chịu trách nhiệm đồng bộ catalog.
-2. Kiểm tra broker URL và secret reference mà controller sử dụng.
-3. Kiểm tra log của controller khi gọi GET /v2/catalog.
-4. Kiểm tra condition/status của resource đăng ký broker nếu integration có định nghĩa.
-5. Kiểm tra service class/plan object đã được tạo hoặc cập nhật.
-6. Kiểm tra namespace, cluster scope và policy hiển thị của portal.
-7. Kiểm tra RBAC để controller có thể đọc catalog và ghi resource đồng bộ.
-8. Kiểm tra resync interval và cache của controller.
+1. Identify the controller/adapter responsible for syncing the catalog.
+2. Check the broker URL and secret reference used by the controller.
+3. Check the controller logs when calling `GET /v2/catalog`.
+4. Check the condition/status of the broker registration resource if defined by the integration.
+5. Check whether service class/plan objects have been created or updated.
+6. Check namespace, cluster scope, and portal visibility policies.
+7. Check RBAC so the controller can read the catalog and write synced resources.
+8. Check the controller's resync interval and cache.
 
-Có thể dùng các lệnh đọc trạng thái:
+Read-only status commands you can use:
 
 ~~~bash
 kubectl get pods -A
@@ -404,112 +404,112 @@ kubectl logs -n service-catalog deployment/catalog-controller
 kubectl get crd
 ~~~
 
-Tên namespace, Deployment và CRD chỉ là ví dụ. Thay bằng resource thực tế của integration đang cài đặt. Không giả định mọi Kubernetes cluster đều có deployment hoặc API ServiceCatalog giống nhau.
+Namespace, Deployment, and CRD names are only examples. Replace them with the actual resources of your installed integration. Do not assume every Kubernetes cluster has the same deployments or ServiceCatalog APIs.
 
-Nếu controller không thể gọi broker do TLS hoặc authentication, việc sửa Service/Plan object ở Kubernetes sẽ không giải quyết được nguyên nhân. Hãy xác minh request tới broker trước, sau đó mới kiểm tra bước chuyển đổi catalog.
+If the controller cannot reach the broker due to TLS or authentication, editing Kubernetes Service/Plan objects will not fix the root cause. Verify requests to the broker first, then check the catalog translation step.
 
-## 13. Kiểm tra API version và header
+## 13. Checking API Version and Headers
 
-Platform có thể gửi header X-Broker-API-Version để chỉ rõ phiên bản OSB API mà nó hỗ trợ. Broker cần xử lý tương thích theo phiên bản được cấu hình và thư viện đang dùng.
+The platform may send the `X-Broker-API-Version` header to specify the OSB API version it supports. The broker must handle compatibility according to the configured version and library in use.
 
-Các vấn đề có thể xảy ra:
+Potential issues:
 
-- Platform gửi version thấp hơn hoặc cao hơn phạm vi broker hỗ trợ.
-- Broker hoặc reverse proxy loại bỏ header.
-- Custom filter xử lý header sai.
-- Catalog có field chỉ được hỗ trợ ở phiên bản khác.
-- Broker dùng dependency version không tương thích với platform.
-- Response có field hoặc enum serialization không đúng schema.
+- The platform sends a version lower or higher than the range supported by the broker.
+- The broker or reverse proxy strips the header.
+- A custom filter processes the header incorrectly.
+- The catalog includes a field supported only in another version.
+- The broker uses a dependency version incompatible with the platform.
+- The response has fields or enum serialization violating the schema.
 
-Khi điều tra, ghi nhận giá trị header thực tế tại broker và platform. Không chỉ dựa vào cấu hình client hoặc tài liệu deployment.
+During investigation, capture the actual header values at both the broker and the platform. Do not rely solely on client configuration or deployment documentation.
 
-Không tự sửa header thành một version mới hơn chỉ để request qua được. Hãy kiểm tra compatibility matrix và xác nhận broker thực sự hỗ trợ semantics của version đó.
+Do not arbitrarily rewrite the header to a newer version just to let the request pass. Check the compatibility matrix and confirm the broker genuinely supports that version's semantics.
 
-## 14. Kiểm tra authentication, authorization và reverse proxy
+## 14. Checking Authentication, Authorization, and Reverse Proxies
 
-Catalog endpoint thường được platform gọi bằng broker credentials đã đăng ký. Nếu credentials bị rotate ở broker nhưng platform vẫn giữ giá trị cũ, request có thể trả 401.
+The catalog endpoint is usually called by the platform using registered broker credentials. If credentials are rotated in the broker while the platform still holds old values, requests may return 401.
 
-Kiểm tra:
+Check:
 
-- Username/password hoặc token của broker registration.
-- Secret version mà platform đang sử dụng.
-- Security filter chain của Spring Security.
-- Basic Auth hoặc cơ chế xác thực được cấu hình.
-- Reverse proxy có loại bỏ Authorization header không.
-- TLS termination và forwarded headers.
-- Network policy giữa platform và broker.
-- Có allowlist IP hoặc mTLS policy nào chặn platform không.
+- Username/password or token in the broker registration.
+- Secret version being used by the platform.
+- Spring Security filter chain.
+- Configured Basic Auth or authentication mechanism.
+- Whether the reverse proxy strips the `Authorization` header.
+- TLS termination and forwarded headers.
+- Network policies between the platform and the broker.
+- Whether any IP allowlist or mTLS policy is blocking the platform.
 
-Một số proxy không chuyển tiếp Authorization header nếu cấu hình chưa đúng. Cũng có thể proxy rewrite path khiến /v2/catalog thành một path khác.
+Some proxies do not forward the `Authorization` header if misconfigured. A proxy might also rewrite the path so `/v2/catalog` becomes a different path.
 
-Không bật log raw Authorization header để debug. Có thể log kết quả authentication, principal đã xác minh, request ID và source component mà không ghi credential.
+Do not log raw `Authorization` headers for debugging. You can log authentication outcomes, the verified principal, request ID, and source component without recording credentials.
 
-## 15. Kiểm tra cache và quá trình đồng bộ catalog
+## 15. Checking Caching and Catalog Synchronization
 
-Platform thường cache catalog để giảm số lần gọi broker. Thay đổi service hoặc plan trong broker có thể chưa xuất hiện ngay trên marketplace.
+Platforms often cache the catalog to reduce calls to the broker. Service or plan changes in the broker may not appear immediately in the marketplace.
 
-Cần xác định:
+Determine:
 
-- Platform có cache catalog không.
-- Cache được refresh theo thời gian hay chỉ khi operator trigger sync.
-- Có endpoint hoặc command quản trị để refresh không.
-- Broker có nhiều replica với catalog khác nhau không.
-- Load balancer có route tới replica cũ không.
-- Portal có cache riêng ngoài service manager không.
-- Service access có được cập nhật sau khi catalog refresh không.
+- Does the platform cache the catalog?
+- Is the cache refreshed on a schedule or only when an operator triggers a sync?
+- Is there an admin endpoint or command to refresh it?
+- Does the broker have multiple replicas serving different catalogs?
+- Is the load balancer routing to old replicas?
+- Does the portal maintain its own cache separate from the service manager?
+- Is service access updated after a catalog refresh?
 
-Một quy trình so sánh:
+A comparison workflow:
 
-1. Gọi trực tiếp từng replica broker nếu có thể.
-2. So sánh JSON catalog giữa các replica.
-3. So sánh catalog từ broker với bản platform đã đồng bộ.
-4. So sánh catalog platform với dữ liệu marketplace.
-5. Xác định lớp đầu tiên làm mất service hoặc plan.
-6. Chỉ refresh cache sau khi đã xác minh nguồn catalog đúng.
+1. Call each broker replica directly if possible.
+2. Compare the JSON catalog across replicas.
+3. Compare the broker catalog with the version synced by the platform.
+4. Compare the platform catalog with marketplace data.
+5. Identify the first layer where the service or plan disappears.
+6. Refresh caches only after verifying the source catalog is correct.
 
-Không xóa cache một cách tùy tiện nếu platform đang có operation hoặc service instance phụ thuộc vào offering hiện tại. Cần dùng cơ chế refresh được platform hỗ trợ và kiểm tra ảnh hưởng.
+Do not clear caches arbitrarily if the platform has active operations or service instances depending on current offerings. Use the platform-supported refresh mechanism and assess the impact.
 
-## 16. Kiểm tra catalog consistency giữa các replica
+## 16. Checking Catalog Consistency Across Replicas
 
-Nếu catalog được tạo từ cấu hình động hoặc database, các replica có thể trả nội dung khác nhau trong lúc rollout.
+If the catalog is built from dynamic configuration or a database, replicas may return different contents during a rollout.
 
-Ví dụ:
+Example:
 
-- Replica A chạy image mới, có plan production.
-- Replica B chạy image cũ, chỉ có plan small.
-- Load balancer phân phối request luân phiên.
-- Platform nhận catalog khác nhau theo từng lần sync.
+- Replica A runs the new image and includes the production plan.
+- Replica B runs the old image and only has the small plan.
+- The load balancer distributes requests in round-robin fashion.
+- The platform receives different catalogs on successive syncs.
 
-Nên:
+Recommendations:
 
-- Dùng immutable image/version và rollout có kiểm soát.
-- Đảm bảo mọi replica dùng cùng catalog configuration.
-- Không lưu catalog riêng trong memory nếu nguồn cấu hình có thể khác giữa replica.
-- Log catalog version hoặc hash an toàn khi startup.
-- Có readiness check xác minh catalog load thành công.
-- Drain replica cũ sau khi rollout.
-- Kiểm thử catalog consistency trước khi hoàn tất deployment.
+- Use immutable images/versions and controlled rollouts.
+- Ensure every replica uses the same catalog configuration.
+- Do not cache divergent catalogs in memory if the config source can differ across replicas.
+- Log a safe catalog version or hash at startup.
+- Have a readiness check verifying the catalog loaded successfully.
+- Drain old replicas after rollout.
+- Test catalog consistency before finalizing deployment.
 
-Catalog hash nên được tạo từ JSON canonicalized hoặc cấu hình đã chuẩn hóa, không chứa secret. Không cần log toàn bộ catalog ở production nếu metadata có thể nhạy cảm.
+The catalog hash should be computed from canonicalized JSON or normalized configuration without secrets. There is no need to log the entire catalog in production if metadata may be sensitive.
 
-## 17. Kiểm tra serialization và schema validation
+## 17. Checking Serialization and Schema Validation
 
-Một object catalog có thể được tạo đúng trong Java nhưng serialize sai do Jackson configuration, custom serializer hoặc dependency mismatch.
+A catalog object may be built properly in Java yet serialize incorrectly due to Jackson configuration, custom serializers, or dependency mismatches.
 
-Các lỗi thường gặp:
+Common errors:
 
-- Field bị null và bị bỏ khỏi JSON.
-- Enum serialize thành tên không được platform chấp nhận.
-- Boolean hoặc number serialize thành string.
-- Plan list rỗng do builder không thêm plan.
-- Metadata có kiểu dữ liệu không đúng.
-- Duplicate service ID hoặc plan ID.
-- JSON không hợp lệ do custom response wrapper.
-- Response bị bọc thêm một cấp, ví dụ services nằm dưới data thay vì root.
+- Null fields being omitted or improperly represented in JSON.
+- Enums serializing to names not accepted by the platform.
+- Booleans or numbers serializing as strings.
+- Plans list is empty because the builder did not attach plans.
+- Metadata has incorrect data types.
+- Duplicate service IDs or plan IDs.
+- Invalid JSON caused by a custom response wrapper.
+- Response wrapped an extra level deep, e.g., `services` nested under `data` instead of at the root.
 
-Không chỉ kiểm tra object trong unit test. Cần gọi endpoint HTTP thực tế, lấy raw response và validate schema.
+Do not test only Java objects in unit tests. Call the actual HTTP endpoint, capture the raw response, and validate the schema.
 
-Ví dụ test ý tưởng:
+Conceptual test example:
 
 ~~~java
 webTestClient.get()
@@ -526,23 +526,23 @@ webTestClient.get()
         .jsonPath("$.services[0].plans").isArray();
 ~~~
 
-Đây là cấu trúc test minh họa. Cần cấu hình API version, security và route theo broker thực tế. Nếu catalog có nhiều service, không nên dựa vào index 0; hãy tìm service theo ID hoặc name trong JSON đã parse.
+This is an illustrative test structure. Configure the API version, security, and route according to your actual broker. If the catalog has multiple services, do not rely on index 0; look up the service by ID or name in the parsed JSON.
 
-## 18. Kiểm tra trùng ID và trùng tên
+## 18. Checking Duplicate IDs and Duplicate Names
 
-Catalog có thể bị platform từ chối hoặc hiển thị khó hiểu nếu ID trùng. Name cũng cần được quản lý để tránh người dùng không phân biệt được các offering.
+The catalog may be rejected by the platform or displayed confusingly if IDs are duplicated. Names must also be managed so users can distinguish offerings.
 
-Kiểm tra:
+Check:
 
-- Service ID duy nhất trong catalog.
-- Plan ID duy nhất trong phạm vi service theo contract.
-- Không tái sử dụng ID của service/plan đã bị xóa cho sản phẩm khác.
-- Name không vô tình trùng với service khác trong marketplace.
-- Display name có thể khác name kỹ thuật nhưng cần nhất quán.
-- Không tạo ID dựa trên UUID random ở mỗi lần startup.
-- Catalog migration giữ mapping với instance hiện có.
+- Service ID is unique within the catalog.
+- Plan ID is unique within its service per contract.
+- Deleted service/plan IDs are not reused for other products.
+- Names do not accidentally collide with other services in the marketplace.
+- Display names may differ from technical names but must remain consistent.
+- IDs are not generated from random UUIDs on each startup.
+- Catalog migrations preserve mappings to existing instances.
 
-Có thể thêm test kiểm tra uniqueness:
+You can add a uniqueness test:
 
 ~~~java
 assertThat(serviceDefinitions)
@@ -550,159 +550,158 @@ assertThat(serviceDefinitions)
         .doesNotHaveDuplicates();
 ~~~
 
-Tên accessor cần điều chỉnh theo model thực tế. Ngoài uniqueness, cần test ID ổn định qua hai lần khởi tạo catalog với cùng cấu hình.
+Adjust accessor names to match your actual model. In addition to uniqueness, test ID stability across two catalog initializations with the same configuration.
 
-## 19. Metadata có URL hoặc image không truy cập được
+## 19. Metadata with Unreachable URLs or Images
 
-Một số marketplace hiển thị service dù icon hoặc tài liệu không tải được. Đây là lỗi presentation, không nhất thiết là lỗi catalog.
+Some marketplaces display a service even if its icon or documentation fails to load. This is a presentation error, not necessarily a catalog error.
 
-Kiểm tra:
+Check:
 
-- Image URL trả HTTP 200.
-- Certificate HTTPS hợp lệ.
-- URL không yêu cầu cookie hoặc authentication riêng.
-- Content-Type của image phù hợp.
-- Kích thước file hợp lý.
-- Browser marketplace có thể truy cập domain.
-- CSP hoặc proxy không chặn resource.
-- Documentation/support URL không redirect tới địa chỉ nội bộ.
+- Image URL returns HTTP 200.
+- HTTPS certificate is valid.
+- URL does not require cookies or separate authentication.
+- Image `Content-Type` is appropriate.
+- File size is reasonable.
+- The marketplace browser can reach the domain.
+- CSP or proxies do not block the resource.
+- Documentation/support URLs do not redirect to internal addresses.
 
-Nếu metadata chứa URL có signed token hoặc query credential, hãy loại bỏ vì catalog có thể được cache và hiển thị rộng. Chỉ công bố URL công khai hoặc endpoint được thiết kế để truy cập theo policy.
+If metadata contains URLs with signed tokens or query credentials, remove them because the catalog may be cached and broadly visible. Only publish public URLs or endpoints designed for access per policy.
 
-## 20. Catalog thay đổi nhưng marketplace vẫn hiển thị dữ liệu cũ
+## 20. Catalog Changed but Marketplace Still Shows Stale Data
 
-Khi thay đổi tên, mô tả hoặc plan, broker có thể đã trả catalog mới nhưng marketplace vẫn dùng bản cũ.
+When changing names, descriptions, or plans, the broker may already be returning the new catalog while the marketplace still uses the old version.
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Xác nhận commit/deployment chứa catalog mới.
-2. Gọi GET /v2/catalog trực tiếp.
-3. So sánh service ID, plan ID và metadata với bản mong muốn.
-4. Xác định platform sync tự động hay cần trigger.
-5. Kiểm tra sync job có thành công không.
-6. Kiểm tra cache của service manager.
-7. Kiểm tra cache riêng của portal/browser.
-8. Xác minh user đang xem đúng foundation, organization, region hoặc cluster.
+1. Confirm the commit/deployment containing the new catalog.
+2. Call `GET /v2/catalog` directly.
+3. Compare service IDs, plan IDs, and metadata with the expected version.
+4. Determine whether platform sync is automatic or requires a manual trigger.
+5. Check whether the sync job succeeded.
+6. Check the service manager's cache.
+7. Check the portal/browser's own cache.
+8. Verify the user is viewing the right foundation, organization, region, or cluster.
 
-Nếu platform không hỗ trợ refresh ngay, có thể cần chờ chu kỳ sync. Không nên unregister rồi register lại broker như một cách refresh mặc định; thao tác đó có thể ảnh hưởng service instance và access configuration.
+If the platform does not support immediate refresh, you may need to wait for the sync cycle. Do not unregister and re-register the broker as a default refresh method; that operation can affect existing service instances and access configurations.
 
-## 21. Quan sát catalog endpoint
+## 21. Observing the Catalog Endpoint
 
-Broker nên có log và metric đủ để xác định platform có gọi catalog hay không.
+The broker should have sufficient logs and metrics to determine whether the platform is calling the catalog.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số request GET /v2/catalog theo status.
-- Latency p50/p95/p99.
-- Số lần authentication failure.
-- Số service và plan trong response.
+- Number of `GET /v2/catalog` requests by status.
+- p50/p95/p99 latency.
+- Number of authentication failures.
+- Number of services and plans in the response.
 - Catalog version/hash.
-- Số lỗi serialization.
-- Số request theo platform client hoặc broker registration, nếu được phép.
-- Số lần catalog reload và thời điểm reload gần nhất.
+- Number of serialization errors.
+- Request count by platform client or broker registration, if permitted.
+- Catalog reload count and timestamp of the latest reload.
 
-Log nên có:
+Logs should include:
 
 - Correlation ID.
-- Request path và method.
+- Request path and method.
 - API version header.
-- Principal hoặc client reference đã xác minh.
+- Verified principal or client reference.
 - HTTP status.
 - Catalog version/hash.
-- Thời gian xử lý.
-- Error code đã chuẩn hóa.
+- Processing duration.
+- Standardized error code.
 
-Không log password, Authorization header hoặc toàn bộ response nếu không cần. Catalog thường không chứa secret nhưng có thể chứa metadata nội bộ, do đó vẫn cần đánh giá quyền truy cập.
+Do not log passwords, `Authorization` headers, or full responses unnecessarily. The catalog normally does not contain secrets, but it may include internal metadata, so access permissions still need evaluation.
 
-## 22. Phân biệt lỗi catalog với lỗi provisioning
+## 22. Distinguishing Catalog Errors from Provisioning Errors
 
-Một service có thể hiển thị trong marketplace nhưng tạo instance thất bại. Đây là lỗi sau giai đoạn catalog.
+A service may appear in the marketplace yet fail when creating an instance. That is a post-catalog stage error.
 
-| Triệu chứng | Giai đoạn cần kiểm tra |
+| Symptom | Stage to Check |
 |---|---|
-| Service không xuất hiện | Catalog, registration, sync, access |
-| Service xuất hiện nhưng plan thiếu | Plan list, access policy, plan filtering |
-| Service và plan đều xuất hiện nhưng provision lỗi | Provision handler, quota, provider adapter |
-| Provision thành công nhưng bind lỗi | Bindability, binding handler, provider credentials |
-| Binding thành công nhưng workload không kết nối | Credential mapping, network, Secret/configuration |
-| Service biến mất sau update broker | Catalog ID, rollout, cache, registration |
+| Service does not appear | Catalog, registration, sync, access |
+| Service appears but plan is missing | Plan list, access policy, plan filtering |
+| Both service and plan appear, but provision fails | Provision handler, quota, provider adapter |
+| Provision succeeds but bind fails | Bindability, binding handler, provider credentials |
+| Binding succeeds but workload cannot connect | Credential mapping, network, Secret/configuration |
+| Service disappears after broker update | Catalog ID, rollout, cache, registration |
 
-Không sửa provision handler khi service chưa xuất hiện. Ngược lại, không tiếp tục điều chỉnh metadata catalog nếu service đã hiển thị nhưng provider create thất bại.
+Do not edit the provision handler when the service has not even appeared yet. Conversely, do not keep tweaking catalog metadata if the service is already visible but provider creation fails.
 
-## 23. Quy trình chẩn đoán theo thứ tự
+## 23. Ordered Troubleshooting Workflow
 
-Có thể dùng quy trình sau để rút ngắn thời gian xử lý:
+You can follow this sequence to shorten resolution time:
 
-1. Xác định phạm vi: service biến mất hoàn toàn hay chỉ một plan? Ảnh hưởng mọi organization hay một người dùng?
-2. Gọi endpoint: truy cập đúng URL broker và lấy response GET /v2/catalog.
-3. Kiểm tra HTTP: DNS, TLS, status, authentication, content type và API version.
-4. Kiểm tra JSON: services array, service ID/name, plans array và schema.
-5. Kiểm tra broker config: bean, profile, property, catalog builder và replica version.
-6. Kiểm tra platform registration: URL, credentials, trạng thái sync và API compatibility.
-7. Kiểm tra access policy: organization, tenant, service và plan đã được enable chưa.
-8. Kiểm tra cache: catalog cache, portal cache và resync interval.
-9. Kiểm tra metadata: display name, icon, documentation URL và field platform hỗ trợ.
-10. Kiểm tra audit/log: thời điểm platform gọi catalog và lớp đầu tiên làm mất offering.
-11. Thực hiện sửa đổi nhỏ nhất: cập nhật đúng cấu hình hoặc access policy.
-12. Xác minh lại: gọi catalog, refresh sync theo cơ chế platform và kiểm tra marketplace ở đúng scope.
+1. Scope the issue: did the service disappear completely or only one plan? Does it affect all organizations or one user?
+2. Call the endpoint: hit the broker's exact URL and capture the `GET /v2/catalog` response.
+3. Check HTTP: DNS, TLS, status, authentication, content type, and API version.
+4. Check JSON: `services` array, service ID/name, `plans` array, and schema.
+5. Check broker config: beans, profiles, properties, catalog builder, and replica versions.
+6. Check platform registration: URL, credentials, sync status, and API compatibility.
+7. Check access policies: whether organization, tenant, service, and plan are enabled.
+8. Check caches: catalog cache, portal cache, and resync interval.
+9. Check metadata: display name, icon, documentation URL, and platform-supported fields.
+10. Check audit/logs: when the platform called the catalog and the first layer that dropped the offering.
+11. Apply the minimal fix: update the exact misconfiguration or access policy.
+12. Re-verify: call the catalog, refresh sync via the platform mechanism, and check the marketplace in the right scope.
 
-## 24. Các lỗi thường gặp và cách xử lý
+## 24. Common Errors and Resolutions
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| GET /v2/catalog trả 404 | Sai base URL hoặc context path | Kiểm tra broker URL và proxy rewrite |
-| GET /v2/catalog trả 401 | Credentials đã đổi hoặc proxy không chuyển Authorization | Đồng bộ secret và kiểm tra security chain |
-| Catalog trả 200 nhưng services rỗng | Bean không được tạo hoặc profile loại service | Kiểm tra catalog configuration và active profile |
-| Service có nhưng plans rỗng | Không thêm plan vào service definition | Kiểm tra builder và catalog serialization |
-| Plan có trong JSON nhưng không thấy ở marketplace | Plan chưa được enable cho organization | Kiểm tra service access của platform |
-| Service biến mất sau deployment | ID thay đổi hoặc replica có catalog khác | Giữ ID ổn định và đồng bộ rollout |
-| Metadata không hiển thị | Key không được platform hỗ trợ hoặc URL không truy cập | Kiểm tra metadata schema và browser access |
-| Platform sync thất bại | API version, JSON schema hoặc TLS không tương thích | Kiểm tra request thực tế và platform log |
-| Chỉ một organization không thấy service | Access policy hoặc scope | Kiểm tra quyền của organization |
-| Portal hiển thị dữ liệu cũ | Cache chưa refresh | Dùng cơ chế resync được hỗ trợ |
-| Một số lần gọi thấy plan, một số lần không | Replica cấu hình không đồng nhất | So sánh catalog trên từng replica |
-| Service hiển thị nhưng provision lỗi | Lỗi nằm ở lifecycle handler/provider | Chuyển sang chẩn đoán provision |
+| GET /v2/catalog returns 404 | Wrong base URL or context path | Check broker URL and proxy rewrite |
+| GET /v2/catalog returns 401 | Credentials changed or proxy strips Authorization | Sync secrets and check security chain |
+| Catalog returns 200 but services is empty | Bean not created or profile excludes service | Check catalog configuration and active profiles |
+| Service exists but plans is empty | Plan not added to service definition | Check builder and catalog serialization |
+| Plan is in JSON but missing from marketplace | Plan not enabled for organization | Check platform service access |
+| Service disappears after deployment | ID changed or replicas have divergent catalogs | Keep IDs stable and synchronize rollout |
+| Metadata not displayed | Key unsupported by platform or URL unreachable | Check metadata schema and browser access |
+| Platform sync fails | Incompatible API version, JSON schema, or TLS | Check actual requests and platform logs |
+| Only one organization cannot see the service | Access policy or scope | Check organization permissions |
+| Portal shows stale data | Cache not refreshed | Use supported resync mechanism |
+| Some calls show the plan, others do not | Replicas configured inconsistently | Compare catalog across each replica |
+| Service displays but provision fails | Error is in lifecycle handler/provider | Switch to provisioning diagnostics |
 
-## 25. Checklist kiểm tra catalog trước release
+## 25. Pre-Release Catalog Verification Checklist
 
-**Broker endpoint và registration**
+**Broker endpoint and registration**
 
-- [ ] Platform gọi đúng URL GET /v2/catalog.
-- [ ] DNS, TLS và network path hoạt động.
-- [ ] Broker credentials được đồng bộ với platform.
-- [ ] X-Broker-API-Version được xử lý đúng.
-- [ ] Response trả 200 và application/json.
-- [ ] Không có lỗi serialization hoặc custom response wrapper.
+- [ ] Platform calls the exact `GET /v2/catalog` URL.
+- [ ] DNS, TLS, and network path work.
+- [ ] Broker credentials are synchronized with the platform.
+- [ ] `X-Broker-API-Version` is handled properly.
+- [ ] Response returns 200 and `application/json`.
+- [ ] No serialization errors or custom response wrapper issues.
 
 **Catalog payload**
 
-- [ ] Services array chứa offering dự kiến.
-- [ ] Service ID ổn định và không trùng.
-- [ ] Service name và description hợp lệ.
-- [ ] Plans array chứa các plan dự kiến.
-- [ ] Plan ID ổn định và không trùng trong phạm vi service.
-- [ ] Capability khớp với handler đã triển khai.
-- [ ] Metadata dùng key và kiểu dữ liệu được platform hỗ trợ.
-- [ ] Không có secret hoặc URL nhạy cảm trong metadata.
+- [ ] `services` array contains expected offerings.
+- [ ] Service IDs are stable and unique.
+- [ ] Service names and descriptions are valid.
+- [ ] `plans` array contains expected plans.
+- [ ] Plan IDs are stable and unique within each service.
+- [ ] Capabilities match implemented handlers.
+- [ ] Metadata uses platform-supported keys and data types.
+- [ ] No secrets or sensitive URLs in metadata.
 
-**Platform và marketplace**
+**Platform and marketplace**
 
-- [ ] Broker đã đăng ký trên đúng platform.
-- [ ] Catalog sync hoàn tất.
-- [ ] Service access được enable cho đúng organization/tenant.
-- [ ] Plan access được cấp theo policy.
-- [ ] User đang xem đúng organization, region hoặc cluster.
-- [ ] Cache đã được refresh theo cơ chế hỗ trợ.
-- [ ] Portal/browser có thể tải metadata URL nếu cần.
+- [ ] Broker is registered on the right platform.
+- [ ] Catalog sync completed.
+- [ ] Service access is enabled for the right organizations/tenants.
+- [ ] Plan access is granted per policy.
+- [ ] Users are viewing the right organization, region, or cluster.
+- [ ] Caches have been refreshed using the supported mechanism.
+- [ ] Portal/browser can load metadata URLs if needed.
 
-**Vận hành**
+**Operations**
 
-- [ ] Các replica trả catalog nhất quán.
-- [ ] Có metric cho catalog request, latency và status.
-- [ ] Có log correlation ID và catalog version/hash.
-- [ ] Có test JSON schema và uniqueness của service/plan ID.
-- [ ] Có integration test gọi endpoint bằng security configuration thực tế.
-- [ ] Có quy trình rollback khi catalog release gây mất offering.
+- [ ] Replicas return consistent catalogs.
+- [ ] Metrics exist for catalog requests, latency, and status.
+- [ ] Logs include correlation ID and catalog version/hash.
+- [ ] Tests validate JSON schema and uniqueness of service/plan IDs.
+- [ ] Integration tests call the endpoint with the real security configuration.
+- [ ] Rollback procedure exists if a catalog release drops offerings.
 
-Catalog là điểm bắt đầu để platform khám phá những service mà broker cung cấp. Khi service hoặc plan không xuất hiện, cần lần theo dữ liệu từ endpoint GET /v2/catalog qua registration, schema validation, access policy, cache và lớp marketplace. Giữ ID ổn định, cấu hình catalog nhất quán giữa các replica, công bố capability chính xác và kiểm thử response HTTP thực tế sẽ giúp broker tránh tình trạng offering biến mất sau deployment hoặc chỉ hiển thị cho một phần người dùng.
-
+The catalog is the starting point for the platform to discover the services offered by a broker. When a service or plan does not appear, trace the data from the `GET /v2/catalog` endpoint through registration, schema validation, access policy, caching, and the marketplace layer. Keeping IDs stable, maintaining consistent catalog configuration across replicas, advertising accurate capabilities, and testing the actual HTTP response will prevent offerings from disappearing after deployments or showing up for only a subset of users.

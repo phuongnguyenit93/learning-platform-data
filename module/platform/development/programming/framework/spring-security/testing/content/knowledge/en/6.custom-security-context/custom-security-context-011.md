@@ -1,94 +1,94 @@
-# Phân biệt danh tính được giả lập với bước chuyển đổi danh tính ở runtime
+# Distinguishing Mocked Identities from Runtime Identity Conversion
 
-## 1. Một principal đúng trong test chưa chứng minh luồng xác thực tạo ra principal đó
+## 1. A Valid Principal in Tests Does Not Prove the Authentication Flow That Produces It
 
-Trong Spring Security, một test có thể đặt sẵn `Authentication` vào `SecurityContext` rồi gọi service hoặc gửi request bằng `MockMvc`. Cách này rất hữu ích để kiểm tra authorization: người dùng có quyền `invoice:read` được đọc hóa đơn của tenant mình, còn người thiếu quyền hoặc sai tenant bị từ chối.
+In Spring Security, a test can place a prebuilt `Authentication` into `SecurityContext` and invoke a service or send a request with `MockMvc`. This is very helpful for testing authorization: a user with `invoice:read` can read their tenant's invoices, while someone lacking permission or belonging to another tenant is denied.
 
-Tuy nhiên, ứng dụng chạy thật phải **chuyển thông tin xác thực đầu vào thành danh tính mà authorization sử dụng**. Ví dụ:
+However, a real running application must **convert incoming authentication credentials into the identity used by authorization**. For example:
 
-- `AuthenticationProvider` kiểm tra username/password và tạo `Authentication` đã xác thực.
-- Resource Server giải mã JWT, xác minh token rồi chuyển claims/scopes thành principal và authorities.
-- OAuth2/OIDC login lấy thông tin người dùng qua `OAuth2UserService`/`OidcUserService` và ánh xạ authorities.
-- Cơ chế xác thực riêng chuyển credential đã kiểm tra thành custom `Authentication` hoặc domain principal.
+- `AuthenticationProvider` checks username/password and creates an authenticated `Authentication`.
+- Resource Server decodes a JWT, validates the token, and converts claims/scopes into a principal and authorities.
+- OAuth2/OIDC login fetches user details via `OAuth2UserService`/`OidcUserService` and maps authorities.
+- A custom authentication mechanism converts verified credentials into a custom `Authentication` or domain principal.
 
-`@WithSecurityContext` thường tạo thẳng một authentication đã xác thực để test. Nó không tự chạy các bước chuyển đổi nói trên. Vì vậy, một test authorization dùng principal giả lập có thể xanh ngay cả khi converter production đang ánh xạ sai `tenant_id`, bỏ sót permission hoặc tạo nhầm loại principal.
+`@WithSecurityContext` normally builds an already-authenticated token directly for tests. It does not run those conversion steps on its own. Consequently, an authorization test using a mocked principal can stay green even when the production converter mis-maps `tenant_id`, drops a permission, or constructs the wrong principal type.
 
-Trong module **SPRING_SECURITY_TESTING**, bài học này giúp phân biệt rõ hai mục tiêu: **giả lập danh tính để kiểm tra authorization** và **kiểm tra quá trình ứng dụng chuyển thông tin xác thực thành danh tính runtime**. Cả hai đều cần thiết, nhưng chúng trả lời hai câu hỏi khác nhau.
+In the **SPRING_SECURITY_TESTING** module, this lesson draws a crisp distinction between two goals: **mocking an identity to test authorization** and **testing how the application converts credentials into a runtime identity**. Both are necessary, yet they answer two different questions.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả luồng từ credential/token đến `Authentication` đã xác thực và `SecurityContext`.
-2. Nhận biết `@WithSecurityContext`, `authentication()` và `jwt()` đang bỏ qua phần nào của runtime authentication flow.
-3. Kiểm thử riêng converter ánh xạ JWT claims/scopes thành authorities.
-4. Kiểm thử `AuthenticationProvider`, `OAuth2UserService`, `OidcUserService` hoặc `GrantedAuthoritiesMapper` tại đúng ranh giới.
-5. Viết integration test qua filter chain với decoder/provider test double để xác nhận converter được gọi.
-6. Chọn test phù hợp cho authorization, token validation và OAuth2/OIDC login hoàn chỉnh.
+1. Describe the flow from credential/token to authenticated `Authentication` and `SecurityContext`.
+2. Recognize which parts of the runtime authentication flow `@WithSecurityContext`, `authentication()`, and `jwt()` bypass.
+3. Unit test a converter that maps JWT claims/scopes into authorities.
+4. Test `AuthenticationProvider`, `OAuth2UserService`, `OidcUserService`, or `GrantedAuthoritiesMapper` at the right boundary.
+5. Write integration tests through the filter chain with a decoder/provider test double to confirm the converter is invoked.
+6. Choose the right tests for authorization, token validation, and full OAuth2/OIDC login.
 
-## 2. Hai đường đi khác nhau: dựng sẵn context và xác thực ở runtime
+## 2. Two Different Paths: Prebuilt Context vs. Runtime Authentication
 
-### 2.1. Đường đi của test giả lập
+### 2.1. The Mocked Test Path
 
-Với `@WithSecurityContext`, listener gọi factory và cài kết quả vào context của test:
+With `@WithSecurityContext`, the listener calls the factory and installs the result into the test context:
 
 ```mermaid
 flowchart TD
     A[@WithSecurityContext annotation] --> B[WithSecurityContextFactory]
-    B --> C[Principal + authorities giả lập]
-    C --> D[Authentication đã xác thực]
+    B --> C[Mocked principal + authorities]
+    C --> D[Authenticated Authentication]
     D --> E[SecurityContext]
     E --> F[Test service / MockMvc / method security]
-    F --> G[Kiểm tra authorization]
+    F --> G[Check authorization]
 ```
 
-Đường đi này bắt đầu từ danh tính mà test đã chọn. Nó hữu ích khi câu hỏi là: *nếu người gọi đã có principal và quyền như thế này, ứng dụng có cho phép hành động không?*
+This path starts from an identity chosen by the test. It is useful when the question is: *given a caller who already holds this principal and these permissions, does the application allow the action?*
 
-### 2.2. Đường đi runtime của một request xác thực thật
+### 2.2. The Runtime Path of a Real Authenticated Request
 
-Với request mang credential hoặc bearer token, filter trích xuất thông tin xác thực, giao cho cơ chế xác thực, rồi đặt kết quả đã xác thực vào security context:
+For a request carrying credentials or a bearer token, filters extract authentication material, hand it to the authentication mechanism, and place the verified result into the security context:
 
 ```mermaid
 flowchart TD
-    A[HTTP request có credential/token] --> B[Security filter]
+    A[HTTP request with credential/token] --> B[Security filter]
     B --> C[AuthenticationConverter / token extraction]
     C --> D[AuthenticationManager]
     D --> E[AuthenticationProvider / decoder]
-    E --> F[Kiểm tra credential hoặc token]
-    F --> G[Principal + authorities runtime]
-    G --> H[Authentication đã xác thực]
+    E --> F[Verify credential or token]
+    F --> G[Runtime principal + authorities]
+    G --> H[Authenticated Authentication]
     H --> I[SecurityContext]
     I --> J[Authorization rules]
     J --> K[Controller / service]
 ```
 
-Đường đi runtime trả lời câu hỏi khác: *credential/token đầu vào có được xác minh không, và dữ liệu đã xác minh được chuyển thành principal/authorities như thế nào?*
+The runtime path answers a different question: *are incoming credentials/tokens verified, and how is verified data converted into a principal and authorities?*
 
-| Khía cạnh | Test cài sẵn context | Runtime authentication |
+| Aspect | Prebuilt context test | Runtime authentication |
 | --- | --- | --- |
-| Điểm bắt đầu | Annotation hoặc authentication do test tạo | Credential/token trong request |
-| Ai tạo principal | Factory hoặc test helper | Provider, converter, user service hoặc code xác thực của ứng dụng |
-| Kiểm tra password/chữ ký token | Thường bị bỏ qua | Được thực hiện bởi provider/decoder tương ứng |
-| Ánh xạ claims/roles/permissions | Test có thể đặt sẵn authorities | Converter/mapper production chịu trách nhiệm |
-| Câu hỏi chính | Authorization có đúng với danh tính này không? | Danh tính runtime có được tạo đúng từ đầu vào không? |
-| Công cụ thường dùng | `@WithSecurityContext`, `@WithMockUser`, `authentication()`, `jwt()` | `AuthenticationManager`, filter chain, decoder/provider và integration test |
+| Starting point | Test-created annotation or authentication | Credentials/token in the request |
+| Who builds the principal | Factory or test helper | Application's provider, converter, user service, or auth code |
+| Password/token signature verification | Usually skipped | Performed by the corresponding provider/decoder |
+| Mapping claims/roles/permissions | Test can pre-assign authorities | Production converter/mapper is responsible |
+| Core question | Is authorization right for this identity? | Is the runtime identity built accurately from inputs? |
+| Typical tools | `@WithSecurityContext`, `@WithMockUser`, `authentication()`, `jwt()` | `AuthenticationManager`, filter chain, decoder/provider, and integration tests |
 
-Một đối tượng `Authentication` có `isAuthenticated() == true` chỉ cho biết đối tượng đó đang được đánh dấu đã xác thực. Nếu test tự tạo đối tượng này, cờ đó không chứng minh password hay chữ ký token từng được kiểm tra.
+An `Authentication` object with `isAuthenticated() == true` merely indicates that the object is marked authenticated. When a test creates this object directly, that flag does not prove a password or token signature was ever checked.
 
-## 3. Những helper kiểm thử nào bỏ qua runtime conversion?
+## 3. Which Test Helpers Bypass Runtime Conversion?
 
-| Helper | Điều nó giúp kiểm tra | Điều không thể kết luận chỉ từ helper |
+| Helper | What it helps you test | What you cannot conclude from the helper alone |
 | --- | --- | --- |
-| `@WithMockUser` | Authorization với username/role/authority đơn giản | `UserDetailsService`, password encoder hoặc provider đã chạy đúng |
-| `@WithSecurityContext` | Principal, authentication type và authorities do factory tạo | Runtime converter/provider có tạo cùng danh tính đó không |
-| `MockMvc` `.with(authentication(auth))` | Một request cụ thể với authentication đã tạo sẵn | Filter có thể xác thực credential/token thật hay không |
-| `MockMvc` `.with(jwt())` | Endpoint xử lý JWT principal/claims/authorities trong request mock | JWT decoder/validator production đã xác minh chữ ký/issuer/audience hay custom converter đã chạy như mong đợi |
-| `WebTestClient` `mockAuthentication(...)` | Authorization trong pipeline Reactive với authentication đã cấp | Luồng xác thực bearer token thật hoặc custom provider |
-| `oauth2Login()` / `oidcLogin()` | Controller và policy nhận `OAuth2User`/`OidcUser` phù hợp | Authorization code exchange, token endpoint hoặc OIDC provider đã hoạt động |
+| `@WithMockUser` | Authorization with simple username/roles/authorities | That `UserDetailsService`, password encoder, or provider ran properly |
+| `@WithSecurityContext` | Principal, authentication type, and authorities built by the factory | Whether the runtime converter/provider builds that same identity |
+| `MockMvc` `.with(authentication(auth))` | A specific request with a prebuilt authentication | Whether filters can authenticate real credentials/tokens |
+| `MockMvc` `.with(jwt())` | Endpoint handling JWT principal/claims/authorities in a mock request | Whether the production JWT decoder/validator verifies signature/issuer/audience or whether a custom converter runs as expected |
+| `WebTestClient` `mockAuthentication(...)` | Authorization in a Reactive pipeline with a supplied authentication | Real bearer token authentication or custom provider flow |
+| `oauth2Login()` / `oidcLogin()` | Controllers and policies receiving `OAuth2User`/`OidcUser` | Whether authorization code exchange, token endpoint, or OIDC provider worked |
 
-Nếu helper cho phép truyền authorities tường minh, các authorities ấy là đầu vào của test. Test không chứng minh converter production đã tạo chúng. Để kiểm tra converter, hãy gọi converter trực tiếp hoặc gửi request qua filter/provider được cấu hình dùng converter đó.
+Whenever a helper lets you pass authorities explicitly, those authorities are test inputs. The test does not prove the production converter generated them. To test the converter, invoke the converter directly or send a request through the filter/provider configured to use that converter.
 
-## 4. Ví dụ xuyên suốt: ánh xạ JWT thành quyền đọc hóa đơn
+## 4. End-to-End Example: Mapping a JWT to Invoice-Reading Permissions
 
-Giả sử Resource Server nhận access token JWT với các claims:
+Suppose a Resource Server receives a JWT access token with these claims:
 
 ```json
 {
@@ -99,9 +99,9 @@ Giả sử Resource Server nhận access token JWT với các claims:
 }
 ```
 
-Ứng dụng cần tạo `JwtAuthenticationToken` với authority `SCOPE_profile` từ scope và `invoice:read` từ claim permission. Endpoint sau đó kiểm tra cả quyền và tenant. Phần quan trọng cần kiểm chứng là converter đọc đúng claim và tạo authority đúng chuỗi.
+The application must build a `JwtAuthenticationToken` with the `SCOPE_profile` authority from the scope and `invoice:read` from the permissions claim. The endpoint then checks both the permission and the tenant. The crucial piece to verify is that the converter reads the right claims and emits the exact authority strings.
 
-### 4.1. Cấu hình converter trong ứng dụng
+### 4.1. Configuring the Converter in the Application
 
 ```java
 package com.example.security;
@@ -140,9 +140,9 @@ public final class InvoiceJwtAuthenticationConverter
 }
 ```
 
-`JwtGrantedAuthoritiesConverter` xử lý scope theo quy ước mặc định, thường chuyển `profile` thành `SCOPE_profile`; phần còn lại ánh xạ permission trong claim thành authority nguyên văn. `JwtAuthenticationToken` vẫn giữ `Jwt` làm token/principal JWT; `getToken()` là nơi đọc claim `tenant_id`.
+`JwtGrantedAuthoritiesConverter` handles scopes by default conventions, typically turning `profile` into `SCOPE_profile`; the rest maps permissions in the claim into verbatim authorities. `JwtAuthenticationToken` retains `Jwt` as the token/JWT principal; `getToken()` is where the `tenant_id` claim is read.
 
-Đăng ký converter trong `SecurityFilterChain`:
+Register the converter in `SecurityFilterChain`:
 
 ```java
 @Bean
@@ -160,11 +160,11 @@ SecurityFilterChain apiSecurity(
 }
 ```
 
-Đây là cấu hình Servlet Resource Server minh họa. Ứng dụng còn cần cấu hình `JwtDecoder` hợp lệ (ví dụ issuer/JWK set hoặc decoder bean). Không chỉ đăng ký converter mà quên gắn nó vào `oauth2ResourceServer().jwt(...)`; nếu filter chain không dùng converter, test converter riêng có thể pass nhưng request runtime vẫn dùng converter mặc định.
+This is an illustrative Servlet Resource Server configuration. The application also needs a valid `JwtDecoder` configured (such as issuer/JWK set or a decoder bean). Do not register the converter bean yet forget to wire it into `oauth2ResourceServer().jwt(...)`; if the filter chain does not use the converter, standalone converter tests may pass while runtime requests still use the default converter.
 
-## 5. Kiểm thử converter trực tiếp
+## 5. Unit Testing the Converter Directly
 
-Unit test converter là cách nhanh nhất để xác minh mapping claim sang authority mà không cần khởi động server hoặc giải mã token qua mạng.
+Unit testing the converter is the fastest way to verify claim-to-authority mapping without booting a server or decoding tokens over the network.
 
 ```java
 package com.example.security;
@@ -211,15 +211,15 @@ class InvoiceJwtAuthenticationConverterTests {
 }
 ```
 
-Test này chứng minh converter ánh xạ `scope`, `permissions`, `sub` và claim tenant như mong đợi. Nó không chứng minh JWT được ký hợp lệ, `iss`/`aud` đúng hoặc decoder production có thể xác minh token. `Jwt.withTokenValue(...)` chỉ tạo đối tượng JWT cho test.
+This test proves the converter maps `scope`, `permissions`, `sub`, and the tenant claim as expected. It does not prove the JWT is validly signed, `iss`/`aud` are valid, or the production decoder can verify tokens. `Jwt.withTokenValue(...)` simply builds a JWT object for testing.
 
-Nên thêm các ca âm cho converter: không có claim `permissions`, claim rỗng, scope không liên quan và permission không được policy cho phép. Nếu converter được thiết kế từ chối claim sai kiểu hoặc dữ liệu không hợp lệ, kiểm tra exception/behavior tương ứng. Không tự cấp quyền mặc định khi claim bị thiếu.
+Add negative cases for the converter: missing `permissions` claim, empty claim, unrelated scopes, and permissions not granted by policy. If the converter is designed to reject malformed claim types or invalid values, test the corresponding exception/behavior. Never grant default permissions when a claim is absent.
 
-## 6. Kiểm tra converter được gọi trong runtime filter chain
+## 6. Verifying the Converter Runs in the Runtime Filter Chain
 
-Unit test converter không chứng minh `SecurityFilterChain` đã đăng ký đúng converter. Có thể viết một integration test dùng request bearer token, nhưng thay `JwtDecoder` bằng test bean trả về JWT cố định. Khi đó filter, `JwtAuthenticationProvider` và converter đã đăng ký vẫn chạy; bước xác minh chữ ký được thay bằng decoder test double.
+Unit testing the converter does not prove `SecurityFilterChain` wired up the converter properly. You can write an integration test using a bearer token request while replacing `JwtDecoder` with a test bean returning a fixed JWT. That way, the filter, `JwtAuthenticationProvider`, and registered converter still run; only signature verification is replaced by the decoder test double.
 
-Ví dụ test decoder cục bộ:
+Example local test decoder:
 
 ```java
 @TestConfiguration
@@ -240,7 +240,7 @@ class JwtDecoderTestConfiguration {
 }
 ```
 
-Test gửi bearer token qua filter chain:
+Test sending a bearer token through the filter chain:
 
 ```java
 @SpringBootTest
@@ -267,15 +267,15 @@ class JwtRuntimeConversionTests {
 }
 ```
 
-Đoạn test cần import `JwtDecoder`, `Jwt`, `List`, `Instant`, `HttpHeaders`, `@TestConfiguration`, `@Bean`, `@Import`, `MockMvc` và các matcher/request builder. Cấu hình ứng dụng phải dùng `InvoiceJwtAuthenticationConverter` trong filter chain và endpoint phải kiểm tra `invoice:read` cùng tenant trong JWT. Hai request đi qua bearer token filter và decoder test double, do đó kiểm tra được việc converter được kết nối vào runtime path.
+This test requires importing `JwtDecoder`, `Jwt`, `List`, `Instant`, `HttpHeaders`, `@TestConfiguration`, `@Bean`, `@Import`, `MockMvc`, and the matchers/request builders. The application configuration must wire `InvoiceJwtAuthenticationConverter` into the filter chain and the endpoint must check `invoice:read` and the JWT's tenant. Both requests pass through the bearer token filter and decoder test double, thereby verifying that the converter is connected to the runtime path.
 
-Giới hạn: decoder test double trả về JWT đã dựng sẵn, nên test này **không** xác minh chữ ký hoặc issuer/audience thật. Để kiểm tra xác minh token, thêm integration test với `JwtDecoder` thực và khóa ký test cố định hoặc JWK test server. Không dùng khóa/credential production trong test.
+Limitation: the decoder test double returns a prebuilt JWT, so this test does **not** verify real signatures or issuer/audience. To test token validation, add an integration test with a real `JwtDecoder` and fixed test signing keys or a test JWK server. Never use production keys or credentials in tests.
 
-## 7. Username/password: giả lập principal và kiểm thử `AuthenticationProvider`
+## 7. Username/Password: Mocking a Principal vs. Testing `AuthenticationProvider`
 
-`@WithUserDetails` hoặc custom `@WithSecurityContext` có thể tạo authentication chứa `UserDetails`, nhưng chúng không tự gọi `AuthenticationManager.authenticate(...)`. Nếu cần kiểm tra password encoder, account disabled/locked hoặc cách provider tạo principal, kiểm thử provider/manager riêng.
+`@WithUserDetails` or a custom `@WithSecurityContext` can create an authentication holding `UserDetails`, yet they do not invoke `AuthenticationManager.authenticate(...)`. When you need to test the password encoder, disabled/locked accounts, or how the provider creates the principal, test the provider/manager separately.
 
-Ví dụ kiểm tra provider theo hợp đồng:
+Example contract test for the provider:
 
 ```java
 @Test
@@ -295,86 +295,86 @@ void providerAuthenticatesValidCredentials() {
 }
 ```
 
-Test này gọi provider thật với dependency cục bộ hoặc mock được kiểm soát. Cần bổ sung ca password sai, user không tồn tại, tài khoản bị khóa/disabled và authorities được ánh xạ sai. Không log password hoặc credentials trong assertion message.
+This test calls the real provider with local or controlled mock dependencies. Add cases for wrong passwords, nonexistent users, locked/disabled accounts, and mis-mapped authorities. Never log passwords or credentials in assertion messages.
 
-Nếu cần xác minh toàn bộ request login qua filter chain, gửi username/password đến endpoint login hoặc dùng cơ chế authentication tương ứng của ứng dụng rồi kiểm tra response/session. Một test gọi trực tiếp provider chưa chứng minh filter trích xuất request đúng hoặc session được tạo đúng.
+When you need to verify an entire login request through the filter chain, submit username/password to the login endpoint or use the application's authentication mechanism and inspect the response/session. Calling the provider directly does not prove filters extract request parameters properly or create sessions properly.
 
-## 8. OAuth2/OIDC: kiểm tra user service và mapper thay vì chỉ cài principal
+## 8. OAuth2/OIDC: Testing User Services and Mappers Rather Than Only Installing Principals
 
-Với OAuth2 login, `oauth2Login()` tạo bối cảnh có `OAuth2User`; `oidcLogin()` tạo bối cảnh có `OidcUser`. Chúng rất phù hợp để kiểm tra controller, method security và mapping sau khi principal đã có sẵn.
+For OAuth2 login, `oauth2Login()` sets up a context with `OAuth2User`; `oidcLogin()` sets up a context with `OidcUser`. They are great for testing controllers, method security, and mapping once the principal is present.
 
-Nhưng runtime login còn có các bước khác:
+However, runtime login involves additional steps:
 
-- `OAuth2LoginAuthenticationFilter` xử lý callback authorization response.
-- `OAuth2UserService` tải user attributes từ UserInfo endpoint nếu cấu hình sử dụng.
-- OIDC flow dùng `OidcUserService` và ID token/UserInfo tương ứng.
-- `GrantedAuthoritiesMapper` có thể chuyển authorities từ provider thành quyền ứng dụng.
-- `OAuth2AuthenticationToken` giữ principal và authorities sau quá trình xác thực.
+- `OAuth2LoginAuthenticationFilter` handles the authorization response callback.
+- `OAuth2UserService` loads user attributes from the UserInfo endpoint if configured.
+- The OIDC flow uses `OidcUserService` and the corresponding ID token/UserInfo.
+- `GrantedAuthoritiesMapper` may translate provider authorities into application permissions.
+- `OAuth2AuthenticationToken` holds the principal and authorities after authentication completes.
 
-Vì vậy, nếu ứng dụng ánh xạ `groups = ["finance"]` thành `ROLE_FINANCE`, hãy test mapper trực tiếp với input groups và assert chính xác authorities đầu ra. Nếu custom `OAuth2UserService` thêm `tenantId` hoặc `userId`, test service đó với OAuth2 user request/token response giả lập. Chỉ dùng `oidcLogin()` rồi assert controller không chứng minh custom `OidcUserService` hoặc authorization code exchange đã chạy.
+Therefore, if an application maps `groups = ["finance"]` to `ROLE_FINANCE`, unit test the mapper directly with group inputs and assert the exact output authorities. If a custom `OAuth2UserService` attaches `tenantId` or `userId`, test that service with mocked OAuth2 user request/token responses. Calling `oidcLogin()` alone and asserting the controller does not prove the custom `OidcUserService` or authorization code exchange ever ran.
 
-| Mục tiêu | Test phù hợp |
+| Goal | Suitable test |
 | --- | --- |
-| Controller đọc đúng `OidcUser` | `oidcLogin()` / `mockOidcLogin()` |
-| Controller đọc đúng `OAuth2User` | `oauth2Login()` / `mockOAuth2Login()` |
-| Nhóm IdP được ánh xạ thành role ứng dụng | Unit test `GrantedAuthoritiesMapper` |
-| Custom user service bổ sung tenant hoặc thuộc tính | Unit test `OAuth2UserService`/`OidcUserService` với response giả lập |
-| Callback, code exchange và token validation | Integration test với authorization server test hoặc provider chuyên dụng |
+| Controller reads `OidcUser` properly | `oidcLogin()` / `mockOidcLogin()` |
+| Controller reads `OAuth2User` properly | `oauth2Login()` / `mockOAuth2Login()` |
+| IdP groups are mapped into application roles | Unit test `GrantedAuthoritiesMapper` |
+| Custom user service adds tenant or attributes | Unit test `OAuth2UserService`/`OidcUserService` with mocked responses |
+| Callback, code exchange, and token validation | Integration test with a test authorization server or dedicated provider |
 
-Không coi access token, ID token và JWT Resource Server là cùng một đối tượng. OIDC login thường tạo `OAuth2AuthenticationToken` với `OidcUser` làm principal; Resource Server bearer token thường tạo `JwtAuthenticationToken` với `Jwt` làm token/principal. Test phải dùng đúng loại mà code production tiêu thụ.
+Do not treat an access token, an ID token, and a Resource Server JWT as the same object. OIDC login typically produces an `OAuth2AuthenticationToken` with `OidcUser` as the principal; a Resource Server bearer token typically produces a `JwtAuthenticationToken` with `Jwt` as the token/principal. Tests must use the exact type consumed by production code.
 
-## 9. Ma trận chọn loại test
+## 9. Matrix for Choosing Test Types
 
-| Điều cần chứng minh | Kỹ thuật | Kết quả cần quan sát |
+| What you need to prove | Technique | Assertions to observe |
 | --- | --- | --- |
-| Quyền đọc hóa đơn cho user đã có danh tính | `@WithSecurityContext` + method/HTTP test | `200` khi đủ quyền và đúng tenant; `403` khi thiếu quyền/sai tenant |
-| Custom factory tạo đúng principal | Unit test `createSecurityContext` | Class và fields của principal, authorities chính xác |
-| JWT claims được chuyển thành authorities đúng | Unit test `JwtAuthenticationConverter` | `SCOPE_*`, permissions và subject theo quy tắc |
-| Converter JWT thực sự được gắn vào filter chain | Request bearer token với test `JwtDecoder` | Request đi qua filter/provider và policy nhận authorities do converter tạo |
-| Chữ ký/issuer/audience/expiration JWT được xác minh | Integration test decoder thật với token ký bằng key test | Token hợp lệ được chấp nhận; token sai bị từ chối |
-| Password/provider tạo principal đúng | Unit test provider hoặc AuthenticationManager | Principal, credentials đã xóa, authorities và exception phù hợp |
-| OAuth2/OIDC principal/authorities được ánh xạ đúng | Test user service/mapper; integration flow khi cần | `OAuth2User`/`OidcUser` và authorities đầu ra |
-| Authorization code/OIDC login end-to-end | Integration test với authorization server test | Redirect, callback, code exchange và token validation |
+| Invoice-reading permission for an already-identified user | `@WithSecurityContext` + method/HTTP test | `200` with right permission and tenant; `403` when missing permission/wrong tenant |
+| Custom factory builds the right principal | Unit test `createSecurityContext` | Principal class and fields, exact authorities |
+| JWT claims map into the right authorities | Unit test `JwtAuthenticationConverter` | `SCOPE_*`, permissions, and subject per rules |
+| JWT converter is actually wired into the filter chain | Bearer token request with test `JwtDecoder` | Request traverses filter/provider and policy receives converter-built authorities |
+| JWT signature/issuer/audience/expiration are verified | Integration test with real decoder and test-key-signed tokens | Valid tokens accepted; invalid tokens rejected |
+| Password/provider builds the right principal | Unit test provider or `AuthenticationManager` | Principal, erased credentials, authorities, and appropriate exceptions |
+| OAuth2/OIDC principal/authorities map properly | Test user service/mapper; integration flow when needed | `OAuth2User`/`OidcUser` and output authorities |
+| End-to-end authorization code/OIDC login | Integration test with a test authorization server | Redirect, callback, code exchange, and token validation |
 
-Một bộ test cân bằng thường có ba lớp: unit test cho converter/provider/mapper, authorization test nhanh với danh tính giả lập, và một số integration test xác minh filter chain/decoder/login flow. Không cần chạy toàn bộ quy trình identity provider cho mọi ca `hasAuthority`.
+A well-balanced test suite typically has three layers: unit tests for converters/providers/mappers, fast authorization tests with mocked identities, and a focused set of integration tests verifying the filter chain/decoder/login flow. You do not need to run a full identity provider flow for every `hasAuthority` check.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `@WithSecurityContext` test pass nhưng bearer request fail | Runtime converter/provider tạo principal hoặc authority khác fixture | Assert output converter/provider, sau đó test qua filter chain |
-| `jwt()` test pass dù claim permission sai | Test đã cấp authorities tường minh, bỏ qua mapping production | Test converter trực tiếp và dùng bearer request với decoder test double |
-| Claim `tenant_id` có trong JWT nhưng policy thấy tenant rỗng | Converter hoặc policy đọc sai claim name/type | Assert `getToken().getClaimAsString("tenant_id")` và test mapping |
-| Scope tồn tại nhưng policy không nhận | Authority thực tế có tiền tố `SCOPE_` hoặc converter tùy chỉnh | Assert danh sách authorities đầu ra; dùng đúng chuỗi trong policy |
-| `oidcLogin()` pass nhưng login thật fail | Test helper không chạy authorization code exchange/UserInfo/token validation | Bổ sung integration test với authorization server test |
-| Principal runtime khác principal mock | Production dùng converter/provider riêng nhưng factory tạo object khác | Tạo factory theo contract thực hoặc test authorization bằng token đúng subtype |
-| Request bearer bị `401` trước khi tới controller | Decoder từ chối token hoặc không có bearer token converter | Kiểm tra header, decoder, issuer/JWK và log bảo mật đã được làm sạch |
-| Test bearer trả `403` | Authentication thành công nhưng authority/tenant không thỏa policy | Kiểm tra converter và policy; phân biệt với `401` xác thực thất bại |
+| `@WithSecurityContext` test passes but bearer request fails | Runtime converter/provider produces a different principal or authority than fixture | Assert converter/provider output, then test through the filter chain |
+| `jwt()` test passes despite wrong permission claim | Test explicitly passed authorities, skipping production mapping | Test the converter directly and send a bearer request with a decoder test double |
+| `tenant_id` claim is in JWT but policy sees empty tenant | Converter or policy reads the wrong claim name/type | Assert `getToken().getClaimAsString("tenant_id")` and test mapping |
+| Scope exists yet policy rejects it | Actual authority has `SCOPE_` prefix or custom converter differs | Assert the output authority list and align policy strings |
+| `oidcLogin()` passes yet real login fails | Test helper skips authorization code exchange/UserInfo/token validation | Add integration tests with a test authorization server |
+| Runtime principal differs from mock principal | Production uses a custom converter/provider while factory builds something else | Align the factory with the real contract or test authorization with the exact token subtype |
+| Bearer request returns `401` before reaching controller | Decoder rejects token or bearer token converter is missing | Check header, decoder, issuer/JWK, and sanitized security logs |
+| Bearer test returns `403` | Authentication succeeded, yet authorities/tenant fail policy | Check converter and policy; distinguish from `401` authentication failure |
 
-Khi chẩn đoán, đi theo thứ tự: request có mang credential/token không; filter có trích xuất đúng không; provider/decoder có xác minh không; converter tạo principal/authorities nào; authorization policy đánh giá gì. Đừng sửa fixture để cấp thêm quyền chỉ nhằm làm một test runtime pass.
+When diagnosing, proceed in order: does the request carry credentials/token; does the filter extract them properly; does the provider/decoder verify them; which principal/authorities does the converter build; what does the authorization policy evaluate. Do not edit a fixture to grant extra permissions just to force a runtime test to pass.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Với API đọc hóa đơn đa tenant, hoàn thành các bước:
+For the multi-tenant invoice-reading API, complete these steps:
 
-1. Viết một authorization test bằng `@WithSecurityContext` với principal `u-42`, tenant `tenant-a`, authority `invoice:read`; xác nhận đọc đúng tenant được phép và sai tenant bị từ chối.
-2. Viết unit test cho `InvoiceJwtAuthenticationConverter`; xác nhận `scope` và `permissions` được ánh xạ chính xác.
-3. Thêm test khi claim `permissions` không tồn tại; không tự cấp `invoice:read`.
-4. Dùng test `JwtDecoder` trả về JWT cố định và gửi header `Authorization: Bearer ...` qua `MockMvc`; xác nhận converter runtime được gọi.
-5. Tạo một test decoder/validator riêng với JWT ký bằng khóa test để kiểm tra token hợp lệ và token sai chữ ký.
-6. Nếu dùng username/password, test `AuthenticationProvider` với password đúng, sai và tài khoản bị khóa.
-7. Nếu dùng OIDC, test `GrantedAuthoritiesMapper` hoặc `OidcUserService` trước; chỉ viết flow end-to-end khi cần xác minh callback/provider.
+1. Write an authorization test with `@WithSecurityContext` for principal `u-42`, tenant `tenant-a`, authority `invoice:read`; confirm matching tenant succeeds and mismatched tenant is denied.
+2. Write a unit test for `InvoiceJwtAuthenticationConverter`; confirm `scope` and `permissions` map accurately.
+3. Add a test when the `permissions` claim is absent; do not grant `invoice:read` by default.
+4. Use a test `JwtDecoder` returning a fixed JWT and send `Authorization: Bearer ...` through `MockMvc`; confirm the runtime converter is called.
+5. Create a separate decoder/validator test with JWTs signed by a test key to verify valid tokens and invalid signatures.
+6. If using username/password, test `AuthenticationProvider` with valid password, wrong password, and locked account.
+7. If using OIDC, test `GrantedAuthoritiesMapper` or `OidcUserService` first; write end-to-end flows only when callback/provider verification is needed.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao `isAuthenticated() == true` trong factory không chứng minh credential đã được xác minh?
-- Một test `jwt()` với authorities truyền tường minh bỏ qua bước nào của runtime Resource Server?
-- Làm thế nào chứng minh custom `JwtAuthenticationConverter` được cấu hình trong filter chain thực sự chạy?
-- Vì sao cần tách test converter khỏi test chữ ký JWT?
-- `oidcLogin()` xác minh được điều gì và không xác minh được điều gì về authorization code flow?
-- Khi request trả `403`, cần kiểm tra converter và policy thế nào để phân biệt thiếu quyền với lỗi xác thực?
+- Why does `isAuthenticated() == true` inside a factory not prove credentials were verified?
+- Which step of the Resource Server runtime does a `jwt()` test with explicit authorities skip?
+- How do you prove a custom `JwtAuthenticationConverter` configured on the filter chain actually runs?
+- Why should converter tests be separated from JWT signature tests?
+- What does `oidcLogin()` verify, and what does it leave unverified about the authorization code flow?
+- When a request returns `403`, how do you inspect the converter and policy to distinguish insufficient permission from an authentication bug?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing Method Security and `@WithSecurityContext`](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html)
@@ -383,4 +383,4 @@ Với API đọc hóa đơn đa tenant, hoàn thành các bước:
 - [Spring Security — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
 - [Spring Security — Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html)
 
-Danh tính giả lập giúp kiểm tra authorization một cách nhanh và có kiểm soát. Bước chuyển đổi danh tính ở runtime cần được kiểm tra riêng tại converter, provider, user service hoặc filter chain thực tế. Khi tách hai mục tiêu này, test vừa xác nhận policy cho phép đúng người dùng, vừa phát hiện lỗi ánh xạ claims, roles, permissions hoặc principal trước khi chúng ảnh hưởng request thật.
+Mocked identities let you test authorization quickly and deterministically. Runtime identity conversion must be tested separately at the converter, provider, user service, or actual filter chain. Separating these two goals lets tests confirm both that policies admit the right users and that claim, role, permission, or principal mapping bugs are caught before reaching real requests.

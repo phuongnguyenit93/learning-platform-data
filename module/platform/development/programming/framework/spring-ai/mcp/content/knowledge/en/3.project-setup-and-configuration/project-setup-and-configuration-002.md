@@ -1,82 +1,82 @@
-# Quản lý dependency bằng Spring AI BOM với Maven hoặc Gradle
+# Managing Dependencies Using Spring AI BOM with Maven or Gradle
 
-> **Chương:** Chuẩn bị môi trường và cấu hình dự án  
+> **Chapter:** Project Setup and Configuration  
 > **Module:** SPRING_AI_MCP  
-> **Bối cảnh:** Spring AI hỗ trợ xây dựng MCP Server và MCP Client, tích hợp các tools, resources, prompts vào ứng dụng AI qua `ChatClient`. Việc quản lý dependency thống nhất là bước đầu để cấu hình transport, quyền truy cập và kiểm thử lời gọi công cụ đáng tin cậy.
+> **Context:** Spring AI supports building MCP Servers and MCP Clients, integrating tools, resources, and prompts into AI applications through `ChatClient`. Unified dependency management is the first step toward configuring transport, access permissions, and reliable tool-call testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích BOM là gì, vì sao cần BOM khi dùng nhiều module Spring AI và BOM khác với starter như thế nào.
-2. Import `org.springframework.ai:spring-ai-bom` trong **Maven** hoặc **Gradle** mà không gắn phiên bản cho từng starter Spring AI.
-3. Chọn dependency cho MCP Server, MCP Client, model starter và ứng dụng dùng `ChatClient`.
-4. Kiểm tra classpath thực tế bằng công cụ Maven/Gradle, tìm xung đột và version override.
-5. Lập quy trình nâng cấp Spring AI BOM đồng thời kiểm tra tương thích Spring Boot và giao thức MCP.
+1. Explain what a BOM is, why a BOM is needed when using multiple Spring AI modules, and how a BOM differs from a starter.
+2. Import `org.springframework.ai:spring-ai-bom` in **Maven** or **Gradle** without specifying versions on individual Spring AI starters.
+3. Choose dependencies for an MCP Server, MCP Client, model starter, and an application using `ChatClient`.
+4. Inspect the actual classpath using Maven/Gradle tools to detect conflicts and version overrides.
+5. Design a workflow for upgrading the Spring AI BOM while verifying Spring Boot and MCP protocol compatibility.
 
-## 1. BOM giải quyết vấn đề gì?
+## 1. What Problem Does a BOM Solve?
 
-Một ứng dụng Spring AI MCP thường dùng nhiều thư viện: MCP Server công bố công cụ và tài nguyên; MCP Client khám phá, gọi tool; `ChatClient` tương tác với model; Spring Boot chịu trách nhiệm khởi chạy và cấu hình. Nếu mỗi module được gắn phiên bản tùy ý, các API và thư viện đi kèm có thể không tương thích.
+A Spring AI MCP application typically uses several libraries: the MCP Server exposes tools and resources; the MCP Client discovers and invokes tools; `ChatClient` interacts with the model; and Spring Boot handles startup and configuration. If each module is assigned an arbitrary version, APIs and transitive libraries may be incompatible.
 
-Ví dụ, một module được biên dịch với API ở dòng Spring AI mới, nhưng lúc chạy Maven/Gradle lại giải quyết phiên bản cũ, có thể sinh `NoSuchMethodError`, `ClassNotFoundException` hoặc lỗi tạo bean. Một số lỗi chỉ xuất hiện khi MCP Client thực sự khởi tạo và gọi `tools/list`, `tools/call`.
+For example, if one module compiles against APIs from a newer Spring AI line while Maven/Gradle resolves an older version at runtime, it can cause `NoSuchMethodError`, `ClassNotFoundException`, or bean creation failures. Some errors only surface when the MCP Client actually initializes and calls `tools/list` or `tools/call`.
 
-**BOM (Bill of Materials)** là một POM khai báo bảng phiên bản cho các dependency liên quan. Artifact Spring AI BOM là:
+A **BOM (Bill of Materials)** is a POM that declares a version table for related dependencies. The Spring AI BOM artifact is:
 
 ~~~text
 org.springframework.ai:spring-ai-bom:<spring-ai-version>
 ~~~
 
-Khi import BOM đúng cách, bạn có thể khai báo dependency Spring AI được BOM quản lý **không cần chỉ rõ version riêng**. Bộ giải quyết dependency sẽ lấy phiên bản từ quy tắc quản lý đang có hiệu lực.
+When the BOM is imported properly, you can declare Spring AI dependencies managed by the BOM **without specifying individual versions**. The dependency resolver pulls versions from the active dependency management rules.
 
 ~~~mermaid
 flowchart TD
-    A["Dự án Spring Boot"] --> B["Spring Boot parent/BOM"]
+    A["Spring Boot Project"] --> B["Spring Boot parent/BOM"]
     A --> C["Spring AI BOM"]
-    B --> D["Quản lý thư viện Spring Boot"]
-    C --> E["Quản lý version các module Spring AI"]
+    B --> D["Manages Spring Boot libraries"]
+    C --> E["Manages Spring AI module versions"]
     E --> F["MCP Client / MCP Server"]
     E --> G["Model starter"]
-    F --> H["Ứng dụng MCP"]
+    F --> H["MCP Application"]
     G --> H
 ~~~
 
-BOM **không tự thêm dependency** và **không phải thư viện chạy ở runtime**. Bạn vẫn phải khai báo MCP Client starter, MCP Server starter và model starter cần dùng.
+A BOM **does not add dependencies by itself** and **is not a runtime library**. You still must declare the MCP Client starter, MCP Server starter, and model starter you need.
 
-### 1.1. Phân biệt các loại phiên bản
+### 1.1. Distinguishing Version Types
 
-| Loại | Ví dụ | Vai trò |
+| Type | Example | Role |
 | --- | --- | --- |
-| Spring Boot | `spring-boot-starter-parent` hoặc `spring-boot-dependencies` | Quản lý nền tảng Spring Boot |
-| Spring AI | `spring-ai-bom` | Quản lý nhóm thư viện Spring AI |
-| MCP protocol | `protocolVersion` trong `initialize` | Phiên bản giao thức mà client và server thương lượng |
-| Triển khai ứng dụng | `project.version` hoặc version Docker image | Xác định bản phát hành sản phẩm |
+| Spring Boot | `spring-boot-starter-parent` or `spring-boot-dependencies` | Manages the Spring Boot foundation |
+| Spring AI | `spring-ai-bom` | Manages the group of Spring AI libraries |
+| MCP protocol | `protocolVersion` in `initialize` | Protocol version negotiated between client and server |
+| Application deployment | `project.version` or Docker image version | Identifies the product release |
 
-Cùng dùng JSON-RPC 2.0 hoặc cùng phiên bản BOM **không bảo đảm** hai MCP endpoint tương thích về method, capability hay schema công cụ. Ngược lại, một phiên bản Spring AI mới không đồng nghĩa một phiên bản MCP mới đã được thương lượng.
+Sharing JSON-RPC 2.0 or the same BOM version **does not guarantee** that two MCP endpoints are compatible in methods, capabilities, or tool schemas. Conversely, a newer Spring AI version does not automatically mean a newer MCP protocol version was negotiated.
 
-> Trong các ví dụ dưới đây, Spring Boot **3.5.0** và Spring AI **1.1.0** được dùng làm số phiên bản minh họa, không phải tuyên bố về bản mới nhất. Trước khi áp dụng vào dự án, hãy xác nhận cặp phiên bản, phiên bản Java và starter thực sự được hỗ trợ theo tài liệu của dòng Spring AI bạn chọn.
+> In the examples below, Spring Boot **3.5.0** and Spring AI **1.1.0** are used as illustrative version numbers, not as claims about the latest release. Before applying them to a project, verify the actually supported version pair, Java version, and starters in the documentation for your chosen Spring AI line.
 
-## 2. Chọn dependency theo vai trò
+## 2. Choosing Dependencies by Role
 
-| Vai trò | Artifact Spring AI tiêu biểu | Cần khi nào? |
+| Role | Typical Spring AI Artifact | When Needed? |
 | --- | --- | --- |
-| MCP Server | `org.springframework.ai:spring-ai-starter-mcp-server` | Công bố tools, resources, prompts |
-| MCP Client | `org.springframework.ai:spring-ai-starter-mcp-client` | Kết nối và gọi MCP Server |
-| Model cho `ChatClient` | `org.springframework.ai:spring-ai-starter-model-openai` | Dùng nhà cung cấp model OpenAI; có thể chọn starter khác |
-| Kiểm thử Spring Boot | `org.springframework.boot:spring-boot-starter-test` | Viết kiểm thử của ứng dụng |
+| MCP Server | `org.springframework.ai:spring-ai-starter-mcp-server` | Exposing tools, resources, prompts |
+| MCP Client | `org.springframework.ai:spring-ai-starter-mcp-client` | Connecting to and calling an MCP Server |
+| Model for `ChatClient` | `org.springframework.ai:spring-ai-starter-model-openai` | Using OpenAI as the model provider; other starters may be chosen |
+| Spring Boot testing | `org.springframework.boot:spring-boot-starter-test` | Writing application tests |
 
-Tên starter và biến thể transport có thể thay đổi theo dòng phát hành Spring AI. Với các phiên bản có starter riêng theo WebMVC/WebFlux hoặc HTTP, phải đối chiếu artifact trong BOM và tài liệu chính xác của phiên bản đó.
+Starter names and transport variants can vary across Spring AI release lines. For versions that provide separate starters for WebMVC/WebFlux or HTTP, verify the artifacts in the BOM and the exact documentation for that version.
 
-**Ví dụ phân chia dịch vụ:**
+**Example service split:**
 
-- `orders-mcp-server` chỉ công bố tool lấy trạng thái đơn: thường cần **MCP Server starter** và các dependency nghiệp vụ của service.
-- `support-chat-client` sử dụng `ChatClient` để trả lời người dùng và gọi tool qua MCP: cần **MCP Client starter**, model starter thích hợp và cấu hình tích hợp.
-- Một ứng dụng có thể vừa làm server vừa làm client, nhưng không nên thêm cả hai nếu bài toán không yêu cầu.
+- `orders-mcp-server` only exposes a tool to retrieve order status: typically needs the **MCP Server starter** and the service's business dependencies.
+- `support-chat-client` uses `ChatClient` to answer users and call tools via MCP: needs the **MCP Client starter**, an appropriate model starter, and integration configuration.
+- An application can act as both server and client, though you should not add both if the problem does not require it.
 
-Import BOM không tự chọn **stdio** hay **Streamable HTTP**, không tạo endpoint, không cấu hình API key và không thay thế kiểm soát quyền gọi tool.
+Importing the BOM does not automatically select **stdio** or **Streamable HTTP**, create endpoints, configure API keys, or replace tool-invocation authorization checks.
 
-## 3. Maven: import Spring AI BOM trong dependencyManagement
+## 3. Maven: Importing Spring AI BOM in dependencyManagement
 
-Dưới đây là cấu hình `pom.xml` của ứng dụng MCP Client sử dụng model và `ChatClient`:
+Below is a `pom.xml` configuration for an MCP Client application using a model and `ChatClient`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -141,17 +141,17 @@ Dưới đây là cấu hình `pom.xml` của ứng dụng MCP Client sử dụn
 </project>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `<dependencyManagement>` là nơi Maven nhận quy tắc quản lý phiên bản; không tự đưa các dependency vào runtime.
-- `<type>pom</type>` kết hợp `<scope>import</scope>` giúp Maven import **BOM**.
-- Property `spring-ai.version` gom phiên bản về một nơi để nâng cấp có kiểm soát.
-- Các starter Spring AI không có thẻ `<version>` vì phiên bản được quản lý bởi Spring AI BOM.
-- `spring-boot-starter-parent` cung cấp cấu hình và quy tắc quản lý dependency của Spring Boot. Nếu không kế thừa parent này, cần cấu hình Spring Boot BOM theo phương án riêng.
+- `<dependencyManagement>` is where Maven receives version management rules; it does not put dependencies onto the runtime classpath by itself.
+- `<type>pom</type>` combined with `<scope>import</scope>` tells Maven to import the **BOM**.
+- The `spring-ai.version` property centralizes the version in one place for controlled upgrades.
+- Spring AI starters omit `<version>` tags because their versions are managed by the Spring AI BOM.
+- `spring-boot-starter-parent` provides Spring Boot configuration and dependency management rules. If you do not inherit from this parent, you must configure the Spring Boot BOM using an alternative approach.
 
-### 3.1. Thay dependency để tạo MCP Server
+### 3.1. Swapping Dependencies to Create an MCP Server
 
-Một ứng dụng chỉ đóng vai trò MCP Server có thể dùng:
+An application acting solely as an MCP Server can use:
 
 ~~~xml
 <dependency>
@@ -160,12 +160,12 @@ Một ứng dụng chỉ đóng vai trò MCP Server có thể dùng:
 </dependency>
 ~~~
 
-Đặt đoạn này trong `<dependencies>`. Một server chỉ công bố công cụ Java thường không cần model starter; chỉ thêm nó nếu service thật sự gọi model. Cấu hình transport cần lựa chọn riêng theo phiên bản Spring AI.
+Place this snippet inside `<dependencies>`. A server that only exposes Java tools typically does not need a model starter; add one only if the service actually calls a model. Transport configuration must be selected separately according to your Spring AI version.
 
-### 3.2. Ví dụ cấu hình sai
+### 3.2. Example of an Incorrect Configuration
 
 ~~~xml
-<!-- Đặt BOM như dependency thường không import dependencyManagement -->
+<!-- Placing the BOM as a regular dependency instead of importing it in dependencyManagement -->
 <dependencies>
     <dependency>
         <groupId>org.springframework.ai</groupId>
@@ -176,28 +176,28 @@ Một ứng dụng chỉ đóng vai trò MCP Server có thể dùng:
 </dependencies>
 ~~~
 
-BOM cần được import trong `dependencyManagement` với `scope=import`. Nếu Maven báo thiếu version cho một starter, hãy kiểm tra vị trí import, artifact ID và BOM đã chọn.
+A BOM must be imported inside `dependencyManagement` with `scope=import`. If Maven reports a missing version for a starter, check the import location, artifact ID, and selected BOM.
 
-### 3.3. Maven multi-module
+### 3.3. Maven Multi-Module Projects
 
-Nếu ứng dụng gồm `mcp-server`, `mcp-client` và `shared-domain`, có thể quản lý `spring-ai.version` và import BOM trong **parent POM được các module con kế thừa**.
+If your application consists of `mcp-server`, `mcp-client`, and `shared-domain`, you can manage `spring-ai.version` and import the BOM in a **parent POM inherited by the child modules**.
 
 ~~~text
 parent-pom/
-├── mcp-server/       dùng server starter
-├── mcp-client/       dùng client starter và model starter
-└── shared-domain/    DTO và quy tắc nghiệp vụ
+├── mcp-server/       uses server starter
+├── mcp-client/       uses client starter and model starter
+└── shared-domain/    DTOs and business rules
 ~~~
 
-Root POM chỉ liệt kê `<modules>` không đủ để tự truyền `dependencyManagement` cho module khác. Cần xác nhận quan hệ kế thừa `<parent>` thực sự.
+A root POM that only lists `<modules>` is not enough to automatically propagate `dependencyManagement` to other modules. Confirm the actual `<parent>` inheritance relationship.
 
-## 4. Gradle: hai cách quản lý BOM
+## 4. Gradle: Two Ways to Manage a BOM
 
-Gradle hỗ trợ import BOM bằng plugin Spring Dependency Management hoặc bằng cơ chế native `platform(...)`. Hãy chọn một chiến lược rõ ràng cho dự án để dễ hiểu kết quả giải quyết phiên bản.
+Gradle supports importing a BOM either via the Spring Dependency Management plugin or via Gradle's native `platform(...)` mechanism. Choose one clear strategy for your project so dependency resolution results are easy to reason about.
 
-### 4.1. Cách A: Spring Dependency Management plugin
+### 4.1. Approach A: Spring Dependency Management Plugin
 
-File `build.gradle` (Groovy DSL):
+`build.gradle` file (Groovy DSL):
 
 ~~~groovy
 plugins {
@@ -236,11 +236,11 @@ dependencies {
 }
 ~~~
 
-Plugin `io.spring.dependency-management` import Spring AI BOM bằng `mavenBom`. Trong cấu hình Spring Boot thông thường kết hợp plugin này, Spring Boot BOM cũng được quản lý theo version của Spring Boot plugin. Ứng dụng thêm starter nào thì dependency tương ứng mới được tải.
+The `io.spring.dependency-management` plugin imports the Spring AI BOM using `mavenBom`. In a standard Spring Boot setup combined with this plugin, the Spring Boot BOM is also managed according to the Spring Boot plugin version. Only the dependencies corresponding to the starters the application adds are downloaded.
 
-### 4.2. Cách B: Gradle native platform
+### 4.2. Approach B: Gradle Native Platform
 
-Nếu không dùng dependency-management plugin, có thể khai báo Spring Boot BOM và Spring AI BOM dưới dạng Gradle platforms:
+If you do not use the dependency-management plugin, you can declare the Spring Boot BOM and Spring AI BOM as Gradle platforms:
 
 ~~~groovy
 plugins {
@@ -265,9 +265,9 @@ dependencies {
 }
 ~~~
 
-`platform(...)` đưa dependency constraints từ BOM vào **Gradle configuration** được khai báo. Trong ví dụ, khai báo platform cho test tường minh để không phụ thuộc giả định về quan hệ kế thừa các configurations. Ở dự án đã thiết kế quan hệ kế thừa, có thể rút gọn khi kiểm chứng được constraints được áp dụng.
+`platform(...)` brings dependency constraints from the BOM into the **Gradle configuration** where it is declared. In this example, the platforms are declared explicitly for tests so there is no reliance on assumptions about configuration inheritance. In a project with a well-defined inheritance hierarchy, this can be simplified once you verify the constraints are applied.
 
-Với Kotlin DSL, riêng phần Spring AI có thể viết:
+With Kotlin DSL, the Spring AI portion alone can be written as:
 
 ~~~kotlin
 val springAiVersion = "1.1.0"
@@ -279,37 +279,37 @@ dependencies {
 }
 ~~~
 
-Đây là đoạn minh họa, cần bổ sung plugin, repository và Spring Boot BOM phù hợp cho `build.gradle.kts` hoàn chỉnh.
+This is an illustrative snippet; you still need to add the plugins, repositories, and Spring Boot BOM appropriate for a complete `build.gradle.kts`.
 
-| Tiêu chí | Plugin dependency-management | Gradle native platform |
+| Criterion | Dependency-Management Plugin | Gradle Native Platform |
 | --- | --- | --- |
-| Cách import | `mavenBom "org.springframework.ai:spring-ai-bom:..."` | `implementation platform("org.springframework.ai:spring-ai-bom:...")` |
-| Phạm vi | Theo cách plugin áp dụng dependency management | Theo configuration chứa platform |
-| Quy tắc ưu tiên | Theo cơ chế của plugin | Theo Gradle dependency constraints và conflict resolution |
-| Lưu ý | Tránh kết hợp tùy tiện hai chiến lược | `platform` không ép cứng mọi phiên bản |
+| Import syntax | `mavenBom "org.springframework.ai:spring-ai-bom:..."` | `implementation platform("org.springframework.ai:spring-ai-bom:...")` |
+| Scope | Follows how the plugin applies dependency management | Applies to the configuration containing the platform |
+| Precedence rules | Follows the plugin's mechanism | Follows Gradle dependency constraints and conflict resolution |
+| Notes | Avoid arbitrarily mixing the two strategies | `platform` does not strictly force every version |
 
-`enforcedPlatform(...)` mạnh hơn `platform(...)` và có thể ép phiên bản vượt sang các thành phần khác. Không dùng nó như giải pháp mặc định cho mọi xung đột khi chưa hiểu hậu quả.
+`enforcedPlatform(...)` is stronger than `platform(...)` and can force versions across other components. Do not use it as the default fix for every conflict without understanding the consequences.
 
-## 5. Ranh giới trách nhiệm của BOM
+## 5. Boundary of a BOM's Responsibilities
 
-| Vấn đề | BOM giúp được gì? | Vẫn phải làm gì? |
+| Concern | How Does the BOM Help? | What Must You Still Do? |
 | --- | --- | --- |
-| Version các module Spring AI được quản lý | Cung cấp phiên bản theo bảng BOM | Thêm đúng starter, tránh override ngoài ý định |
-| Version Spring Boot | Do Boot parent/BOM quản lý | Chọn cặp Boot/AI được hỗ trợ |
-| Spring AI milestone/snapshot | Chỉ tham chiếu dependency theo bản chọn | Cấu hình repository tương ứng nếu cần |
-| MCP protocol version | Không quản lý | Kiểm tra `initialize.protocolVersion` và capability |
-| Tool name, `inputSchema`, kết quả `tools/call` | Không quản lý | Thiết kế và kiểm thử hợp đồng |
-| Transport stdio hoặc Streamable HTTP | Không cấu hình | Chọn endpoint, session và cách kết nối |
-| Token, scope và quyền gọi công cụ | Không cấp quyền | Xác thực và phân quyền tại server |
-| Model và `ChatClient` | Không tự tạo instance | Thêm model starter và cấu hình tool integration |
+| Versions of managed Spring AI modules | Supplies versions from the BOM table | Add the right starters and avoid unintended overrides |
+| Spring Boot version | Managed by Boot parent/BOM | Pick a supported Boot/AI pair |
+| Spring AI milestone/snapshot | References dependencies for the chosen release | Configure the appropriate repository if needed |
+| MCP protocol version | Not managed | Check `initialize.protocolVersion` and capabilities |
+| Tool names, `inputSchema`, `tools/call` results | Not managed | Design and test the contract |
+| stdio or Streamable HTTP transport | Not configured | Choose endpoint, session, and connection settings |
+| Tokens, scopes, and tool-call permissions | Not granted | Authenticate and authorize on the server |
+| Model and `ChatClient` | Not instantiated automatically | Add model starter and configure tool integration |
 
-Import BOM đúng không có nghĩa ứng dụng MCP tự động chạy. Khi một yêu cầu lỗi, cần xem đúng tầng: lớp thư viện, kết nối, JSON-RPC, MCP capabilities, quyền hoặc lỗi nghiệp vụ.
+Importing the BOM properly does not mean the MCP application works automatically. When a request fails, inspect the right layer: library classpath, connection, JSON-RPC, MCP capabilities, authorization, or business logic.
 
-## 6. Xác minh phiên bản dependency đã resolve
+## 6. Verifying Resolved Dependency Versions
 
 ### Maven
 
-Thực hiện tại thư mục dự án:
+Run in the project directory:
 
 ~~~bash
 mvn help:effective-pom
@@ -317,9 +317,9 @@ mvn dependency:tree -Dincludes=org.springframework.ai
 mvn dependency:tree -Dverbose
 ~~~
 
-`effective-pom` cho thấy cấu hình sau khi Maven kế thừa parent và áp dụng dependency management. `dependency:tree` cho thấy artifact/phiên bản đã được chọn và đường transitive.
+`effective-pom` shows the configuration after Maven inherits from the parent and applies dependency management. `dependency:tree` shows the selected artifacts/versions and transitive paths.
 
-Lưu ý: nếu một dependency khai báo **version trực tiếp**, Maven có thể ưu tiên version đó thay cho phiên bản mặc định của BOM. Không nên cho rằng việc import BOM sẽ loại bỏ mọi version override.
+Note: if a dependency declares a **direct version**, Maven may prioritize that version over the BOM default. Do not assume importing a BOM eliminates every version override.
 
 ### Gradle
 
@@ -337,11 +337,11 @@ Windows PowerShell:
 .\gradlew.bat dependencyInsight --dependency spring-ai --configuration runtimeClasspath
 ~~~
 
-`dependencies` liệt kê các artifact ở configuration cần kiểm tra; `dependencyInsight` cho biết Gradle đã chọn version nào và vì sao. Có thể dùng tên artifact cụ thể thay vì từ khóa `spring-ai` để xác định nguồn xung đột.
+`dependencies` lists the artifacts in the target configuration; `dependencyInsight` shows which version Gradle selected and why. You can pass a specific artifact name instead of `spring-ai` to locate the source of a conflict.
 
-### Ví dụ override không mong muốn
+### Example of an Unwanted Override
 
-Bạn đã import BOM ở bản A nhưng Maven module khai báo:
+Suppose you imported the BOM at version A, yet a Maven module declares:
 
 ~~~xml
 <dependency>
@@ -351,101 +351,101 @@ Bạn đã import BOM ở bản A nhưng Maven module khai báo:
 </dependency>
 ~~~
 
-Version `B` có thể được chọn cho dependency trực tiếp, tạo tổ hợp lệch khỏi BOM. Nếu không có yêu cầu đặc biệt, bỏ `<version>B</version>`, kiểm tra lại dependency tree và các thư viện transitive.
+Version `B` can be chosen for the direct dependency, creating a combination that drifts from the BOM. Unless there is a special requirement, remove `<version>B</version>` and re-inspect the dependency tree and transitive libraries.
 
-Trong Gradle, native `platform` cung cấp **constraints**, không phải bảo đảm tuyệt đối rằng không dependency nào có thể chọn bản khác. Hãy dùng `dependencyInsight` để tìm yêu cầu phiên bản mạnh hơn hoặc conflict resolution trước khi thay đổi cấu hình.
+In Gradle, native `platform` provides **constraints**, not an absolute guarantee that no dependency can select another version. Use `dependencyInsight` to locate stronger version requirements or conflict resolutions before modifying configuration.
 
-## 7. Nâng cấp BOM có kiểm soát
+## 7. Controlled BOM Upgrades
 
-1. **Chụp baseline:** ghi phiên bản Spring Boot, Java, Spring AI BOM, dependency tree và trạng thái chạy của MCP Server/Client.
-2. **Chọn phiên bản mục tiêu:** kiểm tra compatibility matrix, release notes, phiên bản Java, starter và các thay đổi transport; ưu tiên bản stable nếu không cần milestone/snapshot.
-3. **Thay phiên bản ở một nơi:** property `spring-ai.version` của Maven hoặc cấu hình BOM/version catalog của Gradle.
-4. **Kiểm tra classpath:** chạy `effective-pom`/`dependency:tree` hoặc `dependencyInsight`; giải quyết override và artifact không tồn tại.
-5. **Kiểm thử runtime:** khởi động service, thực hiện `initialize`, `tools/list`, `tools/call`, kiểm tra callback trong `ChatClient` và luồng trả về.
-6. **Kiểm tra tình huống lỗi:** truyền tham số sai, quyền không hợp lệ, timeout, công cụ trả `isError`, server/client khác phiên bản hoặc khác transport.
-7. **Phát hành có giám sát:** theo dõi lỗi, độ trễ và tương thích với MCP Client cũ trước khi triển khai toàn bộ.
+1. **Capture a baseline:** record the Spring Boot, Java, Spring AI BOM versions, dependency tree, and running state of the MCP Server/Client.
+2. **Choose the target version:** review the compatibility matrix, release notes, Java version, starters, and transport changes; prefer stable releases unless you specifically need a milestone/snapshot.
+3. **Update the version in one place:** the `spring-ai.version` property in Maven or the BOM/version catalog configuration in Gradle.
+4. **Inspect the classpath:** run `effective-pom`/`dependency:tree` or `dependencyInsight`; resolve overrides and missing artifacts.
+5. **Run runtime tests:** start the services, execute `initialize`, `tools/list`, `tools/call`, and verify callbacks in `ChatClient` and the return flow.
+6. **Test failure scenarios:** pass invalid arguments, insufficient permissions, timeouts, tools returning `isError`, and mismatched server/client versions or transports.
+7. **Roll out with monitoring:** track errors, latency, and compatibility with older MCP Clients before full deployment.
 
 ~~~mermaid
 flowchart TD
-    A["Chọn cặp Spring Boot và Spring AI được hỗ trợ"] --> B["Cập nhật version BOM"]
-    B --> C["Kiểm tra dependency tree"]
-    C --> D{"Version đúng kỳ vọng?"}
-    D -- "Chưa" --> E["Gỡ override / xử lý conflict"]
+    A["Choose supported Spring Boot and Spring AI pair"] --> B["Update BOM version"]
+    B --> C["Inspect dependency tree"]
+    C --> D{"Versions match expectations?"}
+    D -- "No" --> E["Remove overrides / resolve conflicts"]
     E --> C
-    D -- "Rồi" --> F["Kiểm thử MCP Server và Client"]
-    F --> G{"Protocol, tool và quyền hoạt động?"}
-    G -- "Không" --> H["Sửa cấu hình hoặc hoãn nâng cấp"]
+    D -- "Yes" --> F["Test MCP Server and Client"]
+    F --> G{"Protocol, tools, and permissions work?"}
+    G -- "No" --> H["Fix config or postpone upgrade"]
     H --> F
-    G -- "Có" --> I["Triển khai có theo dõi"]
+    G -- "Yes" --> I["Deploy with monitoring"]
 ~~~
 
-**Build pass chưa đủ** để chứng minh hệ thống hoạt động. `NoSuchMethodError` thường hướng tới classpath; HTTP `401`/`403` hướng tới xác thực/phân quyền; JSON-RPC `-32602` hướng tới tham số không hợp lệ; `result.isError: true` có thể biểu diễn lỗi nghiệp vụ của tool. Phân lớp đúng giúp tránh sửa BOM cho lỗi không liên quan.
+**A passing build is not enough** to prove the system works. `NoSuchMethodError` usually points to the classpath; HTTP `401`/`403` points to authentication/authorization; JSON-RPC `-32602` points to invalid parameters; `result.isError: true` can represent a business error from the tool. Separating layers avoids changing the BOM for unrelated issues.
 
-## 8. Dự án nhiều module
+## 8. Multi-Module Projects
 
-Một hệ thống học hoặc sản phẩm có thể tổ chức:
+A learning or production system can be organized as:
 
 ~~~text
 spring-ai-mcp-platform/
-├── parent-pom.xml hoặc Gradle version catalog/convention
+├── parent-pom.xml or Gradle version catalog/convention
 ├── inventory-mcp-server/       MCP Server starter
 ├── support-mcp-client/         MCP Client starter + model starter
-└── common-domain/              DTO và logic chung
+└── common-domain/              Shared DTOs and logic
 ~~~
 
-**Maven:** đưa Spring AI BOM vào parent POM được kế thừa. **Gradle:** quản lý phiên bản chung bằng version catalog hoặc convention plugin, nhưng mỗi module vẫn cần áp dụng platform hoặc dependency management tương ứng. Chỉ khai báo alias BOM trong version catalog chưa khiến module sử dụng constraints của nó.
+**Maven:** place the Spring AI BOM in the inherited parent POM. **Gradle:** manage shared versions using a version catalog or convention plugin, though each module must still apply the corresponding platform or dependency management. Merely declaring a BOM alias in a version catalog does not make a module use its constraints.
 
-Cần cố định phiên bản có nguồn quản lý rõ ràng, không rải override tùy ý. Gradle dependency locking có thể giúp tái lập build, nhưng khóa dependency cũng không thay thế kiểm thử tương thích MCP.
+Pin versions from a clear management source rather than scattering arbitrary overrides. Gradle dependency locking can help with reproducible builds, yet locking dependencies still does not replace MCP compatibility testing.
 
-## 9. Các lỗi cấu hình thường gặp
+## 9. Common Configuration Errors
 
-| Triệu chứng | Nơi cần kiểm tra | Hướng xử lý |
+| Symptom | Where to Check | How to Fix |
 | --- | --- | --- |
-| Maven báo thiếu version của Spring AI starter | `dependencyManagement` và BOM có chứa artifact không | Import đúng BOM hoặc chọn artifact có sẵn |
-| Gradle không tìm được starter | Repository, platform/plugin, tên artifact | Sửa dependency và repository cho dòng phát hành |
-| Runtime `ClassNotFoundException` | Resolved dependency tree và version override | Căn chỉnh phiên bản module |
-| Cập nhật BOM nhưng vẫn lấy version cũ | Version trực tiếp/constraint khác | Xem `dependencyInsight`, bỏ override |
-| MCP Client không thể kết nối | Transport, endpoint, bảo mật | Kiểm tra cấu hình hai phía |
-| `tools/list` không có tool | Server tool registration/capabilities | Kiểm tra cấu hình MCP Server |
-| `ChatClient` không gọi tool | Tích hợp callback, model support | Kiểm tra tool discovery và model starter |
-| HTTP trả 401/403 | Token và quyền truy cập | Sửa xác thực/phân quyền, không vô hiệu hóa bảo vệ |
+| Maven reports missing version for Spring AI starter | `dependencyManagement` and whether the BOM includes that artifact | Import the BOM properly or choose an available artifact |
+| Gradle cannot find the starter | Repositories, platform/plugin, artifact name | Fix dependencies and repositories for the release line |
+| Runtime `ClassNotFoundException` | Resolved dependency tree and version overrides | Align module versions |
+| Updated BOM yet still picks old version | Direct version / another constraint | Run `dependencyInsight` and remove the override |
+| MCP Client cannot connect | Transport, endpoint, security | Verify configuration on both sides |
+| `tools/list` has no tools | Server tool registration/capabilities | Inspect MCP Server configuration |
+| `ChatClient` does not call tools | Callback integration, model support | Verify tool discovery and model starter |
+| HTTP returns 401/403 | Tokens and access permissions | Fix authentication/authorization; do not disable protection |
 
-## 10. Bài thực hành
+## 10. Practice Exercise
 
-Giả sử có `inventory-mcp-server` cung cấp tool `check_stock(sku: string)` và `support-chat-client` sử dụng `ChatClient` hỏi tồn kho.
+Suppose you have `inventory-mcp-server` providing the tool `check_stock(sku: string)` and `support-chat-client` using `ChatClient` to ask about inventory.
 
-Hãy thực hiện theo Maven **hoặc** Gradle:
+Implement the following using Maven **or** Gradle:
 
-1. Chọn tổ hợp Spring Boot/Spring AI được hỗ trợ, import Spring AI BOM vào cấu hình chung.
-2. Thêm MCP Server starter ở `inventory-mcp-server`; không thêm model starter nếu service chỉ cung cấp tool.
-3. Thêm MCP Client starter và model starter ở `support-chat-client`; giữ API key trong cấu hình bí mật/biến môi trường.
-4. Xem dependency tree và ghi lại phiên bản thực tế của những artifact Spring AI được sử dụng.
-5. Cấu hình transport phù hợp ở hai phía; xác nhận client khởi tạo được, thấy `check_stock` qua `tools/list` và gọi được bằng `tools/call`.
-6. Thử SKU hợp lệ, SKU không tồn tại, thiếu tham số `sku`, thiếu quyền và timeout. Phân biệt lỗi nghiệp vụ với lỗi giao thức và dependency.
-7. Nâng BOM trong môi trường thử nghiệm rồi chạy lại cùng các ca kiểm thử trước khi quyết định triển khai.
+1. Choose a supported Spring Boot/Spring AI combination and import the Spring AI BOM into the shared configuration.
+2. Add the MCP Server starter to `inventory-mcp-server`; do not add a model starter if the service only provides tools.
+3. Add the MCP Client starter and a model starter to `support-chat-client`; keep the API key in secret configuration or environment variables.
+4. Inspect the dependency tree and record the actual versions of the Spring AI artifacts used.
+5. Configure matching transports on both sides; confirm the client initializes, sees `check_stock` via `tools/list`, and can invoke it with `tools/call`.
+6. Test a valid SKU, a nonexistent SKU, missing `sku` parameter, insufficient permissions, and a timeout. Distinguish business errors from protocol and dependency errors.
+7. Upgrade the BOM in a test environment and re-run the same test cases before deciding to deploy.
 
-**Kết quả đạt yêu cầu:** không gắn version riêng cho Spring AI starter đã có trong BOM; classpath được giải thích rõ; MCP Server/Client hoạt động; lỗi được xử lý đúng tầng.
+**Passing criteria:** no separate versions are attached to Spring AI starters already managed by the BOM; the classpath is clearly explained; MCP Server/Client work end to end; errors are handled at the proper layer.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Import BOM có tự thêm MCP Client vào ứng dụng không?  
-**Đáp án:** Không. Phải thêm client starter; BOM chỉ quản lý version.
+**Q1.** Does importing the BOM automatically add the MCP Client to an application?  
+**Answer:** No. You must add the client starter; the BOM only manages versions.
 
-**Câu 2.** Maven import Spring AI BOM ở vị trí nào?  
-**Đáp án:** Trong `dependencyManagement` với `type=pom` và `scope=import`.
+**Q2.** Where does Maven import the Spring AI BOM?  
+**Answer:** Inside `dependencyManagement` with `type=pom` and `scope=import`.
 
-**Câu 3.** Gradle native dùng gì để áp dụng BOM?  
-**Đáp án:** `platform("org.springframework.ai:spring-ai-bom:<version>")` tại configuration phù hợp.
+**Q3.** What does native Gradle use to apply a BOM?  
+**Answer:** `platform("org.springframework.ai:spring-ai-bom:<version>")` in the appropriate configuration.
 
-**Câu 4.** Hai ứng dụng dùng cùng Spring AI BOM đã chắc chắn nói chuyện MCP được chưa?  
-**Đáp án:** Chưa. Cần kiểm tra `protocolVersion`, capability, transport và hợp đồng tool.
+**Q4.** Are two applications using the same Spring AI BOM guaranteed to talk MCP with each other?  
+**Answer:** No. You must still check `protocolVersion`, capabilities, transport, and tool contracts.
 
-**Câu 5.** Vì sao phải dùng `dependencyInsight` hay `dependency:tree` sau khi đổi BOM?  
-**Đáp án:** Để xem version **thực tế** được chọn và tìm override/conflict.
+**Q5.** Why should you run `dependencyInsight` or `dependency:tree` after changing the BOM?  
+**Answer:** To see the **actual** resolved versions and spot overrides or conflicts.
 
-**Câu 6.** Khi `tools/call` trả `result.isError: true`, có thể kết luận BOM sai không?  
-**Đáp án:** Không. Đây có thể là lỗi khi công cụ thực thi. Cần phân biệt với lỗi classpath, giao thức, kết nối và quyền.
+**Q6.** When `tools/call` returns `result.isError: true`, can you conclude the BOM is wrong?  
+**Answer:** No. That can be an execution error inside the tool. It must be distinguished from classpath, protocol, connection, and permission errors.
 
-## Ghi nhớ
+## Key Takeaways
 
-Spring AI BOM giúp các module Spring AI sử dụng phiên bản được quản lý nhất quán. Trong **Maven**, import BOM qua `dependencyManagement`; trong **Gradle**, dùng `mavenBom` của plugin hoặc `platform(...)`. Sau đó khai báo đúng starter theo vai trò MCP Client/Server, kết hợp model starter nếu ứng dụng sử dụng `ChatClient`, kiểm tra dependency đã resolve và chạy kiểm thử giao thức, transport, quyền và lỗi. **Đồng bộ dependency là điều kiện nền tảng; tương thích MCP thực tế vẫn phải được kiểm chứng khi chạy ứng dụng.**
+The Spring AI BOM ensures Spring AI modules use consistently managed versions. In **Maven**, import the BOM via `dependencyManagement`; in **Gradle**, use the plugin's `mavenBom` or `platform(...)`. Next, declare the appropriate starters for MCP Client/Server roles, combine with a model starter if the application uses `ChatClient`, inspect resolved dependencies, and run tests covering protocol, transport, permissions, and errors. **Aligned dependencies are the baseline requirement; real MCP compatibility must still be verified at runtime.**

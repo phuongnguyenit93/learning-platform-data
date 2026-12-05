@@ -1,260 +1,260 @@
-# Đánh giá độ kết dính của module trong kiến trúc Spring Modulith
+# Evaluating Module Cohesion in Spring Modulith Architecture
 
-## 1. Độ kết dính là gì và vì sao cần đánh giá?
+## 1. What is cohesion and why evaluate it?
 
-**Độ kết dính (cohesion)** phản ánh mức độ các thành phần bên trong một module cùng phục vụ một **trách nhiệm nghiệp vụ có ý nghĩa**. Một module có độ kết dính cao thường tập hợp các quy tắc, dữ liệu, hành vi và ca sử dụng liên quan chặt chẽ đến cùng một năng lực nghiệp vụ; lý do khiến chúng cần thay đổi cũng có xu hướng gần nhau.
+**Cohesion** reflects how well the components inside a module work together to serve a **meaningful business responsibility**. A highly cohesive module brings together rules, data, behavior, and use cases closely tied to the same business capability; the reasons they need to change also tend to align.
 
-Ví dụ, một module `orders` có thể chứa `Order`, `OrderRepository`, `OrderService` và các quy tắc tính tổng tiền, thay đổi trạng thái, hủy đơn. Các thành phần ấy cùng xoay quanh **vòng đời đơn hàng**. Nếu `orders` còn chịu trách nhiệm gửi email, quản lý tồn kho và kết nối cổng thanh toán, module bắt đầu mang nhiều lý do thay đổi độc lập. Đó là dấu hiệu cần kiểm tra độ kết dính.
+For example, an `orders` module may contain `Order`, `OrderRepository`, `OrderService`, and rules for calculating totals, updating status, and canceling orders. Those components all revolve around the **order lifecycle**. If `orders` is also responsible for sending emails, managing inventory, and integrating payment gateways, the module begins carrying multiple independent reasons to change. That is a signal to evaluate cohesion.
 
-Trong chủ đề **SPRING_MODULITH_APPLICATION_EVENTS**, việc đánh giá độ kết dính giúp quyết định:
+In **SPRING_MODULITH_APPLICATION_EVENTS**, evaluating cohesion helps decide:
 
-- Thành phần nào nên nằm **cùng module** để bảo vệ quy tắc nghiệp vụ và giao dịch.
-- Thành phần nào nên được **tách thành module khác** và nhận thông tin qua application events.
-- Event nào đại diện cho **sự kiện nghiệp vụ thực sự**, thay vì dùng event để che một thiết kế module thiếu rõ ràng.
-- Thay đổi một nghiệp vụ có làm nhiều module sửa theo không, và nguyên nhân nằm ở đâu.
+- Which components belong **in the same module** to protect business rules and transactions.
+- Which components should be **extracted into another module** and receive information via application events.
+- Which events represent **genuine business facts**, rather than using events to mask an unclear module design.
+- Whether changing one business capability forces edits across multiple modules, and why.
 
-**Lưu ý:** Spring Modulith có công cụ phát hiện module và xác minh ràng buộc phụ thuộc, nhưng **không có một phép đo mặc định duy nhất kết luận module “có độ kết dính cao”**. Muốn đánh giá tốt cần kết hợp phân tích nghiệp vụ, đọc mã, lịch sử thay đổi, kiểm thử và luồng sự kiện.
+**Note:** Spring Modulith provides tooling to detect modules and verify dependency constraints, yet **there is no single default metric that concludes a module "has high cohesion."** Sound evaluation requires combining domain analysis, code reading, change history, tests, and event flows.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể nhận diện các biểu hiện của độ kết dính cao/thấp, sử dụng bộ tiêu chí đánh giá thực tế, đối chiếu bằng evidence từ mã và lịch sử thay đổi, quyết định khi nào cần tách/gộp module và kiểm tra tác động của việc tái cấu trúc bằng Spring Modulith.
+After this lesson, you will be able to recognize signs of high and low cohesion, apply a practical evaluation rubric, cross-check using evidence from code and change history, decide when to split or merge modules, and verify refactoring impact with Spring Modulith.
 
-## 2. Phân biệt cohesion và coupling
+## 2. Distinguish cohesion from coupling
 
-Hai khái niệm thường xuất hiện cùng nhau nhưng trả lời những câu hỏi khác nhau:
+These two concepts often appear together yet answer different questions:
 
-| Khía cạnh | Độ kết dính (cohesion) | Độ phụ thuộc (coupling) |
+| Aspect | Cohesion | Coupling |
 |---|---|---|
-| Câu hỏi chính | Các thành phần **bên trong module** có cùng phục vụ một mục tiêu không? | Các module **phụ thuộc vào nhau** bao nhiêu và theo cách nào? |
-| Quan sát | Trách nhiệm, mô hình nghiệp vụ, invariant, ca sử dụng, nguyên nhân thay đổi | Import, lời gọi giữa module, phụ thuộc vào API/nội bộ, event contract |
-| Thiết kế mong muốn | Độ kết dính cao | Coupling thấp và có kiểm soát |
-| Lỗi thường gặp | Một module vừa quản lý đơn hàng, vừa gửi email, vừa tính phí vận chuyển | Module `notifications` import trực tiếp `orders.internal.OrderRepository` |
-| Công cụ hỗ trợ | Review capability, dependency graph nội bộ, change history, thử nghiệm di chuyển yêu cầu | Spring Modulith `ApplicationModules.verify()`, static analysis, dependency graph |
+| Core question | Do components **inside a module** serve one shared goal? | How much and how do modules **depend on each other**? |
+| Observable signals | Responsibilities, domain model, invariants, use cases, reasons to change | Imports, inter-module calls, API/internal dependencies, event contracts |
+| Desired design | High cohesion | Low, controlled coupling |
+| Common mistake | One module manages orders, sends emails, and calculates shipping fees | `notifications` directly imports `orders.internal.OrderRepository` |
+| Supporting tools | Capability review, internal dependency graph, change history, requirement-move experiments | Spring Modulith `ApplicationModules.verify()`, static analysis, dependency graph |
 
-Hai vấn đề có thể tồn tại độc lập. Một module `orders` có thể rất tập trung vào vòng đời đơn hàng nhưng vẫn phụ thuộc trực tiếp vào cấu trúc nội bộ của `inventory` (cohesion khá tốt, coupling xấu). Ngược lại, module `common` chỉ chứa các hàm không liên quan có thể ít phụ thuộc vào module khác nhưng **cohesion thấp**.
+The two issues can exist independently. An `orders` module can stay focused on the order lifecycle while still depending directly on `inventory`'s internals (decent cohesion, poor coupling). Conversely, a `common` module holding unrelated utility functions may have few external dependencies yet **low cohesion**.
 
-Không nên đánh đồng:
+Do not equate:
 
-- **Ít class** với **độ kết dính cao**: module nhỏ vẫn có thể trộn ba trách nhiệm không liên quan.
-- **Nhiều class** với **độ kết dính thấp**: một năng lực nghiệp vụ lớn có thể cần nhiều entity, repository, domain service và use case.
-- **Không có vòng phụ thuộc** với **cohesion tốt**: kiểm tra dependency có thể PASS dù ranh giới trách nhiệm chia sai.
-- **Có sử dụng event** với **thiết kế module tốt**: event chỉ là phương tiện giao tiếp; một event contract sai có thể tăng sự phụ thuộc về ngữ nghĩa.
+- **Few classes** with **high cohesion**: a small module can still mix three unrelated responsibilities.
+- **Many classes** with **low cohesion**: a rich business capability may need many entities, repositories, domain services, and use cases.
+- **No dependency cycles** with **good cohesion**: dependency verification can PASS even when responsibility boundaries are drawn poorly.
+- **Using events** with **good module design**: events are only a communication medium; a poor event contract can increase semantic coupling.
 
-Một câu hỏi gợi mở hữu ích là: **“Nếu nghiệp vụ X đổi, vì sao các class này phải cùng đổi?”** Nếu câu trả lời luôn là một quy tắc kinh doanh chung, đó là tín hiệu tốt. Nếu câu trả lời là “vì chúng nằm chung package”, chưa đủ chứng minh cohesion.
+A helpful diagnostic question is: **"If business rule X changes, why must these classes change together?"** If the answer is consistently a shared business rule, that is a good sign. If the answer is "because they live in the same package," cohesion is not yet proven.
 
-## 3. Đánh giá theo trách nhiệm nghiệp vụ, không theo tên package
+## 3. Evaluate by business responsibility, not package name
 
-### 3.1. Bắt đầu bằng business capability
+### 3.1. Start from business capabilities
 
-Một module nên có **một mục đích nghiệp vụ rõ ràng có thể phát biểu bằng một câu**. Ví dụ:
+A module should have **one clear business purpose expressible in a single sentence**. For example:
 
-| Module | Mục đích | Những thứ thường thuộc về module |
+| Module | Purpose | Items typically belonging to the module |
 |---|---|---|
-| `orders` | Quản lý vòng đời đơn hàng | Tạo đơn, cập nhật trạng thái, hủy đơn, lưu đơn, invariant của đơn |
-| `inventory` | Quản lý số lượng có thể bán và reservation | Stock ledger, kiểm tra tồn, đặt/giải phóng giữ hàng |
-| `payments` | Quản lý yêu cầu thanh toán và đối soát | Payment attempt, trạng thái thanh toán, idempotency key |
-| `notifications` | Gửi thông báo theo kênh | Template, người nhận, email/SMS sender, lịch sử gửi |
+| `orders` | Manage order lifecycle | Create order, update status, cancel order, store orders, order invariants |
+| `inventory` | Manage sellable quantities and reservations | Stock ledger, availability checks, placing/releasing reservations |
+| `payments` | Manage payment requests and reconciliation | Payment attempts, payment status, idempotency keys |
+| `notifications` | Send notifications across channels | Templates, recipients, email/SMS senders, delivery history |
 
-Đây là một cách phân chia tham khảo. Ranh giới thực tế phụ thuộc domain: trong một hệ thống bán vé, “giữ chỗ” có thể là phần không thể tách khỏi giao dịch đặt vé; trong thương mại điện tử, nó có thể thuộc năng lực inventory. **Cần xác định invariant và thời điểm phải có kết quả** trước khi chốt ranh giới.
+This is a reference division. Real boundaries depend on the domain: in a ticketing system, "seat reservation" may be inseparable from the booking transaction; in e-commerce, it may belong to the inventory capability. **Identify invariants and when results are required** before locking down boundaries.
 
-Đặt tên module theo khái niệm công nghệ như `services`, `repositories` hoặc `events` thường làm các thành phần chung nghiệp vụ bị rải ra nhiều module. Một module được gọi là `notifications` nhưng chứa toàn bộ quyết định khuyến mãi, tính giá và cập nhật trạng thái đơn cũng có trách nhiệm không đúng tên.
+Naming modules after technical concepts like `services`, `repositories`, or `events` usually scatters a single business capability across multiple modules. A module named `notifications` that holds promotion rules, pricing logic, and order-status updates also carries responsibilities mismatched to its name.
 
-### 3.2. Nhóm thành phần “đi cùng nhau” khi thực thi nghiệp vụ
+### 3.2. Group components that "move together" during business execution
 
-Xét ca sử dụng **hủy đơn hàng**:
+Consider the **cancel order** use case:
 
-1. Kiểm tra trạng thái đơn hiện tại.
-2. Xác minh đơn còn được phép hủy.
-3. Đánh dấu đơn đã hủy.
-4. Lưu thay đổi trạng thái.
-5. Phát sự kiện `OrderCancelled` sau khi quyết định hủy được ghi nhận.
+1. Check the current order status.
+2. Verify the order is still eligible for cancellation.
+3. Mark the order as canceled.
+4. Persist the status change.
+5. Publish an `OrderCancelled` event after the cancellation decision is recorded.
 
-Bốn bước đầu phục vụ **cùng invariant về vòng đời đơn hàng** và thường thuộc `orders`. Việc hoàn tồn kho hay gửi email hủy có thể thuộc module tiêu thụ sự kiện nếu nghiệp vụ cho phép xử lý sau commit.
+The first four steps serve **the same order-lifecycle invariant** and typically belong to `orders`. Restocking inventory or sending a cancellation email can belong to event-consuming modules if the business allows post-commit processing.
 
-Tuy nhiên, nếu đơn chỉ được hủy khi cổng thanh toán xác nhận hoàn tiền **ngay trong cùng workflow**, cần thiết kế rõ trạng thái `CANCELLATION_PENDING` và cơ chế xác nhận/khôi phục. Không thể mặc định rằng chuyển một lời gọi đồng bộ thành event sau commit sẽ giữ nguyên tính nhất quán nghiệp vụ.
+However, if an order may only be canceled when the payment gateway confirms a refund **within the same workflow**, explicitly design a `CANCELLATION_PENDING` state and confirmation/recovery handling. Never assume turning a synchronous call into a post-commit event preserves business consistency automatically.
 
-### 3.3. Xác định “lý do thay đổi”
+### 3.3. Identify "reasons to change"
 
-Một kỹ thuật thực dụng là liệt kê các thay đổi tương lai và hỏi module nào phải sửa:
+A practical technique is listing anticipated changes and asking which module must be edited:
 
-| Yêu cầu thay đổi | Module dự kiến chịu trách nhiệm chính | Phụ thuộc hợp lý |
+| Change request | Expected primary module | Reasonable dependencies |
 |---|---|---|
-| Bổ sung trạng thái đơn hàng `CANCELLED` | `orders` | Consumer có thể cần thích nghi với event nếu contract đổi |
-| Thay template email xác nhận đơn | `notifications` | Không cần sửa `orders` |
-| Thay thuật toán chọn kho giao hàng | `inventory` | Không cần sửa quy tắc lưu đơn |
-| Thêm nhà cung cấp thanh toán | `payments` | `orders` chỉ cần biết kết quả nghiệp vụ nếu có liên quan |
-| Thêm quy tắc không cho hủy đơn đã giao | `orders` | Có thể cần đầu vào/trạng thái giao hàng theo API công khai |
+| Add order status `CANCELLED` | `orders` | Consumers may adapt to events if contracts change |
+| Update order confirmation email template | `notifications` | No edits needed in `orders` |
+| Change warehouse allocation algorithm | `inventory` | No edits needed to order persistence rules |
+| Add a payment provider | `payments` | `orders` only needs business outcomes if relevant |
+| Add rule forbidding cancellation of shipped orders | `orders` | May need shipment status via a public API |
 
-Nếu mỗi thay đổi nội bộ của `notifications` lại buộc sửa `OrderService`, hai module đang dính vào nhau quá chặt. Nếu thay thuật toán chọn kho nhưng phải sửa cả hàng chục class không liên quan ngay trong `orders`, bản thân `orders` có khả năng kém kết dính.
+If every internal change in `notifications` forces edits in `OrderService`, the two modules are coupled too tightly. If changing the warehouse selection algorithm forces edits across a dozen unrelated classes inside `orders`, `orders` itself likely suffers from low cohesion.
 
-## 4. Dấu hiệu nhận biết độ kết dính cao và thấp
+## 4. Signs of high and low cohesion
 
-| Dấu hiệu quan sát | Cohesion cao | Cohesion thấp / cần điều tra |
+| Observable signal | High cohesion | Low cohesion / needs investigation |
 |---|---|---|
-| Tên và mô tả module | Một năng lực nghiệp vụ dễ giải thích | Tên chung chung: `misc`, `utilities`, `manager`, `shared` |
-| Trách nhiệm | Thành phần cùng phục vụ một mục tiêu | Module nhận yêu cầu không liên quan chỉ vì “tiện” |
-| Dữ liệu | Module sở hữu dữ liệu và invariant của năng lực đó | Nhiều module cùng sửa trực tiếp dữ liệu nội bộ của nhau |
-| Use case | Luồng xử lý cốt lõi tập trung trong module | Một use case bình thường phải nhảy qua nhiều module chỉ để hoàn thành một quyết định đơn giản |
-| Thay đổi | Phần lớn thay đổi theo capability được cô lập | Thay email template nhưng phải sửa code tính giá trong cùng module |
-| Event | Sự kiện mô tả thay đổi nghiệp vụ có ý nghĩa | Event kiểu `AnythingChanged`, `RunTask` hoặc payload chứa đối tượng nội bộ |
-| Test | Module có thể kiểm thử các invariant cốt lõi một cách rõ ràng | Test một quy tắc đơn giản kéo theo rất nhiều module không liên quan |
-| Team ownership | Có nhóm/chủ sở hữu nghiệp vụ rõ | Mỗi team bổ sung logic bất kỳ vào cùng module |
+| Module name & description | One easily explained business capability | Generic names: `misc`, `utilities`, `manager`, `shared` |
+| Responsibilities | Components work toward a shared goal | Module absorbs unrelated tasks out of "convenience" |
+| Data | Module owns the capability's data and invariants | Multiple modules directly mutate each other's internal data |
+| Use cases | Core flows center inside the module | Routine use cases hop across many modules for one simple decision |
+| Changes | Most capability changes stay isolated | Changing an email template requires editing pricing code in the same module |
+| Events | Events describe meaningful business transitions | Events like `AnythingChanged`, `RunTask`, or payloads carrying internal objects |
+| Tests | Core invariants can be tested cleanly in-module | Testing one simple rule drags in many unrelated modules |
+| Team ownership | Clear business owner/team | Every team adds arbitrary logic into the same module |
 
-**Không suy luận từ một dấu hiệu đơn lẻ.** Module shared thật sự có thể hợp lệ nếu chỉ chứa kiểu nền tảng ổn định. Một workflow liên quan nhiều module không nhất thiết là thiết kế kém nếu đó là phối hợp các năng lực tách biệt. Phải truy ra ranh giới ra quyết định và trạng thái dữ liệu.
+**Do not infer from a single signal alone.** A genuine shared module can be valid if it contains only stable foundational types. A workflow spanning multiple modules is not necessarily bad design if it coordinates distinct capabilities. Always trace decision-making boundaries and data state.
 
-## 5. Quy trình đánh giá độ kết dính từng bước
+## 5. Step-by-step cohesion evaluation workflow
 
-### Bước 1 — Xác lập nhiệm vụ chính của module
+### Step 1 — State the module's primary mission
 
-Viết một câu mô tả module theo mẫu:
+Write a one-sentence description following this pattern:
 
-> Module `orders` chịu trách nhiệm bảo đảm các quy tắc tạo, sửa và kết thúc vòng đời đơn hàng; phát sự kiện về những thay đổi trạng thái đã được ghi nhận.
+> The `orders` module is responsible for enforcing rules to create, update, and conclude the order lifecycle, and publishing events about recorded state transitions.
 
-Nếu phải dùng nhiều mệnh đề không liên quan, chẳng hạn “vừa quản lý đơn hàng, vừa gửi email, vừa quản lý chứng từ, vừa chọn kho”, hãy liệt kê chúng thành các năng lực cần xem xét tách biệt.
+If you have to chain unrelated clauses—such as "manages orders, sends emails, manages billing documents, and picks warehouses"—list them as capabilities to consider separating.
 
-### Bước 2 — Lập bản đồ class, dữ liệu và use case
+### Step 2 — Map classes, data, and use cases
 
-Lập bảng ngắn gồm các cột:
+Build a short table with these columns:
 
-| Thành phần | Vai trò | Capability | Sở hữu dữ liệu hoặc invariant? |
+| Component | Role | Capability | Owns data or invariants? |
 |---|---|---|---|
-| `Order` | Aggregate/domain entity | Orders | Có: trạng thái đơn |
-| `OrderRepository` | Lưu trữ đơn | Orders | Lưu state của orders |
-| `OrderService` | Điều phối tạo/hủy đơn | Orders | Có: quy tắc giao dịch |
-| `EmailTemplateRenderer` | Render email | Notifications | Không thuộc orders |
-| `PaymentGatewayAdapter` | Gọi provider thanh toán | Payments | Không thuộc orders |
-| `OrderPlaced` | Public event contract | Orders | Công bố việc đã tạo đơn |
+| `Order` | Aggregate/domain entity | Orders | Yes: order status |
+| `OrderRepository` | Order persistence | Orders | Stores orders state |
+| `OrderService` | Orchestrates order creation/cancellation | Orders | Yes: transaction rules |
+| `EmailTemplateRenderer` | Renders emails | Notifications | Does not belong to orders |
+| `PaymentGatewayAdapter` | Calls payment provider | Payments | Does not belong to orders |
+| `OrderPlaced` | Public event contract | Orders | Announces an order was created |
 
-Mục tiêu không phải xóa mọi dependency nội bộ. Một module kết dính tốt có thể có nhiều lớp phụ thuộc nhau hợp lý để bảo vệ cùng một quy tắc nghiệp vụ.
+The goal is not eliminating all internal dependencies. A well-cohesive module can have several classes legitimately depending on one another to uphold a shared business rule.
 
-### Bước 3 — Kiểm tra dữ liệu và invariant
+### Step 3 — Inspect data and invariants
 
-Hỏi ba câu:
+Ask three questions:
 
-1. **Ai là chủ sở hữu của sự thật nghiệp vụ?** Ví dụ, `orders` quyết định trạng thái đơn; `inventory` quyết định số lượng còn có thể bán.
-2. **Quy tắc nào bắt buộc được kiểm tra nguyên tử?** Ví dụ, không được chuyển `CANCELLED` thành `DELIVERED` trong cùng aggregate.
-3. **Module khác có đang sửa trực tiếp dữ liệu nội bộ không?** Nếu có, ranh giới ownership đang bị phá vỡ.
+1. **Who owns the business truth?** For instance, `orders` decides order status; `inventory` decides available stock quantity.
+2. **Which rules must be checked atomically?** For instance, never transitioning `CANCELLED` to `DELIVERED` within the same aggregate.
+3. **Is another module directly modifying internal data?** If yes, ownership boundaries are broken.
 
-Một tập các class dùng chung database table chưa chắc có cohesion cao. Điều quan trọng là quyền quyết định và invariant được giữ ở đâu. Ngược lại, một module có thể sở hữu nhiều bảng nếu chúng cùng biểu diễn một mô hình nghiệp vụ.
+A group of classes sharing a database table does not automatically have high cohesion. What matters is where decision authority and invariants live. Conversely, one module may own several tables if they jointly express one domain model.
 
-### Bước 4 — Phân tích luồng gọi và event
+### Step 4 — Analyze call and event flows
 
-Vẽ đường đi cho ba luồng: một luồng bình thường, một luồng thất bại, một luồng xử lý lại. Đánh dấu ranh giới transaction.
+Trace three flows: one happy path, one failure path, and one replay/retry path. Mark transaction boundaries.
 
 ```mermaid
 flowchart LR
-    subgraph O["orders: vòng đời đơn hàng"]
+    subgraph O["orders: order lifecycle"]
         A["OrderService"] --> B["Order aggregate"]
         A --> C["OrderRepository"]
         A --> D["OrderPlaced"]
     end
-    D -->|"event sau commit"| E["inventory: StockListener"]
-    D -->|"event sau commit"| F["notifications: MailListener"]
+    D -->|"post-commit event"| E["inventory: StockListener"]
+    D -->|"post-commit event"| F["notifications: MailListener"]
     E --> G["Stock reservation"]
     F --> H["Email delivery"]
 ```
 
-Sơ đồ này có **một module quyết định việc tạo đơn** và hai module thực hiện trách nhiệm riêng. Đây có thể là thiết kế kết dính tốt nếu giữ hàng và email là side effect bất đồng bộ chấp nhận được.
+This diagram has **one module deciding order creation** and two modules executing separate responsibilities. This can be a cohesive design when stock reservation and email are acceptable asynchronous side effects.
 
-Nếu yêu cầu kinh doanh là “chỉ xác nhận đơn sau khi giữ được hàng”, hãy bổ sung vòng đời trạng thái và event phản hồi như `StockReserved` / `StockReservationRejected`, hoặc chọn phối hợp đồng bộ phù hợp. Chỉ số lượng mũi tên ít hơn không đủ khẳng định kiến trúc tốt.
+If the business requirement is "confirm the order only after stock is reserved," add a state lifecycle and response events such as `StockReserved` / `StockReservationRejected`, or choose appropriate synchronous coordination. Fewer arrows alone do not prove good architecture.
 
-### Bước 5 — Đọc lịch sử thay đổi
+### Step 5 — Review change history
 
-Lấy danh sách yêu cầu thay đổi/PR/commit theo một khoảng thời gian đủ đại diện và nhóm chúng theo **năng lực nghiệp vụ**, thay vì chỉ đếm số file:
+Collect a representative sample of change requests, PRs, or commits over a meaningful period and group them by **business capability**, rather than merely counting files:
 
-- Yêu cầu “thay email template” có thể hoàn thành trong `notifications` không?
-- Yêu cầu “thêm trạng thái hủy đơn” có tập trung ở `orders` không?
-- Có class nào thường xuyên bị sửa cho các yêu cầu **không cùng một khả năng nghiệp vụ** không?
-- Những lần nhiều module thay đổi cùng nhau là do yêu cầu nghiệp vụ hợp lệ, thay đổi API/event contract hay do phụ thuộc không cần thiết?
+- Can a "change email template" request be completed entirely inside `notifications`?
+- Is an "add order cancellation status" request concentrated inside `orders`?
+- Is any class frequently edited for requests belonging to **different business capabilities**?
+- When multiple modules change together, is it due to legitimate business requirements, necessary API/event contract updates, or unnecessary coupling?
 
-Lọc các commit tự động, format toàn repository, nâng version dependency và migration cơ sở hạ tầng trước khi rút kết luận. Một commit chạm nhiều module không tự nó chứng minh cohesion thấp.
+Filter out automated commits, repo-wide formatting, dependency bumps, and infrastructure migrations before drawing conclusions. A single commit touching multiple modules does not by itself prove low cohesion.
 
-### Bước 6 — Chấm bằng rubric có thể giải thích
+### Step 6 — Score with an explainable rubric
 
-Dùng bảng đánh giá định tính ở phần tiếp theo và ghi **bằng chứng cụ thể** cho từng điểm. Không lấy rubric làm gate cứng khi thiếu bối cảnh domain.
+Use the qualitative scorecard in the next section and record **concrete evidence** for each score. Do not treat the rubric as a rigid gate without domain context.
 
-## 6. Rubric 10 điểm cho buổi review module
+## 6. A 10-point rubric for module reviews
 
-Mỗi tiêu chí chấm từ **0 đến 2** theo bằng chứng đang có:
+Score each criterion from **0 to 2** based on available evidence:
 
-- **0:** Có bằng chứng rõ ràng về vấn đề.
-- **1:** Có điểm tốt nhưng còn trường hợp ngoại lệ quan trọng hoặc bằng chứng chưa đủ.
-- **2:** Trách nhiệm và ranh giới rõ, đã kiểm chứng bằng mã/ca sử dụng.
+- **0:** Clear evidence of problems.
+- **1:** Some strengths, but important exceptions remain or evidence is insufficient.
+- **2:** Clear responsibilities and boundaries, verified by code and use cases.
 
-| Tiêu chí (0–2) | Câu hỏi cần trả lời | Bằng chứng phù hợp |
+| Criterion (0–2) | Question to answer | Appropriate evidence |
 |---|---|---|
-| **A. Mục tiêu nghiệp vụ** | Module có thể mô tả bằng một capability nhất quán không? | Danh sách use case, mô tả domain, tên class |
-| **B. Invariant và data ownership** | Quy tắc và dữ liệu lõi có chủ sở hữu rõ không? | Aggregate, repository, transaction, schema |
-| **C. Sự gắn kết của các thành phần** | Class/service trong module có cùng phục vụ trách nhiệm đó không? | Bản đồ phụ thuộc nội bộ, phân loại class theo capability |
-| **D. Khả năng cô lập thay đổi** | Thay đổi theo một capability có tập trung ở module tương ứng không? | Các PR/issue đại diện, file change history |
-| **E. Ranh giới giao tiếp** | Module dùng API/event contract rõ nghĩa, không rò chi tiết implementation? | Import graph, code listener/publisher, event payload |
+| **A. Business purpose** | Can the module be described by one cohesive capability? | Use-case list, domain description, class names |
+| **B. Invariants and data ownership** | Do core rules and data have a clear owner? | Aggregates, repositories, transactions, schema |
+| **C. Component alignment** | Do classes/services inside the module serve that same responsibility? | Internal dependency map, capability tagging of classes |
+| **D. Change isolation** | Are capability changes localized to the corresponding module? | Representative PRs/issues, file change history |
+| **E. Communication boundaries** | Does the module use clear API/event contracts without leaking implementation details? | Import graph, listener/publisher code, event payloads |
 
-**Tổng điểm minh họa = A + B + C + D + E**, tối đa 10. Có thể diễn giải sơ bộ:
+**Illustrative total = A + B + C + D + E**, max 10. Rough interpretation:
 
-| Tổng điểm | Cách sử dụng |
+| Total score | How to use |
 |---|---|
-| 0–3 | Ưu tiên điều tra các trách nhiệm đang bị trộn. |
-| 4–6 | Cần review sâu những tiêu chí bị 0 hoặc 1, làm rõ trade-off. |
-| 7–8 | Ranh giới nhìn chung hợp lý; xác minh bằng các use case khó và failure flow. |
-| 9–10 | Tín hiệu tốt; tiếp tục theo dõi khi domain và khối lượng công việc thay đổi. |
+| 0–3 | Prioritize investigating mixed responsibilities. |
+| 4–6 | Deeply review criteria scoring 0 or 1; clarify trade-offs. |
+| 7–8 | Boundaries are generally sound; verify with edge use cases and failure flows. |
+| 9–10 | Good signal; keep monitoring as domain and workload evolve. |
 
-Đây là **rubric đề xuất cho thảo luận**, không phải thang điểm chính thức của Spring Modulith và không thể áp dụng máy móc giữa các dự án. Điểm thấp ở **data ownership** đôi khi nguy hiểm hơn điểm tổng, vì nó có thể phá invariant ngay cả khi các tiêu chí khác tốt.
+This is a **discussion rubric**, not an official Spring Modulith metric, and cannot be applied mechanically across projects. A low score on **data ownership** is sometimes riskier than the total score, because it can break invariants even when other criteria look strong.
 
-### Ví dụ chấm điểm
+### Scoring example
 
-Một module giả định `orders` chứa tạo đơn, gửi email, chọn kho, tích hợp thanh toán, sử dụng repository chung và có event `OrderChanged` chứa toàn bộ entity:
+A hypothetical `orders` module handles order creation, email sending, warehouse selection, payment integration, uses shared repositories, and emits an `OrderChanged` event containing the entire entity:
 
-| Tiêu chí | Điểm ví dụ | Lý do |
-|---|---:|---|
-| A. Mục tiêu nghiệp vụ | 0 | Có nhiều capability khác nhau. |
-| B. Invariant và data ownership | 1 | Dữ liệu đơn được giữ ở đây, nhưng logic tồn kho/thanh toán bị trộn. |
-| C. Gắn kết thành phần | 0 | Nhiều class không cùng phục vụ vòng đời đơn. |
-| D. Cô lập thay đổi | 0 | Đổi email template vẫn sửa `orders`. |
-| E. Ranh giới giao tiếp | 0 | Event làm lộ entity và kết nối nhiều thành phần. |
-| **Tổng minh họa** | **1/10** | Nên lập kế hoạch refactor với kiểm thử bảo vệ nghiệp vụ. |
+| Criterion | Example score | Reason |
+|---|---|---|
+| A. Business purpose | 0 | Contains multiple distinct capabilities. |
+| B. Invariants and data ownership | 1 | Order data lives here, yet inventory/payment logic is mixed in. |
+| C. Component alignment | 0 | Many classes do not serve the order lifecycle. |
+| D. Change isolation | 0 | Changing email templates still modifies `orders`. |
+| E. Communication boundaries | 0 | Event leaks the entity and couples many components. |
+| **Illustrative total** | **1/10** | Plan a refactor backed by business-preserving tests. |
 
-Nếu chuyển email về `notifications`, tồn kho về `inventory`, thanh toán về `payments`, giữ invariant của đơn tại `orders` và dùng event rõ nghĩa, điểm **có thể** cải thiện. Cần chấm lại từ bằng chứng thực tế sau refactor, thay vì tự mặc định module được tách luôn tốt.
+Moving emails to `notifications`, stock to `inventory`, payments to `payments`, keeping order invariants in `orders`, and using well-defined events **can** improve the score. Re-score using real post-refactor evidence rather than assuming a split module is automatically better.
 
-## 7. Định lượng để hỗ trợ đánh giá, không thay thế review nghiệp vụ
+## 7. Quantifying to support evaluation, not replace domain review
 
-Không có metric nào mô tả đầy đủ cohesion của một application module. Một số số liệu sau có ích để **phát hiện điểm bất thường** và theo dõi xu hướng.
+No single metric fully captures the cohesion of an application module. Several numbers help **spot anomalies** and track trends.
 
-### 7.1. Tỷ lệ thay đổi được cô lập
+### 7.1. Isolated change ratio
 
-Trong các yêu cầu thuộc năng lực `orders`, xác định bao nhiêu yêu cầu được giải quyết chủ yếu bằng thay đổi trong `orders` và hợp đồng công khai của nó.
+Among requirements belonging to the `orders` capability, count how many are resolved primarily through changes within `orders` and its public contracts.
 
 ```text
-Tỷ lệ thay đổi cô lập
-= số yêu cầu của capability được hoàn thành mà không phải sửa
-  logic nghiệp vụ của capability khác
-  / tổng số yêu cầu đã lấy mẫu của capability
+Isolated change ratio
+= capability requests completed without editing
+  business logic of other capabilities
+  / total sampled requests for the capability
 ```
 
-Ví dụ, trong 20 yêu cầu liên quan vòng đời đơn, có 16 yêu cầu không đụng vào logic nghiệp vụ inventory/notifications/payments, tỷ lệ tham khảo là **16/20 = 80%**.
+For example, out of 20 requests related to the order lifecycle, 16 did not touch business logic in `inventory`, `notifications`, or `payments`, giving a reference ratio of **16/20 = 80%**.
 
-Đây là chỉ dấu **mức độ cô lập thay đổi**, không phải chỉ số cohesion tiêu chuẩn. Những thay đổi chính đáng về hợp đồng event hoặc workflow xuyên capability có thể khiến nhiều module cùng sửa. Cần ghi rõ mẫu, khoảng thời gian và cách phân loại.
+This indicates **change isolation**, not a standard cohesion score. Legitimate updates to event contracts or cross-capability workflows can cause multiple modules to change together. Document the sample, time window, and classification rules clearly.
 
-### 7.2. Mức độ tập trung theo capability
+### 7.2. Capability focus ratio
 
-Với mỗi class của một module, gán capability chính mà class phục vụ. Nếu module có 25 class, trong đó 18 class phục vụ orders, 4 class chuyên email và 3 class chuyên payment, cấu trúc này đáng review.
+For each class in a module, assign the primary capability it serves. If a module has 25 classes where 18 serve orders, 4 handle email, and 3 handle payments, that structure warrants review.
 
-Không nên kết luận “18/25 class = 72% cohesion”, vì class lớn và nhỏ có trọng số không giống nhau; nhiều helper có thể dùng chung hợp lý. Số liệu chỉ giúp chỉ ra những class **cần đặt câu hỏi**.
+Do not conclude "18/25 classes = 72% cohesion," since large and small classes do not carry equal weight and shared helpers may be legitimate. Numbers only highlight which classes **merit questioning**.
 
-### 7.3. Các cụm thay đổi cùng nhau
+### 7.3. Co-change clusters
 
-Quan sát các class thường thay đổi trong cùng yêu cầu nghiệp vụ (co-change). Các class `Order`, `OrderService` và `OrderPolicy` thường đổi cùng nhau cho một quy tắc trạng thái đơn có thể là một cụm kết dính. Nếu `EmailTemplateRenderer` thường đổi vì yêu cầu kênh email không liên quan đến thay đổi đơn hàng, việc nó nằm trong `orders` là nghi vấn.
+Observe which classes routinely change together for the same business requirement (co-change). `Order`, `OrderService`, and `OrderPolicy` frequently changing together for an order-status rule likely form a cohesive cluster. If `EmailTemplateRenderer` frequently changes for email-channel requests unrelated to orders, placing it inside `orders` is questionable.
 
-Cẩn thận với commit gom nhiều công việc: “cùng commit” không đồng nghĩa “cùng lý do thay đổi”. Nên đối chiếu pull request và issue nghiệp vụ.
+Watch out for bundled commits: "same commit" does not mean "same reason to change." Cross-reference pull requests and business issues.
 
-### 7.4. LCOM và dependency metrics không phải phán quyết
+### 7.4. LCOM and dependency metrics are not verdicts
 
-**LCOM (Lack of Cohesion of Methods)** vốn thường được dùng trong bối cảnh cohesion của **class**, dựa trên quan hệ giữa method và state. Không thể lấy LCOM của một class rồi suy trực tiếp ra mức độ cohesion nghiệp vụ của một Spring Modulith application module.
+**LCOM (Lack of Cohesion of Methods)** originally targets **class-level** cohesion based on method-to-field relationships. You cannot compute LCOM on a class and extrapolate directly to the business cohesion of a Spring Modulith application module.
 
-Các chỉ số `Ca` (afferent coupling), `Ce` (efferent coupling), số import xuyên module hoặc số event subscriber chủ yếu nói về **phụ thuộc và phạm vi tác động**; chúng có giá trị kết hợp nhưng không thay thế đánh giá cohesion.
+Metrics such as `Ca` (afferent coupling), `Ce` (efferent coupling), cross-module import counts, or event subscriber counts mostly describe **coupling and blast radius**; they complement cohesion analysis but never replace it.
 
-## 8. Ví dụ tái cấu trúc: từ “OrderService làm mọi thứ” đến module kết dính
+## 8. Refactoring example: from "OrderService does everything" to cohesive modules
 
-### 8.1. Trước khi tái cấu trúc
+### 8.1. Before refactoring
 
 ```java
 @Service
@@ -275,9 +275,9 @@ class OrderService {
 }
 ```
 
-Đoạn mã trên là **mô hình minh họa**, bỏ qua định nghĩa các kiểu và xử lý lỗi. Nó cho thấy một service phải biết chi tiết của nhiều năng lực. Ngoài vấn đề cohesion, việc gọi payment/email từ một transaction database **không tạo tính nguyên tử** với hệ thống ngoài. Một exception có thể rollback database dù thanh toán đã thực hiện, hoặc email được gửi rồi nhưng đơn hàng rollback.
+This code is an **illustrative sketch**, omitting type definitions and error handling. It shows one service forced to know details of multiple capabilities. Beyond cohesion issues, calling payment and email inside a database transaction **does not create atomicity** with external systems. An exception can roll back the database even after payment succeeded, or an email can be sent before the order rolls back.
 
-Trong cấu trúc package:
+In the package layout:
 
 ```text
 com.example.shop.orders
@@ -289,9 +289,9 @@ com.example.shop.orders
 └── Order
 ```
 
-Module `orders` có ít nhất bốn nhóm lý do thay đổi: đơn hàng, thanh toán, tồn kho, thông báo.
+The `orders` module has at least four groups of reasons to change: orders, payments, inventory, and notifications.
 
-### 8.2. Sau khi xác định lại trách nhiệm
+### 8.2. After reassigning responsibilities
 
 ```text
 com.example.shop
@@ -316,9 +316,9 @@ com.example.shop
         └── EmailSender
 ```
 
-Ở ví dụ này, các nghiệp vụ sau tạo đơn được mô hình hóa thành một workflow **có trạng thái**. Module `orders` có thể ghi nhận đơn mới ở trạng thái `PENDING`; trạng thái cuối cùng phụ thuộc vào các phản hồi `StockReserved`, `PaymentSucceeded` hoặc các sự kiện thất bại tương ứng. Thiết kế cần xác định rõ thứ tự nghiệp vụ và cơ chế hoàn tác/bồi hoàn phù hợp, không tự giả định payment và reservation được thực hiện nguyên tử.
+In this example, post-order-creation capabilities are modeled as a **stateful** workflow. The `orders` module can record a new order in `PENDING` state; the final status depends on `StockReserved`, `PaymentSucceeded`, or corresponding failure events. The design must explicitly define business ordering and appropriate rollback/compensation mechanisms, never assuming payment and reservation happen atomically.
 
-Event công khai có thể chỉ mang dữ liệu cần thiết:
+The public event can carry only the needed data:
 
 ```java
 package com.example.shop.orders;
@@ -329,7 +329,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, Instant occurredAt) {}
 ```
 
-Publisher phát event sau khi thay đổi dữ liệu nghiệp vụ thuộc trách nhiệm của mình:
+The publisher emits the event after updating the business data under its responsibility:
 
 ```java
 package com.example.shop.orders;
@@ -360,9 +360,9 @@ public class OrderService {
 }
 ```
 
-`OrderRepository`, `Order` và `PlaceOrderCommand` ở ví dụ này là các kiểu domain giả định; code thể hiện **ranh giới publisher** chứ chưa phải ứng dụng hoàn chỉnh.
+`OrderRepository`, `Order`, and `PlaceOrderCommand` here are hypothetical domain types; the snippet illustrates **the publisher boundary** rather than a complete application.
 
-Consumer thuộc module notifications tự xử lý trách nhiệm thông báo:
+The consumer in the `notifications` module handles notification responsibilities itself:
 
 ```java
 package com.example.shop.notifications.internal;
@@ -387,27 +387,27 @@ class NotificationListener {
 }
 ```
 
-`@ApplicationModuleListener` hỗ trợ xử lý event theo semantics giao dịch sau commit và bất đồng bộ trong hạ tầng Spring Modulith phù hợp. Cần bật async, cấu hình transaction manager/executor và cân nhắc event publication registry nếu phải phục hồi khi listener thất bại.
+`@ApplicationModuleListener` supports post-commit transactional and asynchronous event handling when backed by appropriate Spring Modulith infrastructure. Enable async processing, configure a transaction manager/executor, and consider the Event Publication Registry if recovery from listener failures is required.
 
-Chú ý phân biệt **“đã nhận đơn”** với **“đã xác nhận thanh toán/giữ hàng thành công”**. Event `OrderPlaced` không đủ cơ sở cho email “đơn đã được thanh toán”. Nếu business yêu cầu email xác nhận cuối cùng, consumer nên lắng nghe event biểu diễn đúng trạng thái cuối, ví dụ `OrderConfirmed`.
+Be careful to distinguish **"order received"** from **"payment/reservation confirmed."** `OrderPlaced` is not sufficient basis for a "your order has been paid" email. If the business requires a final confirmation email, the consumer should listen to an event representing the final state, such as `OrderConfirmed`.
 
-### 8.3. Tại sao thiết kế sau thường kết dính hơn?
+### 8.3. Why is the redesigned layout usually more cohesive?
 
-- `orders` quyết định và bảo vệ trạng thái vòng đời đơn.
-- `inventory` sở hữu cách reserve/giải phóng tồn kho.
-- `payments` sở hữu việc tích hợp provider và trạng thái giao dịch thanh toán.
-- `notifications` sở hữu template, kênh và lịch sử gửi.
-- Contract `OrderPlaced` mô tả sự kiện nghiệp vụ, không buộc consumer truy cập entity/repository của publisher.
+- `orders` decides and protects order lifecycle state.
+- `inventory` owns how stock is reserved and released.
+- `payments` owns provider integration and payment transaction states.
+- `notifications` owns templates, channels, and delivery history.
+- The `OrderPlaced` contract describes a business event without forcing consumers to access the publisher's entities or repositories.
 
-Mỗi module có lý do thay đổi rõ hơn. Tuy nhiên, **hệ thống tổng thể phức tạp hơn ở phần phối hợp nhiều bước**; cần test xử lý lỗi, trạng thái chờ, bồi hoàn và retry. Nếu một rule cần tính nhất quán tức thời, để nó trong cùng transactional boundary có thể đúng hơn việc tách chỉ để tăng điểm rubric.
+Each module has clearer reasons to change. However, **the overall system becomes more complex in coordinating multi-step flows**; you must test error handling, pending states, compensation, and retries. If a rule demands immediate consistency, keeping it within the same transactional boundary may be more accurate than splitting merely to raise a rubric score.
 
-## 9. Spring Modulith giúp đánh giá những gì?
+## 9. What does Spring Modulith help evaluate?
 
-Spring Modulith có thể **phát hiện module theo package**, xác minh phụ thuộc và hỗ trợ kiểm thử. Đây là bằng chứng kỹ thuật bổ trợ, không phải phép tính cohesion trực tiếp.
+Spring Modulith can **detect modules by package**, verify dependencies, and support testing. These provide supplementary technical evidence, not a direct cohesion score.
 
-### 9.1. Xác minh phụ thuộc kiến trúc
+### 9.1. Verifying architectural dependencies
 
-Ví dụ một test thường dùng:
+A commonly used test:
 
 ```java
 package com.example.shop;
@@ -424,13 +424,13 @@ class ArchitectureTests {
 }
 ```
 
-Lớp `ShopApplication` là ứng dụng Spring Boot trong package `com.example.shop`. Theo quy ước, các subpackage trực tiếp thường đại diện cho application module. `verify()` kiểm tra những quy tắc kiến trúc Modulith hỗ trợ, bao gồm các phụ thuộc không hợp lệ theo cấu hình module.
+`ShopApplication` is the Spring Boot application class in `com.example.shop`. By convention, direct subpackages typically represent application modules. `verify()` checks architectural rules supported by Modulith, including invalid dependencies per module configuration.
 
-Ví dụ, module `notifications` nên import `orders.OrderPlaced` (API công khai) thay vì `orders.internal.OrderRepository`. Nếu `verify()` PASS, điều đó **không chứng minh** toàn bộ class trong `orders` cùng phục vụ một capability.
+For example, `notifications` should import `orders.OrderPlaced` (public API) rather than `orders.internal.OrderRepository`. If `verify()` PASSES, that **does not prove** all classes inside `orders` serve a single capability.
 
-### 9.2. Kiểm thử tập trung vào một module
+### 9.2. Focused testing on a single module
 
-Có thể sử dụng `@ApplicationModuleTest` để khởi tạo context kiểm thử cho module và đánh giá các use case của nó:
+You can use `@ApplicationModuleTest` to bootstrap a test context for a module and evaluate its use cases:
 
 ```java
 package com.example.shop.orders;
@@ -460,136 +460,135 @@ class OrderModuleTests {
 }
 ```
 
-`OrderFixtures.validCommand()` chỉ là tên fixture minh họa, cần được định nghĩa trong dự án thực tế. Test trên xác nhận **publisher phát event**, chưa xác nhận consumer async đã xử lý hay registry đã đánh dấu publication hoàn tất.
+`OrderFixtures.validCommand()` is merely an illustrative fixture helper to define in a real project. This test verifies that **the publisher emits the event**, not that an async consumer handled it or that the registry marked the publication completed.
 
-Khi đánh giá cohesion, hãy dùng test module để hỏi: “Các use case và invariant cốt lõi của module có thể được diễn đạt và kiểm thử nhất quán ngay tại module này không?” Nếu test đơn hàng luôn phải dựng cả mail sender, payment adapter và inventory persistence chỉ để kiểm tra một quy tắc đơn hàng, đó là dấu hiệu đáng điều tra. Dù vậy, dependency test phức tạp cũng có thể đến từ thiết lập Spring context chưa tối ưu; cần phân biệt vấn đề kiểm thử với vấn đề kiến trúc.
+When evaluating cohesion, use module tests to ask: "Can this module's core use cases and invariants be expressed and tested consistently right inside this module?" If an order test always has to spin up the mail sender, payment adapter, and inventory persistence just to check a single order rule, that is a signal worth investigating. Still, complex test dependencies can also come from suboptimal Spring context setup; distinguish test configuration issues from architectural problems.
 
-### 9.3. Dùng biểu đồ module và luồng sự kiện để review
+### 9.3. Using module diagrams and event flows in reviews
 
-Các tính năng tài liệu hóa cấu trúc module của Spring Modulith, khi được cấu hình theo phiên bản đang dùng, giúp thấy các dependency và kiểu tương tác giữa module. Khi review:
+Spring Modulith's module documentation features, when configured for your version, reveal dependencies and interaction types between modules. During reviews:
 
-1. Xem module có import API của module khác một cách có chủ đích không.
-2. Xem sự kiện xuất hiện trong luồng nghiệp vụ có đúng **chủ sở hữu** và **ý nghĩa** không.
-3. Đối chiếu dependency thực tế với mục tiêu một capability cho mỗi module.
-4. Kiểm tra các class nhận/ phát event có mang quá nhiều nhiệm vụ tích hợp không.
+1. Check whether modules import another module's API intentionally.
+2. Check whether events in business flows have the right **owner** and **semantics**.
+3. Compare actual dependencies against the goal of one capability per module.
+4. Check whether event-publishing or event-receiving classes carry too many integration responsibilities.
 
-Không dùng số lượng event như một thước đo cohesion. Một module có nhiều event hợp lý cho một lifecycle vẫn có thể kết dính cao; một module với đúng một event `GenericChanged` vẫn có thể che giấu nhiều trách nhiệm khác nhau.
+Do not use event count as a measure of cohesion. A module with multiple well-justified lifecycle events can still be highly cohesive; a module with a single `GenericChanged` event can still hide multiple unrelated responsibilities.
 
-## 10. Kiểm tra độ kết dính qua giao tiếp bằng application events
+## 10. Checking cohesion across application event communication
 
-Application events giúp giảm coupling tại điểm gọi, nhưng **không tự sửa được module thiếu cohesion**. Cần phân biệt bốn tình huống.
+Application events reduce coupling at the call site, yet **cannot fix a low-cohesion module on their own**. Distinguish four cases.
 
-### 10.1. Event mô tả một thực tế nghiệp vụ
+### 10.1. Events describing a business fact
 
-`OrderPlaced`, `PaymentSucceeded` hay `StockReservationRejected` nói rõ điều **đã xảy ra** và module nào có thẩm quyền phát biểu. Consumer có thể phản ứng trong phạm vi trách nhiệm của mình.
+`OrderPlaced`, `PaymentSucceeded`, or `StockReservationRejected` clearly state **what happened** and which module has the authority to assert it. Consumers can react within their own scope of responsibility.
 
-Event contract nên ổn định, vừa đủ dữ liệu và tránh chuyển trực tiếp entity có lazy loading hoặc object reference nội bộ. Payload mang `orderId` có thể được dùng để truy vấn qua public API khi thực sự cần, nhưng tránh khiến consumer phụ thuộc vào repository private của publisher.
+Event contracts should be stable, carry just enough data, and avoid directly passing entities with lazy loading or internal object references. Payloads carrying `orderId` can be used to query a public API when genuinely needed, while avoiding coupling consumers to the publisher's private repository.
 
-### 10.2. Event thay thế cho lời gọi nội bộ quá mức
+### 10.2. Events overused to replace internal calls
 
-Nếu `OrderService` phát `CalculateTotalRequested` và một listener cùng module nhận để tính toán bắt buộc trước khi trả kết quả, luồng điều khiển trở nên khó theo dõi mà không giúp cohesion. Một phép gọi method/domain service đồng bộ trong cùng module thường rõ nghĩa hơn.
+If `OrderService` emits `CalculateTotalRequested` and a listener in the same module handles it to perform a mandatory calculation before returning a result, control flow becomes hard to follow without improving cohesion. A synchronous method or domain-service call inside the same module is usually clearer.
 
-Dùng event khi có **sự kiện nghiệp vụ** với producer/consumer độc lập hoặc nhu cầu xử lý sau commit. Không cần biến mọi method call thành sự kiện.
+Use events when there is a **business event** with independent producers/consumers or a need for post-commit handling. There is no need to turn every method call into an event.
 
-### 10.3. Event tạo ra workflow nghiệp vụ xuyên module
+### 10.3. Events forming a cross-module business workflow
 
-Một đơn hàng có thể đi qua các trạng thái `PENDING` → `RESERVED` → `PAID` → `CONFIRMED`. Điều này vẫn có thể giữ cohesion cao ở từng module nếu:
+An order may transition through `PENDING` → `RESERVED` → `PAID` → `CONFIRMED`. High cohesion in each module can still be maintained if:
 
-- Mỗi module sở hữu **trạng thái và quy tắc** của capability riêng.
-- Cơ chế phối hợp có người chịu trách nhiệm rõ ràng, xử lý được thứ tự sự kiện, timeout và các nhánh lỗi.
-- Consumer idempotent khi nhận lại event do retry/replay.
-- Không module nào sửa trực tiếp dữ liệu nội bộ của module khác.
+- Each module owns the **state and rules** of its own capability.
+- The coordination mechanism has clear accountability and handles event ordering, timeouts, and failure branches.
+- Consumers are idempotent when receiving redelivered events from retries or replay.
+- No module directly modifies another module's internal data.
 
-Nếu listener ở mọi nơi đều phải hiểu toàn bộ logic kinh doanh của các module khác, đó là dấu hiệu ranh giới capability chưa hợp lý hoặc choreography đã trở nên khó kiểm soát.
+If listeners everywhere must understand the entire business logic of other modules, capability boundaries are misaligned or choreography has become unmanageable.
 
-### 10.4. Tách module nhưng rò rỉ invariant
+### 10.4. Splitting modules while leaking invariants
 
-Ví dụ `orders` tạo đơn `CONFIRMED` ngay khi publish `OrderPlaced`, còn `inventory` có thể thất bại khi giữ hàng sau commit. Khi business định nghĩa “CONFIRMED = đã bảo đảm có hàng”, invariant đã bị vi phạm.
+For example, `orders` creates a `CONFIRMED` order immediately when publishing `OrderPlaced`, while `inventory` may fail to reserve stock post-commit. When the business defines "`CONFIRMED` = stock guaranteed," an invariant has been violated.
 
-Cách sửa không nhất thiết là gộp lại mọi class; có thể điều chỉnh trạng thái đơn, phối hợp quy trình, hoặc dùng gọi đồng bộ khi điều kiện nhất quán bắt buộc. **Đánh giá cohesion luôn phải gắn với tính đúng đắn nghiệp vụ**, không chỉ với cách chia package.
+The fix does not always require merging classes back together; you can adjust order states, coordinate the workflow, or use synchronous calls when consistency must be immediate. **Evaluating cohesion must always stay anchored to business correctness**, not merely package splits.
 
-## 11. Cân bằng độ kết dính với độ phức tạp vận hành
+## 11. Balancing cohesion with operational complexity
 
-### 11.1. Khi nào nên tách module?
+### 11.1. When should you split a module?
 
-Xem xét tách khi có đồng thời nhiều bằng chứng:
+Consider splitting when multiple pieces of evidence align:
 
-- Hai nhóm use case có mục tiêu và chủ sở hữu dữ liệu khác nhau.
-- Lịch sử thay đổi cho thấy chúng thường thay đổi vì những lý do độc lập.
-- Dữ liệu và invariant của chúng có thể được quản lý qua ranh giới công khai rõ ràng.
-- Giao tiếp qua API hoặc application events có semantics xử lý lỗi rõ.
-- Lợi ích về bảo trì và kiểm thử lớn hơn chi phí phối hợp.
+- Two groups of use cases have distinct purposes and data owners.
+- Change history shows they usually change for independent reasons.
+- Their data and invariants can be governed across clear public boundaries.
+- Communication via APIs or application events has clear error-handling semantics.
+- Maintainability and testing gains outweigh coordination overhead.
 
-Nếu chưa trả lời được ownership và transaction boundary, chuyển class sang package mới có thể chỉ là **tách về mặt hình thức**.
+If ownership and transaction boundaries are not yet clear, moving classes into new packages may only be a **cosmetic split**.
 
-### 11.2. Khi nào nên gộp module?
+### 11.2. When should you merge modules?
 
-Có thể gộp hoặc điều chỉnh ranh giới khi:
+Consider merging or adjusting boundaries when:
 
-- Hai module luôn phải cùng thay đổi vì một invariant đơn nhất.
-- Hầu hết các use case cần gọi qua lại đồng bộ, liên tục và chặt chẽ.
-- Phần lớn event chỉ mô phỏng các bước method call nội bộ.
-- Cần transaction nguyên tử cho hành vi cốt lõi mà thiết kế phân tách đang cố mô phỏng sai.
-- Không phân định được chủ sở hữu dữ liệu, bất chấp đã thử thiết kế public API.
+- Two modules always change together for a single shared invariant.
+- Most use cases require tight, continuous, back-and-forth synchronous calls.
+- Most events merely mimic internal method-call steps.
+- Core behavior requires an atomic transaction that the split design is awkwardly simulating.
+- A single data owner cannot be identified despite attempts to design public APIs.
 
-Gộp không có nghĩa tăng coupling tùy tiện. Mục tiêu là tạo ranh giới **trung thực với domain** hơn.
+Merging does not mean arbitrarily increasing coupling. The goal is creating boundaries **truer to the domain**.
 
-### 11.3. Tránh chia module quá nhỏ
+### 11.3. Avoid overly granular modules
 
-Một module chứa một entity, một repository hoặc một event đơn lẻ không mặc nhiên kết dính hơn. Phân mảnh quá mức dẫn đến nhiều interface, event, transaction boundary, dependency và test setup. Hãy cân nhắc **độ lớn của một business capability**, thay vì đặt mục tiêu “mỗi class thành một module”.
+A module containing a single entity, repository, or event is not inherently more cohesive. Over-fragmentation multiplies interfaces, events, transaction boundaries, dependencies, and test setups. Think in terms of **the size of a business capability**, rather than aiming for "one class per module."
 
-### 11.4. Tránh module `common` phình to
+### 11.4. Avoid bloating a `common` module
 
-Những thành phần ổn định, mang tính kỹ thuật thật sự có thể chia sẻ. Tuy vậy, khi `common` chứa `OrderCalculator`, `PaymentRules`, `StockPolicy` và `EmailTemplate`, nó đã trở thành nơi gom nhiều trách nhiệm không liên quan.
+Truly technical, stable components can be shared. However, when `common` holds `OrderCalculator`, `PaymentRules`, `StockPolicy`, and `EmailTemplate`, it has become a catch-all for unrelated responsibilities.
 
-Review từng class bằng câu hỏi: “Điều gì khiến class này thay đổi, và capability nào sở hữu quyết định đó?” Sau đó di chuyển về module tương ứng; chỉ giữ những abstraction thật sự dùng chung và đủ ổn định.
+Review each class by asking: "What makes this class change, and which capability owns that decision?" Then move it back to its rightful module; keep only genuinely shared, sufficiently stable abstractions.
 
-## 12. Checklist review và bài thực hành
+## 12. Review checklist and hands-on exercises
 
-### Checklist trước khi kết luận
+### Pre-conclusion checklist
 
-- [ ] Có thể mô tả module bằng một năng lực nghiệp vụ nhất quán.
-- [ ] Các class trọng tâm phục vụ cùng use case, dữ liệu và quy tắc.
-- [ ] Invariant quan trọng có chủ sở hữu và transaction boundary xác định.
-- [ ] Những thay đổi không liên quan có thể phát triển tương đối độc lập.
-- [ ] Không có module khác sửa trực tiếp repository/entity nội bộ.
-- [ ] Event contract mô tả kết quả nghiệp vụ và không làm lộ implementation.
-- [ ] Listener sau commit không bị coi nhầm là xử lý đồng bộ nguyên tử.
-- [ ] Có cách xử lý event trùng, thất bại, replay và publication tồn đọng khi nghiệp vụ yêu cầu.
-- [ ] `ApplicationModules.verify()` PASS với ranh giới module đã định nghĩa.
-- [ ] Rubric được ghi kèm bằng chứng và các ngoại lệ nghiệp vụ được giải thích.
+- [ ] The module can be described by one consistent business capability.
+- [ ] Core classes serve the same use cases, data, and rules.
+- [ ] Key invariants have a defined owner and transaction boundary.
+- [ ] Unrelated changes can evolve relatively independently.
+- [ ] No other module directly edits internal repositories or entities.
+- [ ] Event contracts describe business outcomes without leaking implementations.
+- [ ] Post-commit listeners are not mistaken for atomic synchronous execution.
+- [ ] Duplicate events, failures, replay, and stale publications are handled when required by the business.
+- [ ] `ApplicationModules.verify()` PASSES for the defined module boundaries.
+- [ ] The rubric is documented with evidence and business exceptions are explained.
 
-### Bài tập 1 — Đánh giá module đang quá tải
+### Exercise 1 — Evaluate an overloaded module
 
-Cho hệ thống có package `sales` gồm `OrderEntity`, `OrderRepository`, `OrderService`, `MailSender`, `StockUpdater`, `PaymentProviderClient`. Hãy lập bảng capability cho từng class, chấm rubric 5 tiêu chí và đề xuất cấu trúc module sau khi review. Chỉ rõ phần nào phải được xử lý trong transaction tạo đơn, phần nào có thể xử lý sau commit.
+Given a system with a `sales` package containing `OrderEntity`, `OrderRepository`, `OrderService`, `MailSender`, `StockUpdater`, and `PaymentProviderClient`. Build a capability table for each class, score the 5-criterion rubric, and propose a post-review module structure. Specify which parts must run inside the order-creation transaction and which can run post-commit.
 
-**Gợi ý:** Có thể đề xuất `orders`, `inventory`, `payments`, `notifications`. Nhưng trước khi chuyển xử lý thanh toán hoặc giữ hàng thành bất đồng bộ, phải làm rõ trạng thái đơn hàng và các invariant bắt buộc.
+**Hint:** You might propose `orders`, `inventory`, `payments`, and `notifications`. Before making payment or stock reservation asynchronous, clarify order states and mandatory invariants.
 
-### Bài tập 2 — So sánh hai cách dùng event
+### Exercise 2 — Compare two event patterns
 
-Xét hai phương án:
+Consider two options:
 
-**Phương án A:** `orders` phát `OrderPlaced` sau khi lưu đơn, `notifications` lắng nghe để gửi email “đã tiếp nhận đơn”.
+**Option A:** `orders` publishes `OrderPlaced` after saving the order; `notifications` listens to send an "order received" email.
 
-**Phương án B:** `orders` phát lần lượt `CalculatePriceRequested`, `ValidateAddressRequested` và `SaveOrderRequested` để các listener hoàn thành ba bước bắt buộc trước khi `placeOrder()` trả kết quả.
+**Option B:** `orders` sequentially publishes `CalculatePriceRequested`, `ValidateAddressRequested`, and `SaveOrderRequested` so listeners complete three mandatory steps before `placeOrder()` returns.
 
-Hãy trả lời phương án nào phù hợp hơn với giao tiếp bằng application events và vì sao. Đánh giá rủi ro khi các bước của B chạy sau commit hoặc bất đồng bộ.
+Answer which option better fits application-event communication and why. Assess the risks if Option B's steps execute post-commit or asynchronously.
 
-**Gợi ý:** A là sự kiện nghiệp vụ có side effect tương đối độc lập. B giống phân tán một transaction và một use case cốt lõi thành nhiều bước điều khiển khó kiểm soát; nên xem lại ranh giới module và các lời gọi đồng bộ.
+**Hint:** A is a business event with relatively independent side effects. B resembles scattering one transaction and one core use case across hard-to-control steps; review module boundaries and synchronous calls instead.
 
-### Bài tập 3 — Đối chiếu với lịch sử thay đổi
+### Exercise 3 — Cross-check with change history
 
-Lấy 10–20 thay đổi nghiệp vụ đại diện của một ứng dụng, nhóm theo capability và tính tỷ lệ thay đổi cô lập theo định nghĩa trong mục 7.1. Chọn ba thay đổi xuyên module và giải thích chúng đến từ:
+Take 10–20 representative business changes from an application, group them by capability, and compute the isolated change ratio as defined in Section 7.1. Pick three cross-module changes and explain whether they stem from:
 
-1. Sự phối hợp nghiệp vụ hợp lệ.
-2. Thay đổi event/API contract cần thiết.
-3. Một ranh giới trách nhiệm chưa đúng.
+1. Valid business coordination.
+2. Necessary event/API contract evolution.
+3. A misaligned responsibility boundary.
 
-Từ đó đề xuất **một** refactor có giá trị cao và viết các kiểm thử cần giữ ổn định trước/sau refactor.
+From there, propose **one** high-value refactoring and write the tests that must remain stable before and after refactoring.
 
-## 13. Ghi nhớ trọng tâm
+## 13. Key takeaways
 
-**Độ kết dính cao** nghĩa là các thành phần trong module cùng thực hiện một trách nhiệm nghiệp vụ rõ ràng, có dữ liệu và invariant được sở hữu nhất quán, cùng thay đổi vì những lý do gần nhau. Đánh giá cohesion phải bắt đầu từ domain và bằng chứng thực tế; đếm số class, import hay event chỉ hỗ trợ phát hiện dấu hiệu bất thường.
+**High cohesion** means components within a module collaborate on one clear business responsibility, have consistently owned data and invariants, and change together for closely aligned reasons. Cohesion evaluation must start from the domain and concrete evidence; counting classes, imports, or events only helps spot anomalies.
 
-Trong **Spring Modulith Application Events**, dùng application events để các module có trách nhiệm riêng giao tiếp qua hợp đồng rõ nghĩa, đặc biệt ở các side effect có thể chạy sau commit. Khi tái cấu trúc, phải bảo vệ các invariant đồng bộ, transaction boundary, idempotency và khả năng phục hồi publication. Công cụ Spring Modulith giúp **kiểm tra ranh giới và kiểm thử hành vi**; trách nhiệm quyết định một ranh giới module có thực sự kết dính vẫn thuộc về thiết kế nghiệp vụ của đội phát triển.
-
+In **Spring Modulith Application Events**, use application events so modules with distinct responsibilities communicate through well-defined contracts, especially for side effects that can run post-commit. When refactoring, protect synchronous invariants, transaction boundaries, idempotency, and publication recovery. Spring Modulith tooling helps **verify boundaries and test behavior**; deciding whether a module boundary is truly cohesive still rests on the development team's domain design.

@@ -1,39 +1,39 @@
-# Reject hoặc delay request mới trong Spring Batch
+# Rejecting or Delaying New Requests in Spring Batch
 
-## 1. Khi thêm request chỉ làm hệ thống chậm và dễ lỗi hơn
+## 1. When Adding Requests Only Makes the System Slower and More Error-Prone
 
-Một dịch vụ dữ liệu chạy Spring Batch nhận lệnh xử lý file từ API và scheduler. Bình thường bốn worker có thể hoàn tất khoảng 40 file/phút. Khi đối tác gửi đột ngột 1.500 file, manager tiếp tục khởi chạy job, mỗi job tạo nhiều partition và worker cố đọc/ghi PostgreSQL. Số connection đang dùng chạm trần, lock wait tăng, hàng đợi broker kéo dài, retry nối tiếp retry. Sau 20 phút, ít file hoàn tất hơn khi hệ thống chỉ nhận một lượng công việc vừa sức.
+A data service running Spring Batch receives file-processing requests from an API and a scheduler. Normally, four workers finish roughly 40 files/minute. When a partner suddenly sends 1,500 files, the manager keeps launching jobs, each job spawns partitions, and workers race to read/write PostgreSQL. Active connections hit the ceiling, lock waits spike, broker queues lengthen, and retries trigger more retries. After 20 minutes, fewer files finish than when the system admits only a sustainable workload.
 
-Ở thời điểm đó, câu hỏi quan trọng **không** phải “có thể tạo thêm bao nhiêu thread?” mà là:
+At that moment, the critical question is **not** "how many more threads can we spawn?" but rather:
 
-> **Khi hệ thống đã đến giới hạn an toàn, một request mới nên bị từ chối ngay hay được nhận để xử lý trễ hơn? Ai chịu trách nhiệm bảo đảm request không mất hoặc không chạy hai lần?**
+> **Once the system reaches its safe capacity limit, should a new request be rejected immediately or accepted to be processed later? Who is responsible for ensuring requests are neither lost nor run twice?**
 
-Đó là bài toán **admission control** và **backpressure**.
+That is the problem of **admission control** and **backpressure**.
 
-Bài **“Reject hoặc delay request mới”** thuộc chương **Backpressure** của module `SPRING_BATCH_SCALING_OPERATIONS`. Module giúp mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và mô hình xử lý phân tán; người học đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và chọn kiến trúc theo tài nguyên thực tế.
+The lesson **"Rejecting or Delaying New Requests"** belongs to the **Backpressure** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. The module teaches how to scale Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed processing models; learners measure bottlenecks, ensure thread safety, preserve retry/restart semantics, operate jobs, and choose architectures suited to real resources.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **reject**, **delay**, **queue**, **throttle**, **retry** và **pause consumer**.
-2. Chọn chính sách cho API, scheduler, manager, partition handler, worker và broker theo cùng một ngân sách tài nguyên.
-3. Trả HTTP `429/503` và `Retry-After` đúng nghĩa, không nhầm `202 Accepted` với `JobExecution.COMPLETED`.
-4. Xây **bounded executor** và hiểu hạn chế của một semaphore/queue chỉ tồn tại trong một JVM.
-5. Thiết kế **durable job-request queue** có idempotency key, lease, retry, expiry, dead-letter và fencing khi cần.
-6. Áp backpressure cho remote partitioning/chunking mà không làm hỏng checkpoint hoặc xử lý trùng.
-7. Đặt timeout, backoff/jitter, công bằng theo tenant và SLO về thời gian chờ.
-8. Viết kiểm thử quá tải, crash, double submit và recovery với business reconciliation.
+1. Distinguish **reject**, **delay**, **queue**, **throttle**, **retry**, and **pause consumer**.
+2. Choose policies for APIs, schedulers, managers, partition handlers, workers, and brokers under one shared resource budget.
+3. Return HTTP `429`/`503` and `Retry-After` accurately without confusing `202 Accepted` with `JobExecution.COMPLETED`.
+4. Build a **bounded executor** and understand the limits of a semaphore/queue existing in only one JVM.
+5. Design a **durable job-request queue** with idempotency keys, leases, retries, expiry, dead-lettering, and fencing when required.
+6. Apply backpressure to remote partitioning/chunking without breaking checkpoints or causing duplicate processing.
+7. Set timeouts, backoff/jitter, per-tenant fairness, and wait-time SLAs/SLOs.
+8. Write overload, crash, double-submit, and recovery tests with business reconciliation.
 
-**Phiên bản ví dụ:** Java 17+, Spring Batch 5.2.x, Spring Boot 3.x, Spring JDBC, HikariCP và PostgreSQL. Có đoạn dành cho Spring Batch Integration/remote worker và broker; các API/behavior phụ thuộc phiên bản, transport và cấu hình triển khai. Nguyên tắc chung áp dụng cho Spring Batch 6.x, nhưng phải đối chiếu API và cách điều phối thực tế thay vì copy cấu hình 5.x không kiểm chứng.
+**Example versions:** Java 17+, Spring Batch 5.2.x, Spring Boot 3.x, Spring JDBC, HikariCP, and PostgreSQL. Some snippets target Spring Batch Integration/remote workers and brokers; exact APIs/behaviors depend on version, transport, and deployment config. General principles carry over to Spring Batch 6.x, yet always verify actual APIs and orchestration semantics rather than copying 5.x settings blindly.
 
-## 2. Vì sao một queue không giới hạn không phải backpressure?
+## 2. Why Is an Unbounded Queue Not Backpressure?
 
-Giả sử phía gửi tạo request ở tốc độ `\lambda=100` request/giây, trong khi hệ thống chỉ hoàn tất `\mu=40` request/giây. Nếu vẫn chấp nhận mọi request:
+Suppose the sender produces requests at rate `\lambda=100` requests/second, while the system completes only `\mu=40` requests/second. If it continues accepting every request:
 
 \[
 \Delta Q \approx (\lambda-\mu)\,\Delta t
 \]
 
-Sau 60 giây, backlog có thể tăng khoảng `(100-40)×60=3.600` request (ước lượng khi rate gần như ổn định và không có lỗi). Mỗi request còn chiếm metadata, memory, queue storage, message, log và thời gian quan sát.
+After 60 seconds, backlog grows by roughly `(100-40)×60=3,600` requests (assuming near-steady rates and zero errors). Each request also consumes metadata, memory, queue storage, messages, logs, and observability overhead.
 
 ~~~mermaid
 flowchart LR
@@ -43,32 +43,32 @@ flowchart LR
     W --> D[(Database / downstream)]
 ~~~
 
-**Queue chỉ dịch chuyển thời điểm thực thi.** Nó không tạo ra năng lực xử lý mới. Nếu tốc độ nhận liên tục vượt tốc độ phục vụ, backlog, queue age và thời gian chờ tăng cho đến khi một tài nguyên khác cạn.
+**A queue only shifts when execution happens.** It creates zero new processing capacity. If intake persistently exceeds service rate, backlog, queue age, and wait time climb until another resource runs out.
 
-Trong hệ thống tương đối ổn định, định luật Little:
+In a relatively steady-state system, Little's Law gives:
 
 \[
 L=\lambda W
 \]
 
-với `L` là số request trung bình trong hệ thống, `\lambda` throughput thực tế và `W` thời gian một request nằm trong hệ thống. Công thức mô tả quan hệ trung bình ở trạng thái ổn định; **không dùng để tính chính xác một burst, một queue đang tăng vô hạn hoặc hệ thống có retry storm**.
+where `L` is average requests in the system, `\lambda` is actual throughput, and `W` is average residence time. The formula describes steady-state averages; **never use it to predict bursts precisely, unboundedly growing queues, or systems in retry storms**.
 
-### Bốn kiểu phản ứng khi downstream không theo kịp
+### Four Ways to Respond When Downstream Cannot Keep Up
 
-| Chiến lược | Hành vi | Khi nào phù hợp |
+| Strategy | Behavior | Suitable When |
 |---|---|---|
-| **Reject immediately** | Không nhận công việc mới; trả lỗi tạm thời với hướng dẫn retry | Năng lực hết, request có thể gửi lại, không có durable queue được cam kết |
-| **Accept and delay durably** | Ghi yêu cầu vào storage bền vững rồi trả receipt; xử lý sau | Công việc phải được giữ lại, chấp nhận queue wait và có cơ chế recovery |
-| **Pause/throttle upstream** | Chậm nhận request/giảm polling/consumer concurrency hoặc hạn chế producer | Có thể điều khiển nguồn và không cần thải bỏ dữ liệu |
-| **Shed lower-priority work** | Từ chối/hoãn các việc ít quan trọng theo SLA | Có các cấp ưu tiên minh bạch và giới hạn fairness |
+| **Reject immediately** | Refuses new work; returns temporary error with retry guidance | Capacity is exhausted, caller can retry, and no durable queue is promised |
+| **Accept and delay durably** | Persists request to durable storage and returns a receipt; processes later | Work must be retained, queue wait is acceptable, and recovery exists |
+| **Pause/throttle upstream** | Slows request intake, polling, consumer concurrency, or producer pace | Source is controllable and data must not be dropped |
+| **Shed lower-priority work** | Rejects/defers less critical work per SLA | Clear priority tiers and fairness bounds exist |
 
-**Một request bị từ chối không nên được ghi nhận là một job đã nhận.** Ngược lại, một request đã được chấp nhận để xử lý trễ cần có một **durable ownership record** và trạng thái có thể tra cứu ngay cả khi API process crash.
+**A rejected request must never be recorded as an accepted job.** Conversely, an accepted-for-delay request needs a **durable ownership record** and queryable status even if the API process crashes.
 
-## 3. Ý nghĩa chính xác của reject, delay và retry
+## 3. Exact Meanings of Reject, Delay, and Retry
 
-### 3.1. Reject: chưa nhận nghĩa vụ xử lý
+### 3.1. Reject: No Processing Obligation Accepted
 
-Ví dụ một API nhận yêu cầu khởi chạy batch, hiện không còn capacity hoặc đã hết quota. API trả:
+Suppose a batch-launch API is out of capacity or quota. The API returns:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -78,19 +78,19 @@ Content-Type: application/json
 {"code":"ADMISSION_LIMIT","message":"Capacity temporarily unavailable"}
 ~~~
 
-Response chỉ minh họa **protocol**. `Retry-After: 30` là gợi ý thử lại sau khoảng 30 giây, **không phải cam kết** hệ thống sẽ nhận ngay khi hết 30 giây. Client cần exponential backoff, jitter, retry budget và idempotency key.
+This response illustrates the **protocol**. `Retry-After: 30` advises retrying after roughly 30 seconds—**it is not a guarantee** that capacity will be free at second 30. Clients still need exponential backoff, jitter, retry budgets, and idempotency keys.
 
-Trong HTTP:
+In HTTP:
 
-- `429 Too Many Requests` thường phù hợp khi một client/tenant vượt rate hoặc quota.
-- `503 Service Unavailable` thường phù hợp khi service chung tạm không đủ capacity hoặc dependency outage; cũng có thể kèm `Retry-After`.
-- `409 Conflict` phù hợp khi request mâu thuẫn với state/business rule, **không** thay thế `429` cho overload.
-- `400/422` dùng cho dữ liệu không hợp lệ tùy API contract; **không** retry như lỗi tải.
-- Với cùng idempotency key và **cùng nội dung**, ưu tiên trả receipt/trạng thái của yêu cầu trước nếu nó đã được nhận; đừng tạo job thứ hai chỉ vì client retry.
+- `429 Too Many Requests` fits when a client/tenant exceeds its rate or quota.
+- `503 Service Unavailable` fits when the service overall lacks capacity or has a dependency outage; it may also carry `Retry-After`.
+- `409 Conflict` fits when a request conflicts with state/business rules—**not** as a substitute for `429` under overload.
+- `400`/`422` indicate invalid payloads per API contract; **never** retry them as load errors.
+- With the same idempotency key and **identical payload**, return the existing receipt/status if already accepted; never spawn a second job just because the client retried.
 
-### 3.2. Delay: đã nhận nghĩa vụ, chưa thực thi
+### 3.2. Delay: Obligation Accepted, Execution Deferred
 
-Một hệ thống có durable queue có thể trả:
+A system backed by a durable queue can return:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -104,53 +104,53 @@ Content-Type: application/json
 }
 ~~~
 
-`202 Accepted` **không có nghĩa job đã `COMPLETED`**. Nó chỉ nên được trả sau khi yêu cầu đã được lưu/đăng hàng bền vững theo contract. API cần cung cấp endpoint xem trạng thái, cơ chế hủy nếu có và thời hạn/SLO dự kiến. Nếu durable persistence thất bại, không được trả `202` rồi giữ request chỉ trong JVM.
+`202 Accepted` **does not mean the job is `COMPLETED`**. Return it only after the request is durably saved/queued per contract. The API should provide a status endpoint, cancellation if supported, and expected deadlines/SLOs. If durable persistence fails, never return `202` and hold the request only inside JVM memory.
 
-### 3.3. Retry: một lần cố gắng mới, không phải admission mới
+### 3.3. Retry: Another Attempt, Not a New Admission
 
-Client retry cùng logical request cần **cùng idempotency key**. Nếu đã có receipt thì trả về receipt cũ hoặc trạng thái tương ứng, không tự tạo `JobInstance` mới. Worker retry một chunk hoặc broker redelivery là cơ chế **phục hồi execution đã nhận**, khác với client gửi **một job mới**.
+A client retrying the same logical request must reuse **the same idempotency key**. If a receipt already exists, return that receipt or current status rather than creating a new `JobInstance`. Worker chunk retries or broker redeliveries are **recovery mechanisms for already-accepted execution**, distinct from a client submitting **a brand-new job**.
 
-**Không retry vô hạn:** nếu 100 worker cùng bị Hikari timeout rồi thử lại ngay, hàng chờ connection và DB lock chỉ tăng. Chọn bounded attempts, exponential backoff + jitter, retryable classification và quan sát DLQ/FAILED requests.
+**Never retry infinitely:** if 100 workers hit Hikari timeouts and retry immediately, connection wait lines and DB locks only worsen. Use bounded attempts, exponential backoff + jitter, retryable classification, and monitoring for DLQ/`FAILED` requests.
 
-## 4. Chọn reject hay delay theo contract và tài nguyên
+## 4. Choosing Reject vs. Delay Based on Contract and Resources
 
-Không có một chính sách phù hợp cho mọi nhóm công việc:
+No single policy fits every workload:
 
-| Bối cảnh | Nên ưu tiên | Ràng buộc cần ghi rõ |
+| Context | Preferred Choice | Constraints to Specify |
 |---|---|---|
-| API preview không quan trọng, người gọi có thể retry | **Reject** khi quota/capacity hết | HTTP 429/503, Retry-After, idempotency |
-| File kế toán bắt buộc phải xử lý | **Durable delay** trong budget | Receipt, queue TTL, alert nếu quá hạn, idempotent worker |
-| Job chỉ có giá trị trước cutoff thời gian | Delay **có deadline** hoặc reject khi không còn cơ hội hoàn tất | Tránh trả 202 rồi hết hạn âm thầm |
-| Scheduler chạy mỗi đêm, không muốn overlap | Delay lịch chạy mới hoặc coalesce theo business key | Phân biệt skip trùng lịch và bỏ mất business input |
-| Một tenant tạo quá nhiều job | Rate limit/quota riêng tenant | Fairness, không cho tenant ấy chiếm toàn bộ queue |
-| PostgreSQL bị lock/WAL/IO bão hòa | Giảm worker concurrency và hạn chế admission | Pool/DB telemetry, không chỉ CPU |
-| Broker bị outage | Chỉ accept nếu lưu bền vững độc lập được | Outbox hoặc durable request table; nếu không, reject |
-| Input nguồn phát được lại | Throttle producer hoặc pause poller | Offset/checkpoint/lease ownership đúng |
+| Low-stakes preview API where caller can retry | **Reject** when quota/capacity is full | HTTP `429`/`503`, `Retry-After`, idempotency |
+| Accounting file that must be processed | **Durable delay** within budget | Receipt, queue TTL, overdue alerts, idempotent workers |
+| Time-sensitive job valid only before cutoff | Delay **with deadline** or reject once unfinishable | Avoid returning `202` only to expire silently |
+| Nightly scheduler avoiding overlaps | Delay next schedule or coalesce by business key | Distinguish duplicate schedule skips from lost business input |
+| One tenant floods jobs | Per-tenant rate limit/quota | Fairness; prevent one tenant from hogging the queue |
+| PostgreSQL saturated on locks/WAL/IO | Lower worker concurrency and curb admission | Pool/DB telemetry, not just CPU |
+| Broker outage | Accept only if durable independent storage works | Outbox or durable request table; otherwise reject |
+| Replayable upstream source | Throttle producer or pause poller | Proper offsets/checkpoints/lease ownership |
 
-### 4.1. Ba điều kiện trước khi trả 202
+### 4.1. Three Preconditions Before Returning 202
 
-1. **Persisted:** request và input reference/snapshot được ghi đủ bền vững để một process khác khôi phục.
-2. **Discoverable:** có request ID/idempotency key để caller tra cứu sau timeout hoặc API crash.
-3. **Recoverable:** một dispatcher/worker có thể nhận việc sau khi node chết; có deadline/retry/failure state và monitoring.
+1. **Persisted:** request and input reference/snapshot are written durably enough for another process to recover.
+2. **Discoverable:** a request ID/idempotency key exists so callers can look it up after timeouts or API crashes.
+3. **Recoverable:** a dispatcher/worker can pick it up after node death, with deadlines, retries, failure states, and monitoring.
 
-Nếu thiếu một điều kiện, đừng quảng bá “đã nhận chắc chắn” chỉ vì lệnh `executor.execute(...)` hoặc `messageChannel.send(...)` trả về thành công.
+If any condition is missing, never advertise "reliably accepted" merely because `executor.execute(...)` or `messageChannel.send(...)` returned without throwing.
 
-### 4.2. Hai cách delay rất khác nhau
+### 4.2. Two Very Different Ways to Delay
 
 ~~~text
-Delay trong memory:
+In-memory delay:
 HTTP -> ThreadPoolExecutor.queue -> worker task
-       (process crash => queue mất)
+       (process crash => queue lost)
 
-Delay bền vững:
+Durable delay:
 HTTP -> DB transactional acceptance/outbox -> committed receipt
      -> dispatcher/broker -> worker -> JobRepository/Business DB
-       (process crash => hệ thống có thể phục hồi)
+       (process crash => system can recover)
 ~~~
 
-Memory queue có thể đủ cho tác vụ phụ không quan trọng, nhưng **không phải durable job queue**. Broker durable cũng cần xét message persistence, publisher confirms, ACK/redelivery, retention và cách kết nối với request record.
+An in-memory queue may suffice for expendable side tasks, but **is not a durable job queue**. Even durable brokers require checking message persistence, publisher confirms, ACKs/redelivery, retention, and linkage to request records.
 
-## 5. Đặt admission control ở đúng tầng
+## 5. Placing Admission Control at the Right Layers
 
 ~~~mermaid
 flowchart LR
@@ -169,40 +169,40 @@ flowchart LR
     H -.-> M
 ~~~
 
-### 5.1. API edge/scheduler
+### 5.1. API Edge / Scheduler
 
-Chịu trách nhiệm xác thực, idempotency, tenant quota, request deadline và quyết định **nhận nghĩa vụ hay từ chối**. Nếu scheduler nhận lịch nhưng không thể chạy ngay, cần lưu schedule request/receipt chứ không chỉ log “scheduled”.
+Responsible for authentication, idempotency, tenant quotas, request deadlines, and deciding whether to **accept the obligation or reject**. If a scheduler triggers on schedule when execution cannot start yet, persist the schedule request/receipt instead of merely logging "scheduled."
 
-### 5.2. Manager/job launcher
+### 5.2. Manager / Job Launcher
 
-Giới hạn số `JobExecution` active, số manager partition steps, số partition requests in-flight và tần suất gửi vào broker. Một `JobLauncher` được gọi thành công **không có nghĩa còn capacity tại writer**. Nếu manager đã được chấp nhận nhưng chưa launch, giữ request ở trạng thái `QUEUED` thay vì tạo hàng nghìn `JobExecution` `STARTED` chỉ để chờ.
+Bounds active `JobExecution`s, manager partition steps, in-flight partition requests, and broker dispatch rates. Calling `JobLauncher` successfully **does not prove writer capacity exists**. When accepted work waits to launch, keep it `QUEUED` rather than spawning thousands of `STARTED` `JobExecution`s just to sit idle.
 
-### 5.3. Worker/executor
+### 5.3. Worker / Executor
 
-Giới hạn số thread xử lý chunk/partition, queue nội bộ và các request đang chạy. Nếu executor reject một task của **job đã được nhận**, phải chuyển lỗi/requeue có kiểm soát về durable request lifecycle; **không được coi đó là reject của client ban đầu và bỏ quên partition**.
+Bounds chunk/partition worker threads, internal queues, and active requests. If an executor rejects a task belonging to an **already-accepted job**, route the failure/requeue cleanly back through the durable request lifecycle; **never treat it like an initial client rejection and abandon the partition**.
 
-### 5.4. Broker/poller
+### 5.4. Broker / Poller
 
-Giới hạn consumer concurrency, prefetch/in-flight delivery và tốc độ dispatch/ack. Pause consumer hoặc giảm prefetch có thể giữ workload trong durable queue thay vì đẩy vào memory/DB. Nhưng đặc điểm `pause`/`nack`/`requeue` khác nhau giữa RabbitMQ, Kafka và JMS; kiểm tra phiên bản/adapter thực tế.
+Bounds consumer concurrency, prefetch/in-flight deliveries, and dispatch/ack rates. Pausing consumers or lowering prefetch keeps load inside the durable queue rather than flooding memory/DB. However, `pause`/`nack`/`requeue` semantics vary across RabbitMQ, Kafka, and JMS; check your actual version and adapter.
 
-### 5.5. Database/business resource
+### 5.5. Database / Business Resources
 
-Đo active connection, Hikari pending, JDBC acquire latency, DB CPU/IO/WAL, lock wait, transaction duration, retry/rollback. **Không dùng `CPU < 50%` làm chứng cứ có thể nhận thêm job**: bottleneck có thể là WAL/fsync, disk, hot rows, quota của API downstream hoặc broker.
+Measure active connections, Hikari pending, JDBC acquire latency, DB CPU/IO/WAL, lock waits, transaction duration, and retries/rollbacks. **Never use `CPU < 50%` as proof you can admit more jobs**: the bottleneck may be WAL/fsync, disk, hot rows, downstream API quotas, or the broker.
 
-## 6. Admission budget: bốn trần khác nhau
+## 6. Admission Budgets: Four Distinct Ceilings
 
-Một hệ thống cần phân biệt:
+A system must distinguish:
 
-- **Active execution budget:** số job/partition/chunk đang chạy đồng thời.
-- **In-flight message budget:** request đã phát vào transport nhưng chưa có kết quả/ACK theo contract.
-- **Pending queue budget:** số request đã được nhận bền vững nhưng đang chờ.
-- **Resource budget:** kết nối DB, CPU, heap, network, disk/WAL, downstream QPS.
+- **Active execution budget:** concurrent running jobs/partitions/chunks.
+- **In-flight message budget:** requests sent over transport awaiting results/ACKs per contract.
+- **Pending queue budget:** durably accepted requests waiting to run.
+- **Resource budget:** DB connections, CPU, heap, network, disk/WAL, downstream QPS.
 
-Đặt `maxActive=8` không có nghĩa `maxQueue=8`; có thể cho 8 job chạy và 100 job chờ nếu có durable queue và deadline phù hợp. Nhưng điều đó **không** cho phép 100 active `JobExecution` đứng đợi ở worker không giới hạn.
+Setting `maxActive=8` does not force `maxQueue=8`; you might run 8 jobs and queue 100 if you have a durable queue and matching deadlines. Yet that **never** justifies keeping 100 active `JobExecution`s blocked indefinitely at workers.
 
-### 6.1. Ví dụ ngân sách nhiều pod
+### 6.1. Multi-Pod Budget Example
 
-Giả sử 6 worker pod, mỗi pod tối đa 4 partition executions, Hikari business pool max 10:
+Suppose 6 worker pods each run up to 4 partition executions with a Hikari business pool max of 10:
 
 \[
 E_{\mathrm{max}}\le 6\times4=24
@@ -212,28 +212,28 @@ E_{\mathrm{max}}\le 6\times4=24
 C_{\mathrm{workerPools,max}}\le 6\times10=60
 \]
 
-Hai giá trị **khác nhau**. Một execution có thể dùng cursor connection và writer transaction connection tách biệt; `REQUIRES_NEW` hoặc metadata pool có thể dùng thêm. Phải tính manager, metadata DB, API pods, rolling surge và các service chung khi lập DB connection budget.
+These two ceilings **are not the same**. One execution may hold separate cursor and writer transaction connections; `REQUIRES_NEW` or metadata pools consume extra connections. Account for managers, metadata DBs, API pods, rolling surges, and shared services when budgeting DB connections.
 
-Nếu throughput không tăng từ 12 lên 24 executions vì database lock, **giảm execution budget** có thể làm throughput hiệu quả tăng và p95 latency giảm. Hàng đợi admission cần phản ánh năng lực bền vững, không lấy max thread count làm năng lực DB.
+If throughput fails to rise from 12 to 24 executions due to database locks, **lowering the execution budget** can actually raise effective throughput and cut p95 latency. Admission queues must reflect sustainable capacity, never mistaking max thread count for DB capacity.
 
-### 6.2. Rate limit và concurrency limit không thay thế nhau
+### 6.2. Rate Limits and Concurrency Limits Do Not Replace Each Other
 
-Rate limit kiểu token bucket bảo vệ **lượng request mới mỗi giây/phút**. Concurrency limit bảo vệ **số công việc đang chiếm tài nguyên**. Hai job cùng được nhận trong một giây có thể chạy 2 giây và 2 giờ; rate limit đơn thuần không đảm bảo active jobs dưới ngưỡng.
+A token-bucket rate limit protects **new request arrivals per second/minute**. A concurrency limit protects **how many tasks currently occupy resources**. Two jobs admitted in the same second might run for 2 seconds and 2 hours respectively; rate limiting alone cannot keep active jobs bounded.
 
-| Loại giới hạn | Ví dụ | Bảo vệ điều gì |
+| Limit Type | Example | What It Protects |
 |---|---|---|
-| Token bucket | 10 requests/s, burst 20 | Tần suất và burst đầu vào |
+| Token bucket | 10 requests/s, burst 20 | Arrival rate and burst intake |
 | Semaphore | 4 active jobs per pod | Concurrent long-running work |
-| Durable queue capacity | Tối đa 500 accepted QUEUED | Storage/queue age và lời hứa xử lý |
-| Tenant quota | A tối đa 3 active, 30 queued | Fairness |
-| Deadline/age | Không nhận job nếu không thể hoàn tất trước cutoff | SLO/giá trị kinh doanh |
-| Consumer prefetch | Không giao quá nhiều request cho một consumer | Không tập trung in-flight trong một process |
+| Durable queue capacity | Max 500 accepted `QUEUED` | Storage, queue age, and processing commitments |
+| Tenant quota | Tenant A max 3 active, 30 queued | Fairness |
+| Deadline/age | Reject job if unfinishable before cutoff | SLO / business value |
+| Consumer prefetch | Cap pre-delivered requests per consumer | Prevents concentrating in-flight in one process |
 
-Với nhiều pod, **một Semaphore Java trên mỗi pod không phải global limiter**; nếu muốn giới hạn toàn cụm, phải dùng shared coordinator/DB atomic claim, distributed rate limiter hoặc broker/worker scheduler có ownership rõ.
+Across multiple pods, **a Java Semaphore per pod is not a global limiter**; to enforce cluster-wide caps, use a shared coordinator, atomic DB claims, distributed rate limiters, or an ownership-aware broker/worker scheduler.
 
-## 7. Reject ngay bằng bounded executor: ví dụ Java
+## 7. Immediate Rejection with a Bounded Executor: Java Example
 
-Đối với việc **không cần durable acceptance**, có thể giới hạn task in-process bằng `ThreadPoolTaskExecutor`:
+For work **not requiring durable acceptance**, bound in-process tasks with `ThreadPoolTaskExecutor`:
 
 ~~~java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -260,9 +260,9 @@ public class BoundedExecutorConfiguration {
 }
 ~~~
 
-Executor này có tối đa **4 task chạy** và **8 task chờ trong memory queue** ở một thời điểm điển hình. Khi saturated, `execute` có thể ném `TaskRejectedException` của Spring hoặc một `RejectedExecutionException` tùy lớp gọi. Tên pool, queue capacity và shutdown policy là giá trị **thí nghiệm**, không phải khuyến nghị cố định cho production.
+This executor runs at most **4 tasks** with **8 tasks waiting in an in-memory queue** at any typical moment. Once saturated, `execute` may throw Spring's `TaskRejectedException` or `RejectedExecutionException` depending on the calling layer. Pool sizes, queue capacity, and shutdown settings are **experimental** values, not universal production defaults.
 
-Một cách wrap admission và chỉ nhận task nếu có slot:
+Wrapping admission so tasks enter only when a slot is free:
 
 ~~~java
 import java.util.concurrent.RejectedExecutionException;
@@ -283,7 +283,7 @@ public final class LocalTaskAdmission {
 
     public boolean trySubmit(Runnable task) {
         if (!inFlightSlots.tryAcquire()) {
-            return false; // Không block request thread.
+            return false; // Do not block the request thread.
         }
         try {
             executor.execute(() -> {
@@ -295,7 +295,7 @@ public final class LocalTaskAdmission {
             });
             return true;
         } catch (RejectedExecutionException ex) {
-            // Executor chưa nhận task, trả slot.
+            // Executor rejected the task; return the slot.
             inFlightSlots.release();
             return false;
         }
@@ -303,23 +303,23 @@ public final class LocalTaskAdmission {
 }
 ~~~
 
-`maxInFlight` phải phù hợp với số running + queued executor tasks; đừng tạo semaphore 1.000 slot trong khi executor queue 8 rồi tin có thể tiếp nhận 1.000 task. Với executor ở trên, có thể dùng `maxInFlight=12` nếu task **chỉ nằm trong process** và rủi ro mất queue được chấp nhận.
+`maxInFlight` must align with running + queued executor tasks; never create a 1,000-slot semaphore in front of an 8-slot executor queue thinking 1,000 tasks can be admitted. With the executor above, `maxInFlight=12` works when tasks are **strictly process-local** and losing queued memory tasks is acceptable.
 
-**Quan trọng về correctness:**
+**Crucial correctness points:**
 
-1. `trySubmit(true)` chỉ nghĩa executor process hiện tại **đã nhận task**, **không** phải business job đã được ghi durable hoặc đã hoàn tất.
-2. `finally` giải phóng slot nếu task ném exception; application vẫn cần quan sát lỗi trong worker, không coi `trySubmit` thành công là job success.
-3. Nếu executor/worker process crash sau khi nhận, task trong memory có thể mất.
-4. Nếu dùng cùng code để gọi `JobLauncher` **bất đồng bộ**, slot có thể được nhả khi launcher trả về trong khi job vẫn đang chạy; phải giữ permit theo **lifecycle completion thực**, không theo dispatch completion.
-5. `AbortPolicy` trả lỗi rõ; **`CallerRunsPolicy`** có thể vô tình đẩy job chạy trên HTTP request thread hoặc manager dispatcher và phá latency/transaction assumptions. Chỉ dùng CallerRuns khi chấp nhận rõ chi phí và đã test.
+1. `trySubmit` returning `true` only means the current process's executor **accepted the task**, **not** that a business job was durably recorded or completed.
+2. `finally` releases the slot if the task throws; the application must still monitor worker errors rather than equating `trySubmit` success with job success.
+3. If the executor/worker process crashes after acceptance, in-memory tasks are lost.
+4. If used to invoke an **asynchronous** `JobLauncher`, the slot releases as soon as the launcher returns while the job is still running; hold permits until **actual lifecycle completion**, not dispatch completion.
+5. `AbortPolicy` surfaces errors clearly; **`CallerRunsPolicy`** can accidentally execute jobs on the HTTP request thread or manager dispatcher, breaking latency and transaction assumptions. Use `CallerRuns` only when costs are explicitly accepted and tested.
 
-Vì thế, ví dụ này **không** được dùng như một API `202 Accepted` cho batch quan trọng. Đối với công việc phải bảo toàn khi server restart, cần lưu receipt/request trước khi giao cho executor.
+Therefore, **never** use this pattern behind a `202 Accepted` API for critical batches. For work that must survive server restarts, persist receipts/requests before handing off to an executor.
 
-## 8. Nhận rồi delay an toàn: durable request ledger
+## 8. Safe Accept-and-Delay: Durable Request Ledger
 
-Một phương án dễ kiểm chứng khi API và worker chia sẻ PostgreSQL là lưu **request receipt** trong một bảng có trạng thái và idempotency key. Dispatcher sẽ đọc công việc đã được nhận khi còn capacity; không cần giữ hàng nghìn thread chờ.
+A straightforward, testable approach when API and workers share PostgreSQL is persisting a **request receipt** in a stateful table with an idempotency key. Dispatchers read accepted work when capacity opens—no need to block thousands of threads.
 
-### 8.1. Schema minh họa
+### 8.1. Illustrative Schema
 
 ~~~sql
 CREATE TABLE batch_requests (
@@ -356,37 +356,37 @@ CREATE INDEX idx_batch_requests_lease
     WHERE state = 'CLAIMED';
 ~~~
 
-Ví dụ dùng PostgreSQL hỗ trợ `gen_random_uuid()` (trên các phiên bản cũ có thể cần extension/config tương ứng). Tên state là **contract ứng dụng minh họa**, không phải `BatchStatus` chính thức của Spring Batch. `request_id` là ID của **lệnh được nhận**, còn `job_execution_id` là ID metadata của một lần chạy job; không nên trộn hai khái niệm.
+This example uses PostgreSQL with `gen_random_uuid()` (older versions may need the corresponding extension/config). State names represent an **illustrative application contract**, not Spring Batch's `BatchStatus`. `request_id` identifies the **accepted command**, whereas `job_execution_id` is metadata for a job run; never conflate the two.
 
-**Các ràng buộc quan trọng:**
+**Key constraints:**
 
-- `tenant_id + idempotency_key` là unique trong phạm vi client/tenant.
-- `payload_sha256` là fingerprint từ **request đã được canonicalize** theo quy ước ổn định; không dùng hash để thay thế validation.
-- `input_snapshot` phải trỏ vào dữ liệu bất biến hoặc có cutoff/version chính thức.
-- `deadline_at` giúp không nhận lời xử lý một công việc đã hết giá trị.
-- `owner_id` và `claim_token` dùng cho ownership/fencing; chỉ lưu token mà không kiểm tra ở resource khi ghi **chưa phải fencing**.
-- `attempts` đếm thử nhận/dispatch theo contract, **không** nên đồng nhất với `JobExecution` hay số chunk retries.
+- `tenant_id + idempotency_key` is unique per client/tenant.
+- `payload_sha256` fingerprints the **canonicalized request** under a stable convention; never substitute hashing for validation.
+- `input_snapshot` must point to immutable data or an official cutoff/version.
+- `deadline_at` avoids accepting work that has already lost business value.
+- `owner_id` and `claim_token` support ownership/fencing; merely storing a token without checking it at write time **is not fencing**.
+- `attempts` counts claim/dispatch tries per contract—**do not** equate it with `JobExecution` count or chunk retries.
 
-### 8.2. Admission transaction và idempotency
+### 8.2. Admission Transaction and Idempotency
 
-Một flow chấp nhận mới có thể là:
+A new admission flow:
 
 ~~~mermaid
 flowchart TD
-    A[HTTP POST + Idempotency-Key] --> B{Request key đã tồn tại?}
-    B -->|Có| C{Payload hash giống?}
-    C -->|Có| D[Trả receipt/status cũ]
-    C -->|Không| E[409 Conflict: key tái sử dụng khác payload]
-    B -->|Chưa| F{Quota/queue capacity còn?}
-    F -->|Không| G[429 hoặc 503, không persist nghĩa vụ mới]
-    F -->|Có| H[Atomic capacity reservation + INSERT ledger]
-    H -->|COMMIT thành công| I[202 Accepted + requestId]
-    H -->|Fail/rollback| J[Không xác nhận 202; caller retry cùng key]
+    A[HTTP POST + Idempotency-Key] --> B{Request key exists?}
+    B -->|Yes| C{Same payload hash?}
+    C -->|Yes| D[Return existing receipt/status]
+    C -->|No| E[409 Conflict: key reused with different payload]
+    B -->|No| F{Quota/queue capacity left?}
+    F -->|No| G[429 or 503, persist no new obligation]
+    F -->|Yes| H[Atomic capacity reservation + INSERT ledger]
+    H -->|COMMIT succeeds| I[202 Accepted + requestId]
+    H -->|Fail/rollback| J[Do not confirm 202; caller retries same key]
 ~~~
 
-**Kiểm tra `SELECT count(*)` rồi `INSERT` không phải strict quota** nếu nhiều API pod làm đồng thời: tất cả đều có thể nhìn thấy count dưới giới hạn rồi cùng nhận vượt capacity. Nếu yêu cầu trần chính xác, cần **một phép kiểm tra/giữ slot có tính nguyên tử** (row lock/counter transaction, database queue admission reservation hoặc distributed limiter có chính sách phục hồi).
+**`SELECT count(*)` followed by `INSERT` is not a strict quota** across concurrent API pods: all pods can see the count below limit and admit past capacity together. When a hard cap is required, use an **atomic check-and-reserve step** (row lock/counter transaction, DB queue admission reservation, or a distributed limiter with recovery).
 
-Ví dụ về **atomic quota reservation** dùng một counter row có sẵn:
+Example of **atomic quota reservation** using a pre-seeded counter row:
 
 ~~~sql
 CREATE TABLE batch_admission_capacity (
@@ -399,7 +399,7 @@ CREATE TABLE batch_admission_capacity (
 INSERT INTO batch_admission_capacity(queue_name, max_queued)
 VALUES ('payments', 500);
 
--- Chỉ được gọi trong transaction nhận request mới.
+-- Called only inside the new-request admission transaction.
 UPDATE batch_admission_capacity
 SET queued_count = queued_count + 1
 WHERE queue_name = 'payments'
@@ -407,48 +407,48 @@ WHERE queue_name = 'payments'
 RETURNING queued_count, max_queued;
 ~~~
 
-Nếu không trả row, queue đã đầy hoặc tên quota không hợp lệ. Sau khi reserve thành công, trong **cùng transaction** ghi vào `batch_requests` với unique idempotency key; nếu insert không thực sự tạo request mới (race/duplicate), phải **rollback reservation hoặc giải phóng slot trong transaction** trước khi trả receipt cũ. Khi dispatcher chuyển yêu cầu khỏi `QUEUED` sang active, phải giảm `queued_count` trong **cùng transaction quản lý state**, với invariant đúng theo thiết kế.
+If zero rows return, the queue is full or the quota name is invalid. After reserving successfully, insert into `batch_requests` within **the same transaction** using the unique idempotency key; if the insert does not create a new row (race/duplicate), **roll back the reservation or release the slot inside the transaction** before returning the existing receipt. When the dispatcher moves a request out of `QUEUED` into active execution, decrement `queued_count` inside **the same state-transition transaction**, keeping invariants intact by design.
 
-**Một counter duy nhất có thể trở thành hot row** ở throughput rất cao. Lựa chọn production khác gồm quota buckets/shards, broker-limiter chuyên dụng hoặc ước lượng queue depth kèm headroom; phải ghi rõ cái nào **strict**, cái nào **best effort**. Không tự thêm một quota table rồi mặc định đã giải quyết mọi vấn đề concurrency.
+**A single counter row can become a hot row** at very high throughput. Production alternatives include sharded quota buckets, dedicated broker limiters, or estimated queue depths with headroom; clearly document which bounds are **strict** vs. **best effort**. Never drop in a quota table and assume all concurrency issues are solved.
 
-### 8.3. Xử lý trường hợp API commit xong nhưng client không thấy 202
+### 8.3. Handling API Commit Followed by Lost 202 Response
 
 ~~~text
 Client POST /batch-requests key=K
-API ghi request K, COMMIT thành công
-Mạng đứt trước HTTP response
-Client không biết request đã được nhận hay chưa
-Client POST lại cùng K/payload
-API tìm receipt K và trả trạng thái hiện có
+API inserts request K, COMMIT succeeds
+Network drops before HTTP response reaches client
+Client doesn't know whether request was accepted
+Client POSTs again with same K/payload
+API finds receipt K and returns current status
 ~~~
 
-Không dùng `run.id` mới hoặc random `JobParameters` khi cùng request được gửi lại; nếu làm vậy, bạn đã chuyển một lần gửi lại HTTP thành **một batch job mới**, gây nguy cơ duplicate. Nếu cùng key nhưng payload khác, trả lỗi business conflict theo contract và báo điều tra.
+Never generate a new `run.id` or random `JobParameters` when the same request is re-sent; doing so turns an HTTP retry into **a new batch job**, risking duplicates. If the same key arrives with a different payload, return a business conflict error per contract and trigger investigation.
 
-### 8.4. Broker publish cũng có ranh giới lỗi
+### 8.4. Broker Publishing Has Failure Windows Too
 
-Nếu transaction ghi `batch_requests` đã commit mà API ngay lập tức publish message, process có thể crash **giữa commit DB và publish**:
+If an API commits `batch_requests` and immediately publishes a message, the process can crash **between DB commit and publish**:
 
 ~~~text
 BEGIN
   INSERT batch_requests
 COMMIT
   <<crash>>
-broker.publish() chưa xảy ra
+broker.publish() never happened
 ~~~
 
-Để không bỏ quên request, dùng một trong các mô hình **khôi phục được**:
+To avoid stranding requests, use a **recoverable** pattern:
 
-1. **Dispatcher poll DB** lấy requests `QUEUED`, nên không phụ thuộc message được publish ngay tại API.
-2. **Transactional outbox** ghi request và outbox event trong cùng DB transaction, relay đẩy message tới broker có retry/dedupe.
-3. Transport có transaction/integration được kiểm chứng phù hợp, vẫn cần xét crash, ACK và end-to-end idempotency.
+1. **Dispatcher polls DB** for `QUEUED` requests, removing any dependency on immediate publish at the API edge.
+2. **Transactional outbox** writes both the request and an outbox event in one DB transaction, while a relay publishes to the broker with retries and deduplication.
+3. Proven transactional/integrated transport, still verifying crashes, ACKs, and end-to-end idempotency.
 
-Không gọi `broker.publish()` sau `COMMIT` rồi tuyên bố hai thao tác là atomic chỉ vì chúng xuất hiện liên tiếp trong một method Java.
+Never call `broker.publish()` after `COMMIT` and claim the two actions are atomic simply because they sit next to each other in a Java method.
 
-## 9. Dispatcher claim requests không giữ DB transaction khi job chạy
+## 9. Dispatcher Claims Requests Without Holding DB Transactions During Job Runs
 
-Dispatcher có thể claim một số lượng nhỏ `QUEUED` requests bằng PostgreSQL `FOR UPDATE SKIP LOCKED`. Dùng **transaction ngắn** để claim; không giữ `SELECT FOR UPDATE` mở suốt hàng phút/giờ batch job chạy.
+Dispatchers can claim a small batch of `QUEUED` requests using PostgreSQL `FOR UPDATE SKIP LOCKED`. Use a **short transaction** to claim; never hold `SELECT FOR UPDATE` open across the minutes or hours a batch job runs.
 
-### 9.1. Claim một lô nhỏ có lease
+### 9.1. Claiming a Small Batch with a Lease
 
 ~~~sql
 WITH picked AS (
@@ -475,13 +475,13 @@ RETURNING
     r.job_name, r.claim_token, r.attempts;
 ~~~
 
-**Câu SQL là một claim transaction**, chưa phải toàn bộ workflow. Giới hạn `:claimLimit` phải theo active capacity, không lấy 1.000 request chỉ vì queue có 1.000 row nếu chỉ có bốn worker slots. Bản ghi `CLAIMED` chưa được tính là job `RUNNING` cho tới khi có thông tin launch/ownership cụ thể.
+**This SQL is only a claim transaction**, not the entire workflow. `:claimLimit` must match active capacity—never grab 1,000 requests just because 1,000 rows exist when only four worker slots are free. A `CLAIMED` row is not `RUNNING` until launch/ownership is recorded.
 
-`SKIP LOCKED` hữu ích trong **work queue** vì các dispatcher bỏ qua request đang được transaction khác claim, **không** phù hợp để scan full business input rồi im lặng bỏ những row bị khóa. Queue state/lease phải được kiểm tra lại sau crash, không để request `CLAIMED` bị bỏ quên mãi.
+`SKIP LOCKED` works well for **work queues** because dispatchers skip rows currently locked by another transaction; it is **unsuitable** for scanning full business inputs where locked rows would be silently skipped. Queue states/leases must be reconciled after crashes so `CLAIMED` rows are never stranded.
 
-### 9.2. Chuyển state và bảo vệ claim token
+### 9.2. Transitioning State and Guarding Claim Tokens
 
-Một update chỉ cho owner hiện tại đổi trạng thái:
+An update allowing only the current owner to advance state:
 
 ~~~sql
 UPDATE batch_requests
@@ -495,29 +495,29 @@ WHERE request_id = :requestId
   AND owner_id = :dispatcherId;
 ~~~
 
-Nếu `update count=0`, dispatcher đã mất ownership hoặc request thay state; **không tiếp tục launch** như thể claim vẫn thuộc mình. Tuy nhiên, giữa việc kiểm tra claim và tạo `JobExecution`, process vẫn có thể crash. Cần thiết kế idempotent launch/reconciliation theo `JobInstance`, hoặc transaction/coordination đủ mạnh để không có hai launcher thực thi cùng một work unit sai contract.
+If `update count = 0`, the dispatcher lost ownership or the request changed state; **do not proceed to launch** as if the claim were still valid. Still, between checking the claim and creating `JobExecution`, a process can crash. Design idempotent launching/reconciliation keyed by `JobInstance`, or coordination strong enough that two launchers cannot execute the same work unit against contract.
 
-**Không mặc định một claim token trong bảng request sẽ ngăn stale worker ghi business DB.** Fencing thực phải được kiểm tra tại **resource có side effect** hoặc kết hợp business idempotency/unique key, nếu không stale worker có thể vẫn commit dù đã mất lease.
+**Never assume a claim token in the request table stops a stale worker from writing to the business DB.** True fencing must be enforced at **the resource performing side effects** or paired with business idempotency/unique keys; otherwise a stale worker can still commit after losing its lease.
 
-### 9.3. Lease expiry không được biến thành duplicate launch tự động
+### 9.3. Lease Expiry Must Not Trigger Blind Duplicate Launches
 
-Ví dụ batch job chạy 40 phút còn claim lease chỉ 5 phút. Nếu không heartbeat/renew, dispatcher khác sẽ nghĩ request đã mất và launch lại. Khi thiết kế:
+Suppose a batch job runs for 40 minutes while its claim lease is only 5 minutes. Without heartbeats/renewals, another dispatcher assumes the request was lost and launches it again. When designing:
 
-- Claim lease ngắn cho **dispatch**, sau đó chuyển `RUNNING` và theo dõi `JobRepository`/heartbeat phù hợp.
-- Không reclaim một `RUNNING` request chỉ vì HTTP pod restart; kiểm tra `JobExecution` thực tế và worker còn sống.
-- Nếu job cần nhiều giờ, dùng heartbeat/lease renewal có fencing hoặc coordinator có thông tin execution.
-- Hết hạn lease chỉ là **tín hiệu cần reconcile**, không phải bằng chứng business transaction đã rollback.
-- Worker/manager cũ có thể tiếp tục sau network partition; phải bảo vệ duplicate side effect.
+- Keep claim leases short for **dispatch**, then transition to `RUNNING` and track `JobRepository`/heartbeats appropriately.
+- Never reclaim a `RUNNING` request just because an HTTP pod restarted; check actual `JobExecution` state and worker liveness.
+- For multi-hour jobs, use fenced heartbeat/lease renewals or an execution-aware coordinator.
+- Lease expiry is only a **signal to reconcile**, not proof that business transactions rolled back.
+- An old worker/manager can resume after a network partition; protect against duplicate side effects.
 
-### 9.4. Completion và quota release phải có invariant
+### 9.4. Completion and Quota Release Require Invariants
 
-Khi request hoàn tất hoặc fail vĩnh viễn, cập nhật state và capacity accounting chính xác **một lần**, dựa trên state transition có điều kiện (ví dụ `RUNNING → COMPLETED`). Không dùng `finally { queuedCount-- }` trong một process nếu request có thể đã bị chuyển owner.
+When a request finishes or fails permanently, update state and capacity accounting **exactly once** via conditional state transitions (e.g., `RUNNING → COMPLETED`). Never run `finally { queuedCount-- }` inside a process if ownership could have moved elsewhere.
 
-Nếu dùng hai counter `queued_count` và `running_count`, hãy định nghĩa rõ transition nào tăng/giảm từng counter và cập nhật nguyên tử; có quy trình **reconcile ledger state với quota** sau crash/bug. Một counter sai khiến API reject mãi dù queue trống, hoặc nhận quá tải khi queue đầy.
+If using separate `queued_count` and `running_count` counters, define explicitly which transitions increment/decrement each counter and update them atomically; maintain a **ledger-to-quota reconciliation procedure** after crashes or bugs. Counter drift causes APIs to reject endlessly on an empty queue or admit overload on a full one.
 
-## 10. Spring Batch JobInstance: tránh launch trùng khi nhận lại request
+## 10. Spring Batch JobInstance: Avoiding Duplicate Launches on Re-Delivery
 
-Một request đã được chấp nhận **không đồng nghĩa** một `JobExecution` đã tồn tại. Dispatcher khi có capacity mới tạo/chạy execution. Mối liên hệ:
+An accepted request **does not mean** a `JobExecution` already exists. The dispatcher creates/runs the execution only when capacity permits. Hierarchy:
 
 ~~~text
 HTTP requestId + tenant + idempotencyKey
@@ -531,21 +531,21 @@ Spring Batch JobInstance
     jobName + identifying JobParameters
             |
             v
-JobExecution (một attempt)
+JobExecution (one attempt)
             |
             v
 StepExecutions / partitions / chunks
 ~~~
 
-### 10.1. Identifying parameters phải ổn định
+### 10.1. Identifying Parameters Must Stay Stable
 
-Ví dụ Spring Batch 5.2.x:
+Spring Batch 5.2.x example:
 
 ~~~java
 import org.springframework.batch.core.JobParameters;
 import org.springframework.batch.core.JobParametersBuilder;
 
-// Method thuộc class quản lý mapping request -> JobParameters.
+// Method in a mapper class converting request -> JobParameters.
 public JobParameters toJobParameters(
         String snapshotKey, String requestId) {
     return new JobParametersBuilder()
@@ -555,40 +555,40 @@ public JobParameters toJobParameters(
 }
 ~~~
 
-Đây là **method minh họa**, không tự launch job. `batchRequestId` giúp cùng request luôn quy về cùng identifying parameters khi dispatcher retry. Tùy nghiệp vụ, có thể chọn `snapshotKey` hay một business run key làm identity, nhưng phải có policy rõ cho **cùng snapshot được yêu cầu chạy nhiều lần**. Không vô thức thêm timestamp hoặc `run.id` thay đổi ở mỗi retry vì nó tạo `JobInstance` khác.
+This is an **illustrative method** and does not launch a job itself. `batchRequestId` ensures retries by the dispatcher map back to identical identifying parameters. Depending on domain rules, you may use `snapshotKey` or a business run key as identity, with an explicit policy when **the same snapshot is requested multiple times**. Never blindly add timestamps or changing `run.id` values on retries, as that spawns distinct `JobInstance`s.
 
-### 10.2. Exception từ JobLauncher không phải luôn là “reject”
+### 10.2. JobLauncher Exceptions Are Not Always "Capacity Rejections"
 
-`JobExecutionAlreadyRunningException`, `JobInstanceAlreadyCompleteException`, `JobRestartException` hoặc `JobParametersInvalidException` phản ánh **trạng thái/lifecycle của job**, không đồng nhất với hết capacity. Nếu dispatcher retry sau mất kết nối:
+`JobExecutionAlreadyRunningException`, `JobInstanceAlreadyCompleteException`, `JobRestartException`, or `JobParametersInvalidException` reflect **job lifecycle state**, not exhausted capacity. When a dispatcher retries after a connection loss:
 
-1. Tìm ledger row đã nhận bằng idempotency key.
-2. Dò `JobRepository` với đúng job name/identifying parameters.
-3. Nếu job đã `COMPLETED`, đối soát business output rồi cập nhật receipt; không launch một instance khác.
-4. Nếu đang chạy, theo dõi execution và ownership; không tạo bản sao.
-5. Nếu `FAILED`/`STOPPED`, dùng cơ chế restart phù hợp, input snapshot/partition plan ổn định.
-6. Nếu chưa có execution, thực hiện launch có giới hạn concurrency với recovery cho khoảng crash.
+1. Look up the accepted ledger row by idempotency key.
+2. Query `JobRepository` for the exact job name and identifying parameters.
+3. If the job is already `COMPLETED`, reconcile business output and update the receipt; never launch another instance.
+4. If already running, track execution and ownership; never duplicate it.
+5. If `FAILED`/`STOPPED`, use proper restart mechanics with immutable input snapshots and partition plans.
+6. If no execution exists yet, perform a concurrency-bounded launch with crash-window recovery.
 
-**Không sửa trực tiếp `BATCH_JOB_EXECUTION.STATUS`/`BATCH_STEP_EXECUTION.STATUS` để “mở slot” hoặc ép một job hoàn tất.** Metadata có version/context/transaction semantics, và một worker cũ có thể vẫn đang chạy.
+**Never manually edit `BATCH_JOB_EXECUTION.STATUS` or `BATCH_STEP_EXECUTION.STATUS` to "free a slot" or force completion.** Metadata carries versions, contexts, and transaction semantics, and an old worker may still be running.
 
-### 10.3. Bản ghi accepted và StepExecution là hai loại tiến độ
+### 10.3. Accepted Receipts and StepExecution Track Different Progress
 
-Một dashboard có thể cho biết:
+A dashboard may correlate:
 
-| Request ledger | Spring Batch metadata | Ý nghĩa cần hiển thị |
+| Request Ledger | Spring Batch Metadata | What to Display |
 |---|---|---|
-| `QUEUED` | Chưa tạo JobExecution | Đã nhận để xử lý sau |
-| `CLAIMED` | Chưa launch hoặc launch chưa rõ outcome | Dispatcher đang nhận quyền; có thể cần reconcile |
-| `RUNNING` | JobExecution đang chạy | Đang xử lý; hiển thị tiến độ theo StepExecution |
-| `RUNNING` | JobExecution `FAILED` | Ledger cần được reconciled/đưa retry hoặc FAILED |
-| `COMPLETED` | JobExecution `COMPLETED` | Hoàn tất theo workflow; còn business reconciliation nếu contract đòi |
-| `FAILED` | JobExecution thất bại/không thể restart | Cần operator/client action theo policy |
-| `EXPIRED` | Chưa launch | Hết deadline, không tự xóa request mà không thông báo |
+| `QUEUED` | No `JobExecution` yet | Accepted for deferred processing |
+| `CLAIMED` | Not launched or launch outcome unclear | Dispatcher holds claim; may need reconciliation |
+| `RUNNING` | `JobExecution` running | Processing; show progress from `StepExecution` |
+| `RUNNING` | `JobExecution` `FAILED` | Ledger needs reconciliation/retry or `FAILED` |
+| `COMPLETED` | `JobExecution` `COMPLETED` | Workflow complete; reconcile business output if required |
+| `FAILED` | `JobExecution` failed / non-restartable | Needs operator/client action per policy |
+| `EXPIRED` | Never launched | Deadline missed; never delete without notification |
 
-Đừng lấy `status=RUNNING` trong ledger làm nguồn sự thật duy nhất nếu `JobRepository` cho thấy execution đã kết thúc, và cũng đừng lấy broker ACK làm bằng chứng nghiệp vụ đã hoàn thành.
+Never treat ledger `status=RUNNING` as sole truth if `JobRepository` shows the execution ended, and never treat a broker ACK as business completion.
 
-## 11. Throttle/reject khi đang dùng remote partitioning
+## 11. Throttling/Rejecting in Remote Partitioning
 
-Một manager partition step có thể tạo nhiều worker `StepExecution`, sau đó dispatch chúng qua broker/`PartitionHandler`. Nếu manager gửi 10.000 requests nhưng chỉ có 20 worker slots, **broker sẽ tồn đọng 9.980 message** hoặc adapter có thể buffer chúng. Điều đó có thể phù hợp khi queue bền vững, nhưng phải theo dõi queue age, TTL và recovery; không coi `gridSize` hoặc số request dispatch là số worker thật đang chạy.
+A manager partition step can create many worker `StepExecution`s and dispatch them via a broker/`PartitionHandler`. If the manager sends 10,000 requests while only 20 worker slots exist, **the broker holds 9,980 messages** or adapters buffer them. That can work when queues are durable, provided you monitor queue age, TTLs, and recovery; never confuse `gridSize` or dispatched message count with actually running workers.
 
 ~~~mermaid
 flowchart TB
@@ -604,111 +604,111 @@ flowchart TB
     L -.-> H
 ~~~
 
-### 11.1. Ở manager: giới hạn **số công việc in-flight**
+### 11.1. At the Manager: Bound **In-Flight Work**
 
-Một `TaskExecutorPartitionHandler` dùng thread pool cần số thread/queue có giới hạn. Với **remote** `MessageChannelPartitionHandler` hoặc wiring Spring Integration, hãy kiểm soát manager dispatch rate, poller, outbound channel và số request unacknowledged theo **khả năng của transport đang dùng**. Không áp một API `setThrottleLimit(...)` của phiên bản/framework cũ vào bất kỳ topology nào mà chưa kiểm chứng.
+A `TaskExecutorPartitionHandler` using a thread pool needs bounded threads and queue capacity. For a **remote** `MessageChannelPartitionHandler` or Spring Integration wiring, bound manager dispatch rates, pollers, outbound channels, and unacknowledged requests according to **your actual transport's capabilities**. Never transplant an older version/framework `setThrottleLimit(...)` setting onto an arbitrary topology without verifying it.
 
-Nếu handler nhận `TaskRejectedException` khi dispatch một partition đã được tạo:
+If the handler throws `TaskRejectedException` while dispatching an already-created partition:
 
-- Đó là **lỗi nội bộ cần phục hồi**, không phải một client request mới chưa được nhận.
-- Không bỏ `StepExecution` giữa chừng hoặc đánh dấu `COMPLETED`.
-- Manager phải dừng/gửi lại theo policy, giữ correlation của **chính partition execution** và không tạo bản ghi business trùng.
-- Nếu cần delay lâu, bền vững hóa request ở broker/ledger và chọn retry/lease rõ.
+- That is a **recoverable internal failure**, not an unaccepted new client request.
+- Never abandon the `StepExecution` or mark it `COMPLETED`.
+- The manager must stop/re-dispatch per policy, preserving correlation for **that exact partition execution** without duplicating business rows.
+- If long delays are needed, persist requests in the broker/ledger with clear retry/lease rules.
 
-### 11.2. Ở worker: hạn chế nhận message trước khi có capacity
+### 11.2. At Workers: Throttle Intake Before Running Out of Capacity
 
-Với messaging, cơ chế kiểm soát tốt có thể là:
+For messaging consumers, effective controls include:
 
-- Giảm số consumer concurrent trên mỗi pod.
-- Giảm prefetch/`max.poll.records` hoặc mức request in-flight phù hợp broker.
-- Tạm ngừng poller/listener khi dependency bão hòa (nếu framework/broker hỗ trợ và recovery được thiết kế).
-- Dùng bounded internal executor, tránh async dispatch hàng nghìn nhiệm vụ sau khi đã ACK message.
-- Chỉ ACK theo contract **sau những bước được bảo vệ**; không ACK trước rồi quên thực thi khi executor reject.
+- Lowering concurrent consumers per pod.
+- Lowering prefetch / `max.poll.records` or broker-appropriate in-flight delivery caps.
+- Pausing pollers/listeners when dependencies saturate (where framework/broker supports it and recovery is designed).
+- Using bounded internal executors rather than dispatching thousands of async tasks after ACKing messages.
+- ACKing per contract **only after protected steps succeed**; never ACK first and lose work if an executor rejects.
 
-**Đừng dùng `Thread.sleep(10_000)` trong broker listener đang giữ DB transaction** để “delay request”: nó chiếm thread/connection và có thể làm consumer group timeout, kéo dài lock, không tạo backpressure thật. Nếu cần delay, dùng broker retry/delay/scheduler hoặc cập nhật `available_at` ở durable queue, rồi **trả quyền xử lý**.
+**Never call `Thread.sleep(10_000)` inside a broker listener holding a DB transaction** to "delay requests": it ties up threads/connections, risks consumer-group timeouts, prolongs locks, and provides no real backpressure. To delay, use broker retry/delay topics or update `available_at` in a durable queue and **yield control**.
 
-### 11.3. Remote chunking khác remote partitioning
+### 11.3. Remote Chunking Differs from Remote Partitioning
 
-Trong **remote chunking**, manager đọc item, gửi từng chunk tới worker. Nếu worker chậm, manager có thể tiếp tục đọc/gửi quá nhanh và buffer payload trong memory/broker. Điều cần giới hạn là **chunk in-flight**, queue depth và manager reader pace; mỗi chunk cần correlation, idempotency và checkpoint/reply handling phù hợp.
+In **remote chunking**, the manager reads items and ships chunks to workers. If workers fall behind, the manager can read/send too fast and bloat memory/broker payloads. Bound **in-flight chunks**, queue depth, and manager reader pace; every chunk needs correlation, idempotency, and proper checkpoint/reply handling.
 
-Trong **remote partitioning**, worker tự đọc theo `ExecutionContext`; manager không nên đồng nhất một partition request với một chunk. Mỗi `StepExecution` có checkpoint/restart riêng, và admission thường áp ở số partitions/jobs active.
+In **remote partitioning**, workers read independently from `ExecutionContext`; the manager should never conflate a partition request with a chunk. Each `StepExecution` owns its own checkpoint/restart state, and admission usually gates active partitions/jobs.
 
-### 11.4. Parallel steps và multi-threaded step
+### 11.4. Parallel Steps and Multi-Threaded Steps
 
-Với multi-threaded chunk step trong **một `StepExecution`**, giới hạn số chunk threads qua bounded `TaskExecutor` và xem reader/writer thread safety. `@StepScope` tạo instance theo **StepExecution**, không theo mỗi chunk thread. Với parallel flows, hai step khác nhau có thể cạnh tranh DB pool và update cùng bảng; nên tính **concurrency tổng** thay vì chỉ từng step.
+For a multi-threaded chunk step inside **one `StepExecution`**, cap chunk threads via a bounded `TaskExecutor` and verify reader/writer thread safety. `@StepScope` creates instances per **`StepExecution`**, not per chunk thread. For parallel flows, separate steps can compete for the same DB pool and update the same tables; budget **combined concurrency** rather than each step in isolation.
 
-## 12. Từ chối/hoãn khi downstream lỗi: tránh retry storm
+## 12. Rejecting/Deferring on Downstream Failure: Avoiding Retry Storms
 
-Nếu service từ 40 requests/s giảm còn 5 requests/s vì database lock, cùng lúc nhiều client/worker thấy timeout. Nếu mọi nơi retry ngay, arrival rate **sau retry** có thể lớn hơn nguồn request gốc nhiều lần.
+If a service drops from 40 requests/s to 5 requests/s due to database locks, multiple clients/workers hit timeouts simultaneously. If every caller retries immediately, **post-retry** arrival rates can multiply far above original traffic.
 
 ~~~mermaid
 flowchart TD
-    A[DB chậm / lock wait / outage] --> B[Worker timeout]
-    B --> C[Retry ngay không giới hạn]
-    C --> D[Queue/threads/connections tăng]
-    D --> E[DB càng khó phục hồi]
+    A[DB slow / lock wait / outage] --> B[Worker timeout]
+    B --> C[Immediate unbounded retries]
+    C --> D[Queues/threads/connections surge]
+    D --> E[DB struggles harder to recover]
     E --> B
 ~~~
 
-### 12.1. Exponential backoff + jitter
+### 12.1. Exponential Backoff + Jitter
 
-Một policy mẫu:
+Sample policy:
 
 \[
 d_n = \min(d_{\max},d_0\,2^n)
 \]
 
-Trong đó `n` là số lần retry sau thất bại; thêm jitter ngẫu nhiên vào khoảng chờ để các client không retry cùng lúc. Phải có **max attempts**, **max elapsed time** và **deadline**; nếu hết budget, chuyển `FAILED`/DLQ có quan sát.
+where `n` is retry attempt count after failure; add random jitter so clients do not retry in lockstep. Enforce **max attempts**, **max elapsed time**, and **deadlines**; once budget expires, transition to `FAILED`/DLQ observably.
 
-Ví dụ minh họa **retry schedule**, không phải giá trị chuẩn:
+Illustrative **retry schedule** (not universal defaults):
 
-| Thử lại | Trễ cơ sở | Có jitter | Quyết định |
+| Retry | Base Delay | Jitter | Decision |
 |---|---:|---|---|
-| Lần 1 | 1 s | Có | Nếu là lỗi transient và chưa quá deadline |
-| Lần 2 | 2 s | Có | Thử lại idempotent work |
-| Lần 3 | 4 s | Có | Có thể giảm concurrency/downstream pressure |
-| Lần 4 | 8 s | Có | Không vượt max elapsed/attempts |
-| Hết budget | Không tự retry | — | FAILED/DLQ, thông báo, điều tra |
+| Attempt 1 | 1 s | Yes | If transient error and before deadline |
+| Attempt 2 | 2 s | Yes | Retry idempotent work |
+| Attempt 3 | 4 s | Yes | Consider lowering concurrency/downstream load |
+| Attempt 4 | 8 s | Yes | Must not exceed max elapsed/attempts |
+| Budget spent | Stop auto-retry | — | `FAILED`/DLQ, alert, investigate |
 
-**Không retry một PostgreSQL transaction đã aborted** sau deadlock/statement error bằng cách gọi lại cùng statement bên trong transaction. Phải rollback rồi retry một đơn vị transaction phù hợp, với writer idempotent.
+**Never retry an aborted PostgreSQL transaction** after a deadlock/statement error by re-issuing the statement inside the same transaction. Roll back first, then retry an appropriate transaction unit with an idempotent writer.
 
-### 12.2. Lỗi nào nên retry?
+### 12.2. Which Errors Should Be Retried?
 
-| Tín hiệu | Có thể retry? | Cần kiểm tra |
+| Signal | Retryable? | What to Check |
 |---|---|---|
-| HTTP `429` từ upstream | Có giới hạn và theo `Retry-After` | API idempotency và deadline |
-| HTTP `503` do overload | Có giới hạn/backoff, có thể giảm concurrency | Service đang phục hồi hay outage kéo dài |
-| Hikari acquisition timeout | Không retry vô hạn | Pool pending, long transactions, DB locks |
-| PostgreSQL `40P01` deadlock | Thường có, sau rollback | Thứ tự khóa, hot rows, bounded retries |
-| PostgreSQL `40001` serialization failure | Thường có, toàn transaction | Isolation semantics |
-| PostgreSQL `23505` unique violation | Tùy business contract, thường không retry mù | Duplicate hợp lệ hay payload conflict |
-| Dữ liệu không hợp lệ | Không | Validate, quarantine/fail |
-| Mất kết nối khi COMMIT | Outcome có thể chưa biết | Tra business key/reconcile trước phát lại |
+| HTTP `429` from upstream | Bounded, honoring `Retry-After` | API idempotency and deadline |
+| HTTP `503` from overload | Bounded/backoff; consider cutting concurrency | Recovering vs. prolonged outage |
+| Hikari acquisition timeout | Never retry endlessly | Pending pool, long transactions, DB locks |
+| PostgreSQL `40P01` deadlock | Usually yes, after rollback | Lock ordering, hot rows, bounded retries |
+| PostgreSQL `40001` serialization failure | Usually yes, whole transaction | Isolation semantics |
+| PostgreSQL `23505` unique violation | Depends on contract; never retry blindly | Valid duplicate vs. payload conflict |
+| Invalid input data | No | Validate, quarantine/fail |
+| Connection lost on `COMMIT` | Outcome may be unknown | Look up business key/reconcile before replaying |
 
-### 12.3. Circuit breaker và admission
+### 12.3. Circuit Breakers and Admission
 
-Circuit breaker có thể ngăn **mở thêm tác vụ mới** khi downstream lỗi, giúp phục hồi thay vì tiếp tục dồn tải. Nhưng:
+A circuit breaker can stop **opening new tasks** when downstream fails, giving it room to recover instead of piling on load. However:
 
-- Nó không thay thế durable request ledger: việc bị breaker reject cần được client retry hoặc được lưu.
-- Breaker mở không cho phép làm mất `StepExecution` đang active.
-- Half-open probes phải giới hạn, không tạo burst 100 worker cùng thử.
-- Đóng breaker dựa trên tín hiệu đủ tin cậy, tránh đóng/mở liên tục (flapping).
+- It does not replace a durable request ledger: breaker-rejected work must be retried by clients or persisted.
+- An open breaker must never discard active `StepExecution`s.
+- Half-open probes must be bounded—never let 100 workers probe at once.
+- Close breakers on reliable signals to avoid flapping.
 
-## 13. Deadline, TTL và queue SLO: delay không thể vô hạn
+## 13. Deadlines, TTLs, and Queue SLOs: Delays Cannot Be Infinite
 
-Nếu API trả `202`, request có thể chờ 2 giây, 2 phút hoặc 2 giờ. Phải có **queue SLO** và deadline rõ:
+When an API returns `202`, a request might wait 2 seconds, 2 minutes, or 2 hours. Define clear **queue SLOs** and deadlines:
 
-- **Queue wait p95/p99:** bao lâu từ accepted → execution started?
-- **Age of oldest queued item:** request lâu nhất chưa được claim.
-- **Time-to-completion:** từ client accepted → business outcome.
-- **Deadline miss rate:** bao nhiêu job không còn cơ hội hoàn tất trước cutoff?
-- **Expired count:** số request hết hạn khi còn `QUEUED`.
+- **Queue wait p95/p99:** latency from accepted → execution started.
+- **Age of oldest queued item:** oldest unclaimed request.
+- **Time-to-completion:** client accepted → business outcome.
+- **Deadline miss rate:** jobs no longer finishable before cutoff.
+- **Expired count:** requests expiring while still `QUEUED`.
 
-### 13.1. TTL ở broker không tự cập nhật trạng thái business
+### 13.1. Broker TTLs Do Not Update Business Status Automatically
 
-Message TTL hết hạn có thể làm broker drop/route DLQ theo cấu hình, **không** tự cập nhật `batch_requests.state` hay `JobRepository`. Nếu application trả `202` rồi message biến mất vì TTL, đó là **vi phạm nghĩa vụ xử lý** trừ khi API contract định nghĩa expiry và thông báo chính xác.
+Message TTL expiration may drop/DLQ messages inside the broker, **without** updating `batch_requests.state` or `JobRepository`. Returning `202` and silently losing a message to TTL **breaks processing obligations** unless expiry is part of the API contract with explicit notifications.
 
-Trong durable DB queue, một sweeper có thể đánh dấu expired requests **chỉ khi chưa bắt đầu**:
+In a durable DB queue, a sweeper can mark expired requests **only if not yet started**:
 
 ~~~sql
 UPDATE batch_requests
@@ -721,88 +721,88 @@ WHERE state = 'QUEUED'
 RETURNING request_id;
 ~~~
 
-Nếu có quota counter, transition `QUEUED→EXPIRED` phải release queued slot **trong cùng transaction**. Cần thông báo caller/monitoring; không xóa row lập tức khiến client retry không tìm được receipt. Deadline **cho phép bắt đầu** khác với deadline **bắt buộc hoàn tất**, và chính sách khi job đang `RUNNING` quá hạn phải xác định riêng.
+If using a quota counter, `QUEUED → EXPIRED` transitions must release the queued slot **in the same transaction**. Notify callers/monitoring; never delete rows immediately such that client retries lose their receipts. A **start deadline** differs from a **completion deadline**, and overrunning `RUNNING` jobs needs its own policy.
 
-### 13.2. Queueing delay không thể ước lượng từ length một cách chắc chắn
+### 13.2. Queueing Delay Cannot Be Reliably Estimated From Length Alone
 
-Ví dụ có 500 job chờ, hệ thống trung bình hoàn thành 50 job/phút. `500/50 = 10` phút là **ước tính thô chỉ khi job sizes tương đối đồng đều, capacity ổn định và queue ưu tiên không đổi**. Nếu một job có thể chạy 30 giây và job khác 5 giờ, số lượng pending không mô tả đủ backlog.
+Suppose 500 jobs are waiting and the system averages 50 jobs/minute. `500/50 = 10` minutes is only a **rough estimate when job sizes are uniform, capacity is constant, and priorities don't shift**. If one job runs 30 seconds and another runs 5 hours, pending count alone poorly represents backlog.
 
-Trong production nên theo dõi **estimated work units**, input bytes/rows, loại job, tenant/priority và historical service-time distributions. Nếu không thể bảo đảm deadline, nên trả về **không có ETA chắc chắn** thay vì hứa “job xong sau 10 phút”.
+In production, track **estimated work units**, input bytes/rows, job types, tenant/priority, and historical service-time distributions. When deadlines cannot be guaranteed, return **no firm ETA** rather than promising "finishes in 10 minutes."
 
-## 14. Fairness: bảo vệ tenant và request quan trọng
+## 14. Fairness: Protecting Critical Tenants and Requests
 
-Một queue FIFO toàn cụm có thể bị một tenant tạo job khổng lồ chiếm hết capacity. Một queue priority chỉ chọn priority cao nhất cũng có thể khiến priority thấp **starve** mãi.
+A single cluster-wide FIFO queue can be monopolized by one tenant submitting massive jobs. A strict highest-priority-first queue can **starve** lower priorities indefinitely.
 
-### Các chính sách có thể kết hợp
+### Policies You Can Combine
 
-- **Per-tenant active quota:** mỗi tenant chỉ có một số job đang chạy.
-- **Per-tenant queued quota:** giới hạn backlog mà một tenant được phép chiếm.
-- **Weighted fair scheduling:** phân chia lượt theo trọng số tenant/class.
-- **Aging:** request chờ lâu có thể tăng cơ hội được xử lý.
-- **Reserved slots:** giữ một ít capacity cho job điều hành/khôi phục quan trọng.
-- **Deadline-aware selection:** chỉ ưu tiên job còn có thể hoàn tất, không đơn thuần dựa vào timestamp.
+- **Per-tenant active quota:** cap concurrent running jobs per tenant.
+- **Per-tenant queued quota:** cap how much backlog one tenant may occupy.
+- **Weighted fair scheduling:** allocate turns by tenant/class weights.
+- **Aging:** boost long-waiting requests over time so they eventually run.
+- **Reserved slots:** reserve capacity for critical operational/recovery jobs.
+- **Deadline-aware selection:** prioritize jobs that can still finish, not solely by timestamp.
 
-### Mối nguy của priority queue
+### Danger of Naive Priority Queues
 
 ~~~sql
 ORDER BY priority DESC, available_at, created_at
 ~~~
 
-Một `ORDER BY` như trên (dùng ở claim query phần 9) có thể **starve priority thấp** nếu workload priority cao liên tục. Cần test tải nhiều tenant và ưu tiên để quyết định có dùng aging/weighted fair queue hay không. Đừng tăng `priority` của mọi request rồi kỳ vọng fairness tự xuất hiện.
+An `ORDER BY` like this (used in section 9's claim query) can **starve low-priority requests** when high-priority work arrives continuously. Load-test across multiple tenants and priorities to decide whether aging or weighted fair queues are needed. Never crank up every request's `priority` expecting fairness to emerge automatically.
 
-### Không trộn business urgency với retry attempts
+### Do Not Mix Business Urgency with Retry Attempts
 
-Một request được retry năm lần không tự động quan trọng hơn request mới theo business SLA. Nếu retry luôn được ưu tiên cao nhất, một nhóm poison jobs có thể chiếm toàn bộ worker capacity. Có **retry budget/poison handling** và tách retry queue khi cần.
+A request retried five times is not automatically more urgent than a fresh request under business SLAs. If retries always jump to highest priority, a batch of poison jobs can consume all worker capacity. Enforce **retry budgets/poison handling** and separate retry queues where needed.
 
-## 15. Tín hiệu overload và điều khiển capacity không bị rung lắc
+## 15. Overload Signals and Oscillation-Free Capacity Control
 
-Không nên dùng một metric duy nhất để đóng/mở admission. Cần đọc **dòng chảy từ đầu vào đến đầu ra**:
+Never open/close admission based on a single metric. Read the **end-to-end flow from intake to output**:
 
-| Tín hiệu | Có thể chỉ ra | Cảnh báo diễn giải sai |
+| Signal | Likely Indicates | Misinterpretation Warning |
 |---|---|---|
-| `accepted_rate`, `rejected_rate` | Áp lực đầu vào, quota | Tăng `rejected_rate` khi load test là bình thường nếu chính sách đúng |
-| `queue_depth`, `oldest_queue_age` | Backlog tích lũy | Depth thấp nhưng job rất lớn vẫn nghẽn |
-| `active_jobs`, `active_partitions` | Concurrent workload | Active cao chưa chắc DB bão hòa |
-| `completed_unique_business_rate` | Throughput có ích | `writeCount` có thể tính cả duplicate/rollback |
-| Hikari active/idle/pending, acquire p95 | Chờ pool/connection hold | Active=max nhưng pending=0 có thể vẫn bình thường |
-| PostgreSQL `Lock`/`IO`/WAL waits | Nút thắt DB | Không quy mọi chậm thành thiếu connection |
-| Broker redelivery/queue age/DLQ | Backlog/retry/failure | ACK không chứng minh business commit |
-| CPU/GC/memory, thread queues | Áp lực worker JVM | CPU thấp khi thread chờ DB vẫn là overload |
-| p95/p99 job wall-time | SLA thực tế | Job sizes/tenant mix có thể thay đổi |
+| `accepted_rate`, `rejected_rate` | Intake pressure, quotas | High `rejected_rate` during load tests is healthy if policy works |
+| `queue_depth`, `oldest_queue_age` | Backlog buildup | Low depth with huge jobs can still be congested |
+| `active_jobs`, `active_partitions` | Concurrent workload | High active count doesn't automatically mean DB saturation |
+| `completed_unique_business_rate` | Useful throughput | `writeCount` may include duplicates/rollbacks |
+| Hikari active/idle/pending, acquire p95 | Pool waits / connection holds | `active = max` with `pending = 0` can still be healthy |
+| PostgreSQL `Lock`/`IO`/WAL waits | DB bottlenecks | Don't blame every slowdown on too few connections |
+| Broker redelivery/queue age/DLQ | Backlog/retries/failures | ACK does not prove business commit |
+| CPU/GC/memory, thread queues | Worker JVM pressure | Low CPU while threads wait on DB is still overload |
+| p95/p99 job wall-time | Real SLA performance | Job sizes/tenant mix may have shifted |
 
-### 15.1. Hysteresis và cooldown
+### 15.1. Hysteresis and Cooldown
 
-Giả sử admission đóng ngay khi Hikari pending ≥ 10 và mở ngay khi pending ≤ 9. Metric dao động 9/10 có thể tạo **flapping**, khiến producer retry burst liên tục. Thay vào đó:
+Suppose admission closes when Hikari pending ≥ 10 and reopens when pending ≤ 9. Oscillating between 9 and 10 causes **flapping**, triggering repeated client retry bursts. Instead:
 
 ~~~text
 NORMAL
-  nếu pending cao + DB latency xấu trong vài cửa sổ
-  -> DEGRADED: giảm active budget và hạn chế admission
+  if pending high + DB latency poor across several windows
+  -> DEGRADED: lower active budget and tighten admission
 
 DEGRADED
-  nếu đã dưới ngưỡng an toàn trong nhiều cửa sổ
-  -> RAMP_UP: mở lại từ từ
+  if safely below threshold across multiple windows
+  -> RAMP_UP: reopen gradually
 
 RAMP_UP
-  nếu throughput/latency ổn định
+  if throughput/latency stay stable
   -> NORMAL
-  nếu áp lực tăng
+  if pressure climbs
   -> DEGRADED
 ~~~
 
-Sử dụng **ngưỡng vào/ra khác nhau**, thời gian quan sát và tăng tải từ từ. Đây là **policy ứng dụng**, không phải state machine có sẵn của Spring Batch. Nếu nhiều API pod tự ra quyết định độc lập, chúng có thể cùng mở lại và tạo burst; global admission budget/feedback nên có một cách phối hợp rõ.
+Use **separate entry and exit thresholds**, observation windows, and gradual ramp-ups. This is an **application policy**, not a built-in Spring Batch state machine. If multiple API pods decide independently, they can all reopen together and cause a burst; coordinate global admission budgets/feedback cleanly.
 
-### 15.2. Adaptive concurrency không được giả định giúp mọi job
+### 15.2. Adaptive Concurrency Does Not Suit Every Job Equally
 
-Có thể điều chỉnh concurrency dựa trên p95 latency, pending, DB lock và completed throughput. Nhưng Spring Batch job có **thời lượng rất khác nhau**, nên controller phản ứng quá nhanh có thể làm job bị cắt/requeue và tạo overhead. Ưu tiên thay đổi **số job mới được nhận/khởi chạy** hoặc số partitions sắp dispatch thay vì hủy các chunk đang commit.
+Concurrency can adapt using p95 latency, pending waits, DB locks, and completed throughput. However, Spring Batch jobs vary widely in **duration**, so overly reactive controllers can abort/requeue jobs and add overhead. Prefer adjusting **new job admissions/launches** or upcoming partition dispatches rather than killing chunks mid-commit.
 
-Mục tiêu là **bảo vệ downstream và làm queue wait có thể dự báo**, không phải đẩy active thread count lên cao nhất.
+The goal is **protecting downstream and keeping queue wait predictable**, not maximizing active thread counts.
 
-## 16. Từ admission decision đến HTTP response: ví dụ Spring Boot
+## 16. From Admission Decision to HTTP Response: Spring Boot Example
 
-Một API nên tách **chính sách admission** khỏi HTTP controller để test được reject/accept/idempotency mà không cần khởi chạy batch job thật trong thread HTTP.
+An API should decouple **admission policy** from the HTTP controller so rejection, acceptance, and idempotency can be tested without launching real batch jobs on the HTTP thread.
 
-### 16.1. Các outcome có tên rõ ràng
+### 16.1. Explicitly Named Outcomes
 
 ~~~java
 import java.util.UUID;
@@ -830,9 +830,9 @@ public interface DurableAdmissionService {
 }
 ~~~
 
-Các public type Java trên nên **tách thành file tên tương ứng**; code block trình bày chung để xem contract nhanh. `DurableAdmissionService` là interface, **chưa có implementation**: implementation production phải sử dụng transaction/ledger/atomic capacity reservation ở phần 8, handle duplicate fingerprint, expiry và các race conditions.
+Each public Java type above should live in **its own matching file**; they are grouped here for quick contract inspection. `DurableAdmissionService` is an interface with **no implementation yet**: production implementations must apply the transaction/ledger/atomic capacity reservation from section 8, handling duplicate fingerprints, expiry, and race conditions.
 
-### 16.2. Controller ánh xạ đúng reject và accepted receipt
+### 16.2. Controller Mapping Rejections and Accepted Receipts
 
 ~~~java
 import java.net.URI;
@@ -869,7 +869,7 @@ public class BatchRequestController {
                     "requestId", accepted.requestId().toString(),
                     "state", accepted.state());
             if ("COMPLETED".equals(accepted.state())) {
-                // Replay một request cũ đã hoàn tất: trả trạng thái hiện có.
+                // Replay of an already-completed request: return current status.
                 return ResponseEntity.ok()
                         .location(statusLocation)
                         .body(receipt);
@@ -895,25 +895,25 @@ public class BatchRequestController {
 }
 ~~~
 
-Đây là **HTTP controller skeleton**, không phải toàn bộ service: cần xác thực tenant từ **trusted identity context** thay vì tin mù quáng `X-Tenant-Id` do client tự khai, validate `jobName/snapshotKey`, body size, request signature và quota config. `Rejected.httpStatus` từ service phải được giới hạn các HTTP status hợp lệ (`429`/`503` theo chính sách); `retryAfterSeconds` là số không âm được tính/thẩm định từ policy. Không trả `202` trước khi ledger transaction commit.
+This is an **HTTP controller skeleton**, not a complete service: derive tenant identity from a **trusted security context** instead of blindly trusting a client-supplied `X-Tenant-Id` header, and validate `jobName`/`snapshotKey`, body size, request signatures, and quota configs. Restrict `Rejected.httpStatus` to valid HTTP codes (`429`/`503` per policy), and compute/validate non-negative `retryAfterSeconds` from policy. Never return `202` before the ledger transaction commits.
 
-Trong ví dụ, request đã `COMPLETED` trả `200 OK` kèm receipt hiện có thay vì giả như đang chờ xử lý; các state `QUEUED`/`RUNNING` vẫn có thể trả `202` theo contract. Tùy API, một `FAILED`/`EXPIRED` receipt cũ có thể được trả bằng `200` kèm state và chi tiết lỗi, không mặc định một HTTP retry tự launch job mới. Mọi mapping cần được kiểm thử cùng idempotency policy.
+In this example, an already `COMPLETED` request returns `200 OK` with its existing receipt instead of pretending it is still queued; `QUEUED`/`RUNNING` states can still return `202` per contract. Depending on your API, a replayed `FAILED`/`EXPIRED` receipt might return `200` with status and error details rather than launching a fresh job on HTTP retry. Test every mapping against your idempotency policy.
 
-### 16.3. Test được mà không khởi chạy job
+### 16.3. Testable Without Launching Real Jobs
 
-Với API đã tách service, unit/controller tests có thể mock `DurableAdmissionService` để xác minh:
+With the service decoupled, unit/controller tests can mock `DurableAdmissionService` to verify:
 
-- `Accepted` trả `202`, `Location`, request ID/state.
-- `Rejected(429, 30, ...)` trả `429` và `Retry-After: 30`.
-- `Rejected(503, 10, ...)` trả `503`, không tạo receipt giả.
-- `KeyConflict` trả `409`, không retry như lỗi capacity.
-- Request thiếu idempotency key bị từ chối/validation error.
+- `Accepted` returns `202`, `Location`, request ID/state.
+- `Rejected(429, 30, ...)` returns `429` and `Retry-After: 30`.
+- `Rejected(503, 10, ...)` returns `503` without creating a fake receipt.
+- `KeyConflict` returns `409` without retrying like a capacity error.
+- Requests missing an idempotency key fail validation.
 
-Mock test **không** chứng minh server đã ghi durable queue hoặc quota strict; phải có integration tests với PostgreSQL và nhiều API instances ở phần sau.
+Mock tests **do not** prove the server persisted to a durable queue or enforced strict quotas; run integration tests against PostgreSQL and multiple API instances later.
 
-## 17. Unit test bounded executor: thật sự reject khi đã đầy
+## 17. Unit Test Bounded Executor: Actually Reject When Full
 
-Đừng dùng `Thread.sleep(100)` rồi hy vọng queue đã đầy: CI có thể chạy nhanh/chậm khiến kết quả flaky. Dùng latch để giữ task đang chạy, sau đó submit một task vào queue và kiểm tra request kế tiếp bị từ chối.
+Never rely on `Thread.sleep(100)` hoping the queue stays full: CI speed varies and causes flaky tests. Use latches to hold one task running, enqueue a second task, and verify the third submission is rejected.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -960,113 +960,113 @@ class LocalTaskAdmissionTest {
 }
 ~~~
 
-Test trên giả định `LocalTaskAdmission` từ phần 7 cùng package/import. Nó kiểm tra **một JVM, một bounded executor**, chưa kiểm tra distributed admission. Một test bổ sung nên kiểm tra permit được trả khi task lỗi; test khác kiểm tra executor reject do queue đầy ngay cả khi semaphore còn slot (cấu hình lệch) không gây **permit leak**.
+This test assumes `LocalTaskAdmission` from section 7 is in scope. It tests **one JVM, one bounded executor**, not distributed admission. Add another test verifying permits release when a task throws, and another verifying that executor queue-full rejections even when the semaphore still has permits (mismatched config) cause **zero permit leaks**.
 
-### 17.1. Vì sao kiểm thử quá tải phải kiểm tra dữ liệu?
+### 17.1. Why Overload Tests Must Verify Data Too
 
-Nếu producer gọi API 1.000 lần và hệ thống trả 202 cho 500 request, 429 cho 500 request, test cần xác minh:
+If a producer calls the API 1,000 times receiving 500 `202`s and 500 `429`s, tests must verify:
 
-1. Đúng **500 receipt** đã commit vào ledger (theo giả định quota/capacity ban đầu).
-2. Không có receipt cho những request bị 429, trừ khi trước đó đã tồn tại cùng idempotency key.
-3. Khi dispatcher chạy, mỗi receipt đi tới đúng một **logical business outcome** hoặc trạng thái lỗi/expired rõ ràng.
-4. Không có `JobExecution` trôi nổi không liên kết với receipt.
-5. Sau crash/restart, cả 500 accepted requests còn discoverable và recoverable.
+1. Exactly **500 receipts** committed to the ledger (under initial quota/capacity assumptions).
+2. Zero receipts exist for `429`-rejected requests unless an earlier identical idempotency key existed.
+3. Once dispatchers run, each receipt reaches exactly one **logical business outcome** or an explicit failed/expired state.
+4. Zero orphaned `JobExecution`s exist unlinked from receipts.
+5. After crash/restart, all 500 accepted requests remain discoverable and recoverable.
 
-**Không chỉ assert HTTP status**: một bug có thể trả 202 mà chưa persist request, hoặc trả 429 sau khi đã persist rồi khiến client retry tạo double submit.
+**Do not assert HTTP status alone:** a bug can return `202` before persisting, or return `429` after persisting and cause client retries to double-submit.
 
-## 18. Kiểm thử distributed admission và durable delay
+## 18. Testing Distributed Admission and Durable Delay
 
-Sử dụng PostgreSQL Testcontainers hoặc một DB staging tương đương **đúng isolation/unique constraint**. Với broker integration, dùng transport thực tế hoặc Testcontainers của broker đã chọn. Test trong memory không bắt được race giữa hai API pods.
+Use PostgreSQL Testcontainers or an equivalent staging DB with **real isolation levels and unique constraints**. For broker integrations, use your real transport or matching Testcontainers. In-memory tests miss races between two API pods.
 
-### 18.1. Atomic quota race
+### 18.1. Atomic Quota Race
 
-Giả sử queue trống và `max_queued=10`. Tạo 50 concurrent API calls với **50 idempotency keys khác nhau**, đồng bộ bằng barrier, cùng một tenant:
+Assume an empty queue with `max_queued=10`. Fire 50 concurrent API calls with **50 distinct idempotency keys** for the same tenant synchronized behind a barrier:
 
 ~~~text
 Test input: 50 parallel requests
 Capacity: 10 queued slots
 Expected:
-  10 new ACCEPTED receipts (nếu không có consumer đang claim)
+  10 new ACCEPTED receipts (if no consumer is claiming concurrently)
   40 capacity REJECTED responses
   queued_count = COUNT(batch_requests WHERE state='QUEUED') = 10
-  0 request accepted nhưng không có ledger row
+  0 accepted requests missing a ledger row
 ~~~
 
-Nếu có dispatcher đang chạy đồng thời, queue slots có thể được giải phóng; khi đó **không cứng expected accepted=10**. Để kiểm tra strict atomic admission, test phải **tạm ngừng dispatcher** và giữ queue/DB state cố định. Sau đó mới test riêng trường hợp dispatcher claim đồng thời với admission để xác nhận counter invariant.
+If dispatchers run concurrently, queue slots may free mid-test; in that case **do not hardcode expected accepted=10**. To test strict atomic admission, **pause dispatchers** so queue/DB state stays fixed. Separately test concurrent dispatcher claims alongside admissions to verify counter invariants.
 
-### 18.2. Idempotency race
+### 18.2. Idempotency Race
 
-Cho 20 requests **cùng tenant, cùng idempotency key và cùng payload** đến đồng thời. Expected:
+Send 20 concurrent requests with **the same tenant, same idempotency key, and same payload**. Expected:
 
-- Có **một** request ledger row.
-- Cùng một `requestId` được trả cho các retries đã được nhận thành công (có thể lần đầu thất bại kết nối nhưng sau đó tra cứu được).
-- Quota `queued_count` tăng **tối đa một lần** cho logical request.
-- Không tạo nhiều `JobInstance` từ một HTTP idempotency key.
+- **One** request ledger row exists.
+- The same `requestId` returns to retries once accepted (even if an initial connection dropped and later lookups retrieve it).
+- `queued_count` increments **at most once** per logical request.
+- Zero duplicate `JobInstance`s are created from one HTTP idempotency key.
 
-Lặp lại với cùng key nhưng payload khác: kết quả phải là **conflict business**, không phải 202 cho một công việc tùy ý. Trường hợp concurrent insert conflict phải được kiểm tra bằng unique constraint **thật**.
+Repeat with the same key and a different payload: the outcome must be a **business conflict**, never a `202` for arbitrary work. Concurrent insert conflicts must be tested against a **real** unique constraint.
 
-### 18.3. API crash ở từng mốc
+### 18.3. API Crashes at Each Boundary
 
-| Fault injection point | Kỳ vọng |
+| Fault Injection Point | Expectation |
 |---|---|
-| Trước quota reservation | Không nhận request mới |
-| Sau reservation nhưng trước INSERT/COMMIT | Rollback cả quota và request, không rò slot |
-| Sau INSERT nhưng trước COMMIT | Rollback/không xác nhận 202 |
-| Sau COMMIT nhưng trước HTTP response | Caller retry cùng key, lấy lại receipt |
-| Sau COMMIT nhưng trước broker publish | Poller/outbox khôi phục và dispatch được |
-| Sau claim nhưng trước launch | Lease expiry/reconcile, không mất request |
-| Launch thành công nhưng trước ghi `job_execution_id` | Tìm lại `JobInstance` qua identifying parameters, không launch mới sai |
-| Worker business commit nhưng metadata/ACK chưa tới | Writer idempotent, replay an toàn |
-| Old owner tiếp tục sau reclaim | Fencing/idempotency ngăn double side effect |
+| Before quota reservation | No new request accepted |
+| After reservation, before INSERT/COMMIT | Both quota and request roll back; zero leaked slots |
+| After INSERT, before COMMIT | Rollback; never confirm `202` |
+| After COMMIT, before HTTP response | Caller retries same key and retrieves existing receipt |
+| After COMMIT, before broker publish | Poller/outbox recovers and dispatches |
+| After claim, before launch | Lease expiry/reconcile recovers without losing the request |
+| Launch succeeds before saving `job_execution_id` | Finds existing `JobInstance` by identifying parameters; no duplicate launch |
+| Worker commits business DB before metadata/ACK arrives | Writer is idempotent; replay is safe |
+| Old owner continues after reclaim | Fencing/idempotency blocks double side effects |
 
-**Bắt buộc ghi rõ đã tiêm lỗi trước/sau COMMIT thật.** Crash trong JDBC `executeBatch` khác crash sau database đã xác nhận COMMIT. Kết nối đứt đúng lúc COMMIT có thể tạo **unknown outcome**; phải đối soát business keys chứ không suy theo exception.
+**Explicitly verify whether faults fire before or after real COMMIT.** A crash during JDBC `executeBatch` differs from a crash after the DB confirmed `COMMIT`. Connection drops right at `COMMIT` can leave an **unknown outcome**; reconcile business keys rather than guessing from exceptions.
 
-### 18.4. Queue expiry và retry policy
+### 18.4. Queue Expiry and Retry Policy
 
-Test:
+Test that:
 
-- Request `QUEUED` hết `deadline_at` được chuyển `EXPIRED` và release quota đúng một lần.
-- Request đang `RUNNING` quá deadline không bị auto-xóa khỏi metadata một cách mù quáng.
-- Poison request không retry vô hạn, có `FAILED`/DLQ/alert rõ.
-- Client retry sau 429 theo cùng key không tạo duplicate khi một lần thử trước đó được accept nhưng mất response.
-- Worker crash/reconnect không làm request `CLAIMED` bị bỏ quên mãi.
-- Priority cao liên tục không làm low-priority requests chết đói nếu fairness là requirement.
+- `QUEUED` requests past `deadline_at` transition to `EXPIRED` and release quota once.
+- `RUNNING` requests past deadline are not blindly auto-deleted from metadata.
+- Poison requests do not retry endlessly; they reach `FAILED`/DLQ with clear alerts.
+- Client retries after `429` with the same key do not create duplicates when an earlier attempt actually succeeded before losing its response.
+- Worker crashes/reconnects never strand `CLAIMED` requests permanently.
+- Continuous high-priority traffic never starves low-priority requests if fairness is required.
 
-### 18.5. Race giữa hai dispatchers
+### 18.5. Race Between Two Dispatchers
 
-Chạy hai dispatcher instances đồng thời claim queue 100 requests:
+Run two dispatchers concurrently claiming from a 100-request queue:
 
-- Mỗi claim token chỉ thuộc một owner hợp lệ tại thời điểm claim.
-- Một request không bị hai dispatcher launch như hai logical jobs.
-- `FOR UPDATE SKIP LOCKED` giúp claim không trùng trong cùng transaction, nhưng **lease hết hạn hoặc crash giữa claim/launch vẫn cần recovery/fencing**.
-- Lấy `request_id`/`JobInstance` làm correlation; broker message ID không phải business idempotency key.
-- Tổng accepted receipts và completed/failed/expired/cancelled ledger rows luôn có invariant kiểm tra được.
+- Each claim token belongs to at most one valid owner at claim time.
+- One request is never launched by two dispatchers as two logical jobs.
+- `FOR UPDATE SKIP LOCKED` prevents duplicate claims within the transaction, yet **lease expiry or crashes between claim and launch still require recovery/fencing**.
+- Correlate using `request_id`/`JobInstance`; broker message IDs are not business idempotency keys.
+- Total accepted receipts vs. completed/failed/expired/cancelled ledger rows always satisfy verifiable invariants.
 
-Đừng chỉ đếm “100 messages được gửi”; phải so **100 unique request IDs**, active `JobExecution` và business output, bao gồm sau restart.
+Never count only "100 messages sent"; reconcile **100 unique request IDs**, active `JobExecution`s, and business outputs, including after restarts.
 
-## 19. Observability: đo admission theo nguồn và kết quả
+## 19. Observability: Measuring Admission From Source to Outcome
 
-Một service có thể có `accepted_rate` cao mà business throughput bằng không vì tất cả request đều `QUEUED`. Vì vậy phải quan sát **đầu vào, hàng chờ, đang chạy, downstream và completion** trên cùng timeline.
+A service can show a high `accepted_rate` while business throughput is zero because every request sits `QUEUED`. Therefore monitor **intake, queues, active runs, downstream health, and completions** on one timeline.
 
-### 19.1. Bộ metric tối thiểu
+### 19.1. Minimum Metric Set
 
-| Metric | Đơn vị | Câu hỏi |
+| Metric | Unit | Question Answered |
 |---|---|---|
-| `admission.requests.accepted` | requests/s | API có đang nhận thêm nghĩa vụ xử lý? |
-| `admission.requests.rejected` với `reason` | requests/s | Reject vì tenant quota, global overload hay deadline? |
-| `admission.duplicate_replayed` | requests/s | Client retry cùng idempotency key bao nhiêu lần? |
-| `batch.queue.depth` | requests | Có bao nhiêu việc đã nhận còn chờ? |
-| `batch.queue.oldest_age` | giây | Việc lâu nhất còn phải đợi bao lâu? |
-| `batch.queue.wait` p50/p95/p99 | giây | Accepted → execution started trễ bao nhiêu? |
-| `batch.active.jobs/partitions` | count | Có bao nhiêu execution thực sự đang tiêu thụ tài nguyên? |
-| `batch.completed.business_keys` | unique keys/s | Có bao nhiêu kết quả nghiệp vụ hợp lệ đã commit? |
-| `batch.retry.rate` / `dead_letter.count` | attempts, messages | Lỗi đang làm tăng load thực hay không? |
-| `batch.deadline_miss` | requests/s hoặc tỷ lệ | Có bao nhiêu request hết giá trị trước lúc chạy? |
-| Hikari `active/idle/pending/acquire_p95` | connections, ms | DB pool đang tắc hay dùng hợp lý? |
-| Broker `redelivery/queue_age/consumer_count` | messages, giây | Downstream có đang chậm nhận message? |
-| DB lock/WAL/IO/CPU | metrics DB | Nút thắt nằm ở resource nào? |
+| `admission.requests.accepted` | requests/s | Is the API admitting new processing obligations? |
+| `admission.requests.rejected` with `reason` | requests/s | Rejected for tenant quota, global overload, or deadline? |
+| `admission.duplicate_replayed` | requests/s | How often do clients retry the same idempotency key? |
+| `batch.queue.depth` | requests | How much accepted work is still waiting? |
+| `batch.queue.oldest_age` | seconds | How long has the oldest queued request waited? |
+| `batch.queue.wait` p50/p95/p99 | seconds | How long from accepted → execution started? |
+| `batch.active.jobs/partitions` | count | How many executions are consuming resources? |
+| `batch.completed.business_keys` | unique keys/s | How many valid business results committed? |
+| `batch.retry.rate` / `dead_letter.count` | attempts, messages | Are failures amplifying load? |
+| `batch.deadline_miss` | requests/s or ratio | How many requests expired before running? |
+| Hikari `active/idle/pending/acquire_p95` | connections, ms | Is the DB pool congested or healthy? |
+| Broker `redelivery/queue_age/consumer_count` | messages, seconds | Are consumers lagging on messages? |
+| DB lock/WAL/IO/CPU | DB metrics | Which resource is the bottleneck? |
 
-### 19.2. Query read-only cho ledger
+### 19.2. Read-Only Ledger Query
 
 ~~~sql
 WITH counts AS (
@@ -1086,297 +1086,297 @@ SELECT queued, claimed, running, failed, expired,
 FROM counts;
 ~~~
 
-Khi không còn request `QUEUED`, `oldest_queued_age_seconds` là `NULL`; dashboard nên hiển thị rõ “no queued items” thay vì biến thành một độ trễ âm hoặc giá trị 0 gây hiểu lầm. Truy vấn minh họa **toàn bảng**; ở tải lớn nên dùng metrics/counters/indexing/reconciliation phù hợp, không quét ledger triệu row mỗi giây.
+When zero requests are `QUEUED`, `oldest_queued_age_seconds` is `NULL`; dashboards should render "no queued items" instead of converting it to a misleading negative or zero latency. This query illustrates a **full-table scan**; at scale, use dedicated metrics, counters, indexes, and reconciliation instead of scanning a million-row ledger every second.
 
-### 19.3. Dò metadata và business outcome
+### 19.3. Inspecting Metadata and Business Outcomes
 
-Khi một ledger row ghi `RUNNING` quá lâu, xem `job_execution_id` đã gắn với `JobExecution` nào và trạng thái `StepExecution`/partition còn hoạt động hay đã lỗi. So trạng thái này với output ở business DB.
+When a ledger row stays `RUNNING` too long, inspect which `JobExecution` `job_execution_id` points to and whether its `StepExecution`/partitions are still active or failed. Compare that against the business DB output.
 
-**Không dùng `writeCount` để khẳng định đã có từng ấy row mới được commit** nếu writer thực hiện `ON CONFLICT DO NOTHING` hoặc chunk bị retry. Với job yêu cầu tính đúng, so unique business keys và checksum/aggregate trên immutable snapshot.
+**Never use `writeCount` to claim that many new rows committed** if the writer runs `ON CONFLICT DO NOTHING` or chunks retried. For jobs requiring strict correctness, reconcile unique business keys and checksums/aggregates against an immutable snapshot.
 
-### 19.4. Tag có cardinality kiểm soát
+### 19.4. Controlled-Cardinality Tags
 
-Time-series metric nên tag bởi `jobName`, `workerRole`, `tenantTier` (nếu cardinality giới hạn), `errorCategory` và `poolName`. `requestId`, `jobExecutionId`, `partitionName` chi tiết hơn phù hợp trong structured logs/traces; không để mỗi request tạo một label time series giữ nhiều tháng.
+Tag time-series metrics with `jobName`, `workerRole`, `tenantTier` (if bounded), `errorCategory`, and `poolName`. Granular IDs like `requestId`, `jobExecutionId`, and `partitionName` belong in structured logs/traces; never let every request create a new time-series label retained for months.
 
-**Phân biệt queue age và execution latency:** hàng chờ có thể tăng dù worker xử lý mỗi job rất nhanh nhưng không có đủ slots; hoặc queue gần rỗng nhưng một job đơn lẻ chạy rất lâu. Cả hai phải có cảnh báo khác nhau.
+**Distinguish queue age from execution latency:** queues can grow even when each job runs quickly if slots are scarce; or queues may sit nearly empty while a single job drags on forever. Alert on both separately.
 
-## 20. Capacity planning: chọn lượng việc được nhận dựa trên SLO
+## 20. Capacity Planning: Sizing Admitted Work From SLOs
 
-Giả sử một loại job tương đối đồng nhất, hệ thống đo được có thể hoàn tất **6 job/phút** ở concurrency an toàn và job mới có deadline bắt đầu trong 15 phút. Nếu hiện đã có 120 job chờ, một ước lượng FIFO rất thô:
+Suppose a fairly uniform job type completes **6 jobs/minute** at safe concurrency, and new jobs have a 15-minute start deadline. With 120 jobs already waiting, a rough FIFO estimate is:
 
 \[
-W_{\mathrm{queue}}\approx\frac{120}{6}=20\ \mathrm{phút}
+W_{\mathrm{queue}}\approx\frac{120}{6}=20\ \mathrm{minutes}
 \]
 
-Nếu không tăng năng lực bền vững, **tiếp tục nhận vào một queue 15-phút-SLO là không trung thực**. Có thể reject, phân loại ưu tiên, chuyển workload sang cửa sổ khác hoặc thông báo không thể bảo đảm deadline.
+Without adding sustainable capacity, **continuing to accept into a 15-minute-SLO queue is dishonest**. You can reject, prioritize, shift workloads to another window, or inform callers the deadline cannot be met.
 
-### 20.1. Vì sao không dùng một “maxQueue=1.000” bất biến?
+### 20.1. Why Not Hardcode a Permanent "maxQueue=1,000"?
 
-Queue capacity hiệu quả còn phụ thuộc:
+Effective queue capacity also depends on:
 
-- Mỗi request tốn 1 giây hay 1 giờ.
-- Input bytes/records/partition skew và SQL complexity.
-- Số worker/pod thật đang ready, DB capacity và resource budget.
-- Tỷ lệ lỗi/retry/poison job.
-- Deadline và fairness theo tenant.
-- Chi phí giữ queue/storage và thời gian lưu receipt.
+- Whether each request takes 1 second or 1 hour.
+- Input bytes/records/partition skew and SQL complexity.
+- Ready worker/pod counts, DB capacity, and resource budgets.
+- Error/retry/poison-job rates.
+- Deadlines and per-tenant fairness.
+- Queue/storage cost and receipt retention periods.
 
-Một chính sách thực tế có thể giới hạn **cả số request và estimated work units**. Nếu estimate không chắc, ưu tiên thận trọng và giám sát sai lệch giữa estimated vs actual service time.
+A practical policy may bound **both request count and estimated work units**. When estimates are uncertain, err on the side of caution and monitor drift between estimated and actual service times.
 
-### 20.2. Tách ba trạng thái khi giảm tải
+### 20.2. Separate Three Shedding States
 
-| Chính sách | Ý nghĩa | Hệ quả |
+| Policy | Meaning | Effect |
 |---|---|---|
-| **Stop admission** | Không nhận request mới | Client nhận 429/503, accepted requests cũ vẫn còn |
-| **Pause dispatch** | Không launch job mới từ queue | Hàng chờ tăng/giữ nguyên, active jobs tiếp tục |
-| **Gracefully drain** | Không nhận/dispatch mới, chờ job/chunk active hoàn tất | Giúp deploy/shutdown, nhưng cần timeout và checkpoint |
+| **Stop admission** | Refuse new requests | Clients receive `429`/`503`; already-accepted requests remain |
+| **Pause dispatch** | Stop launching new jobs from queue | Queue stays/grows; active jobs keep running |
+| **Gracefully drain** | No new intake/dispatch; let active jobs/chunks finish | Supports deploys/shutdowns, requiring timeouts and checkpoints |
 
-Khi PostgreSQL outage, có thể phải stop dispatch trước để không tạo thêm lỗi; nhưng nếu durable request ledger cũng ở cùng PostgreSQL và không ghi được, API **không thể nhận durable** và phải reject/503. Không trả 202 vì “sẽ ghi lại sau” nếu bản thân cơ chế lưu bền vững chưa hoạt động.
+During a PostgreSQL outage, you may need to pause dispatch first to stop generating errors; if the durable request ledger itself lives in that same PostgreSQL and cannot be written, the API **cannot durably accept** and must reject/`503`. Never return `202` promising "we'll save it later" when durable persistence itself is down.
 
-### 20.3. Client API và operator cần thông tin gì?
+### 20.3. What Information Do API Clients and Operators Need?
 
-Một response/status endpoint nên hiển thị:
+A status endpoint/response should expose:
 
 ~~~text
-requestId: id của logical request
+requestId: logical request ID
 state: QUEUED / RUNNING / COMPLETED / FAILED / EXPIRED
-acceptedAt: thời điểm server nhận bền vững
-startedAt: thời điểm job thật bắt đầu (nếu có)
-completedAt: thời điểm outcome cuối (nếu có)
-retryable: có nên gửi lại không, và bằng key nào
-errorCategory: phân loại lỗi, không lộ secret
-jobExecutionId: tham chiếu debug nếu được phân quyền
+acceptedAt: when server durably accepted it
+startedAt: when the job actually started (if applicable)
+completedAt: when final outcome occurred (if applicable)
+retryable: whether to re-submit, and with which key
+errorCategory: failure category without leaking secrets
+jobExecutionId: debugging reference if authorized
 ~~~
 
-**Không công bố ETA chắc chắn từ queue position** nếu không có service-time model đáng tin cậy. Với dữ liệu nhạy cảm, endpoint phải giới hạn caller chỉ xem receipt thuộc tenant/identity được phép.
+**Never publish a confident ETA derived from queue position alone** without a reliable service-time model. For sensitive workloads, restrict status endpoints so callers view only receipts belonging to their authorized tenant/identity.
 
-## 21. Runbook production khi hệ thống bắt đầu từ chối hoặc trì hoãn hàng loạt
+## 21. Production Runbook When Rejections or Delays Spike
 
-### Bước 1 — Xác định overload ở đâu
+### Step 1 — Locate the Overload
 
-Đọc `accepted_rate`, `rejected_rate` theo reason, queue depth/oldest age, active jobs/partitions, DB pool, broker age, business completion rate và job wall-clock. Xác nhận đây là **load spike**, **DB slowdown**, **worker thiếu**, **broker outage**, **metadata lỗi** hay **poison retries**.
+Inspect `accepted_rate`, `rejected_rate` by reason, queue depth/oldest age, active jobs/partitions, DB pools, broker age, business completion rate, and job wall-clock time. Confirm whether it is a **load spike**, **DB slowdown**, **worker shortage**, **broker outage**, **metadata issue**, or **poison retries**.
 
-### Bước 2 — Kiểm tra nghĩa vụ đã nhận
+### Step 2 — Audit Accepted Obligations
 
-Tìm durable ledger rows `QUEUED/CLAIMED/RUNNING`; so với broker messages và `JobRepository`. Không xóa queue hoặc đổi `status=COMPLETED` bằng tay. Phân biệt:
+Query durable ledger rows in `QUEUED`/`CLAIMED`/`RUNNING`; cross-check broker messages and `JobRepository`. Never wipe queues or flip `status=COMPLETED` by hand. Separate:
 
-- Request **chưa nhận** (429/503, không có receipt).
-- Request **đã nhận nhưng chưa launch** (QUEUED).
-- Request **đã claim nhưng chưa rõ launch** (CLAIMED).
-- Request **đang chạy hoặc đã kết thúc** theo `JobRepository` (RUNNING/completed/failed).
+- Requests **not accepted** (`429`/`503`, no receipt).
+- Requests **accepted but not launched** (`QUEUED`).
+- Requests **claimed with unclear launch status** (`CLAIMED`).
+- Requests **running or finished** per `JobRepository` (`RUNNING`/completed/failed).
 
-### Bước 3 — Kiểm tra cơ chế phối hợp quota
+### Step 3 — Check Quota Coordination
 
-Nếu queue trống nhưng API vẫn reject, xem quota counter có bị lệch ledger không. Nếu queue vượt trần, xem atomic reservation có bị bypass hoặc transaction release slot sai không. Một bug counter cần **reconcile có kiểm soát** theo database state, không dùng một script `UPDATE queued_count=0` khi vẫn có pending requests.
+If the queue is empty yet the API still rejects, check whether quota counters drifted from the ledger. If the queue exceeded its cap, check whether atomic reservation was bypassed or a transaction released slots wrongly. Counter bugs require **controlled reconciliation** against DB state, never running `UPDATE queued_count=0` while pending requests still exist.
 
-### Bước 4 — Giảm tải an toàn
+### Step 4 — Shed Load Safely
 
-Tạm giảm active concurrency/consumer prefetch hoặc pause dispatch mới theo policy; để job đang commit hoàn tất/rollback. Nếu client vẫn retry 429/503, cung cấp backoff/Retry-After và hướng dẫn không dùng retry storm. Không tăng Hikari pool ngay khi DB lock/WAL đang bão hòa.
+Lower active concurrency/consumer prefetch or pause new dispatch per policy; let committing jobs finish or roll back. If clients keep retrying `429`/`503`, return backoff/`Retry-After` guidance to avoid retry storms. Never blindly enlarge Hikari pools while DB locks/WAL are saturated.
 
-### Bước 5 — Tìm downstream bottleneck
+### Step 5 — Find the Downstream Bottleneck
 
-- `Hikari pending` cao: xem connection hold, long transaction, cursor, `REQUIRES_NEW`.
-- PostgreSQL `Lock` wait: xác định hot rows/transactions blockers, rút ngắn transaction hoặc phân write ownership.
-- WAL/IO/CPU cao: tối ưu writer SQL, chunk size, index, pool/concurrency.
-- Broker queue age tăng nhưng DB rảnh: kiểm tra consumer registration, routing, auth, worker startup.
-- Worker CPU/GC cao: tối ưu processor, giảm parallelism hoặc tăng tài nguyên theo kết quả benchmark.
-- Metadata `JobRepository` chậm: đo DB connections/locking và số partition requests/updates, không bỏ metadata để chạy nhanh.
+- High `Hikari pending`: check connection hold times, long transactions, cursors, `REQUIRES_NEW`.
+- PostgreSQL `Lock` waits: identify hot rows and blocking transactions; shorten transactions or partition write ownership.
+- High WAL/IO/CPU: optimize writer SQL, chunk sizes, indexes, pool/concurrency.
+- Broker queue age rising while DB is idle: check consumer registrations, routing, auth, and worker startup.
+- High worker CPU/GC: optimize processors, reduce parallelism, or scale resources per benchmarks.
+- Slow `JobRepository` metadata: measure DB connections/locking and partition update frequency; never drop metadata just for speed.
 
-### Bước 6 — Chặn retry storm và poison queue
+### Step 6 — Stop Retry Storms and Poison Queues
 
-Đặt max attempts, backoff/jitter, DLQ/FAILED state và monitoring cho workload lỗi vĩnh viễn. Lỗi data validation không được retry vô hạn; deadlock/retry transient cần rollback và idempotency. Tránh cho request lỗi liên tục chiếm toàn bộ worker pool.
+Enforce max attempts, backoff/jitter, DLQ/`FAILED` states, and alerts for permanent errors. Data validation errors must never retry endlessly; deadlocks and transient retries require rollbacks and idempotency. Keep continuously failing requests from monopolizing the worker pool.
 
-### Bước 7 — Reconcile crash/lease và restart đúng job
+### Step 7 — Reconcile Crashes/Leases and Restart the Right Job
 
-Đối với `CLAIMED` lease đã hết, xác minh dispatcher cũ có launch `JobExecution` chưa trước khi reclaim. Đối với `RUNNING` mà worker chết, xác minh StepExecution/JobInstance và worker stale ownership; dùng Spring Batch restart với identifying parameters/input snapshot giữ nguyên. Không launch lại như job mới với random `run.id`.
+For expired `CLAIMED` leases, verify whether the prior dispatcher already launched a `JobExecution` before reclaiming. For `RUNNING` jobs whose worker died, inspect `StepExecution`/`JobInstance` and stale worker ownership; use Spring Batch restart keeping identifying parameters and input snapshots intact. Never relaunch as a brand-new job with a random `run.id`.
 
-### Bước 8 — Mở lại admission từ từ
+### Step 8 — Reopen Admission Gradually
 
-Sau khi downstream phục hồi, giảm queue bằng lượng worker phù hợp ngân sách; mở admission theo từng bước và theo dõi DB lock/WAL/pool, oldest queue age, completion rate. Dùng hysteresis/cooldown để tránh cùng lúc tất cả clients và workers tăng tải.
+After downstream recovers, drain the queue with budgeted workers; step admission back up while monitoring DB locks/WAL/pools, oldest queue age, and completion rates. Use hysteresis/cooldowns so clients and workers do not surge together.
 
-### Bước 9 — Đối soát và báo cáo cho caller
+### Step 9 — Reconcile and Report to Callers
 
-Xác minh **unique business keys, checksum/tổng nghiệp vụ và ledger state** của tất cả requests đã accepted. Với expired/rejected/failed requests, có trạng thái trả về và thông báo rõ cho operator/client. Không dùng số `202` hoặc số message đã ACK làm tỷ lệ job hoàn tất.
+Verify **unique business keys, checksums/business totals, and ledger state** for every accepted request. For expired/rejected/failed requests, return clear statuses and notifications to operators/clients. Never report `202` counts or broker ACKs as job completion rates.
 
-### Bước 10 — Bổ sung regression và capacity plan
+### Step 10 — Add Regression Tests and Update Capacity Plans
 
-Lưu root cause, request rates, service capacity, p95 queue wait, retry counts, counter drift và DB/broker bottleneck; thêm test mô phỏng đúng sự cố. Cập nhật giới hạn tenant/global và quy tắc scale (kể cả rolling surge), không chỉ tăng timeout để che vấn đề.
+Record root cause, request rates, service capacity, p95 queue wait, retry counts, counter drift, and DB/broker bottlenecks; add tests reproducing the incident. Update tenant/global limits and scaling rules (including rolling surges) rather than raising timeouts to hide symptoms.
 
-## 22. Ma trận kiểm thử reject/delay trước production
+## 22. Reject/Delay Test Matrix Before Production
 
-| Kịch bản | Tạo điều kiện | Tiêu chí đạt |
+| Scenario | Setup | Pass Criteria |
 |---|---|---|
-| Bounded local executor | 1 running, 1 queued, request thứ ba | Reject nhanh, không permit leak |
-| Quota strict | 50 API calls đồng thời, queue max 10, dispatcher pause | Không quá 10 accepted receipts mới |
-| Duplicate cùng key/payload | 20 calls cạnh tranh | Một ledger row và một quota reservation |
-| Duplicate cùng key khác payload | Tái sử dụng key | `409`/business conflict, không giấu sai dữ liệu |
-| Queue full | Đạt trần có kiểm chứng | `429/503` theo policy, không persist nghĩa vụ mới |
-| API crash trước COMMIT | Kill process staging | Request và reservation rollback cùng nhau |
-| API crash sau COMMIT | Mất HTTP response | Client retry cùng key nhận receipt cũ |
-| DB commit nhưng broker publish mất | Ngắt relay | Poller/outbox phục hồi, không bỏ request |
-| Hai dispatcher cùng claim | 100 queued rows | Không claim duplicate tại transaction boundary |
-| Lease hết khi manager còn sống | Delay artificial quá lease | Không launch trùng work unit trái contract |
-| Stale worker sau reclaim | Worker cũ trở lại | Side effect idempotent/fenced |
-| Broker redelivery | Kill consumer trước ACK | Same logical work, output không nhân đôi |
-| Poison job | Payload luôn lỗi vĩnh viễn | Bounded attempts, FAILED/DLQ và alert |
-| Deadline trước khi start | Request chờ quá hạn | EXPIRED có thông báo và release quota |
-| Deadline khi RUNNING | Job kéo dài | Policy riêng, không xóa metadata tùy tiện |
-| Hikari pool cạn | Worker concurrency cao | Backpressure, hạn chế retry storm |
-| DB row-lock contention | Nhiều writer chạm hot key | Throttle đúng root cause, output đúng |
-| Tenant fairness | Tenant A tạo burst, B có ít jobs | B không bị starve nếu fairness contract đòi |
-| Rolling deploy | Pod cũ và mới cùng tồn tại | Không vượt DB connection/active budget |
-| Worker restart | Job commit trước ACK rồi crash | Replay đúng checkpoint, business idempotent |
-| Long soak | Arrival rate > service rate nhiều phút | Queue budget/deadline hoạt động, không OOM |
-| Recovery ramp | Từ overload về ổn định | Không flapping hoặc tạo thundering herd |
+| Bounded local executor | 1 running, 1 queued, 3rd request | Rejects immediately; zero permit leaks |
+| Strict quota | 50 concurrent API calls, queue max 10, dispatcher paused | At most 10 newly accepted receipts |
+| Duplicate same key/payload | 20 racing calls | One ledger row and one quota reservation |
+| Duplicate same key, different payload | Reused key | `409`/business conflict; no hidden data corruption |
+| Queue full | Verified at cap | `429`/`503` per policy; no new obligation persisted |
+| API crash before COMMIT | Kill staging process | Request and reservation roll back together |
+| API crash after COMMIT | Drop HTTP response | Client retries same key and gets existing receipt |
+| DB commit then lost broker publish | Sever relay | Poller/outbox recovers without dropping request |
+| Two dispatchers claiming together | 100 queued rows | Zero duplicate claims at transaction boundary |
+| Lease expires while manager lives | Artificial delay past lease | Zero duplicate launches violating contract |
+| Stale worker after reclaim | Old worker returns | Side effects are idempotent/fenced |
+| Broker redelivery | Kill consumer before ACK | Same logical work; zero duplicate outputs |
+| Poison job | Permanently failing payload | Bounded attempts, `FAILED`/DLQ, and alerts |
+| Pre-start deadline missed | Request waits past cutoff | `EXPIRED` with notification and quota released |
+| Deadline missed while `RUNNING` | Long-running job | Follows explicit policy; never deletes metadata recklessly |
+| Hikari pool exhausted | High worker concurrency | Backpressure kicks in; retry storm contained |
+| DB row-lock contention | Multiple writers hit hot key | Throttles root cause; outputs remain valid |
+| Tenant fairness | Tenant A bursts while B has few jobs | B is not starved if fairness contract requires |
+| Rolling deploy | Old and new pods coexist | DB connection/active budgets stay unbroken |
+| Worker restart | Job commits before ACK then crashes | Replays cleanly from checkpoint; business idempotent |
+| Long soak | Arrival > service rate for minutes | Queue budgets/deadlines hold; zero OOM |
+| Recovery ramp | Overload → stable | No flapping or thundering herd |
 
-### Anti-pattern đặc biệt nguy hiểm
+### Particularly Dangerous Anti-Patterns
 
-- Trả `202` khi request chỉ được lưu trong `ConcurrentLinkedQueue`/in-memory executor.
-- Trả `429` **sau khi đã persist** request mà không trả receipt khi client retry.
-- Dùng `SELECT count(*)` + `INSERT` trên nhiều API pods để tuyên bố strict global queue cap.
-- Dùng `CallerRunsPolicy` trên HTTP/manager thread mà không hiểu transaction/call latency.
-- Sleep trong transaction hoặc broker listener để “giảm tải”.
-- ACK broker trước khi có durable handoff, rồi executor reject task.
-- Gắn quota permit vào **thời gian dispatch** khi công việc chạy async hàng giờ.
-- Dùng `run.id` mới mỗi lần HTTP retry, biến một logical request thành nhiều JobInstances.
-- Coi message TTL/DLQ là business request tự động hoàn thành/expired.
-- Không dọn `CLAIMED` sau crash hoặc auto-reclaim `RUNNING` mà không xem worker cũ.
-- Đóng/mở admission mỗi giây theo một metric thiếu hysteresis.
-- Bỏ unique business key hoặc giảm durability để tăng throughput trong incident.
+- Returning `202` when requests sit only in a `ConcurrentLinkedQueue` or in-memory executor.
+- Returning `429` **after already persisting** a request without returning its receipt on client retry.
+- Using `SELECT count(*)` + `INSERT` across multiple API pods to claim a strict global queue cap.
+- Using `CallerRunsPolicy` on HTTP/manager threads without understanding transaction/latency effects.
+- Sleeping inside a transaction or broker listener to "shed load."
+- ACKing a broker before durable handoff when the executor can still reject the task.
+- Tying quota permits to **dispatch time** when jobs run asynchronously for hours.
+- Generating a fresh `run.id` on every HTTP retry, splitting one logical request into multiple `JobInstance`s.
+- Treating message TTL/DLQ as automatic business completion/expiration.
+- Failing to clean up `CLAIMED` rows after crashes or auto-reclaiming `RUNNING` without checking old workers.
+- Opening/closing admission every second on a single metric lacking hysteresis.
+- Dropping business unique keys or lowering durability to boost throughput during incidents.
 
-## 23. Checklist thiết kế và vận hành
+## 23. Design and Operations Checklist
 
-- [ ] Đã phân biệt **reject chưa nhận** và **delay đã nhận bền vững**.
-- [ ] `202 Accepted` chỉ được trả sau khi request/receipt đã commit hoặc durable handoff thành công theo contract.
-- [ ] Client dùng idempotency key ổn định; duplicate cùng key và payload khác được phát hiện.
-- [ ] API có `429`/`503`/`Retry-After` đúng nghĩa, có retry budget và jitter.
-- [ ] Không biến HTTP retry thành `JobInstance` mới với timestamp hoặc `run.id` ngẫu nhiên.
-- [ ] Phân biệt rate-limit, active execution budget, in-flight messages và durable queue capacity.
-- [ ] Với multi-pod, capacity/quota strict được cập nhật **nguyên tử và trên shared coordinator**.
-- [ ] Queue có max size/work units, age SLO, deadline, expiry policy và failure visibility.
-- [ ] Có tenant/priority fairness khi nhiều loại công việc dùng chung worker pool.
-- [ ] Dispatcher claim bằng transaction ngắn; không giữ lock DB trong lúc batch job chạy.
-- [ ] `SKIP LOCKED` chỉ dùng cho queue/claim có cơ chế recovery, không lặng lẽ bỏ business input cần đối soát.
-- [ ] Claim/lease/reclaim có xử lý stale owner; fencing được kiểm tra tại nơi có side effect nếu cần.
-- [ ] Quota counter được release đúng một lần và có reconciliation procedure.
-- [ ] Broker durable/persistence/ACK/retry/DLQ/TTL contract đã được kiểm thử.
-- [ ] Worker executor/queue có giới hạn, không sleep trong DB transaction để delay.
-- [ ] Remote partitioning giữ nguyên shared `JobRepository`, partition names và `StepExecution` correlation khi overload.
-- [ ] Remote chunking giới hạn chunk in-flight; manager reader không làm buffer phình vô hạn.
-- [ ] Multi-threaded step đã đánh giá reader/writer thread safety; `@StepScope` không được hiểu sai là per-thread.
-- [ ] Business writer idempotent; duplicate request/ACK không tạo thêm effect không được phép.
-- [ ] Có retry/backoff/jitter/max attempts và phân loại transient vs permanent.
-- [ ] Hikari business/metadata pool, PostgreSQL lock/WAL/IO và broker queue age được đo.
-- [ ] Không dùng CPU worker làm metric duy nhất quyết định scale/admission.
-- [ ] Controller/readiness/status endpoint không leak secrets hay thông tin tenant khác.
-- [ ] Có metrics accepted/rejected, queued/claimed/running, oldest age, completed unique business rate.
-- [ ] Admission controller có hysteresis/cooldown, recovery ramp có kiểm soát.
-- [ ] Đã thử crash ngay trước/sau DB commit, publish và HTTP response.
-- [ ] Đã thử concurrent duplicate idempotency key và strict capacity race trên DB thật.
-- [ ] Đã thử long soak với arrival rate vượt capacity để xác nhận không OOM hoặc mất request.
-- [ ] Có runbook xử lý counter drift, lease orphan, stale worker và unknown commit outcome.
-- [ ] Sau restart có thể đối soát business output bằng unique keys/checksum, không chỉ `writeCount`.
+- [ ] Distinguished **unaccepted rejection** from **durably accepted delay**.
+- [ ] `202 Accepted` returns only after request/receipt commits or durable handoff succeeds per contract.
+- [ ] Clients supply stable idempotency keys; same key with different payload is detected.
+- [ ] API emits proper `429`/`503`/`Retry-After` with retry budgets and jitter.
+- [ ] HTTP retries never spawn new `JobInstance`s via timestamps or random `run.id`s.
+- [ ] Separated rate limits, active execution budgets, in-flight messages, and durable queue capacities.
+- [ ] Across multi-pod deployments, strict capacities/quotas update **atomically on a shared coordinator**.
+- [ ] Queues enforce max size/work units, age SLOs, deadlines, expiry policies, and failure visibility.
+- [ ] Tenant/priority fairness exists when diverse workloads share worker pools.
+- [ ] Dispatchers claim in short transactions; never hold DB locks while batch jobs run.
+- [ ] `SKIP LOCKED` is used only for recoverable queues/claims, never silently skipping business inputs needing reconciliation.
+- [ ] Claim/lease/reclaim handles stale owners; fencing is checked where side effects occur if needed.
+- [ ] Quota counters release exactly once with a reconciliation procedure.
+- [ ] Broker durability, persistence, ACKs, retries, DLQs, and TTL contracts are tested.
+- [ ] Worker executors/queues are bounded; never sleep inside DB transactions to delay work.
+- [ ] Remote partitioning preserves shared `JobRepository`, partition names, and `StepExecution` correlation under overload.
+- [ ] Remote chunking bounds in-flight chunks; manager readers do not bloat buffers unboundedly.
+- [ ] Multi-threaded steps verify reader/writer thread safety; `@StepScope` is not mistaken for per-thread.
+- [ ] Business writers are idempotent; duplicate requests/ACKs produce no unauthorized side effects.
+- [ ] Retries have backoff, jitter, max attempts, and transient vs. permanent error classification.
+- [ ] Hikari business/metadata pools, PostgreSQL locks/WAL/IO, and broker queue age are measured.
+- [ ] Worker CPU is never the sole metric driving scaling or admission decisions.
+- [ ] Controller/readiness/status endpoints never leak secrets or cross-tenant data.
+- [ ] Metrics track accepted/rejected, queued/claimed/running, oldest age, and completed unique business rates.
+- [ ] Admission controller enforces hysteresis/cooldowns and controlled recovery ramps.
+- [ ] Tested crashes right before/after DB commits, publishes, and HTTP responses.
+- [ ] Tested concurrent duplicate idempotency keys and strict capacity races against a real DB.
+- [ ] Ran long soak tests with arrival > capacity confirming zero OOM or lost requests.
+- [ ] Runbooks cover counter drift, orphaned leases, stale workers, and unknown commit outcomes.
+- [ ] Post-restart reconciliation validates business outputs via unique keys/checksums, not `writeCount` alone.
 
-## 24. Bài tập thực hành
+## 24. Hands-On Exercises
 
-### Bài tập 1 — Chọn giữa reject và delay
+### Exercise 1 — Choosing Between Reject and Delay
 
-Một hệ thống có thể phục vụ 30 batch requests/phút trong điều kiện ổn định. Một tenant gửi 600 requests trong hai phút, mỗi request phải bắt đầu trong 10 phút sau khi được chấp nhận. Hãy:
+A system sustains 30 batch requests/minute steadily. A tenant sends 600 requests over two minutes, each needing to start within 10 minutes of acceptance. Do the following:
 
-1. Ước lượng backlog nếu tiếp nhận hết 600 requests.
-2. Đưa ra chính sách reject ngay hay durable delay với max queue/deadline.
-3. Nêu HTTP status/`Retry-After` và thông tin receipt cần có.
-4. Giải thích tại sao chỉ tăng queue capacity không tăng service capacity.
+1. Estimate the backlog if all 600 requests are accepted.
+2. Propose an immediate-reject vs. durable-delay policy with max queue and deadlines.
+3. Specify HTTP statuses/`Retry-After` and required receipt fields.
+4. Explain why raising queue capacity alone does not increase service capacity.
 
-**Gợi ý:** Phân biệt **start deadline** và **completion deadline**; cùng một batch request có thể mất nhiều phút sau lúc bắt đầu mới hoàn tất.
+**Hint:** Distinguish **start deadline** from **completion deadline**; a batch request may run for many minutes after starting before finishing.
 
-### Bài tập 2 — Viết bounded executor và test race
+### Exercise 2 — Bounded Executor and Race Test
 
-Sử dụng `LocalTaskAdmission` phần 7 với executor 2 running threads, queue 3 task và semaphore max-in-flight 5. Dùng `CountDownLatch` giữ hai task đang chạy, xếp thêm ba task, xác minh task thứ sáu bị reject **ngay**, không block. Cho một task ném exception và xác nhận permit được giải phóng.
+Use `LocalTaskAdmission` from section 7 with an executor of 2 running threads, queue of 3 tasks, and a max-in-flight semaphore of 5. Hold two tasks running with `CountDownLatch`, enqueue three more, and assert the sixth task is rejected **immediately** without blocking. Make one task throw an exception and verify its permit is released.
 
-### Bài tập 3 — HTTP 202 sau durable commit
+### Exercise 3 — HTTP 202 After Durable Commit
 
-Implement `DurableAdmissionService` trên PostgreSQL. Khi nhận một request mới:
+Implement `DurableAdmissionService` on PostgreSQL. On receiving a new request:
 
-- Xác thực tenant/idempotency key và canonical payload.
-- Kiểm tra duplicate key; cùng payload trả receipt cũ, khác payload báo conflict.
-- Reserve strict queue slot và ghi `batch_requests` **trong cùng transaction**.
-- Chỉ sau COMMIT mới trả `202`.
-- Khi đầy quota, trả `429`/`503` mà không tạo accepted receipt.
+- Validate tenant/idempotency key and canonical payload.
+- Check duplicate keys: identical payload returns the existing receipt; different payload returns a conflict.
+- Reserve a strict queue slot and insert into `batch_requests` **in the same transaction**.
+- Return `202` only after `COMMIT`.
+- When quota is full, return `429`/`503` without creating an accepted receipt.
 
-Tiêm crash sau INSERT trước COMMIT và sau COMMIT trước HTTP response. Với cả hai, chứng minh client retry cùng key không làm mất hoặc tạo trùng logical request.
+Inject crashes after `INSERT` before `COMMIT`, and after `COMMIT` before HTTP response. For both, prove client retries with the same key neither lose nor duplicate the logical request.
 
-### Bài tập 4 — Atomic queue capacity với nhiều API pods
+### Exercise 4 — Atomic Queue Capacity Across Multiple API Pods
 
-Trên PostgreSQL staging, tạo capacity tối đa 10, tạm dừng mọi dispatcher. Dùng 50 concurrent HTTP requests với unique keys, kiểm tra **tối đa 10 accepted** và quota count khớp số hàng `QUEUED`. Sau đó chạy hai dispatchers claim đồng thời và tiếp tục 50 submissions; kiểm tra invariant kể cả lúc queued slot được giải phóng.
+On staging PostgreSQL, set max capacity to 10 and pause all dispatchers. Fire 50 concurrent HTTP requests with unique keys and assert **at most 10 accepted** with quota count matching `QUEUED` rows. Then start two dispatchers claiming concurrently alongside 50 more submissions; verify invariants hold even while queued slots are freed.
 
-### Bài tập 5 — Claim, lease và stale owner
+### Exercise 5 — Claims, Leases, and Stale Owners
 
-Dùng query `FOR UPDATE SKIP LOCKED` phần 9 với hai dispatcher. Cho dispatcher A claim một row rồi crash trước launch; đảm bảo lease expiry/reconciler tìm lại work. Tiếp đó tạo tình huống dispatcher A chỉ **mất mạng nhưng không chết**, B reclaim và launch; bổ sung kiểm tra `claim_token`/`JobInstance` và business idempotency để không có hai effect trái contract.
+Use section 9's `FOR UPDATE SKIP LOCKED` query with two dispatchers. Have dispatcher A claim a row and crash before launch; verify lease expiry/reconcilers recover the work. Next, simulate dispatcher A **losing network connectivity without dying** while B reclaims and launches; add `claim_token`/`JobInstance` checks and business idempotency so two conflicting side effects never occur.
 
-### Bài tập 6 — Retry-After và jitter
+### Exercise 6 — Retry-After and Jitter
 
-Client nhận `429 Retry-After: 30` khi gửi một yêu cầu có idempotency key K. Viết retry policy có max attempts/max elapsed time và jitter, không tạo K mới ở mỗi lần. Khi API trả `503` vì PostgreSQL outage, chỉ retry có giới hạn; khi trả `409` do K đã dùng cho payload khác, **không retry** như lỗi overload.
+A client receives `429 Retry-After: 30` when submitting a request with idempotency key K. Write a retry policy with max attempts, max elapsed time, and jitter without minting a new K each attempt. When the API returns `503` during a PostgreSQL outage, retry boundedly; when it returns `409` because K was reused for a different payload, **never retry** as an overload error.
 
-### Bài tập 7 — Remote partitioning bị nghẽn
+### Exercise 7 — Congested Remote Partitioning
 
-Manager tạo 32 partitions, broker có 32 messages, worker pool chỉ cho phép 4 partitions chạy đồng thời, PostgreSQL Hikari business pool max 8/pod. Thiết kế cơ chế giới hạn in-flight/prefetch và tính DB budget khi scale 4 → 12 pods. So với việc manager dispatch toàn bộ và worker ACK trước khi thực thi.
+A manager creates 32 partitions, the broker holds 32 messages, the worker pool allows only 4 concurrent partitions, and PostgreSQL Hikari business pool max is 8/pod. Design in-flight/prefetch bounds and compute the DB budget when scaling from 4 → 12 pods. Contrast with letting the manager dispatch everything while workers ACK before executing.
 
-**Yêu cầu:** Không được bỏ `StepExecution` nếu worker executor reject một task; phải có recovery từ broker/ledger/metadata.
+**Requirement:** Never abandon a `StepExecution` if a worker executor rejects a task; recover cleanly from broker/ledger/metadata.
 
-### Bài tập 8 — Long wait và deadline
+### Exercise 8 — Long Waits and Deadlines
 
-Queue có 300 accepted requests; một số request `deadline_at` đã trôi qua nhưng vẫn `QUEUED`. Viết sweeper chỉ chuyển đúng requests thành `EXPIRED`, release quota đúng một lần và giữ receipt có thể tra cứu. Giải thích vì sao không được dùng cùng SQL tự động xóa `RUNNING` jobs.
+A queue holds 300 accepted requests; several have passed `deadline_at` while still `QUEUED`. Write a sweeper transitioning only eligible requests to `EXPIRED`, releasing quota exactly once, and keeping receipts queryable. Explain why the same SQL must never automatically delete `RUNNING` jobs.
 
-### Bài tập 9 — Priority starvation
+### Exercise 9 — Priority Starvation
 
-Cho tenant A gửi liên tục priority 10 trong khi tenant B có 100 requests priority 1. Dùng claim query `ORDER BY priority DESC` để tái hiện B bị chờ vô hạn trong một kịch bản tải đủ lớn. Thiết kế weighted fair scheduling hoặc aging, kiểm tra SLO queue age cho cả hai tenants.
+Have tenant A continuously send priority-10 requests while tenant B has 100 priority-1 requests. Use `ORDER BY priority DESC` in the claim query to reproduce indefinite starvation of B under sufficient load. Design weighted fair scheduling or aging and verify queue-age SLOs for both tenants.
 
-### Bài tập 10 — Adaptive backpressure
+### Exercise 10 — Adaptive Backpressure
 
-Trên staging, đặt bộ metric Hikari pending/DB transaction p95/completed business rate. Tạo tải 1 → 4 → 8 → 16 workers; xác định khi nào throughput dừng tăng nhưng pending/lock tăng. Thiết kế state machine `NORMAL → DEGRADED → RAMP_UP` với ngưỡng vào/ra khác nhau và cooldown. Kiểm tra không xảy ra flapping khi metric dao động gần ngưỡng.
+On staging, instrument Hikari pending, DB transaction p95, and completed business rate. Ramp load across 1 → 4 → 8 → 16 workers; identify where throughput stops rising while pending/locks climb. Design a `NORMAL → DEGRADED → RAMP_UP` state machine with distinct entry/exit thresholds and cooldowns. Verify zero flapping when metrics hover near thresholds.
 
-### Bài tập 11 — Broker outage sau acceptance
+### Exercise 11 — Broker Outage After Acceptance
 
-API lưu request và trả `202` nhưng broker outage 10 phút. So sánh phương án **API publish trực tiếp sau COMMIT** với **transactional outbox/DB dispatcher**. Kill API process trước publish và chứng minh phương án đã chọn có thể phục hồi, không bỏ request accepted.
+The API saves a request and returns `202`, yet the broker is down for 10 minutes. Compare **API publishing directly after COMMIT** against a **transactional outbox / DB dispatcher**. Kill the API process before publish and prove the chosen approach recovers without dropping accepted requests.
 
-### Bài tập 12 — Runbook sự cố thực tế
+### Exercise 12 — Real Incident Runbook
 
-Một hệ thống sau khi autoscale 6 → 18 worker pods bắt đầu ghi:
+After autoscaling from 6 → 18 worker pods, a system logs:
 
 ~~~text
 HikariPool - Connection is not available, request timed out
 Broker oldest_queue_age = 27m
 PostgreSQL wait_event_type = Lock
-Retry requests/s tăng nhanh
-HTTP 202 vẫn được trả cho mọi request
+Retry requests/s rising rapidly
+HTTP 202 still returned for every request
 ~~~
 
-Viết runbook xác định **nghĩa vụ đã accepted**, blocker/connection budget, chính sách stop admission/pause dispatch, giảm concurrency và retry storm. Sau khi phục hồi, restart cùng `JobInstance` và đối soát **tập khóa nghiệp vụ**. Giải thích vì sao tăng `maximumPoolSize` hoặc trả mọi request `202` không phải cách giải quyết tổng quát.
+Write a runbook identifying **accepted obligations**, blockers/connection budgets, stop-admission/pause-dispatch policies, concurrency reduction, and retry storms. After recovery, restart the same `JobInstance` and reconcile **business key sets**. Explain why raising `maximumPoolSize` or returning `202` to everything is not a general fix.
 
-### Tự kiểm tra
+### Self-Check
 
-- Reject request khác delay request ở nghĩa vụ nào?
-- Khi nào HTTP `429` phù hợp hơn `503`?
-- Vì sao `202 Accepted` không chứng minh `JobExecution.COMPLETED`?
-- Vì sao `SELECT count(*)` rồi `INSERT` không bảo đảm strict quota trên nhiều pod?
-- Vì sao một semaphore trong mỗi JVM không tạo giới hạn toàn cụm?
-- Vì sao broker ACK không chứng minh business commit?
-- `FOR UPDATE SKIP LOCKED` có nên dùng để bỏ qua record trong job đối soát đầy đủ không?
-- Vì sao lease hết hạn không chứng minh worker cũ đã chết?
-- Khi nào `CallerRunsPolicy` có thể tạo overload ngược về HTTP/manager thread?
-- Vì sao retry sau mất kết nối khi COMMIT cần idempotency/reconciliation?
-- Làm sao đo queue SLO khi có job nhỏ và job rất lớn?
-- Làm sao phân biệt trạng thái `QUEUED`, `RUNNING` trong ledger với `BatchStatus` của Spring Batch?
+- How do rejecting a request and delaying a request differ in obligations?
+- When is HTTP `429` more appropriate than `503`?
+- Why does `202 Accepted` not prove `JobExecution.COMPLETED`?
+- Why doesn't `SELECT count(*)` followed by `INSERT` enforce a strict quota across multiple pods?
+- Why doesn't one semaphore per JVM create a cluster-wide limit?
+- Why doesn't a broker ACK prove a business commit?
+- Should `FOR UPDATE SKIP LOCKED` be used to skip records in a full reconciliation job?
+- Why doesn't lease expiry prove an old worker died?
+- When can `CallerRunsPolicy` push overload back onto HTTP/manager threads?
+- Why do retries after a connection drop on `COMMIT` require idempotency/reconciliation?
+- How do you measure queue SLOs when both tiny and huge jobs coexist?
+- How do you distinguish ledger `QUEUED`/`RUNNING` states from Spring Batch `BatchStatus`?
 
-## 25. Tổng kết
+## 25. Summary
 
-**Reject hoặc delay request mới** là một quyết định **về nghĩa vụ xử lý và ngân sách tài nguyên**, không đơn thuần là chọn một queue hay tăng thread count.
+**Rejecting or delaying new requests** is a decision **about processing obligations and resource budgets**, not merely picking a queue or bumping thread counts.
 
-- **Reject:** khi hệ thống chưa thể nhận công việc, trả trạng thái rõ (`429`/`503` và retry guidance); không tạo nghĩa vụ accepted giả.
-- **Durable delay:** nếu đã hứa nhận, phải lưu receipt/queue bền vững, tra cứu được, có idempotency, deadline, dispatcher recovery, lease/fencing và monitoring.
-- **Backpressure nhiều tầng:** điều tiết API/scheduler, manager job/partition dispatch, broker in-flight, worker executor và database theo **capacity thực**, không dựa vào một chỉ số CPU hay `gridSize`.
-- **Recovery:** same logical request phải dẫn tới cùng `JobInstance`/business effect đúng nghĩa; crash trước/sau commit, lost ACK và stale worker không được làm mất/trùng dữ liệu.
-- **Kiểm chứng:** đo accepted/rejected rate, queue age, completed unique business rate, Hikari/DB pressure; thử strict quota race, overload dài, retry storm, broker outage và restart.
+- **Reject:** when the system cannot take on work, return clear status (`429`/`503` with retry guidance); never create fake accepted obligations.
+- **Durable delay:** once promised, persist receipts/queues durably, keep them queryable, and enforce idempotency, deadlines, dispatcher recovery, leases/fencing, and monitoring.
+- **Multi-layer backpressure:** throttle API/schedulers, manager job/partition dispatches, broker in-flight counts, worker executors, and databases based on **real capacity**, not a single CPU metric or `gridSize`.
+- **Recovery:** the same logical request must resolve to the same `JobInstance`/business effect; crashes before/after commit, lost ACKs, and stale workers must never lose or duplicate data.
+- **Verification:** measure accepted/rejected rates, queue age, completed unique business rates, and Hikari/DB pressure; test strict quota races, sustained overload, retry storms, broker outages, and restarts.
 
-Khi tài nguyên đã bão hòa, **từ chối rõ ràng hoặc trì hoãn có kiểm soát và có thể khôi phục** giúp hệ thống hoàn tất nhiều công việc *đúng* hơn là nhận vô hạn rồi để mọi worker cùng chờ và retry. Mục tiêu cuối cùng là **throughput bền vững, latency có giới hạn theo SLO và dữ liệu chính xác sau mọi lần chạy lại**.
+Once resources saturate, **explicitly rejecting or deferring work in a controlled, recoverable way** lets the system complete more *correct* work than accepting infinitely and leaving every worker waiting and retrying. The ultimate goal is **sustained throughput, SLO-bounded latency, and accurate data across every rerun**.

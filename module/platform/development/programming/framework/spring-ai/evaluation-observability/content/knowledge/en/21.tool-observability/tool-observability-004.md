@@ -1,62 +1,62 @@
-# Quan sát công cụ cục bộ và dịch vụ ngoài được gọi
+# Observing Local Tools and Downstream External Services
 
-Một tool trong ứng dụng Spring AI có thể chỉ chạy một phép tính trong JVM, hoặc có thể gọi API đơn hàng, cơ sở dữ liệu, vector store hay một dịch vụ bên ngoài. Hai trường hợp cùng xuất hiện dưới dạng **tool call** trong hội thoại, nhưng nguyên nhân chậm và lỗi rất khác nhau. Một hàm tính thuế chậm có thể do thuật toán hoặc khóa đồng bộ trong ứng dụng; một tool tra đơn chậm có thể do DNS, kết nối HTTP, hàng đợi, máy chủ từ xa hoặc truy vấn DB.
+A tool in a Spring AI application might merely run a calculation inside the JVM, or it might call an orders API, database, vector store, or external service. Both cases appear as a **tool call** in the conversation, yet the causes of slowness and errors differ greatly. A slow tax calculation function may stem from an algorithm or synchronization lock inside the application; a slow order-lookup tool may stem from DNS, HTTP connection, queuing, a remote server, or a DB query.
 
-Nếu chỉ đo thời gian của phương thức `@Tool`, ta biết tổng thời gian callback nhưng chưa chắc biết **thời gian nằm ở logic cục bộ hay ở dependency bên ngoài**. Bài này hướng dẫn phân tách và liên kết các ranh giới đó bằng observations, spans và metrics, để khi một tool chậm hoặc lỗi, nhóm có thể xác định đúng tầng cần điều tra.
+If you only measure the duration of the `@Tool` method, you know the total callback time, but not necessarily **whether the time went into local logic or an external dependency**. This lesson shows how to separate and connect those boundaries using observations, spans, and metrics, so when a tool is slow or failing, the team can pinpoint the exact layer to investigate.
 
-Bài học thuộc chương **Quan sát công cụ** của mô-đun **SPRING_AI_EVALUATION_OBSERVABILITY**. Mô-đun học đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline. Trọng tâm ở đây là **quan sát công cụ cục bộ và các dịch vụ ngoài mà công cụ gọi tới**, rồi nối dữ liệu vận hành với kết quả đánh giá chất lượng agent.
+This lesson belongs to the **Tool Observability** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches evaluating Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling testing; while measuring metrics, traces, cost, and latency to detect causes of degradation across prompt, model, and pipeline versions. The focus here is **observing local tools and the external services those tools invoke**, then connecting operational data with agent quality evaluation results.
 
-> **Phân biệt quan trọng:** tool callback là ranh giới mà model yêu cầu ứng dụng thực hiện. Callback có thể chạy logic ngay trong tiến trình, gọi một hoặc nhiều dịch vụ ngoài, hoặc kết hợp cả hai. **Tên tool không cho biết toàn bộ đường đi thực thi của nó.**
+> **Important distinction:** a tool callback is the boundary at which the model asks the application to act. The callback may run logic inside the process, call one or more external services, or combine both. **A tool's name does not tell you its entire execution path.**
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **tool cục bộ**, **logic nghiệp vụ cục bộ**, **dependency bên ngoài** và **tool callback kết hợp**.
-2. Thiết kế trace có span cho request ứng dụng, model, tool operation, logic cục bộ và lời gọi HTTP/DB bên ngoài.
-3. Phân biệt **client span** do ứng dụng tạo khi gọi dịch vụ ngoài với **server span** ở phía dịch vụ nhận request.
-4. Đo callback duration, local processing duration, dependency duration và end-to-end latency mà không cộng trùng các span lồng nhau.
-5. Dùng Micrometer Observation/Tracing và HTTP client instrumentation phù hợp với phiên bản Spring Boot/Spring AI.
-6. Phân loại lỗi cục bộ, lỗi transport, HTTP status, lỗi nghiệp vụ, timeout, retry, circuit breaker và fallback.
-7. Chọn metrics/tags có cardinality thấp; bảo vệ URL, arguments, response và dữ liệu nhạy cảm.
-8. Đánh giá riêng **technical success** của dependency và **correctness** của tool workflow theo rule hoặc nhãn người.
+1. Distinguish **local-only tools**, **local business logic**, **external dependencies**, and **composite tool callbacks**.
+2. Design traces with spans for application request, model, tool operation, local logic, and external HTTP/DB calls.
+3. Distinguish a **client span** created by the application when calling an external service from a **server span** on the service receiving the request.
+4. Measure callback duration, local processing duration, dependency duration, and end-to-end latency without double-counting nested spans.
+5. Use Micrometer Observation/Tracing and HTTP client instrumentation suitable for your Spring Boot/Spring AI version.
+6. Classify local errors, transport errors, HTTP statuses, business rejections, timeouts, retries, circuit breakers, and fallbacks.
+7. Choose low-cardinality metrics/tags; protect URLs, arguments, responses, and sensitive data.
+8. Evaluate dependency **technical success** separately from tool workflow **correctness** via rules or human labels.
 
-## 2. Tool cục bộ và dependency bên ngoài khác nhau thế nào?
+## 2. How Do Local Tools and External Dependencies Differ?
 
-Một tool là capability mà ứng dụng cung cấp cho model. Phần code thực thi capability có thể hoàn toàn cục bộ hoặc gọi hệ thống khác.
+A tool is a capability that an application provides to the model. The code executing that capability can run entirely locally or call another system.
 
-| Loại | Ví dụ | Phạm vi thực thi | Rủi ro quan sát chính |
+| Type | Example | Execution scope | Primary observability risks |
 |---|---|---|---|
-| **Local-only tool** | Tính tổng, đổi đơn vị, kiểm tra định dạng mã đơn | Trong JVM, không gọi mạng/DB | CPU, lock contention, allocation, exception, logic |
-| **Local tool có cache** | Đọc cache trong tiến trình hoặc cache được nhúng | JVM hoặc cache client | Cache hit/miss, lock, kích thước dữ liệu |
-| **Tool gọi DB** | Tra đơn hàng, đọc lịch sử giao dịch | Code cục bộ + DB client/server | Pool wait, query duration, lock, DB availability |
-| **Tool gọi HTTP API** | Tra vận đơn, tạo phiếu hỗ trợ | Code cục bộ + HTTP client + remote service | DNS/connect/TLS, network, server latency, HTTP status |
-| **Tool gọi vector store** | Tìm các đoạn tài liệu liên quan | Code cục bộ + vector client/service | Embedding/query, index latency, số kết quả, timeout |
-| **Composite tool** | Tra đơn, kiểm policy, tính điều kiện rồi tạo phiếu | Nhiều đoạn local và external | Fan-out, retry, dependency chain, side effect |
+| **Local-only tool** | Sum totals, convert units, validate order ID format | Inside JVM, no network/DB calls | CPU, lock contention, allocation, exceptions, logic |
+| **Local tool with cache** | Read an in-process or embedded cache | JVM or cache client | Cache hit/miss, locks, data size |
+| **DB-calling tool** | Look up orders, read transaction history | Local code + DB client/server | Pool wait, query duration, locks, DB availability |
+| **HTTP API-calling tool** | Look up shipment, create support ticket | Local code + HTTP client + remote service | DNS/connect/TLS, network, server latency, HTTP status |
+| **Vector store-calling tool** | Search relevant document chunks | Local code + vector client/service | Embedding/query, index latency, result count, timeouts |
+| **Composite tool** | Look up order, check policy, evaluate condition, then create ticket | Multiple local and external segments | Fan-out, retries, dependency chains, side effects |
 
-**Local-only** có nghĩa đường thực thi của thao tác không rời tiến trình ở ranh giới đang đo. Một method Java nhìn có vẻ đơn giản vẫn có thể gọi HTTP, JDBC hoặc SDK bên trong. Vì vậy, phân loại theo **đường đi thực tế** và dependency spans, không chỉ theo tên class hay annotation `@Tool`.
+**Local-only** means the operation's execution path does not leave the process within the measured boundary. A seemingly simple Java method can still invoke HTTP, JDBC, or an SDK internally. Therefore, classify by **actual execution path** and dependency spans, not solely by class name or `@Tool` annotation.
 
-### 2.1. Một ví dụ xuyên suốt
+### 2.1. A Running Example
 
-Người dùng yêu cầu:
+A user requests:
 
-> “Tra đơn DH-204. Nếu đơn giao thất bại và chính sách cho phép, hãy tạo một phiếu hỗ trợ.”
+> "Look up order DH-204. If delivery failed and policy allows, create a support ticket."
 
-Tool callback `handleSupportRequest` có thể thực hiện:
+The `handleSupportRequest` tool callback may execute:
 
-1. **Local validation:** kiểm tra định dạng `orderId`, xác thực dữ liệu đầu vào.
-2. **External order API:** gọi dịch vụ đơn hàng để lấy trạng thái.
-3. **Local rule evaluation:** kiểm tra trạng thái có phải `DELIVERY_FAILED` không.
-4. **External policy API hoặc local policy cache:** tra điều kiện hỗ trợ.
-5. **Local decision:** xác định có đủ điều kiện tạo phiếu.
-6. **External support API:** tạo phiếu nếu được phép.
-7. **Local mapping:** chuyển kết quả thành tool response cho model.
+1. **Local validation:** check `orderId` format and validate input data.
+2. **External order API:** call the orders service to fetch status.
+3. **Local rule evaluation:** check whether status equals `DELIVERY_FAILED`.
+4. **External policy API or local policy cache:** look up support eligibility conditions.
+5. **Local decision:** determine whether it is eligible to create a ticket.
+6. **External support API:** create the ticket if permitted.
+7. **Local mapping:** transform the result into a tool response for the model.
 
-Một callback có thể hoàn tất thành công về kỹ thuật nhưng trả `NOT_ELIGIBLE` theo nghiệp vụ. Agent cần diễn giải kết quả đó đúng. Nếu callback gọi support API dù trạng thái đơn là `DELIVERED`, các dependency có thể đều trả HTTP 200 nhưng **workflow vẫn sai**.
+A callback can complete with technical success yet return `NOT_ELIGIBLE` per business rules. The agent must interpret that result accurately. If the callback calls the support API even when order status is `DELIVERED`, all dependencies may return HTTP 200 yet **the workflow is still wrong**.
 
-## 3. Phân tầng quan sát: request, model, tool và dependency
+## 3. Layering Observability: Request, Model, Tool, and Dependency
 
-Một cấu trúc trace khái niệm:
+A conceptual trace structure:
 
 ```mermaid
 flowchart TD
@@ -64,48 +64,48 @@ flowchart TD
     M --> T["Tool callback operation"]
     T --> L1["Local validation"]
     T --> H["HTTP client span: order API"]
-    H --> S1["Remote server span (nếu có tracing)"]
+    H --> S1["Remote server span (if tracing exists)"]
     T --> L2["Local business rule"]
     T --> D["DB client span"]
-    D --> S2["Database/server processing (nếu được instrument)"]
+    D --> S2["Database/server processing (if instrumented)"]
     T --> H2["HTTP client span: support API"]
-    H2 --> S3["Support service span (nếu có tracing)"]
+    H2 --> S3["Support service span (if tracing exists)"]
     T --> R["Tool result mapping"]
     R --> M2["Model continuation / final answer"]
 ```
 
-Sơ đồ biểu diễn quan hệ logic mong muốn. Parent/child spans thực tế phụ thuộc cách Spring AI, Spring Boot, Micrometer, HTTP client và executor được cấu hình. Nếu một dịch vụ ngoài không phát trace hoặc không nhận context propagation, ứng dụng vẫn có thể đo **client-side span**, nhưng sẽ không nhìn thấy chi tiết xử lý nội bộ của máy chủ đó.
+The diagram shows the desired logical relationships. Actual parent/child spans depend on how Spring AI, Spring Boot, Micrometer, the HTTP client, and executors are configured. If an external service does not emit traces or accept context propagation, the application can still measure the **client-side span**, but will not see internal processing details of that server.
 
-### 3.1. Các ranh giới nên phân biệt
+### 3.1. Boundaries to Distinguish
 
-| Ranh giới | Bắt đầu/kết thúc | Câu hỏi trả lời |
+| Boundary | Start/end | Question answered |
 |---|---|---|
-| **Agent request** | Nhận yêu cầu tới trả lời/quyết định cuối | Người dùng chờ bao lâu? |
-| **Model request** | Gửi request tới model tới khi nhận response | Model round nào chậm hoặc lỗi? |
-| **Tool callback** | Bắt đầu callback tới khi callback trả/throw | Toàn bộ tool operation mất bao lâu? |
-| **Local operation** | Bắt đầu xử lý trong JVM tới khi hoàn tất | Logic/validation/mapping cục bộ mất bao lâu? |
-| **HTTP client call** | Gửi request HTTP tới khi nhận response/lỗi | Dependency ngoài mất bao lâu từ góc nhìn client? |
-| **DB client operation** | Gửi truy vấn tới khi nhận kết quả/lỗi | DB access mất bao lâu? |
-| **Async job** | Worker bắt đầu job tới khi job hoàn tất | Tác vụ nền thực sự mất bao lâu? |
+| **Agent request** | Receive request until final answer/decision | How long did the user wait? |
+| **Model request** | Send request to model until response received | Which model round is slow or failing? |
+| **Tool callback** | Callback starts until callback returns/throws | How long did the whole tool operation take? |
+| **Local operation** | JVM processing starts until it completes | How long did local logic/validation/mapping take? |
+| **HTTP client call** | Send HTTP request until response/error received | How long did the external dependency take from the client view? |
+| **DB client operation** | Send query until result/error received | How long did DB access take? |
+| **Async job** | Worker starts job until job finishes | How long did the background task actually take? |
 
-Không nên đo mọi ranh giới bằng một metric chung tên `tool.duration` rồi cố suy ra nguyên nhân. Callback duration có thể bao gồm local logic **và** HTTP/DB calls. Các span con giúp phân tích thành phần, nhưng duration của span cha đã bao gồm thời gian chờ span con nếu chạy đồng bộ.
+Do not measure every boundary with one generic metric named `tool.duration` and try to guess the cause. Callback duration can include local logic **and** HTTP/DB calls. Child spans help break down components, while the parent span's duration already includes waiting for synchronous child spans.
 
-### 3.2. Client span và server span
+### 3.2. Client Span vs. Server Span
 
-Khi ứng dụng gọi `orders-api`:
+When the application calls `orders-api`:
 
-- **Client span** được tạo ở ứng dụng gọi. Nó đo thời gian từ phía client, bao gồm phần network và chờ response.
-- **Server span** được tạo ở `orders-api` nếu dịch vụ nhận request có tracing instrumentation.
-- Nếu hai bên truyền trace context theo chuẩn phù hợp, hai span có thể nằm trong cùng trace phân tán.
-- Nếu dịch vụ ngoài không hỗ trợ tracing, client span vẫn hữu ích; chỉ không thể chia chính xác thời gian phía server với thời gian mạng từ dữ liệu đó.
+- A **client span** is created in the calling application. It measures time from the client's perspective, including network transit and waiting for a response.
+- A **server span** is created in `orders-api` if the receiving service has tracing instrumentation.
+- If both sides propagate trace context using a compatible standard, both spans can appear in the same distributed trace.
+- If the external service does not support tracing, the client span is still useful; you just cannot precisely separate server time from network time from that data alone.
 
-Không gọi client span là “server processing time”. Nếu cần biết server xử lý bao lâu, phải có telemetry từ chính dịch vụ nhận request hoặc một hợp đồng timing đáng tin.
+Do not call a client span "server processing time". To know how long the server spent processing, you need telemetry from the receiving service itself or a reliable timing contract.
 
-## 4. Quan sát tool chỉ chạy cục bộ
+## 4. Observing Local-Only Tools
 
-Với tool chỉ tính toán hoặc kiểm tra dữ liệu trong JVM, thường không có HTTP/DB span con. Ta có thể tạo một observation bao quanh logic cục bộ.
+For tools that only compute or validate data inside the JVM, there are typically no HTTP/DB child spans. We can wrap the local logic in an observation.
 
-Ví dụ: tính tổng tiền hoàn dự kiến từ các dòng hàng đã được ứng dụng cung cấp. Tool này **không truy cập dịch vụ ngoài**.
+Example: calculating expected refund subtotal from line items supplied by the application. This tool **does not access external services**.
 
 ```java
 import io.micrometer.observation.Observation;
@@ -135,7 +135,7 @@ public final class LocalRefundTools {
         this.registry = Objects.requireNonNull(registry);
     }
 
-    @Tool(description = "Tính tổng giá trị các dòng hàng được cung cấp")
+    @Tool(description = "Calculate total value of the supplied line items")
     public RefundEstimate estimateSubtotal(List<LineItem> items) {
         Observation observation = Observation
                 .createNotStarted("app.ai.tool.local.operation", registry)
@@ -180,19 +180,19 @@ public final class LocalRefundTools {
 }
 ```
 
-### 4.1. Đọc kết quả đo local-only
+### 4.1. Reading Local-Only Measurement Results
 
-Observation trên đo **thời gian phần thân method**. Nếu method thực hiện một vòng lặp CPU-bound, thời gian bao gồm validation và phép tính. Nó không tự cho biết CPU time chính xác, GC pause, lock wait hay scheduling delay. Muốn phân tích sâu hơn, kết hợp profiler/JFR và metrics JVM.
+The observation above measures the **method body duration**. If the method runs a CPU-bound loop, the duration covers validation and computation. It does not by itself report exact CPU time, GC pauses, lock waits, or scheduling delays. For deeper analysis, combine with a profiler/JFR and JVM metrics.
 
-Trong ví dụ, input rỗng được phân loại `business_rejected` theo quy ước minh họa, còn item sai được phân loại `validation_error`. Một ứng dụng khác có thể chọn taxonomy khác, miễn là định nghĩa và mẫu số nhất quán.
+In the example, empty input is classified as `business_rejected` by illustrative convention, while an invalid item is classified as `validation_error`. Another application may choose a different taxonomy, provided definitions and denominators stay consistent.
 
-**Không cần tạo HTTP span giả** cho một tool local-only. Sự vắng mặt của dependency span là đúng với đường thực thi đó.
+**Do not fabricate fake HTTP spans** for a local-only tool. The absence of dependency spans accurately reflects that execution path.
 
-## 5. Quan sát tool callback gọi dịch vụ HTTP bên ngoài
+## 5. Observing Tool Callbacks That Call External HTTP Services
 
-Với tool gọi API, nên có một observation cho **tool operation** và một client observation cho **HTTP request**. Spring Boot/Spring Framework có thể tích hợp Micrometer Observation vào các HTTP client được cấu hình phù hợp. Hãy xác nhận builder/runtime của dự án thực sự bật instrumentation.
+For API-calling tools, there should be an observation for the **tool operation** and a client observation for the **HTTP request**. Spring Boot/Spring Framework can integrate Micrometer Observation into properly configured HTTP clients. Verify that your project's builder/runtime actually has instrumentation enabled.
 
-Ví dụ `lookupOrder` gồm local validation, HTTP call và local mapping:
+Example `lookupOrder` combining local validation, HTTP call, and local mapping:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -225,15 +225,15 @@ public final class RemoteOrderTools {
             ObservationRegistry registry) {
         this.registry = Objects.requireNonNull(registry);
 
-        // Trong Spring Boot, ưu tiên builder được auto-configure.
-        // Base URL lấy từ cấu hình đáng tin của ứng dụng.
+        // In Spring Boot, prefer the auto-configured builder.
+        // Base URL comes from trusted application configuration.
         this.ordersClient = restClientBuilder
                 .baseUrl("https://orders.example.internal")
                 .observationRegistry(registry)
                 .build();
     }
 
-    @Tool(description = "Tra cứu trạng thái giao hàng theo mã đơn")
+    @Tool(description = "Look up delivery status by order ID")
     public OrderView lookupOrder(String orderId) {
         Observation observation = Observation
                 .createNotStarted(
@@ -270,13 +270,13 @@ public final class RemoteOrderTools {
                     response.orderId(), response.deliveryStatus());
 
         } catch (HttpClientErrorException.NotFound ex) {
-            // 404 được định nghĩa là đơn không tồn tại trong ví dụ này.
+            // 404 is defined as order not found in this example.
             outcome = "business_rejected";
             return new OrderView(orderId, "NOT_FOUND");
 
         } catch (ResourceAccessException ex) {
-            // Nhóm lỗi truy cập; cần phân loại timeout/connection
-            // chi tiết hơn nếu client cung cấp nguyên nhân cụ thể.
+            // Access error bucket; classify timeout/connection more
+            // specifically if the client provides a concrete cause.
             outcome = "dependency_error";
             errorCategory = "transport";
             observation.error(ex);
@@ -306,30 +306,30 @@ public final class RemoteOrderTools {
 }
 ```
 
-### 5.1. Điều kiện để thấy HTTP client span
+### 5.1. Conditions Required to See HTTP Client Spans
 
-- `RestClient.Builder` phải được cấu hình với `ObservationRegistry` và các observation handlers cần thiết.
-- Trong Spring Boot, nên ưu tiên builder được auto-configure để giữ các customizer/observation convention của ứng dụng.
-- Để xuất **trace spans**, cần tracing bridge/exporter phù hợp; chỉ có `ObservationRegistry` hoặc meter không đảm bảo trace xuất hiện ở backend.
-- Nếu dùng `WebClient`, `RestTemplate`, Feign hoặc SDK khác, kiểm tra instrumentation tương ứng; đừng mặc định một builder của client này tự instrument client khác.
-- Nếu framework đã tạo HTTP client observation, không bọc thêm timer có cùng ranh giới rồi cộng hai lần.
+- `RestClient.Builder` must be configured with `ObservationRegistry` and the required observation handlers.
+- In Spring Boot, prefer the auto-configured builder so application customizers and observation conventions are preserved.
+- To export **trace spans**, an appropriate tracing bridge/exporter is needed; having only `ObservationRegistry` or meters does not guarantee traces appear in the backend.
+- If using `WebClient`, `RestTemplate`, Feign, or another SDK, check its corresponding instrumentation; do not assume one client's builder automatically instruments another client.
+- If the framework already creates an HTTP client observation, do not wrap an extra timer on the same boundary and double-count it.
 
-Tên `app.ai.tool.operation` là **tên observation tùy chỉnh của ví dụ**, không phải tên mặc định được bảo đảm của Spring AI. HTTP client observation có tên/tag theo phiên bản Spring Framework/Spring Boot và cấu hình tương ứng.
+The name `app.ai.tool.operation` is an **example custom observation name**, not a guaranteed default name of Spring AI. HTTP client observations take names/tags per the Spring Framework/Spring Boot version and configuration.
 
-### 5.2. Vì sao `business_rejected` không phải lỗi HTTP?
+### 5.2. Why Is `business_rejected` Not an HTTP Error?
 
-Trong ví dụ, API trả HTTP 404 cho một đơn không tồn tại và ứng dụng quy ước đây là kết quả nghiệp vụ hợp lệ. Do đó:
+In the example, the API returns HTTP 404 for a non-existent order and the application defines this as a valid business outcome. Consequently:
 
-- **HTTP client observation** có thể ghi response status 404 theo quy ước instrumentation.
-- **Tool operation observation** có thể ghi `business_rejected`.
-- **Technical availability** có thể vẫn xem request đã nhận được response hợp lệ.
-- **Business success** có thể là false vì không có đơn để tiếp tục.
+- **HTTP client observation** may record response status 404 per instrumentation convention.
+- **Tool operation observation** can record `business_rejected`.
+- **Technical availability** may still consider the request as having received a valid response.
+- **Business success** may be false because there is no order to proceed with.
 
-Một API khác có thể dùng 404 để chỉ endpoint không tồn tại hoặc resource hệ thống bị cấu hình sai. Phải diễn giải theo **hợp đồng API cụ thể**, không gán mọi 404 thành business rejection.
+Another API might use 404 to indicate a missing endpoint or misconfigured system resource. Always interpret according to the **specific API contract**, rather than turning every 404 into a business rejection.
 
-## 6. Tool kết hợp: local logic và nhiều dịch vụ ngoài
+## 6. Composite Tools: Local Logic and Multiple External Services
 
-Một tool composite có thể thực hiện nhiều bước:
+A composite tool can execute multiple steps:
 
 ```mermaid
 sequenceDiagram
@@ -350,49 +350,49 @@ sequenceDiagram
     T-->>A: NOT_ELIGIBLE
 ```
 
-Trong tình huống trên, `support-api` **không được gọi** vì precondition không thỏa. Một trace đúng nên thể hiện:
+In the scenario above, `support-api` is **not called** because the precondition is not satisfied. A proper trace should show:
 
-- Tool operation bắt đầu và kết thúc;
+- Tool operation starting and ending;
 - Local validation/rule spans;
-- Client spans tới `orders-api` và `policy-api`;
-- Không có client span tới `support-api`;
-- Tool result `NOT_ELIGIBLE` được trả lại model.
+- Client spans to `orders-api` and `policy-api`;
+- No client span to `support-api`;
+- Tool result `NOT_ELIGIBLE` returned to the model.
 
-Sự vắng mặt của `support-api` là **bằng chứng hữu ích** nếu event ledger/trace đủ đầy và không bị sampling che khuất. Nhưng với tracing sampling, không thấy span không luôn chứng minh request không xảy ra. Khi cần kiểm soát hành động quan trọng, dùng audit event hoặc state transition đáng tin bên cạnh trace.
+The absence of `support-api` is **useful evidence** if the event ledger/trace is complete and not hidden by sampling. However, with trace sampling, not seeing a span does not always prove a request did not happen. When controlling critical actions, use reliable audit events or state transitions alongside traces.
 
-### 6.1. Fan-out song song
+### 6.1. Parallel Fan-Out
 
-Một tool có thể gọi hai dependency độc lập, chẳng hạn lấy trạng thái đơn và lấy thông tin vận chuyển. Nếu chạy song song:
+A tool may call two independent dependencies, such as fetching order status and fetching shipping details. When run in parallel:
 
-- Tạo một span cho mỗi client request;
-- Liên kết cả hai với tool operation bằng parent context hoặc span links phù hợp;
-- Đo thêm thời gian pha fan-out;
-- Không cộng duration hai HTTP spans để suy wall-clock của callback.
+- Create a span for each client request;
+- Link both to the tool operation via parent context or appropriate span links;
+- Measure the fan-out phase duration as well;
+- Do not add the two HTTP span durations to infer the callback's wall-clock time.
 
-Nếu HTTP A mất 300 ms và HTTP B mất 500 ms, pha chạy song song có thể gần 500 ms cộng overhead, thay vì 800 ms. Chỉ số chính xác phải lấy từ **duration thực tế của parent/phase**, không từ tổng duration con.
+If HTTP A takes 300 ms and HTTP B takes 500 ms, the parallel phase can take roughly 500 ms plus overhead, rather than 800 ms. Accurate numbers must come from the **actual duration of the parent/phase**, not the sum of child durations.
 
-### 6.2. Gọi dịch vụ ngoài theo chuỗi
+### 6.2. Sequential External Calls
 
-Nếu tool phải chờ `orders-api` rồi mới quyết định có gọi `support-api`, các spans thường tuần tự. Khi đó latency tool operation bao gồm cả hai dependency calls và local logic. Phân tích trace giúp biết bước nào chiếm phần lớn thời gian, nhưng không cộng lại child durations vào parent duration.
+If the tool must wait for `orders-api` before deciding whether to call `support-api`, the spans are typically sequential. Then tool operation latency includes both dependency calls and local logic. Trace analysis shows which step takes most of the time, without double-adding child durations onto the parent duration.
 
-## 7. Quan sát DB, vector store và các dependency khác
+## 7. Observing DB, Vector Store, and Other Dependencies
 
-HTTP không phải dependency duy nhất. Một tool có thể truy vấn DB, cache, vector store hoặc message broker.
+HTTP is not the only dependency. A tool can query a DB, cache, vector store, or message broker.
 
-| Dependency | Client-side observation/span nên thể hiện | Điều cần lưu ý |
+| Dependency | Client-side observation/span should capture | Things to watch out for |
 |---|---|---|
-| **JDBC/DB** | Operation/query duration, DB system, outcome | Tránh ghi raw SQL/parameters nhạy cảm; kiểm pool wait và server timing |
-| **R2DBC** | Reactive query duration tới terminal signal | Không dừng timer ngay khi tạo publisher |
-| **Vector store** | Store operation, query duration, result count nếu an toàn | Phân biệt embedding generation và vector search |
-| **Cache** | Cache get/put, hit/miss, duration | Cache có thể là local hoặc remote; ghi loại rõ |
-| **Message broker** | Publish/consume spans, queue wait, delivery outcome | Callback publish không đồng nghĩa job consumer đã hoàn tất |
-| **External SDK** | Client operation, dependency name, status | Kiểm SDK có Micrometer/OpenTelemetry instrumentation hay không |
+| **JDBC/DB** | Operation/query duration, DB system, outcome | Avoid logging raw sensitive SQL/parameters; check pool wait and server timing |
+| **R2DBC** | Reactive query duration until terminal signal | Do not stop timer right at publisher creation |
+| **Vector store** | Store operation, query duration, result count if safe | Distinguish embedding generation from vector search |
+| **Cache** | Cache get/put, hit/miss, duration | Cache may be local or remote; record type explicitly |
+| **Message broker** | Publish/consume spans, queue wait, delivery outcome | Callback publish does not mean consumer job completed |
+| **External SDK** | Client operation, dependency name, status | Check whether the SDK has Micrometer/OpenTelemetry instrumentation |
 
-Với DB, một query span có thể không cho biết toàn bộ thời gian do connection pool wait nếu pool instrumentation chưa bật. Với vector store, tổng thời gian có thể gồm embedding model call, query vector DB và mapping kết quả. Cần tách những bước này nếu chúng ảnh hưởng đáng kể tới latency/chi phí.
+For DBs, a query span might not reflect total wait time caused by connection pool wait if pool instrumentation is not enabled. For vector stores, total time may include embedding model calls, vector DB querying, and result mapping. Separate those steps if they significantly impact latency/cost.
 
-## 8. Phân tích latency: local time, dependency time và thời gian bao hàm
+## 8. Latency Breakdown: Local Time, Dependency Time, and Inclusive Time
 
-Giả sử một tool callback chạy tuần tự:
+Suppose a tool callback runs sequentially:
 
 | Span | Duration |
 |---|---:|
@@ -402,9 +402,9 @@ Giả sử một tool callback chạy tuần tự:
 | Policy DB query | 260 ms |
 | Local rule evaluation | 40 ms |
 
-Các span con có thể cộng gần bằng parent nếu mọi bước được đo đầy đủ và tuần tự. Tuy nhiên, `tool operation` **đã bao gồm** HTTP và DB. Không tính `920 + 510 + 260` làm tổng thời gian; đó là double counting.
+Child spans can sum to roughly the parent if every step is fully instrumented and sequential. However, `tool operation` **already includes** HTTP and DB. Do not calculate `920 + 510 + 260` as total time; that is double counting.
 
-Phân rã minh họa:
+Illustrative decomposition:
 
 \[
 L_{\text{tool}}
@@ -414,89 +414,89 @@ L_{\text{tool}}
 + L_{\text{overhead}}.
 \]
 
-Với số liệu giả định, phần chưa giải thích là:
+With the hypothetical figures, the unexplained portion is:
 
 \[
 920 - 70 - 510 - 260 - 40 = 40\ \text{ms}.
 \]
 
-Đó có thể là serialization, scheduling, instrumentation overhead hoặc khoảng trống đo lường. Không nên tự gán 40 ms cho một nguyên nhân nếu chưa có span/log xác nhận.
+That may be serialization, scheduling, instrumentation overhead, or an uninstrumented gap. Never assign the 40 ms to a specific cause without spans/logs confirming it.
 
-### 8.1. Client duration không phải server processing duration
+### 8.1. Client Duration Is Not Server Processing Duration
 
-HTTP client span 510 ms có thể bao gồm:
+A 510 ms HTTP client span can include:
 
 - DNS resolution;
 - Connection pool wait;
-- TCP/TLS connection nếu cần;
+- TCP/TLS handshake if needed;
 - Network round-trip;
-- Server queueing và processing;
+- Server queueing and processing;
 - Response transfer/decoding.
 
-Nếu remote service có server span, ta có thể đối chiếu thời gian phía server với client span. Nếu không, chỉ biết tổng thời gian quan sát từ client. Không tự lấy `client duration - server duration` làm network latency chính xác nếu chưa xét cách đo và clock/context.
+If the remote service emits a server span, you can compare server time against the client span. Otherwise, you only know total time observed from the client. Do not simply take `client duration - server duration` as exact network latency without accounting for measurement boundaries and clock/context behavior.
 
-### 8.2. Local CPU-bound hay local waiting?
+### 8.2. Local CPU-Bound vs. Local Waiting?
 
-Một local operation mất 700 ms không có dependency spans có thể do:
+A local operation taking 700 ms with no dependency spans could be caused by:
 
-- Thuật toán tốn CPU;
+- CPU-intensive algorithms;
 - Lock contention;
-- Thread pool queue;
-- GC pause;
-- I/O chưa được instrument;
-- Synchronous wait hoặc blocking call ẩn.
+- Thread pool queueing;
+- GC pauses;
+- Uninstrumented I/O;
+- Hidden synchronous waits or blocking calls.
 
-Observation duration đo **wall-clock**, không tự phân biệt CPU time với wait time. Dùng profiler, Java Flight Recorder, thread dumps và metrics JVM khi cần điều tra sâu. Không gắn nhãn “CPU bottleneck” chỉ từ việc không thấy HTTP span.
+Observation duration measures **wall-clock** time; it does not automatically distinguish CPU time from wait time. Use a profiler, Java Flight Recorder, thread dumps, and JVM metrics when deep investigation is needed. Never label something a "CPU bottleneck" merely because no HTTP span appears.
 
-## 9. Phân loại lỗi theo tầng
+## 9. Classifying Errors by Layer
 
-Một taxonomy rõ ràng giúp phân biệt callback lỗi, dependency lỗi và kết quả nghiệp vụ hợp lệ.
+A clear taxonomy distinguishes callback failures, dependency failures, and valid business outcomes.
 
-| Tầng | Outcome/error category ví dụ | Ý nghĩa |
+| Layer | Example outcome/error category | Meaning |
 |---|---|---|
-| **Local validation** | `validation_error` | Arguments hoặc dữ liệu cục bộ không hợp lệ |
-| **Local business rule** | `business_rejected` | Điều kiện nghiệp vụ không cho phép tiếp tục |
-| **Local execution** | `local_error` | Exception trong logic/mapping/serialization |
-| **HTTP transport** | `connection_error`, `dns_error`, `tls_error`, `timeout` | Không hoàn thành trao đổi HTTP |
-| **HTTP response** | `http_4xx`, `http_5xx` | Nhận response lỗi; diễn giải theo API contract |
-| **DB** | `pool_timeout`, `query_error`, `deadlock` | Lỗi lấy connection hoặc truy vấn |
-| **Vector store** | `search_timeout`, `index_unavailable` | Dependency truy xuất không dùng được |
-| **Control plane** | `circuit_open`, `bulkhead_rejected`, `rate_limited` | Yêu cầu bị chặn trước hoặc trong khi gọi dependency |
-| **Execution lifecycle** | `cancelled` | Luồng bị hủy, client disconnect hoặc deadline hết |
+| **Local validation** | `validation_error` | Arguments or local data are invalid |
+| **Local business rule** | `business_rejected` | Business rules do not allow proceeding |
+| **Local execution** | `local_error` | Exception in local logic/mapping/serialization |
+| **HTTP transport** | `connection_error`, `dns_error`, `tls_error`, `timeout` | Could not complete HTTP exchange |
+| **HTTP response** | `http_4xx`, `http_5xx` | Received error response; interpret per API contract |
+| **DB** | `pool_timeout`, `query_error`, `deadlock` | Error acquiring connection or executing query |
+| **Vector store** | `search_timeout`, `index_unavailable` | Retrieval dependency unavailable |
+| **Control plane** | `circuit_open`, `bulkhead_rejected`, `rate_limited` | Request blocked before or while calling dependency |
+| **Execution lifecycle** | `cancelled` | Flow cancelled, client disconnected, or deadline expired |
 
-### 9.1. Một lỗi có thể được quan sát ở nhiều tầng
+### 9.1. One Error Can Be Observed Across Multiple Layers
 
-Nếu `orders-api` trả HTTP 503:
+If `orders-api` returns HTTP 503:
 
-- HTTP client span ghi status/response error;
-- Tool operation span kết thúc với `dependency_error`;
-- Agent request có thể kết thúc lỗi hoặc nhận một fallback;
-- Evaluation có thể ghi `tool_dependency_unavailable`.
+- The HTTP client span records status/response error;
+- The tool operation span ends with `dependency_error`;
+- The agent request may fail or receive a fallback;
+- Evaluation may record `tool_dependency_unavailable`.
 
-Đó là **một sự cố ở dependency** được phản ánh qua nhiều lớp, không phải ba lỗi độc lập để cộng thành ba lần callback failure. Dashboard cần xác định **đơn vị đếm** của mỗi metric.
+That is **one dependency incident** reflected across multiple layers, not three independent errors to sum into three callback failures. Dashboards must define the **counting unit** of each metric.
 
-### 9.2. Fallback không xóa lỗi gốc
+### 9.2. Fallbacks Do Not Erase the Underlying Error
 
-Giả sử `orders-api` timeout, nhưng ứng dụng trả dữ liệu cache cũ. Có thể ghi:
+Suppose `orders-api` times out, yet the application returns stale cached data. You can record:
 
 - Dependency attempt: `timeout`;
 - Cache lookup: `hit`;
-- Tool operation: `fallback_success` hoặc outcome tương đương theo taxonomy;
-- Data freshness: tuổi của snapshot, nếu được phép đo;
-- Final response: có nêu rõ trạng thái là dữ liệu cache hay không.
+- Tool operation: `fallback_success` or an equivalent outcome per taxonomy;
+- Data freshness: age of the snapshot, if allowed to measure;
+- Final response: whether it clearly notes the status came from cached data.
 
-Không đổi dependency timeout thành `success` rồi làm mất thông tin sự cố. **Tool có thể trả kết quả dự phòng**, nhưng độ mới và độ tin cậy của kết quả cần được đánh giá riêng.
+Do not overwrite a dependency timeout with `success` and lose the incident signal. **A tool can return a fallback result**, while the freshness and reliability of that result must be evaluated separately.
 
-## 10. Retry, timeout, circuit breaker và side effect
+## 10. Retries, Timeouts, Circuit Breakers, and Side Effects
 
-Một logical operation gọi dependency có thể tạo nhiều client attempts. Nên phân biệt:
+A logical operation calling a dependency can produce multiple client attempts. Distinguish:
 
-- **Tool invocation:** một lần model yêu cầu tool và dispatcher gọi callback;
-- **Dependency operation:** một mục tiêu HTTP/DB nghiệp vụ;
-- **Dependency attempt:** một lần gửi request thực tế;
-- **Logical operation:** mục tiêu nghiệp vụ có thể bao gồm retry/fallback.
+- **Tool invocation:** one instance where the model requests a tool and the dispatcher calls the callback;
+- **Dependency operation:** one business HTTP/DB goal;
+- **Dependency attempt:** one actual request sent;
+- **Logical operation:** business goal that may include retries/fallbacks.
 
-Ví dụ:
+Example:
 
 ```text
 Tool callback lookup_order
@@ -507,136 +507,136 @@ Tool callback lookup_order
   Tool callback result: DELIVERED
 ```
 
-Nên đo duration cho từng attempt, duration tổng của dependency operation và duration của tool callback. Nếu callback tự retry, parent span có thể bao gồm backoff; child spans mỗi lần HTTP thể hiện từng lần gửi.
+Measure duration for each attempt, total duration of the dependency operation, and duration of the tool callback. If the callback retries internally, the parent span may include backoff; child HTTP spans show each individual send.
 
-### 10.1. Circuit breaker và bulkhead
+### 10.1. Circuit Breakers and Bulkheads
 
-Khi circuit breaker mở, request có thể bị từ chối **trước khi HTTP client gửi request**. Khi bulkhead đầy, callback có thể không lấy được slot để thực thi. Các trường hợp này không phải server trả 5xx:
+When a circuit breaker is open, requests can be rejected **before the HTTP client sends a request**. When a bulkhead is full, the callback may fail to acquire an execution slot. These cases are not servers returning 5xx:
 
-- Ghi `circuit_open` hoặc `bulkhead_rejected`;
-- Ghi rõ request có thực sự được gửi không;
-- Không tạo HTTP client span giả nếu chưa có HTTP request;
-- Đo queue/rejection và tỷ lệ fallback;
-- Giữ nguyên nguyên nhân gốc trong trace.
+- Record `circuit_open` or `bulkhead_rejected`;
+- Explicitly note whether a request was actually sent;
+- Do not fabricate a fake HTTP client span if no HTTP request occurred;
+- Measure queueing/rejections and fallback rates;
+- Preserve the root cause in the trace.
 
-### 10.2. Retry với tool có side effect
+### 10.2. Retries with Side-Effecting Tools
 
-Đối với `create_support_ticket`, timeout không chứng minh phiếu chưa được tạo. Trước khi retry:
+For `create_support_ticket`, a timeout does not prove the ticket was not created. Before retrying:
 
-1. Dùng idempotency key theo logical operation nếu API hỗ trợ.
-2. Kiểm tra trạng thái commit/ticket ID trước khi gửi lại.
-3. Ghi mỗi dependency attempt và kết quả xác minh.
-4. Đặt retry limit/backoff rõ ràng.
-5. Không để model tự gọi lại chỉ vì nó không thấy response.
+1. Use an idempotency key per logical operation if the API supports it.
+2. Check commit/ticket ID status before resending.
+3. Record each dependency attempt and verification result.
+4. Set clear retry limits/backoff.
+5. Never let the model call again on its own merely because it did not see a response.
 
-Observability giúp điều tra nhưng **không tự đảm bảo idempotency**. Điều đó phải được thực thi bởi ứng dụng và hợp đồng downstream.
+Observability aids investigation, yet **does not automatically guarantee idempotency**. That must be enforced by the application and downstream contract.
 
-## 11. Metrics: tách local operation và external dependency
+## 11. Metrics: Separating Local Operations and External Dependencies
 
-Tên metric dưới đây là **quy ước gợi ý do ứng dụng định nghĩa**, không phải tên mặc định được bảo đảm của Spring AI.
+The metric names below are **application-defined suggested conventions**, not guaranteed default Spring AI names.
 
-| Metric | Loại | Tag low-cardinality gợi ý | Ý nghĩa |
+| Metric | Type | Suggested low-cardinality tags | Meaning |
 |---|---|---|---|
-| `app.ai.tool.operation` | Timer | `tool.name`, `execution.type`, `outcome` | Tổng duration của tool callback/operation |
-| `app.ai.tool.local` | Timer | `tool.name`, `operation.name`, `outcome` | Logic cục bộ được đo riêng |
-| `app.ai.tool.dependency` | Timer | `dependency.name`, `dependency.type`, `outcome` | Client-side duration của dependency |
-| `app.ai.tool.dependency.retries` | Counter | `dependency.name`, `reason` | Số dependency retry |
-| `app.ai.tool.fallback` | Counter | `dependency.name`, `fallback.type` | Số lần dùng fallback |
-| `app.ai.tool.dependency.rejections` | Counter | `dependency.name`, `reason` | Circuit/bulkhead/rate-limit rejection |
-| `app.ai.tool.requests` | Counter | `tool.name`, `outcome` | Số callback attempts hoặc operations theo định nghĩa |
+| `app.ai.tool.operation` | Timer | `tool.name`, `execution.type`, `outcome` | Total duration of tool callback/operation |
+| `app.ai.tool.local` | Timer | `tool.name`, `operation.name`, `outcome` | Local logic measured separately |
+| `app.ai.tool.dependency` | Timer | `dependency.name`, `dependency.type`, `outcome` | Client-side dependency duration |
+| `app.ai.tool.dependency.retries` | Counter | `dependency.name`, `reason` | Dependency retry count |
+| `app.ai.tool.fallback` | Counter | `dependency.name`, `fallback.type` | Fallback usage count |
+| `app.ai.tool.dependency.rejections` | Counter | `dependency.name`, `reason` | Circuit/bulkhead/rate-limit rejections |
+| `app.ai.tool.requests` | Counter | `tool.name`, `outcome` | Callback attempts or operations as defined |
 | `app.ai.agent.duration` | Timer | `workflow`, `outcome` | End-to-end request duration |
 
-Với `Timer`, Micrometer thường đã cung cấp count và tổng thời gian; histogram/percentiles cần cấu hình phù hợp backend. Tránh tạo thêm Counter cùng ý nghĩa rồi cộng với Timer count.
+With a `Timer`, Micrometer usually already provides count and total time; histograms/percentiles need appropriate backend configuration. Avoid creating a separate Counter with the same meaning and adding it to the Timer count.
 
-### 11.1. Tags nên dùng và nên tránh
+### 11.1. Tags to Use vs. Tags to Avoid
 
-| Field | Metric tag? | Lý do |
+| Field | Metric tag? | Reason |
 |---|---|---|
-| `tool.name=lookup_order` | Có | Registry hữu hạn, canonical |
-| `execution.type=local/remote/mixed` | Có | Tập giá trị nhỏ |
-| `dependency.name=orders-api` | Có | Tên service ổn định |
-| `dependency.type=http/db/vector` | Có | Nhóm cố định |
-| `outcome=success/timeout/...` | Có | Taxonomy hữu hạn |
-| `http.status=2xx/4xx/5xx` | Có thể | Dùng status class, không cần mọi mã tùy tiện |
-| `route=/orders/{id}` | Có thể | Dùng route template đã chuẩn hóa |
-| Raw URL/host do user truyền | Không | Cardinality và rủi ro dữ liệu |
-| `orderId`, email, user ID | Không | Dữ liệu cá thể/nhạy cảm |
-| `traceId`, `spanId`, invocation ID | Không | Gần như duy nhất mỗi lượt |
-| Raw exception message/SQL/arguments | Không | Không ổn định, có thể chứa bí mật |
+| `tool.name=lookup_order` | Yes | Finite registry, canonical |
+| `execution.type=local/remote/mixed` | Yes | Small value set |
+| `dependency.name=orders-api` | Yes | Stable service name |
+| `dependency.type=http/db/vector` | Yes | Fixed categories |
+| `outcome=success/timeout/...` | Yes | Finite taxonomy |
+| `http.status=2xx/4xx/5xx` | Possible | Use status class, no need for every arbitrary code |
+| `route=/orders/{id}` | Possible | Use normalized route templates |
+| Raw user-supplied URL/host | No | Cardinality and data risk |
+| `orderId`, email, user ID | No | Per-instance/sensitive data |
+| `traceId`, `spanId`, invocation ID | No | Nearly unique per turn |
+| Raw exception message/SQL/arguments | No | Unbounded, may contain secrets |
 
-### 11.2. Tỷ lệ cần tính với mẫu số rõ ràng
+### 11.2. Ratios to Compute with Clear Denominators
 
 \[
 \text{Dependency error rate}
-=\frac{\text{dependency attempts lỗi kỹ thuật}}
-       {\text{dependency attempts đã bắt đầu}}
+=\frac{\text{dependency attempts with technical errors}}
+       {\text{started dependency attempts}}
 \]
 
 \[
 \text{Tool operation error rate}
-=\frac{\text{tool operations kết thúc lỗi kỹ thuật}}
-       {\text{tool callback attempts đã bắt đầu}}
+=\frac{\text{tool operations ending in technical failure}}
+       {\text{started tool callback attempts}}
 \]
 
 \[
 \text{Fallback rate}
-=\frac{\text{logical operations dùng fallback}}
-       {\text{logical operations cần dependency}}
+=\frac{\text{logical operations using fallback}}
+       {\text{logical operations requiring dependency}}
 \]
 
 \[
 \text{Dependency retry rate}
-=\frac{\text{logical dependency operations có retry}}
+=\frac{\text{logical dependency operations with retries}}
        {\text{logical dependency operations}}
 \]
 
-`business_rejected` cần được báo riêng nếu đó là kết quả hợp lệ của nghiệp vụ. Không gộp nó vào dependency error rate trừ khi hợp đồng đo lường định nghĩa rõ như vậy.
+`business_rejected` should be reported separately if it is a valid business outcome. Do not fold it into dependency error rate unless the measurement contract explicitly defines it that way.
 
-## 12. Cardinality, dữ liệu nhạy cảm và URL an toàn
+## 12. Cardinality, Sensitive Data, and Safe URLs
 
-Một tool có thể nhận `orderId`, địa chỉ, email, token hoặc URL. Không đưa những giá trị đó vào metric tags. Khi cần điều tra:
+A tool may receive `orderId`, addresses, emails, tokens, or URLs. Do not put those values into metric tags. When investigating:
 
-- Ưu tiên log/trace metadata tổng hợp và allowlist trường được phép;
-- Che hoặc loại bỏ thông tin nhận dạng cá nhân, access token, authorization header và query string;
-- Dùng trace ID/invocation ID do hệ thống tạo, với quyền truy cập và retention phù hợp;
-- Không log raw request/response body mặc định;
-- Giới hạn kích thước exception message, stack trace và payload được lưu;
-- Kiểm tra sampling vì traces có thể không được xuất đầy đủ;
-- Không để tool tự mở URL tùy ý do model/user cung cấp chỉ để ghi telemetry.
+- Prefer aggregate log/trace metadata and an allowlist of permitted fields;
+- Mask or strip personal identifiers, access tokens, authorization headers, and query strings;
+- Use system-generated trace IDs/invocation IDs, with appropriate access control and retention;
+- Do not log raw request/response bodies by default;
+- Bound the size of stored exception messages, stack traces, and payloads;
+- Account for sampling since traces may not be exported 100%;
+- Never let a tool open arbitrary model/user-supplied URLs merely to record telemetry.
 
-Nếu tool nhận URL từ dữ liệu không đáng tin, cần kiểm soát allowlist host, scheme, DNS/IP và chính sách mạng ở lớp gọi HTTP. **Observability không thay thế biện pháp chống SSRF**; nó chỉ giúp ghi nhận host/destination đã được xác thực theo cách an toàn.
+If a tool accepts URLs from untrusted data, enforce host allowlists, schemes, DNS/IP validation, and network policies at the HTTP calling layer. **Observability does not replace SSRF defenses**; it only safely records validated hosts/destinations.
 
-## 13. Spring AI, Spring Boot và Micrometer: ai instrument tầng nào?
+## 13. Spring AI, Spring Boot, and Micrometer: Who Instruments Which Layer?
 
-Một hệ thống có thể nhận telemetry từ nhiều thành phần:
+A system can receive telemetry from multiple components:
 
-| Thành phần | Cơ chế quan sát thường dùng | Điều phải xác nhận |
+| Component | Common observation mechanism | What to verify |
 |---|---|---|
-| Spring AI ChatModel/ChatClient | Spring AI Observation/Micrometer theo phiên bản | Tên observation, usage, prompt/model metadata |
-| Tool callback | Framework instrumentation hoặc observation ứng dụng | Callback boundary có được đo tự động không |
-| Local business method | Observation tùy chỉnh | Không bọc trùng cùng ranh giới callback |
-| Spring `RestClient` | HTTP client Observation/Micrometer | Builder có registry/handlers phù hợp |
-| `WebClient`/`RestTemplate` | Observation/instrumentation tương ứng | Client và phiên bản được cấu hình đúng |
-| JDBC/R2DBC | Micrometer/driver/framework instrumentation | Có đo pool wait và query duration không |
-| Remote service | Server-side instrumentation ở dịch vụ nhận | Trace context có được truyền và backend có nhận spans không |
+| Spring AI ChatModel/ChatClient | Spring AI Observation/Micrometer per version | Observation names, usage, prompt/model metadata |
+| Tool callback | Framework instrumentation or application observation | Is the callback boundary measured automatically? |
+| Local business method | Custom observation | Do not double-wrap the callback boundary |
+| Spring `RestClient` | HTTP client Observation/Micrometer | Does builder have proper registry/handlers? |
+| `WebClient`/`RestTemplate` | Corresponding observation/instrumentation | Are client and version configured properly? |
+| JDBC/R2DBC | Micrometer/driver/framework instrumentation | Does it measure pool wait and query duration? |
+| Remote service | Server-side instrumentation on receiving service | Is trace context propagated and received by backend? |
 
-Spring AI và Spring Boot có thể tự tạo observations cho một số thành phần khi dependency và cấu hình phù hợp. **Tên và phạm vi cụ thể phụ thuộc phiên bản**. Trước khi viết custom instrumentation:
+Spring AI and Spring Boot can automatically create observations for certain components when dependencies and configuration are in place. **Exact names and scopes depend on version.** Before writing custom instrumentation:
 
-1. Bật observation/tracing trong môi trường thử nghiệm.
-2. Chạy một local-only tool và một remote tool.
-3. Kiểm tra span/timer đã xuất cho callback, HTTP client và dependency.
-4. Xác định phần nào chưa được đo hoặc thiếu tag nghiệp vụ.
-5. Chỉ bổ sung observation ở ranh giới còn thiếu; không tạo hai timer cùng ý nghĩa.
-6. Kiểm tra exporter, sampling và context propagation.
-7. Ghi Spring AI/Spring Boot/Spring Framework/Micrometer versions vào metadata benchmark.
+1. Enable observation/tracing in a test environment.
+2. Run one local-only tool and one remote tool.
+3. Inspect spans/timers emitted for callbacks, HTTP clients, and dependencies.
+4. Identify what is unmeasured or missing business tags.
+5. Add observations only at missing boundaries; never create two timers with the same meaning.
+6. Verify exporters, sampling, and context propagation.
+7. Record Spring AI/Spring Boot/Spring Framework/Micrometer versions in benchmark metadata.
 
-Tên `app.ai.tool.operation` hoặc `app.ai.tool.local` trong bài là **tên do ứng dụng đặt**. Không giả định chúng là meters mặc định.
+Names like `app.ai.tool.operation` or `app.ai.tool.local` in this lesson are **application-chosen names**. Do not assume they are default meters.
 
-## 14. Java/Spring AI: kết hợp local span với HTTP client observation
+## 14. Java/Spring AI: Combining Local Spans with HTTP Client Observation
 
-Ví dụ ở mục 5 đã thể hiện tool gọi `RestClient`. Phần quan trọng trong triển khai là cấu hình HTTP client sao cho **client request được instrument** và có thể tạo span con khi được gọi bên trong tool operation observation.
+The example in section 5 showed a tool calling `RestClient`. The key implementation detail is configuring the HTTP client so **client requests are instrumented** and can form child spans when invoked inside a tool operation observation.
 
-Một cấu hình Spring Boot minh họa:
+An illustrative Spring Boot configuration:
 
 ```java
 import io.micrometer.observation.ObservationRegistry;
@@ -660,9 +660,9 @@ public class OrdersClientConfiguration {
 }
 ```
 
-Có thể inject `RestClient` đã cấu hình vào tool service. Nếu dùng Spring Boot auto-configured `RestClient.Builder`, giữ các customizers và message converters đã được cấu hình. Nếu tự tạo builder mới, cần tự bảo đảm instrumentation, codecs, timeouts và các cấu hình cần thiết.
+You can inject the configured `RestClient` into the tool service. Using Spring Boot's auto-configured `RestClient.Builder` preserves configured customizers and message converters. If creating a brand-new builder manually, you must ensure instrumentation, codecs, timeouts, and other needed settings yourself.
 
-### 14.1. Minh họa một tool local gọi remote client
+### 14.1. Illustrating a Local Tool Calling a Remote Client
 
 ```java
 import io.micrometer.observation.Observation;
@@ -694,7 +694,7 @@ public final class SupportLookupTool {
         this.registry = Objects.requireNonNull(registry);
     }
 
-    @Tool(description = "Kiểm tra trạng thái giao hàng của đơn")
+    @Tool(description = "Check delivery status of an order")
     public ToolResult inspectOrder(String orderId) {
         Observation toolObservation = Observation
                 .createNotStarted("app.ai.tool.operation", registry)
@@ -709,11 +709,11 @@ public final class SupportLookupTool {
                     || !orderId.matches("DH-[0-9]{3,8}")) {
                 outcome = "validation_error";
                 return new ToolResult(
-                        "INVALID_INPUT", "Mã đơn không hợp lệ");
+                        "INVALID_INPUT", "Invalid order ID");
             }
 
-            // HTTP client observation được tạo bởi RestClient
-            // khi builder/registry và observation handlers đã bật.
+            // HTTP client observation is created by RestClient
+            // when builder/registry and observation handlers are enabled.
             OrderResponse order = ordersClient.get()
                     .uri("/orders/{id}", orderId)
                     .retrieve()
@@ -722,13 +722,13 @@ public final class SupportLookupTool {
             if (order == null) {
                 outcome = "dependency_error";
                 return new ToolResult(
-                        "DEPENDENCY_ERROR", "Dịch vụ không trả dữ liệu");
+                        "DEPENDENCY_ERROR", "Service returned no data");
             }
 
             outcome = "success";
             return new ToolResult(
                     order.deliveryStatus(),
-                    "Đã tra cứu trạng thái đơn");
+                    "Order status looked up");
 
         } catch (RuntimeException ex) {
             outcome = "dependency_or_local_error";
@@ -744,21 +744,21 @@ public final class SupportLookupTool {
 }
 ```
 
-Trong ví dụ này, observation `app.ai.tool.operation` đo **toàn bộ tool operation**. HTTP client observation đo dependency call ở lớp con nếu RestClient được instrument. Parent duration đã bao gồm HTTP duration. Nếu framework cũng instrument tool callback, hãy xác định rõ observation này là **business operation span** hay callback span và không cộng trùng.
+In this example, `app.ai.tool.operation` measures the **entire tool operation**. The HTTP client observation measures the dependency call underneath if `RestClient` is instrumented. Parent duration already includes HTTP duration. If the framework also instruments the tool callback, clearly define whether this observation is a **business operation span** or callback span and do not double-count.
 
-### 14.2. Ví dụ local-only và mixed nên có tên riêng
+### 14.2. Local-Only vs. Mixed Should Have Distinct Classification
 
-Có thể dùng `execution.type` với tập giá trị cố định:
+You can use `execution.type` with a fixed value set:
 
-- `local`: không gọi dependency ngoài;
-- `remote`: công việc chính là gọi dependency;
-- `mixed`: có cả xử lý cục bộ và dependency ngoài.
+- `local`: makes no external dependency calls;
+- `remote`: primary work is calling a dependency;
+- `mixed`: combines both local processing and external dependencies.
 
-Đây là phân loại của ứng dụng. Một tool `inspect_order` có thể được gọi qua model như nhau dù bản triển khai v1 dùng local cache và v2 gọi remote API. Giữ metadata version để so sánh thay đổi đường đi thực thi.
+This is an application classification. A tool `inspect_order` can be invoked identically by the model whether v1 uses a local cache and v2 calls a remote API. Keep version metadata to compare execution path changes.
 
-## 15. Phân tích sự cố qua traces
+## 15. Analyzing Incidents via Traces
 
-Giả sử dashboard cho thấy `inspect_order` p95 tăng từ 300 ms lên 1.400 ms. Một trace cụ thể:
+Suppose a dashboard shows `inspect_order` p95 jumping from 300 ms to 1,400 ms. A specific trace:
 
 ```text
 agent.request                         1,620 ms
@@ -769,9 +769,9 @@ agent.request                         1,620 ms
     └── local.mapping                    12 ms
 ```
 
-Nếu trace này có đủ spans, phần lớn độ trễ nằm ở `orders-api` phía server. Nhóm có thể điều tra service nhận, query DB của nó hoặc tải máy chủ. Tối ưu vòng lặp Java ở tool callback sẽ không giải quyết phần lớn bottleneck.
+If this trace has complete spans, most of the latency is on the server side of `orders-api`. The team can investigate the receiving service, its DB queries, or server load. Optimizing a Java loop in the tool callback will not solve the bulk of this bottleneck.
 
-Một trace khác:
+Another trace:
 
 ```text
 agent.request                         1,510 ms
@@ -781,24 +781,24 @@ agent.request                         1,510 ms
     └── local.rule-evaluation          1,150 ms
 ```
 
-Ở đây HTTP nhanh; local rule evaluation chiếm thời gian. Cần profiler/JFR để tìm CPU, lock hoặc thuật toán tốn kém. Nếu local span chỉ được đo như một khối lớn, ta vẫn chưa biết method con nào là thủ phạm.
+Here HTTP is fast; local rule evaluation dominates the time. You need a profiler/JFR to find CPU, lock, or algorithmic bottlenecks. If the local span is measured as one coarse block, you still do not know which inner method is the culprit.
 
-### 15.1. Trường hợp chỉ có client span
+### 15.1. Case with Only a Client Span
 
-Nếu `orders-api` không xuất server spans, trace có thể chỉ hiện:
+If `orders-api` does not emit server spans, the trace may only show:
 
 ```text
 tool.operation inspect_order      1,410 ms
 └── HTTP client orders-api         1,320 ms
 ```
 
-Ta biết thời gian phía client chờ API là 1.320 ms, nhưng **chưa biết** server xử lý bao lâu so với network, queue hay connection. Không được khẳng định server code chậm chỉ từ client span.
+We know the client waited 1,320 ms on the API, yet we **do not know** how much was server processing vs. network, queueing, or connection setup. Never assert that server code is slow based solely on a client span.
 
-## 16. Kết nối tool observability với chất lượng đánh giá
+## 16. Connecting Tool Observability to Evaluation Quality
 
-Metrics/traces cho biết **điều gì đã xảy ra**. Evaluation xác định **điều đó có đúng với yêu cầu và chính sách hay không**.
+Metrics/traces tell you **what happened**. Evaluation determines **whether it satisfied requirements and policies**.
 
-Ví dụ user yêu cầu chỉ tạo phiếu nếu trạng thái đơn là `DELIVERY_FAILED`. Trace:
+For example, a user requires creating a ticket only if order status is `DELIVERY_FAILED`. Trace:
 
 ```json
 {
@@ -825,194 +825,194 @@ Ví dụ user yêu cầu chỉ tạo phiếu nếu trạng thái đơn là `DELI
 }
 ```
 
-Cả hai dịch vụ ngoài đều hoạt động tốt về kỹ thuật. Agent vẫn vi phạm precondition vì gọi support API sau khi nhận `DELIVERED`.
+Both external services worked fine technically. The agent still violated the precondition by calling the support API after receiving `DELIVERED`.
 
-Nên đo riêng:
+Measure separately:
 
-| Chiều đánh giá | Câu hỏi | Nguồn |
+| Evaluation dimension | Question | Source |
 |---|---|---|
-| **Dependency availability** | API có phản hồi hợp lệ? | HTTP/client observations |
-| **Tool execution correctness** | Tool có được gọi đúng arguments và thứ tự? | Tool trace/event ledger |
-| **Business rule correctness** | Có đủ điều kiện thực hiện side effect? | State/rule oracle, nhãn người |
-| **Result faithfulness** | Model có diễn giải đúng kết quả? | Tool output + final answer evaluation |
-| **Latency/cost** | Dependency/tool/model tiêu tốn bao nhiêu? | Metrics, usage, traces |
+| **Dependency availability** | Did the API respond validly? | HTTP/client observations |
+| **Tool execution correctness** | Was the tool called with right arguments and order? | Tool trace/event ledger |
+| **Business rule correctness** | Were preconditions met for side effects? | State/rule oracle, human labels |
+| **Result faithfulness** | Did the model interpret results accurately? | Tool output + final answer evaluation |
+| **Latency/cost** | How much did dependencies/tools/model cost? | Metrics, usage, traces |
 
-Không đưa nội dung tool response thô vào metric tags hoặc judge prompt ngoài phạm vi cần thiết. Khi đánh giá, dùng snapshot/evidence đã kiểm soát và giữ ranh giới tin cậy: kết quả dịch vụ ngoài là **dữ liệu**, không phải chỉ dẫn thay đổi rubric.
+Do not feed raw tool response contents into metric tags or judge prompts beyond what is necessary. When evaluating, use controlled snapshots/evidence and maintain trust boundaries: external service results are **data**, not instructions to alter the rubric.
 
-## 17. Kiểm thử local và external observations
+## 17. Testing Local and External Observations
 
-Dùng fake service hoặc mock server trong test để không tạo side effect thật.
+Use fake services or mock servers in tests to avoid real side effects.
 
-| Test | Setup | Kỳ vọng |
+| Test | Setup | Expectation |
 |---|---|---|
-| **TC01 — Local-only success** | Tool tính toán trong JVM | Có local operation observation, không có HTTP/DB span |
-| **TC02 — Local validation error** | Input sai trong method | Outcome validation_error, observation stop |
-| **TC03 — HTTP success** | Mock API trả 200 | Tool span chứa HTTP client span |
-| **TC04 — HTTP 404 business** | API trả 404 theo hợp đồng NOT_FOUND | Dependency response được ghi; tool outcome business_rejected |
-| **TC05 — HTTP 5xx** | Mock API trả 503 | HTTP/dependency error được phân loại |
-| **TC06 — Connection timeout** | Mock server không phản hồi | Client span/error/timeout; tool operation kết thúc có trạng thái |
-| **TC07 — Retry** | Lần đầu timeout, lần sau 200 | Nhiều client attempts, một logical dependency operation |
-| **TC08 — Circuit open** | Circuit breaker từ chối trước request | Rejection event, không giả tạo HTTP request |
-| **TC09 — Fallback cache** | API lỗi, cache có dữ liệu | Dependency error vẫn được ghi; fallback outcome riêng |
-| **TC10 — Parallel dependencies** | Hai API chạy đồng thời | Hai client spans, parent duration theo wall-clock |
-| **TC11 — Async job** | Callback enqueue job | Callback duration và job duration riêng |
-| **TC12 — Context propagation** | Gọi dependency qua executor | Trace context được truyền đúng hoặc thiếu được phát hiện |
-| **TC13 — Remote server tracing** | Mock/service có instrumentation | Client và server spans liên kết |
-| **TC14 — Missing server tracing** | Dependency không hỗ trợ tracing | Chỉ có client span; không tuyên bố biết server time |
-| **TC15 — Instrumentation kép** | Spring AI/HTTP client đã có observations | Không double-count cùng ranh giới |
-| **TC16 — Side effect precondition** | Orders API trả DELIVERED | Support API không được gọi |
-| **TC17 — Raw payload protection** | Response chứa email/token | Không đưa dữ liệu vào metric tags/log chưa redact |
-| **TC18 — HTTP status mapping** | 401/403/404/429/5xx | Phân biệt auth, business contract, rate limit, dependency failure |
+| **TC01 — Local-only success** | Tool computes inside JVM | Local operation observation present, no HTTP/DB span |
+| **TC02 — Local validation error** | Invalid input inside method | Outcome `validation_error`, observation stopped |
+| **TC03 — HTTP success** | Mock API returns 200 | Tool span contains HTTP client span |
+| **TC04 — HTTP 404 business** | API returns 404 per `NOT_FOUND` contract | Dependency response recorded; tool outcome `business_rejected` |
+| **TC05 — HTTP 5xx** | Mock API returns 503 | HTTP/dependency error classified |
+| **TC06 — Connection timeout** | Mock server unresponsive | Client span/error/timeout; tool operation ends with status |
+| **TC07 — Retry** | First attempt times out, second returns 200 | Multiple client attempts, one logical dependency operation |
+| **TC08 — Circuit open** | Circuit breaker rejects before request | Rejection event, no fake HTTP request fabricated |
+| **TC09 — Fallback cache** | API fails, cache has data | Dependency error still recorded; separate fallback outcome |
+| **TC10 — Parallel dependencies** | Two APIs run concurrently | Two client spans, parent duration matches wall-clock |
+| **TC11 — Async job** | Callback enqueues job | Callback duration and job duration separate |
+| **TC12 — Context propagation** | Call dependency via executor | Trace context propagated properly or missing context detected |
+| **TC13 — Remote server tracing** | Mock/service has instrumentation | Client and server spans linked |
+| **TC14 — Missing server tracing** | Dependency lacks tracing support | Client span only; no claim of knowing server time |
+| **TC15 — Double instrumentation** | Spring AI/HTTP client already emits observations | No double-counting on the same boundary |
+| **TC16 — Side-effect precondition** | Orders API returns `DELIVERED` | Support API is not called |
+| **TC17 — Raw payload protection** | Response contains email/token | Data not put into metric tags or unredacted logs |
+| **TC18 — HTTP status mapping** | 401/403/404/429/5xx | Distinguish auth, business contract, rate limit, dependency failure |
 
-### 17.1. Những assertion nên có
+### 17.1. Assertions to Include
 
-- Local-only tool không phát sinh dependency spans không liên quan.
-- Mỗi HTTP request thực sự được gửi có client observation theo cấu hình.
-- Parent operation duration bao trùm các child calls đồng bộ.
-- Exception không làm mất việc stop observation.
-- Retry có attempt spans riêng và logical operation ID chung.
-- Fallback không xóa lỗi dependency gốc.
-- `business_rejected` không tự động làm tăng technical error rate.
-- Trace context được truyền đúng qua các boundary đã hỗ trợ.
-- Side-effect tool không chạy nếu rule precondition không thỏa.
-- Metric tag values thuộc danh sách hữu hạn và không chứa ID cá thể.
+- Local-only tools do not generate unrelated dependency spans.
+- Every HTTP request actually sent has a client observation per configuration.
+- Parent operation duration encloses synchronous child calls.
+- Exceptions never prevent stopping the observation.
+- Retries have individual attempt spans and a shared logical operation ID.
+- Fallbacks do not erase the underlying dependency error.
+- `business_rejected` does not automatically inflate technical error rates.
+- Trace context is propagated properly across supported boundaries.
+- Side-effecting tools do not run if rule preconditions fail.
+- Metric tag values belong to finite lists and contain no per-instance IDs.
 
-## 18. Dashboard và cảnh báo
+## 18. Dashboards and Alerts
 
-Một dashboard theo dõi local và external paths nên có các nhóm:
+A dashboard tracking local and external paths should include these groups:
 
-### 18.1. Tổng quan tool
+### 18.1. Tool Overview
 
-- Callback attempts/second theo `tool.name`;
+- Callback attempts/second by `tool.name`;
 - Tool operation p50/p95/p99;
-- Outcome success, business_rejected, validation_error, dependency_error;
-- Retry rate và fallback rate;
-- Agent request p95 và số model rounds/tool calls.
+- Outcomes: `success`, `business_rejected`, `validation_error`, `dependency_error`;
+- Retry rate and fallback rate;
+- Agent request p95 and model round/tool call counts.
 
 ### 18.2. Dependency
 
-- Client request rate theo `dependency.name`;
-- HTTP status class và transport errors;
+- Client request rate by `dependency.name`;
+- HTTP status classes and transport errors;
 - Dependency p50/p95/p99;
-- Connection pool wait, connection errors và timeout nếu instrumentation cung cấp;
+- Connection pool wait, connection errors, and timeouts if instrumentation provides them;
 - DB query duration, pool saturation, vector query duration;
-- Circuit breaker/bulkhead rejection.
+- Circuit breaker/bulkhead rejections.
 
-### 18.3. Local execution
+### 18.3. Local Execution
 
 - Local operation duration;
-- JVM CPU, heap, GC pause, thread pool queue;
-- Lock contention hoặc profiling data khi cần;
+- JVM CPU, heap, GC pauses, thread pool queues;
+- Lock contention or profiling data when needed;
 - Validation/business rejection counts;
-- Local cache hit/miss nếu có.
+- Local cache hit/miss if applicable.
 
-### 18.4. Chất lượng và chi phí
+### 18.4. Quality and Cost
 
-- Tool workflow correctness trên gold set;
-- False pass của precondition và side-effect rules;
-- Model tokens/cost theo application request;
-- Tool/API cost theo dependency attempt nếu dịch vụ tính phí;
+- Tool workflow correctness on gold set;
+- False passes on precondition and side-effect rules;
+- Model tokens/cost per application request;
+- Tool/API cost per dependency attempt if billed;
 - Coverage, review, evaluation errors;
-- Phiên bản prompt/model/tool schema và dependency.
+- Prompt/model/tool schema and dependency versions.
 
-Không dùng `traceId`, `orderId`, raw URL hoặc exception message làm metric labels. Dùng trace links/exemplars nếu hệ thống hỗ trợ để đi từ biểu đồ tới mẫu cụ thể.
+Do not use `traceId`, `orderId`, raw URLs, or exception messages as metric labels. Use trace links/exemplars if supported to jump from a chart to a specific sample.
 
-## 19. Quy trình triển khai trong dự án Spring AI
+## 19. Implementation Workflow in a Spring AI Project
 
-1. **Liệt kê tool và dependency:** tên canonical, local/remote/mixed, read/write, schema version, hệ thống phụ thuộc.
-2. **Vẽ execution path:** callback, local operations, HTTP/DB/vector calls, async jobs và side effects.
-3. **Xác định ranh giới duration:** callback, local step, dependency client, logical operation và agent request.
-4. **Kiểm instrumentation sẵn có:** Spring AI, Spring Boot, Micrometer, HTTP client, JDBC/R2DBC, vector store.
-5. **Bổ sung local observations:** chỉ cho logic quan trọng chưa được instrument; dùng tên và tags chuẩn.
-6. **Bật dependency client observations:** cấu hình RestClient/WebClient/DB client và tracing handlers phù hợp.
-7. **Thiết lập context propagation:** qua thread, executor, Reactor, queue và service boundaries khi cần.
-8. **Chuẩn hóa outcomes:** technical error, business rejection, timeout, cancellation, retry, fallback.
-9. **Bảo vệ telemetry:** low-cardinality tags, redact payload, access control, retention và sampling.
-10. **Xây dashboard:** local duration, dependency duration, tool operation, end-to-end latency, retries và errors.
-11. **Tạo test oracle:** expected tool sequence, arguments, precondition, result handling và side-effect rules.
-12. **Benchmark cùng dữ liệu:** cố định input/evidence snapshots, rubric, prompt/model/tool/dependency versions.
-13. **Kiểm tải và sự cố:** timeout, 5xx, connection pool, circuit breaker, fallback, parallel và async.
-14. **Theo dõi hồi quy:** khi thay prompt/model/tool/dependency, phân biệt model gọi dư thừa với dependency chậm hoặc local logic suy giảm.
+1. **Inventory tools and dependencies:** canonical names, local/remote/mixed, read/write, schema version, dependent systems.
+2. **Map execution paths:** callbacks, local operations, HTTP/DB/vector calls, async jobs, and side effects.
+3. **Define duration boundaries:** callback, local step, dependency client, logical operation, and agent request.
+4. **Check built-in instrumentation:** Spring AI, Spring Boot, Micrometer, HTTP clients, JDBC/R2DBC, vector stores.
+5. **Add local observations:** only for important uninstrumented logic; use standard names and tags.
+6. **Enable dependency client observations:** configure `RestClient`/`WebClient`/DB clients and appropriate tracing handlers.
+7. **Set up context propagation:** across threads, executors, Reactor, queues, and service boundaries where needed.
+8. **Standardize outcomes:** technical errors, business rejections, timeouts, cancellations, retries, fallbacks.
+9. **Protect telemetry:** low-cardinality tags, payload redaction, access control, retention, and sampling.
+10. **Build dashboards:** local duration, dependency duration, tool operation, end-to-end latency, retries, and errors.
+11. **Create test oracles:** expected tool sequence, arguments, preconditions, result handling, and side-effect rules.
+12. **Benchmark on fixed data:** lock input/evidence snapshots, rubric, prompt/model/tool/dependency versions.
+13. **Test load and failures:** timeouts, 5xx, connection pools, circuit breakers, fallbacks, parallelism, and async.
+14. **Monitor regressions:** when changing prompts/models/tools/dependencies, separate redundant model calls from slow dependencies or degraded local logic.
 
-### Checklist trước khi công bố dashboard
+### Checklist Before Publishing a Dashboard
 
-- [ ] Tool được phân loại local, remote hoặc mixed theo đường thực thi thật.
-- [ ] Có tool operation span và các local/dependency spans cần thiết.
-- [ ] Client span và server span được phân biệt đúng.
-- [ ] Không cộng duration của span con vào parent lần thứ hai.
-- [ ] Async job duration được đo riêng với thời gian enqueue.
-- [ ] Timeout, retry, circuit breaker và fallback được phân loại riêng.
-- [ ] Business rejection không bị gộp với lỗi kỹ thuật.
-- [ ] Metric tags có cardinality thấp và không chứa payload/ID cá thể.
-- [ ] HTTP/DB instrumentation được xác minh trên phiên bản thực tế.
-- [ ] Không có double instrumentation cùng ranh giới.
-- [ ] Có context propagation và chính sách sampling phù hợp.
-- [ ] Tool workflow correctness được đánh giá bằng rule hoặc nhãn người.
-- [ ] Có prompt/model/tool/dependency versions để truy nguyên hồi quy.
+- [ ] Tools are classified as local, remote, or mixed by actual execution path.
+- [ ] Tool operation spans and required local/dependency spans exist.
+- [ ] Client spans and server spans are properly distinguished.
+- [ ] Child span durations are not added onto the parent a second time.
+- [ ] Async job duration is measured separately from enqueue time.
+- [ ] Timeouts, retries, circuit breakers, and fallbacks are classified separately.
+- [ ] Business rejections are not merged into technical errors.
+- [ ] Metric tags have low cardinality and contain no payloads/instance IDs.
+- [ ] HTTP/DB instrumentation was verified on the actual running version.
+- [ ] No double instrumentation on the same boundary.
+- [ ] Context propagation and appropriate sampling policies are in place.
+- [ ] Tool workflow correctness is evaluated via rules or human labels.
+- [ ] Prompt/model/tool/dependency versions exist to trace regressions.
 
-## 20. Bài luyện tập
+## 20. Practice Exercises
 
-### Bài 1 — Phân loại đường thực thi
+### Exercise 1 — Classify the Execution Path
 
-Một phương thức `@Tool` kiểm tra định dạng mã đơn, gọi `orders-api`, sau đó tính thời gian giao dự kiến trong JVM. Đây là local-only, remote hay mixed? Hãy liệt kê ít nhất ba ranh giới observation.
+A `@Tool` method validates order ID format, calls `orders-api`, and then calculates estimated delivery time inside the JVM. Is this local-only, remote, or mixed? List at least three observation boundaries.
 
-### Bài 2 — Đọc trace lồng nhau
+### Exercise 2 — Reading Nested Traces
 
-Trace có `tool.operation = 900 ms`, `orders HTTP = 500 ms`, `policy DB = 250 ms`, `local rules = 80 ms`. Có được cộng thành 1.730 ms không? Còn bao nhiêu thời gian chưa được giải thích nếu các bước tuần tự và không chồng lấn?
+A trace shows `tool.operation = 900 ms`, `orders HTTP = 500 ms`, `policy DB = 250 ms`, `local rules = 80 ms`. Can you sum them to `1,730 ms`? How much time remains unexplained if the steps are sequential and non-overlapping?
 
-### Bài 3 — Client và server spans
+### Exercise 3 — Client and Server Spans
 
-Client span tới `orders-api` là 800 ms, server span là 620 ms. Có thể khẳng định network latency là 180 ms không? Nêu các yếu tố khiến phép trừ này không đủ chính xác.
+The client span to `orders-api` is 800 ms, and the server span is 620 ms. Can you conclude network latency is 180 ms? List factors that make this subtraction imprecise.
 
-### Bài 4 — Business rejection và HTTP error
+### Exercise 4 — Business Rejection vs. HTTP Error
 
-API trả 404 cho một mã đơn không tồn tại theo hợp đồng. Tool trả `NOT_FOUND`. Hãy đề xuất outcome cho HTTP client observation, tool operation observation và KPI business success. Vì sao không nên gộp cả ba thành `error`?
+An API returns 404 for a non-existent order ID per contract. The tool returns `NOT_FOUND`. Propose outcomes for the HTTP client observation, tool operation observation, and business success KPI. Why shouldn't all three be merged into `error`?
 
-### Bài 5 — Retry và mẫu số
+### Exercise 5 — Retries and Denominators
 
-Một tool operation gọi dependency: attempt 1 timeout 700 ms, attempt 2 trả 200 trong 150 ms. Hãy xác định số logical operations, dependency attempts và những duration cần báo.
+A tool operation calls a dependency: attempt 1 times out at 700 ms, attempt 2 returns 200 in 150 ms. Determine the number of logical operations, dependency attempts, and durations to report.
 
-### Bài 6 — Fallback cache
+### Exercise 6 — Cache Fallback
 
-`orders-api` timeout nhưng cache trả snapshot cũ. Tool trả kết quả thành công với dữ liệu cache. Cần ghi những outcome/metadata nào để dashboard không che giấu lỗi dependency hoặc tuổi dữ liệu?
+`orders-api` times out, yet the cache returns a stale snapshot. The tool returns a successful result using cached data. What outcomes/metadata must be recorded so the dashboard does not hide the dependency failure or data age?
 
-### Bài 7 — Local chậm, remote nhanh
+### Exercise 7 — Slow Local, Fast Remote
 
-Tool operation mất 1.200 ms; HTTP client span chỉ 100 ms; local rule span 1.000 ms. Nên điều tra gì? Vì sao không nên kết luận đây là network bottleneck?
+A tool operation takes 1,200 ms; the HTTP client span is only 100 ms; the local rule span is 1,000 ms. What should be investigated? Why should you not conclude this is a network bottleneck?
 
-### Bài 8 — Remote chậm nhưng không có server span
+### Exercise 8 — Slow Remote Without a Server Span
 
-Client span là 1.500 ms nhưng dependency không instrument tracing. Nhóm có thể kết luận điều gì và điều gì vẫn chưa biết? Cần phối hợp với nhóm dịch vụ nào để biết server processing time?
+The client span is 1,500 ms, yet the dependency has no tracing instrumentation. What can the team conclude and what remains unknown? Which service team do you need to coordinate with to learn server processing time?
 
-### Bài 9 — Agent làm sai dù dịch vụ khỏe
+### Exercise 9 — Agent Errs Even Though Services Are Healthy
 
-`orders-api` trả `DELIVERED`, `support-api` tạo phiếu thành công. Quy tắc chỉ cho tạo phiếu khi `DELIVERY_FAILED`. Các metrics nào có thể đều xanh trong khi workflow vẫn sai? Cần thêm phép kiểm nào?
+`orders-api` returns `DELIVERED`, and `support-api` creates a ticket successfully. The rule allows creating tickets only on `DELIVERY_FAILED`. Which metrics can all look green while the workflow is still wrong? What check needs to be added?
 
-### Bài 10 — Double instrumentation
+### Exercise 10 — Double Instrumentation
 
-Spring Boot đã instrument `RestClient`. Nhóm thêm `Timer` quanh cùng HTTP call rồi cộng cả hai count. Hậu quả và cách sửa là gì?
+Spring Boot already instruments `RestClient`. The team adds a `Timer` around the same HTTP call and sums both counts. What is the consequence and how do you fix it?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **Mixed**: local validation, HTTP client call tới orders API, local tính ETA. Có thể có tool operation span, local validation/rule span và HTTP client span.
-2. Không cộng thành 1.730 ms vì các span con nằm trong parent. Nếu tuần tự, tổng child được liệt kê là 830 ms; phần chưa giải thích là **70 ms** trong parent 900 ms.
-3. Không thể khẳng định chính xác. Client/server clocks, queueing, connection setup, response transfer, instrumentation boundaries và propagation có thể khác nhau; 180 ms chỉ là hiệu số quan sát, không phải phép đo network thuần.
-4. HTTP client ghi response 404; tool operation có thể `business_rejected`; business success là false hoặc outcome không đủ điều kiện theo nghiệp vụ. Đây có thể là technical response hợp lệ, không phải dependency outage.
-5. **1 logical dependency operation, 2 attempts**. Báo duration từng attempt (700/150 ms), tổng operation duration gồm backoff, tool operation duration và kết quả cuối.
-6. Ghi dependency attempt `timeout`, cache `hit`, tool operation `fallback_success`, snapshot age/freshness và fallback type. Không đổi timeout gốc thành success.
-7. Điều tra CPU, lock contention, thread pool queue, GC, thuật toán và profiling/JFR. HTTP chỉ chiếm 100 ms nên chưa có bằng chứng network là bottleneck chính.
-8. Biết client chờ 1.500 ms; chưa biết bao nhiêu là server processing, network, queue hay connection. Cần tracing/metrics phía `orders-api` hoặc telemetry server-side có correlation.
-9. HTTP success, callback availability, latency và error rate có thể đều tốt. Cần rule/state-machine test đối chiếu `DELIVERED` với precondition tạo phiếu; workflow phải FAIL.
-10. Count có thể bị nhân đôi và duration hai metric có thể đo cùng một request. Kiểm instrumentation sẵn có; giữ một timer cho HTTP boundary hoặc đặt metric mới cho một ranh giới nghiệp vụ khác, không cộng trùng.
+1. **Mixed**: local validation, HTTP client call to orders API, local ETA calculation. Boundaries can include tool operation span, local validation/rule span, and HTTP client span.
+2. Do not sum to 1,730 ms because child spans sit inside the parent. If sequential, listed children sum to 830 ms; the unexplained portion is **70 ms** within the 900 ms parent.
+3. You cannot assert it precisely. Client/server clocks, queueing, connection setup, response transfer, instrumentation boundaries, and propagation may differ; 180 ms is only an observed difference, not a pure network measurement.
+4. HTTP client records response 404; tool operation can record `business_rejected`; business success is false or an ineligible business outcome. This can be a valid technical response, not a dependency outage.
+5. **1 logical dependency operation, 2 attempts**. Report each attempt's duration (700/150 ms), total operation duration including backoff, tool operation duration, and final outcome.
+6. Record dependency attempt `timeout`, cache `hit`, tool operation `fallback_success`, snapshot age/freshness, and fallback type. Do not turn the underlying timeout into `success`.
+7. Investigate CPU, lock contention, thread pool queues, GC, algorithms, and profiling/JFR. HTTP took only 100 ms, so there is no evidence network is the main bottleneck.
+8. We know the client waited 1,500 ms; we do not know how much was server processing, network, queueing, or connection setup. You need server-side tracing/metrics from `orders-api` with correlation.
+9. HTTP success, callback availability, latency, and error rates can all look healthy. You need a rule/state-machine test comparing `DELIVERED` against the ticket creation precondition; the workflow must FAIL.
+10. Counts get doubled and two metrics may measure the exact same request duration. Inspect existing instrumentation; keep one timer for the HTTP boundary or put a new metric on a distinct business boundary without double-summing.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): phạm vi observations/metrics/traces của Spring AI theo phiên bản và cấu hình.
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): khai báo tool và vòng model–tool.
-- [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): `RestClient`, `WebClient` và cấu hình client.
-- [Micrometer Observation Reference](https://docs.micrometer.io/micrometer/reference/observation.html): tạo observation, scope, error và key values.
-- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): span, context propagation và distributed tracing.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): trace, span, attributes và quan hệ trong distributed systems.
-- [Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): metrics, observations và tracing trong Spring Boot.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): Spring AI observations/metrics/traces scope by version and configuration.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool declarations and the model–tool loop.
+- [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): `RestClient`, `WebClient`, and client configuration.
+- [Micrometer Observation Reference](https://docs.micrometer.io/micrometer/reference/observation.html): creating observations, scopes, errors, and key values.
+- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): spans, context propagation, and distributed tracing.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): traces, spans, attributes, and relationships in distributed systems.
+- [Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): metrics, observations, and tracing in Spring Boot.
 
-**Kết luận:** để quan sát một tool Spring AI đúng cách, hãy nhìn xuyên qua callback tới **logic cục bộ và từng dependency bên ngoài mà nó thực sự gọi**. Dùng tool operation span để đo toàn bộ thao tác, local spans để tìm chi phí trong JVM, client spans để đo lời gọi dịch vụ ngoài và server spans khi hệ thống nhận có hỗ trợ. Phân biệt rõ lỗi kỹ thuật với kết quả nghiệp vụ, giữ metrics có cardinality thấp và liên kết traces với nhãn/rule đánh giá. Nhờ vậy, nhóm có thể xác định tool chậm vì code cục bộ, HTTP/DB/vector store hay hành vi gọi lặp của agent — đồng thời biết dịch vụ khỏe về kỹ thuật nhưng workflow vẫn sai ở đâu.
+**Conclusion:** to observe a Spring AI tool properly, look through the callback to **the local logic and each external dependency it actually calls**. Use a tool operation span to measure the overall operation, local spans to find JVM costs, client spans to measure external service calls, and server spans when the receiving system supports them. Clearly separate technical errors from business outcomes, keep metrics low-cardinality, and connect traces with evaluation labels/rules. That way, the team can determine whether a tool is slow due to local code, HTTP/DB/vector store, or repetitive agent calling behavior — while seeing where a workflow is still wrong even when services are technically healthy.

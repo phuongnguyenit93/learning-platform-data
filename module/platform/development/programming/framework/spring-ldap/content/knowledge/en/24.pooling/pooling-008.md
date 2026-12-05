@@ -1,120 +1,120 @@
-# Đo hiệu quả pooling trước và sau cấu hình
+# Measuring Pooling Effectiveness Before and After Configuration
 
-Khi tích hợp **Spring LDAP**, bật pooling có thể giảm chi phí mở kết nối TCP, thực hiện TLS handshake và bind lại tài khoản dịch vụ trước mỗi lần truy vấn. Nhưng câu hỏi quyết định trong vận hành là: **pooling đã cải thiện hiệu năng bao nhiêu, dưới loại tải nào, và có làm tăng lỗi hoặc tài nguyên đang giữ hay không?** Để trả lời, cần một phép đo có đối chứng thay vì chỉ quan sát một yêu cầu chạy nhanh hơn.
+When integrating **Spring LDAP**, enabling pooling can reduce the cost of opening TCP connections, performing TLS handshakes, and re-binding a service account before each query. However, the decisive operational question is: **how much did pooling improve performance, under what kind of load, and did it increase errors or held resources?** Answering this requires a controlled measurement rather than observing a single request running faster.
 
-Bài học thuộc chương **Pooling** của module **SPRING_LDAP**. Chúng ta sẽ xây dựng phép thử trước/sau cho các thao tác LDAP bằng `ContextSource` và `LdapTemplate`, hiểu các chỉ số độ trễ, throughput, số lần bind, kết nối active/idle, cách đo bằng Java/Micrometer và cách đọc kết quả. Những nguyên tắc này cũng áp dụng khi ứng dụng dùng `LdapClient` hoặc ODM thông qua nguồn context của Spring LDAP. Kiểm thử phải giữ đúng DN, schema, filter, quyền truy cập, TLS và dữ liệu để chênh lệch quan sát được thực sự liên quan đến pooling.
+This lesson belongs to the **Pooling** chapter of the **SPRING_LDAP** module. We will design a before/after test for LDAP operations using `ContextSource` and `LdapTemplate`, understand metrics for latency, throughput, bind counts, and active/idle connections, see how to measure with Java/Micrometer, and learn how to interpret results. These principles also apply when an application uses `LdapClient` or ODM through Spring LDAP's context source. Tests must keep DNs, schemas, filters, access permissions, TLS, and data identical so observed differences truly relate to pooling.
 
-## 1. Xác định giả thuyết trước khi benchmark
+## 1. Define a Hypothesis Before Benchmarking
 
-Ví dụ, một API nội bộ thường xuyên tìm tên hiển thị và nhóm của người dùng từ LDAP bằng cùng tài khoản dịch vụ. Khi không có pool, từng request có thể tạo context/kết nối mới và lặp lại TCP/TLS/bind. Khi có pool, các request sau có thể mượn một context hợp lệ đã được xác thực.
+For example, an internal API frequently looks up a user's display name and groups from LDAP using the same service account. Without a pool, each request may create a new context/connection and repeat TCP/TLS/bind. With a pool, subsequent requests can borrow a valid, already-authenticated context.
 
-Giả thuyết cụ thể có thể là:
+A concrete hypothesis might be:
 
-> Ở cùng 200 lượt LDAP lookup/giây, bật pooling sẽ giảm p95 độ trễ của thao tác ít nhất 20%, giảm số kết nối/bind mới, đồng thời không làm tăng tỷ lệ lỗi và không vượt ngân sách kết nối của LDAP server.
+> At the same 200 LDAP lookups/second, enabling pooling will reduce operation p95 latency by at least 20% and decrease new connections/binds, without increasing the error rate or exceeding the LDAP server's connection budget.
 
-Đây là **mục tiêu giả định để kiểm thử**, không phải mức tăng tốc mặc định của Spring LDAP. Kết quả phụ thuộc mạng, TLS, LDAP server, kiểu filter và dữ liệu, số replica, kích thước pool, idle timeout và việc validation có phát sinh thêm lượt LDAP search hay không.
+This is a **hypothetical test target**, not a default speedup guaranteed by Spring LDAP. Results depend on network, TLS, the LDAP server, filter types and data, replica count, pool size, idle timeout, and whether validation generates additional LDAP searches.
 
-Pooling tối ưu **chi phí chuẩn bị và quản lý kết nối**, không cache entry. Một phép tìm kiếm lọc sai hoặc thiếu index có thể vẫn chậm sau khi bật pool.
+Pooling optimizes **connection setup and management overhead**, not entry caching. A poorly filtered or unindexed search may still be slow after enabling a pool.
 
-### Hai cấu hình so sánh
+### Two Configurations to Compare
 
-| Nhóm thử nghiệm | Nguồn context | Mục đích |
+| Test group | Context source | Purpose |
 |---|---|---|
-| **A — baseline** | `LdapContextSource` không bật pooling ở lớp đang đo | Đo chi phí lấy context và thao tác LDAP khi không tái sử dụng theo cơ chế được chọn |
-| **B — pooling** | Cùng nguồn gốc, bọc bằng pool context có giới hạn và chính sách xác thực rõ ràng | Đo tác động của tái sử dụng context |
+| **A — baseline** | `LdapContextSource` with pooling disabled at the layer being measured | Measure context acquisition and LDAP operation cost without reuse under the chosen mechanism |
+| **B — pooling** | Same underlying source wrapped in a bounded context pool with explicit validation policy | Measure the impact of context reuse |
 
-Để phép đối chứng sạch, tránh vô tình bật **JNDI native connection pooling** trong baseline hoặc chồng JNDI pool với `PoolingContextSource` ở cấu hình B. Nếu chủ đích của phép thử là so sánh **JNDI native pooling**, cần thiết kế A/B riêng, lưu ý pool JNDI có phạm vi JVM và điều kiện đủ để dùng lại kết nối phụ thuộc provider, giao thức TLS, xác thực.
+For a clean comparison, avoid accidentally leaving **JNDI native connection pooling** enabled in the baseline or stacking JNDI pooling with `PoolingContextSource` in configuration B. If the goal of the test is to compare **JNDI native pooling**, design a separate A/B test, keeping in mind that JNDI pooling is JVM-scoped and connection reuse eligibility depends on the provider, TLS protocol, and authentication.
 
-## 2. Phân biệt các phần của độ trễ
+## 2. Separating Components of Latency
 
-Một lượt gọi `LdapTemplate.search(...)` có thể gồm:
+A call to `LdapTemplate.search(...)` can involve:
 
 ```text
-Request bắt đầu
+Request starts
     |
-    |-- chờ mượn context từ pool (nếu pool đã cạn)
-    |-- lấy / tạo context: có thể mở TCP, TLS, bind
-    |-- gửi yêu cầu LDAP search
-    |-- LDAP server thực hiện filter, truy vấn index, trả entry
-    |-- đọc kết quả, ánh xạ AttributesMapper
-    |-- đóng tài nguyên và hoàn trả context
+    |-- wait to borrow context from pool (if pool is exhausted)
+    |-- acquire / create context: may open TCP, TLS, bind
+    |-- send LDAP search request
+    |-- LDAP server evaluates filter, queries index, returns entries
+    |-- read results, map via AttributesMapper
+    |-- close resources and return context
     |
-Request hoàn thành
+Request completes
 ```
 
-Có ba tầng đo cần tách:
+Three measurement layers need to be separated:
 
-1. **Độ trễ chức năng (`end-to-end LDAP operation`):** từ trước lời gọi template đến sau khi trả kết quả hoặc exception; thường bao gồm lấy/trả context và ánh xạ dữ liệu.
-2. **Độ trễ mượn context:** đo thời gian ở `ContextSource.getReadOnlyContext()` hoặc `getReadWriteContext()`. Với provider kết nối lười (lazy), lời gọi này không nhất thiết bao trọn mọi chi phí connect/TLS/bind.
-3. **Độ trễ phía LDAP server:** server xử lý search/modify. Không thể suy ra chính xác chỉ bằng một timer ở client; cần log/metric server khi có thể.
+1. **Operation latency (`end-to-end LDAP operation`):** from right before calling the template until returning results or throwing an exception; typically includes acquiring/returning the context and data mapping.
+2. **Context acquisition latency:** time measured around `ContextSource.getReadOnlyContext()` or `getReadWriteContext()`. With a lazy-connecting provider, this call may not capture all connect/TLS/bind costs.
+3. **LDAP server-side latency:** server processing of search/modify. This cannot be deduced accurately from a single client-side timer; use server logs/metrics when possible.
 
-Sự khác biệt quan trọng: nếu p95 của template tăng nhưng p95 xử lý search trên server vẫn thấp, nguyên nhân có thể nằm ở hàng đợi mượn pool, network hoặc client mapping. Nếu p95 phía server cùng tăng, cần kiểm tra filter, index và mức tải trên LDAP.
+Key distinction: if template p95 rises while server-side search processing p95 stays low, the cause may lie in pool borrow queues, the network, or client-side mapping. If server-side p95 rises alongside it, inspect filters, indexes, and load on LDAP.
 
-### Chỉ số cốt lõi
+### Core Metrics
 
-| Chỉ số | Đơn vị | Điều nó trả lời |
+| Metric | Unit | What it answers |
 |---|---|---|
-| p50, p95, p99 của LDAP operation | ms | Đa số request và nhóm request chậm nhất chịu ảnh hưởng ra sao? |
-| Throughput thành công | thao tác/giây | Pool có giúp phục vụ nhiều công việc hơn dưới cùng giới hạn tài nguyên không? |
-| Tỷ lệ lỗi và timeout | % và số lần | Tăng tốc có đi kèm sai hỏng, kết nối stale hoặc cạn pool không? |
-| Thời gian chờ mượn context | ms | Pool có trở thành điểm nghẽn mới không? |
-| Context active/idle, số request chờ | số lượng | Pool có đủ capacity hay đang giữ quá nhiều context rảnh? |
-| Kết nối TCP mới và LDAP bind mới | lần/giây | Chi phí tạo phiên có thực sự giảm không? |
-| Kết nối LDAP đang mở | số lượng | Ứng dụng và LDAP server đang giữ bao nhiêu tài nguyên? |
-| CPU, bộ nhớ, GC của ứng dụng và LDAP server | %, MB, lần | Chi phí được giảm ở đâu, có chuyển thành tải nơi khác không? |
-| Thời gian phục hồi sau restart/idle | ms, lỗi đầu tiên | Pool có xử lý context stale đúng không? |
+| p50, p95, p99 of LDAP operation | ms | How are typical requests and the slowest tail affected? |
+| Successful throughput | ops/second | Does the pool help serve more work under the same resource limits? |
+| Error and timeout rate | % and count | Did the speedup introduce failures, stale connections, or pool exhaustion? |
+| Context borrow wait time | ms | Has the pool become a new bottleneck? |
+| Active/idle contexts, waiting requests | count | Does the pool have enough capacity or is it holding too many idle contexts? |
+| New TCP connections and new LDAP binds | count/second | Did session creation overhead actually drop? |
+| Open LDAP connections | count | How many resources are the application and LDAP server holding? |
+| CPU, memory, GC on app and LDAP server | %, MB, count | Where was cost saved, and was load shifted elsewhere? |
+| Recovery time after restart/idle | ms, first errors | Does the pool handle stale contexts properly? |
 
-**Không kết luận chỉ từ throughput.** Nếu cùng lúc tăng số thread, kích thước kết quả hoặc số replica, throughput cao hơn có thể do tải khác nhau chứ không do pool. Với benchmark ở tốc độ yêu cầu cố định, hãy ưu tiên so sánh latency, lỗi và tài nguyên dưới cùng tải; với benchmark tìm công suất tối đa, tăng tải theo từng bậc và báo cáo giới hạn cùng điều kiện.
+**Do not conclude from throughput alone.** If you simultaneously increase thread count, result sizes, or replicas, higher throughput may reflect a different workload rather than pooling. For fixed-rate benchmarks, prioritize comparing latency, errors, and resources under identical load; for max-capacity benchmarks, step up load incrementally and report limits alongside test conditions.
 
-## 3. Thiết kế A/B để kết quả có thể so sánh
+## 3. Designing an A/B Test for Comparable Results
 
-### Giữ các biến không thuộc pooling ổn định
+### Hold Non-Pooling Variables Constant
 
-| Thành phần | Yêu cầu khi so sánh A với B |
+| Component | Requirement when comparing A with B |
 |---|---|
-| LDAP server và dữ liệu | Cùng endpoint, schema, index, kích thước directory và tình trạng replication |
-| Query | Cùng base DN, search scope, filter, size/time limit, phân trang và thuộc tính yêu cầu |
-| Danh tính | Cùng DN dịch vụ và quyền; không trộn user bind theo từng request vào pool dịch vụ |
-| Network và TLS | Cùng vị trí triển khai, LDAPS/StartTLS, trust store và chứng chỉ |
-| Ứng dụng | Cùng JVM, phiên bản Spring LDAP, mapper, heap, CPU, số thread và replica |
-| Tải | Cùng mẫu username, tỷ lệ request, tốc độ gửi, concurrency và thời gian chạy |
-| Đo đạc | Cùng công cụ, cách tính percentile, nhãn metric và thời gian thu thập |
-| Cấu hình | Ghi lại giới hạn pool, validation, eviction, timeout và cơ chế pooling được dùng |
+| LDAP server and data | Same endpoint, schema, indexes, directory size, and replication state |
+| Query | Same base DN, search scope, filter, size/time limits, pagination, and requested attributes |
+| Identity | Same service DN and permissions; do not mix per-request user binds into the service pool |
+| Network and TLS | Same deployment topology, LDAPS/StartTLS, trust store, and certificates |
+| Application | Same JVM, Spring LDAP version, mapper, heap, CPU, thread count, and replica count |
+| Load | Same username sample, request distribution, arrival rate, concurrency, and run duration |
+| Measurement | Same tooling, percentile calculation method, metric labels, and collection window |
+| Configuration | Document pool limits, validation, eviction, timeouts, and the pooling mechanism used |
 
-Để tránh ảnh hưởng của cache, JIT compilation và kết nối còn sót trong JVM, nên chạy **hai tiến trình/deployment tách biệt** cho A và B. Nếu dùng native JNDI pooling, thay đổi một thuộc tính ở runtime có thể không tạo ra phép đo sạch bởi pool/provider tồn tại ở phạm vi process.
+To avoid interference from caches, JIT compilation, and leftover connections in the JVM, run **two separate processes/deployments** for A and B. If using native JNDI pooling, flipping a property at runtime may not produce a clean measurement because the pool/provider lives at the process level.
 
-### Trình tự benchmark
+### Benchmark Sequence
 
-1. **Xác định một workload chuẩn:** ví dụ lookup `cn` theo `uid` và tìm nhóm của người dùng, dữ liệu thử nghiệm có tỷ lệ kết quả tìm thấy/không thấy giống production.
-2. **Xác định các bậc tải:** tải thấp, tải bình thường, tải đỉnh và burst. Nêu rõ số request/giây hoặc concurrency, vì hai đại lượng không tương đương.
-3. **Khởi động cùng điều kiện:** tạo lại deployment, chờ JVM và LDAP server ổn định; đo cold start riêng.
-4. **Warm-up:** chạy trước một khoảng đủ để JIT, TLS session và pool đạt trạng thái tương đối ổn định. Không trộn số liệu warm-up vào số liệu steady state.
-5. **Đo từng bậc tải đủ lâu:** lấy p50/p95/p99, throughput, lỗi, active/idle, thời gian chờ, bind/s và CPU.
-6. **Lặp A/B nhiều vòng:** thay thứ tự thử nghiệm nếu có thể (ví dụ A–B–B–A) để giảm ảnh hưởng của tình trạng máy chủ thay đổi theo thời gian.
-7. **Thử phục hồi:** sau khi đã có kết quả steady state, đo riêng trường hợp idle lâu, kết nối bị ngắt và LDAP server restart ở môi trường thử nghiệm.
-8. **Lưu điều kiện và số liệu gốc:** thời gian đo, version, cấu hình, dataset, mã workload và nguồn metric. Bảng tổng hợp không thay thế được bằng chứng đo.
+1. **Define a standard workload:** for instance, looking up `cn` by `uid` and fetching a user's groups, using test data with a hit/miss ratio similar to production.
+2. **Define load tiers:** low load, normal load, peak load, and burst. Specify requests/second or concurrency explicitly, as the two are not equivalent.
+3. **Start under identical conditions:** recreate deployments, wait for JVM and LDAP server stabilization; measure cold start separately.
+4. **Warm-up:** run long enough for JIT, TLS sessions, and the pool to reach a relatively steady state. Never mix warm-up data into steady-state data.
+5. **Measure each load tier long enough:** capture p50/p95/p99, throughput, errors, active/idle, wait time, binds/s, and CPU.
+6. **Repeat A/B across multiple rounds:** alternate run order if possible (e.g., A–B–B–A) to reduce bias from server conditions shifting over time.
+7. **Test recovery:** once steady-state data is collected, separately test long idle periods, dropped connections, and LDAP server restarts in the lab environment.
+8. **Save conditions and raw metrics:** timestamp, versions, configs, dataset, workload code, and metric sources. Summary tables cannot replace raw measurement evidence.
 
-Không nhất thiết phải chạy mọi mức tải đến khi server quá tải. Dừng thử nghiệm nếu đã chạm giới hạn an toàn của môi trường lab hoặc ảnh hưởng đến dịch vụ chia sẻ.
+You do not have to push every load tier until the server crashes. Stop the test if you hit lab safety limits or impact shared services.
 
-## 4. Thiết kế workload đúng loại truy vấn LDAP
+## 4. Designing Workloads Matching Real LDAP Query Types
 
-Trong một hệ thống thật, có nhiều kiểu truy vấn với đặc tính khác nhau:
+In a real system, different query types have distinct characteristics:
 
-| Workload | Đặc điểm | Tác động pooling thường có |
+| Workload | Characteristics | Typical pooling impact |
 |---|---|---|
-| Lookup `uid` duy nhất | Filter được index, ít entry, thời gian LDAP search ngắn | Phần chi phí kết nối có thể chiếm tỷ trọng lớn |
-| Tìm nhóm của user | Một số truy vấn/entry, tùy schema và group size | Cần đo cả số lệnh LDAP phát sinh |
-| Search diện rộng / filter kém | Trả nhiều entry hoặc server xử lý lâu | Lợi ích pooling có thể nhỏ so với thời gian search |
-| Modify một entry | Có tác dụng phụ; quyền và replication liên quan | Đo trên dữ liệu lab, không lặp thao tác ghi mù quáng |
-| User authentication | Bind bằng DN/credential riêng cho từng login | Không dùng tái sử dụng phiên đã bind làm bằng chứng xác thực |
+| Unique `uid` lookup | Indexed filter, few entries, short LDAP search time | Connection overhead can represent a large fraction |
+| User group lookup | Multiple queries/entries depending on schema and group size | Must also measure total LDAP commands issued |
+| Broad search / poor filter | Returns many entries or takes long on server | Pooling benefit may be small compared to search duration |
+| Entry modify | Has side effects; involves permissions and replication | Measure on lab data; never repeat writes blindly |
+| User authentication | Binds with individual DN/credentials per login | Never reuse a bound session as proof of authentication |
 
-Nên dùng tập `uid` thử nghiệm đã biết và phân phối đầu vào giống ứng dụng thật. Nếu tất cả request tìm cùng một entry, cache server, filesystem hoặc directory index có thể khiến kết quả quá lạc quan. Ngược lại, sinh ngẫu nhiên hoàn toàn nhiều DN không tồn tại sẽ đo một workload khác production.
+Use a known set of test `uid`s and an input distribution resembling the real application. If every request looks up the exact same entry, server, filesystem, or directory index caches can make results overly optimistic. Conversely, generating purely random nonexistent DNs measures a workload unlike production.
 
-**Phân tách authentication và lookup:** benchmark pooling cho DN dịch vụ cố định không được ngầm áp dụng cho user bind. Việc mỗi lần đăng nhập phải kiểm tra credential của đúng người là ranh giới bảo mật, ngay cả khi phải chấp nhận thêm chi phí.
+**Separate authentication from lookups:** pooling benchmarks for a fixed service DN must not be implicitly applied to user binds. Verifying the right person's credentials on every login is a security boundary, even when it carries extra cost.
 
-## 5. Ví dụ cấu hình hai chế độ cho phép thử
+## 5. Example Configuration Toggling Two Modes for Testing
 
-Ví dụ dưới đây minh họa lựa chọn **bật hoặc tắt pool context** bằng biến cấu hình lúc khởi động. Nó dùng `org.springframework.ldap.pool.factory.PoolingContextSource` thuộc họ API Commons Pool 1. Một số phiên bản Spring LDAP dùng `org.springframework.ldap.pool2.factory.PooledContextSource` dựa trên Commons Pool 2 với API khác; phải kiểm tra phiên bản và dependency trước khi triển khai.
+The example below illustrates choosing to **enable or disable the context pool** via a startup configuration property. It uses `org.springframework.ldap.pool.factory.PoolingContextSource` from the Commons Pool 1 API family. Some Spring LDAP versions use `org.springframework.ldap.pool2.factory.PooledContextSource` based on Commons Pool 2 with a different API; check your version and dependencies before deploying.
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -137,7 +137,7 @@ public class LdapBenchmarkConfiguration {
         source.setBase(env.getRequiredProperty("app.ldap.base"));
         source.setUserDn(env.getRequiredProperty("app.ldap.bind-dn"));
         source.setPassword(env.getRequiredProperty("app.ldap.bind-password"));
-        source.setPooled(false); // Không bật JNDI native pooling.
+        source.setPooled(false); // Do not enable JNDI native pooling.
         return source;
     }
 
@@ -148,7 +148,7 @@ public class LdapBenchmarkConfiguration {
         boolean enabled = env.getProperty(
                 "app.ldap.pool-enabled", Boolean.class, false);
         if (!enabled) {
-            return raw; // A: baseline, không có context pool.
+            return raw; // A: baseline, without a context pool.
         }
 
         PoolingContextSource pool = new PoolingContextSource(raw);
@@ -168,24 +168,24 @@ public class LdapBenchmarkConfiguration {
 }
 ```
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```properties
 app.ldap.url=ldaps://ldap-test.example.org:636
 app.ldap.base=dc=example,dc=org
 app.ldap.bind-dn=cn=benchmark-reader,ou=services,dc=example,dc=org
-# app.ldap.bind-password lấy từ secret manager hoặc biến môi trường.
-# Tạo hai tiến trình độc lập, với giá trị false và true tương ứng.
+# Retrieve app.ldap.bind-password from a secret manager or environment variable.
+# Run two independent processes with values false and true respectively.
 app.ldap.pool-enabled=false
 ```
 
-Chỉ thay `app.ldap.pool-enabled` giữa hai cấu hình; giữ nguyên URL, TLS, DN, secret, code lookup và lượng tải. Vì ví dụ B có bật `testOnBorrow`, kết quả so sánh phản ánh **pool với validation**. Nếu cần tách riêng chi phí của validator, thực hiện thêm vòng C với cùng pool nhưng thay đúng một cờ validation; ghi rõ đây là một thí nghiệm bổ sung.
+Change only `app.ldap.pool-enabled` between the two configurations; keep URL, TLS, DN, secret, lookup code, and load identical. Because configuration B enables `testOnBorrow`, the comparison reflects **pooling with validation**. If you need to isolate validator overhead, run an additional round C with the same pool changing only that single validation flag, and clearly document it as an extra experiment.
 
-Với `ldaps://`, đảm bảo trust store, chứng chỉ và hostname verification hợp lệ ở cả A/B. Không giảm bảo mật để đạt con số benchmark tốt hơn. Cấu hình mẫu chỉ dành cho một tài khoản dịch vụ quyền đọc; không đưa login theo user hoặc thao tác ghi production vào workload.
+With `ldaps://`, ensure trust store, certificates, and hostname verification are valid in both A and B. Never weaken security to achieve better benchmark numbers. This sample configuration is intended solely for a read-only service account; do not include per-user logins or production writes in the workload.
 
-## 6. Ghi thời gian `LdapTemplate` bằng Micrometer
+## 6. Timing `LdapTemplate` with Micrometer
 
-Ứng dụng có thể bọc thời gian thực thi một thao tác nghiệp vụ với `Timer`. Code dưới đây đo **toàn bộ lời gọi `LdapTemplate.search(...)`**, bao gồm việc lấy context, search, ánh xạ và dọn tài nguyên do template quản lý. Đây là metric từ góc nhìn ứng dụng, không phải thời gian xử lý riêng của LDAP server.
+An application can wrap a business operation's execution time with a `Timer`. The code below measures **the entire `LdapTemplate.search(...)` call**, including context acquisition, search, mapping, and template-managed resource cleanup. This is an application-perspective metric, not LDAP server processing time alone.
 
 ```java
 import java.util.List;
@@ -234,17 +234,17 @@ public final class MeasuredDirectoryLookup {
 }
 ```
 
-Lưu ý khi dùng metric:
+Metric guidelines:
 
-- Không dùng `uid`, DN, filter đầy đủ, mật khẩu hoặc tên người dùng làm **metric label**; điều này gây lộ dữ liệu và tạo cardinality cao. Nhãn `operation`, `outcome` cần tập giá trị nhỏ, cố định.
-- Đo ở cả nhánh thành công và lỗi. Nếu chỉ đo các lệnh thành công, cấu hình pooling gây nhiều timeout có thể vẫn trông “nhanh”.
-- Khả năng tính p95/p99 tùy backend metrics và cấu hình histogram. Một timer chỉ có count/total time chưa đủ tự sinh percentile chính xác.
-- Nếu công cụ quan sát có thể gắn trace ID, dùng ID để đối chiếu sự chậm ở ứng dụng với log server; không đưa secret vào trace.
-- Với phép search trả nhiều entry, callback mapping và cách xử lý `NamingEnumeration` có thể chiếm nhiều thời gian; giữ cách map giống nhau trong A/B.
+- Never use `uid`, DN, full filters, passwords, or usernames as **metric labels**; this leaks data and creates high cardinality. Labels like `operation` and `outcome` need small, bounded value sets.
+- Measure both success and error branches. If you only time successful calls, a pooling config causing many timeouts might still look "fast."
+- p95/p99 computation depends on the metrics backend and histogram configuration. A timer recording only count/total time cannot accurately generate percentiles on its own.
+- If your observability tool attaches trace IDs, use them to correlate client slowness with server logs; never put secrets in traces.
+- For searches returning many entries, callback mapping and `NamingEnumeration` handling can take substantial time; keep mapping identical across A and B.
 
-### Nếu muốn đo riêng thời gian lấy context
+### If You Want to Measure Context Acquisition Separately
 
-Có thể tạo một lớp `ContextSource` decorator ghi thời gian `getReadOnlyContext()` và `getReadWriteContext()` rồi chuyển tiếp context nguyên bản cho `LdapTemplate`. Ví dụ này đo thời gian gọi lấy context, **không can thiệp vào hành vi `close()`**:
+You can create a `ContextSource` decorator that times `getReadOnlyContext()` and `getReadWriteContext()` and forwards the original context to `LdapTemplate`. This example times context acquisition **without interfering with `close()` behavior**:
 
 ```java
 import java.util.function.Supplier;
@@ -274,7 +274,7 @@ public final class TimedContextSource implements ContextSource {
 
     @Override
     public DirContext getContext(String principal, String credentials) {
-        // Không dùng user bind ở benchmark tài khoản dịch vụ này.
+        // Do not use user bind in this service-account benchmark.
         return delegate.getContext(principal, credentials);
     }
 
@@ -297,128 +297,128 @@ public final class TimedContextSource implements ContextSource {
 }
 ```
 
-Để dùng decorator, bọc `workloadContextSource` bằng lớp này **khi cấu hình bean cho benchmark** rồi truyền decorator vào `LdapTemplate`; cần tránh phụ thuộc bean vòng tròn khi đăng ký các bean trong Spring. Quan sát thời gian ở phương thức lấy context giúp phát hiện chờ pool, nhưng với một provider tạo kết nối vật lý khi sử dụng lần đầu, con số này **không bao gồm toàn bộ TCP/TLS/bind**. Để đo thời gian chờ pool thuần túy, cần metric từ chính thư viện pool hoặc instrument ở vị trí borrow thích hợp.
+To use the decorator, wrap `workloadContextSource` with this class **when configuring the benchmark bean** and pass the decorator into `LdapTemplate`; avoid circular bean dependencies when registering beans in Spring. Timing the context acquisition method helps detect pool waiting, though with a provider that opens physical connections on first use, this figure **does not include all TCP/TLS/bind overhead**. To measure pure pool wait time, use metrics from the pool library itself or instrument at the appropriate borrow point.
 
-## 7. Đọc kết quả: ví dụ có số liệu minh họa
+## 7. Interpreting Results: Example with Illustrative Figures
 
-Giả sử A và B đều được thử ở tải **200 lookup/giây trong 10 phút**, sau cùng một thời gian warm-up, trên cùng LDAP server. Bảng dưới đây hoàn toàn **giả định** nhằm luyện cách diễn giải, không phải benchmark đã chạy của Spring LDAP:
+Suppose A and B are both tested at **200 lookups/second for 10 minutes**, after identical warm-up periods on the same LDAP server. The table below is purely **hypothetical** to practice interpretation, not an actual Spring LDAP benchmark run:
 
-| Chỉ số | A: không pool | B: có pool | Diễn giải ban đầu |
+| Metric | A: no pool | B: with pool | Initial interpretation |
 |---|---:|---:|---|
-| Throughput thành công | 199,8/s | 199,9/s | Tải cố định; hai chế độ đều gần đạt tải mục tiêu |
-| p50 của LDAP operation | 24 ms | 9 ms | Giảm 62,5% |
-| p95 của LDAP operation | 80 ms | 30 ms | Giảm 62,5% |
-| p99 của LDAP operation | 150 ms | 68 ms | Giảm khoảng 54,7% |
-| Tỷ lệ lỗi | 0,10% | 0,10% | Chưa thấy chênh lệch tỷ lệ lỗi |
-| Kết nối/bind mới mỗi giây | 200 | 4 | Giảm mạnh hoạt động tạo kết nối, cần xác minh từ log server |
-| Số kết nối đang mở (trung bình) | 5 | 14 | Pool giữ nhiều kết nối dài hạn hơn |
-| p95 thời gian lấy context | 18 ms | 5 ms | Phù hợp giả thuyết giảm khởi tạo kết nối |
+| Successful throughput | 199.8/s | 199.9/s | Fixed load; both modes nearly match target rate |
+| p50 of LDAP operation | 24 ms | 9 ms | Reduced by 62.5% |
+| p95 of LDAP operation | 80 ms | 30 ms | Reduced by 62.5% |
+| p99 of LDAP operation | 150 ms | 68 ms | Reduced by roughly 54.7% |
+| Error rate | 0.10% | 0.10% | No difference in error rate observed |
+| New connections/binds per second | 200 | 4 | Sharp drop in connection creation, confirm via server logs |
+| Open connections (average) | 5 | 14 | Pool retains more long-lived connections |
+| p95 context acquisition time | 18 ms | 5 ms | Consistent with hypothesis of reduced connection setup |
 
-Để tính phần trăm thay đổi của một đại lượng cần **giảm** (như latency), dùng:
+To calculate the percentage change of a metric that should **decrease** (such as latency), use:
 
 \[
-\text{Tỷ lệ cải thiện} =
+\text{Improvement rate} =
 \frac{\text{Baseline} - \text{Pooling}}{\text{Baseline}}
 \times 100\%.
 \]
 
-Ví dụ p95 từ 80 ms xuống 30 ms:
+For example, p95 dropping from 80 ms to 30 ms:
 
 \[
-\frac{80-30}{80}\times 100\% = 62{,}5\%.
+\frac{80-30}{80}\times 100\% = 62.5\%.
 \]
 
-Độ trễ giảm rõ rệt và số bind mới giảm là bằng chứng phù hợp với giả thuyết, **nhưng vẫn cần kiểm tra** khoảng biến động giữa các lần chạy, áp lực CPU/bộ nhớ của LDAP server, tính đúng của các phép đo bind mới và p95/p99 ở tải đỉnh. Số kết nối đang mở cao hơn không tự động là vấn đề nếu nằm trong ngân sách server; nó là một đánh đổi của việc giữ idle context.
+Clearly reduced latency and fewer new binds support the hypothesis, **but you still need to inspect** run-to-run variance, LDAP server CPU/memory pressure, accuracy of new-bind measurements, and p95/p99 at peak load. A higher open connection count is not automatically a problem if it stays within the server budget; it is a trade-off of keeping idle contexts.
 
-### Nếu số liệu ngược lại thì sao?
+### What If the Numbers Show the Opposite?
 
-| Kết quả bất ngờ | Nguyên nhân đáng kiểm tra |
+| Unexpected result | Causes worth investigating |
 |---|---|
-| Pool bật nhưng bind/s không giảm | Pool chưa hoạt động, context không được tái sử dụng, phân nhóm xác thực quá nhiều hoặc số liệu phía server đang gộp ứng dụng khác |
-| p50 giảm nhưng p99 tăng | Pool cạn vào đợt burst, validation đắt hoặc một số context stale gây timeout |
-| p95 gần như không đổi | Search trên server mới là nút thắt; thao tác dài nên chi phí connect là tỷ trọng nhỏ |
-| Bị lỗi ngay sau thời gian idle | Firewall/server đóng socket, validation/eviction chưa phù hợp |
-| CPU LDAP server tăng sau khi bật pool | Quá nhiều request đồng thời, tăng truy vấn validation hoặc tải thử khác |
-| Throughput B cao hơn nhưng lỗi cũng tăng | Đang đẩy server vào vùng quá tải; cần so sánh cùng tỷ lệ thành công và mục tiêu SLA |
+| Pool enabled, yet binds/s do not drop | Pool not active, contexts not reused, overly fragmented auth groups, or server metrics include other apps |
+| p50 drops, yet p99 rises | Pool exhausted during bursts, expensive validation, or stale contexts causing timeouts |
+| p95 barely changes | Server-side search is the bottleneck; operations are long so connect cost is a small fraction |
+| Errors right after idle periods | Firewall/server closed sockets; validation/eviction misconfigured |
+| LDAP server CPU increases after enabling pool | Higher concurrency, added validation queries, or mismatched test load |
+| Throughput B is higher, yet errors also rise | Pushing server into overload; compare at equal success rates and SLA targets |
 
-Tránh kết luận từ một lần chạy đơn lẻ. Với các percentile ở phần đuôi, cần đủ số lượng request và nhiều lần lặp. Không tính trung bình đơn giản của các giá trị p95 từ các phân đoạn nếu muốn tìm p95 toàn bộ mẫu; cần tổng hợp histogram/raw samples theo cách phù hợp.
+Avoid concluding from a single run. For tail percentiles, ensure sufficient request volume and multiple repetitions. Never take a simple arithmetic mean of p95 values from sub-intervals if you want the overall sample's p95; aggregate histograms/raw samples properly.
 
-## 8. Đo tải cao và sizing sau khi thấy lợi ích
+## 8. High-Load Testing and Sizing After Seeing Benefits
 
-Kết quả tốt ở mức 200 request/giây không đảm bảo ứng dụng vẫn tốt khi tăng lên 800 request/giây. Pool có số context đang hoạt động hữu hạn; khi pool cạn, request phải chờ mượn context hoặc thất bại theo chính sách.
+Good results at 200 requests/second do not guarantee the application stays healthy at 800 requests/second. A pool has a finite number of active contexts; when exhausted, requests must wait to borrow a context or fail according to policy.
 
-Một ước lượng ban đầu về số context active trung bình là:
+An initial estimate for the average number of active contexts is:
 
 \[
 L \approx \lambda W,
 \]
 
-với \(\lambda\) là số thao tác LDAP/giây và \(W\) là thời gian trung bình giữ context tính bằng giây. Ví dụ 300 thao tác/giây, giữ 40 ms:
+where \(\lambda\) is LDAP operations/second and \(W\) is the average context hold time in seconds. For example, 300 operations/second held for 40 ms:
 
 \[
-L \approx 300 \times 0{,}040 = 12\ \text{context active trung bình}.
+L \approx 300 \times 0.040 = 12\ \text{average active contexts}.
 \]
 
-Mười hai chỉ là **giá trị trung bình**; burst, tail latency và các thời điểm server chậm có thể yêu cầu nhiều hơn. Thử các giá trị `maxActive` khác nhau để tìm vùng cân bằng giữa thời gian chờ và số kết nối ở server. Một pool lớn hơn có thể làm giảm hàng đợi nhưng đồng thời đẩy quá nhiều lệnh vào LDAP server.
+Twelve is only an **average value**; bursts, tail latency, and periods of server slowness can demand more. Test different `maxActive` values to find a balance between wait time and server connection counts. A larger pool can shrink queues while simultaneously pushing too many commands into the LDAP server.
 
-Với nhiều replica, phải tính **ngân sách kết nối toàn cụm**. Nếu có 8 instance và mỗi instance giữ tới 20 context, tổng có thể lên đến 160 context (chưa kể các kết nối khác). Đo server-side connection count và thông số cho từng instance, tránh tự cho rằng `maxActive` của một JVM là giới hạn của hệ thống.
+With multiple replicas, calculate the **cluster-wide connection budget**. If there are 8 instances each holding up to 20 contexts, the total can reach 160 contexts (excluding other connections). Measure server-side connection counts and per-instance metrics, avoiding the assumption that a single JVM's `maxActive` is the system-wide cap.
 
-## 9. Thử kết nối stale và lỗi phục hồi ngoài steady state
+## 9. Testing Stale Connections and Failure Recovery Outside Steady State
 
-Một phép thử pooling đầy đủ cần phân biệt **hiệu năng khi ổn định** với **tính sẵn sàng khi gặp sự cố**. Thực hiện trên LDAP server hoặc hạ tầng **lab**:
+A complete pooling test must distinguish **steady-state performance** from **availability under faults**. Run these on a **lab** LDAP server or infrastructure:
 
-1. **Cold start:** bắt đầu từ pool rỗng; đo request đầu tiên và tốc độ làm nóng. Thời gian này có thể cao hơn steady state.
-2. **Idle timeout:** để pool rảnh lâu hơn giới hạn thiết bị mạng; đo tỷ lệ request đầu tiên thất bại và thời gian phục hồi.
-3. **Restart LDAP server:** khởi động lại server thử nghiệm, đo số context bị loại và số lần kết nối lại.
-4. **Validation:** so sánh cùng pool với `testOnBorrow` hoặc `testWhileIdle`; đo tỷ lệ lỗi giảm được và chi phí phép kiểm tra.
-5. **Saturation:** dùng burst vượt capacity mong muốn, đo p95 chờ pool, số timeout và khả năng ứng dụng hồi phục sau khi tải giảm.
-6. **Đổi mật khẩu dịch vụ:** kiểm tra quy trình tái tạo pool, số phiên cũ còn mở và phân loại lỗi bind, không sử dụng credential thật.
+1. **Cold start:** start from an empty pool; measure the first request and warm-up speed. This duration can be higher than steady state.
+2. **Idle timeout:** leave the pool idle longer than network device limits; measure first-request failure rate and recovery time.
+3. **LDAP server restart:** restart the test server and measure evicted context counts and reconnection counts.
+4. **Validation:** compare the same pool with `testOnBorrow` or `testWhileIdle`; measure error reduction and check overhead.
+5. **Saturation:** apply a burst exceeding expected capacity; measure p95 pool wait, timeout counts, and recovery once load drops.
+6. **Service password rotation:** test pool recreation workflow, lingering old sessions, and bind error classification without using real credentials.
 
-Khi LDAP search hoặc modify gặp timeout, không được tự động gửi lại mọi thao tác. Với phép ghi, phản hồi có thể mất sau khi server đã xử lý lệnh; cần kiểm tra trạng thái để tránh tác dụng phụ lặp lại. Trong phép thử này, ưu tiên thao tác đọc an toàn và dữ liệu thử nghiệm.
+When an LDAP search or modify times out, do not automatically resend every operation. For writes, the response may be lost after the server already executed the command; check state to avoid repeated side effects. In these tests, prefer safe read operations and test data.
 
-## 10. Báo cáo benchmark để người khác tái lập được
+## 10. Reporting Benchmarks So Others Can Reproduce Them
 
-Một bảng số liệu không đủ nếu thiếu điều kiện thực hiện. Mẫu báo cáo nên ghi:
+A table of numbers is insufficient without execution conditions. A report template should capture:
 
-| Thông tin | Ví dụ cách ghi |
+| Item | Example entry |
 |---|---|
-| Mục tiêu | Giảm p95 lookup ở tải 200/s; tỷ lệ lỗi không tăng |
-| Phiên bản và môi trường | JDK, Spring LDAP, JNDI provider, CPU/RAM, số replica |
-| LDAP server | Loại server, môi trường lab, quy mô dataset, chỉ số index liên quan |
-| Bảo mật | LDAPS, trust store, trạng thái chứng chỉ, cơ chế bind dịch vụ |
-| Truy vấn | Base DN, filter shape, scope, số entry, thuộc tính lấy, tỷ lệ hit/miss |
-| Workload | RPS, concurrency, burst profile, thời gian warm-up và đo |
-| Cấu hình A | `LdapContextSource` không pool; loại trừ pool khác |
-| Cấu hình B | Loại pool, `maxActive`, `maxIdle`, validation, max wait/eviction |
-| Metrics | p50/p95/p99, success/s, error %, borrow wait, bind/s, connections, CPU |
-| Độ tin cậy | Số lần chạy, độ biến động giữa vòng, cách tổng hợp percentile |
-| Kết luận | Lợi ích đo được, đánh đổi, giới hạn và việc cần kiểm chứng tiếp |
+| Objective | Reduce lookup p95 at 200/s load without increasing error rate |
+| Versions and environment | JDK, Spring LDAP, JNDI provider, CPU/RAM, replica count |
+| LDAP server | Server type, lab environment, dataset size, relevant indexes |
+| Security | LDAPS, trust store, certificate status, service bind mechanism |
+| Queries | Base DN, filter shape, scope, entry count, fetched attributes, hit/miss ratio |
+| Workload | RPS, concurrency, burst profile, warm-up and measurement durations |
+| Config A | `LdapContextSource` without pooling; other pools excluded |
+| Config B | Pool type, `maxActive`, `maxIdle`, validation, max wait/eviction |
+| Metrics | p50/p95/p99, success/s, error %, borrow wait, binds/s, connections, CPU |
+| Reliability | Run count, cross-run variance, percentile aggregation method |
+| Conclusion | Measured gains, trade-offs, limits, and items needing further verification |
 
-### Bài tập thực hành
+### Hands-on Exercise
 
-Trên LDAP test server, tạo một nhánh `ou=people,dc=example,dc=org` và tài khoản dịch vụ quyền đọc. Chuẩn bị các entry có thuộc tính `uid` và `cn`. Dùng `LdapQueryBuilder` để tìm kiếm an toàn, cùng một tập đầu vào ở cả A và B.
+On a test LDAP server, create an `ou=people,dc=example,dc=org` branch and a read-only service account. Prepare entries containing `uid` and `cn` attributes. Use `LdapQueryBuilder` for safe searches with the exact same input set in both A and B.
 
-1. Chạy **A không pool** tại 50, 200 và 400 lookup/giây; ghi số liệu sau warm-up.
-2. Chạy **B có pool** ở cùng các mức tải; dùng cùng JVM settings và mã lookup.
-3. Tính phần trăm thay đổi của p95/p99 và tỷ lệ kết nối/bind mới. Kiểm tra có tăng lỗi hay không.
-4. Giữ tốc độ 200/s nhưng đổi `maxActive` qua ba mức khác nhau; quan sát lúc nào p95 chờ pool giảm và lúc nào server chịu thêm áp lực.
-5. Thử idle lâu rồi restart LDAP server lab; ghi số request đầu tiên thất bại, thời gian phục hồi và tác động của validation.
-6. Lặp thí nghiệm, lưu bảng kết quả, histogram và thông số thử; ghi ít nhất một giả thuyết đã được dữ liệu hỗ trợ hoặc bác bỏ.
+1. Run **A without pooling** at 50, 200, and 400 lookups/second; record metrics after warm-up.
+2. Run **B with pooling** at the same load levels; use identical JVM settings and lookup code.
+3. Compute percentage changes in p95/p99 and new connection/bind rates. Check whether errors increased.
+4. Hold rate at 200/s while varying `maxActive` across three levels; observe when p95 pool wait drops and when the server faces extra pressure.
+5. Test a long idle period followed by restarting the lab LDAP server; record first-request failures, recovery time, and validation impact.
+6. Repeat the experiment, save result tables, histograms, and test parameters; document at least one hypothesis supported or refuted by the data.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao benchmark A/B phải giữ nguyên LDAP filter, dữ liệu, TLS và mức tải?
-2. Vì sao p95 của `LdapTemplate.search` không tự nó cho biết thời gian xử lý search trên LDAP server?
-3. Nếu p50 giảm nhưng p99 tăng sau khi bật pool, cần kiểm tra những chỉ số nào?
-4. Vì sao số kết nối đang mở tăng sau khi bật pooling có thể là một đánh đổi có chủ đích?
-5. `maxWait` đo điều gì, và nó khác LDAP read timeout như thế nào?
-6. Khi dùng nhiều replica, vì sao phải tính tổng ngân sách kết nối của toàn hệ thống?
-7. Vì sao một lần đo ở tải thấp chưa đủ để chấp nhận cấu hình pool trong production?
-8. Đối với user bind, vì sao không thể chỉ sử dụng lại một phiên xác thực cũ để cải thiện số liệu đăng nhập?
+1. Why must an A/B benchmark keep the LDAP filter, data, TLS, and load level identical?
+2. Why does the p95 of `LdapTemplate.search` alone not reveal the search processing time on the LDAP server?
+3. If p50 drops yet p99 rises after enabling pooling, which metrics should be inspected?
+4. Why can an increase in open connections after enabling pooling be an intentional trade-off?
+5. What does `maxWait` measure, and how does it differ from an LDAP read timeout?
+6. When running multiple replicas, why must the total system-wide connection budget be calculated?
+7. Why is a single measurement at low load insufficient to approve a pool configuration for production?
+8. For user binds, why can you not simply reuse an old authenticated session to improve login numbers?
 
-**Kết luận:** hiệu quả của pooling phải được chứng minh bằng **cùng workload, cùng điều kiện, nhiều lần đo và đầy đủ chỉ số độ trễ–lỗi–tài nguyên**. Một kết quả tốt không chỉ là p50 giảm, mà còn là p95/p99 ổn định, số bind mới hợp lý, không cạn pool, không vượt ngân sách kết nối, và phục hồi được khi context idle mất hiệu lực. Trong Spring LDAP, đo đúng còn giúp quyết định nên tối ưu kết nối, validation, pool size hay chính truy vấn LDAP.
+**Conclusion:** pooling effectiveness must be proven using the **same workload, same conditions, repeated runs, and complete latency–error–resource metrics**. A good result is not just a lower p50, but also stable p95/p99, reasonable new bind counts, no pool exhaustion, staying within connection budgets, and clean recovery when idle contexts expire. In Spring LDAP, proper measurement also guides whether to optimize connections, validation, pool size, or the LDAP queries themselves.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/)
 - [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html)

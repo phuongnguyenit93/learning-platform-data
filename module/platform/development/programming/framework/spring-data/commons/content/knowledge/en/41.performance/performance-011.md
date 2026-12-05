@@ -1,172 +1,172 @@
-# Đánh giá hiệu năng bằng phép đo tái lập và dữ liệu đại diện
+# Evaluating Performance with Reproducible Measurements and Representative Data
 
-## 1. Một lần chạy nhanh chưa phải bằng chứng cải thiện
+## 1. One Fast Run Is Not Proof of Improvement
 
-Trong chương **Hiệu năng** của **SPRING_DATA_COMMONS**, thay đổi repository, derived query, projection hoặc cách phân trang cần được đánh giá bằng phép đo có thể giải thích và lặp lại.
+In the **Performance** chapter of **SPRING_DATA_COMMONS**, changes to repositories, derived queries, projections, or pagination must be evaluated with explainable and repeatable measurements.
 
-Một truy vấn có thể nhanh trên vài chục bản ghi nhưng chậm trên dữ liệu nhiều quan hệ. Một phiên bản có thể trông nhanh hơn vì cache đã nóng, fixture nhỏ hơn hoặc request không còn trả đủ dữ liệu. Vì vậy, trước khi kết luận “tối ưu thành công”, cần chứng minh hai điều:
+A query can be fast on a few dozen records yet slow on data with rich relationships. One version may look faster because caches were warm, the fixture was smaller, or the request no longer returned all required data. Therefore, before concluding "optimization succeeded," prove two things:
 
-1. Hành vi chức năng cần thiết vẫn được giữ.
-2. Chênh lệch hiệu năng xuất hiện trong điều kiện đo được xác định rõ.
+1. Required functional behavior is preserved.
+2. The performance difference appears under clearly defined measurement conditions.
 
-Phép đo tái lập không có nghĩa mọi lần chạy phải ra cùng một con số. Nó có nghĩa người khác có thể dựng lại dữ liệu, workload, cấu hình và cách tổng hợp để kiểm tra cùng giả thuyết trong một khoảng biến thiên hợp lý.
+Reproducible measurement does not mean every run must yield the exact same number. It means someone else can rebuild the data, workload, configuration, and aggregation method to test the same hypothesis within a reasonable variance range.
 
-## 2. Đặt câu hỏi kiểm chứng cụ thể
+## 2. Ask Specific, Verifiable Questions
 
-Một câu hỏi quá rộng:
-
-~~~text
-Repository này có nhanh không?
-~~~
-
-Một câu hỏi có thể đo:
+An overly broad question:
 
 ~~~text
-Với cùng dữ liệu và workload, đổi Page<Entity> sang Page<Projection>
-có giảm latency và allocation của API danh sách,
-trong khi vẫn trả cùng nội dung, thứ tự và tổng số không?
+Is this repository fast?
 ~~~
 
-Ở đây, projection chỉ lấy các field cần cho API, nhưng metadata tổng số vẫn được giữ. Không thể bỏ totalElements rồi coi hai phiên bản có cùng hợp đồng nếu client cần thông tin đó.
+A measurable question:
 
-Có thể đặt các giả thuyết khác:
+~~~text
+With the same data and workload, does switching Page<Entity> to Page<Projection>
+reduce latency and allocations of the list API,
+while returning the exact same content, order, and total count?
+~~~
 
-- Derived query có filter tại store giảm dữ liệu truyền so với lọc sau findAll.
-- Keyset cải thiện việc tiếp nối ở vị trí sâu với sort và index phù hợp.
-- Một converter mới làm tăng CPU khi materialize kết quả.
-- Giảm window size làm giảm bộ nhớ nhưng tăng số lượt tương tác.
-- Callback tùy biến làm phát sinh thêm truy vấn.
+Here, the projection fetches only the fields needed for the API, while total-count metadata is preserved. You cannot drop `totalElements` and treat both versions as having the same contract if the client needs that information.
 
-Mỗi giả thuyết cần có kết quả chức năng và metric quan sát tương ứng.
+Other hypotheses you can formulate:
 
-## 3. Xác định tầng cần đo
+- A derived query filtering at the store reduces transferred data compared to filtering after `findAll`.
+- Keyset improves deep-position continuation given a matching sort and index.
+- A new converter increases CPU during result materialization.
+- Shrinking window size lowers memory while increasing interaction count.
+- A custom callback triggers additional queries.
 
-| Tầng | Câu hỏi phù hợp | Điều chưa được bao phủ |
+Each hypothesis needs corresponding functional checks and observed metrics.
+
+## 3. Identify Which Layer to Measure
+
+| Layer | Appropriate Question | What Is Not Yet Covered |
 | --- | --- | --- |
-| Hàm Java thuần | Converter hoặc mapper tốn bao nhiêu CPU/allocation? | Mạng, store và transaction |
-| Repository tích hợp | Query, mapping và driver có chi phí gì? | Toàn bộ serialization và request |
-| Service/use case | Một chuỗi repository cùng transaction tốn bao nhiêu? | Chi phí ngoài ranh giới service |
-| API end-to-end | Người gọi quan sát latency, lỗi và throughput thế nào? | Nguyên nhân bên trong nếu thiếu trace |
-| Tác vụ batch/export | Hoàn tất bao nhiêu dữ liệu trong bao lâu, giữ bao nhiêu bộ nhớ? | Trải nghiệm request tương tác nếu workload khác |
+| Plain Java function | How much CPU/allocation does the converter or mapper cost? | Network, store, and transactions |
+| Integration repository | What do the query, mapping, and driver cost? | Full serialization and HTTP request |
+| Service/use case | How much does a sequence of repositories plus transaction cost? | Costs outside service boundaries |
+| End-to-end API | What latency, errors, and throughput does the caller observe? | Internal root cause without traces |
+| Batch/export job | How much data completes in how long, holding how much memory? | Interactive request experience if workloads differ |
 
-Benchmark thuần Java không thay thế integration benchmark với database thật. Ngược lại, một phép đo API có nhiều thành phần không luôn chỉ ra chính xác mapper nào cần sửa.
+A pure Java benchmark does not replace an integration benchmark against a real database. Conversely, an end-to-end API measurement involving many components does not always pinpoint which mapper needs fixing.
 
-Có thể phối hợp nhiều tầng: dùng end-to-end để xác nhận tác động, rồi trace và profiling để giải thích nguyên nhân.
+Multiple layers can be combined: use end-to-end measurements to confirm impact, then traces and profiling to explain the cause.
 
-### Đừng đo nhầm lúc tạo nguồn dữ liệu
+### Do Not Mistakenly Time Only Data-Source Construction
 
-Với Stream hoặc reactive publisher, cần đo đến khi dữ liệu thực sự được tiêu thụ trong phạm vi mong muốn. Chỉ đo thời gian tạo Stream hoặc Mono/Flux có thể bỏ qua phần truy cập store.
+With `Stream` or reactive publishers, measure until data is actually consumed within the intended scope. Timing only `Stream` or `Mono`/`Flux` creation can omit store access altogether.
 
-Với transaction do proxy quản lý, cần xác định phép đo có bao gồm commit hay không. Một timer bên trong thân phương thức service có thể dừng trước khi interceptor commit.
+With proxy-managed transactions, determine whether the measurement includes commit. A timer inside the service method body may stop before the interceptor commits.
 
-## 4. Viết đặc tả phép đo trước khi chạy
+## 4. Write a Measurement Specification Before Running
 
-Một đặc tả tối thiểu cần trả lời:
+A minimal specification should answer:
 
-| Thành phần | Nội dung cần xác định |
+| Component | What to Define |
 | --- | --- |
-| Use case | Endpoint hoặc thao tác nghiệp vụ nào? |
-| Kết quả bắt buộc | Field, thứ tự, tổng số, tính đầy đủ và mức nhất quán |
-| Phiên bản so sánh | Baseline và phương án thay đổi cụ thể |
-| Dữ liệu | Cách tạo, seed, kích thước, phân bố và quan hệ |
-| Workload | Loại request, tham số, mức đồng thời hoặc tốc độ đến |
-| Cache | Những tầng nào được giữ hoặc reset? |
-| Ranh giới thời gian | Từ mốc nào đến mốc nào? |
-| Metric | Latency, throughput, lỗi, truy vấn, byte, allocation |
-| Warm-up | Cách chuẩn bị và tiêu chí kết thúc |
-| Lặp lại | Số run, thứ tự chạy và cách reset |
-| Cách báo cáo | Phân vị, từng run, sai lệch và giới hạn kết luận |
+| Use case | Which endpoint or business operation? |
+| Required output | Fields, ordering, total count, completeness, and consistency level |
+| Versions compared | Specific baseline and candidate variant |
+| Data | Generation method, seed, size, distribution, and relationships |
+| Workload | Request mix, parameters, concurrency, or arrival rate |
+| Caches | Which layers are preserved or reset? |
+| Time boundaries | From which milestone to which milestone? |
+| Metrics | Latency, throughput, errors, queries, bytes, allocations |
+| Warm-up | How it is prepared and termination criteria |
+| Repetition | Run count, execution order, and reset method |
+| Reporting method | Percentiles, per-run data, variance, and conclusion limits |
 
-Đây là nội dung cần mô tả trong tài liệu kết quả; không bắt buộc phải xây một framework benchmark lớn.
+This is what should be documented in the results report; it does not require building a massive benchmarking framework.
 
-Các ví dụ số liệu trong bài đều là minh họa, không phải phép đo đã thực hiện trên dự án.
+All numeric examples in this lesson are illustrative, not measurements performed on a project.
 
-## 5. Dữ liệu đại diện cần nhiều hơn số lượng bản ghi
+## 5. Representative Data Needs More Than Record Count
 
-Một triệu bản ghi có cấu trúc đồng nhất chưa chắc đại diện tốt hơn một tập nhỏ nhưng phản ánh đúng độ lệch và quan hệ.
+A million uniformly structured records are not necessarily more representative than a smaller dataset that accurately reflects skew and relationships.
 
-### Quy mô và độ rộng
+### Scale and Width
 
-Cần xét cả:
+Consider all of the following:
 
-- Số aggregate root.
-- Kích thước các field văn bản, document hoặc payload.
-- Tỷ lệ field rỗng, null và giá trị lớn.
-- Số phần tử trong collection thuộc aggregate.
-- Số đối tượng liên quan được tải.
-- Dữ liệu cũ và dữ liệu mới.
+- Number of aggregate roots.
+- Sizes of text fields, documents, or payloads.
+- Proportions of empty fields, nulls, and large values.
+- Number of elements inside aggregate collections.
+- Number of related objects loaded.
+- Older data versus newer data.
 
-Nếu production có ghi chú dài nhưng fixture chỉ dùng chuỗi ngắn, chi phí truyền và materialization có thể bị đánh giá thấp.
+If production has long notes while the fixture uses only short strings, transfer and materialization costs can be underestimated.
 
-Không dùng byte của JSON làm kích thước heap của entity. Object graph, chuỗi và cấu trúc quản lý có chi phí riêng.
+Do not use JSON byte size as entity heap size. Object graphs, strings, and management structures have their own overhead.
 
-### Phân bố và độ chọn lọc
+### Distribution and Selectivity
 
-Giả sử mọi tenant trong fixture có đúng cùng số hóa đơn, mọi status xuất hiện đều nhau và mọi request đều vào trang đầu. Phép đo đó có thể bỏ qua:
+Suppose every tenant in the fixture has the exact same number of invoices, all statuses appear equally, and every request hits the first page. That measurement can miss:
 
-- Tenant lớn chiếm phần lớn tải.
-- Filter chỉ khớp vài phần tử trong một tập rất lớn.
-- Filter khớp phần lớn dữ liệu.
-- Trang sâu hoặc cursor ở vùng dữ liệu dày.
-- Nhiều bản ghi có cùng giá trị sort.
+- Hot tenants holding most of the load.
+- Filters matching only a few items in a huge set.
+- Filters matching most of the dataset.
+- Deep pages or cursors in dense regions.
+- Many records sharing the same sort value.
 
-Các trường hợp này có thể tạo kế hoạch và lượng công việc rất khác nhau.
+These cases can produce vastly different query plans and amounts of work.
 
-### Tương quan giữa các thuộc tính
+### Correlations Between Attributes
 
-Dữ liệu thực tế thường có tương quan:
+Real-world data usually has correlations:
 
 ~~~text
-Hóa đơn gần đây có tỷ lệ PENDING cao hơn.
-Tenant lớn có nhiều quan hệ hơn.
-Một số trạng thái có payload rộng hơn.
-Một khoảng thời gian tập trung nhiều sự kiện.
+Recent invoices have a higher PENDING ratio.
+Large tenants have more relationships.
+Certain statuses carry wider payloads.
+Specific time windows concentrate many events.
 ~~~
 
-Sinh độc lập mọi field theo phân bố đều có thể làm mất những đặc điểm ảnh hưởng đến query planner và mapping.
+Generating every field independently from uniform distributions can erase characteristics that influence the query planner and mapping.
 
-### Null và giá trị trùng
+### Nulls and Duplicate Values
 
-Null ảnh hưởng filter, sort và keyset. Giá trị sort trùng ảnh hưởng ranh giới phân trang hoặc scrolling.
+Nulls affect filters, sorts, and keysets. Duplicate sort values affect pagination or scrolling boundaries.
 
-Một fixture không có null, không có trùng và chỉ có quan hệ một-một có thể khiến phương án trông tốt nhưng bỏ qua những trường hợp khó của sản phẩm.
+A fixture with no nulls, no duplicates, and only one-to-one relationships can make a design look good while overlooking tough production cases.
 
-## 6. Thiết kế các mức dữ liệu và workload có chủ đích
+## 6. Design Data Scales and Workloads Intentionally
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Kịch bản | Dữ liệu đáng chú ý | Mục đích |
+| Scenario | Notable Data Characteristics | Purpose |
 | --- | --- | --- |
-| Kiểm tra nhỏ | Ít bản ghi nhưng đủ nhánh dữ liệu | Xác nhận setup và tính đúng |
-| Quy mô điển hình | Số lượng và độ rộng gần môi trường đích | Đánh giá use case phổ biến |
-| Tenant nóng | Một tenant có nhiều bản ghi và nhiều request | Kiểm tra độ lệch |
-| Filter chọn lọc thấp | Nhiều dữ liệu phù hợp | Đo payload, count và mapping |
-| Filter chọn lọc cao | Ít kết quả trong tập lớn | Kiểm tra công việc tìm kiếm |
-| Quan hệ nhiều phần tử | Fan-out cao | Phát hiện N+1 hoặc nhân hàng khi join |
-| Vị trí sâu | Offset lớn hoặc cursor tiếp nối | Đánh giá đường đọc sâu |
-| Dữ liệu biên | Null, sort trùng, payload lớn | Kiểm tra hành vi và chi phí ở biên |
+| Small sanity check | Few records yet covering data branches | Verify setup and correctness |
+| Typical scale | Counts and widths close to target environment | Evaluate common use case |
+| Hot tenant | One tenant with many records and heavy requests | Test skew |
+| Low-selectivity filter | Many matching records | Measure payload, counts, and mapping |
+| High-selectivity filter | Few results in a large dataset | Inspect search work |
+| Multi-element relationships | High fan-out | Detect N+1 or join row multiplication |
+| Deep position | Large offset or continuation cursor | Evaluate deep read paths |
+| Edge data | Nulls, duplicate sorts, large payloads | Check boundary behavior and cost |
 
-Không cần chạy mọi tổ hợp cho mọi thay đổi. Chọn các kịch bản có khả năng ảnh hưởng đến giả thuyết, sau đó mở rộng khi kết quả cho thấy vấn đề chưa giải thích được.
+There is no need to run every combination for every change. Select scenarios likely to affect the hypothesis, then expand when results show unexplained behavior.
 
-### Workload phải phản ánh kiểu sử dụng
+### Workload Must Reflect Usage Patterns
 
-Cần xác định:
+Specify:
 
-- Tỷ lệ đọc và ghi.
-- Tỷ lệ các loại query.
-- Kích thước trang/window.
-- Phân bố tenant và tham số.
-- Tỷ lệ cache hit nếu có thể kiểm soát.
-- Thời gian nghỉ hoặc tốc độ gửi request.
-- Tình huống cạnh tranh dữ liệu.
+- Read-to-write ratio.
+- Mix of query types.
+- Page/window size.
+- Tenant and parameter distribution.
+- Cache hit ratio if controllable.
+- Think time or request arrival rate.
+- Data contention scenarios.
 
-Nếu chỉ phát cùng một query với cùng tham số, phép đo có thể chủ yếu đánh giá trường hợp lặp lại thuận lợi cho cache, không phải workload hỗn hợp.
+Sending only the exact same query with the exact same parameters may mostly evaluate a cache-friendly repeated case rather than a mixed workload.
 
-Một workload lấy trang đầu và workload export toàn bộ là hai bài toán khác nhau. Không dùng kết quả của cái này để kết luận cho cái kia.
+A first-page workload and a full-export workload are two different problems. Do not use results from one to draw conclusions about the other.
 
-## 7. Seed cố định giúp tái tạo, nhưng chưa đủ
+## 7. Fixed Seeds Aid Reproducibility, but Are Not Enough on Their Own
 
-Có thể dùng seed cố định để sinh dữ liệu và chuỗi request:
+A fixed seed can be used to generate data and request sequences:
 
 ~~~java
 import java.util.ArrayList;
@@ -204,84 +204,84 @@ static List<SearchRequest> createRequests(long seed, int count) {
 }
 ~~~
 
-Đây là ví dụ tạo workload có tenant nóng và thiên về trang đầu. Các tỷ lệ 70%, 80%, 60% chỉ là tham số minh họa, không đại diện mặc định cho ứng dụng thực tế.
+This is an example generating a workload with a hot tenant and bias toward the first page. The ratios 70%, 80%, and 60% are purely illustrative parameters, not defaults representing real applications.
 
-Để tái tạo cần ghi lại cả:
+For reproducibility, also record:
 
 - Seed.
-- Thuật toán và phiên bản generator.
-- Cấu hình phân bố.
-- Mốc thời gian cố định.
-- Cách cấp ID và tạo quan hệ.
-- Quy tắc tạo payload.
-- Kịch bản nạp dữ liệu và trạng thái sau khi nạp.
+- Generator algorithm and version.
+- Distribution configuration.
+- Fixed reference timestamp.
+- How IDs are assigned and relationships built.
+- Payload generation rules.
+- Data-loading script and post-load state.
 
-Nếu dữ liệu sinh theo thời điểm hiện tại, cùng seed vẫn có thể tạo kết quả query khác. Nên dùng một mốc thời gian cố định khi đó là điều kiện của phép đo.
+If data is generated relative to the current wall clock, the same seed can still yield different query results. Use a fixed reference timestamp when that affects the measurement.
 
-### Đừng tạo payload quá thuận lợi
+### Do Not Build Overly Favorable Payloads
 
-Lặp cùng một ký tự để tạo chuỗi lớn có thể cho tỷ lệ nén khác xa dữ liệu thực tế. Nếu có nén, cần mô phỏng đặc điểm nội dung phù hợp hoặc ghi rõ giới hạn của fixture.
+Repeating a single character to make large strings can produce compression ratios far from real data. If compression is involved, simulate realistic content traits or note the fixture's limitations.
 
-Các page được tạo cũng phải phù hợp với dữ liệu. Nếu phần lớn request vô tình rơi vào trang rỗng, phép đo không còn phản ánh việc đọc 50 dòng như dự kiến.
+Generated pages must also fit the data. If most requests accidentally land on empty pages, the measurement no longer reflects reading 50 rows as intended.
 
-## 8. Giữ môi trường so sánh nhất quán
+## 8. Keep the Comparison Environment Consistent
 
-Những yếu tố cần được ghi nhận hoặc kiểm soát:
+Factors to record or control:
 
-| Nhóm | Ví dụ |
+| Group | Examples |
 | --- | --- |
-| Ứng dụng | Build/commit, phiên bản Spring Data, module store, cấu hình mapping |
-| Runtime | JDK, GC, heap, CPU và giới hạn tài nguyên |
-| Driver | Phiên bản, fetch/batch size, timeout |
-| Store | Engine, phiên bản, topology, cấu hình liên quan |
-| Schema | Migration, index, constraint và thống kê planner |
-| Kết nối | Pool size, giới hạn kết nối, khoảng cách mạng |
-| Tải nền | Tác vụ khác, backup, compaction, job định kỳ |
-| Quan sát | Mức log, trace sampling, profiler |
+| Application | Build/commit, Spring Data version, store module, mapping config |
+| Runtime | JDK, GC, heap, CPU, and resource limits |
+| Driver | Version, fetch/batch size, timeouts |
+| Store | Engine, version, topology, relevant configuration |
+| Schema | Migrations, indexes, constraints, and planner statistics |
+| Connections | Pool size, connection limits, network distance |
+| Background load | Other tasks, backups, compaction, scheduled jobs |
+| Observability | Log level, trace sampling, profiler |
 
-Abstraction Commons không loại bỏ khác biệt giữa các engine hoặc module. Một kết quả trên store thay thế không tự chứng minh hành vi tương đương ở môi trường đích.
+Commons abstractions do not eliminate differences between engines or modules. A result on a substitute store does not automatically prove equivalent behavior in the target environment.
 
-Nếu thay đổi index chính là phương án cần đánh giá, index được phép khác giữa A và B. Khi đó phải mô tả nó là biến của thử nghiệm, thay vì gọi hai môi trường là hoàn toàn giống nhau.
+If changing an index is itself the candidate under evaluation, indexes are allowed to differ between A and B. Document that as the experimental variable rather than claiming both environments are completely identical.
 
-### Không để cấu hình test che khác biệt
+### Do Not Let Test Configuration Hide Differences
 
-Một test JPA bao toàn bộ phép đo trong cùng transaction và persistence context có thể tái sử dụng entity theo cách request thực tế không làm.
+A JPA test wrapping an entire measurement in a single transaction and persistence context can reuse entities in ways real requests do not.
 
-Tương tự, một test slice có thể dùng datasource khác dự kiến hoặc chỉ nạp một phần cấu hình converter/callback.
+Similarly, a test slice may use a different datasource than expected or load only part of converter/callback configuration.
 
-Cần xác định đối tượng thực sự được đo: repository bean thật, store thật, custom implementation nào, và cấu hình nào đang có hiệu lực. Một mock trả danh sách cố định không đo hiệu năng truy cập dữ liệu.
+Identify what is actually being measured: a real repository bean, real store, which custom implementations, and which configurations are active. A mock returning a fixed list does not measure data-access performance.
 
-## 9. Cache và warm-up phải được mô tả theo từng tầng
+## 9. Caches and Warm-Up Must Be Described Layer by Layer
 
-“Warm” và “cold” không phải hai trạng thái đơn giản cho toàn hệ thống.
+"Warm" and "cold" are not two simple states for the entire system.
 
-Có thể có:
+There may be:
 
-- JIT và class loading của JVM.
-- Cache ứng dụng.
+- JVM JIT compilation and class loading.
+- Application caches.
 - Persistence context.
-- Cache cấp khác của provider.
-- Connection pool.
-- Bộ đệm của driver.
-- Buffer/page cache của store và hệ điều hành.
+- Provider-level caches.
+- Connection pools.
+- Driver buffers.
+- Store and OS buffer/page caches.
 
-Xóa một cache ứng dụng không đồng nghĩa database đang cold. Khởi động lại ứng dụng không đồng nghĩa store mất dữ liệu trong bộ nhớ.
+Clearing an application cache does not mean the database is cold. Restarting the application does not mean the store lost cached pages in memory.
 
-### Cách tổ chức
+### How to Organize
 
-1. Xác định trạng thái cần đánh giá theo use case.
-2. Chuẩn bị hoặc reset những tầng có thể kiểm soát.
-3. Ghi lại những tầng không kiểm soát được.
-4. Warm-up theo một kế hoạch được xác định trước.
-5. Chỉ đưa các mẫu thuộc giai đoạn đo chính thức vào thống kê tương ứng.
+1. Identify the state to evaluate according to the use case.
+2. Prepare or reset layers you can control.
+3. Record layers you cannot control.
+4. Warm up according to a predefined plan.
+5. Include only samples from the formal measurement window in corresponding statistics.
 
-Warm-up có thể cần để JVM, pool và workload đi đến trạng thái ổn định. Không chọn điểm kết thúc warm-up sau khi nhìn thấy con số thuận lợi cho một phương án.
+Warm-up may be needed for the JVM, pools, and workload to reach steady state. Do not pick the warm-up cutoff point only after seeing favorable numbers for one option.
 
-Nếu cold start là yêu cầu sản phẩm, đo nó thành kịch bản riêng. Không loại bỏ cold start khỏi mọi kết luận chỉ vì nó tạo latency cao.
+If cold start is a product requirement, measure it as a separate scenario. Do not drop cold start from all conclusions simply because it produces high latency.
 
-## 10. Đo đủ phần công việc cần thiết
+## 10. Measure Enough of the Required Work
 
-Một helper đồng bộ đơn giản có thể diễn đạt ranh giới:
+A simple synchronous helper can express measurement boundaries:
 
 ~~~java
 import java.util.concurrent.Callable;
@@ -305,131 +305,131 @@ static TimedSample measure(
 }
 ~~~
 
-System.nanoTime dùng để đo khoảng thời gian trong cùng tiến trình, thay vì dùng đồng hồ lịch có thể bị điều chỉnh. Timestamp theo giờ thực vẫn hữu ích để đối chiếu log, nhưng có vai trò khác.
+`System.nanoTime` measures elapsed intervals within the same process instead of relying on wall-clock time that can be adjusted. Wall-clock timestamps remain useful for correlating logs, serving a different purpose.
 
-Hợp đồng của operation phải rõ:
+The operation's contract must be explicit:
 
 ~~~text
-Thực hiện entry point cần đo.
-Tiêu thụ đủ kết quả.
-Thực hiện mapping/serialization nếu chúng nằm trong ranh giới.
-Trả số phần tử và một dấu kiểm tra cơ bản.
+Invoke the entry point to measure.
+Consume sufficient results.
+Execute mapping/serialization if inside boundaries.
+Return element count and a basic verification checksum.
 ~~~
 
-Fingerprint có thể giúp phát hiện bỏ qua tiêu thụ dữ liệu, nhưng không thay thế kiểm tra tính đúng: các fingerprint có thể trùng, và kết quả sai vẫn có thể có đúng số hàng.
+A fingerprint can help catch skipped data consumption, yet does not replace correctness checks: fingerprints can collide, and wrong results can still have the right row count.
 
-Helper này chỉ minh họa ranh giới đo. Nó chưa phải một hệ thống benchmark đầy đủ: chưa xử lý warm-up, histogram, tải đồng thời, lỗi, timeout và chi phí của chính bộ đo.
+This helper only illustrates measurement boundaries. It is not a complete benchmark harness: it does not yet handle warm-up, histograms, concurrent load, errors, timeouts, or measurement overhead itself.
 
-### Dùng công cụ phù hợp
+### Use Appropriate Tools
 
-Với microbenchmark thuần Java, một harness chuyên dụng như JMH giúp kiểm soát nhiều vấn đề của JVM tốt hơn một vòng lặp tự viết. Tuy nhiên, microbenchmark không tự đại diện cho repository qua mạng.
+For pure Java microbenchmarks, a dedicated harness like JMH handles many JVM pitfalls better than a hand-written loop. However, microbenchmarks do not automatically represent repositories over a network.
 
-Với API hoặc database integration, cần công cụ và harness cho phép kiểm soát workload, vòng đời tài nguyên và quan sát các thành phần liên quan. Không suy ra tính đại diện chỉ từ tên công cụ.
+For API or database integration, use tools and harnesses that let you control workloads, resource lifecycles, and observe relevant components. Do not infer representativeness from tool names alone.
 
-## 11. Đo latency, throughput và lỗi cùng nhau
+## 11. Measure Latency, Throughput, and Errors Together
 
 ### Latency
 
-Nên quan sát phân bố thay vì chỉ trung bình:
+Observe distributions rather than averages alone:
 
-- p50 thể hiện vùng trung tâm của các quan sát.
-- p95 và p99 giúp thấy phần đuôi.
-- Cực đại có thể hỗ trợ chẩn đoán nhưng nhạy với số mẫu và điều kiện chạy.
+- `p50` shows the center of observations.
+- `p95` and `p99` reveal the tail.
+- Maximums can aid diagnosis yet are sensitive to sample count and run conditions.
 
-Cần ghi rõ tập mẫu: chỉ request thành công, mọi request đã kết thúc, hay một nhóm nghiệp vụ cụ thể.
+Specify the sample set: successful requests only, all completed requests, or a specific business category.
 
-Không bỏ request timeout khỏi báo cáo rồi kết luận phương án có tail latency tốt. Timeout là một phần kết quả và thường chỉ cho biết công việc chưa hoàn tất trong thời hạn đó.
+Do not exclude timed-out requests from the report and conclude an option has good tail latency. Timeouts are part of the outcome and typically indicate work failed to complete within the deadline.
 
 ### Throughput
 
-Cần phân biệt:
+Distinguish:
 
 ~~~text
-Tải được đưa vào.
-Request được chấp nhận hoặc bắt đầu xử lý.
-Request hoàn tất.
-Request thành công.
-Lỗi và timeout.
-Công việc còn chờ.
+Load offered.
+Requests accepted or started processing.
+Requests completed.
+Requests succeeded.
+Errors and timeouts.
+Work still queued.
 ~~~
 
-Hai phương án cùng được cấp 100 request/giây không có nghĩa cả hai đều hoàn tất ổn định 100 request/giây.
+Two options both offered 100 requests/second do not mean both sustainably complete 100 requests/second.
 
-Nếu hàng đợi tăng liên tục, phép đo chưa thể được diễn giải như một trạng thái ổn định chỉ bằng latency của các request đã hoàn tất.
+If queues grow continuously, the measurement cannot yet be interpreted as steady state solely from latencies of completed requests.
 
-### Mô hình phát tải
+### Load-Generation Models
 
-Với một số client cố định liên tục chờ response rồi mới gửi tiếp, hệ thống chậm có thể tự làm giảm tốc độ request mới. Kết quả đó hữu ích cho mô hình client ấy, nhưng không tương đương tốc độ đến cố định từ bên ngoài.
+With a fixed number of clients waiting for each response before sending the next, a slow system can throttle incoming request rate automatically. Those results are useful for that closed-loop client model, yet are not equivalent to a fixed external arrival rate.
 
-Khi đo theo lịch gửi định trước, cần quan sát cả việc bộ phát tải có gửi đúng lịch hay không và thời gian chờ trước khi request được thực sự gửi.
+When measuring under an open-loop schedule, also monitor whether the load generator actually meets its schedule and track wait time before requests are genuinely dispatched.
 
-Không để giới hạn của máy phát tải bị hiểu nhầm thành giới hạn của ứng dụng.
+Do not mistake load-generator bottlenecks for application limits.
 
-## 12. Thu thập metric để giải thích nguyên nhân
+## 12. Collect Metrics to Explain Root Causes
 
-| Metric | Giúp giải thích điều gì? |
+| Metric | What Does It Help Explain? |
 | --- | --- |
-| Query/command count | Count, N+1, callback hoặc truy vấn bổ sung |
-| Lượt trao đổi mạng | Cursor batching và chi phí giao tiếp |
-| Hàng/document/index entry được xét | Công việc thực tế của engine theo đơn vị metric |
-| Số phần tử trả về/materialize | Dữ liệu được đưa lên tầng ứng dụng |
-| Byte truyền và response size | Độ rộng dữ liệu và chi phí đầu ra |
-| CPU và allocation | Mapping, conversion, DTO, serialization |
-| GC | Áp lực cấp phát và tác động trong run |
-| Pool wait và số connection đang dùng | Tranh chấp tài nguyên kết nối |
-| Thời gian transaction | Phạm vi giữ tài nguyên và commit |
-| Kế hoạch thực thi | Scan, index, sort, join và lựa chọn planner |
+| Query/command count | Counts, N+1, callbacks, or auxiliary queries |
+| Network round trips | Cursor batching and communication overhead |
+| Rows/documents/index entries examined | Actual engine work in metric units |
+| Elements returned/materialized | Data brought into the application layer |
+| Bytes transferred and response size | Data width and output cost |
+| CPU and allocations | Mapping, conversion, DTOs, serialization |
+| GC | Allocation pressure and impact during the run |
+| Pool waits and active connections | Connection resource contention |
+| Transaction duration | Resource hold scope and commit cost |
+| Execution plan | Scans, indexes, sorts, joins, and planner choices |
 
-Không phải mọi công cụ cung cấp mọi metric. Ghi “chưa đo” tốt hơn suy diễn số byte từ kích thước JSON hoặc suy diễn số lượt mạng từ số lần gọi repository.
+Not every tool provides every metric. Recording "not measured" is better than guessing bytes from JSON size or guessing network round trips from repository call counts.
 
-Một query trả một hàng count vẫn có thể xét rất nhiều dữ liệu. Một query trả ít root entity vẫn có thể tạo nhiều hàng join.
+A query returning one count row can still examine huge amounts of data. A query returning few root entities can still produce many joined rows.
 
-### Chi phí quan sát
+### Observation Overhead
 
-Log SQL chi tiết, thu stack và profiler có thể ảnh hưởng kết quả. Có thể tách run chẩn đoán với run so sánh chính, hoặc giữ cùng cấu hình quan sát cho cả A và B.
+Detailed SQL logging, stack capture, and profilers can affect results. Separate diagnostic runs from main comparison runs, or keep the exact same observation config for both A and B.
 
-Không so sánh A bật log dày đặc với B tắt log rồi quy toàn bộ chênh lệch cho query mới.
+Do not compare A with heavy logging enabled against B with logging disabled and attribute the entire difference to the new query.
 
-Trace thường có quan hệ cha-con. Không cộng duration của span cha và span con như những khoảng thời gian độc lập.
+Traces typically have parent-child relationships. Do not sum parent and child span durations as independent intervals.
 
-## 13. Lặp lại và đổi thứ tự để giảm thiên lệch
+## 13. Repeat and Alternate Order to Reduce Bias
 
-Chạy A một lần rồi B một lần có thể bị ảnh hưởng bởi cache, tải nền hoặc JVM.
+Running A once then B once can be skewed by caches, background load, or JVM state.
 
-Một kế hoạch có thể dùng:
+A schedule can use:
 
 ~~~text
-Chuẩn bị → Warm-up → Đo A
-Chuẩn bị → Warm-up → Đo B
-Lặp lại với thứ tự B/A hoặc một thứ tự được cân bằng.
+Prepare → Warm-up → Measure A
+Prepare → Warm-up → Measure B
+Repeat in B/A order or a balanced order.
 ~~~
 
-ABBA hoặc thứ tự ngẫu nhiên có seed là các cách tổ chức có thể cân nhắc. Số run cần phù hợp độ biến thiên và mức quan trọng của quyết định; không có một con số nhỏ bảo đảm mọi kết luận.
+ABBA or seeded randomized orders are worth considering. Run counts should match variance and the importance of the decision; no single small number guarantees every conclusion.
 
-Nếu phép đo có ghi dữ liệu, cần reset hoặc dùng dataset tương đương để phương án sau không nhận trạng thái khác.
+If the measurement writes data, reset or use equivalent datasets so the second variant does not receive a different state.
 
-Có thể cần nhiều tiến trình ứng dụng độc lập khi muốn đánh giá ảnh hưởng warm-up và runtime. Những điều kiện đó phải được ghi lại.
+Multiple independent application processes may be needed when evaluating warm-up and runtime effects. Document those conditions.
 
-### Không xóa ngoại lệ chỉ vì làm số liệu xấu
+### Do Not Discard Outliers Simply Because They Look Bad
 
-GC pause, tranh chấp pool hoặc store compaction có thể là một phần hành vi cần biết. Chỉ loại một run khi có tiêu chí hợp lý, chẳng hạn harness bị lỗi hoặc cấu hình không đúng.
+GC pauses, pool contention, or store compaction may be part of the behavior you need to know about. Exclude a run only with a valid criterion, such as a broken harness or misconfiguration.
 
-Giữ lý do loại run và trình bày nó. Không loại các quan sát hợp lệ chỉ để giảm p95.
+Record and present the reason for excluding any run. Do not trim valid observations just to lower p95.
 
-## 14. Tổng hợp thống kê đúng ý nghĩa
+## 14. Aggregate Statistics Meaningfully
 
-Không lấy trung bình các p95 của từng run rồi gọi đó là p95 của tất cả request.
+Do not average the p95 values of individual runs and call that the p95 of all requests.
 
-Hai cách báo cáo hợp lệ nhưng khác nhau:
+Two valid but distinct reporting approaches:
 
-- Giữ từng run và tóm tắt biến thiên giữa các run.
-- Gộp các mẫu hoặc histogram tương thích theo một quy tắc rõ ràng rồi tính phân vị của tập gộp.
+- Keep each run separate and summarize variance across runs.
+- Merge compatible samples or histograms under an explicit rule, then compute percentiles on the merged set.
 
-Nếu dùng “trung vị của p95 từng run”, hãy gọi đúng tên đó. Nó không phải p95 gộp.
+If using "median of per-run p95," call it by that exact name. It is not a pooled p95.
 
-Với ít mẫu, p99 có thể không ổn định. Cần xem số mẫu, thời lượng đo và phân bố workload trước khi diễn giải phần đuôi.
+With small sample sizes, p99 can be unstable. Check sample counts, measurement duration, and workload distribution before interpreting the tail.
 
-### Ví dụ minh họa
+### Illustrative Example
 
 | Run | p95 A | p95 B |
 | --- | --- | --- |
@@ -437,90 +437,90 @@ Với ít mẫu, p99 có thể không ổn định. Cần xem số mẫu, thời
 | 2 | 260 ms | 185 ms |
 | 3 | 250 ms | 178 ms |
 
-Trung vị của p95 từng run là 250 ms cho A và 180 ms cho B. Theo chỉ tiêu đó, mức giảm là:
+The median of per-run p95 is 250 ms for A and 180 ms for B. By that metric, the reduction is:
 
 ~~~text
 (250 - 180) / 250 × 100% = 28%
 ~~~
 
-Kết luận đúng phạm vi là chỉ tiêu này giảm 28% trong ba run minh họa và điều kiện đã nêu. Không suy ra throughput tăng 28%, không suy ra mọi request nhanh hơn 28% và không coi đây là số liệu của dự án.
+The properly scoped conclusion is that this metric dropped 28% across these three illustrative runs under the stated conditions. Do not infer throughput rose 28%, do not infer every request became 28% faster, and do not treat these as real project metrics.
 
-Nếu chênh lệch nhỏ hơn biến thiên giữa các run, cần thêm bằng chứng trước khi quy nó cho thay đổi.
+If the difference is smaller than variance across runs, gather more evidence before attributing it to the change.
 
-## 15. Giữ kiểm tra tính đúng trong quy trình đánh giá
+## 15. Keep Correctness Checks Inside the Evaluation Process
 
-Một phương án có thể nhanh hơn vì:
+An option can be faster because it:
 
-- Bỏ điều kiện filter.
-- Lấy thiếu dữ liệu.
-- Đổi thứ tự.
-- Bỏ count cần thiết.
-- Bỏ callback hoặc auditing bắt buộc.
-- Không chờ ghi/commit hoặc không tiêu thụ publisher.
-- Chỉ xử lý window đầu rồi dừng.
+- Dropped filter predicates.
+- Fetched incomplete data.
+- Changed ordering.
+- Dropped a required count.
+- Skipped mandatory callbacks or auditing.
+- Failed to wait for writes/commits or failed to consume a publisher.
+- Processed only the first window and stopped.
 
-Do đó, trước khi tin vào metric, cần kiểm tra kết quả với oracle độc lập phù hợp.
+Therefore, before trusting metrics, verify results against an appropriate independent oracle.
 
-Với API danh sách, có thể kiểm tra ID, field cần trả, thứ tự và metadata. Với export, kiểm tra tính đầy đủ, không lặp ngoài chính sách và điều kiện kết thúc.
+For list APIs, check IDs, required fields, ordering, and metadata. For exports, check completeness, absence of unintended duplicates, and termination conditions.
 
-Nếu dữ liệu thay đổi đồng thời, phải định nghĩa mức nhất quán kỳ vọng. Không yêu cầu một phép duyệt dữ liệu đang thay đổi có hành vi snapshot nếu hệ thống chưa thiết kế điều đó.
+If data mutates concurrently, define the expected consistency level. Do not demand snapshot behavior from a traversal over mutating data if the system has not been designed for it.
 
-Không xây oracle bằng chính query đang được tối ưu rồi xem sự trùng khớp là bằng chứng đầy đủ cho cả hai.
+Do not build the oracle using the exact query being optimized and treat their agreement as sufficient proof for both.
 
-## 16. Mẫu báo cáo giúp người khác tái lập
+## 16. A Report Template That Helps Others Reproduce Results
 
-Một báo cáo ngắn nhưng đủ dùng có thể gồm:
+A concise yet sufficient report can include:
 
-| Phần | Nội dung |
+| Section | Contents |
 | --- | --- |
-| Giả thuyết | Thay đổi nào và chi phí nào dự kiến giảm? |
-| Hợp đồng | Hành vi cần giữ nguyên |
-| Phiên bản | Baseline, candidate và khác biệt liên quan |
-| Dữ liệu | Generator, seed, quy mô, phân bố, quan hệ |
-| Workload | Request mix, tham số, tốc độ đến hoặc concurrency |
-| Môi trường | Runtime, driver, store, schema/index và tài nguyên |
-| Cache/warm-up | Tầng được kiểm soát và giai đoạn bị loại khỏi đo chính |
-| Kết quả | Từng run, latency, throughput, lỗi và metric giải thích |
-| Kiểm chứng | Bằng chứng về kết quả chức năng |
-| Giới hạn | Điều chưa đo và phạm vi áp dụng |
-| Quyết định | Chấp nhận, bác bỏ hoặc cần thêm bằng chứng |
+| Hypothesis | Which change and which cost is expected to drop? |
+| Contract | Behavior that must remain unchanged |
+| Versions | Baseline, candidate, and relevant differences |
+| Data | Generator, seed, scale, distribution, relationships |
+| Workload | Request mix, parameters, arrival rate, or concurrency |
+| Environment | Runtime, driver, store, schema/indexes, and resources |
+| Cache/warm-up | Controlled layers and phase excluded from main timing |
+| Results | Per-run numbers, latency, throughput, errors, and explanatory metrics |
+| Verification | Evidence of functional correctness |
+| Limitations | What was not measured and applicability scope |
+| Decision | Accept, reject, or gather more evidence |
 
-Một kết luận hữu ích nên nối được metric với nguyên nhân:
+A useful conclusion connects metrics to causes:
 
 ~~~text
-Projection giảm byte và allocation trong workload đọc danh sách.
-Latency giảm khi cùng giữ nội dung, thứ tự và tổng số.
-Chưa đánh giá tác vụ export hoặc workload ghi.
+Projection reduced bytes and allocations in the list read workload.
+Latency dropped while preserving content, ordering, and total count.
+Export tasks and write workloads have not yet been evaluated.
 ~~~
 
-Không chỉ ghi “nhanh hơn” mà thiếu điều kiện. Cũng không khẳng định nguyên nhân nếu mới có tương quan; cần trace, query hoặc profiling hỗ trợ giải thích.
+Do not write only "faster" without conditions. Nor should you assert causation from correlation alone; use traces, queries, or profiling to support explanations.
 
-## 17. Những lỗi cần tránh
+## 17. Mistakes to Avoid
 
-| Lỗi | Hệ quả |
+| Mistake | Consequence |
 | --- | --- |
-| Một lần chạy duy nhất | Không biết biến thiên |
-| Fixture chỉ vài bản ghi | Không bộc lộ scan, quan hệ và bộ nhớ |
-| Mọi field phân bố đều | Bỏ qua tenant nóng và tương quan |
-| So sánh khác schema/index ngoài chủ đích | Không xác định được biến gây chênh lệch |
-| A cold, B warm nhưng không ghi rõ | Thiên lệch do cache |
-| Chỉ đo lúc tạo publisher | Bỏ qua công việc thực |
-| Chỉ báo latency của request thành công | Che lỗi và timeout |
-| Chỉ đo query count | Bỏ qua byte, số hàng và CPU |
-| Trung bình hóa p95 rồi gọi là p95 gộp | Sai ý nghĩa thống kê |
-| Candidate bỏ bớt yêu cầu | So sánh hai hành vi khác nhau |
-| Bỏ các run xấu không có tiêu chí | Kết quả thiếu tin cậy |
-| Mock repository rồi kết luận về store | Không có query/mapping thực để đánh giá |
+| Single run | Unknown variance |
+| Fixture with only a few records | Fails to expose scans, relationships, and memory |
+| Uniform distribution across all fields | Misses hot tenants and correlations |
+| Unintended schema/index differences | Cannot isolate the variable causing the gap |
+| A cold, B warm without stating it | Cache-induced bias |
+| Timing only publisher creation | Misses actual work |
+| Reporting latency only for successful requests | Hides errors and timeouts |
+| Measuring only query count | Ignores bytes, row counts, and CPU |
+| Averaging p95s and calling it pooled p95 | Statistically invalid meaning |
+| Candidate drops requirements | Compares two different behaviors |
+| Dropping bad runs without criteria | Unreliable results |
+| Mocking repositories to draw store conclusions | No real query/mapping to evaluate |
 
-## 18. Bài tập áp dụng
+## 18. Applied Exercise
 
-1. Chọn một use case đọc dữ liệu và viết một giả thuyết tối ưu cụ thể.
-2. Xác định hợp đồng nội dung, thứ tự, metadata và mức nhất quán.
-3. Thiết kế fixture có quy mô, độ rộng, độ lệch và quan hệ phù hợp.
-4. Dùng seed cùng mốc thời gian cố định để tạo lại dữ liệu/workload.
-5. Xác định tầng cache và warm-up cần kiểm soát.
-6. Đo nhiều run với thứ tự cân bằng, giữ cả lỗi và timeout.
-7. Thu metric đủ để giải thích chênh lệch, không chỉ một thời gian trung bình.
-8. Viết kết luận nêu rõ phạm vi và những kịch bản chưa được đánh giá.
+1. Choose a read use case and write a concrete optimization hypothesis.
+2. Define the content, ordering, metadata, and consistency contract.
+3. Design a fixture with realistic scale, width, skew, and relationships.
+4. Use a seed with a fixed reference timestamp to regenerate data/workloads.
+5. Identify cache layers and warm-up to control.
+6. Measure multiple runs in a balanced order, retaining errors and timeouts.
+7. Collect metrics sufficient to explain differences, not just an average time.
+8. Write a conclusion stating scope and scenarios not yet evaluated.
 
-Một phép đo tốt phải giúp người khác kiểm tra lại kết luận và hiểu vì sao nó xuất hiện. Dữ liệu đại diện, workload rõ ràng và điều kiện tái lập là cơ sở để lựa chọn đúng abstraction cùng cách truy cập dữ liệu của từng store.
+A sound measurement should enable others to verify the conclusion and understand why it occurred. Representative data, clear workloads, and reproducible conditions form the basis for choosing the right abstraction and data-access approach for each store.

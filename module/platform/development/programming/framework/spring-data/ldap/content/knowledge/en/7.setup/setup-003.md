@@ -1,57 +1,57 @@
-# Khởi tạo máy chủ LDAP phát triển bằng container
+# Setting Up a Development LDAP Server with Containers
 
-Khi học **Spring Data LDAP**, chỉ đọc ví dụ Java là chưa đủ: các thao tác Bind, Search, CRUD, ánh xạ `@Entry` và kiểm tra `objectClass` cần một directory thực để xác minh. Ta có thể chạy một **OpenLDAP server trong Docker container**, chuẩn bị entry bằng LDIF và kết nối ứng dụng Spring Boot tới nó. Môi trường này giúp làm bài lab lặp lại được mà không phải chỉnh cấu hình LDAP hệ thống.
+When learning **Spring Data LDAP**, reading Java examples alone is not enough: Bind, Search, CRUD operations, `@Entry` mapping, and `objectClass` validation require a real directory to verify. You can run an **OpenLDAP server in a Docker container**, prepare entries using LDIF, and connect a Spring Boot application to it. This environment lets you repeat labs without altering your system's LDAP configuration.
 
-Bài học thuộc chương **Khởi tạo** của mô-đun `SPRING_DATA_LDAP`. Kết quả mong muốn là một máy chủ LDAP phát triển có DN gốc xác định, dữ liệu người dùng và nhóm, tài khoản thử nghiệm để Search, cùng cấu hình Spring Data LDAP để truy vấn các entry phân cấp.
+This lesson belongs to the **Setup** chapter of the `SPRING_DATA_LDAP` module. The expected outcome is a development LDAP server with a defined root DN, user and group data, a test account for searching, and a Spring Data LDAP configuration to query hierarchical entries.
 
-> **Phạm vi:** cấu hình bên dưới chỉ phục vụ phát triển trên máy cá nhân. Nó cố ý công bố cổng LDAP qua `127.0.0.1` và tắt TLS để đơn giản hóa những bước đầu. **Không dùng nguyên cấu hình này cho môi trường chia sẻ hoặc production.** Phần cuối trình bày các yêu cầu khi chuyển sang LDAPS/StartTLS, ACL và quản lý secret.
+> **Scope:** the configuration below is strictly for local machine development. It intentionally exposes the LDAP port over `127.0.0.1` and disables TLS to simplify the initial steps. **Do not use this configuration as-is in shared or production environments.** The final section outlines the requirements when moving to LDAPS/StartTLS, ACLs, and secret management.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích directory LDAP khác cơ sở dữ liệu quan hệ thế nào: entry, DN, RDN, `objectClass` và schema.
-2. Tạo và khởi động một container OpenLDAP bằng Docker Compose, ánh xạ port localhost và lưu dữ liệu qua volume.
-3. Nạp LDIF mẫu để có `ou=people`, `ou=groups` và hai entry `inetOrgPerson`.
-4. Dùng `ldapwhoami` và `ldapsearch` kiểm tra Bind, Search, search base, scope và filter.
-5. Cấu hình `spring.ldap.*`, tạo entity/repository hoặc dùng `LdapTemplate` để đọc entry.
-6. Chẩn đoán lỗi phổ biến như sai Base DN, sai mật khẩu, thiếu schema, trùng entry hoặc thiếu quyền.
-7. Phân biệt việc dừng container, xóa container và xóa dữ liệu volume; biết các bước tăng cường an toàn kết nối.
+1. Explain how an LDAP directory differs from a relational database: entry, DN, RDN, `objectClass`, and schema.
+2. Create and start an OpenLDAP container using Docker Compose, map a localhost port, and persist data via volumes.
+3. Load a sample LDIF to create `ou=people`, `ou=groups`, and two `inetOrgPerson` entries.
+4. Use `ldapwhoami` and `ldapsearch` to test Bind, Search, search base, scope, and filters.
+5. Configure `spring.ldap.*`, create an entity/repository or use `LdapTemplate` to read entries.
+6. Diagnose common errors such as wrong Base DN, wrong password, missing schema, duplicate entry, or insufficient permissions.
+7. Distinguish between stopping a container, removing a container, and deleting volume data; know the steps to harden connection security.
 
-## 2. Sơ đồ môi trường
+## 2. Environment Diagram
 
 ~~~mermaid
 flowchart LR
-    A["Spring Boot chạy trên máy phát triển"] -->|"ldap://localhost:1389"| B["Docker: host port 1389"]
-    B -->|"container port 389"| C["Container OpenLDAP"]
+    A["Spring Boot running on development machine"] -->|"ldap://localhost:1389"| B["Docker: host port 1389"]
+    B -->|"container port 389"| C["OpenLDAP Container"]
     C --> D["DIT: dc=example,dc=org"]
     D --> E["ou=people"]
     D --> F["ou=groups"]
-    C --> G["Docker volumes: dữ liệu + cấu hình"]
+    C --> G["Docker volumes: data + config"]
     H["ldapadd / ldapsearch"] --> C
 ~~~
 
-| Thành phần | Vai trò trong bài lab |
+| Component | Role in the Lab |
 | --- | --- |
-| OpenLDAP server | Lưu entry, kiểm tra schema, tiếp nhận Bind/Search/Modify. |
-| Docker Compose | Khai báo container, môi trường, cổng và volume. |
-| Docker volume | Giữ database/config LDAP sau khi container khởi động lại. |
-| LDIF | Mô tả entry cần nạp vào directory. |
-| `ldapadd` / `ldapsearch` / `ldapwhoami` | Kiểm tra dữ liệu và xác thực trực tiếp, độc lập với ứng dụng Java. |
-| Spring Data LDAP | Ánh xạ entry sang Java, truy vấn qua repository/`LdapTemplate`. |
+| OpenLDAP server | Stores entries, validates schemas, and handles Bind/Search/Modify. |
+| Docker Compose | Declares the container, environment variables, ports, and volumes. |
+| Docker volume | Preserves the LDAP database/config across container restarts. |
+| LDIF | Describes entries to load into the directory. |
+| `ldapadd` / `ldapsearch` / `ldapwhoami` | Verifies data and authentication directly, independent of the Java application. |
+| Spring Data LDAP | Maps entries to Java objects and queries via repositories/`LdapTemplate`. |
 
-**Phân biệt host và container:** nếu Spring Boot chạy **trên máy host**, kết nối qua `ldap://localhost:1389`. Nếu Spring Boot là **một service trong cùng Compose network**, nó gọi `ldap://ldap:389`, với `ldap` là tên service Docker; `localhost` bên trong app container là chính app container.
+**Distinguishing host and container:** if Spring Boot runs **on the host machine**, connect via `ldap://localhost:1389`. If Spring Boot is **a service in the same Compose network**, it calls `ldap://ldap:389`, where `ldap` is the Docker service name; `localhost` inside the app container refers to the app container itself.
 
-## 3. Chuẩn bị công cụ
+## 3. Preparing the Tools
 
-Cần có:
+You need:
 
-- Docker Engine hoặc Docker Desktop đang chạy, kèm Docker Compose plugin (lệnh `docker compose`).
-- Terminal hỗ trợ các lệnh Docker; trên Windows có thể dùng PowerShell hoặc terminal trong IDE.
-- JDK tương thích với Spring Boot đang học (ví dụ Java 17 trở lên với Spring Boot 3), Maven hoặc Gradle để thử ứng dụng Java.
-- Một cổng TCP **1389** rảnh trên host. Cổng bên trong container là **389**.
+- Docker Engine or Docker Desktop running, along with the Docker Compose plugin (`docker compose` command).
+- A terminal supporting Docker commands; on Windows, you can use PowerShell or the IDE terminal.
+- A JDK compatible with the Spring Boot version you are studying (for example, Java 17 or higher with Spring Boot 3), plus Maven or Gradle to run the Java application.
+- A free TCP port **1389** on the host. The port inside the container is **389**.
 
-Kiểm tra công cụ:
+Verify the tools:
 
 ~~~bash
 docker --version
@@ -59,17 +59,17 @@ docker compose version
 docker info
 ~~~
 
-Lệnh `docker info` sẽ báo lỗi nếu Docker daemon chưa hoạt động hoặc phiên người dùng không có quyền truy cập Docker. Xử lý lỗi Docker trước khi thử LDAP, vì LDAP container chưa thể khởi động nếu runtime không chạy.
+The `docker info` command will fail if the Docker daemon is not running or your user session lacks permission to access Docker. Resolve Docker issues before trying LDAP, as the LDAP container cannot start if the runtime is down.
 
-### Chọn image cho bài lab
+### Choosing an Image for the Lab
 
-Ví dụ dùng `osixia/openldap:1.5.0`, một image OpenLDAP có sẵn cơ chế cấu hình domain, mật khẩu quản trị và tài khoản đọc đơn giản. **Đây là phiên bản ví dụ dùng trong lab, không phải đề xuất image được duy trì hoặc an toàn cho production năm hiện tại.** Khi đưa vào hệ thống thật, cần kiểm tra tình trạng duy trì của image, CVE, chính sách cập nhật, hỗ trợ TLS và quy trình quản trị.
+The example uses `osixia/openldap:1.5.0`, an OpenLDAP image with built-in support for configuring a domain, admin password, and a simple read-only account. **This is an example version for lab use, not a recommendation for an actively maintained or production-safe image for the current year.** Before using any image in a real system, check its maintenance status, CVEs, update policy, TLS support, and administration workflow.
 
-Image được ghi **tag cố định** để cấu hình và tài liệu có cùng điểm xuất phát. Để tái tạo tuyệt đối giữa các máy, dự án có thể pin image bằng digest sau khi chọn và kiểm tra bản phát hành phù hợp.
+The image uses a **fixed tag** so the configuration and documentation share the same starting point. For strict reproducibility across machines, a project can pin the image by digest after selecting and vetting an appropriate release.
 
-## 4. Tạo cấu trúc thư mục lab
+## 4. Creating the Lab Directory Structure
 
-Tạo các file theo cấu trúc sau trong một thư mục làm việc riêng:
+Create the files according to the following layout in a dedicated working folder:
 
 ~~~text
 ldap-lab/
@@ -79,9 +79,9 @@ ldap-lab/
     └── people.ldif
 ~~~
 
-`compose.yaml` khai báo máy chủ và volume. `.env` chỉ chứa secret dành cho Compose trên máy thử nghiệm; không commit file này lên Git. `people.ldif` chứa dữ liệu mẫu không nhạy cảm.
+`compose.yaml` declares the server and volumes. `.env` holds only local Compose secrets for your test machine; do not commit this file to Git. `people.ldif` contains non-sensitive sample data.
 
-Trong `.gitignore` của dự án lab, nên thêm:
+In the lab project's `.gitignore`, add:
 
 ~~~gitignore
 .env
@@ -89,11 +89,11 @@ Trong `.gitignore` của dự án lab, nên thêm:
 !.env.example
 ~~~
 
-Có thể đặt tên file mẫu `.env.example` (chỉ chứa tên biến và placeholder) trong tài liệu hướng dẫn chia sẻ. **Không đưa mật khẩu LDAP thật vào ví dụ, test fixture hoặc commit.**
+You can place a template file named `.env.example` (containing only variable names and placeholders) in shared instructional documentation. **Do not include real LDAP passwords in examples, test fixtures, or commits.**
 
-## 5. Viết Docker Compose cho OpenLDAP
+## 5. Writing Docker Compose for OpenLDAP
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ~~~yaml
 services:
@@ -106,7 +106,7 @@ services:
       LDAP_READONLY_USER: "true"
       LDAP_READONLY_USER_USERNAME: "readonly"
       LDAP_READONLY_USER_PASSWORD: "${LDAP_READONLY_USER_PASSWORD:?Set LDAP_READONLY_USER_PASSWORD}"
-      LDAP_TLS: "false" # Chỉ dành cho lab localhost
+      LDAP_TLS: "false" # For localhost lab only
     ports:
       - "127.0.0.1:1389:389"
     volumes:
@@ -119,40 +119,40 @@ volumes:
   ldap_config:
 ~~~
 
-Giải thích các dòng quan trọng:
+Explanation of key lines:
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 | --- | --- |
-| `LDAP_DOMAIN: "example.org"` | Tạo naming context `dc=example,dc=org` khi khởi tạo volume mới. |
-| `LDAP_ADMIN_PASSWORD` | Mật khẩu tài khoản quản trị được tạo cho domain. |
-| `LDAP_READONLY_USER: "true"` | Yêu cầu image tạo tài khoản đọc phục vụ tìm kiếm theo cấu hình image. |
-| `LDAP_READONLY_USER_USERNAME` | Tên tài khoản đọc ở ví dụ là `readonly`. |
-| `LDAP_TLS: "false"` | Tắt TLS chỉ để học LDAP qua loopback trong bước đầu. |
-| `127.0.0.1:1389:389` | Chỉ publish container port 389 ra IPv4 loopback port 1389 của host. |
-| `ldap_data` | Giữ dữ liệu entry. |
-| `ldap_config` | Giữ cấu hình OpenLDAP, trong đó có schema/ACL. |
-| `people.ldif:/work/people.ldif:ro` | Mount fixture ở chế độ chỉ đọc vào container để chạy `ldapadd` thủ công. |
+| `LDAP_DOMAIN: "example.org"` | Creates the naming context `dc=example,dc=org` when initializing a fresh volume. |
+| `LDAP_ADMIN_PASSWORD` | Password for the admin account created for the domain. |
+| `LDAP_READONLY_USER: "true"` | Instructs the image to create a read-only account for searching according to the image configuration. |
+| `LDAP_READONLY_USER_USERNAME` | Username of the read-only account, `readonly` in this example. |
+| `LDAP_TLS: "false"` | Disables TLS strictly for initial LDAP learning over loopback. |
+| `127.0.0.1:1389:389` | Publishes container port 389 only to IPv4 loopback port 1389 on the host. |
+| `ldap_data` | Persists entry data. |
+| `ldap_config` | Persists OpenLDAP configuration, including schemas/ACLs. |
+| `people.ldif:/work/people.ldif:ro` | Mounts the fixture read-only into the container to run `ldapadd` manually. |
 
-Với image ví dụ, DN quản trị là `cn=admin,dc=example,dc=org`; tài khoản đọc được cấu hình với tên `readonly` thường có DN `cn=readonly,dc=example,dc=org`. **Hãy xác minh Bind thực tế bằng `ldapwhoami` ở mục kiểm tra**, vì các image khác nhau có thể tạo tài khoản và ACL khác nhau.
+With the example image, the admin DN is `cn=admin,dc=example,dc=org`; the read-only account configured with the name `readonly` typically has the DN `cn=readonly,dc=example,dc=org`. **Verify the actual Bind using `ldapwhoami` in the verification section**, as different images may create different accounts and ACLs.
 
-**Lưu ý khởi tạo một lần:** nhiều biến môi trường của image có hiệu lực khi **volume LDAP còn trống**. Nếu đổi `LDAP_DOMAIN` hoặc mật khẩu rồi chỉ chạy lại container với volume cũ, dữ liệu/config đã tồn tại có thể giữ nguyên. Đừng suy luận container khởi động lại sẽ tự di chuyển DN hoặc thay đổi mật khẩu trong database.
+**One-time initialization note:** many of the image's environment variables take effect only when the **LDAP volumes are empty**. If you change `LDAP_DOMAIN` or passwords and simply restart the container against an existing volume, existing data/config may remain unchanged. Do not assume restarting the container automatically migrates the DN or updates passwords in the database.
 
-### File .env cho Compose
+### The .env File for Compose
 
-Tạo `.env` cùng thư mục `compose.yaml`:
+Create `.env` in the same directory as `compose.yaml`:
 
 ~~~dotenv
 LDAP_ADMIN_PASSWORD=replace-with-strong-local-admin-password
 LDAP_READONLY_USER_PASSWORD=replace-with-strong-local-read-password
 ~~~
 
-Từng dòng phải có giá trị thực dành riêng cho máy lab. Compose thay biến `${LDAP_ADMIN_PASSWORD:?Set LDAP_ADMIN_PASSWORD}` và `${LDAP_READONLY_USER_PASSWORD:?Set LDAP_READONLY_USER_PASSWORD}` trong `compose.yaml` bằng giá trị lấy từ môi trường hoặc file `.env`. Nếu thiếu biến, Compose dừng sớm bằng thông báo yêu cầu cấu hình.
+Each line must hold a real value dedicated to the lab machine. Compose substitutes `${LDAP_ADMIN_PASSWORD:?Set LDAP_ADMIN_PASSWORD}` and `${LDAP_READONLY_USER_PASSWORD:?Set LDAP_READONLY_USER_PASSWORD}` in `compose.yaml` with values from the environment or `.env` file. If a variable is missing, Compose fails fast with a prompt requesting configuration.
 
-**Cần phân biệt:** file `.env` của Docker Compose **không tự động trở thành biến môi trường của tiến trình Spring Boot chạy trực tiếp trong IDE**. Muốn Spring Boot dùng mật khẩu đó, bạn phải thiết lập biến tương ứng trong cấu hình Run/Debug hoặc shell khởi động Java. Đừng giả định một công cụ khác tự nạp file Compose.
+**Important distinction:** Docker Compose's `.env` file **does not automatically become environment variables of a Spring Boot process launched directly in your IDE**. For Spring Boot to use that password, you must set the corresponding environment variable in your Run/Debug configuration or the shell launching Java. Do not assume another tool automatically loads the Compose file.
 
-## 6. Đưa dữ liệu thử nghiệm vào LDIF
+## 6. Putting Test Data into LDIF
 
-Trước khi khởi động Compose, ghi `ldif/people.ldif`:
+Before starting Compose, write `ldif/people.ldif`:
 
 ~~~ldif
 dn: ou=people,dc=example,dc=org
@@ -197,23 +197,23 @@ member: uid=lan,ou=people,dc=example,dc=org
 member: uid=minh,ou=people,dc=example,dc=org
 ~~~
 
-### Cách đọc LDIF
+### How to Read LDIF
 
-Một đoạn `dn: ...` mở đầu **entry**. Các dòng `objectClass` chỉ định cấu trúc. Mỗi entry trong ví dụ nằm dưới naming context `dc=example,dc=org`, nhưng `ou=people`/`ou=groups` phải tồn tại trước khi thêm các entry con.
+A `dn: ...` line begins an **entry**. The `objectClass` lines specify its structure. Every entry in the example sits under the naming context `dc=example,dc=org`, and `ou=people`/`ou=groups` must exist before adding child entries.
 
-- `person` là structural object class yêu cầu `cn` và `sn`.
-- `organizationalPerson` kế thừa `person`, bổ sung thuộc tính tổ chức.
-- `inetOrgPerson` kế thừa `organizationalPerson`, thường dùng cho người dùng có `uid`, `mail`, `givenName`.
-- `groupOfNames` là structural class cho nhóm, yêu cầu `cn` và ít nhất một `member`; `member` chứa **DN của entry thành viên**.
-- `uid=lan` là **RDN**; `uid=lan,ou=people,dc=example,dc=org` là **DN đầy đủ**.
+- `person` is a structural object class requiring `cn` and `sn`.
+- `organizationalPerson` inherits from `person` and adds organizational attributes.
+- `inetOrgPerson` inherits from `organizationalPerson` and is commonly used for users with `uid`, `mail`, and `givenName`.
+- `groupOfNames` is a structural class for groups, requiring `cn` and at least one `member`; `member` holds the **DN of each member entry**.
+- `uid=lan` is the **RDN**; `uid=lan,ou=people,dc=example,dc=org` is the **full DN**.
 
-Các entry `uid=lan` và `uid=minh` được tạo để **tìm kiếm danh bạ**, chưa chứa `userPassword` để làm bài tập xác thực người dùng. Không suy ra một entry `inetOrgPerson` mặc định có thể đăng nhập. Nếu muốn thực hành Bind bằng tài khoản người dùng, cần thiết kế riêng việc thiết lập mật khẩu, chính sách password và kênh TLS; ở bài này Bind sử dụng tài khoản dịch vụ hoặc admin của lab.
+The `uid=lan` and `uid=minh` entries are created for **directory lookups** and do not yet contain `userPassword` for user authentication exercises. Do not assume an `inetOrgPerson` entry can log in by default. If you want to practice Binding as a user account, design password provisioning, password policies, and a TLS channel separately; in this lesson, Bind uses the lab's service or admin account.
 
-**Lưu ý về schema:** schema của OpenLDAP phải có `inetOrgPerson`, `organizationalUnit` và `groupOfNames`. Image minh họa thường cung cấp schema tương ứng. Nếu server khác báo `objectClassViolation`, hãy kiểm tra schema thay vì thêm thuộc tính ngẫu nhiên.
+**Schema note:** OpenLDAP's schema must include `inetOrgPerson`, `organizationalUnit`, and `groupOfNames`. The example image normally includes those schemas. If another server reports `objectClassViolation`, inspect its schema instead of adding random attributes.
 
-## 7. Khởi động container và kiểm tra kết nối
+## 7. Starting the Container and Testing Connectivity
 
-Từ thư mục chứa `compose.yaml`, chạy:
+From the directory containing `compose.yaml`, run:
 
 ~~~bash
 docker compose up -d
@@ -221,11 +221,11 @@ docker compose ps
 docker compose logs --tail=80 ldap
 ~~~
 
-Lần đầu Docker có thể cần kéo image về máy. Đợi dịch vụ khởi tạo xong trước khi gọi LDAP; trạng thái container “running” không tự chứng minh directory đã sẵn sàng nhận Bind.
+On the first run, Docker may need to pull the image. Wait for the service to finish initializing before calling LDAP; a container status of "running" does not by itself prove the directory is ready to accept Binds.
 
-### Xác nhận naming context
+### Verifying the Naming Context
 
-Thử dùng LDAP CLI ngay trong container:
+Test using the LDAP CLI directly inside the container:
 
 ~~~bash
 docker compose exec ldap ldapsearch -LLL -x \
@@ -235,7 +235,7 @@ docker compose exec ldap ldapsearch -LLL -x \
   "(objectClass=*)" dn objectClass
 ~~~
 
-Nhập mật khẩu admin từ `.env` khi công cụ hỏi. `-W` tránh truyền mật khẩu trực tiếp vào dòng lệnh, nơi mật khẩu có thể lộ trong shell history/process list. Kỳ vọng thấy entry gốc:
+Enter the admin password from `.env` when prompted. `-W` avoids passing the password directly on the command line, where it could leak into shell history or process lists. Expect to see the root entry:
 
 ~~~text
 dn: dc=example,dc=org
@@ -244,23 +244,23 @@ objectClass: dcObject
 objectClass: organization
 ~~~
 
-Tập `objectClass` chính xác của entry gốc phụ thuộc image; điều cốt lõi là base `dc=example,dc=org` tồn tại.
+The exact set of `objectClass` values on the root entry depends on the image; the essential point is that the base `dc=example,dc=org` exists.
 
-### Phân biệt các loại DN khi gọi LDAP
+### Distinguishing Types of DNs in LDAP Calls
 
-| Tên | Ví dụ | Vai trò |
+| Name | Example | Role |
 | --- | --- | --- |
-| Naming context / base DN gốc | `dc=example,dc=org` | Gốc của dữ liệu directory bài lab. |
-| DN Bind quản trị | `cn=admin,dc=example,dc=org` | Danh tính dùng khi thêm fixture. |
-| DN người dùng | `uid=lan,ou=people,dc=example,dc=org` | Entry danh bạ được lưu. |
-| Search base | `ou=people,dc=example,dc=org` | Nhánh giới hạn tìm kiếm nhân viên. |
-| RDN người dùng | `uid=lan` | Thành phần định danh trực tiếp dưới `ou=people`. |
+| Naming context / root base DN | `dc=example,dc=org` | Root of the lab directory's data. |
+| Admin Bind DN | `cn=admin,dc=example,dc=org` | Identity used when loading fixtures. |
+| User DN | `uid=lan,ou=people,dc=example,dc=org` | Stored directory entry. |
+| Search base | `ou=people,dc=example,dc=org` | Branch limiting employee searches. |
+| User RDN | `uid=lan` | Direct naming component under `ou=people`. |
 
-Việc Bind bằng DN quản trị không biến DN đó thành search base. **Danh tính xác thực**, **phạm vi tìm kiếm** và **entry mục tiêu** là các khái niệm khác nhau.
+Binding with the admin DN does not make that DN the search base. **Authentication identity**, **search scope**, and **target entry** are distinct concepts.
 
-## 8. Nạp fixture vào server bằng ldapadd
+## 8. Loading Fixtures into the Server with ldapadd
 
-Sau khi server sẵn sàng, chạy:
+Once the server is ready, run:
 
 ~~~bash
 docker compose exec ldap ldapadd -x \
@@ -269,21 +269,21 @@ docker compose exec ldap ldapadd -x \
   -f /work/people.ldif
 ~~~
 
-Lệnh nạp theo thứ tự các entry: tạo `ou=people` và `ou=groups` trước, sau đó đến nhân viên và nhóm. Thành công thường có các dòng `adding new entry ...`.
+The command loads entries in order: it creates `ou=people` and `ou=groups` first, followed by employees and groups. Success normally prints lines like `adding new entry ...`.
 
-- `-x`: dùng Simple authentication, không tự động chọn SASL.
-- `-H`: URI LDAP trong container. Đây là kết nối **nội bộ container** vì CLI đang chạy trong server container.
-- `-D`: DN được dùng để Bind trước khi gửi yêu cầu Add.
-- `-W`: nhập mật khẩu tại lời nhắc.
-- `-f`: đường dẫn LDIF đã mount ở chế độ chỉ đọc.
+- `-x`: uses Simple authentication without automatically choosing SASL.
+- `-H`: LDAP URI inside the container. This is an **in-container connection** because the CLI runs inside the server container.
+- `-D`: DN used to Bind before sending Add requests.
+- `-W`: prompts for the password interactively.
+- `-f`: path to the LDIF file mounted read-only.
 
-**Chỉ chạy `ldapadd` khi dữ liệu chưa được nạp.** Nếu chạy lại, server trả `Already exists (68)` cho những DN có sẵn. Đây không phải lỗi Compose: volume đã giữ dữ liệu từ lần trước. Nếu cần cập nhật entry có sẵn, dùng `ldapmodify` hoặc CRUD trong Spring LDAP; nếu cần reset hoàn toàn, xem mục cuối.
+**Only run `ldapadd` when the data has not yet been loaded.** If you run it again, the server returns `Already exists (68)` for existing DNs. This is not a Compose bug: the volume preserved the data from the previous run. If you need to update existing entries, use `ldapmodify` or Spring LDAP CRUD; if you need a full reset, see the final section.
 
-## 9. Kiểm tra Bind và truy vấn Search
+## 9. Testing Bind and Search Queries
 
-### 9.1. Kiểm tra danh tính đã Bind
+### 9.1. Verifying the Bound Identity
 
-Đăng nhập thử bằng tài khoản đọc:
+Try authenticating with the read-only account:
 
 ~~~bash
 docker compose exec ldap ldapwhoami -x \
@@ -291,11 +291,11 @@ docker compose exec ldap ldapwhoami -x \
   -D "cn=readonly,dc=example,dc=org" -W
 ~~~
 
-Kỳ vọng trả về danh tính tương ứng (thường có tiền tố `dn:`). Nếu báo `Invalid credentials (49)`, kiểm tra giá trị `LDAP_READONLY_USER`, DN, mật khẩu và việc volume đã được khởi tạo trước khi thêm cấu hình tài khoản đọc.
+Expect it to return the corresponding identity (usually prefixed with `dn:`). If it reports `Invalid credentials (49)`, check `LDAP_READONLY_USER`, the DN, the password, and whether the volume had already been initialized before the read-only account settings were added.
 
-Việc `ldapwhoami` thành công xác nhận **Bind**, còn quyền Search/Modify là chuyện khác và phải kiểm tra riêng theo ACL của server.
+A successful `ldapwhoami` confirms **Bind**, whereas Search/Modify permissions are separate and must be verified against the server's ACLs.
 
-### 9.2. Search một entry theo uid
+### 9.2. Searching for an Entry by uid
 
 ~~~bash
 docker compose exec ldap ldapsearch -LLL -x \
@@ -306,7 +306,7 @@ docker compose exec ldap ldapsearch -LLL -x \
   dn uid cn sn mail title
 ~~~
 
-Dự kiến có một entry:
+Expected result is one entry:
 
 ~~~text
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -317,16 +317,16 @@ mail: lan@example.org
 title: Backend Developer
 ~~~
 
-Bốn phần quan trọng của truy vấn:
+Four key parts of the query:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Part | Example | Meaning |
 | --- | --- | --- |
-| Bind DN | `cn=readonly,dc=example,dc=org` | Danh tính có quyền truy cập. |
-| Search base | `ou=people,dc=example,dc=org` | Chỉ tìm từ nhánh người dùng. |
-| Scope | `-s one` | Chỉ entry con trực tiếp của base, không đi sâu các OU con. |
-| Filter | `(&(objectClass=inetOrgPerson)(uid=lan))` | Lọc class người dùng và uid bằng `lan`. |
+| Bind DN | `cn=readonly,dc=example,dc=org` | Identity with access permissions. |
+| Search base | `ou=people,dc=example,dc=org` | Search only within the people branch. |
+| Scope | `-s one` | Direct child entries of the base only, without descending into child OUs. |
+| Filter | `(&(objectClass=inetOrgPerson)(uid=lan))` | Filters by user class and uid equal to `lan`. |
 
-Thử tìm toàn bộ người dùng có email:
+Try finding all users who have an email address:
 
 ~~~bash
 docker compose exec ldap ldapsearch -LLL -x \
@@ -337,9 +337,9 @@ docker compose exec ldap ldapsearch -LLL -x \
   dn uid cn mail
 ~~~
 
-Dự kiến tìm thấy `lan` và `minh`. Filter presence `(mail=*)` yêu cầu thuộc tính tồn tại, khác với `(mail=)`. Đừng ghép filter bằng dữ liệu trực tiếp từ HTTP request; với Spring LDAP, dùng `LdapQueryBuilder` hoặc các lớp filter để escape giá trị.
+Expected results are `lan` and `minh`. The presence filter `(mail=*)` requires the attribute to exist, unlike `(mail=)`. Do not build filters by concatenating raw input from HTTP requests; in Spring LDAP, use `LdapQueryBuilder` or filter classes to escape values.
 
-### 9.3. Kiểm tra nhóm
+### 9.3. Inspecting Groups
 
 ~~~bash
 docker compose exec ldap ldapsearch -LLL -x \
@@ -349,14 +349,14 @@ docker compose exec ldap ldapsearch -LLL -x \
   "(cn=engineering)" dn cn member
 ~~~
 
-Kỳ vọng `member` có hai DN dưới `ou=people`. Đây là quan hệ tham chiếu bằng **DN**, không tự động là quan hệ khóa ngoại như trong database quan hệ; việc đổi DN người dùng có thể cần cập nhật tham chiếu nhóm tùy cấu hình directory.
+Expect `member` to list two DNs under `ou=people`. This is a reference relationship by **DN**, not an automatic foreign-key constraint as in a relational database; renaming a user's DN may require updating group references depending on directory configuration.
 
-## 10. Kết nối Spring Boot với container LDAP
+## 10. Connecting Spring Boot to the LDAP Container
 
-Thêm các dependency phù hợp với phiên bản Spring Boot của dự án:
+Add the dependencies matching your project's Spring Boot version:
 
 ~~~xml
-<!-- Đặt bên trong <dependencies> của pom.xml. -->
+<!-- Place inside <dependencies> in pom.xml. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-data-ldap</artifactId>
@@ -367,9 +367,9 @@ Thêm các dependency phù hợp với phiên bản Spring Boot của dự án:
 </dependency>
 ~~~
 
-Nếu dùng Gradle, thêm các dependency tương ứng và để Spring Boot quản lý phiên bản thư viện. Với ví dụ này, không cần thêm riêng bản Spring LDAP không tương thích với BOM của Boot.
+If using Gradle, add the corresponding dependencies and let Spring Boot manage library versions. For this example, there is no need to manually add a separate Spring LDAP version incompatible with the Boot BOM.
 
-Cấu hình `application-local.yml` cho **Spring Boot chạy trên host**:
+Configure `application-local.yml` for **Spring Boot running on the host**:
 
 ~~~yaml
 spring:
@@ -380,15 +380,15 @@ spring:
     password: "${LDAP_READONLY_USER_PASSWORD}"
 ~~~
 
-Đặt biến môi trường `LDAP_READONLY_USER_PASSWORD` trong shell chạy Java hoặc Run Configuration của IDE. Nếu dùng profile `local`, kích hoạt bằng cấu hình IDE hoặc `--spring.profiles.active=local`.
+Set the `LDAP_READONLY_USER_PASSWORD` environment variable in the shell launching Java or in your IDE's Run Configuration. If using the `local` profile, activate it via IDE settings or `--spring.profiles.active=local`.
 
-**Không nhầm:** Spring Boot đọc biến môi trường của **chính tiến trình Java**. File `.env` dùng để thay biến của Compose, vì vậy cần truyền cùng secret vào Java riêng. Trong môi trường production, thay cách truyền này bằng secret manager hoặc hệ thống cấp secret được phê duyệt.
+**Do not confuse them:** Spring Boot reads environment variables from the **Java process itself**. The `.env` file substitutes variables for Compose, so you must pass the same secret to Java separately. In production environments, replace this approach with a secret manager or an approved secret delivery system.
 
-Nếu ứng dụng được container hóa trong cùng Compose project, URL thành `ldap://ldap:389`, không phải `ldap://localhost:1389`. Trong mọi trường hợp, ứng dụng phải dùng **search base tương ứng với naming context thực**; ở đây `ou=people` nằm dưới `dc=example,dc=org`.
+If the application is containerized within the same Compose project, the URL becomes `ldap://ldap:389`, not `ldap://localhost:1389`. In all cases, the application must use a **search base aligned with the actual naming context**; here `ou=people` sits beneath `dc=example,dc=org`.
 
-## 11. Ánh xạ entry bằng Spring Data LDAP
+## 11. Mapping Entries with Spring Data LDAP
 
-Có thể biểu diễn entry `inetOrgPerson` thành một Java entity có DN và các thuộc tính hồ sơ.
+You can represent an `inetOrgPerson` entry as a Java entity containing its DN and profile attributes.
 
 `DirectoryPerson.java`:
 
@@ -443,16 +443,16 @@ public class DirectoryPerson {
 }
 ~~~
 
-Trong Spring LDAP ODM:
+In Spring LDAP ODM:
 
-- `@Entry` ánh xạ class Java với tập object class và vị trí trong directory.
-- `@Id` giữ **DN**, không phải khóa tự tăng kiểu SQL.
-- `@Attribute` gắn tên thuộc tính Java vào attribute LDAP.
-- `@Entry(base = "ou=people")` là nhánh tương đối với `spring.ldap.base` trong cấu hình đang dùng.
+- `@Entry` maps the Java class to a set of object classes and a location in the directory.
+- `@Id` holds the **DN**, not an SQL-style auto-incrementing key.
+- `@Attribute` binds a Java field name to an LDAP attribute.
+- `@Entry(base = "ou=people")` is relative to `spring.ldap.base` in the active configuration.
 
-Ví dụ chỉ ánh xạ một giá trị cho `cn`/`mail`. Một số thuộc tính LDAP có thể đa giá trị; nếu dữ liệu thực sự có nhiều giá trị, hãy dùng kiểu collection và kiểm thử mapping.
+The example maps single values for `cn`/`mail`. Some LDAP attributes can be multi-valued; if real data actually holds multiple values, use a collection type and test the mapping.
 
-Repository đọc entry theo `uid`:
+Repository for reading entries by `uid`:
 
 ~~~java
 import java.util.Optional;
@@ -466,17 +466,17 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Trong bài lab, cả hai `uid` khác nhau và mỗi `uid` tìm ra tối đa một entry. Tuy nhiên schema LDAP không tự bảo đảm mọi giá trị `uid` là duy nhất giữa các DN khác nhau; điều này phải được quản lý bằng quy tắc dữ liệu và ràng buộc tương ứng.
+In the lab, both `uid` values are distinct and each `uid` matches at most one entry. However, the LDAP schema does not automatically enforce global `uid` uniqueness across different DNs; that must be managed through data rules and corresponding constraints.
 
-### Cần quyền ghi khi thử CRUD
+### Write Permissions Needed When Testing CRUD
 
-Tài khoản `readonly` chỉ phù hợp để đọc/search. Nếu thử `repository.save(...)` hoặc thao tác Modify/Delete bằng tài khoản này, LDAP có thể trả `Insufficient access (50)`. Điều đó là **đúng theo chính sách**; đừng cấp quyền admin cho một API chỉ cần tra cứu.
+The `readonly` account is only suitable for reading/searching. If you try `repository.save(...)` or Modify/Delete operations with this account, LDAP may return `Insufficient access (50)`. That is **expected per policy**; never grant admin rights to an API that only performs lookups.
 
-Để học CRUD, có thể tạo một service account có quyền ghi **giới hạn trong nhánh lab** hoặc dùng admin **chỉ trong lệnh nhập dữ liệu thử nghiệm**, rồi kiểm tra từng quyền ACL. Không dùng tài khoản admin chung cho API của hệ thống thật.
+To learn CRUD, you can create a service account with write permissions **restricted to the lab branch** or use admin **solely when importing test data**, then test each ACL rule. Never use a shared admin account for a real system's API.
 
-## 12. Truy vấn bằng LdapTemplate, trả về dữ liệu tối thiểu
+## 12. Querying with LdapTemplate, Returning Minimal Data
 
-`LdapTemplate` giúp xác định rõ scope, base và filter. Ví dụ service tra cứu tên theo `uid`:
+`LdapTemplate` lets you explicitly specify scope, base, and filter. Example service that looks up names by `uid`:
 
 ~~~java
 import java.util.List;
@@ -518,31 +518,31 @@ public class PeopleLookupService {
 }
 ~~~
 
-Ví dụ gọi `findNamesByUid("lan")` dự kiến trả danh sách chứa `Nguyen Thi Lan`.
+Calling `findNamesByUid("lan")` is expected to return a list containing `Nguyen Thi Lan`.
 
-**Vì sao không ghép filter?** Mã như `"(uid=" + uid + ")"` tạo nguy cơ LDAP filter injection. `LdapQueryBuilder` xử lý escaping của giá trị so sánh; validation của ứng dụng vẫn cần thiết. Với DN, dùng API `LdapNameBuilder` thay vì ghép chuỗi từ input. Escape filter (RFC 4515) và escape DN (RFC 4514) là hai quy tắc khác nhau.
+**Why not concatenate filters?** Code like `"(uid=" + uid + ")"` introduces an LDAP filter injection risk. `LdapQueryBuilder` handles escaping comparison values; application-level validation is still necessary. For DNs, use the `LdapNameBuilder` API rather than concatenating strings from input. Filter escaping (RFC 4515) and DN escaping (RFC 4514) follow two different sets of rules.
 
-Ngoài ra:
+Additionally:
 
-- Với danh bạ lớn, giới hạn `countLimit` và Search scope để tránh đọc quá nhiều entry.
-- Không cung cấp nguyên `DirectoryPerson` làm JSON nếu chứa DN hoặc thông tin nội bộ; nên chuyển sang DTO phản hồi.
-- Kết quả Search phụ thuộc ACL và schema server. Một thuộc tính không được trả về có thể là do quyền truy cập hoặc danh sách thuộc tính yêu cầu, không nhất thiết vì entry không có nó.
-- Nếu tích hợp REST API, xác thực người gọi HTTP **riêng**; việc ứng dụng Bind LDAP bằng tài khoản đọc không xác thực người đang gọi API.
+- On large directories, set `countLimit` and Search scope to avoid reading too many entries.
+- Do not expose raw `DirectoryPerson` as JSON if it contains DNs or internal fields; map it to a response DTO instead.
+- Search results depend on ACLs and the server schema. An attribute omitted from results may be due to access permissions or the requested attribute list, not necessarily because the entry lacks it.
+- If exposing a REST API, authenticate HTTP callers **separately**; the application binding to LDAP with a read account does not authenticate the API caller.
 
-## 13. Test nhanh luồng từ container đến ứng dụng
+## 13. Quick End-to-End Test from Container to Application
 
-Khi đã chạy LDAP và nạp LDIF, bạn có thể thực hiện các bước sau:
+Once LDAP is running and the LDIF is loaded, you can follow these steps:
 
-1. Kiểm tra `docker compose ps` cho thấy container đang chạy.
-2. `ldapwhoami` với tài khoản `readonly` thành công.
-3. `ldapsearch` theo `uid=lan` trả entry hợp lệ.
-4. Khởi động Spring Boot với profile `local` và mật khẩu đúng.
-5. Gọi `findNamesByUid("lan")` bằng unit/integration test hoặc endpoint thử nghiệm; kỳ vọng có `Nguyen Thi Lan`.
-6. Gọi `findNamesByUid("unknown")`; kỳ vọng danh sách rỗng.
-7. Gọi `findNamesByUid("lan*)(uid=*)")`; validation phải từ chối, không làm thay đổi cấu trúc filter.
-8. Thử dùng sai mật khẩu đọc, xác nhận ứng dụng phân biệt lỗi kết nối/Bind với kết quả Search rỗng.
+1. Verify `docker compose ps` shows the container running.
+2. `ldapwhoami` with the `readonly` account succeeds.
+3. `ldapsearch` for `uid=lan` returns a valid entry.
+4. Start Spring Boot with the `local` profile and the right password.
+5. Call `findNamesByUid("lan")` via a unit/integration test or test endpoint; expect `Nguyen Thi Lan`.
+6. Call `findNamesByUid("unknown")`; expect an empty list.
+7. Call `findNamesByUid("lan*)(uid=*)")`; validation must reject it without altering the filter structure.
+8. Test with a wrong read password, confirming the application distinguishes connection/Bind failures from empty Search results.
 
-Có thể xây thêm endpoint chỉ đọc để xem kết quả trong bài lab:
+You can build a read-only endpoint to inspect the output during the lab:
 
 ~~~java
 import java.util.List;
@@ -569,154 +569,154 @@ public class PeopleController {
 }
 ~~~
 
-Dùng trên máy phát triển:
+Run on your development machine:
 
 ~~~bash
 curl --get "http://localhost:8080/api/people" \
   --data-urlencode "uid=lan"
 ~~~
 
-Kỳ vọng JSON:
+Expected JSON:
 
 ~~~json
 ["Nguyen Thi Lan"]
 ~~~
 
-Endpoint này là minh họa để thử kết nối; trước khi expose ra mạng, cần HTTP authentication/authorization, xử lý lỗi thống nhất, rate limiting và bảo vệ dữ liệu cá nhân.
+This endpoint is an illustration for testing connectivity; before exposing it over a network, add HTTP authentication/authorization, consistent error handling, rate limiting, and personal data protection.
 
-## 14. Các lỗi hay gặp và cách chẩn đoán
+## 14. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Docker không khởi động | Daemon chưa chạy, thiếu quyền hoặc port 1389 đã bị chiếm. | Kiểm tra `docker info`, `docker compose ps` và port host. |
-| `Can't contact LDAP server (-1)` | Container chưa sẵn sàng, sai host/port hoặc bị chặn. | Thử `ldapsearch` trong container, so sánh `localhost:1389` với `ldap:389`. |
-| `Invalid credentials (49)` | Sai Bind DN/mật khẩu; volume cũ dùng secret khác. | Kiểm tra DN, secret và thời điểm khởi tạo volume. |
-| `No such object (32)` | Base DN hoặc OU chưa tồn tại. | Kiểm tra naming context, `ou=people` và thứ tự nạp LDIF. |
-| `Already exists (68)` khi `ldapadd` | Đã nạp cùng DN vào volume. | Search entry rồi quyết định dùng Modify hay reset lab. |
-| `Object class violation (65)` | Thiếu `cn`/`sn`, schema thiếu hoặc thuộc tính sai. | Kiểm tra object classes và schema server. |
-| `Insufficient access (50)` | Tài khoản readonly không có quyền Add/Modify hoặc đọc một số thuộc tính. | Xem ACL; dùng tài khoản ghi giới hạn riêng cho CRUD. |
-| Spring Boot chạy trên host mà không kết nối | Dùng `ldap://ldap:389`, vốn chỉ phân giải trong Compose network. | Đổi thành `ldap://localhost:1389`. |
-| App trong container không kết nối | Dùng `localhost:1389` bên trong container app. | Đổi URI thành `ldap://ldap:389` trong cùng Compose network. |
-| Search trả rỗng dù có entry | Sai search base, scope, filter, quyền hoặc matching rule. | So sánh cùng Bind DN và filter bằng `ldapsearch`. |
-| Cấu hình biến đổi mà không hiệu lực | Volume LDAP giữ database/config đã khởi tạo. | Kiểm tra config, thay đúng cách hoặc reset riêng lab. |
-| TLS handshake lỗi khi chuyển LDAPS | Chưa tin cậy CA, hostname trên chứng chỉ không khớp. | Kiểm tra certificate chain, SAN/hostname, truststore và server TLS. |
+| Docker fails to start | Daemon not running, missing permissions, or port 1389 already in use. | Check `docker info`, `docker compose ps`, and host ports. |
+| `Can't contact LDAP server (-1)` | Container not ready, wrong host/port, or blocked. | Test `ldapsearch` inside the container; compare `localhost:1389` vs `ldap:389`. |
+| `Invalid credentials (49)` | Wrong Bind DN/password; old volume uses a different secret. | Check DN, secret, and when the volume was initialized. |
+| `No such object (32)` | Base DN or OU does not exist yet. | Check the naming context, `ou=people`, and LDIF load order. |
+| `Already exists (68)` on `ldapadd` | Same DN already loaded into the volume. | Search the entry and decide whether to use Modify or reset the lab. |
+| `Object class violation (65)` | Missing `cn`/`sn`, missing schema, or invalid attributes. | Check object classes and the server schema. |
+| `Insufficient access (50)` | Readonly account lacks Add/Modify rights or read access to certain attributes. | Inspect ACLs; use a dedicated restricted write account for CRUD. |
+| Spring Boot on host cannot connect | Using `ldap://ldap:389`, which only resolves inside the Compose network. | Switch to `ldap://localhost:1389`. |
+| App inside container cannot connect | Using `localhost:1389` inside the app container. | Change URI to `ldap://ldap:389` in the same Compose network. |
+| Search returns empty even though entry exists | Wrong search base, scope, filter, permissions, or matching rule. | Compare using the same Bind DN and filter with `ldapsearch`. |
+| Config changes have no effect | LDAP volume retained previously initialized database/config. | Check configuration, update properly, or reset the lab explicitly. |
+| TLS handshake error when switching to LDAPS | CA not trusted, or certificate hostname mismatch. | Check the certificate chain, SAN/hostname, truststore, and server TLS. |
 
-**Ghi log an toàn:** có thể tăng mức log/trace có chọn lọc cho Spring LDAP/JNDI khi cần chẩn đoán, nhưng không ghi mật khẩu, thông tin xác thực hoặc nội dung entry nhạy cảm ra console/CI log. Tránh gửi nguyên file `.env` khi báo lỗi.
+**Safe logging:** you can selectively raise log/trace levels for Spring LDAP/JNDI when diagnosing issues, but never log passwords, credentials, or sensitive entry contents to the console or CI logs. Avoid sharing the raw `.env` file when reporting bugs.
 
-## 15. Dừng, chạy lại và reset môi trường
+## 15. Stopping, Restarting, and Resetting the Environment
 
-Sau khi học xong:
+After finishing your study session:
 
 ~~~bash
 docker compose stop
 ~~~
 
-Lệnh trên dừng container nhưng giữ container/volume. Chạy lại:
+This stops the container while keeping both container and volumes intact. To start again:
 
 ~~~bash
 docker compose start
 ~~~
 
-Nếu muốn dừng và gỡ container/network do Compose tạo, **vẫn giữ named volumes**:
+If you want to stop and remove containers/networks created by Compose **while keeping named volumes**:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lần sau `docker compose up -d` có thể gắn lại `ldap_data` và `ldap_config` chứa dữ liệu cũ.
+Next time, `docker compose up -d` can reattach `ldap_data` and `ldap_config` with the existing data.
 
-**Chỉ khi muốn xóa sạch toàn bộ dữ liệu lab**, dùng:
+**Only when you want to wipe all lab data completely**, run:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-`-v` xóa các named volumes do Compose quản lý trong project này. Thao tác này **mất toàn bộ entry và cấu hình LDAP trong volume**, không phục hồi bằng lệnh start; lần chạy sau image sẽ khởi tạo lại từ đầu. Cần kiểm tra đúng thư mục Compose/project trước khi xóa, nhất là khi dùng Docker volume phục vụ các bài thực hành khác.
+`-v` deletes the named volumes managed by Compose in this project. This operation **destroys all entries and LDAP config inside the volumes**, which cannot be recovered by running start; on the next launch, the image will initialize from scratch. Always verify you are in the right Compose/project directory before deleting, especially if Docker volumes serve other labs.
 
-Nếu cần lặp lại bài tập mà giữ dữ liệu, hãy chỉnh dữ liệu bằng `ldapmodify` hoặc dùng LDIF có cơ chế thay đổi cụ thể, thay vì reset mọi lần.
+If you need to repeat an exercise while keeping data, edit entries using `ldapmodify` or apply an LDIF with explicit change records instead of resetting every time.
 
-## 16. Từ lab localhost sang môi trường phát triển chia sẻ
+## 16. From Localhost Lab to Shared Development Environment
 
-Cấu hình chạy LDAP plaintext trên loopback giúp người học nhìn rõ kết nối, DN, Bind và Search. Khi chuyển sang máy chủ dùng chung, phải thay đổi thiết kế bảo mật:
+Running plaintext LDAP over loopback lets learners clearly see connections, DNs, Bind, and Search. When moving to a shared server, the security design must change:
 
-### 16.1. TLS và chứng chỉ
+### 16.1. TLS and Certificates
 
-- Chọn **LDAPS** hoặc **StartTLS** cho kết nối từ Spring đến LDAP.
-- Với LDAPS, thông thường sử dụng URI `ldaps://hostname:636` và bảo đảm server hỗ trợ cổng đó.
-- Với StartTLS, thiết lập TLS **thành công trước khi gửi Simple Bind có mật khẩu**.
-- Cấp chứng chỉ có SAN khớp hostname ứng dụng sử dụng; cấu hình truststore của JVM tin cậy CA phát hành.
-- Không bỏ kiểm tra chứng chỉ/hostname bằng TrustManager “chấp nhận tất cả”.
-- Với container image, xem hướng dẫn cụ thể về đường dẫn mount private key, certificate, CA và quyền file. Tùy image, thông số TLS và cách khởi động khác nhau.
+- Choose **LDAPS** or **StartTLS** for connections from Spring to LDAP.
+- With LDAPS, typically use `ldaps://hostname:636` and ensure the server supports that port.
+- With StartTLS, establish TLS **successfully before sending a password-bearing Simple Bind**.
+- Issue a certificate with a SAN matching the hostname the application uses; configure the JVM truststore to trust the issuing CA.
+- Never bypass certificate/hostname verification with an "accept-all" TrustManager.
+- For container images, consult image-specific guidance on mounting private keys, certificates, CAs, and file permissions. TLS parameters and startup behavior vary by image.
 
-### 16.2. Danh tính, quyền và mạng
+### 16.2. Identities, Permissions, and Networking
 
-- Dùng tài khoản đọc riêng cho API danh bạ; dùng tài khoản ghi với ACL tối thiểu khi học thao tác CRUD.
-- Hạn chế quyền đọc các thuộc tính nhạy cảm; đừng giả định mọi entry `inetOrgPerson` đều được công khai.
-- Chỉ mở cổng cho ứng dụng cần kết nối; tránh publish LDAP plaintext trên địa chỉ mạng công cộng.
-- Quản lý secret qua cơ chế cấp secret phù hợp, xoay vòng mật khẩu và tách tài khoản test/production.
-- Kiểm thử ACL bằng **chính DN mà ứng dụng sử dụng để Bind**, vì kết quả Search của admin có thể khác tài khoản chỉ đọc.
-- Xác thực và phân quyền **HTTP** độc lập với việc ứng dụng đã Bind LDAP bằng tài khoản dịch vụ.
+- Use a dedicated read-only account for directory lookup APIs; use a write account with minimal ACLs when practicing CRUD.
+- Restrict read access to sensitive attributes; never assume every `inetOrgPerson` entry is public.
+- Open ports only to applications that need to connect; avoid publishing plaintext LDAP on public network addresses.
+- Manage secrets through an approved secret delivery mechanism, rotate passwords, and separate test and production accounts.
+- Test ACLs using the **exact DN that the application uses to Bind**, as admin search results can differ from a read-only account.
+- Keep **HTTP** authentication and authorization independent from the application binding to LDAP with a service account.
 
-### 16.3. Độ tin cậy, dữ liệu và kiểm thử
+### 16.3. Reliability, Data, and Testing
 
-- Có health check thực sự kiểm tra LDAP sẵn sàng Bind/Search, không chỉ dựa vào trạng thái container.
-- Thiết lập timeout kết nối/đọc, giới hạn Search và quan sát mức sử dụng tài nguyên.
-- Tạo fixture dữ liệu giả cho test, không đưa hồ sơ nhân viên hoặc mật khẩu thật vào LDIF.
-- Kiểm thử tích hợp schema, DN, filter, ACL và TLS trên đúng loại directory sẽ dùng.
-- Nâng cấp image được kiểm soát, có backup và quy trình migration khi cấu trúc/schema thay đổi.
+- Implement health checks that genuinely verify LDAP is ready for Bind/Search, rather than relying solely on container status.
+- Configure connection/read timeouts, Search limits, and monitor resource usage.
+- Create synthetic data fixtures for tests; never put real employee records or real passwords into LDIF.
+- Run integration tests for schemas, DNs, filters, ACLs, and TLS against the exact directory server type you will deploy.
+- Perform controlled image upgrades with backups and a migration process when structures/schemas change.
 
-## 17. Bài tập củng cố
+## 17. Reinforcement Exercises
 
-**Bài 1 — Hiểu DN và phạm vi Search.** Cho biết sự khác biệt giữa DN `uid=lan,ou=people,dc=example,dc=org`, search base `ou=people,dc=example,dc=org` và Bind DN `cn=readonly,dc=example,dc=org`. Thử đổi `-s one` sang `-s sub` để xem hành vi khi có OU con.
+**Exercise 1 — Understand DNs and Search Scope.** Explain the difference between the DN `uid=lan,ou=people,dc=example,dc=org`, search base `ou=people,dc=example,dc=org`, and Bind DN `cn=readonly,dc=example,dc=org`. Try changing `-s one` to `-s sub` to observe behavior when child OUs exist.
 
-**Bài 2 — Chỉnh dữ liệu.** Thêm nhân viên `uid=an` bằng LDIF hợp lệ; bắt buộc có `cn` và `sn`. Nạp bằng admin, rồi Search bằng readonly. Dự đoán lỗi nếu cố tạo entry chỉ có `uid` và `mail` mà thiếu `sn`.
+**Exercise 2 — Modify Data.** Add employee `uid=an` using a valid LDIF; `cn` and `sn` are required. Load it as admin, then Search as readonly. Predict the error if you try creating an entry with only `uid` and `mail` while omitting `sn`.
 
-**Bài 3 — Tìm theo filter an toàn.** Thêm phương thức `findByEmail(String email)` với `LdapQueryBuilder`. Giới hạn base `ou=people` và dùng equality thay vì ghép `"(mail=" + email + ")"`.
+**Exercise 3 — Safe Filter Search.** Add a `findByEmail(String email)` method using `LdapQueryBuilder`. Restrict the base to `ou=people` and use equality instead of concatenating `"(mail=" + email + ")"`.
 
-**Bài 4 — Kiểm thử quyền.** Thử thay `title` bằng tài khoản readonly và xác minh directory từ chối. Sau đó giải thích vì sao không nên sửa ACL cấp toàn quyền chỉ để một test CRUD “pass”.
+**Exercise 4 — Test Permissions.** Try modifying `title` using the readonly account and verify the directory rejects it. Then explain why you should not modify ACLs to grant full permissions just to make a CRUD test "pass."
 
-**Bài 5 — Lưu trữ.** Khởi động lại container rồi `ldapsearch`, chứng minh entry vẫn tồn tại. Giải thích kết quả khác biệt giữa `docker compose down` và `docker compose down -v`.
+**Exercise 5 — Persistence.** Restart the container and run `ldapsearch`, proving the entries still exist. Explain the difference in outcome between `docker compose down` and `docker compose down -v`.
 
-### Ma trận nghiệm thu
+### Acceptance Matrix
 
-| Trường hợp kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Compose khởi động với volume trống | Có naming context `dc=example,dc=org`. |
-| Bind admin bằng mật khẩu đúng | Thành công; truy vấn được root entry. |
-| Bind readonly bằng mật khẩu đúng | Thành công; truy vấn được entry được ACL cho phép. |
-| Bind với mật khẩu sai | Thất bại có kiểm soát, không tự xem là authenticated. |
-| Nạp LDIF mẫu lần đầu | Tạo được OU, hai `inetOrgPerson` và một `groupOfNames`. |
-| Nạp lại LDIF không chỉnh sửa | Báo entry trùng; không tạo bản sao DN. |
-| Search `uid=lan` trong `ou=people` | Tìm đúng một entry của Lan. |
-| Search `(mail=*)` trong `ou=people` | Tìm hai entry có email theo fixture. |
-| Spring Data LDAP dùng base đúng | Có thể đọc `uid=lan` bằng repository hoặc `LdapTemplate`. |
-| Dùng giá trị filter có ký tự đặc biệt | Input được validate/escape; không thay cấu trúc filter. |
-| Thử sửa bằng readonly | Directory từ chối theo ACL, không tự tăng quyền. |
-| Dừng và chạy lại container | Dữ liệu trên named volumes vẫn còn. |
-| Xóa volumes của riêng project lab | Dữ liệu được tạo lại từ trạng thái khởi tạo khi khởi động mới. |
+| Compose starts with empty volumes | Naming context `dc=example,dc=org` exists. |
+| Admin Bind with correct password | Succeeds; can query the root entry. |
+| Readonly Bind with correct password | Succeeds; can query entries allowed by ACLs. |
+| Bind with wrong password | Fails cleanly; never treated as authenticated. |
+| Load sample LDIF the first time | Creates OUs, two `inetOrgPerson` entries, and one `groupOfNames`. |
+| Reload LDIF without edits | Reports duplicate entry; does not create duplicate DNs. |
+| Search `uid=lan` in `ou=people` | Finds exactly one entry for Lan. |
+| Search `(mail=*)` in `ou=people` | Finds two entries with email per the fixture. |
+| Spring Data LDAP with right base | Can read `uid=lan` via repository or `LdapTemplate`. |
+| Filter value with special characters | Input is validated/escaped; filter structure is unchanged. |
+| Attempt edit using readonly | Directory denies per ACL; no privilege escalation. |
+| Stop and restart container | Data on named volumes persists. |
+| Delete volumes for this lab project only | Data is recreated from initial state on fresh start. |
 
-## 18. Câu hỏi tự ôn tập
+## 18. Self-Review Questions
 
-1. Vì sao LDAP dùng DN, RDN và `objectClass` thay cho mô hình bảng/khóa chính quen thuộc của SQL?
-2. `LDAP_DOMAIN=example.org` dẫn đến naming context nào trong ví dụ image?
-3. Khi Spring Boot chạy trên host, vì sao `ldap://localhost:1389` khác `ldap://ldap:389`?
-4. Vì sao `docker compose restart` không tự áp dụng một `LDAP_DOMAIN` mới khi volume đã có dữ liệu?
-5. Tại sao phải nạp `ou=people` trước `uid=lan,ou=people,...`?
-6. `ldapwhoami` thành công có chứng minh tài khoản có quyền thêm entry không?
-7. Vì sao `inetOrgPerson` phải có `cn` và `sn`?
-8. `repository.save(...)` bằng readonly thất bại có phải lỗi ứng dụng không?
-9. Vì sao dùng `LdapQueryBuilder` khi filter chứa giá trị đến từ HTTP client?
-10. Cần thay đổi những gì trước khi dùng LDAP server container trong môi trường chia sẻ?
+1. Why does LDAP use DN, RDN, and `objectClass` instead of SQL's familiar table/primary-key model?
+2. Which naming context does `LDAP_DOMAIN=example.org` produce in the example image?
+3. When Spring Boot runs on the host, why is `ldap://localhost:1389` different from `ldap://ldap:389`?
+4. Why doesn't `docker compose restart` automatically apply a new `LDAP_DOMAIN` when the volume already contains data?
+5. Why must `ou=people` be loaded before `uid=lan,ou=people,...`?
+6. Does a successful `ldapwhoami` prove the account has permission to add entries?
+7. Why must `inetOrgPerson` have `cn` and `sn`?
+8. If `repository.save(...)` fails using `readonly`, is that an application bug?
+9. Why use `LdapQueryBuilder` when a filter contains values coming from an HTTP client?
+10. What must change before using the containerized LDAP server in a shared environment?
 
-**Ghi nhớ:** một OpenLDAP container giúp tạo directory thử nghiệm có thể khởi động lại, nhưng quá trình học hiệu quả nhất khi kiểm tra từng lớp: **container hoạt động → naming context đúng → Bind được → LDIF hợp schema → Search ra entry → Spring Data LDAP ánh xạ/truy vấn đúng**. Từ đó mới mở rộng sang CRUD, bảo mật TLS, ACL và kiểm thử tích hợp.
+**Key takeaway:** an OpenLDAP container gives you a restartable test directory, yet learning works best when verifying layer by layer: **container running → naming context valid → Bind works → LDIF matches schema → Search returns entries → Spring Data LDAP maps/queries properly**. From there, expand into CRUD, TLS security, ACLs, and integration testing.
 
-### Tài liệu tham khảo
+### References
 
-- [Docker Compose Documentation](https://docs.docker.com/compose/): cấu hình services, ports và volumes.
-- [osixia/docker-openldap](https://github.com/osixia/docker-openldap): tài liệu image dùng cho bài lab và các biến môi trường của image.
-- [OpenLDAP Administrator's Guide](https://openldap.org/doc/admin26/): slapd, schema, ACL, TLS và vận hành directory.
-- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Bind, Search và các thao tác LDAP.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, DN, schema và object class.
-- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): class `inetOrgPerson`.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository và ánh xạ entry.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, truy vấn và quản lý context.
+- [Docker Compose Documentation](https://docs.docker.com/compose/): configuring services, ports, and volumes.
+- [osixia/docker-openldap](https://github.com/osixia/docker-openldap): documentation for the lab image and its environment variables.
+- [OpenLDAP Administrator's Guide](https://openldap.org/doc/admin26/): slapd, schemas, ACLs, TLS, and directory operations.
+- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Bind, Search, and LDAP operations.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entries, DNs, schemas, and object classes.
+- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): the `inetOrgPerson` class.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories and entry mapping.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, queries, and context management.

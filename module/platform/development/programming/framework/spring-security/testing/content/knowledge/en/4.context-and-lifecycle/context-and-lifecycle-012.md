@@ -1,52 +1,52 @@
-# Giữ vòng đời SecurityContext độc lập với dữ liệu nghiệp vụ của test
+# Keeping the SecurityContext Lifecycle Independent from Test Business Data
 
-Một bài test dùng `@WithMockUser(username = "lan")` có thể chạy qua authorization, nhưng điều đó không tự tạo tài khoản `lan` trong database. Ngược lại, một fixture có thể lưu tài khoản và báo cáo thành công, nhưng transaction rollback không tự xóa `Authentication` khỏi `SecurityContextHolder`. Hai loại trạng thái này phục vụ mục đích khác nhau và có cơ chế quản lý vòng đời riêng.
+A test using `@WithMockUser(username = "lan")` may pass authorization, yet that does not automatically create an account for `lan` in the database. Conversely, a fixture may save accounts and reports successfully, yet a transaction rollback does not automatically remove `Authentication` from `SecurityContextHolder`. These two kinds of state serve different purposes and have separate lifecycle management mechanisms.
 
-Trong module **SPRING_SECURITY_TESTING**, bài học thuộc chương **Ngữ cảnh và vòng đời**, tập trung vào việc giữ vòng đời `SecurityContext` độc lập với dữ liệu nghiệp vụ của test. Người học sẽ phân biệt context do Spring Security Test dựng, principal với entity trong database, transaction rollback với security cleanup, fixture với tài nguyên ngoài transaction; sau đó phối hợp `@WithMockUser`, `@WithUserDetails`, `@BeforeEach`, `@AfterEach`, `@Transactional`, `@Sql` và `MockMvc` để viết test ổn định.
+In the **SPRING_SECURITY_TESTING** module, this lesson belongs to the **Context and Lifecycle** chapter, focusing on keeping the `SecurityContext` lifecycle independent from the test's business data. Learners will distinguish contexts created by Spring Security Test from database entities, transaction rollbacks from security cleanup, and fixtures from non-transactional resources; then combine `@WithMockUser`, `@WithUserDetails`, `@BeforeEach`, `@AfterEach`, `@Transactional`, `@Sql`, and `MockMvc` to write reliable tests.
 
-## 1. Hai vòng đời khác nhau trong cùng một bài test
+## 1. Two Distinct Lifecycles Within the Same Test
 
-Một bài kiểm thử tích hợp thường quản lý ít nhất hai nhóm trạng thái:
+An integration test typically manages at least two groups of state:
 
-- **Trạng thái bảo mật:** `Authentication`, principal, authorities và `SecurityContext` gắn với test thread hoặc request.
-- **Dữ liệu nghiệp vụ:** user record, report, order, tenant, file, cache entry hoặc tài nguyên do test tạo ra.
+- **Security state:** `Authentication`, principal, authorities, and `SecurityContext` attached to the test thread or request.
+- **Business data:** user records, reports, orders, tenants, files, cache entries, or resources created by the test.
 
-Mỗi nhóm có chủ sở hữu riêng:
+Each group has its own owner:
 
-| Trạng thái | Thành phần quản lý | Cách kết thúc vòng đời thường gặp |
+| State | Managing component | Typical lifecycle end |
 | --- | --- | --- |
-| Context do `@WithMockUser`/`@WithUserDetails` tạo | `WithSecurityContextTestExecutionListener` | Listener dọn context sau phương thức test |
-| Context test do code tự đặt | Mã test | `try/finally` hoặc `@AfterEach` |
-| Dữ liệu trong database thuộc transaction test | Transaction manager / Spring Test | Rollback sau test, trừ khi cấu hình commit |
-| Dữ liệu tạo bởi `@Sql` | `SqlScriptsTestExecutionListener` cùng transaction mode | Script cleanup hoặc rollback theo cấu hình |
-| File, message, cache hoặc dịch vụ ngoài transaction | Fixture/test code hoặc công cụ tích hợp | Xóa/hoàn nguyên rõ ràng trong cleanup |
-| Session/HTTP request context | Security filter chain và repository | Kết thúc request, logout hoặc session expiration |
+| Context created by `@WithMockUser`/`@WithUserDetails` | `WithSecurityContextTestExecutionListener` | Listener clears context after the test method |
+| Test context set manually in code | Test code | `try/finally` or `@AfterEach` |
+| Database rows inside a test transaction | Transaction manager / Spring Test | Rolled back after the test, unless configured to commit |
+| Data created by `@Sql` | `SqlScriptsTestExecutionListener` with its transaction mode | Cleanup script or rollback depending on configuration |
+| Files, messages, caches, or out-of-transaction services | Fixture/test code or integration utilities | Explicit delete/reset during cleanup |
+| Session/HTTP request context | Security filter chain and repository | End of request, logout, or session expiration |
 
-Một lỗi phổ biến là dùng một cơ chế để thay cho cơ chế kia: mong transaction rollback dọn security context, hoặc mong listener dọn context xóa luôn user record trong database. Cả hai giả định đều sai.
+A common mistake is expecting one mechanism to do the other's job: expecting a transaction rollback to clear the security context, or expecting the security listener to delete user records from the database. Both assumptions are wrong.
 
-## 2. SecurityContext được tạo và dọn như thế nào?
+## 2. How Is SecurityContext Created and Cleared?
 
-Khi test chạy trong Spring TestContext với `spring-security-test`, `WithSecurityContextTestExecutionListener` xử lý các annotation như `@WithMockUser`, `@WithAnonymousUser`, `@WithUserDetails` và annotation tùy biến dựa trên `@WithSecurityContext`.
+When a test runs in Spring TestContext with `spring-security-test`, `WithSecurityContextTestExecutionListener` handles annotations such as `@WithMockUser`, `@WithAnonymousUser`, `@WithUserDetails`, and custom annotations meta-annotated with `@WithSecurityContext`.
 
-Với JUnit Jupiter, thứ tự tổng quát:
+With JUnit Jupiter, the general order is:
 
 ~~~text
 Spring TestContext: beforeTestMethod
-  ├─ TransactionalTestExecutionListener có thể bắt đầu transaction test
+  ├─ TransactionalTestExecutionListener may start a test transaction
   └─ WithSecurityContextTestExecutionListener
-       └─ dựng SecurityContext theo annotation (mặc định TEST_METHOD)
+       └─ builds SecurityContext from annotation (default TEST_METHOD)
 JUnit Jupiter: @BeforeEach
 JUnit Jupiter: @Test
 JUnit Jupiter: @AfterEach
 Spring TestContext: afterTestMethod
-  ├─ WithSecurityContextTestExecutionListener dọn context
-  └─ TransactionalTestExecutionListener hoàn tất transaction
-       └─ rollback nếu test được cấu hình rollback
+  ├─ WithSecurityContextTestExecutionListener clears context
+  └─ TransactionalTestExecutionListener completes transaction
+       └─ rolls back if the test is configured for rollback
 ~~~
 
-Thứ tự chính xác giữa các listener phụ thuộc cấu hình listener và thứ tự của chúng; sơ đồ chỉ nêu các mốc quan trọng, không nên dùng nó để suy ra thứ tự tuyệt đối của mọi callback tùy biến. Hai việc vẫn độc lập: listener bảo mật quản lý context; transaction listener quản lý transaction.
+The exact ordering among listeners depends on listener configuration and precedence; the diagram highlights the key milestones rather than asserting an absolute order for every custom callback. The two responsibilities remain independent: the security listener manages the context; the transaction listener manages the transaction.
 
-Ví dụ một test dùng annotation:
+Example test using an annotation:
 
 ~~~java
 @Test
@@ -59,13 +59,13 @@ void readsReportAsLan() {
 }
 ~~~
 
-Listener đặt context cho test và dọn theo vòng đời của nó. Không cần thêm `@AfterEach` chỉ để gọi `SecurityContextHolder.clearContext()` cho một test chỉ dùng `@WithMockUser` bình thường. Nếu code test tự ghi đè context, hãy xác định rõ ai đang sở hữu trạng thái mới và dọn phù hợp.
+The listener sets the context for the test and clears it according to its lifecycle. You do not need to add an `@AfterEach` just to call `SecurityContextHolder.clearContext()` for an ordinary `@WithMockUser` test. If test code manually overrides the context, make it clear which layer owns the new state and clean it up accordingly.
 
-## 3. @WithMockUser không tạo entity trong database
+## 3. @WithMockUser Does Not Create Database Entities
 
-`@WithMockUser` tạo một principal giả lập dựa trên thông tin annotation. Principal thường là đối tượng `User` của Spring Security, không phải entity `AppUser` hoặc `Account` do ứng dụng định nghĩa.
+`@WithMockUser` creates a mock principal based on the annotation attributes. The principal is typically a Spring Security `User` object, not an application-defined `AppUser` or `Account` entity.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -80,7 +80,7 @@ void authenticationHasLanButDatabaseMayNot() {
 }
 ~~~
 
-Test trên không gọi repository và không tạo hàng dữ liệu. Nếu service chỉ đọc `authentication.getName()` rồi dùng tên đó làm tham số tìm kiếm, test có thể hoạt động mà không cần record user. Nhưng nếu service cần tải entity, kiểm tra trạng thái tài khoản, tenant hoặc quan hệ sở hữu, fixture nghiệp vụ phải được tạo riêng.
+This test does not invoke any repository and inserts no rows. If a service merely reads `authentication.getName()` and uses that string as a lookup parameter, the test may work without a user record. However, if the service must load an entity, check account status, inspect tenant membership, or verify ownership, the business fixture must be created separately.
 
 ~~~java
 @Service
@@ -108,11 +108,11 @@ class ReportService {
 }
 ~~~
 
-Trong trường hợp này, `@WithMockUser(username = "lan")` chỉ cung cấp tên principal và authority. Test còn phải tạo account `lan` và report thuộc account đó. Nếu không, test có thể nhận `NoSuchElementException` hoặc lỗi nghiệp vụ dù authorization đã cho phép.
+In this case, `@WithMockUser(username = "lan")` only supplies the principal name and authority. The test must also create the `lan` account and a report owned by that account. Otherwise, the test can fail with `NoSuchElementException` or a domain error even though authorization permitted the call.
 
-## 4. Tạo fixture nghiệp vụ riêng với @Transactional
+## 4. Creating Separate Business Fixtures with @Transactional
 
-Khi dữ liệu test nằm trong database hỗ trợ transaction, `@Transactional` trên test class hoặc method thường là cách thuận tiện để rollback dữ liệu sau mỗi test.
+When test data lives in a transactional database, `@Transactional` on the test class or method is usually a convenient way to roll back data after each test.
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -153,20 +153,20 @@ class ReportAuthorizationIntegrationTest {
 }
 ~~~
 
-Ví dụ giả định entity và repository của ứng dụng có các constructor/phương thức tương ứng. `@Transactional` tạo transaction test; dữ liệu được tạo trong `@BeforeEach` và các thao tác repository của service tham gia cùng transaction nếu dùng cùng transaction manager. Theo mặc định, transaction test được rollback khi kết thúc.
+This example assumes the application's entities and repositories have matching constructors and methods. `@Transactional` starts a test transaction; data created in `@BeforeEach` and repository calls inside the service participate in that transaction when using the same transaction manager. By default, the test transaction rolls back when finished.
 
-Điều quan trọng:
+Crucial points:
 
-- Rollback xóa các thay đổi database thuộc transaction đó.
-- Rollback không gọi `SecurityContextHolder.clearContext()`.
-- Security listener không xóa account/report trong database.
-- Nếu code mở transaction riêng, dùng `REQUIRES_NEW`, gọi dịch vụ ngoài hoặc ghi dữ liệu qua kết nối khác, rollback của transaction test có thể không hoàn nguyên những thay đổi đó.
+- Rollback reverts database changes belonging to that transaction.
+- Rollback does not call `SecurityContextHolder.clearContext()`.
+- The security listener does not delete accounts or reports from the database.
+- If code opens a separate transaction, uses `REQUIRES_NEW`, calls an external service, or writes over another connection, the test transaction rollback may not revert those changes.
 
-Không cần vừa rollback transaction vừa xóa thủ công cùng một record trong `@AfterEach` nếu cả hai cùng quản lý một dữ liệu. Hãy chọn một chủ sở hữu cleanup rõ ràng để tránh xóa nhầm dữ liệu hoặc làm test phụ thuộc thứ tự.
+There is no need to both roll back a transaction and manually delete the same record in `@AfterEach` if both target the same data. Pick one clear cleanup owner to avoid deleting the wrong data or introducing order dependencies.
 
-## 5. Principal giả lập và UserDetails từ dữ liệu ứng dụng
+## 5. Mock Principals vs. UserDetails from Application Data
 
-Khi service chỉ cần tên người dùng và authorities, `@WithMockUser` thường đủ. Khi test cần principal do `UserDetailsService` của ứng dụng trả về, dùng `@WithUserDetails`.
+When a service only needs a username and authorities, `@WithMockUser` is usually sufficient. When a test needs the principal returned by the application's `UserDetailsService`, use `@WithUserDetails`.
 
 ~~~java
 @Test
@@ -184,9 +184,9 @@ void principalComesFromApplicationUserDetailsService() {
 }
 ~~~
 
-`@WithUserDetails` gọi `UserDetailsService` để tải người dùng tại thời điểm listener dựng context. Nó không tự tạo record trong database và không thực hiện form login/password authentication. Dữ liệu user phải tồn tại trước khi factory được gọi.
+`@WithUserDetails` calls `UserDetailsService` to load the user at the moment the listener builds the context. It does not insert database records and does not perform form login or password authentication. The user data must already exist before the factory runs.
 
-Nếu tài khoản được tạo trong `@BeforeEach`, mặc định `setupBefore = TEST_METHOD` có thể quá sớm vì listener tải user ở callback `beforeTestMethod`, trước JUnit `@BeforeEach`. Có thể trì hoãn việc dựng context:
+If the account is created inside `@BeforeEach`, the default `setupBefore = TEST_METHOD` may be too early because the listener loads the user in `beforeTestMethod`, before JUnit's `@BeforeEach`. You can defer context creation:
 
 ~~~java
 @Test
@@ -201,23 +201,23 @@ void loadsUserAfterBeforeEachCreatesFixture() {
 }
 ~~~
 
-Với `TEST_EXECUTION`, listener dựng context sau `@BeforeEach` và trước thân `@Test`. Hãy dùng chế độ này khi factory phụ thuộc fixture được tạo trong setup. Nếu user đã được seed sẵn trước phương thức test, giữ mặc định sẽ đơn giản hơn.
+With `TEST_EXECUTION`, the listener builds the context after `@BeforeEach` and before the `@Test` body. Use this mode when the factory depends on fixtures created in setup. If the user is already pre-seeded before the test method starts, keeping the default is simpler.
 
-## 6. Tách cleanup của context khỏi cleanup của database
+## 6. Separating Context Cleanup from Database Cleanup
 
-Có thể phân loại việc cleanup theo loại tài nguyên:
+Cleanup responsibilities can be categorized by resource type:
 
-| Tài nguyên được test tạo | Cách cleanup thích hợp | Không nên kỳ vọng |
+| Resource created by the test | Appropriate cleanup | What not to expect |
 | --- | --- | --- |
-| `SecurityContextHolder` đặt thủ công | `SecurityContextHolder.clearContext()` trong `finally` hoặc `@AfterEach` | Transaction rollback tự dọn ThreadLocal |
-| `TestSecurityContextHolder` | `TestSecurityContextHolder.clearContext()` | Chỉ clear security holder sẽ dọn test holder |
-| Database rows trong transaction test | Rollback transaction | Listener bảo mật xóa record |
-| Database rows ngoài transaction | Script/repository cleanup rõ ràng | Rollback của transaction khác tự hoàn nguyên |
-| File tạm | Xóa file trong `@AfterEach` hoặc resource helper | Database rollback xóa file |
-| Cache/message broker/external API | Xóa key, purge queue hoặc dùng namespace test | Transaction database rollback hoàn nguyên dịch vụ ngoài |
-| Executor/task do test tạo | Dừng executor và chờ tác vụ kết thúc | Context listener tự shutdown worker |
+| Manually set `SecurityContextHolder` | `SecurityContextHolder.clearContext()` in `finally` or `@AfterEach` | Transaction rollback automatically clearing ThreadLocal |
+| `TestSecurityContextHolder` | `TestSecurityContextHolder.clearContext()` | Clearing only the security holder clearing the test holder |
+| Database rows inside a test transaction | Transaction rollback | Security listener deleting records |
+| Database rows outside a transaction | Explicit script/repository cleanup | Another transaction's rollback reverting them |
+| Temporary files | Delete files in `@AfterEach` or resource helper | Database rollback deleting files |
+| Cache / message broker / external API | Delete keys, purge queues, or use test namespaces | Database rollback reverting external services |
+| Test-created executor/tasks | Shut down executor and await task completion | Context listener shutting down workers |
 
-Một ví dụ test tự thiết lập context và tạo file tạm:
+Example test that sets a context manually and creates a temporary file:
 
 ~~~java
 class ManualContextAndFileTest {
@@ -238,7 +238,7 @@ class ManualContextAndFileTest {
 
     @Test
     void processesReportForCurrentUser() {
-        // Gọi service với principal "lan" và file tạm.
+        // Invoke service with principal "lan" and the temporary file.
     }
 
     @AfterEach
@@ -254,13 +254,13 @@ class ManualContextAndFileTest {
 }
 ~~~
 
-Ở ví dụ này, test tự sở hữu cả test context và file. `finally` bảo đảm việc xóa file vẫn được thử ngay cả khi cleanup context ném exception. Trong dự án thật, có thể dùng JUnit `@TempDir` để quản lý thư mục tạm tự động; nguyên tắc vẫn là file và security context có hai cơ chế cleanup riêng.
+In this example, the test owns both the test context and the file. `finally` ensures file deletion is attempted even if context cleanup throws an exception. In real projects, JUnit's `@TempDir` can manage temporary directories automatically; the principle remains that files and security contexts have two separate cleanup mechanisms.
 
-Nếu chỉ dùng `@WithMockUser` và không sửa context, hãy để listener bảo mật dọn. Nếu test tự gọi `TestSecurityContextHolder.setAuthentication(...)`, dùng `TestSecurityContextHolder.clearContext()` vì API này dọn cả test holder và security holder. Nếu chỉ gọi `SecurityContextHolder.setContext(...)`, cleanup tương ứng là `SecurityContextHolder.clearContext()`.
+If you only use `@WithMockUser` without modifying the context, let the security listener handle cleanup. If the test manually calls `TestSecurityContextHolder.setAuthentication(...)`, call `TestSecurityContextHolder.clearContext()` because it clears both the test holder and the security holder. If you only called `SecurityContextHolder.setContext(...)`, the matching cleanup is `SecurityContextHolder.clearContext()`.
 
-## 7. @Sql và fixture database
+## 7. @Sql and Database Fixtures
 
-`@Sql` cho phép chạy script SQL trước hoặc sau test. Nó phù hợp khi fixture gồm nhiều bảng hoặc cần dữ liệu có cấu trúc rõ ràng.
+`@Sql` runs SQL scripts before or after a test. It fits well when a fixture spans multiple tables or requires well-structured seed data.
 
 ~~~java
 @SpringBootTest
@@ -274,14 +274,14 @@ class SqlFixtureSecurityTest {
     @Test
     @WithMockUser(username = "lan", authorities = "report:read")
     void readsSeededReport() {
-        // Dữ liệu SQL có sẵn; listener security cung cấp principal "lan".
+        // SQL data is ready; security listener supplies principal "lan".
     }
 }
 ~~~
 
-Script SQL và security annotation phục vụ hai mục tiêu khác nhau: `@Sql` chuẩn bị database; `@WithMockUser` chuẩn bị danh tính test. Với `@Transactional`, script có thể tham gia transaction test theo transaction mode được cấu hình. Nếu script chạy độc lập hoặc dùng transaction riêng, dữ liệu có thể không bị rollback cùng test.
+SQL scripts and security annotations serve two separate purposes: `@Sql` prepares the database; `@WithMockUser` prepares the test identity. With `@Transactional`, the script can join the test transaction depending on the configured transaction mode. If the script runs standalone or uses a separate transaction, the data may not roll back with the test.
 
-Có thể dùng script cleanup sau test:
+A post-test cleanup script can also be used:
 
 ~~~java
 @Sql(
@@ -290,23 +290,23 @@ Có thể dùng script cleanup sau test:
 )
 ~~~
 
-Nếu đã dùng transaction rollback và script chạy trong cùng transaction, một cleanup script bổ sung có thể không cần thiết. Ngược lại, nếu dữ liệu được commit hoặc tạo ngoài transaction, cần cleanup tường minh. Kiểm tra transaction mode của `@Sql` thay vì giả định mọi script luôn chạy trong cùng transaction.
+If you already use transaction rollback and the script runs in the same transaction, an extra cleanup script may be unnecessary. Conversely, if data is committed or created outside the transaction, explicit cleanup is required. Check `@Sql`'s transaction mode rather than assuming every script always runs in the same transaction.
 
-## 8. Đừng dùng @DirtiesContext để dọn mọi loại trạng thái
+## 8. Do Not Use @DirtiesContext as a Catch-All Cleanup Mechanism
 
-`@DirtiesContext` đánh dấu Spring `ApplicationContext` cần đóng và loại khỏi cache test context. Nó không phải công cụ tổng quát để:
+`@DirtiesContext` marks the Spring `ApplicationContext` to be closed and evicted from the test context cache. It is not a general-purpose tool for:
 
-- Rollback database rows.
-- Xóa file hoặc cache entry.
-- Dừng executor do test tạo.
-- Dọn `SecurityContextHolder` trên mọi worker thread.
-- Xóa session hoặc token đã được tạo ở hệ thống bên ngoài.
+- Rolling back database rows.
+- Deleting files or cache entries.
+- Stopping executors created by tests.
+- Clearing `SecurityContextHolder` across all worker threads.
+- Removing sessions or tokens created in external systems.
 
-Dùng `@DirtiesContext` khi test thực sự làm thay đổi trạng thái của ApplicationContext khiến context không còn dùng lại an toàn. Với security context, dùng listener hoặc API clear phù hợp. Với database, dùng transaction rollback hoặc fixture cleanup. Với tài nguyên ngoài, cleanup đúng API của tài nguyên đó.
+Use `@DirtiesContext` only when a test genuinely mutates `ApplicationContext` state so it can no longer be safely reused. For the security context, use the listener or the proper clear API. For databases, use transaction rollback or fixture cleanup. For external resources, clean up using that resource's API.
 
-## 9. Ví dụ kết hợp MockMvc, dữ liệu nghiệp vụ và context
+## 9. Example Combining MockMvc, Business Data, and Context
 
-Một bài test HTTP có thể vừa cần user giả lập, vừa cần fixture database. Hai phần nên được chuẩn bị riêng:
+An HTTP test may need both a mocked user and a database fixture. Prepare the two parts separately:
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -360,85 +360,85 @@ class ReportEndpointFixtureTest {
 }
 ~~~
 
-Ví dụ giả định endpoint kiểm tra quyền sở hữu báo cáo và trả `403` khi principal không phải chủ sở hữu. Dữ liệu account/report được tạo trong transaction test; security listener tạo principal cho từng phương thức test. Khi test kết thúc, transaction rollback dữ liệu, listener dọn context. Hai cleanup không phụ thuộc vào nhau.
+This example assumes the endpoint checks report ownership and returns `403` when the principal is not the owner. Account/report rows are created inside the test transaction; the security listener supplies the principal for each test method. When the test finishes, the transaction rolls back the data and the listener clears the context. Neither cleanup depends on the other.
 
-Nếu endpoint yêu cầu CSRF chỉ cho request thay đổi trạng thái như POST/PUT/DELETE, không cần thêm `csrf()` vào GET. Khi test POST, dùng `.with(csrf())` cho ca hợp lệ và giữ ca thiếu token để xác minh bảo vệ CSRF.
+If endpoints require CSRF only on state-changing requests like POST/PUT/DELETE, there is no need to add `csrf()` on GET. When testing POST, include `.with(csrf())` for valid cases and keep a missing-token case to verify CSRF protection.
 
-## 10. Dữ liệu nghiệp vụ và principal có thể không cùng kiểu
+## 10. Business Data and Principal Need Not Share the Same Type
 
-Một lỗi thiết kế test là so sánh trực tiếp `authentication.getPrincipal()` với entity database:
+One test design mistake is comparing `authentication.getPrincipal()` directly against a database entity:
 
 ~~~java
 assertThat(authentication.getPrincipal()).isEqualTo(accountEntity);
 ~~~
 
-Với `@WithMockUser`, principal thường là `UserDetails` mặc định, không phải entity `Account`. Nếu ứng dụng yêu cầu custom principal, hãy dùng `@WithUserDetails` với `UserDetailsService` trả về custom principal, hoặc viết annotation/factory dựa trên `@WithSecurityContext`.
+With `@WithMockUser`, the principal is usually the default `UserDetails`, not the `Account` entity. If the application requires a custom principal, use `@WithUserDetails` with a `UserDetailsService` returning that custom principal, or write a custom annotation/factory based on `@WithSecurityContext`.
 
-Ví dụ cách diễn đạt đúng hơn khi chỉ cần liên kết bằng username:
+A better expression when linking only by username:
 
 ~~~java
 assertThat(authentication.getName()).isEqualTo(accountEntity.getUsername());
 ~~~
 
-Nếu nghiệp vụ yêu cầu tenant ID, account ID hoặc quyền động từ database, hãy tạo fixture tương ứng và để service tải dữ liệu qua repository hoặc dùng custom principal có cấu trúc. Không nên gắn toàn bộ entity mutable vào một authentication giả lập nếu test không cần điều đó.
+If business logic needs a tenant ID, account ID, or dynamic permissions from the database, create the matching fixture and let the service load it via a repository or use a structured custom principal. Avoid stuffing mutable database entities directly into a mocked authentication unless the test specifically requires it.
 
-## 11. Thread, async và dữ liệu ngoài transaction
+## 11. Threads, Async Execution, and Out-of-Transaction Data
 
-Trong ứng dụng Servlet, `SecurityContextHolder` mặc định gắn với thread. Transaction test cũng thường gắn với thread thực thi test. Khi test gửi tác vụ sang executor:
+In Servlet applications, `SecurityContextHolder` is bound to the thread by default. Test transactions are also typically bound to the test execution thread. When a test submits a task to an executor:
 
-- Context không tự truyền sang worker nếu không dùng cơ chế truyền security context.
-- Transaction của test không tự truyền sang worker thread.
-- Worker có thể chạy sau khi transaction test đã rollback.
-- File/cache/message được worker tạo có thể còn lại sau test nếu không cleanup.
+- The security context does not automatically propagate to the worker unless a security-context propagation mechanism is used.
+- The test transaction does not automatically propagate to the worker thread.
+- The worker may execute after the test transaction has already rolled back.
+- Files/caches/messages created by the worker may remain after the test unless cleaned up.
 
-Nếu cần kiểm tra tác vụ async, hãy chờ tác vụ hoàn thành trước khi test kết thúc, dùng `DelegatingSecurityContextExecutorService` hoặc wrapper tương ứng cho security context, và thiết kế transaction riêng cho worker. Đừng giả định transaction rollback của test thread sẽ hoàn nguyên các thao tác worker đã commit qua transaction khác.
+If you need to test asynchronous tasks, await task completion before the test ends, use `DelegatingSecurityContextExecutorService` or a corresponding wrapper for the security context, and design separate transaction handling for the worker. Do not assume the test thread's transaction rollback will undo operations committed by a worker in another transaction.
 
-Với test song song, dùng dữ liệu fixture có định danh riêng hoặc namespace riêng. Không chia sẻ một `SecurityContext` mutable giữa các test và không dùng username cố định nếu database test chạy song song mà có thể xung đột unique constraint.
+For parallel tests, give fixture data unique identifiers or isolated namespaces. Do not share a mutable `SecurityContext` across tests, and avoid hard-coding static usernames if parallel database tests could hit unique constraint conflicts.
 
-## 12. Bảng chẩn đoán lỗi vòng đời
+## 12. Lifecycle Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `@WithMockUser` chạy được nhưng service không tìm thấy account | Annotation không tạo entity database | Seed account trong fixture hoặc dùng `@WithUserDetails` |
-| Database rollback xong nhưng test sau vẫn đọc user cũ | Security context không thuộc transaction | Kiểm tra listener hoặc clear đúng holder nếu tự đặt |
-| Security context đã dọn nhưng record vẫn còn | Dữ liệu được commit hoặc nằm ngoài transaction test | Dùng rollback hoặc cleanup database rõ ràng |
-| `@WithUserDetails` không tìm thấy user tạo ở `@BeforeEach` | Factory chạy theo `TEST_METHOD` trước setup | Chọn `setupBefore = TEST_EXECUTION` hoặc seed user sớm hơn |
-| File/cache vẫn còn sau test | Transaction rollback không quản lý tài nguyên đó | Dùng `@TempDir`, `@AfterEach` hoặc cleanup service |
-| Test chạy riêng PASS, suite FAIL | Dữ liệu dùng chung hoặc context thủ công chưa cleanup | Tách fixture, dọn holder, tránh static state |
-| `@DirtiesContext` không xóa dữ liệu test | Annotation chỉ quản lý ApplicationContext | Dùng transaction/script/repository cleanup |
-| Async worker không thấy principal | SecurityContext không được truyền qua thread | Dùng DelegatingSecurityContext wrapper |
-| Async worker ghi dữ liệu không bị rollback | Worker dùng thread/transaction khác | Quản lý transaction worker và cleanup riêng |
+| `@WithMockUser` runs yet the service cannot find the account | Annotation does not create database entities | Seed the account in the fixture or use `@WithUserDetails` |
+| Database rolled back yet the next test still reads the old user | Security context is not part of the transaction | Check the listener or clear the right holder if set manually |
+| Security context is cleared yet the record remains | Data was committed or created outside the test transaction | Use transaction rollback or explicit database cleanup |
+| `@WithUserDetails` cannot find the user created in `@BeforeEach` | Factory ran under `TEST_METHOD` before setup | Use `setupBefore = TEST_EXECUTION` or seed the user earlier |
+| Files or caches remain after the test | Transaction rollback does not manage those resources | Use `@TempDir`, `@AfterEach`, or service cleanup |
+| Test passes alone, fails in suite | Shared data or uncleaned manual context | Isolate fixtures, clear holders, avoid static state |
+| `@DirtiesContext` does not clear test data | Annotation only manages `ApplicationContext` | Use transaction/script/repository cleanup |
+| Async worker does not see the principal | `SecurityContext` was not propagated across threads | Use `DelegatingSecurityContext` wrappers |
+| Data written by async worker is not rolled back | Worker ran in another thread/transaction | Manage worker transactions and cleanup explicitly |
 
-## 13. Quy trình thiết kế một test có vòng đời rõ ràng
+## 13. Process for Designing a Test with Clear Lifecycles
 
-Trước khi viết test, xác định:
+Before writing a test, clarify:
 
-1. **Danh tính:** dùng `@WithMockUser`, `@WithUserDetails` hay authentication tự tạo?
-2. **Dữ liệu nghiệp vụ:** test có cần account/report/entity thật không, hay chỉ cần principal và authority?
-3. **Fixture setup:** dữ liệu được tạo bằng `@BeforeEach`, `@Sql`, factory hay fixture builder?
-4. **Transaction:** dữ liệu có nằm trong transaction test và được rollback không?
-5. **Security cleanup:** listener quản lý hay test tự đặt context và phải clear?
-6. **External resources:** file/cache/message/executor nào cần cleanup riêng?
-7. **Tính song song:** fixture có thể xung đột khi nhiều test chạy đồng thời không?
+1. **Identity:** use `@WithMockUser`, `@WithUserDetails`, or manually created authentication?
+2. **Business data:** does the test need real accounts/reports/entities, or only a principal and authorities?
+3. **Fixture setup:** is data created by `@BeforeEach`, `@Sql`, a factory, or a fixture builder?
+4. **Transactions:** does the data live inside a test transaction and get rolled back?
+5. **Security cleanup:** managed by the listener, or manually set and needing explicit clearing?
+6. **External resources:** which files/caches/messages/executors require dedicated cleanup?
+7. **Parallelism:** could fixtures collide when multiple tests run concurrently?
 
-Một test tốt có điểm bắt đầu rõ, dữ liệu riêng, danh tính riêng và điểm kết thúc dọn đúng tài nguyên. Không cần một cơ chế cleanup duy nhất cho tất cả; cần chọn cơ chế đúng với loại trạng thái mà test tạo ra.
+A well-designed test has a clear starting point, isolated data, an explicit identity, and an end point that cleans up every resource it owns. You do not need a single cleanup mechanism for everything; choose the right mechanism for each kind of state the test creates.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Tạo `ReportService.readOwnReport(reportId)` yêu cầu authority `report:read` và kiểm tra quyền sở hữu báo cáo:
+Create `ReportService.readOwnReport(reportId)` requiring authority `report:read` and verifying report ownership:
 
-1. Viết test dùng `@WithMockUser(username = "lan", authorities = "report:read")` nhưng không seed account. Quan sát service có thể thất bại ở bước tải entity dù authorization cho phép.
-2. Thêm account `lan` và report thuộc account đó trong `@BeforeEach`. Dùng `@Transactional` để rollback dữ liệu sau test.
-3. Viết test thứ hai dùng principal `mai` nhưng cố đọc report của `lan`; xác minh policy sở hữu từ chối.
-4. Chuyển sang `@WithUserDetails` để principal được tải qua `UserDetailsService`; so sánh principal với custom principal/entity.
-5. Tạo một test dùng `@Sql` để seed dữ liệu và xác minh transaction mode ảnh hưởng tới cleanup thế nào.
-6. Tạo file tạm hoặc cache key trong test; xác minh rollback database không xóa tài nguyên đó và bổ sung cleanup riêng.
-7. Tự đặt context bằng `TestSecurityContextHolder` rồi dọn bằng `TestSecurityContextHolder.clearContext()`; thử chỉ gọi `SecurityContextHolder.clearContext()` và giải thích trạng thái test holder còn lại.
-8. Nếu gọi executor, chờ worker hoàn tất, truyền security context có chủ đích và cleanup tài nguyên do worker tạo.
+1. Write a test using `@WithMockUser(username = "lan", authorities = "report:read")` without seeding an account. Observe how the service fails while loading the entity even though authorization succeeded.
+2. Add account `lan` and a report owned by that account in `@BeforeEach`. Use `@Transactional` to roll back data after the test.
+3. Write a second test using principal `mai` trying to read `lan`'s report; verify the ownership policy denies access.
+4. Switch to `@WithUserDetails` so the principal is loaded via `UserDetailsService`; compare the principal against a custom principal/entity.
+5. Create a test using `@Sql` to seed data and verify how the transaction mode affects cleanup.
+6. Create a temporary file or cache key in a test; verify database rollback does not remove that resource and add dedicated cleanup.
+7. Set context manually with `TestSecurityContextHolder` and clear it with `TestSecurityContextHolder.clearContext()`; try calling only `SecurityContextHolder.clearContext()` and explain the leftover test holder state.
+8. If using an executor, await worker completion, propagate the security context intentionally, and clean up resources created by the worker.
 
-Kết quả cần chứng minh hai điều riêng biệt: **người dùng hiện hành có được authorization cho phép không, và dữ liệu nghiệp vụ cần cho hành động có tồn tại trong vòng đời test không?** Sau đó, hãy chỉ ra cơ chế nào dọn context và cơ chế nào rollback/xóa fixture. Khi tách được hai vòng đời này, test sẽ ít phụ thuộc thứ tự chạy và dễ chẩn đoán hơn.
+The outcome should prove two separate things: **whether the current user is permitted by authorization, and whether the business data required by the action exists within the test's lifecycle.** Then identify which mechanism clears the context and which mechanism rolls back or deletes the fixture. Separating these two lifecycles makes tests far less order-dependent and much easier to diagnose.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security API — WithSecurityContextTestExecutionListener](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/test/context/support/WithSecurityContextTestExecutionListener.html)

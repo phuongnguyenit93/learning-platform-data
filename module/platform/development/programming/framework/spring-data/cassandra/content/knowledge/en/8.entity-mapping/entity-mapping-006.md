@@ -1,69 +1,69 @@
-# @Column, tên có phân biệt hoa thường và CqlIdentifier
+# @Column, Case-Sensitive Names, and CqlIdentifier
 
-Trong **Spring Data Cassandra**, một thuộc tính Java không nhất thiết có cùng tên với cột trong Apache Cassandra. Annotation `@Column` giúp xác định cột CQL tương ứng; còn `CqlIdentifier` của Java driver biểu diễn tên keyspace, bảng và cột sao cho không nhầm giữa tên **có phân biệt hoa/thường** và tên **không phân biệt hoa/thường**.
+In **Spring Data Cassandra**, a Java property does not necessarily share the exact same name as its column in Apache Cassandra. The `@Column` annotation specifies the corresponding CQL column, while the Java driver's `CqlIdentifier` represents keyspace, table, and column names cleanly so you do not mix up **case-sensitive** names and **case-insensitive** names.
 
-Bài học thuộc chương **Ánh xạ entity** của module **SPRING_DATA_CASSANDRA**. Ngoài việc ánh xạ entity cho `CassandraRepository` và `CassandraTemplate`, ta sẽ thấy quy tắc đặt tên ảnh hưởng đến truy vấn CQL thủ công, khóa partition, đọc dữ liệu và cách kiểm tra schema. Các ví dụ dùng Spring Data Cassandra hiện đại và Apache Cassandra Java driver 4.x.
+This lesson belongs to the **Entity Mapping** chapter of the **SPRING_DATA_CASSANDRA** module. Beyond mapping entities for `CassandraRepository` and `CassandraTemplate`, we will see how naming rules affect manual CQL queries, partition keys, reads, and schema inspection. The examples use modern Spring Data Cassandra and Apache Cassandra Java driver 4.x.
 
-## 1. Quy tắc tên định danh của Cassandra
+## 1. Cassandra Identifier Naming Rules
 
-Tên *identifier* là tên của keyspace, bảng, cột và các đối tượng schema. Trong CQL, **dấu nháy kép (`"..."`)** quyết định cách Cassandra xử lý chữ hoa/thường:
+An *identifier* is the name of a keyspace, table, column, or other schema object. In CQL, **double quotes (`"..."`)** govern how Cassandra handles letter casing:
 
-- **Không đặt trong nháy kép:** Cassandra coi identifier là không phân biệt hoa/thường và chuẩn hóa tên về chữ thường. `DisplayName`, `displayname` và `DISPLAYNAME` trong CQL đều chỉ tên nội bộ `displayname`.
-- **Có nháy kép:** Cassandra giữ nguyên ký tự và phân biệt hoa/thường. `"DisplayName"`, `"displayname"` và `"DISPLAYNAME"` là những identifier khác nhau.
-- Tên chứa khoảng trắng/ký tự đặc biệt, hoặc trùng từ khóa cần tránh, thường phải sử dụng nháy kép hợp lệ. Dấu nháy kép nằm *trong tên* được escape bằng cách viết hai dấu nháy kép liên tiếp trong CQL.
-- Dấu nháy đơn (`'...'`) dùng cho **giá trị chuỗi CQL**, không dùng để báo rằng một tên cột là identifier có phân biệt hoa/thường.
+- **Without double quotes:** Cassandra treats the identifier as case-insensitive and normalizes it to lowercase. `DisplayName`, `displayname`, and `DISPLAYNAME` in CQL all refer to the internal name `displayname`.
+- **With double quotes:** Cassandra preserves characters and case sensitivity. `"DisplayName"`, `"displayname"`, and `"DISPLAYNAME"` are distinct identifiers.
+- Names containing spaces/special characters, or colliding with reserved keywords, typically require valid double quoting. A double quote *inside a name* is escaped by writing two consecutive double quotes in CQL.
+- Single quotes (`'...'`) are for **CQL string literals**, not for indicating that a column name is a case-sensitive identifier.
 
-| CQL viết ra | Tên nội bộ | Có phân biệt hoa/thường? |
+| Written in CQL | Internal Name | Case-Sensitive? |
 | --- | --- | --- |
-| `display_name` | `display_name` | Không |
-| `DisplayName` | `displayname` | Không |
-| `"DisplayName"` | `DisplayName` | Có |
-| `"displayname"` | `displayname` | Có, nhưng trùng chính xác tên chữ thường |
-| `"Display Name"` | `Display Name` | Có; chứa dấu cách |
+| `display_name` | `display_name` | No |
+| `DisplayName` | `displayname` | No |
+| `"DisplayName"` | `DisplayName` | Yes |
+| `"displayname"` | `displayname` | Yes, though it happens to match the lowercase name |
+| `"Display Name"` | `Display Name` | Yes; contains a space |
 
-**Ví dụ:** Giả sử keyspace `commerce` đã có sẵn.
+**Example:** Suppose the `commerce` keyspace already exists.
 
 ```sql
--- Tạo bảng có quy ước tên chữ thường, dễ sử dụng nhất.
+-- Create table with lowercase naming convention, easiest to use.
 CREATE TABLE commerce.customer_profile (
     customer_id uuid PRIMARY KEY,
     display_name text,
     created_at timestamp
 );
 
--- Không có dấu nháy kép: DISPLAY_NAME và display_name cùng là một identifier.
+-- Without double quotes: DISPLAY_NAME and display_name refer to the same identifier.
 SELECT DISPLAY_NAME FROM commerce.customer_profile
 WHERE customer_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Trái lại, schema sau cố ý dùng identifier giữ nguyên chữ hoa:
+In contrast, the following schema intentionally uses identifiers that preserve uppercase letters:
 
 ```sql
--- Ví dụ tương thích hệ thống cũ; không khuyến khích đặt tên kiểu này cho schema mới.
+-- Legacy compatibility example; not recommended for new schemas.
 CREATE TABLE commerce."LegacyCustomer" (
     "CustomerId" uuid PRIMARY KEY,
     "DisplayName" text,
     "createdAt" timestamp
 );
 
--- ĐÚNG: tên bảng và tên cột được trích dẫn đúng.
+-- RIGHT: table name and column names are properly quoted.
 SELECT "CustomerId", "DisplayName", "createdAt"
 FROM commerce."LegacyCustomer"
 WHERE "CustomerId" = 11111111-1111-1111-1111-111111111111;
 
--- SAI: DisplayName không quote sẽ được hiểu thành displayname.
+-- WRONG: unquoted DisplayName is interpreted as displayname.
 SELECT DisplayName
 FROM commerce."LegacyCustomer"
 WHERE "CustomerId" = 11111111-1111-1111-1111-111111111111;
 ```
 
-Lệnh `SELECT` cuối có thể thất bại vì cột `displayname` không tồn tại, dù trong bảng có `"DisplayName"`. Đây là lỗi **định danh schema**, không phải lỗi chuyển đổi kiểu `String`, consistency level hay kết nối cluster.
+The final `SELECT` fails because column `displayname` does not exist, even though `"DisplayName"` is in the table. This is a **schema identifier error**, not a `String` type conversion, consistency level, or cluster connectivity issue.
 
-## 2. `@Column` giải quyết bài toán gì?
+## 2. What Problem Does `@Column` Solve?
 
-Spring Data Cassandra dùng metadata của entity để ánh xạ trường Java với cột CQL. `@Column("ten_cot")` xác định rõ tên cột vật lý; phần `value` nhận **CQL identifier hợp lệ**, bao gồm dạng đã quote khi schema yêu cầu giữ nguyên chữ hoa/thường.
+Spring Data Cassandra uses entity metadata to map Java fields to CQL columns. `@Column("column_name")` explicitly identifies the physical column name; its `value` accepts a **valid CQL identifier**, including quoted forms when the schema requires preserving uppercase/mixed case.
 
-Ví dụ bảng `commerce.customer_profile` ở trên và Java entity:
+Example using the `commerce.customer_profile` table above and a Java entity:
 
 ```java
 import java.time.Instant;
@@ -97,31 +97,31 @@ public class CustomerProfile {
 }
 ```
 
-Ở ví dụ:
+In this example:
 
-- `customerId` là **tên thuộc tính Java**, `customer_id` là cột partition key trong CQL; `@PrimaryKey` biểu diễn khóa chính của entity.
-- `displayName` là thuộc tính Java kiểu camelCase; `@Column("display_name")` buộc mapper dùng cột `display_name` (snake_case).
-- `createdAt` được ánh xạ sang `created_at`; `Instant` tương ứng kiểu CQL `timestamp` qua bộ chuyển đổi phù hợp.
-- `@Table("customer_profile")` chỉ định tên bảng. Keyspace mặc định có thể được cung cấp bằng cấu hình session/Spring Boot.
+- `customerId` is the **Java property name**, while `customer_id` is the partition key column in CQL; `@PrimaryKey` represents the entity's primary key.
+- `displayName` is a camelCase Java property; `@Column("display_name")` forces the mapper to use column `display_name` (snake_case).
+- `createdAt` maps to `created_at`; `Instant` corresponds to CQL `timestamp` via the appropriate converter.
+- `@Table("customer_profile")` specifies the table name. The default keyspace can be provided via session/Spring Boot configuration.
 
-`@Column` **không tự tạo alias hoặc đổi tên cột đã tồn tại**. Nó chỉ hướng dẫn Spring Data đọc/ghi vào tên CQL nào. Nếu annotation trỏ sai tên, việc ánh xạ hoặc thực thi query sẽ lỗi; thêm annotation cũng không tự tạo column trong cluster đang chạy.
+`@Column` **does not create an alias or rename an existing column**. It merely instructs Spring Data which CQL column name to read/write. If the annotation points to the wrong name, mapping or query execution fails; adding the annotation also does not automatically create the column on a running cluster.
 
-### So sánh cách viết trên trường `displayName`
+### Comparing Annotations on the `displayName` Field
 
-| Annotation | Identifier CQL được nêu ra | Khớp bảng nào? |
+| Annotation | Resulting CQL Identifier | Which Table/Column Does It Match? |
 | --- | --- | --- |
-| `@Column("display_name")` | `display_name` | Cột `display_name` trong schema snake_case. |
-| `@Column("DisplayName")` | `displayname` vì không quote | Chỉ khớp cột không quote `displayname`, **không** khớp `"DisplayName"`. |
-| `@Column("\"DisplayName\"")` | `"DisplayName"` | Khớp chính xác cột mixed-case `"DisplayName"`. |
-| Bỏ `@Column` | Tên do **naming strategy** hiện hành suy ra | Phải kiểm tra quy tắc đặt tên đã cấu hình, tránh đoán. |
+| `@Column("display_name")` | `display_name` | Column `display_name` in a snake_case schema. |
+| `@Column("DisplayName")` | `displayname` because unquoted | Matches only an unquoted `displayname` column, **not** `"DisplayName"`. |
+| `@Column("\"DisplayName\"")` | `"DisplayName"` | Matches the exact mixed-case column `"DisplayName"`. |
+| Omitting `@Column` | Name derived by active **naming strategy** | Must verify configured naming rules; avoid guessing. |
 
-Trong Java source, `\"` là cách escape ký tự nháy kép bên trong chuỗi. Do đó `@Column("\"DisplayName\"")` truyền cho mapper một chuỗi chứa **dấu nháy kép thực sự** bao quanh tên cột; nó khác với chuỗi `"DisplayName"` không có nháy kép CQL.
+In Java source, `\"` escapes a double-quote character inside a string literal. Thus `@Column("\"DisplayName\"")` passes a string to the mapper containing **literal double quotes** around the column name; this differs from `"DisplayName"` without CQL quotes.
 
-Đối với các khóa ghép, annotation tương ứng thường là `@PrimaryKeyColumn` với `PrimaryKeyType.PARTITIONED` hoặc `CLUSTERED`; khi tên khóa có mixed-case thì nguyên tắc quoting vẫn phải khớp schema. Không thay `@PrimaryKeyColumn` bằng `@Column` rồi kỳ vọng Spring tự nhận biết partition key.
+For composite keys, the corresponding annotation is usually `@PrimaryKeyColumn` with `PrimaryKeyType.PARTITIONED` or `CLUSTERED`; when a key column has mixed-case naming, quoting rules must still match the schema. Do not replace `@PrimaryKeyColumn` with `@Column` expecting Spring to infer the partition key.
 
-## 3. Ánh xạ bảng có tên cột mixed-case bằng Spring Data Cassandra
+## 3. Mapping Mixed-Case Column Names in Spring Data Cassandra
 
-Khi phải tích hợp hệ Cassandra cũ, đôi khi schema chứa các tên như `"LegacyCustomer"` và `"DisplayName"`. Để Spring Data sinh CQL với **chính xác những tên đó**, hãy ghi quoted identifier trong annotation.
+When integrating with a legacy Cassandra system, the schema may contain names like `"LegacyCustomer"` and `"DisplayName"`. To make Spring Data emit CQL with **those exact names**, write quoted identifiers in the annotations.
 
 ```java
 import java.time.Instant;
@@ -130,11 +130,11 @@ import org.springframework.data.cassandra.core.mapping.Column;
 import org.springframework.data.cassandra.core.mapping.PrimaryKey;
 import org.springframework.data.cassandra.core.mapping.Table;
 
-// Phải trùng với bảng CQL: commerce."LegacyCustomer"
+// Must match the CQL table: commerce."LegacyCustomer"
 @Table("\"LegacyCustomer\"")
 public class LegacyCustomer {
 
-    // Phải trùng với cột CQL: "CustomerId"
+    // Must match the CQL column: "CustomerId"
     @PrimaryKey("\"CustomerId\"")
     private UUID customerId;
 
@@ -157,7 +157,7 @@ public class LegacyCustomer {
 }
 ```
 
-**Lưu ý trong dự án thực:** entity có thể đặt ở một package Java riêng, còn keyspace `commerce` được khai báo bằng `spring.cassandra.keyspace-name=commerce`. Tên bảng trong `@Table` là identifier của bảng; nếu chọn keyspace cụ thể ở annotation hoặc cấu hình khác, phải bảo đảm không tạo ra đường dẫn tham chiếu sai.
+**Real-project note:** the entity can live in its own Java package while the `commerce` keyspace is configured via `spring.cassandra.keyspace-name=commerce`. The table name in `@Table` is the table identifier; if specifying a keyspace elsewhere in annotations or config, ensure it does not introduce a mismatched reference path.
 
 Repository:
 
@@ -170,9 +170,9 @@ public interface LegacyCustomerRepository
 }
 ```
 
-Khi gọi `repository.findById(customerId)`, Spring Data dùng metadata từ `@Table` và `@PrimaryKey`. Nếu các tên đã khai báo đúng, caller không phải tự viết các dấu nháy kép trong phương thức repository cơ bản.
+When calling `repository.findById(customerId)`, Spring Data uses metadata from `@Table` and `@PrimaryKey`. Once the names are properly declared, callers do not need to write double quotes manually in standard repository methods.
 
-Với `CassandraTemplate`, cùng metadata entity được sử dụng:
+With `CassandraTemplate`, the same entity metadata is used:
 
 ```java
 import java.util.UUID;
@@ -191,11 +191,11 @@ public class LegacyCustomerReader {
 }
 ```
 
-Ở đây, `selectOneById` minh họa truy vấn theo **khóa chính đầy đủ**. Lớp service không cần tự biết cú pháp quoting vì mapper đã có metadata đúng. Khi schema có compound key, ID phải là key object thích hợp; không thể lấy một cột thông thường thay cho khóa partition.
+Here, `selectOneById` illustrates lookup by the **full primary key**. The service class does not need to know quoting syntax because the mapper already holds accurate metadata. When a schema uses a compound key, the ID must be the appropriate key object; you cannot substitute a regular column for the partition key.
 
-### `@Query` thủ công vẫn phải quote đúng
+### Manual `@Query` Still Needs Proper Quoting
 
-`@Query` nhận **chuỗi CQL do bạn viết**, không tự sửa mọi tên identifier dựa trên annotation của entity:
+`@Query` accepts **the CQL string you write**, and does not automatically rewrite every identifier based on entity annotations:
 
 ```java
 import java.util.Optional;
@@ -212,28 +212,28 @@ public interface LegacyCustomerRepository
 }
 ```
 
-Trong Java, `\"` bên trong chuỗi biểu diễn nháy kép cần xuất hiện trong CQL. Khi dùng repository trên, hãy đặt file chứa interface đúng theo quy tắc Java (không khai báo hai phiên bản cùng tên `LegacyCustomerRepository` trong một package); hai ví dụ chỉ trình bày các cách sử dụng thay thế.
+In Java, `\"` inside a string literal represents the double quotes that must appear in CQL. When using the repository above, organize interface files according to Java rules (do not declare two interfaces named `LegacyCustomerRepository` in the same package); the two snippets simply show alternative usages.
 
-**Sai phổ biến:** đổi `@Column` cho đúng nhưng giữ nguyên query `SELECT DisplayName FROM ...`; lúc này câu CQL vẫn tham chiếu cột `displayname` thay vì `"DisplayName"`. Để sửa, phải chỉnh cả literal query.
+**Common mistake:** fixing `@Column` while keeping `SELECT DisplayName FROM ...`; in that case the CQL still references column `displayname` instead of `"DisplayName"`. To fix it, update the query literal as well.
 
-## 4. `CqlIdentifier`: phân biệt *CQL form* và *internal form*
+## 4. `CqlIdentifier`: Distinguishing *CQL Form* and *Internal Form*
 
-Java driver 4.x sử dụng `com.datastax.oss.driver.api.core.CqlIdentifier` để biểu diễn tên đối tượng CQL một cách tường minh. Đối tượng này tách hai khái niệm:
+Java driver 4.x uses `com.datastax.oss.driver.api.core.CqlIdentifier` to represent CQL object names unambiguously. This class separates two concepts:
 
-- **CQL form:** cách bạn viết tên trong câu CQL, có hoặc không có nháy kép.
-- **Internal form:** tên chính xác được lưu trong metadata Cassandra, **không có** dấu nháy kép.
+- **CQL form:** how you write the name in a CQL statement, with or without double quotes.
+- **Internal form:** the exact name stored in Cassandra metadata, **without** double quotes.
 
-Các phương thức quan trọng:
+Key methods:
 
-| API | Nhận hoặc trả về | Cách dùng |
+| API | Accepts or Returns | Usage |
 | --- | --- | --- |
-| `CqlIdentifier.fromCql(String)` | Đầu vào là **CQL form** | Parse tên có quote, hoặc chuẩn hóa tên không quote về chữ thường. |
-| `CqlIdentifier.fromInternal(String)` | Đầu vào là **internal form** | Khi đã biết tên đúng như được lưu trong schema. |
-| `asInternal()` | Internal form | Lấy tên thật không kèm nháy kép, giữ chính xác chữ hoa/thường. |
-| `asCql(true)` | CQL form ngắn gọn | Chỉ thêm nháy kép khi cần. |
-| `asCql(false)` | CQL form luôn quote | Hữu ích khi dựng biểu thức CQL hợp lệ; không phải phương pháp bind tham số giá trị. |
+| `CqlIdentifier.fromCql(String)` | Input is **CQL form** | Parses quoted names, or normalizes unquoted names to lowercase. |
+| `CqlIdentifier.fromInternal(String)` | Input is **internal form** | When you already know the exact name as stored in the schema. |
+| `asInternal()` | Internal form | Gets the raw name without quotes, preserving exact casing. |
+| `asCql(true)` | Compact CQL form | Adds double quotes only when necessary. |
+| `asCql(false)` | Always-quoted CQL form | Useful when constructing valid CQL expressions; not a parameter binding mechanism for values. |
 
-Ví dụ thực thi độc lập:
+Standalone runnable example:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -250,11 +250,11 @@ System.out.println(b.equals(c));   // true
 System.out.println(a.equals(b));   // false
 ```
 
-Những kết quả trên rất quan trọng: `fromCql("DisplayName")` **không phải** cách lấy tên mixed-case được quote; muốn giữ đúng tên phải truyền `fromCql("\"DisplayName\"")` hoặc `fromInternal("DisplayName")`.
+These results are critical: `fromCql("DisplayName")` is **not** how you obtain a quoted mixed-case name; to preserve casing, pass `fromCql("\"DisplayName\"")` or `fromInternal("DisplayName")`.
 
-### Dùng identifier khi làm việc với metadata
+### Using Identifiers When Working with Metadata
 
-`CqlIdentifier` không chỉ dùng với cột, mà còn xuất hiện trong API metadata của keyspace và bảng:
+`CqlIdentifier` is not only for columns; it also appears in keyspace and table metadata APIs:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -266,7 +266,7 @@ CqlIdentifier columnId = CqlIdentifier.fromCql("\"DisplayName\"");
 
 try (CqlSession session = CqlSession.builder()
         .withKeyspace(keyspaceId)
-        // Contact points, local DC, TLS, credentials được cấu hình ngoài ví dụ.
+        // Contact points, local DC, TLS, and credentials are configured outside this example.
         .build()) {
 
     session.getMetadata()
@@ -279,55 +279,55 @@ try (CqlSession session = CqlSession.builder()
 }
 ```
 
-Ví dụ trình bày API; session vẫn cần cấu hình driver đầy đủ theo môi trường. Trong ứng dụng Spring Boot, nên dùng session bean do Spring quản lý thay vì tạo `CqlSession` mới cho mỗi lần tra metadata.
+This snippet demonstrates the API; a real session still requires full driver configuration for the environment. In a Spring Boot application, use the Spring-managed session bean rather than opening a new `CqlSession` for every metadata lookup.
 
-### Tên identifier và giá trị dữ liệu không phải một
+### Identifiers and Data Values Are Not the Same
 
-Cassandra chuẩn hóa **tên cột**, không có nghĩa dữ liệu string trong các ô bị tự động đổi thành chữ thường. Ví dụ:
+Cassandra normalizes **column names**, which does not mean string data inside cells is automatically converted to lowercase. Example:
 
 ```sql
--- "DisplayName" là identifier, 'Nguyễn Văn A' là giá trị string.
+-- "DisplayName" is an identifier, 'Alice Nguyen' is a string value.
 UPDATE commerce."LegacyCustomer"
-SET "DisplayName" = 'Nguyễn Văn A'
+SET "DisplayName" = 'Alice Nguyen'
 WHERE "CustomerId" = 11111111-1111-1111-1111-111111111111;
 ```
 
-Trong truy vấn có tham số, ký tự `?`/bind marker đại diện cho **giá trị dữ liệu**, không thể dùng thay tên bảng/cột. Nếu chương trình cần chọn một cột động, hãy chọn từ danh sách identifier cho phép rồi dùng `CqlIdentifier.asCql(...)` để render tên cột, đồng thời bind các giá trị riêng. Không nối trực tiếp tên bảng/cột lấy từ request HTTP vào CQL.
+In parameterized queries, `?`/bind markers represent **data values**, and cannot be used in place of table/column names. If a program must choose a column dynamically, pick from an allowlist of valid identifiers and use `CqlIdentifier.asCql(...)` to render the column name while binding values separately. Never concatenate table/column names taken directly from an HTTP request into CQL.
 
-## 5. Chuẩn đặt tên: ưu tiên chữ thường và snake_case
+## 5. Naming Standards: Prefer Lowercase and snake_case
 
-Nếu bạn kiểm soát schema mới, tên viết thường như `customer_profile`, `customer_id`, `display_name` làm truy vấn và ánh xạ đơn giản hơn. Phương án này phù hợp cả khi dùng `CassandraRepository`, `CassandraTemplate` hay CQL thủ công.
+When you control a new schema, lowercase names like `customer_profile`, `customer_id`, and `display_name` simplify both queries and mappings. This works smoothly with `CassandraRepository`, `CassandraTemplate`, and manual CQL alike.
 
-Quy trình nhất quán:
+A consistent workflow:
 
-1. **Thiết kế bảng theo truy vấn:** chọn partition key, clustering columns và cột dữ liệu trước; tránh phụ thuộc vào việc entity Java có camelCase.
-2. **Đặt tên CQL rõ ràng:** ưu tiên `snake_case` không quote cho keyspace, bảng và cột.
-3. **Đánh dấu mapping cần thiết:** dùng `@Table("customer_profile")`, `@PrimaryKey("customer_id")`, `@Column("display_name")` để không phụ thuộc ngoài ý muốn vào naming strategy.
-4. **Tách quản lý schema:** sử dụng CQL migration/quy trình triển khai được kiểm soát; annotation mapping không có nghĩa tự thực hiện migration dữ liệu an toàn.
-5. **Viết `@Query` dựa trên schema thật:** dùng đúng tên bảng/cột và điều kiện partition key; quote đồng bộ nếu buộc phải hỗ trợ legacy mixed-case.
-6. **Kiểm tra bằng môi trường tích hợp:** chạy insert/select theo repository/template/CQL và so sánh column metadata với những gì mapper kỳ vọng.
+1. **Design tables by query:** choose partition keys, clustering columns, and data columns first; avoid letting Java camelCase dictate schema structure.
+2. **Name CQL objects cleanly:** prefer unquoted `snake_case` for keyspaces, tables, and columns.
+3. **Annotate mappings explicitly:** use `@Table("customer_profile")`, `@PrimaryKey("customer_id")`, and `@Column("display_name")` to avoid accidental reliance on a naming strategy.
+4. **Separate schema management:** use CQL migrations and controlled deployment workflows; mapping annotations do not perform safe data migrations.
+5. **Write `@Query` from the live schema:** use exact table/column names and partition key filters; quote consistently if forced to support legacy mixed-case schemas.
+6. **Verify in an integration environment:** run inserts/selects through repositories/templates/CQL and compare column metadata with what the mapper expects.
 
-`CqlIdentifier` vẫn hữu ích khi đọc metadata hoặc xây các công cụ làm việc với nhiều schema, nhưng bạn ít phải thao tác trực tiếp với nó nếu toàn bộ schema dùng identifier chữ thường không quote.
+`CqlIdentifier` remains useful when reading metadata or building multi-schema tools, though you rarely need to manipulate it directly if the entire schema uses unquoted lowercase identifiers.
 
-### Có nên dùng `forceQuote = true`?
+### Should You Use `forceQuote = true`?
 
-Ở các phiên bản Spring Data Cassandra hiện đại, thuộc tính `forceQuote` trên `@Column` đã **deprecated** (từ Spring Data Cassandra 3.0) và dự kiến bị loại bỏ. Tên annotation hiện được chuyển thành `CqlIdentifier`, vì vậy không nên dùng `forceQuote` như giải pháp chính để giữ tên chữ hoa. Cách rõ ràng hơn khi schema thật sự có tên mixed-case là khai báo đúng **quoted CQL identifier**, ví dụ:
+In modern versions of Spring Data Cassandra, the `forceQuote` attribute on `@Column` is **deprecated** (since Spring Data Cassandra 3.0) and slated for removal. Annotation names are now converted to `CqlIdentifier`, so you should not rely on `forceQuote` as your primary way to preserve uppercase names. A clearer approach when a schema genuinely uses mixed-case names is to declare the **quoted CQL identifier**, for example:
 
 ```java
 @Column("\"DisplayName\"")
 private String displayName;
 ```
 
-Đừng thêm nháy kép cho mọi cột chỉ vì thuộc tính Java viết kiểu camelCase. Với `display_name` không quote, sử dụng `@Column("display_name")` là đủ.
+Do not add double quotes to every column just because Java properties use camelCase. For an unquoted `display_name` column, `@Column("display_name")` is sufficient.
 
-## 6. Kiểm tra tên schema và chẩn đoán lỗi
+## 6. Inspecting Schema Names and Diagnosing Errors
 
-Khi entity map sai tên, ứng dụng có thể gặp lỗi kiểu “undefined column”, “unconfigured table”, lỗi mapping/codec, hoặc kết quả đọc không như dự kiến. Hãy kiểm tra **schema thật** trước khi thay cấu hình mapper.
+When an entity maps a wrong name, the application may encounter errors such as "undefined column", "unconfigured table", mapping/codec errors, or unexpected read results. Check the **actual schema** before changing mapper configuration.
 
-Đối với bảng `commerce."LegacyCustomer"`:
+For table `commerce."LegacyCustomer"`:
 
 ```sql
--- system_schema lưu tên nội bộ chính xác, không kèm dấu nháy kép.
+-- system_schema stores the exact internal name without double quotes.
 SELECT table_name
 FROM system_schema.tables
 WHERE keyspace_name = 'commerce';
@@ -338,75 +338,75 @@ WHERE keyspace_name = 'commerce'
   AND table_name = 'LegacyCustomer';
 ```
 
-Trong bảng `system_schema.columns`, giá trị `column_name` của cột mixed-case sẽ là `DisplayName`, **không phải** chuỗi có ký tự nháy kép `"DisplayName"`. Điều kiện `table_name = 'LegacyCustomer'` là phép so sánh **giá trị text**, phải đúng chữ hoa/thường của tên nội bộ.
+In `system_schema.columns`, the `column_name` value of a mixed-case column is `DisplayName`, **not** a string containing quote characters `"DisplayName"`. The condition `table_name = 'LegacyCustomer'` is a **text value** comparison and must match the exact casing of the internal name.
 
-| Triệu chứng | Cách suy luận | Cách sửa |
+| Symptom | Diagnosis | Fix |
 | --- | --- | --- |
-| `@Column("DisplayName")` nhưng bảng có `"DisplayName"` | Annotation chỉ định identifier không quote, bị chuẩn hóa về `displayname`. | Đổi thành `@Column("\"DisplayName\"")`. |
-| `@Table("LegacyCustomer")` không thấy `"LegacyCustomer"` | Tên bảng không quote được hiểu là `legacycustomer`. | Dùng quoted identifier trong `@Table`. |
-| `@Column("display_name")` nhưng bảng chỉ có `displayName` không quote | `displayName` không quote thực ra lưu là `displayname`, khác `display_name`. | Đối chiếu schema thật, đồng bộ tên hoặc migration. |
-| Repository cơ bản chạy, `@Query` thủ công báo lỗi cột | CQL trong `@Query` chưa quote identifier. | Chỉnh chuỗi CQL cho khớp schema. |
-| Tìm metadata bằng `fromCql("LegacyCustomer")` không ra bảng | `fromCql` đã chuyển thành `legacycustomer`. | Dùng `fromCql("\"LegacyCustomer\"")` hoặc `fromInternal("LegacyCustomer")`. |
-| Sau migration, ứng dụng tiếp tục tham chiếu cột cũ | Mapper, `@Query` hoặc code thao tác trực tiếp driver chưa cùng cập nhật. | Cập nhật code và schema theo kế hoạch tương thích/triển khai. |
+| `@Column("DisplayName")` when table has `"DisplayName"` | Annotation specifies an unquoted identifier, normalized to `displayname`. | Change to `@Column("\"DisplayName\"")`. |
+| `@Table("LegacyCustomer")` cannot find `"LegacyCustomer"` | Unquoted table name is interpreted as `legacycustomer`. | Use a quoted identifier in `@Table`. |
+| `@Column("display_name")` when table only has unquoted `displayName` | Unquoted `displayName` is actually stored as `displayname`, different from `display_name`. | Check the real schema, align names, or migrate. |
+| Basic repository works, manual `@Query` reports column error | CQL inside `@Query` is missing identifier quotes. | Update the CQL string to match the schema. |
+| Metadata lookup with `fromCql("LegacyCustomer")` misses the table | `fromCql` lowercased it to `legacycustomer`. | Use `fromCql("\"LegacyCustomer\"")` or `fromInternal("LegacyCustomer")`. |
+| After migration, app keeps referencing old column | Mapper, `@Query`, or direct driver code was not updated together. | Update code and schema according to compatibility/rollout plan. |
 
-**Không sửa sai tên bằng `ALLOW FILTERING`.** `ALLOW FILTERING` liên quan điều kiện truy vấn, không biến một identifier không tồn tại thành cột hợp lệ. Tương tự, tăng consistency level, tăng số contact point hoặc đổi partition key không giải quyết lỗi quoting.
+**Do not fix wrong names with `ALLOW FILTERING`.** `ALLOW FILTERING` relates to query predicates and never turns a non-existent identifier into a valid column. Likewise, raising consistency levels, adding contact points, or altering partition keys will not solve quoting errors.
 
-### Một quy trình kiểm tra ngắn
+### A Short Diagnostic Checklist
 
-- Lấy đúng câu CQL gây lỗi từ log có che dữ liệu nhạy cảm và xác minh tên bảng/cột.
-- Kiểm tra tên nội bộ thực trong `system_schema.tables` và `system_schema.columns`.
-- So sánh `@Table`, `@PrimaryKey`, `@PrimaryKeyColumn`, `@Column` và các câu `@Query`.
-- Kiểm tra dấu nháy kép theo cú pháp **CQL**, sau đó mới kiểm tra escape khi biểu diễn dưới dạng chuỗi **Java**.
-- Dùng `CqlIdentifier.fromCql(...).asInternal()` để xác định driver hiểu tên ra sao nếu còn nghi ngờ.
-- Chạy lại một truy vấn đúng partition key và một thao tác repository/template trên môi trường thử nghiệm.
+- Extract the exact failing CQL statement from logs (with sensitive values redacted) and verify table/column names.
+- Check actual internal names in `system_schema.tables` and `system_schema.columns`.
+- Compare `@Table`, `@PrimaryKey`, `@PrimaryKeyColumn`, `@Column`, and `@Query` clauses.
+- Verify double quotes according to **CQL** syntax first, then check escaping inside **Java** string literals.
+- Call `CqlIdentifier.fromCql(...).asInternal()` if unsure how the driver interprets a name.
+- Re-run a partition-key query and a repository/template operation in a test environment.
 
-## 7. Tình huống thực tế: chuyển từ bảng legacy sang quy ước mới
+## 7. Real-World Scenario: Migrating from a Legacy Table to Modern Conventions
 
-Giả sử dự án đang có bảng `commerce."LegacyCustomer"` với cột `"DisplayName"`. Nhóm muốn dần chuyển sang bảng mới `commerce.customer_profile` với `display_name` để sử dụng ổn định hơn.
+Suppose a project has a `commerce."LegacyCustomer"` table with a `"DisplayName"` column. The team wants to gradually move to a new `commerce.customer_profile` table with `display_name` for cleaner long-term maintenance.
 
-Các bước nên được quản lý như một migration dữ liệu:
+The steps should be managed as a data migration:
 
-1. Khảo sát mọi CQL, repository, template và consumer đang sử dụng bảng mixed-case.
-2. Tạo schema mới với tên chuẩn, partition key và kiểu dữ liệu phù hợp truy vấn nghiệp vụ.
-3. Backfill dữ liệu, kiểm tra số lượng/bản ghi, timestamp và tính đúng đắn theo kế hoạch.
-4. Chuyển dần luồng đọc/ghi, cân nhắc đồng bộ hai nơi trong giai đoạn chuyển tiếp khi cần.
-5. Chỉ loại bỏ bảng cũ sau khi xác nhận các client và quy trình phụ trợ đã chuyển.
+1. Audit all CQL statements, repositories, templates, and consumers currently reading/writing the mixed-case table.
+2. Create the new schema with standard names, partition keys, and types matching business queries.
+3. Backfill data, verify record counts, timestamps, and accuracy per the migration plan.
+4. Gradually switch read/write flows, considering dual-writes during the transition period if needed.
+5. Drop the old table only after confirming all clients and downstream jobs have migrated.
 
-`@Column("display_name")` trên entity mới **không tự di chuyển dữ liệu** từ `"DisplayName"` sang `display_name`. Thay đổi tên còn có thể ảnh hưởng đến raw CQL, batch statements, prepared statements, metadata cache và các báo cáo vận hành.
+Putting `@Column("display_name")` on a new entity **does not automatically migrate data** from `"DisplayName"` to `display_name`. Renaming can also affect raw CQL, batch statements, prepared statements, metadata caches, and operational reports.
 
-Nếu chỉ có một cột sai tên và muốn giữ nguyên bảng, cách migration cần dựa vào những thao tác schema mà phiên bản Cassandra đang chạy thực sự hỗ trợ; **không giả định mọi cột đều có thể đổi tên tại chỗ**.
+If only a single column is misnamed and you wish to keep the same table, any schema change must rely on operations actually supported by your Cassandra version; **do not assume every column can be renamed in place**.
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-Check Questions
 
-**Câu 1.** Cassandra có một cột được tạo bằng `"FullName"`. `@Column("FullName")` có tham chiếu đúng cột đó không? Giải thích.
+**Question 1.** Cassandra has a column created as `"FullName"`. Does `@Column("FullName")` reference that column correctly? Explain.
 
-**Câu 2.** Vì sao `@Column("display_name")` có thể cần thiết dù thuộc tính Java đã đặt tên `displayName`?
+**Question 2.** Why can `@Column("display_name")` be necessary even if the Java property is already named `displayName`?
 
-**Câu 3.** Với Java driver 4.x, hai biểu thức sau khác nhau thế nào?
+**Question 3.** With Java driver 4.x, how do the following two expressions differ?
 
 ```java
 CqlIdentifier.fromCql("OrderItem").asInternal();
 CqlIdentifier.fromCql("\"OrderItem\"").asInternal();
 ```
 
-**Câu 4.** Vì sao `@Query("SELECT DisplayName FROM ...")` có thể thất bại dù mapper đã dùng `@Column("\"DisplayName\"")`?
+**Question 4.** Why can `@Query("SELECT DisplayName FROM ...")` fail even when the mapper already uses `@Column("\"DisplayName\"")`?
 
-**Câu 5.** Khi kiểm tra bảng `"LegacyCustomer"` trong `system_schema.tables`, giá trị `table_name` là `LegacyCustomer` hay `"LegacyCustomer"`? Tại sao?
+**Question 5.** When inspecting table `"LegacyCustomer"` in `system_schema.tables`, is the value of `table_name` `LegacyCustomer` or `"LegacyCustomer"`? Why?
 
-**Câu 6.** Một service nhận tên cột qua HTTP và muốn truy vấn động. Có thể bind tên cột bằng `?` không? Nếu không, cần làm gì?
+**Question 6.** A service receives a column name via HTTP and needs to query dynamically. Can you bind the column name with `?`? If not, what should you do?
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-1. Không. `FullName` không quote sẽ thành `fullname`, còn cột thật có internal name `FullName`. Dùng `@Column("\"FullName\"")`.
-2. Quy ước Java camelCase không bắt buộc khớp tên CQL snake_case; annotation ánh xạ tường minh để tránh phụ thuộc naming strategy.
-3. Biểu thức đầu trả `orderitem`; biểu thức sau trả `OrderItem`.
-4. `@Query` là chuỗi CQL do người viết kiểm soát; sửa annotation không tự động thêm nháy kép vào literal query.
-5. Giá trị lưu là `LegacyCustomer`, vì metadata trả internal form không có dấu nháy kép.
-6. Không bind identifier như giá trị. Cần whitelist tên cột hợp lệ, render bằng `CqlIdentifier.asCql(...)` và bind riêng các giá trị.
+1. No. Unquoted `FullName` becomes `fullname`, while the actual column has internal name `FullName`. Use `@Column("\"FullName\"")`.
+2. Java camelCase conventions do not automatically match CQL snake_case names; the annotation explicitly maps the name to avoid relying on a naming strategy.
+3. The first expression returns `orderitem`; the second returns `OrderItem`.
+4. `@Query` is a user-controlled CQL string; updating an entity annotation does not automatically insert quotes into raw query literals.
+5. The stored value is `LegacyCustomer`, because metadata returns the internal form without double quotes.
+6. Identifiers cannot be bound as values. Whitelist valid column names, render them via `CqlIdentifier.asCql(...)`, and bind data values separately.
 
-**Ghi nhớ:** `@Column` nối thuộc tính Java với tên cột Cassandra; quy tắc **quoted/unquoted** quyết định chữ hoa/thường của tên CQL; `CqlIdentifier` giúp chuyển đổi minh bạch giữa **CQL form** và **internal form**. Hãy ưu tiên schema chữ thường, dùng quoted identifier nhất quán khi buộc tích hợp bảng legacy, và kiểm tra cả annotation lẫn CQL viết tay.
+**Key takeaway:** `@Column` links a Java property to a Cassandra column name; **quoted/unquoted** rules determine CQL case sensitivity; `CqlIdentifier` cleanly translates between **CQL form** and **internal form**. Prefer lowercase schemas, use quoted identifiers consistently when forced to integrate with legacy tables, and verify both annotations and handwritten CQL.
 
-### Tài liệu đối chiếu
+### References
 
 - [Spring Data Cassandra — Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html)
 - [Spring Data Cassandra — `@Column` API](https://www.springframework.org/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/mapping/Column.html)

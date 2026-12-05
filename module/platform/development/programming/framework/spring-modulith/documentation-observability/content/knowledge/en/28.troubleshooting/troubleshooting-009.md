@@ -1,118 +1,118 @@
-# Backend nhận telemetry nhưng dashboard không hiển thị
+# Backend Receives Telemetry but Dashboard Displays Nothing
 
-Một ứng dụng Spring Boot được tổ chức theo Spring Modulith có thể phát ra metrics và traces bình thường, OpenTelemetry Collector có log cho thấy đã nhận dữ liệu, nhưng dashboard vẫn hiển thị **No data**. Đây là tình huống thường gặp khi hệ thống quan sát gồm nhiều tầng: instrumentation trong JVM, exporter, collector, backend lưu trữ, API truy vấn, data source và dashboard. Việc một tầng **nhận** telemetry không bảo đảm các tầng phía sau **lưu, truy vấn và hiển thị** đúng dữ liệu.
+A Spring Boot application structured with Spring Modulith can emit metrics and traces normally, and OpenTelemetry Collector logs can show received data, yet the dashboard still displays **No data**. This is common when an observability stack spans multiple layers: JVM instrumentation, exporter, collector, storage backend, query API, data source, and dashboard. One layer **receiving** telemetry does not guarantee downstream layers **store, query, and render** it properly.
 
-Bài học thuộc chương **Chẩn đoán lỗi** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Phạm vi tập trung vào quan sát tương tác giữa các application module trong Spring Boot bằng module graph, Actuator, event metrics, tracing và context propagation. Mục tiêu là tìm bằng chứng xác định telemetry đang dừng ở đâu, đặc biệt khi mô hình kiến trúc Spring Modulith vẫn đúng nhưng biểu đồ hoặc trace của một module không xuất hiện.
+This lesson belongs to the **Troubleshooting** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. It focuses on observing interactions among application modules in Spring Boot using the module graph, Actuator, event metrics, tracing, and context propagation. The goal is to gather evidence showing where telemetry stops, especially when Spring Modulith's architectural model is sound yet a module's chart or trace does not appear.
 
-Các tên dịch vụ, nhãn, metric, địa chỉ và đoạn log trong bài là **ví dụ minh họa**, không đại diện cho một hệ thống thật. Tên metric và nhãn sau xuất có thể khác tùy phiên bản Spring Modulith, Micrometer, OpenTelemetry, exporter và backend; khi thao tác phải kiểm tra chính giá trị thực tế trong hệ thống.
+Service names, labels, metrics, addresses, and log snippets in this lesson are **illustrative examples**, not a real production system. Post-export metric and label names vary by Spring Modulith, Micrometer, OpenTelemetry, exporter, and backend versions; always inspect actual values in your system.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt việc collector/backend nhận telemetry, việc dữ liệu đã được lưu và việc dashboard có thể truy vấn dữ liệu.
-2. Chia pipeline metrics và traces thành các bước có thể kiểm tra độc lập.
-3. Xác minh đúng data source, tenant, service name, module identifier, khoảng thời gian, metric name và query của panel.
-4. Giải thích sự khác biệt giữa module graph/Actuator, event publication metrics và trace của lời gọi giữa module.
-5. Chẩn đoán mất trace do sampling, thiếu instrumentation, thay đổi context propagation hoặc exporter.
-6. Tái hiện một sự cố dashboard **No data**, sửa nguyên nhân rồi ghi lại bằng chứng kiểm chứng đầu cuối.
-7. Đặt kiểm tra hồi quy để phát hiện sớm telemetry drift sau đổi phiên bản hoặc cấu hình triển khai.
+1. Distinguish collector/backend ingestion of telemetry from persisted storage and dashboard queryability.
+2. Break the metrics and traces pipelines into independently verifiable steps.
+3. Verify the exact data source, tenant, service name, module identifier, time range, metric name, and panel query.
+4. Explain the differences among module graph/Actuator, event publication metrics, and cross-module call traces.
+5. Diagnose missing traces caused by sampling, missing instrumentation, context propagation changes, or exporters.
+6. Reproduce a dashboard **No data** incident, fix the root cause, and record end-to-end verification evidence.
+7. Establish regression checks to catch telemetry drift early after version upgrades or deployment config changes.
 
-## 2. Mô hình luồng telemetry: thấy dữ liệu ở đâu?
+## 2. Telemetry Flow Model: Where Does Data Appear?
 
-Một triển khai phổ biến gồm:
+A typical deployment includes:
 
 ```mermaid
 flowchart LR
-    A["Spring Boot + Spring Modulith<br/>API module / event listener"] --> B["Micrometer<br/>MeterRegistry / Tracer"]
-    B --> C["Exporter hoặc scrape endpoint"]
+    A["Spring Boot + Spring Modulith<br/>module API / event listener"] --> B["Micrometer<br/>MeterRegistry / Tracer"]
+    B --> C["Exporter or scrape endpoint"]
     C --> D["OpenTelemetry Collector<br/>receiver / processors"]
-    D --> E["Backend lưu trữ<br/>metrics hoặc traces"]
+    D --> E["Storage backend<br/>metrics or traces"]
     E --> F["Query API / tenant"]
-    F --> G["Data source trong dashboard"]
+    F --> G["Dashboard data source"]
     G --> H["Panel, variables,<br/>time range, transforms"]
 ```
 
-**Các đường đi không nhất thiết giống nhau:**
+**Paths are not necessarily identical:**
 
-- **Metrics** thường được Prometheus scrape qua `/actuator/prometheus`, hoặc được đẩy theo OTLP/remote write tùy cấu hình. Event metrics của Spring Modulith cuối cùng phải tới một hệ lưu trữ metrics để truy vấn.
-- **Traces** thường được gửi tới collector/backend trace thông qua exporter (ví dụ OTLP). Traces cần span có thể được ghi nhận, lấy mẫu, chuyển tiếp và truy vấn theo trace ID hoặc thuộc tính.
-- **Thông tin module** từ `ApplicationModules` và `/actuator/modulith` mô tả mô hình kiến trúc. Nó **không phải** một chuỗi time series hay một trace đã lưu; có module trong Actuator không có nghĩa sẽ có sẵn panel cho module đó.
-- **Dashboard** như Grafana có thể dùng các data source khác nhau: Prometheus cho metrics, Tempo/Jaeger hoặc hệ tương đương cho traces. Chọn đúng data source là điều kiện cần.
+- **Metrics** are commonly scraped by Prometheus via `/actuator/prometheus`, or pushed via OTLP/remote write depending on configuration. Spring Modulith event metrics must ultimately land in a queryable metrics store.
+- **Traces** are usually sent to a collector/trace backend via an exporter (such as OTLP). Traces require spans to be recorded, sampled, forwarded, and indexed by trace ID or attributes.
+- **Module info** from `ApplicationModules` and `/actuator/modulith` describes the architectural model. It is **not** a time series or a stored trace; seeing a module in Actuator does not mean a panel exists for that module.
+- **Dashboards** like Grafana can use separate data sources: Prometheus for metrics, Tempo/Jaeger or equivalent for traces. Selecting the right data source is a prerequisite.
 
-### 2.1. Phân biệt ba mức độ “đã nhận”
+### 2.1. Distinguish Three Levels of "Received"
 
-| Bằng chứng | Có thể kết luận | Chưa thể kết luận |
+| Evidence | What Can Be Concluded | What Cannot Yet Be Concluded |
 |---|---|---|
-| Ứng dụng tăng counter nội bộ | Instrumentation đã được gọi | Có exporter, backend hoặc dashboard |
-| `/actuator/prometheus` có sample | Registry đã expose sample trên JVM đó | Prometheus đã scrape/lưu sample |
-| Collector receiver nhận batch OTLP | Dữ liệu tới receiver | Processor/exporter không drop và backend đã index |
-| Collector exporter ghi nhận gửi thành công | Backend đích đã xác nhận giao nhận theo giao thức | Dữ liệu lập tức có thể tìm qua query của tenant |
-| Backend ingest API trả thành công | Request được chấp nhận theo hợp đồng API | Tất cả sample/span sẽ được lưu, có retention, đúng nhãn |
-| Query API trả series/trace thực tế | Dữ liệu có thể truy vấn với phạm vi và quyền hiện tại | Panel dashboard đã chọn cùng data source, tenant, filter |
-| Panel hiển thị | Toàn bộ đường đi phục vụ panel này đang hoạt động | Mọi module/sự kiện khác đều quan sát đầy đủ |
+| App increments internal counter | Instrumentation was invoked | Exporter, backend, or dashboard works |
+| `/actuator/prometheus` has sample | Registry exposed the sample on that JVM | Prometheus scraped/stored the sample |
+| Collector receiver gets OTLP batch | Data reached the receiver | Processors/exporters kept it and backend indexed it |
+| Collector exporter logs send success | Target backend acknowledged delivery at protocol level | Data is immediately queryable under tenant |
+| Backend ingest API returns success | Request accepted under API contract | All samples/spans are stored with expected retention and labels |
+| Query API returns actual series/trace | Data is queryable under current scope and permissions | Dashboard panel uses the same data source, tenant, and filters |
+| Panel renders | Entire path serving this panel works | Every other module/event is fully observed |
 
-Vì vậy, khi nghe “backend đã nhận telemetry”, hãy hỏi **bằng chứng cụ thể là gì**: log receiver của collector, phản hồi HTTP 2xx của ingest, số batch exporter thành công hay một kết quả truy vấn có nội dung? Mỗi bằng chứng đưa điều tra tới một tầng khác.
+Therefore, when hearing "the backend received telemetry", ask **what exact evidence exists**: collector receiver logs, ingest HTTP 2xx responses, exporter batch counts, or a non-empty query result? Each piece of evidence points to a different layer.
 
-## 3. Ba nhóm câu hỏi để thu hẹp phạm vi
+## 3. Three Question Groups to Narrow Scope
 
-Trước khi sửa cấu hình hoặc truy vấn, trả lời:
+Before editing configuration or queries, answer:
 
-**Dữ liệu nào thiếu?**
+**Which data is missing?**
 
-- Mọi panel đều No data hay chỉ panel của một module?
-- Chỉ metrics thiếu hay cả traces?
-- Chỉ một service, một environment, một instance hay toàn bộ hệ thống?
-- Panel hiển thị rỗng dù Explore có dữ liệu, hay ngay cả truy vấn thô cũng rỗng?
+- Do all panels show No data, or only one module's panel?
+- Are only metrics missing, or traces too?
+- Is it one service, one environment, one instance, or the whole system?
+- Is the panel empty while Explore shows data, or is even the raw query empty?
 
-**Dữ liệu được kỳ vọng ở thời điểm nào?**
+**When was data expected?**
 
-- Service có request/event thực trong khoảng thời gian đó không?
-- Có sampling của traces, data delay, interval scrape, aggregation window, retention hoặc chính sách downsampling không?
-- Đồng hồ máy và bộ lọc thời gian của dashboard có đồng bộ không?
+- Did the service receive real requests/events in that window?
+- Are trace sampling, data delay, scrape interval, aggregation window, retention, or downsampling policies involved?
+- Are machine clocks and dashboard time filters aligned?
 
-**Ai/đường đi nào đang truy vấn?**
+**Who/which path is querying?**
 
-- Dashboard và Explore có dùng cùng data source không?
-- Có đúng organization, tenant, project, namespace hoặc credentials không?
-- Variables, label selector, panel transformations có làm dữ liệu bị loại không?
+- Do Dashboard and Explore use the exact same data source?
+- Are the right organization, tenant, project, namespace, and credentials selected?
+- Are variables, label selectors, or panel transformations filtering out the data?
 
-Ghi nhận phiên bản ứng dụng, commit/image digest, environment, khoảng thời gian UTC, service name, module identifier, tên panel và query gốc. Khi so sánh môi trường, chỉ chia sẻ metadata được phép, không gửi token, password hoặc payload nhạy cảm.
+Record application version, commit/image digest, environment, UTC time range, service name, module identifier, panel name, and raw query. When comparing environments, share only permitted metadata; never send tokens, passwords, or sensitive payloads.
 
-## 4. Chuẩn bị một bộ bằng chứng có thể đối chiếu
+## 4. Prepare a Comparable Set of Evidence
 
-Ví dụ chúng ta quan sát ứng dụng thương mại điện tử:
+Suppose we observe an e-commerce application:
 
 ```text
 spring.application.name = shop-api
 
 com.acme.shop
-├── orders/           # nhận yêu cầu đặt hàng
-├── inventory/        # xử lý tồn kho
-└── notifications/    # phản ứng với sự kiện đơn hàng
+├── orders/           # handles order placement requests
+├── inventory/        # handles inventory
+└── notifications/    # reacts to order events
 ```
 
-Người vận hành nói rằng backend nhận được spans hoặc event metrics, nhưng panel “Orders – published events” không hiện số liệu. Một số câu hỏi cần xác định:
+Operators report that the backend receives spans or event metrics, yet the "Orders – published events" panel shows no values. Key items to establish:
 
-| Dữ liệu | Giá trị minh họa | Nguồn xác minh |
+| Data | Illustrative Value | Verification Source |
 |---|---|---|
-| Service khi chạy | `shop-api` | Runtime config và backend resource attributes |
-| Module cần xem | `orders` | `ApplicationModules` / Actuator / metadata thực |
-| Dạng telemetry | Counter sự kiện hoặc span tương tác module | Instruments và dữ liệu backend |
-| Environment | `staging` | Resource attribute, deployment metadata |
-| Khoảng kiểm tra | 10:00–10:15 UTC | Test log, dashboard và backend query |
-| Tenant/organization | `team-apps` | Thông tin data source và quyền truy vấn |
-| Panel | `Orders – events` | Dashboard JSON/query Inspector |
-| Data source | Metrics backend đúng tenant | Data source settings và Explore |
-| Dấu mốc nghiệp vụ | Một đơn hàng thử được tạo lúc 10:07 UTC | Application log/correlation ID, đã ẩn dữ liệu nhạy cảm |
+| Running service | `shop-api` | Runtime config and backend resource attributes |
+| Target module | `orders` | `ApplicationModules` / Actuator / live metadata |
+| Telemetry type | Event counter or module interaction span | Instrumenters and backend data |
+| Environment | `staging` | Resource attributes, deployment metadata |
+| Check window | 10:00–10:15 UTC | Test logs, dashboard, and backend query |
+| Tenant/organization | `team-apps` | Data source settings and query permissions |
+| Panel | `Orders – events` | Dashboard JSON / query Inspector |
+| Data source | Metrics backend for the right tenant | Data source settings and Explore |
+| Business milestone | A test order placed at 10:07 UTC | Application log / correlation ID, sensitive data redacted |
 
-**Không đoán tên nhãn:** thuộc tính trace có thể là `service.name`, còn trên hệ metrics kiểu Prometheus tên nhãn phải thỏa quy tắc của Prometheus và có thể trở thành `service_name`. Tên `module.identifier` hay `module_identifier` cũng chỉ là ví dụ; phải đọc các nhãn thật từ backend.
+**Do not guess label names:** a trace attribute might be `service.name`, whereas in Prometheus-style metrics systems label names must follow Prometheus rules and may become `service_name`. Names like `module.identifier` or `module_identifier` are also only examples; read actual labels from the backend.
 
-## 5. Kiểm từ nguồn: ứng dụng có thực sự tạo telemetry?
+## 5. Check at the Source: Is the App Actually Generating Telemetry?
 
-### 5.1. Xác nhận mô hình Spring Modulith
+### 5.1. Confirm the Spring Modulith Model
 
-Chạy bài test kiến trúc trong vòng kiểm tra của dự án:
+Run the architecture test within the project's test suite:
 
 ```java
 package com.acme.shop;
@@ -129,22 +129,22 @@ class ModuleArchitectureTests {
 }
 ```
 
-Kiểm thử này giúp phát hiện sai ranh giới package, phụ thuộc vòng và những vi phạm API module. Nó **không chứng minh** một request đã được instrument hoặc backend đã nhận được telemetry.
+This test catches bad package boundaries, cyclic dependencies, and module API violations. It **does not prove** a request was instrumented or the backend received telemetry.
 
-Trong môi trường có Actuator Modulith và đã cho phép truy cập nội bộ, kiểm tra:
+In an environment with Modulith Actuator enabled and internal access permitted, check:
 
 ```bash
 curl --fail --silent \
   http://127.0.0.1:8080/actuator/modulith
 ```
 
-Kết quả giúp xác nhận module như `orders` và `inventory` được framework nhận diện ở runtime. Nếu không có endpoint, kiểm tra dependency Spring Modulith Actuator, cấu hình expose và quyền truy cập; không suy ngay rằng mô hình module rỗng.
+The output confirms modules such as `orders` and `inventory` are recognized by the framework at runtime. If the endpoint is absent, check the Spring Modulith Actuator dependency, exposure config, and access permissions; do not immediately assume the module model is empty.
 
-**Ý nghĩa chẩn đoán:** nếu `orders` không được Spring Modulith nhận diện, metadata/instrumentation cho ranh giới đó có thể khác kỳ vọng. Nếu module có mặt, vẫn phải kiểm từng bước pipeline bên dưới.
+**Diagnostic meaning:** if `orders` is not recognized by Spring Modulith, metadata/instrumentation for that boundary may differ from expectations. If the module is present, still check every pipeline step below.
 
-### 5.2. Kiểm tra metrics ngay tại JVM
+### 5.2. Inspect Metrics Right Inside the JVM
 
-Trong Spring Boot, có thể dùng Micrometer MeterRegistry và Spring Boot Actuator để xác minh meter đang tồn tại. Ví dụ cấu hình dành cho **môi trường test được bảo vệ**:
+In Spring Boot, use Micrometer `MeterRegistry` and Spring Boot Actuator to verify meters exist. Example configuration for a **secured test environment**:
 
 ```yaml
 spring:
@@ -161,15 +161,15 @@ management:
       probability: 1.0
 ```
 
-Điều kiện:
+Prerequisites:
 
-- Endpoint `/actuator/metrics` cần Spring Boot Actuator và registry/instrument tương ứng.
-- `/actuator/prometheus` chỉ tồn tại khi có dependency registry Prometheus tương thích và endpoint được expose.
-- `/actuator/modulith` cần hỗ trợ Actuator của Spring Modulith.
-- Sampling 100% ở đây chỉ phục vụ test ngắn; production cần chính sách sampling, chi phí và khả năng lưu trữ phù hợp.
-- Việc expose các endpoint cần giới hạn truy cập, nhất là môi trường production.
+- `/actuator/metrics` requires Spring Boot Actuator and a corresponding registry/instrumenter.
+- `/actuator/prometheus` only exists when a compatible Prometheus registry dependency is present and exposed.
+- `/actuator/modulith` requires Spring Modulith Actuator support.
+- 100% sampling here is only for brief testing; production needs appropriate sampling, cost, and storage policies.
+- Restrict endpoint exposure, especially in production environments.
 
-Kiểm tra danh sách meter đang có:
+Inspect currently registered meters:
 
 ```bash
 curl --fail --silent \
@@ -179,7 +179,7 @@ curl --fail --silent \
   http://127.0.0.1:8080/actuator/prometheus
 ```
 
-Để tránh phụ thuộc vào tên event metric cụ thể của từng phiên bản Spring Modulith, có thể tạo một **probe metric tạm cho môi trường lab**:
+To avoid depending on version-specific Spring Modulith event metric names, create a **temporary lab-only probe metric**:
 
 ```java
 package com.acme.shop.observability;
@@ -206,13 +206,13 @@ public class TelemetryProbe {
 }
 ```
 
-Gọi `mark()` trong một integration test hoặc một đường thử nghiệm nội bộ được kiểm soát, rồi đọc endpoint metrics. Với registry Prometheus, tên được xuất thường qua bước chuẩn hóa (ví dụ một counter có thể thành `demo_telemetry_probe_total`); **xem chính đầu ra scrape** để biết tên chính xác, không viết truy vấn dựa vào phỏng đoán.
+Invoke `mark()` in an integration test or a controlled internal test path, then read the metrics endpoint. With the Prometheus registry, exported names go through normalization (for example, a counter can become `demo_telemetry_probe_total`); **inspect the actual scrape output** to learn the exact name rather than writing queries by guessing.
 
-Probe metric xác nhận dòng dữ liệu metrics cơ bản; nó **không chứng minh** Spring Modulith event instrumentation đã đăng ký đúng. Sau khi probe thành công, quay lại kiểm tên meter sự kiện thật.
+A probe metric confirms the basic metrics pipeline; it **does not prove** Spring Modulith event instrumentation is properly registered. Once the probe succeeds, return to checking the real event meter name.
 
-### 5.3. Phân biệt publish event và xử lý event
+### 5.3. Distinguish Event Publication from Event Handling
 
-Ví dụ event được công bố từ API của module `orders`:
+Example event exposed by the `orders` module's API:
 
 ```java
 // File: com/acme/shop/orders/OrderPlaced.java
@@ -243,23 +243,23 @@ public class OrderService {
 
     public UUID placeOrder() {
         UUID id = UUID.randomUUID();
-        // Ví dụ chỉ minh họa. Production cần lưu đơn hàng và
-        // xác định transaction boundary trước khi publish event.
+        // Illustrative example only. Production must persist the order and
+        // define transaction boundaries before publishing the event.
         publisher.publishEvent(new OrderPlaced(id));
         return id;
     }
 }
 ```
 
-Nếu `notifications` có event listener không được khởi tạo hoặc xử lý bị lỗi, **metric về số lần publish vẫn có thể tăng** trong khi không có dấu vết “notification handled”. Không suy từ counter publish rằng listener thành công. Muốn kiểm xử lý, kết hợp event completion/failure metrics, kết quả nghiệp vụ và log/trace có request ID.
+If `notifications`'s event listener was not initialized or failed during processing, **publish counts can still increment** while no "notification handled" signal exists. Never infer listener success from a publish counter. To verify handling, combine event completion/failure metrics, business outcomes, and logs/traces carrying the request ID.
 
-Nếu event được xử lý sau transaction, dùng listener async hoặc event publication registry theo Spring Modulith, cần phân biệt thời điểm publish, dispatch, hoàn tất và retry. Sự khác nhau này giải thích vì sao dashboard “số sự kiện đã gửi” có dữ liệu nhưng panel “số sự kiện đã xử lý” rỗng.
+When events are processed after a transaction using async listeners or Spring Modulith's event publication registry, distinguish publish, dispatch, completion, and retry times. This distinction explains why a "published events" dashboard has data while a "processed events" panel is empty.
 
-## 6. Metrics: lần theo sample tới backend query
+## 6. Metrics: Trace the Sample to the Backend Query
 
-### 6.1. Dạng kéo và dạng đẩy
+### 6.1. Pull vs. Push Models
 
-Hai mô hình phổ biến:
+Two common models:
 
 ```mermaid
 flowchart LR
@@ -275,35 +275,35 @@ flowchart LR
     F --> G
 ```
 
-Với **scrape**, việc `/actuator/prometheus` trả sample không chứng minh job đã được Prometheus scrape. Kiểm scrape target, HTTP response, số series, scrape interval và nhãn `job`/`instance`.
+With **scrape**, `/actuator/prometheus` returning samples does not prove Prometheus scraped the job. Check scrape targets, HTTP responses, series counts, scrape interval, and `job`/`instance` labels.
 
-Với **OTLP push**, collector receiver nhận request chưa chứng minh pipeline sau processors đã gửi dữ liệu tới backend metrics. Kiểm telemetry nội bộ của collector (received/sent/dropped/errors) theo phiên bản collector, cấu hình processor, batching, retry, exporter và phản hồi của đích.
+With **OTLP push**, the collector receiver accepting requests does not prove post-processor pipelines delivered data to the metrics backend. Check internal collector telemetry (received/sent/dropped/errors) for your collector version, processor config, batching, retries, exporter, and destination responses.
 
-Khi một hệ thống dùng cả hai mô hình, tránh nhầm panel đang truy vấn TSDB nào. Một counter được xuất qua OTLP chưa chắc có mặt tại một Prometheus chỉ scrape `/actuator/prometheus` của service khác.
+When a system uses both models, avoid confusing which TSDB a panel queries. A counter exported over OTLP may not exist in a Prometheus instance that only scrapes `/actuator/prometheus` on other services.
 
-### 6.2. Kiểm truy vấn thô trước khi vào panel
+### 6.2. Test Raw Queries Before Editing Panels
 
-Khi sử dụng backend tương thích Prometheus, bắt đầu bằng một tên series **đã nhìn thấy thực tế trong backend**. Ví dụ nếu probe được lưu dưới tên `demo_telemetry_probe_total`:
+When using a Prometheus-compatible backend, start with a series name **actually observed in the backend**. For example, if the probe is stored as `demo_telemetry_probe_total`:
 
 ```promql
 demo_telemetry_probe_total
 ```
 
-Sau đó kiểm không lọc và lọc từng chiều:
+Then inspect unfiltered and filter one dimension at a time:
 
 ```promql
 sum by (job, instance) (demo_telemetry_probe_total)
 ```
 
-Nếu tập dữ liệu thực sự có nhãn `module` thì có thể thử:
+If the dataset actually carries a `module` label, try:
 
 ```promql
 sum by (module) (demo_telemetry_probe_total)
 ```
 
-Chỉ sau khi thấy series mới thêm selector của service/environment/module. Không khẳng định mọi exporter tự thêm `service`, `environment` hoặc `module`; tên label phải xuất phát từ chính kết quả backend.
+Only add service/environment/module selectors after seeing the raw series. Never assume every exporter attaches `service`, `environment`, or `module`; label names must come from actual backend output.
 
-Với counter biến thiên, thường dùng `rate()` hoặc `increase()` để tránh hiểu giá trị tích lũy như tốc độ:
+For monotonically increasing counters, usually use `rate()` or `increase()` instead of reading cumulative totals as rates:
 
 ```promql
 rate(demo_telemetry_probe_total[5m])
@@ -313,55 +313,55 @@ rate(demo_telemetry_probe_total[5m])
 increase(demo_telemetry_probe_total[15m])
 ```
 
-Nếu chỉ có **một sample** trong khoảng cần tính rate, một truy vấn tốc độ có thể rỗng. Cần xét scrape interval và ít nhất hai điểm dữ liệu đủ điều kiện. Khi kiểm event thưa, thử khoảng dài hơn và dùng truy vấn tức thời/thô để xác nhận tồn tại series. Không tạo lưu lượng giả trên production để “làm đẹp” biểu đồ.
+If only **one sample** exists inside the rate window, a rate query can return empty. Account for the scrape interval and at least two eligible data points. For sparse events, try a longer window and use an instant/raw query to confirm the series exists. Never generate fake production traffic just to "fill in" charts.
 
-### 6.3. Tên và nhãn sau khi export có thể đổi
+### 6.3. Names and Labels May Change After Export
 
-Một meter logic Micrometer có tên dấu chấm có thể xuất qua Prometheus thành tên dùng gạch dưới và hậu tố theo kiểu instrument. Với event metrics của Spring Modulith, một số phiên bản có meter theo module/loại event hoặc tags chuyên biệt. Cần kiểm **tên meter trong JVM**, **tên ở backend** và **selector đang dùng trong panel**, vì chúng không mặc định trùng nhau.
+A dot-separated Micrometer logical meter name may export to Prometheus with underscores and instrument-specific suffixes. For Spring Modulith event metrics, some versions emit per-module/event-type meters or specialized tags. Check the **JVM meter name**, **backend name**, and **panel selector**, because they do not match by default.
 
-| Nguồn | Ví dụ minh họa | Điểm cần kiểm |
+| Source | Illustrative Example | What to Verify |
 |---|---|---|
-| Meter logic | `module.events.published` | Meter có thật và tăng khi publish event? |
-| Prometheus metric name | `module_events_published_total` | Đây có đúng tên trong backend hiện tại không? |
-| Label thuộc tính module | `module_identifier="orders"` | Exporter có tạo label này không, hay tên khác? |
-| Label nguồn phát | `job="shop-api"` | Job scrape có đúng hay service chỉ có resource attribute? |
-| Môi trường | `deployment_environment="staging"` | Dữ liệu có thực sự mang nhãn này không? |
+| Logical meter | `module.events.published` | Does the meter exist and increment on event publish? |
+| Prometheus metric name | `module_events_published_total` | Is this the exact name in the current backend? |
+| Module attribute label | `module_identifier="orders"` | Does the exporter produce this label, or another name? |
+| Producer source label | `job="shop-api"` | Is the scrape job right, or is service only a resource attribute? |
+| Environment | `deployment_environment="staging"` | Does the data actually carry this label? |
 
-Dòng ở bảng là **hình thức khả dĩ**, không phải lời hứa về schema của một phiên bản Spring Modulith. Với trường hợp lỗi, hãy lấy một sample thực tế từ backend và copy đúng tên nhãn vào truy vấn; chỉ đổi một selector mỗi lần.
+Rows in this table are **possible shapes**, not schema guarantees for any single Spring Modulith version. When troubleshooting, fetch an actual sample from the backend and copy the exact label names into the query, changing one selector at a time.
 
-### 6.4. Temporality, histogram và độ phân giải
+### 6.4. Temporality, Histograms, and Resolution
 
-Khi xuất metrics qua OTLP hoặc chuyển từ registry này sang registry khác, lưu ý:
+When exporting metrics over OTLP or converting between registries, watch for:
 
-- Counter dùng **cumulative** hay **delta temporality** và backend có diễn giải đúng không.
-- Đơn vị của timer/latency (seconds, milliseconds) có nhất quán giữa instrument, exporter và panel không.
-- Histogram buckets, quantiles và aggregation có tồn tại với cấu hình thực tế không.
-- Scrape interval, remote-write delay, query range step, min interval và retention có khiến dữ liệu bị làm thưa không.
-- Processor drop/filter/attribute transform có đổi tên label hoặc loại bỏ metrics mà dashboard dùng không.
+- Whether counters use **cumulative** or **delta temporality** and whether the backend interprets it properly.
+- Whether timer/latency units (seconds, milliseconds) align across instrumenter, exporter, and panel.
+- Whether histogram buckets, quantiles, and aggregations exist under the active configuration.
+- Whether scrape interval, remote-write delay, query range step, min interval, and retention make data too sparse.
+- Whether drop/filter/attribute-transform processors rename labels or strip metrics used by the dashboard.
 
-Nếu query thô có sample nhưng một phép tính histogram hoặc percentile không có dữ liệu, vấn đề có thể ở **kiểu metric và công thức** chứ không phải backend chưa nhận.
+If raw queries return samples while a histogram or percentile calculation yields nothing, the fault likely lies in **metric type and formula** rather than unreceived data.
 
-## 7. Traces: có spans ở backend nhưng không tìm được
+## 7. Traces: Spans Exist in Backend Yet Cannot Be Found
 
-Một trace không phải một metric time series. Backend trace thường tìm theo **trace ID**, **service/resource attributes**, **span name** và thời gian. Thủ tục điều tra cần khác với PromQL.
+A trace is not a metric time series. Trace backends are typically searched by **trace ID**, **service/resource attributes**, **span name**, and time range. The investigation procedure differs from PromQL.
 
-### 7.1. Lấy một trace ID cụ thể
+### 7.1. Grab a Specific Trace ID
 
-Trong một yêu cầu thử có trace và log correlation đúng, ghi lại trace ID từ log được phép truy cập hoặc response/tracing UI. Tra cứu trực tiếp **bằng trace ID** trong backend của đúng tenant. Nếu có kết quả, xác định:
+During a test request with working trace and log correlation, capture a trace ID from authorized logs or response/tracing UI. Look it up **directly by trace ID** in the right tenant's backend. If found, determine:
 
-1. Trace thuộc `service.name` nào và environment nào?
-2. Spans có thời gian bắt đầu/kết thúc nằm trong khoảng dashboard đang lọc không?
-3. Có span thể hiện tương tác module Spring Modulith hay chỉ có HTTP/server/database spans?
-4. Span name và thuộc tính module thực tế là gì?
-5. Có lỗi, status hoặc thuộc tính riêng khiến dashboard loại trace không?
+1. Which `service.name` and environment does the trace belong to?
+2. Do span start/end timestamps fall inside the dashboard's filter window?
+3. Are there spans representing Spring Modulith module interactions, or only HTTP/server/database spans?
+4. What are the actual span names and module attributes?
+5. Are there errors, statuses, or custom attributes causing the dashboard to exclude the trace?
 
-Nếu tìm bằng trace ID thấy trace nhưng bảng liệt kê service hoặc panel không thấy, xem lại **index/query/filter/variable** và thời gian. Nếu không tìm thấy cả trace ID, phải điều tra sampling, exporter, tenant, retention và indexing trước.
+If searching by trace ID finds the trace while the service table or panel does not, check **indexing/queries/filters/variables** and time range. If not even the trace ID is found, investigate sampling, exporter, tenant, retention, and indexing first.
 
-### 7.2. Sai khác giữa resource và span attributes
+### 7.2. Differences Between Resource and Span Attributes
 
-Trong OpenTelemetry, `service.name` thường là **resource attribute**. Thuộc tính mô tả application module có thể nằm trên **span attributes**, tùy Spring Modulith instrumentation và exporter. Backend trace có thể cho phép lọc theo cả hai, nhưng cú pháp truy vấn và indexing khác nhau.
+In OpenTelemetry, `service.name` is typically a **resource attribute**. Attributes describing the application module may live on **span attributes**, depending on Spring Modulith instrumentation and the exporter. Trace backends may allow filtering on both, though query syntax and indexing differ.
 
-Ví dụ mô tả (không phải truy vấn chuẩn của mọi backend):
+Descriptive example (not standard query syntax for every backend):
 
 ```text
 Resource:
@@ -373,20 +373,20 @@ Span:
   module.invocation-type = bean
 ```
 
-Nếu panel lọc `service="orders"` với giả định mỗi module Spring Modulith là một microservice, nó có thể luôn No data. Các module chạy **trong cùng tiến trình ứng dụng** có thể chia sẻ `service.name=shop-api`; định danh module là một chiều thông tin riêng. Hãy tìm metadata thực tế và dùng đúng trường mà backend hỗ trợ.
+If a panel filters `service="orders"` assuming each Spring Modulith module is a microservice, it can always return No data. Modules running **inside the same application process** share `service.name=shop-api`; module identifier is a separate dimension. Inspect live metadata and query using the exact fields supported by your backend.
 
-### 7.3. Sampling và trace thiếu spans
+### 7.3. Sampling and Traces Missing Spans
 
-- **Head sampling:** request có thể bị bỏ trước khi spans được xuất. Không thấy trace của một request đơn lẻ chưa đủ chứng minh exporter hỏng.
-- **Tail sampling:** collector/backend có thể quyết định giữ hoặc bỏ trace sau khi thu thập; receiver vẫn có thể log nhận spans nhưng cuối cùng không lưu trace.
-- **Partial trace:** một số spans tới backend, spans của module con hoặc listener không tới. Cần kiểm instrumentation và context propagation.
-- **Retention/indexing delay:** trace được ingest nhưng đã quá hạn lưu hoặc chưa hiển thị ngay ở search index.
+- **Head sampling:** requests may be dropped before spans are exported. Missing a trace for one single request does not prove the exporter is broken.
+- **Tail sampling:** the collector/backend may decide to keep or drop a trace after collection; receivers can log accepted spans yet never persist the trace.
+- **Partial trace:** some spans reach the backend while child module or listener spans do not. Check instrumentation and context propagation.
+- **Retention/indexing delay:** the trace was ingested, yet already expired or is not yet visible in search indices.
 
-Trong lab được kiểm soát có thể tăng sampling để chẩn đoán. Không chuyển production lên 100% sampling lâu dài nếu chưa đánh giá chi phí, lưu trữ và dữ liệu nhạy cảm.
+In controlled labs, raise sampling to diagnose. Do not leave production at 100% sampling long-term without evaluating cost, storage, and sensitive data exposure.
 
-## 8. Context propagation và event listener bất đồng bộ
+## 8. Context Propagation and Async Event Listeners
 
-Spring Modulith giúp quan sát tương tác giữa các module bằng instrumentation phù hợp, nhưng nếu event listener chạy trên thread khác, trace context của request ban đầu có thể không đi theo nếu executor không được cấu hình chuyển context.
+Spring Modulith helps observe cross-module interactions when appropriately instrumented, yet if an event listener runs on another thread, the originating request's trace context may not follow unless the executor is configured to propagate context.
 
 ```mermaid
 sequenceDiagram
@@ -401,20 +401,20 @@ sequenceDiagram
     Orders->>Exec: dispatch OrderPlaced
     Exec->>Events: @Async event listener
     Events->>Trace: module/listener span
-    Note over Trace: Có thể rời trace nếu mất context
+    Note over Trace: May split trace if context is lost
 ```
 
-### 8.1. Đọc dấu hiệu trên backend
+### 8.1. Interpreting Backend Symptoms
 
-| Kết quả | Khả năng |
+| Result | Likely Cause |
 |---|---|
-| Có trace của API request, không có span listener | Listener không chạy, không được instrument, span bị drop hoặc exporter thiếu |
-| Listener có span nhưng khác trace ID | Context không được propagate hoặc event async chủ động tách trace |
-| Listener cùng trace ID nhưng không có parent phù hợp | Cơ chế propagation hoặc quan hệ span chưa đúng |
-| Cả API lẫn listener đều không có trace | Sampling, instrumentation, exporter, tenant hoặc query |
-| Metric publish có dữ liệu nhưng thiếu listener span | Publish không đồng nghĩa xử lý listener; kiểm bean/transaction/async |
+| API request trace exists, listener span missing | Listener never ran, uninstrumented, span dropped, or missing exporter |
+| Listener has a span, different trace ID | Context not propagated, or async event intentionally starts a new trace |
+| Listener shares trace ID, missing proper parent | Propagation mechanism or span relationship misconfigured |
+| Neither API nor listener has traces | Sampling, instrumentation, exporter, tenant, or query |
+| Publish metric has data, listener span missing | Publish does not equal listener execution; check bean/transaction/async |
 
-Spring Framework có hỗ trợ `ContextPropagatingTaskDecorator` trên các phiên bản tương thích. Ví dụ executor phục vụ một listener bất đồng bộ trong **môi trường phù hợp**:
+Spring Framework supports `ContextPropagatingTaskDecorator` on compatible releases. Example executor for an async listener in a **compatible environment**:
 
 ```java
 package com.acme.shop.config;
@@ -443,41 +443,41 @@ class AsyncConfig {
 }
 ```
 
-Để listener sử dụng executor này, ứng dụng phải cấu hình đúng `@Async("moduleEventsExecutor")` hoặc event dispatch mechanism tương ứng. Đoạn mã **chỉ khai báo executor**, không tự chuyển toàn bộ listener sang async, không thay thế việc thêm Micrometer Context Propagation/Tracing và exporter. Với Spring Modulith event publication registry hoặc `@ApplicationModuleListener`, cần đối chiếu đúng cơ chế execution của phiên bản đang chạy.
+For listeners to use this executor, the app must specify `@Async("moduleEventsExecutor")` or wire the corresponding event dispatch mechanism. This snippet **only defines an executor**; it does not automatically make all listeners async, nor replace adding Micrometer Context Propagation/Tracing and exporters. With Spring Modulith's event publication registry or `@ApplicationModuleListener`, verify the exact execution mechanism of your running release.
 
-Đừng sửa context propagation khi bằng chứng chỉ ra panel đang lọc sai data source. Đầu tiên phải chứng minh listener có chạy và trace đã đến backend.
+Do not alter context propagation when evidence shows a panel simply filters the wrong data source. First prove the listener ran and traces arrived at the backend.
 
-## 9. Backend có dữ liệu nhưng panel No data: kiểm dashboard từ ngoài vào trong
+## 9. Backend Has Data, Panel Shows No Data: Inspect Dashboard Outside-In
 
-Khi query API hoặc màn hình Explore đã cho thấy sample/span thực tế, phần lớn công việc còn lại ở lớp truy vấn và hiển thị.
+Once the Query API or Explore view displays real samples/spans, most remaining work lies in the query and presentation layers.
 
-### 9.1. Kiểm data source và tenant
+### 9.1. Check Data Source and Tenant
 
-Dashboard có thể trỏ nhầm data source:
+A dashboard may point to the wrong data source:
 
-- Metrics panel dùng data source staging, trong khi service gửi metrics vào production.
-- Trace panel truy vấn hệ metrics thay vì hệ trace, hoặc chọn nhầm cluster.
-- Tên data source trên UI giống nhau nhưng UID hoặc credentials khác nhau.
-- Data source dùng organization/project/tenant khác với nơi backend đã nhận dữ liệu.
-- Query của người vận hành và query của dashboard chạy với token/quyền khác nhau.
+- A metrics panel uses the staging data source while the service sends metrics to production.
+- A trace panel queries a metrics backend instead of a trace backend, or selects the wrong cluster.
+- Data source UI names match, yet UIDs or credentials differ.
+- The data source targets a different organization/project/tenant than where the backend ingested data.
+- The operator's query and the dashboard query run under different tokens/permissions.
 
-**Thử nghiệm tối thiểu:** mở Explore (hoặc query API tương ứng) **với đúng data source và danh tính truy vấn của dashboard**. Nếu Explore khác cấu hình panel, kết quả Explore thành công chưa đủ kết luận.
+**Minimal test:** open Explore (or the corresponding Query API) **using the exact data source and query identity of the dashboard**. If Explore uses different settings than the panel, a successful Explore query is inconclusive.
 
-### 9.2. Kiểm time range và timezone
+### 9.2. Check Time Range and Timezone
 
-Các nguyên nhân điển hình:
+Typical causes:
 
-- Dashboard đang chọn 5 phút gần nhất nhưng event chỉ xảy ra 30 phút trước.
-- Panel có **relative time override** nên không dùng chung range với toàn dashboard.
-- Clock skew hoặc timestamp của telemetry sai (ví dụ timestamp ở tương lai, tính sai mili-giây/giây).
-- Timezone trình duyệt và UTC gây nhầm lúc đối chiếu log, dù timestamp thực dùng cùng mốc.
-- Backend có ingestion delay hoặc đã loại dữ liệu vì retention/late arrival.
+- The dashboard selects the last 5 minutes while the event occurred 30 minutes ago.
+- The panel has a **relative time override** ignoring the dashboard-wide range.
+- Clock skew or wrong telemetry timestamps (e.g., future timestamps, millisecond/second confusion).
+- Browser timezone vs. UTC causes confusion when matching logs, even with identical underlying timestamps.
+- Backend ingestion lag, or data dropped due to retention/late arrival.
 
-Hãy dùng một khoảng thời gian **tuyệt đối** bao phủ lần phát event hoặc trace đã biết. Nếu kết quả xuất hiện, chuyển sang kiểm time filter, step và chính sách dữ liệu đến trễ.
+Use an **absolute** time window covering the known event publication or trace. If results appear, inspect time filters, step intervals, and late-arrival policies.
 
-### 9.3. Kiểm variables và label selectors
+### 9.3. Check Variables and Label Selectors
 
-Một panel kiểu Prometheus có thể vô tình lọc:
+A Prometheus-style panel might inadvertently filter:
 
 ```promql
 sum(
@@ -490,7 +490,7 @@ sum(
 )
 ```
 
-Đây là **truy vấn minh họa**, chỉ chạy nếu metric và các labels này thật sự tồn tại. Nếu backend có sample như sau:
+This is an **illustrative query** that only returns data if this metric and these labels actually exist. If the backend holds a sample like:
 
 ```text
 metric: module_events_published_total
@@ -500,13 +500,13 @@ labels:
   deployment_environment="staging"
 ```
 
-thì panel không khớp vì:
+then the panel fails to match because:
 
-1. `service` không phải nhãn thực trong ví dụ.
-2. `environment=prod` không tương ứng `deployment_environment=staging`.
-3. `orders` là **module**, không phải service name.
+1. `service` is not an actual label in the example.
+2. `environment=prod` does not match `deployment_environment=staging`.
+3. `orders` is the **module**, not the service name.
 
-Bắt đầu lại từ query thô, rồi thêm một filter mỗi lần. Ví dụ sửa **chỉ theo dữ liệu minh họa ở trên**:
+Start over from a raw query and add one filter at a time. Fixed example **strictly for the illustrative sample above**:
 
 ```promql
 sum by (module_identifier) (
@@ -520,37 +520,37 @@ sum by (module_identifier) (
 )
 ```
 
-Khi dùng dashboard variables, kiểm giá trị cụ thể mà `$service`, `$module`, `$env` được thay thế. Với biến hỗ trợ nhiều giá trị, thường cần toán tử regex `=~` thay vì so bằng `=`, nhưng phải chọn theo ngữ nghĩa và cú pháp của data source.
+When using dashboard variables, inspect the exact expanded values of `$service`, `$module`, and `$env`. Multi-value variables typically require regex matching `=~` instead of `=`, chosen according to your data source's syntax and semantics.
 
-**Lưu ý:** các tên metric và nhãn trong đoạn ví dụ chỉ được dùng để minh họa quan hệ mismatch. Không lấy chúng làm cấu hình mặc định cho mọi hệ Spring Modulith.
+**Note:** metric and label names in these snippets solely illustrate mismatch relationships. Never treat them as default configuration across all Spring Modulith systems.
 
-### 9.4. Kiểm panel transformations và aggregation
+### 9.4. Check Panel Transformations and Aggregations
 
-Ngay cả khi query trả dữ liệu, panel vẫn có thể rỗng do:
+Even when the query returns data, a panel can still be blank because:
 
-- Transformations loại hết các field hoặc áp bộ lọc sau query.
-- Chọn field name sai sau khi `sum by(...)` làm thay đổi tập labels.
-- Legend template tham chiếu label không tồn tại.
-- Panel đang hiển thị histogram/heatmap nhưng dữ liệu thực là counter hoặc gauge.
-- Panel sử dụng threshold, null-value handling hoặc expression phụ thuộc một query khác bị lỗi.
-- Range step/min interval hoặc `rate()` window không phù hợp với scrape interval.
-- Query trả dữ liệu nhưng một join trên labels giữa hai query không tìm được cặp khớp.
+- Transformations drop all fields or apply post-query filters.
+- Wrong field name selected after `sum by(...)` changed the label set.
+- Legend template references a nonexistent label.
+- Panel is configured for histogram/heatmap while actual data is a counter or gauge.
+- Panel relies on thresholds, null-value handling, or an expression referencing another failing query.
+- Range step/min interval or `rate()` window mismatches scrape interval.
+- Queries return data, yet a label join between two queries finds no matching pairs.
 
-Dùng Query Inspector (hoặc công cụ tương đương) để xem **request, response/raw series và lỗi của panel**. Tạm bỏ transformations, kiểm một query đơn giản, sau đó thêm lại từng thành phần. Không cần sửa exporter khi backend đã trả sample đúng cho chính query thô.
+Use Query Inspector (or equivalent) to view the **request, response/raw series, and panel errors**. Temporarily remove transformations, test a minimal query, then re-add components one by one. There is no need to touch the exporter once the backend returns right samples for the raw query.
 
-## 10. Trường hợp mô phỏng: counter đã lưu, dashboard lọc nhầm
+## 10. Simulated Case: Counter Stored, Dashboard Filters Wrong Labels
 
-### 10.1. Triệu chứng
+### 10.1. Symptom
 
-Trong một đợt phát hành:
+During a release:
 
-- Ứng dụng `shop-api` chạy Spring Boot và Spring Modulith.
-- `/actuator/modulith` có module `orders`.
-- Collector báo nhận dữ liệu, backend metrics có sample mới trong Explore.
-- Panel `Orders published events` vẫn No data.
-- Người phát triển vừa đổi bộ labels trên dashboard sau nâng cấp exporter.
+- `shop-api` runs Spring Boot and Spring Modulith.
+- `/actuator/modulith` shows module `orders`.
+- Collector reports ingested data, and the metrics backend shows fresh samples in Explore.
+- Panel `Orders published events` still shows No data.
+- A developer updated dashboard labels after upgrading the exporter.
 
-Giả sử backend có đúng sample minh họa:
+Suppose the backend holds this exact illustrative sample:
 
 ```text
 module_events_published_total{
@@ -560,7 +560,7 @@ module_events_published_total{
 } 42
 ```
 
-Trong khi panel đang tìm:
+Meanwhile, the panel queries:
 
 ```promql
 module_events_published_total{
@@ -569,75 +569,75 @@ module_events_published_total{
 }
 ```
 
-### 10.2. Quy trình tìm nguyên nhân
+### 10.2. Root-Cause Investigation Flow
 
-| Thao tác | Quan sát | Kết luận |
+| Action | Observation | Conclusion |
 |---|---|---|
-| Gọi query không filter theo tên metric | Có series | Backend và query API trả được dữ liệu |
-| Thêm `service="orders"` | No data | Selector này không khớp các label thực |
-| Xem sample ở Explore | Có `job="shop-api"`, `module_identifier="orders"` | Panel nhầm module với service |
-| Thêm `environment="staging"` | No data | Tên label môi trường khác |
-| Thay selector bằng nhãn thực tế | Có series | Lỗi ở dashboard query/variables |
-| Mở lại panel sau cập nhật query | Biểu đồ xuất hiện với cùng time range | Xác nhận nguyên nhân đã được sửa |
+| Query by metric name without filters | Series exists | Backend and Query API return data |
+| Add `service="orders"` | No data | Selector does not match actual labels |
+| Inspect sample in Explore | Has `job="shop-api"`, `module_identifier="orders"` | Panel confused module with service |
+| Add `environment="staging"` | No data | Environment label name differs |
+| Replace selectors with actual labels | Series exists | Bug is in dashboard query/variables |
+| Re-open panel after updating query | Chart renders in same time range | Confirms root cause is fixed |
 
-**Nguyên nhân gốc:** dashboard sử dụng schema nhãn cũ và coi module identifier là service. Dữ liệu vẫn được lưu bình thường; query lọc bỏ tất cả series.
+**Root cause:** the dashboard used an outdated label schema and treated the module identifier as a service name. Data was stored normally; the query filtered out all series.
 
-**Sửa:** cập nhật truy vấn và dashboard variables theo labels đã xác minh từ backend, kiểm lại data source và time range. Ghi nhận schema metric/labels đã phê duyệt để CI hoặc quy trình nâng cấp kiểm tra khi thay exporter, không hard-code kết quả một lần thăm dò thành quy tắc vĩnh viễn.
+**Fix:** update queries and dashboard variables to match backend-verified labels, and re-verify data source and time range. Document the approved metric/label schema so CI or upgrade checklists verify it on exporter updates, rather than hardcoding one ad-hoc probe into a permanent rule.
 
-### 10.3. Xác nhận sau sửa
+### 10.3. Post-Fix Verification
 
-1. Thử một query thô trả sample thật trong Explore với đúng data source/tenant.
-2. Chạy query của panel với cùng time range và ghi lại một kết quả có dữ liệu.
-3. Kiểm dashboard panel hiển thị và mọi variable cần thiết có giá trị hợp lệ.
-4. Đối chiếu một lần publish event có kiểm soát với mức tăng counter trong backend (lưu ý độ trễ scrape và aggregation).
-5. Kiểm trace một use case liên module riêng biệt nếu mục tiêu màn hình còn bao gồm tracing; metrics xuất hiện không tự chứng minh tracing đã hoạt động.
+1. Run a raw query returning real samples in Explore under the right data source/tenant.
+2. Run the panel query over the same time range and capture a non-empty result.
+3. Verify the dashboard panel renders and all needed variables hold valid values.
+4. Correlate one controlled event publication with a backend counter increase (accounting for scrape lag and aggregation).
+5. Verify a cross-module trace if the screen also covers tracing; appearing metrics do not prove tracing works.
 
-## 11. Playbook phân loại sự cố theo bằng chứng
+## 11. Evidence-Based Incident Triage Playbook
 
 ```mermaid
 flowchart TD
-    A["Dashboard No data"] --> B{"Query thô vào<br/>backend đúng tenant có dữ liệu?"}
-    B -- "Có" --> C["Kiểm data source/panel:<br/>time range, labels, variables,<br/>transforms, query expression"]
-    B -- "Không" --> D{"Backend ingest chứng minh<br/>đã lưu/query được dữ liệu?"}
-    D -- "Không rõ" --> E["Kiểm collector processors,<br/>exporter, backend indexing,<br/>retention và quyền query"]
-    D -- "Không" --> F{"Ứng dụng tạo sample/span?"}
-    F -- "Không" --> G["Kiểm instrumentation,<br/>event thật, profile, bean,<br/>sampling, module detection"]
-    F -- "Có" --> H["Kiểm scrape/push,<br/>network, tenant, drop/filter"]
-    D -- "Có nhưng chưa query được" --> E
-    C --> I["Sửa từng giả thuyết<br/>và kiểm lại đầu cuối"]
+    A["Dashboard No data"] --> B{"Raw query in right<br/>tenant returns data?"}
+    B -- "Yes" --> C["Check data source/panel:<br/>time range, labels, variables,<br/>transforms, query expression"]
+    B -- "No" --> D{"Backend ingest proves<br/>data stored/queryable?"}
+    D -- "Unclear" --> E["Check collector processors,<br/>exporter, backend indexing,<br/>retention, and query permissions"]
+    D -- "No" --> F{"App produces sample/span?"}
+    F -- "No" --> G["Check instrumentation,<br/>real events, profile, beans,<br/>sampling, module detection"]
+    F -- "Yes" --> H["Check scrape/push,<br/>network, tenant, drop/filter"]
+    D -- "Yes but not queryable" --> E
+    C --> I["Fix one hypothesis<br/>and verify end to end"]
     E --> I
     G --> I
     H --> I
 ```
 
-Bảng điều tra nhanh:
+Quick diagnostic table:
 
-| Triệu chứng | Khả năng cao | Bước xác minh tiếp |
+| Symptom | High Probability | Next Verification Step |
 |---|---|---|
-| `/actuator/prometheus` có sample, backend không có | Scrape target, service discovery, registry/export | Kiểm target và query không filter tại backend |
-| Collector có nhận OTLP, backend không tìm thấy | Processor drop, exporter retry/error, tenant, storage/index | Kiểm pipeline counters và backend query API |
-| Backend query được nhưng panel rỗng | Time range, data source, selectors, variables, transforms | Copy query vào Explore cùng data source |
-| Chỉ panel `orders` rỗng | Nhãn module/service, không có event gần đây | Query thô toàn bộ series, so labels |
-| Metric publish có nhưng metric xử lý không có | Listener không chạy, meter khác, bean condition | Kiểm kết quả nghiệp vụ/bean/transaction |
-| Traces HTTP có, module spans thiếu | Instrumentation/range/sampling hoặc API boundary | Kiểm runtime module model và span attributes |
-| Trace listener khác trace ID | Context propagation hoặc async dispatch | Kiểm executor và cơ chế chuyển context |
-| Có trace ID nhưng search không tìm theo service | Resource mapping, index/filter, time | Truy vấn trực tiếp ID và kiểm resource attrs |
-| Panel rate rỗng dù counter có giá trị | Quá ít sample trong cửa sổ rate | Tăng test window, so scrape interval |
-| Một nhóm người thấy, nhóm khác không | Tenant/org, permissions, dashboard data source | So danh tính query và policy quyền |
+| `/actuator/prometheus` has sample, backend lacks it | Scrape target, service discovery, registry/export | Check target and unfiltered backend query |
+| Collector receives OTLP, backend cannot find it | Processor drop, exporter retry/error, tenant, storage/index | Check pipeline counters and backend query API |
+| Backend query works, panel empty | Time range, data source, selectors, variables, transforms | Copy query into Explore on same data source |
+| Only `orders` panel empty | Module/service labels, no recent events | Query all raw series, compare labels |
+| Publish metric exists, processing metric missing | Listener didn't run, different meter, bean condition | Check business outcome/beans/transactions |
+| HTTP traces exist, module spans missing | Instrumentation/range/sampling or API boundary | Check runtime module model and span attributes |
+| Listener trace has different trace ID | Context propagation or async dispatch | Check executor and context transfer mechanism |
+| Trace ID exists, service search misses it | Resource mapping, index/filter, time | Query directly by ID and inspect resource attrs |
+| Rate panel empty despite counter values | Too few samples in rate window | Widen test window, compare scrape interval |
+| One team sees data, another does not | Tenant/org, permissions, dashboard data source | Compare query identities and permission policies |
 
-## 12. Phân biệt lỗi telemetry với lỗi nghiệp vụ của Spring Modulith
+## 12. Distinguish Telemetry Bugs from Spring Modulith Business Bugs
 
-Spring Modulith mô hình hóa application modules và cung cấp công cụ xác minh kiến trúc. Khi sự cố xảy ra, cần phân biệt:
+Spring Modulith models application modules and provides architecture verification tools. When incidents occur, distinguish:
 
-1. **Module không có trong model:** xem application root package, cách phát hiện module, `@ApplicationModule` và các dependency dùng tại runtime.
-2. **Module có trong model nhưng không có tương tác:** có thể chưa có request/event nào kích hoạt API; xác minh bằng một luồng nghiệp vụ có kiểm soát.
-3. **Module có tương tác nhưng không được instrument:** kiểm dependency observability, class/bean được instrument và giới hạn proxy/AOP.
-4. **Có span/meter trong JVM nhưng chưa tới backend:** kiểm scrape/exporter/collector và khả năng drop/sampling.
-5. **Dữ liệu đã vào backend nhưng dashboard không hiển thị:** kiểm query/UI layer như phần 9 và 10.
+1. **Module absent from model:** check root application package, module detection, `@ApplicationModule`, and runtime dependencies.
+2. **Module in model, zero interactions:** perhaps no request/event triggered its API yet; verify with a controlled business flow.
+3. **Module interacts, not instrumented:** check observability dependencies, instrumented classes/beans, and proxy/AOP limits.
+4. **Spans/meters exist in JVM, never reach backend:** check scrape/exporter/collector and potential drops/sampling.
+5. **Data reached backend, dashboard hides it:** check query/UI layers as in Sections 9 and 10.
 
-**Module graph ≠ runtime call graph.** Diagram từ `Documenter` cho biết dependency và ranh giới tĩnh; trace thể hiện những lời gọi đã thực sự chạy. Một cạnh trên module graph không bảo đảm lúc nào cũng có span tương ứng.
+**Module graph ≠ runtime call graph.** Diagrams from `Documenter` show static dependencies and boundaries; traces show calls that actually executed. An edge on the module graph does not guarantee a corresponding span always exists.
 
-Ví dụ tạo tài liệu từ source trong test:
+Example generating docs from source in a test:
 
 ```java
 package com.acme.shop;
@@ -663,28 +663,28 @@ class ModuleDocumentationTests {
 }
 ```
 
-Nếu tên module/ID được đổi khi refactor, một dashboard hard-code label cũ có thể No data dù instrumentation vẫn hoạt động. Khi đổi package hoặc cấu hình phát hiện module, cần so artifact diagram/Actuator cùng schema telemetry và dashboard variables.
+If a module name/ID changes during refactoring, a dashboard hardcoding the old label can show No data even while instrumentation works. When changing packages or module detection settings, compare diagram/Actuator artifacts alongside telemetry schemas and dashboard variables.
 
-## 13. Hướng xử lý khi sự cố gắn với phiên bản hoặc cấu hình
+## 13. Handling Version- or Config-Related Incidents
 
-Một bản nâng cấp Spring Boot, Spring Modulith, Micrometer hoặc exporter có thể thay đổi tên meter, hệ tag, trace resource attributes hoặc cách tự động cấu hình. Thay vì sửa dashboard theo cảm tính, thực hiện một bản so sánh có hệ thống:
+A Spring Boot, Spring Modulith, Micrometer, or exporter upgrade can alter meter names, tag sets, trace resource attributes, or auto-configuration behavior. Instead of guessing dashboard edits, build a systematic comparison:
 
-| Thành phần | Trước nâng cấp | Sau nâng cấp | Cần xác minh |
+| Component | Before Upgrade | After Upgrade | What to Verify |
 |---|---|---|---|
-| Module identifiers | Baseline từ `ApplicationModules` | Model bản mới | ID và ranh giới có thay không? |
-| Meter names/types | Danh sách meter có dữ liệu | Danh sách hiện tại | Counter/histogram/timer có đổi schema? |
-| Metric label keys | Snapshot label keys đã phê duyệt | Query backend hiện tại | Label nào đổi tên hoặc bị loại? |
-| Trace resource attributes | `service.name`, environment | Resource dữ liệu mới | Có còn nhất quán? |
-| Span attributes | Tên module, invocation type | Span mới | Query đang chọn đúng field? |
-| Collector pipeline | Receiver/processor/exporter | Cấu hình đích | Có filter/transform/tenant thay đổi? |
-| Dashboard data sources | UID, type, tenant | Cấu hình sau deploy | Có đang query đúng nơi không? |
-| Sampling/retention | Chính sách cũ | Chính sách mới | Có giảm khả năng tìm trace? |
+| Module identifiers | Baseline from `ApplicationModules` | New release model | Did IDs or boundaries change? |
+| Meter names/types | Populated meter list | Current list | Did counter/histogram/timer schemas change? |
+| Metric label keys | Approved label key snapshot | Current backend query | Which labels were renamed or dropped? |
+| Trace resource attributes | `service.name`, environment | New resource data | Still consistent? |
+| Span attributes | Module name, invocation type | New spans | Is query selecting the right fields? |
+| Collector pipeline | Receiver/processor/exporter | Target config | Did filters/transforms/tenants change? |
+| Dashboard data sources | UID, type, tenant | Post-deploy config | Still querying the right target? |
+| Sampling/retention | Old policy | New policy | Reduced trace findability? |
 
-Thông tin nhạy cảm như token, password, private endpoint hoặc customer ID không nên đưa vào snapshot so sánh. Có thể lưu tên key và trạng thái cấu hình đã được xác thực.
+Sensitive data such as tokens, passwords, private endpoints, or customer IDs must never enter comparison snapshots. Record verified key names and configuration states instead.
 
-### 13.1. Mẫu cấu hình và quan sát minh họa
+### 13.1. Illustrative Config and Observation Snippet
 
-Ở môi trường thử nghiệm, Spring Boot có thể expose endpoint metrics nội bộ:
+In a test environment, Spring Boot can expose internal metrics endpoints:
 
 ```yaml
 management:
@@ -697,102 +697,102 @@ management:
       probability: 1.0
 ```
 
-Tuy nhiên, cấu hình này **không tự gửi OTLP traces**. Cần bộ dependency tracing và exporter/collector phù hợp, cùng endpoint/auth/certificate được cấu hình theo phiên bản và môi trường. Tương tự, thêm `prometheus` vào danh sách expose không thay thế việc thêm registry Prometheus và cấu hình scraping.
+However, this config **does not automatically send OTLP traces**. It requires compatible tracing dependencies and exporter/collector settings, with endpoints/auth/certificates matching your version and environment. Likewise, adding `prometheus` to exposure does not substitute for adding the Prometheus registry and configuring scraping.
 
-Đối với một triển khai dùng OpenTelemetry Collector, thay đổi ở processor có thể khiến resource attribute được đổi tên hoặc một nhóm metric bị loại. Khi điều tra, kiểm đường đi **receiver → processors → exporter** và các chỉ số nhận/gửi/bị loại. Chỉ sửa processor khi đã xác định nguyên nhân; bộ lọc có thể tồn tại vì giới hạn bảo mật hoặc cardinality hợp lệ.
+In deployments using OpenTelemetry Collector, processor changes can rename resource attributes or drop metric groups. During investigation, inspect the **receiver → processors → exporter** path and accepted/sent/dropped counts. Edit processors only after confirming root cause; filters may exist for valid security or cardinality limits.
 
-## 14. Thiết kế các phép thử hồi quy telemetry
+## 14. Designing Telemetry Regression Tests
 
-Một bộ thử nghiệm hợp lý cần xác minh nhiều lớp và dùng tên/tập labels từ chính phiên bản đang triển khai:
+A sound test suite verifies multiple layers using names and label sets from the exact deployed version:
 
-| Test | Hành động | Điều kiện đạt |
+| Test | Action | Pass Criterion |
 |---|---|---|
-| Architecture model | Chạy `ApplicationModules.verify()` | Ranh giới module hợp lệ |
-| Modulith runtime metadata | Truy vấn Actuator nội bộ nếu cấu hình | Danh sách module đúng phiên bản deploy |
-| Instrument smoke | Gọi probe meter hoặc một use case | Meter/span được tạo ở ứng dụng |
-| Export/scrape | Kiểm scrape target hoặc collector exporter | Không có lỗi/drop bất thường đối với tín hiệu thử |
-| Metrics backend query | Truy vấn tên metric thật, trước và sau filter | Có series và timestamp phù hợp |
-| Trace ID query | Tạo request có dấu vết và tra theo ID | Trace tìm được đúng tenant khi sampling cho phép |
-| Module trace | Gọi API giữa module cần quan sát | Có span/thuộc tính module đúng thiết kế instrumentation |
-| Dashboard query | Dùng query/panel thực trên đúng data source | Query có dữ liệu với range và variables hợp lệ |
-| Dashboard rendering | Mở panel với test case | Panel vẽ được giá trị, đơn vị và legend đúng |
-| Async propagation | Publish event tới listener async | Kiểm trace linkage theo ngữ nghĩa mong đợi |
-| Error-path | Tạo lỗi có kiểm soát | Telemetry phản ánh trạng thái lỗi, không lộ dữ liệu nhạy cảm |
+| Architecture model | Run `ApplicationModules.verify()` | Valid module boundaries |
+| Modulith runtime metadata | Query internal Actuator if configured | Module list matches deployed version |
+| Instrumentation smoke | Invoke probe meter or single use case | Meter/span created in app |
+| Export/scrape | Check scrape target or collector exporter | No abnormal errors/drops for test signal |
+| Metrics backend query | Query actual metric name, before and after filters | Series and matching timestamps appear |
+| Trace ID query | Trigger traced request and look up by ID | Trace found in right tenant when sampled |
+| Module trace | Call API between observed modules | Module span/attributes match instrumentation design |
+| Dashboard query | Run real query/panel on right data source | Query returns data with valid range and variables |
+| Dashboard rendering | Open panel with test case | Panel renders values, units, and legends properly |
+| Async propagation | Publish event to async listener | Verify trace linkage per expected semantics |
+| Error path | Trigger controlled error | Telemetry reflects error state without leaking sensitive data |
 
-**Nên lưu một “golden query” cho từng panel quan trọng** dưới dạng kiểm chứng có thể tái hiện, gắn với tên metric/labels đã phê duyệt. Khi thay exporter hoặc version instrument, chạy test schema và query trước khi phát hành dashboard mới.
+**Keep a "golden query" for each critical panel** as a reproducible check tied to approved metric/label names. When changing exporters or instrumentation versions, run schema and query tests before releasing updated dashboards.
 
-Với traces lấy mẫu thấp ở production, test trực tiếp phải hiểu chính sách sampling. Một phép thử chỉ mong “trace của request duy nhất luôn có” có thể sai ngay cả khi hệ thống hoạt động đúng. Dùng môi trường test có sampling đủ cho smoke test, hoặc chấp nhận điều kiện kết quả đúng theo cấu hình.
+With low-rate sampling in production, live checks must respect sampling policy. A test expecting "every single request always has a trace" can fail even when the system works properly. Use a test environment with adequate sampling for smoke tests, or evaluate results conditionally based on configuration.
 
-## 15. Quy trình xử lý sự cố trong thực tế
+## 15. Practical Incident Handling Workflow
 
-Áp dụng trình tự sau cho một incident No data:
+Apply this sequence to any No data incident:
 
-1. **Khoanh phạm vi:** xác định panel/datasource/service/module/environment, khoảng thời gian UTC và triệu chứng thật (No data, error query hay field bị ẩn).
-2. **Ghi bằng chứng nhận dữ liệu:** log collector, phản hồi exporter hoặc backend ingest; ghi rõ nhận ở tầng nào. Ưu tiên chứng cứ backend query trả sample/span.
-3. **Truy vấn trực tiếp backend:** bỏ bộ lọc tùy chọn; tìm một series hoặc trace ID thật trong đúng tenant. Nếu không thấy, điều tra ingestion/index/retention.
-4. **Kiểm nguồn dữ liệu nếu backend trống:** test meter/span trong JVM, cấu hình sampling, module detection và đường scrape/OTLP.
-5. **Nếu backend có dữ liệu:** đối chiếu data source UID, time range, query text, template variables, label names, aggregations và transformations của panel.
-6. **Sửa một giả thuyết mỗi lần:** đổi đúng selector hoặc cấu hình đã được chứng minh sai; tránh thay nhiều tầng rồi không biết nguyên nhân.
-7. **Xác minh bằng tín hiệu thực:** ghi raw query kết quả, ảnh panel nếu quy trình cần, request ID/trace ID được phép lưu và kết quả nghiệp vụ.
-8. **Đóng vòng phòng ngừa:** cập nhật metric/label contract, golden query, test và tài liệu triển khai. Phân định owner của ứng dụng, collector, backend và dashboard.
+1. **Scope the issue:** identify panel/datasource/service/module/environment, UTC time window, and exact symptom (No data, query error, or hidden field).
+2. **Capture ingestion evidence:** collector logs, exporter responses, or backend ingest; record which layer received data. Prefer evidence of backend queries returning samples/spans.
+3. **Query backend directly:** drop optional filters; locate a real series or trace ID in the right tenant. If absent, investigate ingestion/indexing/retention.
+4. **Check data source at app if backend is empty:** test meters/spans in the JVM, sampling config, module detection, and scrape/OTLP paths.
+5. **If backend has data:** compare data source UID, time range, query text, template variables, label names, aggregations, and panel transformations.
+6. **Test one hypothesis at a time:** fix only the selector or config proven wrong; avoid modifying multiple layers blindly.
+7. **Verify with real signals:** record raw query output, panel screenshot if required by process, permitted request ID/trace ID, and business outcome.
+8. **Close the prevention loop:** update metric/label contracts, golden queries, tests, and deployment docs. Assign clear owners for app, collector, backend, and dashboards.
 
-### 15.1. Mẫu biên bản sự cố
+### 15.1. Sample Incident Report
 
 ```text
-Incident: Dashboard Orders Events hiển thị No data
-Ứng dụng: shop-api / Spring Modulith
-Module quan sát: orders
-Signal: counter event publication
-Bằng chứng ingest: collector báo exporter thành công (chưa đủ)
-Bằng chứng lưu trữ: backend query trả series và timestamp
+Incident: Dashboard Orders Events displays No data
+Application: shop-api / Spring Modulith
+Observed module: orders
+Signal: event publication counter
+Ingest evidence: collector reported exporter success (insufficient)
+Storage evidence: backend query returned series and timestamps
 Time range: 10:00–10:15 UTC
 Data source/tenant: metrics-staging / team-apps
-Panel query cũ: service="orders", environment="staging"
-Labels thực tế: job="shop-api",
+Old panel query: service="orders", environment="staging"
+Actual labels: job="shop-api",
                module_identifier="orders",
                deployment_environment="staging"
-Root cause: sai nhãn service/environment trong selector
-Fix: đổi panel selectors theo schema backend hiện tại
+Root cause: wrong service/environment labels in selector
+Fix: updated panel selectors to match current backend schema
 Verification: raw query PASS, panel PASS, test event PASS
-Prevention: golden query + review schema label khi nâng exporter
+Prevention: golden query + label schema review on exporter upgrades
 ```
 
-Đây là biên bản **giả lập**. Trong báo cáo thật, nên gắn commit/ảnh triển khai và bằng chứng truy vấn đã ẩn dữ liệu nhạy cảm, không đính kèm token hay payload khách hàng.
+This is a **simulated** report. In real reports, attach commit/deployment image refs and redacted query evidence, never raw tokens or customer payloads.
 
-## 16. Bài tập tình huống
+## 16. Scenario Exercises
 
-**Tình huống A – metrics mất sau khi đổi collector.** JVM có meter, endpoint `/actuator/prometheus` có dữ liệu, collector nhận OTLP traces, nhưng Prometheus dashboard không có metrics. Hãy xác định liệu app thực sự export metrics qua OTLP hay Prometheus scrape, kiểm tra đích lưu trữ của từng signal và hỏi tại sao “collector nhận traces” không chứng minh metrics đã đến Prometheus.
+**Scenario A – metrics lost after switching collector.** JVM has meters, `/actuator/prometheus` has data, collector receives OTLP traces, yet Prometheus dashboards lack metrics. Determine whether the app exports metrics over OTLP or Prometheus scrape, verify each signal's storage target, and explain why "collector receives traces" does not prove metrics reached Prometheus.
 
-**Tình huống B – chỉ trace của module con biến mất.** Trace HTTP có mặt, `/actuator/modulith` nhận diện module con, nhưng không thấy span event listener chạy async. Phân biệt ba giả thuyết: listener không chạy, instrumentation không tạo span, hoặc context propagation bị đứt. Đưa ra phép thử cho từng giả thuyết.
+**Scenario B – only child module traces vanish.** HTTP trace exists, `/actuator/modulith` detects the child module, yet async event listener spans are missing. Distinguish three hypotheses: listener did not run, instrumentation did not create a span, or context propagation broke. Propose tests for each hypothesis.
 
-**Tình huống C – dashboard thỉnh thoảng rỗng.** Counter có các sample cách nhau 60 giây, panel dùng `rate(metric[30s])`. Giải thích vì sao range ngắn có thể không đủ hai sample và đề xuất kiểm tra với cửa sổ phù hợp scrape interval.
+**Scenario C – dashboard intermittently empty.** Counter has samples 60 seconds apart while the panel uses `rate(metric[30s])`. Explain why a short range may lack two samples and propose testing with a window suited to the scrape interval.
 
-**Tình huống D – backend đã có trace ID nhưng UI không tìm theo service.** Khảo sát resource attribute `service.name`, tên environment thực, bộ lọc của panel, query syntax và quyền/tenant. Giải thích tại sao không nên đổi tên application module để chữa lỗi label.
+**Scenario D – backend has trace ID, UI search by service fails.** Investigate `service.name` resource attribute, actual environment name, panel filters, query syntax, and permissions/tenant. Explain why you should not rename an application module to work around a label bug.
 
-**Tình huống E – production có ingest nhưng không ai xem được.** Hệ thống multi-tenant; exporter gửi vào tenant A, dashboard query tenant B. Đề xuất cách đối chiếu tenant/credential có kiểm soát mà không hiển thị token hoặc secret.
+**Scenario E – production ingests data yet nobody can view it.** Multi-tenant system; exporter writes to tenant A while dashboard queries tenant B. Propose a controlled way to compare tenants/credentials without exposing tokens or secrets.
 
-## 17. Checklist trước khi kết luận đã khắc phục
+## 17. Pre-Closure Verification Checklist
 
-- [ ] Đã phân biệt collector nhận batch, backend chấp nhận ingest và backend query trả dữ liệu.
-- [ ] Đã xác nhận đúng signal: metrics, traces hay metadata module.
-- [ ] Có bằng chứng module được Spring Modulith nhận diện nếu cần quan sát tương tác module.
-- [ ] Instrumentation tại JVM tạo meter/span thật với luồng nghiệp vụ có kiểm soát.
-- [ ] Đã kiểm scrape/OTLP pipeline, filter/drop, exporter errors và storage/retention.
-- [ ] Query trực tiếp backend có kết quả trên đúng tenant và time range.
-- [ ] Tên metric, nhãn, resource/span attributes lấy từ dữ liệu thực, không suy đoán.
-- [ ] Dashboard dùng đúng data source, quyền, variables, query và transformations.
-- [ ] Đã kiểm sampling, context propagation nếu vấn đề thuộc tracing/event async.
-- [ ] Có bằng chứng query + panel + hành vi nghiệp vụ sau khi sửa.
-- [ ] Golden query hoặc kiểm thử schema/telemetry được cập nhật để tránh tái phát.
-- [ ] Không expose Actuator nhạy cảm hoặc ghi secrets/PII chỉ để debug.
+- [ ] Distinguished collector batch receipt, backend ingest acceptance, and backend query results.
+- [ ] Confirmed exact signal type: metrics, traces, or module metadata.
+- [ ] Obtained evidence that Spring Modulith detects the module when observing module interactions.
+- [ ] JVM instrumentation generates real meters/spans under a controlled business flow.
+- [ ] Checked scrape/OTLP pipeline, filters/drops, exporter errors, and storage/retention.
+- [ ] Direct backend query returns results in the right tenant and time range.
+- [ ] Metric names, labels, and resource/span attributes come from live data, not guesswork.
+- [ ] Dashboard uses the right data source, permissions, variables, queries, and transformations.
+- [ ] Checked sampling and context propagation if issues involve tracing/async events.
+- [ ] Captured post-fix evidence of query + panel + business behavior.
+- [ ] Updated golden queries or schema/telemetry tests to prevent recurrence.
+- [ ] Did not expose sensitive Actuator endpoints or log secrets/PII solely for debugging.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator và observability của application modules.
-- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): module graph, module canvas và tài liệu từ code.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer và endpoint metrics.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling và cấu hình xuất trace.
-- [OpenTelemetry — Concepts](https://opentelemetry.io/docs/concepts/): telemetry signals, resource attributes và trace/metric pipeline.
-- [Prometheus — Querying basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): selectors, time ranges và truy vấn metrics.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator and observability for application modules.
+- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): module graph, module canvas, and documentation from code.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer and metrics endpoints.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling, and trace export configuration.
+- [OpenTelemetry — Concepts](https://opentelemetry.io/docs/concepts/): telemetry signals, resource attributes, and trace/metric pipelines.
+- [Prometheus — Querying basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): selectors, time ranges, and metrics queries.
 
-**Ghi nhớ:** khi backend nhận telemetry nhưng dashboard không hiển thị, cần xác định **dữ liệu đã đến tầng nào và đang bị lọc hoặc mất ở đâu**. Với Spring Modulith, kiểm tra kiến trúc module, event metrics và tracing là ba nguồn bằng chứng bổ sung nhau. Hãy bắt đầu bằng một sample hoặc trace có thật trong backend, truy vấn bằng đúng tenant và thời gian, rồi mới kiểm panel, nhãn, aggregation và context propagation. 
+**Remember:** when the backend receives telemetry yet the dashboard displays nothing, determine **which layer the data reached and where it is filtered or dropped**. With Spring Modulith, checking module architecture, event metrics, and tracing provides three complementary sources of evidence. Start from a real sample or trace in the backend, query under the right tenant and time range, and only then audit panels, labels, aggregations, and context propagation.

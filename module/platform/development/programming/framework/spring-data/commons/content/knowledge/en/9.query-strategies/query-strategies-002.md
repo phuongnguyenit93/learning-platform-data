@@ -1,44 +1,44 @@
-# `CREATE`, `USE_DECLARED_QUERY` và `CREATE_IF_NOT_FOUND`
+# `CREATE`, `USE_DECLARED_QUERY`, and `CREATE_IF_NOT_FOUND`
 
-Một query method trong repository có thể được thực thi từ tên phương thức hoặc từ một định nghĩa truy vấn đã khai báo. Khi cả hai cách cùng có thể áp dụng, framework cần một chính sách để quyết định tìm nguồn nào trước và phải làm gì khi không tìm thấy định nghĩa phù hợp. Chính sách đó là **query lookup strategy**.
+A query method in a repository can be executed from the method name or from a declared query definition. When both options can apply, the framework needs a policy to decide which source to look up first and what to do if no matching definition is found. That policy is the **query lookup strategy**.
 
-Trong chương **Chiến lược truy vấn** của Spring Data Commons (`SPRING_DATA_COMMONS`), bài này phân biệt ba giá trị `CREATE`, `USE_DECLARED_QUERY` và `CREATE_IF_NOT_FOUND`. Mục tiêu là dự đoán được nguồn truy vấn được chọn, tránh hiểu nhầm fallback và biết khi nào một thay đổi cấu hình có thể làm đổi hành vi repository.
+In the **Query Strategies** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), this lesson distinguishes the three values `CREATE`, `USE_DECLARED_QUERY`, and `CREATE_IF_NOT_FOUND`. The goal is to predict which query source gets selected, avoid misunderstandings around fallback, and know when a configuration change can alter repository behavior.
 
-Ví dụ cụ thể dùng Spring Data JPA với Jakarta Persistence. Commons cung cấp abstraction về chiến lược; module store quyết định những nguồn truy vấn và khả năng nào được hỗ trợ. Không suy ra rằng mọi module đều hỗ trợ đầy đủ ba strategy hoặc cùng một dạng truy vấn khai báo.
+Concrete examples use Spring Data JPA with Jakarta Persistence. Commons provides the strategy abstraction; the store module determines which query sources and capabilities are supported. Do not infer that every module supports all three strategies or the same declared query format.
 
-## 1. Strategy chọn định nghĩa truy vấn, không chọn bản ghi
+## 1. A Strategy Selects a Query Definition, Not Records
 
-Xét phương thức:
+Consider the method:
 
 ```java
 List<Book> findByStatusOrderByTitleAsc(BookStatus status);
 ```
 
-Có hai nguồn thực thi có thể hình dung:
+There are two conceivable execution sources:
 
 ```text
-Nguồn A: phân tích tên phương thức
-         -> lọc theo status, sắp xếp title tăng dần
+Source A: parse the method name
+          -> filter by status, sort by title ascending
 
-Nguồn B: một định nghĩa truy vấn khai báo
-         -> ví dụ JPQL, named query hoặc nguồn được module hỗ trợ
+Source B: a declared query definition
+          -> e.g., JPQL, named query, or a module-supported source
 ```
 
-Query lookup strategy quyết định cách giải quyết nguồn định nghĩa cho query method. Nó không có nghĩa “chạy truy vấn A, nếu không có bản ghi thì chạy B”.
+The query lookup strategy determines how the definition source for a query method is resolved. It does not mean "run query A, and if it returns no records, run B."
 
-Cần phân biệt ba tình huống:
+Distinguish three situations:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| Không tìm thấy định nghĩa truy vấn khai báo | Chưa có nguồn declared phù hợp để thực thi method. |
-| Đã có truy vấn hợp lệ nhưng trả danh sách rỗng | Truy vấn được thực thi và không có dữ liệu khớp. |
-| Đã tìm thấy khai báo nhưng khai báo hoặc thao tác truy vấn bị lỗi | Có nguồn cần xử lý lỗi, không đơn thuần là thiếu định nghĩa. |
+| No declared query definition found | There is no matching declared source to execute the method. |
+| A valid query exists but returns an empty list | The query ran and no data matched. |
+| A declaration was found, but the declaration or query operation has an error | There is a source whose error must be handled, not simply a missing definition. |
 
-Từ “lookup” trong bài là việc tìm cách thực thi một query method. Nó không phải một lời hứa về số lần truy cập database trong mỗi lần người dùng gọi method.
+The word "lookup" in this lesson refers to finding how a query method should be executed. It is not a promise about the number of database round-trips per method call.
 
-## 2. Phạm vi áp dụng: những phương thức cần giải quyết truy vấn
+## 2. Scope: Which Methods Need Query Resolution
 
-Một repository có nhiều đường thực thi:
+A repository has multiple execution paths:
 
 ```java
 public interface BookRepository extends CrudRepository<Book, Long> {
@@ -51,44 +51,44 @@ public interface BookRepository extends CrudRepository<Book, Long> {
 }
 ```
 
-- `save`, `findById`, `count` và những chữ ký CRUD chuẩn có phần triển khai cơ sở của module.
-- `requireById` có thân Java của default method.
-- `findByStatusOrderByTitleAsc` là một query method cần module cung cấp truy vấn phù hợp.
+- `save`, `findById`, `count`, and standard CRUD signatures have base implementations provided by the module.
+- `requireById` has the Java body of a default method.
+- `findByStatusOrderByTitleAsc` is a query method that requires the module to provide an appropriate query.
 
-Strategy không yêu cầu lập trình viên viết `@Query` cho mọi thao tác CRUD khi chọn `USE_DECLARED_QUERY`. Nó cũng không tự phân tích tên của mọi default method hoặc thay thân Java của một fragment đã được ghép đúng.
+A strategy does not require developers to write `@Query` for every CRUD operation when choosing `USE_DECLARED_QUERY`. Nor does it parse the name of every default method or replace the Java body of a properly wired fragment.
 
-Một default method hoặc fragment có thể gọi tiếp một query method. Khi đó strategy vẫn ảnh hưởng query method bên trong, còn phần thân của phương thức bao ngoài vẫn là mã đã được cung cấp.
+A default method or fragment may still call a query method. In that case, the strategy still governs the inner query method, while the outer method's body remains the code you provided.
 
-Các thao tác executor như Query by Example, nếu được module hỗ trợ, có cách nhận điều kiện riêng qua `Example` và matcher. Không đồng nhất chúng với việc phân tích tên mọi method dựa trên strategy.
+Executor operations such as Query by Example, if supported by the module, have their own way of receiving criteria via `Example` and matchers. Do not equate them with strategy-based method name parsing.
 
-## 3. `CREATE`: tạo truy vấn từ tên phương thức
+## 3. `CREATE`: Deriving the Query from the Method Name
 
-### 3.1. Cách hoạt động
+### 3.1. How It Works
 
-`CREATE` yêu cầu module dựng truy vấn từ tên query method theo quy tắc được hỗ trợ.
+`CREATE` instructs the module to build a query from the query method name according to supported rules.
 
 ```text
 Query method
-    -> phân tích tên và tham số
-    -> phân giải thuộc tính của mô hình
-    -> tạo truy vấn theo module
+    -> parse name and parameters
+    -> resolve model properties
+    -> create store-specific query
 ```
 
-Với ví dụ:
+With the example:
 
 ```java
 List<Book> findByStatusOrderByTitleAsc(BookStatus status);
 ```
 
-điều kiện được lấy từ `Status`, còn `OrderByTitleAsc` mô tả thứ tự. `Book` phải có các thuộc tính phù hợp và module phải hỗ trợ cách diễn đạt đó.
+the filter condition comes from `Status`, while `OrderByTitleAsc` describes the ordering. `Book` must have the corresponding properties and the module must support that expression.
 
-`CREATE` không có nghĩa tạo bảng, tạo collection hoặc tạo entity mới. Nó cũng không cùng nghĩa với `save`: strategy đang giải quyết một định nghĩa truy vấn, không chọn insert hay update dữ liệu.
+`CREATE` does not mean creating a table, creating a collection, or creating a new entity. Nor is it synonymous with `save`: the strategy is resolving a query definition, not choosing insert or update operations.
 
-### 3.2. Không chọn truy vấn khai báo làm nguồn thay thế
+### 3.2. Does Not Use a Declared Query as a Substitute
 
-Trong cơ chế JPA minh họa, `CREATE` dùng đường tạo từ tên, thay vì chọn chuỗi `@Query` làm nguồn truy vấn. Nếu method vừa có một tên derived hợp lệ vừa có `@Query` khác về điều kiện, chọn `CREATE` có thể dẫn tới kết quả khác với người chỉ đọc annotation mong đợi.
+In the illustrative JPA setup, `CREATE` takes the name-derivation path rather than selecting a `@Query` string as the query source. If a method has both a valid derived name and a `@Query` with different conditions, choosing `CREATE` can produce results different from what someone reading only the annotation expects.
 
-Ví dụ một phương án khai báo:
+Example of a declared option:
 
 ```java
 @Query("select b from Book b "
@@ -97,120 +97,120 @@ Ví dụ một phương án khai báo:
 List<Book> findByStatusOrderByTitleAsc(@Param("status") BookStatus status);
 ```
 
-Tên method chỉ mô tả `status` và thứ tự `title`. Điều kiện `archived = false` chỉ nằm trong khai báo JPQL. Khi dùng `CREATE` trong ví dụ JPA này, không được giả định điều kiện thêm ấy tự tham gia truy vấn được suy ra từ tên.
+The method name only describes `status` and `title` ordering. The `archived = false` condition lives only in the JPQL declaration. When using `CREATE` in this JPA example, do not assume that extra condition automatically participates in the name-derived query.
 
-Điều đó không có nghĩa mọi annotation hay metadata khác đều bị bỏ qua. Điểm đang nói là nguồn dùng để giải quyết định nghĩa query method.
+That does not mean all other annotations or metadata are ignored. The point here is which source is used to resolve the query method definition.
 
-### 3.3. Khi tên không thể dùng để tạo truy vấn
+### 3.3. When the Name Cannot Be Used to Derive a Query
 
-Một method có tên như sau có thể hợp lệ nhờ truy vấn khai báo:
+A method with a name like the following can be valid thanks to a declared query:
 
 ```java
 @Query("select b from Book b where b.status = :status and b.archived = false")
 List<Book> loadVisibleBooks(@Param("status") BookStatus status);
 ```
 
-Nhưng tên `loadVisibleBooks` không diễn đạt điều kiện theo quy tắc derived query được dùng trong ví dụ. Chuyển cả nhóm repository sang `CREATE` không có nghĩa annotation tiếp tục cứu method này. Hạ tầng có thể không tạo được truy vấn từ tên và báo lỗi.
+However, the name `loadVisibleBooks` does not express conditions under the derived query rules used in this example. Switching the entire repository group to `CREATE` does not mean the annotation continues to rescue this method. The infrastructure may fail to build a query from the name and report an error.
 
-Chọn `CREATE` phù hợp khi nhóm query method được thiết kế để dựa vào tên và những khả năng được module hỗ trợ. Không đổi strategy chỉ vì muốn “ưu tiên nhanh hơn” mà chưa kiểm tra toàn bộ query method trong nhóm.
+Choosing `CREATE` fits when a group of query methods is designed around method names and the module's supported capabilities. Do not switch strategies merely hoping to "prefer a faster path" without checking every query method in the group.
 
-## 4. `USE_DECLARED_QUERY`: cần truy vấn đã khai báo
+## 4. `USE_DECLARED_QUERY`: Requires a Declared Query
 
-### 4.1. Cách hoạt động
+### 4.1. How It Works
 
-`USE_DECLARED_QUERY` tìm một định nghĩa truy vấn khai báo phù hợp. Nếu không tìm thấy, nó không chuyển sang suy ra truy vấn từ tên.
+`USE_DECLARED_QUERY` looks for a matching declared query definition. If none is found, it does not fall back to deriving a query from the method name.
 
 ```text
 Query method
-    -> tìm định nghĩa declared theo module
-        -> có: sử dụng định nghĩa đó
-        -> không có: báo lỗi giải quyết truy vấn
+    -> look up declared definition per module
+        -> present: use that definition
+        -> absent: report query resolution error
 ```
 
-Một tên `findByStatusOrderByTitleAsc` có vẻ hoàn toàn phù hợp cho derived query vẫn không đủ nếu strategy yêu cầu declared mà không tìm thấy nguồn khai báo nào.
+Even a name like `findByStatusOrderByTitleAsc`, which looks completely valid for a derived query, is not enough if the strategy requires a declared query and no declaration source is found.
 
-### 4.2. Declared không chỉ là `@Query`
+### 4.2. Declared Means More Than Just `@Query`
 
-Với JPA, những nguồn như annotation truy vấn và named query có thể tham gia theo cơ chế module. Vì vậy:
+In JPA, sources such as query annotations and named queries can participate according to the module's mechanism. Therefore:
 
 ```text
-Không có @Query trên method
-    không đồng nghĩa
-Không có bất kỳ declared query nào cho method đó
+No @Query on the method
+    does not mean
+No declared query exists for that method
 ```
 
-Khi dự án dùng named query, phải kiểm tra nguồn named query tương ứng trước khi kết luận method đang chạy theo tên.
+When a project uses named queries, you must check the corresponding named query sources before concluding that a method is running by name.
 
-Cũng không biến `@Query` thành một annotation Commons dùng chung cho mọi store. JPA và MongoDB có các annotation cùng tên ngắn nhưng package và ngôn ngữ khai báo khác nhau.
+Also, do not treat `@Query` as a single universal Commons annotation across all stores. JPA and MongoDB have annotations with the same short name, but different packages and query languages.
 
-### 4.3. Chính sách này bảo đảm điều gì?
+### 4.3. What Does This Policy Guarantee?
 
-Nó giúp yêu cầu những query method thuộc phạm vi áp dụng phải có nguồn khai báo được module tìm thấy. Nó không tự chứng minh:
+It helps enforce that query methods within scope must have a declaration source found by the module. It does not by itself prove that:
 
-- Truy vấn khai báo phản ánh đúng ý định nghiệp vụ.
-- Mọi ràng buộc lọc cần thiết đều đã được viết.
-- Truy vấn có hiệu năng tốt hoặc sử dụng đúng index.
-- SQL hoặc ngôn ngữ store đã được kiểm chứng đầy đủ trên môi trường đích.
+- The declared query reflects the intended business logic.
+- Every required filter constraint has been written.
+- The query performs well or uses the right indexes.
+- The SQL or store language has been fully verified against the target environment.
 
-Đây là chính sách chọn nguồn và xử lý thiếu định nghĩa, không thay thế kiểm thử truy vấn.
+It is a policy for selecting the query source and handling missing definitions, not a replacement for query testing.
 
-## 5. `CREATE_IF_NOT_FOUND`: tìm declared trước, tạo theo tên khi thiếu
+## 5. `CREATE_IF_NOT_FOUND`: Look Up Declared First, Derive When Missing
 
-### 5.1. Cách hoạt động
+### 5.1. How It Works
 
-`CREATE_IF_NOT_FOUND` kết hợp hai đường:
+`CREATE_IF_NOT_FOUND` combines both paths:
 
 ```mermaid
 flowchart TD
-    METHOD[Query method] --> LOOKUP[Tìm truy vấn declared]
-    LOOKUP --> FOUND[Có định nghĩa phù hợp]
-    LOOKUP --> MISSING[Không có định nghĩa phù hợp]
-    FOUND --> USE[Dùng đường declared]
-    MISSING --> DERIVE[Tạo truy vấn từ tên]
-    DERIVE --> VALID[Hợp lệ với mô hình và module]
-    DERIVE --> ERROR[Không tạo được truy vấn]
+    METHOD[Query method] --> LOOKUP[Look up declared query]
+    LOOKUP --> FOUND[Matching definition found]
+    LOOKUP --> MISSING[No matching definition]
+    FOUND --> USE[Use declared path]
+    MISSING --> DERIVE[Derive query from name]
+    DERIVE --> VALID[Valid for model and module]
+    DERIVE --> ERROR[Cannot derive query]
 ```
 
-Đây là mặc định trong cấu hình JPA minh họa khi không thay chiến lược tương ứng. Nó cho phép một repository có cả query method dựa trên tên và query method khai báo trực tiếp.
+This is the default in the illustrative JPA configuration when no other strategy is set. It allows a repository to contain both name-based query methods and explicitly declared query methods.
 
-### 5.2. Không tìm thấy khác với tìm thấy nhưng sai
+### 5.2. Not Found Is Different from Found but Invalid
 
-Nếu đã tìm thấy một khai báo JPQL nhưng khai báo bị sai, `CREATE_IF_NOT_FOUND` không có nghĩa framework sẽ bỏ lỗi rồi tự chạy một truy vấn derived khác.
+If a JPQL declaration was found but is invalid, `CREATE_IF_NOT_FOUND` does not mean the framework ignores the error and automatically runs a derived query instead.
 
 ```text
-Không có declared query       -> có thể chuyển sang tạo theo tên.
-Có declared query nhưng lỗi   -> xử lý lỗi của đường declared.
-Declared query trả về rỗng    -> kết quả rỗng, không thử truy vấn khác.
+No declared query            -> can fall back to deriving from name.
+Declared query has errors    -> handle error in declared path.
+Declared query returns empty -> empty result, do not try another query.
 ```
 
-Đây là điểm quan trọng khi chẩn đoán. Xóa một annotation bị lỗi có thể làm method chuyển sang derived query nếu tên hợp lệ. Sau thay đổi, ứng dụng có thể khởi động, nhưng truy vấn được thực thi có thể khác với ý định của annotation vừa xóa.
+This is crucial during diagnostics. Deleting a broken annotation can make the method switch to a derived query if the name happens to be valid. After the change, the application may start up, yet the executed query may differ from what the deleted annotation intended.
 
-Không coi việc hết lỗi là đủ; cần kiểm tra kết quả và điều kiện truy vấn thực tế.
+Do not treat the disappearance of startup errors as sufficient; verify the actual query and filtering conditions.
 
-### 5.3. Thêm một khai báo cũng có thể đổi hành vi
+### 5.3. Adding a Declaration Can Also Change Behavior
 
-Nếu method trước đây không có declared query, nó có thể đang được suy ra từ tên. Sau khi thêm `@Query` hoặc một named query được nhận diện, cùng method dưới `CREATE_IF_NOT_FOUND` có thể chuyển sang dùng nguồn khai báo.
+If a method previously had no declared query, it may have been derived from its name. After adding `@Query` or a recognized named query, that same method under `CREATE_IF_NOT_FOUND` can switch to using the declared source.
 
-Không cần đổi tên method để thay đổi này xảy ra. Vì vậy, khi bổ sung định nghĩa truy vấn, kiểm tra ảnh hưởng đến những method mà nó có thể khớp.
+This change happens without renaming the method. Therefore, when adding a query definition, check its impact on any methods it may match.
 
-## 6. So sánh ba strategy trên từng tình huống
+## 6. Comparing the Three Strategies Across Scenarios
 
-Bảng dưới mô tả các tình huống **độc lập** trong phạm vi JPA của bài. Không đặt tất cả phương án vào một context rồi kỳ vọng mọi strategy đều khởi tạo được.
+The table below describes **independent** scenarios within the JPA scope of this lesson. Do not put all options into a single context and expect every strategy to initialize cleanly.
 
-| Tình huống của query method | `CREATE` | `USE_DECLARED_QUERY` | `CREATE_IF_NOT_FOUND` |
+| Query Method Scenario | `CREATE` | `USE_DECLARED_QUERY` | `CREATE_IF_NOT_FOUND` |
 | --- | --- | --- | --- |
-| Tên derived hợp lệ, không có declared query | Tạo từ tên. | Lỗi vì thiếu declared. | Tạo từ tên sau khi không tìm thấy declared. |
-| Tên derived hợp lệ, có `@Query` hợp lệ | Tạo từ tên. | Dùng truy vấn khai báo. | Dùng truy vấn khai báo. |
-| Tên không diễn đạt được derived query, có `@Query` hợp lệ | Có thể lỗi tạo theo tên. | Dùng truy vấn khai báo. | Dùng truy vấn khai báo. |
-| Không có declared, tên cũng không tạo được truy vấn | Lỗi tạo truy vấn. | Lỗi thiếu declared. | Lỗi sau khi chuyển sang tạo theo tên. |
+| Valid derived name, no declared query | Derives from name. | Error due to missing declaration. | Derives from name after no declaration is found. |
+| Valid derived name, valid `@Query` | Derives from name. | Uses declared query. | Uses declared query. |
+| Name cannot express derived query, valid `@Query` | May fail to derive from name. | Uses declared query. | Uses declared query. |
+| No declaration, name also cannot derive a query | Query creation error. | Error due to missing declaration. | Error after falling back to deriving from name. |
 
-Khi có named query hoặc nguồn declared khác, việc đánh giá cột “có declared” phải bao gồm những nguồn đó theo module. Không chỉ tìm annotation trên interface rồi kết luận.
+When named queries or other declared sources exist, evaluating the "has declared" column must account for those sources per module. Do not inspect only annotations on the interface before drawing a conclusion.
 
-Những chữ “lỗi” trong bảng chỉ việc không giải quyết/thực thi được theo hợp đồng tương ứng. Thời điểm và kiểu ngoại lệ cụ thể còn phụ thuộc module, bootstrap, provider và loại truy vấn.
+Each "error" entry in the table indicates failure to resolve or execute under the corresponding contract. The exact timing and exception type depend on the module, bootstrap, provider, and query type.
 
-## 7. Cấu hình strategy cho một nhóm repository
+## 7. Configuring the Strategy for a Repository Group
 
-Với Spring Data JPA, có thể cấu hình qua annotation kích hoạt:
+With Spring Data JPA, you can configure it on the enabling annotation:
 
 ```java
 package com.example.catalog.configuration;
@@ -240,16 +240,15 @@ public final class CatalogRepositoryPackage {
 }
 ```
 
-Thay giá trị key để chọn một trong hai chính sách còn lại:
+Change the key value to pick one of the other two policies:
 
 ```java
 QueryLookupStrategy.Key.CREATE
 QueryLookupStrategy.Key.USE_DECLARED_QUERY
 ```
 
-Chọn một cấu hình có hiệu lực cho nhóm đang xét. Không tạo ba lớp cùng quét một package chỉ để “bật đủ ba strategy”; điều đó có thể dẫn tới đăng ký chồng lấp thay vì một cơ chế chọn theo từng lần gọi.
+Choose one effective configuration for the group in question. Do not create three classes scanning the same package just to "enable all three strategies"; that can cause overlapping registrations rather than a per-call selection mechanism.
 
-Cấu hình phải thực sự được nạp, module JPA phải có trên classpath và persistence phải được chuẩn bị đúng. Strategy không tự quét entity, tạo datasource hoặc cung cấp driver.
+The configuration must actually be loaded, the JPA module must be on the classpath, and persistence must be properly set up. The strategy does not scan entities, create a datasource, or provide a driver on its own.
 
-Nếu ứng dụng có những nhóm repository với chính sách khác nhau, cần các phạm vi cấu hình tách rõ ràng. Không để cùng một interface bị nhiều cấu hình chồng lấp xét với các strategy khác nhau rồi dựa vào thứ tự nạp.
-
+If an application has repository groups with different policies, separate their configuration scopes cleanly. Do not let the same interface be scanned by multiple overlapping configurations with different strategies and rely on load order.

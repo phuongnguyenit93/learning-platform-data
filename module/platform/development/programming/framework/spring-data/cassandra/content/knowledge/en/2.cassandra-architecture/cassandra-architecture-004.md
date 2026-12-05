@@ -1,39 +1,39 @@
-# Replication factor và chiến lược sao chép theo datacenter
+# Replication Factor and Datacenter Replication Strategies
 
-Trong Apache Cassandra, dữ liệu của một partition không chỉ nằm trên một node. Cassandra sao chép partition lên nhiều node để hệ thống vẫn đọc/ghi được khi một phần hạ tầng gặp lỗi. **Replication factor (RF)** xác định số bản sao mong muốn; **replication strategy** xác định cách chọn node chứa bản sao. Khi cluster trải trên nhiều datacenter (DC), hai quyết định này ảnh hưởng trực tiếp đến tính sẵn sàng, độ trễ, mức nhất quán và chi phí vận hành.
+In Apache Cassandra, a partition's data does not reside on just a single node. Cassandra replicates partitions across multiple nodes so the system can continue reading and writing when part of the infrastructure fails. The **replication factor (RF)** defines the desired number of copies; the **replication strategy** defines how replica nodes are selected. When a cluster spans multiple datacenters (DCs), these two decisions directly govern availability, latency, consistency level, and operational cost.
 
-Đây là kiến thức nền khi dùng **Spring Data Cassandra** để ánh xạ entity, truy cập qua repository hoặc `CassandraTemplate` và chạy truy vấn CQL. Ứng dụng có thể đọc/ghi qua API của Spring, nhưng việc đặt replica thuộc **schema keyspace và cấu hình cluster**, không thuộc annotation của entity. Hiểu ranh giới đó giúp thiết kế bảng theo truy vấn, chọn partition key, paging và consistency level phù hợp với dữ liệu phân tán.
+This is foundational knowledge when using **Spring Data Cassandra** to map entities, access data through repositories or `CassandraTemplate`, and execute CQL queries. An application reads and writes through Spring APIs, yet replica placement belongs to **keyspace schemas and cluster configuration**, not entity annotations. Understanding that boundary helps you design query-driven tables, partition keys, paging, and consistency levels for distributed data.
 
-## 1. Các khái niệm cần phân biệt
+## 1. Concepts to Distinguish
 
-| Khái niệm | Vai trò | Điều thường bị nhầm |
+| Concept | Role | Common Misconception |
 | --- | --- | --- |
-| **Partition** | Nhóm hàng có cùng partition key, được phân phối theo token. | Một partition không nhất thiết nằm trên đúng một node. |
-| **Replica** | Node lưu một bản sao của partition. | Replica không phải một bản ghi mới do ứng dụng tạo. |
-| **Replication factor** | Số replica *mong muốn* cho mỗi partition trong phạm vi strategy quy định. | RF không phải tổng số node của cluster. |
-| **Datacenter (DC)** | Nhóm node có cùng tên DC trong topology Cassandra; có thể biểu diễn khu vực hoặc miền lỗi. | Một tên DC không tự bảo đảm cách ly địa lý nếu hạ tầng bố trí sai. |
-| **Rack** | Nhóm node thuộc cùng miền lỗi nhỏ hơn DC, do cấu hình topology/snitch cung cấp. | Rack của Cassandra phải phản ánh miền lỗi thực tế thì rack awareness mới hữu ích. |
-| **Coordinator** | Node nhận một yêu cầu từ client và phối hợp với các replica. | Coordinator không nhất thiết là node sở hữu dữ liệu. |
-| **Consistency level (CL)** | Số/phạm vi xác nhận replica mà một thao tác phải đạt trước khi trả kết quả. | RF và CL là hai khái niệm khác nhau. |
+| **Partition** | A group of rows sharing the same partition key, distributed by token. | A partition does not necessarily live on only one node. |
+| **Replica** | A node storing a copy of a partition. | A replica is not a new record created by the application. |
+| **Replication factor** | The *desired* number of replicas per partition within the scope defined by the strategy. | RF is not the total number of nodes in the cluster. |
+| **Datacenter (DC)** | A group of nodes sharing the same DC name in Cassandra topology; can represent a region or failure domain. | A DC name alone does not guarantee geographic isolation if infrastructure is mislaid out. |
+| **Rack** | A group of nodes belonging to a smaller failure domain inside a DC, provided by topology/snitch configuration. | Cassandra racks must reflect real failure domains for rack awareness to be useful. |
+| **Coordinator** | A node receiving a client request and coordinating with replicas. | The coordinator does not have to be a node owning the data. |
+| **Consistency level (CL)** | The number/scope of replica acknowledgements an operation must achieve before returning a result. | RF and CL are two distinct concepts. |
 
-Ví dụ, một DC có sáu node và RF = 3: mỗi partition được lưu trên **ba node phù hợp** trong sáu node đó; không phải mọi partition đều xuất hiện trên cả sáu node. Cluster cân bằng dữ liệu theo token của nhiều partition.
+For example, a DC with six nodes and RF = 3: each partition is stored on **three eligible nodes** out of those six; not every partition appears on all six nodes. The cluster balances data by tokens across many partitions.
 
-### Từ partition key đến vị trí replica
+### From Partition Key to Replica Placement
 
-Quy trình khái quát:
+General flow:
 
-1. Cassandra băm **partition key** để tìm token của partition.
-2. Cơ chế phân phối token xác định vị trí tương ứng trên vòng token.
-3. Replication strategy lựa chọn các node làm replica, xét thêm DC/rack tùy strategy.
-4. Khi đọc/ghi, coordinator liên hệ những replica phù hợp với consistency level đã chọn.
+1. Cassandra hashes the **partition key** to find the partition's token.
+2. The token distribution mechanism determines its corresponding position on the token ring.
+3. The replication strategy selects replica nodes, factoring in DC/rack topology depending on the strategy.
+4. On reads/writes, the coordinator contacts replicas suited to the chosen consistency level.
 
-`RF = 3` không đồng nghĩa với ba lần ghi của ứng dụng. Một lệnh `INSERT` vẫn là một yêu cầu logic, được Cassandra phân phối thành các bản sao vật lý. **Partition key** quyết định partition nào tập trung trên một nhóm replica; RF không tự sửa được partition quá lớn hoặc quá nóng.
+`RF = 3` does not mean three application writes. A single `INSERT` remains one logical request, which Cassandra distributes into physical copies. The **partition key** determines which partition concentrates on a given replica group; RF cannot fix an oversized or hot partition on its own.
 
-## 2. Hai chiến lược replication và lý do chọn NetworkTopologyStrategy
+## 2. Two Replication Strategies and Why Choose NetworkTopologyStrategy
 
-### SimpleStrategy: chỉ nên dùng cho thử nghiệm đơn giản
+### SimpleStrategy: Only for Simple Experiments
 
-Ví dụ CQL:
+CQL example:
 
 ```sql
 CREATE KEYSPACE lab_ks
@@ -43,11 +43,11 @@ WITH replication = {
 };
 ```
 
-`SimpleStrategy` chọn replica theo vòng token, **không hiểu ranh giới DC và rack** theo cách cần thiết để đảm bảo phân bố bản sao qua các miền lỗi. Nó có ích cho môi trường lab đơn giản, nhưng không thích hợp để thiết kế cluster production, đặc biệt khi có nhiều DC.
+`SimpleStrategy` picks replicas sequentially around the token ring, **without understanding DC and rack boundaries** in the way needed to ensure copies span failure domains. It is handy for simple lab environments, but unsuitable for production cluster design—especially across multiple DCs.
 
-### NetworkTopologyStrategy: chọn RF riêng cho từng DC
+### NetworkTopologyStrategy: Configuring Per-DC RF
 
-Ví dụ cluster có hai DC, `dc_hcm` và `dc_hn`:
+Example of a cluster with two DCs, `dc_hcm` and `dc_hn`:
 
 ```sql
 CREATE KEYSPACE orders_ks
@@ -59,12 +59,12 @@ WITH replication = {
 AND durable_writes = true;
 ```
 
-Ý nghĩa của cấu hình trên:
+What this configuration means:
 
-- Mỗi partition có **ba replica mong muốn tại `dc_hcm`** và **ba replica mong muốn tại `dc_hn`**: tổng cộng sáu replica trên toàn cluster khi topology đủ node.
-- Cassandra cố gắng phân tán các replica qua các rack khác nhau **trong từng DC** nếu topology cho phép.
-- Mỗi DC có thể tiếp tục phục vụ các thao tác dùng `LOCAL_*` phù hợp khi DC còn lại bị tách mạng, miễn là đủ replica trong DC đang phục vụ.
-- Tất cả bảng trong `orders_ks` dùng cùng cấu hình replication này. Muốn chính sách khác cho một nhóm bảng, phải cân nhắc **keyspace khác**.
+- Each partition has **three desired replicas in `dc_hcm`** and **three desired replicas in `dc_hn`**: six replicas total across the cluster when the topology has enough nodes.
+- Cassandra attempts to spread replicas across different racks **within each DC** when topology allows.
+- Each DC can continue serving operations using appropriate `LOCAL_*` levels if the other DC experiences a network split, provided enough replicas remain up in the serving DC.
+- All tables in `orders_ks` share this replication configuration. To apply a different policy to a group of tables, consider a **separate keyspace**.
 
 ```mermaid
 flowchart TB
@@ -87,140 +87,140 @@ flowchart TB
     N --> N3
 ```
 
-*Sơ đồ minh họa một partition, không thể hiện toàn bộ node/token. Sáu replica cần thuộc sáu node khác nhau trong ví dụ hai DC.*
+*Diagram illustrates a single partition and does not depict all nodes/tokens. Six replicas must reside on six distinct nodes in the two-DC example.*
 
-**Tên DC phải khớp chính xác tên mà Cassandra đang nhận diện**, kể cả chữ hoa, chữ thường. `dc_hcm` là tên minh họa; không tự suy từ tên vùng cloud hoặc biến cấu hình Spring. Kiểm tra topology trước bằng `nodetool status` hoặc dữ liệu hệ thống như `system.local`. Nếu tên DC sai, policy có thể không cấp replica ở DC mà người vận hành kỳ vọng.
+**DC names must match exactly the names recognized by Cassandra**, including case sensitivity. `dc_hcm` is an illustrative name; do not infer it from cloud region names or Spring config variables. Verify topology first via `nodetool status` or system tables like `system.local`. If a DC name is wrong, the policy may fail to place replicas in the DC operators expect.
 
-### Vì sao rack awareness quan trọng?
+### Why Does Rack Awareness Matter?
 
-Giả sử DC có ba rack vật lý và RF = 3. Với `NetworkTopologyStrategy` cùng topology/snitch đúng, Cassandra ưu tiên chọn các replica ở những rack khác nhau khi có thể. Khi mất một rack, các replica còn lại có thể tiếp tục đáp ứng `LOCAL_QUORUM`. Ngược lại, nếu cả ba node được gán cùng rack hoặc topology khai báo sai, kỳ vọng chịu lỗi rack sẽ không còn đáng tin.
+Suppose a DC has three physical racks and RF = 3. With `NetworkTopologyStrategy` and accurate topology/snitch configuration, Cassandra prefers placing replicas on distinct racks whenever possible. When one rack goes down, the remaining replicas can still satisfy `LOCAL_QUORUM`. Conversely, if all three nodes are assigned the same rack or topology is misconfigured, rack fault-tolerance guarantees become unreliable.
 
-Độ phân tán thực tế vẫn phụ thuộc số node, số rack, token placement và cấu hình snitch. **Cấu hình RF không thể thay thế việc bố trí hạ tầng đủ miền lỗi.**
+Actual distribution still depends on node count, rack count, token placement, and snitch setup. **RF configuration cannot substitute for provisioning infrastructure across enough failure domains.**
 
-## 3. Tính số replica và chọn RF hợp lý
+## 3. Calculating Replica Counts and Choosing an Appropriate RF
 
-Với `NetworkTopologyStrategy`, ký hiệu:
+With `NetworkTopologyStrategy`, let:
 
-- `RF_HCM`: số replica mong muốn của mỗi partition ở `dc_hcm`.
-- `RF_HN`: số replica mong muốn của mỗi partition ở `dc_hn`.
-- `RF_total = RF_HCM + RF_HN`: tổng số bản sao mong muốn qua hai DC.
+- `RF_HCM`: desired number of replicas per partition in `dc_hcm`.
+- `RF_HN`: desired number of replicas per partition in `dc_hn`.
+- `RF_total = RF_HCM + RF_HN`: total desired copies across both DCs.
 
-Ví dụ:
+Examples:
 
-| Topology | Replication | Replica mỗi partition | Nhận xét |
+| Topology | Replication | Replicas per Partition | Notes |
 | --- | --- | --- | --- |
-| Một DC, ba node | `{'dc_hcm': 1}` | 1 | Không có bản sao dự phòng nếu node sở hữu partition lỗi. |
-| Một DC, ba node | `{'dc_hcm': 2}` | 2 | `LOCAL_QUORUM` cần cả hai replica; không chịu mất một replica tại CL này. |
-| Một DC, ít nhất ba node | `{'dc_hcm': 3}` | 3 | `LOCAL_QUORUM` cần hai; thường là điểm khởi đầu cho production một DC. |
-| Hai DC, mỗi DC đủ ba node | `{'dc_hcm': 3, 'dc_hn': 3}` | 6 | Mỗi DC giữ đủ bản sao để phục vụ quorum cục bộ. |
-| Hai DC, một DC chỉ có một node | `{'dc_hcm': 3, 'dc_hn': 3}` | Không thể bố trí đủ 3 replica riêng ở DC có 1 node | Cấu hình đặt mục tiêu RF cao hơn topology có thể đáp ứng; phải bổ sung node hoặc điều chỉnh thiết kế. |
+| One DC, three nodes | `{'dc_hcm': 1}` | 1 | No redundant copy if the node owning a partition fails. |
+| One DC, three nodes | `{'dc_hcm': 2}` | 2 | `LOCAL_QUORUM` requires both replicas; cannot tolerate losing one replica at this CL. |
+| One DC, at least three nodes | `{'dc_hcm': 3}` | 3 | `LOCAL_QUORUM` requires two; typically the baseline for single-DC production. |
+| Two DCs, at least three nodes each | `{'dc_hcm': 3, 'dc_hn': 3}` | 6 | Each DC keeps enough copies to serve local quorum. |
+| Two DCs, one DC has only one node | `{'dc_hcm': 3, 'dc_hn': 3}` | Cannot place 3 distinct replicas in the 1-node DC | Configured target RF exceeds what topology can satisfy; must add nodes or revise design. |
 
-Khi chọn RF cần trả lời đồng thời:
+When choosing RF, answer simultaneously:
 
-1. **Phạm vi lỗi:** hệ thống phải chịu được mất một node, một rack hay cả DC?
-2. **Mức CL:** ứng dụng cần bao nhiêu replica trả lời để xác nhận đọc/ghi?
-3. **Số node/rack thực:** mỗi DC có đủ node khác nhau và miền lỗi phù hợp không?
-4. **Chi phí:** thêm replica làm tăng dung lượng lưu trữ, lưu lượng sao chép, streaming/repair và tải vận hành.
-5. **Độ trễ và địa lý:** DC ở xa có đường truyền và ngân sách độ trễ ra sao?
+1. **Failure scope:** must the system survive losing one node, one rack, or an entire DC?
+2. **CL level:** how many replica replies does the application require to confirm reads/writes?
+3. **Actual node/rack count:** does each DC have enough distinct nodes and proper failure domains?
+4. **Cost:** extra replicas increase storage footprint, replication traffic, streaming/repair load, and operational overhead.
+5. **Latency and geography:** what bandwidth and latency budget exist between distant DCs?
 
-Ước lượng thô: một bộ dữ liệu logic 1 TB với RF 3 tại mỗi DC trong hai DC tương ứng khoảng **6 TB dữ liệu replica trước các overhead**. Con số thực tế còn phụ thuộc nén, compaction, tombstone, index, snapshot và những cấu trúc phụ trợ. Không nên lấy 6 TB làm dung lượng đĩa cuối cùng để mua.
+Rough estimate: a 1 TB logical dataset with RF 3 in each of two DCs corresponds to about **6 TB of replica data before overhead**. Actual usage also depends on compression, compaction, tombstones, indexes, snapshots, and auxiliary structures. Do not treat 6 TB as the final disk capacity to purchase.
 
-### RF không phải backup hoặc sharding theo nghiệp vụ
+### RF Is Not Backup or Business-Level Sharding
 
-Replication giúp hệ thống có nhiều bản sao khi phần cứng hỏng; nó cũng truyền các thao tác xóa và cập nhật sai đến replica. Vì vậy, **RF không thay thế backup và quy trình khôi phục**. Đồng thời, chia partition theo token không bảo đảm mọi truy vấn nghiệp vụ đều hiệu quả: mô hình bảng vẫn phải được thiết kế từ truy vấn và partition key.
+Replication keeps multiple copies available when hardware fails; it also propagates accidental deletes and erroneous updates to replicas. Thus, **RF does not replace backups and recovery procedures**. Likewise, partitioning by token does not guarantee every business query is efficient: tables must still be modeled around queries and partition keys.
 
-## 4. RF kết hợp với consistency level như thế nào?
+## 4. How Does RF Combine with Consistency Levels?
 
-Cassandra cho phép chọn CL trên từng thao tác đọc/ghi; CL không nhất thiết giống nhau cho mọi nghiệp vụ. Tại DC có RF = 3:
+Cassandra allows choosing CL per read/write operation; CL does not have to be identical for every workload. In a DC with RF = 3:
 
 \[
 \text{local quorum} = \left\lfloor \frac{RF_{\text{local}}}{2} \right\rfloor + 1 = 2
 \]
 
-| RF trong DC | Số xác nhận cần cho `LOCAL_QUORUM` | Số replica có thể không phản hồi mà vẫn đủ quorum |
+| RF in DC | Acknowledgements Needed for `LOCAL_QUORUM` | Replicas That Can Be Unresponsive While Still Meeting Quorum |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Bảng giả định các replica phân bố trên đủ node riêng, và nói về khả năng đạt quorum **cho một partition**. Lỗi mạng, quá tải, coordinator và lỗi ngoài replica vẫn có thể khiến yêu cầu thất bại.
+This table assumes replicas are spread across enough distinct nodes and describes the ability to reach quorum **for one partition**. Network failures, overload, coordinator issues, and non-replica errors can still cause requests to fail.
 
-### Phân biệt những CL thường gặp trong cluster đa-DC
+### Distinguishing Common CLs in a Multi-DC Cluster
 
-Xét `dc_hcm: 3` và `dc_hn: 3`:
+Given `dc_hcm: 3` and `dc_hn: 3`:
 
-| Consistency level | Điều kiện xác nhận tiêu biểu | Tác động |
+| Consistency level | Typical Confirmation Requirement | Impact |
 | --- | --- | --- |
-| `ONE` | Một replica trả lời, có thể trong các DC theo cách coordinator định tuyến. | Độ trễ thường thấp nhưng dễ đọc trạng thái cũ hơn khi replica chưa đồng bộ. |
-| `LOCAL_ONE` | Một replica **trong DC của coordinator** trả lời. | Ưu tiên truy cập cục bộ, phù hợp tác vụ chấp nhận eventual consistency. |
-| `LOCAL_QUORUM` | Ít nhất **2/3 replica trong DC của coordinator** xác nhận. | Không cần chờ quorum DC ở xa; thường cân bằng giữa độ trễ và khả năng chịu lỗi. |
-| `QUORUM` | Ít nhất **4/6 replica toàn cluster** xác nhận. | Có thể cần xác nhận từ DC xa; chịu tác động của WAN và khả năng sẵn sàng liên DC. |
-| `EACH_QUORUM` | Với **ghi**: đủ quorum **từng DC**, ở đây 2 tại HCM và 2 tại HN. | Bảo đảm mức xác nhận tại mỗi DC, đổi lại phụ thuộc WAN/DC xa; không dùng cho đọc thông thường. |
-| `ALL` | Tất cả **6 replica** xác nhận. | Rất nhạy với replica bị lỗi hoặc phản hồi chậm. |
+| `ONE` | One replica responds, possibly across DCs depending on coordinator routing. | Usually low latency, but higher risk of reading stale state before replicas sync. |
+| `LOCAL_ONE` | One replica **in the coordinator's DC** responds. | Favors local access; suits workloads accepting eventual consistency. |
+| `LOCAL_QUORUM` | At least **2/3 replicas in the coordinator's DC** confirm. | Does not wait for a remote DC's quorum; commonly balances latency and fault tolerance. |
+| `QUORUM` | At least **4/6 replicas cluster-wide** confirm. | May require confirmations from a remote DC; affected by WAN latency and inter-DC availability. |
+| `EACH_QUORUM` | For **writes**: quorum in **each DC**, here 2 in HCM and 2 in HN. | Guarantees confirmation in every DC at the cost of WAN/remote-DC dependency; not used for standard reads. |
+| `ALL` | All **6 replicas** confirm. | Highly sensitive to any failed or slow replica. |
 
-**Lưu ý:** `LOCAL` được xác định từ **DC của coordinator** xử lý request. Ứng dụng nên cấu hình local datacenter trong Cassandra driver đúng với DC nó định truy cập; không được hiểu `LOCAL_QUORUM` là “luôn lấy quorum ở HCM” cho mọi client trên toàn cầu.
+**Note:** `LOCAL` is resolved relative to the **DC of the coordinator** handling the request. Applications should configure the Cassandra driver's local datacenter to match the DC they intend to hit; never interpret `LOCAL_QUORUM` as "always take quorum in HCM" for clients worldwide.
 
-Với một thao tác `LOCAL_QUORUM` tại HCM, Cassandra vẫn phân phối ghi tới các replica phù hợp ở HN theo cơ chế replication. Tuy nhiên, **acknowledgment từ quorum HN không phải điều kiện để request thành công tại HCM**. Trong lúc đường truyền liên DC lỗi hoặc replication đang trễ, một request đọc ở HN có thể quan sát dữ liệu khác.
+With a `LOCAL_QUORUM` operation in HCM, Cassandra still replicates writes asynchronously to eligible replicas in HN. However, **acknowledgement from HN's quorum is not required for the HCM request to succeed**. While inter-DC links are down or replication lags, a read in HN may observe different data.
 
-### Ví dụ quan sát tính nhất quán
+### Example Observing Consistency Behavior
 
-Đặt `RF_HCM = RF_HN = 3`:
+Suppose `RF_HCM = RF_HN = 3`:
 
-1. Client A gửi `UPDATE` tới coordinator tại HCM với `LOCAL_QUORUM`; hai replica HCM xác nhận.
-2. HCM trả thành công cho A dù HN chưa nhận đủ bản ghi.
-3. Client B ngay lập tức đọc tại HN với `LOCAL_QUORUM`.
-4. Nếu ghi chưa đến quorum HN, B có thể đọc giá trị cũ.
+1. Client A sends an `UPDATE` to a coordinator in HCM with `LOCAL_QUORUM`; two HCM replicas confirm.
+2. HCM returns success to A even though HN has not received the write across enough replicas yet.
+3. Client B immediately reads in HN with `LOCAL_QUORUM`.
+4. If the write has not yet reached HN's quorum, B can read the old value.
 
-Như vậy, **quorum cục bộ tại từng DC không đồng nghĩa đọc ngay được giá trị mới ở DC khác**. Nếu bài toán yêu cầu hai DC phối hợp chặt chẽ khi chấp nhận ghi, cần đánh giá CL liên DC như `EACH_QUORUM` cho ghi và cơ chế bảo đảm phù hợp khi đọc. Đổi lại, WAN hoặc một DC gặp lỗi có thể ảnh hưởng trực tiếp đến availability.
+Thus, **local quorum in each DC does not mean immediate visibility of new values in another DC**. If the use case requires both DCs to coordinate tightly when accepting a write, evaluate cross-DC CLs such as `EACH_QUORUM` for writes alongside appropriate read guarantees. In exchange, WAN or single-DC failures can directly affect availability.
 
-Đối với đọc/ghi trong **cùng một DC**, cặp `LOCAL_QUORUM`/`LOCAL_QUORUM` tạo giao nhau giữa các tập replica xác nhận; đây là cơ sở để giảm khả năng đọc dữ liệu cũ. Tuy nhiên, Cassandra xử lý xung đột bằng timestamp và cơ chế eventual consistency. Quorum thông thường **không tự cung cấp transaction hoặc linearizability** cho mọi mẫu đọc/ghi đồng thời. Những thao tác có điều kiện cần đánh giá **lightweight transaction (LWT)** và `SERIAL`/`LOCAL_SERIAL` riêng.
+For reads and writes within the **same DC**, the `LOCAL_QUORUM`/`LOCAL_QUORUM` pair creates overlap between confirming replica sets, reducing the chance of reading stale data. Still, Cassandra resolves conflicts using timestamps and eventual consistency mechanisms. Standard quorum **does not automatically provide transactions or linearizability** for arbitrary concurrent read/write patterns. Conditional operations require separate evaluation of **lightweight transactions (LWT)** and `SERIAL`/`LOCAL_SERIAL`.
 
-## 5. Thiết kế cluster theo mục tiêu nghiệp vụ
+## 5. Designing Clusters Around Business Goals
 
-### Kịch bản A: một DC, chịu lỗi một node
+### Scenario A: Single DC, Tolerate One Node Failure
 
-- Có ít nhất ba node và cấu hình `NetworkTopologyStrategy` với RF = 3.
-- Dùng `LOCAL_QUORUM` cho dữ liệu cần đọc/ghi với quorum trong DC.
-- Với một partition, hai replica khỏe vẫn đáp ứng đủ quorum khi một replica không phản hồi.
-- Sao lưu và repair vẫn cần theo quy trình riêng; RF = 3 không bảo vệ khỏi xóa nhầm.
+- Have at least three nodes and configure `NetworkTopologyStrategy` with RF = 3.
+- Use `LOCAL_QUORUM` for data requiring quorum reads/writes within the DC.
+- For a partition, two healthy replicas still satisfy quorum when one replica stops responding.
+- Backups and repairs are still required through dedicated processes; RF = 3 does not protect against accidental deletion.
 
-### Kịch bản B: hai DC active-active
+### Scenario B: Two Active-Active DCs
 
-- Mỗi DC đủ node/rack, keyspace khai báo RF = 3 cho **từng** DC.
-- Client HCM ưu tiên coordinator ở HCM, client HN ưu tiên coordinator ở HN.
-- `LOCAL_QUORUM` cho phép mỗi DC phục vụ độc lập hơn khi WAN gặp sự cố, nhưng cần chấp nhận khả năng đọc dữ liệu chưa hội tụ qua DC.
-- Nếu cùng một partition được cập nhật đồng thời ở cả hai DC, phải chủ động thiết kế quy tắc xung đột/idempotency, vì timestamp resolution không phải cơ chế hòa giải nghiệp vụ.
+- Each DC has sufficient nodes/racks, and the keyspace specifies RF = 3 for **each** DC.
+- HCM clients prefer HCM coordinators; HN clients prefer HN coordinators.
+- `LOCAL_QUORUM` lets each DC continue serving more independently during WAN issues, while accepting the possibility of reading unconverged cross-DC data.
+- If the same partition is updated concurrently in both DCs, proactively design conflict/idempotency rules, because timestamp resolution is not business-level reconciliation.
 
-### Kịch bản C: ưu tiên xác nhận ghi tại cả hai DC
+### Scenario C: Prioritize Write Confirmation Across Both DCs
 
-- Khi một lần ghi chỉ được coi là hoàn thành nếu đã có quorum trong cả hai DC, cân nhắc `EACH_QUORUM` cho **write**.
-- Với RF = 3 ở mỗi DC, cần hai replica trả lời tại mỗi DC.
-- Đường truyền liên DC hoặc DC thứ hai không khả dụng có thể làm ghi thất bại/timeout, dù DC đầu tiên vẫn khỏe.
-- Không chọn mức CL cao nhất theo cảm tính; phải gắn nó với cam kết về độ trễ và điều kiện chịu lỗi.
+- When a write may only be considered complete after reaching quorum in both DCs, consider `EACH_QUORUM` for **writes**.
+- With RF = 3 in each DC, two replicas must reply in each DC.
+- Inter-DC link issues or an unavailable second DC can cause writes to fail or time out even while the first DC is healthy.
+- Do not pick the highest CL out of habit; tie it directly to latency SLAs and fault-tolerance requirements.
 
-## 6. Triển khai CQL từng bước
+## 6. Step-by-Step CQL Deployment
 
-### Bước 1: xem đúng topology và tên DC
+### Step 1: Check Accurate Topology and DC Names
 
-Trên môi trường được phép vận hành cluster, thực hiện:
+In an environment where you are permitted to inspect the cluster, run:
 
 ```bash
 nodetool status
 ```
 
-Kiểm tra tên các `Datacenter` trong kết quả, số node ở từng DC và trạng thái node. Trạng thái `UN` (Up/Normal) giúp nhận diện node đang hoạt động bình thường, nhưng không phải chứng minh duy nhất rằng hệ thống đã đồng bộ hoặc có thể chịu mọi lỗi.
+Inspect the `Datacenter` names in the output, node counts per DC, and node states. Status `UN` (Up/Normal) identifies a node operating normally, though it is not sole proof that data is synchronized or able to tolerate every fault.
 
-Có thể xem DC/rack của node đang kết nối:
+You can check the DC/rack of the connected node:
 
 ```sql
 SELECT data_center, rack
 FROM system.local;
 ```
 
-Tên keyspace `system` trong câu lệnh trên là metadata hệ thống; không phải keyspace nghiệp vụ của ứng dụng.
+The `system` keyspace name in the query above is system metadata, not an application keyspace.
 
-### Bước 2: tạo keyspace có RF theo DC
+### Step 2: Create a Keyspace with Per-DC RF
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS orders_ks
@@ -232,11 +232,11 @@ WITH replication = {
 AND durable_writes = true;
 ```
 
-Thay `dc_hcm`/`dc_hn` bằng tên thật. Ví dụ giả định mỗi DC có đủ node để giữ ba replica trên những node khác nhau. `IF NOT EXISTS` **không cập nhật** replication của keyspace đã tồn tại; với keyspace cũ cần `ALTER KEYSPACE` có kiểm soát.
+Replace `dc_hcm`/`dc_hn` with actual names. The example assumes each DC has enough nodes to hold three replicas on distinct machines. `IF NOT EXISTS` **does not update** replication of an existing keyspace; modifying an existing keyspace requires a controlled `ALTER KEYSPACE`.
 
-### Bước 3: tạo bảng theo truy vấn
+### Step 3: Create Tables Around Queries
 
-Ví dụ yêu cầu: *liệt kê các đơn hàng gần nhất của một khách hàng*. Ta chọn `customer_id` làm partition key và các trường thời gian/ID làm clustering key:
+Example requirement: *list the most recent orders for a customer*. Choose `customer_id` as the partition key and timestamp/ID fields as clustering keys:
 
 ```sql
 USE orders_ks;
@@ -251,7 +251,7 @@ CREATE TABLE IF NOT EXISTS orders_by_customer (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ```
 
-Ví dụ truy vấn:
+Example query:
 
 ```sql
 SELECT customer_id, created_at, order_id, status, total_amount
@@ -260,19 +260,19 @@ WHERE customer_id = 123e4567-e89b-12d3-a456-426614174000
 LIMIT 20;
 ```
 
-Truy vấn có partition key nên Cassandra tìm đúng nhóm replica. `LIMIT 20` hạn chế số hàng trong một kết quả, nhưng **không thay thế paging qua nhiều trang** hoặc chính sách giới hạn kích thước partition. Nếu một khách hàng có hàng triệu đơn hàng, cân nhắc partition có bucket theo tháng/năm và điều chỉnh câu truy vấn tương ứng. RF không giải quyết partition quá lớn.
+Because the query includes the partition key, Cassandra targets the right replica group. `LIMIT 20` caps rows in a single result, but **does not replace multi-page paging** or partition-size governance policies. If a single customer has millions of orders, consider bucketing partitions by month/year and adjusting the query accordingly. RF does not fix oversized partitions.
 
-### Bước 4: chọn consistency cho thao tác
+### Step 4: Choose Consistency for Operations
 
-Trong `cqlsh`, có thể đặt CL phiên tương tác:
+In `cqlsh`, you can set the interactive session CL:
 
 ```text
 CONSISTENCY LOCAL_QUORUM;
 ```
 
-Lệnh `CONSISTENCY` ở đây là **lệnh của cqlsh**, không phải câu CQL `CREATE`/`SELECT` và không tự áp đặt CL cho ứng dụng Spring. Ứng dụng/driver cần có chính sách request consistency của chính nó.
+The `CONSISTENCY` command here is a **cqlsh command**, not a CQL `CREATE`/`SELECT` statement, and does not impose CL on a Spring application. The application/driver must configure its own request consistency policy.
 
-### Bước 5: kiểm tra replication của keyspace
+### Step 5: Verify Keyspace Replication
 
 ```sql
 SELECT keyspace_name, replication
@@ -280,11 +280,11 @@ FROM system_schema.keyspaces
 WHERE keyspace_name = 'orders_ks';
 ```
 
-Đảm bảo strategy và giá trị RF đúng với topology. Ngoài schema, cần kiểm tra trạng thái node, lưu lượng inter-DC, pending compaction/repair và sự phân bố dữ liệu thực tế. **Schema đúng không đủ để kết luận mọi replica đã có dữ liệu lịch sử**, nhất là vừa thay đổi RF hoặc thêm DC.
+Verify that the strategy and RF values match topology. Beyond schema, check node health, inter-DC traffic, pending compaction/repairs, and actual data distribution. **A correct schema is not enough to conclude that every replica already holds historical data**, especially right after changing RF or adding a DC.
 
-## 7. Khi nào và cách nào thay đổi RF?
+## 7. When and How Should RF Be Changed?
 
-Giả sử ban đầu hệ thống chỉ có `dc_hcm` với RF = 3; sau khi mở rộng thêm datacenter `dc_hn` và đã chuẩn bị topology phù hợp, cần thay đổi keyspace:
+Suppose initially the system had only `dc_hcm` with RF = 3; after expanding with datacenter `dc_hn` and preparing appropriate topology, the keyspace must be updated:
 
 ```sql
 ALTER KEYSPACE orders_ks
@@ -295,24 +295,24 @@ WITH replication = {
 };
 ```
 
-**Câu lệnh ALTER chỉ thay đổi cấu hình replication của keyspace.** Nó không chứng minh toàn bộ dữ liệu đã được truyền và đồng bộ đến các replica mới. Việc mở rộng DC thường cần một kế hoạch vận hành riêng: bổ sung node đúng topology, bootstrap/streaming hoặc rebuild theo hướng dẫn của phiên bản Cassandra đang dùng, kiểm tra repair và xác minh dữ liệu trước khi chuyển lưu lượng. Khi tăng RF trong DC hiện có, cũng phải lập kế hoạch đưa dữ liệu lịch sử đến các replica mới và kiểm tra trạng thái repair.
+**An ALTER statement only updates the keyspace's replication configuration.** It does not mean historical data has been streamed and synced to the new replicas. Expanding a DC typically requires a dedicated operational plan: provisioning nodes in the right topology, bootstrapping/streaming or rebuilding per your Cassandra version's runbook, running repairs, and verifying data before shifting traffic. Increasing RF within an existing DC likewise requires planning how historical data reaches new replicas and checking repair status.
 
-Một trình tự thực tế:
+A practical sequence:
 
-1. **Đánh giá:** ghi lại RF, CL hiện tại, số node/rack, tổng dữ liệu, tốc độ đường truyền, khả năng chịu lỗi và phiên bản Cassandra.
-2. **Chuẩn bị topology:** bổ sung node/DC, cấu hình snitch, kiểm tra trạng thái cluster và tên DC thật.
-3. **Thay đổi schema:** chạy `ALTER KEYSPACE` với RF mục tiêu đã được tính toán.
-4. **Đồng bộ dữ liệu:** thực hiện các bước streaming/rebuild/repair phù hợp với cách thêm node hoặc DC và phiên bản triển khai; theo dõi tốc độ, lỗi, dung lượng và sự đồng bộ.
-5. **Xác minh:** đối chiếu keyspace schema, replica placement, tình trạng node, dữ liệu mẫu và metric trước khi chuyển dần traffic hoặc tăng CL.
-6. **Theo dõi sau thay đổi:** quan sát read/write timeout, unavailable, p95/p99 latency, load đĩa, pending tasks và lưu lượng giữa DC.
+1. **Assess:** record current RF, CL, node/rack counts, total data size, link bandwidth, fault-tolerance requirements, and Cassandra version.
+2. **Prepare topology:** add nodes/DC, configure snitch, and verify cluster status and actual DC names.
+3. **Update schema:** run `ALTER KEYSPACE` with the calculated target RF.
+4. **Synchronize data:** execute streaming/rebuild/repair steps matching how nodes or DCs were added and your deployment version; monitor throughput, errors, disk capacity, and convergence.
+5. **Verify:** cross-check keyspace schema, replica placement, node states, sample data, and metrics before gradually shifting traffic or raising CL.
+6. **Monitor post-change:** watch read/write timeouts, unavailable errors, p95/p99 latency, disk load, pending tasks, and inter-DC traffic.
 
-Nếu giảm RF hoặc loại bỏ DC, phải tính riêng rủi ro mất redundancy và cơ chế decommission/dọn replica an toàn. Không nên chạy một câu `ALTER` rồi mặc định thao tác vận hành đã hoàn tất.
+When reducing RF or decommissioning a DC, evaluate redundancy loss separately along with safe decommission/cleanup procedures. Never run a single `ALTER` command and assume the operational transition is finished.
 
-## 8. Spring Data Cassandra đứng ở lớp nào?
+## 8. Where Does Spring Data Cassandra Sit?
 
-Trong kiến trúc ứng dụng, Spring Data Cassandra ánh xạ object sang bảng và hỗ trợ repository, `CassandraTemplate`, thao tác CQL. **Replication được định nghĩa tại Cassandra keyspace**, còn driver/request quyết định coordinator và CL cho thao tác.
+In application architecture, Spring Data Cassandra maps objects to tables and supports repositories, `CassandraTemplate`, and CQL operations. **Replication is defined at the Cassandra keyspace level**, while the driver/request determines coordinator selection and CL for each operation.
 
-Ví dụ cấu hình kết nối minh họa cho **Spring Boot 3.x**:
+Illustrative connection configuration for **Spring Boot 3.x**:
 
 ```yaml
 spring:
@@ -327,91 +327,91 @@ spring:
       consistency: LOCAL_QUORUM
 ```
 
-Tên thuộc tính và khả năng cấu hình phụ thuộc phiên bản Spring Boot/driver cụ thể; cần đối chiếu tài liệu phiên bản dự án. Các hostname ở đây chỉ là ví dụ. Tên `local-datacenter` phải khớp topology Cassandra; property này giúp driver định tuyến host/coordinator theo DC cục bộ. Cấu hình `request.consistency` xác định CL mặc định cho request theo cơ chế hỗ trợ của phiên bản. Nếu một luồng nghiệp vụ yêu cầu CL khác, có thể cấu hình trên statement hoặc qua driver/request options được Spring Data hỗ trợ.
+Property names and configuration capabilities depend on the specific Spring Boot and driver versions; verify against your project's version documentation. Hostnames shown here are illustrative only. `local-datacenter` must match Cassandra's topology; this property helps the driver route hosts/coordinators within the local DC. `request.consistency` sets the default request CL per the version's support mechanism. If one business flow needs a different CL, configure it on the statement or via driver/request options supported by Spring Data.
 
-Luồng ứng dụng:
+Application flow:
 
 ```mermaid
 flowchart LR
-    A["Service nghiệp vụ"]
+    A["Business service"]
     B["Spring Data Cassandra: Repository / CassandraTemplate"]
     C["Cassandra Java driver: routing, CL, paging"]
-    D["Coordinator trong DC gần ứng dụng"]
-    E["Các replica theo keyspace RF"]
+    D["Coordinator in the DC closest to the application"]
+    E["Replicas per keyspace RF"]
     A --> B --> C --> D --> E
 ```
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `@Table`, `@PrimaryKey` và các annotation mapping mô tả **bảng/khóa**, không cấu hình RF.
-- Repository hoặc `CassandraTemplate` không thể biến một bảng thành RF = 3 nếu keyspace chỉ được cấu hình RF = 1.
-- Driver dùng `local-datacenter` để chọn host thích hợp; consistency level là một quyết định request **khác** với số replica keyspace.
-- Paging của driver/Spring Data giúp truy vấn qua nhiều trang, **không tăng replica và không thay đổi CL**. Hãy giữ truy vấn dựa trên partition key, tránh fan-out và quét dữ liệu không cần thiết.
-- Khi request bị timeout, không nên tự suy rằng ghi chắc chắn thất bại: một số replica có thể đã nhận ghi. Hệ thống cần thiết kế retry/idempotency phù hợp với loại thao tác.
+- `@Table`, `@PrimaryKey`, and mapping annotations describe **tables/keys**, not RF configuration.
+- Neither repositories nor `CassandraTemplate` can turn a table into RF = 3 if its keyspace only configures RF = 1.
+- The driver uses `local-datacenter` to pick suitable hosts; consistency level is a per-request decision **distinct** from keyspace replica count.
+- Driver/Spring Data paging queries across multiple pages, **without increasing replicas or altering CL**. Keep queries anchored on the partition key, avoiding fan-outs and unnecessary scans.
+- When a request times out, never assume the write definitely failed: some replicas may have already applied it. The system must design retries and idempotency tailored to the operation type.
 
-### Ví dụ phân tích một sự cố từ phía Spring
+### Example Incident Analysis from the Spring Side
 
-**Hiện tượng:** Service ở HCM dùng `LOCAL_QUORUM` và nhận lỗi `Unavailable` khi chỉ một node Cassandra tại HCM đang hoạt động bình thường. Keyspace khai báo `dc_hcm: 3` và `dc_hn: 3`.
+**Symptom:** A service in HCM using `LOCAL_QUORUM` receives `Unavailable` errors when only one Cassandra node in HCM is healthy. The keyspace declares `dc_hcm: 3` and `dc_hn: 3`.
 
-**Giải thích:** HCM cần ít nhất **hai replica cục bộ** của partition để đạt `LOCAL_QUORUM`. Việc HN còn ba replica không bù được quorum **cục bộ của HCM** cho request này.
+**Explanation:** HCM requires at least **two local replicas** of the partition to satisfy `LOCAL_QUORUM`. Having three healthy replicas in HN cannot fulfill **HCM's local** quorum for this request.
 
-**Hướng kiểm tra:** xác định trạng thái những replica sở hữu partition, kiểm tra số node/rack thực tế ở HCM, coordinator và DC của driver, keyspace schema, sự cố mạng cùng metric timeout/unavailable. Việc đổi tạm sang `LOCAL_ONE` có thể tăng khả năng trả lời nhưng làm giảm điều kiện xác nhận; chỉ thực hiện nếu nghiệp vụ chấp nhận và có quy trình ứng phó.
+**Verification steps:** check the status of replicas owning the partition, actual node/rack count in HCM, driver coordinator and DC settings, keyspace schema, network incidents, and timeout/unavailable metrics. Temporarily switching to `LOCAL_ONE` may restore availability at the cost of weaker confirmation guarantees; do so only if business rules allow and an operational response plan is in place.
 
-## 9. Những hiểu nhầm dễ dẫn đến thiết kế sai
+## 9. Misconceptions That Lead to Flawed Designs
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “RF = 3 nghĩa là cluster chỉ cần có ba node.” | RF = 3 yêu cầu tối đa ba replica riêng **trong phạm vi DC được chỉ định**; topology phải đủ node và miền lỗi phù hợp. |
-| “Có hai DC thì Cassandra tự chia ba replica mỗi DC.” | Chỉ khi `NetworkTopologyStrategy` khai báo RF cho từng DC đúng như thế. |
-| “Dùng `LOCAL_QUORUM` thì hai DC luôn nhìn thấy dữ liệu giống nhau ngay.” | Quorum chỉ cục bộ; DC khác có thể chưa nhận đủ bản sao mới. |
-| “RF càng cao thì hệ thống càng nhất quán.” | RF tăng số bản sao; điều kiện xác nhận đọc/ghi còn phụ thuộc CL và xử lý xung đột. |
-| “Đặt `ALL` là luôn an toàn nhất.” | `ALL` yêu cầu mọi replica trả lời, giảm availability khi node hoặc WAN lỗi và tăng độ trễ. |
-| “ALTER KEYSPACE xong là dữ liệu lịch sử đã nằm đủ ở DC mới.” | Thay schema và hoàn tất streaming/rebuild/repair là các việc khác nhau. |
-| “RF = 3 nghĩa là đã có backup.” | Lỗi logic/xóa nhầm có thể lan đến mọi replica; vẫn cần backup và khả năng restore. |
-| “Chỉ cần repository Spring là truy vấn sẽ nhanh.” | Cần partition key/bảng thiết kế theo truy vấn, giới hạn kích thước partition và paging phù hợp. |
+| "RF = 3 means the cluster only needs three nodes." | RF = 3 asks for up to three distinct replicas **within the specified DC**; topology must provide enough nodes and proper failure domains. |
+| "Having two DCs means Cassandra automatically keeps three replicas per DC." | Only when `NetworkTopologyStrategy` explicitly configures that RF for each DC. |
+| "Using `LOCAL_QUORUM` ensures both DCs always see identical data immediately." | Quorum is local only; the other DC may not yet have received all new updates. |
+| "Higher RF always makes the system more consistent." | RF increases replica count; read/write confirmation guarantees still depend on CL and conflict handling. |
+| "Setting `ALL` is always safest." | `ALL` requires every replica to answer, hurting availability during node or WAN issues and raising latency. |
+| "Once `ALTER KEYSPACE` finishes, historical data is already in the new DC." | Updating schema and completing streaming/rebuild/repair are separate tasks. |
+| "RF = 3 means we already have backups." | Logic bugs or accidental deletes propagate to all replicas; backups and restore capabilities remain essential. |
+| "Just using a Spring repository makes queries fast." | You still need query-driven partition keys/tables, bounded partition sizes, and proper paging. |
 
-## 10. Bài tập áp dụng
+## 10. Practice Exercises
 
-**Bài tập 1 — tính quorum.** Cluster có `dc_a: 5` và `dc_b: 3`. Hãy tính số xác nhận cho `LOCAL_QUORUM` ở mỗi DC, `QUORUM` toàn cluster và `EACH_QUORUM` khi ghi.
+**Exercise 1 — calculating quorum.** A cluster has `dc_a: 5` and `dc_b: 3`. Compute the required acknowledgements for `LOCAL_QUORUM` in each DC, cluster-wide `QUORUM`, and `EACH_QUORUM` on writes.
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
 - DC A: `⌊5/2⌋ + 1 = 3`; DC B: `⌊3/2⌋ + 1 = 2`.
-- Tổng RF = 8, nên `QUORUM = ⌊8/2⌋ + 1 = 5`.
-- `EACH_QUORUM` cho ghi: cần 3 xác nhận ở A **và** 2 xác nhận ở B.
+- Total RF = 8, so `QUORUM = ⌊8/2⌋ + 1 = 5`.
+- `EACH_QUORUM` for writes: requires 3 confirmations in A **and** 2 confirmations in B.
 
 </details>
 
-**Bài tập 2 — chọn policy.** Ứng dụng phục vụ người dùng từ hai khu vực. Mỗi DC có ít nhất ba node; yêu cầu là thao tác đặt hàng vẫn hoạt động ở DC khỏe khi liên kết WAN tạm mất. Chọn RF và CL khởi đầu, rồi nêu một rủi ro dữ liệu.
+**Exercise 2 — choosing a policy.** An application serves users across two regions. Each DC has at least three nodes; order placement must remain operational in a healthy DC if the WAN link temporarily drops. Choose a starting RF and CL, then identify one data risk.
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-- Dùng `NetworkTopologyStrategy` với RF = 3 ở **mỗi DC** và `LOCAL_QUORUM` làm điểm xuất phát nếu nghiệp vụ chấp nhận tính nhất quán cục bộ.
-- Rủi ro: ghi được xác nhận ở DC A có thể chưa xuất hiện ngay ở DC B. Cần quy tắc idempotency/xử lý xung đột cho các thao tác xuyên DC; nếu yêu cầu xác nhận ghi ở cả hai DC, phải xem xét CL và SLA khác.
+- Use `NetworkTopologyStrategy` with RF = 3 in **each DC** and `LOCAL_QUORUM` as a starting point if the business accepts local consistency.
+- Risk: writes confirmed in DC A might not immediately appear in DC B. You need idempotency/conflict-resolution rules for cross-DC operations; if writes must be confirmed in both DCs, evaluate different CLs and SLAs.
 
 </details>
 
-**Bài tập 3 — đọc cấu hình.** Một keyspace có `{'class':'NetworkTopologyStrategy', 'dc_a':3, 'dc_b':2}`. DC B có hai replica khỏe và đang sử dụng `LOCAL_QUORUM`. Nếu một replica B lỗi, request từ coordinator B có đạt CL không?
+**Exercise 3 — reading configuration.** A keyspace has `{'class':'NetworkTopologyStrategy', 'dc_a':3, 'dc_b':2}`. DC B has two healthy replicas and uses `LOCAL_QUORUM`. If one replica in B fails, will requests from a DC B coordinator meet CL?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Với RF B = 2, `LOCAL_QUORUM` yêu cầu cả hai replica trả lời. RF = 2 không chịu được mất một replica ở CL quorum cục bộ. Đây là một lý do RF = 3 thường có lợi hơn RF = 2 về khả năng chịu lỗi khi dùng quorum.
+No. With RF B = 2, `LOCAL_QUORUM` requires both replicas to respond. RF = 2 cannot tolerate losing even one replica at local quorum CL. This is one reason RF = 3 is generally preferred over RF = 2 for fault tolerance when using quorum.
 
 </details>
 
-## 11. Checklist trước khi đưa thiết kế vào sử dụng
+## 11. Pre-Production Design Checklist
 
-- [ ] Xác nhận tên DC/rack thật từ Cassandra và kiểm tra cấu hình topology/snitch.
-- [ ] Dùng `NetworkTopologyStrategy` cho keyspace production; RF xác định rõ ở **từng DC**.
-- [ ] Bảo đảm số node, rack, dung lượng và miền lỗi đáp ứng RF mong muốn.
-- [ ] Tính quorum theo **RF của DC**, không nhầm với tổng số node.
-- [ ] Chọn CL theo độ trễ, điều kiện chịu lỗi, mức nhất quán và nhu cầu liên DC của nghiệp vụ.
-- [ ] Thiết kế bảng và partition key theo các truy vấn thực tế; kiểm soát partition lớn/hot partition và paging.
-- [ ] Kiểm tra keyspace replication trong `system_schema.keyspaces` và cấu hình local DC/CL của Spring/driver.
-- [ ] Có kế hoạch streaming/repair khi thay đổi RF và có backup/restore độc lập với replication.
-- [ ] Giám sát timeout, unavailable, latency, dung lượng, trạng thái node và lưu lượng replication giữa các DC.
+- [ ] Confirm actual DC/rack names from Cassandra and verify topology/snitch settings.
+- [ ] Use `NetworkTopologyStrategy` for production keyspaces; define RF explicitly per **each DC**.
+- [ ] Ensure node counts, racks, storage capacity, and failure domains satisfy the target RF.
+- [ ] Calculate quorum from the **DC's RF**, never confusing it with total node count.
+- [ ] Choose CL based on latency, fault-tolerance conditions, consistency needs, and cross-DC business requirements.
+- [ ] Design tables and partition keys around actual queries; manage large/hot partitions and paging.
+- [ ] Verify keyspace replication in `system_schema.keyspaces` and Spring/driver local DC and CL configuration.
+- [ ] Prepare streaming/repair plans when changing RF, and maintain backups/restores independent of replication.
+- [ ] Monitor timeouts, unavailable errors, latency, disk usage, node health, and inter-DC replication traffic.
 
-**Ghi nhớ:** RF trả lời câu hỏi *“mỗi partition được sao chép bao nhiêu lần, ở những DC nào?”*; replication strategy trả lời *“Cassandra chọn replica ở đâu?”*; consistency level trả lời *“đọc/ghi cần bao nhiêu xác nhận trước khi trả kết quả?”*. Ba quyết định phải khớp với thiết kế partition key, yêu cầu nghiệp vụ và topology thực tế.
+**Key Takeaway:** RF answers *"how many times is each partition copied, and in which DCs?"*; replication strategy answers *"where does Cassandra place replicas?"*; consistency level answers *"how many confirmations do reads/writes need before returning a result?"*. All three decisions must align with partition key design, business requirements, and real topology.

@@ -1,12 +1,12 @@
-# @ApplicationModule trên package metadata
+# `@ApplicationModule` on Package Metadata
 
-Spring Modulith cho phép đặt metadata của một application module ngay trên package gốc thông qua `package-info.java`. Đây là vị trí phù hợp để khai báo identifier, tên hiển thị, các module được phép phụ thuộc và kiểu module. Khi đọc package tree, developer có thể nhìn thấy quy ước kiến trúc nằm cạnh chính package mà nó điều chỉnh.
+Spring Modulith allows placing metadata for an application module directly on its base package via `package-info.java`. This is the ideal place to declare the identifier, display name, allowed dependencies, and module type. When reading the package tree, developers can see the architectural conventions right next to the package they govern.
 
-`@ApplicationModule` có thể được đặt trên package hoặc type (`@Target({ PACKAGE, TYPE })`). Annotation có retention ở runtime (`@Retention(RUNTIME)`), nên Spring Modulith có thể đọc metadata đã biên dịch khi xây dựng `ApplicationModules` và kiểm tra kiến trúc. Trong Java, cách thông dụng là đặt annotation trên `package-info.java` của package gốc module.
+`@ApplicationModule` can be placed on a package or a type (`@Target({ PACKAGE, TYPE })`). The annotation has runtime retention (`@Retention(RUNTIME)`), so Spring Modulith can read the compiled metadata when building `ApplicationModules` and verifying the architecture. In Java, the standard approach is to place the annotation in `package-info.java` of the module's base package.
 
-## 1. package-info.java là metadata của package
+## 1. `package-info.java` Is Package Metadata
 
-Trong Java, `package-info.java` là file dành cho package annotation và package documentation. File phải nằm trong thư mục tương ứng với package:
+In Java, `package-info.java` is the file dedicated to package annotations and package documentation. The file must reside in the directory corresponding to the package:
 
 ```text
 src/main/java
@@ -22,7 +22,7 @@ src/main/java
         └── ProductManagement.java
 ```
 
-Ví dụ, file `src/main/java/com/acme/shop/orders/package-info.java` có nội dung:
+For example, the file `src/main/java/com/acme/shop/orders/package-info.java` contains:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -31,22 +31,22 @@ Ví dụ, file `src/main/java/com/acme/shop/orders/package-info.java` có nội 
 package com.acme.shop.orders;
 ```
 
-Package declaration xác định chính xác package mà annotation áp dụng. Vì package annotation được khai báo trước câu lệnh `package`, ví dụ dùng tên đầy đủ `org.springframework.modulith.ApplicationModule` để tránh đặt import sai vị trí.
+The package declaration identifies the exact package to which the annotation applies. Because package annotations are declared before the `package` statement, the example uses the fully qualified name `org.springframework.modulith.ApplicationModule` to avoid placing imports in the wrong position.
 
-Khi biên dịch, compiler tạo metadata package trong `package-info.class`. Đặt file sai thư mục, sai tên package hoặc ngoài source set được biên dịch có thể khiến metadata không xuất hiện trong mô hình mà Spring Modulith phân tích.
+Upon compilation, the compiler generates package metadata in `package-info.class`. Placing the file in the wrong directory, using the wrong package name, or placing it outside a compiled source set can prevent the metadata from appearing in the model analyzed by Spring Modulith.
 
-## 2. Các thuộc tính của @ApplicationModule
+## 2. Attributes of `@ApplicationModule`
 
-Annotation `org.springframework.modulith.ApplicationModule` hiện cung cấp bốn thuộc tính chính:
+The `org.springframework.modulith.ApplicationModule` annotation currently provides four main attributes:
 
-| Thuộc tính | Ý nghĩa | Giá trị mặc định |
+| Attribute | Meaning | Default Value |
 |---|---|---|
-| `id` | Identifier logic của module | Chuỗi rỗng, Spring Modulith suy ra tên từ package |
-| `displayName` | Tên dễ đọc dùng trong tài liệu và hiển thị | Chuỗi rỗng |
-| `allowedDependencies` | Danh sách module hoặc named interface mà module được phép phụ thuộc | Không giới hạn allowlist tường minh |
-| `type` | Kiểu module, `CLOSED` hoặc `OPEN` | `CLOSED` |
+| `id` | Logical identifier of the module | Empty string; Spring Modulith derives the name from the package |
+| `displayName` | Human-readable name used in documentation and display | Empty string |
+| `allowedDependencies` | List of modules or named interfaces this module is permitted to depend on | No explicit allowlist restriction |
+| `type` | Module type, `CLOSED` or `OPEN` | `CLOSED` |
 
-Có thể khai báo nhiều thuộc tính cùng lúc trong một package metadata:
+Multiple attributes can be declared together in one package metadata file:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -61,42 +61,42 @@ Có thể khai báo nhiều thuộc tính cùng lúc trong một package metadat
 package com.acme.shop.orders;
 ```
 
-Trong ví dụ này, module có identifier `orders`, tên hiển thị `Order Management`, được phép phụ thuộc API gốc của `catalog` và named interface `customer-api` của `customers`. Kiểu `CLOSED` giữ các package nội bộ ở trạng thái không được module khác truy cập.
+In this example, the module has identifier `orders`, display name `Order Management`, and is allowed to depend on `catalog`'s base API and `customers`'s `customer-api` named interface. The `CLOSED` type keeps internal packages inaccessible to other modules.
 
-`id` là tên kỹ thuật dùng trong các cấu hình tham chiếu module; không dùng `displayName` trong `allowedDependencies`. Identifier không được chứa `::`, vì dấu phân cách này dành cho cú pháp `module::named-interface`.
+`id` is the technical name used in module-referencing configurations; do not use `displayName` in `allowedDependencies`. The identifier must not contain `::`, as that delimiter is reserved for the `module::named-interface` syntax.
 
-Nếu bỏ `allowedDependencies`, module không bật allowlist tường minh. Nếu khai báo mảng rỗng, module không được phép phụ thuộc module khác (ngoại trừ các quy tắc shared module áp dụng ở cấp ứng dụng). Nếu khai báo một hoặc nhiều entry, các phụ thuộc tới module khác phải khớp danh sách được cho phép.
+If `allowedDependencies` is omitted, the module does not enable an explicit allowlist. If an empty array is declared, the module is not allowed to depend on any other module (except for application-wide shared module rules). If one or more entries are declared, dependencies on other modules must match the allowed list.
 
-Tên module trong allowlist là tên cục bộ theo mặc định. Nếu ứng dụng bật `@Modulithic(useFullyQualifiedModuleNames = true)`, hãy dùng tên package đầy đủ; nếu module có `id` tường minh, hãy dùng identifier đó. Với named interface, phần sau `::` phải khớp tên đã khai báo trong `@NamedInterface`.
+Module names in the allowlist are local names by default. If the application enables `@Modulithic(useFullyQualifiedModuleNames = true)`, use the fully qualified package name; if a module has an explicit `id`, use that identifier. For named interfaces, the part after `::` must match the name declared in `@NamedInterface`.
 
-## 3. Metadata điều chỉnh module đã được phát hiện
+## 3. Metadata Configures an Already-Detected Module
 
-Theo chiến lược mặc định, Spring Modulith xem mỗi package con trực tiếp của package chứa lớp Spring Boot application là một application module. Ví dụ `com.acme.shop.orders` được phát hiện là module `orders`.
+Under the default strategy, Spring Modulith treats each direct subpackage of the package containing the Spring Boot application class as an application module. For example, `com.acme.shop.orders` is detected as the `orders` module.
 
-`package-info.java` của `com.acme.shop.orders` bổ sung thông tin cho module có base package đó. Nó không tạo một module mới có tên `package-info`, cũng không biến `orders.internal` thành module riêng chỉ vì package metadata tồn tại.
+`package-info.java` in `com.acme.shop.orders` supplements information for the module with that base package. It does not create a new module named `package-info`, nor does it turn `orders.internal` into a separate module simply because package metadata exists.
 
 ```text
 com.acme.shop
 ├── ShopApplication.java
 ├── orders                  ← application module
-│   ├── package-info.java   ← metadata của orders
+│   ├── package-info.java   ← metadata for orders
 │   ├── OrderManagement.java
-│   └── internal            ← package nội bộ của orders
+│   └── internal            ← internal package of orders
 │       └── OrderRepository.java
 └── catalog                 ← application module
-    ├── package-info.java   ← metadata của catalog
+    ├── package-info.java   ← metadata for catalog
     └── ProductManagement.java
 ```
 
-Nếu ứng dụng dùng detection strategy `explicitly-annotated`, `@ApplicationModule` còn đóng vai trò đánh dấu package được chọn làm module. Với strategy mặc định, module được suy ra từ vị trí package; annotation trên package gốc bổ sung metadata và các quy tắc cho module đó.
+If the application uses the `explicitly-annotated` detection strategy, `@ApplicationModule` also serves to mark the package selected as a module. With the default strategy, modules are inferred from package location; the annotation on the base package adds metadata and rules for that module.
 
-## 4. CLOSED và OPEN module
+## 4. `CLOSED` and `OPEN` Modules
 
-`type` quyết định cách Spring Modulith xử lý khả năng truy cập tới phần nội bộ của module.
+`type` determines how Spring Modulith handles access to a module's internals.
 
-### CLOSED: giữ ranh giới API và internal
+### `CLOSED`: Preserving API and Internal Boundaries
 
-`CLOSED` là giá trị mặc định. Module chỉ expose API đã được chọn, thường là các public type trong package gốc và các named interface được khai báo. Các package con như `orders.internal` được xem là nội bộ; module khác không được tham chiếu các type ở đó.
+`CLOSED` is the default value. A module only exposes its selected API, typically public types in the base package and declared named interfaces. Subpackages such as `orders.internal` are considered internal; other modules may not reference types there.
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -105,11 +105,11 @@ Nếu ứng dụng dùng detection strategy `explicitly-annotated`, `@Applicatio
 package com.acme.shop.orders;
 ```
 
-Khai báo tường minh `CLOSED` thường không bắt buộc vì đó đã là mặc định, nhưng có thể giúp ý định kiến trúc dễ nhận biết khi đọc package metadata.
+Explicitly declaring `CLOSED` is usually not required because it is already the default, though it can make architectural intent easier to spot when reading package metadata.
 
-### OPEN: cho phép truy cập rộng vào internal
+### `OPEN`: Allowing Broad Access to Internals
 
-`OPEN` cho phép module khác truy cập các type nội bộ của module. Các type trong package gốc và các package con được đưa vào unnamed interface, trừ những type đã được gán rõ vào named interface. Điều này làm bề mặt được truy cập rộng hơn và giảm khả năng dùng cấu trúc package để bảo vệ internal.
+`OPEN` allows other modules to access a module's internal types. Types in the base package and subpackages are placed into an unnamed interface, except for types explicitly assigned to a named interface. This widens the accessible surface and reduces the ability to use package structure to protect internals.
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -118,11 +118,11 @@ Khai báo tường minh `CLOSED` thường không bắt buộc vì đó đã là
 package com.acme.shop.legacy;
 ```
 
-`OPEN` chủ yếu hữu ích khi đưa một codebase cũ vào Spring Modulith theo từng bước, trong lúc chưa thể tách ngay tất cả package nội bộ. Với module mới đã có ranh giới rõ, hãy ưu tiên `CLOSED` và expose đúng hợp đồng cần thiết qua named interface.
+`OPEN` is primarily useful when onboarding a legacy codebase into Spring Modulith incrementally, while all internal packages cannot yet be separated immediately. For new modules with clear boundaries, prefer `CLOSED` and expose only the necessary contracts through named interfaces.
 
-## 5. Đặt allowedDependencies trên package metadata
+## 5. Setting `allowedDependencies` on Package Metadata
 
-`allowedDependencies` được khai báo trên package gốc module tiêu thụ. Ví dụ module `orders` chỉ được phép dùng API của `catalog` và named interface `customer-api` của `customers`:
+`allowedDependencies` is declared on the consuming module's base package. For example, the `orders` module is only allowed to use the `catalog` API and the `customer-api` named interface of `customers`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -134,22 +134,22 @@ package com.acme.shop.legacy;
 package com.acme.shop.orders;
 ```
 
-Module `customers` công khai named interface tương ứng trong package API:
+The `customers` module exposes the corresponding named interface on its API package:
 
 ```java
 @org.springframework.modulith.NamedInterface("customer-api")
 package com.acme.shop.customers.api;
 ```
 
-`orders` có thể tham chiếu type trong `customers.api`, nhưng không được tham chiếu các package nội bộ khác của `customers`. Nếu cần cho phép mọi named interface, selector `customers::*` bao phủ các named interface đã khai báo; `customers::**` bao phủ cả API gốc và tất cả named interface.
+`orders` can reference types in `customers.api`, but may not reference other internal packages of `customers`. If all named interfaces need to be permitted, the `customers::*` selector covers declared named interfaces; `customers::**` covers both the base API and all named interfaces.
 
-Khai báo allowlist tại package metadata có ưu điểm là quy tắc được đặt ở phía module tiêu thụ, gần với ranh giới mà nó bảo vệ. Khi dependency mới được thêm, developer có thể cập nhật danh sách và để `ApplicationModules.verify()` phát hiện những tham chiếu ngoài chính sách.
+Declaring the allowlist in package metadata has the advantage of placing the rule on the consuming module side, close to the boundary it protects. When a new dependency is added, developers can update the list and let `ApplicationModules.verify()` catch out-of-policy references.
 
-## 6. Nested application module cũng dùng package metadata
+## 6. Nested Application Modules Also Use Package Metadata
 
-Từ Spring Modulith 1.3, một application module có thể chứa nested module. Để tách một phần bên trong module cha thành module con, đặt `@ApplicationModule` trên package con muốn trở thành nested module.
+Starting with Spring Modulith 1.3, an application module can contain nested modules. To split part of a parent module into a child module, place `@ApplicationModule` on the subpackage that should become a nested module.
 
-Ví dụ:
+For example:
 
 ```text
 com.acme.shop
@@ -173,13 +173,13 @@ File `inventory/replenishment/package-info.java`:
 package com.acme.shop.inventory.replenishment;
 ```
 
-`replenishment` trở thành nested module bên trong `inventory`. Code của nested module có thể truy cập module cha, kể cả phần internal của cha. Ngược lại, phần còn lại của ứng dụng chỉ được truy cập API được expose của nested module theo các quy tắc module. Cách này giúp phân tách nội bộ một module lớn mà vẫn giữ mối quan hệ cha-con rõ ràng.
+`replenishment` becomes a nested module inside `inventory`. Code in the nested module can access the parent module, including the parent's internals. Conversely, the rest of the application can only access the exposed API of the nested module according to module rules. This helps internally decompose a large module while preserving a clear parent-child relationship.
 
-## 7. Trường hợp không thể dùng package-info.java
+## 7. When `package-info.java` Cannot Be Used
 
-Java hỗ trợ package annotation thông qua `package-info.java`. Một số ngôn ngữ JVM như Kotlin không có cơ chế package-info tương đương. Trong trường hợp đó, Spring Modulith cung cấp `@PackageInfo` để đánh dấu một type metadata thay thế.
+Java supports package annotations via `package-info.java`. Some JVM languages such as Kotlin lack an equivalent package-info mechanism. In that case, Spring Modulith provides `@PackageInfo` to mark a metadata type as an alternative.
 
-Ví dụ Kotlin:
+Kotlin example:
 
 ```kotlin
 package com.acme.shop.orders
@@ -195,13 +195,13 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ```
 
-Type metadata cần nằm trong package gốc của module. `@PackageInfo` cho Spring Modulith biết type đó đại diện cho package metadata, thay vì được xem như một component nghiệp vụ thông thường.
+The metadata type must reside in the module's base package. `@PackageInfo` tells Spring Modulith that the type represents package metadata rather than being treated as an ordinary business component.
 
-Trong Java, ưu tiên `package-info.java` để metadata gắn trực tiếp với package. Không cần tạo một class `ModuleMetadata` chỉ để thay thế cơ chế package annotation sẵn có của Java.
+In Java, prefer `package-info.java` so metadata attaches directly to the package. There is no need to create a `ModuleMetadata` class just to replace Java's built-in package annotation mechanism.
 
-## 8. Kiểm tra metadata đã được áp dụng
+## 8. Verifying That Metadata Is Applied
 
-Sau khi khai báo package metadata, tạo mô hình từ lớp ứng dụng và in các module:
+After declaring package metadata, create the model from the application class and print the modules:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -211,9 +211,9 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Đầu ra mô hình hiển thị logical name, base package và các Spring bean được nhận diện. Có thể dùng cách này để xác nhận package gốc và metadata đã được đọc đúng.
+The model output displays the logical name, base package, and recognized Spring beans. You can use this to confirm that the base package and metadata were read properly.
 
-Sau đó thêm kiểm thử kiến trúc:
+Then add an architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -228,35 +228,35 @@ class ModuleArchitectureTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc cấu trúc module, bao gồm chu trình phụ thuộc, truy cập API/internal và các phụ thuộc bị giới hạn bởi `allowedDependencies`. Nếu annotation không được áp dụng, hãy kiểm tra vị trí `package-info.java`, package declaration, source set và phiên bản Spring Modulith đang sử dụng.
+`verify()` checks module structure rules, including dependency cycles, API/internal access, and dependencies restricted by `allowedDependencies`. If the annotation is not applied, check the location of `package-info.java`, the package declaration, the source set, and the Spring Modulith version in use.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Đặt `package-info.java` sai thư mục | Annotation gắn với package khác hoặc không xuất hiện trong mô hình | Đặt file trong đúng đường dẫn package và kiểm tra package declaration |
-| Viết sai tên package | Metadata không áp dụng cho module mong muốn | So khớp package declaration với base package của module |
-| Dùng `displayName` trong `allowedDependencies` | Selector không khớp module identifier | Dùng `id` hoặc tên module được suy ra |
-| Đặt `@ApplicationModule` trên class nghiệp vụ bất kỳ | Metadata có thể không được nhận như package metadata của module | Dùng package-info hoặc type metadata nằm trong package gốc |
-| Đặt `OPEN` để sửa nhanh lỗi truy cập internal | Bề mặt API bị mở rộng và quy tắc che giấu internal suy yếu | Expose named interface hoặc tổ chức lại package nếu có thể |
-| Nghĩ package con có `package-info.java` luôn là named interface | `@ApplicationModule` đánh dấu module; `@NamedInterface` đánh dấu API package | Chọn đúng annotation theo mục đích |
-| Quên nested module cần được đánh dấu | Package con vẫn thuộc cấu trúc module cha theo quy tắc hiện hành | Đặt `@ApplicationModule` tại package con muốn tách thành nested module |
-| Chỉ kiểm tra compile thành công | Java compile không xác nhận quy tắc module | Chạy `ApplicationModules.verify()` |
+| Placing `package-info.java` in the wrong directory | Annotation attaches to a different package or is absent from the model | Place the file in the right package path and check the package declaration |
+| Misspelling the package name | Metadata does not apply to the intended module | Match the package declaration with the module's base package |
+| Using `displayName` in `allowedDependencies` | Selector does not match the module identifier | Use `id` or the derived module name |
+| Placing `@ApplicationModule` on an arbitrary business class | Metadata might not be recognized as module package metadata | Use package-info or a metadata type located in the base package |
+| Setting `OPEN` as a quick fix for internal access errors | API surface expands and internal hiding rules weaken | Expose a named interface or reorganize packages if possible |
+| Assuming a subpackage with `package-info.java` is always a named interface | `@ApplicationModule` marks a module; `@NamedInterface` marks an API package | Choose the right annotation for the intent |
+| Forgetting that nested modules must be marked | Subpackage remains part of the parent module structure under current rules | Place `@ApplicationModule` on the subpackage to split into a nested module |
+| Checking only that compilation succeeds | Java compilation does not enforce module rules | Run `ApplicationModules.verify()` |
 
-## 10. Checklist khai báo package metadata
+## 10. Checklist for Declaring Package Metadata
 
-- [ ] Đã xác định package gốc của application module.
-- [ ] File `package-info.java` nằm trong đúng thư mục package ở source set phù hợp.
-- [ ] Package declaration khớp với base package cần cấu hình.
-- [ ] `id` và `displayName` được dùng đúng mục đích.
-- [ ] `allowedDependencies` chỉ liệt kê module hoặc named interface cần thiết.
-- [ ] `type` là `CLOSED` trừ khi có lý do chuyển tiếp rõ ràng để dùng `OPEN`.
-- [ ] Nested module được đánh dấu tại package con tương ứng nếu cần tách module cha.
-- [ ] `ApplicationModules.of(...).verify()` được chạy trong kiểm thử kiến trúc.
+- [ ] Identified the base package of the application module.
+- [ ] `package-info.java` resides in the right package directory in the appropriate source set.
+- [ ] Package declaration matches the base package being configured.
+- [ ] `id` and `displayName` are used for their intended purposes.
+- [ ] `allowedDependencies` lists only necessary modules or named interfaces.
+- [ ] `type` is `CLOSED` unless there is a clear migration reason to use `OPEN`.
+- [ ] Nested modules are marked on their respective subpackages if splitting a parent module.
+- [ ] `ApplicationModules.of(...).verify()` is run in architecture tests.
 
-Đặt `@ApplicationModule` trên package metadata giúp quy ước module được khai báo tập trung, dễ đọc và có thể kiểm chứng. Kết hợp `package-info.java`, named interface và `verify()` giúp giữ ranh giới giữa API, internal và các phụ thuộc được cho phép trong suốt quá trình phát triển.
+Placing `@ApplicationModule` on package metadata keeps module conventions centrally declared, readable, and verifiable. Combining `package-info.java`, named interfaces, and `verify()` helps preserve boundaries between API, internals, and allowed dependencies throughout development.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [ApplicationModule annotation API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)

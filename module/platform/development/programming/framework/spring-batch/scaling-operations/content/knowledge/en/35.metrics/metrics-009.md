@@ -1,32 +1,32 @@
-# Database connection usage khi mở rộng Spring Batch
+# Database Connection Usage When Scaling Spring Batch
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu **database connection usage** là gì trong một job Spring Batch và phân biệt kết nối vật lý, kết nối đang được mượn từ pool, phiên giao dịch, truy vấn đang chạy và hàng đợi chờ connection.
-- Giải thích ý nghĩa của các metric **active, idle, pending, total, max, timeout** của HikariCP, cùng những giới hạn của chúng khi suy luận hiệu năng.
-- Tính **ngân sách tổng connection ở cấp cluster** cho manager, multi-threaded steps, parallel steps, local/remote partitioning, `JobRepository`, nguồn đọc và nguồn ghi.
-- Chỉ ra tại sao `JdbcCursorItemReader`, chunk transactions, writer JDBC, retry và long-running transactions có thể giữ connection lâu hơn dự kiến.
-- Đo tình trạng pool bằng **Micrometer / Spring Boot Actuator / Prometheus** và đối chiếu với `pg_stat_activity`, lock wait và các thống kê PostgreSQL.
-- Cấu hình các tham số HikariCP có chủ đích, gồm `maximumPoolSize`, `minimumIdle`, `connectionTimeout`, `maxLifetime` và `leakDetectionThreshold`; biết tham số nào **không sửa được bottleneck DB**.
-- Dùng ví dụ **Java 17 / Spring Batch 5.x** để thiết kế reader `@StepScope`, writer, bounded worker executor và điểm quan sát connection pressure.
-- Thực hiện thử nghiệm scaling/load dài hạn, chẩn đoán timeouts, connection leaks, pool starvation và đề xuất giới hạn concurrency có kiểm chứng.
-- Đảm bảo retry/restart, snapshot ổn định, thread safety và business correctness ngay cả khi database quá tải.
+- Understand **database connection usage** in a Spring Batch job and distinguish physical connections, pooled checkouts, transaction sessions, active queries, and connection wait queues.
+- Explain the meaning of HikariCP's **active, idle, pending, total, max, and timeout** metrics, along with their limits when reasoning about performance.
+- Calculate **cluster-wide connection budgets** for managers, multi-threaded steps, parallel steps, local/remote partitioning, `JobRepository`, read sources, and write sinks.
+- Explain why `JdbcCursorItemReader`, chunk transactions, JDBC writers, retries, and long-running transactions hold connections longer than expected.
+- Measure pool health with **Micrometer / Spring Boot Actuator / Prometheus** and correlate with `pg_stat_activity`, lock waits, and PostgreSQL stats.
+- Tune HikariCP settings purposefully—including `maximumPoolSize`, `minimumIdle`, `connectionTimeout`, `maxLifetime`, and `leakDetectionThreshold`—and recognize which settings **cannot fix a DB bottleneck**.
+- Use **Java 17 / Spring Batch 5.x** examples to design `@StepScope` readers, writers, bounded worker executors, and connection-pressure observation points.
+- Run sustained scaling/load tests, diagnose timeouts, connection leaks, and pool starvation, and recommend verified concurrency limits.
+- Ensure retries/restarts, stable snapshots, thread safety, and business correctness even under database overload.
 
-## 1. Tình huống: CPU còn trống nhưng tăng worker lại làm job chậm
+## 1. Scenario: CPU Has Headroom Yet Adding Workers Slows the Job
 
-Module **SPRING_BATCH_SCALING_OPERATIONS** hướng tới mở rộng Spring Batch trên workload lớn qua multi-threaded step, parallel steps, partitioning và kiến trúc phân tán; điều kiện đi kèm là đo nút thắt, an toàn luồng, retry/restart và sử dụng tài nguyên thực tế.
+The **SPRING_BATCH_SCALING_OPERATIONS** module targets scaling Spring Batch on large workloads via multi-threaded steps, parallel steps, partitioning, and distributed architectures; doing so safely requires measuring bottlenecks, thread safety, retries/restarts, and real resource usage.
 
-Giả sử ứng dụng nhập **24 triệu đơn hàng** từ PostgreSQL sang một bảng kết quả. Khi có bốn worker, throughput đạt `5.000 item/s`. Sau khi tăng lên 16 worker, CPU trung bình vẫn dưới 50%, nhưng:
+Suppose an application ingests **24 million orders** from PostgreSQL into an output table. With four workers, throughput reaches `5,000 items/s`. After scaling up to 16 workers, average CPU stays under 50%, yet:
 
-- Throughput giảm về `3.100 item/s`.
-- Thời gian chờ JDBC connection tăng mạnh.
-- HikariCP báo `active` sát `maximumPoolSize` và `pending > 0`.
-- PostgreSQL có nhiều session `idle in transaction` hoặc đang chờ lock.
-- Một vài chunk timeout rồi retry, làm số lần ghi thử tăng hơn số bản ghi commit thực tế.
+- Throughput drops to `3,100 items/s`.
+- JDBC connection acquisition wait spikes.
+- HikariCP reports `active` pinned near `maximumPoolSize` and `pending > 0`.
+- PostgreSQL shows many `idle in transaction` or lock-waiting sessions.
+- Several chunks time out and retry, driving attempted writes above actually committed records.
 
-Vấn đề không hẳn do thiếu CPU; **connection acquisition, transaction latency hoặc database contention** có thể đã là nút thắt.
+The problem is not necessarily CPU scarcity; **connection acquisition, transaction latency, or database contention** has likely become the bottleneck.
 
 ~~~mermaid
 flowchart LR
@@ -43,36 +43,36 @@ flowchart LR
     DB --> O["Business output commits"]
 ~~~
 
-**Điểm quan trọng:** tăng số thread/pod không làm database tự tạo thêm công suất. Nếu DB đã bão hòa, thêm connection có thể tăng tranh chấp, giữ transaction lâu hơn và khiến **goodput** giảm.
+**Key point:** adding threads or pods does not magically give the database more capacity. When the DB is already saturated, adding connections increases contention, stretches transactions, and lowers **goodput**.
 
-## 2. Khái niệm chính: một connection không chỉ là “một query”
+## 2. Core Concepts: A Connection Is Not Just "One Query"
 
-Một ứng dụng JDBC với connection pool có những khái niệm khác nhau:
+A JDBC application with a connection pool involves several distinct concepts:
 
-| Khái niệm | Nghĩa | Điều không thể suy ra trực tiếp |
+| Concept | Meaning | What you CANNOT infer directly |
 | --- | --- | --- |
-| **Physical connection** | Kết nối thực từ pool tới DB/server/proxy | Không phải một JVM thread hay một query |
-| **Logical connection handle** | Đối tượng `Connection` mà code mượn từ `DataSource` | Không nhất thiết tạo socket vật lý mới |
-| **Pool active** | Connection pool đã cho code mượn, chưa được trả | Không có nghĩa CPU DB đang thực thi truy vấn cho tất cả |
-| **Pool idle** | Connection vật lý trong pool, sẵn sàng được mượn | Không đồng nghĩa database không phải cấp tài nguyên session |
-| **Pool pending** | Thread đang đợi pool cấp connection | Không có nghĩa DB đang xử lý truy vấn chậm, chỉ cho thấy cầu > khả năng cấp tức thời |
-| **Pool total** | Connection vật lý hiện có trong pool theo gauge | Có thể nhỏ hơn max vì tạo dần, DB fail hoặc pool đang co giãn |
-| **Pool maximum** | Giới hạn connection mà **pool đó** có thể giữ | Không phải giới hạn toàn cluster hoặc toàn PostgreSQL |
-| **DB session** | Phiên kết nối nhìn thấy từ database | Có thể qua proxy; không luôn 1:1 với application pool |
-| **DB active query** | PostgreSQL backend đang thực thi công việc | Không phải số Hikari active |
-| **Transaction open** | Giao dịch chưa commit/rollback | Có thể không chạy query và vẫn giữ locks/snapshot |
+| **Physical connection** | Actual connection from pool to DB/server/proxy | Not a JVM thread or a single query |
+| **Logical connection handle** | `Connection` object borrowed by code from `DataSource` | Does not necessarily open a new physical socket |
+| **Pool active** | Connections borrowed from the pool and not yet returned | Does not mean DB CPU is running queries for all of them |
+| **Pool idle** | Physical connections in the pool ready to be borrowed | Does not mean the database incurs zero session resources |
+| **Pool pending** | Threads waiting for the pool to hand out a connection | Does not automatically mean slow SQL—only that demand > immediate supply |
+| **Pool total** | Physical connections currently held in the pool per gauge | May be below max during ramp-up, DB failures, or resizing |
+| **Pool maximum** | Connection cap for **that single pool** | Not a cluster-wide or PostgreSQL-wide cap |
+| **DB session** | Client session visible from the database | Proxies may break 1:1 mapping with app pools |
+| **DB active query** | PostgreSQL backend currently executing work | Not equal to Hikari `active` |
+| **Transaction open** | Uncommitted/unrolled-back transaction | May run zero SQL while holding locks/snapshots |
 
-Trong mô hình phổ biến, một Hikari connection vật lý tương ứng một PostgreSQL backend session, nhưng PgBouncer ở **transaction pooling** hoặc proxy khác có thể làm quan hệ giữa client connection và backend connection khác 1:1.
+Normally one physical Hikari connection maps to one PostgreSQL backend session, though PgBouncer in **transaction pooling** or other proxies can break that 1:1 mapping.
 
-### Vì sao active không bằng query đang chạy?
+### Why Does `active` Not Equal Running Queries?
 
-Khi code mượn connection rồi gọi API HTTP ngoài trước khi trả connection, Hikari có thể báo `active=1` suốt thời gian network wait, dù PostgreSQL không thực thi query nào. Nếu transaction vẫn mở, session có thể là `idle in transaction`, còn giữ lock hoặc snapshot gây ảnh hưởng cho transaction khác.
+When code borrows a connection and calls an external HTTP API before returning it, Hikari reports `active=1` for the entire network wait even while PostgreSQL executes zero SQL. If a transaction remains open, the session may sit `idle in transaction`, holding locks or snapshots that block other transactions.
 
-Ngược lại, một câu SQL chậm có thể giữ một connection active rất lâu, làm `pending` tăng trong khi số active chỉ bằng giới hạn pool — cần phân biệt **query latency** với **thời gian code giữ connection**.
+Conversely, one slow SQL statement can pin an active connection for a long time, pushing `pending` upward while `active` hits the pool cap—distinguish **query latency** from **how long code holds a connection**.
 
-## 3. Đời sống của connection trong một chunk Spring Batch
+## 3. Connection Lifecycle Within a Spring Batch Chunk
 
-Với chunk-oriented processing, Step thường thực hiện đọc → xử lý → ghi → cập nhật state → commit. Những kết nối liên quan có thể đến từ **nhiều DataSource**.
+In chunk-oriented processing, a Step reads → processes → writes → updates state → commits. Involved connections can come from **multiple `DataSource`s**.
 
 ~~~mermaid
 sequenceDiagram
@@ -83,44 +83,44 @@ sequenceDiagram
     participant DB as Database
     participant J as JobRepository
     W->>R: open(ExecutionContext)
-    R->>P: Mở connection/cursor nếu cần
-    P->>DB: Tạo hoặc tái sử dụng DB session
-    loop Mỗi chunk
-      X->>P: Mượn transaction connection
+    R->>P: Open connection/cursor if needed
+    P->>DB: Create or reuse DB session
+    loop Each chunk
+      X->>P: Borrow transaction connection
       W->>R: read items
       W->>W: process items
-      W->>DB: writer dùng connection theo tx
+      W->>DB: writer uses tx-bound connection
       W->>R: ItemStream.update(context)
       W->>J: Persist StepExecution/context
-      X->>DB: Commit hoặc rollback
-      X->>P: Trả transaction connection
+      X->>DB: Commit or rollback
+      X->>P: Return transaction connection
     end
     W->>R: close()
-    R->>P: Đóng cursor, trả connection khi phù hợp
+    R->>P: Close cursor, return connection as appropriate
 ~~~
 
-Sơ đồ là **mô hình logic**; thứ tự và phạm vi kết nối chính xác tùy reader, writer, transaction manager, cấu hình `JobRepository` và việc đọc/ghi cùng hay khác DataSource.
+This diagram is a **logical model**; exact connection ordering and scope depend on the reader, writer, transaction manager, `JobRepository` configuration, and whether reads and writes share a `DataSource`.
 
-### Reader không giống nhau về connection lifetime
+### Readers Differ in Connection Lifetime
 
-- `JdbcCursorItemReader` có thể mở connection/cursor khi `ItemStream.open` và giữ nó cho tới `close` trong suốt Step, tùy `useSharedExtendedConnection` và cách DataSource được cấu hình. Do đó **một reader có thể giữ connection lâu qua nhiều chunk**.
-- `JdbcPagingItemReader` thường gọi query theo trang; vòng đời checkout của connection phụ thuộc DAO/JDBC/transaction và không mặc định giữ một cursor riêng lâu như cursor reader.
-- File reader không cần DB connection để đọc input, nhưng writer hoặc `JobRepository` vẫn có thể dùng JDBC.
-- Reader từ HTTP/broker có resource lifetime và backpressure khác JDBC; đừng cộng một source JDBC connection nếu thực tế source không dùng JDBC.
+- `JdbcCursorItemReader` can open a connection/cursor during `ItemStream.open` and hold it until `close` across the entire Step, depending on `useSharedExtendedConnection` and `DataSource` setup. Thus **one reader can hold a connection across many chunks**.
+- `JdbcPagingItemReader` issues paged queries; connection checkout lifetimes follow DAO/JDBC/transaction boundaries rather than holding a single long-lived cursor.
+- File readers need zero DB connections for input, yet the writer or `JobRepository` still uses JDBC.
+- HTTP/broker readers have different resource lifetimes and backpressure than JDBC; never budget a source JDBC connection if the source does not use JDBC.
 
-### Chunk transaction và JobRepository
+### Chunk Transactions and JobRepository
 
-Khi writer cùng dùng một DataSource và cùng transaction manager với chunk, nó có thể tái sử dụng connection gắn với transaction trong thread. Nếu `JobRepository` dùng DataSource khác, metadata write có thể cần **connection từ pool khác**; nếu dùng cùng DB nhưng transaction propagation khác, cần đo cấu hình thực tế.
+When the writer shares a `DataSource` and transaction manager with the chunk, it can reuse the thread-bound transaction connection. If `JobRepository` uses a separate `DataSource`, metadata writes require **connections from a different pool**; if they share a DB with different transaction propagation, measure the actual configuration.
 
-**Không áp công thức “mỗi worker đúng một connection”.** Một worker có cursor reader connection **và** connection ghi theo transaction, trong khi metadata repository có thể dùng connection khác. Một số connection được mượn tuần tự, một số chồng thời gian. Cần quan sát high-water mark thực tế.
+**Never apply a blanket rule "one connection per worker."** A worker may hold a cursor reader connection **plus** a transactional write connection while metadata uses another. Some checkouts happen sequentially and others overlap. Observe real high-water marks.
 
-### Rủi ro với remote workers
+### Risks with Remote Workers
 
-Khi mỗi JVM có một `HikariDataSource`, connection pools là **riêng biệt** theo process. Manager có pool riêng, worker-A pool riêng, worker-B pool riêng. `maximumPoolSize=20` ở từng pod không đồng nghĩa tổng hệ thống chỉ tối đa 20 kết nối.
+When each JVM owns a `HikariDataSource`, connection pools are **per process**. Manager, worker-A, and worker-B each hold separate pools. Setting `maximumPoolSize=20` per pod does not cap the whole system at 20 connections.
 
-## 4. Công thức ngân sách connection ở cấp cluster
+## 4. Cluster-Wide Connection Budget Formulas
 
-Nếu có `m` application instances, mỗi instance có `p` pools, giới hạn kết nối **khả dĩ**:
+With `m` application instances, each having `p` pools, the **potential** connection ceiling is:
 
 ~~~text
 configured_pool_connection_ceiling
@@ -131,11 +131,11 @@ total_possible_DB_client_sessions
       + admin / reporting / migration / other apps
 ~~~
 
-Chỉ cộng các pool thực sự kết nối tới cùng database/server/quota đang xét; nếu các pool trỏ về các DB server khác nhau, cần tính ngân sách riêng. Nếu có PgBouncer hoặc DB proxy, phải phân biệt **client pool limit**, **proxy connection limit** và **backend server connection limit**.
+Only sum pools connecting to the same target database/server/quota; budget separate DB servers separately. With PgBouncer or DB proxies, distinguish **client pool limit**, **proxy connection limit**, and **backend server connection limit**.
 
-### Ví dụ số học
+### Numerical Example
 
-Giả định PostgreSQL `max_connections=200`; đội DBA giữ ngân sách 40 connection cho admin, app khác, monitoring và nhu cầu dự phòng. Phần có thể cân nhắc cho batch tối đa:
+Assume PostgreSQL `max_connections=200`; DBAs reserve 40 connections for admins, other apps, monitoring, and contingency. Maximum budget remaining for batch:
 
 ~~~text
 C_DB_configured       = 200
@@ -145,24 +145,24 @@ C_available_for_batch = 160
 
 Topology:
 
-| Thành phần | Số instance | Max pool/instance | Trần kết nối |
+| Component | Instances | Max pool/instance | Connection ceiling |
 | --- | ---: | ---: | ---: |
 | Manager | 2 | 12 | 24 |
 | Worker | 12 | 10 | 120 |
 | Admin/utility batch | 1 | 8 | 8 |
-| **Tổng batch ceiling** | | | **152** |
+| **Total batch ceiling** | | | **152** |
 
-`152 < 160`, nhưng **đây mới là điều kiện ngân sách sơ bộ**. Không có nghĩa DB chịu tải tốt khi 152 connection đều query cùng bảng. Ngoài ra phải tính topology failover: nếu rolling deploy tạo thêm 4 worker trong thời gian overlap, trần có thể tăng thêm 40 và vượt ngân sách.
+`152 < 160`, yet **this is only a preliminary budget check**. It does not mean the DB performs well when 152 connections query the same table simultaneously. Also budget for failover/rollouts: if a rolling deploy temporarily overlaps 4 extra workers, the ceiling jumps by 40 and breaches the budget.
 
-### Không dùng max_connections làm mục tiêu hiệu năng
+### Do Not Treat `max_connections` as a Performance Target
 
-`max_connections` là một ngưỡng giới hạn session; PostgreSQL cũng tiêu thụ memory và quản lý transaction/locks theo concurrency. Connection nhiều hơn có thể làm throughput giảm do CPU scheduling, IO, lock wait hoặc buffer contention.
+`max_connections` is a session limit; PostgreSQL also consumes memory and manages locks/snapshots per concurrent session. More connections can degrade throughput via CPU scheduling, I/O, lock waits, or buffer contention.
 
-Một mục tiêu tốt thường là **số connection đủ cho sustained goodput dưới mức độ tranh chấp chấp nhận được**, với headroom cho failover và quản trị, chứ không tối đa hóa số session.
+A good target is **enough connections for sustained goodput under acceptable contention**, with headroom for failover and ops—not maximizing session count.
 
-## 5. Ngân sách theo vai trò: reader, writer, repository
+## 5. Budgeting by Role: Reader, Writer, Repository
 
-Một mô hình xấp xỉ để lập kế hoạch:
+An approximate planning model:
 
 ~~~text
 C_source ≈ live_cursor_readers
@@ -176,50 +176,50 @@ C_repository ≈ concurrent_metadata_operations
                + launcher / explorer / management overhead
 ~~~
 
-Đây là **nhu cầu concurrent checkout**, không phải số connection vật lý luôn phải có. `C_source` và `C_target` có thể trùng nhau khi dùng cùng pool; một transaction có thể reuse connection. Vì vậy **không cộng các dòng một cách máy móc nếu chúng cùng transaction/pool**.
+This represents **concurrent checkout demand**, not physical connections permanently held. `C_source` and `C_target` may share a pool or reuse a transaction connection. **Never add rows mechanically if they share transactions or pools.**
 
-### Bảng ước lượng minh họa
+### Illustrative Estimation Table
 
-Giả sử local partitioning có 8 worker concurrent trên cùng JVM:
+Suppose local partitioning runs 8 concurrent workers in one JVM:
 
-- Mỗi worker dùng `JdbcCursorItemReader` giữ tối đa một input connection.
-- Mỗi worker có một business chunk transaction concurrent có thể cần thêm connection nếu cursor reader dùng connection riêng.
-- `JobRepository` dùng pool riêng và cập nhật metadata theo chunk boundary.
-- Manager/validation bước khác có thể mượn kết nối để kiểm tra status.
+- Each worker uses `JdbcCursorItemReader` holding up to one input connection.
+- Each worker runs a concurrent business chunk transaction that may need another connection if the cursor uses its own.
+- `JobRepository` uses a dedicated pool and updates metadata at chunk boundaries.
+- Manager/validation steps may borrow connections to check status.
 
-Ngân sách **thận trọng cho hai nguồn riêng** là source pool chịu được khoảng 8 cursor lâu sống, target pool chịu được khoảng 8 writer transactions concurrently, thêm headroom; repository pool được sized theo metadata traffic. Nếu cả source và target cùng một pool, peak checkout có thể gần `8+8` trong cấu hình cursor riêng, **không mặc định bằng 8**.
+A **conservative budget across two separate pools** sizes the source pool for ~8 long-lived cursors, the target pool for ~8 concurrent writer transactions plus headroom, and the repository pool for metadata traffic. If source and target share one pool, peak checkouts can approach `8 + 8` under separate-cursor wiring—**do not assume 8**.
 
-Nhưng con số thật phụ thuộc cách lifecycle/transaction wiring. Hãy đo `active`/`pending` và PostgreSQL sessions khi **8 worker đồng thời chạy**, thay vì suy từ lý thuyết một cách cứng nhắc.
+Exact numbers depend on lifecycle and transaction wiring. Measure `active`/`pending` and PostgreSQL sessions while **8 concurrent workers run** instead of relying rigidly on theory.
 
-### Nếu dùng multi-threaded step
+### Multi-Threaded Steps
 
-Một `StepExecution` có nhiều threads cùng xử lý chunk có thể tạo nhiều transaction connections. Shared reader/writer có thể không thread-safe; vấn đề connection usage không được tách khỏi **thread safety** và semantics checkpoint.
+One `StepExecution` running multiple chunk threads can open multiple concurrent transaction connections. Shared readers/writers may not be thread-safe; connection usage cannot be separated from **thread safety** and checkpoint semantics.
 
-### Nếu dùng parallel steps
+### Parallel Steps
 
-Nhiều step khác nghiệp vụ cùng mở nguồn hoặc ghi cùng DB. Pool budget cần tính **tổng concurrency của các step đang overlap**, không theo step chậm nhất hoặc theo từng step riêng biệt.
+Multiple distinct steps may read the same source or write the same DB concurrently. Pool budgets must cover the **sum of concurrency across overlapping steps**, not just the slowest step or each step in isolation.
 
-## 6. HikariCP: hiểu đúng sáu metric nền tảng
+## 6. HikariCP: Understanding Six Foundational Metrics
 
-Với Spring Boot sử dụng HikariCP và Micrometer, thường có metric các dạng sau, tùy registry/naming convention:
+In Spring Boot using HikariCP and Micrometer, typical metrics follow these patterns depending on registry/naming conventions:
 
-| Ý nghĩa | Tên Prometheus thường gặp | Cách đọc |
+| Meaning | Common Prometheus name | How to read |
 | --- | --- | --- |
-| Active connections | `hikaricp_connections_active` | Đang được mượn từ pool |
-| Idle connections | `hikaricp_connections_idle` | Đang sẵn sàng, chưa được mượn |
-| Total connections | `hikaricp_connections` | Tổng physical connections được quản lý |
-| Pending threads | `hikaricp_connections_pending` | Thread chờ `getConnection()` |
-| Max configured connections | `hikaricp_connections_max` | Capacity ceiling của pool |
-| Min configured idle | `hikaricp_connections_min` | Giá trị minimumIdle cấu hình |
-| Connection acquisition time | `hikaricp_connections_acquire_seconds` hoặc timer tương ứng | Thời gian chờ lấy connection |
-| Connection usage time | `hikaricp_connections_usage_seconds` hoặc timer tương ứng | Thời gian mượn tới lúc trả connection |
-| Connection timeout count | `hikaricp_connections_timeout_total` | Số lần không lấy được connection trước deadline |
+| Active connections | `hikaricp_connections_active` | Currently borrowed from pool |
+| Idle connections | `hikaricp_connections_idle` | Ready in pool, not borrowed |
+| Total connections | `hikaricp_connections` | Total physical connections managed |
+| Pending threads | `hikaricp_connections_pending` | Threads waiting on `getConnection()` |
+| Max configured connections | `hikaricp_connections_max` | Pool capacity ceiling |
+| Min configured idle | `hikaricp_connections_min` | Configured `minimumIdle` |
+| Connection acquisition time | `hikaricp_connections_acquire_seconds` or timer | Time spent waiting to borrow a connection |
+| Connection usage time | `hikaricp_connections_usage_seconds` or timer | Time from borrow until return |
+| Connection timeout count | `hikaricp_connections_timeout_total` | Times a connection was not acquired before deadline |
 
-**Tên metric chính xác phải kiểm tra trên `/actuator/prometheus`** của ứng dụng/phiên bản registry. Một số timer xuất thành các series `_seconds_count`, `_seconds_sum` hoặc `_seconds_bucket` nếu bật histogram; các suffix phụ thuộc cách exporter xuất dữ liệu.
+**Verify exact metric names on `/actuator/prometheus`** for your application and registry version. Timers export `_seconds_count`, `_seconds_sum`, or `_seconds_bucket` if histograms are enabled; exact suffixes depend on exporter config.
 
-### Quan hệ giữa active, idle và total
+### Relationship Between Active, Idle, and Total
 
-Ở một thời điểm pool ổn định:
+At a steady moment in the pool:
 
 ~~~text
 total_connections ≈ active_connections + idle_connections
@@ -227,29 +227,29 @@ total_connections ≈ active_connections + idle_connections
 0 <= active_connections <= configured_max
 0 <= idle_connections <= configured_max
 
-pending_threads có thể > 0 ngay cả khi
-total_connections < configured_max (pool đang tạo connection,
-DB không nhận kết nối, network chậm hoặc trạng thái chuyển tiếp)
+pending_threads can be > 0 even when
+total_connections < configured_max (pool creating connections,
+DB refusing connections, slow network, or transient state)
 ~~~
 
-Các gauge là ảnh chụp không đồng bộ, nên không bảo đảm `active+idle=total` tuyệt đối tại mọi sample. Không tạo alert dựa vào một sai lệch 1 connection trong một lần scrape.
+Gauges are asynchronous snapshots, so `active + idle = total` is not guaranteed identically in every scrape. Never alert on a 1-connection mismatch in a single scrape.
 
-### Diễn giải mẫu
+### Sample Interpretation
 
 ~~~text
 Pool=source: active=8, idle=0, pending=12, max=8
 Pool=target: active=3, idle=5, pending=0, max=8
 ~~~
 
-Source pool đang có áp lực cấp phát nghiêm trọng; target pool còn rảnh. Tăng target pool không giải quyết việc source chờ connection. Nhưng trước khi tăng source max, cần biết connection đang bị giữ vì **cursor sống lâu, transaction/lock, query chậm hay leak**.
+The source pool is under heavy checkout pressure while the target pool has headroom. Enlarging the target pool will not fix source connection waits. Yet before raising source max, determine whether connections are held by **long-lived cursors, transactions/locks, slow queries, or leaks**.
 
-### Khi active=max nhưng pending=0
+### When `active=max` Yet `pending=0`
 
-Pool hoạt động hết công suất **không nhất thiết là sự cố** nếu không có chờ, acquisition p95 thấp và throughput/latency đạt yêu cầu. Ngược lại, pending tăng, timeout tăng hoặc throughput giảm liên tục là tín hiệu mạnh hơn của thiếu capacity hoặc checkout quá lâu.
+A pool running at full capacity is **not automatically an incident** if there is zero waiting, acquisition P95 is low, and throughput/latency meet SLAs. Conversely, rising `pending`, rising timeouts, or dropping throughput strongly signals capacity shortage or overly long checkouts.
 
-## 7. Spring Boot + Hikari: cấu hình có giới hạn và có tên pool
+## 7. Spring Boot + Hikari: Bounded and Named Pool Configuration
 
-Ví dụ application YAML cho **một DataSource** (số giả định, phải benchmark):
+Example application YAML for **one `DataSource`** (illustrative values; must benchmark):
 
 ~~~yaml
 spring:
@@ -278,41 +278,41 @@ management:
       application: spring-batch-orders
 ~~~
 
-**Không đưa password thật vào Git**; ví dụ dùng placeholder có tính minh họa. Production nên đưa credential qua cơ chế secret injection an toàn và giới hạn quyền endpoint metrics; `/actuator/prometheus` có thể tiết lộ thông tin vận hành.
+**Never commit real passwords to Git**; the example uses an illustrative placeholder. In production, inject credentials via secure secret management and restrict access to metrics endpoints—`/actuator/prometheus` can expose operational details.
 
-### Ý nghĩa các setting
+### Meaning of Each Setting
 
-- `maximumPoolSize=12`: tại một thời điểm Hikari không cấp vượt số connection cho pool này; không phải limit toàn cluster.
-- `minimumIdle=4`: mục tiêu số idle connection; `minimumIdle` mặc định bằng `maximumPoolSize` nếu không cấu hình, tạo kiểu fixed-size pool trong nhiều trường hợp.
-- `connectionTimeout=10000` (ms): thời gian tối đa chờ lấy connection từ pool trước khi ném exception; **không phải** timeout chạy SQL hay timeout commit.
-- `validationTimeout=3000` (ms): timeout validate connection; phải nhỏ hơn `connectionTimeout` trong ràng buộc cấu hình HikariCP.
-- `idleTimeout=600000`: kết nối idle có thể được retire theo cơ chế housekeeper khi vượt `minimumIdle`, không phải cam kết đóng đúng millisecond.
-- `maxLifetime=1740000`: vòng đời tối đa của một physical connection trong pool. Hikari không chủ động đóng connection **đang được mượn** giữa một transaction dài; khi trả về pool, connection quá tuổi sẽ bị retire.
-- `keepaliveTime=300000`: cho phép keepalive trên **idle** connection để tránh các thiết bị mạng đóng phiên nhàn rỗi; cần nhỏ hơn `maxLifetime` và đáp ứng ràng buộc phiên bản.
-- `leakDetectionThreshold=30000`: log cảnh báo khi connection bị giữ lâu hơn ngưỡng; **không tự đóng connection** hoặc chữa leak.
+- `maximumPoolSize=12`: Hikari will not hand out more than 12 connections at once for this pool; not a cluster-wide limit.
+- `minimumIdle=4`: target idle count; `minimumIdle` defaults to `maximumPoolSize` if unset, creating a fixed-size pool in many setups.
+- `connectionTimeout=10000` (ms): max wait to acquire a connection from the pool before throwing; **not** SQL execution or commit timeout.
+- `validationTimeout=3000` (ms): connection validation timeout; must be less than `connectionTimeout` per HikariCP validation rules.
+- `idleTimeout=600000`: idle connections above `minimumIdle` may be retired by the housekeeper, not guaranteed on the exact millisecond.
+- `maxLifetime=1740000`: max physical connection lifetime in the pool. Hikari never forcefully closes a connection **currently borrowed** mid-transaction; once returned, expired connections are retired.
+- `keepaliveTime=300000`: keeps **idle** connections alive so network devices do not drop idle sockets; must be shorter than `maxLifetime` and meet version constraints.
+- `leakDetectionThreshold=30000`: logs a warning when a connection is held past the threshold; **never closes the connection** or fixes leaks.
 
-Các giá trị trên là điểm khởi đầu, không phải cấu hình được khuyến nghị cho mọi hệ. Cần tương thích với DB/network idle timeout, transaction timeouts và nhu cầu cursor lâu sống. `maxLifetime` nên được chọn tương quan với lifetime do hạ tầng cấp dưới áp đặt; tránh đặt quá thấp gây connection churn.
+These values are starting points, not universal recommendations. Align them with DB/network idle timeouts, transaction timeouts, and long-lived cursor needs. Keep `maxLifetime` aligned with infrastructure limits without setting it so low that it causes connection churn.
 
-### Leak detection: false positive của cursor dài
+### Leak Detection: False Positives from Long Cursors
 
-Một `JdbcCursorItemReader` có thể giữ connection hàng phút nếu cả step chạy lâu. `leakDetectionThreshold=30s` có thể ghi cảnh báo “apparent connection leak” dù connection được trả đúng khi step kết thúc. Đừng coi mọi leak detection warning là một memory leak thật; kiểm tra stack trace, borrow duration, step lifecycle và việc `close()` có xảy ra sau failure không.
+A `JdbcCursorItemReader` may hold a connection for minutes if a step runs long. `leakDetectionThreshold=30s` can log "apparent connection leak" warnings even though the connection closes cleanly at step end. Do not treat every leak warning as a real leak; inspect the stack trace, borrow duration, step lifecycle, and whether `close()` happens on failure paths.
 
-### Các timeout khác nhau
+### Distinguishing Different Timeouts
 
-- JDBC checkout timeout: chờ pool cấp connection.
-- SQL statement/query timeout: giới hạn thời gian thực thi truy vấn theo driver/DB.
-- Transaction timeout: giới hạn thời gian transaction nếu transaction manager/framework áp dụng.
-- Network/socket timeout: hành vi đọc/ghi trên kết nối TCP.
-- Database lock timeout: chờ lock theo policy DB.
-- Application-level chunk timeout: quy tắc do ứng dụng đặt.
+- JDBC checkout timeout: waiting for the pool to hand out a connection.
+- SQL statement/query timeout: driver/DB limit on query execution time.
+- Transaction timeout: limit enforced by transaction manager/framework.
+- Network/socket timeout: TCP read/write timeouts.
+- Database lock timeout: DB policy cap on lock waiting.
+- Application-level chunk timeout: application-defined rule.
 
-Tăng `connectionTimeout` chỉ làm thread chờ lâu hơn khi pool đang nghẽn; không tự tăng throughput.
+Raising `connectionTimeout` only makes threads wait longer when the pool is choked—it never increases throughput.
 
-## 8. Quan sát ở hai đầu: pool metrics và PostgreSQL sessions
+## 8. Observing Both Ends: Pool Metrics and PostgreSQL Sessions
 
-Một metric Hikari cho biết **checkout bên JVM**; `pg_stat_activity` cho biết **các backend session hiện tại** ở PostgreSQL. Đối chiếu cả hai mới xác định connection bị giữ do code hay DB.
+Hikari metrics show **JVM-side checkouts**; `pg_stat_activity` shows **live backend sessions** in PostgreSQL. Comparing both tells you whether connections are held by app code or the DB.
 
-Ví dụ query PostgreSQL:
+PostgreSQL query example:
 
 ~~~sql
 SELECT
@@ -328,9 +328,9 @@ GROUP BY application_name, usename, state, wait_event_type, wait_event
 ORDER BY sessions DESC;
 ~~~
 
-Một phiên `state='active'` có thể vẫn đợi lock hoặc IO, vì trạng thái “active” không mặc nhiên có nghĩa query đang sử dụng CPU. Cần xem cả `wait_event_type` và `wait_event`.
+A session with `state='active'` may still be waiting on locks or I/O—"active" does not automatically mean burning CPU. Always check `wait_event_type` and `wait_event`.
 
-### Tìm transaction bị giữ quá lâu
+### Finding Long-Held Transactions
 
 ~~~sql
 SELECT
@@ -350,15 +350,15 @@ ORDER BY xact_start ASC
 LIMIT 30;
 ~~~
 
-Phân quyền truy cập `pg_stat_activity` có thể hạn chế thông tin query của session khác; sử dụng role có quyền quan sát phù hợp. Không đưa query chứa PII, raw SQL parameters hoặc credential vào log/ticket không được bảo vệ.
+Permissions on `pg_stat_activity` may restrict viewing queries from other sessions; use an appropriately privileged monitoring role. Never paste queries containing PII, raw SQL parameters, or credentials into unprotected logs or tickets.
 
-### `idle in transaction` rất đáng chú ý
+### Watch Out for `idle in transaction`
 
-Khi connection mở transaction rồi ngừng chạy SQL mà không commit/rollback, PostgreSQL có thể báo `idle in transaction`. Nó có thể giữ snapshot, lock hoặc gây trở ngại cho vacuum và hoạt động của transaction khác.
+When a connection opens a transaction and stops sending SQL without committing or rolling back, PostgreSQL reports `idle in transaction`. It can hold snapshots or locks and interfere with autovacuum and concurrent transactions.
 
-Nhưng đừng đánh đồng `state='idle'` (không có transaction mở) với `idle in transaction`. Một connection idle trong pool là trạng thái thường gặp và **không tự là leak**.
+Do not confuse `state='idle'` (no open transaction) with `idle in transaction`. Idle pooled connections are normal and **not automatically leaks**.
 
-### Kiểm tra max_connections và reservation
+### Checking `max_connections` and Reserved Slots
 
 ~~~sql
 SHOW max_connections;
@@ -366,25 +366,25 @@ SHOW superuser_reserved_connections;
 SHOW reserved_connections;
 ~~~
 
-`reserved_connections` có ở các phiên bản PostgreSQL hỗ trợ tham số này; trên phiên bản cũ có thể không tồn tại. Chỉ số hiển thị là giới hạn cấu hình, cần thêm ngân sách cho các role/app khác và các server thực tế. Trong managed database, nhà cung cấp có thể áp dụng thêm giới hạn/connection proxy; kiểm tra theo hạ tầng đang dùng.
+`reserved_connections` exists on PostgreSQL versions that support it; older versions may lack it. Shown values are configuration caps—subtract budgets for other roles/apps and real server limits. In managed databases, providers may impose extra limits or proxies; verify against your exact infrastructure.
 
-## 9. Kiểm tra DB locks khi số connection tăng
+## 9. Checking DB Locks When Connection Count Rises
 
-Pool pending có thể tăng vì các worker giữ connection khi đợi lock. Một transaction lock chậm khiến connection bị mượn lâu hơn, kéo theo nhiều thread phải chờ pool.
+Pool `pending` can climb because workers hold connections while waiting on locks. Slow lock waits prolong checkouts, forcing more threads to wait on the pool.
 
 ~~~mermaid
 flowchart LR
-    A["Nhiều writers đồng thời"] --> L["Row/table lock contention"]
-    L --> T["Transaction duration tăng"]
-    T --> C["Connection usage duration tăng"]
-    C --> P["Hikari active=max, pending tăng"]
+    A["Many concurrent writers"] --> L["Row/table lock contention"]
+    L --> T["Transaction duration rises"]
+    T --> C["Connection usage duration rises"]
+    C --> P["Hikari active=max, pending rises"]
     P --> R["Timeout / retry"]
     R --> A
 ~~~
 
-Vòng lặp này đặc biệt nguy hiểm khi retry ngay lập tức mà không có backoff.
+This feedback loop becomes especially dangerous when retries happen immediately without backoff.
 
-### PostgreSQL: session đang chờ sự kiện
+### PostgreSQL: Sessions Waiting on Events
 
 ~~~sql
 SELECT
@@ -398,7 +398,7 @@ WHERE datname = current_database()
 ORDER BY query_start NULLS LAST;
 ~~~
 
-### Tìm ai đang chặn ai
+### Finding Who Is Blocking Whom
 
 ~~~sql
 SELECT
@@ -413,15 +413,15 @@ WHERE blocked.datname = current_database()
 ORDER BY blocked.query_start NULLS LAST;
 ~~~
 
-Chạy trên PostgreSQL hỗ trợ `pg_blocking_pids`; cần quyền quan sát phù hợp và cẩn trọng chi phí khi nhiều session. Nếu không có blocker nhưng DB I/O saturates, cũng có thể khiến active connection lâu và pending tăng.
+Run on PostgreSQL versions supporting `pg_blocking_pids`, with proper monitoring privileges and care under high session counts. Even with zero blockers, DB I/O saturation can lengthen active checkouts and push `pending` up.
 
-**Không sửa triệu chứng chỉ bằng tăng `maximumPoolSize`** khi gốc rễ là transaction lock. Cần xác định key hot, phạm vi transaction, isolation, index, batch write và concurrency theo partition.
+**Never treat the symptom by merely raising `maximumPoolSize`** when transaction locks are the root cause. Identify hot keys, transaction scope, isolation, indexes, batch writes, and per-partition concurrency.
 
-## 10. Prometheus/PromQL: theo dõi saturation, waiting và timeouts
+## 10. Prometheus/PromQL: Tracking Saturation, Waiting, and Timeouts
 
-Ví dụ giả định HikariCP metrics đã được export từ Spring Boot Actuator và Micrometer. **Xác nhận tên thật trên endpoint** vì version và naming có thể khác.
+Examples assume HikariCP metrics are exported via Spring Boot Actuator and Micrometer. **Verify exact names on your live endpoint** as versions and naming conventions differ.
 
-### Mức pool active so với max
+### Active Pool Ratio vs. Max
 
 ~~~promql
 hikaricp_connections_active
@@ -429,17 +429,17 @@ hikaricp_connections_active
 clamp_min(hikaricp_connections_max, 1)
 ~~~
 
-Đặt nhãn `pool`/`application`/`instance` sao cho tử số và mẫu số tương ứng **cùng một pool trên cùng một process**. Không cộng active của mọi pod rồi chia cho max của một pod.
+Preserve `pool`/`application`/`instance` labels so numerator and denominator match **the same pool on the same process**. Never sum `active` across all pods and divide by one pod's `max`.
 
-### Tổng pending threads
+### Total Pending Threads
 
 ~~~promql
 sum by (pool) (hikaricp_connections_pending)
 ~~~
 
-Khi gộp theo `pool`, nên xem cả instance breakdown; một instance pending cao có thể bị che bởi trung bình cluster.
+When grouping by `pool`, also inspect per-instance breakdowns; one hot instance with high `pending` can hide behind cluster averages.
 
-### Connection timeout rate 5 phút
+### 5-Minute Connection Timeout Rate
 
 ~~~promql
 sum by (pool) (
@@ -447,9 +447,9 @@ sum by (pool) (
 )
 ~~~
 
-### Thời gian chờ lấy connection
+### Connection Acquisition Wait Time
 
-Nếu registry export timer Hikari acquisition thành `hikaricp_connections_acquire_seconds_sum` và `_count`:
+If the registry exports the Hikari acquisition timer as `hikaricp_connections_acquire_seconds_sum` and `_count`:
 
 ~~~promql
 sum by (pool) (
@@ -463,7 +463,7 @@ clamp_min(
 )
 ~~~
 
-Nếu bật histogram buckets, có thể tính percentile tương ứng:
+If histogram buckets are enabled, compute the percentile:
 
 ~~~promql
 histogram_quantile(
@@ -474,24 +474,24 @@ histogram_quantile(
 )
 ~~~
 
-Nếu không bật histogram distribution, series `_bucket` có thể không tồn tại. Khi đó đừng khẳng định percentile p95 chỉ từ `sum/count` vì đó là **mean**, không phải p95.
+Without histogram distributions enabled, `_bucket` series may not exist. In that case, never call `sum/count` a P95 percentile—it is the **mean**, not P95.
 
-### Biểu đồ nên đặt cạnh nhau
+### Charts to Place Side by Side
 
-- Hikari `active`/`idle`/`pending`/`max` theo từng pool/instance.
-- Acquisition p95, usage duration và timeout rate.
-- PostgreSQL `active query`, `idle in transaction`, lock wait, IO wait.
-- Step `readCount`/`writeCount`/`commitCount`/`rollbackCount` và business goodput.
-- Worker active threads, executor queue, heap/GC, CPU throttling.
-- Chunk duration, DB transaction duration, retry/backoff, DLQ nếu dùng broker.
+- Hikari `active`/`idle`/`pending`/`max` per pool/instance.
+- Acquisition P95, usage duration, and timeout rate.
+- PostgreSQL `active query`, `idle in transaction`, lock waits, I/O waits.
+- Step `readCount`/`writeCount`/`commitCount`/`rollbackCount` and business goodput.
+- Worker active threads, executor queues, heap/GC, CPU throttling.
+- Chunk duration, DB transaction duration, retries/backoff, DLQ if using a broker.
 
-Một biểu đồ `active/max=100%` trong 20 giây không tự cho biết hệ thống cần tăng pool; **pending + acquisition latency + timeout + throughput trend** tạo bức tranh đáng tin cậy hơn.
+An `active/max=100%` spike for 20 seconds does not by itself prove the pool needs resizing; **`pending` + acquisition latency + timeouts + throughput trends** tell the real story.
 
-## 11. Java 17 / Spring Batch 5.x: reader cursor có state riêng theo partition
+## 11. Java 17 / Spring Batch 5.x: Stateful Cursor Readers Isolated per Partition
 
-Ví dụ job đọc đơn hàng đã được chụp vào snapshot bất biến. Mỗi partition có `StepExecution` riêng với khoảng `[startInclusive,endExclusive)`; cách này cho phép reader mở lại đúng dữ liệu khi restart.
+Example job reading orders captured into an immutable snapshot. Each partition gets its own `StepExecution` covering `[startInclusive, endExclusive)`, allowing the reader to reopen at the exact checkpoint on restart.
 
-### 11.1. Schema nguồn và kết quả
+### 11.1. Source and Result Schemas
 
 ~~~sql
 CREATE TABLE batch_order_snapshot (
@@ -511,9 +511,9 @@ CREATE TABLE batch_order_result (
 );
 ~~~
 
-Trong production cần thêm capture protocol để snapshot bất biến sau READY, retention cho restart và quản lý output theo business contract. Hai bảng dùng cùng DB trong ví dụ để minh họa; nếu đọc/ghi ở hai database khác nhau, pool/transaction/consistency phải thiết kế riêng.
+In production, add a capture protocol ensuring the snapshot stays immutable once `READY`, retention for restarts, and output management per business contracts. Both tables share one DB here for illustration; if source and target live on separate DBs, pool, transaction, and consistency designs must reflect that.
 
-### 11.2. Reader `@StepScope`
+### 11.2. `@StepScope` Reader
 
 ~~~java
 import javax.sql.DataSource;
@@ -580,23 +580,23 @@ class ConnectionAwareReaderConfig {
 }
 ~~~
 
-**Ý nghĩa connection usage:**
+**Connection usage implications:**
 
-- Một `JdbcCursorItemReader` thường mở JDBC connection/cursor trong `open()` và đóng ở `close()`. Nếu một partition chạy 30 phút, reader có thể giữ một connection từ pool trong khoảng thời gian dài, tùy cấu hình shared/extended connection.
-- `fetchSize(500)` là **hint cho driver** về cách lấy dữ liệu, không phải cam kết cursor server-side hoặc 500 record/connection. Với PostgreSQL JDBC, behavior streaming còn phụ thuộc auto-commit và các điều kiện driver/transaction; cần thử trên phiên bản đang dùng.
-- `ORDER BY order_id` cùng primary key đảm bảo thứ tự deterministic trong snapshot, cần cho state-based restart.
-- `saveState(true)` cho phép `ItemStream` lưu tiến độ, **không có nghĩa** connection cũ sống qua JVM crash: node mới phải mở connection/cursor mới và khôi phục từ checkpoint.
-- `@StepScope` đảm bảo bean được resolve theo `StepExecution` của mỗi partition; nó **không** biến một singleton reader dùng chung trong multi-threaded step thành thread-safe.
+- A `JdbcCursorItemReader` normally opens a JDBC connection/cursor in `open()` and closes it in `close()`. If a partition runs for 30 minutes, the reader can hold a pooled connection for that long duration depending on shared/extended connection config.
+- `fetchSize(500)` is a **driver hint**, not a guarantee of server-side cursors or 500 records/connection. In PostgreSQL JDBC, streaming also depends on auto-commit and driver/transaction conditions; test on your exact version.
+- `ORDER BY order_id` aligned with the primary key guarantees deterministic ordering within the snapshot, required for state-based restarts.
+- `saveState(true)` lets `ItemStream` persist progress, **not** survive a JVM crash on the old connection: the new node opens a fresh connection/cursor and resumes from the checkpoint.
+- `@StepScope` resolves a bean per partition `StepExecution`; it does **not** make a shared singleton reader thread-safe inside a multi-threaded step.
 
-### Đừng tăng thread pool mà bỏ qua cursor connection
+### Never Enlarge Thread Pools While Ignoring Cursor Connections
 
-Nếu 24 local/remote partitions đang chạy đồng thời và mỗi cursor giữ một source connection, source pool cần chịu được khoảng 24 checkout lâu sống **nếu tất cả dùng một pool**. Với nhiều JVM, mỗi process giữ số connection riêng. Nếu target writer cũng cần connection từ cùng pool, `maximumPoolSize=24` có thể không đủ để 24 cursor và 24 writer transactions đồng thời tiến hành.
+If 24 local/remote partitions run concurrently and each cursor holds a source connection, the source pool needs ~24 long-lived checkouts **if they share one pool**. Across multiple JVMs, each process holds its own connections. If the target writer also pulls from the same pool, `maximumPoolSize=24` may starve 24 cursors and 24 writer transactions trying to proceed together.
 
-Đó là một **tình huống sizing cần đo**: một số cấu hình reader dùng shared extended connection, một số transaction/repository reuse connection, nhưng tuyệt đối không mặc định rằng “24 workers chỉ cần 24 JDBC connections”.
+This is a **sizing scenario you must measure**: some reader setups use shared extended connections and some transactions/repositories reuse connections, yet never assume "24 workers only need 24 JDBC connections."
 
-## 12. Writer JDBC theo chunk và mối quan hệ với connection pool
+## 12. Chunk-Oriented JDBC Writers and Pool Interaction
 
-Trong Spring Batch, writer chạy trong chunk transaction (khi cấu hình phù hợp). Ví dụ dùng `JdbcTemplate.batchUpdate` để tránh gọi một SQL round-trip cho từng item.
+In Spring Batch, the writer runs inside the chunk transaction (when configured appropriately). This example uses `JdbcTemplate.batchUpdate` to avoid a SQL round-trip per item.
 
 ~~~java
 import org.springframework.batch.item.ItemWriter;
@@ -647,19 +647,19 @@ class ConnectionAwareWriterConfig {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `JdbcTemplate` mượn connection theo transaction context do Spring quản lý, nếu nó được cấu hình với đúng `DataSource`/`PlatformTransactionManager`.
-- Batch update có thể giảm round-trip, nhưng **không** tự làm transaction ngắn: chunk size lớn hoặc lock contention vẫn giữ connection lâu.
-- `ON CONFLICT` giúp replay cùng snapshot không làm sai trạng thái hàng cuối, nhưng side effect như email, thanh toán, trigger audit hoặc event publish cần idempotency riêng.
-- Kết quả từ `batchUpdate` là update counts của JDBC driver; với `ON CONFLICT DO UPDATE ... WHERE`, không thể suy `writeCount == số new unique business rows`. Cần business goodput/audit riêng.
-- `.batchUpdate(...,200,...)` là kích thước batch JDBC minh họa; step chunk size có thể khác. Chọn bằng thử nghiệm p95 transaction latency, memory và DB contention.
+- `JdbcTemplate` borrows a connection from the Spring-managed transaction context when wired to the right `DataSource`/`PlatformTransactionManager`.
+- Batch updates cut round-trips, yet do **not** automatically make transactions short: large chunk sizes or lock contention still hold connections long.
+- `ON CONFLICT` keeps replays on the same snapshot from corrupting final row state, while external side effects like emails, payments, audit triggers, or event publishing still need their own idempotency.
+- `batchUpdate` returns JDBC driver update counts; with `ON CONFLICT DO UPDATE ... WHERE`, you cannot assume `writeCount == new unique business rows`. Use separate business goodput/audits.
+- `.batchUpdate(...,200,...)` is an illustrative JDBC batch size; step chunk size may differ. Tune by testing P95 transaction latency, memory, and DB contention.
 
-**Cảnh báo về pool wiring:** nếu reader và writer trỏ tới hai `DataSource` khác nhau nhưng Step chỉ dùng một transaction manager, chúng **không tự chung một transaction nguyên tử**. Với repository ở một DB thứ ba, càng cần quan tâm failure window commit–checkpoint và writer idempotent.
+**Pool wiring warning:** if reader and writer point to two different `DataSource`s while the Step uses a single transaction manager, they **do not automatically share an atomic transaction**. With a third DB for `JobRepository`, mind the commit–checkpoint failure window and ensure writer idempotency.
 
-## 13. Local partition manager/worker và trần executor
+## 13. Local Partition Manager/Workers and Executor Caps
 
-Khi dùng local partitioning, ta có thể giới hạn số worker bằng một `ThreadPoolTaskExecutor`. Ví dụ Spring Batch 5.x:
+With local partitioning, cap concurrent workers using a `ThreadPoolTaskExecutor`. Spring Batch 5.x example:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -686,7 +686,7 @@ class ConnectionBudgetJobConfig {
     @Bean("demoPartitioner")
     Partitioner demoPartitioner() {
         return gridSize -> {
-            // Ví dụ: manifest đã chốt, 4 khoảng deterministic.
+            // Example: finalized manifest with 4 deterministic ranges.
             long[] bounds = {1L, 1001L, 2001L, 3001L, 4001L};
             var result = new LinkedHashMap<
                     String, ExecutionContext>();
@@ -760,35 +760,35 @@ class ConnectionBudgetJobConfig {
 }
 ~~~
 
-### Giới hạn của ví dụ
+### Limitations of This Example
 
-- `demoPartitioner` tạo **bốn range cố định cho một snapshot minh họa**, không đọc source live, không phải thuật toán partitioning tổng quát. Trong production phải tạo và validate manifest trước, lưu bất biến qua restart.
-- `gridSize=4` chỉ là hint theo semantics của partitioner/handler; executor bốn thread tạo **giới hạn concurrency** trong local JVM minh họa.
-- Input thực cần chụp sẵn đúng các ID và version; không biến `snapshotId` thành biến mới ngẫu nhiên trong mỗi lần restart.
-- `JobRepository`, `DataSource`, transaction manager, JDBC schema và connection pool đã được ứng dụng cung cấp bên ngoài đoạn code.
-- Tại một JVM, nếu một pool chung chỉ có bốn connections và bốn cursor readers giữ bốn connections trong suốt Step, writer có thể bị **starvation** khi mượn connection cho transaction.
-- Khi remote partitioning, mỗi worker JVM có executor và pool riêng; không lấy limit executor ở manager để suy tổng DB connection ceiling.
+- `demoPartitioner` produces **four fixed ranges for an illustrative snapshot**, without querying a live source or acting as a general partitioning algorithm. In production, generate and validate a manifest upfront and keep it immutable across restarts.
+- `gridSize=4` is only a hint under partitioner/handler semantics; the four-thread executor enforces the **concurrency cap** in this local JVM example.
+- Real inputs require capturing exact IDs and versions upfront; never generate a fresh random `snapshotId` on every restart.
+- `JobRepository`, `DataSource`, transaction manager, JDBC schema, and connection pool are supplied externally by the application.
+- Within one JVM, if a shared pool has only four connections and four cursor readers hold all four across the Step, writers will suffer **starvation** when borrowing transaction connections.
+- With remote partitioning, each worker JVM has its own executor and pool; never use the manager's executor limit to infer total DB connection ceiling.
 
-### Bảng budget cho ví dụ
+### Budget Table for the Example
 
-| Thành phần | Concurrency minh họa | Cần tính |
+| Component | Illustrative concurrency | What to account for |
 | --- | ---: | --- |
-| Cursor readers | Tối đa 4 | Connection giữ dài khi cursor mở |
-| Writer transactions | Tối đa 4 | Connection mượn để commit chunk |
-| JobRepository operations | Tùy metadata transaction | Pool và peak checkout riêng/cùng DB |
-| Manager validation | Có thể xảy ra trước/khi dispatch | Connection ngắn hạn, không mặc định 0 |
-| Monitoring/admin | Song song với job | Headroom vận hành |
+| Cursor readers | Up to 4 | Long-held connections while cursors remain open |
+| Writer transactions | Up to 4 | Connections borrowed to commit chunks |
+| `JobRepository` operations | Depends on metadata TX | Dedicated or shared DB pool and peak checkouts |
+| Manager validation | May run pre-/during dispatch | Short-lived checkouts; do not assume 0 |
+| Monitoring/admin | Concurrent with job | Operational headroom |
 
-Đừng cấu hình `maximumPoolSize=4` chỉ vì `gridSize=4`. Cần thử thực tế về cách reader, writer và repo dùng connection, đồng thời bảo đảm DB không quá tải khi mở rộng.
+Never set `maximumPoolSize=4` just because `gridSize=4`. Measure how readers, writers, and the repository actually use connections while ensuring the DB is not overloaded when scaling.
 
-## 14. Phân tách source, target và JobRepository pools
+## 14. Separating Source, Target, and JobRepository Pools
 
-Với workload lớn, có thể tách DataSource để:
+For large workloads, separating `DataSource`s helps:
 
-- Giới hạn read cursor không chiếm hết connection dành cho writer.
-- Đặt Hikari metrics có tên riêng theo source, target, repository.
-- Áp dụng credentials/quotas riêng, thậm chí physical databases khác nhau.
-- Theo dõi metadata bottleneck độc lập với business query.
+- Prevent read cursors from exhausting writer connections.
+- Expose distinct named Hikari metrics for source, target, and repository.
+- Enforce separate credentials/quotas or even separate physical databases.
+- Monitor metadata bottlenecks independently of business queries.
 
 ~~~mermaid
 flowchart LR
@@ -800,88 +800,88 @@ flowchart LR
     R --> RD["JobRepository PostgreSQL"]
 ~~~
 
-**Đây là sơ đồ logic, không phải yêu cầu phải có ba DB vật lý.** Nhiều ứng dụng Spring Batch dùng chung một DataSource/transaction manager cho business và metadata. Nếu tách thành ba DataSource, phải tự cấu hình routing, `JobRepository`, transaction managers, `JdbcTemplate` và bean qualifiers đúng; Spring Boot không tự biết chọn pool nào cho từng thành phần.
+**This is a logical diagram, not a requirement for three physical DBs.** Many Spring Batch apps share one `DataSource`/transaction manager for business data and metadata. When splitting into three `DataSource`s, explicitly wire routing, `JobRepository`, transaction managers, `JdbcTemplate`, and `@Qualifier`s; Spring Boot will not guess which pool belongs to which component.
 
-### Quy tắc giao dịch khi tách pool
+### Transaction Rules When Splitting Pools
 
-Ví dụ một reader source pool và writer target pool:
+With a source reader pool and target writer pool:
 
-- Source reader mở connection/cursor theo lifecycle riêng, có thể giữ qua nhiều chunk.
-- Writer target transaction commit output.
-- `JobRepository` ghi checkpoint qua repository pool.
-- Một commit target thành công và repository commit lỗi có thể dẫn đến **replay**.
+- The source reader opens a connection/cursor with its own lifecycle, potentially spanning many chunks.
+- The writer's target transaction commits outputs.
+- `JobRepository` writes checkpoints through the repository pool.
+- A successful target commit followed by a failed repository commit can trigger **replay**.
 
-Muốn exactly-once ở nghiệp vụ, không đủ chỉ chọn ba pool nhỏ. Cần **writer idempotent**, ổn định snapshot/partition, business key/operation ID và reconciliation. Nếu yêu cầu atomic cross-DB cần thiết kế transaction/distributed protocol đúng, không giả định Spring Batch tự đảm bảo atomicity qua ba pools.
+Achieving business-level exactly-once semantics takes more than three small pools: you need an **idempotent writer**, stable snapshots/partitions, business keys/operation IDs, and reconciliation. If cross-DB atomicity is required, design an explicit distributed transaction protocol rather than assuming Spring Batch magically guarantees atomicity across three pools.
 
-### Không nhân số kết nối vô tình
+### Avoid Multiplying Connections Accidentally
 
-Nếu có ba pools trong **mỗi** worker JVM, mỗi pool `maximumPoolSize=10` và 10 JVM:
+If **each** worker JVM configures three pools, each with `maximumPoolSize=10`, across 10 JVMs:
 
 ~~~text
-10 JVM * 3 pools/JVM * 10 max/pool
+10 JVMs * 3 pools/JVM * 10 max/pool
 = 300 possible physical connections
 ~~~
 
-Nếu cả ba pool kết nối tới cùng một PostgreSQL instance, trần khả dĩ là 300 (chưa tính manager, services khác). Pool tách theo logic không tạo ra thêm quota DB. Nếu ba pool trỏ tới ba máy DB khác nhau, tính ngân sách riêng theo từng máy.
+If all three pools hit the same PostgreSQL instance, the potential ceiling is 300 (excluding managers and other services). Logical pool separation does not create extra DB quota. If the three pools point to three separate DB hosts, budget each host independently.
 
-## 15. Khi sử dụng cursor, paging hay file reader?
+## 15. When to Use Cursor, Paging, or File Readers?
 
-Không có reader phù hợp nhất cho mọi workload. Connection usage là một yếu tố quan trọng trong quyết định:
+No single reader fits every workload. Connection usage is a major decision factor:
 
-| Reader | Mẫu connection | Lợi thế | Rủi ro |
+| Reader | Connection pattern | Advantage | Risk |
 | --- | --- | --- | --- |
-| `JdbcCursorItemReader` | Có thể giữ cursor/connection xuyên Step | Đọc tuần tự, memory thấp nếu driver stream đúng | Occupancy dài, snapshot/transaction, failover/reopen |
-| `JdbcPagingItemReader` | Truy vấn từng trang; checkout theo JDBC/tx | Không giữ một cursor lâu như cursor reader trong nhiều cấu hình | Paging order cần unique key, offset lớn có thể tốn chi phí |
-| File reader | Không dùng JDBC cho input | Tiết kiệm source pool | IO/storage throughput, checkpoint path/version |
-| API reader | Dùng HTTP client thay JDBC source | Không tốn source DB connections | API quota, timeout, retry, idempotency |
-| Broker reader | Dùng consumer/broker session | Phù hợp streaming/chunk messages | Ack, redelivery, ordering, backlog |
+| `JdbcCursorItemReader` | Can hold cursor/connection across Step | Sequential reads, low memory if driver streams properly | Long occupancy, snapshot/transaction lifetime, failover/reopen |
+| `JdbcPagingItemReader` | Queries page by page; JDBC/tx checkout | Avoids one long-lived cursor in many setups | Needs unique sort key; deep offsets can get costly |
+| File reader | Uses no JDBC for input | Saves source pool connections | I/O/storage throughput, checkpoint path/versioning |
+| API reader | Uses HTTP client instead of JDBC | Uses zero source DB connections | API quotas, timeouts, retries, idempotency |
+| Broker reader | Uses consumer/broker session | Fits streaming/chunked messages | ACKs, redelivery, ordering, backlogs |
 
-### Cursor và Spring transaction
+### Cursors and Spring Transactions
 
-`JdbcCursorItemReader` mặc định có connection riêng của cursor tùy cấu hình Spring Batch. Nếu muốn cursor dùng **shared extended connection** cùng chunk transaction, cần cấu hình `ExtendedConnectionDataSourceProxy` và driver hỗ trợ holdability theo yêu cầu của API; việc thay đổi này ảnh hưởng **connection ownership, cursor lifetime và restart behavior** nên phải có integration test trên DB/driver thật.
+`JdbcCursorItemReader` defaults to its own cursor connection depending on Spring Batch configuration. If you want the cursor to share an **extended connection** with the chunk transaction, configure `ExtendedConnectionDataSourceProxy` with a driver supporting required holdability; changing this alters **connection ownership, cursor lifetime, and restart behavior**, so test it thoroughly against the real DB and driver.
 
-**Đừng bật một option “share connection” chỉ để giảm active count** mà chưa thử rollback/restart và khả năng writer sử dụng cùng transaction.
+**Never enable a "share connection" option just to shrink `active` counts** without testing rollbacks, restarts, and writer interaction in the same transaction.
 
-### Paging cũng không miễn phí
+### Paging Is Not Free Either
 
-Một paging reader với `pageSize=1000` và hàng chục worker vẫn tạo truy vấn source nhiều lần. Nếu database phải thực hiện scan/sort lớn ở mỗi page, read latency tăng và checkout duration cũng tăng. Cần index theo `(snapshotId,partitionKey,stableSortKey)` và dùng thứ tự deterministic. Với cursor hoặc paging, immutable snapshot là điều kiện quan trọng cho restart chính xác.
+A paging reader with `pageSize=1000` across dozens of workers still fires many source queries. If the database runs heavy scans/sorts on every page, read latency and checkout duration rise. Add indexes on `(snapshotId, partitionKey, stableSortKey)` and enforce deterministic ordering. With either cursor or paging, an immutable snapshot is essential for clean restarts.
 
-### Đừng sử dụng Hibernate/JPA tùy tiện trong batch lớn
+### Do Not Use Hibernate/JPA Casually in Large Batches
 
-Khi reader/processor giữ entity graph, lazy loading gây N+1 queries và mỗi item vô tình mở thêm JDBC operations, application có thể tăng connection usage và memory. Với workload đơn giản, JDBC row mapping và explicit batch writes thường dễ đo hơn. Nếu dùng JPA, cần kiểm soát persistence context/flush-clear và isolation, không mặc định Hibernate cache giải quyết giới hạn DB.
+When readers/processors hold entity graphs, lazy loading triggers N+1 queries and extra JDBC checkouts per item, inflating both connection usage and memory. For simple workloads, JDBC row mapping and explicit batch writes are far easier to measure. When using JPA, manage persistence-context flush/clear cycles and isolation explicitly rather than expecting Hibernate caches to solve DB limits.
 
-## 16. Sizing bằng Little's Law — áp dụng đúng đơn vị
+## 16. Sizing with Little's Law — Use the Right Units
 
-Một kỹ thuật ước lượng nhu cầu connection checkout là Little's Law trong hệ ổn định:
+One technique to estimate checkout demand is Little's Law in steady state:
 
 ~~~text
 L ≈ λ * W
 
-L = số connection được mượn trung bình
-λ = tốc độ checkout hoàn thành, đơn vị borrow/giây
-W = thời gian trung bình một lần borrow, đơn vị giây
+L = average borrowed connections
+λ = completed checkout rate, in borrows/second
+W = average duration of one borrow, in seconds
 ~~~
 
-**Quan trọng:** `λ` ở đây là **connection borrow/s**, không nhất thiết là business item/s. Một chunk mượn một connection có thể ghi 200 item, hoặc reader cursor mượn một lần cho toàn Step dài 30 phút. Thay `λ` bằng items/s mà không hiểu số checkout/item sẽ cho sizing sai.
+**Important:** here `λ` is **connection borrows/s**, not necessarily business items/s. One chunk borrows one connection to write 200 items, or a cursor reader borrows once for an entire 30-minute Step. Substituting items/s for `λ` without knowing checkouts-per-item yields wrong sizing.
 
-### Ví dụ
+### Example
 
-Giả sử 500 checkout/s được hoàn thành khi workload ổn định, mỗi connection được giữ trung bình 0,020 giây:
+Suppose 500 checkouts/s complete in steady state, each held for an average of 0.020 seconds:
 
 ~~~text
-L = 500 borrow/s * 0,020 s/borrow
-  = 10 active connections trung bình
+L = 500 borrows/s * 0.020 s/borrow
+  = 10 average active connections
 ~~~
 
-Pool max 10 **không nhất thiết đủ** vì đây là mean. Burst, p95/p99 usage, GC pause và lock contention có thể làm active vượt 10; cần đo pending/acquisition timeouts và chọn headroom dựa vào phân phối thật.
+A pool max of 10 is **not necessarily enough** because this is a mean. Bursts, P95/P99 usage, GC pauses, and lock contention will push active demand past 10; measure pending/acquisition timeouts and size headroom from actual distributions.
 
-### Ví dụ về cursor reader
+### Cursor Reader Example
 
-Một reader cursor mượn connection **một lần trong 20 phút**, nên `borrow/s` thấp nhưng `W` rất lớn. Số connection active trung bình vẫn có thể xấp xỉ số reader mở đồng thời. Đây là lý do sizing dựa trên query/s hoặc borrow/s một mình không đủ.
+A cursor reader borrows a connection **once for 20 minutes**, so `borrows/s` is tiny while `W` is huge. Average active connections still roughly equals concurrent open readers. That is why sizing from queries/s or borrows/s alone is insufficient.
 
-### Bài toán ngân sách trong đợt rollout
+### Rollout Budget Problem
 
-Giả sử PostgreSQL được cấp ngân sách cho batch `C_budget=160` connections:
+Suppose PostgreSQL allocates `C_budget=160` connections to batch:
 
 ~~~text
 2 managers * 10 maximumPoolSize = 20
@@ -891,7 +891,7 @@ Steady-state possible ceiling = 140
 Remaining budget = 20
 ~~~
 
-Nếu deploy rolling update tạm có thêm 4 worker:
+If a rolling deploy temporarily overlaps 4 extra workers:
 
 ~~~text
 4 new workers * 10 max = 40
@@ -900,11 +900,11 @@ Budget = 160
 Excess = 20
 ~~~
 
-Ngay cả khi một số pod cũ sắp bị drain, một giai đoạn overlap có thể vượt quota. Cần giới hạn `maxSurge`/replica rollout, pool size, worker scale hoặc headroom; đừng đợi `too many connections` xuất hiện rồi mới tính.
+Even if old pods are draining, an overlap window can breach the quota. Cap `maxSurge`/rollout replicas, pool sizes, worker scale, or reserve headroom—do not wait for `too many connections` errors in production.
 
-### JUnit 5 cho ngân sách connections
+### JUnit 5 Check for Connection Budgets
 
-Một phép tính thuần Java 17 giúp phát hiện sai cấu hình trước deployment:
+Pure Java 17 math catches misconfigurations before deployment:
 
 ~~~java
 import java.util.List;
@@ -979,46 +979,46 @@ class ConnectionBudgetTest {
 }
 ~~~
 
-Code tính **trần có thể xảy ra**, chưa khẳng định thực tế 100% connection được mở, cũng không thay kiểm thử database saturation và failure recovery.
+This code computes the **worst-case ceiling**; it does not assert 100% of connections are open at once, nor replace database saturation and failure-recovery testing.
 
-## 17. Vì sao pending cao? Chẩn đoán theo causal chain
+## 17. Why Is `pending` High? Diagnosing Along the Causal Chain
 
-Cần đặt metric pool và DB trên cùng time axis.
+Place pool and DB metrics on the same time axis.
 
-| Dấu hiệu | Giả thuyết | Kiểm chứng tiếp |
+| Signal | Hypothesis | Follow-up verification |
 | --- | --- | --- |
-| Active=max, pending tăng, acquisition p95 tăng | Pool starvation | Connection usage timer, cursor count, DB query/transaction age |
-| Active=max, DB lock wait cao | Giao dịch đang chờ locks | `pg_blocking_pids`, hot keys, commit duration |
-| Active=max, CPU DB thấp, `idle in transaction` nhiều | Giữ transaction không thực hiện công việc | Query/transaction age, code path, HTTP call trong transaction |
-| Total<max, pending tăng, lỗi tạo connection | DB không cấp thêm session/network hoặc pool đang khởi tạo | Hikari exception log, `max_connections`, network/TLS, proxy quota |
-| Idle nhiều, active thấp, job chậm | Bottleneck không nằm ở pool đó | CPU/GC, source pool khác, broker, input cạn |
-| Timeout tăng ngay sau rolling deploy | Tổng pool ceiling tăng đột biến | Pod surge/replicas và sessions theo `application_name` |
-| Source pool full, target pool nhàn | Reader cursor giữ connections hoặc source query chậm | Step lifecycle, reader type, fetch size, source IO |
-| Target pool full, source pool nhàn | Writer/DB target transaction bottleneck | Batch SQL, indexes, locks, WAL/IO |
-| JobRepository pool full, business pools bình thường | Metadata contention/commit frequency | Chunk size, partition counts, repository DB lock/IO |
-| Hikari leak warnings nhưng active hạ sau Step | Cursor giữ connection lâu theo thiết kế | Borrow stack, `open/close`, query latency |
-| Hikari leak warnings không bao giờ hạ | Connection thực sự chưa được trả | Raw JDBC path, exception cleanup, resource leak profiling |
+| `active=max`, `pending` rises, acquisition P95 rises | Pool starvation | Connection usage timer, cursor count, DB query/tx age |
+| `active=max`, DB lock wait high | Transactions waiting on locks | `pg_blocking_pids`, hot keys, commit duration |
+| `active=max`, DB CPU low, many `idle in transaction` | Transactions held open doing non-DB work | Query/tx age, code paths, HTTP calls inside TX |
+| `total<max`, `pending` rises, connection errors | DB refusing sessions, network, or pool startup | Hikari exception logs, `max_connections`, network/TLS, proxy quota |
+| High `idle`, low `active`, slow job | Bottleneck is elsewhere | CPU/GC, other source pool, broker, exhausted input |
+| Timeouts spike right after rolling deploy | Total pool ceiling jumped suddenly | Pod surge/replicas and sessions by `application_name` |
+| Source pool full, target pool idle | Reader cursors holding connections or slow source query | Step lifecycle, reader type, fetch size, source I/O |
+| Target pool full, source pool idle | Writer/target DB transaction bottleneck | Batch SQL, indexes, locks, WAL/I/O |
+| `JobRepository` pool full, business pools normal | Metadata contention / commit frequency | Chunk size, partition count, repository DB locks/I/O |
+| Hikari leak warnings yet `active` drops after Step | Cursors intentionally held long | Borrow stacks, `open/close`, query latency |
+| Hikari leak warnings never drop | Connections genuinely unclosed | Raw JDBC paths, exception cleanup, leak profiling |
 
-### Thứ tự điều tra gợi ý
+### Suggested Investigation Order
 
-1. Xác định tên pool thực sự gây pending/timeout, không dựa vào dashboard tổng.
-2. Kiểm tra active/idle/total/max và connection acquisition p95.
-3. Xem usage duration và thread stack: connection bị giữ vì cursor, transaction hay HTTP/network?
-4. Đối chiếu `pg_stat_activity`/`pg_blocking_pids` để tìm slow SQL, lock hoặc `idle in transaction`.
-5. Đo nguồn đọc, writer commit duration, `JobRepository` metadata latency và throughput hữu ích.
-6. Kiểm tra tăng worker mới, rollout overlap, autoscaler, cron jobs hoặc các ứng dụng khác dùng chung DB.
-7. Chỉ sau đó mới cân nhắc thay pool max, chunk size, reader strategy, index hoặc concurrency.
+1. Identify the exact pool causing `pending`/timeouts rather than looking at an aggregate dashboard.
+2. Check `active/idle/total/max` and connection acquisition P95.
+3. Inspect usage duration and thread stacks: is the connection held by a cursor, transaction, or HTTP/network wait?
+4. Cross-check `pg_stat_activity`/`pg_blocking_pids` for slow SQL, locks, or `idle in transaction`.
+5. Measure source reads, writer commit duration, `JobRepository` metadata latency, and useful throughput.
+6. Check for newly added workers, rollout overlaps, autoscalers, cron jobs, or other apps sharing the DB.
+7. Only then adjust pool max, chunk size, reader strategy, indexes, or concurrency.
 
-**Nguyên tắc:** đừng tăng `maximumPoolSize` như phản xạ đầu tiên. Nếu DB đã saturated, pool lớn hơn thường chỉ chuyển hàng đợi **từ application pool sang database locks/CPU/IO**, làm timeout và tail latency khó dự đoán hơn.
+**Principle:** never raise `maximumPoolSize` as a knee-jerk reaction. When the DB is saturated, a bigger pool simply shifts the queue **from the application pool into database locks, CPU, or I/O**, making timeouts and tail latency worse.
 
-## 18. Connection leak thật, connection bị giữ lâu và lỗi transaction boundary
+## 18. Real Connection Leaks, Long-Held Connections, and Transaction Boundary Bugs
 
-Hai sự cố có biểu hiện Hikari active tăng nhưng cách sửa khác nhau:
+Two incidents both raise Hikari `active` yet require completely different fixes:
 
-- **Connection leak:** code mượn connection và không trả lại vì thiếu `close()`/cleanup, nhất là trên exception path. Khi job dừng, active vẫn có thể không hạ về mức bình thường.
-- **Long-held connection:** code giữ connection có chủ đích nhưng lâu hơn mức pool budget cho phép; ví dụ cursor reader mở suốt Step hoặc transaction chứa một lời gọi HTTP chậm. Không nhất thiết có leak, nhưng vẫn gây starvation.
+- **Connection leak:** code borrows a connection and fails to return it due to missing `close()`/cleanup, especially on exception paths. Even when the job stops, `active` stays elevated.
+- **Long-held connection:** code holds a connection intentionally, yet longer than the pool budget tolerates—for example, a cursor reader open for an entire Step or a transaction wrapping a slow HTTP call. Not a leak, yet still causes starvation.
 
-### Anti-pattern: mượn JDBC connection rồi không đóng
+### Anti-Pattern: Borrowing a JDBC Connection Without Closing It
 
 ~~~java
 import javax.sql.DataSource;
@@ -1034,15 +1034,15 @@ final class BrokenDao {
 
     void process() throws Exception {
         Connection connection = dataSource.getConnection();
-        // Nếu query/mapper ném exception:
-        // connection.close() không được gọi.
+        // If query/mapper throws an exception:
+        // connection.close() is never called.
         connection.prepareStatement("SELECT 1").execute();
-        // Thiếu finally/try-with-resources.
+        // Missing finally/try-with-resources.
     }
 }
 ~~~
 
-Với code JDBC thuần không nằm trong transaction do Spring quản lý, cần dùng try-with-resources cho connection, statement, result set:
+For raw JDBC outside a Spring-managed transaction, use try-with-resources for connections, statements, and result sets:
 
 ~~~java
 import javax.sql.DataSource;
@@ -1074,177 +1074,177 @@ final class SafeRawJdbcDao {
 }
 ~~~
 
-**Ranh giới quan trọng:** bên trong `@Transactional` do Spring quản lý, tự gọi `dataSource.getConnection()` và `close()` không phải lúc nào cũng khớp connection bound vào transaction. Ưu tiên `JdbcTemplate`/Spring Data hoặc `DataSourceUtils` theo contract của Spring thay vì tự quản lý thô trong transaction.
+**Critical boundary:** inside a Spring-managed `@Transactional` method, calling `dataSource.getConnection()` and `close()` manually does not always match the transaction-bound connection. Prefer `JdbcTemplate`, Spring Data, or `DataSourceUtils` per Spring's transaction contract rather than raw manual connection management inside transactions.
 
-### Anti-pattern: làm HTTP I/O khi giữ transaction JDBC
+### Anti-Pattern: Performing HTTP I/O While Holding a JDBC Transaction
 
 ~~~java
-// Mô hình nguy hiểm: giữ transaction quá lâu.
+// Dangerous pattern: holding a transaction open far too long.
 // @Transactional
 // void processOne(Order order) {
 //     jdbc.update("UPDATE ...");
-//     paymentClient.callRemoteApi(order);  // Có thể đợi 30 giây.
+//     paymentClient.callRemoteApi(order);  // May wait 30 seconds.
 //     jdbc.update("UPDATE ...");
 // }
 ~~~
 
-Nếu transaction đã mượn connection, HTTP call có thể kéo dài connection usage, giữ locks, làm `active=max` và `pending` tăng. Cách sửa có thể là tách external call khỏi transaction, dùng outbox, hoặc lập state machine rõ với idempotency — nhưng phải giữ business consistency, không đơn giản bỏ transaction.
+Once the transaction borrows a connection, the HTTP call stretches connection usage, holds locks, pins `active=max`, and drives `pending` up. Fix it by moving external calls out of the transaction, using an outbox, or designing an explicit idempotent state machine—preserving business consistency rather than naively dropping transactions.
 
-### Phân biệt bằng dữ liệu
+### Distinguishing Them with Data
 
-| Kiểm tra | Leak thật | Long-held hợp lệ nhưng gây áp lực |
+| Check | True leak | Valid long-held causing pressure |
 | --- | --- | --- |
-| Active hạ sau job/step hoàn tất? | Thường không hạ nếu connection chưa trả | Thường hạ khi `ItemStream.close()`/transaction kết thúc |
-| Hikari leak warning? | Có thể có | Cũng có thể có |
-| Query/transaction age | Có thể dài hoặc không | Thường thấy long transaction/cursor/lock |
-| Thử giảm concurrency | Đỡ triệu chứng | Đỡ triệu chứng |
-| Fix gốc | Đóng đúng resource trên mọi path | Rút transaction, đổi reader hoặc tăng capacity có đo lường |
+| Does `active` drop after job/step ends? | Usually stays high if unclosed | Usually drops when `ItemStream.close()`/TX ends |
+| Hikari leak warning? | Likely | Also possible |
+| Query/transaction age | May or may not be long | Usually shows long TX/cursor/lock |
+| Reducing concurrency | Eases symptoms | Eases symptoms |
+| Root fix | Close resources on all paths | Shorten TX, switch reader, or expand capacity with benchmarks |
 
-`leakDetectionThreshold` hỗ trợ điều tra nhưng **không** thu hồi resource cho ứng dụng. Đừng đặt threshold thấp đến mức log của cursor reader hợp lệ trở thành nhiễu lớn và che mất leak thật.
+`leakDetectionThreshold` aids investigation, yet **never** reclaims connections for the app. Never set it so low that legitimate cursor-reader logs flood out real leaks.
 
-## 19. Pool starvation do checkout lồng nhau
+## 19. Pool Starvation from Nested Checkouts
 
-Một dạng deadlock/starvation tinh vi xảy ra khi các thread **đã mượn connection A**, sau đó mỗi thread tiếp tục cần connection B từ **chính cùng pool** trong khi không trả A.
+A subtle deadlock/starvation occurs when threads **already hold connection A** and then each requests connection B from the **exact same pool** without releasing A.
 
-Giả sử pool có max 4:
+Suppose a pool has max 4:
 
 ~~~text
-Thread 1: giữ Connection A1, chờ Connection B1
-Thread 2: giữ Connection A2, chờ Connection B2
-Thread 3: giữ Connection A3, chờ Connection B3
-Thread 4: giữ Connection A4, chờ Connection B4
+Thread 1: holds Connection A1, waits for Connection B1
+Thread 2: holds Connection A2, waits for Connection B2
+Thread 3: holds Connection A3, waits for Connection B3
+Thread 4: holds Connection A4, waits for Connection B4
 
 Pool max = 4
 Active = 4
 Idle = 0
 Pending = 4
 
-Không thread nào hoàn thành để trả A.
+No thread can finish to return A.
 ~~~
 
-Tình huống này có thể xuất hiện do:
+This happens when:
 
-- Mở cursor với connection riêng rồi cần writer connection từ cùng pool.
-- Transaction lồng nhau, nhất là `PROPAGATION_REQUIRES_NEW` có thể đòi connection thứ hai khi outer transaction vẫn giữ connection đầu.
-- DAO A gọi DAO B dùng một `DataSource` khác trỏ về cùng DB và pool wiring không được hiểu đúng.
-- Application giữ connection trong request/tasklet rồi tạo asynchronous task cũng cần connection và chờ task đó hoàn tất.
+- Opening a cursor with its own connection and then needing a writer connection from the same pool.
+- Nested transactions—especially `PROPAGATION_REQUIRES_NEW`—requesting a second connection while the outer transaction holds the first.
+- DAO A calls DAO B using a different `DataSource` pointing to the same DB with misunderstood pool wiring.
+- Application code holds a connection in a tasklet/request, spawns an async task that also needs a connection, and blocks waiting on that task.
 
-### Hướng thiết kế
+### Design Guidelines
 
-1. **Tránh checkout lồng nhau** khi có thể; giảm thời gian giữ connection.
-2. Tách source/target pool hoặc sử dụng reader strategy khác khi hai vai trò cạnh tranh nhau.
-3. Sizing pool dựa trên **maximum simultaneous connections per thread** cùng lịch thực thi xấu nhất, không theo một connection/thread.
-4. Không dùng `REQUIRES_NEW` trong mọi item chỉ để “chắc chắn có commit”: nó tăng transaction/connection pressure và có thể phá atomicity.
-5. Nếu một task đang giữ DB connection, không block chờ một task khác cũng cần cùng pool mà không có capacity đủ.
-6. Luôn thử high-load và restart/crash khi nhiều worker mở cursor/transaction đồng thời.
+1. **Avoid nested checkouts** wherever possible; minimize connection hold times.
+2. Separate source/target pools or change reader strategies when two roles contend.
+3. Size pools by **maximum simultaneous connections per thread** under worst-case scheduling, not 1 connection/thread.
+4. Never sprinkle `REQUIRES_NEW` on every item just to "force commits": it multiplies transaction/connection pressure and can break atomicity.
+5. If a task holds a DB connection, never block waiting on another task needing the same pool without guaranteed headroom.
+6. Always test high-load and crash/restart scenarios when multiple workers hold cursors and transactions simultaneously.
 
-Pool starvation không nhất thiết hiển thị `pg_stat_activity` có nhiều query đang chạy: phần lớn connection có thể ở trạng thái idle/transaction, còn thread Java đang chờ pool. Vì vậy cần thread dump, Hikari pending và DB session state.
+Pool starvation does not necessarily fill `pg_stat_activity` with active queries: most sessions may look idle or `idle in transaction` while Java threads block on the pool. Combine thread dumps, Hikari `pending`, and DB session states.
 
-## 20. Retry, restart, failover và kết nối tăng đột biến
+## 20. Retries, Restarts, Failover, and Connection Spikes
 
-Trong scaling Spring Batch, một failure không chỉ thay đổi `StepExecution`; nó còn thay đổi demand trên DB connections.
+When scaling Spring Batch, a failure alters not only `StepExecution` but also DB connection demand.
 
-### Khi một worker chết
+### When a Worker Dies
 
-- Connection vật lý của node cũ thường sẽ được DB/OS/proxy phát hiện đóng sau các timeout tương ứng; thời điểm giải phóng DB session không phải lúc nào trùng chính xác với lúc pod biến mất.
-- Pod mới có thể khởi tạo pool mới và mở connections trước khi DB kịp dọn session cũ.
-- Nếu manager redeliver partition/chunk do mất reply, hai worker có thể cùng cố ghi, tăng connection demand và lock contention.
-- `JobExecution` có thể còn `STARTED` khi process chết; phải khôi phục metadata theo quy trình đúng, không sửa tùy tiện bảng `BATCH_*`.
-- Reader cursor mới phải mở lại từ **durable checkpoint** trên cùng snapshot/partition; connection cũ không di chuyển sang node mới.
+- The dead node's physical connections are eventually closed by DB/OS/proxy timeouts; when the DB frees those sessions rarely aligns instantly with pod disappearance.
+- A replacement pod may initialize its pool and open new connections before the DB cleans up old sessions.
+- If the manager redelivers a partition/chunk after a lost reply, two workers may write concurrently, increasing connection demand and lock contention.
+- `JobExecution` may stay `STARTED` after a crash; recover metadata via proper procedures rather than ad-hoc edits to `BATCH_*` tables.
+- The new reader cursor must reopen from a **durable checkpoint** on the same snapshot/partition; the old connection never migrates to the new node.
 
-### Retry storm làm pool cạn thế nào?
+### How a Retry Storm Exhausts the Pool
 
 ~~~mermaid
 flowchart TD
-    A["DB transaction chậm"] --> B["Active gần max"]
-    B --> C["Pending / timeout"]
-    C --> D["Nhiều chunk FAILED hoặc retry"]
-    D --> E["Nhiều attempts / thêm connections cần mượn"]
+    A["Slow DB transactions"] --> B["Active nears max"]
+    B --> C["Pending / timeouts"]
+    C --> D["Chunks FAIL or retry"]
+    D --> E["More attempts / extra connections borrowed"]
     E --> B
-    B --> F["Business goodput giảm"]
+    B --> F["Business goodput drops"]
 ~~~
 
-Các biện pháp cần kết hợp:
+Combine safeguards:
 
-- Retry có **backoff và jitter**, giới hạn attempts; tránh retry tức thời với cùng hot row/locked resource.
-- Bounded executor và rate limiter để không vượt DB budget.
-- Không scale-out số pod chỉ vì queue depth tăng nếu pool/DB đã bão hòa.
-- Phân biệt `connectionTimeout` với lỗi SQL business. Retry mọi `SQLException` vô hạn có thể che bug, data constraint hoặc deadlock thiết kế.
-- Ưu tiên idempotent writer, giữ input snapshot bất biến để replay không làm sai output.
+- Retries with **backoff and jitter** and bounded attempts; avoid immediate retries on the same hot row/locked resource.
+- Bounded executors and rate limiters so demand never exceeds the DB budget.
+- Never scale out pods merely because queue depth grows if the pool/DB is already saturated.
+- Separate `connectionTimeout` from business SQL errors. Blindly retrying every `SQLException` masks bugs, constraint violations, or design deadlocks.
+- Favor idempotent writers and immutable input snapshots so replays never corrupt outputs.
 
-### Rolling deploy có thể làm pool ceiling vượt ngân sách
+### Rolling Deploys Can Push Pool Ceilings Over Budget
 
-Kubernetes/ASG có thể tạo instance mới trước khi xóa instance cũ. Nếu mỗi worker pod có pool max 12, từ 8 pod tăng tạm lên 12 pod làm ceiling của riêng worker tăng từ 96 lên 144. Cần tính cả manager, JobRepository, sidecars, migration và các workload khác.
+Kubernetes/ASGs often spin up new instances before terminating old ones. If each worker pod uses `max=12`, surging temporarily from 8 to 12 pods lifts worker-only ceiling from 96 to 144—before counting managers, `JobRepository`, sidecars, migrations, and other workloads.
 
-**Đừng tăng `max_connections` trên DB như thao tác chữa cháy duy nhất.** Nó có thể tăng memory/session overhead và đẩy bottleneck sang CPU/IO. Xác minh nguyên nhân, lập rollback plan, kiểm tra reserved sessions và capacity thật.
+**Never bump DB `max_connections` as your sole firefighting move.** It increases memory/session overhead and shifts bottlenecks to CPU/I/O. Verify root cause, prepare rollback plans, and check reserved slots and real capacity.
 
-## 21. Benchmark connection usage và fault injection có kiểm soát
+## 21. Controlled Benchmarking and Fault Injection for Connection Usage
 
-Đo connection usage trên cùng **snapshot/version** và workload đại diện, không chỉ chạy job nhỏ vài chục giây rồi kết luận về peak pool.
+Measure connection usage on the same **snapshot/version** and representative workload rather than running tiny 30-second jobs and extrapolating peak pool needs.
 
-### Kế hoạch thí nghiệm
+### Experiment Plan
 
-1. Chốt snapshot có phân phối ID, payload và xử lý tương đương production.
-2. Chạy baseline `1 worker`, đo `goodput`, p95 chunk duration, Hikari `active/idle/pending` và DB sessions/locks.
-3. Tăng số worker theo từng mức `1 → 2 → 4 → 8 → 12`; giữ pool configs và DB quota nhất quán trừ khi đó là biến đang thử.
-4. Ở mỗi mức, giữ steady-state đủ lâu để quan sát lock, GC, connection lifetime và retry sau warm-up.
-5. Benchmark nhiều chunk sizes `100/200/500/1000`, không đổi đồng thời cả worker count lẫn chunk size nếu muốn tìm nguyên nhân.
-6. So sánh `JdbcCursorItemReader` và `JdbcPagingItemReader` trên cùng input, có restart test.
-7. Kiểm tra `pg_stat_activity` và connection usage timer khi load đã ổn định.
-8. Gây lỗi PostgreSQL tạm thời hoặc tăng lock wait **trong staging**; quan sát pool timeout/retry/recovery.
-9. Kill một worker giữa chunk; restart cùng identifying parameters, giữ partition mapping và đối soát output.
-10. Giả lập rolling deploy có surge để phát hiện vượt connection budget.
-11. Đối soát source–target business keys/version và các side effects theo contract.
-12. Lặp lại test nhiều lần, lưu cấu hình và time series, không chỉ báo một throughput peak.
+1. Lock a snapshot with production-like ID distribution, payload sizes, and processing cost.
+2. Run a `1 worker` baseline measuring `goodput`, P95 chunk duration, Hikari `active/idle/pending`, and DB sessions/locks.
+3. Step worker concurrency `1 → 2 → 4 → 8 → 12`; keep pool configs and DB quotas fixed unless they are the variable under test.
+4. Hold steady state long enough at each step to observe locks, GC, connection lifetimes, and post-warmup retries.
+5. Benchmark chunk sizes `100/200/500/1000` without changing worker count simultaneously if isolating cause.
+6. Compare `JdbcCursorItemReader` vs. `JdbcPagingItemReader` on the same input, including restart tests.
+7. Inspect `pg_stat_activity` and connection usage timers under steady load.
+8. Inject transient PostgreSQL errors or artificial lock waits **in staging**; observe pool timeouts, retries, and recovery.
+9. Kill a worker mid-chunk; restart with identical identifying parameters, preserve partition mapping, and reconcile outputs.
+10. Simulate rolling-deploy surges to catch connection-budget breaches.
+11. Reconcile source–target business keys/versions and side effects per contract.
+12. Repeat trials multiple times, saving configs and time series rather than reporting a single peak throughput number.
 
-### Ma trận kỳ vọng
+### Expected Behavior Matrix
 
-| Tình huống | Triệu chứng quan sát | Điều cần xác minh |
+| Scenario | Observed symptoms | What to verify |
 | --- | --- | --- |
-| Pool size quá nhỏ so với checkout demand | Pending/acquisition tăng | Bottleneck thực ở pool, DB còn headroom |
-| DB đã đạt trần dù pool còn chỗ | Lock/IO/CPU DB tăng | Tăng pool không cải thiện goodput |
-| Cursor lâu sống | Source active cao kéo dài | Connection đóng khi step kết thúc/failed |
-| Paging đọc theo offset lớn | Source query latency tăng về cuối | Index, page/order và connection usage |
-| Retry storm | Timeout/rollback tăng | Backoff/rate limit không làm bùng lượng attempts |
-| Pod rolling surge | DB sessions tăng khi pod overlap | Topology budget tính cả old+new |
-| Worker crash khi writer đã commit | Chunk có thể replay | Unique business key, output đúng |
-| JobRepository chậm | Metadata writes/commit latency tăng | Chunk size và repository pool phù hợp |
-| External API chậm trong transaction | Pool active cao nhưng DB không chạy SQL | Thu gọn transaction và outbox |
-| Connection leak thật | Active không hạ sau cleanup | Tài nguyên được đóng đúng exception path |
+| Pool too small for checkout demand | `pending`/acquisition wait climbs | Bottleneck is truly the pool while DB has headroom |
+| DB saturated even with pool headroom | DB locks/I/O/CPU climb | Raising pool max does not improve goodput |
+| Long-lived cursors | Source `active` stays high for long | Connections close cleanly on step end/failure |
+| Deep-offset paging | Source query latency climbs near end | Indexes, keyset/order, and connection usage |
+| Retry storm | Timeouts/rollbacks spike | Backoff/rate limits prevent attempt explosion |
+| Pod rolling surge | DB sessions spike during pod overlap | Topology budget includes old + new |
+| Worker crash after writer commit | Chunk may replay | Unique business keys, accurate output |
+| Slow `JobRepository` | Metadata write/commit latency rises | Appropriate chunk size and repository pool |
+| Slow external API inside TX | Pool `active` high while DB runs zero SQL | Shrink transactions and use outbox |
+| True connection leak | `active` never drops after cleanup | Resources closed cleanly on exception paths |
 
-### Tiêu chí PASS
+### PASS Criteria
 
-Một cấu hình chỉ được xem là tốt khi:
+A configuration is considered healthy only when:
 
-- Business goodput và end-to-end job SLA đạt, không phải chỉ `readCount/s`.
-- `pending`/acquisition latency/timeouts nằm trong ngưỡng vận hành đã công bố, kể cả trong recovery.
-- Không vượt DB connection budget trong steady-state, burst và rolling deployment.
-- Không tăng bất thường `idle in transaction` hoặc long-lived locks.
-- Output sau restart/retry đầy đủ, đúng version, không double side effect.
-- Sử dụng CPU/IO và p95/p99 latency còn headroom cho workload khác.
+- Business goodput and end-to-end job SLAs are met—not just `readCount/s`.
+- `pending`, acquisition latency, and timeouts stay within published operational bounds, including during recovery.
+- DB connection budgets are respected in steady state, bursts, and rolling deploys.
+- `idle in transaction` sessions and long-lived locks do not spike abnormally.
+- Output after restarts/retries is complete, version-accurate, and free of double side effects.
+- CPU/I/O and P95/P99 latency retain headroom for co-located workloads.
 
-## 22. Alert và dashboard: nhìn đúng resource tại đúng mức
+## 22. Alerts and Dashboards: Watching the Right Resource at the Right Level
 
-Một dashboard tốt nên cho phép drill-down theo **pool → JVM/pod → database server → StepExecution/business output**.
+A strong dashboard supports drill-downs along **pool → JVM/pod → database server → `StepExecution`/business output**.
 
-| Tín hiệu | Mức xem | Khi nào đáng cảnh báo |
+| Signal | Granularity | When to alert |
 | --- | --- | --- |
-| `active/max` | Pool/instance | Bám sát max kéo dài **và** có queue/latency tăng |
-| `pending` | Pool/instance | Liên tục >0 dưới tải thực, tăng qua nhiều cửa sổ |
-| Acquisition p95 | Pool | Vượt ngưỡng cho phép của chunk, không chỉ một spike |
-| Connection timeouts/min | Pool | Có timeout lặp trong vài phút |
-| Connection usage duration p95 | Pool | Tăng không tương xứng với workload hoặc step lifecycle |
-| `pg_stat_activity` sessions | DB/application | Tiệm cận ngân sách đã cấp, đặc biệt lúc rollout |
-| `idle in transaction` count/age | DB | Transaction treo qua ngưỡng đã thống nhất |
-| DB lock wait/deadlocks | DB | Cùng thời điểm goodput giảm và retry tăng |
-| `JobRepository` commit latency | Repository pool/DB | Metadata trở thành bottleneck |
-| Writer unique commits/s | Business output | Throughput hữu ích suy giảm kéo dài |
-| Worker/pod count | Cluster | Autoscaler/rollout làm connection ceiling tăng |
-| Retry/DLQ count | Job/broker | Backlog và failure amplification |
+| `active/max` | Pool/instance | Sustained near max **and** queues/latencies rising |
+| `pending` | Pool/instance | Continuously > 0 under real load across multiple windows |
+| Acquisition P95 | Pool | Exceeds chunk budget, not just a single spike |
+| Connection timeouts/min | Pool | Repeated timeouts over several minutes |
+| Connection usage P95 | Pool | Grows disproportionately to workload or step lifecycle |
+| `pg_stat_activity` sessions | DB/application | Approaching allocated budget, especially during rollouts |
+| `idle in transaction` count/age | DB | Transactions stalled past agreed thresholds |
+| DB lock waits/deadlocks | DB | Coinciding with dropping goodput and rising retries |
+| `JobRepository` commit latency | Repository pool/DB | Metadata becoming a bottleneck |
+| Writer unique commits/s | Business output | Sustained drop in useful throughput |
+| Worker/pod count | Cluster | Autoscaler/rollout pushing connection ceiling upward |
+| Retry/DLQ counts | Job/broker | Backlogs and failure amplification |
 
-### Alert minh họa bằng PromQL
+### Illustrative PromQL Alerts
 
-Cảnh báo pool có pending kéo dài (chỉ minh họa biểu thức; labels/threshold phải điều chỉnh):
+Alerting on sustained pending checkouts (illustrative expression only; tune labels/thresholds):
 
 ~~~promql
 max_over_time(
@@ -1252,7 +1252,7 @@ max_over_time(
 ) > 0
 ~~~
 
-Đây là điều kiện **từng có pending trong 5 phút**, chưa đủ nói pending **duy trì liên tục**. Nếu muốn đo pending tồn tại suốt cửa sổ, xét:
+This checks whether pending occurred **at any point within 5 minutes**, not whether it **persisted continuously**. To check sustained pending across the whole window:
 
 ~~~promql
 min_over_time(
@@ -1260,58 +1260,58 @@ min_over_time(
 ) > 0
 ~~~
 
-Cần lưu ý time series vắng mặt/scrape gaps, metric label khác nhau giữa exporter và tần suất scrape. Một alert vận hành tốt thường kết hợp pending lâu, acquisition p95 và timeout rate, thay vì tự động cấp thêm 10 pods khi thấy một pending thread.
+Account for missing time series, scrape gaps, exporter label differences, and scrape intervals. Good operational alerts combine sustained `pending`, acquisition P95, and timeout rates—rather than spinning up 10 more pods the instant one pending thread appears.
 
-### Tránh high-cardinality metrics
+### Avoid High-Cardinality Metrics
 
-Không đặt `orderId`, `customerId`, `chunkId` hay `JobExecutionId` vào nhãn metric Prometheus nếu mỗi run sinh giá trị mới không giới hạn. Dùng labels có cardinality thấp như `application`, `pool`, `workerRole`, `environment`; các ID cụ thể đi vào log/tracing có phân quyền.
+Never put `orderId`, `customerId`, `chunkId`, or `JobExecutionId` into Prometheus metric labels if every run generates unbounded new values. Keep low-cardinality labels such as `application`, `pool`, `workerRole`, and `environment`; put granular IDs in access-controlled logs and traces.
 
-## 23. Runbook khi Hikari pending và JDBC timeouts tăng
+## 23. Runbook When Hikari Pending and JDBC Timeouts Climb
 
-Khi người vận hành thấy `SQLTransientConnectionException`, “Connection is not available” hoặc `pending > 0` liên tục:
+When operators see `SQLTransientConnectionException`, "Connection is not available", or sustained `pending > 0`:
 
-1. **Nhận diện pool bị tác động:** source, target, repository hay pool ứng dụng khác? Kiểm tra pool name và instance labels.
-2. **Xác nhận metric và timeline:** active/idle/total/max/pending, acquisition latency, timeout rate và thời điểm bắt đầu.
-3. **Kiểm tra concurrency thực:** số pod/JVM, worker threads, parallel steps, partition counts, rollout surge và các job chạy chung DB.
-4. **Đối chiếu DB sessions:** `pg_stat_activity`, `state`, `wait_event_type`, `xact_start`, `pg_blocking_pids`; xác định locks, long transactions hoặc source query chậm.
-5. **Tìm long-held connection:** `JdbcCursorItemReader`, transaction giữ khi gọi API, raw JDBC không đóng, `REQUIRES_NEW` lồng nhau, cursor/file stream.
-6. **Kiểm tra DB còn headroom?** CPU, IOPS, WAL, lock waits, memory, server-side connection quota và các app khác.
-7. **Xem `JobRepository`:** nhiều chunk commit nhỏ, metadata contention, `StepExecution` trạng thái thiếu hoặc retry.
-8. **Giảm áp lực an toàn nếu cần:** tạm hạn chế dispatch, giảm worker slots, tắt retry storm, áp backoff; không giết DB session tùy tiện.
-9. **Chọn điều chỉnh theo nguyên nhân:** sửa leak, rút transaction, đổi reader strategy, tăng index effectiveness, tăng pool **nếu DB thực sự còn capacity**, hoặc phân bổ lại connection budgets.
-10. **Triển khai có kiểm soát:** một canary hoặc staging workload đại diện, theo dõi steady-state và failure/recovery.
-11. **Đối soát đầu ra:** nếu job đã fail/restart, kiểm tra missing/extra/version mismatch và business side effects.
-12. **Ghi lại RTO, root cause, saturation point và thay đổi cần thiết** vào runbook và regression test.
+1. **Identify the impacted pool:** source, target, repository, or another app pool? Check `pool` and `instance` labels.
+2. **Confirm metrics and timeline:** `active/idle/total/max/pending`, acquisition latency, timeout rate, and onset time.
+3. **Check actual concurrency:** pods/JVMs, worker threads, parallel steps, partition counts, rollout surges, and co-located DB jobs.
+4. **Cross-check DB sessions:** `pg_stat_activity`, `state`, `wait_event_type`, `xact_start`, `pg_blocking_pids`; spot locks, long transactions, or slow source queries.
+5. **Hunt for long-held connections:** `JdbcCursorItemReader`, transactions wrapping API calls, unclosed raw JDBC, nested `REQUIRES_NEW`, cursors/streams.
+6. **Check DB headroom:** CPU, IOPS, WAL, lock waits, memory, server-side connection quota, and other apps.
+7. **Inspect `JobRepository`:** overly frequent tiny chunk commits, metadata contention, missing `StepExecution` states, or retries.
+8. **Relieve pressure safely if needed:** temporarily throttle dispatch, trim worker slots, curb retry storms, apply backoff; never kill DB sessions indiscriminately.
+9. **Tune based on root cause:** fix leaks, shorten transactions, switch reader strategies, improve indexes, enlarge pools **only if the DB genuinely has headroom**, or rebalance connection budgets.
+10. **Roll out under control:** test on a canary or representative staging load, tracking steady state and failure recovery.
+11. **Reconcile outputs:** after failures/restarts, check missing/extra/version-mismatched records and business side effects.
+12. **Document RTO, root cause, saturation point, and required changes** in runbooks and regression tests.
 
-### Những việc không nên làm
+### Things You Should NOT Do
 
-- Tăng `maximumPoolSize` trên mọi pod cùng lúc mà không nhân với số replicas.
-- Bật autoscaling worker theo backlog khi database đã bão hòa.
-- Nâng `connectionTimeout` từ 10 giây lên 2 phút rồi coi sự cố đã hết.
-- Tự động `pg_terminate_backend` mọi session `idle in transaction` mà không hiểu business transaction và recovery.
-- Đóng DataSource singleton trong lúc Step vẫn chạy để “giải phóng” connection.
-- Chỉnh bảng `BATCH_*` hoặc xóa checkpoint để ép restart sau pool outage.
-- Coi `Hikari active == PostgreSQL active query` và tối ưu sai tầng.
-- Giữ HTTP call chậm trong JDBC transaction rồi chỉ tăng pool để che vấn đề.
+- Bump `maximumPoolSize` across every pod without multiplying by replica count.
+- Enable backlog-driven worker autoscaling while the database is already saturated.
+- Raise `connectionTimeout` from 10 seconds to 2 minutes and declare the incident solved.
+- Automatically run `pg_terminate_backend` on every `idle in transaction` session without understanding business transactions and recovery.
+- Close a singleton `DataSource` mid-Step to "free" connections.
+- Edit `BATCH_*` tables or delete checkpoints to force restarts after a pool outage.
+- Equate `Hikari active == PostgreSQL active query` and optimize the wrong layer.
+- Keep slow HTTP calls inside JDBC transactions and merely enlarge the pool to mask the symptom.
 
-## 24. Bài tập tình huống: 12 worker, ba pools và một đợt rolling deploy
+## 24. Case Study Exercise: 12 Workers, Three Pools, and a Rolling Deploy
 
-Một hệ Spring Batch local/remote partitioning có topology:
+A local/remote partitioning Spring Batch system has this topology:
 
 ~~~text
 PostgreSQL max_connections = 180
 DBA reserved by policy for others/admin = 35
 Batch connection budget = 145
 
-Manager: 2 JVM, each maxPoolSize = 10
-Workers: 10 JVM, each maxPoolSize = 10
+Manager: 2 JVMs, each maxPoolSize = 10
+Workers: 10 JVMs, each maxPoolSize = 10
 Utilities: 1 JVM, maxPoolSize = 8
 
-During deployment: 4 new worker JVM start
-before 4 old worker JVM stop.
+During deployment: 4 new worker JVMs start
+before 4 old worker JVMs stop.
 ~~~
 
-Trong một test steady-state, Hikari metrics trên một worker điển hình:
+In a steady-state test, Hikari metrics on a typical worker show:
 
 ~~~text
 Source pool:
@@ -1326,80 +1326,80 @@ PostgreSQL:
   output goodput trending down
 ~~~
 
-*Lưu ý quan trọng:* topology đầu nói “mỗi JVM có maxPoolSize 10” như **một pool chung**, trong khi bảng metric minh họa bên dưới lại có **source và target pools riêng**. Đây là hai giả định khác nhau cần phát hiện và làm rõ khi tính ngân sách.
+*Important note:* the top topology states "each JVM `maxPoolSize = 10`" as if **one shared pool**, whereas the worker metrics below show **separate source and target pools**. Those are two distinct assumptions that must be spotted and clarified when budgeting.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Nếu mỗi instance chỉ có đúng **một pool**, trần kết nối của batch trước rollout là bao nhiêu?
-2. Trong cùng giả định một pool, trần kết nối khi thêm bốn worker tạm thời là bao nhiêu? Có vượt budget 145 không?
-3. Nếu mỗi worker thực tế có **hai pool riêng** max 10, còn manager/utilities giữ một pool như cũ, phải tính lại trần steady-state thế nào?
-4. Với worker source `active=10,pending=7` và target `active=3,pending=0`, nên tăng source pool ngay không?
-5. CPU DB 45% có chứng minh DB đang còn 55% capacity để tạo thêm query không?
-6. `JdbcCursorItemReader` có thể làm source pool active cao suốt Step dù source đang không có query chạy không?
-7. Vì sao tăng `connectionTimeout` không sửa được nguồn gốc contention?
-8. Nếu worker crash rồi pod mới mở pool trước khi DB giải phóng session cũ, điều gì có thể xảy ra?
-9. Sau một JDBC timeout làm step FAILED, restart có cần snapshot/partition ổn định và idempotent writer không?
-10. Hãy đề xuất hai metric từ Hikari, hai query/metric DB và một phép đo business để quyết định concurrency phù hợp.
-11. Nếu `idle in transaction` tăng mạnh, nên xem code pattern nào trước?
-12. Nếu worker chuyển từ cursor sang paging, bạn sẽ đo những gì để chứng minh thay đổi tốt hơn?
+1. If each instance has exactly **one pool**, what is the batch connection ceiling before rollout?
+2. Under that same single-pool assumption, what is the ceiling when 4 temporary workers overlap? Does it exceed the 145 budget?
+3. If each worker actually has **two separate pools** of max 10, while manager/utilities keep one pool as before, how must the steady-state ceiling be recalculated?
+4. With worker source `active=10, pending=7` and target `active=3, pending=0`, should you immediately enlarge the source pool?
+5. Does 45% DB CPU prove the DB has 55% free capacity for extra queries?
+6. Can `JdbcCursorItemReader` keep source pool `active` high across the whole Step even when no SQL is actively running?
+7. Why does raising `connectionTimeout` fail to fix the root cause of contention?
+8. If a worker crashes and a replacement pod opens its pool before the DB clears old sessions, what can happen?
+9. After a JDBC timeout causes a step to go `FAILED`, does restarting require a stable snapshot/partition and an idempotent writer?
+10. Propose two Hikari metrics, two DB queries/metrics, and one business measurement to decide proper concurrency.
+11. If `idle in transaction` spikes, which code patterns should you inspect first?
+12. If workers switch from cursor to paging, what will you measure to prove the change is better?
 
-### Gợi ý đáp án
+### Suggested Answers
 
 - **(1)** `2*10 + 10*10 + 1*8 = 128` connections ceiling.
-- **(2)** `128 + 4*10 = 168`, vượt batch budget `145` là **23**, dù nhỏ hơn cấu hình `max_connections=180`. Budget dành riêng cho batch vẫn phải tôn trọng.
-- **(3)** `2*10 + 10*(10+10) + 1*8 = 228`, vượt ngân sách **83** trước cả rollout. Không lấy pool max của một DataSource làm trần toàn JVM.
-- **(4)** Chưa đủ bằng chứng; kiểm tra connection usage duration, cursor lifecycle, slow SQL, locks và DB quota; có thể giảm concurrency hay đổi reader thay vì tăng max.
-- **(5)** Không. DB có thể đã bão hòa I/O, locks, connections, memory hoặc index hot spot dù CPU thấp.
-- **(6)** Có, connection được giữ bởi reader/cursor mà không tương đương query đang sử dụng CPU liên tục.
-- **(7)** Chỉ làm thread chờ lâu hơn, không tăng số transaction/query DB có thể hoàn tất.
-- **(8)** Connection ceiling/session usage tăng tạm thời, dễ gặp `too many connections` hoặc timeouts.
-- **(9)** Có. Checkpoint cần input/reader order ổn định; replay khi business commit và metadata khác transaction cần idempotency.
-- **(10)** Hikari: `pending` và acquisition p95; DB: `pg_stat_activity` transaction age và `pg_blocking_pids`/lock waits; business: unique committed items/s và reconciliation.
-- **(11)** Transaction mở xuyên HTTP call, raw connection không trả, blocking operation khi đang giữ JDBC resource hoặc xử lý ngoại lệ thiếu rollback.
-- **(12)** Đo peak/steady active+pending, acquisition duration, source query p95, DB read IO, CPU, heap, goodput, correctness/restart và connection usage khi có nhiều worker.
+- **(2)** `128 + 4*10 = 168`, exceeding the batch budget of `145` by **23**, even though it is under `max_connections=180`. Dedicated batch budgets still apply.
+- **(3)** `2*10 + 10*(10+10) + 1*8 = 228`, exceeding the budget by **83** even before rollout. Never treat one `DataSource`'s pool max as a whole-JVM ceiling.
+- **(4)** Insufficient evidence; inspect connection usage duration, cursor lifecycles, slow SQL, locks, and DB quotas—you may need to reduce concurrency or change readers instead of raising max.
+- **(5)** No. The DB can be saturated on I/O, locks, connections, memory, or index hot spots despite modest CPU.
+- **(6)** Yes—connections held by open reader cursors stay active without continuous query CPU consumption.
+- **(7)** It only makes threads wait longer without increasing how many transactions/queries the DB can finish.
+- **(8)** Connection ceiling/session counts spike temporarily, risking `too many connections` or timeouts.
+- **(9)** Yes. Checkpoints rely on deterministic input/reader ordering; replays when business commits and metadata live in separate transactions require idempotency.
+- **(10)** Hikari: `pending` and acquisition P95; DB: `pg_stat_activity` transaction age and `pg_blocking_pids`/lock waits; business: unique committed items/s and reconciliation.
+- **(11)** Transactions spanning HTTP calls, unclosed raw connections, blocking operations while holding JDBC resources, or exception handlers missing rollbacks.
+- **(12)** Measure peak/steady active+pending, acquisition duration, source query P95, DB read I/O, CPU, heap, goodput, correctness/restarts, and connection usage across worker counts.
 
-## 25. Checklist trước production
+## 25. Pre-Production Checklist
 
-- [ ] Đã xác định tên và vai trò **tất cả** JDBC pools: source, target, JobRepository, manager, worker, utility.
-- [ ] Tính trần connection theo **số instance × số pool × maxPoolSize**, gồm rollout surge và failover.
-- [ ] Giữ quota/headroom cho app khác, admin, monitoring và DB server limits; không coi `max_connections` là target performance.
-- [ ] Hiểu `active`, `idle`, `total`, `pending`, `max`, timeout, acquisition/usage duration và các hạn chế của gauge.
-- [ ] Xác minh tên metric thật của HikariCP/Micrometer trên endpoint đã bảo vệ.
-- [ ] Có dashboard theo **pool và instance**, nối với `pg_stat_activity`, lock waits, DB I/O, `JobRepository` và business goodput.
-- [ ] Reader type, connection lifetime, cursor/`fetchSize` và cách đóng `ItemStream` đã được kiểm thử.
-- [ ] Không tự khẳng định một worker chỉ cần đúng một connection; đã đo peak checkout theo concurrency.
-- [ ] Thread safety được kiểm tra nếu dùng multi-threaded step; `@StepScope`/partition context ổn định nếu partitioning.
-- [ ] Writer transaction manager, JDBC DataSource và metadata repository wiring được hiểu rõ.
-- [ ] Nếu có nhiều DataSource, failure window giữa business commit và repository checkpoint có writer idempotency.
-- [ ] `connectionTimeout`, `validationTimeout`, `maxLifetime`, `keepaliveTime`, `minimumIdle` có cấu hình phù hợp hạ tầng.
-- [ ] Leak warnings được phân biệt với connection hợp lệ nhưng lâu sống.
-- [ ] Không có raw JDBC resource leak, transaction mở xuyên HTTP call hoặc checkout lồng nhau vượt capacity.
-- [ ] Đã benchmark nhiều worker counts, chunk sizes, cursor/paging, long soak và test lúc DB/locks chậm.
-- [ ] Có bounded concurrency, retry backoff, không autoscale vô hạn khi DB saturates.
-- [ ] Đã thử worker crash, manager restart, rolling deploy và double-side-effect prevention.
-- [ ] Metrics có cardinality thấp, quyền xem DB query/Actuator endpoints được quản lý.
-- [ ] Runbook chỉ dẫn phân loại **pool starvation vs DB saturation vs connection leak**.
-- [ ] Kết quả nghiệp vụ được reconcile; `COMPLETED` và throughput graph không thay thế correctness.
+- [ ] Identified the names and roles of **all** JDBC pools: source, target, `JobRepository`, manager, worker, and utility.
+- [ ] Computed connection ceilings via **instances × pools × `maxPoolSize`**, including rollout surges and failover.
+- [ ] Reserved quotas/headroom for other apps, admins, monitoring, and DB limits; never treat `max_connections` as a performance target.
+- [ ] Understood `active`, `idle`, `total`, `pending`, `max`, timeouts, acquisition/usage duration, and gauge limitations.
+- [ ] Verified exact HikariCP/Micrometer metric names on secured endpoints.
+- [ ] Dashboards break down by **pool and instance**, linked with `pg_stat_activity`, lock waits, DB I/O, `JobRepository`, and business goodput.
+- [ ] Tested reader type, connection lifetimes, cursor/`fetchSize`, and `ItemStream` closing.
+- [ ] Never assumed one worker uses exactly one connection; measured peak checkouts across concurrency levels.
+- [ ] Verified thread safety for multi-threaded steps, and stable `@StepScope`/partition contexts for partitioning.
+- [ ] Clearly understood wiring among writer transaction manager, JDBC `DataSource`, and metadata repository.
+- [ ] With multiple `DataSource`s, writer idempotency covers the failure window between business commit and repository checkpoint.
+- [ ] Configured `connectionTimeout`, `validationTimeout`, `maxLifetime`, `keepaliveTime`, and `minimumIdle` to match infrastructure.
+- [ ] Distinguished leak warnings from valid long-lived connections.
+- [ ] Eliminated raw JDBC leaks, transactions spanning HTTP calls, and capacity-exceeding nested checkouts.
+- [ ] Benchmarked multiple worker counts, chunk sizes, cursor vs. paging, long soaks, and degraded DB/lock conditions.
+- [ ] Enforced bounded concurrency and retry backoff—never unbounded autoscaling while DB is saturated.
+- [ ] Tested worker crashes, manager restarts, rolling deploys, and double-side-effect prevention.
+- [ ] Kept metric cardinality low and restricted access to DB queries/Actuator endpoints.
+- [ ] Runbooks explicitly separate **pool starvation vs. DB saturation vs. connection leaks**.
+- [ ] Reconciled business outcomes; `COMPLETED` and throughput charts never substitute for correctness.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, parallel steps và partitioning.
-- [Spring Batch Reference – Domain Language](https://docs.spring.io/spring-batch/reference/domain.html): `JobExecution`, `StepExecution`, `ExecutionContext` và restart state.
-- [Spring Batch Reference – Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): chunk transaction và commit.
-- [Spring Batch Reference – JDBC Cursor Item Reader](https://docs.spring.io/spring-batch/reference/readers-and-writers/database.html): cursor vs paging, driver hints và reader lifecycle.
-- [Spring Batch Reference – ItemStream](https://docs.spring.io/spring-batch/reference/readers-and-writers/item-stream.html): `open/update/close` và checkpoint.
+- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, and partitioning.
+- [Spring Batch Reference – Domain Language](https://docs.spring.io/spring-batch/reference/domain.html): `JobExecution`, `StepExecution`, `ExecutionContext`, and restart state.
+- [Spring Batch Reference – Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): chunk transactions and commits.
+- [Spring Batch Reference – JDBC Cursor Item Reader](https://docs.spring.io/spring-batch/reference/readers-and-writers/database.html): cursor vs. paging, driver hints, and reader lifecycle.
+- [Spring Batch Reference – ItemStream](https://docs.spring.io/spring-batch/reference/readers-and-writers/item-stream.html): `open/update/close` and checkpoints.
 - [Spring Batch Reference – Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): Batch observability.
-- [Spring Batch 5.2 Reference](https://docs.spring.io/spring-batch/reference/5.2/index.html): builder APIs và cấu hình dòng 5.x.
-- [HikariCP README](https://github.com/brettwooldridge/HikariCP): ý nghĩa pool settings, lifecycle, timeout và sizing.
-- [Spring Boot – Data Access](https://docs.spring.io/spring-boot/reference/data/sql.html): JDBC DataSource, HikariCP và connection configuration.
-- [Spring Boot – Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, JDBC pool metrics và endpoint.
-- [Micrometer Reference](https://docs.micrometer.io/micrometer/reference/concepts.html): counter, timer, gauge và tags.
-- [Prometheus Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase` và `histogram_quantile`.
-- [PostgreSQL – Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity`, waits và database statistics.
-- [PostgreSQL – Resource Consumption](https://www.postgresql.org/docs/current/runtime-config-resource.html): `max_connections` và reservation.
-- [PostgreSQL – Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): lock waits, deadlocks và blockers.
-- [Spring Framework – Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundaries, resource management và propagation.
+- [Spring Batch 5.2 Reference](https://docs.spring.io/spring-batch/reference/5.2/index.html): 5.x builder APIs and configuration.
+- [HikariCP README](https://github.com/brettwooldridge/HikariCP): pool settings, lifecycle, timeouts, and sizing.
+- [Spring Boot – Data Access](https://docs.spring.io/spring-boot/reference/data/sql.html): JDBC `DataSource`, HikariCP, and connection configuration.
+- [Spring Boot – Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, JDBC pool metrics, and endpoints.
+- [Micrometer Reference](https://docs.micrometer.io/micrometer/reference/concepts.html): counters, timers, gauges, and tags.
+- [Prometheus Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, and `histogram_quantile`.
+- [PostgreSQL – Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity`, waits, and database statistics.
+- [PostgreSQL – Resource Consumption](https://www.postgresql.org/docs/current/runtime-config-resource.html): `max_connections` and reservations.
+- [PostgreSQL – Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): lock waits, deadlocks, and blockers.
+- [Spring Framework – Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundaries, resource management, and propagation.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Database connection usage phải được đo ở cả ứng dụng lẫn database, trên toàn cụm chứ không chỉ một pool của một pod.** Khi scale Spring Batch, hãy phân biệt Hikari **active/idle/pending/max/timeouts**, PostgreSQL **session/transaction/lock state** và **business goodput**. Số worker, số pool, cursor reader giữ connection lâu, chunk transaction, `JobRepository` và rolling deploy cùng ảnh hưởng tới ngân sách. **Thêm JDBC connections không tương đương tăng DB capacity**; nếu locks, IO, transaction lifetime hoặc leak là nút thắt, pool lớn hơn có thể làm hệ kém ổn định. Duy trì snapshot/partition/checkpoint đúng cho restart, writer idempotent và bounded concurrency; chọn pool size từ benchmark + headroom, rồi kiểm chứng lại end-to-end output. **Scaling thành công là đạt throughput bền vững với connection usage kiểm soát được và dữ liệu nghiệp vụ chính xác.**
+**Database connection usage must be measured on both the application and database sides, across the entire cluster rather than a single pool on a single pod.** When scaling Spring Batch, correlate Hikari **active/idle/pending/max/timeouts**, PostgreSQL **session/transaction/lock states**, and **business goodput**. Worker counts, multiple pools, long-lived cursor readers, chunk transactions, `JobRepository`, and rolling deploys all draw from the same budget. **Adding JDBC connections does not add DB capacity**; when locks, I/O, transaction lifetime, or leaks are the bottleneck, larger pools make systems less stable. Keep snapshots/partitions/checkpoints consistent for restarts, keep writers idempotent and concurrency bounded, size pools from benchmarks + headroom, and verify end-to-end outputs. **Successful scaling means sustainable throughput with controlled connection usage and accurate business data.**

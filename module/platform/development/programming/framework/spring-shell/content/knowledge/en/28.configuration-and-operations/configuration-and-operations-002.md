@@ -1,63 +1,63 @@
-# Profile, biến môi trường và ưu tiên nguồn cấu hình
+# Profiles, Environment Variables, and Configuration Source Precedence
 
-Một ứng dụng Spring Shell thường được chạy ở nhiều môi trường: máy phát triển, kiểm thử, staging và production. Cùng một bộ command có thể cần endpoint khác nhau, thư mục xuất báo cáo khác nhau, giới hạn xử lý khác nhau hoặc cách bật tính năng khác nhau. Nếu phải sửa code hoặc đóng gói một JAR riêng cho từng môi trường, việc phát hành và bảo trì sẽ nhanh chóng trở nên khó kiểm soát.
+A Spring Shell application typically runs across multiple environments: developer machines, testing, staging, and production. The same set of commands may need different endpoints, different report export directories, different processing limits, or different feature toggles. Having to modify code or package a separate JAR for each environment quickly makes releases and maintenance hard to control.
 
-Spring Shell chạy trên Spring Environment và, trong ứng dụng Spring Boot, sử dụng cơ chế externalized configuration của Spring Boot. Cấu hình có thể đến từ file YAML/properties, profile, biến môi trường, JVM system property, JSON, file được import hoặc command-line property. Khi cùng một key xuất hiện ở nhiều nguồn, thứ tự ưu tiên quyết định giá trị cuối cùng.
+Spring Shell runs on Spring Environment and, in a Spring Boot application, uses Spring Boot's externalized configuration mechanism. Configuration can come from YAML/properties files, profiles, environment variables, JVM system properties, JSON, imported files, or command-line properties. When the same key appears in multiple sources, the precedence order determines the final value.
 
-Bài học này tập trung vào cách tổ chức profile, cách ánh xạ biến môi trường và cách dự đoán nguồn nào ghi đè nguồn nào. Đây là nền tảng để một CLI có thể dùng cùng artifact ở nhiều môi trường mà vẫn kiểm soát được cấu hình.
+This lesson focuses on organizing profiles, mapping environment variables, and predicting which source overrides another. This is the foundation for a CLI to use the same artifact across environments while keeping configuration under control.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của Spring Environment và externalized configuration trong ứng dụng Spring Shell.
-- Tổ chức cấu hình chung và cấu hình theo profile bằng YAML hoặc properties.
-- Kích hoạt profile qua biến môi trường hoặc JVM system property.
-- Phân biệt active profile, default profile, included profile và profile group.
-- Giải thích thứ tự ưu tiên của các PropertySource phổ biến trong Spring Boot.
-- Hiểu thứ tự ưu tiên bên trong nhóm Config Data: file đóng gói, file bên ngoài và file theo profile.
-- Ánh xạ property name sang biến môi trường theo relaxed binding.
-- Bind cấu hình có cấu trúc bằng ConfigurationProperties và kiểm tra giá trị.
-- Dùng spring.config.location, spring.config.additional-location và spring.config.import đúng mục đích.
-- Đưa cấu hình bí mật ra ngoài JAR và tránh commit secret vào repository.
-- Chẩn đoán giá trị cấu hình đang được áp dụng khi có nhiều nguồn cùng khai báo.
-- Kiểm thử cấu hình theo profile và theo từng nguồn ghi đè.
+- Explain the role of Spring Environment and externalized configuration in a Spring Shell application.
+- Organize shared and profile-specific configuration using YAML or properties files.
+- Activate profiles via environment variables or JVM system properties.
+- Distinguish active profiles, default profiles, included profiles, and profile groups.
+- Explain the precedence order of common PropertySources in Spring Boot.
+- Understand the precedence order within Config Data: packaged files, external files, and profile-specific files.
+- Map property names to environment variables following relaxed binding.
+- Bind structured configuration with ConfigurationProperties and validate values.
+- Use spring.config.location, spring.config.additional-location, and spring.config.import for their intended purposes.
+- Move secret configuration outside the JAR and avoid committing secrets to the repository.
+- Diagnose which configuration value is applied when multiple sources declare it.
+- Test configuration by profile and by override source.
 
-## 1. Spring Shell sử dụng Spring Environment
+## 1. Spring Shell Uses Spring Environment
 
-Spring Environment là nơi Spring tập hợp các nguồn cấu hình dưới dạng PropertySource. Khi một bean cần giá trị, Spring có thể phân giải property từ Environment hoặc bind nhiều property thành một object có cấu trúc.
+Spring Environment is where Spring aggregates configuration sources as PropertySources. When a bean needs a value, Spring can resolve a property from Environment or bind multiple properties into a structured object.
 
-Spring Shell không tạo một hệ thống ưu tiên cấu hình riêng cho command. Trong ứng dụng Spring Boot dùng Spring Shell, các thuộc tính như profile, biến môi trường, file cấu hình và JVM property được nạp theo cơ chế của Spring Boot. Các bean command, service và component khác có thể đọc cấu hình từ cùng Environment.
+Spring Shell does not create a separate configuration precedence system for commands. In a Spring Boot application using Spring Shell, properties such as profiles, environment variables, configuration files, and JVM properties are loaded via Spring Boot's mechanism. Command beans, services, and other components can read configuration from the same Environment.
 
-Ví dụ, CLI quản trị có thể cần:
+For example, an administrative CLI might need:
 
-- Tên môi trường hiện tại để hiển thị trong prompt.
-- URL API backend.
-- Thư mục xuất file.
-- Giới hạn số bản ghi cho một lần export.
-- Timeout khi gọi dịch vụ từ xa.
-- Tính năng được bật trong môi trường staging nhưng tắt ở production.
+- The current environment name to display in the prompt.
+- Backend API URL.
+- File export directory.
+- Record limit for a single export.
+- Timeout when calling remote services.
+- Features enabled in staging but disabled in production.
 
-Không nên viết các giá trị này cố định trong command method. Hãy đặt chúng trong cấu hình và bind vào bean để cùng một artifact có thể chạy với giá trị khác nhau.
+Do not hardcode these values in command methods. Put them in configuration and bind them into beans so the same artifact can run with different values.
 
 ~~~mermaid
 flowchart TD
-    A[application.yml trong JAR] --> E[Spring Environment]
+    A[application.yml in JAR] --> E[Spring Environment]
     B[application-prod.yml] --> E
-    C[Biến môi trường / JVM properties] --> E
-    D[Config file bên ngoài / command-line properties] --> E
+    C[Environment variables / JVM properties] --> E
+    D[External config files / command-line properties] --> E
     E --> F[ConfigurationProperties binding]
-    F --> G[Service và command beans]
+    F --> G[Service and command beans]
     G --> H[Spring Shell command]
 ~~~
 
-Sơ đồ mô tả ý tưởng tổng quát. Thứ tự cụ thể giữa các nguồn được Spring Boot xác định; giá trị ở nguồn có ưu tiên cao hơn sẽ ghi đè giá trị ở nguồn thấp hơn.
+The diagram illustrates the general idea. The exact order between sources is determined by Spring Boot; values in higher-precedence sources override values in lower-precedence sources.
 
-## 2. Tách cấu hình chung và cấu hình theo môi trường
+## 2. Separating Shared and Environment-Specific Configuration
 
-Một cách tổ chức thông dụng là đặt giá trị mặc định trong application.yml và chỉ ghi đè những giá trị khác biệt trong application-{profile}.yml.
+A common organization pattern is placing defaults in application.yml and overriding only the differences in application-{profile}.yml.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 src/main/resources/
@@ -68,7 +68,7 @@ src/main/resources/
   application-prod.yml
 ~~~
 
-File application.yml chứa cấu hình dùng chung:
+application.yml holds shared configuration:
 
 ~~~yaml
 spring:
@@ -85,7 +85,7 @@ support:
     read-timeout: 10s
 ~~~
 
-File application-dev.yml ghi đè endpoint dành cho môi trường phát triển:
+application-dev.yml overrides the endpoint for the development environment:
 
 ~~~yaml
 support:
@@ -95,7 +95,7 @@ support:
     base-url: http://localhost:8081
 ~~~
 
-File application-prod.yml chứa cấu hình production:
+application-prod.yml holds production configuration:
 
 ~~~yaml
 support:
@@ -109,17 +109,17 @@ support:
     read-timeout: 8s
 ~~~
 
-Khi profile prod hoạt động, Spring Boot nạp cấu hình chung và cấu hình theo profile. Giá trị trong application-prod.yml ghi đè giá trị tương ứng trong application.yml.
+When the prod profile is active, Spring Boot loads both shared configuration and profile-specific configuration. Values in application-prod.yml override the corresponding values in application.yml.
 
-Đây là cấu hình dữ liệu của môi trường, không phải nơi đặt password hoặc token trực tiếp trong source repository. Secret cần được cung cấp qua secret manager, environment variable hoặc config tree được bảo vệ.
+This is environment data configuration, not a place to put passwords or tokens directly in the source repository. Secrets must be supplied via a secret manager, environment variables, or a protected config tree.
 
-## 3. Kích hoạt profile
+## 3. Activating Profiles
 
-Profile cho phép chọn nhóm bean và cấu hình phù hợp với một môi trường hoặc một chức năng.
+Profiles let you select groups of beans and configuration appropriate for an environment or feature.
 
-Nếu không chỉ định active profile, Spring Boot sử dụng profile mặc định tên là default. Có thể đổi profile mặc định bằng spring.profiles.default.
+If no active profile is specified, Spring Boot uses a default profile named default. You can change the default profile with spring.profiles.default.
 
-### 3.1. Kích hoạt bằng biến môi trường
+### 3.1. Activating with Environment Variables
 
 Linux/macOS:
 
@@ -141,38 +141,38 @@ set SPRING_PROFILES_ACTIVE=prod
 java -jar support-cli.jar
 ~~~
 
-Biến môi trường có hiệu lực trong process con được khởi chạy từ shell hiện tại. Trong PowerShell, biến đặt bằng $env: chỉ tồn tại trong session đó và các process con của nó.
+Environment variables take effect in child processes launched from the current shell. In PowerShell, variables set via $env: exist only in that session and its child processes.
 
-### 3.2. Kích hoạt bằng JVM system property
+### 3.2. Activating with JVM System Properties
 
 ~~~bash
 java -Dspring.profiles.active=prod -jar support-cli.jar
 ~~~
 
-JVM system property phải đặt trước -jar. Nếu đặt sau tên JAR, Java launcher chuyển nó thành application argument thay vì system property của JVM.
+JVM system properties must be placed before -jar. If placed after the JAR name, the Java launcher passes them as application arguments instead of JVM system properties.
 
-### 3.3. Kích hoạt bằng Spring Boot command-line property
+### 3.3. Activating with Spring Boot Command-Line Properties
 
-Spring Boot cho phép truyền option argument bắt đầu bằng --:
+Spring Boot allows passing option arguments starting with --:
 
 ~~~bash
 java -jar support-cli.jar --spring.profiles.active=prod
 ~~~
 
-Trong ứng dụng Spring Boot thông thường, argument này được đưa vào Environment và có thể ghi đè giá trị profile trong file cấu hình. Tuy nhiên, Spring Shell cũng có runner nhận process arguments để phân tích command. Nếu cùng lần chạy vừa truyền startup property vừa truyền command của Spring Shell, cần kiểm tra cách runner của phiên bản đang dùng phân tách các arguments. Với CLI non-interactive, biến môi trường hoặc JVM property thường giúp tách cấu hình khởi động khỏi arguments dành cho command rõ ràng hơn.
+In a typical Spring Boot application, this argument is added to Environment and can override profile values in configuration files. However, Spring Shell also has runners that receive process arguments for command parsing. If you pass both startup properties and Spring Shell commands in the same invocation, check how your version's runner separates arguments. For non-interactive CLIs, environment variables or JVM properties usually separate startup configuration from command arguments more cleanly.
 
-## 4. Active profile, default profile và included profile
+## 4. Active Profiles, Default Profiles, and Included Profiles
 
-Các thuộc tính profile có mục đích khác nhau:
+Profile properties serve different purposes:
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 |---|---|
-| spring.profiles.active | Chọn profile đang hoạt động |
-| spring.profiles.default | Profile dùng khi không có active profile |
-| spring.profiles.include | Bổ sung profile vào danh sách profile hoạt động |
-| spring.profiles.group | Định nghĩa nhóm profile để kích hoạt cùng nhau |
+| spring.profiles.active | Selects active profiles |
+| spring.profiles.default | Profile used when no active profile is set |
+| spring.profiles.include | Adds profiles to the active profiles list |
+| spring.profiles.group | Defines a profile group to activate together |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -183,9 +183,9 @@ spring:
       - observability
 ~~~
 
-Trong ví dụ, staging là profile được chọn; common và observability được thêm vào danh sách active profiles. Included profiles được thêm trước các profile được kích hoạt bằng spring.profiles.active.
+In this example, staging is the selected profile; common and observability are added to the active profiles list. Included profiles are added before profiles activated via spring.profiles.active.
 
-Có thể đặt profile mặc định khác:
+You can set a different default profile:
 
 ~~~yaml
 spring:
@@ -193,7 +193,7 @@ spring:
     default: local
 ~~~
 
-Nếu không có active profile, local được dùng thay cho default. Nếu muốn ứng dụng không tự bật profile default, có thể đặt:
+If there is no active profile, local is used instead of default. If you want the application not to enable a default profile automatically, you can set:
 
 ~~~yaml
 spring:
@@ -201,11 +201,11 @@ spring:
     default: none
 ~~~
 
-Không nên mặc định production chỉ vì đó là môi trường triển khai chính. Khi chạy nhầm trên máy phát triển, một default profile production có thể kết nối tới hệ thống thật hoặc ghi dữ liệu vào môi trường không mong muốn.
+Do not default to production simply because it is the main deployment environment. When run accidentally on a developer machine, a production default profile could connect to live systems or write data to an unintended environment.
 
-### 4.1. Profile group
+### 4.1. Profile Groups
 
-Khi có nhiều profile nhỏ, có thể gom chúng thành một nhóm logic. Ví dụ production cần database, messaging và metrics:
+When you have many small profiles, you can group them into a logical group. For example, production needs database, messaging, and metrics:
 
 ~~~yaml
 spring:
@@ -217,19 +217,19 @@ spring:
         - metrics
 ~~~
 
-Khi kích hoạt production:
+When activating production:
 
 ~~~bash
 SPRING_PROFILES_ACTIVE=production java -jar support-cli.jar
 ~~~
 
-Spring Boot kích hoạt production cùng các profile thành viên. Cách này giúp launcher và tài liệu vận hành chỉ cần dùng một tên profile cấp cao.
+Spring Boot activates production along with its member profiles. This allows launchers and operational docs to use just a single high-level profile name.
 
-### 4.2. Profile activation có giới hạn vị trí
+### 4.2. Profile Activation Placement Restrictions
 
-spring.profiles.active, spring.profiles.default, spring.profiles.include và spring.profiles.group phải được khai báo trong tài liệu cấu hình không phụ thuộc profile. Không đặt chúng bên trong application-prod.yml hoặc YAML document đã được kích hoạt bằng spring.config.activate.on-profile.
+spring.profiles.active, spring.profiles.default, spring.profiles.include, and spring.profiles.group must be declared in profile-independent configuration documents. Do not place them inside application-prod.yml or a YAML document already activated by spring.config.activate.on-profile.
 
-Nếu cần điều kiện áp dụng một phần cấu hình theo profile, hãy dùng spring.config.activate.on-profile:
+If you need to conditionally apply a section of configuration by profile, use spring.config.activate.on-profile:
 
 ~~~yaml
 support:
@@ -246,76 +246,76 @@ support:
     environment-name: production
 ~~~
 
-Document đầu tiên luôn được xét. Document thứ hai chỉ được đưa vào cấu hình khi profile prod hoạt động.
+The first document is always evaluated. The second document is included in configuration only when the prod profile is active.
 
-Tài liệu: [Spring Boot Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html).
+Documentation: [Spring Boot Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html).
 
-## 5. Thứ tự ưu tiên của các nguồn cấu hình
+## 5. Configuration Source Precedence Order
 
-Spring Boot có thứ tự PropertySource xác định. Nguồn được liệt kê sau có ưu tiên cao hơn và có thể ghi đè giá trị từ nguồn trước.
+Spring Boot defines a deterministic PropertySource order. Sources listed later have higher precedence and can override values from earlier sources.
 
-Bảng dưới đây trình bày thứ tự từ ưu tiên thấp lên ưu tiên cao theo tài liệu Spring Boot hiện hành:
+The table below shows the order from lowest to highest precedence according to current Spring Boot documentation:
 
-| Thứ tự | Nguồn | Ví dụ |
+| Order | Source | Example |
 |---:|---|---|
 | 1 | Default properties | SpringApplication.setDefaultProperties(...) |
-| 2 | @PropertySource | File được nạp qua annotation trên @Configuration |
-| 3 | Config Data | application.yml, application-prod.yml, file import |
+| 2 | @PropertySource | File loaded via annotation on @Configuration |
+| 3 | Config Data | application.yml, application-prod.yml, imported files |
 | 4 | RandomValuePropertySource | random.* |
 | 5 | OS environment variables | SUPPORT_BACKEND_BASEURL |
 | 6 | Java System properties | -Dsupport.backend.base-url=... |
 | 7 | JNDI attributes | java:comp/env/... |
-| 8 | ServletContext init parameters | Tham số context của servlet |
-| 9 | ServletConfig init parameters | Tham số servlet |
-| 10 | SPRING_APPLICATION_JSON | JSON được truyền qua env/system property |
+| 8 | ServletContext init parameters | Servlet context parameters |
+| 9 | ServletConfig init parameters | Servlet parameters |
+| 10 | SPRING_APPLICATION_JSON | JSON passed via env/system property |
 | 11 | Command-line properties | --support.backend.base-url=... |
-| 12 | Test properties | properties của @SpringBootTest |
-| 13 | @DynamicPropertySource | Dynamic property trong test |
-| 14 | @TestPropertySource | Property source của test |
-| 15 | Devtools global settings | Cấu hình Devtools trong thư mục home |
+| 12 | Test properties | properties on @SpringBootTest |
+| 13 | @DynamicPropertySource | Dynamic properties in tests |
+| 14 | @TestPropertySource | Test property source |
+| 15 | Devtools global settings | Devtools configuration in home directory |
 
-Ứng dụng Spring Shell chạy như CLI thường không dùng JNDI, ServletContext hoặc ServletConfig. Các mục này vẫn xuất hiện trong thứ tự chung của Spring Boot vì cùng cơ chế cấu hình được dùng trong nhiều loại ứng dụng.
+Spring Shell applications running as CLIs typically do not use JNDI, ServletContext, or ServletConfig. These items still appear in Spring Boot's general order because the same configuration mechanism is used across many application types.
 
-Với một CLI thông thường, hãy tập trung vào các nguồn sau:
+For a typical CLI, focus on these sources:
 
-1. Default properties trong code.
-2. application.yml và file profile.
-3. File cấu hình bên ngoài hoặc file import.
-4. Biến môi trường.
+1. Default properties in code.
+2. application.yml and profile files.
+3. External configuration files or imported files.
+4. Environment variables.
 5. JVM system properties.
 6. SPRING_APPLICATION_JSON.
-7. Command-line properties của Spring Boot.
+7. Spring Boot command-line properties.
 
-Lưu ý rằng thứ tự tổng thể và thứ tự bên trong Config Data là hai cấp khác nhau. File profile-specific bên ngoài JAR có thể ghi đè file mặc định bên ngoài JAR; sau khi Config Data được xử lý, biến môi trường và các nguồn có ưu tiên cao hơn tiếp tục ghi đè giá trị cuối cùng.
+Note that the overall order and the order within Config Data are two different levels. A profile-specific file outside the JAR can override a default file outside the JAR; after Config Data is processed, environment variables and higher-precedence sources continue overriding the final value.
 
-Nguồn chính thức: [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Official source: [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-## 6. Thứ tự bên trong Config Data
+## 6. Precedence Inside Config Data
 
-Trong nhóm Config Data, Spring Boot tìm và nạp các file theo vị trí. Với cấu hình mặc định, thứ tự quan trọng gồm:
+Within Config Data, Spring Boot searches for and loads files by location. Under default configuration, the important order includes:
 
-1. application.properties hoặc YAML nằm trong JAR.
-2. File profile-specific nằm trong JAR, ví dụ application-prod.yml.
-3. application.properties hoặc YAML bên ngoài JAR.
-4. File profile-specific bên ngoài JAR.
+1. application.properties or YAML inside the JAR.
+2. Profile-specific files inside the JAR, such as application-prod.yml.
+3. application.properties or YAML outside the JAR.
+4. Profile-specific files outside the JAR.
 
-Giá trị ở vị trí sau có thể ghi đè giá trị ở vị trí trước. Vì vậy, file application-prod.yml đặt cạnh JAR có thể ghi đè giá trị trong application-prod.yml được đóng gói bên trong JAR.
+Values from later locations can override values from earlier locations. Therefore, an application-prod.yml placed next to the JAR can override values in an application-prod.yml packaged inside the JAR.
 
-Các vị trí tìm kiếm mặc định thường gồm:
+Default search locations typically include:
 
 - Classpath root.
-- Thư mục config trên classpath.
-- Thư mục làm việc hiện tại.
-- Thư mục config bên dưới working directory.
-- Các thư mục con trực tiếp của config bên ngoài theo wildcard location mặc định.
+- The config directory on the classpath.
+- The current working directory.
+- The config directory under the working directory.
+- Direct subdirectories of external config according to the default wildcard location.
 
-Đây là lý do cùng một JAR có thể được đóng gói với cấu hình mặc định rồi được triển khai bằng một application-prod.yml nằm cạnh artifact. Người vận hành có thể thay đổi endpoint hoặc output directory mà không cần build lại JAR.
+This is why the same JAR can be packaged with default configuration and then deployed with an application-prod.yml next to the artifact. Operators can change endpoints or output directories without rebuilding the JAR.
 
-Nếu có cả application.properties và application.yml trong cùng một vị trí, Spring Boot ưu tiên application.properties. Để tránh bất ngờ, nên chọn một định dạng chính cho toàn ứng dụng thay vì duy trì hai file tương đương.
+If both application.properties and application.yml exist in the same location, Spring Boot prefers application.properties. To avoid surprises, choose one primary format for the entire application instead of maintaining two equivalent files.
 
-## 7. Biến môi trường và relaxed binding
+## 7. Environment Variables and Relaxed Binding
 
-Tên property trong file thường dùng chữ thường và kebab-case:
+Property names in files usually use lowercase and kebab-case:
 
 ~~~yaml
 support:
@@ -327,12 +327,12 @@ support:
     max-export-rows: 2000
 ~~~
 
-Khi ánh xạ sang biến môi trường, Spring Boot áp dụng relaxed binding. Quy tắc cơ bản:
+When mapping to environment variables, Spring Boot applies relaxed binding. Basic rules:
 
-- Chuyển tên thành chữ hoa.
-- Thay dấu chấm bằng dấu gạch dưới.
-- Bỏ dấu gạch ngang.
-- Với index của list, dùng số nằm giữa dấu gạch dưới.
+- Convert the name to uppercase.
+- Replace dots with underscores.
+- Remove hyphens.
+- For list indices, use numbers enclosed between underscores.
 
 | Property | Environment variable |
 |---|---|
@@ -343,9 +343,9 @@ Khi ánh xạ sang biến môi trường, Spring Boot áp dụng relaxed binding
 | spring.profiles.active | SPRING_PROFILES_ACTIVE |
 | spring.shell.interactive.enabled | SPRING_SHELL_INTERACTIVE_ENABLED |
 
-Không giữ dấu gạch ngang trong tên biến môi trường. Ví dụ SUPPORT_BACKEND_BASE_URL không phải dạng canonical được relaxed binding quy định cho support.backend.base-url; dạng chuyển đổi chính xác là SUPPORT_BACKEND_BASEURL.
+Do not keep hyphens in environment variable names. For example, SUPPORT_BACKEND_BASE_URL is not the canonical form specified by relaxed binding for support.backend.base-url; the exact converted form is SUPPORT_BACKEND_BASEURL.
 
-Với list:
+For lists:
 
 ~~~yaml
 support:
@@ -355,7 +355,7 @@ support:
     - prod
 ~~~
 
-Biến môi trường tương ứng có thể dùng dạng:
+The corresponding environment variables can use the form:
 
 ~~~text
 SUPPORT_ALLOWEDENVIRONMENTS_0=dev
@@ -363,13 +363,13 @@ SUPPORT_ALLOWEDENVIRONMENTS_1=staging
 SUPPORT_ALLOWEDENVIRONMENTS_2=prod
 ~~~
 
-Khi bind environment variable vào Map, tên biến được chuyển thành chữ thường; điều này có thể ảnh hưởng đến key của Map. Nếu key cần phân biệt chữ hoa/chữ thường hoặc chứa dấu gạch ngang, hãy kiểm tra kỹ quy tắc binding và cân nhắc nguồn cấu hình khác.
+When binding environment variables into a Map, variable names are converted to lowercase; this can affect Map keys. If keys need case sensitivity or contain hyphens, double-check binding rules and consider a different configuration source.
 
-Tài liệu: [Binding From Environment Variables](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.relaxed-binding.environment-variables).
+Documentation: [Binding From Environment Variables](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.relaxed-binding.environment-variables).
 
-## 8. Ví dụ ghi đè cấu hình từ nhiều nguồn
+## 8. Example of Overriding Configuration Across Multiple Sources
 
-Giả sử application.yml có:
+Suppose application.yml has:
 
 ~~~yaml
 support:
@@ -379,7 +379,7 @@ support:
     max-export-rows: 500
 ~~~
 
-File application-prod.yml có:
+application-prod.yml has:
 
 ~~~yaml
 support:
@@ -401,28 +401,28 @@ JVM property:
 -Dsupport.cli.max-export-rows=4000
 ~~~
 
-Command-line property của Spring Boot:
+Spring Boot command-line property:
 
 ~~~text
 --support.cli.max-export-rows=5000
 ~~~
 
-Nếu tất cả cùng được cung cấp và property name được phân giải đúng, giá trị cuối cùng của max-export-rows là 5000. Property base-url không bị ghi đè bởi các nguồn chỉ khai báo max-export-rows, nên vẫn là https://api.example.internal từ profile prod.
+If all are supplied together and property names resolve properly, the final value of max-export-rows is 5000. The base-url property is not overridden by sources that only declare max-export-rows, so it remains https://api.example.internal from the prod profile.
 
-| Nguồn | max-export-rows |
+| Source | max-export-rows |
 |---|---:|
-| application.yml trong JAR | 500 |
+| application.yml in JAR | 500 |
 | application-prod.yml | 2000 |
 | Environment variable | 3000 |
 | JVM system property | 4000 |
 | Spring Boot command-line property | 5000 |
-| **Giá trị cuối cùng** | **5000** |
+| **Final value** | **5000** |
 
-Không nên tạo quá nhiều lớp ghi đè cho cùng một property. Hãy dùng file cho cấu hình mặc định, profile cho khác biệt môi trường, environment variable cho deployment và command-line property cho một lần chạy có chủ đích.
+Avoid creating too many override layers for the same property. Use files for default configuration, profiles for environment differences, environment variables for deployments, and command-line properties for intentional one-off runs.
 
-## 9. Dùng SPRING_APPLICATION_JSON
+## 9. Using SPRING_APPLICATION_JSON
 
-Khi tên property phức tạp hoặc cần truyền nhiều giá trị cùng lúc, Spring Boot hỗ trợ JSON thông qua spring.application.json hoặc SPRING_APPLICATION_JSON.
+When property names are complex or you need to pass multiple values at once, Spring Boot supports JSON via spring.application.json or SPRING_APPLICATION_JSON.
 
 Linux/macOS:
 
@@ -437,65 +437,65 @@ $env:SPRING_APPLICATION_JSON = '{"support":{"backend":{"base-url":"https://api.e
 java -jar support-cli.jar
 ~~~
 
-JSON được phân tích và thêm vào Environment. Có thể cung cấp JSON qua JVM system property hoặc command-line property theo cơ chế Spring Boot.
+The JSON is parsed and added to Environment. JSON can also be supplied via a JVM system property or command-line property per Spring Boot's mechanism.
 
-Một điểm đặc biệt: giá trị null trong JSON được thêm vào PropertySource nhưng được xem như missing value khi phân giải. Vì vậy, null không thể dùng để xóa hoặc ghi đè một giá trị có sẵn ở nguồn ưu tiên thấp hơn.
+One notable quirk: null values in JSON are added to the PropertySource but treated as missing values during resolution. Therefore, null cannot be used to clear or override a value already present in a lower-precedence source.
 
-Không đưa secret trực tiếp vào command line nếu hệ điều hành, process monitor hoặc công cụ vận hành có thể ghi lại command line. Dùng secret store hoặc cơ chế cấp secret của nền tảng triển khai.
+Do not place secrets directly on the command line if the OS, process monitors, or operational tools could log command lines. Use a secret store or the deployment platform's secret-provisioning mechanism.
 
-## 10. Định vị file cấu hình bên ngoài
+## 10. Locating External Configuration Files
 
-Spring Boot có ba property thường dùng để điều khiển vị trí và tên file cấu hình:
+Spring Boot has three properties commonly used to control the location and name of configuration files:
 
-| Property | Tác dụng |
+| Property | Effect |
 |---|---|
-| spring.config.name | Thay basename application bằng tên khác |
-| spring.config.location | Chỉ định vị trí tìm kiếm và thay thế vị trí mặc định |
-| spring.config.additional-location | Bổ sung vị trí ngoài các vị trí mặc định |
+| spring.config.name | Replaces the application basename with another name |
+| spring.config.location | Specifies search locations and replaces default locations |
+| spring.config.additional-location | Adds locations in addition to default locations |
 
-### 10.1. Đổi tên file cấu hình
+### 10.1. Renaming Configuration Files
 
-Nếu muốn dùng support-cli.yml thay cho application.yml:
+If you want to use support-cli.yml instead of application.yml:
 
 ~~~bash
 SPRING_CONFIG_NAME=support-cli java -jar support-cli.jar
 ~~~
 
-Spring Boot sẽ tìm file theo basename support-cli và các biến thể theo profile.
+Spring Boot will look for files matching basename support-cli and profile variants.
 
-### 10.2. Thay thế vị trí tìm kiếm mặc định
+### 10.2. Replacing Default Search Locations
 
 ~~~bash
 java -Dspring.config.location=file:/etc/support-cli/ -jar support-cli.jar
 ~~~
 
-spring.config.location thay thế các vị trí mặc định. Nếu chỉ định thư mục, giá trị nên kết thúc bằng dấu slash để Spring Boot thêm tên file cấu hình vào vị trí đó.
+spring.config.location replaces the default locations. If specifying a directory, the value should end with a slash so Spring Boot appends config filenames to that location.
 
-Khi dùng property này, hãy bảo đảm các file mặc định cần thiết đã được đặt trong vị trí mới hoặc được import. Nếu quên, ứng dụng có thể không còn nạp cấu hình mong đợi từ classpath.
+When using this property, ensure required default files are placed in the new location or imported. Otherwise, the application may no longer load expected configuration from the classpath.
 
-### 10.3. Bổ sung vị trí ngoài
-
-~~~bash
-java -Dspring.config.additional-location=optional:file:/etc/support-cli/ -jar support-cli.jar
-~~~
-
-additional-location giữ các vị trí mặc định và bổ sung vị trí mới. Giá trị từ vị trí bổ sung có thể ghi đè giá trị đã nạp từ vị trí mặc định.
-
-### 10.4. Vị trí tùy chọn
-
-Tiền tố optional: cho phép ứng dụng tiếp tục khởi động khi file không tồn tại:
+### 10.3. Adding Extra External Locations
 
 ~~~bash
 java -Dspring.config.additional-location=optional:file:/etc/support-cli/ -jar support-cli.jar
 ~~~
 
-Chỉ dùng optional khi file thật sự không bắt buộc. Nếu cấu hình chứa thông tin cần thiết để kết nối production, để file thiếu mà ứng dụng vẫn chạy với giá trị mặc định có thể gây lỗi khó phát hiện. Với cấu hình bắt buộc, hãy để ứng dụng thất bại sớm khi file không tồn tại.
+additional-location preserves default locations and adds new ones. Values from added locations can override values loaded from default locations.
 
-Các property spring.config.name, spring.config.location và spring.config.additional-location được xử lý rất sớm khi ứng dụng khởi động. Vì vậy, hãy cung cấp chúng qua environment variable, JVM system property hoặc startup argument trước khi Config Data được nạp; không đặt chúng trong một file mà chính chúng đang quyết định cách tìm.
+### 10.4. Optional Locations
 
-## 11. Import file cấu hình
+The optional: prefix lets the application continue starting when the file does not exist:
 
-Có thể khai báo file bổ sung ngay trong application.yml bằng spring.config.import:
+~~~bash
+java -Dspring.config.additional-location=optional:file:/etc/support-cli/ -jar support-cli.jar
+~~~
+
+Only use optional when the file is genuinely non-mandatory. If the configuration contains data needed to connect to production, letting a missing file silently fall back to defaults can cause hard-to-detect errors. For required configuration, let the application fail fast when the file is missing.
+
+spring.config.name, spring.config.location, and spring.config.additional-location are processed very early during application startup. Therefore, provide them via environment variables, JVM system properties, or startup arguments before Config Data is loaded; do not place them inside a file that they themselves determine how to locate.
+
+## 11. Importing Configuration Files
+
+You can declare additional files directly in application.yml using spring.config.import:
 
 ~~~yaml
 spring:
@@ -505,9 +505,9 @@ spring:
       - optional:file:./config/backend.yml
 ~~~
 
-Spring Boot nạp các file được import và cho phép giá trị trong file import ghi đè giá trị của document đã khai báo import. Nếu có nhiều import, thứ tự import ảnh hưởng đến giá trị cuối cùng; import được xử lý sau có thể ghi đè import trước.
+Spring Boot loads imported files and allows values in imported files to override values in the document that declared the import. If there are multiple imports, the import order affects the final value; imports processed later can override earlier imports.
 
-Import có thể dùng classpath, file hoặc loại location được hỗ trợ bởi Config Data API. Một số ví dụ:
+Imports can use classpath, file, or location types supported by the Config Data API. Examples:
 
 ~~~yaml
 spring:
@@ -517,19 +517,19 @@ spring:
       - optional:file:./config/local.yml
 ~~~
 
-Không khai báo cùng một file qua nhiều đường dẫn khác nhau nếu không có lý do rõ ràng. Properties files chỉ được nạp một lần, nhưng cấu hình import phức tạp có thể làm người vận hành khó dự đoán nguồn giá trị.
+Do not declare the same file through multiple paths without a clear reason. Properties files are loaded only once, but complex import setups can make it hard for operators to predict where values come from.
 
-## 12. Đưa secret ra khỏi file cấu hình đóng gói
+## 12. Keeping Secrets Out of Packaged Configuration Files
 
-Không commit password database, API token, private key hoặc client secret vào application-prod.yml. JAR có thể được tải xuống, sao chép, giải nén hoặc kiểm tra bởi nhiều người; secret đóng gói bên trong không còn là bí mật.
+Do not commit database passwords, API tokens, private keys, or client secrets into application-prod.yml. A JAR can be downloaded, copied, extracted, or inspected by many people; secrets packaged inside are no longer secret.
 
-Một cách đơn giản là cấp secret qua environment variable:
+A simple approach is providing secrets via environment variables:
 
 ~~~bash
 SUPPORT_BACKEND_API_TOKEN=... java -jar support-cli.jar
 ~~~
 
-File cấu hình có thể tham chiếu biến môi trường:
+Configuration files can reference environment variables:
 
 ~~~yaml
 support:
@@ -537,7 +537,7 @@ support:
     api-token: ${SUPPORT_BACKEND_API_TOKEN}
 ~~~
 
-Có thể đặt giá trị mặc định cho môi trường phát triển:
+You can set a default value for development environments:
 
 ~~~yaml
 support:
@@ -545,13 +545,13 @@ support:
     api-token: ${SUPPORT_BACKEND_API_TOKEN:}
 ~~~
 
-Với secret bắt buộc trong production, không nên dùng giá trị mặc định rỗng rồi tiếp tục chạy. Hãy xác thực cấu hình khi khởi động để ứng dụng báo lỗi rõ ràng nếu secret thiếu.
+For required secrets in production, do not use an empty default and continue running. Validate configuration at startup so the application fails clearly if a secret is missing.
 
-### 12.1. Configuration tree
+### 12.1. Configuration Trees
 
-Spring Boot hỗ trợ config tree để đọc cấu hình từ một cây thư mục, thường phù hợp với secret được mount bởi container hoặc nền tảng triển khai.
+Spring Boot supports config trees to read configuration from a directory tree, often well suited for secrets mounted by containers or deployment platforms.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 /run/secrets/
@@ -567,15 +567,15 @@ spring:
     import: configtree:/run/secrets/
 ~~~
 
-Tên file được dùng làm property name và nội dung file trở thành property value. Nhờ đó, secret có thể được mount thành file mà không cần ghi vào application.yml.
+Filenames are used as property names and file contents become property values. This lets secrets be mounted as files without writing them into application.yml.
 
-Không đưa nội dung secret vào log khi debug cấu hình. Cần kiểm soát quyền đọc thư mục secret và không hiển thị giá trị nhạy cảm trong help, command output hoặc exception.
+Never log secret contents when debugging configuration. Control read permissions on the secrets directory and never display sensitive values in help, command output, or exceptions.
 
-## 13. Bind cấu hình có cấu trúc bằng ConfigurationProperties
+## 13. Binding Structured Configuration with ConfigurationProperties
 
-Với một nhóm property có quan hệ, nên dùng @ConfigurationProperties thay vì rải nhiều @Value trong command và service.
+For a related group of properties, use @ConfigurationProperties rather than scattering many @Value annotations across commands and services.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.support.config;
@@ -612,7 +612,7 @@ public record SupportProperties(
 }
 ~~~
 
-Đăng ký configuration properties bằng scanning:
+Register configuration properties using scanning:
 
 ~~~java
 @SpringBootApplication
@@ -624,9 +624,9 @@ public class SupportCliApplication {
 }
 ~~~
 
-Nếu không dùng scanning, có thể đăng ký bằng @EnableConfigurationProperties(SupportProperties.class) trên một configuration class.
+If not using scanning, register via @EnableConfigurationProperties(SupportProperties.class) on a configuration class.
 
-Inject bean vào service:
+Inject the bean into a service:
 
 ~~~java
 @Service
@@ -644,13 +644,13 @@ public class ReportExportService {
 }
 ~~~
 
-Khi dùng Jakarta Bean Validation, cần có dependency validation phù hợp, chẳng hạn spring-boot-starter-validation. Các constraint như @NotBlank, @Min và @Max giúp ứng dụng từ chối cấu hình sai ngay khi khởi động.
+When using Jakarta Bean Validation, include the appropriate validation dependency, such as spring-boot-starter-validation. Constraints like @NotBlank, @Min, and @Max help the application reject invalid configuration at startup.
 
-Không dùng cấu hình đã bind mà bỏ qua validation cho thao tác nguy hiểm. Ví dụ max-export-rows bằng 0 hoặc output-directory trỏ vào vị trí không được phép có thể làm command vận hành sai.
+Do not use bound configuration while skipping validation for dangerous operations. For instance, max-export-rows set to 0 or output-directory pointing to a disallowed location can make commands behave improperly.
 
-## 14. Dùng @Value khi chỉ cần một giá trị
+## 14. Using @Value When Only a Single Value Is Needed
 
-@Value phù hợp cho một property đơn giản:
+@Value is suitable for a single simple property:
 
 ~~~java
 @Component
@@ -665,15 +665,15 @@ public class CliBanner {
 }
 ~~~
 
-Placeholder có thể cung cấp giá trị mặc định sau dấu hai chấm. Ví dụ trên dùng local nếu property không tồn tại.
+Placeholders can provide a default value after a colon. The example above uses local if the property does not exist.
 
-Với nhóm cấu hình có nhiều thuộc tính, nested object, list hoặc validation, @ConfigurationProperties thường dễ quản lý và kiểm thử hơn.
+For configuration groups with multiple properties, nested objects, lists, or validation, @ConfigurationProperties is usually easier to manage and test.
 
-Lưu ý: giá trị mặc định trong field hoặc constructor của configuration object không nhất thiết xuất hiện như một property trong Environment. Nếu code khác gọi Environment.getProperty(), cần hiểu rằng default trong object binding và property thực sự có mặt trong Environment là hai điều khác nhau.
+Note: default values on fields or constructors of a configuration object do not necessarily appear as properties in Environment. If other code calls Environment.getProperty(), understand that defaults in object binding and properties actually present in Environment are two different things.
 
-## 15. Placeholder và tham chiếu giữa các property
+## 15. Placeholders and Cross-Property References
 
-Một property có thể tham chiếu property khác:
+One property can reference another property:
 
 ~~~yaml
 support:
@@ -684,22 +684,22 @@ support:
     output-directory: ${SUPPORT_OUTPUT_DIR:./reports}
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- base-url được tạo từ host.
-- output-directory lấy từ SUPPORT_OUTPUT_DIR nếu có, nếu không dùng ./reports.
+- base-url is built from host.
+- output-directory is taken from SUPPORT_OUTPUT_DIR if present, otherwise ./reports.
 
-Placeholder có thể tham chiếu biến môi trường và property khác. Khi dùng giá trị mặc định, hãy chọn giá trị an toàn cho môi trường chạy.
+Placeholders can reference environment variables and other properties. When using default values, pick values that are safe for the runtime environment.
 
-Không tham chiếu vòng lặp giữa các property. Tránh tạo một chuỗi placeholder quá phức tạp khiến người vận hành khó hiểu giá trị cuối cùng đến từ đâu.
+Do not create circular references between properties. Avoid overly complex chains of placeholders that make it hard for operators to understand where the final value comes from.
 
-## 16. Collection và quy tắc merge
+## 16. Collections and Merge Rules
 
-Khi cùng một property phức hợp được khai báo ở nhiều nguồn, cách merge phụ thuộc kiểu dữ liệu.
+When the same composite property is declared in multiple sources, merge behavior depends on the data type.
 
-**List:** giá trị từ nguồn có ưu tiên cao hơn thay thế toàn bộ list ở nguồn thấp hơn, không tự nối thêm từng phần tử.
+**List:** values from a higher-precedence source replace the entire list from lower-precedence sources rather than appending elements.
 
-Ví dụ application.yml:
+Example application.yml:
 
 ~~~yaml
 support:
@@ -717,17 +717,17 @@ support:
     - prod
 ~~~
 
-Khi profile prod hoạt động, list chỉ còn prod.
+When the prod profile is active, the list contains only prod.
 
-**Map:** các entry khác key có thể được kết hợp từ nhiều nguồn; nếu cùng key xuất hiện nhiều nơi, giá trị ở nguồn ưu tiên cao hơn thắng.
+**Map:** entries with different keys can be combined across multiple sources; if the same key appears in multiple places, the value in the higher-precedence source wins.
 
-Điều này đặc biệt quan trọng với cấu hình quyền hoặc danh sách môi trường. Không giả định một list được khai báo trong file profile chỉ bổ sung phần tử. Nếu cần hợp nhất, hãy dùng map có key rõ ràng hoặc tự xây dựng quy tắc merge trong code.
+This is especially important for permission settings or environment lists. Never assume a list declared in a profile file merely appends elements. If merging is needed, use a map with explicit keys or implement custom merge logic in code.
 
-## 17. Chẩn đoán property đang được áp dụng
+## 17. Diagnosing Applied Properties
 
-Khi một command kết nối sai endpoint hoặc dùng giới hạn export không mong muốn, bước đầu tiên là xác định giá trị thực tế và nguồn đã cung cấp nó.
+When a command connects to the wrong endpoint or uses an unexpected export limit, the first step is determining the effective value and which source provided it.
 
-Trong code có thể đọc qua Environment:
+In code, you can read via Environment:
 
 ~~~java
 @Component
@@ -745,45 +745,45 @@ public class ConfigurationDiagnostics {
 }
 ~~~
 
-Spring Boot Actuator cung cấp các endpoint hỗ trợ chẩn đoán:
+Spring Boot Actuator provides endpoints to aid diagnostics:
 
-- env: xem Environment và các PropertySource.
-- configprops: xem các bean đã bind bằng ConfigurationProperties.
+- env: view Environment and PropertySources.
+- configprops: view beans bound via ConfigurationProperties.
 
-Các endpoint này có thể tiết lộ tên property, giá trị cấu hình hoặc metadata nhạy cảm. Chỉ bật trong môi trường cần thiết, bảo vệ bằng authentication/authorization và dùng cơ chế sanitization phù hợp. Không mở endpoint env hoặc configprops công khai cho mọi người dùng CLI.
+These endpoints can expose property names, configuration values, or sensitive metadata. Enable them only in needed environments, protect them with authentication/authorization, and use appropriate sanitization. Do not expose env or configprops endpoints publicly to all CLI users.
 
-Trong ứng dụng CLI không dùng web server, có thể tạo command diagnostics nội bộ để hiển thị một số property đã cho phép, nhưng cần ẩn token, password, private key và các giá trị bí mật khác.
+In CLI applications without a web server, you can create an internal diagnostics command to display selected allowed properties, while masking tokens, passwords, private keys, and other secrets.
 
-Một bảng chẩn đoán hữu ích:
+A useful diagnostic table:
 
-| Triệu chứng | Nguồn cần kiểm tra |
+| Symptom | Sources to Check |
 |---|---|
-| Profile không đúng | SPRING_PROFILES_ACTIVE, JVM property, startup arguments |
-| Endpoint khác file YAML | Environment variable, JVM property, command-line property |
-| File ngoài không được nạp | Working directory, spring.config.location/additional-location |
-| File import bị thiếu | spring.config.import và tiền tố optional |
-| List bị mất phần tử | Quy tắc thay thế list giữa các nguồn |
-| Bean cấu hình không có giá trị | Prefix, relaxed binding, scan/enable configuration properties |
-| Ứng dụng dùng giá trị mặc định | Property name sai, nguồn không được nạp hoặc placeholder có default |
+| Wrong profile | SPRING_PROFILES_ACTIVE, JVM properties, startup arguments |
+| Endpoint differs from YAML file | Environment variables, JVM properties, command-line properties |
+| External file not loaded | Working directory, spring.config.location/additional-location |
+| Imported file missing | spring.config.import and the optional prefix |
+| List missing elements | List replacement rule across sources |
+| Configuration bean has no values | Prefix, relaxed binding, configuration properties scan/enable |
+| Application uses default value | Wrong property name, source not loaded, or placeholder default |
 
-## 18. Profile không phải cơ chế phân quyền
+## 18. Profiles Are Not an Authorization Mechanism
 
-Profile giúp chọn cấu hình hoặc bean theo môi trường. Nó không xác thực người dùng và không thay thế authorization.
+Profiles help select configuration or beans per environment. They do not authenticate users and do not replace authorization.
 
-Ví dụ, một profile admin có thể đăng ký command quản trị, nhưng người dùng không được phép chạy command chỉ vì process khởi động với profile admin. Nếu chức năng cần giới hạn theo danh tính, service phải kiểm tra quyền của actor tại thời điểm thực thi.
+For example, an admin profile might register administrative commands, but a user is not authorized to run a command merely because the process started with the admin profile. If a feature must be restricted by identity, the service must verify the actor's permissions at execution time.
 
-Tương tự:
+Similarly:
 
-- Không đặt secret trực tiếp trong application-prod.yml rồi cho rằng chỉ profile prod mới đọc được.
-- Không dùng profile dev để tắt mọi kiểm tra bảo mật trong code dùng chung.
-- Không xem tên profile là bằng chứng môi trường đáng tin cậy.
-- Không để người dùng cuối tự chọn profile có thể bật command phá hoại mà không có authorization.
+- Do not place secrets directly in application-prod.yml assuming only the prod profile can read them.
+- Do not use a dev profile to disable all security checks in shared code.
+- Do not treat a profile name as trustworthy proof of the environment.
+- Do not let end users freely choose profiles that enable destructive commands without authorization.
 
-Profile là lựa chọn cấu hình do người triển khai kiểm soát. Authorization là chính sách bảo vệ tài nguyên do ứng dụng thực thi.
+Profiles are a deployment-controlled configuration choice. Authorization is a resource-protection policy enforced by the application.
 
-## 19. Một cấu hình triển khai mẫu cho Spring Shell
+## 19. A Sample Deployment Configuration for Spring Shell
 
-Giả sử ứng dụng hỗ trợ command:
+Suppose the application supports commands:
 
 ~~~text
 report export --format csv --output reports/daily.csv
@@ -791,7 +791,7 @@ backend status
 customer search --limit 100
 ~~~
 
-File application.yml:
+application.yml:
 
 ~~~yaml
 spring:
@@ -809,7 +809,7 @@ support:
     read-timeout: 10s
 ~~~
 
-File application-staging.yml:
+application-staging.yml:
 
 ~~~yaml
 support:
@@ -821,7 +821,7 @@ support:
     base-url: https://staging-api.example.internal
 ~~~
 
-Khởi chạy trên Linux:
+Launching on Linux:
 
 ~~~bash
 SPRING_PROFILES_ACTIVE=staging \
@@ -829,18 +829,18 @@ SUPPORT_CLI_MAXEXPORTROWS=2500 \
 java -jar support-cli.jar
 ~~~
 
-Trong ví dụ, profile staging cung cấp endpoint và output directory. Environment variable ghi đè max-export-rows thành 2500.
+In this example, the staging profile provides the endpoint and output directory. The environment variable overrides max-export-rows to 2500.
 
-Nếu cần ghi đè một lần chạy bằng JVM system property:
+If you need a one-off override using a JVM system property:
 
 ~~~bash
 SPRING_PROFILES_ACTIVE=staging \
 java -Dsupport.cli.max-export-rows=3000 -jar support-cli.jar
 ~~~
 
-JVM property có ưu tiên cao hơn environment variable theo thứ tự Spring Boot, nên giá trị cuối là 3000.
+JVM properties have higher precedence than environment variables in Spring Boot's order, so the final value is 3000.
 
-Với Windows PowerShell:
+With Windows PowerShell:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = 'staging'
@@ -848,20 +848,20 @@ $env:SUPPORT_CLI_MAXEXPORTROWS = '2500'
 java -Dsupport.cli.max-export-rows=3000 -jar .\support-cli.jar
 ~~~
 
-Hãy kiểm tra working directory nếu output-directory là đường dẫn tương đối. Giá trị ./reports được phân giải theo working directory của process, không mặc nhiên theo thư mục chứa JAR.
+Check the working directory if output-directory is a relative path. The value ./reports resolves relative to the process's working directory, not automatically to the directory containing the JAR.
 
-## 20. Kiểm thử profile và ưu tiên nguồn cấu hình
+## 20. Testing Profiles and Configuration Source Precedence
 
-Kiểm thử cấu hình nên xác nhận cả giá trị bind lẫn hành vi của command/service.
+Configuration tests should verify both bound values and command/service behavior.
 
-Một số cách:
+Some approaches:
 
-- Dùng @ActiveProfiles("test") để kích hoạt profile test.
-- Dùng properties của @SpringBootTest để ghi đè property trong một test.
-- Dùng @DynamicPropertySource khi cần cung cấp URL hoặc port động của dependency.
-- Dùng ApplicationContextRunner cho các test cấu hình nhỏ nếu phù hợp với loại auto-configuration.
+- Use @ActiveProfiles("test") to activate the test profile.
+- Use properties on @SpringBootTest to override properties for a test.
+- Use @DynamicPropertySource when supplying dynamic dependency URLs or ports.
+- Use ApplicationContextRunner for small configuration tests when suitable for the auto-configuration type.
 
-Ví dụ:
+Example:
 
 ~~~java
 @SpringBootTest(properties = {
@@ -881,127 +881,127 @@ class SupportPropertiesTests {
 }
 ~~~
 
-Với test cần kiểm tra precedence, tạo cùng một property ở nhiều nguồn rồi xác nhận nguồn có ưu tiên cao hơn thắng. Không chỉ test một file YAML riêng lẻ nếu hành vi triển khai phụ thuộc environment variable hoặc JVM property.
+For tests verifying precedence, define the same property in multiple sources and verify that the higher-precedence source wins. Do not test only a single standalone YAML file if deployment behavior relies on environment variables or JVM properties.
 
-Ma trận test gợi ý:
+Suggested test matrix:
 
-| Kịch bản | Cấu hình | Kết quả mong đợi |
+| Scenario | Configuration | Expected Result |
 |---|---|---|
-| Không active profile | application.yml | Dùng cấu hình chung/default |
-| Active dev | application-dev.yml | Giá trị dev ghi đè cấu hình chung |
-| Active prod | application-prod.yml | Giá trị prod ghi đè cấu hình chung |
-| Có env variable | Env ghi đè Config Data | Env value được bind |
-| Có JVM property | JVM property ghi đè env | JVM value được bind |
-| Có Boot command-line property | Command-line property ghi đè nguồn thấp hơn | CLI property thắng |
-| Có file external profile-specific | File ngoài profile ghi đè file trong JAR | Giá trị file ngoài được dùng |
-| Import file bắt buộc bị thiếu | Không có optional prefix | Khởi động thất bại |
-| Import file optional bị thiếu | Có optional prefix | Ứng dụng tiếp tục nếu các cấu hình khác hợp lệ |
-| List khai báo nhiều nguồn | Nguồn ưu tiên cao có list | Toàn bộ list thấp hơn bị thay thế |
+| No active profile | application.yml | Uses shared/default configuration |
+| Active dev | application-dev.yml | dev values override shared configuration |
+| Active prod | application-prod.yml | prod values override shared configuration |
+| Env variable present | Env overrides Config Data | Env value is bound |
+| JVM property present | JVM property overrides env | JVM value is bound |
+| Boot command-line property present | Command-line property overrides lower sources | CLI property wins |
+| External profile-specific file present | External profile file overrides file in JAR | External file value is used |
+| Required imported file missing | No optional prefix | Startup fails |
+| Optional imported file missing | Has optional prefix | Application continues if other config is valid |
+| List declared in multiple sources | Higher-precedence source has list | Entire lower list is replaced |
 
-Không đưa secret thật vào test fixture. Dùng token giả và kiểm tra log/output không vô tình in giá trị nhạy cảm.
+Never put real secrets in test fixtures. Use dummy tokens and check that logs/output do not accidentally print sensitive values.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-### Đã sửa application-prod.yml nhưng giá trị không thay đổi
+### Modified application-prod.yml but values did not change
 
-Kiểm tra environment variable, JVM system property, SPRING_APPLICATION_JSON và command-line property. Nguồn có ưu tiên cao hơn có thể ghi đè file profile.
+Check environment variables, JVM system properties, SPRING_APPLICATION_JSON, and command-line properties. Higher-precedence sources may be overriding the profile file.
 
-### Profile prod không được kích hoạt
+### prod profile is not activated
 
-Kiểm tra SPRING_PROFILES_ACTIVE, -Dspring.profiles.active và vị trí đặt -D trước -jar. Kiểm tra profile có bị một nguồn ưu tiên cao hơn thay thế không.
+Check SPRING_PROFILES_ACTIVE, -Dspring.profiles.active, and verify -D is placed before -jar. Check whether the profile is being replaced by a higher-precedence source.
 
-### Đặt spring.profiles.active trong application-prod.yml
+### Placing spring.profiles.active inside application-prod.yml
 
-Đây là vị trí không hợp lệ cho thuộc tính kích hoạt profile. Đặt active profile trong tài liệu cấu hình không phụ thuộc profile, environment variable, system property hoặc startup argument.
+This is an invalid location for profile-activation properties. Place active profiles in profile-independent configuration documents or external sources like environment/system properties.
 
-### Dùng spring.config.location nhưng mất cấu hình mặc định
+### Using spring.config.location and losing default configuration
 
-location thay thế các vị trí tìm kiếm mặc định. Nếu chỉ muốn thêm file bên ngoài, dùng additional-location.
+location replaces default search locations. If you only want to add external files, use additional-location.
 
-### File external không được nạp
+### External file is not loaded
 
-Kiểm tra working directory, URL file:, dấu slash cuối khi chỉ định thư mục, quyền đọc file và tên file. Với file tùy chọn, dùng optional: có chủ đích.
+Check the working directory, file: URL, trailing slash when specifying a directory, file read permissions, and filename. For optional files, use optional: intentionally.
 
-### Biến môi trường không bind được
+### Environment variable fails to bind
 
-Kiểm tra tên biến theo relaxed binding: chữ hoa, dấu chấm thành underscore, bỏ dấu gạch ngang và dùng index phù hợp cho list. Kiểm tra prefix của ConfigurationProperties.
+Check the variable name against relaxed binding rules: uppercase, dots replaced with underscores, hyphens removed, and proper indices for lists. Check the ConfigurationProperties prefix.
 
-### List trong profile chỉ còn một phần tử
+### List in profile ends up with only one element
 
-Đây là hành vi override list, không phải lỗi parser. List ở nguồn ưu tiên cao hơn thay thế toàn bộ list thấp hơn.
+This is list override behavior, not a parser bug. Lists from higher-precedence sources replace the entire lower list.
 
-### @ConfigurationProperties bean không được tạo
+### @ConfigurationProperties bean is not created
 
-Kiểm tra @ConfigurationPropertiesScan hoặc @EnableConfigurationProperties, prefix, package scan và dependency validation nếu dùng constraint.
+Check @ConfigurationPropertiesScan or @EnableConfigurationProperties, prefix, package scanning, and the validation dependency if using constraints.
 
-### Giá trị default trong record không xuất hiện khi gọi Environment.getProperty
+### Default value in record does not appear when calling Environment.getProperty
 
-Default của object binding không nhất thiết là property thật trong Environment. Nếu cần truy vấn Environment, khai báo property default trong nguồn cấu hình hoặc placeholder tương ứng.
+Object binding defaults are not necessarily real properties in Environment. If you need to query Environment, declare default properties in a configuration source or placeholder.
 
-### Secret xuất hiện trong log diagnostics
+### Secrets appear in diagnostics logs
 
-Ẩn hoặc sanitize giá trị nhạy cảm, giới hạn quyền truy cập endpoint env/configprops và không in toàn bộ ConfigurationProperties object trong command diagnostics.
+Mask or sanitize sensitive values, restrict access to env/configprops endpoints, and do not print entire ConfigurationProperties objects in diagnostics commands.
 
-## 22. Checklist cấu hình và vận hành
+## 22. Configuration and Operations Checklist
 
-- [ ] Giá trị dùng chung nằm trong application.yml hoặc application.properties.
-- [ ] Mỗi môi trường chỉ ghi đè các giá trị thực sự khác biệt.
-- [ ] Profile được kích hoạt rõ ràng qua deployment environment.
-- [ ] Default profile không trỏ production ngoài ý muốn.
-- [ ] spring.profiles.active/include/group được đặt trong tài liệu không phụ thuộc profile.
-- [ ] Hiểu thứ tự ưu tiên PropertySource và Config Data.
-- [ ] Đã kiểm tra biến môi trường theo relaxed binding.
-- [ ] JVM system property được đặt trước -jar.
-- [ ] Đã phân biệt startup properties với arguments của command Spring Shell.
-- [ ] Dùng additional-location khi cần bổ sung file, location khi cần thay vị trí mặc định.
-- [ ] Chỉ dùng optional: cho file thật sự không bắt buộc.
-- [ ] Secret không được commit hoặc đóng gói trong JAR.
-- [ ] ConfigurationProperties có kiểu dữ liệu và validation phù hợp.
-- [ ] Không dùng profile làm cơ chế phân quyền.
-- [ ] Diagnostics không tiết lộ password, token hoặc private key.
-- [ ] Có test cho profile, environment variable, system property và precedence.
+- [ ] Shared values live in application.yml or application.properties.
+- [ ] Each environment overrides only values that truly differ.
+- [ ] Profiles are activated explicitly via the deployment environment.
+- [ ] Default profile does not point to production unintentionally.
+- [ ] spring.profiles.active/include/group are placed in profile-independent documents.
+- [ ] PropertySource and Config Data precedence order is understood.
+- [ ] Environment variables have been verified against relaxed binding rules.
+- [ ] JVM system properties are placed before -jar.
+- [ ] Startup properties are separated from Spring Shell command arguments.
+- [ ] Use additional-location to add files, location to replace default locations.
+- [ ] Only use optional: for files that are genuinely optional.
+- [ ] Secrets are never committed or packaged inside the JAR.
+- [ ] ConfigurationProperties have appropriate data types and validation.
+- [ ] Profiles are not used as an authorization mechanism.
+- [ ] Diagnostics never reveal passwords, tokens, or private keys.
+- [ ] Tests exist for profiles, environment variables, system properties, and precedence.
 
-## 23. Tự kiểm tra
+## 23. Self-Check
 
-**Câu 1.** Spring Shell lấy cấu hình profile và biến môi trường từ đâu trong ứng dụng Spring Boot?
+**Question 1.** Where does Spring Shell obtain profile and environment variable configuration in a Spring Boot application?
 
-**Gợi ý trả lời:** Từ Spring Environment và cơ chế externalized configuration của Spring Boot; command và service cùng đọc các property đã được phân giải.
+**Suggested Answer:** From Spring Environment and Spring Boot's externalized configuration mechanism; commands and services both read the resolved properties.
 
-**Câu 2.** application-prod.yml có thể ghi đè application.yml không?
+**Question 2.** Can application-prod.yml override application.yml?
 
-**Gợi ý trả lời:** Có. Khi profile prod hoạt động, file profile-specific được nạp và ghi đè giá trị tương ứng trong file chung.
+**Suggested Answer:** Yes. When the prod profile is active, the profile-specific file is loaded and overrides matching values in the shared file.
 
-**Câu 3.** Trong thứ tự ưu tiên thông thường của Spring Boot, environment variable hay JVM system property có ưu tiên cao hơn?
+**Question 3.** In Spring Boot's standard precedence order, which has higher precedence: environment variables or JVM system properties?
 
-**Gợi ý trả lời:** JVM system property có ưu tiên cao hơn environment variable.
+**Suggested Answer:** JVM system properties have higher precedence than environment variables.
 
-**Câu 4.** Biến môi trường nào tương ứng với spring.shell.interactive.enabled?
+**Question 4.** Which environment variable corresponds to spring.shell.interactive.enabled?
 
-**Gợi ý trả lời:** SPRING_SHELL_INTERACTIVE_ENABLED.
+**Suggested Answer:** SPRING_SHELL_INTERACTIVE_ENABLED.
 
-**Câu 5.** Khác biệt giữa spring.config.location và spring.config.additional-location là gì?
+**Question 5.** What is the difference between spring.config.location and spring.config.additional-location?
 
-**Gợi ý trả lời:** location thay thế vị trí tìm kiếm mặc định; additional-location bổ sung vị trí ngoài các vị trí mặc định.
+**Suggested Answer:** location replaces default search locations; additional-location adds locations in addition to default locations.
 
-**Câu 6.** Có thể đặt spring.profiles.active trong application-prod.yml không?
+**Question 6.** Can spring.profiles.active be placed in application-prod.yml?
 
-**Gợi ý trả lời:** Không. Thuộc tính active profile phải được khai báo trong tài liệu không phụ thuộc profile hoặc nguồn bên ngoài như environment/system property.
+**Suggested Answer:** No. Active profile properties must be declared in profile-independent configuration documents or external sources such as environment/system properties.
 
-**Câu 7.** Nếu list được khai báo trong application.yml và application-prod.yml, các phần tử có tự merge không?
+**Question 7.** If a list is declared in both application.yml and application-prod.yml, do elements merge automatically?
 
-**Gợi ý trả lời:** Không. List từ nguồn ưu tiên cao hơn thay thế toàn bộ list từ nguồn thấp hơn.
+**Suggested Answer:** No. A list from a higher-precedence source replaces the entire list from a lower-precedence source.
 
-**Câu 8.** Vì sao profile prod không thay thế authorization?
+**Question 8.** Why does the prod profile not replace authorization?
 
-**Gợi ý trả lời:** Profile chỉ chọn cấu hình hoặc bean. Service vẫn phải xác thực danh tính và kiểm tra quyền trên hành động/tài nguyên tại thời điểm thực thi.
+**Suggested Answer:** Profiles only select configuration or beans. Services must still authenticate identity and check permissions on actions/resources at execution time.
 
-## Kết luận
+## Conclusion
 
-Profile, biến môi trường và ưu tiên nguồn cấu hình giúp một ứng dụng Spring Shell sử dụng cùng code và artifact ở nhiều môi trường. Hãy đặt giá trị chung trong application.yml, ghi đè khác biệt bằng application-{profile}.yml và kích hoạt profile từ môi trường triển khai. Khi nhiều nguồn cùng khai báo một property, hãy dựa vào thứ tự PropertySource của Spring Boot thay vì đoán nguồn nào thắng.
+Profiles, environment variables, and configuration source precedence let a single Spring Shell application reuse the same code and artifact across multiple environments. Keep shared values in application.yml, override differences with application-{profile}.yml, and activate profiles from the deployment environment. When multiple sources declare a property, rely on Spring Boot's PropertySource order rather than guessing which source wins.
 
-Với cấu hình có cấu trúc, dùng ConfigurationProperties và validation để phát hiện giá trị sai ngay khi khởi động. Dùng environment variable hoặc JVM property cho cấu hình triển khai, additional-location/import cho file ngoài và config tree hoặc secret manager cho bí mật. Cuối cùng, kiểm thử cả profile lẫn thứ tự ghi đè trong môi trường gần với triển khai. Cách tổ chức này giúp CLI vận hành nhất quán và tránh việc một giá trị cấu hình ngoài ý muốn làm thay đổi hành vi của command.
+For structured configuration, use ConfigurationProperties and validation to catch invalid values at startup. Use environment variables or JVM properties for deployment settings, additional-location/import for external files, and config trees or secret managers for secrets. Finally, test both profiles and override precedence in an environment close to deployment. This organization keeps the CLI operating consistently and prevents unintended configuration values from altering command behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html)

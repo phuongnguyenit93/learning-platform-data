@@ -1,51 +1,51 @@
-# Phối hợp Cassandra với hàng đợi hoặc hệ lưu trữ khác
+# Coordinating Cassandra with Queues or Other Storage Systems
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong một hệ thống thực tế, **Apache Cassandra hiếm khi là thành phần lưu trữ duy nhất**. Một ứng dụng có thể nhận sự kiện qua Kafka/RabbitMQ hoặc một hàng đợi được quản lý, lưu bản ghi bền vững vào Cassandra, đưa dữ liệu sang công cụ tìm kiếm, cập nhật cache và chuyển sự kiện đến hệ thống phân tích. Mỗi công cụ giải quyết một loại truy vấn hoặc nhu cầu vận hành, nhưng chúng **không cùng chia sẻ một giao dịch ACID**.
+In real-world systems, **Apache Cassandra is rarely the sole storage component**. An application might ingest events through Kafka/RabbitMQ or a managed queue, persist durable records in Cassandra, push data to a search engine, update a cache, and forward events to an analytics system. Each tool solves a specific query pattern or operational need, yet they **do not share a single ACID transaction**.
 
-Đây là bài thuộc chương **Thiết kế ứng dụng** của module `SPRING_DATA_CASSANDRA`: truy cập Cassandra bằng entity mapping, repository, `CassandraTemplate` và CQL; thiết kế bảng theo truy vấn, partition key, consistency, paging và kiểm soát hiệu năng của mô hình dữ liệu phân tán. Trọng tâm là **thiết kế luồng dữ liệu và giao thức phục hồi khi Cassandra phải phối hợp với message broker hoặc kho lưu trữ khác**.
+This lesson belongs to the **Application Design** chapter of the `SPRING_DATA_CASSANDRA` module: accessing Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL; designing query-driven tables, partition keys, consistency, paging, and performance control for a distributed data model. The focus is on **designing data flows and recovery protocols when Cassandra must coordinate with message brokers or other storage systems**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Quy định rõ **nguồn sự thật** (*source of truth*), các bản sao phục vụ truy vấn (*projections*) và ranh giới giao dịch của từng thành phần.
-- Giải thích **dual-write problem** và vì sao Cassandra `BATCH`, LWT hay Kafka transaction không tự tạo transaction xuyên tất cả hệ thống.
-- So sánh hai luồng tích hợp: **broker-first** và **Cassandra-first/outbox**.
-- Thiết kế khóa Cassandra theo nhu cầu đọc, mã sự kiện ổn định, deduplication, consumer idempotency và quá trình rebuild.
-- Phân biệt at-most-once, at-least-once, exactly-once effect và **kết quả không xác định** khi timeout.
-- Xử lý các lỗi: ghi Cassandra thành công nhưng ghi search thất bại, publish thành công nhưng mất xác nhận, consumer crash trước khi ack.
-- Duy trì thứ tự cập nhật hợp lý bằng aggregate key, version, conditional write khi cần và quy tắc xử lý sự kiện đến muộn.
-- Áp dụng retry, backoff, dead-letter queue, reconciliation, tracing, monitoring, TTL/retention và bảo mật dữ liệu.
-- Viết CQL và mã Java/Spring theo mô hình tích hợp, rồi lập kế hoạch kiểm thử end-to-end bằng fault injection.
+- Explicitly define the **source of truth**, query-serving replicas (**projections**), and transaction boundaries of each component.
+- Explain the **dual-write problem** and why Cassandra `BATCH`, LWT, or Kafka transactions do not automatically create a cross-system transaction.
+- Compare two integration flows: **broker-first** and **Cassandra-first/outbox**.
+- Design query-driven Cassandra keys, stable event IDs, deduplication, consumer idempotency, and rebuild processes.
+- Distinguish at-most-once, at-least-once, exactly-once effect, and **indeterminate outcomes** on timeout.
+- Handle partial failures: Cassandra write succeeds while search write fails, publish succeeds while acknowledgment is lost, or consumer crashes before ack.
+- Maintain sound update ordering using aggregate keys, versions, conditional writes when needed, and late-event handling rules.
+- Apply retries, backoff, dead-letter queues, reconciliation, tracing, monitoring, TTL/retention, and data security.
+- Write CQL and Java/Spring code aligned with the integration pattern, and plan end-to-end tests using fault injection.
 
-## 1. Chọn đúng vai trò cho từng thành phần
+## 1. Assigning the Right Role to Each Component
 
-Cassandra mạnh khi dữ liệu được **mô hình hóa theo truy vấn**, khóa phân vùng xác định rõ, lượng ghi lớn và có nhu cầu phân phối/nhân bản. Nhưng một bảng Cassandra không tự cung cấp những gì message broker, full-text search hay object storage chuyên dụng đang làm tốt.
+Cassandra excels when data is **modeled around queries**, partition keys are well-defined, write throughput is high, and distribution/replication is required. Yet a Cassandra table does not inherently replace what dedicated message brokers, full-text search engines, or object stores do best.
 
-| Thành phần | Vai trò thường phù hợp | Không nên mặc định |
+| Component | Typically Appropriate Role | What Not to Assume |
 | --- | --- | --- |
-| **Cassandra** | Bản ghi nghiệp vụ, trạng thái theo khóa, sự kiện theo bucket, read model phân tán. | Tự xử lý giao dịch nhiều hệ thống hoặc tìm kiếm văn bản tùy ý. |
-| **Message broker/queue** | Truyền sự kiện bất đồng bộ, tách producer/consumer, điều tiết tải, phát lại theo hợp đồng. | Mọi broker đều bảo đảm đúng một lần end-to-end. |
-| **Search engine** | Full-text search, lọc theo thuộc tính, xếp hạng kết quả, truy vấn khám phá. | Kết quả search luôn đồng bộ tức thì với Cassandra. |
-| **Redis/cache** | Giảm latency đọc và tải vào Cassandra, lưu bản sao có TTL. | Cache là nguồn sự thật hoặc tự tránh stale data. |
-| **Object storage** | Lưu payload lớn, ảnh, file, archive, dữ liệu gốc có vòng đời riêng. | Một object PUT và một Cassandra INSERT có thể commit/rollback chung. |
-| **Warehouse/lake** | Báo cáo, phân tích lịch sử, aggregate trên khối dữ liệu lớn. | Dùng như kho giao dịch để sửa trạng thái request theo thời gian thực. |
+| **Cassandra** | Business records, keyed state, bucketed events, distributed read models. | Handling cross-system transactions or arbitrary full-text search natively. |
+| **Message broker/queue** | Asynchronous event delivery, decoupling producers/consumers, load leveling, contract-based replay. | Every broker guarantees end-to-end exactly-once effects. |
+| **Search engine** | Full-text search, multi-attribute filtering, relevance ranking, exploratory queries. | Search results are instantaneously synchronized with Cassandra. |
+| **Redis/cache** | Reducing read latency and Cassandra load; storing TTL-bound copies. | Cache is the source of truth or automatically immune to stale data. |
+| **Object storage** | Storing large payloads, images, files, archives, raw data with separate lifecycles. | An object PUT and a Cassandra INSERT commit/roll back together. |
+| **Warehouse/lake** | Reporting, historical analytics, large-scale aggregations. | Serving as a transactional store for real-time request state fixes. |
 
-### Câu hỏi phải trả lời trước khi vẽ kiến trúc
+### Questions to Answer Before Sketching Architecture
 
-1. Dữ liệu **nào là nguồn sự thật** khi hai bản sao khác nhau?
-2. Bản sao nào được phép trễ, và trễ bao lâu?
-3. Khi một phần hệ thống lỗi, API trả “đã hoàn thành” hay “đang xử lý”?
-4. Nếu message được gửi hoặc nhận **hai lần**, điều gì xảy ra?
-5. Nếu consumer xử lý một nửa rồi crash, ai tiếp tục?
-6. Khi cần rebuild search/cache, có dữ liệu nguồn và checkpoint không?
-7. Query chính có khóa nào? Có vô tình biến Cassandra thành bảng quét toàn cụm không?
+1. Which store is the **source of truth** when two copies disagree?
+2. Which copies may lag, and by how long?
+3. When part of the system fails, does the API report "completed" or "processing"?
+4. If a message is sent or received **twice**, what happens?
+5. If a consumer crashes halfway through, who resumes?
+6. When search/cache needs rebuilding, do source data and checkpoints exist?
+7. Which keys back primary queries? Are we accidentally turning Cassandra into a cluster-wide scan table?
 
-**Không có một “best practice” duy nhất cho mọi luồng.** Một lượt xem thống kê có thể chấp nhận trễ hoặc được đối soát, trong khi giao dịch tài chính hay giữ hàng cần bảo đảm mạnh hơn.
+**There is no single "best practice" for every flow.** Analytics views can tolerate lag or periodic reconciliation, whereas financial transactions or inventory holds require stronger guarantees.
 
-## 2. Ví dụ xuyên suốt: dữ liệu sự kiện thiết bị
+## 2. Running Example: Device Event Data
 
-Một nền tảng IoT nhận sự kiện từ thiết bị của nhiều tenant. Mỗi sự kiện có:
+An IoT platform ingests events from devices across multiple tenants. Each event contains:
 
 ```text
 tenantId       = 11111111-1111-4111-8111-111111111111
@@ -57,152 +57,152 @@ payload        = {"temperatureC": 42.7}
 schemaVersion  = 1
 ```
 
-Ba nhu cầu đọc khác nhau:
+Three distinct read needs:
 
-- **Theo event ID:** kiểm tra sự kiện đã được tiếp nhận hay chưa, dùng để đối soát/deduplicate.
-- **Theo thiết bị và ngày:** hiển thị timeline sự kiện gần đây.
-- **Tìm kiếm sự kiện:** lọc theo từ khóa/nhiều thuộc tính hoặc tìm toàn hệ thống theo quyền.
+- **By event ID:** check whether an event was ingested, for reconciliation/deduplication.
+- **By device and day:** display a timeline of recent events.
+- **Event search:** filter by keyword/multiple attributes or search across the system within permissions.
 
-Không nên mặc định một bảng có thể xử lý hiệu quả cả ba truy vấn. Ta sẽ dùng:
+Do not assume a single table can serve all three queries efficiently. We will use:
 
 ```text
-Broker / hàng đợi
+Broker / queue
     |
     v
 Consumer
     |
-    +--> Cassandra: sự kiện nguồn theo event ID
+    +--> Cassandra: source events by event ID
     |
-    +--> Cassandra: timeline theo device/ngày
+    +--> Cassandra: timeline by device/day
     |
-    +--> Search: projection có khóa tài liệu ổn định
+    +--> Search: projection with stable document ID
 ```
 
-Trong ví dụ, Cassandra chứa **bản ghi sự kiện đã được chấp nhận**; timeline và search là **projections có thể xây lại** từ nguồn. Broker vận chuyển sự kiện và hỗ trợ redelivery theo cấu hình, nhưng không được coi là kho lưu vĩnh viễn nếu retention không bảo đảm.
+In this example, Cassandra holds **accepted source event records**; timeline and search are **projections rebuildable** from the source. The broker transports events and supports redelivery per configuration, yet must not be treated as permanent storage unless retention is explicitly guaranteed.
 
-### Quy định một hợp đồng sự kiện
+### Defining an Event Contract
 
-Một envelope nên có:
+An envelope should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `eventId` | ID **ổn định qua mọi retry/redelivery** của cùng một sự kiện. |
-| `tenantId` | Phạm vi định danh, phân quyền và truy vấn. |
-| `aggregateId`/`deviceId` | Khóa thực thể, có thể dùng làm message partition key. |
-| `eventAt` | Thời điểm sự kiện theo nguồn; không nhất thiết là thời điểm broker nhận. |
-| `eventType` | Phân loại sự kiện. |
-| `schemaVersion` | Cho biết phiên bản payload cần deserialize/validate. |
-| `payload`/`payloadRef` | Dữ liệu nhỏ được phép vận chuyển hoặc tham chiếu object lớn. |
-| `traceId`/`correlationId` | Theo dõi hành trình, **không** phải khóa nghiệp vụ chống trùng. |
-| `aggregateVersion` nếu có | Thứ tự trạng thái trên cùng thực thể, không phải thứ tự toàn cụm. |
+| `eventId` | ID **stable across every retry/redelivery** of the same event. |
+| `tenantId` | Identity, authorization, and query scope. |
+| `aggregateId`/`deviceId` | Entity key, usable as message partition key. |
+| `eventAt` | Event timestamp at the source; not necessarily broker arrival time. |
+| `eventType` | Event classification. |
+| `schemaVersion` | Identifies payload version to deserialize/validate. |
+| `payload`/`payloadRef` | Small inline payload or pointer to a large object. |
+| `traceId`/`correlationId` | End-to-end tracing, **not** a business deduplication key. |
+| `aggregateVersion` if present | State ordering per entity, not global cluster order. |
 
-Nếu một `eventId` được gửi lại với **payload khác**, không được âm thầm coi đó là cùng sự kiện hợp lệ. Hợp đồng producer phải quy định event ID là bất biến; consumer nên kiểm tra hash/nội dung đã chuẩn hóa hoặc từ chối bản tin mâu thuẫn.
+If an `eventId` is resent with a **different payload**, never silently treat it as the same valid event. The producer contract must declare event IDs immutable; consumers should verify canonical hashes/content or reject conflicting messages.
 
-## 3. Hiểu dual-write problem trước khi viết code
+## 3. Understand the Dual-Write Problem Before Writing Code
 
-Giả sử API cần ghi Cassandra và công bố message:
+Suppose an API writes to Cassandra and publishes a message:
 
 ```java
-// Pseudocode phản ví dụ:
-repository.save(event);   // 1. Cassandra
+// Counter-example pseudocode:
+repository.save(event);       // 1. Cassandra
 messageBroker.publish(event); // 2. Broker
 return success();
 ```
 
-Trình tự tưởng đơn giản này có hai điểm lỗi:
+This seemingly simple sequence has two failure points:
 
 ```text
-Trường hợp A:
-  Cassandra save -> thành công
-  process crash -> chưa publish
-  => dữ liệu tồn tại nhưng consumer khác không nhận event
+Case A:
+  Cassandra save -> succeeds
+  process crashes -> before publish
+  => data exists, yet downstream consumers never receive the event
 
-Trường hợp B:
-  publish -> thành công
-  Cassandra save -> thất bại
-  => consumer nhận event về dữ liệu nguồn chưa có
+Case B:
+  publish -> succeeds
+  Cassandra save -> fails
+  => consumers receive an event for missing source data
 ```
 
-Thêm `try/catch` hoặc đảo thứ tự **không loại bỏ được khoảng trống lỗi**. Nếu publish hoặc write timeout, client còn có thể không biết kết quả thực sự của bước trước.
+Adding `try/catch` or flipping the order **does not eliminate the failure window**. If publish or write times out, the client may not even know the true outcome of the preceding step.
 
-### Vì sao không dùng một transaction?
+### Why Not Use One Transaction?
 
-| Công nghệ | Ranh giới cần hiểu |
+| Technology | Boundary to Understand |
 | --- | --- |
-| Cassandra `BATCH` | Hỗ trợ nhóm mutation Cassandra theo ngữ nghĩa riêng, không bao gồm broker/search/object store và không cung cấp isolation kiểu RDBMS tùy ý. |
-| Cassandra LWT/`IF` | Giúp quyết định điều kiện trên dữ liệu Cassandra trong phạm vi hỗ trợ, **không** đặt broker vào cùng vòng Paxos. |
-| Kafka transaction | Có thể bảo vệ những thao tác trong hệ Kafka theo cấu hình/hợp đồng tương ứng; **không tự commit Cassandra cùng transaction**. |
-| Search bulk API | Có thể gửi nhiều index operations; không rollback một write đã hoàn thành ở Cassandra. |
-| Redis transaction/pipeline | Không làm Cassandra hoặc broker tham gia một transaction chung. |
+| Cassandra `BATCH` | Groups Cassandra mutations under Cassandra's semantics; excludes brokers/search/object stores and provides no arbitrary RDBMS isolation. |
+| Cassandra LWT/`IF` | Evaluates conditional writes on Cassandra data within supported scope; **does not** bring brokers into Paxos consensus. |
+| Kafka transaction | Protects operations inside Kafka per configuration/contract; **does not commit Cassandra atomically with it**. |
+| Search bulk API | Sends multiple index operations; cannot roll back a completed Cassandra write. |
+| Redis transaction/pipeline | Does not enroll Cassandra or brokers into a shared transaction. |
 
-Hãy đặt câu hỏi **“nếu crash sau mỗi dòng lệnh thì sao?”**. Đó là phép thử đầu tiên của mọi kiến trúc phối hợp hệ thống.
+Ask **"what if the process crashes after every single line?"** That is the first test of any multi-system integration architecture.
 
-## 4. Ba mức bảo đảm giao nhận
+## 4. Three Delivery and Processing Guarantees
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Khái niệm | Ý nghĩa thường gặp | Rủi ro còn lại |
+| Concept | Common Meaning | Remaining Risk |
 | --- | --- | --- |
-| **At-most-once** | Không chủ động phát lại sau khi đã coi message là xử lý. | Có thể mất message nếu ack trước khi hoàn tất ghi. |
-| **At-least-once** | Message có thể giao lại cho đến khi nhận xác nhận hợp lệ. | Consumer có thể xử lý trùng. |
-| **Exactly-once effect** | Mỗi ý định nghiệp vụ tạo đúng một **hiệu ứng quan sát được** theo hợp đồng. | Cần thiết kế idempotency/transaction hoặc protocol đối soát thực sự. |
+| **At-most-once** | Never actively redeliver once a message is considered handled. | Messages can be lost if acked before writes complete. |
+| **At-least-once** | Messages may be redelivered until valid acknowledgment arrives. | Consumers can process duplicates. |
+| **Exactly-once effect** | Every business intent yields exactly one **observable outcome** per contract. | Requires idempotency/transaction design or real reconciliation protocols. |
 
-“Exactly-once delivery” thường là một cách nói thiếu ranh giới. Một broker có thể hỗ trợ transaction hoặc dedup **trong phạm vi của nó**, nhưng điều đó không tự chứng minh hiệu ứng ở Cassandra và search đúng một lần trong mọi tình huống.
+"Exactly-once delivery" is often phrased without clear boundaries. A broker may support transactions or dedup **within its own boundary**, which does not prove Cassandra and search both reflect the event exactly once under every failure.
 
-### Ack không giống ghi bền vững tại mọi nơi
+### Ack Is Not the Same as Durable Writes Everywhere
 
-Một consumer có thể:
+A consumer might do:
 
 ```text
-Nhận message
-  → Cassandra ghi thành công
-  → search index thành công
+Receive message
+  → Cassandra write succeeds
+  → search index succeeds
   → ack broker
 ```
 
-Nếu crash **sau khi ghi hai nơi nhưng trước ack**, message có thể được giao lại. Nếu ack **trước khi ghi search**, crash có thể làm search vĩnh viễn thiếu dữ liệu khi không có đường rebuild. Vì vậy consumer cần **idempotent processing**, không chỉ “ack ở cuối”.
+If it crashes **after writing both stores but before ack**, the message may be redelivered. If it acks **before writing search**, a crash leaves search permanently missing data unless a rebuild path exists. Therefore consumers need **idempotent processing**, not just "ack at the end."
 
-## 5. Phương án A: broker-first, consumer tạo các projection
+## 5. Option A: Broker-First, Consumer Builds Projections
 
-Luồng broker-first hợp lý khi ingress có thể đưa sự kiện vào broker đáng tin cậy và business contract chấp nhận việc Cassandra/search được cập nhật bất đồng bộ.
+A broker-first flow works well when ingress can push events into a reliable broker and the business contract accepts asynchronous Cassandra/search updates.
 
 ```mermaid
 flowchart TD
-    P["Producer / device ingress"] -->|eventId ổn định| Q["Broker topic / queue"]
+    P["Producer / device ingress"] -->|stable eventId| Q["Broker topic / queue"]
     Q --> C["Consumer"]
     C --> V["Validate schema, tenant, event ID"]
     V --> S["Cassandra event source"]
     S --> T["Cassandra timeline projection"]
     T --> I["Search index upsert"]
     I --> A["Ack/commit broker offset"]
-    C -. "Lỗi: retry/backoff" .-> Q
-    C -. "Poison message" .-> D["Quarantine/DLQ và cảnh báo"]
+    C -. "Error: retry/backoff" .-> Q
+    C -. "Poison message" .-> D["Quarantine/DLQ and alert"]
 ```
 
-Sơ đồ mô tả thứ tự xử lý cơ bản. Cơ chế retry thực tế phụ thuộc broker/framework: một số listener giữ offset và retry tại chỗ, một số dùng retry topic/queue; không phải mọi lỗi đều khiến message được đưa lại ngay vào queue ban đầu.
+The diagram shows basic processing order. Actual retry mechanics depend on the broker/framework: some listeners hold offsets and retry in place, while others use retry topics/queues; not every failure re-enqueues straight back into the original queue.
 
-### Ưu điểm
+### Advantages
 
-- Producer không phải chờ Cassandra **và** search trong cùng HTTP request nếu API contract chấp nhận xử lý bất đồng bộ.
-- Consumer có thể scale theo message partitions/queues, đồng thời áp dụng giới hạn tải.
-- Nếu search tạm lỗi, message có thể được retry, trong khi Cassandra đã lưu source.
-- Dễ thêm projection mới bằng replay/rebuild khi có dữ liệu nguồn và retention phù hợp.
+- Producers do not wait for both Cassandra **and** search inside the same HTTP request when async processing fits the API contract.
+- Consumers scale across message partitions/queues while applying load caps.
+- If search fails transiently, messages can retry while Cassandra already preserves the source.
+- New projections are easy to add via replay/rebuild given sufficient source retention.
 
-### Đánh đổi
+### Trade-Offs
 
-- Broker có thể là điểm nghẽn/điểm lỗi của luồng tiếp nhận.
-- Độ trễ từ message đến khi xuất hiện trong Cassandra/search cần được đo.
-- Consumer cần chịu **duplicate delivery** và out-of-order.
-- Nếu retention của broker ngắn và Cassandra không lưu event source đủ, khả năng replay hữu hạn.
-- Việc ghi 3 nơi vẫn không atomic; nguồn và projection có thể tạm khác nhau.
+- The broker becomes an ingestion bottleneck/failure domain.
+- End-to-end lag from message arrival to Cassandra/search visibility must be measured.
+- Consumers must tolerate **duplicate delivery** and out-of-order messages.
+- If broker retention is short and Cassandra does not retain full source events, replay capability is limited.
+- Writing three targets remains non-atomic; source and projections can temporarily diverge.
 
-**API nên nói rõ “đã nhận yêu cầu” hay “đã tạo đầy đủ projection”.** Nếu producer chỉ nhận broker acknowledgment, trả “đã được index tìm kiếm” là khẳng định không có cơ sở.
+**APIs must clarify "request accepted" vs. "all projections built."** If a producer only receives a broker ack, claiming "indexed and searchable" has no basis.
 
-## 6. Thiết kế Cassandra theo những query thật
+## 6. Designing Cassandra Around Real Queries
 
-### 6.1. Bảng nguồn theo event ID
+### 6.1. Source Table by Event ID
 
-Để kiểm tra/deduplicate một sự kiện bằng tenant + event ID:
+To check/deduplicate an event by tenant + event ID:
 
 ```sql
 CREATE TABLE device_events_by_id (
@@ -219,7 +219,7 @@ CREATE TABLE device_events_by_id (
 );
 ```
 
-Ở đây `(tenant_id, event_id)` là **composite partition key**, nên câu đọc theo định danh có thể:
+Here `(tenant_id, event_id)` is the **composite partition key**, enabling lookup by ID:
 
 ```sql
 SELECT device_id, event_at, event_type, payload_hash
@@ -228,11 +228,11 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND event_id = 22222222-2222-4222-8222-222222222222;
 ```
 
-Khi mỗi event ID đủ phân biệt, thiết kế tạo nhiều partition nhỏ. Nhưng cần đánh giá số lượng partition cực lớn, áp lực metadata và mục tiêu retention trong workload thực tế. Không có schema nào tối ưu mà không có dự báo dữ liệu.
+With unique event IDs, this yields many small partitions. Still evaluate massive partition counts, metadata pressure, and retention targets under real workloads. No schema is optimal without data projections.
 
-### 6.2. Bảng timeline theo device và ngày
+### 6.2. Timeline Table by Device and Day
 
-Một API cần “20 sự kiện mới nhất của thiết bị D trong ngày X”:
+An API needs "the 20 latest events for device D on day X":
 
 ```sql
 CREATE TABLE device_events_by_device_day (
@@ -253,7 +253,7 @@ CREATE TABLE device_events_by_device_day (
 );
 ```
 
-Đọc một bucket:
+Reading one bucket:
 
 ```sql
 SELECT event_at, event_id, event_type, payload_json
@@ -264,20 +264,20 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 20;
 ```
 
-Nếu một thiết bị có hàng triệu sự kiện mỗi ngày, partition có thể quá lớn; cần bucket giờ hoặc shard được thiết kế theo query. Không tự thêm `ALLOW FILTERING` hoặc query toàn bảng chỉ vì projection thiếu khóa.
+If one device emits millions of events per day, partitions can grow too large; use hourly buckets or query-aligned sharding. Never slap on `ALLOW FILTERING` or run full-table queries because a projection lacks keys.
 
-### 6.3. Vì sao hai bảng không phải hai nguồn sự thật?
+### 6.3. Why Two Tables Are Not Two Sources of Truth
 
-Trong ví dụ:
+In this example:
 
-- `device_events_by_id` chứa **sự kiện nguồn có event ID bất biến**.
-- `device_events_by_device_day` là **projection** được xây từ cùng sự kiện.
+- `device_events_by_id` holds **immutable-ID source events**.
+- `device_events_by_device_day` is a **projection** derived from those events.
 
-Consumer có thể bị crash sau khi ghi nguồn nhưng trước projection. Lần xử lý lại phải **kiểm tra event ID nguồn, rồi tiếp tục cập nhật projection**. Nếu thấy nguồn đã tồn tại và bỏ qua toàn bộ công việc, timeline sẽ thiếu dữ liệu.
+A consumer can crash after writing the source but before writing the projection. On redelivery, it must **verify the source event ID and proceed to update projections**. Skipping the rest of the work simply because the source already exists leaves the timeline incomplete.
 
-### 6.4. Search lưu document ID ổn định
+### 6.4. Search Uses Deterministic Document IDs
 
-Giả sử search document chứa một event:
+Suppose a search document represents one event:
 
 ```text
 documentId = "<tenantId>:<eventId>"
@@ -286,13 +286,13 @@ fields:
   searchableText, schemaVersion
 ```
 
-Consumer nên dùng **upsert/index theo document ID xác định**, không dùng “tạo document với ID ngẫu nhiên” mỗi lần nhận message. Như vậy redelivery cùng sự kiện không tự tạo các hit tìm kiếm trùng.
+Consumers should **upsert/index using a deterministic document ID**, never "create a document with a random ID" on every delivery. That way redelivering the same event never spawns duplicate search hits.
 
-Đó là **idempotence ở cấp document identity**; vẫn cần quyết định merge, version và cách xử lý payload khác nhau mang cùng event ID.
+This provides **document-identity idempotency**; you must still decide merge rules, versioning, and how to handle conflicting payloads carrying the same event ID.
 
-## 7. Ghi nguồn bằng IF NOT EXISTS và xác minh duplicate
+## 7. Writing the Source with IF NOT EXISTS and Verifying Duplicates
 
-Một sự kiện đã được nhận có thể phát lại nhiều lần. Nếu producer bảo đảm một event ID gắn với một payload bất biến, consumer có thể dùng LWT:
+An accepted event may be redelivered repeatedly. When producers guarantee an immutable payload per event ID, consumers can use LWT:
 
 ```sql
 INSERT INTO device_events_by_id (
@@ -309,61 +309,61 @@ INSERT INTO device_events_by_id (
 IF NOT EXISTS;
 ```
 
-Kết quả:
+Outcomes:
 
-| Kết quả | Ý nghĩa | Hành động |
+| Result | Meaning | Action |
 | --- | --- | --- |
-| `[applied]=true` | Record mới được chấp nhận. | Tiếp tục tạo các projection. |
-| `[applied]=false` | Khóa sự kiện đã có theo kết quả LWT. | Đọc/đối chiếu nội dung/hash; nếu khớp thì tiếp tục bảo đảm projection, nếu khác thì xử lý conflict. |
-| Timeout | **Không rõ** insert đã được áp dụng hay chưa. | Xác minh cùng event ID và trạng thái; không tự tuyên bố thất bại hoặc tạo ID mới. |
+| `[applied]=true` | New record accepted. | Proceed to build projections. |
+| `[applied]=false` | Event key already exists per LWT. | Read and verify content/hash; if matching, continue ensuring projections; if mismatched, handle conflict. |
+| Timeout | **Unknown** whether insert applied. | Verify with the exact same event ID and state; never declare failure blindly or mint a new ID. |
 
-**Không đồng nhất `[applied]=false` với “toàn bộ event đã xử lý xong”.** Nó chỉ nói record nguồn không được insert bởi lần thử này. Search, timeline, cache hoặc các side effect khác **có thể vẫn chưa hoàn tất**.
+**Do not equate `[applied]=false` with "the entire event is already processed."** It only tells you the source record was not inserted by this attempt. Search, timeline, cache, or other side effects **may still be incomplete**.
 
-### Hash cần có hợp đồng chuẩn hóa
+### Hashing Requires a Canonicalization Contract
 
-Nếu payload được biểu diễn bằng JSON, hai chuỗi khác thứ tự key hoặc khác định dạng số có thể biểu diễn cùng nội dung logic. Nên xác định quy tắc **canonical serialization/hash** trong producer-consumer contract thay vì lấy hash không kiểm soát trên raw text và suy ra khác nghiệp vụ.
+If payloads are JSON, two strings with different key ordering or number formatting can represent identical logical data. Define **canonical serialization/hashing** rules in the producer-consumer contract instead of hashing raw unnormalized text and falsely inferring semantic differences.
 
-Nếu event ID đã có nhưng payload thực sự khác:
+If the event ID exists with a genuinely different payload:
 
-- Không ghi đè nguồn bất biến.
-- Đưa message vào đường xử lý **invalid duplicate/conflict**.
-- Ghi cảnh báo/correlation ID và kiểm tra producer.
-- Không index phiên bản mâu thuẫn vào search.
+- Never overwrite the immutable source.
+- Route the message to an **invalid duplicate/conflict** handler.
+- Log alerts/correlation IDs and investigate the producer.
+- Never index the conflicting version into search.
 
-## 8. Vì sao consumer phải chạy được nhiều lần?
+## 8. Why Must Consumers Be Safe to Run Repeatedly?
 
-Một lần xử lý có các bước:
+One processing attempt involves:
 
 ```text
-1. Cassandra nguồn (LWT insert hoặc verify)
-2. Cassandra timeline (upsert deterministic key)
-3. Search index (upsert deterministic document ID)
+1. Cassandra source (LWT insert or verify)
+2. Cassandra timeline (deterministic-key upsert)
+3. Search index (deterministic-document-ID upsert)
 4. Ack broker
 ```
 
-Bảng tình huống:
+Failure matrix:
 
-| Crash xảy ra sau | Trạng thái có thể đã tồn tại | Khi redelivery |
+| Crash Occurs After | Possible Existing State | On Redelivery |
 | --- | --- | --- |
-| Chưa ghi nguồn | Chưa có source/projection. | Tạo nguồn, timeline, search. |
-| Bước 1 | Có nguồn, thiếu timeline/search. | Verify source rồi tiếp tục hai projection. |
-| Bước 2 | Có nguồn + timeline, thiếu search. | Verify source, upsert timeline và search. |
-| Bước 3 | Cả ba nơi có thể đã cập nhật, chưa ack. | Verify và upsert lại theo ID ổn định, sau đó ack. |
-| Bước 4 | Consumer đã ack theo contract. | Bình thường không redelivery bởi chính offset ấy, nhưng replay thủ công vẫn có thể xảy ra. |
+| Before source write | Neither source nor projections exist. | Write source, timeline, search. |
+| Step 1 | Source exists; timeline/search missing. | Verify source, then proceed to both projections. |
+| Step 2 | Source + timeline exist; search missing. | Verify source, upsert timeline and search. |
+| Step 3 | All three may be updated; not acked. | Verify and upsert idempotently by stable ID, then ack. |
+| Step 4 | Consumer acked per contract. | Normally not redelivered by offset, though manual replay can still occur. |
 
-**Thao tác projection lặp lại phải có kết quả nghiệp vụ tương đương**, không đơn giản là “câu CQL chạy lại được”. Nếu mỗi upsert ghi timestamp mới làm mất TTL cũ, phát notification hoặc tạo invoice, nó không còn idempotent theo hợp đồng cần thiết.
+**Repeated projection updates must yield equivalent business outcomes**, not merely "re-runnable CQL." If every upsert stamps a new timestamp resetting TTL, triggers notifications, or generates invoices, it is no longer idempotent under the required contract.
 
-### Cẩn thận với TTL và replay
+### Beware of TTL vs. Replay Horizons
 
-Nếu `device_events_by_id` tự hết hạn sau 7 ngày nhưng broker cho phép replay 30 ngày, event cũ có thể được coi là “chưa từng thấy” và được insert lại. Hãy quy định **deduplication horizon** ít nhất bao phủ nhu cầu retry/replay thực tế, hoặc giữ sự kiện nguồn lâu hơn/đặt quy tắc tái nạp riêng.
+If `device_events_by_id` expires after 7 days while the broker allows 30-day replay, old events can look "never seen before" and get re-inserted. Set a **deduplication horizon** at least covering practical retry/replay windows, or retain source events longer / define separate replay policies.
 
-Với projection timeline có TTL, việc upsert lại một sự kiện cũ có thể **gia hạn TTL vô tình**. Muốn expiration bám theo `eventAt`, phải có chính sách expiration rõ ràng; không đánh đồng “mỗi replay USING TTL 7 ngày” với “giữ 7 ngày từ lúc event xảy ra”.
+For TTL-bound timeline projections, upserting an old event can **accidentally extend TTL**. To anchor expiration to `eventAt`, enforce an explicit expiration policy rather than equating "every replay `USING TTL 7 days`" with "retain 7 days from event time."
 
-## 9. Spring Data Cassandra và Java Driver: thực hiện ghi có nhận diện sự kiện
+## 9. Spring Data Cassandra and Java Driver: Event-Aware Writes
 
-Một gateway nên tách **ghi nguồn bất biến** khỏi thao tác dựng các bản chiếu. Trong ví dụ này, CQL có điều kiện được dùng để tạo event ID lần đầu, sau đó kiểm tra bản ghi cũ khi nhận redelivery.
+A gateway should separate **immutable source writes** from projection updates. Here, conditional CQL creates the event ID on first sight and verifies the stored record on redelivery.
 
-### Mô hình sự kiện Java
+### Java Event Model
 
 ```java
 import java.time.Instant;
@@ -383,9 +383,9 @@ public record DeviceEvent(
 }
 ```
 
-Giả định `payloadHash` được tính từ một dạng serialize chuẩn mà producer và consumer thống nhất. Không nhận hash do client chưa tin cậy gửi lên rồi xem đó là chứng cứ xác thực; consumer cần validate schema, quyền và tính toàn vẹn đầu vào.
+Assume `payloadHash` is computed from a canonical format agreed upon by producer and consumer. Never accept a hash from an untrusted client as proof of authenticity; consumers still validate schemas, permissions, and input integrity.
 
-### Gateway ghi nguồn Cassandra
+### Cassandra Source Store Gateway
 
 ```java
 import java.util.Objects;
@@ -464,28 +464,28 @@ public final class DeviceEventStore {
                     "Conflicting payload for an existing event ID");
         }
 
-        // Bản ghi nguồn đã tồn tại với cùng hash.
-        // Consumer vẫn cần bảo đảm các projection được cập nhật.
+        // Source record already exists with matching hash.
+        // Consumer must still ensure projections are updated.
     }
 }
 ```
 
-Mẫu này dùng **Java 17+ và Java Driver 4.x**; `CqlSession` được Spring tạo và inject. Nó chỉ minh họa **giao thức ghi nguồn**, chưa bao gồm validation đầu vào, xử lý lỗi LWT nâng cao hoặc xác minh mọi field khi hash collision/quy tắc canonicalization sai.
+This sample uses **Java 17+ and Java Driver 4.x**; `CqlSession` is managed and injected by Spring. It illustrates only **the source write protocol**, omitting input validation, advanced LWT error handling, and full-field verification in case of hash collisions or broken canonicalization.
 
-### Giới hạn về consistency
+### Consistency Limits
 
-- `LOCAL_QUORUM` và `LOCAL_SERIAL` ở ví dụ dành cho một chính sách local-DC được thiết kế nhất quán.
-- Với nhiều datacenter có writer ở nhiều vùng, phải đánh giá serial consistency/routing cẩn thận; hai local quorum khác DC không tự cung cấp một lịch sử CAS toàn cụm theo ý định.
-- LWT timeout **không chứng minh insert đã thất bại**. Khi không rõ outcome, có thể kiểm tra lại khóa và cùng `eventId`; không tạo ID khác cho cùng event.
-- Không hạ CL để “cho qua” khi nhiều replica lỗi nếu điều đó vi phạm bảo đảm dữ liệu của hệ thống.
+- `LOCAL_QUORUM` and `LOCAL_SERIAL` here assume a consistent local-DC policy.
+- With multi-DC deployments writing from multiple regions, evaluate serial consistency and routing carefully; independent local quorums in two DCs do not automatically yield a single global CAS history.
+- An LWT timeout **does not prove the insert failed**. On unknown outcomes, re-verify the key and same `eventId`; never mint a different ID for the same event.
+- Never downgrade CL to "push writes through" during replica outages if doing so breaks system data guarantees.
 
-### Vì sao không chỉ dùng CassandraRepository.save()?
+### Why Not Just Use CassandraRepository.save()?
 
-`save(entity)` thường biểu diễn lưu/upsert một entity theo mapping. Nó **không tự là một `INSERT IF NOT EXISTS`** với kiểm tra payload bất biến hoặc protocol dedup. Repository/`CassandraTemplate` vẫn hữu ích cho đường đọc/ghi thông thường, nhưng khi cần CAS và kết quả `wasApplied()` rõ ràng, prepared CQL qua `CqlSession` hoặc template có API hỗ trợ phù hợp có thể dễ kiểm soát hơn.
+`save(entity)` typically performs a mapped save/upsert. It **is not an `INSERT IF NOT EXISTS`** with immutable-payload verification or dedup protocol. Repositories and `CassandraTemplate` remain great for ordinary reads/writes, while when CAS and explicit `wasApplied()` inspection are needed, prepared CQL via `CqlSession` or template conditional APIs are easier to control.
 
-## 10. Projection idempotent: timeline Cassandra và search
+## 10. Idempotent Projections: Cassandra Timeline and Search
 
-Ghi timeline theo **khóa cố định**:
+Writing to the timeline with **fixed keys**:
 
 ```sql
 INSERT INTO device_events_by_device_day (
@@ -494,43 +494,43 @@ INSERT INTO device_events_by_device_day (
 ) VALUES (?, ?, ?, ?, ?, ?, ?);
 ```
 
-Với cùng `tenant_id/device_id/event_day/event_at/event_id`, ghi lại cùng nội dung sẽ không tạo **hàng timeline thứ hai với khóa khác**.
+With identical `tenant_id/device_id/event_day/event_at/event_id`, replaying the same content will never create **a second timeline row under another key**.
 
-Tuy nhiên, tính idempotent nghiệp vụ cần thêm điều kiện:
+However, business-level idempotency requires additional discipline:
 
-- Không sinh `eventId` mới trong mỗi attempt.
-- Không tạo timestamp `eventAt` mới khi replay một sự kiện cũ.
-- Không thay `payload_json` sang nội dung mâu thuẫn.
-- Không ngẫu nhiên thay thời hạn sống của event bằng một TTL “từ lúc replay”.
-- Không gắn side effect như tăng counter, trừ quota hoặc gửi email mỗi lần upsert.
+- Do not generate a new `eventId` per attempt.
+- Do not assign a new `eventAt` timestamp when replaying an older event.
+- Do not mutate `payload_json` to conflicting content.
+- Do not accidentally shift event lifetime with a "TTL from replay time."
+- Do not trigger side effects like incrementing counters, deducting quotas, or sending emails per upsert.
 
-### Search cũng cần identity ổn định
+### Search Also Needs Stable Identity
 
-Giao diện giả định:
+Hypothetical interface:
 
 ```java
 public interface EventSearchProjection {
 
-    // Upsert/replace theo document ID xác định, ví dụ tenantId:eventId.
+    // Upsert/replace by deterministic document ID, e.g., tenantId:eventId.
     void upsert(DeviceEvent event);
 }
 ```
 
-Đây là **interface của ứng dụng**, không phải API mặc định của một search engine cụ thể. Triển khai phải:
+This is an **application interface**, not a built-in API of any specific search engine. Implementations must:
 
-1. Ghi bằng ID cố định.
-2. Đối chiếu `tenantId/eventId` và quyền index.
-3. Có kết quả thành công/thất bại rõ ràng theo hợp đồng search client.
-4. Tính đến index refresh: HTTP success của upsert **không nhất thiết** nghĩa query search ngay lập tức sẽ thấy document.
-5. Khi có version, xử lý sự kiện đến muộn để không ghi đè trạng thái mới hơn.
+1. Write with a fixed ID.
+2. Verify `tenantId/eventId` and indexing authorization.
+3. Surface clear success/failure semantics per search client contract.
+4. Account for index refresh: HTTP 200 on upsert **does not necessarily** mean search queries see the document immediately.
+5. When versioned, handle late events so older versions never overwrite newer state.
 
-### Thứ tự xử lý không làm ba nơi thành transaction
+### Sequential Execution Does Not Turn Three Stores into a Transaction
 
-Ghi nguồn → timeline → search chỉ là một **thứ tự workflow có khả năng phục hồi**, không phải transaction ACID trên ba nơi. Nếu bước cuối thất bại, consumer giữ message chưa ack để thử lại, hoặc phát một công việc reconciliation được theo dõi.
+Source → timeline → search is merely a **recoverable workflow order**, not a three-way ACID transaction. If the final step fails, the consumer leaves the message unacked for retry or schedules a tracked reconciliation task.
 
-## 11. Ví dụ consumer Spring Kafka: ack sau khi các projection hoàn tất
+## 11. Spring Kafka Consumer Example: Ack After Projections Complete
 
-Khi dùng Spring Kafka với listener **đồng bộ** và manual acknowledgment đã cấu hình:
+Using Spring Kafka with a **synchronous** listener and configured manual acknowledgment:
 
 ```java
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -561,72 +561,72 @@ public final class DeviceEventConsumer {
 
         DeviceEvent event = record.value();
 
-        // 1. Validate schema, identity và tenant trước
-        //    bằng một validator thực tế của ứng dụng.
+        // 1. Validate schema, identity, and tenant first
+        //    using an application validator.
 
         store.ensureStored(event);
         timeline.upsert(event);
         search.upsert(event);
 
-        // Chỉ ack khi cả ba bước có kết quả thành công xác định.
+        // Ack only once all three steps have confirmed success.
         acknowledgment.acknowledge();
     }
 }
 ```
 
-Trong đó `DeviceTimelineProjection` là **interface của ứng dụng** tương tự `EventSearchProjection` và cần có triển khai theo CQL ở mục 10. Consumer cần dependency Spring Kafka, deserializer cho `DeviceEvent`, cấu hình listener container, authentication và schema validation thích hợp.
+Here `DeviceTimelineProjection` is an **application interface** analogous to `EventSearchProjection` backed by the CQL in Section 10. The consumer requires Spring Kafka dependencies, a `DeviceEvent` deserializer, listener container configuration, authentication, and schema validation.
 
-### Điều kiện để mẫu ack có ý nghĩa
+### Conditions for This Ack Pattern to Work
 
-- Container phải bật **manual acknowledgment** đúng cách (chọn mode và offset commit policy theo phiên bản Spring Kafka).
-- Exception ở bất cứ bước nào trước ack phải được **truyền tới error handler** với chính sách retry/DLQ đã cấu hình; không nuốt lỗi rồi ack.
-- Offset commit/ack có thể thất bại hoặc bị trì hoãn; **redelivery vẫn có thể xảy ra**.
-- Việc ghi search có thể trả thành công trước khi thay đổi nhìn thấy trong truy vấn (refresh delay).
-- Khi xử lý lâu, cần cấu hình `max.poll.interval.ms`, poll concurrency và batch/backpressure để tránh consumer bị rebalance ngoài ý định.
-- Kafka partition/consumer ordering và Cassandra query semantics cần được thiết kế độc lập.
+- The container must properly enable **manual acknowledgment** (choose mode and offset commit policy per Spring Kafka version).
+- Exceptions before ack must **propagate to an error handler** with configured retry/DLQ policies; never swallow errors and ack anyway.
+- Offset commits/acks can fail or lag; **redelivery can still occur**.
+- Search writes may succeed before changes become searchable (refresh delay).
+- For slow processing, tune `max.poll.interval.ms`, concurrency, and batch/backpressure to avoid unintended consumer rebalances.
+- Kafka partition/consumer ordering and Cassandra query semantics must be designed independently.
 
-**Không kết luận Spring Kafka mặc định đã chạy manual ack chỉ vì method nhận `Acknowledgment`.** Container configuration phải tương thích, và nên có integration test xác minh hành vi ack, exception và restart.
+**Never assume Spring Kafka defaults to manual ack simply because the method accepts `Acknowledgment`.** Container settings must match, and integration tests should verify ack, exception, and restart behavior.
 
-### Vì sao không ack ngay sau Cassandra source?
+### Why Not Ack Immediately After the Cassandra Source Write?
 
-Nếu search hỏng:
+If search fails:
 
 ```text
 Cassandra source = OK
 Timeline         = OK
 Search           = FAILED
-Ack              = KHÔNG
+Ack              = NO
 ```
 
-Sau redelivery, `ensureStored` thấy source trùng và hợp lệ, timeline upsert cùng khóa, search tiếp tục. Nếu ack ngay sau bước source, bạn cần một **cơ chế khác** để đảm bảo search được cập nhật; message đơn lẻ đã bị coi là xong thì không tự trở lại.
+On redelivery, `ensureStored` recognizes the valid matching source, timeline upserts the same key, and search retries. If you acked right after the source write, you would need a **separate mechanism** to ensure search catches up; an individual message marked done will not automatically return.
 
-### Nếu search luôn hỏng?
+### What If Search Keeps Failing?
 
-Không để một message chặn partition mãi:
+Never let one message block a partition forever:
 
-- Retry có giới hạn và backoff/jitter.
-- Cơ chế retry topic/queue khi phù hợp.
-- Ghi lỗi vào DLQ/quarantine cùng event ID và nguyên nhân.
-- Có cảnh báo, người sở hữu lỗi và quy trình **replay sau khi sửa nguyên nhân**.
-- Bảo đảm dedup khi xử lý lại.
+- Bounded retries with backoff and jitter.
+- Retry topics/queues where appropriate.
+- Route failed messages to a DLQ/quarantine with event ID and root cause.
+- Maintain alerts, failure ownership, and a **post-fix replay workflow**.
+- Preserve deduplication during replay.
 
-**DLQ là nơi chờ xử lý sự cố, không phải thùng rác để bỏ qua dữ liệu nghiệp vụ âm thầm.**
+**A DLQ is an incident-handling queue, not a trash can for silently discarding business data.**
 
-## 12. Java reactive consumer: không gọi subscribe rồi ack ngay
+## 12. Java Reactive Consumers: Never Call subscribe() and Ack Immediately
 
-Một ứng dụng dùng `ReactiveCassandraRepository` có thể trả `Mono<Void>` từ workflow ghi. Sai lầm thường gặp:
+An application using `ReactiveCassandraRepository` may return `Mono<Void>` from its write pipeline. A classic mistake:
 
 ```java
-// Phản ví dụ: không chờ write hoàn tất.
+// Anti-pattern: does not wait for writes to complete.
 public void onEvent(DeviceEvent e, Acknowledgment ack) {
     processReactively(e).subscribe();
-    ack.acknowledge(); // Có thể xảy ra trước khi Cassandra/search ghi xong!
+    ack.acknowledge(); // Can run before Cassandra/search finishes!
 }
 ```
 
-Subscription được tách rời có thể lỗi sau khi listener đã ack; broker không còn biết để redeliver theo hợp đồng.
+The detached subscription can fail after the listener acks; the broker no longer tracks it for redelivery.
 
-Một workflow reactive đúng về mặt **composition**:
+Proper reactive **composition**:
 
 ```java
 public Mono<Void> processReactively(DeviceEvent event) {
@@ -636,60 +636,60 @@ public Mono<Void> processReactively(DeviceEvent event) {
 }
 ```
 
-Các gateway reactive ở đây là **interface giả định của ứng dụng**. Việc tích hợp ack phải theo API asynchronous/manual-ack của phiên bản listener framework đang dùng và được kiểm thử. Nếu listener chủ ý synchronous và không chạy trên event loop, có thể dùng cơ chế bridge chờ kết quả **có deadline** như một lựa chọn thực tế, nhưng không gọi `block()` trên Reactor event-loop và không coi timeout là rollback của write.
+These reactive gateways are **hypothetical application interfaces**. Integrating ack must follow the async/manual-ack API of your listener framework version and be tested thoroughly. If a listener is intentionally synchronous off the event loop, bridging with a **bounded deadline** can be practical, while never calling `block()` on a Reactor event-loop thread and never treating a timeout as a write rollback.
 
-### Reactor retry có thể thực thi lại CQL
+### Reactor Retries Can Re-Execute CQL
 
 ```java
-// Rủi ro nếu không biết ngữ nghĩa từng bước:
+// Risky without knowing per-step semantics:
 return processReactively(event)
         .retryWhen(Retry.backoff(3, Duration.ofMillis(100)));
 ```
 
-Phép retry này có thể chạy lại **cả workflow** sau lỗi. Nó chỉ chấp nhận được khi từng bước được thiết kế idempotent hoặc có reconciliation tương ứng. Nếu một bước tăng Cassandra counter hoặc gọi payment API, redelivery có thể nhân đôi tác dụng phụ.
+This retry can re-run **the entire workflow** after a failure. That is acceptable only when every step is idempotent or reconciled. If any step increments a Cassandra counter or charges a payment API, retries can duplicate side effects.
 
-Do đó, nên có **retry policy theo loại operation**, không chia sẻ một `retryWhen` chung cho tất cả các bước.
+Therefore, apply **operation-specific retry policies** instead of one blanket `retryWhen` wrapping every step.
 
-## 13. Phương án B: Cassandra-first và outbox
+## 13. Option B: Cassandra-First and Outbox
 
-Khi API phải lưu một sự kiện bền vững **trước khi** công bố ra broker, có thể cân nhắc **outbox**.
+When an API must persist an event durably **before** publishing to a broker, consider an **outbox**.
 
-Ý tưởng:
+Concept:
 
 ```text
 HTTP/API
    |
    v
-Cassandra: lưu một record chứa ý định/sự kiện cần phát
+Cassandra: persist record holding the intent/event to publish
    |
    v
-Outbox relay: đọc record theo bucket/shard/checkpoint
+Outbox relay: read records by bucket/shard/checkpoint
    |
    v
-Broker publish với event ID cố định
+Broker publish with stable event ID
    |
    v
-Consumer downstream
+Downstream consumers
    |
    +--> search/cache/read models
 ```
 
-### Lưu ý trước khi gọi là “transactional outbox”
+### Caveat Before Calling It a "Transactional Outbox"
 
-Nếu service viết:
+If a service executes:
 
 ```text
 1. UPDATE business table
 2. INSERT outbox table
 ```
 
-thì **vẫn là dual write** khi hai bước không thuộc một ranh giới nguyên tử có bảo đảm phù hợp. Chỉ đặt tên bảng là `outbox` không tự xóa nguy cơ crash giữa bước 1 và 2.
+that **is still a dual write** unless both steps fall inside a supported atomic boundary. Naming a table `outbox` does not eliminate the crash window between step 1 and step 2.
 
-Một mô hình rõ ràng hơn là **record sự kiện/outbox chính là bản ghi có thẩm quyền của yêu cầu**, được lưu bằng **một mutation có khóa đã xác định**; mọi trạng thái nghiệp vụ khác được xây/áp dụng từ record ấy. Khi đó API chỉ có một **điểm commit đầu vào** tại Cassandra, còn projection downstream chấp nhận eventual consistency.
+A cleaner design makes **the event/outbox record the authoritative request record**, persisted in **a single keyed mutation**; all other business state derives from that record. Then the API has a single **entry commit point** in Cassandra while downstream projections remain eventually consistent.
 
-Nếu phải đồng thời thay đổi một business row hiện có và tạo outbox event, cần thiết kế riêng ranh giới atomicity được Cassandra hỗ trợ và kiểm tra kỹ tính nhất quán, khả năng tìm outbox, timeout, isolation và replay. Không được coi một logged batch nhiều partition là transaction RDBMS/2PC với broker.
+If you must update an existing business row and emit an outbox event simultaneously, design explicitly around Cassandra-supported atomicity boundaries and thoroughly test consistency, outbox discoverability, timeouts, isolation, and replay. Never treat a multi-partition logged batch as an RDBMS/2PC transaction with a broker.
 
-### Schema outbox theo bucket để có đường quét
+### Bucketed Outbox Schema for Bounded Scanning
 
 ```sql
 CREATE TABLE integration_events_by_bucket (
@@ -715,15 +715,15 @@ CREATE TABLE integration_events_by_bucket (
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `tenant_id/bucket_day/shard_id` xác định partition mà relay có thể quét có giới hạn.
-- `enqueued_at/event_id` giúp duyệt sự kiện theo thứ tự trong partition.
-- `delivery_state` chỉ là **regular column**, không phải index để tìm tất cả PENDING toàn cụm.
-- `event_id` là identity ổn định của sự kiện cần publish.
-- Bản ghi mới phải chứa payload và metadata đủ để relay có thể phát lại sau restart.
+- `tenant_id/bucket_day/shard_id` defines a partition the relay can scan within bounds.
+- `enqueued_at/event_id` orders events chronologically within the partition.
+- `delivery_state` is only a **regular column**, not a cluster-wide index for all PENDING rows.
+- `event_id` is the stable identity of the event to publish.
+- New records must retain sufficient payload and metadata for the relay to republish after restarts.
 
-### Đọc theo đường truy vấn đã thiết kế
+### Reading Along the Designed Query Path
 
 ```sql
 SELECT enqueued_at, event_id, aggregate_id,
@@ -737,32 +737,32 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 200;
 ```
 
-Relay duyệt các **bucket/shard đang mở**, dùng clustering range/paging/checkpoint và bỏ qua record đã được xác nhận trong ứng dụng. Vì `delivery_state` không nằm trong khóa/index, câu lệnh kiểu:
+The relay scans **open buckets/shards**, using clustering ranges/paging/checkpoints and skipping already-acknowledged records in the application. Because `delivery_state` is not in the key or an index, queries like:
 
 ```sql
--- Không phải đường tìm outbox hiệu quả mặc định:
+-- Not an efficient default outbox lookup path:
 -- SELECT * FROM integration_events_by_bucket
 -- WHERE delivery_state = 'PENDING';
 ```
 
-không được xem là một cách “tự nhiên” để truy vấn tất cả pending. Nếu khối lượng lớn, cần thiết kế **worklist theo trạng thái**/checkpoint riêng và đối soát mọi bước ghi worklist để không đánh mất sự kiện.
+cannot be treated as a "natural" way to fetch all pending items. At high volume, design a dedicated **state-keyed worklist**/checkpoint and reconcile worklist writes so events are never lost.
 
-### Tránh duplicate khi API retry
+### Preventing Duplicates on API Retries
 
-Với schema dùng khóa gồm `enqueued_at`, nếu client retry và server tạo một `enqueued_at` hoàn toàn mới, cùng `eventId` có thể thành **hai hàng khác khóa**. Vì vậy producer phải giữ **cùng key đầy đủ**, bao gồm bucket, shard, timestamp và event ID, hoặc dùng một bảng định danh/operation ID với giao thức riêng để tra lại vị trí. Không chỉ nói “có eventId rồi nên chắc chắn dedup”.
+With a primary key containing `enqueued_at`, if a client retries and the server generates a brand-new `enqueued_at`, the same `eventId` produces **two rows with different keys**. Therefore producers must preserve **the exact full key**—including bucket, shard, timestamp, and event ID—or maintain an operation-ID lookup table to resolve the original key. Never claim "having `eventId` guarantees deduplication."
 
-## 14. Outbox relay: publish rồi đánh dấu, vẫn có duplicate
+## 14. Outbox Relay: Publish Then Mark Still Allows Duplicates
 
-Một relay có thể:
+A relay typically performs:
 
 ```text
-1. Đọc event có delivery_state=PENDING.
-2. Publish event lên broker với cùng eventId.
-3. Broker trả acknowledgment thành công.
-4. Đánh dấu delivery_state=PUBLISHED.
+1. Read event with delivery_state=PENDING.
+2. Publish event to broker with same eventId.
+3. Receive broker acknowledgment.
+4. Mark delivery_state=PUBLISHED.
 ```
 
-Đánh dấu trạng thái:
+Marking state:
 
 ```sql
 UPDATE integration_events_by_bucket
@@ -776,74 +776,74 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 IF delivery_state = 'PENDING';
 ```
 
-LWT ở đây có thể bảo vệ **điều kiện đổi trạng thái trong Cassandra**, nhưng không gộp broker publish vào cùng transaction.
+LWT here guards **the state transition inside Cassandra**, without pulling the broker publish into the same transaction.
 
-Nếu relay crash **sau khi broker đã xác nhận nhưng trước bước 4**, event vẫn có thể ở trạng thái PENDING và được publish lần nữa sau restart.
+If the relay crashes **after broker ack but before step 4**, the event remains PENDING and gets republished after restart.
 
-**Thiết kế đúng phải chấp nhận khả năng publish trùng** rồi buộc consumer downstream dùng event ID và idempotency.
+**Sound design accepts duplicate publishing** and requires downstream consumers to enforce event ID deduplication and idempotency.
 
-### Không đánh dấu trước khi publish
+### Never Mark Before Publishing
 
-Nếu làm:
+If you do:
 
 ```text
 1. Mark PUBLISHED
 2. Publish message
 ```
 
-thì crash giữa bước 1 và 2 có thể làm sự kiện **không bao giờ được gửi**, nếu relay bỏ qua mọi record PUBLISHED. Với hệ thống cần ít nhất một lần giao, thường chọn publish trước rồi mark/ack sau, cùng chiến lược dedup downstream.
+a crash between steps 1 and 2 can cause the event to **never be sent**, if relays skip PUBLISHED rows. For at-least-once delivery, publish first and mark/ack afterward, paired with downstream deduplication.
 
-### Relay chạy nhiều instance
+### Multi-Instance Relays
 
-Hai relay có thể cùng quét một bucket và chọn cùng event. Có thể dùng lease/claim state với CAS và timeout hợp lý để giảm trùng, nhưng vẫn phải xét:
+Two relays can scan the same bucket and pick up the same event. Leases/claims via CAS and timeouts reduce duplication, yet still face:
 
-- Relay giữ lease rồi crash.
-- Lease hết hạn khi publish vẫn đang chạy.
-- Network timeout khiến kết quả mark/publish chưa rõ.
-- Hai relay có đồng hồ lệch.
+- A relay crashes while holding a lease.
+- Lease expires while publish is still in flight.
+- Network timeouts leave publish/mark outcomes uncertain.
+- Clock skew between two relays.
 
-**Claim/lease không thay thế idempotency.** Đảm bảo một event không bao giờ bị publish trùng qua mọi lỗi rất khó; quan trọng là downstream xử lý lặp an toàn.
+**Claims/leases do not replace idempotency.** Guaranteeing an event is never republished across all faults is extremely difficult; making downstream consumers handle duplicates safely is essential.
 
 ### Retention
 
-Không được TTL/xóa outbox chưa phát trước khi bảo đảm có đường phục hồi. Retention cần xét tối thiểu:
+Never TTL/delete unpublished outbox rows before ensuring a recovery path exists. Retention must account for at least:
 
-1. Thời gian lỗi broker có thể kéo dài.
-2. Số ngày cho phép replay/backfill.
-3. Thời gian giải quyết DLQ.
-4. Khả năng rebuild projections.
-5. Chi phí tombstone/compaction khi hàng loạt outbox records hết hạn.
+1. Maximum broker outage duration.
+2. Allowed replay/backfill window.
+3. Time to resolve DLQ items.
+4. Projection rebuild requirements.
+5. Tombstone/compaction cost when large batches of outbox rows expire.
 
-Nếu cần lịch sử lâu dài, tách archive/ledger có policy riêng; đừng giữ mọi trạng thái pending/published trong một partition nóng vô hạn.
+For long-term history, separate an archive/ledger with its own policy; never retain every pending/published record inside an unbounded hot partition.
 
-## 15. Polling outbox không đơn giản là SELECT WHERE status = PENDING
+## 15. Outbox Polling Is Not `SELECT WHERE status = PENDING`
 
-Một queue chuyên dụng cung cấp cách phân phối công việc và tracking acknowledgment. Cassandra là **database được tối ưu theo khóa truy vấn**, không phải broker ẩn phía sau một cột `delivery_state`.
+A dedicated queue provides work distribution and acknowledgment tracking. Cassandra is a **query-key-optimized database**, not a message broker hiding behind a `delivery_state` column.
 
-Với bảng `integration_events_by_bucket`, relay cần biết:
+With `integration_events_by_bucket`, the relay must track:
 
-- **Bucket nào đang mở?** Ví dụ các ngày còn có message chưa xác nhận.
-- **Shard nào thuộc trách nhiệm worker?** Có lease/checkpoint an toàn hay không?
-- **Đã đi tới clustering key nào?** Có record bị bỏ qua khi restart không?
-- **Có sự kiện đến muộn?** Một message cũ vừa được ghi vào bucket đã duyệt thì phát hiện thế nào?
-- **Nếu trước mắt có 200 hàng PUBLISHED?** Relay có tiếp tục paging để gặp các PENDING phía sau không?
+- **Which buckets are open?** e.g., days that may still hold unconfirmed messages.
+- **Which shards does this worker own?** Are leases/checkpoints safe?
+- **Which clustering key has it reached?** Can any record be skipped on restart?
+- **What about late arrivals?** How do we detect an older-timestamped message written into an already-scanned bucket?
+- **What if the first 200 rows are all PUBLISHED?** Does the relay keep paging until it reaches PENDING rows behind them?
 
-Không được dùng một `LIMIT 200` rồi kết luận “không còn công việc” khi 200 hàng đầu toàn PUBLISHED. Nếu không có index theo trạng thái, relay có thể cần duyệt các trang/partition được xác định trước và kiểm tra status trong ứng dụng. Việc này có chi phí ngày càng cao nếu tích lũy quá nhiều hàng hoàn tất.
+Never run `LIMIT 200` and conclude "no more work" simply because the first 200 rows are PUBLISHED. Without a status index, relays must scan bounded pages/partitions and filter status in application code—which gets increasingly expensive as completed rows pile up.
 
-### Một số lựa chọn
+### Options Comparison
 
-| Thiết kế | Lợi thế | Chi phí/rủi ro |
+| Design | Advantage | Cost / Risk |
 | --- | --- | --- |
-| Quét bucket mở theo clustering order | Đơn giản nếu lưu lượng thấp và bucket nhỏ. | Tốn read khi nhiều hàng đã hoàn tất; cần checkpoint và xử lý late arrival. |
-| Worklist riêng cho PENDING | Giảm việc quét hàng đã hoàn tất. | Lại phát sinh bài toán nhất quán khi ghi cả source và worklist. |
-| Sự kiện nguồn nằm ngay trong broker | Consumer dùng cơ chế poll/offset của broker. | Phụ thuộc retention, broker availability và khả năng replay. |
-| CDC trên write source | Có thể giảm việc tự duyệt outbox. | Cần connector/protocol CDC, checkpoint và semantics trùng/lỗi rõ ràng. |
+| Scan open buckets in clustering order | Simple at low traffic and small buckets. | Expensive reads as completed rows accumulate; needs checkpoints and late-arrival handling. |
+| Separate PENDING worklist | Avoids scanning completed rows. | Reintroduces consistency problem when writing both source and worklist. |
+| Source events live directly in broker | Consumers leverage broker polling and offsets. | Depends on broker retention, availability, and replay support. |
+| CDC on write source | Can reduce manual outbox polling. | Requires CDC connector/protocol, checkpoints, and explicit duplicate/error semantics. |
 
-**Không tự động biến Cassandra thành một job queue bằng cách thêm cột `status` và `ALLOW FILTERING`.** Nếu nhu cầu chủ yếu là xếp hàng/ack/retry công việc, một broker phù hợp thường đơn giản hơn.
+**Do not turn Cassandra into a job queue by adding a `status` column and `ALLOW FILTERING`.** When the core need is queueing, acking, and retrying jobs, a real broker is usually simpler.
 
-## 16. Thứ tự message: thứ tự gửi không luôn là thứ tự áp dụng
+## 16. Message Ordering: Send Order Is Not Always Apply Order
 
-Giả sử một thiết bị có trạng thái:
+Suppose a device reports states:
 
 ```text
 Device D:
@@ -852,14 +852,14 @@ Device D:
   version=9 -> status=OFFLINE
 ```
 
-Do retry, nhiều partition hoặc consumer chạy song song, projection có thể nhận:
+Due to retries, multiple partitions, or parallel consumers, the projection may receive:
 
 ```text
-Nhận version=9 trước
-Nhận version=8 sau
+Receives version=9 first
+Receives version=8 later
 ```
 
-Nếu consumer ghi state bằng upsert thường:
+If the consumer updates state with an unconditional upsert:
 
 ```sql
 UPDATE device_state_by_id
@@ -868,23 +868,23 @@ WHERE tenant_id = ...
   AND device_id = ...;
 ```
 
-thì cập nhật version 8 đến sau có thể **ghi đè trạng thái OFFLINE của version 9**, tùy write timestamp/đường ghi. Không được suy “message có eventAt muộn hơn sẽ luôn thắng” vì Cassandra xử lý xung đột theo timestamp và các replica có thể nhận update ở thứ tự khác nhau.
+then the late version 8 update can **overwrite version 9's OFFLINE status**, depending on write timestamps/paths. Never assume "the message with the later `eventAt` always wins," because Cassandra resolves conflicts by write timestamp and replicas can receive writes out of order.
 
-### Tầng broker giúp được gì?
+### What Can the Broker Layer Help With?
 
-Với Kafka, lựa chọn **message key theo aggregate** (ví dụ `tenantId:deviceId`) có thể giúp các event của cùng aggregate đi vào cùng partition, nơi broker có **thứ tự offset**. Nhưng:
+With Kafka, picking a **per-aggregate message key** (such as `tenantId:deviceId`) routes events for the same aggregate to one partition, giving **offset ordering**. However:
 
-- Không có thứ tự toàn cục giữa nhiều partitions.
-- Producer phải duy trì key/partitioning contract ổn định.
-- Retry topic hoặc worker concurrency có thể thay đổi thứ tự xử lý ứng dụng.
-- Consumer cập nhật nhiều sink không có transaction liên hệ với offset.
-- Việc replay dữ liệu cũ vẫn có thể đưa một event đã xử lý trở lại.
+- There is no global order across partitions.
+- Producers must preserve a stable key/partitioning contract.
+- Retry topics or worker concurrency can reorder application processing.
+- Consumers writing multiple sinks share no cross-sink transaction with offsets.
+- Replaying historical data can still reintroduce older events.
 
-**Broker ordering giúp một phần, không phải bảo đảm rằng Cassandra/search tự loại bỏ cập nhật cũ.**
+**Broker ordering helps partially; it does not guarantee Cassandra/search automatically reject stale updates.**
 
-## 17. Dùng aggregate version để chống event cũ ghi đè
+## 17. Using Aggregate Version to Prevent Stale Overwrites
 
-Với **bảng trạng thái hiện tại** (không phải event history bất biến), nên cân nhắc lưu phiên bản:
+For **current-state tables** (as opposed to immutable event history), store a version:
 
 ```sql
 CREATE TABLE device_state_by_id (
@@ -897,7 +897,7 @@ CREATE TABLE device_state_by_id (
 );
 ```
 
-Nếu phiên bản hiện tại là 8 và event mới mang version 9, một conditional update có thể là:
+If current version is 8 and the new event carries version 9, a conditional update looks like:
 
 ```sql
 UPDATE device_state_by_id
@@ -909,116 +909,116 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 IF aggregate_version = 8;
 ```
 
-Những quy tắc ở service:
+Service rules:
 
-1. Đọc trạng thái/aggregate version hiện tại.
-2. Nếu event.version **nhỏ hơn** state.version: event cũ; không cập nhật state.
-3. Nếu bằng nhau: so sánh event ID/hash để xác định duplicate hợp lệ hay dữ liệu mâu thuẫn.
-4. Nếu cao hơn một đơn vị và contract yêu cầu tuần tự: thực thi CAS với expected version.
-5. Nếu **có khoảng trống phiên bản**: chờ/replay/reconcile thay vì nhảy qua những transition bắt buộc.
-6. Nếu CAS `applied=false`: đọc lại và đánh giá lại.
-7. Nếu timeout: **outcome unknown**, xác minh trạng thái/operation ID thay vì tuyên bố không áp dụng.
+1. Read current state and `aggregate_version`.
+2. If `event.version` is **less than** `state.version`: stale event; do not update state.
+3. If equal: compare event ID/hash to distinguish an idempotent duplicate from conflicting data.
+4. If higher by one and the contract requires strict sequence: execute CAS with expected version.
+5. If there is a **version gap**: wait/replay/reconcile rather than skipping mandatory transitions.
+6. If CAS returns `applied=false`: reload and re-evaluate.
+7. On timeout: **outcome unknown**; verify state/operation ID rather than assuming it did not apply.
 
-### Khởi tạo row phải có giao thức riêng
+### Row Initialization Needs Its Own Protocol
 
-Nếu state chưa tồn tại, không chỉ UPDATE thường rồi giả định version là 0. Có thể dùng `INSERT ... IF NOT EXISTS` với dữ liệu khởi tạo và kiểm tra kết quả. Khi row bị xóa/tạo lại, cần xác định **generation ID** nếu event cũ của thế hệ trước có thể đến muộn.
+If state does not exist yet, do not blindly run an UPDATE assuming version 0. Use `INSERT ... IF NOT EXISTS` with initial state and inspect the result. When rows can be deleted and recreated, track a **generation ID** in case stale events from a prior generation arrive late.
 
-### Chỉ dùng version khi nguồn tạo version đáng tin
+### Only Trust Versions from an Authoritative Source
 
-Nếu mỗi producer tự tăng một counter version trong memory trên nhiều instance, dễ tạo trùng hoặc nhảy version. Version phải xuất phát từ một giao thức có thể xác minh: chủ sở hữu aggregate, CAS có điều kiện, stream có key/thứ tự đã kiểm soát hoặc nguồn sự thật khác.
+If multiple producer instances increment an in-memory counter independently, collisions and gaps occur easily. Versions must originate from a verifiable authority: aggregate owner, conditional CAS, key-ordered stream, or another source of truth.
 
-### Chi phí
+### Cost
 
-LWT/CAS trên từng event có chi phí đồng thuận và có thể gây **hot partition**. Với telemetry chỉ cần event history bất biến, thường **không cần** LWT để dựng mọi event row. Chỉ dùng điều kiện mạnh cho **trạng thái/invariant thực sự cần bảo vệ**.
+Running LWT/CAS on every event incurs consensus overhead and can create **hot partitions**. For telemetry requiring only immutable event history, LWT is usually **unnecessary** on every event row. Reserve strong conditionals for **state/invariants that truly need protection**.
 
-## 18. Search là projection eventually consistent
+## 18. Search Is an Eventually Consistent Projection
 
-Giả sử Cassandra đã có sự kiện nhưng search engine đang lag 10 giây. Hai API khác nhau có thể trả:
+Suppose Cassandra already holds an event while search lags by 10 seconds. Two APIs return:
 
 ```text
 GET /events/{eventId}
-  -> Cassandra đã có bản ghi
+  -> Cassandra already has the record
 
 GET /events/search?q=temperature
-  -> Search chưa index event tương ứng
+  -> Search has not indexed the event yet
 ```
 
-Đây có thể là một trạng thái **bình thường của kiến trúc bất đồng bộ**, không nhất thiết chứng minh dữ liệu Cassandra sai.
+This is **normal behavior in an asynchronous architecture**, not proof that Cassandra data is wrong.
 
-### Hợp đồng API rõ ràng
+### Clear API Contracts
 
-| API | Kho dùng | Kỳ vọng nên công bố |
+| API | Backing Store | Expectation to Publish |
 | --- | --- | --- |
-| Tra cứu theo event ID | Cassandra source theo khóa | Đọc trạng thái nguồn theo consistency được chọn. |
-| Timeline theo thiết bị/ngày | Cassandra projection | Có thể tạm thiếu event trong lúc projection chưa bắt kịp. |
-| Full-text search | Search index | Eventual consistency và độ trễ index/refresh. |
-| Báo cáo lịch sử | Warehouse/lake | Theo batch/stream watermark được công bố. |
+| Lookup by event ID | Keyed Cassandra source | Reads source state at chosen consistency. |
+| Timeline by device/day | Cassandra projection | May briefly omit events while projections catch up. |
+| Full-text search | Search index | Eventually consistent with index/refresh delay. |
+| Historical reports | Warehouse/lake | Follows published batch/stream watermarks. |
 
-Không nên trả “đã index và có thể tìm được ngay” chỉ vì `search.upsert(...)` trả success, nếu engine có refresh/visibility delay.
+Never report "indexed and immediately searchable" solely because `search.upsert(...)` returned success if the engine has refresh/visibility lag.
 
-### Rebuild index
+### Index Rebuilds
 
-Một chiến lược rebuild cần:
+A rebuild strategy requires:
 
-1. Chọn **source of truth** (ví dụ `device_events_by_id` và một đường quét/export hợp lệ).
-2. Có phương án duyệt nguồn theo token range/bucket hoặc snapshot/CDC phù hợp; bảng by-ID không tự hỗ trợ quét theo tenant tùy ý hiệu quả.
-3. Xác định checkpoint/watermark của quá trình rebuild.
-4. Index bằng **document ID ổn định**.
-5. Áp dụng event/version mới đến trong lúc rebuild, tránh snapshot cũ ghi đè dữ liệu mới.
-6. So sánh số lượng, checksum hoặc tập ID ở những phạm vi đo được.
-7. Chuyển alias/index sau khi xác minh với chính sách rollback rõ ràng.
+1. Selecting the **source of truth** (e.g., `device_events_by_id` plus a valid scan/export path).
+2. A way to traverse the source via token ranges/buckets or snapshot/CDC; a by-ID table does not efficiently support arbitrary per-tenant scans on its own.
+3. Defining rebuild checkpoints/watermarks.
+4. Indexing with **deterministic document IDs**.
+5. Applying live events/versions arriving during rebuild so stale snapshots never overwrite newer data.
+6. Comparing counts, checksums, or ID sets within measurable scopes.
+7. Swapping index aliases after verification with a clear rollback plan.
 
-**Đừng quét toàn bảng Cassandra thường xuyên bằng một request `SELECT *` vô giới hạn** chỉ để khôi phục search; đối với hàng trăm triệu event cần một đường export/scanning được phân phối và điều tiết tải.
+**Never scan entire Cassandra tables repeatedly with unbounded `SELECT *` requests** just to recover search; at hundreds of millions of events, use distributed, throttled export/scanning.
 
-## 19. Cache: vấn đề mất hiệu lực và race giữa hai luồng
+## 19. Caching: Invalidation and Two-Stream Races
 
-Với Redis/cache, mô hình phổ biến:
+With Redis/cache, the common pattern is:
 
 ```text
 Read:
-  cache hit  -> trả cache
-  cache miss -> đọc Cassandra -> cache result -> trả
+  cache hit  -> return cached value
+  cache miss -> read Cassandra -> populate cache -> return
 
 Write:
-  ghi Cassandra
+  write Cassandra
   invalidate/update cache
 ```
 
-Vấn đề: hai bước **ghi Cassandra và xóa cache** không atomic.
+Problem: **writing Cassandra and deleting cache** are not atomic.
 
-### Một race có thể trả dữ liệu cũ
+### A Race That Serves Stale Data
 
 ```text
 T1 Reader: cache miss
-T2 Reader: đọc Cassandra, được status="DRAFT"
-T3 Writer: Cassandra đổi status="APPROVED"
-T4 Writer: xóa cache key
-T5 Reader: ghi status="DRAFT" vào cache
+T2 Reader: reads Cassandra, gets status="DRAFT"
+T3 Writer: Cassandra updates status="APPROVED"
+T4 Writer: deletes cache key
+T5 Reader: writes status="DRAFT" into cache
 
-=> Cache có thể chứa DRAFT dù Cassandra đã APPROVED.
+=> Cache can hold DRAFT even though Cassandra has APPROVED.
 ```
 
-Giải pháp tùy SLA:
+Mitigations depending on SLA:
 
-- TTL cache ngắn và rõ chính sách stale.
-- Cache value mang `aggregateVersion` để kiểm tra version khi ghi lại.
-- Invalidate qua event stream/CDC và có cơ chế reconcile.
-- Với những đọc bắt buộc strong invariant, bỏ qua cache hoặc kiểm tra nguồn đúng ranh giới.
-- Tránh cache key chỉ gồm `deviceId` trong khi dữ liệu thuộc nhiều tenant.
+- Short cache TTLs with explicit staleness policies.
+- Cache values carrying `aggregateVersion` to prevent stale cache writes.
+- Stream/CDC-driven invalidation paired with reconciliation.
+- Bypass cache or verify source at boundaries for reads needing strong invariants.
+- Avoid tenantless cache keys like `deviceId` when data spans multiple tenants.
 
-### Cache không thay thế nguồn sự thật
+### Cache Never Replaces the Source of Truth
 
-Nếu cache bị flush, dữ liệu phải **dựng lại được từ Cassandra hoặc nguồn có thẩm quyền khác**. Không coi `INCR` trên cache rồi đồng bộ định kỳ sang Cassandra là an toàn cho hạn mức tài chính nếu chưa có protocol tránh mất ghi.
+If the cache is flushed, state must be **rebuildable from Cassandra or another authoritative store**. Never rely on `INCR` in cache periodically flushed to Cassandra for financial quotas without a protocol preventing lost updates.
 
-### Stale read và read-your-writes
+### Stale Reads and Read-Your-Writes
 
-Trong Cassandra, chọn consistency level và topology phù hợp có thể giúp bảo đảm đọc sau ghi trong những điều kiện nhất định; điều đó **không bao gồm cache/search**. Một request vừa ghi Cassandra có thể vẫn thấy cache cũ nếu không thiết kế đường read-your-writes của ứng dụng.
+In Cassandra, proper consistency levels and topology can provide read-your-writes under defined conditions; that **does not extend to cache or search**. A client that just wrote Cassandra can still hit stale cache unless the application explicitly designs read-your-writes paths.
 
-## 20. Object storage: dữ liệu lớn và con trỏ trong Cassandra
+## 20. Object Storage: Large Payloads and Pointers in Cassandra
 
-Với ảnh, log, file hoặc payload lớn, thường không nên nhét toàn bộ binary vào một cell Cassandra chỉ vì dùng entity mapping được.
+For images, logs, files, or large payloads, avoid stuffing giant binaries into a Cassandra cell merely because entity mapping allows it.
 
-Một phương án:
+One approach:
 
 ```text
 Object storage:
@@ -1033,7 +1033,7 @@ Cassandra metadata:
   status
 ```
 
-Ví dụ schema metadata:
+Example metadata schema:
 
 ```sql
 CREATE TABLE event_payload_refs_by_id (
@@ -1048,80 +1048,80 @@ CREATE TABLE event_payload_refs_by_id (
 );
 ```
 
-### Upload trước, ghi Cassandra sau
+### Upload First, Write Cassandra Second
 
 ```text
 PUT object -> success
 INSERT Cassandra pointer -> failure
 
-=> object mồ côi, chưa được tham chiếu
+=> orphaned, unreferenced object
 ```
 
-### Ghi Cassandra pointer trước, upload sau
+### Write Cassandra Pointer First, Upload Second
 
 ```text
 INSERT Cassandra pointer -> success
 PUT object -> failure
 
-=> pointer chưa có dữ liệu đích
+=> dangling pointer with no target object
 ```
 
-Không có thứ tự nào tự bảo đảm commit chung.
+Neither order guarantees a joint commit.
 
-### Một workflow có khả năng phục hồi
+### A Recoverable Workflow
 
-1. Tạo `eventId/objectKey` **ổn định** (theo namespace và operation ID).
-2. Ghi hoặc nhận một trạng thái như `PENDING_UPLOAD` theo giao thức được thiết kế.
-3. Upload object với checksum/etag và policy overwrite/idempotence rõ ràng.
-4. Xác minh object trước khi chuyển trạng thái sang `AVAILABLE`.
-5. Chỉ trả file qua API khi trạng thái và quyền truy cập hợp lệ.
-6. Dùng job reconciliation tìm PENDING quá hạn và object mồ côi.
-7. Quy định retention/xóa cho cả Cassandra metadata **và** object, kể cả backup.
+1. Derive a **deterministic** `eventId/objectKey` (from namespace and operation ID).
+2. Write or record a `PENDING_UPLOAD` state per protocol.
+3. Upload the object with checksum/ETag and explicit overwrite/idempotency rules.
+4. Verify the object before transitioning state to `AVAILABLE`.
+5. Serve files through the API only when both state and authorization are valid.
+6. Run reconciliation jobs to clean up expired PENDING records and orphaned objects.
+7. Align retention/deletion across both Cassandra metadata **and** object storage, including backups.
 
-Nếu dùng pre-signed URL, phải kiểm tra scope, thời gian sống, loại file, kích thước và quyền tenant. Không log secret/URL truy cập nhạy cảm vào broker hoặc audit log.
+If using pre-signed URLs, enforce scope, short lifetimes, content types, size caps, and tenant permissions. Never log sensitive access URLs or secrets to brokers or audit logs.
 
-**TTL của Cassandra metadata không tự xóa object ở kho khác.** Nếu một bên hết hạn còn bên kia vẫn tồn tại, cần quy trình lifecycle được định nghĩa rõ.
+**Cassandra metadata TTL does not automatically delete objects in another store.** When one expires while the other lingers, an explicit lifecycle process is required.
 
-## 21. CDC: một lựa chọn thay cho poll hoặc dual-write thủ công
+## 21. CDC: An Alternative to Manual Polling or Dual Writes
 
-**Change Data Capture (CDC)** có thể chuyển thay đổi Cassandra sang luồng downstream thông qua cơ chế/connector tương ứng với phiên bản triển khai.
+**Change Data Capture (CDC)** can stream Cassandra mutations downstream via a mechanism/connector suited to your deployment version.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng ghi Cassandra"] --> B["Cassandra source"]
+    A["App writes Cassandra"] --> B["Cassandra source"]
     B --> C["CDC mechanism / connector"]
     C --> D["Broker"]
     D --> E["Search / Warehouse / Cache"]
 ```
 
-Điểm hấp dẫn: ứng dụng không cần tự gọi publish ngay sau mỗi write. Tuy nhiên, CDC **không tự loại bỏ mọi rủi ro**:
+Appeal: the application avoids manually calling publish after every write. However, CDC **does not eliminate all risk**:
 
-- Cơ chế CDC/connector phải được **hỗ trợ và cấu hình đúng theo version Cassandra/distribution**.
-- Connector cần checkpoint/offset và khả năng chạy lại.
-- Khi mất kết nối hoặc restart, downstream có thể nhận duplicate.
-- Phải hiểu CDC phản ánh **mutation** hay **business event**; một UPDATE nhỏ không chứa đầy đủ ngữ cảnh nghiệp vụ.
-- Delete, TTL expiration, batch, counter, schema migration có behavior cần kiểm chứng riêng.
-- Khi bootstrap dữ liệu cũ, snapshot và CDC stream phải có **điểm chuyển giao** để tránh thiếu hoặc nhân đôi.
-- Retention/CDC log backlog cần được giám sát để không làm đầy disk hoặc mất khả năng catch-up.
+- The CDC mechanism/connector must be **supported and configured properly for your Cassandra version/distribution**.
+- Connectors need checkpoints/offsets and safe restart behavior.
+- Across disconnects or restarts, downstream systems can receive duplicates.
+- Understand whether CDC emits **row mutations** or **business events**; a small UPDATE lacks full business context.
+- Deletes, TTL expirations, batches, counters, and schema migrations have edge behaviors that must be tested explicitly.
+- When bootstrapping historical data, snapshots and CDC streams need a clean **handoff point** to avoid gaps or duplicates.
+- Retention and CDC log backlogs must be monitored so disks do not fill up or fall too far behind to catch up.
 
-### CDC không tự tạo audit event nghiệp vụ
+### CDC Does Not Automatically Produce Business Audit Events
 
-Một mutation “status được đổi thành APPROVED” có thể không cho biết ai đã phê duyệt, vì sao, request/operation ID nào hoặc rule nào được kiểm tra. Muốn thông tin đó phải **ghi nghiệp vụ vào nguồn hoặc event envelope trước**, không mong connector tự suy ra.
+A mutation showing "status changed to APPROVED" might not record who approved it, why, which request/operation ID ran, or which rules passed. If downstream needs that context, **persist business metadata in the source or event envelope first** rather than expecting a connector to infer it.
 
-### Khi nào chọn?
+### When to Choose Which?
 
-| Nhu cầu | Lựa chọn nên đánh giá |
+| Need | Option to Evaluate |
 | --- | --- |
-| Ứng dụng đã có event envelope rõ ràng | Broker-first hoặc outbox có thể dễ kiểm soát business semantics. |
-| Đồng bộ nhiều bảng hiện hữu sang search | CDC có thể phù hợp nếu connector hỗ trợ chính xác mutation/schema cần thiết. |
-| Cần phát sự kiện miền với actor/operation ID | Event/outbox được ứng dụng tạo tường minh thường rõ ngữ nghĩa hơn. |
-| Yêu cầu snapshot + stream liên tục | Cần chiến lược bootstrap/catch-up/checkpoint dù dùng CDC hay broker. |
+| Application already has explicit event envelopes | Broker-first or outbox often keeps business semantics clearer. |
+| Syncing multiple existing tables to search | CDC can fit if the connector supports the needed mutations and schema. |
+| Emitting domain events with actor/operation IDs | Explicit app-created events/outbox are usually clearer semantically. |
+| Continuous snapshot + stream | Needs bootstrap/catch-up/checkpoint strategy whether using CDC or brokers. |
 
-**Không chọn CDC chỉ vì tránh viết code publish, nếu không có người chịu trách nhiệm vận hành và giám sát connector.**
+**Do not choose CDC merely to avoid writing publish code if nobody owns operating and monitoring the connector.**
 
-## 22. Saga và giao dịch nghiệp vụ nhiều hệ thống
+## 22. Sagas and Multi-System Business Transactions
 
-Một luồng giữ hàng/thanh toán có thể phải:
+A reservation/payment workflow may need to:
 
 ```text
 Order service (Cassandra)
@@ -1132,9 +1132,9 @@ Order service (Cassandra)
    +--> Notify customer
 ```
 
-Không thể biến mọi bước thành một Cassandra LWT hoặc `BATCH`. Một **Saga** chia nghiệp vụ thành các bước với trạng thái và hành động bù trừ có chủ đích.
+You cannot wrap all of those steps into a Cassandra LWT or `BATCH`. A **Saga** breaks the business flow into explicit states and intentional compensating actions.
 
-Ví dụ state machine:
+Example state machine:
 
 ```text
 REQUESTED
@@ -1148,219 +1148,219 @@ PAYMENT_CAPTURED
    v
 CONFIRMED
 
-Nếu payment thất bại:
+If payment fails:
   INVENTORY_RESERVED -> RELEASE_REQUESTED -> FAILED
 ```
 
-### Compensation không phải rollback thời gian
+### Compensation Is Not Time Travel
 
-“Hoàn hàng” sau khi reservation đã được ghi là **một hành động nghiệp vụ mới**, không có nghĩa lịch sử trước chưa từng xảy ra. Nếu có hành động không thể đảo ngược (email đã gửi, package đã giao), cần chính sách xử lý riêng.
+"Releasing inventory" after a reservation was recorded is **a new business action**, not erasing history as if the hold never occurred. For irreversible actions (sent emails, shipped packages), define dedicated handling policies.
 
-Mỗi bước nên có:
+Each step should have:
 
-- Operation ID/idempotency key ổn định.
-- Trạng thái `PENDING/IN_PROGRESS/SUCCEEDED/FAILED/UNKNOWN` phù hợp.
-- Deadline và retry policy theo loại tác dụng phụ.
-- Thông điệp kết quả rõ ràng; xác minh trạng thái trước khi phát tiếp.
-- Compensating action và reconciliation khi partial failure.
-- Audit trail có actor và correlation ID khi nghiệp vụ yêu cầu.
+- A stable operation ID / idempotency key.
+- Appropriate `PENDING/IN_PROGRESS/SUCCEEDED/FAILED/UNKNOWN` state tracking.
+- Deadlines and retry policies tailored to the side effect.
+- Explicit outcome reporting; verify state before advancing.
+- Compensating actions and reconciliation for partial failures.
+- Audit trails with actor and correlation ID when required by the domain.
 
-### Đừng dùng Cassandra counter cho hạn mức nghiêm ngặt
+### Never Use Cassandra Counters for Strict Quotas
 
-Một counter increment/decrement không hỗ trợ LWT/TTL và **không idempotent**. Không dùng nó làm cơ chế duy nhất để bảo đảm tồn kho không âm hoặc số dư tài chính đúng tuyệt đối dưới retry.
+Counter increments/decrements do not support LWT or TTL and **are not idempotent**. Never rely on them as the sole guard for non-negative inventory or exact financial balances under retries.
 
-Nếu invariant thuộc một state theo khóa, cân nhắc **regular row + version/LWT**, hoặc một dịch vụ/transaction store phù hợp hơn. Dù dùng LWT, việc thanh toán ngoài Cassandra vẫn phải có workflow/idempotency riêng.
+When an invariant belongs to keyed state, consider **regular rows + version/LWT** or a more suitable coordinator/transaction store. Even with LWT, external payments still require dedicated workflows and idempotency.
 
-## 23. Consistency, multi-DC và việc phát lại
+## 23. Consistency, Multi-DC, and Replay
 
-Cassandra có replication/consistency cho **dữ liệu Cassandra**, còn broker/search/cache có cơ chế nhất quán và replication riêng.
+Cassandra provides replication/consistency for **Cassandra data**, whereas brokers, search engines, and caches each maintain their own consistency and replication models.
 
-| Vấn đề | Cần lưu ý |
+| Concern | What to Keep in Mind |
 | --- | --- |
-| `LOCAL_QUORUM` ở Cassandra | Đếm phản hồi replica trong local DC; không đồng nghĩa một DC khác thấy cập nhật ngay. |
-| Broker producer acknowledgment | Chỉ xác nhận theo hợp đồng broker/producer; không xác nhận mọi downstream projection. |
-| Consumer offset commit | Xác nhận tiến độ tiêu thụ; không tạo transaction với Cassandra/search. |
-| Search index refresh | Một write accepted có thể chưa hiển thị tức thì trong search. |
-| Redis/cache TTL | Dữ liệu có thể stale dù Cassandra mới hơn. |
-| LWT `SERIAL/LOCAL_SERIAL` | Bảo vệ conditional operations trong phạm vi cấu hình phù hợp, không bao gồm hệ thống khác. |
-| Replay | Có thể lặp event cũ và gây ghi đè nếu thiếu version/idempotency. |
+| `LOCAL_QUORUM` in Cassandra | Counts replica acks in the local DC; does not mean remote DCs observe updates immediately. |
+| Broker producer ack | Confirms only per broker/producer contract; does not confirm downstream projections. |
+| Consumer offset commit | Tracks consumption progress; forms no transaction with Cassandra/search. |
+| Search index refresh | An accepted write may not be immediately searchable. |
+| Redis/cache TTL | Cached entries can be stale even when Cassandra is newer. |
+| LWT `SERIAL/LOCAL_SERIAL` | Guards conditional operations within configured scope; excludes external systems. |
+| Replay | Replays old events and can overwrite newer state without versioning/idempotency. |
 
-### Phân biệt ba mốc thời gian
+### Distinguish Three Timestamps
 
-Một event có thể có:
+An event can carry:
 
 ```text
-eventAt       : thời điểm thiết bị ghi nhận sự kiện
-receivedAt    : thời điểm ingress nhận
-projectedAt   : thời điểm consumer cập nhật projection
+eventAt       : when the device recorded the event
+receivedAt    : when ingress accepted it
+projectedAt   : when the consumer updated the projection
 ```
 
-Cassandra còn có `WRITETIME(column)` (microsecond) cho regular cell phù hợp; giá trị này **không tự là eventAt** và cũng không chứa actor/operation ID.
+Cassandra also exposes `WRITETIME(column)` (microseconds) on eligible regular cells; this **is not `eventAt`** and carries no actor or operation ID.
 
-Đừng quyết định “sự kiện nào đúng” chỉ bằng timestamp tường minh thiếu kiểm soát. Nguồn nhiều múi giờ/client có thể lệch đồng hồ; bản ghi đến muộn vẫn phải được xử lý theo version/business ordering.
+Never decide "which event wins" solely from unchecked wall-clock timestamps. Distributed clients/timezones suffer clock skew; late arrivals must still obey versioning and business ordering.
 
-### Độ trễ liên vùng
+### Cross-Region Lag
 
-Nếu broker tập trung ở vùng A nhưng Cassandra có replica ở nhiều DC:
+If a broker runs primarily in region A while Cassandra replicates across multiple DCs:
 
-- Consumer ở vùng A có thể ghi với `LOCAL_QUORUM`.
-- Query ở vùng B có thể tạm chưa thấy projection.
-- Search engine ở B có refresh/delivery lag riêng.
+- Consumers in region A write at `LOCAL_QUORUM`.
+- Queries in region B may temporarily miss projections.
+- Search engines in B have their own refresh/replication lag.
 
-Thiết kế API phải xác định **chấp nhận eventual consistency đến đâu**; “ghi đã thành công” trong một kho không có nghĩa mọi vùng và mọi kho đã đồng bộ.
+API design must state **how much eventual consistency is acceptable**; "write succeeded" in one store does not imply every region and every store is already synchronized.
 
-## 24. Retry theo lỗi và ngữ nghĩa thao tác
+## 24. Retries Matched to Failure and Operation Semantics
 
-Không có một cấu hình `retryWhen` hoặc retry policy áp dụng an toàn cho toàn bộ pipeline.
+No single `retryWhen` or retry policy works safely across an entire pipeline.
 
-### Bảng phân loại
+### Classification Table
 
-| Tình huống | Nhận định | Hành động ưu tiên |
+| Scenario | Assessment | Preferred Action |
 | --- | --- | --- |
-| Read timeout Cassandra theo khóa | Có thể transient, không tạo side effect ghi. | Retry có giới hạn nếu deadline/tải cho phép. |
-| Insert source `IF NOT EXISTS` trả `[applied]=false` | Duplicate/conflict **được xác định**. | Đọc và so hash; tiếp tục projection nếu hợp lệ. |
-| Insert source LWT timeout | Outcome có thể chưa rõ. | Xác minh cùng event ID, không sinh ID mới. |
-| Search upsert timeout | Có thể đã index xong, response mất. | Retry **cùng document ID/payload/version** sau khi phân tích idempotence. |
-| Broker publish timeout | Có thể broker đã nhận message. | Kiểm tra producer semantics; cho phép publish trùng với event ID ổn định. |
-| Counter increment timeout | Non-idempotent; có thể đã cộng. | Không retry mù quáng; dùng ledger/đối soát nếu cần chính xác. |
-| LWT guard không thỏa | Không phải lỗi mạng. | Đọc lại, tính lại rule, CAS có giới hạn nếu còn hợp lệ. |
-| Sai schema/version payload | Lỗi deterministic cho message hiện tại. | Quarantine/DLQ, sửa producer/consumer/schema; không retry vô hạn. |
-| Authentication/authorization error | Có thể là cấu hình/quyền. | Chặn và cảnh báo; không coi như transient mặc định. |
-| Search cluster quá tải | Có thể hồi phục. | Backoff, giới hạn concurrency, rate limit/circuit breaker. |
-| Một tenant gửi event ID trùng payload khác | Vi phạm identity contract. | Từ chối/quarantine, không ghi đè bản ghi nguồn. |
+| Keyed Cassandra read timeout | Likely transient, no write side effects. | Bounded retry if deadline and load permit. |
+| Source `INSERT IF NOT EXISTS` returns `[applied]=false` | **Confirmed** duplicate/conflict. | Read and compare hash; continue projections if valid. |
+| Source LWT timeout | Outcome unknown. | Verify with the same event ID; never mint a new ID. |
+| Search upsert timeout | May have indexed with lost response. | Retry **with same document ID/payload/version** after idempotency review. |
+| Broker publish timeout | Broker may have accepted message. | Check producer semantics; allow duplicate publish with stable event ID. |
+| Counter increment timeout | Non-idempotent; may have incremented. | Never retry blindly; use ledger/reconciliation when accuracy matters. |
+| LWT guard failed | Not a network error. | Re-read, re-evaluate rules, bounded CAS retry if still valid. |
+| Invalid payload schema/version | Deterministic error for this message. | Quarantine/DLQ, fix producer/consumer/schema; never retry infinitely. |
+| Authentication/authorization error | Likely config/permission fault. | Block and alert; do not assume transient. |
+| Search cluster overloaded | Potentially recoverable. | Backoff, concurrency caps, rate limits/circuit breakers. |
+| Tenant sends duplicate event ID with different payload | Identity contract violation. | Reject/quarantine; never overwrite source record. |
 
-### Backoff và jitter không chữa lỗi logic
+### Backoff and Jitter Do Not Fix Logic Bugs
 
-Một policy minh họa:
+Illustrative policy:
 
 ```text
 max attempts = 4
 initial backoff = 100ms
 max backoff = 2s
 jitter = random 0..50%
-overall processing deadline = theo SLA
+overall processing deadline = per SLA
 ```
 
-Đây chỉ là **ví dụ**, không phải thông số phù hợp cho mọi hệ thống. Trong thực tế:
+These are **examples only**, not universal settings. In practice:
 
-- Ngân sách retry cần xét toàn bộ tầng producer, consumer, SDK, driver và proxy.
-- Không để một message chiếm consumer partition vô thời hạn.
-- Không retry mapping exception với backoff rồi hy vọng schema tự đúng.
-- Không tự hạ consistency level khi Cassandra unavailable nếu vi phạm hợp đồng dữ liệu.
-- Với các write chưa rõ outcome, retry phải nằm trong **protocol idempotent**, không phải chỉ kiểm tra tên exception.
+- Retry budgets must account for all layers: producer, consumer, SDK, driver, and proxies.
+- Never let one bad message stall a consumer partition indefinitely.
+- Never retry mapping exceptions with backoff hoping the schema fixes itself.
+- Never silently drop consistency levels during Cassandra outages if that violates data guarantees.
+- For unknown-outcome writes, retries belong inside an **idempotent protocol**, not merely catching exception class names.
 
-### Hạn chế speculative execution
+### Limit Speculative Execution
 
-Một số client/driver có thể hỗ trợ speculative execution hoặc retry tự động. Những cơ chế ấy cần được cấu hình theo **idempotence của statement**. Counter increment, thao tác phụ có side effect và một số conditional workflow không được coi tự động an toàn chỉ vì là câu CQL ngắn.
+Some clients/drivers support speculative execution or automatic retries. Configure them strictly according to **statement idempotence**. Counter increments, side-effecting steps, and certain conditional workflows are not automatically safe merely because a CQL statement is short.
 
-## 25. DLQ, poison messages và quy trình xử lý lại
+## 25. DLQs, Poison Messages, and Reprocessing Workflows
 
-Một **poison message** là message mà consumer lặp lại nhiều lần vẫn không thể xử lý thành công do lỗi dữ liệu/cấu hình/quy tắc chưa được giải quyết.
+A **poison message** is a message a consumer repeatedly fails to process due to an unresolved data, config, or rule error.
 
-Ví dụ:
+Example:
 
 ```text
 eventType = TEMPERATURE_ALERT
 schemaVersion = 999
-consumer chỉ hỗ trợ version 1..3
+consumer supports only versions 1..3
 ```
 
-Nếu cứ retry message này mãi trong cùng partition, các event hợp lệ phía sau có thể bị chặn.
+Retrying this message endlessly on the same partition blocks valid events behind it.
 
-### DLQ/quarantine record nên có
+### What a DLQ/Quarantine Record Should Capture
 
-- Event ID, tenant/aggregate ID và schema version (được hạn chế theo quyền).
-- Message envelope hoặc tham chiếu tới payload được lưu an toàn.
-- Lỗi đã chuẩn hóa, số attempt và thời điểm xảy ra.
-- Topic/partition/offset hoặc message delivery metadata phù hợp với broker.
-- Correlation ID/trace ID để truy vết.
-- Trạng thái xử lý: mới, đang điều tra, đã sửa, đã replay, từ chối có chủ đích.
+- Event ID, tenant/aggregate ID, and schema version (access-restricted).
+- Message envelope or pointer to securely stored payload.
+- Normalized error details, attempt count, and timestamp.
+- Topic/partition/offset or broker-specific delivery metadata.
+- Correlation ID / trace ID for end-to-end investigation.
+- Resolution state: new, investigating, fixed, replayed, or intentionally rejected.
 
-### Đừng ack rồi mới thử ghi DLQ
+### Never Ack Before Safely Persisting to DLQ
 
-Nếu consumer không xử lý được message và quy trình muốn “chuyển sang DLQ rồi tiếp tục”:
+When a consumer cannot process a message and wants to "move to DLQ and advance":
 
 ```text
-1. Ghi/publish DLQ với kết quả xác định hoặc
-   có giao thức đủ khả năng phục hồi.
-2. Ghi nhận trạng thái theo policy.
-3. Chỉ sau đó hoàn tất ack/offset của message gốc.
+1. Write/publish to DLQ with confirmed outcome or
+   a sufficiently recoverable protocol.
+2. Record state per policy.
+3. Only then commit/ack the original message offset.
 ```
 
-Nếu ack gốc trước rồi gửi DLQ thất bại, thông tin về event có thể **mất khỏi luồng xử lý đang theo dõi**.
+Acking the original message first and failing the DLQ write can **drop the event from tracked processing**.
 
-Ngay cả khi DLQ publish thành công, response mất có thể khiến cùng poison message xuất hiện nhiều lần trong DLQ. Dùng **event ID và attempt identity** để quản lý trùng, không mặc định mỗi lỗi sinh một record độc nhất.
+Even when DLQ publishing succeeds, a lost response can cause the same poison message to appear multiple times in the DLQ. Use **event ID and attempt identity** to deduplicate rather than assuming each failure creates one unique DLQ record.
 
-### Replay phải dùng dữ liệu đã sửa
+### Replays Must Use Corrected Data/Code
 
-Sau khi hỗ trợ `schemaVersion=999` hoặc sửa một lỗi dữ liệu:
+After adding `schemaVersion=999` support or fixing bad data:
 
-1. Xác định nguyên nhân gốc, không chỉ xóa exception.
-2. Quy định replay giữ nguyên `eventId` và identity của message gốc.
-3. Kiểm tra record nguồn đã có chưa và hash/payload có mâu thuẫn không.
-4. Replay vào đường consumer **idempotent**.
-5. Kiểm tra Cassandra source/projection/search hội tụ.
-6. Đánh dấu đã giải quyết và lưu đủ thông tin vận hành.
+1. Fix the root cause rather than merely clearing exceptions.
+2. Ensure replays preserve the original `eventId` and message identity.
+3. Check whether the source record already exists and whether hashes/payloads conflict.
+4. Replay into the **idempotent** consumer pipeline.
+5. Verify Cassandra source, projections, and search converge.
+6. Mark resolved with complete operational records.
 
-**DLQ không phải nơi lưu giữ vĩnh viễn vô hạn**. Retention và kiểm soát quyền phải đủ cho thời gian điều tra và replay đã cam kết.
+**A DLQ is not infinite permanent storage.** Retention and access controls must cover investigation and promised replay windows.
 
-## 26. Reconciliation: cơ chế phát hiện và sửa lệch trạng thái
+## 26. Reconciliation: Detecting and Fixing State Drift
 
-Ngay cả một pipeline được thiết kế idempotent vẫn có thể gặp:
+Even an idempotently designed pipeline can suffer from:
 
-- Operator vô tình xóa index.
-- Consumer bug bỏ sót một loại event.
-- DLQ không được xử lý trong nhiều ngày.
-- Bảng timeline bị mất một phần do lỗi triển khai.
-- Search mapping đổi nhưng chưa rebuild.
-- Cache chứa record stale do invalidation race.
+- An operator accidentally deleting an index.
+- A consumer bug silently dropping one event type.
+- A DLQ left unprocessed for days.
+- Partial timeline data loss after a bad deployment.
+- Search mapping changes without a rebuild.
+- Stale cache entries from invalidation races.
 
-Vì vậy, cần **reconciliation** ngoài luồng xử lý chính.
+Hence, **reconciliation** outside the main hot path is essential.
 
-### Nguồn kiểm chứng
+### Authoritative Verification Source
 
-Với ví dụ bài này, xác định:
+In this lesson's example:
 
 ```text
-device_events_by_id  = nguồn sự kiện đã chấp nhận
+device_events_by_id         = accepted event source
 device_events_by_device_day = projection
-search index         = projection
+search index                = projection
 ```
 
-Một job kiểm tra theo khoảng thời gian có thể:
+A windowed verification job can:
 
-1. Lấy tập event ID từ một **đường quét/bucket/source export được thiết kế**.
-2. Kiểm tra sự hiện diện trong timeline theo khóa device/ngày.
-3. Kiểm tra document search theo ID cố định hoặc dùng bulk reconciliation API.
-4. So sánh hash/version cần thiết.
-5. Upsert những projection thiếu/sai theo quy tắc idempotent.
-6. Ghi số liệu mismatch và cảnh báo nếu vượt ngưỡng.
+1. Read event IDs from a **designed scan path, bucket, or source export**.
+2. Verify presence in the timeline by device/day keys.
+3. Verify search documents by deterministic ID or bulk reconciliation APIs.
+4. Compare required hashes/versions.
+5. Idempotently upsert missing or stale projections.
+6. Emit mismatch metrics and alert when thresholds are exceeded.
 
-**Không lấy count() toàn bảng hoặc query ALLOW FILTERING lớn làm một reconciliation job production mặc định.** Cần thiết kế một nguồn quét có giới hạn; có thể là event ledger theo thời gian, export theo token range, snapshot hoặc stream.
+**Never run full-table `count()` or large `ALLOW FILTERING` queries as a routine production reconciliation job.** Design a bounded scan source such as time-bucketed event ledgers, token-range exports, snapshots, or streams.
 
-### Không chỉ đối chiếu số lượng
+### Do Not Compare Counts Alone
 
 ```text
-Cassandra có 100 events
-Search có 100 documents
+Cassandra has 100 events
+Search has 100 documents
 ```
 
-không chứng minh chúng là cùng 100 event. Có thể thiếu 1 document và trùng 1 document khác. Với dữ liệu quan trọng, kiểm tra **identity, checksum/version và phạm vi tenant**, không chỉ số đếm.
+does not prove they contain the same 100 events: one document could be missing while another is duplicated. For critical data, compare **identities, checksums/versions, and tenant scopes**, not just counts.
 
-### Reconciliation cũng có thể lỗi
+### Reconciliation Itself Can Fail
 
-Job phải có:
+Jobs need:
 
-- Checkpoint.
-- Resume sau restart.
-- Giới hạn QPS và concurrency.
-- Chính sách retry theo thao tác.
-- Trạng thái xử lý/chỉ số còn backlog.
-- Bảo vệ không ghi đè dữ liệu mới hơn khi áp dụng snapshot cũ.
+- Checkpoints.
+- Restart resumability.
+- QPS and concurrency caps.
+- Per-operation retry policies.
+- Progress/backlog metrics.
+- Guards preventing older snapshots from overwriting newer live state.
 
-## 27. Schema evolution và phiên bản hợp đồng message
+## 27. Schema Evolution and Message Contract Versioning
 
-Một producer và nhiều consumer có thể được deploy ở những thời điểm khác nhau. Nếu producer thêm trường hoặc đổi cách hiểu dữ liệu:
+Producers and consumers are often deployed independently. If a producer adds fields or changes data semantics:
 
 ```json
 {
@@ -1372,76 +1372,76 @@ Một producer và nhiều consumer có thể được deploy ở những thời
 }
 ```
 
-thì consumer version cũ có thể chưa biết `sensorZone`.
+older consumers might not recognize `sensorZone`.
 
-### Chiến lược tương thích
+### Compatibility Strategies
 
-- Thay đổi **thêm trường tùy chọn** thường dễ triển khai hơn xóa/đổi nghĩa trường cũ.
-- Đừng đổi đơn vị `Celsius` sang `Fahrenheit` nhưng giữ nguyên tên trường và version.
-- Có schema registry/version contract hoặc tài liệu tương thích rõ.
-- Khi một field mới là bắt buộc, triển khai consumer tương thích trước hoặc theo quy trình nâng cấp có kiểm soát.
-- Không tái sử dụng một event ID với nội dung mâu thuẫn để “sửa lỗi schema” mà bỏ qua quy tắc bất biến.
-- Khi cần sửa một sự kiện cũ, phát **correction event** có identity và tham chiếu bản ghi nguồn, hoặc quy trình sửa có kiểm soát.
+- **Adding optional fields** is far safer to roll out than removing or redefining existing fields.
+- Never change `Celsius` to `Fahrenheit` while keeping the same field name and version.
+- Maintain a schema registry, version contract, or explicit compatibility docs.
+- When a new field is mandatory, deploy compatible consumers first or follow a controlled upgrade sequence.
+- Never reuse an `eventId` with conflicting content to "patch a schema bug" while bypassing immutability.
+- To amend an older event, emit a **correction event** with its own identity referencing the original, or follow an explicit audited correction process.
 
-### Database migration và consumer rollout
+### Database Migrations and Consumer Rollouts
 
-Ví dụ cần thêm cột vào Cassandra:
+For example, when adding a column to Cassandra:
 
-1. Migration schema được áp dụng và kiểm tra **schema agreement**.
-2. Consumer cũ vẫn chạy được với schema mới.
-3. Producer bắt đầu gửi envelope mới.
-4. Consumer mới xử lý cả version trước/sau trong thời gian chuyển tiếp.
-5. Reconciliation/backfill nếu cần.
+1. Apply schema migration and verify **schema agreement**.
+2. Keep older consumers running cleanly against the updated schema.
+3. Enable producers to emit the new envelope.
+4. Have new consumers handle both old and new versions during the transition window.
+5. Run reconciliation/backfill if needed.
 
-Không giả định deploy application mới là đủ để mọi replica ngay lập tức hiểu schema thay đổi hoặc mọi message cũ đã biến mất.
+Never assume deploying a new app binary makes every replica immediately aware of schema changes or clears all older in-flight messages.
 
-### Hash, serialization và version
+### Hashing, Serialization, and Versions
 
-Nếu payload hash phụ thuộc representation, thay cách serialize có thể khiến cùng event có hash khác. Trong giao thức dedup, cần quy định:
+If payload hashes depend on wire representation, changing serialization can produce different hashes for the same event. In the dedup contract, specify:
 
-- Những trường nào nằm trong hash.
-- Encoding/number representation và thứ tự key.
-- Schema version có được đưa vào hash không.
-- Có xử lý canonicalization trước khi so sánh không.
-- Khi thiếu/trùng field thì hành động là gì.
+- Which fields enter the hash.
+- Encoding, numeric formatting, and key ordering.
+- Whether `schemaVersion` is hashed.
+- Canonicalization steps prior to comparison.
+- Behavior on missing or duplicate fields.
 
-Đây là phần của **event identity contract**, không chỉ một chi tiết thư viện JSON.
+This belongs to the **event identity contract**, not merely a JSON library detail.
 
-## 28. Phân vùng, batch và giới hạn tải khi tích hợp
+## 28. Partitioning, Batching, and Load Limits During Integration
 
-Cassandra mở rộng tốt khi workload phân phối đều và query theo partition key. Tích hợp với broker có thể **tập trung workload vào một số key nóng**:
+Cassandra scales smoothly when workloads distribute evenly and queries supply partition keys. Integrating with brokers can **concentrate load onto hot keys**:
 
 ```text
-1 triệu events/giây toàn hệ thống
-  không đồng nghĩa 1 triệu partition khác nhau
+1 million events/sec system-wide
+  does not mean 1 million distinct partitions
 
-Nếu 80% events thuộc một device/tenant lớn:
-  một partition/time bucket có thể thành hotspot
+If 80% of events come from one large device/tenant:
+  one partition/time bucket can become a hotspot
 ```
 
-### Những điểm phải đo
+### What to Measure
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 | --- | --- |
-| Partition key | Dữ liệu có phân phối đều theo token không? |
-| Bucket size | Một device/ngày chứa bao nhiêu row và tombstone? |
-| Broker partition key | Có vô tình đẩy tất cả event vào một message partition không? |
-| Consumer concurrency | Có quá nhiều write đến cùng một Cassandra partition? |
-| LWT | Có dùng IF NOT EXISTS trên từng event và chi phí Paxos tăng quá cao không? |
-| TTL | Dữ liệu hết hạn có tạo tombstone/read amplification? |
-| Payload size | Có đưa binary/JSON rất lớn vào mỗi write? |
-| Search bulk throughput | Có giới hạn batch size/refresh interval phù hợp không? |
-| Backpressure | Khi Cassandra chậm, consumer có giảm demand hoặc pause không? |
+| Partition key | Does data distribute evenly across the token ring? |
+| Bucket size | How many rows and tombstones accumulate per device/day? |
+| Broker partition key | Are all events accidentally funneling into one broker partition? |
+| Consumer concurrency | Are too many concurrent writes hitting the same Cassandra partition? |
+| LWT | Is `IF NOT EXISTS` on every event driving Paxos costs too high? |
+| TTL | Does expiring data cause excessive tombstones or read amplification? |
+| Payload size | Are huge binaries or JSON blobs written on every event? |
+| Search bulk throughput | Are batch sizes and refresh intervals tuned appropriately? |
+| Backpressure | When Cassandra slows down, do consumers reduce demand or pause? |
 
-### Batch không phải mẹo tăng throughput tổng quát
+### Batches Are Not a General Throughput Trick
 
-Cassandra `BATCH` chủ yếu có ngữ nghĩa nhóm mutations Cassandra; các batch nhiều partition lớn có thể tạo coordinator bottleneck và không làm network I/O tự nhiên biến mất.
+Cassandra `BATCH` primarily groups Cassandra mutations semantically; large multi-partition batches create coordinator bottlenecks without reducing actual network I/O.
 
-Không dùng:
+Avoid:
 
 ```sql
--- Ý tưởng sai: đưa hàng nghìn events ở nhiều partition
--- vào một BATCH khổng lồ chỉ để "nhanh hơn".
+-- Bad idea: stuffing thousands of cross-partition events
+-- into one giant BATCH just to go "faster."
 -- BEGIN BATCH
 --   INSERT INTO ...;
 --   INSERT INTO ...;
@@ -1449,24 +1449,24 @@ Không dùng:
 -- APPLY BATCH;
 ```
 
-Nếu cần throughput, ưu tiên prepared statements, batching ở tầng network/consumer một cách có kiểm soát, async concurrency phù hợp và schema theo đường ghi/đọc. Với search/object store cũng cần giới hạn batch size và deadline riêng.
+For throughput, favor prepared statements, controlled consumer/network batching, well-tuned async concurrency, and write/read-aligned schemas. Search and object stores also need their own batch caps and deadlines.
 
-### Backpressure từ consumer
+### Consumer Backpressure
 
-Khi Cassandra quá tải:
+When Cassandra is overloaded:
 
-- Giảm số request in-flight.
-- Điều tiết/pause consumer theo API framework tương ứng.
-- Tôn trọng deadline và retry budget.
-- Theo dõi consumer lag tăng.
-- Đừng ack message chưa xử lý chỉ để giải phóng queue.
-- Đừng để một tenant chiếm hết tài nguyên xử lý của các tenant còn lại.
+- Reduce in-flight requests.
+- Throttle/pause consumers using the framework's API.
+- Honor deadlines and retry budgets.
+- Monitor growing consumer lag.
+- Never ack unprocessed messages just to drain the queue.
+- Never let one noisy tenant starve processing capacity for other tenants.
 
-**Tăng concurrency vô hạn không khắc phục cluster chậm**; nó có thể làm timeout và số bản tin bị gửi lại tăng thêm.
+**Increasing concurrency indefinitely does not fix a slow cluster**; it amplifies timeouts and redeliveries.
 
-## 29. Bảo mật và quyền riêng tư xuyên hệ thống
+## 29. End-to-End Security and Privacy Across Systems
 
-Một event có thể xuất hiện trong:
+A single event can touch:
 
 ```text
 Broker topic
@@ -1479,22 +1479,22 @@ Logs, traces
 Backups / object storage
 ```
 
-Do đó, chính sách bảo mật/retention phải áp dụng **toàn hành trình**, không chỉ bảng Cassandra.
+Security and retention policies must therefore span **the entire journey**, not just Cassandra tables.
 
-### Những yêu cầu thực tế
+### Practical Requirements
 
-1. **Tenant isolation:** dùng tenant trong key/query và kiểm tra quyền cả ở consumer lẫn API đọc.
-2. **Credential separation:** tài khoản Cassandra/search/broker chỉ có quyền cần thiết.
-3. **Encryption:** TLS, encryption at rest và key management theo mức độ nhạy cảm.
-4. **Payload minimization:** không đưa thông tin nhạy cảm vào topic/search không cần thiết.
-5. **Log hygiene:** log event ID/correlation ID an toàn, tránh raw PII/token.
-6. **DLQ access control:** lỗi thường chứa dữ liệu gốc, không được xem là log công khai.
-7. **Retention:** TTL của Cassandra không tự xóa cùng dữ liệu trong broker, search, cache, archive và backup.
-8. **Deletion workflow:** khi có yêu cầu xóa, phải xác định các bản sao/derivatives cần xóa hoặc giữ theo quy định.
-9. **Schema validation:** không tin mọi payload từ broker; consumer vẫn xác thực nội dung/nguồn.
-10. **Idempotency key privacy:** event ID, actor/tenant ID có thể tiết lộ hoạt động; giới hạn nơi chia sẻ.
+1. **Tenant isolation:** include tenant in keys/queries and enforce authorization in both consumers and read APIs.
+2. **Credential separation:** grant Cassandra, search, and broker accounts only required privileges.
+3. **Encryption:** apply TLS, encryption at rest, and key management aligned with sensitivity.
+4. **Payload minimization:** avoid putting unnecessary sensitive fields into topics or search indexes.
+5. **Log hygiene:** log event/correlation IDs safely; keep raw PII and tokens out of logs.
+6. **DLQ access control:** failed messages often hold raw payloads; never treat DLQs like public logs.
+7. **Retention:** Cassandra TTL does not purge copies in brokers, search, caches, archives, or backups.
+8. **Deletion workflows:** on deletion requests, identify every copy and derivative to delete or retain per regulations.
+9. **Schema validation:** never blindly trust broker payloads; consumers still validate content and origin.
+10. **Idempotency key privacy:** event, actor, and tenant IDs can leak activity metadata; restrict exposure.
 
-### Một “DELETE” không tự lan truyền
+### A "DELETE" Does Not Propagate Automatically
 
 ```sql
 DELETE FROM device_events_by_id
@@ -1502,37 +1502,37 @@ WHERE tenant_id = ...
   AND event_id = ...;
 ```
 
-Câu DELETE ở Cassandra **không tự** xóa search document, Redis cache, object payload hoặc event đã lưu trong broker/archive. Nếu dữ liệu bị xóa theo yêu cầu, cần một **deletion event/workflow** rõ ràng, idempotent, có khả năng đối soát và chính sách bảo vệ để bản replay cũ không vô tình dựng lại dữ liệu đã xóa.
+Deleting from Cassandra **does not automatically** remove search documents, Redis cache entries, object payloads, or archived broker messages. Requested deletions need an explicit, idempotent, reconcilable **deletion event/workflow** plus replay guards so old replays never resurrect deleted records.
 
-### Tombstone và replay zombie
+### Tombstones and Replay Zombies
 
-Ở Cassandra, tombstone giúp biểu diễn xóa trong môi trường replication; `gc_grace_seconds`, repair và compaction ảnh hưởng vận hành. Ngoài ra còn có “zombie” ở **cấp ứng dụng**: một event cũ từ broker/search rebuild đưa dữ liệu trở lại sau khi workflow xóa đã hoàn tất.
+In Cassandra, tombstones represent deletes across replicas; `gc_grace_seconds`, repair, and compaction govern operations. There are also **application-level "zombies"**: older broker messages or search rebuilds resurrecting data after a deletion workflow completed.
 
-Cần có **deletion marker/generation/version policy** và quy tắc replay để quyết định có được dựng lại một entity hay không, không chỉ dựa vào việc event source hiện tại không trả row.
+Maintain **deletion markers, generations, or version policies** plus replay rules to decide whether an entity may be rebuilt, rather than relying solely on the absence of a source row.
 
-## 30. Quan sát pipeline từ đầu đến cuối
+## 30. End-to-End Pipeline Observability
 
-Một request có thể trả thành công nhanh nhưng search chậm 20 phút. Nếu chỉ theo dõi HTTP 2xx hoặc Cassandra write latency, vận hành sẽ không thấy dữ liệu bị trễ.
+An ingestion request might return quickly while search lags by 20 minutes. Monitoring only HTTP 2xx or Cassandra write latency hides delayed data.
 
-### Bộ metric tối thiểu
+### Minimum Metric Set
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Producer publish success/failure | Producer có đưa message vào broker được không? |
-| Consumer lag/backlog | Mức chậm của từng group/partition/tenant. |
-| End-to-end event latency | `projectedAt - receivedAt` hoặc watermark phù hợp. |
-| Cassandra write latency p50/p95/p99 | Chi phí ghi nguồn và projection. |
-| LWT applied=false ratio | Duplicate hợp lệ, conflict hoặc lỗi producer tạo ID. |
-| Search upsert/refresh lag | Độ trễ xuất hiện kết quả tìm kiếm. |
-| Retry attempts theo reason | Transient lỗi nào, có retry storm không? |
-| DLQ depth/oldest age | Poison message và backlog chưa xử lý. |
-| Reconciliation mismatch | Projection nào thiếu/sai so với nguồn. |
-| Unknown-outcome operations | Những ghi/publish timeout cần đối soát. |
-| Hot partitions/shards | Key nào khiến Cassandra hoặc broker nghẽn. |
-| Object orphan/pending count | Upload chưa được gắn metadata hoặc xác minh. |
-| Security/authz failures | Truy cập sai tenant hoặc sai quyền. |
+| Producer publish success/failure | Are producers successfully reaching the broker? |
+| Consumer lag/backlog | Lag per consumer group, partition, and tenant. |
+| End-to-end event latency | `projectedAt - receivedAt` or appropriate watermarks. |
+| Cassandra write latency p50/p95/p99 | Source and projection write costs. |
+| LWT `applied=false` ratio | Valid duplicates, conflicts, or producer ID bugs. |
+| Search upsert/refresh lag | Delay before events become searchable. |
+| Retry attempts by reason | Which transient errors occur; any retry storms? |
+| DLQ depth / oldest age | Poison messages and unresolved backlog. |
+| Reconciliation mismatches | Which projections diverge from the source. |
+| Unknown-outcome operations | Timed-out writes/publishes awaiting reconciliation. |
+| Hot partitions/shards | Keys throttling Cassandra or the broker. |
+| Orphan/pending object counts | Uploads lacking verified metadata. |
+| Security/authz failures | Cross-tenant attempts or invalid permissions. |
 
-### Trace theo event ID
+### Tracing by Event ID
 
 ```text
 eventId=E123
@@ -1553,194 +1553,194 @@ search.index           OK
 broker.ack             OK
 ```
 
-Đây là log minh họa, không phải dữ liệu từ hệ thống thực. Trong production, tránh log payload bí mật; dùng correlation ID và sampling để kiểm soát khối lượng.
+This is an illustrative trace, not production data. In production, keep sensitive payloads out of logs and use correlation IDs plus sampling to control volume.
 
-### Cảnh báo theo tác động
+### Impact-Based Alerting
 
-Nên cảnh báo không chỉ khi một node chết, mà khi:
+Alert not only when a node dies, but when:
 
-- Event chưa được xử lý sau deadline đã cam kết.
-- DLQ tuổi lớn hơn ngưỡng.
-- Projection mismatch kéo dài.
-- Unknown-outcome write không được giải quyết.
-- Search refresh lag làm API không đáp ứng SLA.
-- Reconciliation backlog tăng liên tục.
+- Events exceed committed processing deadlines.
+- DLQ message age crosses thresholds.
+- Projection mismatches persist.
+- Unknown-outcome writes remain unresolved.
+- Search refresh lag breaches API SLAs.
+- Reconciliation backlogs climb steadily.
 
-**Mục tiêu vận hành là bảo đảm hội tụ/khôi phục, không chỉ làm từng câu lệnh CQL trả thành công.**
+**Operational success means guaranteeing convergence and recovery, not merely getting individual CQL calls to succeed.**
 
-## 31. Kiểm thử integration và fault injection
+## 31. Integration Testing and Fault Injection
 
-Unit test các phép mapping/hash là cần thiết; nhưng những lỗi đáng sợ nhất xảy ra **giữa các hệ thống**. Nên có integration test với Cassandra, broker và một search client/test double có khả năng gây lỗi có kiểm soát.
+Unit testing mappers and hashes is necessary, yet the scariest failures occur **between systems**. Run integration tests with Cassandra, a broker, and a search client/test double capable of controlled fault injection.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Expected Verification |
 | --- | --- |
-| Một event hợp lệ | Source, timeline, search có cùng identity/content; ack sau cùng. |
-| Nhận cùng event hai lần | Không có duplicate source/search document, timeline không tạo hàng khác. |
-| Event ID trùng nhưng payload khác | Từ chối/quarantine; không ghi đè nguồn bất biến. |
-| Crash sau Cassandra source | Redelivery tiếp tục timeline/search, không bỏ qua toàn bộ do source đã có. |
-| Crash sau Cassandra timeline | Redelivery upsert an toàn rồi hoàn tất search. |
-| Crash sau search nhưng trước ack | Broker có thể redeliver; idempotent sinks giữ kết quả đúng. |
-| Broker publish đã nhận nhưng producer timeout | Có thể có duplicate; consumer dedup bằng event ID. |
-| Search timeout nhiều lần | Backoff/DLQ/reconciliation theo policy, không ack sớm rồi mất event. |
-| Schema version consumer không hỗ trợ | Quarantine rõ ràng, không retry bất tận chặn partition. |
-| Event v9 đến trước v8 | State projection không bị event v8 cũ ghi đè. |
-| Event thiếu version v8 rồi nhận v9 | Nếu cần tuần tự, gap được phát hiện và xử lý. |
-| Hết retention/dedup TTL rồi replay | Không khôi phục dữ liệu sai hoặc nhân đôi một ý định. |
-| Outbox relay crash sau publish | Có thể publish trùng; downstream vẫn đúng. |
-| Outbox publisher nhiều instance | Lease/claim không làm mất event và idempotency vẫn hoạt động. |
-| Cache invalidation race | API biết policy stale, dữ liệu được hội tụ lại. |
-| Object PUT thành công nhưng Cassandra metadata lỗi | Orphan được phát hiện và xử lý. |
-| Xóa dữ liệu rồi replay event cũ | Deletion policy ngăn dữ liệu tái xuất hiện trái phép. |
-| Multi-DC network partition | Consistency/routing đúng hợp đồng, không giả định local quorum toàn cầu. |
+| Single valid event | Source, timeline, and search share identical identity/content; acked last. |
+| Duplicate event delivery | No duplicate source or search document; timeline avoids extra rows. |
+| Duplicate event ID with different payload | Rejected/quarantined; immutable source untouched. |
+| Crash after Cassandra source | Redelivery completes timeline/search instead of skipping because source exists. |
+| Crash after Cassandra timeline | Redelivery safely upserts timeline and completes search. |
+| Crash after search before ack | Broker redelivers; idempotent sinks keep final state accurate. |
+| Broker accepted publish, producer timed out | Potential duplicate; consumer deduplicates via event ID. |
+| Repeated search timeouts | Backoff/DLQ/reconciliation per policy; never ack early and lose events. |
+| Unsupported schema version | Cleanly quarantined; never infinitely retried blocking the partition. |
+| Event v9 arrives before v8 | State projection is not overwritten by stale v8. |
+| Event v8 missing when v9 arrives | If strict sequence is required, gap is detected and handled. |
+| Replay after retention/dedup TTL expires | Does not resurrect invalid state or duplicate one intent. |
+| Outbox relay crashes after publish | May republish; downstream stays accurate. |
+| Multiple outbox publisher instances | Leases/claims drop zero events and idempotency holds. |
+| Cache invalidation race | API honors staleness policy; data reconverges. |
+| Object PUT succeeds, Cassandra metadata fails | Orphan detected and cleaned up or reconciled. |
+| Delete data then replay old event | Deletion policy blocks unauthorized resurrection. |
+| Multi-DC network partition | Consistency/routing follows contract without assuming global local quorum. |
 
-### Test redelivery điển hình
+### Typical Redelivery Test
 
 ```text
 Given:
-  event E có source record chưa tồn tại
+  event E has no source record yet
 
 Attempt 1:
-  ghi Cassandra source -> OK
-  ghi Cassandra timeline -> OK
-  search.upsert(E) -> ném lỗi
-  broker offset chưa được ack
+  write Cassandra source -> OK
+  write Cassandra timeline -> OK
+  search.upsert(E) -> throws error
+  broker offset not acked
 
 Attempt 2:
   Cassandra source IF NOT EXISTS -> applied=false
-  đọc hash -> khớp
-  ghi timeline cùng khóa -> OK
-  search.upsert cùng document ID -> OK
+  read hash -> matches
+  write timeline same key -> OK
+  search.upsert same document ID -> OK
   broker ack -> OK
 
 Then:
-  source có đúng một event ID E
-  timeline có một hàng cùng khóa sự kiện
-  search có một document với ID E
-  không phát side effect non-idempotent phụ
+  source has exactly one event ID E
+  timeline has one row for that event key
+  search has one document with ID E
+  no extra non-idempotent side effects emitted
 ```
 
-### Test timeout sau khi thao tác đã thành công
+### Testing Timeouts After an Operation Already Succeeded
 
-Một mock chỉ trả lỗi **trước khi làm gì** chưa mô phỏng đúng tình huống khó. Cần fault injection để:
+Mocks that fail **before doing work** miss the hardest failure mode. Use fault injection to:
 
-1. Cho hệ đích thực sự hoàn thành ghi.
-2. Chặn phản hồi về client.
-3. Buộc application xử lý unknown outcome.
-4. Quan sát retry/replay theo cùng event ID.
-5. Xác minh source/projection cuối cùng hội tụ.
+1. Let the target store finish writing.
+2. Drop the response back to the client.
+3. Force the application through unknown-outcome handling.
+4. Observe retries/replays with the same event ID.
+5. Verify source and projections eventually converge.
 
-Với LWT, timeout không tự là `applied=false`; với counter increment, thao tác lặp lại có thể cộng thừa. Test phải giữ **đúng ngữ nghĩa của từng loại ghi**.
+With LWT, timeouts do not equate to `applied=false`; with counter increments, retries can over-count. Tests must preserve **the true semantics of each write type**.
 
-### Test performance/retention
+### Performance and Retention Testing
 
-Ngoài chức năng, đo:
+Beyond functionality, measure:
 
-- Consumer lag khi Cassandra chậm.
-- p99 latency với partition lớn, tombstone và số lần retry cao.
-- Chi phí source LWT ở QPS thực tế.
-- Fan-out search/object store theo concurrency.
-- Khả năng relay quét outbox nhiều hàng PUBLISHED.
-- Trạng thái GC/compaction/repair khi TTL nhiều.
-- Rebuild một khoảng dữ liệu lớn mà không gây quá tải cụm production.
+- Consumer lag when Cassandra slows down.
+- p99 latency under large partitions, tombstones, and high retry rates.
+- Source LWT cost at production-like QPS.
+- Search/object-store fan-out under concurrency.
+- Outbox relay scan efficiency across many PUBLISHED rows.
+- GC/compaction/repair behavior under heavy TTL churn.
+- Large historical rebuilds without overloading production clusters.
 
-Không chạy fault injection hay xóa/migration thử nghiệm trên dữ liệu production.
+Never run fault injection or experimental deletes/migrations on production data.
 
-## 32. Chọn kiến trúc theo yêu cầu
+## 32. Choosing an Architecture by Requirements
 
-| Yêu cầu chính | Mẫu nên đánh giá | Điều bắt buộc làm rõ |
+| Core Requirement | Pattern to Evaluate | Must Explicitly Clarify |
 | --- | --- | --- |
-| Dòng event vào tốc độ cao, downstream bất đồng bộ | Broker-first, Cassandra event source + projections. | Retention, ack, idempotency, lag. |
-| API phải ghi sự kiện vào Cassandra trước khi publish | Cassandra-first với event/outbox là nguồn đầu vào. | Ranh giới commit một mutation, relay/query bucket, duplicate publish. |
-| Ứng dụng có bảng Cassandra hiện hữu cần đẩy sang search | CDC hoặc pipeline rebuild/catch-up. | Connector support/version, checkpoint, snapshot gap. |
-| Dashboard tìm kiếm nhiều điều kiện | Search projection từ event source. | Refresh lag, rebuild, quyền tenant. |
-| Cache giảm latency | Cache-aside/invalidation qua event. | Staleness, race, TTL và read-your-writes. |
-| File/payload lớn | Object store + metadata Cassandra. | Orphan/dangling pointer, checksum, retention. |
-| Giữ hàng/thanh toán nhiều dịch vụ | Saga/workflow với idempotency và compensation. | Không có rollback chung, unknown outcome, audit. |
-| Quota nghiêm ngặt | Regular state + LWT hoặc hệ thống điều phối phù hợp. | Version, contention, timeout và tất cả writer. |
+| High-throughput event ingestion, async downstream | Broker-first, Cassandra event source + projections. | Retention, acks, idempotency, lag. |
+| API must persist event in Cassandra before publishing | Cassandra-first with event/outbox as entry source. | Single-mutation commit boundary, relay/query buckets, duplicate publishes. |
+| Sync existing Cassandra tables to search | CDC or rebuild/catch-up pipeline. | Connector support/version, checkpoints, snapshot gaps. |
+| Multi-criteria search dashboard | Search projection from event source. | Refresh lag, rebuilds, tenant permissions. |
+| Cache to reduce latency | Cache-aside / event-driven invalidation. | Staleness, races, TTL, read-your-writes. |
+| Large files/payloads | Object store + Cassandra metadata. | Orphans/dangling pointers, checksums, retention. |
+| Multi-service reservations/payments | Saga/workflow with idempotency and compensation. | No shared rollback, unknown outcomes, auditing. |
+| Strict quotas | Regular state + LWT or dedicated coordinator. | Versioning, contention, timeouts, all writers. |
 
-### Checklist ra quyết định
+### Decision Checklist
 
-1. **Nguồn sự thật** là Cassandra, broker hay một event ledger khác?
-2. Hợp đồng API là đồng bộ hoàn toàn hay chấp nhận kết quả `202 Accepted/PENDING`?
-3. ID nào bền qua mọi retry và có scope theo tenant không?
-4. Nếu một bước thành công rồi bước kế thất bại, hệ thống tiếp tục thế nào?
-5. Consumer có idempotent với cả Cassandra, search và side effect không?
-6. Có cách phát hiện duplicate payload **mâu thuẫn** hay chỉ thấy cùng key là bỏ qua?
-7. Có cần thứ tự theo aggregate và nguồn tạo version đáng tin không?
-8. TTL/retention của source, broker, DLQ, cache và archive có tương thích replay không?
-9. Rebuild source/projection bằng đường truy vấn hoặc export nào?
-10. Mức consistency/topology đa DC có được kiểm thử cùng broker/search không?
-11. Observability có theo dõi lag, mismatch, unknown outcome và DLQ tuổi lớn không?
-12. Có integration test cho crash trước/sau **từng** side effect không?
+1. Is the **source of truth** Cassandra, the broker, or another event ledger?
+2. Is the API contract strictly synchronous or does it accept `202 Accepted/PENDING`?
+3. Which ID stays immutable across retries, and is it scoped by tenant?
+4. When one step succeeds and the next fails, how does the system resume?
+5. Is the consumer idempotent across Cassandra, search, and side effects?
+6. Can you detect **conflicting** duplicate payloads rather than blindly skipping matching keys?
+7. Do you need per-aggregate ordering and a trusted version source?
+8. Are TTLs/retentions across source, broker, DLQ, cache, and archives compatible with replay?
+9. Which query path or export powers source/projection rebuilds?
+10. Have multi-DC consistency and topology been tested alongside the broker and search?
+11. Does observability track lag, mismatches, unknown outcomes, and DLQ age?
+12. Do integration tests inject crashes before and after **every** side effect?
 
-## 33. Bài tập vận dụng
+## 33. Practice Exercises
 
-**Câu 1 — Dual write.** API viết Cassandra thành công rồi crash trước khi publish message. Vì sao tăng consistency level của Cassandra lên QUORUM không sửa được vấn đề?
+**Question 1 — Dual Write.** An API writes to Cassandra successfully and crashes before publishing a message. Why doesn't raising Cassandra consistency to QUORUM fix this?
 
-**Gợi ý:** QUORUM chỉ điều chỉnh xác nhận trong Cassandra. Nó không khiến broker tham gia cùng transaction; cần outbox/event nguồn có thể relay hoặc workflow tương đương.
+**Hint:** QUORUM only governs replica acks inside Cassandra. It never enrolls the broker in a shared transaction; you need a relayable outbox/source event or equivalent workflow.
 
-**Câu 2 — Redelivery.** Consumer nhận event E lần đầu, tạo source xong nhưng search thất bại. Lần hai source LWT trả `[applied]=false`. Có được ack ngay không?
+**Question 2 — Redelivery.** A consumer receives event E for the first time, writes the source, and search fails. On retry, the source LWT returns `[applied]=false`. Should it ack immediately?
 
-**Gợi ý:** Không. Phải xác minh record trùng hợp lệ rồi **tiếp tục bảo đảm các projections còn thiếu**.
+**Hint:** No. Verify the matching duplicate record and **continue ensuring missing projections are updated**.
 
-**Câu 3 — Consumer ack.** Vì sao ack broker ngay sau khi bắt đầu một Mono bằng `subscribe()` là nguy hiểm?
+**Question 3 — Consumer Ack.** Why is acking a broker right after calling `subscribe()` on a `Mono` dangerous?
 
-**Gợi ý:** Write có thể còn đang chạy hoặc lỗi sau khi ack; message không còn được theo dõi để retry theo contract. Cần compose/chờ kết quả qua API listener phù hợp.
+**Hint:** The write may still be running or fail after acking; the message is no longer tracked for retry per contract. Compose and await completion via appropriate listener APIs.
 
-**Câu 4 — Outbox.** Relay publish một event thành công nhưng mất kết nối trước khi mark PUBLISHED. Lúc chạy lại nó có thể publish lần nữa không?
+**Question 4 — Outbox.** A relay publishes an event successfully then loses connectivity before marking PUBLISHED. On restart, could it publish again?
 
-**Gợi ý:** Có. Broker không tham gia cùng Cassandra update; downstream phải dedup/idempotent.
+**Hint:** Yes. The broker is not part of the Cassandra update; downstream must deduplicate and remain idempotent.
 
-**Câu 5 — TTL.** Source event có TTL 7 ngày, broker lưu message 30 ngày. Khi replay event ngày thứ 20, nguy cơ gì xảy ra?
+**Question 5 — TTL.** Source events have a 7-day TTL while the broker retains messages for 30 days. When replaying an event on day 20, what risk occurs?
 
-**Gợi ý:** Dedup record có thể đã hết hạn; event cũ được coi là mới. Cần retention/dedup horizon hoặc policy replay riêng.
+**Hint:** The dedup record may have expired, making the old event look brand new. Align retention/dedup horizons or enforce separate replay policies.
 
-**Câu 6 — Ordering.** Search state đang ở version 9, consumer nhận event version 8 đến muộn. Có nên upsert nó bằng timestamp hiện tại?
+**Question 6 — Ordering.** Search state is at version 9 when the consumer receives a late event for version 8. Should it upsert using the current timestamp?
 
-**Gợi ý:** Không, vì có thể ghi đè trạng thái mới. Dùng version/guard hoặc index version strategy phù hợp.
+**Hint:** No, as that could overwrite newer state. Use version guards or appropriate index versioning strategies.
 
-**Câu 7 — Cassandra query design.** Cần tìm tất cả outbox có `delivery_state='PENDING'` nhưng cột đó không thuộc khóa/index. Có nên dùng `ALLOW FILTERING` toàn cụm làm đường poll mặc định?
+**Question 7 — Cassandra Query Design.** You need all outbox rows with `delivery_state='PENDING'`, yet that column is neither in the key nor indexed. Should you use cluster-wide `ALLOW FILTERING` as the default polling query?
 
-**Gợi ý:** Không. Thiết kế bucket/shard, checkpoint/worklist hoặc cân nhắc broker/CDC.
+**Hint:** No. Design buckets/shards, checkpoints/worklists, or consider broker/CDC alternatives.
 
-**Câu 8 — Search.** Cassandra đã có event nhưng search chưa thấy. Có thể kết luận event chưa được lưu không?
+**Question 8 — Search.** Cassandra holds an event, yet search does not find it. Can we conclude the event was never stored?
 
-**Gợi ý:** Không. Search là projection eventually consistent; kiểm tra event source theo ID và lag/reconciliation.
+**Hint:** No. Search is an eventually consistent projection; check the event source by ID, plus lag and reconciliation metrics.
 
-**Câu 9 — Cache.** Writer xóa cache sau khi ghi Cassandra; reader đang đọc giá trị cũ có thể ghi lại cache sau đó không?
+**Question 9 — Cache.** A writer deletes cache after writing Cassandra; can a reader concurrently reading stale data repopulate the cache afterward?
 
-**Gợi ý:** Có. Đây là invalidation race; cần TTL/version hoặc chiến lược chống stale phù hợp.
+**Hint:** Yes. That is an invalidation race; use short TTLs, versioning, or suitable anti-staleness strategies.
 
-**Câu 10 — Object storage.** Upload object thành công nhưng insert metadata Cassandra lỗi. Đã có cách rollback tự động chưa?
+**Question 10 — Object Storage.** Object upload succeeds, then inserting Cassandra metadata fails. Is there automatic rollback?
 
-**Gợi ý:** Chưa. Cần orphan detection, cleanup/retry và object key ổn định.
+**Hint:** No. You need orphan detection, cleanup/retry, and deterministic object keys.
 
-**Câu 11 — Transaction.** Kafka transaction được bật. Có thể kết luận Kafka + Cassandra + search đã commit cùng nhau không?
+**Question 11 — Transactions.** Kafka transactions are enabled. Can we conclude Kafka, Cassandra, and search commit together?
 
-**Gợi ý:** Không. Ranh giới transaction Kafka không tự bao gồm Cassandra/search.
+**Hint:** No. Kafka's transaction boundary does not span Cassandra or search.
 
-**Câu 12 — Exactly-once.** Consumer nhận message đúng một lần trong test happy-path. Điều đó đã chứng minh hiệu ứng exactly-once chưa?
+**Question 12 — Exactly-Once.** A consumer receives a message once in a happy-path test. Does that prove an exactly-once effect?
 
-**Gợi ý:** Không. Phải test crash, redelivery, timeout sau ghi, duplicate và các bước partial failure.
+**Hint:** No. You must test crashes, redeliveries, post-write timeouts, duplicates, and partial failures.
 
-**Câu 13 — DLQ.** Message sai schema bị retry vô hạn, chặn hàng nghìn message hợp lệ. Cần làm gì?
+**Question 13 — DLQ.** A malformed-schema message retries endlessly, blocking thousands of valid messages. What should be done?
 
-**Gợi ý:** Phân loại permanent error, đưa vào quarantine/DLQ có theo dõi và replay sau khi sửa, không ack rồi âm thầm bỏ mất.
+**Hint:** Classify permanent errors, route to a monitored quarantine/DLQ, and replay after fixing—never ack and silently discard.
 
-**Câu 14 — Multi-tenant.** Search document ID chỉ dùng `eventId` trong khi event ID chỉ duy nhất trong tenant. Rủi ro?
+**Question 14 — Multi-Tenant.** Search document IDs use only `eventId`, while event IDs are unique only within a tenant. What is the risk?
 
-**Gợi ý:** Document giữa hai tenant có thể va chạm. Dùng identity có scope tenant và kiểm tra quyền index/search.
+**Hint:** Documents across two tenants can collide. Use tenant-scoped identities and enforce index/search authorization.
 
-**Câu 15 — Reconciliation.** Cassandra và search đều có 100 record. Có đủ để khẳng định đồng bộ hoàn toàn không?
+**Question 15 — Reconciliation.** Both Cassandra and search report 100 records. Is that enough to guarantee full synchronization?
 
-**Gợi ý:** Không. Cần so identity/hash/version; hai tập cùng số lượng vẫn có thể khác phần tử.
+**Hint:** No. Compare identities/hashes/versions; two sets of equal size can still contain different items.
 
-## Tổng kết
+## Summary
 
-**Phối hợp Cassandra với hàng đợi hoặc hệ lưu trữ khác là bài toán thiết kế giao thức phân tán, không chỉ là gọi thêm một API sau `repository.save()`.** Cassandra, broker, search, cache và object store có ranh giới xác nhận, consistency, retry và retention riêng. Không được coi `BATCH`, LWT hoặc broker transaction là một transaction ACID chung xuyên mọi thành phần.
+**Coordinating Cassandra with queues or other storage systems is a distributed protocol design problem, not just calling another API after `repository.save()`.** Cassandra, brokers, search engines, caches, and object stores each have separate acknowledgment boundaries, consistency models, retry behaviors, and retention rules. Never treat `BATCH`, LWT, or broker transactions as a shared cross-system ACID transaction.
 
-Hai kiến trúc chủ đạo là **broker-first** (consumer ghi event source và các projections rồi ack) và **Cassandra-first/outbox** (lưu một event/ý định có thẩm quyền, relay phát ra broker). Cả hai phải chấp nhận các tình huống crash, redelivery và **kết quả chưa rõ sau timeout**. Muốn dữ liệu hội tụ, cần **event ID ổn định, xác minh duplicate, projection idempotent, chính sách thứ tự/version, retry có giới hạn, DLQ và reconciliation**; không được dùng một dấu `[applied]=false` của source để kết luận mọi downstream đã xong.
+The two dominant architectures are **broker-first** (consumers write the event source and projections, then ack) and **Cassandra-first/outbox** (persist an authoritative event/intent, and relays publish to the broker). Both must embrace crashes, redeliveries, and **indeterminate outcomes after timeouts**. Convergence requires **stable event IDs, duplicate verification, idempotent projections, ordering/version policies, bounded retries, DLQs, and reconciliation**—never treating `[applied]=false` on the source as proof that every downstream store finished.
 
-Trong module `SPRING_DATA_CASSANDRA`, hãy giữ thiết kế **query-driven Cassandra**: partition key đầy đủ, bucket/shard hợp lý, hạn chế scan và LWT ở nơi cần thiết; sử dụng repository/`CassandraTemplate` cho entity mapping và prepared CQL/`CqlSession` khi cần kiểm soát IF/result/consistency. Kết hợp cùng giám sát lag, test crash từng bước, bảo mật tenant, TTL/retention và quy trình rebuild. Đó là nền tảng để nhiều hệ thống cùng phục vụ một sản phẩm mà vẫn phục hồi được khi bất kỳ thành phần nào gặp sự cố.
+In the `SPRING_DATA_CASSANDRA` module, keep designs **query-driven in Cassandra**: complete partition keys, sensible buckets/shards, minimal scans, and LWT only where needed; use repositories/`CassandraTemplate` for entity mapping and prepared CQL/`CqlSession` when explicit `IF`/result/consistency control is required. Pair that with lag monitoring, step-by-step crash tests, tenant security, aligned TTL/retention, and rebuild procedures so multiple systems serve one product reliably and recover cleanly when any component fails.

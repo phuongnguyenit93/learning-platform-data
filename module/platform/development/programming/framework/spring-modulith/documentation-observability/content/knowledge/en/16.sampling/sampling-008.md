@@ -1,8 +1,8 @@
-# Đồng nhất sampling giữa các service
+# Consistent Sampling Across Services
 
-## 1. Vì sao sampling phải được xem trên toàn trace?
+## 1. Why Must Sampling Be Considered Across the Entire Trace?
 
-Một request tạo đơn hàng có thể đi qua nhiều service:
+An order-creation request may pass through multiple services:
 
 ```text
 Client
@@ -12,124 +12,124 @@ Client
               └─ notification-service
 ```
 
-Nếu mỗi service tự quyết định lấy mẫu độc lập, backend tracing có thể chỉ nhận được một phần hành trình. Ví dụ, `order-service` ghi span nhưng `payment-service` loại span; hoặc service cuối lại ghi một span không có cha trong trace đang xem. Khi đó, người vận hành nhìn thấy các đoạn rời rạc và dễ kết luận sai về thời gian, lỗi hoặc quan hệ giữa các service.
+If each service decides sampling independently, the tracing backend might receive only a fragment of the journey. For example, `order-service` records spans while `payment-service` drops them; or the final service records a span with no parent in the trace being viewed. Operators then see disconnected fragments and can easily draw wrong conclusions about timing, errors, or service relationships.
 
-**Đồng nhất sampling giữa các service** có nghĩa là các service phối hợp theo cùng một quyết định lấy mẫu của trace, để những span thuộc một hành trình được ghi nhận nhất quán. Cốt lõi là: **service khởi tạo trace quyết định sampling ở root; các service downstream phải tôn trọng quyết định được truyền qua trace context**, trừ khi hệ thống chủ động áp dụng một kiến trúc sampling khác như tail-based sampling.
+**Consistent sampling across services** means services coordinate around the same trace-level sampling decision so that spans belonging to one journey are recorded consistently. The core principle is: **the service initiating the trace decides sampling at the root; downstream services must respect the decision propagated via trace context**, unless the system deliberately adopts another sampling architecture such as tail-based sampling.
 
-Bài thuộc chương **Sampling** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module học cách dùng Spring Modulith tạo tài liệu ranh giới application module và quan sát tương tác trong Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation. Bài này mở rộng góc nhìn từ một service sang toàn bộ đường đi của trace phân tán.
+This lesson belongs to the **Sampling** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. The module teaches how to use Spring Modulith to document application module boundaries and observe interactions in Spring Boot via the module graph, Actuator, event metrics, tracing, and context propagation. This lesson widens the lens from a single service to the entire path of a distributed trace.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt root sampling với quyết định sampling được kế thừa từ remote parent.
-2. Hiểu sampled flag trong W3C Trace Context và B3.
-3. Cấu hình Spring Boot để các service thống nhất định dạng propagation và chính sách lấy mẫu.
-4. Phân biệt head sampling và tail sampling, biết điều kiện để tail sampler nhận đủ span.
-5. Kiểm chứng trace xuyên nhiều service và tìm nguyên nhân khi trace bị thiếu một phần.
-6. Phân biệt sampling của trace với metrics tổng hợp của Spring Modulith.
+1. Distinguish root sampling from sampling decisions inherited from a remote parent.
+2. Understand the sampled flag in W3C Trace Context and B3.
+3. Configure Spring Boot so services share propagation formats and sampling policies.
+4. Distinguish head sampling and tail sampling, and know the prerequisites for a tail sampler to receive complete spans.
+5. Verify traces across multiple services and diagnose why a trace is partially missing.
+6. Distinguish trace sampling from Spring Modulith aggregate metrics.
 
-## 2. Root sampling và quyết định của các service downstream
+## 2. Root Sampling and Downstream Service Decisions
 
-### 2.1. Trace có một quyết định lấy mẫu ở điểm bắt đầu
+### 2.1. A Trace Has One Sampling Decision at Its Entry Point
 
-Khi request đi vào hệ thống mà chưa có trace context, service đầu tiên tạo một trace mới và tạo root span. Sampler quyết định trace này có được ghi nhận hay không dựa trên chính sách cấu hình, ví dụ xác suất 10% hoặc 20%.
+When a request enters the system with no existing trace context, the first service starts a new trace and creates the root span. The sampler decides whether to record this trace according to configured policy, such as a 10% or 20% probability.
 
-Nếu trace được lấy mẫu, các span được ghi nhận và có thể xuất tới backend. Nếu không được lấy mẫu, instrumentation vẫn có thể duy trì một context không ghi span để truyền quyết định cho các service sau, tùy tracer/bridge.
+If the trace is sampled, spans are recorded and eligible for export to the backend. If not sampled, instrumentation may still maintain a non-recording context to pass the decision onward to downstream services, depending on the tracer/bridge.
 
-Khi request đi tới service tiếp theo, header propagation mang trace ID, parent span ID và trạng thái sampled. Service downstream cần **kế thừa quyết định của parent** thay vì tung một lần lấy mẫu độc lập cho mỗi hop.
+When the request calls the next service, propagation headers carry the trace ID, parent span ID, and sampled state. The downstream service must **inherit the parent's decision** rather than rolling an independent sampling check at every hop.
 
 ```mermaid
 flowchart TD
-    A["Request vào order-service"] --> B["Không có parent: tạo root span"]
-    B --> C{"Root sampler quyết định"}
-    C -- "Sampled" --> D["Ghi nhận và export span"]
-    C -- "Not sampled" --> E["Không ghi span"]
-    D --> F["Gửi trace context qua HTTP"]
-    E --> G["Gửi context không sampled"]
-    F --> H["payment-service kế thừa quyết định"]
-    G --> I["payment-service tiếp tục không sampled"]
+    A["Request enters order-service"] --> B["No parent: create root span"]
+    B --> C{"Root sampler decides"}
+    C -- "Sampled" --> D["Record and export span"]
+    C -- "Not sampled" --> E["Do not record span"]
+    D --> F["Send trace context via HTTP"]
+    E --> G["Send unsampled context"]
+    F --> H["payment-service inherits decision"]
+    G --> I["payment-service stays unsampled"]
 ```
 
-Điều này giúp một trace không bị chia thành các phần ngẫu nhiên chỉ vì nó đi qua nhiều service.
+This prevents a trace from breaking into arbitrary pieces simply because it traverses multiple services.
 
-### 2.2. Parent-based sampling
+### 2.2. Parent-Based Sampling
 
-Một **parent-based sampler** xử lý hai trường hợp:
+A **parent-based sampler** handles two cases:
 
-- Nếu span đang tạo có parent (local hoặc remote), sampler kế thừa quyết định sampled/not-sampled của parent.
-- Nếu không có parent, sampler gốc (*root sampler*) mới áp dụng xác suất hoặc quy tắc chọn mẫu.
+- If the span being created has a parent (local or remote), the sampler inherits the parent's sampled/not-sampled decision.
+- If there is no parent, the root sampler (*root sampler*) applies the configured probability or selection rule.
 
-Với OpenTelemetry, đây là vai trò của `ParentBased` kết hợp một root sampler như `TraceIdRatioBased`. Với Brave, các span con thông thường kế thừa quyết định sampling của trace đã tồn tại. Khi dùng Micrometer Tracing, cần kiểm tra bridge/tracer và sampler thực tế của phiên bản Spring Boot; nếu thay bằng custom sampler, bảo đảm nó không tự ý ghi đè quyết định remote parent.
+With OpenTelemetry, this is the role of `ParentBased` paired with a root sampler such as `TraceIdRatioBased`. With Brave, child spans normally inherit the existing trace's sampling decision. When using Micrometer Tracing, check the actual bridge/tracer and sampler for your Spring Boot version; if replacing with a custom sampler, ensure it does not arbitrarily override remote parent decisions.
 
-**Không nên cấu hình mỗi service thành một root sampler độc lập cho mọi request**, vì request downstream đã có parent. Nếu service B nhận một trace chưa sampled nhưng tự quyết định sampled theo xác suất riêng, backend có thể nhận span của B mà không có phần đầu trace. Nếu B nhận trace sampled nhưng lại loại span, trace bị khuyết ở giữa.
+**Do not configure every service as an independent root sampler for every request**, because downstream requests already have parents. If service B receives an unsampled trace yet decides to sample independently by probability, the backend might receive B's span without the beginning of the trace. If B receives a sampled trace yet drops its span, the trace ends up with a hole in the middle.
 
-### 2.3. Có cần cùng một sampling probability ở mọi service?
+### 2.3. Must Every Service Have the Exact Same Sampling Probability?
 
-Đặt cùng một xác suất root sampling giữa các service giúp chính sách dễ hiểu và nhất quán khi request có thể bắt đầu ở bất kỳ service nào. Tuy nhiên, điều quan trọng hơn là **các service downstream phải tôn trọng quyết định parent**.
+Setting the same root sampling probability across services keeps policies easy to understand and consistent when requests can enter at any service. However, what matters even more is that **downstream services respect the parent decision**.
 
-Ví dụ:
+For example:
 
-| Service | Xác suất root sampling | Vai trò trong request |
+| Service | Root sampling probability | Role in request |
 | --- | ---: | --- |
-| `order-service` | 20% | Thường là entry point |
-| `payment-service` | 20% | Downstream, kế thừa parent |
-| `fraud-service` | 20% | Downstream, kế thừa parent |
+| `order-service` | 20% | Typical entry point |
+| `payment-service` | 20% | Downstream, inherits parent |
+| `fraud-service` | 20% | Downstream, inherits parent |
 
-Khi một request có root ở `order-service`, xác suất 20% của payment và fraud không nên được áp dụng lại cho trace đó. Chúng phải theo sampled flag được truyền đến. Xác suất riêng của chúng chỉ áp dụng khi chúng nhận một request mới **không có parent context** và tự tạo root trace.
+When a request originates at `order-service`, the 20% probabilities on payment and fraud should not be re-rolled for that trace. They must follow the incoming sampled flag. Their own probability applies only when they receive a new request **without a parent context** and start a root trace themselves.
 
-Do đó, “đồng nhất” không chỉ là sao chép cùng một con số vào YAML; còn cần tương thích propagation format, parent-based behavior, sampler và cách exporter hoạt động.
+Hence, "consistency" is not just copying the same number into YAML; it also requires compatible propagation formats, parent-based behavior, samplers, and exporter behavior.
 
-## 3. Sampled flag được truyền qua HTTP như thế nào?
+## 3. How Is the Sampled Flag Propagated Over HTTP?
 
 ### 3.1. W3C Trace Context
 
-Với W3C, header `traceparent` có cấu trúc:
+With W3C, the `traceparent` header has the structure:
 
 ```text
 traceparent: 00-{trace-id}-{parent-id}-{trace-flags}
 ```
 
-Trong version `00`, bit thấp nhất của `trace-flags` là sampled flag:
+In version `00`, the lowest bit of `trace-flags` is the sampled flag:
 
-| Giá trị flags | Diễn giải thông thường |
+| Flags value | Typical interpretation |
 | --- | --- |
-| `01` | Sampled bit được bật |
-| `00` | Sampled bit không được bật |
+| `01` | Sampled bit is set |
+| `00` | Sampled bit is unset |
 
-Ví dụ:
+Example:
 
 ```http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-Service nhận đọc header bằng propagator, tạo span mới với cùng trace ID và parent ID trỏ về span gửi. Khi service nhận tiếp tục gọi service khác, nó inject context của span hiện tại vào request kế tiếp.
+The receiving service reads the header via its propagator, creates a new span sharing the trace ID, and points parent ID to the sender's span. When the receiving service calls another service, it injects the current span's context into the next request.
 
-Không tự chỉnh sampled flag bằng cách nối chuỗi header. Tracer/propagator phải quản lý trace context, vì sampled flag chỉ là một phần của context và cần nhất quán với trạng thái recording của SDK.
+Do not manually tweak the sampled flag by string-concatenating headers. The tracer/propagator must manage trace context because the sampled flag is part of the context and must stay consistent with the SDK's recording state.
 
-### 3.2. B3 propagation
+### 3.2. B3 Propagation
 
-B3 có thể dùng một header tổng hợp `b3` hoặc nhiều header như `X-B3-TraceId`, `X-B3-SpanId`, `X-B3-Sampled`. Quyết định lấy mẫu được truyền bằng trường sampled/debug tương ứng.
+B3 can use a single combined header `b3` or multiple headers such as `X-B3-TraceId`, `X-B3-SpanId`, and `X-B3-Sampled`. The sampling decision is carried via the corresponding sampled/debug field.
 
-Các service cần thống nhất cách consume/produce B3. Không giả định B3 single và B3 multi luôn được xử lý giống hệt trong mọi gateway hoặc thư viện cũ; hãy kiểm tra định dạng thực tế qua từng hop.
+Services must agree on how B3 is consumed/produced. Never assume single-header B3 and multi-header B3 are handled identically across every gateway or legacy library; verify actual formats at each hop.
 
-### 3.3. Trace ID giống nhau chưa đủ chứng minh sampling nhất quán
+### 3.3. Identical Trace IDs Alone Do Not Prove Consistent Sampling
 
-Khi kiểm tra, cần nhìn đồng thời:
+When checking, inspect all of the following together:
 
-- Trace ID có giống nhau giữa các service không?
-- Mỗi service có tạo span ID riêng không?
-- Parent span ID có trỏ đúng về client/server span trước đó không?
-- Sampled flag có được giữ đúng theo quyết định root không?
-- Span có được export thành công tới backend không?
+- Is the trace ID identical across services?
+- Does each service create its own span ID?
+- Does the parent span ID point accurately to the preceding client/server span?
+- Is the sampled flag preserved per the root decision?
+- Are spans exported successfully to the backend?
 
-Một request có thể giữ cùng trace ID nhưng thiếu span ở một service vì sampler loại span, instrumentation không hoạt động hoặc exporter lỗi. Cũng có thể span đã được ghi nhưng backend chưa nhận do transport/export lỗi. Phải tách các trường hợp này khi điều tra.
+A request can keep the same trace ID yet still miss a span in one service if a sampler dropped it, instrumentation was inactive, or the exporter failed. Or the span was recorded yet never reached the backend due to transport/export errors. Separate these cases during investigation.
 
-## 4. Cấu hình Spring Boot đồng nhất giữa các service
+## 4. Uniform Spring Boot Configuration Across Services
 
-### 4.1. Dùng cùng propagation format
+### 4.1. Use the Same Propagation Format
 
-Nếu toàn bộ service mới đều hỗ trợ W3C, nên chọn W3C làm định dạng produce chung và bảo đảm các service consume W3C. Spring Boot hiện hành mặc định produce W3C và có thể consume W3C, B3, B3 multi-header; khi muốn chính sách rõ ràng, có thể cấu hình tường minh.
+If all newer services support W3C, standardize on W3C as the produced format and ensure services consume W3C. Current Spring Boot defaults to producing W3C and can consume W3C, B3, and B3 multi-header; when an explicit policy is desired, configure it directly.
 
-Ví dụ `application.yml` giống nhau về chính sách trên từng service:
+Example `application.yml` with an identical policy on each service:
 
 ```yaml
 management:
@@ -141,13 +141,13 @@ management:
         - W3C
 ```
 
-Đây là cấu hình cho hệ thống mà tất cả service và gateway đã thống nhất W3C. Nếu phải tiếp nhận request từ service legacy dùng B3, bổ sung B3 vào danh sách consume của service cần tương thích; vẫn có thể giữ W3C làm định dạng produce chuẩn.
+This configuration fits a system where all services and gateways standardize on W3C. If a service must accept requests from a legacy B3 service, add B3 to the consume list of the integrating service; you can still keep W3C as the standard produce format.
 
-Không cấu hình service A chỉ produce B3 nhưng service B chỉ consume W3C. Nếu gateway không chuyển đổi, downstream có thể không nhận được parent context và tạo trace mới.
+Never configure service A to produce only B3 while service B consumes only W3C. Unless a gateway translates formats, downstream will fail to extract parent context and will start a new trace.
 
-### 4.2. Đồng nhất xác suất root sampling
+### 4.2. Standardize Root Sampling Probability
 
-Ví dụ cho môi trường staging, chọn 20% root traces:
+Example for staging, selecting 20% of root traces:
 
 ```yaml
 spring:
@@ -165,7 +165,7 @@ management:
         - W3C
 ```
 
-Ở `payment-service` và `fraud-service`, cấu hình cùng xác suất root nếu chúng có thể nhận request độc lập từ bên ngoài:
+In `payment-service` and `fraud-service`, configure the same root probability if they can receive independent external requests:
 
 ```yaml
 spring:
@@ -183,67 +183,67 @@ management:
         - W3C
 ```
 
-`sampling.probability` trong Spring Boot là xác suất lấy mẫu, không phải giới hạn số span hoặc tỷ lệ phần trăm đảm bảo chính xác trong từng phút. Ví dụ 0.2 nghĩa là sampler được cấu hình để chọn khoảng 20% trace gốc theo thuật toán của tracer. Trong một cửa sổ ngắn, tỷ lệ quan sát có thể cao hoặc thấp hơn đáng kể.
+`sampling.probability` in Spring Boot is a sampling probability, not a span count cap or a guaranteed exact per-minute percentage. For instance, 0.2 means the sampler is configured to pick roughly 20% of root traces according to the tracer's algorithm. Over a short window, observed ratios can be noticeably higher or lower.
 
-Spring Boot mặc định sampling probability thường là **0.1 (10%)**. Không dựa vào giá trị mặc định nếu các service chạy khác phiên bản hoặc có custom sampler; ghi rõ chính sách mong muốn và kiểm tra cấu hình hiệu lực.
+Spring Boot's default sampling probability is typically **0.1 (10%)**. Do not rely on implicit defaults if services run different versions or custom samplers; declare the intended policy explicitly and inspect effective runtime config.
 
-### 4.3. Tạo cấu hình dùng chung
+### 4.3. Create Shared Configuration
 
-Để tránh mỗi service tự sao chép YAML rồi lệch dần, có thể quản lý các thuộc tính chung trong:
+To avoid each service copy-pasting YAML and drifting over time, manage shared properties in:
 
-- Spring Boot config chung của nền tảng hoặc config server.
-- Helm values/Kubernetes ConfigMap dùng chung cho tracing policy.
-- Một thư viện cấu hình nội bộ chỉ chứa default sampling/propagation, còn service có thể override có chủ đích.
+- A shared platform Spring Boot config or config server.
+- Shared Helm values / Kubernetes ConfigMaps for tracing policy.
+- An internal configuration library providing only default sampling/propagation, allowing deliberate service overrides.
 
-Ví dụ bảng chính sách:
+Example policy table:
 
-| Thuộc tính | Giá trị thống nhất | Ngoại lệ được phép |
+| Property | Standardized value | Allowed exceptions |
 | --- | --- | --- |
-| Produce format | W3C | Gateway legacy cần B3 |
-| Consume format | W3C | B3/B3_MULTI ở service tích hợp legacy |
-| Root sampling probability | 0.2 staging | 1.0 trong local test; mức thấp hơn ở production theo budget |
-| Parent decision | Tôn trọng remote parent | Chỉ thay đổi bằng thiết kế sampling đã review |
-| Service name | Tên ổn định theo service | Không dùng pod ID làm service name |
-| Export destination | OTLP Collector của môi trường | Endpoint khác theo môi trường, không theo từng service tùy tiện |
+| Produce format | W3C | Legacy gateways requiring B3 |
+| Consume format | W3C | B3/B3_MULTI on legacy integration services |
+| Root sampling probability | 0.2 staging | 1.0 in local tests; lower in production per budget |
+| Parent decision | Respect remote parent | Only altered by reviewed sampling design |
+| Service name | Stable name per service | Never use pod ID as service name |
+| Export destination | Environment's OTLP Collector | Varies by environment, not arbitrarily per service |
 
-Không cần bắt buộc tất cả service có cùng exporter URL nếu hạ tầng triển khai khác nhau, nhưng chúng phải gửi đến pipeline tương thích và không làm rơi trace.
+Services do not strictly need the exact same exporter URL if deployment topologies differ, but they must ship to compatible pipelines without dropping traces.
 
-## 5. Head sampling và tail sampling
+## 5. Head Sampling and Tail Sampling
 
-### 5.1. Head sampling
+### 5.1. Head Sampling
 
-**Head sampling** quyết định lấy mẫu ở đầu trace, trước khi biết toàn bộ hành trình và kết quả cuối cùng. Spring Boot property `management.tracing.sampling.probability` thường được dùng để cấu hình xác suất sampling ở phía ứng dụng.
+**Head sampling** makes the sampling decision at the start of the trace, before knowing the entire journey and final outcome. The Spring Boot property `management.tracing.sampling.probability` typically configures application-side sampling probability.
 
-Ưu điểm:
+Advantages:
 
-- Quyết định sớm, giảm chi phí ghi span ngay từ đầu.
-- Dễ triển khai ở SDK và các service.
-- Khi downstream tôn trọng parent, trace được giữ nhất quán qua nhiều service.
+- Early decision, lowering span-recording overhead right away.
+- Simple to deploy in SDKs and services.
+- When downstream respects the parent, traces remain consistent across multiple services.
 
-Hạn chế:
+Limitations:
 
-- Chưa biết request có lỗi hay chậm bất thường khi quyết định.
-- Một trace không được lấy mẫu từ đầu thường không thể được tail sampler khôi phục đầy đủ nếu span đã bị loại ở SDK.
-- Request hiếm nhưng quan trọng có thể không được lưu chỉ vì xác suất.
+- Does not know whether the request will error or run unusually slow at decision time.
+- A trace dropped at the head usually cannot be fully recovered by a tail sampler if spans were dropped at the SDK.
+- Rare yet critical requests may go unrecorded solely due to probability.
 
-### 5.2. Tail sampling
+### 5.2. Tail Sampling
 
-**Tail sampling** đợi nhận các span của trace rồi mới quyết định giữ hay loại dựa trên toàn bộ thông tin, chẳng hạn:
+**Tail sampling** waits to receive a trace's spans before deciding to keep or drop based on full information, such as:
 
-- Giữ trace có span lỗi.
-- Giữ trace có tổng thời gian vượt 2 giây.
-- Giữ một tỷ lệ trace bình thường.
-- Giữ trace có thuộc tính nghiệp vụ phù hợp chính sách.
+- Keep traces containing error spans.
+- Keep traces exceeding 2 seconds total duration.
+- Keep a percentage of normal traces.
+- Keep traces carrying business attributes matching a policy.
 
-Tail sampling thường được triển khai tại OpenTelemetry Collector hoặc backend observability, không phải chỉ bằng cách đổi `management.tracing.sampling.probability` trong mỗi service.
+Tail sampling is typically implemented in the OpenTelemetry Collector or observability backend, not merely by changing `management.tracing.sampling.probability` in each service.
 
-Để tail sampling có thể đánh giá một trace đầy đủ:
+For tail sampling to evaluate a complete trace:
 
-1. Các SDK/service phải gửi đủ span đến collector; tránh head-sample loại bỏ span trước đó.
-2. Collector cần nhận span của cùng trace trong một khoảng chờ phù hợp.
-3. Các span cùng trace cần được định tuyến đến cùng tail-sampling decision point/collector worker (thường dùng load balancing theo trace ID).
-4. Cấu hình memory, decision wait, số trace đồng thời và chính sách overflow phải phù hợp tải.
-5. Nếu một service export lỗi hoặc span đến sau thời gian chờ, trace có thể vẫn thiếu dù tail sampler đã bật.
+1. SDKs/services must send complete spans to the collector; avoid early head-sample drops.
+2. The collector needs to receive spans of the same trace within an appropriate wait window.
+3. Spans of the same trace must be routed to the same tail-sampling decision point / collector worker (typically via trace-ID load balancing).
+4. Memory, decision wait, concurrent trace limits, and overflow policies must fit the load.
+5. If one service fails to export or spans arrive after the wait window, traces may still be incomplete even with tail sampling enabled.
 
 ```mermaid
 flowchart LR
@@ -251,145 +251,145 @@ flowchart LR
     B["payment-service"] --> C
     D["fraud-service"] --> C
     C --> E{"Tail sampling policy"}
-    E -->|"Lỗi / chậm"| F["Giữ trace"]
-    E -->|"Không phù hợp"| G["Loại trace"]
+    E -->|"Error / slow"| F["Keep trace"]
+    E -->|"No match"| G["Drop trace"]
     F --> H["Trace backend"]
 ```
 
-**Không kết hợp head sampling thấp với kỳ vọng tail sampler sẽ nhìn thấy mọi lỗi.** Nếu order-service loại trace ở SDK rồi không gửi span, collector không có dữ liệu để quyết định giữ trace đó. Một kiến trúc tail sampling điển hình cho phép gửi tất cả span đến collector rồi để collector quyết định; điều này tăng tải collector/network và cần budget riêng.
+**Do not combine low head sampling with the expectation that a tail sampler will catch every error.** If `order-service` drops a trace at the SDK and sends no spans, the collector has no data to decide to keep it. A typical tail-sampling architecture sends all spans to the collector and lets the collector decide; this increases collector/network load and requires a dedicated capacity budget.
 
-## 6. Spring Modulith, module spans và event metrics chịu ảnh hưởng thế nào?
+## 6. How Are Spring Modulith, Module Spans, and Event Metrics Affected?
 
-Spring Modulith có thể instrument các lời gọi qua Spring component thuộc API application module, tạo module invocation observations/spans. Khi Micrometer Tracing được cấu hình, các span này tuân theo sampling/tracing context đang hoạt động.
+Spring Modulith can instrument calls passing through Spring components belonging to application module APIs, creating module invocation observations/spans. When Micrometer Tracing is configured, these spans follow the active sampling/tracing context.
 
-Điều đó có nghĩa:
+This means:
 
-- Nếu root trace được sampled và downstream giữ quyết định, module spans có thể xuất hiện cùng trace.
-- Nếu trace không được sampled, module span có thể không được ghi/export, dù lời gọi module vẫn diễn ra.
-- Nếu instrumentation không đi qua Spring bean/proxy được hỗ trợ, span có thể không được tạo, độc lập với sampling.
-- Nếu module span được ghi nhưng exporter lỗi, backend vẫn không thấy span.
+- If the root trace is sampled and downstream preserves the decision, module spans can appear in the same trace.
+- If the trace is not sampled, module spans may not be recorded/exported, even though the module call still ran.
+- If instrumentation does not pass through a supported Spring bean/proxy, spans may not be created regardless of sampling.
+- If a module span is recorded yet the exporter fails, the backend still will not display the span.
 
-**Event metrics là dữ liệu khác với trace sampling.** Counter `module.events.published` đếm lần công bố event được instrument; nó không bị giảm theo tỷ lệ trace sampling. Một hệ thống có thể ghi nhận 100% event counter nhưng chỉ lưu 20% trace. Không nhân counter với 5 để suy ra số trace hoặc số giao dịch thành công.
+**Event metrics are separate data from trace sampling.** The `module.events.published` counter counts instrumented event publications; it is not scaled down by the trace sampling ratio. A system can record 100% of event counters while storing only 20% of traces. Never multiply the counter by 5 to estimate trace counts or successful transactions.
 
-| Nguồn quan sát | Sampling ảnh hưởng thế nào? | Câu hỏi trả lời |
+| Observability source | How does sampling affect it? | Question answered |
 | --- | --- | --- |
-| Module graph / `/actuator/modulith` | Không phụ thuộc trace sampling | Module và dependency tĩnh là gì? |
-| Event metrics | Không phụ thuộc trace sampling | Bao nhiêu event được publish? |
-| Module spans / distributed traces | Có | Request cụ thể đã đi qua module/service nào? |
-| Log correlation | Phụ thuộc logging và trace context; không nhất thiết cùng sampling với trace export | Log nào liên quan request/trace? |
+| Module graph / `/actuator/modulith` | Independent of trace sampling | What are the modules and static dependencies? |
+| Event metrics | Independent of trace sampling | How many events were published? |
+| Module spans / distributed traces | Yes | Which modules/services did a specific request traverse? |
+| Log correlation | Depends on logging and trace context; not necessarily sampled identically to trace export | Which logs belong to a request/trace? |
 
-## 7. Kiểm chứng sampling nhất quán end-to-end
+## 7. Verifying Consistent End-to-End Sampling
 
-### 7.1. Kịch bản thử nghiệm
+### 7.1. Test Scenario
 
-Chạy ba service `order-service`, `payment-service` và `fraud-service` với:
+Run three services—`order-service`, `payment-service`, and `fraud-service`—with:
 
-- Cùng tracer/bridge tương thích.
-- Produce/consume W3C.
-- Root sampling probability `1.0` trong môi trường local để dễ quan sát.
-- Export tới cùng backend hoặc cùng collector pipeline.
-- HTTP client builder auto-configured và server instrumentation hoạt động.
+- Compatible tracer/bridge versions.
+- W3C produce/consume enabled.
+- Root sampling probability `1.0` locally for easy observation.
+- Export pointing to the same backend or collector pipeline.
+- Auto-configured HTTP client builders and active server instrumentation.
 
-Gọi request đến order-service; theo dõi trace qua payment và fraud. Khi đã xác nhận hoạt động, đổi xác suất root về `0.2` và chạy nhiều request độc lập.
+Send a request to `order-service`; follow the trace through payment and fraud. Once confirmed working, change root probability to `0.2` and send many independent requests.
 
-### 7.2. Ma trận kiểm tra sampled và not sampled
+### 7.2. Sampled and Not-Sampled Verification Matrix
 
-| Tình huống | Context đầu vào | Kết quả mong đợi ở downstream |
+| Scenario | Incoming context | Expected downstream outcome |
 | --- | --- | --- |
-| Request ngoài không có trace context | order tạo root, sampler chọn sampled | Payment và fraud kế thừa sampled, span được ghi nếu exporter hoạt động |
-| Request ngoài không có trace context | order tạo root, sampler chọn not sampled | Downstream kế thừa not sampled, không tự ghi một trace độc lập |
-| Request có W3C sampled flag bật | order nhận remote parent sampled | Downstream tiếp tục cùng trace và giữ sampled decision |
-| Request có W3C sampled flag tắt | order nhận remote parent not sampled | Downstream tôn trọng quyết định không sampled |
-| Request từ B3 nhưng service chỉ consume W3C | Không extract được parent theo cấu hình | Có thể tạo root trace mới; phải sửa consume/format |
-| Gateway xóa trace header | Downstream không thấy parent context | Trace bị tách dù service có cùng sampling probability |
+| External request without trace context | order creates root, sampler selects sampled | Payment and fraud inherit sampled; spans recorded if exporters work |
+| External request without trace context | order creates root, sampler selects not sampled | Downstream inherits not sampled; does not record an independent trace |
+| Request with W3C sampled flag on | order receives sampled remote parent | Downstream continues same trace and keeps sampled decision |
+| Request with W3C sampled flag off | order receives unsampled remote parent | Downstream respects unsampled decision |
+| Request uses B3 while service consumes W3C only | Fails to extract parent per config | May start a new root trace; must fix consume/format |
+| Gateway strips trace headers | Downstream sees no parent context | Trace splits even if services share the same sampling probability |
 
-Có thể kiểm tra W3C header bằng request test:
+You can test W3C headers with test requests:
 
 ```powershell
-# Remote parent được đánh dấu sampled
+# Remote parent marked sampled
 curl.exe -X POST http://localhost:8080/orders -H "traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
-# Remote parent không được đánh dấu sampled
+# Remote parent marked not sampled
 curl.exe -X POST http://localhost:8080/orders -H "traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"
 ```
 
-Hai request dùng cùng trace ID giả lập chỉ dành cho test minh họa; trong bài test thực tế nên tạo ID mới cho từng trace để tránh backend gộp dữ liệu của các lần thử khác nhau. Kết quả phụ thuộc sampler có tôn trọng remote parent và cấu hình propagator đúng.
+Reusing the same synthetic trace ID across two requests is solely for illustration; in real tests, generate a fresh ID per trace so the backend does not merge data from separate test runs. Results depend on whether the sampler respects remote parents and the propagator is configured properly.
 
-### 7.3. Kiểm tra các span
+### 7.3. Inspecting Spans
 
-Trong trace backend, xác nhận:
+In the trace backend, confirm:
 
-1. Các service thuộc cùng một request có cùng trace ID.
-2. Server span của payment có parent là client span do order tạo.
-3. Span của fraud tiếp tục dưới client/server span tương ứng.
-4. Các span được ghi nhận nhất quán theo sampled decision.
-5. Các service có service name riêng, ổn định và phân biệt được.
-6. Nếu thiếu span, xem exporter/collector và instrumentation trước khi kết luận sampling sai.
+1. Services belonging to the same request share the same trace ID.
+2. Payment's server span has the client span created by order as its parent.
+3. Fraud's span continues beneath the corresponding client/server span.
+4. Spans are recorded consistently according to the sampled decision.
+5. Each service has a distinct, stable, recognizable service name.
+6. If spans are missing, inspect exporters/collectors and instrumentation before blaming sampling.
 
-Một trace không xuất hiện có thể do request không sampled; một trace chỉ có một phần span có thể do sampling không tôn trọng parent, header bị mất, instrumentation không hoạt động hoặc exporter bị lỗi. Cần phân loại bằng log, header và cấu hình hiệu lực.
+A completely missing trace may indicate an unsampled request; a partial trace may indicate sampling ignoring the parent, stripped headers, inactive instrumentation, or exporter failures. Classify using logs, headers, and effective configuration.
 
-## 8. Chẩn đoán khi sampling không đồng nhất
+## 8. Diagnosing Inconsistent Sampling
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Order có span, payment không có | Downstream áp dụng sampler riêng và loại span; instrumentation/exporter payment lỗi | Kiểm tra parent-based behavior, remote sampled flag, exporter |
-| Order không sampled nhưng payment có trace | Downstream tự sample remote parent hoặc header bị mất nên tạo root mới | Kiểm tra sampler và header qua gateway |
-| Trace ID khác nhau giữa service | Không inject/extract context hoặc propagation format không tương thích | Kiểm tra W3C/B3, HTTP client builder, ingress |
-| Cùng trace ID nhưng thiếu span ở giữa | Span bị loại, không instrument hoặc export thất bại | Xem sampled decision, module span, exporter logs |
-| Một số request có trace, một số không | Root probability dưới 1, sampling theo xác suất | Đây có thể là hành vi mong đợi; kiểm tra sampled flag |
-| Mỗi service có tỷ lệ trace khác hẳn | Entry point độc lập, config lệch, sampler custom hoặc scrape/backend không đồng đều | So sánh effective config và vai trò root/downstream |
-| Tail sampler không giữ trace lỗi | SDK đã head-drop, span đến muộn, trace bị chia collector worker | Kiểm tra head sampling, decision wait, trace-ID routing |
-| Trace backend thiếu service | Service không export, endpoint sai, TLS/auth hoặc quota lỗi | Kiểm tra exporter, collector receiver/exporter và log |
-| Dashboard event count vẫn cao khi trace ít | Metrics không chịu trace sampling | Đây là khác biệt bình thường giữa metrics và traces |
+| Order has span, payment does not | Downstream applied its own sampler and dropped span; payment instrumentation/exporter failed | Check parent-based behavior, remote sampled flag, exporter |
+| Order unsampled yet payment has trace | Downstream resampled remote parent or headers were lost causing a new root | Check sampler and headers through gateway |
+| Different trace IDs across services | Context not injected/extracted or incompatible propagation format | Check W3C/B3, HTTP client builder, ingress |
+| Same trace ID yet missing middle span | Span dropped, uninstrumented, or export failed | Inspect sampled decision, module spans, exporter logs |
+| Some requests have traces, others do not | Root probability below 1, probabilistic sampling | May be expected behavior; check sampled flag |
+| Each service shows wildly different trace rates | Independent entry points, config drift, custom samplers, or uneven scrape/backend | Compare effective config and root/downstream roles |
+| Tail sampler misses error traces | SDK head-dropped, spans arrived late, or trace split across collector workers | Check head sampling, decision wait, trace-ID routing |
+| Trace backend missing a service | Service not exporting, wrong endpoint, TLS/auth or quota failure | Check exporter, collector receiver/exporter, and logs |
+| Dashboard event count stays high while traces are few | Metrics are not subject to trace sampling | Normal difference between metrics and traces |
 
-### 8.1. Quy trình tìm nguyên nhân
+### 8.1. Root-Cause Flowchart
 
 ```mermaid
 flowchart TD
-    A["Trace thiếu span ở một service"] --> B{"Trace ID có giống nhau?"}
-    B -- "Không" --> C["Kiểm tra HTTP propagation / gateway / format"]
-    B -- "Có" --> D{"Parent sampled flag là gì?"}
-    D -- "Not sampled" --> E["Kiểm tra downstream có tôn trọng parent"]
-    D -- "Sampled" --> F{"Service có ghi span?"}
-    F -- "Không" --> G["Kiểm tra instrumentation / custom sampler"]
-    F -- "Có" --> H["Kiểm tra exporter / collector / backend"]
+    A["Trace missing spans in a service"] --> B{"Are trace IDs identical?"}
+    B -- "No" --> C["Check HTTP propagation / gateway / format"]
+    B -- "Yes" --> D{"What is parent sampled flag?"}
+    D -- "Not sampled" --> E["Check if downstream respects parent"]
+    D -- "Sampled" --> F{"Did service record span?"}
+    F -- "No" --> G["Check instrumentation / custom sampler"]
+    F -- "Yes" --> H["Check exporter / collector / backend"]
 ```
 
-## 9. Những nhầm lẫn phổ biến
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Mỗi service cùng đặt 20% là trace chắc chắn đủ span.” | Còn cần propagation, parent-based decision, instrumentation và exporter hoạt động. |
-| “Downstream phải lấy mẫu lại 20%.” | Downstream có parent nên kế thừa quyết định của trace, không tung xác suất độc lập. |
-| “Sampled flag bật nghĩa trace chắc chắn có trong backend.” | Exporter, collector, mạng và backend vẫn có thể làm mất span. |
-| “Trace không thấy nghĩa request không chạy.” | Trace có thể bị sampling loại; metrics/log/business data có thể vẫn ghi nhận. |
-| “Đặt sampling 100% ở production luôn tốt nhất.” | Tăng chi phí ingest, storage và xử lý; cần chính sách theo tải. |
-| “Tail sampling khôi phục được mọi trace bị head sampler loại.” | Collector không thể chọn trace nếu SDK đã không gửi span cần thiết. |
-| “Event counter cũng chỉ ghi 20% khi trace sampling là 20%.” | Event metrics độc lập với trace sampling. |
-| “Trace ID giống nhau đủ chứng minh parent-child đúng.” | Cần kiểm tra span ID, parent ID và timeline. |
-| “Tất cả service phải có cùng export URL.” | Pipeline có thể khác nhau, miễn dữ liệu được chuyển tới backend/collector tương thích và không mất trace. |
+| "Setting 20% on every service guarantees traces have all spans." | Still requires working propagation, parent-based decisions, instrumentation, and exporters. |
+| "Downstream should re-sample at 20%." | Downstream has a parent so it inherits the trace's decision rather than rolling independently. |
+| "Sampled flag on means the trace is guaranteed to be in the backend." | Exporters, collectors, networks, and backends can still drop spans. |
+| "No visible trace means the request did not run." | The trace may have been sampled out; metrics/logs/business data may still record it. |
+| "100% sampling in production is always best." | Increases ingest, storage, and processing costs; policy must match load. |
+| "Tail sampling recovers every trace dropped by the head sampler." | The collector cannot select a trace if the SDK never sent the required spans. |
+| "Event counters also record only 20% when trace sampling is 20%." | Event metrics are independent of trace sampling. |
+| "Identical trace IDs prove parent-child links are right." | Must also verify span IDs, parent IDs, and timeline. |
+| "Every service must use the exact same export URL." | Pipelines can differ as long as data reaches compatible backends/collectors without splitting traces. |
 
-## 10. Checklist thực hành
+## 10. Practical Checklist
 
-- [ ] Xác định service nào thường tạo root trace và service nào nhận remote parent.
-- [ ] Hiểu root sampler và parent-based sampler; downstream tôn trọng quyết định parent.
-- [ ] Chọn một propagation format chuẩn (ví dụ W3C) và cấu hình produce/consume tương thích.
-- [ ] Ghi rõ root sampling probability dùng ở từng môi trường.
-- [ ] Kiểm tra custom sampler không ghi đè remote sampled decision ngoài chủ đích.
-- [ ] Kiểm chứng sampled/not-sampled bằng W3C hoặc B3 header trong môi trường test.
-- [ ] Kiểm tra trace ID, span ID, parent span ID và service name xuyên suốt request.
-- [ ] Phân biệt head sampling ở SDK với tail sampling ở collector.
-- [ ] Nếu dùng tail sampling, bảo đảm collector nhận đủ span và định tuyến theo trace ID.
-- [ ] Không suy event count từ tỷ lệ trace sampling; event metrics và module graph có vòng đời riêng.
-- [ ] Theo dõi exporter/collector errors, sampling rate thực tế và số span bị thiếu.
+- [ ] Identify which services normally start root traces and which receive remote parents.
+- [ ] Understand root samplers and parent-based samplers; downstream respects parent decisions.
+- [ ] Choose a standard propagation format (e.g., W3C) and configure compatible produce/consume settings.
+- [ ] Explicitly document root sampling probability used in each environment.
+- [ ] Verify custom samplers do not unintentionally override remote sampled decisions.
+- [ ] Test sampled/not-sampled behavior using W3C or B3 headers in a test environment.
+- [ ] Verify trace ID, span ID, parent span ID, and service name end-to-end across a request.
+- [ ] Distinguish SDK head sampling from collector tail sampling.
+- [ ] If using tail sampling, ensure the collector receives complete spans and routes by trace ID.
+- [ ] Never derive event counts from trace sampling rates; event metrics and the module graph have separate lifecycles.
+- [ ] Monitor exporter/collector errors, observed sampling rates, and missing span counts.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): sampling probability, propagation và cấu hình Micrometer Tracing.
-- [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `management.tracing.sampling.*` và `management.tracing.propagation.*`.
-- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): head sampling, parent-based sampling và trace sampling concepts.
-- [OpenTelemetry Java — Sampler](https://opentelemetry.io/docs/languages/java/sdk/#sampler): cấu hình sampler cho SDK Java.
-- [W3C — Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`, trace flags và truyền sampled state.
-- [Micrometer Tracing — Reference](https://docs.micrometer.io/tracing/reference/): tracing bridge, sampler và propagation.
-- [OpenTelemetry Collector — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor): tail sampling policies, decision wait và cấu hình collector.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module spans và event metrics.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): sampling probability, propagation, and Micrometer Tracing configuration.
+- [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `management.tracing.sampling.*` and `management.tracing.propagation.*`.
+- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): head sampling, parent-based sampling, and trace sampling concepts.
+- [OpenTelemetry Java — Sampler](https://opentelemetry.io/docs/languages/java/sdk/#sampler): sampler configuration for the Java SDK.
+- [W3C — Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`, trace flags, and propagating sampled state.
+- [Micrometer Tracing — Reference](https://docs.micrometer.io/tracing/reference/): tracing bridges, samplers, and propagation.
+- [OpenTelemetry Collector — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor): tail sampling policies, decision wait, and collector configuration.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module spans and event metrics.

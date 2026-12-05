@@ -1,96 +1,96 @@
-# Xác thực kết nối và quản lý vai trò Cassandra
+# Connection Authentication and Cassandra Role Management
 
-Khi ứng dụng **Spring Data Cassandra** gọi `CassandraRepository`, `CassandraTemplate` hoặc gửi CQL thông qua `CqlSession`, kết nối đó sử dụng một danh tính để truy cập Apache Cassandra. Nếu cluster không xác thực hoặc ứng dụng đăng nhập bằng tài khoản quản trị có quá nhiều quyền, một lỗi cấu hình, truy vấn ngoài dự kiến hay việc lộ thông tin kết nối có thể dẫn đến đọc, sửa hoặc xóa dữ liệu ngoài phạm vi nghiệp vụ.
+When a **Spring Data Cassandra** application calls `CassandraRepository`, `CassandraTemplate`, or sends CQL through `CqlSession`, that connection uses an identity to access Apache Cassandra. If the cluster does not authenticate or the application logs in with an administrative account that has excessive privileges, a misconfiguration, unexpected query, or leaked connection credentials can lead to reading, modifying, or deleting data outside the intended business scope.
 
-Bài thuộc chương **Bảo mật** của `SPRING_DATA_CASSANDRA`, hướng dẫn cấu hình xác thực ở phía Cassandra, tạo và phân quyền các vai trò (*roles*), cấu hình tài khoản kết nối trong Spring Boot/Spring Data Cassandra, bảo vệ thông tin bí mật, kiểm tra quyền và xử lý các lỗi xác thực/phân quyền. Các ví dụ áp dụng cho mô hình truy cập bảng được thiết kế theo truy vấn và partition key trong cơ sở dữ liệu phân tán.
+This article belongs to the **Security** chapter of `SPRING_DATA_CASSANDRA` and guides you through configuring authentication on the Cassandra side, creating and granting permissions to *roles*, configuring connection credentials in Spring Boot/Spring Data Cassandra, protecting secrets, verifying permissions, and handling authentication/authorization errors. The examples apply to table access models designed around queries and partition keys in a distributed database.
 
-> **Phạm vi:** Ví dụ CQL sử dụng cơ chế `PasswordAuthenticator`, `CassandraAuthorizer` và role-based access control (RBAC) của Apache Cassandra. Cách cấu hình file, cache và các tùy chọn bảo mật có thể khác nhau giữa các phiên bản Cassandra hoặc dịch vụ Cassandra được quản lý. Kiểm tra phiên bản và chính sách vận hành trước khi áp dụng vào cluster thật.
+> **Scope:** The CQL examples use `PasswordAuthenticator`, `CassandraAuthorizer`, and the role-based access control (RBAC) mechanism of Apache Cassandra. Configuration files, caching, and security options may vary across Cassandra versions or managed Cassandra services. Check your version and operational policies before applying them to a real cluster.
 
-## 1. Xác thực, phân quyền và mã hóa là ba lớp khác nhau
+## 1. Authentication, Authorization, and Encryption Are Three Distinct Layers
 
-| Lớp bảo vệ | Câu hỏi giải quyết | Ví dụ trong Spring Data Cassandra |
+| Protection Layer | Question Addressed | Example in Spring Data Cassandra |
 | --- | --- | --- |
-| **Authentication (xác thực)** | Client đang kết nối là ai? | Java Driver gửi username/password của tài khoản `orders_api`. |
-| **Authorization (phân quyền)** | Tài khoản đó được thực hiện thao tác nào trên tài nguyên nào? | `orders_api` được `SELECT` bảng đơn hàng nhưng không được `DROP TABLE`. |
-| **Transport encryption (TLS)** | Thông tin xác thực và dữ liệu CQL có được bảo vệ trên đường truyền không? | Client thiết lập TLS tới cổng native transport Cassandra và kiểm tra chứng chỉ server. |
+| **Authentication** | Who is the connecting client? | The Java Driver sends the username/password of the `orders_api` account. |
+| **Authorization** | Which operations can that account perform on which resources? | `orders_api` can `SELECT` from the orders table but cannot `DROP TABLE`. |
+| **Transport encryption (TLS)** | Are credentials and CQL data protected in transit? | The client establishes TLS to Cassandra's native transport port and verifies the server certificate. |
 
-Ba lớp không thay thế cho nhau: **đăng nhập thành công không có nghĩa được phép đọc mọi bảng**; password authentication không tự động mã hóa lưu lượng; TLS bảo vệ kết nối nhưng không tự tạo chính sách truy cập bảng.
+The three layers do not replace one another: **successful login does not mean permission to read every table**; password authentication does not automatically encrypt traffic; TLS protects the connection but does not create table access policies on its own.
 
-Một kết nối còn phải vượt qua các điều kiện ngoài cơ chế RBAC như mạng, firewall, TLS handshake, tên datacenter, tính sẵn sàng của coordinator và chính sách vận hành của cluster.
+A connection must also satisfy conditions outside RBAC, such as network, firewall, TLS handshake, datacenter name, coordinator availability, and cluster operational policies.
 
 ```mermaid
 flowchart LR
     App[Spring Data Cassandra] --> Driver[Cassandra Java Driver]
-    Driver --> TLS[TLS / mạng]
-    TLS --> AuthN[Authenticator: kiểm tra danh tính]
-    AuthN --> AuthZ[Authorizer: kiểm tra quyền CQL]
-    AuthZ --> CQL[Coordinator xử lý CQL]
-    CQL --> Replicas[Các replica]
+    Driver --> TLS[TLS / Network]
+    TLS --> AuthN[Authenticator: verify identity]
+    AuthN --> AuthZ[Authorizer: check CQL permissions]
+    AuthZ --> CQL[Coordinator processes CQL]
+    CQL --> Replicas[Replicas]
 ```
 
-Nếu xác thực thành công nhưng quyền không đủ, lỗi xuất hiện ở bước kiểm tra quyền. Nếu username/password sai, thường không thể tạo session hợp lệ ngay từ đầu. Điều này giúp định hướng điều tra thay vì tăng timeout hoặc thay đổi consistency level khi gặp lỗi quyền.
+If authentication succeeds but permissions are insufficient, the error occurs at the authorization check step. If the username/password is wrong, a valid session usually cannot be created from the start. This helps guide investigation instead of increasing timeouts or changing the consistency level when encountering a permission error.
 
-## 2. Bật xác thực và phân quyền ở phía Cassandra
+## 2. Enabling Authentication and Authorization on the Cassandra Side
 
-Cassandra tự quản lý hỗ trợ các thành phần cấu hình như sau trong `cassandra.yaml`:
+Self-managed Cassandra supports the following configuration properties in `cassandra.yaml`:
 
 ```yaml
-# Chỉ minh họa các khóa cấu hình liên quan đến xác thực/phân quyền.
+# Illustrates only the configuration keys related to authentication/authorization.
 authenticator: PasswordAuthenticator
 authorizer: CassandraAuthorizer
 role_manager: CassandraRoleManager
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `PasswordAuthenticator` yêu cầu client xác thực bằng username/password do hệ thống vai trò quản lý.
-- `CassandraAuthorizer` kiểm tra quyền trên các tài nguyên CQL, chẳng hạn keyspace, table và role.
-- `CassandraRoleManager` lưu và quản lý role, bao gồm quyền đăng nhập, quyền superuser và quan hệ kế thừa role.
+- `PasswordAuthenticator` requires clients to authenticate with a username/password managed by the role system.
+- `CassandraAuthorizer` checks permissions on CQL resources, such as keyspaces, tables, and roles.
+- `CassandraRoleManager` stores and manages roles, including login capability, superuser status, and role inheritance relationships.
 
-Các tên class ngắn ở trên là cách cấu hình thường gặp; tùy phiên bản và bản phân phối, một số tùy chọn khác có thể thay đổi. Với dịch vụ Cassandra được quản lý, cơ chế xác thực có thể do nhà cung cấp quản lý; không mặc định được sửa trực tiếp `cassandra.yaml`.
+The short class names above are common configuration values; depending on the version and distribution, some other options may vary. With managed Cassandra services, authentication mechanisms may be managed by the provider, and you might not be allowed to edit `cassandra.yaml` directly.
 
-**Lưu ý vận hành khi bật trên cluster đang chạy:**
+**Operational notes when enabling on a running cluster:**
 
-1. Xác định cơ chế hiện tại và kế hoạch chuyển đổi. Đổi từ cấu hình cho phép truy cập rộng sang `PasswordAuthenticator`/`CassandraAuthorizer` là thay đổi ảnh hưởng **mọi ứng dụng kết nối**, không chỉ ứng dụng Spring đang phát triển.
-2. Chuẩn bị tài khoản quản trị, role ứng dụng, nơi lưu secret, cách triển khai cấu hình đồng nhất trên các node và phương án phục hồi quyền truy cập.
-3. Kiểm tra replication và tính sẵn sàng của keyspace nội bộ `system_auth`. Trong cluster nhiều node/datacenter, cấu hình replication quá thấp cho dữ liệu xác thực có thể tạo rủi ro khi node lỗi. Việc thay đổi replication cần tuân thủ quy trình vận hành/repair phù hợp.
-4. Thử trên môi trường tương đương trước. Khi triển khai, thực hiện theo quy trình khởi động lại node có kiểm soát và xác minh mỗi bước; thay đổi file cấu hình thường không tự áp dụng cho những process đang chạy.
-5. Kiểm tra kết nối với tài khoản ứng dụng thực tế, bao gồm trường hợp đăng nhập sai và quyền bị từ chối; sau đó mới chuyển toàn bộ traffic.
+1. Identify the current mechanism and migration plan. Switching from open access to `PasswordAuthenticator`/`CassandraAuthorizer` is a change that affects **every connecting application**, not just the Spring application under development.
+2. Prepare administrative accounts, application roles, secret storage, uniform configuration rollout across nodes, and an access recovery plan.
+3. Check the replication and availability of the internal `system_auth` keyspace. In a multi-node/multi-datacenter cluster, configuring replication too low for authentication data can create risks when a node fails. Changing replication must follow appropriate operational/repair procedures.
+4. Test in an equivalent environment first. During deployment, follow a controlled node restart procedure and verify each step; config file changes typically do not apply automatically to already-running processes.
+5. Verify connections with actual application accounts, including invalid login and denied permission cases; only then shift all traffic.
 
-Một cluster Cassandra mới có thể có tài khoản superuser khởi tạo sẵn như `cassandra` với thông tin xác thực mặc định tùy cấu hình/phiên bản. **Không dùng thông tin mặc định trong ứng dụng hoặc duy trì mật khẩu mặc định ở môi trường triển khai**; thay đổi và bảo quản tài khoản quản trị bằng quy trình riêng.
+A fresh Cassandra cluster may come with a pre-initialized superuser account such as `cassandra` with default credentials depending on configuration/version. **Do not use default credentials in applications or keep default passwords in deployed environments**; change and safeguard administrative accounts through a separate procedure.
 
-## 3. Mô hình role và nguyên tắc cấp quyền tối thiểu
+## 3. The Role Model and Least Privilege Principle
 
-Trong Cassandra, một **role** có thể đại diện cho tài khoản đăng nhập hoặc một nhóm quyền được kế thừa. Các thuộc tính quan trọng:
+In Cassandra, a **role** can represent a login account or an inherited permission group. Key attributes:
 
-| Thuộc tính/quan hệ | Ý nghĩa | Cách sử dụng |
+| Attribute / Relationship | Meaning | How to Use |
 | --- | --- | --- |
-| `LOGIN = true` | Role có thể được dùng để đăng nhập, nếu có cơ chế xác thực tương ứng. | Tài khoản kỹ thuật của ứng dụng như `orders_api`. |
-| `LOGIN = false` | Role không dùng để đăng nhập trực tiếp. | Role nhóm quyền như `orders_readers`. |
-| `SUPERUSER = true` | Quyền quản trị rộng, có khả năng vượt qua kiểm tra phân quyền thông thường. | Chỉ tài khoản vận hành được quản lý chặt, không cấp cho ứng dụng. |
-| `GRANT child_role TO login_role` | Login role kế thừa quyền của role được cấp. | Gán nhóm quyền đọc cho tài khoản ứng dụng. |
-| Quyền CQL trên tài nguyên | Quy định được đọc/ghi hoặc quản lý đối tượng nào. | Chỉ cấp `SELECT` trên bảng cần đọc; `MODIFY` khi cần ghi. |
+| `LOGIN = true` | The role can be used to log in, if a corresponding authentication mechanism is enabled. | Technical application accounts such as `orders_api`. |
+| `LOGIN = false` | The role is not used for direct login. | Permission group roles such as `orders_readers`. |
+| `SUPERUSER = true` | Broad administrative privileges, capable of bypassing normal authorization checks. | Only strictly managed operational accounts; never grant to applications. |
+| `GRANT child_role TO login_role` | The login role inherits permissions from the granted role. | Assign a read-permission group to an application account. |
+| CQL permissions on resources | Specify which objects can be read/written or managed. | Grant `SELECT` only on tables that need to be read; `MODIFY` when writes are needed. |
 
-Nguyên tắc **least privilege** nghĩa là ứng dụng chỉ có quyền cần thiết để chạy các truy vấn dự kiến. Tài khoản đọc dữ liệu không cần quyền thay đổi schema; tài khoản xử lý giao dịch thông thường không cần `AUTHORIZE`, `DROP`, `ALTER` hoặc `SUPERUSER`.
+The **least privilege** principle means an application only has the permissions required to execute its expected queries. An account that reads data does not need permissions to alter schemas; a normal transaction-processing account does not need `AUTHORIZE`, `DROP`, `ALTER`, or `SUPERUSER`.
 
-Một số nhóm quyền CQL thường dùng:
+Commonly used CQL permissions:
 
-| Quyền | Tác dụng chính | Rủi ro khi cấp quá rộng |
+| Permission | Main Effect | Risk When Granted Too Broadly |
 | --- | --- | --- |
-| `SELECT` | Đọc dữ liệu trên bảng/đối tượng thích hợp. | Đọc dữ liệu ngoài phạm vi dịch vụ. |
-| `MODIFY` | Thực hiện các thao tác sửa dữ liệu như `INSERT`, `UPDATE`, `DELETE`. | Có thể xóa hoặc thay đổi dữ liệu, không chỉ thêm bản ghi. |
-| `CREATE`, `ALTER`, `DROP` | Tạo, thay đổi hoặc xóa đối tượng schema trên tài nguyên phù hợp. | Ứng dụng có thể tác động cấu trúc cơ sở dữ liệu. |
-| `AUTHORIZE` | Cấp hoặc thu hồi quyền phù hợp trên tài nguyên. | Cho phép mở rộng quyền của danh tính khác. |
+| `SELECT` | Read data on appropriate tables/objects. | Reading data outside the service's scope. |
+| `MODIFY` | Perform data-modification operations such as `INSERT`, `UPDATE`, `DELETE`. | Can delete or alter data, not just append records. |
+| `CREATE`, `ALTER`, `DROP` | Create, alter, or drop schema objects on appropriate resources. | The application can impact database structure. |
+| `AUTHORIZE` | Grant or revoke applicable permissions on resources. | Allows expanding the privileges of other identities. |
 
-Tập quyền cụ thể và phạm vi tài nguyên phụ thuộc phiên bản Cassandra. Đặc biệt, `MODIFY` **không** phải quyền chỉ-ghi-thêm: nếu cấp `MODIFY` trên bảng, không thể mặc định rằng role chỉ được `INSERT` nhưng không được `DELETE`. Nếu nghiệp vụ cần giới hạn chi tiết hơn, phải thiết kế kiểm soát ở tầng ứng dụng, dịch vụ hoặc kiến trúc dữ liệu.
+The exact permission set and resource scope depend on the Cassandra version. In particular, `MODIFY` is **not** an append-only permission: if `MODIFY` is granted on a table, you cannot assume the role can only `INSERT` and cannot `DELETE`. If business rules require finer-grained restrictions, controls must be designed at the application, service, or data-architecture layer.
 
-## 4. Ví dụ tạo role và phân quyền theo bảng
+## 4. Example: Creating Roles and Granting Table-Level Permissions
 
-Giả sử ứng dụng có keyspace `orders_app`, bảng `orders_by_customer` dùng `customer_id` làm partition key và `created_at`, `order_id` làm clustering key. Nhóm nghiệp vụ chỉ cần đọc danh sách đơn theo khách và ghi trạng thái đơn trong một số workflow.
+Suppose an application has keyspace `orders_app`, and table `orders_by_customer` uses `customer_id` as the partition key and `created_at`, `order_id` as clustering keys. The business domain only needs to read order lists by customer and write order status in certain workflows.
 
-**Điều kiện trước:** keyspace và bảng đã được tạo bởi tài khoản có quyền quản trị schema. Chạy CQL quản lý role bằng tài khoản quản trị trong môi trường kiểm soát; không đặt CQL chứa mật khẩu vào migration công khai, repository Git hoặc log ứng dụng.
+**Prerequisites:** the keyspace and table have already been created by an account with schema administration privileges. Run role-management CQL using an administrative account in a controlled environment; do not put CQL containing passwords into public migrations, Git repositories, or application logs.
 
-### Bước 1: Tạo role nhóm quyền đọc
+### Step 1: Create a Read-Permission Group Role
 
 ```sql
 CREATE ROLE IF NOT EXISTS orders_readers
@@ -101,13 +101,13 @@ GRANT SELECT ON TABLE orders_app.orders_by_customer
 TO orders_readers;
 ```
 
-`orders_readers` không phải tài khoản đăng nhập. Role này chỉ đại diện cho tập quyền đọc đã cấp. Nếu cần thêm một bảng đọc khác, có thể cấp quyền riêng trên bảng đó; **tránh** chuyển sang `GRANT SELECT ON KEYSPACE orders_app` chỉ để sửa một lỗi thiếu quyền, vì quyền theo keyspace mở rộng phạm vi truy cập.
+`orders_readers` is not a login account. This role merely represents the granted set of read permissions. If another readable table needs to be added, grant permission specifically on that table; **avoid** switching to `GRANT SELECT ON KEYSPACE orders_app` just to fix a missing-permission error, because keyspace-level permissions broaden the access scope.
 
-### Bước 2: Tạo tài khoản ứng dụng với secret riêng
+### Step 2: Create an Application Account with Its Own Secret
 
 ```sql
--- Chỉ là minh họa cú pháp. Giá trị giả này KHÔNG phải mật khẩu sử dụng được.
--- Trong thực tế, provisioning lấy mật khẩu từ secret manager qua kênh tin cậy.
+-- Syntax illustration only. This placeholder value is NOT a usable password.
+-- In practice, provisioning retrieves the password from a secret manager over a trusted channel.
 CREATE ROLE IF NOT EXISTS orders_api
 WITH PASSWORD = '<SECRET_FROM_SECURE_PROVISIONING>'
 AND LOGIN = true
@@ -116,35 +116,35 @@ AND SUPERUSER = false;
 GRANT orders_readers TO orders_api;
 ```
 
-Thao tác `GRANT orders_readers TO orders_api` giúp role đăng nhập kế thừa quyền đọc từ nhóm. Khi đổi tập bảng được đọc, có thể quản lý quyền tập trung ở `orders_readers` và áp dụng đến các tài khoản có kế thừa role này.
+Running `GRANT orders_readers TO orders_api` lets the login role inherit read permissions from the group. When the set of readable tables changes, permissions can be managed centrally on `orders_readers` and applied to accounts inheriting this role.
 
-Nếu một service khác chỉ đọc dữ liệu, tạo **role đăng nhập riêng** và gán `orders_readers`, không chia sẻ password `orders_api` cho nhiều hệ thống. Điều đó giúp thu hồi hoặc xoay vòng secret cho từng service mà không ảnh hưởng mọi client.
+If another service only reads data, create a **separate login role** and grant `orders_readers` to it; do not share the `orders_api` password across multiple systems. This lets you revoke or rotate secrets per service without affecting every client.
 
-### Bước 3: Cấp quyền ghi đúng nhu cầu
+### Step 3: Grant Write Permissions Only as Needed
 
-Ví dụ service `orders_api` có chức năng tạo/cập nhật đơn; khi đó:
+For example, if the `orders_api` service creates/updates orders:
 
 ```sql
 GRANT MODIFY ON TABLE orders_app.orders_by_customer
 TO orders_api;
 ```
 
-Sau lệnh trên, role có thể thực hiện những thao tác ghi thuộc quyền `MODIFY` trên **toàn bộ bảng**. Nếu service chỉ cần đọc, **bỏ hẳn bước cấp `MODIFY`**. Nếu nghiệp vụ chỉ cho phép đổi trường `status`, không thể dựa vào một quyền `MODIFY` ở Cassandra để giới hạn theo cột hoặc theo loại câu lệnh một cách tổng quát; cần kiểm soát đầu vào và đường ghi của service.
+After this command, the role can perform write operations covered by `MODIFY` across the **entire table**. If a service only needs to read, **omit the `MODIFY` grant completely**. If business logic only allows changing the `status` field, you cannot rely on a single `MODIFY` permission in Cassandra to restrict by column or statement type in general; input and write paths must be validated and controlled by the service.
 
-### Bước 4: Kiểm tra role và quyền thực tế
+### Step 4: Verify Effective Roles and Permissions
 
 ```sql
--- Chạy với tài khoản quản trị có quyền xem các role/permission tương ứng.
+-- Run with an administrative account that has permission to view roles/permissions.
 LIST ROLES;
 LIST ROLES OF orders_api;
 LIST ALL PERMISSIONS OF orders_api;
 ```
 
-Khi đánh giá kết quả, kiểm tra cả **quyền trực tiếp** và quyền nhận từ role kế thừa. Sau đó đăng nhập thử bằng chính `orders_api` và chạy một truy vấn hợp lệ, vì chỉ đọc kết quả `GRANT` chưa thay thế phép kiểm thử end-to-end.
+When evaluating the output, check both **direct permissions** and permissions inherited from granted roles. Then test logging in as `orders_api` itself and running a valid query, because reading `GRANT` output alone does not replace an end-to-end test.
 
-## 5. Kết nối Spring Boot với role Cassandra
+## 5. Connecting Spring Boot with a Cassandra Role
 
-Ứng dụng Spring Data Cassandra thường dùng `CqlSession` do Spring Boot cấu hình, rồi truyền session này cho repository và `CassandraTemplate`. Với Spring Boot 3.x, các thuộc tính kết nối có thể khai báo trong `application.yml` như sau:
+Spring Data Cassandra applications typically use a `CqlSession` configured by Spring Boot and pass this session to repositories and `CassandraTemplate`. With Spring Boot 3.x, connection properties can be declared in `application.yml` as follows:
 
 ```yaml
 spring:
@@ -157,19 +157,19 @@ spring:
     password: ${CASSANDRA_PASSWORD}
 ```
 
-Ở môi trường chạy thật:
+In a real runtime environment:
 
-- `CASSANDRA_USERNAME` có thể là `orders_api` hoặc một role service chuyên dụng.
-- `CASSANDRA_PASSWORD` được cấp vào môi trường chạy từ secret manager hoặc cơ chế quản lý bí mật của nền tảng; không ghi giá trị thật vào `application.yml`, `.properties`, Docker image hoặc Git.
-- `CASSANDRA_LOCAL_DC` phải khớp với datacenter mà driver dùng để chọn node phù hợp. Tên ví dụ như `dc1` hoặc `datacenter1` **không phải giá trị chung cho mọi cluster**.
-- Cấu hình kết nối và quyền role độc lập với entity mapping: `@Table`, `@PrimaryKey`, `@Column`, `@UserDefinedType` giúp ánh xạ dữ liệu nhưng **không tự cấp quyền Cassandra**.
-- Cơ chế TLS cho kết nối phải được cấu hình tương thích với cluster, bổ sung cho username/password (xem phần tiếp theo).
+- `CASSANDRA_USERNAME` can be `orders_api` or a dedicated service role.
+- `CASSANDRA_PASSWORD` is supplied at runtime from a secret manager or the platform's secret management mechanism; do not write real values into `application.yml`, `.properties`, Docker images, or Git.
+- `CASSANDRA_LOCAL_DC` must match the datacenter the driver uses to select appropriate nodes. Example names such as `dc1` or `datacenter1` are **not universal values for every cluster**.
+- Connection configuration and role permissions are independent of entity mapping: `@Table`, `@PrimaryKey`, `@Column`, and `@UserDefinedType` map data, but **do not automatically grant Cassandra permissions**.
+- TLS for the connection must be configured compatibly with the cluster in addition to username/password (see the next section).
 
-Khi có nhiều profile `dev`, `test`, `prod`, dùng **tài khoản và keyspace tương ứng**, tránh để ứng dụng ở môi trường thấp có secret production. Lỗi thường gặp là test chạy được bằng superuser của cluster local nhưng production dùng role giới hạn nên bị từ chối `SELECT` hoặc thao tác tạo schema.
+When you have multiple profiles (`dev`, `test`, `prod`), use the **corresponding accounts and keyspaces**, avoiding giving lower-environment applications production secrets. A common mistake is tests passing with a local cluster's superuser while production uses a restricted role and gets denied for `SELECT` or schema-creation operations.
 
-### Dùng Java Driver trực tiếp khi cần xác minh kết nối
+### Using the Java Driver Directly to Verify Connectivity
 
-Ví dụ bên dưới cho thấy bản chất của việc xác thực ở tầng driver. Đây là mã minh họa kiểm tra kết nối, **không thay thế** `CqlSession` đã được Spring quản lý trong ứng dụng thực tế:
+The example below demonstrates the essence of authentication at the driver layer. This is illustrative code for connection verification and **does not replace** the Spring-managed `CqlSession` in a real application:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -192,7 +192,7 @@ public final class CassandraAuthenticationSmokeTest {
                 .withLocalDatacenter(dc)
                 .withKeyspace(CqlIdentifier.fromCql("orders_app"))
                 .withAuthCredentials(username, password)
-                // Cấu hình TLS/truststore phù hợp phải được bổ sung cho môi trường thật.
+                // Appropriate TLS/truststore configuration must be added for real environments.
                 .build()) {
 
             UUID customerId = UUID.fromString("2b06b38a-3d2c-4aad-93c2-95bd8bac960b");
@@ -212,96 +212,96 @@ public final class CassandraAuthenticationSmokeTest {
 }
 ```
 
-Truy vấn trên giả định bảng `orders_by_customer` có `customer_id` làm partition key. Nó dùng **binding** thay cho ghép chuỗi dữ liệu người dùng vào CQL. Cách làm này giúp tránh đưa giá trị input trực tiếp vào cú pháp CQL. Khi cần thay đổi động tên bảng/keyspace (identifier không được bind như value), phải giới hạn chúng bằng danh sách cho phép ở tầng ứng dụng.
+The query above assumes the `orders_by_customer` table has `customer_id` as its partition key. It uses **parameter binding** instead of concatenating user data into CQL strings. This approach avoids injecting input values directly into CQL syntax. When table/keyspace names must vary dynamically (identifiers cannot be bound as values), they must be restricted via an allowlist at the application layer.
 
-Đoạn code không in password ra log, nhưng lấy bí mật qua biến môi trường **không tự bảo đảm** secret an toàn nếu môi trường có quyền đọc process metadata hoặc bị cấu hình log sai. Ưu tiên nguồn secret mà nền tảng hỗ trợ, giới hạn người được đọc và chính sách xoay vòng định kỳ.
+The code snippet does not print the password to logs, but reading secrets via environment variables **does not automatically guarantee** secret safety if the environment allows reading process metadata or is misconfigured for logging. Prefer platform-supported secret sources, restrict read access, and enforce periodic rotation policies.
 
-## 6. Bảo vệ credential bằng TLS và secret management
+## 6. Protecting Credentials with TLS and Secret Management
 
-`PasswordAuthenticator` xác thực danh tính; nếu driver kết nối không mã hóa, thông tin và dữ liệu trên đường truyền có thể bị lộ tùy cấu hình network/authentication. Trong môi trường triển khai thật, nên dùng **client-to-node TLS** với chứng chỉ được kiểm tra đúng danh tính server và chính sách trust phù hợp.
+`PasswordAuthenticator` verifies identity; if the driver connects without encryption, credentials and data in transit can be exposed depending on network/authentication configuration. In real deployments, use **client-to-node TLS** with proper server identity verification and trust policies.
 
-Các điểm cần xác nhận cùng nhóm vận hành Cassandra:
+Items to confirm with the Cassandra operations team:
 
-| Thành phần | Kiểm tra bảo mật |
+| Component | Security Check |
 | --- | --- |
-| Cassandra native transport | Cổng client chỉ mở cho mạng ứng dụng được phép, không công khai không cần thiết. |
-| `client_encryption_options` | Phía server hỗ trợ/bắt buộc TLS theo cấu hình/version đang chạy. |
-| Java Driver/Spring | Bật SSL/TLS, kiểm tra chuỗi chứng chỉ và danh tính máy chủ phù hợp; dùng truststore/CA được quản lý. |
-| TLS mutual authentication (nếu dùng) | Quản lý chứng chỉ client và private key riêng; không nhầm với quyền role CQL. |
-| Secrets | Username/password và key material lấy từ secret manager, có quyền truy cập tối thiểu và audit. |
+| Cassandra native transport | Client port is open only to authorized application networks, not exposed unnecessarily. |
+| `client_encryption_options` | The server supports/enforces TLS according to the running configuration/version. |
+| Java Driver / Spring | Enable SSL/TLS, verify the certificate chain and server hostname appropriately; use a managed truststore/CA. |
+| TLS mutual authentication (if used) | Manage client certificates and private keys separately; do not confuse with CQL role permissions. |
+| Secrets | Retrieve username/password and key material from a secret manager with least-privilege access and auditing. |
 
-**Không** tạo SSL context chấp nhận mọi chứng chỉ (`trust-all`), tắt hostname verification một cách tùy tiện hoặc commit truststore có private key/mật khẩu vào repository. Tùy phiên bản Spring Boot và Java Driver, TLS có thể được cấu hình bằng properties hoặc qua custom `CqlSessionBuilderCustomizer`/driver configuration. Cần kiểm tra cách tích hợp của **đúng phiên bản** thay vì sao chép cấu hình SSL giữa các dự án.
+**Do not** create an SSL context that trusts all certificates (`trust-all`), arbitrarily disable hostname verification, or commit a truststore containing private keys/passwords into a repository. Depending on the Spring Boot and Java Driver versions, TLS can be configured via properties or via a custom `CqlSessionBuilderCustomizer`/driver configuration. Check the integration mechanism for your **exact version** rather than copying SSL configs between projects.
 
-Lưu ý thêm rằng TLS bảo vệ **trên đường truyền**; quyền role giúp giới hạn **thao tác CQL**; mã hóa dữ liệu lưu trữ và chính sách truy cập backup là các kiểm soát bổ sung, không mặc nhiên được bật khi bật hai tính năng trên.
+Note also that TLS protects data **in transit**; role permissions restrict **CQL operations**; encryption at rest and backup access policies are complementary controls and are not automatically enabled when the two features above are enabled.
 
-## 7. Phân quyền cho migration tách khỏi tài khoản runtime
+## 7. Separating Migration Permissions from Runtime Accounts
 
-Một lỗi thiết kế phổ biến là cấp `CREATE`, `ALTER`, `DROP` cho `orders_api` vì framework hoặc một đoạn khởi tạo schema cần tạo bảng. Điều này mở rộng tác động của một sự cố từ dữ liệu lên cả cấu trúc cơ sở dữ liệu.
+A common design mistake is granting `CREATE`, `ALTER`, and `DROP` to `orders_api` because a framework or schema initializer needs to create tables. This widens the blast radius of an incident from data to the entire database structure.
 
-Đề xuất phân tách:
+Recommended separation:
 
-| Danh tính | Nhiệm vụ | Quyền điển hình |
+| Identity | Responsibility | Typical Permissions |
 | --- | --- | --- |
-| `orders_api` | Đọc/ghi dữ liệu trong lúc phục vụ request | `SELECT`, `MODIFY` trên đúng bảng cần thiết. |
-| `orders_readonly` | Tác vụ báo cáo chỉ đọc | `SELECT` trên các bảng được duyệt. |
-| `orders_migrator` | Chạy DDL/migration đã được kiểm soát | Quyền tạo/sửa schema giới hạn trên keyspace cần triển khai; chỉ dùng trong pipeline. |
-| Admin vận hành | Quản lý role, chính sách cluster và sự cố | Quyền quản trị đặc biệt, audit chặt. |
+| `orders_api` | Read/write data while serving requests | `SELECT`, `MODIFY` on only the required tables. |
+| `orders_readonly` | Read-only reporting jobs | `SELECT` on approved tables. |
+| `orders_migrator` | Run controlled DDL/migrations | Schema creation/modification permissions scoped to the target keyspace; used only in pipelines. |
+| Operations admin | Manage roles, cluster policies, and incidents | Special administrative privileges, strictly audited. |
 
-Khi ứng dụng chạy, chỉ dùng role runtime; pipeline triển khai schema chạy bằng danh tính riêng. Nếu Spring Data Cassandra được cấu hình tự tạo bảng/UDT trong quá trình startup, cần quyết định rõ ai sở hữu schema và vô hiệu hóa hành vi tự sửa schema ở runtime khi áp dụng mô hình này. Không sửa lỗi `Unauthorized` bằng cách cấp superuser cho ứng dụng.
+At runtime, the application uses only the runtime role; schema deployment pipelines run under a separate identity. If Spring Data Cassandra is configured to auto-create tables/UDTs during startup, clearly decide who owns the schema and disable runtime auto-schema modification when adopting this model. Never fix an `Unauthorized` error by granting superuser to the application.
 
-Một role migration cũng không cần mặc định quyền trên **mọi keyspace**. Cần xem cú pháp và phạm vi quyền `CREATE`/`ALTER`/`DROP` theo phiên bản Cassandra, rồi cấp trên tài nguyên hẹp nhất được hỗ trợ cho pipeline đó.
+A migration role also does not need default permissions across **every keyspace**. Check the syntax and scope of `CREATE`/`ALTER`/`DROP` permissions for your Cassandra version, and grant them on the narrowest resource supported for that pipeline.
 
-## 8. Role inheritance, thu hồi quyền và nguyên tắc kiểm chứng
+## 8. Role Inheritance, Revoking Permissions, and Verification Principles
 
-Với một service chỉ đọc đã được cấp `orders_readers`, việc thay đổi quyền nhóm có thể tác động tới nhiều login role. Trước khi thu hồi hoặc chuyển quyền, cần xác định tất cả vai trò phụ thuộc.
+If a read-only service has been granted `orders_readers`, changing the group's permissions can affect multiple login roles. Before revoking or transferring permissions, identify all dependent roles.
 
-Ví dụ khi một tài khoản không còn cần quyền đọc:
+For example, when an account no longer needs read access:
 
 ```sql
--- Thu hồi quan hệ kế thừa role đọc từ một tài khoản cụ thể.
+-- Revoke the read-role inheritance relationship from a specific account.
 REVOKE orders_readers FROM orders_api;
 
--- Nếu cần ngừng đăng nhập bằng chính role này:
+-- If login with this role itself must be stopped:
 ALTER ROLE orders_api WITH LOGIN = false;
 ```
 
-Khi muốn bỏ quyền của cả nhóm:
+When removing a permission from the entire group:
 
 ```sql
 REVOKE SELECT ON TABLE orders_app.orders_by_customer
 FROM orders_readers;
 ```
 
-Hai lệnh có phạm vi khác nhau: `REVOKE orders_readers FROM orders_api` chỉ ngắt quyền kế thừa của **một tài khoản**, còn `REVOKE SELECT ... FROM orders_readers` làm thay đổi quyền của **mọi role đang kế thừa nhóm**. Cần xem tác động tới các dịch vụ khác trước khi dùng cách thứ hai.
+The two statements have different scopes: `REVOKE orders_readers FROM orders_api` only removes inheritance for **one account**, whereas `REVOKE SELECT ... FROM orders_readers` changes the permissions of **every role inheriting that group**. Review the impact on other services before using the second approach.
 
-**Cảnh báo về tính tức thời:** Cassandra có cache xác thực/quyền/role để giảm chi phí kiểm tra. Thời điểm thay đổi có hiệu lực trên từng node hoặc kết nối đang mở phụ thuộc cấu hình cache và trạng thái kết nối. Một session đã xác thực từ trước không tự chứng minh được rằng role vừa bị vô hiệu hóa sẽ lập tức mất mọi khả năng sử dụng. Khi xử lý sự cố khẩn cấp, phối hợp thu hồi quyền, ngắt kết nối, quản lý secret, chính sách mạng và xác minh bằng **kết nối mới** với thời gian chờ theo quy định vận hành.
+**Warning about immediacy:** Cassandra caches authentication/permissions/roles to reduce check overhead. When a change takes effect on each node or on open connections depends on cache settings and connection state. An already-authenticated session does not prove that a newly disabled role immediately loses all usability. During emergency incident response, coordinate permission revocation, connection termination, secret management, network policies, and verification using a **new connection** with timeouts matching operational requirements.
 
-## 9. Thay đổi mật khẩu và xoay vòng tài khoản an toàn
+## 9. Changing Passwords and Rotating Accounts Safely
 
-Mật khẩu không nên tồn tại mãi trong cấu hình triển khai. Có hai chiến lược thường gặp:
+Passwords should not remain unchanged forever in deployment configs. Two common strategies exist:
 
-**Thay mật khẩu trên cùng role:**
+**Changing the password on the same role:**
 
 ```sql
--- Chỉ minh họa cú pháp; secret thật do quy trình provisioning quản lý.
+-- Syntax illustration only; real secrets are managed by provisioning.
 ALTER ROLE orders_api
 WITH PASSWORD = '<NEW_SECRET_FROM_SECURE_PROVISIONING>';
 ```
 
-Sau khi đổi password, các kết nối mới phải dùng secret mới. Các session đã đăng nhập có thể chưa bị ngắt ngay, nên cần kế hoạch làm mới connection pool/session và kiểm tra cả kết nối mới lẫn cũ. Thay đổi password không đảm bảo tính nguyên tử xuyên mọi instance ứng dụng.
+After changing the password, new connections must use the new secret. Already logged-in sessions might not be disconnected immediately, so you need a plan to refresh connection pools/sessions and test both new and old connections. Changing a password is not atomic across all application instances.
 
-**Xoay vòng bằng hai role (thích hợp cho triển khai nhiều instance):**
+**Two-role rotation (suitable for multi-instance deployments):**
 
-1. Tạo login role mới, chẳng hạn `orders_api_v2`, với secret mới và các quyền tối thiểu tương đương role cũ.
-2. Triển khai cấu hình ứng dụng sử dụng role mới theo từng đợt; kiểm tra authentication, `SELECT`/`MODIFY` cần thiết, lỗi, latency và trạng thái kết nối mới.
-3. Xác nhận không còn instance/job nào dựa vào role cũ; vô hiệu hóa login của role cũ và thu hồi quyền sau thời gian chuyển đổi phù hợp.
-4. Đảm bảo giám sát/audit phát hiện kết nối còn dùng role cũ; sau đó loại bỏ secret cũ theo chính sách.
+1. Create a new login role, such as `orders_api_v2`, with a new secret and minimum permissions equivalent to the old role.
+2. Roll out application configuration using the new role in batches; verify authentication, required `SELECT`/`MODIFY` operations, errors, latency, and new connection state.
+3. Confirm no instances/jobs still rely on the old role; disable login on the old role and revoke permissions after an appropriate transition window.
+4. Ensure monitoring/auditing detects any connections still attempting the old role; then retire the old secret per policy.
 
-Cách này giảm khoảng trống giữa thời điểm role/password được đổi và thời điểm các ứng dụng cập nhật secret, nhưng cần quản lý rõ hai danh tính trong giai đoạn chuyển đổi. Nếu thay đổi thất bại, phương án rollback phải dựa trên quyền và secret còn được phép dùng, không khôi phục mật khẩu mặc định.
+This approach reduces the gap between when a role/password changes and when applications update their secrets, though it requires managing two identities clearly during the transition. If a change fails, the rollback plan must rely on still-authorized roles and secrets rather than restoring default passwords.
 
-## 10. Cassandra RBAC không thay thế kiểm tra quyền ở tầng nghiệp vụ
+## 10. Cassandra RBAC Does Not Replace Business-Layer Authorization
 
-Giả sử bảng lưu nhiều khách hàng:
+Suppose a table stores data for multiple customers:
 
 ```sql
 CREATE TABLE orders_app.orders_by_customer (
@@ -314,85 +314,85 @@ CREATE TABLE orders_app.orders_by_customer (
 );
 ```
 
-Partition key `(tenant_id, customer_id)` giúp truy vấn hiệu quả theo tenant và khách hàng, nhưng một role có `SELECT` trên bảng về nguyên tắc có thể truy vấn **mọi partition** mà role đó được cấp quyền trên bảng. Cassandra RBAC **không tự thực hiện row-level security theo tenant** như một số hệ quản trị khác.
+The partition key `(tenant_id, customer_id)` enables efficient queries by tenant and customer, but a role with `SELECT` on the table can in principle query **any partition** in that table. Cassandra RBAC **does not automatically enforce tenant-based row-level security** as some other database systems do.
 
-Do đó, ứng dụng Spring cần:
+Therefore, the Spring application must:
 
-- Lấy `tenant_id` từ danh tính/claims đã được xác thực và kiểm chứng, **không** tin trực tiếp một `tenant_id` tùy ý do client gửi.
-- Ràng buộc tenant ở service/query gateway trước khi gọi `Repository` hoặc `CassandraTemplate`.
-- Sử dụng parameter binding cho giá trị trong CQL và kiểm tra input/danh sách identifier được phép.
-- Khi mức cách ly bắt buộc cao hơn, cân nhắc kiến trúc keyspace/role riêng hoặc cơ chế tách biệt phù hợp với yêu cầu hệ thống; đánh giá chi phí vận hành và số lượng schema.
+- Derive `tenant_id` from authenticated and verified identity/claims, **never** directly trust an arbitrary `tenant_id` sent by the client.
+- Enforce tenant boundaries in the service/query gateway before calling `Repository` or `CassandraTemplate`.
+- Use parameter binding for values in CQL and validate inputs / allowed identifier lists.
+- When stronger isolation is mandatory, consider separate keyspaces/roles or isolation mechanisms suited to system requirements, evaluating operational overhead and schema count.
 
-`@PrimaryKey`, `@PartitionKey` và thiết kế bảng theo query đảm bảo **cách lưu/truy vấn hiệu quả**; chúng không thay thế xác thực người dùng cuối hoặc authorization cho từng đối tượng nghiệp vụ.
+`@PrimaryKey`, `@PartitionKey`, and query-driven table design ensure **efficient storage/querying**; they do not replace end-user authentication or per-business-object authorization.
 
-## 11. Chẩn đoán lỗi đăng nhập và thiếu quyền
+## 11. Diagnosing Login and Permission Errors
 
-Khi ứng dụng không truy cập Cassandra được, trước tiên xác định lỗi nằm ở **mạng/TLS**, **authentication**, **authorization** hay **schema/CQL**. Đây là những nhóm nguyên nhân khác nhau.
+When an application cannot access Cassandra, first determine whether the error lies in **network/TLS**, **authentication**, **authorization**, or **schema/CQL**. These are distinct root-cause categories.
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Causes | How to Check |
 | --- | --- | --- |
-| Kết nối bị từ chối hoặc không bắt tay TLS được | Port/firewall, CA hoặc chứng chỉ không hợp lệ, server không hỗ trợ kiểu TLS client dùng | Kiểm tra network, native transport, chứng chỉ, log TLS của client/server. |
-| Lỗi authentication hoặc thông báo credentials không hợp lệ | Sai username/password; role `LOGIN=false`; auth config khác dự kiến | Xác minh secret và role bằng kết nối mới; tránh in password vào log. |
-| Lỗi authorization/permission khi `SELECT` | Thiếu quyền `SELECT` trên bảng hoặc role inheritance không đúng | Kiểm tra `LIST ROLES OF ...`, `LIST ALL PERMISSIONS OF ...` bằng admin và đăng nhập thử bằng role ứng dụng. |
-| Ứng dụng đọc được nhưng ghi bị từ chối | Role chỉ có `SELECT`, không có `MODIFY` | Kiểm tra nghiệp vụ có thật sự cần ghi; chỉ cấp `MODIFY` trên bảng cần thiết. |
-| Spring startup lỗi khi `CREATE TABLE`/`CREATE TYPE` | Runtime role không có quyền DDL, hoặc schema chưa được migration tạo | Kiểm tra ownership schema; tách migration khỏi startup ứng dụng. |
-| Kết nối được nhưng lỗi query sau deploy | Bảng/UDT chưa tồn tại, tên keyspace sai, query không hợp primary key | Kiểm tra schema và CQL; không mặc định mọi lỗi truy vấn là lỗi quyền. |
-| Sau khi thu hồi quyền, một số request vẫn thành công | Role/permission cache và session đã xác thực | Kiểm tra cache, thời gian hiệu lực, kết nối mới và kế hoạch ngắt phiên. |
-| Môi trường local chạy, production không | Local không bật auth, role quá rộng hoặc TLS/namespace khác | Kiểm tra test giống prod ở mức cấu hình auth/role/SSL cần thiết. |
+| Connection refused or TLS handshake fails | Port/firewall, invalid CA or certificate, server does not support the TLS protocol used by client | Check network, native transport, certificates, and client/server TLS logs. |
+| Authentication error or invalid credentials message | Wrong username/password; role has `LOGIN=false`; unexpected auth configuration | Verify secret and role with a new connection; avoid printing passwords to logs. |
+| Authorization/permission error on `SELECT` | Missing `SELECT` permission on the table or incorrect role inheritance | Check `LIST ROLES OF ...`, `LIST ALL PERMISSIONS OF ...` as admin and test logging in with the application role. |
+| Application can read but writes are denied | Role only has `SELECT`, missing `MODIFY` | Verify whether the business logic truly needs writes; grant `MODIFY` only on required tables. |
+| Spring startup fails on `CREATE TABLE`/`CREATE TYPE` | Runtime role lacks DDL permissions, or schema has not been created by migrations | Check schema ownership; separate migrations from application startup. |
+| Connects successfully but queries fail after deploy | Table/UDT does not exist, wrong keyspace name, query does not match primary key | Check schema and CQL; do not assume every query failure is a permission issue. |
+| After revoking permissions, some requests still succeed | Role/permission caches and already-authenticated sessions | Check cache settings, TTL, new connections, and session termination plan. |
+| Works locally, fails in production | Local has auth disabled, overly broad role, or different TLS/namespace | Make test configs match prod for auth/role/SSL settings. |
 
-Các ngoại lệ cụ thể và thông điệp phụ thuộc phiên bản Java Driver và Spring. Driver 4.x có thể bọc nhiều lỗi kết nối vào `AllNodesFailedException`; cần xem nguyên nhân theo từng node (và thông tin root cause) thay vì kết luận rằng mọi node thực sự đã ngừng hoạt động. Không gửi toàn bộ chuỗi kết nối hoặc secrets vào hệ thống log khi điều tra.
+Specific exceptions and messages depend on the Java Driver and Spring versions. Driver 4.x may wrap multiple connection errors in `AllNodesFailedException`; inspect per-node causes (and root cause details) rather than concluding that every node is actually down. Do not send full connection strings or secrets to logging systems while investigating.
 
-### Quy trình xử lý một lỗi thiếu quyền
+### Workflow for Handling a Missing-Permission Error
 
-1. Xác định `operation`, keyspace, bảng, CQL shape và danh tính Cassandra mà **session đang dùng**; role từ file cấu hình dự kiến chưa chắc là role mà process đã nạp.
-2. Phân biệt lỗi xảy ra lúc đăng nhập hay khi chạy CQL. Lỗi timeout/naming/consistency không tự biến thành permission issue.
-3. Kiểm tra danh sách quyền trực tiếp và kế thừa của role, rồi thử lại bằng **tài khoản ứng dụng thật** trong môi trường kiểm thử.
-4. Chỉ cấp bổ sung quyền hẹp nhất cần thiết; kiểm thử lại cả thao tác được phép và thao tác đáng ra phải bị chặn.
-5. Lưu thay đổi trong quy trình cấu hình/infra/migration và audit, tránh sửa tay không có dấu vết dẫn tới khác biệt giữa các môi trường.
+1. Identify the `operation`, keyspace, table, CQL shape, and Cassandra identity that the **active session is using**; the role in a planned config file is not necessarily the one loaded by the process.
+2. Distinguish whether the error occurs at login or during CQL execution. Timeout/naming/consistency errors do not automatically mean permission issues.
+3. Inspect the role's direct and inherited permissions, then re-test using the **actual application account** in a test environment.
+4. Grant only the narrowest additional permission needed; re-test both operations that should succeed and operations that should be blocked.
+5. Record the change in configuration/infra/migration pipelines and audit trails; avoid untracked manual edits that cause drift across environments.
 
-## 12. Kiểm thử bảo mật với Spring Data Cassandra
+## 12. Security Testing with Spring Data Cassandra
 
-Unit test mock repository có thể kiểm tra logic service, nhưng không chứng minh role Cassandra thực sự được cấp quyền đúng. Những phép kiểm thử sau cần một **Cassandra test instance có bật xác thực và phân quyền**, chẳng hạn cluster kiểm thử chuyên dụng hoặc Testcontainers được cấu hình phù hợp.
+Unit tests mocking repositories can verify service logic, but they do not prove that the Cassandra role actually has the right permissions. The following checks require a **Cassandra test instance with authentication and authorization enabled**, such as a dedicated test cluster or properly configured Testcontainers.
 
-| Bài kiểm thử | Điều mong đợi |
+| Test Case | Expected Behavior |
 | --- | --- |
-| Đăng nhập bằng `orders_api` và đọc bảng được phép | Kết nối thành công; `SELECT` trả kết quả đúng theo fixture. |
-| Đăng nhập bằng mật khẩu sai | Bị từ chối xác thực, không truy cập được dữ liệu. |
-| Đăng nhập bằng role `LOGIN=false` | Không thể sử dụng role nhóm quyền để đăng nhập trực tiếp. |
-| Tài khoản chỉ đọc thử `INSERT`/`UPDATE`/`DELETE` | Bị từ chối vì thiếu `MODIFY`. |
-| Runtime role thử `CREATE TABLE` hoặc `DROP TABLE` test | Bị từ chối vì không có quyền DDL (thực hiện trên keyspace test). |
-| Tài khoản báo cáo truy vấn bảng không được cấp quyền | Bị từ chối `SELECT` dù biết tên bảng. |
-| Role kế thừa `orders_readers` rồi thu hồi quan hệ kế thừa | Quyền thay đổi theo kỳ vọng sau khi cache/hệ thống đã đồng bộ. |
-| Spring `Repository`/`CassandraTemplate` với role runtime | Ánh xạ entity, truy vấn qua partition key và CRUD chỉ hoạt động theo quyền thực tế. |
+| Log in as `orders_api` and read an allowed table | Connection succeeds; `SELECT` returns expected results from fixtures. |
+| Log in with a wrong password | Authentication is rejected; data cannot be accessed. |
+| Log in with a `LOGIN=false` role | Cannot use the permission-group role to log in directly. |
+| Read-only account attempts `INSERT`/`UPDATE`/`DELETE` | Rejected due to missing `MODIFY`. |
+| Runtime role attempts `CREATE TABLE` or `DROP TABLE` on test | Rejected due to missing DDL permissions (executed on a test keyspace). |
+| Reporting account queries an ungranted table | `SELECT` is rejected even if the table name is known. |
+| Role inherits `orders_readers`, then inheritance is revoked | Effective permissions change as expected after cache/system synchronization. |
+| Spring `Repository`/`CassandraTemplate` with runtime role | Entity mapping, partition-key queries, and CRUD operate strictly within actual permissions. |
 
-Lưu ý: Cassandra container mặc định trong một môi trường thử nghiệm có thể đang cho phép truy cập mà **không bật auth**. Nếu test vẫn pass với một password giả và không có cấu hình `PasswordAuthenticator`, đó không phải bằng chứng hệ thống đã kiểm thử xác thực. Khởi tạo schema và role bằng **admin session tách biệt**, sau đó thực hiện assertions bằng session của role ứng dụng. Không dùng admin session để thay thế cho kết quả của test phân quyền.
+Note: A default Cassandra container in a test environment may allow access **without authentication enabled**. If tests still pass with a dummy password and no `PasswordAuthenticator` configuration, that is not evidence the system tested authentication. Initialize schemas and roles using a **separate admin session**, then run assertions using the application role's session. Do not use the admin session as a substitute for authorization test results.
 
-Với test thu hồi quyền và xoay vòng mật khẩu, tạo **kết nối mới** sau thay đổi, đồng thời tính đến cache và propagation; không đưa `Thread.sleep(...)` cố định làm điều kiện duy nhất để kết luận đúng/sai. Kiểm thử cần sử dụng keyspace/tài khoản riêng, tránh đụng quyền đang phục vụ traffic thật.
+For permission revocation and password rotation tests, create a **new connection** after changes and account for caching and propagation; do not rely solely on a fixed `Thread.sleep(...)` to determine pass/fail. Tests must use dedicated keyspaces/accounts to avoid touching permissions serving real traffic.
 
-## 13. Audit, quan sát và vận hành quyền
+## 13. Auditing, Observability, and Role Operations
 
-Khi vận hành dài hạn, không chỉ cần bảo đảm cấu hình ban đầu đúng mà còn phải phát hiện thay đổi bất thường:
+For long-term operations, you must not only ensure initial configuration is correct, but also detect anomalous changes:
 
-- Ghi nhận **ai** tạo/sửa/xóa role, cấp/thu hồi quyền và **khi nào**, bằng cơ chế audit phù hợp với Cassandra/bản phân phối và hệ quản trị hạ tầng đang dùng.
-- Theo dõi tỷ lệ thất bại authentication, authorization, lỗi kết nối TLS và bất thường sau mỗi đợt triển khai hoặc rotation.
-- Phân quyền truy cập vào log, metrics, secret manager và cơ chế backup; tránh để người xem log có thể lấy được password hoặc token dùng lại.
-- Định kỳ đối chiếu danh sách login role và quyền thực tế với danh sách service đang hoạt động, xóa role không còn sử dụng theo quy trình có kiểm tra phụ thuộc.
-- Theo dõi `system_auth` như thành phần vận hành quan trọng trong cluster, đặc biệt replication, sẵn sàng của node và ảnh hưởng cache khi thay đổi quyền.
+- Record **who** created/modified/deleted roles, granted/revoked permissions, and **when**, using audit mechanisms appropriate for your Cassandra/distribution and infrastructure platform.
+- Monitor authentication failures, authorization failures, TLS connection errors, and anomalies after every deployment or rotation.
+- Restrict access to logs, metrics, secret managers, and backups; prevent log readers from extracting passwords or reusable tokens.
+- Periodically reconcile login roles and effective permissions against active services, removing unused roles via a dependency-checked process.
+- Monitor `system_auth` as a critical cluster component, especially replication, node availability, and cache impact during permission changes.
 
-**Không giả định mọi phiên bản Cassandra đều cung cấp audit log giống nhau.** Cơ chế audit logging phụ thuộc phiên bản và bản phân phối; nơi cần yêu cầu kiểm toán nghiêm ngặt phải xác minh tính năng hỗ trợ và retention thực tế. Log phục vụ chẩn đoán nên ghi tên operation, loại lỗi và correlation ID, **không** lưu toàn bộ password, private key hoặc CQL có literal chứa bí mật.
+**Do not assume every Cassandra version provides identical audit logging.** Audit logging capabilities depend on the version and distribution; where strict compliance auditing is required, verify actual feature support and retention. Diagnostic logs should record the operation name, error type, and correlation ID—**never** full passwords, private keys, or CQL containing literal secrets.
 
-## 14. Checklist trước khi đưa ứng dụng vào vận hành
+## 14. Pre-Production Checklist
 
-- [ ] Cluster bật cơ chế authentication và authorization đúng theo chính sách, cấu hình đồng nhất và có phương án vận hành khi node lỗi.
-- [ ] Thông tin mặc định của tài khoản quản trị đã được xử lý; ứng dụng không dùng superuser.
-- [ ] Mỗi service/môi trường có login role riêng, `SUPERUSER = false` và chỉ được cấp quyền trên bảng cần thiết.
-- [ ] Role nhóm `LOGIN = false` được dùng để tái sử dụng quyền khi phù hợp; đã kiểm tra role inheritance.
-- [ ] Runtime role không cần `CREATE`/`ALTER`/`DROP`/`AUTHORIZE`; migration dùng danh tính tách biệt.
-- [ ] `spring.cassandra.username/password` lấy từ nguồn secret được quản lý, không nằm trong Git, image, log hay cấu hình công khai.
-- [ ] Kết nối Java Driver dùng TLS/trust configuration phù hợp; native transport chỉ mở cho mạng được phép.
-- [ ] Tenant/ownership được kiểm tra ở tầng ứng dụng; partition key và role theo bảng không được xem là row-level authorization.
-- [ ] Có integration test cho phép và từ chối quyền, bao gồm trường hợp mật khẩu sai, thiếu `SELECT`, thiếu `MODIFY` và thiếu quyền DDL.
-- [ ] Có quy trình rotate password/role, kiểm tra session mới, thu hồi role cũ và theo dõi cache/propagation.
-- [ ] Có cơ chế audit các thay đổi role/permission và theo dõi lỗi xác thực/phân quyền mà không lộ bí mật.
+- [ ] Cluster enables authentication and authorization per policy, with uniform configuration and a node-failure operations plan.
+- [ ] Default administrative credentials have been rotated/secured; applications never use superuser.
+- [ ] Each service/environment has its own login role with `SUPERUSER = false` and permissions limited to required tables only.
+- [ ] `LOGIN = false` group roles are used to reuse permissions where appropriate; role inheritance has been verified.
+- [ ] Runtime roles do not have `CREATE`/`ALTER`/`DROP`/`AUTHORIZE`; migrations use a separate identity.
+- [ ] `spring.cassandra.username/password` are sourced from a managed secret store, never committed to Git, images, logs, or public configs.
+- [ ] Java Driver connections use proper TLS/trust configuration; native transport is open only to authorized networks.
+- [ ] Tenant/ownership checks are enforced at the application layer; partition keys and table-level roles are not treated as row-level authorization.
+- [ ] Integration tests cover both allow and deny cases, including wrong password, missing `SELECT`, missing `MODIFY`, and missing DDL permissions.
+- [ ] Procedures exist for password/role rotation, verifying new sessions, revoking old roles, and accounting for cache/propagation.
+- [ ] Auditing for role/permission changes and monitoring for auth/authz failures are in place without exposing secrets.
 
-**Ghi nhớ:** bảo mật kết nối Spring Data Cassandra bắt đầu từ **xác thực đúng danh tính**, tiếp đến là **phân quyền tối thiểu trên tài nguyên CQL**, và được bổ sung bằng **TLS, quản lý secrets, kiểm thử quyền thực tế và quy trình vận hành role**. `Repository` và `CassandraTemplate` chỉ sử dụng quyền của session đã cấu hình; chúng không thay thế chính sách RBAC của Cassandra hoặc authorization theo tenant của ứng dụng.
+**Remember:** securing Spring Data Cassandra connections starts with **proper identity authentication**, continues with **least-privilege permissions on CQL resources**, and is reinforced by **TLS, secret management, real permission testing, and role operational procedures**. `Repository` and `CassandraTemplate` only use the permissions of the configured session; they do not replace Cassandra RBAC policies or application-level tenant authorization.

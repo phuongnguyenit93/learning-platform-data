@@ -1,94 +1,94 @@
-# Giữ cấu hình triển khai có thể truy vết về phiên bản nguồn
+# Keeping Deployment Configuration Traceable Back to Source Versions
 
-Khi một dịch vụ Spring gặp lỗi sau khi triển khai, câu hỏi đầu tiên thường là: “Pod này đang chạy mã nguồn nào và đã nạp cấu hình nào?”. Một image tag như `latest`, tên ConfigMap cố định hoặc dòng chú thích “đã deploy bản mới” không đủ để trả lời câu hỏi đó.
+When a Spring service fails after a deployment, the first question is usually: “Which source code is this Pod running, and which configuration did it load?”. An image tag like `latest`, a fixed ConfigMap name, or a note saying “deployed new version” is not enough to answer that question.
 
-Trong chương **Manifest triển khai** của module **SPRING_CLOUD_KUBERNETES**, khả năng truy vết phải bao phủ cả mã ứng dụng, manifest, nguồn ConfigMap/Secret, quyền RBAC và trạng thái thực tế của Pod. Việc ứng dụng Ready chỉ cho biết một điều kiện vận hành; nó không tự chứng minh toàn bộ đầu vào khớp bản phát hành đã dự định.
+In the **Deployment Manifests** chapter of the **SPRING_CLOUD_KUBERNETES** module, traceability must cover application source code, manifests, ConfigMap/Secret sources, RBAC permissions, and actual Pod state. An application reporting Ready only indicates one operational condition; it does not prove that every input matches the intended release.
 
-Bài học xây dựng một chuỗi truy vết cụ thể cho ứng dụng `catalog`: từ phiên bản nguồn đến image, cấu hình, manifest đã render và các instance thực chạy.
+This lesson builds a concrete traceability chain for the `catalog` application: from source version to image, configuration, rendered manifest, and live running instances.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Git commit, image digest, configuration revision và Deployment revision.
-- Gắn metadata truy vết vào đúng đối tượng và Pod template.
-- Giữ bản cấu hình có phiên bản, xác định rõ tên ConfigMap mà Spring sẽ đọc.
-- Lưu đầu vào, đầu ra render và bằng chứng triển khai thành hồ sơ phát hành.
-- Phát hiện drift, xử lý cập nhật động và xác định phạm vi rollback.
+- Distinguish Git commit, image digest, configuration revision, and Deployment revision.
+- Place traceability metadata on the right objects and Pod template.
+- Maintain versioned configuration and explicitly identify the ConfigMap name Spring will read.
+- Store inputs, rendered outputs, and deployment evidence as a release record.
+- Detect drift, handle dynamic updates, and define rollback scope.
 
-## 1. Truy vết cần một chuỗi liên kết, không chỉ một nhãn phiên bản
+## 1. Traceability requires a linked chain, not just a version label
 
-Giả sử đội triển khai ghi:
+Suppose the deployment team records:
 
 ```text
-Ứng dụng: catalog
+Application: catalog
 Version: 1.4.2
-Trạng thái: Ready
+Status: Ready
 ```
 
-Thông tin này vẫn chưa trả lời được:
+This information still leaves unanswered:
 
-- `1.4.2` được build từ commit nào?
-- Có phải mọi Pod đều chạy cùng nội dung image không?
-- Manifest đã áp dụng đến từ branch hay commit nào?
-- Overlay môi trường nào đã được dùng?
-- ConfigMap đã bị sửa sau khi Pod khởi động chưa?
-- Một Secret hoặc cấu hình ngoài cluster có thay đổi độc lập không?
-- Có hotfix trực tiếp bằng `kubectl edit` hoặc một controller khác không?
+- Which commit was `1.4.2` built from?
+- Are all Pods running the exact same image contents?
+- Which branch or commit did the applied manifests come from?
+- Which environment overlay was used?
+- Was the ConfigMap edited after the Pod started?
+- Did an external Secret or out-of-cluster setting change independently?
+- Was there a direct hotfix via `kubectl edit` or another controller?
 
-Mô hình cần hướng tới:
+The target model to aim for:
 
 ```mermaid
 flowchart TD
-    A[Commit mã ứng dụng] --> I[Image có digest xác định]
-    M[Commit nguồn triển khai] --> R[Render bằng tool và đầu vào đã ghi lại]
-    C[Phiên bản cấu hình] --> R
+    A[Application source commit] --> I[Image with deterministic digest]
+    M[Deployment source commit] --> R[Render with recorded tool and inputs]
+    C[Configuration version] --> R
     I --> R
-    R --> B[Artifact manifest được lưu và băm]
-    B --> D[Deployment và tài nguyên trên cluster]
-    D --> P[Pod thực chạy]
-    P --> E[Bằng chứng image, cấu hình đã nạp và sức khỏe]
-    B --> H[Hồ sơ phát hành]
+    R --> B[Manifest artifact stored and hashed]
+    B --> D[Deployment and resources on cluster]
+    D --> P[Live running Pods]
+    P --> E[Evidence of image, loaded config, and health]
+    B --> H[Release record]
     E --> H
 ```
 
-Một mã phát hành, chẳng hạn `rel-20261124-01`, đóng vai trò liên kết các bằng chứng này. Nó không thay thế các định danh của từng lớp.
+A release ID, such as `rel-20261124-01`, serves as the key linking these pieces of evidence. It does not replace the identifiers of each layer.
 
-## 2. Không dùng lẫn các loại revision
+## 2. Do not confuse different kinds of revisions
 
-| Định danh | Xác định điều gì? | Không thể thay thế |
+| Identifier | What does it identify? | Cannot substitute for |
 | --- | --- | --- |
-| Commit mã ứng dụng | Snapshot nguồn dùng để build | Nội dung image đã build |
-| Image digest | Nội dung image hoặc image index được tham chiếu | Cấu hình bên ngoài image |
-| Commit nguồn triển khai | Snapshot manifest/template/overlay trong repository | Các tham số CI nằm ngoài repository |
-| Configuration revision | Một bản cấu hình được nhóm quản lý định danh | Kubernetes `resourceVersion` |
-| Hash artifact manifest | Nội dung tệp đã đóng gói để triển khai | Bằng chứng mọi object đã áp dụng thành công |
-| Deployment revision | Lịch sử Pod template trong Deployment | Git commit hoặc phiên bản toàn bộ hệ thống |
-| Pod UID | Một lần tồn tại cụ thể của Pod | Danh tính ổn định của ứng dụng |
-| Release ID | Khóa liên kết hồ sơ của một lần phát hành | Bằng chứng độc lập về từng đầu vào |
+| Application source commit | Source snapshot used for building | Built image contents |
+| Image digest | Referenced image or image index contents | Configuration external to the image |
+| Deployment source commit | Manifest/template/overlay snapshot in the repository | CI parameters outside the repository |
+| Configuration revision | A configuration snapshot identified by the owning team | Kubernetes `resourceVersion` |
+| Manifest artifact hash | Packaged file contents ready to deploy | Proof that every object applied successfully |
+| Deployment revision | Pod template history inside the Deployment | Git commit or whole-system version |
+| Pod UID | One specific Pod incarnation | Stable application identity |
+| Release ID | Record correlation key for one release | Independent evidence of each input |
 
-Kubernetes `resourceVersion` phục vụ quản lý phiên bản đối tượng trong API. Không diễn giải nó là Git SHA hoặc một version nghiệp vụ có thể mang nguyên sang cluster khác.
+Kubernetes `resourceVersion` serves API object concurrency control. Do not interpret it as a Git SHA or a business version portable across clusters.
 
-Deployment revision được tạo theo thay đổi Pod template, không phải mọi thay đổi ConfigMap, Service hoặc RBAC. Lịch sử revision cũng có giới hạn lưu giữ. Xem [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+Deployment revisions are created on Pod template changes, not on every ConfigMap, Service, or RBAC change. Revision history also has a retention limit. See [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-## 3. Giữ nguồn triển khai đủ rõ để dựng lại đầu ra
+## 3. Keep deployment sources clear enough to rebuild the output
 
-### 3.1. Xác định repository và đường dẫn nguồn
+### 3.1. Identify repositories and source paths
 
-Nếu mã ứng dụng và manifest nằm ở hai repository khác nhau, ghi lại cả hai:
+If application code and manifests live in two separate repositories, record both:
 
 ```text
 app-source:
   repository: catalog
-  revision: commit mã ứng dụng
+  revision: application source commit
 
 deployment-source:
   repository: platform-config
-  revision: commit cấu hình triển khai
+  revision: deployment config commit
   path: apps/catalog/overlays/lab
 ```
 
-Nếu cùng repository, có thể dùng cùng commit nhưng vẫn cần biết đường dẫn build và đường dẫn render.
+If in the same repository, they can share the same commit while still requiring both the build path and render path.
 
-Một cấu trúc minh họa:
+An illustrative layout:
 
 ```text
 apps/catalog/
@@ -105,11 +105,11 @@ apps/catalog/
         └── config.yaml
 ```
 
-Cấu trúc thư mục giúp tổ chức nguồn; khả năng truy vết còn phụ thuộc vào việc chốt đúng commit, đúng overlay và đúng tham số.
+Directory layout organizes sources; traceability also depends on locking the exact commit, overlay, and parameters.
 
-### 3.2. Ghi commit đầy đủ và trạng thái nguồn
+### 3.2. Record full commit SHAs and source state
 
-Các lệnh minh họa sau chạy trong repository cấu hình đã checkout:
+The following illustrative commands run in the checked-out configuration repository:
 
 ```powershell
 git rev-parse --verify HEAD
@@ -117,37 +117,37 @@ git status --porcelain
 kubectl version --client -o yaml
 ```
 
-Commit đầy đủ là định danh chính. Branch và tag có thể giữ thêm để thuận tiện tra cứu, nhưng không dùng tên branch thay cho commit của lần render.
+The full commit SHA is the primary identifier. Branches and tags may also be recorded for lookup convenience, but never use a branch name in place of the render's commit.
 
-Nếu nguồn có thay đổi chưa commit hoặc file đầu vào chưa được quản lý, chỉ ghi `HEAD` là chưa mô tả đủ nguồn. Pipeline cần từ chối đầu vào không rõ ràng hoặc lưu lại snapshot bổ sung theo một quy trình xác định.
+If sources contain uncommitted changes or unmanaged input files, recording only `HEAD` inadequately describes the inputs. Pipelines should reject ambiguous inputs or capture an additional snapshot via a defined process.
 
-Ghi thêm những đầu vào có thể ảnh hưởng đầu ra:
+Also record inputs that can affect output:
 
-- Phiên bản kubectl/Kustomize hoặc công cụ render đang dùng.
-- Overlay và các tham số môi trường.
-- Image digest được đưa vào.
-- File values, patch hoặc tham số CI thực sự tham gia render.
-- Phiên bản dependency render, remote base hoặc chart nếu có.
-- Các tham chiếu tới nguồn cấu hình bên ngoài.
+- Version of kubectl/Kustomize or rendering tool in use.
+- Overlay and environment parameters.
+- Supplied image digest.
+- Values files, patches, or CI parameters actually participating in rendering.
+- Render dependency versions, remote bases, or charts if any.
+- References to external configuration sources.
 
-Chốt commit của repository chính nhưng vẫn dùng remote base theo branch động sẽ để lại một đầu vào chưa được chốt.
+Locking the main repository commit while still referencing a remote base on a moving branch leaves an unpinned input.
 
-### 3.3. Tránh vòng lặp “commit chứa chính SHA của nó”
+### 3.3. Avoid the “commit containing its own SHA” cycle
 
-Không yêu cầu một tệp trong commit phải chứa SHA cuối cùng của chính commit đó. Khi sửa nội dung tệp để thêm SHA, commit được tạo lại sẽ có định danh khác.
+Do not require a file inside a commit to contain the final SHA of that very commit. Modifying a file to insert the SHA creates a new commit with a different identifier.
 
-Một cách làm rõ ràng là:
+A clean workflow is:
 
-1. Checkout commit nguồn đã chốt.
-2. Render từ snapshot đó.
-3. CI bổ sung metadata về commit vào **artifact đầu ra**.
-4. Lưu artifact và hồ sơ phát hành bên ngoài snapshot nguồn đang được định danh.
+1. Check out the locked source commit.
+2. Render from that snapshot.
+3. CI injects commit metadata into the **output artifact**.
+4. Store the artifact and release record outside the source snapshot being identified.
 
-Commit nguồn và artifact đã bổ sung metadata là hai đối tượng khác nhau, được nối với nhau bằng hồ sơ phát hành.
+The source commit and the metadata-enriched artifact are two distinct objects linked by the release record.
 
-## 4. Giữ image có thể đối chiếu với nguồn build
+## 4. Keep images traceable to build sources
 
-Manifest nên trỏ tới image bằng digest khi cần xác định chính xác nội dung:
+Manifests should reference images by digest when exact content identification is needed:
 
 ```yaml
 containers:
@@ -155,26 +155,26 @@ containers:
     image: registry.example.com/training/catalog@sha256:1111111111111111111111111111111111111111111111111111111111111111
 ```
 
-Registry và digest trong bài là dữ liệu minh họa. Phải thay bằng địa chỉ và digest thật do quy trình build/push trả về; chuỗi toàn số `1` không đại diện một image đã được cung cấp.
+The registry and digest in this lesson are illustrative data. Replace them with real addresses and digests returned by the build/push pipeline; an all-`1` string does not represent a supplied image.
 
-Một tag có ý nghĩa như `1.4.2` vẫn có thể bị ghi đè nếu registry cho phép. `imagePullPolicy: Always` điều khiển hành vi kéo image, không biến tag thành định danh nội dung bất biến. Xem [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/).
+Even a meaningful tag like `1.4.2` can be overwritten if the registry permits it. `imagePullPolicy: Always` controls pull behavior; it does not turn a tag into an immutable content identifier. See [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/).
 
-Ở phía build, liên kết image digest với:
+On the build side, link the image digest to:
 
-- Repository và commit mã ứng dụng.
-- Build ID hoặc đường dẫn job CI.
-- Những đầu vào build cần thiết để giải thích kết quả.
-- Các kiểm tra và kết quả của build đó.
+- Application source repository and commit.
+- Build ID or CI job URL.
+- Build inputs needed to explain the output.
+- Checks and test results from that build.
 
-Có thể dùng metadata OCI như `org.opencontainers.image.source` và `org.opencontainers.image.revision` theo [OCI Image Specification — Annotations](https://github.com/opencontainers/image-spec/blob/main/annotations.md).
+You can use OCI metadata such as `org.opencontainers.image.source` and `org.opencontainers.image.revision` per [OCI Image Specification — Annotations](https://github.com/opencontainers/image-spec/blob/main/annotations.md).
 
-Các trường OCI và Pod annotations là thông tin do pipeline hoặc người dùng cung cấp. Cần đối chiếu chúng với artifact build thực tế; việc có một chuỗi Git SHA trong metadata không tự chứng minh nội dung image được build từ SHA đó.
+OCI fields and Pod annotations are pipeline- or user-supplied information. Cross-check them against actual build artifacts; having a Git SHA string in metadata does not by itself prove the image was built from that SHA.
 
-## 5. Cấu hình bên ngoài image cũng cần được định danh
+## 5. Configuration outside the image must also be identified
 
-### 5.1. Tạo ConfigMap có tên phiên bản
+### 5.1. Create versioned ConfigMaps
 
-Ví dụ một bản cấu hình `cfg0024`:
+Example configuration revision `cfg0024`:
 
 ```yaml
 apiVersion: v1
@@ -189,18 +189,18 @@ metadata:
 immutable: true
 data:
   catalog.config-revision: cfg0024
-  catalog.message: "Thông điệp của cấu hình cfg0024"
+  catalog.message: "Message for configuration cfg0024"
 ```
 
-Khi nội dung thay đổi, tạo ConfigMap mới, ví dụ `catalog-config-cfg0025`, rồi cập nhật tham chiếu trong Pod template. Giữ bản cũ trong khoảng thời gian cần cho rollback.
+When contents change, create a new ConfigMap, such as `catalog-config-cfg0025`, then update the reference in the Pod template. Retain the old version for the required rollback window.
 
-`immutable: true` ngăn sửa `data` và `binaryData` của đối tượng hiện tại. Nó không ngăn một người có đủ quyền xóa rồi tạo lại object cùng tên. Vì vậy, quy ước không tái sử dụng tên phiên bản, quyền quản lý và bằng chứng nội dung vẫn cần được giữ nhất quán. Xem [Kubernetes — Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+`immutable: true` prevents editing `data` and `binaryData` of the existing object. It does not prevent someone with sufficient permissions from deleting and recreating an object with the same name. Thus, non-reuse naming conventions, access control, and content evidence must still be maintained consistently. See [Kubernetes — Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-`catalog.config-revision` trong data là một marker để ứng dụng báo bản đã nạp. Nó giúp phát hiện sai lệch, nhưng không phải phép băm chứng minh toàn bộ nội dung cấu hình.
+`catalog.config-revision` in `data` is a marker for the application to report which revision it loaded. It helps detect drift, though it is not a cryptographic hash proving the entire configuration payload.
 
-### 5.2. Spring Cloud Kubernetes phải đọc đúng tên phiên bản
+### 5.2. Spring Cloud Kubernetes must read the exact versioned name
 
-Ứng dụng đọc ConfigMap qua API cần trỏ rõ tới tên vừa tạo:
+An application reading ConfigMaps via the API must point explicitly to the newly created name:
 
 ```yaml
 env:
@@ -212,37 +212,37 @@ env:
     value: catalog-config-cfg0024
 ```
 
-Không chỉ đổi tên Kubernetes object rồi giữ client đọc tên mặc định `catalog`. Cách lựa chọn tên nguồn được mô tả trong [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+Do not rename the Kubernetes object while leaving the client reading the default name `catalog`. Source name selection is described in [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Ví dụ trong bài giả định chỉ có bản ConfigMap này cung cấp các thuộc tính nghiệp vụ đang kiểm chứng. Nếu dùng nhiều `sources`, profile-specific ConfigMap, Config Server hoặc nguồn khác, phải ghi lại từng nguồn và thứ tự ưu tiên.
+The example assumes only this ConfigMap supplies the verified business properties. When using multiple `sources`, profile-specific ConfigMaps, Config Server, or other sources, record every source and precedence order.
 
-Environment, system properties hoặc command-line arguments có thể ghi đè giá trị từ nguồn import. Đúng tên ConfigMap chưa đủ để kết luận đó là giá trị cuối cùng ứng dụng đang sử dụng. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+Environment variables, system properties, or command-line arguments can override values from imported sources. Having the right ConfigMap name alone is not enough to conclude that is the final value used by the application. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-### 5.3. Không nhầm hash tên với việc client tự tìm được nguồn
+### 5.3. Do not confuse name hashing with the client automatically finding the source
 
-Kustomize `configMapGenerator` có thể tạo tên kèm hash và cập nhật các tham chiếu Kubernetes được công cụ nhận diện. Hành vi này được mô tả trong [Declarative Management Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
+Kustomize `configMapGenerator` can append a hash to names and update recognized Kubernetes references. This behavior is described in [Declarative Management Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
 
-Tuy nhiên, một chuỗi `value` của biến `SPRING_CLOUD_KUBERNETES_CONFIG_NAME` không mặc nhiên là một tham chiếu ConfigMap mà mọi transformer đều tự sửa. Khi ứng dụng đọc qua API, phải kiểm tra manifest đã render để bảo đảm:
+However, a string `value` in `SPRING_CLOUD_KUBERNETES_CONFIG_NAME` is not inherently a ConfigMap reference that every transformer automatically rewrites. When the application reads via the API, inspect the rendered manifest to ensure:
 
-- Tên ConfigMap thực được tạo đã được xác định.
-- Giá trị cấu hình của client trỏ đúng tên đó.
-- Namespace và các nguồn bổ sung không làm thay đổi lựa chọn.
-- Pipeline không vô tình tắt hash hoặc tái sử dụng tên để giữ một tham chiếu cũ hoạt động.
+- The actual generated ConfigMap name is known.
+- The client's configuration value points to that exact name.
+- Namespaces and extra sources do not alter the selection.
+- The pipeline did not accidentally disable hashing or reuse a name just to keep an old reference working.
 
-Bài này dùng tên phiên bản tường minh để làm rõ liên kết; không yêu cầu phải chọn một cơ chế generator cụ thể.
+This lesson uses explicit versioned names to make links clear; it does not require selecting a specific generator mechanism.
 
-## 6. Đưa thông tin truy vết vào Pod template
+## 6. Putting traceability info into the Pod template
 
-Đoạn Deployment sau là ví dụ **đầu ra đã được render và bổ sung metadata phát hành**. Hai commit minh họa được phân biệt rõ: commit mã ứng dụng và commit nguồn triển khai.
+The following Deployment snippet is an example of **rendered output enriched with release metadata**. Two commits are clearly distinguished: application code commit and deployment source commit.
 
-Giả định trước khi triển khai:
+Pre-deployment assumptions:
 
-- Namespace `spring-cloud-lab` đã tồn tại.
-- ServiceAccount `catalog` và RBAC cho phép đọc ConfigMap theo cơ chế client thực dùng đã được chuẩn bị.
-- Image có starter Config của Spring Cloud Kubernetes tương thích, web server, Actuator và logic kiểm chứng cấu hình ở phần 7.
-- Image dùng cổng `8080`, các path probe mặc định được phép truy cập.
-- Discovery, đọc Secret qua thư viện và Kubernetes Pod Health Contributor không được dùng trong ví dụ này.
-- ConfigMap phiên bản đã được tạo trước workload.
+- The `spring-cloud-lab` namespace already exists.
+- The `catalog` ServiceAccount and RBAC allowing ConfigMap reads per the client's actual mechanism are prepared.
+- The image includes a compatible Spring Cloud Kubernetes Config starter, web server, Actuator, and the verification logic from section 7.
+- The image uses port `8080`, and default probe paths are accessible.
+- Discovery, library-based Secret reads, and Kubernetes Pod Health Contributor are not used in this example.
+- The versioned ConfigMap has been created before the workload.
 
 ```yaml
 apiVersion: apps/v1
@@ -334,22 +334,22 @@ spec:
             failureThreshold: 3
 ```
 
-Các resources và thông số probe cần được kiểm chứng theo workload. Phần RBAC phụ thuộc client và cách đọc ConfigMap; không cấp quyền ghi cấu hình cho ứng dụng chỉ để hỗ trợ truy vết.
+Resources and probe parameters must be verified against the workload. RBAC depends on the client and ConfigMap read mode; do not grant config write permissions to the application just to support traceability.
 
-Các lựa chọn metadata:
+Metadata choices:
 
-- Release ID ở label giúp tìm Pod thuộc bản phát hành.
-- Commit đầy đủ và thông tin giải thích đặt ở annotations.
-- Selector chỉ dùng các label ổn định, không dùng release ID hoặc version thay đổi qua mỗi lần phát hành.
-- Metadata cần xuất hiện trên Pod nằm trong `spec.template.metadata`. Annotation chỉ ở `Deployment.metadata` không tự truyền vào Pod.
+- Release ID in labels helps find Pods belonging to a release.
+- Full commit SHAs and explanatory details go in annotations.
+- The selector uses only stable labels, not release IDs or versions that change on every release.
+- Metadata that must appear on Pods goes in `spec.template.metadata`. Annotations placed only on `Deployment.metadata` do not propagate to Pods.
 
-Annotations có thể mang dữ liệu truy vết, nhưng Kubernetes không tự kiểm tra Git commit có tồn tại hay có khớp image không. Xem [Kubernetes — Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/).
+Annotations can carry traceability data, yet Kubernetes does not check whether a Git commit exists or matches the image. See [Kubernetes — Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/).
 
-## 7. Xác nhận cấu hình đã nạp ở tầng ứng dụng
+## 7. Confirming loaded configuration at the application layer
 
-Manifest nói ứng dụng “nên đọc cfg0024”. Cần có bằng chứng ứng dụng thực sự đã nạp revision đó.
+The manifest says the application “should read cfg0024”. We need proof that the application actually loaded that revision.
 
-Một kiểm tra startup minh họa:
+An illustrative startup check:
 
 ```java
 package com.example.catalog;
@@ -393,17 +393,17 @@ public class ReleaseConfigurationVerifier implements ApplicationRunner {
 }
 ```
 
-Marker được kiểm tra trước khi hoàn tất startup bình thường. Không thêm giá trị dự phòng làm hai phía luôn khớp dù ConfigMap không được đọc.
+The marker is verified before completing normal startup. Do not add fallback values that make both sides match even if the ConfigMap was never read.
 
-Kiểm tra này có giới hạn: nếu marker bị ghi sai cùng với nội dung hoặc bị một nguồn khác ghi đè, nó không tự phát hiện mọi khác biệt. Cần giữ marker nhất quán với artifact cấu hình đã quản lý và thực hiện kiểm tra nghiệp vụ thích hợp.
+This check has limits: if the marker is mistyped along with content or overridden by another source, it does not catch every discrepancy automatically. Keep the marker consistent with managed configuration artifacts and run appropriate business checks.
 
-Có thể kết hợp build information hoặc Git information của Actuator nếu image đã tạo các tệp metadata tương ứng. Không mặc định Actuator tự suy ra Git commit chỉ vì ứng dụng đang chạy trong cluster. Xem [Spring Boot — Git Commit and Build Information](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+You can combine Actuator's build information or Git information if the image generated the corresponding metadata files. Do not assume Actuator automatically infers the Git commit simply because the application runs inside a cluster. See [Spring Boot — Git Commit and Build Information](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-Chỉ ghi các định danh không nhạy cảm cần cho đối chiếu. Không xuất toàn bộ environment, ConfigMap hoặc Secret để chứng minh cấu hình.
+Log only non-sensitive identifiers needed for correlation. Never dump the entire environment, ConfigMap, or Secret to prove configuration.
 
-## 8. Lưu hồ sơ phát hành cùng artifact đã render
+## 8. Storing the release record alongside the rendered artifact
 
-Một hồ sơ phát hành nên nối được các đối tượng sau:
+A release record should link the following items:
 
 ```yaml
 releaseId: rel-20261124-01
@@ -441,21 +441,21 @@ deployment:
   result: "REPLACE_WITH_OBSERVED_RESULT"
 ```
 
-Đây là **định dạng hồ sơ do bài học đề xuất**, không phải Kubernetes resource để đưa vào `kubectl apply`. Repository, cluster và các định danh minh họa cần được thay bằng dữ liệu của lần thực hành.
+This is a **record format proposed by the lesson**, not a Kubernetes resource to pass to `kubectl apply`. Illustrative repositories, cluster, and identifiers must be replaced with data from your practice run.
 
-Sau triển khai, bổ sung hoặc liên kết tới bằng chứng:
+After deployment, append or link to evidence:
 
-- Thời điểm bắt đầu/kết thúc và người hoặc hệ thống thực hiện.
-- Kết quả apply, rollout và kiểm tra nghiệp vụ.
-- Pod UID, image/imageID quan sát được, revision cấu hình đã nạp.
-- Những sai khác do admission hoặc controller khác bổ sung.
-- Sự kiện triển khai thất bại, rollback hoặc hotfix liên quan.
+- Start/end timestamps and the person or system executing.
+- Apply, rollout, and business verification outcomes.
+- Pod UID, observed image/imageID, and loaded configuration revision.
+- Deviations introduced by admission or other controllers.
+- Related deployment failures, rollbacks, or hotfixes.
 
-Tách dữ liệu “dự kiến” và “đã quan sát”. Một job bắt đầu triển khai không có nghĩa release đã thành công.
+Separate “expected” data from “observed” data. A pipeline job starting a deployment does not mean the release succeeded.
 
-### 8.1. Băm đúng artifact sẽ triển khai
+### 8.1. Hashing the exact artifact to be deployed
 
-Một tệp đã render cần được đóng băng trước khi tính hash và triển khai:
+A rendered file must be frozen before hashing and deploying:
 
 ```powershell
 $artifactPath = (Resolve-Path -LiteralPath .\release\rendered.yaml).Path
@@ -464,35 +464,35 @@ $artifactHash = (Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256).Hash
 $artifactHash
 ```
 
-Sau bước này, nếu nội dung tệp đổi thì phải tạo lại hash và cập nhật hồ sơ. Quy ước encoding, newline và phiên bản renderer giúp giải thích những khác biệt ở mức byte.
+After this step, if file contents change, regenerate the hash and update the record. Consistent encoding, newline conventions, and renderer versions help explain byte-level differences.
 
-Không đặt hash của toàn bộ artifact vào chính artifact rồi tiếp tục tính lại cùng hash mà không có quy tắc loại trừ rõ ràng. Cách đơn giản trong bài là lưu hash ở hồ sơ bên ngoài artifact.
+Do not embed the hash of the whole artifact inside the artifact itself and re-compute the same hash without an explicit exclusion rule. The simple approach in this lesson stores the hash in the external release record.
 
-Hash giúp kiểm tra nội dung có trùng bản đã lưu không. Để tin được nguồn cung cấp hash, cần liên kết hồ sơ với lần chạy pipeline và nơi lưu artifact đáng tin cậy; không coi một giá trị tự nhập là bằng chứng độc lập.
+Hashing checks whether file contents match the stored copy. To trust the hash source, link the record to the pipeline run and trusted artifact storage; do not treat a manually typed value as independent proof.
 
-## 9. Quy trình render và triển khai có điểm đối chiếu rõ ràng
+## 9. Render and deploy workflow with clear checkpoints
 
-Một quy trình thực hành có thể gồm:
+A practice workflow can include:
 
-1. Chốt commit mã ứng dụng và image digest đã build từ commit đó.
-2. Chốt commit nguồn triển khai, overlay và các đầu vào bổ sung.
-3. Tạo hoặc chọn bản ConfigMap theo phiên bản, giữ các nguồn ngoài image được định danh.
-4. Render manifest; bổ sung metadata phát hành vào đúng Pod template.
-5. Kiểm tra đầu ra cuối cùng, lưu artifact và tính hash.
-6. Áp dụng chính artifact đã lưu.
-7. Đọc trạng thái cluster và dữ liệu ứng dụng; ghi kết quả vào hồ sơ.
+1. Lock the application source commit and the image digest built from it.
+2. Lock the deployment source commit, overlay, and additional inputs.
+3. Create or select the versioned ConfigMap, keeping external-to-image sources identified.
+4. Render manifests; inject release metadata into the exact Pod template.
+5. Inspect the final output, save the artifact, and compute its hash.
+6. Apply that exact saved artifact.
+7. Read cluster state and application data; record results in the release record.
 
-Với Kustomize, có thể xem đầu ra từ nguồn đã checkout bằng:
+With Kustomize, you can inspect output from checked-out sources via:
 
 ```powershell
 kubectl kustomize .\apps\catalog\overlays\lab
 ```
 
-Lệnh này thực hiện render theo cấu hình đầu vào hiện tại; nó không tự phát minh Git SHA, build ID hoặc hồ sơ phát hành. Nếu CI có bước bổ sung metadata sau render, kết quả của bước đó mới là artifact cuối cùng phải được lưu và băm.
+This command renders from current input configuration; it does not invent Git SHAs, build IDs, or release records. If CI has a post-render step injecting metadata, that step's output is the final artifact that must be stored and hashed.
 
-### 9.1. Kiểm tra lại hash trước khi apply
+### 9.1. Re-verifying the hash before applying
 
-Các lệnh dưới đây giả định namespace, ServiceAccount/RBAC cần thiết đã được chuẩn bị và `release/rendered.yaml` là bundle đã đóng băng chứa các tài nguyên của release.
+The commands below assume the namespace and required ServiceAccount/RBAC are ready, and `release/rendered.yaml` is the frozen bundle containing the release resources.
 
 ```powershell
 $artifactPath = (Resolve-Path -LiteralPath .\release\rendered.yaml).Path
@@ -526,21 +526,21 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-Điền hash thật trước khi chạy; placeholder cố ý không cho quy trình đi tiếp. Xác nhận context và namespace đúng môi trường mục tiêu trước thao tác ghi.
+Fill in the real hash before running; the placeholder intentionally blocks the workflow from proceeding. Confirm the context and namespace match the target environment before write operations.
 
-`kubectl diff` trả `0` khi không có khác biệt, `1` khi có khác biệt và giá trị lớn hơn `1` khi gặp lỗi. Việc có khác biệt không tự là lỗi triển khai. Xem [kubectl diff](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/).
+`kubectl diff` returns `0` when no differences exist, `1` when differences exist, and greater than `1` on error. Having differences is not by itself a deployment error. See [kubectl diff](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/).
 
-Không render lại bằng nguồn mới hơn ngay trước apply mà vẫn giữ hồ sơ của artifact cũ. Nếu dùng `kubectl apply -k` trong một quy trình khác, phải bảo đảm các đầu vào thực sự giống lần render đã được lưu.
+Do not re-render from newer sources right before applying while keeping the old artifact's release record. If using `kubectl apply -k` in another workflow, ensure inputs are genuinely identical to the saved render.
 
-### 9.2. Bundle nhiều tài nguyên không phải giao dịch nguyên tử
+### 9.2. A multi-resource bundle is not an atomic transaction
 
-Một lần apply có thể đã tạo ConfigMap nhưng chưa cập nhật Deployment thành công. Nếu bước sau thất bại, cần ghi rõ phần nào đã thay đổi và phần nào chưa.
+An apply may create the ConfigMap yet fail to update the Deployment. If a later step fails, record precisely which parts changed and which did not.
 
-Không đánh dấu toàn bộ release thành công chỉ vì một tài nguyên được tạo hoặc command đầu tiên trả về thành công. Không xóa ngay các bản ConfigMap cũ khi chưa biết chúng còn được Pod hoặc kế hoạch rollback tham chiếu hay không.
+Do not mark the entire release successful merely because one resource was created or the first command returned success. Do not immediately delete old ConfigMaps before knowing whether any Pods or rollback plans still reference them.
 
-## 10. Đọc ngược từ Pod về hồ sơ phát hành
+## 10. Tracing backward from a Pod to the release record
 
-### 10.1. Tìm đúng Pod của release
+### 10.1. Finding the exact Pod of a release
 
 ```powershell
 kubectl get pods -n spring-cloud-lab -l "app.kubernetes.io/name=catalog,platform.example.com/release-id=rel-20261124-01" --show-labels
@@ -548,12 +548,12 @@ kubectl get deployment catalog -n spring-cloud-lab -o yaml
 kubectl rollout history deployment/catalog -n spring-cloud-lab
 ```
 
-Trong rollout, có thể đồng thời có Pod thuộc release cũ và mới. Không lấy thông tin từ Pod bất kỳ rồi gán cho toàn bộ Deployment.
+During a rollout, Pods from old and new releases may coexist. Do not sample an arbitrary Pod and attribute its data to the entire Deployment.
 
-Chọn một Pod cụ thể để đối chiếu:
+Select a specific Pod to inspect:
 
 ```powershell
-$podName = "catalog-thay-bang-ten-pod-thuc-te"
+$podName = "catalog-replace-with-actual-pod-name"
 $pod = kubectl get pod $podName -n spring-cloud-lab -o json | ConvertFrom-Json
 
 $pod.metadata.uid
@@ -571,94 +571,94 @@ $appStatus.ready
 $appStatus.restartCount
 ```
 
-So sánh:
+Compare:
 
-| Dữ liệu quan sát | Bằng chứng cần đối chiếu |
+| Observed data | Evidence to cross-check |
 | --- | --- |
-| Release ID | Hồ sơ phát hành |
-| App revision | Hồ sơ build và nguồn tạo image |
-| Manifests revision | Snapshot nguồn render |
-| `spec.containers[].image` | Image reference trong artifact |
-| `status.containerStatuses[].imageID` | Thông tin image của runtime/registry |
-| Tên ConfigMap trong env | Cấu hình client trong artifact |
-| Marker cấu hình ứng dụng đã nạp | Phiên bản cấu hình dự kiến và artifact cấu hình |
+| Release ID | Release record |
+| App revision | Build record and image source |
+| Manifests revision | Rendered source snapshot |
+| `spec.containers[].image` | Image reference in the artifact |
+| `status.containerStatuses[].imageID` | Runtime/registry image info |
+| ConfigMap name in env | Client config in the artifact |
+| Application's loaded config marker | Expected config version and config artifact |
 
-Định dạng `imageID` phụ thuộc runtime. Với image đa kiến trúc, cần hiểu mối liên hệ giữa image index và image cụ thể của nền tảng; không mặc định mọi chuỗi digest quan sát ở các lớp đều phải giống hệt nhau.
+The `imageID` format depends on the runtime. With multi-architecture images, understand the relationship between image index and platform-specific image; do not assume every digest string observed across layers must look identical.
 
-### 10.2. Đọc ConfigMap và xác nhận ứng dụng
+### 10.2. Reading the ConfigMap and confirming the application
 
-Trong ví dụ, ConfigMap chứa dữ liệu không nhạy cảm:
+In the example, the ConfigMap holds non-sensitive data:
 
 ```powershell
 kubectl get configmap catalog-config-cfg0024 -n spring-cloud-lab -o yaml
 kubectl logs $podName -n spring-cloud-lab -c app
 ```
 
-Đối chiếu `immutable`, data, tên và namespace với bản cấu hình của release. Có thể lưu thêm UID/resourceVersion để nhận biết object đã quan sát, nhưng không dùng chúng thay thế định danh nguồn.
+Compare `immutable`, data, name, and namespace against the release's configuration snapshot. You may also record UID/resourceVersion to identify the observed object, though never use them in place of source identifiers.
 
-Log của `ReleaseConfigurationVerifier` phải thể hiện release và loadedConfigRevision tương ứng. Kết hợp với readiness và kiểm tra nghiệp vụ để xác nhận ứng dụng vận hành đúng trong phạm vi kiểm tra.
+Logs from `ReleaseConfigurationVerifier` must show the corresponding release and loadedConfigRevision. Combine with readiness and business checks to confirm the application operates properly within the test scope.
 
-Không lưu nguyên `kubectl get deployment -o yaml` trở lại làm nguồn thay cho manifest đã quản lý. Output runtime có thể chứa status, UID, managed fields và giá trị được API/admission bổ sung. Nó hữu ích như bằng chứng trạng thái, nhưng khác nguồn triển khai có chủ đích.
+Never save raw `kubectl get deployment -o yaml` output back into source control as a replacement for managed manifests. Runtime output contains status, UIDs, managed fields, and values added by the API/admission controllers. It is useful as state evidence, yet distinct from deliberate deployment sources.
 
-## 11. Quản lý drift và thay đổi ngoài pipeline
+## 11. Managing drift and out-of-pipeline changes
 
-Drift xảy ra khi trạng thái đang chạy khác nguồn hoặc artifact được xem là mong muốn. Ví dụ:
+Drift occurs when live running state diverges from the source or artifact considered desired. Examples:
 
-- Sửa image bằng `kubectl set image` nhưng chưa cập nhật nguồn.
-- Sửa ConfigMap cùng tên mà không có configuration revision mới.
-- Thay RBAC trực tiếp để xử lý lỗi `403` nhưng không ghi lại thay đổi.
-- Controller khác thay Pod spec hoặc image.
-- Một Secret được quay vòng mà hồ sơ release không ghi nguồn phiên bản đó.
+- Changing the image with `kubectl set image` without updating sources.
+- Editing a same-named ConfigMap without creating a new configuration revision.
+- Modifying RBAC directly to fix a `403` without recording the change.
+- Another controller mutating the Pod spec or image.
+- A Secret rotating while the release record does not track that provider version.
 
-Khi phát hiện sai khác:
+When discrepancy is detected:
 
-1. Đọc bằng chứng của đúng workload, release và thời điểm.
-2. Xác định ai hoặc hệ thống nào sở hữu trường đang khác.
-3. Phân biệt thay đổi có chủ đích của controller với thay đổi thủ công ngoài quy trình.
-4. Đưa hotfix hợp lệ về nguồn và tạo phiên bản/hồ sơ mới, hoặc khôi phục trạng thái mong muốn theo quy trình quản lý đang dùng.
-5. Ghi rõ khoảng thời gian trạng thái runtime không khớp nguồn.
+1. Collect evidence for the exact workload, release, and timestamp.
+2. Identify who or which system owns the diverging field.
+3. Distinguish intentional controller mutations from out-of-band manual changes.
+4. Port valid hotfixes back to source and cut a new version/record, or restore desired state via the active management workflow.
+5. Record the time window during which runtime state did not match source.
 
-Nếu có GitOps controller, cần đi qua cơ chế quản lý của nó. Apply thủ công song song có thể bị controller ghi đè hoặc tạo ra hai nơi cùng điều khiển một trường.
+If a GitOps controller is present, go through its management mechanism. Parallel manual applies may be overwritten by the controller or leave two actors fighting over the same field.
 
-`managedFields` và audit log có thể hỗ trợ điều tra, nhưng không tự tạo mối liên hệ đầy đủ với Git commit. Annotation chứa commit cũng có thể bị sửa trực tiếp; luôn nối lại với hồ sơ và artifact.
+`managedFields` and audit logs can aid investigation, yet do not automatically establish a complete link back to a Git commit. Annotations holding commit SHAs can also be hand-edited; always trace back to the release record and artifacts.
 
-## 12. Configuration Watcher làm cấu hình thay đổi trong vòng đời Pod
+## 12. Configuration Watcher changes configuration within a Pod's lifetime
 
-Với thiết kế dùng ConfigMap bất biến và rollout, mỗi Pod được tạo với một tham chiếu cấu hình rõ ràng. Đây là một mô hình đơn giản để truy vết.
+With immutable ConfigMaps and rollouts, each Pod is created with an explicit configuration reference. That is a straightforward model to trace.
 
-Nếu chọn Configuration Watcher và refresh cấu hình động, Pod có thể giữ nguyên UID và image nhưng trạng thái cấu hình đã thay đổi. Khi đó chỉ đọc annotation `config-revision` tại lúc Pod được tạo là chưa đủ.
+If you choose Configuration Watcher and dynamic configuration refresh, a Pod can keep its UID and image while its configuration state changes. In that case, reading the `config-revision` annotation from Pod creation time alone is insufficient.
 
-Cần ghi nhận cho mỗi lần cập nhật động:
+For each dynamic update, record:
 
-- Nguồn cấu hình, version được áp dụng và thời điểm.
-- Pod/instance đích.
-- Kết quả refresh và lỗi nếu có.
-- Revision cấu hình mà ứng dụng xác nhận đang sử dụng.
-- Nguồn của thay đổi trong hệ thống quản lý cấu hình.
+- Configuration source, applied version, and timestamp.
+- Target Pods/instances.
+- Refresh outcome and any errors.
+- Configuration revision confirmed active by the application.
+- Origin of the change in the configuration management system.
 
-Không sửa annotation để “nói rằng đã refresh” trước khi có bằng chứng ứng dụng áp dụng thành công. Metadata khai báo và trạng thái hiệu lực cần được phân biệt.
+Do not edit an annotation to “claim it refreshed” before having evidence the application applied it successfully. Declared metadata and effective state must be kept distinct.
 
-Configuration Watcher có cơ chế theo dõi và kích hoạt refresh riêng, được mô tả trong [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html). Chọn cập nhật động khi chức năng cần, đồng thời thiết kế quan sát và lịch sử cấu hình phù hợp.
+Configuration Watcher has its own watch and refresh-triggering mechanism, described in [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html). Choose dynamic updates when required by functionality, while designing matching observability and configuration history.
 
-Với Secret, ghi tham chiếu hoặc version không nhạy cảm của hệ thống quản lý bí mật. Không đưa giá trị Secret vào Git, annotation hoặc báo cáo phát hành; cũng không mặc định một checksum công khai của dữ liệu nhạy cảm là cách ghi nhận phù hợp.
+For Secrets, record non-sensitive references or versions from the secrets management system. Never put Secret values into Git, annotations, or release reports; nor should you assume a public checksum of sensitive data is a safe way to record it.
 
-## 13. Rollback phải khôi phục bộ đầu vào tương thích
+## 13. Rollback must restore a compatible input set
 
-Một release có thể được mô tả như bộ:
+A release can be described as a tuple:
 
 ```text
 R = (
   image digest,
   manifest artifact,
   configuration references,
-  secret/provider versions cần thiết,
-  những điều kiện tương thích bên ngoài
+  required secret/provider versions,
+  external compatibility conditions
 )
 ```
 
-`kubectl rollout undo` chỉ quay lại Pod template trong lịch sử Deployment. Nó không tự khôi phục ConfigMap đã bị sửa, Secret đã quay vòng, RBAC thay đổi độc lập hoặc database migration.
+`kubectl rollout undo` only reverts the Pod template in Deployment history. It does not automatically restore modified ConfigMaps, rotated Secrets, independently altered RBAC, or database migrations.
 
-Ví dụ rollback có thể thực hiện khi revision vẫn được giữ:
+Example rollback executable while revision history is retained:
 
 ```powershell
 kubectl rollout history deployment/catalog -n spring-cloud-lab
@@ -666,38 +666,38 @@ kubectl rollout undo deployment/catalog -n spring-cloud-lab --to-revision=2
 kubectl rollout status deployment/catalog -n spring-cloud-lab --timeout=300s
 ```
 
-Trước khi dùng, phải xác định revision `2` tương ứng release nào và các tham chiếu còn hợp lệ. Không dùng số revision như một định danh nguồn độc lập.
+Before running, confirm which release revision `2` corresponds to and whether its references are still valid. Do not treat revision numbers as standalone source identifiers.
 
-Để rollback có thể kiểm chứng:
+To keep rollbacks verifiable:
 
-- Giữ image digest cũ còn truy cập được.
-- Giữ ConfigMap phiên bản cũ trong thời gian cần thiết.
-- Giữ artifact và hồ sơ của release cũ.
-- Kiểm tra sự tương thích với Secret, dịch vụ phụ thuộc và dữ liệu hiện tại.
-- Ghi rollback như một hành động triển khai mới có kết quả quan sát được.
+- Keep old image digests accessible.
+- Retain old versioned ConfigMaps for the required window.
+- Retain artifacts and release records of prior releases.
+- Verify compatibility with current Secrets, dependent services, and data.
+- Record the rollback as a new deployment action with observed outcomes.
 
-Một annotation checksum trên Pod template có thể giúp kích hoạt rollout khi cấu hình đổi, nhưng không lưu lại nội dung ConfigMap mutable đã bị ghi đè. Checksum không thay thế snapshot hoặc tham chiếu cấu hình có phiên bản.
+A checksum annotation on the Pod template can help trigger rollouts when config changes, yet it does not preserve contents of an overwritten mutable ConfigMap. Checksums do not replace snapshots or versioned config references.
 
-## 14. Bài thực hành và tiêu chí hoàn thành
+## 14. Practice lab and completion criteria
 
-Trong môi trường thử nghiệm:
+In a test environment:
 
-1. Chuẩn bị image và hai bản cấu hình bất biến `cfg0024`, `cfg0025` với marker khác nhau.
-2. Tạo release A trỏ image digest và `catalog-config-cfg0024`; lưu nguồn, artifact và hash.
-3. Triển khai A rồi đọc ngược từ Pod tới commit, image và cấu hình đã nạp.
-4. Tạo release B thay cấu hình sang `catalog-config-cfg0025`, cập nhật metadata và lưu artifact riêng.
-5. Quan sát giai đoạn Pod A/B cùng tồn tại; kiểm tra từng Pod theo release ID.
-6. Thực hiện quy trình quay lại bộ đầu vào A, rồi kiểm tra lại image và marker cấu hình.
-7. Giải thích dữ liệu nào là khai báo, dữ liệu nào là bằng chứng runtime và những gì rollback không khôi phục.
+1. Prepare an image and two immutable config versions `cfg0024` and `cfg0025` with distinct markers.
+2. Create release A pointing to the image digest and `catalog-config-cfg0024`; save sources, artifact, and hash.
+3. Deploy A, then trace backward from the Pod to commits, image, and loaded configuration.
+4. Create release B switching config to `catalog-config-cfg0025`, updating metadata and saving a separate artifact.
+5. Observe the window where Pods A and B coexist; inspect each Pod by release ID.
+6. Execute the rollback workflow to input set A, then re-verify image and configuration marker.
+7. Explain which data is declarative, which is runtime evidence, and what rollback does not restore.
 
-Bài thực hành đạt mục tiêu khi người khác có thể dùng hồ sơ để trả lời:
+The lab meets its goal when someone else can use the release record to answer:
 
-- Pod cụ thể này thuộc release nào?
-- Image của nó được liên kết với commit mã ứng dụng nào?
-- Manifest đã áp dụng được render từ nguồn và đầu vào nào?
-- Artifact hiện có có đúng nội dung đã triển khai theo hash không?
-- Ứng dụng xác nhận đã nạp configuration revision nào?
-- Có thay đổi ngoài nguồn hoặc cập nhật động nào sau đó không?
-- Có thể quay lại một bộ đầu vào đã biết trong phạm vi tương thích nào?
+- Which release does this specific Pod belong to?
+- Which application source commit is its image linked to?
+- Which sources and inputs rendered the applied manifest?
+- Do existing artifacts match the deployed contents by hash?
+- Which configuration revision did the application confirm loading?
+- Were there any out-of-source edits or dynamic updates afterward?
+- Within what compatibility bounds can you revert to a known input set?
 
-Khả năng truy vết đến từ việc giữ các liên kết này nhất quán qua cả phát hành, vận hành, cập nhật cấu hình và rollback.
+Traceability comes from keeping these links consistent across releases, operations, configuration updates, and rollbacks.

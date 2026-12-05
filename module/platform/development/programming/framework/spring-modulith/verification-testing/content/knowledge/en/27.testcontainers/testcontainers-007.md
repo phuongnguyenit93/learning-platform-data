@@ -1,36 +1,36 @@
-# Dọn container khi test hoặc suite kết thúc
+# Cleaning Up Containers When a Test or Suite Ends
 
-## 1. Đúng tài nguyên, đúng chủ sở hữu, đúng thời điểm
+## 1. Right Resource, Right Owner, Right Moment
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, các phép kiểm `@ApplicationModuleTest` có thể dùng PostgreSQL, Kafka hoặc RabbitMQ Testcontainers để xác minh hành vi module, bên cạnh `ApplicationModules.verify()` để bảo vệ ranh giới kiến trúc. Bài **“Dọn container khi test hoặc suite kết thúc”** tập trung vào một phần thường bị bỏ sót: **ai chịu trách nhiệm dừng và xóa container, khi nào được phép dừng, và dữ liệu nào phải dọn trước đó**.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, `@ApplicationModuleTest` checks can use PostgreSQL, Kafka, or RabbitMQ Testcontainers to verify module behavior alongside `ApplicationModules.verify()` to protect architectural boundaries. The lesson **"Cleaning Up Containers When a Test or Suite Ends"** focuses on a frequently overlooked part: **who is responsible for stopping and removing containers, when stopping is allowed, and which data must be cleaned up beforehand**.
 
-**Ba công việc khác nhau, không thay thế cho nhau:**
+**Three distinct tasks, none replacing the others:**
 
-1. **Dọn dữ liệu của test**: xóa row, message probe, fixture hoặc publication record theo khóa test khi dependency **vẫn chạy**.
-2. **Đóng client và Spring context**: dừng listener, executor, connection pool hoặc bean đang dùng dependency.
-3. **Dừng/xóa container và tài nguyên Docker**: giải phóng process, mapped port, network/volume do bài test quản lý.
+1. **Test data cleanup**: deleting rows, probe messages, fixtures, or publication records by test key while the dependency is **still running**.
+2. **Closing clients and the Spring context**: stopping listeners, executors, connection pools, or beans using the dependency.
+3. **Stopping/removing containers and Docker resources**: releasing processes, mapped ports, and networks/volumes managed by the test.
 
-Nếu đảo thứ tự, ta có thể gặp `Connection refused` trong callback `@PreDestroy`, listener vẫn cố ghi vào DB đã dừng, hoặc test sau nhận nhầm dữ liệu từ test trước. Ngược lại, nếu chỉ dừng container mà không cleanup fixture giữa các method, những method dùng chung container vẫn có thể gây pass giả.
+Reversing this order can trigger `Connection refused` inside `@PreDestroy` callbacks, listeners trying to write to a stopped DB, or later tests picking up stale data from earlier tests. Conversely, merely stopping containers without cleaning up fixtures between methods still causes false passes across methods sharing a container.
 
-> **Quy tắc cốt lõi:** test phải có **một chủ sở hữu lifecycle rõ ràng**. Không gọi `stop()` thủ công khi JUnit extension hoặc Spring Boot đang quản lý container đó. Không dùng `Thread.sleep(...)` để thay cho hoàn tất nghiệp vụ, và không coi `@Transactional` rollback của JUnit là cách dọn mọi transaction từ `Scenario`.
+> **Core rule:** a test must have **one explicit lifecycle owner**. Never call `stop()` manually when the JUnit extension or Spring Boot manages that container. Never use `Thread.sleep(...)` in place of business completion, and never rely on JUnit `@Transactional` rollback to undo all `Scenario` transactions.
 
-## 2. Bảng quyết định: ai dừng container và ở thời điểm nào?
+## 2. Decision Table: Who Stops the Container and When?
 
-| Cách tạo container | Ai quản lý vòng đời? | Thời điểm dừng thông thường | Có nên gọi `stop()`? |
+| How the Container Is Created | Who Manages the Lifecycle? | Typical Stop Time | Should You Call `stop()`? |
 | --- | --- | --- | --- |
-| `@Container` là **instance field**, có `@Testcontainers` | JUnit Jupiter extension | Sau **mỗi test method** | **Không**, extension tự dừng |
-| `@Container` là **static field**, có `@Testcontainers` | JUnit Jupiter extension | Sau **test method cuối cùng của lớp** | **Không**, extension tự dừng |
-| `@Bean` trả container trong `@TestConfiguration` | Spring Boot / Spring `ApplicationContext` | Khi context tương ứng **đóng** | **Không**, Spring tự dừng |
-| `new GenericContainer(...); start()` trong `try-with-resources` | Scope `try` / `AutoCloseable` | Khi ra khỏi scope, kể cả exception | **Không cần**, `close()` tự chạy |
-| `@BeforeAll start()` và `@AfterAll stop()`, **không** dùng `@Container` | Chính lớp JUnit | Sau các test của lớp | **Có**, ở `@AfterAll` |
-| Static **singleton container** khởi động thủ công cho nhiều lớp | Chủ sở hữu singleton + Testcontainers/Ryuk | Thường theo **JVM test run**, không theo lớp | **Không dừng ở lớp con**; quản lý kết thúc suite rõ ràng |
-| `withReuse(true)` + opt-in reuse thực nghiệm | Người phát triển/lifecycle thủ công | Có thể tiếp tục chạy sau test/JVM | **Không** nếu mục tiêu là reuse giữa các lần chạy |
+| `@Container` as an **instance field**, with `@Testcontainers` | JUnit Jupiter extension | After **each test method** | **No**, the extension stops it |
+| `@Container` as a **static field**, with `@Testcontainers` | JUnit Jupiter extension | After **the last test method of the class** | **No**, the extension stops it |
+| `@Bean` returning container in `@TestConfiguration` | Spring Boot / Spring `ApplicationContext` | When the corresponding context **closes** | **No**, Spring stops it |
+| `new GenericContainer(...); start()` inside `try-with-resources` | `try` scope / `AutoCloseable` | When exiting scope, even on exception | **Unnecessary**, `close()` runs automatically |
+| `@BeforeAll start()` and `@AfterAll stop()`, **without** `@Container` | The JUnit class itself | After the class's tests | **Yes**, in `@AfterAll` |
+| Static **singleton container** started manually across classes | Singleton owner + Testcontainers/Ryuk | Typically per **JVM test run**, not per class | **Never stop in subclasses**; manage suite termination explicitly |
+| `withReuse(true)` + experimental opt-in reuse | Developer / manual lifecycle | May continue running after test/JVM | **No**, if the goal is cross-run reuse |
 
-**Không có `@AfterAll` nào tự động áp dụng cho toàn bộ mọi lớp trong suite.** `@AfterAll` thông thường thuộc *một test class*. Nếu cần giữ dependency tới khi nhiều lớp đã chạy, dùng container gắn với Spring context, một singleton được quản lý đúng phạm vi JVM, hoặc cơ chế suite-level rõ ràng của test framework.
+**No `@AfterAll` automatically spans every class in a suite.** Standard `@AfterAll` belongs to *one test class*. To keep a dependency alive across multiple classes, use a container tied to the Spring context, a properly JVM-scoped singleton, or an explicit suite-level framework mechanism.
 
-Tài liệu Testcontainers cũng lưu ý JUnit extension **chưa được hỗ trợ/kiểm thử cho chạy parallel** theo cùng mô hình lifecycle. Khi nhiều test chạy song song trên cùng Docker runtime, cần thiết kế resource isolation thay vì chỉ giả định extension sẽ đồng bộ mọi trường hợp.
+Testcontainers documentation also notes the JUnit extension is **not supported/tested for parallel execution** under that same lifecycle model. When multiple tests run concurrently against the same Docker runtime, design resource isolation rather than assuming the extension synchronizes every case.
 
-## 3. Sơ đồ vòng đời và thứ tự cleanup
+## 3. Lifecycle Diagram and Cleanup Order
 
 ```mermaid
 sequenceDiagram
@@ -40,27 +40,27 @@ sequenceDiagram
     participant D as PostgreSQL Testcontainer
     participant R as Docker / resource reaper
 
-    J->>D: Start container theo lifecycle owner
-    D-->>S: JDBC endpoint sẵn sàng
-    S->>L: Bootstrap beans và migration
+    J->>D: Start container per lifecycle owner
+    D-->>S: JDBC endpoint ready
+    S->>L: Bootstrap beans and migrations
     J->>L: Scenario.publish(OrderPaid)
     L->>D: INSERT shipment READY
     D-->>L: COMMIT
-    J->>D: Poll tới khi READY được quan sát
-    J->>D: Cleanup row theo orderId (transaction mới)
-    Note over J,S: Test kết thúc, context có thể còn cache
-    S->>L: Dừng listener / destroy clients
-    S->>D: Stop container khi context đóng
-    R-->>D: Dọn dự phòng resource còn lại nếu phù hợp
+    J->>D: Poll until READY is observed
+    J->>D: Clean up row by orderId (new transaction)
+    Note over J,S: Test ends; context may remain cached
+    S->>L: Stop listeners / destroy clients
+    S->>D: Stop container when context closes
+    R-->>D: Fallback cleanup of remaining resources if applicable
 ```
 
-Hình này mô tả **trường hợp container do Spring quản lý**. Nếu container do JUnit `@Container` quản lý, việc stop xảy ra theo vòng đời JUnit class/method và có thể **đến trước** lúc Spring context cache bị đóng — chính là nguồn lỗi cần tránh ở Spring integration tests.
+This diagram illustrates the **Spring-managed container case**. If the container is managed by JUnit `@Container`, stopping happens on the JUnit class/method lifecycle and can **occur before** the cached Spring context closes—precisely the bug to avoid in Spring integration tests.
 
-**Phân biệt “kết thúc test” và “kết thúc Spring context”:** Spring TestContext có thể cache một `ApplicationContext` để tái sử dụng giữa nhiều test class. Context có thể bị đóng khi bị `@DirtiesContext`, khi cache evict, hoặc ở lúc JVM shutdown. Vì thế container Spring-managed **không nhất thiết dừng sau mỗi test class**.
+**Distinguish "test ends" from "Spring context ends":** Spring TestContext can cache an `ApplicationContext` for reuse across test classes. The context may close due to `@DirtiesContext`, cache eviction, or JVM shutdown. Hence, Spring-managed containers **do not necessarily stop after each test class**.
 
-## 4. JUnit-managed container: instance field, dừng sau mỗi method
+## 4. JUnit-Managed Container: Instance Field, Stopped After Each Method
 
-Ví dụ này kiểm tra lifecycle của một Redis container thông qua JUnit extension. Nó không khởi động Spring context; JUnit chịu trách nhiệm hoàn toàn.
+This example tests a Redis container's lifecycle via the JUnit extension. It does not start a Spring context; JUnit handles everything.
 
 ```java
 package com.acme.testing;
@@ -102,18 +102,18 @@ class PerMethodRedisTests {
 }
 ```
 
-**Kết quả cần hiểu:**
+**What to understand:**
 
-- `redis` là **instance field `@Container`**, nên extension start trước và stop sau **từng test method**.
-- Hai method không cần gọi `redis.start()` hoặc `redis.stop()`.
-- Test assert container đang chạy **trong method** và Redis thực sự trả `PONG`, không cần sleep.
-- Mỗi method dùng vòng đời container riêng; đánh đổi là startup cost lớn hơn.
+- `redis` is an **instance `@Container` field**, so the extension starts it before and stops it after **each test method**.
+- Neither method calls `redis.start()` or `redis.stop()`.
+- The test asserts the container is running **during the method** and Redis genuinely responds `PONG`, without sleeping.
+- Each method gets its own container lifecycle; the trade-off is higher startup cost.
 
-**Cảnh báo:** không thêm `@AfterEach void stopRedis() { redis.stop(); }`. Dù `stop()` thường idempotent trong một số implementation, gọi stop lặp lại làm mờ chủ sở hữu resource và có thể ảnh hưởng teardown diagnostics.
+**Warning:** never add `@AfterEach void stopRedis() { redis.stop(); }`. Even though `stop()` is often idempotent in some implementations, calling stop repeatedly blurs resource ownership and can interfere with teardown diagnostics.
 
-## 5. JUnit-managed container: static field, dừng sau class
+## 5. JUnit-Managed Container: Static Field, Stopped After the Class
 
-Với `static @Container`, extension start **một lần trước các method** và stop sau method cuối của **lớp**, kể cả khi các method thông thường thất bại mà JUnit vẫn hoàn thành quá trình teardown.
+With `static @Container`, the extension starts **once before the class's methods** and stops after the last method of the **class**, even when ordinary methods fail as long as JUnit completes teardown.
 
 ```java
 package com.acme.testing;
@@ -148,15 +148,15 @@ class ClassScopedRedisTests {
 }
 ```
 
-**Không dùng `@AfterAll` để stop `REDIS`:** khi `@Testcontainers` đang quản lý, extension đã chịu trách nhiệm teardown. Nếu cần biết container có được dọn sau class không, kiểm tra logs hoặc Docker resource từ **bên ngoài vòng đời test class**, thay vì thử kết nối Redis sau khi extension đã stop.
+**Do not use `@AfterAll` to stop `REDIS`:** when `@Testcontainers` manages it, the extension already owns teardown. To verify whether the container was cleaned up after the class, inspect logs or Docker resources **outside the test class lifecycle**, rather than trying to connect to Redis after the extension stopped it.
 
-### Chi phí và khả năng chia sẻ state
+### Cost and Shared State
 
-Hai method trên dùng **chung Redis process và key space**; vì vậy container chưa dừng giữa chúng không có nghĩa dữ liệu tự reset. Nếu method A ghi key `shipment:A`, method B vẫn có thể đọc key đó. Cần namespace theo test hoặc xóa có chọn lọc, đặc biệt khi parallel.
+These two methods share the **same Redis process and key space**; not stopping the container between them does not reset data. If method A writes key `shipment:A`, method B can still read it. Namespace keys per test or delete selectively, especially in parallel runs.
 
-## 6. Start thủ công: dọn quyết định bằng `try-with-resources`
+## 6. Manual Start: Deterministic Cleanup with `try-with-resources`
 
-Testcontainers container implements `AutoCloseable`, nên `try-with-resources` là lựa chọn rõ ràng khi không dùng JUnit extension hoặc Spring-managed bean.
+Testcontainers containers implement `AutoCloseable`, making `try-with-resources` an explicit option when not using the JUnit extension or Spring-managed beans.
 
 ```java
 package com.acme.testing;
@@ -181,21 +181,21 @@ class ExplicitRedisLifecycleTests {
             var ping = redis.execInContainer("redis-cli", "ping");
             assertThat(ping.getExitCode()).isZero();
             assertThat(ping.getStdout().trim()).isEqualTo("PONG");
-        } // AutoCloseable.close() dừng container.
+        } // AutoCloseable.close() stops the container.
     }
 }
 ```
 
-**Lợi thế:**
+**Advantages:**
 
-- Chỗ **bắt đầu** và **kết thúc** resource được thể hiện cùng nhau.
-- Nếu assertion hoặc code bên trong ném exception, Java vẫn gọi `close()` khi thoát scope.
-- Không có `@Container` nên không bị hai cơ chế cùng quản lý resource.
-- Phù hợp test utility, test một thao tác hoặc các trường hợp không dùng Spring TestContext cache.
+- Resource **start** and **end** appear together.
+- If an assertion or inner code throws, Java still calls `close()` upon exiting the block.
+- No `@Container` annotation, avoiding dual ownership.
+- Ideal for test utilities, single-action tests, or cases without Spring TestContext caching.
 
-**Giới hạn:** container này dừng khi method kết thúc. Nếu Spring `DataSource`/Kafka client trong một **cached ApplicationContext** đang dùng nó, kết thúc scope có thể làm context giữ endpoint **đã chết**. Không chọn `try-with-resources` cho một dependency mà bạn muốn context reuse qua nhiều test class.
+**Limitation:** the container stops when the method exits. If a Spring `DataSource`/Kafka client in a **cached `ApplicationContext`** uses it, exiting the scope leaves the context holding a **dead** endpoint. Never choose `try-with-resources` for a dependency you want cached contexts to reuse across test classes.
 
-### `@BeforeAll` / `@AfterAll` khi tự quản lý
+### `@BeforeAll` / `@AfterAll` When Managing Manually
 
 ```java
 package com.acme.testing;
@@ -233,13 +233,13 @@ class ManualClassLifecycleTests {
 }
 ```
 
-Ở đây **lớp test** là lifecycle owner; không có `@Testcontainers`/`@Container`. Mẫu này dùng để minh họa start/stop có chủ đích. Một exception nghiêm trọng khiến process bị kill không bảo đảm `@AfterAll` có cơ hội chạy — cần dọn dự phòng từ Testcontainers/resource reaper và runner.
+Here **the test class** is the lifecycle owner; there is no `@Testcontainers`/`@Container`. This pattern demonstrates intentional manual start/stop. A fatal error killing the process does not guarantee `@AfterAll` runs—rely on Testcontainers' resource reaper and runner cleanup as fallback.
 
-## 7. Spring-managed container: dừng khi `ApplicationContext` đóng
+## 7. Spring-Managed Container: Stopped When `ApplicationContext` Closes
 
-Trong `@ApplicationModuleTest`, cách dễ kiểm soát nhất là khai báo Testcontainer làm **Spring bean**. Spring Boot quản lý thứ tự startup/shutdown sao cho container được start trước các bean phụ thuộc và stop **sau** khi bean phụ thuộc đã destroy.
+In `@ApplicationModuleTest`, the easiest approach to control is declaring the Testcontainer as a **Spring bean**. Spring Boot orders startup/shutdown so the container starts before dependent beans and stops **after** dependent beans are destroyed.
 
-Ví dụ dùng **Testcontainers Java 2.x**:
+Example using **Testcontainers Java 2.x**:
 
 `src/test/java/com/acme/shipping/ShippingPostgresTestConfig.java`
 
@@ -265,33 +265,33 @@ class ShippingPostgresTestConfig {
 }
 ```
 
-Trong lớp test:
+In the test class:
 
 ```java
 @ApplicationModuleTest
 @Import(ShippingPostgresTestConfig.class)
 class ShippingPersistenceTests {
-    // Spring Boot quản lý PostgreSQLContainer cùng ApplicationContext.
+    // Spring Boot manages PostgreSQLContainer alongside ApplicationContext.
 }
 ```
 
-Các import `@ApplicationModuleTest` và `@Import` phải có trong lớp thực tế, như ví dụ hoàn chỉnh ở mục 11.
+The `@ApplicationModuleTest` and `@Import` imports must exist in the real class, as shown in the complete example in Section 11.
 
-### Đặc điểm đáng lưu ý
+### Key Characteristics
 
-- `@ServiceConnection` tạo `ConnectionDetails` cho PostgreSQL datasource.
-- `@Bean` gắn lifecycle container với **Spring ApplicationContext**.
-- Không cần `@Testcontainers`, `@Container` hoặc tự gọi `start()/stop()`.
-- Container được dùng lại khi Spring TestContext tái sử dụng cùng context configuration.
-- **Đóng context mới là mốc stop**, không phải hoàn tất mỗi `@Test`.
-- `@DirtiesContext` có thể khiến context đóng trước khi suite kết thúc; không dùng tùy tiện.
-- Container Spring-managed không tự reset rows giữa các test.
+- `@ServiceConnection` creates `ConnectionDetails` for the PostgreSQL datasource.
+- `@Bean` binds container lifecycle to the **Spring `ApplicationContext`**.
+- No `@Testcontainers`, `@Container`, or manual `start()/stop()` calls needed.
+- The container is reused when Spring TestContext reuses the same context configuration.
+- **Closing the context is the stop trigger**, not finishing each `@Test`.
+- `@DirtiesContext` can close the context before the suite finishes; use sparingly.
+- A Spring-managed container does not automatically reset rows between tests.
 
-**Điểm quan trọng cho teardown:** khi bean JDBC connection pool, Kafka listener hoặc Spring-managed executor có destructor, Spring Boot cố gắng destroy các bean phụ thuộc **trước khi stop container**. Đây là khác biệt có ý nghĩa so với JUnit `@Container` khi Spring vẫn cache một context.
+**Crucial for teardown:** when JDBC connection pools, Kafka listeners, or Spring-managed executors have destructors, Spring Boot destroys dependent beans **before stopping the container**. That is a major advantage over JUnit `@Container` when Spring caches a context.
 
-## 8. Lỗi điển hình: JUnit dừng container trước khi Spring context đóng
+## 8. Classic Bug: JUnit Stops the Container Before the Spring Context Closes
 
-Hãy xét lớp A:
+Consider class A:
 
 ```java
 @Testcontainers
@@ -311,32 +311,32 @@ class ShippingTestA {
 }
 ```
 
-`PostgreSQLContainer` dùng package `org.testcontainers.postgresql` (Testcontainers 2.x); `@DynamicPropertySource` thuộc Spring Test.
+`PostgreSQLContainer` uses the `org.testcontainers.postgresql` package (Testcontainers 2.x); `@DynamicPropertySource` belongs to Spring Test.
 
-Trình tự rủi ro:
+Failure sequence:
 
-1. JUnit extension start `postgres` cho lớp A.
-2. Spring tạo `DataSource` trong `ApplicationContext` từ JDBC URL động.
-3. A hoàn tất, JUnit extension **stop** container.
-4. Spring TestContext **vẫn cache context** có datasource, entity manager, listeners.
-5. Lớp B có cấu hình tương đương được cung cấp context từ cache, nhưng JDBC URL trỏ tới mapped port cũ → `Connection refused`.
-6. Ngay cả callback destroy của client bean lúc context đóng về sau cũng có thể gặp lỗi kết nối.
+1. The JUnit extension starts `postgres` for class A.
+2. Spring builds `DataSource` in `ApplicationContext` from the dynamic JDBC URL.
+3. A finishes, and the JUnit extension **stops** the container.
+4. Spring TestContext **keeps caching the context** containing the datasource, entity manager, and listeners.
+5. Class B with an equivalent configuration gets the cached context, yet the JDBC URL points to the old mapped port → `Connection refused`.
+6. Even client bean destroy callbacks during later context shutdown can fail to connect.
 
-Điều này **không xảy ra với mọi cặp lớp test**, vì Spring cache key phụ thuộc imports, properties, bean overrides và nhiều phần cấu hình. Tuy nhiên, là một failure mode đã được Spring Boot cảnh báo.
+This **does not happen for every pair of test classes**, because Spring cache keys depend on imports, properties, bean overrides, and configuration details. Nonetheless, it is a well-known failure mode warned about by Spring Boot.
 
-### Hai phương án xử lý
+### Two Ways to Fix It
 
-**Ưu tiên:** chuyển container sang `@TestConfiguration @Bean @ServiceConnection` để context sở hữu lifecycle.
+**Preferred:** move the container into `@TestConfiguration @Bean @ServiceConnection` so the context owns its lifecycle.
 
-**Khi bắt buộc dùng JUnit `@Container`:** quản lý cache/context có chủ đích, ví dụ `@DirtiesContext(classMode = AFTER_CLASS)` để không giữ lại context đã trỏ tới container bị dừng. Đánh đổi: tạo lại context/container tốn thời gian và có thể ảnh hưởng chạy song song.
+**When JUnit `@Container` is mandatory:** manage cache/context intentionally, e.g., `@DirtiesContext(classMode = AFTER_CLASS)` so no cached context retains a stopped container's URL. Trade-off: recreating contexts/containers takes time and can affect parallel runs.
 
-Không thêm `@AfterAll void stopContainer()` ở lớp A để sửa lỗi này — JUnit extension vốn đã stop rồi; điều cần sửa là **mối quan hệ giữa lifecycle của container và lifecycle của context**.
+Never add `@AfterAll void stopContainer()` to class A to fix this—the JUnit extension already stops it; what must be fixed is **the alignment between container lifecycle and context lifecycle**.
 
-## 9. `@DirtiesContext`: đóng context có điều kiện, không phải dọn DB mặc định
+## 9. `@DirtiesContext`: Conditional Context Shutdown, Not Default DB Cleanup
 
-`@DirtiesContext` báo Spring rằng cached `ApplicationContext` đã bị “làm bẩn” và cần **đóng/loại khỏi cache**, để cấu hình tương tự được bootstrap mới vào lần dùng sau.
+`@DirtiesContext` tells Spring a cached `ApplicationContext` is "dirty" and must be **closed/evicted from cache**, so the next test with matching configuration bootstraps a fresh one.
 
-Ví dụ một bài test có lý do thật sự cần **context mới** sau lớp:
+Example of a test with a real reason to need a **fresh context** after the class:
 
 ```java
 import org.springframework.test.annotation.DirtiesContext;
@@ -345,68 +345,68 @@ import org.springframework.test.annotation.DirtiesContext;
 @Import(ShippingPostgresTestConfig.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ShippingIsolatedContextTests {
-    // Đã thay đổi mutable singleton configuration cần context mới.
+    // Mutated global singleton configuration requiring a fresh context.
 }
 ```
 
-Với PostgreSQL container là Spring bean, việc đóng context thường khiến bean container được stop và một context mới có thể tạo container mới sau đó.
+When a PostgreSQL container is a Spring bean, closing the context stops the container bean, and a new context starts a fresh container afterward.
 
-Tuy nhiên:
+However:
 
-- `@DirtiesContext` **không tự chạy `DELETE FROM shipments`** trên database bên ngoài.
-- Nếu database nằm trong **reusable container** do người khác quản lý, context mới không bảo đảm DB mới.
-- Nếu Kafka, RabbitMQ hoặc Redis ở process khác vẫn tồn tại, message/offset/keys vẫn có thể còn.
-- Dùng annotation này trên mọi test method làm mất phần lớn lợi ích Spring context cache.
-- Khi test class chạy song song mà cùng sử dụng context, đóng context có thể ảnh hưởng test khác; cần tránh hoặc quản lý lịch chạy rõ ràng.
+- `@DirtiesContext` **does not run `DELETE FROM shipments`** on an external database.
+- If the database lives inside a **reusable container** managed elsewhere, a fresh context does not guarantee a fresh DB.
+- If Kafka, RabbitMQ, or Redis persists in another process, messages/offsets/keys remain.
+- Putting this annotation on every test method throws away most benefits of Spring context caching.
+- When test classes run in parallel sharing a context, closing the context can disrupt other tests; avoid or schedule carefully.
 
-**Khuyến nghị:** chỉ dùng `@DirtiesContext` khi **Spring state/context** không còn phù hợp để reuse. Với dữ liệu nghiệp vụ đã commit, ưu tiên cleanup theo business key hoặc cấp database/schema riêng.
+**Recommendation:** only use `@DirtiesContext` when **Spring state/context** is no longer safe to reuse. For committed business data, clean up by business key or provision dedicated databases/schemas.
 
-## 10. Ryuk/resource reaper: tuyến dọn tài nguyên dự phòng
+## 10. Ryuk / Resource Reaper: The Fallback Resource Cleanup Layer
 
-Testcontainers Java thường dùng **Ryuk resource reaper** để hỗ trợ thu hồi những tài nguyên Docker do một phiên test quản lý: container, và tùy cơ chế còn có network/volume của phiên đó.
+Testcontainers Java typically uses the **Ryuk resource reaper** to help reclaim Docker resources managed by a test session: containers, and depending on setup, that session's networks/volumes.
 
-**Vai trò của Ryuk:**
+**Role of Ryuk:**
 
-- Giảm nguy cơ container orphan khi JVM kết thúc mà không kịp gọi `stop()` theo đường bình thường.
-- Thu hồi resource gắn với phiên Testcontainers qua Docker metadata/labels.
-- Không thay thế việc chủ sở hữu test đóng resource đúng lúc khi test còn chạy.
+- Reduces orphan container risk when the JVM exits without calling `stop()` cleanly.
+- Reclaims resources tagged to the Testcontainers session via Docker metadata/labels.
+- Does not replace the test owner closing resources promptly while tests run.
 
-**Không phải trách nhiệm của Ryuk:**
+**Not Ryuk's responsibility:**
 
-- Xóa từng row trong PostgreSQL **đang được dùng lại** giữa các method;
-- Dọn Kafka consumer group/offset hoặc RabbitMQ queue của một broker cố ý giữ lại;
-- Gỡ volume bind-mounted hoặc file mà người dùng tạo ngoài phạm vi Testcontainers quản lý;
-- Chứng minh một listener async đã hoàn tất transaction;
-- Bảo đảm dọn được mọi tài nguyên trên mọi môi trường khi Docker runtime hoặc cleanup helper không khả dụng.
+- Deleting individual rows inside a PostgreSQL container **being reused** across methods;
+- Cleaning Kafka consumer groups/offsets or RabbitMQ queues on an intentionally retained broker;
+- Removing bind-mounted host volumes or user-created files outside Testcontainers management;
+- Proving an async listener finished its transaction;
+- Guaranteeing cleanup across every environment when the Docker runtime or cleanup helper is unavailable.
 
-### Khi nào cần quan tâm đến `TESTCONTAINERS_RYUK_DISABLED`?
+### When Should You Care About `TESTCONTAINERS_RYUK_DISABLED`?
 
-Testcontainers có tùy chọn môi trường:
+Testcontainers provides the environment option:
 
 ```text
 TESTCONTAINERS_RYUK_DISABLED=true
 ```
 
-Chỉ tắt Ryuk **khi** môi trường đã có một chính sách cleanup đáng tin cậy và việc chạy Ryuk không được phép/không được hỗ trợ (một số CI/rootless runtimes). Đây không phải tối ưu hiệu năng nên bật đại trà.
+Disable Ryuk **only when** the environment already enforces a reliable cleanup policy and running Ryuk is disallowed/unsupported (certain CI/rootless runtimes). It is not a performance tweak to enable indiscriminately.
 
-Nếu tắt Ryuk:
+If Ryuk is disabled:
 
-- Testcontainers có thể vẫn cố dọn khi JVM shutdown bình thường;
-- Một process bị kill cưỡng bức hoặc runner bị mất có thể để lại resource;
-- Cần runner/job-level cleanup theo đúng **resource thuộc phiên đó** hoặc disposable runner;
-- Phải hiểu quyền Docker và chính sách bảo mật của CI trước khi cấu hình.
+- Testcontainers may still attempt cleanup on normal JVM shutdown;
+- A forcibly killed process or lost runner can leave resources behind;
+- You need runner/job-level cleanup scoped strictly to **that session's resources** or disposable runners;
+- Understand Docker permissions and CI security policies before configuring it.
 
-**Không tắt Ryuk để “khắc phục flaky test”** khi chưa biết root cause; làm vậy có thể khiến orphan tích lũy. Các lệnh xóa Docker hàng loạt không được chạy trên daemon dùng chung nếu chưa biết resource nào thuộc job.
+**Never disable Ryuk to "fix flaky tests"** before identifying the root cause; doing so accumulates orphans. Never run blanket Docker deletion commands on a shared daemon without knowing which job owns which resources.
 
-## 11. Dừng container không thay thế cleanup dữ liệu đã commit
+## 11. Stopping a Container Does Not Replace Cleaning Up Committed Data
 
-Đây là điểm liên quan trực tiếp tới Spring Modulith: `Scenario.publish(...)` kích hoạt stimulus trong **transaction mới**; `@ApplicationModuleListener` chạy sau commit, bất đồng bộ, trong transaction riêng. Dữ liệu listener đã commit không tự rollback theo transaction của method JUnit.
+This relates directly to Spring Modulith: `Scenario.publish(...)` triggers the stimulus in a **new transaction**; `@ApplicationModuleListener` runs after commit, asynchronously, in its own transaction. Committed listener data does not roll back automatically with a JUnit method's transaction.
 
-**Trong một PostgreSQL container dùng chung giữa các test method**, phải dọn dữ liệu **trước khi container bị stop**.
+**In a PostgreSQL container shared across test methods**, clean up data **before the container stops**.
 
-### Ví dụ domain nhỏ
+### Small Domain Example
 
-Event công khai từ module `order`:
+Public event from `order`:
 
 ```java
 package com.acme.order;
@@ -416,7 +416,7 @@ import java.util.UUID;
 public record OrderPaid(UUID orderId) {}
 ```
 
-Repository thuộc module `shipping` (migration phải tạo bảng `shipments`):
+Repository in `shipping` (migrations must create `shipments`):
 
 ```sql
 CREATE TABLE shipments (
@@ -467,7 +467,7 @@ class ShipmentRepository {
 }
 ```
 
-Listener có transactional semantics:
+Listener with transactional semantics:
 
 ```java
 package com.acme.shipping;
@@ -492,9 +492,9 @@ class ShippingHandler {
 }
 ```
 
-### `Scenario.andCleanup(...)`: chạy cả khi thành công lẫn thất bại
+### `Scenario.andCleanup(...)`: Runs on Both Success and Failure
 
-Javadoc của Spring Modulith xác định `andCleanup(Runnable)` đăng ký callback chạy **sau khi Scenario hoàn tất, bất kể kết quả thành công hay lỗi**.
+Spring Modulith's Javadoc specifies that `andCleanup(Runnable)` registers a callback running **after the Scenario finishes, regardless of whether it succeeded or failed**.
 
 ```java
 package com.acme.shipping;
@@ -535,28 +535,28 @@ class ShippingCleanupModuleTests {
                 .andVerify(state ->
                         assertThat(state).contains("READY"));
 
-        // Sau terminal operation, callback cleanup đã chạy.
+        // After the terminal operation, the cleanup callback has run.
         assertThat(shipments.statusOf(orderId)).isEmpty();
     }
 }
 ```
 
-**Phân tích kỹ:**
+**Detailed analysis:**
 
-1. Test tạo `orderId` riêng, không dùng ID cố định giữa các test.
-2. `Scenario.publish(...)` kích hoạt `OrderPaid` trong transaction phù hợp.
-3. `andWaitForStateChange(...)` đọc từ PostgreSQL tới khi row đã đạt `READY`.
-4. `andCleanup(...)` dọn **đúng row** qua `TransactionTemplate`.
-5. Assertion sau terminal operation xác nhận row đã được xóa, trong **ca thành công**.
-6. Nếu terminal operation ném assertion/timeout, `andCleanup` vẫn là callback được Scenario quản lý. Vì execution bị ném lỗi, assertion cuối sẽ không chạy — nên không dùng nó làm bằng chứng cleanup của ca thất bại.
+1. The test generates a unique `orderId`, avoiding fixed IDs across tests.
+2. `Scenario.publish(...)` dispatches `OrderPaid` in an appropriate transaction.
+3. `andWaitForStateChange(...)` reads from PostgreSQL until the row reaches `READY`.
+4. `andCleanup(...)` deletes **that exact row** via `TransactionTemplate`.
+5. The assertion after the terminal operation verifies the row was deleted in the **success path**.
+6. If the terminal operation throws an assertion/timeout error, `andCleanup` is still invoked by `Scenario`. Because execution throws, the trailing assertion won't execute—so do not treat that line as proof of failure-path cleanup.
 
-**Giới hạn khi async task chưa kết thúc:** nếu Scenario timeout mà listener vẫn đang xử lý, cleanup có thể chạy **trước** khi listener sau đó ghi lại row. Khi có retry/resubmission, cần một điều kiện hoàn tất mạnh hơn hoặc cô lập DB/test resource. “Cleanup callback đã chạy” không tương đương “không thể còn side effect đến muộn”.
+**Limitation when async tasks haven't finished:** if `Scenario` times out while the listener is still running, cleanup can run **before** the listener subsequently writes the row back. With retries/resubmissions, you need a stronger completion condition or DB/test resource isolation. "Cleanup callback ran" does not equal "no late side effects can occur."
 
-**Giới hạn setup:** nếu exception xảy ra **trước khi Scenario đăng ký cleanup**, chẳng hạn setup Given bị lỗi, callback này không bảo vệ tài nguyên đã được tạo trước đó. Dùng `try/finally` hoặc `@AfterEach` phù hợp cho Given được tạo ngoài chuỗi Scenario.
+**Setup limitation:** if an exception occurs **before `Scenario` registers cleanup**, such as during Given setup, this callback does not protect previously created resources. Use `try/finally` or `@AfterEach` appropriately for Given fixtures created outside the Scenario chain.
 
-### Dọn nhiều bảng có FK
+### Cleaning Up Multiple Tables with Foreign Keys
 
-Nếu listener còn tạo `shipment_items` và `shipment_audit`, cleanup cần xóa theo đúng thứ tự phụ thuộc:
+If the listener also inserts into `shipment_items` and `shipment_audit`, cleanup must delete in dependency order:
 
 ```java
 transactions.executeWithoutResult(tx -> {
@@ -566,23 +566,23 @@ transactions.executeWithoutResult(tx -> {
 });
 ```
 
-`shipmentItems`/`shipmentAudit` là các repository **giả định của dự án**, không phải API có sẵn của Spring Modulith. Đừng gọi `deleteAll()` trên container dùng chung khi test có thể chạy song song.
+`shipmentItems`/`shipmentAudit` are **hypothetical project repositories**, not built-in Spring Modulith APIs. Never call `deleteAll()` on a shared container when tests can run in parallel.
 
-## 12. Bài kiểm thử cleanup thất bại: phạm vi nào thật sự được đảm bảo?
+## 12. Testing Cleanup on Failure: What Scope Is Actually Guaranteed?
 
-Hãy phân biệt **ba đường thất bại**:
+Distinguish **three failure paths**:
 
-| Đường thất bại | JUnit `@Container` / Spring bean | `Scenario.andCleanup` | Điều cần thêm |
+| Failure Path | JUnit `@Container` / Spring Bean | `Scenario.andCleanup` | What Else Is Needed |
 | --- | --- | --- | --- |
-| Assertion JUnit thất bại bình thường | Framework vẫn thực thi teardown theo lifecycle | Nếu Scenario đã chạy/đăng ký, callback cleanup được gọi | Log/kiểm tra cleanup nếu cleanup ném lỗi |
-| Exception từ listener async, Scenario timeout | Container **không nên** dừng khi method còn cần tiếp tục dọn | Callback được chạy ở giai đoạn hoàn tất Scenario | Cách ly dữ liệu, xử lý task đến muộn và retry |
-| JVM bị `kill -9`/runner mất đột ngột | Teardown Java có thể không chạy | Không thể kỳ vọng callback chạy | Ryuk, runner-level cleanup/disposable runner và kiểm tra orphan |
+| Normal JUnit assertion failure | Framework still runs lifecycle teardown | If Scenario ran/registered, cleanup callback is invoked | Log/handle errors if cleanup itself throws |
+| Async listener exception, Scenario timeout | Container **should not** stop if later cleanup/methods need it | Callback runs during Scenario finalization | Data isolation, handling late tasks and retries |
+| JVM `kill -9` / sudden runner loss | Java teardown may not run | Cannot expect callbacks to run | Ryuk, runner-level cleanup / disposable runners, orphan checks |
 
-**Không nên viết bài kiểm thử bằng cách cố gọi `System.exit(...)` hoặc kill JVM đang chạy toàn bộ test** chỉ để chứng minh Ryuk hoạt động; điều đó phá hỏng test harness và có thể để lại tài nguyên trên máy. Với kiểm thử độ bền cleanup, dùng một tiến trình test riêng có giám sát và một Docker daemon/runner cô lập.
+**Never write tests that call `System.exit(...)` or kill the JVM running the test suite** just to prove Ryuk works; that breaks the test harness and can strand resources on the host. To test cleanup durability, use an isolated supervised test process and isolated Docker daemon/runner.
 
-### Vì sao `@AfterEach` không đủ cho toàn suite?
+### Why Is `@AfterEach` Not Enough for the Whole Suite?
 
-`@AfterEach` chạy sau từng method trong lớp. Nếu chứa:
+`@AfterEach` runs after each method in a class. If it contains:
 
 ```java
 @AfterEach
@@ -591,11 +591,11 @@ void destroyPostgres() {
 }
 ```
 
-trong khi `postgres` là `static @Container` hoặc Spring bean, method test sau hoặc context còn cache sẽ gặp connection lỗi. `@AfterEach` nên dọn **fixture thuộc method**, không dừng một dependency **thuộc class/context**.
+while `postgres` is a `static @Container` or Spring bean, subsequent test methods or cached contexts hit connection errors. `@AfterEach` should clean up **method-scoped fixtures**, not stop a **class/context-scoped dependency**.
 
-## 13. Singleton container qua nhiều lớp: không dừng từ một lớp con
+## 13. Singleton Container Across Classes: Do Not Stop It from a Subclass
 
-Testcontainers mô tả một pattern khởi động container ở static initializer để nhiều test class cùng sử dụng trong **một JVM test run**.
+Testcontainers describes a pattern that starts a container in a static initializer so multiple test classes share it within **a single JVM test run**.
 
 ```java
 package com.acme.testinfra;
@@ -613,28 +613,28 @@ public abstract class SharedPostgresBase {
 }
 ```
 
-Một test class có thể kế thừa `SharedPostgresBase` và đăng ký JDBC URL bằng `@DynamicPropertySource`, hoặc trực tiếp dùng `POSTGRES.getJdbcUrl()` trong test JDBC không có Spring.
+A test class can extend `SharedPostgresBase` and register the JDBC URL via `@DynamicPropertySource`, or read `POSTGRES.getJdbcUrl()` directly in non-Spring JDBC tests.
 
-**Cần tránh:**
+**Avoid:**
 
 ```java
 @AfterAll
 static void stopSharedPostgres() {
-    POSTGRES.stop(); // Sai nếu các test class khác còn cần.
+    POSTGRES.stop(); // Wrong if other test classes still need it.
 }
 ```
 
-**Lý do:** `@AfterAll` kết thúc một lớp, không phải toàn bộ suite/JVM. Một lớp dừng singleton trong khi lớp khác còn dùng nó sẽ gây `Connection refused` và state không nhất quán.
+**Reason:** `@AfterAll` ends one class, not the entire suite/JVM. Stopping a singleton in one class while another still uses it causes `Connection refused` and inconsistent state.
 
-Trong pattern singleton **không có `@Container`/`@Testcontainers`**, Testcontainers resource reaper hỗ trợ cleanup vào cuối phiên JVM khi môi trường cho phép. Nếu tổ chức muốn **explicit suite-level shutdown**, phải có một owner thực sự bao trùm tất cả lớp test; không gắn stop tùy tiện vào lớp đầu tiên.
+In the singleton pattern **without `@Container`/`@Testcontainers`**, Testcontainers' resource reaper handles cleanup at JVM exit where supported. If an organization wants **explicit suite-level shutdown**, one owner truly spanning all test classes must control it—never attach `stop()` arbitrarily to the first class.
 
-**Lưu ý nhiều JVM forks:** static singleton nằm trong phạm vi **mỗi JVM**, không chia sẻ memory/static reference qua process. Mỗi fork có thể tạo container riêng; cấu hình Maven/Gradle forks ảnh hưởng số container và chi phí CI.
+**Multi-JVM fork note:** static singletons live **per JVM**, not across OS processes. Each fork spawns its own container; Maven/Gradle fork settings directly impact container counts and CI cost.
 
-## 14. `withReuse(true)`: ngoại lệ cố ý không dừng sau test
+## 14. `withReuse(true)`: Intentional Exception That Does Not Stop After Tests
 
-Tính năng **Reusable Containers (Experimental)** của Testcontainers cho phép giữ container sống qua nhiều test executions có cùng cấu hình.
+Testcontainers' **Reusable Containers (Experimental)** feature keeps a container alive across multiple test executions with matching configurations.
 
-Ví dụ phục vụ **phát triển local**, không dùng làm mặc định cho CI:
+Example for **local development**, never as a CI default:
 
 ```java
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -652,118 +652,118 @@ class LocalReusablePostgres {
 }
 ```
 
-Cần opt-in từ môi trường người phát triển, ví dụ:
+Requires developer-environment opt-in, e.g.:
 
 ```text
 TESTCONTAINERS_REUSE_ENABLE=true
 ```
 
-hoặc `testcontainers.reuse.enable=true` trong `~/.testcontainers.properties`. Không bật bằng file cấu hình classpath để vô tình ảnh hưởng toàn đội.
+or `testcontainers.reuse.enable=true` in `~/.testcontainers.properties`. Never enable it via a classpath properties file affecting the entire team.
 
-**Đúng theo tài liệu Testcontainers:**
+**Per Testcontainers documentation:**
 
-- Gọi `start()` thủ công.
-- **Không** gọi `stop()` trực tiếp hoặc gián tiếp qua `@Container`/`try-with-resources` khi muốn reuse.
-- Container có thể còn chạy **sau** lần chạy test/JVM.
-- Cấu hình container phải khớp thì lượt sau mới có thể tái sử dụng.
-- Đây là tính năng **thực nghiệm và không phù hợp để dùng mặc định trong CI**.
+- Call `start()` manually.
+- **Do not** call `stop()` directly or indirectly via `@Container`/`try-with-resources` when reuse is intended.
+- Containers may stay running **after** the test/JVM exits.
+- Container configurations must match for subsequent runs to reuse them.
+- This feature is **experimental and unsuitable as a default in CI**.
 
-Nếu yêu cầu thực tế là “đảm bảo mọi container được dọn khi suite kết thúc”, **đừng bật `withReuse(true)`**. Mục tiêu của reusable container đi ngược với chính yêu cầu dừng/xóa ở cuối test run.
+If your real requirement is "ensure every container is cleaned up when the suite finishes," **do not enable `withReuse(true)`**. Reusable containers intentionally contradict stopping/removing at the end of a test run.
 
-## 15. Dọn broker và registry: dừng process vẫn chưa đủ
+## 15. Cleaning Up Brokers and Registries: Stopping the Process Is Still Not Enough
 
-Với Kafka, RabbitMQ hoặc Redis, những gì cần cleanup **trong lúc broker còn chạy** có thể khác PostgreSQL:
+With Kafka, RabbitMQ, or Redis, what must be cleaned **while the broker is still running** differs from PostgreSQL:
 
-| Tài nguyên | State thuộc một test | Cleanup có mục tiêu |
+| Resource | Per-Test State | Targeted Cleanup |
 | --- | --- | --- |
-| PostgreSQL | `shipments`, order fixtures, publication rows | `DELETE ... WHERE order_id = ?` trong transaction |
-| Kafka | Topic test, record, consumer-group offsets, probe queue | Topic/group namespace riêng hoặc correlation ID; không xóa topic chung |
-| RabbitMQ | Queue, bindings, unacked/requeued messages | Queue namespace riêng và consumer teardown; không purge queue của test khác |
-| Redis | Key, TTL, locks, cache namespace | Xóa key theo prefix riêng của test/suite |
-| Spring Modulith registry | Pending/failed publications, retries | Test recovery riêng với state và lifecycle được quản lý |
+| PostgreSQL | `shipments`, order fixtures, publication rows | `DELETE ... WHERE order_id = ?` inside a transaction |
+| Kafka | Test topics, records, consumer-group offsets, probe queues | Dedicated topic/group namespaces or correlation IDs; never delete shared topics |
+| RabbitMQ | Queues, bindings, unacked/requeued messages | Dedicated queue namespaces and consumer teardown; never purge another test's queue |
+| Redis | Keys, TTLs, locks, cache namespaces | Delete keys by test/suite-specific prefix |
+| Spring Modulith registry | Pending/failed publications, retries | Dedicated recovery tests with managed state and lifecycle |
 
-**Một ví dụ Kafka rất dễ sai:** test A dùng một broker chia sẻ và xóa topic `shipping.requests` ở `@AfterEach`. Test B đang publish tới topic đó có thể fail ngẫu nhiên. Nếu cả A và B cần topic, hãy dùng correlation ID riêng; nếu cần topology hoàn toàn riêng, tạo topic với namespace theo suite hoặc container/broker riêng.
+**A classic Kafka pitfall:** Test A uses a shared broker and deletes the `shipping.requests` topic in `@AfterEach`. Test B publishing to that topic fails randomly. If both A and B need the topic, use distinct correlation IDs; if completely isolated topology is needed, namespace topics per suite or use separate broker containers.
 
-**Một ví dụ RabbitMQ:** đóng container trước khi `@RabbitListener` hoàn tất ack/cleanup có thể khiến client bean đóng lỗi. Khi broker là Spring bean, Boot giúp quản lý thứ tự destroy; nhưng bài test vẫn phải chờ **điều kiện nghiệp vụ/ack đúng contract**, không chỉ dựa vào container stop.
+**A RabbitMQ pitfall:** closing a container before `@RabbitListener` finishes ack/cleanup causes client bean shutdown errors. When the broker is a Spring bean, Boot orders bean destruction; yet the test must still wait for the **contracted business/ack condition**, not rely solely on container shutdown.
 
-**Publication registry:** event retry có thể tạo row **sau** cleanup nếu listener còn chạy; dừng DB container không chứng minh workflow đã hoàn tất. Test idempotency, recovery và retry nên có chiến lược cô lập state riêng.
+**Publication registry:** event retries can recreate rows **after** cleanup if listeners are still running; stopping the DB container does not prove a workflow finished. Idempotency, recovery, and retry tests should have dedicated state isolation strategies.
 
-## 16. Xác minh container thực sự đã dừng mà không gây hại daemon chung
+## 16. Verifying a Container Actually Stopped Without Harming a Shared Daemon
 
-Có hai cấp quan sát:
+There are two levels of observation:
 
-### A. Trong test, khi container vẫn đang thuộc phạm vi test
+### A. Inside the Test, While the Container Is Still in Scope
 
 ```java
 assertThat(postgres.isRunning()).isTrue();
 ```
 
-Assertion này chỉ phù hợp **trong thời gian owner vẫn cho phép container chạy**. Không gọi `stop()` giữa test để thử nó xuống rồi kỳ vọng các bean khác tiếp tục hoạt động.
+This assertion only makes sense **while the owner still permits the container to run**. Never call `stop()` mid-test to watch it go down while expecting other beans to keep working.
 
-### B. Ngoài test run, bằng Docker resource inventory
+### B. Outside the Test Run, via Docker Resource Inventory
 
-Một người vận hành có thể kiểm tra container còn tồn tại sau khi toàn bộ suite/JVM kết thúc:
+An operator can inspect leftover containers after the full suite/JVM exits:
 
 ```bash
 docker container ls -a
 ```
 
-**Cách kiểm tra an toàn:**
+**Safe verification procedure:**
 
-1. Chạy test trên một Docker runtime/CI runner **được cô lập hoặc biết rõ resource thuộc job**.
-2. Ghi nhận ID của container test từ logs/metadata trong lúc chạy.
-3. Sau khi suite/JVM đóng, kiểm tra **đúng các ID đó** còn running/exited hay đã được xóa.
-4. Phân biệt container test với Ryuk/helper/container của người khác.
-5. Nếu thấy orphan, kiểm tra JVM shutdown, Ryuk, quyền Docker, cấu hình reuse và quá trình job bị kill.
+1. Run tests on an **isolated** Docker runtime/CI runner or one whose job resources are clearly tracked.
+2. Record test container IDs from logs/metadata during execution.
+3. After the suite/JVM exits, verify **those exact IDs** are gone rather than running or exited.
+4. Distinguish test containers from Ryuk/helpers/other users' containers.
+5. If orphans appear, inspect JVM shutdown, Ryuk, Docker permissions, reuse settings, and killed jobs.
 
-Không dùng:
+Never run:
 
 ```bash
-# KHÔNG làm trên Docker daemon dùng chung:
+# NEVER run on a shared Docker daemon:
 docker system prune -a --volumes
 ```
 
-Lệnh trên có thể xóa images, volumes và resources **không thuộc bài test**. Tương tự, không dùng `docker rm -f $(docker ps -aq)` trên host chia sẻ để “dọn cho sạch”; cần xác định ownership/labels và phạm vi trước.
+That command can wipe images, volumes, and resources **not owned by your test**. Likewise, never run `docker rm -f $(docker ps -aq)` on a shared host to "clean everything up"; verify ownership/labels and scope first.
 
-### Không nhất thiết dọn mọi image pull
+### You Don't Necessarily Have to Purge Every Pulled Image
 
-Container stop/remove giải phóng process/port và tài nguyên do nó quản lý. **Docker images** thường được cache trên runner để test kế tiếp khởi động nhanh hơn. Không cần xóa tất cả images sau mỗi test run nếu runner quản lý disk quota bình thường.
+Stopping/removing containers frees processes, ports, and container-owned resources. **Docker images** are normally cached on runners so subsequent tests start faster. You do not need to delete all images after every test run if the runner manages disk quotas normally.
 
-Ngoài ra, nếu test bind mount thư mục host hoặc sử dụng named volume nằm ngoài phạm vi Testcontainers quản lý, container stop **không tự xóa dữ liệu host** đó. Cần quản lý file/volume theo owner riêng.
+Also, if a test bind-mounts a host directory or uses a named volume outside Testcontainers' management, stopping the container **does not delete that host data**. Manage those files/volumes via their own owner.
 
-## 17. Runbook: container còn sống, dừng quá sớm hoặc rò state
+## 17. Runbook: Container Still Alive, Stopped Too Early, or Leaking State
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Remediation |
 | --- | --- | --- |
-| Test B `Connection refused` sau lớp A | `static @Container` dừng nhưng Spring context vẫn cache | Chuyển sang Spring-managed container hoặc quản lý context |
-| Sau suite vẫn có container chạy | `withReuse(true)`, singleton, Ryuk không chạy hoặc JVM bị kill | Xác định owner/reuse policy, kiểm tra logs và resource reaper |
-| `@PreDestroy` của bean lỗi kết nối | Container dừng trước client bean | Spring-managed lifecycle; không stop sớm |
-| Lỗi `No such container` lúc teardown | Hai bên cùng gọi stop/xóa resource | Chọn một lifecycle owner |
-| Test pass riêng, fail cả suite | DB rows, cache/offset hoặc registry state còn lại | Correlation ID, fixture cleanup, schema/group isolation |
-| JUnit test fail nhưng container vẫn tồn tại tạm thời | Teardown/helper chưa hoàn tất hoặc CI job còn sống | Xem đúng mốc kết thúc toàn suite/JVM |
-| CI job timeout, container còn orphan | Runner kill, Ryuk bị tắt/không có quyền | Disposable runner hoặc job-level cleanup an toàn |
-| Test method sau mất DB | `@AfterEach` stop một `static @Container` | Bỏ stop thủ công, chỉ dọn rows |
-| Mỗi lớp tạo một PostgreSQL mới | Spring cache key khác nhau, context evict | Rà cấu hình/imports, giảm phân mảnh context khi hợp lý |
-| Cleanup row xong nhưng row xuất hiện lại | Retry/async listener đến muộn | Chờ dấu mốc cuối, idempotency và isolation |
-| `@DirtiesContext` làm suite chậm | Recreate container/context không cần thiết | Cleanup theo ID thay vì rebuild context |
-| Docker disk đầy dù container đã stop | Images/volumes/logs ngoài phạm vi cleanup | Runner disk policy, ownership-scoped GC |
+| Test B hits `Connection refused` after class A | `static @Container` stopped while Spring context stayed cached | Switch to Spring-managed container or manage context |
+| Container still running after suite | `withReuse(true)`, singleton, Ryuk disabled, or JVM killed | Identify owner/reuse policy, check logs and resource reaper |
+| Bean `@PreDestroy` fails to connect | Container stopped before client bean | Spring-managed lifecycle; do not stop prematurely |
+| `No such container` during teardown | Two owners calling stop/remove on the same resource | Pick one lifecycle owner |
+| Test passes alone, fails in suite | Leftover DB rows, caches/offsets, or registry state | Correlation IDs, fixture cleanup, schema/group isolation |
+| JUnit test fails yet container briefly remains | Teardown/helpers still finishing or CI job still alive | Check after the entire suite/JVM exits |
+| CI job times out, orphan containers remain | Runner killed, Ryuk disabled/lacking permissions | Disposable runners or safe job-scoped cleanup |
+| Next test method loses DB | `@AfterEach` stopping a `static @Container` | Remove manual stop; clean up rows only |
+| Every class spawns a new PostgreSQL | Different Spring cache keys, context evictions | Audit configs/imports; reduce unnecessary context fragmentation |
+| Row reappears right after cleanup | Late retry/async listener | Wait for final milestone, enforce idempotency and isolation |
+| `@DirtiesContext` slows down the suite | Unnecessary context/container recreation | Clean up by ID instead of rebuilding contexts |
+| Docker disk fills up despite stopped containers | Images/volumes/logs outside container cleanup scope | Runner disk policy, ownership-scoped GC |
 
-### Quy trình phân loại một lỗi teardown
+### Procedure for Triaging a Teardown Error
 
-1. **Owner:** container do JUnit, Spring, manual lifecycle hay reusable feature quản lý?
-2. **Scope:** method, class, context, JVM hay nhiều lần chạy?
-3. **Mốc lỗi:** trong assertion, `@AfterEach`, `@AfterAll`, context destruction hay JVM shutdown?
-4. **Loại resource:** container process, network/volume, DB row, Kafka offset hay singleton?
-5. **Còn người sử dụng không?** Spring bean, listener async hoặc test class khác có cần resource đó không?
-6. **Mức cleanup phù hợp:** xóa fixture, đóng context, stop container hay CI runner disposal?
-7. **Failure path:** exception bình thường hay abrupt process termination?
-8. **Xác minh:** query theo business key trước stop; kiểm tra container ID sau khi suite kết thúc.
+1. **Owner:** is the container managed by JUnit, Spring, manual lifecycle, or reusable containers?
+2. **Scope:** method, class, context, JVM, or cross-run?
+3. **Failure point:** inside assertion, `@AfterEach`, `@AfterAll`, context destruction, or JVM shutdown?
+4. **Resource type:** container process, network/volume, DB row, Kafka offset, or singleton?
+5. **Still in use?** Do Spring beans, async listeners, or other test classes still need it?
+6. **Right cleanup level:** fixture deletion, context close, container stop, or CI runner disposal?
+7. **Failure path:** normal exception or abrupt process termination?
+8. **Verification:** query by business key before stop; inspect container ID after suite ends.
 
-Không tăng timeout hoặc thêm `Thread.sleep(...)` trước khi trả lời những câu hỏi này.
+Never raise timeouts or add `Thread.sleep(...)` before answering these questions.
 
-## 18. CI quality gate: yêu cầu dọn resource nhưng không phá cache hợp lệ
+## 18. CI Quality Gate: Enforce Resource Cleanup Without Breaking Valid Caching
 
-Một pipeline Spring Modulith nên có test kiến trúc **không cần Docker** và test hành vi có Testcontainers:
+A Spring Modulith pipeline should pair **Docker-free** architecture tests with Testcontainers behavioral tests:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -778,75 +778,75 @@ class ModuleArchitectureTests {
 }
 ```
 
-`Application.class` là Spring Boot application class thực tế của dự án.
+`Application.class` is the project's actual Spring Boot application class.
 
-### Chính sách CI đề xuất
+### Recommended CI Policy
 
-- Chạy container test trên **disposable runner** khi có thể, hoặc runner có cơ chế garbage collection **chỉ trên resource do job tạo**.
-- Không bật experimental `withReuse(true)` mặc định trong CI.
-- Giữ Ryuk hoạt động khi runtime hỗ trợ; nếu buộc phải tắt, thay bằng **cleanup policy có kiểm chứng**.
-- Với Spring module test dùng context cache, ưu tiên container được khai báo `@Bean @ServiceConnection`.
-- Không đặt `stop()` trong `@AfterEach` nếu dependency sống theo class/context/suite.
-- Mỗi test tự dọn fixture đã commit theo ID; không xóa dữ liệu toàn cục khi test chạy song song.
-- Chạy migration từ database mới cho nhóm test cần kiểm chứng bootstrap sạch.
-- Không dùng `@DirtiesContext` đại trà để ép stop container nhanh sau mỗi method.
-- Khi suite fail giữa chừng, phải lưu nguyên nhân startup/teardown và kiểm tra orphan resource theo job ID, không chạy `docker system prune` trên daemon dùng chung.
-- Dùng `ApplicationModules.verify()` để bảo vệ module boundaries; container lifecycle test không phát hiện lỗi import `order.internal.*`.
+- Run container tests on **disposable runners** when possible, or runners with GC **scoped strictly to resources created by that job**.
+- Do not enable experimental `withReuse(true)` by default in CI.
+- Keep Ryuk enabled where the runtime supports it; if forced to disable it, substitute a **verified cleanup policy**.
+- For Spring module tests using context caching, prefer containers declared as `@Bean @ServiceConnection`.
+- Never place `stop()` inside `@AfterEach` for dependencies scoped to a class/context/suite.
+- Have each test clean up its committed fixtures by ID; never wipe global data when tests run in parallel.
+- Run migrations from a fresh database for the test group verifying clean bootstrapping.
+- Never scatter `@DirtiesContext` everywhere to force fast per-method container shutdowns.
+- When a suite aborts mid-run, preserve startup/teardown diagnostics and inspect orphan resources by job ID—never run `docker system prune` on a shared daemon.
+- Use `ApplicationModules.verify()` to guard module boundaries; container lifecycle tests will not catch illegal `order.internal.*` imports.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Đã xác định chủ sở hữu lifecycle cho **mỗi** container.
-- [ ] `@Container` instance và static được dùng đúng scope.
-- [ ] Không gọi `stop()` thủ công khi JUnit extension quản lý container.
-- [ ] Không gọi `stop()` thủ công khi container là Spring bean.
-- [ ] Không để `@AfterEach` dừng dependency dùng chung.
-- [ ] Với manual lifecycle, có `try-with-resources` hoặc `@AfterAll` phù hợp scope.
-- [ ] Với Spring context cache, không để container JUnit chết trước những bean còn sống.
-- [ ] `@DirtiesContext` chỉ dùng khi context thực sự cần rebuild.
-- [ ] Có cleanup DB/broker/registry theo business ID khi container vẫn hoạt động.
-- [ ] `Scenario.andCleanup(...)` được đăng ký cho side effect đã commit.
-- [ ] Đã cân nhắc timeout/async retry vẫn có thể để lại side effect đến muộn.
-- [ ] Ryuk/resource reaper và chính sách Docker runner được hiểu rõ.
-- [ ] Không bật cross-run reuse trên CI cần state tái lập.
-- [ ] Có phương án xác minh đúng container ID được dọn sau test run.
-- [ ] Không xóa tài nguyên Docker của job/người dùng khác.
-- [ ] Architecture verify và behavior test cùng có mặt trong quality gate.
+- [ ] Lifecycle owner identified for **every** container.
+- [ ] Instance and static `@Container` used at the appropriate scope.
+- [ ] No manual `stop()` calls when the JUnit extension manages the container.
+- [ ] No manual `stop()` calls when the container is a Spring bean.
+- [ ] `@AfterEach` never stops a shared dependency.
+- [ ] Manual lifecycles use `try-with-resources` or scope-matched `@AfterAll`.
+- [ ] With Spring context caching, JUnit containers never die before live beans finish.
+- [ ] `@DirtiesContext` used only when the context genuinely needs rebuilding.
+- [ ] DB/broker/registry cleanup runs by business ID while containers remain up.
+- [ ] `Scenario.andCleanup(...)` registered for committed side effects.
+- [ ] Accounted for timeouts/async retries still leaving late side effects.
+- [ ] Ryuk/resource reaper behavior and Docker runner policies understood.
+- [ ] Cross-run reuse disabled in CI requiring reproducible state.
+- [ ] Verified exact container IDs are cleaned up after test runs.
+- [ ] Never deleting Docker resources owned by other jobs/users.
+- [ ] Both architecture verification and behavioral tests exist in the quality gate.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-1. **Ownership:** Phân loại năm container theo owner: instance `@Container`, static `@Container`, Spring `@Bean`, `try-with-resources`, `withReuse(true)`.
-2. **Sau method/class:** Với `@Testcontainers`, static container khác instance container ở thời điểm stop như thế nào?
-3. **Double stop:** Một lớp dùng `@Container` và `@AfterAll { postgres.stop(); }`. Vì sao không nên có hai chủ sở hữu lifecycle?
-4. **Scope sai:** Container được dùng chung hai test class, nhưng lớp A có `@AfterAll` stop. Lớp B có thể gặp lỗi gì?
-5. **JDBC cache:** Spring context được cache sau khi JUnit static container stop. Giải thích vì sao DataSource không tự cập nhật URL.
-6. **Spring bean:** Viết `@TestConfiguration @Bean @ServiceConnection PostgreSQLContainer` và chỉ ra thời điểm Boot stop container.
-7. **try-with-resources:** Tạo GenericContainer Redis, `start()`, kiểm tra `PING`, dừng an toàn nếu assertion ném lỗi.
-8. **DirtiesContext:** Annotation có xóa row trong PostgreSQL reusable bên ngoài không? Khi nào dùng hợp lý?
-9. **Commit:** Vì sao rollback của `@Transactional` JUnit không xóa dữ liệu `@ApplicationModuleListener` đã commit?
-10. **Scenario cleanup:** Dùng `andCleanup(...)` xóa `shipments` theo `orderId` và kiểm tra sau terminal operation.
-11. **Timeout:** Nếu Scenario timeout nhưng listener vẫn xử lý, cleanup có thể gây race như thế nào? Nêu cách cô lập.
-12. **Broker:** Vì sao không được xóa Kafka topic chung của cả suite trong `@AfterEach`?
-13. **Ryuk:** Ryuk giải quyết loại resource nào? Vì sao nó không dọn fixture trong DB vẫn đang chạy?
-14. **Kill process:** Khi CI runner bị kill cưỡng bức, Java `@AfterAll` có được đảm bảo chạy không? Cần giải pháp dự phòng nào?
-15. **Reuse:** Vì sao `withReuse(true)` và yêu cầu “xóa container sau mỗi suite” mâu thuẫn nhau?
-16. **Docker ownership:** Nêu cách kiểm tra container ID sau khi suite kết thúc mà không xóa container của người khác.
-17. **Parallel:** Hai test cùng PostgreSQL và một method gọi `DELETE FROM shipments` không điều kiện. Thiết kế cleanup đúng scope.
-18. **Quality gate:** Một suite dọn Docker đúng nhưng module `shipping` import `com.acme.order.internal.*`. Phép kiểm nào cần chạy?
-19. **Context lifecycle:** Nêu ba lý do Spring context đóng trước JVM shutdown và tác động đến Spring-managed container.
-20. **Kiểm thử lỗi:** Lập bảng phân biệt lỗi teardown bình thường, async retry muộn và JVM crash; điều gì có thể được bảo đảm ở từng trường hợp?
+1. **Ownership:** Classify five containers by owner: instance `@Container`, static `@Container`, Spring `@Bean`, `try-with-resources`, and `withReuse(true)`.
+2. **Per-method vs. per-class:** With `@Testcontainers`, how do static and instance containers differ in stop timing?
+3. **Double stop:** A class uses `@Container` and `@AfterAll { postgres.stop(); }`. Why shouldn't two owners share lifecycle control?
+4. **Wrong scope:** A container is shared across two test classes, yet class A calls stop in `@AfterAll`. What error can class B hit?
+5. **JDBC cache:** A Spring context stays cached after a JUnit static container stops. Explain why `DataSource` does not refresh its URL automatically.
+6. **Spring bean:** Write `@TestConfiguration @Bean @ServiceConnection PostgreSQLContainer` and state when Boot stops the container.
+7. **try-with-resources:** Create a Redis `GenericContainer`, call `start()`, check `PING`, and ensure safe shutdown if an assertion throws.
+8. **DirtiesContext:** Does this annotation delete rows in an external reusable PostgreSQL container? When is it appropriate?
+9. **Commits:** Why doesn't JUnit `@Transactional` rollback delete data committed by `@ApplicationModuleListener`?
+10. **Scenario cleanup:** Use `andCleanup(...)` to delete `shipments` by `orderId` and verify deletion after the terminal operation.
+11. **Timeouts:** If `Scenario` times out while the listener is still running, how can cleanup race? Describe how to isolate.
+12. **Broker:** Why must you not delete the suite's shared Kafka topic in `@AfterEach`?
+13. **Ryuk:** What kinds of resources does Ryuk handle? Why doesn't it clean fixtures inside a still-running DB?
+14. **Killed process:** When a CI runner is forcibly killed, is Java `@AfterAll` guaranteed to run? What fallback is needed?
+15. **Reuse:** Why do `withReuse(true)` and "delete containers after every suite" contradict each other?
+16. **Docker ownership:** Explain how to verify container IDs after a suite ends without deleting other users' containers.
+17. **Parallelism:** Two tests share PostgreSQL and one method runs unconditional `DELETE FROM shipments`. Design properly scoped cleanup.
+18. **Quality gate:** A suite cleans up Docker cleanly, yet `shipping` imports `com.acme.order.internal.*`. Which check must run?
+19. **Context lifecycle:** Name three reasons a Spring context closes before JVM shutdown and the effect on Spring-managed containers.
+20. **Failure testing:** Build a table contrasting normal teardown failures, late async retries, and JVM crashes; what can be guaranteed in each case?
 
-**Gợi ý hướng giải:** (1) JUnit/Spring/manual/reuse; (2) method vs class; (3) owner duy nhất; (4) stale endpoint; (5) pool đã giữ cấu hình; (6) stop khi context đóng; (7) `AutoCloseable`; (8) không, chỉ context; (9) transaction riêng; (10) cleanup trong transaction mới; (11) listener tái tạo row; (12) topic shared; (13) Docker resources; (14) không, Ryuk/runner cleanup; (15) cross-run reuse giữ container; (16) so ID và labels; (17) cleanup theo ID; (18) `ApplicationModules.verify()`; (19) `@DirtiesContext`, LRU eviction, JVM shutdown; (20) tách cleanup Java khỏi cleanup dự phòng.
+**Solution hints:** (1) JUnit/Spring/manual/reuse; (2) method vs. class; (3) single owner; (4) stale endpoint; (5) pool holds old config; (6) stops on context close; (7) `AutoCloseable`; (8) no, context only; (9) separate transaction; (10) cleanup in new transaction; (11) listener recreates row; (12) shared topic; (13) Docker resources; (14) no, Ryuk/runner cleanup; (15) cross-run reuse retains containers; (16) match IDs and labels; (17) ID-scoped cleanup; (18) `ApplicationModules.verify()`; (19) `@DirtiesContext`, LRU eviction, JVM shutdown; (20) separate Java cleanup from fallback cleanup.
 
-## Tài liệu tham khảo
+## References
 
-- [Testcontainers Java — JUnit 5 integration](https://java.testcontainers.org/test_framework_integration/junit_5/): vòng đời instance/static `@Container` và lưu ý parallel tests.
-- [Testcontainers Java — Manual container lifecycle](https://java.testcontainers.org/test_framework_integration/manual_lifecycle_control/): `start()`, `stop()`, `AutoCloseable` và singleton container pattern.
-- [Testcontainers Java — Reusable Containers (Experimental)](https://java.testcontainers.org/features/reuse/): `withReuse(true)`, opt-in local, cảnh báo không dùng cho CI.
-- [Testcontainers Java — Custom configuration / Ryuk](https://java.testcontainers.org/features/configuration/): resource reaper và `TESTCONTAINERS_RYUK_DISABLED`.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): container Spring beans, `@ServiceConnection`, lifecycle và lỗi khi context cache vượt scope JUnit container.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache key, evictions, shutdown hooks.
-- [Spring Framework — @DirtiesContext](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html): đóng context và loại khỏi cache.
-- [Spring Framework — Parallel Test Execution](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/parallel-test-execution.html): giới hạn khi test chia sẻ context hoặc external resources.
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, transaction mới, `andCleanup(...)`.
-- [Spring Modulith — Scenario.When Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): contract `andCleanup(Runnable)` khi thành công hoặc thất bại.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và quality gate.
+- [Testcontainers Java — JUnit 5 integration](https://java.testcontainers.org/test_framework_integration/junit_5/): instance/static `@Container` lifecycles and parallel test caveats.
+- [Testcontainers Java — Manual container lifecycle](https://java.testcontainers.org/test_framework_integration/manual_lifecycle_control/): `start()`, `stop()`, `AutoCloseable`, and the singleton container pattern.
+- [Testcontainers Java — Reusable Containers (Experimental)](https://java.testcontainers.org/features/reuse/): `withReuse(true)`, local opt-in, warning against CI use.
+- [Testcontainers Java — Custom configuration / Ryuk](https://java.testcontainers.org/features/configuration/): resource reaper and `TESTCONTAINERS_RYUK_DISABLED`.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): Spring container beans, `@ServiceConnection`, lifecycle, and bugs when context caches outlive JUnit containers.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache keys, evictions, shutdown hooks.
+- [Spring Framework — @DirtiesContext](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html): closing contexts and evicting from cache.
+- [Spring Framework — Parallel Test Execution](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/parallel-test-execution.html): limitations when tests share contexts or external resources.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, new transactions, `andCleanup(...)`.
+- [Spring Modulith — Scenario.When Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andCleanup(Runnable)` contract on success or failure.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and quality gates.

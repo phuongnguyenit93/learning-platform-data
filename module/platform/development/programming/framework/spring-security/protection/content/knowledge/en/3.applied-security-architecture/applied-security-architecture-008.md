@@ -1,76 +1,76 @@
-# Khác biệt giữa cho phép truy cập với bỏ qua security chain
+# Difference Between Permitting Access and Bypassing the Security Chain
 
-> **Chương:** Kiến trúc áp dụng  
-> **Phạm vi module:** `SPRING_SECURITY_HTTP_PROTECTION` — phòng vệ HTTP và trình duyệt bằng Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session; áp dụng trên Servlet và Reactive WebFlux, kiểm thử và chẩn đoán xung đột khi triển khai.  
-> **Tình huống trung tâm:** Trang login, file CSS hoặc API công khai không cần đăng nhập. Nên cấu hình `permitAll()` hay loại request khỏi Spring Security? Hai cách có thể đều làm tài nguyên truy cập được, nhưng **khác biệt lớn về lớp bảo vệ, thời điểm kiểm tra và response**.
+> **Chapter:** Applied Security Architecture  
+> **Module scope:** `SPRING_SECURITY_HTTP_PROTECTION` — HTTP and browser defenses with Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection; applied across Servlet and Reactive WebFlux, including testing and deployment conflict diagnostics.  
+> **Core scenario:** A login page, CSS file, or public API does not require logging in. Should you configure `permitAll()` or exclude the request from Spring Security? Both can make the resource reachable, yet they **differ dramatically in protection layers, inspection timing, and response behavior**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, người học có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt **“được authorization cho phép”** với **“không đi qua security filters”** trên cả Servlet và WebFlux.
-2. Giải thích `permitAll()` trong `authorizeHttpRequests`/`authorizeExchange`, Servlet `web.ignoring()` và trường hợp **không có security chain nào khớp**.
-3. Mô tả ảnh hưởng đến HTTP firewall, CORS, CSRF, authentication filters, authorization, headers/CSP/HSTS, session và logging khi thay đổi phạm vi bảo vệ.
-4. Nhận diện vì sao endpoint `permitAll()` vẫn có thể bị từ chối do token hỏng, CSRF thiếu, CORS policy hoặc firewall.
-5. Thiết kế tài nguyên công khai an toàn: login, CSS/JS, health/readiness, API GET công khai, preflight OPTIONS và webhook, không mở rộng ngoại lệ bảo mật ngoài chủ đích.
-6. Cấu hình `HttpSecurity`/`SecurityFilterChain` và `ServerHttpSecurity`/`SecurityWebFilterChain`, có fallback cho URL ngoài các vùng API.
-7. Viết test MockMvc/WebTestClient chứng minh những filter và header thực sự tham gia, kể cả trên response lỗi.
-8. Chẩn đoán lỗi “đã `permitAll` mà vẫn 401/403”, “asset công khai thiếu CSP/HSTS” và “route mới nằm ngoài security chain”.
+1. Distinguish **"permitted by authorization"** from **"not traversing security filters"** on both Servlet and WebFlux.
+2. Explain `permitAll()` in `authorizeHttpRequests`/`authorizeExchange`, Servlet `web.ignoring()`, and the case where **no security chain matches**.
+3. Describe the effects on HTTP firewall, CORS, CSRF, authentication filters, authorization, headers/CSP/HSTS, sessions, and logging when changing protection scope.
+4. Recognize why a `permitAll()` endpoint can still be rejected by a malformed token, missing CSRF, CORS policy, or the firewall.
+5. Design public resources safely—login, CSS/JS, health/readiness, public GET APIs, OPTIONS preflights, and webhooks—without widening security exceptions unintentionally.
+6. Configure `HttpSecurity`/`SecurityFilterChain` and `ServerHttpSecurity`/`SecurityWebFilterChain`, including fallbacks for URLs outside API zones.
+7. Write MockMvc/WebTestClient tests proving which filters and headers actually participate, including on error responses.
+8. Diagnose issues such as "401/403 even with `permitAll`," "public asset missing CSP/HSTS," and "new route outside the security chain."
 
-## 2. Định nghĩa ba trường hợp phải tách bạch
+## 2. Three Cases That Must Be Kept Distinct
 
-| Cơ chế | Ý nghĩa | Request có chạy security filters trong chain không? |
+| Mechanism | Meaning | Does the request run security filters in a chain? |
 |---|---|---|
-| **`permitAll()`** trong authorization rule | Đến bước phân quyền thì không đòi người dùng có quyền cụ thể để đi tiếp. | **Có**, nếu request đã match security chain và các filter tương ứng được bật. |
-| **Servlet `web.ignoring()`** | Chỉ định matcher mà Spring Security bỏ qua các security filters của security chain. | **Không** chạy các security filters bên trong chain cho matcher bị ignore. |
-| **Không có chain nào khớp** | Proxy không chọn được một `SecurityFilterChain`/`SecurityWebFilterChain` có thể áp dụng. | **Không** chạy security filters của một chain được chọn, vì không có chain đó. |
+| **`permitAll()`** in authorization rules | At the authorization step, no specific authority is required to proceed. | **Yes**, if the request matched a security chain and the relevant filters are enabled. |
+| **Servlet `web.ignoring()`** | Specifies matchers for which Spring Security skips the security chain's filters. | **Does not** run security filters inside the chain for ignored matchers. |
+| **No chain matches** | The proxy finds no applicable `SecurityFilterChain`/`SecurityWebFilterChain`. | **Does not** run a selected chain's security filters, because no chain was selected. |
 
-Một số hệ thống còn có **chain có danh sách filter rỗng**; về mặt hiệu ứng filter, nó cũng không cung cấp các lớp bảo vệ HTTP của security chain thông thường. Tuy nhiên cách cấu hình và vị trí HTTP firewall ở ngoài security filters có thể khác so với không match hoặc proxy không được đăng ký. Vì vậy không gộp ba trường hợp thành “Spring Security hoàn toàn không hoạt động”.
+Some setups also feature a **chain with an empty filter list**; in terms of filter effect, it likewise omits the HTTP defenses of a regular security chain. However, configuration and HTTP firewall positioning outside security filters can differ from having no match or an unregistered proxy. Never collapse all three cases into "Spring Security is completely off."
 
-**Nguyên tắc mặc định trong ứng dụng web:** Nếu một resource cần **anonymous được phép truy cập**, ưu tiên cho nó **đi qua security chain với `permitAll()`** thay vì loại bỏ toàn bộ security filters. Chỉ bỏ qua chain khi có lý do kiến trúc rõ ràng và đã xác định được lớp bảo vệ thay thế.
+**Default rule in web apps:** When a resource needs **anonymous access**, prefer letting it **traverse a security chain with `permitAll()`** instead of stripping all security filters. Bypass the chain only with a clear architectural rationale and verified compensating protections.
 
-### 2.1. Một request “công khai” vẫn cần phòng vệ
+### 2.1. A "Public" Request Still Needs Defense
 
-Ví dụ `GET /assets/app.js` không cần user login, nhưng trình duyệt tải tài nguyên vào trang và có thể cần:
+For example, `GET /assets/app.js` needs no user login, yet browsers load it into pages and may require:
 
-- `X-Content-Type-Options: nosniff` để giảm MIME sniffing.
-- `Content-Security-Policy` thích hợp trên **HTML document** chứa asset (và các header áp theo chính sách trên response asset nếu có).
-- `Strict-Transport-Security` khi browser nhận response qua HTTPS hợp lệ, nếu domain dùng HSTS.
-- CORS nếu asset được tải cross-origin và server chủ động cho phép.
-- HTTP firewall/URL validation phù hợp; tránh đường dẫn encode bất thường.
-- Cache policy đúng với asset public và dữ liệu private.
-- Logging, tracing, rate limiting và bảo vệ hạ tầng theo phạm vi được triển khai.
+- `X-Content-Type-Options: nosniff` to mitigate MIME sniffing.
+- Appropriate `Content-Security-Policy` on the **HTML document** embedding the asset (and policy-appropriate headers on the asset response itself where applicable).
+- `Strict-Transport-Security` when browsers receive the response over valid HTTPS, if the domain uses HSTS.
+- CORS if the asset is loaded cross-origin and the server intentionally permits it.
+- HTTP firewall/URL validation to reject abnormally encoded paths.
+- Proper cache policies distinguishing public assets from private data.
+- Logging, tracing, rate limiting, and infrastructure protections across the deployed scope.
 
-`permitAll()` không biến các lớp bảo vệ ấy thành thừa. “Không cần xác thực” **khác** “không cần bảo vệ HTTP”.
+`permitAll()` does not render those protections redundant. "No authentication required" is **not** "no HTTP protection needed."
 
-## 3. Request đi đâu trên Servlet?
+## 3. Where Does a Request Go on Servlet?
 
-Spring Security Servlet thường được tích hợp qua `DelegatingFilterProxy`, chuyển tiếp tới `FilterChainProxy`. Proxy dùng request matching để chọn security chain đầu tiên phù hợp.
+Spring Security Servlet normally integrates through `DelegatingFilterProxy`, forwarding to `FilterChainProxy`. The proxy uses request matching to select the first matching security chain.
 
 ```mermaid
 flowchart TD
-    R["HTTP request"] --> H["Servlet container và các filter bên ngoài"]
+    R["HTTP request"] --> H["Servlet container and external filters"]
     H --> P["DelegatingFilterProxy → FilterChainProxy"]
     P --> F{"HTTP firewall / request validation"}
-    F -- "Từ chối" --> Z["Rejected response"]
-    F -- "Qua" --> M{"Bị ignoring hoặc có chain khớp?"}
-    M -- "Ignoring" --> IG["Không chạy security filters của chain"]
-    M -- "Không chain khớp" --> NM["Không có chain filters để áp dụng"]
-    M -- "Chain khớp" --> SC["SecurityFilterChain được chọn"]
+    F -- "Rejected" --> Z["Rejected response"]
+    F -- "Passed" --> M{"Ignored or matching chain?"}
+    M -- "Ignoring" --> IG["Skips chain security filters"]
+    M -- "No matching chain" --> NM["No chain filters to apply"]
+    M -- "Matching chain" --> SC["SecurityFilterChain selected"]
     SC --> CF["CORS, CSRF, authentication, headers, ..."]
     CF --> AU{"AuthorizationFilter"}
-    AU -- "permitAll()" --> A["Chuyển tới handler nếu filter trước không chặn"]
-    AU -- "Từ chối" --> B["403 / entry point / response theo config"]
+    AU -- "permitAll()" --> A["Forwards to handler if earlier filters allow"]
+    AU -- "Denied" --> B["403 / entry point / configured response"]
     IG --> D["Servlet / DispatcherServlet"]
     NM --> D
     A --> D
 ```
 
-Sơ đồ là mô hình khái niệm. Servlet container, reverse proxy và HTTP firewall có thể từ chối request trước các security filters; **Servlet `web.ignoring()` không nhất thiết đồng nghĩa request né được mọi xử lý của `FilterChainProxy`/HTTP firewall**, bởi nó có thể được mô hình hóa thành chain rỗng trong proxy. Hành vi cụ thể phụ thuộc cách tích hợp và phiên bản.
+This diagram is a conceptual model. The Servlet container, reverse proxy, and HTTP firewall can reject requests before security filters; **Servlet `web.ignoring()` does not necessarily mean a request avoids all `FilterChainProxy`/HTTP firewall checks**, as it can be modeled as an empty chain inside the proxy. Exact behavior depends on integration and version.
 
-### 3.1. `permitAll()` trong cùng một chain
+### 3.1. `permitAll()` Inside a Chain
 
-Ví dụ:
+Example:
 
 ```java
 @Bean
@@ -90,13 +90,13 @@ SecurityFilterChain browser(HttpSecurity http) throws Exception {
 }
 ```
 
-Với `GET /assets/app.css`, request vào browser chain. Nếu các filter trước authorization không chặn, `permitAll()` cho phép đi tiếp tới handler phục vụ CSS. `HeaderWriterFilter` vẫn thuộc chain và có thể viết security headers theo policy.
+For `GET /assets/app.css`, the request enters the browser chain. If filters ahead of authorization do not block it, `permitAll()` lets it continue to the CSS handler. `HeaderWriterFilter` remains in the chain and writes security headers per policy.
 
-Với `POST /login`, URL login được authorization cho phép, nhưng **CSRF protection của browser vẫn được áp dụng theo cấu hình**. Form login cần nhận và gửi CSRF token hợp lệ cho request cần token. Không dùng `permitAll()` để vượt lớp CSRF.
+For `POST /login`, the login URL is allowed by authorization, yet **browser CSRF protection still applies per configuration**. The login form must receive and submit a valid CSRF token for token-requiring requests. Do not use `permitAll()` to bypass CSRF.
 
-### 3.2. `web.ignoring()` trên Servlet
+### 3.2. `web.ignoring()` on Servlet
 
-Một cách cấu hình khác:
+An alternative configuration:
 
 ```java
 @Bean
@@ -106,22 +106,22 @@ WebSecurityCustomizer webSecurityCustomizer() {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import org.springframework.context.annotation.Bean;
 import org.springframework.security.config.annotation.web.configuration.WebSecurityCustomizer;
 ```
 
-Với URL khớp ignore matcher, các security filters như `HeaderWriterFilter`, `CsrfFilter`, authentication filter và `AuthorizationFilter` **không chạy trong security chain** cho request đó.
+For URLs matching the ignore matcher, security filters such as `HeaderWriterFilter`, `CsrfFilter`, authentication filters, and `AuthorizationFilter` **do not run in a security chain** for that request.
 
-Không suy ra rằng mọi lớp hạ tầng đều đã tắt: reverse proxy, Servlet container, các global Servlet filters không thuộc Spring Security và một số chức năng của proxy/firewall vẫn có thể tham gia. Tuy nhiên **các lớp bảo vệ do security filters của chain cung cấp không còn được đảm bảo**.
+Do not infer that every infrastructure layer is disabled: reverse proxies, the Servlet container, global non-Spring-Security Servlet filters, and parts of the proxy/firewall can still engage. However, **protections provided by the chain's security filters are no longer guaranteed**.
 
-**Hệ quả thực tế:** Dùng `web.ignoring()` cho static files để “tăng hiệu năng” thường không cần thiết nếu chỉ muốn anonymous tải asset. `permitAll()` giữ khả năng ghi headers và các filter khác, đồng thời vẫn tránh yêu cầu authenticated user ở authorization.
+**Practical consequence:** Using `web.ignoring()` on static files "for performance" is rarely necessary just to let anonymous users fetch assets. `permitAll()` retains header writing and other filters while avoiding requiring an authenticated user at authorization.
 
-### 3.3. Không có chain nào khớp
+### 3.3. No Chain Matches
 
-Giả sử ứng dụng chỉ khai báo:
+Suppose an application defines only:
 
 ```java
 @Bean
@@ -135,29 +135,29 @@ SecurityFilterChain api(HttpSecurity http) throws Exception {
 }
 ```
 
-Một request `GET /profile` **không khớp `/api/**`**. Nếu không tồn tại chain khác hoặc cấu hình bảo vệ thay thế, các security filters của Spring Security không áp dụng cho URL này. Tài nguyên có thể được handler phục vụ mà không có HTTP authentication/headers/CSRF tương ứng.
+A `GET /profile` request **does not match `/api/**`**. If no other chain or compensating protection exists, Spring Security's chain filters do not apply to this URL. The handler can serve the resource without HTTP authentication, headers, or CSRF.
 
-**Điểm cần nhớ:** Khi ứng dụng định nghĩa security chain bean riêng, không được mặc định Spring Boot vẫn tạo thêm một fallback cho mọi URL. Phải kiểm các bean chain thật đang được xây trong application context.
+**Key takeaway:** Once an application defines its own security chain bean, never assume Spring Boot still creates an automatic fallback for all other URLs. Check the actual chain beans built in the application context.
 
-## 4. WebFlux: khác API, cùng ranh giới bảo mật
+## 4. WebFlux: Different API, Same Security Boundaries
 
-WebFlux dùng `WebFilterChainProxy` điều phối các `SecurityWebFilterChain`. Filter trong chain là `WebFilter` làm việc với `ServerWebExchange` và trả `Mono<Void>`. Cấu hình dùng `ServerHttpSecurity`, không dùng Servlet `WebSecurityCustomizer`.
+WebFlux uses `WebFilterChainProxy` to coordinate `SecurityWebFilterChain` beans. Filters inside a chain are `WebFilter` implementations operating on `ServerWebExchange` and returning `Mono<Void>`. Configuration uses `ServerHttpSecurity`, not Servlet's `WebSecurityCustomizer`.
 
-| Tác vụ | Servlet | Reactive WebFlux |
+| Task | Servlet | Reactive WebFlux |
 |---|---|---|
-| Chọn security chain | `FilterChainProxy` | `WebFilterChainProxy` |
+| Select security chain | `FilterChainProxy` | `WebFilterChainProxy` |
 | Chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Builder | `HttpSecurity` | `ServerHttpSecurity` |
 | Authorization DSL | `authorizeHttpRequests` | `authorizeExchange` |
-| Cho anonymous | `requestMatchers(...).permitAll()` | `pathMatchers(...).permitAll()` |
-| Bỏ qua security filters | `web.ignoring()` hoặc không chọn chain | Không có chain khớp, hoặc cấu hình loại trừ tương ứng |
+| Allow anonymous | `requestMatchers(...).permitAll()` | `pathMatchers(...).permitAll()` |
+| Skip security filters | `web.ignoring()` or no matching chain | No matching chain, or corresponding exclusion config |
 | Security headers | `HeaderWriterFilter` | `HttpHeaderWriterWebFilter` |
 | CSRF | `CsrfFilter` | `CsrfWebFilter` |
 | CORS | `CorsFilter` | `CorsWebFilter` |
 | Session | `HttpSession` | `WebSession` |
-| Security context | `SecurityContextHolder` theo chiến lược Servlet | `ReactiveSecurityContextHolder` qua Reactor Context |
+| Security context | `SecurityContextHolder` per Servlet strategy | `ReactiveSecurityContextHolder` via Reactor Context |
 
-Ví dụ một browser chain WebFlux:
+Example WebFlux browser chain:
 
 ```java
 @Bean
@@ -177,52 +177,52 @@ SecurityWebFilterChain browser(ServerHttpSecurity http) {
 }
 ```
 
-Với `GET /assets/app.css`, request được chọn vào chain; authorization `permitAll()` không yêu cầu principal, nhưng `HttpHeaderWriterWebFilter` và các WebFilters đã cấu hình vẫn có cơ hội xử lý.
+For `GET /assets/app.css`, the request enters the chain; `permitAll()` requires no principal, while `HttpHeaderWriterWebFilter` and other configured WebFilters still execute.
 
-Nếu ứng dụng WebFlux chỉ có một chain match `/api/**` mà không có fallback, những URL ngoài API không nhận các security WebFilters từ chain đó. **Đừng cố dùng `WebSecurityCustomizer` Servlet trên `ServerHttpSecurity`**; hãy cấu hình matcher và chain reactive theo đúng kiểu.
+If a WebFlux app defines only an `/api/**` chain without a fallback, non-API URLs receive none of that chain's security WebFilters. **Do not try to use Servlet `WebSecurityCustomizer` on `ServerHttpSecurity`**; configure reactive matchers and chains properly.
 
-## 5. Phân biệt lớp kiểm soát: cái gì vẫn chạy sau `permitAll`?
+## 5. Distinguishing Control Layers: What Still Runs with `permitAll`?
 
-Một cấu hình Spring Security có nhiều lớp, không chỉ authorization.
+A Spring Security configuration has multiple layers, not just authorization.
 
-| Lớp | Với `permitAll()` trong chain | Khi bỏ qua security filters của chain |
+| Layer | With `permitAll()` in chain | When bypassing chain security filters |
 |---|---|---|
-| **HTTP firewall** | Proxy/firewall có thể kiểm trước khi chọn chain | Còn phụ thuộc request có đi qua proxy không và cách cấu hình; **không mặc định bỏ qua firewall** |
-| **Security headers** | Header writer trong chain có thể ghi theo policy | Header writer của chain không chạy |
-| **CORS filter** | Vẫn có thể kiểm Origin và trả preflight/rejection sớm | CORS filter trong security chain không chạy; tầng CORS khác có thể xử lý nếu được cấu hình |
-| **CSRF filter** | Với unsafe methods, vẫn có thể đòi token | CSRF filter của chain không chạy |
-| **Authentication filter** | Nếu có credentials, filter có thể kiểm chúng; malformed Bearer có thể bị từ chối | Authentication filter của chain không chạy |
-| **Authorization filter** | Rule `permitAll()` quyết định cho phép tại bước phân quyền | Authorization filter của chain không chạy |
-| **Session/security context filters** | Vẫn thuộc chain nếu được cấu hình, nhưng mức đọc/ghi session tùy filter và policy | Những filters đó không chạy; handler khác vẫn có thể dùng session |
-| **Exception handling của Spring Security** | Có thể chuyển lỗi authentication/authorization thành response phù hợp | Entry point/access denied handler của chain không áp dụng |
-| **Custom filter được add vào chain** | Vẫn có thể chạy theo vị trí filter | Không chạy nếu request nằm ngoài chain |
-| **Logging/tracing ngoài Spring Security** | Phụ thuộc filter/logger toàn cục | Vẫn có thể chạy; không mặc định biến mất |
+| **HTTP firewall** | Proxy/firewall can inspect before chain selection | Still depends on whether request traverses the proxy and config; **not skipped by default** |
+| **Security headers** | Header writer in chain can write per policy | Chain header writer does not run |
+| **CORS filter** | Can still inspect Origin and answer preflight/rejections early | Chain CORS filter does not run; another CORS layer may act if configured |
+| **CSRF filter** | On unsafe methods, can still demand a token | Chain CSRF filter does not run |
+| **Authentication filter** | If credentials are sent, filter can validate them; malformed Bearer may be rejected | Chain authentication filter does not run |
+| **Authorization filter** | `permitAll()` permits at the authorization step | Chain authorization filter does not run |
+| **Session/security context filters** | Remain in chain if configured; session read/write depends on filter and policy | Those filters do not run; other handlers might still use sessions |
+| **Spring Security exception handling** | Translates auth/authz errors into appropriate responses | Chain entry point / access denied handler does not apply |
+| **Custom filter added to chain** | Still runs at its filter slot | Does not run if request is outside the chain |
+| **Logging/tracing outside Spring Security** | Depends on global filters/loggers | Can still run; does not automatically vanish |
 
-Đừng suy từ bảng rằng mọi chain luôn chứa đủ tất cả filter. `httpBasic()`, `formLogin()`, OAuth2 Resource Server, CSRF, CORS và headers được bật/tắt theo cấu hình. “`permitAll` giữ filter” nghĩa là **những filter đã nằm trong chain vẫn thuộc đường đi**; không có nghĩa nó tự kích hoạt các cơ chế chưa được cấu hình.
+Do not infer from the table that every chain contains all filters. `httpBasic()`, `formLogin()`, OAuth2 Resource Server, CSRF, CORS, and headers are toggled by configuration. "`permitAll` keeps filters" means **filters already in the chain remain on the request path**, not that it activates unconfigured features.
 
-### 5.1. `permitAll()` có tự tạo session không?
+### 5.1. Does `permitAll()` Create a Session on Its Own?
 
-Không. `permitAll()` là rule authorization, không phải lệnh tạo `HttpSession` hoặc `WebSession`. Ở các phiên bản Spring Security hiện đại, authorization `permitAll` có thể không cần truy xuất Authentication để quyết định quyền, giúp giảm thao tác lấy security context từ session.
+No. `permitAll()` is an authorization rule, not an instruction to create an `HttpSession` or `WebSession`. In modern Spring Security versions, `permitAll` authorization may avoid accessing `Authentication` altogether to make its decision, reducing session lookups for the security context.
 
-Tuy nhiên các filter, handler hoặc framework component khác vẫn có thể khởi tạo session/cookie theo chức năng của chúng. **Không lập luận “dùng `permitAll` nên chắc chắn có session”**, cũng không lập luận “bỏ qua chain nên chắc chắn không có session”.
+However, other filters, handlers, or framework components can still create sessions/cookies for their own purposes. **Never argue "it uses `permitAll`, so a session is definitely created,"** nor "it bypasses the chain, so no session can exist."
 
-### 5.2. `permitAll()` không có nghĩa “chưa xác thực thì luôn HTTP 200”
+### 5.2. `permitAll()` Does Not Mean "Unauthenticated Always Returns HTTP 200"
 
-Mã 200 phụ thuộc controller/handler tồn tại và response nghiệp vụ. Một URL công khai có thể trả:
+Returning 200 requires a matching controller/handler and business success. A public URL can return:
 
-- **200** khi handler trả nội dung thành công.
-- **404** khi không có handler/resource, dù authorization đã cho phép.
-- **400** do request validation/firewall/container.
-- **403** do CSRF/CORS hoặc business rule.
-- **401** do authentication filter thấy token không hợp lệ.
-- **302** do một filter/handler có chủ đích redirect.
-- **5xx** do lỗi ứng dụng hoặc hạ tầng.
+- **200** when the handler returns content successfully.
+- **404** when no handler/resource exists, even though authorization permitted it.
+- **400** from request validation, firewall, or container.
+- **403** from CSRF, CORS, or business rules.
+- **401** from an authentication filter rejecting an invalid token.
+- **302** from a filter/handler intentionally redirecting.
+- **5xx** from application or infrastructure failures.
 
-Không dùng status 200 đơn lẻ để chứng minh chain nào đã được chọn. Cần nhìn **security headers, filter logs, response source và negative tests**.
+Never use a 200 status alone to prove which chain was selected. Inspect **security headers, filter logs, response origin, and negative tests**.
 
-## 6. Trường hợp gây nhầm nhất: public API vẫn trả 401
+## 6. Most Confusing Case: Public API Still Returning 401
 
-Giả sử một API chain cho phép đọc catalog công khai:
+Suppose an API chain permits public catalog reads:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -233,14 +233,14 @@ Giả sử một API chain cho phép đọc catalog công khai:
     .jwt(Customizer.withDefaults()))
 ```
 
-Hai request:
+Two requests:
 
 ```http
 GET /api/catalog/items HTTP/1.1
 Host: api.example.com
 ```
 
-và:
+and:
 
 ```http
 GET /api/catalog/items HTTP/1.1
@@ -248,24 +248,24 @@ Host: api.example.com
 Authorization: Bearer invalid-token
 ```
 
-Request thứ nhất không mang credential; authorization public có thể cho vào handler.
+The first request carries no credentials; public authorization lets it reach the handler.
 
-Request thứ hai mang Bearer token nhưng không hợp lệ; `BearerTokenAuthenticationFilter` (Servlet) hoặc thành phần authentication Bearer tương ứng (WebFlux) có thể từ chối **trước khi authorization xét `permitAll()`**.
+The second request carries an invalid Bearer token; `BearerTokenAuthenticationFilter` (Servlet) or its reactive Bearer counterpart (WebFlux) can reject it **before authorization evaluates `permitAll()`**.
 
-Điều này không mâu thuẫn với `permitAll`: **được phép không xác thực** khác **phải bỏ qua xác minh một credential mà client đã gửi**.
+This does not contradict `permitAll`: **being allowed without authentication** differs from **skipping validation of credentials that the client chose to send**.
 
-### 6.1. Cách xử lý đúng
+### 6.1. How to Handle This Properly
 
-- Nếu endpoint thật sự là public, client không cần đính kèm token.
-- Nếu ứng dụng muốn bỏ qua Bearer authentication cho đúng nhóm URL, đó là một **quyết định kiến trúc** về authentication filter/chain riêng, không đơn thuần là `permitAll`. Phải xem tác động đến headers, firewall, CORS, session và response.
-- Không nên silently chấp nhận một Bearer token hỏng bằng cách tắt xác thực trên toàn bộ API.
-- Kiểm thử cả **public request không token** lẫn **public request có token sai** theo policy mong muốn.
+- If the endpoint is genuinely public, clients do not need to attach tokens.
+- If an app intentionally wants to skip Bearer authentication for a specific URL group, that is an **architectural decision** about authentication filters/chains, not merely `permitAll`. Evaluate the impact on headers, firewall, CORS, sessions, and responses.
+- Never silently accept a malformed Bearer token by disabling authentication across the entire API.
+- Test both **public requests without a token** and **public requests with a bad token** according to your intended policy.
 
-## 7. CSRF: tại sao `permitAll` không làm POST công khai vượt qua?
+## 7. CSRF: Why Doesn't `permitAll` Let Public POSTs Through?
 
-Trên browser dùng session cookie, attacker có thể lợi dụng việc trình duyệt tự gửi cookie khi thực hiện request thay đổi trạng thái. `CsrfFilter` (Servlet) hoặc `CsrfWebFilter` (WebFlux) thường bảo vệ những method không an toàn theo matcher.
+In browsers using session cookies, attackers can exploit automatic cookie attachment when triggering state-changing requests. `CsrfFilter` (Servlet) or `CsrfWebFilter` (WebFlux) protects unsafe methods according to its matcher.
 
-Ví dụ một trang đăng ký nhận `POST /signup` mà **không yêu cầu user login**. Nếu route được cho `permitAll()`, CSRF vẫn có thể đòi token khi browser chain bật CSRF. Với form login, `POST /login` cũng thường cần token theo policy.
+For instance, a signup endpoint accepts `POST /signup` **without requiring login**. Even when marked `permitAll()`, CSRF still demands a token if the browser chain has CSRF enabled. With form login, `POST /login` also normally requires a token per policy.
 
 ```mermaid
 sequenceDiagram
@@ -274,37 +274,37 @@ sequenceDiagram
     participant Csrf as CsrfFilter / CsrfWebFilter
     participant Auth as Authentication/Authorization
     participant Handler as POST /signup
-    Browser->>Chain: POST /signup không CSRF token
-    Chain->>Csrf: Request vào chain
+    Browser->>Chain: POST /signup without CSRF token
+    Chain->>Csrf: Request enters chain
     Csrf-->>Browser: 403
-    Note over Auth,Handler: Chưa chạy tới permitAll hoặc handler
+    Note over Auth,Handler: Never reaches permitAll or handler
 ```
 
-**Không sửa sai bằng cách bỏ qua toàn bộ chain cho `POST /signup`**. Khi cần exception CSRF cho một endpoint server-to-server đặc thù, giới hạn exception đúng endpoint và dùng xác thực thích hợp (ví dụ webhook signature). Với browser form, tạo và gửi CSRF token hợp lệ.
+**Do not fix this wrongly by bypassing the entire chain for `POST /signup`.** When a CSRF exception is truly needed for a specific server-to-server endpoint, scope the exception strictly to that endpoint and pair it with proper authentication (such as webhook signatures). For browser forms, generate and submit a valid CSRF token.
 
-### 7.1. Token trong form
+### 7.1. Token Inside Forms
 
 ```html
 <form method="post" action="/signup">
   <input type="email" name="email">
-  <input type="hidden" name="_csrf" value="TOKEN_DO_SERVER_CAP">
-  <button type="submit">Đăng ký</button>
+  <input type="hidden" name="_csrf" value="SERVER_ISSUED_TOKEN">
+  <button type="submit">Sign up</button>
 </form>
 ```
 
-Giá trị token phải được lấy từ Spring Security repository/token của request, **không hard-code**. Với WebFlux, CSRF token có thể được expose bằng reactive publisher và cần được lấy/sử dụng đúng lifecycle của view/handler.
+Token values must come from Spring Security's repository/request token—**never hard-coded**. In WebFlux, the CSRF token may be exposed via a reactive publisher and must be subscribed/rendered according to the view/handler lifecycle.
 
-### 7.2. Một API Bearer stateless có thể không cần CSRF, nhưng không phải vì `permitAll`
+### 7.2. A Stateless Bearer API May Skip CSRF, Not Because of `permitAll`
 
-Một REST API chỉ xác thực bằng Bearer token do client chủ động đính kèm trong Authorization header, không tin cookie/browser auto-credentials, có thể tắt CSRF theo threat model được đánh giá.
+A REST API authenticating strictly via client-attached Bearer tokens in the `Authorization` header—without trusting cookies or browser auto-credentials—may disable CSRF under a verified threat model.
 
-Nguyên nhân là **cách credential được gửi**, không phải vì endpoint `permitAll` hay response JSON.
+The reason is **how credentials are transported**, not because the endpoint is `permitAll` or returns JSON.
 
-Nếu API cũng nhận session cookie, Basic auth được browser tự gửi hoặc credential tự động khác để thay đổi trạng thái, CSRF có thể vẫn là yêu cầu bắt buộc.
+If an API also accepts session cookies, browser-cached Basic auth, or other auto-sent credentials for state changes, CSRF protection may still be mandatory.
 
-## 8. CORS: preflight cần filter, không phải bỏ qua security
+## 8. CORS: Preflight Needs the Filter, Not Security Bypass
 
-Browser thường gửi preflight OPTIONS trước một cross-origin request có header Authorization:
+Browsers typically send an OPTIONS preflight before a cross-origin request carrying an `Authorization` header:
 
 ```http
 OPTIONS /api/orders HTTP/1.1
@@ -313,30 +313,30 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ```
 
-Preflight thường **không có Bearer token/cookie như request chính**. Nếu CORS filter được cấu hình đúng và chạy sớm trong API chain, nó có thể trả response preflight mà không đòi authentication.
+Preflights normally **omit the Bearer token or cookie of the main request**. When a CORS filter is properly configured and runs early in the API chain, it answers the preflight without requiring authentication.
 
-Không nên giải quyết preflight lỗi 401 bằng cách `web.ignoring()` toàn bộ OPTIONS, vì có thể làm mất **chính filter CORS** mà browser cần, và bỏ qua những lớp HTTP protection khác. Cho tất cả OPTIONS `permitAll()` cũng không thay việc khai báo allowed Origin/method/headers.
+Never solve a 401 preflight by putting all OPTIONS requests in `web.ignoring()`, as that removes the **very CORS filter** the browser relies on and drops other HTTP defenses. Setting `permitAll()` on all OPTIONS also does not replace declaring allowed origins, methods, and headers.
 
-### 8.1. CORS và authorization là hai câu hỏi riêng
+### 8.1. CORS and Authorization Are Separate Questions
 
-- **CORS**: Browser origin này có được phép thực hiện/đọc request cross-origin theo allowlist không?
-- **CSRF**: Request thay đổi trạng thái có bằng chứng chống giả mạo hợp lệ không, khi credential do browser tự gửi?
-- **Authentication**: Ai đang yêu cầu, credential có hợp lệ không?
-- **Authorization**: Principal đó có quyền làm hành động không?
+- **CORS:** Is this browser origin allowed to execute/read cross-origin requests per the allowlist?
+- **CSRF:** Does a state-changing request carry valid anti-forgery proof when browsers attach credentials automatically?
+- **Authentication:** Who is calling, and are their credentials valid?
+- **Authorization:** Does that principal have permission to perform the action?
 
-Một preflight được cho phép **không cấp quyền nghiệp vụ**. Một POST thật sau preflight vẫn cần JWT và scope/role thích hợp. Và một simple form POST có thể gây CSRF mà không cần preflight; CORS không thay thế CSRF.
+An allowed preflight **grants no business permissions**. The subsequent real POST still needs a JWT and appropriate scope/role. Furthermore, a simple form POST can perform CSRF without triggering preflight; CORS never replaces CSRF.
 
-### 8.2. Hệ quả của bỏ qua chain
+### 8.2. Consequence of Bypassing the Chain
 
-Nếu Servlet dùng `web.ignoring().requestMatchers("/api/**")` để cho phép preflight, Spring Security CORS filter trong chain API không chạy cho toàn bộ prefix. Browser có thể thấy response không có `Access-Control-Allow-Origin` và vẫn chặn request; request thật còn mất authentication/authorization của chain.
+If Servlet uses `web.ignoring().requestMatchers("/api/**")` to let preflights pass, Spring Security's CORS filter in the API chain does not run for the entire prefix. The browser sees responses lacking `Access-Control-Allow-Origin` and still blocks the request—and real requests lose chain authentication and authorization too.
 
-Trong WebFlux, nếu không có `SecurityWebFilterChain` nào khớp `/api/**`, `CorsWebFilter` thuộc chain không thể thực thi. Một global WebFlux CORS filter hoặc gateway vẫn có thể có tác dụng nếu được cấu hình riêng, nhưng không được mặc định dựa vào nó.
+In WebFlux, if no `SecurityWebFilterChain` matches `/api/**`, the chain's `CorsWebFilter` never executes. A separate global WebFlux CORS filter or gateway might still respond if configured, but never assume it does by default.
 
-## 9. Security headers, CSP, HSTS: thứ đầu tiên dễ mất khi bỏ qua
+## 9. Security Headers, CSP, HSTS: The First Things Lost When Bypassing
 
-Security header writer trên Servlet là `HeaderWriterFilter`, trên WebFlux là `HttpHeaderWriterWebFilter`. Những writer này có thể đặt header **trước khi HTTP response commit** nếu request đi qua chain có chúng.
+The security header writer is `HeaderWriterFilter` on Servlet and `HttpHeaderWriterWebFilter` on WebFlux. These writers set headers **before the HTTP response commits** whenever a request passes through a chain containing them.
 
-Ví dụ response HTML được bảo vệ:
+Example protected HTML response:
 
 ```http
 HTTP/1.1 200 OK
@@ -346,34 +346,34 @@ Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self';
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Trong tình huống `GET /login` được `permitAll`, response vẫn có thể nhận security headers theo chain browser. Nếu URL login bị `web.ignoring` hoặc nằm ngoài chain, các header writer của chain không chạy.
+When `GET /login` uses `permitAll`, the response still receives security headers from the browser chain. If the login URL is placed in `web.ignoring` or falls outside any chain, the chain's header writers do not run.
 
-**Lưu ý:** không phải mọi phiên bản Spring Security mặc định đặt CSP; CSP cần policy do ứng dụng thiết kế. Header HSTS chỉ được trình duyệt ghi nhận khi response tới browser qua HTTPS hợp lệ, không chỉ vì fake request được đánh dấu `secure=true` trong unit test.
+**Note:** Not every Spring Security configuration sets CSP by default; CSP requires an explicit application policy. Browsers record HSTS only over valid HTTPS responses, not merely because a mock request has `secure=true` in a unit test.
 
-### 9.1. CSP áp trên document nào?
+### 9.1. Which Document Enforces CSP?
 
-CSP chủ yếu được browser dùng theo **HTML document** nhận header. Nếu file CSS/JS public bị ignore nhưng **HTML document chính** đã có CSP thích hợp, CSP của document vẫn có thể hạn chế nguồn tải asset. Vì vậy không nên tuyên bố “bỏ qua CSS là CSP của toàn trang mất hiệu lực”.
+Browsers apply CSP primarily from the **HTML document** receiving the header. If a public CSS/JS file is ignored while the **main HTML document** carries an appropriate CSP, the document's CSP still restricts which assets may load. Therefore, avoid claiming "ignoring CSS disables CSP for the whole page."
 
-Điều đúng là: **response bị ignore không được Spring Security header writer tự thêm header**. Hệ quả thực tế phụ thuộc loại resource, document đang sử dụng, browser và các header do CDN/proxy cung cấp.
+What is accurate is: **ignored responses do not receive headers from Spring Security's header writer**. Real impact depends on the resource type, embedding document, browser, and headers added by CDNs/proxies.
 
-Đối với trang `/login` hoặc `/error` trả HTML, mất CSP ở chính document có thể nghiêm trọng hơn mất CSP riêng trên JSON API response. Cần kiểm trên **response cuối**, không chỉ nhìn config.
+For `/login` or `/error` pages returning HTML, losing CSP on the document itself can be far more serious than missing CSP on a JSON API response. Always inspect the **final response**, not just configuration code.
 
-### 9.2. HSTS bị ảnh hưởng ở hai lớp khác nhau
+### 9.2. HSTS Is Affected at Two Different Layers
 
-- **Phạm vi chain:** URL không đi qua header writer có thể không nhận HSTS từ Spring Security.
-- **Transport:** Browser chỉ chấp nhận HSTS qua HTTPS tin cậy. TLS termination ở reverse proxy có thể khiến backend nhận request là HTTP; phải xử lý forwarded scheme từ proxy đáng tin cậy hoặc cấu hình HSTS tại edge.
+- **Chain scope:** URLs that skip the header writer may not receive HSTS from Spring Security.
+- **Transport:** Browsers accept HSTS only over trusted HTTPS. TLS termination at a reverse proxy can cause the backend to perceive requests as HTTP; handle trusted forwarded schemes or configure HSTS at the edge.
 
-Nếu reverse proxy tự thêm HSTS trên mọi response HTTPS, một URL bị ignore trong app **có thể vẫn có HSTS ở edge**. Không được dùng việc thấy HSTS để kết luận Spring Security chain đã chạy.
+If a reverse proxy injects HSTS on every HTTPS response, an app-ignored URL **may still carry HSTS at the edge**. Never cite the presence of HSTS alone as proof that the Spring Security chain executed.
 
-### 9.3. HTTP error response và headers
+### 9.3. HTTP Error Responses and Headers
 
-Với `permitAll` trong chain, các response như 403 CSRF hoặc 401 do token hỏng vẫn có thể có security headers nếu header writer đã tham gia trước khi response commit. Response do gateway/container/firewall tạo **trước chain** có thể không có header của ứng dụng.
+With `permitAll` inside a chain, responses such as CSRF 403 or malformed-token 401 can still receive security headers if the header writer ran before commit. Responses generated by a gateway/container/firewall **before the chain** may lack application headers.
 
-Bởi vậy khi kiểm, bao gồm 200, 302, 401, 403, 404, OPTIONS và HTTPS response thực; đừng chỉ kiểm success case.
+Therefore test 200, 302, 401, 403, 404, OPTIONS, and live HTTPS responses—never test only the happy path.
 
-## 10. Ví dụ Servlet đầy đủ: API Bearer và browser public pages
+## 10. Complete Servlet Example: Bearer API and Public Browser Pages
 
-Tình huống: cùng một ứng dụng Spring MVC phục vụ API JWT dưới `/api/**` và browser form-login/session ở các URL khác. Public API `GET /api/catalog/**` không cần credential; public browser `/login`, `/assets/**` và `/help` cần security headers.
+Scenario: a single Spring MVC app serves a JWT API under `/api/**` and form-login/session browser pages elsewhere. The public API `GET /api/catalog/**` needs no credentials; public browser routes `/login`, `/assets/**`, and `/help` need security headers.
 
 ```java
 package example.security;
@@ -404,7 +404,7 @@ public class ServletPublicAccessSecurity {
         return http
             .securityMatcher("/api/**")
             .cors(cors -> cors.configurationSource(apiCors()))
-            // Chỉ phù hợp khi API không dùng credential browser tự gửi.
+            // Appropriate only when the API does not use browser auto-sent credentials.
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -422,7 +422,7 @@ public class ServletPublicAccessSecurity {
     @Order(2)
     SecurityFilterChain browser(HttpSecurity http) throws Exception {
         return http
-            // Fallback: bao gồm public browser URLs.
+            // Fallback: includes public browser URLs.
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/login", "/assets/**", "/help")
                     .permitAll()
@@ -455,20 +455,20 @@ public class ServletPublicAccessSecurity {
 }
 ```
 
-**Đặc tính đáng quan sát:**
+**Observable properties:**
 
-1. `GET /api/catalog/items` vào API chain, public ở authorization. Security headers mặc định của API chain vẫn có thể được ghi.
-2. `GET /help` vào browser fallback, `permitAll`; CSP dành cho HTML được áp khi response đi qua chain.
-3. `POST /profile` đã đăng nhập nhưng thiếu CSRF token thường bị 403.
-4. `GET /api/orders` không token đi vào API chain, thường nhận 401 Bearer, **không** redirect login.
-5. `GET /admin/reports` với role USER thường nhận 403.
-6. `GET /new-page` dù route mới vẫn vào browser fallback và cần authentication, thay vì nằm ngoài Spring Security.
+1. `GET /api/catalog/items` enters the API chain and is public at authorization. Default API chain security headers can still be written.
+2. `GET /help` enters the browser fallback with `permitAll`; HTML CSP is applied as the response traverses the chain.
+3. `POST /profile` while logged in without a CSRF token typically returns 403.
+4. `GET /api/orders` without a token enters the API chain and typically receives Bearer 401, **not** a login redirect.
+5. `GET /admin/reports` with role USER typically returns 403.
+6. `GET /new-page`, even as a newly added route, enters the browser fallback and requires authentication instead of sitting outside Spring Security.
 
-**Điều kiện chạy:** phải có dependency Spring Security, OAuth2 Resource Server/JWT, JWT decoder/issuer config và user store/handlers phù hợp. Cấu hình mẫu không tự sinh JWT, database users hoặc controllers.
+**Prerequisites:** Requires Spring Security, OAuth2 Resource Server/JWT dependencies, JWT decoder/issuer configuration, and matching user stores/handlers. The sample does not generate JWTs, user databases, or controllers.
 
-### 10.1. Một lỗi cấu hình có vẻ vô hại nhưng không an toàn
+### 10.1. A Seemingly Harmless Configuration Bug That Is Unsafe
 
-Nếu thêm đoạn này vào ứng dụng Servlet trên:
+If you add this snippet to the Servlet app above:
 
 ```java
 @Bean
@@ -478,17 +478,17 @@ WebSecurityCustomizer ignoreStatic() {
 }
 ```
 
-Các request `/assets/**` và `/help` giờ **bỏ qua security filters của Spring Security chain**, dù browser chain có `permitAll()` và CSP. Rule `permitAll()` **không thể kéo request đã bị ignore trở lại chain**.
+Requests to `/assets/**` and `/help` now **skip Spring Security chain filters**, even though the browser chain lists `permitAll()` and CSP. A `permitAll()` rule **cannot pull an ignored request back into the chain**.
 
-Kiểm với `MockMvc` trong một cấu hình test riêng hoặc bằng response thực; nếu CDN hoặc global filters tự thêm một số headers, đừng suy thiếu/vắng header chỉ từ một tầng. Chọn **một** cách cho một route và kiểm theo chủ đích thiết kế.
+Verify with `MockMvc` in an isolated test configuration or via live responses; if a CDN or global filter adds headers separately, do not judge chain coverage from a single layer's headers. Pick **one** strategy per route and test intentionally.
 
-### 10.2. Public endpoint có cần CSRF nếu chỉ GET?
+### 10.2. Does a Public Endpoint Need CSRF If It Only Uses GET?
 
-Các request GET, HEAD, TRACE, OPTIONS thường được CSRF matcher mặc định coi là safe; GET public không cần token CSRF theo chính sách phổ biến. Nhưng server **không được dùng GET để thay đổi trạng thái** chỉ nhằm né CSRF. Một POST public qua browser chain có thể vẫn yêu cầu CSRF dù không có authentication.
+GET, HEAD, TRACE, and OPTIONS are treated as safe by default CSRF matchers; public GETs do not require a CSRF token under standard policies. However, servers **must never use GET for state changes** just to avoid CSRF. A public POST through the browser chain can still require CSRF even without authentication.
 
-## 11. Ví dụ WebFlux: `permitAll` giữ WebFilters trong chain
+## 11. WebFlux Example: `permitAll` Keeps WebFilters in the Chain
 
-Cấu hình tương ứng nhưng dùng stack reactive:
+Equivalent configuration on the reactive stack:
 
 ```java
 package example.security;
@@ -569,42 +569,42 @@ public class ReactivePublicAccessSecurity {
 }
 ```
 
-Khác biệt so với Servlet:
+Differences from Servlet:
 
-- `CorsConfigurationSource` và `UrlBasedCorsConfigurationSource` của WebFlux ở package `org.springframework.web.cors.reactive`, không phải package Servlet.
-- `ServerHttpSecurity` tạo `SecurityWebFilterChain` chứa các WebFilters reactive; `WebFilterChainProxy` xét matcher theo exchange.
-- `NoOpServerSecurityContextRepository` khiến Spring Security không dùng repository để lưu/khôi phục context từ WebSession trong API chain; **không** cấm tất cả thành phần khác sử dụng WebSession.
-- Authentication/Authorization chạy trong Reactor Context; handler reactive nên dùng `ReactiveSecurityContextHolder`/principal reactive, không phụ thuộc ThreadLocal của Servlet.
-- Không áp `WebSecurityCustomizer` của Servlet để “ignore WebFlux”; muốn public, dùng `permitAll` trong chain phù hợp và giữ fallback.
+- WebFlux `CorsConfigurationSource` and `UrlBasedCorsConfigurationSource` live in `org.springframework.web.cors.reactive`, not the Servlet package.
+- `ServerHttpSecurity` builds `SecurityWebFilterChain` instances containing reactive WebFilters; `WebFilterChainProxy` evaluates matchers per exchange.
+- `NoOpServerSecurityContextRepository` stops Spring Security from reading/saving context via `WebSession` in the API chain; it **does not** bar every other component from using `WebSession`.
+- Authentication/Authorization run inside Reactor Context; reactive handlers should use `ReactiveSecurityContextHolder`/reactive principals rather than Servlet's ThreadLocal.
+- Never apply Servlet's `WebSecurityCustomizer` to "ignore WebFlux"; for public routes, use `permitAll` in the right chain and retain a fallback.
 
-### 11.1. Khi không có WebFlux chain khớp
+### 11.1. When No WebFlux Chain Matches
 
-Nếu chỉ khai báo API chain:
+If only an API chain is declared:
 
 ```java
 .securityMatcher(
     ServerWebExchangeMatchers.pathMatchers("/api/**"))
 ```
 
-và **không có fallback chain**, request `GET /help` đi tiếp WebFlux pipeline ngoài các security WebFilters của API chain. Các global WebFilters hoặc gateway có thể vẫn chạy, nhưng Spring Security API chain không cung cấp CSP/CSRF/authentication cho URL đó.
+with **no fallback chain**, `GET /help` flows through the WebFlux pipeline outside the API chain's security WebFilters. Global WebFilters or gateways might still execute, yet the Spring Security API chain provides no CSP/CSRF/authentication for that URL.
 
-Bổ sung browser fallback hoặc một restrictive fallback theo nhu cầu, không giải quyết bằng `anyExchange().permitAll()` của **API chain vốn không khớp `/help`**.
+Add a browser fallback or a restrictive fallback as needed—do not attempt to fix it with `anyExchange().permitAll()` inside an **API chain that doesn't match `/help`**.
 
-## 12. Kiểm thử Servlet với MockMvc: phải chứng minh filter còn chạy
+## 12. Testing Servlet with MockMvc: Proving Filters Still Run
 
-Một bài test chất lượng không chỉ assert `200`. Hãy kiểm header do Spring Security thêm, đường đi không xác thực, CSRF và quyền truy cập.
+A quality test does more than assert `200`. Assert Spring Security-added headers, unauthenticated paths, CSRF, and authorization rules.
 
-Giả định ứng dụng Servlet dùng cấu hình mục 10 và có fixture:
+Assume the Servlet app uses the configuration from section 10 with fixtures:
 
-| Endpoint | Response handler kỳ vọng |
+| Endpoint | Expected handler response |
 |---|---|
 | `GET /help` | 200 + HTML |
 | `GET /assets/app.css` | 200 + CSS |
 | `GET /api/catalog/items` | 200 + JSON |
-| `POST /profile` | 204 khi user đã login và CSRF hợp lệ |
-| `GET /admin/reports` | 200 khi role ADMIN |
+| `POST /profile` | 204 when logged in with valid CSRF |
+| `GET /admin/reports` | 200 with role ADMIN |
 
-Các route demo có thể được tạo trong test application. Ví dụ test:
+Demo routes can be defined in the test app. Sample tests:
 
 ```java
 @SpringBootTest
@@ -686,7 +686,7 @@ class ServletPermitAllVsIgnoreTest {
 }
 ```
 
-Các import tĩnh chính:
+Key static imports:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
@@ -694,13 +694,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Cùng imports `org.junit.jupiter.api.Test`, `org.springframework.beans.factory.annotation.Autowired`, `org.springframework.boot.test.context.SpringBootTest`, `org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc`, `org.springframework.test.web.servlet.MockMvc`.
+Plus `org.junit.jupiter.api.Test`, `org.springframework.beans.factory.annotation.Autowired`, `org.springframework.boot.test.context.SpringBootTest`, `org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc`, and `org.springframework.test.web.servlet.MockMvc`.
 
-**Điều kiện:** `spring-security-test`, Spring MVC Test, handler demo và JWT decoder phù hợp phải có để context khởi tạo/test 200 chạy được. `with(user(...))` là mock authentication; nó không kiểm việc đăng nhập thực, cookie session hay session fixation.
+**Prerequisites:** `spring-security-test`, Spring MVC Test, demo handlers, and a compatible JWT decoder must exist for the context to boot and 200 tests to pass. `with(user(...))` mocks authentication; it does not test real login, session cookies, or session fixation.
 
-### 12.1. Test sự khác nhau khi cấu hình `web.ignoring`
+### 12.1. Testing the Difference When `web.ignoring` Is Configured
 
-Trong một test context **riêng** có `WebSecurityCustomizer` ignore `/assets/**`, hãy kiểm response thực:
+In a **separate** test context with `WebSecurityCustomizer` ignoring `/assets/**`, inspect the actual response:
 
 ```java
 @Test
@@ -712,19 +712,19 @@ void ignoredAssetHasNoSpringSecurityNosniffInIsolatedSetup()
 }
 ```
 
-**Đừng đưa test này chạy trong cùng config `permitAll` ở trên**: nó giả định đã bật `web.ignoring("/assets/**")` riêng và không có filter/proxy/server khác thêm nosniff. Nếu server khác viết header, kiểm log/filter registration để chứng minh **Spring Security header writer không chạy**, thay vì khăng khăng header phải vắng trong mọi môi trường.
+**Do not run this test inside the `permitAll` config above**: it assumes `web.ignoring("/assets/**")` is active in isolation and no other filter/proxy/server emits `nosniff`. If another server layer writes that header, inspect logs/filter registrations to prove **Spring Security's header writer did not run** rather than insisting the header must be absent in every environment.
 
-Test **so sánh hai cấu hình** cần cùng một controller và request, chỉ khác `permitAll` với ignore. Điều thay đổi được kỳ vọng là **filter coverage**, không phải nhất thiết HTTP status.
+A test **comparing both configs** must use the exact same controller and request, varying only `permitAll` vs. ignore. The expected difference is **filter coverage**, not necessarily HTTP status.
 
-### 12.2. Thử public API với token hỏng
+### 12.2. Testing a Public API with an Invalid Token
 
-Với Resource Server thật, test một request `GET /api/catalog/items` có `Authorization: Bearer invalid-token` và JWT decoder được cấu hình để từ chối. Kỳ vọng thường 401 do authentication filter.
+Against a real Resource Server, send `GET /api/catalog/items` with `Authorization: Bearer invalid-token` and a JWT decoder configured to reject it. Expect 401 from the authentication filter.
 
-Đừng dùng `with(jwt())` cho test token hỏng: helper đó tạo mock authentication, không thực hiện kiểm chữ ký JWT. Sử dụng decoder test/integration phù hợp để xác minh authentication failure.
+Never use `with(jwt())` for bad-token tests: that helper supplies a mock authentication without verifying JWT signatures. Use a proper decoder test/integration setup to verify authentication failure.
 
-## 13. Kiểm thử WebFlux với WebTestClient
+## 13. Testing WebFlux with WebTestClient
 
-Trên WebFlux, sử dụng `WebTestClient` bind vào application context và áp `springSecurity()` từ Spring Security Test.
+On WebFlux, bind `WebTestClient` to the application context and apply `springSecurity()` from Spring Security Test.
 
 ```java
 @SpringBootTest
@@ -810,71 +810,71 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.*;
 ```
 
-Cần WebFlux Test, Spring Security Test, các handler demo và `ReactiveJwtDecoder` bean phù hợp. `mockUser()` chỉ cung cấp principal test, không xác minh session cookie thật.
+Requires WebFlux Test, Spring Security Test, demo handlers, and a matching `ReactiveJwtDecoder` bean. `mockUser()` supplies a test principal only and does not verify real session cookies.
 
-### 13.1. Kiểm “không match chain” trên WebFlux
+### 13.1. Testing "No Matching Chain" on WebFlux
 
-Dùng một test application context khác, chỉ có security chain `/api/**` và **không có fallback**, tạo handler `GET /help` trả 200. Trong môi trường không có global writer nào khác, kiểm response không mang CSP do browser chain (vì browser chain không tồn tại).
+In another test application context having only the `/api/**` security chain and **no fallback**, define a `GET /help` handler returning 200. In an environment without another global writer, assert the response lacks the browser chain's CSP (since no browser chain exists).
 
-Đây là test về **coverage**; nếu gateway/server/global WebFilter khác thêm CSP thì header vẫn có thể xuất hiện. Kết quả cần chứng minh là *security WebFilter của chain không áp dụng*, không phải suy mọi tầng bảo mật đều biến mất.
+This is a **coverage** test; if a gateway/server/global WebFilter adds CSP, the header may still show up. What you need to prove is that *no chain security WebFilter applied*, not assume every security layer vanished.
 
-### 13.2. Khi thấy 403, chưa biết nguyên nhân
+### 13.2. Seeing 403 Does Not Automatically Identify the Cause
 
-`POST /profile` trả 403 có thể do CSRF, thiếu role hoặc handler nghiệp vụ. Muốn chứng minh CSRF, so cặp request với/không `csrf()` trong cùng authentication context.
+`POST /profile` returning 403 can come from CSRF, a missing role, or business handler logic. To prove CSRF caused it, compare requests with and without `csrf()` under the same authentication context.
 
-Tương tự, để kiểm authorization admin, dùng request GET không vướng CSRF, hoặc cấp CSRF token hợp lệ rồi kiểm rule. Status giống nhau không đồng nghĩa filter gây lỗi giống nhau.
+Similarly, to test admin authorization, use a GET request unaffected by CSRF, or supply a valid CSRF token before checking the role rule. Identical status codes do not imply identical failing filters.
 
-## 14. Những tài nguyên công khai thường gặp và chính sách phù hợp
+## 14. Common Public Resources and Appropriate Policies
 
-| Resource | Authorization gợi ý | Có nên bypass toàn bộ chain? | Lý do |
+| Resource | Suggested authorization | Bypass entire chain? | Reason |
 |---|---|---|---|
-| **Trang `/login` (HTML)** | `permitAll` | Thường **không** | Trang login cần CSP, frame protection, HSTS, CSRF cho form POST |
-| **`/assets/**` CSS/JS/fonts** | `permitAll` | Thường không | Giữ security headers; xem cache policy riêng cho static |
-| **Trang `/help`** | `permitAll` | Thường không | Nội dung HTML vẫn cần bảo vệ trình duyệt |
-| **`GET /api/catalog/**`** | `permitAll` trong API chain | Thường không | Giữ CORS/headers và policy authentication cho token nếu gửi |
-| **`GET /actuator/health`** | Tùy policy; có thể public health tối thiểu | Chỉ khi xác định rõ context/port | Không vô tình mở Actuator nhạy cảm; management context có thể tách khỏi app chính |
-| **CORS preflight OPTIONS** | Cho CORS filter xử lý sớm; không đòi Bearer trên preflight | **Không mặc định** | Bypass có thể loại chính CORS filter |
-| **Webhook server-to-server** | Auth riêng bằng chữ ký và authorization rõ | Không vì chỉ muốn miễn CSRF | Giới hạn CSRF exemption đúng endpoint, vẫn cần signature/replay checks |
-| **Lỗi `/error`** | Chính sách riêng theo dispatcher/error handler | Không mặc định | Trang lỗi HTML có thể cần headers; tránh che lỗi gốc bằng rule quá chặt |
-| **Upload công khai** | Rule theo nghiệp vụ và threat model | Cần thận trọng | Kiểm kích thước/loại file, CSRF nếu cookie, rate limits, antivirus khi phù hợp |
+| **`/login` page (HTML)** | `permitAll` | Usually **no** | Login page needs CSP, frame protection, HSTS, CSRF on form POST |
+| **`/assets/**` CSS/JS/fonts** | `permitAll` | Usually no | Retains security headers; configure separate static caching policy |
+| **`/help` page** | `permitAll` | Usually no | HTML content still needs browser protections |
+| **`GET /api/catalog/**`** | `permitAll` in API chain | Usually no | Retains CORS/headers and authentication checks if tokens are sent |
+| **`GET /actuator/health`** | Policy-dependent; minimal health may be public | Only when context/port is explicitly verified | Avoid exposing sensitive Actuator endpoints; management context may be separate |
+| **CORS preflight OPTIONS** | Let CORS filter handle early; no Bearer on preflight | **Not by default** | Bypassing can remove the CORS filter itself |
+| **Server-to-server webhook** | Explicit signature auth and authorization | Not merely to skip CSRF | Scope CSRF exemption tightly to webhook; still verify signatures/replay |
+| **Error `/error`** | Explicit policy per dispatcher/error handler | Not by default | HTML error pages may need headers; avoid overly strict rules hiding root errors |
+| **Public upload** | Rules per business and threat model | Exercise caution | Validate file size/type, CSRF if cookies used, rate limits, antivirus where needed |
 
-Các quy tắc là gợi ý kiến trúc, không phải “mọi endpoint public đều an toàn”. Cần phân tích loại credential, liệu URL có thay đổi trạng thái, và tầng HTTP thực sự phục vụ resource.
+These guidelines are architectural hints, not claims that "every public endpoint is safe." Analyze credential types, state mutations, and which HTTP layer actually serves each resource.
 
-### 14.1. Tài nguyên static và cache
+### 14.1. Static Assets and Caching
 
-Security headers và cache policy không phải luôn đồng nghĩa với “cấm cache mọi CSS/JS”. Spring Security có cache-control mặc định giúp giảm rò rỉ nội dung nhạy cảm, nhưng static assets có hash trong tên có thể hưởng lợi từ caching dài hạn khi được phép.
+Security headers and caching policies do not always mean "forbid caching every CSS/JS file." Spring Security's default cache-control helps prevent sensitive data leaks, while content-hashed static assets can benefit from long-term caching when appropriate.
 
-Đặt caching policy rõ tại asset handler/CDN và xác minh nó không vô tình cache HTML chứa dữ liệu riêng tư. **Không bypass security chain chỉ để bật cache**; có thể tinh chỉnh header/caching theo loại resource.
+Set explicit caching rules on asset handlers/CDNs and verify private HTML pages are never cached by mistake. **Never bypass the security chain just to enable caching**; tune caching headers per resource type instead.
 
-### 14.2. Health endpoints và management context
+### 14.2. Health Endpoints and Management Contexts
 
-`/actuator/health` có thể công khai theo chiến lược readiness/liveness, nhưng `/actuator/env` hoặc cấu hình quản trị khác có thể nhạy cảm. Nếu Actuator chạy trên management port hoặc application context riêng, security chain của app chính **không nhất thiết bảo vệ port đó**.
+`/actuator/health` may be public for readiness/liveness probes, whereas `/actuator/env` and admin endpoints can be sensitive. If Actuator runs on a separate management port or application context, the main app's security chain **does not necessarily protect that port**.
 
-Cần xác định port/context/matcher thực, network exposure và endpoint authorization. Đừng dùng `web.ignoring("/actuator/**")` toàn bộ chỉ để health check hoạt động.
+Verify actual ports, contexts, matchers, network exposure, and endpoint authorization. Never apply `web.ignoring("/actuator/**")` across the board just to make health checks pass.
 
-## 15. Fallback chain và vùng URL không được bảo vệ
+## 15. Fallback Chains and Unprotected URL Regions
 
-Một lỗi nguy hiểm là tạo API chain chuyên biệt mà quên fallback.
+A dangerous mistake is defining specialized API chains while forgetting a fallback.
 
 ```mermaid
 flowchart TD
     R["GET /new-page"] --> P["FilterChainProxy / WebFilterChainProxy"]
-    P --> M{"Chỉ có chain /api/** ?"}
-    M -- "Không khớp" --> U["Không có security filters thuộc chain"]
-    P --> F{"Có browser/restrictive fallback?"}
-    F -- "Có" --> S["Chọn fallback"]
-    S --> AU["Authentication / Authorization / CSRF / headers theo chain"]
-    U --> H["Handler nhận request nếu không có bảo vệ khác"]
+    P --> M{"Only /api/** chain exists?"}
+    M -- "No match" --> U["No chain security filters"]
+    P --> F{"Browser/restrictive fallback exists?"}
+    F -- "Yes" --> S["Select fallback"]
+    S --> AU["Authentication / Authorization / CSRF / chain headers"]
+    U --> H["Handler receives request unless other defenses block"]
     AU --> H
 ```
 
-Nên có chiến lược fallback:
+Adopt an explicit fallback strategy:
 
-- **Ứng dụng browser + API:** browser chain fallback đòi authentication theo `anyRequest().authenticated()`, cho phép công khai các URL rõ ràng với `permitAll()`.
-- **Dịch vụ API-only:** fallback có thể dùng `denyAll()` hoặc cơ chế trả response API phù hợp, không nên mặc định redirect login HTML.
-- **Nhiều application context/port:** mỗi entry point phải được xem xét bảo mật riêng, không mặc định một fallback bao trùm mọi cổng.
+- **Browser + API apps:** browser fallback requiring `anyRequest().authenticated()`, explicitly opening public URLs with `permitAll()`.
+- **API-only services:** fallback using `denyAll()` or an API-appropriate error response rather than defaulting to HTML login redirects.
+- **Multiple application contexts/ports:** evaluate security for every entry point individually; never assume one fallback covers all ports.
 
-Ví dụ chain fallback Servlet API-only mang policy chặn:
+Example blocking Servlet fallback for API-only services:
 
 ```java
 @Bean
@@ -888,44 +888,44 @@ SecurityFilterChain denyUnmatchedPaths(HttpSecurity http)
 }
 ```
 
-Ví dụ này **không tự thay thế các filter, CSRF/CORS/session policy cần cho chain khác**. Khi dùng fallback `denyAll` với CSRF bật, unsafe request có thể bị CSRF 403 trước bước deny; test nên xác nhận route không vào handler chứ không suy từ nguyên nhân của 403. Chọn fallback theo hệ thống thật, không copy vào browser app nếu muốn login/asset hoạt động.
+This snippet **does not replace filters or CSRF/CORS/session policies needed by other chains**. With CSRF enabled on a `denyAll` fallback, unsafe requests may hit CSRF 403 before the deny rule; tests should confirm the route never reaches a handler rather than relying on the specific 403 reason. Tailor fallbacks to the real system—do not paste this into a browser app if login/assets must work.
 
-## 16. Khi nào bỏ qua chain có thể là lựa chọn có chủ đích?
+## 16. When Can Bypassing a Chain Be an Intentional Choice?
 
-Bỏ qua chain không phải luôn vô nghĩa. Nó có thể xuất hiện trong thiết kế có **một lớp khác chịu trách nhiệm rõ ràng** cho tài nguyên tách biệt, chẳng hạn asset được phục vụ hoàn toàn bởi CDN/reverse proxy và request không vào ứng dụng. Nhưng khi đó thường **không cần cấu hình `web.ignoring` trong app** vì request không đến backend.
+Bypassing a chain is not always wrong. It can appear in architectures where **another layer clearly owns** isolated resources—such as static assets served entirely by a CDN or reverse proxy without hitting the application. Even then, **app-level `web.ignoring` is usually unnecessary** because those requests never reach the backend.
 
-Nếu vẫn muốn loại trừ tại ứng dụng, phải trả lời:
+If you still plan an app-level exclusion, answer:
 
-1. Tài nguyên này có thể chứa HTML, JavaScript, dữ liệu user hoặc thay đổi trạng thái không?
-2. Những header bắt buộc sẽ được ghi ở đâu: security chain, Servlet filter/WebFilter toàn cục, reverse proxy hay CDN?
-3. Có cần CORS để browser đọc resource không, và tầng nào xử lý preflight?
-4. Có request nào gửi cookie hoặc authentication header đến URL này không?
-5. Đường dẫn exclude có quá rộng, có chứa route mới hoặc endpoint nhạy cảm sau này không?
-6. HTTP firewall, URL normalization, logging và metrics có được bảo đảm trên đường đi thực không?
-7. Có test chứng minh response cuối và negative cases sau gateway/HTTPS không?
+1. Can this resource contain HTML, JavaScript, user data, or trigger state changes?
+2. Where will mandatory headers be written: security chain, global Servlet filter/`WebFilter`, reverse proxy, or CDN?
+3. Does a browser need CORS to read this resource, and which layer handles preflight?
+4. Do any requests send cookies or authentication headers to this URL?
+5. Is the excluded path too broad, potentially capturing new routes or future sensitive endpoints?
+6. Are HTTP firewall, URL normalization, logging, and metrics preserved along the real path?
+7. Do tests prove final responses and negative cases behind the gateway and HTTPS?
 
-**Nếu không thể xác nhận những điều này, `permitAll` trong một chain có policy phù hợp thường an toàn và dễ vận hành hơn.**
+**If you cannot confidently confirm these, `permitAll` inside a properly configured chain is usually safer and easier to operate.**
 
-## 17. Triệu chứng và chẩn đoán theo tầng
+## 17. Symptoms and Layer-by-Layer Diagnostics
 
-| Triệu chứng | Giả thuyết | Kiểm chứng |
+| Symptom | Hypothesis | Verification |
 |---|---|---|
-| `/login` public nhưng trả 403 khi POST | CSRF yêu cầu token, không phải authorization | Kiểm CSRF repository, form token và method |
-| `/api/catalog` public nhưng trả 401 khi có token | Bearer token hỏng bị authentication filter chặn | So request không token và invalid token |
-| Asset 200 nhưng thiếu CSP/nosniff | `web.ignoring`, không match chain hoặc proxy overwrite | Xem filter chain đã chọn và header ở backend/edge |
-| Asset 404 nhưng có security headers | `permitAll` thành công, handler không tìm resource | Kiểm mapping/file, không đổi authorization để “sửa 404” |
-| Preflight OPTIONS 401 | CORS filter không xử lý sớm hoặc chain sai | Kiểm CORS source, matcher API, Origin/method/header |
-| Browser CSRF 403 biến mất sau khi ignore URL | Security chain bị bypass, không phải bảo vệ đã đúng | Khôi phục chain và sửa token/exemption chính xác |
-| API redirect login 302 | Browser fallback bắt trước API chain | Kiểm `@Order`, `securityMatcher("/api/**")` |
-| API public mất HSTS ở HTTPS | Chain bỏ qua, scheme proxy sai hoặc edge rewrite | Test HTTPS cuối, trusted forwarded headers và policy |
-| `/new-page` accessible anonymous bất ngờ | Không có fallback hoặc rule public quá rộng | Inventory routes và negative test |
-| WebFlux `ReactiveSecurityContextHolder` trống | Handler không qua auth chain hoặc context bị mất | Kiểm matcher, publisher context, subscription |
-| Response 403 của gateway không có CSP | Gateway tự trả trước Spring Security | Kiểm access logs gateway/backend; cấu hình edge |
-| Header vẫn có dù URL ignored | Proxy/global filter tự thêm header | Kiểm owner của header, không suy chain từ header đơn lẻ |
+| `/login` is public yet POST returns 403 | CSRF requires a token, not authorization | Check CSRF repository, form token, and method |
+| `/api/catalog` is public yet returns 401 when token sent | Malformed Bearer token rejected by authentication filter | Compare tokenless request vs. invalid-token request |
+| Asset returns 200 yet lacks CSP/nosniff | `web.ignoring`, unmatched chain, or proxy overwrite | Inspect selected filter chain and backend/edge headers |
+| Asset returns 404 yet carries security headers | `permitAll` succeeded; handler found no resource | Fix mapping/file; never change authorization to "fix 404" |
+| OPTIONS preflight returns 401 | CORS filter didn't run early or wrong chain | Check CORS source, API matcher, Origin/method/headers |
+| Browser CSRF 403 vanishes after ignoring URL | Security chain bypassed, not properly secured | Restore chain and fix token/exemption accurately |
+| API returns 302 login redirect | Browser fallback caught request ahead of API chain | Check `@Order` and `securityMatcher("/api/**")` |
+| Public API lacks HSTS on HTTPS | Chain bypassed, wrong proxy scheme, or edge rewrite | Test live HTTPS, trusted forwarded headers, and policy |
+| `/new-page` unexpectedly accessible anonymously | Missing fallback or overly broad public rule | Inventory routes and add negative tests |
+| WebFlux `ReactiveSecurityContextHolder` empty | Handler bypassed auth chain or context lost | Check matchers, publisher context, and subscriptions |
+| Gateway 403 response lacks CSP | Gateway responded before Spring Security | Inspect gateway/backend access logs; configure edge |
+| Headers remain even on ignored URL | Proxy/global filter added headers independently | Identify header owner; never infer chain from one header |
 
-### 17.1. Cách truy dấu security chain
+### 17.1. Tracing the Security Chain
 
-Ở môi trường phát triển có kiểm soát:
+In a controlled development environment:
 
 ```properties
 # Servlet
@@ -934,108 +934,108 @@ logging.level.org.springframework.security.web.FilterChainProxy=TRACE
 # WebFlux
 logging.level.org.springframework.security.web.server=TRACE
 
-# Bật rộng khi thật sự cần:
+# Enable broadly only when truly needed:
 logging.level.org.springframework.security=DEBUG
 ```
 
-Tùy phiên bản, tên logger và mức chi tiết sẽ khác. Không bật TRACE dài hạn trên production; tránh ghi Bearer token, session cookie và CSRF token vào log. Kết hợp request ID từ gateway, backend và handler để biết **tầng nào tạo response**.
+Exact logger names and verbosity vary by version. Do not leave TRACE enabled long-term in production, and avoid logging Bearer tokens, session cookies, and CSRF tokens. Correlate request IDs across gateway, backend, and handler to see **which layer emitted the response**.
 
-### 17.2. Chuỗi câu hỏi chẩn đoán
+### 17.2. Diagnostic Question Sequence
 
-1. Request thực sự đến backend với path, method, Origin và credential nào?
-2. Có `FilterChainProxy`/`WebFilterChainProxy` tiếp nhận request không, hay bị gateway/server chặn trước?
-3. Request bị **ignore**, **không match chain**, hay đã chọn một chain?
-4. Nếu đã chọn chain, filter nào trả response: CORS, CSRF, authentication, authorization hay controller?
-5. Header/CSP/HSTS được ghi tại lớp nào, có sống sót qua reverse proxy/TLS không?
-6. Một test negative nào sẽ thất bại nếu vô tình bỏ security chain cho route đó?
+1. With which exact path, method, Origin, and credentials did the request reach the backend?
+2. Did `FilterChainProxy`/`WebFilterChainProxy` receive it, or did a gateway/server block it first?
+3. Was the request **ignored**, **unmatched by any chain**, or routed into a specific chain?
+4. If routed into a chain, which filter produced the response: CORS, CSRF, authentication, authorization, or controller?
+5. Which layer wrote headers/CSP/HSTS, and did they survive reverse proxies and TLS?
+6. Which negative test would fail if someone accidentally removed the security chain for that route?
 
-**Đừng chữa sai bằng cách chuyển mọi thứ thành `permitAll`**, cũng đừng dùng `web.ignoring` để làm hết lỗi 403. Cần giữ ranh giới bảo mật và sửa đúng lớp tạo lỗi.
+**Never "fix" errors by turning everything into `permitAll`**, nor by using `web.ignoring` to silence 403s. Preserve security boundaries and fix the exact layer causing the issue.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Ba đường đi, một URL
+### Exercise 1 — Three Paths, One URL
 
-Với `GET /help`, thử ba cấu hình trong các test context độc lập:
+For `GET /help`, test three configurations in separate test contexts:
 
-1. Browser security chain khớp URL và có `permitAll()`.
+1. Browser security chain matches the URL and uses `permitAll()`.
 2. Servlet `web.ignoring("/help")`.
-3. Không security chain nào khớp `/help`.
+3. No security chain matches `/help`.
 
-**Yêu cầu:** So kết quả handler, `X-Content-Type-Options`, CSP và log security filters. Giải thích vì sao cả ba có thể trả 200 nhưng coverage khác nhau. Đừng dùng sự có mặt của header do CDN làm bằng chứng chain.
+**Task:** Compare handler output, `X-Content-Type-Options`, CSP, and security filter logs. Explain why all three can return 200 while having different coverage. Never use CDN-injected headers as proof of chain execution.
 
-### Bài 2 — Public login không có nghĩa bỏ CSRF
+### Exercise 2 — Public Login Does Not Mean Skipping CSRF
 
-Tạo form login dùng session. `GET /login` được `permitAll` và có CSP; `POST /login` thiếu CSRF token bị 403. Bổ sung CSRF token từ server vào form và kiểm đường đi đăng nhập. Giải thích tại sao không nên đưa `/login` vào `web.ignoring` để làm POST “hoạt động”.
+Configure session-based form login. `GET /login` uses `permitAll` and carries CSP; `POST /login` without a CSRF token returns 403. Supply the server-issued CSRF token in the form and verify login works. Explain why putting `/login` in `web.ignoring` to make POST "work" is unsafe.
 
-### Bài 3 — Public API gặp Bearer token sai
+### Exercise 3 — Public API Meets Invalid Bearer Token
 
-Tạo `GET /api/catalog/items` với `permitAll` trong API chain Resource Server. Gửi request không token và với Bearer sai. Dự đoán 200/401 điển hình và kiểm authentication logs. Nếu muốn thay đổi hành vi, đề xuất thay đổi cụ thể ở authentication design thay vì loại trừ toàn bộ security chain.
+Create `GET /api/catalog/items` with `permitAll` in a Resource Server API chain. Send requests with no token and with a malformed Bearer token. Predict typical 200/401 outcomes and inspect authentication logs. If you wanted different behavior, propose a specific authentication design adjustment rather than excluding the whole security chain.
 
-### Bài 4 — CORS preflight và bỏ qua OPTIONS
+### Exercise 4 — CORS Preflight and Ignoring OPTIONS
 
-Browser gửi OPTIONS `/api/orders` từ origin cho phép, yêu cầu header Authorization. Thử bỏ tất cả OPTIONS khỏi security chain. Kiểm CORS headers có còn do Spring Security ghi không. Khôi phục và cấu hình CORS source đúng chain để preflight được xử lý trước auth.
+A browser sends OPTIONS `/api/orders` from an allowed origin requesting the `Authorization` header. Try removing all OPTIONS from the security chain. Check whether Spring Security still writes CORS headers. Restore the chain and configure the CORS source properly so preflight executes before auth.
 
-### Bài 5 — Header trên response lỗi
+### Exercise 5 — Headers on Error Responses
 
-Gửi `POST /profile` có user nhưng thiếu CSRF; assert 403 và CSP từ browser chain. Sau đó gửi URL bất thường bị server/firewall/gateway từ chối; so headers. Nêu rõ lớp tạo response, lý do một response có thể không qua header writer.
+Send `POST /profile` as an authenticated user without CSRF; assert 403 and CSP from the browser chain. Then send an abnormal URL rejected by the server/firewall/gateway; compare headers. Identify the layer creating each response and explain why one response can skip the header writer.
 
-### Bài 6 — WebFlux và no-match
+### Exercise 6 — WebFlux and No-Match
 
-Chỉ tạo reactive chain `/api/**`, thêm functional route `GET /help` và kiểm coverage. Thêm fallback WebFlux với `pathMatchers("/help").permitAll()` và `anyExchange().authenticated()`, xác nhận CSP xuất hiện và route mới ngoài `/help` không public.
+Configure only an `/api/**` reactive chain, add a functional route `GET /help`, and check coverage. Add a WebFlux fallback with `pathMatchers("/help").permitAll()` and `anyExchange().authenticated()`, confirming CSP appears and new routes outside `/help` are not public.
 
-### Bài 7 — Audit một ứng dụng thực tế
+### Exercise 7 — Audit a Real Application
 
-Lập bảng gồm `/login`, `/assets/**`, `/api/public/**`, `/api/private/**`, `/actuator/health`, `/actuator/env`, `/error` và các route mới:
+Build a table covering `/login`, `/assets/**`, `/api/public/**`, `/api/private/**`, `/actuator/health`, `/actuator/env`, `/error`, and newly added routes:
 
-| Cần ghi | Câu hỏi |
+| Column | Question |
 |---|---|
-| Client | Browser, mobile, service-to-service hay monitoring? |
-| Credential | Cookie tự gửi, Bearer chủ động, Basic, mTLS hay không? |
-| Chain | URL match chain nào, thứ tự `@Order` nào? |
-| Authorization | `permitAll`, authenticated, role/scope hay deny? |
+| Client | Browser, mobile, service-to-service, or monitoring? |
+| Credential | Auto-sent cookie, explicit Bearer, Basic, mTLS, or none? |
+| Chain | Which chain matches the URL, and at what `@Order`? |
+| Authorization | `permitAll`, `authenticated`, role/scope, or `denyAll`? |
 | HTTP protection | CSRF, CORS, headers, CSP/HSTS, session/cookie, firewall |
-| Test | Positive case, negative case, preflight và response cuối |
+| Tests | Positive cases, negative cases, preflights, and final responses |
 
-Từ bảng, xác định mọi URL đang bị `web.ignoring` hoặc không match chain, rồi nêu rõ vì sao được phép hoặc cần thay bằng `permitAll`/fallback.
+From this table, identify every URL covered by `web.ignoring` or matching no chain, and justify why it is allowed or replace it with `permitAll`/a fallback.
 
-## 19. Câu hỏi tự kiểm
+## 19. Self-Check Questions
 
-**1. `permitAll()` có ngừng chạy authentication filter không?**  
-Không. Nó cho phép tại authorization; những authentication filters đã có trong chain vẫn có thể xử lý credentials.
+**1. Does `permitAll()` stop authentication filters from running?**  
+No. It permits at authorization; authentication filters present in the chain can still inspect credentials.
 
-**2. Một public endpoint có thể trả 401 khi client gửi token hỏng không?**  
-Có. Authentication filter có thể từ chối token trước authorization `permitAll()`.
+**2. Can a public endpoint return 401 when a client sends an invalid token?**  
+Yes. An authentication filter can reject the invalid token before `permitAll()` authorization runs.
 
-**3. `permitAll()` có vô hiệu hóa CSRF cho POST không?**  
-Không. CSRF là filter riêng, có thể chặn trước authorization.
+**3. Does `permitAll()` disable CSRF on POSTs?**  
+No. CSRF is a separate filter that can reject requests before authorization.
 
-**4. Servlet `web.ignoring()` có tác dụng gì?**  
-Loại request khớp khỏi các security filters trong chain của Spring Security; không khẳng định request né được gateway, container hoặc mọi xử lý firewall.
+**4. What does Servlet `web.ignoring()` do?**  
+Excludes matching requests from the Spring Security chain's security filters; it does not guarantee bypassing gateways, containers, or every firewall check.
 
-**5. Bỏ qua chain có làm mất HSTS do reverse proxy thêm không?**  
-Không nhất thiết. Chỉ làm mất HSTS từ header writer của chain; edge/proxy có thể ghi header riêng.
+**5. Does bypassing a chain remove HSTS added by a reverse proxy?**  
+Not necessarily. It removes HSTS from the chain's header writer; the edge/proxy may still emit its own header.
 
-**6. Làm thế nào giữ security headers cho static assets công khai?**  
-Thường dùng `requestMatchers("/assets/**").permitAll()` trong chain có header writer, thay vì ignore toàn bộ.
+**6. How do you preserve security headers on public static assets?**  
+Typically use `requestMatchers("/assets/**").permitAll()` inside a chain with a header writer instead of ignoring them completely.
 
-**7. WebFlux có `WebSecurityCustomizer` Servlet để ignore resource không?**  
-Không dùng API Servlet này cho WebFlux; cấu hình `SecurityWebFilterChain`/matcher reactive theo phạm vi mong muốn.
+**7. Does WebFlux have Servlet's `WebSecurityCustomizer` to ignore resources?**  
+No—do not apply that Servlet API to WebFlux; configure reactive `SecurityWebFilterChain`/matchers for your intended scope.
 
-**8. Một `anyRequest().permitAll()` trong API chain `securityMatcher("/api/**")` có làm public `/help` không?**  
-Không. `/help` không vào chain API nên rule authorization trong chain ấy không áp dụng.
+**8. Does `anyRequest().permitAll()` inside an API chain with `securityMatcher("/api/**")` make `/help` public?**  
+No. `/help` never enters the API chain, so authorization rules inside that chain do not apply to it.
 
-**9. Vì sao test 200 không đủ để chứng minh `permitAll` khác ignoring?**  
-Vì cả hai có thể cho handler trả 200; phải kiểm filter coverage, headers, CSRF/CORS và negative cases.
+**9. Why isn't a 200 test enough to prove `permitAll` differs from ignoring?**  
+Because both can let the handler return 200; you must check filter coverage, headers, CSRF/CORS, and negative cases.
 
-**10. Khi nào một request không match chain có thể vẫn bị từ chối?**  
-Khi reverse proxy, HTTP server, firewall, global filters, business handler hoặc method security khác chặn. Điều đó không thay thế việc chứng minh HTTP security chain đã bảo vệ đúng.
+**10. When can an unmatched request still be rejected?**  
+When a reverse proxy, HTTP server, firewall, global filter, business handler, or method security blocks it. None of those substitutes for verifying your HTTP security chain covers the route properly.
 
-## 20. Ghi nhớ kiến trúc
+## 20. Architectural Takeaways
 
-- **`permitAll()` = cho phép tại bước authorization**, không phải tắt các filter đã được cấu hình trong chain.
-- **`web.ignoring()` (Servlet) hoặc không có chain khớp = không áp dụng security filters của chain** cho request đó; phải đánh giá hậu quả đối với headers, CSRF, CORS, authentication và observability.
-- **Một resource public vẫn cần HTTP protection.** Trang login, asset, help, JSON public, health và preflight có threat model khác nhau; đừng mặc định bypass chỉ vì không cần đăng nhập.
-- **CORS, CSRF, CSP, HSTS, session và HTTP firewall thuộc những lớp khác nhau**; một lớp có thể chặn request dù authorization là `permitAll`.
-- **Servlet và Reactive WebFlux dùng API khác nhau**, nhưng nguyên tắc chung là chọn đúng security chain, giữ các WebFilters/Filters cần thiết và có fallback để không bỏ sót URL mới.
-- **Kiểm thử cả request thành công và bị từ chối**: header 200, CSRF 403, API 401, CORS OPTIONS, browser 302, HTTPS/HSTS và response do gateway tạo.
-- **Khi gặp lỗi, không “sửa” bằng cách bỏ security chain**. Xác định request đi qua tầng nào, security filter nào trả response và policy nào cần điều chỉnh chính xác.
+- **`permitAll()` = permitted at authorization**, not disabling filters already configured in the chain.
+- **`web.ignoring()` (Servlet) or no matching chain = chain security filters are not applied** to that request; evaluate the impact on headers, CSRF, CORS, authentication, and observability.
+- **Public resources still need HTTP protection.** Login pages, assets, help pages, public JSON, health checks, and preflights have distinct threat models; never bypass security by default just because login isn't required.
+- **CORS, CSRF, CSP, HSTS, sessions, and the HTTP firewall belong to separate layers**; one layer can reject a request even when authorization is `permitAll`.
+- **Servlet and Reactive WebFlux use different APIs**, yet share the core principles: pick the right chain, retain required filters/WebFilters, and maintain a fallback so new URLs aren't left exposed.
+- **Test both passing and rejected requests**: 200 headers, CSRF 403, API 401, CORS OPTIONS, browser 302, HTTPS/HSTS, and gateway responses.
+- **When errors occur, never "fix" them by removing the security chain.** Trace which layer saw the request, which security filter emitted the response, and which policy needs precise adjustment.

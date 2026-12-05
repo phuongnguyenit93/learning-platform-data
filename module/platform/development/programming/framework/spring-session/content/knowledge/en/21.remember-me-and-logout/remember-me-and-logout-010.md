@@ -1,90 +1,90 @@
-# Đổi mật khẩu, nghi ngờ lộ phiên và chính sách thu hồi theo yêu cầu
+# Password changes, suspected session compromise, and on-demand revocation policies
 
-Đổi mật khẩu và xử lý nghi ngờ lộ session là hai thao tác bảo mật có liên quan nhưng không đồng nhất. Khi mật khẩu thay đổi, ứng dụng cần quyết định những phiên đăng nhập nào tiếp tục được phép dùng. Khi session ID có thể đã bị đánh cắp, chỉ đổi mật khẩu hoặc xóa cookie trên trình duyệt hiện tại chưa đủ: bản sao session ID của kẻ tấn công vẫn có thể được gửi từ một thiết bị khác.
+Changing a password and handling a suspected session compromise are related but distinct security operations. When a password changes, the application must decide which existing login sessions remain allowed. When a session ID may have been stolen, changing the password or deleting the cookie in the current browser alone is insufficient: an attacker's copy of the session ID could still be sent from another device.
 
-Spring Session giúp quản lý và thu hồi session tập trung qua repository dùng chung như Redis hoặc JDBC. Ứng dụng có thể tra cứu các phiên theo principal, xóa session theo ID và khiến mọi instance từ chối session đã bị thu hồi. Tuy nhiên, thu hồi session không tự động thu hồi mọi credential khác như remember-me token, OAuth2 refresh token, API key hoặc phiên SSO tại Identity Provider.
+Spring Session helps manage and revoke sessions centrally through a shared repository such as Redis or JDBC. Applications can look up sessions by principal, delete sessions by ID, and ensure every instance rejects revoked sessions. However, revoking sessions does not automatically revoke other credentials such as remember-me tokens, OAuth2 refresh tokens, API keys, or SSO sessions at an Identity Provider.
 
-Bài học này trình bày cách xây dựng quy trình đổi mật khẩu, đánh giá rủi ro lộ phiên, thu hồi một phiên hoặc toàn bộ phiên của tài khoản, xử lý request đang chạy đồng thời, và kiểm thử chính sách thu hồi trong cụm nhiều instance.
+This lesson explains how to design a password change flow, assess session exposure risks, revoke a single session or all sessions for an account, handle concurrent in-flight requests, and test revocation policies in a multi-instance cluster.
 
-## 1. Phân biệt mật khẩu, session và các credential khác
+## 1. Distinguishing passwords, sessions, and other credentials
 
-### 1.1. Mật khẩu là credential dùng để xác thực
+### 1.1. A password is an authentication credential
 
-Mật khẩu thường được dùng tại thời điểm đăng nhập hoặc khi xác minh lại danh tính cho một thao tác nhạy cảm. Máy chủ không nên lưu mật khẩu dạng rõ; chỉ lưu password hash được tạo bởi `PasswordEncoder` phù hợp, có salt và cost factor được cấu hình đúng.
+Passwords are typically used at login time or when re-verifying identity for a sensitive action. Servers must never store plaintext passwords; store only password hashes produced by an appropriate `PasswordEncoder` with proper salt and cost factor configuration.
 
-Đổi mật khẩu cập nhật credential gốc của tài khoản. Nó không tự động xóa các session đã được xác thực trước đó, vì session thường lưu `SecurityContext` hoặc thông tin Authentication đã được xác minh. Nếu muốn mọi phiên cũ phải đăng nhập lại, ứng dụng cần chủ động thu hồi các session và credential liên quan.
+Changing a password updates the account's root credential. It does not automatically delete previously authenticated sessions, because sessions typically store `SecurityContext` or already-verified `Authentication` data. If old sessions must be forced to log in again, the application must proactively revoke related sessions and credentials.
 
-### 1.2. Session ID là bearer credential
+### 1.2. A session ID is a bearer credential
 
-Spring Session thường truyền session ID qua cookie. Client gửi lại ID để repository tìm session. Ai có được session ID hợp lệ có thể thử dùng nó như credential của người dùng, vì vậy cần coi session ID như bí mật.
+Spring Session typically transmits the session ID via a cookie. Clients send the ID back so the repository can look up the session. Anyone holding a valid session ID can attempt to use it as the user's credential, so treat the session ID as a secret.
 
-Session ID có thể bị lộ qua XSS, malware trên thiết bị, log ghi header/cookie, proxy không an toàn, extension trình duyệt hoặc thiết bị dùng chung. `HttpOnly` hạn chế JavaScript đọc cookie, `Secure` yêu cầu HTTPS và `SameSite` giảm một số request cross-site; các thuộc tính này không thu hồi bản sao ID đã bị lấy.
+Session IDs can leak via XSS, device malware, header/cookie logging, insecure proxies, browser extensions, or shared devices. `HttpOnly` restricts JavaScript from reading the cookie, `Secure` requires HTTPS, and `SameSite` mitigates certain cross-site requests; none of these attributes revoke a copy of an ID that has already been stolen.
 
-### 1.3. Các credential cần quản lý riêng
+### 1.3. Credentials that must be managed separately
 
-| Thành phần | Công dụng | Hành động khi đổi mật khẩu hoặc nghi lộ |
+| Component | Purpose | Action on password change or suspected compromise |
 |---|---|---|
-| Spring Session ID | Nạp session cục bộ từ Redis/JDBC | Xóa session theo ID hoặc theo principal |
-| Remember-me cookie/token | Khôi phục Authentication sau khi session hết hạn | Xóa cookie và thu hồi token server-side nếu có |
-| OAuth2 access token | Gọi API thay mặt người dùng | Xem xét revoke; token self-contained có thể còn hiệu lực tới `exp` |
-| OAuth2 refresh token | Xin access token mới | Thu hồi tại provider và xóa authorized client |
-| API key/personal access token | Xác thực client hoặc tích hợp | Thu hồi key bị ảnh hưởng theo chính sách |
-| IdP SSO session | Đăng nhập một lần tại Identity Provider | Thực hiện provider logout/Single Logout nếu yêu cầu |
-| Mã khôi phục/MFA device | Khôi phục hoặc xác minh bước hai | Thu hồi hoặc đăng ký lại khi nghi bị chiếm quyền |
+| Spring Session ID | Loads local session from Redis/JDBC | Delete session by ID or by principal |
+| Remember-me cookie/token | Restores `Authentication` after session expires | Clear cookie and revoke server-side token if present |
+| OAuth2 access token | Calls APIs on behalf of the user | Consider revocation; self-contained tokens may stay valid until `exp` |
+| OAuth2 refresh token | Obtains new access tokens | Revoke at provider and remove authorized client |
+| API key/personal access token | Authenticates clients or integrations | Revoke affected keys per policy |
+| IdP SSO session | Single sign-on at Identity Provider | Execute provider logout/Single Logout if required |
+| Recovery codes/MFA devices | Account recovery or second-factor verification | Revoke or re-enroll if takeover is suspected |
 
-Không nên giả định `HttpSession.invalidate()` đã xử lý tất cả các credential trên. Thiết kế logout và password change phải liệt kê rõ từng loại credential mà ứng dụng phát hành hoặc lưu giữ.
+Do not assume `HttpSession.invalidate()` handles all of the credentials above. Logout and password-change designs must explicitly list every credential type issued or stored by the application.
 
-## 2. Chính sách thu hồi theo mức độ rủi ro
+## 2. Risk-based revocation policies
 
-### 2.1. Đổi mật khẩu chủ động, không có dấu hiệu xâm nhập
+### 2.1. Voluntary password change with no sign of compromise
 
-Khi người dùng tự đổi mật khẩu sau khi xác minh mật khẩu hiện tại và có thể hoàn thành MFA, sản phẩm có thể chọn một trong các chính sách:
+When a user initiates a password change after verifying their current password and potentially completing MFA, the product can choose one of these policies:
 
-- Giữ session hiện tại nhưng thu hồi tất cả session trên thiết bị khác.
-- Thu hồi toàn bộ session, kể cả session hiện tại, rồi yêu cầu đăng nhập lại.
-- Giữ một số session tin cậy theo chính sách thiết bị, đồng thời thông báo các phiên còn lại.
+- Keep the current session while revoking all sessions on other devices.
+- Revoke all sessions, including the current one, and require logging in again.
+- Keep selected trusted sessions per device policy while notifying remaining sessions.
 
-Chính sách “giữ phiên hiện tại” cần xoay session ID sau khi xác minh lại danh tính để giảm nguy cơ tiếp tục dùng một ID đã bị lộ trước thao tác đổi mật khẩu. Phải kiểm tra rằng request tiếp theo dùng ID mới và ID cũ không còn nạp được.
+A "keep current session" policy should rotate the session ID after re-verifying identity to reduce the risk of continuing with an ID that might have been exposed prior to the password change. Verify that subsequent requests use the new ID and the old ID can no longer be loaded.
 
-### 2.2. Đặt lại mật khẩu bởi quản trị viên hoặc quy trình recovery
+### 2.2. Password reset by administrator or recovery flow
 
-Khi quản trị viên đặt lại mật khẩu hoặc người dùng dùng email/SMS recovery, thường không thể giả định thiết bị hiện tại đáng tin cậy. Chính sách an toàn hơn là:
+When an administrator resets a password or a user goes through email/SMS recovery, you generally cannot assume the current device is trusted. A safer policy is:
 
-1. Cập nhật password hash.
-2. Tăng credential/session version của tài khoản.
-3. Thu hồi mọi Spring Session của principal.
-4. Thu hồi remember-me token và refresh token theo khả năng của hệ thống.
-5. Yêu cầu MFA hoặc xác thực lại khi đăng nhập lại.
-6. Gửi thông báo bảo mật tới kênh liên hệ đã xác minh.
+1. Update the password hash.
+2. Increment the account's credential/session version.
+3. Revoke all Spring Sessions for the principal.
+4. Revoke remember-me tokens and refresh tokens to the extent supported by the system.
+5. Require MFA or re-authentication on next login.
+6. Send a security notification to verified contact channels.
 
-### 2.3. Nghi ngờ session ID bị đánh cắp
+### 2.3. Suspected session ID theft
 
-Nếu phát hiện session ID xuất hiện từ IP/thiết bị bất thường, cookie bị lộ trong log hoặc người dùng báo có hoạt động không nhận ra, nên xem session đó là đã bị xâm phạm. Tùy mức độ chắc chắn:
+If a session ID appears from an unusual IP/device, cookies were leaked in logs, or a user reports unrecognized activity, treat that session as compromised. Depending on confidence level:
 
-- Nếu xác định được session ID bị ảnh hưởng: thu hồi ID đó ngay.
-- Nếu không xác định được ID nào bị lộ: thu hồi toàn bộ session của principal.
-- Nếu nghi ngờ tài khoản hoặc thiết bị bị chiếm quyền: thu hồi thêm remember-me, refresh token, API key và yêu cầu xác minh MFA.
-- Nếu có dấu hiệu chiếm quyền IdP: thực hiện quy trình provider logout và recovery tương ứng.
+- If the affected session ID is identified: revoke that ID immediately.
+- If which ID was leaked is unknown: revoke all sessions for the principal.
+- If account or device takeover is suspected: also revoke remember-me tokens, refresh tokens, and API keys, and require MFA verification.
+- If IdP compromise is suspected: perform the corresponding provider logout and recovery workflow.
 
-Không chờ session tự hết TTL khi đã có dấu hiệu credential bị lộ. TTL chỉ giới hạn thời gian sống thông thường; nó không thay thế thao tác thu hồi khẩn cấp.
+Never wait for a session's TTL to expire naturally when credential compromise is suspected. TTL only bounds normal lifetime; it is no substitute for emergency revocation.
 
-### 2.4. Ma trận quyết định
+### 2.4. Decision matrix
 
-| Sự kiện | Phạm vi session khuyến nghị | Credential khác | Yêu cầu bổ sung |
+| Event | Recommended session scope | Other credentials | Additional requirements |
 |---|---|---|---|
-| Người dùng đổi mật khẩu bình thường | Thu hồi phiên khác; có thể giữ phiên hiện tại sau re-auth và đổi ID | Xóa/đổi remember-me theo chính sách | Thông báo đổi mật khẩu |
-| Quản trị viên reset mật khẩu | Thu hồi mọi session | Thu hồi remember-me và refresh token nếu có | Yêu cầu MFA/re-auth |
-| Một session ID bị nghi lộ | Thu hồi session ID đó ngay | Kiểm tra token gắn với session | Điều tra nguồn rò rỉ |
-| Không biết session nào bị lộ | Thu hồi mọi session theo principal | Thu hồi token dài hạn liên quan | Cảnh báo bảo mật và kiểm tra hoạt động |
-| Tài khoản bị chiếm quyền | Thu hồi toàn bộ session và credential do ứng dụng quản lý | Revoke refresh token/API key; xem xét IdP logout | Recovery có xác minh mạnh |
+| Normal user-initiated password change | Revoke other sessions; may keep current session after re-auth and ID rotation | Clear/rotate remember-me per policy | Send password-changed notice |
+| Administrator password reset | Revoke all sessions | Revoke remember-me and refresh tokens if present | Require MFA/re-auth |
+| Specific session ID suspected leaked | Revoke that session ID immediately | Check tokens bound to that session | Investigate leak source |
+| Unknown which session leaked | Revoke all sessions by principal | Revoke related long-lived tokens | Security alert and activity review |
+| Account takeover | Revoke all app-managed sessions and credentials | Revoke refresh tokens/API keys; consider IdP logout | Recovery with strong verification |
 
-Chính sách cuối cùng phải phù hợp với mức độ rủi ro, trải nghiệm người dùng và yêu cầu tuân thủ của sản phẩm. Điều quan trọng là chính sách được định nghĩa trước và có thể kiểm thử, thay vì mỗi endpoint tự quyết định phạm vi thu hồi.
+The final policy must match the product's risk profile, user experience, and compliance obligations. Crucially, the policy should be defined upfront and testable rather than letting individual endpoints decide revocation scope ad hoc.
 
-## 3. Xác minh lại danh tính trước khi đổi mật khẩu
+## 3. Re-verifying identity before changing a password
 
-### 3.1. Yêu cầu mật khẩu hiện tại
+### 3.1. Requiring the current password
 
-Một session đang đăng nhập không phải bằng chứng đủ mạnh cho mọi thao tác nhạy cảm. Với đổi mật khẩu, nên yêu cầu người dùng nhập mật khẩu hiện tại và so sánh với hash đã lưu bằng `PasswordEncoder.matches`.
+An active logged-in session is not strong enough proof for every sensitive operation. For password changes, require the user to enter their current password and compare it against the stored hash using `PasswordEncoder.matches`.
 
 ```java
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -113,42 +113,42 @@ public class PasswordVerificationService {
 }
 ```
 
-Các repository và exception trong ví dụ là thành phần của ứng dụng. Không trả về hash hoặc chi tiết tài khoản trong response. Cần rate limit lần xác minh thất bại và ghi nhận sự kiện bảo mật mà không log mật khẩu.
+The repository and exceptions in this example are application components. Never return hashes or account details in responses. Rate-limit failed verification attempts and log security events without logging passwords.
 
-### 3.2. Step-up authentication và MFA
+### 3.2. Step-up authentication and MFA
 
-Với thao tác có rủi ro cao, có thể yêu cầu xác thực lại gần đây hoặc MFA, ví dụ TOTP, passkey hoặc security key. Ứng dụng nên ghi thời điểm và mức assurance của lần xác thực gần nhất trong `Authentication`/session theo cách phù hợp với mô hình bảo mật.
+For high-risk operations, require recent re-authentication or MFA such as TOTP, passkeys, or security keys. The application should record the timestamp and assurance level of the latest authentication in `Authentication`/session in a way consistent with the security model.
 
-Không chỉ kiểm tra rằng người dùng đã đăng nhập từ nhiều giờ trước. Nếu session có thể bị đánh cắp, attacker cũng có thể dùng session đó để gọi endpoint đổi mật khẩu. Step-up authentication giúp yêu cầu thêm một bằng chứng độc lập.
+Do not check only that the user logged in hours ago. If the session could be stolen, an attacker could also use that session to call the password-change endpoint. Step-up authentication enforces an independent piece of proof.
 
-### 3.3. Bảo vệ endpoint đổi mật khẩu
+### 3.3. Protecting the password-change endpoint
 
-Endpoint đổi mật khẩu thường phải:
+A password-change endpoint typically must:
 
-- Yêu cầu authenticated user và kiểm tra quyền thay đổi chính tài khoản đó.
-- Dùng POST/PUT và giữ CSRF protection khi xác thực dựa trên cookie.
-- Kiểm tra mật khẩu hiện tại hoặc step-up authentication.
-- Kiểm tra chính sách mật khẩu mới và không cho tái sử dụng mật khẩu cũ theo quy định sản phẩm.
-- Rate limit và chống dò mật khẩu.
-- Không nhận `userId` tùy ý để đổi mật khẩu tài khoản khác nếu caller không có quyền quản trị phù hợp.
-- Ghi audit event, nhưng không ghi mật khẩu hoặc password hash.
+- Require an authenticated user and verify permission to modify that exact account.
+- Use `POST`/`PUT` and retain CSRF protection when authenticating via cookies.
+- Verify the current password or step-up authentication.
+- Enforce password complexity policies and disallow password reuse per product rules.
+- Apply rate limiting and brute-force protection.
+- Never accept an arbitrary `userId` to change another account's password unless the caller holds appropriate administrative privileges.
+- Record an audit event without logging passwords or password hashes.
 
-## 4. Cập nhật password hash và credential version
+## 4. Updating password hash and credential version
 
-### 4.1. Lưu password hash mới
+### 4.1. Saving the new password hash
 
-Sau khi xác minh mật khẩu hiện tại, ứng dụng tạo hash mới bằng `PasswordEncoder.encode`. Không tự hash bằng SHA-256 hoặc thuật toán nhanh không có salt/cost phù hợp.
+After verifying the current password, generate the new hash with `PasswordEncoder.encode`. Never hash passwords yourself using SHA-256 or fast algorithms without proper salting and work factors.
 
 ```java
 String newHash = passwordEncoder.encode(newPassword);
 userRepository.updatePasswordHash(userId, newHash);
 ```
 
-Đây là đoạn minh họa thao tác lưu. Cần thực hiện trong transaction database và bảo đảm password policy đã được kiểm tra trước khi cập nhật.
+This illustrates the persistence step. Execute it inside a database transaction and ensure password policy checks pass before updating.
 
-### 4.2. Tăng `credentialVersion` hoặc `sessionVersion`
+### 4.2. Incrementing `credentialVersion` or `sessionVersion`
 
-Chỉ xóa session theo danh sách hiện tại vẫn có thể bỏ sót session được tạo đồng thời hoặc request đang xử lý. Một cách tăng độ chắc chắn là lưu số phiên bản credential trên bản ghi user:
+Deleting only currently listed sessions can still miss concurrently created sessions or in-flight requests. One way to strengthen guarantees is storing a credential version number on the user record:
 
 ```text
 USER
@@ -158,11 +158,11 @@ USER
   password_changed_at
 ```
 
-Khi mật khẩu đổi hoặc có sự cố bảo mật, cập nhật password hash và tăng `credential_version` trong cùng transaction. Khi một session được tạo sau xác thực, lưu giá trị version hiện tại vào session, ví dụ `AUTH_CREDENTIAL_VERSION`.
+When a password changes or a security incident occurs, update the password hash and increment `credential_version` in the same transaction. When a session is created after authentication, store the current version value in the session, such as `AUTH_CREDENTIAL_VERSION`.
 
-Ở mỗi request được bảo vệ, ứng dụng so sánh version trong session với version hiện tại của tài khoản. Nếu không khớp, session phải bị từ chối và invalidate. Đây là một cơ chế thu hồi theo thế hệ credential: mọi session được tạo trước lần tăng version trở thành stale, kể cả khi việc xóa hàng loạt session chưa hoàn tất.
+On every protected request, compare the version in the session with the account's current version. If they do not match, reject and invalidate the session. This acts as credential-generation revocation: every session created before the version increment becomes stale even if bulk session deletion has not finished.
 
-Ví dụ logic kiểm tra (mã giả ở mức service/filter):
+Example check logic (service/filter-level pseudocode):
 
 ```java
 boolean isCredentialVersionCurrent(Session session, User user) {
@@ -172,25 +172,25 @@ boolean isCredentialVersionCurrent(Session session, User user) {
 }
 ```
 
-Không dùng tên thuộc tính nội bộ của Spring Security để chứa version nếu chưa xác định rõ vòng đời và serializer. Có thể dùng một key riêng do ứng dụng quản lý. Nếu phiên bản không có hoặc không đọc được, xử lý theo hướng fail closed đối với endpoint yêu cầu xác thực.
+Do not use internal Spring Security attribute names to hold the version unless their lifecycle and serializer behavior are clear. Use an application-managed attribute key. If the version is missing or unreadable, fail closed for endpoints requiring authentication.
 
-### 4.3. Chi phí kiểm tra version
+### 4.3. Cost of checking the version
 
-Đọc user row ở mỗi request có thể tăng tải database. Các lựa chọn gồm cache version với thời hạn ngắn, cache invalidation qua message bus hoặc kiểm tra tại gateway. Tuy nhiên, cache có thể làm thu hồi chậm nếu node chưa nhận invalidation.
+Reading the user row on every request can increase database load. Options include short-TTL version caching, cache invalidation via a message bus, or checks at the gateway. However, caching can delay revocation if a node has not yet received invalidation.
 
-Nếu yêu cầu là thu hồi gần như tức thời, phải xác định rõ độ trễ tối đa được chấp nhận và dùng nguồn version có tính nhất quán phù hợp. Không tuyên bố thu hồi tức thời nếu cache cho phép một session cũ tiếp tục được chấp nhận trong vài phút.
+If near-instantaneous revocation is required, explicitly define the maximum acceptable propagation lag and choose a version source with matching consistency. Do not claim immediate revocation if a cache allows an old session to remain accepted for several minutes.
 
-## 5. Tìm và thu hồi session theo principal
+## 5. Finding and revoking sessions by principal
 
-### 5.1. Yêu cầu repository hỗ trợ principal index
+### 5.1. Requiring a repository with principal index support
 
-`FindByIndexNameSessionRepository` cung cấp API tra cứu session theo principal. `RedisIndexedSessionRepository` và `JdbcIndexedSessionRepository` là các repository hỗ trợ principal index. Redis repository cơ bản không cung cấp cùng khả năng indexed.
+`FindByIndexNameSessionRepository` provides the API to look up sessions by principal. `RedisIndexedSessionRepository` and `JdbcIndexedSessionRepository` support principal indexing. The basic Redis repository does not provide the same indexed lookup capability.
 
-Principal phải được ghi đúng vào session, thường thông qua `PrincipalNameIndexResolver` đọc `SecurityContext` hoặc thuộc tính `FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME`. Nếu ứng dụng dùng authentication tùy chỉnh, hãy kiểm tra rằng giá trị principal được lưu nhất quán trên mọi instance.
+The principal must be recorded properly on the session, typically via `PrincipalNameIndexResolver` reading `SecurityContext` or the `FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME` attribute. If the application uses custom authentication, verify that the principal value is stored consistently across all instances.
 
-### 5.2. Thu hồi tất cả session của một principal
+### 5.2. Revoking all sessions for a principal
 
-Ví dụ service thu hồi các session hiện có:
+Example service revoking existing sessions:
 
 ```java
 import java.util.Map;
@@ -223,29 +223,29 @@ public class SessionRevocationService {
 }
 ```
 
-Ví dụ này minh họa API và phạm vi thu hồi. Trong production, cần xử lý lỗi từng lần xóa, đo số session thực sự bị xóa và có cơ chế retry/đối soát. Không trả session ID cho client hoặc ghi ID thô vào audit log.
+This example demonstrates the API and revocation scope. In production, handle individual deletion errors, track the count actually deleted, and add retry/reconciliation mechanisms. Never return session IDs to clients or write raw IDs into audit logs.
 
-### 5.3. Thu hồi một session cụ thể
+### 5.3. Revoking a specific session
 
-Khi đã xác định session ID nghi bị lộ, có thể gọi:
+Once a suspected compromised session ID is identified, you can call:
 
 ```java
 sessionRepository.deleteById(compromisedSessionId);
 ```
 
-Trước khi xóa, cần xác minh session đó thuộc principal mục tiêu và caller có quyền thu hồi. Không cho phép client gửi session ID tùy ý để xóa phiên của người khác. Với thao tác quản trị, nên dùng một session reference nội bộ thay cho raw session ID.
+Before deleting, verify that the session belongs to the target principal and the caller is authorized to revoke it. Never allow clients to pass arbitrary session IDs to delete someone else's session. For administrative actions, prefer an internal session reference over raw session IDs.
 
-### 5.4. Khi repository không hỗ trợ principal lookup
+### 5.4. When the repository lacks principal lookup
 
-Nếu repository không triển khai `FindByIndexNameSessionRepository`, không thể giả định `findByPrincipalName` có sẵn. Có thể duy trì một bảng ánh xạ principal-session riêng hoặc nâng cấp/chọn repository có principal index. Bảng ánh xạ phải được cập nhật khi session tạo, đổi principal, logout, timeout và bị thu hồi.
+If the repository does not implement `FindByIndexNameSessionRepository`, you cannot assume `findByPrincipalName` is available. Either maintain a separate principal-session mapping table or upgrade/switch to an indexed repository. Any mapping table must be kept updated on session creation, principal change, logout, timeout, and revocation.
 
-Không quét toàn bộ keyspace Redis hoặc toàn bộ bảng session trên mỗi lần đổi mật khẩu. Cách đó không mở rộng tốt và có thể gây tải đột biến.
+Never scan the entire Redis keyspace or full session table on every password change. That does not scale well and can cause load spikes.
 
-## 6. Xóa session ngay hay đánh dấu hết hạn?
+## 6. Deleting immediately vs. marking expired
 
-### 6.1. `deleteById` và invalidate
+### 6.1. `deleteById` and invalidation
 
-Khi cần thu hồi session bị nghi lộ, xóa trực tiếp khỏi repository là cách thể hiện rõ mục tiêu: request sau đó không thể nạp session theo ID cũ. Với session hiện tại, `HttpSession.invalidate()` đi qua tích hợp Spring Session để xóa phiên trong kho.
+When a suspected compromised session must be revoked, deleting it directly from the repository makes the intent unambiguous: subsequent requests cannot load the session under the old ID. For the current session, `HttpSession.invalidate()` goes through Spring Session integration to delete the session in the store.
 
 ```java
 HttpSession current = request.getSession(false);
@@ -254,37 +254,37 @@ if (current != null) {
 }
 ```
 
-Cookie ở trình duyệt hiện tại cần được hết hạn trong response. Với thiết bị từ xa, server không thể trực tiếp xóa cookie trong browser của thiết bị đó; việc xóa session phía server khiến cookie cũ không còn dùng được.
+The cookie in the current browser should be expired in the response. For remote devices, the server cannot directly delete cookies inside those browsers; deleting the server-side session renders the old cookie unusable.
 
-### 6.2. `SessionInformation.expireNow()` khác xóa session
+### 6.2. `SessionInformation.expireNow()` differs from deleting the session
 
-Trong Spring Security concurrent-session control, `SessionInformation.expireNow()` đánh dấu session là expired. `ConcurrentSessionFilter` kiểm tra marker ở request kế tiếp, gọi logout handlers và xử lý session hết hạn. Đây là cơ chế phù hợp cho giới hạn số phiên đồng thời.
+In Spring Security concurrent-session control, `SessionInformation.expireNow()` marks a session as expired. `ConcurrentSessionFilter` checks this marker on the next request, invokes logout handlers, and handles session expiration. That mechanism suits limiting concurrent sessions.
 
-Đối với nghi ngờ lộ session ID, không nên chỉ đánh dấu expired rồi chờ request tiếp theo. Nếu session bị đánh cắp và attacker không gửi request nữa, marker có thể vẫn còn trong kho. Dùng `SessionRepository.deleteById` hoặc invalidate session để thu hồi trực tiếp; nếu cần, kết hợp credential version để chặn request đang chạy.
+For suspected session ID compromise, do not merely mark a session expired and wait for the next request. If the session was stolen and the attacker sends no more requests yet, the marker remains in the store. Use `SessionRepository.deleteById` or invalidate the session to revoke it directly; if needed, combine with `credentialVersion` to block in-flight requests.
 
-### 6.3. SessionRegistry không phải lúc nào cũng là kho dữ liệu
+### 6.3. `SessionRegistry` is not always a shared data store
 
-`SessionRegistryImpl` mặc định giữ thông tin trong memory của một instance. Với nhiều node, nó có thể không biết session được tạo ở node khác. `SpringSessionBackedSessionRegistry` dựa vào `FindByIndexNameSessionRepository` để chia sẻ thông tin session.
+The default `SessionRegistryImpl` keeps state in a single instance's memory. Across multiple nodes, it may not know about sessions created on other nodes. `SpringSessionBackedSessionRegistry` relies on `FindByIndexNameSessionRepository` to share session information.
 
-Tuy vậy, `SessionRegistry.removeSessionInformation` không nên được xem là API thay thế `SessionRepository.deleteById`. Khi cần xóa dữ liệu session thực sự, thao tác trực tiếp với repository hoặc invalidate `HttpSession`.
+Even then, `SessionRegistry.removeSessionInformation` should not be treated as a replacement for `SessionRepository.deleteById`. When actual session data must be removed, act directly on the repository or invalidate `HttpSession`.
 
-## 7. Xử lý request đang chạy đồng thời với thu hồi
+## 7. Handling in-flight requests concurrent with revocation
 
-### 7.1. Vì sao xóa session chưa đủ trong mọi race condition?
+### 7.1. Why deleting the session is not enough in every race condition
 
-Giả sử request A đã nạp session vào đầu request. Trong khi A đang chạy, quản trị viên đổi mật khẩu và xóa session khỏi Redis/JDBC. Nếu request A tiếp tục sửa thuộc tính rồi lưu session ở cuối request, tùy repository và timing, thao tác ghi có thể cạnh tranh với thao tác xóa. Một request đã được xác thực trước thời điểm thu hồi cũng có thể tiếp tục thực hiện nghiệp vụ.
+Suppose request A loaded the session at the start of the request. While A is running, an administrator changes the password and deletes the session from Redis/JDBC. If request A proceeds to modify attributes and saves the session at the end of the request, depending on repository and timing, the write can race with the deletion. A request that already authenticated before revocation can also continue executing business logic.
 
-Do đó, “đã gọi `deleteById`” không nhất thiết có nghĩa mọi request đang chạy đã bị dừng ngay tại thời điểm đó. Cần thiết kế thêm kiểm tra credential version hoặc kiểm tra trạng thái tài khoản ở điểm thực hiện nghiệp vụ nhạy cảm.
+Thus, "called `deleteById`" does not guarantee every in-flight request halted at that exact instant. Add credential version checks or account status checks at sensitive business execution points.
 
-### 7.2. Kiểm tra version tại ranh giới nghiệp vụ
+### 7.2. Checking version at business boundaries
 
-Với thao tác như chuyển tiền, đổi email, tạo API key hoặc thay đổi quyền, kiểm tra trạng thái credential gần thời điểm commit nghiệp vụ. Nếu version session khác version user hiện tại, từ chối thao tác và yêu cầu xác thực lại.
+For actions like money transfers, email changes, API key creation, or permission updates, check credential status close to the business commit point. If the session's version differs from the user's current version, reject the operation and require re-authentication.
 
-Với nghiệp vụ cần bảo đảm mạnh, đặt kiểm tra version trong cùng transaction hoặc cơ chế concurrency control với thay đổi dữ liệu nghiệp vụ. Chỉ kiểm tra ở đầu request có thể để lại khoảng trống nếu credential bị thu hồi sau bước kiểm tra.
+For workflows needing strong guarantees, place the version check inside the same transaction or concurrency control boundary as the business data mutation. Checking only at the start of the request leaves a gap if credentials are revoked after the check.
 
-### 7.3. Cập nhật password và version nguyên tử
+### 7.3. Updating password and version atomically
 
-Password hash và credential version nên được cập nhật trong cùng transaction:
+Password hash and credential version should be updated within the same transaction:
 
 ```sql
 UPDATE APP_USER
@@ -294,150 +294,150 @@ SET PASSWORD_HASH = ?,
 WHERE USER_ID = ?;
 ```
 
-Sau khi transaction commit, các request mới có thể thấy version mới. Session cũ mang version trước đó sẽ bị từ chối ngay khi kiểm tra. Việc xóa hàng loạt session trong Redis/JDBC có thể chạy sau commit và retry nếu gặp lỗi.
+Once the transaction commits, new requests see the new version. Old sessions carrying the previous version are rejected immediately on check. Bulk session deletion in Redis/JDBC can run post-commit with retries on error.
 
-Nếu session repository dùng Redis còn user table dùng JDBC, hai kho không nằm trong cùng một transaction ACID. Hãy coi credential version là hàng rào bảo mật chính; xóa session là bước dọn dẹp và giảm dữ liệu tồn tại. Có thể dùng transactional outbox để phát yêu cầu thu hồi sau commit, tránh mất công việc nếu tiến trình dừng giữa chừng.
+If the session repository uses Redis while the user table uses JDBC, the two stores do not share a single ACID transaction. Treat `credentialVersion` as the primary security barrier; session deletion serves as cleanup and reduces lingering data. You can use a transactional outbox to emit revocation work post-commit so tasks are not lost if the process crashes midway.
 
-### 7.4. Idempotency và retry
+### 7.4. Idempotency and retries
 
-Xóa một session ID nhiều lần nên được xử lý an toàn. Thu hồi toàn bộ session của principal cũng cần idempotent: retry không tạo trạng thái sai. Ghi nhận số session tìm thấy, số session đã xóa, số lỗi và lần đối soát cuối.
+Deleting the same session ID multiple times should be handled safely. Revoking all sessions for a principal must also be idempotent: retries must not corrupt state. Record the number of sessions found, deleted, errors, and last reconciliation timestamp.
 
-Không retry vô hạn trên request đồng bộ. Với lượng session lớn, tạo tác vụ nền có trạng thái và tiến độ, nhưng credential version phải chặn session cũ ngay cả khi job chưa xóa hết.
+Do not retry indefinitely inside a synchronous request. For large session counts, schedule a background task tracking state and progress, while relying on `credentialVersion` to block old sessions even before the cleanup job finishes.
 
-## 8. Thu hồi remember-me và token dài hạn
+## 8. Revoking remember-me and long-lived tokens
 
 ### 8.1. Persistent remember-me
 
-Nếu dùng `PersistentTokenBasedRememberMeServices`, token được lưu qua `PersistentTokenRepository`. Khi đổi mật khẩu hoặc nghi lộ tài khoản, có thể gọi `removeUserTokens(username)` để thu hồi token remember-me của người dùng, đồng thời xóa cookie trên trình duyệt hiện tại qua logout handler.
+When using `PersistentTokenBasedRememberMeServices`, tokens are stored via `PersistentTokenRepository`. On password change or suspected account compromise, call `removeUserTokens(username)` to revoke the user's remember-me tokens, while clearing the cookie on the current browser via the logout handler.
 
-Nếu dùng token-based remember-me stateless, cookie có chữ ký phụ thuộc thông tin người dùng và key cấu hình. Đổi password hash có thể làm token cũ không còn hợp lệ tùy implementation, nhưng vẫn cần xóa cookie hiện tại và kiểm thử hành vi đúng với phiên bản Spring Security.
+When using stateless token-based remember-me, the cookie carries a signature derived from user details and the configured key. Changing the password hash may invalidate old tokens depending on the implementation, but you should still clear the current cookie and verify exact behavior on your Spring Security version.
 
 ### 8.2. OAuth2 authorized client
 
-Nếu ứng dụng lưu authorized client, xóa credential khỏi `OAuth2AuthorizedClientService` theo registration ID và principal khi chính sách yêu cầu. Việc xóa bản ghi local ngăn ứng dụng dùng lại token từ kho của nó, nhưng không tự thu hồi access token đã phát cho resource server.
+If the application stores authorized clients, remove credentials from `OAuth2AuthorizedClientService` by registration ID and principal when policy requires. Removing the local record stops the application from reusing tokens from its own store, but does not automatically revoke access tokens already issued to resource servers.
 
-Nếu provider có OAuth2 Token Revocation endpoint, gọi endpoint đó để thu hồi refresh token hoặc access token theo chính sách provider. Resource server có thể tiếp tục chấp nhận JWT self-contained cho tới `exp` nếu không có introspection hoặc denylist.
+If the provider offers an OAuth2 Token Revocation endpoint, invoke it to revoke refresh or access tokens per provider policy. Resource servers may continue accepting self-contained JWTs until `exp` unless token introspection or a denylist is enforced.
 
-### 8.3. API key, personal token và thiết bị tin cậy
+### 8.3. API keys, personal tokens, and trusted devices
 
-Ứng dụng nên quản lý API key/personal access token bằng ID và trạng thái revocation riêng. Khi nghi lộ tài khoản, có thể thu hồi toàn bộ token hoặc chỉ token phát hành trong khoảng thời gian bị ảnh hưởng. Thiết bị tin cậy và MFA recovery code cũng cần quy trình xoay vòng riêng.
+Applications should manage API keys/personal access tokens with dedicated IDs and revocation state. On suspected account compromise, revoke either all tokens or tokens issued within the affected window. Trusted devices and MFA recovery codes also need dedicated rotation workflows.
 
-## 9. Kiểm toán và thông báo bảo mật
+## 9. Auditing and security notifications
 
-### 9.1. Ghi audit event
+### 9.1. Recording audit events
 
-Các sự kiện nên được ghi nhận:
+Events that should be recorded:
 
 - Password changed by user.
-- Password reset by administrator hoặc recovery flow.
-- Session revoked by user, administrator hoặc automated risk engine.
+- Password reset by administrator or recovery flow.
+- Session revoked by user, administrator, or automated risk engine.
 - Account marked as compromised.
 - Remember-me token revoked.
 - Refresh token/API key revoked.
-- Failed re-authentication hoặc MFA challenge.
+- Failed re-authentication or MFA challenge.
 
-Audit record có thể gồm user ID nội bộ, thời điểm UTC, actor, nguồn yêu cầu, lý do, số session bị thu hồi và correlation ID. Không ghi mật khẩu, password hash, raw session ID, access token, refresh token hoặc toàn bộ cookie.
+An audit record can include internal user ID, UTC timestamp, actor, request source, reason, count of revoked sessions, and correlation ID. Never log passwords, password hashes, raw session IDs, access tokens, refresh tokens, or entire cookies.
 
-### 9.2. Thông báo người dùng
+### 9.2. User notifications
 
-Sau đổi mật khẩu hoặc thu hồi do nghi lộ, thông báo qua kênh đã xác minh. Nội dung nên nói rõ thời điểm và loại hành động, kèm hướng dẫn nếu người dùng không thực hiện. Không gửi thông tin nhạy cảm hoặc session identifier trong email/SMS.
+After a password change or compromise-triggered revocation, notify the user over verified channels. The message should state the timestamp and action type, plus instructions if the user did not initiate it. Never include sensitive details or session identifiers in emails/SMS.
 
-### 9.3. Giữ bằng chứng điều tra
+### 9.3. Preserving investigative evidence
 
-Khi nghi bị xâm nhập, có thể cần giữ audit trail, IP/UA đã chuẩn hóa, device reference và mốc thời gian trước khi dọn dữ liệu phụ. Việc giữ bằng chứng không có nghĩa giữ session credential đang có nguy cơ sử dụng. Hãy tách log điều tra khỏi dữ liệu xác thực đang hoạt động.
+When intrusion is suspected, you may need to preserve audit trails, normalized IP/UA, device references, and timestamps before cleaning up auxiliary data. Preserving evidence does not mean keeping active session credentials usable. Separate forensic logs from active authentication state.
 
-## 10. Kiểm thử chính sách thu hồi
+## 10. Testing revocation policies
 
-### 10.1. Kiểm thử thu hồi một session
+### 10.1. Testing single-session revocation
 
-1. Đăng nhập cùng một tài khoản trên hai client A và B.
-2. Xác minh repository tìm thấy cả hai session theo principal.
-3. Xóa session ID của A bằng `deleteById`.
-4. Xác minh `findById(idA)` trả `null`.
-5. Gửi request từ A với cookie cũ; ứng dụng yêu cầu xác thực lại.
-6. Xác minh B vẫn hoạt động nếu chính sách chỉ thu hồi một session.
+1. Log in with the same account on two clients A and B.
+2. Verify the repository finds both sessions by principal.
+3. Delete A's session ID with `deleteById`.
+4. Verify `findById(idA)` returns `null`.
+5. Send a request from A with the old cookie; verify the application prompts for re-authentication.
+6. Verify B continues working if policy only revokes one session.
 
-### 10.2. Kiểm thử thu hồi toàn bộ principal
+### 10.2. Testing principal-wide revocation
 
-1. Tạo nhiều session cho cùng principal qua nhiều instance.
-2. Gọi `findByPrincipalName` và thu hồi tất cả ID tìm thấy.
-3. Xác minh mọi ID cũ không còn được repository nạp.
-4. Gửi request cũ tới từng instance; không request nào được xác thực bằng session cũ.
-5. Xác minh session mới sau khi đăng nhập lại dùng credential version mới.
+1. Create multiple sessions for the same principal across multiple instances.
+2. Call `findByPrincipalName` and revoke every discovered ID.
+3. Verify none of the old IDs can still be loaded by the repository.
+4. Send old requests to each instance; none may authenticate with an old session.
+5. Verify a new session after re-login uses the updated credential version.
 
-### 10.3. Kiểm thử race condition
+### 10.3. Testing race conditions
 
-1. Bắt đầu request A và giữ request ở một điểm sau khi session đã được nạp.
-2. Từ request B, đổi mật khẩu, tăng credential version và thu hồi session.
-3. Cho request A tiếp tục tới điểm cập nhật nghiệp vụ.
-4. Xác minh A bị từ chối nếu version đã cũ; không được commit thao tác nhạy cảm.
-5. Kiểm tra session không thể được tái sử dụng nếu request A cố lưu trạng thái cũ.
-6. Lặp lại khi một instance restart và khi Redis/JDBC tạm thời lỗi.
+1. Start request A and pause it after the session has been loaded.
+2. From request B, change the password, increment credential version, and revoke sessions.
+3. Resume request A up to the business update point.
+4. Verify A is rejected if its version is stale; no sensitive mutation may commit.
+5. Verify the session cannot be reused if request A tries to save stale state.
+6. Repeat while restarting one instance and during a temporary Redis/JDBC error.
 
-### 10.4. Kiểm thử remember-me và token
+### 10.4. Testing remember-me and tokens
 
-Kiểm tra cookie remember-me bị xóa, persistent token không còn được chấp nhận, authorized client local đã bị xóa và provider revocation được gọi đúng khi cấu hình. Test riêng trường hợp provider không khả dụng để bảo đảm local session vẫn bị thu hồi.
+Verify remember-me cookies are cleared, persistent tokens are no longer accepted, local authorized clients are deleted, and provider revocation is invoked properly when configured. Separately test provider unavailability to ensure local sessions are still revoked.
 
-### 10.5. Kiểm thử nhiều instance
+### 10.5. Testing multiple instances
 
-Chạy ít nhất hai instance cùng repository:
+Run at least two instances sharing the repository:
 
-- Đăng nhập ở A, thu hồi ở B.
-- Gửi request với cookie cũ tới A và B.
-- Xác minh cả hai đều từ chối session.
-- Tạo session mới sau đổi mật khẩu và kiểm tra credential version.
-- Ngắt một instance khỏi Redis/JDBC trong lúc revoke, khôi phục kết nối và chạy đối soát.
+- Log in on A, revoke on B.
+- Send requests with the old cookie to both A and B.
+- Verify both reject the session.
+- Create a new session after password change and verify the credential version.
+- Disconnect one instance from Redis/JDBC during revocation, restore connectivity, and run reconciliation.
 
-Không chỉ kiểm tra response logout ở node đã nhận yêu cầu. Mục tiêu là chứng minh session cũ không thể được sử dụng ở bất kỳ node nào.
+Do not check only the logout response on the node that received the request. The goal is proving an old session cannot be used on any node.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common issues and resolutions
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | What to do |
 |---|---|---|
-| Đổi mật khẩu nhưng phiên cũ vẫn dùng được | Chỉ cập nhật password hash, chưa thu hồi session | Xóa session theo principal hoặc tăng credential version |
-| Chỉ logout thiết bị hiện tại | Chỉ invalidate `HttpSession` hiện tại | Dùng principal index để tìm và thu hồi các phiên khác |
-| Kẻ tấn công vẫn dùng session ID cũ | Cookie ở thiết bị attacker không bị xóa từ xa | Xóa session phía server và kiểm tra credential version |
-| `findByPrincipalName` trả rỗng | Repository không hỗ trợ index hoặc principal chưa được ghi | Kiểm tra repository type và `IndexResolver` |
-| Session bị đánh dấu expired nhưng vẫn còn trong kho | `SessionInformation.expireNow()` chỉ đặt marker chờ filter xử lý | Dùng `deleteById` cho thu hồi trực tiếp |
-| Request đang chạy vẫn hoàn tất sau revoke | Request đã nạp Authentication/session trước khi thu hồi | Kiểm tra credential version tại ranh giới nghiệp vụ và commit |
-| Session cũ xuất hiện lại sau khi xóa | Request đồng thời có thể lưu session đã nạp trước đó | Dùng version fencing, idempotent revoke và kiểm thử save/delete race |
-| Remember-me đăng nhập lại sau logout | Token/cookie remember-me chưa bị thu hồi | Gọi `RememberMeServices.logout`, xóa persistent tokens |
-| API token vẫn gọi được sau khi xóa session | Token độc lập với Spring Session | Thu hồi token tại kho/provider và kiểm tra thời hạn access token |
-| Chỉ một node thấy trạng thái revoke | Dùng registry local hoặc namespace khác nhau | Dùng repository chung, cùng namespace và version |
-| Job revoke thất bại giữa chừng | Không có retry/đối soát hoặc không lưu tiến độ | Dùng outbox/job bền vững; credential version chặn session cũ |
+| Password changed yet old sessions still work | Only updated password hash without revoking sessions | Delete sessions by principal or increment credential version |
+| Only current device logged out | Only invalidated current `HttpSession` | Use principal index to find and revoke other sessions |
+| Attacker still uses old session ID | Cookie on attacker's device is not cleared remotely | Delete server-side session and check credential version |
+| `findByPrincipalName` returns empty | Repository lacks index support or principal was not indexed | Check repository type and `IndexResolver` |
+| Session marked expired yet still in store | `SessionInformation.expireNow()` only sets a marker awaiting filter | Use `deleteById` for immediate revocation |
+| In-flight request still completes after revocation | Request loaded `Authentication`/session prior to revocation | Check credential version at business boundaries and commit |
+| Old session reappears after deletion | Concurrent request may save previously loaded session | Use version fencing, idempotent revocation, and test save/delete races |
+| Remember-me logs back in after logout | Remember-me token/cookie not revoked | Call `RememberMeServices.logout`, delete persistent tokens |
+| API tokens still work after deleting session | Tokens are independent of Spring Session | Revoke tokens at store/provider and check access token TTL |
+| Only one node sees revocation state | Local registry or mismatched namespace | Use shared repository, matching namespace, and version checks |
+| Revocation job fails midway | No retry/reconciliation or no progress persistence | Use durable outbox/job; credential version blocks old sessions |
 
-## 12. Quy trình xử lý sự cố nghi lộ session
+## 12. Incident response workflow for suspected session compromise
 
-Khi nhận cảnh báo hoặc báo cáo session bị lộ, thực hiện theo trình tự có kiểm soát:
+When receiving an alert or report of a compromised session, follow a controlled sequence:
 
-1. Xác định principal và phạm vi thời gian có thể bị ảnh hưởng.
-2. Thu thập session reference, thiết bị, IP và sự kiện liên quan từ audit log; không phát tán raw session ID.
-3. Nếu biết chính xác ID, thu hồi session đó ngay; nếu không chắc phạm vi, thu hồi toàn bộ session của principal.
-4. Tăng credential/session version để chặn session cũ và request mới dùng version lỗi thời.
-5. Nếu tài khoản có nguy cơ bị chiếm quyền, buộc đổi mật khẩu hoặc recovery với MFA.
-6. Thu hồi remember-me token, refresh token, API key và credential dài hạn liên quan.
-7. Xem xét provider logout nếu IdP SSO session cũng có nguy cơ.
-8. Kiểm tra mọi instance từ chối session cũ và không có request nhạy cảm đang tiếp tục với credential stale.
-9. Ghi audit event, thông báo người dùng và giữ bằng chứng cần thiết.
-10. Đối soát các session còn tồn tại sau khi job revoke hoàn tất.
+1. Identify the affected principal and potential exposure window.
+2. Gather session references, device info, IPs, and related events from audit logs; do not spread raw session IDs.
+3. If the exact ID is known, revoke that session immediately; if scope is uncertain, revoke all sessions for the principal.
+4. Increment credential/session version to block old sessions and new requests carrying stale versions.
+5. If account takeover is possible, force a password change or MFA-verified recovery.
+6. Revoke related remember-me tokens, refresh tokens, API keys, and long-lived credentials.
+7. Consider provider logout if the IdP SSO session may also be at risk.
+8. Verify every instance rejects old sessions and no sensitive requests are continuing with stale credentials.
+9. Record audit events, notify the user, and preserve necessary evidence.
+10. Reconcile any lingering sessions after the revocation job completes.
 
-## 13. Quy trình đổi mật khẩu an toàn
+## 13. Secure password-change workflow
 
-Một luồng đổi mật khẩu tiêu chuẩn có thể gồm:
+A standard password-change flow can include:
 
-1. Xác thực người dùng hiện tại và yêu cầu mật khẩu cũ hoặc step-up MFA.
-2. Kiểm tra CSRF, rate limit và password policy.
-3. Tạo password hash mới bằng `PasswordEncoder`.
-4. Trong transaction, cập nhật password hash, `passwordChangedAt` và tăng `credentialVersion`.
-5. Sau commit, thu hồi session theo chính sách: mọi phiên hoặc mọi phiên trừ phiên hiện tại.
-6. Nếu giữ phiên hiện tại, xoay session ID và cập nhật credential version trong session.
-7. Thu hồi remember-me token và refresh token theo chính sách.
-8. Ghi audit event và gửi thông báo bảo mật.
-9. Kiểm thử request cũ, request mới và request đồng thời trên nhiều instance.
+1. Authenticate the current user and require the old password or step-up MFA.
+2. Verify CSRF, rate limits, and password policy.
+3. Generate the new password hash via `PasswordEncoder`.
+4. Within a transaction, update password hash, `passwordChangedAt`, and increment `credentialVersion`.
+5. After commit, revoke sessions per policy: all sessions, or all sessions except the current one.
+6. If keeping the current session, rotate the session ID and update `credentialVersion` in the session.
+7. Revoke remember-me tokens and refresh tokens per policy.
+8. Record audit events and send security notifications.
+9. Test old requests, new requests, and concurrent requests across multiple instances.
 
-Nếu database user và session store khác nhau, không giả định có transaction phân tán bao trùm cả hai. Tăng credential version trong transaction user là hàng rào chặn session cũ; việc xóa session có thể được retry bằng outbox hoặc job bền vững.
+If the user database and session store are separate, do not assume a distributed transaction spans both. Incrementing `credentialVersion` inside the user transaction is the primary barrier blocking old sessions; session deletion can be retried via a durable outbox or background job.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — Spring Security Integration](https://docs.spring.io/spring-session/reference/spring-security.html)
 - [Spring Session API — FindByIndexNameSessionRepository](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/FindByIndexNameSessionRepository.html)

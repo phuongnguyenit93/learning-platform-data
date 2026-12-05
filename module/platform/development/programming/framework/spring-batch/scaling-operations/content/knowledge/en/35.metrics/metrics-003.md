@@ -1,64 +1,64 @@
-# Skip count và retry count trong Spring Batch: đo lỗi đúng khi scale workload
+# Skip Count and Retry Count in Spring Batch: Measuring Errors Correctly When Scaling Workloads
 
-Một Spring Batch job xử lý 10 triệu đơn hàng có thể kết thúc với `BatchStatus.COMPLETED` dù một số bản ghi đã được **skip** theo chính sách. Ngược lại, job có thể hoàn tất **không skip item nào** nhưng phải **retry** hàng nghìn thao tác vì database deadlock hoặc lỗi kết nối tạm thời. Nếu chỉ giám sát throughput và trạng thái hoàn thành, hai tình huống này rất khó phân biệt.
+A Spring Batch job processing 10 million orders can finish with `BatchStatus.COMPLETED` even though some records were **skipped** under policy. Conversely, a job may finish **without skipping any items** yet have to **retry** thousands of operations due to database deadlocks or transient connection errors. If you monitor only throughput and completion status, those two situations are very hard to distinguish.
 
-Chủ đề **“Skip count và retry count”** trong chương **Metrics** thuộc module **SPRING_BATCH_SCALING_OPERATIONS** — mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart và vận hành workload dữ liệu lớn. Bài học tập trung vào **ngữ nghĩa chính xác của các bộ đếm**, cách thu thập/quan sát chúng và cách ra quyết định vận hành mà không làm sai dữ liệu.
+The topic **"Skip count and retry count"** in the **Metrics** chapter belongs to the **SPRING_BATCH_SCALING_OPERATIONS** module — scaling Spring Batch using multi-threaded steps, parallel steps, partitioning, and distributed models, while measuring bottlenecks, ensuring thread safety, handling retries/restarts, and operating large data workloads. This lesson focuses on the **exact semantics of the counters**, how to collect and observe them, and how to make operational decisions without corrupting data.
 
-**Thông điệp quan trọng nhất:**
+**Most important takeaway:**
 
-> Spring Batch lưu các bộ đếm **read/process/write skip** trong `StepExecution`. Tuy nhiên, **không có một trường `StepExecution.retryCount` chuẩn tương ứng để mặc nhiên đọc số lần retry đã persist**. Muốn có retry count đúng nghĩa, phải xác định rõ *đơn vị đếm*, instrument retry mechanism đang dùng và hiểu giới hạn transaction, restart, message redelivery.
+> Spring Batch persists **read/process/write skip** counters in `StepExecution`. However, **there is no corresponding standard `StepExecution.retryCount` field to read persisted retry counts out of the box**. To obtain a meaningful retry count, you must clearly define the *unit of counting*, instrument the retry mechanism in use, and understand transaction, restart, and message redelivery boundaries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **skip**, **retry**, **rollback**, **filter**, **failure** và **redelivery**.
-- Đọc `readSkipCount`, `processSkipCount`, `writeSkipCount`, `skipCount` và `rollbackCount` của `StepExecution`.
-- Thiết kế retry telemetry với `RetryListener`/Micrometer mà không nhầm **failed attempts** với **actual retries**.
-- Cấu hình một Step fault-tolerant theo Spring Batch 5.x, giới hạn số lần thử/skip có kiểm soát.
-- Xây metric/alert có cardinality thấp cho local chunking, partitioning và remote chunking.
-- Viết kiểm thử tạo lỗi transient/permanent, rollback và restart, sau đó đối soát business output.
+- Distinguish **skip**, **retry**, **rollback**, **filter**, **failure**, and **redelivery**.
+- Read `readSkipCount`, `processSkipCount`, `writeSkipCount`, `skipCount`, and `rollbackCount` on `StepExecution`.
+- Design retry telemetry with `RetryListener`/Micrometer without confusing **failed attempts** with **actual retries**.
+- Configure a fault-tolerant Step in Spring Batch 5.x with controlled attempt and skip limits.
+- Build low-cardinality metrics/alerts for local chunking, partitioning, and remote chunking.
+- Write tests that inject transient/permanent errors, rollbacks, and restarts, then reconcile business outputs.
 
-## 1. Phân biệt sáu sự kiện thường bị trộn vào nhau
+## 1. Distinguishing Six Commonly Confused Events
 
-| Sự kiện | Bản chất | Ví dụ | Chỉ số cần quan sát |
+| Event | Nature | Example | Metric to observe |
 | --- | --- | --- | --- |
-| **Skip** | Bỏ qua item hoặc lỗi read theo chính sách cho phép; job có thể tiếp tục | Bản ghi sai format không thể xử lý | `readSkipCount` / `processSkipCount` / `writeSkipCount` |
-| **Retry** | Thử lại thao tác thất bại có khả năng phục hồi | Database deadlock, HTTP 503 tạm thời | Attempt/retry events instrument riêng |
-| **Rollback** | Hủy những thay đổi nằm trong transaction hiện tại | Chunk writer ném exception | `rollbackCount` |
-| **Filter** | `ItemProcessor` trả `null` theo logic nghiệp vụ bình thường | Bỏ đơn hàng không nằm trong phạm vi | `filterCount`, **không phải skip** |
-| **Terminal failure** | Lỗi không retry/skip được hoặc hết giới hạn | Data corruption, DB down kéo dài | `BatchStatus`, `ExitStatus`, exception |
-| **Message redelivery** | Broker giao lại message/request có thể đã chạy trước đó | Worker commit DB rồi mất reply/ack | Broker redelivery count + idempotency/reconciliation |
+| **Skip** | Bypassing an item or read error under an allowed policy; the job can continue | Malformed record that cannot be processed | `readSkipCount` / `processSkipCount` / `writeSkipCount` |
+| **Retry** | Re-attempting a failed operation that may recover | Database deadlock, transient HTTP 503 | Separately instrumented attempt/retry events |
+| **Rollback** | Undoing changes inside the current transaction | Chunk writer throws an exception | `rollbackCount` |
+| **Filter** | `ItemProcessor` returns `null` under normal business logic | Excluding an out-of-scope order | `filterCount`, **not a skip** |
+| **Terminal failure** | Error that cannot be retried/skipped or exhausts limits | Data corruption, prolonged DB outage | `BatchStatus`, `ExitStatus`, exception |
+| **Message redelivery** | Broker re-delivers a message/request that may already have run | Worker commits DB then loses reply/ack | Broker redelivery count + idempotency/reconciliation |
 
-**Điều dễ nhầm nhất:** một lỗi có thể kích hoạt **retry, rollback và sau đó skip**, nhưng các số đếm này không nhất thiết tăng theo tỷ lệ 1:1.
+**Most common confusion:** a single error can trigger **retry, rollback, and then skip**, yet these counters do not necessarily increment in a 1:1 ratio.
 
-Ví dụ một item bị lỗi xử lý tạm thời hai lần, thành công ở lần thứ ba:
+For example, an item fails transiently twice and succeeds on the third try:
 
-- Số lần gọi xử lý item: 3 trong mô hình thử lại đó.
-- Số lỗi attempt: 2.
-- Số lần thực sự **thử lại sau lần đầu**: 2.
-- Số item skip: **0**.
-- Số chunk rollback: phụ thuộc cách Spring Batch bao transaction/retry và cấu hình thực tế; **không suy ra là 2**.
+- Number of item processing invocations: 3 in that retry model.
+- Failed attempts: 2.
+- Actual **retries after the initial attempt**: 2.
+- Skipped items: **0**.
+- Chunk rollbacks: depends on how Spring Batch wraps transactions/retries and the actual configuration; **do not assume it is 2**.
 
-Vì thế, không được định nghĩa `retryCount = rollbackCount` hay `retryCount = processSkipCount`.
+Therefore, never define `retryCount = rollbackCount` or `retryCount = processSkipCount`.
 
-## 2. Skip count được Spring Batch lưu ở đâu?
+## 2. Where Does Spring Batch Store Skip Counts?
 
-`StepExecution` có các trường/bộ đếm liên quan:
+`StepExecution` provides the relevant fields/counters:
 
-| API `StepExecution` | Ý nghĩa | Mối quan hệ |
+| `StepExecution` API | Meaning | Relationship |
 | --- | --- | --- |
-| `getReadSkipCount()` | Số lần lỗi đọc được quyết định skip | Lỗi xảy ra ở giai đoạn reader |
-| `getProcessSkipCount()` | Số item bị skip ở giai đoạn processor | Sau khi áp policy |
-| `getWriteSkipCount()` | Số item bị skip ở giai đoạn writer | Sau khi áp policy |
-| `getSkipCount()` | Tổng read/process/write skips | Tổng ba nhóm skip ở thời điểm đọc |
-| `getFilterCount()` | Số item processor lọc bằng cách trả `null` | **Không cộng vào skip** |
-| `getRollbackCount()` | Số transaction rollback Step ghi nhận | **Không phải retry count** |
-| `getReadCount()` | Số item được framework ghi nhận đọc thành công theo lifecycle | Không phải luôn là tổng số input vật lý |
-| `getWriteCount()` | Số item framework ghi nhận đã ghi qua writer | Không thay đối soát DB hoặc API đích |
-| `getCommitCount()` | Số lần commit được Step ghi nhận | Không phải số lượng item đã xử lý |
+| `getReadSkipCount()` | Number of read errors decided as skips | Error occurred during the reader phase |
+| `getProcessSkipCount()` | Number of items skipped in the processor phase | After applying policy |
+| `getWriteSkipCount()` | Number of items skipped in the writer phase | After applying policy |
+| `getSkipCount()` | Total read/process/write skips | Sum of the three skip groups at read time |
+| `getFilterCount()` | Number of items filtered by the processor returning `null` | **Not added to skips** |
+| `getRollbackCount()` | Number of transaction rollbacks recorded by the Step | **Not a retry count** |
+| `getReadCount()` | Number of items recorded by the framework as successfully read per lifecycle | Not always the total physical input count |
+| `getWriteCount()` | Number of items recorded by the framework as written via the writer | Does not replace DB or target API reconciliation |
+| `getCommitCount()` | Number of commits recorded by the Step | Not the number of processed items |
 
-Trong mô hình chunk Step thông thường, `StepContribution` ghi nhận các bộ đếm của lần xử lý; `StepExecution` nhận và `JobRepository` persist metadata theo lifecycle. Cần đọc **đúng `StepExecution`, đúng thời điểm**; một object đang thay đổi trong RAM chưa tương đương state đã ghi bền vững.
+In a standard chunk-oriented Step model, `StepContribution` tracks the current run's counters; `StepExecution` receives them and `JobRepository` persists metadata according to the lifecycle. You must read the **right `StepExecution` at the right time**; an object mutating in RAM is not equivalent to durably persisted state.
 
-### Công thức tổng skip
+### Total Skip Formula
 
 \[
 S_{\text{total}}
@@ -70,7 +70,7 @@ S_{\text{process}}
 S_{\text{write}}
 \]
 
-Ví dụ một `StepExecution` sau khi job kết thúc:
+Example of a `StepExecution` after a job finishes:
 
 ```text
 readSkipCount    = 2
@@ -81,99 +81,99 @@ filterCount      = 15
 rollbackCount    = 4
 ```
 
-Có **6 skip** và **15 filter**. Không được báo “21 item bị lỗi” vì filter có thể là logic bình thường. Cũng không được báo “4 retries” dựa trên `rollbackCount`.
+There are **6 skips** and **15 filters**. Never report "21 failed items" because filtering can be normal business logic. Likewise, never report "4 retries" based on `rollbackCount`.
 
-### Skip count có phải số item nghiệp vụ duy nhất?
+### Is Skip Count Equal to Unique Business Items?
 
-Không luôn luôn. Với reader parse error, **chưa có item object hoàn chỉnh** để định danh; `readSkipCount` phản ánh sự kiện skip đọc theo contract của reader. Trong writer, Spring Batch fault-tolerant có thể phải rollback và **thử lại chunk/item để cô lập item lỗi**; callback và retry có thể xuất hiện nhiều lần. Số skip framework là chỉ số xử lý **theo execution và policy**, không mặc nhiên là tập business key duy nhất đã loại bỏ trên toàn bộ các lần restart.
+Not always. For a reader parse error, **no complete item object exists yet** to identify; `readSkipCount` reflects a read-skip event under the reader's contract. In the writer, fault-tolerant Spring Batch may have to roll back and **retry chunks/items to isolate the failing item**; callbacks and retries may occur multiple times. Framework skip counts are processing metrics **per execution and policy**, not automatically the set of unique business keys excluded across all restarts.
 
-Muốn biết chính xác khóa nào bị bỏ, cần **quarantine/error table** hoặc skip audit với contract ổn định, không chỉ `getSkipCount()`.
+To know exact excluded keys, you need a **quarantine/error table** or skip audit with a stable contract, not `getSkipCount()` alone.
 
-## 3. Retry count: vì sao không thể đọc thẳng từ StepExecution?
+## 3. Retry Count: Why Can't It Be Read Directly from StepExecution?
 
-Spring Batch có cơ chế fault tolerance để thử lại thao tác đọc/xử lý/ghi, thường qua Spring Retry ở các phiên bản tương ứng. Nhưng `StepExecution` **không có getter `getRetryCount()` chuẩn ngang hàng `getReadSkipCount()`**.
+Spring Batch includes fault-tolerance mechanisms to retry read/process/write operations, typically via Spring Retry in compatible versions. However, `StepExecution` **does not have a standard `getRetryCount()` getter alongside `getReadSkipCount()`**.
 
-`RetryContext` của Spring Retry có thể chứa `getRetryCount()` **trong một phiên retry cụ thể**, nhưng đây không phải số retry tổng hợp bền vững của JobInstance/StepExecution:
+Spring Retry's `RetryContext` may hold `getRetryCount()` **within a specific retry session**, but that is not a durable aggregated retry count for a `JobInstance`/`StepExecution`:
 
-- Context retry có vòng đời theo retry operation, không phải field bắt buộc persist trong JobRepository.
-- Khi một item được xử lý lại do rollback hoặc chunk được giao lại, nó có thể đi qua **retry operation khác**.
-- Khi Job restart, bộ đếm của một retry operation trong RAM thường không được duy trì như checkpoint.
-- Khi worker crash, event được gửi ra metrics có thể đã được ghi nhận nhưng metadata chưa commit.
-- Khi remote message bị redeliver, có thể có thêm **execution attempts** mà Step retry listener không biết.
+- A retry context lives for the duration of a single retry operation, not as a mandatory persisted field in `JobRepository`.
+- When an item is reprocessed due to a rollback or chunk re-delivery, it may go through a **different retry operation**.
+- When a Job restarts, an in-memory counter for a retry operation is typically not preserved as a checkpoint.
+- When a worker crashes, events emitted to metrics may already have been recorded while metadata has not committed.
+- When a remote message is redelivered, extra **execution attempts** can occur without the Step retry listener knowing.
 
-Vì vậy trước khi tạo metric, hãy ghi rõ **đang đếm cái gì**:
+So before creating a metric, state explicitly **what is being counted**:
 
-| Tên metric có thể thiết kế | Đơn vị | Cách hiểu |
+| Possible custom metric name | Unit | Interpretation |
 | --- | --- | --- |
-| `batch_item_attempt_failure_total` | Một callback attempt bị lỗi | Có thể gồm cả lỗi terminal, **không phải retry thật** |
-| `batch_item_retry_attempt_total` | Một attempt bổ sung sau attempt đầu tiên | Chỉ chính xác nếu instrument ngay nơi bắt đầu attempt bổ sung |
-| `batch_retry_operation_total` | Một logical retry session/operation được mở | Không phản ánh bao nhiêu lần thử |
-| `batch_retry_exhausted_total` | Retry operation kết thúc vì hết khả năng thử | Không mặc định bằng skip |
-| `batch_broker_redelivery_total` | Một request broker được giao lại | Không phải item-level retry |
-| `batch_business_replay_total` | Một business operation được thực hiện lại | Cần business key/dedupe để định nghĩa |
+| `batch_item_attempt_failure_total` | One failed callback attempt | May include terminal failures, **not true retries** |
+| `batch_item_retry_attempt_total` | One additional attempt after the first | Accurate only if instrumented where extra attempts begin |
+| `batch_retry_operation_total` | One logical retry session/operation opened | Does not reflect how many attempts occurred |
+| `batch_retry_exhausted_total` | A retry operation ending because attempts were exhausted | Not automatically equal to a skip |
+| `batch_broker_redelivery_total` | One broker request redelivered | Not an item-level retry |
+| `batch_business_replay_total` | One business operation executed again | Requires business key/dedupe to define |
 
-**Đặt tên metric theo sự kiện thực sự quan sát được.** Một `RetryListener.onError(...)` cho phép đếm **failed attempts**, nhưng không nên đặt counter đó tên `retry_attempt_total` rồi nói rằng tất cả là những lần thử lại đã diễn ra.
+**Name metrics after the event actually observed.** A `RetryListener.onError(...)` lets you count **failed attempts**, but you should not name that counter `retry_attempt_total` and claim every count represents a retry that occurred.
 
-## 4. Dòng đời khi lỗi xảy ra: retry trước, skip sau nếu được phép
+## 4. Failure Lifecycle: Retry First, Skip Later If Allowed
 
 ```mermaid
 flowchart TD
-    A["Đọc/process/write item hoặc chunk"] --> B{"Thành công?"}
-    B -- "Có" --> C["Tiếp tục xử lý và commit"]
-    B -- "Không" --> D{"Lỗi retryable và còn budget?"}
-    D -- "Có" --> E["Backoff nếu có / retry"]
+    A["Read/process/write item or chunk"] --> B{"Succeeded?"}
+    B -- "Yes" --> C["Continue processing and commit"]
+    B -- "No" --> D{"Retryable error and budget remaining?"}
+    D -- "Yes" --> E["Backoff if configured / retry"]
     E --> A
-    D -- "Không" --> F{"Lỗi skippable và còn skip budget?"}
-    F -- "Có" --> G["Skip theo stage/policy\nđiều chỉnh contribution"]
-    G --> H["Tiếp tục và commit theo lifecycle"]
-    F -- "Không" --> I["Step FAILED / propagate exception"]
+    D -- "No" --> F{"Skippable error and skip budget remaining?"}
+    F -- "Yes" --> G["Skip by stage/policy\nadjust contribution"]
+    G --> H["Continue and commit per lifecycle"]
+    F -- "No" --> I["Step FAILED / propagate exception"]
 ```
 
-Sơ đồ trình bày **ý tưởng chính sách**, không phải mô hình nội bộ tuyệt đối cho mọi loại lỗi. Trong fault-tolerant chunk Step, read, process và write có các đường retry/skip/rollback khác nhau. Đặc biệt writer có thể phải rollback/replay để xác định item gây lỗi.
+The diagram shows the **policy concept**, not an absolute internal model for every failure type. In a fault-tolerant chunk Step, read, process, and write follow different retry/skip/rollback paths. In particular, the writer may have to roll back/replay to identify the offending item.
 
-### Retry không tự bảo đảm skip
+### Retry Does Not Guarantee Skip
 
-Một exception được đánh dấu retryable nhưng **không skippable** sẽ khiến Step thất bại khi retry hết budget nếu không còn phương án phục hồi khác. Ngược lại, lỗi skippable không nhất thiết phải được retry trước.
+An exception marked retryable but **not skippable** will cause the Step to fail once the retry budget is exhausted if no other recovery exists. Conversely, a skippable error does not have to be retried first.
 
-### Skip không nhất thiết phát sinh sau retry
+### Skip Does Not Have to Follow Retry
 
-Ví dụ dòng CSV không đúng schema có thể được skip trực tiếp theo policy, trong khi lỗi khóa DB deadlock nên retry và thường **không skip dữ liệu bắt buộc**. Đánh dấu mọi `Exception` vừa retryable vừa skippable là một anti-pattern: lỗi infrastructure kéo dài có thể bị “nuốt” thành bỏ dữ liệu.
+For instance, a CSV line violating schema can be skipped immediately under policy, whereas a DB deadlock should be retried and usually **must not skip mandatory data**. Marking every `Exception` as both retryable and skippable is an anti-pattern: prolonged infrastructure failures can silently turn into dropped data.
 
-## 5. Ba loại skip và cách diễn giải
+## 5. Three Types of Skip and How to Interpret Them
 
-### 5.1. Read skip
+### 5.1. Read Skip
 
-Một reader gặp lỗi parse một record; nếu chính sách cho skip, Spring Batch tiếp tục đọc record tiếp theo.
+A reader encounters a parse error on a record; if policy allows skipping, Spring Batch continues reading the next record.
 
 ```text
 CSV:
-  dòng 1 -> hợp lệ
-  dòng 2 -> format sai -> read skip
-  dòng 3 -> hợp lệ
+  line 1 -> valid
+  line 2 -> bad format -> read skip
+  line 3 -> valid
 
-readSkipCount tăng theo lỗi đọc được skip
+readSkipCount increments for the skipped read error
 ```
 
-Không có `ItemProcessor`/`ItemWriter` item object cho dòng 2 nếu reader không tạo được item. Muốn audit input lỗi cần lưu **file, line number/snapshot và mã lỗi** bằng cơ chế an toàn nếu reader/exception cung cấp đủ thông tin.
+There is no `ItemProcessor`/`ItemWriter` item object for line 2 if the reader could not construct an item. To audit bad input, safely capture **file, line number/snapshot, and error code** if the reader/exception provides sufficient detail.
 
-### 5.2. Process skip
+### 5.2. Process Skip
 
-Reader trả item, processor ném lỗi được phân loại skippable (ví dụ business validation). Item đó không đi vào writer.
+The reader returns an item, and the processor throws an exception classified as skippable (e.g., business validation). That item never reaches the writer.
 
 ```text
 read -> Order(id=101)
 process -> BadOrderException
 policy -> skip
-processSkipCount tăng
+processSkipCount increments
 ```
 
-**Filter** khác process skip:
+**Filter** differs from process skip:
 
 ```java
 @Override
 public NormalizedOrder process(RawOrder order) {
     if (!order.isInScope()) {
-        return null; // filterCount, KHÔNG phải processSkipCount
+        return null; // filterCount, NOT processSkipCount
     }
     if (order.amount().signum() < 0) {
         throw new InvalidOrderException("Negative amount");
@@ -182,30 +182,30 @@ public NormalizedOrder process(RawOrder order) {
 }
 ```
 
-`RawOrder`/`NormalizedOrder` là model ứng dụng; đoạn này minh họa semantic chứ không phải một project Java hoàn chỉnh.
+`RawOrder`/`NormalizedOrder` are application models; this snippet illustrates semantics rather than a complete Java project.
 
-### 5.3. Write skip
+### 5.3. Write Skip
 
-Writer không thể ghi một output item và lỗi được chính sách cho skip. Với chunk gồm nhiều item, framework có thể thử lại và cô lập item lỗi; tùy transaction/reader/writer, nó có thể chạy lại nhiều callback.
+The writer fails to write an output item and the error is skippable by policy. With a multi-item chunk, the framework may retry and isolate the failing item; depending on the transaction/reader/writer, it may invoke multiple callbacks again.
 
 ```text
 Chunk output: [A, B, C]
-writer.write(...) lỗi vì B
-framework thực hiện đường recovery/scan phù hợp
-B được xác định skippable
-writeSkipCount tăng theo policy
-A và C có thể được commit khi điều kiện cho phép
+writer.write(...) fails due to B
+framework runs the appropriate recovery/scan path
+B is determined skippable
+writeSkipCount increments per policy
+A and C can be committed when conditions allow
 ```
 
-Không giả định **mọi writer** đều hỗ trợ cô lập một item hỏng an toàn. Nếu writer gọi API ngoài transaction hoặc ghi nhiều resource, DML đã commit/HTTP side effect có thể không rollback; cần thiết kế idempotency và kiểm thử DB thật.
+Do not assume **every writer** supports isolating a single corrupt item safely. If the writer calls an external API outside the transaction or writes to multiple resources, committed DML or HTTP side effects may not roll back; design for idempotency and test against a real DB.
 
-## 6. Cấu hình fault-tolerant Step trong Spring Batch 5.x
+## 6. Configuring a Fault-Tolerant Step in Spring Batch 5.x
 
-Ví dụ dùng reader, processor, writer do ứng dụng cung cấp. Hai loại lỗi được tách rõ:
+Example using application-provided reader, processor, and writer. Two failure categories are cleanly separated:
 
-- `TransientDataAccessException`: lỗi dữ liệu tạm thời từ Spring DAO, được retry có giới hạn.
-- `InvalidOrderException`: lỗi xác thực nghiệp vụ đã quyết định có thể skip.
-- Không skip các lỗi SQL/infrastructure tổng quát chỉ để giữ job chạy.
+- `TransientDataAccessException`: transient data access error from Spring DAO, retried with a limit.
+- `InvalidOrderException`: business validation error explicitly decided as skippable.
+- Do not skip broad SQL/infrastructure exceptions just to keep a job running.
 
 ```java
 import org.springframework.batch.core.Step;
@@ -243,56 +243,56 @@ public Step normalizeOrdersStep(
 }
 ```
 
-`RawOrder`, `NormalizedOrder`, `InvalidOrderException`, reader/processor/writer/listener là các kiểu/bean ứng dụng cần định nghĩa. Mẫu phù hợp để thảo luận chính sách **Spring Batch 5.x**; nên đối chiếu signatures bằng dependency version đang dùng khi chuyển thành project thực.
+`RawOrder`, `NormalizedOrder`, `InvalidOrderException`, and the reader/processor/writer/listener are application types/beans you must define. This pattern suits **Spring Batch 5.x** policy discussions; verify signatures against the exact dependency version you use when building a real project.
 
-### Skip limit có ý nghĩa gì?
+### What Does Skip Limit Mean?
 
-`skipLimit(10)` cho phép tối đa 10 lần skip theo contract của Step; **lỗi thứ 11** vượt limit và khiến Step fail nếu không có policy đặc biệt khác. Đây là **skip budget của Step**, không phải 10 lần skip **cho mỗi loại read/process/write**. Bộ đếm cộng dồn các nhóm skip để xét ngưỡng.
+`skipLimit(10)` permits at most 10 skips under the Step contract; the **11th error** exceeds the limit and fails the Step unless a different custom policy applies. This is the **Step's skip budget**, not 10 skips **per read/process/write stage**. The check sums across skip categories to evaluate the threshold.
 
-Một số Step có custom `SkipPolicy`, vậy không thể suy mọi job đều có skip limit cố định.
+Some Steps use a custom `SkipPolicy`, so do not assume every job has a fixed skip limit.
 
-### Retry limit có ý nghĩa gì?
+### What Does Retry Limit Mean?
 
-`retryLimit(3)` đặt giới hạn theo **retry policy của Spring Batch**. Với `SimpleRetryPolicy` thông thường của Spring Retry, **`maxAttempts=3` gồm lần thử ban đầu và tối đa hai lần thử bổ sung**. Nhưng khi có custom `RetryPolicy`, stateful retry, retry ở tầng khác hoặc exception classifier, số callback thực tế có thể khác trực giác. **Phải test với đúng framework/version và loại lỗi**, không suy từ tên `retryLimit` rằng có ba lần chạy lại sau lần đầu.
+`retryLimit(3)` sets the limit under **Spring Batch's retry policy**. With Spring Retry's standard `SimpleRetryPolicy`, **`maxAttempts=3` covers the initial attempt plus up to two additional attempts**. However, with a custom `RetryPolicy`, stateful retry, retries at another layer, or an exception classifier, actual callback counts may differ from intuition. **Test against the exact framework/version and error type**, rather than assuming from the name `retryLimit` that three re-runs occur after the first try.
 
-### Không dùng policy quá rộng
+### Avoid Overly Broad Policies
 
 ```java
-// Anti-pattern: có thể biến lỗi hạ tầng thành mất dữ liệu.
+// Anti-pattern: can turn infrastructure failures into data loss.
 .faultTolerant()
 .retry(Exception.class)
 .skip(Exception.class)
 .skipLimit(100_000)
 ```
 
-Chỉ skip những lỗi đã có **quyết định nghiệp vụ rõ ràng** về việc chấp nhận bỏ item. Các lỗi mất kết nối, timeout, commit không chắc chắn hoặc schema output hỏng thường phải retry/fail và cảnh báo thay vì âm thầm skip.
+Only skip errors for which there is an **explicit business decision** accepting item omission. Connection drops, timeouts, uncertain commits, or broken output schemas should generally retry/fail and alert rather than silently skip.
 
-## 7. Vì sao rollbackCount không phải retryCount?
+## 7. Why Is rollbackCount Not retryCount?
 
-Một transaction rollback có thể xuất hiện vì:
+A transaction rollback can happen due to:
 
-- Retry path của process/write.
-- Writer fail khi cố cô lập item skippable.
-- Lỗi commit, deadlock hoặc transaction timeout.
-- Retry/recovery policy yêu cầu rollback.
-- Exception không được retry/skip và Step đi tới `FAILED`.
+- Process/write retry paths.
+- Writer failures while attempting to isolate a skippable item.
+- Commit errors, deadlocks, or transaction timeouts.
+- A retry/recovery policy requiring rollback.
+- Non-retryable/non-skippable exceptions causing the Step to transition to `FAILED`.
 
-Một retry operation ngược lại có thể thực hiện nhiều attempt **mà không mỗi attempt tương ứng một chunk rollback riêng**, tùy nơi retry được áp dụng.
+Conversely, a retry operation can execute multiple attempts **without each attempt corresponding to a separate chunk rollback**, depending on where retry is applied.
 
-| Quan sát | Có thể kết luận | Không được kết luận |
+| Observation | What you can conclude | What you must NOT conclude |
 | --- | --- | --- |
-| `rollbackCount=5` | Step ghi nhận 5 rollback theo lifecycle | Có chính xác 5 item retries |
-| `skipCount=0` | Framework không ghi nhận skip trong StepExecution đó | Không hề có lỗi/transient retry |
-| `processSkipCount=2` | Hai skip giai đoạn process theo Step policy | Chỉ có hai processor exceptions |
-| `writeCount=1000` | Writer contribution ghi nhận theo lifecycle | External API đã commit đúng 1.000 hiệu ứng |
-| `retry failure events=20` | Quan sát 20 callback lỗi trong retry mechanism | Đã thực hiện đủ 20 retry attempts sau lỗi |
-| `BatchStatus.COMPLETED` | Step/Job hoàn tất theo framework | Dữ liệu nguồn/đích đã đối soát chính xác |
+| `rollbackCount=5` | Step recorded 5 rollbacks per lifecycle | There were exactly 5 item retries |
+| `skipCount=0` | Framework recorded no skips in that `StepExecution` | No errors or transient retries occurred |
+| `processSkipCount=2` | Two skips in the process phase under Step policy | Only two processor exceptions were thrown |
+| `writeCount=1000` | Writer contribution recorded per lifecycle | External API committed exactly 1,000 side effects |
+| `retry failure events=20` | Observed 20 failure callbacks in retry mechanism | Exactly 20 retry attempts ran after failures |
+| `BatchStatus.COMPLETED` | Step/Job finished per framework | Source and target data reconciled accurately |
 
-Điều này đặc biệt quan trọng ở database có transaction rollback nhưng writer/API không thực sự nằm trong cùng transaction, hoặc khi nhiều hệ thống commit độc lập.
+This matters especially when a database rolls back transactions while a writer/API does not participate in that transaction, or when multiple systems commit independently.
 
-## 8. Đo skip count bằng StepExecution và StepListener
+## 8. Measuring Skip Counts with StepExecution and StepListener
 
-Dữ liệu tổng hợp theo `StepExecution` phù hợp cho báo cáo cuối Step. Dùng `StepExecutionListener.afterStep` để ghi chỉ số khi Step kết thúc **nếu process vẫn còn hoạt động đến callback đó**.
+Aggregated `StepExecution` data works well for end-of-Step reporting. Use `StepExecutionListener.afterStep` to log metrics when the Step finishes **if the process stays alive through that callback**.
 
 ```java
 import org.slf4j.Logger;
@@ -329,13 +329,13 @@ public final class StepCountsReporter
             step.getWriteCount()
         );
 
-        // null: không thay đổi ExitStatus mà Step đã xác lập.
+        // null: do not alter the ExitStatus determined by the Step.
         return null;
     }
 }
 ```
 
-Cấu hình vào Step builder:
+Configure it on the Step builder:
 
 ```java
 return new StepBuilder("normalizeOrdersStep", jobRepository)
@@ -347,19 +347,19 @@ return new StepBuilder("normalizeOrdersStep", jobRepository)
         .build();
 ```
 
-Đoạn cấu hình thứ hai chỉ minh họa cách đăng ký listener, **không thay thế Step fault-tolerant đầy đủ ở mục trước**. Khi triển khai, đưa listener vào builder đó mà giữ các chính sách `faultTolerant`/`retry`/`skip`.
+The second snippet only demonstrates registering the listener; **it does not replace the full fault-tolerant Step from the previous section**. In production code, attach the listener to that builder while keeping `faultTolerant`/`retry`/`skip` policies intact.
 
-**Giới hạn của afterStep:**
+**Limitations of afterStep:**
 
-- Nếu JVM bị kill đột ngột, callback có thể không chạy.
-- Nếu container chưa flush logs khi crash, log có thể bị mất.
-- Step có thể được restart trong một `JobExecution` mới; log theo ID giúp phân biệt execution.
-- `afterStep` không chứng minh output đã được commit ở một **external system**.
-- Không dùng log này như database counter authoritative khi cần báo cáo bền vững; truy `JobExplorer`/`JobRepository` sau khi metadata ổn định.
+- If the JVM is killed abruptly, the callback may not run.
+- If the container has not flushed logs before crashing, logs may be lost.
+- A Step may be restarted in a new `JobExecution`; logging IDs helps distinguish executions.
+- `afterStep` does not prove output was committed in an **external system**.
+- Do not treat these logs as authoritative database counters when durable reporting is needed; query `JobExplorer`/`JobRepository` once metadata stabilizes.
 
-## 9. Đọc skip counters bền vững qua JobExplorer
+## 9. Reading Durable Skip Counters via JobExplorer
 
-`JobExplorer` cho phép xem `JobExecution` và các `StepExecution` đã được `JobRepository` ghi. Đây là nguồn tốt để điều tra sau restart khi process cũ đã chết.
+`JobExplorer` lets you inspect `JobExecution` and `StepExecution` records persisted by `JobRepository`. It is a reliable source for post-restart investigation after an old process dies.
 
 ```java
 import java.util.Comparator;
@@ -401,9 +401,9 @@ public final class BatchSkipInspector {
 }
 ```
 
-**Vì sao cần ID?** Sau restart, StepExecution cũ và mới có thể cùng tên Step nhưng khác `StepExecutionId`; nếu tổng hợp không kiểm soát, rất dễ double count hoặc tính cả những phần việc đã chạy lại.
+**Why are IDs needed?** After a restart, old and new `StepExecution`s may share the same Step name but have different `StepExecutionId`s; without controlled aggregation, it is easy to double-count or include re-executed work.
 
-### Truy vấn SQL metadata minh họa
+### Illustrative Metadata SQL Query
 
 ```sql
 SELECT
@@ -424,11 +424,11 @@ WHERE je.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.STEP_EXECUTION_ID;
 ```
 
-Đây là truy vấn **read-only** cho schema JDBC JobRepository thường gặp; tên bảng/column prefix và kiểu dữ liệu có thể khác theo database/configuration/version. Không chỉnh trực tiếp các bộ đếm bằng SQL để “giảm skip” hay làm Step nhìn có vẻ `COMPLETED`.
+This is a **read-only** query for the common JDBC `JobRepository` schema; table/column prefixes and data types may vary by database, configuration, or version. Never edit counters directly via SQL to "reduce skips" or make a Step look `COMPLETED`.
 
-## 10. SkipListener: quan sát stage và ghi audit có kiểm soát
+## 10. SkipListener: Observing Stages and Writing Controlled Audits
 
-`SkipListener<I,O>` có ba callback liên quan tới skip:
+`SkipListener<I,O>` has three skip-related callbacks:
 
 ```java
 import org.springframework.batch.core.SkipListener;
@@ -438,7 +438,7 @@ public final class OrdersSkipListener
 
     @Override
     public void onSkipInRead(Throwable error) {
-        // Không có một item object đã parse thành công để lấy ID.
+        // No successfully parsed item object exists to extract an ID from.
         recordSkip("read", null, error);
     }
 
@@ -454,29 +454,29 @@ public final class OrdersSkipListener
 
     private void recordSkip(
             String phase, Long itemId, Throwable error) {
-        // Minh họa: ghi event đã redacted, không log raw item/error message.
-        // Không tự gửi email hoặc ghi side effect không idempotent ở đây.
+        // Illustrative: write redacted event, do not log raw item/error message.
+        // Do not send emails or trigger non-idempotent side effects here.
     }
 }
 ```
 
-`RawOrder`/`NormalizedOrder` là model ứng dụng có method `orderId()`, do ứng dụng cần định nghĩa. `recordSkip` là placeholder giải thích trách nhiệm, **không phải lời hứa rằng một audit event đã được ghi bền vững**.
+`RawOrder`/`NormalizedOrder` are application models exposing `orderId()`, which the application must define. `recordSkip` is a placeholder explaining responsibility, **not a guarantee that an audit event was durably written**.
 
-### SkipListener và transaction
+### SkipListener and Transactions
 
-Spring Batch đặt các skip callbacks gần thời điểm commit để giúp audit skip đúng ngữ cảnh. Tuy nhiên không có transaction toàn cục tự động giữa **Step DB**, **metrics backend**, **log collector**, **broker** và **API thông báo**.
+Spring Batch places skip callbacks close to commit time so skip auditing occurs in the right context. However, there is no automatic global transaction spanning the **Step DB**, **metrics backend**, **log collector**, **broker**, and **notification API**.
 
-- Một callback có thể được quan sát rồi transaction cuối cùng thất bại.
-- Job restart hoặc message redelivery có thể dẫn tới lặp event ở hệ thống metrics/audit bên ngoài.
-- Nếu cần **audit nghiệp vụ chính xác một lần** theo business key, dùng bảng audit/dedup có unique constraint và transaction phù hợp, không chỉ `Counter.increment()`.
-- Với `onSkipInRead`, khi chưa parse được item object phải chọn khóa sự kiện dựa trên file+line/snapshot hoặc khóa nguồn mà reader cung cấp; không gán một ID giả.
-- Không log nguyên Throwable message nếu nó có thể chứa SQL payload, customer data hoặc token; phân loại lỗi theo nhóm an toàn.
+- A callback may be observed even if the transaction ultimately fails.
+- Job restarts or message redelivery can produce duplicate events in external metrics/audit systems.
+- If you need **exactly-once business auditing** by business key, use an audit/dedupe table with a unique constraint and proper transactions—not just `Counter.increment()`.
+- For `onSkipInRead`, when no parsed item object exists, pick an event key based on file+line/snapshot or source key provided by the reader; do not invent a fake ID.
+- Do not log raw `Throwable` messages if they might contain SQL payloads, customer data, or tokens; classify errors into safe categories.
 
-**SkipListener là điểm thu thập event tiện dụng; StepExecution counters là nguồn tổng hợp theo execution.** Hai nguồn có thể khác nhau khi rollback/crash, vì vậy cần chỉ rõ mục đích từng nguồn.
+**`SkipListener` is a convenient event hook; `StepExecution` counters are the per-execution aggregate source.** The two sources can diverge upon rollback/crash, so state each source's purpose clearly.
 
-## 11. Phân biệt “skip event observed” và “persisted skip count”
+## 11. Distinguishing "Skip Event Observed" from "Persisted Skip Count"
 
-Hệ thống monitoring thường nhận metric qua một thời điểm không trùng với thời điểm commit `JobRepository`.
+Monitoring systems typically receive metrics at a moment that does not coincide with `JobRepository` commit time.
 
 ```mermaid
 sequenceDiagram
@@ -485,34 +485,34 @@ sequenceDiagram
     participant M as Metrics backend
     participant JR as JobRepository
     participant DB as Output database
-    S->>S: Process item lỗi
+    S->>S: Process failing item
     S->>L: onSkipInProcess(...)
-    L->>M: Ghi metric event
-    S->>DB: Write các item hợp lệ
+    L->>M: Emit metric event
+    S->>DB: Write valid items
     S->>JR: Update StepExecution contribution
-    S->>S: Commit theo transaction topology
-    Note over M,JR: Metrics và metadata không có atomic commit chung
+    S->>S: Commit per transaction topology
+    Note over M,JR: Metrics and metadata do not share an atomic commit
 ```
 
-Hãy đặt tên rõ:
+Name them clearly:
 
-- `batch_item_skip_event_total`: **callback skip được quan sát** tại application.
-- `StepExecution.processSkipCount`: **skip count trong metadata của execution**.
-- `business_quarantine_count`: **số bản ghi lỗi được lưu trong quarantine table** theo khóa nghiệp vụ.
+- `batch_item_skip_event_total`: **skip callbacks observed** at the application.
+- `StepExecution.processSkipCount`: **skip count in execution metadata**.
+- `business_quarantine_count`: **failing records persisted in the quarantine table** by business key.
 
-Ba chỉ số dùng cho ba mục đích: quan sát xu hướng gần thời gian thực, audit tiến độ Spring Batch và đối soát lỗi nghiệp vụ.
+These three metrics serve three purposes: near-real-time trend observation, Spring Batch progress auditing, and business error reconciliation.
 
-### Ví dụ chênh lệch hợp lệ
+### Example of a Valid Discrepancy
 
-Một processor lỗi, listener gửi metric, nhưng JVM crash ngay trước khi DB/repository commit. Metrics backend đã tăng 1, còn metadata persisted của StepExecution có thể chưa ghi contribution đó. Khi restart, item chạy lại và callback có thể phát event mới. **Không coi sai lệch đó là lỗi Micrometer**, mà là giới hạn consistency của hai resource.
+A processor fails, the listener emits a metric, and then the JVM crashes right before the DB/repository commits. The metrics backend incremented by 1, whereas persisted `StepExecution` metadata may not have recorded that contribution. On restart, the item runs again and the callback may emit another event. **Do not treat that discrepancy as a Micrometer bug**; it is a consistency boundary between two resources.
 
-## 12. RetryListener: đếm được gì chính xác?
+## 12. RetryListener: What Can It Count Accurately?
 
-Spring Retry cung cấp `RetryListener`, với các callback như `open`, `onError` và `close` theo vòng đời retry operation ở những phiên bản phù hợp.
+Spring Retry provides `RetryListener`, with callbacks such as `open`, `onError`, and `close` across the retry operation lifecycle in compatible versions.
 
-**Cẩn trọng:** `onError` chạy khi một attempt ném lỗi; bản thân nó **không chứng minh đã thực sự có lần retry tiếp theo**. Nếu retry policy quyết định dừng ngay, lỗi terminal cũng có thể xuất hiện trong callback.
+**Caution:** `onError` runs when an attempt throws an error; by itself, it **does not prove a subsequent retry actually happened**. If the retry policy decides to stop immediately, terminal failures also appear in this callback.
 
-### Ví dụ instrument failed attempts, không gọi nhầm là retry count
+### Example: Instrumenting Failed Attempts Without Calling Them Retry Counts
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -564,89 +564,89 @@ public final class RetryFailureMetricsListener
 }
 ```
 
-Ví dụ minh họa trực tiếp `RetryListener` với Micrometer; **cách gắn RetryListener vào fault-tolerant Step cần theo API builder/framework đúng version** đang triển khai, và phải xác nhận listener được gọi trên đường retry mà bạn muốn đo. Không cần tự tạo một `RetryTemplate` thứ hai nếu Step đã có retry engine, vì có thể vô tình **nhân số lần retry**.
+This example directly illustrates `RetryListener` with Micrometer; **attaching `RetryListener` to a fault-tolerant Step must follow the builder/framework API of the exact version** you are deploying, and you must verify the listener fires on the retry path you intend to measure. Do not create a second `RetryTemplate` if the Step already has a retry engine, or you may inadvertently **multiply retry attempts**.
 
-### Vì sao đặt metric là attempt failure?
+### Why Name the Metric Attempt Failure?
 
-Giả sử một operation:
+Suppose an operation runs as follows:
 
 ```text
-Attempt #1: ném DeadlockLoserDataAccessException
-Attempt #2: ném DeadlockLoserDataAccessException
-Attempt #3: thành công
+Attempt #1: throws DeadlockLoserDataAccessException
+Attempt #2: throws DeadlockLoserDataAccessException
+Attempt #3: succeeds
 
 Failed attempts observed = 2
 Actual retry attempts   = 2
 Skip count              = 0
 ```
 
-Ở ví dụ này hai số bằng nhau. Nhưng nếu attempt #3 cũng thất bại và policy dừng:
+In this example the two numbers match. But if attempt #3 also fails and the policy stops:
 
 ```text
-Attempt #1: lỗi
-Attempt #2: lỗi
-Attempt #3: lỗi, exhausted
+Attempt #1: error
+Attempt #2: error
+Attempt #3: error, exhausted
 
 Failed attempts observed = 3
 Actual retry attempts   = 2
-Có skip hay không phụ thuộc SkipPolicy/skipLimit
+Whether skipped depends on SkipPolicy/skipLimit
 ```
 
-Dùng `onError` để đếm “actual retries” sẽ **thừa một** trong trường hợp exhausted. Tương tự, nếu một operation fail lần đầu rồi bị loại khỏi retry bởi policy, failed attempts = 1, retries = 0.
+Using `onError` to count "actual retries" **overcounts by one** in the exhausted case. Similarly, if an operation fails on the first try and is excluded from retry by policy, failed attempts = 1, retries = 0.
 
-**Muốn đo retry attempts thực sự**, cần instrument **đúng nơi bắt đầu attempt thứ hai trở đi** hoặc có một retry policy/decorator/callback contract đo số lần callback đã được **thực thi**, rồi phân biệt attempt đầu với attempt bổ sung. Hãy kiểm thử trường hợp success, exhausted, nonretryable và interrupted để chứng minh công thức. Không suy ra retry attempts một cách tổng quát từ `rollbackCount`.
+**To measure actual retry attempts**, instrument **the exact entry point of the second attempt onward**, or use a retry policy/decorator/callback contract that counts executed callback invocations and separates the initial attempt from subsequent attempts. Test success, exhausted, non-retryable, and interrupted cases to prove the formula. Never infer retry attempts generally from `rollbackCount`.
 
-## 13. Định nghĩa bốn counter retry trước khi triển khai
+## 13. Defining Four Retry Counters Before Implementation
 
-Một bản thiết kế monitoring thực tế có thể chọn bốn counter tách biệt:
+A practical monitoring design can separate four distinct counters:
 
-| Counter tự định nghĩa | Khi nào tăng | Trường hợp không tăng |
+| Custom counter | When it increments | When it does NOT increment |
 | --- | --- | --- |
-| `retry_operation_started_total` | Một logical retry operation bắt đầu | Không tăng cho mỗi item khác nếu nó dùng cùng operation |
-| `attempt_failed_total` | Callback trong retry operation ném lỗi | Attempt thành công không tăng |
-| `retry_attempt_started_total` | Attempt thứ 2, 3, ... **thực sự bắt đầu** | Không tăng cho lỗi terminal không có attempt tiếp |
-| `retry_operation_exhausted_total` | Retry policy kết thúc do hết attempt budget | Retry thành công không tăng |
+| `retry_operation_started_total` | A logical retry operation begins | Does not increment per other item if sharing one operation |
+| `attempt_failed_total` | A callback inside a retry operation throws an error | Does not increment on successful attempts |
+| `retry_attempt_started_total` | Attempt 2, 3, ... **actually starts** | Does not increment on terminal errors with no follow-up attempt |
+| `retry_operation_exhausted_total` | Retry policy ends because attempt budget is exhausted | Does not increment when retry succeeds |
 
-Nếu muốn đo **success after retry**, có thể thêm `retry_recovered_total` cho operation có ít nhất một thất bại rồi thành công. Metric này trả lời câu hỏi rất hữu ích: “Có bao nhiêu công việc chỉ thành công nhờ retry?”
+If you want to measure **success after retry**, you can add `retry_recovered_total` for operations that had at least one failure and then succeeded. That metric answers a very useful question: "How much work succeeded only because of retry?"
 
-### Công thức trong mô hình tuần tự đơn giản
+### Formula in a Simple Sequential Model
 
-Cho một **retry operation cụ thể** với `A` số attempts đã thực sự chạy:
+For a **specific retry operation** with `A` attempts actually executed:
 
 \[
 R = \max(0, A - 1)
 \]
 
-`R` là số **retry attempts thực tế** của operation. Nó không có nghĩa `getRetryCount()` của mọi implementation lúc nào cũng là `A - 1`; API có thể đếm failures theo policy. Khi đọc số từ `RetryContext`, phải đối chiếu hợp đồng của thư viện/version và đường callback.
+`R` is the number of **actual retry attempts** for that operation. It does not mean `getRetryCount()` on every implementation is always `A - 1`; APIs may count failures according to policy. When reading a number from `RetryContext`, verify the library/version contract and callback path.
 
-**Chọn cấp độ metric:** item, chunk, HTTP request hay message? Nếu một writer chunk được retry ba lần, đó là **hai chunk retry attempts**, không tự tương đương `2 × chunkSize` item-level retries.
+**Choose the metric level:** item, chunk, HTTP request, or message? If a writer chunk is retried three times, that is **two chunk retry attempts**, not automatically `2 × chunkSize` item-level retries.
 
-## 14. Micrometer: thiết kế tags có cardinality thấp
+## 14. Micrometer: Designing Low-Cardinality Tags
 
-Micrometer hữu ích để export metrics, nhưng thiết kế tag ảnh hưởng chi phí hệ thống khi chạy nhiều workers.
+Micrometer is useful for exporting metrics, but tag design directly affects system cost when running many workers.
 
-| Tag | Có nên dùng làm label? | Lý do |
+| Tag | Use as a label? | Reason |
 | --- | --- | --- |
-| `job_name` | Có, nếu tập job names ổn định | Phân loại workflow |
-| `logical_step_name` | Có, nếu được chuẩn hóa | Phân loại phase |
-| `phase=read/process/write` | Có | Chỉ ba giá trị chính |
-| `outcome=retry/skip/fail` | Có | Tập nhỏ |
-| `error_group=validation/transient/io/other` | Có | Nhóm lỗi có kiểm soát |
-| `worker_pool` | Có điều kiện | Tập pool hữu hạn |
-| `partition_name` | Thường tránh trong metric tổng | Có thể tạo hàng nghìn time series |
-| `JobExecutionId`/`StepExecutionId` | Tránh trong mỗi time series | Cardinality tăng theo số lần chạy |
-| `itemId`/`correlationId` | **Không** | Cardinality rất cao |
-| Exception message, SQL, token | **Không** | Rủi ro bảo mật và cardinality |
+| `job_name` | Yes, if job names are a stable set | Classifies workflow |
+| `logical_step_name` | Yes, if normalized | Classifies phase |
+| `phase=read/process/write` | Yes | Only three main values |
+| `outcome=retry/skip/fail` | Yes | Small set |
+| `error_group=validation/transient/io/other` | Yes | Controlled error groups |
+| `worker_pool` | Conditionally | Bounded pool set |
+| `partition_name` | Usually avoid on aggregate metrics | Can create thousands of time series |
+| `JobExecutionId`/`StepExecutionId` | Avoid in every time series | Cardinality grows with every run |
+| `itemId`/`correlationId` | **No** | Extremely high cardinality |
+| Exception message, SQL, token | **No** | Security risk and high cardinality |
 
-**Tên metric tự định nghĩa** như `batch.item.attempt.failure` chỉ là ví dụ; tùy backend export có thể chuyển thành tên khác (Prometheus thường đổi dấu chấm thành dấu gạch dưới, và counter thêm suffix `_total`). Không tự tuyên bố đây là metric mặc định của Spring Batch.
+**Custom metric names** like `batch.item.attempt.failure` are examples only; depending on the export backend, they may translate differently (Prometheus typically converts dots to underscores and appends `_total` to counters). Do not claim these are built-in Spring Batch defaults.
 
-### Đừng mặc định built-in metrics có retry count
+### Do Not Assume Built-In Metrics Include Retry Counts
 
-Spring Batch cung cấp một số quan sát/timer cho Job/Step/Chunk/Item ở các phiên bản, thường tích hợp Micrometer/Observation khi cấu hình hỗ trợ. **Tên metric và bộ tag built-in thay đổi theo framework/version** và không đồng nghĩa luôn có bộ đếm retry attempts chuẩn. Hãy kiểm tra endpoint `/actuator/metrics` hoặc registry thực tế, đối chiếu semantic trước khi xây Grafana dashboard.
+Spring Batch provides certain Job/Step/Chunk/Item observations/timers in compatible versions, often integrated with Micrometer/Observation when configured. **Built-in metric names and tag sets change across framework versions** and do not guarantee a standard retry-attempts counter. Inspect `/actuator/metrics` or your actual registry and verify semantics before building Grafana dashboards.
 
-## 15. Ví dụ SkipListener với Micrometer
+## 15. SkipListener Example with Micrometer
 
-Đo số callback skip quan sát được theo phase, tag `logicalStep` ổn định:
+Count observed skip callbacks per phase, with a stable `logicalStep` tag:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -701,50 +701,50 @@ public final class SkipEventMetricsListener<I, O>
 }
 ```
 
-**Đọc đúng semantics:** đây là *event counters* in-process theo skip callbacks, không phải một giao dịch audit bền vững. Nếu exporter mất kết nối hoặc process crash, metrics có thể mất; nếu callback chạy lại trong một lần restart, metrics có thể tăng trùng. Đừng dùng Counter Micrometer thay thế `StepExecution.getSkipCount()` khi cần quyết định skip limit hay báo cáo nghiệp vụ sau job.
+**Read the semantics carefully:** these are in-process *event counters* on skip callbacks, not a durable audit transaction. If the exporter loses connection or the process crashes, metrics can be lost; if callbacks run again during a restart, metrics can increment twice. Never use a Micrometer `Counter` instead of `StepExecution.getSkipCount()` for skip-limit decisions or post-job business reporting.
 
-### Thận trọng khi chạy partition song song
+### Caution When Running Partitions Concurrently
 
-Truyền `logicalStepName` **ổn định** thay vì gắn trực tiếp tên worker partition `workerStep:range-0042` làm tag nếu có hàng nghìn partitions. Có thể thêm một nhóm `worker_pool` hữu hạn; dùng structured logs để tra cứu partition cụ thể.
+Pass a **stable** `logicalStepName` instead of tagging raw worker partition names like `workerStep:range-0042` if there are thousands of partitions. You can add a bounded `worker_pool` group; use structured logs to look up individual partitions.
 
-## 16. Ví dụ bảng report cuối Step/Job
+## 16. Example End-of-Step/Job Report Table
 
-Một báo cáo vận hành nên tách **metadata chính thức** và **telemetry ứng dụng**.
+An operational report should separate **official metadata** from **application telemetry**.
 
-| Chỉ số | Ví dụ | Nguồn | Ý nghĩa |
+| Metric | Example | Source | Meaning |
 | --- | ---: | --- | --- |
-| Read skip | 12 | `StepExecution` | Lỗi read đã được skip |
-| Process skip | 18 | `StepExecution` | Item bị skip ở processor |
-| Write skip | 3 | `StepExecution` | Item bị skip ở writer |
-| **Total skip** | **33** | `StepExecution` | Tổng skip theo execution |
-| Filter | 200 | `StepExecution` | Item được loại có chủ đích |
+| Read skip | 12 | `StepExecution` | Skipped read errors |
+| Process skip | 18 | `StepExecution` | Items skipped in processor |
+| Write skip | 3 | `StepExecution` | Items skipped in writer |
+| **Total skip** | **33** | `StepExecution` | Total skips for the execution |
+| Filter | 200 | `StepExecution` | Intentionally excluded items |
 | Rollback | 75 | `StepExecution` | Chunk transaction rollbacks |
-| Failed attempt events | 120 | RetryListener/Micrometer | Các attempts ném lỗi được quan sát |
-| Actual retry attempts | 95 | Attempt instrumentation đã kiểm thử | Các attempts bổ sung thực sự bắt đầu |
-| Retry exhausted operations | 6 | Retry policy instrumentation | Không còn attempt khả dụng |
-| Broker redeliveries | 14 | Middleware metrics | Messages được giao lại |
-| Missing business keys | 0 | SQL reconciliation | Không thiếu output bắt buộc |
+| Failed attempt events | 120 | RetryListener/Micrometer | Observed attempts throwing errors |
+| Actual retry attempts | 95 | Verified attempt instrumentation | Additional attempts actually started |
+| Retry exhausted operations | 6 | Retry policy instrumentation | No attempts remaining |
+| Broker redeliveries | 14 | Middleware metrics | Re-delivered messages |
+| Missing business keys | 0 | SQL reconciliation | No mandatory outputs missing |
 
-Bảng chỉ là **ví dụ giả định**, không phải dữ liệu đo thực hoặc giá trị đảm bảo theo framework. `120 failed attempts` và `95 retry attempts` có thể khác nhau vì một số failures không dẫn tới attempt tiếp theo. `Rollback=75` có thể cao/thấp hơn cả hai tùy kiến trúc.
+This table is a **hypothetical example**, not real measured data or framework-guaranteed values. `120 failed attempts` and `95 retry attempts` can differ because some failures do not lead to a next attempt. `Rollback=75` can be higher or lower than both depending on architecture.
 
-**Không cộng SkipListener events và StepExecution skip count**: đó là hai quan sát của cùng một lớp sự kiện, không phải hai loại item đã bị loại.
+**Never add `SkipListener` events and `StepExecution` skip counts together**: they are two observations of the same class of event, not two distinct groups of discarded items.
 
-## 17. Tỷ lệ skip và retry nên tính thế nào?
+## 17. How Should Skip and Retry Rates Be Calculated?
 
-### Skip rate
+### Skip Rate
 
-Một chỉ số nghiệp vụ lý tưởng là:
+An ideal business metric is:
 
 \[
 \text{Skip rate}
 =
-\frac{\text{số bản ghi logic bị skip}}
-{\text{số bản ghi logic được xem xét}}
+\frac{\text{number of logical records skipped}}
+{\text{number of logical records evaluated}}
 \]
 
-Khi có **tập input định danh được**, hãy tính tử số/mẫu số bằng business keys hoặc quarantine data đã đối soát. Điều đó rõ ràng hơn khi reader có lỗi parse, retry và filter.
+When you have an **identifiable input set**, compute numerator and denominator using business keys or reconciled quarantine data. That stays unambiguous when readers have parse errors, retries, and filters.
 
-Một công thức proxy thường dùng cho Step:
+A common proxy formula for a Step:
 
 \[
 \text{Approx. skip rate}
@@ -753,11 +753,11 @@ Một công thức proxy thường dùng cho Step:
 {\max(1,\text{readCount} + S_{\text{read}})}
 \]
 
-**Cảnh báo:** đây là proxy, không phải tỷ lệ business records unique được bảo đảm. `readSkipCount` có thể là lỗi đọc không tạo item, các reader khác nhau có semantics khác nhau, skip write/process có thể đi qua retry/rollback, và StepExecution counts có thể chứa hành vi phục hồi theo lifecycle.
+**Warning:** this is a proxy, not a guaranteed ratio of unique business records. `readSkipCount` can represent read failures that produced no item, different readers have different semantics, process/write skips may go through retries/rollbacks, and `StepExecution` counts can include lifecycle recovery behavior.
 
-### Retry pressure
+### Retry Pressure
 
-Với instrumentation thực sự đếm attempts bổ sung:
+With instrumentation that truly counts additional attempts:
 
 \[
 \text{Retry pressure}
@@ -766,9 +766,9 @@ Với instrumentation thực sự đếm attempts bổ sung:
 {\max(1,\text{logical operations completed})}
 \]
 
-Nếu một chunk retry nhiều lần, denominator phải là **logical chunk operations** nếu numerator là chunk attempts, không dùng item count nếu chưa chuyển đổi đơn vị.
+If a chunk retries multiple times, the denominator must be **logical chunk operations** when the numerator is chunk attempts—do not use item counts without converting units.
 
-### Failure rate của retry operations
+### Retry Operation Exhaustion Rate
 
 \[
 \text{Exhaustion rate}
@@ -777,76 +777,76 @@ Nếu một chunk retry nhiều lần, denominator phải là **logical chunk op
 {\max(1,\text{retry operations started})}
 \]
 
-Một attempt failure rate cao nhưng exhaustion rate thấp nghĩa là hệ thống có thể đang “sống nhờ retry” — Job chưa fail nhưng latency/cost tăng. Cần điều tra lock, DB pool, broker timeout hoặc downstream throttling.
+A high attempt failure rate paired with a low exhaustion rate means the system may be "surviving on retries"—the Job has not failed yet, but latency and cost are rising. Investigate locks, DB pools, broker timeouts, or downstream throttling.
 
-## 18. Skip limit và error budget nghiệp vụ
+## 18. Skip Limit and Business Error Budget
 
-`skipLimit` là một biện pháp **giới hạn tổn thất dữ liệu được cho phép**, không phải đòn tối ưu throughput.
+`skipLimit` is a **guardrail on permitted data loss**, not a throughput optimization lever.
 
-Ví dụ batch nhập 1.000.000 hóa đơn:
+For example, a batch ingesting 1,000,000 invoices:
 
-- Tối đa 100 record không hợp lệ theo một quy định nghiệp vụ đã được phê duyệt.
-- Mỗi item skip phải được ghi audit với nguồn và mã lỗi.
-- Bất kỳ lỗi DB/infrastructure nào không được tự chuyển thành skip.
-- Báo `COMPLETED` chỉ khi input/output/quarantine được đối soát.
+- At most 100 invalid records per an approved business rule.
+- Every skipped item must be audited with source and error code.
+- Any DB/infrastructure error must never automatically turn into a skip.
+- Report `COMPLETED` only once input, output, and quarantine reconcile.
 
-Đừng đơn giản đặt `skipLimit(10_000)` để job “ít fail hơn”. Nếu một lỗi parser mới làm hàng nghìn record bị skip, job có thể `COMPLETED` mà dữ liệu thực tế không đạt yêu cầu.
+Do not casually set `skipLimit(10_000)` just so the job "fails less often." If a new parser bug causes thousands of records to be skipped, the job might finish `COMPLETED` with unacceptable data quality.
 
-### Absolute limit hay percentage?
+### Absolute Limit or Percentage?
 
-`skipLimit` thường là **ngưỡng tuyệt đối** theo chính sách Step. Một **tỷ lệ** như 0,1% có thể được định nghĩa bổ sung bằng `SkipPolicy` custom hoặc kiểm tra cuối job dựa trên dữ liệu nghiệp vụ, nhưng phải giải quyết mẫu số, concurrency và restart.
+`skipLimit` is typically an **absolute threshold** in Step policy. A **percentage** such as 0.1% can be added via a custom `SkipPolicy` or an end-of-job check over business data, provided you account for denominator, concurrency, and restarts.
 
-Trong partitioning, mỗi worker Step có policy/skip limit riêng; **10 skip cho mỗi partition** không tương đương **10 skip cho toàn Job**. Muốn có global error budget, cần cơ chế điều phối/audit độc lập, không cộng chéo manager và worker rồi tin rằng policy local đã bảo vệ global limit.
+In partitioning, each worker Step has its own policy/skip limit; **10 skips per partition** is not **10 skips for the whole Job**. For a global error budget, you need an independent coordination/audit mechanism rather than summing across manager and workers and assuming local policies protect the global limit.
 
-## 19. Retry budget, backoff và retry storm
+## 19. Retry Budget, Backoff, and Retry Storms
 
-Khi nhiều worker cùng retry database deadlock hoặc HTTP 503, hệ thống có thể tự làm sự cố nghiêm trọng hơn.
+When many workers simultaneously retry a database deadlock or HTTP 503, the system can amplify the outage itself.
 
 ```mermaid
 flowchart LR
-    A["16 worker threads"] --> R["Mỗi worker retry ngay"]
-    R --> DB[("DB / API đang quá tải")]
-    DB --> E["Thêm timeout/deadlock"]
+    A["16 worker threads"] --> R["Each worker retries immediately"]
+    R --> DB[("Overloaded DB / API")]
+    DB --> E["More timeouts/deadlocks"]
     E --> R
-    R --> Q["Latency và queue backlog tăng"]
+    R --> Q["Latency and queue backlog rise"]
 ```
 
-Cần cân nhắc:
+Consider:
 
-- **Retry limit** hữu hạn cho mỗi operation.
-- **Backoff** có giới hạn và **jitter** nếu thư viện/cấu hình hỗ trợ.
-- Phân loại transient/permanent lỗi chính xác.
-- Tổng concurrency, connection pool, broker prefetch/inflight và rate limit.
-- **Timeout budget** của toàn Job/Step/message, không chỉ timeout từng attempt.
-- Circuit breaker/throttle ở tầng thích hợp, tránh nested retry không kiểm soát.
+- A finite **retry limit** per operation.
+- Bounded **backoff** and **jitter** if supported by the library/configuration.
+- Accurate transient vs. permanent error classification.
+- Total concurrency, connection pools, broker prefetch/in-flight limits, and rate limits.
+- A **timeout budget** for the whole Job/Step/message, not just per-attempt timeouts.
+- Circuit breakers/throttling at the proper layer, avoiding uncontrolled nested retries.
 
-**Ví dụ nested retries:** Spring Batch thử lại writer tối đa 3 attempts, HTTP client bên dưới cũng retry 3 attempts, broker lại redeliver 5 lần. Số lần gọi API thực tế có thể lớn hơn con số retryLimit=3 nếu không có phối hợp chính sách. Vì vậy log/metric phải tách **retry tầng Step**, **retry tầng client** và **broker redelivery**.
+**Nested retries example:** Spring Batch retries the writer up to 3 attempts, the underlying HTTP client also retries 3 attempts, and the broker redelivers 5 times. Actual API calls can far exceed `retryLimit=3` without coordinated policies. Therefore, logs and metrics must separate **Step-layer retries**, **client-layer retries**, and **broker redeliveries**.
 
-### Khi nào không nên retry?
+### When Should You NOT Retry?
 
-- Lỗi validation nghiệp vụ cố định mà dữ liệu đầu vào không thay đổi.
-- Thiếu quyền truy cập cố định (HTTP 403) cho tới khi được sửa config/IAM.
-- Query sai cú pháp, schema mismatch hay lỗi serializer.
-- API non-idempotent mà không có idempotency contract.
-- Lỗi do snapshot/partition mapping không nhất quán.
+- Deterministic business validation errors where input data has not changed.
+- Persistent permission failures (HTTP 403) until config/IAM is fixed.
+- Syntax-invalid queries, schema mismatches, or serializer bugs.
+- Non-idempotent APIs lacking an idempotency contract.
+- Errors caused by inconsistent snapshots or partition mappings.
 
-Retry những lỗi này thường chỉ tăng throughput giả (số attempts) và kéo dài thời gian thất bại.
+Retrying these errors usually just inflates fake throughput (attempt counts) and prolongs failure.
 
-## 20. Retry, transaction và tính nguyên tử
+## 20. Retry, Transactions, and Atomicity
 
-Với chunk Step thông thường, writer có thể thực hiện DML trong transaction của chunk. Khi một exception làm rollback, các DML **đang tham gia cùng transaction đó** được hoàn tác.
+In a typical chunk Step, the writer executes DML inside the chunk transaction. When an exception triggers rollback, DML **participating in that same transaction** is rolled back.
 
-Nhưng:
+However:
 
-- API HTTP đã gửi không được JDBC rollback.
-- Broker message ack không tự rollback cùng DB.
-- JobRepository có thể dùng transaction/resource khác writer.
-- Một commit có thể có kết quả không chắc chắn khi connection mất đúng thời điểm.
-- SkipListener/RetryListener xuất metric ngoài transaction không được tự rollback.
+- Sent HTTP API requests are not rolled back by JDBC.
+- Broker message acks do not automatically roll back with the DB.
+- `JobRepository` may use a different transaction/resource than the writer.
+- A commit can have an uncertain outcome if the connection drops at the exact commit moment.
+- Metrics emitted outside the transaction by `SkipListener`/`RetryListener` do not roll back automatically.
 
-Do đó, đếm retry thật không bảo đảm dữ liệu đúng. Hãy thiết kế **idempotent writer**, unique business key, outbox hoặc compensation theo hợp đồng nghiệp vụ.
+Hence, counting actual retries does not guarantee data correctness. Design an **idempotent writer**, unique business keys, outbox, or compensation aligned with business contracts.
 
-### Ví dụ writer có business key
+### Example Writer with a Business Key
 
 ```sql
 CREATE TABLE normalized_orders (
@@ -856,7 +856,7 @@ CREATE TABLE normalized_orders (
     PRIMARY KEY (batch_id, order_id)
 );
 
--- PostgreSQL, phù hợp cho trạng thái hiện tại của cùng batch/version:
+-- PostgreSQL, suitable for the current state of the same batch/version:
 INSERT INTO normalized_orders
     (batch_id, order_id, normalized_amount)
 VALUES (:batchId, :orderId, :amount)
@@ -864,11 +864,11 @@ ON CONFLICT (batch_id, order_id)
 DO UPDATE SET normalized_amount = EXCLUDED.normalized_amount;
 ```
 
-Upsert chỉ idempotent về **row state** khi cùng business operation luôn cho cùng output. Nó không tự giải quyết append-only ledger, cập nhật cộng dồn, versioning và side effects ngoài DB. Nếu input có nhiều version, hãy đưa version vào contract và xử lý update ordering.
+Upsert is only idempotent on **row state** when the same business operation always yields the same output. It does not by itself solve append-only ledgers, cumulative updates, versioning, or external non-DB side effects. If inputs have multiple versions, include version in the contract and handle update ordering.
 
-## 21. Restart: không cộng chỉ số một cách máy móc
+## 21. Restart: Do Not Sum Metrics Mechanically
 
-Khi một `JobInstance` thất bại rồi restart:
+When a `JobInstance` fails and is restarted:
 
 ```text
 JobInstance #41, batchId=B2026-11
@@ -877,49 +877,49 @@ JobExecution #1501 (FAILED)
   StepExecution #7001
   readSkip=3 processSkip=5 writeSkip=1
 
-JobExecution #1510 (COMPLETED sau restart)
+JobExecution #1510 (COMPLETED after restart)
   StepExecution #7050
   readSkip=0 processSkip=2 writeSkip=0
 ```
 
-Không tự kết luận “có 11 business records unique đã bị skip” chỉ bằng cộng `3+5+1+2`. Cùng input có thể đã được xử lý lại, hoặc một số skip đã được ghi nhận/đối soát trong output/quarantine trước đó.
+Do not conclude "11 unique business records were skipped" simply by summing `3+5+1+2`. The same inputs may have been reprocessed, or earlier skips may already have been recorded/reconciled in outputs/quarantine.
 
-### Cần phân biệt ba loại report
+### Distinguish Three Levels of Reporting
 
-1. **Execution-level:** `StepExecution` thuộc một `JobExecution` cụ thể — phù hợp xem lỗi trong một lần chạy.
-2. **JobInstance-level:** nhiều lần JobExecution của cùng JobInstance — cần quy tắc tổng hợp qua restart.
-3. **Business batch-level:** tập record logic của một `batchId/snapshotId` — cần dedupe theo business key hoặc audit/quarantine.
+1. **Execution-level:** `StepExecution` belonging to a specific `JobExecution` — suitable for inspecting errors in one run.
+2. **JobInstance-level:** multiple `JobExecution`s of the same `JobInstance` — requires aggregation rules across restarts.
+3. **Business batch-level:** the logical record set of a `batchId/snapshotId` — requires business-key deduplication or audit/quarantine.
 
-Cùng một số skip count ở metadata có thể được cộng vào dashboard vận hành theo **attempts** nhưng không được tự dịch thành số business records unique đã loại.
+The same metadata skip count can be summed in an operational dashboard by **attempts**, but must never be blindly translated into unique discarded business records.
 
-### Step hoàn tất có thể bị skip khi restart
+### Completed Steps May Be Skipped on Restart
 
-Một `StepExecution` `COMPLETED` có thể không chạy lại trong JobExecution mới. Khi tổng hợp, đừng giả định mỗi Step trong job đều có một row mới ở mọi lần restart. Nếu Step được phép chạy lại bằng `allowStartIfComplete(true)`, cần kiểm tra writer/idempotency và cách report unique counts.
+A `COMPLETED` `StepExecution` may not run again in a new `JobExecution`. When aggregating, do not assume every Step in a job has a new row on every restart. If a Step is allowed to rerun via `allowStartIfComplete(true)`, verify writer idempotency and how unique counts are reported.
 
-## 22. Multi-threaded Step: đếm theo StepExecution, không theo thread
+## 22. Multi-threaded Step: Count by StepExecution, Not by Thread
 
-Một Step chạy nhiều chunk threads thường chia sẻ **một `StepExecution` và context liên quan**. Listener có thể được gọi đồng thời.
+A Step running multiple chunk threads usually shares **one `StepExecution` and its associated context**. Listeners can be invoked concurrently.
 
-### Những vấn đề thường gặp
+### Common Pitfalls
 
-- Dùng `int retryCount` field trong singleton listener rồi `retryCount++` là **race condition**.
-- Dùng một `HashMap<Exception, Integer>` mutable không synchronized để thống kê stage có thể mất cập nhật.
-- `ThreadLocal` không được dọn có thể làm thread pool tái sử dụng nhầm trạng thái giữa item/chunk.
-- Lấy thread name làm business identity để dedupe có thể sai khi retry/migration.
-- Shared stateful reader có thể cho checkpoint sai khi các chunk commit đảo thứ tự.
+- Using an `int retryCount` field on a singleton listener with `retryCount++` is a **race condition**.
+- Using an unsynchronized mutable `HashMap<Exception, Integer>` to track stages can lose updates.
+- Uncleaned `ThreadLocal` values can cause pooled threads to reuse stale state across items/chunks.
+- Using thread names as business identity for deduplication breaks on retry/migration.
+- A shared stateful reader can produce wrong checkpoints when chunks commit out of order.
 
-### Chọn công cụ theo mục đích
+### Choose the Right Tool for the Purpose
 
-- `StepExecution` counters: dùng framework làm nguồn tổng hợp theo execution.
-- Micrometer `Counter`: thread-safe cho **event observations** theo implementation registry.
-- Nếu cần histogram/detail theo partition/item: lưu **event/audit bền vững** bằng business key và transaction phù hợp, không dùng biến toàn cục/ThreadLocal thay kho dữ liệu.
-- Không ghi toàn bộ list lỗi vào `ExecutionContext`: state lớn, tranh chấp, tốn serialize mỗi checkpoint.
+- `StepExecution` counters: let the framework serve as the per-execution aggregator.
+- Micrometer `Counter`: thread-safe for **event observations** per registry implementation.
+- If you need per-partition/per-item histograms or details: persist **durable events/audits** with business keys and proper transactions, rather than using globals/`ThreadLocal` as a data store.
+- Do not store full error lists in `ExecutionContext`: bloated state, contention, and heavy serialization on every checkpoint.
 
-**SkipListener và RetryListener cũng có thể được gọi từ nhiều worker threads** khi được dùng với Step đa luồng. Implementation phải stateless hoặc bảo vệ mutable state đúng; `MeterRegistry` quản lý counters tốt hơn một bộ đếm `long` tự tăng không đồng bộ.
+**`SkipListener` and `RetryListener` can also be invoked from multiple worker threads** in a multi-threaded Step. Implementations must be stateless or properly guard mutable state; `MeterRegistry` manages counters far better than an unsynchronized `long` increment.
 
-## 23. Local partitioning: đừng double count manager và workers
+## 23. Local Partitioning: Do Not Double-Count Manager and Workers
 
-Trong partitioning, manager tạo nhiều worker `StepExecution`. Mỗi worker thường có skip counters riêng; manager có thể tổng hợp các `StepContribution`/`StepExecution` thông qua partition aggregation.
+In partitioning, the manager creates multiple worker `StepExecution`s. Each worker normally has its own skip counters; the manager may aggregate `StepContribution`/`StepExecution` values via partition aggregation.
 
 ```mermaid
 flowchart TB
@@ -930,42 +930,42 @@ flowchart TB
     A --> AG["Partition aggregator / manager"]
     B --> AG
     C --> AG
-    AG --> MET["Báo cáo theo execution\ntránh double count"]
+    AG --> MET["Report per execution\navoid double-counting"]
 ```
 
-Nếu report lấy **cả counters của worker StepExecutions** và counters đã **aggregate lên manager**, có thể đếm cùng skip hai lần.
+If a report pulls **both the worker `StepExecution` counters** and the **manager's aggregated counters**, the same skips can be counted twice.
 
-### Chiến lược tổng hợp phù hợp
+### Proper Aggregation Strategy
 
-- Chọn **một nguồn dữ liệu**: báo cáo từ từng worker StepExecution rồi sum, hoặc dùng kết quả aggregate của manager **khi xác nhận nó tương ứng đúng worker set**.
-- Gắn `JobInstanceId`, `JobExecutionId`, Step name và partition name trong logs/metadata queries.
-- Khi restart, đối chiếu worker StepExecution cũ/mới; không giả định worker retry làm mất event metrics từ lần trước.
-- Đối soát quarantine theo business key/snapshot để biết số record unique bị loại.
-- Nếu cần global skip budget, đặt ở tầng điều phối có chính sách rõ, không tin skipLimit local của mỗi worker là global threshold.
+- Pick **one data source**: report from each worker `StepExecution` and sum them, or use the manager's aggregated result **once verified to match the exact worker set**.
+- Include `JobInstanceId`, `JobExecutionId`, Step name, and partition name in logs and metadata queries.
+- On restart, reconcile old/new worker `StepExecution`s; do not assume worker retries erase event metrics from the previous run.
+- Reconcile quarantine by business key/snapshot to find unique excluded records.
+- If a global skip budget is required, enforce it at the coordination layer with explicit policy—do not rely on each worker's local `skipLimit` as a global threshold.
 
-### Phân biệt gridSize và số worker thật
+### Distinguishing gridSize from True Worker Count
 
-`gridSize` là một đầu vào/cơ chế của partition splitting, không nhất thiết bằng số thread chạy đồng thời. Tăng `gridSize` có thể tạo nhiều StepExecutions và metric rows, còn throughput chịu giới hạn của thread pool, DB connection pool và data skew. Đặt ngưỡng alert trên tỷ lệ lỗi **theo logical workload** thay vì số partition tùy tiện.
+`gridSize` is an input/hint to partition splitting, not necessarily the number of concurrently running threads. Increasing `gridSize` can create more `StepExecution`s and metadata rows, while throughput stays bounded by thread pools, DB connection pools, and data skew. Set alert thresholds on error rates **per logical workload** rather than arbitrary partition counts.
 
-## 24. Remote partitioning: counters thuộc worker Step
+## 24. Remote Partitioning: Counters Belong to the Worker Step
 
-Trong remote partitioning, worker JVM có thể chạy một worker StepExecution đầy đủ. Các skip counters được ghi trong worker StepExecution và có thể được manager tổng hợp, tùy kiến trúc JobRepository/response.
+In remote partitioning, worker JVMs can run a full worker `StepExecution`. Skip counters are recorded in the worker `StepExecution` and may be aggregated by the manager, depending on the `JobRepository`/response architecture.
 
-Cần xác minh:
+Verify that:
 
-1. Manager/worker dùng metadata protocol/JobRepository tương thích.
-2. `StepExecutionId` trong request trỏ đúng worker execution.
-3. Reply/ack/redelivery không tạo việc chạy lặp sai trên cùng work identity.
-4. Metric exporter của worker không biến mất dữ liệu khi worker bị kill.
-5. Tổng skip count theo job không cộng cả manager aggregate và các workers.
-6. Fault-tolerant policy được áp ở **worker Step** khi processor/writer ở worker.
-7. Replay sau restart được đối soát theo input snapshot và business key.
+1. Manager and workers use a compatible metadata protocol/`JobRepository`.
+2. `StepExecutionId` in the request points to the right worker execution.
+3. Replies/acks/redeliveries do not trigger duplicate runs on the same work identity.
+4. Worker metric exporters do not lose data when a worker is killed.
+5. Job-wide skip totals do not sum both manager aggregates and workers.
+6. Fault-tolerant policies are applied on the **worker Step** when processors/writers run on workers.
+7. Replays after restart reconcile against the input snapshot and business keys.
 
-**Không dùng broker message ID làm khóa unique record bị skip.** Một business item có thể xuất hiện trong message khác khi manager republish/restart.
+**Never use a broker message ID as the unique key for a skipped record.** One business item can appear in a different message when the manager republishes or restarts.
 
-## 25. Remote chunking: metrics của manager và worker khác nhau
+## 25. Remote Chunking: Manager and Worker Metrics Differ
 
-Remote chunking thường có **manager reader**, đóng gói `ChunkRequest` và gửi tới remote worker có processor/writer. Worker handler không mặc định có một worker StepExecution độc lập, vì vậy **không được giả định worker `StepExecution.getProcessSkipCount()` luôn tồn tại như trong remote partitioning**.
+Remote chunking usually has a **manager reader** packaging `ChunkRequest`s and sending them to remote workers running processors/writers. A worker handler does not automatically own an independent worker `StepExecution`, so **do not assume worker `StepExecution.getProcessSkipCount()` exists as it does in remote partitioning**.
 
 ```mermaid
 flowchart LR
@@ -974,115 +974,115 @@ flowchart LR
     W --> DB[("Worker DB")]
     W --> R[("Reply broker")]
     R --> M
-    W --> OBS["Worker retry/skip/error metrics\ninstrument theo handler"]
+    W --> OBS["Worker retry/skip/error metrics\ninstrumented at handler"]
 ```
 
-Cần tách:
+Separate:
 
-- Manager `StepExecution` metrics và các `StepContribution` được framework ghi nhận qua request/reply protocol.
-- Worker handler telemetry: số request nhận, process/write attempt failures, retry mechanism nếu đã cấu hình riêng, số callback skip nếu framework có policy phù hợp.
-- Broker metrics: redelivery, DLQ, queue lag, reply timeouts.
-- Business reconciliation: output đã commit và input chưa được xử lý.
+- Manager `StepExecution` metrics and `StepContribution`s recorded by the framework via the request/reply protocol.
+- Worker handler telemetry: requests received, process/write attempt failures, retry mechanism if configured separately, and skip callbacks if the framework policy applies.
+- Broker metrics: redeliveries, DLQ, queue lag, reply timeouts.
+- Business reconciliation: committed outputs and unprocessed inputs.
 
-Một broker redelivery có thể khiến worker xử lý lại request đã commit, nhưng không phải `StepExecution.retryCount`. Nếu manager không nhận response, Skip/Retry telemetry phía worker và metadata phía manager có thể **không khớp** dù mỗi bên ghi đúng những gì nhìn thấy.
+A broker redelivery can make a worker reprocess an already-committed request, yet that is not `StepExecution.retryCount`. If the manager misses a response, worker-side skip/retry telemetry and manager-side metadata can **diverge** even though each side accurately recorded what it saw.
 
-### Transaction worker là trách nhiệm riêng
+### Worker Transactions Are a Separate Responsibility
 
-Manager transaction không tự đi theo message sang JVM worker. Nếu cần all-or-none write cho mỗi request, worker phải được cấu hình transaction phù hợp; và nếu handler **trả failed response mà không ném exception**, cần quyết định rollback policy rõ. Tất cả điều này ảnh hưởng tới việc **đếm thành công/skip/retry**.
+The manager's transaction does not automatically travel with the message to a worker JVM. If all-or-nothing writes per request are needed, the worker must configure appropriate transactions; and if the handler **returns a failed response without throwing an exception**, decide on rollback behavior explicitly. All of this affects **how successes, skips, and retries are counted**.
 
-## 26. Metric naming cho dashboard ở quy mô lớn
+## 26. Metric Naming for Large-Scale Dashboards
 
-Một dashboard thực tế có thể chia bốn vùng:
+A practical dashboard can be divided into four areas:
 
-| Nhóm dashboard | Chỉ số | Câu hỏi điều tra |
+| Dashboard group | Metrics | Investigation questions |
 | --- | --- | --- |
-| **Result quality** | Read/process/write skips, skip rate, quarantine count | Bao nhiêu input bị loại? Có vượt policy không? |
-| **Resilience** | Failed attempts, actual retries, exhaustion, rollback | Hệ thống đang phục hồi hay bão hòa? |
-| **Throughput** | Committed output items/s, chunk duration, DB commit latency | Tăng worker có thật sự tăng throughput? |
-| **Distributed delivery** | Queue lag, redelivery, duplicate reply, DLQ | Có message bị gửi lại/mất response không? |
+| **Result quality** | Read/process/write skips, skip rate, quarantine count | How much input was rejected? Does it exceed policy? |
+| **Resilience** | Failed attempts, actual retries, exhaustion, rollbacks | Is the system recovering or saturating? |
+| **Throughput** | Committed output items/s, chunk duration, DB commit latency | Did adding workers actually increase throughput? |
+| **Distributed delivery** | Queue lag, redelivery, duplicate replies, DLQ | Are messages being redelivered or replies lost? |
 
-Đừng chọn metric lớn nhất làm KPI duy nhất. **Tỷ lệ retry cao nhưng throughput vẫn đạt** có thể báo sớm DB contention sắp gây sự cố. **Skip cao nhưng job COMPLETED** có thể nghĩa là mất dữ liệu nghiệp vụ. **Rollback cao nhưng retry thấp** có thể do writer transaction lỗi chưa được classify.
+Do not pick the biggest number as a sole KPI. **High retry rate while throughput still holds** can be an early warning of DB contention about to cause an outage. **High skips while the job is COMPLETED** may mean silent business data loss. **High rollbacks with low retries** may point to unclassified writer transaction failures.
 
-### Một số truy vấn PromQL minh họa
+### Illustrative PromQL Queries
 
-Nếu application đã export các counters tự định nghĩa ở dạng Prometheus:
+If the application exports custom counters in Prometheus format:
 
 ```promql
-# Số skip callbacks/s trong 5 phút, tổng các worker,
-# theo step logic và phase.
+# Skip callbacks/s over 5 minutes, summed across workers,
+# grouped by logical step and phase.
 sum by (step, phase) (
   rate(batch_item_skip_event_total[5m])
 )
 ```
 
 ```promql
-# Số failed attempt events/s, KHÔNG phải retry attempts/s.
+# Failed attempt events/s, NOT retry attempts/s.
 sum by (step, error_group) (
   rate(batch_item_attempt_failure_total[5m])
 )
 ```
 
 ```promql
-# Chỉ đúng nếu bạn tự instrument actual retry attempts.
+# Valid only if you explicitly instrument actual retry attempts.
 sum by (step) (
   rate(batch_item_retry_attempt_total[5m])
 )
 ```
 
-Tên Prometheus ở trên là **ví dụ từ naming convention của ứng dụng**, không phải tên mặc định được Spring Batch bảo đảm. Nếu Micrometer registry/exporter map tên thành mẫu khác, sửa query theo endpoint metrics thực, không tạo dashboard với tên giả.
+The Prometheus names above are **examples from an application naming convention**, not default names guaranteed by Spring Batch. If your Micrometer registry/exporter maps names differently, adapt queries to the live metrics endpoint instead of building dashboards with guessed names.
 
-### Kỹ thuật tránh cảnh báo giả
+### Techniques to Avoid False Alerts
 
-- Dùng `rate`/`increase` cho counter thay vì lấy giá trị absolute từ pod vừa restart.
-- Đánh giá mức tải (logical records processed) để tránh alert skip rate tăng khi chỉ có vài item.
-- Nhóm nhiều worker theo Step logic, không tag item IDs.
-- Phân loại lỗi transient vs validation vs source-corruption.
-- Kết hợp alert latency/queue lag với retry failures để tìm bottleneck.
-- Với skip nhiều, kiểm tra downstream quality/reconciliation chứ không chỉ tăng skip limit.
+- Use `rate`/`increase` for counters rather than raw absolute values from newly restarted pods.
+- Account for volume (logical records processed) to avoid firing skip-rate alerts when only a handful of items ran.
+- Group multiple workers by logical Step instead of tagging item IDs.
+- Classify errors into transient vs. validation vs. source-corruption.
+- Correlate latency/queue-lag alerts with retry failures to find bottlenecks.
+- When skips spike, check downstream quality/reconciliation rather than merely bumping the skip limit.
 
-## 27. Alert thresholds theo mục tiêu nghiệp vụ
+## 27. Alert Thresholds Aligned with Business Goals
 
-Một ví dụ chính sách (không phải mặc định Spring Batch):
+An example policy (not a Spring Batch default):
 
-| Điều kiện | Mức xử lý gợi ý | Vì sao |
+| Condition | Suggested action level | Why |
 | --- | --- | --- |
-| Skip validation tăng nhẹ nhưng dưới ngưỡng đã phê duyệt | Cảnh báo theo report | Có thể là data quality issue |
-| Skip rate vượt error budget của batch | Dừng/pause/publish gate theo policy | Ngăn hoàn tất dữ liệu không đạt chuẩn |
-| Retry attempt failures tăng liên tục | Điều tra transient bottleneck | DB/API contention hoặc mạng yếu |
-| Retry exhausted > 0 trong pipeline bắt buộc | Alert ưu tiên cao | Công việc không phục hồi được |
-| RollbackCount tăng cùng DB lock waits | Điều chỉnh concurrency/SQL | Tăng worker có thể tệ hơn |
-| Remote redelivery tăng sau commit | Điều tra reply/ack và idempotency | Dữ liệu có thể bị xử lý lại |
-| Step COMPLETED nhưng quarantine chưa đối soát | Chưa cho downstream publish | Trạng thái framework không đủ xác nhận dữ liệu |
+| Validation skips rise slightly but remain below approved limit | Report-level warning | Possible data quality issue |
+| Skip rate exceeds batch error budget | Stop/pause/publish gate per policy | Prevent completing sub-standard data |
+| Retry attempt failures rise continuously | Investigate transient bottleneck | DB/API contention or network degradation |
+| Retry exhausted > 0 in a mandatory pipeline | High-priority alert | Work could not recover |
+| `RollbackCount` rises alongside DB lock waits | Tune concurrency/SQL | Adding workers may worsen contention |
+| Remote redeliveries rise after commit | Investigate replies/acks and idempotency | Data may be getting reprocessed |
+| Step `COMPLETED` but quarantine unreconciled | Block downstream publish | Framework status alone cannot validate data |
 
-Ngưỡng thực phải dựa trên loại pipeline, hợp đồng dữ liệu và baseline. Không đưa ra “1% skip là bình thường” cho tất cả hệ thống, đặc biệt với dữ liệu thanh toán/tài chính hoặc regulatory jobs.
+Actual thresholds must reflect pipeline type, data contracts, and baselines. Never apply "1% skips is normal" across all systems—especially payment/financial data or regulatory jobs.
 
-**Khác biệt giữa alert và policy:** alert là tín hiệu quan sát có thể đến muộn; `skipLimit`/`SkipPolicy` là quy tắc tại runtime Step. Một global error budget giữa nhiều partitions cần điều phối riêng nếu muốn fail đúng thời điểm, không thể chỉ dựa vào Grafana alert.
+**Difference between alerts and policy:** alerts are observational signals that can arrive late; `skipLimit`/`SkipPolicy` are runtime rules inside the Step. A global error budget across partitions needs explicit coordination to fail at the right moment—you cannot rely solely on Grafana alerts.
 
-## 28. Fault injection: chứng minh các counter tăng đúng
+## 28. Fault Injection: Proving Counters Increment Correctly
 
-Kiểm thử cần dùng **JobRepository bền vững** và writer/transaction gần production. Unit test một listener không chứng minh Step skipCount đã commit đúng.
+Tests should use a **durable `JobRepository`** and production-like writers/transactions. Unit testing a listener alone does not prove Step `skipCount` committed properly.
 
-| Test | Lỗi chủ động | Kết quả cần xác minh |
+| Test | Injected fault | Expected outcome to verify |
 | --- | --- | --- |
-| Read skip | Dòng CSV không parse được; policy cho skip | `readSkipCount` tăng, item tốt vẫn được xử lý |
-| Process skip | Processor ném `InvalidOrderException` | `processSkipCount` tăng; output thiếu đúng item đã reject |
-| Write skip | Writer ném lỗi item-specific skippable | `writeSkipCount` tăng theo recovery path, không ghi side effect lặp |
-| Filter | Processor trả `null` | `filterCount` tăng, skipCount không tăng vì filter |
-| Retry thành công | Processor/writer lỗi transient vài lần rồi thành công | Actual attempts > 1, skipCount=0 |
-| Retry exhausted | Lỗi transient kéo dài quá budget | Step fail/skip theo policy; event metrics phân biệt terminal attempt |
-| SkipLimit vượt ngưỡng | Lỗi skippable nhiều hơn `skipLimit` | Step chuyển fail theo policy |
-| DB rollback | Writer ném lỗi sau DML trong chunk | Output cùng transaction rollback; không suy rollback=retry |
-| Crash trước metadata commit | Kill JVM giữa chunk | Event metrics có thể lệch persisted Step counters |
-| Restart cùng JobInstance | Fail rồi restart cùng identifying params | Report phân biệt StepExecution cũ/mới; output đúng |
-| Multi-threaded step | Cho chunk B commit trước A | Counter vẫn quan sát đúng execution, kiểm restart/data loss |
-| Partitioning | Worker A/B có skip khác nhau | Sum workers hoặc manager, không đếm đôi |
-| Remote chunking | Worker commit rồi reply timeout | Redelivery không nhân đôi business effect |
-| Serializer/reader upgrade | Dùng context cũ trên code mới | Không khôi phục sai vị trí rồi làm skip tăng giả |
-| Broker poison message | Message lặp lỗi vô hạn | Retry budget/DLQ/alert, không retry storm |
+| Read skip | Unparseable CSV line; policy allows skip | `readSkipCount` increments, good items still process |
+| Process skip | Processor throws `InvalidOrderException` | `processSkipCount` increments; output omits exact rejected item |
+| Write skip | Writer throws item-specific skippable error | `writeSkipCount` increments per recovery path, no duplicate side effects |
+| Filter | Processor returns `null` | `filterCount` increments, `skipCount` does not increment for filters |
+| Retry succeeds | Processor/writer fails transiently a few times then succeeds | Actual attempts > 1, `skipCount=0` |
+| Retry exhausted | Transient error persists beyond budget | Step fails/skips per policy; event metrics distinguish terminal attempt |
+| `SkipLimit` exceeded | More skippable errors than `skipLimit` | Step fails per policy |
+| DB rollback | Writer throws after DML in chunk | Output in same transaction rolls back; do not equate rollback=retry |
+| Crash before metadata commit | Kill JVM mid-chunk | Event metrics may diverge from persisted Step counters |
+| Restart same `JobInstance` | Fail then restart with same identifying params | Report separates old/new `StepExecution`s; output is accurate |
+| Multi-threaded step | Let chunk B commit before A | Counters still track the execution accurately; check restart/data loss |
+| Partitioning | Worker A/B have different skips | Sum workers or manager, do not double-count |
+| Remote chunking | Worker commits then reply times out | Redelivery does not double business effects |
+| Serializer/reader upgrade | Load old context on new code | Does not restore wrong position and cause spurious skips |
+| Broker poison message | Message fails infinitely | Retry budget/DLQ/alert triggers, no retry storm |
 
-### Một bộ số liệu test dễ kiểm
+### An Easy-to-Check Test Dataset
 
-Giả định pipeline đơn giản, đầu vào bất biến và không có lỗi transaction khác:
+Assuming a simple pipeline, immutable input, and no other transaction errors:
 
 ```text
 Input logical records: 100
@@ -1095,18 +1095,18 @@ Expected valid outputs: 89
 
 Total skip count = 2 + 3 + 1 = 6
 Total filter count = 5
-Retry attempts = tùy lỗi transient được inject (đo riêng)
+Retry attempts = depends on injected transient errors (measured separately)
 ```
 
-Ở ví dụ này, 98 valid reads − 3 process skips − 5 filters − 1 write skip = **89 outputs**. Nếu test có retry/rollback hoặc parser có các hành vi khác, cần đối chiếu semantics framework thay vì chỉ tính số học.
+In this example, 98 valid reads − 3 process skips − 5 filters − 1 write skip = **89 outputs**. If the test includes retries/rollbacks or different parser behavior, verify against framework semantics rather than pure arithmetic.
 
-### Kiểm thử trạng thái trước/sau restart
+### Testing Pre- and Post-Restart State
 
-Chạy job lần đầu đến `FAILED`, lấy `StepExecution` đã persist bằng `JobExplorer`. Sau đó restart cùng `JobInstance`, lấy StepExecution mới và các counters mới. **Đừng cộng cả hai rồi gọi là số record unique bị skip**, trừ khi đã có dedupe/quarantine chứng minh.
+Run the job initially until `FAILED` and fetch the persisted `StepExecution` via `JobExplorer`. Then restart the same `JobInstance` and fetch the new `StepExecution` and new counters. **Do not add both together and call it unique skipped records**, unless deduplication/quarantine proves it.
 
-## 29. Unit test ngữ nghĩa SkipListener và metrics
+## 29. Unit Testing SkipListener and Metrics Semantics
 
-Unit test listener giúp xác nhận sự kiện bị gắn đúng phase và không bị mất thread-safe counter updates.
+Unit testing the listener confirms events receive the right phase tag and thread-safe counter updates are not lost.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1145,11 +1145,11 @@ class SkipEventMetricsListenerTest {
 }
 ```
 
-`InvalidOrderException` là exception nghiệp vụ do ứng dụng định nghĩa. Test trên chỉ kiểm listener/Micrometer **trong RAM**; không chứng minh Spring Batch quyết định skip các lỗi này, không kiểm `skipLimit`, không kiểm `JobRepository` persist counters hoặc rollback.
+`InvalidOrderException` is an application-defined business exception. This test checks the listener/Micrometer **in memory only**; it does not verify Spring Batch skip decisions, `skipLimit`, `JobRepository` counter persistence, or rollbacks.
 
-### Test thực tế cho retry count
+### Realistic Unit Test for Retry Counts
 
-Một unit test đúng nên instrument **số lần thực thi callback**:
+A proper unit test should instrument **callback invocation counts**:
 
 ```text
 Case A: fail -> success
@@ -1173,11 +1173,11 @@ Case D: nonretryable fails immediately
   actual retries      = 0
 ```
 
-Cần test ở **cùng retry engine được Step sử dụng**, không thay bằng một `RetryTemplate` riêng rồi coi semantics tương đồng nếu chưa có bằng chứng.
+Test against **the same retry engine used by the Step**, rather than substituting a standalone `RetryTemplate` and assuming identical semantics without evidence.
 
-## 30. Quarantine/audit cho item bị skip
+## 30. Quarantine/Audit for Skipped Items
 
-Để biết những bản ghi nào đã bị bỏ qua (thay vì chỉ tổng skip), có thể lưu audit vào bảng có khóa bền vững.
+To know which exact records were skipped (instead of just a skip total), persist an audit record in a durably keyed table.
 
 ```sql
 CREATE TABLE batch_skipped_items (
@@ -1191,7 +1191,7 @@ CREATE TABLE batch_skipped_items (
 );
 ```
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 INSERT INTO batch_skipped_items
@@ -1202,15 +1202,15 @@ ON CONFLICT (batch_id, item_key, phase, reason_code)
 DO NOTHING;
 ```
 
-**Thiết kế này chỉ là ví dụ**: khóa unique phải phản ánh đúng ý nghĩa “cùng skip” theo nghiệp vụ và phiên bản. Nếu cùng item có thể bị skip vì nhiều lỗi khác nhau trong các lần thử, xác định rõ có muốn lưu từng lý do hay chỉ trạng thái cuối.
+**This design is an example only**: the unique key must reflect what "same skip" means for your business domain and versioning. If the same item can fail with different errors across attempts, decide explicitly whether to record each reason or only the final state.
 
-- Với read skip, cần file+line/record locator ổn định nếu chưa có business key.
-- Nếu bảng audit và output cùng DB transaction, có thể đưa audit vào transaction để nhất quán khi commit.
-- Nếu audit nằm ở broker/API/DB khác, không tự có atomicity; cân nhắc outbox và dedupe.
-- Không lưu nguyên raw input, credential hoặc exception message nhạy cảm.
-- Có retention và quyền truy cập phù hợp; quarantine không phải metadata `ExecutionContext`.
+- For read skips, use a stable file+line/record locator if no business key is available yet.
+- If the audit table shares the output DB transaction, include audit writes in that transaction for commit consistency.
+- If the audit store is on another broker/API/DB, atomicity is not automatic; consider outbox and deduplication.
+- Never store raw inputs, credentials, or sensitive exception messages.
+- Enforce appropriate retention and access controls; quarantine is not `ExecutionContext` metadata.
 
-Một truy vấn số bản ghi lỗi unique theo policy:
+A query for unique failing records by policy:
 
 ```sql
 SELECT phase, COUNT(*) AS unique_skipped_records
@@ -1219,15 +1219,15 @@ WHERE batch_id = :batchId
 GROUP BY phase;
 ```
 
-Đây là **business audit count**, không nhất thiết bằng StepExecution skipCount qua mọi lần retry/restart. Hai chỉ số trả lời câu hỏi khác nhau.
+This is a **business audit count**, not necessarily equal to `StepExecution` `skipCount` across retries/restarts. The two metrics answer different questions.
 
-## 31. Đối soát business output sau skip/retry
+## 31. Reconciling Business Output After Skip/Retry
 
-Giả sử input và output có business key `(batch_id, order_id)`. Kiểm tra thiếu/thừa:
+Suppose input and output share the business key `(batch_id, order_id)`. Check for missing/extra records:
 
 ```sql
--- Input thiếu output: cần loại trừ các khóa skip/filter
--- theo chính sách nghiệp vụ để biết thiếu bất thường.
+-- Inputs missing output: exclude keys skipped/filtered
+-- per business policy to find unexpected gaps.
 SELECT s.id
 FROM staging_orders s
 LEFT JOIN normalized_orders o
@@ -1236,7 +1236,7 @@ LEFT JOIN normalized_orders o
 WHERE s.batch_id = :batchId
   AND o.order_id IS NULL;
 
--- Output không thuộc input snapshot.
+-- Outputs not belonging to the input snapshot.
 SELECT o.order_id
 FROM normalized_orders o
 LEFT JOIN staging_orders s
@@ -1245,116 +1245,116 @@ LEFT JOIN staging_orders s
 WHERE o.batch_id = :batchId
   AND s.id IS NULL;
 
--- Tổng số và tổng tiền đã ghi.
+-- Total count and total amount written.
 SELECT COUNT(*) AS output_count,
        SUM(normalized_amount) AS amount_sum
 FROM normalized_orders
 WHERE batch_id = :batchId;
 ```
 
-Nếu processor filter 5 item, skip 6 item, phải so sánh output với **input expected sau filter/skip policy**, không chỉ số input ban đầu. Nếu snapshot thay đổi, phép đối soát trên bảng hiện tại có thể sai; cần dùng cùng snapshot/version đã chốt.
+If the processor filtered 5 items and skipped 6 items, compare output against the **expected input after filter/skip policy**, not just the raw initial input count. If the snapshot mutates, reconciling against live tables can mislead; always pin to the locked snapshot/version.
 
-Cần làm rõ external side effects: nếu mỗi item gửi email/HTTP request, số `writeCount` hoặc `skipCount` không cho biết bên nhận đã nhận mấy lần. Dùng business idempotency keys hoặc outbox/acknowledgement contract.
+Clarify external side effects: if each item sends an email or HTTP request, `writeCount` or `skipCount` does not tell you how many times the receiver processed it. Use business idempotency keys or an outbox/acknowledgement contract.
 
-## 32. Runbook: skip tăng đột biến hoặc retry storm
+## 32. Runbook: Sudden Skip Spike or Retry Storm
 
-1. **Xác định JobInstance/JobExecution/StepExecution** và Step logic, trạng thái hiện tại, tỷ lệ thành công.
-2. **Đọc `JobExplorer`** để lấy skip counts theo read/process/write và rollback/commit, không dựa một biểu đồ Counter tổng.
-3. **So sánh retry telemetry**: failed attempts, actual retries, exhausted ops, cùng broker redelivery nếu phân tán.
-4. **Phân loại lỗi**: validation/data quality, parse/encoding, DB deadlock, connection, HTTP throttling, serializer/context hay logic regression.
-5. **Xác minh thời điểm và snapshot**: lỗi bắt đầu sau deploy/version input thay đổi hay sau tăng concurrency?
-6. **Rà soát fault-tolerant policy**: skipLimit/retryLimit/skipable/retryable, có classifier quá rộng không?
-7. **Đánh giá tải hạ tầng**: DB lock wait, connection pool pending, CPU, heap/GC, queue lag, downstream rate limit.
-8. **Không tăng vô hạn retry/skip limit** khi nguyên nhân chưa rõ. Giảm concurrency/throttle nếu đang tạo retry storm.
-9. **Kiểm tra output đã commit** và tập item bị skip/quarantine. Đặc biệt cảnh giác HTTP side effects và commit không chắc chắn.
-10. **Khắc phục nguyên nhân**: sửa dữ liệu/validator/SQL/index/timeout/backoff/partition plan, dùng rollback/migration theo runbook.
-11. **Restart/replay có kiểm soát** cùng JobInstance khi thích hợp; writer phải idempotent.
-12. **Đối soát cuối** theo business key/checksum và chỉ publish downstream khi chất lượng dữ liệu được phê duyệt.
+1. **Identify `JobInstance`/`JobExecution`/`StepExecution`** and logical Step, current status, and success rate.
+2. **Query `JobExplorer`** for read/process/write skip counts and rollbacks/commits rather than relying on a single aggregate Counter chart.
+3. **Compare retry telemetry**: failed attempts, actual retries, exhausted ops, plus broker redeliveries if distributed.
+4. **Classify failures**: validation/data quality, parse/encoding, DB deadlock, connection, HTTP throttling, serializer/context, or logic regression.
+5. **Check timing and snapshot**: did errors begin after a deployment, input version change, or concurrency increase?
+6. **Review fault-tolerant policy**: `skipLimit`/`retryLimit`/skippable/retryable—is any classifier overly broad?
+7. **Assess infrastructure load**: DB lock waits, connection pool pending threads, CPU, heap/GC, queue lag, downstream rate limits.
+8. **Do not raise retry/skip limits indefinitely** while root cause is unknown. Reduce concurrency/throttle if fueling a retry storm.
+9. **Inspect committed output** and skipped/quarantined items. Watch out especially for HTTP side effects and uncertain commits.
+10. **Fix root cause**: repair data, validator, SQL/indexes, timeouts, backoff, or partition plan; run rollback/migration per runbook.
+11. **Controlled restart/replay** on the same `JobInstance` when appropriate; writer must be idempotent.
+12. **Final reconciliation** by business key/checksum, and publish downstream only once data quality is approved.
 
-### Phân biệt hai tình huống phổ biến
+### Distinguishing Two Common Scenarios
 
-**A. Skip tăng, retry thấp:** thường gợi ý dữ liệu đầu vào lỗi định dạng/nghiệp vụ hoặc policy skip không đúng. Ưu tiên kiểm tra parser, validation và quality gate.
+**A. High skips, low retries:** usually points to malformed/invalid input data or misconfigured skip policy. Prioritize checking parsers, validation, and quality gates.
 
-**B. Retry/rollback tăng, skip thấp:** thường gợi ý hạ tầng tạm thời, contention/timeout, downstream overload. Ưu tiên đo transaction latency, DB pool/lock và broker, không tăng skip limit.
+**B. High retries/rollbacks, low skips:** usually points to transient infrastructure issues, contention/timeouts, or downstream overload. Prioritize measuring transaction latency, DB pools/locks, and brokers—do not raise skip limits.
 
-Đây chỉ là **tín hiệu điều tra**, không phải chẩn đoán chắc chắn; một lỗi duy nhất có thể kích hoạt cả hai tùy policy.
+These are **investigative signals**, not definitive diagnoses; a single root error can trigger both depending on policy.
 
-## 33. Anti-pattern và cách sửa
+## 33. Anti-Patterns and Fixes
 
-| Anti-pattern | Vì sao sai | Cách phù hợp |
+| Anti-pattern | Why it is wrong | Proper approach |
 | --- | --- | --- |
-| `retryCount = rollbackCount` | Rollback có nhiều nguyên nhân | Instrument retry engine riêng |
-| `retryCount = onError callbacks` | Terminal failure không có retry tiếp | Đặt tên attempt failures hoặc đo actual retry start |
-| `skipCount = filterCount + skipCount` | Filter không phải lỗi skip | Báo riêng filter |
-| Đọc skip count từ pod Counter sau restart | Counter in-memory reset/không cùng metadata | JobExplorer + business audit |
-| Cộng manager aggregate và worker counters | Double count partition skips | Chọn một nguồn report |
-| Cộng các execution rồi gọi là unique records | Retry/restart có thể xử lý lại cùng key | Dedupe theo business key |
-| `skip(Exception.class)` | Lỗi DB có thể bị bỏ như lỗi dữ liệu | Classify cụ thể, hạn chế |
-| `retry(Exception.class)` không giới hạn | Poison items, retry storm | Budget/backoff/exhaustion alert |
-| Không xét stage của skip | Không biết parser, processor hay writer lỗi | Phân tích read/process/write riêng |
-| Gắn item ID vào Micrometer tags | High cardinality và rò thông tin | Log/audit có kiểm soát |
-| Ghi danh sách lỗi lớn trong ExecutionContext | Metadata phình, restart chậm | Quarantine table/object store |
-| Tin `StepExecution.COMPLETED` là dữ liệu đúng | Skip có thể được phép, side effect sai | Business reconciliation |
-| Coi broker redelivery là item retry | Khác đơn vị và lifecycle | Metrics separate + idempotency |
-| Tin SkipListener external metric atomic với DB | Crash/rollback có thể làm lệch | Audit transaction/dedupe |
-| Dùng counter `long++` trong singleton listener | Race ở multi-threaded Step | MeterRegistry/atomic counter đúng mục đích |
-| Bỏ qua writer rollback khi test skip | Có thể ghi partial output | Integration transaction fault injection |
-| Tăng worker khi DB đã deadlock | Retry storm lớn hơn | Tuning workload, index/locks/pool |
-| Đổi skipLimit rồi restart không audit | Có thể làm mất business records | Quality gate và runbook |
+| `retryCount = rollbackCount` | Rollbacks have multiple causes | Instrument the retry engine separately |
+| `retryCount = onError callbacks` | Terminal failures have no follow-up retry | Name as attempt failures or measure actual retry starts |
+| `skipCount = filterCount + skipCount` | Filters are not skip errors | Report filters separately |
+| Reading skip counts from a pod Counter after restart | In-memory counters reset/diverge from metadata | `JobExplorer` + business audit |
+| Summing manager aggregate and worker counters | Double-counts partition skips | Pick a single reporting source |
+| Summing executions and calling them unique records | Retries/restarts can reprocess the same key | Deduplicate by business key |
+| `skip(Exception.class)` | DB errors can be discarded like bad data | Classify specifically and restrictively |
+| Unbounded `retry(Exception.class)` | Poison items, retry storms | Budgets/backoff/exhaustion alerts |
+| Ignoring skip stage | Cannot tell parser, processor, or writer apart | Analyze read/process/write separately |
+| Putting item IDs in Micrometer tags | High cardinality and data leakage | Controlled logs/audits |
+| Storing large error lists in `ExecutionContext` | Bloats metadata, slows restarts | Quarantine table/object store |
+| Treating `StepExecution.COMPLETED` as valid data | Skips may be allowed, side effects may be wrong | Business reconciliation |
+| Treating broker redelivery as an item retry | Different unit and lifecycle | Separate metrics + idempotency |
+| Assuming `SkipListener` external metrics are atomic with DB | Crash/rollback causes drift | Transactional audit/deduplication |
+| Using `long++` counter in a singleton listener | Race condition in multi-threaded Steps | `MeterRegistry`/proper atomic counters |
+| Skipping writer rollback checks when testing skips | Can leave partial output | Integration transaction fault injection |
+| Adding workers when DB is already deadlocking | Worsens retry storms | Tune workload, indexes/locks/pools |
+| Changing `skipLimit` and restarting without auditing | Risks losing business records | Quality gates and runbooks |
 
-## 34. Checklist production: Skip count và retry count
+## 34. Production Checklist: Skip Count and Retry Count
 
-- [ ] Đã phân biệt skip, retry, rollback, filter, terminal failure và broker redelivery.
-- [ ] `readSkipCount`, `processSkipCount`, `writeSkipCount` và `skipCount` được lấy từ `StepExecution` đúng execution.
-- [ ] Không coi `rollbackCount` hoặc `filterCount` là retry/skip count tương ứng.
-- [ ] Retry metrics có tên/đơn vị rõ: failed attempts, actual retry attempts, exhausted operations.
-- [ ] Không đặt `RetryListener.onError` counter là actual retries khi chưa kiểm thử semantics.
-- [ ] Policy `retryLimit`/`skipLimit` được kiểm thử trên framework version đang chạy.
-- [ ] Lỗi skippable được xác định theo **quyết định nghiệp vụ**, không dùng `skip(Exception.class)` bừa bãi.
-- [ ] Lỗi transient được retry hữu hạn với backoff/jitter/throttle khi phù hợp.
-- [ ] Không có nested retries vượt kiểm soát giữa Batch/client/broker.
-- [ ] StepExecutionListener/SkipListener được cấu hình và không log dữ liệu nhạy cảm.
-- [ ] Micrometer counters có low-cardinality tags, không tag JobExecutionId/itemId/exception message.
-- [ ] Đã phân biệt StepExecution metadata và event metrics không transactionally atomic.
-- [ ] Nếu cần audit business record unique đã skip, có quarantine/dedupe bền vững.
-- [ ] Retry metrics không bị trộn với broker redelivery hoặc Job restart.
-- [ ] Multi-threaded Step listener thread-safe, không dùng mutable singleton counters không bảo vệ.
-- [ ] Partitioning report tránh double count manager aggregate và worker StepExecutions.
-- [ ] Remote partition worker Step counters được quan sát đúng JobRepository/Step identity.
-- [ ] Remote chunking phân biệt manager counters với worker handler telemetry.
-- [ ] JobInstance/JobExecution/StepExecution IDs được theo dõi riêng khi restart.
-- [ ] Input snapshot, partition mapping và business keys ổn định khi replay.
-- [ ] Writer idempotent hoặc có dedupe/compensation cho side effects.
-- [ ] Có test read/process/write skip, filter và retry success/exhaustion.
-- [ ] Có test rollback, crash, restart, multi-thread commit đảo thứ tự và redelivery.
-- [ ] Có dashboard skip quality, retry pressure, throughput đã commit và broker metrics.
-- [ ] Có alert error budget/exhaustion, runbook và business reconciliation trước publish.
+- [ ] Distinguished skip, retry, rollback, filter, terminal failure, and broker redelivery.
+- [ ] `readSkipCount`, `processSkipCount`, `writeSkipCount`, and `skipCount` are read from `StepExecution` for the right execution.
+- [ ] `rollbackCount` and `filterCount` are not treated as retry or skip counts respectively.
+- [ ] Retry metrics have clear names/units: failed attempts, actual retry attempts, exhausted operations.
+- [ ] `RetryListener.onError` counter is not labeled actual retries without verifying semantics.
+- [ ] `retryLimit`/`skipLimit` policies are tested on the running framework version.
+- [ ] Skippable errors reflect **explicit business decisions**, not blanket `skip(Exception.class)`.
+- [ ] Transient errors have bounded retries with backoff/jitter/throttling where appropriate.
+- [ ] No uncontrolled nested retries across Batch, client, and broker.
+- [ ] `StepExecutionListener`/`SkipListener` are configured and do not log sensitive data.
+- [ ] Micrometer counters use low-cardinality tags without `JobExecutionId`/`itemId`/exception messages.
+- [ ] Separated `StepExecution` metadata from non-transactional event metrics.
+- [ ] If unique skipped business records must be audited, durable quarantine/dedupe exists.
+- [ ] Retry metrics are not mixed with broker redeliveries or Job restarts.
+- [ ] Multi-threaded Step listeners are thread-safe with no unprotected mutable singleton counters.
+- [ ] Partitioning reports avoid double-counting manager aggregates and worker `StepExecution`s.
+- [ ] Remote partition worker Step counters are tracked with accurate `JobRepository`/Step identity.
+- [ ] Remote chunking separates manager counters from worker handler telemetry.
+- [ ] `JobInstance`/`JobExecution`/`StepExecution` IDs are tracked separately across restarts.
+- [ ] Input snapshots, partition mappings, and business keys remain stable across replays.
+- [ ] Writers are idempotent or have dedupe/compensation for side effects.
+- [ ] Tested read/process/write skips, filters, and retry success/exhaustion.
+- [ ] Tested rollbacks, crashes, restarts, out-of-order multi-threaded commits, and redeliveries.
+- [ ] Dashboards cover skip quality, retry pressure, committed throughput, and broker metrics.
+- [ ] Alerts exist for error budgets/exhaustion, alongside runbooks and pre-publish business reconciliation.
 
-## 35. Câu hỏi và bài tập tự kiểm tra
+## 35. Self-Check Questions and Exercises
 
-1. `StepExecution.getSkipCount()` được tính từ những bộ đếm nào?
-2. Vì sao `filterCount` không được cộng vào số lỗi skip?
-3. Nếu `retryLimit(3)` chạy dưới một `SimpleRetryPolicy` với 3 max attempts, có tối đa bao nhiêu retry attempts sau lần đầu?
-4. Một item fail hai lần rồi thành công lần ba: số failed attempts, actual retries và skips là bao nhiêu?
-5. Một item fail cả ba attempts rồi policy exhausted: vì sao `RetryListener.onError` count có thể lớn hơn actual retry attempts?
-6. Vì sao `rollbackCount` không bằng tổng retry attempts?
-7. Một lỗi `InvalidOrderException` có thể vừa retry vừa skip không? Policy nào quyết định?
-8. Vì sao `skipLimit(10)` không nghĩa là mỗi stage được skip 10 item?
-9. Một Step filter 100 records bằng `processor.return null`, có được coi là 100 process skip không?
-10. Trong read skip, khi reader không parse được item, dùng gì để tạo audit key ổn định?
-11. Nếu SkipListener gửi metric rồi JVM crash trước commit, có thể lệch với `StepExecution.skipCount` không? Vì sao?
-12. Khi manager aggregate `skipCount=12` và 3 partition workers tổng skip cũng là 12, dashboard nên cộng thành 24 không?
-13. Một JobInstance restart tạo JobExecution mới và xử lý lại item. Làm sao xác định **số business records unique** bị skip?
-14. Remote chunking worker có mặc định một worker StepExecution với `getProcessSkipCount()` để đọc không?
-15. Retry count của HTTP client có thể nhân với retry của Spring Batch theo cách nào?
-16. Trong pipeline 100 input, 2 read skip, 3 process skip, 5 filter và 1 write skip, vì sao output kỳ vọng là 89 nếu mỗi input hợp lệ sinh một output?
-17. Thiết kế một integration test retry exhausted, rồi xác nhận Step failure, JobRepository counters và dữ liệu đích.
-18. Một Step `COMPLETED` nhưng total skip=500, bạn sẽ xét những điều kiện nào trước khi publish downstream?
-19. Vì sao không nên đặt `orderId` hoặc `correlationId` làm tag cho từng Counter Micrometer?
-20. Khi retry pressure tăng nhưng committed throughput giảm, nên kiểm tra những bottleneck nào trước khi tăng concurrency?
+1. Which counters are combined to compute `StepExecution.getSkipCount()`?
+2. Why is `filterCount` not included in skip counts?
+3. If `retryLimit(3)` runs under a `SimpleRetryPolicy` with 3 max attempts, what is the maximum number of retry attempts after the initial try?
+4. An item fails twice and succeeds on the third try: how many failed attempts, actual retries, and skips occurred?
+5. An item fails all three attempts and the policy exhausts: why can the `RetryListener.onError` count exceed actual retry attempts?
+6. Why does `rollbackCount` not equal total retry attempts?
+7. Can an `InvalidOrderException` be both retried and skipped? Which policy governs this?
+8. Why does `skipLimit(10)` not mean 10 skipped items per stage?
+9. If a Step filters 100 records via `processor` returning `null`, should that be counted as 100 process skips?
+10. On a read skip, when the reader cannot parse an item, what should you use to build a stable audit key?
+11. If `SkipListener` emits a metric and the JVM crashes before commit, can it diverge from `StepExecution.skipCount`? Why?
+12. When the manager aggregates `skipCount=12` and 3 partition workers also sum to 12 skips, should a dashboard sum them to 24?
+13. A `JobInstance` restart creates a new `JobExecution` and reprocesses items. How do you determine the **number of unique business records** skipped?
+14. Does a remote chunking worker automatically expose a worker `StepExecution` with `getProcessSkipCount()` to read?
+15. How can HTTP client retries multiply with Spring Batch retries?
+16. In a pipeline with 100 inputs, 2 read skips, 3 process skips, 5 filters, and 1 write skip, why is the expected output 89 if every valid input produces one output?
+17. Design an integration test for retry exhaustion, then verify Step failure, `JobRepository` counters, and target data.
+18. A Step finishes `COMPLETED` with total skips = 500; what conditions would you verify before publishing downstream?
+19. Why should you avoid putting `orderId` or `correlationId` as tags on Micrometer `Counter`s?
+20. When retry pressure increases while committed throughput drops, which bottlenecks should you check before increasing concurrency?
 
-## Kết luận
+## Conclusion
 
-**Skip count phản ánh những lỗi được Spring Batch cho phép bỏ qua; retry count phản ánh các thao tác được thử lại theo cơ chế và đơn vị quan sát do hệ thống định nghĩa.** `StepExecution` đã có `readSkipCount`, `processSkipCount`, `writeSkipCount` và tổng `skipCount`, nhưng không có một trường retryCount bền vững tương đương để mặc nhiên đọc. `RollbackCount`, `filterCount` và broker redelivery đều **khác retry attempts**.
+**Skip count reflects errors Spring Batch is allowed to bypass; retry count reflects operations re-attempted under system-defined mechanisms and observation units.** `StepExecution` already exposes `readSkipCount`, `processSkipCount`, `writeSkipCount`, and total `skipCount`, whereas it has no equivalent durable `retryCount` field out of the box. `RollbackCount`, `filterCount`, and broker redeliveries are all **distinct from retry attempts**.
 
-Muốn vận hành Spring Batch ở quy mô lớn, hãy đo **các stage skip riêng**, instrument retry đúng nghĩa, giới hạn skip/retry budget, tránh tag có cardinality cao và phân biệt metadata của manager/worker qua restart. Cuối cùng, **đừng dùng chỉ số lỗi thay cho chứng minh dữ liệu đúng**: kết hợp `JobExplorer`, instrumentation có kiểm thử, fault injection, quarantine/idempotent writer và business reconciliation để bảo đảm công việc hoàn tất mà không mất hoặc nhân đôi hiệu ứng nghiệp vụ.
+To operate Spring Batch at scale, measure **each skip stage separately**, instrument retries accurately, bound skip/retry budgets, avoid high-cardinality tags, and separate manager/worker metadata across restarts. Finally, **never substitute error counters for proof of data correctness**: combine `JobExplorer`, verified instrumentation, fault injection, quarantine/idempotent writers, and business reconciliation to ensure work completes without losing or duplicating business effects.

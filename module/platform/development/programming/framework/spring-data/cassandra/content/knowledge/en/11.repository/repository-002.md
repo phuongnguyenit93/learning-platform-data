@@ -1,33 +1,33 @@
-# Repository proxy, dependency injection và ranh giới trách nhiệm
+# Repository Proxy, Dependency Injection, and Boundaries of Responsibility
 
-## 1. Repository trong Spring Data Cassandra nằm ở đâu?
+## 1. Where Do Repositories Fit in Spring Data Cassandra?
 
-Trong **Spring Data Cassandra**, lập trình viên thường khai báo một **interface repository** để thao tác với bảng Apache Cassandra mà không cần tự viết lớp triển khai cho từng phương thức CRUD. Spring Data tạo một đối tượng repository ở thời điểm ứng dụng khởi động, đăng ký nó thành **Spring bean** rồi cho phép các service nhận bean đó thông qua **dependency injection (DI)**.
+In **Spring Data Cassandra**, developers typically declare a **repository interface** to interact with Apache Cassandra tables without writing an implementation class for every CRUD method. Spring Data creates a repository object at application startup, registers it as a **Spring bean**, and allows services to receive that bean via **dependency injection (DI)**.
 
-Repository giúp giảm mã truy cập dữ liệu lặp lại, nhưng **không thay đổi quy tắc phân tán của Cassandra**. Để truy vấn đúng, ứng dụng vẫn phải biết partition key, clustering columns, khả năng truy vấn của CQL, cách phân trang bằng paging state và độ nhất quán cần thiết. Vì vậy, cần hiểu đồng thời ba câu hỏi:
+Repositories reduce repetitive data-access boilerplate, yet they **do not alter Cassandra's distributed rules**. To query properly, the application still needs to know the partition key, clustering columns, CQL query capabilities, paging-state pagination, and required consistency. Thus, three questions should be understood together:
 
-1. Ai triển khai interface repository và gọi CQL thật sự?
-2. Spring cung cấp instance repository cho service bằng cách nào?
-3. Ranh giới trách nhiệm của repository nằm ở đâu để không đưa nhầm logic nghiệp vụ hoặc điều phối dữ liệu phân tán vào tầng này?
+1. Who implements the repository interface and actually issues CQL?
+2. How does Spring provide the repository instance to a service?
+3. Where do the repository's boundaries of responsibility lie so business logic or distributed data orchestration is not misplaced into this layer?
 
 ```mermaid
 flowchart TD
     H["HTTP request"] --> C["Controller<br/>HTTP, validation, response"]
-    C --> S["Application Service<br/>use case, quyền truy cập, phối hợp"]
+    C --> S["Application Service<br/>use case, authorization, coordination"]
     S --> R["Repository interface"]
-    R --> P["Repository proxy do Spring Data tạo"]
+    R --> P["Repository proxy created by Spring Data"]
     P --> M["Spring Data Cassandra mapping / query execution"]
     M --> D["Cassandra Java Driver<br/>CqlSession"]
     D --> DB["Apache Cassandra<br/>CQL + partition"]
-    S --> T["CassandraTemplate (khi cần)"]
+    S --> T["CassandraTemplate (when needed)"]
     T --> M
 ```
 
-**Kết quả mong muốn:** Controller không biết CQL; service không tự quản lý kết nối; repository không quyết định quyền nghiệp vụ hoặc giao dịch xuyên nhiều bảng. Tầng dữ liệu chỉ chạy những truy vấn được thiết kế phù hợp với Cassandra.
+**Desired outcome:** Controllers are unaware of CQL; services do not manage connections themselves; repositories do not enforce business permissions or multi-table transactions. The data layer only executes queries designed to fit Cassandra.
 
-## 2. Repository proxy được tạo như thế nào?
+## 2. How Is a Repository Proxy Created?
 
-Xét interface:
+Consider the interface:
 
 ```java
 import java.util.UUID;
@@ -39,18 +39,18 @@ public interface OrderByIdRepository
 }
 ```
 
-Trong một ứng dụng Spring Data Cassandra được cấu hình đúng, Spring tạo một **bean thực thi interface này**. Service có thể gọi `findById`, `save`, `deleteById` mà không phải tạo `class OrderByIdRepositoryImpl` cho các thao tác thông thường.
+In a properly configured Spring Data Cassandra application, Spring creates a **bean implementing this interface**. Services can call `findById`, `save`, and `deleteById` without writing a `class OrderByIdRepositoryImpl` for standard operations.
 
-### 2.1. Chuỗi tạo bean
+### 2.1. The Bean Creation Chain
 
-Quy trình khái niệm:
+Conceptual flow:
 
-1. **Spring Boot hoặc cấu hình Spring Data** kích hoạt hạ tầng Cassandra repositories, xác định những package cần quét.
-2. Hạ tầng tìm các interface repository phù hợp, ví dụ `OrderByIdRepository`.
-3. **Repository factory** phân tích domain type (`OrderById`), ID type (`UUID`), mapping metadata và những phương thức mà interface khai báo.
-4. Factory tạo **repository proxy**. Proxy chuyển lời gọi phương thức tới triển khai tương ứng: thao tác CRUD cơ bản, query được suy ra từ tên phương thức, `@Query`, hoặc custom repository fragment.
-5. Spring đăng ký đối tượng đó thành bean và đưa nó vào constructor của service cần sử dụng.
-6. Khi có lời gọi thực tế, hạ tầng repository dùng Spring Data mapping và Cassandra Java Driver để thực thi CQL.
+1. **Spring Boot or Spring Data configuration** enables Cassandra repository infrastructure and determines which packages to scan.
+2. The infrastructure discovers matching repository interfaces, such as `OrderByIdRepository`.
+3. The **repository factory** inspects the domain type (`OrderById`), ID type (`UUID`), mapping metadata, and the methods declared on the interface.
+4. The factory creates a **repository proxy**. The proxy routes method calls to the corresponding implementation: basic CRUD operations, queries derived from method names, `@Query`, or custom repository fragments.
+5. Spring registers that object as a bean and injects it into the constructor of services that use it.
+6. When an actual call occurs, the repository infrastructure uses Spring Data mapping and the Cassandra Java Driver to execute CQL.
 
 ```mermaid
 sequenceDiagram
@@ -60,36 +60,36 @@ sequenceDiagram
     participant Proxy as Repository proxy
     participant Driver as CqlSession
     participant Db as Cassandra
-    Boot->>Factory: Tìm và cấu hình repository interfaces
+    Boot->>Factory: Scan and configure repository interfaces
     Factory-->>Boot: Repository bean/proxy
-    Boot->>Service: Inject repository qua constructor
+    Boot->>Service: Inject repository via constructor
     Service->>Proxy: findById(orderId)
-    Proxy->>Driver: CQL có bind parameter
+    Proxy->>Driver: CQL with bound parameter
     Driver->>Db: Native protocol
-    Db-->>Driver: Hàng dữ liệu
-    Driver-->>Proxy: Kết quả giải mã
+    Db-->>Driver: Data row
+    Driver-->>Proxy: Decoded result
     Proxy-->>Service: Optional<OrderById>
 ```
 
-Sơ đồ chỉ thể hiện **luồng trách nhiệm**; bên trong proxy còn có query strategy, mapping và các thành phần thực thi của Spring Data. Không nên suy diễn một lớp proxy cụ thể hoặc một câu CQL cố định cho mọi phiên bản Spring Data.
+The diagram shows the **flow of responsibilities** only; inside the proxy there are also query strategies, mapping, and Spring Data execution components. You should not assume a specific concrete proxy class or a fixed CQL statement across all Spring Data versions.
 
-### 2.2. Proxy không phải entity và không phải kết nối
+### 2.2. A Proxy Is Neither an Entity Nor a Connection
 
-- **Repository interface** mô tả API truy cập dữ liệu cho một entity/table.
-- **Repository proxy bean** là đối tượng ứng dụng nhận qua DI; thường được tái sử dụng, không tạo lại cho từng HTTP request.
-- **Entity** là giá trị được ánh xạ đến hàng CQL, không phải nơi sở hữu vòng đời kết nối.
-- **`CqlSession`** thuộc Java Driver và quản lý metadata, kết nối, prepared statements và định tuyến request. Không tự tạo một session mới trong từng phương thức repository.
-- **`CassandraTemplate`** là API dữ liệu ở mức thấp hơn repository, cũng dựa trên hạ tầng Cassandra mapping/session; nó không phải một cơ sở dữ liệu khác.
+- **Repository interface** describes the data-access API for an entity/table.
+- **Repository proxy bean** is the object the application receives via DI; it is typically reused, not recreated per HTTP request.
+- **Entity** is a value mapped to a CQL row, not the owner of a connection lifecycle.
+- **`CqlSession`** belongs to the Java Driver and manages metadata, connections, prepared statements, and request routing. Never create a new session inside individual repository methods.
+- **`CassandraTemplate`** is a data API at a lower level than repositories, also built on Cassandra mapping/session infrastructure; it is not a separate database.
 
-Spring Data repository không phải proxy HTTP từ xa hay REST client. Nó là proxy **trong tiến trình Java** để điều phối truy cập Cassandra thông qua driver.
+A Spring Data repository is not a remote HTTP proxy or REST client. It is an **in-process Java proxy** coordinating Cassandra access through the driver.
 
-## 3. Dependency injection bằng constructor
+## 3. Constructor-Based Dependency Injection
 
-**Dependency injection** nghĩa là service chỉ khai báo những dependency cần dùng, còn Spring container chịu trách nhiệm cung cấp bean thích hợp. Đây là cách giữ service độc lập với cách repository được tạo.
+**Dependency injection** means a service only declares the dependencies it needs, while the Spring container takes responsibility for supplying appropriate beans. This keeps the service decoupled from how the repository is instantiated.
 
-### 3.1. Ví dụ cấu hình tối thiểu
+### 3.1. Minimal Configuration Example
 
-Dependency Maven khi sử dụng Spring Boot:
+Maven dependency when using Spring Boot:
 
 ```xml
 <dependency>
@@ -98,7 +98,7 @@ Dependency Maven khi sử dụng Spring Boot:
 </dependency>
 ```
 
-Không cần chỉ định riêng version Spring Data Cassandra hay Java Driver khi dùng đúng BOM của Spring Boot. Các property kết nối cơ bản, với ví dụ Cassandra local:
+You do not need to specify separate Spring Data Cassandra or Java Driver versions when using the proper Spring Boot BOM. Basic connection properties, with a local Cassandra example:
 
 ```yaml
 spring:
@@ -109,9 +109,9 @@ spring:
     schema-action: none
 ```
 
-`shop_app` phải tồn tại; `datacenter1` phải khớp tên DC thực tế. Cấu hình trên chỉ là ví dụ local và không tự tạo bảng. Với production, xác thực, TLS, replication, consistency và các node có thể kết nối phải được thiết lập theo môi trường thật.
+`shop_app` must exist; `datacenter1` must match the actual DC name. The configuration above is only a local example and does not create tables automatically. For production, authentication, TLS, replication, consistency, and reachable nodes must be configured according to the real environment.
 
-Ví dụ bố trí package:
+Example package layout:
 
 ```text
 com.example.shop
@@ -125,9 +125,9 @@ com.example.shop
     └── OrderByIdRepository.java
 ```
 
-Nếu lớp cấu hình `@SpringBootApplication` nằm ở `com.example.shop`, Spring Boot thường tìm thấy các component và repository thuộc những package con khi auto-configuration Cassandra được kích hoạt. Nếu bố trí repository ngoài phạm vi quét hoặc ứng dụng cấu hình thủ công, có thể cần chỉ định phạm vi qua `@EnableCassandraRepositories` và entity scanning tương ứng. Không thêm các annotation quét tùy ý khi cấu hình mặc định đã đáp ứng.
+If the `@SpringBootApplication` configuration class resides in `com.example.shop`, Spring Boot typically finds components and repositories in subpackages when Cassandra auto-configuration is active. If repositories are placed outside the scan scope or the application uses manual configuration, you may need to specify scope via `@EnableCassandraRepositories` and corresponding entity scanning. Do not add redundant scanning annotations when default configuration already covers them.
 
-### 3.2. Inject repository vào service, không tự khởi tạo
+### 3.2. Inject Repositories into Services; Do Not Instantiate Them Yourself
 
 ```java
 import java.util.Optional;
@@ -150,23 +150,23 @@ public class OrderQueryService {
 }
 ```
 
-Với một constructor duy nhất, các phiên bản Spring hiện đại không yêu cầu ghi `@Autowired` trên constructor. Cách này có lợi ở ba điểm:
+With a single constructor, modern Spring versions do not require `@Autowired` on the constructor. This approach helps in three ways:
 
-1. **Rõ dependency:** nhìn constructor biết service cần repository nào.
-2. **Khó tạo trạng thái thiếu dependency:** dependency được cung cấp khi Spring tạo bean, các field có thể giữ `final`.
-3. **Dễ unit test:** khởi tạo service bằng fake/mock repository, không cần dựng Cassandra cluster chỉ để thử quy tắc nghiệp vụ.
+1. **Explicit dependencies:** Looking at the constructor tells you which repositories the service needs.
+2. **Harder to construct with missing dependencies:** Dependencies are supplied when Spring creates the bean, and fields can remain `final`.
+3. **Easier unit testing:** Instantiate the service with a fake/mock repository without spinning up a Cassandra cluster just to test business rules.
 
-**Không làm như sau:**
+**Do not do this:**
 
 ```java
-// Sai về ý tưởng: repository thông thường là interface,
-// không phải đối tượng để tự new ở business code.
+// Conceptually wrong: a repository is normally an interface,
+// not an object to instantiate with new in business code.
 // OrderByIdRepository orders = new OrderByIdRepository();
 ```
 
-Tương tự, tránh tự tạo `CqlSession` trong mỗi request hoặc service để “vượt qua” DI. Làm như vậy dễ khiến cấu hình consistency, security, codec, metrics và vòng đời kết nối trở nên không đồng nhất.
+Similarly, avoid creating a `CqlSession` per request or inside a service to "bypass" DI. Doing so easily makes consistency, security, codecs, metrics, and connection lifecycles inconsistent.
 
-### 3.3. Controller chỉ chuyển yêu cầu cho service
+### 3.3. Controllers Only Forward Requests to Services
 
 ```java
 import java.math.BigDecimal;
@@ -205,16 +205,16 @@ public class OrderController {
 }
 ```
 
-Đây là đường đọc tối giản, không bao gồm xác thực/phân quyền. Trong ứng dụng thật, service cần kiểm tra **người gọi có quyền xem đơn**; không coi UUID khó đoán là biện pháp bảo mật. Trả một DTO như `OrderResponse` thay vì expose entity trực tiếp giúp tách hợp đồng HTTP khỏi cấu trúc lưu trữ.
+This is a minimal read path without authentication/authorization. In a real application, the service must verify **whether the caller is permitted to view the order**; do not treat hard-to-guess UUIDs as a security control. Returning a DTO such as `OrderResponse` rather than exposing the entity directly decouples the HTTP contract from the storage structure.
 
-**Định nghĩa một chiều phụ thuộc:** `Controller → Service → Repository`. Không cho repository gọi ngược controller, không đưa `ResponseEntity` hoặc thông tin HTTP vào repository, và không để controller chịu trách nhiệm nhân bản dữ liệu qua nhiều bảng.
+**Define a one-way dependency direction:** `Controller → Service → Repository`. Never let a repository call back into a controller, do not pass `ResponseEntity` or HTTP details into a repository, and do not make the controller responsible for duplicating data across multiple tables.
 
-## 4. Ví dụ đầy đủ từ CQL đến entity và repository
+## 4. Complete Example from CQL to Entity and Repository
 
-Trước tiên cần có bảng theo **đường truy cập trực tiếp bằng order ID**:
+First, define a table for the **direct lookup path by order ID**:
 
 ```sql
--- Chỉ dùng replication factor 1 cho môi trường học đơn node.
+-- Use replication factor 1 only for a single-node learning environment.
 CREATE KEYSPACE IF NOT EXISTS shop_app
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -230,7 +230,7 @@ CREATE TABLE IF NOT EXISTS shop_app.orders_by_id (
 );
 ```
 
-Lớp entity tương ứng:
+Corresponding entity class:
 
 ```java
 import java.math.BigDecimal;
@@ -293,7 +293,7 @@ public class OrderById {
 }
 ```
 
-Repository dùng kiểu ID `UUID` vì `@PrimaryKey` nằm trên field kiểu `UUID`:
+The repository uses `UUID` as its ID type because `@PrimaryKey` is on a `UUID` field:
 
 ```java
 import java.util.UUID;
@@ -305,13 +305,13 @@ public interface OrderByIdRepository
 }
 ```
 
-**Điểm cần nhớ:** `findById(orderId)` phù hợp với bảng `orders_by_id` vì `order_id` là partition key. Nhưng `findAll()` trên một bảng lớn có thể quét phạm vi dữ liệu rộng, và `count()` không nên mặc định coi là thao tác rẻ. Sự tiện lợi của phương thức CRUD không miễn trừ chi phí truy vấn Cassandra.
+**Key point:** `findById(orderId)` fits `orders_by_id` because `order_id` is the partition key. However, `findAll()` on a large table can scan a wide range of data, and `count()` should not be assumed cheap by default. The convenience of CRUD methods does not exempt Cassandra queries from their execution cost.
 
-### Vì sao không thể dùng một repository cho mọi màn hình?
+### Why Can't One Repository Serve Every Screen?
 
-Nếu UI cần hiển thị **20 đơn mới nhất của một khách theo ngày**, bảng lookup `orders_by_id` không hỗ trợ truy vấn đó hiệu quả vì không có partition key là khách và thời gian.
+If the UI needs to display **a customer's 20 latest orders by day**, the `orders_by_id` lookup table does not support that query efficiently because its partition key is not customer and time.
 
-Thiết kế thêm một read model:
+Design an additional read model:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_app.orders_by_customer_day (
@@ -325,7 +325,7 @@ CREATE TABLE IF NOT EXISTS shop_app.orders_by_customer_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Ở bảng này, `(customer_id, day_bucket)` là partition key, còn `created_at` và `order_id` là clustering columns. Repository thứ hai biểu diễn **một đường đọc khác** và dùng entity/khóa tương ứng:
+In this table, `(customer_id, day_bucket)` is the partition key, while `created_at` and `order_id` are clustering columns. A second repository represents **a separate read path** and uses the corresponding entity/key:
 
 ```java
 import java.io.Serializable;
@@ -357,8 +357,8 @@ public class OrderByCustomerDayKey implements Serializable {
         type = PrimaryKeyType.CLUSTERED, ordering = Ordering.ASCENDING)
     private UUID orderId;
 
-    // Ví dụ tập trung vào annotation: bổ sung constructor không tham số,
-    // getter/setter, equals() và hashCode() trên toàn bộ khóa.
+    // Example focused on annotations: add no-arg constructor,
+    // getters/setters, equals(), and hashCode() over the full key.
 }
 ```
 
@@ -381,11 +381,11 @@ public class OrderByCustomerDay {
     @Column("total_amount")
     private BigDecimal totalAmount;
 
-    // Bổ sung constructor và accessors theo quy ước dự án.
+    // Add constructors and accessors per project conventions.
 }
 ```
 
-Repository cho danh sách giới hạn trong **một partition**:
+Repository for a bounded list within **a single partition**:
 
 ```java
 import java.time.LocalDate;
@@ -409,34 +409,34 @@ public interface OrderByCustomerDayRepository
 }
 ```
 
-Đoạn code trên là **ví dụ minh họa mapping**: các lớp khóa/entity cần hoàn thiện constructor và accessors để chạy như một ứng dụng độc lập. `LIMIT 20` chỉ giới hạn kết quả trong một partition; nếu API phải duyệt lịch sử nhiều ngày, service cần điều phối các truy vấn theo bucket, sắp xếp/ghép và quản lý cursor cấp API.
+The snippet above is a **mapping illustration**: the key and entity classes need full constructors and accessors to run as a standalone application. `LIMIT 20` only caps results within a single partition; if the API must traverse history across multiple days, the service needs to orchestrate queries across buckets, sort/merge, and manage API-level cursors.
 
-## 5. Repository proxy xử lý phương thức thế nào?
+## 5. How Does the Repository Proxy Handle Methods?
 
-Không phải mọi phương thức của repository đều được triển khai cùng một cách.
+Not every repository method is implemented in the same way.
 
-| Loại phương thức | Ví dụ | Nguồn triển khai hoặc xử lý |
+| Method Type | Example | Implementation or Handling Source |
 | --- | --- | --- |
-| CRUD có sẵn | `findById(id)`, `save(entity)`, `deleteById(id)` | Hạ tầng repository của Spring Data Cassandra |
-| Suy diễn từ tên (*query derivation*) | `findByStatus(String status)` | Spring Data phân tích tên và metadata để tạo query; **không bảo đảm CQL hợp lệ/hiệu quả** |
-| Khai báo CQL tường minh | `@Query("SELECT ... WHERE ...")` | Spring Data bind tham số, thực thi CQL và ánh xạ kết quả |
-| Phương thức tùy biến chuyên biệt | Custom repository fragment | Mã ứng dụng tự triển khai; được hạ tầng repository ghép vào proxy |
-| Truy cập thấp hơn repository | `CassandraTemplate`, `CqlSession` | Được gọi từ service hoặc adapter riêng theo thiết kế |
+| Built-in CRUD | `findById(id)`, `save(entity)`, `deleteById(id)` | Spring Data Cassandra repository infrastructure |
+| Derived from name (*query derivation*) | `findByStatus(String status)` | Spring Data parses the name and metadata to generate a query; **does not guarantee valid/efficient CQL** |
+| Explicit CQL declaration | `@Query("SELECT ... WHERE ...")` | Spring Data binds parameters, executes CQL, and maps results |
+| Specialized custom methods | Custom repository fragment | Application-implemented code; composed into the proxy by repository infrastructure |
+| Lower-level access than repository | `CassandraTemplate`, `CqlSession` | Called from a service or dedicated adapter by design |
 
-### 5.1. Query derivation không vượt qua giới hạn CQL
+### 5.1. Query Derivation Does Not Bypass CQL Constraints
 
-Trong cơ sở dữ liệu quan hệ, một phương thức tên `findByStatus("PAID")` có thể được kỳ vọng hoạt động nhờ chỉ mục hoặc bộ tối ưu SQL. Trong Cassandra, nếu bảng có khóa `PRIMARY KEY ((customer_id, day_bucket), created_at, order_id)` và `status` là cột thường, truy vấn chỉ theo `status` **không phù hợp với đường truy cập chính**.
+In a relational database, a method named `findByStatus("PAID")` might be expected to work via an index or SQL optimizer. In Cassandra, if a table has `PRIMARY KEY ((customer_id, day_bucket), created_at, order_id)` and `status` is a regular column, querying solely by `status` **does not match the primary access path**.
 
 ```java
-// Không nên thêm tùy tiện khi bảng không có đường truy cập theo status:
+// Do not add arbitrarily when the table has no access path by status:
 // List<OrderByCustomerDay> findByStatus(String status);
 ```
 
-Dù Spring Data có thể suy ra một câu query từ tên phương thức, Cassandra vẫn áp dụng các hạn chế của `WHERE`, partition key, clustering key và chỉ mục đã khai báo. Kết quả có thể là lỗi truy vấn, hoặc yêu cầu xử lý rộng và tốn tài nguyên. `ALLOW FILTERING` không phải giải pháp tổng quát.
+Even though Spring Data can derive a query from the method name, Cassandra still enforces `WHERE` restrictions, partition keys, clustering keys, and declared indexes. The result can be a query error, or a broad and resource-intensive scan. `ALLOW FILTERING` is not a general-purpose solution.
 
-**Hãy bắt đầu từ CQL hợp lệ và ranh giới truy vấn**, rồi mới chọn cách thể hiện nó bằng phương thức repository. Khi bộ lọc mới trở thành use case quan trọng, cân nhắc một bảng đọc khác như `orders_by_customer_status_day`, chi phí ghi nhân bản và quy tắc đồng bộ khi status thay đổi.
+**Start from valid CQL and query boundaries**, then choose how to express it as a repository method. When a new filter becomes a critical use case, evaluate another read table such as `orders_by_customer_status_day`, the write amplification cost, and synchronization rules when status changes.
 
-### 5.2. `@Query` giúp thể hiện rõ đường đọc
+### 5.2. `@Query` Makes the Read Path Explicit
 
 ```java
 @Query("""
@@ -448,24 +448,24 @@ List<OrderByCustomerDay> findLatestTwenty(
         UUID customerId, LocalDate dayBucket);
 ```
 
-Hai dấu `?0`, `?1` là tham số được Spring Data liên kết với đối số của phương thức; tránh nối thẳng đầu vào HTTP vào chuỗi CQL. Query tường minh hữu ích khi muốn người đọc code nhận ra partition key bắt buộc và giới hạn kết quả.
+The placeholders `?0`, `?1` are bound by Spring Data to the method arguments; avoid concatenating raw HTTP input into CQL strings. Explicit queries are helpful when you want code readers to immediately see the required partition key and result limit.
 
-Tuy vậy, `@Query` **không tự kiểm tra latency, không tự chọn consistency phù hợp và không tự tạo bảng**. Với câu CQL phức tạp hoặc nhiều tùy chọn driver, cân nhắc `CassandraTemplate` hoặc API `CqlSession` trong một adapter, thay vì tạo phương thức repository dài và khó bảo trì.
+Still, `@Query` **does not validate latency, select an appropriate consistency level, or create tables**. For complex CQL statements or numerous driver options, consider `CassandraTemplate` or the `CqlSession` API inside an adapter instead of creating long, hard-to-maintain repository methods.
 
-## 6. Ranh giới trách nhiệm: ai chịu trách nhiệm điều gì?
+## 6. Boundaries of Responsibility: Who Is Responsible for What?
 
-Một kiến trúc dễ bảo trì phân chia như sau:
+A maintainable architecture divides responsibilities as follows:
 
-| Tầng | Nên chịu trách nhiệm | Không nên chứa |
+| Layer | Should Be Responsible For | Should Not Contain |
 | --- | --- | --- |
-| Controller / API | Parse tham số, xác thực đầu vào HTTP, gọi use case, chuyển DTO/status | CQL, `CqlSession`, logic sắp xếp đa partition |
-| Application service | Quy tắc nghiệp vụ, quyền xem/sửa, idempotency, điều phối nhiều repository, quyết định fallback | Mở session cho mỗi request, chi tiết codec/bind CQL |
-| Repository | Truy cập dữ liệu theo bảng và partition key; truy vấn, ánh xạ, CRUD | Quy tắc nghiệp vụ xuyên nhiều aggregate, kiểm tra HTTP header |
-| `CassandraTemplate` / adapter | CQL động có kiểm soát, truy vấn chuyên biệt, mapping ở mức thấp hơn repository | Trả `ResponseEntity` hoặc quyết định ai được phép xem đơn |
-| Cassandra Java Driver | Session, kết nối, native protocol, thực thi prepared statement, paging state, request options | Quyết định business transaction hay tenant authorization |
-| Cassandra schema | Keyspace/replication, bảng theo truy vấn, khóa, clustering, TTL | Validation nghiệp vụ hay orchestration HTTP |
+| Controller / API | Parsing parameters, validating HTTP input, invoking use cases, mapping DTOs/status codes | CQL, `CqlSession`, multi-partition sorting logic |
+| Application service | Business rules, read/write authorization, idempotency, coordinating multiple repositories, fallback decisions | Opening sessions per request, CQL codec/binding details |
+| Repository | Data access by table and partition key; querying, mapping, CRUD | Cross-aggregate business rules, inspecting HTTP headers |
+| `CassandraTemplate` / adapter | Controlled dynamic CQL, specialized queries, lower-level mapping than repository | Returning `ResponseEntity` or deciding who may view an order |
+| Cassandra Java Driver | Sessions, connections, native protocol, prepared statement execution, paging state, request options | Deciding business transactions or tenant authorization |
+| Cassandra schema | Keyspace/replication, query-driven tables, keys, clustering, TTL | Business validation or HTTP orchestration |
 
-Điểm khó trong Cassandra là **một đối tượng nghiệp vụ thường có nhiều bản sao dữ liệu**, mỗi bản sao dành cho một đường đọc. Ví dụ khi tạo đơn:
+The tricky part in Cassandra is that **a single business concept often has multiple data copies**, each dedicated to one read path. For example, when creating an order:
 
 ```text
 OrderCommandService
@@ -477,14 +477,14 @@ OrderCommandService
     └── return API result
 ```
 
-**Service hoặc một tầng ứng dụng chuyên trách** phải quy định thứ tự ghi, idempotency, retry, đối soát và kỳ vọng đọc-sau-ghi. Từng repository chỉ biết bảng/đường dữ liệu mình phục vụ. Một `save` qua repository không tự đồng bộ tất cả read model còn lại.
+**The service or a dedicated application layer** must govern write ordering, idempotency, retries, reconciliation, and read-after-write expectations. Each repository only knows the table/data path it serves. A `save` through one repository does not automatically synchronize all remaining read models.
 
-### 6.1. `@Transactional` không biến Cassandra thành database quan hệ
+### 6.1. `@Transactional` Does Not Turn Cassandra into a Relational Database
 
-Không thể giả định:
+You cannot assume:
 
 ```java
-// Không nên suy ra đoạn này có tính chất ACID xuyên hai bảng Cassandra.
+// Do not assume this has ACID properties across two Cassandra tables.
 // @Transactional
 // void createOrder(...) {
 //     orderByIdRepository.save(...);
@@ -492,23 +492,23 @@ Không thể giả định:
 // }
 ```
 
-Là một giao dịch ACID giống Spring Data JPA. Cassandra không cung cấp các giao dịch quan hệ nhiều bảng theo cách đó; annotation `@Transactional` chỉ có ý nghĩa khi một `PlatformTransactionManager` thích hợp thực sự quản lý những thao tác được gọi, và không tạo bảo đảm nguyên tử xuyên nhiều read model Cassandra.
+Behaves as an ACID transaction like Spring Data JPA. Cassandra does not provide multi-table relational transactions in that manner; `@Transactional` is only meaningful when an appropriate `PlatformTransactionManager` actually manages the invoked operations, and it does not establish atomic guarantees across multiple Cassandra read models.
 
-Cassandra có các khả năng ghi theo batch và lightweight transactions trong những phạm vi khác nhau, nhưng **batch không phải phương pháp tăng tốc chung** và không thay thế thiết kế idempotency/đối soát khi nhân bản dữ liệu. Nếu nghiệp vụ đòi hỏi bất biến chặt chẽ xuyên nhiều tập dữ liệu, cần thiết kế kiến trúc phù hợp thay vì chỉ thêm annotation ở service.
+Cassandra offers batch writes and lightweight transactions within distinct scopes, yet **batches are not a general speedup mechanism** and do not replace idempotency/reconciliation design when duplicating data. If business rules require strict invariants across multiple datasets, design the architecture accordingly rather than simply adding an annotation to a service.
 
-### 6.2. Xử lý lỗi ở đúng tầng
+### 6.2. Handling Errors at the Right Layer
 
-- Repository/driver có thể ném ngoại lệ truy cập dữ liệu, timeout hoặc lỗi CQL. Hạ tầng Spring Data thường chuyển các lỗi được hỗ trợ về hệ ngoại lệ truy cập dữ liệu của Spring.
-- Service phân loại lỗi có thể retry theo chính sách, lỗi nghiệp vụ hoặc lỗi cần cảnh báo; không retry vô hạn.
-- Controller chuyển kết quả hoặc ngoại lệ đã được xử lý thành HTTP response thích hợp. Tránh trả trực tiếp stack trace, thông tin contact points hoặc credential cho client.
+- Repositories/drivers can throw data-access exceptions, timeouts, or CQL errors. Spring Data infrastructure typically translates supported exceptions into Spring's data-access exception hierarchy.
+- Services classify errors into policy-based retryable failures, business errors, or alertable failures; never retry indefinitely.
+- Controllers translate handled results or exceptions into appropriate HTTP responses. Avoid exposing stack traces, contact points, or credentials directly to clients.
 
-Một request bị timeout **không luôn chứng minh ghi đã thất bại hoàn toàn**. Nếu service retry ghi đơn, cần dùng ID ổn định và cơ chế idempotency để không tạo bản ghi nghiệp vụ khác ngoài ý muốn.
+A timed-out request **does not always prove the write completely failed**. If a service retries order creation, it must use a stable ID and idempotency mechanisms so it does not unintentionally create another business record.
 
-## 7. Dependency injection giúp kiểm thử như thế nào?
+## 7. How Does Dependency Injection Help Testing?
 
-### 7.1. Unit test service: không cần Cassandra
+### 7.1. Unit Testing Services: No Cassandra Needed
 
-Nếu service nhận `OrderByIdRepository` qua constructor, có thể thay bằng mock để chỉ thử điều phối hoặc quyết định nghiệp vụ:
+If a service receives `OrderByIdRepository` via its constructor, you can substitute a mock to test orchestration or business decisions alone:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -536,115 +536,115 @@ class OrderQueryServiceTest {
 }
 ```
 
-Bài test này xác nhận service gọi dependency đúng, **không chứng minh CQL hợp lệ hoặc mapping Cassandra đúng**. Khi service chứa nhiều bước nghiệp vụ, unit test kiểm tra thứ tự xử lý, idempotency hoặc hành vi khi dependency báo lỗi có giá trị lớn hơn kiểm thử một phương thức chỉ chuyển tiếp.
+This test verifies that the service invokes its dependency properly, **not that the CQL is valid or the Cassandra mapping is correct**. When a service contains multiple business steps, unit tests checking processing order, idempotency, or error-handling behavior on dependency failures are far more valuable than testing a simple pass-through method.
 
-### 7.2. Integration test repository: phải có Cassandra thật
+### 7.2. Integration Testing Repositories: Requires a Real Cassandra
 
-Để kiểm tra proxy, bean wiring, mapping và truy vấn, cần một Cassandra test instance (hoặc cụm thử nghiệm đại diện) với **keyspace và schema được tạo đúng**:
+To verify the proxy, bean wiring, mapping, and queries, you need a Cassandra test instance (or a representative test cluster) with **properly created keyspace and schema**:
 
-1. Khởi tạo Spring context với Spring Data Cassandra starter, cấu hình contact points, local DC và keyspace.
-2. Kiểm tra repository interface được đăng ký thành bean, service nhận được dependency.
-3. Chèn một `OrderById` có UUID cố định, đọc lại bằng `findById` và đối chiếu dữ liệu.
-4. Với bảng theo khách/ngày, ghi hai đơn cùng partition nhưng khác clustering key; gọi `findLatestTwenty` và xác nhận thứ tự.
-5. Kiểm tra các trường hợp khóa không tồn tại, entity null/thiếu khóa, lỗi mạng hoặc timeout theo khả năng của môi trường thử.
-6. Với API nhiều bucket, kiểm thử paging state, cursor, dữ liệu cập nhật đồng thời và chi phí truy vấn.
+1. Boot the Spring context with the Spring Data Cassandra starter and configure contact points, local DC, and keyspace.
+2. Verify that the repository interface is registered as a bean and the service receives the dependency.
+3. Insert an `OrderById` with a fixed UUID, read it back via `findById`, and assert field values.
+4. For the customer/day table, write two orders in the same partition with different clustering keys; call `findLatestTwenty` and verify ordering.
+5. Test missing keys, null entities/missing keys, and network errors or timeouts within the capabilities of the test environment.
+6. For multi-bucket APIs, test paging state, cursors, concurrent updates, and query cost.
 
-Testcontainers có thể giúp khởi động Cassandra phục vụ test tích hợp; cần ghép dependency, phiên bản image và cách tạo schema tương thích với Spring Boot/Java Driver thực tế. Không nên coi unit test bằng mock là bằng chứng repository query đã được Cassandra chấp nhận.
+Testcontainers can help launch Cassandra for integration tests; match dependencies, image versions, and schema creation approaches with your actual Spring Boot/Java Driver setup. Never treat unit tests with mocks as proof that a repository query is accepted by Cassandra.
 
-### 7.3. Rủi ro của mock quá sâu
+### 7.3. Risk of Over-Mocking
 
-Không nên cố mock mọi phương thức của `CqlSession`, session builder, codec, `CassandraTemplate` và proxy chỉ để chứng minh một query trả dữ liệu đúng. Khi kiểm thử hạ tầng persistence, integration test với Cassandra sẽ đáng tin cậy hơn. Mock đặc biệt hữu ích **ở ranh giới service** để kiểm tra quyết định nghiệp vụ, không thay thế phép thử schema thật.
+Avoid mocking every method of `CqlSession`, session builders, codecs, `CassandraTemplate`, and proxies just to claim a query returns the right data. When testing persistence infrastructure, integration tests against Cassandra are far more reliable. Mocks are especially useful **at the service boundary** for testing business decisions, not as a replacement for testing against a real schema.
 
-## 8. Phân trang, consistency và hiệu năng: repository không làm thay ứng dụng
+## 8. Pagination, Consistency, and Performance: Repositories Do Not Replace Application Design
 
-### 8.1. Dùng đúng cơ chế paging
+### 8.1. Using the Right Paging Mechanism
 
-Repository có thể hỗ trợ kết quả phân trang như `Slice`, tùy phương thức và API Spring Data Cassandra được sử dụng. Nhưng Cassandra không có offset paging rẻ như nhiều database quan hệ; paging state gắn với **query cụ thể và tham số thực thi**.
+Repositories can support paginated results such as `Slice`, depending on the method and Spring Data Cassandra API used. However, Cassandra does not offer cheap offset paging like many relational databases; paging state is bound to a **specific query and execution parameters**.
 
-Với endpoint:
+For the endpoint:
 
 ```http
 GET /customers/{customerId}/orders?day=2026-11-25&limit=20&cursor=...
 ```
 
-Service nên:
+The service should:
 
-- Bắt buộc có `customerId` và `day` để xác định partition.
-- Giới hạn page size và khoảng thời gian có thể duyệt.
-- Đóng gói paging state thành cursor opaque, kiểm tra nó gắn với đúng customer, ngày, bộ lọc và quyền truy cập.
-- Trả `nextCursor` thay vì hứa `totalPages` hoặc random access bằng offset nếu việc đó đòi hỏi đếm/quét lượng dữ liệu lớn.
-- Khi duyệt nhiều ngày, quản lý cursor ở tầng service cho **nhiều partition**, không mặc định một paging state đơn lẻ có thể duyệt toàn bộ lịch sử.
+- Require `customerId` and `day` to identify the partition.
+- Bound the page size and traversable time range.
+- Wrap the paging state into an opaque cursor, verifying it belongs to the right customer, day, filter, and permissions.
+- Return `nextCursor` rather than promising `totalPages` or random offset access if doing so requires counting/scanning large datasets.
+- When traversing multiple days, manage cursors at the service layer across **multiple partitions**, without assuming a single paging state can scan the entire history.
 
-### 8.2. Consistency level thuộc chính sách truy cập dữ liệu
+### 8.2. Consistency Levels Belong to Data-Access Policy
 
-Java Driver/Cassandra hỗ trợ nhiều consistency level, ví dụ `LOCAL_ONE`, `LOCAL_QUORUM`, và tùy chỉnh trên từng request khi cần. Lựa chọn cụ thể phụ thuộc replication factor, topology, khả năng chịu lỗi và yêu cầu nghiệp vụ.
+The Java Driver/Cassandra supports multiple consistency levels, such as `LOCAL_ONE`, `LOCAL_QUORUM`, and per-request overrides when needed. Specific choices depend on replication factor, topology, fault tolerance, and business requirements.
 
-Không nên cho rằng dùng repository mặc định thì thao tác luôn “đọc dữ liệu mới nhất”, cũng không giả định đổi consistency là đủ để hai bảng denormalized nhất quán tại mọi thời điểm. Service phải diễn đạt rõ hợp đồng đọc-sau-ghi và quy trình đồng bộ giữa các bảng.
+Do not assume that using a default repository means operations always "read the latest data", nor assume changing consistency alone suffices to keep two denormalized tables consistent at all times. Services must clearly express read-after-write contracts and synchronization workflows between tables.
 
-### 8.3. Các phương thức tiện lợi có thể nguy hiểm ở dữ liệu lớn
+### 8.3. Convenient Methods That Can Be Dangerous at Scale
 
-| Phương thức hoặc cách dùng | Rủi ro khi bảng lớn | Lựa chọn phù hợp hơn |
+| Method or Pattern | Risk on Large Tables | Better Alternative |
 | --- | --- | --- |
-| `findAll()` trên bảng sự kiện lớn | Đọc rất nhiều partition và hàng | Query theo partition key và giới hạn dữ liệu |
-| `count()` để trả `totalPages` | Đếm nhiều dữ liệu, không nhất thiết rẻ | `Slice`/cursor và chỉ báo còn dữ liệu |
-| `deleteAll()` cho thao tác nghiệp vụ | Phạm vi xóa quá rộng, tombstone/chi phí vận hành | Xóa theo khóa xác định, retention/TTL có kế hoạch |
-| Derived query chỉ theo cột thường | Không khớp CQL schema, có thể lỗi hoặc scan rộng | Bảng đọc theo truy vấn hoặc chỉ mục phù hợp đã đo |
-| Đọc một khách có hàng triệu đơn trong một partition | Hot partition, độ trễ p99 và tăng kích thước | Time bucketing nếu workload cần |
-| Tăng timeout để chữa truy vấn kém | Che điểm nghẽn và làm tăng tải tích tụ | Đo CQL, partition, fan-out, tombstone và p95/p99 |
+| `findAll()` on a large event table | Reads vast numbers of partitions and rows | Query by partition key with bounded limits |
+| `count()` to return `totalPages` | Counts large volumes of data; not necessarily cheap | `Slice`/cursor indicating whether more data exists |
+| `deleteAll()` for business operations | Overly broad deletion scope, tombstones/operational cost | Delete by specific keys, planned retention/TTL |
+| Derived queries on regular columns only | Mismatch with CQL schema; may error or scan broadly | Query-driven read tables or benchmarked indexes |
+| Reading a customer with millions of orders in one partition | Hot partition, high p99 latency, partition growth | Time bucketing if workload requires |
+| Raising timeouts to fix slow queries | Masks bottlenecks and builds up queued load | Measure CQL, partitions, fan-out, tombstones, and p95/p99 |
 
-**Repository là công cụ biểu đạt truy cập dữ liệu**, không phải bộ tối ưu tự động cho Cassandra. Cả repository, `CassandraTemplate` và CQL trực tiếp đều cần cùng kỷ luật thiết kế bảng theo truy vấn.
+**Repositories are tools for expressing data access**, not automatic optimizers for Cassandra. Repositories, `CassandraTemplate`, and direct CQL all require the same query-driven table design discipline.
 
-## 9. Những sai lầm thường gặp với proxy và DI
+## 9. Common Mistakes with Proxies and DI
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| `No qualifying bean of type OrderByIdRepository` | Chưa có starter, repository ngoài package scanning hoặc cấu hình repositories chưa kích hoạt | Kiểm tra dependency, root package, auto-configuration, `@EnableCassandraRepositories` nếu dùng thủ công |
-| Tạo repository bằng `new` bị lỗi | Repository là interface, bean do Spring Data factory tạo | Inject qua constructor |
-| Service inject repository nhưng session khởi tạo thất bại | Sai contact points, local DC, keyspace, auth, TLS | Kiểm tra cấu hình `spring.cassandra.*` và cluster |
-| Entity map sai bảng hoặc ID | `@Table`/`@PrimaryKey` không khớp CQL | Đối chiếu schema thật, type và generic ID |
-| Derived query lỗi dù method name đúng | Thiếu partition key hoặc dùng cột không hỗ trợ lọc | Viết/kiểm tra CQL theo khóa, thiết kế read model |
-| Unit test mock pass, integration query fail | Mock không chạy CQL thật | Bổ sung integration test với Cassandra |
-| Tin `save` là “insert nếu chưa tồn tại” | Cassandra dùng upsert theo primary key | Dùng điều kiện nghiệp vụ và LWT khi cần |
-| Tin `@Transactional` bao trùm nhiều bảng | Không có giao dịch ACID xuyên các read model | Thiết kế idempotency, retry, reconciliation |
-| Controller gọi repository trực tiếp khắp nơi | Logic quyền truy cập, DTO, use case bị phân tán | Đưa vào application service và thiết lập boundary rõ |
-| Tạo `CqlSession` cho mỗi request | Phí kết nối, khó quản lý tài nguyên/config | Tái sử dụng session do container quản lý |
+| `No qualifying bean of type OrderByIdRepository` | Missing starter, repository outside scan package, or repositories not enabled | Check dependencies, root package, auto-configuration, `@EnableCassandraRepositories` if manual |
+| Creating a repository with `new` fails | Repository is an interface; bean is generated by Spring Data factory | Inject via constructor |
+| Service injects repository but session initialization fails | Wrong contact points, local DC, keyspace, auth, TLS | Check `spring.cassandra.*` config and cluster |
+| Entity maps to wrong table or ID | `@Table`/`@PrimaryKey` does not match CQL | Compare against actual schema, types, and generic ID |
+| Derived query fails despite valid method name | Missing partition key or filtering on unsupported column | Write/verify key-based CQL, design a read model |
+| Mock unit tests pass, integration query fails | Mocks do not execute real CQL | Add integration tests with Cassandra |
+| Assuming `save` is "insert if not exists" | Cassandra uses upsert by primary key | Use business preconditions and LWT when required |
+| Assuming `@Transactional` spans multiple tables | No ACID transactions across read models | Design idempotency, retries, reconciliation |
+| Controllers call repositories directly everywhere | Authorization, DTOs, use cases become scattered | Move to application services and set clear boundaries |
+| Creating a `CqlSession` per request | Connection overhead, hard to manage resources/config | Reuse the container-managed session |
 
-## 10. Quy trình thiết kế và checklist
+## 10. Design Workflow and Checklist
 
-Với một endpoint mới, có thể dùng quy trình sau:
+For a new endpoint, you can follow this process:
 
-1. **Xác định use case:** ai gọi, cần lọc/sắp xếp/phân trang gì, độ trễ chấp nhận được là bao nhiêu.
-2. **Thiết kế CQL trước:** xác định partition key và clustering columns; chứng minh query theo khóa có phạm vi rõ ràng.
-3. **Tạo entity phù hợp schema:** `@Table`, `@PrimaryKey`, `@PrimaryKeyClass` nếu khóa ghép, kiểu dữ liệu và tên cột đúng.
-4. **Định nghĩa interface repository:** generic entity/ID đúng, chỉ đặt các phương thức truy vấn thực sự được bảng hỗ trợ.
-5. **Inject vào service bằng constructor:** service sở hữu use case, quyền truy cập, nhân bản read models và xử lý lỗi.
-6. **Controller chuyển input thành yêu cầu nghiệp vụ:** không để lớp HTTP tự tạo query, quản lý paging state thô hay truy cập driver.
-7. **Kiểm thử riêng hai tầng:** unit test service với mock, integration test repository/proxy/query với Cassandra.
-8. **Đo trong điều kiện tải thực tế:** latency p95/p99, số partition chạm tới, kết quả paging, tombstone, hot key và chi phí ghi.
+1. **Define the use case:** who calls it, what filtering/sorting/paging is needed, and what latency is acceptable.
+2. **Design CQL first:** determine the partition key and clustering columns; verify key-based queries have a well-defined scope.
+3. **Create schema-aligned entities:** `@Table`, `@PrimaryKey`, `@PrimaryKeyClass` for composite keys, accurate data types and column names.
+4. **Define repository interfaces:** accurate entity/ID generics, exposing only query methods actually supported by the table.
+5. **Inject into services via constructors:** services own use cases, authorization, read-model replication, and error handling.
+6. **Controllers translate inputs into business requests:** do not let the HTTP layer build queries, manage raw paging states, or touch the driver.
+7. **Test the two layers separately:** unit test services with mocks; integration test repositories/proxies/queries against Cassandra.
+8. **Measure under realistic load:** p95/p99 latency, partitions touched, paging behavior, tombstones, hot keys, and write amplification.
 
-### Bài tập thực hành
+### Practical Exercises
 
-**Bài 1 — Proxy:** Tạo `BookRepository extends CassandraRepository<Book, UUID>` nhưng không viết lớp `BookRepositoryImpl`. Giải thích ai tạo đối tượng triển khai lúc chạy, cách Spring đăng ký bean và vì sao service có thể nhận nó qua constructor.
+**Exercise 1 — Proxy:** Create `BookRepository extends CassandraRepository<Book, UUID>` without writing `BookRepositoryImpl`. Explain who creates the runtime implementation object, how Spring registers the bean, and why a service can receive it via constructor injection.
 
-**Bài 2 — Đường đọc không phù hợp:** Bảng `orders_by_customer_day` có khóa `((customer_id, day_bucket), created_at, order_id)`. Một người thêm `findByStatus("PAID")` vào repository. Phân tích vì sao tên phương thức đúng Java vẫn chưa đủ để CQL hợp lệ hoặc chạy nhanh, rồi đề xuất schema/endpoint thay thế.
+**Exercise 2 — Mismatched Read Path:** Table `orders_by_customer_day` has primary key `((customer_id, day_bucket), created_at, order_id)`. Someone adds `findByStatus("PAID")` to the repository. Analyze why a valid Java method name is not enough for CQL to be valid or fast, and propose an alternative schema/endpoint.
 
-**Bài 3 — Phân chia trách nhiệm:** API tạo đơn phải ghi đồng thời vào `orders_by_id` và `orders_by_customer_day`. Thiết kế interface repository cho từng bảng, một application service chịu trách nhiệm idempotency/retry và controller trả DTO. Giải thích vì sao không nên giao quy trình này cho một repository đơn lẻ hoặc chỉ thêm `@Transactional`.
+**Exercise 3 — Responsibility Split:** An order-creation API must write to both `orders_by_id` and `orders_by_customer_day`. Design repository interfaces for each table, an application service responsible for idempotency/retries, and a controller returning a DTO. Explain why this workflow should not belong to a single repository or simply have `@Transactional` added.
 
-**Bài 4 — Test:** Viết unit test service dùng mock repository và một integration test với Cassandra thật để xác nhận query `@Query` cùng mapping khóa ghép. Nêu rõ mỗi loại test phát hiện những lỗi nào và bỏ sót những lỗi nào.
+**Exercise 4 — Testing:** Write a service unit test using a mock repository and an integration test with real Cassandra to verify a `@Query` query and composite-key mapping. State clearly which bugs each test catches and which ones it misses.
 
-**Bài 5 — Paging:** Một endpoint cần xem 20 đơn mới nhất của khách, duyệt qua nhiều ngày. Giải thích vì sao `findAll()` rồi `stream().filter(...)` là lựa chọn kém; đề xuất API cursor, quy tắc giới hạn bucket và cách đo số partition/request.
+**Exercise 5 — Paging:** An endpoint needs to display a customer's 20 latest orders, traversing across multiple days. Explain why `findAll()` followed by `stream().filter(...)` is a poor choice; propose a cursor API, bucket bounding rules, and how to measure partitions/requests touched.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Repository proxy được tạo bởi ai và khác gì so với entity hoặc `CqlSession`?
-2. Vì sao constructor injection phù hợp hơn việc service tự khởi tạo repository?
-3. Khi nào nên khai báo `@Query`, khi nào query derivation có thể chấp nhận?
-4. Vì sao Spring Data có thể tạo một phương thức repository nhưng Cassandra vẫn từ chối câu query?
-5. Logic idempotency và đồng bộ giữa hai bảng denormalized nên thuộc tầng nào?
-6. Tại sao `@Transactional` không tự biến hai thao tác repository Cassandra thành transaction quan hệ?
-7. Unit test service với mock khác integration test repository với Cassandra ở điểm nào?
-8. Vì sao `findAll()`, `count()` và paging theo offset cần thận trọng trên dữ liệu Cassandra lớn?
+1. Who creates a repository proxy and how does it differ from an entity or `CqlSession`?
+2. Why is constructor injection preferable to a service instantiating its own repository?
+3. When should `@Query` be declared, and when is query derivation acceptable?
+4. Why can Spring Data generate a repository method while Cassandra still rejects the query?
+5. Which layer should own idempotency logic and synchronization between two denormalized tables?
+6. Why does `@Transactional` not turn two Cassandra repository operations into a relational transaction?
+7. How do service unit tests with mocks differ from repository integration tests with Cassandra?
+8. Why do `findAll()`, `count()`, and offset-based paging require caution on large Cassandra datasets?
 
-## Kết luận
+## Conclusion
 
-**Repository proxy** của Spring Data Cassandra là bean do hạ tầng Spring Data tạo từ interface; **dependency injection** cho phép service sử dụng bean đó mà không tự quản lý cách triển khai hoặc kết nối. Repository chịu trách nhiệm biểu đạt **đường truy cập dữ liệu phù hợp CQL**, còn service chịu trách nhiệm **use case, quyền truy cập, điều phối nhiều read model, idempotency và xử lý lỗi**. Controller chỉ nên quản lý giao tiếp HTTP, và `CassandraTemplate`/Java Driver được dùng khi cần mức điều khiển truy vấn thấp hơn. Dù lựa chọn công cụ nào, partition key, clustering columns, consistency, paging và số đo hiệu năng vẫn quyết định chất lượng thực tế của hệ thống Cassandra phân tán.
+A Spring Data Cassandra **repository proxy** is a bean generated by the Spring Data infrastructure from an interface; **dependency injection** lets services consume that bean without managing implementations or connections themselves. Repositories are responsible for expressing **CQL-compatible data access paths**, whereas services are responsible for **use cases, authorization, coordinating multiple read models, idempotency, and error handling**. Controllers should only manage HTTP communication, and `CassandraTemplate`/the Java Driver are used when lower-level query control is needed. Regardless of the tool chosen, partition keys, clustering columns, consistency, paging, and performance metrics still govern the real-world quality of a distributed Cassandra system.

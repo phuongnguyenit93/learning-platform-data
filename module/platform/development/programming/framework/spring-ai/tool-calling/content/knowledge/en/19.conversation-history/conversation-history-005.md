@@ -1,63 +1,63 @@
-# Khả năng lưu thông điệp công cụ của từng repository
+# Tool Message Persistence Capabilities of Each Repository
 
-Một lượt hội thoại có tool calling không chỉ gồm câu hỏi của người dùng và câu trả lời của mô hình. Lịch sử còn có thông điệp `AssistantMessage` chứa yêu cầu gọi công cụ và `ToolResponseMessage` chứa kết quả thực thi. Nếu memory advisor lưu toàn bộ lượt gọi công cụ, repository phải tuần tự hóa và khôi phục được cả hai loại thông điệp này, đồng thời giữ đúng thứ tự và ID liên kết.
+A conversation turn involving tool calling does not consist solely of the user's question and the model's answer. The history also contains an `AssistantMessage` holding tool-call requests and a `ToolResponseMessage` holding execution results. If a memory advisor persists the full tool-calling turn, the repository must serialize and restore both message types while preserving their order and linking IDs.
 
-Không phải `ChatMemoryRepository` nào của Spring AI cũng hỗ trợ đầy đủ. Trong Spring AI 2.1.0, `InMemoryChatMemoryRepository`, `RedisChatMemoryRepository` và `Neo4jChatMemoryRepository` hỗ trợ tập message có tool call; `JdbcChatMemoryRepository`, `CassandraChatMemoryRepository` và `MongoChatMemoryRepository` âm thầm loại bỏ assistant message chứa tool call cùng `ToolResponseMessage` khi lưu. Nếu memory advisor nằm bên trong tool loop, chọn nhầm repository có thể làm lịch sử bị thiếu một nửa mà không có lỗi rõ ràng.
+Not every Spring AI `ChatMemoryRepository` provides full support. In Spring AI 2.1.0, `InMemoryChatMemoryRepository`, `RedisChatMemoryRepository`, and `Neo4jChatMemoryRepository` support the message set with tool calls; `JdbcChatMemoryRepository`, `CassandraChatMemoryRepository`, and `MongoChatMemoryRepository` silently discard assistant messages containing tool calls as well as `ToolResponseMessage` instances on save. If a memory advisor sits inside the tool loop, choosing the wrong repository can silently lose half of the history without throwing an obvious error.
 
-Spring AI 2.1.0 đã đánh dấu `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` deprecated để chuyển sang Session Memory. Session Memory lưu sự kiện hội thoại theo dạng event log và JDBC session repository hỗ trợ đầy đủ các loại message, bao gồm tool calls và tool results. Đây là hướng nên chọn cho ứng dụng mới cần lưu bền vững lịch sử tool calling.
+Spring AI 2.1.0 marked `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` as deprecated in favor of Session Memory. Session Memory stores conversation events as an event log, and the JDBC session repository fully supports all message types, including tool calls and tool results. This is the recommended direction for new applications that need durable persistence of tool-calling history.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các message tạo nên một lượt tool calling.
-- Phân biệt repository lưu đầy đủ tool messages với repository lọc bỏ chúng.
-- Hiểu vì sao vị trí của `MessageChatMemoryAdvisor` trong tool loop quyết định repository có cần hỗ trợ tool messages hay không.
-- Kiểm tra khả năng round-trip của repository bằng `saveAll` và `findByConversationId`.
-- Chọn Session Memory và JDBC session repository trong Spring AI 2.1.0.
-- Tránh cắt rời tool call khỏi tool response khi giới hạn cửa sổ hội thoại.
+- Identify the messages that make up a tool-calling turn.
+- Distinguish repositories that persist full tool messages from repositories that filter them out.
+- Understand why `MessageChatMemoryAdvisor` placement inside or outside the tool loop determines whether the repository needs to support tool messages.
+- Verify repository round-trip capabilities using `saveAll` and `findByConversationId`.
+- Choose Session Memory and the JDBC session repository in Spring AI 2.1.0.
+- Avoid separating a tool call from its tool response when limiting the conversation window.
 
-## 1. Một lượt tool calling gồm những message nào?
+## 1. Which messages make up a tool-calling turn?
 
-Khi mô hình quyết định gọi công cụ, nó tạo một `AssistantMessage` có danh sách tool calls. Ứng dụng thực thi từng callback rồi ghi kết quả thành `ToolResponseMessage`. Mô hình nhận lại lịch sử này và có thể trả lời hoặc yêu cầu công cụ khác.
+When a model decides to call a tool, it produces an `AssistantMessage` containing a list of tool calls. The application executes each callback and records the results as a `ToolResponseMessage`. The model receives this updated history and can either answer or request another tool.
 
-Ví dụ mô hình gọi `lookup_order`:
+Example of the model calling `lookup_order`:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant M as Mô hình
-    participant A as Ứng dụng / ToolCallingAdvisor
+    participant U as User
+    participant M as Model
+    participant A as Application / ToolCallingAdvisor
     participant T as ToolCallback
     participant R as Memory Repository
 
-    U->>A: Tra cứu đơn hàng ORD-42
+    U->>A: Look up order ORD-42
     A->>M: UserMessage + tool definitions
-    M-->>A: AssistantMessage có tool call call-1
+    M-->>A: AssistantMessage with tool call call-1
     A->>T: lookup_order(ORD-42)
-    T-->>A: Kết quả đơn hàng
-    A->>R: Lưu AssistantMessage(tool call)
-    A->>R: Lưu ToolResponseMessage(call-1)
-    A->>M: Lịch sử gồm user, tool call và tool response
-    M-->>A: AssistantMessage trả lời cuối
-    A->>R: Lưu câu trả lời cuối
-    A-->>U: Đơn hàng đang được giao
+    T-->>A: Order result
+    A->>R: Save AssistantMessage(tool call)
+    A->>R: Save ToolResponseMessage(call-1)
+    A->>M: History including user, tool call, and tool response
+    M-->>A: Final AssistantMessage reply
+    A->>R: Save final reply
+    A-->>U: Order is in transit
 ```
 
-Một lượt hoàn chỉnh có thể chứa:
+A complete turn can contain:
 
-| Thứ tự | Message | Nội dung quan trọng |
+| Order | Message | Important content |
 | ---: | --- | --- |
-| 1 | `UserMessage` | Câu hỏi hoặc yêu cầu của người dùng. |
-| 2 | `AssistantMessage` | Tool call ID, tên tool, arguments; có thể có nhiều tool call trong một message. |
-| 3 | `ToolResponseMessage` | Kết quả tương ứng với từng tool call, thường mang cùng ID và tên tool. |
-| 4 | `AssistantMessage` | Câu trả lời sau khi mô hình đọc tool result. |
+| 1 | `UserMessage` | The user's question or request. |
+| 2 | `AssistantMessage` | Tool call ID, tool name, arguments; multiple tool calls may appear in one message. |
+| 3 | `ToolResponseMessage` | Results corresponding to each tool call, typically carrying the same ID and tool name. |
+| 4 | `AssistantMessage` | The reply after the model reads the tool results. |
 
-Nếu mô hình tiếp tục gọi công cụ, các cặp assistant tool call và tool response sẽ xuất hiện thêm trước câu trả lời cuối. Vì vậy, một repository chỉ lưu được text của user và assistant là chưa đủ để tái dựng toàn bộ lượt tool calling.
+If the model continues calling tools, additional pairs of assistant tool calls and tool responses appear before the final answer. Consequently, a repository that only persists user and assistant text is insufficient to reconstruct a complete tool-calling turn.
 
-## 2. Vì sao phải giữ cả tool call và tool response?
+## 2. Why must both tool calls and tool responses be preserved?
 
-`AssistantMessage` chứa tool call ghi lại điều mô hình đã yêu cầu. Mỗi tool call có ID, tên và arguments. `ToolResponseMessage` ghi lại kết quả thực thi và phải khớp với tool call tương ứng.
+An `AssistantMessage` containing tool calls records what the model requested. Each tool call has an ID, name, and arguments. `ToolResponseMessage` records the execution results and must match the corresponding tool calls.
 
-Ví dụ một assistant message có thể chứa:
+Example of what an assistant message might contain:
 
 ```json
 {
@@ -72,7 +72,7 @@ Ví dụ một assistant message có thể chứa:
 }
 ```
 
-Thông điệp kết quả tương ứng:
+The corresponding result message:
 
 ```json
 {
@@ -83,33 +83,33 @@ Thông điệp kết quả tương ứng:
 }
 ```
 
-Nếu repository lưu tool response nhưng bỏ assistant tool call, hoặc lưu tool call nhưng bỏ tool response, lịch sử có thể không hợp lệ khi gửi lại cho model provider. Mô hình cũng mất thông tin đã gọi công cụ nào, với arguments nào và kết quả nào đã được nhận.
+If a repository saves the tool response while dropping the assistant tool call, or saves the tool call while dropping the tool response, the history can become invalid when sent back to the model provider. The model also loses track of which tool was called, with which arguments, and which result was received.
 
-Trong Spring AI, `AssistantMessage.ToolCall` mang `id`, `type`, `name` và `arguments`. `ToolResponseMessage.ToolResponse` mang `id`, `name` và `responseData`. Ở API message parts của Spring AI 2.1, tool calls và tool results còn được biểu diễn bằng `ToolCallPart` và `ToolResultPart` trong danh sách parts có thứ tự. Repository cần bảo toàn các cấu trúc này, không chỉ ghi lại `getText()`.
+In Spring AI, `AssistantMessage.ToolCall` carries `id`, `type`, `name`, and `arguments`. `ToolResponseMessage.ToolResponse` carries `id`, `name`, and `responseData`. In Spring AI 2.1's message parts API, tool calls and tool results are also represented as `ToolCallPart` and `ToolResultPart` in an ordered list of parts. Repositories must preserve these structures rather than merely recording `getText()`.
 
-## 3. Ma trận hỗ trợ của từng ChatMemoryRepository
+## 3. Support matrix of each ChatMemoryRepository
 
-Theo tài liệu Spring AI 2.1.0, khả năng lưu tool messages của các repository tích hợp sẵn như sau:
+According to Spring AI 2.1.0 documentation, the tool-message persistence capabilities of built-in repositories are as follows:
 
-| Repository | Lưu assistant tool call | Lưu `ToolResponseMessage` | Ghi chú |
+| Repository | Persists assistant tool calls | Persists `ToolResponseMessage` | Notes |
 | --- | --- | --- | --- |
-| `InMemoryChatMemoryRepository` | Có | Có | Hỗ trợ đầy đủ; dữ liệu nằm trong bộ nhớ tiến trình và mất khi ứng dụng khởi động lại. |
-| `RedisChatMemoryRepository` | Có | Có | Lưu message dạng JSON trên Redis Stack; hỗ trợ TTL và truy vấn nâng cao; repository này deprecated từ 2.1.0. |
-| `Neo4jChatMemoryRepository` | Có | Có | Lưu tool call và tool response thành node/relationship riêng trong graph; deprecated cùng ChatMemory API từ 2.1.0. |
-| `JdbcChatMemoryRepository` | Không | Không | Các message chứa tool call và `ToolResponseMessage` bị lọc âm thầm khi save. |
-| `CassandraChatMemoryRepository` | Không | Không | Các message chứa tool call và `ToolResponseMessage` bị lọc âm thầm khi save. |
-| `MongoChatMemoryRepository` | Không | Không | Các message chứa tool call và `ToolResponseMessage` bị lọc âm thầm khi save. |
-| `CosmosDBChatMemoryRepository` | Chưa xác nhận | Chưa xác nhận | Module ngoài do Azure Cosmos DB team duy trì; phải kiểm tra đúng phiên bản module. |
+| `InMemoryChatMemoryRepository` | Yes | Yes | Full support; data lives in process memory and is lost when the application restarts. |
+| `RedisChatMemoryRepository` | Yes | Yes | Stores messages as JSON on Redis Stack; supports TTL and advanced queries; deprecated as of 2.1.0. |
+| `Neo4jChatMemoryRepository` | Yes | Yes | Stores tool calls and tool responses as dedicated nodes/relationships in the graph; deprecated alongside the ChatMemory API as of 2.1.0. |
+| `JdbcChatMemoryRepository` | No | No | Messages containing tool calls and `ToolResponseMessage` instances are silently filtered out on save. |
+| `CassandraChatMemoryRepository` | No | No | Messages containing tool calls and `ToolResponseMessage` instances are silently filtered out on save. |
+| `MongoChatMemoryRepository` | No | No | Messages containing tool calls and `ToolResponseMessage` instances are silently filtered out on save. |
+| `CosmosDBChatMemoryRepository` | Unconfirmed | Unconfirmed | External module maintained by the Azure Cosmos DB team; must be verified for the exact module version. |
 
-“Không hỗ trợ” ở đây không có nghĩa repository không lưu được bất kỳ hội thoại nào. Các repository đó vẫn lưu được message thông thường. Giới hạn nằm ở những message biểu diễn yêu cầu gọi công cụ và kết quả công cụ.
+“Not supported” here does not mean the repository cannot persist any conversations at all. Those repositories still persist ordinary messages. The limitation applies specifically to messages representing tool invocation requests and tool results.
 
-Lưu ý thêm: toàn bộ ChatMemory API và các repository nói trên đã deprecated từ Spring AI 2.1.0 và dự kiến bị loại bỏ ở 3.0.0. Redis và Neo4j vẫn hỗ trợ tool messages ở phiên bản hiện tại, nhưng cần tính đến kế hoạch chuyển sang Session Memory khi chọn kiến trúc dài hạn.
+Additional note: the entire `ChatMemory` API and the repositories listed above are deprecated as of Spring AI 2.1.0 and scheduled for removal in 3.0.0. Redis and Neo4j still support tool messages in the current version, but you should factor in a migration plan to Session Memory when choosing a long-term architecture.
 
 ## 4. InMemoryChatMemoryRepository
 
-`InMemoryChatMemoryRepository` dùng `ConcurrentHashMap` để lưu message theo conversation ID. Đây là repository đơn giản cho thử nghiệm, demo hoặc ứng dụng không cần giữ hội thoại sau khi tiến trình dừng.
+`InMemoryChatMemoryRepository` uses a `ConcurrentHashMap` to store messages by conversation ID. It is a simple repository for experiments, demos, or applications that do not need to retain conversations after the process stops.
 
-Repository này hỗ trợ đầy đủ tập message có tool call, nên phù hợp khi đặt `MessageChatMemoryAdvisor` bên trong tool loop.
+This repository fully supports tool-call message sets, making it suitable when placing `MessageChatMemoryAdvisor` inside the tool loop.
 
 ```java
 ChatMemoryRepository repository = new InMemoryChatMemoryRepository();
@@ -120,11 +120,11 @@ ChatMemory chatMemory = MessageWindowChatMemory.builder()
         .build();
 ```
 
-Hạn chế chính là dữ liệu chỉ tồn tại trong instance ứng dụng. Nếu chạy nhiều instance, mỗi instance có vùng nhớ riêng; request tiếp theo có thể không tìm thấy lịch sử đã lưu ở instance khác. Dùng repository này để kiểm tra luồng và test round-trip, không xem nó là kho hội thoại bền vững cho production.
+Its main limitation is that data exists only inside a single application instance. If running multiple instances, each instance has its own memory space; a subsequent request may not find history saved on another instance. Use this repository to test flows and round-trip behavior, not as a durable production conversation store.
 
 ## 5. RedisChatMemoryRepository
 
-`RedisChatMemoryRepository` lưu message thành JSON document bằng Redis Stack, RedisJSON và Redis Query Engine. Repository hỗ trợ đầy đủ tool call messages, sắp xếp message theo thời gian và có thể cấu hình TTL. `AdvancedRedisChatMemoryRepository` còn hỗ trợ tìm kiếm theo nội dung, loại message, khoảng thời gian và metadata.
+`RedisChatMemoryRepository` stores messages as JSON documents using Redis Stack, RedisJSON, and the Redis Query Engine. The repository fully supports tool-call messages, orders messages chronologically, and supports configurable TTLs. `AdvancedRedisChatMemoryRepository` also supports searching by content, message type, time range, and metadata.
 
 ```java
 RedisChatMemoryRepository repository = RedisChatMemoryRepository.builder()
@@ -140,84 +140,84 @@ ChatMemory chatMemory = MessageWindowChatMemory.builder()
         .build();
 ```
 
-Redis phù hợp với nhu cầu đọc nhanh, TTL và truy vấn nâng cao, nhưng yêu cầu Redis Stack có Redis Query Engine và RedisJSON. Trong Spring AI 2.1.0, `RedisChatMemoryRepository` cùng auto-configuration đã deprecated và sẽ bị loại bỏ ở 3.0.0; Session Memory chưa có Redis session store trong phiên bản này. Nếu chọn Redis vì tool messages, cần tính trước kế hoạch di chuyển hoặc tự xây `SessionRepository` theo SPI mới.
+Redis is well-suited for fast reads, TTLs, and advanced queries, though it requires Redis Stack with Redis Query Engine and RedisJSON. In Spring AI 2.1.0, `RedisChatMemoryRepository` and its auto-configuration are deprecated and will be removed in 3.0.0; Session Memory does not yet provide a Redis session store in this release. If you choose Redis for tool messages, plan ahead for migration or implementing a custom `SessionRepository` using the new SPI.
 
 ## 6. Neo4jChatMemoryRepository
 
-`Neo4jChatMemoryRepository` lưu message thành node và relationship trong Neo4j. Khác biệt hữu ích với tool calling là repository có label riêng cho tool call và tool response, bên cạnh node message và metadata:
+`Neo4jChatMemoryRepository` stores messages as nodes and relationships in Neo4j. A useful feature for tool calling is that the repository defines dedicated labels for tool calls and tool responses alongside message and metadata nodes:
 
-| Label mặc định | Mục đích |
+| Default label | Purpose |
 | --- | --- |
-| `Session` | Node đại diện cuộc hội thoại. |
-| `Message` | Node chứa message. |
-| `ToolCall` | Node lưu yêu cầu tool call trong assistant message. |
-| `ToolResponse` | Node lưu kết quả tool. |
-| `Metadata` | Node chứa metadata của message. |
-| `Media` | Node lưu media liên kết với message. |
+| `Session` | Node representing the conversation. |
+| `Message` | Node holding the message. |
+| `ToolCall` | Node storing tool-call requests inside an assistant message. |
+| `ToolResponse` | Node storing tool results. |
+| `Metadata` | Node holding message metadata. |
+| `Media` | Node storing media associated with a message. |
 
-Repository trả message theo thứ tự message index tăng dần. Nó hỗ trợ tool call messages, vì vậy có thể dùng với memory advisor bên trong tool loop. Tuy nhiên, ChatMemory API và Neo4j repository đã deprecated từ 2.1.0 để chuyển sang Session Memory. Nếu ứng dụng mới cần graph storage, cần cân nhắc tự triển khai SessionRepository phù hợp thay vì xây mới dựa trên API sắp bị loại bỏ.
+The repository returns messages ordered by ascending message index. It supports tool-call messages, so it can be used with a memory advisor inside the tool loop. However, the `ChatMemory` API and the Neo4j repository were deprecated starting in 2.1.0 in favor of Session Memory. If a new application needs graph storage, consider implementing an appropriate `SessionRepository` rather than building on an API slated for removal.
 
-## 7. JDBC, Cassandra và MongoDB: message công cụ bị lọc âm thầm
+## 7. JDBC, Cassandra, and MongoDB: tool messages are silently filtered
 
-Ba repository này vẫn có thể lưu hội thoại text thông thường, nhưng không lưu được tool call request và tool response trong ChatMemory API tích hợp sẵn.
+These three repositories can still store ordinary text conversations, but they cannot persist tool-call requests and tool responses in the built-in `ChatMemory` API.
 
-| Repository | Cách lưu message thông thường | Hành vi với tool message |
+| Repository | How ordinary messages are stored | Behavior with tool messages |
 | --- | --- | --- |
-| `JdbcChatMemoryRepository` | Bảng quan hệ, có `sequence_id` để giữ thứ tự và `timestamp` cho thời điểm tạo. | Bỏ `AssistantMessage` có tool calls và `ToolResponseMessage` khi save. |
-| `CassandraChatMemoryRepository` | Bảng time-series, hỗ trợ TTL và sắp xếp theo timestamp. | Bỏ `AssistantMessage` có tool calls và `ToolResponseMessage` khi save. |
-| `MongoChatMemoryRepository` | Collection document, sắp xếp theo timestamp, có thể cấu hình TTL index. | Bỏ `AssistantMessage` có tool calls và `ToolResponseMessage` khi save. |
+| `JdbcChatMemoryRepository` | Relational table with `sequence_id` for ordering and `timestamp` for creation time. | Drops `AssistantMessage` with tool calls and `ToolResponseMessage` on save. |
+| `CassandraChatMemoryRepository` | Time-series table supporting TTL and timestamp ordering. | Drops `AssistantMessage` with tool calls and `ToolResponseMessage` on save. |
+| `MongoChatMemoryRepository` | Document collection ordered by timestamp, with optional TTL index configuration. | Drops `AssistantMessage` with tool calls and `ToolResponseMessage` on save. |
 
-Điểm nguy hiểm là việc lọc diễn ra âm thầm. Lệnh save không nhất thiết ném exception để báo rằng transcript bị thiếu. Khi đọc lại, ứng dụng chỉ thấy user message và assistant text còn lại; các bước gọi công cụ đã biến mất.
+The danger is that the filtering happens silently. The save operation does not necessarily throw an exception to warn that the transcript was truncated. On read, the application only sees the remaining user messages and assistant text; the tool-invocation steps have vanished.
 
-Ví dụ, một lượt ban đầu có:
+For example, suppose a turn originally had:
 
 ```text
-UserMessage: Tra cứu đơn ORD-42
-AssistantMessage: gọi lookup_order(call-1, ORD-42)
+UserMessage: Look up order ORD-42
+AssistantMessage: call lookup_order(call-1, ORD-42)
 ToolResponseMessage: call-1 -> SHIPPED
-AssistantMessage: Đơn hàng đang được giao
+AssistantMessage: Order is in transit
 ```
 
-Sau khi lưu bằng repository không hỗ trợ tool messages, lịch sử có thể chỉ còn:
+After saving with a repository that does not support tool messages, the history may only contain:
 
 ```text
-UserMessage: Tra cứu đơn ORD-42
-AssistantMessage: Đơn hàng đang được giao
+UserMessage: Look up order ORD-42
+AssistantMessage: Order is in transit
 ```
 
-Người dùng vẫn đọc được câu trả lời cuối, nhưng hệ thống không thể tái dựng đầy đủ cách câu trả lời được tạo ra. Khi mô hình cần tiếp tục dựa trên tool call trước đó, history này cũng không đủ dữ kiện.
+The user can still read the final answer, but the system cannot reconstruct how that answer was produced. When the model needs to continue based on earlier tool calls, this history also lacks sufficient facts.
 
-## 8. Repository có hỗ trợ tool messages hay không còn phụ thuộc vị trí memory advisor
+## 8. Whether the repository must support tool messages depends on memory advisor placement
 
-Không phải request nào dùng tool calling cũng yêu cầu `ChatMemoryRepository` lưu tool messages. Trong Spring AI 2.1.0, `MessageChatMemoryAdvisor` mặc định nằm bên ngoài `ToolCallingAdvisor`:
+Not every request using tool calling requires `ChatMemoryRepository` to persist tool messages. In Spring AI 2.1.0, `MessageChatMemoryAdvisor` sits outside `ToolCallingAdvisor` by default:
 
-- `MessageChatMemoryAdvisor` có order `HIGHEST_PRECEDENCE + 200`.
-- `ToolCallingAdvisor` có order mặc định `HIGHEST_PRECEDENCE + 300`.
-- Advisor memory tải lịch sử một lần trước tool loop và chỉ lưu user message cuối cùng cùng assistant response cuối cùng sau khi loop hoàn tất.
-- Nó không nhìn thấy assistant tool call hoặc `ToolResponseMessage` ở các iteration bên trong.
+- `MessageChatMemoryAdvisor` has order `HIGHEST_PRECEDENCE + 200`.
+- `ToolCallingAdvisor` has default order `HIGHEST_PRECEDENCE + 300`.
+- The memory advisor loads history once before the tool loop and persists only the final user message and final assistant response after the loop completes.
+- It never sees assistant tool calls or `ToolResponseMessage` instances from inner iterations.
 
-Vì vậy, mặc định an toàn này hoạt động với mọi `ChatMemoryRepository`, kể cả JDBC, Cassandra và MongoDB. Trong tool loop, `ToolCallingAdvisor` tự giữ lịch sử đầy đủ cho các lần gọi mô hình kế tiếp.
+Because of this, the safe default works with every `ChatMemoryRepository`, including JDBC, Cassandra, and MongoDB. Inside the tool loop, `ToolCallingAdvisor` retains the complete history for subsequent model calls itself.
 
 ```mermaid
 flowchart TD
-    A[ChatClient request] --> B[MessageChatMemoryAdvisor ngoài loop]
-    B --> C[Đọc lịch sử cũ + user message]
+    A[ChatClient request] --> B[MessageChatMemoryAdvisor outside loop]
+    B --> C[Load prior history + user message]
     C --> D[ToolCallingAdvisor]
     D --> E[Model call]
-    E --> F{Có tool call?}
-    F -->|Có| G[Thực thi tool và thêm ToolResponseMessage]
+    E --> F{Tool call present?}
+    F -->|Yes| G[Execute tool and add ToolResponseMessage]
     G --> E
-    F -->|Không| H[Assistant final response]
-    H --> I[Memory advisor lưu user + assistant cuối]
+    F -->|No| H[Assistant final response]
+    H --> I[Memory advisor saves user + final assistant]
 ```
 
-Đây là lý do một ứng dụng có thể dùng `JdbcChatMemoryRepository` với tool calling mà vẫn hoạt động bình thường trong cấu hình mặc định. Repository chỉ cần lưu phần hội thoại cuối mà advisor gửi cho nó.
+This is why an application can use `JdbcChatMemoryRepository` with tool calling and still work normally under the default configuration. The repository only needs to save the final conversation slice sent to it by the advisor.
 
-## 9. Khi nào repository bắt buộc phải lưu tool messages?
+## 9. When is the repository required to persist tool messages?
 
-Nếu đặt `MessageChatMemoryAdvisor` bên trong tool loop, advisor chạy ở mỗi iteration. Nó lưu assistant tool call và tool response để lượt model tiếp theo có thể đọc đầy đủ transcript.
+If you place `MessageChatMemoryAdvisor` inside the tool loop, the advisor executes on every iteration. It saves assistant tool calls and tool responses so the next model turn can read the full transcript.
 
-Ví dụ đặt memory advisor ở order `+400`, phía trong `ToolCallingAdvisor`:
+Example placing the memory advisor at order `+400`, inside `ToolCallingAdvisor`:
 
 ```java
 ChatMemoryAdvisor memoryAdvisor = MessageChatMemoryAdvisor.builder(chatMemory)
@@ -229,31 +229,31 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Khi đó repository phải hỗ trợ đầy đủ message có tool call. Dùng JDBC, Cassandra hoặc MongoDB ChatMemoryRepository tích hợp sẵn sẽ làm mất tool transcript do các message này bị lọc âm thầm.
+In that setup, the repository must fully support messages with tool calls. Using the built-in JDBC, Cassandra, or MongoDB `ChatMemoryRepository` will lose the tool transcript because those messages are silently filtered out.
 
-Khi có memory advisor bên trong loop, `ToolCallingAdvisor` không nên đồng thời giữ và ghi một bản history riêng. `DefaultChatClient` nhận diện `MemoryAdvisor` bên trong loop và tự tắt internal conversation history. Nếu tự tạo `ToolCallingAdvisor` bằng builder, hãy gọi `.disableInternalConversationHistory()` để tránh hai thành phần cùng quản lý history.
+When a memory advisor sits inside the loop, `ToolCallingAdvisor` must not simultaneously maintain and append its own separate history. `DefaultChatClient` detects a `MemoryAdvisor` inside the loop and disables internal conversation history automatically. If constructing `ToolCallingAdvisor` manually with its builder, call `.disableInternalConversationHistory()` to avoid two components managing history at the same time.
 
-Không thay đổi advisor order chỉ để “lưu được nhiều message hơn”. Chỉ đặt memory bên trong loop khi ứng dụng thực sự cần lưu từng iteration, và phải chọn repository có hỗ trợ tool messages.
+Do not change the advisor order just to “save more messages.” Only place memory inside the loop when the application genuinely needs to persist every iteration, and make sure to choose a repository that supports tool messages.
 
-## 10. ChatMemoryRepository chỉ lưu trữ; MessageWindowChatMemory quyết định giữ bao nhiêu
+## 10. ChatMemoryRepository only stores; MessageWindowChatMemory decides how much to keep
 
-`ChatMemoryRepository` chịu trách nhiệm lưu và đọc danh sách `Message`. Lớp `ChatMemory`, ví dụ `MessageWindowChatMemory`, quyết định message nào được giữ lại hoặc loại bỏ.
+`ChatMemoryRepository` is responsible for saving and reading lists of `Message` objects. The `ChatMemory` layer, such as `MessageWindowChatMemory`, decides which messages are kept or evicted.
 
-`MessageWindowChatMemory` mặc định giữ cửa sổ 20 message. Khi vượt giới hạn, nó loại bỏ theo ranh giới turn: một turn bắt đầu ở `UserMessage` và gồm tất cả assistant reply, tool call và tool response cho đến `UserMessage` tiếp theo. Cách này tránh giữ lại một tool call mà không có kết quả tương ứng hoặc kết quả không có tool call đi trước.
+`MessageWindowChatMemory` keeps a default window of 20 messages. When the limit is exceeded, it evicts along turn boundaries: a turn begins at a `UserMessage` and includes all assistant replies, tool calls, and tool responses up until the next `UserMessage`. This avoids keeping a tool call without its matching result or a result without its preceding tool call.
 
-`maxMessages` là giới hạn trên, không phải lúc nào cũng là số message chính xác. Nếu một lượt tool calling dài hơn cửa sổ, việc giữ nguyên ranh giới turn có thể khiến nhiều message cũ bị loại bỏ cùng lúc. Hãy đặt cửa sổ đủ lớn để chứa ít nhất một lượt đại diện của ứng dụng.
+`maxMessages` is an upper bound, not always an exact message count. If a tool-calling turn is longer than the window, preserving turn boundaries may cause multiple older messages to be evicted at once. Set the window large enough to hold at least one representative turn of your application.
 
-## 11. Kiểm thử repository bằng round-trip
+## 11. Testing the repository with a round-trip test
 
-Không nên chỉ kiểm tra `saveAll(...)` không ném exception. Cần lưu một chuỗi message có tool call, đọc lại bằng `findByConversationId(...)` rồi xác minh:
+Do not merely verify that `saveAll(...)` does not throw an exception. Persist a message sequence containing tool calls, read it back with `findByConversationId(...)`, and verify:
 
-- Số lượng message và thứ tự không đổi.
-- Assistant message vẫn có tool call.
-- ID, tên tool và arguments được giữ nguyên.
-- Tool response vẫn có ID tương ứng, tên tool và response data.
-- Metadata và các message parts khác không bị mất.
+- Message count and ordering are unchanged.
+- The assistant message still contains its tool calls.
+- IDs, tool names, and arguments are preserved.
+- The tool response still contains the matching ID, tool name, and response data.
+- Metadata and other message parts are not lost.
 
-Ví dụ test dùng `ChatMemoryRepository`:
+Example test using `ChatMemoryRepository`:
 
 ```java
 @Test
@@ -273,14 +273,14 @@ void preservesToolCallAndToolResponseMessages() {
                     """{"status":"SHIPPED"}""");
 
     List<Message> messages = List.of(
-            new UserMessage("Tra cứu đơn ORD-42"),
+            new UserMessage("Look up order ORD-42"),
             AssistantMessage.builder()
                     .toolCalls(List.of(toolCall))
                     .build(),
             ToolResponseMessage.builder()
                     .responses(List.of(toolResponse))
                     .build(),
-            new AssistantMessage("Đơn hàng đang được giao."));
+            new AssistantMessage("Order is in transit."));
 
     repository.saveAll(conversationId, messages);
 
@@ -294,36 +294,36 @@ void preservesToolCallAndToolResponseMessages() {
     assertThat(restored.get(2)).isInstanceOf(ToolResponseMessage.class);
     assertThat(((ToolResponseMessage) restored.get(2)).getResponses())
             .containsExactly(toolResponse);
-    assertThat(restored.get(3).getText()).isEqualTo("Đơn hàng đang được giao.");
+    assertThat(restored.get(3).getText()).isEqualTo("Order is in transit.");
 }
 ```
 
-Các import và phần khởi tạo `repository` được lược bỏ. Test này nên chạy cho từng implementation repository mà ứng dụng dự định sử dụng. Với JDBC, Cassandra hoặc MongoDB ChatMemoryRepository tích hợp sẵn, assertion về số lượng và hai loại tool message sẽ thất bại vì các message đó bị lọc. Đừng bỏ assertion để làm test pass; hãy chọn repository phù hợp với cách advisor đang được đặt.
+Imports and `repository` initialization are omitted. Run this test against each repository implementation the application intends to use. With the built-in JDBC, Cassandra, or MongoDB `ChatMemoryRepository`, the size assertion and both tool-message assertions will fail because those messages are filtered out. Do not remove the assertions to make the test pass; choose a repository that matches how the advisor is placed.
 
-## 12. Lưu ý khi tự triển khai ChatMemoryRepository
+## 12. Considerations when implementing ChatMemoryRepository yourself
 
-Interface `ChatMemoryRepository` cung cấp `saveAll(conversationId, messages)`, `findByConversationId(conversationId)`, `findConversationIds()` và `deleteByConversationId(conversationId)`. `saveAll` thay thế toàn bộ danh sách message của conversation ID được truyền vào; không nên hiểu nó là append một message mới.
+The `ChatMemoryRepository` interface provides `saveAll(conversationId, messages)`, `findByConversationId(conversationId)`, `findConversationIds()`, and `deleteByConversationId(conversationId)`. `saveAll` replaces the entire message list for the given conversation ID; do not interpret it as appending a single new message.
 
-Nếu tự viết repository, hãy bảo đảm:
+If writing a custom repository, ensure that you:
 
-1. Tuần tự hóa mọi loại `Message` mà ứng dụng dùng, không chỉ `UserMessage` và assistant text.
-2. Bảo toàn `AssistantMessage` chứa tool calls, bao gồm ID, tên, type, arguments và thứ tự.
-3. Bảo toàn `ToolResponseMessage`, gồm ID liên kết, tên tool, response data và error/result parts nếu có.
-4. Bảo toàn thứ tự message và thứ tự các parts trong từng message.
-5. Giữ metadata và provider-specific payload cần thiết để replay message với model provider.
-6. Trả message theo thứ tự cũ đến mới để tạo prompt.
-7. Phân vùng dữ liệu bằng conversation ID đáng tin cậy, duy nhất cho đúng người dùng và hội thoại.
-8. Kiểm thử round-trip cho cả tool call đơn, nhiều tool call trong một assistant message và nhiều vòng tool calling.
+1. Serialize every `Message` type the application uses, not just `UserMessage` and assistant text.
+2. Preserve `AssistantMessage` instances with tool calls, including ID, name, type, arguments, and order.
+3. Preserve `ToolResponseMessage` instances, including linking ID, tool name, response data, and error/result parts if present.
+4. Preserve message order and the order of parts within each message.
+5. Retain metadata and provider-specific payloads required to replay messages with the model provider.
+6. Return messages in oldest-to-newest order for building prompts.
+7. Partition data by a trustworthy conversation ID unique to the proper user and conversation.
+8. Test round-trip persistence for single tool calls, multiple tool calls in one assistant message, and multiple tool-calling rounds.
 
-Trong Spring AI 2.1, `AssistantMessage` và `UserMessage` có ordered `MessagePart`. Với message có tool call hoặc tool result, chỉ lưu text sẽ làm mất phần quan trọng. Khi tự serialize, hãy dùng cơ chế đa hình phù hợp với message parts hoặc định dạng tương đương có thể khôi phục chính xác.
+In Spring AI 2.1, `AssistantMessage` and `UserMessage` carry ordered `MessagePart` elements. For messages with tool calls or tool results, persisting only text drops crucial parts. When writing custom serialization, use polymorphism appropriate for message parts or an equivalent format that restores accurately.
 
-## 13. Session Memory: lựa chọn mới trong Spring AI 2.1.0
+## 13. Session Memory: the new choice in Spring AI 2.1.0
 
-Từ Spring AI 2.1.0, Session Memory thay thế hướng ChatMemory cũ. Thay vì chỉ lưu một danh sách message phẳng theo conversation ID, Session Memory lưu một event log nối tiếp, có ID và timestamp. Nó tạo prompt từ một view của log và hỗ trợ compaction theo ranh giới turn.
+Starting in Spring AI 2.1.0, Session Memory replaces the legacy `ChatMemory` approach. Rather than storing a flat message list per conversation ID, Session Memory stores an append-only event log with IDs and timestamps. It builds prompts from a view of the log and supports compaction along turn boundaries.
 
-`JdbcSessionRepository` lưu các message dưới dạng ordered Spring AI `MessagePart` cùng metadata. Tài liệu xác nhận tool calls, tool results, media và provider-signed reasoning được bảo toàn khi round-trip. Đây là điểm khác biệt quan trọng với `JdbcChatMemoryRepository`, vốn không hỗ trợ tool call messages.
+`JdbcSessionRepository` stores messages as ordered Spring AI `MessagePart` elements along with metadata. The documentation confirms that tool calls, tool results, media, and provider-signed reasoning are preserved across round-trips. This is a crucial difference from `JdbcChatMemoryRepository`, which does not support tool-call messages.
 
-Để dùng Session Memory với JDBC, thêm starter:
+To use Session Memory with JDBC, add the starter:
 
 ```xml
 <dependency>
@@ -332,18 +332,18 @@ Từ Spring AI 2.1.0, Session Memory thay thế hướng ChatMemory cũ. Thay v�
 </dependency>
 ```
 
-Starter này cấu hình `JdbcSessionRepository` và `SessionService` khi ứng dụng có `DataSource`. Các hệ quản trị được hỗ trợ sẵn gồm PostgreSQL, MySQL, MariaDB, Microsoft SQL Server và H2.
+This starter configures `JdbcSessionRepository` and `SessionService` when the application has a `DataSource`. Built-in supported databases include PostgreSQL, MySQL, MariaDB, Microsoft SQL Server, and H2.
 
-## 14. Dùng SessionAdvisors để lưu cả tool loop và kết quả trả trực tiếp
+## 14. Using SessionAdvisors to persist both the tool loop and direct-return results
 
-Trong Session Memory, `SessionAdvisors` kết hợp hai advisor có trách nhiệm khác nhau:
+In Session Memory, `SessionAdvisors` combines two advisors with distinct responsibilities:
 
-| Advisor | Vị trí | Trách nhiệm |
+| Advisor | Placement | Responsibility |
 | --- | --- | --- |
-| `SessionMemoryAdvisor` | Bên trong tool loop, chạy mỗi model call | Đọc history, lưu user/tool messages, assistant tool calls và model replies. |
-| `SessionTurnAdvisor` | Bên ngoài tool loop, chạy mỗi ChatClient call | Quản lý ranh giới turn, lưu kết quả của loop kết thúc mà không có model round tiếp theo (ví dụ `returnDirect`), chạy compaction. |
+| `SessionMemoryAdvisor` | Inside the tool loop, runs on every model call | Reads history, saves user/tool messages, assistant tool calls, and model replies. |
+| `SessionTurnAdvisor` | Outside the tool loop, runs on every `ChatClient` call | Manages turn boundaries, saves results when the loop ends without another model round (e.g., `returnDirect`), runs compaction. |
 
-Nếu chỉ đăng ký `SessionMemoryAdvisor`, lịch sử tool loop thông thường được lưu nhưng kết quả của tool `returnDirect` không được ghi ở cuối turn. Nếu chỉ đăng ký `SessionTurnAdvisor`, nó không lưu các message hội thoại. Vì vậy, dùng `SessionAdvisors` để cấu hình cả hai trong ứng dụng thông thường.
+If you register only `SessionMemoryAdvisor`, normal tool-loop history is saved, but results from a `returnDirect` tool are not recorded at the end of the turn. If you register only `SessionTurnAdvisor`, it does not save conversational messages. Therefore, use `SessionAdvisors` to configure both in typical applications.
 
 ```java
 @Bean
@@ -358,63 +358,63 @@ ChatClient chatClient(ChatModel chatModel, SessionService sessionService) {
 }
 ```
 
-Mỗi request phải cung cấp session ID:
+Each request must supply a session ID:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tra cứu đơn ORD-42 và cho biết trạng thái giao hàng")
+        .user("Look up order ORD-42 and report delivery status")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 ```
 
-Session ID phải được tạo và kiểm tra ở phía server, gắn với đúng người dùng và hội thoại. Không dùng một session ID chung cho mọi người dùng vì toàn bộ history của họ sẽ bị trộn vào cùng một session.
+Session IDs must be generated and verified server-side, tied to the right user and conversation. Never share a single session ID across all users, as all of their histories would mix into the same session.
 
-Session Memory giữ tool call và tool result trong event log. `EventFilter` điều khiển những event nào được đưa vào prompt; `MessageFilter` điều khiển message nào được lưu. Tool calls và tool results được lưu bất kể `MessageFilter`, vì chỉ lưu một nửa cặp sẽ tạo prompt mà provider không thể xử lý. Nếu muốn ẩn tool traffic khỏi prompt, hãy lọc ở read side và bảo đảm tool call bị thiếu kết quả không xuất hiện đơn lẻ.
+Session Memory retains tool calls and tool results in the event log. `EventFilter` controls which events enter the prompt; `MessageFilter` controls which messages are persisted. Tool calls and tool results are persisted regardless of `MessageFilter`, because persisting only half of a pair creates prompts that providers cannot process. If you want to hide tool traffic from prompts, filter on the read side and ensure an assistant tool call without its result never appears alone.
 
-## 15. Không nhầm memory với bản ghi kiểm toán đầy đủ
+## 15. Do not confuse memory with a complete audit record
 
-`ChatMemory` được thiết kế để giữ phần hội thoại cần thiết cho mô hình tiếp tục có ngữ cảnh. Nó không phải giải pháp tốt nhất để lưu toàn bộ lịch sử kiểm toán hoặc mọi sự kiện nghiệp vụ.
+`ChatMemory` is designed to keep the conversational portion needed for the model to retain context. It is not the best solution for storing a complete audit history or every business event.
 
-Nếu cần biết ai yêu cầu công cụ, công cụ nào được gọi, arguments nào được gửi, ai phê duyệt và service trả kết quả gì, hãy thiết kế audit log hoặc event store riêng theo yêu cầu nghiệp vụ. Không mặc định mọi message được giữ vĩnh viễn chỉ vì dùng repository có khả năng lưu tool messages.
+If you need to know who requested a tool, which tool was called, what arguments were sent, who approved it, and what result the service returned, design a separate audit log or event store tailored to business requirements. Do not assume every message is kept forever just because a repository supports tool messages.
 
-Với Session Memory, event log là append-only và compaction tạo ranh giới view mới mà không sửa/xóa log gốc. Tuy vậy, retention, phân quyền đọc, mã hóa, xóa dữ liệu theo yêu cầu và redaction vẫn là trách nhiệm của ứng dụng và chính sách lưu trữ.
+With Session Memory, the event log is append-only and compaction creates a new view boundary without modifying or deleting the original log. Even so, retention, read permissions, encryption, on-demand deletion, and redaction remain the responsibility of the application and its storage policy.
 
-## 16. Checklist chọn repository
+## 16. Checklist for choosing a repository
 
-Trước khi chọn repository cho tool calling, hãy trả lời:
+Before selecting a repository for tool calling, answer:
 
-1. Memory advisor nằm ngoài hay bên trong `ToolCallingAdvisor`?
-2. Nếu nằm bên trong, repository có lưu được cả `AssistantMessage` chứa tool calls và `ToolResponseMessage` không?
-3. Repository có giữ ID liên kết, arguments, response data và thứ tự message không?
-4. Ứng dụng có cần persistence qua restart và chia sẻ history giữa nhiều instance không?
-5. Có cần TTL, truy vấn nâng cao hoặc graph traversal không?
-6. Repository/API được chọn còn được hỗ trợ hay đã deprecated trong phiên bản Spring AI đang dùng?
-7. Đã có round-trip test xác minh tool call và tool response còn nguyên vẹn chưa?
-8. Conversation/session ID có được cô lập theo người dùng không?
-9. Cửa sổ history có đủ lớn để giữ trọn một tool-calling turn không?
-10. Nếu cần JDBC persistence trên Spring AI 2.1.0, đã cân nhắc JDBC Session Memory chưa?
+1. Is the memory advisor outside or inside `ToolCallingAdvisor`?
+2. If inside, can the repository persist both `AssistantMessage` with tool calls and `ToolResponseMessage`?
+3. Does the repository preserve linking IDs, arguments, response data, and message order?
+4. Does the application need persistence across restarts and history sharing across multiple instances?
+5. Are TTLs, advanced queries, or graph traversal required?
+6. Is the chosen repository/API still supported or deprecated in your Spring AI version?
+7. Is there a round-trip test verifying that tool calls and tool responses remain intact?
+8. Are conversation/session IDs isolated per user?
+9. Is the history window large enough to hold a complete tool-calling turn?
+10. If JDBC persistence is needed on Spring AI 2.1.0, have you considered JDBC Session Memory?
 
-## Những điểm cần nhớ
+## Key points to remember
 
-- Một lượt tool calling có assistant tool-call message và tool-response message; cần giữ cả hai, đúng thứ tự và đúng ID.
-- `InMemoryChatMemoryRepository`, `RedisChatMemoryRepository` và `Neo4jChatMemoryRepository` hỗ trợ đầy đủ tool messages trong ChatMemory API.
-- `JdbcChatMemoryRepository`, `CassandraChatMemoryRepository` và `MongoChatMemoryRepository` âm thầm lọc tool-call assistant messages cùng `ToolResponseMessage` khi lưu.
-- `MessageChatMemoryAdvisor` mặc định nằm ngoài tool loop, nên chỉ lưu user message cuối và assistant response cuối; cấu hình mặc định này hoạt động với mọi repository.
-- Nếu đặt memory advisor bên trong tool loop, repository phải hỗ trợ toàn bộ tool messages. Không dùng JDBC/Cassandra/Mongo ChatMemoryRepository tích hợp sẵn cho cấu hình này.
-- ChatMemory API và các repository đã deprecated từ Spring AI 2.1.0, dự kiến loại bỏ ở 3.0.0.
-- Session Memory là hướng thay thế; `JdbcSessionRepository` lưu ordered message parts gồm tool calls và tool results.
-- Dùng `SessionAdvisors` để kết hợp `SessionMemoryAdvisor` và `SessionTurnAdvisor`, bao gồm cả trường hợp `returnDirect`.
-- Kiểm tra bằng round-trip test; đừng chỉ kiểm tra thao tác save không ném exception.
+- A tool-calling turn contains an assistant tool-call message and a tool-response message; both must be kept in the right order with matching IDs.
+- `InMemoryChatMemoryRepository`, `RedisChatMemoryRepository`, and `Neo4jChatMemoryRepository` fully support tool messages in the `ChatMemory` API.
+- `JdbcChatMemoryRepository`, `CassandraChatMemoryRepository`, and `MongoChatMemoryRepository` silently filter out tool-call assistant messages and `ToolResponseMessage` instances on save.
+- `MessageChatMemoryAdvisor` sits outside the tool loop by default, so it only persists the last user message and final assistant response; this default configuration works with every repository.
+- If placing the memory advisor inside the tool loop, the repository must support all tool messages. Do not use the built-in JDBC/Cassandra/Mongo `ChatMemoryRepository` for this setup.
+- The `ChatMemory` API and its repositories are deprecated as of Spring AI 2.1.0 and scheduled for removal in 3.0.0.
+- Session Memory is the replacement; `JdbcSessionRepository` stores ordered message parts including tool calls and tool results.
+- Use `SessionAdvisors` to combine `SessionMemoryAdvisor` and `SessionTurnAdvisor`, including handling `returnDirect`.
+- Verify with round-trip tests; do not just check that saving does not throw an exception.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 Reference — Chat Memory và các repository](https://docs.spring.io/spring-ai/reference/2.1/api/chat-memory.html)
+- [Spring AI 2.1.0 Reference — Chat Memory and Repositories](https://docs.spring.io/spring-ai/reference/2.1/api/chat-memory.html)
 - [Spring AI 2.1.0 Reference — Tool Calling: Memory and the Tool Loop](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html)
 - [Spring AI 2.1.0 Reference — Session Memory](https://docs.spring.io/spring-ai/reference/2.1/api/session.html)
-- [Spring AI 2.1.0 Reference — ChatClient Integration cho Session Memory](https://docs.spring.io/spring-ai/reference/2.1/api/session/chat-client.html)
+- [Spring AI 2.1.0 Reference — ChatClient Integration for Session Memory](https://docs.spring.io/spring-ai/reference/2.1/api/session/chat-client.html)
 - [Spring AI 2.1.0 Reference — JDBC Session Repository](https://docs.spring.io/spring-ai/reference/2.1/api/session/jdbc.html)
 - [Spring AI API — ChatMemoryRepository](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html)
 - [Spring AI API — ToolResponseMessage](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/ToolResponseMessage.html)
 
-Các khả năng repository và ví dụ trong bài dựa trên Spring AI 2.1.0. Với repository ngoài như Cosmos DB hoặc repository tự triển khai, hãy xác minh hỗ trợ message parts bằng test round-trip trên đúng phiên bản đang dùng thay vì suy luận từ việc nó lưu được hội thoại text.
+The repository capabilities and examples in this lesson are based on Spring AI 2.1.0. For external repositories such as Cosmos DB or custom implementations, verify message part support with a round-trip test on your exact version rather than inferring it from their ability to store text conversations.

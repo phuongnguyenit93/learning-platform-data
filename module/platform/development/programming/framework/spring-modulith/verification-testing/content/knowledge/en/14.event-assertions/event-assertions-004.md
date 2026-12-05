@@ -1,58 +1,58 @@
-# Xác minh thứ tự event khi hợp đồng yêu cầu
+# Verifying Event Order When Required by the Contract
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Event assertions** của học phần **Spring Modulith Verification & Testing**, ngoài việc xác nhận event đã được phát và số lần phát, đôi khi chúng ta phải kiểm tra **thứ tự các event**. Bài học này gắn với mục tiêu kiểm chứng ranh giới kiến trúc, hành vi module và xây dựng quality gate trong CI nhằm ngăn hồi quy hợp đồng giao tiếp.
+In the **Event assertions** chapter of the **Spring Modulith Verification & Testing** module, besides verifying that an event was published and how many times, we sometimes need to verify **the order of events**. This lesson connects to the goals of verifying architectural boundaries, module behavior, and building CI quality gates to prevent communication contract regressions.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện khi nào thứ tự phát event là một **hợp đồng nghiệp vụ cần kiểm thử**.
-- Phân biệt **thứ tự gọi `publishEvent`**, **thứ tự event được ghi nhận**, **thứ tự listener bắt đầu** và **thứ tự side effect hoàn tất**.
-- Lọc các event theo loại và khóa tương quan với `PublishedEvents` trong `@ApplicationModuleTest`, rồi xác minh chuỗi bằng AssertJ.
-- Chọn `containsExactly` hoặc `containsSubsequence` theo mức độ nghiêm ngặt của yêu cầu.
-- Viết test thất bại khi event bị đảo thứ tự, bị thiếu hoặc phát lặp.
-- Nhận biết các giới hạn khi luồng xử lý có `@Async`, `@TransactionalEventListener`, nhiều transaction hoặc message broker.
+- Recognize when event publishing order is a **business contract worth testing**.
+- Distinguish **order of `publishEvent` calls**, **order in which events are captured**, **order in which listeners start**, and **order in which side effects complete**.
+- Filter events by type and correlation key with `PublishedEvents` in an `@ApplicationModuleTest`, then verify the sequence using AssertJ.
+- Choose `containsExactly` or `containsSubsequence` based on how strict the requirement is.
+- Write tests that fail when events are out of order, missing, or published repeatedly.
+- Recognize the limitations when flows involve `@Async`, `@TransactionalEventListener`, multiple transactions, or message brokers.
 
-## 1. Khi nào thứ tự event thực sự quan trọng?
+## 1. When Does Event Order Actually Matter?
 
-Giả sử module `orders` tiếp nhận đơn hàng, đặt chỗ tồn kho rồi xác nhận đơn. Nó công bố các event về tiến trình:
+Suppose the `orders` module receives an order, reserves inventory, and then confirms the order. It publishes progress events:
 
-1. `VALIDATED`: đơn hàng đã qua kiểm tra.
-2. `STOCK_RESERVED`: hàng đã được giữ.
-3. `CONFIRMED`: đơn đã được xác nhận.
+1. `VALIDATED`: the order has passed validation.
+2. `STOCK_RESERVED`: inventory has been reserved.
+3. `CONFIRMED`: the order has been confirmed.
 
-Nếu hợp đồng của module quy định **trong một lần xử lý đồng bộ, event `CONFIRMED` chỉ được phát sau `STOCK_RESERVED`**, test cần bảo vệ cả sự hiện diện và thứ tự.
+If the module's contract specifies that **within a synchronous execution, `CONFIRMED` may only be published after `STOCK_RESERVED`**, the test must guard both presence and order.
 
-Một lỗi điển hình:
+A typical bug:
 
 ```text
-Thứ tự đúng: VALIDATED → STOCK_RESERVED → CONFIRMED
-Thứ tự lỗi:  VALIDATED → CONFIRMED → STOCK_RESERVED
+Correct order: VALIDATED → STOCK_RESERVED → CONFIRMED
+Faulty order:  VALIDATED → CONFIRMED → STOCK_RESERVED
 ```
 
-Cả hai luồng đều phát ba event, nên phép đếm `hasSize(3)` không phân biệt được. Việc xác minh thứ tự sẽ phát hiện lỗi.
+Both flows publish three events, so a count check `hasSize(3)` cannot tell them apart. Order verification catches the bug.
 
-Tuy vậy, **không phải mọi hệ thống event đều cần cam kết thứ tự**. Nếu hai event độc lập, ví dụ `AuditLogged` và `MetricsUpdated`, có thể chỉ cần kiểm tra chúng cùng xuất hiện. Viết test thứ tự cho các event không có yêu cầu thứ tự sẽ khiến bộ test dễ hỏng khi thay đổi cách thực thi mà không làm sai nghiệp vụ.
+However, **not every event system needs ordering guarantees**. If two events are independent, such as `AuditLogged` and `MetricsUpdated`, you may only need to verify that both appear. Writing ordering tests for events with no ordering requirement makes the test suite brittle against refactoring that does not break business logic.
 
-| Loại hợp đồng | Điều nên kiểm tra | Điều không cần giả định |
+| Contract type | What to verify | What not to assume |
 | --- | --- | --- |
-| Có sự kiện thành công | Event tồn tại, đúng payload | Vị trí của event trong toàn bộ stream |
-| Một thao tác phát đúng một event | Số lượng bằng 1, khóa tương quan khớp | Thứ tự với event không liên quan |
-| Một tiến trình phát nhiều trạng thái theo quy định | Thứ tự trạng thái của **cùng một aggregate** | Thứ tự toàn cục giữa nhiều đơn khác nhau |
-| Listener bất đồng bộ làm việc độc lập | Kết quả cuối cùng và các ràng buộc dữ liệu | Thứ tự hoàn tất dựa trên thứ tự publish |
+| Success event emitted | Event exists, correct payload | Position of the event in the overall stream |
+| One operation publishes one event | Count equals 1, correlation key matches | Ordering relative to unrelated events |
+| One workflow emits multiple prescribed states | State sequence of the **same aggregate** | Global ordering across different orders |
+| Independent asynchronous listeners | Final outcomes and data constraints | Completion order based on publish order |
 
-## 2. Phân biệt bốn loại thứ tự
+## 2. Distinguishing Four Types of Order
 
-Khái niệm “event A trước event B” chưa đủ chính xác nếu không nói rõ **trước ở giai đoạn nào**:
+Saying "event A before event B" is not precise enough without specifying **before at which stage**:
 
-| Thứ tự | Ý nghĩa | Ví dụ kiểm chứng |
+| Order | Meaning | Example verification |
 | --- | --- | --- |
-| **Publish order** | Mã nghiệp vụ gọi `publishEvent(A)` trước `publishEvent(B)` | Test service đồng bộ và chuỗi event được quan sát |
-| **Observation order** | Bộ ghi nhận trong test thấy A trước B | Duyệt chuỗi event mà `PublishedEvents` cung cấp trong test có điều kiện phù hợp |
-| **Listener invocation order** | Hàm listener A được gọi trước listener B | Test lớp điều phối/listener và cấu hình event multicaster |
-| **Completion order** | Side effect của A hoàn thành trước side effect của B | Test tích hợp với transaction, trạng thái bền vững, cơ chế đồng bộ/chờ |
+| **Publish order** | Business code calls `publishEvent(A)` before `publishEvent(B)` | Testing synchronous service and observed event sequence |
+| **Observation order** | The test capturer sees A before B | Iterating the sequence returned by `PublishedEvents` under suitable conditions |
+| **Listener invocation order** | Listener method A is invoked before listener B | Testing coordinator/listeners and event multicaster setup |
+| **Completion order** | Side effect of A finishes before side effect of B | Integration test with transactions, durable state, and synchronization/wait mechanisms |
 
-Hai thứ tự đầu có thể trùng nhau khi publisher phát **tuần tự trên một luồng đồng bộ**. Nhưng không được từ đó suy ra listener bất đồng bộ đã hoàn tất theo cùng thứ tự.
+The first two orders can align when the publisher emits **sequentially on a single synchronous thread**. However, you must not infer from this that asynchronous listeners finished in the same order.
 
 ```mermaid
 sequenceDiagram
@@ -62,22 +62,22 @@ sequenceDiagram
     participant Listener as @Async listener
 
     Service->>Spring: publishEvent(VALIDATED)
-    Spring-->>Capture: ghi nhận VALIDATED
-    Spring-->>Listener: giao xử lý VALIDATED
+    Spring-->>Capture: captured VALIDATED
+    Spring-->>Listener: dispatches VALIDATED
     Service->>Spring: publishEvent(STOCK_RESERVED)
-    Spring-->>Capture: ghi nhận STOCK_RESERVED
-    Spring-->>Listener: giao xử lý STOCK_RESERVED
+    Spring-->>Capture: captured STOCK_RESERVED
+    Spring-->>Listener: dispatches STOCK_RESERVED
     Service->>Spring: publishEvent(CONFIRMED)
-    Spring-->>Capture: ghi nhận CONFIRMED
-    Spring-->>Listener: giao xử lý CONFIRMED
-    Note over Listener: Thứ tự hoàn tất có thể khác thứ tự publish
+    Spring-->>Capture: captured CONFIRMED
+    Spring-->>Listener: dispatches CONFIRMED
+    Note over Listener: Completion order may differ from publish order
 ```
 
-Trong bài này, assertion thứ tự dùng cho **chuỗi event được ghi nhận từ mã publish đồng bộ trong một test**. Để bảo vệ thứ tự side effect khi xử lý song song, hệ thống còn cần thiết kế lưu trữ/điều phối phù hợp; một assertion trên `PublishedEvents` là chưa đủ.
+In this lesson, ordering assertions apply to **the sequence of events captured from synchronous publishing code within a test**. To preserve side-effect ordering under parallel execution, the system also needs appropriate persistence/coordination design; an assertion on `PublishedEvents` alone is not enough.
 
-## 3. Thiết lập bài kiểm thử Spring Modulith
+## 3. Setting Up the Spring Modulith Test
 
-Spring Modulith có công cụ `PublishedEvents` thuộc gói `org.springframework.modulith.test`. Một test sử dụng `@ApplicationModuleTest` có thể nhận đối tượng này làm tham số để quan sát những Spring application event được phát trong lúc thực thi:
+Spring Modulith provides `PublishedEvents` in the `org.springframework.modulith.test` package. A test using `@ApplicationModuleTest` can receive this object as a parameter to observe Spring application events published during execution:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -89,12 +89,12 @@ class OrderEventOrderTests {
 
     @Test
     void sample(PublishedEvents events) {
-        // Kích hoạt nghiệp vụ, rồi truy vấn các event đã ghi nhận.
+        // Trigger business logic, then query the captured events.
     }
 }
 ```
 
-Phụ thuộc test cần thiết (Maven):
+Required test dependency (Maven):
 
 ```xml
 <dependency>
@@ -104,15 +104,15 @@ Phụ thuộc test cần thiết (Maven):
 </dependency>
 ```
 
-Trong dự án sử dụng Spring Boot, hãy quản lý phiên bản Spring Modulith phù hợp bằng BOM. Ví dụ dưới đây dùng Java 17+, JUnit Jupiter và AssertJ. Đặt test trong package của application module đang kiểm chứng, chẳng hạn `com.example.shop.orders`, để `@ApplicationModuleTest` định vị đúng module.
+In a project using Spring Boot, manage the appropriate Spring Modulith version via BOM. The examples below use Java 17+, JUnit Jupiter, and AssertJ. Place the test in the package of the application module under verification, such as `com.example.shop.orders`, so `@ApplicationModuleTest` locates the right module.
 
-> Một kiểm thử `@ApplicationModuleTest` thường bootstrap module hiện tại theo chế độ `STANDALONE`. Nếu service phụ thuộc bean từ module khác, hãy thiết kế test fixture hoặc cấu hình bootstrap mode phù hợp. Không cần khởi động toàn ứng dụng khi chỉ kiểm chứng thứ tự publish nội bộ module.
+> An `@ApplicationModuleTest` normally bootstraps the current module in `STANDALONE` mode. If the service depends on beans from other modules, design test fixtures or configure an appropriate bootstrap mode. You do not need to start the entire application just to verify internal module publish order.
 
-## 4. Ví dụ hoàn chỉnh: Thứ tự VALIDATED → STOCK_RESERVED → CONFIRMED
+## 4. Complete Example: Sequence VALIDATED → STOCK_RESERVED → CONFIRMED
 
-### 4.1. Kiểu event và các giai đoạn nghiệp vụ
+### 4.1. Event Type and Business Stages
 
-Tạo tệp `OrderStage.java`:
+Create `OrderStage.java`:
 
 ```java
 package com.example.shop.orders;
@@ -124,7 +124,7 @@ public enum OrderStage {
 }
 ```
 
-Tạo tệp `OrderStageChanged.java`:
+Create `OrderStageChanged.java`:
 
 ```java
 package com.example.shop.orders;
@@ -135,11 +135,11 @@ public record OrderStageChanged(UUID orderId, OrderStage stage) {
 }
 ```
 
-Việc dùng cùng một lớp event giúp chúng ta kiểm chứng toàn bộ chuỗi trạng thái với `ofType(OrderStageChanged.class)`. `orderId` là **khóa tương quan**: chỉ so sánh thứ tự các trạng thái của cùng một đơn hàng.
+Using the same event class allows us to verify the entire stage sequence with `ofType(OrderStageChanged.class)`. `orderId` is the **correlation key**: we only compare the stage order of the same order.
 
-### 4.2. Service phát event theo trình tự
+### 4.2. Service Publishing Events Sequentially
 
-Tạo tệp `OrderWorkflowService.java`:
+Create `OrderWorkflowService.java`:
 
 ```java
 package com.example.shop.orders;
@@ -158,7 +158,7 @@ public class OrderWorkflowService {
     }
 
     public void process(UUID orderId) {
-        // Mô phỏng lần lượt ba bước nghiệp vụ thành công.
+        // Simulate three sequential successful business steps.
         publisher.publishEvent(
                 new OrderStageChanged(orderId, OrderStage.VALIDATED));
 
@@ -171,11 +171,11 @@ public class OrderWorkflowService {
 }
 ```
 
-Đây là ví dụ cô lập cơ chế event; trong ứng dụng thật, mỗi event phải được phát **sau khi bước nghiệp vụ mà nó mô tả thực sự hoàn thành** (kiểm tra đơn, giữ tồn kho, xác nhận). Mã minh họa chưa tích hợp database, không đại diện cho transaction hoặc cơ chế đảm bảo tồn kho của production.
+This example isolates the event mechanism; in a real application, each event must be published **after the business step it describes actually completes** (order validation, inventory reservation, confirmation). The sample code does not integrate a database and does not represent production transactions or inventory guarantees.
 
-### 4.3. Test thứ tự bằng PublishedEvents và containsExactly
+### 4.3. Testing Order with PublishedEvents and containsExactly
 
-Tạo `src/test/java/com/example/shop/orders/OrderWorkflowEventOrderTests.java`:
+Create `src/test/java/com/example/shop/orders/OrderWorkflowEventOrderTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -202,7 +202,7 @@ class OrderWorkflowEventOrderTests {
         // When
         workflowService.process(orderId);
 
-        // Then: chỉ xét các event thuộc đơn đang kiểm chứng.
+        // Then: only inspect events belonging to the order under verification.
         var stagesForOrder = events.ofType(OrderStageChanged.class)
                 .matching(event -> orderId.equals(event.orderId()));
 
@@ -216,49 +216,49 @@ class OrderWorkflowEventOrderTests {
 }
 ```
 
-Đọc assertion theo từng bước:
+Reading the assertion step by step:
 
-1. `events.ofType(OrderStageChanged.class)` lấy các event thuộc đúng loại đang quan tâm.
-2. `matching(event -> orderId.equals(event.orderId()))` giữ lại event của một đơn, không trộn nhiều aggregate.
-3. `extracting(OrderStageChanged::stage)` biến chuỗi event thành chuỗi giá trị `OrderStage`.
-4. `containsExactly(…)` xác nhận **đúng ba phần tử, đúng giá trị và đúng thứ tự**.
+1. `events.ofType(OrderStageChanged.class)` retrieves events of the target type.
+2. `matching(event -> orderId.equals(event.orderId()))` keeps events for one order without mixing multiple aggregates.
+3. `extracting(OrderStageChanged::stage)` transforms the event sequence into a sequence of `OrderStage` values.
+4. `containsExactly(…)` verifies **the exact three elements, exact values, and exact order**.
 
-Với luồng publish tuần tự, đồng bộ như ví dụ, test này kiểm chứng thứ tự **được quan sát** trong bài test. Khả năng quan sát thứ tự nên được xác minh theo phiên bản framework và event multicaster của dự án nếu ứng dụng thay đổi mô hình dispatch; khi event được phát đồng thời, không suy diễn có một thứ tự toàn cục được bảo đảm.
+With a sequential, synchronous publishing flow like this example, this test verifies the **observed** order in the test. Ordering observability should be verified against your project's framework version and event multicaster if the application changes its dispatch model; when events are published concurrently, do not assume a guaranteed global order.
 
-### 4.4. Điều gì khiến test thất bại?
+### 4.4. What Makes the Test Fail?
 
-Thử cố tình đảo vị trí hai lần gọi cuối trong `process(…)`:
+Try intentionally swapping the last two calls in `process(…)`:
 
 ```java
 publisher.publishEvent(
         new OrderStageChanged(orderId, OrderStage.VALIDATED));
 publisher.publishEvent(
-        new OrderStageChanged(orderId, OrderStage.CONFIRMED));      // Sai thứ tự.
+        new OrderStageChanged(orderId, OrderStage.CONFIRMED));      // Wrong order.
 publisher.publishEvent(
         new OrderStageChanged(orderId, OrderStage.STOCK_RESERVED));
 ```
 
-Khi chạy test, AssertJ so sánh:
+When running the test, AssertJ compares:
 
 ```text
 Expected: [VALIDATED, STOCK_RESERVED, CONFIRMED]
 Actual:   [VALIDATED, CONFIRMED, STOCK_RESERVED]
 ```
 
-Test phải thất bại dù `hasSize(3)` vẫn pass. Cũng với `containsExactly`, việc bỏ mất `STOCK_RESERVED` hoặc phát trùng `CONFIRMED` đều làm test thất bại vì số lượng và chuỗi kỳ vọng không còn khớp.
+The test fails even though `hasSize(3)` would still pass. With `containsExactly`, omitting `STOCK_RESERVED` or publishing `CONFIRMED` twice also fails the test because the expected count and sequence no longer match.
 
-## 5. Chọn containsExactly, containsSequence hay containsSubsequence?
+## 5. Choosing containsExactly, containsSequence, or containsSubsequence?
 
-Không phải hợp đồng nào cũng yêu cầu chuỗi quan sát phải khớp tuyệt đối. Với AssertJ, các phép kiểm sau mang ý nghĩa khác nhau:
+Not every contract requires the observed sequence to match strictly element-for-element. With AssertJ, these assertions carry different meanings:
 
-| Phép assertion | Ý nghĩa | Hợp đồng thích hợp |
+| Assertion | Meaning | Appropriate contract |
 | --- | --- | --- |
-| `containsExactly(A, B, C)` | Chuỗi chỉ gồm A, B, C theo đúng thứ tự | Phải phát chính xác ba trạng thái, không dư/thiếu/trùng |
-| `containsSequence(A, B)` | A và B xuất hiện **liền kề**, đúng thứ tự | Hai mốc cần đứng cạnh nhau trong chuỗi |
-| `containsSubsequence(A, C)` | A xuất hiện trước C, cho phép có phần tử xen giữa | Chỉ cần đảm bảo quan hệ trước/sau |
-| `containsExactlyInAnyOrder(A, B, C)` | Đúng các phần tử nhưng bỏ qua thứ tự | Không dùng khi thứ tự là hợp đồng |
+| `containsExactly(A, B, C)` | Sequence contains only A, B, C in that exact order | Must emit exactly three stages, no extras/missing/duplicates |
+| `containsSequence(A, B)` | A and B appear **contiguously**, in order | Two milestones must appear adjacent in the sequence |
+| `containsSubsequence(A, C)` | A appears before C, allowing elements in between | Only need to guarantee a before/after relationship |
+| `containsExactlyInAnyOrder(A, B, C)` | Exact elements but ignores order | Do not use when order is part of the contract |
 
-Ví dụ sau chỉ yêu cầu `VALIDATED` xuất hiện trước `CONFIRMED`; không cấm thêm bước trung gian:
+The following example only requires `VALIDATED` to appear before `CONFIRMED`; it does not forbid intermediate steps:
 
 ```java
 var stages = events.ofType(OrderStageChanged.class)
@@ -271,13 +271,13 @@ assertThat(stages)
                 OrderStage.CONFIRMED);
 ```
 
-Nếu hợp đồng còn yêu cầu **chỉ có một lần xác nhận**, hãy bổ sung assertion số lượng cho `CONFIRMED`, hoặc dùng `containsExactly` khi toàn bộ chuỗi đã được quy định.
+If the contract also requires **only one confirmation**, add a count assertion for `CONFIRMED`, or use `containsExactly` when the entire sequence is prescribed.
 
-Ngược lại, `containsExactlyInAnyOrder` chỉ phù hợp khi không có ràng buộc thứ tự: một refactor làm đảo chuỗi sẽ vẫn pass. Chọn assertion theo **ý nghĩa hợp đồng**, không theo mức độ dễ pass của test.
+Conversely, `containsExactlyInAnyOrder` is only appropriate when there is no ordering constraint: a refactor that reverses the sequence would still pass. Choose the assertion based on **contract semantics**, not on how easily the test passes.
 
-## 6. Tránh trộn thứ tự giữa các đơn hàng
+## 6. Avoiding Cross-Order Sequence Mixing
 
-Giả sử service xử lý hai đơn A và B trong cùng bài kiểm thử:
+Suppose the service processes two orders A and B in the same test:
 
 ```java
 UUID orderA = UUID.randomUUID();
@@ -307,9 +307,9 @@ assertThat(stagesB)
                 OrderStage.CONFIRMED);
 ```
 
-Đoạn này minh họa phần thân một phương thức test có sẵn `workflowService` và `events`. Chúng ta đòi hỏi thứ tự của **mỗi đơn hàng**, đồng thời kiểm tra tổng có sáu event cùng loại.
+This snippet illustrates the body of a test method that already has `workflowService` and `events`. We require the order of **each order**, while also verifying a total of six events of that type.
 
-Trong tình huống hai đơn được xử lý đồng thời, thứ tự sự kiện có thể xen kẽ:
+When two orders are processed concurrently, event ordering can interleave:
 
 ```text
 A: VALIDATED
@@ -320,31 +320,31 @@ A: CONFIRMED
 B: CONFIRMED
 ```
 
-Thứ tự giữa A và B có thể thay đổi, nhưng chuỗi của **từng ID** vẫn tuân thủ hợp đồng. Vì vậy, tránh kiểm tra một thứ tự toàn cục cho các giao dịch độc lập trừ khi toàn bộ hệ thống thực sự bảo đảm điều đó.
+The relative order between A and B may change, yet the sequence for **each ID** still satisfies the contract. Therefore, avoid asserting a global order across independent transactions unless the entire system truly guarantees it.
 
-## 7. Nếu hợp đồng liên quan đến nhiều loại event
+## 7. What If the Contract Spans Multiple Event Types?
 
-Đôi khi thứ tự được định nghĩa giữa **các lớp event khác nhau**, chẳng hạn `StockReserved` phải được phát trước `OrderConfirmed`.
+Sometimes ordering is defined across **different event classes**, such as `StockReserved` having to be published before `OrderConfirmed`.
 
-Một phép kiểm riêng lẻ:
+Separate checks:
 
 ```java
 assertThat(events.ofType(StockReserved.class)).hasSize(1);
 assertThat(events.ofType(OrderConfirmed.class)).hasSize(1);
 ```
 
-chỉ chứng minh rằng cả hai event có mặt. Nó **không chứng minh `StockReserved` xuất hiện trước `OrderConfirmed`**. Thứ tự đã bị bỏ qua khi tách thành hai tập riêng.
+only prove that both events are present. They **do not prove `StockReserved` occurred before `OrderConfirmed`**. Ordering information is lost when split into two separate collections.
 
-Có hai cách xây dựng test tùy thiết kế ứng dụng:
+There are two ways to structure the test depending on application design:
 
-1. **Dùng một sự kiện tiến trình chung** như `OrderStageChanged` với `stage` khi tất cả các mốc thực chất là cùng một chuỗi trạng thái nghiệp vụ. Khi đó, `ofType` và `containsExactly` có thể kiểm chứng trực tiếp chuỗi.
-2. **Dùng một bộ ghi nhận chuỗi có thứ tự trong test** để thu thập nhiều loại event cùng khóa tương quan. Ví dụ, tạo một listener quan sát cả `StockReserved` và `OrderConfirmed`, ghi lại nhãn vào danh sách riêng khi chạy theo cơ chế đồng bộ, rồi kiểm tra `containsExactly("RESERVED", "CONFIRMED")`.
+1. **Use a shared progress event** like `OrderStageChanged` with `stage` when all milestones actually represent a single domain state sequence. Then `ofType` and `containsExactly` can verify the sequence directly.
+2. **Use an ordered sequence recorder in tests** to collect multiple event types sharing a correlation key. For example, create a listener observing both `StockReserved` and `OrderConfirmed`, record labels into a dedicated list when running synchronously, and then assert `containsExactly("RESERVED", "CONFIRMED")`.
 
-Trong cách thứ hai, bộ ghi nhận phải được đăng ký đúng phạm vi application context và reset cho mỗi test. Nếu listener hoạt động trên executor bất đồng bộ, danh sách này chỉ phản ánh thứ tự callback **được thực thi**, không chắc phản ánh thứ tự gọi publish. Không giả định hai lần gọi `ofType` độc lập có thể ghép lại để suy ra thứ tự liên loại.
+With the second approach, the recorder must be registered within the right application context scope and reset for each test. If listeners execute on an asynchronous executor, this list only reflects the order in which callbacks **executed**, not necessarily the order of publish calls. Never assume two independent `ofType` calls can be combined to infer cross-type ordering.
 
-### 7.1. Minh họa bộ ghi nhận thứ tự liên loại
+### 7.1. Illustrating a Cross-Type Order Recorder
 
-Ví dụ rút gọn dưới đây sử dụng một listener đồng bộ trong test, nhận các event có chung interface `OrderMilestone`:
+The concise example below uses a synchronous listener in the test that receives events sharing an `OrderMilestone` interface:
 
 ```java
 interface OrderMilestone {
@@ -374,132 +374,132 @@ final class MilestoneRecorder {
 }
 ```
 
-Các `import` của ví dụ: `java.util.UUID`, `java.util.List`, `java.util.concurrent.CopyOnWriteArrayList` và `org.springframework.context.event.EventListener`. Bộ ghi nhận phải được cấu hình thành Spring bean trong test, ví dụ qua `@TestConfiguration` và `@Import`. Nếu nguồn phát và listener đều đồng bộ, sau khi gọi nghiệp vụ:
+Imports for this example: `java.util.UUID`, `java.util.List`, `java.util.concurrent.CopyOnWriteArrayList`, and `org.springframework.context.event.EventListener`. The recorder must be configured as a Spring bean in the test, for example via `@TestConfiguration` and `@Import`. If both publisher and listener are synchronous, after invoking the business operation:
 
 ```java
 assertThat(milestoneRecorder.stagesFor(orderId))
         .containsExactly("RESERVED", "CONFIRMED");
 ```
 
-Trong ví dụ này `milestoneRecorder` là bean test đã được inject, và phương thức nghiệp vụ phải được gọi trước assertion. Cách tổ chức này hữu ích khi domain đã có hai kiểu event độc lập và bạn không muốn thay đổi contract event chỉ để test dễ viết.
+In this example, `milestoneRecorder` is an injected test bean, and the business method must be called before the assertion. This organization is useful when the domain already has two independent event types and you do not want to alter the event contract just to make testing easier.
 
-Với một ứng dụng có nhiều listener hoặc có khả năng publish lồng nhau trong listener, cần phân tích thứ tự callback thực tế của `ApplicationEventMulticaster`. Không suy ra từ danh sách đã ghi rằng listener khác đã thực hiện nghiệp vụ theo cùng thứ tự.
+In an application with multiple listeners or nested publishing inside listeners, inspect the actual callback order of `ApplicationEventMulticaster`. Do not infer from the recorded list that other listeners performed their business logic in the same order.
 
-## 8. Giới hạn với @Async, AFTER_COMMIT và phân phối qua broker
+## 8. Limitations with @Async, AFTER_COMMIT, and Broker Delivery
 
-### 8.1. @Async: phát trước không đồng nghĩa hoàn thành trước
+### 8.1. @Async: Published First Does Not Mean Finished First
 
-Giả sử service lần lượt phát `StockReserved` rồi `OrderConfirmed`, nhưng cả hai được tiêu thụ bởi listener bất đồng bộ. Listener xử lý `OrderConfirmed` có thể hoàn thành sớm hơn listener xử lý `StockReserved` do lịch thread hoặc độ trễ truy cập database.
+Suppose a service publishes `StockReserved` and then `OrderConfirmed`, but both are consumed by asynchronous listeners. The listener handling `OrderConfirmed` may finish earlier than the listener handling `StockReserved` due to thread scheduling or database access latency.
 
-Do đó:
+Therefore:
 
-- `PublishedEvents` có thể giúp xác nhận thứ tự **event được quan sát** ở phía publish trong một luồng xác định.
-- Nó không bảo đảm **thứ tự hoàn tất** của `@Async` listener.
-- `@Order` trên listener chỉ điều khiển thứ tự gọi listener trong phạm vi các cơ chế hỗ trợ ordering, không biến xử lý bất đồng bộ thành một chuỗi side effect tuần tự được cam kết.
+- `PublishedEvents` can help verify the order **events are observed** on the publishing side in a deterministic flow.
+- It does not guarantee the **completion order** of `@Async` listeners.
+- `@Order` on listeners only controls listener invocation order within mechanisms that support ordering; it does not turn asynchronous processing into a guaranteed sequential chain of side effects.
 
-Nếu side effect thực sự phải được xử lý tuần tự, hãy thiết kế serialization theo `orderId`, transaction hoặc cơ chế điều phối tương ứng. Có thể cần một consumer duy nhất cho mỗi khóa, state machine, hoặc đảm bảo ordering theo partition của broker tùy kiến trúc.
+If side effects truly must be processed sequentially, design serialization by `orderId`, transactions, or an appropriate orchestration mechanism. Depending on architecture, you may need a single consumer per key, a state machine, or partition-based ordering guarantees in the broker.
 
-### 8.2. @TransactionalEventListener: thời điểm commit có ý nghĩa
+### 8.2. @TransactionalEventListener: Commit Timing Matters
 
-Với `@TransactionalEventListener(phase = AFTER_COMMIT)`, listener phản ứng sau khi transaction phát sự kiện đã commit. Một test `@Transactional` tự rollback khi kết thúc có thể không kích hoạt listener `AFTER_COMMIT` như trong production.
+With `@TransactionalEventListener(phase = AFTER_COMMIT)`, the listener reacts after the event-publishing transaction commits. A `@Transactional` test that automatically rolls back at the end may not trigger `AFTER_COMMIT` listeners the way production does.
 
-Vì vậy, để kiểm chứng kết quả sau commit:
+Therefore, to verify post-commit outcomes:
 
-- Xác định rõ transaction chứa hành động nghiệp vụ và thời điểm commit.
-- Dùng `Scenario` của Spring Modulith hoặc integration test có điều kiện chờ phù hợp để kiểm tra event/side effect sau commit.
-- Kiểm tra dữ liệu bền vững qua repository hoặc database nếu hợp đồng liên quan trạng thái thực.
+- Clearly define the transaction containing the business action and its commit boundary.
+- Use Spring Modulith's `Scenario` or integration tests with proper wait conditions to verify post-commit events/side effects.
+- Verify durable data via repositories or the database if the contract involves actual persisted state.
 
-`Scenario` có các tiện ích đợi event và trạng thái bất đồng bộ; tuy nhiên **đợi nhận đủ hai event** cũng chưa mặc nhiên chứng minh chúng được xử lý theo đúng thứ tự. Khi thứ tự completion là yêu cầu, assertion phải dựa vào một dấu vết bền vững, có khóa tương quan và biểu diễn rõ trình tự mà bên tiêu thụ tạo ra.
+`Scenario` provides utilities to wait for asynchronous events and states; however, **waiting for both events to arrive** still does not automatically prove they were processed in the right order. When completion order is required, assertions must rely on a durable trace with a correlation key that explicitly records the sequence produced by the consumer.
 
-### 8.3. Broker và hệ thống phân tán
+### 8.3. Brokers and Distributed Systems
 
-Một publish order trong JVM không tự bảo đảm các thông điệp đến consumer qua broker đúng cùng thứ tự. Những yếu tố thường liên quan gồm:
+An in-JVM publish order does not automatically guarantee messages arrive at consumers via a broker in that same order. Common factors involved include:
 
-| Yếu tố | Vì sao có thể ảnh hưởng |
+| Factor | Why it can affect order |
 | --- | --- |
-| Nhiều producer hoặc nhiều instance | Các yêu cầu có thể phát song song |
-| Nhiều partition | Không có thứ tự toàn cục giữa các partition |
-| Retry, redelivery hoặc rebalancing | Consumer có thể thấy lại thông điệp hoặc bị đổi thứ tự xử lý |
-| Nhiều listener và executor | Callback có thể chạy và hoàn tất ở thời điểm khác nhau |
-| Transaction và outbox | Thời điểm ghi, commit và relay có thể khác thứ tự gọi API |
+| Multiple producers or multiple instances | Requests can publish concurrently |
+| Multiple partitions | No global ordering across partitions |
+| Retries, redelivery, or rebalancing | Consumers may see messages again or process them out of order |
+| Multiple listeners and executors | Callbacks can run and finish at different times |
+| Transactions and outbox | Write, commit, and relay timing can differ from API call order |
 
-Khi hợp đồng thật sự phụ thuộc thứ tự xử lý bên ngoài JVM, hãy đưa điều kiện ordering vào thiết kế hạ tầng và kiểm thử tích hợp tương ứng. `PublishedEvents` chỉ là một lớp kiểm chứng ở phía ứng dụng.
+When the contract genuinely depends on processing order outside the JVM, encode ordering conditions into infrastructure design and corresponding integration tests. `PublishedEvents` is only one verification layer on the application side.
 
-## 9. Kỹ thuật viết assertion thứ tự đáng tin cậy
+## 9. Techniques for Writing Reliable Ordering Assertions
 
-### 9.1. Dùng khóa tương quan trước khi so sánh
+### 9.1. Filter by Correlation Key Before Comparing
 
-Đối với event có `orderId`, lọc trước bằng `matching`. Không lấy toàn bộ `OrderStageChanged` rồi so thứ tự giữa nhiều đơn độc lập. Cách đó sẽ tạo test giòn và khó chẩn đoán.
+For events with an `orderId`, filter with `matching` first. Do not take all `OrderStageChanged` events and compare order across multiple independent orders. That produces brittle, hard-to-diagnose tests.
 
-### 9.2. So sánh nội dung thay vì dựa vào reference identity
+### 9.2. Compare Content Rather Than Relying on Reference Identity
 
-Không dùng `==` để so sánh `UUID`, `String` hoặc object trong predicate. Dùng `expectedOrderId.equals(event.orderId())`. Với enum `OrderStage`, so sánh bằng `==` hoặc phương thức AssertJ trên enum là phù hợp.
+Do not use `==` to compare `UUID`, `String`, or objects inside predicates. Use `expectedOrderId.equals(event.orderId())`. For enums like `OrderStage`, `==` or AssertJ enum assertions are appropriate.
 
-### 9.3. Kết hợp kiểm tra số lượng và thứ tự
+### 9.3. Combine Count Checks and Order Checks
 
-`containsExactly` là assertion mạnh: nó kiểm tra số lượng, phần tử và thứ tự của **chuỗi đã được lọc**. Nếu hợp đồng còn yêu cầu **không có event cùng loại cho ID khác**, hãy kiểm tra số lượng trên `events.ofType(OrderStageChanged.class)` trước khi lọc.
+`containsExactly` is a strong assertion: it checks the count, elements, and order of the **filtered sequence**. If the contract also forbids **events of the same type for other IDs**, check the count on `events.ofType(OrderStageChanged.class)` before filtering.
 
-### 9.4. Tránh Thread.sleep để “ổn định” kết quả
+### 9.4. Avoid Thread.sleep to "Stabilize" Results
 
-Chờ một khoảng cố định bằng `Thread.sleep(…)` không biến xử lý song song thành tuần tự. Test có thể pass trên máy nhanh và fail trên CI. Khi quan sát side effect bất đồng bộ, dùng cơ chế chờ có điều kiện và timeout (chẳng hạn `Scenario`) rồi assert trạng thái thực.
+Waiting for a fixed duration with `Thread.sleep(…)` does not turn parallel processing into sequential execution. Tests may pass on a fast machine and fail on CI. When observing asynchronous side effects, use conditional waiting with timeouts (such as `Scenario`) and assert actual state.
 
-### 9.5. Không bắt thứ tự nếu hợp đồng không quy định
+### 9.5. Do Not Enforce Order Unless the Contract Specifies It
 
-Nếu hai event độc lập được phát từ những module khác nhau, hãy kiểm tra từng event về kiểu, số lượng và payload. Một assertion `containsExactly` cho thứ tự không được cam kết sẽ khiến đội phát triển khó refactor dù hành vi nghiệp vụ vẫn đúng.
+If two independent events are published from different modules, verify each event's type, count, and payload. Adding a `containsExactly` assertion for an uncommitted order makes refactoring harder for the team even when business behavior remains correct.
 
-## 10. Bảng xử lý lỗi thường gặp
+## 10. Common Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 | --- | --- | --- |
-| `hasSize(3)` pass dù thứ tự sai | Chỉ kiểm tra số lượng | Dùng `extracting(…::stage).containsExactly(…)` |
-| Test thứ tự fail khi xử lý hai đơn song song | Đang so thứ tự toàn cục, không lọc `orderId` | Kiểm chứng riêng từng aggregate |
-| `containsExactlyInAnyOrder` pass dù chuỗi bị đảo | Assertion cố ý bỏ qua thứ tự | Dùng `containsExactly` hoặc `containsSubsequence` |
-| Test fail vì event phụ không liên quan | So toàn bộ chuỗi dù hợp đồng chỉ yêu cầu mốc chính | Lọc event hoặc dùng assertion thứ tự một phần |
-| Test publish pass nhưng listener xử lý sai thứ tự | Listener bất đồng bộ hoặc chạy sau commit | Kiểm tra side effect và thiết kế ordering ở tầng xử lý |
-| Test phụ thuộc thứ tự JUnit chạy | Chia các bước của một luồng qua nhiều phương thức test | Đưa toàn bộ stimulus và assertion vào một test độc lập |
-| Dùng `@Order` rồi mặc định có ordering end-to-end | `@Order` không bảo đảm completion trong môi trường async/phân tán | Kiểm chứng cơ chế xử lý thực tế |
-| Test kiểm tra event loại A và B riêng, rồi kết luận A trước B | Hai assertion tồn tại không chứa thông tin thứ tự | Ghi một timeline chung hoặc dùng sự kiện tiến trình chung |
+| `hasSize(3)` passes despite wrong order | Only checking count | Use `extracting(…::stage).containsExactly(…)` |
+| Order test fails when processing two orders concurrently | Comparing global order without filtering `orderId` | Verify each aggregate separately |
+| `containsExactlyInAnyOrder` passes even when sequence is reversed | Assertion intentionally ignores order | Use `containsExactly` or `containsSubsequence` |
+| Test fails because of unrelated extra events | Comparing the whole stream when contract only requires key milestones | Filter events or use partial ordering assertions |
+| Publish test passes but listener processes out of order | Listener is asynchronous or runs after commit | Test side effects and design ordering at the processing layer |
+| Test depends on JUnit execution order | Splitting steps of one flow across multiple test methods | Put the entire stimulus and assertions in one independent test |
+| Used `@Order` and assumed end-to-end ordering | `@Order` does not guarantee completion in async/distributed environments | Verify the actual processing mechanism |
+| Test checks types A and B separately, then concludes A before B | Two existence assertions carry no ordering information | Record a shared timeline or use a shared progress event |
 
-## 11. Bài thực hành
+## 11. Hands-on Exercise
 
-Hãy thực hiện các bước sau với `OrderWorkflowService`:
+Perform the following steps with `OrderWorkflowService`:
 
-1. **Chuỗi chuẩn:** chạy test `publishesOrderStagesInRequiredOrder` và xác nhận thứ tự `VALIDATED → STOCK_RESERVED → CONFIRMED`.
-2. **Đảo thứ tự:** đổi vị trí hai lần gọi `publishEvent` cuối. So sánh kết quả của `hasSize(3)` và `containsExactly(…)`; hoàn tác sau khi test thất bại có chủ đích.
-3. **Thiếu và trùng:** bỏ phát `STOCK_RESERVED`, sau đó thử phát `CONFIRMED` hai lần. Đảm bảo test thứ tự đều thất bại.
-4. **Hai đơn xen kẽ:** viết một luồng xử lý hai `orderId` và assert thứ tự riêng cho mỗi đơn; đừng bắt một thứ tự toàn cục không được yêu cầu.
-5. **Hợp đồng thứ tự một phần:** đổi assertion để chỉ yêu cầu `VALIDATED` xuất hiện trước `CONFIRMED`. Giải thích khác biệt giữa `containsSubsequence` và `containsExactly`.
-6. **Tích hợp listener:** nếu dự án có `@Async` hoặc `AFTER_COMMIT`, thiết kế thêm một bài test quan sát side effect theo `orderId`. Chỉ kết luận thứ tự hoàn tất khi kết quả thực tế chứng minh điều đó.
+1. **Standard sequence:** run `publishesOrderStagesInRequiredOrder` and confirm the order `VALIDATED → STOCK_RESERVED → CONFIRMED`.
+2. **Swap order:** swap the last two `publishEvent` calls. Compare `hasSize(3)` versus `containsExactly(…)`; revert after the intentional test failure.
+3. **Missing and duplicate:** omit publishing `STOCK_RESERVED`, then try publishing `CONFIRMED` twice. Ensure the ordering test fails in both cases.
+4. **Two interleaved orders:** write a flow processing two `orderId` values and assert order separately per order; do not enforce an unrequested global order.
+5. **Partial ordering contract:** change the assertion to only require `VALIDATED` before `CONFIRMED`. Explain the difference between `containsSubsequence` and `containsExactly`.
+6. **Listener integration:** if the project has `@Async` or `AFTER_COMMIT`, design an additional test observing side effects by `orderId`. Only conclude completion order when actual outcomes prove it.
 
-**Tiêu chí hoàn thành:** test phát hiện đúng tình huống đảo mốc, thiếu mốc và trùng mốc; các event không liên quan không khiến test sai nếu hợp đồng không đòi hỏi thứ tự của chúng. Người học nêu được **thứ tự của sự kiện nào, cho aggregate nào và ở giai đoạn xử lý nào**.
+**Completion criteria:** tests accurately catch swapped, missing, and duplicate milestones; unrelated events do not break tests if the contract does not require ordering for them. Learners can state **the order of which events, for which aggregate, and at which processing stage**.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Knowledge Check
 
-**Câu 1.** Một luồng phát đủ `VALIDATED`, `STOCK_RESERVED` và `CONFIRMED` nhưng đảo hai mốc cuối. `hasSize(3)` có phát hiện không?
+**Question 1.** A flow emits `VALIDATED`, `STOCK_RESERVED`, and `CONFIRMED`, but swaps the last two milestones. Does `hasSize(3)` catch it?
 
-**Trả lời:** Không. Cần assertion theo thứ tự như `containsExactly(VALIDATED, STOCK_RESERVED, CONFIRMED)` trên chuỗi trạng thái đã lọc.
+**Answer:** No. You need an ordering assertion such as `containsExactly(VALIDATED, STOCK_RESERVED, CONFIRMED)` on the filtered stage sequence.
 
-**Câu 2.** Tại sao cần lọc theo `orderId` trước khi kiểm tra thứ tự trong test có nhiều đơn hàng?
+**Question 2.** Why filter by `orderId` before checking order in a test with multiple orders?
 
-**Trả lời:** Vì thứ tự nội bộ của từng đơn có thể là hợp đồng, trong khi thứ tự toàn cục giữa các đơn độc lập thường không được bảo đảm.
+**Answer:** Because internal ordering per order may be a contract, while global ordering across independent orders is usually not guaranteed.
 
-**Câu 3.** `containsSubsequence(VALIDATED, CONFIRMED)` bảo đảm điều gì và không bảo đảm điều gì?
+**Question 3.** What does `containsSubsequence(VALIDATED, CONFIRMED)` guarantee, and what does it not guarantee?
 
-**Trả lời:** Nó bảo đảm có ít nhất một `VALIDATED` xuất hiện trước một `CONFIRMED` theo thứ tự trong tập quan sát; nó không cấm mốc xen giữa, không bảo đảm đúng số lần xuất hiện của từng mốc.
+**Answer:** It guarantees that at least one `VALIDATED` appears before a `CONFIRMED` in order within the observed set; it does not forbid intermediate milestones and does not guarantee exact occurrence counts for each milestone.
 
-**Câu 4.** `PublishedEvents` cho thấy `StockReserved` trước `OrderConfirmed`. Điều này có chứng minh hai listener `@Async` hoàn tất cùng thứ tự không?
+**Question 4.** `PublishedEvents` shows `StockReserved` before `OrderConfirmed`. Does this prove two `@Async` listeners completed in the same order?
 
-**Trả lời:** Không. Thứ tự publish/quan sát và thứ tự hoàn tất của listener là hai hợp đồng khác nhau.
+**Answer:** No. Publish/observation order and listener completion order are two different contracts.
 
-**Câu 5.** `ApplicationModules.verify()` có thay thế test kiểm chứng thứ tự event không?
+**Question 5.** Does `ApplicationModules.verify()` replace event order verification tests?
 
-**Trả lời:** Không. `ApplicationModules.verify()` kiểm tra ranh giới kiến trúc và quan hệ phụ thuộc giữa các module. `@ApplicationModuleTest` cùng event assertions bảo vệ hành vi phát event ở thời gian chạy. Hai loại test có thể cùng là quality gate trong CI.
+**Answer:** No. `ApplicationModules.verify()` checks architectural boundaries and dependency relationships between modules. `@ApplicationModuleTest` with event assertions protects event-publishing behavior at runtime. Both test types can serve together as CI quality gates.
 
-## Kết luận
+## Conclusion
 
-Khi thứ tự là một phần của hợp đồng nghiệp vụ, hãy định nghĩa **chuỗi kỳ vọng theo một khóa tương quan**, kích hoạt hành động trong `@ApplicationModuleTest`, chọn event với `PublishedEvents.ofType(…)` và `matching(…)`, sau đó so chuỗi bằng `extracting(…)` cùng `containsExactly(…)` hoặc `containsSubsequence(…)`. Chỉ áp dụng kết luận về thứ tự cho phạm vi mà test thực sự quan sát và hệ thống có cơ chế bảo đảm. Với listener bất đồng bộ, xử lý sau commit hoặc message broker, cần bổ sung kiểm thử tích hợp và quy tắc ordering riêng. Kết hợp test hành vi này với `ApplicationModules.verify()` giúp CI phát hiện cả vi phạm ranh giới kiến trúc lẫn hồi quy về hợp đồng sự kiện.
+When ordering is part of the business contract, define **the expected sequence per correlation key**, trigger the action in `@ApplicationModuleTest`, select events with `PublishedEvents.ofType(…)` and `matching(…)`, and compare the sequence using `extracting(…)` with `containsExactly(…)` or `containsSubsequence(…)`. Only apply ordering conclusions to the scope the test actually observes and the system guarantees. For asynchronous listeners, post-commit processing, or message brokers, add dedicated integration tests and ordering rules. Combining these behavior tests with `ApplicationModules.verify()` lets CI detect both architectural boundary violations and event contract regressions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

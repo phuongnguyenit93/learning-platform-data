@@ -1,12 +1,12 @@
-# Kiểm tra dependency, tự cấu hình và điều kiện tái lập thí nghiệm
+# Checking Dependencies, Auto-Configuration, and Experiment Reproducibility Conditions
 
-Một ứng dụng Spring Cloud Config có thể chạy trên máy của lập trình viên nhưng lỗi khi triển khai vì dependency không tương thích, auto-configuration không được kích hoạt hoặc môi trường thử nghiệm khác với môi trường đã kiểm tra. Trước khi đánh giá hành vi của Config Server và Config Client, cần xác nhận ba điều: ứng dụng nạp đúng thư viện, Spring tạo đúng các bean cần thiết và mọi đầu vào ảnh hưởng đến kết quả đều có thể ghi nhận để tái lập.
+A Spring Cloud Config application may run on a developer's machine yet fail on deployment due to incompatible dependencies, inactive auto-configuration, or differences between the test environment and the verified environment. Before evaluating the behavior of Config Server and Config Client, confirm three things: the application loads the right libraries, Spring creates the expected beans, and all inputs affecting the outcome are recorded for reproducibility.
 
-## 1. Kiểm tra phiên bản Spring Boot và Spring Cloud
+## 1. Checking Spring Boot and Spring Cloud Versions
 
-Spring Boot và Spring Cloud được phát hành theo các dòng phiên bản có ma trận tương thích. Một dự án cần chọn Spring Cloud release train phù hợp với phiên bản Spring Boot đang dùng. Không nên chọn hai phiên bản mới nhất một cách độc lập hoặc khai báo phiên bản riêng cho từng thư viện Spring Cloud, vì các module có thể yêu cầu những phiên bản Spring Framework và Spring Boot khác nhau.
+Spring Boot and Spring Cloud are released in version lines governed by a compatibility matrix. A project must select a Spring Cloud release train compatible with the Spring Boot version in use. Do not independently pick the two latest versions or declare separate versions for individual Spring Cloud libraries, because modules may require different Spring Framework and Spring Boot versions.
 
-Với Maven, quản lý phiên bản Spring Cloud qua BOM `spring-cloud-dependencies` trong `dependencyManagement`:
+With Maven, manage Spring Cloud versions via the `spring-cloud-dependencies` BOM in `dependencyManagement`:
 
 ```xml
 <properties>
@@ -27,9 +27,9 @@ Với Maven, quản lý phiên bản Spring Cloud qua BOM `spring-cloud-dependen
 </dependencyManagement>
 ```
 
-`compatible-cloud-release` là placeholder cần thay bằng release train tương thích theo ma trận chính thức của Spring Cloud cho phiên bản Spring Boot đã chọn. Dùng Spring Boot parent hoặc BOM tương ứng để quản lý các dependency Spring Boot. Khi nâng cấp, hãy cập nhật theo một cặp phiên bản tương thích và chạy lại kiểm tra tích hợp.
+`compatible-cloud-release` is a placeholder to replace with a compatible release train from the official Spring Cloud matrix for the chosen Spring Boot version. Use the Spring Boot parent or corresponding BOM to manage Spring Boot dependencies. When upgrading, update as a compatible version pair and re-run integration checks.
 
-Với Gradle, có thể import cùng BOM bằng dependency platform:
+With Gradle, you can import the same BOM using a dependency platform:
 
 ```kotlin
 dependencies {
@@ -38,19 +38,19 @@ dependencies {
 }
 ```
 
-Khai báo phiên bản của release train tại một nơi dùng chung trong build, chẳng hạn `gradle.properties` hoặc version catalog. Không trộn nhiều BOM có cùng trách nhiệm quản lý phiên bản nếu chưa hiểu rõ thứ tự và quy tắc ghi đè của chúng.
+Declare the release train version in one shared place in the build, such as `gradle.properties` or a version catalog. Do not mix multiple BOMs sharing version management responsibilities without understanding their ordering and override rules.
 
-## 2. Chọn dependency đúng vai trò
+## 2. Selecting Dependencies by Role
 
-Config Server và Config Client là hai ứng dụng có vai trò khác nhau. Server cung cấp REST API để đọc cấu hình từ backend như Git; client gọi server và nạp kết quả vào Spring `Environment`.
+Config Server and Config Client are two applications with distinct roles. The server provides a REST API to read configuration from backends such as Git; the client calls the server and loads the results into the Spring `Environment`.
 
-| Thành phần | Dependency chính | Vai trò |
+| Component | Main Dependency | Role |
 | --- | --- | --- |
-| Config Server | `org.springframework.cloud:spring-cloud-config-server` | Bật dịch vụ cung cấp cấu hình |
-| Config Client | `org.springframework.cloud:spring-cloud-starter-config` | Nạp cấu hình từ Config Server |
-| Actuator (tùy chọn) | `org.springframework.boot:spring-boot-starter-actuator` | Hỗ trợ health check và chẩn đoán |
+| Config Server | `org.springframework.cloud:spring-cloud-config-server` | Enables the configuration serving service |
+| Config Client | `org.springframework.cloud:spring-cloud-starter-config` | Loads configuration from Config Server |
+| Actuator (optional) | `org.springframework.boot:spring-boot-starter-actuator` | Supports health checks and diagnostics |
 
-Ví dụ khai báo trong Maven cho một Config Server:
+Example Maven declaration for a Config Server:
 
 ```xml
 <dependencies>
@@ -65,7 +65,7 @@ Ví dụ khai báo trong Maven cho một Config Server:
 </dependencies>
 ```
 
-Ứng dụng server cần bật chức năng Config Server:
+The server application must enable Config Server functionality:
 
 ```java
 @SpringBootApplication
@@ -77,7 +77,7 @@ public class ConfigurationServerApplication {
 }
 ```
 
-Ví dụ khai báo trong Maven cho một Config Client:
+Example Maven declaration for a Config Client:
 
 ```xml
 <dependency>
@@ -86,7 +86,7 @@ Ví dụ khai báo trong Maven cho một Config Client:
 </dependency>
 ```
 
-Client dùng Config Data import để khai báo địa chỉ server:
+The client uses Config Data import to declare the server address:
 
 ```yaml
 spring:
@@ -96,15 +96,15 @@ spring:
     import: "optional:configserver:http://localhost:8888"
 ```
 
-Nếu cấu hình từ xa là điều kiện bắt buộc để ứng dụng hoạt động, bỏ `optional:` để lỗi kết nối hoặc lỗi nạp cấu hình làm ứng dụng khởi động thất bại. `spring.config.import` là cách tích hợp Config Client theo cơ chế Config Data hiện đại. Dự án cũ có thể dùng bootstrap context với dependency bootstrap tương ứng; không nên thêm cơ chế bootstrap cũ vào dự án mới nếu không có yêu cầu tương thích cụ thể.
+If remote configuration is mandatory for the application to function, omit `optional:` so connection or configuration loading failures prevent the application from starting. `spring.config.import` is the way to integrate Config Client using the modern Config Data mechanism. Legacy projects may use the bootstrap context with the corresponding bootstrap dependency; do not add the legacy bootstrap mechanism to new projects unless there is a specific compatibility requirement.
 
-Chỉ thêm dependency cho vai trò mà ứng dụng thực sự đảm nhiệm. Một ứng dụng client không cần dependency Config Server chỉ để gọi server; một ứng dụng server không cần tự thêm Config Client trừ khi nó cũng phải lấy cấu hình từ một Config Server khác.
+Only add dependencies for the role the application actually performs. A client application does not need the Config Server dependency just to call the server; a server application does not need to add Config Client unless it also fetches configuration from another Config Server.
 
-## 3. Đọc dependency tree để tìm lỗi
+## 3. Reading the Dependency Tree to Find Errors
 
-Khai báo trực tiếp trong file build chưa cho biết toàn bộ thư viện được nạp. Một starter có thể kéo theo nhiều dependency bắc cầu; xung đột phiên bản thường xuất hiện ở những thư viện đó.
+Direct declarations in the build file do not show every library loaded. A starter can pull in many transitive dependencies; version conflicts often occur in those libraries.
 
-Với Maven, các lệnh sau giúp kiểm tra dependency:
+With Maven, the following commands inspect dependencies:
 
 ```bash
 ./mvnw dependency:tree
@@ -112,60 +112,60 @@ Với Maven, các lệnh sau giúp kiểm tra dependency:
 ./mvnw help:effective-pom
 ```
 
-Trên Windows có thể chạy `mvnw.cmd` thay cho `./mvnw`. `dependency:tree` cho thấy đường dẫn dependency và phiên bản được chọn; `effective-pom` cho thấy các cấu hình được kế thừa và hợp nhất từ parent, profile cùng BOM.
+On Windows, you can run `mvnw.cmd` instead of `./mvnw`. `dependency:tree` shows dependency paths and selected versions; `effective-pom` shows configurations inherited and merged from parents, profiles, and BOMs.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-cloud-config --configuration runtimeClasspath
 ```
 
-`dependencies` hiển thị cây dependency của cấu hình đã chọn. `dependencyInsight` giải thích vì sao một phiên bản cụ thể được chọn, ví dụ do BOM, constraint hoặc một dependency bắc cầu yêu cầu. Tên cấu hình có thể khác với dự án đa module hoặc Android; hãy chọn cấu hình runtime thực tế của ứng dụng.
+`dependencies` displays the dependency tree for the selected configuration. `dependencyInsight` explains why a specific version was selected, such as via a BOM, constraint, or transitive dependency request. Configuration names may differ in multi-module or Android projects; choose the application's actual runtime configuration.
 
-Khi đọc kết quả, tập trung vào các dấu hiệu sau:
+When reading the output, look for these signs:
 
-- Có nhiều phiên bản khác nhau của Spring Boot, Spring Framework hoặc Spring Cloud trong runtime classpath.
-- Một thư viện bị ép phiên bản thủ công và không còn khớp với BOM.
-- Starter cần thiết cho Config Server hoặc Config Client không xuất hiện trong runtime classpath.
-- Dependency chỉ nằm trong `test` hoặc `provided` trong khi ứng dụng cần nó khi chạy.
-- Có nhiều thư viện cùng cung cấp một chức năng hoặc một implementation ngoài dự kiến.
+- Multiple different versions of Spring Boot, Spring Framework, or Spring Cloud on the runtime classpath.
+- A library whose version was forced manually and no longer matches the BOM.
+- The required starter for Config Server or Config Client is missing from the runtime classpath.
+- A dependency exists only in `test` or `provided` scope while the application needs it at runtime.
+- Multiple libraries providing the same capability or an unexpected implementation.
 
-Không nên sửa xung đột bằng cách loại trừ dependency bắc cầu ngay khi thấy hai phiên bản. Trước hết xác định thư viện nào yêu cầu phiên bản đó, BOM nào đang quản lý và liệu có release train tương thích hơn hay không. Chỉ dùng exclusion hoặc version constraint khi đã hiểu ảnh hưởng và có kiểm thử bảo vệ.
+Do not resolve conflicts by excluding transitive dependencies immediately upon seeing two versions. First identify which library requests that version, which BOM manages it, and whether a more compatible release train exists. Use exclusions or version constraints only after understanding the impact and having test coverage to verify.
 
-## 4. Spring Boot auto-configuration hoạt động như thế nào?
+## 4. How Does Spring Boot Auto-Configuration Work?
 
-`@SpringBootApplication` bao gồm cấu hình auto-configuration của Spring Boot. Auto-configuration quan sát classpath, các bean đã đăng ký, thuộc tính cấu hình và loại ứng dụng để quyết định cấu hình nào phù hợp. Các lớp cấu hình thường dùng những điều kiện như:
+`@SpringBootApplication` includes Spring Boot's auto-configuration setup. Auto-configuration inspects the classpath, registered beans, configuration properties, and application type to decide which configurations apply. Configuration classes commonly use conditions such as:
 
-| Điều kiện | Ý nghĩa |
+| Condition | Meaning |
 | --- | --- |
-| `@ConditionalOnClass` | Kích hoạt khi lớp hoặc thư viện cần thiết có trên classpath |
-| `@ConditionalOnMissingBean` | Cung cấp bean mặc định khi ứng dụng chưa tự khai báo bean tương ứng |
-| `@ConditionalOnProperty` | Kích hoạt theo giá trị một thuộc tính |
-| `@ConditionalOnBean` | Kích hoạt khi một bean phụ thuộc đã tồn tại |
-| `@ConditionalOnWebApplication` | Kích hoạt khi ứng dụng có loại môi trường web phù hợp |
+| `@ConditionalOnClass` | Activates when the required class or library is on the classpath |
+| `@ConditionalOnMissingBean` | Provides a default bean when the application has not declared a matching bean |
+| `@ConditionalOnProperty` | Activates based on a property's value |
+| `@ConditionalOnBean` | Activates when a dependent bean already exists |
+| `@ConditionalOnWebApplication` | Activates when the application has a matching web environment type |
 
-Nhờ các điều kiện này, chỉ thêm dependency không có nghĩa mọi tính năng liên quan đều tự động được bật. Ví dụ, Config Server cần dependency server và annotation `@EnableConfigServer` để công bố các endpoint server. Config Client cần starter client và cấu hình import để yêu cầu, nạp cấu hình từ xa. Hai vai trò không thể thay thế cho nhau.
+Because of these conditions, simply adding a dependency does not mean every related feature is automatically enabled. For example, Config Server needs the server dependency and the `@EnableConfigServer` annotation to expose server endpoints. Config Client needs the client starter and import configuration to request and load remote configuration. The two roles are not interchangeable.
 
-Auto-configuration thường cung cấp bean mặc định nếu ứng dụng chưa tự khai báo bean. Khi người phát triển định nghĩa bean cùng loại, điều kiện `@ConditionalOnMissingBean` có thể khiến cấu hình mặc định lùi lại. Đây là cơ chế mở rộng có chủ đích, nhưng một bean tùy chỉnh sai qualifier, tên hoặc lifecycle cũng có thể làm ứng dụng không hoạt động như dự kiến.
+Auto-configuration typically supplies a default bean if the application has not declared one itself. When a developer defines a bean of the same type, `@ConditionalOnMissingBean` can cause the default configuration to back off. This is an intentional extension mechanism, yet a custom bean with the wrong qualifier, name, or lifecycle can also keep the application from working as expected.
 
-## 5. Xem báo cáo điều kiện auto-configuration
+## 5. Viewing the Auto-Configuration Condition Report
 
-Khi một bean hoặc tính năng không xuất hiện, bật báo cáo điều kiện để xem cấu hình nào khớp và cấu hình nào bị loại:
+When a bean or feature does not appear, enable the condition evaluation report to see which configurations matched and which were excluded:
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.arguments=--debug
 ```
 
-Hoặc khi chạy JAR:
+Or when running a JAR:
 
 ```bash
 java -jar app.jar --debug
 ```
 
-`--debug` yêu cầu Spring Boot in condition evaluation report trong log khởi động. Hãy tìm tên auto-configuration liên quan và lý do điều kiện không thỏa mãn, chẳng hạn thiếu class, thiếu property hoặc đã có bean khác.
+`--debug` instructs Spring Boot to print the condition evaluation report in the startup logs. Look for the relevant auto-configuration name and the reason a condition did not match, such as a missing class, missing property, or an existing bean.
 
-Nếu dự án đã bật Actuator, endpoint `conditions` cũng có thể cung cấp báo cáo điều kiện:
+If the project has Actuator enabled, the `conditions` endpoint can also provide the condition report:
 
 ```yaml
 management:
@@ -175,41 +175,41 @@ management:
         include: health,info,conditions
 ```
 
-Sau khi được phơi bày, endpoint thường truy cập qua `/actuator/conditions`. Chỉ bật endpoint chẩn đoán trên môi trường phù hợp và bảo vệ bằng xác thực, phân quyền, giới hạn mạng. Endpoint `env` và `configprops` cũng hữu ích khi kiểm tra giá trị cấu hình và bean đã bind, nhưng có thể tiết lộ thông tin nhạy cảm; không công khai chúng tùy tiện.
+Once exposed, the endpoint is typically accessed at `/actuator/conditions`. Enable diagnostic endpoints only in appropriate environments and protect them with authentication, authorization, and network restrictions. The `env` and `configprops` endpoints are also useful for checking configuration values and bound beans, but can reveal sensitive information; do not expose them indiscriminately.
 
-Nếu một auto-configuration cần bị loại trừ, có thể dùng `exclude` trên `@SpringBootApplication` hoặc thuộc tính `spring.autoconfigure.exclude`. Chỉ loại trừ sau khi báo cáo điều kiện xác nhận cấu hình đó là nguyên nhân và đã xác định bean hoặc chức năng nào thay thế nó. Loại trừ một cấu hình có thể làm mất nhiều bean phụ thuộc, không chỉ một bean nhìn thấy đầu tiên.
+If an auto-configuration needs to be excluded, you can use `exclude` on `@SpringBootApplication` or the `spring.autoconfigure.exclude` property. Exclude only after the condition report confirms that configuration is the cause and you have identified which bean or capability replaces it. Excluding a configuration can remove multiple dependent beans, not just the first one you noticed.
 
-## 6. Phân biệt lỗi dependency, auto-configuration và nạp cấu hình
+## 6. Distinguishing Dependency, Auto-Configuration, and Config Loading Errors
 
-Ba nhóm lỗi thường có biểu hiện gần giống nhau nhưng cách xử lý khác nhau:
+These three error groups often share similar symptoms yet require different remedies:
 
-| Triệu chứng | Nhóm nguyên nhân nên kiểm tra trước |
+| Symptom | Cause Group to Check First |
 | --- | --- |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Thiếu dependency, scope sai hoặc dependency tree có phiên bản không tương thích |
-| Không tìm thấy bean mong đợi | Auto-configuration không khớp điều kiện, chưa bật annotation cần thiết hoặc bean tùy chỉnh thay thế cấu hình mặc định |
-| Client không tải được property source | Thiếu Config Client, sai `spring.config.import`, sai URL, profile, label hoặc lỗi kết nối/xác thực |
-| Ứng dụng khởi động nhưng giá trị vẫn là mặc định | Property source không được nạp, tên ứng dụng/profile không đúng hoặc nguồn có độ ưu tiên cao hơn ghi đè |
-| Lỗi chỉ xuất hiện ở môi trường triển khai | Khác JDK, biến môi trường, quyền Git, mạng, secret hoặc revision cấu hình |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Missing dependency, wrong scope, or incompatible versions in the dependency tree |
+| Expected bean not found | Auto-configuration condition did not match, required annotation not enabled, or custom bean replaced default configuration |
+| Client fails to load property sources | Missing Config Client, wrong `spring.config.import`, wrong URL, profile, label, or connection/auth failure |
+| Application starts but values remain defaults | Property source not loaded, wrong application name/profile, or higher-precedence source overrides it |
+| Error appears only in deployment environment | Different JDK, environment variables, Git permissions, networking, secrets, or configuration revision |
 
-Nên kiểm tra theo thứ tự: xác nhận dependency runtime; xem log và condition report; kiểm tra Config Client đã nạp đúng endpoint và metadata; sau đó xác định property source thắng và giá trị cuối cùng đã bind. Cách này giúp tránh thay đổi dependency để xử lý một lỗi thực chất do profile hoặc label.
+Check in order: confirm runtime dependencies; inspect logs and the condition report; verify Config Client loaded the right endpoint and metadata; then determine which property source won and the final bound value. This approach avoids changing dependencies to fix an error actually caused by a profile or label.
 
-## 7. Ghi nhận điều kiện để tái lập thí nghiệm
+## 7. Recording Conditions for Experiment Reproducibility
 
-Một thí nghiệm cấu hình chỉ có thể tái lập khi các đầu vào ảnh hưởng đến kết quả được ghi nhận. Với Spring Cloud Config, không chỉ mã nguồn ứng dụng mà cả revision cấu hình từ xa cũng là một phần của thí nghiệm.
+A configuration experiment is reproducible only when every input affecting the outcome is recorded. With Spring Cloud Config, not just application source code but also the remote configuration revision is part of the experiment.
 
-| Nhóm thông tin | Cần ghi nhận |
+| Information Group | What to Record |
 | --- | --- |
-| Mã nguồn | Git commit của ứng dụng, nhánh làm việc và trạng thái thay đổi |
-| JDK và build | Phiên bản Java, Maven/Gradle wrapper, toolchain và lệnh build |
-| Framework | Phiên bản Spring Boot, Spring Cloud release train và dependency lock hoặc dependency tree |
-| Config Client | `spring.application.name`, profile đang hoạt động, Config Server URI và label |
-| Config Server | Git revision thực tế, backend, trạng thái truy cập và phiên bản server |
-| Runtime | Biến môi trường cần thiết, hệ điều hành hoặc image container, timezone và locale nếu chúng ảnh hưởng kết quả |
-| Kết quả | Lệnh chạy, log liên quan, kết quả kiểm thử và thời điểm thực hiện |
+| Source code | Application Git commit, working branch, and modification status |
+| JDK and build | Java version, Maven/Gradle wrapper, toolchain, and build command |
+| Framework | Spring Boot version, Spring Cloud release train, and dependency lock or dependency tree |
+| Config Client | `spring.application.name`, active profiles, Config Server URI, and label |
+| Config Server | Actual Git revision, backend, access status, and server version |
+| Runtime | Required environment variables, OS or container image, timezone, and locale if they affect results |
+| Results | Run commands, relevant logs, test results, and execution timestamp |
 
-Không ghi giá trị bí mật vào tài liệu thí nghiệm. Ghi tên biến, nguồn cấp và phiên bản tham chiếu của secret nếu cần; không lưu token, mật khẩu, private key hay nội dung nhạy cảm trong log hoặc báo cáo.
+Do not record secret values in experiment notes. Record variable names, provisioning sources, and secret reference versions if needed; never store tokens, passwords, private keys, or sensitive contents in logs or reports.
 
-Các lệnh cơ bản để thu thập thông tin build và môi trường:
+Basic commands to collect build and environment details:
 
 ```bash
 java -version
@@ -219,32 +219,32 @@ git rev-parse HEAD
 git status --short
 ```
 
-Với Gradle, dùng `./gradlew --version` và `./gradlew dependencies --configuration runtimeClasspath`. Trên Windows, dùng các wrapper `.cmd` hoặc `.bat` tương ứng. Wrapper giúp dự án sử dụng đúng phiên bản Maven hoặc Gradle đã khai báo; JDK vẫn cần được kiểm soát riêng bằng toolchain hoặc môi trường build chuẩn.
+With Gradle, use `./gradlew --version` and `./gradlew dependencies --configuration runtimeClasspath`. On Windows, use the corresponding `.cmd` or `.bat` wrappers. Wrappers ensure the project uses the declared Maven or Gradle version; the JDK must still be controlled separately via a toolchain or standardized build environment.
 
-## 8. Cố định dependency và cấu hình để có thể tái lập
+## 8. Pinning Dependencies and Configuration for Reproducibility
 
-Để hai lần chạy có kết quả tương đương, hãy cố định những đầu vào có thể thay đổi:
+To ensure two runs produce equivalent results, pin inputs that could otherwise drift:
 
-1. Commit Maven Wrapper hoặc Gradle Wrapper và khai báo JDK toolchain rõ ràng.
-2. Quản lý Spring Cloud bằng BOM tương thích, tránh version override rải rác.
-3. Bật dependency locking hoặc lưu dependency verification phù hợp nếu dự án cần kiểm soát chặt phiên bản và artifact được tải.
-4. Ghi nhận commit của ứng dụng và revision cấu hình Git. Với thí nghiệm quan trọng, chọn tag bất biến hoặc commit cụ thể làm Config Server label thay vì phụ thuộc nhánh có thể tiếp tục thay đổi.
-5. Khai báo rõ profile, Config Server URI và các biến môi trường bắt buộc trong cấu hình triển khai hoặc hướng dẫn chạy.
-6. Dùng container image theo digest khi cần cố định cả hệ điều hành và runtime, đồng thời giữ secret bên ngoài image.
-7. Chạy cùng bộ lệnh kiểm thử và lưu log, kết quả cùng metadata của lần chạy.
+1. Commit the Maven Wrapper or Gradle Wrapper and explicitly declare the JDK toolchain.
+2. Manage Spring Cloud with a compatible BOM, avoiding scattered version overrides.
+3. Enable dependency locking or store appropriate dependency verification if the project requires strict control over resolved versions and downloaded artifacts.
+4. Record the application commit and Git configuration revision. For important experiments, pick an immutable tag or specific commit as the Config Server label instead of relying on a branch that may continue changing.
+5. Explicitly declare profiles, the Config Server URI, and required environment variables in deployment configuration or run instructions.
+6. Reference container images by digest when both OS and runtime must be pinned, while keeping secrets outside the image.
+7. Run the same test command suite and save logs, outputs, and run metadata.
 
-Dependency locking giúp ngăn việc phân giải dependency thay đổi ngoài ý muốn, nhưng không thay thế việc cập nhật bảo mật định kỳ. Sau khi nâng phiên bản, cần cập nhật lockfile có chủ đích và chạy lại kiểm thử. Tương tự, cố định Config Server label giúp tái lập dữ liệu cấu hình nhưng không đảm bảo mọi dịch vụ phụ thuộc bên ngoài cũng có cùng trạng thái; cần ghi nhận những phụ thuộc đó nếu chúng ảnh hưởng kết quả.
+Dependency locking prevents dependency resolution from shifting unexpectedly, though it does not replace regular security updates. After upgrading versions, intentionally update the lockfile and re-run tests. Similarly, pinning a Config Server label makes configuration data reproducible, yet does not guarantee all external dependent services have the same state; document those dependencies if they affect results.
 
-## 9. Quy trình kiểm tra trước khi chạy
+## 9. Pre-Run Verification Checklist
 
-Có thể áp dụng quy trình ngắn sau cho mỗi thí nghiệm hoặc lần triển khai:
+You can apply the following short procedure before each experiment or deployment:
 
-1. Kiểm tra JDK và build wrapper đúng phiên bản.
-2. Đọc BOM và dependency tree để xác nhận các module Spring Boot/Spring Cloud tương thích, starter server/client đúng vai trò.
-3. Chạy ứng dụng với `--debug` nếu cần và xác nhận auto-configuration mong đợi đã khớp.
-4. Kiểm tra Config Client dùng đúng application, profile, label và Config Server URI.
-5. Xác nhận Config Server trả về đúng Git revision và property source cần thiết.
-6. Kiểm tra giá trị đã bind, biến môi trường và secret được cung cấp đúng cách.
-7. Ghi lại commit ứng dụng, revision cấu hình, lệnh chạy và kết quả kiểm thử.
+1. Verify the JDK and build wrapper versions.
+2. Check the BOM and dependency tree to confirm compatible Spring Boot/Spring Cloud modules and proper server/client starters for each role.
+3. Run the application with `--debug` if needed and confirm expected auto-configurations matched.
+4. Verify Config Client uses the right application, profile, label, and Config Server URI.
+5. Confirm Config Server returns the expected Git revision and required property sources.
+6. Verify bound values, environment variables, and secrets are supplied properly.
+7. Record the application commit, configuration revision, run commands, and test results.
 
-Khi dependency, auto-configuration và môi trường được kiểm tra có hệ thống, lỗi cấu hình sẽ dễ khoanh vùng hơn. Việc lưu lại phiên bản ứng dụng cùng revision cấu hình cũng giúp nhóm có thể giải thích, so sánh và tái lập một kết quả vận hành trong những lần thử nghiệm sau.
+When dependencies, auto-configuration, and the environment are verified systematically, configuration issues become much easier to isolate. Saving the application version alongside the configuration revision also enables the team to explain, compare, and reproduce operational behavior in future runs.

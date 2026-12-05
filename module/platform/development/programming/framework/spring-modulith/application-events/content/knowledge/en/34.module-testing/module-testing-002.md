@@ -1,45 +1,45 @@
-# Giới hạn phạm vi test
+# Test scope boundaries
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events kết nối các module qua hợp đồng sự kiện và giúp giữ ranh giới nghiệp vụ rõ ràng. Khi kiểm thử, phạm vi cần đủ rộng để chứng minh hợp đồng và luồng giao tiếp hoạt động, nhưng cũng đủ hẹp để lỗi có thể được định vị nhanh. Một bài test khởi động toàn bộ ứng dụng cho mọi trường hợp thường chậm và dễ phụ thuộc vào hạ tầng; một unit test chỉ mock mọi collaborator lại có thể bỏ sót lỗi wiring, transaction hoặc cấu hình listener.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events connect modules through event contracts and help keep business boundaries clear. When testing, the scope needs to be broad enough to prove contracts and communication flows work, yet narrow enough to pinpoint failures quickly. A test that boots the entire application for every case is often slow and tightly coupled to infrastructure; a unit test that mocks every collaborator can miss wiring, transaction, or listener configuration errors.
 
-**Giới hạn phạm vi test** là quyết định thành phần nào được chạy thật, thành phần nào được thay thế bằng test double và ranh giới nào được kiểm tra trong một test. Phạm vi nên xuất phát từ hành vi cần chứng minh và rủi ro cần kiểm soát. Với Spring Modulith, có thể kiểm thử một lớp hoặc use case, một adapter, một application module, quan hệ kiến trúc giữa các module hoặc toàn bộ luồng tích hợp. Không phải test nào cũng cần khởi động cả ứng dụng hay broker thật.
+**Test scope boundaries** are the decisions about which components run for real, which are replaced by test doubles, and which boundary is verified by a given test. Scope should follow from the behavior to prove and the risk to control. With Spring Modulith, you can test a class or use case, an adapter, an application module, architectural relationships between modules, or an end-to-end integration flow. Not every test needs to start the whole application or a real broker.
 
-## 1. Bắt đầu từ hành vi và ranh giới cần bảo vệ
+## 1. Start from the behavior and boundary to protect
 
-Trước khi chọn annotation hoặc test framework, hãy mô tả điều test cần chứng minh. Ví dụ:
+Before picking an annotation or test framework, describe what the test needs to prove. For example:
 
-- Khi Order được xác nhận, module Order công bố OrderConfirmed với các field theo contract.
-- Listener trong Inventory nhận event và yêu cầu giữ hàng.
-- Listener chỉ xử lý sau khi transaction phát event commit.
-- Event Publication Registry ghi nhận publication và phản ánh trạng thái hoàn tất.
-- Module Order không truy cập repository nội bộ của Inventory.
-- Adapter RabbitMQ chuyển message đúng destination và xử lý lỗi theo chính sách.
-- Một event giao lại không làm tác dụng nghiệp vụ bị thực hiện hai lần.
+- When an Order is confirmed, the Order module publishes OrderConfirmed with fields matching the contract.
+- A listener in Inventory receives the event and requests stock reservation.
+- The listener runs only after the event-publishing transaction commits.
+- The Event Publication Registry records the publication and reflects its completion state.
+- The Order module does not access Inventory's internal repository.
+- The RabbitMQ adapter routes messages to the right destination and handles errors according to policy.
+- Redelivering an event does not execute the business side effect twice.
 
-Mỗi hành vi có ranh giới tự nhiên khác nhau. Quy tắc tính toán có thể được kiểm thử bằng unit test; việc listener được Spring đăng ký cần test có Spring context; việc transaction commit trước listener cần test tích hợp; việc message được broker giao nhận cần test với broker hoặc môi trường mô phỏng có semantics tương đương.
+Each behavior has a different natural boundary. Calculation rules can be tested with unit tests; Spring listener registration needs a test with a Spring context; verifying that a transaction commits before the listener runs needs an integration test; verifying broker message delivery needs a test with a broker or an environment with equivalent semantics.
 
-Hãy chọn phạm vi nhỏ nhất có thể chứng minh đầy đủ hành vi. Nếu test cần kiểm tra một quy tắc domain, không cần khởi động RabbitMQ. Nếu test cần xác nhận broker acknowledgement, mock broker sẽ không chứng minh được điều đó.
+Choose the smallest scope that can fully prove the behavior. If a test needs to check a domain rule, there is no need to start RabbitMQ. If a test needs to verify broker acknowledgement, a mock broker will not prove it.
 
-## 2. Các tầng phạm vi test
+## 2. Layers of test scope
 
-Có thể chia test thành các tầng sau:
+Tests can be divided into the following layers:
 
-| Phạm vi | Thành phần chạy thật | Mục tiêu |
+| Scope | Real components | Purpose |
 |---|---|---|
-| Unit test | Một class hoặc nhóm class nhỏ | Quy tắc, nhánh logic và state transition |
-| Component test | Một component cùng collaborator gần | Wiring cục bộ, converter, serializer hoặc adapter |
-| Module test | Một application module và dependency được chọn | Hợp đồng public, service, repository, listener trong module |
-| Integration test | Nhiều module hoặc hệ thống ngoài | Transaction, messaging và phối hợp qua boundary |
-| Architecture test | Mô hình module và dependency | Ranh giới module, dependency direction và package access |
-| End-to-end test | Toàn ứng dụng cùng hạ tầng cần thiết | Một số hành trình nghiệp vụ quan trọng từ đầu đến cuối |
+| Unit test | A single class or small group of classes | Rules, logic branches, and state transitions |
+| Component test | A component with close collaborators | Local wiring, converters, serializers, or adapters |
+| Module test | An application module and selected dependencies | Public contracts, services, repositories, and listeners in the module |
+| Integration test | Multiple modules or external systems | Transactions, messaging, and cross-boundary coordination |
+| Architecture test | Module model and dependencies | Module boundaries, dependency direction, and package access |
+| End-to-end test | Whole application with required infrastructure | A few critical end-to-end business journeys |
 
-Các tầng không thay thế nhau. Unit test nhiều không chứng minh Spring wiring đúng; module test không chứng minh cấu hình broker production đúng; end-to-end test thành công cũng không giúp định vị mọi lỗi nhỏ nhanh bằng test phạm vi hẹp.
+These layers do not replace each other. Having many unit tests does not prove Spring wiring is correct; module tests do not prove production broker configuration is correct; a passing end-to-end test does not pinpoint small bugs as quickly as a narrowly scoped test.
 
-Một bộ test cân bằng thường có nhiều test nhỏ, một lượng vừa phải module/integration test và rất ít end-to-end test. Tỷ lệ cụ thể tùy hệ thống; điều quan trọng là mỗi test có lý do rõ ràng cho phạm vi mà nó khởi động.
+A balanced test suite typically has many small tests, a moderate number of module/integration tests, and very few end-to-end tests. The exact ratio depends on the system; what matters is that each test has a clear reason for the scope it boots.
 
-## 3. Unit test: kiểm tra logic thuần trong phạm vi nhỏ
+## 3. Unit tests: verifying pure logic in a small scope
 
-Unit test phù hợp với logic có thể kiểm tra mà không cần Spring context, database hoặc broker. Ví dụ: quy tắc chọn event tiếp theo, xác thực event metadata, chuyển trạng thái saga, tính số lượng reservation hoặc quyết định retry.
+Unit tests fit logic that can be verified without a Spring context, database, or broker. Examples include rules for choosing the next event, validating event metadata, saga state transitions, calculating reservation quantities, or making retry decisions.
 
 ~~~java
 class OrderPolicyTests {
@@ -62,25 +62,25 @@ class OrderPolicyTests {
 }
 ~~~
 
-Test này chỉ kiểm tra mapping nghiệp vụ. Nó không chứng minh event đã được Spring publish, listener được gọi hoặc publication được lưu trong registry. Những điều đó thuộc phạm vi khác.
+This test only verifies business mapping. It does not prove the event was published by Spring, a listener was invoked, or a publication was stored in the registry. Those belong to different scopes.
 
-Không mock mọi object chỉ để biến một unit test thành một bài kiểm tra tương tác giả tạo. Nếu logic có thể được kiểm tra bằng input/output thuần, hãy dùng object thật. Dùng mock khi cần kiểm tra một ranh giới collaborator hoặc mô phỏng lỗi mà test không thể tạo ra một cách đơn giản.
+Do not mock every object just to turn a unit test into an artificial interaction check. If logic can be verified through pure inputs and outputs, use real objects. Use mocks when you need to check a collaborator boundary or simulate failures that are awkward to produce otherwise.
 
-## 4. Component test: kiểm tra một thành phần có wiring giới hạn
+## 4. Component tests: verifying a component with limited wiring
 
-Component test phù hợp khi cần kiểm tra một nhóm class phối hợp với nhau nhưng không cần toàn bộ module. Ví dụ serializer cùng converter, mapper, adapter hoặc một service cùng repository test double.
+Component tests are useful when checking a collaborating group of classes without booting an entire module. Examples include a serializer with converters, a mapper, an adapter, or a service with a repository test double.
 
-Với event payload, có thể kiểm tra serializer tạo JSON đúng schema, encoding UTF-8, xử lý field optional và từ chối payload vượt giới hạn. Test không cần mở broker vì mục tiêu là contract serialization.
+For event payloads, you can verify that the serializer produces JSON matching the schema, handles UTF-8 encoding, processes optional fields, and rejects oversized payloads. The test does not need a broker because the target is contract serialization.
 
-Với adapter, có thể kiểm tra mapping từ application event sang message envelope, routing key, headers và exception translation. Broker thật chỉ cần khi hành vi phụ thuộc protocol, acknowledgement, redelivery hoặc queue topology.
+For adapters, you can verify mapping from an application event to a message envelope, routing keys, headers, and exception translation. A real broker is only needed when behavior depends on protocol semantics, acknowledgement, redelivery, or queue topology.
 
-Giữ component test gần với implementation cần bảo vệ. Nếu test khởi động quá nhiều bean không liên quan, lỗi cấu hình ở module khác có thể làm test thất bại dù component đang kiểm tra không thay đổi.
+Keep component tests close to the implementation they protect. If a test boots too many unrelated beans, a configuration error in another module can break the test even though the component under test did not change.
 
-## 5. Module test với Spring Modulith
+## 5. Module tests with Spring Modulith
 
-Spring Modulith cung cấp **@ApplicationModuleTest** để khởi động test context theo ranh giới application module. Đây là phạm vi hữu ích khi muốn kiểm tra public behavior của một module cùng các thành phần Spring thuộc phạm vi được chọn.
+Spring Modulith provides **@ApplicationModuleTest** to boot a test context aligned with an application module boundary. This is a useful scope when verifying a module's public behavior along with Spring components within the selected scope.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ApplicationModuleTest(
@@ -105,43 +105,43 @@ class InventoryModuleTests {
 }
 ~~~
 
-Đặt test ở package giúp Spring Modulith nhận diện module cần kiểm thử. Trong test, ưu tiên gọi public API hoặc gửi event qua hợp đồng module. Không gọi trực tiếp private method hoặc repository nội bộ chỉ vì test có thể truy cập được chúng.
+Place the test in a package where Spring Modulith can recognize the module under test. Inside the test, prefer calling the public API or sending events via module contracts. Do not call private methods or internal repositories directly simply because the test can access them.
 
-**@ApplicationModuleTest** có các bootstrap mode để kiểm soát module nào được đưa vào context:
+**@ApplicationModuleTest** provides bootstrap modes to control which modules are included in the context:
 
-| Mode | Phạm vi khởi tạo | Khi phù hợp |
+| Mode | Bootstrapped scope | When appropriate |
 |---|---|---|
-| **STANDALONE** | Module đang kiểm thử | Module có thể chạy với dependency được thay thế hoặc không cần module khác |
-| **DIRECT_DEPENDENCIES** | Module đang kiểm thử và các dependency trực tiếp | Kiểm tra module trong ngữ cảnh phụ thuộc gần nhất |
-| **ALL_DEPENDENCIES** | Module đang kiểm thử cùng dependency bắc cầu | Khi hành vi cần các module phụ thuộc sâu hơn |
+| **STANDALONE** | The module under test | The module can run with replaced dependencies or without other modules |
+| **DIRECT_DEPENDENCIES** | The module under test and direct dependencies | Testing the module in its immediate dependency context |
+| **ALL_DEPENDENCIES** | The module under test along with transitive dependencies | When behavior requires deeper dependent modules |
 
-Chọn mode tường minh để người đọc hiểu phạm vi test. Nếu module cần một dependency ngoài phạm vi, có thể thay thế port hoặc collaborator bên ngoài bằng test double. Đừng mở rộng sang toàn bộ dependency chỉ để làm một test chạy qua mà không hiểu test đang kiểm tra điều gì.
+Choose the mode explicitly so readers understand the test scope. If the module needs an out-of-scope dependency, replace the external port or collaborator with a test double. Do not expand to all dependencies just to make a test pass without understanding what the test is actually verifying.
 
-## 6. Khi nào chọn STANDALONE, DIRECT_DEPENDENCIES hay ALL_DEPENDENCIES?
+## 6. When to choose STANDALONE, DIRECT_DEPENDENCIES, or ALL_DEPENDENCIES?
 
-**STANDALONE** hữu ích khi muốn chứng minh module có thể được khởi tạo và kiểm tra độc lập. Những dependency ngoài module có thể được cung cấp qua mock hoặc test configuration. Nếu module không thể chạy vì phải truy cập implementation nội bộ của module khác, đó có thể là tín hiệu coupling cần xem xét.
+**STANDALONE** is helpful when proving a module can be initialized and tested independently. Out-of-module dependencies can be supplied via mocks or test configurations. If a module cannot run because it must access internal implementations of another module, that may be a coupling signal worth reviewing.
 
-**DIRECT_DEPENDENCIES** phù hợp khi module sử dụng API công khai của một hoặc vài module khác và cần kiểm tra sự phối hợp trực tiếp. Đây thường là phạm vi thực tế cho module test có dependency rõ ràng.
+**DIRECT_DEPENDENCIES** fits when a module uses the public API of one or a few other modules and direct coordination must be verified. This is often the practical scope for module tests with explicit dependencies.
 
-**ALL_DEPENDENCIES** cần thiết khi hành vi phụ thuộc vào một chuỗi module và việc thay thế dependency bắc cầu sẽ làm mất hành vi cần chứng minh. Tuy nhiên, context lớn hơn sẽ tăng thời gian khởi động và làm test nhạy với thay đổi ở nhiều module.
+**ALL_DEPENDENCIES** is necessary when behavior depends on a chain of modules and replacing transitive dependencies would lose the behavior being proved. However, a larger context increases startup time and makes tests sensitive to changes across many modules.
 
-Không chọn mode rộng nhất theo thói quen. Nếu một test cần module C chỉ vì module B gọi C, hãy hỏi liệu test đang xác minh hợp đồng của module A hay đang vô tình kiểm tra toàn bộ implementation phía sau B. Khi hợp đồng A–B đã đủ để test, có thể thay thế dependency ngoài phạm vi bằng một test double.
+Do not pick the broadest mode out of habit. If a test needs module C solely because module B calls C, ask whether the test is verifying module A's contract or accidentally testing the entire implementation behind B. When the A–B contract is sufficient for the test, out-of-scope dependencies can be replaced by a test double.
 
-## 7. Test public API thay vì chi tiết nội bộ
+## 7. Test the public API instead of internal details
 
-Module test nên quan sát hành vi qua public API, event contract hoặc port được công bố. Cách này giúp test sống lâu hơn khi implementation thay đổi.
+Module tests should observe behavior through the public API, event contracts, or published ports. This helps tests survive internal implementation changes.
 
-Ví dụ, khi kiểm tra Order công bố OrderConfirmed, hãy gọi use case xác nhận đơn và quan sát event được phát. Không cần gọi trực tiếp method nội bộ publishConfirmedEvent hoặc kiểm tra tên class implementation của publisher.
+For example, when testing that Order publishes OrderConfirmed, invoke the order-confirmation use case and observe the published event. There is no need to call an internal publishConfirmedEvent method directly or assert the publisher's implementation class name.
 
-Nếu một test phải truy cập package-private repository của module khác, điều đó có thể cho thấy module đang vượt qua ranh giới sở hữu. Hãy xem lại API hoặc event contract thay vì mở rộng visibility chỉ để test thuận tiện.
+If a test has to access a package-private repository in another module, that may indicate the module is crossing ownership boundaries. Revisit the API or event contract rather than widening visibility purely for test convenience.
 
-Test không nên biến cấu trúc nội bộ thành hợp đồng ngầm. Những assertion như “service A phải gọi repository B đúng hai lần” thường mong manh nếu hành vi bên ngoài không yêu cầu điều đó. Hãy ưu tiên kiểm tra kết quả, trạng thái và message contract có ý nghĩa nghiệp vụ.
+Tests should not turn internal structure into an implicit contract. Assertions like "service A must call repository B exactly twice" are brittle when external behavior does not require it. Prioritize checking outcomes, state, and business-meaningful message contracts.
 
-## 8. Kiểm thử ranh giới kiến trúc riêng với kiểm thử hành vi
+## 8. Test architectural boundaries separately from behavior
 
-Spring Modulith có thể phân tích module structure và xác minh dependency giữa các module. Kiểm tra kiến trúc trả lời câu hỏi “các module có phụ thuộc đúng hướng và đúng API không?”, còn module test trả lời “module có thực hiện hành vi đúng không?”.
+Spring Modulith can analyze module structure and verify dependencies between modules. Architecture checks answer "do modules depend in the right direction and on the right API?", whereas module tests answer "does the module behave correctly?".
 
-Ví dụ kiểm tra dependency:
+Example dependency check:
 
 ~~~java
 class ApplicationModulesTests {
@@ -156,124 +156,124 @@ class ApplicationModulesTests {
 }
 ~~~
 
-Đây là test kiến trúc; nó không cần khởi động toàn bộ Spring application context để thực hiện use case. Nó có thể phát hiện dependency cycle hoặc truy cập không phù hợp theo quy tắc module được khai báo.
+This is an architecture test; it does not need to boot the full Spring application context to execute use cases. It can catch dependency cycles or improper access against declared module rules.
 
-Không dùng architecture test để thay thế test nghiệp vụ. Một module có dependency đúng vẫn có thể phát sai event hoặc xử lý sai transaction. Ngược lại, end-to-end test chạy thành công không chứng minh package dependency tuân thủ ranh giới kiến trúc.
+Do not use architecture tests as a substitute for business tests. A module with valid dependencies can still publish the wrong event or mishandle transactions. Conversely, a passing end-to-end test does not prove package dependencies obey architectural boundaries.
 
-## 9. Giới hạn phạm vi cho application event listener
+## 9. Scope boundaries for application event listeners
 
-Listener là điểm giao giữa event contract và hành vi module. Phạm vi test phụ thuộc điều cần xác minh:
+A listener sits at the intersection of an event contract and module behavior. Test scope depends on what needs to be verified:
 
-- Mapping event sang command hoặc use case: unit/component test.
-- Listener được Spring đăng ký và nhận đúng event: module test.
-- Listener xử lý sau commit: transaction integration test.
-- Listener bất đồng bộ và retry publication: module/integration test với cơ chế chờ có kiểm soát.
-- Message qua broker và consumer acknowledgement: adapter/broker integration test.
+- Mapping an event to a command or use case: unit/component test.
+- Listener registered by Spring and receiving the right event: module test.
+- Listener processing after commit: transaction integration test.
+- Asynchronous listener and publication retry: module/integration test with controlled waiting.
+- Broker messages and consumer acknowledgement: adapter/broker integration test.
 
-Với listener nội bộ, test có thể publish application event qua Spring event publisher hoặc API phù hợp của Spring Modulith rồi quan sát kết quả tại public API của module nhận.
+For internal listeners, tests can publish an application event through Spring's event publisher or the appropriate Spring Modulith API, then observe results at the receiving module's public API.
 
-Không gọi method listener trực tiếp nếu mục tiêu là kiểm tra event routing hoặc transaction phase. Gọi trực tiếp chỉ kiểm tra logic method, không chứng minh Spring đã đăng ký listener hay listener chạy ở thời điểm mong muốn.
+Do not invoke the listener method directly if the goal is to verify event routing or transaction phase. Calling it directly only tests method logic; it does not prove Spring registered the listener or runs it at the intended time.
 
-Nếu chỉ muốn kiểm tra logic xử lý, tách logic ra application service và unit test service đó. Giữ một số module test xác nhận listener kết nối event với service đúng cách.
+If you only want to test processing logic, extract that logic into an application service and unit-test the service. Keep a few module tests to verify the listener connects events to the service properly.
 
-## 10. Kiểm thử transaction và xử lý sau commit
+## 10. Testing transactions and after-commit processing
 
-Event listener có thể chạy sau khi transaction phát event commit. Khi test cần xác minh semantics này, phải kiểm soát transaction thật và thời điểm commit.
+An event listener may run after the event-publishing transaction commits. When a test needs to verify these semantics, it must control a real transaction and commit timing.
 
-Một bẫy thường gặp là test method được đánh dấu **@Transactional** và framework tự rollback khi kết thúc. Nếu listener chỉ chạy sau commit, test có thể kết thúc mà transaction chưa commit, khiến listener không chạy. Test khi đó thất bại dù implementation đúng, hoặc test bỏ qua hành vi cần xác minh.
+A common trap is marking the test method with **@Transactional** so the framework rolls back automatically at the end. If the listener only runs after commit, the test can finish before any commit occurs, preventing the listener from running. The test then fails despite a correct implementation, or skips the very behavior it was supposed to verify.
 
-Cách tiếp cận:
+Recommended approach:
 
-- Tạo transaction rõ ràng và commit trước khi chờ kết quả listener.
-- Nếu cần rollback, xác nhận listener không thực hiện tác dụng phụ theo semantics mong đợi.
-- Kiểm tra trạng thái database sau commit thay vì chỉ verify một mock được gọi.
-- Không dùng transaction test mặc định để suy luận rằng async listener đã hoàn tất.
-- Đặt ranh giới transaction trong application service thực tế và tránh self-invocation làm mất proxy semantics.
+- Create an explicit transaction and commit before waiting for listener results.
+- When testing rollback, verify the listener does not perform side effects per expected semantics.
+- Check database state after commit instead of only verifying a mock was called.
+- Do not rely on default test transactions to infer that an async listener has completed.
+- Place transaction boundaries in the real application service and avoid self-invocation that bypasses proxy semantics.
 
-Test transaction nên có ít kịch bản nhưng kiểm tra đúng ranh giới commit/rollback. Không cần lặp lại test transaction cho mọi event type nếu các listener dùng chung cơ chế đã được xác minh và logic riêng đã có unit/module test.
+Transaction tests should have a small set of scenarios that accurately verify commit/rollback boundaries. There is no need to repeat transaction tests for every event type if listeners share a verified mechanism and individual logic already has unit/module tests.
 
-## 11. Phạm vi cho Event Publication Registry
+## 11. Scope for the Event Publication Registry
 
-Event Publication Registry theo dõi publication tới transactional listeners và hỗ trợ phát hiện publication chưa hoàn tất. Khi kiểm thử, hãy tách hai câu hỏi:
+The Event Publication Registry tracks publications to transactional listeners and helps detect incomplete publications. When testing, separate two questions:
 
-1. Listener thực hiện đúng hành vi khi nhận event?
-2. Publication state được ghi nhận và hoàn tất đúng theo cơ chế registry?
+1. Does the listener perform the right behavior when receiving the event?
+2. Is publication state recorded and completed accurately by the registry mechanism?
 
-Câu hỏi thứ nhất thường thuộc module test. Câu hỏi thứ hai cần test với persistence configuration của registry, transaction và listener thực tế. Một mock publisher hoặc gọi trực tiếp listener không thể chứng minh trạng thái registry được cập nhật đúng.
+The first question usually belongs in a module test. The second question needs a test with the registry's persistence configuration, real transactions, and real listeners. A mock publisher or direct listener call cannot prove registry state updates correctly.
 
-Các tình huống đáng kiểm tra gồm publication thành công, listener thất bại, publication còn incomplete và phục hồi/resubmit theo cấu hình. Không cần kiểm tra chi tiết bảng nội bộ của registry nếu contract được công bố là API quản lý hoặc trạng thái quan sát được. Ưu tiên API hỗ trợ của phiên bản Spring Modulith đang dùng.
+Scenarios worth checking include successful publication, listener failure, incomplete publications, and recovery/resubmission per configuration. You do not need to assert internal registry table details if the exposed contract is a management API or observable status. Prefer APIs supported by your Spring Modulith version.
 
-Giới hạn test ở module sở hữu listener khi kiểm tra hành vi của listener. Chỉ mở rộng sang adapter hoặc application context rộng hơn khi cần chứng minh persistence và recovery đi qua đúng hạ tầng.
+Limit tests to the listener-owning module when verifying listener behavior. Only expand to adapters or a broader application context when proving persistence and recovery flow through the real infrastructure.
 
-## 12. Phạm vi cho event đi qua broker
+## 12. Scope for events going through a broker
 
-Broker integration test có mục tiêu khác module test. Nó cần xác minh serialization, routing, headers, acknowledgement, redelivery, retry topology và tương tác với broker.
+Broker integration tests have a different goal from module tests. They verify serialization, routing, headers, acknowledgement, redelivery, retry topology, and broker interaction.
 
-Không cần chạy RabbitMQ hoặc Kafka thật cho mọi unit test. Thay vào đó:
+There is no need to run a real RabbitMQ or Kafka instance for every unit test. Instead:
 
-- Unit test kiểm tra quyết định và mapping.
-- Component test kiểm tra serializer, converter và adapter với client giả hoặc stub.
-- Broker integration test kiểm tra protocol semantics quan trọng như confirm, ack, redelivery, DLQ và message size.
-- Một số end-to-end test xác nhận luồng nghiệp vụ trọng yếu qua producer, broker và consumer.
+- Unit tests check decisions and mappings.
+- Component tests check serializers, converters, and adapters with fake clients or stubs.
+- Broker integration tests check critical protocol semantics like confirms, acks, redelivery, DLQs, and message size.
+- A few end-to-end tests verify key business flows across producer, broker, and consumer.
 
-Khi test broker, dùng broker/container cô lập hoặc môi trường test có thể tái lập. Tạo queue/topic riêng cho test và dọn dữ liệu sau khi chạy. Không để test phụ thuộc vào broker dùng chung có message từ môi trường khác.
+When testing a broker, use an isolated broker/container or reproducible test environment. Create dedicated queues/topics per test and clean up data afterward. Do not let tests depend on a shared broker containing messages from other environments.
 
-Nếu adapter có interface rõ ràng, module test có thể thay thế adapter bằng fake để xác minh module tạo đúng command/event. Broker integration test riêng chịu trách nhiệm kiểm tra adapter với transport. Cách chia này giảm thời gian chạy mà vẫn giữ được test ở nơi có thể phát hiện lỗi thực.
+If an adapter has a clear interface, module tests can replace the adapter with a fake to verify the module produces the right commands/events. Separate broker integration tests take responsibility for verifying the adapter against the transport. This split reduces runtime while keeping tests where real bugs can be caught.
 
-## 13. Chọn mock, stub, fake hay hệ thống thật
+## 13. Choosing mocks, stubs, fakes, or real systems
 
-Test double cần được chọn theo mục tiêu, không phải theo thói quen.
+Test doubles should be chosen by purpose, not out of habit.
 
-| Test double | Dùng khi | Giới hạn |
+| Test double | Use when | Limitation |
 |---|---|---|
-| Mock | Kiểm tra tương tác với collaborator hoặc mô phỏng lỗi | Dễ gắn chặt test với implementation |
-| Stub | Cung cấp kết quả cố định cho một lời gọi | Không chứng minh hệ thống thật có hành vi tương tự |
-| Fake | Cung cấp implementation đơn giản có hành vi gần thực tế | Có thể khác biệt với database/broker thật |
-| Real dependency | Cần kiểm tra semantics của hệ thống thật | Tốn thời gian và cần môi trường cô lập |
+| Mock | Verifying collaborator interaction or simulating errors | Easily couples tests to implementation |
+| Stub | Providing fixed outputs for a call | Does not prove the real system behaves similarly |
+| Fake | Providing a simple implementation close to real behavior | May diverge from the real database/broker |
+| Real dependency | Verifying semantics of the actual system | Slower and requires an isolated environment |
 
-Ví dụ, mock PaymentGateway phù hợp khi test process manager phát đúng command. Fake repository có thể phù hợp khi test state machine. Database thật cần thiết khi test unique constraint, transaction isolation hoặc locking. Broker thật cần thiết khi test redelivery hoặc routing semantics.
+For example, mocking PaymentGateway works well when testing that a process manager issues the right command. A fake repository can work when testing a state machine. A real database is required when testing unique constraints, transaction isolation, or locking. A real broker is required when testing redelivery or routing semantics.
 
-Tránh mock mọi class trong module đang kiểm thử. Nếu test module chỉ có các mock nối với nhau, nó không còn kiểm tra wiring hoặc hành vi module; nó chỉ kiểm tra một kịch bản được dựng sẵn trong test.
+Avoid mocking every class inside the module under test. If a module test only wires mocks together, it no longer verifies module wiring or behavior; it only verifies a script staged inside the test.
 
-## 14. Kiểm soát dependency ngoài phạm vi
+## 14. Controlling out-of-scope dependencies
 
-Module có thể phụ thuộc database, broker, HTTP service, clock, filesystem hoặc identity provider. Hãy xác định dependency nào là một phần của hành vi cần kiểm tra và dependency nào chỉ là hạ tầng ngoài phạm vi.
+A module may depend on a database, broker, HTTP service, clock, filesystem, or identity provider. Identify which dependencies are part of the behavior under test and which are out-of-scope infrastructure.
 
-Ví dụ:
+Examples:
 
-- Test logic tính retry deadline: dùng Clock cố định.
-- Test adapter HTTP mapping: dùng HTTP stub server.
-- Test repository query: dùng database test.
-- Test broker acknowledgement: dùng broker test.
-- Test module orchestration: thay thế external gateway bằng fake hoặc mock.
-- Test security boundary: dùng identity context được dựng rõ ràng hoặc test identity provider theo mức cần thiết.
+- Testing retry deadline calculation: use a fixed Clock.
+- Testing HTTP adapter mapping: use an HTTP stub server.
+- Testing repository queries: use a test database.
+- Testing broker acknowledgement: use a test broker.
+- Testing module orchestration: replace the external gateway with a fake or mock.
+- Testing security boundaries: use an explicitly constructed identity context or a test identity provider as needed.
 
-Đừng khởi động mọi dependency ngoài chỉ vì Spring context có thể tự kết nối. Test phải tự kiểm soát endpoint, credentials, queue/topic và dữ liệu. Không dùng môi trường production hoặc tài nguyên dùng chung cho test tự động.
+Do not spin up every external dependency just because the Spring context can auto-connect. Tests must control endpoints, credentials, queues/topics, and data themselves. Never use production environments or shared resources for automated tests.
 
-Nếu một dependency không thể thay thế vì module trực tiếp phụ thuộc implementation cụ thể, xem lại port/adapter boundary. Một module có thể cần contract ổn định với dependency ngoài, nhưng không nên để toàn bộ test scope bị kéo rộng bởi chi tiết triển khai của dependency đó.
+If a dependency cannot be substituted because a module depends directly on a concrete implementation, review the port/adapter boundary. A module may need a stable contract with external dependencies, without letting implementation details of that dependency pull the entire test scope wider.
 
-## 15. Test data, database và isolation
+## 15. Test data, databases, and isolation
 
-Phạm vi test còn bao gồm dữ liệu và trạng thái được chia sẻ. Một test có thể pass riêng nhưng fail khi chạy song song nếu dùng cùng orderId, queue, schema hoặc file.
+Test scope also covers shared data and state. A test may pass in isolation yet fail in parallel runs if it reuses the same orderId, queue, schema, or file.
 
-Nguyên tắc:
+Principles:
 
-- Dùng định danh test riêng và dữ liệu tối thiểu.
-- Tạo database/schema hoặc namespace cô lập khi cần.
-- Làm sạch dữ liệu theo owner của test.
-- Không phụ thuộc thứ tự chạy giữa các test.
-- Không giả định transaction rollback sẽ dọn dữ liệu do thread async hoặc connection khác ghi.
-- Dọn message trong queue/topic và trạng thái registry/inbox/outbox sau test.
-- Dùng clock cố định cho thời gian nghiệp vụ và timeout.
-- Đặt timeout cho mọi chờ đợi bất đồng bộ.
+- Use unique test identifiers and minimal data.
+- Create isolated databases/schemas or namespaces when needed.
+- Clean up data according to test ownership.
+- Do not depend on execution order between tests.
+- Do not assume transaction rollback cleans up data written by async threads or separate connections.
+- Clean up queue/topic messages and registry/inbox/outbox state after tests.
+- Use a fixed clock for business time and timeouts.
+- Set timeouts on all asynchronous waits.
 
-Test có thể dùng transaction rollback để cô lập dữ liệu đồng bộ trong cùng transaction. Nhưng listener chạy ở thread khác hoặc sau commit có thể dùng transaction/connection riêng. Khi đó, rollback của test thread không dọn được tác dụng phụ của listener. Hãy cleanup rõ ràng hoặc dùng database/namespace riêng.
+Tests can use transaction rollback to isolate synchronous data within the same transaction. However, listeners running on another thread or after commit may use separate transactions/connections. In that case, rolling back the test thread does not undo the listener's side effects. Perform explicit cleanup or use isolated databases/namespaces.
 
-## 16. Kiểm thử bất đồng bộ mà không mở rộng scope quá mức
+## 16. Testing asynchronously without over-expanding scope
 
-Listener bất đồng bộ cần được chờ tới khi đạt trạng thái mong muốn. Không dùng Thread.sleep() với thời gian cố định làm cơ chế đồng bộ vì test vừa chậm vừa không ổn định.
+Asynchronous listeners must be awaited until they reach the desired state. Do not use Thread.sleep() with fixed durations as synchronization because tests become both slow and flaky.
 
-Dùng Awaitility hoặc API chờ phù hợp để chờ một điều kiện quan sát được:
+Use Awaitility or an appropriate waiting API to wait for an observable condition:
 
 ~~~java
 await()
@@ -284,80 +284,79 @@ await()
     );
 ~~~
 
-Điều kiện nên phản ánh kết quả nghiệp vụ, không chỉ việc thread đã chạy hoặc method đã được gọi. Đặt timeout hợp lý để lỗi được báo nhanh và có thông tin chẩn đoán.
+The condition should reflect a business outcome, not merely that a thread ran or a method was called. Set reasonable timeouts so failures report quickly with diagnostic information.
 
-Nếu mục tiêu là test logic listener, có thể gọi application service đồng bộ trong unit test. Chỉ test async behavior trong số ít module/integration test cần xác minh executor, transaction phase hoặc publication lifecycle. Không cần biến mọi test nghiệp vụ thành test bất đồng bộ.
+If the goal is to test listener logic, the application service can be called synchronously in a unit test. Test asynchronous behavior only in the smaller set of module/integration tests that need to verify the executor, transaction phase, or publication lifecycle. There is no need to turn every business test into an async test.
 
-## 17. Tránh test scope quá rộng và test scope quá hẹp
+## 17. Avoiding overly broad and overly narrow test scopes
 
-Dấu hiệu test quá rộng:
+Signs a test is too broad:
 
-- Khởi động toàn bộ ứng dụng chỉ để kiểm tra một hàm domain.
-- Phụ thuộc broker, database và HTTP service dù hành vi không cần chúng.
-- Thất bại do module không liên quan thay đổi.
-- Thời gian chạy dài khiến developer ngại chạy test.
-- Một test kiểm tra quá nhiều kết quả nên lỗi khó định vị.
+- Booting the full application just to check a domain function.
+- Depending on a broker, database, and HTTP service even when the behavior does not need them.
+- Breaking when unrelated modules change.
+- Long runtimes that discourage developers from running tests.
+- One test asserting too many outcomes, making failures hard to localize.
 
-Dấu hiệu test quá hẹp:
+Signs a test is too narrow:
 
-- Mock chính listener khi mục tiêu là kiểm tra listener registration.
-- Mock repository khi cần xác minh unique constraint hoặc transaction.
-- Gọi method trực tiếp khi cần kiểm tra event dispatch.
-- Không kiểm tra commit/rollback dù hành vi phụ thuộc transaction phase.
-- Chỉ kiểm tra publisher được gọi mà không xác nhận event contract.
-- Dùng fake broker khi cần kiểm tra redelivery hoặc acknowledgement thật.
+- Mocking the listener itself when the goal is to verify listener registration.
+- Mocking a repository when verifying unique constraints or transactions.
+- Calling a method directly when verifying event dispatch.
+- Skipping commit/rollback checks even though behavior depends on transaction phase.
+- Checking only that a publisher was called without verifying the event contract.
+- Using a fake broker when verifying real redelivery or acknowledgement.
 
-Khi test thất bại, phạm vi vừa đủ giúp chỉ ra lớp có lỗi. Nếu một unit test cần quá nhiều mock, logic có thể đang ôm quá nhiều trách nhiệm. Nếu một module test cần mọi module khác và nhiều hệ thống ngoài, ranh giới module hoặc port có thể chưa rõ.
+When a test fails, an appropriate scope points directly to the faulty layer. If a unit test requires too many mocks, the logic may hold too many responsibilities. If a module test requires all other modules and many external systems, module boundaries or ports may be unclear.
 
-## 18. Ma trận chọn phạm vi cho các hành vi Spring Modulith
+## 18. Scope selection matrix for Spring Modulith behaviors
 
-| Hành vi cần chứng minh | Phạm vi ưu tiên | Hệ thống thật cần có |
+| Behavior to prove | Preferred scope | Real system required |
 |---|---|---|
-| Quy tắc domain khi nhận event | Unit test | Không |
-| Event DTO và schema mapping | Component/contract test | Serializer thực tế |
-| Listener được đăng ký trong module | Module test | Spring context giới hạn |
-| Module phát event qua public API | Module test | Spring context và event mechanism |
-| Module dependency hợp lệ | Architecture test | Module model |
-| Listener chỉ chạy sau commit | Module/integration test | Transaction manager và persistence |
-| Publication registry cập nhật trạng thái | Integration test | Registry persistence |
-| Consumer xử lý duplicate idempotent | Module/integration test | Store/constraint cần thiết |
-| RabbitMQ routing và ACK/NACK | Broker integration test | RabbitMQ |
-| Kafka serialization và offset semantics | Broker integration test | Kafka |
-| Quy trình Order–Inventory–Payment | Một số end-to-end test | Các module và dependency liên quan |
+| Domain rules upon receiving an event | Unit test | No |
+| Event DTO and schema mapping | Component/contract test | Real serializer |
+| Listener registered in module | Module test | Scoped Spring context |
+| Module publishes event via public API | Module test | Spring context and event mechanism |
+| Valid module dependencies | Architecture test | Module model |
+| Listener runs only after commit | Module/integration test | Transaction manager and persistence |
+| Publication registry updates state | Integration test | Registry persistence |
+| Consumer handles duplicates idempotently | Module/integration test | Required store/constraint |
+| RabbitMQ routing and ACK/NACK | Broker integration test | RabbitMQ |
+| Kafka serialization and offset semantics | Broker integration test | Kafka |
+| Order–Inventory–Payment workflow | A few end-to-end tests | Relevant modules and dependencies |
 
-Ma trận là điểm bắt đầu. Nếu test chỉ cần xác minh một hợp đồng, hãy dùng fake cho collaborator ngoài phạm vi. Nếu rủi ro nằm ở transaction hoặc transport, dùng hệ thống thật tại đúng boundary đó.
+This matrix is a starting point. If a test only needs to verify a contract, use fakes for out-of-scope collaborators. If the risk lies in transactions or transport, use the real system right at that boundary.
 
-## 19. Tổ chức bộ test và CI
+## 19. Organizing the test suite and CI
 
-Một chiến lược CI có thể chia test theo chi phí và mục đích:
+A CI strategy can split tests by cost and purpose:
 
-1. **Nhanh:** unit test, mapper/serializer test và architecture verification.
-2. **Theo module:** @ApplicationModuleTest cho module thay đổi và các hợp đồng quan trọng.
-3. **Tích hợp:** database, registry, broker hoặc HTTP stub/container cho các semantics cần thiết.
-4. **End-to-end:** một số hành trình nghiệp vụ quan trọng, chạy ở stage phù hợp.
+1. **Fast:** unit tests, mapper/serializer tests, and architecture verification.
+2. **Module-level:** @ApplicationModuleTest for changed modules and critical contracts.
+3. **Integration:** database, registry, broker, or HTTP stubs/containers for required semantics.
+4. **End-to-end:** a few critical business journeys running at an appropriate pipeline stage.
 
-Test nhanh nên chạy thường xuyên ở local và mỗi pull request. Test tích hợp có thể chạy song song nếu mỗi test có namespace và dữ liệu cô lập. End-to-end test thường ít hơn và có thể chạy trên pipeline hoặc môi trường staging.
+Fast tests should run frequently locally and on every pull request. Integration tests can run in parallel if each test has an isolated namespace and data. End-to-end tests are usually fewer and can run in pipeline or staging environments.
 
-Không tách test thành nhiều nhóm chỉ theo annotation. Hãy đặt tên theo hành vi và boundary, ví dụ InventoryModuleTests, OrderEventContractTests, PublicationAfterCommitTests hoặc RabbitMqAdapterIntegrationTests. Người đọc phải hiểu test kiểm tra điều gì mà không cần xem toàn bộ implementation.
+Do not split tests into groups solely by annotation. Name them by behavior and boundary, such as InventoryModuleTests, OrderEventContractTests, PublicationAfterCommitTests, or RabbitMqAdapterIntegrationTests. Readers should understand what a test checks without reading the entire implementation.
 
-Khi một thay đổi module làm test của module khác thất bại, hãy kiểm tra xem test đó đang xác minh public contract hay phụ thuộc chi tiết nội bộ. Thay đổi contract có thể yêu cầu cập nhật consumer; thay đổi implementation nội bộ không nên làm test module khác thất bại nếu boundary được giữ đúng.
+When a change in one module breaks another module's tests, check whether those tests verify a public contract or depend on internal details. Contract changes may require updating consumers; internal implementation changes should not break other modules' tests if boundaries are respected.
 
-## 20. Quy trình quyết định phạm vi cho một test mới
+## 20. Decision process for scoping a new test
 
-Trước khi viết test, trả lời lần lượt:
+Before writing a test, answer in order:
 
-1. Hành vi hoặc invariant nào cần được bảo vệ?
-2. Module nào sở hữu hành vi và dữ liệu?
-3. Ranh giới cần kiểm tra là class, adapter, module, kiến trúc hay toàn hệ thống?
-4. Những dependency nào phải chạy thật để chứng minh hành vi?
-5. Dependency ngoài phạm vi nào có thể thay bằng mock, stub hoặc fake?
-6. Có cần kiểm tra Spring wiring, transaction, async listener hoặc broker semantics không?
-7. Dữ liệu, queue/topic và trạng thái registry được cô lập ra sao?
-8. Test có thể quan sát kết quả nghiệp vụ qua public API không?
-9. Test có ổn định khi chạy song song và độc lập với thứ tự không?
-10. Nếu test fail, thông tin có đủ để định vị boundary gây lỗi không?
+1. Which behavior or invariant needs protection?
+2. Which module owns the behavior and data?
+3. Is the boundary under test a class, adapter, module, architecture, or full system?
+4. Which dependencies must run for real to prove the behavior?
+5. Which out-of-scope dependencies can be replaced by mocks, stubs, or fakes?
+6. Does the test need to verify Spring wiring, transactions, async listeners, or broker semantics?
+7. How are data, queues/topics, and registry state isolated?
+8. Can the test observe business outcomes through the public API?
+9. Is the test stable when run in parallel and independent of execution order?
+10. If the test fails, is there enough information to locate the faulty boundary?
 
-Nếu không thể trả lời câu hỏi về boundary, hãy xem lại thiết kế module trước khi thêm nhiều mock hoặc mở rộng context. Một test scope tốt thường là dấu hiệu hợp đồng và trách nhiệm module đã rõ.
+If you cannot answer the boundary questions, review the module design before adding more mocks or expanding the context. A clean test scope is usually a sign that module contracts and responsibilities are clear.
 
-Giới hạn phạm vi test là cách đặt đúng mức kiểm chứng tại từng ranh giới. Unit test bảo vệ logic nhỏ, module test xác minh hành vi trong boundary của Spring Modulith, architecture test bảo vệ dependency direction, còn integration và end-to-end test tập trung vào transaction, registry, broker và các luồng quan trọng. Khi mỗi test chỉ khởi động những thành phần cần thiết, dùng dependency thật đúng nơi có rủi ro và quan sát kết quả qua hợp đồng công khai, bộ test sẽ nhanh hơn, ổn định hơn và giúp định vị lỗi rõ ràng hơn.
-
+Test scope boundaries are how you place the right level of verification at each seam. Unit tests protect small logic, module tests verify behavior within Spring Modulith boundaries, architecture tests guard dependency direction, and integration and end-to-end tests focus on transactions, the registry, brokers, and critical flows. When each test starts only what it needs, uses real dependencies where risk lies, and observes outcomes through public contracts, the test suite becomes faster, more reliable, and sharper at pinpointing failures.

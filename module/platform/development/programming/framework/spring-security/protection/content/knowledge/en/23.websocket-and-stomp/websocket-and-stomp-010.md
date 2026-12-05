@@ -1,46 +1,46 @@
-# SockJS fallback và nhu cầu iframe cùng origin
+# SockJS Fallback and Same-Origin Iframe Requirements
 
-## 1. Tình huống mở đầu: WebSocket chạy, fallback lại bị chặn bởi iframe
+## 1. Opening Scenario: WebSocket Works, Fallback Is Blocked by Iframe
 
-Một ứng dụng quản lý đơn hàng cho phép nhân viên nhận trạng thái giao dịch theo thời gian thực. Frontend chạy trên `https://app.example.com` và backend Spring chạy sau một reverse proxy. Ở những trình duyệt hiện đại, ứng dụng mở native WebSocket và STOMP `CONNECT` bình thường. Nhưng trong một trình duyệt cũ hoặc môi trường mạng buộc SockJS chọn transport dự phòng, console xuất hiện:
+An order-management application lets staff receive real-time transaction statuses. The frontend runs on `https://app.example.com` and the Spring backend sits behind a reverse proxy. In modern browsers, the app opens native WebSocket and STOMP `CONNECT` normally. Yet in an older browser or network environment forcing SockJS to pick a fallback transport, the console prints:
 
 ~~~text
 Refused to display 'https://api.example.com/ws/iframe.html'
 in a frame because it set 'X-Frame-Options' to 'deny'.
 ~~~
 
-Một môi trường khác đã đổi sang `X-Frame-Options: SAMEORIGIN` nhưng vẫn bị từ chối: trang cha ở `https://app.example.com`, còn tài liệu iframe ở `https://api.example.com`. Hai URL đó **khác origin** dù đều nằm dưới `example.com`.
+Another environment switched to `X-Frame-Options: SAMEORIGIN`, yet it was still rejected: the parent page is at `https://app.example.com`, while the iframe document is at `https://api.example.com`. Those two URLs are **cross-origin** even though both sit under `example.com`.
 
-Có ba kết luận quan trọng:
+Three important conclusions follow:
 
-1. SockJS là cơ chế cung cấp **transport dự phòng**, không phải hệ thống authentication hay authorization.
-2. Một số **legacy iframe-based transports** cần trình duyệt tải tài liệu iframe do SockJS server phục vụ; chính sách chống clickjacking `X-Frame-Options` và CSP có thể chặn tài liệu đó.
-3. Đổi header toàn ứng dụng thành cho phép mọi iframe, tắt CSRF hoặc mở wildcard Origin không phải cách sửa an toàn. Phải chọn **transport thực sự cần hỗ trợ**, xác định origin của trang cha và tài liệu iframe, sau đó chỉ nới chính sách tại đúng ranh giới.
+1. SockJS is a mechanism providing **fallback transports**, not an authentication or authorization system.
+2. Some **legacy iframe-based transports** require the browser to load an iframe document served by the SockJS server; anti-clickjacking policies `X-Frame-Options` and CSP can block that document.
+3. Changing headers app-wide to allow all iframes, disabling CSRF, or opening a wildcard Origin are unsafe fixes. Choose **which transports truly need support**, identify the origins of the parent page and iframe document, and relax policies strictly at the exact boundary.
 
-Bài học thuộc chương **WebSocket và STOMP** của dịch vụ học tập **SPRING_SECURITY_HTTP_PROTECTION**. Dịch vụ hướng đến thực hành các lớp phòng vệ HTTP và trình duyệt với Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session cho cả Servlet lẫn Reactive. Trọng tâm bài này là **SockJS fallback và nhu cầu iframe cùng origin**; các phần STOMP `CONNECT`, CSRF và phân quyền SEND/SUBSCRIBE được dùng để đặt iframe transport đúng trong kiến trúc bảo mật tổng thể.
+This lesson belongs to the **WebSocket and STOMP** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** learning service. The service focuses on practicing HTTP and browser defense layers with Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection across both Servlet and Reactive. This lesson centers on **SockJS fallback and same-origin iframe requirements**; sections on STOMP `CONNECT`, CSRF, and SEND/SUBSCRIBE authorization place iframe transports accurately in the overall security architecture.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích tại sao SockJS có nhiều transport và trường hợp nào dùng iframe.
-2. Phân biệt origin của trang cha, iframe HTML, URL SockJS, script bên trong iframe và backend nội bộ.
-3. Giải thích `X-Frame-Options: DENY`, `SAMEORIGIN`, CSP `frame-ancestors`, `frame-src`, `script-src` và `connect-src`.
-4. Hiểu vì sao `SAMEORIGIN` không cho trang `app.example.com` nhúng iframe từ `api.example.com`.
-5. Thiết kế cùng-origin qua reverse proxy hoặc loại bỏ nhu cầu iframe fallback cho những browser không cần legacy transport.
-6. Cấu hình Spring WebSocket/STOMP SockJS, `setClientLibraryUrl` và security headers đúng phạm vi.
-7. Nhận diện tình huống cấu hình `allowedOrigins` cụ thể ảnh hưởng việc dùng iframe transports.
-8. Không đánh đồng iframe transport với HTTP CORS/XHR, HTTP CSRF hay STOMP CONNECT CSRF.
-9. Kiểm thử đường đi fallback, session cookie, CSP, Origin và message authorization theo từng lớp.
-10. Chẩn đoán sự cố trong DevTools và triển khai hardening mà không làm yếu bảo vệ clickjacking cho phần còn lại của ứng dụng.
+1. Explain why SockJS has multiple transports and when iframes are used.
+2. Distinguish the origins of the parent page, iframe HTML, SockJS URL, scripts inside the iframe, and internal backend.
+3. Explain `X-Frame-Options: DENY`, `SAMEORIGIN`, and CSP `frame-ancestors`, `frame-src`, `script-src`, and `connect-src`.
+4. Understand why `SAMEORIGIN` does not allow `app.example.com` to embed an iframe from `api.example.com`.
+5. Design same-origin via a reverse proxy or drop iframe fallback for browsers that do not need legacy transports.
+6. Configure Spring WebSocket/STOMP SockJS, `setClientLibraryUrl`, and properly scoped security headers.
+7. Recognize situations where explicit `allowedOrigins` affects the availability of iframe transports.
+8. Avoid equating iframe transports with HTTP CORS/XHR, HTTP CSRF, or STOMP CONNECT CSRF.
+9. Test fallback paths, session cookies, CSP, Origin, and message authorization layer by layer.
+10. Diagnose issues in DevTools and apply hardening without weakening clickjacking protection for the rest of the app.
 
-Tên miền, endpoint và đường dẫn tài nguyên trong bài là ví dụ. SockJS chọn transport và tạo URL phụ thuộc phiên bản, browser và cấu hình; đừng coi một URL minh họa là hợp đồng vĩnh viễn của mọi phiên bản.
+Domains, endpoints, and resource paths in this lesson are illustrative examples. SockJS transport selection and generated URLs depend on version, browser, and configuration; do not treat an illustrative URL as a permanent contract across all versions.
 
-## 2. SockJS giải quyết vấn đề gì?
+## 2. What Problem Does SockJS Solve?
 
-### 2.1. Native WebSocket và kịch bản cần fallback
+### 2.1. Native WebSocket and Scenarios Requiring Fallback
 
-Native WebSocket tạo kết nối hai chiều trên transport đã nâng cấp từ HTTP. Khi hoạt động bình thường:
+Native WebSocket creates a bidirectional connection over an HTTP-upgraded transport. When working normally:
 
 ~~~text
 Browser
@@ -48,30 +48,30 @@ Browser
   <- 101 Switching Protocols
   -> STOMP CONNECT
   <- STOMP CONNECTED
-  -> STOMP SEND hoặc SUBSCRIBE
+  -> STOMP SEND or SUBSCRIBE
   <- STOMP MESSAGE
 ~~~
 
-Nhưng một số trình duyệt cũ, proxy hoặc mạng doanh nghiệp không hỗ trợ WebSocket đầy đủ, hoặc môi trường áp đặt hạn chế kết nối. SockJS cố cung cấp API gần tương đương WebSocket bằng cách chọn transport phù hợp.
+However, some older browsers, proxies, or corporate networks do not fully support WebSocket, or environments impose connection restrictions. SockJS tries to provide a WebSocket-like API by choosing a suitable transport.
 
-Các họ transport thường được nhắc đến:
+Commonly referenced transport families:
 
-| Họ transport | Ý tưởng | Có nhất thiết cần iframe? |
+| Transport Family | Idea | Necessarily Needs an Iframe? |
 | --- | --- | --- |
-| Native WebSocket | Kết nối WebSocket thật | Không |
-| XHR streaming | Server gửi dữ liệu qua HTTP response dài hạn | Thông thường không phải iframe transport |
-| XHR polling | Client lặp HTTP requests để nhận dữ liệu | Thông thường không phải iframe transport |
-| EventSource hoặc biến thể HTTP | Nhận dữ liệu qua một cơ chế streaming khác khi được hỗ trợ | Phụ thuộc browser/biến thể |
-| Legacy iframe-based transport | Dùng một iframe hỗ trợ kênh giao tiếp dự phòng trong browser cũ | **Có** |
-| JSONP và những legacy transports khác | Workaround tương thích browser lịch sử | Phụ thuộc khả năng, thường không nên ưu tiên |
+| Native WebSocket | True WebSocket connection | No |
+| XHR streaming | Server sends data over a long-lived HTTP response | Typically not an iframe transport |
+| XHR polling | Client repeats HTTP requests to receive data | Typically not an iframe transport |
+| EventSource or HTTP variants | Receives data via another streaming mechanism when supported | Depends on browser/variant |
+| Legacy iframe-based transport | Uses an iframe to assist fallback communication in older browsers | **Yes** |
+| JSONP and other legacy transports | Historical browser compatibility workarounds | Depends on capability, usually not preferred |
 
-Không phải bản SockJS, browser hay ứng dụng nào cũng bật toàn bộ transports. Trong thực tế hiện đại, đa số trình duyệt có native WebSocket; hãy kiểm tra **transport đang được chọn**, thay vì mặc định mọi lỗi SockJS đều liên quan iframe.
+Not every SockJS version, browser, or application enables all transports. In modern practice, most browsers have native WebSocket; check **which transport is actually selected**, rather than assuming every SockJS error involves an iframe.
 
-### 2.2. SockJS và STOMP có trách nhiệm khác nhau
+### 2.2. SockJS and STOMP Have Different Responsibilities
 
-**SockJS** cung cấp phương tiện chuyên chở dữ liệu khi WebSocket không dùng được. **STOMP** định nghĩa frames như `CONNECT`, `SEND`, `SUBSCRIBE` chạy trên phương tiện đó.
+**SockJS** supplies the carrier medium for data when WebSocket cannot be used. **STOMP** defines frames like `CONNECT`, `SEND`, and `SUBSCRIBE` running atop that medium.
 
-Ví dụ:
+Example:
 
 ~~~text
                          +-- WebSocket transport ------+
@@ -81,16 +81,16 @@ STOMP frames -------------+-- XHR streaming/polling ----+--> Spring STOMP broker
                          +-- iframe-based fallback ----+
 ~~~
 
-Thay transport không đồng nghĩa thay quyền. Dù dùng native WebSocket hay HTTP/iframe fallback, backend vẫn cần bảo vệ:
+Changing transports does not mean changing permissions. Whether using native WebSocket or HTTP/iframe fallbacks, the backend still must protect:
 
-- HTTP requests và cookies phù hợp transport.
-- Origin và CORS ở nơi framework áp dụng.
-- STOMP CONNECT authentication/CSRF theo security policy.
-- SEND/SUBSCRIBE authorization và business object/tenant ACL.
+- HTTP requests and cookies appropriate to the transport.
+- Origin and CORS where enforced by the framework.
+- STOMP CONNECT authentication/CSRF per security policy.
+- SEND/SUBSCRIBE authorization and business object/tenant ACLs.
 
-### 2.3. Một SockJS endpoint có nhiều HTTP paths
+### 2.3. One SockJS Endpoint Has Many HTTP Paths
 
-Với base endpoint `/ws`, có thể quan sát các request dạng:
+With base endpoint `/ws`, you may see requests like:
 
 ~~~text
 GET  /ws/info
@@ -101,95 +101,95 @@ GET  /ws/iframe.html
 ...
 ~~~
 
-Các đường dẫn trên mang tính **minh họa**; tên file iframe hoặc HTTP method của mỗi transport có thể khác giữa các phiên bản. Khi debug, hãy lấy URL và HTTP method **thực tế trong DevTools**. Không viết một rule bảo mật chỉ dựa vào tên URL mà không xác minh route của framework đang sử dụng.
+These paths are **illustrative**; iframe filenames or HTTP methods per transport can vary across versions. When debugging, grab the **actual URLs and HTTP methods in DevTools**. Never write a security rule solely from an illustrative URL name without verifying the routes your framework uses.
 
-## 3. Iframe fallback hoạt động thế nào?
+## 3. How Does Iframe Fallback Work?
 
-### 3.1. Vì sao một transport cần iframe?
+### 3.1. Why Does a Transport Need an Iframe?
 
-Một số browser cũ không hỗ trợ các API cross-origin/streaming hiện đại theo cách SockJS cần. SockJS dùng một tài liệu iframe làm môi trường trung gian để chạy đoạn mã hỗ trợ transport, sau đó phối hợp truyền nhận với trang cha theo cơ chế của thư viện.
+Some older browsers lack modern cross-origin/streaming APIs in the way SockJS needs. SockJS uses an iframe document as an intermediate environment to run transport-helper scripts, then coordinates sending/receiving with the parent page using the library's mechanism.
 
-Ví dụ logic:
+Logical flow example:
 
 ~~~mermaid
 flowchart TD
-    A["Frontend app.example.com"] --> B["SockJS lựa chọn transport"]
-    B --> C{"Native WebSocket sử dụng được?"}
-    C -- "Có" --> D["WebSocket trực tiếp"]
-    C -- "Không" --> E{"XHR / transport thông thường phù hợp?"}
-    E -- "Có" --> F["HTTP streaming/polling"]
-    E -- "Không; legacy iframe có hỗ trợ" --> G["Tải SockJS iframe document"]
-    G --> H["Browser kiểm tra X-Frame-Options / CSP"]
-    H --> I{"Frame được phép?"}
-    I -- "Không" --> J["Transport thất bại trước STOMP"]
-    I -- "Có" --> K["Tải script trong iframe, khởi tạo fallback"]
-    K --> L["STOMP frames đi qua transport"]
+    A["Frontend app.example.com"] --> B["SockJS selects transport"]
+    B --> C{"Is native WebSocket usable?"}
+    C -- "Yes" --> D["Direct WebSocket"]
+    C -- "No" --> E{"Are XHR / standard transports suitable?"}
+    E -- "Yes" --> F["HTTP streaming/polling"]
+    E -- "No; legacy iframe supported" --> G["Load SockJS iframe document"]
+    G --> H["Browser checks X-Frame-Options / CSP"]
+    H --> I{"Is framing allowed?"}
+    I -- "No" --> J["Transport fails before STOMP"]
+    I -- "Yes" --> K["Load script in iframe, init fallback"]
+    K --> L["STOMP frames flow over transport"]
 ~~~
 
-Sơ đồ mô tả điểm kiểm soát quan trọng; việc SockJS chọn transport có thể diễn ra với nhiều fallback attempts và không đảm bảo đi đúng một nhánh trong mọi bản thư viện.
+The diagram highlights critical checkpoints; SockJS transport selection may attempt multiple fallbacks and is not guaranteed to follow one exact branch in every library version.
 
-### 3.2. Có ít nhất bốn origin cần kiểm tra
+### 3.2. At Least Four Origins Must Be Checked
 
-| Đối tượng | Ví dụ | Tại sao quan trọng? |
+| Subject | Example | Why It Matters |
 | --- | --- | --- |
-| **Trang cha** | `https://app.example.com/dashboard` | Trang đang nhúng iframe |
-| **Tài liệu iframe** | `https://api.example.com/ws/iframe.html` | Response chịu `X-Frame-Options` và CSP `frame-ancestors` |
-| **SockJS client script trong iframe** | `https://api.example.com/assets/sockjs.min.js` | Phải tải được, phù hợp `script-src`/resource integrity policy |
-| **HTTP/WebSocket transport endpoint** | `https://api.example.com/ws` hoặc `wss://api.example.com/ws` | Chịu authentication, Origin policy, CORS với XHR, cookies và proxy |
+| **Parent page** | `https://app.example.com/dashboard` | Page embedding the iframe |
+| **Iframe document** | `https://api.example.com/ws/iframe.html` | Response governed by `X-Frame-Options` and CSP `frame-ancestors` |
+| **SockJS client script inside iframe** | `https://api.example.com/assets/sockjs.min.js` | Must load cleanly, satisfy `script-src`/resource integrity policies |
+| **HTTP/WebSocket transport endpoint** | `https://api.example.com/ws` or `wss://api.example.com/ws` | Subject to authentication, Origin policy, XHR CORS, cookies, and proxy |
 
-Với `X-Frame-Options: SAMEORIGIN`, hai origin đầu tiên cần thỏa chính sách same-origin của trình duyệt. Cùng site hoặc cùng registrable domain **không đủ**.
+With `X-Frame-Options: SAMEORIGIN`, the first two origins must satisfy the browser's same-origin policy. Being same-site or sharing a registrable domain **is not enough**.
 
-### 3.3. Không phải cứ SockJS là có iframe
+### 3.3. SockJS Does Not Always Mean an Iframe Is Used
 
-Nếu DevTools chỉ thấy `GET /ws/info`, `websocket` hoặc `xhr_streaming` mà **không** có tài liệu iframe nào được tải, điều chỉnh `X-Frame-Options` thường không sửa lỗi transport đó.
+If DevTools shows only `GET /ws/info`, `websocket`, or `xhr_streaming` with **no** iframe document loaded, tweaking `X-Frame-Options` usually will not fix that transport error.
 
-Ví dụ HTTP 403 tại `POST /ws/.../xhr_send` có thể là HTTP CSRF hoặc CORS. Ví dụ STOMP `ERROR` sau khi transport mở lại có thể là CSRF CONNECT hoặc message authorization. Đừng làm yếu chính sách framing khi iframe không hề được dùng.
+For example, HTTP 403 on `POST /ws/.../xhr_send` may be HTTP CSRF or CORS. A STOMP `ERROR` after the transport opens may be CONNECT CSRF or message authorization. Never weaken framing policies when no iframe is even being used.
 
-## 4. “Cùng origin” nghĩa chính xác là gì?
+## 4. What Does “Same-Origin” Mean Precisely?
 
-Một origin web về cơ bản gồm **scheme + host + port**. Đường dẫn URL không phải thành phần định danh origin.
+A web origin essentially consists of **scheme + host + port**. The URL path is not part of the origin identifier.
 
-| Trang cha | Iframe URL | So sánh | Kết quả `SAMEORIGIN` |
+| Parent Page | Iframe URL | Comparison | `SAMEORIGIN` Result |
 | --- | --- | --- | --- |
-| `https://app.example.com/home` | `https://app.example.com/ws/iframe.html` | Cùng scheme, host, port mặc định | Cho phép theo điều kiện XFO |
-| `https://app.example.com/home` | `https://api.example.com/ws/iframe.html` | Khác host | **Chặn** |
-| `https://app.example.com/home` | `http://app.example.com/ws/iframe.html` | Khác scheme | **Chặn** |
-| `https://app.example.com/home` | `https://app.example.com:8443/ws/iframe.html` | Khác port | **Chặn** |
-| `http://localhost:3000` | `http://localhost:8080/ws/iframe.html` | Khác port | **Chặn** |
-| `https://app.example.com:443` | `https://app.example.com/ws/iframe.html` | Port mặc định tương đương | Cùng origin |
-| `https://app.example.com/home` | `https://app.example.com/other/iframe.html` | Chỉ khác path | Cùng origin |
+| `https://app.example.com/home` | `https://app.example.com/ws/iframe.html` | Same scheme, host, default port | Allowed per XFO conditions |
+| `https://app.example.com/home` | `https://api.example.com/ws/iframe.html` | Different host | **Blocked** |
+| `https://app.example.com/home` | `http://app.example.com/ws/iframe.html` | Different scheme | **Blocked** |
+| `https://app.example.com/home` | `https://app.example.com:8443/ws/iframe.html` | Different port | **Blocked** |
+| `http://localhost:3000` | `http://localhost:8080/ws/iframe.html` | Different port | **Blocked** |
+| `https://app.example.com:443` | `https://app.example.com/ws/iframe.html` | Equivalent default port | Same-origin |
+| `https://app.example.com/home` | `https://app.example.com/other/iframe.html` | Different path only | Same-origin |
 
-**Same-site ≠ same-origin.** Một cookie `SameSite=Lax` có thể hoạt động giữa các subdomain cùng site tùy ngữ cảnh, nhưng `X-Frame-Options: SAMEORIGIN` không dựa vào tiêu chí same-site.
+**Same-site ≠ same-origin.** A `SameSite=Lax` cookie may work across same-site subdomains depending on context, yet `X-Frame-Options: SAMEORIGIN` does not use same-site criteria.
 
-Một reverse proxy có thể giúp trình duyệt thấy cả frontend và SockJS iframe dưới **cùng public origin**, dù ứng dụng backend chạy trên host/port nội bộ khác nhau. Đây là mô hình nên ưu tiên khi thật sự phải dùng iframe fallback.
+A reverse proxy can present both the frontend and the SockJS iframe to the browser under **the same public origin**, even if backend apps run on different internal hosts/ports. This is the preferred model when iframe fallback is genuinely required.
 
-## 5. X-Frame-Options: DENY và SAMEORIGIN
+## 5. X-Frame-Options: DENY and SAMEORIGIN
 
-### 5.1. Spring Security mặc định chống clickjacking
+### 5.1. Spring Security's Default Anti-Clickjacking Header
 
-Spring Security Servlet thường thêm response header:
+Spring Security Servlet normally adds the response header:
 
 ~~~http
 X-Frame-Options: DENY
 ~~~
 
-`DENY` yêu cầu trình duyệt không hiển thị response trong frame/iframe. Đây là một biện pháp chống **clickjacking** có lợi cho phần lớn HTML pages, đặc biệt trang quản trị và form có thao tác quan trọng.
+`DENY` tells browsers never to display the response in a frame/iframe. This is a valuable **clickjacking** defense for most HTML pages, especially admin pages and sensitive action forms.
 
-Nhưng nếu một SockJS legacy transport yêu cầu browser render tài liệu iframe do server tạo, `DENY` sẽ chặn transport **trước khi** STOMP CONNECT.
+However, if a legacy SockJS transport requires the browser to render a server-generated iframe document, `DENY` blocks the transport **before** STOMP CONNECT.
 
-### 5.2. SAMEORIGIN là nới lỏng có giới hạn
+### 5.2. SAMEORIGIN Is a Scoped Relaxation
 
 ~~~http
 X-Frame-Options: SAMEORIGIN
 ~~~
 
-`SAMEORIGIN` cho phép framing khi đáp ứng quan hệ same-origin theo trình duyệt; nó **không** có nghĩa “cho các subdomain thuộc example.com”, “cho những origin có CORS” hoặc “cho mọi iframe từ các trang đã login”.
+`SAMEORIGIN` permits framing when the browser's same-origin relation holds; it **does not** mean “allow subdomains of example.com,” “allow origins with CORS,” or “allow any iframe from logged-in pages.”
 
-Thay `DENY` bằng `SAMEORIGIN` cũng là thay đổi policy clickjacking. Vì vậy chỉ áp dụng cho vùng tài nguyên thật sự cần được frame, hoặc cho một security chain **đã giới hạn phạm vi**, thay vì mặc định mở mọi trang admin.
+Replacing `DENY` with `SAMEORIGIN` is also a clickjacking policy change. Therefore apply it only to resource areas that genuinely need framing, or to a **strictly scoped** security chain, rather than opening all admin pages by default.
 
-### 5.3. Khi app và API khác origin, SAMEORIGIN không giúp được
+### 5.3. When App and API Are Cross-Origin, SAMEORIGIN Does Not Help
 
-Giả sử frontend ở `https://app.example.com` và iframe được tải từ `https://api.example.com`. Response:
+Suppose the frontend is at `https://app.example.com` and the iframe loads from `https://api.example.com`. A response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -197,168 +197,168 @@ Content-Type: text/html
 X-Frame-Options: SAMEORIGIN
 ~~~
 
-vẫn **không** cho phép trang cha nhúng iframe vì hai host khác nhau. Thêm:
+still **does not** let the parent embed the iframe because the two hosts differ. Adding:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
 ~~~
 
-cũng **không** làm hai origin trở nên giống nhau và không vượt XFO. CORS kiểm soát truy cập HTTP response theo cơ chế khác, không phải giấy phép render iframe.
+also **does not** make the two origins match and does not bypass XFO. CORS controls HTTP response access under a different mechanism, not iframe rendering permission.
 
-### 5.4. Không dùng ALLOW-FROM làm lời giải hiện đại
+### 5.4. Do Not Use ALLOW-FROM as a Modern Solution
 
-Cú pháp `X-Frame-Options: ALLOW-FROM <origin>` có lịch sử hỗ trợ không nhất quán/đã lỗi thời ở các trình duyệt hiện đại. Không nên dựa vào nó để vừa có clickjacking protection vừa hỗ trợ cross-origin SockJS iframe.
+`X-Frame-Options: ALLOW-FROM <origin>` has inconsistent/deprecated browser support in modern browsers. Do not rely on it for both clickjacking protection and cross-origin SockJS iframes.
 
-Nếu bắt buộc cho một origin khác nhúng frame trong browser hiện đại, cân nhắc **CSP `frame-ancestors`** với allowlist rất hẹp và loại bỏ XFO xung đột trên **đúng tài liệu frame**, nhưng cần nghiên cứu kỹ tương thích của các browser/legacy iframe transports. Với browser cũ vốn cần iframe fallback, giải pháp này có thể không khả thi; cùng-origin proxy hoặc bỏ iframe là lựa chọn an toàn hơn.
+If cross-origin framing is mandatory in modern browsers, consider **CSP `frame-ancestors`** with a very narrow allowlist and drop conflicting XFO on **that exact frame document**, yet carefully check compatibility with browsers/legacy iframe transports. For older browsers that originally needed iframe fallback, that approach may not work; a same-origin proxy or dropping iframes is safer.
 
-## 6. CSP: frame-ancestors khác frame-src và connect-src
+## 6. CSP: frame-ancestors Differs from frame-src and connect-src
 
-Chỉ kiểm tra `X-Frame-Options` là chưa đủ khi ứng dụng có Content Security Policy (CSP).
+Checking `X-Frame-Options` alone is insufficient when the app uses Content Security Policy (CSP).
 
-### 6.1. Chính sách của tài liệu iframe: frame-ancestors
+### 6.1. Policy on the Iframe Document: frame-ancestors
 
-Response của tài liệu iframe có thể mang:
+The iframe document's response can carry:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self'
 ~~~
 
-Nó nói **những trang cha/origin tổ tiên nào** được phép nhúng tài liệu. Nếu có:
+It states **which ancestor pages/origins** may embed the document. If it has:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 ~~~
 
-thì tài liệu iframe sẽ không thể được frame, kể cả khi `X-Frame-Options: SAMEORIGIN`. Trình duyệt có thể áp dụng tương tác CSP/XFO khác nhau theo mức hỗ trợ, nhưng không nên dựa vào một header để vô hiệu header bảo vệ kia.
+the iframe document cannot be framed, even if `X-Frame-Options: SAMEORIGIN` is set. Browsers may handle CSP/XFO interactions differently depending on support level, yet you should never rely on one header to disable the other protective header.
 
-Với mô hình same-origin, tài liệu iframe có thể dùng `frame-ancestors 'self'`; những trang nghiệp vụ nhạy cảm khác nên tiếp tục có `frame-ancestors 'none'` nếu không cần embedding.
+In a same-origin model, the iframe document can use `frame-ancestors 'self'`; other sensitive business pages should keep `frame-ancestors 'none'` if they do not need embedding.
 
-### 6.2. Chính sách của trang cha: frame-src
+### 6.2. Policy on the Parent Page: frame-src
 
-CSP trên frontend điều khiển những iframe mà trang **được phép tải**:
+CSP on the frontend controls which iframes the page **is allowed to load**:
 
 ~~~http
 Content-Security-Policy: frame-src 'self'
 ~~~
 
-Nếu iframe SockJS ở cùng `https://app.example.com`, điều kiện này phù hợp. Nếu iframe ở `https://api.example.com`, frontend phải cho phép frame-src tới host đó **và** iframe response phải cho phép bị frame. Chỉ sửa `frame-src` trên frontend **không vượt** XFO/CSP `frame-ancestors` của backend.
+If the SockJS iframe is on the same `https://app.example.com`, this suffices. If the iframe is at `https://api.example.com`, the frontend must permit `frame-src` to that host **and** the iframe response must permit being framed. Changing only `frame-src` on the frontend **does not override** backend XFO/CSP `frame-ancestors`.
 
-### 6.3. Chính sách network: connect-src
+### 6.3. Network Policy: connect-src
 
-CSP trên frontend còn có thể hạn chế kết nối WebSocket và Fetch:
+Frontend CSP can also restrict WebSocket and Fetch connections:
 
 ~~~http
 Content-Security-Policy: connect-src 'self' wss://api.example.com
 ~~~
 
-`connect-src` liên quan đến WebSocket/Fetch và nhiều kết nối script tạo. Nó không cấp phép nhúng iframe; `frame-src`/`frame-ancestors` giải quyết chuyện đó.
+`connect-src` governs WebSocket/Fetch and script-initiated network connections. It does not permit iframe embedding; `frame-src`/`frame-ancestors` govern that.
 
-Nếu frontend và SockJS đều được reverse proxy dưới origin `https://app.example.com`, `connect-src 'self'` có thể đủ cho các kết nối same-origin trong môi trường trình duyệt tương thích, nhưng phải **kiểm thử thực tế cách browser áp dụng `'self'` với WebSocket ws/wss**; khi cần, liệt kê rõ endpoint `wss://app.example.com`. Không mở `connect-src *` chỉ vì một lỗi CSP.
+If both frontend and SockJS are reverse-proxied under `https://app.example.com`, `connect-src 'self'` may cover same-origin connections in compatible browsers, yet **verify live how target browsers apply `'self'` to ws/wss WebSockets**; list `wss://app.example.com` explicitly when needed. Never open `connect-src *` just because of a CSP error.
 
-### 6.4. Script trong iframe: script-src và client library URL
+### 6.4. Scripts Inside the Iframe: script-src and Client Library URL
 
-SockJS iframe có thể tải một bản SockJS client library để triển khai fallback. Nếu iframe page có CSP:
+The SockJS iframe may load a SockJS client library to run the fallback. If the iframe page has CSP:
 
 ~~~http
 Content-Security-Policy: script-src 'self'
 ~~~
 
-mà library được tải từ CDN bên ngoài, browser có thể chặn script. Đây là lỗi khác với `X-Frame-Options`: **iframe có thể được nhúng nhưng script bên trong không chạy**.
+while the library is loaded from an external CDN, the browser can block the script. This error differs from `X-Frame-Options`: **the iframe can embed yet the script inside fails to run**.
 
-Cấu hình `setClientLibraryUrl` cho SockJS server để dùng một bản thư viện được host ở public origin phù hợp, đồng thời đảm bảo frontend, iframe và CSP tin cậy đúng tài nguyên.
+Configure `setClientLibraryUrl` on the SockJS server to use a library hosted at a suitable public origin, ensuring frontend, iframe, and CSP trust the right resource.
 
-### 6.5. Bảng xác định header nào cần sửa
+### 6.5. Table Identifying Which Header Needs Fixing
 
-| Lỗi quan sát | Header/policy liên quan | Response cần xem |
+| Observed Error | Relevant Header/Policy | Response to Inspect |
 | --- | --- | --- |
-| “X-Frame-Options DENY” | `X-Frame-Options` | **Tài liệu iframe** |
-| “X-Frame-Options SAMEORIGIN” nhưng khác host | `X-Frame-Options` và origin cha/iframe | **Tài liệu iframe** và URL trang cha |
-| “frame-ancestors 'none'” | CSP `frame-ancestors` | **Tài liệu iframe** |
-| “frame-src blocks ...” | CSP `frame-src` | **Trang cha** |
-| “script-src blocks SockJS library” | CSP `script-src` | **Tài liệu iframe** |
-| “connect-src blocks websocket/fetch” | CSP `connect-src` | Trang tạo kết nối |
-| XHR fallback báo CORS | ACAO/ACAC/allowed methods/headers | **HTTP transport requests** |
-| SockJS transport POST bị 403 | HTTP CSRF/auth/gateway | **POST của transport** |
-| STOMP CONNECT bị ERROR | Messaging CSRF/auth | **STOMP frame/server logs** |
+| “X-Frame-Options DENY” | `X-Frame-Options` | **Iframe document** |
+| “X-Frame-Options SAMEORIGIN” yet different host | `X-Frame-Options` and parent/iframe origins | **Iframe document** and parent page URL |
+| “frame-ancestors 'none'” | CSP `frame-ancestors` | **Iframe document** |
+| “frame-src blocks ...” | CSP `frame-src` | **Parent page** |
+| “script-src blocks SockJS library” | CSP `script-src` | **Iframe document** |
+| “connect-src blocks websocket/fetch” | CSP `connect-src` | Page initiating connection |
+| XHR fallback reports CORS | ACAO/ACAC/allowed methods/headers | **HTTP transport requests** |
+| SockJS transport POST returns 403 | HTTP CSRF/auth/gateway | **Transport POST** |
+| STOMP CONNECT gets ERROR | Messaging CSRF/auth | **STOMP frame/server logs** |
 
-## 7. Khi nào nên thực sự hỗ trợ iframe fallback?
+## 7. When Should Iframe Fallback Truly Be Supported?
 
-Iframe SockJS transport chủ yếu phục vụ những browser/khả năng tương thích lịch sử. Trước khi nới framing policy, hãy đặt các câu hỏi:
+SockJS iframe transports primarily serve historical browsers/compatibility. Before relaxing framing policies, ask:
 
-1. Có bao nhiêu người dùng đang dùng browser không hỗ trợ native WebSocket/XHR fallback hiện đại?
-2. Sản phẩm có hợp đồng tương thích trình duyệt rất cũ hay không?
-3. Hạ tầng proxy có đang chặn Upgrade, và có thể sửa proxy thay vì dùng iframe không?
-4. SockJS đang thực sự chọn transport `iframe-*` hay vẫn dùng `websocket`/`xhr-*`?
-5. Có chính sách CSP, clickjacking và cookie nào bắt buộc không thể nới?
-6. Có thể phục vụ tất cả SockJS endpoints qua public same-origin reverse proxy không?
-7. Việc duy trì legacy transport có mở thêm rủi ro bảo mật/chi phí vận hành lớn hơn giá trị tương thích không?
+1. How many users actually use browsers lacking modern native WebSocket/XHR fallback?
+2. Does the product have a contract requiring support for very old browsers?
+3. Is proxy infrastructure blocking Upgrade, and can the proxy be fixed instead of using iframes?
+4. Is SockJS genuinely choosing an `iframe-*` transport or still using `websocket`/`xhr-*`?
+5. Are there mandatory CSP, clickjacking, and cookie policies that cannot be relaxed?
+6. Can all SockJS endpoints be served via a public same-origin reverse proxy?
+7. Does maintaining a legacy transport add more security risk/operational cost than compatibility value?
 
-**Quyết định theo bằng chứng:** nếu chỉ phục vụ browser hiện đại, ưu tiên native WebSocket và XHR fallback khi thực sự cần, giữ `X-Frame-Options: DENY` cho các HTML pages không cần iframe. Đừng mở toàn hệ thống chỉ để khắc phục một giả định không có test.
+**Evidence-based decision:** if serving modern browsers only, prefer native WebSocket and XHR fallback when needed, keeping `X-Frame-Options: DENY` on HTML pages that do not need iframes. Never open the entire system just to fix an untested assumption.
 
-### 7.1. Ba chiến lược kiến trúc
+### 7.1. Three Architectural Strategies
 
-| Phương án | Phù hợp khi | Bảo mật và chi phí |
+| Approach | Fits When | Security and Cost |
 | --- | --- | --- |
-| **A. Không cần iframe** | Browser hiện đại, native WebSocket/XHR đủ | Giữ DENY; ít rủi ro hơn |
-| **B. Same-origin reverse proxy** | Thực sự cần iframe fallback và có thể kiểm soát public routing | Cho frame hẹp với SAMEORIGIN; cần proxy/session/CSP chính xác |
-| **C. Cross-origin iframe có kiểm soát** | Môi trường hiện đại được kiểm thử đầy đủ, có yêu cầu embedding chính đáng | CSP `frame-ancestors` allowlist hẹp; khả năng tương thích legacy và Spring SockJS restrictions có thể khiến giải pháp không dùng được |
+| **A. No iframe needed** | Modern browsers; native WebSocket/XHR suffice | Keep DENY; lower risk |
+| **B. Same-origin reverse proxy** | Iframe fallback genuinely needed and public routing is controllable | Narrow framing with SAMEORIGIN; requires accurate proxy/session/CSP |
+| **C. Controlled cross-origin iframe** | Modern well-tested environment with legitimate embedding requirement | Narrow CSP `frame-ancestors` allowlist; legacy compatibility and Spring SockJS restrictions may render it unusable |
 
-Với mục tiêu **hỗ trợ legacy iframe**, phương án B thường dễ lập luận bảo mật hơn C.
+When aiming to **support legacy iframes**, approach B is usually much easier to reason about securely than C.
 
-## 8. Mô hình same-origin reverse proxy khuyến nghị
+## 8. Recommended Same-Origin Reverse Proxy Model
 
-### 8.1. Frontend và SockJS dưới cùng public origin
+### 8.1. Frontend and SockJS Under the Same Public Origin
 
-Thay vì:
+Instead of:
 
 ~~~text
-Trang:   https://app.example.com/dashboard
+Page:    https://app.example.com/dashboard
 SockJS:  https://api.example.com/ws
-Iframe:  https://api.example.com/ws/iframe.html  (khác origin)
+Iframe:  https://api.example.com/ws/iframe.html  (cross-origin)
 ~~~
 
-đặt reverse proxy cùng origin:
+place a same-origin reverse proxy:
 
 ~~~text
-Trang:   https://app.example.com/dashboard
+Page:    https://app.example.com/dashboard
 SockJS:  https://app.example.com/ws
-Iframe:  https://app.example.com/ws/iframe.html  (cùng origin)
-Backend: http://internal-spring:8080/ws        (không lộ cho browser)
+Iframe:  https://app.example.com/ws/iframe.html  (same-origin)
+Backend: http://internal-spring:8080/ws          (hidden from browser)
 ~~~
 
-Browser so sánh **public URL**, không so sánh host nội bộ của Spring server. Proxy định tuyến `/ws/**` về SockJS endpoint và vẫn bảo toàn các HTTP/WebSocket semantics cần thiết.
+The browser compares the **public URL**, not the Spring server's internal host. The proxy routes `/ws/**` to the SockJS endpoint while preserving required HTTP/WebSocket semantics.
 
-### 8.2. Sơ đồ deployment
+### 8.2. Deployment Diagram
 
 ~~~mermaid
 flowchart LR
-    B["Browser<br/>https://app.example.com"] --> P["Reverse proxy HTTPS<br/>app.example.com"]
+    B["Browser<br/>https://app.example.com"] --> P["HTTPS Reverse proxy<br/>app.example.com"]
     P --> UI["Frontend HTML/JS<br/>/"]
     P --> JS["SockJS client library<br/>/assets/sockjs.min.js"]
-    P --> WS["Spring Servlet<br/>/ws và /ws/**"]
+    P --> WS["Spring Servlet<br/>/ws and /ws/**"]
     WS --> ST["Spring Security HTTP + STOMP"]
     ST --> SVC["Business service / broker"]
 ~~~
 
-Mô hình này tạo sự thống nhất cho cookie scope, iframe origin và frontend CSP, nhưng **không tự tạo authentication**, CSRF hoặc message authorization. Các lớp đó vẫn cần cấu hình.
+This model aligns cookie scope, iframe origin, and frontend CSP, yet **does not automatically create authentication**, CSRF, or message authorization. Those layers still need configuration.
 
-### 8.3. Những điều proxy cần giữ đúng
+### 8.3. What the Proxy Must Preserve Accurately
 
-- Hỗ trợ HTTP/1.1 WebSocket Upgrade hoặc cơ chế WebSocket được hỗ trợ trên đường truyền.
-- Forward HTTP methods, URLs, paths và cookies của SockJS transports chính xác.
-- Không biến `/ws/iframe.html` thành trang lỗi HTML mang XFO/CSP khác dự kiến.
-- Không cache token/session-specific responses hoặc STOMP messages.
-- Không ghi session IDs, bearer/CSRF tokens trong logs.
-- Nếu cần forwarded headers, chỉ tin proxy đáng tin cậy và cấu hình Spring phù hợp; đừng tin `X-Forwarded-Host` do client tự khai.
-- Bảo đảm WebSocket base URL và generated SockJS URLs dùng public scheme/host/path chính xác.
-- Chia sẻ session store hoặc cấu hình sticky routing nếu nhiều backend nodes và transport cần duy trì state.
-- Duy trì HTTPS/WSS trên public path, HSTS khi hợp lý; không để mixed-content iframe/HTTP fallback.
+- Support HTTP/1.1 WebSocket Upgrade or the supported WebSocket transport mechanism.
+- Forward HTTP methods, URLs, paths, and cookies for SockJS transports accurately.
+- Never turn `/ws/iframe.html` into an HTML error page carrying unexpected XFO/CSP.
+- Never cache token/session-specific responses or STOMP messages.
+- Never write session IDs or bearer/CSRF tokens into logs.
+- If forwarded headers are needed, trust only trusted proxies and configure Spring accordingly; never trust client-supplied `X-Forwarded-Host`.
+- Ensure the WebSocket base URL and generated SockJS URLs use the exact public scheme/host/path.
+- Share session stores or configure sticky routing if multiple backend nodes and stateful transports exist.
+- Maintain HTTPS/WSS on public paths and HSTS where appropriate; prevent mixed-content iframes/HTTP fallbacks.
 
-**CORS không phải giải pháp cho việc browser nhìn thấy hai host khác origin.** Reverse proxy cung cấp một public origin thống nhất, thay vì cố dùng ACAO để vượt XFO.
+**CORS is not the fix for browsers seeing two cross-origin hosts.** A reverse proxy provides one unified public origin rather than trying to use ACAO to bypass XFO.
 
-## 9. Spring WebSocket: đăng ký endpoint và SockJS library cùng origin
+## 9. Spring WebSocket: Registering Endpoint and Same-Origin SockJS Library
 
-### 9.1. Mẫu cấu hình endpoint Servlet/STOMP
+### 9.1. Servlet/STOMP Endpoint Configuration Sample
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -374,12 +374,12 @@ class RealtimeSockJsConfiguration
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
-        // Browser truy cập /ws dưới cùng public origin với frontend.
+        // Browser accesses /ws under the same public origin as the frontend.
         registry.addEndpoint("/ws")
-            // Không mở wildcard origins để "sửa" iframe.
-            // Mặc định Spring SockJS chỉ cho same-origin theo policy.
+            // Do not open wildcard origins to "fix" iframes.
+            // By default Spring SockJS allows same-origin per policy.
             .withSockJS()
-            // Library phục vụ trên public origin của SockJS iframe.
+            // Library served on the SockJS iframe's public origin.
             .setClientLibraryUrl("/assets/sockjs.min.js");
     }
 
@@ -392,83 +392,83 @@ class RealtimeSockJsConfiguration
 }
 ~~~
 
-Mã trên mô tả mục đích: browser và iframe nhìn thấy cùng public origin, SockJS client library URL trỏ đến file **được phục vụ thật**. File `/assets/sockjs.min.js` không tự tồn tại chỉ vì gọi `setClientLibraryUrl`; ứng dụng hoặc reverse proxy phải phục vụ phiên bản thư viện đã kiểm soát tại đường dẫn đó.
+The code expresses the intent: browser and iframe see the same public origin, and the SockJS client library URL points to a **genuinely served** file. `/assets/sockjs.min.js` does not exist automatically just by calling `setClientLibraryUrl`; the application or reverse proxy must serve a controlled library version at that path.
 
-### 9.2. setClientLibraryUrl làm gì, không làm gì?
+### 9.2. What setClientLibraryUrl Does and Does Not Do
 
-Trong cấu hình SockJS Servlet, `setClientLibraryUrl` chỉ định URL SockJS client library dùng bên trong một số iframe-based transports. Điều này khác với việc frontend import thư viện `sockjs-client` trong bundle ứng dụng.
+In Servlet SockJS configuration, `setClientLibraryUrl` specifies the SockJS client library URL used inside certain iframe-based transports. This differs from the frontend importing `sockjs-client` inside the application bundle.
 
-Cần kiểm tra:
+Verify:
 
-- URL tải được từ **ngữ cảnh tài liệu iframe** (relative URL được resolve theo iframe URL/origin).
-- Library version tương thích Spring/SockJS client đang dùng; tài nguyên có kiểm soát, không tùy tiện sử dụng phiên bản CDN cũ.
-- CSP `script-src` của iframe cho phép URL đó.
-- Không bị auth redirect tới login HTML thay vì JavaScript.
-- Content type phù hợp và không bị proxy rewrite/cache sai.
-- Không gây xung đột XFO/CSP framing trên tài liệu iframe.
+- The URL loads from the **iframe document's context** (relative URLs resolve against the iframe's URL/origin).
+- The library version is compatible with Spring/SockJS client; the asset is controlled rather than pointing arbitrarily to an old CDN.
+- The iframe's CSP `script-src` allows that URL.
+- It is not auth-redirected to login HTML instead of JavaScript.
+- Content-Type is accurate and not mis-rewritten/mis-cached by a proxy.
+- It does not conflict with XFO/CSP framing on the iframe document.
 
-Nếu không cần iframe fallback, không nhất thiết phải tùy chỉnh URL chỉ vì đang sử dụng SockJS.
+If iframe fallback is unnecessary, customizing this URL is not required just because SockJS is enabled.
 
-### 9.3. Tại sao tài liệu nói library cần cùng origin?
+### 9.3. Why Docs Say the Library Needs to Be Same-Origin
 
-Trong mô hình `SAMEORIGIN`, iframe document được phép nằm trong frame chỉ khi origin phù hợp trang cha. Với các fallback dựa vào iframe, library/iframe phải được bố trí để framework hoạt động theo same-origin assumptions và CSP của site.
+Under `SAMEORIGIN`, the iframe document may be framed only when its origin matches the parent page. For iframe-based fallbacks, the library/iframe must be positioned so the framework satisfies same-origin assumptions and site CSP.
 
-Dùng một library từ CDN bên ngoài có thể gặp CSP/script restrictions hoặc security policy khác. Host bản thư viện đã được kiểm soát dưới public origin nhất quán giúp giảm phụ thuộc bên ngoài, dễ hardening và quan sát.
+Using an external CDN library can hit CSP/script restrictions or other security policies. Hosting a vetted library copy under a consistent public origin reduces external dependencies and eases hardening and observability.
 
-**Không đánh đồng:** đặt `clientLibraryUrl` same-origin **không thể tự biến** một iframe HTML đang đến từ `api.example.com` thành cùng origin với trang `app.example.com`. Origin của iframe document vẫn do **URL tài liệu iframe** quyết định.
+**Do not conflate:** setting a same-origin `clientLibraryUrl` **cannot magically turn** an iframe HTML served from `api.example.com` into same-origin with `app.example.com`. The iframe document's origin is still determined by the **iframe document URL**.
 
-### 9.4. Không đặt allowedOrigins = "*" để cố giữ iframe
+### 9.4. Do Not Set allowedOrigins = "*" to Keep Iframes Alive
 
-Ví dụ rủi ro:
+Risky example:
 
 ~~~java
-// Không khuyến nghị trong ứng dụng xử lý session/user data riêng:
+// Not recommended in apps handling sessions/private user data:
 registry.addEndpoint("/ws")
     .setAllowedOrigins("*")
     .withSockJS();
 ~~~
 
-Wildcard làm rộng những website browser có thể thử kết nối, tăng bề mặt CSWSH khi có ambient session cookies. Nó không tạo authentication/CSRF, không chữa CSP `frame-ancestors` và không phải lựa chọn an toàn cho dữ liệu riêng.
+Wildcards widen which browser websites can attempt to connect, expanding the CSWSH surface when ambient session cookies exist. It provides no authentication/CSRF, does not fix CSP `frame-ancestors`, and is unsafe for private data.
 
-## 10. Allowed origins có thể ảnh hưởng iframe transports
+## 10. Allowed Origins Can Affect Iframe Transports
 
-### 10.1. Hạn chế tương thích quan trọng của Spring SockJS
+### 10.1. Key Spring SockJS Compatibility Constraint
 
-Trong Spring SockJS, các cơ chế giới hạn allowed origins **có liên hệ với việc bật/tắt iframe transports**, vì iframe transport legacy có những hạn chế xác minh Origin đáng tin cậy. Với cấu hình chỉ cho **một tập origins cụ thể**, Spring có thể **vô hiệu iframe-based transports** thay vì cấp quyền cho chúng mà không thể kiểm soát nguồn đầy đủ.
+In Spring SockJS, mechanisms restricting allowed origins **interact with enabling/disabling iframe transports**, because legacy iframe transports have limitations around reliably verifying Origin. When configured to allow only a **specific set of origins**, Spring may **disable iframe-based transports** rather than permitting them without full source control.
 
-Đừng kết luận:
+Do not conclude:
 
-> “Tôi đã thêm `.setAllowedOrigins("https://app.example.com")`, vậy iframe fallback chắc chắn sẽ hoạt động từ app.example.com.”
+> “I added `.setAllowedOrigins("https://app.example.com")`, so iframe fallback will definitely work from app.example.com.”
 
-Điều đó có thể sai. Hãy đối chiếu **Spring Framework/SockJS version**, cấu hình `allowedOrigins`/`allowedOriginPatterns` và danh sách transports thực tế. Một số legacy iframe transports không thể dùng chỉ bằng cách thêm whitelist.
+That can be false. Check your **Spring Framework/SockJS version**, `allowedOrigins`/`allowedOriginPatterns` settings, and actual transport list. Certain legacy iframe transports cannot be enabled simply by adding an allowlist entry.
 
-### 10.2. So sánh policy
+### 10.2. Policy Comparison
 
-| Policy | Tác dụng dự kiến | Hệ quả với iframe |
+| Policy | Intended Effect | Consequence for Iframes |
 | --- | --- | --- |
-| Same-origin mặc định của SockJS | Giới hạn browser origins cùng source endpoint | Có thể giữ khả năng dùng iframe fallback khi điều kiện framing khác thỏa |
-| `setAllowedOrigins("https://trusted.example.com")` | Chỉ cho origins cụ thể | Iframe transports có thể bị hạn chế/vô hiệu trong Spring SockJS |
-| `setAllowedOriginPatterns(...)` | Hỗ trợ matching theo patterns | Vẫn phải xác minh giới hạn iframe của phiên bản, không nên giả định được phép |
-| `setAllowedOrigins("*")` | Mở rộng phạm vi truy cập origin | Không phù hợp để chữa lỗi legacy iframe trong app có dữ liệu riêng |
+| Default SockJS same-origin | Restricts browser origins to same source as endpoint | Can retain iframe fallback when other framing conditions hold |
+| `setAllowedOrigins("https://trusted.example.com")` | Allows specific origins only | Iframe transports may be restricted/disabled in Spring SockJS |
+| `setAllowedOriginPatterns(...)` | Supports pattern matching | Still verify version-specific iframe limits; do not assume permitted |
+| `setAllowedOrigins("*")` | Broadens origin access | Unsuitable for fixing legacy iframes in apps with private data |
 
-Ngay cả khi SockJS **cho chọn iframe transport**, browser vẫn kiểm tra `X-Frame-Options` và CSP. Đó là **hai bộ điều kiện độc lập**.
+Even when SockJS **lets an iframe transport be selected**, the browser still enforces `X-Frame-Options` and CSP. Those are **two independent sets of conditions**.
 
-### 10.3. Nên làm gì trong ứng dụng multi-origin?
+### 10.3. What to Do in a Multi-Origin Application?
 
-Nếu frontend và API không cùng origin:
+If frontend and API are cross-origin:
 
-1. Xác định có thực sự cần legacy iframe-based transports không.
-2. Nếu không cần, dùng native WebSocket/XHR fallback theo browser support policy, giữ Origin allowlist cụ thể.
-3. Nếu cần iframe, cân nhắc đưa SockJS endpoint **dưới public origin của frontend** qua reverse proxy/BFF.
-4. Kiểm tra Spring SockJS allowed-origin restriction không vô hiệu transport đang cần.
-5. Không bỏ Origin checks chỉ để “kích hoạt” iframe.
-6. Test đúng browser/transport; một browser hiện đại thành công với websocket không chứng minh iframe hoạt động.
+1. Confirm whether legacy iframe-based transports are genuinely required.
+2. If not needed, use native WebSocket/XHR fallback per browser support policy, keeping a specific Origin allowlist.
+3. If iframes are needed, consider placing the SockJS endpoint **under the frontend's public origin** via reverse proxy/BFF.
+4. Check that Spring SockJS allowed-origin restrictions do not disable the required transport.
+5. Never drop Origin checks just to “enable” iframes.
+6. Test the exact target browser/transport; a modern browser succeeding with websocket does not prove iframes work.
 
-## 11. Cấu hình X-Frame-Options bằng Spring Security Servlet
+## 11. Configuring X-Frame-Options with Spring Security Servlet
 
-### 11.1. Thay đổi toàn cục là giải pháp dễ nhưng không tối ưu
+### 11.1. Global Change Is Easy Yet Suboptimal
 
-Một mẫu Spring Security phổ biến để cho same-origin framing là:
+A common Spring Security pattern to allow same-origin framing is:
 
 ~~~java
 http.headers(headers ->
@@ -476,11 +476,11 @@ http.headers(headers ->
 );
 ~~~
 
-Nó có thể thích hợp khi **toàn bộ phạm vi chain** thật sự cần same-origin framing. Nhưng nếu đây là default chain cho mọi URL, thay đổi đó sẽ mở khả năng frame cho **mọi trang** trong phạm vi, kể cả trang quản trị trước kia được `DENY`.
+This may be appropriate when **the entire scope of the chain** truly needs same-origin framing. Yet if this is the default chain for all URLs, that change opens framing across **every page** in scope, including admin pages previously protected by `DENY`.
 
-Một thiết kế thận trọng hơn là **scope header policy** cho SockJS path/iframe resource, giữ strict policy ở các trang khác.
+A more cautious design is **scoping the header policy** to SockJS paths/iframe resources, keeping strict policy elsewhere.
 
-### 11.2. Mẫu SecurityFilterChain giới hạn SockJS path
+### 11.2. Sample SecurityFilterChain Scoped to SockJS Paths
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -497,12 +497,12 @@ class SockJsHttpSecurityConfiguration {
     SecurityFilterChain sockJsChain(HttpSecurity http)
             throws Exception {
         return http
-            // Scope cả base endpoint và transport paths.
+            // Scope both base endpoint and transport paths.
             .securityMatcher("/ws", "/ws/**")
             .authorizeHttpRequests(auth ->
                 auth.anyRequest().authenticated()
             )
-            // Chỉ nới framing trong phạm vi chain này.
+            // Relax framing only within this chain's scope.
             .headers(headers ->
                 headers.frameOptions(frame -> frame.sameOrigin())
             )
@@ -511,21 +511,21 @@ class SockJsHttpSecurityConfiguration {
 }
 ~~~
 
-**Lưu ý rất quan trọng:**
+**Very important notes:**
 
-- Đây là **một phần** của HTTP Security, không phải toàn bộ cấu hình login/session cho project. Cần các `SecurityFilterChain` khác bảo vệ các URLs nằm ngoài `/ws`, nếu không ứng dụng có thể vô tình không bảo vệ HTTP routes còn lại.
-- Rule `authenticated()` giả định SockJS endpoint phục vụ user đã login; nếu ứng dụng có public/anonymous transport, phải thiết kế HTTP policy riêng, không copy mù.
-- Việc scope bằng `/ws/**` có thể rộng hơn **chỉ iframe HTML**, nhưng vẫn hẹp hơn toàn ứng dụng. Nếu cần giữ `DENY` cho những transport paths không phải iframe, phải dùng header writer/matcher chuyên biệt đã kiểm chứng theo version.
-- Cấu hình này **không tự thêm CSP `frame-ancestors`**; nếu ứng dụng đã đặt CSP global, cần cấu hình cho phép đúng tài liệu iframe.
-- Cấu hình này **không tự giải quyết HTTP CSRF của SockJS POST fallback**, hoặc token CSRF trong STOMP CONNECT.
-- Không tuyên bố iframe sẽ hoạt động chỉ từ đoạn code này; còn cần cùng-origin, library và allowed origins/transport compatibility.
+- This is **one part** of HTTP Security, not a complete login/session setup for the project. Other `SecurityFilterChain` beans are needed to protect URLs outside `/ws`, or the app could accidentally leave remaining HTTP routes unprotected.
+- `authenticated()` assumes the SockJS endpoint serves logged-in users; if the app has public/anonymous transports, design a separate HTTP policy rather than copying blindly.
+- Scoping by `/ws/**` is broader than **just the iframe HTML**, yet narrower than the whole app. If `DENY` must be kept on non-iframe transport paths, use a version-verified specialized header writer/matcher.
+- This configuration **does not add CSP `frame-ancestors` automatically**; if the app sets a global CSP, configure it to allow the exact iframe document.
+- This configuration **does not solve HTTP CSRF for SockJS POST fallbacks** or the CSRF token in STOMP CONNECT.
+- Never claim iframes will work from this snippet alone; same-origin, library availability, and allowed-origins/transport compatibility are still needed.
 
-### 11.3. Bảo vệ phần còn lại của ứng dụng
+### 11.3. Protecting the Rest of the Application
 
-Ví dụ phần còn lại có thể sử dụng chain riêng, với chính sách `DENY` cho framing:
+For example, the rest of the app can use a separate chain with `DENY` framing policy:
 
 ~~~java
-// Minh họa bổ sung trong cùng project; cần ghép đúng authentication.
+// Supplementary illustration in the same project; wire matching authentication.
 @Bean
 @Order(2)
 SecurityFilterChain restOfApp(HttpSecurity http) throws Exception {
@@ -542,18 +542,18 @@ SecurityFilterChain restOfApp(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Khi có nhiều chains, **chỉ chain khớp đầu tiên** xử lý một request. Đây là lý do cần test path matching của `/ws`, `/ws/**`, `/login` và các HTTP APIs.
+With multiple chains, **only the first matching chain** handles a request. That is why you must test path matching across `/ws`, `/ws/**`, `/login`, and HTTP APIs.
 
-### 11.4. CSP cần được kiểm soát trên đúng response
+### 11.4. CSP Must Be Controlled on the Right Responses
 
-Nếu ứng dụng dùng CSP, một phân vùng chính sách hợp lý là:
+If the app uses CSP, a sensible policy partition is:
 
 ~~~text
-Trang nghiệp vụ nhạy cảm:
+Sensitive business pages:
   X-Frame-Options: DENY
   Content-Security-Policy: frame-ancestors 'none'; ...
 
-SockJS iframe document ở same-origin (nếu cần):
+Same-origin SockJS iframe document (if needed):
   X-Frame-Options: SAMEORIGIN
   Content-Security-Policy: frame-ancestors 'self'; script-src 'self'; ...
 
@@ -562,41 +562,41 @@ Frontend parent:
   Content-Security-Policy: connect-src 'self' wss://app.example.com; ...
 ~~~
 
-Đây là **policy sketch**, không phải một header CSP hoàn chỉnh dùng nguyên văn cho mọi ứng dụng. Các directives phải hợp nhất trong response đúng cách, không vô tình đặt nhiều policies xung đột. CSP của frontend và CSP của iframe là **hai HTTP responses** độc lập.
+This is a **policy sketch**, not a complete copy-paste CSP header for every app. Directives must be merged properly per response without accidentally emitting conflicting policies. Parent CSP and iframe CSP are **two independent HTTP responses**.
 
-## 12. Session cookie, SameSite và iframe transports
+## 12. Session Cookies, SameSite, and Iframe Transports
 
-### 12.1. Same-origin giúp đơn giản hóa cookie, không tạo auth
+### 12.1. Same-Origin Simplifies Cookies, Not Authentication
 
-Khi frontend và SockJS HTTP endpoints cùng public origin, browser thường có thể gửi cookie session phù hợp theo `Domain`/`Path`/`Secure`/`SameSite`. Điều này giảm phức tạp so với third-party iframe cookies, nhưng **server vẫn phải xác thực session**.
+When frontend and SockJS HTTP endpoints share the same public origin, browsers can usually send matching session cookies per `Domain`/`Path`/`Secure`/`SameSite`. This reduces complexity compared to third-party iframe cookies, yet **the server still must authenticate the session**.
 
-Ví dụ:
+Example:
 
 ~~~http
 Set-Cookie: SESSION=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-- `HttpOnly` ngăn JavaScript đọc cookie nhưng không ngăn browser gửi cookie.
-- `Secure` yêu cầu kênh bảo mật phù hợp.
-- `SameSite` kiểm soát hành vi gửi cookie theo site context, **không** xác minh WebSocket Origin.
-- `Path`/`Domain` phải phù hợp với public path thật sau reverse proxy.
-- Thay đổi origin của public endpoint có thể làm cookie trước kia không còn được gửi; phải test login/handshake.
+- `HttpOnly` prevents JavaScript from reading the cookie, not the browser from sending it.
+- `Secure` requires an encrypted transport.
+- `SameSite` governs cookie sending by site context; it **does not** verify WebSocket Origin.
+- `Path`/`Domain` must match the real public path behind the reverse proxy.
+- Changing the public endpoint's origin can stop cookies from being sent as before; test login/handshake.
 
-### 12.2. Cross-origin iframe còn chịu cookie restrictions
+### 12.2. Cross-Origin Iframes Face Extra Cookie Restrictions
 
-Nếu frontend `app.example.com` frame API `api.example.com`, ngoài XFO/CSP còn có thể gặp:
+If frontend `app.example.com` frames API `api.example.com`, besides XFO/CSP you can hit:
 
 - Browser third-party cookie policies.
-- Cookie `SameSite` không phù hợp khi frontend và iframe thật sự cross-site.
-- Session store/affinity khác giữa HTTP requests.
-- Login redirect trong iframe dẫn tới blocked frame hoặc navigation khác mong muốn.
-- Khác biệt giữa cookie trên XHR fallback và cookie trên native WebSocket handshake.
+- Incompatible `SameSite` when frontend and iframe are truly cross-site.
+- Differing session stores/affinity across HTTP requests.
+- Login redirects inside the iframe leading to blocked frames or unintended navigation.
+- Differences between cookies on XHR fallback vs. cookies on native WebSocket handshake.
 
-Vì vậy cấu hình CORS đúng chưa chứng minh login/session hoạt động qua iframe. **Không** vô hiệu hóa HttpOnly, SameSite hoặc xác thực HTTP chỉ để phục vụ một transport legacy.
+Thus valid CORS does not prove login/session works through an iframe. **Never** disable HttpOnly, SameSite, or HTTP authentication just to appease a legacy transport.
 
-### 12.3. SessionCookieNeeded trong SockJS
+### 12.3. SessionCookieNeeded in SockJS
 
-Một số cấu hình SockJS có thể công bố thuộc tính `cookie_needed` thông qua `/info` để client lựa chọn transport tương thích việc dùng cookies. Ví dụ khái niệm:
+Some SockJS setups publish a `cookie_needed` attribute via `/info` so clients pick cookie-compatible transports. Conceptual example:
 
 ~~~json
 {
@@ -606,15 +606,15 @@ Một số cấu hình SockJS có thể công bố thuộc tính `cookie_needed`
 }
 ~~~
 
-Đây là **thông tin protocol/capability**, không phải phản hồi cấp quyền cho mọi Origin, không phải Spring Security principal, và cũng không có nghĩa mọi response sẽ cho CORS wildcard. Trường `origins` trong thông tin SockJS không được dùng để kết luận security allowlist thực tế.
+This is **protocol/capability metadata**, not a grant allowing every Origin, not a Spring Security principal, and not implying wildcard CORS on responses. The `origins` field in SockJS info must not be taken as the real security allowlist.
 
-Một API cấu hình như `setSessionCookieNeeded(boolean)` có thể thay đổi cách SockJS thông báo nhu cầu cookie. Nó **không tự phát session cookie, không bật authentication và không thay csrf/messaging authorization**. Nếu hệ thống dùng session login, đừng đặt false chỉ để buộc client chọn transport dễ hơn mà không đánh giá hệ quả.
+A setting like `setSessionCookieNeeded(boolean)` alters how SockJS advertises cookie requirements. It **does not issue session cookies, enable authentication, or replace CSRF/messaging authorization**. If the system uses session login, never set it to false merely to let clients pick transports easily without assessing the consequences.
 
-## 13. HTTP CORS cho XHR fallback khác framing policy
+## 13. HTTP CORS for XHR Fallback Differs from Framing Policy
 
-### 13.1. XHR fallback cần CORS khi khác origin
+### 13.1. XHR Fallback Needs CORS When Cross-Origin
 
-Nếu browser ở `https://app.example.com` dùng XHR transport tới `https://api.example.com/ws`, CORS có thể được áp dụng trên các HTTP requests. Response phù hợp có thể chứa:
+If a browser on `https://app.example.com` uses XHR transport to `https://api.example.com/ws`, CORS may apply to those HTTP requests. An appropriate response may contain:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
@@ -622,37 +622,37 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Nếu browser gửi credentialed requests, không thể dùng `Access-Control-Allow-Origin: *` để cho JavaScript đọc credentialed responses. Một preflight OPTIONS **có thể** xuất hiện tùy method/headers của transport, không phải mọi SockJS request đều chắc chắn có preflight.
+If the browser sends credentialed requests, `Access-Control-Allow-Origin: *` cannot be used to let JavaScript read credentialed responses. An OPTIONS preflight **may** appear depending on transport methods/headers; not every SockJS request triggers preflight.
 
-Spring SockJS có thể tự phát các CORS response headers cho transport tương ứng; nếu gateway và `CorsFilter` cũng phát ACAO/ACAC, có thể xảy ra header trùng hoặc chính sách xung đột. Cần quyết định layer sở hữu policy và kiểm tra response thực tế.
+Spring SockJS can emit CORS response headers for matching transports; if a gateway and `CorsFilter` also emit ACAO/ACAC, duplicate headers or conflicting policies can occur. Decide which layer owns the policy and inspect actual responses.
 
-### 13.2. Iframe không được mở bởi CORS
+### 13.2. Iframes Are Not Unlocked by CORS
 
-Một tài liệu iframe bị:
+An iframe document carrying:
 
 ~~~http
 X-Frame-Options: DENY
 ~~~
 
-vẫn không thể nhúng chỉ nhờ:
+still cannot be embedded merely by adding:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
 ~~~
 
-Vì ACAO không thay đổi quan hệ same-origin giữa parent/iframe và không bãi bỏ XFO.
+Because ACAO does not change the same-origin relationship between parent and iframe and does not override XFO.
 
-### 13.3. Origin validation không chứng minh user identity
+### 13.3. Origin Validation Does Not Prove User Identity
 
-Một non-browser client có thể tự khai `Origin`. Origin allowlist giúp giới hạn website chạy script trong browser, không thay xác thực bằng session/bearer token hay quyền theo user/object.
+A non-browser client can declare any `Origin`. Origin allowlists restrict which websites run scripts in browsers; they do not replace session/bearer authentication or user/object permissions.
 
-Nếu ứng dụng có cookies tự gửi, giữ Origin check chặt cùng CSRF CONNECT và authorization để giảm nguy cơ Cross-Site WebSocket Hijacking (CSWSH).
+If the app relies on browser-sent cookies, keep strict Origin checks alongside CONNECT CSRF and authorization to mitigate Cross-Site WebSocket Hijacking (CSWSH).
 
-## 14. HTTP CSRF của SockJS POST và CSRF trong STOMP CONNECT
+## 14. HTTP CSRF on SockJS POST vs. CSRF in STOMP CONNECT
 
-### 14.1. Hai phép kiểm tra khác nhau
+### 14.1. Two Distinct Checks
 
-Trong SockJS XHR fallback có thể có HTTP POST, ví dụ:
+In SockJS XHR fallback there may be HTTP POSTs, e.g.:
 
 ~~~http
 POST /ws/000/abc/xhr_send HTTP/1.1
@@ -663,9 +663,9 @@ Content-Type: text/plain
 ["<encoded-SockJS-message>"]
 ~~~
 
-Spring Security Servlet `CsrfFilter` có thể từ chối request POST này nếu nó không chứa HTTP CSRF token theo request matcher. Đó là lỗi **HTTP transport**, không phải trực tiếp là STOMP CONNECT CSRF.
+Spring Security Servlet `CsrfFilter` can reject this POST request if it lacks an HTTP CSRF token per request matchers. That is an **HTTP transport** error, not directly STOMP CONNECT CSRF.
 
-Bên trong transport, client còn gửi:
+Inside the transport, the client also sends:
 
 ~~~text
 CONNECT
@@ -674,37 +674,37 @@ X-CSRF-TOKEN:<valid-session-token>
 ^@
 ~~~
 
-Spring Security Messaging với `@EnableWebSocketSecurity` yêu cầu token hợp lệ ở **STOMP CONNECT** theo protection mặc định tương ứng; đây là phép kiểm tra riêng trên client inbound channel.
+Spring Security Messaging with `@EnableWebSocketSecurity` requires a valid token on **STOMP CONNECT** per default protection; this is a separate check on the client inbound channel.
 
-### 14.2. Không tắt CSRF toàn ứng dụng để sửa SockJS
+### 14.2. Do Not Disable CSRF App-Wide to Fix SockJS
 
-Phản ví dụ:
+Anti-example:
 
 ~~~java
-// Không phải biện pháp khuyến nghị để sửa một SockJS transport.
+// Not recommended as a fix for a SockJS transport.
 http.csrf(csrf -> csrf.disable());
 ~~~
 
-Nếu thật sự cần exception cho HTTP POST transport, giới hạn **đúng request matcher của SockJS transport**, bảo đảm namespace không chứa HTTP API nghiệp vụ, và tiếp tục bảo vệ các POST/PUT/PATCH/DELETE khác. Đừng bỏ STOMP CONNECT CSRF.
+If an exemption for HTTP POST transports is truly needed, scope it **strictly to the SockJS transport request matcher**, verify the namespace contains no business HTTP APIs, and keep protecting other POST/PUT/PATCH/DELETE endpoints. Never drop STOMP CONNECT CSRF.
 
-### 14.3. Phân loại một lỗi 403
+### 14.3. Classifying a 403 Error
 
-| Quan sát | Tầng kiểm tra khả dĩ |
+| Observation | Likely Checking Layer |
 | --- | --- |
-| HTTP `POST /ws/.../xhr_send` trả 403 | HTTP CSRF, CORS, authentication, gateway |
-| HTTP `GET /ws/iframe.html` bị 403 | HTTP auth, matcher hoặc ứng dụng |
-| Iframe HTTP 200 nhưng browser không render | XFO hoặc CSP `frame-ancestors`/`frame-src` |
-| Iframe render nhưng script không chạy | CSP `script-src`, client library URL/content type |
-| Transport mở rồi STOMP CONNECT bị `ERROR` | CSRF CONNECT, principal, token verifier, protocol |
-| CONNECTED nhưng SEND/SUBSCRIBE bị từ chối | Message authorization/ACL |
+| HTTP `POST /ws/.../xhr_send` returns 403 | HTTP CSRF, CORS, authentication, gateway |
+| HTTP `GET /ws/iframe.html` gets 403 | HTTP auth, matcher, or application |
+| Iframe HTTP 200 yet browser refuses to render | XFO or CSP `frame-ancestors`/`frame-src` |
+| Iframe renders yet script does not run | CSP `script-src`, client library URL/content type |
+| Transport opens then STOMP CONNECT gets `ERROR` | CONNECT CSRF, principal, token verifier, protocol |
+| CONNECTED yet SEND/SUBSCRIBE rejected | Message authorization/ACL |
 
-Không sửa một lỗi framing bằng cách tắt CSRF. Cũng không sửa CONNECT CSRF bằng việc mở iframe cho mọi origin.
+Never fix a framing error by disabling CSRF. Likewise, never fix CONNECT CSRF by opening iframes to every origin.
 
-## 15. @EnableWebSocketSecurity vẫn cần cho SEND và SUBSCRIBE
+## 15. @EnableWebSocketSecurity Is Still Needed for SEND and SUBSCRIBE
 
-Một SockJS transport không làm message trở nên đáng tin hơn. Sau khi STOMP CONNECT thành công, client có thể gửi lệnh hoặc đăng ký các topics mà không được phép nếu message authorization thiếu.
+A SockJS transport does not make messages more trustworthy. After STOMP CONNECT succeeds, clients can still send commands or subscribe to disallowed topics if message authorization is missing.
 
-### 15.1. Mẫu cấu hình inbound message security
+### 15.1. Sample Inbound Message Security Config
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -741,23 +741,23 @@ class RealtimeMessageSecurity {
 }
 ~~~
 
-### 15.2. Tại sao gửi trực tiếp broker nguy hiểm?
+### 15.2. Why Is Sending Directly to the Broker Dangerous?
 
-Client gửi:
+Client sends:
 
 ~~~text
 SEND
 destination:/topic/public
 
-{"message":"SYSTEM: Dữ liệu đã được phê duyệt"}
+{"message":"SYSTEM: Data has been approved"}
 ^@
 ~~~
 
-Nếu broker phát payload mà không qua `@MessageMapping` và service kiểm tra quyền, attacker có thể giả mạo thông báo của hệ thống. Policy trên cho phép SEND vào `/app/orders.lookup` theo role, còn MESSAGE/SEND tới broker `/topic/**` bị deny.
+If the broker broadcasts payloads without passing through `@MessageMapping` and service permission checks, an attacker can spoof system announcements. The policy above permits SEND to `/app/orders.lookup` by role while denying MESSAGE/SEND to broker `/topic/**`.
 
-### 15.3. SUBSCRIBE cũng cần ACL theo object
+### 15.3. SUBSCRIBE Also Needs Object-Level ACLs
 
-Một user Alice có thể thử:
+User Alice may try:
 
 ~~~text
 SUBSCRIBE
@@ -767,17 +767,17 @@ destination:/topic/orders/2002
 ^@
 ~~~
 
-Nếu topic mang dữ liệu riêng, `authenticated()` cho `/topic/orders/**` là quá rộng. Cần kiểm tra Alice có quyền với order 2002 khi SUBSCRIBE và/hoặc ngay trước lúc server phát. User destinations không tự sửa lỗi business ACL.
+If the topic holds private data, `authenticated()` on `/topic/orders/**` is too broad. Verify Alice has permission for order 2002 on SUBSCRIBE and/or right before the server broadcasts. User destinations do not fix missing business ACLs automatically.
 
-### 15.4. Outbound và session lifecycle
+### 15.4. Outbound and Session Lifecycle
 
-Inbound security không tự bảo vệ mọi server-side publish. Khi user logout, role bị thu hồi hoặc rời tenant, một SockJS/WebSocket session cũ có thể còn tồn tại; cần cơ chế thu hồi connection/subscriptions hoặc revalidate quyền theo dữ liệu hiện thời. Không coi CONNECT hợp lệ lúc ban đầu là quyền vĩnh viễn.
+Inbound security does not automatically protect every server-side publish. When a user logs out, has roles revoked, or leaves a tenant, an old SockJS/WebSocket session may remain alive; you need mechanisms to revoke connections/subscriptions or revalidate permissions against current data. Never treat an initially valid CONNECT as permanent permission.
 
-## 16. Client SockJS và STOMP: cấu hình và quan sát transport
+## 16. SockJS and STOMP Client: Configuring and Observing Transport
 
-### 16.1. Frontend same-origin
+### 16.1. Same-Origin Frontend
 
-Trong mô hình reverse proxy, client dùng URL public cùng origin:
+In the reverse-proxy model, the client uses a same-origin public URL:
 
 ~~~javascript
 import SockJS from "sockjs-client";
@@ -789,15 +789,15 @@ const client = new Client({
 
   reconnectDelay: 3000,
 
-  // Với session-based Spring Messaging, CONNECT thường cần
-  // native CSRF header. Lấy giá trị từ HTTP endpoint đúng phiên.
+  // For session-based Spring Messaging, CONNECT typically needs
+  // a native CSRF header. Fetch it from the HTTP endpoint on the same session.
   connectHeaders: {
     "X-CSRF-TOKEN": csrfToken
   },
 
   onConnect: () => {
     client.subscribe("/user/queue/order-results", message => {
-      console.log("Kết quả:", message.body);
+      console.log("Result:", message.body);
     });
   },
 
@@ -809,11 +809,11 @@ const client = new Client({
 client.activate();
 ~~~
 
-`csrfToken` là giá trị **ứng dụng phải lấy/cấp**, không phải biến SockJS tự sinh. `webSocketFactory` quyết định cách mở SockJS transport; `connectHeaders` tạo **STOMP native headers**, không phải arbitrary HTTP headers trên mỗi XHR/iframe request.
+`csrfToken` is a value **the app must fetch/issue**, not a variable auto-generated by SockJS. `webSocketFactory` determines how the SockJS transport opens; `connectHeaders` creates **STOMP native headers**, not arbitrary HTTP headers on every XHR/iframe request.
 
-### 16.2. HTTP endpoint cấp token cho phiên
+### 16.2. HTTP Endpoint Issuing Session Token
 
-Ví dụ một Spring MVC controller:
+Example Spring MVC controller:
 
 ~~~java
 import java.util.Map;
@@ -842,29 +842,29 @@ class CsrfTokenController {
 }
 ~~~
 
-Endpoint `/api/csrf` do **ứng dụng tự tạo** và phải được bảo vệ theo chính sách login; không tự tồn tại trong Spring Boot. Frontend dùng `fetch("/api/csrf", {credentials: "same-origin"})` trong mô hình public same-origin và truyền `headerName`/`token` tương ứng vào STOMP CONNECT.
+The `/api/csrf` endpoint is **application-created** and must be protected per login policy; it does not exist automatically in Spring Boot. The frontend uses `fetch("/api/csrf", {credentials: "same-origin"})` in the same-origin public model and passes `headerName`/`token` into STOMP CONNECT.
 
-Khi session đổi sau login/logout, cần làm mới token và reconnect; không giữ token cũ vô thời hạn.
+When the session changes after login/logout, refresh the token and reconnect; never hold stale tokens indefinitely.
 
-### 16.3. Quan sát transport trong browser
+### 16.3. Observing Transports in the Browser
 
-Trong DevTools → Network, tìm:
+In DevTools → Network, look for:
 
-- `GET /ws/info` để xem SockJS discovery.
-- `/ws/.../websocket` hoặc Upgrade để xác định native WebSocket.
-- `/ws/.../xhr_streaming`, `/xhr_send`, `/xhr` để xác định HTTP fallback.
-- Tài liệu `/ws/iframe...html` nếu iframe transport thực sự được dùng.
-- Các request tải `sockjs.min.js` bên trong iframe.
-- STOMP `CONNECT`/`CONNECTED`/`ERROR` trong công cụ hiển thị frames/payload phù hợp transport.
+- `GET /ws/info` to inspect SockJS discovery.
+- `/ws/.../websocket` or Upgrade to identify native WebSocket.
+- `/ws/.../xhr_streaming`, `/xhr_send`, `/xhr` to identify HTTP fallbacks.
+- `/ws/iframe...html` documents if an iframe transport is actually used.
+- Requests loading `sockjs.min.js` inside the iframe.
+- STOMP `CONNECT`/`CONNECTED`/`ERROR` in tools showing frames/payloads matching the transport.
 
-Nếu browser chỉ chọn native WebSocket, test đó **chưa chứng minh** iframe fallback có thể được nhúng.
+If the browser chooses only native WebSocket, that test **does not yet prove** iframe fallback can be embedded.
 
-### 16.4. Ép một transport để kiểm thử có giới hạn
+### 16.4. Forcing a Transport for Scoped Testing
 
-SockJS client hỗ trợ một số tùy chọn giới hạn transports tùy version, ví dụ minh họa:
+The SockJS client supports options constraining transports depending on version, illustrated by:
 
 ~~~javascript
-// Kiểm thử HTTP XHR fallback trong môi trường hỗ trợ:
+// Testing HTTP XHR fallback in supported environments:
 const sock = new SockJS(
   "https://app.example.com/ws",
   null,
@@ -872,236 +872,236 @@ const sock = new SockJS(
 );
 ~~~
 
-Đoạn này giúp thử **XHR fallback**, không phải phép thử iframe. Để kiểm tra iframe-based transports, cần browser/runtime thực sự hỗ trợ loại iframe transport đang xét và phiên bản SockJS phù hợp. Việc ép một transport lỗi thời trên Chrome hiện đại có thể thất bại vì transport **không được hỗ trợ**, không phải do XFO.
+This tests **XHR fallback**, not iframe transports. To test iframe-based transports, use a browser/runtime genuinely supporting that iframe transport and a matching SockJS version. Forcing an obsolete transport in modern Chrome may fail because the transport **is unsupported**, not because of XFO.
 
-Không khẳng định một test XHR polling thành công cũng chứng minh iframe HTML framing thành công.
+Never claim a passing XHR polling test proves iframe HTML framing works.
 
-## 17. Kiểm thử bảo mật cho iframe same-origin
+## 17. Security Testing for Same-Origin Iframes
 
-### 17.1. Ma trận xác định quyết định frame
+### 17.1. Matrix Determining Framing Decisions
 
-| Mã | Trang cha | Iframe response | Kỳ vọng |
+| Code | Parent Page | Iframe Response | Expectation |
 | --- | --- | --- | --- |
-| F1 | `https://app.example.com` | Iframe `https://app.example.com/ws/iframe...` + XFO SAMEORIGIN + CSP cho same-origin | Frame được phép nếu browser/transport hỗ trợ |
-| F2 | `https://evil.example.net` | Cùng iframe app + XFO SAMEORIGIN | Bị chặn |
-| F3 | `https://app.example.com` | Iframe `https://api.example.com/ws/iframe...` + XFO SAMEORIGIN | Bị chặn vì khác origin |
-| F4 | Cùng-origin | Iframe + XFO DENY | Bị chặn |
-| F5 | Cùng-origin | Iframe + CSP frame-ancestors 'none' | Bị chặn |
-| F6 | Cùng-origin | Iframe cho frame nhưng parent CSP frame-src 'none' | Bị parent CSP chặn |
-| F7 | Cùng-origin | Frame được phép, script-src không cho URL library | Frame tải nhưng library có thể không chạy |
-| F8 | Cùng-origin | Iframe cùng origin nhưng library URL 404 hoặc redirect login | Fallback lỗi do library |
-| F9 | Khác-origin | Parent CORS/ACAO mở nhưng iframe XFO SAMEORIGIN | Vẫn bị chặn |
-| F10 | Cùng-origin | Specific allowed origins khiến iframe transport bị framework vô hiệu | Không có iframe transport để test framing |
+| F1 | `https://app.example.com` | Iframe `https://app.example.com/ws/iframe...` + XFO SAMEORIGIN + CSP allowing same-origin | Framing allowed if browser/transport supports |
+| F2 | `https://evil.example.net` | Same app iframe + XFO SAMEORIGIN | Blocked |
+| F3 | `https://app.example.com` | Iframe `https://api.example.com/ws/iframe...` + XFO SAMEORIGIN | Blocked due to different origin |
+| F4 | Same-origin | Iframe + XFO DENY | Blocked |
+| F5 | Same-origin | Iframe + CSP frame-ancestors 'none' | Blocked |
+| F6 | Same-origin | Iframe permits framing yet parent CSP has frame-src 'none' | Blocked by parent CSP |
+| F7 | Same-origin | Framing allowed, script-src blocks library URL | Frame loads yet library may fail to run |
+| F8 | Same-origin | Same-origin iframe yet library URL returns 404 or login redirect | Fallback fails due to library |
+| F9 | Cross-origin | Parent CORS/ACAO open yet iframe has XFO SAMEORIGIN | Still blocked |
+| F10 | Same-origin | Explicit allowed origins causes framework to disable iframe transport | No iframe transport available to test framing |
 
-F1 chỉ là **điều kiện cho phép framing**, chưa bảo đảm STOMP CONNECT, authentication và mọi fallback behavior thành công. Các browser/transport cũ cần được kiểm tra bằng ma trận môi trường hỗ trợ thực.
+F1 is only **the framing prerequisite**; it does not guarantee STOMP CONNECT, authentication, and all fallback behaviors succeed. Older browsers/transports must be tested against a real supported environment matrix.
 
-### 17.2. Kiểm thử clickjacking regression
+### 17.2. Clickjacking Regression Testing
 
-Khi đổi XFO/CSP để SockJS iframe chạy, hãy kiểm tra các trang khác:
+When changing XFO/CSP for SockJS iframes, verify other pages:
 
-| Tài nguyên | Chính sách mong muốn |
+| Resource | Desired Policy |
 | --- | --- |
-| SockJS iframe document được yêu cầu | SAMEORIGIN hoặc CSP allowlist đúng phạm vi |
-| Trang quản trị `/admin` | Vẫn DENY / frame-ancestors 'none' nếu không cần frame |
-| Form thay đổi mật khẩu | Vẫn chống framing/clickjacking |
-| Trang thanh toán hoặc dữ liệu riêng | Không bị mở rộng embedding ngoài ý định |
-| API JSON không cần iframe | Không cần nới framing chỉ để có SockJS |
+| Required SockJS iframe document | SAMEORIGIN or properly scoped CSP allowlist |
+| Admin page `/admin` | Remains DENY / frame-ancestors 'none' if framing unneeded |
+| Password change form | Still protected against framing/clickjacking |
+| Payment or private data pages | Embedding not accidentally widened |
+| JSON APIs not needing iframes | No framing relaxation just for SockJS |
 
-Một test chỉ chứng minh iframe hoạt động nhưng làm trang admin bị nhúng từ site lạ là **thất bại bảo mật**.
+A test proving iframes work while exposing the admin page to framing from unfamiliar sites is a **security failure**.
 
-### 17.3. Kiểm thử các lớp sau framing
+### 17.3. Testing Layers After Framing
 
-Sau khi browser tải được iframe/transport, test:
+Once the browser loads the iframe/transport, test:
 
-1. HTTP session cookie được gửi và backend nhận đúng principal.
-2. STOMP CONNECT có native CSRF token đúng.
-3. CONNECT thiếu/sai token bị từ chối.
-4. SEND chỉ được vào `/app/**` commands hợp lệ.
-5. SUBSCRIBE không vào protected topics của user khác.
-6. Không có dữ liệu người khác bị phát qua broker.
-7. Session logout/revoke không tiếp tục cho quyền trái ý định.
-8. Không có token trong URL, logs và iframe script console.
+1. HTTP session cookie is sent and backend resolves the right principal.
+2. STOMP CONNECT has the right native CSRF token.
+3. CONNECT missing/wrong token is rejected.
+4. SEND targets only valid `/app/**` commands.
+5. SUBSCRIBE cannot access another user's protected topics.
+6. No other user's data is broadcast via the broker.
+7. Session logout/revocation stops granting unintended access.
+8. No tokens appear in URLs, logs, or iframe script console output.
 
-**“Iframe hiển thị được” không đồng nghĩa “Realtime đã được bảo vệ”.**
+**“The iframe renders” does not mean “Realtime is secured.”**
 
-## 18. Kiểm thử Spring integration: header, transport và STOMP
+## 18. Spring Integration Testing: Headers, Transport, and STOMP
 
-### 18.1. Test HTTP header riêng khỏi test STOMP
+### 18.1. Test HTTP Headers Separately from STOMP
 
-Có thể dùng `MockMvc` để kiểm tra HTTP response headers cho các URLs mà security chains quản lý. Ví dụ skeleton:
+`MockMvc` can verify HTTP response headers for URLs managed by security chains. Skeleton example:
 
 ~~~java
-// Pseudocode cấu trúc test HTTP headers:
+// Pseudocode structuring HTTP header tests:
 mockMvc.perform(get("/ws/info").with(user("alice")))
     .andExpect(status().isOk())
     .andExpect(header().string(
         "X-Frame-Options", "SAMEORIGIN"
     ));
 
-// Test trang admin / sensitive page vẫn DENY:
+// Verify admin / sensitive pages remain DENY:
 mockMvc.perform(get("/admin").with(user("admin")))
     .andExpect(header().string(
         "X-Frame-Options", "DENY"
     ));
 ~~~
 
-Đây **không phải** test độc lập đã chạy. Cần imports, test configuration, handler mappings và actual auth setup. Response của SockJS iframe HTML phải được kiểm tra **trực tiếp** nếu muốn xác nhận chính xác CSP/XFO trên tài liệu iframe. Một GET `/ws/info` có XFO SAMEORIGIN chưa chứng minh iframe document mang header tương đương trong mọi đường đi.
+This is **not** a standalone executed test. It needs imports, test config, handler mappings, and real auth setup. The SockJS iframe HTML response itself should be checked **directly** if you need to confirm exact CSP/XFO headers on the iframe document. A GET `/ws/info` with XFO SAMEORIGIN does not prove the iframe document carries identical headers on every path.
 
-### 18.2. Test browser thực cho frame policy
+### 18.2. Real Browser Testing for Frame Policies
 
-Với Playwright/Selenium hoặc kiểm tra thủ công trong các browser được sản phẩm hỗ trợ:
+With Playwright/Selenium or manual checks in product-supported browsers:
 
 ~~~text
 Given:
-  Frontend tại https://app.example.com.
-  SockJS endpoint cùng public origin /ws.
-  SockJS iframe transport được hỗ trợ/bật trong môi trường test.
-  SockJS iframe response có XFO SAMEORIGIN.
-  CSP iframe frame-ancestors 'self' và script-src phù hợp.
-  Frontend CSP cho frame-src 'self'.
+  Frontend at https://app.example.com.
+  SockJS endpoint on same public origin /ws.
+  SockJS iframe transport supported/enabled in test environment.
+  SockJS iframe response has XFO SAMEORIGIN.
+  Iframe CSP has frame-ancestors 'self' and matching script-src.
+  Frontend CSP allows frame-src 'self'.
 
 When:
-  Browser thực sự chọn iframe fallback.
+  Browser actually picks iframe fallback.
 Then:
-  Tài liệu iframe được tải, không bị XFO/CSP chặn.
-  Library bên trong iframe trả 200 + type hợp lệ.
-  SockJS transport sẵn sàng để STOMP CONNECT.
-  Principal và CSRF CONNECT được kiểm tra đúng.
+  Iframe document loads without XFO/CSP block.
+  Library inside iframe returns 200 + valid type.
+  SockJS transport is ready for STOMP CONNECT.
+  Principal and CONNECT CSRF are verified properly.
 
 Negative:
-  Parent từ origin không tin cậy.
+  Parent from untrusted origin.
 Then:
-  Iframe bị frame policy chặn; không có data leak.
+  Iframe blocked by frame policy; no data leaks.
 ~~~
 
-Một headless browser hiện đại có thể không hỗ trợ legacy iframe transport nên test phải mô tả **môi trường thực sự có transport**, không chỉ thêm option `transports:["iframe-*"]` rồi giả định.
+A modern headless browser may not support legacy iframe transports, so tests must specify an **environment that truly supports the transport**, rather than just adding `transports:["iframe-*"]` and assuming.
 
-### 18.3. STOMP integration vẫn cần sau fallback
+### 18.3. STOMP Integration Tests Are Still Required After Fallback
 
-Dùng `WebSocketStompClient` với server thật để test STOMP CONNECT/SEND/SUBSCRIBE trên native WebSocket. Nhưng `WebSocketStompClient` không mô phỏng đầy đủ các browser iframe fallback và CSP restrictions.
+Use `WebSocketStompClient` against a real server to test STOMP CONNECT/SEND/SUBSCRIBE over native WebSocket. Yet `WebSocketStompClient` does not fully simulate browser iframe fallbacks and CSP restrictions.
 
-Với iframe, cần browser integration/harness đúng transport. Với HTTP/SockJS XHR, cần test các HTTP transport requests, cookie và CSRF rules. Kết hợp nhiều tầng test thay vì lấy một kết quả CONNECTED native để kết luận tất cả transports đều an toàn.
+For iframes, use a browser integration/harness supporting the transport. For HTTP/SockJS XHR, test HTTP transport requests, cookies, and CSRF rules. Combine multi-layer tests rather than taking one native CONNECTED result to mean all transports are safe.
 
-### 18.4. Kiểm tra fallback qua proxy và nhiều backend nodes
+### 18.4. Checking Fallbacks Through Proxies and Multiple Backend Nodes
 
-Nếu reverse proxy cân bằng tải, kiểm tra:
+If a reverse proxy load-balances traffic, check:
 
-- SockJS requests cùng session được route đúng state hoặc có shared session mechanism.
-- HTTP paths giữ nguyên URL/method, Origin và Cookie.
-- CORS/XFO/CSP không bị gateway thêm trùng hoặc override.
-- Sticky sessions nếu cần, không dựa vào load balancer route ngẫu nhiên làm phiên không ổn định.
-- Session/token repository cùng ngữ cảnh ở HTTP API và WebSocket/SockJS.
-- Protocol Upgrade hoạt động ở route native; HTTP fallback không bị 404.
-- Library URL có sẵn ở mọi node/public route.
+- SockJS requests of the same session route to matching state or share a session mechanism.
+- HTTP paths preserve URL/method, Origin, and Cookies.
+- CORS/XFO/CSP are not duplicated or overridden by the gateway.
+- Sticky sessions if required, never letting random load-balancer routing destabilize sessions.
+- Session/token repository shares the same context between HTTP API and WebSocket/SockJS.
+- Protocol Upgrade works on the native route; HTTP fallbacks do not return 404.
+- The library URL is available across all nodes/public routes.
 
-## 19. Troubleshooting: từ lỗi frame tới lỗi STOMP
+## 19. Troubleshooting: From Frame Errors to STOMP Errors
 
-| Triệu chứng | Nguyên nhân có thể | Điều cần kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Native WebSocket chạy, legacy fallback không | Fallback iframe/XHR không được cấu hình | Network transport được chọn và browser support |
-| “X-Frame-Options DENY” | Spring Security header mặc định | Response iframe HTML, scoped SAMEORIGIN nếu cần |
-| “SAMEORIGIN” nhưng iframe vẫn bị chặn | Parent và iframe khác scheme/host/port | So public origin chính xác |
-| Đã đổi ACAO nhưng iframe vẫn bị chặn | CORS không vượt XFO | XFO/CSP framing policies |
-| CSP “frame-ancestors 'none'” | CSP trên iframe response cấm embedding | Đúng document response; đổi policy hẹp |
-| CSP “frame-src blocked” | CSP của trang cha không cho iframe URL | Parent frame-src |
-| Iframe tải nhưng không chạy | Script URL sai hoặc script-src chặn | setClientLibraryUrl, library response, script-src |
-| Thấy CDN SockJS library bị chặn | CSP script-src chỉ self | Host library cùng public origin |
-| iframe URL 302 về login | HTTP auth/redirect tại iframe path | Session cookie/path, SecurityFilterChain |
-| /ws/info OK nhưng iframe transport vắng mặt | Framework version / allowed origins hạn chế | Transport configuration, browser hỗ trợ |
-| Explicit allowedOrigins khiến iframe bị vô hiệu | Spring SockJS restrictions | Kiểm tra policy/version, cân nhắc same-origin route |
-| XHR fallback báo CORS error | ACAO/ACAC/preflight/gateway | HTTP transport response, duplicate CORS |
-| XHR POST /xhr_send trả 403 | HTTP CSRF hoặc authentication | CSRF HTTP matcher, cookies |
-| Iframe OK nhưng CONNECT bị ERROR | CSRF STOMP CONNECT/token/principal | Native CONNECT headers |
-| HTTP 101 nhưng không CONNECTED | STOMP auth/CSRF issue | Frames, messaging logs |
-| CONNECTED nhưng SEND bị deny | Message matcher/role | MESSAGE vs SUBSCRIBE rules |
-| CONNECTED nhưng SUBSCRIBE admin bị deny | Subscription ACL | Role/destination |
-| Nhận data của user khác | Object/tenant ACL hoặc outbound routing sai | Service, broker, subscriptions |
-| Cookie không xuất hiện trên fallback | Cookie scope/third-party browser policy | Domain/Path/SameSite/Secure, public origin |
-| Frame từ localhost:3000 tới localhost:8080 bị chặn | Khác port nên khác origin | Proxy cùng port hoặc test đúng policy |
-| Browser mixed content warning | HTTPS page gọi HTTP iframe/transport | Dùng HTTPS/WSS public paths |
-| Sau logout socket vẫn nhận dữ liệu | Lifecycle/revocation thiếu | Close/revalidate sessions và subscriptions |
-| XFO SAMEORIGIN xuất hiện trên /admin | Header scoped chain quá rộng | SecurityFilterChain matcher ordering |
-| Proxy thêm CSP/XFO không giống Spring | Header bị override/trùng ở gateway | Response cuối cùng trên browser |
+| Native WebSocket works, legacy fallback fails | Iframe/XHR fallback unconfigured | Selected network transport and browser support |
+| “X-Frame-Options DENY” | Default Spring Security header | Iframe HTML response; scoped SAMEORIGIN if needed |
+| “SAMEORIGIN” yet iframe still blocked | Parent and iframe differ in scheme/host/port | Compare exact public origins |
+| Changed ACAO yet iframe still blocked | CORS does not override XFO | XFO/CSP framing policies |
+| CSP “frame-ancestors 'none'” | CSP on iframe response forbids embedding | Exact document response; narrow policy change |
+| CSP “frame-src blocked” | Parent page CSP forbids iframe URL | Parent frame-src |
+| Iframe loads yet fails to run | Wrong script URL or script-src blocks | setClientLibraryUrl, library response, script-src |
+| CDN SockJS library blocked | CSP script-src allows `'self'` only | Host library under same public origin |
+| Iframe URL 302s to login | HTTP auth/redirect on iframe path | Session cookie/path, SecurityFilterChain |
+| /ws/info OK yet iframe transport absent | Framework version / allowed origins restriction | Transport configuration, browser support |
+| Explicit allowedOrigins disables iframe | Spring SockJS restrictions | Check policy/version, consider same-origin route |
+| XHR fallback reports CORS error | ACAO/ACAC/preflight/gateway | HTTP transport response, duplicate CORS |
+| XHR POST /xhr_send returns 403 | HTTP CSRF or authentication | HTTP CSRF matcher, cookies |
+| Iframe OK yet CONNECT gets ERROR | STOMP CONNECT CSRF/token/principal | Native CONNECT headers |
+| HTTP 101 yet not CONNECTED | STOMP auth/CSRF issue | Frames, messaging logs |
+| CONNECTED yet SEND denied | Message matcher/role | MESSAGE vs SUBSCRIBE rules |
+| CONNECTED yet admin SUBSCRIBE denied | Subscription ACL | Role/destination |
+| Receives another user's data | Wrong object/tenant ACL or outbound routing | Service, broker, subscriptions |
+| Cookie missing on fallback | Cookie scope/third-party browser policy | Domain/Path/SameSite/Secure, public origin |
+| Frame from localhost:3000 to localhost:8080 blocked | Different port means cross-origin | Proxy on same port or test exact policy |
+| Browser mixed-content warning | HTTPS page calling HTTP iframe/transport | Use HTTPS/WSS public paths |
+| Socket still gets data after logout | Missing lifecycle/revocation | Close/revalidate sessions and subscriptions |
+| XFO SAMEORIGIN appears on /admin | Header-scoped chain too broad | SecurityFilterChain matcher ordering |
+| Proxy adds CSP/XFO differing from Spring | Headers overridden/duplicated at gateway | Final response observed in browser |
 
-### 19.1. Quy trình chẩn đoán theo tầng
+### 19.1. Layered Diagnostic Workflow
 
 ~~~mermaid
 flowchart TD
-    A["SockJS kết nối thất bại"] --> B{"Transport thực sự là gì?"}
+    A["SockJS connection failed"] --> B{"What is the actual transport?"}
     B -- "Native WebSocket" --> C["HTTP Upgrade, Origin, TLS, Cookie"]
     B -- "XHR fallback" --> D["HTTP CORS/CSRF, Cookie, proxy paths"]
-    B -- "Iframe legacy" --> E{"Iframe document tải được?"}
-    E -- "Không" --> F["XFO DENY/SAMEORIGIN, frame-ancestors, frame-src"]
-    E -- "Có" --> G{"SockJS library tải/chạy được?"}
-    G -- "Không" --> H["script-src, setClientLibraryUrl, 404/redirect"]
-    G -- "Có" --> I["Tiếp tục kiểm tra transport HTTP và STOMP"]
+    B -- "Legacy iframe" --> E{"Can iframe document load?"}
+    E -- "No" --> F["XFO DENY/SAMEORIGIN, frame-ancestors, frame-src"]
+    E -- "Yes" --> G{"Can SockJS library load/run?"}
+    G -- "No" --> H["script-src, setClientLibraryUrl, 404/redirect"]
+    G -- "Yes" --> I["Proceed to check HTTP transport and STOMP"]
     C --> I
     D --> I
     I --> J{"STOMP CONNECTED?"}
-    J -- "Không" --> K["CSRF CONNECT, Principal, token verifier"]
-    J -- "Có" --> L["SEND/SUBSCRIBE, object ACL, outbound routing"]
+    J -- "No" --> K["CONNECT CSRF, Principal, token verifier"]
+    J -- "Yes" --> L["SEND/SUBSCRIBE, object ACL, outbound routing"]
 ~~~
 
-Không sửa một lỗi ở frame bằng cách tắt authentication; cũng không sửa lỗi ở STOMP CONNECT bằng cách nới toàn bộ `X-Frame-Options`.
+Never fix a framing error by disabling authentication; nor fix a STOMP CONNECT error by relaxing `X-Frame-Options` globally.
 
-## 20. Quyết định kiến trúc: bảo vệ tốt hơn bằng cách giảm legacy surface
+## 20. Architectural Decision: Better Security by Reducing Legacy Surface
 
-### 20.1. Khi chỉ phục vụ browser hiện đại
+### 20.1. When Serving Modern Browsers Only
 
-Nếu dữ liệu sử dụng và hợp đồng hỗ trợ browser xác nhận không cần iframe transport:
+If usage telemetry and browser support contracts confirm iframe transports are unnecessary:
 
-- Có thể ưu tiên native WebSocket.
-- Khi cần HTTP fallback, chỉ hỗ trợ những transports thực sự cần và tương thích với bảo mật.
-- Giữ default framing policy nghiêm ngặt cho các HTML pages.
-- Đơn giản hóa public origins, CORS và CSRF để giảm trường hợp góc.
-- Có telemetry về transport success/fallback rate trước khi quyết định bỏ một transport.
+- Prefer native WebSocket.
+- When HTTP fallback is needed, enable only transports genuinely required and security-compatible.
+- Keep strict default framing policies on HTML pages.
+- Simplify public origins, CORS, and CSRF to eliminate corner cases.
+- Collect telemetry on transport success/fallback rates before dropping a transport.
 
-**Ít transports hơn** có thể làm hệ thống dễ kiểm chứng an toàn hơn, nhưng hãy căn cứ yêu cầu sản phẩm, không xóa SockJS một cách mù quáng nếu môi trường vận hành vẫn phụ thuộc fallback.
+**Fewer transports** make security verification easier, yet base decisions on product requirements rather than blindly deleting SockJS if operational environments still rely on fallback.
 
-### 20.2. Khi bắt buộc hỗ trợ browser cũ
+### 20.2. When Older Browsers Must Be Supported
 
-Dùng một public same-origin path qua reverse proxy nếu có thể. Giới hạn XFO/CSP cho iframe document, host library cùng origin, giữ session authentication/CSRF và kiểm thử browser thực sự hỗ trợ legacy iframe.
+Use a public same-origin path via reverse proxy if possible. Scope XFO/CSP narrowly to the iframe document, host the library same-origin, preserve session authentication/CSRF, and test on browsers genuinely supporting legacy iframes.
 
-Phải chấp nhận rằng một số yêu cầu hiện đại (ví dụ strict origin allowlist, CSP, chặn third-party cookies) có thể **không tương thích** với legacy iframe. Khi không thể cân bằng, cần công bố browser support policy thay vì tắt lớp bảo vệ trung tâm.
+Recognize that certain modern requirements (e.g., strict origin allowlists, CSP, blocking third-party cookies) may be **incompatible** with legacy iframes. When reconciliation is impossible, publish a clear browser support policy instead of turning off core protections.
 
-### 20.3. Không coi SockJS là giải pháp bảo mật
+### 20.3. Do Not Treat SockJS as a Security Solution
 
-SockJS giúp **khả năng kết nối**, không bảo đảm:
+SockJS helps **connectivity**, and does not guarantee:
 
-- Chống CSRF hay CSWSH.
-- Xác thực user.
-- Bảo vệ SEND/SUBSCRIBE.
-- Chống clickjacking.
-- Đúng CORS/CSP trên mọi transport.
-- Thu hồi socket khi session hết hạn.
+- Protection against CSRF or CSWSH.
+- User authentication.
+- SEND/SUBSCRIBE protection.
+- Clickjacking defense.
+- Valid CORS/CSP across every transport.
+- Socket revocation upon session expiration.
 - Multi-tenant isolation.
-- Giới hạn lưu lượng và tài nguyên.
+- Traffic and resource limits.
 
-Từng lớp có cấu hình và kiểm thử riêng.
+Each layer requires its own configuration and tests.
 
-## 21. Đối chiếu Servlet SockJS và WebFlux native
+## 21. Comparing Servlet SockJS and Native WebFlux
 
 ### 21.1. Servlet + Spring STOMP/SockJS
 
-Đường đi bài này được xây trên:
+This lesson's path is built on:
 
 ~~~text
 Spring MVC/Servlet
   -> WebSocketMessageBrokerConfigurer
   -> StompEndpointRegistry.addEndpoint("/ws").withSockJS()
   -> SockJS transport selection
-  -> HTTP security headers/cookies/CORS/CSRF ở fallback
+  -> HTTP security headers/cookies/CORS/CSRF on fallback
   -> STOMP CONNECT security
   -> SEND/SUBSCRIBE AuthorizationManager + service ACL
 ~~~
 
-XFO/CSP của legacy iframe chủ yếu là vấn đề **Servlet SockJS iframe HTML response + browser framing policy**.
+Legacy iframe XFO/CSP is primarily a **Servlet SockJS iframe HTML response + browser framing policy** concern.
 
-### 21.2. WebFlux native WebSocket
+### 21.2. WebFlux Native WebSocket
 
-WebFlux native cung cấp `WebSocketHandler`/`WebSocketSession`, không tự đồng nghĩa Spring Servlet `@EnableWebSocketMessageBroker`/`withSockJS()` và STOMP `CONNECT`.
+Native WebFlux provides `WebSocketHandler`/`WebSocketSession`, which is not equivalent to Servlet Spring `@EnableWebSocketMessageBroker`/`withSockJS()` and STOMP `CONNECT`.
 
-Ví dụ HTTP handshake security:
+HTTP handshake security example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -1123,11 +1123,11 @@ class ReactiveHandshakeSecurity {
 }
 ~~~
 
-Nếu WebFlux application **tự cung cấp** iframe-based fallback bằng một thư viện khác, vẫn phải kiểm soát browser origin, XFO/CSP, session cookies và authorization của protocol đó. Không sao chép trực tiếp `StompEndpointRegistry.withSockJS()` vào native WebFlux rồi giả định hệ thống sẽ có các transports/security interceptors giống Servlet.
+If a WebFlux app **supplies its own** iframe-based fallback using another library, it still must control browser origin, XFO/CSP, session cookies, and protocol authorization. Never copy `StompEndpointRegistry.withSockJS()` directly into native WebFlux assuming Servlet-style transports and security interceptors exist.
 
-### 21.3. Native WebFlux message-level authorization
+### 21.3. Native WebFlux Message-Level Authorization
 
-Một native handler có thể lấy principal từ handshake:
+A native handler can retrieve the principal from the handshake:
 
 ~~~java
 import java.security.Principal;
@@ -1137,7 +1137,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.reactive.socket.WebSocketHandler;
 
 interface RealtimeReactiveService {
-    // Parse, validate và phân quyền từng message/object.
+    // Parse, validate, and authorize each message/object.
     Mono<Void> authorizeAndHandle(
         Principal principal,
         String payload
@@ -1163,121 +1163,121 @@ class SecureReactiveWebSocketHandler {
 }
 ~~~
 
-Đây là skeleton chưa có handler mapping, outbound send/backpressure, rate limits hoặc origin guard. WebFlux native không mặc định có `CsrfChannelInterceptor` của STOMP Servlet khi không dùng STOMP.
+This is a skeleton missing handler mapping, outbound send/backpressure, rate limits, and origin guards. Native WebFlux does not include Servlet STOMP's `CsrfChannelInterceptor` when STOMP is not used.
 
-## 22. Checklist production
+## 22. Production Checklist
 
-- [ ] Xác nhận sản phẩm **thực sự cần** iframe fallback thay vì chỉ native WebSocket/XHR.
-- [ ] Đã quan sát transport hiện hành qua Network, không suy diễn từ tên “SockJS”.
-- [ ] Origin của trang cha và iframe HTML được so chính xác theo scheme, host, port.
-- [ ] Nếu dùng `SAMEORIGIN`, iframe HTML và trang cha thực sự cùng public origin.
-- [ ] Không dùng CORS `Access-Control-Allow-Origin` để cố vượt XFO.
-- [ ] Không dùng `X-Frame-Options: ALLOW-FROM` như giải pháp cross-origin hiện đại.
-- [ ] Trang nhạy cảm không cần frame vẫn giữ XFO DENY hoặc CSP frame-ancestors 'none'.
-- [ ] XFO SAMEORIGIN chỉ áp dụng vào phạm vi SockJS phù hợp, không mở rộng ngoài ý định.
-- [ ] CSP trên **iframe response** có `frame-ancestors` đúng policy.
-- [ ] CSP trên **parent response** có `frame-src` cho đúng iframe origin.
-- [ ] CSP `script-src` cho phép SockJS client library được phục vụ ở origin tin cậy.
-- [ ] CSP `connect-src` cho phép đúng HTTP/WSS endpoints cần thiết.
-- [ ] `setClientLibraryUrl`, nếu dùng, trỏ tới asset thực tế đúng version và public path.
-- [ ] SockJS `allowedOrigins`/patterns không vô hiệu iframe transports mà sản phẩm cần hỗ trợ.
-- [ ] Không nới Origin wildcard để sửa lỗi iframe hoặc legacy browser.
-- [ ] Nếu dùng proxy cùng origin, kiểm tra forwarded headers, WebSocket Upgrade, path rewrites và cookies.
-- [ ] Session cookie có `Secure`, `HttpOnly`, `SameSite`/Domain/Path phù hợp với public origin.
-- [ ] Không dựa vào `cookie_needed` của SockJS /info để suy ra authentication/allowlist.
-- [ ] HTTP CORS/CSRF trên SockJS XHR fallback được phân biệt với STOMP CONNECT CSRF.
-- [ ] Không tắt toàn bộ HTTP CSRF khi chỉ một SockJS transport POST bị 403.
-- [ ] STOMP CONNECT phải có principal/CSRF hợp lệ theo security policy.
-- [ ] SEND/SUBSCRIBE có `AuthorizationManager<Message<?>>` deny-by-default.
-- [ ] Private topics cần object/tenant ACL; server không phát dữ liệu riêng lên public topic.
-- [ ] Logout/session expiry/role revocation có close/revalidate socket/subscriptions.
-- [ ] Có rate limits, connection quotas, frame size, idle timeout và logging redaction.
-- [ ] Test iframe framing **với browser hỗ trợ legacy transport**, không dùng test native WS thay thế.
-- [ ] Negative tests chứng minh iframe từ origin lạ bị chặn và trang admin không bị nới clickjacking policy.
-- [ ] WebFlux native không bị nhầm với Spring Servlet SockJS/STOMP integration.
+- [ ] Confirmed the product **genuinely needs** iframe fallback instead of native WebSocket/XHR only.
+- [ ] Observed the active transport via Network tab rather than assuming from the name “SockJS.”
+- [ ] Parent page and iframe HTML origins match strictly by scheme, host, and port.
+- [ ] If using `SAMEORIGIN`, iframe HTML and parent page share the exact same public origin.
+- [ ] Never use CORS `Access-Control-Allow-Origin` to try bypassing XFO.
+- [ ] Never use `X-Frame-Options: ALLOW-FROM` as a modern cross-origin solution.
+- [ ] Sensitive pages not needing framing retain XFO DENY or CSP frame-ancestors 'none'.
+- [ ] XFO SAMEORIGIN applies only to the right SockJS scope without unintended widening.
+- [ ] CSP on the **iframe response** has policy-compliant `frame-ancestors`.
+- [ ] CSP on the **parent response** has `frame-src` allowing the right iframe origin.
+- [ ] CSP `script-src` permits the SockJS client library served from a trusted origin.
+- [ ] CSP `connect-src` allows exact required HTTP/WSS endpoints.
+- [ ] `setClientLibraryUrl`, if used, points to a real asset of the right version and public path.
+- [ ] SockJS `allowedOrigins`/patterns do not disable iframe transports the product must support.
+- [ ] Never widen Origin to a wildcard to fix iframe or legacy browser issues.
+- [ ] If using a same-origin proxy, verify forwarded headers, WebSocket Upgrade, path rewrites, and cookies.
+- [ ] Session cookies have `Secure`, `HttpOnly`, `SameSite`/Domain/Path matching the public origin.
+- [ ] Never infer authentication/allowlists from SockJS `/info`'s `cookie_needed`.
+- [ ] HTTP CORS/CSRF on SockJS XHR fallback are kept distinct from STOMP CONNECT CSRF.
+- [ ] Never disable all HTTP CSRF when only a SockJS transport POST returns 403.
+- [ ] STOMP CONNECT enforces valid principal/CSRF per security policy.
+- [ ] SEND/SUBSCRIBE use deny-by-default `AuthorizationManager<Message<?>>`.
+- [ ] Private topics enforce object/tenant ACLs; server never broadcasts private data onto public topics.
+- [ ] Logout/session expiry/role revocation have socket/subscription closing/revalidation mechanisms.
+- [ ] Rate limits, connection quotas, frame size limits, idle timeouts, and log redaction are active.
+- [ ] Iframe framing tested **with a browser supporting legacy transports**, not substituted by native WS tests.
+- [ ] Negative tests prove iframes from unfamiliar origins are blocked and admin pages retain strict clickjacking policies.
+- [ ] Native WebFlux is not confused with Spring Servlet SockJS/STOMP integration.
 
-## 23. Câu hỏi vận dụng và lời giải
+## 23. Applied Questions and Solutions
 
-**Tình huống 1 — DENY.** Native WebSocket hoạt động nhưng browser cũ báo iframe bị `X-Frame-Options: DENY`. Có phải STOMP token sai?
+**Scenario 1 — DENY.** Native WebSocket works, yet an older browser reports the iframe is blocked by `X-Frame-Options: DENY`. Is the STOMP token wrong?
 
-**Đáp án:** Không nhất thiết. Transport iframe bị chặn **trước STOMP CONNECT**. Kiểm tra response iframe, browser transport và chỉ cho phép framing hẹp khi thật sự cần.
+**Answer:** Not necessarily. The iframe transport was blocked **before STOMP CONNECT**. Inspect the iframe response, browser transport, and relax framing narrowly only if genuinely required.
 
-**Tình huống 2 — SAMEORIGIN nhưng vẫn lỗi.** Trang `https://app.example.com` nhúng iframe `https://api.example.com/ws/iframe.html` với XFO SAMEORIGIN. Có được không?
+**Scenario 2 — SAMEORIGIN Yet Still Fails.** Page `https://app.example.com` embeds iframe `https://api.example.com/ws/iframe.html` with XFO SAMEORIGIN. Is it allowed?
 
-**Đáp án:** Không. Hai host khác nên khác origin. CORS cũng không khiến chúng cùng origin. Cân nhắc reverse proxy để iframe có public URL cùng origin hoặc loại bỏ iframe fallback.
+**Answer:** No. Different hosts mean cross-origin. CORS does not make them same-origin either. Consider a reverse proxy giving the iframe a same-origin public URL or drop iframe fallback.
 
-**Tình huống 3 — Cùng site.** `https://shop.example.com` và `https://api.example.com` cùng site. SAMEORIGIN có cho nhúng không?
+**Scenario 3 — Same-Site.** `https://shop.example.com` and `https://api.example.com` are same-site. Does SAMEORIGIN permit embedding?
 
-**Đáp án:** Không. Same-site không đồng nghĩa same-origin. XFO SAMEORIGIN xét scheme/host/port.
+**Answer:** No. Same-site does not mean same-origin. XFO SAMEORIGIN checks scheme/host/port.
 
-**Tình huống 4 — Localhost.** Trang `http://localhost:3000` và iframe `http://localhost:8080` có cùng origin không?
+**Scenario 4 — Localhost.** Are `http://localhost:3000` and iframe `http://localhost:8080` same-origin?
 
-**Đáp án:** Không, vì khác port. Dev proxy về cùng cổng public hoặc test đúng chính sách để tái hiện production.
+**Answer:** No, because the ports differ. Proxy them onto the same public port in dev or test exact production policy.
 
-**Tình huống 5 — CORS wildcard.** Backend thêm `Access-Control-Allow-Origin: *` nhưng iframe vẫn bị DENY. Nguyên nhân?
+**Scenario 5 — CORS Wildcard.** Backend adds `Access-Control-Allow-Origin: *` yet the iframe still hits DENY. Why?
 
-**Đáp án:** CORS không thay XFO; hơn nữa wildcard CORS có thể sai/không an toàn khi gửi credentials. Kiểm tra frame policy thay vì mở CORS.
+**Answer:** CORS does not replace XFO; moreover wildcard CORS is invalid/unsafe with credentials. Check framing policy instead of opening CORS.
 
-**Tình huống 6 — CSP frame-ancestors.** XFO đã SAMEORIGIN, nhưng iframe response còn `frame-ancestors 'none'`. Có hoạt động không?
+**Scenario 6 — CSP frame-ancestors.** XFO is already SAMEORIGIN, yet the iframe response still carries `frame-ancestors 'none'`. Does it work?
 
-**Đáp án:** Không. CSP ngăn embedding. Chính sách phải được điều chỉnh hẹp trên đúng iframe response theo trust boundary.
+**Answer:** No. CSP forbids embedding. Policy must be adjusted narrowly on that exact iframe response within the trust boundary.
 
-**Tình huống 7 — Parent frame-src.** Iframe cho phép same-origin nhưng frontend CSP có `frame-src 'none'`. Cần sửa gì?
+**Scenario 7 — Parent frame-src.** The iframe allows same-origin yet frontend CSP has `frame-src 'none'`. What needs fixing?
 
-**Đáp án:** Parent CSP phải cho đúng iframe URL/origin; chỉ sửa iframe response không đủ.
+**Answer:** Parent CSP must permit the right iframe URL/origin; fixing the iframe response alone is not enough.
 
-**Tình huống 8 — Script-src.** Iframe đã tải nhưng browser chặn SockJS client từ CDN. Có phải XFO sai?
+**Scenario 8 — Script-src.** The iframe loads yet the browser blocks the SockJS client from a CDN. Is XFO wrong?
 
-**Đáp án:** Không. Đây là `script-src`/URL library. Có thể dùng `setClientLibraryUrl` trỏ tới asset được host đúng origin, version và CSP.
+**Answer:** No. That is `script-src`/library URL. Use `setClientLibraryUrl` pointing to an asset hosted under the right origin, version, and CSP.
 
-**Tình huống 9 — ClientLibraryUrl.** Đặt library cùng origin với API có tự sửa iframe HTML khác origin với frontend không?
+**Scenario 9 — ClientLibraryUrl.** Does hosting the library same-origin with the API fix an iframe HTML that is cross-origin from the frontend?
 
-**Đáp án:** Không. XFO SAMEORIGIN phụ thuộc origin **iframe document** so với parent; script URL không đổi origin tài liệu iframe.
+**Answer:** No. XFO SAMEORIGIN depends on the **iframe document** origin vs. the parent; script URL does not change the iframe document's origin.
 
-**Tình huống 10 — Allowed origin cụ thể.** Đã khai `setAllowedOrigins("https://app.example.com")` nhưng legacy iframe transport không được dùng. Vì sao?
+**Scenario 10 — Specific Allowed Origin.** `setAllowedOrigins("https://app.example.com")` was declared, yet legacy iframe transports are disabled. Why?
 
-**Đáp án:** Spring SockJS có hạn chế iframe transports khi giới hạn allowed origins cụ thể vì khó xác minh Origin trên legacy iframe. Kiểm tra version/transport configuration và cân nhắc cùng-origin deployment thay vì mở wildcard.
+**Answer:** Spring SockJS restricts iframe transports when specific allowed origins are set because verifying Origin reliably on legacy iframes is limited. Check version/transport config and consider same-origin deployment instead of opening wildcards.
 
-**Tình huống 11 — XHR hoạt động.** Forced `xhr-polling` test PASS. Có thể tuyên bố iframe fallback PASS không?
+**Scenario 11 — XHR Works.** A forced `xhr-polling` test PASSES. Can we declare iframe fallback PASSES?
 
-**Đáp án:** Không. XHR fallback không phải iframe transport. Cần browser/harness hỗ trợ iframe thật và kiểm tra XFO/CSP/script.
+**Answer:** No. XHR fallback is not an iframe transport. Use a browser/harness supporting real iframes and check XFO/CSP/scripts.
 
-**Tình huống 12 — /info công bố cookie_needed.** `/ws/info` trả `cookie_needed:true`. Có nghĩa user đã authenticated chưa?
+**Scenario 12 — /info Advertises cookie_needed.** `/ws/info` returns `cookie_needed:true`. Does that mean the user is authenticated?
 
-**Đáp án:** Không. Đây là thông tin SockJS dùng khi chọn transport. Authentication vẫn phải xảy ra qua HTTP/Spring Security.
+**Answer:** No. That is metadata SockJS uses when picking transports. Authentication still must occur via HTTP/Spring Security.
 
-**Tình huống 13 — CSRF POST.** XHR fallback `POST /ws/.../xhr_send` bị 403 trước CONNECT. Có phải `CsrfChannelInterceptor` từ chối?
+**Scenario 13 — POST CSRF.** XHR fallback `POST /ws/.../xhr_send` gets 403 before CONNECT. Did `CsrfChannelInterceptor` reject it?
 
-**Đáp án:** Chưa chắc; HTTP `CsrfFilter`, authentication, CORS hoặc proxy có thể chặn transport POST. Tách kiểm tra HTTP và messaging.
+**Answer:** Not necessarily; HTTP `CsrfFilter`, authentication, CORS, or a proxy can block transport POSTs. Separate HTTP checks from messaging checks.
 
-**Tình huống 14 — Tắt HTTP CSRF.** Dev muốn disable HTTP CSRF toàn project để fallback chạy. Có phù hợp không?
+**Scenario 14 — Disable HTTP CSRF.** A dev wants to disable HTTP CSRF project-wide so fallback works. Is this appropriate?
 
-**Đáp án:** Không. Chỉ xem xét exception cực hẹp cho transport cần thiết, tiếp tục bảo vệ REST/form POST/PUT và giữ STOMP CONNECT CSRF.
+**Answer:** No. Consider only a very narrow exception for required transports, keep protecting business REST/form POST/PUTs, and preserve STOMP CONNECT CSRF.
 
-**Tình huống 15 — CONNECTED nhưng không nhận kết quả.** Iframe đã hoạt động và STOMP CONNECTED, nhưng `SUBSCRIBE /topic/orders/2002` bị deny. Lỗi iframe không?
+**Scenario 15 — CONNECTED Yet Receives No Results.** Iframe works and STOMP is CONNECTED, yet `SUBSCRIBE /topic/orders/2002` is denied. Is it an iframe error?
 
-**Đáp án:** Không. Đây là subscription/object authorization. Frame transport hoạt động đúng nhưng user không có quyền nghe order đó.
+**Answer:** No. That is subscription/object authorization. The frame transport worked fine, yet the user lacks permission for that order.
 
-**Tình huống 16 — Trang admin bị frame.** Sau khi đổi XFO SAMEORIGIN toàn cục, trang admin cũng có thể bị same-origin iframe nhúng. Cần làm gì?
+**Scenario 16 — Admin Page Framed.** After setting XFO SAMEORIGIN globally, the admin page can also be embedded in a same-origin iframe. What should be done?
 
-**Đáp án:** Scope policy vào SockJS iframe/transport path phù hợp, giữ DENY hoặc frame-ancestors 'none' cho trang nhạy cảm không cần embedding, và test regression.
+**Answer:** Scope the policy strictly to SockJS iframe/transport paths, keep DENY or frame-ancestors 'none' for sensitive pages not needing embedding, and run regression tests.
 
-**Tình huống 17 — Proxy sửa host.** Public frontend và iframe cùng `app.example.com` nhưng backend tự tạo URLs chứa `internal-spring:8080`. Điều tra?
+**Scenario 17 — Proxy Rewrites Host.** Public frontend and iframe share `app.example.com`, yet the backend generates URLs containing `internal-spring:8080`. What to investigate?
 
-**Đáp án:** Kiểm tra public URL mapping, forwarded headers chỉ từ trusted proxy, đường dẫn SockJS, cookie scope và library URL. Browser đánh giá public origin của resource được tải, không dựa host nội bộ.
+**Answer:** Check public URL mapping, forwarded headers from trusted proxies only, SockJS paths, cookie scope, and library URL. Browsers evaluate the public origin of fetched resources, not internal hosts.
 
-**Tình huống 18 — Browser cũ và CSP modern.** Nhóm dùng CSP `frame-ancestors` để cho một origin khác nhúng iframe, kỳ vọng hỗ trợ mọi browser rất cũ. Có chắc không?
+**Scenario 18 — Older Browsers and Modern CSP.** A team uses CSP `frame-ancestors` to let another origin embed the iframe, expecting all very old browsers to support it. Is that reliable?
 
-**Đáp án:** Không. Browser legacy có thể không hỗ trợ CSP hiện đại; ngoài ra XFO và giới hạn allowed origins của SockJS vẫn ảnh hưởng. Cùng-origin proxy hoặc điều chỉnh browser support là hướng đáng cân nhắc.
+**Answer:** No. Legacy browsers may not support modern CSP; furthermore XFO and SockJS allowed-origin restrictions still apply. Same-origin proxying or adjusting browser support is worth considering.
 
-**Tình huống 19 — WebFlux native.** Một ứng dụng chỉ dùng WebFlux `WebSocketHandler` có tự nhận được SockJS iframe transports từ `@EnableWebSocketSecurity` không?
+**Scenario 19 — Native WebFlux.** Does an app using only WebFlux `WebSocketHandler` automatically get SockJS iframe transports from `@EnableWebSocketSecurity`?
 
-**Đáp án:** Không. Native WebFlux không tự là Spring Servlet SockJS/STOMP. Nếu ứng dụng tự triển khai fallback, cần bảo vệ frame/cookie/Origin và message protocol theo stack thực tế.
+**Answer:** No. Native WebFlux is not Spring Servlet SockJS/STOMP. If the app implements its own fallback, protect framing/cookies/Origin and the message protocol per the actual stack.
 
-**Tình huống 20 — Nguy cơ rò rỉ dữ liệu.** Iframe hoạt động, SEND/SUBSCRIBE bị kiểm soát tốt, nhưng server tự phát order riêng lên `/topic/public`. Có an toàn không?
+**Scenario 20 — Data Leak Risk.** Iframes work and SEND/SUBSCRIBE are tightly checked, yet the server broadcasts private orders to `/topic/public`. Is it safe?
 
-**Đáp án:** Không. Outbound routing và business ACL vẫn phải bảo đảm dữ liệu được phát đúng user/tenant; SockJS/XFO không giải quyết lỗi này.
+**Answer:** No. Outbound routing and business ACLs must still ensure data reaches the right user/tenant; SockJS/XFO does not fix that bug.
 
 ---
 
-**Ghi nhớ:** **SockJS iframe fallback là nhu cầu tương thích transport, không phải lý do bỏ phòng vệ clickjacking.** Với `X-Frame-Options: SAMEORIGIN`, **trang cha và tài liệu iframe phải thật sự cùng origin (scheme, host, port)**; cùng site, CORS đúng hay cùng DNS root đều không đủ. Khi buộc hỗ trợ legacy iframe, ưu tiên **public same-origin reverse proxy**, chỉ nới XFO/CSP ở những responses cần thiết, host SockJS iframe library đúng origin và kiểm tra Spring allowed-origin/transport restrictions. Khi không cần iframe, giữ DENY cho nội dung nhạy cảm và ưu tiên transports hiện đại. Luôn tách **iframe/CSP, HTTP CORS/CSRF, STOMP CONNECT CSRF, SEND/SUBSCRIBE authorization và object/tenant ACL**, vì sửa đúng một tầng không bảo vệ thay các tầng còn lại.
+**Remember:** **SockJS iframe fallback is a transport compatibility need, not a reason to drop clickjacking defenses.** With `X-Frame-Options: SAMEORIGIN`, **the parent page and the iframe document must truly share the same origin (scheme, host, port)**; same-site, valid CORS, or matching DNS root are insufficient. When forced to support legacy iframes, prefer a **public same-origin reverse proxy**, relax XFO/CSP only on required responses, host the SockJS iframe library same-origin, and verify Spring allowed-origin/transport restrictions. When iframes are unneeded, keep DENY on sensitive content and prefer modern transports. Always separate **iframe/CSP, HTTP CORS/CSRF, STOMP CONNECT CSRF, SEND/SUBSCRIBE authorization, and object/tenant ACLs**, because fixing one layer does not protect the others.

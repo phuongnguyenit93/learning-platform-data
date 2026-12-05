@@ -1,51 +1,51 @@
-# Tên thuộc tính, alias và mapping kết quả theo store
+# Property Names, Aliases, and Store-Specific Result Mapping
 
-## 1. Một giá trị có thể đi qua nhiều lớp tên
+## 1. A single value can pass through multiple naming layers
 
-Khi một DTO nhận giá trị null hoặc không tạo được đối tượng, nguyên nhân thường nằm ở hợp đồng giữa query và bộ ánh xạ kết quả. Hai tên cùng chỉ “tên khách hàng” về mặt nghiệp vụ chưa chắc được framework xem là một.
+When a DTO receives null values or fails to instantiate, the root cause often lies in the contract between the query and the result mapper. Two names that both mean "customer name" in business terms are not necessarily treated as identical by the framework.
 
-Cần phân biệt bốn lớp tên:
+Four naming layers must be distinguished:
 
-| Lớp | Ví dụ | Nơi quyết định |
+| Layer | Example | Where it is decided |
 |---|---|---|
-| Property domain | `Customer.fullName` | Mô hình Java |
-| Tên lưu trữ | Cột hoặc field `full_name` | Schema, mapping và naming strategy |
-| Tên đầu ra của query | Alias `display_name` hoặc `displayName` | SQL, JPQL, aggregation |
-| Thành phần mô hình đọc | `displayName`, `getDisplayName()` | DTO, projection và mapper đích |
+| Domain property | `Customer.fullName` | Java model |
+| Storage name | Column or field `full_name` | Schema, mapping, and naming strategy |
+| Query output name | Alias `display_name` or `displayName` | SQL, JPQL, aggregation |
+| Read model member | `displayName`, `getDisplayName()` | DTO, projection, and target mapper |
 
-Một đường ánh xạ có thể là:
+A mapping path might look like:
 
 ```text
 Customer.fullName
         |
-        | mapping domain
+        | domain mapping
         v
 customers.full_name
         |
-        | query chọn dữ liệu và đặt alias
+        | query selects data and assigns alias
         v
 display_name
         |
-        | mapper của kiểu kết quả
+        | result type's mapper
         v
 CustomerLabel.displayName
 ```
 
-Mỗi mũi tên cần một quy tắc cụ thể. Spring Data Commons cung cấp abstraction projection dùng chung, nhưng module store quyết định cách đọc row, tuple hoặc document rồi tạo kết quả.
+Each arrow requires a specific rule. Spring Data Commons provides the shared projection abstraction, while the store module decides how to read a row, tuple, or document and instantiate the result.
 
-Bài này dùng cùng ý tưởng “nhãn khách hàng” để so sánh JPA, JDBC, R2DBC và MongoDB. Các ví dụ thuộc những cấu hình store riêng; không ghép các annotation cùng tên của chúng vào một entity.
+This lesson uses the same "customer label" idea to compare JPA, JDBC, R2DBC, and MongoDB. The examples belong to separate store configurations; do not combine annotations of the same short name onto a single entity.
 
-## 2. Derived projection bắt đầu từ property domain
+## 2. Derived projections start from domain properties
 
-Giả sử domain `Customer` có:
+Suppose the `Customer` domain has:
 
-| Property | Kiểu trong ví dụ relational |
+| Property | Type in relational example |
 |---|---|
 | `id` | `Long` |
 | `fullName` | `String` |
 | `active` | `boolean` |
 
-Với projection trực tiếp theo domain, có thể khai báo:
+For a projection directly following the domain, you can declare:
 
 ```java
 public interface CustomerNameView {
@@ -54,7 +54,7 @@ public interface CustomerNameView {
 }
 ```
 
-Hoặc một DTO:
+Or a DTO:
 
 ```java
 package example.readmodel;
@@ -63,15 +63,15 @@ public record CustomerName(Long id, String fullName) {
 }
 ```
 
-Một repository query tương ứng, khi store hỗ trợ đường projection đó:
+A corresponding repository query, when the store supports that projection path:
 
 ```java
 List<CustomerName> findByActiveTrueOrderByIdAsc();
 ```
 
-Accessor `getFullName()` và tham số constructor `fullName` mô tả property `fullName`. Nếu property được lưu thành `full_name`, mapping domain chịu trách nhiệm chuyển tên.
+The `getFullName()` accessor and `fullName` constructor parameter describe the `fullName` property. If the property is stored as `full_name`, domain mapping is responsible for translating the name.
 
-Tên `displayName` không tự trở thành từ đồng nghĩa của `fullName`. DTO dưới đây có thể phù hợp với một query khai báo rõ, nhưng không tự khớp derived projection của domain trên:
+The name `displayName` does not automatically become a synonym for `fullName`. The DTO below may suit an explicitly written query, yet it will not automatically match a derived projection of the domain above:
 
 ```java
 package example.readmodel;
@@ -80,15 +80,15 @@ public record CustomerLabel(Long customerId, String displayName) {
 }
 ```
 
-Commons mô tả việc interface accessor khớp property và việc DTO dùng tên tham số constructor để xác định dữ liệu đầu vào. Với class thường, cần giữ metadata tên tham số; với nhiều constructor, cần chọn constructor phù hợp. Xem [Commons — Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
+Commons describes how interface accessors match properties and how DTOs use constructor parameter names to identify input data. With regular classes, parameter-name metadata must be preserved; with multiple constructors, the appropriate constructor must be selected. See [Commons — Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
 
-Trong các phần sau, `CustomerName` là mô hình đọc giữ tên domain; `CustomerLabel` là mô hình đọc có tên đầu ra riêng.
+In the sections below, `CustomerName` is the read model that keeps domain names; `CustomerLabel` is the read model with custom output names.
 
-## 3. JPA: alias cho interface và đối số cho DTO là hai hợp đồng
+## 3. JPA: aliases for interfaces and arguments for DTOs are two different contracts
 
-### 3.1. Interface đọc từ kết quả JPQL có alias
+### 3.1. Interface reading from an aliased JPQL result
 
-Một interface cho nhãn có thể khai báo:
+An interface for the label can be declared as:
 
 ```java
 public interface CustomerLabelView {
@@ -97,7 +97,7 @@ public interface CustomerLabelView {
 }
 ```
 
-Trong repository JPA, query có thể tạo các tên đầu ra tương ứng:
+In a JPA repository, the query can produce the corresponding output names:
 
 ```java
 import java.util.List;
@@ -105,7 +105,7 @@ import java.util.List;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-// Phương thức trong repository của entity Customer.
+// Method in the Customer entity's repository.
 @Query("""
         select c.id as customerId,
                c.fullName as displayName
@@ -117,15 +117,15 @@ List<CustomerLabelView> loadLabelViews(
         @Param("active") boolean active);
 ```
 
-`c.fullName` là property entity dùng trong JPQL. `displayName` là alias của phần tử được chọn, phục vụ getter `getDisplayName()`.
+`c.fullName` is the entity property used in JPQL. `displayName` is the alias of the selected item, serving the `getDisplayName()` getter.
 
-Đây là view của query khai báo rõ đầu ra. Nó không yêu cầu domain tự có property `displayName` để một derived query suy ra.
+This is a view of an explicitly declared output query. It does not require the domain itself to have a `displayName` property for a derived query to infer.
 
-Spring Data JPA thường dùng `Tuple` để tạo interface projection. Vì vậy, khi query chọn nhiều biểu thức, tên đầu ra là một phần quan trọng của hợp đồng. Xem [JPA 3.5 — Projections](https://docs.spring.io/spring-data/jpa/reference/3.5/repositories/projections.html).
+Spring Data JPA typically uses `Tuple` to construct interface projections. Therefore, when a query selects multiple expressions, output names are a key part of the contract. See [JPA 3.5 — Projections](https://docs.spring.io/spring-data/jpa/reference/3.5/repositories/projections.html).
 
-### 3.2. DTO trong JPQL constructor expression nhận đối số theo vị trí
+### 3.2. DTOs in JPQL constructor expressions receive arguments positionally
 
-Với record `example.readmodel.CustomerLabel` đã khai báo ở phần 2:
+With the `example.readmodel.CustomerLabel` record declared in section 2:
 
 ```java
 @Query("""
@@ -139,16 +139,16 @@ List<CustomerLabel> loadLabelDtos(
         @Param("active") boolean active);
 ```
 
-Lời gọi constructor có ý nghĩa:
+The constructor call means:
 
 ```text
-customerId  <- đối số thứ nhất: c.id
-displayName <- đối số thứ hai: c.fullName
+customerId  <- first argument: c.id
+displayName <- second argument: c.fullName
 ```
 
-Constructor parameter `displayName` không cần là property của `Customer` trong biểu thức `new` đã viết rõ. Query cung cấp đối số trực tiếp.
+The constructor parameter `displayName` does not need to be a property on `Customer` inside an explicit `new` expression. The query supplies the argument directly.
 
-Không viết:
+Do not write:
 
 ```text
 new example.readmodel.CustomerLabel(
@@ -156,21 +156,21 @@ new example.readmodel.CustomerLabel(
     c.fullName as displayName)
 ```
 
-JPQL constructor expression không dùng alias bên trong danh sách đối số. Việc đặt alias phù hợp với interface tuple không được sao chép nguyên sang `select new`.
+JPQL constructor expressions do not use aliases inside the argument list. Aliasing suited for interface tuples must not be copied verbatim into `select new`.
 
-Đặc biệt, khi hai đối số có cùng kiểu Java, đảo thứ tự có thể tạo DTO sai ý nghĩa dù query vẫn khớp chữ ký constructor. Tên tham số không biến biểu thức constructor thành lời gọi có named argument.
+In particular, when two arguments share the same Java type, swapping their order can construct a semantically wrong DTO even though the query still matches the constructor signature. Parameter names do not turn a constructor expression into a named-argument call.
 
-### 3.3. Alias không tự tạo phép chuyển đổi kiểu
+### 3.3. Aliases do not automatically perform type conversion
 
-Nếu query trả một số đếm nhưng DTO đòi một ngày giờ, đặt alias khớp tên không giải quyết được khác biệt kiểu. Cần chọn biểu thức, constructor hoặc converter đúng.
+If a query returns a count yet the DTO requires a date-time, assigning a matching alias does not resolve the type mismatch. You must choose the right expression, constructor, or converter.
 
-Tương tự, alias không thay đổi số hàng. Một join một-nhiều vẫn có thể tạo nhiều hàng cho một khách hàng. Hình dạng tên cột đúng chưa xác nhận cardinality của kết quả đúng nghiệp vụ.
+Similarly, aliases do not change row count. A one-to-many join can still produce multiple rows per customer. Having the right column-name shape does not confirm that result cardinality is business-correct.
 
-## 4. JPA native SQL: kiểm tra column label và result-set mapping
+## 4. JPA native SQL: checking column labels and result-set mapping
 
-### 4.1. Native SQL dùng tên lưu trữ thật
+### 4.1. Native SQL uses actual storage names
 
-Với bảng `customers(id, full_name, active)`, một SQL cho interface trên có thể là:
+With table `customers(id, full_name, active)`, a SQL query for the interface above could be:
 
 ```sql
 select id as "customerId",
@@ -180,15 +180,15 @@ where active = true
 order by id;
 ```
 
-Các SQL trong bài giả định cú pháp phù hợp PostgreSQL. Với dialect khác, cần điều chỉnh boolean literal và cách quote identifier.
+The SQL snippets in this lesson assume PostgreSQL-compatible syntax. For other dialects, adjust boolean literals and identifier quoting.
 
-Ở đây, `full_name` là cột vật lý. Alias được quote để thể hiện tên đầu ra có chữ hoa chữ thường mong muốn. Khi áp dụng, vẫn cần xem column label thực tế mà driver/provider cung cấp.
+Here, `full_name` is the physical column. Aliases are quoted to preserve the desired output casing. When applying this, you still need to check the actual column labels reported by the driver/provider.
 
-Không giả định mọi mapper đều chuyển mọi tên snake_case thành camelCase giống nhau. Một số đường có cơ chế hỗ trợ tên thay thế; đó không phải lý do bỏ qua hợp đồng kết quả của query đích.
+Do not assume every mapper converts every snake_case name to camelCase in the same way. Some paths have fallback naming support; that is no reason to overlook the target query's result contract.
 
-### 4.2. Mapping constructor tường minh
+### 4.2. Explicit constructor mapping
 
-Khi cần ánh xạ native result rõ ràng sang `CustomerLabel`, có thể dùng `@SqlResultSetMapping` của JPA. Ví dụ entity tối thiểu trong cấu hình JPA:
+When you need to map a native result explicitly to `CustomerLabel`, you can use JPA's `@SqlResultSetMapping`. Example minimal entity in a JPA configuration:
 
 ```java
 import jakarta.persistence.Column;
@@ -228,9 +228,9 @@ public class Customer {
 }
 ```
 
-Annotation mapping đặt trên một entity được persistence unit quản lý, không chỉ gắn tùy ý lên DTO rồi mong provider tự phát hiện.
+The mapping annotation goes on an entity managed by the persistence unit, not arbitrarily placed on the DTO expecting the provider to auto-discover it.
 
-Repository có thể tham chiếu tên mapping bằng API `@NativeQuery` hỗ trợ thuộc tính đó:
+The repository can reference the mapping name using the `@NativeQuery` API that supports that attribute:
 
 ```java
 import java.util.List;
@@ -250,24 +250,24 @@ import org.springframework.data.jpa.repository.NativeQuery;
 List<CustomerLabel> loadNativeLabels();
 ```
 
-`@NativeQuery` có từ Spring Data JPA 3.4; Javadoc 3.5.4 công bố thuộc tính `sqlResultSetMapping`. Khi dùng phiên bản khác, cần đối chiếu đúng API thay vì sao chép annotation không có trong dependency. Xem [NativeQuery 3.5.4](https://docs.spring.io/spring-data/data-jpa/docs/3.5.4/api/org/springframework/data/jpa/repository/NativeQuery.html).
+`@NativeQuery` exists since Spring Data JPA 3.4; Javadoc 3.5.4 documents the `sqlResultSetMapping` attribute. When using another version, verify the exact API rather than copying an annotation absent from your dependencies. See [NativeQuery 3.5.4](https://docs.spring.io/spring-data/data-jpa/docs/3.5.4/api/org/springframework/data/jpa/repository/NativeQuery.html).
 
-Thứ tự trong `@ConstructorResult.columns` phải tương ứng thứ tự tham số constructor. Các tên trong `@ColumnResult` tham chiếu cột đầu ra của SQL; chúng không cần giống tên field DTO. Xem [Jakarta Persistence — ConstructorResult](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/ConstructorResult.html).
+The order in `@ConstructorResult.columns` must match the constructor parameter order. The names in `@ColumnResult` reference SQL output columns; they do not need to match DTO field names. See [Jakarta Persistence — ConstructorResult](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/ConstructorResult.html).
 
-Ví dụ cố ý dùng alias snake_case và mapping rõ ràng:
+The example intentionally uses snake_case aliases and explicit mapping:
 
 ```text
-customer_id  -> đối số Long   -> customerId
-display_name -> đối số String -> displayName
+customer_id  -> Long argument   -> customerId
+display_name -> String argument -> displayName
 ```
 
-Đây là một lựa chọn khi cần kiểm soát mapping. Không phải mọi native DTO query đều bắt buộc dùng result-set mapping; khả năng ánh xạ trực tiếp còn phụ thuộc kết quả, kiểu và phiên bản đang dùng.
+This is an option when you need tight mapping control. Not every native DTO query strictly requires a result-set mapping; direct mappability depends on the result shape, types, and version in use.
 
-## 5. JDBC: SQL đầu ra phải phù hợp với RowMapper
+## 5. JDBC: SQL output must align with the RowMapper
 
-Với Spring Data JDBC, query SQL khai báo phải trả các cột mà mapper của đường đọc cần. Tài liệu JDBC 3.5 lưu ý rằng các cột phục vụ constructor entity phải được cung cấp; không thể lấy một `select` tùy ý rồi coi mọi field chưa có là đã được điền đầy đủ.
+With Spring Data JDBC, declared SQL queries must return the columns needed by the read path's mapper. The JDBC 3.5 documentation notes that columns required for entity constructors must be supplied; you cannot issue an arbitrary `select` and assume omitted fields are somehow populated.
 
-Nếu cần mô hình đọc có tên riêng, một custom `RowMapper` giúp thể hiện chính xác hợp đồng:
+If you need a read model with custom names, a custom `RowMapper` expresses the contract precisely:
 
 ```java
 import java.sql.ResultSet;
@@ -290,9 +290,9 @@ public final class CustomerLabelRowMapper
 }
 ```
 
-Ví dụ giả định `customer_id` khác null và tương thích kiểu `long`. Nếu cột có thể null, cần cách đọc giữ được trạng thái đó; `getLong` đơn thuần không đủ phân biệt SQL null với số không.
+The example assumes `customer_id` is non-null and compatible with `long`. If the column can be null, you need a read approach that preserves that state; plain `getLong` does not distinguish SQL null from zero.
 
-Phương thức repository JDBC:
+JDBC repository method:
 
 ```java
 import java.util.List;
@@ -312,22 +312,22 @@ import org.springframework.data.jdbc.repository.query.Query;
 List<CustomerLabel> loadJdbcLabels();
 ```
 
-`RowMapper` chủ động đọc column label rồi gọi constructor. Tên tham số constructor không cần khớp alias vì mã Java đã chỉ rõ từng phép lấy giá trị.
+`RowMapper` explicitly reads column labels and invokes the constructor. Constructor parameter names do not need to match aliases because Java code explicitly specifies each lookup.
 
-JDBC 3.5 hỗ trợ chỉ định `rowMapperClass` hoặc tham chiếu bean mapper qua `rowMapperRef`. Lớp ở ví dụ có constructor mặc định công khai do không khai báo constructor riêng. Khi dùng mapper tùy chỉnh, cũng cần lưu ý lifecycle callback/event không chạy theo đường mapping entity thông thường. Xem [JDBC 3.5 — Query Methods](https://docs.spring.io/spring-data/relational/reference/3.5/jdbc/query-methods.html).
+JDBC 3.5 supports specifying `rowMapperClass` or referencing a mapper bean via `rowMapperRef`. The example class has a public default constructor because no explicit constructor is declared. When using a custom mapper, also note that lifecycle callbacks/events do not run along the normal entity-mapping path. See [JDBC 3.5 — Query Methods](https://docs.spring.io/spring-data/relational/reference/3.5/jdbc/query-methods.html).
 
-Điểm cần ghi nhớ là query và mapper phải thay đổi cùng nhau. Đổi alias từ `display_name` sang `name` mà giữ nguyên lời đọc `rs.getString("display_name")` làm đứt hợp đồng.
+The key point to remember is that query and mapper must evolve together. Changing an alias from `display_name` to `name` while leaving `rs.getString("display_name")` intact breaks the contract.
 
-## 6. R2DBC: phân biệt derived DTO với DTO của @Query
+## 6. R2DBC: distinguishing derived DTOs from @Query DTOs
 
-Tài liệu R2DBC 3.5 nêu hai đường mapping khác nhau:
+The R2DBC 3.5 documentation highlights two distinct mapping paths:
 
-- Derived query dùng domain type làm cơ sở và DTO chỉ sử dụng property có trên domain.
-- Query khai báo bằng chuỗi với `@Query` map kết quả trực tiếp vào DTO; field mapping của domain type không được áp dụng như ở đường derived.
+- Derived queries use the domain type as their basis, and DTOs use only properties present on the domain.
+- String-based queries with `@Query` map results directly into the DTO; domain-type field mappings are not applied as they are on the derived path.
 
-Vì vậy, annotation `@Column` trên `Customer.fullName` không tự giải thích cách điền một DTO có property `displayName` khi DTO được map trực tiếp. Xem [R2DBC 3.5 — Result Mapping](https://docs.spring.io/spring-data/relational/reference/3.5/r2dbc/repositories.html#r2dbc.repositories.projections).
+Thus, a `@Column` annotation on `Customer.fullName` does not explain how to populate a DTO with a `displayName` property when the DTO is mapped directly. See [R2DBC 3.5 — Result Mapping](https://docs.spring.io/spring-data/relational/reference/3.5/r2dbc/repositories.html#r2dbc.repositories.projections).
 
-Có thể khai báo mapping trên chính DTO kết quả:
+You can declare mappings directly on the result DTO:
 
 ```java
 import org.springframework.data.relational.core.mapping.Column;
@@ -338,7 +338,7 @@ public record R2dbcCustomerLabel(
 }
 ```
 
-Query R2DBC trả đúng các tên cột đó:
+The R2DBC query returns those exact column names:
 
 ```java
 import org.springframework.data.r2dbc.repository.Query;
@@ -354,17 +354,17 @@ import reactor.core.publisher.Flux;
 Flux<R2dbcCustomerLabel> loadR2dbcLabels();
 ```
 
-Ví dụ dùng record và metadata mapping của DTO. Với class thông thường, cần constructor và metadata tham số thích hợp để tạo đối tượng.
+The example uses a record and DTO mapping metadata. With a regular class, appropriate constructor and parameter metadata are needed to instantiate objects.
 
-Naming strategy cũng ảnh hưởng tên cột được mong đợi nếu không khai báo rõ. R2DBC converter có quy ước tên và cho phép điều chỉnh bằng `NamingStrategy`; xem [R2DBC — Mapping](https://docs.spring.io/spring-data/relational/reference/r2dbc/mapping.html).
+The naming strategy also affects expected column names if not explicitly declared. The R2DBC converter has naming conventions and allows customization via `NamingStrategy`; see [R2DBC — Mapping](https://docs.spring.io/spring-data/relational/reference/r2dbc/mapping.html).
 
-Ở ví dụ này, `Flux` biểu diễn cách phân phối kết quả reactive. Nó không sửa alias sai hoặc tự đổi tên property đầu vào cho DTO.
+In this example, `Flux` represents reactive result delivery. It does not fix wrong aliases or rename input properties for the DTO.
 
-## 7. MongoDB: field lưu trữ và field đầu ra của pipeline
+## 7. MongoDB: stored fields vs. pipeline output fields
 
-### 7.1. Mapping domain với @Field
+### 7.1. Domain mapping with @Field
 
-Ví dụ MongoDB độc lập dùng ID chuỗi:
+Standalone MongoDB example using a string ID:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -382,7 +382,7 @@ public class CustomerDocument {
 }
 ```
 
-Document mẫu:
+Sample document:
 
 ```json
 {
@@ -391,11 +391,11 @@ Document mẫu:
 }
 ```
 
-Property Java là `fullName`; tên field BSON là `full_name`. `@Field` mô tả liên hệ đó. `@Id` ánh xạ định danh trong ví dụ với `_id`. Xem [MongoDB — Object Mapping](https://docs.spring.io/spring-data/mongodb/reference/mongodb/mapping/mapping.html).
+The Java property is `fullName`; the BSON field name is `full_name`. `@Field` describes that link. `@Id` maps the identifier in the example to `_id`. See [MongoDB — Object Mapping](https://docs.spring.io/spring-data/mongodb/reference/mongodb/mapping/mapping.html).
 
-### 7.2. Typed aggregation có kiểu nguồn và kiểu đích riêng
+### 7.2. Typed aggregation has separate source and target types
 
-DTO đầu ra:
+Output DTO:
 
 ```java
 public record MongoCustomerLabel(
@@ -404,7 +404,7 @@ public record MongoCustomerLabel(
 }
 ```
 
-Một typed aggregation có thể chọn và đổi tên field:
+A typed aggregation can select and rename fields:
 
 ```java
 import java.util.List;
@@ -426,9 +426,9 @@ List<MongoCustomerLabel> labels =
                 .getMappedResults();
 ```
 
-Typed aggregation biết kiểu nguồn để xử lý tham chiếu property theo mapping, gồm `@Field`. Pipeline chọn giá trị từ nguồn và tạo field đầu ra có tên phù hợp với DTO.
+Typed aggregation knows the source type to resolve property references according to its mapping, including `@Field`. The pipeline picks values from the source and produces output fields named to match the DTO.
 
-Hình dạng kết quả mong muốn:
+Expected result shape:
 
 ```json
 {
@@ -437,23 +437,23 @@ Hình dạng kết quả mong muốn:
 }
 ```
 
-Đây là ví dụ định hướng mapping, không phải kết quả thực thi đã đọc từ một MongoDB cụ thể.
+This is a mapping-oriented example, not execution output read from a live MongoDB instance.
 
-Ở đây, `@Field("full_name")` của domain giúp đọc nguồn; alias `displayName` do pipeline tạo giúp mô tả đầu ra. Hai việc xảy ra ở hai phía khác nhau của phép biến đổi.
+Here, the domain's `@Field("full_name")` helps read the source; the `displayName` alias produced by the pipeline describes the output. Both happen on opposite sides of the transformation.
 
-Sau một bước project đổi tên, các bước sau phải dùng field còn tồn tại hoặc alias đã tạo. Không tiếp tục tham chiếu field cũ đã bị loại khỏi pipeline. Xem [MongoDB — Aggregation Framework Support](https://docs.spring.io/spring-data/mongodb/reference/mongodb/aggregation-framework.html#mongo.aggregation.projection).
+After a project stage renames fields, subsequent stages must use remaining fields or newly created aliases. Do not keep referencing old fields excluded from the pipeline. See [MongoDB — Aggregation Framework Support](https://docs.spring.io/spring-data/mongodb/reference/mongodb/aggregation-framework.html#mongo.aggregation.projection).
 
-Nếu đổi ID MongoDB sang `ObjectId`, phải đánh giá lại kiểu của `customerId` hoặc khai báo chuyển đổi tương ứng. Chỉ đặt alias giống nhau không làm kiểu BSON biến thành mọi kiểu Java mong muốn.
+If changing the MongoDB ID to `ObjectId`, re-evaluate the type of `customerId` or declare a matching conversion. Simply assigning matching aliases does not turn a BSON type into any arbitrary Java type.
 
-## 8. Projection động thay kiểu kết quả, không tự sửa query
+## 8. Dynamic projections swap the result type, not the query itself
 
-Một query method có thể nhận kiểu projection:
+A query method can accept a projection type:
 
 ```java
 <T> List<T> findByActiveTrueOrderByIdAsc(Class<T> resultType);
 ```
 
-Với đường query hỗ trợ, bên gọi có thể chọn:
+With a supported query path, the caller can choose:
 
 ```java
 List<CustomerName> rows =
@@ -463,28 +463,28 @@ List<CustomerNameView> views =
         repository.findByActiveTrueOrderByIdAsc(CustomerNameView.class);
 ```
 
-Hai kiểu đều dựa trên `id` và `fullName` của domain. Cơ chế dynamic projection được mô tả tại [Commons — Dynamic Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projection.dynamic).
+Both types rely on the domain's `id` and `fullName`. The dynamic projection mechanism is described in [Commons — Dynamic Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projection.dynamic).
 
-Không thay bằng `CustomerLabel.class` rồi kỳ vọng framework tự biết `customerId` lấy từ `id`, `displayName` lấy từ `fullName` trong derived query. Các tên khác nhau vẫn cần một đường mapping có căn cứ.
+Do not substitute `CustomerLabel.class` and expect the framework to automatically know `customerId` comes from `id` and `displayName` comes from `fullName` in a derived query. Different names still require a grounded mapping path.
 
-Tương tự, truyền `Class<T>` không biến một native SQL cố định thành bộ query hợp lệ cho mọi DTO. Query, kiểu dữ liệu và mapper vẫn phải tương thích với kiểu đã chọn.
+Similarly, passing `Class<T>` does not turn a fixed native SQL query into a valid query for every DTO. The query, data types, and mapper must still be compatible with the chosen type.
 
-## 9. Ma trận lựa chọn cách ánh xạ
+## 9. Mapping strategy selection matrix
 
-| Đường đọc | Tên nào cần đối chiếu trước? | Cách xử lý khi muốn đổi tên đầu ra |
+| Read path | Which names to check first? | How to handle output renaming |
 |---|---|---|
-| Derived interface projection | Accessor với property domain | Giữ tên khớp hoặc chọn query/mapping rõ ràng |
-| Derived DTO projection | Tham số constructor với property domain | Không tự coi tên khác là từ đồng nghĩa |
-| JPA interface từ tuple | Alias kết quả với accessor | Đặt alias rõ cho từng biểu thức |
-| JPA JPQL `select new` | Thứ tự, kiểu đối số và constructor | Chọn biểu thức đúng vị trí |
-| JPA native DTO có mapping | Column label với `@ColumnResult`, rồi constructor | Khai báo result-set mapping khi cần |
-| JDBC custom RowMapper | Column label mà mã mapper đọc | Đổi query và mapper cùng nhau |
-| R2DBC @Query DTO | Kết quả row với metadata của DTO đích | Alias hoặc mapping trên DTO đích |
-| Mongo typed aggregation | Property nguồn, field pipeline và metadata kiểu đích | Dùng projection/alias ở pipeline phù hợp |
+| Derived interface projection | Accessors against domain properties | Keep names matching or choose an explicit query/mapping |
+| Derived DTO projection | Constructor parameters against domain properties | Do not assume different names are synonyms |
+| JPA interface from tuple | Result aliases against accessors | Assign explicit aliases to each expression |
+| JPA JPQL `select new` | Order, argument types, and constructor | Place expressions in the exact positions |
+| JPA native DTO with mapping | Column labels with `@ColumnResult`, then constructor | Declare result-set mapping when needed |
+| JDBC custom RowMapper | Column labels read by mapper code | Update query and mapper together |
+| R2DBC @Query DTO | Row results against target DTO metadata | Alias or map on the target DTO |
+| Mongo typed aggregation | Source properties, pipeline fields, and target type metadata | Use appropriate projection/aliases in the pipeline |
 
-Bảng mô tả các đường cụ thể, không phải danh sách bảo đảm cho mọi bản phát hành. Khi đổi store hoặc nâng phiên bản, cần đối chiếu reference và API của đúng bộ dependency thực tế.
+This table describes specific paths, not a guarantee matrix across all releases. When switching stores or upgrading versions, consult the reference docs and APIs of your actual dependency set.
 
-Các annotation cùng tên cũng có thể thuộc package khác nhau:
+Annotations with the same short name can also belong to different packages:
 
 ```text
 JPA Query:
@@ -500,43 +500,43 @@ MongoDB Query:
 org.springframework.data.mongodb.repository.Query
 ```
 
-Không dùng cùng một đoạn query cho các annotation này chỉ vì tên ngắn đều là `@Query`. Ngôn ngữ truy vấn và cơ chế mapping của chúng khác nhau.
+Do not use the same query string across these annotations just because their short names are all `@Query`. Their query languages and mapping mechanisms differ.
 
-## 10. Chẩn đoán kết quả thiếu hoặc sai dữ liệu
+## 10. Diagnosing missing or wrong result data
 
-Nên bắt đầu từ chính một hàng hoặc document mẫu, rồi lần theo đường ánh xạ.
+Start from a single sample row or document and trace it along the mapping path.
 
-1. Xác định domain type, kiểu kết quả và query đang dùng.
-2. Xem property nguồn cùng mapping cột/field lưu trữ.
-3. Xác định dữ liệu thực tế mà query xuất ra: tên, thứ tự, kiểu và null.
-4. Đối chiếu dữ liệu đó với tuple accessor, constructor hoặc mapper đích.
-5. Kiểm tra một giá trị cụ thể đến đúng vị trí trong kết quả Java.
+1. Identify the domain type, result type, and query in use.
+2. Inspect source properties and their column/field storage mappings.
+3. Determine the exact data emitted by the query: names, order, types, and nulls.
+4. Cross-check that data against the target tuple accessor, constructor, or mapper.
+5. Trace a concrete value to ensure it lands in the right Java field.
 
-Các tình huống hữu ích khi áp dụng:
+Useful scenarios when applying this:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Property `fullName` lưu thành `full_name` | Query đang dùng tên domain hay tên vật lý đúng ngữ cảnh |
-| Getter `getDisplayName()` trả null | Alias/mapping có thật sự cung cấp `displayName` không |
-| DTO đảo hai giá trị cùng kiểu | Thứ tự biểu thức hoặc lời gọi constructor có bị đảo không |
-| Join trả hai cột cùng tên `id` | Đặt alias riêng, tránh column label mơ hồ |
-| Giá trị là null | Phân biệt dữ liệu null thật với đầu vào projection bị thiếu |
-| Số đếm hoặc số tiền sai kiểu | Xem kiểu runtime và quy tắc chuyển đổi, không chỉ alias |
-| Native query đổi thứ tự cột | Mapping theo vị trí có còn khớp không |
-| Mongo project đổi tên field | Bước pipeline sau dùng tên nào |
-| Đổi DTO trong dynamic projection | Query cố định có còn cung cấp đủ dữ liệu không |
-| Nâng phiên bản provider/driver | Column label và conversion có thay đổi không |
+| Property `fullName` stored as `full_name` | Whether the query uses domain or physical names as appropriate for context |
+| Getter `getDisplayName()` returns null | Whether alias/mapping actually provides `displayName` |
+| DTO swaps two values of the same type | Whether expression order or constructor call is swapped |
+| Join returns two columns both named `id` | Assign distinct aliases, avoid ambiguous column labels |
+| Value is null | Distinguish genuinely null data from a missing projection input |
+| Count or monetary amount has wrong type | Inspect runtime types and conversion rules, not just aliases |
+| Native query changes column order | Whether positional mapping still aligns |
+| Mongo project renames a field | Which names subsequent pipeline stages reference |
+| Swapping DTO in a dynamic projection | Whether a fixed query still supplies enough data |
+| Upgrading provider/driver version | Whether column labels and conversions changed |
 
-Nếu accessor trả `Optional.empty()`, chưa đủ để kết luận dữ liệu nguồn là null. Một tên đầu ra không được map đúng có thể tạo cùng triệu chứng ở một số đường xử lý.
+If an accessor returns `Optional.empty()`, that is not enough to conclude the source data is null. An unmapped output name can produce the exact same symptom on some processing paths.
 
-Với join, nên chọn tên riêng như `customer_id` và `order_id` thay cho kết quả có nhiều cột `id` không phân biệt được. Với constructor, dùng dữ liệu mẫu có giá trị khác nhau để phát hiện lỗi đảo vị trí.
+With joins, pick distinct names such as `customer_id` and `order_id` rather than a result with multiple indistinguishable `id` columns. For constructors, use test samples with distinct values to expose positional swaps.
 
-Những tình huống trên là nội dung thực hành cho ứng dụng đích; chúng không mô tả một bộ kiểm chứng đã được chạy cho dự án này.
+These scenarios are practice guidance for target applications; they do not describe a test suite run in this project.
 
-## 11. Giữ hợp đồng tên khi thay đổi mô hình đọc
+## 11. Preserving name contracts when evolving read models
 
-Một lần đổi tên có thể tác động đến nhiều vị trí: property domain, mapping lưu trữ, query khai báo, alias và DTO. Không phải vị trí nào cũng phải đổi cùng một tên, nhưng mối liên hệ giữa chúng phải tiếp tục rõ ràng.
+A single rename can affect multiple places: domain properties, storage mappings, declared queries, aliases, and DTOs. Not every place must adopt the exact same name, yet the relationship between them must remain explicit.
 
-Với màn hình cần `customerId` và `displayName`, có thể chọn DTO giữ tên domain rồi ánh xạ ở service, hoặc chọn query tạo đúng tên đầu ra. Lựa chọn phụ thuộc mức tái sử dụng, khả năng của store và chi phí duy trì mapping.
+For a screen needing `customerId` and `displayName`, you can either pick a DTO keeping domain names and map in the service, or write a query producing the exact output names. The choice depends on reuse level, store capabilities, and mapping maintenance cost.
 
-Thiết kế có thể bảo trì là thiết kế giải thích được mỗi giá trị đi từ đâu đến đâu. Alias chỉ là một mắt xích; đúng tên, đúng kiểu, đúng vị trí và đúng đường thực thi cùng tạo nên kết quả projection đáng tin cậy.
+A maintainable design can explain where every value comes from and where it goes. Aliases are only one link in the chain; right names, right types, right positions, and right execution paths together yield reliable projection results.

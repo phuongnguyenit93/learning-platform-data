@@ -1,12 +1,12 @@
-# Lựa chọn đường dẫn tường minh và tiền tố thuộc tính để tránh trùng khóa
+# Choosing Explicit Paths and Property Prefixes to Avoid Key Collisions
 
-Spring Cloud Vault đưa dữ liệu từ Vault vào Spring `Environment` dưới dạng các `PropertySource`. Khi một ứng dụng lấy cấu hình từ nhiều context Vault, các context có thể chứa những tên khóa giống nhau như `username`, `password`, `url` hoặc `token`. Nếu đưa chúng vào `Environment` mà không phân biệt tên, các giá trị có thể shadow nhau theo thứ tự ưu tiên và ứng dụng khó xác định nguồn thực sự của từng thuộc tính.
+Spring Cloud Vault places data from Vault into the Spring `Environment` as `PropertySource` instances. When an application reads configuration from multiple Vault contexts, those contexts may contain identical key names such as `username`, `password`, `url`, or `token`. If they are added to the `Environment` without distinguishing their names, values can shadow one another according to precedence order, making it hard for the application to determine the true source of each property.
 
-Hai công cụ giúp kiểm soát việc này là **contextual location** để chọn chính xác đường dẫn cần đọc và **query parameter `prefix`** để đổi tên thuộc tính khi đưa vào `Environment`. Kết hợp cả hai giúp một ứng dụng đọc nhiều context Vault mà vẫn giữ được ranh giới tên khóa rõ ràng.
+Two tools help control this: **contextual locations** to choose the exact path to read, and the **`prefix` query parameter** to rename properties when bringing them into the `Environment`. Combining both allows an application to read multiple Vault contexts while keeping clear key-name boundaries.
 
-## 1. Từ Vault context tới Spring PropertySource
+## 1. From Vault Context to Spring PropertySource
 
-Vault Key-Value (KV) backend lưu dữ liệu theo context path. Mỗi context có thể chứa nhiều cặp key-value. Ví dụ:
+The Vault Key-Value (KV) backend stores data by context path. Each context can contain multiple key-value pairs. For example:
 
 ```text
 secret/apps/billing/database
@@ -20,32 +20,32 @@ secret/apps/billing/payment
   url      = https://payments.internal.example
 ```
 
-Hai context có cùng các tên khóa `username`, `password` và `url`, nhưng chúng đại diện cho hai mục đích khác nhau. Nếu cả hai được đưa vào Spring Environment mà giữ nguyên tên thuộc tính, hai nguồn sẽ cùng khai báo `username`, `password` và `url`. Kết quả phân giải phụ thuộc thứ tự ưu tiên property source; một nguồn có thể che khuất giá trị từ nguồn còn lại.
+Both contexts share the same key names `username`, `password`, and `url`, yet represent two different purposes. If both are added to the Spring Environment with their original property names, two sources will declare `username`, `password`, and `url`. Resolution depends on property source precedence; one source may mask values from the other.
 
-Spring Cloud Vault tạo một `PropertySource` cho mỗi location/context được mount. Vì vậy, đường dẫn chọn context và tên thuộc tính xuất ra Environment là hai vấn đề riêng:
+Spring Cloud Vault creates one `PropertySource` for each mounted location/context. Therefore, the path selecting the context and the property names exposed to the Environment are two separate concerns:
 
-- **Context path** xác định Vault sẽ đọc dữ liệu ở đâu.
-- **Property prefix** xác định các key từ context đó xuất hiện dưới tên nào trong Spring Environment.
+- **Context path** determines where Vault reads the data from.
+- **Property prefix** determines what names keys from that context appear under in the Spring Environment.
 
-## 2. Location mặc định và contextual location
+## 2. Default Location and Contextual Location
 
-Spring Cloud Vault hỗ trợ hai dạng Config Data location:
+Spring Cloud Vault supports two forms of Config Data locations:
 
-| Dạng | Ý nghĩa |
+| Form | Meaning |
 | --- | --- |
-| `vault://` | Location mặc định; mount các secret backend được bật và áp dụng cách tính context mặc định |
-| `vault:///<context-path>` | Contextual location; mount một context path được chỉ định tường minh |
+| `vault://` | Default location; mounts enabled secret backends and applies default context resolution |
+| `vault:///<context-path>` | Contextual location; mounts an explicitly specified context path |
 
-Với location mặc định, KV backend thường lấy context theo tên ứng dụng và profile. Ví dụ, với backend mount `secret` và application name `billing-api`, các context thường gặp là:
+With the default location, the KV backend usually derives contexts from the application name and profile. For example, with backend mount `secret` and application name `billing-api`, common contexts are:
 
 ```text
 secret/billing-api
 secret/billing-api/prod
 ```
 
-Tên backend, application name, default context và profile có thể được cấu hình. Location mặc định tiện khi ứng dụng tuân theo quy ước đường dẫn chung. Nhưng khi cần đọc các context chuyên biệt hoặc nhiều vùng dữ liệu có cùng key names, contextual location cho phép khai báo chính xác nguồn cần lấy.
+The backend name, application name, default context, and profiles can be configured. The default location is convenient when applications follow a shared path convention. However, when reading specialized contexts or multiple data areas with identical key names, contextual locations let you declare the exact sources to fetch.
 
-Ví dụ dùng hai context tường minh:
+Example using two explicit contexts:
 
 ```yaml
 spring:
@@ -55,15 +55,15 @@ spring:
       - "vault:///apps/billing/payment"
 ```
 
-Các location được mount riêng thành các property source. Đường dẫn trong ví dụ là context path được cấu hình cho Vault KV backend; mount path của backend và phiên bản KV phải được thiết lập phù hợp trong ứng dụng. Không nhầm contextual location với URL REST đầy đủ của Vault.
+The locations are mounted separately as property sources. The paths in the example are context paths configured for the Vault KV backend; the backend mount path and KV version must be configured appropriately in the application. Do not confuse a contextual location with Vault's full REST URL.
 
-Khi dùng contextual location, ứng dụng kiểm soát trực tiếp các context được import. Nếu muốn lấy thêm context mặc định, có thể kết hợp location tường minh với `vault://`; khi đó phải chủ động xem xét thứ tự import và thứ tự ưu tiên property source.
+When using contextual locations, the application directly controls which contexts are imported. If you also want to load default contexts, you can combine explicit locations with `vault://`; in that case, you must actively review the import order and property source precedence.
 
-## 3. Dùng prefix để tránh trùng tên thuộc tính
+## 3. Using Prefixes to Avoid Property Name Collisions
 
-Spring Cloud Vault cho phép thêm query parameter `prefix` vào từng location. Prefix được thêm nguyên văn vào trước mọi property name mà Vault trả về. Nếu muốn có dấu chấm ngăn cách giữa prefix và key gốc, hãy đặt dấu chấm ở cuối prefix.
+Spring Cloud Vault allows appending a `prefix` query parameter to each location. The prefix is prepended verbatim to every property name returned by Vault. If you want a dot separator between the prefix and the original key, include the trailing dot at the end of the prefix.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -73,9 +73,9 @@ spring:
       - "vault:///apps/billing/payment?prefix=billing.payment."
 ```
 
-Với dữ liệu Vault ở trên, các property name được đưa vào Spring Environment sẽ là:
+With the Vault data above, the property names added to the Spring Environment will be:
 
-| Context Vault | Key gốc | Key sau prefix |
+| Vault Context | Original Key | Prefixed Key |
 | --- | --- | --- |
 | `apps/billing/database` | `username` | `billing.db.username` |
 | `apps/billing/database` | `password` | `billing.db.password` |
@@ -84,23 +84,23 @@ Với dữ liệu Vault ở trên, các property name được đưa vào Spring
 | `apps/billing/payment` | `password` | `billing.payment.password` |
 | `apps/billing/payment` | `url` | `billing.payment.url` |
 
-Nhờ vậy, hai context vẫn có thể dùng các tên key đơn giản trong Vault nhưng không còn đụng tên nhau trong Spring Environment.
+This lets both contexts keep simple key names in Vault while avoiding name collisions in the Spring Environment.
 
-### Vì sao dấu chấm cuối prefix quan trọng?
+### Why Does the Trailing Dot Matter?
 
-Prefix được nối trực tiếp vào key, không tự thêm dấu phân cách. Ví dụ:
+The prefix is concatenated directly onto the key without automatically inserting a separator. For example:
 
-| Location prefix | Key trong Vault | Property name tạo ra |
+| Location prefix | Key in Vault | Resulting property name |
 | --- | --- | --- |
 | `billing.db.` | `username` | `billing.db.username` |
 | `billing.db` | `username` | `billing.dbusername` |
 | `billing_` | `username` | `billing_username` |
 
-Vì thế, nếu quy ước thuộc tính dùng dấu chấm, hãy ghi rõ dấu chấm cuối prefix. Prefix không tự động chuyển key thành nested object; nó chỉ thay đổi tên property theo phép nối chuỗi.
+Therefore, if your property convention uses dots, explicitly include the trailing dot in the prefix. A prefix does not automatically turn keys into nested objects; it simply changes property names via string concatenation.
 
-## 4. Tham chiếu các thuộc tính đã được prefix
+## 4. Referencing Prefixed Properties
 
-Sau khi import, ứng dụng có thể dùng tên đầy đủ để bind cấu hình:
+After importing, the application can use the full names to bind configuration:
 
 ```yaml
 spring:
@@ -116,7 +116,7 @@ payments:
     url: ${billing.payment.url}
 ```
 
-Hoặc bind trực tiếp vào hai nhóm `@ConfigurationProperties`:
+Or bind directly into two `@ConfigurationProperties` groups:
 
 ```java
 @ConfigurationProperties(prefix = "billing.db")
@@ -136,11 +136,11 @@ public record PaymentGatewayProperties(
 }
 ```
 
-Đăng ký các record bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`. Nên dùng validation cho các giá trị bắt buộc và tránh log object có chứa password/token.
+Register the records using `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`. Use validation for required values and avoid logging objects containing passwords or tokens.
 
-## 5. Tổ chức đường dẫn Vault theo ứng dụng và mục đích
+## 5. Organizing Vault Paths by Application and Purpose
 
-Một cấu trúc path dễ quản trị thường thể hiện môi trường, ứng dụng và mục đích sử dụng. Ví dụ:
+A manageable path structure typically reflects the environment, application, and purpose. For example:
 
 ```text
 secret/
@@ -151,7 +151,7 @@ secret/
         └── messaging/
 ```
 
-Ứng dụng có thể import riêng từng context:
+The application can import each context individually:
 
 ```yaml
 spring:
@@ -162,15 +162,15 @@ spring:
       - "vault:///platform/billing/messaging?prefix=billing.messaging."
 ```
 
-Mỗi context chứa các key liên quan tới một tích hợp. Cách tổ chức này hỗ trợ policy Vault cấp quyền theo path, tách vòng đời credential và audit truy cập. Tên path cần thống nhất với mount và policy thực tế của Vault.
+Each context holds keys related to one integration. This organization supports Vault policies granting permissions per path, separates credential lifecycles, and aids access auditing. Path names must align with the actual Vault mount and policies.
 
-Không nên gom mọi secret của tổ chức vào một context `application` dùng chung nếu các ứng dụng không cần cùng quyền đọc. Tách path theo ứng dụng hoặc chức năng giúp giới hạn phạm vi khi một token hoặc service account bị lộ.
+Do not lump all organizational secrets into a shared `application` context if applications do not need the same read permissions. Separating paths by application or function limits the blast radius if a token or service account is compromised.
 
-## 6. Kết hợp profile với đường dẫn tường minh
+## 6. Combining Profiles with Explicit Paths
 
-Location mặc định có thể tự tạo context theo active profile, ví dụ `secret/billing-api/prod`. Với contextual location, đường dẫn được chỉ định tường minh; không nên giả định Spring Cloud Vault tự nối thêm profile vào path đó.
+The default location can automatically generate contexts by active profile, such as `secret/billing-api/prod`. With a contextual location, the path is specified explicitly; do not assume Spring Cloud Vault automatically appends the profile to that path.
 
-Có thể đặt location riêng trong tài liệu profile-specific:
+You can place dedicated locations inside profile-specific documents:
 
 ```yaml
 # application.yml
@@ -189,15 +189,15 @@ spring:
       - "vault:///platform/billing/prod/payment?prefix=billing.payment."
 ```
 
-Khi profile `prod` hoạt động, ứng dụng nạp context chung cùng các location dành riêng cho production. Với profile `dev`, có thể khai báo các context khác trong `application-dev.yml`. Cách này làm rõ nguồn secret của từng môi trường thay vì phụ thuộc vào quy tắc ghép path ngầm định.
+When the `prod` profile is active, the application loads the shared context together with the production-specific locations. For the `dev` profile, different contexts can be declared in `application-dev.yml`. This makes each environment's secret sources explicit instead of relying on implicit path-concatenation rules.
 
-Khi có nhiều profile hoặc nhiều import, hãy kiểm tra thứ tự Config Data và property source thực tế. Một profile hoặc location được nạp sau có thể có ưu tiên khác; không nên để hai context cùng cung cấp một property name nếu chưa định nghĩa rõ nguồn nào được phép thắng.
+When there are multiple profiles or multiple imports, check the actual Config Data order and property sources. A profile or location loaded later may have different precedence; avoid letting two contexts provide the same property name unless you have clearly defined which source is allowed to win.
 
-## 7. Thứ tự ưu tiên giữa các Vault PropertySource
+## 7. Precedence Between Vault PropertySources
 
-Mỗi contextual location được mount thành một `PropertySource` riêng. Có thể kết hợp nhiều Vault location với nhau hoặc với các hệ thống cấu hình khác trong `spring.config.import`. Thứ tự location và thứ tự Config Data ảnh hưởng đến việc nguồn nào thắng khi hai nguồn vẫn khai báo cùng một property name.
+Each contextual location is mounted as a separate `PropertySource`. Multiple Vault locations can be combined with one another or with other configuration systems in `spring.config.import`. Location order and Config Data order affect which source wins if two sources still declare the same property name.
 
-Ví dụ không có prefix:
+Example without prefixes:
 
 ```yaml
 spring:
@@ -207,27 +207,27 @@ spring:
       - "vault:///platform/billing/legacy"
 ```
 
-Nếu cả hai context có `username`, ứng dụng sẽ phải dựa vào thứ tự property source để phân giải. Điều này dễ gây shadowing và khó bảo trì. Cách tốt hơn là:
+If both contexts contain `username`, the application will have to rely on property source precedence to resolve it. This easily causes shadowing and becomes difficult to maintain. Better practices are:
 
-- Dùng prefix khác nhau khi hai giá trị cùng tồn tại và có ý nghĩa riêng.
-- Chỉ giữ cùng tên khi chủ đích là override một giá trị theo thứ tự ưu tiên.
-- Dùng một nguồn authoritative cho mỗi thuộc tính nếu không cần override.
-- Kiểm tra `Environment` thực tế thay vì suy luận từ thứ tự dòng YAML.
+- Use distinct prefixes when two values coexist and have distinct meanings.
+- Keep the same name only when intentionally overriding a value by precedence order.
+- Use a single authoritative source per property if no override is needed.
+- Inspect the actual `Environment` instead of inferring from YAML line order.
 
-Prefix giải quyết trùng tên trong Environment; nó không thay thế phân quyền Vault. Một client vẫn cần token có policy chỉ cho phép đọc những context mà ứng dụng được cấp quyền.
+Prefixes solve name collisions in the Environment; they do not replace Vault authorization. A client still needs a token with policies allowing reads only on the contexts granted to that application.
 
-## 8. KV v1, KV v2 và đường dẫn API
+## 8. KV v1, KV v2, and API Paths
 
-Vault KV có hai phiên bản phổ biến:
+Vault KV has two common versions:
 
-| Phiên bản | Đặc điểm |
+| Version | Characteristics |
 | --- | --- |
-| KV v1 | API đọc/ghi trực tiếp tại context path, không có lớp versioned data |
-| KV v2 | Có versioning; API sử dụng segment `data/` và response có cấu trúc bọc dữ liệu |
+| KV v1 | Read/write API directly at the context path, no versioned data layer |
+| KV v2 | Has versioning; API uses a `data/` segment and responses wrap data in a nested structure |
 
-Spring Cloud Vault cần biết phiên bản backend để gọi đúng API. Với KV v2, thư viện xử lý segment API `data/` theo cấu hình backend version. Contextual location biểu diễn context cần đọc; không nên tự thêm `data/` chỉ vì thấy segment đó trong URL HTTP của Vault, nếu không sẽ có nguy cơ tạo path sai hoặc lặp segment.
+Spring Cloud Vault needs to know the backend version to call the right API. For KV v2, the library handles the `data/` API segment based on the backend version configuration. A contextual location represents the context to read; do not manually add `data/` just because you see that segment in Vault's HTTP URL, or you risk creating wrong paths or duplicating the segment.
 
-Ví dụ cấu hình backend KV:
+Example KV backend configuration:
 
 ```yaml
 spring:
@@ -239,11 +239,11 @@ spring:
         backend-version: 2
 ```
 
-Tên thuộc tính cấu hình có thể khác giữa các release train cũ và mới. Hãy dùng metadata/configuration properties của đúng phiên bản Spring Cloud Vault đang triển khai và bảo đảm mount `secret` thực sự được bật ở KV v2.
+Configuration property names may differ between older and newer release trains. Use the configuration properties metadata of the exact Spring Cloud Vault version you deploy and ensure the `secret` mount is actually enabled as KV v2.
 
-## 9. Xử lý optional location và context không tồn tại
+## 9. Handling Optional Locations and Non-Existent Contexts
 
-Một Vault Config Data location mặc định là bắt buộc. Có thể thêm `optional:` nếu muốn ứng dụng tiếp tục khi Vault integration bị tắt theo cấu hình:
+A Vault Config Data location is mandatory by default. You can add `optional:` if you want the application to continue when Vault integration is disabled by configuration:
 
 ```yaml
 spring:
@@ -252,13 +252,13 @@ spring:
       - "optional:vault:///platform/billing/extra?prefix=billing.extra."
 ```
 
-Lưu ý: context path không tồn tại và trả HTTP 404 có thể được bỏ qua theo cơ chế Config Data ngay cả khi location không có tiền tố `optional:`. Nếu muốn fail-fast khi path bắt buộc bị thiếu, cần xem xét cấu hình Vault Client Fail Fast của phiên bản đang dùng.
+Note: a context path that does not exist and returns HTTP 404 may be skipped by the Config Data mechanism even when the location lacks the `optional:` prefix. If you want fail-fast behavior when a required path is missing, review the Vault Client Fail Fast configuration for the version in use.
 
-Không dùng optional cho một secret thiết yếu như database password nếu ứng dụng không thể hoạt động an toàn khi thiếu giá trị. Với các path bắt buộc, kiểm thử cả trường hợp path tồn tại, path sai tên, token không đủ policy và Vault không khả dụng.
+Do not use optional for an essential secret such as a database password if the application cannot operate safely without it. For mandatory paths, test cases where the path exists, the path name is wrong, the token lacks policy permissions, and Vault is unavailable.
 
-## 10. Kiểm tra kết quả trong Spring Environment
+## 10. Verifying Results in the Spring Environment
 
-Sau khi cấu hình import, cần xác minh tên property đã được prefix đúng. Có thể kiểm tra trong code:
+After configuring imports, verify that property names were prefixed properly. You can check in code:
 
 ```java
 @Component
@@ -284,62 +284,62 @@ public class VaultPropertyCheck {
 }
 ```
 
-Kiểm tra sự hiện diện của key mà không in giá trị bí mật. Nếu dùng Actuator `env` hoặc `configprops`, chỉ bật trong môi trường quản trị được bảo vệ và kiểm tra masking trước khi truy vấn.
+Check key presence without printing secret values. If using Actuator `env` or `configprops`, enable them only in protected administrative environments and verify masking before querying.
 
-Khi kiểm thử, nên tạo hai context có cùng tên key nhưng giá trị thử nghiệm khác nhau. Xác nhận:
+During testing, create two contexts with the same key name but different test values. Confirm:
 
-1. Cả hai location đều được mount thành property source.
-2. Prefix tạo ra đúng property name, kể cả dấu chấm cuối.
-3. Placeholder hoặc `@ConfigurationProperties` đọc đúng context.
-4. Không có property source khác ghi đè ngoài ý muốn.
-5. Token chỉ đọc được path cần thiết theo Vault policy.
+1. Both locations are mounted as property sources.
+2. The prefix produces the exact property name, including the trailing dot.
+3. Placeholders or `@ConfigurationProperties` read from the intended context.
+4. No other property source overrides the values unexpectedly.
+5. The token can only read the required paths per the Vault policy.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 | --- | --- |
-| Property không xuất hiện | Sai context path, sai mount, token không có quyền hoặc backend KV chưa bật |
-| Hai secret cùng tên bị ghi đè | Không dùng prefix hoặc prefix giống nhau |
-| Property name bị dính chữ | Prefix thiếu dấu phân cách cuối, ví dụ `billingdb.username` |
-| KV v2 trả 404 | Sai mount/backend version hoặc nhầm context path với API path có `data/` |
-| Ứng dụng đọc nhầm secret | Import order hoặc property source khác đang shadow key |
-| Profile không lấy đúng path | Contextual location không tự ghép profile; cần khai báo path theo profile |
-| Startup bỏ qua path bắt buộc | Context 404 bị skip hoặc location được đánh dấu optional; cần cấu hình fail-fast và kiểm tra log |
+| Property does not appear | Wrong context path, wrong mount, token lacks permission, or KV backend not enabled |
+| Two secrets with the same name overwrite each other | Missing prefix or identical prefixes |
+| Property name runs together without separator | Prefix missing trailing separator, e.g., `billingdb.username` |
+| KV v2 returns 404 | Wrong mount/backend version or confusing context path with API path containing `data/` |
+| App reads the wrong secret | Import order or another property source is shadowing the key |
+| Profile does not load the right path | Contextual location does not auto-append profile; declare profile-specific paths |
+| Startup skips a required path | 404 context skipped or location marked optional; configure fail-fast and check logs |
 
-Khi debug, xác định lần lượt: Vault mount có tồn tại không, context path có đúng không, token có quyền đọc không, Spring Cloud Vault có tạo property source không, prefix có được áp dụng đúng không và giá trị cuối cùng có bị nguồn khác ghi đè không.
+When debugging, verify step by step: does the Vault mount exist, is the context path correct, does the token have read permission, did Spring Cloud Vault create the property source, was the prefix applied properly, and is the final value overridden by another source.
 
-## 12. Bảo mật và quản trị prefix/path
+## 12. Security and Prefix/Path Governance
 
-Đường dẫn tường minh và prefix giúp tránh nhầm lẫn thuộc tính, nhưng không phải cơ chế bảo mật độc lập. Hãy kết hợp với các nguyên tắc:
+Explicit paths and prefixes prevent property confusion, but they are not a standalone security mechanism. Combine them with these principles:
 
-- Dùng AppRole, Kubernetes auth hoặc workload identity phù hợp; tránh token root hoặc token dài hạn dùng chung.
-- Cấp policy chỉ đọc đúng path mà ứng dụng cần.
-- Tách path theo ứng dụng, môi trường và mục đích sử dụng.
-- Dùng TLS và xác minh certificate khi kết nối Vault.
-- Không log giá trị secret, token hoặc toàn bộ `Environment`.
-- Theo dõi audit device của Vault và rotation/renewal của token, lease.
-- Review thay đổi path, prefix và policy cùng nhau để tránh vô tình mở rộng quyền đọc.
+- Use AppRole, Kubernetes auth, or an appropriate workload identity; avoid root tokens or shared long-lived tokens.
+- Grant policies allowing reads only on the paths the application requires.
+- Separate paths by application, environment, and purpose.
+- Use TLS and verify certificates when connecting to Vault.
+- Never log secret values, tokens, or the entire `Environment`.
+- Monitor Vault audit devices and token/lease rotation and renewal.
+- Review path, prefix, and policy changes together to avoid accidentally broadening read permissions.
 
-Tên prefix nên phản ánh miền nghiệp vụ hoặc nguồn dữ liệu, chẳng hạn `billing.db.`, `billing.payment.` hoặc `billing.messaging.`. Tránh prefix quá chung như `config.` nếu nhiều hệ thống cùng import, vì vẫn có thể xảy ra va chạm với property source khác.
+Prefix names should reflect the business domain or data source, such as `billing.db.`, `billing.payment.`, or `billing.messaging.`. Avoid overly generic prefixes like `config.` when multiple systems import configuration, as collisions with other property sources can still occur.
 
-## 13. Checklist thiết kế Vault location
+## 13. Vault Location Design Checklist
 
-- [ ] Xác định backend mount và phiên bản KV v1/v2.
-- [ ] Chọn `vault://` mặc định hay contextual location cho từng context.
-- [ ] Ghi rõ context path theo ứng dụng, profile và mục đích.
-- [ ] Dùng `prefix` khác nhau khi các context có cùng key names.
-- [ ] Đặt dấu chấm cuối prefix nếu muốn property dạng `prefix.key`.
-- [ ] Kiểm tra thứ tự import và property source precedence.
-- [ ] Không tự thêm `data/` vào contextual path nếu thư viện đã xử lý KV v2 API mapping.
-- [ ] Quyết định location nào bắt buộc và location nào có thể optional.
-- [ ] Kiểm tra Vault policy chỉ cấp quyền đọc path cần thiết.
-- [ ] Xác minh tên property trong Environment mà không in giá trị secret.
-- [ ] Kiểm thử path sai, token thiếu quyền, profile khác và key trùng.
+- [ ] Identified the backend mount and KV v1/v2 version.
+- [ ] Chosen default `vault://` or contextual locations for each context.
+- [ ] Documented context paths by application, profile, and purpose.
+- [ ] Used distinct `prefix` values when contexts share key names.
+- [ ] Included a trailing dot on prefixes when `prefix.key` property format is desired.
+- [ ] Checked import order and property source precedence.
+- [ ] Avoided manually adding `data/` to contextual paths when the library handles KV v2 API mapping.
+- [ ] Decided which locations are mandatory and which can be optional.
+- [ ] Verified Vault policies only grant read permissions on required paths.
+- [ ] Verified property names in the Environment without printing secret values.
+- [ ] Tested invalid paths, insufficient token permissions, different profiles, and duplicate keys.
 
-## 14. Tham khảo tài liệu chính thức
+## 14. Official Documentation References
 
-- [Spring Cloud Vault — Config Data API](https://docs.spring.io/spring-cloud-vault/reference/config-data.html): default/contextual locations, import order và `prefix` query parameter.
-- [Spring Cloud Vault — Secret Backends](https://docs.spring.io/spring-cloud-vault/reference/secret-backends.html): KV backend, application/profile context và cấu hình KV v1/v2.
-- [Spring Vault — Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html): cách Vault property được đưa vào Spring `Environment`.
+- [Spring Cloud Vault — Config Data API](https://docs.spring.io/spring-cloud-vault/reference/config-data.html): default/contextual locations, import order, and the `prefix` query parameter.
+- [Spring Cloud Vault — Secret Backends](https://docs.spring.io/spring-cloud-vault/reference/secret-backends.html): KV backend, application/profile contexts, and KV v1/v2 configuration.
+- [Spring Vault — Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html): how Vault properties are exposed to the Spring `Environment`.
 
-Đường dẫn tường minh cho biết ứng dụng cần đọc secret ở context nào; prefix cho biết các key của context đó được đặt tên ra sao trong Spring Environment. Dùng hai cơ chế cùng với thứ tự import và Vault policy rõ ràng sẽ tránh shadowing, giúp mỗi nhóm thuộc tính có tên ổn định và giữ được ranh giới truy cập theo ứng dụng.
+Explicit paths tell the application which context to read secrets from; prefixes control how keys from that context are named in the Spring Environment. Using both mechanisms alongside clear import ordering and Vault policies prevents shadowing, keeps every property group stably named, and preserves per-application access boundaries.

@@ -1,36 +1,36 @@
-# Thêm observability API khi cần tùy biến
+# Adding Observability API When Customization Is Needed
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Bật quan sát** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, mục tiêu là giúp bạn dùng Spring Modulith để quan sát tương tác giữa các application module của ứng dụng Spring Boot, đồng thời giữ rõ ranh giới giữa phần instrument do framework cung cấp và phần tùy biến do ứng dụng chịu trách nhiệm.
+In the **Enable Observability** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module, the goal is to help you use Spring Modulith to observe interactions between application modules in a Spring Boot application while keeping a clear boundary between framework-provided instrumentation and application-owned customization.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `spring-modulith-observability-api`, `spring-modulith-observability-core` và `spring-modulith-starter-insight`.
-2. Biết **khi nào phải đưa observability API vào compile classpath**, và khi nào chỉ cần runtime instrumentation.
-3. Tùy biến **metric cho sự kiện nghiệp vụ** với `ModulithEventMetricsCustomizer` và hiểu điểm đặt của `ModulithEventMetrics`.
-4. Tùy biến tên và các key-value của **module observation** bằng `ModulithObservationConvention`.
-5. Phân biệt metric tags, trace attributes, correlation IDs và context propagation; chọn cardinality phù hợp.
-6. Xác minh cấu hình bằng dependency tree, kiểm thử tạo event và dữ liệu quan sát thực tế, tránh khẳng định vượt quá tín hiệu đã thu thập.
+1. Explain the roles of `spring-modulith-observability-api`, `spring-modulith-observability-core`, and `spring-modulith-starter-insight`.
+2. Know **when the observability API must be placed on the compile classpath**, and when runtime instrumentation alone suffices.
+3. Customize **metrics for business events** using `ModulithEventMetricsCustomizer` and understand the role of `ModulithEventMetrics`.
+4. Customize the name and key-values of **module observations** using `ModulithObservationConvention`.
+5. Distinguish metric tags, trace attributes, correlation IDs, and context propagation; choose appropriate cardinality.
+6. Verify configuration via the dependency tree, event-generation tests, and actual telemetry data, avoiding claims beyond the collected signals.
 
-> **Phạm vi phiên bản:** Các ví dụ dùng tên artifact và API có trong Spring Modulith **2.2.x**, với dependency được quản lý bằng BOM tương thích với Spring Boot của dự án. Một số dòng phiên bản cũ dùng tên artifact khác, chẳng hạn `spring-modulith-observability` thay vì tách `-core` và `-api`. Hãy kiểm tra tài liệu đúng phiên bản triển khai trước khi sao chép dependency.
+> **Version scope:** Examples use artifact names and APIs available in Spring Modulith **2.2.x**, with dependencies managed by a BOM compatible with the project's Spring Boot version. Some older release lines use different artifact names, such as `spring-modulith-observability` instead of splitting `-core` and `-api`. Check the documentation for your exact target version before copying dependencies.
 
-## 1. “Bật quan sát” và “tùy biến quan sát” là hai nhu cầu khác nhau
+## 1. "Enabling Observability" and "Customizing Observability" Are Different Needs
 
-Giả sử ứng dụng bán hàng có bốn application module:
+Suppose a retail application has four application modules:
 
-- **orders:** tạo đơn và phát `OrderSubmitted`;
-- **inventory:** giữ số lượng hàng cần bán;
-- **payments:** ghi nhận kết quả thanh toán;
-- **shipping:** chuẩn bị giao hàng khi thỏa điều kiện.
+- **orders:** creates orders and publishes `OrderSubmitted`;
+- **inventory:** reserves stock quantities to sell;
+- **payments:** records payment outcomes;
+- **shipping:** prepares fulfillment when conditions are met.
 
-Nhóm phát triển muốn biết một yêu cầu xử lý đơn đi qua những module nào, ở mỗi ranh giới mất bao lâu và bao nhiêu sự kiện được phát. Spring Modulith có thể instrument những Spring component thuộc API của application module, tạo Micrometer observations/spans và phát metric dành cho application events.
+The development team wants to know which modules an order-processing request traverses, how long each boundary crossing takes, and how many events are published. Spring Modulith can instrument Spring components in an application module's API, create Micrometer observations/spans, and emit metrics for application events.
 
-**Nhu cầu mặc định:** bật observability để có dấu vết và metric do framework cung cấp. Không cần ứng dụng import bất kỳ interface tùy biến nào.
+**Default need:** enable observability to get framework-provided traces and metrics. The application does not need to import any customization interfaces.
 
-**Nhu cầu nâng cao:** bổ sung tag `channel=WEB` hoặc `channel=STORE` cho metric của `OrderSubmitted`, hoặc điều chỉnh observation convention cho lời gọi qua API module. Lúc này mã nguồn ứng dụng cần tham chiếu kiểu Java từ **observability API**.
+**Advanced need:** add a `channel=WEB` or `channel=STORE` tag to `OrderSubmitted` metrics, or adjust the observation convention for calls across module APIs. In this case, application source code must reference Java types from the **observability API**.
 
-Hai nhu cầu dẫn tới hai cấu hình classpath khác nhau. Sơ đồ khái quát:
+These two needs lead to two different classpath configurations. Overview diagram:
 
 ~~~mermaid
 flowchart LR
@@ -39,80 +39,80 @@ flowchart LR
     B --> D
     D --> E["Micrometer Observation / Metrics"]
     E --> F["Registry, tracing bridge,\nexporter, monitoring backend"]
-    G["spring-modulith-starter-insight"] -.->|"gom dependency runtime"| D
-    G -.->|"thêm Actuator"| H["Spring Boot Actuator"]
+    G["spring-modulith-starter-insight"] -.->|"bundles runtime dependencies"| D
+    G -.->|"adds Actuator"| H["Spring Boot Actuator"]
 ~~~
 
-Đây là sơ đồ **trách nhiệm**, không phải tuyên bố về đầy đủ các dependency chuyển tiếp. API cung cấp kiểu để code biên dịch; core cung cấp hạ tầng runtime; Micrometer và hệ thống thu thập quyết định dữ liệu đi tới đâu.
+This is a **responsibility** diagram, not an exhaustive declaration of transitive dependencies. The API provides types for compiling code; core provides the runtime infrastructure; Micrometer and the collection pipeline determine where data goes.
 
-## 2. Phân biệt ba artifact chính
+## 2. Distinguishing the Three Main Artifacts
 
-| Artifact | Vai trò trọng tâm | Scope thường dùng | Khi nào cần? |
+| Artifact | Primary Role | Typical Scope | When Is It Needed? |
 | --- | --- | --- | --- |
-| `spring-modulith-starter-insight` | Gói tiện dụng cho Actuator module và observability module. | Maven `runtime` / Gradle `runtimeOnly` | Muốn bật bộ tính năng Insight mặc định cho ứng dụng chạy. |
-| `spring-modulith-observability-core` | Hạ tầng quan sát module và event publication. | `runtime` / `runtimeOnly` | Muốn observability mà không nhất thiết cần toàn bộ starter. |
-| `spring-modulith-observability-api` | Các giao diện công khai để mã ứng dụng tùy biến event metrics và observation convention. | Maven compile mặc định / Gradle `implementation` | **Mã Java trực tiếp import interface hoặc lớp từ API này.** |
+| `spring-modulith-starter-insight` | Convenience bundle for module Actuator and module observability. | Maven `runtime` / Gradle `runtimeOnly` | You want to enable the default Insight feature set for the running application. |
+| `spring-modulith-observability-core` | Runtime infrastructure for module and event publication observability. | `runtime` / `runtimeOnly` | You want observability without necessarily needing the full starter. |
+| `spring-modulith-observability-api` | Public interfaces for application code to customize event metrics and observation conventions. | Maven default compile / Gradle `implementation` | **Java code directly imports interfaces or classes from this API.** |
 
-Tài liệu hiện hành cũng mô tả `spring-modulith-starter-insight` bao gồm Spring Boot Actuator và những thành phần cần thiết cho Insight. Tuy nhiên, nếu **dự án khai báo starter ở runtime**, mã nguồn trong `src/main/java` không nhận được quyền import các kiểu Java của starter vào **compile classpath** chỉ nhờ dependency đó.
+Current documentation also notes that `spring-modulith-starter-insight` includes Spring Boot Actuator and the components required for Insight. However, if **the project declares the starter at runtime**, source code in `src/main/java` does not gain the ability to import the starter's Java types on the **compile classpath** from that dependency alone.
 
-### Quy tắc dễ nhớ
+### Easy Rules to Remember
 
-- Chỉ muốn **quan sát mặc định**: thêm starter Insight **hoặc** observability core phù hợp, chưa cần khai báo API độc lập.
-- Muốn **viết bean Java để custom metric/convention**: thêm `spring-modulith-observability-api` vào **compile scope**.
-- Muốn **xuất trace về Jaeger, Zipkin, Grafana/Tempo hoặc backend khác**: còn cần Micrometer tracing bridge/exporter, cấu hình sampling, endpoint và backend tương ứng; observability API **không thay thế** phần này.
-- Muốn **sinh module graph/canvas thành tài liệu khi build/test**: dùng hỗ trợ documentation như `spring-modulith-docs`, không thêm observability API chỉ để tạo sơ đồ.
-- Muốn **đảm bảo phát lại event publication**: đó là chức năng của cơ chế event publication registry/persistence, khác với metrics customizer.
+- Want **default observability only**: add the Insight starter **or** the appropriate observability core; no standalone API declaration is needed yet.
+- Want to **write Java beans to customize metrics/conventions**: add `spring-modulith-observability-api` to **compile scope**.
+- Want to **export traces to Jaeger, Zipkin, Grafana/Tempo, or another backend**: you also need a Micrometer tracing bridge/exporter, sampling configuration, endpoints, and the corresponding backend; the observability API **does not replace** this part.
+- Want to **generate a module graph/canvas as documentation during build/test**: use documentation support such as `spring-modulith-docs`; do not add the observability API just to generate diagrams.
+- Want to **guarantee replay of event publications**: that is the job of the event publication registry/persistence mechanism, distinct from the metrics customizer.
 
-## 3. Những tình huống thực sự cần thêm observability API
+## 3. Scenarios That Truly Require Adding the Observability API
 
-Một yêu cầu nên dẫn tới `spring-modulith-observability-api` khi ứng dụng **định nghĩa customization bằng code**. Ví dụ:
+A requirement should lead to `spring-modulith-observability-api` when the application **defines customization in code**. For example:
 
-| Yêu cầu | Có cần import observability API? | Lý do |
+| Requirement | Need to import observability API? | Reason |
 | --- | --- | --- |
-| Xem các span được tạo mặc định khi qua API module | Không | Runtime instrumentation do core phụ trách. |
-| Có metric tổng số application events phát ra | Không, nếu chỉ dùng metric mặc định | Spring Modulith tạo các counter mặc định khi được bật và cấu hình phù hợp. |
-| Thêm tag `channel=WEB/STORE` cho event `OrderSubmitted` | **Có** | Cần cung cấp bean `ModulithEventMetricsCustomizer`. |
-| Thêm một giá trị convention ổn định cho module observations | **Có** | Cần triển khai `ModulithObservationConvention`. |
-| Chỉ muốn đọc `/actuator/modulith` | Không | Đây là chức năng của `spring-modulith-actuator`/Insight starter. |
-| Tăng tỷ lệ lấy mẫu traces | Thường không | Thuộc cấu hình tracing/management của Spring Boot và pipeline quan sát. |
-| Truyền trace context qua message broker | Không bắt buộc | Chủ yếu liên quan hạ tầng tracing và cơ chế propagation; có thể cần integration riêng. |
-| Bổ sung log có `orderId`, `traceId` | Không bắt buộc | Đây là bài toán logging/correlation; không nhất thiết cần API tùy biến của Modulith. |
+| View default spans created when crossing a module API | No | Runtime instrumentation is handled by core. |
+| Have a total count metric of published application events | No, if default metrics suffice | Spring Modulith creates default counters when enabled and properly configured. |
+| Add `channel=WEB/STORE` tag to `OrderSubmitted` events | **Yes** | Requires providing a `ModulithEventMetricsCustomizer` bean. |
+| Add a stable convention key-value to module observations | **Yes** | Requires implementing `ModulithObservationConvention`. |
+| Only want to read `/actuator/modulith` | No | That is a feature of `spring-modulith-actuator`/the Insight starter. |
+| Increase trace sampling rate | Usually no | Belongs to Spring Boot tracing/management configuration and the observability pipeline. |
+| Propagate trace context across a message broker | Not required | Primarily involves tracing infrastructure and propagation mechanisms; may need separate integration. |
+| Add `orderId`, `traceId` to logs | Not required | This is a logging/correlation concern; it does not necessarily require Modulith's customization API. |
 
-**Điểm quyết định:** có sử dụng class/interface trong package `org.springframework.modulith.observability` tại thời điểm biên dịch hay không?
+**Decision point:** does your code use classes/interfaces from the `org.springframework.modulith.observability` package at compile time?
 
-## 4. Cấu hình dependency đúng scope
+## 4. Configuring Dependencies with the Right Scope
 
-Các ví dụ dưới đây giả định dự án đã dùng BOM Spring Modulith để đồng bộ phiên bản. Không điền một version tùy ý cho từng artifact vì điều đó dễ gây trộn các release không tương thích.
+The examples below assume the project already uses the Spring Modulith BOM to align versions. Do not hardcode arbitrary versions per artifact, as that easily mixes incompatible releases.
 
-### 4.1. Gradle: starter ở runtime, API tùy biến ở compile
+### 4.1. Gradle: Starter at Runtime, Customization API at Compile
 
 ~~~groovy
 dependencies {
-    // Hạ tầng Insight hoạt động khi ứng dụng chạy
+    // Insight infrastructure active at application runtime
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Cho phép mã Java của ứng dụng import API customization
+    // Allow application Java code to import the customization API
     implementation 'org.springframework.modulith:spring-modulith-observability-api'
 }
 ~~~
 
-Lựa chọn này phù hợp khi muốn giữ cả Module Actuator lẫn observability mặc định và bổ sung một hoặc vài bean tùy biến. **Không cần** khai báo `spring-modulith-observability-core` lần nữa nếu starter đã mang nó theo.
+This option fits when you want to keep both Module Actuator and default observability while adding one or more customization beans. **You do not need** to declare `spring-modulith-observability-core` again if the starter already brings it in.
 
-### 4.2. Gradle: chỉ observability, không yêu cầu Module Actuator
+### 4.2. Gradle: Observability Only, No Module Actuator Required
 
 ~~~groovy
 dependencies {
     runtimeOnly 'org.springframework.modulith:spring-modulith-observability-core'
     implementation 'org.springframework.modulith:spring-modulith-observability-api'
 
-    // Ví dụ hạ tầng chung; thực tế còn phụ thuộc Spring Boot setup.
+    // General infrastructure example; actual setup depends on your Spring Boot configuration.
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
 }
 ~~~
 
-Bổ sung tracer bridge/exporter nếu cần quan sát traces trên hệ thống ngoài. Trong một ứng dụng đã có Micrometer và Actuator từ các starter khác, nên kiểm tra dependency tree trước khi khai báo thêm.
+Add a tracer bridge/exporter if you need to inspect traces in an external system. In an application that already has Micrometer and Actuator from other starters, check the dependency tree before declaring extras.
 
-### 4.3. Maven: kết hợp runtime và compile
+### 4.3. Maven: Combining Runtime and Compile
 
 ~~~xml
 <dependencies>
@@ -125,12 +125,12 @@ Bổ sung tracer bridge/exporter nếu cần quan sát traces trên hệ thống
     <dependency>
         <groupId>org.springframework.modulith</groupId>
         <artifactId>spring-modulith-observability-api</artifactId>
-        <!-- Mặc định Maven scope là compile -->
+        <!-- Default Maven scope is compile -->
     </dependency>
 </dependencies>
 ~~~
 
-Nếu muốn tách Core riêng:
+If you want to wire Core separately:
 
 ~~~xml
 <dependencies>
@@ -146,97 +146,97 @@ Nếu muốn tách Core riêng:
 </dependencies>
 ~~~
 
-Trong phương án tách core, các dependency Micrometer/Spring Boot phục vụ instrumentation và xuất telemetry cần được lựa chọn theo cấu hình của ứng dụng.
+In the separate-core approach, the Micrometer/Spring Boot dependencies for instrumentation and telemetry export must be chosen according to your application's configuration.
 
-### 4.4. Vì sao compile classpath dễ bị hiểu nhầm?
+### 4.4. Why Is the Compile Classpath Easily Misunderstood?
 
-Giả sử bạn viết:
+Suppose you write:
 
 ~~~java
 import org.springframework.modulith.observability.ModulithEventMetricsCustomizer;
 ~~~
 
-và chỉ khai báo `runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'`. Build có thể báo không tìm thấy `ModulithEventMetricsCustomizer`: Gradle **không đưa `runtimeOnly` lên compile classpath**. Đây là lỗi scope, không phải bằng chứng Spring Modulith không hỗ trợ API.
+and only declare `runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'`. The build may report that `ModulithEventMetricsCustomizer` cannot be found: Gradle **does not put `runtimeOnly` dependencies on the compile classpath**. This is a scope issue, not evidence that Spring Modulith lacks API support.
 
-Sửa bằng cách khai báo:
+Fix it by declaring:
 
 ~~~groovy
 implementation 'org.springframework.modulith:spring-modulith-observability-api'
 ~~~
 
-Cần phân biệt **dependency được starter kéo vào** với **dependency khả dụng khi compile mã ứng dụng**. Sau khi sửa, xác minh bằng:
+Distinguish between **dependencies pulled in by a starter** and **dependencies available when compiling application code**. After fixing, verify with:
 
 ~~~bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Hoặc với Maven:
+Or with Maven:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.springframework.modulith
 ~~~
 
-Trên Windows, dùng lệnh tương đương cho build wrapper (`gradlew.bat`) nếu shell không hỗ trợ `./gradlew`. Lệnh chỉ kiểm tra classpath; để xác nhận telemetry hoạt động còn cần chạy ứng dụng.
+On Windows, use the equivalent build wrapper command (`gradlew.bat`) if the shell does not support `./gradlew`. The command only checks the classpath; to confirm telemetry actually works, you still need to run the application.
 
-## 5. Hiểu metric mặc định trước khi tùy biến
+## 5. Understanding Default Metrics Before Customizing
 
-Theo tài liệu production-ready của Spring Modulith 2.2, observability tạo hai nhóm counter cho application events:
+According to Spring Modulith 2.2 production-ready documentation, observability creates two counter groups for application events:
 
-1. **`module.events.published`**: tổng hợp các publication được quan sát.
-2. **`module.events.published.$moduleIdentifier.$simpleEventTypeName`**: counter riêng cho một kiểu event trong một module, có thể được làm giàu bằng tag nghiệp vụ phù hợp.
+1. **`module.events.published`**: aggregates observed publications.
+2. **`module.events.published.$moduleIdentifier.$simpleEventTypeName`**: a dedicated counter for an event type within a module, which can be enriched with appropriate business tags.
 
-Tập tag thấp cardinality được framework mô tả cho nhóm metric tổng hợp:
+Low-cardinality tags described by the framework for the aggregate metric group:
 
-| Metric hoặc observation | Tag/key điển hình | Ý nghĩa |
+| Metric or observation | Typical tags/keys | Meaning |
 | --- | --- | --- |
-| `module.events.published` | `module.event.type` | Loại event đã phát. |
-| `module.events.published` | `module.identifier` | Định danh application module. |
-| `module.events.published` | `module.name` | Tên module. |
-| Counter riêng từng event | `module.identifier`, `module.name` | Nguồn module của event cụ thể. |
-| Module entry spans | `module.identifier`, `module.name`, `module.method`, `module.invocation-type` | Mô tả tương tác ở ranh giới module. |
+| `module.events.published` | `module.event.type` | The published event type. |
+| `module.events.published` | `module.identifier` | Application module identifier. |
+| `module.events.published` | `module.name` | Module name. |
+| Per-event counter | `module.identifier`, `module.name` | Source module of the specific event. |
+| Module entry spans | `module.identifier`, `module.name`, `module.method`, `module.invocation-type` | Describes the interaction at the module boundary. |
 
-**Tùy biến bằng `ModulithEventMetricsCustomizer` nhắm tới counter theo kiểu event.** Đừng mặc định việc thêm tag vào counter riêng cũng tự động thay đổi ý nghĩa của metric tổng hợp.
+**Customization via `ModulithEventMetricsCustomizer` targets the per-event-type counter.** Do not assume that adding a tag to the per-event counter automatically changes the meaning of the aggregate metric.
 
-Ví dụ với module `orders`, event `OrderSubmitted` có thể tạo tên theo quy ước:
+For example, with module `orders`, the `OrderSubmitted` event can produce a name following the convention:
 
 ~~~text
 module.events.published.orders.OrderSubmitted
 ~~~
 
-Tập tag bổ sung do ứng dụng chọn cần có **ý nghĩa rõ ràng**. Nếu gắn `channel`, hãy xác định `channel` là kênh đặt hàng ở thời điểm **event được phát**, không nhất thiết là kênh thanh toán hoặc giao hàng của đơn.
+Any additional tags chosen by the application must have a **clear meaning**. If attaching `channel`, define `channel` as the ordering channel at the time **the event was published**, not necessarily the payment or shipping channel of the order.
 
-### Metric không phải sổ cái nghiệp vụ
+### Metrics Are Not a Business Ledger
 
-Counter tăng khi instrumentation quan sát một lần publication. Nó không tự chứng minh:
+The counter increments when instrumentation observes a publication. It does not by itself prove:
 
-- Event đã được listener xử lý và commit;
-- Event không bị giao lại;
-- Giao dịch thanh toán ngoài hệ thống đã thành công;
-- Số đơn hàng duy nhất bằng đúng giá trị counter.
+- The event was processed and committed by a listener;
+- The event was not redelivered;
+- An external payment transaction succeeded;
+- The number of unique orders equals the counter value.
 
-Khi cần số liệu tài chính hoặc kết luận bất biến nghiệp vụ, dùng dữ liệu nghiệp vụ có thẩm quyền và đối soát. Metric phù hợp để quan sát lượng sự kiện, xu hướng, bất thường và theo dõi tương tác module.
+When you need financial figures or business invariant guarantees, rely on authoritative business data and reconciliation. Metrics are suited for observing event volume, trends, anomalies, and tracking module interactions.
 
-## 6. Tùy biến event metrics bằng `ModulithEventMetricsCustomizer`
+## 6. Customizing Event Metrics with `ModulithEventMetricsCustomizer`
 
-Đây là use case quan trọng nhất của observability API.
+This is the primary use case of the observability API.
 
-### 6.1. Định nghĩa event minh họa
+### 6.1. Defining an Illustrative Event
 
-Ứng dụng có một event miền nghiệp vụ:
+The application has a business domain event:
 
 ~~~java
 package com.example.shop.orders;
 
 import java.util.UUID;
 
-// Kiểu event do chính ứng dụng định nghĩa, không phải lớp Spring Modulith dựng sẵn.
+// Event type defined by the application itself, not a built-in Spring Modulith class.
 public record OrderSubmitted(UUID orderId, String channel) {}
 ~~~
 
-`channel` xuất phát từ một tập giá trị hữu hạn như `WEB`, `STORE`, `PARTNER`. `orderId` là dữ liệu cần để tìm đơn hàng cụ thể; **không nên đưa nó vào nhãn metric**.
+`channel` comes from a finite set of values such as `WEB`, `STORE`, `PARTNER`. `orderId` is data needed to locate a specific order; **it should not be placed in metric labels**.
 
-### 6.2. Khai báo bean customization
+### 6.2. Declaring the Customization Bean
 
 ~~~java
 package com.example.shop.config;
@@ -275,39 +275,39 @@ public class ModuleMetricsConfiguration {
 }
 ~~~
 
-**Giải thích dòng quan trọng:**
+**Key line explanations:**
 
-- `ModulithEventMetricsCustomizer` là một interface của observability API; Spring Modulith tiếp nhận bean này khi tạo event metric.
-- `metrics.customize(OrderSubmitted.class, ...)` chọn **kiểu event cụ thể**.
-- Đối số thứ hai là callback được cung cấp event và Micrometer `Counter.Builder`; callback dùng `builder.tag(...)` để bổ sung tag trước khi counter tương ứng được tạo.
-- `normalizeChannel(...)` giới hạn số giá trị của tag để giữ cardinality thấp.
-- Không cần tự tạo `Counter` hoặc gọi `increment()` trong bean trên; framework vẫn quản lý bước ghi nhận publication theo cơ chế observability của nó.
+- `ModulithEventMetricsCustomizer` is an observability API interface; Spring Modulith picks up this bean when creating event metrics.
+- `metrics.customize(OrderSubmitted.class, ...)` selects a **specific event type**.
+- The second argument is a callback receiving the event and a Micrometer `Counter.Builder`; the callback uses `builder.tag(...)` to add tags before the corresponding counter is built.
+- `normalizeChannel(...)` bounds the number of tag values to keep cardinality low.
+- There is no need to manually create a `Counter` or call `increment()` in the bean above; the framework still manages recording publications through its observability mechanism.
 
-Cấu trúc API được mô tả bởi interface `ModulithEventMetrics`: overload dùng `BiConsumer<T, Counter.Builder>` tùy chỉnh builder cho event; overload khác nhận `Function<T, Counter.Builder>` khi cần chủ động cách tạo builder. Với phần lớn nhu cầu chỉ thêm một vài nhãn, **overload BiConsumer đơn giản hơn và dễ bảo trì hơn**.
+The API structure is defined by the `ModulithEventMetrics` interface: the overload using `BiConsumer<T, Counter.Builder>` customizes the builder for an event; another overload accepts `Function<T, Counter.Builder>` when you need full control over creating the builder. For most needs that simply add a few tags, **the `BiConsumer` overload is simpler and easier to maintain**.
 
-### 6.3. Tại sao cần lọc kênh trước khi gắn tag?
+### 6.3. Why Normalize the Channel Before Tagging?
 
-Giả sử nguồn nhận `channel` từ HTTP request và được đưa nguyên vẹn vào event. Nếu người dùng gửi `channel=WEB-123456` cho mỗi request, số series metric sẽ tăng nhanh.
+Suppose the source takes `channel` from an HTTP request and places it verbatim into the event. If a user sends `channel=WEB-123456` per request, the number of metric series grows rapidly.
 
-Bộ đo thường phân chia time series theo tổ hợp các nhãn. Nếu có:
+Meters typically partition time series by combinations of tags. If you have:
 
 - 20 application modules;
-- 15 kiểu event;
-- 3 kênh kinh doanh;
+- 15 event types;
+- 3 business channels;
 
-thì số tổ hợp có thể lớn nhưng vẫn được kiểm soát theo thiết kế. Nếu thay ba kênh bằng hàng trăm nghìn `orderId`, cardinality dễ vượt ngân sách của metric backend.
+the number of combinations can be sizable yet still controlled by design. If you replace the three channels with hundreds of thousands of `orderId` values, cardinality easily blows past the metrics backend's budget.
 
-Vì vậy:
+Therefore:
 
-- **Tốt:** `channel=WEB|STORE|PARTNER|OTHER`; `result=SUCCESS|REJECTED`.
-- **Cân nhắc kỹ:** tên method/module khi số lượng động hoặc thay đổi liên tục.
-- **Tránh làm metric tag:** `orderId`, `customerId`, email, URL có tham số động, trace ID, UUID, payload event.
+- **Good:** `channel=WEB|STORE|PARTNER|OTHER`; `result=SUCCESS|REJECTED`.
+- **Consider carefully:** method/module names when counts are dynamic or constantly changing.
+- **Avoid as metric tags:** `orderId`, `customerId`, email, URLs with dynamic parameters, trace ID, UUID, event payload.
 
-Thông tin có cardinality cao hoặc nhạy cảm có thể cần trong **trace/log có phân quyền**, nhưng ngay cả ở đó cũng phải tuân thủ quy tắc bảo vệ dữ liệu và chính sách retention.
+High-cardinality or sensitive information may be needed in **access-controlled traces/logs**, though even there it must adhere to data-protection rules and retention policies.
 
-### 6.4. Tùy biến nhiều kiểu event
+### 6.4. Customizing Multiple Event Types
 
-Có thể đăng ký nhiều quy tắc trong cùng một bean nếu chúng cùng thuộc một chính sách telemetry:
+You can register multiple rules in the same bean if they belong to the same telemetry policy:
 
 ~~~java
 @Bean
@@ -328,26 +328,26 @@ ModulithEventMetricsCustomizer shopEventMetrics() {
 }
 ~~~
 
-Đoạn trên là **phần trích trong class cấu hình minh họa**: `PaymentSettled` và `normalizeSettlement` là kiểu/hàm miền nghiệp vụ bạn phải định nghĩa. Trước khi thêm nhiều event, hỏi xem nhãn này có thực sự hỗ trợ truy vấn/alert hay chỉ làm tăng độ phức tạp.
+The snippet above is an **excerpt from an illustrative configuration class**: `PaymentSettled` and `normalizeSettlement` are domain types/functions you must define yourself. Before adding many events, ask whether the tag genuinely supports queries/alerts or just adds complexity.
 
-Nếu hai bean cùng tùy biến một kiểu event hoặc cùng tên nhãn, cần kiểm tra hành vi kết hợp của release đang dùng; tránh phụ thuộc vào thứ tự áp dụng callback nếu chính sách đó chưa được xác định rõ.
+If two beans customize the same event type or the same tag name, verify the composition behavior of the release you use; avoid relying on callback execution order if that policy is not explicitly defined.
 
-## 7. Tùy biến module observation bằng `ModulithObservationConvention`
+## 7. Customizing Module Observations with `ModulithObservationConvention`
 
-Một nhu cầu khác là đổi cách **module invocations** được thể hiện trong Micrometer observations.
+Another need is changing how **module invocations** are represented in Micrometer observations.
 
-Spring Modulith cung cấp `ModulithObservationConvention`, một `ObservationConvention<ModulithContext>`. Convention mặc định sử dụng dữ liệu của `ModulithContext` như module, invocation và các low/high-cardinality key values. Khi có yêu cầu rõ ràng, ứng dụng có thể đăng ký bean convention riêng.
+Spring Modulith provides `ModulithObservationConvention`, which is an `ObservationConvention<ModulithContext>`. The default convention uses `ModulithContext` data such as module, invocation, and low/high-cardinality key values. When clearly required, an application can register its own convention bean.
 
-### 7.1. Khi nào nên điều chỉnh convention?
+### 7.1. When Should You Adjust the Convention?
 
-- Chuẩn hóa tên hoặc nhãn của module span để phù hợp dashboard của tổ chức.
-- Gắn một thuộc tính ổn định như `business.domain=commerce` vào các module observations.
-- Điều chỉnh các key values cho một hệ thống tracing/metrics có quy ước đặt tên chung.
-- Giữ ổn định một hợp đồng quan sát nội bộ khi đổi công cụ giám sát.
+- Standardize module span names or tags to match your organization's dashboards.
+- Attach a stable attribute such as `business.domain=commerce` to module observations.
+- Align key values with a tracing/metrics system that enforces shared naming conventions.
+- Keep an internal observability contract stable when switching monitoring tools.
 
-Không cần viết convention riêng nếu bạn chỉ muốn một trường chung như `service.name` hay environment cho mọi metric; những trường này có thể phù hợp hơn khi cấu hình resource attributes/common tags của hạ tầng Micrometer/tracing.
+You do not need a custom convention if you only want a common field like `service.name` or environment across all metrics; those fields are better suited to resource attributes/common tags configuration in the Micrometer/tracing infrastructure.
 
-### 7.2. Ví dụ thêm key có cardinality hữu hạn
+### 7.2. Example Adding a Bounded-Cardinality Key
 
 ~~~java
 package com.example.shop.config;
@@ -376,32 +376,32 @@ public class ModuleObservationConfiguration {
 }
 ~~~
 
-**Ý nghĩa:** ví dụ giữ các key values hiện có của `ModulithContext` và bổ sung một nhãn ổn định do ứng dụng kiểm soát. Các phương thức khác sử dụng default methods của interface, vì vậy không cố thay đổi `getName()` hay `getContextualName()`.
+**Meaning:** the example preserves existing key values from `ModulithContext` and appends a stable, application-controlled tag. Other methods rely on the interface's default methods, so it avoids unnecessarily altering `getName()` or `getContextualName()`.
 
-Những điều cần kiểm tra trong hệ thống thực:
+Things to verify in a real system:
 
-1. Nếu tag đã có từ common tags, tránh tạo trùng tên và kiểm tra cách Micrometer xử lý tag trùng.
-2. Thay đổi convention có thể ảnh hưởng truy vấn, dashboard và alert hiện hữu. Cần review như **thay đổi hợp đồng telemetry**.
-3. Không nên xóa ngẫu nhiên các key mà framework cung cấp (`module.identifier`, `module.invocation-type`, ...) vì chúng giúp phân tích ranh giới module.
-4. Khi điều chỉnh high-cardinality keys, cần hiểu sự khác nhau giữa **trace attribute** và **metric tag** trong backend sử dụng; không giả định dữ liệu nhạy cảm được xử lý an toàn chỉ vì đặt ở nhóm high-cardinality.
-5. Tên/kiểu API cụ thể có thể khác theo dòng release. Trước khi nâng Spring Modulith, so sánh Javadoc của `ModulithObservationConvention` và `ModulithContext` ở phiên bản đích.
+1. If a tag already exists via common tags, avoid creating duplicate names and check how Micrometer handles duplicate tags.
+2. Changing a convention can impact existing queries, dashboards, and alerts. Review it like a **telemetry contract change**.
+3. Do not arbitrarily remove framework-provided keys (`module.identifier`, `module.invocation-type`, ...), as they help analyze module boundaries.
+4. When adjusting high-cardinality keys, understand the difference between a **trace attribute** and a **metric tag** in your backend; do not assume sensitive data is handled safely just because it is placed in the high-cardinality group.
+5. Specific API names/types can vary by release line. Before upgrading Spring Modulith, compare the Javadoc of `ModulithObservationConvention` and `ModulithContext` in the target version.
 
-### 7.3. Khác biệt giữa hai cơ chế tùy biến
+### 7.3. Differences Between the Two Customization Mechanisms
 
-| Tiêu chí | `ModulithEventMetricsCustomizer` | `ModulithObservationConvention` |
+| Criterion | `ModulithEventMetricsCustomizer` | `ModulithObservationConvention` |
 | --- | --- | --- |
-| Mục tiêu trực tiếp | Counter riêng theo kiểu application event. | Observation của tương tác module, gồm tên và các key values theo convention. |
-| Điểm mở rộng | `ModulithEventMetrics.customize(EventClass, callback)`. | Bean triển khai `ModulithObservationConvention`. |
-| Đối tượng dữ liệu | Event cụ thể và `Counter.Builder`. | `ModulithContext` của invocation được quan sát. |
-| Ví dụ sử dụng | Thêm `channel` vào `OrderSubmitted`. | Thêm `business.domain` vào module observation. |
-| Rủi ro chính | Bùng nổ số series khi tag có cardinality cao. | Làm thay đổi tên/tag span, phá truy vấn và dashboard. |
-| Yêu cầu dependency | Observability API ở compile và core/starter ở runtime. | Tương tự. |
+| Direct target | Per-application-event-type counters. | Observations of module interactions, including names and key values per convention. |
+| Extension point | `ModulithEventMetrics.customize(EventClass, callback)`. | Bean implementing `ModulithObservationConvention`. |
+| Data objects | Specific event and `Counter.Builder`. | `ModulithContext` of the observed invocation. |
+| Example usage | Add `channel` to `OrderSubmitted`. | Add `business.domain` to module observations. |
+| Main risk | Series explosion when tags have high cardinality. | Changing span names/tags, breaking queries and dashboards. |
+| Dependency requirements | Observability API at compile and core/starter at runtime. | Same. |
 
-Về phạm vi, **event metrics customizer không tự thay đổi module span**, và **module observation convention không mặc định tùy biến mọi event counter theo tên event**. Hãy chọn đúng extension point thay vì cố dùng một hook cho mọi nhu cầu.
+In scope, **an event metrics customizer does not modify module spans**, and **a module observation convention does not by default customize every per-event-name counter**. Pick the right extension point instead of forcing one hook to serve every need.
 
-## 8. Đặt ranh giới giữa ứng dụng, Micrometer và tracing backend
+## 8. Separating Boundaries Between Application, Micrometer, and Tracing Backend
 
-Một hiểu nhầm thường gặp là thêm `spring-modulith-observability-api` sẽ làm span tự xuất hiện trên Grafana hoặc Zipkin. Luồng thực tế có thêm các bước:
+A common misconception is that adding `spring-modulith-observability-api` makes spans automatically show up in Grafana or Zipkin. The actual flow has additional steps:
 
 ~~~mermaid
 sequenceDiagram
@@ -409,107 +409,107 @@ sequenceDiagram
     participant Mod as Modulith observability core
     participant Mic as Micrometer Observation
     participant Bridge as Tracing bridge / exporter
-    participant Back as Backend quan sát
+    participant Back as Observability backend
 
-    Biz->>Mod: Phát OrderSubmitted hoặc gọi API module
-    Mod->>Mic: Tạo observation / counter
-    Note over Mod,Mic: Customizer/convention thay đổi metadata
-    Mic-->>Bridge: Tín hiệu nếu tracing được cấu hình
-    Bridge-->>Back: Xuất spans theo sampling và transport
-    Note over Back: Dashboard chỉ hiển thị dữ liệu đã nhận
+    Biz->>Mod: Publish OrderSubmitted or call module API
+    Mod->>Mic: Create observation / counter
+    Note over Mod,Mic: Customizer/convention modifies metadata
+    Mic-->>Bridge: Signal if tracing is configured
+    Bridge-->>Back: Export spans according to sampling and transport
+    Note over Back: Dashboard only shows received data
 ~~~
 
-### 8.1. API và core không thay exporter
+### 8.1. API and Core Do Not Replace the Exporter
 
-Nếu code customizer compile thành công nhưng không thấy trace:
+If customizer code compiles successfully but traces are missing:
 
-- Xác nhận ứng dụng đã bật runtime instrumentation qua core/starter.
-- Xác nhận có Micrometer Observation/Tracing và bridge/exporter phù hợp với Spring Boot hiện dùng.
-- Xác nhận endpoint của backend, authentication và kết nối mạng.
-- Kiểm tra sampling trong môi trường test; sampling thấp có thể khiến không thấy span.
-- Đảm bảo request đã thật sự đi qua điểm được Spring Modulith instrument, ví dụ lời gọi component thuộc API của một application module.
+- Confirm the application has enabled runtime instrumentation via core/starter.
+- Confirm Micrometer Observation/Tracing and a bridge/exporter compatible with your Spring Boot version are present.
+- Confirm the backend endpoint, authentication, and network connectivity.
+- Check sampling in the test environment; low sampling can hide spans.
+- Ensure the request actually passed through a point instrumented by Spring Modulith, such as a call to a component in an application module's API.
 
-**API compile thành công là bằng chứng classpath, không phải bằng chứng dữ liệu đã được thu thập và xuất đi.**
+**Successful API compilation proves the classpath, not that data has been collected and exported.**
 
-### 8.2. Context propagation là chủ đề liên quan nhưng riêng biệt
+### 8.2. Context Propagation Is a Related but Separate Topic
 
-Tương tác bất đồng bộ có thể đi qua `@Async`, executor, scheduler, transaction event listener hoặc message broker. Để các span liên quan nhìn thấy trong cùng trace hoặc có link phù hợp, cần propagation và instrumentation tương ứng qua những ranh giới này.
+Asynchronous interactions can pass through `@Async`, executors, schedulers, transactional event listeners, or message brokers. For related spans to appear in the same trace or be properly linked, corresponding propagation and instrumentation are required across those boundaries.
 
-Thêm event metric tag `channel` không tự làm trace context đi theo message. Ngược lại, việc hai span chia sẻ traceId cũng không đảm bảo event không lặp hoặc kết quả nghiệp vụ đã commit.
+Adding an event metric tag `channel` does not make trace context travel with a message. Conversely, two spans sharing a `traceId` does not guarantee an event was not duplicated or that a business outcome was committed.
 
-**Định danh khác chức năng:**
+**Different identifiers, different functions:**
 
-- `traceId`: giúp theo dõi tương quan một chuỗi tác vụ quan sát.
-- `orderId`: định danh thực thể nghiệp vụ qua nhiều request và lần retry.
-- `eventId` hoặc `idempotencyKey`: dùng để phát hiện/tránh xử lý trùng một thao tác hoặc message.
+- `traceId`: helps correlate a chain of observed operations.
+- `orderId`: identifies a business entity across multiple requests and retries.
+- `eventId` or `idempotencyKey`: used to detect/prevent duplicate processing of an operation or message.
 
-Chỉ số và trace được xây cho khả năng điều tra; nghiệp vụ vẫn cần ràng buộc dữ liệu, idempotency và kiểm thử riêng.
+Metrics and traces are built for investigation; business correctness still requires data constraints, idempotency, and dedicated tests.
 
-## 9. Chiến lược đặt metric tags an toàn
+## 9. Safe Metric Tagging Strategy
 
-Trước khi thêm tag, trả lời bốn câu hỏi: **dữ liệu có ý nghĩa gì, có bao nhiêu giá trị, ai sử dụng và có cần giữ ổn định lâu dài không?**
+Before adding a tag, answer four questions: **what does the data mean, how many values can it take, who uses it, and does it need to remain stable long-term?**
 
-| Thuộc tính | Có phù hợp làm metric tag? | Lý do |
+| Attribute | Suitable as a metric tag? | Reason |
 | --- | --- | --- |
-| `channel=WEB/STORE/PARTNER` | Thường phù hợp | Tập giá trị hữu hạn và hữu ích để so sánh lưu lượng. |
-| `event.result=ACCEPTED/REJECTED` | Có thể phù hợp | Phân tách kết quả, nếu ý nghĩa đã được chuẩn hóa rõ. |
-| `module.identifier` | Phù hợp theo metric framework | Giúp tổng hợp theo module; số lượng tương đối hữu hạn. |
-| `orderId` | Không | Số giá trị tăng theo từng đơn, tạo rất nhiều time series. |
-| `customerEmail` | Không | Vừa có cardinality cao vừa chứa thông tin cá nhân. |
-| `traceId` | Không | Gần như mỗi trace có giá trị riêng. |
-| `exception.message` | Thường không | Có thể chứa dữ liệu động hoặc nhạy cảm. |
-| `tenantId` hàng trăm nghìn giá trị | Thường không | Dễ phá ngân sách cardinality; cân nhắc phân nhóm hữu hạn thay thế. |
+| `channel=WEB/STORE/PARTNER` | Usually suitable | Finite value set and useful for comparing traffic. |
+| `event.result=ACCEPTED/REJECTED` | Can be suitable | Separates outcomes, provided the meaning is clearly standardized. |
+| `module.identifier` | Suitable per framework metrics | Enables aggregation by module; relatively bounded count. |
+| `orderId` | No | Value count grows with every order, creating massive numbers of time series. |
+| `customerEmail` | No | Both high cardinality and contains personal information. |
+| `traceId` | No | Nearly every trace has a unique value. |
+| `exception.message` | Usually no | Can contain dynamic or sensitive data. |
+| `tenantId` with hundreds of thousands of values | Usually no | Easily breaks cardinality budgets; consider bounded bucketing instead. |
 
-### 9.1. Bất biến đặt tên
+### 9.1. Naming Invariants
 
-Hãy định nghĩa ý nghĩa trước khi triển khai:
+Define the meaning before implementing:
 
-- `channel` phản ánh **kênh tạo đơn đã được normalize**, không phải raw HTTP header.
-- `module.identifier` dùng đúng định nghĩa module của framework, không tự ghi nhãn khác mang cùng tên.
-- `result` cần mô tả trạng thái ở **thời điểm đo**: event đã được phát khác với handler đã hoàn tất hoặc transaction đã commit.
-- Không tái sử dụng tên metric cũ cho một ý nghĩa hoàn toàn mới mà không có kế hoạch migration.
+- `channel` reflects the **normalized ordering channel**, not a raw HTTP header.
+- `module.identifier` uses the framework's exact module definition; do not emit another custom tag with the same name.
+- `result` should describe the state at **measurement time**: event published differs from handler completed or transaction committed.
+- Do not reuse an old metric name for a completely new meaning without a migration plan.
 
-### 9.2. Giá trị event nên được kiểm soát tại nguồn
+### 9.2. Event Values Should Be Controlled at the Source
 
-Dữ liệu người dùng nhập vào cần được chuẩn hóa **trước khi** tạo metric tag. Từ `OrderSubmitted(channel="web")`, `OrderSubmitted(channel="WEB")` và `OrderSubmitted(channel="web-mobile-v42")`, ta có thể quy về một trong số ít nhóm được thống nhất.
+User-supplied input should be normalized **before** creating metric tags. From `OrderSubmitted(channel="web")`, `OrderSubmitted(channel="WEB")`, and `OrderSubmitted(channel="web-mobile-v42")`, we can map them into one of a few agreed groups.
 
-Không dùng biểu thức tạo tag bằng chuỗi không giới hạn, ví dụ:
+Do not use expressions that build tags from unbounded strings, for example:
 
 ~~~java
-// KHÔNG NÊN: mỗi orderId tạo ra một giá trị nhãn khác nhau.
+// AVOID: every orderId creates a distinct tag value.
 builder.tag("order.id", event.orderId().toString());
 ~~~
 
-Nếu cần truy tìm sự kiện của một đơn, gửi `orderId` qua log có cấu trúc hoặc trace attribute đã được đánh giá chính sách bảo mật; không dùng metric label để lập chỉ mục từng thực thể.
+If you need to look up events for a single order, emit `orderId` via structured logs or a trace attribute evaluated against your security policy; do not use metric labels to index individual entities.
 
-## 10. Kiểm chứng cấu hình từ classpath đến dữ liệu thực
+## 10. Verifying Configuration from Classpath to Live Data
 
-Thêm một bean customization là thay đổi hành vi quan sát. Nên kiểm tra theo tầng để tránh lẫn nguyên nhân:
+Adding a customization bean changes observability behavior. Verify layer by layer to avoid confusing root causes:
 
-| Tầng | Câu hỏi xác minh | Ví dụ phép kiểm tra |
+| Layer | Verification Question | Example Check |
 | --- | --- | --- |
-| **Compile** | Mã import API có biên dịch? | `compileJava`, xem `compileClasspath`. |
-| **Runtime** | Core/starter có trên runtime classpath? | `runtimeClasspath`, khởi động ứng dụng. |
-| **Bean registration** | Spring nhận bean customizer/convention? | Context test kiểm tra loại bean và cấu hình. |
-| **Publication** | App có thật sự phát loại event đã đăng ký? | Gọi kịch bản `OrderSubmitted`; kiểm tra publisher path. |
-| **Metric** | Meter được tạo với tên và tag mong muốn? | Kiểm tra `MeterRegistry` hoặc endpoint metrics được bật. |
-| **Tracing** | Có module span ở điểm invocation được instrument? | Kiểm tra trace của luồng liên module. |
-| **Export** | Backend nhận được tín hiệu? | Kiểm tra collector, exporter, sampling và dashboard. |
-| **Bảo mật & chi phí** | Có nhãn nhạy cảm/cardinality bất thường? | Review tag và ngân sách series. |
+| **Compile** | Does code importing the API compile? | `compileJava`, inspect `compileClasspath`. |
+| **Runtime** | Is core/starter on the runtime classpath? | `runtimeClasspath`, start the application. |
+| **Bean registration** | Does Spring pick up the customizer/convention bean? | Context test checking bean types and configuration. |
+| **Publication** | Does the app actually publish the registered event type? | Trigger the `OrderSubmitted` scenario; inspect the publisher path. |
+| **Metric** | Is the meter created with the expected name and tags? | Inspect `MeterRegistry` or enabled metrics endpoint. |
+| **Tracing** | Is there a module span at the instrumented invocation point? | Inspect traces of a cross-module flow. |
+| **Export** | Does the backend receive the signals? | Check collector, exporter, sampling, and dashboard. |
+| **Security & cost** | Are there sensitive tags or abnormal cardinality? | Review tags and series budget. |
 
-### 10.1. Quy trình xác minh bằng kịch bản nghiệp vụ
+### 10.1. Verification Workflow Using a Business Scenario
 
-Giả sử nhóm đã thêm customizer `OrderSubmitted`:
+Suppose the team added an `OrderSubmitted` customizer:
 
-1. Khởi động ứng dụng với `spring-modulith-observability-core` hoặc starter Insight; xác nhận bean customization không gây lỗi khởi tạo.
-2. Phát ít nhất hai sự kiện với `channel="WEB"` và `channel="STORE"` từ đường nghiệp vụ hợp lệ.
-3. Kiểm tra meter theo tên event và nhãn `channel`. Kỳ vọng tag nhận `WEB` và `STORE`, không có `orderId`.
-4. Phát event với một giá trị ngoài danh sách, ví dụ `channel="MOBILE-UNKNOWN"`. Kỳ vọng nhãn `OTHER` nhờ hàm normalize.
-5. Kiểm tra metric tổng hợp `module.events.published` riêng; xác nhận ý nghĩa của nó không bị diễn giải là số đơn duy nhất.
-6. Nếu kỳ vọng span đi kèm, chạy tương tác module đã được instrument và xác minh tracing bridge/exporter.
-7. Review dashboard/alert sau thay đổi nhãn; giữ tương thích hoặc cập nhật truy vấn có kiểm soát.
+1. Start the application with `spring-modulith-observability-core` or the Insight starter; confirm the customization bean does not cause startup errors.
+2. Publish at least two events with `channel="WEB"` and `channel="STORE"` through valid business paths.
+3. Inspect the per-event meter and the `channel` tag. Expect tags `WEB` and `STORE`, and no `orderId`.
+4. Publish an event with an unlisted value, e.g., `channel="MOBILE-UNKNOWN"`. Expect the `OTHER` tag thanks to the normalize function.
+5. Inspect the aggregate `module.events.published` metric separately; confirm its meaning is not misinterpreted as unique order count.
+6. If accompanying spans are expected, run an instrumented module interaction and verify the tracing bridge/exporter.
+7. Review dashboards/alerts after tag changes; maintain compatibility or update queries in a controlled way.
 
-Một ví dụ cấu hình môi trường kiểm thử sử dụng Actuator metrics:
+Example test environment configuration using Actuator metrics:
 
 ~~~yaml
 management:
@@ -519,110 +519,110 @@ management:
         include: health,metrics
 ~~~
 
-Ví dụ này chỉ kích hoạt khả năng **truy cập metrics qua Actuator HTTP** theo cấu hình Spring Boot phù hợp. Nếu muốn endpoint Prometheus, cần registry và expose endpoint tương ứng. Trong sản phẩm thực tế, hãy bật endpoint quản trị theo quyền hạn và topology của hệ thống.
+This example only enables **accessing metrics over Actuator HTTP** per standard Spring Boot configuration. If you want a Prometheus endpoint, you need the corresponding registry and endpoint exposure. In production, enable management endpoints according to your system's permissions and topology.
 
-Có thể dùng `GET /actuator/metrics` để duyệt tên meter khi endpoint được expose:
+You can use `GET /actuator/metrics` to list meter names when the endpoint is exposed:
 
 ~~~bash
 curl --fail-with-body http://localhost:8080/actuator/metrics
 ~~~
 
-Tiếp đó kiểm tra meter theo tên riêng của event. Tên HTTP hiển thị và cách backend chuẩn hóa có thể khác giữa Micrometer và Prometheus; nên xác minh trực tiếp trong registry/endpoint của ứng dụng rồi mới viết query dashboard.
+Next, inspect the meter by the event's specific name. Displayed HTTP names and backend normalization can differ between Micrometer and Prometheus; verify directly in the application's registry/endpoint before writing dashboard queries.
 
-### 10.2. Ý tưởng kiểm thử hồi quy có ý nghĩa
+### 10.2. Meaningful Regression Test Ideas
 
-Kiểm thử nên đánh vào **hợp đồng telemetry**:
+Tests should target the **telemetry contract**:
 
-- Event `OrderSubmitted("WEB")` tạo một meter có tag `channel=WEB` trong tập metric kỳ vọng.
-- Giá trị lạ không tạo nhãn mới không giới hạn, được ánh xạ `OTHER`.
-- `ModulithObservationConvention` vẫn giữ key values mặc định cần thiết cho dashboard.
-- Hai kiểu event khác nhau không vô tình bị gán cùng ý nghĩa metric nếu thiết kế yêu cầu phân biệt.
-- Không có nhãn `orderId` hay `customerEmail`.
+- An `OrderSubmitted("WEB")` event creates a meter with tag `channel=WEB` in the expected metric set.
+- Unknown values do not create unbounded new tags and map to `OTHER`.
+- `ModulithObservationConvention` preserves the default key values required by dashboards.
+- Two different event types are not accidentally assigned the same metric meaning if design requires distinguishing them.
+- No `orderId` or `customerEmail` tags are present.
 
-Kiểm thử chỉ “bean tồn tại” không chứng minh callback đã chạy với event thực. Nếu dự án có integration test context, hãy kích hoạt luồng phát event thật và kiểm tra kết quả quan sát; đồng thời tránh viết test chỉ mô phỏng lại từng dòng của chính hàm normalize mà bỏ qua integration path.
+Testing only that "the bean exists" does not prove the callback executed for real events. If the project has integration test contexts, trigger the real event-publishing flow and check the resulting telemetry; also avoid writing tests that merely mirror lines of the normalize function itself while skipping the integration path.
 
-### 10.3. Diễn giải thành công đúng mức
+### 10.3. Interpreting Success Appropriately
 
-Một kịch bản có counter tăng, span được xuất và Actuator healthy **không chứng minh** đơn hàng đã được tính tiền đúng hoặc event không trùng. Đây là bằng chứng instrumentation đã thu thập tín hiệu theo định nghĩa. Sự đúng đắn nghiệp vụ vẫn dựa trên invariant, transaction, deduplication, kiểm thử và đối soát.
+A scenario with an incremented counter, exported span, and healthy Actuator **does not prove** that an order was billed accurately or that events were never duplicated. It is evidence that instrumentation collected signals as defined. Business correctness still depends on invariants, transactions, deduplication, testing, and reconciliation.
 
-## 11. Các lỗi thường gặp và cách tìm nguyên nhân
+## 11. Common Issues and Root-Cause Analysis
 
-### Lỗi 1 — Không compile được `ModulithEventMetricsCustomizer`
+### Issue 1 — Cannot Compile `ModulithEventMetricsCustomizer`
 
-**Triệu chứng:** IDE báo không tìm thấy package `org.springframework.modulith.observability` hoặc kiểu customizer.
+**Symptom:** IDE reports package `org.springframework.modulith.observability` or the customizer type cannot be found.
 
-**Nguyên nhân hay gặp:** chỉ có starter/core ở `runtimeOnly`, không khai báo `spring-modulith-observability-api` trong compile classpath.
+**Common cause:** only the starter/core is in `runtimeOnly`, without declaring `spring-modulith-observability-api` on the compile classpath.
 
-**Xử lý:** thêm artifact API ở `implementation` hoặc Maven compile; kiểm tra version bằng BOM và dependency tree.
+**Fix:** add the API artifact under `implementation` or Maven compile scope; verify versions via BOM and dependency tree.
 
-### Lỗi 2 — Code compile nhưng metric không có tag mới
+### Issue 2 — Code Compiles, but Metrics Lack the New Tag
 
-Khả năng cần điều tra:
+Possible causes to investigate:
 
-- Chưa bật runtime observability core/starter.
-- Event thực tế có lớp khác với kiểu được đăng ký trong `metrics.customize(...)`.
-- Không có đường phát event hoặc không chạy kịch bản này.
-- Bean cấu hình nằm ngoài phạm vi component scan hoặc không được tạo vì profile/condition.
-- Đang xem metric tổng hợp thay vì counter **riêng theo event**.
-- Dashboard đang hiển thị series cũ hoặc mất tag qua bước chuyển đổi/export.
-- Tag mới chưa được backend ghi nhận trong cửa sổ dữ liệu đang xem.
+- Runtime observability core/starter is not enabled.
+- The actual runtime event class differs from the type registered in `metrics.customize(...)`.
+- No event-publishing path exists or that scenario was not executed.
+- The configuration bean is outside component scan scope or was skipped due to a profile/condition.
+- You are looking at the aggregate metric instead of the **per-event** counter.
+- The dashboard is displaying an older series or tags were dropped during conversion/export.
+- The new tag has not yet been ingested by the backend within the viewed time window.
 
-**Xử lý:** kiểm tra bean registration, event type, runtime registry, rồi mới kiểm tra exporter và dashboard.
+**Fix:** check bean registration, event type, and runtime registry first, then check the exporter and dashboard.
 
-### Lỗi 3 — Có module spans nhưng không thấy trên hệ thống tracing
+### Issue 3 — Module Spans Exist, but Nothing Shows in the Tracing System
 
-Quan sát module core có thể đã chạy nhưng **chưa có tracing bridge/exporter** hoặc bị sampling. Cần xác minh cấu hình Spring Boot phù hợp và backend tiếp nhận. Không có căn cứ để sửa bằng cách thêm API customization nếu chỉ thiếu exporter.
+Core module observation may have run, yet **no tracing bridge/exporter is present** or spans were dropped by sampling. Verify the appropriate Spring Boot configuration and receiving backend. There is no basis for trying to fix a missing exporter by adding API customization.
 
-### Lỗi 4 — Dashboard bị tăng số lượng series sau khi thêm tag
+### Issue 4 — Dashboard Series Count Spikes After Adding a Tag
 
-Tình huống thường do lấy tag từ ID hoặc giá trị đầu vào không giới hạn. Cách xử lý là thay nhãn bằng **tập giá trị hữu hạn**, giảm chiều đo không cần thiết và đánh giá tác động với metric backend. Có thể cần xóa/chờ hết retention của series cũ tùy hệ thống lưu trữ.
+This situation usually stems from deriving tags from IDs or unbounded input values. The fix is to replace the tag with a **finite value set**, reduce unnecessary dimensions, and evaluate the impact on the metrics backend. Depending on storage, you may need to delete or wait out retention for old series.
 
-### Lỗi 5 — Mất các nhãn mặc định sau khi viết convention
+### Issue 5 — Default Tags Disappear After Writing a Convention
 
-Nếu custom convention trả về một tập key values mới mà không giữ phần framework cung cấp, dashboard phụ thuộc `module.identifier` hoặc `module.method` có thể mất dữ liệu. Ví dụ ở phần 7 sử dụng `context.getLowCardinalityValues().and(...)` để giữ các low-cardinality values từ context. Khi đổi tên convention, kiểm tra cả low/high-cardinality key values, tên observation và span mà công cụ tiêu thụ kỳ vọng.
+If a custom convention returns a new set of key values without keeping framework-provided ones, dashboards relying on `module.identifier` or `module.method` may lose data. The example in section 7 uses `context.getLowCardinalityValues().and(...)` to retain low-cardinality values from the context. When changing a convention, check both low/high-cardinality key values and the observation/span names expected by downstream tools.
 
-### Lỗi 6 — Nhầm sự kiện đã phát với xử lý nghiệp vụ hoàn tất
+### Issue 6 — Confusing Published Events with Completed Business Processing
 
-`module.events.published` đo theo publication instrumentation, không phải bản ghi ledger hoặc bằng chứng mọi event consumer đã commit. Nếu cần theo dõi listener retries, publication registry và độ trễ xử lý, hãy thiết kế các metric tương ứng với **định nghĩa rõ ràng**, kết hợp dữ liệu event registry và tracing; đừng đổi tên tag để khiến metric mặc định có vẻ mang nghĩa khác.
+`module.events.published` measures publication instrumentation, not a ledger entry or proof that all event consumers committed. If you need to track listener retries, the publication registry, and processing latency, design dedicated metrics with **clear definitions**, combining event registry data and tracing; do not rename tags to make default metrics appear to mean something else.
 
-## 12. Checklist trước khi đưa customization vào production
+## 12. Pre-Production Checklist for Customizations
 
-- [ ] Đã xác định nhu cầu: tùy biến event counter hay module observation?
-- [ ] Đã chọn Spring Modulith version tương thích Spring Boot và quản lý đồng bộ bằng BOM?
-- [ ] Có `spring-modulith-observability-api` ở **compile scope** khi code import API?
-- [ ] Có core/starter tương ứng trên **runtime classpath**?
-- [ ] Đã xác minh bean customizer/convention được Spring đăng ký?
-- [ ] Tag mới có tập giá trị nhỏ, ổn định và ý nghĩa được tài liệu hóa?
-- [ ] Không đưa dữ liệu nhạy cảm, `orderId`, `traceId`, email vào metric labels?
-- [ ] Có kiểm tra metric riêng theo event, không đánh đồng với metric tổng hợp?
-- [ ] Có kiểm tra propagation, tracing bridge và exporter nếu cần traces?
-- [ ] Dashboard, alert, recording rules được cập nhật hoặc duy trì tương thích?
-- [ ] Có kiểm thử trường hợp tag lạ, lỗi cấu hình và dữ liệu không được export?
-- [ ] Chỉ expose các Actuator endpoint cần thiết cho actor được cấp quyền?
+- [ ] Identified the exact need: customizing an event counter or a module observation?
+- [ ] Selected a Spring Modulith version compatible with Spring Boot and aligned via BOM?
+- [ ] Placed `spring-modulith-observability-api` in **compile scope** when code imports the API?
+- [ ] Included the corresponding core/starter on the **runtime classpath**?
+- [ ] Verified the customizer/convention bean is registered by Spring?
+- [ ] Confirmed new tags have a small, stable value set with documented semantics?
+- [ ] Kept sensitive data, `orderId`, `traceId`, and email out of metric labels?
+- [ ] Checked per-event metrics separately rather than conflating them with aggregate metrics?
+- [ ] Verified propagation, tracing bridge, and exporter if traces are needed?
+- [ ] Updated dashboards, alerts, and recording rules, or maintained backward compatibility?
+- [ ] Added tests for unknown tag values, misconfiguration, and unexported data?
+- [ ] Exposed only necessary Actuator endpoints to authorized actors?
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-1. Một dự án đã dùng `runtimeOnly('spring-modulith-starter-insight')` và muốn viết bean `ModulithEventMetricsCustomizer`. Thay đổi Gradle nhỏ nhất là gì? Giải thích vì sao cần thêm dependency này dù starter có các dependency chuyển tiếp.
-2. Team muốn thêm `orderId` làm tag để điều tra đơn cụ thể. Những rủi ro cardinality và bảo mật là gì? Đề xuất một cách làm thay thế.
-3. `OrderSubmitted` có trường `channel` với giá trị từ request bên ngoài. Hãy thiết kế tập giá trị hữu hạn và cơ chế xử lý giá trị lạ trước khi gắn nhãn.
-4. Một dashboard đang dựa vào `module.identifier`. Khi tùy biến `ModulithObservationConvention`, bạn cần giữ và kiểm thử điều gì?
-5. Code customizer đã compile và bean có mặt trong context nhưng không thấy `channel` trên dashboard. Hãy nêu thứ tự điều tra từ event publication, runtime meter registry tới exporter.
-6. Vì sao traceId không thay thế được eventId/idempotencyKey khi một event được giao lại?
-7. Khi chỉ cần module graph qua `/actuator/modulith`, tại sao không nhất thiết thêm observability API ở compile scope?
+1. A project already uses `runtimeOnly('spring-modulith-starter-insight')` and wants to write a `ModulithEventMetricsCustomizer` bean. What is the minimal Gradle change? Explain why this dependency is needed even though the starter brings in transitive dependencies.
+2. A team wants to add `orderId` as a tag to investigate individual orders. What are the cardinality and security risks? Propose an alternative approach.
+3. `OrderSubmitted` has a `channel` field populated from external requests. Design a finite value set and normalization handling for unexpected values before tagging.
+4. A dashboard relies on `module.identifier`. When customizing `ModulithObservationConvention`, what must you preserve and test?
+5. Customizer code compiles and the bean exists in the context, yet `channel` does not appear on the dashboard. Outline the investigation order from event publication and the runtime meter registry to the exporter.
+6. Why can `traceId` not replace `eventId`/`idempotencyKey` when an event is redelivered?
+7. When you only need the module graph via `/actuator/modulith`, why is it unnecessary to add the observability API on the compile scope?
 
-## 14. Kết luận
+## 14. Conclusion
 
-Khi chỉ cần các khả năng quan sát mặc định, Spring Modulith hỗ trợ triển khai gọn bằng `spring-modulith-starter-insight` hoặc `spring-modulith-observability-core` ở runtime. **Chỉ thêm `spring-modulith-observability-api` ở compile scope khi mã ứng dụng thật sự cần dùng extension points để tùy biến**, chủ yếu là:
+When only default observability features are required, Spring Modulith supports a streamlined setup using `spring-modulith-starter-insight` or `spring-modulith-observability-core` at runtime. **Only add `spring-modulith-observability-api` to the compile scope when application code genuinely needs its extension points for customization**, primarily:
 
-- `ModulithEventMetricsCustomizer`: làm giàu counter theo từng kiểu application event bằng nhãn nghiệp vụ có cardinality được kiểm soát.
-- `ModulithObservationConvention`: điều chỉnh quy ước đặt tên/key values cho observations của tương tác module.
+- `ModulithEventMetricsCustomizer`: enriches per-application-event-type counters with business tags of controlled cardinality.
+- `ModulithObservationConvention`: adjusts naming/key-value conventions for module interaction observations.
 
-Tùy biến quan sát giúp nhóm vận hành trả lời câu hỏi nghiệp vụ-vận hành chính xác hơn, ví dụ lưu lượng đặt hàng theo kênh hoặc độ trễ gọi API module. Nó **không tự triển khai tracing backend**, không tự truyền context qua mọi ranh giới bất đồng bộ và không chứng minh mọi giao dịch nghiệp vụ đã đúng. Luôn kiểm tra scope, event type, tags, instrumented path và dữ liệu thu thập thực tế sau khi thay đổi.
+Customizing observability helps operations teams answer business-operational questions more accurately, such as order volume by channel or module API call latency. It **does not implement a tracing backend on its own**, does not automatically propagate context across every asynchronous boundary, and does not prove that every business transaction succeeded. Always verify scope, event types, tags, instrumented paths, and actual collected data after making changes.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Production-ready Features: Observing Application Modules, Event Metrics, Conventions](https://docs.spring.io/spring-modulith/reference/production-ready.html).
-- [Spring Modulith — Appendix: Artifacts và typical scopes](https://docs.spring.io/spring-modulith/reference/appendix.html).
+- [Spring Modulith — Appendix: Artifacts and typical scopes](https://docs.spring.io/spring-modulith/reference/appendix.html).
 - [Javadoc: ModulithEventMetricsCustomizer](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html).
 - [Javadoc: ModulithEventMetrics](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html).
 - [Javadoc: ModulithObservationConvention](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservationConvention.html).
